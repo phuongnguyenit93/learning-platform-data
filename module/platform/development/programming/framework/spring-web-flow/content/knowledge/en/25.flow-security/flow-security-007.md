@@ -1,15 +1,14 @@
+# Letting AccessDenied Errors Be Handled Properly at the Security Boundary
 
-# Để lỗi AccessDenied được xử lý đúng tại ranh giới bảo mật
+In a multi-step flow, a user may be allowed to start the workflow yet barred from entering a specific state or executing a specific transition. Spring Web Flow coordinates with Spring Security to enforce these boundaries. When a check fails, Spring Web Flow throws **AccessDeniedException** for Spring Security to handle at the HTTP layer.
 
-Trong một flow nhiều bước, người dùng có thể được phép mở quy trình nhưng không được phép vào một state hoặc thực hiện một transition cụ thể. Spring Web Flow phối hợp với Spring Security để kiểm tra những ranh giới này. Khi kiểm tra thất bại, Spring Web Flow ném **AccessDeniedException** để Spring Security xử lý ở tầng HTTP.
+The key point of this lesson is: **AccessDeniedException must propagate out of the flow execution so Spring Security can recognize it and produce the security response**. If an action, exception handler, or generic error-handling layer catches the exception and turns it into a normal event, the user might be sent to the wrong screen, fail to receive the proper 401/403 response, or continue through the flow despite being denied permission.
 
-Điểm quan trọng của bài học là: **AccessDeniedException phải được truyền ngược ra khỏi flow execution để Spring Security nhận diện và tạo phản hồi bảo mật**. Nếu action, exception handler hoặc lớp xử lý lỗi chung bắt exception rồi đổi nó thành một event bình thường, người dùng có thể bị đưa tới sai màn hình, không nhận được phản hồi 401/403 phù hợp, hoặc tiếp tục flow trong khi quyền đã bị từ chối.
+This lesson belongs to the **Flow Security** chapter of the **SPRING_WEB_FLOW** module. The module teaches modeling multi-step web journeys using states, events, transitions, and subflows, alongside form binding, validation, scope/session management, Spring MVC integration, and error recovery. Here we focus on the boundary between **in-flow authorization** and **Spring Security exception handling**, distinguishing unauthenticated users from authenticated users lacking permissions, and testing to ensure denied actions produce no side effects.
 
-Bài thuộc chương **Bảo vệ flow** của module **SPRING_WEB_FLOW**. Module học cách mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow, đồng thời thực hành form binding, validation, quản lý scope/phiên, tích hợp Spring MVC và phục hồi lỗi. Ta sẽ tập trung vào ranh giới giữa **ủy quyền bên trong flow** và **xử lý ngoại lệ của Spring Security**, phân biệt người chưa xác thực với người đã xác thực nhưng thiếu quyền, rồi kiểm thử để chắc chắn thao tác bị từ chối không tạo side effect.
+## 1. Scenario: User Denied Mid-Flow
 
-## 1. Tình huống: người dùng bị từ chối ở giữa flow
-
-Giả sử quy trình duyệt đặt lịch có các bước:
+Suppose an appointment approval process has these steps:
 
 ~~~text
 booking
@@ -20,66 +19,66 @@ booking
   approved
 ~~~
 
-Chính sách:
+Policy:
 
-- Người có ROLE_USER được bắt đầu flow.
-- Người có ROLE_MANAGER được vào state review.
-- Người có ROLE_APPROVER được thực hiện transition approve.
-- Service chỉ duyệt booking mà người đó có quyền xử lý và booking còn ở trạng thái PENDING.
+- Users with ROLE_USER may start the flow.
+- Users with ROLE_MANAGER may enter the `review` state.
+- Users with ROLE_APPROVER may execute the `approve` transition.
+- The service only approves bookings the user is authorized to handle and that remain in PENDING status.
 
-Một người dùng có ROLE_USER và ROLE_MANAGER nhưng không có ROLE_APPROVER có thể xem màn hình review. Khi họ gửi event approve, Spring Web Flow phải từ chối transition. Người dùng đã đăng nhập, vì vậy phản hồi thường là **403 Forbidden** theo cấu hình Spring Security.
+A user holding ROLE_USER and ROLE_MANAGER but lacking ROLE_APPROVER can view the review screen. When they send the `approve` event, Spring Web Flow must deny the transition. Because the user is logged in, the response is typically **403 Forbidden** per Spring Security configuration.
 
-Một người chưa đăng nhập mà bị từ chối ở flow được bảo vệ thường cần được chuyển tới **AuthenticationEntryPoint**, chẳng hạn trang login hoặc phản hồi 401 của API. Hai trường hợp này đều có thể bắt đầu từ AccessDeniedException, nhưng Spring Security phân biệt danh tính hiện tại để chọn cách phản hồi.
+An unauthenticated user denied at a protected flow typically needs to be routed to **AuthenticationEntryPoint**, such as a login page or an API 401 response. Both cases can start from an AccessDeniedException, yet Spring Security inspects the current identity to select the response.
 
 ~~~mermaid
 flowchart TD
-    A["Request tiếp tục booking flow"] --> B["SecurityFlowExecutionListener"]
-    B --> C{"Có authority cần thiết?"}
-    C -->|"Có"| D["Flow tiếp tục state / transition"]
-    C -->|"Không"| E["AccessDeniedException"]
+    A["Request continues booking flow"] --> B["SecurityFlowExecutionListener"]
+    B --> C{"Has required authority?"}
+    C -->|"Yes"| D["Flow continues state / transition"]
+    C -->|"No"| E["AccessDeniedException"]
     E --> F["ExceptionTranslationFilter"]
-    F --> G{"Người dùng anonymous?"}
-    G -->|"Có"| H["AuthenticationEntryPoint"]
-    G -->|"Không"| I["AccessDeniedHandler"]
+    F --> G{"Is user anonymous?"}
+    G -->|"Yes"| H["AuthenticationEntryPoint"]
+    G -->|"No"| I["AccessDeniedHandler"]
     H --> J["Login / 401"]
-    I --> K["403 / trang từ chối"]
+    I --> K["403 / access-denied page"]
 ~~~
 
-Nếu exception bị bắt trong flow và chuyển thành event error, bước F có thể không nhận được exception. Khi đó Spring Security không còn cơ hội áp dụng chính sách authentication/access-denied đã cấu hình.
+If the exception is caught inside the flow and converted into an `error` event, step F may never receive the exception. Spring Security then loses the chance to apply its configured authentication/access-denied policy.
 
-## 2. AuthenticationException và AccessDeniedException khác nhau thế nào?
+## 2. How Do AuthenticationException and AccessDeniedException Differ?
 
-Hai loại exception biểu diễn hai tình huống khác nhau:
+The two exception types represent different situations:
 
-| Loại | Ý nghĩa | Xử lý HTTP thường gặp |
+| Type | Meaning | Typical HTTP Handling |
 |---|---|---|
-| AuthenticationException | Không thể xác thực hoặc thông tin xác thực không hợp lệ | AuthenticationEntryPoint bắt đầu quy trình xác thực |
-| AccessDeniedException | Quyền truy cập bị từ chối | Anonymous: AuthenticationEntryPoint; đã xác thực: AccessDeniedHandler |
+| AuthenticationException | Cannot authenticate or credentials invalid | AuthenticationEntryPoint initiates authentication |
+| AccessDeniedException | Access permission denied | Anonymous: AuthenticationEntryPoint; authenticated: AccessDeniedHandler |
 
-Ví dụ:
+Examples:
 
-- Người dùng chưa đăng nhập truy cập flow yêu cầu authentication.
-- Người dùng đã đăng nhập bằng tài khoản USER nhưng cố vào state yêu cầu MANAGER.
-- Người dùng có quyền xem review nhưng cố gửi event approve mà thiếu APPROVER.
-- Người dùng có role APPROVER nhưng service từ chối booking thuộc tenant khác.
+- An unauthenticated user accesses a flow requiring authentication.
+- A user logged in as USER tries to enter a state requiring MANAGER.
+- A user allowed to view `review` tries to send `approve` without APPROVER.
+- A user with APPROVER role is denied by the service because the booking belongs to another tenant.
 
-Trong ba trường hợp cuối, người dùng đã xác thực nhưng không có quyền tương ứng. Không nên hiển thị thông báo “phiên đăng nhập hết hạn” nếu thực tế họ chỉ thiếu authority.
+In the last three cases, the user is already authenticated but lacks the necessary permission. Do not show a "session expired" message when they simply lack authority.
 
-### 2.1. AccessDeniedException không tự tạo ra response HTTP
+### 2.1. AccessDeniedException Does Not Create an HTTP Response by Itself
 
-AccessDeniedException là exception phía server. Nó chưa phải một response HTTP. Spring Security dùng **ExceptionTranslationFilter** để chuyển exception bảo mật thành phản hồi phù hợp:
+AccessDeniedException is a server-side exception. It is not yet an HTTP response. Spring Security uses **ExceptionTranslationFilter** to translate security exceptions into appropriate HTTP responses:
 
-- Nếu Authentication hiện tại là anonymous, filter gọi AuthenticationEntryPoint.
-- Nếu người dùng đã xác thực, filter gọi AccessDeniedHandler.
-- Cấu hình ứng dụng quyết định redirect login, status code, trang HTML hoặc response JSON.
+- If the current Authentication is anonymous, the filter invokes AuthenticationEntryPoint.
+- If the user is authenticated, the filter invokes AccessDeniedHandler.
+- Application configuration determines login redirects, status codes, HTML pages, or JSON responses.
 
-Với ứng dụng web dùng form login, anonymous thường được redirect tới trang đăng nhập. Với API, AuthenticationEntryPoint có thể trả 401. Với người dùng đã đăng nhập nhưng thiếu quyền, AccessDeniedHandler thường trả 403 hoặc forward tới trang từ chối.
+For web apps using form login, anonymous users are typically redirected to the login page. For APIs, AuthenticationEntryPoint may return 401. For logged-in users lacking permissions, AccessDeniedHandler typically returns 403 or forwards to an access-denied page.
 
-**ExceptionTranslationFilter không thực hiện quyết định phân quyền.** Nó là cầu nối chuyển exception bảo mật thành phản hồi HTTP. Quyết định từ chối được tạo bởi authorization component, chẳng hạn SecurityFlowExecutionListener, request authorization hoặc method security.
+**ExceptionTranslationFilter does not make authorization decisions.** It is the bridge converting security exceptions into HTTP responses. Denial decisions are produced by authorization components such as SecurityFlowExecutionListener, request authorization, or method security.
 
-## 3. Ranh giới bảo mật trong một request Spring Web Flow
+## 3. Security Boundaries in a Spring Web Flow Request
 
-Trong ứng dụng Servlet/Spring MVC, request đi qua Spring Security filter chain trước khi tới DispatcherServlet. FlowHandlerAdapter và FlowExecutor xử lý flow bên trong DispatcherServlet. SecurityFlowExecutionListener có thể phát hiện người dùng không có quyền trong quá trình flow chạy.
+In Servlet/Spring MVC applications, requests traverse the Spring Security filter chain before reaching DispatcherServlet. FlowHandlerAdapter and FlowExecutor handle the flow inside DispatcherServlet. SecurityFlowExecutionListener detects insufficient permissions while the flow runs.
 
 ~~~mermaid
 sequenceDiagram
@@ -91,38 +90,38 @@ sequenceDiagram
     participant L as SecurityFlowExecutionListener
 
     B->>F: POST flow execution URL + event
-    F->>F: ExceptionTranslationFilter bọc downstream chain
-    F->>M: Tiếp tục request
-    M->>A: Chọn FlowHandlerAdapter
+    F->>F: ExceptionTranslationFilter wraps downstream chain
+    F->>M: Continue request
+    M->>A: Select FlowHandlerAdapter
     A->>E: Resume flow execution
-    E->>L: Kiểm tra state / transition
+    E->>L: Check state / transition
     L--xE: AccessDeniedException
-    E--xA: Exception truyền ra
-    A--xM: Không đổi thành event nghiệp vụ
-    M--xF: Exception thoát khỏi downstream chain
-    F->>F: ExceptionTranslationFilter phân loại Authentication
-    F-->>B: Login/401 hoặc 403
+    E--xA: Exception propagates out
+    A--xM: Do not turn into business event
+    M--xF: Exception exits downstream chain
+    F->>F: ExceptionTranslationFilter classifies Authentication
+    F-->>B: Login/401 or 403
 ~~~
 
-Đây là luồng khái niệm. Cấu hình servlet, filter chain, adapter và exception resolver thực tế của ứng dụng quyết định chi tiết tích hợp. Điều cần giữ là **exception phải đi tới cơ chế xử lý bảo mật đang bao quanh request**.
+This is a conceptual flow. Your application's actual servlet, filter chain, adapter, and exception resolver configurations determine integration specifics. What must hold true is that **the exception reaches the security handling mechanism wrapping the request**.
 
-### 3.1. Vì sao “để exception đi lên” quan trọng?
+### 3.1. Why "Letting the Exception Propagate" Matters
 
-Spring Web Flow Reference Guide mô tả rõ rằng khi truy cập một phần flow bị từ chối, AccessDeniedException được ném ra và sau đó Spring Security xử lý. Tài liệu nhấn mạnh exception phải được phép đi lên execution stack mà không bị chặn; nếu không, người dùng có thể không được yêu cầu đăng nhập hoặc không nhận được phản hồi bảo mật đúng.
+The Spring Web Flow Reference Guide explicitly explains that when access to part of a flow is denied, AccessDeniedException is thrown and then handled by Spring Security. The guide emphasizes the exception must be allowed to travel up the execution stack unblocked; otherwise, the user may never be prompted to log in or may not receive the right security response.
 
-Một flow không nên tự quyết định rằng mọi lỗi quyền đều là một nhánh nghiệp vụ thông thường. Flow có thể cung cấp state và transition, nhưng quyết định cuối cùng về login/access denied thuộc về ranh giới bảo mật.
+A flow should not unilaterally decide that every permission error is just a normal business branch. Flows provide states and transitions, while final decisions on login/access denial belong to the security boundary.
 
-## 4. SecurityFlowExecutionListener phát hiện quyền ở đâu?
+## 4. Where Does SecurityFlowExecutionListener Check Permissions?
 
-Flow definition có thể khai báo secured rule ở ba vị trí:
+A flow definition can declare secured rules in three places:
 
-- Flow: kiểm tra quyền trước khi bắt đầu flow session.
-- State: kiểm tra quyền trước khi vào state.
-- Transition: kiểm tra quyền trước khi transition được thực hiện.
+- Flow: checks permissions before starting a flow session.
+- State: checks permissions before entering a state.
+- Transition: checks permissions before executing a transition.
 
-Các kiểm tra này được thực thi bởi **SecurityFlowExecutionListener** gắn với FlowExecutor.
+These checks are enforced by **SecurityFlowExecutionListener** attached to FlowExecutor.
 
-Ví dụ flow:
+Flow example:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -150,19 +149,19 @@ Ví dụ flow:
 </flow>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Người dùng phải có ROLE_USER để bắt đầu flow.
-- Người dùng phải có ROLE_MANAGER để vào review.
-- Người dùng phải có ROLE_APPROVER để thực hiện approve.
+- The user must hold ROLE_USER to start the flow.
+- The user must hold ROLE_MANAGER to enter `review`.
+- The user must hold ROLE_APPROVER to execute `approve`.
 
-Nếu thiếu quyền ở bất kỳ điểm nào, listener ném AccessDeniedException. Nó không tự chuyển người dùng tới một state business-error.
+If permissions are missing at any point, the listener throws AccessDeniedException. It does not redirect the user to a business-error state on its own.
 
-Trong transition approve, action gọi service được đặt sau secured rule. Listener kiểm tra quyền transition trước khi action được thực hiện; nếu thiếu ROLE_APPROVER, service approve không được gọi.
+In the `approve` transition, the service action is placed after the secured rule. The listener verifies transition permission before the action runs; without ROLE_APPROVER, `bookingService.approve` is not invoked.
 
-### 4.1. Đăng ký listener với FlowExecutor
+### 4.1. Registering the Listener with FlowExecutor
 
-Nếu flow có secured elements nhưng listener không được gắn vào executor, các rule đó không được xử lý như mong muốn.
+If a flow contains secured elements but the listener is not attached to the executor, those rules will not be processed as intended.
 
 ~~~xml
 <webflow:flow-executor id="flowExecutor"
@@ -176,25 +175,25 @@ Nếu flow có secured elements nhưng listener không được gắn vào execu
       class="org.springframework.webflow.security.SecurityFlowExecutionListener"/>
 ~~~
 
-Phải bảo đảm FlowHandlerAdapter đang dùng đúng FlowExecutor có listener này. Nếu ứng dụng có nhiều executor hoặc nhiều DispatcherServlet, việc khai báo listener ở một executor không bảo vệ những flow đang chạy qua executor khác.
+Ensure FlowHandlerAdapter uses the exact FlowExecutor carrying this listener. If the application has multiple executors or multiple DispatcherServlets, registering the listener on one executor does not protect flows running under another executor.
 
-Về khác biệt phiên bản: các cấu hình Spring Web Flow 2.x thường dùng AccessDecisionManager; từ SWF 3.0.1, API AccessDecisionManager trên listener được đánh dấu deprecated để chuyển sang AuthorizationManager thông qua authorizationManagerInitializer. Hãy dùng API khớp phiên bản dependency thực tế. Khác biệt này thay đổi cách tạo quyết định quyền, không thay đổi yêu cầu để AccessDeniedException tiếp tục đi lên tới Spring Security.
+Regarding version differences: Spring Web Flow 2.x configurations typically used AccessDecisionManager; since SWF 3.0.1, the AccessDecisionManager APIs on the listener are deprecated in favor of AuthorizationManager via authorizationManagerInitializer. Use the API matching your actual dependency version. This difference changes how permission decisions are evaluated, not the requirement that AccessDeniedException propagate up to Spring Security.
 
-### 4.2. Các callback của listener
+### 4.2. Listener Callbacks
 
-API SecurityFlowExecutionListener cho biết listener thực hiện kiểm tra tại những thời điểm chính:
+The SecurityFlowExecutionListener API performs checks at key lifecycle points:
 
-| Callback | Thời điểm | Ý nghĩa |
+| Callback | Timing | Meaning |
 |---|---|---|
-| sessionCreating | Trước khi tạo flow session mới | Kiểm tra quyền ở cấp flow |
-| stateEntering | Sau khi transition được match, trước khi vào state | Kiểm tra quyền của state đích |
-| transitionExecuting | Khi transition được match, trước khi thực hiện | Kiểm tra quyền của transition |
+| sessionCreating | Before creating a new flow session | Flow-level permission check |
+| stateEntering | After transition matched, before entering state | Target state permission check |
+| transitionExecuting | When transition matched, before execution | Transition permission check |
 
-Nếu stateEntering hoặc transitionExecuting từ chối quyền, transition tương ứng không được thực hiện. Không nên bắt exception rồi tiếp tục chạy action hoặc ghi dữ liệu như thể quyền đã được cấp.
+If `stateEntering` or `transitionExecuting` denies permission, the corresponding transition is not executed. Never catch the exception and proceed to run actions or write data as if permission had been granted.
 
-## 5. Spring Security là nơi chuyển AccessDenied thành HTTP response
+## 5. Spring Security Converts AccessDenied into HTTP Responses
 
-Một cấu hình Spring Security hiện đại có thể khai báo URL flow được bảo vệ và trang từ chối:
+A modern Spring Security configuration can declare protected flow URLs and a denial page:
 
 ~~~java
 @Configuration
@@ -228,18 +227,18 @@ public class SecurityConfiguration {
 }
 ~~~
 
-Ví dụ dùng SecurityFilterChain và authorizeHttpRequests của Spring Security hiện đại. Cần có controller/view login và access-denied tương ứng. Nếu flow URL của ứng dụng không nằm dưới /booking/**, hãy điều chỉnh matcher theo URL mà filter chain thực sự nhận.
+This example uses modern Spring Security's `SecurityFilterChain` and `authorizeHttpRequests`. Corresponding login and access-denied controllers/views are required. If your app's flow URLs do not sit under `/booking/**`, adjust matchers to the URLs the filter chain actually receives.
 
-Trang /access-denied phải được phép truy cập công khai; nếu không, việc chuyển tới trang này có thể tạo vòng lặp từ chối. Không redirect trở lại chính flow/state đang bị bảo vệ.
+The `/access-denied` page must be publicly accessible; otherwise forwarding to it can cause a denial loop. Never redirect back to the exact protected flow/state being denied.
 
-### 5.1. AccessDeniedHandler và AuthenticationEntryPoint
+### 5.1. AccessDeniedHandler and AuthenticationEntryPoint
 
-Hai thành phần có trách nhiệm khác nhau:
+These two components have distinct responsibilities:
 
-- **AuthenticationEntryPoint** bắt đầu quá trình xác thực, chẳng hạn redirect tới login hoặc gửi WWW-Authenticate.
-- **AccessDeniedHandler** xử lý trường hợp người dùng đã xác thực nhưng không đủ quyền.
+- **AuthenticationEntryPoint** begins the authentication process, such as redirecting to login or sending `WWW-Authenticate`.
+- **AccessDeniedHandler** handles cases where the user is already authenticated but lacks sufficient permissions.
 
-Ví dụ custom AccessDeniedHandler trả 403 cho API:
+Example custom AccessDeniedHandler returning 403 for an API:
 
 ~~~java
 @Bean
@@ -260,20 +259,20 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Đây là ví dụ rút gọn; ứng dụng cần cấu hình authentication mechanism và CSRF phù hợp với loại client. Nếu API dùng bearer token, authentication entry point thường trả 401 theo hợp đồng API. Nếu người dùng đã xác thực nhưng bị từ chối, AccessDeniedHandler trả 403.
+This is an abbreviated example; the application must configure authentication mechanisms and CSRF suited to its client type. If an API uses bearer tokens, the authentication entry point typically returns 401 per API contract. If authenticated yet denied, AccessDeniedHandler returns 403.
 
-### 5.2. Không mặc định mọi AccessDenied đều là yêu cầu login
+### 5.2. Do Not Assume Every AccessDenied Requires Login
 
-Tài liệu Spring Web Flow nói exception được Spring Security xử lý để người dùng có thể được yêu cầu xác thực. Trong Spring Security Servlet hiện đại, filter còn phân biệt anonymous với authenticated:
+Spring Web Flow documentation notes that Spring Security handles the exception so the user can be prompted to authenticate. In modern Servlet Spring Security, the filter further distinguishes anonymous from authenticated users:
 
-- Anonymous bị từ chối: gọi AuthenticationEntryPoint.
-- Đã xác thực nhưng thiếu quyền: gọi AccessDeniedHandler.
+- Anonymous denied: invokes AuthenticationEntryPoint.
+- Authenticated but missing permission: invokes AccessDeniedHandler.
 
-Vì vậy, đừng redirect mọi người dùng bị từ chối tới login. Một tài khoản đã đăng nhập nhưng không có quyền APPROVER cần nhận phản hồi 403 hoặc trang access-denied phù hợp.
+Therefore, do not redirect every denied user to login. A logged-in account lacking APPROVER permission should receive a 403 response or an appropriate access-denied page.
 
-## 6. Những cách vô tình nuốt AccessDeniedException trong action
+## 6. Ways Actions Accidentally Swallow AccessDeniedException
 
-Một lỗi thường gặp là action bắt mọi exception để flow luôn có thể đi tới state lỗi:
+A common mistake is catching all exceptions in an action so the flow always reaches an error state:
 
 ~~~java
 public String approve(BookingDraft draft) {
@@ -286,9 +285,9 @@ public String approve(BookingDraft draft) {
 }
 ~~~
 
-Đoạn code này bắt cả AccessDeniedException, vì exception này là runtime exception. Flow nhận event error và tiếp tục theo transition bình thường. Spring Security không còn nhận được exception gốc để áp dụng AuthenticationEntryPoint hoặc AccessDeniedHandler.
+This code catches AccessDeniedException too, because it is a runtime exception. The flow receives the `error` event and follows normal transitions. Spring Security never receives the original exception to invoke AuthenticationEntryPoint or AccessDeniedHandler.
 
-Cách tốt hơn là chỉ bắt những lỗi nghiệp vụ mà flow có thể xử lý:
+A better approach is catching only business exceptions the flow can handle:
 
 ~~~java
 public String approve(BookingDraft draft) {
@@ -301,11 +300,11 @@ public String approve(BookingDraft draft) {
 }
 ~~~
 
-Nếu booking conflict là một kết quả nghiệp vụ dự kiến, flow có thể khai báo transition conflict tới state review-again. AccessDeniedException không bị bắt nên tiếp tục lan ra ngoài.
+If a booking conflict is an expected business outcome, the flow can declare a `conflict` transition to a `review-again` state. AccessDeniedException is uncaught and continues propagating outward.
 
-### 6.1. Nếu cần catch RuntimeException thì phải rethrow security exception
+### 6.1. If You Must Catch RuntimeException, Rethrow Security Exceptions
 
-Tốt nhất là không dùng catch-all quanh lời gọi service. Nếu một adapter bắt buộc phải bắt rộng để ghi log hoặc bổ sung ngữ cảnh, phải bảo toàn exception bảo mật:
+Best practice is avoiding catch-all blocks around service calls. If an adapter truly must catch broadly for logging or adding context, preserve security exceptions:
 
 ~~~java
 try {
@@ -318,21 +317,21 @@ try {
 }
 ~~~
 
-Không chuyển AccessDeniedException thành:
+Never convert AccessDeniedException into:
 
-- Một event như denied hoặc error.
-- Một message validation trong MessageContext.
-- Một biến trong flashScope rồi render lại form.
-- Một giá trị false hoặc null mà flow hiểu là action đã chạy xong.
-- Một response 200 có nội dung “không có quyền” nếu chính sách ứng dụng yêu cầu Spring Security xử lý ở filter boundary.
+- An event like `denied` or `error`.
+- A validation message in MessageContext.
+- A `flashScope` variable followed by re-rendering the form.
+- A `false` or `null` return value that the flow interprets as action completion.
+- An HTTP 200 response saying "unauthorized" if application policy expects Spring Security to handle it at the filter boundary.
 
-## 7. Không map AccessDeniedException sang state phục hồi
+## 7. Do Not Map AccessDeniedException to a Recovery State
 
-Spring Web Flow có **FlowExecutionExceptionHandler** để xử lý một số exception runtime bên trong active flow execution. Đây là cơ chế điều khiển flow: handler có thể chuyển execution tới state khác.
+Spring Web Flow provides **FlowExecutionExceptionHandler** to handle certain runtime exceptions inside an active flow execution. This is a flow control mechanism: handlers can transition execution to another state.
 
-AccessDeniedException có ý nghĩa bảo mật. Không dùng exception handler để biến nó thành một transition nghiệp vụ.
+AccessDeniedException carries security semantics. Do not use an exception handler to turn it into a business transition.
 
-Ví dụ mapping phù hợp cho lỗi nghiệp vụ đã xác định:
+Example suitable mapping for a specific business error:
 
 ~~~java
 @Bean
@@ -342,27 +341,27 @@ FlowExecutionExceptionHandler bookingExceptionHandler() {
 }
 ~~~
 
-Không thêm mapping rộng như:
+Do not add broad mappings such as:
 
 ~~~java
-// Không dùng mapping rộng để bắt mọi lỗi:
+// Do not use broad mappings to catch everything:
 handler.add(RuntimeException.class, "technicalError");
 handler.add(Exception.class, "technicalError");
 ~~~
 
-AccessDeniedException là một runtime exception. Mapping tới RuntimeException có thể bắt luôn lỗi quyền và chuyển nó sang technicalError. Khi đó Spring Security không nhận được exception để xử lý.
+AccessDeniedException is a runtime exception. Mapping `RuntimeException` can intercept permission errors and send them to `technicalError`. Spring Security then never receives the exception.
 
-### 7.1. TransitionExecutingFlowExecutionExceptionHandler có thể xét cause chain
+### 7.1. TransitionExecutingFlowExecutionExceptionHandler May Inspect Cause Chains
 
-Built-in TransitionExecutingFlowExecutionExceptionHandler ánh xạ exception class tới state đích và có thể tìm nguyên nhân trong cause chain. Vì vậy, mapping một lớp cha rộng có thể bắt exception bảo mật nằm bên trong exception được bọc.
+The built-in TransitionExecutingFlowExecutionExceptionHandler maps exception classes to target states and may search causes along the cause chain. Consequently, mapping a broad parent class can catch a wrapped security exception.
 
-Chỉ map các exception nghiệp vụ cụ thể có state phục hồi an toàn. Không map AccessDeniedException, RuntimeException, Exception hoặc Throwable vào state lỗi chung.
+Only map specific business exceptions that have safe recovery states. Never map AccessDeniedException, RuntimeException, Exception, or Throwable to a generic error state.
 
-### 7.2. Custom FlowExecutionExceptionHandler cần loại trừ lỗi bảo mật
+### 7.2. Custom FlowExecutionExceptionHandler Must Exclude Security Errors
 
-Nếu custom handler nhận FlowExecutionException và tự xét cause chain, cần bảo đảm nó không nhận exception có nguyên nhân là AccessDeniedException.
+If a custom handler receives FlowExecutionException and inspects the cause chain itself, ensure it rejects exceptions caused by AccessDeniedException.
 
-Ví dụ đoạn logic trong phương thức canHandle:
+Example logic inside `canHandle`:
 
 ~~~java
 private boolean hasCause(
@@ -396,23 +395,23 @@ public boolean canHandle(FlowExecutionException exception) {
 }
 ~~~
 
-Đây là phần minh họa cho điều kiện chọn exception; implementation đầy đủ vẫn phải cung cấp handle theo hợp đồng FlowExecutionExceptionHandler và thực hiện transition hợp lệ cho exception mà nó nhận. Cần kiểm tra các handler khác trong cùng state để không có một handler catch-all phía sau nhận lại exception bảo mật.
+This illustrates exception selection criteria; a full implementation must also implement `handle` per the FlowExecutionExceptionHandler contract and execute a valid transition for accepted exceptions. Check other handlers in the same state so no trailing catch-all handler intercepts security exceptions.
 
-## 8. Không chuyển AccessDenied thành lỗi validation hoặc business result
+## 8. Do Not Turn AccessDenied into Validation Errors or Business Results
 
-Lỗi validation và lỗi authorization có ý nghĩa khác nhau:
+Validation errors and authorization errors mean different things:
 
-| Tình huống | Ví dụ | Cách xử lý |
+| Situation | Example | Handling |
 |---|---|---|
-| Validation | Email sai định dạng | Giữ view-state, gắn lỗi vào field |
-| Business rule | Booking đã bị hủy nên không thể duyệt | Event nghiệp vụ hoặc state giải thích |
-| Authorization | Người dùng thiếu ROLE_APPROVER | AccessDeniedException đi tới Spring Security |
-| Authentication | Chưa đăng nhập | AuthenticationEntryPoint |
-| Hạ tầng | Database timeout | Error/recovery policy riêng |
+| Validation | Malformed email | Stay on view-state, attach field error |
+| Business rule | Booking already canceled so cannot approve | Business event or explanatory state |
+| Authorization | User lacks ROLE_APPROVER | AccessDeniedException propagates to Spring Security |
+| Authentication | Not logged in | AuthenticationEntryPoint |
+| Infrastructure | Database timeout | Separate error/recovery policy |
 
-Ví dụ “booking đã hết hạn nên không thể xác nhận” có thể là một business outcome. Nhưng “người dùng không được phép xác nhận booking của tenant khác” là authorization denial. Không gộp hai tình huống chỉ vì giao diện đều có thể hiển thị một thông báo.
+For instance, "booking expired so cannot be confirmed" can be a business outcome. By contrast, "user is not allowed to confirm another tenant's booking" is an authorization denial. Never merge the two just because the UI might display a message for both.
 
-Nếu service dùng method security:
+If the service uses method security:
 
 ~~~java
 @Service
@@ -433,19 +432,19 @@ public class BookingService {
 }
 ~~~
 
-Khi thiếu authority, method security có thể ném AccessDeniedException trước khi thân phương thức chạy. Nếu action bắt RuntimeException rồi trả event error, nó sẽ vô tình nuốt quyết định từ method security.
+When authority is missing, method security may throw AccessDeniedException before the method body runs. If the action catches RuntimeException and returns an `error` event, it silently swallows the method security decision.
 
-Ví dụ dùng @PreAuthorize cần bật method security bằng @EnableMethodSecurity trong cấu hình ứng dụng. Quyền ở cấp phương thức bổ sung cho flow security, đặc biệt khi cùng service được gọi từ nhiều entry point khác nhau.
+Using `@PreAuthorize` requires enabling method security via `@EnableMethodSecurity` in the application configuration. Method-level permissions complement flow security, especially when the same service is invoked from multiple entry points.
 
-Service cũng cần kiểm tra quyền trên tài nguyên cụ thể, như owner, tenant và trạng thái bản ghi. Nhưng khi chính sách từ chối, exception vẫn phải được truyền ra ngoài theo ranh giới bảo mật.
+The service must also check resource-specific permissions such as owner, tenant, and record status. When policy denies access, the exception must still propagate outward across the security boundary.
 
-## 9. Cẩn thận với @ControllerAdvice và HandlerExceptionResolver
+## 9. Watch Out for `@ControllerAdvice` and HandlerExceptionResolver
 
-Spring MVC có cơ chế xử lý exception riêng, chẳng hạn @ExceptionHandler, @ControllerAdvice và HandlerExceptionResolver. Những cơ chế này chạy bên trong DispatcherServlet.
+Spring MVC has its own exception handling mechanisms, such as `@ExceptionHandler`, `@ControllerAdvice`, and `HandlerExceptionResolver`. These run inside DispatcherServlet.
 
-Nếu một @ControllerAdvice bắt AccessDeniedException và trả về view lỗi bình thường, DispatcherServlet đã xử lý exception. ExceptionTranslationFilter bên ngoài có thể không còn nhận được exception để gọi AccessDeniedHandler.
+If a `@ControllerAdvice` catches AccessDeniedException and returns a normal error view, DispatcherServlet has already handled the exception. The outer ExceptionTranslationFilter may no longer receive the exception to call AccessDeniedHandler.
 
-Ví dụ cần tránh nếu ứng dụng muốn Spring Security xử lý tập trung:
+Example to avoid if the app wants centralized Spring Security handling:
 
 ~~~java
 @ExceptionHandler(AccessDeniedException.class)
@@ -454,83 +453,83 @@ public ModelAndView handleDenied(AccessDeniedException exception) {
 }
 ~~~
 
-Đoạn này có thể tạo response từ Spring MVC và bỏ qua chính sách AccessDeniedHandler đã cấu hình.
+This snippet can generate a Spring MVC response and bypass the configured AccessDeniedHandler policy.
 
-Các nguyên tắc:
+Principles:
 
-- Không bắt AccessDeniedException trong global MVC advice chỉ để trả HTTP 200.
-- Không đưa người dùng tới state lỗi của flow.
-- Không để handler tổng quát bắt exception bảo mật rồi ghi response thành công.
-- Để Spring Security AccessDeniedHandler chịu trách nhiệm nếu muốn dùng chính sách từ chối tập trung.
-- Nếu ứng dụng thật sự cần xử lý ở MVC, phải chủ động bảo đảm response vẫn có semantics bảo mật đúng và kiểm thử toàn bộ đường đi; không đồng thời để nhiều tầng cạnh tranh quyền sở hữu response.
+- Never catch AccessDeniedException in global MVC advice only to return HTTP 200.
+- Never route the user to a flow error state.
+- Never let a generic handler catch security exceptions and write a success response.
+- Let Spring Security's AccessDeniedHandler handle it if you want centralized denial policies.
+- If the app genuinely needs MVC-level handling, actively ensure the response preserves proper security semantics and test the entire path; never leave multiple layers competing for response ownership.
 
-Tương tự, custom servlet filter hoặc interceptor không nên bắt mọi exception từ downstream rồi đổi thành response chung. Một filter catch-all có thể chặn exception trước khi nó tới ExceptionTranslationFilter tùy vị trí filter trong chain.
+Similarly, custom servlet filters or interceptors must not catch all downstream exceptions and turn them into generic responses. A catch-all filter can block exceptions before they reach ExceptionTranslationFilter depending on filter chain order.
 
-## 10. Trang access-denied không nên khởi động lại flow bị từ chối
+## 10. Access-Denied Pages Should Not Restart the Denied Flow
 
-Một cách xử lý sai là redirect người dùng tới chính flow đang bị bảo vệ, hoặc tạo một flow execution mới với hy vọng state khác sẽ hiển thị thông báo.
+A faulty pattern is redirecting the user back to the exact protected flow, or starting a new flow execution hoping a different state will display the message.
 
-Ví dụ:
+Example:
 
 ~~~text
 /booking/review
     ↓ AccessDeniedException
 redirect /booking
-    ↓ flow lại kiểm tra quyền
+    ↓ flow checks permissions again
     ↓ AccessDeniedException
 redirect /booking
-    ↓ lặp vô hạn
+    ↓ infinite loop
 ~~~
 
-Trang access-denied nên là một endpoint độc lập, không cần vào flow bị từ chối. Nó có thể:
+The access-denied page should be an independent endpoint that does not enter the denied flow. It can:
 
-- Trả HTTP 403.
-- Hiển thị hướng dẫn liên hệ quản trị viên.
-- Cung cấp correlation ID để hỗ trợ tra cứu.
-- Cho phép người dùng quay về trang an toàn hoặc dashboard.
+- Return HTTP 403.
+- Display instructions for contacting an administrator.
+- Provide a correlation ID for support lookup.
+- Let the user return to a safe page or dashboard.
 
-Trang login và access-denied phải được phép truy cập theo URL security rules. Không để trang lỗi yêu cầu chính role vừa bị từ chối.
+Login and access-denied pages must be permitted by URL security rules. Never require the very role that was just denied to view the error page.
 
-### 10.1. Không tiết lộ thông tin nhạy cảm
+### 10.1. Do Not Leak Sensitive Information
 
-Không đưa vào trang lỗi:
+Never expose on the error page:
 
-- Tên role nội bộ hoặc toàn bộ danh sách authority.
-- Chi tiết policy hoặc tenant của người khác.
-- Stack trace hoặc tên lớp exception.
-- Dữ liệu booking mà người dùng không được phép xem.
-- Execution key, session ID hoặc token.
+- Internal role names or full authority lists.
+- Policy details or another user's tenant.
+- Stack traces or exception class names.
+- Booking data the user is not permitted to view.
+- Execution keys, session IDs, or tokens.
 
-Có thể hiển thị thông báo chung như “Bạn không có quyền thực hiện thao tác này” và correlation ID. Log nội bộ ghi đủ thông tin để điều tra theo chính sách, nhưng không ghi token/cookie hoặc dữ liệu không cần thiết.
+Display a generic message such as "You do not have permission to perform this action" along with a correlation ID. Internal logs can record enough detail for investigation per policy, without logging tokens/cookies or unnecessary data.
 
-## 11. Khi quyền bị từ chối, flow và nghiệp vụ phải dừng ở đâu?
+## 11. When Denied, Where Must the Flow and Business Logic Stop?
 
-Khi transition approve bị từ chối bởi secured rule, flow không được thực hiện transition đó. Nếu service authorization từ chối trong lúc action gọi service, action cũng không được biến exception thành success hoặc tiếp tục side effect.
+When the `approve` transition is denied by a secured rule, the flow must not execute that transition. If service authorization denies during an action's service call, the action must likewise never turn the exception into success or continue side effects.
 
-Một thiết kế đúng cần xác nhận:
+A proper design ensures:
 
-1. Security rule từ chối trước khi action đặc quyền được chạy, nếu rule nằm ở transition.
-2. Nếu service có object-level authorization, service kiểm tra quyền trước khi ghi.
-3. Không có event success hoặc business-error giả được phát ra sau khi bị từ chối.
-4. Không có bản ghi, notification hoặc external side effect được tạo.
-5. Spring Security nhận exception và tạo response theo authentication hiện tại.
+1. Security rules deny before privileged actions run, if the rule sits on the transition.
+2. When services enforce object-level authorization, the service verifies permissions before writing.
+3. No fake `success` or `business-error` event is emitted after denial.
+4. No record, notification, or external side effect is created.
+5. Spring Security receives the exception and generates a response matching current authentication.
 
-**Không dựa vào việc flow execution đã tồn tại để kết luận người dùng có quyền tiếp tục.** Role có thể bị thu hồi giữa hai request; listener kiểm tra ở các điểm được bảo vệ, còn service phải xác minh quyền trên tài nguyên trước side effect.
+**Never infer from an existing flow execution that the user retains permission to continue.** Roles can be revoked between requests; the listener checks at secured points, while the service must verify resource permissions before side effects.
 
-## 12. Kiểm thử: chứng minh exception đi tới Spring Security
+## 12. Testing: Proving Exceptions Reach Spring Security
 
-Một unit test cho service hoặc flow action chưa đủ. Cần integration test có cả:
+A unit test on a service or flow action is insufficient. You need integration tests including:
 
 - Spring Security filter chain.
-- FlowDefinitionRegistry và FlowExecutor thật của ứng dụng.
-- SecurityFlowExecutionListener gắn đúng executor.
-- FlowHandlerMapping và FlowHandlerAdapter.
-- Authentication/authorities trong SecurityContext.
-- AccessDeniedHandler hoặc AuthenticationEntryPoint thực tế.
+- Application's real FlowDefinitionRegistry and FlowExecutor.
+- SecurityFlowExecutionListener attached to the right executor.
+- FlowHandlerMapping and FlowHandlerAdapter.
+- Authentication/authorities in SecurityContext.
+- Real AccessDeniedHandler or AuthenticationEntryPoint.
 
-### 12.1. Test anonymous bị từ chối khi bắt đầu flow
+### 12.1. Testing Anonymous Denial at Flow Start
 
-Với form login, request anonymous tới URL được bảo vệ thường được redirect tới login:
+With form login, anonymous requests to a protected URL typically redirect to login:
 
 ~~~java
 @SpringBootTest
@@ -549,26 +548,26 @@ class BookingFlowSecurityIT {
 }
 ~~~
 
-Ví dụ giả định ứng dụng dùng form login và entry point redirect tới /login. Nếu ứng dụng là REST API hoặc dùng HTTP Basic/Bearer, kết quả có thể là 401 thay vì redirect.
+This example assumes form login and an entry point redirecting to `/login`. If the app is a REST API or uses HTTP Basic/Bearer, the result may be 401 instead of a redirect.
 
-### 12.2. Test người đã đăng nhập nhưng thiếu quyền vào state
+### 12.2. Testing Authenticated User Lacking State Permission
 
-Giả sử flow yêu cầu ROLE_USER ở root và ROLE_MANAGER ở state review. Người có ROLE_USER nhưng không có ROLE_MANAGER có thể bắt đầu flow nhưng bị từ chối khi transition vào review.
+Suppose a flow requires ROLE_USER at the root and ROLE_MANAGER on the `review` state. A user with ROLE_USER but without ROLE_MANAGER can start the flow, yet is denied when transitioning into `review`.
 
-Kịch bản test:
+Test scenario:
 
-1. GET entry URL của flow bằng người dùng ROLE_USER.
-2. Đọc flow execution URL từ response/view.
-3. POST event next bằng cùng session và CSRF token hợp lệ.
-4. Xác nhận response bị từ chối theo cấu hình, thường là 403.
-5. Xác nhận flow không render review.
-6. Xác nhận không có action review đặc quyền nào được gọi.
+1. GET the flow entry URL as a ROLE_USER user.
+2. Read the flow execution URL from the response/view.
+3. POST the `next` event with the same session and a valid CSRF token.
+4. Verify the response is denied per configuration, typically 403.
+5. Verify the flow does not render `review`.
+6. Verify no privileged `review` action was invoked.
 
-Không hardcode execution key; phải lấy URL do SWF tạo ra.
+Do not hardcode execution keys; extract the URL generated by SWF.
 
-### 12.3. Test transition bị từ chối
+### 12.3. Testing Transition Denial
 
-Người dùng có ROLE_USER và ROLE_MANAGER nhưng thiếu ROLE_APPROVER. Họ được vào review nhưng không được approve.
+The user holds ROLE_USER and ROLE_MANAGER but lacks ROLE_APPROVER. They can enter `review` but cannot approve.
 
 ~~~java
 @Test
@@ -604,133 +603,133 @@ void managerWithoutApproverCannotApprove() throws Exception {
 }
 ~~~
 
-Đây là khung integration test; helper flowExecutionUrlFrom phải đọc URL execution được render bởi view thật của ứng dụng. Tên event và đường dẫn cần khớp flow definition. Test phải nạp filter chain và security listener thật; không mock bỏ qua tầng đang cần kiểm tra.
+This is an integration test skeleton; the helper `flowExecutionUrlFrom` must parse the execution URL rendered by the app's real view. Event names and paths must match the flow definition. The test must load the real filter chain and security listener; do not mock away the layer being verified.
 
-### 12.4. Kiểm tra không có side effect
+### 12.4. Verifying Zero Side Effects
 
-Ngoài status code, cần xác nhận:
+Beyond status codes, verify:
 
-- Service approve không được gọi nếu transition-level secured rule từ chối trước action.
-- Nếu service-level authorization từ chối, transaction không ghi dữ liệu.
-- Booking vẫn ở trạng thái cũ.
-- Không có email, message broker event hoặc notification thành công.
-- Flow không chuyển tới state approved hay technicalError.
-- AccessDeniedHandler được gọi đúng một lần theo chính sách ứng dụng.
+- `bookingService.approve` is never called if a transition-level secured rule denies before the action.
+- If service-level authorization denies, the transaction writes nothing.
+- The booking remains in its prior status.
+- No emails, message broker events, or success notifications are sent.
+- The flow does not transition to `approved` or `technicalError`.
+- AccessDeniedHandler is invoked exactly once per application policy.
 
-Một response 403 nhưng database vẫn có bản ghi đã duyệt là lỗi nghiêm trọng. Kiểm thử phải quan sát cả HTTP và dữ liệu nghiệp vụ.
+Returning 403 while the database still ends up with an approved record is a critical bug. Tests must observe both HTTP responses and business data.
 
-### 12.5. Test catch-all không nuốt exception
+### 12.5. Testing That Catch-All Handlers Do Not Swallow Exceptions
 
-Nếu ứng dụng có custom action hoặc FlowExecutionExceptionHandler, tạo test để xác nhận:
+If the app has custom actions or FlowExecutionExceptionHandlers, write tests confirming:
 
-- AccessDeniedException không bị đổi thành event error.
-- Handler nghiệp vụ không nhận exception có cause là AccessDeniedException.
-- Exception không bị chuyển thành state technicalError.
-- Spring Security vẫn tạo phản hồi 403 hoặc yêu cầu login.
+- AccessDeniedException is not converted into an `error` event.
+- Business handlers do not accept exceptions caused by AccessDeniedException.
+- Exceptions are not routed to a `technicalError` state.
+- Spring Security still produces a 403 response or login challenge.
 
-## 13. Chẩn đoán khi AccessDenied không tới đúng nơi
+## 13. Diagnosing When AccessDenied Does Not Reach the Right Place
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Bị đưa tới state technicalError thay vì 403 | Action hoặc FlowExecutionExceptionHandler bắt quá rộng | Tìm catch Exception/RuntimeException và mapping catch-all |
-| Anonymous thấy trang lỗi 500 | Exception bị bọc hoặc bị MVC resolver xử lý sai | Kiểm tra stack trace và exception chain |
-| Người đã login bị redirect login liên tục | AccessDenied bị nhầm với authentication hoặc access-denied page không public | Kiểm tra AuthenticationTrustResolver, entry point và URL rules |
-| Người thiếu role vẫn vào được state | SecurityFlowExecutionListener chưa gắn đúng executor | Kiểm tra FlowHandlerAdapter đang dùng executor nào |
-| Có secured nhưng không có 403 | Một lớp đã bắt/đổi exception trước khi filter xử lý | Kiểm tra action, handler, ControllerAdvice và servlet filter |
-| AccessDeniedHandler không chạy | ExceptionTranslationFilter không nhận exception hoặc request không nằm trong filter chain | Kiểm tra filter chain, servlet mapping và exception resolver |
-| Response 403 nhưng action vẫn ghi dữ liệu | Side effect xảy ra trước authorization hoặc transaction không rollback | Kiểm tra thứ tự authorization/service/transaction |
-| Trang access-denied lặp redirect | Endpoint access-denied cũng bị bảo vệ hoặc redirect về flow bị từ chối | Cho phép trang lỗi và dùng endpoint độc lập |
-| Test pass nhưng runtime không xử lý đúng | Test bỏ qua filter chain hoặc dùng executor khác | Chạy full integration context giống deployment |
+| Routed to `technicalError` instead of 403 | Action or FlowExecutionExceptionHandler catches too broadly | Search for `catch Exception/RuntimeException` and catch-all mappings |
+| Anonymous sees a 500 error page | Exception wrapped or mishandled by MVC resolver | Inspect stack trace and exception chain |
+| Logged-in user stuck in login redirect loop | AccessDenied confused with authentication or access-denied page not public | Check AuthenticationTrustResolver, entry point, and URL rules |
+| User lacking role still enters state | SecurityFlowExecutionListener not attached to right executor | Check which executor FlowHandlerAdapter uses |
+| Has `secured` but no 403 | A layer caught/converted the exception before filter handled it | Check actions, handlers, `@ControllerAdvice`, and servlet filters |
+| AccessDeniedHandler does not run | ExceptionTranslationFilter misses exception or request outside filter chain | Check filter chain, servlet mapping, and exception resolvers |
+| 403 response yet action still writes data | Side effect occurred before authorization or transaction failed to roll back | Check ordering of authorization/service/transaction |
+| Access-denied page loops redirects | Access-denied endpoint also protected or redirects to denied flow | Permit error page and use an independent endpoint |
+| Tests pass but runtime fails | Tests bypass filter chain or use a different executor | Run full integration context matching deployment |
 
-### 13.1. Kiểm tra thứ tự filter
+### 13.1. Checking Filter Order
 
-Spring Security dùng SecurityFilterChain để bao quanh request. ExceptionTranslationFilter phải nằm trong chain đang xử lý flow URL và bao quanh downstream execution. Nếu một custom filter đứng sai vị trí hoặc bắt exception từ downstream, nó có thể ngăn exception tới filter dịch bảo mật.
+Spring Security uses SecurityFilterChain to wrap requests. ExceptionTranslationFilter must be inside the chain handling the flow URL and wrap downstream execution. If a custom filter sits in the wrong order or catches downstream exceptions, it can block exceptions from reaching the security translation filter.
 
-Bật log DEBUG cho Spring Security trong môi trường phát triển để xem filter chain được đăng ký. Không bật log nhạy cảm ở production nếu log có thể chứa request data, cookie hoặc token.
+Enable DEBUG logging for Spring Security in development to inspect registered filter chains. Avoid enabling sensitive logging in production where logs might capture request data, cookies, or tokens.
 
-### 13.2. Kiểm tra exception resolver
+### 13.2. Checking Exception Resolvers
 
-Nếu log cho thấy DispatcherServlet đã resolve AccessDeniedException thành view, ExceptionTranslationFilter có thể không còn nhận được exception. Rà soát @ControllerAdvice, @ExceptionHandler và HandlerExceptionResolver có phạm vi catch-all.
+If logs show DispatcherServlet already resolved AccessDeniedException into a view, ExceptionTranslationFilter may never receive the exception. Audit `@ControllerAdvice`, `@ExceptionHandler`, and `HandlerExceptionResolver` beans with catch-all scope.
 
-### 13.3. Kiểm tra đúng FlowExecutor
+### 13.3. Checking the Right FlowExecutor
 
-Một ứng dụng có thể có nhiều FlowExecutor hoặc nhiều web application context. Đảm bảo executor mà FlowHandlerAdapter sử dụng có SecurityFlowExecutionListener. Không chỉ kiểm tra bean tồn tại; phải xác minh bean đó được gắn vào đúng executor đang phục vụ URL.
+An application may have multiple FlowExecutors or multiple web application contexts. Ensure the executor used by FlowHandlerAdapter has SecurityFlowExecutionListener. Do not just verify the bean exists; verify that bean is wired into the exact executor serving the URL.
 
-## 14. Bài tập thực hành: bảo vệ thao tác approve
+## 14. Hands-On Exercise: Protecting the `approve` Operation
 
-Tạo flow booking gồm details, review và approved.
+Create a `booking` flow consisting of `details`, `review`, and `approved`.
 
-**Chính sách:**
+**Policy:**
 
-- ROLE_USER được bắt đầu flow.
-- ROLE_MANAGER được vào review.
-- ROLE_APPROVER được thực hiện approve.
-- Service chỉ cho phép approver xử lý booking thuộc phạm vi được phân công.
+- ROLE_USER can start the flow.
+- ROLE_MANAGER can enter `review`.
+- ROLE_APPROVER can execute `approve`.
+- The service allows approvers to handle only bookings within their assigned scope.
 
-**Yêu cầu triển khai:**
+**Implementation requirements:**
 
-1. Cấu hình SecurityFilterChain bảo vệ URL booking.
-2. Cấu hình login page và access-denied page được phép truy cập.
-3. Đặt secured rule ở root flow, state review và transition approve.
-4. Gắn SecurityFlowExecutionListener vào FlowExecutor được MVC adapter sử dụng.
-5. Trong action, chỉ bắt BookingConflictException hoặc các business exception cụ thể.
-6. Không bắt AccessDeniedException để trả event denied.
-7. Không map RuntimeException hoặc Exception sang technicalError.
-8. Nếu custom FlowExecutionExceptionHandler xét cause chain, loại trừ AccessDeniedException.
-9. Không để @ControllerAdvice catch-all biến AccessDenied thành response 200.
-10. Viết MockMvc test anonymous, USER thiếu MANAGER, MANAGER thiếu APPROVER và APPROVER hợp lệ.
-11. Gửi trực tiếp event approve để chứng minh server-side transition rule hoạt động.
-12. Xác nhận service không ghi dữ liệu khi quyền bị từ chối.
-13. Xác nhận AccessDeniedHandler trả 403 cho người đã đăng nhập nhưng thiếu quyền.
-14. Xác nhận AuthenticationEntryPoint xử lý anonymous theo chính sách login/API.
+1. Configure SecurityFilterChain to protect the `/booking` URL.
+2. Configure public access to login and access-denied pages.
+3. Place secured rules on the root flow, `review` state, and `approve` transition.
+4. Attach SecurityFlowExecutionListener to the FlowExecutor used by the MVC adapter.
+5. In actions, catch only BookingConflictException or specific business exceptions.
+6. Never catch AccessDeniedException to emit a `denied` event.
+7. Never map RuntimeException or Exception to `technicalError`.
+8. If a custom FlowExecutionExceptionHandler inspects cause chains, exclude AccessDeniedException.
+9. Never let catch-all `@ControllerAdvice` turn AccessDenied into HTTP 200.
+10. Write MockMvc tests for anonymous, USER lacking MANAGER, MANAGER lacking APPROVER, and valid APPROVER.
+11. Send the `approve` event directly to prove server-side transition rules work.
+12. Verify the service writes no data when permission is denied.
+13. Verify AccessDeniedHandler returns 403 for authenticated users lacking permission.
+14. Verify AuthenticationEntryPoint handles anonymous users per login/API policy.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Vì sao AccessDeniedException phải đi ra khỏi flow?** Để Spring Security nhận diện và chuyển nó thành login/401 hoặc access-denied/403 theo Authentication hiện tại.
+**1. Why must AccessDeniedException exit the flow?** So Spring Security can recognize it and translate it into login/401 or access-denied/403 based on the current Authentication.
 
-**2. Người dùng đã đăng nhập nhưng thiếu ROLE_APPROVER thường được xử lý thế nào?** AccessDeniedHandler xử lý, thường trả 403 hoặc trang từ chối.
+**2. How is a logged-in user lacking ROLE_APPROVER typically handled?** AccessDeniedHandler handles it, usually returning 403 or an access-denied page.
 
-**3. Người anonymous bị từ chối ở flow được bảo vệ thì sao?** Spring Security thường gọi AuthenticationEntryPoint để yêu cầu xác thực.
+**3. What happens when an anonymous user is denied at a protected flow?** Spring Security normally invokes AuthenticationEntryPoint to prompt for authentication.
 
-**4. ExceptionTranslationFilter có quyết định người dùng được vào state không?** Không. Nó chuyển exception bảo mật thành HTTP response; quyết định được thực hiện bởi authorization component như SecurityFlowExecutionListener.
+**4. Does ExceptionTranslationFilter decide whether a user can enter a state?** No. It translates security exceptions into HTTP responses; decisions are made by authorization components like SecurityFlowExecutionListener.
 
-**5. Vì sao catch Exception trong action nguy hiểm?** Vì AccessDeniedException là runtime exception và có thể bị đổi thành event nghiệp vụ, khiến Spring Security không nhận được.
+**5. Why is catching `Exception` in an action dangerous?** Because AccessDeniedException is a runtime exception and could be turned into a business event, preventing Spring Security from receiving it.
 
-**6. Có nên map RuntimeException sang technicalError không?** Không. Mapping này có thể bắt cả AccessDeniedException và làm mất ranh giới bảo mật.
+**6. Should RuntimeException be mapped to `technicalError`?** No. That mapping can catch AccessDeniedException and break the security boundary.
 
-**7. FlowExecutionExceptionHandler có thay AccessDeniedHandler không?** Không. Một bên điều khiển exception trong flow execution; một bên xử lý phản hồi bảo mật ở HTTP boundary.
+**7. Does FlowExecutionExceptionHandler replace AccessDeniedHandler?** No. One controls exceptions inside flow execution; the other handles security responses at the HTTP boundary.
 
-**8. Vì sao test cần gửi event trực tiếp?** Vì ẩn nút trên giao diện không bảo vệ transition; người dùng có thể tự gửi request event.
+**8. Why should tests send events directly?** Because hiding a button in the UI does not secure a transition; users can craft event requests themselves.
 
-**9. Nếu @ControllerAdvice bắt AccessDeniedException thì điều gì có thể xảy ra?** Spring MVC có thể resolve exception trước khi nó thoát ra filter chain, khiến AccessDeniedHandler không được gọi.
+**9. What can happen if `@ControllerAdvice` catches AccessDeniedException?** Spring MVC may resolve the exception before it exits to the filter chain, preventing AccessDeniedHandler from running.
 
-**10. Vì sao cần kiểm tra database sau response 403?** Để chắc chắn thao tác bị từ chối không tạo side effect trước khi authorization hoàn tất.
+**10. Why check the database after a 403 response?** To ensure the denied operation produced no side effects before authorization completed.
 
-## 15. Checklist trước khi phát hành
+## 15. Pre-Release Checklist
 
-- [ ] SecurityFilterChain bao phủ đúng URL flow và servlet mapping.
-- [ ] FlowExecutor mà FlowHandlerAdapter sử dụng có SecurityFlowExecutionListener.
-- [ ] Secured rule được đặt đúng ở flow, state và transition.
-- [ ] AccessDeniedException không bị bắt rồi đổi thành event hoặc message thông thường.
-- [ ] Action chỉ bắt business exception cụ thể.
-- [ ] FlowExecutionExceptionHandler không map AccessDeniedException hoặc lớp cha quá rộng.
-- [ ] Custom handler xét cause chain và loại trừ exception bảo mật.
-- [ ] @ControllerAdvice không vô tình resolve AccessDeniedException trước Spring Security.
-- [ ] Custom servlet filter không nuốt exception từ downstream.
-- [ ] Anonymous được chuyển tới AuthenticationEntryPoint theo chính sách.
-- [ ] Người đã xác thực nhưng thiếu quyền được xử lý bởi AccessDeniedHandler.
-- [ ] Trang login và access-denied không bị bảo vệ gây redirect loop.
-- [ ] Không đưa người dùng tới flow state bị từ chối để hiển thị lỗi.
-- [ ] Không lộ stack trace, authority nội bộ, tenant data hoặc execution key.
-- [ ] Service kiểm tra quyền trên tài nguyên trước side effect.
-- [ ] Test bao phủ anonymous, state denial, transition denial và service-level denial.
-- [ ] Test gửi trực tiếp event và xác nhận không có side effect.
-- [ ] Test dùng filter chain, flow executor và listener giống runtime.
-- [ ] Log và audit đủ thông tin điều tra nhưng không chứa token/cookie.
+- [ ] SecurityFilterChain covers exact flow URLs and servlet mappings.
+- [ ] The FlowExecutor used by FlowHandlerAdapter has SecurityFlowExecutionListener.
+- [ ] Secured rules are placed properly on flows, states, and transitions.
+- [ ] AccessDeniedException is not caught and converted into events or normal messages.
+- [ ] Actions catch only specific business exceptions.
+- [ ] FlowExecutionExceptionHandler does not map AccessDeniedException or overly broad parent classes.
+- [ ] Custom handlers inspect cause chains and exclude security exceptions.
+- [ ] `@ControllerAdvice` does not accidentally resolve AccessDeniedException before Spring Security.
+- [ ] Custom servlet filters do not swallow downstream exceptions.
+- [ ] Anonymous users are routed to AuthenticationEntryPoint per policy.
+- [ ] Authenticated users lacking permissions are handled by AccessDeniedHandler.
+- [ ] Login and access-denied pages are not protected in a way that causes redirect loops.
+- [ ] Users are never sent to a denied flow state to display errors.
+- [ ] Stack traces, internal authorities, tenant data, and execution keys are never leaked.
+- [ ] Services check resource permissions before side effects.
+- [ ] Tests cover anonymous, state denial, transition denial, and service-level denial.
+- [ ] Tests send events directly and verify zero side effects.
+- [ ] Tests use the real filter chain, flow executor, and listener matching runtime.
+- [ ] Logs and audits provide investigation info without tokens/cookies.
 
-**Ghi nhớ:** Spring Web Flow dùng SecurityFlowExecutionListener để kiểm tra quyền tại flow, state và transition. Khi quyền bị từ chối, AccessDeniedException phải đi lên khỏi execution stack để Spring Security xử lý. Anonymous thường đi qua AuthenticationEntryPoint; người đã đăng nhập nhưng thiếu quyền đi qua AccessDeniedHandler. Đừng bắt exception này trong action, map nó sang state lỗi hoặc để MVC catch-all xử lý như lỗi thông thường. Hãy kiểm thử cả HTTP response lẫn việc không có side effect để bảo đảm ranh giới bảo mật được giữ nguyên.
+**Key takeaway:** Spring Web Flow uses SecurityFlowExecutionListener to check permissions at flows, states, and transitions. When permission is denied, AccessDeniedException must propagate out of the execution stack for Spring Security to handle. Anonymous users typically go through AuthenticationEntryPoint; logged-in users lacking permissions go through AccessDeniedHandler. Do not catch this exception in actions, map it to error states, or let MVC catch-all handlers treat it as a normal error. Test both HTTP responses and the absence of side effects to guarantee the security boundary holds.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow 3.0 Reference — Securing Flows](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/)
 - [Spring Web Flow 2.5.1 Reference — Securing Flows](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/)
@@ -739,4 +738,3 @@ Tạo flow booking gồm details, review và approved.
 - [Spring Security Reference — Architecture and ExceptionTranslationFilter](https://docs.spring.io/spring-security/reference/servlet/architecture.html)
 - [Spring Security Reference — ExceptionTranslationFilter API](https://docs.spring.io/spring-security/reference/7.1/api/java/org/springframework/security/web/access/ExceptionTranslationFilter.html)
 - [Spring Security Reference — Authorize HttpServletRequests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html)
-

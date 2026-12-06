@@ -1,87 +1,87 @@
-# Dùng toMap với quy tắc hợp nhất khóa trùng
+# Using toMap with Duplicate-Key Merge Rules
 
-Trong một pipeline Java xử lý dữ liệu thanh toán, hai bản ghi có thể mang cùng `(tenantId, orderId)` nhưng khác **revision**: bản đầu tạo đơn 100 VND, bản sau sửa thành 150 VND, và một delivery tiếp theo gửi lại bản sửa. Nếu dùng `Collectors.toMap(Order::key, Function.identity())` mà không nói rõ cách xử lý khóa trùng, chương trình sẽ **ném `IllegalStateException`** ngay khi gặp một khóa đã có. Nếu “sửa” bằng cách lấy tùy tiện bản đầu hoặc bản cuối theo thứ tự đến, hệ thống có thể **ghi lùi trạng thái**, sai doanh thu hoặc khác kết quả khi xử lý song song.
+In a Java payment-processing pipeline, two records can share the same `(tenantId, orderId)` while differing in **revision**: the first creates an order for 100 VND, the next updates it to 150 VND, and a subsequent delivery resends the update. Calling `Collectors.toMap(Order::key, Function.identity())` without specifying how to handle duplicate keys causes the program to **throw `IllegalStateException`** as soon as an existing key is encountered. "Fixing" it by arbitrarily keeping the first or last entry in arrival order can cause the system to **regress state**, miscalculate revenue, or yield different results under parallel execution.
 
-Trọng tâm của bài là **`Collectors.toMap` có merge function**: chọn khóa nghiệp vụ đúng, quyết định điều gì xảy ra khi một key có nhiều values, phân biệt **duplicate**, **revision mới**, **revision cũ** và **conflict**, đồng thời giữ kết quả **xác định, có thể đối soát và an toàn khi retry**.
+This lesson focuses on **`Collectors.toMap` with a merge function**: selecting the proper business key, deciding what happens when multiple values map to one key, distinguishing **duplicates**, **new revisions**, **stale revisions**, and **conflicts**, and keeping results **deterministic, reconcilable, and retry-safe**.
 
-Bài thuộc chương **Collector** của module **DATA_PROCESSING**. Kiến thức được áp dụng cho pipeline **chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp** bằng **Java 17, Collections và Stream API**, với các lưu ý riêng cho **batch, streaming, xử lý phân tán, state, cửa sổ thời gian, backpressure, lỗi và bảo đảm kết quả**.
+This lesson belongs to the **Collector** chapter of the **DATA_PROCESSING** module. The concepts apply to **normalization, filtering, transformation, grouping, joining, and aggregation** pipelines using **Java 17, Collections, and the Stream API**, with dedicated notes on **batch, streaming, distributed processing, state, time windows, backpressure, errors, and output guarantees**.
 
-## 1. Hiểu đúng bản chất của khóa trùng
+## 1. Understanding the True Nature of Duplicate Keys
 
-Giả sử log có những thay đổi:
+Suppose a log contains the following changes:
 
 ```text
 tenant=T1, order=O1, revision=1, status=PAID, amount=100
 tenant=T1, order=O1, revision=2, status=PAID, amount=150
-tenant=T1, order=O1, revision=2, status=PAID, amount=150  (delivery lặp)
+tenant=T1, order=O1, revision=2, status=PAID, amount=150  (duplicate delivery)
 tenant=T2, order=O1, revision=1, status=PAID, amount=300
 ```
 
-Nếu mục tiêu là **trạng thái hiện hành của từng đơn**:
+If the goal is the **current state of each order**:
 
 ```text
 T1/O1 -> revision 2, PAID 150
 T2/O1 -> revision 1, PAID 300
 ```
 
-Nếu mục tiêu là **lịch sử tất cả thay đổi**, một `Map<OrderKey, Change>` chứa một value cho mỗi đơn **không đủ**, vì nó cố tình chỉ giữ một change. Phải chọn map key, value và ngữ nghĩa merge theo yêu cầu dữ liệu.
+If the goal is the **history of all changes**, a `Map<OrderKey, Change>` holding one value per order is **insufficient**, because it intentionally retains only one change. You must choose map keys, values, and merge semantics according to the data requirements.
 
-### 1.1. Phân biệt những hiện tượng cùng bị gọi là “trùng”
+### 1.1. Distinguishing Situations Commonly Labeled "Duplicates"
 
-| Tình huống | Ví dụ | Bản chất | Quyết định đúng theo hợp đồng mẫu |
+| Situation | Example | Underlying Nature | Correct Decision Under Sample Contract |
 | --- | --- | --- | --- |
-| **Duplicate delivery** | T1/O1/rev2/150 xuất hiện hai lần giống nhau | Cùng logical change gửi lặp | Chỉ một hiệu ứng, ghi nhận delivery lặp |
-| **New revision** | Rev1/100 rồi rev2/150 | Thay đổi nghiệp vụ hợp lệ | Chọn revision mới cho latest state |
-| **Stale revision** | Rev1 đến sau rev2 | Cũ về thứ tự nghiệp vụ | Không ghi lùi latest state |
-| **Conflicting revision** | Hai bản rev2, một 150, một 999 | Cùng key và version nhưng payload khác | Dừng/cách ly conflict, không âm thầm chọn |
-| **Cross-tenant same ID** | T1/O1 và T2/O1 | Hai đơn **khác nhau** | Key phải chứa tenantId |
-| **Invalid input** | Amount âm hoặc timestamp sai | Sai hợp đồng trước khi merge | REJECTED có sourceRef và reason |
-| **Multiple facts per group** | Nhiều đơn cùng ngày và tenant | Đóng góp hợp lệ của các đơn khác nhau | Cộng `count/sum`, **không** chọn một đơn |
-| **Join 1–N** | Một fact khớp ba dimension rows | Cardinality do join tạo ra | Theo hợp đồng join, không tùy tiện “giữ bản cuối” |
+| **Duplicate delivery** | `T1/O1/rev2/150` appears twice identically | Same logical change resent | Single effect; record duplicate delivery |
+| **New revision** | `Rev1/100` then `rev2/150` | Valid business update | Select newer revision for latest state |
+| **Stale revision** | `Rev1` arrives after `rev2` | Older in business order | Do not regress latest state |
+| **Conflicting revision** | Two `rev2` records, one 150, one 999 | Same key and version, differing payload | Stop/quarantine conflict; never pick silently |
+| **Cross-tenant same ID** | `T1/O1` and `T2/O1` | Two **distinct** orders | Key must include `tenantId` |
+| **Invalid input** | Negative amount or malformed timestamp | Contract violation prior to merge | `REJECTED` with `sourceRef` and reason |
+| **Multiple facts per group** | Multiple orders on same day and tenant | Valid contributions from different orders | Sum `count/sum`; do **not** pick one order |
+| **1–N join** | One fact matches three dimension rows | Cardinality created by join | Follow join contract; never arbitrarily "keep last" |
 
-**Không thể dùng một merge function cho mọi bảng.** Trên latest order state, “revision cao hơn thắng” có thể đúng; trên aggregate, “cộng tất cả giá trị hợp lệ” mới đúng; trên bản đồ cấu hình, “khóa trùng là lỗi” đôi khi là chính sách an toàn nhất.
+**No single merge function fits every table.** For latest order state, "higher revision wins" can be right; for aggregates, "sum all valid contributions" is right; for configuration lookup maps, "duplicate key is an error" is often the safest policy.
 
-### 1.2. Phải đặt đúng danh tính khóa
+### 1.2. Setting the Right Key Identity
 
 ```java
 record OrderKey(String tenantId, String orderId) {}
 record RevisionKey(OrderKey key, int revision) {}
 ```
 
-`OrderKey` dùng cho latest state. `RevisionKey` dùng khi cần xác minh **mỗi revision chỉ có một nội dung canonical**. Trong Java, `record` tự cung cấp `equals` và `hashCode` theo thành phần, nên phù hợp làm key khi các thành phần đã được chuẩn hóa và không bị mutate.
+`OrderKey` is for latest state. `RevisionKey` is for verifying that **each revision has exactly one canonical content**. In Java, `record` automatically provides component-wise `equals` and `hashCode`, making it well-suited as a key once components are normalized and never mutated.
 
-Nếu dùng `orderId` đơn độc, T1/O1 và T2/O1 sẽ va chạm dù là hai đơn khác nhau. Nếu dùng `(tenantId, orderId, sourceOffset)` cho latest state, cùng một đơn có thể thành nhiều keys, khiến không còn giải quyết revision đúng cách.
+Using `orderId` alone causes `T1/O1` and `T2/O1` to collide despite being separate orders. Using `(tenantId, orderId, sourceOffset)` for latest state turns one order into multiple keys, breaking revision resolution.
 
-### 1.3. “Trùng key” không nhất thiết là “dữ liệu xấu”
+### 1.3. "Duplicate Keys" Do Not Automatically Mean "Bad Data"
 
-Một stream biến đổi thành `Map<GroupKey, Stats>` có thể mong đợi **hàng triệu records cùng `GroupKey`** và phải merge bằng phép cộng. Ngược lại, khi biến danh sách cấu hình có key duy nhất thành map, **bất kỳ duplicate key nào** cũng có thể là bug cấu hình.
+A stream transforming into `Map<GroupKey, Stats>` may legitimately expect **millions of records sharing a `GroupKey`** that must be merged by addition. Conversely, turning a list of unique configuration entries into a map means **any duplicate key** is likely a configuration bug.
 
-Trước khi viết `toMap`, hỏi:
+Before writing `toMap`, ask:
 
-1. Một key tượng trưng cho **đơn vị nghiệp vụ nào**?
-2. Mỗi key có được phép có nhiều records không?
-3. Nếu có, đó là **nhiều revisions, nhiều deliveries, hay nhiều đóng góp độc lập**?
-4. Cần giữ **latest**, **first**, **sum**, **min/max**, **list**, hay **báo lỗi**?
-5. Thứ tự đến có phải thứ tự nghiệp vụ được bảo đảm không?
-6. Có cần xử lý song song, phân vùng và phát lại không?
+1. What **business unit** does a key represent?
+2. Is each key allowed to have multiple records?
+3. If so, are they **multiple revisions, multiple deliveries, or multiple independent contributions**?
+4. Do we need **latest**, **first**, **sum**, **min/max**, **list**, or **error**?
+5. Is arrival order guaranteed to match business order?
+6. Must it handle parallel execution, partitioning, and replay?
 
-## 2. Các overload của `Collectors.toMap`
+## 2. Overloads of `Collectors.toMap`
 
-Java 17 cung cấp các dạng phổ biến:
+Java 17 provides three common overloads:
 
 ```java
-// 1) Mặc định: duplicate key -> IllegalStateException.
+// 1) Default: duplicate key -> IllegalStateException.
 Collectors.toMap(keyMapper, valueMapper)
 
-// 2) Có merge function.
+// 2) With merge function.
 Collectors.toMap(keyMapper, valueMapper, mergeFunction)
 
-// 3) Có merge function và nhà cung cấp loại Map.
+// 3) With merge function and Map supplier.
 Collectors.toMap(
     keyMapper, valueMapper, mergeFunction, mapSupplier)
 ```
 
-### 2.1. Dạng hai đối số: dùng khi key thật sự duy nhất
+### 2.1. Two-Argument Form: When Keys Must Truly Be Unique
 
 ```java
 record Product(String code, int price) {}
@@ -94,11 +94,11 @@ Map<String, Integer> byCode = List.of(
 );
 ```
 
-Đoạn code trên là minh họa cách dùng `toMap` khi `code` duy nhất. Nếu thêm một sản phẩm có `code="A"`, collector sẽ ném `IllegalStateException`. Đây là hành vi hữu ích khi business contract **cấm khóa trùng**, không phải lúc nào cũng cần “sửa” bằng cách thêm merge function.
+This snippet illustrates `toMap` when `code` is unique. Adding another product with `code="A"` causes the collector to throw `IllegalStateException`. This is helpful behavior when the business contract **forbids duplicate keys**—you should not always "fix" it by adding a merge function.
 
-Đoạn mã rút gọn dùng local record trong một phương thức Java 17, được khai báo **trước khi sử dụng**. Trong chương trình hoàn chỉnh, cũng có thể khai báo record ở cấp lớp như phần 7.
+This concise snippet uses a local record inside a Java 17 method, declared **before use**. In a complete program, you can also declare records at class level as in Section 7.
 
-### 2.2. Dạng ba đối số: hợp nhất khi cùng key
+### 2.2. Three-Argument Form: Merging Same-Key Values
 
 ```java
 Map<String, Integer> merged = List.of(
@@ -116,9 +116,9 @@ Map<String, Integer> merged = List.of(
 // merged: A=300, B=50
 ```
 
-`Integer::sum` đúng **nếu** hai records là **hai đóng góp cần cộng**. Nó **sai** nếu record A/200 là **giá mới thay giá cũ**, vì cộng thành 300 không phản ánh phiên bản hiện hành.
+`Integer::sum` is right **if** the two records are **two contributions to be added**. It is **wrong** if `A/200` is a **new price replacing the old price**, because summing to 300 does not reflect the current price.
 
-### 2.3. Dạng bốn đối số: chọn kiểu Map rõ ràng
+### 2.3. Four-Argument Form: Choosing an Explicit Map Type
 
 ```java
 Map<String, Integer> sorted = products.stream().collect(
@@ -131,37 +131,37 @@ Map<String, Integer> sorted = products.stream().collect(
 );
 ```
 
-`TreeMap::new` giúp kết quả duyệt theo thứ tự khóa khi keys có natural ordering nhất quán. Có thể dùng `LinkedHashMap::new` để giữ thứ tự duyệt trong trường hợp cần theo encounter order **và stream/collector thực sự duy trì hợp đồng đó**; không dùng giả định thứ tự của `HashMap` làm tie-break nghiệp vụ.
+`TreeMap::new` ensures iteration follows key order when keys have a consistent natural ordering. You can use `LinkedHashMap::new` to preserve iteration order when encounter order is desired **and the stream/collector actually maintains that contract**; never rely on `HashMap` iteration order as a business tie-breaker.
 
-### 2.4. Merge function nhận gì?
+### 2.4. What Does the Merge Function Receive?
 
-Kiểu tham số merge:
+The merge parameter type is:
 
 ```java
 BinaryOperator<V> mergeFunction
 ```
 
-Nó nhận **hai values** cùng key đang được gộp:
+It takes **two values** mapped to the same key being merged:
 
 ```java
 (existingValue, incomingValue) -> mergedValue
 ```
 
-Nhưng đừng suy rằng đối số thứ nhất **luôn là record đến sớm hơn** trong mọi chế độ: khi dùng stream song song, framework có thể gộp **hai map kết quả trung gian**. Cách gọi gộp phụ thuộc cây thực thi. Một merge function chỉ đúng nếu **hợp đồng của nó không dựa vào lịch scheduling** hoặc nếu bạn cố tình dùng một pipeline tuần tự có encounter order được bảo đảm và nêu rõ giới hạn.
+Never assume the first argument is **always the earlier-arriving record** in every mode: on parallel streams, the framework may merge **two intermediate result maps**. Merge invocation order depends on the execution tree. A merge function is generally correct only if **its contract does not depend on scheduling**, or if you deliberately use a sequential pipeline with guaranteed encounter order and documented limits.
 
-### 2.5. Bản chất Map merge và giá trị `null`
+### 2.5. Map Merge Semantics and `null` Values
 
-Collector phải tạo value cho key và hợp nhất qua map. Trong Java 17, các overload `toMap` thông thường **không nên nhận valueMapper trả `null`**: có thể gây `NullPointerException`; và một merge function trả `null` có ngữ nghĩa xóa mapping theo `Map.merge`. Đừng dùng `null` để biểu diễn “không đủ điều kiện” hoặc “lookup chưa có”:
+The collector must produce a value per key and merge via the map. In Java 17, standard `toMap` overloads **must not allow `valueMapper` to return `null`** (it can throw `NullPointerException`), and a merge function returning `null` removes the mapping per `Map.merge` semantics. Never use `null` to represent "ineligible" or "missing lookup":
 
 ```java
-// Không nên: trả null để bỏ dữ liệu.
+// Avoid: returning null to drop records.
 Collectors.toMap(
     Event::key,
     event -> event.isEligible() ? event : null,
     (a, b) -> a
 );
 
-// Nên: phân loại/filter trước khi đưa vào toMap.
+// Prefer: classify/filter before entering toMap.
 eligibleEvents.stream().collect(
     Collectors.toMap(
         Event::key,
@@ -171,37 +171,37 @@ eligibleEvents.stream().collect(
 );
 ```
 
-Với lỗi parse, tách nhánh `REJECTED` có reason và sourceRef; với dimension chưa sẵn sàng, tách `PENDING` và retry theo hợp đồng, không tùy tiện gán value null rồi bỏ mất event.
+For parse errors, route to `REJECTED` with a reason and `sourceRef`; for unready dimensions, route to `PENDING` and retry per contract rather than setting a null value and dropping events.
 
-## 3. Chọn merge function theo ý nghĩa nghiệp vụ
+## 3. Choosing a Merge Function by Business Meaning
 
-### 3.1. “Giữ bản đầu” và “giữ bản sau”
+### 3.1. "Keep First" and "Keep Last"
 
-Hai lambda dễ thấy:
+Two common lambdas:
 
 ```java
-(oldValue, newValue) -> oldValue  // giữ đối số đầu
-(oldValue, newValue) -> newValue  // giữ đối số sau
+(oldValue, newValue) -> oldValue  // keeps first argument
+(oldValue, newValue) -> newValue  // keeps second argument
 ```
 
-Chúng có thể phù hợp khi bạn có một **encounter order tuần tự, rõ ràng** và hợp đồng cố ý chọn bản đầu/bản cuối theo thứ tự nguồn. Nhưng trong event processing:
+These can work when you have a **strictly sequential, well-defined encounter order** and intentionally pick first/last by source order. In event processing, however:
 
-- Offset lớn hơn **không mặc nhiên là revision mới hơn** nếu có nhiều source partitions, CDC replay hoặc event đến trễ;
-- “Đến sau” phụ thuộc mạng và lịch worker khi phân tán;
-- Retry thay đổi số lần nhìn thấy một bản;
-- Với parallel stream, phép chọn dựa vào vị trí gộp có thể không phản ánh business time.
+- A higher offset **does not automatically mean a newer revision** when multiple source partitions, CDC replays, or late arrivals exist;
+- "Arriving later" depends on network timing and worker scheduling in distributed systems;
+- Retries alter how many times a record is seen;
+- On parallel streams, selecting by merge position may not reflect business time.
 
-Nếu yêu cầu “latest revision”, hãy **so sánh revision thực sự**, không chọn đối số `newValue` chỉ vì tên biến là “new”.
+If you need the "latest revision," **compare the actual revision** rather than picking `newValue` merely because the parameter is named "new."
 
-### 3.2. Chọn revision lớn nhất
+### 3.2. Selecting the Highest Revision
 
-Một quy tắc khi key là `OrderKey` và value chứa `revision`:
+A rule when the key is `OrderKey` and values carry `revision`:
 
 ```java
 (a, b) -> a.revision() > b.revision() ? a : b
 ```
 
-Quy tắc này **chưa đủ** nếu revision bằng nhau nhưng payload khác nhau. Trả `b` trong trường hợp bằng nhau có thể âm thầm che conflict. Nên kiểm:
+This rule is **insufficient** when revisions are equal yet payloads differ. Returning `b` on ties can silently hide a conflict. Check instead:
 
 ```java
 static Change newest(Change a, Change b) {
@@ -215,11 +215,11 @@ static Change newest(Change a, Change b) {
 }
 ```
 
-**Một bẫy sâu hơn:** nếu stream chứa hai bản **revision 1 khác payload** và một bản revision 2, phép max revision có thể bỏ cả hai rev1 trước khi chúng từng được so sánh trực tiếp; tùy cây kết hợp, **conflict ở revision thấp có thể bị che**. Vì vậy, nếu hợp đồng bắt buộc phát hiện mọi conflict lịch sử, hãy **kiểm nhất quán từng `(OrderKey, revision)` trước**, sau đó mới chọn revision lớn nhất theo OrderKey. Chương trình phần 7 sử dụng chính chiến lược **hai bước `toMap`** này.
+**A deeper trap:** if a stream contains two **revision 1 records with different payloads** and one revision 2 record, max-revision can discard both rev1 entries before they are ever compared directly to each other; depending on the combine tree, **a conflict at an older revision can be masked**. Therefore, if the contract requires detecting every historical conflict, **verify consistency per `(OrderKey, revision)` first**, and only then select the highest revision per `OrderKey`. Section 7's program uses this exact **two-stage `toMap`** strategy.
 
-### 3.3. Cộng đóng góp
+### 3.3. Summing Contributions
 
-Với dữ liệu **append-only**, đã được chống trùng và mỗi record là một đóng góp:
+For **append-only** data that is already deduplicated where each record is a contribution:
 
 ```java
 record Stats(long count, BigDecimal sum) {
@@ -241,101 +241,101 @@ Map<GroupKey, Stats> aggregate = paidEvents.stream().collect(
 );
 ```
 
-Ở đây duplicate `GroupKey` là **bình thường** vì nhiều fact cùng đóng góp vào một nhóm. `Stats::plus` phù hợp vì cộng số lượng và số tiền có tính kết hợp theo phạm vi giá trị đã chốt. `Math.addExact` phát hiện tràn `long` của count thay vì lặng lẽ quay vòng.
+Here duplicate `GroupKey` entries are **normal** because multiple facts contribute to one group. `Stats::plus` works because adding counts and amounts is associative within the agreed value domain. `Math.addExact` detects `long` overflow on `count` instead of silently wrapping around.
 
-**Quan trọng:** nếu input là changelog gồm `-old/+new`, không cộng toàn bộ revisions như những giao dịch mới. Trước khi aggregate phải giải quyết entity state, retraction và điều kiện đóng góp.
+**Important:** if the input is a changelog of `-old/+new` records, do not sum all revisions as new transactions. Resolve entity state, retractions, and eligibility before aggregating.
 
-### 3.4. Chọn cực trị
+### 3.4. Selecting Extrema
 
 ```java
-// Giữ giá trị lớn nhất của mỗi key.
+// Keep the largest value per key.
 (a, b) -> a.compareTo(b) >= 0 ? a : b
 ```
 
-Phép max phù hợp khi value là score bất biến và đầu ra chỉ cần cực trị. Nhưng nếu các candidate có **cùng score mà khác identity**, phải có tie-break ổn định hoặc giữ cả danh sách theo yêu cầu. Với dữ liệu có correction làm mất bản hiện là cực trị, chỉ giữ max cũ **không đủ để tìm max mới** nếu đã loại bỏ những bản còn lại.
+Taking the max works when values are immutable scores and only the extremum is needed. If candidates share the **same score with different identities**, provide a deterministic tie-breaker or retain the list per requirements. If a correction invalidates the current maximum, retaining only the old max is **insufficient to recover the new max** once other records have been discarded.
 
-### 3.5. Nối chuỗi hoặc gộp List
+### 3.5. Joining Strings or Combining Lists
 
 ```java
 (left, right) -> left + "," + right
 ```
 
-Kết quả phụ thuộc thứ tự, và `String` nối lặp tạo nhiều allocations. Với nhiều giá trị một key, `Collectors.groupingBy(..., mapping(..., toList()))` hoặc một collector phù hợp thường dễ đọc hơn. Nếu cần gộp thật sự theo thứ tự, phải định nghĩa **order key**, không trông chờ tình cờ vào thứ tự kết hợp khi chạy parallel.
+Results depend on order, and repeated `String` concatenation creates many allocations. For multiple values per key, `Collectors.groupingBy(..., mapping(..., toList()))` or an appropriate collector is usually clearer. If ordered merging is genuinely needed, define an **order key** rather than relying by chance on parallel merge order.
 
-### 3.6. Không tự merge khi khóa trùng phải là lỗi
+### 3.6. Never Auto-Merge When Duplicate Keys Must Be Errors
 
-Ví dụ bảng cấu hình mỗi `ruleCode` chỉ được có một định nghĩa. Nếu có hai bản:
+For example, a configuration table allows only one definition per `ruleCode`. Given two records:
 
 ```text
 ruleCode=VAT_RATE -> 5%
 ruleCode=VAT_RATE -> 8%
 ```
 
-Việc chọn tùy ý một bản là **lỗi dữ liệu nguy hiểm**. Giữ `toMap(keyMapper,valueMapper)` để fail-fast, hoặc cung cấp merge function **ném lỗi có business key và context**. Nếu cần biết sourceRef của cả hai bản, value nên mang metadata hoặc làm bước validation riêng trước.
+Arbitrarily choosing one is a **dangerous data error**. Keep `toMap(keyMapper,valueMapper)` to fail fast, or supply a merge function that **throws an error with the business key and context**. If you need the `sourceRef` of both records, store metadata in the value or run a dedicated validation pass first.
 
-## 4. Hợp nhất đúng khi dùng stream song song và dữ liệu phân tán
+## 4. Merging Correctly on Parallel Streams and Distributed Data
 
-Khi dùng `stream().parallel()` hoặc `parallelStream()`, các giá trị có thể được gom trong **nhiều map trung gian**, sau đó kết hợp. Do đó merge function thường phải có những tính chất sau để kết quả độc lập cách chia partition:
+When using `stream().parallel()` or `parallelStream()`, values may be gathered into **multiple intermediate maps** and then combined. Therefore the merge function generally needs the following properties so the result is independent of partitioning:
 
-### 4.1. Tính kết hợp (*associativity*)
+### 4.1. Associativity
 
-Với phép gộp `merge`:
+For a merge function `merge`:
 
 ```text
 merge(merge(a,b),c) == merge(a,merge(b,c))
 ```
 
-Ví dụ cộng số nguyên trong miền không tràn và cộng `BigDecimal` chính xác theo cùng đơn vị có tính kết hợp về **giá trị toán học**. Phép trừ không có tính kết hợp:
+Integer addition without overflow and exact `BigDecimal` addition in the same currency/unit are associative in **mathematical value**. Subtraction is not associative:
 
 ```text
 (10 - 3) - 2 = 5
 10 - (3 - 2) = 9
 ```
 
-Không dùng `(a,b)->a-b` làm merger của collector song song nếu đang mong một kết quả xác định độc lập thứ tự ghép.
+Never use `(a,b)->a-b` as a parallel collector merger if you expect a deterministic result independent of merge grouping.
 
-### 4.2. Tính giao hoán (*commutativity*)
+### 4.2. Commutativity
 
 ```text
 merge(a,b) == merge(b,a)
 ```
 
-Nếu stream/collector không giữ thứ tự hoặc dữ liệu đến từ nhiều partitions, việc hai candidate nào đi vào đối số trái/phải có thể thay đổi. `max(revision)` có tính giao hoán khi **mỗi revision có payload được xác minh duy nhất**; `(a,b)->a` không giao hoán nếu `a≠b`.
+If the stream/collector is unordered or data arrives from multiple partitions, which candidate lands on the left or right can vary. `max(revision)` is commutative when **each revision has a verified unique payload**; `(a,b)->a` is not commutative if `a≠b`.
 
-Trong một collector có thứ tự encounter được bảo đảm, một phép gộp kết hợp nhưng không giao hoán đôi khi vẫn có ý nghĩa (chẳng hạn nối chuỗi theo thứ tự), nhưng **không được giả định** quy tắc đó áp dụng cho `toConcurrentMap`, distributed shuffle hoặc replay out-of-order.
+In a collector with guaranteed encounter order, an associative but non-commutative merge can sometimes be meaningful (such as ordered string concatenation), but you **must not assume** that rule holds for `toConcurrentMap`, distributed shuffles, or out-of-order replays.
 
-### 4.3. Tính lũy đẳng (*idempotence*)
+### 4.3. Idempotence
 
 ```text
 merge(a,a) == a
 ```
 
-Đối với việc chọn **latest entity state**, tính này hữu ích: delivery lặp của cùng revision và payload không làm đổi trạng thái. Trong khi đó phép **cộng** không lũy đẳng:
+For selecting **latest entity state**, this property is helpful: duplicate deliveries of the same revision and payload do not alter state. Meanwhile, **addition** is not idempotent:
 
 ```text
-sum(100,100) = 200, không phải 100
+sum(100,100) = 200, not 100
 ```
 
-Vì vậy, **phải dedup ở đúng tầng** trước khi dùng `Stats::plus`. Một reducer cộng tiền có thể đúng với hai giao dịch khác nhau cùng giá 100 VND nhưng sai nếu đó là **hai delivery của cùng giao dịch**.
+Hence you **must deduplicate at the right layer** before applying `Stats::plus`. An adding reducer is correct for two distinct transactions of 100 VND each, but wrong for **two deliveries of the same transaction**.
 
-### 4.4. Bảng lựa chọn tính chất
+### 4.4. Property Selection Table
 
-| Merge rule | Kết hợp | Giao hoán | Lũy đẳng | Phù hợp với |
+| Merge Rule | Associative | Commutative | Idempotent | Appropriate For |
 | --- | --- | --- | --- | --- |
-| `BigDecimal::add` (giá trị chính xác, đã dedup) | Có về giá trị | Có | **Không** | Sum đóng góp độc lập |
-| `Math.max` | Có | Có | Có | Giữ max khi không có retraction |
-| `min/max theo revision duy nhất` | Có | Có | Có | Latest state từ changelog |
-| `(a,b)->a` | Có | **Không** | Có | First encounter với hợp đồng thứ tự chặt |
-| `(a,b)->b` | Có | **Không** | Có | Last encounter với hợp đồng thứ tự chặt |
-| `(a,b)->a-b` | **Không** | Không | Không | Không phù hợp merger song song |
-| `String::concat` | Có | Thường không | Không | Nối theo thứ tự rõ ràng |
-| Kiểm equal payload ở cùng revision, nếu khác thì throw | Có trên các dữ liệu hợp lệ | Có trên các dữ liệu hợp lệ | Có | Dedup và phát hiện conflict |
+| `BigDecimal::add` (exact values, deduplicated) | Yes (by value) | Yes | **No** | Summing independent contributions |
+| `Math.max` | Yes | Yes | Yes | Keeping max when there are no retractions |
+| `min/max by unique revision` | Yes | Yes | Yes | Latest state from a changelog |
+| `(a,b)->a` | Yes | **No** | Yes | First encounter under strict ordering contract |
+| `(a,b)->b` | Yes | **No** | Yes | Last encounter under strict ordering contract |
+| `(a,b)->a-b` | **No** | No | No | Unsuitable as a parallel merger |
+| `String::concat` | Yes | Usually no | No | Ordered concatenation |
+| Verify equal payload on same revision, else throw | Yes on valid data | Yes on valid data | Yes | Deduplication and conflict detection |
 
-**Lưu ý kỹ thuật:** với `double`/`float`, phép cộng dấu phẩy động có thể **không kết hợp chính xác** do rounding, kể cả khi cộng số thực về mặt toán học có tính kết hợp. Với tiền, dùng `BigDecimal` và hợp đồng scale/rounding thống nhất; với số lượng, cân nhắc `Math.addExact` và quy tắc xử lý overflow.
+**Technical note:** with `double`/`float`, floating-point addition may **not be strictly associative** due to rounding, even though real-number addition is mathematically associative. For money, use `BigDecimal` with a consistent scale/rounding contract; for counts, consider `Math.addExact` and overflow handling rules.
 
-### 4.5. Vấn đề conflict bị che khi dùng chỉ một lần `toMap`
+### 4.5. The Hidden-Conflict Trap When Using Only One `toMap`
 
-Giả sử ba bản của cùng đơn:
+Consider three records for the same order:
 
 ```text
 O1/rev1/amount=100
@@ -343,14 +343,14 @@ O1/rev1/amount=999     (CONFLICT)
 O1/rev2/amount=150
 ```
 
-Nếu chỉ dùng `toMap(Change::key, identity(), maxRevision)`, một luồng xử lý có thể gộp rev1/100 với rev2/150 **trước**, làm giá trị rev1/100 biến mất; sau đó rev1/999 cũng bị loại bởi rev2/150 mà **không bao giờ** được so trực tiếp với rev1/100.
+If you only run `toMap(Change::key, identity(), maxRevision)`, one execution path may merge `rev1/100` with `rev2/150` **first**, discarding `rev1/100`; afterward `rev1/999` is also discarded by `rev2/150` without **ever** being compared directly against `rev1/100`.
 
-**Thiết kế đúng khi cần kiểm toàn lịch sử:**
+**Correct design when full history checking is required:**
 
-1. Chuẩn hóa, từ chối input lỗi.
-2. Gom theo **`RevisionKey=(OrderKey,revision)`** bằng merge bắt buộc payload canonical giống nhau; cùng revision khác payload phải báo conflict.
-3. Sau khi xác nhận mỗi revision có **một** nội dung, gom tiếp theo **`OrderKey`**, chọn revision lớn nhất.
-4. Từ latest state đã xác định, lọc `PAID`, gom nhóm và tổng hợp.
+1. Normalize and reject invalid inputs.
+2. Group by **`RevisionKey=(OrderKey,revision)`** with a merge requiring identical canonical payloads; same revision with differing payloads must raise a conflict.
+3. Once each revision is verified to have **one** canonical content, merge by **`OrderKey`**, selecting the highest revision.
+4. From the resolved latest state, filter `PAID`, group, and aggregate.
 
 ```mermaid
 flowchart TD
@@ -365,83 +365,83 @@ flowchart TD
     G --> H["Reconcile / publish"]
 ```
 
-Không dùng `try/catch` quanh cả `collect` rồi tiếp tục bỏ qua conflict tùy ý. Nếu có conflict trong dữ liệu nguồn, phải quyết định cách cách ly và chặn/phát bản sơ bộ theo hợp đồng. **Một collector ném exception có thể khiến cả lần collect chưa có kết quả sử dụng được**; một pipeline muốn skip có audit per-record nên phân loại rõ ở bước trước hoặc theo cửa sổ dữ liệu.
+Do not wrap the entire `collect` in a `try/catch` and casually ignore conflicts. If a conflict exists in source data, decide how to quarantine it and block/emit a preliminary report per contract. **A collector throwing an exception can prevent the entire `collect` from yielding a usable result**; a pipeline needing per-record audited skipping should classify upfront or per window.
 
-## 5. `toMap` và các collector liên quan: chọn API phù hợp
+## 5. `toMap` and Related Collectors: Picking the Right API
 
-| Bài toán | Collector phù hợp | Cảnh báo |
+| Problem | Suitable Collector | Warning |
 | --- | --- | --- |
-| Key duy nhất, trùng là lỗi | `toMap(key,value)` | Duplicate gây `IllegalStateException` |
-| Một value hiện hành/key | `toMap(key, value, mergePolicy)` | Quy tắc revision/conflict phải rõ |
-| Chọn loại map/sắp key | `toMap(key,value,merge,TreeMap::new)` | Comparator key phải nhất quán |
-| Nhiều value mỗi key | `groupingBy(key, mapping(..., toList()))` | Bộ nhớ list có thể là O(N) |
-| Sum/count theo key | `toMap(key, singletonStats, Stats::plus)` hoặc `groupingBy` | Dedup và độ chính xác số trước |
-| Tổng tiền đơn giản | `groupingBy(key, reducing(...))` | Phải xử lý null/scale/quy tắc cộng |
-| Map key sang tập unique values | `groupingBy(key, mapping(..., toSet()))` | Set equality là hợp đồng riêng |
-| Map cần concurrent update | `toConcurrentMap(...)` | Phải xét associativity, ordering, conflicts và side effects |
-| Chỉ cần danh sách entries theo thứ tự | `toList()` rồi `sorted` | Không mặc định map giữ order nghiệp vụ |
-| Multi-map có cập nhật/rút bản cũ | State store/index có revision | Một `toMap` thuần batch không thay full streaming state |
+| Unique key, duplicate is an error | `toMap(key,value)` | Duplicates throw `IllegalStateException` |
+| One current value per key | `toMap(key, value, mergePolicy)` | Revision/conflict rules must be explicit |
+| Custom map type / sorted keys | `toMap(key,value,merge,TreeMap::new)` | Key comparator must be consistent |
+| Multiple values per key | `groupingBy(key, mapping(..., toList()))` | List memory can be O(N) |
+| Sum/count per key | `toMap(key, singletonStats, Stats::plus)` or `groupingBy` | Dedup and numeric precision first |
+| Simple monetary sum | `groupingBy(key, reducing(...))` | Must handle null/scale/addition rules |
+| Map key to unique value set | `groupingBy(key, mapping(..., toSet()))` | Set equality is its own contract |
+| Map needing concurrent updates | `toConcurrentMap(...)` | Must check associativity, ordering, conflicts, side effects |
+| Ordered list of entries only | `toList()` then `sorted` | Do not assume maps maintain business order |
+| Multi-map with updates/retractions | Revisioned state store/index | Pure batch `toMap` does not replace full streaming state |
 
-### 5.1. Khi nào nên dùng `groupingBy`?
+### 5.1. When Should You Use `groupingBy`?
 
-Giả sử cần **giữ lịch sử thay đổi**, không phải chỉ latest state:
+Suppose you need to **retain change history**, not only latest state:
 
 ```java
 Map<OrderKey, List<Change>> history = changes.stream()
     .collect(Collectors.groupingBy(Change::key));
 ```
 
-Sau đó có thể kiểm những giá trị cùng revision, xét quy tắc revision, phân tích audit. Tuy nhiên, nó giữ **tất cả** values, bộ nhớ có thể O(N) và không phù hợp trực tiếp cho unbounded streaming nếu không có retention/state backend.
+You can then inspect records sharing a revision, apply revision rules, and run audit analysis. However, it retains **all** values, taking O(N) memory, making it unsuitable directly for unbounded streaming without retention or a state backend.
 
-Nếu cần **một latest value per key**, `toMap` với merge function phù hợp hơn khi không cần giữ lịch sử sau kiểm tra. Nếu cần **detect conflict trên mọi revision** và **latest state**, hai lần `toMap` giúp vừa kiểm vừa chọn.
+If you need **one latest value per key**, `toMap` with a merge function is cleaner when history is not needed after checking. If you need both **conflict detection across all revisions** and **latest state**, two `toMap` stages both validate and select.
 
-### 5.2. Những điều `toMap` không tự bảo đảm
+### 5.2. What `toMap` Does Not Guarantee Automatically
 
-- Không tự chuẩn hóa timestamp, tiền, tenant ID hoặc Unicode/case.
-- Không biết delivery nào là duplicate nghiệp vụ.
-- Không giữ source offset, audit reason hay version bên ngoài value.
-- Không tự bảo đảm tính bền vững qua crash hoặc source replay.
-- Không tự bảo đảm Map được truy cập thread-safe sau khi collect.
-- Không thể biến một phép merge sai thành đúng bằng cách chọn `TreeMap`.
-- Không tự giải quyết join một–nhiều, event-time window hay correction đã công bố.
-- Không bảo đảm kết quả đã qua full source coverage và đủ pending.
+- Does not normalize timestamps, money, tenant IDs, or Unicode/casing.
+- Does not know which delivery is a business duplicate.
+- Does not retain source offsets, audit reasons, or versions outside the value.
+- Does not guarantee durability across crashes or source replays.
+- Does not guarantee the returned Map is thread-safe after collection.
+- Cannot make an incorrect merge rule right by choosing `TreeMap`.
+- Does not resolve one-to-many joins, event-time windows, or already-published corrections.
+- Does not guarantee full source coverage or that no pending records remain.
 
-## 6. Bộ dữ liệu xuyên suốt: latest order state và tổng doanh thu
+## 6. Running Dataset: Latest Order State and Total Revenue
 
-Một nguồn hữu hạn có **20 delivery**. Mỗi raw change mang `(tenantId,orderId,revision,status,amountVnd,eventTime)`. Quy tắc:
+A finite source has **20 deliveries**. Each raw change carries `(tenantId,orderId,revision,status,amountVnd,eventTime)`. Rules:
 
-- Tenant/order key được chuẩn hóa bằng `trim`; trong ví dụ IDs có phân biệt chữ hoa chữ thường như đã ghi.
-- Revision là số nguyên **không âm**. Revision cao hơn thay thế revision thấp hơn; đến trễ không ghi lùi.
-- Một `RevisionKey` chỉ có một payload canonical; bản lặp y hệt là duplicate delivery, bản cùng revision nhưng khác nội dung là conflict.
-- `status` chuẩn hóa về `PAID` hoặc `CANCELLED`; `amountVnd` là số nguyên không âm theo VND.
-- `eventTime` parse từ ISO-8601 có offset thành `Instant`; business day theo `Asia/Ho_Chi_Minh`.
-- Latest order chỉ đóng góp vào doanh thu nếu **trạng thái cuối là PAID**; CANCELLED không tạo doanh thu hiện hành.
-- Group doanh thu `(businessDay,tenantId)` và tính `count/sum` từ **latest state**, không cộng tất cả revisions.
+- Tenant/order keys are normalized with `trim`; IDs in the example are case-sensitive as written.
+- Revision is a **non-negative** integer. Higher revisions supersede lower revisions; late older arrivals do not regress state.
+- A `RevisionKey` has only one canonical payload; identical repeats are duplicate deliveries, while same revision with differing content is a conflict.
+- `status` normalizes to `PAID` or `CANCELLED`; `amountVnd` is a non-negative integer in VND.
+- `eventTime` parses from offset ISO-8601 into `Instant`; business day uses `Asia/Ho_Chi_Minh`.
+- A latest order contributes to revenue only if its **final status is PAID**; `CANCELLED` yields no current revenue.
+- Group revenue by `(businessDay,tenantId)` and compute `count/sum` from **latest state**, without summing all revisions.
 
-| # | OrderKey | Rev | Status | Amount VND | Ngày nghiệp vụ | Ý nghĩa |
+| # | OrderKey | Rev | Status | Amount VND | Business Day | Meaning |
 | ---: | --- | ---: | --- | ---: | --- | --- |
-| 1 | T1/O1 | 1 | PAID | 100 | 28/11 | Bản đầu |
-| 2 | T1/O2 | 1 | PAID | 200 | 28/11 | Bản đầu |
-| 3 | T2/O1 | 1 | PAID | 300 | 28/11 | Khác tenant |
-| 4 | T1/O1 | 2 | PAID | 150 | 29/11 | Revision mới |
-| 5 | T1/O1 | 2 | ` paid ` | 150 | 29/11 | Duplicate rev2, cùng `Instant` |
-| 6 | T1/O2 | 2 | CANCELLED | 200 | 29/11 | Rút đóng góp rev1 |
-| 7 | T1/O3 | 1 | PAID | 75 | 29/11 | Bản đầu |
-| 8 | T2/O1 | 2 | PAID | 350 | 29/11 | Revision mới |
-| 9 | T2/O2 | 1 | PAID | 120 | 28/11 | Bản đầu |
-| 10 | T2/O2 | 2 | PAID | 130 | 29/11 | Revision mới |
-| 11 | T1/O4 | 1 | PAID | 90 | **28/11** | Bản cuối của O4 |
-| 12 | T1/O4 | 0 | PAID | 80 | **27/11** | Revision cũ đến sau |
-| 13 | T2/O3 | 1 | CANCELLED | 400 | 29/11 | Hợp lệ nhưng không đóng góp |
-| 14 | T1/O5 | 1 | PAID | **-20** | 29/11 | REJECTED: amount âm |
-| 15 | T2/O4 | 1 | PAID | 40 | Không parse được | REJECTED: timestamp sai |
-| 16 | T1/O6 | 1 | PAID | 60 | 29/11 | Bản hợp lệ |
-| 17 | T1/O6 | 1 | ` paid ` | 60 | 29/11 | Duplicate cùng `Instant` |
-| 18 | T1/O3 | 2 | PAID | 95 | 29/11 | Thay rev1/75 |
-| 19 | T2/O2 | 3 | CANCELLED | 130 | 29/11 | Rút mọi đóng góp T2/O2 |
-| 20 | T2/O5 | 1 | PAID | 500 | **28/11** | Hợp lệ |
+| 1 | T1/O1 | 1 | PAID | 100 | 28/11 | Initial record |
+| 2 | T1/O2 | 1 | PAID | 200 | 28/11 | Initial record |
+| 3 | T2/O1 | 1 | PAID | 300 | 28/11 | Different tenant |
+| 4 | T1/O1 | 2 | PAID | 150 | 29/11 | New revision |
+| 5 | T1/O1 | 2 | ` paid ` | 150 | 29/11 | Duplicate rev2, same `Instant` |
+| 6 | T1/O2 | 2 | CANCELLED | 200 | 29/11 | Retracts rev1 contribution |
+| 7 | T1/O3 | 1 | PAID | 75 | 29/11 | Initial record |
+| 8 | T2/O1 | 2 | PAID | 350 | 29/11 | New revision |
+| 9 | T2/O2 | 1 | PAID | 120 | 28/11 | Initial record |
+| 10 | T2/O2 | 2 | PAID | 130 | 29/11 | New revision |
+| 11 | T1/O4 | 1 | PAID | 90 | **28/11** | Latest record of O4 |
+| 12 | T1/O4 | 0 | PAID | 80 | **27/11** | Older revision arriving late |
+| 13 | T2/O3 | 1 | CANCELLED | 400 | 29/11 | Valid but non-contributing |
+| 14 | T1/O5 | 1 | PAID | **-20** | 29/11 | REJECTED: negative amount |
+| 15 | T2/O4 | 1 | PAID | 40 | Unparseable | REJECTED: invalid timestamp |
+| 16 | T1/O6 | 1 | PAID | 60 | 29/11 | Valid record |
+| 17 | T1/O6 | 1 | ` paid ` | 60 | 29/11 | Duplicate same `Instant` |
+| 18 | T1/O3 | 2 | PAID | 95 | 29/11 | Replaces rev1/75 |
+| 19 | T2/O2 | 3 | CANCELLED | 130 | 29/11 | Retracts all T2/O2 contributions |
+| 20 | T2/O5 | 1 | PAID | 500 | **28/11** | Valid record |
 
-### 6.1. Các lớp số lượng khác nhau
+### 6.1. Distinct Count Layers
 
 ```text
 rawDeliveries = 20
@@ -460,11 +460,11 @@ latestCANCELLEDOrders = 3
 9 = 6 + 3
 ```
 
-**Không cộng 18 valid deliveries thành 18 đơn PAID**: chúng gồm những revisions cũ, bản gửi lặp và các đơn đã CANCELLED. Không dùng `status="PAID"` trên từng raw delivery để tính tổng cuối trước khi giải quyết latest entity state.
+**Do not treat 18 valid deliveries as 18 PAID orders**: they include older revisions, redeliveries, and CANCELLED orders. Never filter `status="PAID"` on raw deliveries to compute final totals before resolving latest entity state.
 
-### 6.2. Latest state cần thu được
+### 6.2. Expected Latest State
 
-| OrderKey | Revision cuối | Status cuối | Amount cuối | Business day |
+| OrderKey | Final Revision | Final Status | Final Amount | Business Day |
 | --- | ---: | --- | ---: | --- |
 | T1/O1 | 2 | PAID | 150 | 29/11 |
 | T1/O2 | 2 | CANCELLED | 200 | 29/11 |
@@ -476,37 +476,37 @@ latestCANCELLEDOrders = 3
 | T2/O3 | 1 | CANCELLED | 400 | 29/11 |
 | T2/O5 | 1 | PAID | 500 | 28/11 |
 
-### 6.3. Tổng hợp từ latest state
+### 6.3. Aggregation from Latest State
 
-| GroupKey (ngày, tenant) | Latest PAID count | Latest PAID sum VND |
+| GroupKey (day, tenant) | Latest PAID count | Latest PAID sum VND |
 | --- | ---: | ---: |
 | 2026-11-28 / T1 | 1 | 90 |
 | 2026-11-28 / T2 | 1 | 500 |
 | 2026-11-29 / T1 | 3 | 305 |
 | 2026-11-29 / T2 | 1 | 350 |
-| **Tổng** | **6** | **1.245** |
+| **Total** | **6** | **1,245** |
 
-Ví dụ này đồng thời làm rõ hai loại merge:
+This example highlights both merge patterns:
 
-- **Theo OrderKey:** chọn **revision lớn nhất** (và kiểm xung đột cùng revision từ trước), không cộng amount của revisions.
-- **Theo GroupKey:** cộng `Stats(count,sum)` của **sáu latest PAID**; nhiều đơn khác nhau cùng ngày/tenant phải được cộng.
+- **By OrderKey:** pick the **highest revision** (having checked same-revision conflicts beforehand), never summing revision amounts.
+- **By GroupKey:** sum `Stats(count,sum)` across the **six latest PAID** orders; distinct orders on the same day/tenant must be summed.
 
-## 7. Java 17: hai tầng `toMap`, phát hiện conflict và đối soát
+## 7. Java 17: Two-Stage `toMap`, Conflict Detection, and Reconciliation
 
-Chương trình sau tự chứa, sử dụng Java 17, `record`, `Collectors.toMap`, `Function.identity`, `TreeMap`, `BigDecimal` và `Stream API`. Nó minh họa:
+The following self-contained program uses Java 17, `record`, `Collectors.toMap`, `Function.identity`, `TreeMap`, `BigDecimal`, and the Stream API. It demonstrates:
 
-1. **Parse/normalize** 20 delivery thành 18 bản hợp lệ và 2 bản `REJECTED` có lý do.
-2. **`toMap(RevisionKey, Change, strictSameRevision)`**: giữ một payload canonical cho mỗi revision, chấp nhận 2 delivery trùng giống nhau và phát hiện xung đột.
-3. **`toMap(OrderKey, Change, newestRevision)`**: chọn latest revision trên 9 đơn, **không dùng arrival order**.
-4. **`toMap(GroupKey, Stats, Stats::plus, TreeMap::new)`**: tính doanh thu từ 6 latest PAID, tạo 4 nhóm.
-5. Kiểm thử `toMap` hai đối số **thực sự ném lỗi** khi cùng OrderKey xuất hiện nhiều lần; tiêm một `RevisionKey` xung đột và kiểm lỗi.
-6. Đối chiếu kết quả tuần tự, đảo thứ tự nguồn và stream song song; kiểm golden counters và mọi group.
+1. **Parsing/normalizing** 20 deliveries into 18 valid records and 2 `REJECTED` records with error codes.
+2. **`toMap(RevisionKey, Change, strictSameRevision)`**: retains one canonical payload per revision, accepts 2 exact duplicate deliveries, and detects conflicts.
+3. **`toMap(OrderKey, Change, newestRevision)`**: picks the latest revision across 9 orders, **ignoring arrival order**.
+4. **`toMap(GroupKey, Stats, Stats::plus, TreeMap::new)`**: aggregates revenue from the 6 latest PAID orders into 4 groups.
+5. Testing that two-argument `toMap` **actually throws** on repeated `OrderKey`; injecting a conflicting `RevisionKey` and verifying error detection.
+6. Comparing sequential, reversed-input, and parallel-stream runs; asserting golden counters and every group.
 
-**Ranh giới triển khai:** Demo chỉ giữ map/audit trong RAM, không tạo Kafka consumer, database transaction, durable checkpoint hoặc event-time window trigger. `parallelStream` chỉ minh họa **tính đúng của collector trên tập hữu hạn**, không là giải pháp giữ trạng thái phân tán.
+**Implementation boundary:** The demo keeps maps and audits in RAM without a Kafka consumer, database transactions, durable checkpoints, or event-time window triggers. `parallelStream` only verifies **collector correctness over a finite set**, not distributed state management.
 
-### 7.1. Mã nguồn hoàn chỉnh
+### 7.1. Complete Source Code
 
-Lưu thành `ToMapMergeDemo.java`:
+Save as `ToMapMergeDemo.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -622,7 +622,7 @@ public class ToMapMergeDemo {
             throw new DataProblem("INVALID_STATUS");
         }
 
-        // Ví dụ chỉ chấp nhận VND nguyên không âm.
+        // Example accepts only non-negative integer VND.
         String amountText = required(
             raw.amountVnd(), "MISSING_AMOUNT");
         if (!amountText.matches("[0-9]+")) {
@@ -658,13 +658,13 @@ public class ToMapMergeDemo {
         return new RevisionKey(value.key(), value.revision());
     }
 
-    // Bước 1: cùng OrderKey + revision PHẢI có cùng payload.
+    // Step 1: same OrderKey + revision MUST have the same payload.
     static Change strictSameRevision(Change a, Change b) {
         if (!revisionKey(a).equals(revisionKey(b))
                 || !a.equals(b)) {
             throw new RevisionConflict(revisionKey(a));
         }
-        return a; // Lũy đẳng với delivery trùng canonical.
+        return a; // Idempotent for canonical duplicate deliveries.
     }
 
     static Map<RevisionKey, Change> byRevision(
@@ -677,8 +677,8 @@ public class ToMapMergeDemo {
         ));
     }
 
-    // Bước 2: chỉ nhận dữ liệu đã qua kiểm cùng revision.
-    // Khi đó mọi OrderKey có tối đa một payload ở mỗi rev.
+    // Step 2: accepts only data verified per revision.
+    // Every OrderKey then has at most one payload per rev.
     static Change newestRevision(Change a, Change b) {
         if (!a.key().equals(b.key())) {
             throw new IllegalArgumentException(
@@ -705,7 +705,7 @@ public class ToMapMergeDemo {
         return new GroupKey(day, change.key().tenantId());
     }
 
-    // Bước 3: các latest PAID là những đóng góp độc lập.
+    // Step 3: latest PAID orders are independent contributions.
     static Map<GroupKey, Stats> paidGroups(
             Stream<Change> latestStates) {
         return latestStates
@@ -747,7 +747,7 @@ public class ToMapMergeDemo {
                 "2026-11-28T11:00:00+07:00"),
             raw(4, "T1", "O1", 2, "PAID", "150",
                 "2026-11-29T01:00:00+07:00"),
-            // Cùng Instant với #4, status đã normalize như nhau.
+            // Same Instant as #4; normalized status matches.
             raw(5, "T1", "O1", 2, " paid ", "150",
                 "2026-11-28T18:00:00Z"),
             raw(6, "T1", "O2", 2, "CANCELLED", "200",
@@ -762,7 +762,7 @@ public class ToMapMergeDemo {
                 "2026-11-29T00:01:00+07:00"),
             raw(11, "T1", "O4", 1, "PAID", "90",
                 "2026-11-28T15:00:00+07:00"),
-            // Rev0 tới sau rev1: không được ghi lùi latest state.
+            // Rev0 arrives after rev1: must not regress latest state.
             raw(12, "T1", "O4", 0, "PAID", "80",
                 "2026-11-27T12:00:00+07:00"),
             raw(13, "T2", "O3", 1, "CANCELLED", "400",
@@ -773,7 +773,7 @@ public class ToMapMergeDemo {
                 "2026-13-99"),
             raw(16, "T1", "O6", 1, "PAID", "60",
                 "2026-11-29T11:00:00+07:00"),
-            // Bản lặp của #16, cùng Instant.
+            // Duplicate of #16, same Instant.
             raw(17, "T1", "O6", 1, " paid ", "60",
                 "2026-11-29T04:00:00Z"),
             raw(18, "T1", "O3", 2, "PAID", "95",
@@ -818,8 +818,8 @@ public class ToMapMergeDemo {
         }
     }
 
-    // Oracle riêng trên List của từng order, sau khi mọi revision
-    // đã được kiểm đồng nhất. Không gọi newestRevision.
+    // Independent oracle over each order's List, after all revisions
+    // are verified consistent. Does not call newestRevision.
     static Map<OrderKey, Change> fullSortOracle(
             Map<RevisionKey, Change> byRev) {
         Map<OrderKey, List<Change>> grouped =
@@ -842,7 +842,7 @@ public class ToMapMergeDemo {
             Map<RevisionKey, Change> byRev) {
         boolean defaultDuplicateFailed = false;
         try {
-            // Không có merge: duplicate theo OrderKey là lỗi.
+            // No merge function: duplicate OrderKey is an error.
             validChanges.stream().collect(Collectors.toMap(
                 Change::key, Function.identity()));
         } catch (IllegalStateException duplicate) {
@@ -1019,9 +1019,9 @@ public class ToMapMergeDemo {
 }
 ```
 
-### 7.2. Cách chạy và kết quả dự kiến
+### 7.2. Running and Expected Output
 
-Trên môi trường có Java 17, lưu đoạn `public class` trên đúng tên file rồi chạy:
+In a Java 17 environment, save the `public class` above under its exact filename and run:
 
 ```text
 javac ToMapMergeDemo.java
@@ -1042,38 +1042,38 @@ TOTAL_COUNT=6 TOTAL_AMOUNT=1245
 GOLDEN_RECONCILIATION=PASS
 ```
 
-### 7.3. Những điểm chính trong mã
+### 7.3. Key Takeaways in the Code
 
-- `Parsed` phân biệt bản **REJECTED do parse/validation** với `Change` đủ hợp đồng để đi vào collector. Trong ứng dụng thật, phải lưu audit/quarantine bền trước khi chốt source progress.
-- `strictSameRevision` kiểm toàn bộ các fields canonical của cùng revision. Hai bản #4/#5 và #16/#17 có raw text khác nhưng sau chuẩn hóa tạo **`Change` bằng nhau**, nên chỉ một revision value được giữ.
-- `newestRevision` không dùng `eventTime` hay thứ tự nhận làm thứ tự revision. O4/rev0 đến sau O4/rev1 vẫn không ghi lùi.
-- `TreeMap::new` làm thứ tự output theo `GroupKey` có quy tắc, không thay đổi quy tắc merge dữ liệu.
-- `paidGroups` chỉ nhận **latest state** PAID, nên T1/O2 và T2/O2 đã CANCELLED **không còn doanh thu**.
-- `checkDeterministic` đảo nguồn và dùng parallel streams để kiểm **tính độc lập thứ tự** trên bộ dữ liệu hợp lệ. Nó không phải benchmark đa lõi hoặc test lỗi hạ tầng.
-- `checkExpectedFailures` chứng minh `toMap` mặc định **fail trên duplicate key** và merger nghiêm ngặt **phát hiện cùng revision khác payload**.
+- `Parsed` separates **REJECTED records due to parse/validation** from `Change` records meeting the contract to enter the collector. In real applications, persist audit/quarantine records before advancing source progress.
+- `strictSameRevision` compares all canonical fields of the same revision. Pairs `#4/#5` and `#16/#17` differ in raw text yet normalize to **equal `Change` objects**, so only one revision value is kept.
+- `newestRevision` never uses `eventTime` or arrival order as revision order. `O4/rev0` arriving after `O4/rev1` still does not regress state.
+- `TreeMap::new` orders output deterministically by `GroupKey` without altering data merge rules.
+- `paidGroups` receives only **latest state** `PAID`, so cancelled `T1/O2` and `T2/O2` contribute no revenue.
+- `checkDeterministic` reverses the input and runs parallel streams to verify **order independence** on the valid dataset. It is neither a multi-core benchmark nor an infrastructure fault test.
+- `checkExpectedFailures` proves default `toMap` **fails on duplicate keys** and the strict merger **detects differing payloads on the same revision**.
 
-### 7.4. Giới hạn có chủ ý
+### 7.4. Intentional Limitations
 
-1. Để bài dễ kiểm chứng, dữ liệu nằm trong `List` hữu hạn; `Map` và audit được giữ trong RAM, không có durable checkpoint, broker hay database transaction.
-2. `byRevision` giữ **mỗi revision**, không chỉ latest order, nên bộ nhớ O(R) với R là số distinct `RevisionKey` trong scope; không dùng nguyên dạng này cho stream vô hạn nếu không có retention/compaction.
-3. Demo **chặn khi có revision conflict**, không tự chọn tùy tiện bản “thắng”; production cần quy trình quarantine, alert, nguồn đối chiếu và replay nếu muốn tiếp tục xử lý dữ liệu khác.
-4. Counter “7 historical revisions” là **phân loại sau khi biết latest state tại cutoff**, không phải đếm số stale arrivals theo thời điểm thực tế.
-5. `TreeMap` và `HashMap` không bảo đảm cùng Map instance được nhiều thread sửa an toàn. Parallel collection ở đây dùng collector có cơ chế kết hợp map trung gian; không đồng nghĩa an toàn khi một Map đang được các task khác cập nhật trực tiếp.
-6. Bản ví dụ không giữ `sourceRef` trong `Change` vì mục đích so payload canonical; production nên giữ lineage/audit ở cấu trúc riêng hoặc value có định danh nguồn, nhưng không đưa **sourceRef của delivery** vào phép so bằng nhau của **logical revision**.
-7. `Collectors.toMap` giải bài toán **snapshot tính lại từ nguồn**, không tự phát correction/retraction cho sink khi latest state thay đổi qua nhiều micro-batch.
+1. To keep verification straightforward, data resides in a finite `List`; `Map` and audit structures live in RAM with no durable checkpoints, broker, or database transactions.
+2. `byRevision` keeps **every revision** rather than only latest orders, so memory is O(R) where R is distinct `RevisionKey`s in scope; do not use this pattern unchanged on unbounded streams without retention/compaction.
+3. The demo **blocks on revision conflicts** instead of arbitrarily picking a winner; production needs quarantine, alerts, an authoritative reconciliation source, and replay to continue processing other data.
+4. The "7 historical revisions" counter is a **classification made after knowing latest state at cutoff**, not a real-time count of stale arrivals.
+5. `TreeMap` and `HashMap` do not allow safe concurrent mutation of the same Map instance across threads. Parallel collection here works via collector merging of intermediate maps, which does not make direct concurrent updates to a single Map safe.
+6. The example omits `sourceRef` from `Change` to compare canonical payloads; production should track lineage/audit separately or carry source identifiers without including **delivery `sourceRef`** in **logical revision** equality.
+7. `Collectors.toMap` solves **recomputing a snapshot from source**; it does not emit corrections/retractions to a sink when latest state changes across micro-batches.
 
-## 8. Khi nào dùng `toMap`, khi nào dùng `Map.merge` hoặc `groupingBy`?
+## 8. When to Use `toMap`, `Map.merge`, or `groupingBy`?
 
-Cả `Collectors.toMap` và `Map.merge` đều làm việc với các giá trị có cùng key, nhưng chúng có **vai trò vận hành khác nhau**:
+Both `Collectors.toMap` and `Map.merge` operate on values sharing a key, yet they serve **different operational roles**:
 
-- `Collectors.toMap` là collector tạo map **từ một Stream** theo chính sách merge, thuận tiện cho **batch/snapshot hữu hạn** và pipeline từ Collections.
-- `Map.merge(key, value, remappingFunction)` là phương thức cập nhật **một map đang có** ở mỗi bước; có ích trong vòng lặp tuần tự hoặc state cục bộ.
-- `Collectors.groupingBy` phân nhóm records và có thể giữ tất cả values hoặc áp một downstream collector như `counting`, `mapping`, `reducing`, `summingLong`.
+- `Collectors.toMap` is a collector building a map **from a Stream** under a merge policy, suited for **finite batches/snapshots** and Collection pipelines.
+- `Map.merge(key, value, remappingFunction)` is a method updating **an existing map** step by step; useful in sequential loops or local state.
+- `Collectors.groupingBy` groups records and can retain all values or apply a downstream collector like `counting`, `mapping`, `reducing`, or `summingLong`.
 
-### 8.1. Cùng phép tính, hai cách viết
+### 8.1. Same Computation, Two Ways to Write It
 
 ```java
-// Cách 1: Stream + toMap.
+// Approach 1: Stream + toMap.
 Map<String, Long> countByStatus = statuses.stream()
     .collect(Collectors.toMap(
         Function.identity(),
@@ -1081,18 +1081,18 @@ Map<String, Long> countByStatus = statuses.stream()
         Long::sum
     ));
 
-// Cách 2: for-loop + Map.merge.
+// Approach 2: for-loop + Map.merge.
 Map<String, Long> countByStatus2 = new HashMap<>();
 for (String status : statuses) {
     countByStatus2.merge(status, 1L, Long::sum);
 }
 ```
 
-Trong cả hai cách, việc lặp status là **nhiều đóng góp hợp lệ** cho một bộ đếm, nên cộng là đúng. Nhưng nếu status là một bản revision và mỗi key chỉ cần state cuối, phải thay bằng quy tắc revision chứ không cộng số lượng thông tin không cùng ý nghĩa.
+In both approaches, repeated statuses are **valid multiple contributions** to a counter, so summing is right. If statuses were revisions and each key needed only its latest state, you would use a revision rule rather than summing unrelated counts.
 
-### 8.2. `Map.merge` cũng không phải một transaction đa trường
+### 8.2. `Map.merge` Is Not a Multi-Field Transaction Either
 
-Trong state streaming:
+In stateful streaming:
 
 ```text
 latestOrderByKey
@@ -1101,16 +1101,16 @@ groupSumByKey
 sourceOffset
 ```
 
-Một revision có thể đòi **rút** đóng góp cũ ở nhóm A, **thêm** đóng góp mới ở nhóm B rồi cập nhật latest state và source progress. Dù mỗi `Map.merge` đơn lẻ có vẻ đúng, nhiều thao tác trên **nhiều maps** không tự nguyên tử. Crash ở giữa có thể để doanh thu thiếu/thừa.
+A single revision may require **retracting** an old contribution from group A, **adding** a new contribution to group B, and updating latest state and source progress. Even if each `Map.merge` looks right individually, multiple updates across **multiple maps** are not atomic. A mid-flight crash can leave revenue under- or over-counted.
 
-Vì vậy, khi xử lý stateful stream thật:
+Therefore, in real stateful streaming:
 
-- Chọn một owner/partition theo `OrderKey` hoặc một giao thức nhất quán;
-- Tính ra **state transition** và các delta `-old/+new`;
-- Ghi state, checkpoint và side effects bằng transaction/changelog/idempotency phù hợp;
-- Đừng giả định `ConcurrentHashMap.merge` làm toàn bộ chuỗi cập nhật nhiều map trở thành atomic.
+- Assign a single owner/partition by `OrderKey` or a consistent protocol;
+- Compute **state transitions** and `-old/+new` deltas;
+- Persist state, checkpoints, and side effects using transactions, changelogs, or idempotency;
+- Never assume `ConcurrentHashMap.merge` makes an entire sequence of multi-map updates atomic.
 
-### 8.3. `groupingBy` không tự thay dedup
+### 8.3. `groupingBy` Does Not Replace Deduplication
 
 ```java
 Map<OrderKey, List<Change>> changesByOrder =
@@ -1118,27 +1118,27 @@ Map<OrderKey, List<Change>> changesByOrder =
         .collect(Collectors.groupingBy(Change::key));
 ```
 
-Danh sách của một `OrderKey` có thể chứa rev1, rev2, bản gửi lặp rev2 và conflict rev1. `groupingBy` chỉ **tập hợp lại**, không tự định nghĩa rằng bản nào là latest, bản nào là duplicate hay sai.
+An `OrderKey` list may contain `rev1`, `rev2`, a redelivery of `rev2`, and a conflicting `rev1`. `groupingBy` merely **gathers them together** without deciding which is latest, duplicate, or invalid.
 
-Nếu bạn muốn **một danh sách lịch sử để audit**, nó thích hợp nhưng tiêu tốn nhiều bộ nhớ. Nếu bạn cần **một latest value theo key**, hai tầng `toMap` của bài có thể loại bớt lịch sử sau khi xác minh.
+If you need **a historical list for auditing**, it fits, at higher memory cost. If you need **one latest value per key**, the two-stage `toMap` pattern can shed history once verified.
 
-### 8.4. `toConcurrentMap` không đơn giản là “toMap nhanh hơn”
+### 8.4. `toConcurrentMap` Is Not Simply a "Faster toMap"
 
-`Collectors.toConcurrentMap` thu thập vào một `ConcurrentMap`, có các overload tương tự với merge function. Tuy nhiên:
+`Collectors.toConcurrentMap` collects into a `ConcurrentMap` with similar merge overloads. However:
 
-- Collector concurrent thường **không duy trì encounter order** như một thuật toán chọn “bản sau” dựa trên thứ tự input.
-- Merge function cần an toàn nếu bị gọi khi nhiều phần dữ liệu tương tác; tránh side effects và state ngoài collector.
-- Kết quả muốn độc lập thời điểm scheduling nên dùng phép gộp có tính kết hợp/giao hoán theo **ngữ nghĩa đầu ra**.
-- `ConcurrentMap` không tạo durable state, transaction với sink hay ordered revision processing.
-- Với số key ít nhưng một key rất nóng, contention có thể làm concurrent collection chậm hơn local collect + merge.
+- A concurrent collector generally **does not preserve encounter order** for an algorithm picking "last" by input position.
+- The merge function must be safe when invoked across concurrent data interactions; avoid side effects and external state.
+- Results intended to be schedule-independent must use merge functions that are associative and commutative in **output semantics**.
+- `ConcurrentMap` provides neither durable state, sink transactions, nor ordered revision processing.
+- With few keys and one very hot key, contention can make concurrent collection slower than local collect + merge.
 
-Với số tiền tài chính, muốn bảo đảm phép cộng đúng và không trùng, vấn đề chính vẫn là **logical identity, revision, phạm vi đóng góp và idempotency**, không phải chỉ việc đổi collection sang concurrent.
+For financial amounts, ensuring accurate, non-duplicated sums comes down to **logical identity, revisions, contribution scope, and idempotency**, not merely switching to a concurrent collection.
 
-## 9. Duplicate, conflict và null key: các chi tiết dễ bị bỏ qua
+## 9. Duplicates, Conflicts, and Null Keys: Often-Overlooked Details
 
-### 9.1. `equals` và `hashCode` định nghĩa khái niệm “cùng key”
+### 9.1. `equals` and `hashCode` Define "Same Key"
 
-Hai đối tượng key có thể in giống nhau nhưng không bằng nhau nếu class không định nghĩa equality đúng. Ngược lại, key là record sẽ so theo mọi thành phần:
+Two key objects may print identically yet fail equality if a class implements equality improperly. Conversely, a `record` key compares every component:
 
 ```java
 record OrderKey(String tenantId, String orderId) {}
@@ -1150,102 +1150,102 @@ new OrderKey("T1", "O1")
     .equals(new OrderKey("T2", "O1")); // false
 ```
 
-Chuẩn hóa identity phải nhất quán: nếu tenant IDs trong hợp đồng **không phân biệt hoa/thường**, cần canonical hóa trước khi làm key. Nếu IDs **có phân biệt** thì không được tự lower-case. Nếu dùng key đối tượng **mutable** rồi thay trường ảnh hưởng `hashCode` sau khi đưa vào `HashMap`, việc tra cứu có thể hỏng.
+Identity normalization must be consistent: if tenant IDs are **case-insensitive** per contract, canonicalize before creating keys. If IDs are **case-sensitive**, do not lowercase them. If you use a **mutable** key object and change a field affecting `hashCode` after inserting into a `HashMap`, lookups will break.
 
-### 9.2. `TreeMap` còn cần thứ tự key nhất quán
+### 9.2. `TreeMap` Also Needs Consistent Key Ordering
 
-`TreeMap` dùng `compareTo` hoặc comparator để xác định khóa cùng vị trí. Nếu comparator trả 0 cho hai key **khác nhau theo `equals`**, `TreeMap` có thể coi chúng là cùng một key và gộp không mong muốn.
+`TreeMap` uses `compareTo` or a comparator to determine key equivalence. If a comparator returns 0 for two keys that **differ under `equals`**, `TreeMap` treats them as the same key and merges them unexpectedly.
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 Comparator<OrderKey> wrong =
     Comparator.comparing(OrderKey::orderId);
 
-// T1/O1 và T2/O1 có orderId bằng nhau;
-// TreeMap theo comparator này coi chúng là cùng key.
+// T1/O1 and T2/O1 share orderId;
+// TreeMap with this comparator treats them as the same key.
 ```
 
-Hãy so **mọi thành phần thuộc identity**, hoặc sử dụng natural ordering nhất quán như `OrderKey.compareTo` trong chương trình.
+Compare **all identity components**, or use a consistent natural ordering such as `OrderKey.compareTo` in the demo.
 
-### 9.3. Khóa `null` không phải một business key
+### 9.3. A `null` Key Is Not a Business Key
 
-Không nên chuyển bản thiếu `tenantId` thành `new OrderKey("UNKNOWN",orderId)` nếu hợp đồng không cho phép: nhiều bản sai có thể bị **gộp nhầm vào một “khách không xác định”**. Nếu field key thiếu, đưa bản ghi vào nhánh **REJECTED** hoặc **PENDING** theo nguyên nhân; chỉ sau khi có identity hợp lệ mới dùng `toMap`.
+Do not turn a record missing `tenantId` into `new OrderKey("UNKNOWN",orderId)` unless the contract permits it: multiple malformed records would be **merged into one "unknown customer."** If a key field is missing, route the record to **REJECTED** or **PENDING** per cause; use `toMap` only once a valid identity exists.
 
-`HashMap` có thể hỗ trợ một null key ở API Map, nhưng việc dựa vào null key trong một collector/Map supplier khác là **không portable** và không bảo đảm đúng nghiệp vụ. `TreeMap` theo natural ordering không chấp nhận null key thông thường. Chuẩn hóa và kiểm đầu vào trước khi collect giúp loại bỏ sự mơ hồ này.
+`HashMap` supports one null key at the Map API level, yet relying on null keys across collectors or Map suppliers is **non-portable** and lacks business safety. Standard natural-order `TreeMap` rejects null keys. Normalizing and validating input before `collect` eliminates this ambiguity.
 
-### 9.4. Side effects bên trong merge function
+### 9.4. Side Effects Inside the Merge Function
 
-Không nên:
+Avoid:
 
 ```java
-// Không an toàn/khó dự đoán khi collect song song.
+// Unsafe/unpredictable during parallel collect.
 (a, b) -> {
     duplicateCount++;       // shared mutable side effect
-    externalDb.update(a);   // gọi DB khi đang merge
+    externalDb.update(a);   // DB call during merge
     return a;
 }
 ```
 
-Merge function có thể được gọi:
+A merge function may be invoked:
 
-- Khi thêm vào map tạm của một phần Stream;
-- Khi kết hợp các map trung gian;
-- Với số lần và thứ tự không phải business event sequence;
-- Lặp lại toàn bộ nếu một job bị restart.
+- When inserting into a temporary map for a Stream split;
+- When combining intermediate maps;
+- In counts and orders unrelated to business event sequence;
+- Again in full if a job restarts.
 
-Nếu cần thống kê duplicate/conflict theo **mọi delivery** và lưu audit, nên làm bước parse/classification rõ ràng với sourceRef, hoặc dùng state machine chuyên dụng. `toMap` là nơi tạo **kết quả gộp**, không phải một sink side-effect đáng tin cậy.
+If you need duplicate/conflict counts across **every delivery** for audit, classify explicitly during parsing with `sourceRef` or use a dedicated state machine. `toMap` builds **merged results**, not a reliable side-effect sink.
 
-### 9.5. Không che conflict bằng “chọn bản tốt nhất” sai cách
+### 9.5. Do Not Hide Conflicts by Picking the "Best" Entry Incorrectly
 
-Giả sử hai bản cùng revision:
+Suppose two entries share the same revision:
 
 ```text
 T1/O1 rev=2 amount=150
 T1/O1 rev=2 amount=999
 ```
 
-Chọn max(amount) rồi coi “latest” là 999 có thể sai nghiêm trọng. Revision bằng nhau nên **không có căn cứ nghiệp vụ để coi amount 999 mới hơn**. Hợp đồng đúng nên ghi conflict và yêu cầu nguồn có phiên bản sửa mới, hoặc thủ tục giải quyết có audit.
+Picking `max(amount)` and calling 999 "latest" can be severely wrong. Equal revisions give **no business basis for treating 999 as newer**. The proper contract records a conflict and requests a corrected revision from upstream, or follows an audited resolution procedure.
 
-## 10. Batch hữu hạn: từ snapshot tới kết quả được công bố
+## 10. Finite Batch: From Snapshot to Published Output
 
-Trong batch, nguồn đã chốt là tập file, bảng hoặc source offset vector. Một pipeline có thể:
+In batch processing, the source is a fixed set of files, tables, or a source offset vector. A pipeline can run:
 
 ```text
 Input snapshot S
   -> normalize/validate
   -> by RevisionKey (dedup + conflict check)
   -> by OrderKey (highest revision)
-  -> join reference snapshot (nếu cần)
+  -> join reference snapshot (if needed)
   -> filter PAID
   -> toMap(GroupKey, Stats, Stats::plus)
   -> compare with full recompute/golden dataset
   -> stage manifest / publish outputVersion
 ```
 
-### 10.1. Vì sao cần đóng phạm vi đầu vào?
+### 10.1. Why Lock Down Input Scope?
 
-Nếu baseline đọc tới:
+If the baseline reads up to:
 
 ```text
 p0 nextOffset=100
 p1 nextOffset=200
 ```
 
-nhưng bản candidate chỉ có `p1 nextOffset=190`, hai map latest state có thể khác nhau vì candidate **chưa nhận revision mới ở p1**. Không được kết luận `toMap` chọn sai khi hai nhánh không có **cùng source snapshot/offset vector, schema, rule version, reference snapshot, timezone**.
+while the candidate reads only up to `p1 nextOffset=190`, the two latest-state maps can differ because the candidate **has not received newer revisions on p1**. Do not blame `toMap` when two runs lack **identical source snapshots/offset vectors, schemas, rule versions, reference snapshots, and timezones**.
 
-Batch snapshot đúng nên kiểm:
+A valid batch snapshot should verify:
 
-- Không thiếu/nhân offset trong khoảng đã chốt trên từng partition hoặc file/chunk manifest;
-- Input raw sai được phân loại đầy đủ và quarantine/audit cần thiết đã ghi bền;
-- Conflict được xử lý theo chính sách trước khi gọi output `FINAL`;
-- Duplicate delivery không tạo thêm logical effect;
-- Latest entity state và aggregates khớp với nguồn tham chiếu;
-- Không còn `PENDING` bắt buộc trước khi công bố.
+- No missing or duplicated offsets within the locked range per partition or file/chunk manifest;
+- Invalid raw inputs fully classified and required quarantine/audit records persisted;
+- Conflicts handled per policy before labeling output `FINAL`;
+- Duplicate deliveries creating no extra logical effects;
+- Latest entity states and aggregates matching the reference source;
+- No mandatory `PENDING` items remaining prior to publication.
 
-### 10.2. Không biến việc thu thập thành cơ chế “bỏ xấu rồi im lặng”
+### 10.2. Do Not Turn Collection into Silent Bad-Data Dropping
 
-Nếu một record bị parse lỗi trước collector, ví dụ nguồn có 20 bản nhưng 2 bản invalid như mẫu, kết quả latest state phải mang thông tin:
+If a record fails parsing before the collector—e.g., 20 raw records with 2 invalid as in our sample—the latest-state output must report the accounting:
 
 ```text
 sourceDeliveries=20
@@ -1257,48 +1257,48 @@ latestPaid=6
 totalVnd=1245
 ```
 
-Các chỉ số **độc lập về ngữ nghĩa**, không thể rút một chỉ số chỉ từ `map.size()`. Khi xuất bản báo cáo, cần công bố **phạm vi đã xử lý và các quyết định**, chứ không chỉ một `Map` cuối.
+These metrics are **semantically distinct** and cannot be derived solely from `map.size()`. When publishing a report, publish **the processed scope and decisions**, not merely a final `Map`.
 
-## 11. Streaming: collector không thay thế trạng thái tăng dần
+## 11. Streaming: Collectors Do Not Replace Incremental State
 
-Trong một batch hữu hạn, ta có thể gom toàn bộ change log rồi tính lại latest state bằng hai lần `toMap`. Với một **stream liên tục**, thay vì gom mọi record từ đầu lịch sử mỗi giây, hệ thường giữ một keyed state:
+In a finite batch, you can gather the entire changelog and recompute latest state using two `toMap` passes. In a **continuous stream**, rather than re-collecting all history every second, systems maintain keyed state:
 
 ```text
 latestState[OrderKey]
-seenRevisionPayload[RevisionKey] hoặc nguồn kiểm conflict tương đương
+seenRevisionPayload[RevisionKey] or equivalent conflict checker
 aggregate[GroupKey] / window state
 source checkpoint/offset vector
 output version + idempotency
 ```
 
-Mục tiêu nghiệp vụ không đổi: latest state theo revision; nhưng **thời điểm cập nhật state**, **xử lý duplicate** và **rút đóng góp cũ** phải được xác định rõ.
+The business goal remains identical—latest state by revision—but **when state updates**, **duplicate handling**, and **retracting old contributions** must be explicit.
 
-### 11.1. Không thể chỉ cộng kết quả `toMap` mới vào tổng cũ
+### 11.1. You Cannot Simply Add New `toMap` Results onto Old Totals
 
-Xét T1/O1:
+Consider `T1/O1`:
 
 ```text
-Trước micro-batch:
+Before micro-batch:
   latest = rev1 PAID 100, day=28/11
-  aggregate(day=28,T1) đóng góp +1,+100
+  aggregate(day=28,T1) contributed +1,+100
 
-Micro-batch mới nhận:
+New micro-batch receives:
   rev2 PAID 150, day=29/11
 ```
 
-Nếu chỉ chạy `toMap` trên micro-batch rev2 rồi `Stats::plus` vào aggregate hiện tại:
+If you merely run `toMap` over the `rev2` micro-batch and apply `Stats::plus` to the existing aggregate:
 
 ```text
-day=28,T1 vẫn +1,+100
-day=29,T1 thêm +1,+150
-=> cùng order bị tính 2 lần
+day=28,T1 still has +1,+100
+day=29,T1 adds +1,+150
+=> the same order is counted twice
 ```
 
-Thay vào đó, cần state transition:
+Instead, perform a state transition:
 
 ```text
-old = latestByOrder[T1/O1]     // rev1 PAID 100 ngày 28
-incoming = rev2 PAID 150 ngày 29
+old = latestByOrder[T1/O1]     // rev1 PAID 100 day 28
+incoming = rev2 PAID 150 day 29
 
 if incoming.rev > old.rev:
     retract old contribution:
@@ -1308,76 +1308,76 @@ if incoming.rev > old.rev:
     latestByOrder[T1/O1] = incoming
 ```
 
-Nếu rev2 đổi sang CANCELLED, chỉ rút đóng góp cũ mà không thêm PAID mới. Nếu rev2 chỉ sửa amount 100→150 trong **cùng nhóm**, có thể áp delta net +50, nhưng vẫn phải giữ count đúng. Nếu đổi cả ngày/segment, phải cập nhật **hai group keys**.
+If `rev2` transitions to `CANCELLED`, retract the old contribution without adding a new `PAID` one. If `rev2` updates only amount `100→150` within the **same group**, you can apply a net `+50` delta while keeping `count` unchanged. If day or segment changes, **two group keys** must be updated.
 
-**Những thao tác này phải nhất quán khi retry/crash.** `Collectors.toMap` không tự giữ old state, điều phối delta hoặc phát changelog.
+**These transitions must remain consistent across retries and crashes.** `Collectors.toMap` neither keeps old state, coordinates deltas, nor emits changelogs.
 
-### 11.2. Revision bằng nhau và thứ tự lệch
+### 11.2. Tied Revisions and Out-of-Order Arrivals
 
-Trong streaming, một source event rev5 có thể đến **trước** rev4 do partitioning hoặc retry. Nếu contract cho phép áp latest-by-version:
+In streaming, `rev5` may arrive **before** `rev4` due to partitioning or retries. When the contract applies latest-by-version:
 
-- Rev5 trở thành latest state;
-- Rev4 đến sau được nhận diện là **stale** đối với latest hiện tại;
-- Nhưng cùng rev4 có payload xung đột trước đó vẫn có thể cần điều tra nếu contract yêu cầu toàn bộ lịch sử nhất quán;
-- Không tự coi rev4 là “invalid” chỉ vì đến trễ;
-- Nếu revision phải **liên tục** không bỏ số (rev3→rev4→rev5), có thể cần giữ `PENDING_GAP` để không áp rev5 sớm.
+- `Rev5` becomes latest state;
+- Later-arriving `rev4` is recognized as **stale** relative to current latest;
+- Yet a conflicting payload for `rev4` may still need investigation if the contract requires full historical consistency;
+- Do not treat `rev4` as "invalid" solely because it arrived late;
+- If revisions must be **contiguous** with no gaps (`rev3→rev4→rev5`), you may need a `PENDING_GAP` hold to avoid applying `rev5` prematurely.
 
-**Max revision** trả lời “bản có số phiên bản lớn nhất”, không tự chứng minh đã thấy đầy đủ mọi revision trung gian. Khi business rule phụ thuộc vào từng delta chuyển trạng thái, việc thiếu rev4 có thể quan trọng dù rev5 có số cao hơn.
+**Max revision** answers "which record has the highest version number," not whether all intermediate revisions were seen. When business rules depend on individual state-transition deltas, a missing `rev4` can matter even though `rev5` has a higher number.
 
-### 11.3. State TTL và khả năng phát lại
+### 11.3. State TTL and Replayability
 
-Hai key maps có thể tăng không giới hạn:
+Two key maps can grow unboundedly:
 
 ```text
-seenRevisionPayload: số order × số revisions
-latestByOrder: số order đang lưu
+seenRevisionPayload: orders × revisions
+latestByOrder: active orders retained
 ```
 
-Nếu source có thể replay dữ liệu sau 7 ngày, xóa dedup state sau 1 giờ có thể làm một duplicate được coi là event mới. Nếu muốn vừa hạn chế RAM vừa đảm bảo không phát lại hiệu ứng:
+If the source can replay data from 7 days ago, expiring dedup state after 1 hour can cause a duplicate to look like a new event. To bound RAM while staying replay-safe:
 
-- Lưu state vào backend bền có TTL/compaction theo retention/contract;
-- Gắn version/watermark/source cutoff để biết khi nào một revision không cần giữ;
-- Giữ khả năng full rebuild từ source gốc nếu cần điều tra conflict lịch sử;
-- Định nghĩa chính sách cho duplicate đến sau TTL, không âm thầm coi là giao dịch mới.
+- Persist state in a durable backend with TTL/compaction aligned to retention/contract;
+- Attach versions/watermarks/source cutoffs to know when a revision can be evicted;
+- Retain full rebuild capability from authoritative source data if historical conflicts need investigation;
+- Define an explicit policy for duplicates arriving past TTL rather than silently treating them as new transactions.
 
-**Một Map lớn trong một JVM không phải giải pháp vô hạn cho changelog.** Kiểm soát cardinality là một phần thiết kế xử lý dữ liệu.
+**A huge Map inside one JVM is not an infinite changelog solution.** Controlling cardinality is part of data pipeline design.
 
-### 11.4. Event time và cửa sổ thời gian
+### 11.4. Event Time and Time Windows
 
-Một payment có `eventTime=10:07`, được xử lý lúc 10:20 do phụ thuộc 503 chậm. Với cửa sổ dài 10 phút, trượt 5 phút, event có thể thuộc:
+A payment with `eventTime=10:07` is processed at `10:20` due to a slow 503 dependency. With 10-minute windows sliding every 5 minutes, the event can belong to:
 
 ```text
 [10:00,10:10)
 [10:05,10:15)
 ```
 
-Nếu `toMap(GroupKey,Stats,Stats::plus)` dùng `processingTime` thay `eventTime`, cả hai cửa sổ có thể bị gán sai. Nếu window đã phát `FINAL` rồi có revision mới hợp lệ, phải theo allowed-lateness/correction policy:
+If `toMap(GroupKey,Stats,Stats::plus)` uses `processingTime` instead of `eventTime`, both windows can be misassigned. If a window has already emitted `FINAL` and a valid new revision arrives, follow the allowed-lateness/correction policy:
 
-1. Xác định **window memberships cũ** của latest state cũ;
-2. Rút đóng góp cũ ở các cửa sổ đó;
-3. Tính memberships mới theo **event time** của revision mới;
-4. Áp đóng góp mới;
-5. Công bố output version/correction để downstream không đếm hai lần.
+1. Determine the **old window memberships** of the previous latest state;
+2. Retract old contributions from those windows;
+3. Compute new memberships from the **event time** of the new revision;
+4. Apply new contributions;
+5. Publish an output version/correction so downstream does not double-count.
 
-Với sliding windows, một logical PAID event có thể đóng góp **một lần ở mỗi window nó thuộc**. `sum(window.count)` có thể lớn hơn số logical PAID events; đó không nhất thiết là duplicate.
+With sliding windows, one logical PAID event contributes **once per window it belongs to**. `sum(window.count)` can exceed the number of logical PAID events; that is not necessarily duplication.
 
-### 11.5. Watermark không tự sửa một merge sai
+### 11.5. Watermarks Do Not Fix a Broken Merge
 
-Watermark giúp engine quyết định mức tiến triển của **event time** theo giả định nguồn và chính sách lateness. Nó **không** giải quyết:
+Watermarks let an engine track **event-time** progress given source assumptions and lateness policies. They do **not** solve:
 
-- Bản cùng revision xung đột payload;
-- Thiếu identity hoặc source offset;
-- Amount cộng trùng vì retry;
-- Reference dimension chưa có;
-- Hai updates cho cùng state được xử lý song song không nhất quán.
+- Same-revision payload conflicts;
+- Missing identity or source offset;
+- Double-counted amounts from retries;
+- Missing reference dimensions;
+- Concurrent conflicting updates to the same state.
 
-Cần phân biệt điều kiện **window đã đủ để chốt** với điều kiện **input đã được hợp nhất đúng**.
+Distinguish whether a **window is ready to close** from whether **inputs were merged accurately**.
 
-## 12. Phân tán: cùng key, ownership và merge partial
+## 12. Distributed Processing: Co-Keying, Ownership, and Merging Partials
 
-### 12.1. Phân vùng theo khóa phù hợp
+### 12.1. Partitioning by the Appropriate Key
 
-Nếu latest state có khóa `(tenantId,orderId)` thì mọi revision của cùng đơn cần cùng **logical owner/state** hoặc một giao thức chia sẻ state bảo đảm đúng:
+If latest state is keyed by `(tenantId,orderId)`, all revisions of the same order must reach the same **logical owner/state**, or use a shared-state protocol that guarantees correctness:
 
 ```mermaid
 flowchart LR
@@ -1393,101 +1393,101 @@ flowchart LR
     G --> O["Output / publication"]
 ```
 
-Nguồn có thể chia theo source offset, event ID hoặc tenant; **source partition và state partition không nhất thiết trùng nhau**. Nếu một order bị phân sang hai owner chỉ vì event ID khác nhau, hai map riêng có thể cùng cho rằng bản mình là latest, rồi phát hai đóng góp.
+Sources may be partitioned by source offset, event ID, or tenant; **source partitioning and state partitioning need not match**. If one order splits across two owners because event IDs differ, two separate maps can both think their copy is latest and emit two contributions.
 
-### 12.2. Local `toMap` + merge toàn cục
+### 12.2. Local `toMap` + Global Merge
 
-Giả sử các worker xử lý **cùng một source snapshot**, có các bản:
+Suppose workers process **the same source snapshot** and see:
 
 ```text
 Worker A: T1/O1 rev1=100
 Worker B: T1/O1 rev2=150
 ```
 
-Nếu mỗi worker tính local `Map<OrderKey,Change>` rồi coordinator gom hai map bằng **cùng phép `newestRevision`**, global latest có thể đúng **khi đã kiểm mọi revision-key conflicts trước** và source coverage đầy đủ.
+If each worker computes a local `Map<OrderKey,Change>` and a coordinator merges them using **the same `newestRevision`**, global latest can be right **provided all revision-key conflicts were checked beforehand** and source coverage is complete.
 
-Tuy nhiên, nếu có conflict ở một revision cũ:
+However, if an older revision has a conflict:
 
 ```text
-Worker A: T1/O1 rev1=100 và rev2=150
+Worker A: T1/O1 rev1=100 and rev2=150
 Worker B: T1/O1 rev1=999
 ```
 
-Worker A chỉ xuất **local latest rev2=150** thì coordinator có thể **không bao giờ thấy** rev1=100 để so với rev1=999. Vì vậy, “local latest” trước bước kiểm **toàn bộ `RevisionKey`** có thể che lỗi.
+and Worker A emits only **local latest `rev2=150`**, the coordinator may **never see** `rev1=100` to compare with `rev1=999`. Thus computing "local latest" before checking **all `RevisionKey`s** can mask errors.
 
-Thiết kế an toàn:
+Safe design:
 
-- Bước đầu phân phối hoặc reduce theo **`RevisionKey`**, xác minh mỗi logical revision có payload canonical nhất quán.
-- Sau đó reduce theo **`OrderKey`** để lấy max revision, có thể merge partial mà không bỏ qua conflict chưa kiểm.
-- Cuối cùng tính các group contributions, merge theo `GroupKey` và publish sau khi kiểm đủ source/partial coverage.
+- First shuffle or reduce by **`RevisionKey`**, verifying every logical revision has one consistent canonical payload.
+- Then reduce by **`OrderKey`** to pick max revision, allowing partial merges without hiding unchecked conflicts.
+- Finally compute group contributions, merge by `GroupKey`, and publish after verifying full source/partial coverage.
 
-### 12.3. Sum partial không có idempotency có thể cộng trùng
+### 12.3. Merging Sum Partials Without Idempotency Double-Counts
 
-Hai workers tạo partial:
+Two workers emit partials:
 
 ```text
 p0 / group G: count=2,sum=150
 p1 / group G: count=3,sum=275
 
-merge đúng: count=5,sum=425
+correct merge: count=5,sum=425
 ```
 
-Nếu p1 timeout rồi gửi lại partial cùng logic, coordinator merge hai lần:
+If `p1` times out and resends the same logical partial, a coordinator merging twice produces:
 
 ```text
 count=2+3+3=8
 sum=150+275+275=700
 ```
 
-`Stats::plus` hoàn toàn đúng về toán học, nhưng **input partial bị nhân đôi**. Cần định danh:
+`Stats::plus` is completely right mathematically, yet the **partial input was duplicated**. Identify partials via:
 
 ```text
 logicalPartialId = (sourceSnapshot, partition,
                     startOffset, endOffset,
                     groupKey, ruleVersion)
-attemptId        = ID của lần thử ghi partial
+attemptId        = ID of the attempt writing the partial
 commitStatus     = STAGED | COMMITTED | ABORTED
 ```
 
-Chỉ một **winning committed attempt** được góp vào tổng, có checkpoint/source progress và sink idempotency phù hợp. Không dùng `attemptId` làm business identity nếu retry cùng một logical partial.
+Only one **winning committed attempt** contributes to the total, backed by proper checkpoint/source progress and sink idempotency. Never use `attemptId` as business identity when retrying the same logical partial.
 
-### 12.4. Chọn kiểu Map không tạo transaction phân tán
+### 12.4. Choosing a Map Type Does Not Create a Distributed Transaction
 
-`TreeMap::new` tạo thứ tự duyệt kết quả trong JVM; `ConcurrentHashMap` giúp truy cập concurrent trên một process theo hợp đồng API; `Collectors.toConcurrentMap` có cách gom concurrent. Không cấu trúc nào trong số này tự cung cấp:
+`TreeMap::new` orders iteration inside the JVM; `ConcurrentHashMap` supports concurrent access in one process per its API contract; `Collectors.toConcurrentMap` collects concurrently. None of these provides:
 
-- **Durable key ownership** sau worker crash;
-- Rebalance/fencing giữa owner cũ và mới;
-- Checkpoint đồng nhất source-state-sink;
-- Dedup xuyên nhiều worker hoặc source partitions;
-- Atomic publication nhiều output files/tables;
-- Source replay sau hết retention.
+- **Durable key ownership** across worker crashes;
+- Rebalance/fencing between old and new owners;
+- Atomic source-state-sink checkpoints;
+- Cross-worker or cross-partition deduplication;
+- Atomic publication of multiple output files/tables;
+- Source replay beyond retention limits.
 
-Những việc trên cần broker/state backend/metadata store và giao thức triển khai riêng.
+Those require brokers, state backends, metadata stores, and explicit operational protocols.
 
-### 12.5. Đừng gộp thứ tự arrival với thứ tự nghiệp vụ
+### 12.5. Do Not Equate Arrival Order with Business Order
 
-`Collectors.toMap(...,(a,b)->b)` trên từng worker có thể chọn bản “đến cuối trong worker”, sau đó coordinator chọn “đến cuối ở coordinator”. Không có một **thứ tự toàn cục** khi nhiều partitions ghi đồng thời, trừ khi hệ thống định nghĩa và bảo đảm nó. Dùng `revision`/`logical sequence` phù hợp nghiệp vụ, giải quyết tie/conflict và kiểm nguồn đầy đủ trước khi chọn latest.
+Running `Collectors.toMap(...,(a,b)->b)` on each worker picks "last arrived at worker," and the coordinator picks "last arrived at coordinator." There is no **global order** when multiple partitions write concurrently unless the system defines and enforces one. Use business `revision`/`logical sequence`, resolve ties/conflicts, and verify full source coverage before picking latest.
 
-## 13. Hiệu năng, bộ nhớ và điều tiết tải
+## 13. Performance, Memory, and Backpressure
 
-### 13.1. `toMap` giữ bao nhiêu dữ liệu?
+### 13.1. How Much Data Does `toMap` Hold?
 
-Với N input records, U distinct keys, collector trả một Map có **U entries**. Chi phí chạy thường phụ thuộc:
+With N input records and U distinct keys, the collector returns a Map of **U entries**. Runtime typically depends on:
 
-- Hash/equality/comparator của key;
-- Chi phí tạo value và gộp duplicate;
-- Số keys, số collision/hash bucket, độ lớn object;
-- Phân bố hot keys, tải bộ nhớ và khả năng GC;
-- Trong parallel, chi phí tạo/gộp những map tạm.
+- Key hashing/equality/comparator cost;
+- Value creation and duplicate merging cost;
+- Key count, hash bucket collisions, object sizes;
+- Hot-key distribution, memory load, and GC behavior;
+- Under parallelism, allocation and merging of temporary maps.
 
-Với `HashMap` phân bố hash phù hợp, lookup/insert thường gần O(1) trung bình; dùng `TreeMap` có thứ tự key thường O(log U) mỗi thao tác. Các ước lượng này không bao gồm **source I/O, parse, database joins, checkpoint** hay độ trễ sink.
+With `HashMap` under good hashing, lookup/insert averages near O(1); `TreeMap` with sorted keys typically runs O(log U) per operation. These estimates exclude **source I/O, parsing, database joins, checkpoints**, and sink latency.
 
-Chương trình hai tầng của bài có:
+In this lesson's two-stage program:
 
 ```text
-R = số distinct RevisionKey
-U = số distinct OrderKey
-G = số GroupKey của latest PAID
+R = count of distinct RevisionKeys
+U = count of distinct OrderKeys
+G = count of GroupKeys for latest PAID
 
 byRevision entries = R
 latestByOrder entries = U
@@ -1496,45 +1496,45 @@ paidGroups entries = G
 additional collection state ~ O(R + U + G)
 ```
 
-Ở bộ dữ liệu 20 delivery: `R=16`, `U=9`, `G=4`. Đây là số lượng **đối tượng logic**, không phải số byte thực: `String`, `BigDecimal`, map nodes, `Instant` và allocator overhead vẫn tốn RAM. `parsed` và `valid` trong demo còn giữ danh sách đầu vào để đối soát; production streaming cần thiết kế state/retention khác.
+For the 20-delivery dataset: `R=16`, `U=9`, `G=4`. These are **logical object counts**, not actual bytes: `String`, `BigDecimal`, map nodes, `Instant`, and allocator overhead all consume RAM. `parsed` and `valid` in the demo also keep input lists for reconciliation; production streaming needs different state/retention design.
 
-### 13.2. Một triệu keys là vấn đề khác một hot key
+### 13.2. One Million Keys Is a Different Problem from One Hot Key
 
-| Phân bố | Triệu chứng | Hướng xử lý |
+| Distribution | Symptom | Mitigation |
 | --- | --- | --- |
-| **Nhiều keys duy nhất** | Map cardinality tăng, heap/GC và checkpoint lớn | TTL/state store/sharding/compaction |
-| **Một key cực nóng** | Nhiều revisions/events đụng cùng owner | Thứ tự/owner theo key, giảm side effects, điều tiết tải |
-| **Mỗi key có nhiều duplicate** | Merge liên tục, audit/dedup lớn | Dedup sớm, metric theo reason, retention đúng |
-| **Nhiều GroupKeys** | `paidGroups` tốn RAM | Partition/spill/aggregate theo scope |
-| **Join có fanout** | Input một record tạo nhiều values cùng group | Kiểm join cardinality trước merge |
-| **Parallel quá mạnh** | Nhiều map tạm và combiner tốn CPU/memory | Benchmark, giới hạn parallelism/task slots |
-| **Sink chậm** | Batch stage và queue tăng | Backpressure/durable backlog, không tăng threads mù |
+| **Many unique keys** | Map cardinality grows, heap/GC and checkpoints bloat | TTL/state store/sharding/compaction |
+| **One super-hot key** | Heavy revisions/events hit one owner | Per-key ordering/ownership, reduce side effects, backpressure |
+| **Many duplicates per key** | Constant merging, large audit/dedup state | Early dedup, reason-coded metrics, proper retention |
+| **Many GroupKeys** | `paidGroups` consumes RAM | Partition/spill/scoped aggregation |
+| **Fanout join** | One input record produces many same-group values | Check join cardinality prior to merge |
+| **Excessive parallelism** | Many temporary maps and combiners burn CPU/memory | Benchmark, cap parallelism/task slots |
+| **Slow sink** | Staging and queues back up | Backpressure/durable backlog instead of blindly adding threads |
 
-Không thể chỉ nhìn `Map.size()` để kết luận hợp nhất đúng hay tài nguyên an toàn. Hai triệu events với một key chỉ tạo `latestByOrder.size()==1`, nhưng queue, audit hoặc trạng thái lịch sử có thể cực lớn.
+You cannot look only at `Map.size()` to conclude merging is right or resources are safe. Two million events for one key yield `latestByOrder.size()==1`, yet queues, audits, or historical state may be enormous.
 
-### 13.3. Backpressure và retry
+### 13.3. Backpressure and Retries
 
-Giả sử nguồn phát 12.000 records/s nhưng sink chỉ hoàn tất kết quả tương đương 8.000 records/s:
+Suppose the source emits 12,000 records/s while the sink completes the equivalent of 8,000 records/s:
 
 ```text
-backlogGrowth = 12.000 - 8.000 = 4.000 records/s
-after 60 seconds ≈ 240.000 records chưa hoàn tất
+backlogGrowth = 12,000 - 8,000 = 4,000 records/s
+after 60 seconds ≈ 240,000 unfinished records
 ```
 
-Việc dùng `toMap` hiệu quả hơn một thuật toán gom nhóm khác **không tự tăng công suất sink**. Cần:
+Switching to `toMap` over another grouping algorithm **does not raise sink capacity**. You need:
 
-- Bounded in-flight records/bytes, không tạo vô hạn futures hoặc task queues;
-- Điều tiết nguồn pull/push theo hợp đồng, giữ dữ liệu bắt buộc trong log/inbox bền;
-- Retry có budget và backoff+jitter; tránh khi 503/429 khiến hệ tạo thêm nhiều request;
-- State store/heap/GC quota và checkpoint đủ nhanh;
-- Quy tắc chuyển pending/quarantine bền trước khi tiến source offset;
-- Kiểm tra source retention còn đủ để replay/backfill sau khi lỗi.
+- Bounded in-flight records/bytes without unbounded futures or task queues;
+- Pull/push source throttling per contract, keeping required records in durable logs/inboxes;
+- Budgeted retries with backoff + jitter, avoiding amplifying 503/429 outages;
+- State store/heap/GC quotas and sufficiently fast checkpoints;
+- Durable persistence of pending/quarantine decisions before advancing source offsets;
+- Verification that source retention covers replay/backfill after failures.
 
-**Không được ACK nguồn sớm rồi chỉ giữ result map trong RAM** nếu hợp đồng yêu cầu không mất giao dịch. Nếu crash giữa ACK và sink, bản ghi có thể mất dù code `toMap` không có duplicate.
+**Never ACK the source early while holding only an in-RAM result map** if the contract forbids losing transactions. On a crash between ACK and sink, records are lost even if `toMap` has zero duplicates.
 
-### 13.4. Streaming state không được sửa ngay trong collector bằng side effects
+### 13.4. Streaming State Must Not Be Mutated via Side Effects Inside a Collector
 
-Một đoạn code kiểu:
+Code like:
 
 ```java
 changes.parallelStream().collect(Collectors.toMap(
@@ -1547,32 +1547,32 @@ changes.parallelStream().collect(Collectors.toMap(
 ));
 ```
 
-không bảo đảm “mỗi change tạo đúng một hiệu ứng”. Số lần gọi merger phụ thuộc cách combine; thêm một revision có thể khiến merge được gọi lại cho cùng intermediate result. Đặt I/O hay cập nhật global mutable state trong merge làm khó retry/đối soát, và sai khi collection fail giữa chừng.
+does not guarantee "one effect per change." How many times the merger runs depends on combining; adding another revision can invoke merges again on intermediate results. Performing I/O or updating global mutable state inside a merge breaks retries/reconciliation and leaves partial corruption if collection fails midway.
 
-Thay vào đó, **collect thành state/decision thuần** rồi thực thi side effect theo logical identity cùng transaction/idempotency, hoặc dùng keyed state machine nếu là streaming dài hạn.
+Instead, **collect pure state/decisions** and execute side effects by logical identity with transactions/idempotency, or use a keyed state machine for long-lived streams.
 
-## 14. Bảo đảm kết quả và công bố output sau `toMap`
+## 14. Result Guarantees and Output Publication After `toMap`
 
-Một `Map` đã tạo thành công có thể vẫn sai về phạm vi nguồn. Giả sử bản rev2 của T1/O1 bị mất vì commit offset quá sớm: `toMap` vẫn trả T1/O1/rev1=100 không có exception, nhưng latest đúng theo nguồn đầy đủ phải là rev2=150.
+A successfully constructed `Map` can still be wrong regarding source scope. Suppose `T1/O1` `rev2` was lost due to an overly eager offset commit: `toMap` still returns `T1/O1/rev1=100` without exception, whereas the true latest across the full source is `rev2=150`.
 
-**Collector correctness** khác **end-to-end completeness**.
+**Collector correctness** is distinct from **end-to-end completeness**.
 
-### 14.1. Các tầng đối soát nên có
+### 14.1. Recommended Reconciliation Layers
 
-| Tầng | Bất biến |
+| Layer | Invariant |
 | --- | --- |
-| **Raw/source** | Nguồn được chốt theo snapshot/partition offset vector; không thiếu gap |
-| **Parse** | `raw = valid + rejected`, reason và sourceRef cho invalid |
-| **Revision identity** | `valid deliveries = distinct revisions + exact duplicate deliveries`, không có unresolved conflict |
-| **Order state** | Mỗi `OrderKey` có latest revision đúng quy tắc, không ghi lùi |
-| **Eligibility** | `latest orders = PAID + CANCELLED` (theo enum ví dụ) |
+| **Raw/source** | Source locked to snapshot/partition offset vector; no gaps |
+| **Parse** | `raw = valid + rejected`, reason and `sourceRef` for invalids |
+| **Revision identity** | `valid deliveries = distinct revisions + exact duplicate deliveries`, no unresolved conflicts |
+| **Order state** | Every `OrderKey` holds latest revision per rules, no regression |
+| **Eligibility** | `latest orders = PAID + CANCELLED` (per example enum) |
 | **Aggregate** | `sum(GroupStats.count) = latest PAID count` |
-| **Amount** | Sum BigDecimal theo **mọi GroupKey** khớp nguồn tính lại |
-| **Audit** | Duplicate, stale, rejected, conflict và pending được lưu đúng hợp đồng |
-| **Output** | Snapshot/manifest/checksum và source/rule/reference version thống nhất |
-| **Publication** | Không public `FINAL` khi thiếu source/không xử lý hết mandatory pending |
+| **Amount** | `BigDecimal` sum across **all GroupKeys** matches recomputed source |
+| **Audit** | Duplicates, stales, rejects, conflicts, and pendings stored per contract |
+| **Output** | Snapshot/manifest/checksum and source/rule/reference versions align |
+| **Publication** | Never mark `FINAL` with missing sources or unresolved mandatory pendings |
 
-Với ví dụ:
+For the example:
 
 ```text
 raw=20
@@ -1583,23 +1583,23 @@ latestPAID=6, latestCANCELLED=3
 groupCountSum=6, groupAmountSum=1245
 ```
 
-Nếu `groupAmountSum` đúng 1.245 nhưng nhóm T1/ngày29 thừa 50 và T2/ngày29 thiếu 50, **tổng toàn cục vẫn đúng**. Hãy so **hợp các GroupKey, count và sum theo từng key**, không chỉ một số tổng.
+If `groupAmountSum` equals `1,245` while `T1/day29` is over by 50 and `T2/day29` is short by 50, **the global total still matches**. Compare **the set of GroupKeys, counts, and sums per key**, not merely a single grand total.
 
-### 14.2. Đối soát với full rebuild
+### 14.2. Reconciling Against a Full Rebuild
 
-Một cách kiểm batch:
+One batch verification workflow:
 
-1. Lưu source snapshot hoặc vector offset được chốt và rule/reference versions.
-2. Chạy nhánh A dùng hai tầng `toMap` như bài.
-3. Chạy nhánh B **tách biệt** dùng `groupingBy(RevisionKey)` để phát hiện conflict, rồi `groupingBy(OrderKey)` và chọn revision lớn nhất từ danh sách, cuối cùng group/sum.
-4. So latest state **mọi OrderKey** và `Stats` của **mọi GroupKey**.
-5. Nếu mâu thuẫn, phát audit mismatch, không tự công bố `FINAL`.
+1. Record the locked source snapshot or offset vector plus rule/reference versions.
+2. Run branch A using the two-stage `toMap` pipeline from this lesson.
+3. Run an **independent** branch B using `groupingBy(RevisionKey)` to detect conflicts, then `groupingBy(OrderKey)` picking highest revision from the list, and finally group/sum.
+4. Compare latest state for **every OrderKey** and `Stats` for **every GroupKey**.
+5. On mismatch, emit an audit mismatch and block `FINAL` publication.
 
-Trong demo phần 7, `fullSortOracle` so latest state qua grouping/List và max revision, còn các golden assertions kiểm group values. Hai nhánh vẫn có thể cùng sai nếu chuẩn hóa đầu vào dùng chung sai timezone hoặc schema; với hệ quan trọng nên thêm **golden dataset và truy vấn tham chiếu độc lập**.
+In Section 7's demo, `fullSortOracle` verifies latest state via list grouping and max revision, while golden assertions check group values. Both branches can still share a bug if input normalization uses the wrong timezone or schema; critical systems should also include **golden datasets and independent reference queries**.
 
-### 14.3. Publication có điều kiện
+### 14.3. Conditional Publication
 
-Một snapshot gồm nhiều output files/partitions nên qua:
+A snapshot composed of multiple output files/partitions should pass through:
 
 ```text
 source cutoff
@@ -1607,17 +1607,17 @@ source cutoff
    -> strict RevisionKey merge
    -> latest OrderKey merge
    -> group aggregates
-   -> stage output immutable
+   -> stage immutable output
    -> coverage / counts / GroupKey / checksum checks
    -> manifest VALIDATED
    -> CAS/transaction publish currentVersion
 ```
 
-Không cho dashboard đọc trực tiếp map/staging đang tính; sau publish, reader pin một output version nhất quán. Nếu việc đổi pointer bị timeout, kiểm lại **manifest/version identity** rồi retry có điều kiện, không ghi đè mù phiên bản mới hơn.
+Never let dashboards read directly from in-progress maps or staging; after publication, readers pin a consistent output version. If pointer-swapping times out, inspect **manifest/version identity** and retry conditionally rather than blindly overwriting a newer version.
 
-### 14.4. Changelog output khác snapshot output
+### 14.4. Changelog Output vs. Snapshot Output
 
-Nếu pipeline xuất **snapshot tổng cuối** của 20 deliveries, kết quả tổng là 1.245 VND. Nếu xuất **changelog delta**, output có thể chứa nhiều hiệu ứng:
+If the pipeline emits a **final snapshot** of the 20 deliveries, the total is 1,245 VND. If it emits **changelog deltas**, output contains multiple effects:
 
 ```text
 T1/O1 rev1 -> +100 day28/T1
@@ -1627,60 +1627,60 @@ T1/O2 rev2 -> -200 day28/T1 (CANCELLED)
 ...
 ```
 
-**Không được cộng toàn bộ dòng delta như những giao dịch độc lập** hoặc trộn chúng với snapshot. Hợp đồng đầu ra phải khai báo `SNAPSHOT`, `UPSERT` hay `DELTA/RETRACTION`, cùng output version, idempotency key và phạm vi state.
+**Do not sum all delta rows as independent transactions** or mix them with snapshots. The output contract must declare `SNAPSHOT`, `UPSERT`, or `DELTA/RETRACTION`, along with output version, idempotency key, and state scope.
 
-### 14.5. Nếu có conflict chưa giải quyết
+### 14.5. Handling Unresolved Conflicts
 
-Một same-revision conflict không nên bị che bằng một `(a,b)->b` rồi công bố doanh thu. Hệ có thể:
+A same-revision conflict must never be masked with `(a,b)->b` before publishing revenue. The system can:
 
-- **BLOCKED** toàn snapshot nếu nguồn bắt buộc hoàn chỉnh;
-- Chuyển **CONFLICT** vào quarantine bền, phát báo cáo `PRELIMINARY` nếu hợp đồng cho phép;
-- Yêu cầu upstream phát **revision mới có identity hợp lệ** hoặc sửa source snapshot có audit;
-- Recompute và publish output version mới sau khi đã giải quyết.
+- **BLOCK** the entire snapshot if full source completeness is required;
+- Route **CONFLICT** records to durable quarantine and emit a `PRELIMINARY` report if allowed by contract;
+- Request upstream to issue a **new revision with valid identity** or fix the source snapshot under audit;
+- Recompute and publish a new output version once resolved.
 
-“Retry một bản conflict” với cùng payload và rule **không sửa được** hai định nghĩa mâu thuẫn. Ngược lại, `503` của service lookup là **lỗi tạm thời**, cần pending/retry, không được tự coi reference key không tồn tại.
+"Retrying a conflict" with the same payload and rules **cannot resolve** two contradictory definitions. Conversely, a `503` from a lookup service is a **transient error** requiring pending/retry, never to be treated as a nonexistent reference key.
 
-## 15. Kiểm thử merge function trước khi tối ưu
+## 15. Testing Merge Functions Before Optimizing
 
-Một collector có thể chạy đúng với 3 bản trên máy phát triển nhưng sai khi nguồn có hàng triệu changes hoặc khi đổi sang parallel. Nên kiểm **bất biến**, **tính chất đại số** và **ngữ nghĩa nghiệp vụ**.
+A collector may pass with 3 records on a dev laptop yet fail on millions of changes or when switched to parallel execution. Test **invariants**, **algebraic properties**, and **business semantics**.
 
-### 15.1. Ma trận kiểm thử
+### 15.1. Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Không có key trùng | `toMap(key,value)` tạo map bình thường |
-| Cùng key ở dạng hai-đối-số | `IllegalStateException`, không âm thầm bỏ |
-| Cùng `RevisionKey`, payload canonical bằng nhau | Chỉ một revision value, duplicate counted |
-| Cùng `RevisionKey`, payload khác amount/status/time | `CONFLICT`, không chọn theo arrival |
-| Rev mới đến trước rev cũ | Max revision vẫn được giữ |
-| Rev cũ đến sau rev mới | Không ghi lùi latest |
-| Một orderId dùng cho hai tenants | Hai `OrderKey` độc lập |
-| Event raw sai money/time/status | REJECTED trước `toMap` |
-| Map key thiếu tenant | REJECTED/PENDING theo hợp đồng, không gộp “UNKNOWN” tùy ý |
-| Hai PAID cùng `GroupKey` | `Stats::plus` cộng count/sum cả hai |
-| Cùng logical PAID event gửi lại | Không cộng doanh thu lần hai |
-| PAID rev1→PAID rev2 | Tính latest rev2, không cộng cả rev1 |
-| PAID→CANCELLED | Trạng thái cuối không còn PAID contribution |
-| Đổi business day ở revision mới | Nhóm ngày cũ được rút trong incremental state |
-| `TreeMap` comparator bỏ tenant | Phát hiện collision không mong muốn |
-| Value mapper trả null | Không dùng null để drop; reject/filter trước |
-| Merge function trả null | Không vô tình xóa mapping |
-| Merge function là phép trừ | Không dùng cho parallel reduce mong deterministic |
-| `(a,b)->b` trên out-of-order source | Có thể chọn bản cũ, phải test |
-| Dữ liệu đảo thứ tự | Latest/group output vẫn khớp |
-| `parallelStream()` | Cùng latest/group output khi merger hợp lệ |
-| Duplicate ở hai partitions | Dedupe theo business identity trước hiệu ứng |
-| Conflict ở revision cũ, revision mới cùng tồn tại | **Vẫn** phát hiện conflict khi kiểm từng RevisionKey |
-| Retry partial aggregate sau timeout | Chỉ một committed logical partial được cộng |
-| Source còn pending/mất offset | Không tuyên bố FINAL |
-| Count/sum toàn cục đúng nhưng group keys sai | Per-group reconciliation phát hiện |
+| No duplicate keys | `toMap(key,value)` builds map normally |
+| Duplicate key in two-arg form | Throws `IllegalStateException`, never drops silently |
+| Same `RevisionKey`, equal canonical payload | Single revision value kept, duplicate counted |
+| Same `RevisionKey`, differing amount/status/time | `CONFLICT`, does not pick by arrival |
+| Newer rev arrives before older rev | Max revision retained |
+| Older rev arrives after newer rev | Latest state does not regress |
+| Same `orderId` across two tenants | Two independent `OrderKey`s |
+| Raw event with bad money/time/status | `REJECTED` before `toMap` |
+| Map key missing tenant | `REJECTED/PENDING` per contract, never grouped into arbitrary `"UNKNOWN"` |
+| Two PAID orders sharing `GroupKey` | `Stats::plus` adds count/sum of both |
+| Same logical PAID event resent | Revenue not counted twice |
+| PAID rev1 → PAID rev2 | Uses latest rev2, does not add rev1 |
+| PAID → CANCELLED | Final state has zero PAID contribution |
+| Business day changed on new revision | Old day group retracted in incremental state |
+| `TreeMap` comparator omits tenant | Unintended collision caught |
+| `valueMapper` returns null | Never use null to drop; reject/filter upfront |
+| Merge function returns null | Never delete mappings accidentally |
+| Merge function uses subtraction | Disqualified from deterministic parallel reduction |
+| `(a,b)->b` on out-of-order source | Can pick stale record; caught by test |
+| Reversed input order | Latest/group output still matches |
+| `parallelStream()` | Identical latest/group output with valid merger |
+| Duplicates across two partitions | Deduplicated by business identity before effects |
+| Conflict on older revision alongside newer revision | **Still** caught when verifying each `RevisionKey` |
+| Partial aggregate retry after timeout | Only one committed logical partial added |
+| Source has pending/missing offsets | Not marked `FINAL` |
+| Global count/sum right, group keys wrong | Per-group reconciliation catches mismatch |
 
-### 15.2. Kiểm tra tính chất của merge
+### 15.2. Testing Algebraic Properties of Merges
 
-Với ba values hợp lệ `a,b,c`, có thể thử trên nhiều hoán vị và cách đặt ngoặc:
+For three valid values `a,b,c`, test across permutations and parenthesizations:
 
 ```java
-// Ví dụ ý tưởng cho một merger thuần khi tất cả keys giống nhau.
+// Conceptual example for a pure merger when all keys match.
 Change left = newestRevision(newestRevision(a, b), c);
 Change right = newestRevision(a, newestRevision(b, c));
 
@@ -1689,13 +1689,13 @@ if (!left.equals(right)) {
 }
 ```
 
-Nhưng **đừng tự tạo test bằng ba bản cùng key rồi bỏ kiểm conflict từng revision**. Hàm max revision có thể cho cùng kết quả ở cả hai cách ghép nhưng vẫn che conflict của một revision cũ. Phải có test **bổ sung conflict detection** như `checkExpectedFailures` trong Java demo.
+However, **do not test only with three same-key entries while omitting per-revision conflict checks**. Max-revision can agree under both parenthesizations while still masking a conflict on an older revision. Include **explicit conflict-detection tests** like `checkExpectedFailures` in the Java demo.
 
-Với merger sum, thử các số lớn, số 0, nhiều contributors và các nhóm rỗng. Nếu dùng `double`, dùng test sai số phù hợp thay vì exact equality; với tiền chính xác theo VND, prefer `BigDecimal` hoặc số nguyên có kiểm overflow.
+For sum mergers, test large numbers, zeros, multiple contributors, and empty groups. With `double`, test within tolerance rather than exact equality; for exact VND money, prefer `BigDecimal` or integers with overflow guards.
 
-### 15.3. Test nguồn đảo thứ tự và parallel
+### 15.3. Testing Reversed Sources and Parallel Execution
 
-Bộ kiểm tra nên so:
+The test suite should compare:
 
 ```text
 sequential(originalSource)
@@ -1704,149 +1704,149 @@ parallel(originalSource)
 partitionedAndMerged(originalSource)
 ```
 
-Những bản đã chuẩn hóa, độc lập và có revision rõ phải tạo **cùng latest state** và **cùng group aggregates**. Nếu phép gộp “last wins” phụ thuộc thứ tự thì dễ khác; nhưng một bài toán thực sự đòi encounter-order semantics có thể cố ý không cần invariant hoán vị. **Tiêu chí kiểm phải bám vào hợp đồng**, không phải áp tính giao hoán cho mọi bài toán.
+Normalized, independent, revisioned records must yield the **same latest state** and **same group aggregates**. If an order-dependent "last wins" rule is intentional, it may deliberately break permutation invariance. **Verification criteria must match the contract**, rather than forcing commutativity onto every problem.
 
-### 15.4. Kiểm tra toán học không thay thế kiểm tra nguồn
+### 15.4. Math Checks Do Not Replace Source Verification
 
-Giả sử một bản rev2 bị mất trước handler; tập valid chỉ còn rev1. `toMap`, `parallelStream` và full sort trên cùng tập thiếu đều có thể **PASS**, nhưng kết quả nghiệp vụ sai. Cần **source manifest/offset vector**, audit trạng thái và full recompute từ nguồn độc lập để xác định completeness. Đây là lý do module DATA_PROCESSING phân biệt rõ **kiểm tính đúng collector** với **kiểm kết quả end-to-end**.
+Suppose a `rev2` record is lost upstream; the valid set has only `rev1`. `toMap`, `parallelStream`, and full sorting over that incomplete set will all **PASS**, yet the business result is wrong. You need **source manifests/offset vectors**, state audits, and independent source recomputation to verify completeness. That is why the `DATA_PROCESSING` module clearly distinguishes **testing collector correctness** from **verifying end-to-end results**.
 
-## 16. Sai lầm thường gặp
+## 16. Common Pitfalls
 
-| Sai lầm | Vì sao sai? | Hướng sửa |
+| Pitfall | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Dùng `toMap(key,value)` dù nguồn có revisions hợp lệ | Ném duplicate-key exception | Định nghĩa merge và identity trước |
-| “Sửa lỗi” bằng `(a,b)->b` | Arrival order không luôn là business order | Chọn theo revision/version |
-| “Sửa lỗi” bằng `(a,b)->a` | Có thể giữ bản cũ, bỏ correction | Quy tắc latest/first thực sự |
-| Chọn max amount để đại diện latest | Amount cao hơn không đồng nghĩa mới hơn | Revision làm nguồn thứ tự nghiệp vụ |
-| Coi cùng amount là duplicate | Hai giao dịch khác ID có thể cùng amount | Business event/revision key |
-| Coi cùng orderId across tenants là một key | Gộp hai đơn không liên quan | Composite `OrderKey` gồm tenant |
-| Chỉ so revision mà không kiểm payload bằng nhau khi tie | Che conflict cùng version | Strict same-revision validation |
-| Chỉ kiểm tie trên kết quả latest | Conflict revision cũ có thể bị loại trước | `toMap(RevisionKey)` trước `toMap(OrderKey)` |
-| Cộng mọi change amount | Double count revisions và duplicates | Latest state/retraction trước aggregate |
-| Cộng `Stats` của duplicate partial retries | Hai attempts cùng logic bị cộng hai lần | Logical partial ID và commit status |
-| Dùng `Map.size()` như count source | Map chỉ đếm distinct keys | Giữ raw/accepted/duplicate/rejected counters |
-| Dùng `TreeMap` comparator chỉ theo orderId | Các tenants cùng ID bị coi trùng | Comparator đầy đủ, nhất quán với equals |
-| Dùng mutable object làm key | Hash/equality thay đổi sau insert | Immutable record/canonical key |
-| Để valueMapper trả null | NPE hoặc ngữ nghĩa khó dự đoán | Validate/filter/split pending |
-| Merge trả null để “không tính” | `Map.merge` có thể xóa mapping | Filter hoặc ghi decision rõ |
-| Merge sửa biến đếm toàn cục | Parallel/retry có thể đếm sai | Phân loại theo sourceRef ngoài merge |
-| Merge gọi database hoặc gửi email | Side effects không có exactly-once | Pure merge, sink transaction/idempotency |
-| Chọn `toConcurrentMap` và nghĩ đã giải quyết ordering | Concurrent không bảo đảm business order | Revision, ownership và rules |
-| Dùng `parallelStream` khi collector không kết hợp được | Kết quả khác theo cây combine | Kiểm associativity/commutativity |
-| Cộng `double` và đòi exact equality | Floating-point rounding | BigDecimal/đơn vị nguyên |
-| Cho rằng Map toMap trả luôn có thứ tự | `HashMap` không bảo đảm encounter order | `TreeMap`/sorted output khi cần |
-| Giữ toàn bộ `RevisionKey` mãi | RAM tăng cùng lịch sử | State store, TTL, compaction, source replay |
-| Chỉ tăng threads khi sink 503 | Retry storm/backpressure xấu hơn | Retry budget + durable backlog |
-| Bỏ các bản parse lỗi không audit | Không đối soát được source | REJECTED/QUARANTINE với reason |
-| Coi missing reference là key vĩnh viễn không tồn tại | Có thể do join dữ liệu tới muộn | PENDING/reference snapshot policy |
-| Gộp partial trước khi biết đủ partitions | Output có thể thiếu | Source coverage + publication gate |
-| Công bố map khi còn unresolved conflict | Trạng thái kinh doanh không xác định | Block hoặc PRELIMINARY theo contract |
+| Using `toMap(key,value)` when valid revisions exist | Throws duplicate-key exception | Define merge and identity upfront |
+| "Fixing" with `(a,b)->b` | Arrival order is not always business order | Select by revision/version |
+| "Fixing" with `(a,b)->a` | Can retain stale copy, dropping corrections | Use explicit latest/first rule |
+| Picking max amount as latest | Higher amount does not mean newer | Use revision as business order source |
+| Treating equal amounts as duplicates | Distinct transactions can have same amount | Use business event/revision key |
+| Treating `orderId` across tenants as one key | Merges unrelated orders | Composite `OrderKey` including tenant |
+| Comparing revision without checking payload equality on ties | Hides same-version conflicts | Strict same-revision validation |
+| Checking ties only on latest results | Older revision conflicts get dropped early | `toMap(RevisionKey)` before `toMap(OrderKey)` |
+| Summing all change amounts | Double-counts revisions and duplicates | Resolve latest state/retractions before aggregating |
+| Summing `Stats` of duplicate partial retries | Two attempts of same logical work added twice | Logical partial ID and commit status |
+| Using `Map.size()` as source count | Map counts only distinct keys | Keep raw/accepted/duplicate/rejected counters |
+| `TreeMap` comparator using `orderId` only | Same-ID tenants treated as duplicates | Full comparator consistent with `equals` |
+| Using mutable objects as keys | Hash/equality changes after insert | Immutable record/canonical key |
+| Allowing `valueMapper` to return null | NPE or unpredictable semantics | Validate/filter/route pending |
+| Returning null from merge to "exclude" | `Map.merge` deletes mapping | Filter or record explicit decision |
+| Mutating global counters inside merge | Parallel/retries miscount | Classify by `sourceRef` outside merge |
+| Calling DB or sending emails in merge | Side effects lack exactly-once | Pure merge; transactional/idempotent sink |
+| Picking `toConcurrentMap` assuming it fixes ordering | Concurrent does not ensure business order | Revisions, ownership, and explicit rules |
+| Using `parallelStream` with non-associative collector | Result varies by combine tree | Verify associativity/commutativity |
+| Summing `double` expecting exact equality | Floating-point rounding | `BigDecimal`/integer minor units |
+| Assuming `toMap` returns ordered Map | `HashMap` does not guarantee encounter order | `TreeMap`/sorted output when required |
+| Keeping all `RevisionKey`s forever | RAM grows with full history | State store, TTL, compaction, source replay |
+| Blindly adding threads on sink 503 | Worsens retry storms/backpressure | Retry budget + durable backlog |
+| Dropping parse errors without audit | Cannot reconcile against source | `REJECTED/QUARANTINE` with reason |
+| Treating missing reference as permanently absent | Join data may arrive late | `PENDING`/reference snapshot policy |
+| Merging partials before all partitions finish | Output may be incomplete | Source coverage + publication gate |
+| Publishing map with unresolved conflicts | Business state is ambiguous | Block or mark `PRELIMINARY` per contract |
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercises
 
-**Bài 1 — Lỗi mặc định.** Với `List.of(("A",10),("A",20))` và `Collectors.toMap(key,value)` không có merger, Java sẽ làm gì? Tại sao hành vi này có thể hữu ích trong bảng cấu hình cấm duplicate keys?
+**Exercise 1 — Default failure.** Given `List.of(("A",10),("A",20))` and `Collectors.toMap(key,value)` with no merger, what will Java do? Why is this behavior useful in configuration tables forbidding duplicate keys?
 
-**Bài 2 — Hai ý nghĩa cùng key.** Ba giao dịch khác ID cùng ngày/tenant có amount 100, 200 và 300. Khi tạo `Map<GroupKey,Stats>`, nên chọn bản mới nhất hay cộng cả ba? Count và sum đúng là bao nhiêu?
+**Exercise 2 — Two meanings of same key.** Three transactions with distinct IDs on the same day/tenant have amounts 100, 200, and 300. When building `Map<GroupKey,Stats>`, should you keep the newest or sum all three? What are the right count and sum?
 
-**Bài 3 — Latest revision.** T1/O1 có rev1=100, rev2=150 và bản lặp rev2=150. Dùng `toMap(OrderKey,Change,(a,b)->b)` có đúng nếu rev1 được giao sau rev2 không? Viết merge rule đúng hơn.
+**Exercise 3 — Latest revision.** `T1/O1` has `rev1=100`, `rev2=150`, and duplicate `rev2=150`. Is `toMap(OrderKey,Change,(a,b)->b)` correct if `rev1` is delivered after `rev2`? Write a better merge rule.
 
-**Bài 4 — Conflict.** Hai change `T1/O1/rev2` với amount lần lượt 150 và 999. Tại sao `Math.max(amount)` không phải giải pháp hợp lệ? Nên báo lỗi hoặc xử lý chính sách gì?
+**Exercise 4 — Conflict.** Two changes `T1/O1/rev2` have amounts 150 and 999. Why is `Math.max(amount)` invalid? What error or policy handling should apply?
 
-**Bài 5 — Conflict bị che.** Có rev1/100, rev1/999, rev2/150 của cùng đơn. Hãy giải thích tại sao chỉ chạy `toMap(OrderKey, maxRevision)` có thể không phát hiện conflict rev1. Thiết kế hai tầng `toMap` như thế nào?
+**Exercise 5 — Masked conflict.** An order has `rev1/100`, `rev1/999`, and `rev2/150`. Explain why running only `toMap(OrderKey, maxRevision)` can fail to detect the `rev1` conflict. How does the two-stage `toMap` design work?
 
-**Bài 6 — Composite key.** T1/O1 và T2/O1 có cùng orderId. Nếu dùng `Change::orderId` làm key thì sao? Vì sao `record OrderKey(String tenantId,String orderId)` phù hợp hơn?
+**Exercise 6 — Composite key.** `T1/O1` and `T2/O1` share the same `orderId`. What happens if `Change::orderId` is the key? Why is `record OrderKey(String tenantId,String orderId)` better?
 
-**Bài 7 — Tính kết hợp.** Tính `(10-3)-2` và `10-(3-2)`. Vì sao `(a,b)->a-b` không nên dùng cho parallel collector mà muốn cùng kết quả khi đổi thứ tự combine?
+**Exercise 7 — Associativity.** Compute `(10-3)-2` and `10-(3-2)`. Why should `(a,b)->a-b` not be used in a parallel collector expected to yield identical results under different combine orders?
 
-**Bài 8 — Tính lũy đẳng.** Với một payment duy nhất 100 VND được gửi hai lần, `BigDecimal::add` cho ra gì nếu không dedup? Với latest revision state, quy tắc chọn bản bằng nhau có nên thay đổi state không?
+**Exercise 8 — Idempotence.** Given a single 100 VND payment delivered twice, what does `BigDecimal::add` produce without deduplication? For latest revision state, should choosing between equal entries change state?
 
-**Bài 9 — Các số liệu.** Trên 20 delivery của bài, xác định số valid, rejected, duplicate revision delivery, distinct RevisionKey, distinct OrderKey, latest PAID, latest CANCELLED và tổng doanh thu PAID.
+**Exercise 9 — Metrics.** Across the lesson's 20 deliveries, determine counts for valid, rejected, duplicate revision deliveries, distinct `RevisionKey`, distinct `OrderKey`, latest PAID, latest CANCELLED, and total PAID revenue.
 
-**Bài 10 — So hai nhóm.** Tại sao T1/O1/rev1 PAID100 ngày 28 không được góp vào doanh thu snapshot cuối, dù bản này hợp lệ? Nó đã bị thay bằng revision nào và group nào nhận đóng góp?
+**Exercise 10 — Comparing two groups.** Why does `T1/O1/rev1 PAID 100` on day 28 not contribute to final snapshot revenue even though it is valid? Which revision replaced it and which group receives the contribution?
 
-**Bài 11 — CANCELLED.** T1/O2 rev1=PAID200, rev2=CANCELLED200. Nếu cộng mọi PAID delivery vào tổng, hệ sai thế nào? Cách full rebuild và incremental retraction khác nhau ra sao?
+**Exercise 11 — CANCELLED.** `T1/O2` has `rev1=PAID 200`, `rev2=CANCELLED 200`. How does summing every PAID delivery go wrong? How do full rebuild and incremental retraction differ?
 
-**Bài 12 — TreeMap.** Vì sao comparator chỉ dùng `orderId` có thể gây mất dữ liệu khi hai tenants có cùng orderId? Hãy viết comparator gồm tenantId rồi orderId.
+**Exercise 12 — TreeMap.** Why can a comparator using only `orderId` lose data when two tenants share an `orderId`? Write a comparator comparing `tenantId` then `orderId`.
 
-**Bài 13 — Null.** Một valueMapper trả null vì không có customer reference. Vì sao nên giữ record ở `PENDING` thay vì trả null trong `toMap`? Nếu merger trả null, `Map.merge` có ngữ nghĩa gì?
+**Exercise 13 — Nulls.** A `valueMapper` returns null due to a missing customer reference. Why should the record be held in `PENDING` instead of returning null inside `toMap`? What does `Map.merge` mean if a merger returns null?
 
-**Bài 14 — Trùng hợp pháp theo GroupKey.** Sáu latest PAID ở bốn nhóm. Nếu `toMap(GroupKey, Stats)` không cung cấp merge, điều gì xảy ra với nhóm T1/ngày29 có ba đơn? Viết merger đúng.
+**Exercise 14 — Legitimate duplicates by GroupKey.** Six latest PAID orders fall into four groups. What happens for group `T1/day29` (three orders) if `toMap(GroupKey, Stats)` lacks a merger? Write the correct merger.
 
-**Bài 15 — Reverse và parallel.** Vì sao chương trình demo so map khi đảo thứ tự và chạy parallel? Trường hợp nào kết quả có thể khác hợp pháp khi hợp đồng cố ý lấy first encounter?
+**Exercise 15 — Reverse and parallel.** Why does the demo compare maps under reversed input order and parallel execution? In what scenario could results legitimately differ if a contract intentionally picks first encounter?
 
-**Bài 16 — Streaming correction.** T1/O1 rev1 PAID100 ngày 28 và rev2 PAID150 ngày 29. Hãy liệt kê các delta count/sum cần áp cho hai nhóm; vì sao chỉ cộng +150 không đủ?
+**Exercise 16 — Streaming correction.** `T1/O1` has `rev1 PAID 100` on day 28 and `rev2 PAID 150` on day 29. List the count/sum deltas for both groups; why is simply adding `+150` wrong?
 
-**Bài 17 — Window.** Một event `10:07` thuộc bao nhiêu sliding windows có độ dài 10 phút và bước trượt 5 phút? Vì sao `sum(window.count)` không nhất thiết bằng số logical events duy nhất?
+**Exercise 17 — Windows.** How many 10-minute sliding windows with a 5-minute slide contain event `10:07`? Why is `sum(window.count)` not necessarily equal to the count of unique logical events?
 
-**Bài 18 — Phân tán.** Worker A chỉ giữ local latest rev2 của O1, worker B giữ rev1/999, trong khi A trước đó nhận rev1/100. Điều gì xảy ra nếu coordinator chỉ merge latest values? Thiết kế theo `RevisionKey` giúp gì?
+**Exercise 18 — Distributed.** Worker A retains only local latest `rev2` for `O1`, worker B holds `rev1/999`, while A had earlier seen `rev1/100`. What happens if the coordinator merges only local latest values? How does reducing by `RevisionKey` help?
 
-**Bài 19 — Partial retry.** p0 gửi partial `(count=2,sum=150)`, p1 gửi `(count=3,sum=275)` rồi p1 retry cùng partial. Count/sum đúng là bao nhiêu, và sẽ sai thành gì nếu merge cả hai attempt?
+**Exercise 19 — Partial retry.** `p0` emits partial `(count=2,sum=150)`, `p1` emits `(count=3,sum=275)`, and then `p1` retries the same partial. What are the true count/sum, and what wrong totals result if both attempts are merged?
 
-**Bài 20 — Bộ nhớ.** Với một triệu RevisionKeys, 100.000 OrderKeys và 5.000 GroupKeys, hai tầng map và map aggregate giữ tổng cộng bao nhiêu entries logic nếu mỗi map đầy? Vì sao đây chưa phải kích thước heap thực tính bằng byte?
+**Exercise 20 — Memory.** With 1,000,000 `RevisionKey`s, 100,000 `OrderKey`s, and 5,000 `GroupKey`s, how many logical entries do the two stage maps and aggregate map hold when populated? Why is this not the actual heap size in bytes?
 
-**Bài 21 — Backpressure.** Nguồn 12.000 records/s, sink chỉ hoàn tất 8.000 records/s. Sau 60 giây backlog ước tính tăng bao nhiêu? Dùng `toConcurrentMap` có giải quyết giới hạn sink không?
+**Exercise 21 — Backpressure.** Source emits 12,000 records/s, sink completes 8,000 records/s. Roughly how large does the backlog grow after 60 seconds? Does `toConcurrentMap` resolve the sink bottleneck?
 
-**Bài 22 — Kiểm thử.** Nêu ít nhất năm thử nghiệm tự động cần có để bảo đảm `toMap` không mất sự kiện hoặc chọn sai revision khi duplicate, conflict, out-of-order và replay.
+**Exercise 22 — Testing.** List at least five automated tests needed to verify `toMap` never drops events or picks wrong revisions under duplicates, conflicts, out-of-order arrivals, and replay.
 
-**Bài 23 — Công bố.** Vì sao `GOLDEN_RECONCILIATION=PASS` của chương trình dùng List hữu hạn không chứng minh một job streaming đã hoàn tất trên broker? Cần những metadata và điều kiện publication nào?
+**Exercise 23 — Publication.** Why does `GOLDEN_RECONCILIATION=PASS` in the finite-List demo not prove a streaming job has completed on a broker? What metadata and publication conditions are required?
 
-**Bài 24 — So collector.** Khi cần giữ tất cả phiên bản để audit, dùng `toMap` để chọn max revision có đủ không? Nên dùng collector/state nào, và rủi ro bộ nhớ khi stream không bao giờ kết thúc là gì?
+**Exercise 24 — Comparing collectors.** When all versions must be retained for audit, is `toMap` picking max revision sufficient? What collector/state should be used, and what memory risk arises on an unending stream?
 
-### 17.1. Gợi ý tự đối chiếu
+### 17.1. Self-Check Answers
 
-1. `IllegalStateException`; điều đó phát hiện vi phạm uniqueness thay vì âm thầm chọn một value.
-2. `Stats(count=3,sum=600)`: đây là nhiều đóng góp hợp lệ cùng GroupKey, cần `Stats::plus`.
-3. Có thể sai khi rev1 đến muộn; so revision, nếu bằng thì kiểm payload canonical.
-4. Cùng revision mà amount khác là conflict; phải dừng/cách ly/điều tra hoặc yêu cầu revision mới theo hợp đồng.
-5. Max rev2 có thể loại cả hai rev1 trước khi so trực tiếp; gom/kiểm `RevisionKey` trước, rồi chọn max `OrderKey`.
-6. Gộp nhầm hai tenants; dùng composite key immutable với equality/hash đúng.
-7. Kết quả **5** và **9**, phép trừ không kết hợp.
-8. Cộng ra **200** là double count; latest state nên lũy đẳng khi nhận duplicate canonical.
-9. **18 valid, 2 rejected, 2 duplicate revisions, 16 distinct revisions, 9 orders, 6 latest PAID, 3 latest CANCELLED, tổng 1.245 VND.**
-10. Rev2 PAID150 ngày 29 thay rev1 PAID100 ngày 28; snapshot cuối chỉ đóng góp vào ngày 29.
-11. Full rebuild chọn CANCELLED rồi lọc PAID; incremental phải rút `(count=1,sum=200)` khỏi nhóm rev1.
-12. Comparator so `tenantId` trước rồi `orderId`, nhất quán `equals` của `OrderKey`.
-13. `PENDING` giữ lineage/retry; `Map.merge` có thể xóa mapping nếu merger trả null.
-14. Duplicate GroupKey làm collector hai đối số ném exception; dùng `Stats::plus` cho các latest PAID độc lập.
-15. Kiểm tính độc lập thứ tự cho max revision/sum; first-encounter có hợp đồng order thì có thể không hoán vị được.
-16. Rút `(-1,-100)` ở ngày 28/T1, thêm `(+1,+150)` ở ngày 29/T1.
-17. **Hai** cửa sổ: `[10:00,10:10)` và `[10:05,10:15)`; một event có hai memberships.
-18. Có thể che conflict rev1; kiểm tất cả cùng RevisionKey trước khi local latest/merge.
-19. Đúng `count=5,sum=425`; sai `count=8,sum=700` nếu cộng p1 hai lần.
-20. **1.105.000 logical entries**, chưa gồm object/map nodes, List, String, BigDecimal, GC overhead.
-21. Khoảng **240.000 records** backlog; concurrent map không tăng công suất sink hay tự cấp durability.
-22. Test mặc định ném duplicate, cùng rev bằng nhau, same-rev conflict, rev cũ đến muộn, reverse+parallel, cross-tenant, null/invalid, snapshot counts.
-23. Cần source snapshot/partition offset vector, source coverage, pending/quarantine/conflict status, state/sink checkpoint và output version.
-24. Cần `groupingBy(OrderKey)` để lấy lịch sử hoặc audit/state store phù hợp; giữ mọi phiên bản vô hạn có thể tăng RAM/disk không giới hạn.
+1. `IllegalStateException`; this catches uniqueness violations instead of silently picking one value.
+2. `Stats(count=3,sum=600)`: these are multiple valid contributions for the same `GroupKey`, requiring `Stats::plus`.
+3. Can fail when `rev1` arrives late; compare revisions, and on ties verify canonical payload equality.
+4. Differing amounts on the same revision indicate a conflict; stop/quarantine/investigate or request a new revision per contract.
+5. Max `rev2` can eliminate both `rev1` records before direct comparison; collect/check `RevisionKey` first, then select max per `OrderKey`.
+6. Wrongly merges two tenants; use an immutable composite key with proper equality/hashing.
+7. Results **5** and **9**; subtraction is non-associative.
+8. Summing yields **200** (double counting); latest state must be idempotent for canonical duplicates.
+9. **18 valid, 2 rejected, 2 duplicate revisions, 16 distinct revisions, 9 orders, 6 latest PAID, 3 latest CANCELLED, total 1,245 VND.**
+10. `Rev2 PAID 150` on day 29 superseded `rev1 PAID 100` on day 28; the final snapshot contributes only to day 29.
+11. Full rebuild selects `CANCELLED` then filters `PAID`; incremental must retract `(count=1,sum=200)` from `rev1`'s group.
+12. Comparator compares `tenantId` then `orderId`, consistent with `OrderKey.equals`.
+13. `PENDING` preserves lineage/retryability; `Map.merge` deletes the mapping if the merger returns null.
+14. Duplicate `GroupKey` makes the two-arg collector throw; use `Stats::plus` for independent latest PAID orders.
+15. Order-independence checks apply to max revision/sum; contracts requiring first-encounter order are not permutation-invariant.
+16. Retract `(-1,-100)` from day 28/T1, add `(+1,+150)` to day 29/T1.
+17. **Two** windows: `[10:00,10:10)` and `[10:05,10:15)`; one event has two memberships.
+18. Can hide `rev1` conflict; verify all same-`RevisionKey` entries before picking/merging local latest.
+19. Correct `count=5,sum=425`; wrong `count=8,sum=700` if `p1` is summed twice.
+20. **1,105,000 logical entries**, excluding object/map nodes, `List`, `String`, `BigDecimal`, and GC overhead.
+21. About **240,000 records** of backlog; a concurrent map neither increases sink throughput nor adds durability.
+22. Tests: default throws on duplicate, equal same-rev succeeds, same-rev conflict fails, late older rev ignored, reversed+parallel match, cross-tenant isolated, null/invalid handled, snapshot counts verified.
+23. Needs source snapshot/partition offset vector, source coverage, pending/quarantine/conflict status, state/sink checkpoints, and output version.
+24. Needs `groupingBy(OrderKey)` for history or an appropriate audit/state store; retaining unbounded versions grows RAM/disk without limit.
 
-## 18. Checklist trước khi dùng `Collectors.toMap` trong pipeline
+## 18. Pre-Use Checklist for `Collectors.toMap` in Pipelines
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to Confirm |
 | --- | --- |
-| **Đơn vị key** | Tenant/order, revision, group hay event ID? |
-| **Khóa trùng là gì?** | Duplicate delivery, new revision, conflict hay nhiều contribution? |
-| **Equality** | `equals/hashCode`/comparator phù hợp business identity? |
-| **Normalization** | Trim/case/timezone/amount/rounding trước collect? |
-| **Null/invalid** | Không trả null tùy tiện; audit/quarantine/pending rõ ràng? |
-| **Merge contract** | Giữ đầu/cuối, max revision, sum, max score hay throw? |
-| **Version tie** | Cùng revision khác payload có được phát hiện không? |
-| **Conflict lịch sử** | Có cần kiểm toàn bộ RevisionKeys trước chọn latest? |
-| **Đại số** | Associativity, commutativity, idempotence phù hợp cách chạy? |
-| **Parallel** | Không có side effects/shared mutable state trong merge? |
-| **Map supplier** | Cần HashMap/TreeMap/LinkedHashMap và order gì? |
-| **Group aggregate** | Cộng các latest eligible contributions, không cộng revisions? |
-| **Streaming** | Có old-state retraction, checkpoint, TTL, late policy? |
-| **Distributed** | Key ownership, global conflict/dedup và winning partial attempts? |
-| **Memory** | Cardinality RevisionKey/OrderKey/GroupKey, bytes và retention? |
+| **Key unit** | Tenant/order, revision, group, or event ID? |
+| **What is a duplicate key?** | Duplicate delivery, new revision, conflict, or multiple contributions? |
+| **Equality** | Do `equals/hashCode`/comparator match business identity? |
+| **Normalization** | Trim/case/timezone/amount/rounding applied before collect? |
+| **Null/invalid** | No arbitrary null returns; explicit audit/quarantine/pending? |
+| **Merge contract** | Keep first/last, max revision, sum, max score, or throw? |
+| **Version tie** | Are differing payloads on the same revision detected? |
+| **Historical conflicts** | Must all `RevisionKey`s be verified before picking latest? |
+| **Algebra** | Do associativity, commutativity, idempotence fit execution mode? |
+| **Parallelism** | No side effects/shared mutable state inside merge? |
+| **Map supplier** | Need `HashMap`/`TreeMap`/`LinkedHashMap` and what order? |
+| **Group aggregate** | Summing latest eligible contributions rather than revisions? |
+| **Streaming** | Old-state retraction, checkpoint, TTL, late policy defined? |
+| **Distributed** | Key ownership, global conflict/dedup, winning partial attempts? |
+| **Memory** | `RevisionKey`/`OrderKey`/`GroupKey` cardinalities, bytes, retention? |
 | **Backpressure** | Bounded queues, retry budget, durable source/pending? |
-| **Reconciliation** | Raw→valid→revision→latest→group counters và per-group sum? |
-| **Publication** | Chỉ phát FINAL khi source coverage/validation/pending đạt? |
+| **Reconciliation** | Raw→valid→revision→latest→group counters and per-group sums? |
+| **Publication** | Emit `FINAL` only when source coverage/validation/pending pass? |
 | **Testing** | Golden data, reverse, parallel, same-rev conflict, crash/replay? |
 
-### Ghi nhớ
+### Key Takeaways
 
-- **`Collectors.toMap(keyMapper,valueMapper)` ném `IllegalStateException` khi khóa trùng.** Đây là tín hiệu tốt nếu khóa phải duy nhất. Nếu key trùng hợp lệ, dùng overload có `mergeFunction` và định nghĩa đúng ý nghĩa dữ liệu.
-- **Không có một merger “giữ bản cuối” đúng cho mọi pipeline.** Latest entity state phải so revision/version; nhiều đóng góp độc lập vào GroupKey phải cộng `count/sum`; cùng revision khác payload phải báo **CONFLICT**.
-- **Muốn phát hiện conflict ở cả revision cũ**, hãy kiểm `toMap(RevisionKey, Change, strictSameRevision)` **trước** `toMap(OrderKey, Change, newestRevision)`. Chọn max revision quá sớm có thể che mâu thuẫn lịch sử.
-- **Merge song song/phân tán đòi hỏi tính chất đại số phù hợp**: kết hợp, và thường giao hoán nếu thứ tự không được bảo đảm; lũy đẳng hữu ích cho duplicate. Không gây side effect trong hàm merge, không dùng arrival order thay business version.
-- **`toMap` chỉ giải bài toán gom value theo key của một tập đầu vào.** Batch, streaming và phân tán còn cần chuẩn hóa, dedup, kiểm source coverage, state/retraction, checkpoint/idempotency, điều tiết tải và publication. Một map đúng trên dữ liệu đã thấy **không chứng minh nguồn đã đầy đủ**.
+- **`Collectors.toMap(keyMapper,valueMapper)` throws `IllegalStateException` on duplicate keys.** This is helpful when keys must be unique. When duplicates are valid, use an overload with a `mergeFunction` matching the data's semantics.
+- **No single "keep last" merger fits all pipelines.** Latest entity state must compare revision/version; independent contributions to a `GroupKey` must sum `count/sum`; differing payloads on the same revision must raise **CONFLICT**.
+- **To detect conflicts even on older revisions**, validate `toMap(RevisionKey, Change, strictSameRevision)` **before** `toMap(OrderKey, Change, newestRevision)`. Selecting max revision too early can mask historical conflicts.
+- **Parallel/distributed merges require suitable algebraic properties**: associativity, and commutativity when ordering is not guaranteed; idempotence helps with duplicates. Never cause side effects in merge functions or substitute arrival order for business version.
+- **`toMap` only solves key-value collection over a given input set.** Batch, streaming, and distributed systems still require normalization, deduplication, source-coverage verification, state/retractions, checkpoints/idempotency, backpressure, and publication gates. A map that is right on seen data **does not prove the source is complete**.

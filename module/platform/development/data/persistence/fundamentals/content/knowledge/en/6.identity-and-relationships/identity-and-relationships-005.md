@@ -1,57 +1,57 @@
-# Đánh đổi khi dùng số tăng dần, UUID hoặc định danh phân tán
+# Trade-offs of Sequential Numbers, UUIDs, and Distributed Identifiers
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **định danh của thực thể**, **khóa chính vật lý** và **mã nghiệp vụ**; giải thích vì sao không nên gộp chúng thành một khái niệm.
-2. So sánh khóa số tăng dần, UUID ngẫu nhiên, UUID có thứ tự theo thời gian và ID do nhiều node tự sinh theo các tiêu chí: tính duy nhất, hiệu năng chỉ mục, khả năng mở rộng, bảo mật và vận hành.
-3. Chọn phương án sinh ID cho dịch vụ Java dựa trên ranh giới giao dịch, mô hình quan hệ, lưu lượng ghi và số lượng nơi tạo dữ liệu.
-4. Nhận diện những sai lầm thường gặp: tưởng rằng ID tăng dần phản ánh thứ tự commit, UUID là cơ chế phân quyền, hoặc ID duy nhất đồng nghĩa với thao tác có tính idempotent.
-5. Lập kế hoạch kiểm thử, giám sát và chuyển đổi lược đồ ID mà không làm hỏng quan hệ giữa các bản ghi.
+1. Distinguish **entity identity**, **physical primary key**, and **business code**; explain why they should not be collapsed into a single concept.
+2. Compare sequential integers, random UUIDs, time-ordered UUIDs, and multi-node generated IDs across uniqueness, index performance, scalability, security, and operations.
+3. Choose an ID generation strategy for a Java service based on transaction boundaries, relational model, write throughput, and number of data-creation sites.
+4. Spot common misconceptions: assuming sequential IDs reflect commit order, UUIDs act as authorization, or a unique ID implies an operation is idempotent.
+5. Plan testing, monitoring, and schema migration of IDs without breaking record relationships.
 
-Bài thuộc chương **Định danh và quan hệ** trong **DATA_PERSISTENCE_FUNDAMENTALS**. Việc chọn ID là một quyết định thiết kế persistence: nó ảnh hưởng đến lược đồ, khóa ngoại, truy vấn, chỉ mục, giao dịch, lỗi kết nối, tiến hóa schema, bảo mật và hiệu năng của ứng dụng Java.
+This lesson belongs to the **Identity and Relationships** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**. Choosing an ID is a persistence design decision: it affects schemas, foreign keys, queries, indexes, transactions, connection error handling, schema evolution, security, and performance of a Java application.
 
-## 1. Cần định danh điều gì?
+## 1. What Needs to Be Identified?
 
-Giả sử dịch vụ quản lý đơn hàng có bản ghi:
+Suppose an order management service has a record:
 
 ```text
-id nội bộ:        182745
+internal id:      182745
 public_order_id:  019ab0e7-6a75-7d0c-9d3e-0f0a8b6d7011
 order_number:     HN-2026-000145
 tenant_id:        58e3ad91-2ab7-418b-aa24-c374be35ec79
 ```
 
-Bốn giá trị có nhiệm vụ khác nhau:
+The four values serve different responsibilities:
 
-- **ID nội bộ**: khóa định danh ổn định của bản ghi trong kho dữ liệu, thường được tham chiếu bởi khóa ngoại.
-- **Public ID**: giá trị API trả về cho client, có thể tách khỏi cách database đánh số bản ghi.
-- **Mã nghiệp vụ**: số đơn, số hóa đơn hoặc mã chứng từ theo quy định nghiệp vụ, có thể cần định dạng và quy tắc cấp số riêng.
-- **Tenant ID**: xác định phạm vi dữ liệu; có thể là một thành phần của khóa logic hoặc điều kiện phân quyền.
+- **Internal ID**: stable identifying key of the record within the data store, commonly referenced by foreign keys.
+- **Public ID**: value returned by the API to clients, which can be decoupled from how the database numbers records.
+- **Business code**: order number, invoice number, or document code per business regulations, which may need dedicated formatting and numbering rules.
+- **Tenant ID**: identifies data scope; can be part of a logical key or authorization predicate.
 
-Khóa chính nên **ổn định, không phụ thuộc thuộc tính có thể đổi** như email, số điện thoại hoặc tên đăng nhập. Mã nghiệp vụ có thể phải thay đổi hoặc có quy tắc tuần tự riêng; vì vậy việc dùng luôn mã nghiệp vụ làm khóa chính thường khiến sửa lược đồ và các quan hệ trở nên khó khăn.
+A primary key should be **stable and independent of mutable attributes** such as email, phone number, or username. Business codes may need to change or follow separate sequential rules; using a business code directly as the primary key often makes schema changes and relationship updates difficult.
 
-**Tính duy nhất luôn có phạm vi.** Khóa `order_number` có thể chỉ duy nhất *trong một tenant*, còn `id` được yêu cầu duy nhất toàn hệ thống. Quy tắc phải thể hiện qua ràng buộc dữ liệu, ví dụ `UNIQUE (tenant_id, order_number)`; đừng chỉ dựa vào kiểm tra “đã tồn tại chưa?” trong Java.
+**Uniqueness always has a scope.** `order_number` may be unique only *within a tenant*, while `id` is required to be unique system-wide. Rules must be expressed as data constraints, such as `UNIQUE (tenant_id, order_number)`; never rely solely on "does it already exist?" checks in Java.
 
-## 2. Các trục đánh giá khi chọn ID
+## 2. Evaluation Axes When Choosing an ID
 
-| Tiêu chí | Câu hỏi cần trả lời | Tác động đến persistence |
+| Criterion | Question to Answer | Impact on Persistence |
 | --- | --- | --- |
-| Phạm vi duy nhất | Trong bảng, tenant, cluster hay giữa nhiều vùng? | Primary key, unique constraint và chiến lược phát hành |
-| Nơi sinh | Database, dịch vụ trung tâm hay mỗi node/client? | Số lần round trip, tính sẵn sàng, giao dịch |
-| Kích thước | `BIGINT` 64 bit hay UUID 128 bit? | Kích thước PK, chỉ mục và FK tham chiếu |
-| Thứ tự | Có cần khóa tăng gần theo thời gian không? | Locality của B-tree, phân trang, cách tạo dữ liệu |
-| Tải ghi | Một database hay nhiều writer phân tán? | Contention, hotspot, chi phí phối hợp |
-| Lộ thông tin | Có bị lộ quy mô kinh doanh hoặc thời điểm tạo? | Thiết kế API và yêu cầu an toàn thông tin |
-| Ngôn ngữ và giao thức | Java, SQL, JSON, JavaScript có biểu diễn nhất quán không? | Ánh xạ kiểu và tương thích dữ liệu |
-| Vòng đời | Có nhập dữ liệu offline, merge hay đổi công nghệ lưu trữ? | Di chuyển, đối soát và tính bền vững của tham chiếu |
+| Uniqueness scope | Within table, tenant, cluster, or across regions? | Primary key, unique constraints, and issuance strategy |
+| Generation site | Database, central service, or each node/client? | Network round trips, availability, transactions |
+| Size | 64-bit `BIGINT` or 128-bit UUID? | Size of PK, indexes, and referencing FKs |
+| Ordering | Are roughly time-ascending keys needed? | B-tree locality, pagination, data generation approach |
+| Write load | Single database or multiple distributed writers? | Contention, hotspots, coordination overhead |
+| Information leakage | Does it reveal business scale or creation time? | API design and information security requirements |
+| Languages and protocols | Do Java, SQL, JSON, and JavaScript represent it consistently? | Type mapping and data compatibility |
+| Lifecycle | Are there offline imports, merges, or storage migrations? | Migration, reconciliation, and reference durability |
 
-**Không có một loại ID tối ưu cho mọi tiêu chí.** Nếu lợi ích của số nguyên nhỏ là rõ rệt trong một hệ thống quan hệ tập trung, điều đó không tự động khiến nó là lựa chọn tốt nhất cho các thiết bị offline hoặc dịch vụ tạo bản ghi trên nhiều cụm độc lập.
+**No single ID type is optimal across all criteria.** While the advantages of small integers are clear in a centralized relational system, that does not automatically make them the best choice for offline devices or services creating records across multiple independent clusters.
 
-## 3. Số nguyên tăng dần: dễ dùng, hiệu quả, nhưng gắn với nơi cấp số
+## 3. Sequential Integers: Easy and Efficient, Yet Tied to the Issuer
 
-Một lược đồ PostgreSQL minh họa:
+An illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE orders (
@@ -63,121 +63,121 @@ CREATE TABLE orders (
 );
 ```
 
-Với `IDENTITY` hoặc sequence, database cấp số mới khi tạo bản ghi. Ứng dụng đọc ID trả về, rồi dùng nó làm khóa ngoại. Java có thể lấy khóa sinh ra bằng JDBC `getGeneratedKeys()` hoặc mệnh đề `RETURNING id` tùy database và driver.
+With `IDENTITY` or a sequence, the database allocates a new number when creating a record. The application reads back the returned ID and uses it as a foreign key. Java can retrieve generated keys via JDBC `getGeneratedKeys()` or a `RETURNING id` clause depending on database and driver.
 
-### Lợi ích
+### Benefits
 
-- Giá trị số nguyên 64 bit có kích thước gọn: kiểu `BIGINT` thường chiếm 8 byte, trong khi UUID nhị phân chiếm 16 byte; chênh lệch còn lan sang các chỉ mục và bảng có FK.
-- ID được cấp theo hướng tăng giúp các lần thêm khóa mới thường tập trung gần cuối một chỉ mục B-tree, có thể giảm page split và truy cập ngẫu nhiên so với ID hoàn toàn ngẫu nhiên.
-- Dễ gỡ lỗi và truy vấn trong database; hệ quản trị quan hệ thường có hỗ trợ trực tiếp cho `IDENTITY`/sequence.
-- Phù hợp khi một database hoặc một dịch vụ cấp số rõ ràng đã là thành phần trung tâm của hệ thống.
+- A 64-bit integer has a compact footprint: `BIGINT` typically takes 8 bytes, whereas a binary UUID takes 16 bytes; this difference also propagates into indexes and tables holding FKs.
+- Monotonically issued IDs tend to append new entries near the right edge of a B-tree index, which can reduce page splits and random I/O compared to fully random IDs.
+- Easy to debug and query in the database; relational DBMSs typically provide direct support for `IDENTITY`/sequences.
+- Fits well when a single database or an explicit numbering service is already a central component of the system.
 
-### Những hiểu lầm cần tránh
+### Misconceptions to Avoid
 
-**Sequence không bảo đảm các số liền nhau.** Transaction bị rollback, cơ chế cache sequence, restart hoặc cấp số trước khi ghi thành công có thể tạo khoảng trống. Đừng lấy ID tăng dần để tính số lượng đơn hàng hoặc để đánh số hóa đơn đòi hỏi quy tắc riêng.
+**Sequences do not guarantee gapless numbers.** Rolled-back transactions, sequence caching, restarts, or numbers allocated before failed writes create gaps. Never use an auto-incrementing ID to count orders or to number invoices requiring strict regulatory rules.
 
-**Thứ tự cấp số không nhất thiết là thứ tự commit.** Transaction A có thể nhận ID 100 rồi chờ; B nhận 101 và commit trước A. `ORDER BY id` không phải định nghĩa chính xác của “đơn mới nhất” nếu nghiệp vụ cần thời điểm tạo/hoàn thành. Hãy chọn trường thời gian và quy tắc hòa giải khi trùng thời điểm.
+**Allocation order is not necessarily commit order.** Transaction A may receive ID 100 and wait; B receives 101 and commits before A. `ORDER BY id` is not an exact definition of "latest order" if business rules care about creation or completion time. Choose a timestamp field and a tie-breaking rule for identical timestamps.
 
-**Không thể ghép hai database độc lập chỉ nhờ cùng một sequence cục bộ.** Nếu hai nơi đều sinh số 1, 2, 3…, dữ liệu sẽ đụng khóa khi hợp nhất. Có thể chia dải, gắn namespace, dùng bộ cấp số trung tâm hoặc chuyển sang ID sinh phân tán; mỗi cách có chi phí vận hành riêng.
+**You cannot merge two independent databases just because both use local sequences.** If both sites generate 1, 2, 3…, data will collide on merge. You can partition ranges, attach namespaces, use a central allocator, or switch to distributed IDs; each option carries operational costs.
 
-**ID tuần tự dễ đoán.** Client có thể thử `/orders/182746` sau `/orders/182745`. Điều này tạo điều kiện cho hành vi dò tìm, nhưng cơ chế bảo vệ thật sự vẫn phải là **xác thực và kiểm tra quyền truy cập trên từng bản ghi**.
+**Sequential IDs are predictable.** A client can try `/orders/182746` after `/orders/182745`. This facilitates enumeration, yet actual protection must always be **authentication and per-record authorization checks**.
 
-### Khi dùng số tăng dần
+### When to Use Sequential Integers
 
-Chọn `BIGINT IDENTITY` khi dữ liệu chủ yếu ghi tại một database quan hệ, các quan hệ bằng FK dày đặc, cần chỉ mục gọn và không có yêu cầu sinh ID độc lập trước khi nối đến database. Một hệ thống lớn vẫn có thể dùng số nguyên thành công nếu cơ chế phân vùng và cấp ID được thiết kế đúng.
+Choose `BIGINT IDENTITY` when writes primarily flow through one relational database, FK relationships are dense, compact indexes matter, and there is no requirement to generate IDs independently before reaching the database. Large systems can still use integers successfully if partitioning and ID allocation are designed properly.
 
-## 4. UUID: không cần hỏi bộ cấp số trung tâm
+## 4. UUIDs: No Need to Ask a Central Allocator
 
-**UUID** là định danh 128 bit có quy ước biểu diễn chuẩn, thường thấy dưới dạng chuỗi 36 ký tự (gồm dấu gạch nối), ví dụ:
+A **UUID** is a 128-bit identifier with a standard representation convention, commonly seen as a 36-character string (with hyphens), for example:
 
 ```text
 d2950ad1-143f-4c6e-a0fe-cc745ce6a875
 ```
 
-Hãy dùng **kiểu dữ liệu UUID gốc** của database nếu có; lưu chuỗi 36 ký tự trong `varchar` chỉ vì API dùng JSON có thể làm tốn không gian và khiến sắp xếp/so sánh phụ thuộc cách lưu chuỗi.
+Use the database's **native UUID column type** when available; storing a 36-character string in `varchar` merely because the API uses JSON wastes space and makes sorting/comparison depend on string encoding.
 
-### UUIDv4: ngẫu nhiên
+### UUIDv4: Random
 
-UUID phiên bản 4 sử dụng giá trị ngẫu nhiên cho 122 bit sau khi dành bit cho phiên bản và biến thể. Trong Java:
+UUID version 4 uses random values for 122 bits after reserving bits for version and variant. In Java:
 
 ```java
 import java.util.UUID;
 
-UUID orderId = UUID.randomUUID(); // Java tạo UUID phiên bản 4
+UUID orderId = UUID.randomUUID(); // Java generates UUID version 4
 ```
 
-Ưu điểm nổi bật là từng dịch vụ có thể **tạo ID trước khi gửi lệnh ghi**, không cần xin database cấp số. Điều này tiện khi chuẩn bị sự kiện, tạo quan hệ giữa các đối tượng mới, xử lý thiết bị offline hoặc nhập dữ liệu từ nhiều hệ thống.
+Its standout advantage is that each service can **generate IDs before issuing a write**, without asking the database for a number. This is convenient when preparing events, linking newly created objects, supporting offline devices, or ingesting from multiple systems.
 
-Xác suất trùng của UUIDv4 được tạo từ nguồn ngẫu nhiên đủ tốt là cực nhỏ, nhưng **không bằng 0**. Vì vậy database vẫn cần khóa chính/unique constraint và hệ thống cần có cách xử lý xung đột hoặc báo lỗi. Nếu nguồn ngẫu nhiên lỗi hoặc bị cấu hình sai, giả định về xác suất cũng không còn.
+The collision probability of UUIDv4 generated from a proper random source is minuscule, yet **not zero**. Therefore, the database still needs a primary key or unique constraint and the system needs conflict/error handling. If the random source malfunctions or is misconfigured, the probability assumption collapses.
 
-Mặt trái của UUIDv4 là khóa có thứ tự ngẫu nhiên. Trong một chỉ mục B-tree lớn, nhiều lần ghi có thể chạm các trang khác nhau và làm tăng chi phí cache, page split hoặc I/O. Tác động thực tế thay đổi theo database, fill factor, số lượng chỉ mục và phần cứng; phải đo với workload đại diện thay vì mặc định UUIDv4 luôn chậm.
+The downside of UUIDv4 is random key ordering. In a large B-tree index, writes can touch dispersed pages and increase cache pressure, page splits, or I/O. Actual impact varies by database, fill factor, index count, and hardware; measure against a representative workload rather than assuming UUIDv4 is always slow.
 
-### UUIDv7: mang thông tin thời gian và có xu hướng tăng
+### UUIDv7: Time-Carrying and Tending to Increase
 
-UUID phiên bản 7 sử dụng phần đầu biểu diễn **Unix timestamp theo mili giây**, phần còn lại chứa bit dành cho phiên bản, biến thể và dữ liệu ngẫu nhiên/bộ đếm theo cấu trúc chuẩn. Khi sinh đúng cách, UUIDv7 có xu hướng tăng theo thời gian, giúp việc thêm khóa mới thuận lợi hơn cho các cấu trúc chỉ mục cần tính cục bộ.
+UUID version 7 uses its leading bits to encode a **Unix timestamp in milliseconds**, with the remaining bits holding version, variant, and random/counter data according to the specification. When generated properly, UUIDv7 trends upward over time, helping new inserts behave better with index structures that benefit from locality.
 
-Đổi lại:
+In return:
 
-- Giá trị ID có thể bộc lộ thời gian tạo gần đúng.
-- Đồng hồ chạy sai, clock rollback, nhiều ID trong cùng mili giây và các thuật toán xử lý monotonicity khác nhau làm cho thứ tự ID **không phải bằng chứng chắc chắn về thứ tự sự kiện hay commit**.
-- Nó vẫn dài 128 bit và có thể cần thư viện sinh phù hợp với phiên bản runtime; **`UUID.randomUUID()` của Java không tạo UUIDv7**.
-- Bảo đảm duy nhất phụ thuộc thuật toán sinh đúng chuẩn, entropy và cách nhiều node phối hợp (nếu dùng bộ đếm/trạng thái).
+- The ID value can reveal approximate creation time.
+- Clock drift, clock rollbacks, multiple IDs within the same millisecond, and varying monotonicity algorithms mean ID order **is not definitive proof of event or commit order**.
+- It remains 128 bits wide and may require a generator library suited to your runtime version; **Java's `UUID.randomUUID()` does not generate UUIDv7**.
+- Uniqueness guarantees depend on a spec-compliant generator, entropy, and multi-node coordination (if stateful counters are used).
 
-UUIDv7 đáng cân nhắc khi cần tạo ID phân tán nhưng muốn giảm tính ngẫu nhiên của thao tác ghi vào B-tree. Vẫn phải dùng thời gian nghiệp vụ và khóa phụ làm quy tắc sắp xếp khi yêu cầu chính xác.
+UUIDv7 is worth considering when distributed ID generation is needed while reducing B-tree write randomness. Still rely on business timestamps and secondary keys for sorting when strict accuracy is required.
 
-### Các định dạng gần với UUID
+### Formats Similar to UUID
 
-**ULID** cũng có kích thước 128 bit, kết hợp timestamp mili giây và dữ liệu ngẫu nhiên, thường viết thành chuỗi 26 ký tự dùng bảng chữ cái Crockford Base32. Chuỗi ở dạng canonical có thể được so theo thứ tự từ điển nếu quy ước so sánh được giữ nhất quán; không được mặc định mọi collation hay chuyển đổi kiểu sẽ giữ nguyên đặc tính đó.
+**ULID** is also 128 bits, combining a millisecond timestamp with randomness, typically encoded as a 26-character string using Crockford Base32. Canonical strings can sort lexicographically if comparison conventions stay consistent; do not assume every collation or type conversion preserves that property.
 
-UUID, ULID và UUIDv7 không thể hoán đổi chỉ vì đều có 128 bit. Cần chọn một định dạng, kiểu cột, chuẩn chuyển đổi và cách kiểm tra tính hợp lệ thống nhất giữa Java, database, API và các consumer.
+UUID, ULID, and UUIDv7 are not interchangeable merely because all are 128 bits. Standardize on a single format, column type, conversion convention, and validation across Java, database, APIs, and consumers.
 
-## 5. ID phân tán kiểu Snowflake: nhỏ gọn nhưng vận hành phức tạp hơn
+## 5. Snowflake-Style Distributed IDs: Compact Yet More Complex to Operate
 
-Một họ giải pháp sinh **ID 64 bit** tại nhiều node thường dùng cách ghép:
+A family of solutions generating **64-bit IDs** across multiple nodes often packs bits as follows:
 
 ```text
-| 1 bit dấu | 41 bit thời gian | 10 bit worker | 12 bit số thứ tự |
-|     0    |  millis từ epoch |  worker ID    | counter/ms       |
+| 1 sign bit | 41 time bits     | 10 worker bits | 12 sequence bits |
+|     0      | millis from epoch|   worker ID    | counter/ms       |
 ```
 
-Đây là **một cấu hình Snowflake điển hình**, không phải khuôn mẫu bắt buộc cho mọi thư viện. Với bố cục này:
+This is **one typical Snowflake layout**, not a mandatory template for every library. With this layout:
 
-- 41 bit thời gian mili giây đủ biểu diễn khoảng 69,7 năm tính từ **epoch tùy chọn**.
-- 10 bit worker phân biệt tối đa 1.024 mã worker đang dùng trong cùng miền cấp ID.
-- 12 bit sequence hỗ trợ tối đa 4.096 ID trong một mili giây trên một worker, nếu thuật toán quản lý đúng việc tràn bộ đếm.
-- ID có thể lưu dưới kiểu `BIGINT` có dấu nếu bit cao nhất luôn bằng 0; Java có thể dùng `long`.
+- 41 millisecond bits cover roughly 69.7 years from a **chosen epoch**.
+- 10 worker bits distinguish up to 1,024 active worker IDs within the same ID-issuance domain.
+- 12 sequence bits support up to 4,096 IDs per millisecond per worker, provided the algorithm handles counter overflow properly.
+- The ID fits in a signed `BIGINT` as long as the highest bit stays 0; Java can use `long`.
 
-Nếu hai node nhận **cùng worker ID** trong cùng khoảng thời gian, có thể phát hành ID trùng. Nếu đồng hồ lùi, bộ sinh ID cũng có thể tạo số trùng hoặc làm đảo thứ tự. Nếu một worker vượt năng lực trong một mili giây, nó cần chờ sang mili giây mới hoặc chuyển chính sách khác; không được tự quay counter về 0. Việc khởi tạo worker ID, đồng bộ giờ, giám sát clock skew và xử lý khởi động lại là phần **không thể bỏ qua**.
+If two nodes receive the **same worker ID** during the same period, duplicate IDs can be issued. If a clock moves backward, the generator can also emit duplicates or invert order. If a worker exhausts its per-millisecond capacity, it must wait for the next millisecond or apply an explicit policy; it must never silently wrap the counter back to 0. Worker ID assignment, time synchronization, clock-skew monitoring, and restart handling are **non-negotiable**.
 
-### Đánh đổi thực tế
+### Practical Trade-offs
 
-Snowflake cung cấp giá trị `long` gọn, tạo ngay ở nhiều node và thường tăng theo thời gian, nhưng chuyển chi phí sang **hạ tầng vận hành generator**. Một thư viện “gắn vào Java” chưa đủ nếu không xác định nơi cấp worker ID và chiến lược phục hồi khi đồng hồ lỗi.
+Snowflake yields a compact `long` generated locally on multiple nodes and usually ascending in time, yet shifts cost to **generator operational infrastructure**. Simply "adding a Java library" is insufficient without defining worker ID allocation and clock-failure recovery.
 
-Với JSON và JavaScript, một `long` 64 bit có thể vượt số nguyên an toàn tối đa của JavaScript: `2^53 − 1`. Nếu public API dùng Snowflake ID, nên biểu diễn nó như **chuỗi ký tự** để không bị làm tròn khi client parse.
+For JSON and JavaScript, a 64-bit `long` can exceed JavaScript's maximum safe integer: `2^53 − 1`. If a public API exposes Snowflake IDs, represent them as **strings** so clients do not round them during parsing.
 
-Các biến thể khác gồm dùng dịch vụ cấp dải số, một database phân phát sequence toàn cục, định danh có prefix theo vùng hoặc ID gồm nhiều trường. Chúng khác nhau ở khả năng sẵn sàng khi mất kết nối, độ trễ và điều kiện hợp nhất dữ liệu; không nên đánh đồng với một thuật toán duy nhất.
+Other variants include range-allocating services, a database dispensing global sequence batches, region-prefixed identifiers, or multi-field IDs. They differ in availability during disconnects, latency, and data-merge constraints; do not lump them all under a single algorithm.
 
-## 6. So sánh tổng hợp
+## 6. Summary Comparison
 
-| Tiêu chí | `BIGINT IDENTITY` | UUIDv4 | UUIDv7 | Snowflake kiểu 64 bit |
+| Criterion | `BIGINT IDENTITY` | UUIDv4 | UUIDv7 | 64-bit Snowflake-Style |
 | --- | --- | --- | --- | --- |
-| Dung lượng giá trị | 8 byte | 16 byte | 16 byte | 8 byte |
-| Nơi phát hành | Database/sequence | Mỗi node | Mỗi node với generator đúng chuẩn | Mỗi node với worker ID và đồng hồ |
-| Tránh trùng khi nhiều nơi sinh | Cần phối hợp/chia dải | Xác suất trùng rất thấp nếu entropy tốt | Phụ thuộc generator chuẩn và entropy | Phụ thuộc worker ID, clock, counter |
-| Tính gần tăng theo thời gian | Theo **lúc cấp số** | Không | Có xu hướng | Có xu hướng |
-| Độ thuận lợi với B-tree insert | Thường thuận lợi | Thường kém locality | Thường tốt hơn v4 | Thường thuận lợi |
-| Có thể tự sinh offline | Không, nếu cần DB cấp ID | Có | Có | Có khi có cấu hình worker/clock an toàn |
-| Lộ thông tin | Có thể lộ thứ tự và gần đúng lượng bản ghi | Ít bộc lộ từ cấu trúc ID | Có timestamp | Có timestamp/worker |
-| Chi phí vận hành riêng | Sequence/điểm cấp số | Nguồn ngẫu nhiên tốt | Generator và đồng hồ | Phân phối worker ID, clock, sequence |
+| Value size | 8 bytes | 16 bytes | 16 bytes | 8 bytes |
+| Issuance site | Database / sequence | Each node | Each node with compliant generator | Each node with worker ID & clock |
+| Avoiding collisions across writers | Needs coordination / range split | Very low collision odds with good entropy | Depends on compliant generator & entropy | Depends on worker ID, clock, counter |
+| Roughly ascending over time | By **allocation time** | No | Trending ascending | Trending ascending |
+| B-tree insert friendliness | Usually favorable | Usually poorer locality | Usually better than v4 | Usually favorable |
+| Can self-generate offline | No, if DB must assign ID | Yes | Yes | Yes, with safe worker/clock setup |
+| Information leakage | Can reveal order & approximate record count | Minimal leaked from ID structure | Exposes timestamp | Exposes timestamp / worker |
+| Specific operational cost | Sequence / allocation point | Good random source | Generator and clocks | Worker ID distribution, clock, sequence |
 
-Bảng chỉ so sánh cơ chế định danh. **Thông lượng truy vấn và kích thước index cần benchmark trên chính database đang dùng.** Tốc độ sinh ID ở Java không phải toàn bộ chi phí ghi: vẫn còn transaction, khóa ngoại, chỉ mục phụ, log, replica và mạng.
+This table compares only identification mechanisms. **Query throughput and index size must be benchmarked on your actual database.** Java ID-generation speed is not the whole write cost: transactions, foreign keys, secondary indexes, WAL/logs, replicas, and network overhead also apply.
 
-## 7. ID có tác động đến quan hệ và truy vấn ra sao?
+## 7. How Do IDs Affect Relationships and Queries?
 
-Trong cơ sở dữ liệu quan hệ, khóa chính của bảng cha thường được lưu thêm trong các bảng con:
+In relational databases, a parent table's primary key is normally duplicated into child tables:
 
 ```sql
--- Ví dụ dùng PostgreSQL, cả hai bảng giữ nguyên kiểu UUID.
+-- PostgreSQL example; both tables consistently use UUID.
 CREATE TABLE customers (
     id        uuid PRIMARY KEY,
     tenant_id uuid NOT NULL,
@@ -195,19 +195,19 @@ CREATE INDEX idx_orders_customer_created
     ON orders_uuid (customer_id, created_at DESC);
 ```
 
-Một ID rộng hơn ảnh hưởng đến nhiều nơi: bản ghi chính, chỉ mục PK, khóa ngoại, index trên FK và các cấu trúc được nhân bản. Thay kiểu khóa chính giữa chừng có thể phải sửa hàng loạt ràng buộc và đường truy cập.
+A wider ID affects many structures: primary records, PK indexes, foreign keys, indexes on FKs, and replicated copies. Changing a primary key type mid-flight can require modifying numerous constraints and access paths.
 
-Ngoài ra, **ID không giải quyết thay cho mô hình quan hệ**:
+Furthermore, **IDs do not replace relational modeling**:
 
-- Với `customers.id` duy nhất toàn hệ thống, `orders_uuid.customer_id` có thể tham chiếu đúng khách, nhưng điều kiện **cùng tenant** vẫn cần được bảo đảm bằng mô hình/schema hoặc kiểm tra nghiệp vụ đáng tin cậy. Nếu bắt buộc bảo đảm ở database, hãy cân nhắc khóa ngoại tổng hợp `(tenant_id, customer_id)` trỏ tới khóa unique tương ứng.
-- Với khóa chính composite theo tenant, nhiều API cần truyền cả `tenant_id` lẫn `entity_id` để định danh và định tuyến đúng phạm vi.
-- Với Cassandra hoặc hệ wide-column, một UUID làm partition key có thể phân bố dữ liệu tốt, nhưng truy vấn theo tenant/thời gian vẫn đòi hỏi thiết kế partition key và clustering key riêng. Chọn ID ngẫu nhiên **không tự giải quyết** mọi mẫu truy vấn.
+- With system-wide unique `customers.id`, `orders_uuid.customer_id` references a valid customer, yet the **same-tenant** requirement still must be enforced via schema modeling or reliable business checks. If database-level enforcement is mandatory, consider a composite foreign key `(tenant_id, customer_id)` pointing to a matching unique key.
+- With tenant-composite primary keys, many APIs must pass both `tenant_id` and `entity_id` to identify and route within the right scope.
+- In Cassandra or wide-column stores, a UUID partition key distributes data well, yet querying by tenant/time still requires designing dedicated partition keys and clustering keys. Picking a random ID **does not automatically solve** all query patterns.
 
-Tách **public ID** khỏi **internal PK** cũng hữu ích nếu cần thay đổi cách phân mảnh, nhập dữ liệu hoặc tối ưu khóa ngoại nội bộ. Tuy nhiên, việc duy trì hai ID tạo thêm chỉ mục duy nhất và bước tra cứu ánh xạ.
+Separating **public ID** from **internal PK** is also useful when you need to change sharding, import data, or optimize internal foreign keys. However, maintaining two IDs adds a unique index and a mapping lookup step.
 
-## 8. Ví dụ Java: một API, hai cách cấp ID
+## 8. Java Examples: One API, Two ID Allocation Approaches
 
-### Cách A — Database cấp `BIGINT`
+### Approach A — Database Allocates `BIGINT`
 
 PostgreSQL:
 
@@ -219,7 +219,7 @@ CREATE TABLE demo_orders_identity (
 );
 ```
 
-Java JDBC (đã có `Connection` hợp lệ và được quản lý bởi tầng transaction):
+Java JDBC (assuming a valid `Connection` managed by a transaction layer):
 
 ```java
 import java.sql.Connection;
@@ -252,9 +252,9 @@ public final class IdentityOrderWriter {
 }
 ```
 
-`RETURNING` là cú pháp PostgreSQL, không phải SQL mà mọi JDBC driver đều hỗ trợ. Nếu database khác, chọn cú pháp hoặc `getGeneratedKeys()` theo khả năng driver. Ứng dụng chỉ nhận ID sau khi database trả lời; **nhận được ID không đồng nghĩa transaction đã commit**.
+`RETURNING` is PostgreSQL syntax, not SQL supported by every JDBC driver. On other databases, choose the appropriate syntax or `getGeneratedKeys()` per driver capabilities. The application receives the ID only after the database responds; **receiving an ID does not mean the transaction has committed**.
 
-### Cách B — Java sinh UUIDv4 trước khi ghi
+### Approach B — Java Generates UUIDv4 Before Writing
 
 PostgreSQL:
 
@@ -296,80 +296,80 @@ public final class UuidOrderWriter {
 }
 ```
 
-Trong cách B, ứng dụng biết ID trước khi ghi, nhưng **vẫn phải coi việc ghi là chưa chắc thành công** cho đến khi transaction hoàn tất. Với lỗi timeout hoặc mất kết nối sau khi gửi lệnh, không thể suy ra record đã tồn tại hay chưa chỉ từ exception. Cần xác định rõ cách retry; ví dụ lưu lại ID của yêu cầu đang xử lý thay vì sinh UUID mới cho từng lần gửi lại.
+In Approach B, the application knows the ID before writing, yet **must still treat the write as unconfirmed** until the transaction finishes. On timeout or connection loss after sending the statement, you cannot deduce from the exception alone whether the record exists. Explicitly define retry handling; for example, reuse the in-flight request's ID rather than generating a fresh UUID on every retry.
 
-Ví dụ JDBC sử dụng **text block**, một tính năng có từ Java 15 và có thể dùng trực tiếp trên Java 17+. Không có yêu cầu phải dùng Snowflake để đạt mục tiêu sinh ID phân tán; hãy chọn implementation đã được kiểm chứng nếu thực sự cần và có chiến lược cấp worker ID.
+These JDBC examples use **text blocks**, available since Java 15 and usable directly on Java 17+. There is no requirement to adopt Snowflake for distributed ID generation; pick a proven implementation only if truly needed and backed by a worker ID allocation strategy.
 
-## 9. Tính duy nhất, idempotency và nhất quán là ba việc khác nhau
+## 9. Uniqueness, Idempotency, and Consistency Are Three Different Things
 
-Một ID mới **không có nghĩa một lệnh nghiệp vụ sẽ chỉ diễn ra một lần**.
+A new ID **does not mean a business command will happen only once**.
 
-Ví dụ client gửi yêu cầu “tạo đơn” và bị timeout. Nếu client gửi lại rồi server sinh một UUIDv4 khác, database có thể chứa **hai đơn khác ID nhưng cùng ý định nghiệp vụ**. Dù cả hai khóa đều duy nhất, kết quả vẫn sai.
+For instance, a client sends a "create order" request and hits a timeout. If the client retries and the server generates a different UUIDv4, the database may end up holding **two orders with different IDs for the same business intent**. Even though both keys are unique, the outcome is still wrong.
 
-Một cách xử lý cho luồng tạo đơn:
+One way to handle the order creation flow:
 
-1. Client cung cấp `Idempotency-Key` ổn định cho một yêu cầu nghiệp vụ; server kết hợp khóa đó với tenant/actor và phạm vi thao tác.
-2. Database lưu ràng buộc duy nhất cho khóa idempotency tương ứng, cùng trạng thái/kết quả của yêu cầu.
-3. Khi nhận retry, server nhận diện yêu cầu đã xử lý hoặc đang xử lý, trả kết quả nhất quán theo hợp đồng API; không tạo thêm thực thể.
-4. Đường xử lý ghi phải giải quyết race condition bằng transaction, unique constraint hoặc cơ chế điều phối phù hợp, không chỉ bằng truy vấn “check trước rồi insert”.
+1. The client supplies a stable `Idempotency-Key` for a business request; the server pairs that key with tenant/actor and operation scope.
+2. The database enforces a unique constraint for the corresponding idempotency key alongside the request's status/outcome.
+3. On retry, the server recognizes the already-processed or in-flight request and returns a consistent outcome per the API contract without creating a second entity.
+4. The write path resolves race conditions via transactions, unique constraints, or appropriate coordination, never merely via "check first, then insert."
 
-Cơ chế này độc lập với việc primary key là `BIGINT`, UUIDv4 hay Snowflake. Nếu ghi qua nhiều dịch vụ, cần cân nhắc outbox/event deduplication hoặc chiến lược hòa giải vì hai hệ dữ liệu không tự nhiên có chung một transaction ACID.
+This mechanism is independent of whether the primary key is `BIGINT`, UUIDv4, or Snowflake. When writing across multiple services, consider an outbox/event deduplication or reconciliation strategy because two data stores do not naturally share one ACID transaction.
 
-**Đừng dùng ID làm phân quyền.** UUID khó đoán hơn ID liên tiếp, nhưng ai biết hoặc đoán được ID vẫn có thể yêu cầu tài nguyên. Ở lớp service Java, luôn kiểm tra principal có quyền trên bản ghi/tenant trước khi trả về hoặc sửa đổi. Với ID có timestamp hoặc worker ID, cũng phải xem liệu việc lộ cấu trúc ID có vi phạm yêu cầu riêng tư hay không.
+**Never use IDs as authorization.** UUIDs are harder to guess than sequential IDs, yet anyone who knows or guesses an ID can still request the resource. In the Java service layer, always verify the principal has permission for the record/tenant before returning or modifying it. For IDs containing timestamps or worker IDs, also check whether exposing ID structure violates privacy requirements.
 
-## 10. Cách chọn theo tình huống
+## 10. Choosing by Scenario
 
-### Tình huống A: ứng dụng nội bộ với một PostgreSQL
+### Scenario A: Internal Application with One PostgreSQL Database
 
-Hệ thống quản lý kho có nhiều bảng FK, lưu lượng ghi vừa phải, mọi thao tác tạo đều đi qua một database. `BIGINT IDENTITY` thường là lựa chọn đơn giản và tiết kiệm. Nếu cần public ID khó đoán hơn, có thể bổ sung một UUID duy nhất riêng cho API.
+An inventory system has many FK-linked tables, moderate write volume, and all writes pass through one database. `BIGINT IDENTITY` is usually a simple, economical choice. If harder-to-guess public IDs are needed, add a separate unique UUID for API exposure.
 
-### Tình huống B: thiết bị có thể offline nhiều ngày
+### Scenario B: Devices That Can Stay Offline for Days
 
-Ứng dụng di động tạo ghi chú hoặc sự kiện khi không có mạng, sau đó đồng bộ về server. UUIDv4 được sinh trước lúc lưu cho phép các đối tượng giữ nguyên ID khi đồng bộ; cần kiểm soát xung đột nghiệp vụ và xác thực nguồn dữ liệu. UUIDv7 cũng có thể phù hợp nếu có generator đáng tin cậy và bạn chấp nhận ảnh hưởng của đồng hồ thiết bị.
+A mobile app creates notes or events offline and later syncs to the server. Client-generated UUIDv4 lets objects retain their IDs during sync; business conflicts and data origin authentication must still be handled. UUIDv7 can also work if you have a reliable generator and accept device-clock effects.
 
-### Tình huống C: nhiều dịch vụ ghi với thông lượng rất cao
+### Scenario C: Multiple Services Writing at Very High Throughput
 
-Nhiều node cần tạo ID mà không phụ thuộc round trip đến database trung tâm. UUIDv7 có thể giảm yêu cầu điều phối; Snowflake giảm độ rộng khóa xuống `BIGINT` nhưng đòi hỏi quản lý worker ID, thời gian và bộ đếm nghiêm ngặt. Quyết định dựa trên benchmark, tính sẵn sàng và năng lực vận hành, không chỉ dựa trên tốc độ sinh ID trong một microbenchmark.
+Many nodes must create IDs without round-tripping to a central database. UUIDv7 can reduce coordination demands; Snowflake shrinks key width to `BIGINT` but demands strict management of worker IDs, clocks, and counters. Base the decision on benchmarks, availability, and operational maturity—not on ID generation speed in a microbenchmark.
 
-### Tình huống D: số hóa đơn phải có quy tắc pháp lý
+### Scenario D: Invoice Numbers Subject to Legal Regulations
 
-Dùng một **mã hóa đơn nghiệp vụ** được cấp theo quy định áp dụng, tách khỏi primary key. Không tự hứa rằng database sequence hay Snowflake sẽ cho chuỗi liên tục không có khoảng trống hoặc phản ánh chính xác thứ tự giao dịch đã hoàn thành.
+Use a **business invoice code** issued under applicable regulations, separate from the primary key. Never promise that a database sequence or Snowflake yields a gapless sequence or reflects the exact order of completed transactions.
 
-## 11. Đổi loại ID khi hệ thống đã có dữ liệu
+## 11. Changing ID Types After Data Already Exists
 
-Chuyển từ số tăng dần sang UUID là thay đổi lớn nếu khóa đã xuất hiện trong nhiều bảng, API và sự kiện. Một lộ trình giảm gián đoạn thường gồm:
+Switching from sequential integers to UUIDs is a major change if keys already appear in many tables, APIs, and events. A low-disruption roadmap typically includes:
 
-1. **Kiểm kê**: xác định bảng cha, FK, chỉ mục, log, cache, URL, sự kiện và tích hợp ngoài đang lưu ID cũ.
-2. **Bổ sung khóa mới**: thêm cột nullable và tạo ánh xạ ID cũ → ID mới, bảo đảm duy nhất; không đổi primary key ngay.
-3. **Backfill có kiểm soát**: điền ID mới cho bản ghi hiện tại, xử lý lỗi và xác nhận không có bản ghi trùng/thiếu.
-4. **Chuyển đường ghi/đọc**: thực hiện theo từng giai đoạn; trong thời gian chuyển tiếp, duy trì ánh xạ, quan sát sai lệch và xử lý retry.
-5. **Chuyển quan hệ và tích hợp**: cập nhật các FK, API và consumer bằng cơ chế tương thích; kiểm tra referential integrity và toàn vẹn sự kiện.
-6. **Hoàn tất cutover**: chỉ bỏ cách định danh cũ sau khi mọi đường đọc và ghi đã chuyển, có biện pháp phục hồi và đã kiểm chứng dữ liệu.
+1. **Inventory**: identify parent tables, FKs, indexes, logs, caches, URLs, events, and external integrations storing the old ID.
+2. **Add the new key**: add a nullable column and build a unique old-ID → new-ID mapping; do not switch primary keys immediately.
+3. **Controlled backfill**: populate new IDs for existing records in batches, handle errors, and verify zero duplicates or omissions.
+4. **Migrate write/read paths**: roll out in stages; during transition, maintain mappings, monitor drift, and handle retries.
+5. **Switch relationships and integrations**: update FKs, APIs, and consumers with backward-compatible mechanisms; verify referential integrity and event consistency.
+6. **Complete cutover**: retire old identifiers only after every read and write path has switched, rollback safeguards are in place, and data is verified.
 
-Với bảng lớn, thêm ràng buộc hoặc tạo index có thể tốn nhiều thời gian và khóa bảng tùy hệ quản trị. Quy trình triển khai cần xem xét rolling deployment, phiên bản ứng dụng, kế hoạch backup/restore và đặc điểm DDL của database đang dùng.
+On large tables, adding constraints or building indexes can take substantial time and acquire locks depending on the DBMS. Deployment planning must account for rolling releases, application versions, backup/restore plans, and the DDL behavior of your specific database.
 
-## 12. Bài tập thiết kế và tự kiểm tra
+## 12. Design Exercise and Self-Check
 
-**Đề bài.** Một nền tảng bán hàng hiện có một PostgreSQL trung tâm với 30 bảng dùng FK `bigint`. Sắp tới ứng dụng cho phép nhân viên bán hàng tạo phiếu offline trên điện thoại, đồng thời có dịch vụ xử lý đơn hàng ở hai vùng. Public API đang dùng `/orders/{id}`.
+**Prompt.** A sales platform currently has one central PostgreSQL database with 30 tables using `bigint` FKs. Soon, the app will let sales reps create orders offline on mobile devices, alongside order-processing services running in two regions. The public API currently uses `/orders/{id}`.
 
-Hãy đề xuất:
+Propose answers for:
 
-1. Có giữ `bigint` làm PK nội bộ hay đổi toàn bộ sang UUID? Nêu tiêu chí quyết định.
-2. ID nào được tạo trên điện thoại khi offline và cách ánh xạ về bản ghi chính thức?
-3. Nếu dùng Snowflake ở hai vùng, ai cấp worker ID, cần xử lý trường hợp clock rollback và sequence overflow ra sao?
-4. Khi client gửi tạo đơn hai lần vì timeout, ID duy nhất đã đủ ngăn trùng đơn chưa?
-5. Nếu người dùng thay ID trên URL để truy cập đơn thuộc tenant khác, ứng dụng Java phải làm gì?
+1. Should `bigint` remain the internal PK or should everything switch to UUID? State decision criteria.
+2. Which ID is generated offline on mobile, and how is it mapped to the official record?
+3. If Snowflake is used across two regions, who allocates worker IDs, and how are clock rollbacks and sequence overflows handled?
+4. When a client sends create-order twice due to a timeout, is a unique ID enough to prevent duplicate orders?
+5. If a user alters the ID in the URL to access an order in another tenant, what must the Java application do?
 
-**Gợi ý trả lời:** Có thể giữ `bigint` cho quan hệ nội bộ hiện hữu và bổ sung một `client_request_id`/public ID duy nhất để đồng bộ offline, tránh migration PK lớn khi chưa có lý do đủ mạnh. Server kiểm tra idempotency key và ràng buộc duy nhất trong phạm vi tenant, duy trì ánh xạ từ ID offline sang đơn thực, xử lý xung đột nghiệp vụ. Nếu chọn Snowflake thì cấp worker ID không trùng, kiểm soát đồng hồ và chặn/đợi khi tràn sequence. Mọi truy vấn tài nguyên phải kiểm tra quyền của principal và tenant, không phụ thuộc ID khó đoán.
+**Suggested answer:** You can retain `bigint` for existing internal relationships and add a unique `client_request_id`/public ID for offline sync, avoiding a massive PK migration without strong justification. The server validates idempotency keys and uniqueness constraints within tenant scope, maintains mappings from offline IDs to concrete orders, and resolves business conflicts. If choosing Snowflake, allocate non-overlapping worker IDs, monitor clocks, and block/wait on sequence overflow. Every resource query must verify principal and tenant permissions rather than relying on hard-to-guess IDs.
 
-**Checklist trước khi chốt thiết kế:**
+**Pre-finalization checklist:**
 
-- Đã xác định phạm vi duy nhất, nguồn phát hành ID và hành vi khi offline/mất kết nối.
-- Kiểu ID được lưu thống nhất ở DB, Java, JSON và các consumer; `long` lớn không bị làm tròn trong JavaScript.
-- Có ràng buộc PK/unique tại database và chiến lược xử lý xung đột.
-- Đã đo tải ghi, độ rộng PK/FK, tốc độ index và phân bố khóa với dữ liệu thực tế.
-- Có cơ chế riêng cho idempotency, phân quyền, thứ tự nghiệp vụ và mã chứng từ.
-- Nếu ID mang thời gian hoặc worker ID, các rủi ro clock, lộ metadata, vận hành đã được xử lý.
-- Có phương án migration và phục hồi cho các quan hệ, API, sự kiện nếu sau này cần đổi ID.
+- Uniqueness scope, issuance source, and offline/disconnect behavior are defined.
+- ID types stay consistent across DB, Java, JSON, and consumers; large `long`s are not rounded in JavaScript.
+- PK/unique constraints exist in the database alongside conflict-handling strategies.
+- Write load, PK/FK width, index speed, and key distribution have been measured on realistic data.
+- Dedicated mechanisms handle idempotency, authorization, business ordering, and document numbering.
+- If IDs embed timestamps or worker IDs, clock risks, metadata exposure, and operations are addressed.
+- A migration and recovery plan exists for relationships, APIs, and events should IDs ever need to change.
 
-**Nguyên tắc thực hành:** ID nên ổn định và đủ duy nhất trong phạm vi xác định; còn thứ tự nghiệp vụ, quyền truy cập, giao dịch và tính không trùng lặp thao tác phải được thiết kế **riêng**. Trong hệ persistence Java, một lựa chọn ID phù hợp là lựa chọn làm cho đường ghi, truy vấn, quan hệ và vận hành có thể giải thích, kiểm chứng và mở rộng được.
+**Practical rule:** IDs should be stable and sufficiently unique within a defined scope; business ordering, access control, transactions, and operation deduplication must be designed **separately**. In a Java persistence system, the right ID choice is one that keeps write paths, queries, relationships, and operations explainable, verifiable, and scalable.

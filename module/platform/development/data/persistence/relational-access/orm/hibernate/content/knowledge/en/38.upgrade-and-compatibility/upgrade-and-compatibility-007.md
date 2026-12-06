@@ -1,42 +1,42 @@
-# Kiểm tra bộ cung cấp cache, Envers và công cụ enhancement tương thích
+# Verifying Compatible Cache Providers, Envers, and Bytecode Enhancement Tools
 
-Một ứng dụng Hibernate có thể biên dịch thành công nhưng vẫn thất bại khi khởi động vì cache provider không còn tương thích với SPI của Hibernate. Envers có thể tạo revision ở môi trường phát triển nhưng lỗi khi deploy vì artifact lệch phiên bản với Hibernate core. Bytecode enhancement có thể chạy ở máy developer nhưng bị bỏ qua trong CI, khiến lazy attributes hoặc dirty tracking hoạt động khác nhau giữa các môi trường.
+A Hibernate application can compile cleanly yet still fail at startup because its cache provider is no longer compatible with Hibernate's SPI. Envers can create revisions in development yet fail on deployment because its artifact version is out of sync with Hibernate core. Bytecode enhancement can run on a developer's machine yet be skipped in CI, causing lazy attributes or dirty tracking to behave differently across environments.
 
-Những vấn đề này thường xuất hiện khi nâng Hibernate, JDK, Spring Boot, cache provider hoặc build plugin. Cần kiểm tra tương thích theo **toàn bộ chuỗi build-time và runtime**, không chỉ nhìn version của dependency chính.
+These issues commonly appear when upgrading Hibernate, the JDK, Spring Boot, a cache provider, or build plugins. Compatibility must be verified across **the entire build-time and runtime chain**, not just by looking at the primary dependency version.
 
-Bài học tập trung vào ba nhóm integration:
+This lesson focuses on three integration groups:
 
-- **Cache provider:** RegionFactory, cache SPI, JCache/provider module, concurrency strategy, serialization, clustering và invalidation.
-- **Envers:** artifact version, Hibernate event integration, audit schema, revision metadata, transaction semantics và compatibility khi nâng cấp.
-- **Bytecode enhancement:** công cụ build-time/runtime, plugin version, cấu hình enhancement, class output và behavior của lazy loading/dirty tracking/association management.
+- **Cache provider:** `RegionFactory`, cache SPI, JCache/provider modules, concurrency strategies, serialization, clustering, and invalidation.
+- **Envers:** artifact versions, Hibernate event integration, audit schemas, revision metadata, transaction semantics, and upgrade compatibility.
+- **Bytecode enhancement:** build-time/runtime tools, plugin versions, enhancement configuration, class outputs, and lazy-loading/dirty-tracking/association-management behavior.
 
-Mục tiêu là tạo quy trình kiểm tra có thể tái hiện: xác định phiên bản thực tế, đối chiếu ma trận hỗ trợ, kiểm tra dependency graph, build class đã enhance, khởi động SessionFactory, chạy smoke/integration tests và triển khai theo từng bước có khả năng rollback.
+The goal is establishing a reproducible verification process: identify actual resolved versions, cross-check support matrices, inspect the dependency graph, build enhanced classes, boot `SessionFactory`, run smoke/integration tests, and roll out incrementally with rollback capability.
 
-## 1. Tương thích không chỉ là một con số version
+## 1. Compatibility Is Not Just a Version Number
 
-Một ứng dụng Hibernate có nhiều thành phần với hợp đồng tương thích riêng:
+A Hibernate application has many components with their own compatibility contracts:
 
-| Thành phần | Ví dụ | Rủi ro khi lệch |
+| Component | Example | Risk when mismatched |
 |---|---|---|
-| Hibernate ORM core | `hibernate-core` | SPI/API, mapping, SQL generation |
-| Jakarta Persistence API | `jakarta.persistence-api` | Annotation/API namespace và version |
-| JDK | Java runtime/compiler | Bytecode level, module/classloader |
+| Hibernate ORM core | `hibernate-core` | SPI/API, mappings, SQL generation |
+| Jakarta Persistence API | `jakarta.persistence-api` | Annotation/API namespace and version |
+| JDK | Java runtime/compiler | Bytecode level, modules/classloaders |
 | Spring Boot/framework | Spring ORM, Spring Data JPA | Version management, bootstrap |
-| JDBC driver | PostgreSQL/MySQL/Oracle driver | SQL types, metadata, transaction |
-| Database | PostgreSQL, Oracle, SQL Server | Dialect capabilities và schema |
-| Cache integration | `hibernate-jcache`, provider integration | RegionFactory/SPI compatibility |
-| Cache provider | Ehcache, Infinispan, provider khác | API, serialization, clustering |
+| JDBC driver | PostgreSQL/MySQL/Oracle driver | SQL types, metadata, transactions |
+| Database | PostgreSQL, Oracle, SQL Server | Dialect capabilities and schema |
+| Cache integration | `hibernate-jcache`, provider integration | `RegionFactory`/SPI compatibility |
+| Cache provider | Ehcache, Infinispan, other providers | API, serialization, clustering |
 | Envers | `hibernate-envers` | Hibernate event SPI, audit mappings |
-| Enhancement tool | Gradle/Maven plugin hoặc agent | Build-time instrumentation |
-| Build tool | Gradle/Maven | Plugin API, toolchain và task wiring |
+| Enhancement tool | Gradle/Maven plugin or agent | Build-time instrumentation |
+| Build tool | Gradle/Maven | Plugin API, toolchain, and task wiring |
 
-Một cấu hình chỉ tương thích khi **các thành phần cần tích hợp hỗ trợ lẫn nhau trong cùng combination**.
+A configuration is compatible only when **all components that must integrate support one another in the same combination**.
 
-Ví dụ, cache provider có thể hỗ trợ JCache API nhưng module Hibernate integration của provider lại chưa hỗ trợ Hibernate ORM major version đang dùng. Envers có thể cùng package `org.hibernate.envers` nhưng artifact version không tương thích với core. Gradle enhancement plugin có thể tải được nhưng chạy bằng JDK không được plugin hỗ trợ.
+For example, a cache provider may support the JCache API while its Hibernate integration module does not yet support the Hibernate ORM major version in use. Envers may share the `org.hibernate.envers` package yet have an artifact version incompatible with core. A Gradle enhancement plugin may load yet run on a JDK unsupported by the plugin.
 
-Vì vậy, không kết luận “tương thích” chỉ vì dependency resolve thành công.
+Therefore, never conclude "compatible" solely because dependencies resolve cleanly.
 
-## 2. Phân biệt build-time, bootstrap-time và runtime compatibility
+## 2. Distinguishing Build-Time, Bootstrap-Time, and Runtime Compatibility
 
 ```text
 Build time
@@ -67,19 +67,19 @@ Runtime
   +-- enhanced lazy loading / dirty tracking
 ```
 
-Ba thời điểm cần kiểm tra riêng:
+Three checkpoints need separate verification:
 
-- **Build-time:** plugin có chạy không, class nào được enhance, compiler target có tương thích không?
-- **Bootstrap-time:** Hibernate có load đúng RegionFactory, Envers và enhancement metadata không?
-- **Runtime:** cache operations, audit writes, lazy loading và transaction behavior có hoạt động đúng dưới concurrency không?
+- **Build-time:** Does the plugin run, which classes are enhanced, and is the compiler target compatible?
+- **Bootstrap-time:** Does Hibernate load the right `RegionFactory`, Envers, and enhancement metadata?
+- **Runtime:** Do cache operations, audit writes, lazy loading, and transaction behaviors work properly under concurrency?
 
-Một test compile chỉ xác nhận một phần build-time. Một test tạo SessionFactory chỉ xác nhận một phần bootstrap. Cần runtime tests cho từng integration.
+A compile test verifies only part of build-time. A test constructing `SessionFactory` verifies only part of bootstrap. Runtime tests are required for each integration.
 
-## 3. Xác định phiên bản Hibernate thực sự được dùng
+## 3. Identifying the Actual Hibernate Version in Use
 
-Trong dự án có Spring Boot hoặc dependency management, version khai báo trực tiếp không phải lúc nào cũng là version runtime cuối cùng.
+In projects using Spring Boot or dependency management, the directly declared version is not always the final runtime version.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```kotlin
 dependencies {
@@ -87,9 +87,9 @@ dependencies {
 }
 ```
 
-Framework BOM hoặc dependency constraints có thể chọn version khác. Hãy xem dependency graph đã resolve.
+A framework BOM or dependency constraints may select another version. Inspect the resolved dependency graph.
 
-Các lệnh kiểm tra tham khảo:
+Reference inspection commands:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -99,7 +99,7 @@ Các lệnh kiểm tra tham khảo:
   --configuration runtimeClasspath
 ```
 
-Đối với từng integration:
+For each integration:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -111,25 +111,25 @@ Các lệnh kiểm tra tham khảo:
   --configuration runtimeClasspath
 ```
 
-Tên configuration có thể khác nếu dự án dùng custom source sets. Chọn configuration thực sự đóng gói ứng dụng production, không chỉ test runtime.
+Configuration names may differ if the project uses custom source sets. Choose the configuration that actually packages the production application, not just test runtime.
 
-Ghi lại:
+Record:
 
 - Hibernate core version.
 - Envers version.
 - Cache integration module version.
 - Cache provider version.
 - Jakarta Persistence API version.
-- JDK dùng compile và runtime.
+- JDK used for compile and runtime.
 - Spring Boot/framework version.
-- JDBC driver và database server version.
+- JDBC driver and database server versions.
 - Enhancement plugin version.
 
-Đây là baseline để đối chiếu compatibility matrix.
+This is the baseline for cross-checking compatibility matrices.
 
-## 4. Đọc dependency graph thay vì chỉ nhìn build file
+## 4. Read the Dependency Graph Instead of Only the Build File
 
-Một dependency có thể xuất hiện nhiều lần qua transitive dependencies:
+A dependency can appear multiple times via transitive dependencies:
 
 ```text
 application
@@ -142,11 +142,11 @@ application
         +-- hibernate-core: version C
 ```
 
-Nếu A, B, C khác nhau, Gradle có thể chọn một version theo conflict resolution. Build vẫn có thể thành công nhưng runtime gặp NoSuchMethodError, ClassNotFoundException, AbstractMethodError hoặc behavior không tương thích.
+If A, B, and C differ, Gradle may pick one version via conflict resolution. The build can still succeed while runtime encounters `NoSuchMethodError`, `ClassNotFoundException`, `AbstractMethodError`, or incompatible behavior.
 
-Không chỉ kiểm tra có artifact hay không; kiểm tra **version đã chọn và lý do version đó được chọn**.
+Do not merely check whether an artifact is present; check **which version was selected and why that version was chosen**.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -157,20 +157,20 @@ Các lệnh hữu ích:
   --configuration runtimeClasspath
 ```
 
-Khi cần, xem cả compileClasspath, runtimeClasspath, testRuntimeClasspath và custom configuration dùng cho enhancement/build plugin. Plugin classpath không nhất thiết xuất hiện trong application runtime dependency graph.
+When needed, inspect `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`, and any custom configuration used by enhancement/build plugins. The plugin classpath does not necessarily show up in the application runtime dependency graph.
 
-## 5. Hibernate core và các module cùng hệ sinh thái
+## 5. Hibernate Core and Ecosystem Modules
 
-Những module tích hợp sâu với Hibernate thường cần version alignment với core, ví dụ:
+Modules that integrate deeply with Hibernate typically require version alignment with core, for example:
 
 - `hibernate-envers`
 - `hibernate-jcache`
-- Các provider-specific Hibernate integration artifacts
-- Các extension dùng Hibernate internal SPI
+- Provider-specific Hibernate integration artifacts
+- Extensions using Hibernate internal SPIs
 
-Quy tắc thực hành an toàn là dùng **cùng release/version line được nhà cung cấp công bố tương thích**, trừ khi tài liệu chính thức chỉ rõ combination khác.
+A safe practical rule is using **the same release/version line published as compatible by the vendor**, unless official documentation specifies another combination.
 
-Ví dụ Gradle dùng một biến version duy nhất:
+Gradle example using a single version variable:
 
 ```kotlin
 val hibernateVersion = "<hibernate-version>"
@@ -188,49 +188,49 @@ dependencies {
 }
 ```
 
-Đây là mẫu quản lý version, không phải khuyến nghị dùng đồng thời JCache nếu ứng dụng không cần cache. Chỉ khai báo module thực sự sử dụng.
+This is a version-management pattern, not a recommendation to include JCache if the application does not need caching. Declare only the modules actually used.
 
-Nếu Spring Boot BOM quản lý Hibernate, ưu tiên version set do Spring Boot release tương ứng hỗ trợ. Override core, Envers và provider integration riêng lẻ có thể phá vỡ combination mà framework đã kiểm thử.
+If the Spring Boot BOM manages Hibernate, prefer the version set supported by that Spring Boot release. Overriding core, Envers, and provider integrations individually can break the combination tested by the framework.
 
-## 6. Jakarta Persistence và thay đổi namespace
+## 6. Jakarta Persistence and Namespace Migration
 
-Một ranh giới lớn khi nâng Hibernate là chuyển từ Java EE `javax.persistence` sang Jakarta `jakarta.persistence`.
+A major boundary when upgrading Hibernate is moving from Java EE `javax.persistence` to Jakarta `jakarta.persistence`.
 
-Ví dụ:
+Example:
 
 ```java
-// Namespace Jakarta
+// Jakarta namespace
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.OneToMany;
 ```
 
-Một module cũ có thể vẫn import:
+An old module might still import:
 
 ```java
 import javax.persistence.Entity;
 import javax.persistence.Id;
 ```
 
-Không trộn hai namespace trong cùng entity model. Annotation `javax.persistence.Entity` không phải cùng class với `jakarta.persistence.Entity`, dù tên đơn giản giống nhau.
+Do not mix both namespaces in the same entity model. The `javax.persistence.Entity` annotation is not the same class as `jakarta.persistence.Entity`, even though their simple names match.
 
-Khi chuyển major version:
+When crossing major versions:
 
-- Cập nhật imports trong source.
-- Kiểm tra JPA API dependency.
-- Kiểm tra framework version có dùng Jakarta namespace không.
-- Kiểm tra custom converters, listeners và integrations.
-- Kiểm tra test fixtures, generated sources và enhancement output.
-- Kiểm tra persistence provider được bootstrap đúng.
-- Không giữ đồng thời hai API artifacts với kỳ vọng Hibernate tự hiểu cả hai.
+- Update source imports.
+- Check JPA API dependencies.
+- Verify the framework version uses the Jakarta namespace.
+- Check custom converters, listeners, and integrations.
+- Check test fixtures, generated sources, and enhancement outputs.
+- Verify the persistence provider bootstraps properly.
+- Do not keep both API artifacts expecting Hibernate to understand both automatically.
 
-Một số thư viện legacy chỉ hỗ trợ `javax.persistence`; cần nâng thư viện hoặc giữ stack cũ có chủ đích. Chỉ đổi imports mà không đổi framework/provider dependencies là chưa đủ.
+Some legacy libraries only support `javax.persistence`; upgrade the library or intentionally stay on the legacy stack. Updating imports without updating framework/provider dependencies is insufficient.
 
-## 7. Dùng BOM hoặc dependency constraints có chủ đích
+## 7. Use BOMs or Dependency Constraints Intentionally
 
-Nếu framework cung cấp BOM, BOM thường là nguồn version alignment chính. Nếu tự quản lý Hibernate, có thể dùng platform/BOM được phát hành cho release line tương ứng hoặc dependency constraints tập trung.
+If the framework provides a BOM, the BOM is normally the primary source of version alignment. When managing Hibernate directly, use the platform/BOM published for that release line or centralized dependency constraints.
 
-Ví dụ generic Gradle platform:
+Generic Gradle platform example:
 
 ```kotlin
 dependencies {
@@ -243,13 +243,13 @@ dependencies {
 }
 ```
 
-Xác nhận artifact/BOM thực sự tồn tại và phù hợp release đang chọn trước khi dùng. Không tự giả định mọi Hibernate major/minor đều publish cùng BOM artifact hoặc mọi framework đều cho phép override.
+Confirm the artifact/BOM actually exists and fits your chosen release before using it. Do not assume every Hibernate major/minor publishes the same BOM artifact or that every framework permits overrides.
 
-Một cách khác là version catalog/constraints để giữ các module cùng version. Điều quan trọng là **một nơi có thẩm quyền quản lý version**, không để từng module tự chọn version riêng.
+Another option is a version catalog/constraints keeping modules aligned. What matters is **a single authoritative place managing versions**, rather than letting individual modules choose separate versions.
 
-## 8. Không ép version bằng resolution strategy để che xung đột
+## 8. Do Not Force Versions via Resolution Strategy to Mask Conflicts
 
-Ví dụ dễ gây rủi ro:
+Risky example:
 
 ```kotlin
 configurations.all {
@@ -259,23 +259,23 @@ configurations.all {
 }
 ```
 
-`force` có thể làm build resolve nhưng không chứng minh các integrations tương thích. Một cache module có thể compile với SPI version khác, Envers có thể gọi method không còn tồn tại, hoặc framework có thể dựa vào API cũ.
+`force` can make the build resolve, yet it does not prove integrations are compatible. A cache module may have compiled against a different SPI version, Envers may call a removed method, or the framework may rely on an older API.
 
-Nếu cần force để xử lý dependency conflict:
+If forcing is needed to handle a dependency conflict:
 
-1. Xác định dependency nào kéo version cũ/mới.
-2. Kiểm tra release notes và compatibility matrix.
-3. Cập nhật module gây conflict.
-4. Chạy dependency insight.
-5. Chạy bootstrap và integration tests.
-6. Ghi lại lý do/owner của override.
-7. Đặt thời hạn loại bỏ override nếu chỉ là workaround.
+1. Identify which dependency pulls the old/new version.
+2. Check release notes and the compatibility matrix.
+3. Update the conflicting module.
+4. Run dependency insight.
+5. Run bootstrap and integration tests.
+6. Document the reason/owner of the override.
+7. Set an expiration to remove the override if it is only a workaround.
 
-Không dùng force như giải pháp mặc định cho Hibernate upgrades.
+Do not use `force` as the default solution for Hibernate upgrades.
 
-## 9. Ma trận kiểm tra cache provider
+## 9. Cache Provider Verification Matrix
 
-Cache integration gồm ít nhất hai lớp:
+Cache integration consists of at least two layers:
 
 ```text
 Hibernate ORM
@@ -293,54 +293,54 @@ Cache implementation
 Local heap / off-heap / remote cluster
 ```
 
-Ví dụ với JCache:
+For example, with JCache:
 
-- Hibernate integration module (ví dụ `hibernate-jcache`).
+- Hibernate integration module (e.g., `hibernate-jcache`).
 - JCache API.
-- Provider thực thi JCache.
-- Cấu hình cache manager và regions.
+- Provider implementing JCache.
+- Cache manager and region configuration.
 
-Với Infinispan hoặc provider tích hợp trực tiếp, dependency chain và supported versions có thể khác.
+With Infinispan or a direct integration provider, the dependency chain and supported versions may differ.
 
-Phải kiểm tra cả **Hibernate integration artifact** và **cache engine/provider**. Chỉ có provider core jar trong runtime không chứng minh Hibernate có thể tạo RegionFactory phù hợp.
+You must verify both the **Hibernate integration artifact** and the **cache engine/provider**. Simply having the provider core JAR at runtime does not prove Hibernate can instantiate a compatible `RegionFactory`.
 
-## 10. Kiểm tra RegionFactory và cache SPI
+## 10. Verifying RegionFactory and the Cache SPI
 
-Hibernate cache integration sử dụng RegionFactory và các SPI liên quan để tạo regions và thực hiện cache operations.
+Hibernate cache integration uses `RegionFactory` and related SPIs to create regions and execute cache operations.
 
-Một cấu hình phổ biến có dạng:
+A common configuration looks like:
 
 ```properties
 hibernate.cache.use_second_level_cache=true
 hibernate.cache.region.factory_class=<region-factory-class>
 ```
 
-Với Spring Boot:
+With Spring Boot:
 
 ```properties
 spring.jpa.properties.hibernate.cache.use_second_level_cache=true
 spring.jpa.properties.hibernate.cache.region.factory_class=<region-factory-class>
 ```
 
-Tên class chính xác là provider/version-specific. Không lấy một RegionFactory class từ tutorial cũ rồi dùng cho mọi Hibernate versions.
+Exact class names are provider/version-specific. Do not grab a `RegionFactory` class from an old tutorial and reuse it across every Hibernate version.
 
-Các câu hỏi cần xác minh:
+Questions to verify:
 
-- Provider có công bố hỗ trợ Hibernate major/minor đang chạy không?
-- RegionFactory có implement đúng SPI version không?
-- Có dùng Hibernate internal classes không?
-- Provider yêu cầu artifact riêng hay module nào?
-- JDK/runtime version có nằm trong supported range không?
-- Provider có hỗ trợ concurrency strategies ứng dụng cần không?
-- Provider có hỗ trợ query cache/timestamps region không?
+- Does the provider officially support the running Hibernate major/minor?
+- Does the `RegionFactory` implement the right SPI version?
+- Does it use Hibernate internal classes?
+- Does the provider require a separate artifact or module?
+- Is the JDK/runtime version within the supported range?
+- Does the provider support the concurrency strategies the application needs?
+- Does the provider support the query cache/timestamps region?
 
-Một class có thể tồn tại trên classpath nhưng vẫn lỗi NoSuchMethodError khi Hibernate gọi SPI method khác signature.
+A class can exist on the classpath yet still throw `NoSuchMethodError` when Hibernate invokes an SPI method with a changed signature.
 
-## 11. Kiểm tra JCache integration
+## 11. Verifying JCache Integration
 
-Nếu dùng JCache, dependency thường gồm Hibernate JCache integration module và provider implement JCache API.
+When using JCache, dependencies typically include the Hibernate JCache integration module and a provider implementing the JCache API.
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ```kotlin
 dependencies {
@@ -353,46 +353,46 @@ dependencies {
 }
 ```
 
-Coordinates cụ thể phụ thuộc JCache provider và version. JCache API namespace/package là hợp đồng riêng; không giả định đổi từ `javax.persistence` sang `jakarta.persistence` đồng nghĩa mọi JCache artifacts cũng đổi namespace theo.
+Exact coordinates depend on the JCache provider and version. The JCache API namespace/package is a separate contract; do not assume migrating from `javax.persistence` to `jakarta.persistence` means all JCache artifacts change namespaces identically.
 
-Cần xác minh:
+Verify:
 
-- Hibernate JCache module tương thích core.
-- Provider implement đúng JCache API version.
-- Provider được tìm thấy qua service loader/classpath.
-- Cache manager được tạo theo URI/configuration mong muốn.
-- Region names và expiry/capacity settings được áp dụng.
-- Startup không silently fallback sang provider khác.
-- Runtime logs xác nhận đúng provider class.
+- Hibernate JCache module matches core.
+- Provider implements the right JCache API version.
+- Provider is discovered via service loader/classpath.
+- Cache manager is created with the intended URI/configuration.
+- Region names and expiry/capacity settings take effect.
+- Startup does not silently fall back to another provider.
+- Runtime logs confirm the right provider class.
 
-## 12. Ehcache, Infinispan và provider-specific modules
+## 12. Ehcache, Infinispan, and Provider-Specific Modules
 
-Không có một cấu hình cache provider dùng chung cho mọi engine.
+There is no single cache provider configuration shared across all engines.
 
-Với mỗi provider, cần có một compatibility record:
+For each provider, maintain a compatibility record:
 
-| Mục | Cần ghi |
+| Item | What to record |
 |---|---|
-| Provider name/version | Release đang đóng gói |
-| Hibernate integration artifact | Artifact và version |
-| Supported Hibernate range | Theo tài liệu provider |
+| Provider name/version | Packaged release |
+| Hibernate integration artifact | Artifact and version |
+| Supported Hibernate range | Per provider documentation |
 | JDK range | Compile/runtime support |
-| API | JCache hay SPI trực tiếp |
+| API | JCache or direct SPI |
 | Clustering | Local, replicated, distributed |
-| Serialization | Format và compatibility |
-| Transactions | Transactional integration có/không |
+| Serialization | Format and compatibility |
+| Transactions | Transactional integration yes/no |
 | Expiry/eviction | Capacity, TTL, policy |
-| Upgrade path | Rolling upgrade có được hỗ trợ? |
+| Upgrade path | Is rolling upgrade supported? |
 
-Ehcache có thể được dùng qua JCache integration trong một số cấu hình; Infinispan có các integration/release lines riêng. Không suy ra compatibility từ tên provider hoặc một ví dụ cấu hình trên mạng.
+Ehcache can be used via JCache integration in some setups; Infinispan has its own integrations/release lines. Do not infer compatibility from provider names or a random configuration snippet online.
 
-Nếu provider có compatibility matrix chính thức, ghi lại release line cụ thể. Nếu tài liệu chỉ hỗ trợ một số Hibernate minors, hãy chọn đúng combination được hỗ trợ thay vì đoán theo major number.
+If the provider publishes an official compatibility matrix, record the specific release line. If docs support only certain Hibernate minors, pick an officially supported combination rather than guessing by major number.
 
-## 13. Cache provider startup smoke test
+## 13. Cache Provider Startup Smoke Test
 
-Một test bootstrap nhỏ nên tạo SessionFactory/EntityManagerFactory và xác nhận cache provider thực sự được khởi tạo.
+A small bootstrap test should create `SessionFactory`/`EntityManagerFactory` and verify the cache provider actually initialized.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @Test
@@ -405,86 +405,86 @@ void sessionFactoryStartsWithExpectedCacheProvider() {
 }
 ```
 
-Một smoke test đầy đủ hơn:
+A more thorough smoke test:
 
-1. Khởi động SessionFactory.
-2. Load một entity được đánh dấu cacheable.
-3. Đóng Session.
-4. Mở Session mới và load lại entity.
-5. Kiểm tra L2 hit hoặc provider metrics.
-6. Xác nhận database SELECT count giảm.
-7. Evict entry/region trong test.
-8. Load lại và xác nhận miss/put theo semantics.
-9. Tắt SessionFactory và xác nhận provider lifecycle kết thúc đúng.
+1. Boot `SessionFactory`.
+2. Load a cacheable entity.
+3. Close the `Session`.
+4. Open a new `Session` and reload the entity.
+5. Check L2 hits or provider metrics.
+6. Confirm database `SELECT` count drops.
+7. Evict the entry/region in the test.
+8. Reload and verify miss/put semantics.
+9. Shut down `SessionFactory` and confirm clean provider lifecycle termination.
 
-Startup thành công chưa chứng minh cache behavior. Cần thực hiện put/get/eviction thật.
+Successful startup does not prove cache behavior. Actually execute put/get/eviction operations.
 
-## 14. Kiểm tra concurrency strategy của cache provider
+## 14. Checking the Cache Provider's Concurrency Strategy
 
-Hibernate có các strategy phổ biến:
+Hibernate defines common strategies:
 
 - `READ_ONLY`
 - `READ_WRITE`
 - `NONSTRICT_READ_WRITE`
 - `TRANSACTIONAL`
 
-Không phải provider nào cũng hỗ trợ mọi strategy với cùng guarantees.
+Not every provider supports all strategies with identical guarantees.
 
-Cần xác minh:
+Verify:
 
-- READ_ONLY có bảo vệ immutable data theo mong muốn?
-- READ_WRITE dùng soft locks hay cơ chế provider-specific nào?
-- NONSTRICT_READ_WRITE stale window có phù hợp nghiệp vụ?
-- TRANSACTIONAL có yêu cầu JTA/XA hoặc provider transaction integration?
-- Rollback có để cache state nhất quán không?
-- Concurrent updates từ nhiều nodes được xử lý thế nào?
+- Does `READ_ONLY` protect immutable data as expected?
+- Does `READ_WRITE` use soft locks or a provider-specific mechanism?
+- Is the `NONSTRICT_READ_WRITE` stale window acceptable for the business?
+- Does `TRANSACTIONAL` require JTA/XA or provider transaction integration?
+- Does rollback leave cache state consistent?
+- How are concurrent updates across multiple nodes handled?
 
-Không chọn TRANSACTIONAL chỉ vì tên nghe an toàn hơn. Nếu provider/transaction manager không đáp ứng contract, startup hoặc runtime behavior có thể sai.
+Do not pick `TRANSACTIONAL` just because the name sounds safer. If the provider/transaction manager does not satisfy its contract, startup or runtime behavior can break.
 
-## 15. Cache serialization và rolling deployment
+## 15. Cache Serialization and Rolling Deployments
 
-Distributed cache có thể serialize entries để gửi qua network hoặc lưu persistence tier.
+Distributed caches can serialize entries over the network or to a persistence tier.
 
-Khi nâng Hibernate/entity model:
+When upgrading Hibernate or the entity model:
 
-- Class name/package có thể thay đổi.
-- Entity fields có thể đổi type.
-- Serialization format có thể thay đổi.
-- Hibernate cache entry format/internal metadata có thể thay đổi giữa major versions.
-- Node mới có thể không đọc được entry do node cũ ghi.
-- Node cũ có thể không đọc được entry mới.
+- Class names/packages may change.
+- Entity field types may change.
+- Serialization formats may change.
+- Hibernate cache entry formats/internal metadata may change across major versions.
+- New nodes may fail to read entries written by old nodes.
+- Old nodes may fail to read new entries.
 
-Không giả định cache entries tương thích qua Hibernate major upgrade.
+Do not assume cache entries are compatible across a Hibernate major upgrade.
 
-Chiến lược thường dùng:
+Common strategies:
 
-- Evict/clear cache khi deployment nếu provider/architecture cho phép.
-- Tạo region namespace/version mới.
-- Tắt cache trong giai đoạn chuyển đổi.
-- Tránh mixed-version nodes dùng chung region nếu provider không hỗ trợ.
-- Warm cache sau khi deployment ổn định.
-- Kiểm tra serialization/deserialization bằng đúng class versions.
+- Evict/clear the cache during deployment if the provider/architecture permits.
+- Create a new region namespace/version.
+- Disable the cache during the transition window.
+- Avoid sharing regions across mixed-version nodes unless supported by the provider.
+- Warm the cache after deployment stabilizes.
+- Test serialization/deserialization with the exact class versions.
 
-Cache là dữ liệu có thể tái tạo; đừng để rolling deployment phụ thuộc vào serialized internal state không được cam kết tương thích.
+Cached data is reconstructible; do not let rolling deployments depend on serialized internal state with no compatibility guarantee.
 
-## 16. Query cache và timestamps region
+## 16. Query Cache and Timestamps Region
 
-Nếu bật query cache, Hibernate còn cần quản lý query result regions và timestamps/invalidation metadata.
+When the query cache is enabled, Hibernate also manages query result regions and timestamps/invalidation metadata.
 
-Kiểm tra:
+Check:
 
-- Provider tạo được query cache regions.
-- Timestamps region có cấu hình phù hợp và không bị expiry quá sớm.
-- Update query spaces invalidates kết quả đúng.
-- Native SQL có khai báo query spaces/synchronized spaces nếu cần.
-- Nhiều nodes có invalidation semantics đúng.
-- Cache restart không làm kết quả cũ được phục vụ ngoài policy.
+- Can the provider create query cache regions?
+- Is the timestamps region configured properly and not expiring prematurely?
+- Do update query spaces invalidate results accurately?
+- Does native SQL declare query spaces/synchronized spaces where needed?
+- Do multiple nodes preserve invalidation semantics?
+- Does cache restart avoid serving stale results outside policy?
 
-Một query cache provider startup thành công chưa chứng minh invalidation đúng. Hãy test read → cache hit → write → read lại qua Session khác và xác nhận kết quả mới.
+A query cache provider starting cleanly does not prove invalidation works. Test read → cache hit → write → re-read across separate `Session`s and verify fresh results.
 
-## 17. Envers là module cùng release line với Hibernate ORM
+## 17. Envers Is on the Same Release Line as Hibernate ORM
 
-Envers tích hợp sâu với Hibernate event system. Trong các phiên bản ORM hiện đại, dependency thường là:
+Envers integrates deeply with Hibernate's event system. In modern ORM releases, the dependency is typically:
 
 ```kotlin
 dependencies {
@@ -494,24 +494,24 @@ dependencies {
 }
 ```
 
-Đây là mẫu alignment. Dùng cùng release/version được công bố tương thích với `hibernate-core` đang chạy.
+This is the alignment pattern. Use the same release/version published as compatible with the running `hibernate-core`.
 
-Tránh tình trạng:
+Avoid situations like:
 
 ```text
 hibernate-core   6.x.y
 hibernate-envers 5.x.z
 ```
 
-hoặc core và Envers ở hai release lines khác nhau mà không có tài liệu hỗ trợ rõ ràng.
+or core and Envers on two different release lines without explicit documented support.
 
-Các lỗi có thể xuất hiện dưới dạng NoSuchMethodError, ClassNotFoundException, listener registration failure, mapping metadata errors, audit query runtime errors hoặc revision entity instantiation failures.
+Errors may appear as `NoSuchMethodError`, `ClassNotFoundException`, listener registration failures, mapping metadata errors, audit query runtime errors, or revision entity instantiation failures.
 
-Envers artifact resolve thành công không đủ; cần chạy audit persist/update/delete và đọc lịch sử.
+Cleanly resolving the Envers artifact is not enough; run audit persist/update/delete operations and read history.
 
-## 18. Kiểm tra Envers module có thực sự nằm trong runtime
+## 18. Verify the Envers Module Is Actually Present at Runtime
 
-Chạy dependency inspection trên configuration production:
+Run dependency inspection on the production configuration:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -519,18 +519,18 @@ Chạy dependency inspection trên configuration production:
   --configuration runtimeClasspath
 ```
 
-Sau đó xác nhận runtime classpath/package chứa module tương ứng. Nếu Envers chỉ được khai báo trong test configuration, integration tests có thể pass nhưng production packaging thiếu module.
+Then confirm the runtime classpath/package includes the corresponding module. If Envers is declared only in a test configuration, integration tests may pass while production packaging lacks the module.
 
-Nếu ứng dụng deploy dạng executable jar/container, kiểm tra:
+If deploying as an executable JAR/container, check:
 
-- Module Envers được đóng gói.
-- Không có duplicate Hibernate core jars.
-- Classloader/container không ưu tiên một Hibernate version khác.
-- Framework dependency management không loại Envers module ngoài ý muốn.
+- The Envers module is packaged.
+- There are no duplicate Hibernate core JARs.
+- The classloader/container does not prioritize a different Hibernate version.
+- Framework dependency management does not unintentionally exclude the Envers module.
 
-## 19. Kiểm tra Jakarta/Java imports trong Envers code
+## 19. Check Jakarta/Java Imports in Envers Code
 
-Envers annotations/API nằm trong package `org.hibernate.envers`, ví dụ:
+Envers annotations/APIs reside in `org.hibernate.envers`, for example:
 
 ```java
 import org.hibernate.envers.Audited;
@@ -538,31 +538,31 @@ import org.hibernate.envers.AuditReader;
 import org.hibernate.envers.AuditReaderFactory;
 ```
 
-Các entity vẫn dùng Jakarta Persistence annotations trên Hibernate/Jakarta stack tương ứng:
+Entities still use Jakarta Persistence annotations on the corresponding Hibernate/Jakarta stack:
 
 ```java
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 ```
 
-Khi nâng từ stack javax.persistence, hãy kiểm tra custom revision entity, revision listeners, converters, entity listeners và test utilities. Một custom listener compile với API cũ có thể không tương thích với Jakarta runtime mới.
+When upgrading from a `javax.persistence` stack, check custom revision entities, revision listeners, converters, entity listeners, and test utilities. A custom listener compiled against an old API may be incompatible with the new Jakarta runtime.
 
-## 20. Envers bootstrap và audit metadata
+## 20. Envers Bootstrap and Audit Metadata
 
-Một smoke test nên:
+A smoke test should:
 
-1. Khởi động EntityManagerFactory.
-2. Persist một entity `@Audited`.
-3. Commit transaction.
-4. Mở transaction mới.
-5. Dùng AuditReader lấy revisions.
-6. Xác nhận ADD revision.
-7. Update entity và commit.
-8. Xác nhận MOD revision.
-9. Remove entity theo hard-delete mapping và xác nhận DEL semantics.
-10. Rollback một thay đổi và xác nhận không có committed audit record.
+1. Boot `EntityManagerFactory`.
+2. Persist an `@Audited` entity.
+3. Commit the transaction.
+4. Open a new transaction.
+5. Use `AuditReader` to retrieve revisions.
+6. Verify the `ADD` revision.
+7. Update the entity and commit.
+8. Verify the `MOD` revision.
+9. Remove the entity per hard-delete mapping and verify `DEL` semantics.
+10. Roll back a change and verify no committed audit record exists.
 
-Ví dụ:
+Example:
 
 ```java
 AuditReader reader =
@@ -574,48 +574,48 @@ List<Number> revisions =
 assertFalse(revisions.isEmpty());
 ```
 
-Đây là API minh họa. Cần đọc bằng EntityManager thuộc Hibernate provider và transaction/context phù hợp.
+This is an illustrative API. Read using an `EntityManager` backed by the Hibernate provider and an appropriate transaction/context.
 
-## 21. Audit schema cũng là một phần compatibility
+## 21. Audit Schemas Are Also Part of Compatibility
 
-Envers có thể tạo audit tables và revision metadata table. Khi nâng Hibernate/Envers, kiểm tra:
+Envers can generate audit tables and a revision metadata table. When upgrading Hibernate/Envers, check:
 
-- Tên audit tables.
+- Audit table names.
 - Revision table/sequence names.
 - Column types.
 - Identifier mappings.
 - Foreign key behavior.
-- Audit strategy đang dùng.
-- Modified flags columns nếu bật.
+- Audit strategy in use.
+- Modified flag columns if enabled.
 - Custom revision entity schema.
-- Naming strategy và default schema.
+- Naming strategy and default schema.
 - Database dialect/version.
 
-Không dùng `hbm2ddl.auto=update` như migration strategy cho audit schema production. Hãy version hóa DDL bằng Flyway/Liquibase hoặc quy trình migration có kiểm soát.
+Do not use `hbm2ddl.auto=update` as a production audit schema migration strategy. Version DDL using Flyway/Liquibase or a controlled migration process.
 
-Nếu dùng `ddl-auto=validate`, kiểm tra nó xác minh đúng schema cần thiết cho Envers trong version đang chạy; validation không thay thế kiểm thử audit writes.
+If using `ddl-auto=validate`, verify it validates the schema actually required by Envers in the running version; validation does not replace testing audit writes.
 
-## 22. Audit strategy và migration giữa các phiên bản
+## 22. Audit Strategies and Migration Across Versions
 
-Envers có các audit strategies, phổ biến gồm default strategy và validity strategy. Chúng có schema/query tradeoffs khác nhau.
+Envers has audit strategies, commonly the default strategy and validity strategy. They carry different schema/query trade-offs.
 
-Khi thay strategy hoặc nâng version:
+When changing strategies or upgrading versions:
 
-- Kiểm tra yêu cầu thêm các cột revision end/validity.
-- Kiểm tra index cho audit query patterns.
-- Xác định migration cho dữ liệu audit cũ.
-- Kiểm tra truy vấn as-of revision trước và sau migration.
-- Kiểm tra deletion rows và store-data-at-delete policy.
-- Kiểm tra revision numbers/timestamps không bị diễn giải sai.
-- Benchmark audit queries trên bảng lớn.
+- Check requirements for adding revision-end/validity columns.
+- Check indexes for audit query patterns.
+- Plan migrations for legacy audit data.
+- Test as-of-revision queries before and after migration.
+- Check deletion rows and `store_data_at_delete` policy.
+- Verify revision numbers/timestamps are not misinterpreted.
+- Benchmark audit queries on large tables.
 
-Không chỉ đổi property strategy rồi deploy. Một số thay đổi đòi hỏi schema/data migration và có thể ảnh hưởng historical queries.
+Do not just change the strategy property and deploy. Some changes require schema/data migrations and can affect historical queries.
 
-## 23. Custom RevisionEntity và RevisionListener
+## 23. Custom RevisionEntity and RevisionListener
 
-Ứng dụng có thể lưu actor, tenant, correlation ID hoặc metadata bổ sung trong revision entity.
+Applications can store actor, tenant, correlation ID, or extra metadata in the revision entity.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @Entity
@@ -634,67 +634,67 @@ public class AuditRevision {
 }
 ```
 
-Kiểm tra compatibility:
+Check compatibility:
 
-- Annotation imports đúng Envers version.
-- Revision number type phù hợp API.
-- Listener có constructor/lifecycle được Envers hỗ trợ.
-- Listener context propagation hoạt động trong web và background jobs.
-- Column lengths/nullability tương thích dữ liệu.
-- Migrations đã tạo columns/indexes.
-- Không phụ thuộc Spring injection trong listener nếu Envers khởi tạo theo cơ chế khác.
-- Transaction rollback không để lại committed revision.
+- Annotation imports match the Envers version.
+- Revision number type fits the API.
+- Listener has a constructor/lifecycle supported by Envers.
+- Listener context propagation works in web requests and background jobs.
+- Column lengths/nullability match data.
+- Migrations created the columns/indexes.
+- Do not rely on Spring injection inside listeners if Envers instantiates them differently.
+- Transaction rollbacks leave no committed revisions.
 
-Một listener dùng ThreadLocal phải cleanup đúng, đặc biệt khi application dùng thread pools hoặc asynchronous execution.
+A listener using `ThreadLocal` must clean up properly, especially with thread pools or asynchronous execution.
 
-## 24. Envers và cascade/soft delete
+## 24. Envers and Cascades/Soft Delete
 
-Khi nâng version, đừng chỉ test entity đơn lẻ. Kiểm tra aggregate:
+When upgrading versions, do not test only standalone entities. Test aggregates:
 
-- Parent được persist cùng child audited.
-- Child bị bỏ khỏi collection với orphanRemoval.
-- Parent hard delete với cascade.
-- Parent soft delete qua `@SoftDelete` hoặc custom `@SQLDelete`.
+- Parent persisted with audited children.
+- Child removed from collection with `orphanRemoval`.
+- Parent hard-deleted with cascade.
+- Parent soft-deleted via `@SoftDelete` or custom `@SQLDelete`.
 - Native SQL/bulk DML.
-- Rollback.
-- Restore.
-- Entity có relation đến target không audited.
-- Collection audit mapping.
+- Rollbacks.
+- Restores.
+- Entity with a relation to an unaudited target.
+- Collection audit mappings.
 
-Soft delete không mặc định tương đương Envers DEL. Nếu mapping biểu diễn nó như update flag, audit event có thể là MOD tùy implementation/version. Test và document behavior thực tế.
+Soft delete is not automatically equivalent to Envers `DEL`. If the mapping expresses it as updating a flag, the audit event may be `MOD` depending on implementation/version. Test and document actual behavior.
 
-Bulk JPQL/native SQL có thể bypass Envers listeners. Không dùng kết quả test explicit remove để suy ra bulk delete cũng tạo audit history.
+Bulk JPQL/native SQL can bypass Envers listeners. Do not infer from explicit `remove` tests that bulk deletes also write audit history.
 
-## 25. Bytecode enhancement là gì?
+## 25. What Is Bytecode Enhancement?
 
-Hibernate bytecode enhancement biến đổi class entity ở build time hoặc qua agent/runtime để thêm behavior mà ORM cần, chẳng hạn:
+Hibernate bytecode enhancement transforms entity classes at build time or via a runtime agent to add behaviors the ORM needs, such as:
 
-- Lazy loading cho basic attributes khi mapping và enhancement hỗ trợ.
+- Lazy loading for basic attributes when supported by mapping and enhancement.
 - Inline dirty tracking.
 - Association management.
-- Field interception và state tracking.
+- Field interception and state tracking.
 
-Không phải mọi ứng dụng đều cần bật mọi enhancement option. Cần xác định feature đang được sử dụng và kiểm tra output class thực sự được biến đổi.
+Not every application needs every enhancement option enabled. Identify which features are used and verify the output classes were actually transformed.
 
-Một source có `@Basic(fetch = LAZY)` không chứng minh bytecode đã được enhance hoặc Hibernate có thể lazy-load field đó.
+Having `@Basic(fetch = LAZY)` in source does not prove bytecode was enhanced or that Hibernate can lazy-load that field.
 
-## 26. Build-time và runtime enhancement
+## 26. Build-Time vs Runtime Enhancement
 
-Hai cách tiếp cận thường gặp:
+Two common approaches:
 
-**Build-time enhancement:** plugin chạy sau compilation hoặc trong build pipeline và biến đổi `.class` files trước khi đóng gói.
+**Build-time enhancement:** a plugin runs after compilation or in the build pipeline and transforms `.class` files before packaging.
 
-**Runtime enhancement/agent:** JVM agent hoặc cơ chế runtime instrumentation biến đổi class khi load, nếu được cấu hình và hỗ trợ.
+**Runtime enhancement/agent:** a JVM agent or runtime instrumentation transforms classes on load, when configured and supported.
 
-Build-time thường dễ kiểm soát hơn trong CI/container vì artifact đã chứa class được enhance. Runtime agent cần kiểm soát startup flags, classloader và môi trường deploy.
+Build-time is usually easier to control in CI/containers because the artifact already contains enhanced classes. Runtime agents require controlling startup flags, classloaders, and deployment environments.
 
-Không bật cả hai cơ chế một cách tùy tiện. Xác định rõ một đường được hỗ trợ và kiểm tra artifact sau build.
+Do not arbitrarily enable both mechanisms. Pick one supported path and inspect the post-build artifact.
 
-## 27. Gradle Hibernate enhancement plugin
+## 27. Gradle Hibernate Enhancement Plugin
 
-Hibernate cung cấp Gradle plugin trong các release lines hỗ trợ, thường được áp dụng qua plugin ID tương ứng của Hibernate ORM.
+Hibernate provides a Gradle plugin in supported release lines, typically applied via the corresponding Hibernate ORM plugin ID.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```kotlin
 plugins {
@@ -710,23 +710,23 @@ hibernate {
 }
 ```
 
-DSL chính xác và option availability phụ thuộc plugin version. Đối chiếu documentation đi kèm đúng Hibernate release; không copy block này vào plugin version cũ mà chưa kiểm tra.
+Exact DSL and option availability depend on plugin version. Cross-check the documentation for your exact Hibernate release; do not copy this block into an older plugin version without checking.
 
-Điểm cần xác nhận:
+Points to confirm:
 
-- Plugin version phù hợp Hibernate ORM version.
-- Gradle wrapper version được plugin hỗ trợ.
-- JDK chạy Gradle được plugin hỗ trợ.
-- Enhancement task được gắn vào build lifecycle.
-- Main và test entity classes được xử lý theo mong muốn.
-- Incremental build không bỏ sót class thay đổi.
-- Clean build tạo cùng output trên developer và CI.
+- Plugin version matches Hibernate ORM version.
+- Gradle wrapper version is supported by the plugin.
+- JDK running Gradle is supported by the plugin.
+- Enhancement task is wired into the build lifecycle.
+- Main and test entity classes are processed as intended.
+- Incremental builds do not skip modified classes.
+- Clean builds produce identical outputs locally and in CI.
 
-## 28. Maven enhancement plugin
+## 28. Maven Enhancement Plugin
 
-Với Maven, Hibernate có enhancement plugin tương ứng trong release lines hỗ trợ.
+For Maven, Hibernate provides a corresponding enhancement plugin in supported release lines.
 
-Cấu hình có dạng khái niệm:
+Conceptual configuration:
 
 ```xml
 <plugin>
@@ -743,15 +743,15 @@ Cấu hình có dạng khái niệm:
 </plugin>
 ```
 
-Coordinates, goal, configuration options và lifecycle phase phải được xác nhận trong documentation của plugin version thực tế. Một số dự án dùng plugin management ở parent POM; cần kiểm tra effective POM và execution được kế thừa.
+Coordinates, goals, configuration options, and lifecycle phases must be confirmed against the documentation of your actual plugin version. Some projects configure plugin management in a parent POM; inspect the effective POM and inherited executions.
 
-Không khai báo enhancement plugin trong Maven nhưng quên gắn execution vào phase build phù hợp.
+Do not declare the enhancement plugin in Maven and forget to bind an execution to the right build phase.
 
-## 29. Enhancement plugin phải đồng bộ với ORM release
+## 29. Enhancement Plugin Must Stay Aligned with ORM Release
 
-Plugin enhancement thao tác trên Hibernate entity model và bytecode conventions. Ưu tiên plugin version cùng Hibernate ORM release line đang đóng gói.
+The enhancement plugin operates on the Hibernate entity model and bytecode conventions. Prefer the plugin version matching the packaged Hibernate ORM release line.
 
-Kiểm tra:
+Check:
 
 - Plugin artifact version.
 - Core runtime version.
@@ -759,28 +759,28 @@ Kiểm tra:
 - JDK target/class file version.
 - Gradle/Maven version.
 - Entity class output directory.
-- Test fixtures và generated classes.
+- Test fixtures and generated classes.
 
-Nếu plugin cũ biến đổi bytecode theo convention khác runtime Hibernate mới, application có thể compile và boot nhưng lazy interception/dirty tracking không hoạt động như mong muốn.
+If an older plugin transforms bytecode using conventions different from the new Hibernate runtime, the application may compile and boot while lazy interception/dirty tracking fail to behave as expected.
 
-Đừng giả định plugin là công cụ độc lập không liên quan Hibernate version.
+Do not assume the plugin is an independent tool unrelated to the Hibernate version.
 
-## 30. Các enhancement options và tác động
+## 30. Enhancement Options and Their Impact
 
-| Option/feature | Tác dụng khái quát | Cần test |
+| Option/feature | General effect | What to test |
 |---|---|---|
-| Lazy initialization | Hỗ trợ lazy interception cho attributes/associations phù hợp | Field chưa đọc không trigger load; đọc field trigger đúng |
-| Dirty tracking | Theo dõi field changes hiệu quả hơn | Changed fields được flush |
-| Association management | Hỗ trợ đồng bộ hai phía association trong một số mapping | Add/remove relation và owning side |
-| Extended enhancement options | Tùy release/plugin | Chỉ bật khi có use case và test |
+| Lazy initialization | Supports lazy interception for compatible attributes/associations | Unread field does not trigger load; reading triggers properly |
+| Dirty tracking | Tracks field changes more efficiently | Changed fields flush |
+| Association management | Helps sync both sides of associations in certain mappings | Adding/removing relations and owning side |
+| Extended enhancement options | Depends on release/plugin | Enable only with a use case and tests |
 
-Tên option và khả năng hỗ trợ thay đổi theo plugin version. Kiểm tra đúng DSL/API.
+Option names and support vary by plugin version. Check the exact DSL/API.
 
-Enhancement không thay thế mapping đúng. Dirty tracking không sửa được owning side thiết kế sai hoặc transaction không flush.
+Enhancement does not replace proper mappings. Dirty tracking cannot fix a misdesigned owning side or an un-flushed transaction.
 
-## 31. Kiểm tra lazy basic attributes
+## 31. Testing Lazy Basic Attributes
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -798,43 +798,43 @@ public class Document {
 }
 ```
 
-Lazy loading cho basic attributes thường cần bytecode enhancement và mapping/provider support phù hợp. Không chỉ dựa vào `FetchType.LAZY` trên basic field vì Jakarta Persistence có thể coi LAZY như một hint trong nhiều trường hợp nếu provider không hỗ trợ.
+Lazy loading for basic attributes typically requires bytecode enhancement and matching mapping/provider support. Do not rely solely on `FetchType.LAZY` on a basic field because Jakarta Persistence treats `LAZY` as a hint in many cases when the provider lacks support.
 
-Test cần:
+Tests should:
 
-1. Load Document trong Session mới.
-2. Không đọc content.
-3. Quan sát SQL: content column có bị select ngay không?
-4. Đọc content khi Session còn mở.
-5. Quan sát secondary SELECT/interception.
-6. Kiểm tra behavior khi Session đóng.
-7. Kiểm tra serialization/JSON không vô tình trigger lazy field.
-8. Kiểm tra cache interaction nếu entity được L2-cache.
+1. Load `Document` in a new `Session`.
+2. Do not read `content`.
+3. Inspect SQL: is the `content` column selected immediately?
+4. Read `content` while the `Session` is open.
+5. Observe the secondary `SELECT`/interception.
+6. Test behavior when the `Session` closes.
+7. Verify serialization/JSON does not accidentally trigger the lazy field.
+8. Check cache interaction if the entity is L2-cached.
 
-`@LazyGroup` là Hibernate-specific và availability/semantics cần kiểm tra version. Dùng dữ liệu lớn synthetic để test, không dựa vào entity nhỏ không thể thấy khác biệt.
+`@LazyGroup` is Hibernate-specific and its availability/semantics must be checked by version. Use synthetic large payloads for testing rather than tiny entities where differences are obscured.
 
-## 32. Kiểm tra lazy to-one và association enhancement
+## 32. Testing Lazy To-One and Association Enhancement
 
-Một `@ManyToOne(fetch = LAZY)` có thể cần proxy hoặc bytecode enhancement tùy mapping, final classes/access strategy và Hibernate version.
+`@ManyToOne(fetch = LAZY)` may rely on proxies or bytecode enhancement depending on mappings, final classes/access strategies, and Hibernate version.
 
 Test:
 
-- Load parent mà không truy cập association.
-- Xác nhận association không gây query ngoài ý muốn.
-- Truy cập association khi Session mở.
-- Xác nhận query đúng số lượng.
-- Thử nhiều associations và lazy groups.
-- Thử `getReference()`/proxy behavior nếu ứng dụng dùng.
-- Test serialization khi Session đã đóng.
-- Kiểm tra equals/hashCode không vô tình dereference proxy.
+- Load parent without accessing the association.
+- Confirm the association causes no unintended queries.
+- Access the association while the `Session` is open.
+- Verify the exact query count.
+- Test multiple associations and lazy groups.
+- Test `getReference()`/proxy behavior if used.
+- Test serialization after the `Session` closes.
+- Verify `equals`/`hashCode` do not unintentionally dereference proxies.
 
-Không assert class proxy nội bộ cụ thể nếu đó không phải public contract. Assert SQL count và behavior quan sát được.
+Do not assert specific internal proxy class names unless they are a public contract. Assert SQL counts and observable behavior.
 
-## 33. Dirty tracking enhancement
+## 33. Dirty Tracking Enhancement
 
-Hibernate có thể dùng inline dirty tracking khi class đã được enhance. Test nên so sánh behavior với enhancement bật/tắt nếu ứng dụng phụ thuộc feature này.
+Hibernate can use inline dirty tracking when classes are enhanced. Tests should compare behavior with enhancement enabled/disabled if the application relies on this feature.
 
-Ví dụ:
+Example:
 
 ```java
 Document document =
@@ -845,68 +845,68 @@ document.rename("New title");
 entityManager.flush();
 ```
 
-Kiểm tra:
+Check:
 
-- UPDATE được phát.
-- Giá trị database đổi sau reload.
-- Transaction rollback phục hồi state.
-- Thay đổi field không mapped không gây persistence update.
-- Mutable values như collections/arrays có behavior được hỗ trợ.
-- Reflection/direct field mutation có được nhận diện theo enhancement semantics không.
+- `UPDATE` is emitted.
+- Database value updates after reload.
+- Transaction rollback restores state.
+- Changing unmapped fields causes no persistence updates.
+- Mutable values such as collections/arrays have supported behavior.
+- Reflection/direct field mutation is detected per enhancement semantics.
 
-Không dùng internal dirty-tracking methods làm business API. Enhancement là implementation detail của ORM.
+Do not use internal dirty-tracking methods as a business API. Enhancement is an ORM implementation detail.
 
-## 34. Association management enhancement
+## 34. Association Management Enhancement
 
-Một số enhancement options có thể hỗ trợ tự đồng bộ hai phía của association. Nhưng domain helper methods rõ ràng vẫn giúp biểu đạt invariants.
+Certain enhancement options can assist syncing both sides of an association. Still, explicit domain helper methods remain helpful for expressing invariants.
 
-Ví dụ:
+Example:
 
 ```java
 order.getLines().add(line);
 ```
 
-Có thể được enhancement xử lý khác tùy cấu hình/version, nhưng không nên giả định behavior khi enhancement chưa được xác nhận.
+This may be handled differently by enhancement depending on configuration/version, so do not assume behavior before verifying enhancement.
 
-Test cùng mapping với:
+Test the same mapping with:
 
 - Enhancement enabled.
-- Enhancement disabled nếu ứng dụng cần fallback.
-- Entities được tạo bằng constructors/builders.
-- Collections thay thế.
+- Enhancement disabled if the app needs a fallback.
+- Entities created via constructors/builders.
+- Replaced collections.
 - Detached/merged entities.
-- Owning/inverse side sau flush.
+- Owning/inverse side after flush.
 
-Nếu application dựa vào automatic association management, CI phải bảo đảm enhancement luôn chạy trước khi test.
+If the application relies on automatic association management, CI must guarantee enhancement always runs before tests.
 
-## 35. Kiểm tra class output đã được enhance
+## 35. Inspecting Enhanced Class Output
 
-Một build thành công chưa chứng minh plugin đã xử lý class.
+A successful build does not prove the plugin processed classes.
 
-Có thể kiểm tra bytecode bằng `javap`:
+You can inspect bytecode with `javap`:
 
 ```bash
 javap -p -classpath build/classes/java/main \
   com.example.Document
 ```
 
-Tùy Hibernate version, class được enhance có thể implement interfaces hoặc chứa methods nội bộ phục vụ interception/dirty tracking. Tên và layout internal không nên được hardcode thành public compatibility contract.
+Depending on Hibernate version, enhanced classes may implement interfaces or contain internal methods for interception/dirty tracking. Internal names and layouts must not be hardcoded as public compatibility contracts.
 
-Có thể dùng enhancement testing utilities/API của Hibernate nếu release line cung cấp, hoặc viết behavior tests để chứng minh lazy field và dirty tracking thực sự hoạt động.
+You can use Hibernate's enhancement testing utilities/APIs if provided by the release line, or write behavioral tests proving lazy fields and dirty tracking actually work.
 
-Kiểm tra đúng output directory: plugin có thể biến đổi class trong `build/classes` nhưng packaging lại lấy artifact từ directory khác nếu custom Gradle task được cấu hình sai.
+Check the right output directory: a plugin might transform classes in `build/classes` while packaging reads artifacts from another directory if a custom Gradle task is misconfigured.
 
-## 36. Clean build và incremental build
+## 36. Clean Builds and Incremental Builds
 
-Bytecode enhancement thường chạy trên compiled class files. Incremental builds có thể che giấu vấn đề:
+Bytecode enhancement usually runs on compiled class files. Incremental builds can hide problems:
 
-- Một class cũ đã enhance từ lần build trước.
-- Plugin bị bỏ khỏi task graph nhưng artifact cũ vẫn còn.
-- IDE compiler tạo output khác Gradle.
-- CI cache khôi phục class files cũ.
-- Main classes được enhance nhưng test entities thì không.
+- An old class was enhanced in a previous build.
+- The plugin was dropped from the task graph while stale artifacts lingered.
+- The IDE compiler produces outputs different from Gradle.
+- CI caches restore old class files.
+- Main classes are enhanced while test entities are not.
 
-Quy trình kiểm tra tham khảo:
+Reference verification sequence:
 
 ```bash
 ./gradlew clean classes
@@ -914,45 +914,45 @@ Quy trình kiểm tra tham khảo:
 ./gradlew clean build
 ```
 
-Đây là hướng dẫn chạy tại dự án, không phải kết quả xác nhận. Trong CI, kiểm tra enhancement task xuất hiện trong build graph và clean build cho output ổn định.
+This is a project execution guide, not a confirmation result. In CI, verify the enhancement task appears in the build graph and clean builds yield consistent outputs.
 
-## 37. Enhancement và generated/proxy classes
+## 37. Enhancement and Generated/Proxy Classes
 
-Các class generated bởi annotation processors, Kotlin compiler, Lombok hoặc code generation có thể có lifecycle khác Java source bình thường.
+Classes generated by annotation processors, the Kotlin compiler, Lombok, or code generators can have lifecycles distinct from plain Java sources.
 
-Kiểm tra:
+Check:
 
-- Entity classes do Kotlin tạo có được plugin hỗ trợ?
-- Final classes/methods có ảnh hưởng interception không?
-- Lombok-generated accessors có tương thích access strategy?
-- Generated sources được compile trước enhancement?
-- Test fixtures có entity classes riêng không?
-- Shaded/relocated jars có làm thay đổi metadata/class loading?
-- Build plugin có xử lý module path/classpath đúng?
+- Are Kotlin-generated entity classes supported by the plugin?
+- Do `final` classes/methods affect interception?
+- Are Lombok-generated accessors compatible with the access strategy?
+- Are generated sources compiled before enhancement?
+- Do test fixtures contain separate entity classes?
+- Do shaded/relocated JARs alter metadata/class loading?
+- Does the build plugin handle module path/classpath properly?
 
-Nếu dùng Kotlin, kiểm tra plugin/all-open/no-arg configuration và Hibernate enhancement compatibility cụ thể. Không giả định plugin Java xử lý mọi class output của Kotlin giống Java.
+If using Kotlin, verify plugin/`all-open`/`no-arg` configuration and specific Hibernate enhancement compatibility. Do not assume a Java plugin treats all Kotlin class outputs identically to Java.
 
-## 38. Enhancement và final classes
+## 38. Enhancement and final Classes
 
-Proxy-based lazy loading có thể bị giới hạn bởi final classes/methods hoặc constructors/access modifiers tùy proxy strategy. Bytecode enhancement có thể hỗ trợ một số lazy interception scenarios khác, nhưng không nên khái quát rằng final modifier không còn quan trọng.
+Proxy-based lazy loading can be restricted by `final` classes/methods or constructors/access modifiers depending on proxy strategy. Bytecode enhancement can support additional lazy interception scenarios, yet you should not generalize that the `final` modifier no longer matters.
 
-Kiểm tra mapping, class shape và enhancement mode đang dùng. Test thực tế association lazy load thay vì suy luận chỉ từ annotation.
+Check your mappings, class shapes, and active enhancement mode. Actually test association lazy loading rather than inferring from annotations.
 
-Nếu framework yêu cầu non-final entity classes hoặc no-arg constructor, giữ contract đó rõ ràng trong code style/build validation.
+If the framework requires non-final entity classes or no-arg constructors, enforce that contract explicitly in code style/build validation.
 
-## 39. Java toolchain và bytecode level
+## 39. Java Toolchain and Bytecode Level
 
-Build plugin chạy trong một JDK; application có thể chạy trên JDK khác. Cần kiểm tra:
+The build plugin runs on one JDK; the application may run on another JDK. Check:
 
-- JDK chạy Gradle/Maven.
-- Java toolchain dùng compile.
-- sourceCompatibility/targetCompatibility hoặc options.release.
-- Runtime JDK production.
+- JDK running Gradle/Maven.
+- Java toolchain used for compilation.
+- `sourceCompatibility`/`targetCompatibility` or `options.release`.
+- Production runtime JDK.
 - Plugin minimum/maximum JDK.
 - Bytecode class file version.
-- Cache provider và framework runtime support.
+- Cache provider and framework runtime support.
 
-Ví dụ Gradle toolchain:
+Gradle toolchain example:
 
 ```kotlin
 java {
@@ -962,192 +962,192 @@ java {
 }
 ```
 
-Đây chỉ là ví dụ. Chọn JDK được Hibernate, framework, cache provider và build plugins hỗ trợ đồng thời. Một plugin có thể không chạy trên JDK mới dù application bytecode target cũ hơn.
+This is only an example. Choose a JDK supported simultaneously by Hibernate, the framework, the cache provider, and build plugins. A plugin may fail to run on a newer JDK even when the application targets older bytecode.
 
-## 40. Kiểm tra framework integration
+## 40. Checking Framework Integration
 
-Spring Boot, Quarkus, Micronaut hoặc Jakarta EE server có thể quản lý Hibernate bootstrap và dependency versions.
+Spring Boot, Quarkus, Micronaut, or a Jakarta EE server may manage Hibernate bootstrap and dependency versions.
 
-Với Spring Boot:
+With Spring Boot:
 
-- Kiểm tra Boot release line quản lý Hibernate ORM nào.
-- Kiểm tra starter data JPA dependency graph.
-- Kiểm tra Envers/cache modules có version được align.
-- Kiểm tra HibernatePropertiesCustomizer và provider bootstrap.
-- Kiểm tra EntityManagerFactory startup trong application context.
-- Kiểm tra test slices có vô tình dùng config khác production.
+- Check which Hibernate ORM version the Boot release line manages.
+- Inspect the `spring-boot-starter-data-jpa` dependency graph.
+- Confirm Envers/cache modules have aligned versions.
+- Check `HibernatePropertiesCustomizer` and provider bootstrap.
+- Verify `EntityManagerFactory` startup in the application context.
+- Confirm test slices do not accidentally use different config from production.
 
-Nếu Boot BOM quản lý Hibernate, tránh override một module đơn lẻ mà không có lý do và integration tests.
+If the Boot BOM manages Hibernate, avoid overriding a single module without clear justification and integration tests.
 
-Với application server, kiểm tra server-provided Hibernate/JPA modules và classloader delegation. Bundling một core version khác vào WAR có thể tạo duplicate classes/SPI conflicts.
+With an application server, check server-provided Hibernate/JPA modules and classloader delegation. Bundling a different core version inside a WAR can cause duplicate classes/SPI conflicts.
 
-## 41. Kiểm tra JDBC driver và Dialect sau upgrade
+## 41. Checking JDBC Driver and Dialect After Upgrade
 
-Cache/Envers/enhancement không hoạt động độc lập với database stack. Một Hibernate upgrade có thể thay SQL generation hoặc yêu cầu JDBC metadata/driver capabilities khác.
+Cache/Envers/enhancement do not operate independently of the database stack. A Hibernate upgrade can change SQL generation or require different JDBC metadata/driver capabilities.
 
-Kiểm tra:
+Check:
 
-- JDBC driver version được hỗ trợ bởi database server.
-- Hibernate Dialect đúng release line.
-- Database version nằm trong supported range.
+- JDBC driver version supported by the database server.
+- Hibernate `Dialect` matching the release line.
+- Database version within supported range.
 - Identifier/sequence behavior.
 - Timestamp/timezone mappings.
 - JSON/LOB/array types.
 - Batch statements and generated keys.
 - DDL/migration compatibility.
 
-Không dùng Hibernate version mới với driver cũ chỉ vì app vẫn kết nối được. Smoke test nên persist/update/delete entity, chạy audit query và cache lookup trên DBMS thực tế.
+Do not pair a new Hibernate version with an old driver just because the app still connects. Smoke tests should persist/update/delete entities, run audit queries, and execute cache lookups on the real DBMS.
 
-## 42. Startup logs là một nguồn bằng chứng
+## 42. Startup Logs Are an Evidence Source
 
-Khi khởi động, thu thập log có kiểm soát để xác nhận:
+At startup, collect controlled logs to verify:
 
 - Hibernate core version.
-- Dialect/database version.
-- RegionFactory implementation.
+- `Dialect`/database version.
+- `RegionFactory` implementation.
 - Cache provider/cache manager.
-- Envers listeners/audit metadata initialization nếu log có.
+- Envers listeners/audit metadata initialization if logged.
 - Schema validation/migration outcome.
-- Warning về missing cache regions hoặc unsupported configuration.
+- Warnings about missing cache regions or unsupported configuration.
 
-Không dựa vào một log line duy nhất. Provider có thể khởi tạo nhưng region config sai; Envers có thể được load nhưng audit table thiếu; enhancement plugin có thể chạy nhưng artifact packaging dùng class cũ.
+Do not rely on a single log line. The provider may initialize while region config is wrong; Envers may load while audit tables are missing; the enhancement plugin may run while packaging uses stale classes.
 
-## 43. Các lỗi tương thích thường gặp và cách phân loại
+## 43. Common Compatibility Errors and Classification
 
-| Triệu chứng | Nhóm khả năng | Hướng kiểm tra |
+| Symptom | Likely category | Investigation direction |
 |---|---|---|
-| `NoSuchMethodError` trong cache package | SPI/module version mismatch | Dependency insight, provider matrix |
-| `ClassNotFoundException` RegionFactory | Thiếu integration artifact hoặc class name sai | Runtime classpath, provider docs |
-| `AbstractMethodError` khi cache access | Provider implement SPI cũ | Hibernate/provider release alignment |
-| SessionFactory boot fail ở Envers | Envers/core lệch hoặc listener/mapping lỗi | Artifact versions, bootstrap logs |
+| `NoSuchMethodError` in cache package | SPI/module version mismatch | Dependency insight, provider matrix |
+| `ClassNotFoundException` `RegionFactory` | Missing integration artifact or wrong class name | Runtime classpath, provider docs |
+| `AbstractMethodError` on cache access | Provider implements old SPI | Hibernate/provider release alignment |
+| `SessionFactory` boot fails on Envers | Envers/core mismatch or listener/mapping error | Artifact versions, bootstrap logs |
 | Audit table/column missing | Migration/schema drift | Envers DDL, Flyway/Liquibase |
-| `@Audited` không có revision | Envers không được bootstrap hoặc path bypass | Runtime artifact, transaction, native/bulk path |
-| Lazy basic field load ngay | Enhancement không chạy hoặc mapping unsupported | Build task/output, SQL capture |
-| Dirty tracking behavior khác CI | Class output không được enhance nhất quán | Clean build, task graph, artifact |
-| Chỉ lỗi trong container | JDK/classloader/provider config khác | Runtime image, service loader, module path |
-| Cache stale giữa nodes | Cluster invalidation/serialization | Provider topology và consistency tests |
-| ClassCastException trong JCache | Duplicate API/provider classloaders | Dependency graph, classloader |
-| Mixed javax/jakarta types | Namespace mismatch | Imports, framework/API artifacts |
+| `@Audited` creates no revisions | Envers not bootstrapped or path bypassed | Runtime artifact, transactions, native/bulk path |
+| Lazy basic field loads eagerly | Enhancement did not run or unsupported mapping | Build task/output, SQL capture |
+| Dirty tracking differs from CI | Class output not consistently enhanced | Clean build, task graph, artifacts |
+| Fails only in container | Different JDK/classloader/provider config | Runtime image, service loader, module path |
+| Stale cache across nodes | Cluster invalidation/serialization | Provider topology and consistency tests |
+| `ClassCastException` in JCache | Duplicate API/provider classloaders | Dependency graph, classloaders |
+| Mixed `javax`/`jakarta` types | Namespace mismatch | Imports, framework/API artifacts |
 
-Phân loại trước khi sửa giúp tránh thêm exclusions hoặc version force làm vấn đề khó hơn.
+Classifying before fixing prevents adding exclusions or forced versions that worsen the issue.
 
-## 44. Kiểm tra classpath và duplicate artifacts trong packaged app
+## 44. Inspecting the Classpath and Duplicate Artifacts in Packaged Apps
 
-Gradle runtimeClasspath là một nguồn quan trọng, nhưng artifact cuối có thể bị thay đổi bởi packaging/container.
+Gradle `runtimeClasspath` is an important source, yet final artifacts can be altered by packaging/containers.
 
-Kiểm tra:
+Check:
 
-- Fat jar có một Hibernate core version duy nhất.
-- Không có Envers cũ trong application server shared libs.
-- Provider integration module không bị exclude.
-- JCache API không bị đóng gói trùng classloader.
-- Spring Boot nested jars chứa đúng versions.
-- Container image không dùng thư viện từ shared directory.
-- Native image/reflection configuration nếu dự án sử dụng native compilation.
+- Fat JAR contains a single Hibernate core version.
+- No stale Envers exists in application server shared libs.
+- Provider integration module is not excluded.
+- JCache API is not packaged across colliding classloaders.
+- Spring Boot nested JARs contain the right versions.
+- Container image does not pull libraries from a shared directory.
+- Native image/reflection configuration if using native compilation.
 
-Một dependency graph sạch trong Gradle không đảm bảo server runtime không nạp một jar khác từ parent classloader.
+A clean Gradle dependency graph does not guarantee the server runtime will not load another JAR from a parent classloader.
 
-## 45. Compatibility test matrix cho cache provider
+## 45. Compatibility Test Matrix for Cache Providers
 
-Một bộ test thực dụng:
+A practical test suite:
 
-| Test | Điều cần chứng minh |
+| Test | What to prove |
 |---|---|
-| Bootstrap | RegionFactory/provider khởi tạo được |
-| L2 put/hit | Session thứ hai đọc được cached entity |
-| Eviction | Evict entity/region hoạt động |
-| Read-only | Không có write path trái contract |
-| Read-write | Concurrent update/rollback đúng |
-| Query cache | Hit và invalidation theo query spaces |
-| Timestamps region | Write làm query result stale |
-| Cluster | Node B thấy invalidation từ Node A |
-| Restart | Cache loss/recovery theo policy |
-| Serialization | Entry tương thích class/model hiện tại |
-| Failure | Provider timeout/outage không tạo cascade failure |
-| Multi-tenant | Same IDs không lẫn tenant state |
+| Bootstrap | `RegionFactory`/provider initializes |
+| L2 put/hit | Second `Session` reads cached entity |
+| Eviction | Entity/region eviction works |
+| Read-only | No write path violates contract |
+| Read-write | Concurrent updates/rollbacks behave properly |
+| Query cache | Hits and invalidation by query spaces work |
+| Timestamps region | Writes invalidate stale query results |
+| Cluster | Node B sees invalidations from Node A |
+| Restart | Cache loss/recovery matches policy |
+| Serialization | Entries are compatible with current classes/models |
+| Failure | Provider timeout/outage does not cascade failures |
+| Multi-tenant | Same IDs never bleed tenant state |
 
-Chạy tests với đúng provider, JDK, Hibernate và database versions của deployment target.
+Run tests with the exact provider, JDK, Hibernate, and database versions of the deployment target.
 
-## 46. Compatibility test matrix cho Envers
+## 46. Compatibility Test Matrix for Envers
 
-| Test | Điều cần chứng minh |
+| Test | What to prove |
 |---|---|
-| Bootstrap | Envers module được load |
-| ADD | Persist tạo revision đúng |
-| MOD | Update tạo snapshot mới |
-| DEL | Hard delete tạo deletion revision theo policy |
-| Soft delete | RevisionType/state đúng với mapping |
-| Delete data | DEL row có/không có property values theo config |
-| Rollback | Không có committed audit state |
-| Relations | Parent/child/collection history đúng |
-| Custom revision | Actor/tenant/correlation metadata đúng |
-| Native/bulk | Bypass behavior được hiểu và kiểm soát |
-| Schema migration | Audit tables/columns/sequence tương thích |
-| Historical query | AuditReader trả state theo revision đúng |
+| Bootstrap | Envers module loads |
+| ADD | Persist creates the right revision |
+| MOD | Update creates a new snapshot |
+| DEL | Hard delete creates a deletion revision per policy |
+| Soft delete | `RevisionType`/state matches mapping |
+| Delete data | `DEL` row has/lacks property values per config |
+| Rollback | No committed audit state exists |
+| Relations | Parent/child/collection history is accurate |
+| Custom revision | Actor/tenant/correlation metadata is accurate |
+| Native/bulk | Bypass behavior is understood and controlled |
+| Schema migration | Audit tables/columns/sequences are compatible |
+| Historical query | `AuditReader` returns accurate snapshots by revision |
 
-Không chỉ test revision count; kiểm tra RevisionType, snapshot values, revision metadata và transaction outcome.
+Do not test only revision counts; verify `RevisionType`, snapshot values, revision metadata, and transaction outcomes.
 
-## 47. Compatibility test matrix cho enhancement
+## 47. Compatibility Test Matrix for Enhancement
 
-| Test | Điều cần chứng minh |
+| Test | What to prove |
 |---|---|
-| Build task | Enhancement chạy trong CI |
-| Clean build | Output tái tạo từ source sạch |
-| Lazy basic | Field chưa đọc không tải ngoài ý muốn |
-| Lazy to-one | Association được load đúng thời điểm |
-| Dirty tracking | Changed state được flush |
-| Rollback | Database state không bị sai |
-| Association management | Hai phía relation đúng theo config |
-| Serialization | Không trigger lazy load ngoài ý muốn |
-| Packaging | Jar chứa class đã enhance |
-| Runtime JDK | Class load và interception hoạt động |
-| IDE vs CI | Không phụ thuộc stale output local |
-| Upgrade | Class được build lại với plugin mới |
+| Build task | Enhancement runs in CI |
+| Clean build | Outputs reproduce from clean source |
+| Lazy basic | Unread field does not load unintentionally |
+| Lazy to-one | Association loads at the right time |
+| Dirty tracking | Changed state flushes |
+| Rollback | Database state is not corrupted |
+| Association management | Both sides sync per config |
+| Serialization | Does not accidentally trigger lazy loads |
+| Packaging | JAR contains enhanced classes |
+| Runtime JDK | Class loading and interception work |
+| IDE vs CI | No dependence on stale local outputs |
+| Upgrade | Classes rebuild under the new plugin |
 
-Behavior test quan trọng hơn assertion vào tên internal method của bytecode enhancer.
+Behavioral tests matter more than asserting internal method names of the bytecode enhancer.
 
-## 48. Một smoke test tổng hợp sau khi nâng Hibernate
+## 48. Combined Smoke Test After Upgrading Hibernate
 
-Có thể xây một integration test nhỏ để chạy qua cả ba integrations:
+You can write a small integration test exercising all three integrations:
 
-1. Khởi động application context/SessionFactory.
-2. Xác nhận cache provider được khởi tạo.
-3. Persist một audited, cacheable entity.
+1. Boot the application context/`SessionFactory`.
+2. Confirm the cache provider initialized.
+3. Persist an audited, cacheable entity.
 4. Commit.
-5. Mở Session mới, load lại entity và kiểm tra L2 hit.
-6. Update entity và commit.
-7. Query Envers revisions, xác nhận ADD/MOD.
-8. Load entity có lazy basic field; kiểm tra SQL trước/sau khi truy cập field.
-9. Xóa/soft-delete entity theo mapping.
-10. Kiểm tra current visibility và audit semantics.
-11. Rollback một update và xác nhận không có committed revision.
-12. Đóng SessionFactory và xác nhận resource lifecycle.
+5. Open a new `Session`, reload the entity, and verify an L2 hit.
+6. Update the entity and commit.
+7. Query Envers revisions, confirming `ADD`/`MOD`.
+8. Load an entity with a lazy basic field; inspect SQL before/after accessing the field.
+9. Delete/soft-delete the entity per mapping.
+10. Check current visibility and audit semantics.
+11. Roll back an update and confirm no committed revision exists.
+12. Close `SessionFactory` and confirm resource lifecycle cleanup.
 
-Smoke test này không thay thế test matrix đầy đủ, nhưng bắt được nhiều incompatibility ở bootstrap và runtime.
+This smoke test does not replace the full test matrix, yet it catches many bootstrap and runtime incompatibilities.
 
-## 49. Nâng Hibernate major version theo từng lớp
+## 49. Upgrading Hibernate Major Versions Layer by Layer
 
-Khi nâng major version, tránh thay core, provider, Envers, enhancement, JDK và framework cùng lúc mà không có checkpoints.
+When upgrading a major version, avoid changing core, provider, Envers, enhancement, JDK, and framework simultaneously without checkpoints.
 
-Một thứ tự thực dụng:
+A practical sequence:
 
-1. Chốt target JDK/framework và Hibernate release line.
-2. Đọc migration guide/release notes.
-3. Align hibernate-core, Envers và integration modules.
-4. Xác nhận cache provider hỗ trợ target SPI.
-5. Nâng enhancement plugin và kiểm tra clean build.
-6. Cập nhật namespace/API nếu major version yêu cầu.
-7. Chạy schema validation và migrations trong test DB.
-8. Chạy smoke/integration test từng integration.
-9. Benchmark cache behavior và lazy loading.
-10. Canary deployment và quan sát.
-11. Chỉ sau đó mở rộng rollout.
+1. Lock target JDK/framework and Hibernate release line.
+2. Read migration guides/release notes.
+3. Align `hibernate-core`, Envers, and integration modules.
+4. Confirm the cache provider supports the target SPI.
+5. Upgrade the enhancement plugin and test a clean build.
+6. Update namespaces/APIs if the major version requires it.
+7. Run schema validation and migrations on a test DB.
+8. Run smoke/integration tests per integration.
+9. Benchmark cache behavior and lazy loading.
+10. Canary deployment and observe.
+11. Only then expand rollout.
 
-Nếu một lớp fail, có thể xác định rõ compatibility boundary cần xử lý.
+If one layer fails, you can isolate which compatibility boundary needs attention.
 
-## 50. Cache cluster trong rolling upgrade
+## 50. Cache Clusters in Rolling Upgrades
 
-Rolling upgrade nhạy cảm khi nhiều application versions cùng dùng một distributed cache.
+Rolling upgrades are sensitive when multiple application versions share a distributed cache.
 
 ```text
 Old application node (Hibernate version A)
@@ -1159,63 +1159,63 @@ Old application node (Hibernate version A)
 New application node (Hibernate version B)
 ```
 
-Nếu serialized entry format hoặc provider integration khác nhau, node mới có thể không đọc được entry cũ. Ngược lại node cũ có thể không đọc được entry mới.
+If serialized entry formats or provider integrations differ, new nodes may fail to read old entries, and old nodes may fail to read new entries.
 
-Các lựa chọn:
+Options:
 
-- Không cho mixed-version nodes dùng chung cache regions nếu chưa được hỗ trợ.
-- Tắt/clear cache ở migration boundary.
-- Tách region prefix theo application version.
-- Rollout đồng bộ hoặc blue/green với cache riêng.
-- Warm cache mới sau khi traffic chuyển.
-- Xác nhận provider hỗ trợ rolling upgrades bằng tài liệu và integration tests.
+- Do not allow mixed-version nodes to share cache regions unless supported.
+- Disable/clear cache at the migration boundary.
+- Separate region prefixes by application version.
+- Synchronous rollout or blue/green with separate caches.
+- Warm the new cache after traffic switches.
+- Verify provider support for rolling upgrades via docs and integration tests.
 
-Không dùng production cache làm nơi trao đổi internal Hibernate state giữa hai major versions nếu chưa có compatibility guarantee.
+Do not use a production cache to exchange internal Hibernate state between two major versions without a compatibility guarantee.
 
-## 51. Envers schema migration và rolling deployment
+## 51. Envers Schema Migration and Rolling Deployments
 
-Trong thời gian rollout, app versions cũ/mới có thể cùng ghi audit tables. Một migration không backward-compatible có thể làm version cũ fail.
+During rollout, old and new app versions may write audit tables concurrently. A non-backward-compatible migration can break the old version.
 
-Dùng chiến lược expand-and-contract khi cần:
+Use expand-and-contract when needed:
 
-1. Thêm columns/tables mới tương thích app cũ.
-2. Deploy app version có thể đọc/ghi schema mở rộng.
-3. Migrate historical data nếu cần.
-4. Xác nhận mọi nodes đã nâng.
-5. Chuyển behavior mới.
-6. Chỉ loại bỏ schema cũ ở release sau.
+1. Add new columns/tables compatible with the old app.
+2. Deploy an app version able to read/write the expanded schema.
+3. Migrate historical data if needed.
+4. Confirm all nodes upgraded.
+5. Switch to the new behavior.
+6. Drop legacy schema structures only in a later release.
 
-Đối với audit data, bảo toàn lịch sử quan trọng hơn việc đơn giản hóa DDL. Không truncate hoặc rebuild audit tables để “sửa tương thích” nếu chưa có retention/export/restore plan.
+For audit data, preserving history matters more than simplifying DDL. Do not truncate or rebuild audit tables to "fix compatibility" without a retention/export/restore plan.
 
-## 52. Enhancement output và rolling deployment
+## 52. Enhancement Outputs and Rolling Deployments
 
-Enhanced class files là một phần của application artifact. Không nên để node này chạy class đã enhance với plugin version A, node khác dùng plugin B mà không kiểm soát.
+Enhanced class files are part of the application artifact. Avoid having one node run classes enhanced by plugin version A while another runs plugin B uncontrollably.
 
-Trong CI:
+In CI:
 
-- Build artifact immutable.
+- Build immutable artifacts.
 - Record Hibernate/plugin/JDK versions.
-- Không enhance lại artifact đã được enhance.
-- Không lấy compiled classes từ local developer cache.
-- Kiểm tra checksum/artifact provenance.
-- Deploy đúng cùng artifact đã được test.
-- Khi nâng plugin, rebuild toàn bộ entities và test class outputs.
+- Do not re-enhance already enhanced artifacts.
+- Do not pick up compiled classes from local developer caches.
+- Verify checksums/artifact provenance.
+- Deploy the exact artifact that was tested.
+- When upgrading the plugin, rebuild all entities and test class outputs.
 
-Nếu bytecode enhancement làm thay đổi class shape, không thay một phần class files trong running deployment.
+If bytecode enhancement alters class shapes, do not mix partial class files in a running deployment.
 
-## 53. Dependency locking và reproducible builds
+## 53. Dependency Locking and Reproducible Builds
 
-Gradle dependency locking giúp tránh cùng build file nhưng resolve ra versions khác theo thời điểm hoặc repository metadata.
+Gradle dependency locking prevents the same build file from resolving different versions over time or as repository metadata changes.
 
-Ví dụ lệnh tham khảo:
+Reference command:
 
 ```bash
 ./gradlew dependencies --write-locks
 ```
 
-Cơ chế lock/configuration cụ thể phụ thuộc Gradle setup. Có thể kết hợp dependency verification/checksums và repository allowlists.
+Exact lock/configuration mechanics depend on Gradle setup. Combine with dependency verification/checksums and repository allowlists.
 
-Ghi lại:
+Record:
 
 - Gradle wrapper version.
 - JDK toolchain.
@@ -1226,11 +1226,11 @@ Ghi lại:
 - Container base image.
 - Database migration version.
 
-Reproducible build giúp phân biệt lỗi code với dependency drift.
+Reproducible builds separate code bugs from dependency drift.
 
-## 54. Tránh duplicate class và classloader conflicts
+## 54. Avoiding Duplicate Classes and Classloader Conflicts
 
-Một số môi trường có classloader hierarchy:
+Some environments have a classloader hierarchy:
 
 ```text
 Application classloader
@@ -1242,22 +1242,22 @@ Server/shared classloader
     +-- server Hibernate/JPA modules
 ```
 
-Nếu cả hai cùng cung cấp `org.hibernate.*`, class identity có thể khác dù tên class giống nhau. Provider SPI cast hoặc service loading có thể thất bại.
+If both provide `org.hibernate.*`, class identity can diverge even with identical class names. Provider SPI casts or service loading can fail.
 
-Kiểm tra:
+Check:
 
 - Application server module exclusions/dependencies.
-- Spring Boot executable jar classpath.
+- Spring Boot executable JAR classpath.
 - JCache provider service loader.
-- Thread context classloader khi bootstrap.
-- Shaded jars.
-- OSGi/module path nếu có.
+- Thread context classloader at bootstrap.
+- Shaded JARs.
+- OSGi/module paths if applicable.
 
-Không giải quyết classloader issue bằng cách thêm cùng jar lần nữa. Xác định class được load từ location nào.
+Do not fix classloader errors by adding the same JAR again. Identify which location loads each class.
 
-## 55. Quan sát class origin và provider class khi runtime
+## 55. Observing Class Origins and Provider Classes at Runtime
 
-Trong môi trường chẩn đoán, có thể log code source của class:
+In diagnostic environments, you can log the code source of a class:
 
 ```java
 Class<?> type = org.hibernate.Version.class;
@@ -1269,7 +1269,7 @@ System.out.println(
 );
 ```
 
-Với provider:
+For the provider:
 
 ```java
 System.out.println(
@@ -1277,58 +1277,58 @@ System.out.println(
 );
 ```
 
-Cách lấy RegionFactory cụ thể phụ thuộc bootstrap/API version; không cần truy cập internal service registry chỉ để log nếu có supported management/diagnostics API.
+How `RegionFactory` is retrieved depends on the bootstrap/API version; do not access internal service registries just to log if a supported management/diagnostics API exists.
 
-Mục tiêu là xác nhận jar thực sự được load, không chỉ artifact đã khai báo trong build file.
+The goal is verifying which JAR actually loaded, not just which artifact was declared in the build file.
 
-## 56. Các cảnh báo cần điều tra trước production
+## 56. Warnings to Investigate Before Production
 
-Không bỏ qua:
+Do not ignore:
 
-- Deprecated cache SPI/API.
-- Unsupported region factory.
+- Deprecated cache SPI/API warnings.
+- Unsupported region factory warnings.
 - Cache region creation warnings.
-- Missing timestamps region.
+- Missing timestamps region warnings.
 - Envers audit schema validation warnings.
-- Duplicate revision metadata mapping.
-- Enhancement task skipped/up-to-date bất thường sau clean build.
+- Duplicate revision metadata mappings.
+- Enhancement tasks unexpectedly skipped/up-to-date after a clean build.
 - Class verification errors.
 - Reflection/module access warnings.
 - JDBC metadata/dialect warnings.
 - Mixed Jakarta/Javax classes.
 - Provider serialization exceptions.
 
-Một số warning không làm startup fail nhưng có thể khiến feature fallback hoặc mất behavior dự kiến.
+Some warnings do not fail startup yet cause features to fall back or silently lose intended behavior.
 
-## 57. Kế hoạch rollback
+## 57. Rollback Plan
 
-Một upgrade cần rollback plan cho cả code và persistent state.
+An upgrade requires a rollback plan covering both code and persistent state.
 
 **Cache provider:**
-- Có thể tắt cache hoặc chuyển region namespace không?
-- Cache cluster cũ có còn chạy được với app cũ?
-- Có cần clear serialized entries?
-- Database có đủ capacity khi cache tắt?
+- Can the cache be disabled or switched to a separate region namespace?
+- Can the old cache cluster still run with the old app?
+- Do serialized entries need clearing?
+- Does the database have capacity when the cache is off?
 
 **Envers:**
-- Migration audit schema có backward-compatible không?
-- App cũ có thể đọc schema mới không?
-- Có cần backup/export audit data?
-- Revision numbering/history có được bảo toàn?
+- Is the audit schema migration backward-compatible?
+- Can the old app read the new schema?
+- Is backup/export of audit data needed?
+- Are revision numbering and history preserved?
 
 **Enhancement:**
-- Artifact cũ đã build có thể redeploy không?
-- Có giữ immutable artifact trước upgrade?
-- Có tránh dùng class files enhance dở dang?
-- CI có thể tái tạo artifact cũ không?
+- Can the old pre-built artifact be redeployed?
+- Was an immutable pre-upgrade artifact retained?
+- Are partially enhanced class files avoided?
+- Can CI reproduce the old artifact?
 
-Không rollback code rồi bỏ quên schema/cache state đã thay đổi. Test rollback trên staging trước deployment.
+Do not roll back code and forget altered schema/cache state. Test rollback in staging before deployment.
 
-## 58. Mẫu compatibility record
+## 58. Compatibility Record Template
 
-Duy trì bảng được review cùng mỗi Hibernate upgrade:
+Maintain a table reviewed with every Hibernate upgrade:
 
-| Thành phần | Version thực tế | Supported combination | Evidence |
+| Component | Actual version | Supported combination | Evidence |
 |---|---|---|---|
 | JDK | ... | ... | Vendor support matrix |
 | Gradle/Maven | ... | ... | Plugin compatibility docs |
@@ -1343,87 +1343,87 @@ Duy trì bảng được review cùng mỗi Hibernate upgrade:
 | Enhancement plugin | ... | ... | Plugin release docs |
 | Runtime image | ... | ... | CI/deployment artifact |
 
-Cột Evidence nên chứa link hoặc release note đã kiểm tra, ngày xác minh và người chịu trách nhiệm. Nếu chưa tìm thấy compatibility statement, ghi **unknown/unverified** thay vì tự suy ra “probably works”.
+The Evidence column should contain links or checked release notes, verification date, and responsible owner. If no compatibility statement is found, write **unknown/unverified** instead of guessing "probably works".
 
-## 59. Quy trình xác nhận tương thích trước khi nâng cấp
+## 59. Pre-Upgrade Compatibility Verification Workflow
 
 ```mermaid
 flowchart TD
-    A["Chọn target Hibernate release"] --> B["Chốt JDK + framework + DB"]
-    B --> C["Đối chiếu official compatibility matrices"]
+    A["Choose target Hibernate release"] --> B["Lock JDK + framework + DB"]
+    B --> C["Cross-check official compatibility matrices"]
     C --> D["Align core, Envers, cache integration"]
-    D --> E["Kiểm tra dependency graph/classpath"]
-    E --> F["Nâng enhancement plugin và clean build"]
+    D --> E["Inspect dependency graph/classpath"]
+    E --> F["Upgrade enhancement plugin and clean build"]
     F --> G["Validate schema + migrations"]
     G --> H["Cache provider smoke/integration tests"]
     H --> I["Envers audit/history tests"]
     I --> J["Enhancement behavior tests"]
-    J --> K{"Tất cả integrations pass?"}
-    K -->|Không| L["Khoanh vùng version/SPI/config"]
+    J --> K{"All integrations pass?"}
+    K -->|No| L["Isolate version/SPI/config"]
     L --> C
-    K -->|Có| M["Canary + monitoring + rollback"]
+    K -->|Yes| M["Canary + monitoring + rollback"]
 ```
 
-Không đánh dấu tương thích chỉ vì compile/unit tests pass. Các integrations cần chạy với runtime classpath và DB/provider thực tế.
+Do not mark compatible merely because compile/unit tests pass. Integrations must run against the actual runtime classpath and DB/provider.
 
-## 60. Checklist cache provider
+## 60. Cache Provider Checklist
 
-- Hibernate core version được ghi nhận.
-- Integration artifact version nằm trong supported matrix.
-- Provider version/API được hỗ trợ.
-- RegionFactory class đúng với release.
-- Không có duplicate Hibernate/JCache classes.
-- SessionFactory khởi động và tạo regions.
-- L2 put/hit/miss/eviction hoạt động.
-- Query cache và timestamps invalidation đúng nếu dùng.
-- Concurrency strategies đáp ứng consistency requirements.
-- Serialization và cluster invalidation đã test.
-- Provider outage/restart behavior được xác định.
-- Cache namespace/clear plan có cho rolling upgrade.
-- Cache metrics và alert được cấu hình.
+- Hibernate core version recorded.
+- Integration artifact version within supported matrix.
+- Provider version/API supported.
+- `RegionFactory` class matches the release.
+- No duplicate Hibernate/JCache classes.
+- `SessionFactory` starts and creates regions.
+- L2 put/hit/miss/eviction work.
+- Query cache and timestamps invalidation work if used.
+- Concurrency strategies satisfy consistency requirements.
+- Serialization and cluster invalidation tested.
+- Provider outage/restart behavior defined.
+- Cache namespace/clear plan ready for rolling upgrades.
+- Cache metrics and alerts configured.
 
-## 61. Checklist Envers
+## 61. Envers Checklist
 
-- `hibernate-envers` cùng release line tương thích với core.
-- Module có mặt trong runtime artifact.
-- Jakarta/Javax imports nhất quán.
-- Envers bootstrap/listeners hoạt động.
-- ADD/MOD/DEL behavior đã kiểm tra.
-- Soft-delete semantics được xác nhận theo mapping.
-- Custom revision entity/listener hoạt động.
-- Audit schema được quản lý bằng migration.
-- Historical queries trả đúng snapshots.
-- Rollback không tạo committed history.
-- Native/bulk DML bypass được kiểm soát.
-- Parent/child/collection audit được kiểm thử.
-- Rolling deployment không phá audit schema.
-- Retention/backup policy bảo toàn lịch sử.
+- `hibernate-envers` on the same compatible release line as core.
+- Module present in runtime artifact.
+- Jakarta/Javax imports consistent.
+- Envers bootstrap/listeners work.
+- `ADD`/`MOD`/`DEL` behaviors verified.
+- Soft-delete semantics confirmed per mapping.
+- Custom revision entity/listener work.
+- Audit schema managed by migrations.
+- Historical queries return accurate snapshots.
+- Rollback creates no committed history.
+- Native/bulk DML bypass controlled.
+- Parent/child/collection auditing tested.
+- Rolling deployments do not break audit schemas.
+- Retention/backup policy preserves history.
 
-## 62. Checklist bytecode enhancement
+## 62. Bytecode Enhancement Checklist
 
-- Enhancement plugin version được alignment với ORM release.
-- Gradle/Maven/JDK được hỗ trợ.
-- Plugin execution thực sự nằm trong build lifecycle.
-- Clean CI build tạo enhanced classes.
-- Artifact đóng gói chứa đúng class output.
-- Lazy basic fields được test bằng SQL observation.
-- Lazy to-one/association được test.
-- Dirty tracking được test.
-- Association management được test nếu bật.
-- Test behavior với rollback/serialization.
-- Kotlin/Lombok/generated classes được kiểm tra nếu có.
-- Không enhance lặp hoặc dùng stale compiled output.
-- Runtime classloader nạp đúng artifact.
-- Deployment dùng immutable tested artifact.
+- Enhancement plugin version aligned with ORM release.
+- Gradle/Maven/JDK supported.
+- Plugin execution actually included in build lifecycle.
+- Clean CI build produces enhanced classes.
+- Packaged artifact contains right class outputs.
+- Lazy basic fields tested via SQL observation.
+- Lazy to-one/associations tested.
+- Dirty tracking tested.
+- Association management tested if enabled.
+- Behavior tested with rollback/serialization.
+- Kotlin/Lombok/generated classes tested if present.
+- No double enhancement or stale compiled outputs.
+- Runtime classloader loads the right artifact.
+- Deployment uses an immutable tested artifact.
 
-## 63. Kết luận
+## 63. Conclusion
 
-Kiểm tra tương thích cache provider, Envers và công cụ enhancement cần nhìn Hibernate như một hệ sinh thái integration chứ không chỉ một dependency.
+Verifying compatibility of cache providers, Envers, and enhancement tools requires viewing Hibernate as an integration ecosystem rather than a single dependency.
 
-- **Cache provider** phải tương thích Hibernate cache SPI/RegionFactory, cache API, JDK, serialization và cluster topology. Startup thành công chưa đủ; cần chứng minh hit/miss, invalidation, transaction behavior và rolling-upgrade policy.
-- **Envers** phải được align với Hibernate core release line và Jakarta Persistence stack. Audit tables, revision metadata, custom listeners, soft delete, rollback và historical queries cần được kiểm tra trên schema đã migrate.
-- **Bytecode enhancement** phải chạy bằng plugin/tool tương thích, tạo class files đúng trong clean CI build và được đóng gói/deploy nhất quán. Test lazy loading, dirty tracking và association behavior thay vì chỉ tin task log.
-- **Dependency graph và classpath** phải không có version conflicts, duplicate classes hoặc server-provided Hibernate modules ngoài dự kiến.
-- **Framework, JDK, JDBC driver và database** đều là một phần của compatibility matrix. Không có một version Hibernate độc lập bảo đảm mọi integration sẽ hoạt động.
+- **Cache providers** must be compatible with Hibernate's cache SPI/`RegionFactory`, cache API, JDK, serialization, and cluster topology. Successful startup is not enough; verify hits/misses, invalidation, transaction behavior, and rolling-upgrade policies.
+- **Envers** must be aligned with the Hibernate core release line and Jakarta Persistence stack. Audit tables, revision metadata, custom listeners, soft deletes, rollbacks, and historical queries must be tested on migrated schemas.
+- **Bytecode enhancement** must run via a compatible plugin/tool, produce right class files in clean CI builds, and be packaged/deployed consistently. Test lazy loading, dirty tracking, and association behaviors rather than trusting task logs alone.
+- **Dependency graphs and classpaths** must have zero version conflicts, duplicate classes, or unexpected server-provided Hibernate modules.
+- **Framework, JDK, JDBC driver, and database** are all part of the compatibility matrix. No standalone Hibernate version guarantees every integration will work.
 
-Quy tắc thực hành là ghi nhận version thực tế, đối chiếu tài liệu hỗ trợ chính thức, align các artifacts liên quan, kiểm tra runtime classpath, chạy smoke/integration tests cho từng integration và triển khai canary với rollback rõ ràng. Nếu một combination chưa có bằng chứng tương thích, hãy đánh dấu là chưa xác minh và xử lý trước khi bật rộng. Điều đó giúp nâng Hibernate có thể tái hiện, quan sát và kiểm soát thay vì dựa vào may mắn khi ứng dụng khởi động.
+The practical rule is to record actual versions, cross-check official support docs, align related artifacts, inspect runtime classpaths, run smoke/integration tests for each integration, and deploy via canary with a clear rollback plan. Whenever a combination lacks compatibility evidence, mark it unverified and resolve it before broad rollout. That makes Hibernate upgrades reproducible, observable, and controlled rather than relying on luck at startup.

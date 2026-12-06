@@ -1,225 +1,225 @@
-# Đánh giá scorecard hoặc tiêu chuẩn phần mềm qua plugin hoặc công cụ được chọn
+# Evaluating Scorecards and Software Standards via Selected Plugins or Tools
 
-> **Chương:** Quản trị nền tảng  
-> **Mô-đun:** DEVOPS_BACKSTAGE  
-> **Phạm vi:** xây dựng cách đánh giá mức độ tuân thủ tiêu chuẩn phần mềm của từng Component trong Backstage; lựa chọn plugin hoặc công cụ phù hợp, thu thập bằng chứng, tính điểm, áp dụng quyền truy cập và đưa kết quả vào quy trình cải tiến.
+> **Chapter:** Platform Governance  
+> **Module:** DEVOPS_BACKSTAGE  
+> **Scope:** building a mechanism to evaluate each Component's compliance with software standards in Backstage; selecting an appropriate plugin or external tool, collecting evidence, scoring, enforcing access control, and feeding results into continuous improvement workflows.
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Một developer portal chỉ hữu ích khi thông tin trong Software Catalog giúp đội ngũ đưa ra quyết định. Catalog cho biết service nào tồn tại, ai sở hữu, thuộc System nào và tài liệu nằm ở đâu. Tuy nhiên, metadata đầy đủ chưa chứng minh service có kiểm thử, bảo mật, quan sát, backup hay quy trình vận hành đạt chuẩn.
+A developer portal is only useful when information in the Software Catalog helps teams make decisions. The Catalog reveals which services exist, who owns them, which System they belong to, and where documentation lives. However, complete metadata alone does not prove a service meets testing, security, observability, backup, or operational standards.
 
-Scorecard biến các tiêu chuẩn nền tảng thành những kiểm tra có thể quan sát. Người dùng có thể xem một Component đang đáp ứng yêu cầu nào, thiếu bằng chứng nào, mức độ quan trọng ra sao và cần làm gì tiếp theo.
+Scorecards turn platform standards into observable checks. Users can inspect which requirements a Component meets, which evidence is missing, how severe the gap is, and what action to take next.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt scorecard, software standard, policy gate và dashboard trạng thái.
-2. Chọn plugin Backstage hoặc công cụ ngoài dựa trên nguồn dữ liệu, khả năng mở rộng, quyền truy cập và chi phí vận hành.
-3. Xác định tiêu chí có thể đo, nguồn sự thật, bằng chứng, chủ sở hữu và chu kỳ cập nhật.
-4. Thiết kế cách tính điểm có trọng số nhưng không để điểm trung bình che giấu lỗi nghiêm trọng.
-5. Tích hợp kết quả từ Catalog, CI/CD, kiểm thử, security scanner, TechDocs và observability.
-6. Hiển thị kết quả đúng Component và đúng người dùng, bảo vệ thông tin nhạy cảm.
-7. Quản lý exception có lý do, người phê duyệt, thời hạn và kế hoạch khắc phục.
-8. Dùng scorecard để ưu tiên cải tiến và theo dõi xu hướng theo thời gian.
+1. Distinguish scorecards, software standards, policy gates, and status dashboards.
+2. Select Backstage plugins or external tools based on data sources, extensibility, access control, and operating cost.
+3. Define measurable criteria, sources of truth, evidence, owners, and update cadences.
+4. Design weighted scoring models without allowing averages to mask critical failures.
+5. Integrate results from the Catalog, CI/CD, testing, security scanners, TechDocs, and observability.
+6. Surface results on the right Components and to authorized users while protecting sensitive data.
+7. Manage exceptions with rationale, approvers, expiries, and remediation plans.
+8. Use scorecards to prioritize improvements and track trends over time.
 
-### 1.1. Scorecard giải quyết vấn đề gì?
+### 1.1. What Problem Do Scorecards Solve?
 
-Giả sử tổ chức có hàng trăm service. Mỗi đội có thể dùng cách khác nhau để mô tả owner, kiểm thử, scan lỗ hổng, dashboard, runbook và quy trình release. Platform team cần trả lời các câu hỏi:
+Suppose an organization operates hundreds of services. Teams may use different practices for ownership, testing, vulnerability scanning, dashboards, runbooks, and release workflows. The platform team needs to answer:
 
-- Service nào chưa có owner rõ ràng?
-- Component production nào chưa có tài liệu vận hành?
-- Pipeline nào chưa thực hiện kiểm tra bảo mật bắt buộc?
-- Service nào không có tín hiệu sức khỏe hoặc alert?
-- Bằng chứng nào đã quá hạn hoặc không còn gắn với release hiện tại?
-- Đội nào cần hỗ trợ trước khi áp dụng một tiêu chuẩn mới?
+- Which services lack clear ownership?
+- Which production Components lack operational documentation?
+- Which pipelines skip mandatory security checks?
+- Which services lack health signals or alerts?
+- Which evidence has expired or no longer maps to the current release?
+- Which teams need support before a new standard is enforced?
 
-Scorecard tổng hợp các câu trả lời theo một bộ tiêu chí thống nhất. Nó giúp nhìn thấy khoảng trống và hành động cải thiện; nó không thay thế đánh giá kỹ thuật chuyên sâu, review bảo mật hoặc quyết định của người chịu trách nhiệm.
+Scorecards aggregate these answers against a unified set of criteria. They surface gaps and improvement actions; they do not replace deep technical reviews, security assessments, or accountable owners' decisions.
 
-### 1.2. Phân biệt bốn khái niệm
+### 1.2. Distinguishing Four Concepts
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 |---|---|---|
-| Software standard | Mô tả điều kiện tổ chức mong đợi | Production service phải có owner, runbook và CI |
-| Scorecard | Đo mức đáp ứng tiêu chuẩn bằng evidence | 7/9 tiêu chí đạt, còn thiếu backup evidence |
-| Policy gate | Quyết định có cho phép hành động hay không | Không release khi còn Critical vulnerability chưa xử lý |
-| Dashboard | Hiển thị trạng thái, xu hướng và phân bố | Tỷ lệ service đạt chuẩn theo System hoặc Group |
+| Software standard | Describes organizational expectations | Production services must have an owner, runbook, and CI |
+| Scorecard | Measures compliance using evidence | 7/9 criteria met; backup evidence missing |
+| Policy gate | Decides whether to allow an action | Block release while unresolved Critical vulnerabilities exist |
+| Dashboard | Displays status, trends, and distributions | Compliance rate by System or Group |
 
-Một Component có thể đạt điểm tổng cao nhưng vẫn không được phép release nếu vi phạm một hard gate. Điểm scorecard dùng để đánh giá tổng thể; policy gate dùng để chặn một hành động cụ thể theo rủi ro.
+A Component may achieve a high overall score yet remain blocked from releasing if it violates a hard gate. Scorecard scores provide holistic evaluation; policy gates block specific actions based on risk.
 
-## 2. Xác định phạm vi và đối tượng đánh giá
+## 2. Defining Evaluation Scope and Targets
 
-Trước khi chọn plugin, quyết định chính xác scorecard đánh giá loại tài nguyên nào và ở thời điểm nào.
+Before choosing a plugin, decide precisely which assets the scorecard evaluates and at what points in time.
 
-### 2.1. Chọn loại entity
+### 2.1. Selecting Entity Kinds
 
-Backstage Software Catalog thường quản lý các entity như:
+The Backstage Software Catalog commonly manages entities such as:
 
-- **Component:** service, website, library hoặc ứng dụng.
-- **API:** giao diện mà Component cung cấp.
-- **System:** nhóm các Component và API cùng phục vụ một năng lực.
-- **Resource:** database, queue, bucket hoặc tài nguyên hạ tầng.
-- **Group/User:** đội và danh tính chịu trách nhiệm.
+- **Component:** services, websites, libraries, or applications.
+- **API:** interfaces exposed by Components.
+- **System:** groups of Components and APIs serving a capability.
+- **Resource:** databases, queues, buckets, or infrastructure resources.
+- **Group/User:** accountable teams and identities.
 
-Không áp dụng cùng một checklist cho mọi kind. Ví dụ, tiêu chí deployment và on-call phù hợp với production service; một library dùng chung có thể cần kiểm tra versioning, release process và ownership nhưng không cần runtime dashboard.
+Do not apply the same checklist to every kind. For instance, deployment and on-call criteria fit production services; a shared library may require versioning, release process, and ownership checks without needing a runtime dashboard.
 
-Xác định applicability theo kind, type, lifecycle, criticality hoặc metadata đã được tổ chức chuẩn hóa. Không dùng điều kiện mơ hồ như “service quan trọng” nếu không có field hoặc quy tắc xác định.
+Determine applicability by kind, type, lifecycle, criticality, or standardized organizational metadata. Avoid vague conditions like "important service" unless backed by explicit fields or deterministic rules.
 
-### 2.2. Chia profile theo mức độ rủi ro
+### 2.2. Segmenting Profiles by Risk Level
 
-Ví dụ:
+Example:
 
-| Profile | Đối tượng | Nhóm yêu cầu |
+| Profile | Target | Requirement set |
 |---|---|---|
-| Prototype | Thử nghiệm, chưa phục vụ production | Owner, repository, cách liên hệ |
-| Standard service | Service đang phát triển hoặc vận hành thông thường | Catalog, CI, test, docs, observability |
-| Production critical | Service ảnh hưởng nghiệp vụ quan trọng | Toàn bộ standard service và security, SLO, backup, restore, incident readiness |
-| Shared library | Package được nhiều Component sử dụng | Owner, versioning, release, dependency/security, docs |
+| Prototype | Experimental, not serving production | Owner, repository, contact channel |
+| Standard service | Active development or routine operations | Catalog, CI, tests, docs, observability |
+| Production critical | Business-critical services | All standard service checks plus security, SLOs, backup, restore, incident readiness |
+| Shared library | Packages consumed by multiple Components | Owner, versioning, releases, dependencies/security, docs |
 
-Profile là policy của tổ chức, không phải thuộc tính tự động của Backstage. Cần định nghĩa ai được phép gán profile, cách review và lịch sử thay đổi.
+Profiles are organizational policies, not automatic Backstage attributes. Define who can assign profiles, review procedures, and change history.
 
-### 2.3. Chọn phạm vi thời gian
+### 2.3. Selecting Time Scope
 
-Scorecard có thể phản ánh:
+Scorecards can reflect:
 
-- **Snapshot hiện tại:** trạng thái mới nhất của một Component.
-- **Trạng thái tại release:** bằng chứng gắn với commit/image digest.
-- **Xu hướng:** điểm và các tiêu chí thay đổi qua ngày/tuần/tháng.
-- **Portfolio view:** tổng hợp theo Group, System hoặc profile.
+- **Current snapshot:** the latest state of a Component.
+- **Release-time state:** evidence bound to a commit/image digest.
+- **Trends:** scores and criteria changing across days/weeks/months.
+- **Portfolio view:** aggregations by Group, System, or profile.
 
-Không trộn bằng chứng từ các thời điểm khác nhau mà không ghi timestamp. Một scan bảo mật của commit cũ không chứng minh image đang chạy hiện tại đã được scan.
+Never mix evidence from different timestamps without recording timestamps. A security scan on an older commit does not prove the currently running image has been scanned.
 
-## 3. Xác định tiêu chuẩn và tiêu chí có thể kiểm tra
+## 3. Defining Verifiable Standards and Criteria
 
-Tiêu chuẩn tốt phải diễn đạt được điều kiện, cách xác minh, nguồn dữ liệu và hành động khi không đạt.
+Good standards specify the condition, verification method, data source, and remediation action on failure.
 
-### 3.1. Nhóm tiêu chuẩn tham khảo
+### 3.1. Reference Standard Categories
 
-| Nhóm | Tiêu chí ví dụ | Nguồn evidence |
+| Category | Example criteria | Evidence source |
 |---|---|---|
-| Ownership & Catalog | Có owner hợp lệ, System, lifecycle và metadata bắt buộc | Software Catalog |
-| Documentation | Có TechDocs, runbook và hướng dẫn hỗ trợ | TechDocs/repository |
-| CI/CD | Có pipeline chuẩn và lần chạy gần nhất đạt | CI provider |
-| Quality | Có unit/integration test và quality threshold | CI/test report/quality tool |
-| Security | Có dependency scan, SAST và xử lý finding nghiêm trọng | SAST/SCA/container scanner |
-| Supply chain | Artifact có provenance, SBOM và quy trình ký phù hợp | Build platform/registry |
-| Operations | Có dashboard, alert, log và trace cần thiết | Observability platform |
-| Reliability | Có SLO, backup/restore evidence và runbook sự cố | SLO/backup/incident tools |
-| Release | Có quy trình promotion, approval và rollback | CD/GitOps platform |
-| Access | Quyền repository, deployment và portal theo nguyên tắc least privilege | SCM/IAM/audit system |
+| Ownership & Catalog | Valid owner, System, lifecycle, and required metadata | Software Catalog |
+| Documentation | TechDocs, runbooks, and support guides | TechDocs/repository |
+| CI/CD | Standard pipeline exists and latest run passed | CI provider |
+| Quality | Unit/integration tests and quality thresholds met | CI/test reports/quality tools |
+| Security | Dependency scans, SAST, and critical findings resolved | SAST/SCA/container scanners |
+| Supply chain | Artifact provenance, SBOM, and appropriate signing | Build platform/registry |
+| Operations | Required dashboards, alerts, logs, and traces | Observability platform |
+| Reliability | SLOs, backup/restore evidence, and incident runbooks | SLO/backup/incident tools |
+| Release | Promotion workflow, approvals, and rollback procedures | CD/GitOps platform |
+| Access | Repository, deployment, and portal permissions follow least privilege | SCM/IAM/audit systems |
 
-Không bắt buộc mọi Component phải đáp ứng tất cả tiêu chí. Dùng profile và applicability để tránh chấm sai đối tượng.
+Not every Component needs to meet every criterion. Use profiles and applicability rules to avoid evaluating targets unfairly.
 
-### 3.2. Viết tiêu chí theo cấu trúc rõ ràng
+### 3.2. Writing Well-Structured Criteria
 
-Mỗi tiêu chí nên trả lời:
+Each criterion should answer:
 
-1. **What:** điều kiện cần đạt là gì?
-2. **Why:** rủi ro hoặc giá trị nào được kiểm soát?
-3. **Scope:** áp dụng cho loại entity/profile nào?
-4. **Source:** hệ thống nào là nguồn sự thật?
-5. **Evidence:** dữ liệu nào chứng minh đạt?
-6. **Freshness:** bằng chứng có hiệu lực trong bao lâu?
-7. **Evaluation:** phép kiểm tra và ngưỡng là gì?
-8. **Severity:** ảnh hưởng nếu không đạt?
-9. **Owner:** ai xử lý khi fail?
-10. **Remediation:** bước tiếp theo là gì?
+1. **What:** what condition must be satisfied?
+2. **Why:** which risk or value is governed?
+3. **Scope:** which entity types/profiles does it apply to?
+4. **Source:** which system is the source of truth?
+5. **Evidence:** what data proves compliance?
+6. **Freshness:** how long is the evidence valid?
+7. **Evaluation:** what is the check logic and threshold?
+8. **Severity:** what is the impact if unmet?
+9. **Owner:** who resolves failures?
+10. **Remediation:** what is the next step?
 
-Ví dụ tiêu chí “có owner” chưa đủ nếu chỉ kiểm tra chuỗi `spec.owner` không rỗng. Cần xác nhận entity reference phân giải tới Group/User tồn tại, có owner chịu trách nhiệm và metadata không trỏ tới một nhóm đã ngừng hoạt động.
+For example, a "has owner" criterion is insufficient if it only checks that `spec.owner` is non-empty. It must confirm the entity reference resolves to an existing Group/User, has an accountable owner, and does not point to an inactive team.
 
-### 3.3. Tránh tiêu chí không đo được
+### 3.3. Avoiding Unmeasurable Criteria
 
-Các câu như “code tốt”, “service an toàn”, “tài liệu đầy đủ” không thể tự động chấm nếu không định nghĩa phép kiểm tra.
+Phrases like "good code," "secure service," or "complete docs" cannot be evaluated automatically without explicit checks.
 
-Chuyển thành điều kiện có thể xác minh:
+Translate them into verifiable conditions:
 
-- “Code tốt” → test suite bắt buộc pass, quality threshold do tổ chức chọn được đáp ứng.
-- “Service an toàn” → scan của release hiện tại không có finding vượt severity gate chưa được chấp nhận.
-- “Có tài liệu” → entity có TechDocs reference hợp lệ và trang runbook được publish, truy cập được bởi nhóm vận hành.
-- “Có monitoring” → dashboard và alert được liên kết, có dữ liệu trong cửa sổ gần nhất.
-- “Có backup” → có bản backup thành công và bằng chứng restore drill còn hiệu lực.
+- "Good code" → required test suite passes, and organization-chosen quality thresholds are met.
+- "Secure service" → scan of the current release has no unaccepted findings exceeding the severity gate.
+- "Has documentation" → entity has a valid TechDocs reference and a published runbook accessible by operations.
+- "Has monitoring" → dashboards and alerts are linked and contain data within the recent window.
+- "Has backups" → successful backup exists and restore drill evidence is still valid.
 
-Không đặt ngưỡng phần trăm coverage hoặc tuổi bằng chứng theo một con số phổ quát. Chọn ngưỡng theo rủi ro, SLO và chính sách nội bộ, sau đó ghi rõ trong phiên bản tiêu chuẩn.
+Do not hard-code universal coverage percentages or evidence ages. Select thresholds based on risk, SLOs, and internal policies, and document them in the standard's version.
 
-### 3.4. Kết hợp Software Templates để ngăn lỗi từ đầu
+### 3.4. Combining Software Templates to Prevent Errors Upfront
 
-Software Templates/Scaffolder là cơ chế tạo service theo skeleton và quy ước của nền tảng. Template có thể cung cấp sẵn catalog descriptor, owner field, cấu trúc TechDocs, pipeline, test workflow và các file cấu hình chuẩn. Đây là kiểm soát phòng ngừa: giúp Component mới bắt đầu đúng chuẩn ngay khi được tạo.
+Software Templates/Scaffolder provide a mechanism to generate services using platform skeletons and conventions. Templates can pre-populate catalog descriptors, owner fields, TechDocs structure, pipelines, test workflows, and standard config files. This is a preventive control: helping new Components start compliant when created.
 
-Scorecard là kiểm soát phát hiện: nó xác minh trạng thái thực tế sau khi repository được tạo và trong suốt vòng đời. Không nên chỉ chấm PASS vì một Component từng được tạo từ template. Template có thể đã lỗi thời hoặc repository đã thay đổi sau đó. Evidence nên kiểm tra kết quả hiện tại, ví dụ owner resolve được, pipeline tồn tại, TechDocs build thành công và policy file còn hiệu lực.
+Scorecards are a detective control: they verify actual state after repository creation and throughout the lifecycle. Never mark a check PASS solely because a Component was originally scaffolded from a template. The template may have become outdated or the repository may have drifted since. Evidence should validate current reality—for example, that the owner resolves, the pipeline exists, TechDocs builds cleanly, and policy files remain valid.
 
-Có thể ghi template ID/version vào metadata hoặc build provenance nếu tổ chức cần truy vết. Annotation riêng của tổ chức phải được đặt namespace riêng và validate; không coi đó là annotation mặc định của Backstage. Với service cũ không sinh từ template, áp dụng cùng tiêu chí đầu ra và có thể lập lộ trình migration thay vì tự động đánh FAIL chỉ vì thiếu template provenance.
+You can record template ID/version in metadata or build provenance for traceability. Organization-specific annotations must use a private namespace and be validated; do not treat them as built-in Backstage annotations. For legacy services not created from templates, apply the same outcome criteria and offer a migration path rather than automatically failing them for lacking template provenance.
 
-## 4. Lựa chọn plugin hoặc công cụ đánh giá
+## 4. Choosing Evaluation Plugins or Tools
 
-Có ba hướng phổ biến. Chúng có thể kết hợp, nhưng cần xác định một nguồn chịu trách nhiệm cho mỗi loại fact.
+Three common approaches exist. They can be combined, provided each fact type has a single authoritative source.
 
-### 4.1. Plugin Tech Insights trong hệ sinh thái Backstage
+### 4.1. Tech Insights Plugin in the Backstage Ecosystem
 
-Tech Insights là một lựa chọn trong hệ sinh thái cộng đồng Backstage để thu thập facts và hiển thị các checks/scorecards trên entity. Mô hình khái niệm thường gồm:
+Tech Insights is an option in the Backstage community ecosystem for collecting facts and displaying checks/scorecards on entities. Its conceptual model typically consists of:
 
-- **Fact retriever:** lấy dữ liệu từ Catalog hoặc hệ thống tích hợp.
-- **Fact:** giá trị đã thu thập, có ngữ cảnh entity và thời điểm.
-- **Check:** quy tắc đánh giá fact theo điều kiện.
-- **Scorecard/check result:** kết quả kiểm tra gắn với entity.
-- **Frontend plugin:** hiển thị trạng thái và thông tin giúp người dùng xử lý.
+- **Fact retriever:** collects data from the Catalog or integrated systems.
+- **Fact:** collected value with entity context and timestamp.
+- **Check:** rule evaluating a fact against conditions.
+- **Scorecard/check result:** check outcome tied to an entity.
+- **Frontend plugin:** displays status and actionable details for users.
 
-Phù hợp khi tổ chức muốn trải nghiệm đánh giá nằm ngay trong portal và có thể viết retriever/check cho nguồn dữ liệu riêng.
+This fits well when an organization wants evaluation integrated directly in the portal and can write retrievers/checks for its own data sources.
 
-Trước khi chọn, kiểm tra phiên bản package, backend/frontend API, cách đăng ký retriever, cách lưu kết quả và khả năng tương thích với phiên bản Backstage đang triển khai. Plugin cộng đồng có thể thay đổi API theo release; không sao chép cấu hình từ một phiên bản khác mà chưa kiểm chứng.
+Before adopting, verify package versions, backend/frontend APIs, retriever registration, result persistence, and compatibility with your deployed Backstage version. Community plugins can change APIs between releases; never copy configuration from a different version without verification.
 
-### 4.2. Tự xây dựng plugin hoặc service scorecard
+### 4.2. Building a Custom Plugin or Scorecard Service
 
-Chọn hướng custom khi:
+Choose a custom approach when:
 
-- Tiêu chuẩn nghiệp vụ đặc thù.
-- Cần workflow exception hoặc approval riêng.
-- Có nhiều nguồn dữ liệu không được plugin hiện có hỗ trợ.
-- Cần logic đánh giá theo System, tenant hoặc profile phức tạp.
-- Cần kiểm soát chặt cách lưu evidence, audit và quyền truy cập.
+- Business standards are highly specialized.
+- Custom exception or approval workflows are required.
+- Multiple data sources are unsupported by existing plugins.
+- Complex evaluation logic across Systems, tenants, or profiles is needed.
+- Strict control over evidence storage, auditing, and access control is required.
 
-Kiến trúc nên tách phần thu thập dữ liệu, chuẩn hóa fact, đánh giá policy và hiển thị UI. Tránh nhúng toàn bộ logic vào React component hoặc gọi trực tiếp các hệ thống ngoài từ browser.
+Separate data collection, fact normalization, policy evaluation, and UI rendering in the architecture. Avoid embedding evaluation logic inside React components or calling external systems directly from the browser.
 
-### 4.3. Dùng công cụ chuyên biệt bên ngoài
+### 4.3. Using Specialized External Tools
 
-Một số tiêu chí được đánh giá tốt hơn bởi công cụ chuyên dụng:
+Certain criteria are better evaluated by dedicated tools:
 
-| Nhu cầu | Nhóm công cụ có thể dùng |
+| Need | Tool categories |
 |---|---|
-| Code quality và coverage | SonarQube hoặc quality platform tương đương |
-| SAST/SCA và vulnerability | Snyk, GitHub/GitLab security hoặc scanner được tổ chức chọn |
-| Supply-chain posture | SBOM, provenance, signing và OpenSSF Scorecard cho repository phù hợp |
-| CI/CD | GitHub Actions, GitLab CI, Jenkins hoặc nền tảng build nội bộ |
-| Kubernetes/IaC policy | OPA/Conftest, policy engine hoặc admission controller |
-| Observability/SLO | Prometheus/Grafana hoặc nền tảng observability hiện có |
-| Backup/restore | Hệ thống backup, database platform và kết quả restore drill |
+| Code quality and coverage | SonarQube or equivalent quality platforms |
+| SAST/SCA and vulnerabilities | Snyk, GitHub/GitLab security, or organization-chosen scanners |
+| Supply-chain posture | SBOM, provenance, signing, and OpenSSF Scorecard for applicable repos |
+| CI/CD | GitHub Actions, GitLab CI, Jenkins, or internal build platforms |
+| Kubernetes/IaC policies | OPA/Conftest, policy engines, or admission controllers |
+| Observability/SLOs | Prometheus/Grafana or existing observability platforms |
+| Backup/restore | Backup systems, database platforms, and restore drill records |
 
-Backstage có thể hiển thị trạng thái hoặc liên kết tới công cụ nguồn. Không nên viết lại logic chuyên môn của scanner trong plugin nếu công cụ nguồn đã cung cấp kết quả đáng tin cậy và có API phù hợp.
+Backstage can surface statuses or link out to authoritative tools. Do not re-implement scanner domain logic inside a plugin when the source tool already produces reliable results with a suitable API.
 
-### 4.4. Ma trận lựa chọn
+### 4.4. Selection Matrix
 
-| Tiêu chí lựa chọn | Tech Insights/plugin | Custom plugin/service | Công cụ ngoài |
+| Selection criterion | Tech Insights/plugin | Custom plugin/service | External tool |
 |---|---|---|---|
-| Trải nghiệm ngay trong Catalog | Tốt khi tương thích | Có thể thiết kế theo nhu cầu | Cần tích hợp UI/link/API |
-| Tiêu chuẩn riêng | Qua retriever/check phù hợp | Linh hoạt cao | Tùy API/export |
-| Nguồn dữ liệu chuyên môn | Cần adapter | Cần adapter | Thường có sẵn |
-| Vận hành | Theo vòng đời plugin | Đội platform chịu trách nhiệm | Theo vendor/tool |
-| Workflow exception | Phụ thuộc khả năng plugin | Có thể tùy biến | Có thể có sẵn |
-| Audit/permission | Phải xác minh implementation | Chủ động thiết kế | Phụ thuộc tool và integration |
-| Chi phí | Công sức tích hợp/vận hành | Chi phí phát triển và bảo trì | License, hạ tầng và tích hợp |
+| Native Catalog experience | Strong when compatible | Tailored to needs | Requires UI/link/API integration |
+| Custom standards | Via suitable retrievers/checks | High flexibility | Depends on API/export |
+| Specialized data sources | Needs adapters | Needs adapters | Often built-in |
+| Operations | Follows plugin lifecycle | Owned by platform team | Per vendor/tool |
+| Exception workflows | Depends on plugin support | Fully customizable | May be built-in |
+| Audit/permissions | Must verify implementation | Proactive design | Depends on tool and integration |
+| Cost | Integration/ops effort | Development and maintenance cost | Licensing, infra, and integration |
 
-### 4.5. Câu hỏi trước khi quyết định
+### 4.5. Questions Before Deciding
 
-- Có thể lấy fact theo entity ref ổn định không?
-- API có hỗ trợ service account quyền chỉ đọc không?
-- Dữ liệu có timestamp, commit, image digest hoặc release ID không?
-- Có thể phân biệt FAIL với UNKNOWN và lỗi thu thập không?
-- Có hỗ trợ phân quyền theo user/group/resource không?
-- Có thể giới hạn tần suất gọi API và xử lý rate limit không?
-- Có cách lưu audit trail và lịch sử thay đổi policy không?
-- Có thể export hoặc thay công cụ mà không mất dữ liệu chuẩn hóa không?
-- Ai chịu trách nhiệm cập nhật adapter khi API bên ngoài đổi?
+- Can facts be retrieved against stable entity references?
+- Do APIs support read-only service accounts?
+- Does the data include timestamps, commits, image digests, or release IDs?
+- Can FAIL be distinguished from UNKNOWN and collection errors?
+- Are permissions enforced by user/group/resource?
+- Can API call frequency and rate limits be controlled?
+- Can audit trails and policy change histories be preserved?
+- Can standardized data be exported or migrated if tools change?
+- Who maintains adapters when external APIs change?
 
-## 5. Thiết kế kiến trúc dữ liệu scorecard
+## 5. Designing Scorecard Data Architecture
 
-Dùng một luồng thống nhất để kết quả có thể so sánh giữa các nguồn.
+Use a unified data flow so results remain comparable across sources.
 
 ~~~text
 Backstage Software Catalog
@@ -250,24 +250,24 @@ Backstage Software Catalog
           |
           +------ Backstage entity page
           +------ Portfolio dashboard
-          +------ CI/CD policy gate (nếu được cấu hình)
+          +------ CI/CD policy gate (if configured)
           +------ Remediation workflow
 ~~~
 
-### 5.1. Dùng entity reference làm khóa liên kết
+### 5.1. Using Entity References as the Join Key
 
-Mỗi fact cần gắn với một định danh Catalog ổn định, thường là entity reference gồm kind, namespace và name. Không liên kết chỉ bằng tên hiển thị vì tên có thể trùng hoặc thay đổi.
+Every fact must bind to a stable Catalog identifier, typically an entity reference comprising kind, namespace, and name. Never join solely on display names, as they can collide or change.
 
-Nếu dữ liệu ngoài dùng repository slug, project ID hoặc cloud resource ID, lưu mapping có kiểm soát tới entity ref. Catalog annotation có thể hỗ trợ mapping, nhưng annotation cần được chuẩn hóa và validate.
+If external systems use repository slugs, project IDs, or cloud resource IDs, maintain a governed mapping to `entityRef`. Catalog annotations can support mapping, provided annotations are standardized and validated.
 
-Ví dụ metadata Component:
+Example Component metadata:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: orders-api
-  description: API xử lý đơn hàng
+  description: API for processing orders
   annotations:
     github.com/project-slug: acme-platform/orders-api
     backstage.io/techdocs-ref: dir:.
@@ -279,115 +279,115 @@ spec:
   system: commerce
 ~~~
 
-Trong ví dụ, `acme.io/scorecard-profile` là annotation riêng của tổ chức, không phải annotation mặc định của Backstage. SCM annotation phải khớp integration đang dùng. Owner và System cần trỏ tới entity hợp lệ.
+In this example, `acme.io/scorecard-profile` is an organization-specific annotation, not a default Backstage annotation. SCM annotations must match the active integration. Owner and System must point to valid entities.
 
-### 5.2. Chuẩn hóa fact
+### 5.2. Normalizing Facts
 
-Một fact nên có ít nhất:
+A fact should contain at least:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| entityRef | Component/API/System được đánh giá |
-| factId | Tên fact ổn định |
-| value | Giá trị hoặc trạng thái có kiểu |
-| source | Hệ thống nguồn |
-| collectedAt | Thời điểm thu thập |
-| validUntil | Hạn hiệu lực nếu có |
-| sourceVersion | Commit, build, scan hoặc release ID |
-| evidenceRef | Link hoặc ID tới bằng chứng |
-| collectorVersion | Phiên bản adapter/retriever |
-| error | Lỗi thu thập đã chuẩn hóa, không chứa secret |
+| entityRef | Evaluated Component/API/System |
+| factId | Stable fact name |
+| value | Typed value or state |
+| source | Source system |
+| collectedAt | Collection timestamp |
+| validUntil | Expiration timestamp if applicable |
+| sourceVersion | Commit, build, scan, or release ID |
+| evidenceRef | Link or ID to supporting evidence |
+| collectorVersion | Adapter/retriever version |
+| error | Normalized collection error, free of secrets |
 
-Không chỉ lưu boolean. Ví dụ fact `criticalVulnerabilityCount` cần giữ số lượng, severity policy, scan ID và thời điểm scan để người đọc hiểu vì sao check fail.
+Do not store booleans alone. For example, a `criticalVulnerabilityCount` fact should retain the count, severity policy, scan ID, and scan timestamp so readers understand why a check failed.
 
-### 5.3. Phân biệt trạng thái
+### 5.3. Distinguishing Statuses
 
-Dùng các trạng thái rõ ràng:
+Use explicit statuses:
 
-- **PASS:** có evidence mới, phép kiểm tra đạt.
-- **FAIL:** evidence hợp lệ cho thấy điều kiện không đạt.
-- **UNKNOWN:** thiếu dữ liệu, lỗi truy vấn, evidence quá hạn hoặc nguồn chưa sẵn sàng.
-- **NOT_APPLICABLE:** tiêu chí không áp dụng cho profile/entity này theo quy tắc đã định nghĩa.
-- **EXEMPT:** có exception được phê duyệt và còn hiệu lực.
+- **PASS:** fresh evidence confirms the check passed.
+- **FAIL:** valid evidence shows the condition is unmet.
+- **UNKNOWN:** missing data, query failure, expired evidence, or unavailable source.
+- **NOT_APPLICABLE:** criterion does not apply to this profile/entity under defined rules.
+- **EXEMPT:** an approved, non-expired exception is active.
 
-Không biến lỗi API thành FAIL của service. Nếu scanner không truy cập được, kết quả là UNKNOWN/collection error; nếu scanner chạy thành công và phát hiện vi phạm, đó là FAIL.
+Never turn an API error into a service FAIL. If the scanner is unreachable, the status is UNKNOWN/collection error; if the scanner runs successfully and reports violations, the status is FAIL.
 
-## 6. Xây dựng bộ tiêu chí và trọng số
+## 6. Building Criteria and Weights
 
-### 6.1. Ví dụ profile production service
+### 6.1. Example Production Service Profile
 
-Bảng dưới là ví dụ để bắt đầu thảo luận. Trọng số, ngưỡng và hard gate cần được điều chỉnh theo chính sách tổ chức.
+The table below is a discussion starter. Weights, thresholds, and hard gates must be tailored to organizational policy.
 
-| ID | Tiêu chí | Trọng số | Mức độ | Nguồn |
+| ID | Criterion | Weight | Severity | Source |
 |---|---|---:|---|---|
-| C01 | Owner tồn tại và resolve được | 10 | Critical | Catalog |
-| C02 | TechDocs/runbook được publish | 10 | High | TechDocs |
-| C03 | Pipeline chuẩn chạy thành công gần nhất | 10 | High | CI/CD |
-| C04 | Test suite bắt buộc đạt | 10 | High | CI/test report |
-| C05 | Không có Critical finding chưa xử lý | 20 | Critical gate | Security scanner |
-| C06 | Artifact có SBOM/provenance theo policy | 10 | High | Build/registry |
-| C07 | Dashboard và alert liên kết hợp lệ | 10 | High | Observability |
-| C08 | SLO hoặc health objective được khai báo | 5 | Medium | SLO platform |
-| C09 | Backup/restore evidence còn hiệu lực | 10 | Critical với profile phù hợp | Backup platform |
-| C10 | Quy trình release/rollback có tài liệu | 5 | Medium | CI/CD/TechDocs |
+| C01 | Owner exists and resolves | 10 | Critical | Catalog |
+| C02 | TechDocs/runbook published | 10 | High | TechDocs |
+| C03 | Latest standard pipeline succeeded | 10 | High | CI/CD |
+| C04 | Required test suite passed | 10 | High | CI/test reports |
+| C05 | No unresolved Critical findings | 20 | Critical gate | Security scanner |
+| C06 | Artifact has SBOM/provenance per policy | 10 | High | Build/registry |
+| C07 | Valid dashboard and alert links | 10 | High | Observability |
+| C08 | SLO or health objective declared | 5 | Medium | SLO platform |
+| C09 | Valid backup/restore evidence | 10 | Critical for applicable profiles | Backup platform |
+| C10 | Release/rollback process documented | 5 | Medium | CI/CD/TechDocs |
 
-Tổng trọng số ví dụ là 100. Với library hoặc prototype, profile có thể bỏ qua tiêu chí runtime/backup theo applicability đã phê duyệt.
+The example weights total 100. For libraries or prototypes, profiles may exclude runtime/backup criteria per approved applicability rules.
 
-### 6.2. Mô hình tính điểm
+### 6.2. Scoring Model
 
-Một mô hình đơn giản:
+A simple model:
 
 \[
 Score = 100 \times
-\frac{\sum weight_i \text{ của tiêu chí PASS}}
-{\sum weight_i \text{ của mọi tiêu chí áp dụng}}
+\frac{\sum weight_i \text{ of PASS criteria}}
+{\sum weight_i \text{ of all applicable criteria}}
 \]
 
-- FAIL không được cộng điểm.
-- UNKNOWN vẫn nằm trong mẫu số và không được tính như PASS; đồng thời hiển thị riêng số tiêu chí chưa có evidence.
-- NOT_APPLICABLE chỉ được loại khỏi mẫu số khi quy tắc profile cho phép.
-- EXEMPT chỉ được xử lý theo chính sách exception; phải hiển thị riêng để người xem không nhầm với PASS.
+- FAIL awards zero points.
+- UNKNOWN stays in the denominator and is not counted as PASS; also display the count of criteria missing evidence separately.
+- NOT_APPLICABLE is excluded from the denominator only when profile rules allow it.
+- EXEMPT is handled strictly per exception policy; display it separately so viewers do not mistake it for PASS.
 
-Ví dụ: 8 tiêu chí áp dụng có tổng trọng số 80; 6 tiêu chí PASS có tổng trọng số 60; 1 FAIL trọng số 10 và 1 UNKNOWN trọng số 10. Score là 75/100, nhưng kết quả phải hiển thị “1 FAIL, 1 UNKNOWN” và không được coi là hoàn toàn đạt chuẩn.
+Example: 8 applicable criteria total weight 80; 6 PASS criteria total weight 60; 1 FAIL of weight 10 and 1 UNKNOWN of weight 10. The score is 75/100, yet the output must display "1 FAIL, 1 UNKNOWN" and must not be treated as fully compliant.
 
-### 6.3. Hard gate độc lập với điểm
+### 6.3. Hard Gates Independent of Score
 
-Một số tiêu chí không nên được bù bằng điểm cao ở nhóm khác:
+Certain criteria must not be offset by high scores elsewhere:
 
-- Critical vulnerability vượt ngưỡng policy.
-- Không xác định được owner của production service.
-- Không có evidence backup/restore đối với hệ thống được phân loại critical.
-- Artifact production không có provenance/signature theo yêu cầu bắt buộc.
-- Permission hoặc secret exposure vi phạm điều kiện bảo mật.
+- Critical vulnerabilities exceeding policy threshold.
+- Unidentified owner for a production service.
+- Missing backup/restore evidence for systems classified as critical.
+- Production artifacts lacking mandatory provenance/signatures.
+- Permission or secret exposures violating security requirements.
 
-Kết quả có thể là:
+Possible overall decisions:
 
-- **Compliant:** đạt ngưỡng điểm và tất cả hard gate.
-- **Needs attention:** điểm chưa đạt hoặc có vi phạm không nghiêm trọng.
-- **Blocked:** có hard gate fail.
-- **Incomplete:** có UNKNOWN ảnh hưởng tới quyết định.
+- **Compliant:** meets score threshold and all hard gates.
+- **Needs attention:** below score threshold or has non-critical violations.
+- **Blocked:** failed one or more hard gates.
+- **Incomplete:** contains UNKNOWN results affecting the decision.
 
-Không dùng một con số tổng để che trạng thái Blocked hoặc Incomplete.
+Never hide Blocked or Incomplete states behind a single aggregate score.
 
-### 6.4. Kiểm tra freshness của evidence
+### 6.4. Checking Evidence Freshness
 
-Mỗi tiêu chí có chu kỳ hiệu lực riêng:
+Each criterion has its own validity window:
 
-| Evidence | Freshness cần cân nhắc |
+| Evidence | Freshness considerations |
 |---|---|
-| Catalog owner | Kiểm tra khi entity thay đổi và theo chu kỳ đồng bộ |
-| CI pipeline | Gắn với commit/branch hoặc release cụ thể |
-| SAST/SCA | Gắn với commit/image digest và thời điểm scan |
-| TechDocs | Gắn với source revision và publish timestamp |
-| Observability | Có dữ liệu trong cửa sổ gần nhất |
-| Backup/restore | Theo chu kỳ backup và restore drill |
-| Provenance/SBOM | Gắn với artifact digest |
+| Catalog owner | Checked on entity change and periodic sync |
+| CI pipeline | Bound to a specific commit/branch or release |
+| SAST/SCA | Bound to commit/image digest and scan time |
+| TechDocs | Bound to source revision and publish timestamp |
+| Observability | Data present within the recent window |
+| Backup/restore | Per backup schedule and restore drill cadence |
+| Provenance/SBOM | Bound to artifact digest |
 
-Evidence quá hạn trở thành UNKNOWN hoặc trạng thái stale theo policy. Không giữ PASS vô thời hạn chỉ vì một lần kiểm tra từng thành công.
+Expired evidence becomes UNKNOWN or stale per policy. Never keep a criterion PASS indefinitely based on a single historical success.
 
-## 7. Ví dụ đặc tả policy trung lập
+## 7. Example Tool-Neutral Policy Specification
 
-Mẫu YAML sau là cấu trúc minh họa để mô tả policy, không phải schema cấu hình chính thức của Tech Insights hay một plugin cụ thể. Khi triển khai, chuyển các field sang API/schema của công cụ đã chọn.
+The YAML sample below is an illustrative structure for describing policies, not an official schema for Tech Insights or any specific plugin. When implementing, translate fields into the API/schema of your chosen tool.
 
 ~~~yaml
 policy:
@@ -402,7 +402,7 @@ policy:
     unknownCountsAsPass: false
   criteria:
     - id: owner-resolved
-      title: Owner hợp lệ
+      title: Valid owner
       weight: 10
       severity: critical
       source: catalog
@@ -410,10 +410,10 @@ policy:
       operator: equals
       expected: true
       freshness: 24h
-      remediation: Bổ sung owner trỏ tới Group hợp lệ
+      remediation: Add an owner pointing to a valid Group
 
     - id: pipeline-success
-      title: Pipeline đạt
+      title: Pipeline passed
       weight: 10
       severity: high
       source: ci
@@ -421,10 +421,10 @@ policy:
       operator: equals
       expected: success
       freshness: 24h
-      remediation: Xử lý pipeline failure và chạy lại
+      remediation: Fix pipeline failure and re-run
 
     - id: no-critical-vulnerability
-      title: Không có Critical finding chưa xử lý
+      title: No unresolved Critical findings
       weight: 20
       severity: critical
       source: security
@@ -433,10 +433,10 @@ policy:
       expected: 0
       freshness: 24h
       hardGate: true
-      remediation: Khắc phục hoặc xử lý exception theo policy
+      remediation: Remediate or request a policy exception
 
     - id: techdocs-published
-      title: TechDocs đã publish
+      title: TechDocs published
       weight: 10
       severity: high
       source: techdocs
@@ -444,324 +444,324 @@ policy:
       operator: equals
       expected: true
       freshness: 7d
-      remediation: Sửa build/publisher và publish tài liệu
+      remediation: Fix build/publisher and publish documentation
 ~~~
 
-`freshness` trong ví dụ là thời hạn minh họa. Cần dùng đơn vị, cú pháp và phép so sánh được policy engine thực tế hỗ trợ. Không nạp trực tiếp file này vào plugin nếu chưa chuyển đổi và validate schema.
+`freshness` in this example is an illustrative time bound. Use units, syntax, and operators supported by your actual policy engine. Do not load this file directly into a plugin without converting and validating its schema.
 
-## 8. Tích hợp scorecard vào Backstage
+## 8. Integrating Scorecards into Backstage
 
-### 8.1. Với Tech Insights hoặc plugin có sẵn
+### 8.1. With Tech Insights or Existing Plugins
 
-Quy trình tổng quát:
+General workflow:
 
-1. Xác nhận plugin tương thích với phiên bản Backstage và package manager của repository.
-2. Cài các package frontend/backend cần thiết theo tài liệu đúng release.
-3. Đăng ký plugin/router/backend module theo cấu trúc app hiện tại.
-4. Xác định fact retriever cho từng nguồn dữ liệu.
-5. Đăng ký checks và profile áp dụng cho từng entity.
-6. Cấu hình quyền truy cập, secret reference, timeout và retry.
-7. Gắn UI vào entity page hoặc trang tổng quan.
-8. Chạy test với entity fixture có kết quả PASS, FAIL và UNKNOWN.
-9. Xác minh kết quả không rò rỉ thông tin giữa các user.
-10. Triển khai staging trước khi đưa vào portal dùng chung.
+1. Verify plugin compatibility with your Backstage version and repository package manager.
+2. Install required frontend/backend packages per the exact release documentation.
+3. Register plugins/routers/backend modules matching the current app structure.
+4. Define fact retrievers for each data source.
+5. Register checks and applicable profiles per entity.
+6. Configure access control, secret references, timeouts, and retries.
+7. Mount UI cards onto entity pages or overview pages.
+8. Test with entity fixtures covering PASS, FAIL, and UNKNOWN states.
+9. Verify results do not leak data across unauthorized users.
+10. Deploy to staging before rolling out to the shared portal.
 
-Tên package, import path, backend registration và config key thay đổi theo phiên bản plugin. Dùng đúng tài liệu của release đã khóa trong repository; không giả định một đoạn cấu hình có thể dùng cho mọi Backstage version.
+Package names, import paths, backend registration, and config keys change across plugin versions. Follow documentation matching the locked release in your repository; do not assume one snippet works across all Backstage versions.
 
-### 8.2. Với custom plugin/service
+### 8.2. With a Custom Plugin or Service
 
-Chia thành các module:
+Structure into modules:
 
-- **Catalog resolver:** nhận entity ref, đọc metadata và profile.
-- **Collectors/adapters:** lấy facts từ CI, scanner, TechDocs, observability và backup.
-- **Normalizer:** chuyển response khác nhau thành fact có schema chung.
-- **Evaluator:** áp dụng policy version, weight, freshness, hard gate và exception.
-- **Evidence store:** lưu source, timestamp, version, result và link.
-- **API layer:** cung cấp scorecard theo entity và portfolio.
-- **Frontend:** hiển thị điểm, trạng thái, evidence và remediation.
+- **Catalog resolver:** receives entity refs, reads metadata and profiles.
+- **Collectors/adapters:** fetch facts from CI, scanners, TechDocs, observability, and backups.
+- **Normalizer:** transforms varied responses into a common fact schema.
+- **Evaluator:** applies policy versions, weights, freshness, hard gates, and exceptions.
+- **Evidence store:** persists sources, timestamps, versions, results, and links.
+- **API layer:** serves entity-level and portfolio-level scorecards.
+- **Frontend:** displays scores, statuses, evidence, and remediation.
 
-Giữ evaluator độc lập với giao diện để có thể dùng cùng logic trong portal, CI/CD và báo cáo.
+Keep the evaluator decoupled from the UI so identical logic can run in the portal, CI/CD, and reporting.
 
-### 8.3. Với công cụ ngoài
+### 8.3. With External Tools
 
-Có thể chọn một trong ba cách đồng bộ:
+Choose among three synchronization patterns:
 
-**Pull:** Backstage backend gọi API công cụ ngoài theo lịch hoặc khi người dùng mở trang. Dễ triển khai nhưng cần quản lý rate limit, timeout, cache và credential.
+**Pull:** the Backstage backend calls external tool APIs on a schedule or when a page opens. Simple to start, but requires rate-limit, timeout, cache, and credential management.
 
-**Push:** CI/CD hoặc công cụ nguồn gửi kết quả đã ký/được xác thực về scorecard service sau mỗi lần build/scan. Kết quả gần release và dễ gắn commit/digest, nhưng cần xác thực webhook, chống replay và xử lý event trùng.
+**Push:** CI/CD or source tools send signed/authenticated results to the scorecard service after each build/scan. Results stay close to releases and easily attach commits/digests, but require webhook authentication, replay protection, and deduplication.
 
-**Scheduled aggregation:** một job định kỳ thu thập nhiều nguồn, chuẩn hóa fact rồi cập nhật scorecard. Cách này phù hợp portfolio lớn và tránh gọi mọi API khi người dùng tải trang, nhưng cần hiển thị độ trễ dữ liệu.
+**Scheduled aggregation:** a periodic job collects from multiple sources, normalizes facts, and updates scorecards. Suited for large portfolios and avoids calling every API on page load, though data lag must be surfaced clearly.
 
-Có thể kết hợp: push cho CI/security evidence, pull cho Catalog metadata và scheduled aggregation cho observability/backup.
+A hybrid model often works best: push for CI/security evidence, pull for Catalog metadata, and scheduled aggregation for observability/backups.
 
-### 8.4. Không gọi công cụ ngoài trực tiếp từ browser
+### 8.4. Never Call External Tools Directly from the Browser
 
-Credential của SCM, scanner hoặc cloud API phải được giữ ở backend/secret manager. Frontend chỉ gọi API portal đã kiểm soát quyền. Backend nên:
+Credentials for SCM, scanners, or cloud APIs must reside in the backend or a secret manager. The frontend should only call access-controlled portal APIs. The backend should:
 
-- Dùng service identity quyền read-only khi có thể.
-- Giới hạn endpoint, project và repository scope.
-- Không log secret hoặc payload nhạy cảm.
-- Áp dụng timeout, retry/backoff và rate limit.
-- Chuẩn hóa lỗi nguồn thành UNKNOWN/collection error.
-- Cache theo entity và freshness; không dùng chung cache nếu kết quả phụ thuộc quyền.
-- Theo dõi request ID và nguồn bằng chứng.
+- Use read-only service identities wherever possible.
+- Restrict endpoints, projects, and repository scopes.
+- Never log secrets or sensitive payloads.
+- Apply timeouts, retries with backoff, and rate limiting.
+- Normalize source errors into UNKNOWN/collection errors.
+- Cache per entity and freshness; never share caches if results depend on user permissions.
+- Track request IDs and evidence sources.
 
-## 9. Hiển thị scorecard và hành động khắc phục
+## 9. Displaying Scorecards and Remediation Actions
 
-### 9.1. Entity page
+### 9.1. Entity Page
 
-Một scorecard hữu ích nên cho biết:
+A helpful scorecard should display:
 
-- Profile và policy version đang áp dụng.
-- Điểm tổng và thời điểm đánh giá.
-- Số tiêu chí PASS, FAIL, UNKNOWN, EXEMPT.
-- Hard gate đang chặn.
-- Evidence source, thời điểm và release/commit liên quan.
-- Owner chịu trách nhiệm.
-- Hướng dẫn khắc phục và link tới hệ thống nguồn.
+- Active profile and policy version.
+- Overall score and evaluation timestamp.
+- Counts of PASS, FAIL, UNKNOWN, and EXEMPT criteria.
+- Blocking hard gates.
+- Evidence source, timestamp, and related release/commit.
+- Accountable owner.
+- Remediation instructions and links to source systems.
 
-Không chỉ hiển thị màu xanh/đỏ. Người dùng phải biết vì sao tiêu chí fail và bằng chứng nào cần cập nhật.
+Do not show red/green indicators alone. Users need to know why a criterion failed and which evidence must be updated.
 
-### 9.2. Portfolio dashboard
+### 9.2. Portfolio Dashboard
 
-Tổng hợp theo Group/System/profile giúp platform team phát hiện xu hướng:
+Aggregating by Group/System/profile helps the platform team spot trends:
 
-- Tỷ lệ Component đạt chuẩn theo nhóm.
-- Tiêu chí thường xuyên fail nhất.
-- Số evidence stale hoặc UNKNOWN.
-- Hard gate đang mở.
-- Thời gian trung bình để khắc phục.
-- Tiến độ theo policy version.
-- Số exception sắp hết hạn.
+- Percentage of compliant Components by team.
+- Most frequently failing criteria.
+- Count of stale or UNKNOWN evidence.
+- Open hard gates.
+- Mean time to remediate.
+- Progress by policy version.
+- Expiring exceptions.
 
-Khi so sánh nhóm, phải dùng cùng profile và policy version hoặc ghi rõ khác biệt. Không xếp hạng các đội bằng một con số nếu phạm vi service, criticality và applicability khác nhau.
+When comparing teams, use the same profile and policy version or call out differences explicitly. Never rank teams by a single number when service scopes, criticalities, and applicability differ.
 
-### 9.3. Remediation workflow
+### 9.3. Remediation Workflow
 
-Mỗi FAIL nên tạo hành động có thể thực hiện:
+Every FAIL should trigger an actionable workflow:
 
-1. Nêu tiêu chí và tác động.
-2. Chỉ ra evidence và thời điểm.
-3. Gán owner dựa trên Catalog hoặc workflow của tổ chức.
-4. Đưa link hướng dẫn, template hoặc runbook.
-5. Đặt thời hạn theo severity.
-6. Cập nhật kết quả sau khi nguồn thay đổi.
-7. Đóng remediation khi evidence mới đạt, không chỉ khi người dùng bấm “resolved”.
+1. State the criterion and impact.
+2. Identify the evidence and timestamp.
+3. Assign an owner based on the Catalog or organizational workflow.
+4. Link to guides, templates, or runbooks.
+5. Set a deadline based on severity.
+6. Re-evaluate once the source changes.
+7. Close remediation only when fresh evidence passes, not merely when a user clicks "resolved."
 
-Scorecard không nên trở thành bảng xếp hạng để phạt đội thiếu dữ liệu. Mục tiêu là giúp họ nhìn thấy tiêu chuẩn, tìm đúng nguồn và cải thiện theo mức rủi ro.
+Scorecards should not become leaderboards to punish teams lacking data. Their goal is to make standards visible, guide teams to the right sources, and drive risk-based improvements.
 
-## 10. Quản trị danh tính, quyền truy cập và bảo mật
+## 10. Identity, Access Control, and Security Governance
 
-Scorecard có thể chứa thông tin nhạy cảm như lỗ hổng, repository nội bộ, trạng thái backup, điểm yếu vận hành và hệ thống critical. Cần thiết kế quyền từ đầu.
+Scorecards can contain sensitive data such as vulnerabilities, internal repositories, backup status, operational weaknesses, and critical systems. Design permissions from the start.
 
-### 10.1. Phân quyền theo vai trò và tài nguyên
+### 10.1. Role- and Resource-Based Access
 
-Ví dụ:
+Example:
 
-| Đối tượng | Quyền phù hợp |
+| Role | Appropriate permissions |
 |---|---|
-| Developer | Xem scorecard của Component được phép truy cập và remediation liên quan |
-| Component owner | Xem evidence chi tiết, cập nhật remediation hoặc đề nghị exception |
-| Platform team | Quản lý policy/profile và xem portfolio trong phạm vi trách nhiệm |
-| Security team | Xem security findings/evidence theo phạm vi được cấp |
-| Approver | Phê duyệt exception theo policy |
-| Portal admin | Quản trị plugin/cấu hình; không mặc định có quyền thay mọi policy decision |
+| Developer | View scorecards for authorized Components and related remediation |
+| Component owner | View detailed evidence, update remediation, or request exceptions |
+| Platform team | Manage policies/profiles and view portfolio within responsibility scope |
+| Security team | View security findings/evidence within authorized scope |
+| Approver | Approve exceptions per policy |
+| Portal admin | Administer plugins/config; not implicitly authorized to override all policy decisions |
 
-Tên role là ví dụ. Ánh xạ tới identity resolver, User/Group entity và permission policy thực tế.
+Role names are illustrative. Map them to actual identity resolvers, User/Group entities, and permission policies.
 
-### 10.2. Thực thi quyền ở backend
+### 10.2. Enforcing Authorization in the Backend
 
-- Xác thực user và resolve identity nhất quán.
-- Kiểm tra quyền đọc entity trước khi trả scorecard/evidence.
-- Kiểm tra quyền riêng cho trường nhạy cảm hoặc finding chi tiết.
-- Không dựa vào việc ẩn card/field trên frontend.
-- Kiểm tra cả API trực tiếp, export, portfolio dashboard và cache.
-- Không để user đoán entity ref để đọc scorecard của Component khác.
-- Ghi audit cho thay đổi policy, exception và thao tác quản trị.
+- Authenticate users and resolve identities consistently.
+- Check entity read permissions before returning scorecards/evidence.
+- Enforce separate permissions for sensitive fields or detailed findings.
+- Never rely on hiding cards or fields in the frontend.
+- Protect direct APIs, exports, portfolio dashboards, and caches alike.
+- Prevent users from guessing entity refs to read scorecards of restricted Components.
+- Audit policy changes, exceptions, and administrative actions.
 
-### 10.3. Quản lý secret và integration
+### 10.3. Managing Secrets and Integrations
 
-- Lưu token trong secret manager hoặc cơ chế secret của môi trường.
-- Dùng scope read-only và tách credential theo nguồn.
-- Luân chuyển token và theo dõi expiry.
-- Không đưa token vào Catalog annotation, template parameter, log hoặc TechDocs.
-- Xác minh TLS, endpoint allowlist và network policy.
-- Có phương án thu hồi credential khi integration bị nghi ngờ lộ.
+- Store tokens in a secret manager or environment secret store.
+- Use read-only scopes and separate credentials per source.
+- Rotate tokens and monitor expirations.
+- Never place tokens in Catalog annotations, template parameters, logs, or TechDocs.
+- Enforce TLS, endpoint allowlists, and network policies.
+- Maintain a revocation plan if an integration credential is suspected compromised.
 
-### 10.4. Chống giả mạo evidence
+### 10.4. Preventing Evidence Spoofing
 
-Với push integration/webhook:
+For push integrations/webhooks:
 
-- Xác thực chữ ký hoặc danh tính gửi.
-- Kiểm tra timestamp và chống replay.
-- Gắn evidence với repository/project, commit và artifact digest.
-- Chấp nhận event idempotently để tránh nhân đôi.
-- Không tin score do frontend gửi lên.
-- Lưu raw reference hoặc checksum theo yêu cầu audit.
-- Phân biệt kết quả scanner nguồn với kết quả đã được policy engine diễn giải.
+- Verify signatures or sender identities.
+- Validate timestamps and protect against replays.
+- Bind evidence to repository/project, commit, and artifact digest.
+- Process events idempotently to avoid double-counting.
+- Never trust scores submitted from the frontend.
+- Retain raw references or checksums per audit requirements.
+- Distinguish raw scanner outputs from policy-engine interpretations.
 
-## 11. Exception, waiver và thay đổi tiêu chuẩn
+## 11. Exceptions, Waivers, and Standard Changes
 
-Không phải mọi tiêu chí đều áp dụng cho mọi service. Nhưng bỏ qua tiêu chí không được thực hiện bằng cách xóa check hoặc chỉnh điểm tùy tiện.
+Not every criterion fits every service. However, skipping a criterion must never be done by deleting checks or manually tweaking scores.
 
-### 11.1. Khi nào cần exception?
+### 11.1. When Is an Exception Needed?
 
-Ví dụ:
+Examples:
 
-- Service cũ chưa thể chuyển sang pipeline chuẩn ngay.
-- Hệ thống vendor không hỗ trợ một loại telemetry.
-- Một tiêu chí không áp dụng cho library hoặc batch job.
-- Finding có kế hoạch khắc phục theo thời hạn đã được security phê duyệt.
-- Dependency bên ngoài chưa cung cấp evidence.
+- A legacy service cannot immediately migrate to standard pipelines.
+- A vendor system does not support a specific telemetry type.
+- A criterion does not apply to a library or batch job.
+- A finding has a security-approved remediation timeline.
+- An external dependency does not yet supply evidence.
 
-### 11.2. Trường thông tin bắt buộc
+### 11.2. Required Exception Fields
 
-Một exception nên có:
+An exception should include:
 
-- Entity/profile và criterion ID.
-- Lý do nghiệp vụ/kỹ thuật.
-- Phạm vi và rủi ro được chấp nhận.
-- Biện pháp bù trừ.
-- Người đề xuất và approver có thẩm quyền.
-- Ngày bắt đầu, ngày hết hạn.
-- Ticket/remediation owner.
-- Lịch review và điều kiện thu hồi.
+- Entity/profile and criterion ID.
+- Business/technical justification.
+- Scope and accepted risk.
+- Compensating controls.
+- Requester and authorized approver.
+- Start date and expiration date.
+- Remediation ticket/owner.
+- Review schedule and revocation conditions.
 
-Exception hết hạn phải quay lại FAIL/UNKNOWN theo policy, không tự động được gia hạn. Critical gate chỉ được waiver nếu chính sách bảo mật cho phép và đúng thẩm quyền.
+Expired exceptions must revert to FAIL/UNKNOWN per policy, never auto-renew. Critical gates may only be waived if security policy permits and with proper authority.
 
-### 11.3. Version hóa policy
+### 11.3. Versioning Policies
 
-Khi thay đổi trọng số, ngưỡng hoặc nguồn fact:
+When changing weights, thresholds, or fact sources:
 
-1. Tăng policy version.
-2. Ghi lý do và ngày hiệu lực.
-3. Chạy thử trên tập Component đại diện.
-4. So sánh kết quả trước/sau.
-5. Đánh giá tác động đến hard gate và exception.
-6. Thông báo owner và approver.
-7. Giữ lịch sử kết quả theo policy version.
+1. Increment the policy version.
+2. Document rationale and effective date.
+3. Dry-run on a representative set of Components.
+4. Compare before/after results.
+5. Assess impact on hard gates and exceptions.
+6. Notify owners and approvers.
+7. Retain historical results tagged by policy version.
 
-Không so sánh scorecard qua hai policy version như thể công thức không đổi. Dashboard phải cho biết phiên bản tiêu chuẩn đang áp dụng.
+Never compare scores across two policy versions as if the formula remained unchanged. Dashboards must display the active standard version.
 
-## 12. Vận hành, quan sát và xử lý lỗi scorecard
+## 12. Operations, Observability, and Troubleshooting
 
-### 12.1. Theo dõi pipeline đánh giá
+### 12.1. Monitoring the Evaluation Pipeline
 
-Các tín hiệu nên có:
+Recommended signals:
 
-| Metric/log | Điều cần biết |
+| Metric/log | What to know |
 |---|---|
-| Collector success/failure | Nguồn nào đang không thu thập được |
-| Collection duration | Job có vượt thời gian dự kiến |
-| Fact freshness lag | Bằng chứng chậm bao lâu so với source |
-| UNKNOWN count | Tiêu chí nào thiếu dữ liệu |
-| Evaluation duration | Policy engine có chậm |
-| API latency/error | Trải nghiệm trên portal |
-| External API rate limit | Có vượt giới hạn nhà cung cấp |
-| Evidence write failure | Kết quả có được lưu đầy đủ |
-| Policy version distribution | Component đang theo profile/version nào |
-| Exception expiry | Waiver nào sắp hết hạn |
+| Collector success/failure | Which sources are failing to collect |
+| Collection duration | Whether jobs exceed expected runtime |
+| Fact freshness lag | How far behind evidence is from sources |
+| UNKNOWN count | Which criteria lack data |
+| Evaluation duration | Whether the policy engine is slowing down |
+| API latency/errors | Portal user experience |
+| External API rate limits | Whether provider limits are being hit |
+| Evidence write failures | Whether results persist completely |
+| Policy version distribution | Which profiles/versions Components follow |
+| Exception expiry | Which waivers are expiring soon |
 
-Tách lỗi collector khỏi lỗi tiêu chí. Scanner không phản hồi là UNKNOWN; scanner phản hồi thành công với finding vượt ngưỡng là FAIL.
+Separate collector failures from criterion failures. An unresponsive scanner is UNKNOWN; a scanner returning violations above threshold is FAIL.
 
-### 12.2. Runbook khi scorecard không cập nhật
+### 12.2. Runbook When Scorecards Stop Updating
 
-1. Kiểm tra policy version và thời điểm đánh giá gần nhất.
-2. Kiểm tra entity ref/profile và Catalog metadata.
-3. Kiểm tra collector schedule, log, credential và rate limit.
-4. Xác minh nguồn bên ngoài có kết quả mới không.
-5. Kiểm tra fact normalization và source version.
-6. Kiểm tra evaluator/check error và evidence persistence.
-7. Kiểm tra cache/refresh ở frontend/API.
-8. Chạy lại một Component fixture trước khi chạy lại toàn bộ portfolio.
-9. Xác minh trạng thái PASS/FAIL/UNKNOWN và hard gate.
-10. Ghi nguyên nhân và thời gian khôi phục.
+1. Check the policy version and last evaluation timestamp.
+2. Verify the entity ref/profile and Catalog metadata.
+3. Inspect collector schedules, logs, credentials, and rate limits.
+4. Confirm whether the external source has new results.
+5. Check fact normalization and source version.
+6. Inspect evaluator/check errors and evidence persistence.
+7. Check frontend/API caching and refresh logic.
+8. Re-run against a single Component fixture before re-running the entire portfolio.
+9. Verify PASS/FAIL/UNKNOWN states and hard gates.
+10. Document root cause and time to recovery.
 
-Không sửa score thủ công để che lỗi dữ liệu. Nếu cần override khẩn cấp, dùng exception có audit và thời hạn.
+Never manually edit scores to hide data failures. For emergency overrides, use audited, time-bound exceptions.
 
-### 12.3. Runbook khi điểm bất thường
+### 12.3. Runbook for Anomalous Score Drops
 
-Nếu nhiều Component cùng giảm điểm sau một release:
+If many Components drop in score after a release:
 
-- Kiểm tra policy version có thay đổi không.
-- Kiểm tra mapping/normalizer của collector.
-- Kiểm tra source API thay đổi schema hoặc quyền.
-- So sánh raw fact với normalized fact.
-- Chọn một Component đại diện để tái hiện.
-- Tạm dừng promotion policy mới nếu hard gate có thể bị đánh giá sai.
-- Sửa adapter/policy và tính lại trong phạm vi đã kiểm soát.
-- Lưu kết quả trước/sau để giải thích biến động.
+- Check whether the policy version changed.
+- Inspect collector mappings/normalizers.
+- Check whether source APIs changed schemas or permissions.
+- Compare raw facts against normalized facts.
+- Reproduce using one representative Component.
+- Pause new policy promotion if hard gates might be mis-evaluated.
+- Fix the adapter/policy and recalculate within a controlled scope.
+- Save before/after results to explain the fluctuation.
 
-## 13. Quy trình triển khai scorecard từ thử nghiệm tới vận hành
+## 13. Rollout Process from Prototype to Production
 
-### Giai đoạn A — Khám phá
+### Phase A — Discover
 
-1. Chọn một nhóm Component đại diện.
-2. Phỏng vấn owner, platform, security và operations.
-3. Thu thập tiêu chuẩn hiện hành và nguồn evidence.
-4. Phân loại tiêu chí thành hard gate, weighted check và informational.
-5. Xác định profile/applicability.
+1. Select a representative set of Components.
+2. Interview owners, platform, security, and operations.
+3. Gather current standards and evidence sources.
+4. Classify criteria into hard gates, weighted checks, and informational.
+5. Define profiles and applicability.
 
-### Giai đoạn B — Thiết kế
+### Phase B — Design
 
-1. Viết criterion với điều kiện, nguồn, freshness, severity và remediation.
-2. Chọn plugin/công cụ và integration pattern.
-3. Thiết kế fact schema, entity mapping và policy version.
-4. Xác định quyền truy cập và secret handling.
-5. Chọn ngưỡng điểm và quy tắc UNKNOWN/EXEMPT.
+1. Write criteria with conditions, sources, freshness, severity, and remediation.
+2. Select plugins/tools and integration patterns.
+3. Design fact schemas, entity mappings, and policy versions.
+4. Define access controls and secret handling.
+5. Set score thresholds and UNKNOWN/EXEMPT rules.
 
-### Giai đoạn C — Prototype
+### Phase C — Prototype
 
-1. Tích hợp một nguồn Catalog và một nguồn CI/security.
-2. Tạo fixture PASS, FAIL, UNKNOWN và NOT_APPLICABLE.
-3. Hiển thị scorecard trên một entity page.
-4. Kiểm tra evidence link và remediation.
-5. Test permission bằng nhiều user/Group.
-6. Đo thời gian thu thập và truy vấn.
+1. Integrate one Catalog source and one CI/security source.
+2. Create PASS, FAIL, UNKNOWN, and NOT_APPLICABLE fixtures.
+3. Render the scorecard on an entity page.
+4. Verify evidence links and remediation.
+5. Test permissions across multiple users/Groups.
+6. Measure collection and query times.
 
-### Giai đoạn D — Pilot
+### Phase D — Pilot
 
-1. Mở rộng sang một System hoặc một nhóm service.
-2. Chạy scorecard ở chế độ quan sát trước khi dùng làm release gate.
-3. Thu phản hồi từ owner.
-4. Điều chỉnh tiêu chí gây false positive hoặc thiếu evidence.
-5. Kiểm tra exception workflow và policy version.
-6. Báo cáo độ bao phủ, freshness và thời gian khắc phục.
+1. Expand to one System or service group.
+2. Run scorecards in observe-only mode before enabling release gates.
+3. Collect owner feedback.
+4. Tune criteria causing false positives or missing evidence.
+5. Verify exception workflows and policy versioning.
+6. Report coverage, freshness, and remediation times.
 
-### Giai đoạn E — Vận hành
+### Phase E — Operate
 
-1. Công bố tiêu chuẩn và người chịu trách nhiệm.
-2. Lên lịch thu thập phù hợp với từng nguồn.
-3. Bật hard gate theo lộ trình và mức rủi ro.
-4. Theo dõi freshness, collector failure và exception expiry.
-5. Review policy định kỳ.
-6. Gỡ bỏ tiêu chí không còn giá trị và thay thế bằng kiểm tra có evidence tốt hơn.
+1. Publish standards and accountable owners.
+2. Schedule collection tailored to each source.
+3. Enable hard gates progressively by roadmap and risk level.
+4. Monitor freshness, collector failures, and exception expiries.
+5. Review policies periodically.
+6. Retire low-value criteria and replace them with stronger evidence checks.
 
-## 14. Bài thực hành: xây dựng scorecard cho một production service
+## 14. Lab Exercise: Building a Scorecard for a Production Service
 
-**Bối cảnh:** nhóm Platform muốn đánh giá các service production trong System `commerce`. Portal đã có Software Catalog, TechDocs và một plugin hiển thị pipeline. Tổ chức đang dùng một công cụ scan bảo mật và một nền tảng observability.
+**Scenario:** The Platform team wants to evaluate production services in the `commerce` System. The portal already has Software Catalog, TechDocs, and a pipeline plugin. The organization uses a security scanner and an observability platform.
 
-### Nhiệm vụ
+### Tasks
 
-1. Chọn 3 Component fixture: một service đạt chuẩn, một service thiếu tài liệu và một service có finding bảo mật.
-2. Xác định owner, System, lifecycle và scorecard profile cho từng entity.
-3. Viết tối thiểu 8 tiêu chí thuộc Catalog, CI, security, TechDocs và operations.
-4. Đánh dấu tiêu chí nào là hard gate, tiêu chí nào tính điểm.
-5. Ghi nguồn sự thật, fact ID, freshness và remediation cho từng tiêu chí.
-6. Chọn Tech Insights, custom plugin hoặc công cụ ngoài; giải thích lựa chọn bằng ma trận ở mục 4.
-7. Thiết kế fact schema có entity ref, source, collectedAt, sourceVersion và evidenceRef.
-8. Tính điểm cho fixture có PASS/FAIL/UNKNOWN; chứng minh UNKNOWN không được coi là PASS.
-9. Hiển thị scorecard trên entity page và dashboard theo Group/System.
-10. Test quyền với developer, owner, platform và security user.
-11. Mô phỏng scanner timeout và xác nhận kết quả chuyển thành UNKNOWN.
-12. Mô phỏng hard gate fail và xác nhận trạng thái Blocked dù điểm tổng cao.
-13. Tạo một exception có approver, lý do, thời hạn và remediation ticket.
-14. Thu hồi quyền của một user test và xác minh API/cache không còn trả evidence.
-15. Viết release record cho policy version đầu tiên.
+1. Select 3 fixture Components: a compliant service, a service missing docs, and a service with security findings.
+2. Identify owner, System, lifecycle, and scorecard profile for each entity.
+3. Write at least 8 criteria spanning Catalog, CI, security, TechDocs, and operations.
+4. Mark which criteria are hard gates and which contribute to the weighted score.
+5. Document source of truth, fact ID, freshness, and remediation for each criterion.
+6. Choose between Tech Insights, a custom plugin, or external tools; justify using the matrix in Section 4.
+7. Design a fact schema including entity ref, source, `collectedAt`, `sourceVersion`, and `evidenceRef`.
+8. Calculate scores for fixtures with PASS/FAIL/UNKNOWN; demonstrate that UNKNOWN is never treated as PASS.
+9. Display the scorecard on the entity page and a Group/System dashboard.
+10. Test access controls as developer, owner, platform, and security users.
+11. Simulate a scanner timeout and confirm the result becomes UNKNOWN.
+12. Simulate a hard-gate failure and confirm the status becomes Blocked despite a high total score.
+13. Create an exception with approver, rationale, expiry, and remediation ticket.
+14. Revoke a test user's access and verify APIs/caches no longer return evidence.
+15. Write a release record for the initial policy version.
 
-### Mẫu kết quả
+### Output Template
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | Entity ref | |
 | Profile | |
@@ -776,60 +776,60 @@ Nếu nhiều Component cùng giảm điểm sau một release:
 | Permission test | PASS / FAIL |
 | Decision | Compliant / Needs attention / Blocked / Incomplete |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao score 90/100 vẫn có thể bị Blocked?  
-   *Vì một hard gate quan trọng có thể fail; điểm trung bình không được bù cho vi phạm critical.*
+1. Why can a score of 90/100 still be Blocked?  
+   *Because an important hard gate failed; high averages must not offset critical violations.*
 
-2. Scanner timeout nên được tính là FAIL hay UNKNOWN?  
-   *UNKNOWN hoặc collection error; chưa có bằng chứng để kết luận service vi phạm.*
+2. Should a scanner timeout be recorded as FAIL or UNKNOWN?  
+   *UNKNOWN or collection error; there is no evidence proving the service violated the standard.*
 
-3. Vì sao mỗi fact cần sourceVersion và collectedAt?  
-   *Để biết evidence thuộc commit/release nào và có còn mới khi đánh giá hay không.*
+3. Why does every fact need `sourceVersion` and `collectedAt`?  
+   *To tie evidence to the exact commit/release and determine whether it is still fresh at evaluation time.*
 
-4. Vì sao không nên gọi scanner API trực tiếp từ browser?  
-   *Credential có thể bị lộ, khó áp dụng quyền thống nhất và khó kiểm soát rate limit.*
+4. Why should scanner APIs never be called directly from the browser?  
+   *Credentials could leak, unified authorization is hard to enforce, and rate limits cannot be controlled.*
 
-5. Khi nào dùng plugin có sẵn, custom plugin hoặc công cụ ngoài?  
-   *Dựa trên khả năng tương thích, nguồn fact, workflow, quyền, audit và chi phí bảo trì.*
+5. When should you use an existing plugin, custom plugin, or external tool?  
+   *Based on compatibility, fact sources, workflows, permissions, auditing, and maintenance cost.*
 
-6. Exception cần có thời hạn vì sao?  
-   *Để waiver không trở thành trạng thái miễn trừ vĩnh viễn và buộc có người chịu trách nhiệm khắc phục.*
+6. Why must exceptions have expiration dates?  
+   *So waivers do not become permanent exemptions and someone remains accountable for remediation.*
 
-## 15. Checklist nghiệm thu scorecard
+## 15. Scorecard Acceptance Checklist
 
-**Tiêu chuẩn**
+**Standards**
 
-- [ ] Đã xác định entity kind/type/profile áp dụng.
-- [ ] Mỗi tiêu chí có điều kiện, nguồn, evidence, freshness, severity và remediation.
-- [ ] Hard gate được tách khỏi điểm tổng.
-- [ ] PASS, FAIL, UNKNOWN, NOT_APPLICABLE và EXEMPT được phân biệt.
-- [ ] Policy có version và lịch sử thay đổi.
+- [ ] Applicable entity kinds/types/profiles are defined.
+- [ ] Each criterion specifies condition, source, evidence, freshness, severity, and remediation.
+- [ ] Hard gates are separated from overall scores.
+- [ ] PASS, FAIL, UNKNOWN, NOT_APPLICABLE, and EXEMPT are distinguished.
+- [ ] Policies are versioned with change history.
 
-**Tích hợp**
+**Integrations**
 
-- [ ] Plugin/công cụ tương thích với release Backstage.
-- [ ] Fact liên kết bằng entity ref ổn định.
-- [ ] Adapter xử lý timeout, retry, rate limit và lỗi schema.
-- [ ] Evidence có timestamp và source version.
-- [ ] Secret chỉ được dùng ở backend và có scope tối thiểu.
-- [ ] Không gọi dịch vụ ngoài trực tiếp từ browser bằng credential bí mật.
+- [ ] Plugins/tools are compatible with the Backstage release.
+- [ ] Facts join via stable entity references.
+- [ ] Adapters handle timeouts, retries, rate limits, and schema errors.
+- [ ] Evidence carries timestamps and source versions.
+- [ ] Secrets are used only in the backend with least privilege.
+- [ ] External services are never called directly from the browser using secret credentials.
 
-**Quyền và bảo mật**
+**Permissions and Security**
 
-- [ ] Backend kiểm tra quyền đọc scorecard và evidence.
-- [ ] User chỉ xem tài nguyên trong phạm vi được phép.
-- [ ] Cache không làm lộ dữ liệu giữa các user.
-- [ ] Webhook/push evidence được xác thực và chống replay.
-- [ ] Exception có approver, lý do, thời hạn và audit.
-- [ ] Export/dashboard tuân theo cùng quy tắc phân quyền.
+- [ ] Backend verifies read permissions for scorecards and evidence.
+- [ ] Users only view resources within their authorized scope.
+- [ ] Caches do not leak data across users.
+- [ ] Webhooks/push evidence are authenticated and replay-protected.
+- [ ] Exceptions have approvers, rationale, expiries, and auditing.
+- [ ] Exports/dashboards enforce identical permission rules.
 
-**Vận hành**
+**Operations**
 
-- [ ] Có dashboard collector, freshness, UNKNOWN và evaluation errors.
-- [ ] Có runbook khi scorecard không cập nhật hoặc điểm bất thường.
-- [ ] Có remediation workflow và owner.
-- [ ] Pilot được đánh giá trước khi bật hard gate.
-- [ ] Policy được review và công bố cho các đội liên quan.
+- [ ] Dashboards track collectors, freshness, UNKNOWNs, and evaluation errors.
+- [ ] Runbooks exist for stale scorecards and anomalous scores.
+- [ ] Remediation workflows and owners are established.
+- [ ] Pilot evaluated before enabling hard gates.
+- [ ] Policies reviewed and communicated to affected teams.
 
-**Kết quả mong đợi:** mỗi Component có scorecard giải thích được, dựa trên bằng chứng mới và có nguồn rõ ràng. Người phát triển biết cần cải thiện điều gì; owner biết ai chịu trách nhiệm; platform/security biết tiêu chuẩn đang được áp dụng ra sao. Scorecard tạo ra quyết định nhất quán khi được kết hợp với policy gate, quyền truy cập backend và quy trình exception có thời hạn.
+**Expected outcome:** every Component has an explainable scorecard backed by fresh, traceable evidence. Developers know what to improve; owners know who is accountable; platform and security teams see how standards are applied. Scorecards drive consistent decisions when paired with policy gates, backend authorization, and time-bound exception workflows.

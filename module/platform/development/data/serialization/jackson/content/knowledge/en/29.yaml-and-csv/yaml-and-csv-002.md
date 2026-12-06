@@ -1,22 +1,22 @@
-# Phân biệt kiểu dữ liệu YAML và biểu diễn JSON tương ứng
+# Distinguishing YAML Data Types and Corresponding JSON Representations
 
-YAML và JSON đều dùng để trao đổi dữ liệu có cấu trúc. Một file cấu hình có thể được viết bằng YAML để dễ đọc, sau đó được ứng dụng Java đọc vào object bằng Jackson. Một API lại thường nhận hoặc trả JSON. Khi làm việc với cả hai định dạng, cần hiểu rằng chúng có thể biểu diễn cùng một ý nghĩa dữ liệu nhưng cú pháp, cách nhận diện kiểu scalar và khả năng của định dạng không hoàn toàn giống nhau.
+YAML and JSON are both used to exchange structured data. A configuration file may be written in YAML for readability, and then read into objects by a Java application using Jackson. An API, on the other hand, typically receives or returns JSON. When working with both formats, it is important to understand that they can represent the same data semantics, yet their syntax, scalar type recognition, and format capabilities are not completely identical.
 
-YAML có ba nhóm node cơ bản: **scalar**, **sequence** và **mapping**. JSON có các kiểu tương ứng là **string/number/boolean/null**, **array** và **object**. Tuy nhiên, YAML còn có tag, anchor, alias, block scalar, nhiều cách viết scalar và khả năng biểu diễn key không phải chuỗi. JSON có một tập kiểu nhỏ và cú pháp chặt hơn. Đặc biệt, một scalar YAML không có dấu ngoặc kép có thể được parser nhận diện thành số, boolean, null hoặc một kiểu đặc biệt tùy schema và phiên bản parser.
+YAML has three basic node groups: **scalar**, **sequence**, and **mapping**. JSON has corresponding types: **string/number/boolean/null**, **array**, and **object**. However, YAML also has tags, anchors, aliases, block scalars, multiple ways to write scalars, and the ability to represent non-string keys. JSON has a small type set and stricter syntax. In particular, an unquoted YAML scalar may be recognized by a parser as a number, boolean, null, or a special type depending on the schema and parser version.
 
-Khi chuyển YAML sang JSON hoặc bind YAML vào Java bằng Jackson, điều quan trọng là xác định **kiểu dữ liệu mong muốn**, không chỉ nhìn vào hình thức chữ. Hãy dùng quote khi muốn bảo đảm một scalar là string, chọn kiểu Java theo semantics, kiểm thử với đúng phiên bản Jackson/SnakeYAML đang chạy và không giả định mọi cấu trúc YAML đều có thể được biểu diễn nguyên trạng trong JSON.
+When converting YAML to JSON or binding YAML into Java with Jackson, it is important to determine the **intended data type**, not just look at the textual appearance. Use quotes when you want to guarantee a scalar is a string, choose Java types based on semantics, test with the exact Jackson/SnakeYAML version running in production, and do not assume every YAML construct can be represented verbatim in JSON.
 
-## 1. Cấu trúc dữ liệu cơ bản của hai định dạng
+## 1. Basic data structures of the two formats
 
-YAML và JSON có thể mô tả cùng một cây dữ liệu bằng ba cấu trúc chính:
+YAML and JSON can describe the same data tree using three main structures:
 
-| Ý nghĩa | YAML node | JSON tương ứng | Ví dụ |
+| Meaning | YAML node | JSON equivalent | Example |
 |---|---|---|---|
-| Một giá trị đơn | Scalar | String, number, boolean hoặc null | Tên, tuổi, trạng thái |
-| Danh sách có thứ tự | Sequence | Array | Danh sách server |
-| Tập cặp key-value | Mapping | Object | Cấu hình ứng dụng |
+| A single value | Scalar | String, number, boolean, or null | Name, age, status |
+| Ordered list | Sequence | Array | Server list |
+| Set of key-value pairs | Mapping | Object | Application configuration |
 
-Ví dụ YAML:
+YAML example:
 
 ~~~yaml
 service:
@@ -28,7 +28,7 @@ service:
     - internal
 ~~~
 
-JSON tương ứng:
+Corresponding JSON:
 
 ~~~json
 {
@@ -44,11 +44,11 @@ JSON tương ứng:
 }
 ~~~
 
-Mapping YAML tương ứng với object JSON; sequence YAML tương ứng với array JSON; scalar YAML được chuyển thành một trong các kiểu scalar JSON. Cùng một cấu trúc logic có thể có cách trình bày khác nhau: YAML thường dùng indentation và dấu gạch đầu dòng, còn JSON dùng dấu ngoặc nhọn, ngoặc vuông và dấu phẩy.
+A YAML mapping corresponds to a JSON object; a YAML sequence corresponds to a JSON array; a YAML scalar is converted into one of the JSON scalar types. The same logical structure can have different presentations: YAML typically uses indentation and hyphens, while JSON uses curly braces, square brackets, and commas.
 
-### 1.1. Mapping và object
+### 1.1. Mapping and object
 
-Mapping chứa các cặp key-value. YAML cho phép viết theo block style:
+A mapping contains key-value pairs. YAML allows writing in block style:
 
 ~~~yaml
 database:
@@ -56,13 +56,13 @@ database:
   port: 5432
 ~~~
 
-Hoặc flow style:
+Or flow style:
 
 ~~~yaml
 database: {host: db.internal, port: 5432}
 ~~~
 
-JSON chỉ có dạng object với key là string:
+JSON only has object form with string keys:
 
 ~~~json
 {
@@ -73,11 +73,11 @@ JSON chỉ có dạng object với key là string:
 }
 ~~~
 
-Tên key trong JSON bắt buộc được đặt trong dấu ngoặc kép. YAML thường cho phép key dạng plain scalar không có quote. Trong các object thông thường, key YAML thường được dùng như tên property JSON; tuy nhiên YAML còn cho phép key có kiểu node khác, là điểm khác biệt cần lưu ý khi chuyển đổi.
+Key names in JSON must be enclosed in double quotes. YAML generally allows unquoted plain scalar keys. In typical objects, YAML keys are used like JSON property names; however, YAML also allows keys of other node types, which is a difference to keep in mind during conversion.
 
-### 1.2. Sequence và array
+### 1.2. Sequence and array
 
-Sequence YAML là danh sách có thứ tự:
+A YAML sequence is an ordered list:
 
 ~~~yaml
 regions:
@@ -86,7 +86,7 @@ regions:
   - eu-west-1
 ~~~
 
-JSON array tương ứng:
+Corresponding JSON array:
 
 ~~~json
 {
@@ -98,7 +98,7 @@ JSON array tương ứng:
 }
 ~~~
 
-Phần tử trong sequence/array có thể là scalar, mapping hoặc sequence khác. Ví dụ YAML:
+Elements in a sequence/array can be scalars, mappings, or other sequences. YAML example:
 
 ~~~yaml
 servers:
@@ -119,11 +119,11 @@ JSON:
 }
 ~~~
 
-Cả hai định dạng đều hỗ trợ cấu trúc lồng nhau. Jackson có thể bind sequence thành List/Set/array và mapping thành POJO/Map khi kiểu đích được cung cấp.
+Both formats support nested structures. Jackson can bind sequences into Lists/Sets/arrays and mappings into POJOs/Maps when the target type is provided.
 
-## 2. Scalar YAML không phải lúc nào cũng là string
+## 2. YAML scalars are not always strings
 
-Một scalar YAML có thể được diễn giải thành nhiều kiểu. Ví dụ:
+A YAML scalar can be interpreted as multiple types. For example:
 
 ~~~yaml
 name: An
@@ -132,7 +132,7 @@ active: true
 nickname: null
 ~~~
 
-Ý nghĩa mong muốn thường là name là string, age là integer, active là boolean và nickname là null. JSON tương ứng:
+The intended semantics are usually name as a string, age as an integer, active as a boolean, and nickname as null. Corresponding JSON:
 
 ~~~json
 {
@@ -143,15 +143,15 @@ nickname: null
 }
 ~~~
 
-Điểm quan trọng là YAML có thể dùng plain scalar không quote, nên parser cần một schema để quyết định kiểu. JSON có cú pháp phân biệt rõ: string luôn có dấu ngoặc kép; number không có quote; boolean là true/false; null là null.
+The key point is that YAML can use unquoted plain scalars, so the parser needs a schema to decide the type. JSON has syntax that distinguishes them clearly: strings always have double quotes; numbers have no quotes; booleans are true/false; null is null.
 
-Với YAML, cùng một chuỗi ký tự có thể được hiểu khác nhau theo YAML version, schema hoặc cấu hình parser. Ví dụ các từ yes/no/on/off từng được nhận diện là boolean trong YAML 1.1, trong khi YAML 1.2 Core schema chỉ nhận các dạng true/false làm boolean. Một parser tương thích YAML 1.1 có thể cho kết quả khác parser áp dụng YAML 1.2.
+In YAML, the exact same character sequence can be interpreted differently depending on the YAML version, schema, or parser configuration. For example, words like yes/no/on/off were recognized as booleans in YAML 1.1, whereas the YAML 1.2 Core schema only recognizes true/false variants as booleans. A YAML 1.1-compatible parser may produce different results from a parser applying YAML 1.2.
 
-**Quy tắc thực hành:** nếu dữ liệu phải là string, hãy quote nó; nếu dữ liệu phải là số/boolean/null, dùng dạng rõ ràng và kiểm thử parser. Đừng dựa vào cách một editor tô màu để kết luận kiểu thực tế.
+**Practical rule:** if data must be a string, quote it; if data must be a number/boolean/null, use an unambiguous form and test the parser. Do not rely on editor syntax highlighting to conclude the actual type.
 
-## 3. String trong YAML và JSON
+## 3. Strings in YAML and JSON
 
-JSON chỉ có một cách biểu diễn string: đặt nội dung trong dấu ngoặc kép và escape các ký tự đặc biệt.
+JSON has only one way to represent a string: enclose the content in double quotes and escape special characters.
 
 ~~~json
 {
@@ -160,11 +160,11 @@ JSON chỉ có một cách biểu diễn string: đặt nội dung trong dấu n
 }
 ~~~
 
-YAML có nhiều scalar style để thể hiện string.
+YAML has multiple scalar styles to represent strings.
 
 ### 3.1. Plain scalar
 
-Plain scalar không có quote:
+Plain scalars have no quotes:
 
 ~~~yaml
 name: billing-api
@@ -172,11 +172,11 @@ description: Internal billing service
 url: https://example.com/api
 ~~~
 
-Cách viết này gọn và dễ đọc, nhưng cần cẩn trọng với chuỗi có nội dung giống boolean, null, number hoặc cú pháp YAML. Một số ký tự ở vị trí đầu có ý nghĩa cú pháp nên không thể dùng tùy ý trong plain scalar.
+This syntax is concise and readable, but care is needed with strings whose content looks like a boolean, null, number, or YAML syntax. Certain characters in leading positions have syntactic meaning and cannot be used arbitrarily in plain scalars.
 
 ### 3.2. Single-quoted scalar
 
-Single quote giữ phần lớn nội dung nguyên văn. Một dấu nháy đơn bên trong được viết thành hai dấu nháy đơn:
+Single quotes keep most content literal. An inner single quote is written as two single quotes:
 
 ~~~yaml
 message: 'It''s ready'
@@ -184,11 +184,11 @@ version: '0012'
 switch: 'on'
 ~~~
 
-Các giá trị version và switch được quote để giữ chúng là string, không phụ thuộc quy tắc implicit typing của parser.
+The values version and switch are quoted to keep them as strings, independent of the parser's implicit typing rules.
 
 ### 3.3. Double-quoted scalar
 
-Double quote hỗ trợ escape sequence:
+Double quotes support escape sequences:
 
 ~~~yaml
 message: "Line one\nLine two"
@@ -196,11 +196,11 @@ path: "C:\\apps\\billing"
 quote: "He said \"hello\""
 ~~~
 
-JSON cũng dùng double quote và escape theo cú pháp JSON. Một số escape trong YAML có thể rộng hơn tập escape của JSON; vì vậy không thể luôn sao chép nguyên văn mọi double-quoted YAML scalar vào JSON mà không chuyển đổi.
+JSON also uses double quotes and escapes according to JSON syntax. Some escapes in YAML can be broader than JSON's escape set; therefore, you cannot always copy every double-quoted YAML scalar verbatim into JSON without conversion.
 
-### 3.4. Literal block scalar: dấu |
+### 3.4. Literal block scalar: the | indicator
 
-Dấu | giữ các dấu xuống dòng trong nội dung block:
+The | indicator preserves line breaks inside the block content:
 
 ~~~yaml
 description: |
@@ -209,7 +209,7 @@ description: |
   Publishes payment events.
 ~~~
 
-JSON tương ứng phải biểu diễn nội dung thành một string có newline:
+The corresponding JSON must represent the content as a single string with newlines:
 
 ~~~json
 {
@@ -217,11 +217,11 @@ JSON tương ứng phải biểu diễn nội dung thành một string có newli
 }
 ~~~
 
-Các quy tắc chomping như |-, | và |+ ảnh hưởng tới newline cuối. Chúng không tạo kiểu dữ liệu mới; kết quả vẫn là string.
+Chomping rules like |-, |, and |+ affect the trailing newline. They do not create a new data type; the result is still a string.
 
-### 3.5. Folded block scalar: dấu >
+### 3.5. Folded block scalar: the > indicator
 
-Dấu > thường gộp các dòng văn bản thông thường thành một dòng có khoảng trắng:
+The > indicator typically folds regular text lines into a single line separated by spaces:
 
 ~~~yaml
 summary: >
@@ -230,7 +230,7 @@ summary: >
   to downstream systems.
 ~~~
 
-Nội dung string thường tương đương:
+The resulting string is typically equivalent to:
 
 ~~~json
 {
@@ -238,11 +238,11 @@ Nội dung string thường tương đương:
 }
 ~~~
 
-Các dòng trống và indentation sâu có quy tắc riêng. Nếu nội dung cần giữ nguyên xuống dòng, dùng literal style |; nếu muốn đoạn văn dễ đọc trong YAML và được gộp dòng, dùng folded style >.
+Blank lines and deeper indentation have their own rules. If content needs to preserve exact line breaks, use literal style |; if you want readable paragraphs in YAML that are folded into lines, use folded style >.
 
-### 3.6. Khi nào cần quote string?
+### 3.6. When should strings be quoted?
 
-Nên quote các giá trị dễ bị nhận diện nhầm kiểu hoặc có ý nghĩa đặc biệt:
+Values that are easily misidentified as another type or have special meaning should be quoted:
 
 ~~~yaml
 buildNumber: "00127"
@@ -254,11 +254,11 @@ booleanWord: "false"
 nullWord: "null"
 ~~~
 
-Nếu các giá trị trên phải là string, quote giúp ý định rõ ràng. Đặc biệt, mã định danh có số 0 ở đầu như postal code, account code hoặc version không nên để parser tự hiểu thành số.
+If these values must be strings, quoting makes the intent clear. In particular, identifiers with leading zeros such as postal codes, account codes, or versions should not be left for the parser to infer as numbers.
 
-## 4. Boolean: true/false và khác biệt YAML schema
+## 4. Booleans: true/false and YAML schema differences
 
-Trong JSON, boolean chỉ có hai literal viết thường:
+In JSON, booleans have only two lowercase literals:
 
 ~~~json
 {
@@ -267,9 +267,9 @@ Trong JSON, boolean chỉ có hai literal viết thường:
 }
 ~~~
 
-YAML 1.2 Core schema cũng nhận true/false và các biến thể chữ hoa/thường tương ứng, nhưng YAML 1.1 có cách implicit resolution rộng hơn, thường bao gồm yes/no, on/off và các biến thể chữ hoa/thường.
+The YAML 1.2 Core schema also accepts true/false and corresponding case variants, whereas YAML 1.1 has broader implicit resolution, often including yes/no, on/off, and their case variants.
 
-Ví dụ YAML dễ gây nhầm:
+Ambiguous YAML example:
 
 ~~~yaml
 featureA: yes
@@ -278,7 +278,7 @@ switch: on
 legacyMode: off
 ~~~
 
-Tùy parser/schema, những scalar này có thể được hiểu là boolean hoặc string. Khi chuyển sang JSON, nếu chúng được hiểu là boolean thì kết quả sẽ là:
+Depending on the parser/schema, these scalars may be interpreted as booleans or strings. When converted to JSON, if they are interpreted as booleans, the result will be:
 
 ~~~json
 {
@@ -289,7 +289,7 @@ Tùy parser/schema, những scalar này có thể được hiểu là boolean ho
 }
 ~~~
 
-Nếu mục tiêu thực tế là các chuỗi yes/no/on/off, hãy quote:
+If the actual intent is the strings yes/no/on/off, quote them:
 
 ~~~yaml
 featureA: "yes"
@@ -298,11 +298,11 @@ switch: "on"
 legacyMode: "off"
 ~~~
 
-Đối với cấu hình dùng nhiều công cụ khác nhau, không nên dựa vào các từ boolean ngoài true/false. Dùng true/false không quote cho boolean; dùng quote cho string.
+For configurations shared across multiple tools, do not rely on boolean words outside true/false. Use unquoted true/false for booleans; use quotes for strings.
 
-## 5. Null, empty string và field không xuất hiện
+## 5. Null, empty string, and absent fields
 
-YAML có nhiều cách biểu diễn null. Những dạng thường gặp gồm:
+YAML has multiple ways to represent null. Common forms include:
 
 ~~~yaml
 a: null
@@ -313,7 +313,7 @@ e:
 f: ""
 ~~~
 
-Theo schema phổ biến, a đến e là null hoặc giá trị rỗng được resolve thành null; f là string rỗng. Kết quả JSON tương ứng có thể là:
+According to common schemas, a through e are null or empty values resolved to null; f is an empty string. The corresponding JSON result may be:
 
 ~~~json
 {
@@ -326,23 +326,23 @@ Theo schema phổ biến, a đến e là null hoặc giá trị rỗng được 
 }
 ~~~
 
-Cần phân biệt:
+It is necessary to distinguish:
 
-| YAML | Ý nghĩa thường gặp | JSON |
+| YAML | Common meaning | JSON |
 |---|---|---|
 | key: null | Null | "key": null |
-| key: ~ | Null trong schema phổ biến | "key": null |
-| key: | Empty plain scalar, thường resolve thành null | "key": null |
-| key: "" | String rỗng | "key": "" |
-| Không có key | Property không hiện diện | Không có member |
+| key: ~ | Null in common schemas | "key": null |
+| key: | Empty plain scalar, usually resolves to null | "key": null |
+| key: "" | Empty string | "key": "" |
+| Key absent | Property not present | No member |
 
-Field không xuất hiện khác với field có giá trị null. Điều này quan trọng khi bind request cập nhật: thiếu field có thể mang nghĩa giữ nguyên; null có thể mang nghĩa xóa hoặc đặt null. YAML và JSON đều có thể thể hiện sự khác biệt đó, nhưng Java DTO và null policy phải được thiết kế tương ứng.
+An absent field differs from a field with a null value. This is important when binding update requests: an omitted field may mean keep unchanged; null may mean clear or set to null. Both YAML and JSON can express that difference, but the Java DTO and null policy must be designed accordingly.
 
-## 6. Integer: decimal, octal và hexadecimal
+## 6. Integers: decimal, octal, and hexadecimal
 
-JSON number dùng cú pháp số thập phân. JSON không có literal hexadecimal hoặc octal, không cho phép dấu cộng ở đầu và không cho phép số nguyên có leading zero tùy ý.
+JSON numbers use decimal syntax. JSON does not have hexadecimal or octal literals, does not allow a leading plus sign, and does not allow integers with arbitrary leading zeros.
 
-JSON hợp lệ:
+Valid JSON:
 
 ~~~json
 {
@@ -353,7 +353,7 @@ JSON hợp lệ:
 }
 ~~~
 
-YAML có thể hỗ trợ nhiều dạng số nguyên theo schema:
+YAML can support multiple integer forms depending on the schema:
 
 ~~~yaml
 decimal: 12
@@ -361,9 +361,9 @@ hexadecimal: 0xC
 octal: 0o14
 ~~~
 
-Theo YAML 1.2 Core schema, prefix 0x biểu diễn hexadecimal và 0o biểu diễn octal. Các parser theo YAML 1.1 có thể có quy tắc octal khác, ví dụ cách diễn giải số bắt đầu bằng 0. Do đó, không nên dùng dạng số có leading zero nếu muốn cùng kết quả trên nhiều parser.
+Under the YAML 1.2 Core schema, the prefix 0x represents hexadecimal and 0o represents octal. Parsers following YAML 1.1 may have different octal rules, such as interpreting numbers starting with 0. Therefore, avoid number forms with leading zeros if you want identical results across parsers.
 
-Khi chuyển sang JSON, các số được resolve thành giá trị số tương ứng rồi thường được ghi ở dạng decimal:
+When converted to JSON, numbers are resolved to their numeric values and typically written in decimal:
 
 ~~~json
 {
@@ -373,15 +373,15 @@ Khi chuyển sang JSON, các số được resolve thành giá trị số tươn
 }
 ~~~
 
-Nếu chuỗi 0xC là mã hoặc nhãn, phải quote trong YAML để giữ string:
+If the string 0xC is a code or label, it must be quoted in YAML to keep it a string:
 
 ~~~yaml
 registerCode: "0xC"
 ~~~
 
-## 7. Floating-point, exponent và giá trị đặc biệt
+## 7. Floating-point, exponents, and special values
 
-Cả JSON và YAML đều có thể biểu diễn số thực thông thường:
+Both JSON and YAML can represent regular floating-point numbers:
 
 ~~~yaml
 ratio: 0.75
@@ -389,7 +389,7 @@ scientific: 1.25e3
 negative: -0.5
 ~~~
 
-JSON tương ứng:
+Corresponding JSON:
 
 ~~~json
 {
@@ -399,7 +399,7 @@ JSON tương ứng:
 }
 ~~~
 
-JSON không có literal chuẩn cho NaN hoặc Infinity. YAML có thể hỗ trợ các scalar đặc biệt như .nan, .inf và -.inf tùy schema/parser:
+JSON has no standard literals for NaN or Infinity. YAML can support special scalars like .nan, .inf, and -.inf depending on schema/parser:
 
 ~~~yaml
 notANumber: .nan
@@ -407,13 +407,13 @@ positiveInfinity: .inf
 negativeInfinity: -.inf
 ~~~
 
-Những giá trị này không có biểu diễn number tương ứng trong JSON chuẩn. Khi chuyển đổi, cần chọn chính sách rõ ràng: từ chối, chuyển thành string sentinel, hoặc dùng null nếu hợp đồng cho phép. Không nên âm thầm serialize chúng thành JSON number vì JSON không định nghĩa các literal đó.
+These values have no corresponding number representation in standard JSON. When converting, choose an explicit policy: reject, convert to a sentinel string, or use null if the contract allows. Do not silently serialize them as JSON numbers because JSON does not define those literals.
 
-Nếu một trường là giá trị đo lường hoặc tài chính, cần xác định kiểu Java và precision phù hợp. Jackson có thể bind số vào Integer, Long, BigInteger, Double hoặc BigDecimal tùy kiểu đích và cấu hình. Không để việc implicit resolution của YAML quyết định kiểu Java mà không kiểm thử.
+If a field is a measurement or financial value, determine the appropriate Java type and precision. Jackson can bind numbers to Integer, Long, BigInteger, Double, or BigDecimal depending on the target type and configuration. Do not let YAML implicit resolution decide the Java type without testing.
 
-## 8. Date và time: YAML có thể có timestamp tag, JSON chỉ có scalar
+## 8. Date and time: YAML can have timestamp tags, JSON only has scalars
 
-JSON không có kiểu date/time riêng. Ngày giờ thường được biểu diễn thành string theo ISO-8601:
+JSON has no dedicated date/time type. Dates and times are typically represented as ISO-8601 strings:
 
 ~~~json
 {
@@ -422,23 +422,23 @@ JSON không có kiểu date/time riêng. Ngày giờ thường được biểu d
 }
 ~~~
 
-YAML có thể viết ngày giờ dưới dạng plain scalar:
+YAML can write dates and times as plain scalars:
 
 ~~~yaml
 date: 2026-11-12
 instant: 2026-11-12T10:30:00Z
 ~~~
 
-Một số YAML parser/schema, đặc biệt hành vi tương thích YAML 1.1, có thể nhận diện scalar dạng ngày như timestamp thay vì string thông thường. Các parser khác hoặc schema khác có thể để chúng là string. Jackson YAML còn phụ thuộc cách YAML parser phát token và kiểu Java đích được yêu cầu.
+Some YAML parsers/schemas, especially YAML 1.1-compatible behavior, may recognize date-like scalars as timestamps instead of plain strings. Other parsers or schemas may leave them as strings. Jackson YAML also depends on how the YAML parser emits tokens and what target Java type is requested.
 
-Để hợp đồng rõ ràng và tương thích tốt hơn, có thể quote ngày giờ trong YAML:
+To make the contract clear and improve compatibility, dates and times can be quoted in YAML:
 
 ~~~yaml
 businessDate: "2026-11-12"
 occurredAt: "2026-11-12T10:30:00Z"
 ~~~
 
-Sau đó bind vào kiểu Java cụ thể bằng JavaTimeModule:
+Then bind them into specific Java types using JavaTimeModule:
 
 ~~~java
 import java.time.Instant;
@@ -456,18 +456,18 @@ ObjectMapper mapper = new ObjectMapper(new YAMLFactory())
         .registerModule(new JavaTimeModule());
 ~~~
 
-Kiểu Java cần phản ánh semantics: LocalDate là ngày không có timezone; Instant là thời điểm tuyệt đối; LocalDateTime không chứa offset/zone. Một string có định dạng ISO không tự mang semantics giống nhau cho mọi kiểu.
+The Java type should reflect semantics: LocalDate is a date without timezone; Instant is an absolute point in time; LocalDateTime contains no offset/zone. An ISO-formatted string does not automatically carry the same semantics for every type.
 
-## 9. Binary và dữ liệu dạng byte
+## 9. Binary and byte data
 
-YAML có tag chuẩn !!binary để biểu diễn dữ liệu nhị phân, thường dùng Base64:
+YAML has the standard !!binary tag to represent binary data, typically using Base64:
 
 ~~~yaml
 certificate: !!binary |
   SGVsbG8gSmFja3Nvbg==
 ~~~
 
-JSON không có kiểu binary. Hợp đồng JSON thường dùng string Base64:
+JSON has no binary type. JSON contracts typically use a Base64 string:
 
 ~~~json
 {
@@ -475,43 +475,43 @@ JSON không có kiểu binary. Hợp đồng JSON thường dùng string Base64:
 }
 ~~~
 
-Khi bind vào byte[] hoặc kiểu wrapper, cần kiểm tra serializer/deserializer của Jackson và representation thực tế. Không phải mọi YAML tag đều được bảo toàn thành metadata trong object Java. Nếu dữ liệu nhị phân là một phần của API, hãy tài liệu hóa encoding, padding, giới hạn kích thước và xử lý lỗi Base64.
+When binding into byte[] or wrapper types, verify Jackson's serializer/deserializer and the actual representation. Not every YAML tag is preserved as metadata in Java objects. If binary data is part of an API, document encoding, padding, size limits, and Base64 error handling.
 
-## 10. Explicit YAML tags và kiểu JSON
+## 10. Explicit YAML tags and JSON types
 
-YAML có thể gắn tag để chỉ định kiểu hoặc cách diễn giải scalar/node. Một số tag chuẩn phổ biến:
+YAML can attach tags to specify the type or interpretation of a scalar/node. Some common standard tags:
 
-| YAML tag | Ý nghĩa | JSON tương ứng |
+| YAML tag | Meaning | JSON equivalent |
 |---|---|---|
 | !!str | String | JSON string |
-| !!int | Integer | JSON number nếu nằm trong phạm vi/độ chính xác phù hợp |
-| !!float | Floating-point | JSON number nếu hữu hạn |
+| !!int | Integer | JSON number if within suitable range/precision |
+| !!float | Floating-point | JSON number if finite |
 | !!bool | Boolean | JSON true/false |
 | !!null | Null | JSON null |
 | !!seq | Sequence | JSON array |
-| !!map | Mapping | JSON object khi key phù hợp |
-| !!binary | Binary | Thường là Base64 string |
-| !!timestamp | Timestamp trong parser/schema hỗ trợ | Thường là ISO string theo contract |
+| !!map | Mapping | JSON object when keys are suitable |
+| !!binary | Binary | Usually a Base64 string |
+| !!timestamp | Timestamp in supporting parsers/schemas | Usually an ISO string per contract |
 
-Ví dụ buộc một giá trị nhìn giống số thành string:
+Example of forcing a number-like value to be a string:
 
 ~~~yaml
 accountCode: !!str 001234
 ~~~
 
-Hoặc chỉ định integer:
+Or specifying an integer:
 
 ~~~yaml
 retryCount: !!int "12"
 ~~~
 
-JSON không có tag cú pháp tương ứng. Khi chuyển sang JSON, kiểu đã được resolve sẽ được biểu diễn bằng kiểu JSON cơ bản. Nếu ứng dụng cần giữ thông tin kiểu miền nghiệp vụ, hãy dùng field discriminator hoặc schema riêng thay vì trông chờ tag YAML được chuyển nguyên vẹn.
+JSON has no corresponding syntactic tags. When converted to JSON, the resolved type is represented using basic JSON types. If the application needs to retain domain type information, use a discriminator field or an explicit schema rather than expecting YAML tags to carry over intact.
 
-Các tag tùy chỉnh như !Money hoặc !Customer không tự động có kiểu JSON tương ứng. Cần một quy tắc mapping cụ thể ở tầng ứng dụng, custom constructor/deserializer hoặc representation JSON có schema rõ.
+Custom tags such as !Money or !Customer do not automatically have JSON equivalents. They require a concrete application-level mapping rule, custom constructor/deserializer, or an explicitly schema'd JSON representation.
 
-## 11. Mapping key: YAML linh hoạt hơn JSON
+## 11. Mapping keys: YAML is more flexible than JSON
 
-JSON object bắt buộc key là string:
+JSON objects require keys to be strings:
 
 ~~~json
 {
@@ -520,7 +520,7 @@ JSON object bắt buộc key là string:
 }
 ~~~
 
-YAML mapping có thể dùng scalar key không phải string:
+YAML mappings can use non-string scalar keys:
 
 ~~~yaml
 1: one
@@ -528,7 +528,7 @@ true: enabled
 null: empty
 ~~~
 
-YAML còn cho phép key là sequence hoặc mapping trong một số cấu trúc phức tạp:
+YAML also allows keys to be sequences or mappings in certain complex structures:
 
 ~~~yaml
 ? [north, 1]
@@ -538,7 +538,7 @@ YAML còn cho phép key là sequence hoặc mapping trong một số cấu trúc
 : secondary
 ~~~
 
-JSON object không thể giữ nguyên key array như vậy vì key JSON phải là string. Khi chuyển đổi, cần chuẩn hóa key thành string hoặc chuyển cấu trúc thành array các cặp key-value:
+A JSON object cannot keep such an array key directly because JSON keys must be strings. During conversion, keys must be normalized to strings or the structure transformed into an array of key-value pairs:
 
 ~~~json
 [
@@ -553,11 +553,11 @@ JSON object không thể giữ nguyên key array như vậy vì key JSON phải 
 ]
 ~~~
 
-Với YAML cấu hình ứng dụng, nên dùng key dạng string đơn giản. Nếu key thực sự có kiểu, cần thiết kế representation JSON riêng và không giả định Jackson có thể bind mọi YAML mapping phức tạp vào Map thông thường.
+For application configuration YAML, use simple string keys. If keys truly have types, design a dedicated JSON representation and do not assume Jackson can bind arbitrary complex YAML mappings into a standard Map.
 
-### 11.1. Map key trong Java
+### 11.1. Map keys in Java
 
-Một property Java có thể là:
+A Java property might be:
 
 ~~~java
 Map<String, Integer> ports;
@@ -565,11 +565,11 @@ Map<Integer, String> labels;
 Map<UUID, Config> configs;
 ~~~
 
-Jackson sử dụng key deserializer tương ứng để chuyển field name của mapping sang kiểu key. JSON vẫn ghi tên property dưới dạng string, ngay cả khi key Java là Integer hoặc UUID. Khi đọc YAML, YAML parser và Jackson YAML module phải chuyển mapping key thành token phù hợp cho databinding. Nếu YAML dùng key không phải scalar string, hãy kiểm tra khả năng hỗ trợ của parser và kiểu đích cụ thể.
+Jackson uses the corresponding key deserializer to convert a mapping's field name to the key type. JSON still writes property names as strings, even when the Java key is Integer or UUID. When reading YAML, the YAML parser and Jackson YAML module must convert mapping keys into tokens suitable for databinding. If YAML uses keys that are not scalar strings, verify support in the specific parser and target type.
 
-## 12. Anchor và alias: YAML có tham chiếu, JSON không có cú pháp tương ứng
+## 12. Anchors and aliases: YAML has references, JSON has no equivalent syntax
 
-YAML hỗ trợ anchor (&) và alias (*) để tái sử dụng một node:
+YAML supports anchors (&) and aliases (*) to reuse a node:
 
 ~~~yaml
 defaults: &defaults
@@ -585,9 +585,9 @@ serviceB:
   endpoint: https://b.example.com
 ~~~
 
-Cả serviceA và serviceB dùng lại cấu hình defaults. Cú pháp merge key << được hỗ trợ bởi nhiều parser YAML, nhưng đây là phần mở rộng/cơ chế có lịch sử khác nhau giữa các schema/parser; cần kiểm tra đúng implementation đang dùng.
+Both serviceA and serviceB reuse the defaults configuration. The merge key syntax << is supported by many YAML parsers, but it is an extension/mechanism with historical differences across schemas/parsers; check the exact implementation in use.
 
-JSON không có cú pháp anchor/alias. JSON tương ứng thường phải mở rộng dữ liệu:
+JSON has no anchor/alias syntax. The corresponding JSON typically has to expand the data:
 
 ~~~json
 {
@@ -608,13 +608,13 @@ JSON không có cú pháp anchor/alias. JSON tương ứng thường phải mở
 }
 ~~~
 
-YAML alias có thể biểu diễn việc nhiều vị trí cùng tham chiếu một node trong cấu trúc YAML representation graph. JSON chỉ có cây giá trị; khi chuyển sang JSON thông thường, dữ liệu được mở rộng thành các nhánh độc lập. Identity dùng chung trong bộ nhớ không được bảo đảm giữ lại.
+A YAML alias can represent multiple locations referencing the same node in the YAML representation graph. JSON only has a value tree; when converted to standard JSON, data is expanded into independent branches. Shared in-memory identity is not guaranteed to be preserved.
 
-Không nên nhầm YAML alias với cơ chế polymorphic type ID hoặc object identity của Jackson. Nếu JSON cần biểu diễn quan hệ tham chiếu, hãy dùng ID/link theo hợp đồng riêng.
+Do not confuse YAML aliases with Jackson's polymorphic type IDs or object identity mechanisms. If JSON needs to represent reference relationships, use IDs/links according to an explicit contract.
 
-## 13. Nhiều YAML document trong một stream
+## 13. Multiple YAML documents in a single stream
 
-YAML hỗ trợ dấu phân cách document:
+YAML supports document markers:
 
 ~~~yaml
 ---
@@ -626,11 +626,11 @@ port: 9090
 ...
 ~~~
 
-Một YAML stream có thể chứa nhiều document. JSON chuẩn thường biểu diễn một JSON value/document trong một văn bản. Nếu cần nhiều record JSON, hệ thống thường dùng array hoặc một định dạng framing riêng như NDJSON; NDJSON là quy ước dòng, không phải một JSON document duy nhất.
+A YAML stream can contain multiple documents. Standard JSON typically represents a single JSON value/document per text. If multiple JSON records are needed, systems usually use an array or a dedicated framing format such as NDJSON; NDJSON is a line convention, not a single JSON document.
 
-Jackson YAML có thể làm việc với YAML stream thông qua API đọc sequence/iterator phù hợp. Cần chọn API rõ ràng nếu file chứa nhiều document; đừng giả định một lời gọi readValue() sẽ tự trả về toàn bộ stream thành một List theo ý muốn.
+Jackson YAML can work with YAML streams via appropriate sequence/iterator reading APIs. Choose an explicit API if a file contains multiple documents; do not assume a single readValue() call will automatically return the entire stream as a List as desired.
 
-## 14. Ví dụ so sánh một cấu hình đầy đủ
+## 14. Full configuration comparison example
 
 YAML:
 
@@ -653,7 +653,7 @@ application:
     is enabled.
 ~~~
 
-JSON tương ứng:
+Corresponding JSON:
 
 ~~~json
 {
@@ -680,13 +680,13 @@ JSON tương ứng:
 }
 ~~~
 
-Ví dụ này cho thấy enabled là boolean vì YAML dùng true không quote; retryCount là integer; maxAmount là number thập phân; optionalLabel là null; releaseCode vẫn là string do được quote; businessDate được quote để parser không tự diễn giải timestamp; endpoints là sequence các mapping; message là string nhiều dòng được tạo từ literal block scalar.
+This example shows enabled is a boolean because YAML uses unquoted true; retryCount is an integer; maxAmount is a decimal number; optionalLabel is null; releaseCode remains a string because it is quoted; businessDate is quoted so the parser does not implicitly interpret a timestamp; endpoints is a sequence of mappings; message is a multiline string produced from a literal block scalar.
 
-## 15. Đọc YAML và JSON bằng Jackson
+## 15. Reading YAML and JSON with Jackson
 
-Jackson dùng các module data format để hỗ trợ nhiều cú pháp đầu vào. JSON thường dùng ObjectMapper mặc định; YAML dùng YAMLFactory từ artifact jackson-dataformat-yaml.
+Jackson uses dataformat modules to support multiple input syntaxes. JSON typically uses the default ObjectMapper; YAML uses YAMLFactory from the jackson-dataformat-yaml artifact.
 
-Maven dependency nên được quản lý cùng phiên bản Jackson bằng BOM:
+Maven dependencies should be managed on the same Jackson version using the BOM:
 
 ~~~xml
 <dependencyManagement>
@@ -713,9 +713,9 @@ Maven dependency nên được quản lý cùng phiên bản Jackson bằng BOM:
 </dependencies>
 ~~~
 
-Jackson YAML module dựa trên parser YAML (SnakeYAML trong các bản Jackson YAML 2.x thông dụng). Phiên bản Jackson và parser đi kèm ảnh hưởng đến schema, tag, alias, duplicate key và giới hạn parser. Dùng BOM để tránh trộn phiên bản không tương thích.
+The Jackson YAML module relies on a YAML parser (SnakeYAML in common Jackson YAML 2.x releases). The Jackson version and bundled parser affect schemas, tags, aliases, duplicate keys, and parser limits. Use a BOM to avoid mixing incompatible versions.
 
-### 15.1. Đọc YAML thành POJO
+### 15.1. Reading YAML into a POJO
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -750,9 +750,9 @@ ApplicationConfig config = yamlMapper.readValue(
 );
 ~~~
 
-Đoạn code minh họa việc bind YAML vào kiểu Java đã xác định. Trong ứng dụng thực tế, đặt record và import trong các file phù hợp. Jackson sử dụng kiểu đích để chuyển token thành field Java. Nếu YAML chứa string ở vị trí int, kết quả phụ thuộc coercion configuration và kiểu đích. Không nên dựa vào coercion rộng nếu cấu hình là dữ liệu nhạy cảm hoặc cần schema chặt.
+The snippet illustrates binding YAML into defined Java types. In a real application, place records and imports in appropriate files. Jackson uses target types to convert tokens into Java fields. If YAML contains a string where an int is expected, the outcome depends on coercion configuration and the target type. Do not rely on broad coercion if the configuration is sensitive data or requires a strict schema.
 
-### 15.2. Đọc JSON bằng mapper tương ứng
+### 15.2. Reading JSON with the corresponding mapper
 
 ~~~java
 ObjectMapper jsonMapper = new ObjectMapper()
@@ -764,20 +764,20 @@ ApplicationConfig config = jsonMapper.readValue(
 );
 ~~~
 
-Cùng DTO có thể được dùng cho cả YAML và JSON nếu hai định dạng cung cấp cùng kiểu dữ liệu logic. Tuy nhiên, cần kiểm thử riêng vì scalar resolution của YAML khác cú pháp JSON.
+The same DTO can be used for both YAML and JSON if both formats supply the same logical data types. However, separate testing is required because YAML scalar resolution differs from JSON syntax.
 
-### 15.3. Chuyển YAML thành JSON
+### 15.3. Converting YAML to JSON
 
-Một cách thực hiện là đọc YAML thành cây JSON của Jackson rồi serialize bằng mapper JSON:
+One approach is to read YAML into Jackson's JSON tree and then serialize using a JSON mapper:
 
 ~~~java
 JsonNode tree = yamlMapper.readTree(yamlText);
 String jsonText = jsonMapper.writeValueAsString(tree);
 ~~~
 
-Cách này tạo JSON tương ứng với cấu trúc mà YAML parser và Jackson tree model đã hiểu. Nó không bảo toàn nguyên văn YAML: comment, quote style, indentation, anchor/alias, tag và cách viết số có thể mất hoặc được chuẩn hóa.
+This produces JSON corresponding to the structure understood by the YAML parser and Jackson tree model. It does not preserve YAML verbatim: comments, quote styles, indentation, anchors/aliases, tags, and number formatting may be lost or normalized.
 
-Nếu cần giữ kiểu Java cụ thể, đọc vào DTO rồi ghi ra JSON:
+If specific Java types need to be retained, read into a DTO and write out to JSON:
 
 ~~~java
 ApplicationConfig config = yamlMapper.readValue(
@@ -788,11 +788,11 @@ ApplicationConfig config = yamlMapper.readValue(
 String jsonText = jsonMapper.writeValueAsString(config);
 ~~~
 
-Cách DTO giúp xác định kiểu đích và validation rõ hơn. Tuy nhiên, những field không có trong DTO có thể bị bỏ qua hoặc gây lỗi tùy cấu hình; cần chọn unknown-property policy phù hợp.
+The DTO approach clarifies target types and validation. However, fields absent from the DTO may be ignored or trigger errors depending on configuration; choose an appropriate unknown-property policy.
 
-## 16. Cây YAML và cây JSON trong Jackson
+## 16. YAML trees and JSON trees in Jackson
 
-Jackson cung cấp Tree Model với các lớp như JsonNode, ObjectNode và ArrayNode. Dù tên là JsonNode, cây này cũng có thể được tạo từ YAML thông qua YAMLFactory:
+Jackson provides the Tree Model with classes like JsonNode, ObjectNode, and ArrayNode. Despite the name JsonNode, this tree can also be built from YAML via YAMLFactory:
 
 ~~~java
 JsonNode root = yamlMapper.readTree(yamlText);
@@ -804,91 +804,91 @@ boolean isEnabled = enabled.asBoolean();
 int endpointCount = endpoints.size();
 ~~~
 
-Tree Model hữu ích khi cấu trúc input động hoặc cần kiểm tra field trước khi bind vào DTO. Tuy nhiên, JsonNode thể hiện cấu trúc token mà Jackson giữ lại; nó không phải một representation lossless của mọi tính năng YAML.
+The Tree Model is useful when input structure is dynamic or fields need inspection before binding into a DTO. However, JsonNode represents the token structure retained by Jackson; it is not a lossless representation of every YAML feature.
 
-Ví dụ, YAML comment không trở thành property trong JsonNode. Anchor/alias thường được parser giải quyết trước khi cây được tạo. Tag YAML không nhất thiết được giữ như metadata có thể truy cập qua JsonNode thông thường. Các kiểu đặc biệt có thể được chuẩn hóa hoặc chuyển đổi tùy parser.
+For example, YAML comments do not become properties in JsonNode. Anchors/aliases are usually resolved by the parser before the tree is built. YAML tags are not necessarily retained as metadata accessible through ordinary JsonNode APIs. Special types may be normalized or converted depending on the parser.
 
-Nếu ứng dụng cần bảo toàn comment, tag tùy chỉnh hoặc style YAML để chỉnh sửa file cấu hình rồi ghi lại gần nguyên trạng, JsonNode không phải công cụ round-trip lossless. Cần dùng API YAML representation/model chuyên biệt hoặc lưu source text và chỉnh sửa có kiểm soát.
+If the application needs to preserve comments, custom tags, or YAML style to edit a configuration file and write it back nearly verbatim, JsonNode is not a lossless round-trip tool. A dedicated YAML representation/model API is required, or source text must be stored and edited in a controlled manner.
 
-## 17. Những khác biệt có thể làm thay đổi kiểu Java
+## 17. Differences that can alter Java types
 
-Một scalar YAML có thể được parse thành token khác với điều người viết file mong muốn. Bảng dưới đây mô tả các trường hợp cần chú ý; kết quả chính xác phụ thuộc YAML version/schema và cấu hình parser.
+A YAML scalar can be parsed into a different token than what the file author intended. The table below describes cases requiring attention; exact results depend on the YAML version/schema and parser configuration.
 
-| YAML scalar | Ý định thường gặp | Rủi ro | Cách viết rõ |
+| YAML scalar | Common intent | Risk | Clear way to write |
 |---|---|---|---|
-| yes / no | String hoặc boolean legacy | YAML 1.1 parser có thể resolve thành boolean | Quote nếu là string; dùng true/false nếu là boolean |
-| on / off | String hoặc boolean legacy | Có thể được resolve thành boolean theo schema cũ | Quote nếu là string |
-| 0012 | Mã string hoặc số | Có thể bị parse/coerce thành số và mất leading zero | "0012" |
-| 0x10 | Mã string hoặc số hex | Có thể thành integer 16 | "0x10" nếu là mã |
-| ~ | String ký hiệu hoặc null | Thường resolve thành null | "~" nếu là string |
-| (empty scalar) | String rỗng hoặc null | Thường resolve thành null | "" nếu là string rỗng |
-| 2026-11-12 | Label string hoặc date | Parser/schema có thể nhận diện timestamp | Quote nếu muốn string |
-| .nan / .inf | Chuỗi đặc biệt hoặc số phi hữu hạn | Không có JSON number tương ứng | Quote hoặc từ chối theo contract |
-| 1.25e3 | Number | Có thể bind vào kiểu số với precision khác nhau | Chọn BigDecimal/Double rõ ràng |
+| yes / no | String or legacy boolean | A YAML 1.1 parser may resolve to boolean | Quote if string; use true/false if boolean |
+| on / off | String or legacy boolean | May resolve to boolean under older schemas | Quote if string |
+| 0012 | String code or number | May be parsed/coerced as number, losing leading zeros | "0012" |
+| 0x10 | String code or hex number | May become integer 16 | "0x10" if a code |
+| ~ | Symbol string or null | Usually resolves to null | "~" if string |
+| (empty scalar) | Empty string or null | Usually resolves to null | "" if empty string |
+| 2026-11-12 | Label string or date | Parser/schema may recognize timestamp | Quote if string desired |
+| .nan / .inf | Special string or non-finite number | No corresponding JSON number | Quote or reject per contract |
+| 1.25e3 | Number | May bind to numeric types with different precision | Explicitly choose BigDecimal/Double |
 
-Khi ứng dụng phụ thuộc vào kiểu, hãy khai báo kiểu Java đích cụ thể và kiểm thử input thực tế. Một giá trị YAML nhìn giống số không nhất thiết nên bind vào Integer; một ngày nhìn giống timestamp không nhất thiết phải trở thành Date; một mã có chữ số không nhất thiết là number.
+When an application depends on types, declare specific target Java types and test actual inputs. A YAML value that looks like a number does not necessarily belong in an Integer; a date that looks like a timestamp does not necessarily have to become a Date; a code made of digits is not necessarily a number.
 
-## 18. Duplicate keys và thứ tự mapping
+## 18. Duplicate keys and mapping order
 
-YAML mapping và JSON object về mặt dữ liệu không nên được xem là danh sách key có thứ tự. Một số parser giữ thứ tự insertion để tiện làm việc, nhưng consumer không nên dựa vào thứ tự key để xác định semantics.
+YAML mappings and JSON objects should not be treated at the data level as ordered key lists. Some parsers preserve insertion order for convenience, but consumers should not rely on key order to determine semantics.
 
-Duplicate key là vấn đề khác: YAML text có thể chứa cùng một key nhiều lần. Parser có thể từ chối duplicate, giữ giá trị sau, hoặc áp dụng behavior tùy cấu hình/phiên bản. JSON cũng có vấn đề tương tự ở mức parser; RFC JSON không khuyến khích tên member trùng và hành vi giữa consumer có thể khác nhau.
+Duplicate keys are another issue: YAML text can contain the same key multiple times. A parser might reject duplicates, keep the last value, or apply behavior depending on configuration/version. JSON has a similar issue at the parser level; the JSON RFC discourages duplicate member names, and behavior can vary across consumers.
 
-Ví dụ YAML:
+YAML example:
 
 ~~~yaml
 port: 8080
 port: 9090
 ~~~
 
-Không nên dùng duplicate key để override cấu hình. Hãy thể hiện override bằng một cấu trúc rõ ràng, nhiều file cấu hình có thứ tự nạp xác định hoặc một bước merge có quy tắc. Với dữ liệu đầu vào quan trọng, cấu hình parser để phát hiện duplicate key nếu thư viện và phiên bản hỗ trợ.
+Do not use duplicate keys to override configuration. Express overrides through an explicit structure, multiple configuration files with defined load order, or a rule-based merge step. For critical inputs, configure the parser to detect duplicate keys if supported by the library and version.
 
-## 19. YAML không phải superset hoàn toàn tương đương với JSON trong mọi ứng dụng
+## 19. YAML is not a fully equivalent superset of JSON in every application
 
-YAML 1.2 được thiết kế để tương thích cú pháp JSON ở mức phù hợp, và JSON document hợp lệ cũng có thể được đọc như YAML theo đặc tả. Nhưng điều đó không có nghĩa mọi tính năng YAML đều có thể chuyển sang JSON mà không mất thông tin.
+YAML 1.2 was designed to be syntactically compatible with JSON to an appropriate degree, and valid JSON documents can also be read as YAML according to the specification. But that does not mean every YAML feature can be converted to JSON without losing information.
 
-Các khả năng YAML không có biểu diễn cú pháp tương ứng trong JSON gồm comment, anchor và alias, explicit tag, block scalar style và quote style, mapping key không phải string, nhiều document trong một stream và các scalar được resolve theo schema YAML ngoài tập kiểu JSON.
+YAML capabilities with no corresponding syntactic representation in JSON include comments, anchors and aliases, explicit tags, block scalar styles and quote styles, non-string mapping keys, multiple documents in a single stream, and scalars resolved by a YAML schema outside JSON's type set.
 
-Khi chuyển YAML sang JSON, ứng dụng thường phải chuẩn hóa những phần này thành cây JSON: mở rộng alias, chuyển key thành string hoặc cấu trúc cặp, chuyển tag thành field/string theo contract, và biến date/binary thành string nếu cần.
+When converting YAML to JSON, applications typically have to normalize these parts into a JSON tree: expanding aliases, converting keys to strings or key-value pair structures, converting tags to fields/strings per contract, and turning dates/binary into strings if needed.
 
-## 20. Cẩn trọng với parser và phiên bản YAML
+## 20. Be cautious with YAML parsers and versions
 
-Cùng một file YAML có thể được xử lý khác nhau bởi các parser hoặc phiên bản khác nhau, đặc biệt ở implicit scalar typing, duplicate key, merge key, custom tag và giới hạn alias.
+The same YAML file may be processed differently by different parsers or versions, especially regarding implicit scalar typing, duplicate keys, merge keys, custom tags, and alias limits.
 
-Jackson YAML module sử dụng parser YAML bên dưới; do đó behavior không chỉ phụ thuộc annotation Jackson. Hãy kiểm tra:
+The Jackson YAML module uses an underlying YAML parser; therefore, behavior does not depend solely on Jackson annotations. Check:
 
-- Phiên bản jackson-dataformat-yaml đang dùng.
-- Phiên bản SnakeYAML đi kèm hoặc được dependency resolution chọn.
-- YAML version/schema mà parser áp dụng.
-- Chính sách duplicate key.
-- Chính sách alias và giới hạn số alias/depth.
-- Custom tag nào được cho phép.
-- Coercion của Jackson khi token không khớp kiểu Java.
+- The version of jackson-dataformat-yaml in use.
+- The version of SnakeYAML bundled or selected by dependency resolution.
+- The YAML version/schema applied by the parser.
+- Duplicate key policy.
+- Alias policy and alias/depth limits.
+- Which custom tags are permitted.
+- Jackson coercion when tokens do not match Java types.
 
-Không nên nâng riêng SnakeYAML hoặc Jackson YAML module mà không kiểm tra dependency compatibility. Dùng Jackson BOM cho các artifact Jackson và quản lý parser transitive theo hướng dẫn của phiên bản dự án.
+Do not upgrade SnakeYAML or the Jackson YAML module independently without checking dependency compatibility. Use the Jackson BOM for Jackson artifacts and manage transitive parser dependencies per the project version's guidance.
 
-## 21. Chọn kiểu Java đích theo ý nghĩa dữ liệu
+## 21. Choosing target Java types by data semantics
 
-Khi bind YAML hoặc JSON, kiểu Java đích quyết định cách Jackson diễn giải giá trị. Một số lựa chọn phổ biến:
+When binding YAML or JSON, the target Java type determines how Jackson interprets values. Common choices:
 
-| Ý nghĩa dữ liệu | Kiểu Java thường phù hợp | YAML rõ ràng | JSON |
+| Data meaning | Typically suitable Java type | Explicit YAML | JSON |
 |---|---|---|---|
-| Mã có leading zero | String | "001234" | "001234" |
-| Số đếm trong phạm vi int | int / Integer | 12 | 12 |
-| Số nguyên lớn | long / BigInteger | 9000000000 | 9000000000 |
-| Giá trị thập phân chính xác | BigDecimal | 1250.50 | 1250.50 |
-| Bật/tắt | boolean / Boolean | true | true |
-| Giá trị không bắt buộc | Optional<T> hoặc nullable type | null hoặc field thiếu theo contract | null hoặc field thiếu |
-| Ngày lịch | LocalDate | "2026-11-12" | "2026-11-12" |
-| Thời điểm tuyệt đối | Instant | "2026-11-12T10:30:00Z" | "2026-11-12T10:30:00Z" |
-| Danh sách | List<T> | sequence | array |
-| Cấu hình key-value | Map<String,T> hoặc DTO | mapping | object |
+| Code with leading zeros | String | "001234" | "001234" |
+| Count within int range | int / Integer | 12 | 12 |
+| Large integer | long / BigInteger | 9000000000 | 9000000000 |
+| Exact decimal value | BigDecimal | 1250.50 | 1250.50 |
+| On/off toggle | boolean / Boolean | true | true |
+| Optional value | Optional<T> or nullable type | null or missing field per contract | null or missing field |
+| Calendar date | LocalDate | "2026-11-12" | "2026-11-12" |
+| Absolute point in time | Instant | "2026-11-12T10:30:00Z" | "2026-11-12T10:30:00Z" |
+| List | List<T> | sequence | array |
+| Key-value configuration | Map<String,T> or DTO | mapping | object |
 
-Đối với tiền hoặc số thập phân cần chính xác, ưu tiên BigDecimal thay vì Double. Đối với mã định danh, ưu tiên String ngay cả khi chỉ gồm chữ số. Đối với ngày giờ, dùng kiểu java.time thể hiện đúng semantics và đăng ký JavaTimeModule khi cần.
+For money or decimals requiring precision, prefer BigDecimal over Double. For identifiers, prefer String even when composed solely of digits. For dates and times, use java.time types that express the right semantics and register JavaTimeModule when needed.
 
-## 22. Kiểm thử YAML/JSON parity
+## 22. Testing YAML/JSON parity
 
-Nếu cùng một DTO có thể được nạp từ YAML và JSON, nên kiểm thử rằng hai representation tạo ra cùng giá trị Java.
+If the same DTO can be loaded from both YAML and JSON, test that both representations yield the same Java values.
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -948,47 +948,46 @@ class YamlJsonParityTest {
 }
 ~~~
 
-Test này thể hiện mục tiêu parity: cùng dữ liệu logic phải tạo cùng giá trị Java. Cần bổ sung các trường hợp scalar dễ nhập nhằng như yes/no, leading zero, null, empty string, timestamp và số phi hữu hạn theo schema/parser thực tế của ứng dụng.
+This test demonstrates the parity goal: identical logical data must produce identical Java values. Add ambiguous scalar cases such as yes/no, leading zeros, null, empty strings, timestamps, and non-finite numbers according to the application's actual schema/parser.
 
-Nếu YAML và JSON có quy tắc đầu vào khác nhau có chủ ý, không nhất thiết phải ép chúng giống nhau. Khi đó, hãy tài liệu hóa format riêng và chuyển về một domain model đã chuẩn hóa ở tầng ứng dụng.
+If YAML and JSON intentionally have different input rules, it is not necessary to force them to look identical. In that case, document the separate formats and convert them into a normalized domain model at the application layer.
 
-## 23. Quy trình chuyển đổi YAML sang JSON an toàn
+## 23. Safe workflow for converting YAML to JSON
 
-Khi cần chuyển file YAML thành JSON, có thể làm theo các bước:
+When converting a YAML file to JSON, follow these steps:
 
-1. **Đọc bằng parser YAML phù hợp:** dùng Jackson YAML module hoặc parser YAML đã được chọn cho dự án.
-2. **Xác định schema/kiểu đích:** không để scalar implicit typing quyết định ngoài ý muốn.
-3. **Quote giá trị string nhập nhằng:** mã, version, ngày dạng label, yes/no, on/off.
-4. **Xử lý tag:** chuyển custom tag thành representation JSON có schema rõ hoặc từ chối.
-5. **Chuẩn hóa mapping key:** bảo đảm key là string hoặc chuyển sang array các cặp key-value.
-6. **Mở rộng alias:** xác định JSON có chấp nhận lặp dữ liệu hay cần ID tham chiếu.
-7. **Chọn chính sách multi-document:** chuyển thành array hoặc xử lý từng document riêng.
-8. **Bind/validate:** kiểm tra kiểu, range, field bắt buộc và dữ liệu lồng nhau.
-9. **Serialize JSON:** dùng ObjectMapper JSON với format number/date đã thống nhất.
-10. **Kiểm thử round-trip/parity:** xác nhận giá trị Java và JSON output đúng hợp đồng.
+1. **Read with an appropriate YAML parser:** use the Jackson YAML module or the YAML parser chosen for the project.
+2. **Define the target schema/types:** do not let scalar implicit typing make unintended decisions.
+3. **Quote ambiguous string values:** codes, versions, label dates, yes/no, on/off.
+4. **Handle tags:** convert custom tags into a JSON representation with a clear schema or reject them.
+5. **Normalize mapping keys:** ensure keys are strings or convert them to an array of key-value pairs.
+6. **Expand aliases:** decide whether JSON accepts duplicated data or requires reference IDs.
+7. **Choose a multi-document policy:** convert into an array or process each document separately.
+8. **Bind/validate:** check types, ranges, required fields, and nested data.
+9. **Serialize JSON:** use the JSON ObjectMapper with agreed number/date formats.
+10. **Test round-trip/parity:** verify that Java values and JSON output match the contract.
 
-## 24. Chọn cách biểu diễn theo mục tiêu
+## 24. Choosing representation by goal
 
-| Mục tiêu | YAML nên dùng | JSON tương ứng |
+| Goal | Recommended YAML | JSON equivalent |
 |---|---|---|
-| Object cấu hình | Mapping block style | Object |
-| Danh sách có thứ tự | Sequence với dấu gạch đầu dòng | Array |
-| String thông thường | Plain scalar nếu không nhập nhằng | String có quote |
-| String có ký tự escape | Double-quoted scalar | String có escape |
-| Văn bản nhiều dòng | Literal block scalar | String có newline escape |
-| Đoạn văn tự động gộp dòng | Folded block scalar | String đã gộp |
-| Integer/decimal | Scalar số rõ ràng | JSON number |
+| Configuration object | Block-style mapping | Object |
+| Ordered list | Sequence with hyphens | Array |
+| Regular string | Plain scalar if unambiguous | Quoted string |
+| String with escape characters | Double-quoted scalar | Escaped string |
+| Multiline text | Literal block scalar | String with escaped newlines |
+| Auto-folded paragraph | Folded block scalar | Folded string |
+| Integer/decimal | Unambiguous numeric scalar | JSON number |
 | Boolean | true/false | true/false |
-| Null | null hoặc dạng null được schema hỗ trợ | null |
-| Mã có số 0 đầu | Quoted string | JSON string |
-| Ngày giờ | Quoted ISO-8601 string khi muốn tránh implicit timestamp | JSON string |
-| Binary | !!binary/Base64 nếu parser hỗ trợ | Base64 string |
-| Dữ liệu dùng chung | Anchor/alias nếu công cụ hỗ trợ | Expand value hoặc dùng ID/link |
-| Key phức tạp | Mapping key có kiểu | Array các object key/value hoặc chuẩn hóa thành string |
+| Null | null or schema-supported null form | null |
+| Code with leading zeros | Quoted string | JSON string |
+| Date and time | Quoted ISO-8601 string to avoid implicit timestamps | JSON string |
+| Binary | !!binary/Base64 if parser supports | Base64 string |
+| Shared data | Anchor/alias if tools support | Expand value or use ID/link |
+| Complex keys | Typed mapping keys | Array of key/value objects or normalized to string |
 
-## 25. Kết luận
+## 25. Conclusion
 
-YAML và JSON có thể biểu diễn cùng các cấu trúc dữ liệu cơ bản: mapping tương ứng object, sequence tương ứng array và scalar tương ứng string, number, boolean hoặc null. Khác biệt lớn nằm ở cách viết và cách parser xác định kiểu scalar. YAML có plain scalar, nhiều kiểu quote, block string, tag, anchor/alias, mapping key linh hoạt và có thể chứa nhiều document; JSON có cú pháp chặt, key object luôn là string và chỉ có một tập kiểu dữ liệu cơ bản. Những giá trị như yes/no, on/off, leading zero, null shorthand, date-like scalar, hexadecimal hoặc NaN/Infinity có thể được diễn giải khác nhau tùy YAML version/schema/parser và không phải tất cả đều có JSON equivalent trực tiếp.
+YAML and JSON can represent the same basic data structures: mappings correspond to objects, sequences correspond to arrays, and scalars correspond to strings, numbers, booleans, or null. The major difference lies in syntax and how parsers determine scalar types. YAML has plain scalars, multiple quote styles, block strings, tags, anchors/aliases, flexible mapping keys, and can contain multiple documents; JSON has strict syntax, object keys are always strings, and there is only a basic set of data types. Values like yes/no, on/off, leading zeros, null shorthands, date-like scalars, hexadecimal, or NaN/Infinity can be interpreted differently depending on the YAML version/schema/parser and not all have direct JSON equivalents.
 
-Khi dùng Jackson YAML, hãy quản lý phiên bản jackson-dataformat-yaml và parser đi kèm, chọn kiểu Java đích rõ ràng, quote các scalar nhập nhằng và kiểm thử trên đúng runtime. Nếu cần chuyển YAML thành JSON, hãy xem đó là quá trình chuẩn hóa cây dữ liệu: tag, alias, key phức tạp, binary và multi-document cần được chuyển thành representation JSON có hợp đồng cụ thể. Điều này giúp cùng một cấu hình tạo ra giá trị Java dự đoán được và tránh lỗi do implicit typing hoặc mất thông tin khi đổi định dạng.
-
+When using Jackson YAML, manage the versions of jackson-dataformat-yaml and its underlying parser, choose clear target Java types, quote ambiguous scalars, and test on the exact runtime. If converting YAML to JSON, treat it as normalizing the data tree: tags, aliases, complex keys, binary, and multi-document streams need to be converted into a JSON representation with a concrete contract. This helps the same configuration yield predictable Java values and avoids errors caused by implicit typing or data loss when switching formats.

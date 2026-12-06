@@ -1,12 +1,12 @@
-# Correlation ID, log có cấu trúc và truyền ngữ cảnh tracing
+# Correlation IDs, Structured Logging, and Trace Context Propagation
 
-> **Chương:** Giám sát  
-> **Phạm vi:** Apache ActiveMQ **Classic** và **Artemis** trong kiến trúc Java/JMS bất đồng bộ; Spring JMS, SLF4J/Logback và OpenTelemetry. Ví dụ dùng **Spring Boot 3.x / Jakarta Messaging** với JMS provider/client tương thích.  
-> **Mục tiêu:** Thiết kế hợp đồng correlation ID ổn định, tạo log có cấu trúc để lần theo một message, truyền W3C Trace Context qua JMS properties, tái tạo tracing context đúng trong consumer, tránh rò rỉ MDC giữa các thread và chẩn đoán các tình huống redelivery, DLQ, retry, request/reply và broker failover.
+> **Chapter:** Monitoring  
+> **Scope:** Apache ActiveMQ **Classic** and **Artemis** in asynchronous Java/JMS architectures; Spring JMS, SLF4J/Logback, and OpenTelemetry. Examples use **Spring Boot 3.x / Jakarta Messaging** with a compatible JMS provider/client.  
+> **Goal:** Design a stable correlation ID contract, produce structured logs to trace a message end-to-end, propagate W3C Trace Context via JMS properties, reconstruct tracing context properly in consumers, prevent MDC leaks across worker threads, and diagnose redeliveries, DLQs, retries, request/reply, and broker failovers.
 
-## 1. Một yêu cầu HTTP tạo nhiều message: cần nối log thế nào?
+## 1. One HTTP request produces multiple messages: how do we connect the logs?
 
-Giả sử một API nhận `POST /orders`, lưu đơn hàng, gửi `OrderCreated` vào `orders.events`; consumer tạo hóa đơn, gửi `InvoiceRequested` vào queue khác rồi cuối cùng hoàn tất. Chuỗi xử lý có thể trải qua **nhiều JVM, queue và broker**, và giữa các bước có trễ vài giây hoặc vài phút.
+Suppose an API receives `POST /orders`, saves an order, and sends `OrderCreated` to `orders.events`; a consumer creates an invoice, sends `InvoiceRequested` to another queue, and eventually finishes. The chain may span **multiple JVMs, queues, and brokers**, with delays of seconds or minutes between hops.
 
 ```mermaid
 sequenceDiagram
@@ -16,132 +16,132 @@ sequenceDiagram
     participant C as Billing worker
     participant D as Notification worker
     U->>A: POST /orders
-    Note over A: Tạo correlationId<br/>và eventId riêng
+    Note over A: Generate correlationId<br/>and distinct eventId
     A->>B: publish OrderCreated<br/>eventId=e-101 + traceparent
     B-->>C: deliver OrderCreated
-    Note over C: Extract trace context<br/>đặt MDC, tạo span xử lý
+    Note over C: Extract trace context<br/>set MDC, start processing span
     C->>B: publish InvoiceRequested<br/>eventId=e-102
     B-->>D: deliver InvoiceRequested
     D-->>B: JMS ack/commit
     C-->>B: JMS ack/commit
 ```
 
-Một log `"Invoice created"` không đủ cho incident response nếu không biết log thuộc message nào, request nào và lần nhận thứ mấy. Mặt khác, gắn **một ID duy nhất cho tất cả mục đích** cũng không ổn:
+A log line saying `"Invoice created"` is useless during incident response if you don't know which message, request, or delivery attempt produced it. On the other hand, stuffing **one single ID for every purpose** fails too:
 
-- Request/reply cần nhận diện **cuộc hội thoại**.
-- Nghiệp vụ cần biết **cùng một sự kiện đã được xử lý chưa**, kể cả khi message được gửi lại.
-- Distributed tracing cần nhận diện **trace và span** theo quan hệ nhân quả.
-- JMS provider tự có **message ID cho từng lần gửi**.
-- Lỗi redelivery cần biết **lần delivery**, nhưng đó không phải một business event mới.
+- Request/reply needs to identify the **conversation**.
+- Business logic needs to know **whether the same event was already processed**, even if republished.
+- Distributed tracing needs **trace and span** causal relationships.
+- The JMS provider assigns its own **message ID per send**.
+- Redelivery troubleshooting needs **delivery attempt** visibility, which is not a new business event.
 
-**Nguyên tắc:** tách ID theo ý nghĩa, ghi chúng vào log/trace theo hợp đồng rõ ràng, và chỉ dùng ID phù hợp cho việc dedupe hoặc trả lời request.
+**Principle:** separate IDs by meaning, log/trace them under a clear contract, and use only the right ID for deduplication or request matching.
 
-## 2. Bốn loại ID và một bộ ngữ cảnh không được đánh đồng
+## 2. Four ID types and one context that must never be conflated
 
-| Trường | Sinh ở đâu? | Phạm vi | Giữ khi retry/redelivery? | Mục đích đúng |
+| Field | Where generated? | Scope | Preserved across retry/redelivery? | Proper purpose |
 |---|---|---|---|---|
-| `eventId` (application property) | Ứng dụng khi tạo **logical event** | Một sự kiện nghiệp vụ | **Có** khi gửi lại cùng logical event | Idempotency, đối soát DB/outbox, DLQ redrive |
-| `JMSCorrelationID` (JMS header) | Ứng dụng, thường lúc mở hội thoại | Request/reply hoặc workflow correlation | Theo contract ứng dụng; thường giữ trong reply | Ghép reply với request/chuỗi nghiệp vụ |
-| `JMSMessageID` (JMS header) | JMS provider khi **send** | Một lần JMS send | Có thể khác khi republish một message mới | Chẩn đoán vận chuyển, audit một message instance |
-| `traceId` (tracing context) | Tracing SDK tại root trace | Một trace/distributed operation | Có thể nối cùng trace hoặc dùng **link** khi retry/delay | Truy vết nhân quả, latency từng span |
-| `spanId` và `traceparent` | Tracing SDK/propagator | Một đoạn xử lý và context liên tiến trình | **Không** tái dùng span ID cho span mới | Parent-child/link, sampling và context propagation |
+| `eventId` (application property) | Application when creating a **logical event** | One business event | **Yes** when resending the same logical event | Idempotency, DB/outbox reconciliation, DLQ redrive |
+| `JMSCorrelationID` (JMS header) | Application, usually when starting a conversation | Request/reply or workflow correlation | Per app contract; usually copied into reply | Matching replies to requests/business flows |
+| `JMSMessageID` (JMS header) | JMS provider on **send** | One JMS send call | May change if republished as a new message | Transport diagnostics, auditing a specific message instance |
+| `traceId` (tracing context) | Tracing SDK at root trace | One distributed trace/operation | Can stay on same trace or use a **link** for retries/delays | Causal tracing, per-span latency |
+| `spanId` and `traceparent` | Tracing SDK/propagator | One processing segment and inter-process context | **Never** reuse a span ID for a new span | Parent-child/links, sampling, and context propagation |
 
-### 2.1. Ví dụ cụ thể
+### 2.1. Concrete example
 
 ```text
 POST /orders
   correlationId = req-4f1c
-  traceId       = 9c8d... (32 ký tự hex)
-  spanId        = a31f... (16 ký tự hex)
+  traceId       = 9c8d... (32 hex chars)
+  spanId        = a31f... (16 hex chars)
 
 Order API publish:
   eventId             = order-created:ORD-42:v1
   JMSCorrelationID    = req-4f1c
-  JMSMessageID        = ID:broker-a-... (provider cấp sau send)
+  JMSMessageID        = ID:broker-a-... (assigned by provider after send)
   traceparent         = 00-<trace-id>-<span-id>-<flags>
 
-Billing worker nhận lại lần 2 sau rollback:
-  eventId             = order-created:ORD-42:v1   (logical event cũ)
-  JMSCorrelationID    = req-4f1c                   (header message cũ)
-  JMSMessageID        = ID:broker-a-...             (cùng delivery lineage)
-  JMSRedelivered      = true                       (provider đánh dấu)
-  JMSXDeliveryCount   = có thể tăng nếu provider hỗ trợ
-  current spanId      = một span ID MỚI cho lần xử lý này
+Billing worker redelivery #2 after rollback:
+  eventId             = order-created:ORD-42:v1   (same logical event)
+  JMSCorrelationID    = req-4f1c                   (old message header)
+  JMSMessageID        = ID:broker-a-...             (same delivery lineage)
+  JMSRedelivered      = true                       (set by provider)
+  JMSXDeliveryCount   = may increment if supported by provider
+  current spanId      = a NEW span ID for this processing attempt
 ```
 
-`JMSMessageID` thường do provider tạo khi gửi, **không** lấy nó làm dedupe key vĩnh viễn: nếu producer nhận timeout và gửi lại cùng business event thành message mới, provider có thể cấp một JMSMessageID khác. Ngược lại, `traceId` và `spanId` **không** phải một khoá chính DB hoặc quyền truy cập.
+`JMSMessageID` is typically generated by the provider on send—**never** use it as a permanent deduplication key: if a producer hits a timeout and resends the same business event as a new message, the provider may assign a different `JMSMessageID`. Conversely, `traceId` and `spanId` are **not** DB primary keys or access credentials.
 
-### 2.2. “Correlation ID” trong hai ngữ cảnh
+### 2.2. “Correlation ID” in two different contexts
 
-Nhiều đội gọi một trường application `correlationId` để gom mọi công việc thuộc một HTTP request. Trong JMS còn có **standard header `JMSCorrelationID`** dành cho liên hệ message với một message khác hoặc hội thoại.
+Many teams use an application field `correlationId` to group all work triggered by one HTTP request. JMS also has the **standard header `JMSCorrelationID`** meant to link one message to another or to a conversation.
 
-Có thể chọn **cùng giá trị chuỗi** cho cả hai trong một hệ thống đã quy ước, nhưng cần tuyên bố chính xác:
+You may choose the **same string value** for both within a standardized system, provided you state the roles precisely:
 
-- `JMSCorrelationID`: header JMS và contract request/reply.
-- `businessCorrelationId`: application property khi một workflow kéo dài qua nhiều messages, nếu cần tách khỏi request/reply.
-- `traceId`: do SDK quản lý; không nhét trace ID vào `JMSCorrelationID` để thay W3C propagation.
+- `JMSCorrelationID`: JMS header and request/reply contract.
+- `businessCorrelationId`: application property when a long-running workflow spans many messages and needs separation from request/reply.
+- `traceId`: managed by the SDK; never cram trace IDs into `JMSCorrelationID` as a replacement for W3C propagation.
 
-Một workflow có thể kéo dài nhiều ngày và phát message mới trong một trace mới. **Business correlation** vẫn có ích khi tracing backend đã hết retention hoặc trace bị sampling bỏ.
+A workflow can span days and emit new messages in fresh traces. **Business correlation** remains valuable long after tracing backend retention expires or traces are dropped by sampling.
 
-## 3. Hợp đồng metadata tối thiểu cho message
+## 3. Minimal metadata contract for messages
 
-Với queue `orders.events` có payload JSON hoặc `TextMessage`, đề xuất một contract rõ ràng:
+For queue `orders.events` carrying JSON or `TextMessage` payloads, establish an explicit contract:
 
-| Tên | Nơi lưu | Kiểu | Ví dụ | Bắt buộc? |
+| Name | Where stored | Type | Example | Required? |
 |---|---|---|---|---|
-| `eventId` | JMS application property | String | `order-created:ORD-42:v1` | Có cho event cần idempotency |
-| `eventType` | JMS application property | String | `OrderCreated` | Nên có |
-| `schemaVersion` | JMS application property | int | `2` | Nên có |
-| `publishedAtEpochMs` | JMS application property | long | Epoch UTC milliseconds | Nên có khi cần đo lag |
-| `JMSCorrelationID` | JMS **header** | String hoặc byte[] theo JMS API | `req-4f1c` | Theo workflow/request-reply |
-| `traceparent` | JMS application property | String | W3C Trace Context | Khi propagation được bật |
-| `tracestate` | JMS application property | String | W3C vendor state | Tùy propagator, không tự chế |
-| `baggage` | JMS application property | String | W3C baggage | Mặc định **không** truyền nếu chưa review privacy |
-| `JMSMessageID` | JMS **header** | Provider-defined String | `ID:...` | Provider quản lý |
-| `JMSRedelivered` | JMS **header** | boolean | `true` | Provider quản lý |
+| `eventId` | JMS application property | String | `order-created:ORD-42:v1` | Yes for events needing idempotency |
+| `eventType` | JMS application property | String | `OrderCreated` | Recommended |
+| `schemaVersion` | JMS application property | int | `2` | Recommended |
+| `publishedAtEpochMs` | JMS application property | long | UTC epoch milliseconds | Recommended when measuring lag |
+| `JMSCorrelationID` | JMS **header** | String or byte[] per JMS API | `req-4f1c` | Per workflow/request-reply |
+| `traceparent` | JMS application property | String | W3C Trace Context | When propagation is enabled |
+| `tracestate` | JMS application property | String | W3C vendor state | Per propagator; do not hand-craft |
+| `baggage` | JMS application property | String | W3C baggage | Do **not** propagate by default without privacy review |
+| `JMSMessageID` | JMS **header** | Provider-defined String | `ID:...` | Managed by provider |
+| `JMSRedelivered` | JMS **header** | boolean | `true` | Managed by provider |
 
-### 3.1. JMS property name phải hợp lệ
+### 3.1. JMS property names must be valid
 
-JMS application property name chịu quy tắc định danh kiểu Java identifier và các tên dành riêng, không phải arbitrary HTTP header name. Ví dụ:
+JMS application property names follow Java identifier rules and reserved-name restrictions, not arbitrary HTTP header names. For example:
 
 ```text
-Đúng:
+Valid:
   traceparent
   tracestate
   eventId
   schemaVersion
   businessCorrelationId
 
-Không dùng làm JMS property name:
-  trace-parent      (chứa dấu gạch ngang)
-  x-request-id      (chứa dấu gạch ngang)
-  1eventId          (bắt đầu bằng chữ số)
-  JMS_custom        (đụng namespace reserved của JMS)
+Do not use as JMS property names:
+  trace-parent      (contains hyphen)
+  x-request-id      (contains hyphen)
+  1eventId          (starts with digit)
+  JMS_custom        (collides with JMS reserved namespace)
 ```
 
-W3C `traceparent` và `tracestate` **vốn đã là những tên phù hợp** với JMS property naming. Giá trị `traceparent` có dấu gạch ngang, điều này **hợp lệ vì chỉ tên property bị giới hạn**. Tên property là case-sensitive theo JMS; injector và extractor phải dùng cùng quy ước.
+W3C `traceparent` and `tracestate` **already satisfy** JMS property naming rules. The `traceparent` *value* contains hyphens, which is **valid because only property *names* are restricted**. Property names are case-sensitive in JMS; injectors and extractors must use the exact same casing.
 
-Không dùng `setStringProperty("JMSCorrelationID", value)` để đặt header JMS. Phải dùng:
+Never call `setStringProperty("JMSCorrelationID", value)` to set the JMS header. Use:
 
 ```java
 message.setJMSCorrelationID(correlationId);
 ```
 
-Các tên `JMSX...` có ngữ nghĩa dành riêng cho JMS extensions/provider. Không ghi đè `JMSXDeliveryCount` để “giả lập retry”; đọc giá trị mà broker/provider cấp.
+`JMSX...` names have reserved meanings for JMS extensions/providers. Never overwrite `JMSXDeliveryCount` to “simulate retries”; only read values supplied by the broker/provider.
 
-### 3.2. Giới hạn kích thước và dữ liệu nhạy cảm
+### 3.2. Size limits and sensitive data
 
-Custom message properties làm tăng overhead broker, network, storage và index. Không nhét toàn bộ HTTP headers, JWT, email, cookie, access token hoặc profile người dùng vào tracing properties.
+Custom message properties add broker, network, storage, and indexing overhead. Never dump entire HTTP header maps, JWTs, emails, cookies, access tokens, or user profiles into tracing properties.
 
-- `eventId`, `correlationId` nên ngắn, hợp lệ và có giới hạn độ dài.
-- `traceparent` chỉ chứa trace IDs/flags, **không chứa PII** theo chuẩn.
-- `tracestate` và đặc biệt `baggage` có thể bị lợi dụng chứa dữ liệu tùy ý; chỉ truyền khi đã có allowlist và chính sách tin cậy.
-- Broker audit/logging không nên ghi body/secret chỉ để theo trace.
-- Khi nhận một ID từ client không tin cậy, cần **validate/sanitize** trước khi dùng làm log field hoặc storage key.
+- Keep `eventId` and `correlationId` short, valid, and length-bounded.
+- `traceparent` carries only trace IDs/flags and **contains no PII** by specification.
+- `tracestate` and especially `baggage` can be abused to smuggle arbitrary data; propagate only with an allowlist and trust policy.
+- Broker auditing/logging should never dump message bodies/secrets just to follow a trace.
+- When accepting an ID from an untrusted client, **validate/sanitize** it before writing it into log fields or storage keys.
 
-## 4. `JMSCorrelationID` trong request/reply
+## 4. `JMSCorrelationID` in request/reply
 
-Request/reply là tình huống kinh điển của header `JMSCorrelationID` và `JMSReplyTo`. Một producer gửi yêu cầu với `requestId` đã biết **trước khi send**, consumer trả lời bằng đúng correlation ID đó.
+Request/reply is the classic use case for `JMSCorrelationID` and `JMSReplyTo`. A producer sends a request with a `requestId` known **before send**, and the consumer replies using that exact correlation ID.
 
 ```mermaid
 sequenceDiagram
@@ -152,13 +152,13 @@ sequenceDiagram
     B->>W: deliver request
     W->>B: reply to pricing.replies<br/>JMSCorrelationID=req-42
     B->>A: deliver reply
-    Note over A: Ghép theo req-42, không phải body
+    Note over A: Correlate by req-42, not body
 ```
 
 Java/Jakarta Messaging:
 
 ```java
-// Hai Session hợp lệ, queue đã được provision; đóng producer khi xong.
+// Two valid Sessions, queues pre-provisioned; close producers when done.
 String requestId = "req-" + java.util.UUID.randomUUID();
 
 jakarta.jms.Queue requestQueue =
@@ -173,9 +173,9 @@ request.setJMSReplyTo(replyQueue);
 
 jakarta.jms.MessageProducer requestProducer =
         session.createProducer(requestQueue);
-requestProducer.send(request); // Có JMSMessageID sau send.
+requestProducer.send(request); // JMSMessageID populated after send.
 
-// Responder nhận request qua consumer (Session khác hợp lệ).
+// Responder receives request via consumer (separate valid Session).
 jakarta.jms.Destination replyTo = inboundRequest.getJMSReplyTo();
 if (replyTo == null) {
     throw new IllegalArgumentException("Missing JMSReplyTo");
@@ -185,27 +185,27 @@ jakarta.jms.TextMessage reply =
         responderSession.createTextMessage("amount=100000");
 reply.setJMSCorrelationID(inboundRequest.getJMSCorrelationID());
 jakarta.jms.MessageProducer replyProducer =
-        responderSession.createProducer(null); // Gửi tới replyTo động.
+        responderSession.createProducer(null); // Send dynamically to replyTo.
 replyProducer.send(replyTo, reply);
 ```
 
-*Đoạn minh họa giả định `producer`, `session`, `inboundRequest`, `responderSession` và `replyProducer` có lifecycle JMS hợp lệ; đây không phải một class standalone.*
+*This snippet assumes `producer`, `session`, `inboundRequest`, `responderSession`, and `replyProducer` have valid JMS lifecycles; it is not a standalone class.*
 
-**Vì sao không lấy `JMSMessageID` làm correlation mặc định?** Một số mẫu request/reply đặt correlation của reply bằng JMSMessageID của request, nhưng producer chỉ biết ID đó **sau send**; phía reply và phía request phải thống nhất chính xác quy ước. Dùng một `requestId` do app sinh trước khi send thường đơn giản hơn khi muốn lưu mapping, timeout và retry.
+**Why not default to `JMSMessageID` as correlation?** Some request/reply patterns set the reply's correlation ID to the request's `JMSMessageID`, but the producer learns that ID **only after send**, requiring both sides to agree strictly on that convention. Generating an app-level `requestId` before send makes storing mappings, timeouts, and retries much simpler.
 
-### 4.1. Reply đến muộn và timeout
+### 4.1. Late replies and timeouts
 
-Khi caller timeout, worker có thể vẫn xử lý và gửi reply. Một reply muộn không nhất thiết là message sai:
+After a caller times out, the worker may still process the request and send a reply. A late reply is not necessarily a bad message:
 
-- Giữ bảng request/reply state có TTL và `requestId`.
-- Quy định late reply: bỏ qua có audit, reconcile hay lưu kết quả.
-- Không coi JMS request timeout là bằng chứng worker chưa làm gì.
-- Khi retry request nghiệp vụ, dùng `eventId`/request business key ổn định để tránh tạo thao tác trùng.
-- Truyền tracing context cho **request và reply**, nhưng reply là một send mới với **span mới**; đừng copy nguyên một `traceparent` cũ rồi coi cùng span.
+- Maintain a request/reply state table with TTL and `requestId`.
+- Define late-reply handling: ignore with audit, reconcile, or store the outcome.
+- Never treat a JMS request timeout as proof that the worker did nothing.
+- When retrying a business request, keep a stable `eventId`/business request key to prevent duplicate operations.
+- Propagate tracing context on **both request and reply**, though the reply is a new send with a **new span**; never copy an old `traceparent` verbatim and pretend it is the same span.
 
-## 5. W3C Trace Context đi qua JMS như thế nào?
+## 5. How does W3C Trace Context travel over JMS?
 
-OpenTelemetry thường truyền context liên tiến trình theo W3C Trace Context:
+OpenTelemetry typically propagates cross-process context using W3C Trace Context:
 
 ```text
 traceparent = 00-0123456789abcdef0123456789abcdef-89abcdef01234567-01
@@ -213,14 +213,14 @@ traceparent = 00-0123456789abcdef0123456789abcdef-89abcdef01234567-01
            version          trace-id                  parent-id     flags
 ```
 
-- `trace-id`: 16 byte biểu diễn thành **32 ký tự hex**.
-- `parent-id`: 8 byte biểu diễn thành **16 ký tự hex**.
-- `trace-flags`: 1 byte; bit sampled thường được biểu diễn trong giá trị.
-- `tracestate`: optional, có thể chứa vendor-specific context.
+- `trace-id`: 16 bytes encoded as **32 hex characters**.
+- `parent-id`: 8 bytes encoded as **16 hex characters**.
+- `trace-flags`: 1 byte; the sampled bit is encoded here.
+- `tracestate`: optional, may hold vendor-specific context.
 
-**Không tự sinh `traceparent` bằng UUID, nối string hay copy từ log.** SDK/propagator phụ trách tạo/kiểm tra định dạng, sampling và context.
+**Never generate `traceparent` manually using UUIDs, string concatenation, or log copies.** Let the SDK/propagator format, validate, sample, and manage context.
 
-### 5.1. Các bước truyền qua broker
+### 5.1. Propagation steps across the broker
 
 ```mermaid
 sequenceDiagram
@@ -228,35 +228,35 @@ sequenceDiagram
     participant B as ActiveMQ broker
     participant C as Consumer service
     P->>P: Start PRODUCER span
-    P->>P: Inject current Context<br/>vào JMS properties
+    P->>P: Inject current Context<br/>into JMS properties
     P->>B: send(eventId, traceparent, tracestate)
     B-->>C: Deliver JMS Message
     C->>C: Extract remote Context
-    C->>C: Start CONSUMER span<br/>parent/link theo thiết kế
-    C->>C: Put traceId/spanId vào MDC
+    C->>C: Start CONSUMER span<br/>parent/link per design
+    C->>C: Put traceId/spanId into MDC
     C->>C: Process, record errors
     C->>C: Clear/restore MDC, end span
-    C->>B: Ack/commit theo container
+    C->>B: Ack/commit per container
 ```
 
-Broker Classic/Artemis **không cần giải mã span** để forward message; đối với broker, `traceparent` thường chỉ là application property. Nếu dùng broker bridge, DLQ, forwarding hoặc republish, phải kiểm tra **properties còn tồn tại và có được truyền đúng không**, không đoán.
+Classic/Artemis brokers **do not need to decode spans** to forward messages; to the broker, `traceparent` is just an application property. When using broker bridges, DLQs, forwarding, or republishing, verify **that properties survive intact** rather than guessing.
 
-### 5.2. Parent-child hay Span Link?
+### 5.2. Parent-child or Span Link?
 
-Nếu một consumer xử lý **một message ngay sau publish**, tạo `CONSUMER` span với parent được extract có thể là một lựa chọn hợp lý. Nhưng message broker là ranh giới bất đồng bộ:
+When one consumer processes **a single message shortly after publish**, creating a `CONSUMER` span with the extracted parent can be a reasonable choice. However, a message broker is an asynchronous boundary:
 
-- Với **batch nhiều messages** từ nhiều traces, một span không thể có nhiều parent: dùng **Span Links** tới từng message context.
-- Với message **scheduled nhiều giờ/ngày**, DLQ redrive hoặc retry độc lập, có thể tạo **trace mới và link** tới context gốc thay vì kéo dài một trace rất lâu.
-- Với fan-out tới nhiều subscribers, các consumer spans có thể là nhiều nhánh; sampling/retention cần được đo.
-- Khi SDK dùng messaging semantic conventions hoặc OpenTelemetry Java agent, instrumentation có thể tự tạo spans theo **quy ước có version**. Không tự tạo lớp spans trùng lặp nếu auto instrumentation đã làm tương đương.
+- For **batches of many messages** from different traces, one span cannot have multiple parents: use **Span Links** to each message's context.
+- For messages **scheduled hours/days later**, DLQ redrives, or independent retries, start a **new trace and link** to the original context rather than stretching one trace across days.
+- For fan-out across multiple subscribers, consumer spans branch into separate legs; measure sampling and retention carefully.
+- When the SDK uses messaging semantic conventions or the OpenTelemetry Java agent, auto-instrumentation may create spans per **versioned conventions**. Never stack duplicate manual spans on top of auto-instrumentation doing the same job.
 
-**Đừng đồng nhất trace duration với end-to-end business SLA.** Traces có thể bị sampling/retention bỏ; business ID và timestamp ở durable logs/DB vẫn là nguồn đối soát.
+**Never equate trace duration with end-to-end business SLA.** Traces can be dropped by sampling or retention; business IDs and timestamps in durable logs/DB remain the authoritative reconciliation source.
 
-## 6. OpenTelemetry: adapter JMS để inject/extract context
+## 6. OpenTelemetry: JMS adapter to inject and extract context
 
-Để minh họa manual instrumentation, dùng `io.opentelemetry.api.OpenTelemetry` cùng propagator đã cấu hình (thường W3C). `TextMapPropagator` hoạt động với carrier bất kỳ thông qua `TextMapSetter` và `TextMapGetter`; JMS `Message` là carrier ở đây.
+To illustrate manual instrumentation, use `io.opentelemetry.api.OpenTelemetry` with a configured propagator (typically W3C). `TextMapPropagator` works over any carrier via `TextMapSetter` and `TextMapGetter`; here, the JMS `Message` is the carrier.
 
-Đoạn dưới đây dùng Jakarta Messaging và OpenTelemetry API, có thể đặt trong một class utility dùng chung.
+The code below uses Jakarta Messaging and the OpenTelemetry API and can live in a shared utility class.
 
 ```java
 package example.observability;
@@ -280,10 +280,10 @@ public final class JmsTraceCarrier {
                 return;
             }
             try {
-                // Gọi TRƯỚC send(); property của message nhận có thể read-only.
+                // Call BEFORE send(); received message properties can be read-only.
                 carrier.setStringProperty(key, value);
             } catch (JMSException e) {
-                // Không im lặng làm mất context do lỗi provider.
+                // Do not silently drop context on provider errors.
                 throw new IllegalStateException(
                     "Cannot inject JMS tracing property: " + key, e);
             }
@@ -305,8 +305,8 @@ public final class JmsTraceCarrier {
                     }
                     return result;
                 } catch (JMSException e) {
-                    // Hành vi degrade được chọn có chủ ý:
-                    // Không thể đọc metadata -> coi như thiếu remote context.
+                    // Intentional graceful degradation:
+                    // Unreadable metadata -> treat as missing remote context.
                     return List.of();
                 }
             }
@@ -326,32 +326,32 @@ public final class JmsTraceCarrier {
 }
 ```
 
-**Điểm kỹ thuật quan trọng:**
+**Important technical points:**
 
-1. `SETTER` ghi string properties `traceparent`/`tracestate` do propagator quyết định; không tạo header với dấu `-` trong tên.
-2. `GETTER.keys(...)` cho biết property names có trên JMS Message, cho phép propagator đọc đúng carrier.
-3. Vì `TextMapSetter` không khai báo `throws JMSException`, sample **wrap exception** thành runtime exception để publisher biết injection có lỗi. Không tiếp tục send như không có gì nếu tracing là contract bắt buộc.
-4. `GETTER` ở đây chọn **degrade gracefully** nếu metadata không đọc được. Với hệ thống compliance yêu cầu context luôn có, thay bằng validation/log cảnh báo và quyết định reject/quarantine rõ ràng.
-5. Propagator có thể inject nhiều keys tùy cấu hình. Không dựa vào assumption chỉ có `traceparent`; giữ allowlist nếu nhận từ trust boundary không đáng tin.
-6. Nếu `OpenTelemetry` đang là no-op, hoặc propagators không được cấu hình W3C, inject có thể **không tạo property**. Cần integration test kiểm chứng.
+1. `SETTER` writes string properties `traceparent`/`tracestate` chosen by the propagator; it does not create property names containing `-`.
+2. `GETTER.keys(...)` lists property names present on the JMS Message so the propagator can read the carrier properly.
+3. Because `TextMapSetter` does not declare `throws JMSException`, the sample **wraps the exception** in a runtime exception so the publisher detects injection failure. Do not keep sending silently if tracing is a mandatory contract.
+4. `GETTER` here chooses **graceful degradation** if metadata is unreadable. For compliance systems requiring context presence, replace this with validation/warning logs and an explicit reject/quarantine policy.
+5. Propagators can inject multiple keys depending on configuration. Do not assume only `traceparent` exists; enforce an allowlist across untrusted trust boundaries.
+6. If `OpenTelemetry` is a no-op instance or W3C propagators are unconfigured, injection may **write no properties**. Verify with an integration test.
 
-### 6.1. Cấu hình W3C thực sự thuộc về SDK
+### 6.1. Real W3C configuration belongs to the SDK
 
-`OpenTelemetry.getPropagators().getTextMapPropagator()` chỉ dùng được cấu hình đã đăng ký trong SDK/ứng dụng. Chỉ thêm dependency `opentelemetry-api` **không tự** sinh trace/export spans.
+`OpenTelemetry.getPropagators().getTextMapPropagator()` only uses what is registered in the SDK/application. Adding `opentelemetry-api` alone **does not** generate or export spans.
 
-Những mảnh cần có trong một ứng dụng:
+An application needs:
 
 - API + Context;
-- SDK TracerProvider (hoặc môi trường auto-instrumentation);
-- Tracer/propagators được cấu hình;
-- Exporter/collector nếu muốn xem traces ngoài process;
-- Sampling và resource attributes như `service.name`.
+- SDK `TracerProvider` (or auto-instrumentation agent);
+- Configured Tracer and propagators;
+- Exporter/collector to view traces outside the process;
+- Sampling and resource attributes such as `service.name`.
 
-Trong Spring Boot 3 có thể dùng **Micrometer Tracing với bridge OpenTelemetry** hoặc **OpenTelemetry Java agent**. Nếu dùng code manual như phần 7–8, cần cung cấp `OpenTelemetry` bean/object thực sự được cấu hình; không mặc định một ứng dụng Spring Boot tối thiểu đã có bean đó.
+In Spring Boot 3 you can use **Micrometer Tracing with the OpenTelemetry bridge** or the **OpenTelemetry Java agent**. With manual code as in sections 7–8, provide an actually configured `OpenTelemetry` bean/instance; do not assume a minimal Spring Boot app already provides one.
 
-## 7. Producer Spring JMS: tạo PRODUCER span rồi inject
+## 7. Spring JMS Producer: start a PRODUCER span and inject
 
-Với một `JmsTemplate` đã được cấu hình kết nối Classic/Artemis, ví dụ publish một logical business event:
+Given a `JmsTemplate` configured for Classic/Artemis, example publishing a logical business event:
 
 ```java
 package example.observability;
@@ -408,8 +408,8 @@ public class TracedOrderPublisher {
                 return m;
             });
 
-            // Chỉ đánh dấu thành công thao tác template send.
-            // Nếu có transaction bên ngoài, commit có thể diễn ra sau.
+            // Marks only template send completion.
+            // If an outer transaction exists, commit happens later.
             span.setAttribute("app.messaging.destination", "orders.events");
         } catch (RuntimeException failure) {
             span.recordException(failure);
@@ -422,35 +422,35 @@ public class TracedOrderPublisher {
 }
 ```
 
-**Tại sao inject bên trong `MessageCreator`?** JMS message do `session` tạo phải được gắn property **trước khi `JmsTemplate` gửi**. `Span` được make current ở thread producer để `Context.current()` chứa span mong muốn, propagator tự đưa trace context vào JMS carrier.
+**Why inject inside `MessageCreator`?** Properties must be attached to the `session`-created JMS message **before `JmsTemplate` sends it**. `Span` is made current on the producer thread so `Context.current()` holds the active span and the propagator injects its trace context into the JMS carrier.
 
-### 7.1. Send span chưa đồng nghĩa transaction commit span
+### 7.1. Send span is not yet the transaction commit span
 
-`JmsTemplate.send(...)` có thể chạy bên trong một Spring/JMS transaction bên ngoài. Lời gọi method trở về không đảm bảo transaction đã commit ngay. Nếu cần tracing cả **JMS commit/rollback**, phải instrument ở **transaction boundary** hoặc nhờ auto-instrumentation có support tương ứng; không đánh dấu business outcome `COMPLETED` chỉ vì span publish kết thúc.
+`JmsTemplate.send(...)` may run inside an outer Spring/JMS transaction. Returning from `send` does not guarantee immediate commit. To trace **JMS commit/rollback**, instrument at the **transaction boundary** or use auto-instrumentation that supports it; never mark business outcome `COMPLETED` simply because the publish span ended.
 
-### 7.2. Đặt `eventId` trước mỗi retry
+### 7.2. Assign `eventId` before any retries
 
-`eventId` được tạo từ business/outbox **trước khi send**, không sinh lại trong `publish(...)` mỗi lần retry. Nếu producer mất kết nối khi broker đã commit mà response chưa tới, cùng event có thể được republish. Consumer dedupe theo eventId sẽ giảm double side effect; OpenTelemetry trace chỉ dùng điều tra, **không** tạo exactly-once.
+`eventId` is created by the business/outbox layer **before sending**, not regenerated inside `publish(...)` on each retry. If a producer loses its connection after the broker committed but before receiving the ack, the same event may be republished. Consumer deduplication by `eventId` prevents double side effects; OpenTelemetry traces are for investigation, **not** for achieving exactly-once delivery.
 
-### 7.3. Đừng kết hợp manual và auto instrumentation mà không kiểm tra
+### 7.3. Never combine manual and auto instrumentation without checking
 
-Khi chạy OpenTelemetry Java agent hoặc instrumentation của framework, lời gọi JMS `send` có thể đã được agent instrument và context được inject tự động. Manual producer span + manual injection có thể tạo **hai spans chồng nhau** hoặc ghi đè context trong cùng message.
+When running the OpenTelemetry Java agent or framework instrumentation, JMS `send` calls may already be auto-instrumented with context injected automatically. Adding a manual producer span + manual injection can create **two overlapping spans** or overwrite context on the same message.
 
-Trước khi bật manual instrumentation, kiểm tra một message test:
+Before enabling manual instrumentation, inspect a test message:
 
-- Có bao nhiêu producer spans thực tế?
-- `traceparent` đến consumer là context của span nào?
-- Span attributes và destination names có trùng/khác nhau?
-- Thời điểm span end có tính commit hay không?
-- Có phát sinh context propagation vòng lặp khi republish không?
+- How many producer spans appear?
+- Which span's context reaches the consumer in `traceparent`?
+- Do span attributes and destination names duplicate or conflict?
+- Does span end capture commit or only send?
+- Could republishing create context propagation loops?
 
-Chọn **một owner rõ ràng** cho instrumentation của mỗi đường JMS.
+Pick **one clear instrumentation owner** per JMS path.
 
-## 8. Consumer Spring JMS: extract context, scope và cleanup MDC
+## 8. Spring JMS Consumer: extract context, scope, and MDC cleanup
 
-Một consumer nhận message ở **thread khác** so với producer. Không có cơ chế tự động nào chuyển `ThreadLocal` hoặc SLF4J MDC qua broker. Consumer phải **extract context từ JMS properties**, tạo span mới và đặt log context cho đúng phạm vi xử lý.
+A consumer receives messages on a **different thread** from the producer. Nothing automatically transfers `ThreadLocal` or SLF4J MDC across the broker. The consumer must **extract context from JMS properties**, start a new span, and set log context for the exact processing scope.
 
-Ví dụ dưới đây nhận raw `jakarta.jms.TextMessage`. Đảm bảo listener adapter/provider của Spring JMS version đang dùng hỗ trợ parameter này; nếu dự án dùng message conversion riêng, kiểm tra mapping và dùng `SessionAwareMessageListener`/container adapter khi cần truy cập raw carrier.
+The example below receives a raw `jakarta.jms.TextMessage`. Verify that your Spring JMS version's listener adapter/provider supports this parameter; if your project uses custom message conversion, check mappings or use `SessionAwareMessageListener`/container adapters to access the raw carrier.
 
 ```java
 package example.observability;
@@ -520,13 +520,13 @@ public class TracedOrderListener {
             }
             MDC.put("destination", "orders.events");
 
-            // Phải có transaction/idempotency trong lớp business.
+            // Business layer must enforce transactions/idempotency.
             orderService.processOnce(eventId, message.getText());
 
         } catch (JMSException | RuntimeException failure) {
             span.recordException(failure);
             span.setStatus(StatusCode.ERROR);
-            // Exception phải thoát khỏi listener để container rollback.
+            // Exception must escape listener so container rolls back.
             throw failure;
         } finally {
             if (previousMdc == null) {
@@ -539,8 +539,8 @@ public class TracedOrderListener {
     }
 
     private static String safeLogId(String input) {
-        // Giá trị header không tin cậy: giới hạn độ dài,
-        // bỏ control characters/newline trước khi ghi log.
+        // Untrusted header value: bound length,
+        // strip control characters/newlines before logging.
         String sanitized = input.replaceAll("[\\r\\n\\t]", "_");
         return sanitized.length() > 160
             ? sanitized.substring(0, 160)
@@ -549,43 +549,43 @@ public class TracedOrderListener {
 }
 ```
 
-`OrderService` là service nghiệp vụ cần cung cấp ngoài đoạn minh họa, ví dụ xử lý idempotent theo `eventId` trong PostgreSQL. `safeLogId` là **bảo vệ log tối thiểu** (không phải chứng thực identity hoặc regex security toàn diện); application nên validate ID sớm theo schema và giới hạn payload từ nguồn ngoài.
+`OrderService` is the business service supplied outside this snippet, such as idempotent processing by `eventId` in PostgreSQL. `safeLogId` is **minimal log sanitization** (not identity verification or comprehensive regex security); applications should validate IDs early against schemas and bound payloads from external sources.
 
-### 8.1. Vì sao lưu `previousMdc` rồi restore?
+### 8.1. Why save `previousMdc` and restore it?
 
-Spring listener container sử dụng worker threads lâu dài. Nếu message A đặt `MDC["correlationId"]="req-A"` rồi callback kết thúc mà không cleanup, message B có thể chạy trên **chính thread đó** và vô tình mang `req-A` vào log.
+Spring listener containers use long-lived worker threads. If message A sets `MDC["correlationId"]="req-A"` and the callback ends without cleanup, message B may run on **that same thread** and accidentally log `req-A`.
 
-Trong ví dụ:
+In the example:
 
-1. Sao lưu MDC của thread trước listener.
-2. Đặt `traceId/spanId/eventId/correlationId` chỉ trong phạm vi xử lý.
-3. Dù thành công hay exception, `finally` khôi phục MDC trước đó.
-4. `Scope.close()` của OpenTelemetry khôi phục tracing context đúng thread.
+1. Snapshot the thread's MDC before the listener runs.
+2. Set `traceId/spanId/eventId/correlationId` strictly within the processing scope.
+3. Whether succeeding or throwing, `finally` restores the prior MDC.
+4. OpenTelemetry's `Scope.close()` restores the thread's tracing context.
 
-**Không gọi `MDC.clear()` tùy tiện ở bất kỳ đâu nếu thread có context quan trọng do framework thiết lập**; restore snapshot thường phù hợp hơn khi nhiều lớp cùng quản lý MDC.
+**Never call `MDC.clear()` indiscriminately if frameworks set important outer context on the thread**; restoring the snapshot is safer when multiple layers share MDC management.
 
-### 8.2. Span của method chưa chắc bao trùm JMS commit
+### 8.2. Method span may not cover JMS commit
 
-Với `@JmsListener` và `sessionTransacted=true`, container thường **commit sau khi method trả về**. Trong đoạn mẫu, `span.end()` diễn ra trong `finally` của method, **trước** bước commit container. Vì vậy span này đo **business callback**, không hứa đo toàn bộ consumer ack transaction.
+With `@JmsListener` and `sessionTransacted=true`, the container normally **commits after the method returns**. In the sample, `span.end()` runs in the method's `finally` block **before** the container commit step. Thus, this span covers the **business callback** and does not claim to measure the entire consumer ack transaction.
 
-Nếu `session.commit()` thất bại sau khi method thành công, span method có thể vẫn là success. Để quan sát tình huống này cần thêm container/transaction instrumentation, broker metrics hoặc tracing auto instrumentation có scope phù hợp. Không gọi `message.acknowledge()` hoặc `session.commit()` thủ công bên trong một `@JmsListener` đã có container transaction owner.
+If `session.commit()` fails after the method succeeds, the method span can still show success. Observing that requires container/transaction instrumentation, broker metrics, or properly scoped auto-instrumentation. Never call `message.acknowledge()` or `session.commit()` manually inside a `@JmsListener` whose transactions are owned by the container.
 
-### 8.3. Không nuốt exception nếu muốn redelivery
+### 8.3. Never swallow exceptions if you want redelivery
 
 ```java
 try {
     orderService.processOnce(eventId, payload);
 } catch (Exception error) {
     logger.error("Cannot process", error);
-    // Nếu return bình thường, transacted container có thể COMMIT.
+    // If this returns normally, a transacted container may COMMIT.
 }
 ```
 
-Nếu message chưa xử lý thành công, phải **rethrow** hoặc áp policy chuyển/quarantine có transaction rõ ràng. Redelivery do **ack/rollback + provider policy** quyết định, không phải do có một log `ERROR`.
+If processing failed, **rethrow** or apply an explicit transactional dead-letter/quarantine policy. Redelivery is driven by **ack/rollback + provider policy**, not by logging `ERROR`.
 
-## 9. Cấu hình listener transaction và điểm quan sát lỗi
+## 9. Listener transaction configuration and error observation points
 
-Một factory minh họa cho Spring Boot 3.x dùng `jakarta.jms.ConnectionFactory`:
+Example factory for Spring Boot 3.x using `jakarta.jms.ConnectionFactory`:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -610,8 +610,8 @@ public class JmsListenerConfiguration {
         factory.setConcurrency("2-4");
 
         factory.setErrorHandler((ErrorHandler) error -> {
-            // Container failure hook: quan sát lỗi còn thoát ra.
-            // Không có raw JMS Message trong chữ ký ErrorHandler.
+            // Container failure hook: observes uncaught errors escaping.
+            // Raw JMS Message is not in ErrorHandler's signature.
             org.slf4j.LoggerFactory
                 .getLogger(JmsListenerConfiguration.class)
                 .error("JMS listener callback failed", error);
@@ -621,38 +621,38 @@ public class JmsListenerConfiguration {
 }
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- `setSessionTransacted(true)` giúp container commit sau callback thành công và rollback khi exception thoát ra, trong mô hình local JMS transaction.
-- Container `ErrorHandler` chỉ có `Throwable`, không có raw message/header; với lỗi ở converter/adapter **trước khi method chạy**, MDC đặt trong method ở phần 8 **chưa tồn tại**.
-- Khi cần tracing cả conversion và ack, cân nhắc OpenTelemetry instrumentation ở tầng **listener container/receive loop**; không cố kéo span vào `ErrorHandler` rồi kết luận nó bao mọi giao thức.
-- Với JTA/XA, không tự chọn local transaction config như trên nếu transaction owner khác đã được cấu hình.
-- Nếu cấu hình broker redelivery delay/DLQ không đúng, `RuntimeException` thoát ra vẫn có thể dẫn đến poison loop hoặc message không được retry như kỳ vọng.
+- `setSessionTransacted(true)` makes the container commit after a successful callback and roll back on escaping exceptions under local JMS transactions.
+- Container `ErrorHandler` receives only `Throwable`, not the raw message/headers; for converter/adapter errors **before the method executes**, the MDC set inside section 8's method **does not exist yet**.
+- When you need tracing across both conversion and ack, consider OpenTelemetry instrumentation at the **listener container/receive loop** level rather than stretching spans into `ErrorHandler` and claiming full protocol coverage.
+- Under JTA/XA, do not adopt this local transaction config if another transaction owner is configured.
+- If broker redelivery delay/DLQ policies are misconfigured, escaping `RuntimeException`s can still trigger poison loops or skip expected retries.
 
-### 9.1. Classic và Artemis khác chỗ nào?
+### 9.1. Where do Classic and Artemis differ?
 
-**Trong code Spring MDC/OpenTelemetry**, hai provider có thể dùng cùng API JMS. Nhưng policy redelivery/HA và header provider extension khác nhau:
+**Within Spring MDC/OpenTelemetry code**, both providers use the same JMS API. However, redelivery/HA policies and provider extension headers differ:
 
-| Mục | ActiveMQ Classic | ActiveMQ Artemis |
+| Item | ActiveMQ Classic | ActiveMQ Artemis |
 |---|---|---|
-| Client/protocol | Chọn Classic client tương thích API `jakarta.jms`/`javax.jms`; OpenWire thường gặp | Artemis Core/JMS hoặc các protocol được cấu hình |
-| Redelivery | Classic `RedeliveryPolicy` client, broker DLQ strategy | Artemis `address-settings`, `redelivery-delay`, `max-delivery-attempts`, `dead-letter-address` |
-| Delivery count | Có thể có `JMSXDeliveryCount` theo provider | Có thể có `JMSXDeliveryCount` theo provider |
-| Message ID | Provider gán `JMSMessageID` | Provider gán `JMSMessageID` |
+| Client/protocol | Pick Classic client matching `jakarta.jms`/`javax.jms`; OpenWire is common | Artemis Core/JMS or configured protocols |
+| Redelivery | Classic client `RedeliveryPolicy`, broker DLQ strategy | Artemis `address-settings`, `redelivery-delay`, `max-delivery-attempts`, `dead-letter-address` |
+| Delivery count | `JMSXDeliveryCount` when supported | `JMSXDeliveryCount` when supported |
+| Message ID | Provider-assigned `JMSMessageID` | Provider-assigned `JMSMessageID` |
 | App properties | `eventId`, `traceparent`… | `eventId`, `traceparent`… |
-| HA/failover | Classic failover transport với semantics riêng | Artemis HA client/topology với semantics riêng |
+| HA/failover | Classic failover transport with its own semantics | Artemis HA client/topology with its own semantics |
 
-Không dùng `JMSXDeliveryCount` như một counter business attempt vĩnh viễn hoặc giả định nó **giữ cùng giá trị qua manual republish**. Khi provider không hỗ trợ một property optional, log giá trị thiếu thay vì crash chỉ vì telemetry.
+Never rely on `JMSXDeliveryCount` as a permanent business attempt counter or assume it **keeps its value across manual republishing**. When a provider omits an optional property, log it as missing instead of crashing solely over telemetry.
 
-## 10. Log có cấu trúc: một event log phải trả lời được câu hỏi nào?
+## 10. Structured logging: which questions must an event log answer?
 
-Log dạng tự do:
+Free-form logs like:
 
 ```text
 ERROR Failed to process order
 ```
 
-không chỉ ra queue, message, trace, attempt hay nguyên nhân. Một **JSON structured log** chuẩn hóa:
+omit the queue, message, trace, attempt, and root cause. A standardized **JSON structured log**:
 
 ```json
 {
@@ -675,25 +675,25 @@ không chỉ ra queue, message, trace, attempt hay nguyên nhân. Một **JSON s
 }
 ```
 
-Đây là **schema log do ứng dụng tự thiết kế**, không phải Artemis/Classic tự sinh nguyên object. Log thực tế phải được quản lý theo data policy; tên field nhất quán giữa các services để có thể query.
+This is an **application-defined log schema**, not something Artemis/Classic emits by itself. Production logs must obey data policies, with consistent field names across services so queries work seamlessly.
 
-### 10.1. Những field đáng có
+### 10.1. Fields worth including
 
-| Nhóm | Trường hữu ích | Vì sao |
+| Group | Useful fields | Why |
 |---|---|---|
-| Thời gian | `@timestamp` UTC, durationMs | Timeline và latency |
-| Runtime | `service.name`, instance, environment, version | Xác định bản triển khai gặp lỗi |
-| Messaging | broker alias, destination, routing type, subscription, `jmsMessageId` | Phân biệt nơi message bị kẹt |
-| Correlation | `eventId`, `correlationId`, `traceId`, `spanId` | Join logs, traces và DB |
-| Delivery | `redelivered`, `deliveryCount` nếu có | Nhận diện retry và poison |
-| Outcome | stage, status, `retry.action`, error classification | Tại sao rollback/ack/DLQ |
-| Reliability | `publishedAtEpochMs`, `processedAt`, elapsed lag | Đo message age, consumer latency |
+| Time | `@timestamp` UTC, `durationMs` | Timeline and latency |
+| Runtime | `service.name`, instance, environment, version | Pinpoint failing deployment |
+| Messaging | broker alias, destination, routing type, subscription, `jmsMessageId` | Locate where the message got stuck |
+| Correlation | `eventId`, `correlationId`, `traceId`, `spanId` | Join logs, traces, and DB |
+| Delivery | `redelivered`, `deliveryCount` if available | Spot retries and poison messages |
+| Outcome | stage, status, `retry.action`, error classification | Explain rollback/ack/DLQ |
+| Reliability | `publishedAtEpochMs`, `processedAt`, elapsed lag | Measure message age and consumer latency |
 
-Không đưa `eventId`, `JMSMessageID` hoặc `traceId` thành **metric labels** của Prometheus/Grafana: cardinality tăng theo từng message sẽ phá khả năng vận hành metrics. Chúng phù hợp trong **log fields/tracing attributes** với retention/sampling thích hợp.
+Never put `eventId`, `JMSMessageID`, or `traceId` into Prometheus/Grafana **metric labels**: per-message cardinality will break your metrics backend. They belong in **log fields/tracing attributes** with appropriate retention/sampling.
 
-### 10.2. Logback JSON trong Spring Boot
+### 10.2. Logback JSON in Spring Boot
 
-Từ **Spring Boot 3.4+**, Boot có hỗ trợ structured console logging dạng JSON. Một ví dụ được Boot version đó hỗ trợ:
+Starting with **Spring Boot 3.4+**, Boot natively supports structured JSON console logging. An example supported in that Boot version:
 
 ```yaml
 logging:
@@ -702,11 +702,11 @@ logging:
       console: ecs
 ```
 
-Spring Boot phiên bản khác có thể không hỗ trợ nhóm properties này. Với Boot cũ hoặc muốn schema tùy biến sâu, có thể dùng `logstash-logback-encoder` tương thích phiên bản Logback/Java:
+Other Spring Boot versions may not support these properties. For older Boot versions or deep schema customization, use a version of `logstash-logback-encoder` compatible with your Logback/Java version:
 
 ```xml
-<!-- logback-spring.xml: ví dụ tối thiểu với dependency
-     net.logstash.logback:logstash-logback-encoder tương thích -->
+<!-- logback-spring.xml: minimal example with compatible
+     net.logstash.logback:logstash-logback-encoder dependency -->
 <configuration>
     <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
         <encoder class="net.logstash.logback.encoder.LogstashEncoder"/>
@@ -717,47 +717,47 @@ Spring Boot phiên bản khác có thể không hỗ trợ nhóm properties này
 </configuration>
 ```
 
-Encoder có thể đưa MDC fields vào JSON, nhưng **không tự biết correlation ID** nếu code không đưa nó vào MDC hoặc chưa có tracing integration. Nếu dùng ECS, tên field đầu ra như `trace.id`/`span.id` có thể khác key `traceId`/`spanId` trong MDC; hãy kiểm tra JSON thực tế và cấu hình mapping ở ingestion pipeline.
+The encoder outputs MDC fields into JSON, yet **cannot magically know correlation IDs** unless code puts them into MDC or tracing integration populates them. With ECS, output fields like `trace.id`/`span.id` may differ from MDC keys `traceId`/`spanId`; inspect actual JSON output and align your ingestion pipeline mappings.
 
-### 10.3. Log khi nào?
+### 10.3. When to log?
 
-Tại consumer, nên có **ít nhất hai loại log**:
+In consumers, emit **at least two log events**:
 
-1. `message.process.started` — nhận logical event, metadata an toàn, delivery count.
-2. `message.process.succeeded` hoặc `message.process.failed` — duration, error class, quyết định ack/rollback.
+1. `message.process.started` — logical event received, safe metadata, delivery count.
+2. `message.process.succeeded` or `message.process.failed` — duration, error class, ack/rollback decision.
 
-Nhưng tránh log body hoặc in stack trace ở cả method handler, container handler và broker hook cho cùng một lỗi. Có thể dùng **eventId + timestamp** để ghép nhiều log records, còn traceId giúp drill-down trong tracing backend.
+Avoid logging message bodies or dumping full stack traces at the handler, container error handler, and broker hook for the exact same failure. Use **`eventId` + timestamp** to correlate log lines and `traceId` for tracing backend drill-down.
 
-### 10.4. Structured logging không thay business audit
+### 10.4. Structured logging does not replace business audits
 
-Một outbox row và `processed_events` unique key giữ business state bền vững hơn một sample trace có thể mất vì sampling. Với thanh toán, cần audit record chứng minh đã xử lý; **log/trace là kênh quan sát**, không phải nguồn duy nhất để thực hiện reconciliation.
+An outbox row and a unique `processed_events` key store business state far more reliably than a sampled trace. For payments, keep authoritative audit records proving completion; **logs/traces are observational channels**, not the sole source of truth for reconciliation.
 
-## 11. MDC, ThreadLocal và các tác vụ async sau listener
+## 11. MDC, ThreadLocal, and async tasks offloaded from listeners
 
-SLF4J MDC thường gắn với **thread context**, không được tự lan qua:
+SLF4J MDC binds to **thread context**, and does not automatically cross:
 
-- JMS broker giữa producer/consumer;
-- thread pool của listener container;
-- `@Async` hoặc `CompletableFuture` sang executor khác;
-- scheduled jobs chạy sau nhiều giờ;
-- reactive/virtual-thread execution nếu instrumentation/framework không hỗ trợ tương ứng.
+- The JMS broker between producer and consumer;
+- Listener container thread pools;
+- `@Async` or `CompletableFuture` hopping to another executor;
+- Scheduled jobs running hours later;
+- Reactive/virtual-thread execution unless supported by framework/agent instrumentation.
 
-### 11.1. Bẫy rò rỉ giữa hai messages
+### 11.1. Cross-message leakage trap
 
 ```text
 Thread jms-listener-1:
   Message A: MDC.correlationId = req-A
-  Message A: handler exception, quên finally cleanup
-  Message B: log "done" nhưng MDC vẫn = req-A
+  Message A: handler throws, forgot finally cleanup
+  Message B: logs "done" yet MDC still = req-A
 
-Kết quả: audit/tracing correlation SAI.
+Result: WRONG audit/tracing correlation.
 ```
 
-Dùng `try/finally` khôi phục MDC và close OTel `Scope`. Không lưu `MDC` trong một static global map để “chia sẻ” context.
+Use `try/finally` to restore MDC and close OTel `Scope`. Never stash `MDC` in a static global map to “share” context.
 
-### 11.2. Truyền context sang executor một cách có chủ đích
+### 11.2. Deliberate context propagation to executors
 
-Nếu thật sự chạy task async **trong phạm vi xử lý**:
+If you legitimately run an async task **within the processing scope**:
 
 ```java
 import io.opentelemetry.context.Context;
@@ -766,12 +766,12 @@ import java.util.concurrent.ExecutorService;
 Context captured = Context.current();
 
 executor.submit(captured.wrap(() -> {
-    // OpenTelemetry Context được restore trong task này.
+    // OpenTelemetry Context is restored inside this task.
     performWork();
 }));
 ```
 
-Nhưng **OTel Context propagation không tự truyền SLF4J MDC fields**. Muốn MDC ở task mới cần task decorator hoặc explicit copy/restore:
+However, **OTel Context propagation does not automatically copy SLF4J MDC fields**. To carry MDC onto the worker thread, use a task decorator or explicit copy/restore:
 
 ```java
 Map<String, String> callerMdc = MDC.getCopyOfContextMap();
@@ -793,15 +793,15 @@ executor.submit(captured.wrap(() -> {
 }));
 ```
 
-**Lưu ý đặc biệt:** Nếu listener tạo async task rồi **return trước khi task hoàn tất**, container có thể commit/ack JMS message trước khi business work chạy xong. Context propagation **không cứu được giao dịch đó**. Giữ xử lý đồng bộ cho tới khi side effect bền vững, hoặc ghi task bền vững vào DB/queue khác trước khi return.
+**Critical note:** If the listener spawns an async task and **returns before the task finishes**, the container can commit/ack the JMS message before business work completes. Context propagation **cannot rescue that transaction**. Keep processing synchronous until side effects are durable, or persist the task durably to a DB/queue before returning.
 
-### 11.3. MDC cleanup khi có lỗi bên ngoài method
+### 11.3. MDC cleanup on errors outside the listener method
 
-Conversion error trước khi vào `@JmsListener` có thể không chạy `finally` của method. Khi dùng auto instrumentation/container-level interceptor, phải bảo đảm hook dọn context **trên mọi đường lỗi**, kể cả khi converter ném exception hoặc container reconnect.
+Conversion errors occurring before `@JmsListener` runs may bypass the method's `finally` block. When using auto-instrumentation or container-level interceptors, ensure context cleanup hooks execute **on every error path**, including converter exceptions and container reconnects.
 
-## 12. Tracing và redelivery, DLQ, scheduled message
+## 12. Tracing with redeliveries, DLQs, and scheduled messages
 
-### 12.1. Một logical event có thể có nhiều process attempts
+### 12.1. One logical event can have multiple processing attempts
 
 ```text
 OrderCreated (eventId=e-101)
@@ -814,42 +814,42 @@ OrderCreated (eventId=e-101)
      +--> process attempt #3, success -> JMS commit
 ```
 
-Mỗi attempt có thể là **span riêng**; nếu được liên kết theo parent-child/link hợp lý, người vận hành thấy lỗi và lần thành công. Nhưng metrics `message_process_attempts_total` không giống `message_events_total`.
+Each attempt can be its **own span**; linked appropriately via parent-child or Span Links, operators see both failures and the eventual success. Still, `message_process_attempts_total` is not `message_events_total`.
 
-Trường `JMSRedelivered` và `JMSXDeliveryCount` giúp diễn giải provider delivery, song một retry bằng **manual republish** có thể tạo JMSMessageID mới và reset delivery count. Business `eventId` nên giữ nguyên qua việc gửi lại **cùng logical event**.
+`JMSRedelivered` and `JMSXDeliveryCount` help explain provider deliveries, whereas a **manual republish** retry can generate a new `JMSMessageID` and reset delivery count. Business `eventId` must remain unchanged when resending the **same logical event**.
 
-### 12.2. DLQ là đầu mối điều tra, không phải nguồn trace đầy đủ
+### 12.2. DLQ is an investigation lead, not a full trace store
 
-Khi broker dead-letter một message:
+When the broker dead-letters a message:
 
-- Kiểm tra body/properties có còn `eventId`, `JMSCorrelationID`, `traceparent` không.
-- Log `dlq.destination`, `original.destination` nếu metadata provider cung cấp; tên property chính xác phụ thuộc broker.
-- Không giả định `JMSMessageID` giữ nguyên khi thông điệp được copy/republish/redrive.
-- Nếu redrive sau nhiều ngày, tạo **trace mới** và dùng **Span Link** tới event context gốc khi còn hợp lệ, tránh coi cả hai là một span dài nhiều ngày.
-- Đặt một `redriveAttemptId` hoặc audit ID riêng; **giữ `eventId`** nếu vẫn là cùng nghiệp vụ để dedupe.
+- Check whether body/properties still retain `eventId`, `JMSCorrelationID`, and `traceparent`.
+- Log `dlq.destination` and `original.destination` when provided by broker metadata; exact property names depend on the broker.
+- Never assume `JMSMessageID` stays identical when messages are copied/republished/redriven.
+- When redriving days later, start a **new trace** and attach a **Span Link** to the original event context if still relevant, rather than creating a multi-day single trace.
+- Assign a distinct `redriveAttemptId` or audit ID; **preserve `eventId`** if it represents the same business action for deduplication.
 
-Không auto-copy toàn bộ application properties khi redrive: những property đặc biệt của broker như scheduling/retry/duplicate detection có thể gây hành vi bất ngờ. Chỉ copy theo allowlist và quyết định rõ context propagation.
+Never blindly copy all application properties on redrive: broker-internal scheduling, retry, or duplicate-detection properties can trigger unexpected behavior. Copy only an allowlist and define context propagation rules explicitly.
 
-### 12.3. Scheduled message và thời gian
+### 12.3. Scheduled messages and time
 
-Một message được lên lịch sau 30 phút có thể mang `traceparent` của producer ban đầu. Nếu consumer attach trực tiếp vào trace cũ, tracing backend có thể có trace rất dài và chịu ảnh hưởng sampling/retention.
+A message scheduled 30 minutes out may carry the original producer's `traceparent`. Attaching the consumer directly to the old trace creates sprawling traces vulnerable to sampling/retention cutoffs.
 
-Phân biệt:
+Separate:
 
-- `publishedAtEpochMs`: producer tạo/gửi event.
-- `scheduledDueEpochMs`: thời điểm nghiệp vụ/broker dự kiến được phát.
-- `consumerReceivedAt`: consumer nhận thực tế.
-- `businessCompletedAt`: transaction nghiệp vụ thành công.
+- `publishedAtEpochMs`: when producer created/sent the event.
+- `scheduledDueEpochMs`: when business/broker scheduled delivery.
+- `consumerReceivedAt`: when consumer actually received it.
+- `businessCompletedAt`: when business transaction committed.
 
-**Messaging latency** và **business SLA** cần các timestamps/metrics riêng, không suy hoàn toàn từ span duration hay một `JMSTimestamp`. Đồng hồ nhiều host có thể lệch; đo monotonic durations ở cùng process và đồng bộ UTC clocks khi tính cross-host.
+**Messaging latency** and **business SLAs** need dedicated timestamps/metrics rather than relying entirely on span duration or `JMSTimestamp`. Clocks across hosts can skew; measure monotonic durations within a single process and synchronize UTC clocks for cross-host calculations.
 
-## 13. Sampling, baggage và trust boundary
+## 13. Sampling, baggage, and trust boundaries
 
-### 13.1. Sampling không được gây mất correlation nghiệp vụ
+### 13.1. Sampling must never drop business correlation
 
-Một hệ thống sampling 10% traces có thể không có span cho chín trên mười events. Nhưng `eventId` và `correlationId` trong logs/DB vẫn phải đầy đủ để đối soát.
+A system sampling 10% of traces will lack spans for 9 out of 10 events. Yet `eventId` and `correlationId` in logs/DB must remain 100% intact for reconciliation.
 
-Ví dụ cấu hình **Spring Boot tracing** ở phiên bản có Micrometer Tracing integration:
+Example **Spring Boot tracing** configuration in versions with Micrometer Tracing integration:
 
 ```yaml
 management:
@@ -858,50 +858,50 @@ management:
       probability: 0.1
 ```
 
-Giá trị trên quyết định sampling traces do hệ thống instrumentation sử dụng, **không** khiến JMS `eventId` biến mất. Với manual OpenTelemetry SDK, cấu hình sampler ở SDK tương ứng thay vì mong property Spring ở trên luôn áp dụng.
+This controls trace sampling in the instrumentation layer and **does not** strip JMS `eventId`. With manual OpenTelemetry SDK setups, configure the sampler directly on the SDK instead of expecting the Spring property above to apply automatically.
 
-### 13.2. Baggage có thể lộ dữ liệu
+### 13.2. Baggage can leak data
 
-W3C baggage cho phép metadata đi qua nhiều dịch vụ, nhưng:
+W3C baggage carries metadata across services, meaning:
 
-- Có thể lộ trong JMS properties, broker persistence, DLQ, logs và bridges.
-- Không đặt email, phone, JWT, tenant secret, API key hay thẻ thanh toán vào baggage.
-- Chỉ truyền các keys đã allowlist, giới hạn tổng kích thước và retention.
-- Không dùng baggage như cơ chế authentication/authorization; client có thể tự điền giá trị.
-- Khi nhận `traceparent/tracestate` từ đối tác không tin cậy, định nghĩa rõ chấp nhận remote parent hay bắt đầu trace mới với link/audit.
+- It can end up exposed in JMS properties, broker persistence, DLQs, logs, and bridges.
+- Never put emails, phone numbers, JWTs, tenant secrets, API keys, or payment cards in baggage.
+- Propagate only allowlisted keys with strict total size limits and retention.
+- Never use baggage for authentication/authorization; clients can forge values.
+- When receiving `traceparent/tracestate` from untrusted partners, explicitly decide whether to accept the remote parent or start a fresh trace with a link/audit.
 
-### 13.3. Không tin correlation ID do client cung cấp để truy cập dữ liệu
+### 13.3. Never trust client-supplied correlation IDs for data access
 
-`correlationId=req-42` là **metadata quan sát**, không phải một bằng chứng quyền sở hữu đơn hàng. Một client ác ý có thể cố gửi cùng ID với một tenant khác. Authorization, tenant isolation và idempotency phải dựa trên identity/authenticated context hoặc DB constraint phù hợp, không chỉ từ trường tracing.
+`correlationId=req-42` is **observability metadata**, not proof of order ownership. A malicious client could send another tenant's correlation ID. Authorization, tenant isolation, and idempotency must rely on authenticated identities and DB constraints, never on tracing fields.
 
-### 13.4. Bảo vệ cardinality
+### 13.4. Protecting cardinality
 
-| Nơi lưu | Có nên gắn `traceId/eventId` làm key? | Lý do |
+| Storage | Should `traceId/eventId` be stored as a key/field? | Reason |
 |---|---|---|
-| JSON log | Có, khi data policy cho phép | Search theo từng message |
-| Span attribute | Có chọn lọc, nếu privacy policy cho phép | Drill-down vào event cụ thể |
-| Prometheus label | **Không** | Cardinality nổ theo traffic |
-| DB `processed_events` | `eventId` phù hợp | Dedupe bền vững |
-| JMS selector | Chỉ khi có lý do nghiệp vụ | Selector là điều kiện lọc delivery, không là tracing backend |
-| Authorization | **Không** | Correlation không phải danh tính bảo mật |
+| JSON logs | Yes, per data policy | Enables per-message search |
+| Span attributes | Selectively, per privacy policy | Drill-down into specific events |
+| Prometheus labels | **No** | Cardinality explodes with traffic |
+| DB `processed_events` | `eventId` fits well | Durable deduplication |
+| JMS selectors | Only for valid business reasons | Selectors filter deliveries, not a tracing backend |
+| Authorization | **No** | Correlation is not security identity |
 
-## 14. Giám sát thành công khác “thấy log”
+## 14. Monitoring success is not just “seeing a log”
 
-Một quy trình xử lý có thể log `message.process.succeeded` nhưng JMS commit thất bại **sau khi method return**, hoặc broker reconnect làm result chưa rõ. Vì vậy cần ba lớp giám sát:
+A handler might log `message.process.succeeded` while the JMS commit fails **after the method returns**, or a broker reconnect leaves the result ambiguous. Use layered observability:
 
-| Lớp | Sự kiện/metric nên quan sát | Chứng minh được gì? |
+| Layer | Events/metrics to observe | What it proves |
 |---|---|---|
-| **Application** | `eventId`, handler status, DB transaction result, error class | Nghiệp vụ xử lý đến bước nào |
-| **JMS/container** | Session commit/rollback, redelivery, consumer connection/recovery | Delivery hoàn tất hay có thể lặp |
-| **Broker** | enqueue/dequeue, queue pending, delivering, DLQ, expiry, scheduled jobs | Broker lưu/phát/ack message nào |
-| **Tracing** | producer/consumer spans, links, sampling, exporter errors | Quan hệ nhân quả và latency quan sát được |
-| **Infrastructure** | broker network, store I/O, reconnect, collector/OTLP health | Tại sao mất span hoặc xử lý trễ |
+| **Application** | `eventId`, handler status, DB transaction result, error class | How far business logic progressed |
+| **JMS/container** | Session commit/rollback, redeliveries, consumer connections/recovery | Whether delivery finalized or may repeat |
+| **Broker** | enqueue/dequeue, pending, delivering, DLQ, expiry, scheduled jobs | Which messages the broker stores/dispatches/ACKs |
+| **Tracing** | producer/consumer spans, links, sampling, exporter errors | Observable causal flow and latency |
+| **Infrastructure** | broker network, store I/O, reconnects, collector/OTLP health | Why spans vanished or processing lagged |
 
-**Trace không thấy** có thể do sampling, exporter outage, SDK no-op hoặc propagation sai; không đồng nghĩa message chưa đến broker. **Log success** không phải xác nhận bền vững nếu JMS commit ở ngoài span/callback.
+**Missing traces** can be caused by sampling, exporter outages, a no-op SDK, or broken propagation—never assume a missing trace means the message never reached the broker. **Success logs** do not prove durable completion if JMS commit happens outside the callback/span.
 
-### 14.1. Sự kiện chuẩn để dashboard
+### 14.1. Standard dashboard events
 
-Một hệ thống thực tế có thể tạo các counters/histograms **low cardinality**:
+A real system can define **low-cardinality** counters/histograms:
 
 ```text
 messaging_publish_total{service,broker_type,destination,result}
@@ -912,182 +912,182 @@ messaging_process_duration_seconds_bucket{service,destination}
 messaging_publish_to_consume_lag_seconds_bucket{destination}
 ```
 
-Tên trên là **ví dụ metric do nhóm ứng dụng tự định nghĩa**, không mặc định có trong ActiveMQ hay Micrometer. Giữ số lượng `destination` labels có giới hạn; với dynamic queue name chứa tenant ID, normalize nhóm destination trước khi xuất metrics.
+These names are **application-defined examples**, not built-in ActiveMQ or Micrometer defaults. Keep `destination` label values bounded; normalize dynamic queue names containing tenant IDs before emitting metrics.
 
-### 14.2. Chuỗi điều tra incident
+### 14.2. Incident investigation flow
 
-Ví dụ alert `billing.commands DLQ > 0`:
+For alert `billing.commands DLQ > 0`:
 
-1. Đọc một message DLQ được phân quyền, lấy `eventId`, `JMSCorrelationID` và original destination.
-2. Tìm `eventId` trong logs của producer và consumer; xác định lần gửi/commit và lần nhận.
-3. Dùng `traceId`/`traceparent` khi còn trace để mở spans; không bắt buộc trace vẫn còn.
-4. Đối chiếu DB `processed_events`/outbox để biết business effect đã commit chưa.
-5. Xem broker delivery attempts/redelivery policy, expiry, DLQ handling và queue age.
-6. Quyết định sửa lỗi, skip có audit hay redrive idempotent bằng **cùng logical event ID**.
+1. Read a DLQ message with proper authorization; grab `eventId`, `JMSCorrelationID`, and original destination.
+2. Search `eventId` in producer and consumer logs; inspect send/commit and receive timestamps.
+3. Use `traceId`/`traceparent` to open spans if traces are retained; do not depend on traces still existing.
+4. Check DB `processed_events`/outbox to see if business effects already committed.
+5. Inspect broker delivery attempts, redelivery policy, expiry, DLQ handling, and queue age.
+6. Decide whether to fix and replay, skip with audit, or redrive idempotently using the **same logical event ID**.
 
-Không re-drive chỉ vì thấy exception trong log; trước tiên xác minh business state, nếu không có thể gây side effect lặp.
+Never redrive solely because an exception appeared in logs; verify business state first to avoid duplicate side effects.
 
-## 15. Bộ thí nghiệm kiểm chứng từ log đến trace
+## 15. Verification lab suite from logs to traces
 
-Dùng ActiveMQ Classic hoặc Artemis staging riêng, queue `orders.events` và service Spring JMS test; chọn **một provider** đúng Jakarta/Java dependencies. Có tracing SDK/exporter hoặc Java agent phù hợp, log JSON và consumer idempotency test. Tránh gửi payload PII hoặc crash broker production.
+Use an isolated Classic or Artemis staging broker, queue `orders.events`, and a test Spring JMS service; pick **one provider** with matching Jakarta/Java dependencies. Include a configured tracing SDK/exporter or Java agent, JSON logging, and consumer idempotency tests. Avoid sending PII payloads or crashing production brokers.
 
-### Bài A — Phân biệt ba ID
+### Lab A — Distinguishing three IDs
 
-1. Producer sinh `eventId=e-101` và `JMSCorrelationID=req-42` trước send.
-2. Gửi persistent message và ghi `JMSMessageID` sau send/confirmation.
-3. Consumer log ba giá trị kèm trace/span IDs.
-4. Re-publish **cùng logical event** khi mô phỏng unknown send outcome, giữ `eventId`, đo `JMSMessageID` mới.
-5. Xác nhận consumer dedupe theo `eventId`, không theo JMSMessageID.
+1. Producer creates `eventId=e-101` and `JMSCorrelationID=req-42` before sending.
+2. Send a persistent message and record `JMSMessageID` after send/confirmation.
+3. Consumer logs all three alongside trace/span IDs.
+4. Republish the **same logical event** simulating an ambiguous send outcome, keeping `eventId` and observing the new `JMSMessageID`.
+5. Confirm the consumer deduplicates by `eventId`, not `JMSMessageID`.
 
-**PASS:** mô tả được vai trò mỗi ID; cùng event có thể qua nhiều sends.
+**PASS:** each ID's role is demonstrated; one logical event can span multiple physical sends.
 
-### Bài B — Traceparent round-trip
+### Lab B — Traceparent round-trip
 
-1. Bật OpenTelemetry SDK và W3C propagator thực sự.
-2. Producer tạo PRODUCER span và gọi `JmsTraceCarrier.SETTER`.
-3. Kiểm tra message có `traceparent` hợp lệ dạng `00-...-...-..`.
-4. Consumer gọi `GETTER`, extract và tạo CONSUMER span.
-5. Xem tracing backend: consumer span liên hệ đúng producer context hoặc theo link policy đã quyết định.
+1. Enable a real OpenTelemetry SDK and W3C propagator.
+2. Producer starts a PRODUCER span and calls `JmsTraceCarrier.SETTER`.
+3. Verify the message carries a valid `traceparent` formatted `00-...-...-..`.
+4. Consumer calls `GETTER`, extracts context, and starts a CONSUMER span.
+5. Check the tracing backend: the consumer span links properly to producer context or follows your link policy.
 
-**PASS:** không tạo traceparent thủ công, không tạo span context mới không liên quan khi đã có remote context hợp lệ.
+**PASS:** no hand-built `traceparent` strings, and no detached root traces when valid remote context exists.
 
-### Bài C — Không rò MDC giữa messages
+### Lab C — No MDC leakage across messages
 
-1. Đặt `@JmsListener` chỉ một worker thread.
-2. Gửi lần lượt A (`correlationId=req-A`) và B (`req-B`).
-3. Cho A ném exception, listener đã có `finally` cleanup.
-4. Quan sát log B chỉ mang `req-B`.
-5. Tắt cleanup trong môi trường test riêng và so sánh kết quả, sau đó khôi phục.
+1. Configure `@JmsListener` with a single worker thread.
+2. Send message A (`correlationId=req-A`) followed by B (`req-B`).
+3. Make A throw an exception with `finally` cleanup enabled.
+4. Verify logs for B contain only `req-B`.
+5. Temporarily disable cleanup in the test environment to observe the leak, then restore it.
 
-**PASS:** không có log B nhận `traceId/eventId/correlationId` của A.
+**PASS:** no log line for B carries A's `traceId/eventId/correlationId`.
 
-### Bài D — Consumer transacted rollback và retry
+### Lab D — Transacted consumer rollback and retry
 
-1. Bật `sessionTransacted=true`, broker/client có redelivery hữu hạn.
-2. Handler cố tình throw ở lần đầu cho một `eventId`.
-3. Quan sát listener span lỗi, log `redelivered`/deliveryCount nếu provider hỗ trợ.
-4. Lần hai handler xử lý thành công, container commit.
-5. Đối chiếu DB chỉ có một business side effect.
+1. Enable `sessionTransacted=true` with finite redelivery on broker/client.
+2. Make the handler throw on the first attempt for a given `eventId`.
+3. Observe the errored listener span and `redelivered`/deliveryCount logs if supported by the provider.
+4. Let the second attempt succeed and commit.
+5. Verify the DB shows only one business side effect.
 
-**PASS:** mỗi attempt quan sát được mà business identity vẫn ổn định; lỗi không bị nuốt.
+**PASS:** each attempt is observable while business identity stays stable; exceptions are never swallowed.
 
-### Bài E — DB commit trước JMS ack
+### Lab E — DB commit before JMS ack
 
-1. Consumer ghi DB `processed_events` với unique eventId, commit.
-2. Tiêm lỗi/crash trước khi container JMS commit.
-3. Cho broker redeliver message.
-4. Handler đọc DB và no-op duplicate, trả về để JMS commit.
-5. Kiểm tra logs/traces thể hiện **hai deliveries, một business commit**.
+1. Consumer inserts into DB `processed_events` with unique `eventId` and commits.
+2. Inject a failure/crash before the container commits JMS.
+3. Let the broker redeliver the message.
+4. Handler detects the DB row, no-ops the duplicate, and returns so JMS commits.
+5. Verify logs/traces show **two deliveries, one business commit**.
 
-**PASS:** correlation không bị dùng thay DB idempotency.
+**PASS:** correlation is not mistaken for DB idempotency.
 
-### Bài F — DLQ và redrive
+### Lab F — DLQ and redrive
 
-1. Gửi poison message có `eventId`/`traceparent` và lỗi schema.
-2. Để broker áp finite redelivery rồi chuyển DLQ.
-3. Kiểm tra metadata còn đọc được và ACL bảo vệ DLQ.
-4. Sửa dữ liệu, redrive message với một **new attempt ID**, giữ eventId và quyết định trace mới/link.
-5. Xác minh business outcome và log correlation từ lần gốc tới redrive.
+1. Send a poison message with `eventId`/`traceparent` and a schema error.
+2. Let finite redelivery exhaust into the DLQ.
+3. Verify metadata remains readable and ACLs protect the DLQ.
+4. Fix data and redrive with a **new attempt ID**, preserving `eventId` and creating a fresh/linked trace.
+5. Verify business outcome and log correlation from original send to redrive.
 
-**PASS:** trace cũ không bị coi là một span dài ngày; eventId vẫn cho phép đối soát.
+**PASS:** the original trace is not stretched into a multi-day span; `eventId` still connects everything.
 
-### Bài G — Tác vụ `@Async` và context cleanup
+### Lab G — `@Async` tasks and context cleanup
 
-1. Trong listener có span current và MDC correlation.
-2. Gửi một task sang executor dùng `Context.current().wrap(...)` và copy/restore MDC.
-3. Quan sát traceId của task liên hệ đúng nếu task được thiết kế là con của work hiện tại.
-4. Cho executor chạy lại với một message khác; xác nhận MDC không còn giá trị cũ.
-5. Chứng minh listener **không return/ack trước khi side effect bền vững**, hoặc chuyển task sang outbox.
+1. Inside a listener with an active span and MDC correlation,
+2. Submit work to an executor using `Context.current().wrap(...)` and MDC copy/restore.
+3. Verify the task shares the expected `traceId` when modeled as child work.
+4. Reuse the executor thread for another message and verify stale MDC values are gone.
+5. Ensure the listener **never returns/acks before side effects are durable**, or persist tasks via outbox.
 
-**PASS:** context truyền đúng giữa threads và JMS ack không bị “sớm” vì offload.
+**PASS:** context propagates cleanly across threads and JMS ACKs never fire prematurely due to offloading.
 
-### Bài H — Auto instrumentation so với manual
+### Lab H — Auto-instrumentation vs. manual
 
-1. Chạy với Java agent/auto instrumentation đã bật và **không** có manual spans.
-2. Đếm producer/consumer spans và JMS properties được inject.
-3. Bật manual code trong môi trường thử riêng.
-4. Kiểm tra span trùng, context bị overwrite, exporter sample và naming.
-5. Chọn một owner instrumentation, tắt đường dư và so sánh lại.
+1. Run with Java agent/auto-instrumentation enabled and **no** manual spans.
+2. Count producer/consumer spans and injected JMS properties.
+3. Re-enable manual code in a separate test run.
+4. Check for duplicate spans, overwritten context, sampling, and naming.
+5. Pick one instrumentation owner, disable the redundant layer, and re-verify.
 
-**PASS:** không có hai lớp span vô ý cho mỗi send/delivery; tracing có chi phí hợp lý.
+**PASS:** no accidental double spans per send/delivery; tracing overhead stays reasonable.
 
-### Bài I — Tracing backend mất kết nối
+### Lab I — Tracing backend disconnected
 
-1. Gửi persistent JMS message với `eventId` và W3C properties.
-2. Ngắt/giới hạn exporter hoặc collector trong staging.
-3. Consumer vẫn xử lý theo JMS/DB semantics; trace có thể không được xuất.
-4. Dùng log/DB để đối soát message mà không dựa vào trace.
-5. Khôi phục collector, xác minh error/queue/buffer của exporter và alert.
+1. Send persistent JMS messages with `eventId` and W3C properties.
+2. Stop/throttle the exporter or collector in staging.
+3. Verify consumers still process messages per JMS/DB semantics even while traces fail to export.
+4. Reconcile messages via logs/DB without relying on traces.
+5. Restore the collector and verify exporter error/queue/buffer metrics and alerts.
 
-**PASS:** tracing failure không được tự động làm mất nghiệp vụ hoặc gây retry vô hạn trừ khi contract đã quyết định rõ.
+**PASS:** tracing outages never automatically break business processing or trigger infinite retries unless explicitly contracted.
 
-### Mẫu kết quả
+### Results template
 
-| Case | eventId ổn định? | Correlation đúng? | Trace/link đúng? | MDC cleanup? | Delivery/business outcome | Kết quả |
+| Case | Stable eventId? | Correct correlation? | Valid trace/link? | MDC cleaned? | Delivery/business outcome | Result |
 |---|---|---|---|---|---|---|
-| A | Có | Có | Theo instrumentation | Có | Retry không double DB effect | |
-| B | Có | Có | Parent/link đúng | Có | Consumer xử lý | |
-| C | Có | A/B tách biệt | Không leak | Có | A fail, B đúng ID | |
-| D | Có | Có | Spans per attempt | Có | Rollback rồi commit | |
-| E | Có | Có | Hai attempts | Có | Một DB commit | |
-| F | Có | Có | Trace mới hoặc link | Có | DLQ/redrive có audit | |
-| G | Có | Có | Async task đúng | Có | Không ack sớm | |
-| H | Có | Có | Không double spans | Có | Không thay semantics JMS | |
-| I | Có | Có | Có thể thiếu exporter | Có | Business vẫn đối soát | |
+| A | Yes | Yes | Per instrumentation | Yes | Retry causes no double DB effect | |
+| B | Yes | Yes | Parent/link valid | Yes | Consumer processes | |
+| C | Yes | A/B isolated | No leak | Yes | A fails, B keeps right IDs | |
+| D | Yes | Yes | Spans per attempt | Yes | Rollback then commit | |
+| E | Yes | Yes | Two attempts | Yes | One DB commit | |
+| F | Yes | Yes | New trace or link | Yes | Audited DLQ/redrive | |
+| G | Yes | Yes | Async task aligned | Yes | No premature ACK | |
+| H | Yes | Yes | No double spans | Yes | JMS semantics preserved | |
+| I | Yes | Yes | Exporter gaps tolerated | Yes | Business still reconcilable | |
 
-Ghi **broker/client version, trace SDK/agent version, propagator, Spring container transaction mode, log encoder, message ID, event ID, correlation ID, test timestamps, DLQ state và DB rows**. Không lấy một screenshot của tracing UI làm toàn bộ bằng chứng reliability.
+Record **broker/client versions, trace SDK/agent version, propagator, Spring container transaction mode, log encoder, message ID, event ID, correlation ID, test timestamps, DLQ state, and DB rows**. Never submit a single tracing UI screenshot as full proof of reliability.
 
-## 16. Troubleshooting theo triệu chứng
+## 16. Symptom-based troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 |---|---|---|
-| Producer có trace, consumer tạo trace hoàn toàn mới | Không inject/extract `traceparent`; SDK no-op; getter đọc sai property name | Đọc JMS properties ở staging, kiểm tra propagator/SDK |
-| JMS exception “invalid property name” | Dùng `trace-parent`, `x-request-id` hoặc namespace reserved | Dùng `traceparent`, `tracestate` hợp lệ |
-| Trace có hai consumer spans mỗi message | Auto instrumentation và manual span cùng bật | Xác định owner, so sánh agent/module configs |
-| Log của message B mang ID message A | MDC không restore, worker thread được reuse | Đặt cleanup trong `finally`, test A fail rồi B success |
-| Log thành công nhưng JMS message bị redeliver | Method success trước khi container commit/ack, commit outcome lỗi | Đo transaction boundary, idempotent DB |
-| Reply không match request | Hai bên không thống nhất `JMSCorrelationID` contract, reply muộn | Kiểm tra requestId, JMSReplyTo, timeout state |
-| Trace mất sau một giờ chờ scheduled message | Sampling/retention/trace lifetime; không có link policy | Dùng business ID, timestamps, new trace + Span Link |
-| `JMSXDeliveryCount` không tồn tại | Provider không cung cấp optional property hoặc adapter làm mất | Đọc có điều kiện, không phụ thuộc duy nhất vào count |
-| Consumer logs thiếu correlation khi lỗi conversion | Lỗi trước annotated method nên MDC chưa được đặt | Instrument listener adapter/container path |
-| Sau DLQ redrive không nối được trace cũ | Trace hết retention hoặc republish không giữ metadata | Audit eventId, new span/trace + link khi còn context |
-| Metrics quá nhiều series | Dùng traceId/eventId/tenantId động làm labels | Dùng low-cardinality labels và logs để search |
-| Context bị rò sang `@Async` task khác | Không copy/restore MDC hoặc OTel Scope | Dùng task decorator/Context.wrap và cleanup |
-| `traceparent` có nhưng trace không export | SDK no-op, exporter error, sampling, collector outage | Resource config, logs exporter, sampling |
-| Span consumer success nhưng DB đã rollback | Span kết thúc trước transaction boundary khác, error not recorded | Instrument DB/JMS transaction status riêng |
-| Correlation ID có ký tự xuống dòng trong log | Header do bên ngoài cung cấp, log injection | Sanitize, giới hạn độ dài, validation theo contract |
-| Client tracing kéo theo bí mật trong DLQ | Baggage/headers copy toàn bộ không kiểm soát | Allowlist, privacy review, log redaction |
+| Producer has trace, consumer starts a brand new trace | Missing `traceparent` inject/extract; no-op SDK; wrong getter property name | Inspect JMS properties in staging; check propagator/SDK |
+| JMS exception “invalid property name” | Used `trace-parent`, `x-request-id`, or reserved namespace | Switch to valid `traceparent`, `tracestate` |
+| Trace shows two consumer spans per message | Both auto-instrumentation and manual spans enabled | Designate one owner; compare agent/module configs |
+| Logs for message B show message A's IDs | MDC not restored; worker thread reused | Put cleanup in `finally`; test A failing then B succeeding |
+| Success logged yet JMS message redelivered | Method succeeded before container commit/ack; commit failed | Inspect transaction boundary and DB idempotency |
+| Reply fails to match request | Mismatched `JMSCorrelationID` contract, late reply | Inspect `requestId`, `JMSReplyTo`, timeout state |
+| Trace lost after 1-hour scheduled delay | Sampling/retention/trace lifetime; missing link policy | Use business IDs, timestamps, new trace + Span Link |
+| `JMSXDeliveryCount` absent | Provider omits optional property or adapter stripped it | Read conditionally; never depend solely on count |
+| Consumer logs miss correlation on conversion errors | Error occurs before annotated method sets MDC | Instrument listener adapter/container path |
+| Cannot link old trace after DLQ redrive | Trace expired or republish dropped metadata | Audit `eventId`; new span/trace + link if context still valid |
+| Metrics cardinality exploding | Dynamic `traceId`/`eventId`/`tenantId` in labels | Use low-cardinality labels; search IDs in logs |
+| Context leaks into other `@Async` tasks | Missing MDC copy/restore or OTel Scope | Use task decorator/`Context.wrap` and cleanup |
+| `traceparent` present yet traces missing | No-op SDK, exporter error, sampling, collector outage | Check resource config, exporter logs, sampling |
+| Consumer span succeeds while DB rolled back | Span ended before another transaction boundary; error unrecorded | Instrument DB/JMS transaction statuses separately |
+| Correlation ID injects newlines into logs | Untrusted external header, log injection | Sanitize, bound length, validate against contract |
+| Client tracing leaks secrets into DLQ | Unfiltered baggage/header forwarding | Enforce allowlist, privacy review, log redaction |
 
-## 17. Checklist production và nguồn tra cứu
+## 17. Production checklist and references
 
 ### Checklist
 
-- [ ] Có `eventId` ổn định cho logical event; không dùng `JMSMessageID`/`traceId` làm DB dedupe key.
-- [ ] `JMSCorrelationID` có contract rõ cho request/reply hoặc workflow; reply copy đúng giá trị đã chọn.
-- [ ] W3C `traceparent`/`tracestate` được inject/extract qua **tên JMS properties hợp lệ**.
-- [ ] Đã chọn một owner instrumentation: Java agent/Micrometer/manual, không double spans vô ý.
-- [ ] Consumer tạo span riêng, parent/link đúng mô hình async; không tái dùng span ID.
-- [ ] MDC `traceId/spanId/eventId/correlationId` được restore trong `finally`, kể cả exception.
-- [ ] `@Async`/executor có context propagation và không ack JMS trước side effect bền vững.
-- [ ] Spring listener transaction mode và error propagation được test; hiểu span end có thể trước JMS commit.
-- [ ] Redelivery/DLQ được liên hệ bằng eventId và logging; không kỳ vọng trace còn vô hạn.
-- [ ] Log JSON có timestamp UTC, service/destination, outcome, delivery count và safe IDs.
-- [ ] Không log payload bí mật, password, access token, PII/baggage chưa được phê duyệt.
-- [ ] Sampling/exporter outage không làm mất kênh audit/idempotency của nghiệp vụ.
-- [ ] Metric labels giữ low cardinality; không dùng per-message IDs.
-- [ ] Logs, traces và broker/DB state được đối chiếu trong các bài test crash/retry.
-- [ ] Có runbook tìm `eventId` từ DLQ → producer/consumer logs → trace → DB.
-- [ ] Classic và Artemis được kiểm chứng đúng client/API namespace, redelivery và headers.
+- [ ] Stable `eventId` per logical event; never use `JMSMessageID`/`traceId` as DB dedup key.
+- [ ] Clear `JMSCorrelationID` contract for request/reply or workflows; replies copy the chosen value.
+- [ ] W3C `traceparent`/`tracestate` injected/extracted using **valid JMS property names**.
+- [ ] Single instrumentation owner selected (Java agent/Micrometer/manual) without accidental double spans.
+- [ ] Consumers start dedicated spans with proper async parent/link semantics; never reuse span IDs.
+- [ ] MDC `traceId/spanId/eventId/correlationId` restored in `finally`, even on exceptions.
+- [ ] `@Async`/executors propagate context cleanly and never ACK JMS before durable side effects.
+- [ ] Spring listener transaction mode and exception propagation tested; aware that method span ends before JMS commit.
+- [ ] Redelivery/DLQs correlated via `eventId` and logs without expecting infinite trace retention.
+- [ ] JSON logs include UTC timestamp, service/destination, outcome, delivery count, and sanitized IDs.
+- [ ] Never log sensitive payloads, passwords, access tokens, or unapproved PII/baggage.
+- [ ] Sampling/exporter outages never break business auditing/idempotency.
+- [ ] Metric labels stay low-cardinality; never use per-message IDs.
+- [ ] Logs, traces, and broker/DB state cross-verified in crash/retry tests.
+- [ ] Runbook exists to trace `eventId` across DLQ → producer/consumer logs → traces → DB.
+- [ ] Classic and Artemis verified for exact client/API namespaces, redelivery, and headers.
 
-### Nguồn tham khảo chính
+### Key references
 
-1. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/3.1/): `JMSCorrelationID`, `JMSMessageID`, custom properties, delivery/acknowledgment và transaction.
-2. [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): `JmsTemplate`, `@JmsListener`, listener containers, transaction và exception handling.
-3. [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): inject/extract context giữa process/service.
-4. [OpenTelemetry Java — Manual Instrumentation](https://opentelemetry.io/docs/languages/java/instrumentation/): tracer, spans, scope và context.
-5. [W3C Trace Context Recommendation](https://www.w3.org/TR/trace-context/): `traceparent`/`tracestate` và định dạng IDs.
-6. [Spring Boot — Structured Logging](https://docs.spring.io/spring-boot/reference/features/logging.html#features.logging.structured): JSON console logging trong các bản Boot hỗ trợ.
-7. [OpenTelemetry — Semantic Conventions for Messaging](https://opentelemetry.io/docs/specs/semconv/messaging/messaging-spans/): cách biểu diễn producer/consumer spans và links tùy instrumentation version.
-8. [ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling) và [Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): redelivery/DLQ phía provider/broker.
+1. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/3.1/): `JMSCorrelationID`, `JMSMessageID`, custom properties, delivery/acknowledgment, and transactions.
+2. [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): `JmsTemplate`, `@JmsListener`, listener containers, transactions, and exception handling.
+3. [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): injecting/extracting context across processes/services.
+4. [OpenTelemetry Java — Manual Instrumentation](https://opentelemetry.io/docs/languages/java/instrumentation/): tracers, spans, scopes, and context.
+5. [W3C Trace Context Recommendation](https://www.w3.org/TR/trace-context/): `traceparent`/`tracestate` and ID formats.
+6. [Spring Boot — Structured Logging](https://docs.spring.io/spring-boot/reference/features/logging.html#features.logging.structured): JSON console logging in supported Boot versions.
+7. [OpenTelemetry — Semantic Conventions for Messaging](https://opentelemetry.io/docs/specs/semconv/messaging/messaging-spans/): representing producer/consumer spans and links by instrumentation version.
+8. [ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling) and [Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): provider/broker redelivery and DLQs.
 
-> **Ghi nhớ:** `JMSCorrelationID` trả lời **“message này thuộc cuộc hội thoại nào?”**, `eventId` trả lời **“đây là sự kiện nghiệp vụ nào, đã xử lý chưa?”**, `JMSMessageID` trả lời **“provider gán ID gì cho lần gửi?”**, còn `traceparent`/`traceId` trả lời **“các spans liên quan với nhau thế nào?”**. Dùng contract ID rõ ràng, log JSON có cấu trúc, W3C context propagation qua JMS properties và MDC cleanup trong `finally`. Chỉ khi kết hợp thêm transaction, idempotency, broker metrics và DLQ, ta mới phân biệt được một **trace bị thiếu** với một **message thực sự bị mất hoặc xử lý trùng**.
+> **Key takeaway:** `JMSCorrelationID` answers **“which conversation does this message belong to?”**, `eventId` answers **“which business event is this, and was it already processed?”**, `JMSMessageID` answers **“what ID did the provider assign this send?”**, and `traceparent`/`traceId` answers **“how are these spans causally connected?”**. Enforce clean ID contracts, JSON structured logging, W3C context propagation via JMS properties, and `finally` MDC cleanup. Only by combining these with transactions, idempotency, broker metrics, and DLQs can you tell a **missing trace** apart from a **truly lost or duplicate-processed message**.

@@ -1,57 +1,57 @@
-# Phân biệt SSH, local connection và plugin kết nối theo nền tảng
+# Distinguishing SSH, Local Connection, and Platform-Specific Connection Plugins
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Ansible điều phối cấu hình hạ tầng từ **máy điều khiển** (control node), nhưng không phải mọi máy đích đều được quản lý theo cùng một cách. Máy Linux thường nhận lệnh qua SSH; một tác vụ gọi API cloud có thể chạy ngay trên control node; Windows hay thiết bị mạng lại cần giao thức và **connection plugin** thích hợp. Chọn nhầm kết nối có thể khiến playbook không chạy được, hoặc nguy hiểm hơn là thay đổi nhầm máy.
+Ansible orchestrates infrastructure configuration from the **control node**, yet not every target machine is managed in the same way. Linux machines typically receive commands over SSH; a task calling a cloud API can execute directly on the control node; Windows hosts or network devices require appropriate protocols and **connection plugins**. Choosing the wrong connection can prevent playbooks from running—or worse, modify the wrong machine.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **connection plugin**, **module/action**, **become** và **nơi thực thi** tác vụ.
-- Giải thích trường hợp dùng `ansible.builtin.ssh`, `ansible.builtin.local` và các plugin dành cho Windows, thiết bị mạng.
-- Khai báo `ansible_connection` trong inventory hoặc `connection:` trong playbook và xác minh lựa chọn đó.
-- Nhận diện lỗi thường gặp khi dùng `local` cho host ở xa, khi chọn sai plugin, sai interpreter hoặc thiếu collection.
+- Distinguish **connection plugin**, **module/action**, **become**, and **task execution location**.
+- Explain when to use `ansible.builtin.ssh`, `ansible.builtin.local`, and plugins for Windows or network devices.
+- Declare `ansible_connection` in the inventory or `connection:` in a playbook and verify that selection.
+- Recognize common errors when using `local` for remote hosts, picking the wrong plugin, choosing the wrong interpreter, or missing collections.
 
-## 1. Connection plugin giải quyết việc gì?
+## 1. What Problem Does a Connection Plugin Solve?
 
-Luồng xử lý cơ bản của một tác vụ Ansible:
+Basic processing flow of an Ansible task:
 
 ```text
 Control node (ansible-playbook)
    │
-   ├─ Đọc inventory và chọn host
+   ├─ Reads inventory and selects hosts
    │
-   ├─ Đọc connection plugin cần dùng cho host/tác vụ
+   ├─ Resolves the connection plugin to use for the host/task
    │
-   └─ Thực hiện tác vụ
+   └─ Executes the task
         ├─ SSH ──────────────> Linux/Unix managed node
-        ├─ local ────────────> Ngay trên control node
+        ├─ local ────────────> Directly on control node
         ├─ WinRM / PSRP ────> Windows managed node
         └─ network_cli / NETCONF / httpapi
-                              > Thiết bị mạng hoặc API quản trị
+                              > Network device or management API
 ```
 
-**Connection plugin** xác định *cách Ansible giao tiếp và chạy công việc đối với một host*. **Module** xác định *công việc thực hiện* (quản lý gói, thay đổi file, gọi API, chạy lệnh...). **Privilege escalation** như `become: true` quyết định có cần nâng quyền trong quá trình thực hiện hay không; nó không tự thay đổi loại kết nối.
+The **connection plugin** determines *how Ansible communicates with and executes work for a host*. The **module** determines *what work is performed* (managing packages, modifying files, calling APIs, running commands, etc.). **Privilege escalation** such as `become: true` determines whether higher privileges are needed during execution; it does not change the connection type itself.
 
-Ví dụ, trong cùng một playbook, `ansible.builtin.command` có thể gửi lệnh tới máy Linux qua SSH, hoặc thực thi trên control node khi dùng `local`. Module `ansible.windows.win_ping` yêu cầu ngữ cảnh Windows thích hợp; `ansible.builtin.ping` thông thường dùng để kiểm tra khả năng thực thi module Python trên host Linux/Unix, không phải gói ICMP.
+For instance, in the same playbook, `ansible.builtin.command` can send a command to a Linux machine over SSH, or execute on the control node when using `local`. The `ansible.windows.win_ping` module requires a proper Windows context; `ansible.builtin.ping` normally checks Python module execution on Linux/Unix hosts, not ICMP packets.
 
-Các tên plugin dưới đây là **FQCN** (Fully Qualified Collection Name). Cách viết này giúp người đọc nhận ra plugin nằm trong `ansible.builtin` hay collection bên ngoài.
+The plugin names below are **FQCNs** (Fully Qualified Collection Names). This notation helps readers identify whether a plugin lives in `ansible.builtin` or an external collection.
 
-## 2. So sánh các loại kết nối phổ biến
+## 2. Comparing Common Connection Types
 
-| Connection plugin | Đích và cơ chế thường gặp | Nơi công việc chạy | Khi nên dùng |
+| Connection Plugin | Typical Target and Mechanism | Where Work Runs | When to Use |
 | --- | --- | --- | --- |
-| `ansible.builtin.ssh` | OpenSSH client tới Linux/Unix; có thể dùng SSH config, ProxyJump, SSH key | Trên managed node | Quản lý máy Linux/Unix qua SSH |
-| `ansible.builtin.local` | Không mở kết nối mạng tới host trong inventory | Trên control node | Thao tác cục bộ, kiểm thử localhost, module làm việc với API từ controller |
-| `ansible.builtin.paramiko_ssh` | Thư viện SSH Paramiko phía Python | Trên managed node | Trường hợp cần SSH qua Paramiko thay cho OpenSSH |
-| `ansible.builtin.winrm` | Windows Remote Management (WinRM/WS-Man) | Trên Windows managed node | Quản lý Windows qua WinRM với thư viện controller tương thích |
-| `ansible.builtin.psrp` | PowerShell Remoting Protocol (PSRP), thường qua WinRM | Trên Windows managed node | Quản lý Windows qua PowerShell Remoting |
-| `ansible.netcommon.network_cli` | Phiên CLI bền vững qua SSH tới thiết bị mạng | Trên thiết bị mạng, qua câu lệnh CLI | Router/switch không chạy module Python thông thường |
-| `ansible.netcommon.netconf` | NETCONF, thường chạy trên SSH | Trên thiết bị mạng qua giao thức NETCONF | Thiết bị có NETCONF server |
-| `ansible.netcommon.httpapi` | HTTP(S) API của nền tảng quản trị | Trên hệ thống/API đích theo lệnh gọi từ controller | Thiết bị/hệ thống được quản lý qua HTTP API |
+| `ansible.builtin.ssh` | OpenSSH client to Linux/Unix; supports SSH config, ProxyJump, SSH keys | On the managed node | Managing Linux/Unix machines over SSH |
+| `ansible.builtin.local` | Opens no network connection to the inventory host | On the control node | Local operations, testing localhost, modules calling APIs from the controller |
+| `ansible.builtin.paramiko_ssh` | Python-based Paramiko SSH library | On the managed node | Cases requiring SSH via Paramiko instead of OpenSSH |
+| `ansible.builtin.winrm` | Windows Remote Management (WinRM/WS-Man) | On the Windows managed node | Managing Windows via WinRM with compatible controller libraries |
+| `ansible.builtin.psrp` | PowerShell Remoting Protocol (PSRP), typically over WinRM | On the Windows managed node | Managing Windows via PowerShell Remoting |
+| `ansible.netcommon.network_cli` | Persistent CLI session over SSH to network devices | On the network device, via CLI commands | Routers/switches that do not run standard Python modules |
+| `ansible.netcommon.netconf` | NETCONF, typically over SSH | On the network device via NETCONF protocol | Devices exposing a NETCONF server |
+| `ansible.netcommon.httpapi` | Management platform HTTP(S) API | Against the target system/API called from controller | Devices/systems managed via HTTP API |
 
-Lưu ý: `ansible-core` cung cấp các plugin lõi; những plugin thuộc `ansible.netcommon` phải có **collection `ansible.netcommon`** phù hợp. Mỗi nền tảng có thể cần thêm collection, module và thư viện Python phía controller. Phiên bản Ansible/collection quyết định danh sách plugin và tùy chọn khả dụng thực tế.
+Note: `ansible-core` provides core plugins; plugins under `ansible.netcommon` require the appropriate **`ansible.netcommon` collection**. Each platform may require additional collections, modules, and Python libraries on the controller. Your Ansible and collection versions determine the actual available plugins and options.
 
-Để tra cứu trên máy đang dùng:
+To inspect plugins on your current machine:
 
 ```bash
 ansible-doc -t connection -l
@@ -60,13 +60,13 @@ ansible-doc -t connection ansible.builtin.local
 ansible --version
 ```
 
-Danh sách từ `ansible-doc` phản ánh các plugin thực sự có trong môi trường. Đừng suy từ tên hệ điều hành rằng Ansible tự chọn đúng plugin cho mọi trường hợp: phải xem inventory và cấu hình kết nối.
+The list from `ansible-doc` reflects the plugins actually installed in your environment. Do not assume from an OS name alone that Ansible picks the right plugin automatically in every situation: inspect the inventory and connection settings.
 
-## 3. SSH: lựa chọn thường gặp cho máy Linux
+## 3. SSH: The Standard Choice for Linux Machines
 
-`ansible.builtin.ssh` sử dụng OpenSSH từ control node. Đây là kết nối phổ biến cho Linux và Unix; tùy cấu hình, Ansible chuyển module hoặc dữ liệu cần thiết đến máy đích rồi thực thi từ xa. Những module Python thông thường cần Python tương thích trên managed node; mô-đun `ansible.builtin.raw` có thể dùng để thực thi lệnh thô khi chưa có Python trên máy đích.
+`ansible.builtin.ssh` uses OpenSSH from the control node. It is the standard connection for Linux and Unix; depending on configuration, Ansible transfers modules or required data to the target machine and executes remotely. Standard Python modules require compatible Python on the managed node; `ansible.builtin.raw` can run raw commands when Python is not yet installed on the target.
 
-Ví dụ, tệp `inventory-linux.yml`:
+Example file `inventory-linux.yml`:
 
 ```yaml
 ---
@@ -81,147 +81,147 @@ all:
           ansible_ssh_private_key_file: ~/.ssh/id_ed25519_ansible
 ```
 
-Địa chỉ `192.0.2.10` thuộc dải IP dành cho tài liệu minh họa. Hãy thay bằng địa chỉ máy mà bạn được phép quản lý.
+The address `192.0.2.10` belongs to the documentation IP range. Replace it with the address of a machine you are authorized to manage.
 
-Kiểm tra:
+Verify:
 
 ```bash
 ansible-inventory -i inventory-linux.yml --host app01
 ansible -i inventory-linux.yml linux -m ansible.builtin.ping
 ```
 
-Nếu thành công, module trả về giá trị `pong`. Kết quả này xác nhận cơ chế kết nối và Python dùng cho module hoạt động, **không** kiểm tra ICMP ping.
+On success, the module returns `pong`. This result confirms the connection mechanism and the Python used for modules work; it does **not** test ICMP ping.
 
-Các điểm cần nhớ với SSH:
+Points to remember with SSH:
 
-- OpenSSH dùng cấu hình ở `~/.ssh/config`, bao gồm alias, `IdentityFile`, `ProxyJump` hoặc bastion; đây vẫn là **plugin SSH**, chỉ có đường đi mạng khác.
-- Cần cấu hình đúng người dùng, khóa và kiểm tra host key bằng nguồn tin cậy. Đừng vô hiệu hóa `StrictHostKeyChecking` để xử lý lỗi kết nối.
-- Khi cần quyền quản trị, thêm `become: true` theo yêu cầu tác vụ. `become` không thay thế SSH, cũng không mặc nhiên cấp quyền root nếu tài khoản không được phép nâng quyền.
-- Khi máy đích không có Python phù hợp, xem thông báo về interpreter và cấu hình `ansible_python_interpreter` nếu cần; tránh đặt đường dẫn Python của control node làm interpreter trên máy ở xa.
+- OpenSSH uses `~/.ssh/config`, including aliases, `IdentityFile`, `ProxyJump`, or bastions; this is still the **SSH plugin**, only with a different network path.
+- Configure the right user, keys, and host key verification from a trusted source. Never disable `StrictHostKeyChecking` to work around connection errors.
+- When administrative privileges are needed, add `become: true` per task requirement. `become` does not replace SSH and does not grant root privileges unless the account is authorized to escalate.
+- When the target machine lacks suitable Python, inspect interpreter errors and configure `ansible_python_interpreter` if needed; avoid setting the control node's Python path as the interpreter for remote machines.
 
-### Ví dụ playbook SSH
+### SSH Playbook Example
 
 ```yaml
 ---
-- name: Xác minh máy Linux qua SSH
+- name: Verify Linux machines over SSH
   hosts: linux
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra module Python có thực thi được
+    - name: Verify Python module can execute
       ansible.builtin.ping:
 
-    - name: Lấy tên máy đích
+    - name: Retrieve target hostname
       ansible.builtin.command: hostname
       register: remote_hostname
       changed_when: false
 
-    - name: In tên máy
+    - name: Print hostname
       ansible.builtin.debug:
         var: remote_hostname.stdout
 ```
 
-Lưu tệp thành `verify-linux.yml` và chạy với inventory đã thay địa chỉ, user và khóa đúng quyền:
+Save the file as `verify-linux.yml` and run with an inventory updated with real addresses, users, and properly permissioned keys:
 
 ```bash
 ansible-playbook -i inventory-linux.yml verify-linux.yml --syntax-check
 ansible-playbook -i inventory-linux.yml verify-linux.yml
 ```
 
-Lệnh `hostname` trong tác vụ `command` được thực thi trên **app01**, trong khi `debug` là action hiển thị thông tin trong đầu ra điều khiển của Ansible. Đây là lý do phải phân biệt *tác vụ sử dụng kết nối nào* với *nơi Ansible in kết quả*.
+The `hostname` command inside the `command` task runs on **app01**, whereas `debug` is an action that prints information in Ansible's controller output. That is why you must distinguish *which connection a task uses* from *where Ansible prints results*.
 
-## 4. Local connection: chạy trên chính control node
+## 4. Local Connection: Running on the Control Node Itself
 
-`ansible.builtin.local` không thiết lập một phiên SSH tới host. Khi một tác vụ sử dụng connection plugin này, phần thực thi của module diễn ra trên **máy điều khiển Ansible**.
+`ansible.builtin.local` does not open an SSH session to a host. When a task uses this connection plugin, module execution occurs on the **Ansible control node**.
 
-Trường hợp phù hợp gồm:
+Appropriate use cases include:
 
-- Kiểm thử playbook hoặc thao tác file/thư mục trên localhost.
-- Chạy lệnh chuẩn bị dữ liệu ở controller trước khi triển khai.
-- Một số module dùng thư viện Python và thông tin xác thực tại controller để gọi API cloud hoặc hệ thống quản trị.
+- Testing playbooks or manipulating files/directories on localhost.
+- Running commands to prepare data on the controller before deployment.
+- Certain modules using Python libraries and credentials on the controller to call cloud APIs or management systems.
 
-**Cạm bẫy quan trọng:** `ansible_connection: local` không biến máy ở xa thành localhost. Nó giữ tên host trong inventory để Ansible lựa chọn tác vụ nhưng chạy phần thực thi cục bộ. Ví dụ nếu gán `ansible_connection: local` cho `app01` rồi dùng module `file` với `path: /etc/example.conf`, thao tác sẽ nhắm đến **filesystem của control node** (phụ thuộc quyền), không phải `app01`. Vì vậy, phải tránh đặt kết nối local cho nhóm máy từ xa chỉ để giải quyết vấn đề SSH.
+**Critical pitfall:** `ansible_connection: local` does not turn a remote machine into localhost. It preserves the inventory host name for Ansible's task targeting while executing locally. For example, if you assign `ansible_connection: local` to `app01` and run the `file` module with `path: /etc/example.conf`, the change targets the **control node's filesystem** (subject to permissions), not `app01`. Therefore, avoid setting a local connection on remote machine groups merely to bypass SSH issues.
 
-### Bài thử local tự chứa
+### Self-Contained Local Smoke Test
 
-Tạo `smoke-local.yml`:
+Create `smoke-local.yml`:
 
 ```yaml
 ---
-- name: Chạy thử connection local
+- name: Test local connection
   hosts: localhost
   connection: ansible.builtin.local
   gather_facts: false
 
   vars:
-    # Đảm bảo các module Python local dùng đúng Python chạy Ansible
+    # Ensure local Python modules use the same Python running Ansible
     ansible_python_interpreter: "{{ ansible_playbook_python }}"
 
   tasks:
-    - name: In đường dẫn Python của controller
+    - name: Print controller Python path
       ansible.builtin.debug:
         var: ansible_playbook_python
 
-    - name: Lấy hostname cục bộ
+    - name: Retrieve local hostname
       ansible.builtin.command: hostname
       register: local_hostname
       changed_when: false
 
-    - name: In hostname cục bộ
+    - name: Print local hostname
       ansible.builtin.debug:
         var: local_hostname.stdout
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook smoke-local.yml --syntax-check
 ansible-playbook smoke-local.yml
 ```
 
-Không cần inventory từ xa hoặc khóa SSH cho bài thử này. `localhost` ngầm định của Ansible có các quy tắc riêng; khi khai báo localhost tường minh trong inventory, hãy chú ý đường dẫn Python do interpreter discovery chọn. Dùng `ansible_python_interpreter: "{{ ansible_playbook_python }}"` trong ví dụ để module Python chạy cục bộ sử dụng đúng Python đang chạy `ansible-playbook`, đặc biệt khi bộ điều khiển cài trong môi trường ảo.
+No remote inventory or SSH key is needed for this test. Ansible's implicit `localhost` follows special rules; when declaring `localhost` explicitly in an inventory, pay attention to the Python path chosen by interpreter discovery. Using `ansible_python_interpreter: "{{ ansible_playbook_python }}"` in the example ensures local Python modules use the same Python running `ansible-playbook`, especially when the controller is installed in a virtual environment.
 
-### Phân biệt `connection: local` và `delegate_to: localhost`
+### Distinguishing `connection: local` from `delegate_to: localhost`
 
-Hai cách này có phạm vi khác nhau:
+These two approaches differ in scope:
 
 ```yaml
 ---
-- name: So sánh SSH và ủy quyền một tác vụ cho controller
+- name: Compare SSH and delegating one task to controller
   hosts: linux
   gather_facts: false
 
   tasks:
-    - name: Đọc hostname trên máy Linux đích
+    - name: Read hostname on target Linux machine
       ansible.builtin.command: hostname
       register: remote_result
       changed_when: false
 
-    - name: Đọc hostname trên máy điều khiển
+    - name: Read hostname on control node
       ansible.builtin.command: hostname
       delegate_to: localhost
       register: local_result
       changed_when: false
 
-    - name: In cả hai kết quả
+    - name: Print both results
       ansible.builtin.debug:
         msg:
           - "Remote: {{ remote_result.stdout }}"
           - "Controller: {{ local_result.stdout }}"
 ```
 
-Trong ví dụ, kết nối SSH vẫn áp dụng cho host nhóm `linux`; chỉ tác vụ có `delegate_to: localhost` được thực thi trên controller. Nếu play có nhiều host, tác vụ được delegate có thể được thực thi **mỗi lần cho từng host**, trừ khi bạn chủ động thiết kế cơ chế chạy một lần. Kết quả đăng ký (`register`) vẫn liên hệ với host gốc của tác vụ.
+In this example, SSH remains active for hosts in the `linux` group; only the task with `delegate_to: localhost` executes on the controller. If the play targets multiple hosts, the delegated task may run **once per host**, unless you intentionally design it to run once. Registered results (`register`) still belong to the task's original host.
 
-Với nhu cầu cục bộ cho toàn bộ play, `hosts: localhost` và `connection: local` là biểu đạt dễ hiểu hơn. Với nhu cầu làm một việc trên controller giữa các thao tác từ xa, `delegate_to: localhost` thường phù hợp hơn.
+When the entire play needs to run locally, `hosts: localhost` and `connection: local` are clearer. When you need to perform one action on the controller amidst remote operations, `delegate_to: localhost` is usually better suited.
 
-## 5. Windows: WinRM hoặc PSRP
+## 5. Windows: WinRM or PSRP
 
-Máy Windows thường được Ansible quản lý từ controller qua **WinRM** (Windows Remote Management) hoặc **PSRP** (PowerShell Remoting Protocol) thay cho kết nối SSH dành cho Linux. Hai connection plugin thường dùng là:
+Windows machines are typically managed by Ansible from the controller via **WinRM** (Windows Remote Management) or **PSRP** (PowerShell Remoting Protocol) instead of the SSH connection used for Linux. The two common connection plugins are:
 
-- `ansible.builtin.winrm`: giao tiếp qua WinRM, cần thư viện `pywinrm` tương thích trên controller.
-- `ansible.builtin.psrp`: giao tiếp PowerShell Remoting, cần thư viện `pypsrp` tương thích trên controller.
+- `ansible.builtin.winrm`: communicates over WinRM, requiring a compatible `pywinrm` library on the controller.
+- `ansible.builtin.psrp`: communicates over PowerShell Remoting, requiring a compatible `pypsrp` library on the controller.
 
-Ví dụ inventory cho WinRM qua HTTPS:
+Example inventory for WinRM over HTTPS:
 
 ```yaml
 ---
@@ -238,44 +238,44 @@ all:
           ansible_winrm_transport: ntlm
 ```
 
-Thông tin trên giả định máy chủ đã bật WinRM HTTPS và tài khoản được cấp quyền. Cấu hình xác thực (NTLM, Kerberos, certificate, CredSSP...) phụ thuộc chính sách và khả năng tương thích của hệ thống. Đừng ghi mật khẩu thật trong inventory; dùng Ansible Vault hoặc hệ thống quản lý bí mật phù hợp.
+This assumes the server has WinRM HTTPS enabled and the account is authorized. Authentication settings (NTLM, Kerberos, certificate, CredSSP, etc.) depend on system policy and compatibility. Do not put real passwords in inventories; use Ansible Vault or a proper secret management system.
 
-Trên controller, để dùng WinRM, có thể cần:
+On the controller, to use WinRM you may need:
 
 ```bash
 python -m pip install pywinrm
 ansible-galaxy collection install ansible.windows
 ```
 
-Khi đã cấu hình và cấp quyền, kiểm tra kết nối:
+Once configured and authorized, test connectivity:
 
 ```bash
 ansible -i inventory-windows.yml windows -m ansible.windows.win_ping
 ```
 
-`ansible.windows.win_ping` thuộc collection `ansible.windows` và là phép thử phù hợp với Windows. Không sử dụng `ansible.builtin.ping` để đánh giá Windows vì module này hướng tới Python trên managed node Unix/Linux. Nếu chọn PSRP, cấu hình `ansible_connection: ansible.builtin.psrp` cùng các tùy chọn PSRP phù hợp, cài `pypsrp` và kiểm tra yêu cầu xác thực/kênh truyền theo tài liệu của plugin.
+`ansible.windows.win_ping` belongs to the `ansible.windows` collection and is the appropriate test for Windows. Do not use `ansible.builtin.ping` to evaluate Windows, as that module targets Python on Unix/Linux managed nodes. If choosing PSRP, configure `ansible_connection: ansible.builtin.psrp` with appropriate PSRP options, install `pypsrp`, and verify authentication/transport requirements per the plugin documentation.
 
-Trong các triển khai đặc thù, Windows cũng có thể hỗ trợ OpenSSH và Ansible qua SSH nếu được cấu hình tương ứng; điều đó cần thêm cấu hình shell/interpreter theo nền tảng. Hãy xác định **giao thức được máy đích hỗ trợ và plugin khớp với giao thức đó**, thay vì mặc định mọi Windows luôn chỉ có một phương thức.
+In specialized deployments, Windows can also support OpenSSH and Ansible over SSH if configured accordingly; that requires additional platform-specific shell/interpreter settings. Identify **which protocol the target machine supports and match the plugin to that protocol**, rather than assuming every Windows host uses only one method.
 
-**Bảo mật:** ưu tiên kết nối WinRM qua HTTPS với chứng chỉ hợp lệ và xác minh chứng chỉ. Không dùng tùy chọn bỏ kiểm tra TLS để chữa lỗi kết nối lâu dài; sửa chứng chỉ, CA, tên máy hoặc cấu hình xác thực.
+**Security:** prefer WinRM over HTTPS with valid certificates and certificate verification. Do not disable TLS verification as a long-term workaround for connection failures; fix the certificate, CA, hostname, or authentication configuration instead.
 
-## 6. Thiết bị mạng: network_cli, NETCONF và httpapi
+## 6. Network Devices: network_cli, NETCONF, and httpapi
 
-Router, switch, firewall thường không chạy được module Python giống Linux server. Ansible có nhóm plugin kết nối mạng, được đóng gói trong collection như `ansible.netcommon`:
+Routers, switches, and firewalls usually do not run standard Python modules like Linux servers. Ansible provides network connection plugins packaged in collections such as `ansible.netcommon`:
 
-| Plugin | Cách trao đổi | Ví dụ tác vụ phù hợp |
+| Plugin | Communication Style | Suitable Task Example |
 | --- | --- | --- |
-| `ansible.netcommon.network_cli` | Gửi lệnh CLI qua phiên SSH liên tục | Chạy `show version` hoặc cấu hình CLI trên switch |
-| `ansible.netcommon.netconf` | Giao tiếp bằng RPC theo giao thức NETCONF | Đọc/chỉnh cấu hình có cấu trúc trên thiết bị hỗ trợ NETCONF |
-| `ansible.netcommon.httpapi` | Gọi HTTP(S) API theo cơ chế do plugin nền tảng quy định | Cấu hình thiết bị cung cấp REST/HTTP API |
+| `ansible.netcommon.network_cli` | Sends CLI commands over a persistent SSH session | Running `show version` or CLI configuration on a switch |
+| `ansible.netcommon.netconf` | Communicates via RPC over the NETCONF protocol | Reading/editing structured configuration on NETCONF-enabled devices |
+| `ansible.netcommon.httpapi` | Calls HTTP(S) APIs per platform plugin specifications | Configuring devices providing a REST/HTTP API |
 
-Cần có thêm các collection dành cho hãng/nền tảng, cùng giá trị `ansible_network_os` và module phù hợp. Ví dụ khi quản lý thiết bị Cisco IOS bằng CLI:
+Vendor/platform collections, `ansible_network_os`, and matching modules are also required. For example, when managing Cisco IOS devices via CLI:
 
 ```bash
 ansible-galaxy collection install ansible.netcommon cisco.ios
 ```
 
-Ví dụ inventory `inventory-network.yml`:
+Example inventory `inventory-network.yml`:
 
 ```yaml
 ---
@@ -291,51 +291,51 @@ all:
         ansible_user: netops
 ```
 
-Ví dụ playbook `verify-network.yml`:
+Example playbook `verify-network.yml`:
 
 ```yaml
 ---
-- name: Đọc trạng thái thiết bị mạng qua CLI
+- name: Read network device status via CLI
   hosts: switches
   gather_facts: false
 
   tasks:
-    - name: Đọc thông tin phiên bản
+    - name: Read version information
       cisco.ios.ios_command:
         commands:
           - show version
       register: device_version
 
-    - name: Hiển thị kết quả
+    - name: Display result
       ansible.builtin.debug:
         var: device_version.stdout_lines
 ```
 
-Sau khi cấu hình quyền truy cập và xác thực theo môi trường thực tế:
+After configuring access and authentication for your real environment:
 
 ```bash
 ansible-inventory -i inventory-network.yml --host sw01
 ansible-playbook -i inventory-network.yml verify-network.yml
 ```
 
-Ở ví dụ này, lệnh `show version` được thiết bị xử lý qua CLI. Không yêu cầu cài Python lên switch như đối với nhiều module Ansible của Linux. `ansible_connection: ansible.builtin.ssh` thông thường **không đủ** để thay thế `network_cli` trong playbook dùng module đặc thù của thiết bị; hai plugin có cơ chế thực thi và cách tương tác khác nhau dù cùng dựa trên SSH.
+In this example, `show version` is processed by the device over CLI. Installing Python on the switch is not required, unlike many Linux Ansible modules. Standard `ansible_connection: ansible.builtin.ssh` **is not sufficient** to replace `network_cli` in playbooks using device-specific modules; the two plugins have different execution and interaction models even though both use SSH underneath.
 
-Không phải thiết bị Cisco nào cũng hỗ trợ giống nhau, và mỗi dòng thiết bị có thể cần collection, `ansible_network_os`, phương thức xác thực hay module riêng. Hãy xác minh đặc tả plugin/collection của nền tảng trước khi áp dụng.
+Not every Cisco device behaves identically, and each device family may need specific collections, `ansible_network_os` values, authentication methods, or modules. Verify the platform's plugin/collection specifications before applying.
 
-## 7. Chọn kết nối ở đâu: inventory, playbook hay lệnh chạy?
+## 7. Where to Choose the Connection: Inventory, Playbook, or Command Line?
 
-Ansible cho phép chỉ định connection plugin theo nhiều cách, tùy phạm vi:
+Ansible lets you specify connection plugins in multiple places depending on scope:
 
-| Phạm vi | Ví dụ | Ứng dụng |
+| Scope | Example | Application |
 | --- | --- | --- |
-| Host/group vars trong inventory | `ansible_connection: ansible.builtin.ssh` | Nêu rõ phương thức theo nhóm máy; thuận tiện cho quản trị nhiều host |
-| Trong playbook | `connection: ansible.builtin.local` | Chọn phương thức cho play cụ thể |
-| Dòng lệnh | `ansible -c local ...` | Thử nhanh trong trường hợp kiểm soát được mục tiêu |
-| Từng task | `delegate_to: localhost` | Đổi nơi thực thi một tác vụ, không đổi toàn bộ play |
+| Host/group vars in inventory | `ansible_connection: ansible.builtin.ssh` | Explicitly states the method per machine group; convenient for multi-host management |
+| In a playbook | `connection: ansible.builtin.local` | Selects the method for a specific play |
+| Command line | `ansible -c local ...` | Quick tests when targeting a controlled scope |
+| Individual task | `delegate_to: localhost` | Changes execution location for a single task without changing the entire play |
 
-Đặc biệt, **biến kết nối** như `ansible_connection` trong inventory có mức ưu tiên của biến Ansible, có thể ghi đè keyword `connection:` trong playbook và tùy chọn dòng lệnh. Vì thế khi chẩn đoán hành vi không mong đợi, hãy xem *giá trị đã giải quyết thực tế* của host, chứ không chỉ xem một dòng trong playbook.
+In particular, **connection variables** such as `ansible_connection` in the inventory carry Ansible variable precedence and can override the playbook's `connection:` keyword and CLI options. Therefore, when diagnosing unexpected behavior, inspect the *resolved effective value* for the host, not just a single line in the playbook.
 
-Ví dụ phần group vars trong inventory:
+Example group vars in an inventory:
 
 ```yaml
 all:
@@ -350,74 +350,74 @@ all:
           ansible_host: 192.0.2.12
 ```
 
-Trong dự án lớn, bạn có thể đặt các giá trị theo nền tảng trong `group_vars/linux.yml`, `group_vars/windows.yml`, `group_vars/switches.yml` và chỉ đặt ngoại lệ ở host vars. Một host ở nhiều nhóm có thể nhận các biến mâu thuẫn; luôn kiểm tra kết quả hợp nhất trước khi chạy.
+In large projects, you can place platform settings in `group_vars/linux.yml`, `group_vars/windows.yml`, and `group_vars/switches.yml`, leaving only exceptions in host vars. A host belonging to multiple groups can receive conflicting variables; always inspect merged output before running.
 
-Hai lệnh giúp kiểm tra cấu hình:
+Two commands to inspect configuration:
 
 ```bash
 ansible-inventory -i inventory.yml --graph
 ansible-inventory -i inventory.yml --host web01
 ```
 
-Khi cần xem Ansible thực sự gọi lệnh kết nối nào:
+To see which connection command Ansible actually invokes:
 
 ```bash
 ansible -i inventory.yml web01 -m ansible.builtin.ping -vvv
 ```
 
-Với SSH, log `-vvv` thường cho biết lệnh OpenSSH và các tham số được sử dụng. Với WinRM/PSRP hoặc network CLI, thông tin chẩn đoán khác nhau theo plugin. **Log chi tiết có thể chứa tên host, tài khoản hoặc thông tin môi trường nhạy cảm**, nên không đăng nguyên log lên kênh công khai.
+For SSH, `-vvv` output typically shows the OpenSSH command and arguments used. For WinRM/PSRP or network CLI, diagnostic details vary by plugin. **Verbose logs can contain hostnames, accounts, or sensitive environment details**, so never post raw logs on public channels.
 
-### Nên chọn plugin theo tiêu chí nào?
+### Criteria for Choosing a Plugin
 
-Quy trình lựa chọn:
+Selection workflow:
 
-1. **Máy/đích là gì?** Linux, localhost, Windows, router/switch hay dịch vụ API.
-2. **Giao thức quản trị nào được bật và cho phép?** SSH, WinRM/PSRP, NETCONF, HTTP API, hoặc không cần kết nối từ xa.
-3. **Module dự định chạy cần môi trường nào?** Python trên Linux đích, PowerShell trên Windows, CLI trên switch hay SDK/API trên controller.
-4. **Plugin và collection đã được cài đúng phiên bản chưa?** Kiểm tra `ansible-doc -t connection -l` và tài liệu của collection.
-5. **Đường kết nối và quyền truy cập đã được kiểm thử chưa?** Kiểm tra mạng, khóa/chứng chỉ và quyền trước khi vận hành hàng loạt.
+1. **What is the target?** Linux, localhost, Windows, router/switch, or an API service.
+2. **Which management protocol is enabled and allowed?** SSH, WinRM/PSRP, NETCONF, HTTP API, or no remote connection needed.
+3. **What runtime do the intended modules require?** Python on target Linux, PowerShell on Windows, CLI on a switch, or SDK/API on the controller.
+4. **Are the plugin and collection installed at compatible versions?** Check `ansible-doc -t connection -l` and collection documentation.
+5. **Have the connection path and access permissions been tested?** Verify network reachability, keys/certificates, and permissions before operating at scale.
 
-## 8. Xử lý lỗi thường gặp
+## 8. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có khả năng | Kiểm tra và cách xử lý |
+| Symptom | Likely Cause | Check and Resolution |
 | --- | --- | --- |
-| Playbook với `connection: local` thay đổi file của controller thay vì server | Đã chỉ định local cho host ở xa | Xem `ansible_connection` đã giải quyết, đổi về plugin dành cho đích và chạy thử trong môi trường an toàn |
-| Linux SSH thành công nhưng `ansible.builtin.ping` lỗi interpreter | Python trên host Linux thiếu/không tương thích hoặc interpreter sai | Kiểm tra Python trên managed node, dùng `raw` để quan sát khi cần, cấu hình `ansible_python_interpreter` đúng máy |
-| `UNREACHABLE` hoặc SSH `Permission denied` | Sai user/key, mạng, firewall, host key hay bastion | Thử SSH thủ công, kiểm tra inventory và cấu hình SSH, dùng `-vvv` |
-| Chạy module `win_ping` báo không tìm thấy | Chưa cài `ansible.windows` hoặc sai FQCN | Cài collection phù hợp và kiểm tra bằng `ansible-doc ansible.windows.win_ping` |
-| Không thể kết nối WinRM hoặc lỗi xác thực/TLS | WinRM service, port 5986, chứng chỉ, user hoặc thư viện controller chưa sẵn sàng | Kiểm tra HTTPS/certificate/port, quyền và thư viện `pywinrm`; giữ xác minh TLS |
-| Device báo thiếu `network_cli` hay `ios_command` | Thiếu collection `ansible.netcommon`/`cisco.ios` hoặc phiên bản không phù hợp | Kiểm tra `ansible-galaxy collection list`, `ansible-doc` và tài liệu platform |
-| Module mạng thất bại dù SSH đến switch được | Chọn `ssh` thường thay vì `network_cli`, sai `ansible_network_os`, chế độ quyền chưa đúng | Dùng plugin và platform OS phù hợp, xem log kết nối và quyền thiết bị |
-| Không có lỗi mạng nhưng API task trả `403` | API đã nhận yêu cầu nhưng tài khoản thiếu quyền | Kiểm tra token/quyền của API và vị trí thực thi module; không đổi sang SSH tùy tiện |
-| Thay `connection:` trong playbook mà không có hiệu lực | `ansible_connection` từ biến host/group có ưu tiên cao hơn | Xem `ansible-inventory --host` và các nguồn biến cấu hình |
+| Playbook with `connection: local` modifies controller files instead of the server | `local` was assigned to a remote host | Inspect resolved `ansible_connection`, switch back to the target's plugin, and test in a safe environment |
+| Linux SSH succeeds, but `ansible.builtin.ping` fails on interpreter | Python on Linux host is missing/incompatible or wrong interpreter selected | Check Python on the managed node, use `raw` to inspect if needed, set `ansible_python_interpreter` accurately |
+| `UNREACHABLE` or SSH `Permission denied` | Wrong user/key, network, firewall, host key, or bastion | Test manual SSH, inspect inventory and SSH config, use `-vvv` |
+| Running `win_ping` reports module not found | `ansible.windows` not installed or wrong FQCN | Install the right collection and verify with `ansible-doc ansible.windows.win_ping` |
+| Cannot connect over WinRM or auth/TLS error | WinRM service, port 5986, certificate, user, or controller library not ready | Check HTTPS/certificate/port, permissions, and `pywinrm` library; keep TLS verification enabled |
+| Device reports missing `network_cli` or `ios_command` | Missing `ansible.netcommon`/`cisco.ios` collection or incompatible version | Check `ansible-galaxy collection list`, `ansible-doc`, and platform docs |
+| Network module fails even though SSH to switch works | Plain `ssh` selected instead of `network_cli`, wrong `ansible_network_os`, wrong privilege mode | Use the right plugin and platform OS, inspect connection logs and device permissions |
+| No network error, yet API task returns `403` | API received the request, but account lacks permissions | Check API token/permissions and module execution location; do not switch to SSH arbitrarily |
+| Changing `connection:` in playbook has no effect | `ansible_connection` from host/group vars has higher precedence | Inspect `ansible-inventory --host` and configuration variable sources |
 
-**Phân biệt lỗi kết nối với lỗi tác vụ:** `UNREACHABLE` thường liên quan transport/xác thực, còn một task báo `FAILED` sau khi đã kết nối có thể do module, quyền, cấu hình hoặc dữ liệu đầu vào. Không phải mọi lỗi `FAILED` đều cần đổi connection plugin.
+**Distinguish connection errors from task errors:** `UNREACHABLE` generally points to transport/authentication, whereas a task reporting `FAILED` after connecting may stem from module behavior, permissions, configuration, or input data. Not every `FAILED` error requires changing the connection plugin.
 
-## 9. Bài thực hành tổng hợp
+## 9. Comprehensive Practice Exercise
 
-Bạn đang tự động hóa bốn đối tượng: `web01` (Linux qua SSH), `localhost` (control node), `win01` (Windows qua WinRM) và `sw01` (thiết bị mạng qua CLI). Hãy xác định plugin trước khi viết playbook.
+You are automating four targets: `web01` (Linux over SSH), `localhost` (control node), `win01` (Windows over WinRM), and `sw01` (network device over CLI). Identify the plugin before writing playbooks.
 
-| Đối tượng | Connection gợi ý | Phép kiểm tra |
+| Target | Recommended Connection | Verification Check |
 | --- | --- | --- |
 | `web01` | `ansible.builtin.ssh` | `ansible.builtin.ping` |
 | `localhost` | `ansible.builtin.local` | `ansible.builtin.command: hostname` |
 | `win01` | `ansible.builtin.winrm` | `ansible.windows.win_ping` |
-| `sw01` | `ansible.netcommon.network_cli` và network OS phù hợp | Module đọc lệnh `show version` của nền tảng |
+| `sw01` | `ansible.netcommon.network_cli` and matching network OS | Platform module running `show version` |
 
-Thực hiện theo mức quyền truy cập bạn đang có:
+Proceed according to the access level you have available:
 
-1. **Không cần máy từ xa:** chạy `smoke-local.yml`, ghi lại hostname và Python được sử dụng tại control node.
-2. **Có máy Linux thử nghiệm:** tạo inventory cho `web01`, chạy `ansible.builtin.ping`, sau đó đọc hostname bằng playbook.
-3. **Có Windows hoặc switch được phép quản lý:** kiểm tra collection và thư viện, chọn đúng plugin, chạy tác vụ kiểm tra tương ứng.
-4. Giải thích hậu quả nếu đặt `ansible_connection: local` cho `web01`, và vì sao SSH vào switch thành công chưa bảo đảm module mạng chạy đúng.
-5. Kiểm tra trước mọi thay đổi thật: xác thực host, kết nối, scope inventory và `--syntax-check`; với các module hỗ trợ, sử dụng `--check --diff` và tự đánh giá giới hạn của chế độ mô phỏng.
+1. **Without remote machines:** run `smoke-local.yml`, and record the hostname and Python path used on the control node.
+2. **With a test Linux machine:** create an inventory for `web01`, run `ansible.builtin.ping`, then retrieve its hostname via a playbook.
+3. **With an authorized Windows host or switch:** verify collections and libraries, pick the right plugin, and run the corresponding check task.
+4. Explain the consequence of setting `ansible_connection: local` for `web01`, and why succeeding with plain SSH to a switch does not guarantee network modules will run properly.
+5. Verify before any real change: validate hosts, connectivity, inventory scope, and `--syntax-check`; for supported modules, use `--check --diff` and evaluate dry-run limitations.
 
-**Tiêu chí hoàn thành:** bạn xác định được plugin dựa trên giao thức/môi trường của đích, trình bày được tác vụ thực thi ở đâu, cấu hình đúng inventory, kiểm chứng được plugin bằng lệnh phù hợp và tách được lỗi kết nối khỏi lỗi module.
+**Completion criteria:** you can choose a plugin based on the target's protocol/environment, state where tasks execute, configure the inventory properly, verify plugins with appropriate commands, and separate connection errors from module errors.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible — Connection plugins](https://docs.ansible.com/ansible/latest/plugins/connection.html): cơ chế lựa chọn và cấu hình connection plugins.
-- [Ansible — Using variables / connection variables](https://docs.ansible.com/ansible/latest/reference_appendices/general_precedence.html): độ ưu tiên giữa keyword, tùy chọn dòng lệnh và biến kết nối.
-- [Ansible — Windows connection options](https://docs.ansible.com/ansible/latest/os_guide/windows_winrm.html): các yêu cầu Windows/WinRM.
-- [Ansible — Network Getting Started](https://docs.ansible.com/ansible/latest/network/getting_started/index.html): network CLI, NETCONF và platform plugins.
-- [Ansible — Delegation](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_delegation.html): phân biệt `delegate_to` và thực thi theo host.
+- [Ansible — Connection plugins](https://docs.ansible.com/ansible/latest/plugins/connection.html): mechanism for selecting and configuring connection plugins.
+- [Ansible — Using variables / connection variables](https://docs.ansible.com/ansible/latest/reference_appendices/general_precedence.html): precedence across keywords, CLI options, and connection variables.
+- [Ansible — Windows connection options](https://docs.ansible.com/ansible/latest/os_guide/windows_winrm.html): Windows/WinRM requirements.
+- [Ansible — Network Getting Started](https://docs.ansible.com/ansible/latest/network/getting_started/index.html): network CLI, NETCONF, and platform plugins.
+- [Ansible — Delegation](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_delegation.html): distinguishing `delegate_to` from per-host execution.

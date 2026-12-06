@@ -1,37 +1,37 @@
-# Điều khiển hiển thị nội dung theo annotation hoặc khả năng tích hợp
+# Controlling Content Visibility by Annotation or Integration Capability
 
-## 1. Vì sao Catalog UI cần hiển thị có điều kiện?
+## 1. Why Does the Catalog UI Need Conditional Visibility?
 
-Trong module **DEVOPS_BACKSTAGE**, Software Catalog là điểm khám phá Component, API, System, Resource, User và Group. Mỗi entity có thể được tích hợp với các công cụ khác nhau: repository trên GitHub, tài liệu TechDocs, workload Kubernetes, pipeline CI/CD, dashboard quan sát hoặc hệ thống ticket.
+In the **DEVOPS_BACKSTAGE** module, the Software Catalog is the discovery hub for Components, APIs, Systems, Resources, Users, and Groups. Each entity may integrate with different tools: GitHub repositories, TechDocs documentation, Kubernetes workloads, CI/CD pipelines, observability dashboards, or ticketing systems.
 
-Không phải entity nào cũng có đủ mọi tích hợp. Một Component có thể có TechDocs nhưng chưa chạy trên Kubernetes; một API có OpenAPI definition nhưng không có repository riêng; một Group có profile và thành viên nhưng không có pipeline. Nếu trang Catalog luôn hiển thị tất cả tab/card, người dùng sẽ gặp các vùng trống hoặc thông báo lỗi không liên quan.
+Not every entity has every integration. A Component might have TechDocs without running on Kubernetes; an API might have an OpenAPI definition without its own repository; a Group might have a profile and members without a pipeline. If the Catalog page always displayed every tab and card, users would encounter empty panels or irrelevant error messages.
 
-Backstage cho phép điều khiển nội dung giao diện theo metadata của entity và theo khả năng mà plugin tích hợp hỗ trợ. Ví dụ:
+Backstage lets you control UI content based on entity metadata and the capabilities supported by integration plugins. For example:
 
-- Chỉ hiển thị tab Docs khi entity có cấu hình TechDocs hợp lệ.
-- Chỉ hiển thị liên kết repository khi có annotation GitHub.
-- Chỉ hiển thị Kubernetes tab cho entity có Kubernetes identifier.
-- Chỉ hiển thị dashboard quan sát khi entity có mã dashboard và backend integration đã sẵn sàng.
+- Show the Docs tab only when the entity has a valid TechDocs configuration.
+- Show repository links only when a GitHub annotation is present.
+- Show the Kubernetes tab only for entities with a Kubernetes identifier.
+- Show an observability dashboard only when the entity has a dashboard ID and backend integration is ready.
 
-Mục tiêu là tạo trang Catalog phù hợp với từng entity, giảm UI rỗng và giúp người dùng tìm đúng công cụ. Cần phân biệt rõ **điều kiện hiển thị** với **quyền truy cập**: annotation có thể quyết định một tab có liên quan hay không, nhưng không phải cơ chế xác thực hoặc phân quyền.
+The goal is to tailor Catalog pages to each entity, reduce empty UI clutter, and help users locate the right tools. Clearly distinguish **visibility conditions** from **access permissions**: annotations can decide whether a tab is relevant, but they are not an authentication or authorization mechanism.
 
-## 2. Metadata nào có thể điều khiển UI?
+## 2. Which Metadata Can Control the UI?
 
-Entity descriptor có một số vùng metadata với mục đích khác nhau:
+An entity descriptor has several metadata sections with different purposes:
 
-| Trường | Mục đích | Ví dụ |
+| Field | Purpose | Example |
 | --- | --- | --- |
-| `metadata.name` | Định danh kỹ thuật | `payment-service` |
-| `metadata.title` | Tên hiển thị thân thiện | `Payment Service` |
-| `metadata.labels` | Nhãn phân loại, tìm kiếm và chọn tập entity | `team: payments` |
-| `metadata.annotations` | Metadata bổ sung cho plugin, tích hợp hoặc công cụ | `github.com/project-slug` |
-| `spec.type` | Phân loại entity theo nghiệp vụ | `service`, `website`, `library` |
-| `spec.lifecycle` | Giai đoạn vòng đời | `production`, `experimental` |
-| `relations` | Quan hệ được Catalog tính toán | `ownedBy`, `dependsOn`, `providesApi` |
+| `metadata.name` | Technical identifier | `payment-service` |
+| `metadata.title` | Friendly display name | `Payment Service` |
+| `metadata.labels` | Classification, search, and entity selection labels | `team: payments` |
+| `metadata.annotations` | Supplementary metadata for plugins, integrations, or tools | `github.com/project-slug` |
+| `spec.type` | Business/functional classification of entity | `service`, `website`, `library` |
+| `spec.lifecycle` | Lifecycle stage | `production`, `experimental` |
+| `relations` | Relations computed by the Catalog | `ownedBy`, `dependsOn`, `providesApi` |
 
-**Annotation** là map key/value dạng chuỗi. Nó phù hợp để cung cấp thông tin cho plugin, chẳng hạn repository slug, TechDocs reference hoặc Kubernetes workload identifier. Annotation không tự động tạo UI; frontend/plugin phải đọc và hiểu đúng key đó.
+An **annotation** is a string key/value map. It is suited for supplying information to plugins, such as a repository slug, TechDocs reference, or Kubernetes workload identifier. Annotations do not automatically create UI; the frontend/plugin must read and interpret the right keys.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -54,58 +54,58 @@ spec:
   owner: group:default/team-payments
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `backstage.io/techdocs-ref` cho biết vị trí nguồn tài liệu TechDocs.
-- `github.com/project-slug` xác định repository GitHub theo dạng `organization/repository`.
-- `backstage.io/kubernetes-id` là định danh workload để Kubernetes plugin tìm tài nguyên tương ứng.
-- `backstage.io/kubernetes-namespace` giới hạn namespace Kubernetes nếu plugin và cấu hình backend sử dụng key này.
-- Labels `acme.org/team` và `acme.org/tier` là quy ước phân loại riêng của tổ chức.
+- `backstage.io/techdocs-ref` specifies the TechDocs documentation source location.
+- `github.com/project-slug` identifies the GitHub repository in `organization/repository` format.
+- `backstage.io/kubernetes-id` is the workload identifier used by the Kubernetes plugin to locate matching resources.
+- `backstage.io/kubernetes-namespace` restricts the Kubernetes namespace if the plugin and backend config use this key.
+- Labels `acme.org/team` and `acme.org/tier` are organization-specific classification conventions.
 
-Chỉ dùng annotation đã được plugin/tích hợp tài liệu hóa khi có thể. Với annotation riêng, hãy đặt namespace thuộc quyền kiểm soát của tổ chức, mô tả kiểu và ý nghĩa của giá trị, rồi thống nhất cách producer và consumer xử lý.
+Use documented plugin/integration annotations whenever possible. For custom annotations, use a namespace under your organization's control, document the value type and meaning, and align how producers and consumers handle them.
 
-## 3. Annotation là tín hiệu metadata, không phải bảo đảm tích hợp
+## 3. Annotations Are Metadata Signals, Not Integration Guarantees
 
-Annotation giúp trả lời câu hỏi **entity có khai báo liên kết với hệ thống này không?** Nó không tự trả lời được:
+An annotation answers the question: **has the entity declared a link to this system?** It cannot by itself answer:
 
-- Plugin backend đã được cài và đăng ký chưa?
-- Integration đã có credential hợp lệ chưa?
-- Backend có truy cập được hệ thống ngoài không?
-- Repository/workload/dashboard có còn tồn tại không?
-- Người dùng hiện tại có quyền xem dữ liệu đó không?
+- Is the backend plugin installed and registered?
+- Does the integration have valid credentials?
+- Can the backend reach the external system?
+- Does the repository/workload/dashboard still exist?
+- Does the current user have permission to view that data?
 
-Ví dụ entity có `github.com/project-slug: acme/payment-service` nhưng GitHub integration chưa được cấu hình hoặc token đã hết hạn. Tab GitHub có thể phù hợp để hiển thị, nhưng dữ liệu vẫn có thể lỗi khi tải.
+For example, an entity might have `github.com/project-slug: acme/payment-service`, yet the GitHub integration is unconfigured or its token has expired. The GitHub tab may be appropriate to display, while data loading still fails.
 
-Tương tự, có `backstage.io/kubernetes-id` không có nghĩa Kubernetes plugin đã kết nối được cluster. Backend có thể thiếu cluster, credential, RBAC hoặc cấu hình label selector.
+Similarly, having `backstage.io/kubernetes-id` does not mean the Kubernetes plugin is connected to a cluster. The backend might lack cluster config, credentials, RBAC permissions, or label selector configuration.
 
-Vì vậy, hãy xem annotation như **metadata định tuyến hoặc khai báo liên kết**. Plugin cần thực hiện kiểm tra capability/health ở phía backend khi cần và UI cần xử lý trạng thái loading, empty, error và unavailable.
+Therefore, treat annotations as **routing metadata or link declarations**. Plugins should perform backend capability/health checks when needed, and the UI should handle loading, empty, error, and unavailable states.
 
 ~~~mermaid
 flowchart TD
-    E["Catalog entity"] --> A{"Có annotation cần thiết?"}
-    A -->|Không| H["Ẩn nội dung tùy chọn<br/>hoặc hướng dẫn cấu hình"]
-    A -->|Có| B{"Backend integration sẵn sàng?"}
-    B -->|Không| U["Hiển thị trạng thái unavailable"]
-    B -->|Có| P{"User có quyền truy cập?"}
-    P -->|Không| F["Ẩn hoặc hiển thị forbidden"]
-    P -->|Có| D["Render tab/card<br/>và tải dữ liệu"]
+    E["Catalog entity"] --> A{"Has required annotation?"}
+    A -->|No| H["Hide optional content<br/>or show setup guidance"]
+    A -->|Yes| B{"Backend integration ready?"}
+    B -->|No| U["Show unavailable state"]
+    B -->|Yes| P{"User has access permission?"}
+    P -->|No| F["Hide or show forbidden"]
+    P -->|Yes| D["Render tab/card<br/>and load data"]
 ~~~
 
-## 4. Dùng EntitySwitch để render có điều kiện
+## 4. Using EntitySwitch for Conditional Rendering
 
-Entity page của Backstage thường được cấu hình bằng `EntityLayout` và các route/tab. `EntitySwitch` cùng `EntitySwitch.Case` cho phép chọn nội dung dựa trên predicate nhận entity hiện tại.
+Backstage entity pages are commonly configured with `EntityLayout` and routes/tabs. `EntitySwitch` with `EntitySwitch.Case` lets you select content using predicates receiving the current entity.
 
-Một predicate có thể kiểm tra:
+A predicate can check:
 
-- Kind của entity.
-- Annotation cụ thể có tồn tại hay không.
-- Spec field có giá trị phù hợp hay không.
-- Entity có thuộc loại service hoặc lifecycle cụ thể không.
-- Một điều kiện tùy chỉnh do tổ chức định nghĩa.
+- The entity's kind.
+- Whether a specific annotation exists.
+- Whether a spec field has a matching value.
+- Whether the entity belongs to a specific service type or lifecycle.
+- Custom conditions defined by the organization.
 
-### 4.1. Chỉ hiển thị tab TechDocs khi có tài liệu
+### 4.1. Show the TechDocs Tab Only When Docs Exist
 
-TechDocs có predicate dựng sẵn `isTechDocsAvailable` để xác định entity có cấu hình TechDocs hay không. Có thể dùng nó để chỉ thêm Docs route khi cần:
+TechDocs provides a built-in predicate `isTechDocsAvailable` to determine whether an entity has TechDocs configuration. You can use it to add the Docs route only when needed:
 
 ~~~tsx
 import { EntityLayout } from '@backstage/plugin-catalog';
@@ -132,17 +132,17 @@ export const entityPage = (
 );
 ~~~
 
-Kết quả:
+Result:
 
-- Entity có TechDocs reference hợp lệ theo predicate sẽ có tab Docs.
-- Entity chưa khai báo tài liệu sẽ không có tab Docs.
-- Nếu reference tồn tại nhưng TechDocs backend/publisher gặp lỗi, tab vẫn có thể xuất hiện và nội dung cần hiển thị lỗi tải phù hợp.
+- Entities with a valid TechDocs reference per the predicate receive the Docs tab.
+- Entities without declared documentation do not receive the Docs tab.
+- If the reference exists but the TechDocs backend/publisher fails, the tab may still appear and its content must show an appropriate load error.
 
-Predicate xác định tính phù hợp dựa trên entity metadata; nó không thay thế kiểm tra khả dụng của TechDocs backend.
+The predicate determines suitability based on entity metadata; it does not replace checking TechDocs backend availability.
 
-### 4.2. Predicate tùy chỉnh dựa trên annotation
+### 4.2. Custom Predicates Based on Annotations
 
-Với annotation của tổ chức, có thể tự định nghĩa predicate:
+For organization-specific annotations, you can define custom predicates:
 
 ~~~tsx
 import type { Entity } from '@backstage/catalog-model';
@@ -174,11 +174,11 @@ export const integrationRoutes = (
 );
 ~~~
 
-`hasGithubProject` kiểm tra annotation; `isProductionService` kiểm tra kind và spec. Cả hai chỉ quyết định route có được render cho entity hiện tại hay không. `RepositoryOverview` và `ProductionOperations` vẫn phải tải dữ liệu qua API phù hợp và xử lý lỗi.
+`hasGithubProject` checks the annotation; `isProductionService` checks kind and spec. Both only decide whether the route is rendered for the current entity. `RepositoryOverview` and `ProductionOperations` must still fetch data via appropriate APIs and handle errors.
 
-### 4.3. Kết hợp nhiều điều kiện
+### 4.3. Combining Multiple Conditions
 
-Có thể kết hợp điều kiện để tab chỉ xuất hiện khi entity vừa là Component vừa có annotation:
+You can combine conditions so a tab appears only when an entity is both a Component and has an annotation:
 
 ~~~tsx
 const hasKubernetesWorkload = (entity: Entity) =>
@@ -186,13 +186,13 @@ const hasKubernetesWorkload = (entity: Entity) =>
   Boolean(entity.metadata.annotations?.['backstage.io/kubernetes-id']);
 ~~~
 
-Nếu predicate phức tạp, hãy tách thành hàm có tên và kiểm thử riêng. Tránh nhúng nhiều điều kiện dài vào JSX vì sẽ khó đọc và khó xác định vì sao một tab không xuất hiện.
+If a predicate becomes complex, extract it into a named function and unit test it separately. Avoid embedding long inline conditions in JSX, as it becomes hard to read and hard to diagnose why a tab did not appear.
 
-## 5. Điều khiển card và nội dung trong component
+## 5. Controlling Cards and Content Inside Components
 
-Không phải mọi điều kiện đều cần ẩn cả route. Có thể chỉ ẩn một card hoặc hiển thị Empty State bên trong trang.
+Not every condition requires hiding an entire route. You can hide just a card or display an Empty State inside the page.
 
-Ví dụ component đọc entity:
+Example component reading the entity:
 
 ~~~tsx
 import { useEntity } from '@backstage/plugin-catalog-react';
@@ -210,9 +210,9 @@ export function RepositoryCard() {
 }
 ~~~
 
-Khi component được dùng trong Entity Page, `useEntity` cung cấp entity hiện tại. Nếu annotation không tồn tại, card không render. Component con chỉ nhận slug và dùng GitHub integration/API để lấy dữ liệu.
+When the component is used inside an Entity Page, `useEntity` supplies the current entity. If the annotation does not exist, the card renders nothing. The child component simply receives the slug and uses the GitHub integration/API to fetch data.
 
-Nếu muốn giải thích vì sao card không xuất hiện, có thể dùng Empty State:
+If you want to explain why the card is not populated, you can use an Empty State:
 
 ~~~tsx
 export function ObservabilityCard() {
@@ -223,8 +223,8 @@ export function ObservabilityCard() {
   if (!dashboardId) {
     return (
       <EmptyState
-        title="Chưa liên kết dashboard"
-        description="Nhóm sở hữu có thể bổ sung annotation dashboard vào descriptor."
+        title="No dashboard linked yet"
+        description="The owning team can add the dashboard annotation to the descriptor."
       />
     );
   }
@@ -233,26 +233,26 @@ export function ObservabilityCard() {
 }
 ~~~
 
-Ẩn card phù hợp khi phần nội dung không liên quan tới entity. Empty State phù hợp khi người dùng cần biết bước tiếp theo để bật tích hợp. Hãy chọn một hành vi nhất quán trong toàn portal.
+Hide the card when the content is irrelevant to the entity. Use an Empty State when users need to know the next step to enable an integration. Keep behavior consistent across the portal.
 
-## 6. Các annotation phổ biến cho tích hợp Catalog UI
+## 6. Common Annotations for Catalog UI Integrations
 
-| Annotation | Giá trị ví dụ | Tích hợp/ý nghĩa |
+| Annotation | Example Value | Integration/Meaning |
 | --- | --- | --- |
-| `backstage.io/techdocs-ref` | `dir:.` | Nguồn tài liệu TechDocs |
+| `backstage.io/techdocs-ref` | `dir:.` | TechDocs documentation source |
 | `github.com/project-slug` | `acme/payment-service` | GitHub organization/repository |
-| `backstage.io/kubernetes-id` | `payment-service` | Định danh workload cho Kubernetes plugin |
-| `backstage.io/kubernetes-namespace` | `payments` | Namespace Kubernetes liên quan |
-| `backstage.io/kubernetes-label-selector` | `app=payment-service` | Selector để tìm workload phù hợp |
-| `backstage.io/source-location` | `url:https://github.com/acme/payment-service` | Vị trí mã nguồn |
-| `backstage.io/managed-by-location` | URL location | Location đang quản lý entity trong Catalog |
-| `backstage.io/managed-by-origin-location` | URL nguồn ban đầu | Nguồn gốc quản lý entity |
+| `backstage.io/kubernetes-id` | `payment-service` | Workload identifier for Kubernetes plugin |
+| `backstage.io/kubernetes-namespace` | `payments` | Related Kubernetes namespace |
+| `backstage.io/kubernetes-label-selector` | `app=payment-service` | Selector to find matching workloads |
+| `backstage.io/source-location` | `url:https://github.com/acme/payment-service` | Source code location |
+| `backstage.io/managed-by-location` | Location URL | Location managing the entity in the Catalog |
+| `backstage.io/managed-by-origin-location` | Origin source URL | Original source managing the entity |
 
-Hai annotation `backstage.io/managed-by-location` và `backstage.io/managed-by-origin-location` là metadata quản lý do Catalog tạo ra trong entity đầu ra; không tự đặt chúng trong descriptor để điều khiển UI. Các plugin có thể sử dụng annotation khác nhau và có thể thay đổi theo phiên bản. Kiểm tra tài liệu plugin đang cài trước khi chuẩn hóa key cho toàn tổ chức.
+The two annotations `backstage.io/managed-by-location` and `backstage.io/managed-by-origin-location` are management metadata generated by the Catalog in the output entity; do not set them manually in descriptors to control the UI. Plugins can use different annotations and change them across versions. Check the documentation for installed plugins before standardizing keys organization-wide.
 
 ### 6.1. TechDocs
 
-Descriptor có thể khai báo:
+The descriptor can declare:
 
 ~~~yaml
 metadata:
@@ -260,11 +260,11 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ~~~
 
-`dir:.` thường chỉ thư mục tài liệu liên quan tới repository/location chứa descriptor. TechDocs plugin dùng reference này để tìm và hiển thị tài liệu. Cần có cấu trúc TechDocs hợp lệ, chẳng hạn `mkdocs.yml`, và backend builder/publisher được cấu hình.
+`dir:.` typically points to the documentation directory relative to the repository/location containing the descriptor. The TechDocs plugin uses this reference to locate and render documentation. A valid TechDocs structure—such as `mkdocs.yml`—and configured backend builder/publisher are required.
 
 ### 6.2. GitHub
 
-Descriptor có thể khai báo:
+The descriptor can declare:
 
 ~~~yaml
 metadata:
@@ -272,11 +272,11 @@ metadata:
     github.com/project-slug: acme/payment-service
 ~~~
 
-GitHub plugin dùng slug này để liên kết Component với repository. Các tab như Pull Requests, Issues hoặc Actions chỉ hữu ích khi plugin tương ứng được cài, GitHub integration hoạt động và token có quyền cần thiết.
+The GitHub plugin uses this slug to link the Component to its repository. Tabs like Pull Requests, Issues, or Actions are only useful when the corresponding plugins are installed, GitHub integration is active, and the token has the necessary permissions.
 
 ### 6.3. Kubernetes
 
-Descriptor có thể khai báo:
+The descriptor can declare:
 
 ~~~yaml
 metadata:
@@ -286,21 +286,21 @@ metadata:
     backstage.io/kubernetes-label-selector: app=payment-service
 ~~~
 
-Kubernetes plugin dùng annotation để liên kết entity với workload. Backend phải có cluster configuration và credential đủ quyền đọc tài nguyên cần thiết. Không nên cho phép người dùng sửa annotation tùy ý rồi dùng giá trị đó làm selector truy vấn mọi namespace/cluster mà không kiểm soát phạm vi.
+The Kubernetes plugin uses annotations to associate entities with workloads. The backend must have cluster configuration and credentials with permission to read the required resources. Do not let users arbitrarily edit annotations and use those values as selectors to query any namespace/cluster without scope controls.
 
-## 7. Kiểm tra khả năng tích hợp ở runtime
+## 7. Checking Integration Capabilities at Runtime
 
-Annotation cho biết entity khai báo liên kết. Một số tích hợp còn cần xác minh backend capability trước khi hiển thị dữ liệu.
+Annotations indicate that an entity declares a link. Some integrations also need to verify backend capabilities before displaying data.
 
-Ví dụ, một plugin Observability có thể cần:
+For example, an Observability plugin might require:
 
-1. Entity có annotation `acme.org/observability-dashboard`.
-2. Backend plugin Observability được cài và đăng ký.
-3. Cấu hình datasource hợp lệ.
-4. Backend truy cập được datasource.
-5. User có quyền xem dashboard tương ứng.
+1. The entity has the `acme.org/observability-dashboard` annotation.
+2. The Observability backend plugin is installed and registered.
+3. Datasource configuration is valid.
+4. The backend can reach the datasource.
+5. The user has permission to view the corresponding dashboard.
 
-Có thể thiết kế endpoint capability riêng ở backend, ví dụ `GET /api/observability/capabilities`, để trả trạng thái không nhạy cảm:
+You can design a dedicated backend capability endpoint, such as `GET /api/observability/capabilities`, returning non-sensitive status:
 
 ~~~json
 {
@@ -312,26 +312,26 @@ Có thể thiết kế endpoint capability riêng ở backend, ví dụ `GET /ap
 }
 ~~~
 
-Đây là API minh họa do plugin tự xây dựng, không phải endpoint chuẩn của Backstage. Endpoint chỉ nên trả capability cần cho UI; không trả URL nội bộ nhạy cảm, credential, token hoặc cấu hình secret.
+This is an illustrative custom plugin API, not a standard Backstage endpoint. The endpoint should return only capabilities needed by the UI; do not return sensitive internal URLs, credentials, tokens, or secret configurations.
 
-### 7.1. Kết hợp annotation và capability
+### 7.1. Combining Annotations and Capabilities
 
-Điều kiện hiển thị dashboard có thể là:
+The condition for displaying a dashboard could be:
 
 ~~~text
 show dashboard =
-  entity có annotation dashboard-id
-  AND plugin backend đã cấu hình datasource
-  AND API capability cho biết dashboards được bật
+  entity has dashboard-id annotation
+  AND backend plugin has configured datasource
+  AND capability API reports dashboards enabled
 ~~~
 
-Annotation gắn dashboard cụ thể với entity; capability xác nhận plugin có thể phục vụ loại nội dung đó. Khi API capability trả unavailable, UI nên hiển thị thông báo tạm thời hoặc ẩn card theo quy ước UX, không tự tạo URL giả.
+The annotation binds a specific dashboard to the entity; capability confirms the plugin can serve that content type. When the capability API returns unavailable, the UI should show a temporary notice or hide the card per UX conventions rather than fabricating URLs.
 
-### 7.2. Không kiểm tra capability bằng secret ở frontend
+### 7.2. Never Check Capabilities Using Secrets on the Frontend
 
-Frontend không được đọc client secret, GitHub token, Kubernetes credential hoặc datasource password để xác định tích hợp đã sẵn sàng. Backend giữ credential và cung cấp API có xác thực. Frontend gọi API bằng `FetchApi` hoặc client plugin tương ứng, rồi xử lý response.
+The frontend must never read client secrets, GitHub tokens, Kubernetes credentials, or datasource passwords to determine integration readiness. The backend holds credentials and exposes authenticated APIs. The frontend calls APIs using `FetchApi` or the corresponding plugin client and handles the response.
 
-Ví dụ một component kiểm tra capability endpoint:
+Example component checking a capability endpoint:
 
 ~~~tsx
 import { useEffect, useState } from 'react';
@@ -402,7 +402,7 @@ export function DashboardCapability({
     return <AccessDenied />;
   }
   if (state === 'unavailable') {
-    return <EmptyState title="Dashboard chưa khả dụng" />;
+    return <EmptyState title="Dashboard is currently unavailable" />;
   }
   if (state === 'error') {
     return <ErrorPanel />;
@@ -412,39 +412,39 @@ export function DashboardCapability({
 }
 ~~~
 
-Các component `Progress`, `AccessDenied`, `EmptyState`, `ErrorPanel` và `DashboardPanel` là UI của ứng dụng cần được triển khai hoặc thay bằng component có sẵn. Ví dụ chỉ minh họa cách dùng FetchApi và phân biệt trạng thái; endpoint capability phải xác thực request, kiểm tra quyền và không trả secret.
+`Progress`, `AccessDenied`, `EmptyState`, `ErrorPanel`, and `DashboardPanel` are application UI components that must be implemented or replaced with existing components. The example only illustrates using `FetchApi` and distinguishing states; the capability endpoint must authenticate requests, check permissions, and return no secrets.
 
-## 8. Trạng thái loading, empty, error và unavailable
+## 8. Loading, Empty, Error, and Unavailable States
 
-Một tích hợp có điều kiện thường có nhiều trạng thái:
+A conditional integration typically has multiple states:
 
-| Trạng thái | Ý nghĩa | UI phù hợp |
+| State | Meaning | Appropriate UI |
 | --- | --- | --- |
-| Không có annotation | Entity chưa khai báo liên kết | Ẩn card hoặc hướng dẫn cấu hình |
-| Loading | Đang kiểm tra capability/tải dữ liệu | Progress indicator hoặc skeleton |
-| Available + có dữ liệu | Tích hợp sẵn sàng | Render card/tab |
-| Available + không có dữ liệu | Tích hợp hoạt động nhưng chưa có bản ghi | Empty State |
-| Unavailable | Backend/plugin/datasource chưa sẵn sàng | Thông báo tạm thời, chỉ dẫn owner |
-| Error | Request thất bại hoặc không hợp lệ | Error panel và hành động thử lại |
-| Forbidden | User không có quyền | Thông báo quyền hoặc ẩn nội dung nhạy cảm theo policy |
+| Missing annotation | Entity has not declared a link | Hide card or show configuration guidance |
+| Loading | Checking capability / fetching data | Progress indicator or skeleton |
+| Available + has data | Integration is ready | Render card/tab |
+| Available + no data | Integration works but no records exist | Empty State |
+| Unavailable | Backend/plugin/datasource not ready | Temporary message, contact owner guidance |
+| Error | Request failed or invalid | Error panel and retry action |
+| Forbidden | User lacks permission | Permission message or hide sensitive content per policy |
 
-Không nên coi mọi lỗi là “không có annotation”. Nếu backend trả 403, UI không nên hiển thị Empty State như thể dữ liệu chưa được cấu hình; đó là trạng thái quyền truy cập. Nếu backend trả 503, người dùng cần biết dịch vụ tích hợp tạm thời không khả dụng.
+Do not treat every error as "missing annotation". If the backend returns 403, the UI must not display an Empty State as if data were unconfigured; that is an access-permission state. If the backend returns 503, users need to know the integrated service is temporarily unavailable.
 
-## 9. Annotation và permission có vai trò khác nhau
+## 9. Annotations and Permissions Have Different Roles
 
-Đây là ranh giới quan trọng khi xây dựng Catalog UI:
+This is a critical boundary when building Catalog UI:
 
-| Cơ chế | Quyết định | Có bảo vệ dữ liệu không? |
+| Mechanism | Decides | Does It Protect Data? |
 | --- | --- | --- |
-| Annotation predicate | Entity có khai báo tích hợp/nội dung hay không | Không |
-| Kind/spec predicate | Entity thuộc loại nào, lifecycle nào | Không |
-| Integration capability | Plugin/datasource có khả năng phục vụ nội dung hay không | Không thay authorization |
-| Permission Framework | User được phép thực hiện/đọc hành động hoặc resource nào | Có, khi backend plugin thực thi decision |
-| Backend API authorization | Request thực tế có được phép truy cập dữ liệu không | Có |
+| Annotation predicate | Whether the entity declares an integration/content | No |
+| Kind/spec predicate | What kind or lifecycle the entity has | No |
+| Integration capability | Whether the plugin/datasource can serve content | Does not replace authorization |
+| Permission Framework | Which actions or resources the user may perform/read | Yes, when backend plugins enforce decisions |
+| Backend API authorization | Whether the actual request is allowed to access data | Yes |
 
-Ví dụ entity có annotation `github.com/project-slug` không có nghĩa mọi user đều được xem repository private. GitHub backend integration phải sử dụng credential hợp lệ và permission phù hợp. Tương tự, entity có Kubernetes annotation không cho phép mọi user xem Secret hoặc Pod logs.
+For instance, an entity having `github.com/project-slug` does not mean every user can view a private repository. The GitHub backend integration must use valid credentials and appropriate permissions. Likewise, a Kubernetes annotation does not allow every user to view Secrets or Pod logs.
 
-Không bao giờ dùng đoạn code frontend như:
+Never use frontend code like:
 
 ~~~tsx
 if (entity.metadata.annotations?.['acme.org/admin'] === 'true') {
@@ -452,11 +452,11 @@ if (entity.metadata.annotations?.['acme.org/admin'] === 'true') {
 }
 ~~~
 
-để làm cơ chế cấp quyền. Nếu cần hiển thị nút Delete, dùng Permission Framework để quyết định UX; khi người dùng gọi API, backend vẫn phải kiểm tra permission và authorization ở hệ thống đích.
+as an authorization mechanism. If you need to conditionally show a Delete button, use the Permission Framework for UX decisions; when the user calls the API, the backend must still check permissions and authorization on the target system.
 
-## 10. Tổ chức Entity Page cho nhiều loại entity
+## 10. Organizing Entity Pages for Multiple Entity Types
 
-Không phải entity nào cũng cần cùng một layout. Có thể dùng `EntitySwitch` để phân biệt kind và điều kiện:
+Not every entity needs the same layout. You can use `EntitySwitch` to distinguish kinds and conditions:
 
 ~~~tsx
 import type { Entity } from '@backstage/catalog-model';
@@ -506,27 +506,27 @@ export const entityContent = (
 );
 ~~~
 
-Ví dụ trên minh họa cấu trúc điều kiện theo kind và TechDocs. Các component `ComponentOverview`, `ApiOverview`, `ApiDefinition` và `ComponentDependencies` là component của ứng dụng cần được triển khai hoặc thay bằng component/plugin thực tế. Import và vị trí route cần đối chiếu với phiên bản `@backstage/plugin-catalog` đang sử dụng.
+The example illustrates conditional structure by kind and TechDocs. `ComponentOverview`, `ApiOverview`, `ApiDefinition`, and `ComponentDependencies` are app components that need to be implemented or replaced by real components/plugins. Imports and route placement must be verified against the `@backstage/plugin-catalog` version in use.
 
-### 10.1. Tổ chức tab theo capability
+### 10.1. Organizing Tabs by Capability
 
-Một trang Component có thể gồm:
+A Component page might include:
 
-| Tab/Card | Điều kiện gợi ý |
+| Tab/Card | Suggested Condition |
 | --- | --- |
-| Overview | Mọi Component |
-| Docs | TechDocs predicate trả true |
-| Repository | Có `github.com/project-slug` |
-| Kubernetes | Có Kubernetes identifier và plugin hỗ trợ |
-| CI/CD | Có pipeline identifier và CI plugin được cấu hình |
-| Observability | Có dashboard ID và capability dashboard |
-| API | Có relation `providesApi` hoặc `consumesApi` |
+| Overview | All Components |
+| Docs | TechDocs predicate returns true |
+| Repository | Has `github.com/project-slug` |
+| Kubernetes | Has Kubernetes identifier and supporting plugin |
+| CI/CD | Has pipeline identifier and configured CI plugin |
+| Observability | Has dashboard ID and dashboard capability |
+| API | Has `providesApi` or `consumesApi` relations |
 
-Hãy ưu tiên component có sẵn của Backstage/plugin chính thức khi chúng đáp ứng nhu cầu. Chỉ viết predicate và card riêng khi tổ chức có metadata hoặc workflow đặc thù.
+Prefer built-in components from Backstage and official plugins when they meet your needs. Write custom predicates and cards only when your organization has specialized metadata or workflows.
 
-## 11. Thiết kế annotation riêng cho tổ chức
+## 11. Designing Custom Annotations for Your Organization
 
-Khi tích hợp nội bộ không có annotation chuẩn, có thể định nghĩa convention riêng. Ví dụ:
+When internal integrations lack standard annotations, you can define custom conventions. Example:
 
 ~~~yaml
 metadata:
@@ -536,21 +536,21 @@ metadata:
     acme.org/runbook-ref: docs://payments/runbook
 ~~~
 
-Một convention tốt cần:
+A good convention needs:
 
-- Có prefix thuộc quyền kiểm soát của tổ chức, ví dụ `acme.org/`.
-- Đặt tên key theo chức năng, không gắn chặt vào tên component React.
-- Quy định kiểu và format value.
-- Xác định producer nào được phép ghi annotation.
-- Xác định consumer/plugin nào đọc annotation.
-- Quy định hành vi khi annotation thiếu, sai định dạng hoặc trỏ tới tài nguyên không tồn tại.
-- Không lưu credential, token, mật khẩu, thông tin cá nhân nhạy cảm hoặc dữ liệu bí mật.
+- A prefix controlled by your organization, such as `acme.org/`.
+- Functional key naming, not tightly coupled to React component names.
+- Defined value types and formats.
+- Identification of which producers are allowed to write the annotation.
+- Identification of which consumers/plugins read the annotation.
+- Defined behavior when the annotation is missing, malformed, or points to a non-existent resource.
+- No storage of credentials, tokens, passwords, sensitive personal information, or secrets.
 
-Nếu annotation chứa URL, không render URL tùy ý thành iframe hoặc tự động gọi backend. Hãy kiểm tra scheme, hostname và allowlist; chống open redirect, SSRF và nội dung độc hại. Với dashboard, thường an toàn hơn khi lưu một ID/slug rồi backend ánh xạ sang URL từ cấu hình tin cậy.
+If an annotation contains a URL, never render arbitrary URLs inside an iframe or make blind backend calls to them. Validate scheme, hostname, and allowlists to prevent open redirects, SSRF, and malicious content. For dashboards, it is generally safer to store an ID/slug and have the backend map it to a URL from trusted configuration.
 
-### 11.1. Kiểm tra dữ liệu annotation
+### 11.1. Validating Annotation Data
 
-Có thể validate format ngay trong pipeline hoặc custom entity processor. Ví dụ:
+You can validate formats directly in your pipeline or in a custom entity processor. Example:
 
 ~~~ts
 function getDashboardId(entity: Entity): string | undefined {
@@ -565,11 +565,11 @@ function getDashboardId(entity: Entity): string | undefined {
 }
 ~~~
 
-Ví dụ chỉ chấp nhận slug chữ thường, số và dấu gạch ngang. Quy tắc thực tế phải phù hợp ID của hệ thống dashboard. Nếu giá trị sai, không tạo link tùy tiện; hiển thị trạng thái cấu hình không hợp lệ và ghi log phù hợp ở backend.
+This example accepts only lowercase slugs with letters, digits, and hyphens. Actual rules must match the dashboard system's IDs. If a value is invalid, do not generate arbitrary links; show an invalid configuration status and log appropriately on the backend.
 
-## 12. Kiểm thử điều kiện hiển thị
+## 12. Testing Visibility Conditions
 
-Mỗi predicate nên có test cho các trường hợp có/không có metadata:
+Every predicate should have tests covering presence and absence of metadata:
 
 ~~~ts
 describe('hasGithubProject', () => {
@@ -600,64 +600,64 @@ describe('hasGithubProject', () => {
 });
 ~~~
 
-Ngoài predicate, cần kiểm thử:
+Beyond predicates, test:
 
-1. Entity có annotation hợp lệ nhưng backend integration chưa cấu hình.
-2. Annotation tồn tại nhưng resource bên ngoài đã bị xóa.
-3. Backend integration trả 401/403/429/503.
-4. User có và không có quyền truy cập resource.
-5. Entity có annotation sai format hoặc hostname ngoài allowlist.
-6. Entity kind khác nhưng vô tình có annotation cùng tên.
-7. Entity được cập nhật annotation sau khi đã xuất hiện trong Catalog.
+1. Entity has a valid annotation, but the backend integration is unconfigured.
+2. Annotation exists, but the external resource has been deleted.
+3. Backend integration returns 401/403/429/503.
+4. Users with and without permission to access the resource.
+5. Entity has a malformed annotation or a hostname outside the allowlist.
+6. A different entity kind accidentally carries an annotation with the same name.
+7. An entity's annotations are updated after it already appears in the Catalog.
 
-Test predicate chỉ chứng minh logic hiển thị. Cần integration test hoặc API test để chứng minh plugin backend và permission hoạt động đúng.
+Predicate tests only prove visibility logic. Integration tests or API tests are needed to prove backend plugins and permissions operate correctly.
 
 ## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Resolve |
 | --- | --- | --- |
-| Tab Docs không xuất hiện | Thiếu `backstage.io/techdocs-ref` hoặc predicate không nhận entity | Kiểm tra annotation và TechDocs helper |
-| Tab GitHub xuất hiện nhưng không tải dữ liệu | Thiếu integration/token hoặc repository slug sai | Kiểm tra GitHub integration và quyền API |
-| Kubernetes tab trống | Identifier/namespace/selector sai hoặc backend không truy cập cluster | Kiểm tra annotation, cluster config và RBAC |
-| Card bị ẩn dù annotation có | Key sai chính tả, predicate kiểm tra sai kind hoặc value | Log entity metadata ở môi trường dev và test predicate |
-| Tab xuất hiện dù integration lỗi | Predicate chỉ kiểm tra annotation | Bổ sung capability/readiness state và error handling |
-| UI hiển thị dữ liệu nhạy cảm | Dựa vào annotation thay cho permission | Enforce authorization ở backend và hệ thống đích |
-| Link mở host ngoài dự kiến | Render annotation URL không validate | Dùng ID/slug, allowlist host và kiểm tra scheme |
-| UI nhấp nháy khi tải | Không quản lý loading state | Hiển thị skeleton/loading hoặc trì hoãn render |
-| Mọi lỗi đều thành Empty State | Gộp 403/503 với trường hợp không có dữ liệu | Phân biệt forbidden, unavailable, error và empty |
+| Docs tab does not appear | Missing `backstage.io/techdocs-ref` or predicate rejects entity | Check annotation and TechDocs helper |
+| GitHub tab appears but fails to load data | Missing integration/token or wrong repository slug | Check GitHub integration and API permissions |
+| Kubernetes tab is empty | Wrong identifier/namespace/selector or backend cannot reach cluster | Check annotations, cluster config, and RBAC |
+| Card hidden despite annotation present | Misspelled key, predicate checks wrong kind or value | Log entity metadata in dev and test the predicate |
+| Tab appears despite broken integration | Predicate only checks annotation | Add capability/readiness state and error handling |
+| UI displays sensitive data | Relying on annotations instead of permissions | Enforce authorization in backend and target systems |
+| Link opens unexpected host | Unvalidated annotation URL rendered | Use IDs/slugs, host allowlists, and scheme validation |
+| UI flickers on load | Loading state unmanaged | Show skeleton/loading state or defer rendering |
+| All errors turn into Empty State | Merging 403/503 with missing-data cases | Distinguish forbidden, unavailable, error, and empty |
 
-## 14. Nguyên tắc thiết kế cho DEVOPS_BACKSTAGE
+## 14. Design Principles for DEVOPS_BACKSTAGE
 
-1. **Dùng annotation có tài liệu:** ưu tiên key chuẩn của plugin; annotation riêng phải có convention và owner.
-2. **Predicate đơn giản, có tên:** mỗi điều kiện hiển thị nên dễ đọc và kiểm thử.
-3. **Chỉ render nội dung phù hợp:** không tạo tab trống cho tích hợp entity không sử dụng.
-4. **Tách metadata khỏi capability:** annotation cho biết entity khai báo liên kết; backend kiểm tra plugin và datasource thật sự sẵn sàng.
-5. **Xử lý trạng thái đầy đủ:** loading, empty, unavailable, error và forbidden phải khác nhau.
-6. **Không coi annotation là quyền:** UI gating chỉ phục vụ trải nghiệm; backend API phải enforce permission.
-7. **Không đưa secret vào metadata:** annotation/label có thể xuất hiện trong Catalog API và giao diện.
-8. **Validate URL và identifier:** tránh open redirect, SSRF và truy vấn tài nguyên ngoài phạm vi.
-9. **Tái sử dụng plugin chính thức:** dùng predicate/card có sẵn trước khi tự viết UI tích hợp.
-10. **Kiểm thử nhiều loại entity:** Component, API, System, Group và các entity có metadata không đầy đủ.
+1. **Use documented annotations:** prefer standard plugin keys; custom annotations must have conventions and an owner.
+2. **Simple, named predicates:** every visibility condition should be readable and testable.
+3. **Render only relevant content:** do not create empty tabs for integrations an entity does not use.
+4. **Separate metadata from capability:** annotations declare entity links; the backend verifies whether plugins and datasources are genuinely ready.
+5. **Handle all states thoroughly:** loading, empty, unavailable, error, and forbidden must be distinct.
+6. **Do not treat annotations as permissions:** UI gating serves UX only; backend APIs must enforce permissions.
+7. **Never place secrets in metadata:** annotations/labels may appear in Catalog APIs and the UI.
+8. **Validate URLs and identifiers:** prevent open redirects, SSRF, and out-of-scope resource queries.
+9. **Reuse official plugins:** use built-in predicates/cards before writing custom integration UIs.
+10. **Test across entity types:** Components, APIs, Systems, Groups, and entities with incomplete metadata.
 
-## 15. Bài thực hành định hướng
+## 15. Guided Hands-on Exercise
 
-Hãy tùy biến trang entity cho một Component `payment-service` trong DEVOPS_BACKSTAGE:
+Customize the entity page for a `payment-service` Component in DEVOPS_BACKSTAGE:
 
-1. Thêm `backstage.io/techdocs-ref: dir:.` để khai báo TechDocs.
-2. Thêm `github.com/project-slug: acme/payment-service` để liên kết repository.
-3. Thêm Kubernetes annotations phù hợp với workload đang chạy.
-4. Dùng `isTechDocsAvailable` để chỉ hiển thị tab Docs khi entity có TechDocs.
-5. Viết predicate `hasGithubProject` và chỉ hiển thị tab Repository khi có slug.
-6. Viết predicate Kubernetes và xử lý trường hợp annotation có nhưng backend chưa kết nối cluster.
-7. Tạo annotation riêng `acme.org/observability-dashboard` và kiểm tra format ID.
-8. Tạo capability endpoint cho Observability plugin; UI chỉ hiển thị dashboard khi entity có ID và capability bật.
-9. Kiểm tra loading, empty, error, unavailable và forbidden states.
-10. Gọi trực tiếp backend API bằng user không có quyền để xác minh annotation không cấp quyền truy cập.
-11. Viết unit test cho các predicate và integration test cho API/plugin.
+1. Add `backstage.io/techdocs-ref: dir:.` to declare TechDocs.
+2. Add `github.com/project-slug: acme/payment-service` to link the repository.
+3. Add Kubernetes annotations matching the running workload.
+4. Use `isTechDocsAvailable` so the Docs tab appears only when the entity has TechDocs.
+5. Write the `hasGithubProject` predicate and show the Repository tab only when the slug is present.
+6. Write a Kubernetes predicate and handle the case where the annotation exists but the backend is not connected to a cluster yet.
+7. Create a custom annotation `acme.org/observability-dashboard` and validate the ID format.
+8. Create a capability endpoint for the Observability plugin; show the dashboard in the UI only when the entity has an ID and capability is enabled.
+9. Verify loading, empty, error, unavailable, and forbidden states.
+10. Call the backend API directly as an unauthorized user to verify that annotations do not grant access.
+11. Write unit tests for predicates and integration tests for the API/plugin.
 
-**Kết quả mong đợi:** người học có thể thiết kế Entity Page linh hoạt, dùng annotation và capability để quyết định nội dung phù hợp, tận dụng EntitySwitch/predicates, đồng thời giữ đúng ranh giới giữa hiển thị giao diện và bảo vệ dữ liệu.
+**Expected outcome:** learners can design flexible Entity Pages, use annotations and capabilities to decide relevant content, leverage EntitySwitch/predicates, and maintain the proper boundary between UI visibility and data protection.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – Customizing the Entity Page](https://backstage.io/docs/features/software-catalog/catalog-customization/)
 - [Backstage – Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/)

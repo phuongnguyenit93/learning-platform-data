@@ -1,91 +1,91 @@
-# Context, khóa dẫn xuất và yêu cầu khi sử dụng
+# Context, Derived Keys, and Usage Requirements
 
-## 1. Vì sao Transit cần context?
+## 1. Why Does Transit Need Context?
 
-Trong **Spring Vault**, ứng dụng Java thường gọi HashiCorp Vault qua `VaultTemplate` / `VaultOperations` để mã hóa dữ liệu bằng **Transit secrets engine**. Vault giữ và quản lý khóa; ứng dụng gửi plaintext khi mã hóa, nhận ciphertext để lưu trong cơ sở dữ liệu rồi gửi lại ciphertext khi cần giải mã. Transit không lưu hộ dữ liệu nghiệp vụ.
+In **Spring Vault**, Java applications commonly call HashiCorp Vault via `VaultTemplate` / `VaultOperations` to encrypt data using the **Transit secrets engine**. Vault holds and manages keys; the application sends plaintext on encryption, receives ciphertext to store in a database, and sends ciphertext back when decryption is needed. Transit does not store business data on the application's behalf.
 
-Hãy xét một dịch vụ quản lý thông tin khách hàng của nhiều tenant. Có hai cách phổ biến để tổ chức khóa:
+Consider a service managing customer information across multiple tenants. There are two common ways to organize keys:
 
-- **Mỗi tenant một named key**: `tenant-a-pii`, `tenant-b-pii`, ... Cách này phân tách rõ về quản trị nhưng có thể tạo rất nhiều khóa cần quản lý.
-- **Một named key có dẫn xuất khóa**: `customer-pii` được tạo với `derived=true`. Mỗi lần mã hóa, ứng dụng gửi một `context` xác định tenant hoặc mục đích sử dụng. Vault dùng context để dẫn xuất khóa phù hợp từ khóa gốc đã quản lý.
+- **One named key per tenant**: `tenant-a-pii`, `tenant-b-pii`, ... This provides clear administrative separation but can create a very large number of keys to manage.
+- **One named key with key derivation**: `customer-pii` created with `derived=true`. On each encryption, the application passes a `context` identifying the tenant or usage purpose. Vault uses the context to derive an appropriate key from the managed root key.
 
-Bài này giải thích chính xác context được dùng như thế nào, cách thiết kế và lưu nó, các điều kiện ở thời điểm tạo khóa, cách gọi từ Spring Vault và những giới hạn bảo mật phải hiểu trước khi áp dụng.
+This lesson explains exactly how context works, how to design and store it, key-creation preconditions, how to invoke it from Spring Vault, and the security limits you must understand before adopting it.
 
-> **Kết quả cần đạt:** Có thể tạo một Transit key hỗ trợ dẫn xuất, mã hóa/giải mã đúng context qua CLI và Java, giải thích được vì sao sai context không giải mã được, đồng thời thiết kế được dữ liệu lưu trữ và chính sách Vault phù hợp.
+> **Target outcome:** Be able to create a Transit key supporting derivation, encrypt/decrypt with matching context via CLI and Java, explain why a mismatched context cannot decrypt, and design appropriate storage schemas and Vault policies.
 
-## 2. Context và khóa dẫn xuất hoạt động ra sao?
+## 2. How Context and Derived Keys Work
 
-### 2.1. Context là dữ liệu đầu vào cho quá trình dẫn xuất khóa
+### 2.1. Context Is Input Data for Key Derivation
 
-Trong Transit, `context` là một chuỗi **byte** do client cung cấp. Khi named key được cấu hình `derived=true`, Vault kết hợp khóa gốc (cùng phiên bản khóa) với context trong quá trình dẫn xuất để sử dụng khóa mã hóa tương ứng. Các context khác nhau tạo ra vật liệu khóa dẫn xuất khác nhau, dù cùng tên named key.
+In Transit, `context` is a client-supplied **byte** sequence. When a named key is configured with `derived=true`, Vault combines the root key (along with the key version) and the context during derivation to use the corresponding encryption key. Different contexts produce different derived key material, even under the same named key.
 
-Có thể hiểu ở mức khái niệm:
+Conceptually:
 
 ```text
 Named key: customer-pii (version 1, derived=true)
                   |
-                  +-- context = "app:pii:v1:tenant-A" --> khóa dẫn xuất A
+                  +-- context = "app:pii:v1:tenant-A" --> derived key A
                   |                                   --> Encrypt/Decrypt A
                   |
-                  +-- context = "app:pii:v1:tenant-B" --> khóa dẫn xuất B
+                  +-- context = "app:pii:v1:tenant-B" --> derived key B
                                                       --> Encrypt/Decrypt B
 ```
 
-Sơ đồ thể hiện quan hệ sử dụng, **không phải công thức mật mã** để tự triển khai. Vault thực hiện thuật toán dẫn xuất và mã hóa nội bộ; ứng dụng không nhận khóa gốc hay khóa dẫn xuất.
+The diagram shows usage relationships, **not a cryptographic formula** to implement yourself. Vault performs derivation and encryption internally; the application never receives the root key or derived keys.
 
-Với khóa mã hóa đối xứng hỗ trợ xác thực như `aes256-gcm96`:
+With an authenticated symmetric encryption key such as `aes256-gcm96`:
 
-1. Khi **encrypt**, Vault dẫn xuất khóa từ context, mã hóa plaintext và trả ciphertext, ví dụ dạng `vault:v1:...`.
-2. Khi **decrypt**, Vault đọc phiên bản khóa từ ciphertext và phải nhận **đúng context** đã dùng khi encrypt để tái tạo khóa dẫn xuất phù hợp.
-3. Nếu context sai, thiếu hoặc bị thay đổi, việc giải mã thất bại (thường là lỗi xác thực bản mã với AEAD). Không có cơ chế tự suy ra context từ ciphertext.
+1. On **encrypt**, Vault derives the key from the context, encrypts plaintext, and returns ciphertext, e.g., `vault:v1:...`.
+2. On **decrypt**, Vault reads the key version from the ciphertext and must receive the **exact context** used during encrypt to reconstruct the matching derived key.
+3. If the context is wrong, missing, or altered, decryption fails (typically a ciphertext authentication error with AEAD). There is no mechanism to infer context from ciphertext.
 
-**Context không phải mật khẩu, token Vault, tên khóa hay một cơ chế ủy quyền.** Nó là đầu vào của phép toán mật mã. Một client được Vault ACL cho phép gọi `transit/decrypt/customer-pii` vẫn có thể thử các context khác; vì vậy ứng dụng vẫn phải xác thực và kiểm tra quyền truy cập bản ghi của tenant.
+**Context is not a password, Vault token, key name, or authorization mechanism.** It is an input to the cryptographic operation. A client authorized by Vault ACLs to call `transit/decrypt/customer-pii` can still try different contexts; therefore, the application must still authenticate callers and verify tenant record ownership.
 
-### 2.2. Phân biệt những khái niệm dễ nhầm
+### 2.2. Distinguishing Commonly Confused Concepts
 
-| Thành phần | Mục đích | Có cần tái sử dụng khi decrypt? |
+| Component | Purpose | Must Be Reused on Decrypt? |
 | --- | --- | --- |
-| **Named key**, ví dụ `customer-pii` | Định danh khóa và keyring do Vault quản lý | Có, phải dùng đúng named key |
-| **`context`** | Đầu vào dẫn xuất khóa khi `derived=true` | Có, phải khớp **chính xác từng byte** |
-| **`plaintext`** | Dữ liệu thực tế cần mã hóa | Chỉ cần ở lần encrypt |
-| **`ciphertext`** | Kết quả mã hóa được ứng dụng lưu trữ | Có, gửi lại khi decrypt/rewrap |
-| **Phiên bản khóa** `vault:vN:...` | Xác định phiên bản trong keyring để Vault giải mã | Đã được thể hiện trong ciphertext |
-| **Nonce/IV** | Tham số của chế độ mã hóa, không phải context | Thông thường Vault tự xử lý; ngoại lệ với khóa convergent đời cũ |
-| **AAD / `associated_data`** | Dữ liệu liên kết được xác thực trong chế độ AEAD hỗ trợ AAD | Nếu dùng AAD thì phải cung cấp đúng AAD theo yêu cầu API; không thay thế context |
-| **Vault token và ACL** | Xác thực workload và phân quyền endpoint | Có, yêu cầu có quyền phù hợp tại thời điểm gọi |
+| **Named key**, e.g. `customer-pii` | Identifies the key and keyring managed by Vault | Yes, must use the exact named key |
+| **`context`** | Key derivation input when `derived=true` | Yes, must match **byte for byte** |
+| **`plaintext`** | Actual data to be encrypted | Only needed during encrypt |
+| **`ciphertext`** | Encryption output stored by the application | Yes, sent back during decrypt/rewrap |
+| **Key version** `vault:vN:...` | Identifies the version in the keyring for Vault to decrypt | Already embedded in ciphertext |
+| **Nonce/IV** | Encryption mode parameter, not context | Normally managed by Vault; exceptions exist for legacy convergent keys |
+| **AAD / `associated_data`** | Authenticated associated data in AAD-capable AEAD modes | If AAD is used, the exact AAD must be supplied per API requirements; does not replace context |
+| **Vault token and ACL** | Workload authentication and endpoint authorization | Yes, requires appropriate permissions at call time |
 
-Trong HTTP API của Vault, cả `plaintext` lẫn `context` được biểu diễn bằng **Base64** vì chúng có thể chứa byte bất kỳ. Base64 chỉ là cách chuyên chở byte qua JSON, **không phải mã hóa bảo mật**.
+In Vault's HTTP API, both `plaintext` and `context` are represented in **Base64** because they can contain arbitrary bytes. Base64 is merely a way to transport bytes over JSON, **not security encryption**.
 
-### 2.3. Context không nằm trong ciphertext
+### 2.3. Context Is Not Stored Inside Ciphertext
 
-Ciphertext Transit chứa thông tin để Vault xác định phiên bản khóa, nhưng **không tự mang context nghiệp vụ**. Nếu chỉ lưu `vault:v1:...` mà đánh mất cách tạo context, dữ liệu có thể không còn giải mã được dù Vault vẫn giữ khóa.
+Transit ciphertext contains information for Vault to identify the key version, but **does not carry business context**. If you store only `vault:v1:...` and lose how to reconstruct the context, the data may become permanently undecryptable even though Vault still holds the key.
 
-Vì vậy cần coi *quy tắc sinh context* và *dữ liệu cần thiết để dựng lại context* là một phần của hợp đồng lưu trữ dài hạn, tương tự lựa chọn named key.
+Therefore, treat the *context generation rules* and the *data required to reconstruct context* as part of the long-term storage contract, just like the choice of named key.
 
-## 3. Cấu hình khóa: derived và convergent
+## 3. Key Configuration: Derived and Convergent
 
-Các chế độ thường gặp:
+Common modes:
 
-| Cấu hình lúc tạo khóa | Cách hoạt động | Yêu cầu khi encrypt/decrypt | Tính chất khi mã hóa lặp lại |
+| Key Creation Configuration | How It Works | Encrypt/Decrypt Requirements | Behavior on Repeated Encryption |
 | --- | --- | --- | --- |
-| `derived=false`, `convergent_encryption=false` (mặc định) | Không dùng context để dẫn xuất khóa | Không bắt buộc context | Cùng plaintext thường cho ciphertext khác do nonce ngẫu nhiên |
-| `derived=true`, `convergent_encryption=false` | Dẫn xuất khóa theo context | **Bắt buộc context** trong các thao tác mã hóa/giải mã và rewrap | Cùng plaintext và cùng context thường vẫn cho ciphertext khác |
-| `derived=true`, `convergent_encryption=true` | Dẫn xuất khóa và dùng mã hóa có tính xác định | Bắt buộc context; yêu cầu nonce phụ thuộc phiên bản convergent key | Cùng plaintext, context và phiên bản khóa cho cùng ciphertext |
+| `derived=false`, `convergent_encryption=false` (default) | Does not use context to derive keys | Context not required | Same plaintext usually yields different ciphertext due to random nonce |
+| `derived=true`, `convergent_encryption=false` | Derives keys from context | **Context required** across encrypt/decrypt and rewrap operations | Same plaintext and same context still usually yield different ciphertext |
+| `derived=true`, `convergent_encryption=true` | Derives keys and uses deterministic encryption | Context required; nonce requirements depend on convergent key version | Same plaintext, context, and key version yield identical ciphertext |
 
-Các điểm cần quyết định **trước khi tạo named key**:
+Points to decide **before creating a named key**:
 
-- `derived` mặc định là `false`; muốn dùng context để dẫn xuất thì phải khai báo `derived=true` ngay khi tạo.
-- Convergent encryption **yêu cầu** `derived=true`. Không nên bật chỉ để tận dụng context vì nó làm lộ khả năng so sánh các ciphertext bằng nhau.
-- Các thuộc tính xác định khi tạo khóa, bao gồm kiểu khóa và chế độ dẫn xuất, không thể tùy ý chuyển đổi trên một named key đã tồn tại. Nếu cần thay đổi chiến lược, thiết kế named key và kế hoạch di chuyển dữ liệu mới.
-- `aes256-gcm96` là loại khóa đối xứng mặc định của Transit, có hỗ trợ dẫn xuất. Không phải mọi loại khóa Transit đều hỗ trợ mã hóa hoặc dẫn xuất theo cùng cách; cần kiểm tra loại khóa trước khi áp dụng mẫu này.
+- `derived` defaults to `false`; to use context for derivation, declare `derived=true` at creation time.
+- Convergent encryption **requires** `derived=true`. Do not enable it merely to use context, because it leaks equality comparisons between ciphertexts.
+- Attributes fixed at key creation, including key type and derivation mode, cannot be arbitrarily toggled on an existing named key. If you need to change strategies, design a new named key and data migration plan.
+- `aes256-gcm96` is Transit's default symmetric key type and supports derivation. Not every Transit key type supports encryption or derivation in the same way; check the key type before applying this pattern.
 
-**Trường hợp convergent:** Vault hiện đại tự dẫn xuất nonce trong các phiên bản convergent phù hợp; key được tạo từ Vault 0.6.1 dùng cơ chế cũ đòi hỏi client cung cấp nonce 96 bit. Chế độ này có hệ quả bảo mật riêng và cần đánh giá cụ thể trước khi dùng cho dữ liệu có miền giá trị nhỏ như trạng thái, giới tính hoặc mã có thể đoán được. Với dữ liệu cần bảo mật thông thường, ưu tiên **`derived=true`, convergent tắt**.
+**Convergent case:** Modern Vault derives nonces automatically in eligible convergent key versions; keys created before Vault 0.6.1 used a legacy mechanism requiring clients to supply a 96-bit nonce. This mode has distinct security implications and requires specific evaluation before use on low-entropy domains like statuses, gender, or guessable codes. For general confidential data, prefer **`derived=true`, convergent disabled**.
 
-## 4. Thiết kế context ổn định cho ứng dụng
+## 4. Designing Stable Contexts for Applications
 
-### 4.1. Chọn context theo ranh giới nghiệp vụ
+### 4.1. Choosing Context by Business Boundaries
 
-Context nên mang ý nghĩa rõ, có khả năng tái tạo lâu dài và phân tách mục đích sử dụng. Ví dụ:
+Context should carry clear semantics, remain reproducible long-term, and separate usage purposes. Example:
 
 ```text
 app:customer-pii:v1:tenant=tenant-123
@@ -93,67 +93,67 @@ app:customer-pii:v1:tenant=tenant-456
 app:payment-token:v1:tenant=tenant-123
 ```
 
-Các thành phần `app`, phạm vi dữ liệu, `v1` và tenant ID đóng vai trò *domain separation* ở cấp ứng dụng. Chúng không phải cú pháp bắt buộc của Vault. Có thể chọn format khác, miễn có quy ước thống nhất và không thay đổi bất ngờ.
+Components such as `app`, data scope, `v1`, and tenant ID act as *domain separation* at the application level. They are not mandatory Vault syntax. You can choose another format as long as there is a consistent convention that does not change unexpectedly.
 
-| Nguyên tắc | Lý do |
+| Principle | Reason |
 | --- | --- |
-| Dùng định danh ổn định, ví dụ immutable tenant ID | Đổi tên hiển thị tenant sẽ không làm mất khả năng giải mã |
-| Có tiền tố ứng dụng và mục đích sử dụng | Tránh vô tình dùng chung context cho các miền dữ liệu khác nhau |
-| Quy định encoding cố định, thường là UTF-8 | Cùng ký tự biểu diễn khác byte có thể dẫn đến khóa khác |
-| Định phiên bản **format context** | Có cách giữ logic dựng context cũ khi nâng cấp ứng dụng |
-| Lưu đủ dữ liệu để tái tạo context | Dùng lại được khi decrypt, rewrap, phục hồi và di chuyển dữ liệu |
-| Không đưa bí mật, email hay PII vào context khi không cần | Giảm rủi ro lộ định danh qua log, metadata và quy trình vận hành |
-| Chuẩn hóa ranh giới của các thành phần | Tránh nhập nhằng do nối chuỗi không có escape/delimiter |
+| Use stable identifiers, e.g. immutable tenant ID | Renaming a tenant's display name will not break decryption |
+| Include application prefix and usage purpose | Avoids accidentally sharing context across distinct data domains |
+| Specify a fixed encoding, typically UTF-8 | Identical characters encoded with different bytes derive different keys |
+| Version the **context format** | Keeps a path to preserve legacy context construction during app upgrades |
+| Persist enough data to reconstruct context | Reusable during decrypt, rewrap, recovery, and data migration |
+| Omit secrets, emails, or PII from context unless needed | Reduces identifier exposure in logs, metadata, and operational workflows |
+| Standardize component boundaries | Prevents ambiguity from unescaped/undelimited string concatenation |
 
-Ví dụ nếu tenant ID được đặt bởi người dùng, phải quy định cách validate, escaping, Unicode normalization và độ dài trước khi ghép; ứng dụng không nên tự thay đổi các quy tắc này theo locale hoặc thư viện mới. Dùng context ngẫu nhiên **vẫn khả thi** nếu lưu đầy đủ byte context bên cạnh ciphertext, nhưng không phù hợp khi mục tiêu là phân tách nhất quán theo tenant và cần dựng lại từ định danh.
+For example, if a tenant ID is user-supplied, specify validation, escaping, Unicode normalization, and length rules before assembling it; the application must not let these rules drift with locale or library updates. Using random context bytes **is possible** if the full context bytes are stored alongside the ciphertext, though it is not suitable when the goal is consistent tenant-level separation reconstructed from identifiers.
 
-**Lưu ý về bảo mật:** Cùng một context không có nghĩa là các tenant được Vault tự động phân quyền tách biệt. Nếu dùng chung một named key và cùng token có quyền encrypt/decrypt cho key đó, Vault ACL chỉ kiểm soát được endpoint/key path, không tự kiểm tra quyền sở hữu tenant ID bên trong context. Phải thực thi tenant authorization ở ứng dụng, hoặc dùng named key/mount/namespace và policy riêng khi yêu cầu cô lập mạnh hơn.
+**Security note:** Using context does not mean tenants are automatically isolated by Vault authorization. If sharing one named key and one token permitted to encrypt/decrypt with that key, Vault ACLs only control the endpoint/key path—they do not check tenant ID ownership inside the context. Enforce tenant authorization in the application, or use separate named keys, mounts, namespaces (depending on Vault version/edition), and policies when stronger isolation is required.
 
-### 4.2. Thiết kế bản ghi lưu trữ
+### 4.2. Designing the Storage Record
 
-Một bản ghi lưu trong database có thể gồm:
+A database record might contain:
 
 ```json
 {
   "tenantId": "tenant-123",
   "keyName": "customer-pii",
   "contextFormatVersion": 1,
-  "ciphertext": "vault:v1:<ciphertext-do-vault-tra-ve>"
+  "ciphertext": "vault:v1:<ciphertext-returned-by-vault>"
 }
 ```
 
-Giá trị ciphertext trên chỉ minh họa cấu trúc, không phải bản mã hợp lệ để thử giải mã. Ứng dụng dựng lại context từ `tenantId` và `contextFormatVersion` theo đúng quy tắc đã công bố. Nếu đã lưu trực tiếp context (hoặc Base64 của nó), cần bảo đảm giá trị đó luôn gắn với bản ghi và được xác thực quyền đọc.
+The ciphertext value above only illustrates structure, not a valid ciphertext for decryption. The application reconstructs the context from `tenantId` and `contextFormatVersion` following documented rules. If storing the context (or its Base64 form) directly, ensure that value remains bound to the record and protected under read authorization.
 
-Không nhầm `contextFormatVersion=1` với `v1` trong ciphertext: **một bên là phiên bản quy ước nghiệp vụ, một bên là phiên bản khóa của Vault**. Rotation khóa không bắt buộc thay đổi format context.
+Do not confuse `contextFormatVersion=1` with `v1` in ciphertext: **one is the business convention version, the other is Vault's key version**. Key rotation does not require changing the context format.
 
-## 5. Thực hành với Vault CLI và HTTP API
+## 5. Hands-on with Vault CLI and HTTP API
 
-Giả sử Vault đã hoạt động, CLI được cấu hình `VAULT_ADDR` và workload có token/policy thích hợp. Các lệnh sau dùng **dữ liệu thử**, chạy trong Bash hoặc môi trường tương đương.
+Assume Vault is running, the CLI is configured with `VAULT_ADDR`, and the workload has an appropriate token/policy. The following commands use **test data** and run in Bash or an equivalent shell.
 
-### 5.1. Tạo named key có dẫn xuất
+### 5.1. Creating a Derived Named Key
 
 ```bash
-# Thao tác một lần bởi người quản trị nếu Transit chưa được mount.
+# One-time administrative action if Transit is not mounted yet.
 vault secrets enable transit
 
-# Tạo key có hỗ trợ context.
+# Create a key supporting context.
 vault write transit/keys/customer-pii \
   type=aes256-gcm96 \
   derived=true
 
-# Kiểm tra metadata và xác nhận derived=true.
+# Inspect metadata and confirm derived=true.
 vault read transit/keys/customer-pii
 ```
 
-Nếu `transit/` đã tồn tại, bỏ qua lệnh `vault secrets enable transit`. Các lệnh tạo key chỉ nên dùng trong quy trình provisioning/admin; ứng dụng nên nhận quyền sử dụng key đã được tạo sẵn.
+If `transit/` already exists, skip `vault secrets enable transit`. Key-creation commands should live in provisioning/admin workflows; applications should only be granted permission to use pre-created keys.
 
-### 5.2. Encrypt và decrypt với context khớp
+### 5.2. Encrypt and Decrypt with Matching Context
 
-HTTP request minh họa:
+Illustrative HTTP request:
 
 ```http
 POST /v1/transit/encrypt/customer-pii HTTP/1.1
-X-Vault-Token: <token-co-quyen-encrypt>
+X-Vault-Token: <token-with-encrypt-permission>
 Content-Type: application/json
 
 {
@@ -162,57 +162,57 @@ Content-Type: application/json
 }
 ```
 
-Ở đây `aGVsbG8=` là Base64 của `hello`; `dGVuYW50LTEyMw==` là Base64 của `tenant-123`. Ví dụ này dùng context ngắn để dễ kiểm tra; sản phẩm thật nên dùng format được định danh rõ ở mục 4.
+Here `aGVsbG8=` is the Base64 of `hello`; `dGVuYW50LTEyMw==` is the Base64 of `tenant-123`. This example uses a short context for easy verification; production should use the clearly scoped format from section 4.
 
-Có thể thực hành ngay bằng CLI:
+You can test right away via CLI:
 
 ```bash
-# Vault trả về ciphertext dạng vault:vN:...
+# Vault returns ciphertext formatted as vault:vN:...
 CIPHER=$(vault write -field=ciphertext transit/encrypt/customer-pii \
   plaintext=aGVsbG8= \
   context=dGVuYW50LTEyMw==)
 
-# Decrypt phải gửi LẠI context với đúng các byte ban đầu.
+# Decrypt must resend the context with the exact original bytes.
 vault write -field=plaintext transit/decrypt/customer-pii \
   ciphertext="$CIPHER" \
   context=dGVuYW50LTEyMw== | base64 --decode
-# Kết quả: hello
+# Result: hello
 ```
 
-Kết quả `plaintext` trả về từ HTTP API/CLI cũng ở dạng Base64; cần giải mã Base64 để được byte gốc. Khi gọi thư viện Spring Vault, API cấp cao tự thực hiện bước encoding/decoding này ở tầng giao tiếp.
+The `plaintext` returned from the HTTP API/CLI is also Base64-encoded; Base64-decode it to get original bytes. When calling the Spring Vault library, the high-level API performs this encoding/decoding step at the transport layer.
 
-### 5.3. Thử sai context
+### 5.3. Testing a Wrong Context
 
 ```bash
-# Context khác, là Base64 của "tenant-456".
+# Different context, Base64 of "tenant-456".
 vault write -field=plaintext transit/decrypt/customer-pii \
   ciphertext="$CIPHER" \
   context=dGVuYW50LTQ1Ng==
 ```
 
-Với `aes256-gcm96` và ciphertext sinh từ context `tenant-123`, thao tác trên thất bại do không giải mã/xác thực bản mã với khóa dẫn xuất tương ứng. Nếu bỏ trường `context` khi key có `derived=true`, Vault cũng từ chối yêu cầu. Không xử lý trường hợp này bằng cách thử lần lượt context của nhiều tenant hay trả dữ liệu rác về phía người dùng.
+With `aes256-gcm96` and ciphertext generated under context `tenant-123`, the operation fails because it cannot decrypt/authenticate the ciphertext with the corresponding derived key. Omitting the `context` field when the key has `derived=true` also causes Vault to reject the request. Never handle this by brute-forcing multiple tenant contexts or returning garbage data to users.
 
-### 5.4. Rewrap vẫn cần context
+### 5.4. Rewrap Still Requires Context
 
-Khi khóa được rotation, bản mã cũ vẫn có thể giải mã nếu phiên bản khóa cũ được giữ và chưa bị giới hạn bởi `min_decryption_version`. `rewrap` chuyển ciphertext sang phiên bản mới **mà không trả plaintext cho caller**:
+When a key is rotated, old ciphertexts remain decryptable while old key versions are retained and not blocked by `min_decryption_version`. `rewrap` transitions ciphertext to the new version **without returning plaintext to the caller**:
 
 ```bash
-# Admin hoặc quy trình quản trị:
+# Admin or administrative workflow:
 vault write -f transit/keys/customer-pii/rotate
 
-# Quy trình migration có quyền rewrap:
+# Migration workflow with rewrap permission:
 NEW_CIPHER=$(vault write -field=ciphertext transit/rewrap/customer-pii \
   ciphertext="$CIPHER" \
   context=dGVuYW50LTEyMw==)
 ```
 
-Cập nhật `NEW_CIPHER` trong database sau khi thao tác thành công, vẫn bảo toàn các trường dùng để tái tạo context. Với derived key, thiếu/sai context cũng khiến rewrap thất bại.
+Update `NEW_CIPHER` in the database after the operation succeeds, preserving all fields needed to reconstruct the context. With a derived key, missing/wrong context also causes rewrap to fail.
 
-## 6. Gọi đúng context từ Spring Vault
+## 6. Passing Context Properly from Spring Vault
 
-Spring Vault cung cấp `VaultOperations.opsForTransit()`, trả về `VaultTransitOperations`. API `VaultTransitContext.fromContext(byte[])` nhận **byte context gốc**; thư viện sẽ mã hóa Base64 khi gửi JSON cho Vault. **Đừng tự Base64 rồi đưa byte của chuỗi Base64** vào `fromContext`, nếu không context trên wire sẽ bị mã hóa hai lần.
+Spring Vault provides `VaultOperations.opsForTransit()`, returning `VaultTransitOperations`. `VaultTransitContext.fromContext(byte[])` takes **raw context bytes**; the library Base64-encodes them when building JSON for Vault. **Do not Base64-encode manually and pass the bytes of the Base64 string** into `fromContext`, or the context on the wire will be double-encoded.
 
-Ví dụ Java sau giữ nguyên context trong suốt vòng đời của bản ghi và kiểm soát phiên bản format:
+The following Java example preserves context throughout the record lifecycle and guards format versions:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -273,15 +273,15 @@ public final class CustomerPiiTransitService {
 }
 ```
 
-**Giả định của ví dụ:** `VaultOperations` đã được ứng dụng khởi tạo với endpoint, TLS và cơ chế xác thực thích hợp; named key `customer-pii` đã tồn tại với `derived=true`; Java hỗ trợ `record` (Java 16+). Nếu Transit được mount ở đường dẫn tùy chỉnh, dùng `opsForTransit("ten-mount")`.
+**Example assumptions:** `VaultOperations` has already been initialized by the application with the appropriate endpoint, TLS, and authentication mechanism; the named key `customer-pii` already exists with `derived=true`; Java supports `record` (Java 16+). If Transit is mounted at a custom path, use `opsForTransit("mount-name")`.
 
-Trong sản phẩm thực, `tenantId` phải lấy từ ngữ cảnh truy cập **đã xác thực/ủy quyền**, và khi decrypt phải kiểm tra bản ghi thực sự thuộc tenant được phép truy cập. Không dùng tenant ID do client tự khai báo để bỏ qua kiểm tra quyền. Các ví dụ trả về `String` để dễ hiểu; với binary payload, hãy giữ `byte[]` và quản lý vòng đời plaintext phù hợp.
+In production, `tenantId` must come from an **authenticated/authorized** access context, and decryption must verify that the record actually belongs to an authorized tenant. Never accept a client-supplied tenant ID to bypass authorization checks. The example returns `String` for readability; for binary payloads, keep `byte[]` and manage plaintext lifecycle appropriately.
 
-Spring Vault có các overload `encrypt(String, String)` và `decrypt(String, String)` tiện cho trường hợp không có context. **Với key `derived=true` phải chọn overload có `VaultTransitContext`** (hoặc các đối tượng `Plaintext`/`Ciphertext` mang context tương đương), nếu không yêu cầu gửi lên Vault sẽ thiếu context.
+Spring Vault has convenient `encrypt(String, String)` and `decrypt(String, String)` overloads when no context is used. **With a `derived=true` key, you must choose an overload accepting `VaultTransitContext`** (or `Plaintext`/`Ciphertext` objects carrying the equivalent context), otherwise requests sent to Vault will lack context.
 
-## 7. Chính sách quyền và ranh giới bảo mật
+## 7. Permission Policies and Security Boundaries
 
-Một policy chỉ cho workload mã hóa/giải mã bằng key đã tạo sẵn có thể viết:
+A policy allowing a workload only to encrypt/decrypt using a pre-created key can be written as:
 
 ```hcl
 path "transit/encrypt/customer-pii" {
@@ -293,7 +293,7 @@ path "transit/decrypt/customer-pii" {
 }
 ```
 
-Các endpoint Transit dạng POST trên sử dụng capability `update` khi khóa đã tồn tại. Tránh cấp `create` không cần thiết cho ứng dụng, vì endpoint encrypt có khả năng tạo khóa mặc định nếu key chưa tồn tại và upsert được cho phép. Chỉ dịch vụ hoặc quy trình migration cần `rewrap` mới nên được cấp:
+The POST Transit endpoints above use the `update` capability when the key already exists. Avoid granting unnecessary `create` to applications, since the encrypt endpoint can create a default key if the key does not exist and upsert is permitted. Only services or migration jobs needing `rewrap` should be granted:
 
 ```hcl
 path "transit/rewrap/customer-pii" {
@@ -301,68 +301,68 @@ path "transit/rewrap/customer-pii" {
 }
 ```
 
-Quyền tạo, sửa, rotate, export hay xóa key phải giao cho nhóm quản trị tương ứng. Phân quyền theo chức năng cũng hữu ích: có workload chỉ cần `encrypt`, có workload được `decrypt`, và một job chỉ được `rewrap` mà không được nhận plaintext.
+Permissions to create, modify, rotate, export, or delete keys must be restricted to the corresponding administrative group. Splitting by function is also helpful: one workload only needs `encrypt`, another gets `decrypt`, and a migration job only gets `rewrap` without ever receiving plaintext.
 
-Context **không thay thế** được Vault policy, workload authentication (Kubernetes auth, AppRole hoặc cơ chế tương đương) và phân quyền dữ liệu ở API/application layer. Nếu mỗi tenant cần biên bảo mật độc lập ngay tại Vault, hãy cân nhắc tách named key, mount, namespace (tùy phiên bản/sản phẩm Vault) hoặc token/policy tương ứng thay vì chỉ dựa vào `derived=true`.
+Context **cannot replace** Vault policies, workload authentication (Kubernetes auth, AppRole, or equivalent), and data authorization at the API/application layer. If each tenant needs an independent security boundary inside Vault itself, consider separate named keys, mounts, namespaces (depending on Vault version/product), or distinct tokens/policies rather than relying solely on `derived=true`.
 
-## 8. Context trong vòng đời dữ liệu và vòng đời khóa
+## 8. Context in the Data Lifecycle and Key Lifecycle
 
-Một thiết kế có thể giải mã an toàn về sau cần bảo toàn đồng thời:
+A design that can decrypt reliably over time must preserve all of the following together:
 
-1. **Key name và mount path** mà dữ liệu đã dùng.
-2. **Ciphertext nguyên vẹn**, gồm prefix phiên bản do Vault tạo.
-3. **Context đúng từng byte**, hoặc đủ thông tin và thuật toán tái tạo context.
-4. **Các phiên bản khóa cần thiết** trong Vault; không nâng `min_decryption_version` trước khi dữ liệu cũ được rewrap hoặc xử lý.
-5. **Quyền và kết nối tới Vault** để decrypt/rewrap tại thời điểm sử dụng.
+1. **Key name and mount path** used for the data.
+2. **Intact ciphertext**, including the Vault-generated version prefix.
+3. **Exact byte-for-byte context**, or sufficient metadata and algorithm to reconstruct it.
+4. **Necessary key versions** in Vault; do not raise `min_decryption_version` before old data is rewrapped or handled.
+5. **Vault permissions and connectivity** for decrypt/rewrap at the time of use.
 
-Ví dụ, nếu đổi `app:customer-pii:v1:tenant=tenant-123` thành `app:customer-pii:v2:tenant=tenant-123`, bản mã cũ **không tự chuyển** sang context v2. Không chỉ cập nhật trường `contextFormatVersion` ở database. Muốn chuyển context phải giải mã bằng context cũ rồi mã hóa lại bằng context mới (với quyền phù hợp), kiểm tra kết quả và chuyển dữ liệu một cách kiểm soát. `rewrap` thông thường xử lý **phiên bản khóa**, không phải công cụ tự đổi ý nghĩa context.
+For example, changing `app:customer-pii:v1:tenant=tenant-123` to `app:customer-pii:v2:tenant=tenant-123` **does not automatically migrate** old ciphertexts to the v2 context. Do not simply overwrite the `contextFormatVersion` column in the database. Migrating context requires decrypting with the old context and re-encrypting with the new context (under appropriate permissions), verifying results, and transitioning data in a controlled manner. Normal `rewrap` updates the **key version**, not the application's context semantics.
 
-Không xóa named key hay toàn bộ keyring chỉ vì ứng dụng đã chuyển sang key khác: dữ liệu cũ có thể trở nên không thể phục hồi. Cũng không đưa context hoặc plaintext vào log truy vết, thông báo lỗi, metrics labels hay audit message của ứng dụng.
+Do not delete a named key or entire keyring merely because the application moved to another key: old data can become unrecoverable. Also never put context or plaintext into trace logs, error messages, metric labels, or application audit messages.
 
-## 9. Xử lý lỗi khi triển khai
+## 9. Error Handling During Implementation
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | Investigation Steps |
 | --- | --- | --- |
-| Encrypt/decrypt bị từ chối do thiếu context | Key đã tạo với `derived=true`, caller dùng API không truyền context | Kiểm tra cấu hình key và overload Spring Vault |
-| Sai context hoặc lỗi xác thực ciphertext | Byte context khi decrypt khác lúc encrypt; sai key, ciphertext bị sửa | So sánh thuật toán tạo context, tenant ID, encoding, phiên bản format và tính toàn vẹn dữ liệu |
-| `403 permission denied` | Token không có capability trên đúng endpoint/key | Kiểm tra auth method, policy và mount path |
-| Key không tìm thấy hoặc sai mount | Dùng sai tên key/đường dẫn; key chưa được provision | Kiểm tra cấu hình triển khai và mount, không tự tạo key trong luồng nghiệp vụ |
-| Bản mã cũ không giải mã sau thay đổi chính sách phiên bản | `min_decryption_version` chặn version cũ hoặc keyring không còn | Kiểm tra metadata key và kế hoạch rotation/rewrap |
-| Java sinh context khác CLI dù nội dung trông giống nhau | Đã Base64 hai lần, khác UTF-8/normalization, có ký tự xuống dòng | So sánh **byte gốc trước Base64**, chuẩn hóa quy ước tạo context |
-| Lỗi kết nối, token hết hạn, Vault tạm thời không sẵn sàng | Vấn đề mạng, TLS, session/token hoặc hệ thống Vault | Theo dõi trạng thái Vault và vòng đời token; retry có giới hạn với lỗi tạm thời |
+| Encrypt/decrypt rejected for missing context | Key created with `derived=true`, caller used an API overload without context | Check key config and Spring Vault overload |
+| Wrong context or ciphertext authentication error | Context bytes on decrypt differ from encrypt; wrong key, tampered ciphertext | Compare context generation logic, tenant ID, encoding, format version, and data integrity |
+| `403 permission denied` | Token lacks capability on the target endpoint/key | Check auth method, policies, and mount path |
+| Key not found or wrong mount | Wrong key name/path; key not provisioned | Inspect deployment and mount configuration; never auto-create keys in business flows |
+| Old ciphertext fails to decrypt after version policy change | `min_decryption_version` blocks old version or keyring removed | Inspect key metadata and rotation/rewrap plan |
+| Java produces different context than CLI despite similar-looking text | Double Base64-encoded, UTF-8/normalization differences, trailing newlines | Compare **raw bytes before Base64**, standardize context generation rules |
+| Connection error, expired token, Vault temporarily unavailable | Network, TLS, session/token, or Vault service issues | Monitor Vault health and token lifecycle; apply bounded retries for transient errors |
 
-Không coi mọi lỗi giải mã là lỗi có thể retry. Thiếu quyền, sai context hoặc ciphertext lỗi thường cần sửa dữ liệu/cấu hình. Với retry do mạng, dùng timeout, backoff và giới hạn lần thử; tránh ghi plaintext/ciphertext hoặc token vào log.
+Do not treat every decryption error as retryable. Missing permissions, wrong context, or corrupted ciphertext generally require fixing data/configuration. For network retries, use timeouts, backoff, and retry limits; avoid logging plaintext/ciphertext or tokens.
 
-## 10. Bài thực hành tự kiểm tra
+## 10. Self-Check Hands-on Exercise
 
-Trong môi trường Vault test riêng, dùng named key `derived=true` và lần lượt kiểm tra:
+In an isolated test Vault environment, use a `derived=true` named key and verify step by step:
 
-1. Tạo `customer-pii` với `aes256-gcm96`, `derived=true`; xác nhận flag từ metadata.
-2. Mã hóa `hello` với context `tenant-123` hai lần. **Cả hai** ciphertext đều giải mã ra `hello`, nhưng giá trị ciphertext thường khác nhau vì nonce ngẫu nhiên.
-3. Mã hóa cùng plaintext với context `tenant-456`; kiểm tra decrypt với context `tenant-456` thành công, còn dùng chéo `tenant-123` thì thất bại.
-4. Gọi encrypt/decrypt không có context; quan sát Vault từ chối khi key yêu cầu derivation.
-5. Mã hóa, rotate key rồi decrypt ciphertext cũ bằng context cũ; sau đó rewrap với context cũ, kiểm tra ciphertext mới giải mã được và version prefix đã tăng.
-6. Trong Java, thử `VaultTransitContext.fromContext` với byte UTF-8, lưu và đọc lại `tenantId` cùng `contextFormatVersion`. Khởi động lại ứng dụng và xác nhận dữ liệu vẫn giải mã được.
-7. Dùng token chỉ được `encrypt` để gọi `decrypt`; mong đợi `403`. Thử token có quyền `rewrap` nhưng không có `decrypt` cho một job migration.
+1. Create `customer-pii` with `aes256-gcm96`, `derived=true`; confirm the flag in metadata.
+2. Encrypt `hello` with context `tenant-123` twice. **Both** ciphertexts decrypt to `hello`, yet the ciphertext values usually differ due to random nonces.
+3. Encrypt the same plaintext with context `tenant-456`; verify decrypt with `tenant-456` succeeds while cross-using `tenant-123` fails.
+4. Call encrypt/decrypt without context; observe Vault rejecting requests when the key requires derivation.
+5. Encrypt, rotate the key, then decrypt old ciphertext with the old context; next rewrap with the old context, verify the new ciphertext decrypts and the version prefix incremented.
+6. In Java, test `VaultTransitContext.fromContext` with UTF-8 bytes, persist and reload `tenantId` plus `contextFormatVersion`. Restart the application and verify data still decrypts.
+7. Use an `encrypt`-only token to call `decrypt`; expect `403`. Test a token with `rewrap` but no `decrypt` permission for a migration job.
 
-Khi test tự động, nên dùng Vault dành riêng cho kiểm thử tích hợp (ví dụ môi trường Vault dev cô lập hoặc container kiểm thử), tạo key thử với chính sách rõ ràng. Không sử dụng khóa và dữ liệu thật, không chạy `rotate` trên key đang phục vụ production chỉ để thử bài học.
+For automated tests, use a dedicated Vault for integration testing (e.g., an isolated Vault dev environment or test container), creating test keys with explicit policies. Never use production keys or real data, and never run `rotate` on a production key just to practice a lesson.
 
-## 11. Checklist trước khi sử dụng thực tế
+## 11. Pre-Production Checklist
 
-- [ ] Đã quyết định dùng named key riêng hay derived key theo yêu cầu cô lập tenant.
-- [ ] Key được tạo trước bằng cấu hình `derived=true` và thuật toán hỗ trợ.
-- [ ] Context có format ổn định, phân tách mục đích, encoding UTF-8 rõ ràng và có version.
-- [ ] Mỗi ciphertext gắn với đủ metadata để tái tạo **đúng context**.
-- [ ] Mọi encrypt/decrypt/rewrap của derived key đều truyền context phù hợp.
-- [ ] Spring Vault truyền byte context gốc; HTTP API truyền Base64 của byte đó.
-- [ ] Kiểm tra quyền tenant ở application layer; Vault token có ACL tối thiểu.
-- [ ] Đã có quy trình rotation, rewrap và phương án giữ các phiên bản khóa cũ cần thiết.
-- [ ] Có kiểm thử context sai, context thiếu, phiên bản khóa cũ, quyền bị từ chối và Vault tạm thời lỗi.
-- [ ] Không log plaintext, token hay dữ liệu context nhạy cảm; kết nối Vault dùng TLS và workload authentication thích hợp.
+- [ ] Decided between separate named keys vs. derived keys per tenant isolation requirements.
+- [ ] Key pre-created with `derived=true` and a supported algorithm.
+- [ ] Context has a stable format, purpose separation, explicit UTF-8 encoding, and versioning.
+- [ ] Every ciphertext is stored with sufficient metadata to reconstruct the **exact context**.
+- [ ] Every encrypt/decrypt/rewrap on a derived key passes the matching context.
+- [ ] Spring Vault passes raw context bytes; the HTTP API passes Base64 of those bytes.
+- [ ] Tenant authorization enforced at the application layer; Vault tokens have least-privilege ACLs.
+- [ ] Rotation, rewrap, and retention procedures for necessary old key versions are established.
+- [ ] Tested wrong context, missing context, old key versions, denied permissions, and transient Vault failures.
+- [ ] Plaintext, tokens, and sensitive context data are never logged; Vault connections use TLS and appropriate workload authentication.
 
-## Tài liệu tham khảo
+## References
 
-- HashiCorp, [Transit secrets engine](https://developer.hashicorp.com/vault/docs/secrets/transit) — cách Transit xử lý mã hóa, version key, rotation, rewrap và convergent encryption.
-- HashiCorp, [Transit secrets engine HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transit) — các tham số `derived`, `context`, `convergent_encryption`, `associated_data` và quyền endpoint.
-- Spring Vault, [`VaultTransitOperations` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTransitOperations.html) — encrypt, decrypt, rewrap có context.
-- Spring Vault, [`VaultTransitContext` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultTransitContext.html) — cách tạo context từ byte và cấu hình request.
+- HashiCorp, [Transit secrets engine](https://developer.hashicorp.com/vault/docs/secrets/transit) — how Transit handles encryption, key versions, rotation, rewrap, and convergent encryption.
+- HashiCorp, [Transit secrets engine HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transit) — `derived`, `context`, `convergent_encryption`, `associated_data` parameters, and endpoint permissions.
+- Spring Vault, [`VaultTransitOperations` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTransitOperations.html) — encrypt, decrypt, rewrap with context.
+- Spring Vault, [`VaultTransitContext` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultTransitContext.html) — building context from bytes and configuring requests.

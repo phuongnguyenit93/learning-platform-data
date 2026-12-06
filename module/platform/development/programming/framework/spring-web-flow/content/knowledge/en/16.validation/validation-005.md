@@ -1,59 +1,59 @@
-# Phương thức `validate` theo tên `view-state` trên model
+# `validate` Methods by `view-state` Name on the Model
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Spring Web Flow, một `view-state` có thể gắn với một model để nhận dữ liệu form, chuyển kiểu và kiểm tra dữ liệu trước khi flow đi tiếp. Khi một model được chỉnh sửa ở nhiều màn hình, mỗi màn hình thường chỉ cho phép sửa **một phần thuộc tính** và có **quy tắc hợp lệ riêng**.
+In Spring Web Flow, a `view-state` can bind to a model to accept form data, convert types, and validate inputs before the flow advances. When a model is edited across multiple screens, each screen typically allows editing **a subset of properties** and has **its own validation rules**.
 
-Spring Web Flow hỗ trợ một quy ước tiện dụng: đặt phương thức validation ngay trên model, với tên được tạo từ ID của `view-state`. Ví dụ, state `enterBookingDetails` có thể gọi tự động:
+Spring Web Flow supports a convenient convention: placing validation methods directly on the model, named after the `view-state` ID. For example, the `enterBookingDetails` state can automatically invoke:
 
 ```java
 public void validateEnterBookingDetails(ValidationContext context)
 ```
 
-Bài này giải thích cách đặt tên, chữ ký phương thức, thời điểm được gọi và cách gửi lỗi về view. Sau khi học, bạn có thể:
+This lesson explains the naming convention, method signature, invocation timing, and how errors are sent back to the view. After studying it, you will be able to:
 
-- Ánh xạ `view-state id` sang tên phương thức `validate...` chính xác.
-- Viết validation cho một bước mà không cần gọi thủ công trong XML.
-- Thêm lỗi cấp field hoặc lỗi chung qua `MessageContext` và `MessageBuilder`.
-- Tách validation theo từng màn hình trong một flow nhiều bước.
-- Phân biệt phương thức validate trên model với validator bean và Bean Validation.
-- Điều khiển việc bỏ qua validation bằng `validate="false"` và phân biệt với `bind="false"`.
-- Kiểm thử đường đi khi dữ liệu đúng, sai, chuyển kiểu thất bại hoặc người dùng quay lại.
+- Map a `view-state id` to the exact `validate...` method name.
+- Write validation for a step without calling it manually in XML.
+- Add field-level or general errors via `MessageContext` and `MessageBuilder`.
+- Separate validation per screen in a multi-step flow.
+- Distinguish model `validate` methods from external validator beans and Bean Validation.
+- Control skipping validation with `validate="false"` and distinguish it from `bind="false"`.
+- Test paths when data is valid, invalid, fails conversion, or when the user navigates back.
 
-## 1. Vì sao validation cần gắn với từng `view-state`?
+## 1. Why should validation be tied to each `view-state`?
 
-Giả sử một flow đặt phòng khách sạn có ba màn hình:
+Suppose a hotel booking flow has three screens:
 
-1. **Thông tin đặt phòng**: ngày nhận phòng và ngày trả phòng.
-2. **Thông tin khách**: tên, email và số điện thoại.
-3. **Xem lại**: tóm tắt để người dùng xác nhận.
+1. **Booking details**: check-in date and check-out date.
+2. **Guest details**: name, email, and phone number.
+3. **Review**: summary for the user to confirm.
 
-Model `booking` có thể chứa tất cả dữ liệu, nhưng mỗi màn hình chỉ chỉnh sửa một nhóm thuộc tính:
+A single `booking` model can hold all the data, while each screen edits only one group of properties:
 
-| `view-state` | Thuộc tính được nhập | Quy tắc phù hợp |
+| `view-state` | Properties entered | Appropriate rules |
 | --- | --- | --- |
-| `enterBookingDetails` | `checkinDate`, `checkoutDate` | Ngày nhận phòng phải ở tương lai; ngày trả phòng phải sau ngày nhận phòng |
-| `enterGuestDetails` | `guestName`, `guestEmail`, `phone` | Tên bắt buộc; email đúng định dạng; số điện thoại theo quy tắc ứng dụng |
-| `reviewBooking` | Thường chỉ đọc | Hiển thị lại thông tin; không cần chạy validation form nếu không có model được bind |
+| `enterBookingDetails` | `checkinDate`, `checkoutDate` | Check-in date must be in the future; check-out date must be after check-in date |
+| `enterGuestDetails` | `guestName`, `guestEmail`, `phone` | Name required; valid email format; phone number matching application rules |
+| `reviewBooking` | Usually read-only | Re-display info; no form validation needed if no model is bound |
 
-Nếu dồn tất cả quy tắc vào một hàm `validate()` tổng quát, người dùng có thể bị yêu cầu điền email ngay cả khi họ còn đang ở bước chọn ngày. Validation theo tên state giúp **chỉ kiểm tra phần dữ liệu thuộc màn hình hiện tại**, đúng với thứ tự của hành trình.
+If you lump every rule into one general `validate()` method, users could be asked to fill in an email while they are still on the date-selection step. State-named validation lets you **validate only the data belonging to the current screen**, matching the order of the journey.
 
 ```mermaid
 flowchart TD
-    A["view-state: enterBookingDetails"] --> B["Bind ngày nhận/trả phòng"]
+    A["view-state: enterBookingDetails"] --> B["Bind check-in/check-out dates"]
     B --> C["validateEnterBookingDetails(context)"]
-    C -->|"Hợp lệ"| D["enterGuestDetails"]
-    C -->|"Có lỗi"| A
-    D --> E["Bind tên/email/điện thoại"]
+    C -->|"Valid"| D["enterGuestDetails"]
+    C -->|"Errors"| A
+    D --> E["Bind name/email/phone"]
     E --> F["validateEnterGuestDetails(context)"]
-    F -->|"Hợp lệ"| G["reviewBooking"]
-    F -->|"Có lỗi"| D
-    G --> H["Xác nhận và xử lý nghiệp vụ"]
+    F -->|"Valid"| G["reviewBooking"]
+    F -->|"Errors"| D
+    G --> H["Confirm and run business processing"]
 ```
 
-## 2. Quy ước đặt tên: `validate` + ID của `view-state`
+## 2. Naming convention: `validate` + `view-state` ID
 
-Giả sử flow khai báo:
+Suppose the flow declares:
 
 ```xml
 <view-state id="enterBookingDetails" model="booking">
@@ -61,22 +61,22 @@ Giả sử flow khai báo:
 </view-state>
 ```
 
-Spring Web Flow tìm phương thức validation theo quy ước:
+Spring Web Flow looks up the validation method by convention:
 
 ```text
 view-state id: enterBookingDetails
 method name:   validateEnterBookingDetails
 ```
 
-Mẫu tổng quát:
+General pattern:
 
 ```text
 validate${StateId}
 ```
 
-Trong đó `${StateId}` là ID của `view-state` cần kiểm tra. Ví dụ:
+Where `${StateId}` is the ID of the `view-state` being validated. Examples:
 
-| ID trong XML | Tên phương thức trên model |
+| ID in XML | Method name on model |
 | --- | --- |
 | `enterBookingDetails` | `validateEnterBookingDetails(...)` |
 | `enterGuestDetails` | `validateEnterGuestDetails(...)` |
@@ -84,21 +84,21 @@ Trong đó `${StateId}` là ID của `view-state` cần kiểm tra. Ví dụ:
 | `confirmAddress` | `validateConfirmAddress(...)` |
 | `editProfile` | `validateEditProfile(...)` |
 
-**Hãy dùng ID theo camelCase** như `enterBookingDetails`, `editProfile`. Tên phương thức Java phải là một identifier hợp lệ; không nên đặt state ID có dấu gạch nối rồi tự giả định Web Flow sẽ chuyển nó thành camelCase.
+**Use camelCase IDs** such as `enterBookingDetails` or `editProfile`. A Java method name must be a valid identifier; do not use hyphenated state IDs and assume Web Flow will convert them to camelCase.
 
-### Những điều kiện cần có
+### Required conditions
 
-1. `view-state` phải khai báo `model`, ví dụ `model="booking"`.
-2. Model expression phải trỏ tới object có thể truy cập trong scope của flow, chẳng hạn `flowScope.booking`.
-3. Model phải có phương thức **public** với đúng tên theo state ID.
-4. Chữ ký thông dụng của phương thức trên model là `void` và nhận một tham số `ValidationContext`.
-5. Validation được gọi trong vòng đời postback của `view-state` khi transition xử lý event, trừ khi validation bị tắt cho transition đó.
+1. The `view-state` must declare `model`, for example `model="booking"`.
+2. The model expression must point to an object accessible in flow scope, such as `flowScope.booking`.
+3. The model must define a **public** method matching the state ID convention.
+4. The standard model-method signature returns `void` and takes one `ValidationContext` parameter.
+5. Validation runs during the `view-state` postback lifecycle when a transition processes an event, unless validation is disabled for that transition.
 
-Phương thức không cần được gọi bằng `<evaluate>` trong XML. Cơ chế nhận diện theo tên là một **quy ước tự động** của Web Flow.
+The method does not need to be called with `<evaluate>` in XML. Name-based discovery is an **automatic convention** of Web Flow.
 
-## 3. Chữ ký phương thức validate trên model
+## 3. Signature of the validate method on the model
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```java
 import java.time.LocalDate;
@@ -117,7 +117,7 @@ public class Booking {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("checkinDate")
-                    .defaultText("Vui lòng chọn ngày nhận phòng")
+                    .defaultText("Please select a check-in date")
                     .build());
         }
 
@@ -125,24 +125,24 @@ public class Booking {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("checkoutDate")
-                    .defaultText("Vui lòng chọn ngày trả phòng")
+                    .defaultText("Please select a check-out date")
                     .build());
         }
     }
 }
 ```
 
-Ở đây:
+Here:
 
-- `Booking` là model object mà view-state đang chỉnh sửa.
-- `ValidationContext` được Web Flow truyền vào khi gọi phương thức.
-- `context.getMessageContext()` lấy nơi ghi các thông báo validation.
-- `.error()` tạo thông báo lỗi.
-- `.source("checkinDate")` gắn lỗi với thuộc tính model tương ứng để view có thể hiển thị gần trường nhập.
-- `.defaultText(...)` cung cấp nội dung mặc định nếu không dùng message code.
-- `.build()` tạo message được thêm vào `MessageContext`.
+- `Booking` is the model object edited by the `view-state`.
+- `ValidationContext` is passed by Web Flow when invoking the method.
+- `context.getMessageContext()` retrieves the destination for validation messages.
+- `.error()` creates an error message.
+- `.source("checkinDate")` attaches the error to the matching model property so the view can display it near the input field.
+- `.defaultText(...)` provides default text when not using a message code.
+- `.build()` creates the message added to `MessageContext`.
 
-Các import trong ví dụ dùng API Spring Web Flow 3.x:
+The imports in this example use Spring Web Flow 3.x APIs:
 
 ```java
 org.springframework.binding.validation.ValidationContext
@@ -150,11 +150,11 @@ org.springframework.binding.message.MessageContext
 org.springframework.binding.message.MessageBuilder
 ```
 
-Không nhầm `ValidationContext` với `jakarta.validation.Validator` hoặc `org.springframework.validation.Errors`. Chúng thuộc các cơ chế validation khác nhau, dù có thể được tích hợp trong cùng một ứng dụng.
+Do not confuse `ValidationContext` with `jakarta.validation.Validator` or `org.springframework.validation.Errors`. They belong to different validation mechanisms, even though they can coexist in the same application.
 
-## 4. Ví dụ đầy đủ: kiểm tra ngày nhận và ngày trả phòng
+## 4. Complete example: validating check-in and check-out dates
 
-### 4.1. Model có phương thức theo ID state
+### 4.1. Model with a state-ID method
 
 ```java
 import java.io.Serializable;
@@ -194,13 +194,13 @@ public class Booking implements Serializable {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("checkinDate")
-                    .defaultText("Ngày nhận phòng là bắt buộc")
+                    .defaultText("Check-in date is required")
                     .build());
         } else if (!checkinDate.isAfter(today)) {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("checkinDate")
-                    .defaultText("Ngày nhận phòng phải sau ngày hiện tại")
+                    .defaultText("Check-in date must be after today")
                     .build());
         }
 
@@ -208,25 +208,25 @@ public class Booking implements Serializable {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("checkoutDate")
-                    .defaultText("Ngày trả phòng là bắt buộc")
+                    .defaultText("Check-out date is required")
                     .build());
         } else if (checkinDate != null
                 && !checkoutDate.isAfter(checkinDate)) {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("checkoutDate")
-                    .defaultText("Ngày trả phòng phải sau ngày nhận phòng")
+                    .defaultText("Check-out date must be after check-in date")
                     .build());
         }
     }
 }
 ```
 
-Các phép kiểm tra được viết có xét `null`, vì người dùng có thể gửi form thiếu trường. Không gọi `checkinDate.isBefore(...)` trước khi kiểm tra ngày nhận phòng có tồn tại; nếu không, validation có thể ném `NullPointerException` thay vì tạo thông báo dễ hiểu.
+Checks explicitly guard against `null`, because users can submit a form with missing fields. Do not call `checkinDate.isBefore(...)` before checking whether `checkinDate` is present; otherwise validation may throw a `NullPointerException` instead of producing a clear message.
 
-Quy tắc dùng `LocalDate.now()` chỉ là ví dụ đơn giản. Trong hệ thống thật, hãy cân nhắc múi giờ nghiệp vụ, ngày hiện tại theo khách sạn, ngày đóng bán và chính sách nhận/trả phòng. Những điều kiện phụ thuộc database hoặc chính sách động có thể cần một validator/service riêng.
+Using `LocalDate.now()` is just a simple example. In a real system, consider business time zones, the hotel's local date, cutoff times, and check-in/check-out policies. Rules depending on databases or dynamic policies may belong in a dedicated validator or service.
 
-### 4.2. Flow XML kích hoạt phương thức tự động
+### 4.2. Flow XML triggering the method automatically
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -274,25 +274,25 @@ Quy tắc dùng `LocalDate.now()` chỉ là ví dụ đơn giản. Trong hệ th
 </flow>
 ```
 
-`bookingDraftFactory` và `bookingService` là Spring bean do ứng dụng cung cấp; `booking/ details`, `booking/guest` và `booking/review` là view logic cần được resolver cấu hình. Đoạn XML tập trung minh họa model binding và validation; flow thực tế cần bổ sung validator cho thông tin khách, nhánh lỗi lưu và kiểm tra nghiệp vụ trước khi xác nhận.
+`bookingDraftFactory` and `bookingService` are application-provided Spring beans; `booking/ details`, `booking/guest`, and `booking/review` are logical views configured in the resolver. The XML focuses on model binding and validation; a real flow needs guest-detail validation, save-error branches, and business checks before confirming.
 
-Khi event `proceed` xảy ra tại `enterBookingDetails`, Web Flow:
+When the `proceed` event occurs at `enterBookingDetails`, Web Flow:
 
-1. Lấy dữ liệu form và bind vào `booking`.
-2. Chuyển đổi kiểu dữ liệu theo cấu hình conversion service.
-3. Gọi `validateEnterBookingDetails(ValidationContext)` nếu validation được bật.
-4. Nếu không có lỗi validation, tiếp tục transition tới `enterGuestDetails`.
-5. Nếu có lỗi, giữ flow ở state hiện tại và render lại view để người dùng sửa.
+1. Extracts form parameters and binds them into `booking`.
+2. Converts data types using the configured conversion service.
+3. Calls `validateEnterBookingDetails(ValidationContext)` if validation is enabled.
+4. If no validation errors exist, proceeds with the transition to `enterGuestDetails`.
+5. If errors exist, keeps the flow on the current state and re-renders the view so the user can fix them.
 
-Không có dòng XML nào gọi trực tiếp `booking.validateEnterBookingDetails(...)`: Web Flow tìm phương thức dựa trên **ID `enterBookingDetails` và model `booking`**.
+No line of XML directly calls `booking.validateEnterBookingDetails(...)`: Web Flow resolves the method from **the ID `enterBookingDetails` and the model `booking`**.
 
-### 4.3. Tách validation cho từng bước
+### 4.3. Splitting validation per step
 
-Model có thể có nhiều phương thức:
+A model can have multiple methods:
 
 ```java
 public void validateEnterBookingDetails(ValidationContext context) {
-    // Kiểm tra checkinDate và checkoutDate.
+    // Check checkinDate and checkoutDate.
 }
 
 public void validateEnterGuestDetails(ValidationContext context) {
@@ -302,7 +302,7 @@ public void validateEnterGuestDetails(ValidationContext context) {
         messages.addMessage(new MessageBuilder()
                 .error()
                 .source("guestName")
-                .defaultText("Vui lòng nhập tên người lưu trú")
+                .defaultText("Please enter guest name")
                 .build());
     }
 
@@ -310,53 +310,53 @@ public void validateEnterGuestDetails(ValidationContext context) {
         messages.addMessage(new MessageBuilder()
                 .error()
                 .source("guestEmail")
-                .defaultText("Địa chỉ email không hợp lệ")
+                .defaultText("Invalid email address")
                 .build());
     }
 }
 ```
 
-Hai phương thức trên là phần bổ sung cho cùng model; `guestName`, `guestEmail` và `isValidEmail(...)` cần được khai báo/triển khai trong class. Khi state `enterGuestDetails` xử lý event, Web Flow tìm `validateEnterGuestDetails(...)`, không gọi phương thức của bước ngày phòng.
+These two methods belong to the same model; `guestName`, `guestEmail`, and `isValidEmail(...)` must be declared/implemented on the class. When the `enterGuestDetails` state processes an event, Web Flow looks for `validateEnterGuestDetails(...)` and does not call the date-step method.
 
-Điều này hữu ích khi một model được chỉnh sửa qua nhiều view-state: mỗi phương thức chỉ kiểm tra phần dữ liệu cần hợp lệ để đi tiếp từ bước đó.
+This is helpful when one model is edited across several view-states: each method validates only the data that must be valid to move past that step.
 
-## 5. Validation chạy vào thời điểm nào?
+## 5. When does validation run?
 
-Với `view-state` có khai báo `model`, Web Flow thực hiện binding và validation trong **vòng đời postback** khi nhận event từ view.
+For a `view-state` declaring `model`, Web Flow performs binding and validation during the **postback lifecycle** when receiving an event from the view.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant W as Spring Web Flow
     participant M as Model
     B->>W: POST event proceed + form fields
-    W->>M: Bind dữ liệu request
+    W->>M: Bind request data
     W->>M: validateEnterBookingDetails(context)
-    M-->>W: Ghi lỗi vào MessageContext (nếu có)
-    alt Không có lỗi
-        W->>W: Chọn transition proceed
-        W-->>B: Render view-state kế tiếp
-    else Có lỗi
-        W->>W: Giữ state hiện tại
-        W-->>B: Render lại form cùng thông báo
+    M-->>W: Record errors in MessageContext (if any)
+    alt No errors
+        W->>W: Execute proceed transition
+        W-->>B: Render next view-state
+    else Has errors
+        W->>W: Stay in current state
+        W-->>B: Re-render form with messages
     end
 ```
 
-### Binding diễn ra trước validation
+### Binding happens before validation
 
-Đây là thứ tự rất quan trọng:
+This ordering is crucial:
 
-| Giai đoạn | Ví dụ | Loại lỗi |
+| Stage | Example | Error type |
 | --- | --- | --- |
-| Binding | Chuỗi `"abc"` được gửi vào thuộc tính `LocalDate checkinDate` | Lỗi chuyển kiểu (`typeMismatch`) |
-| Validation theo model | Ngày đã chuyển thành `LocalDate` nhưng nằm trong quá khứ | Lỗi quy tắc dữ liệu |
-| Transition | Chọn state đích sau khi binding và validation hợp lệ | Điều hướng flow |
+| Binding | String `"abc"` submitted for `LocalDate checkinDate` | Type conversion error (`typeMismatch`) |
+| Model validation | Date converted to `LocalDate` but lies in the past | Data rule error |
+| Transition | Select target state after valid binding and validation | Flow navigation |
 
-Nếu conversion thất bại, không nên kỳ vọng phương thức validate có thể “sửa” chuỗi đầu vào không chuyển được. Web Flow có thể tạo thông báo binding riêng, render lại view và không thực hiện transition.
+If conversion fails, do not expect the `validate` method to "fix" an unparseable input string. Web Flow generates its own binding message, re-renders the view, and skips the transition.
 
-### Validation chỉ có khi model được gắn với view-state
+### Validation runs only when a model is attached to the view-state
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="enterBookingDetails" model="booking">
@@ -364,32 +364,32 @@ Ví dụ:
 </view-state>
 ```
 
-`model="booking"` là điểm nối để Web Flow biết object cần bind và validate. Nếu view-state chỉ hiển thị dữ liệu mà không khai báo model, đừng mặc định phương thức `validateEnterBookingDetails(...)` trên một object bất kỳ sẽ được gọi.
+`model="booking"` is the link telling Web Flow which object to bind and validate. If a `view-state` only displays data without declaring `model`, do not assume `validateEnterBookingDetails(...)` on an arbitrary object will be called.
 
-## 6. Dùng `ValidationContext` để tạo thông báo
+## 6. Using `ValidationContext` to create messages
 
-`ValidationContext` cung cấp `MessageContext` để thêm lỗi và thông tin về event/người dùng hiện tại.
+`ValidationContext` exposes `MessageContext` for adding errors along with info about the current event/user.
 
-| Phương thức | Công dụng |
+| Method | Purpose |
 | --- | --- |
-| `getMessageContext()` | Lấy nơi ghi error, warning và info message |
-| `getUserEvent()` | Lấy event người dùng vừa gửi, ví dụ `proceed` hoặc `saveDraft` |
-| `getUserPrincipal()` | Lấy `Principal` của người dùng hiện tại nếu có |
-| `getUserValue("property")` | Đọc giá trị người dùng gửi cho thuộc tính đã bind |
+| `getMessageContext()` | Retrieves where error, warning, and info messages are recorded |
+| `getUserEvent()` | Gets the event just submitted by the user, e.g. `proceed` or `saveDraft` |
+| `getUserPrincipal()` | Gets the current user's `Principal` if available |
+| `getUserValue("property")` | Reads the raw user-submitted value for a bound property |
 
-### 6.1. Gắn lỗi vào một field
+### 6.1. Attaching an error to a field
 
 ```java
 messages.addMessage(new MessageBuilder()
         .error()
         .source("guestEmail")
-        .defaultText("Email không đúng định dạng")
+        .defaultText("Invalid email format")
         .build());
 ```
 
-`source("guestEmail")` phải khớp tên thuộc tính của model để view có thể gắn thông báo với trường tương ứng.
+`source("guestEmail")` must match the model property name so the view can bind the message to the right input field.
 
-### 6.2. Dùng message code để hỗ trợ đa ngôn ngữ
+### 6.2. Using message codes for multilingual support
 
 ```java
 messages.addMessage(new MessageBuilder()
@@ -399,55 +399,55 @@ messages.addMessage(new MessageBuilder()
         .build());
 ```
 
-Trong message bundle, ví dụ:
+In a message bundle, for example:
 
 ```properties
-booking.checkin.notFuture=Ngày nhận phòng phải sau ngày hiện tại
-booking.checkout.afterCheckin=Ngày trả phòng phải sau ngày nhận phòng
+booking.checkin.notFuture=Check-in date must be after today
+booking.checkout.afterCheckin=Check-out date must be after check-in date
 ```
 
-`MessageSource` của Spring được dùng để phân giải mã thông báo theo locale. Có thể cung cấp `defaultText(...)` làm nội dung dự phòng khi phù hợp.
+Spring's `MessageSource` resolves message codes by locale. You can provide `defaultText(...)` as fallback text when appropriate.
 
-### 6.3. Lỗi cấp field và lỗi chung
+### 6.3. Field errors and general errors
 
-Lỗi cấp field nên có `source` là tên thuộc tính. Với lỗi liên quan nhiều trường, ví dụ “ngày trả phòng phải sau ngày nhận phòng”, có thể gắn lỗi vào trường `checkoutDate` vì người dùng cần sửa trường đó. Nếu thông báo không thuộc một field cụ thể, có thể thêm message không chỉ định source:
+Field-level errors should set `source` to the property name. For multi-field rules, such as "check-out date must be after check-in date", you can attach the error to `checkoutDate` because the user needs to edit that field. If a message does not belong to a specific field, add it without specifying a source:
 
 ```java
 messages.addMessage(new MessageBuilder()
         .error()
-        .defaultText("Thông tin đặt phòng chưa hợp lệ")
+        .defaultText("Booking information is invalid")
         .build());
 ```
 
-View phải hiển thị cả thông báo chung và lỗi theo trường. Việc ghi message vào `MessageContext` không tự bảo đảm template sẽ hiển thị nếu giao diện không có vùng thông báo tương ứng.
+The view must render both general messages and field-level errors. Writing a message to `MessageContext` does not guarantee the template will display it if the UI lacks the corresponding message area.
 
-## 7. Dùng event hiện tại để điều chỉnh validation
+## 7. Using the current event to tailor validation
 
-`ValidationContext` cung cấp `getUserEvent()`. Có thể dùng để biết người dùng vừa nhấn nút nào:
+`ValidationContext` provides `getUserEvent()`. You can use it to see which button the user clicked:
 
 ```java
 public void validateEnterBookingDetails(ValidationContext context) {
     String event = context.getUserEvent();
 
     if ("saveDraft".equals(event)) {
-        // Chỉ kiểm tra tối thiểu cần thiết để lưu bản nháp.
+        // Perform only minimal checks needed to save a draft.
         return;
     }
 
-    // Với proceed/confirm, kiểm tra đầy đủ điều kiện của bước.
+    // For proceed/confirm, validate all rules for this step.
     validateDates(context.getMessageContext());
 }
 ```
 
-Ví dụ này giả định flow có event `saveDraft`. Nếu yêu cầu của từng event khác nhau, cần xác định rõ quy tắc nào là bắt buộc và dữ liệu nào có thể để trống. Không nên bỏ qua validation chỉ vì event đến từ một nút có tên “Save”.
+This example assumes the flow has a `saveDraft` event. When requirements differ per event, define clearly which rules are mandatory and which fields may stay blank. Never skip validation just because an event came from a button labeled "Save".
 
-Thông thường, nếu event không cần bind hoặc validate dữ liệu hiện tại, hãy khai báo rõ ở transition thay vì dựa vào nhánh điều kiện bên trong model.
+Usually, if an event should not bind or validate current input, declare that explicitly on the transition instead of relying on conditionals inside the model.
 
-## 8. Bỏ qua validation: `validate="false"` khác `bind="false"`
+## 8. Skipping validation: `validate="false"` vs `bind="false"`
 
-Spring Web Flow cho phép điều chỉnh binding/validation theo từng transition.
+Spring Web Flow lets you control binding/validation per transition.
 
-### `validate="false"`: vẫn bind, bỏ qua model validation
+### `validate="false"`: still binds, skips model validation
 
 ```xml
 <view-state id="enterBookingDetails" model="booking">
@@ -458,9 +458,9 @@ Spring Web Flow cho phép điều chỉnh binding/validation theo từng transit
 </view-state>
 ```
 
-Với event `back`, dữ liệu form vẫn được bind vào model, nhưng các bước model validation được bỏ qua. Cách này hữu ích khi người dùng muốn quay lại bước trước dù dữ liệu của bước hiện tại chưa hoàn chỉnh.
+For the `back` event, form data is still bound into the model, while model validation steps are skipped. This helps when users go back even though the current step's data is incomplete.
 
-### `bind="false"`: bỏ cả binding và validation
+### `bind="false"`: skips both binding and validation
 
 ```xml
 <view-state id="enterBookingDetails" model="booking">
@@ -470,27 +470,27 @@ Với event `back`, dữ liệu form vẫn được bind vào model, nhưng các
 </view-state>
 ```
 
-Khi hủy, thường không cần đưa những giá trị đang nhập dở vào model. `bind="false"` ngăn việc binding và validation trên transition đó.
+When cancelling, you usually do not want half-entered values pushed into the model. `bind="false"` prevents both binding and validation on that transition.
 
-| Cấu hình | Binding | Validation |
+| Setting | Binding | Validation |
 | --- | --- | --- |
-| Mặc định | Có | Có |
-| `validate="false"` | Có | Không |
-| `bind="false"` | Không | Không |
+| Default | Yes | Yes |
+| `validate="false"` | Yes | No |
+| `bind="false"` | No | No |
 
-Chọn theo ý nghĩa thao tác:
+Choose according to user intent:
 
-- **Next/Proceed:** thường cần bind và validate.
-- **Back:** có thể cần giữ giá trị người dùng vừa nhập nhưng không bắt buộc hoàn tất mọi trường; cân nhắc `validate="false"`.
-- **Cancel:** thường không cần cập nhật model; cân nhắc `bind="false"`.
+- **Next/Proceed:** usually needs both binding and validation.
+- **Back:** may want to preserve what the user just typed without forcing all fields to pass; consider `validate="false"`.
+- **Cancel:** usually does not need to update the model; consider `bind="false"`.
 
-Không tắt validation trên event `proceed` hoặc `confirm` chỉ để tránh hiển thị lỗi. Các quy tắc quan trọng vẫn phải được kiểm tra trước khi thực hiện nghiệp vụ.
+Do not disable validation on `proceed` or `confirm` just to avoid showing errors. Critical rules must still be verified before executing business logic.
 
-## 9. Chỉ cho phép bind những thuộc tính cần thiết
+## 9. Allow binding only the necessary properties
 
-Nếu không khai báo `<binder>`, theo mặc định mọi public property phù hợp của model có thể đủ điều kiện để nhận dữ liệu từ view. Điều này có thể tạo rủi ro **mass assignment**: người dùng tự gửi thêm trường mà giao diện không hiển thị.
+Without `<binder>`, by default any matching public property on the model may be eligible to receive data from the view. That creates a **mass assignment** risk: users can submit extra fields not shown in the UI.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="enterBookingDetails"
@@ -503,36 +503,36 @@ Ví dụ:
 </view-state>
 ```
 
-Chỉ hai thuộc tính được khai báo mới được bind từ form ở view-state này. Những field như `bookingId`, `customerId`, `approved`, `price` hoặc `status` cần được kiểm soát bởi server/service, không nên mở cho client tự ghi.
+Only the two declared properties are bound from the form in this view-state. Fields such as `bookingId`, `customerId`, `approved`, `price`, or `status` must be controlled by the server/service and never left open for clients to overwrite.
 
-Validation method chỉ kiểm tra dữ liệu; **nó không phải hàng rào phân quyền cho binding**. Hãy kết hợp binder whitelist, DTO/model phù hợp và kiểm tra quyền trong service nghiệp vụ.
+A validation method only checks data; **it is not an authorization barrier for binding**. Combine a binder whitelist, an appropriate DTO/model, and authorization checks in the business service.
 
-## 10. Phân biệt model validate method, external Validator và Bean Validation
+## 10. Comparing model validate methods, external Validators, and Bean Validation
 
-Spring Web Flow hỗ trợ nhiều cách validation. Chúng có thể phối hợp, nhưng mỗi cách có vai trò khác nhau.
+Spring Web Flow supports several validation approaches. They can work together, each with a distinct role.
 
-| Cách làm | Vị trí logic | Cách nhận diện | Khi phù hợp |
+| Approach | Where logic lives | How it is discovered | When appropriate |
 | --- | --- | --- | --- |
-| **Model validate method** | Trực tiếp trên model object | `validate${state}(ValidationContext)` | Quy tắc gắn chặt với model và bước chỉnh sửa |
-| **External Validator** | Spring bean riêng | Bean tên `${model}Validator`, có `validate${state}(Model, ValidationContext)` | Muốn tách model khỏi logic validation hoặc dùng dependency |
-| **JSR-303/Jakarta Bean Validation** | Annotation trên thuộc tính/class | `@NotNull`, `@Email`, `@Size`, custom constraint | Quy tắc khai báo, tái sử dụng giữa nhiều tầng |
-| **Spring `Validator`** | Bean thực thi `org.springframework.validation.Validator` | `supports(...)` và `validate(..., Errors)` | Tích hợp validator Spring hiện có |
+| **Model validate method** | Directly on the model object | `validate${state}(ValidationContext)` | Rules tightly coupled to the model and edit step |
+| **External Validator** | Separate Spring bean | Bean named `${model}Validator` with `validate${state}(Model, ValidationContext)` | Separating model from validation logic or injecting dependencies |
+| **JSR-303/Jakarta Bean Validation** | Annotations on properties/classes | `@NotNull`, `@Email`, `@Size`, custom constraints | Declarative rules reused across layers |
+| **Spring `Validator`** | Bean implementing `org.springframework.validation.Validator` | `supports(...)` and `validate(..., Errors)` | Integrating existing Spring validators |
 
 ### 10.1. Model validate method
 
 ```java
 public class Booking {
     public void validateEnterBookingDetails(ValidationContext context) {
-        // Web Flow tìm phương thức theo state ID trên chính model.
+        // Web Flow finds the method by state ID directly on the model.
     }
 }
 ```
 
-Không cần đăng ký `Booking` như validator bean chỉ để sử dụng quy ước này; object đang được dùng làm model là nơi Web Flow tìm phương thức.
+You do not need to register `Booking` as a validator bean just to use this convention; the object used as the model is where Web Flow searches for the method.
 
 ### 10.2. External Validator bean
 
-Nếu muốn đặt logic validation ngoài model, có thể tạo bean theo tên `${model}Validator`. Với `model="booking"`, bean convention có tên `bookingValidator`:
+If you prefer keeping validation logic outside the model, create a bean named `${model}Validator`. With `model="booking"`, the convention name is `bookingValidator`:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -555,34 +555,34 @@ public class BookingValidator {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("checkoutDate")
-                    .defaultText("Ngày trả phòng phải sau ngày nhận phòng")
+                    .defaultText("Check-out date must be after check-in date")
                     .build());
         }
     }
 }
 ```
 
-Web Flow tự phát hiện validator bean theo quy ước tên. Phương thức external validator nhận thêm tham số model trước `ValidationContext`, khác với phương thức nằm trực tiếp trên model.
+Web Flow automatically discovers the validator bean by naming convention. An external validator method takes the model as a parameter before `ValidationContext`, unlike a method directly on the model.
 
-External validator cũng có thể nhận `org.springframework.validation.Errors` khi cần tích hợp Spring Validator hiện có.
+An external validator can also accept `org.springframework.validation.Errors` when integrating existing Spring Validators.
 
-### 10.3. Phương thức `validate(...)` mặc định trong external Validator
+### 10.3. Default `validate(...)` method in an external Validator
 
-Một external validator có thể định nghĩa:
+An external validator can define:
 
 ```java
 public void validate(Booking booking, ValidationContext context) {
-    // Quy tắc chung chạy mỗi khi model Booking được validate.
+    // Common rules running every time the Booking model is validated.
 }
 ```
 
-Phương thức mặc định `validate(...)` không gắn với một state cụ thể. Nếu cùng bean có cả phương thức state-specific và `validate(...)`, Web Flow gọi phương thức state-specific trước, rồi gọi phương thức mặc định.
+The default `validate(...)` method is not tied to a single state. If the same bean defines both a state-specific method and `validate(...)`, Web Flow calls the state-specific method first, then the default method.
 
-Điều này hữu ích cho các quy tắc chung, nhưng tránh lặp cùng một điều kiện ở cả hai nơi để không tạo nhiều thông báo giống nhau.
+This is useful for shared rules, but avoid repeating the same check in both places so duplicate messages are not produced.
 
 ### 10.4. Bean Validation (Jakarta Validation)
 
-Có thể khai báo quy tắc trên model:
+Rules can be declared on the model:
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -602,16 +602,16 @@ public class GuestDetails {
     @NotNull
     private Long sessionId;
 
-    // Getter/setter
+    // Getters/setters
 }
 ```
 
-Để Web Flow sử dụng `LocalValidatorFactoryBean`, cấu hình `flow-builder-services`:
+To make Web Flow use `LocalValidatorFactoryBean`, configure `flow-builder-services`:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
                        flow-builder-services="flowBuilderServices">
-    <!-- Đăng ký các flow location của ứng dụng -->
+    <!-- Register application flow locations -->
 </webflow:flow-registry>
 
 <webflow:flow-builder-services id="flowBuilderServices"
@@ -621,9 +621,9 @@ public class GuestDetails {
       class="org.springframework.validation.beanvalidation.LocalValidatorFactoryBean" />
 ```
 
-Khi được cấu hình, validator được áp dụng cho model sau data binding. Bean Validation **không loại trừ** validation theo quy ước của Web Flow; các cơ chế có thể cùng tham gia. Với form nhiều bước, validation groups và `validation-hints` có thể giới hạn nhóm constraint phù hợp cho từng bước.
+Once configured, the validator runs on the model after data binding. Bean Validation **does not exclude** Web Flow convention validation; both mechanisms can participate. In multi-step forms, validation groups and `validation-hints` restrict which constraint groups run at each step.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="enterGuestDetails"
@@ -633,29 +633,29 @@ Ví dụ:
 </view-state>
 ```
 
-`GuestStep` cần là validation group được định nghĩa trong model hoặc được phân giải qua `ValidationHintResolver`. Đừng chỉ ghi tên group trong XML mà quên định nghĩa/configure group tương ứng.
+`GuestStep` must be a validation group defined on the model or resolved via `ValidationHintResolver`. Do not write a group name in XML and forget to define/configure the corresponding group.
 
-## 11. Chọn nơi đặt quy tắc để model không phình to
+## 11. Deciding where to place rules so the model does not bloat
 
-Quy ước validate trên model rất tiện, nhưng không có nghĩa mọi quy tắc nghiệp vụ nên được đặt trong class model.
+Model validation by convention is handy, but that does not mean every business rule belongs inside the model class.
 
-| Loại quy tắc | Nơi nên cân nhắc |
+| Rule type | Recommended placement |
 | --- | --- |
-| Trường bắt buộc, độ dài, định dạng email | Bean Validation hoặc model validator |
-| Ngày trả phòng sau ngày nhận phòng | Model validate method hoặc validator theo state |
-| Nhiều field phải nhất quán với nhau trong form | Model validate method hoặc external validator |
-| Kiểm tra mã đặt chỗ đã tồn tại trong database | Service/validator có dependency, tùy cách tổ chức |
-| Kiểm tra quyền người dùng với một bản ghi | Security/policy service ở server |
-| Còn phòng tại thời điểm Confirm | Service giao dịch và cơ chế đồng thời ở database |
-| Ghi booking, gửi thanh toán | Service nghiệp vụ có transaction/idempotency |
+| Required fields, length, email format | Bean Validation or model validator |
+| Check-out date after check-in date | Model validate method or state-based validator |
+| Cross-field consistency within the form | Model validate method or external validator |
+| Checking if reservation code exists in database | Service/validator with injected dependency, per architecture |
+| Checking user permission on a record | Server-side security/policy service |
+| Room availability at Confirm time | Transactional service and database concurrency control |
+| Persisting booking, sending payment | Business service with transaction/idempotency |
 
-Validation của form thường hướng tới **phản hồi sớm cho người dùng**. Nó không thay thế kiểm tra cuối cùng khi service thực hiện hành động quan trọng. Ví dụ phòng có thể còn khi người dùng mở form nhưng đã được người khác đặt trước lúc Confirm; chỉ service ghi mới có thể quyết định đặt thành công.
+Form validation aims to give **early feedback to the user**. It does not replace final verification when a service performs a critical action. For instance, a room might be available when the user opens the form yet booked by someone else before Confirm; only the write service can determine whether booking succeeds.
 
-Nếu model là DTO trong `flowScope`, model validate method nên tập trung vào dữ liệu form. Tránh đưa `EntityManager`, connection, service ghi hoặc side effect vào DTO chỉ để thuận tiện gọi từ validation.
+If the model is a DTO in `flowScope`, model validate methods should focus on form data. Avoid placing an `EntityManager`, connection, write service, or side effects inside the DTO just for convenience from validation.
 
-## 12. Các lỗi thường gặp
+## 12. Common mistakes
 
-### 12.1. Sai tên phương thức
+### 12.1. Wrong method name
 
 XML:
 
@@ -663,7 +663,7 @@ XML:
 <view-state id="enterGuestDetails" model="booking">
 ```
 
-Nhưng Java lại viết:
+Yet Java defines:
 
 ```java
 public void validateGuestDetails(ValidationContext context) {
@@ -671,7 +671,7 @@ public void validateGuestDetails(ValidationContext context) {
 }
 ```
 
-Tên này không theo convention của state. Hãy đổi thành:
+This name does not follow the state convention. Rename it to:
 
 ```java
 public void validateEnterGuestDetails(ValidationContext context) {
@@ -679,11 +679,11 @@ public void validateEnterGuestDetails(ValidationContext context) {
 }
 ```
 
-### 12.2. Quên `model` trong view-state
+### 12.2. Forgetting `model` in view-state
 
-Nếu state không khai báo `model="booking"`, Web Flow không biết model nào cần bind/validate. Kiểm tra cả model expression và scope mà object đang nằm trong đó.
+If the state does not declare `model="booking"`, Web Flow does not know which model to bind/validate. Verify both the model expression and the scope containing the object.
 
-### 12.3. Nhầm chữ ký model method với external validator
+### 12.3. Confusing model method signature with external validator
 
 Model method:
 
@@ -697,66 +697,66 @@ External bean:
 validateEnterGuestDetails(Booking booking, ValidationContext context)
 ```
 
-Không trộn hai chữ ký với nhau. Với external validator, bean còn phải được đăng ký đúng tên theo model expression.
+Do not mix the two signatures. With an external validator, the bean must also be registered under the name matching the model expression.
 
-### 12.4. Dùng `getMessages()` thay cho API hiện tại
+### 12.4. Using `getMessages()` instead of the current API
 
-Với API Spring Web Flow 3.x, lấy message context bằng:
+With Spring Web Flow 3.x APIs, get the message context using:
 
 ```java
 MessageContext messages = context.getMessageContext();
 ```
 
-Đừng sao chép ví dụ từ phiên bản cũ hoặc tài liệu không cùng phiên bản mà không kiểm tra import/chữ ký API.
+Do not copy snippets from older versions or mismatched documentation without checking imports and API signatures.
 
-### 12.5. Ném exception khi dữ liệu trống
+### 12.5. Throwing exceptions on empty data
 
-Validation cần xử lý `null` trước khi gọi method trên giá trị. Nếu không, người dùng có thể nhận lỗi server thay vì message gắn với field.
+Validation must check for `null` before calling methods on values. Otherwise users may hit a server error instead of a field-attached message.
 
-### 12.6. Message có `source` không khớp tên property
+### 12.6. Message `source` does not match property name
 
-Nếu model là `guestEmail` nhưng message dùng `source("email")`, view có thể không gắn lỗi đúng trường. Hãy dùng chính xác tên thuộc tính model mà form bind.
+If the model property is `guestEmail` while the message uses `source("email")`, the view may fail to attach the error to the field. Use the exact model property name bound by the form.
 
-### 12.7. Chuyển kiểu thất bại rồi mong validation method xử lý
+### 12.7. Expecting validation method to handle conversion failures
 
-Nếu chuỗi ngày không thể chuyển thành `LocalDate`, lỗi xuất hiện ở binding/conversion trước model validation. Hãy cấu hình formatter/converter và message code phù hợp; không dùng validation method để phân tích lại một kiểu dữ liệu đã không bind được.
+If a date string cannot parse into `LocalDate`, the error occurs during binding/conversion before model validation. Configure appropriate formatters/converters and message codes; do not use a validation method to re-parse an unbound data type.
 
-### 12.8. Bỏ qua validation trên mọi transition
+### 12.8. Skipping validation on every transition
 
-`validate="false"` có thể hữu ích cho Back, nhưng nếu đặt trên Proceed/Confirm, flow có thể đi tiếp với model chưa thỏa điều kiện. Chỉ tắt validation khi event có ý nghĩa rõ ràng và dữ liệu được xử lý an toàn ở bước sau.
+`validate="false"` is useful for Back, yet placing it on Proceed/Confirm allows the flow to advance with an invalid model. Disable validation only when the event clearly warrants it and subsequent steps handle data safely.
 
-### 12.9. Binder cho phép cập nhật quá nhiều field
+### 12.9. Binder allowing updates to too many fields
 
-Nếu không giới hạn binder, public property ngoài ý muốn có thể được bind. Khai báo `<binder>` cho các field được phép sửa và kiểm tra quyền tại service.
+Without restricting the binder, unintended public properties can be bound. Declare `<binder>` for allowed editable fields and verify permissions in the service.
 
-### 12.10. Validation truy cập database hoặc gây tác dụng phụ
+### 12.10. Validation accessing the database or causing side effects
 
-Validation có thể chạy nhiều lần khi người dùng gửi lại form. Không tạo booking, trừ tồn kho, gửi email hay ghi audit nghiệp vụ không thể lặp trong method validate. Với quy tắc phụ thuộc trạng thái database, dùng truy vấn đọc phù hợp và vẫn kiểm tra lại trong transaction ghi.
+Validation may run repeatedly as the user resubmits a form. Never create bookings, deduct inventory, send emails, or write non-repeatable business audit records inside a validate method. For database-dependent checks, use appropriate read queries and still recheck inside the write transaction.
 
-## 13. Kiểm thử phương thức validate theo state
+## 13. Testing state-named validate methods
 
-Đừng chỉ kiểm tra method Java chạy khi gọi thủ công. Cần xác nhận **Web Flow tự gọi đúng method** theo state ID và model được khai báo.
+Do not test only calling the Java method manually. Confirm **Web Flow automatically calls the right method** for the declared state ID and model.
 
-| Kịch bản | Event | Kết quả mong đợi |
+| Scenario | Event | Expected outcome |
 | --- | --- | --- |
-| Ngày nhận/trả phòng hợp lệ | `proceed` tại `enterBookingDetails` | Validation không thêm error; flow đi tới state kế tiếp |
-| Ngày nhận phòng trong quá khứ | `proceed` | Có lỗi gắn với `checkinDate`; vẫn ở state hiện tại |
-| Ngày trả phòng trước ngày nhận | `proceed` | Có lỗi gắn với `checkoutDate`; không chuyển state |
-| Ngày bị bỏ trống | `proceed` | Có message required phù hợp |
-| Dữ liệu ngày sai định dạng | `proceed` | Binding/conversion báo lỗi; không giả định model method xử lý được |
-| Event `back` với `validate="false"` | `back` | Vẫn bind dữ liệu, bỏ qua model validation và chuyển về state trước |
-| Event `cancel` với `bind="false"` | `cancel` | Không bind và không validate dữ liệu dở dang |
-| State khác cùng model | `review` hoặc state khác | Phương thức validation được chọn theo ID state tương ứng |
-| External validator được cấu hình | Event postback | Bean đúng tên được phát hiện; method có đúng chữ ký |
-| Bean Validation được bật | Event postback | Constraint annotation được áp dụng sau binding |
-| User event khác nhau | `saveDraft`/`proceed` | `getUserEvent()` trả event hiện tại để áp dụng logic phù hợp |
+| Valid check-in/check-out dates | `proceed` at `enterBookingDetails` | Validation adds no errors; flow moves to next state |
+| Check-in date in the past | `proceed` | Error attached to `checkinDate`; stays in current state |
+| Check-out date before check-in date | `proceed` | Error attached to `checkoutDate`; no state change |
+| Date left blank | `proceed` | Appropriate required message present |
+| Malformed date string | `proceed` | Binding/conversion reports error; do not expect model method to handle it |
+| `back` event with `validate="false"` | `back` | Still binds data, skips model validation, returns to previous state |
+| `cancel` event with `bind="false"` | `cancel` | Neither binds nor validates incomplete input |
+| Another state sharing the model | `review` or another state | Validation method chosen for the matching state ID |
+| External validator configured | Postback event | Bean with matching name discovered; method signature matches |
+| Bean Validation enabled | Postback event | Constraint annotations applied after binding |
+| Different user events | `saveDraft`/`proceed` | `getUserEvent()` returns current event to apply proper logic |
 
-### Kiểm thử model method riêng
+### Testing the model method in isolation
 
-Có thể unit test quy tắc bằng cách mock `ValidationContext` và `MessageContext`:
+You can unit-test rules by mocking `ValidationContext` and `MessageContext`:
 
 ```java
-// Mã minh họa với Mockito; fixture và assertion tùy test framework.
+// Illustrative code with Mockito; fixtures and assertions depend on test framework.
 ValidationContext context = mock(ValidationContext.class);
 MessageContext messages = mock(MessageContext.class);
 
@@ -771,30 +771,30 @@ booking.validateEnterBookingDetails(context);
 verify(messages).addMessage(any());
 ```
 
-Đây là phác thảo test: cần import Mockito, tạo fixture phù hợp và kiểm tra cụ thể `source`/message code trong dự án. Có thể dùng `any()` với kiểu tham số được suy ra từ `addMessage(...)` nếu không muốn import kiểu message. Unit test này xác nhận **quy tắc của method**, nhưng chưa chứng minh Web Flow gọi nó tự động.
+This is a test outline: import Mockito, build proper fixtures, and assert exact `source`/message codes in your project. You can use `any()` with the parameter type inferred from `addMessage(...)` if you prefer not importing the message type. This unit test verifies **the method's rules**, not that Web Flow invokes it automatically.
 
-### Kiểm thử tích hợp flow
+### Flow integration testing
 
-Với test flow, hãy:
+In flow tests, make sure to:
 
-1. Khởi chạy flow và xác nhận state `enterBookingDetails`.
-2. Gửi event `proceed` với ngày hợp lệ; xác nhận state kế tiếp.
-3. Khởi động execution khác, gửi ngày sai; xác nhận flow vẫn ở `enterBookingDetails` và có message lỗi.
-4. Gửi event `back` với `validate="false"`; xác nhận transition xảy ra dù dữ liệu chưa đủ.
-5. Gửi event `cancel` với `bind="false"`; xác nhận dữ liệu form dở dang không bị bind trước khi kết thúc.
-6. Xác nhận state `enterGuestDetails` kích hoạt `validateEnterGuestDetails`, không gọi nhầm phương thức của state trước.
+1. Start the flow and assert the `enterBookingDetails` state.
+2. Send `proceed` with valid dates; assert transition to the next state.
+3. Start another execution and submit invalid dates; assert the flow stays on `enterBookingDetails` with an error message.
+4. Send `back` with `validate="false"`; assert the transition occurs even with incomplete data.
+5. Send `cancel` with `bind="false"`; assert incomplete form data is not bound before ending.
+6. Confirm `enterGuestDetails` triggers `validateEnterGuestDetails` rather than calling the previous state's method.
 
-Spring Web Flow cung cấp các tiện ích như `AbstractXmlFlowExecutionTests` để kiểm thử flow definition. API cụ thể phụ thuộc phiên bản và cấu hình test; ngoài việc assert state, hãy kiểm tra cả `MessageContext`/lỗi binding.
+Spring Web Flow provides utilities such as `AbstractXmlFlowExecutionTests` to test flow definitions. Specific APIs depend on version and test setup; beyond asserting states, verify `MessageContext`/binding errors as well.
 
-## 14. Bài tập thực hành
+## 14. Practice exercise
 
-Bạn đang xây dựng flow đăng ký khóa học:
+You are building a course enrollment flow:
 
 ```text
 enterStudentDetails → enterCourseDetails → reviewEnrollment
 ```
 
-Model `EnrollmentDraft` có:
+The `EnrollmentDraft` model has:
 
 ```text
 studentName
@@ -804,39 +804,39 @@ startDate
 endDate
 ```
 
-Yêu cầu:
+Requirements:
 
-1. `enterStudentDetails` kiểm tra `studentName` bắt buộc và `studentEmail` đúng định dạng.
-2. `enterCourseDetails` kiểm tra `courseId` tồn tại trong dữ liệu đã chọn, `startDate` không ở quá khứ và `endDate` sau `startDate`.
-3. Cả hai state dùng `model="enrollmentDraft"`.
-4. Khi quay lại bước trước, người dùng vẫn giữ được dữ liệu đã nhập dù chưa hoàn tất validation của bước hiện tại.
-5. Khi Confirm, service phải kiểm tra khóa học còn mở đăng ký và ghi enrollment trong transaction.
+1. `enterStudentDetails` validates that `studentName` is required and `studentEmail` is properly formatted.
+2. `enterCourseDetails` validates that `courseId` exists in the chosen data, `startDate` is not in the past, and `endDate` is after `startDate`.
+3. Both states use `model="enrollmentDraft"`.
+4. When going back to the previous step, users keep entered data even if the current step's validation is incomplete.
+5. On Confirm, the service must check that the course is still open for registration and save the enrollment in a transaction.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-- Viết `validateEnterStudentDetails(ValidationContext)` trên model.
-- Viết `validateEnterCourseDetails(ValidationContext)` trên model.
-- Khai báo hai view-state với `model` và binder chỉ cho phép các trường cần nhập.
-- Khai báo transition Back với `validate="false"` nếu vẫn muốn bind dữ liệu; dùng `bind="false"` nếu không muốn nhận thay đổi ở event đó.
-- Xác định những điều kiện nào thuộc validation form và điều kiện nào phải kiểm tra lại trong service lúc commit.
-- Viết test cho trường hợp email sai, ngày kết thúc sai và khóa học đóng đăng ký trước Confirm.
+- Write `validateEnterStudentDetails(ValidationContext)` on the model.
+- Write `validateEnterCourseDetails(ValidationContext)` on the model.
+- Declare both view-states with `model` and binders allowing only the needed input fields.
+- Declare the Back transition with `validate="false"` if you still want data bound; use `bind="false"` if changes should be ignored on that event.
+- Identify which conditions belong to form validation and which must be rechecked in the service at commit time.
+- Write tests for invalid email, invalid end date, and a course closing registration before Confirm.
 
-**Câu hỏi tự kiểm tra:** Nếu `enterCourseDetails` có ID đúng nhưng phương thức Java đặt tên `validateCourseDetails(...)`, Web Flow có tự gọi nó theo convention không? Vì sao kiểm tra “khóa học còn mở đăng ký” trong validate method vẫn chưa đủ để bảo đảm việc Confirm thành công?
+**Self-check question:** If `enterCourseDetails` has the right ID yet the Java method is named `validateCourseDetails(...)`, will Web Flow invoke it automatically by convention? Why is checking "course still open for registration" in a validate method still insufficient to guarantee Confirm succeeds?
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Với `view-state id="enterBookingDetails" model="booking"`, Web Flow tự tìm **`booking.validateEnterBookingDetails(ValidationContext)`** khi xử lý postback và validation được bật.
-- Tên method được tạo từ **ID của state**, không phải từ tên view template, transition event hay tên flow.
-- Phương thức trên model thường có dạng `public void validate${StateId}(ValidationContext context)`.
-- Ghi lỗi vào `context.getMessageContext()` bằng `MessageBuilder`; `source(...)` nên khớp tên thuộc tính model.
-- Binding xảy ra trước validation. Lỗi chuyển kiểu và lỗi required có thể được tạo ngay ở bước binding.
-- `validate="false"` vẫn cho phép binding nhưng bỏ model validation; `bind="false"` bỏ cả binding và validation.
-- Model validate method có thể kết hợp với Bean Validation; external `${model}Validator` là lựa chọn tách logic ra bean riêng.
-- Validation form giúp phản hồi sớm, còn quyền truy cập và điều kiện ghi dữ liệu quan trọng vẫn phải được kiểm tra ở tầng service khi thực hiện nghiệp vụ.
+- With `view-state id="enterBookingDetails" model="booking"`, Web Flow automatically looks for **`booking.validateEnterBookingDetails(ValidationContext)`** during postback handling when validation is enabled.
+- The method name derives from **the state's ID**, not the view template name, transition event, or flow name.
+- The method on the model typically follows `public void validate${StateId}(ValidationContext context)`.
+- Record errors in `context.getMessageContext()` using `MessageBuilder`; `source(...)` should match the model property name.
+- Binding runs before validation. Type conversion errors and required errors can already arise during binding.
+- `validate="false"` still allows binding while skipping model validation; `bind="false"` skips both binding and validation.
+- Model validate methods can be combined with Bean Validation; an external `${model}Validator` bean separates validation logic into its own class.
+- Form validation provides early feedback, while access permissions and critical write conditions must still be verified in the service layer during business execution.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 3.0.2 Reference Guide — Validating a Model](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#validating-a-model): quy ước `validate${state}`, model validation, external validator và `ValidationContext`.
-- [Spring Web Flow 3.0.2 Reference Guide — Binding to a Model](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#binding-to-a-model): `model`, binding và validation trong postback lifecycle.
-- [Spring Web Flow 3.0.2 Reference Guide — Suppressing Binding and Validation](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#suppressing-binding): khác biệt `validate="false"` và `bind="false"`.
-- [Spring Web Flow 3.0.1 API — `ValidationContext`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/binding/validation/ValidationContext.html): `getMessageContext`, `getUserEvent`, `getUserPrincipal` và `getUserValue`.
+- [Spring Web Flow 3.0.2 Reference Guide — Validating a Model](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#validating-a-model): `validate${state}` convention, model validation, external validators, and `ValidationContext`.
+- [Spring Web Flow 3.0.2 Reference Guide — Binding to a Model](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#binding-to-a-model): `model`, binding, and validation in the postback lifecycle.
+- [Spring Web Flow 3.0.2 Reference Guide — Suppressing Binding and Validation](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#suppressing-binding): differences between `validate="false"` and `bind="false"`.
+- [Spring Web Flow 3.0.1 API — `ValidationContext`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/binding/validation/ValidationContext.html): `getMessageContext`, `getUserEvent`, `getUserPrincipal`, and `getUserValue`.

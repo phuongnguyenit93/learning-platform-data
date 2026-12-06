@@ -1,104 +1,104 @@
-# Ứng phó lỗi cache và trạng thái ứng dụng không đồng nhất
+# Responding to Cache Failures and Inconsistent Application State
 
-Một khách hàng vừa cập nhật địa chỉ giao hàng nhưng trang chi tiết vẫn hiển thị địa chỉ cũ. Một request đọc từ replica A trả số dư mới, request tiếp theo đi qua replica B lại trả số dư trước đó. Một CDN tiếp tục phân phối JavaScript bundle cũ sau khi bản mới đã phát hành. Trong lúc đó, dashboard tổng thể vẫn xanh vì phần lớn request được phục vụ bình thường.
+A customer updates their shipping address, yet the detail page keeps displaying the old address. One read routed to replica A returns the updated balance, while the next read routed to replica B returns the earlier balance. A CDN keeps serving an outdated JavaScript bundle after a new release went out. Meanwhile, aggregate dashboards stay green because most requests appear to succeed.
 
-Những biểu hiện này có thể xuất phát từ cache stale, invalidation bị bỏ lỡ, race giữa thao tác ghi và làm mới cache, replication lag, local cache giữa các replica không đồng nhất hoặc cache key không phân biệt đúng tenant/người dùng. Chúng có thể chỉ gây dữ liệu cũ trong thời gian ngắn, nhưng cũng có thể gây **sai trạng thái nghiệp vụ, lộ dữ liệu chéo tenant, thanh toán trùng hoặc quyết định dựa trên quyền đã bị thu hồi**.
+These symptoms can stem from stale caches, missed invalidations, write/read races, replication lag, inconsistent local caches across replicas, or cache keys failing to isolate tenants or users. Sometimes they cause brief UI staleness; other times they cause **corrupted business state, cross-tenant data exposure, duplicate payments, or authorization decisions honoring revoked permissions**.
 
-**Cache là một lớp tăng tốc và giảm tải, không tự động trở thành nguồn dữ liệu sự thật.** Ứng cứu phải xác định dữ liệu nào là authoritative, cache nào đang tham gia, key được tạo ra sao, giá trị được ghi/làm mới/invalidate theo cơ chế nào và người dùng có thể nhìn thấy hoặc ghi đè trạng thái sai ở đâu. Xóa toàn bộ cache đôi khi làm dữ liệu mới xuất hiện, nhưng cũng có thể tạo cache stampede, quá tải database và kéo dài outage.
+**A cache is an acceleration and load-shedding layer—it does not automatically become the source of truth.** Response requires determining which store is authoritative, which cache layers participate, how keys are built, how entries are written/refreshed/invalidated, and where users might see or overwrite bad state. Blindly flushing all caches may bring fresh data back at the cost of a cache stampede, database overload, and an extended outage.
 
-Bài thuộc chương **Sự cố ứng dụng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố từ phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục; đồng thời học truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài tập trung vào **ứng phó lỗi cache và trạng thái ứng dụng không đồng nhất** trong API, web/mobile, CDN, database-backed service, multi-tenant platform và hệ thống phân tán. Các số liệu, key và ví dụ dưới đây là giả định phục vụ học tập; thao tác production phải theo quyền, quy trình dữ liệu và change policy của tổ chức.
+This lesson belongs to the **Application Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module, building capabilities in detection, impact classification, Incident Command, investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvements, and drills. It focuses on **responding to cache failures and inconsistent application state** in APIs, web/mobile apps, CDNs, database-backed services, multi-tenant platforms, and distributed systems. Numbers, keys, and examples are hypothetical learning aids; production actions must follow permissions, data workflows, and change policy.
 
-> **Nguyên tắc điều tra:** Trước khi xóa hoặc làm mới cache, xác định **nguồn dữ liệu chuẩn, phạm vi key, tuổi dữ liệu, đường đọc/ghi và mức nhất quán cần bảo đảm**. Một giá trị cache cũ có thể là lỗi hiển thị; nhưng nếu nó quyết định quyền truy cập, số dư hoặc trạng thái thanh toán thì đó là rủi ro tính đúng đắn cần được xử lý ở mức cao hơn.
+> **Investigation Principle:** Before deleting or refreshing caches, determine the **authoritative data source, key scope, data age, read/write paths, and required consistency guarantee**. A stale cache value may be a cosmetic display bug—or, if it governs access control, balances, or payment state, a high-priority correctness risk.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vai trò của cache và phân biệt **authoritative store, cache-aside, read-through, write-through, write-behind, local cache, distributed cache, CDN và browser cache**.
-2. Phân biệt stale read, cache miss, invalidation failure, cache stampede, hot key, cache poisoning, negative caching, replication lag và write/read race.
-3. Phân tích cache key, namespace, tenant isolation, versioning, TTL, eviction, refresh và consistency requirements.
-4. Xác định đường đi dữ liệu từ write commit đến invalidation/refresh và request read trên nhiều replica.
-5. Thu thập cache hit/miss, age, latency, eviction, keyspace, replication, invalidation lag và application traces an toàn.
-6. Chọn mitigation phù hợp: targeted invalidation, bypass có kiểm soát, stale-while-revalidate, rate limiting, warming, rollback hoặc data repair.
-7. Tổ chức Incident Command, bảo vệ dữ liệu, đánh giá tác động nghiệp vụ và xác nhận recovery trên các lớp cache.
-8. Thiết kế phòng ngừa bằng versioned keys, transactional outbox, bounded TTL, singleflight, tenant-safe keys và kiểm thử consistency.
+1. Explain cache roles and distinguish **authoritative store, cache-aside, read-through, write-through, write-behind, local cache, distributed cache, CDN, and browser cache**.
+2. Distinguish stale reads, cache misses, invalidation failures, cache stampedes, hot keys, cache poisoning, negative caching, replication lag, and write/read races.
+3. Analyze cache keys, namespaces, tenant isolation, versioning, TTLs, eviction, refresh behavior, and consistency requirements.
+4. Trace data flows from write commit through invalidation/refresh to multi-replica reads.
+5. Safely collect cache hit/miss ratios, ages, latencies, evictions, keyspace stats, replication lag, invalidation lag, and application traces.
+6. Select mitigations: targeted invalidation, controlled bypass, stale-while-revalidate, rate limiting, warming, rollback, or data repair.
+7. Organize Incident Command, protect data, assess business impact, and verify recovery across cache layers.
+8. Design prevention via versioned keys, transactional outbox, bounded TTLs, singleflight, tenant-safe keys, and consistency testing.
 
-## 1. Cache làm gì và dữ liệu nào là nguồn sự thật?
+## 1. What Does a Cache Do, and Which Store Is the Source of Truth?
 
-Cache lưu bản sao dữ liệu hoặc kết quả tính toán để giảm thời gian truy cập, giảm tải cho hệ thống gốc hoặc đưa nội dung tới gần người dùng hơn. Nó có thể lưu:
-- Kết quả truy vấn database;
-- session, token metadata hoặc authorization decisions;
-- cấu hình và feature flags;
-- kết quả API hoặc trang HTML;
-- static assets, hình ảnh và bundle;
-- dữ liệu tính toán tốn CPU;
-- kết quả tìm kiếm hoặc danh sách phân trang.
+A cache stores copies of data or computed results to cut read latency, shield origin systems, or place content closer to users. It may hold:
+- database query results;
+- sessions, token metadata, or authorization decisions;
+- configurations and feature flags;
+- API responses or rendered HTML pages;
+- static assets, images, and bundles;
+- CPU-intensive computed results;
+- search results or paginated lists.
 
-Một cache thường có **TTL**, chính sách eviction, cơ chế invalidation và giới hạn dung lượng. Một số cache có thể mất dữ liệu khi restart; một số hỗ trợ persistence/replication. Không nên suy luận durability hoặc consistency chỉ từ tên công nghệ.
+Caches typically have **TTLs**, eviction policies, invalidation hooks, and memory caps. Some lose state on restart; others persist or replicate. Never infer durability or consistency solely from a product name.
 
-### Phân biệt nguồn dữ liệu và bản sao
+### Separating Authoritative Stores from Copies
 
-| Thành phần | Vai trò | Câu hỏi khi điều tra |
+| Component | Role | Investigation Questions |
 | --- | --- | --- |
-| **Authoritative database/store** | Nguồn dữ liệu chuẩn cho một thực thể hoặc giao dịch. | Giá trị đã commit chưa? Có transaction/replication lag? |
-| **Application local cache** | Bản sao trong memory của từng process. | Replica nào đang giữ bản cũ? Cache có được đồng bộ không? |
-| **Distributed cache** | Cache dùng chung nhiều instance. | Key, TTL, eviction, replication/failover có vấn đề? |
-| **Query/result cache** | Lưu kết quả truy vấn hoặc phép tính. | Query parameters/schema/version có nằm trong key? |
-| **HTTP reverse proxy/CDN** | Lưu response hoặc static content ở gateway/edge. | Cache headers, cache key, purge và POP nào? |
-| **Browser/mobile cache** | Lưu response, assets hoặc local state ở client. | Client còn giữ bản cũ? Service worker/local DB? |
-| **Search index/read model** | Bản chiếu dữ liệu phục vụ tìm kiếm/đọc. | Event projection có lag hoặc bỏ sót? |
-| **Session/token cache** | Bản sao trạng thái phiên/quyền. | Revocation/expiry đã lan tới các consumer chưa? |
+| **Authoritative database/store** | Source of truth for an entity or transaction. | Did the value commit? Is there transaction/replication lag? |
+| **Application local cache** | In-memory copy inside each process. | Which replica holds stale state? How are replicas synchronized? |
+| **Distributed cache** | Shared cache service across instances. | Key, TTL, eviction, replication/failover issues? |
+| **Query/result cache** | Caches query outputs or computations. | Are query parameters, schema, and version in the key? |
+| **HTTP reverse proxy / CDN** | Caches responses or static assets at gateway/edge. | Cache headers, cache keys, purge propagation, which POP? |
+| **Browser/mobile cache** | Caches responses, assets, or local state on client. | Does client keep old copy? Service worker or local DB? |
+| **Search index / read model** | Projection serving search or read queries. | Is event projection lagging or dropping updates? |
+| **Session/token cache** | Cached session or permission state. | Did revocation/expiry propagate to all consumers? |
 
-Một ứng dụng có thể có nhiều lớp cache đồng thời: browser → CDN → API gateway → service local cache → Redis → database. **Xóa một lớp không bảo đảm xóa các lớp khác**, và một lớp cache có thể tái tạo dữ liệu cũ từ một lớp phía sau.
+An app often stacks multiple layers: browser → CDN → API gateway → service local cache → Redis → database. **Clearing one layer does not clear the others**, and an outer layer can repopulate stale data from an inner layer.
 
-### Cache không tự là nguồn sự thật
+### A Cache Is Not Automatically the Source of Truth
 
-Nếu số dư tài khoản được authoritative store lưu trong database, cache chỉ là bản sao phục vụ đọc. Khi cache trả số dư cũ, cần xác định chính sách consistency cho luồng đó. Với màn hình phân tích có thể chấp nhận dữ liệu trễ vài giây; với quyết định cho phép rút tiền thì stale balance có thể gây hậu quả tài chính. **Yêu cầu nhất quán phải được định nghĩa theo nghiệp vụ, không theo mặc định của cache engine.**
+If account balances live authoritatively in a database, the cache is merely a read copy. When it returns a stale balance, inspect the consistency contract for that flow. An analytics screen may tolerate seconds of lag; a withdrawal authorization check cannot safely trust a stale balance. **Consistency requirements come from the business domain, not cache defaults.**
 
-## 2. Các mô hình cache phổ biến
+## 2. Common Caching Patterns
 
-| Mô hình | Luồng đọc/ghi | Ưu điểm | Rủi ro cần quản lý |
+| Pattern | Read/Write Flow | Strengths | Risks to Manage |
 | --- | --- | --- | --- |
-| **Cache-aside (lazy loading)** | App đọc cache; miss thì đọc store rồi đặt cache. Khi ghi store, app thường invalidate key. | Đơn giản, cache chỉ chứa dữ liệu đã được yêu cầu. | Race giữa read miss và write/invalidate; invalidation bị bỏ sót. |
-| **Read-through** | App gọi cache layer; cache tự nạp từ store khi miss. | Logic nạp dữ liệu tập trung. | Cơ chế loader, timeout, retry và key semantics phức tạp. |
-| **Write-through** | Ghi qua cache layer, cache cập nhật store đồng bộ theo contract. | Có thể giữ cache/store đồng bộ theo thao tác. | Latency và failure semantics; phải biết commit thành công ở đâu. |
-| **Write-behind/write-back** | Ghi cache trước, flush store sau. | Có thể giảm latency ghi. | Cache có thể chứa dữ liệu chưa bền; crash/queue loss gây mất dữ liệu. |
-| **Write-around** | Ghi trực tiếp store, bỏ qua cache; lần đọc sau mới nạp. | Tránh đưa dữ liệu ghi ít đọc vào cache. | Cache cũ có thể còn tồn tại nếu không invalidate. |
-| **Refresh-ahead** | Làm mới trước khi TTL hết hoặc khi dự báo có request. | Giảm cache miss tại thời điểm truy cập. | Refresh storm, refresh sai phiên bản hoặc tăng tải store. |
-| **Local in-process cache** | Mỗi process giữ bản sao riêng. | Độ trễ thấp, không cần network. | Các replica có thể có trạng thái khác nhau; invalidation khó. |
-| **Distributed cache** | Nhiều process dùng chung cache service. | Dùng chung dữ liệu cache và dung lượng. | Network, failover, eviction, hot keys, replication và partition. |
+| **Cache-aside (lazy loading)** | App checks cache; on miss, reads store and populates cache. On store write, app invalidates key. | Simple; cache holds only requested items. | Races between read miss and write/invalidate; missed invalidations. |
+| **Read-through** | App calls cache layer; cache loads from store on miss. | Centralizes loading logic. | Loader timeouts, retries, and key semantics get complex. |
+| **Write-through** | App writes through cache layer, which synchronously updates store per contract. | Keeps cache and store aligned per write. | Higher write latency and partial failure semantics—where did commit land? |
+| **Write-behind / write-back** | Writes cache first, flushes to store asynchronously. | Lowers write latency. | Cache holds unpersisted data; crashes/queue loss lose writes. |
+| **Write-around** | Writes directly to store, bypassing cache; next read loads cache. | Avoids polluting cache with write-once data. | Old cached entries stay stale unless invalidated. |
+| **Refresh-ahead** | Refreshes before TTL expiry or predicted access. | Cuts misses on hot reads. | Refresh storms, refreshing wrong version, extra store load. |
+| **Local in-process cache** | Each process holds its own memory copy. | Ultra-low latency, zero network hop. | Replica drift; invalidation broadcast complexity. |
+| **Distributed cache** | Multiple processes share one cache service. | Shared state and memory pool. | Network hops, failovers, evictions, hot keys, partitions. |
 
-Không có mô hình nào tự bảo đảm correctness. Phải xem **failure semantics**: nếu cache write thành công nhưng database write thất bại thì sao? Nếu database commit thành công nhưng invalidate thất bại thì sao? Nếu cache layer timeout nhưng store đã ghi thì caller có biết kết quả không?
+No pattern guarantees correctness automatically. Examine **failure semantics**: what if cache write succeeds and DB write fails? What if DB commits and invalidation fails? What if the cache layer times out after the store committed?
 
-## 3. Freshness và consistency: dữ liệu cũ có phải lúc nào cũng là incident?
+## 3. Freshness and Consistency: Is Stale Data Always an Incident?
 
-Một bản cache có thể cũ trong một khoảng thời gian được chấp nhận. Vấn đề là **độ cũ có nằm trong contract của nghiệp vụ không**.
+Cached data can legitimately lag within agreed bounds. What matters is whether **staleness violates the business contract**.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **TTL-based freshness** | Bản sao hết hạn sau khoảng thời gian định trước. | Danh mục sản phẩm cập nhật mỗi 5 phút. |
-| **Bounded staleness** | Dữ liệu có thể trễ nhưng có giới hạn được xác định. | Dashboard chấp nhận trễ tối đa 30 giây. |
-| **Eventual consistency** | Nếu không có ghi mới và hệ thống hội tụ, các bản sao cuối cùng sẽ giống nhau. | Search index cập nhật sau event. |
-| **Read-after-write** | Người ghi đọc lại phải thấy giá trị vừa ghi theo contract. | Người dùng đổi địa chỉ rồi xem lại ngay. |
-| **Monotonic reads** | Một client không thấy trạng thái lùi về phiên bản cũ hơn trong chuỗi đọc. | Trang đơn hàng không quay từ trạng thái shipped về processing. |
-| **Strong consistency** | Các thao tác đọc/ghi tuân theo một thứ tự nhất quán được hệ thống bảo đảm. | Kiểm tra số dư trước khi thực hiện giao dịch. |
-| **Session consistency** | Đọc trong cùng session có guarantee nhất định, dù client khác có thể thấy trễ. | User vừa cập nhật profile đọc lại trên cùng session. |
-| **Version consistency** | Consumer chỉ chấp nhận dữ liệu có version ít nhất bằng mốc yêu cầu. | Cache entry version 12 không được thay bằng version 11. |
+| **TTL-based freshness** | Copy expires after a fixed duration. | Product catalog refreshes every 5 minutes. |
+| **Bounded staleness** | Data may lag within a defined ceiling. | Dashboard tolerates at most 30 seconds of delay. |
+| **Eventual consistency** | Absent new writes, replicas converge over time. | Search index catches up after domain events. |
+| **Read-after-write** | A writer immediately sees their own committed write. | User updates shipping address and views it right away. |
+| **Monotonic reads** | A client never sees state regress to an older version across reads. | Order page never reverts from `shipped` back to `processing`. |
+| **Strong consistency** | Reads and writes obey a system-guaranteed consistent order. | Checking balance before executing a debit. |
+| **Session consistency** | Guarantees hold within one session even if others lag. | User updating profile reads updated state in the same session. |
+| **Version consistency** | Consumers reject data older than a minimum version floor. | Version 12 cache entry cannot be overwritten by version 11. |
 
-### Hỏi nghiệp vụ trước khi đặt TTL
+### Ask the Business Before Setting TTLs
 
-- Dữ liệu này ảnh hưởng hiển thị, quyền, giao dịch hay an toàn?
-- Độ trễ tối đa có thể chấp nhận là bao nhiêu?
-- Người ghi có phải nhìn thấy cập nhật ngay?
-- Có yêu cầu đọc đơn điệu hoặc đọc theo phiên không?
-- Khi cache không có dữ liệu mới, có thể dùng stale value hay phải từ chối?
-- Nếu stale value được dùng, ai chịu trách nhiệm và trong bao lâu?
+- Does this data affect display only, authorization, transactions, or safety?
+- What maximum staleness is acceptable?
+- Must writers see updates immediately?
+- Are monotonic reads or session consistency required?
+- When fresh data is unavailable, is serving stale allowed or must requests fail?
+- If stale values are served, who accepts the risk and for how long?
 
-TTL là **cơ chế giới hạn tuổi dự kiến**, không phải bằng chứng consistency. Một invalidation có thể thất bại trước TTL; một local cache có thể giữ dữ liệu cũ lâu hơn; clock skew hoặc refresh logic có thể khiến age không chính xác. Với dữ liệu quan trọng, cần versioning hoặc consistency check ngoài TTL.
+TTL is an **upper bound on expected entry age**, not a consistency proof. Invalidations can fail before TTL expires; local caches can hold entries longer; clock skew or refresh bugs can distort age. Critical data requires versioning or consistency checks beyond TTL alone.
 
-## 4. Cache-aside: đường đọc và đường ghi
+## 4. Cache-Aside: Read Path and Write Path
 
-### Đường đọc thường gặp
+### Typical Read Path
 
 ~~~mermaid
 flowchart TD
@@ -111,17 +111,17 @@ flowchart TD
     G --> H["Return result"]
 ~~~
 
-### Đường ghi thường gặp
+### Typical Write Path
 
-Một mẫu cache-aside phổ biến:
-1. Ghi dữ liệu vào authoritative store;
-2. Xác nhận transaction/commit thành công;
-3. Invalidate key hoặc cập nhật cache theo version;
-4. Request tiếp theo miss và nạp dữ liệu mới.
+A common cache-aside sequence:
+1. Write data to the authoritative store;
+2. Confirm transaction/commit succeeded;
+3. Invalidate key or update cache with version check;
+4. Subsequent read misses and reloads fresh data.
 
-Thứ tự cụ thể phải phù hợp transaction và semantics của hệ thống. Invalidate trước khi commit có thể để request đọc lại giá trị cũ và nạp nó vào cache; invalidate sau commit nhưng bị bỏ lỡ có thể giữ giá trị cũ tới TTL.
+Exact ordering must match transaction boundaries and semantics. Invalidating before commit allows concurrent readers to read pre-commit data and repopulate stale state; failing to invalidate post-commit leaves stale entries until TTL expires.
 
-### Race giữa read miss và write
+### Race Between Read Miss and Write
 
 ~~~mermaid
 sequenceDiagram
@@ -135,759 +135,759 @@ sequenceDiagram
     W->>C: Invalidate key
     C-->>W: Deleted
     R->>C: Set old value v10
-    Note over C: Cache lại chứa v10 sau invalidation
+    Note over C: Cache holds v10 again after invalidation
     R->>C: Return old value
 ~~~
 
-Đây là **stale resurrection**: reader bắt đầu đọc trước khi writer commit, nhưng đặt lại kết quả cũ sau khi invalidation hoàn tất. Vì vậy, chỉ nói “chúng tôi invalidate sau khi ghi database” chưa chứng minh mọi race đã được xử lý.
+This is **stale resurrection**: a reader starts reading before the writer commits, then writes stale `v10` into the cache after invalidation finishes. Saying "we invalidate after DB writes" does not prove race safety.
 
-## 5. Cache key: nơi lỗi sai dữ liệu và lộ dữ liệu có thể bắt đầu
+## 5. Cache Keys: Where Data Corruption and Data Leaks Begin
 
-Cache key quyết định các request nào dùng chung một bản sao. Key thiếu dimension quan trọng có thể khiến:
-- tenant A đọc dữ liệu tenant B;
-- user role thấp nhận response đã cache cho admin;
-- locale/currency khác nhau nhận nội dung không đúng;
-- request với filter/pagination khác nhau dùng chung kết quả;
-- schema/API version mới nhận payload cũ;
-- response cá nhân hóa bị cache ở CDN cho người khác.
+Cache keys decide which requests share one cached copy. Omitting a critical dimension causes:
+- Tenant A reading Tenant B's data;
+- low-privilege users receiving admin responses;
+- mismatched locales or currencies receiving wrong content;
+- different filter/pagination queries sharing one result;
+- new API/schema versions receiving legacy payloads;
+- CDNs caching personalized responses across users.
 
-### Các dimension thường cần xem xét
+### Dimensions to Evaluate
 
-| Dimension | Khi nào cần đưa vào key hoặc cache policy? |
+| Dimension | When to Include in Key or Cache Policy |
 | --- | --- |
-| **Tenant/workspace** | Dữ liệu được cô lập theo tenant. |
-| **User/subject** | Response thực sự cá nhân hóa theo user. |
-| **Authorization scope/role** | Kết quả thay đổi theo quyền. |
-| **Locale/language** | Response phụ thuộc ngôn ngữ hoặc định dạng. |
-| **Currency/region** | Giá, thuế, đơn vị hoặc dữ liệu vùng khác nhau. |
-| **Query/filter/sort/page** | Kết quả phụ thuộc tham số request. |
-| **API/schema version** | Payload shape hoặc semantics thay đổi. |
-| **Feature/config revision** | Response phụ thuộc flag/config. |
-| **Content encoding/representation** | Ví dụ gzip/br hoặc định dạng khác theo request. |
+| **Tenant/workspace** | Data is tenant-isolated. |
+| **User/subject** | Response is user-personalized. |
+| **Authorization scope/role** | Output varies by permission level. |
+| **Locale/language** | Output varies by language or formatting. |
+| **Currency/region** | Prices, taxes, units, or regional data differ. |
+| **Query/filter/sort/page** | Results depend on request parameters. |
+| **API/schema version** | Payload shape or semantics changed. |
+| **Feature/config revision** | Output depends on flags or config. |
+| **Content encoding/representation** | `gzip`/`br` or content negotiation differences. |
 
-Không phải dimension nào cũng nên đưa thẳng vào key. Có thể cần **bypass caching** cho response cá nhân hóa hoặc dùng cache policy rõ ràng. Mục tiêu là không chia sẻ cache entry giữa hai request có quyền hoặc nội dung khác nhau.
+Not every dimension belongs inside a shared key—sometimes **bypassing cache** for personalized responses is safer. Never allow two requests with different permissions or distinct content to share one entry.
 
-### Ví dụ key sai
+### Bad vs. Safer Key Examples
 
 ~~~text
-Sai: profile
-Đúng hơn: profile:v3:tenant-<scope>:subject-<scope>
-Sai: product-list
-Đúng hơn: product-list:v5:region-a:locale-vi:category-12:page-1
-Sai: permission:user-role
-Đúng hơn: permission:v4:tenant-<scope>:subject-<scope>:policy-revision-27
+Bad: profile
+Safer: profile:v3:tenant-<scope>:subject-<scope>
+Bad: product-list
+Safer: product-list:v5:region-a:locale-vi:category-12:page-1
+Bad: permission:user-role
+Safer: permission:v4:tenant-<scope>:subject-<scope>:policy-revision-27
 ~~~
 
-Các placeholder chỉ mô tả cấu trúc; không dùng raw PII/token trong key. Key có thể được log hoặc hiển thị trong monitoring, nên cũng cần tránh chứa thông tin nhạy cảm. Hash/pseudonymization chỉ phù hợp khi được thiết kế và kiểm soát; không tự băm secret rồi coi là an toàn.
+Placeholders illustrate structure only; never embed raw PII or tokens in keys. Because keys appear in logs and monitoring tools, keep sensitive values out. Hashing/pseudonymization requires deliberate security design; never hash raw secrets ad hoc and assume safety.
 
-### Cache key collision và normalization
+### Key Collisions and Canonicalization
 
-Khác biệt về chữ hoa/thường, Unicode normalization, URL encoding, delimiter, null/empty và thứ tự query parameters có thể tạo collision hoặc cache fragmentation. Cần một hàm canonicalization thống nhất, có version và test. Đừng để hai cách serialize cùng một request tạo key khác nhau không cần thiết, hoặc hai request khác nhau lại tạo cùng key.
+Differences in casing, Unicode normalization, URL encoding, delimiters, null/empty handling, and query-parameter order cause collisions or cache fragmentation. Maintain a single versioned, tested canonicalization function so equivalent requests produce identical keys and distinct requests never collide.
 
-## 6. Invalidation: xóa đúng dữ liệu, đúng phạm vi và đúng thời điểm
+## 6. Invalidation: Clearing the Right Data, Scope, and Timing
 
-Cache invalidation là một trong những phần khó nhất vì **thay đổi một thực thể có thể ảnh hưởng nhiều key và nhiều lớp cache**.
+Invalidation is notoriously hard because **one entity update can affect multiple keys and multiple cache layers**.
 
-### Những chiến lược thường dùng
+### Common Strategies
 
-| Chiến lược | Cách làm | Điểm cần kiểm soát |
+| Strategy | Mechanism | Controls Needed |
 | --- | --- | --- |
-| **TTL expiry** | Để entry hết hạn tự nhiên. | Độ trễ tối đa, synchronized expiry, stale window. |
-| **Explicit delete** | Xóa key khi dữ liệu thay đổi. | Mọi write path phải phát invalidation. |
-| **Tag-based invalidation** | Nhóm nhiều key theo tag/entity. | Fan-out, tag index consistency, phạm vi xóa. |
-| **Namespace/version bump** | Đổi version prefix để bỏ qua key cũ. | Consumer nào còn dùng prefix cũ, warming và memory. |
-| **Event-driven invalidation** | Publish event sau commit để các cache xóa/làm mới. | Event delivery, ordering, duplicate, retry, lag. |
-| **CDC/outbox** | Ghi event cùng transaction hoặc đọc change stream để phát thông báo. | Outbox relay, replay, consumer idempotency. |
-| **Purge CDN/proxy** | Xóa hoặc revalidate edge content. | POP propagation, browser cache, service worker. |
-| **Local cache broadcast** | Gửi invalidation tới từng process. | Process offline, message loss, subscription lifecycle. |
+| **TTL expiry** | Entries expire naturally over time. | Maximum staleness, synchronized expiry, stale windows. |
+| **Explicit delete** | Delete keys on data mutation. | Every write path must emit invalidation. |
+| **Tag-based invalidation** | Group keys under entity/tag indices. | Fan-out cost, tag index consistency, purge scope. |
+| **Namespace/version bump** | Increment prefix version to bypass old keys. | Which consumers still read old prefixes, warming, memory cost. |
+| **Event-driven invalidation** | Publish post-commit events to clear/refresh caches. | Delivery guarantees, ordering, duplicates, retries, lag. |
+| **CDC/outbox** | Write event inside DB transaction or tail change stream. | Outbox relay health, replay, consumer idempotency. |
+| **CDN/proxy purge** | Evict or revalidate edge entries. | POP propagation, browser caches, service workers. |
+| **Local cache broadcast** | Fan out invalidations to every app process. | Offline processes, dropped messages, subscriber lifecycle. |
 
-### Những câu hỏi bắt buộc
+### Mandatory Questions
 
-- Có bao nhiêu key đại diện cho cùng một entity?
-- Update một field có ảnh hưởng response, search index, aggregate, permission và derived cache nào?
-- Event invalidation được phát **sau commit** hay trước?
-- Nếu event bị mất hoặc consumer lỗi, có reconciliation/backfill không?
-- Invalidation có idempotent không? Duplicate event có gây vấn đề?
-- Replica offline khi event được phát có nhận lại khi reconnect?
-- Cache key version có giúp cô lập schema mới/cũ?
-- CDN/browser cache có TTL và purge semantics riêng không?
+- How many distinct keys represent or derive from one entity?
+- Which responses, search indices, aggregates, permissions, and derived caches change when one field updates?
+- Are invalidation events emitted **after commit** or before?
+- If events drop or consumers fail, is there reconciliation/backfill?
+- Are invalidations idempotent against duplicate events?
+- Do offline replicas receive missed invalidations upon reconnecting?
+- Do key versions isolate new and old schemas?
+- Do CDN/browser caches carry separate TTLs and purge semantics?
 
-### Invalidation thành công ở một lớp chưa phải toàn hệ thống
+### Success at One Layer Does Not Clear All Layers
 
-Ứng dụng có thể xóa Redis key nhưng browser vẫn giữ response; CDN có thể purge một URL nhưng mobile app local database chưa refresh; local cache của process cũ có thể không nhận event. Hãy lập bản đồ **các lớp và consumer** trước khi tuyên bố invalidation hoàn tất.
+Deleting a Redis key leaves browsers holding cached responses; purging a CDN leaves mobile local DBs stale; an older pod's local cache may have missed a broadcast. Map **all layers and consumers** before declaring invalidation complete.
 
-## 7. Các race condition thường gặp khi ghi và invalidate
+## 7. Common Write and Invalidation Race Conditions
 
-### Invalidate trước khi commit
+### Invalidating Before Commit
 
-1. Writer xóa cache;
-2. Reader miss và đọc database vẫn là giá trị cũ;
-3. Reader nạp giá trị cũ vào cache;
-4. Writer commit giá trị mới;
-5. Cache tiếp tục giữ giá trị cũ.
+1. Writer deletes cache key;
+2. Concurrent reader misses and reads pre-commit value from DB;
+3. Reader populates cache with old value;
+4. Writer commits new value;
+5. Cache remains stale.
 
-### Invalidate sau commit nhưng reader đang đọc
+### Invalidating Post-Commit While a Reader Is Mid-Flight
 
-Reader có thể lấy snapshot cũ trước commit và đặt nó vào cache sau invalidation như sơ đồ ở phần 4.
+A reader captures a pre-commit snapshot and writes it into cache after invalidation completes, as shown in Section 4.
 
-### Event đến sai thứ tự
+### Out-of-Order Events
 
-Nếu event version 12 tới trước version 11, consumer xử lý version 11 sau có thể ghi đè cache bằng dữ liệu cũ. Consumer nên kiểm tra **monotonic version/fencing** và bỏ event cũ hơn trạng thái hiện tại.
+If version 12 arrives before version 11, a consumer applying version 11 overwrites fresh state with stale state. Consumers must enforce **monotonic version/fencing** and discard older events.
 
-### Invalidation event bị mất
+### Dropped Invalidation Events
 
-Database commit thành công nhưng relay hoặc consumer không xử lý event. TTL cuối cùng có thể sửa stale value nếu TTL hoạt động đúng, nhưng thời gian stale có thể vượt contract. Cần theo dõi outbox backlog, event delivery, retry và reconciliation.
+DB commits cleanly while the relay or consumer drops the event. TTL eventually bounds staleness if configured, yet the stale window may violate business contracts. Monitor outbox lag, delivery rates, retries, and reconciliation.
 
-### Cách giảm race
+### Reducing Race Risks
 
-- Dùng version/sequence number từ authoritative store và chỉ chấp nhận phiên bản tăng.
-- Ghi outbox trong cùng transaction với dữ liệu, rồi relay event có retry/idempotency.
-- Sử dụng versioned key hoặc namespace epoch để request cũ không ghi đè namespace mới.
-- Khi nạp cache, so version đọc được với version tối thiểu cần thiết.
-- Có reconciliation định kỳ để tìm cache/index lệch khỏi nguồn chuẩn.
-- Với dữ liệu quan trọng, đọc trực tiếp authoritative store hoặc dùng consistency mechanism phù hợp.
-- Thiết kế read path không cho phép một loader cũ ghi đè cache entry mới hơn.
+- Carry monotonic version/sequence numbers from the authoritative store and reject downgrades.
+- Write outbox records inside the same transaction as entity updates, relaying with idempotent retries.
+- Use versioned keys or namespace epochs so stale loaders cannot overwrite newer namespaces.
+- On cache population, verify the loaded version meets a minimum version floor.
+- Run periodic reconciliation to catch drift between caches/indices and authoritative stores.
+- For high-criticality data, read authoritative stores directly or use stronger consistency primitives.
+- Guard cache writes so stale loaders cannot clobber newer entries.
 
-Không có một mẹo xóa hai lần hay delay cố định nào thay thế được thiết kế consistency và kiểm thử race cho mọi hệ thống.
+No fixed sleep or "delete twice" hack substitutes for proper consistency design and race testing across every system.
 
-## 8. Cache stampede, thundering herd và hot key
+## 8. Cache Stampedes, Thundering Herds, and Hot Keys
 
-### Cache stampede
+### Cache Stampede
 
-Một key phổ biến hết TTL hoặc bị xóa. Nhiều request đồng thời miss và cùng truy vấn database/API, khiến backend quá tải. Backend chậm hơn, request tiếp tục tích tụ và retry làm tải tăng thêm.
+A popular key expires or gets deleted. Many concurrent requests miss simultaneously and hit the database/API together, overloading the origin. As the origin slows, requests pile up and client retries amplify load further.
 
-### Thundering herd khi cache khởi động lại
+### Thundering Herd on Cache Restart
 
-Cache node/service restart hoặc failover làm mất nhiều entry. Toàn bộ ứng dụng đồng thời nạp lại dữ liệu. Đây là rủi ro đặc biệt khi cache đang gánh phần lớn read traffic.
+A cache node/service restarts or fails over, wiping entries. The entire application fleet refills the cache simultaneously—especially dangerous when the cache absorbs most read traffic.
 
-### Hot key
+### Hot Keys
 
-Một key được truy cập nhiều hơn phần còn lại. Một node/shard hoặc một lock có thể trở thành bottleneck dù tổng cache capacity còn đủ.
+One key attracts disproportionate traffic, saturating a single shard/node or lock even when overall cluster capacity looks fine.
 
-### Cơ chế bảo vệ
+### Protection Mechanisms
 
-| Cơ chế | Mục đích | Rủi ro/đánh đổi |
+| Mechanism | Purpose | Risks / Trade-Offs |
 | --- | --- | --- |
-| **Singleflight/request coalescing** | Gộp nhiều miss cùng key thành một lần load. | Lock scope và timeout; không được chặn toàn bộ key khác. |
-| **Distributed lock** | Chọn một loader giữa nhiều process. | Lock expiry, fencing, owner crash và deadlock. |
-| **Stale-while-revalidate** | Trả stale value trong cửa sổ được cho phép và refresh nền. | Không phù hợp dữ liệu quyền/số dư/giao dịch nếu stale không an toàn. |
-| **TTL jitter** | Phân tán thời điểm hết hạn. | Cần giới hạn age tối đa; không dùng random TTL không kiểm soát. |
-| **Prewarming** | Nạp key quan trọng trước khi nhận traffic. | Có thể làm nóng nhầm dữ liệu hoặc tạo tải startup. |
-| **Bounded concurrency** | Giới hạn số loader tới backend. | Queue/wait phải bounded, có deadline và rejection policy. |
-| **Rate limiting/load shedding** | Bảo vệ nguồn dữ liệu. | Người dùng có thể nhận 429/503; cần fairness và Comms. |
-| **Hot-key sharding/replication** | Chia tải đọc key phổ biến. | Invalidation/version và tính nhất quán phức tạp hơn. |
+| **Singleflight / request coalescing** | Collapse concurrent misses for one key into one origin load. | Lock scope and timeouts; never block unrelated keys. |
+| **Distributed lock** | Elect one loader across processes. | Lock expiry, fencing, holder crashes, deadlocks. |
+| **Stale-while-revalidate** | Serve stale within an allowed window while refreshing asynchronously. | Unsafe for permissions/balances/transactions where staleness violates contracts. |
+| **TTL jitter** | Spread expiration timestamps. | Must still respect max age bounds; avoid uncontrolled randomness. |
+| **Prewarming** | Populate critical keys before serving live traffic. | Can warm wrong data or spike startup load. |
+| **Bounded concurrency** | Cap concurrent origin loaders. | Queues/waits must be bounded with deadlines and rejection rules. |
+| **Rate limiting / load shedding** | Protect origin systems. | Users see 429/503; requires fairness and clear Comms. |
+| **Hot-key sharding / replication** | Distribute reads across copies. | Complicates invalidation, versioning, and consistency. |
 
-### Stale-while-revalidate không dành cho mọi dữ liệu
+### Stale-While-Revalidate Is Not for Every Data Type
 
-Nó hữu ích với nội dung có thể chấp nhận stale như bài viết, danh mục hoặc cấu hình hiển thị có giới hạn. Không dùng để quyết định **authorization, payment status, inventory reservation hoặc số dư** nếu contract yêu cầu dữ liệu mới. Phải xác định rõ stale window, stale-if-error, ai được phép dùng và cách báo metric.
+It works well for public content, catalogs, or display configs with bounded staleness. Never use it for **authorization decisions, payment status, inventory reservations, or balances** if the contract demands fresh truth. Define exact stale windows, `stale-if-error` rules, eligibility, and metrics.
 
-## 9. TTL, eviction và negative caching
+## 9. TTLs, Eviction, and Negative Caching
 
-### TTL
+### TTLs
 
-TTL giúp giới hạn tuổi entry nhưng cần cân nhắc:
-- TTL ngắn tăng miss và tải store;
-- TTL dài tăng stale window;
-- TTL đồng loạt có thể tạo expiration storm;
-- TTL theo entity hoặc volatility có thể hợp lý hơn;
-- TTL không thay thế invalidation cho dữ liệu cần cập nhật ngay.
+TTLs cap entry age with trade-offs:
+- short TTLs increase misses and origin load;
+- long TTLs widen staleness windows;
+- synchronized TTLs cause expiration storms;
+- per-entity or volatility-based TTLs often work better;
+- TTL never replaces explicit invalidation where immediate updates are required.
 
 ### Eviction
 
-Cache có thể xóa entry trước TTL do memory pressure hoặc chính sách eviction. Eviction thường làm tăng miss chứ không nhất thiết gây dữ liệu sai; nhưng nếu fallback không chịu được miss storm, ứng dụng có thể outage.
+Caches evict entries early under memory pressure or eviction policies. Evictions increase misses rather than directly corrupting data, yet if origin stores cannot absorb a miss storm, outages follow.
 
-### Negative caching
+### Negative Caching
 
-Một số hệ thống cache kết quả “không tìm thấy” hoặc “không có quyền” để giảm lookup. Nếu cache 404/403 quá lâu, dữ liệu mới tạo hoặc quyền vừa cấp có thể vẫn bị từ chối. Ngược lại, cache kết quả thành công quá lâu sau khi quyền bị thu hồi có thể cho phép truy cập trái phép.
+Systems often cache "not found" or "unauthorized" results to shield origins from repeated lookups. Caching 404/403 too long blocks newly created records or newly granted permissions. Conversely, caching positive auth decisions too long after revocation permits unauthorized access.
 
-### Những trường hợp cần phân biệt
+### Cases to Separate
 
-| Loại entry | Lỗi có thể xảy ra | Câu hỏi |
+| Entry Type | Potential Error | Key Question |
 | --- | --- | --- |
-| Positive cache | Trả dữ liệu cũ. | Invalidation/version có hoạt động? |
-| Negative cache | Tiếp tục trả not found/denied sau khi trạng thái đổi. | TTL và invalidation của negative entry? |
-| Permission/auth cache | Dùng quyền cũ sau revoke. | Revocation latency, subject/tenant scope? |
-| Query cache | Trả kết quả không phù hợp query/schema. | Key có đủ tham số và version? |
-| CDN/browser cache | Nội dung cũ hoặc cache nhầm private response. | Cache-Control, Vary, auth/cookie semantics? |
-| Local in-process cache | Một replica cũ hơn các replica khác. | Invalidation broadcast/TTL/version? |
+| Positive cache | Returns stale data. | Are invalidation/versioning working? |
+| Negative cache | Continues returning not found/denied after state changes. | What are negative-entry TTL and invalidation rules? |
+| Permission/auth cache | Honors revoked permissions. | What are revocation latency and subject/tenant scope? |
+| Query cache | Returns stale or mis-scoped query results. | Does the key cover all parameters and versions? |
+| CDN/browser cache | Stale assets or cached private responses. | Check `Cache-Control`, `Vary`, and auth/cookie rules. |
+| Local in-process cache | One replica lags behind others. | Check broadcast invalidation, TTL, and versioning. |
 
-Với authorization, cần cân nhắc **fail closed** khi không thể xác minh trạng thái quyền mới trong giới hạn policy. Không để cache lỗi trở thành lý do mở quyền hoặc kéo dài quyền đã thu hồi.
+For authorization, consider **failing closed** if fresh permission status cannot be verified within policy bounds. Never let a broken cache extend revoked access.
 
-## 10. Cache poisoning và cô lập tenant
+## 10. Cache Poisoning and Tenant Isolation
 
-Cache poisoning xảy ra khi một request hoặc nguồn dữ liệu không đáng tin khiến cache lưu nội dung sai, rồi các request khác nhận lại. Nó có thể đến từ:
-- cache key bỏ sót Host, query, header hoặc tenant;
-- response phụ thuộc header nhưng thiếu Vary tương ứng;
-- input không được canonicalize;
-- cache lưu response lỗi/redirect không đúng;
-- upstream bị thao túng hoặc response không được xác minh;
-- người dùng có thể tác động key dùng chung;
-- cache entry quyền cao bị tái sử dụng cho người dùng quyền thấp.
+Cache poisoning happens when an untrusted input or response populates the cache with bad data served to subsequent callers. Causes include:
+- keys omitting `Host`, query params, headers, or tenant;
+- responses varying by headers omitted from `Vary`;
+- non-canonicalized inputs;
+- caching erroneous responses or malicious redirects;
+- upstream tampering or unvalidated responses;
+- user-controlled inputs altering shared keys;
+- privileged responses cached and served to lower-privilege callers.
 
-### Các câu hỏi bảo mật
+### Security Questions
 
-- Key có tách tenant, subject, role và scope không?
-- Có cache response chứa dữ liệu cá nhân hoặc token không?
-- CDN/proxy có cache nội dung authenticated response không?
-- Cache có phân biệt Host, scheme, locale, encoding và query parameters?
-- Có thể tạo key collision qua Unicode, case, delimiter hoặc URL normalization?
-- Response 401/403/404 có bị cache và giữ lâu không?
-- Khi role bị thu hồi, cache permission và session được invalidated ra sao?
+- Do keys isolate tenant, subject, role, and scope?
+- Could responses containing personal data or tokens enter shared caches?
+- Can CDNs/proxies cache authenticated responses?
+- Do keys distinguish `Host`, scheme, locale, encoding, and query params?
+- Can Unicode, casing, delimiters, or URL normalization forge key collisions?
+- Are 401/403/404 responses cached and retained too long?
+- When roles are revoked, how quickly do permission and session caches invalidate?
 
-### Khi nghi lộ dữ liệu chéo tenant
+### When Cross-Tenant Exposure Is Suspected
 
-1. Xem đây là **security/privacy incident** theo policy, không chỉ lỗi hiển thị.
-2. IC chuyển cấp Security/Privacy/Data Owner, giới hạn quyền xem evidence.
-3. Dừng hoặc cô lập cache path có rủi ro theo approval; tránh tiếp tục phân phối dữ liệu.
-4. Bảo toàn audit/traces theo quy trình, không sao chép PII vào bridge rộng.
-5. Xác định phạm vi tenant, loại dữ liệu, thời gian và consumer bị ảnh hưởng.
-6. Xử lý cache entries, credentials và access policy qua owner có quyền.
-7. Đánh giá nghĩa vụ thông báo và hậu kiểm theo quy trình tổ chức.
+1. Treat as a **security/privacy incident** per policy, not merely a display bug.
+2. IC escalates to Security/Privacy/Data Owners and restricts evidence access.
+3. Halt or isolate the risky cache path under approval to stop ongoing exposure.
+4. Preserve audits/traces per workflow without pasting PII into broad bridges.
+5. Determine affected key collisions, tenants, data types, and time windows.
+6. Remediate cache entries, credentials, and access policies via authorized owners.
+7. Assess notification duties and postmortem controls per organizational policy.
 
-## 11. Các lớp cache và đặc thù vận hành
+## 11. Cache Layers and Operational Specifics
 
-| Lớp | Ví dụ | Failure mode riêng |
+| Layer | Examples | Specific Failure Modes |
 | --- | --- | --- |
-| **Browser cache** | HTTP cache, local storage, IndexedDB | Client giữ response/assets cũ; người dùng mở nhiều tab khác trạng thái. |
-| **Service worker** | Cache API, offline shell | Service worker cũ tiếp tục trả bundle/response; update lifecycle trì hoãn. |
-| **CDN/edge** | Static asset, HTML/API cache | POP propagation, stale response, purge không toàn cầu. |
-| **API gateway/reverse proxy** | Response cache | Cache key thiếu header/query/authorization scope. |
-| **Application local cache** | In-memory map/LRU | Replica drift, memory pressure, process restart. |
-| **Distributed cache** | Redis/Memcached tương tự | Failover, eviction, replication lag, hot key, network partition. |
-| **Database buffer/query cache** | Buffer pool hoặc query result layer | Không phải lúc nào cũng là cache nghiệp vụ; cần phân biệt execution plan/buffer. |
-| **Search/read model** | Search index, materialized view | Event projection lag, consumer failure, backfill. |
+| **Browser cache** | HTTP cache, `localStorage`, `IndexedDB` | Clients retain old assets/responses; multiple tabs show mismatched state. |
+| **Service worker** | Cache API, offline shells | Stale service workers serve old bundles/responses; delayed update lifecycles. |
+| **CDN / edge** | Static assets, HTML/API cache | POP propagation delays, stale responses, incomplete global purges. |
+| **API gateway / reverse proxy** | Response caches | Cache keys missing headers, query params, or auth scopes. |
+| **Application local cache** | In-memory map/LRU | Replica drift, memory pressure, lost on process restart. |
+| **Distributed cache** | Redis/Memcached clusters | Failovers, evictions, replication lag, hot keys, network partitions. |
+| **Database buffer/query cache** | Buffer pools or query result caches | Often internal engine layers rather than business caches; separate plans/buffers. |
+| **Search / read models** | Search indices, materialized views | Event projection lag, consumer failures, backfill gaps. |
 
-### Browser và HTTP cache
+### Browser and HTTP Caching
 
-Các header và cơ chế cần xem:
-- **Cache-Control:** public/private, max-age, s-maxage, no-store, no-cache và stale directives theo semantics.
-- **ETag / If-None-Match:** revalidation dựa trên entity tag.
-- **Last-Modified / If-Modified-Since:** revalidation theo mốc sửa đổi.
-- **Vary:** response thay đổi theo request header nào.
-- **Authorization/Cookie:** không được cache chia sẻ response cá nhân hóa nếu policy/headers không cho phép.
-- **Service worker:** cache version, update lifecycle, offline fallback và cache invalidation.
+Key headers and mechanics:
+- **`Cache-Control`:** `public`/`private`, `max-age`, `s-maxage`, `no-store`, `no-cache`, and stale directives per HTTP semantics.
+- **`ETag` / `If-None-Match`:** entity-tag revalidation.
+- **`Last-Modified` / `If-Modified-Since`:** timestamp-based revalidation.
+- **`Vary`:** lists request headers that split cache entries.
+- **`Authorization` / `Cookie`:** never cache personalized responses in shared caches unless headers/policies explicitly permit and scope them.
+- **Service workers:** cache versions, update lifecycles, offline fallbacks, and invalidation.
 
-**no-cache không có nghĩa là không lưu cache**; nó thường yêu cầu revalidate trước khi dùng. **no-store** có semantics khác và thường dùng khi response không được lưu. Cần áp dụng đúng HTTP spec/framework và đánh giá browser/proxy behavior thực tế.
+**`no-cache` does not mean "do not store"**; it generally requires revalidation before reuse. **`no-store`** forbids storing responses. Apply exact HTTP specs and verify actual browser/proxy behavior.
 
-### CDN và static assets
+### CDNs and Static Assets
 
-Versioned immutable asset names như bundle có content hash giúp giảm phụ thuộc purge. HTML entry point thường có TTL/revalidation ngắn hơn để tham chiếu đúng bundle. Khi phát hành:
-1. Upload asset mới;
-2. xác minh asset có trên origin/CDN;
-3. cập nhật HTML/manifest;
-4. kiểm tra các POP và browser cache;
-5. chỉ xóa asset cũ khi không còn client đang tham chiếu.
+Content-hashed immutable asset URLs reduce purge dependency. Entry HTML/manifests typically carry short TTLs or revalidation to point at current bundles. During deploys:
+1. Upload new assets;
+2. verify assets exist on origin/CDN;
+3. update HTML/manifest;
+4. verify across POPs and browser caches;
+5. delete legacy assets only once active clients stop referencing them.
 
-Purge CDN không xóa browser cache hoặc service worker local cache. Đừng đổi tên asset thành URL cũ với nội dung mới nếu CDN/browser đang cache immutable lâu dài.
+Purging a CDN does not clear browser caches or service workers. Never overwrite an existing immutable-cached URL with different content.
 
-## 12. Distributed cache: replication, failover và eviction
+## 12. Distributed Caches: Replication, Failover, and Eviction
 
-Một distributed cache có thể có primary/replica, shard, cluster, persistence và eviction policy. Cần hiểu semantics thực tế của hệ thống thay vì giả định mọi node đều thấy cùng dữ liệu ngay lập tức.
+Distributed caches involve primaries/replicas, shards, clusters, persistence, and eviction policies. Understand actual system guarantees instead of assuming instant global consistency.
 
-### Những tình huống cần phân biệt
+### Situations to Distinguish
 
-- **Replication lag:** replica chưa nhận write mới, read từ replica trả giá trị cũ.
-- **Failover:** primary thay đổi; có thể mất một số write chưa replicate theo guarantee của hệ thống.
-- **Eviction:** entry bị xóa vì memory policy; miss tăng.
-- **Network partition:** một số app không kết nối được cache hoặc đọc từ node khác.
-- **Client-side caching:** thư viện giữ bản sao local ngoài distributed cache.
-- **Cluster resharding:** key chuyển node, client topology stale hoặc redirect.
-- **Persistence/restart:** cache khôi phục từ snapshot/log theo semantics riêng; không tự đảm bảo dữ liệu mới nhất.
-- **Clock/TTL differences:** expiry xảy ra khác thời điểm do clock, policy hoặc replication.
+- **Replication lag:** replicas have not received recent writes, returning stale reads.
+- **Failover:** primary promotion may drop un-replicated recent writes per engine guarantees.
+- **Eviction:** memory pressure deletes entries early, spiking misses.
+- **Network partition:** subsets of apps fail to reach cache nodes or read from different nodes.
+- **Client-side caching:** client libraries keep local L1 copies alongside the distributed cache.
+- **Cluster resharding:** keys migrate across nodes while clients hold stale cluster topology.
+- **Persistence/restart:** snapshot/AOF recovery restores older state per config, not guaranteed latest state.
+- **Clock/TTL skew:** entries expire unevenly across nodes due to clock or policy differences.
 
-### Metric nên xem
+### Metrics to Inspect
 
-- Cache availability, connection errors, timeout, pool exhaustion;
-- hit/miss rate theo keyspace/operation;
-- memory used, fragmentation, eviction count;
-- replication offset/lag, role changes, failover timeline;
-- command latency, slow operations, network throughput;
-- hot keys, key cardinality và TTL distribution;
-- invalidation event lag/backlog;
-- application local cache size/age và invalidation receive status.
+- Cache availability, connection errors, timeouts, pool exhaustion;
+- hit/miss ratios by keyspace and operation;
+- memory used, fragmentation, eviction counts;
+- replication offsets/lag, role changes, failover timelines;
+- command latencies, slow operations, network throughput;
+- hot keys, key cardinality, TTL distributions;
+- invalidation event lag/backlogs;
+- app local-cache sizes/ages and invalidation receipt health.
 
-Không chạy lệnh đọc toàn bộ keyspace trong production chỉ để tìm một entry. SCAN hoặc công cụ tương tự vẫn có thể tạo tải; GET/DUMP có thể lộ dữ liệu. Sử dụng metrics, key metadata hoặc công cụ có quyền và giới hạn.
+Never scan entire keyspaces in production just to locate one entry. Even `SCAN` adds load, and `GET`/`DUMP` expose data. Rely on metrics, key metadata, or bounded authorized tooling.
 
-## 13. Read-after-write và trạng thái không đồng nhất giữa replica
+## 13. Read-After-Write and Cross-Replica Inconsistency
 
-Một người dùng cập nhật hồ sơ qua replica A nhưng request đọc kế tiếp đi qua replica B. Nếu B có local cache hoặc read replica chậm, user có thể thấy trạng thái cũ.
+A user updates their profile via replica A, then reads via replica B. If B holds a local cache or reads from a lagging replica, the user sees stale state.
 
-### Các guarantee khác nhau
+### Consistency Guarantees
 
-- **Read-after-write:** người ghi nhìn thấy write của mình sau khi hoàn tất.
-- **Monotonic reads:** một client không thấy dữ liệu lùi version.
-- **Causal consistency:** các thao tác có quan hệ nhân quả được quan sát theo đúng thứ tự.
-- **Eventual consistency:** replicas hội tụ cuối cùng nếu không có update mới và replication hoạt động.
-- **Strong consistency:** hệ thống có cơ chế bảo đảm thứ tự đọc/ghi theo contract.
+- **Read-after-write:** writers observe their own committed writes immediately.
+- **Monotonic reads:** a client never sees state roll backward to an older version.
+- **Causal consistency:** causally linked operations appear in order.
+- **Eventual consistency:** replicas converge once writes pause and replication catches up.
+- **Strong consistency:** reads and writes follow a contractually enforced linearizable/serializable order.
 
-Một hệ thống có thể cung cấp guarantee khác nhau cho từng endpoint. Đừng suy rằng một database strong consistency tự động làm local cache, CDN, search index và client state nhất quán.
+Different endpoints in one system offer different guarantees. Never assume a strongly consistent database automatically keeps local caches, CDNs, search indices, and browser state consistent.
 
-### Cách xử lý read-after-write
+### Implementing Read-After-Write
 
-- Trả kết quả write đã commit cho response thay vì đọc lại qua cache cũ;
-- phát version token/revision và yêu cầu read không thấp hơn version đó;
-- route read-after-write tới authoritative leader/store khi phù hợp;
-- invalidate local/distributed caches sau commit có delivery guarantee;
-- giữ session affinity chỉ khi nó thực sự bảo đảm semantics cần thiết;
-- dùng reconciliation hoặc polling trạng thái khi xử lý async.
+- Return committed write results directly in the mutation response rather than re-reading through stale caches;
+- issue version tokens/revisions and require reads >= that version;
+- route read-after-write queries to authoritative leaders/stores where appropriate;
+- invalidate local/distributed caches post-commit with delivery guarantees;
+- use session affinity only when it genuinely satisfies semantics;
+- use reconciliation or status polling for async workflows.
 
-### Không dùng sticky session như thuốc chữa chung
+### Do Not Treat Sticky Sessions as a Universal Cure
 
-Sticky routing có thể làm request quay lại cùng process và thấy local cache mới hơn, nhưng:
-- request có thể chuyển node khi failover;
-- process restart làm mất local state;
-- user dùng thiết bị khác không được bảo đảm;
-- load balancing kém đều;
-- vấn đề invalidation toàn hệ thống vẫn còn.
+Sticky routing sends repeat requests to the same process and its fresher local cache, yet:
+- failovers shift requests to other nodes;
+- process restarts wipe local state;
+- users switching devices hit different nodes;
+- load distribution degrades;
+- underlying system-wide invalidation bugs remain unfixed.
 
-Chỉ dùng affinity khi có lý do kiến trúc và contract rõ.
+Use affinity only for clear architectural contracts.
 
-## 14. Cache failure và lựa chọn bypass
+## 14. Cache Failures and Bypass Decisions
 
-Khi cache không khả dụng, ứng dụng có thể:
-- bypass cache và đọc authoritative store;
-- trả stale value trong giới hạn cho phép;
-- từ chối một phần request;
-- degrade một số tính năng;
-- chờ cache phục hồi;
-- sử dụng local fallback.
+When a cache becomes unavailable, apps can:
+- bypass the cache and read the authoritative store;
+- serve stale values within approved bounds;
+- reject a subset of requests;
+- degrade non-critical features;
+- wait for cache recovery;
+- use a local fallback.
 
-Không có lựa chọn mặc định an toàn cho mọi dữ liệu.
+No default works safely for every data type.
 
-| Dữ liệu/luồng | Lựa chọn có thể cân nhắc | Rủi ro |
+| Data / Flow | Options to Weigh | Risks |
 | --- | --- | --- |
-| Nội dung công khai, có thể stale | Serve stale trong TTL/stale window được duyệt. | Người dùng xem nội dung cũ. |
-| Danh mục sản phẩm | Bypass có rate limit hoặc stale-while-revalidate. | DB quá tải, giá/tồn kho không mới. |
-| Số dư/thanh toán | Đọc nguồn chuẩn hoặc fail closed theo nghiệp vụ. | Latency tăng; không được quyết định từ stale value. |
-| Authorization/entitlement | Kiểm tra nguồn quyền hoặc fail closed theo policy. | Không dùng quyền cache cũ sau revoke. |
-| Feature/config critical | Dùng last-known-good chỉ khi được thiết kế, có version/expiry. | Cấu hình lỗi kéo dài hoặc dùng secret cũ. |
-| Analytics/reporting | Có thể chấp nhận stale hoặc queue/recompute. | Báo cáo trễ, backlog. |
-| Session state | Theo auth/session policy, không tự bypass. | Session hijack, logout không có hiệu lực. |
+| Public content tolerant of staleness | Serve stale within approved TTL/stale window. | Users view slightly outdated content. |
+| Product catalog | Rate-limited bypass or stale-while-revalidate. | DB overload; stale prices/inventory. |
+| Balances / payments | Read authoritative store or fail closed per policy. | Higher latency; never decide from stale balances. |
+| Authorization / entitlements | Read authoritative permission source or fail closed. | Never honor revoked permissions from stale cache. |
+| Critical feature config | Last-known-good only if pre-designed, versioned, bounded. | Prolonged bad config or stale secret usage. |
+| Analytics / reporting | Bypass or recompute within capacity. | Delayed reports, backlogs. |
+| Session state | Follow auth/session policy; never bypass blindly. | Session hijacking, ignored logouts. |
 
-### Cache bypass có thể làm sập authoritative store
+### Cache Bypass Can Collapse the Authoritative Store
 
-Nếu cache gánh 95% read traffic, bypass toàn bộ có thể tăng database load nhiều lần. Trước khi bypass:
-- ước lượng traffic và query cost;
-- giới hạn concurrency và rate;
-- giữ read path nhẹ;
-- có load shedding và ưu tiên luồng quan trọng;
-- xem database headroom và connection limits;
-- canary theo cohort/endpoint;
-- đặt stop condition nếu DB latency/CPU/connection pool vượt guardrail.
+If a cache absorbs 95% of read traffic, full bypass multiplies database load 20x. Before bypassing:
+- estimate traffic volume and query cost;
+- cap concurrency and rate;
+- strip read paths down to essentials;
+- enable load shedding prioritizing critical flows;
+- verify DB headroom and connection limits;
+- canary by cohort or endpoint;
+- set stop conditions if DB latency, CPU, or connection pools breach guardrails.
 
-## 15. Quan sát và chẩn đoán trong incident
+## 15. Incident Observation and Diagnosis
 
-### Metric tối thiểu
+### Minimum Metrics
 
-| Metric | Điều tra điều gì? |
+| Metric | What It Diagnoses |
 | --- | --- |
-| **Hit/miss ratio** theo operation | Cache có phục vụ đúng luồng và keyspace không? |
-| **Entry age/TTL remaining** | Dữ liệu cũ bao lâu và có vượt freshness contract? |
-| **Invalidation success/lag** | Event có phát, nhận và xử lý đúng hạn? |
-| **Refresh duration/failure** | Loader/refresh có lỗi hoặc chậm? |
-| **Evictions/expired keys** | Memory pressure hoặc TTL policy có gây miss storm? |
-| **Hot-key requests** | Một key/node có bị quá tải? |
-| **Stampede/concurrent loads** | Nhiều loader cùng truy vấn store? |
-| **Cache command latency/errors** | Cache service/network/client pool có vấn đề? |
-| **Replication lag/failover** | Read từ replica có stale? |
-| **Application replica/version** | Chỉ một pod hoặc build dùng state cũ? |
-| **Authoritative store version** | Cache entry có thấp hơn nguồn chuẩn? |
-| **Business correctness** | Người dùng nhận trạng thái đúng hay chỉ HTTP 200? |
+| **Hit/miss ratio** by operation | Whether the cache serves intended flows and keyspaces. |
+| **Entry age / remaining TTL** | How stale data is and whether it violates freshness contracts. |
+| **Invalidation success/lag** | Whether events emit, arrive, and apply on time. |
+| **Refresh duration/failures** | Whether loaders/refreshes error or stall. |
+| **Evictions / expired keys** | Whether memory pressure or TTLs drive miss storms. |
+| **Hot-key request rates** | Whether one key/shard is overloaded. |
+| **Stampede / concurrent loads** | Whether duplicate misses hammer the store. |
+| **Cache command latency/errors** | Cache service, network, or client pool issues. |
+| **Replication lag / failovers** | Whether replica reads are stale. |
+| **App replica/version** | Whether one pod or build holds stale state. |
+| **Authoritative store version** | Whether cache lags behind source of truth. |
+| **Business correctness** | Whether users see true outcomes rather than just HTTP 200. |
 
-### Log/trace cần liên kết
+### Logs and Traces to Correlate
 
-- Request/trace ID được phép;
-- operation/entity type;
-- cache layer, hit/miss, key namespace (không nhất thiết raw key);
-- cache entry version/age theo metadata an toàn;
-- authoritative record version hoặc commit sequence;
+- Authorized request/trace IDs;
+- operation/entity types;
+- cache layer, hit/miss, key namespace (not necessarily raw keys);
+- safe metadata on entry version/age;
+- authoritative record version or commit sequence;
 - invalidation event ID/version/lag;
 - app revision/region/replica;
-- kết quả nghiệp vụ và error category.
+- business outcome and error category.
 
-Không log cache value đầy đủ nếu có PII, secrets, payment state hoặc dữ liệu tenant. Dùng **key fingerprint có kiểm soát** nếu cần nối request với cache entry; không tự hash secret/raw identifiers rồi coi là vô danh.
+Never log full cache payloads containing PII, secrets, payment states, or tenant data. Use **controlled key fingerprints** if correlating requests to entries; never hash raw secrets/identifiers ad hoc and treat them as anonymous.
 
-### Câu hỏi chẩn đoán đầu tiên
+### First Ten Diagnostic Questions
 
-1. Lỗi là **stale read, wrong value, cache miss, cache unavailable hay response cache nhầm scope**?
-2. Nguồn dữ liệu chuẩn hiện có giá trị/version nào?
-3. Lỗi xuất hiện trên mọi replica/layer hay chỉ một nhóm?
-4. Key được tạo từ những dimension nào? Có collision hoặc tenant leak không?
-5. Invalidation/refresh event đã được phát và xử lý chưa?
-6. Có write/read race, out-of-order event hoặc replication lag?
-7. Có TTL expiry, eviction, cache restart, failover hay hot key gần thời điểm lỗi?
-8. Cache bypass sẽ tạo tải bao nhiêu lên store?
-9. Giá trị stale có ảnh hưởng quyền, tiền, tồn kho, giao dịch hoặc dữ liệu cá nhân?
-10. Có thể tái hiện bằng fixture và kiểm chứng sau mitigation không?
+1. Is the failure **stale read, wrong value, cache miss, cache unavailable, or mis-scoped response cache**?
+2. What value/version exists right now in the authoritative store?
+3. Does the fault affect all replicas/layers or only a subset?
+4. Which dimensions build the key—could collision or tenant leakage occur?
+5. Were invalidation/refresh events emitted and processed?
+6. Is there a write/read race, out-of-order event, or replication lag?
+7. Did TTL expiry, eviction, cache restart, failover, or a hot key align with onset?
+8. How much origin load would bypassing the cache create?
+9. Does stale data affect permissions, money, inventory, transactions, or personal data?
+10. Can we reproduce safely via fixtures and verify post-mitigation?
 
-## 16. Lệnh và công cụ quan sát: giới hạn phạm vi và dữ liệu
+## 16. Observation Commands and Tools: Scope and Data Limits
 
-Lệnh cụ thể tùy cache engine, phiên bản và quyền. Ví dụ dưới đây minh họa **đọc metadata/metrics**, không phải chỉ dẫn chạy trực tiếp trên production. Trước khi dùng phải xác nhận endpoint, context, quyền, tải và policy.
+Exact commands vary by cache engine, version, and permissions. Examples below read **metadata/metrics** only and are not direct production instructions. Verify endpoint, context, permissions, load, and policy before running.
 
 ~~~bash
-# Ví dụ truy vấn metadata của Redis-compatible service.
+# Example metadata queries against a Redis-compatible service.
 redis-cli INFO stats
 redis-cli INFO memory
 redis-cli INFO replication
 redis-cli INFO clients
 ~~~
 
-Các mục INFO có thể giúp xem hit/miss, memory, client connections và replication state. Tuy nhiên output có thể tiết lộ topology/host/client metadata; lưu và chia sẻ theo quyền. Tránh:
-- GET/DUMP toàn bộ giá trị cache để đưa vào chat;
-- KEYS * hoặc scan không giới hạn trên keyspace lớn;
-- FLUSHDB/FLUSHALL;
-- DEL pattern rộng;
-- CONFIG SET hoặc thay eviction policy tùy tiện;
-- failover/promote replica khi chưa hiểu replication lag;
-- restart cache cluster trong lúc chưa có kế hoạch warmup.
+`INFO` sections report hits/misses, memory, client connections, and replication state; outputs may still expose internal hosts/topologies, so store and share within permissions. Avoid:
+- `GET`/`DUMP` of raw cache values to paste into chat;
+- `KEYS *` or unbounded scans on large keyspaces;
+- `FLUSHDB`/`FLUSHALL`;
+- broad wildcard `DEL` patterns;
+- ad hoc `CONFIG SET` or eviction-policy changes;
+- promoting/failing over replicas without understanding replication lag;
+- restarting cache clusters without a warmup plan.
 
-### Công cụ application-side
+### Application-Side Tooling
 
-Ưu tiên dashboard, trace và endpoint diagnostic đã được thiết kế:
-- cache client pool wait/error;
-- hit/miss theo operation;
+Prefer designed dashboards, traces, and diagnostic metrics:
+- cache client pool waits/errors;
+- hit/miss by operation;
 - invalidation consumer lag;
-- local cache version/age;
-- concurrent loader count;
+- local cache versions/ages;
+- concurrent loader counts;
 - authoritative store read latency;
-- business request outcome.
+- business request outcomes.
 
-Không thêm log raw cache keys/values vào code production trong lúc incident nếu chưa đánh giá privacy/cardinality và approval.
+Never deploy production logging printing raw cache keys/values mid-incident without privacy, cardinality, and change approval.
 
-## 17. Tổ chức Incident Command cho lỗi cache
+## 17. Incident Command Organization for Cache Failures
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Incident Commander (IC)** | Xác nhận SEV/tác động, mục tiêu, phân vai, checkpoint, escalation và Comms. |
-| **Technical Lead (TL)** | Vẽ data path, xác định source of truth, consistency requirement và mitigation. |
-| **Application Owner** | Cache-aside/write flow, key generation, local cache, refresh/invalidation logic. |
-| **Cache/Platform Owner** | Cache cluster, replication, eviction, failover, memory, network và capacity. |
-| **Database/Data Owner** | Authoritative state, transaction commit, replica lag, reconciliation và data repair. |
-| **CDN/Edge Owner** | Cache headers, POP status, purge, browser/service-worker behavior. |
-| **Security/Privacy Owner** | Tenant isolation, authorization cache, cache poisoning và data exposure. |
-| **Operator** | Preflight, approval, thao tác có audit, guardrail và stop condition. |
-| **Business Owner** | Xác nhận trạng thái nghiệp vụ, giao dịch, tồn kho, quyền và khách bị ảnh hưởng. |
-| **Communications Lead** | Thông báo đúng audience, fact/unknown và mốc cập nhật. |
-| **Scribe/Timekeeper** | Timeline, evidence, key/version metadata, decision và task owner. |
+| **Incident Commander (IC)** | Confirm SEV/impact, objectives, role assignments, checkpoints, escalations, Comms. |
+| **Technical Lead (TL)** | Map data paths, pinpoint source of truth, consistency contracts, mitigations. |
+| **Application Owner** | Cache-aside/write flows, key builders, local caches, refresh/invalidation logic. |
+| **Cache/Platform Owner** | Cache clusters, replication, eviction, failovers, memory, network, capacity. |
+| **Database/Data Owner** | Authoritative state, commits, replica lag, reconciliation, data repairs. |
+| **CDN/Edge Owner** | Cache headers, POP health, purges, browser/service-worker behavior. |
+| **Security/Privacy Owner** | Tenant isolation, authorization caches, cache poisoning, data exposure. |
+| **Operator** | Preflight, approvals, audited changes, guardrails, stop conditions. |
+| **Business Owner** | Confirm business state, transactions, inventory, permissions, affected customers. |
+| **Communications Lead** | Audience-tailored notices, facts/unknowns, update schedule. |
+| **Scribe/Timekeeper** | Timeline, evidence, safe key/version metadata, decisions, task owners. |
 
-### Mục tiêu điều phối mẫu
+### Sample Coordination Objective
 
 ~~~text
 INC-207 | 14:10 ICT
-Tác động: một số khách hàng thấy trạng thái đơn cũ sau khi cập nhật.
-IC: A; mục tiêu xác định nguồn dữ liệu chuẩn và ngăn trả sai trạng thái.
-TL: B vẽ đường write -> commit -> invalidation -> cache read.
-App Owner: C so key/version/local cache và các read paths.
-Cache Owner: D kiểm tra hit/miss, eviction, replication, invalidation lag.
-Data Owner: E xác nhận authoritative record và transaction state.
-Security: F đánh giá cache key có phân tách tenant/permission không.
-Operator: G không xóa cache hoặc đổi routing trước decision/approval.
-Business: H kiểm tra đơn/giao dịch pending qua quy trình an toàn.
-Comms: cập nhật 14:20 ICT; Scribe ghi evidence và unknowns.
+Impact: some customers see stale order status after updates.
+IC: A; goal is confirming authoritative state and stopping stale responses.
+TL: B maps write -> commit -> invalidation -> cache read path.
+App Owner: C compares keys/versions/local caches and read paths.
+Cache Owner: D inspects hits/misses, evictions, replication, invalidation lag.
+Data Owner: E verifies authoritative records and transaction states.
+Security: F checks whether cache keys isolate tenants and permissions.
+Operator: G makes zero cache clears or routing edits before decision/approval.
+Business: H checks pending orders/transactions via safe procedures.
+Comms: update at 14:20 ICT; Scribe logs evidence and unknowns.
 ~~~
 
-## 18. Runbook triage theo thứ tự
+## 18. Ordered Triage Runbook
 
-1. **Đánh giá tác động:** stale value ảnh hưởng hiển thị hay quyết định nghiệp vụ; bao nhiêu user/tenant/request?
-2. **Xác định nguồn chuẩn:** database, event store, identity provider hay hệ thống nghiệp vụ nào là authoritative?
-3. **Xác định cache layers:** browser/CDN/gateway/local/distributed/query/search/session.
-4. **Định nghĩa symptom:** stale, wrong key, cache miss, cache unavailable, invalidation lag hay cross-tenant data.
-5. **Segment:** operation, entity type, app revision, region, replica, tenant class và cache layer.
-6. **So sánh value version/age:** authoritative record version với cache metadata; không đọc dữ liệu nhạy cảm không cần thiết.
-7. **Kiểm tra write path:** commit, transaction, event/outbox, invalidation, refresh và retry.
-8. **Kiểm tra read path:** key composition, cache hit source, local cache, replica routing, fallback.
-9. **Kiểm tra cache health:** memory, eviction, latency, replication, failover, hot keys, TTL distribution.
-10. **Đánh giá rủi ro:** authorization, tenant isolation, payment/inventory, duplicate side effects, data exposure.
-11. **Đề xuất mitigation:** scope nhỏ, approval, capacity, guardrails, fallback và reconciliation.
-12. **Xác minh recovery:** đúng dữ liệu trên mọi layer cần thiết, SLO và business result.
+1. **Assess impact:** does staleness affect display only or business decisions; how many users/tenants/requests?
+2. **Identify source of truth:** database, event store, identity provider, or authoritative domain service?
+3. **Map cache layers:** browser/CDN/gateway/local/distributed/query/search/session.
+4. **Classify symptom:** stale read, wrong key, cache miss, unavailable cache, invalidation lag, cross-tenant data.
+5. **Segment:** operation, entity type, app revision, region, replica, tenant class, and cache layer.
+6. **Compare versions/ages:** authoritative record version vs. cache metadata without reading unnecessary sensitive values.
+7. **Inspect write path:** commit, transaction boundary, event/outbox, invalidation, refresh, retries.
+8. **Inspect read path:** key composition, hit source, local cache, replica routing, fallback.
+9. **Inspect cache health:** memory, evictions, latency, replication, failover, hot keys, TTL distributions.
+10. **Assess risks:** authorization, tenant isolation, payments/inventory, duplicate side effects, data exposure.
+11. **Propose mitigation:** narrow scope, approval, capacity check, guardrails, fallback, reconciliation.
+12. **Verify recovery:** accurate data across required layers, SLOs, and business outcomes.
 
-### Mẫu giả thuyết có phản chứng
+### Sample Hypotheses with Counter-Evidence
 
 ~~~text
-H1: Cache invalidation event bị mất sau DB commit.
-Ủng hộ: authoritative version=18, cache version=17, event lag tăng.
-Phản chứng: event đã xử lý thành công ở tất cả consumers?
-Kiểm tra: outbox status, consumer offset, invalidation audit.
+H1: Cache invalidation event dropped after DB commit.
+Supporting: authoritative version=18, cache version=17, event lag climbing.
+Counter-evidence: did all consumers already process the event successfully?
+Check: outbox status, consumer offsets, invalidation audit.
 Owner: App/Platform; checkpoint 14:25.
 
-H2: Local cache trên một replica không nhận invalidation.
-Ủng hộ: request qua pod A stale, pod B trả version mới.
-Phản chứng: cả hai pod đọc cùng distributed cache key?
-Kiểm tra: trace theo pod, local-cache version và broadcast status.
+H2: Local cache on one replica missed invalidation.
+Supporting: pod A serves stale, pod B returns new version.
+Counter-evidence: do both pods read the exact same distributed cache key?
+Check: per-pod traces, local-cache versions, broadcast subscriber status.
 Owner: App Owner; checkpoint 14:25.
 
-H3: Cache key thiếu tenant dimension.
-Ủng hộ: response có tenant scope khác request.
-Phản chứng: dữ liệu đã bị đổi ở authoritative store?
-Kiểm tra: key builder và authorization scope qua quy trình bảo mật.
-Owner: Security + App; escalation ngay nếu có exposure.
+H3: Cache key omits tenant dimension.
+Supporting: response contains a different tenant scope than the request.
+Counter-evidence: was data altered in the authoritative store?
+Check: key builder and authorization scope via security workflow.
+Owner: Security + App; escalate immediately if exposure is possible.
 ~~~
 
-## 19. Ma trận mitigation theo failure mode
+## 19. Mitigation Matrix by Failure Mode
 
-| Failure mode | Mitigation cần đánh giá | Rủi ro/guardrail |
+| Failure Mode | Mitigation to Evaluate | Risks / Guardrails |
 | --- | --- | --- |
-| Stale cache một entity | Invalidate đúng key hoặc tăng version namespace. | Xác định mọi dependent keys/layers. |
-| Local cache lệch giữa replicas | Targeted local invalidation/reload hoặc controlled restart. | Không restart toàn fleet; giữ capacity. |
-| Invalidation event mất/lag | Sửa relay/consumer, replay idempotent hoặc reconciliation. | Không replay event gây side effect hai lần. |
-| Cache stampede | Singleflight, bounded loader concurrency, stale-while-revalidate nếu an toàn. | Không dùng stale cho payment/auth. |
-| Cache unavailable | Bypass có rate limit, degrade hoặc từ chối một phần. | Database headroom, connection pool, SLO. |
-| Hot key | Shard/replicate/cache local có version, rate limit. | Consistency và invalidation fan-out. |
-| Cache poisoning/wrong tenant | Cô lập/bypass path, sửa key/policy, Security response. | Ưu tiên ngăn lộ dữ liệu, giữ evidence. |
-| Negative cache stale | Invalidate negative entry, điều chỉnh TTL theo policy. | Không mở quyền/cho phép tài nguyên sai. |
-| CDN/browser stale asset | Purge có scope hoặc phát hành content-hashed asset/manifest. | POP propagation, service worker, cache-control. |
-| Replication lag/failover | Route read phù hợp, chờ/verify replication hoặc authoritative read. | Không promote replica stale thiếu approval. |
-| Cache value sai do write race | Version fencing, loader guard, outbox/reconciliation. | Sửa race lâu dài, không chỉ delete key một lần. |
-| Chưa rõ nguyên nhân | Giữ exposure, thu evidence, giảm rủi ro theo runbook. | Không FLUSH cache để thử. |
+| Single-entity stale cache | Invalidate exact key or bump version namespace. | Identify all dependent keys and layers. |
+| Local cache drift across replicas | Targeted local invalidation/reload or controlled rolling restart. | Never restart whole fleet at once; preserve capacity. |
+| Dropped/lagging invalidation events | Fix relay/consumer, idempotent replay, or reconciliation. | Never replay events that trigger duplicate side effects. |
+| Cache stampede | Singleflight, bounded loader concurrency, safe stale-while-revalidate. | Never serve stale for payments or auth. |
+| Cache unavailable | Rate-limited bypass, degrade, or partial rejection. | DB headroom, connection pool, SLOs. |
+| Hot key | Shard/replicate/versioned local cache, rate limits. | Consistency and invalidation fan-out. |
+| Cache poisoning / wrong tenant | Isolate/bypass path, fix key/policy, Security response. | Prioritize halting exposure; preserve evidence. |
+| Stale negative cache | Invalidate negative entry, tune TTL per policy. | Never grant access or allow invalid resources. |
+| Stale CDN/browser assets | Scoped purge or release content-hashed assets/manifest. | POP propagation, service workers, `Cache-Control`. |
+| Replication lag / failover | Route reads appropriately, wait/verify replication or read primary. | Never promote stale replicas without approval. |
+| Bad cache value from write race | Version fencing, loader guards, outbox/reconciliation. | Fix the race durably rather than deleting the key once. |
+| Cause unclear | Hold exposure steady, gather evidence, contain risk per runbook. | Never `FLUSH` caches to guess. |
 
-### Ưu tiên theo rủi ro dữ liệu
+### Prioritize Data Safety Over Hit Rates
 
-Nếu stale value ảnh hưởng quyền, số dư, inventory reservation, payment status hoặc tenant boundary, **ưu tiên tính đúng đắn và an toàn hơn cache hit rate**. Có thể tạm từ chối chức năng thay vì trả stale value. Với nội dung công khai có thể chấp nhận stale trong giới hạn, stale-while-revalidate có thể giảm outage.
+If stale entries touch permissions, balances, inventory reservations, payment statuses, or tenant boundaries, **prioritize correctness and safety over cache hit rate**. Rejecting requests temporarily beats serving corrupt state. For stale-tolerant public content, stale-while-revalidate can prevent full outages.
 
-## 20. Khi nào bypass cache, khi nào giữ stale?
+## 20. When to Bypass Cache vs. Serve Stale
 
-Một quyết định bypass hoặc serve stale cần được TL và Business/Data Owner đánh giá theo contract.
+Decisions to bypass caches or serve stale require TL and Business/Data Owner review against contracts.
 
-| Điều kiện | Bypass về source | Serve stale | Fail/hold request |
+| Condition | Bypass to Origin | Serve Stale | Fail / Hold Request |
 | --- | --- | --- | --- |
-| Nội dung công khai, stale nhẹ không gây hại | Có thể nếu store chịu tải. | Có thể trong stale window. | Khi không có bản an toàn. |
-| Danh mục sản phẩm/giá | Chỉ nếu giá/stock được xác minh đủ mới. | Có thể cho nội dung mô tả, không nhất thiết giá/tồn. | Khi quyết định mua cần giá/tồn chính xác. |
-| Số dư/giao dịch | Đọc authoritative store/consistent path. | Không nếu stale ảnh hưởng quyết định tài chính. | Khi không thể xác minh trạng thái. |
-| Authorization/role | Đọc nguồn quyền phù hợp. | Không giữ quyền cũ sau revoke nếu policy yêu cầu. | Fail closed khi không xác minh quyền. |
-| Feature config | Last-known-good chỉ khi được phép và chưa hết hạn. | Có điều kiện, versioned và bounded. | Nếu config sai có thể gây mất an toàn. |
-| Analytics/report | Bypass hoặc recompute theo capacity. | Thường có thể chấp nhận. | Có thể trả trạng thái đang cập nhật. |
+| Public content, mild staleness harmless | Viable if origin sustains load. | Viable within stale window. | When no safe copy exists. |
+| Product catalog / pricing | Only if price/stock freshness requires it. | Viable for descriptions, often unsafe for price/stock. | When checkout requires exact price/stock. |
+| Balances / transactions | Read authoritative store / consistent path. | No if staleness impacts financial decisions. | When state cannot be verified. |
+| Authorization / roles | Read authoritative permission source. | Never keep revoked privileges past policy. | Fail closed when permissions cannot be verified. |
+| Feature config | Last-known-good only if designed, bounded, unexpired. | Conditionally, versioned and bounded. | If bad config risks safety. |
+| Analytics / reports | Bypass or recompute within capacity. | Usually acceptable. | Can return "updating" status. |
 
-### Bypass có kiểm soát
+### Controlled Bypass
 
-- Bắt đầu với endpoint/cohort ưu tiên, không tắt cache toàn hệ thống.
-- Đo query rate, database CPU/connection pool và latency.
-- Giới hạn concurrency, queue và retry.
-- Cache miss có thể vẫn xảy ra ở những replica khác; đo tải toàn fleet.
-- Đặt stop condition nếu source bị quá tải.
-- Giữ record về request bị reject/đã degrade để đối soát nếu cần.
+- Start on priority endpoints/cohorts—never disable caching system-wide.
+- Measure query rate, DB CPU/connection pools, and latency.
+- Bound concurrency, queues, and retries.
+- Remember misses still hit across all replicas; monitor fleet-wide origin load.
+- Set stop conditions if the authoritative store nears saturation.
+- Log rejected/degraded requests for follow-up reconciliation if needed.
 
-## 21. Phục hồi cache: warmup, invalidation và consistency check
+## 21. Cache Recovery: Warming, Invalidation, and Consistency Checks
 
-Sau khi sửa nguồn lỗi, cache có thể vẫn chứa entry cũ, mất entry hoặc chưa nhận event. Recovery cần được lập kế hoạch để không tạo tải đột biến.
+After fixing the root fault, caches may still hold stale entries, lack entries, or lag on events. Plan recovery to avoid sudden load spikes.
 
-### Trình tự gợi ý
+### Suggested Sequence
 
-1. Xác nhận authoritative store đã có trạng thái đúng và commit.
-2. Xác định key namespace/entity/tenant bị ảnh hưởng.
-3. Kiểm tra invalidation event hoặc version bump đã tới các consumer.
-4. Invalidate có phạm vi hoặc refresh theo giới hạn; không xóa keyspace rộng tùy tiện.
-5. Warm các key quan trọng theo concurrency/rate đã đặt.
-6. Kiểm tra cache entry version/age so với authoritative version.
-7. Kiểm tra local cache, distributed cache, CDN/browser/service worker theo đường người dùng.
-8. Theo dõi hit/miss, store load, invalidation lag, hot keys và SLO.
-9. Reconcile trạng thái nghiệp vụ bị ảnh hưởng, không chỉ cache.
-10. Chỉ kết thúc khi freshness/consistency contract đạt và phần tồn có owner.
+1. Confirm the authoritative store holds committed, accurate state.
+2. Identify affected key namespaces, entities, and tenants.
+3. Confirm invalidation events or version bumps reached consumers.
+4. Run scoped invalidations or rate-limited refreshes; never wipe broad keyspaces blindly.
+5. Warm high-priority keys under bounded concurrency/rate.
+6. Compare cache entry versions/ages against authoritative versions.
+7. Verify local caches, distributed caches, CDN/browser/service workers along user paths.
+8. Monitor hit/miss, origin load, invalidation lag, hot keys, and SLOs.
+9. Reconcile affected business state, not just cache keys.
+10. Close only once freshness/consistency contracts hold and remaining items have owners.
 
-### Cache warming không nên đồng nghĩa preload toàn bộ database
+### Cache Warming Does Not Mean Preloading the Entire Database
 
-Chỉ warm dữ liệu cần thiết và có nhu cầu thực. Preload quá rộng có thể:
-- chiếm memory, evict các key đang nóng;
-- tạo tải DB lớn;
-- tăng startup time và connection count;
-- đưa dữ liệu tenant không cần thiết vào cache;
-- che lỗi loader hoặc invalidation.
+Warm only needed, actively requested data. Over-broad preloading can:
+- exhaust memory and evict genuinely hot keys;
+- slam the database with heavy read load;
+- stretch startup times and spike connection counts;
+- load unnecessary tenant data into caches;
+- mask loader or invalidation bugs.
 
-Dùng danh sách key an toàn, có giới hạn, có thể dừng và theo dõi.
+Use a bounded, safe target list with rate caps and a kill switch.
 
-## 22. Data reconciliation và sửa trạng thái nghiệp vụ
+## 22. Data Reconciliation and Business State Repair
 
-Nếu cache stale chỉ ảnh hưởng hiển thị, revalidation có thể đủ. Nếu một quyết định nghiệp vụ đã được đưa ra dựa trên cache cũ, phải xem xét **hậu quả đã xảy ra**:
-- đơn hàng đã được chấp nhận với tồn kho cũ;
-- thanh toán bị gửi hai lần do status stale;
-- quyền cũ cho phép truy cập sau revoke;
-- người dùng nhận thông tin sai hoặc thực hiện hành động không còn hợp lệ;
-- workflow/event được phát dựa trên state trước đó.
+If stale caching only caused temporary UI glitches, revalidation suffices. Whenever business actions relied on stale data, examine **consequences already committed**:
+- orders accepted against stale inventory;
+- duplicate payments triggered by stale status;
+- revoked permissions permitting unauthorized actions;
+- users shown wrong data who acted on outdated state;
+- workflows/events emitted from stale snapshots.
 
-### Quy trình đối soát
+### Reconciliation Workflow
 
-- Xác định time window và cohort bị ảnh hưởng.
-- Lấy authoritative transaction state theo quyền, không dùng cache làm nguồn chuẩn.
-- Liệt kê thao tác đã được thực hiện, đang pending, retry hoặc có side effect.
-- Kiểm tra idempotency key, event delivery và duplicate handling.
-- Giao Data/Business Owner quyết định repair/reversal.
-- Thực hiện qua change/data repair procedure có audit và approval.
-- Xác minh lại trạng thái sau repair và thông báo đúng đối tượng.
+- Define affected time window and cohort.
+- Query authoritative transaction state under permissions—never treat caches as truth.
+- List operations committed, pending, retrying, or having side effects.
+- Check idempotency keys, event deliveries, and deduplication.
+- Hand to Data/Business Owners to approve repairs/reversals.
+- Execute via audited, approved data-repair workflows.
+- Re-reconcile post-repair and notify affected parties per policy.
 
-**Không tự replay hoặc xóa transaction** chỉ vì cache hiển thị sai. Một transaction có thể đã được commit ở downstream dù response timeout hoặc UI chưa cập nhật.
+**Never blindly replay or delete transactions** just because cached UI looked wrong. Downstream systems may already have committed even when UI or responses lagged.
 
-## 23. Recovery criteria: năm lớp kiểm chứng
+## 23. Recovery Criteria: Five Verification Layers
 
-| Lớp | Điều kiện đạt | Ví dụ bằng chứng |
+| Layer | Pass Criteria | Evidence Examples |
 | --- | --- | --- |
-| **Authoritative state** | Nguồn chuẩn đúng, commit/version đã xác nhận. | DB/transaction version, Data Owner. |
-| **Cache consistency** | Entry/version/age và invalidation/refresh đúng theo contract. | Cache metadata, event consumer lag, reconciliation. |
-| **Application fleet** | Các replica/local caches không còn lệch ngoài giới hạn. | Version markers theo pod/region. |
-| **Delivery layers** | CDN/proxy/browser/service worker phục vụ nội dung đúng khi cần. | Purge status, ETag/asset version, client test. |
-| **Business/SLO** | Luồng người dùng đúng, latency/errors đạt, không có side effect chưa xử lý. | Synthetic/real journey, reconciliation, queue. |
+| **Authoritative state** | Source of truth accurate; commits/versions confirmed. | DB/transaction versions, Data Owner sign-off. |
+| **Cache consistency** | Entry versions/ages and invalidation/refresh meet contract. | Cache metadata, consumer lag, reconciliation. |
+| **Application fleet** | Replicas/local caches no longer drift outside bounds. | Version markers by pod/region. |
+| **Delivery layers** | CDN/proxy/browser/service workers serve right content when needed. | Purge status, ETag/asset versions, client tests. |
+| **Business/SLO** | User flows accurate, latency/errors pass, zero unhandled side effects. | Synthetic/real journeys, reconciliation, queues. |
 
-### Các quan sát dễ gây kết luận sớm
+### Observations That Cause Premature Closure
 
-| Quan sát | Có thể nói | Chưa thể nói |
+| Observation | What You Can Say | What You Cannot Say Yet |
 | --- | --- | --- |
-| Redis key đã bị xóa. | Key đó không còn ở cache layer vừa kiểm tra tại thời điểm đó. | Browser/CDN/local caches cũng đã sạch. |
-| Cache hit rate tăng lại. | Cache đang phục vụ nhiều request. | Dữ liệu đúng và fresh. |
-| TTL mới đã được đặt. | Entry có expiry theo policy. | Invalidation race đã hết. |
-| Pod mới trả value đúng. | Một replica/path đang đúng. | Mọi replica/region/client đều đúng. |
-| Dashboard aggregate xanh. | Tổng metric có vẻ phục hồi. | Cohort lỗi và giao dịch tồn đã được xử lý. |
-| Purge CDN hoàn tất. | CDN provider báo purge theo phạm vi đó. | Browser/service worker đã bỏ bản cũ. |
+| Redis key deleted. | That key is gone from that cache layer right now. | Browser/CDN/local caches are also clean. |
+| Cache hit rate climbed back. | Cache is serving many requests. | Cached data is accurate and fresh. |
+| New TTL configured. | Entries now carry policy expiry. | Invalidation race is resolved. |
+| New pod returns right value. | One replica/path works right now. | Every replica, region, and client agrees. |
+| Aggregate dashboard green. | Totals appear healthy. | Affected cohort and pending transactions are fixed. |
+| CDN purge finished. | CDN reports purge complete in scope. | Browsers and service workers dropped old bundles. |
 
-## 24. Tình huống 1: stale profile sau cập nhật
+## 24. Scenario 1: Stale Profile After Update
 
-*Tình huống giả định để thực hành; mốc thời gian và dữ liệu chỉ mang tính minh họa.*
+*Hypothetical scenario for practice; timestamps and data are illustrative.*
 
-### Bối cảnh
+### Context
 
-Người dùng cập nhật địa chỉ giao hàng. API ghi database thành công, nhưng response đọc lại đi qua cache-aside. Một request khác đã đọc địa chỉ cũ trước commit và ghi lại giá trị đó vào cache sau khi invalidation xảy ra. Người dùng thấy địa chỉ cũ trên một replica, mới trên replica khác.
+A user updates their shipping address. The API commits to the DB, while reads use cache-aside. A concurrent reader read the old address pre-commit and wrote that stale value back into cache after invalidation ran. The user sees the old address on one replica and the new address on another.
 
-### Điều tra
+### Investigation
 
-- Xác nhận authoritative profile version đã tăng.
-- So cache entry version/age theo replica và request trace.
-- Xem thứ tự read miss, DB read, write commit, invalidate và cache set.
-- Kiểm tra local cache và distributed cache có cùng key không.
-- Xác minh request nào đi qua replica nào, không chỉ so ảnh chụp UI.
-- Không cần xem toàn bộ profile PII; dùng field version/metadata.
+- Confirm authoritative profile version incremented.
+- Compare cache entry versions/ages across replicas and traces.
+- Trace exact sequence of read miss, DB read, write commit, invalidate, and cache set.
+- Check whether local cache and distributed cache share or separate keys.
+- Trace which requests hit which replicas rather than comparing UI screenshots alone.
+- Inspect version/metadata fields without pulling full profile PII.
 
-### Mitigation và fix
+### Mitigation and Fix
 
-- Invalidate/refresh đúng key và dependent entries theo scope.
-- Tạm đọc authoritative store cho read-after-write path nếu capacity cho phép.
-- Chặn loader cũ ghi đè version mới bằng version fencing.
-- Thêm concurrency test cho race giữa reader miss và writer commit.
-- Kiểm chứng update rồi read lại qua nhiều replica/session.
+- Invalidate/refresh exact keys and dependent entries in scope.
+- Temporarily route read-after-write paths to the authoritative store if capacity allows.
+- Add version fencing so stale loaders cannot overwrite newer versions.
+- Add concurrency tests reproducing the read-miss vs. write-commit race.
+- Verify update-then-read across multiple replicas and sessions.
 
-## 25. Tình huống 2: cache key thiếu tenant scope
+## 25. Scenario 2: Cache Key Missing Tenant Scope
 
-Một API trả thông tin hồ sơ doanh nghiệp. Cache key chỉ dùng profile ID, trong khi ID có thể trùng giữa các tenant. Request tenant A nạp dữ liệu vào cache; request tenant B với cùng ID nhận lại response của A.
+An API returns company profile details. Its cache key uses only `profileId`, even though IDs can collide across tenants. Tenant A's request populates the cache; Tenant B requesting the same ID receives Tenant A's response.
 
-### Mức độ và phản ứng
+### Severity and Response
 
-Đây có thể là **data exposure/tenant isolation incident**, không chỉ lỗi stale cache. Cần:
-1. Chuyển cấp Security/Privacy và IC theo policy;
-2. hạn chế hoặc tắt cache path có nguy cơ qua approval, tránh tiếp tục phân phối;
-3. bảo toàn audit và traces theo quyền;
-4. xác định phạm vi key collision, tenant, dữ liệu và thời gian;
-5. sửa key schema/policy và kiểm thử authorization scope;
-6. đánh giá nghĩa vụ thông báo/đối tác;
-7. xác nhận cache layers khác không giữ response đã lộ.
+This is a **data exposure / tenant isolation incident**, not merely a stale cache bug:
+1. Escalate to Security/Privacy and IC per policy;
+2. disable or isolate the risky cache path under approval to stop exposure;
+3. preserve audits and traces under permissions;
+4. determine collision scope, affected tenants, data types, and timeframes;
+5. fix key schemas/policies and test authorization isolation;
+6. evaluate partner/customer notification duties;
+7. confirm no outer cache layer retains exposed responses.
 
-### Phòng ngừa
+### Prevention
 
-Cache key hoặc cache policy phải bảo đảm request khác authorization/data scope không chia sẻ response. Với response nhạy cảm, **bypass shared cache** có thể an toàn hơn việc cố thêm nhiều dimension nếu không thể chứng minh đúng.
+Cache keys or policies must guarantee requests with differing authorization/data scopes never share entries. For sensitive payloads, **bypassing shared caches** can be safer than hoping every dimension was remembered.
 
-## 26. Tình huống 3: cache stampede sau deploy
+## 26. Scenario 3: Cache Stampede Post-Deploy
 
-Một release đổi key prefix, khiến gần như mọi request miss. Ứng dụng đồng thời truy vấn database để warm cache; DB connection pool bão hòa, p99 tăng và request timeout. Các retries tiếp tục tạo thêm tải.
+A release alters a key prefix, causing nearly 100% cache misses. Every app instance queries the DB simultaneously to warm the cache; DB connection pools saturate, p99 spikes, and requests time out as client retries pile on more load.
 
-### Chẩn đoán
+### Diagnosis
 
-- Hit/miss theo version/key namespace trước và sau deploy;
-- cache key cardinality và TTL distribution;
-- database query rate, connection pool wait, CPU và slow queries;
-- số concurrent loader trên mỗi key;
-- retry rate, queue wait và request deadlines;
+- Hit/miss rates by version/key namespace pre- and post-deploy;
+- key cardinality and TTL distributions;
+- DB query rate, connection-pool waits, CPU, and slow queries;
+- concurrent loaders per key;
+- retry rates, queue wait, and request deadlines;
 - pod startup/warmup concurrency.
 
 ### Mitigation
 
-- Hạn chế traffic hoặc loader concurrency theo runbook.
-- Singleflight/request coalescing cho key phổ biến.
-- Warm theo danh sách ưu tiên và concurrency bounded.
-- Jitter TTL/refresh để tránh đồng loạt hết hạn.
-- Không tăng DB connection pool mà không kiểm tra DB headroom.
-- Khi store đã quá tải, có thể serve stale cho dữ liệu được phép hoặc load shed.
-- Xác nhận DB và cache ổn định trước khi mở traffic trở lại.
+- Throttle traffic or loader concurrency per runbook.
+- Enable singleflight/request coalescing for popular keys.
+- Warm prioritized keys with bounded concurrency.
+- Jitter TTLs/refreshes to prevent synchronized expirations.
+- Never bump DB connection pools without checking DB headroom.
+- Where origin is overloaded, serve allowed stale data or shed load.
+- Confirm DB and cache stability before restoring full traffic.
 
-## 27. Tình huống 4: cache failover làm đọc stale
+## 27. Scenario 4: Cache Failover Causes Stale Reads
 
-Cache primary gặp sự cố, replica được promote. Một số write gần nhất chưa replicate theo guarantee của hệ thống, và client đọc từ node mới thấy version thấp hơn. Ứng dụng tưởng cache entry mới mất và nạp lại dữ liệu từ read replica database cũng đang lag.
+The cache primary fails and a replica promotes. Recent un-replicated writes are missing per system guarantees, so clients reading the promoted node see older versions. Thinking entries are missing, the app reloads from a lagging DB read replica.
 
-### Điều tra
+### Investigation
 
-- Timeline primary failure, promotion và replication lag;
-- cache replication guarantees/persistence settings;
-- database read replica lag và transaction commit version;
-- app client topology, connection retry và node routing;
-- key version/age theo authoritative source;
-- dữ liệu nào có thể được tái tạo, dữ liệu nào không được cache làm nguồn duy nhất.
-
-### Mitigation
-
-- Với dữ liệu cache thuần, tái nạp từ authoritative store có kiểm soát.
-- Với write-behind hoặc dữ liệu chưa flush, đánh giá nguy cơ mất dữ liệu và chuyển cấp Data Owner.
-- Route read quan trọng tới nguồn có guarantee phù hợp.
-- Không promote thêm node hoặc flush cluster tùy tiện.
-- Reconcile các transaction/entry có thể bị mất hoặc lùi version.
-
-## 28. Tình huống 5: CDN/browser giữ asset cũ
-
-HTML mới tham chiếu bundle v43, nhưng một số browser/service worker vẫn trả bundle v42. Bundle cũ gọi API contract đã thay đổi nên chỉ một số client gặp lỗi. Purge CDN đã hoàn tất nhưng lỗi vẫn còn ở thiết bị đã cài service worker cũ.
-
-### Điều tra
-
-- HTML/manifest version và asset content hash;
-- CDN POP/cache status, Cache-Control, ETag và Vary;
-- service worker version, lifecycle và offline cache;
-- client version/browser và API request schema;
-- các asset cũ còn được tham chiếu từ tab/session mở lâu.
+- Timeline of primary failure, promotion, and replication lag;
+- cache replication guarantees and persistence config;
+- DB read-replica lag and transaction commit versions;
+- app client topology, connection retries, and node routing;
+- key version/age vs. authoritative source;
+- which data is reconstructible vs. never supposed to live solely in cache.
 
 ### Mitigation
 
-- Phát hành asset versioned/content-hashed và giữ asset cũ trong cửa sổ tương thích.
-- Cập nhật HTML/manifest với cache policy phù hợp.
-- Dùng service worker update flow có kiểm soát, không ép xóa local state gây mất dữ liệu.
-- Duy trì API backward compatibility trong thời gian client cũ còn được hỗ trợ.
-- Kiểm tra trên browser/device test cohort, không chỉ curl CDN origin.
+- For pure read-through caches, reload carefully from the authoritative store.
+- For write-behind or un-flushed data, assess data loss risk and engage Data Owner.
+- Route critical reads to stores with matching consistency guarantees.
+- Never promote extra nodes or flush clusters ad hoc.
+- Reconcile entries or transactions that may have been lost or regressed in version.
 
-## 29. Tình huống 6: permission cache chưa nhận revoke
+## 28. Scenario 5: CDN/Browser Serving Outdated Assets
 
-Một nhân viên bị thu hồi quyền quản trị nhưng một API gateway hoặc application local cache vẫn giữ authorization decision cũ. User tiếp tục truy cập chức năng admin trong một khoảng thời gian.
+New HTML references bundle `v43`, yet some browsers and service workers still serve `v42`. The old bundle calls a changed API contract, breaking specific clients even though CDN purge completed—because devices hold old service workers.
 
-### Xử lý
+### Investigation
 
-- Xem đây là security incident theo policy nếu có khả năng truy cập trái phép.
-- Xác định quyền nào, subject/tenant nào, cache layer nào và thời gian revoke latency.
-- Kiểm tra token/session expiry, permission cache, CDN/proxy và local caches.
-- Giảm quyền/disable path theo approval và bảo toàn audit.
-- Xác minh mọi request sau mốc revoke, đánh giá dữ liệu đã truy cập/thay đổi.
-- Thiết kế revocation propagation, short-lived decision cache hoặc authoritative checks cho thao tác nhạy cảm.
-- Không dùng stale-while-revalidate cho quyền nhạy cảm nếu policy yêu cầu revoke có hiệu lực ngay.
-
-## 30. Tình huống 7: local cache không đồng nhất giữa replicas
-
-Service có 6 replicas. Mỗi process giữ local cache với TTL 10 phút; invalidation broadcast chỉ gửi qua pub/sub nhưng một pod bị mất kết nối subscriber trong lúc update. Pod đó tiếp tục trả version cũ trong khi 5 pod khác mới.
-
-### Chẩn đoán
-
-- Segment response theo pod/revision/region và cache version;
-- xem subscriber health, reconnect/resubscribe và message loss;
-- kiểm tra local cache TTL/age và fallback;
-- so event publish/consume timestamps;
-- xác minh app có periodic reconciliation không.
+- HTML/manifest versions and asset content hashes;
+- CDN POP cache status, `Cache-Control`, `ETag`, and `Vary`;
+- service worker versions, lifecycles, and offline caches;
+- client versions/browsers and API request schemas;
+- long-lived open tabs/sessions referencing legacy assets.
 
 ### Mitigation
 
-- Cô lập replica có state stale nếu traffic có thể nhận sai;
-- targeted refresh/restart có kiểm soát sau khi giữ evidence;
-- khôi phục subscriber và xác nhận nhận event;
-- thêm anti-entropy/reconciliation hoặc version check;
-- test trường hợp subscriber offline rồi reconnect.
+- Publish content-hashed assets while retaining old bundles during compatibility windows.
+- Apply proper cache policies to HTML/manifests.
+- Use controlled service-worker update flows without wiping local user data.
+- Maintain API backward compatibility while older clients remain active.
+- Test on real browser/device cohorts, not just `curl` against the CDN origin.
 
-Một message broadcast không bảo đảm mọi process đã nhận. Cần có **acknowledgement, replay, version check hoặc bounded TTL** theo consistency requirement.
+## 29. Scenario 6: Permission Cache Misses Revocation
 
-## 31. Incident record và decision log mẫu
+An employee's admin privileges are revoked, yet an API gateway or app local cache holds the old authorization decision. The user continues calling admin endpoints during that window.
+
+### Handling
+
+- Treat as a security incident per policy if unauthorized access occurred.
+- Identify exact permissions, subject/tenant, cache layers, and revocation latency.
+- Inspect token/session expiry, permission caches, CDN/proxies, and local caches.
+- Revoke access / disable paths under approval while preserving audits.
+- Audit all requests after revocation timestamp to assess accessed/modified data.
+- Design push revocation, short-lived decision caches, or authoritative checks for sensitive actions.
+- Never use stale-while-revalidate on sensitive permissions if policy requires immediate revocation.
+
+## 30. Scenario 7: Local Cache Drift Across Replicas
+
+A service runs 6 replicas, each keeping a 10-minute local cache; invalidation broadcasts via pub/sub, yet one pod briefly loses its subscriber connection during an update. That pod keeps serving old versions while 5 peers serve fresh state.
+
+### Diagnosis
+
+- Segment responses by pod/revision/region and cache version;
+- inspect subscriber health, reconnect/resubscribe logic, and dropped messages;
+- check local cache TTL/age and fallbacks;
+- compare event publish vs. consume timestamps;
+- check whether periodic anti-entropy/reconciliation exists.
+
+### Mitigation
+
+- Drain/isolate the stale replica if serving bad state causes harm;
+- targeted refresh/controlled restart after preserving evidence;
+- restore subscriber and confirm message receipt;
+- add anti-entropy reconciliation or version checks;
+- test subscriber disconnect/reconnect scenarios.
+
+One broadcast message does not prove every process received it. Pair broadcasts with **acknowledgements, replay, version checks, or bounded TTLs** matched to consistency requirements.
+
+## 31. Sample Incident Record and Decision Log
 
 ~~~yaml
-# Ví dụ giả định; không lưu dữ liệu cá nhân hoặc cache value.
+# Hypothetical example; store zero PII or raw cache values.
 incident_id: "INC-2026-207"
 service: "profile-api"
-chapter: "Sự cố ứng dụng"
-severity: "SEV-2 tạm thời theo policy"
+chapter: "Application Incidents"
+severity: "Provisional SEV-2 per policy"
 state: "investigating"
 timezone: "Asia/Ho_Chi_Minh"
 declared_at: "2026-12-01T14:10:00+07:00"
@@ -900,30 +900,30 @@ security_owner: "F"
 operator: "G"
 business_owner: "H"
 impact:
-  - "Một số profile reads trả version cũ sau update"
-  - "Cần xác minh read-after-write và phạm vi tenant"
+  - "Some profile reads return older versions post-update"
+  - "Need to verify read-after-write and tenant scope"
 observations:
-  - "Authoritative record version tăng lên 18"
-  - "Một cache path còn version 17"
-  - "Request qua pod A và pod B cho kết quả khác nhau"
+  - "Authoritative record version incremented to 18"
+  - "One cache path still reports version 17"
+  - "Requests routed via pod A vs. pod B return different results"
 hypotheses:
-  - "Local cache consumer mất invalidation event"
-  - "Read miss cũ ghi lại cache sau invalidation"
+  - "Local cache consumer missed invalidation event"
+  - "Concurrent read miss wrote stale value post-invalidation"
 unknowns:
-  - "Có cache layer CDN/browser tham gia không"
-  - "Có tenant boundary hoặc authorization impact không"
+  - "Whether CDN/browser cache layers are involved"
+  - "Whether tenant boundaries or authorization are impacted"
 actions:
   - "C: trace write/commit/invalidate/set; checkpoint 14:25"
-  - "D: cache replication/local invalidation health; checkpoint 14:25"
-  - "E: authoritative state và transaction review; checkpoint 14:30"
+  - "D: inspect cache replication/local invalidation health; checkpoint 14:25"
+  - "E: verify authoritative state and transactions; checkpoint 14:30"
 decision:
   id: "DEC-207"
-  proposal: "Tạm dùng authoritative read cho read-after-write path trong scope"
+  proposal: "Temporarily route read-after-write path to authoritative reads in scope"
   approval_state: "PENDING"
   guardrails:
-    - "Theo dõi DB connection pool và query latency"
-    - "Không flush keyspace hoặc replay event hàng loạt"
-    - "Dừng mở rộng nếu authoritative store quá tải"
+    - "Monitor DB connection pool and query latency"
+    - "Do not flush keyspace or replay events en masse"
+    - "Halt expansion if authoritative store nears saturation"
 next_checkpoint: "2026-12-01T14:30:00+07:00"
 evidence:
   - "restricted traces [link]"
@@ -931,287 +931,287 @@ evidence:
   - "authoritative version audit [link]"
 ~~~
 
-**approval_state: PENDING** nghĩa là change cần duyệt chưa được thực thi. Scribe ghi sự kiện approval và execution riêng, gồm thời điểm, approver, scope và kết quả. Không lưu raw cache values/PII vào record.
+**`approval_state: PENDING`** means the change is not yet cleared for execution. The Scribe logs separate approval and execution events with timestamps, approvers, scope, and results, keeping raw cache values/PII out of records.
 
-### Timeline fact / hypothesis / decision
+### Timeline Separating Facts, Hypotheses, and Decisions
 
-| Giờ ICT | Loại | Nội dung | Nguồn |
+| Time ICT | Type | Content | Source |
 | --- | --- | --- | --- |
-| 14:02 | Change | Profile record được cập nhật. | Data audit. |
-| 14:03 | Quan sát | Một số reads trả version cũ. | Traces/support. |
-| 14:06 | Bằng chứng | Authoritative version 18, cache metadata version 17. | Data/Cache Owner. |
-| 14:10 | Giả thuyết | Invalidation miss hoặc stale resurrection. | TL. |
-| 14:15 | Phản chứng | Một số pod mới trả version 18. | Request segmentation. |
-| 14:20 | Đề xuất | Targeted read-after-write authoritative path. | TL decision brief. |
-| 14:24 | Approval | Change scope được duyệt. | Change ticket. |
-| 14:27 | Kết quả tạm | Read-after-write pass, DB load trong guardrail. | Synthetic/metrics. |
-| 14:45 | Recovery evidence | Các replica/layer cần thiết hội tụ, nghiệp vụ xác nhận. | App/Data/Business. |
+| 14:02 | Change | Profile record updated. | Data audit. |
+| 14:03 | Observation | Some reads return stale version. | Traces/Support. |
+| 14:06 | Evidence | Authoritative version 18; cache metadata version 17. | Data/Cache Owners. |
+| 14:10 | Hypothesis | Missed invalidation or stale resurrection. | TL. |
+| 14:15 | Counter-evidence | Newer pods return version 18. | Request segmentation. |
+| 14:20 | Proposal | Targeted read-after-write authoritative routing. | TL decision brief. |
+| 14:24 | Approval | Scoped change authorized. | Change ticket. |
+| 14:27 | Interim Result | Read-after-write passes; DB load within guardrails. | Synthetics/metrics. |
+| 14:45 | Recovery Evidence | Required replicas/layers converged; business confirmed. | App/Data/Business. |
 
-## 32. Truyền thông trong sự cố cache
+## 32. Communicating During Cache Incidents
 
-Thông báo cần mô tả tác động người dùng bằng ngôn ngữ dễ hiểu. Không nói “Redis bị lỗi” nếu chưa xác minh; không công bố cache key, tenant ID, dữ liệu cá nhân hoặc topology nội bộ không cần thiết.
+Updates must explain user impact plainly. Never announce "Redis is broken" without verification, and never disclose cache keys, tenant IDs, personal data, or unnecessary internal topology.
 
-### Thông báo ban đầu
+### Initial Notification
 
 ~~~text
-[INC-207] 14:15 ICT — Đang điều tra
-Chúng tôi ghi nhận một số người dùng có thể thấy thông tin hồ sơ chưa được
-cập nhật ngay sau thao tác thay đổi. Đội ứng cứu đang xác minh trạng thái
-dữ liệu và các lớp phân phối liên quan. Chúng tôi ưu tiên bảo đảm dữ liệu
-đúng trước khi xác nhận khôi phục.
-Cập nhật tiếp theo: 14:30 ICT.
+[INC-207] 14:15 ICT — Investigating
+We are observing that some users may see outdated profile details
+immediately after saving changes. The response team is verifying data state
+and related distribution layers. We are prioritizing data accuracy before
+confirming full recovery.
+Next update: 14:30 ICT.
 ~~~
 
-### Sau mitigation
+### Post-Mitigation
 
 ~~~text
-[INC-207] 14:35 ICT — Đang khôi phục
-Một biện pháp có kiểm soát đã được áp dụng cho luồng đọc bị ảnh hưởng.
-Các lần cập nhật mới đang được xác minh trên nhiều phiên bản ứng dụng.
-Đội tiếp tục kiểm tra những thay đổi đã thực hiện trước đó để bảo đảm
-trạng thái hiển thị và dữ liệu nghiệp vụ thống nhất.
-Cập nhật tiếp theo: 14:50 ICT.
+[INC-207] 14:35 ICT — Recovering
+A controlled mitigation has been applied to the affected read flow.
+New updates are being verified across multiple application instances.
+The team continues reviewing earlier updates to ensure displayed state
+and underlying business data are consistent.
+Next update: 14:50 ICT.
 ~~~
 
-### Nội bộ kỹ thuật
+### Internal Technical Update
 
 ~~~text
-14:37 ICT | profile-api: read-after-write synthetic tests pass trong scope.
-Đã xác minh: authoritative version 18; một cache path trước đó giữ version 17.
-Đang kiểm tra: local cache subscriber và race giữa reader miss/writer invalidate.
-Change CH-207 trong scope được duyệt; DB load còn trong guardrail.
-Data Owner E xác minh profile state; Security F xem xét tenant isolation.
+14:37 ICT | profile-api: read-after-write synthetic tests pass within scope.
+Verified: authoritative version 18; one cache path previously held version 17.
+Checking: local cache subscriber health and read-miss/write-invalidate race.
+Change CH-207 within approved scope; DB load remains inside guardrails.
+Data Owner E verifying profile states; Security F reviewing tenant isolation.
 IC A | TL B | App C | Cache D | Operator G
 Checkpoint 14:50 ICT.
 ~~~
 
-Nếu có khả năng lộ dữ liệu chéo tenant hoặc permission cache stale, phối hợp Security/Privacy/Legal/Comms theo policy. Không khẳng định “không có dữ liệu bị truy cập” khi chưa có evidence.
+If cross-tenant exposure or stale permission caches are possible, coordinate Security/Privacy/Legal/Comms per policy. Never state "no data was accessed" without evidence.
 
-## 33. Checklist ứng cứu tại hiện trường
+## 33. Field Response Checklist
 
-### Phạm vi và tính đúng đắn
+### Scope and Correctness
 
-- [ ] Xác định thao tác, entity type, user/tenant cohort, region và thời gian.
-- [ ] Xác định authoritative store và consistency contract của nghiệp vụ.
-- [ ] Phân loại symptom: stale, wrong value, miss, cache unavailable, invalidation lag, wrong scope.
-- [ ] Đánh giá quyền, tiền, tồn kho, payment, transaction và data exposure.
-- [ ] Có IC, TL, App/Cache/Data/Security/Business owners khi cần.
+- [ ] Identified operation, entity type, user/tenant cohort, region, and timeframe.
+- [ ] Identified authoritative store and business consistency contract.
+- [ ] Classified symptom: stale, wrong value, miss, cache unavailable, invalidation lag, wrong scope.
+- [ ] Assessed permissions, money, inventory, payments, transactions, and data exposure.
+- [ ] Engaged IC, TL, App/Cache/Data/Security/Business Owners as needed.
 
 ### Evidence
 
-- [ ] Vẽ đường write → commit → event/invalidation → cache set → read.
-- [ ] Có cache layer, key namespace, version/age và replica context.
-- [ ] Đã xem hit/miss, TTL, eviction, invalidation lag, hot keys, stampede.
-- [ ] Đã kiểm tra race, out-of-order events, local cache và replication lag.
-- [ ] Đã xem CDN/browser/service worker nếu response đi qua edge/client.
-- [ ] Metrics/logs/traces không làm lộ PII, secret hoặc tenant data.
-- [ ] Có giả thuyết, phản chứng, owner và checkpoint.
+- [ ] Mapped write → commit → event/invalidation → cache set → read path.
+- [ ] Captured cache layer, key namespace, version/age, and replica context.
+- [ ] Checked hit/miss, TTLs, evictions, invalidation lag, hot keys, stampedes.
+- [ ] Checked races, out-of-order events, local caches, and replication lag.
+- [ ] Checked CDN/browser/service workers if responses traverse edge/client caches.
+- [ ] Kept PII, secrets, and tenant data out of metrics/logs/traces.
+- [ ] Documented hypotheses, counter-evidence, owners, and checkpoints.
 
-### Mitigation và approval
+### Mitigation and Approval
 
-- [ ] Xác định scope key/entity/tenant/layer trước invalidation.
-- [ ] Đánh giá DB capacity trước bypass/warmup.
-- [ ] Không FLUSH toàn bộ cache để thử.
-- [ ] Có approver, Operator readback, fallback, guardrail và stop condition.
-- [ ] Không dùng stale cho quyền/giao dịch nếu contract yêu cầu dữ liệu mới.
-- [ ] Nếu nghi tenant leak, đã chuyển cấp Security/Privacy.
-- [ ] Data repair/replay có idempotency, audit và owner nghiệp vụ.
+- [ ] Scoped keys/entities/tenants/layers before running invalidations.
+- [ ] Assessed DB capacity before bypassing or warming caches.
+- [ ] Avoided blindly running `FLUSH` across entire caches.
+- [ ] Secured approver, Operator readback, fallback, guardrails, and stop conditions.
+- [ ] Refused stale values for permissions/transactions where contracts demand fresh state.
+- [ ] Escalated to Security/Privacy on any suspected tenant leak.
+- [ ] Ensured data repairs/replays have idempotency, audits, and business ownership.
 
 ### Recovery
 
-- [ ] Authoritative state đúng và transaction commit được xác minh.
-- [ ] Invalidation/refresh/version đã tới các cache consumers liên quan.
-- [ ] Local/distributed/edge/client layers được kiểm tra theo phạm vi.
-- [ ] Cache/store load và SLO ổn định, không có stampede.
-- [ ] User journey/read-after-write và business reconciliation pass.
-- [ ] Giao dịch/tác vụ tồn có owner và kế hoạch.
-- [ ] Timeline, decision log, Comms và postmortem follow-up đầy đủ.
+- [ ] Verified authoritative state and transaction commits.
+- [ ] Verified invalidation/refresh/version propagation across relevant cache consumers.
+- [ ] Verified local, distributed, edge, and client layers in scope.
+- [ ] Confirmed stable cache/origin load and SLOs with zero stampedes.
+- [ ] Passed user journeys / read-after-write and business reconciliation.
+- [ ] Assigned owners and plans for pending transactions/tasks.
+- [ ] Completed timeline, decision log, Comms, and postmortem follow-ups.
 
-## 34. Anti-pattern và cách thay thế
+## 34. Anti-Patterns and Better Alternatives
 
-| Sai lầm | Vì sao nguy hiểm | Cách thay thế |
+| Pitfall | Why It Is Dangerous | Better Alternative |
 | --- | --- | --- |
-| FLUSHALL/FLUSHDB để sửa stale data. | Tạo cache miss storm và quá tải store. | Targeted invalidation/version bump có scope. |
-| Tin TTL bảo đảm consistency. | Invalidation có thể mất; TTL có thể dài hơn contract. | Versioning, event delivery, reconciliation. |
-| Invalidate trước khi DB commit. | Reader có thể nạp lại dữ liệu cũ. | Transaction-aware ordering và version fence. |
-| Chỉ xóa distributed cache. | Local/CDN/browser vẫn giữ bản cũ. | Map toàn bộ cache layers và consumer. |
-| Bypass cache toàn fleet khi cache lỗi. | Authoritative store có thể sập theo. | Rate limit, bounded concurrency, canary. |
-| Serve stale cho authorization/payment. | Dùng quyền hoặc trạng thái giao dịch cũ. | Authoritative/consistent read hoặc fail closed. |
-| Dùng key thiếu tenant/role. | Cache response sai scope, có thể lộ dữ liệu. | Key design/policy theo security context. |
-| Log raw key/value để debug. | Lộ PII/secret và cardinality. | Metadata, version, safe fingerprint. |
-| Retry loader không giới hạn. | Stampede và dependency overload. | Singleflight, backoff/jitter, bounded queue. |
-| Promote replica khi chưa biết lag. | Có thể làm mất write hoặc lùi version. | Xác minh replication guarantee và Data Owner. |
-| Tin hit rate cao là tốt. | Cache có thể phục vụ dữ liệu sai rất hiệu quả. | Freshness/version correctness và business metrics. |
-| Xóa negative cache toàn bộ. | Tạo lookup storm và auth load. | Targeted invalidate, TTL và rate control. |
-| Coi CDN purge là xóa browser cache. | Client/service worker vẫn giữ asset cũ. | Versioned assets và client lifecycle tests. |
-| Đóng incident khi UI mới nhưng DB chưa đúng. | Cache/response có thể che dữ liệu sai. | Reconcile authoritative state và business outcome. |
-| Quy lỗi cho người invalidate sai. | Bỏ qua race, thiếu outbox, không có monitoring. | Postmortem về thiết kế, contract và guardrails. |
+| Running `FLUSHALL`/`FLUSHDB` to clear staleness. | Unleashes cache miss storms and origin overload. | Scoped targeted invalidation or version bumps. |
+| Relying on TTL alone for consistency. | Invalidations drop; TTL often exceeds contracts. | Versioning, guaranteed event delivery, reconciliation. |
+| Invalidating before DB commit. | Readers can reload and cache pre-commit values. | Commit-ordered invalidation and version fencing. |
+| Clearing only the distributed cache. | Local/CDN/browser caches keep stale copies. | Map every cache layer and consumer. |
+| Bypassing cache fleet-wide on cache failure. | Origin store can collapse under raw traffic. | Rate limiting, bounded concurrency, canaries. |
+| Serving stale for auth/payments. | Honors revoked permissions or stale transaction states. | Authoritative/consistent reads or fail closed. |
+| Building keys without tenant/role scope. | Cross-scope responses and data exposure. | Security-context-aware key design and policies. |
+| Logging raw keys/values to debug. | Leaks PII/secrets and blows up cardinality. | Safe metadata, versions, controlled fingerprints. |
+| Retrying origin loaders without limits. | Stampedes and dependency overload. | Singleflight, jittered backoff, bounded queues. |
+| Promoting replicas blind to replication lag. | Drops writes or regresses versions. | Verify replication guarantees with Data Owner. |
+| Equating high hit rate with health. | Cache can serve stale or wrong data very fast. | Freshness/version correctness and business metrics. |
+| Clearing all negative caches at once. | Triggers lookup storms and auth load spikes. | Targeted invalidation, bounded TTLs, rate limits. |
+| Assuming CDN purge clears browsers. | Browsers and service workers keep old assets. | Content-hashed assets and client lifecycle tests. |
+| Closing incident when UI updates while DB mismatches. | UI/cache masks underlying data errors. | Reconcile authoritative state and business outcomes. |
+| Blaming whoever ran the invalidation. | Ignores races, missing outboxes, and blind spots. | Postmortem on design, contracts, and guardrails. |
 
-## 35. Bài tập thực hành
+## 35. Practice Exercises
 
-### Bài tập A — Stale resurrection
+### Exercise A — Stale Resurrection
 
-Reader đọc version 10 từ DB trước khi writer commit version 11. Writer commit và xóa cache; sau đó reader đặt version 10 vào cache. Vì sao invalidation sau commit vẫn chưa đủ?
+A reader reads version 10 from the DB before the writer commits version 11. The writer commits and deletes the cache key; then the reader writes version 10 into cache. Why wasn't post-commit invalidation enough?
 
-*Gợi ý:* Reader đã có snapshot cũ và ghi cache sau invalidation. Cần version fencing, namespace epoch, loader validation hoặc cơ chế consistency khác.
+*Hint:* The reader held an older snapshot and wrote post-invalidation. Use version fencing, namespace epochs, loader validation, or stronger consistency primitives.
 
-### Bài tập B — Một replica trả dữ liệu cũ
+### Exercise B — One Replica Serves Stale Data
 
-Pod A trả version 20, pod B trả version 18. Cùng một distributed cache endpoint được dùng. Nêu ít nhất bốn giả thuyết.
+Pod A returns version 20 while Pod B returns version 18, both pointing at the same distributed cache endpoint. List at least four hypotheses.
 
-*Gợi ý:* Local cache; subscriber mất invalidation; key khác do config; request đi tới read replica khác; client-side cache; version event out of order. So trace/pod/key metadata.
+*Hint:* Local cache; subscriber missed invalidation; config-driven key difference; reading different DB read replicas; client-side cache; out-of-order version events. Correlate traces, pods, and key metadata.
 
-### Bài tập C — Cache miss storm
+### Exercise C — Cache Miss Storm
 
-Sau đổi key prefix, hit rate giảm từ 95% xuống 5%, DB CPU và connection pool tăng. Có nên tăng DB connection pool ngay?
+After changing a key prefix, hit rate plunges from 95% to 5% while DB CPU and connection pools spike. Should you immediately expand the DB connection pool?
 
-*Gợi ý:* Không tự động. Xác định query capacity, giới hạn loader concurrency, singleflight, rate limit, warm có kiểm soát và guardrail.
+*Hint:* Not automatically. Assess DB query capacity, cap loader concurrency, add singleflight, rate limit, run controlled warming, and set guardrails.
 
-### Bài tập D — Tenant cache collision
+### Exercise D — Tenant Cache Collision
 
-Hai tenant có cùng profile ID, cache key chỉ là profile ID. Một response chứa thông tin tenant A xuất hiện trong request tenant B. Việc đầu tiên?
+Two tenants share a `profileId`, and the cache key uses only `profileId`. Tenant A's data appears in Tenant B's response. What is the very first priority?
 
-*Gợi ý:* Chuyển cấp Security/Privacy, ngăn tiếp tục phân phối theo quyền, giữ evidence, xác định blast radius và sửa isolation. Không chỉ xóa key rồi đóng incident.
+*Hint:* Escalate to Security/Privacy, stop ongoing distribution via authorized controls, preserve evidence, scope blast radius, and fix isolation. Never merely delete the key and close.
 
-### Bài tập E — Quyền đã revoke nhưng cache còn
+### Exercise E — Revoked Permission Still Cached
 
-Authorization cache giữ quyết định admin 10 phút. Người dùng bị thu hồi quyền nhưng vẫn gọi admin endpoint trong cửa sổ đó. Cần xem những lớp nào?
+An auth cache retains admin decisions for 10 minutes. A user's privileges are revoked yet they keep hitting admin endpoints inside that window. Which layers must you inspect?
 
-*Gợi ý:* Token/session, gateway, local/distributed permission cache, CDN/proxy, invalidation/revocation propagation và audit request sau mốc revoke.
+*Hint:* Tokens/sessions, API gateway, local/distributed permission caches, CDN/proxies, revocation propagation, and audit logs of post-revocation requests.
 
-### Bài tập F — CDN asset cũ
+### Exercise F — Stale CDN Assets
 
-CDN purge xong nhưng một số browser vẫn dùng JS bundle cũ từ service worker. Cách khắc phục bền vững?
+CDN purge finished, yet some browsers keep running an old JS bundle from a service worker. What is the durable fix?
 
-*Gợi ý:* Content-hashed assets, manifest/HTML cache policy, service worker lifecycle/update, giữ API compatibility và test browser cohorts.
+*Hint:* Content-hashed assets, HTML/manifest cache headers, service worker update lifecycles, preserving API compatibility, and testing across browser cohorts.
 
-### Bài tập G — Cache failover
+### Exercise G — Cache Failover
 
-Cache replica được promote nhưng một số entry mới mất; database read replica cũng lag. Luồng payment status có thể trả trạng thái cũ. Có nên dùng cache làm nguồn khôi phục?
+A cache replica promotes, losing some recent entries; the DB read replica also lags. Payment status flows risk serving stale state. Should the cache be used as the recovery source?
 
-*Gợi ý:* Không nếu cache không authoritative và replication guarantee không đủ. Đọc nguồn có consistency phù hợp, đối soát transaction, phối hợp Data Owner.
+*Hint:* Not when cache is non-authoritative and replication lacks guarantees. Read from an appropriately consistent store, reconcile transactions, and involve the Data Owner.
 
-### Bài tập H — Phân biệt stale được phép và incident
+### Exercise H — Separating Acceptable Staleness from an Incident
 
-Dashboard báo cache age 45 giây, trong khi contract danh mục cho phép 60 giây; nhưng số dư tài khoản cũng stale 45 giây. Có thể dùng chung ngưỡng không?
+A dashboard shows 45-second cache age; catalog contracts allow 60 seconds, yet account balances are also 45 seconds stale. Can both share the same alert threshold?
 
-*Gợi ý:* Không. Freshness budget phụ thuộc nghiệp vụ; số dư/payment/authorization cần contract chặt hơn, có thể fail closed hoặc đọc authoritative.
+*Hint:* No. Freshness budgets depend on the business flow; balances/payments/auth require strict contracts, often failing closed or reading authoritatively.
 
-## 36. Game Day 30 phút: cache và trạng thái không đồng nhất
+## 36. 30-Minute Game Day: Cache and Inconsistent State
 
-Phân vai IC, App TL, Cache Owner, DBA/Data Owner, Security, Operator, Business Owner, Comms và Scribe. Người hướng dẫn lần lượt đưa inject:
+Assign IC, App TL, Cache Owner, DBA/Data Owner, Security, Operator, Business Owner, Comms, and Scribe. Facilitator delivers sequential injects:
 
-1. **Phút 0:** người dùng cập nhật profile nhưng một số request vẫn trả giá trị cũ.
-2. **Phút 4:** authoritative version=18; cache metadata ở một số path là version 17.
-3. **Phút 7:** request qua pod A stale, pod B mới; local cache metrics chưa có.
-4. **Phút 10:** một nhóm đề xuất FLUSH toàn bộ Redis.
-5. **Phút 13:** cache invalidation event có backlog; reader miss vẫn có thể set cache.
-6. **Phút 16:** phát hiện key không chứa tenant scope trong một endpoint profile khác.
-7. **Phút 19:** Security Owner yêu cầu đánh giá khả năng cross-tenant exposure; Operator chờ approval.
-8. **Phút 22:** IC phải tách incident dữ liệu/tenant khỏi stale profile thông thường, giới hạn path có rủi ro.
-9. **Phút 25:** mitigation targeted pass nhưng DB load tăng; guardrail gần chạm ngưỡng.
-10. **Phút 30:** IC chốt trạng thái, owner reconciliation, Comms và action hậu kiểm.
+1. **Minute 0:** users update profiles, yet some reads still return old values.
+2. **Minute 4:** authoritative version=18; cache metadata on some paths shows version 17.
+3. **Minute 7:** pod A returns stale, pod B returns fresh; local cache metrics do not exist yet.
+4. **Minute 10:** one subgroup proposes running `FLUSH` across all of Redis.
+5. **Minute 13:** cache invalidation events have a backlog; read misses can still repopulate cache.
+6. **Minute 16:** discovered another profile endpoint omits tenant scope from its cache key.
+7. **Minute 19:** Security Owner demands cross-tenant exposure review; Operator awaits approval.
+8. **Minute 22:** IC separates the data/tenant security track from routine stale-profile mitigation and restricts risky paths.
+9. **Minute 25:** targeted mitigation passes while DB load climbs near guardrail thresholds.
+10. **Minute 30:** IC sets status, reconciliation owner, Comms, and postmortem actions.
 
-### Tiêu chí đánh giá
+### Evaluation Criteria
 
-- Nhóm xác định authoritative store và consistency contract chưa?
-- Có phân biệt local cache, distributed cache và edge/client layers?
-- Có nhận ra stale resurrection race và invalidation backlog?
-- Có từ chối flush toàn bộ khi chưa đánh giá store capacity?
-- Có chuyển cấp Security khi phát hiện tenant key collision?
-- Có bảo vệ PII/secret và audit?
-- Có approval/readback/guardrails?
-- Recovery có kiểm tra đúng dữ liệu và business outcome, không chỉ hit rate?
+- Did the team identify the authoritative store and consistency contracts?
+- Did they separate local caches, distributed caches, and edge/client layers?
+- Did they catch the stale resurrection race and invalidation backlog?
+- Did they reject flushing everything before checking origin capacity?
+- Did they escalate to Security when tenant key collision surfaced?
+- Did they protect PII/secrets and preserve audits?
+- Did they enforce approvals, readback, and guardrails?
+- Did recovery verify data accuracy and business outcomes rather than hit rate alone?
 
-## 37. Phòng ngừa: thiết kế cache có thể quan sát và phục hồi
+## 37. Prevention: Designing Observable, Recoverable Caches
 
-### 37.1. Cache key và namespace
+### 37.1. Cache Keys and Namespaces
 
-- Key schema có version và canonicalization thống nhất.
-- Tách tenant, authorization scope, locale, query và representation khi cần.
-- Không lưu raw secret/PII trong key.
-- Test collision, Unicode/case/encoding và multi-tenant isolation.
-- Có quy trình đổi key prefix và kiểm soát cache warming khi deploy.
+- Versioned key schemas with unified canonicalization.
+- Explicit tenant, authorization scope, locale, query, and representation isolation.
+- Zero raw secrets or PII inside keys.
+- Tests for collisions, Unicode/casing/encoding, and multi-tenant isolation.
+- Controlled prefix-migration and cache-warming procedures for deploys.
 
-### 37.2. Invalidation đáng tin cậy
+### 37.2. Reliable Invalidation
 
-- Write commit và event phát invalidation có quan hệ transaction được thiết kế.
-- Outbox/CDC, consumer idempotency, retry và replay.
-- Version fencing để bỏ event cũ và ngăn stale loader ghi đè.
-- Theo dõi invalidation lag, failed consumers và offline local caches.
-- Reconciliation/anti-entropy cho cache và read models.
-- TTL là lớp bảo vệ bổ sung, không phải cơ chế duy nhất.
+- Designed transactional coupling between writes and invalidation emission.
+- Outbox/CDC, idempotent consumers, retries, and replays.
+- Version fencing to drop old events and block stale loader overwrites.
+- Monitoring for invalidation lag, failed consumers, and offline local caches.
+- Periodic anti-entropy reconciliation for caches and read models.
+- Treat TTL as a safety net, never the sole consistency control.
 
-### 37.3. Bảo vệ nguồn dữ liệu
+### 37.3. Protecting Origin Stores
 
-- Singleflight/request coalescing cho key phổ biến.
-- Bounded loader concurrency, queue và retries.
-- TTL jitter và refresh-ahead có giới hạn.
-- Hot-key detection và shard/replication phù hợp.
-- Rate limiting/load shedding khi cache mất.
-- Capacity plan cho cache cold start và failover.
-- Test dependency outage, cache restart và eviction.
+- Singleflight/request coalescing for popular keys.
+- Bounded loader concurrency, queues, and retries.
+- TTL jitter and bounded refresh-ahead.
+- Hot-key detection and appropriate sharding/replication.
+- Rate limiting and load shedding when caches fail.
+- Capacity planning for cold starts and failovers.
+- Testing dependency outages, cache restarts, and evictions.
 
-### 37.4. Freshness theo nghiệp vụ
+### 37.4. Freshness by Business Domain
 
-| Loại dữ liệu | Câu hỏi thiết kế |
+| Data Class | Design Question |
 | --- | --- |
-| Public content | Stale tối đa bao lâu có thể chấp nhận? |
-| Profile/settings | Read-after-write có bắt buộc không? |
-| Inventory | Reservation/availability có cần authoritative check? |
-| Payment/account balance | Có được phép quyết định dựa trên stale value? |
-| Authorization | Revoke phải có hiệu lực trong bao lâu? |
-| Feature config | Last-known-good có TTL/version và điều kiện nào? |
-| Analytics | Độ trễ projection và reconciliation? |
+| Public content | What maximum staleness is tolerable? |
+| Profiles/settings | Is read-after-write mandatory? |
+| Inventory | Do reservations/availability require authoritative checks? |
+| Payments/balances | Are decisions ever permitted on stale state? |
+| Authorization | How fast must revocations take effect? |
+| Feature config | What TTL/version and conditions govern last-known-good? |
+| Analytics | What projection lag and reconciliation apply? |
 
-### 37.5. Kiểm thử consistency
+### 37.5. Consistency Testing
 
-- Race test giữa read miss, write commit và invalidation.
-- Event duplicate/out-of-order/loss và consumer restart.
-- Local cache subscriber offline rồi reconnect.
-- Failover/replication lag và version rollback.
-- Cache stampede/hot key/TTL synchronized expiry.
-- Tenant key collision và authorization cache revocation.
-- Browser/CDN/service-worker stale asset.
-- Bypass cache dưới tải và DB capacity guardrails.
+- Race tests across read misses, write commits, and invalidations.
+- Duplicate, out-of-order, and dropped event tests plus consumer restarts.
+- Offline and reconnecting local-cache subscriber tests.
+- Failover, replication-lag, and version-rollback tests.
+- Stampede, hot-key, and synchronized TTL-expiry tests.
+- Tenant key-collision and permission-revocation tests.
+- Browser, CDN, and service-worker stale-asset tests.
+- Cache-bypass load tests validating DB capacity guardrails.
 
-## 38. Postmortem không đổ lỗi và cải tiến runbook
+## 38. Blameless Postmortems and Runbook Improvements
 
-Postmortem không nên kết luận “cache không cập nhật” hoặc “kỹ sư quên xóa key”. Cần xác định **vì sao invalidation có thể mất, vì sao stale loader ghi đè entry mới, vì sao key không phân biệt tenant hoặc vì sao recovery chỉ đo cache hit rate**.
+Postmortems must not conclude "cache didn't update" or "engineer forgot to delete the key." Explain **why invalidations could drop, why stale loaders could overwrite fresh entries, why keys omitted tenant scope, or why recovery checked only hit rates**.
 
-### Câu hỏi hậu kiểm
+### Postmortem Questions
 
-1. Authoritative store và consistency contract của entity có được định nghĩa không?
-2. Cache layers/consumers nào tham gia đường đọc/ghi?
-3. Invalidation được phát ở thời điểm nào so với transaction commit?
-4. Có race giữa reader miss và writer invalidate? Có version fencing?
-5. Event delivery, replay, consumer lag và local cache reconciliation có được giám sát?
-6. Key có đủ tenant/role/query/schema dimensions? Có collision/poisoning?
-7. TTL/eviction/hot-key/stampede có guardrail?
-8. Bypass/flush có thể gây database overload? Runbook có capacity estimate?
-9. Authorization/payment/inventory có từng dùng stale state trái contract?
-10. CDN/browser/service worker có cache policy và versioned assets?
-11. Có PII/secret trong key, logs, traces hoặc cache diagnostic?
-12. Recovery có xác minh authoritative data, cache layers và nghiệp vụ?
-13. IC/Operator có đúng quyền, approval và điều kiện dừng?
-14. Hành động phòng ngừa có owner, deadline và phép thử lại?
+1. Were the authoritative store and consistency contract defined for the entity?
+2. Which cache layers and consumers participated in reads and writes?
+3. When were invalidations emitted relative to transaction commits?
+4. Was there a read-miss vs. write-invalidate race, and did version fencing exist?
+5. Were event delivery, replay, consumer lag, and local-cache reconciliation monitored?
+6. Did keys cover tenant/role/query/schema dimensions without collision or poisoning?
+7. Were TTL/eviction/hot-key/stampede guardrails in place?
+8. Could bypass/flush overload the database? Did runbooks include capacity estimates?
+9. Did auth/payments/inventory rely on stale state contrary to contract?
+10. Did CDN/browser/service workers enforce safe cache policies and versioned assets?
+11. Did PII or secrets leak in keys, logs, traces, or cache diagnostics?
+12. Did recovery verify authoritative data, all cache layers, and business outcomes?
+13. Did IC/Operator have clear authority, approvals, and stop conditions?
+14. Do preventive actions have owners, deadlines, and retest criteria?
 
-### Action mẫu
+### Sample Actions
 
-| Phát hiện | Cải tiến | Kiểm chứng |
+| Finding | Improvement | Verification |
 | --- | --- | --- |
-| Reader stale ghi lại sau invalidation. | Version fencing/loader guard. | Concurrency test lặp race. |
-| Invalidation event bị mất. | Transactional outbox, retry, consumer lag alert. | Kill consumer, replay và xác minh hội tụ. |
-| Local cache không nhận broadcast. | Reconnect/replay/anti-entropy. | Tắt subscriber rồi khôi phục. |
-| Key thiếu tenant scope. | Key schema/security review và isolation test. | Hai tenant dùng cùng entity ID không nhận chéo dữ liệu. |
-| Cache stampede sau TTL. | Singleflight, jitter, bounded loader. | Load test expiration burst. |
-| Bypass làm DB quá tải. | Bypass budget, rate limit và load shedding. | Chaos test cache outage. |
-| Permission cache giữ quyền cũ. | Revocation propagation và authoritative checks cho thao tác nhạy cảm. | Revoke test và audit. |
-| CDN/browser asset cũ. | Content-hashed assets và service worker update strategy. | Test client đã cài version cũ. |
-| Recovery chỉ xem hit rate. | DoD gồm version correctness và business reconciliation. | Game day cache hit cao nhưng stale. |
+| Stale reader overwrote post-invalidation. | Version fencing / loader guards. | Concurrency test reproducing the race. |
+| Invalidation events dropped. | Transactional outbox, retries, consumer lag alerts. | Kill consumer, replay, verify convergence. |
+| Local cache missed broadcast. | Reconnect/replay/anti-entropy sync. | Disconnect subscriber then recover. |
+| Key lacked tenant scope. | Key-schema security review and isolation tests. | Two tenants with identical IDs see zero cross-leakage. |
+| TTL expiration stampede. | Singleflight, jitter, bounded loaders. | Expiration-burst load test. |
+| Bypass overloaded DB. | Bypass budgets, rate limits, load shedding. | Cache-outage chaos test. |
+| Permission cache honored revoked rights. | Push revocation and authoritative checks on sensitive ops. | Revocation test and audit. |
+| Stale CDN/browser assets. | Content-hashed assets and service worker update strategy. | Test clients running older cached versions. |
+| Recovery checked only hit rate. | DoD requiring version correctness and business reconciliation. | Game day with high cache hit rate yet stale values. |
 
-Mỗi action cần **owner, hạn, tiêu chí hoàn thành và phép kiểm thử lại**. Không đổ lỗi giúp đội nhìn thấy giới hạn thiết kế, observability, transaction boundary và quy trình ứng cứu, từ đó làm hệ thống dễ phục hồi hơn.
+Every action needs an **owner, deadline, completion criteria, and retest**. Blameless analysis exposes design limits, observability gaps, transaction boundaries, and runbook flaws so the system becomes reliably recoverable.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Ứng phó lỗi cache bắt đầu từ việc xác định authoritative store, consistency contract, cache layers và đường đi của key/value.** Phân biệt stale read, invalidation miss, stale resurrection, replication lag, local cache drift, stampede, hot key, negative caching và cache poisoning. Kiểm tra **version/age, TTL, hit/miss, event lag, replica, tenant scope và business outcome**; bảo vệ PII/secret. Tránh FLUSH toàn bộ hoặc bypass cả hệ thống khi chưa đánh giá database capacity. Với dữ liệu quyền, số dư, thanh toán và tồn kho, không dùng stale value trái contract; nghi lộ dữ liệu chéo tenant phải chuyển cấp Security/Privacy. Mitigation cần scope, approval, guardrail và đối soát. **Recovery chỉ đủ khi authoritative state đúng, các cache layer liên quan hội tụ, SLO ổn định và nghiệp vụ được xác nhận.** Postmortem không đổ lỗi chuyển bài học thành version fencing, outbox, reconciliation, key isolation, stampede protection và runbook tốt hơn.
+**Responding to cache incidents starts by identifying the authoritative store, consistency contract, cache layers, and key/value flows.** Separate stale reads, missed invalidations, stale resurrection, replication lag, local-cache drift, stampedes, hot keys, negative caching, and cache poisoning. Inspect **versions/ages, TTLs, hits/misses, event lag, replicas, tenant scope, and business outcomes** while protecting PII and secrets. Avoid flushing everything or bypassing system-wide without assessing database headroom. For permissions, balances, payments, and inventory, never serve stale values violating contracts; escalate suspected cross-tenant leakage to Security/Privacy immediately. Mitigations require scope, approvals, guardrails, and reconciliation. **Recovery is sufficient only when authoritative state is right, relevant cache layers converge, SLOs stabilize, and business flows are verified.** Blameless postmortems turn these findings into version fencing, outboxes, reconciliation, key isolation, stampede protection, and stronger runbooks.

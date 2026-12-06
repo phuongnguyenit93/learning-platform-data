@@ -1,83 +1,83 @@
-# Kiểm tra cấu hình đã áp dụng bằng docker inspect
+# Inspecting Applied Configuration with docker inspect
 
-Khi một container chạy không đúng mong đợi, câu hỏi đầu tiên thường là: **Docker Engine thực sự đang quản lý container đó với cấu hình gì?** File Compose, Dockerfile hoặc lệnh `docker run` thể hiện cấu hình dự định; trong khi `docker inspect` trả về metadata mà Docker daemon đang lưu về đối tượng đã tạo. Nhờ vậy, người vận hành có thể kiểm tra biến môi trường, image, lệnh khởi chạy, giới hạn CPU/RAM, ánh xạ cổng, mạng, mount, quyền bảo mật, restart policy và trạng thái container.
+When a container behaves unexpectedly, the first question is usually: **what configuration is Docker Engine actually running that container with?** A Compose file, Dockerfile, or `docker run` command reflects intended configuration; `docker inspect` returns the metadata the Docker daemon stores for the created object. This lets operators verify environment variables, images, startup commands, CPU/RAM limits, port mappings, networks, mounts, security privileges, restart policies, and container state.
 
-Bài này thuộc chương **Cấu hình chạy** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Đây là một kỹ năng nền tảng để đối chiếu yêu cầu cấu hình runtime với thực tế, hỗ trợ vận hành Docker Engine, Dockerfile, BuildKit, Compose, network, volume, kiểm soát tài nguyên và điều tra lỗi triển khai. Cần nhớ rằng **`inspect` cho biết cấu hình và trạng thái theo góc nhìn Docker Engine tại thời điểm truy vấn**; với một số thuộc tính, muốn khẳng định hiệu lực thực tế còn phải kiểm tra bên trong tiến trình, host, cgroup hoặc đường truyền mạng.
+This lesson belongs to the **Runtime Configuration** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. It is a foundational skill for reconciling runtime requirements against reality across Docker Engine, Dockerfile, BuildKit, Compose, networking, volumes, resource controls, and deployment troubleshooting. Remember that **`inspect` shows configuration and state from Docker Engine's perspective at query time**; for some properties, confirming actual enforcement requires inspecting processes, the host, cgroups, or network paths.
 
-## 1. `docker inspect` dùng để làm gì?
+## 1. What Is `docker inspect` Used For?
 
-Lệnh cơ bản:
-
-```bash
-docker inspect TEN_HOAC_ID_CONTAINER
-```
-
-Theo mặc định, CLI trả về **mảng JSON** gồm thông tin chi tiết về một hoặc nhiều đối tượng Docker. Đối tượng có thể là container, image, network, volume và một số kiểu khác. Nếu tên trùng giữa các kiểu, lựa chọn đối tượng có thể gây nhầm lẫn; khi đang kiểm tra cấu hình chạy, ưu tiên:
+Basic command:
 
 ```bash
-docker container inspect TEN_CONTAINER
-# Hoặc chỉ rõ type khi dùng lệnh tổng quát:
-docker inspect --type container TEN_CONTAINER
+docker inspect CONTAINER_NAME_OR_ID
 ```
 
-Lệnh `docker inspect` **đọc metadata** và không tự khởi động, dừng hay sửa container. Để dùng được, Docker CLI phải kết nối đến daemon mục tiêu với quyền phù hợp. Nếu Docker context đang trỏ đến host khác, thông tin bạn đọc là của **daemon tại host đó**, không nhất thiết là Docker Engine trên máy đang ngồi.
+By default, the CLI returns a **JSON array** containing detailed metadata for one or more Docker objects—containers, images, networks, volumes, and several other types. If names collide across object types, object resolution can be ambiguous; when inspecting runtime configuration, prefer:
 
-### 1.1. “Đã áp dụng” khác “đã khai báo” như thế nào?
+```bash
+docker container inspect CONTAINER_NAME
+# Or specify type explicitly with the general command:
+docker inspect --type container CONTAINER_NAME
+```
 
-| Nguồn thông tin | Nói lên điều gì? | Giới hạn cần hiểu |
+`docker inspect` **reads metadata** and never starts, stops, or alters a container. To run it, the Docker CLI must reach the target daemon with sufficient permissions. If your Docker context points to another host, the data you read comes from **that host's daemon**, not necessarily Docker Engine on your local machine.
+
+### 1.1. How does "applied" differ from "declared"?
+
+| Information source | What does it tell you? | Limits to understand |
 | --- | --- | --- |
-| `Dockerfile` | Cấu hình mặc định được đóng gói vào image: `ENV`, `WORKDIR`, `USER`, `CMD`, `ENTRYPOINT`, `EXPOSE`... | Tham số khi tạo container có thể ghi đè; Dockerfile không cho biết cấu hình host |
-| `compose.yaml` / `docker compose config` | Cấu hình mong muốn sau khi Compose xử lý YAML, nội suy biến và hợp nhất file | Không chứng minh container đang tồn tại được tái tạo theo cấu hình mới |
-| `docker run ...` | Các tùy chọn gửi đến daemon khi tạo container | Lệnh thực tế có thể khác lệnh trong tài liệu hoặc script hiện tại |
-| `docker container inspect` | Metadata container mà daemon ghi nhận: cấu hình tạo/chạy, mount, network, trạng thái | Không phải bằng chứng đầy đủ về hiệu lực kernel, ứng dụng hoặc hệ thống bên ngoài |
-| `docker exec`, kiểm tra host/cgroup, probe mạng | Quan sát tiến trình và kết quả hoạt động đang diễn ra | Cần chọn phép kiểm tra theo vấn đề, quyền và thời điểm |
+| `Dockerfile` | Default configuration baked into the image: `ENV`, `WORKDIR`, `USER`, `CMD`, `ENTRYPOINT`, `EXPOSE`, etc. | Container creation flags can override defaults; Dockerfile reveals nothing about host settings |
+| `compose.yaml` / `docker compose config` | Desired configuration after Compose parses YAML, interpolates variables, and merges files | Does not prove an existing container was recreated with the new settings |
+| `docker run ...` | Options sent to the daemon when creating the container | The command actually executed may differ from docs or current scripts |
+| `docker container inspect` | Container metadata recorded by the daemon: creation/runtime config, mounts, networks, state | Not complete proof of kernel enforcement, app behavior, or external systems |
+| `docker exec`, host/cgroup checks, network probes | Live observation of running processes and actual behavior | Checks must match the issue, permissions, and timing |
 
-Ví dụ: một nhóm sửa `mem_limit` trong Compose nhưng chưa chạy lại bước triển khai. File YAML thể hiện giá trị mới; container cũ có thể vẫn giữ cấu hình ban đầu. Kiểm tra `docker inspect` cho container đang chạy sẽ giúp phát hiện khác biệt này.
+For example, a team updates `mem_limit` in Compose without redeploying. The YAML shows the new value, while the existing container still retains its initial settings. Running `docker inspect` against the running container catches this discrepancy.
 
-## 2. Những nhóm trường JSON quan trọng
+## 2. Important JSON Field Groups
 
-Một kết quả inspect container có thể dài hàng trăm dòng. Bảng sau là bản đồ để tìm đúng nơi thay vì đọc tuần tự toàn bộ JSON.
+Container inspect output can span hundreds of lines. The table below maps where to look instead of reading the entire JSON top to bottom.
 
-| Trường hoặc nhóm trường | Nội dung thường gặp | Dùng để xác minh |
+| Field or group | Typical contents | Used to verify |
 | --- | --- | --- |
-| `.Id`, `.Name`, `.Created` | ID, tên và thời điểm tạo container | Đúng instance, có tái tạo sau triển khai hay chưa |
-| `.Image` | ID image mà container tham chiếu | Artifact thực tế dùng để tạo container |
-| `.Config.Image` | Chuỗi tên/tag image được ghi khi tạo | Nguồn tham chiếu dự định, có thể là tag thay đổi theo thời gian |
-| `.Config.Env` | Danh sách biến môi trường lúc tạo container | Giá trị khởi tạo, thiếu biến hoặc ghi đè sai |
-| `.Config.Entrypoint`, `.Config.Cmd`, `.Config.WorkingDir`, `.Config.User` | Cấu hình tiến trình và user mặc định | Lệnh khởi chạy, thư mục làm việc, quyền user |
-| `.Config.Labels` | Metadata do công cụ hoặc người dùng gắn | Service Compose, phiên bản, nhãn vận hành |
-| `.HostConfig` | Ràng buộc do host áp dụng: resource, restart, security, port bindings... | RAM, CPU, PID, quyền, chế độ root filesystem và policy |
-| `.Mounts` | Các mount có hiệu lực theo góc nhìn daemon | Volume/bind/tmpfs, nguồn, đích và read-only |
-| `.NetworkSettings` | Network, IP, gateway, cổng được xuất bản | Container đang nối vào mạng nào, port thực tế trên host |
-| `.State` | Running, status, PID, exit code, thời gian, health, OOM | Vòng đời và trạng thái quan sát được |
-| `.LogPath`, `.HostConfig.LogConfig` | Vị trí hoặc cấu hình logging tùy driver | Chẩn đoán cơ chế log; không thay thế `docker logs` |
+| `.Id`, `.Name`, `.Created` | Container ID, name, and creation timestamp | Correct instance, whether recreated after deployment |
+| `.Image` | Image ID referenced by the container | Actual artifact used to create the container |
+| `.Config.Image` | Image name/tag string recorded at creation | Intended reference, which may be a mutable tag over time |
+| `.Config.Env` | List of environment variables at container creation | Startup values, missing vars, or wrong overrides |
+| `.Config.Entrypoint`, `.Config.Cmd`, `.Config.WorkingDir`, `.Config.User` | Default process and user configuration | Startup command, working directory, user setting |
+| `.Config.Labels` | Tool- or user-attached metadata | Compose service, release version, operational labels |
+| `.HostConfig` | Host-applied constraints: resources, restarts, security, port bindings, etc. | RAM, CPU, PIDs, privileges, root filesystem mode, and policies |
+| `.Mounts` | Effective mounts from the daemon's perspective | Volume/bind/tmpfs, source, destination, and read-only status |
+| `.NetworkSettings` | Networks, IP, gateway, published ports | Which networks the container joined, actual host ports |
+| `.State` | Running, status, PID, exit code, timestamps, health, OOM | Lifecycle and observed state |
+| `.LogPath`, `.HostConfig.LogConfig` | Log location or logging config depending on driver | Troubleshooting logging setup; does not replace `docker logs` |
 
-Tên trường cụ thể có thể phụ thuộc phiên bản Docker Engine và loại đối tượng. Đừng lấy cấu trúc JSON của **image** rồi áp dụng y nguyên cho **container**: chẳng hạn image không có `.HostConfig` hoặc `.NetworkSettings` theo nghĩa của một container đã tạo.
+Exact field names can vary by Docker Engine version and object type. Never assume **image** JSON structure matches **container** JSON structure: for instance, images do not have `.HostConfig` or `.NetworkSettings` in the way a created container does.
 
-### 2.1. Góc nhìn hình thành cấu hình
+### 2.1. How configuration is assembled
 
 ```mermaid
 flowchart TD
-    A["Image và metadata mặc định<br/>CMD, ENV, USER, EXPOSE"] --> C["Tạo container"]
-    B["Tham số docker run<br/>hoặc mô hình Compose"] --> C
-    C --> D["Docker Engine lưu metadata container"]
+    A["Image and default metadata<br/>CMD, ENV, USER, EXPOSE"] --> C["Create container"]
+    B["docker run arguments<br/>or Compose model"] --> C
+    C --> D["Docker Engine stores container metadata"]
     D --> E["docker container inspect"]
     E --> F["Config: image, env, command, user"]
     E --> G["HostConfig: limits, restart, security, port"]
-    E --> H["Mounts và NetworkSettings"]
+    E --> H["Mounts and NetworkSettings"]
     E --> I["State: lifecycle, health, exit"]
-    G --> J["Kiểm chứng bổ sung ở host / kernel khi cần"]
+    G --> J["Verify on host / kernel when needed"]
     H --> J
     I --> J
 ```
 
-Không nên hiểu sơ đồ là phép cộng cơ học của các trường. Docker còn áp dụng quy tắc mặc định, giá trị kế thừa từ image, cấu hình của daemon và cơ chế runtime. `inspect` cho thấy cấu hình mà daemon lưu cho đối tượng sau quá trình tạo hoặc cập nhật được hỗ trợ.
+Do not interpret the diagram as simple mechanical field addition. Docker also applies defaults, values inherited from the image, daemon configuration, and runtime mechanics. `inspect` shows the configuration stored by the daemon for that object after creation or supported updates.
 
-## 3. Thực hành tạo container có cấu hình dễ kiểm tra
+## 3. Lab: Creating a Container with Easily Inspectable Settings
 
-Ví dụ dùng Docker Engine đang hoạt động, terminal Bash/WSL/Linux và quyền quản lý container. Các tên sau dành cho môi trường thực hành; hãy chọn tên khác nếu máy đã có container hoặc volume trùng tên.
+Examples use an active Docker Engine, a Bash/WSL/Linux terminal, and container management permissions. The names below are for lab practice; choose different names if your machine already uses them.
 
-### Bước 1. Tạo volume và chạy ứng dụng Nginx
+### Step 1. Create a volume and run an Nginx container
 
 ```bash
 docker volume create inspect-lab-data
@@ -95,29 +95,29 @@ docker run -d \
   nginx:stable-alpine
 ```
 
-Các tùy chọn được chọn để có thể tự kiểm tra:
+Options chosen for self-verification:
 
-- `--name inspect-lab`: tên container.
-- `--restart unless-stopped`: policy tự khởi động lại theo quy tắc Docker.
-- `--memory 256m`: hạn mức bộ nhớ kiểu hard limit do Docker yêu cầu.
-- `--cpus 0.5`: giới hạn CPU tương đương nửa năng lực của một CPU logic theo cơ chế quota mà daemon/runtime cấu hình.
-- `--pids-limit 64`: giới hạn số task/process theo chính sách pids controller.
-- `--env APP_MODE=training`: biến môi trường truyền vào cấu hình container.
-- `--label purpose=inspect-lab`: nhãn để nhận diện.
-- `--mount ...`: gắn named volume vào `/data`.
-- `-p 127.0.0.1:8088:80`: publish cổng 80/tcp của container ra cổng 8088 trên địa chỉ loopback IPv4 của host.
-- `nginx:stable-alpine`: image được dùng tại thời điểm tạo; tag có thể được cập nhật ở registry trong tương lai.
+- `--name inspect-lab`: container name.
+- `--restart unless-stopped`: automatic restart policy per Docker rules.
+- `--memory 256m`: hard memory limit requested from Docker.
+- `--cpus 0.5`: CPU limit equivalent to half a logical CPU via daemon/runtime quota controls.
+- `--pids-limit 64`: task/process limit via the pids controller.
+- `--env APP_MODE=training`: environment variable placed into container config.
+- `--label purpose=inspect-lab`: identifying label.
+- `--mount ...`: attaches named volume at `/data`.
+- `-p 127.0.0.1:8088:80`: publishes container port 80/tcp to host IPv4 loopback port 8088.
+- `nginx:stable-alpine`: image used at creation; the tag may be updated in the registry in the future.
 
-Nếu hệ thống hỗ trợ đầy đủ giới hạn cgroup và cổng 8088 còn trống, Docker sẽ tạo container rồi in ID. Khi Nginx đã sẵn sàng, có thể thử:
+If the system fully supports cgroup limits and port 8088 is free, Docker creates the container and prints its ID. Once Nginx is ready, test:
 
 ```bash
 docker ps --filter "name=inspect-lab"
 curl -I http://127.0.0.1:8088
 ```
 
-Cấu hình thực hành không yêu cầu `APP_MODE` có ý nghĩa đối với Nginx; mục đích của nó là minh họa giá trị lưu trong `.Config.Env`. Kết quả HTTP thành công chỉ cho thấy có dịch vụ phản hồi trên cổng đã publish, **không tự chứng minh mọi giới hạn tài nguyên đang được thực thi đúng**.
+This lab does not require Nginx to do anything with `APP_MODE`; its purpose is to show the value recorded in `.Config.Env`. A successful HTTP response only indicates a service responds on the published port—**it does not prove every resource limit is actively enforced**.
 
-### Bước 2. Xác định đúng container và daemon
+### Step 2. Verify target container and daemon
 
 ```bash
 docker context show
@@ -125,13 +125,13 @@ docker container ls -a --filter "name=inspect-lab"
 docker container inspect inspect-lab
 ```
 
-Nếu sử dụng nhiều Docker context (local, rootless, SSH hoặc Docker Desktop), hãy xác nhận context trước. `docker container inspect` có thể đọc cấu hình của container đang chạy lẫn container đã dừng, miễn là container chưa bị xóa.
+If you use multiple Docker contexts (local, rootless, SSH, or Docker Desktop), check the context first. `docker container inspect` reads configurations of both running and stopped containers, provided the container has not been deleted.
 
-## 4. Trích xuất đúng trường bằng `--format`
+## 4. Extracting Specific Fields with `--format`
 
-In toàn bộ JSON rất hữu ích khi điều tra sâu, nhưng trong vận hành thường cần một vài trường. Docker hỗ trợ **Go template** với `--format` (viết tắt `-f`).
+Printing full JSON is valuable for deep investigation, yet operations usually need just a few fields. Docker supports **Go templates** via `--format` (short flag `-f`).
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```bash
 docker container inspect --format '{{.Name}}' inspect-lab
@@ -139,64 +139,64 @@ docker container inspect --format '{{.State.Status}}' inspect-lab
 docker container inspect --format '{{.Config.Image}}' inspect-lab
 ```
 
-Trong shell kiểu Bash, **dấu nháy đơn** giữ nguyên cặp ngoặc `{{...}}` để Docker CLI xử lý. Nếu dùng PowerShell, CMD hoặc các shell khác, cách escape/quote có thể thay đổi; kiểm tra cú pháp phù hợp shell trước khi chuyển các lệnh này sang script đa nền tảng.
+In Bash-like shells, **single quotes** preserve `{{...}}` for the Docker CLI to evaluate. In PowerShell, CMD, or other shells, quoting/escaping differs; test shell-appropriate syntax before putting these commands into cross-platform scripts.
 
-### 4.1. Các lệnh kiểm tra cấu hình cốt lõi
+### 4.1. Core configuration inspection commands
 
 ```bash
-# Đúng container và image hay chưa?
+# Right container and image?
 docker container inspect -f 'Name={{.Name}} ImageID={{.Image}}' inspect-lab
 docker container inspect -f 'ImageRef={{.Config.Image}}' inspect-lab
 
-# Vòng đời
+# Lifecycle
 docker container inspect -f 'Status={{.State.Status}} Running={{.State.Running}}' inspect-lab
 
 # Restart policy
 docker container inspect -f 'Restart={{.HostConfig.RestartPolicy.Name}}' inspect-lab
 
-# Hạn mức tài nguyên (đơn vị sẽ giải thích ở phần sau)
+# Resource limits (units explained below)
 docker container inspect -f 'MemoryBytes={{.HostConfig.Memory}} NanoCpus={{.HostConfig.NanoCpus}} PidsLimit={{.HostConfig.PidsLimit}}' inspect-lab
 
-# Nhãn do lệnh chạy đặt
+# Label set by run command
 docker container inspect -f 'Purpose={{index .Config.Labels "purpose"}}' inspect-lab
 
-# Thông tin mount, network và cổng
+# Mounts, networks, and ports
 docker container inspect -f '{{json .Mounts}}' inspect-lab
 docker container inspect -f '{{json .NetworkSettings.Networks}}' inspect-lab
 docker container inspect -f '{{json .NetworkSettings.Ports}}' inspect-lab
 ```
 
-Hàm `json` giúp biểu diễn một map/slice thành JSON trong một dòng để dễ đọc hoặc chuyển tới công cụ xử lý tiếp theo. Hàm `index` truy cập key trong map, hữu ích cho label hoặc tên mạng có dấu chấm/gạch nối mà cú pháp truy cập bằng dấu chấm không phù hợp.
+The `json` function serializes a map or slice onto a single JSON line for readability or piping downstream. `index` looks up a map key, useful for labels or network names containing dots or hyphens where dot notation fails.
 
-**Đọc đúng template trước khi tự động hóa:** nếu key không tồn tại, kết quả có thể rỗng, `<no value>` hoặc lỗi template tùy biểu thức. Không giả định một giá trị rỗng luôn có nghĩa là Docker đã áp dụng mặc định mong muốn.
+**Verify templates before automating:** if a key is missing, output may be empty, `<no value>`, or a template error depending on the expression. Never assume an empty output always means Docker applied an intended default.
 
-### 4.2. Đọc JSON bằng công cụ phân tích thay vì dựa vào vị trí dòng
+### 4.2. Parsing JSON with structured tools instead of line matching
 
-Trên máy có `jq`:
+On machines with `jq`:
 
 ```bash
 docker container inspect inspect-lab \
   | jq '.[0] | {name: .Name, image: .Image, state: .State.Status, memory: .HostConfig.Memory, mounts: .Mounts}'
 ```
 
-Đầu ra của `docker container inspect` là mảng JSON; vì vậy `.[0]` chọn đối tượng đầu tiên trong ví dụ đang inspect một container. Với nhiều container, phải xử lý từng phần tử và gắn đúng tên/ID. Không đọc JSON bằng cách `grep` một từ rồi đoán cấu trúc, vì cùng tên field có thể xuất hiện ở nhiều vị trí khác nhau.
+`docker container inspect` outputs a JSON array, so `.[0]` selects the first element when inspecting one container. With multiple containers, iterate over elements and retain each name/ID. Never parse JSON by running `grep` for a word and guessing structure, because identical field names can appear at multiple paths.
 
-## 5. Kiểm tra cấu hình tiến trình và môi trường
+## 5. Checking Process and Environment Configuration
 
-Nhóm `.Config` phản ánh các thiết lập được lưu khi tạo container, gồm giá trị kế thừa từ image và giá trị ghi đè khi chạy.
+`.Config` reflects settings stored at container creation, combining inherited image defaults and runtime overrides.
 
-| Trường | Cần hỏi điều gì? | Cách đối chiếu |
+| Field | What question to ask? | How to cross-check |
 | --- | --- | --- |
-| `.Config.Image` | Container được tạo từ tên image/tag nào? | So sánh với image tham chiếu trong pipeline hoặc Compose |
-| `.Image` | ID image thực tế tại thời điểm container được tạo là gì? | So sánh image ID; tránh chỉ dựa vào tag mutable |
-| `.Config.Entrypoint` | Chương trình chính nào được cấu hình? | So sánh Dockerfile và giá trị `--entrypoint` nếu dùng |
-| `.Config.Cmd` | Đối số/lệnh mặc định hoặc phần bị ghi đè là gì? | So sánh command thực tế khi tạo container |
-| `.Config.WorkingDir` | Working directory mặc định là đâu? | So sánh với `WORKDIR` và tham số `-w` |
-| `.Config.User` | Docker cấu hình user nào cho tiến trình? | So sánh với `USER` và `--user`; xem UID/GID thực tế trong container |
-| `.Config.Env` | Các biến môi trường được khai báo lúc tạo? | Đối chiếu danh sách khóa/giá trị dự kiến |
-| `.Config.Labels` | Container thuộc service/stack/phát hành nào? | Kiểm tra label từ Compose/CI |
+| `.Config.Image` | Which image name/tag was the container created from? | Compare with image reference in pipeline or Compose |
+| `.Image` | What was the actual image ID at creation time? | Compare image IDs; avoid relying solely on mutable tags |
+| `.Config.Entrypoint` | Which main program is configured? | Compare with Dockerfile and `--entrypoint` if used |
+| `.Config.Cmd` | What are the default or overridden command/arguments? | Compare with actual command passed at container creation |
+| `.Config.WorkingDir` | What is the default working directory? | Compare with `WORKDIR` and `-w` flag |
+| `.Config.User` | Which user did Docker configure for the process? | Compare with `USER` and `--user`; check live UID/GID inside container |
+| `.Config.Env` | Which environment variables were declared at creation? | Compare against expected key/value list |
+| `.Config.Labels` | Which service/stack/release does the container belong to? | Check labels from Compose/CI |
 
-Ví dụ các lệnh tương đối an toàn khi in ra console:
+Relatively safe commands for console output:
 
 ```bash
 docker container inspect -f 'User={{.Config.User}} WorkDir={{.Config.WorkingDir}}' inspect-lab
@@ -204,25 +204,25 @@ docker container inspect -f 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .
 docker container inspect -f 'Purpose={{index .Config.Labels "purpose"}}' inspect-lab
 ```
 
-Trong image Nginx, user có thể được cấu hình là chuỗi rỗng, mang nghĩa Docker sử dụng mặc định tương ứng (thường là root trong container), nhưng tiến trình Nginx worker có thể tự chuyển quyền sang user khác. Vì vậy, `.Config.User` **không chứng minh tất cả tiến trình đang chạy với đúng một UID**. Khi cần, kiểm tra thêm `docker top inspect-lab` hoặc quan sát từ trong container theo khả năng của image.
+In the Nginx image, `User` may be an empty string, meaning Docker uses the corresponding default (typically root inside the container), while Nginx worker processes may drop privileges to another user themselves. Thus `.Config.User` **does not prove all processes run under one single UID**. When needed, inspect with `docker top inspect-lab` or check inside the container if the image supports it.
 
-### 5.1. Biến môi trường có thể chứa bí mật
+### 5.1. Environment variables may contain secrets
 
-`.Config.Env` là mảng chuỗi dạng `KEY=VALUE`. Ví dụ `APP_MODE=training` sẽ xuất hiện trong cấu hình container. Bạn có thể đọc:
+`.Config.Env` is an array of `KEY=VALUE` strings. For example, `APP_MODE=training` appears in the container config. You can read it via:
 
 ```bash
 docker container inspect -f '{{range .Config.Env}}{{println .}}{{end}}' inspect-lab
 ```
 
-**Không chạy cách in toàn bộ biến môi trường lên log CI, ticket hoặc kênh chat nếu container có secret.** Nhiều hệ thống đưa token, mật khẩu hoặc connection string qua environment; `docker inspect` có thể làm lộ giá trị đó. Khi cần xác minh chỉ một khóa không nhạy cảm, sử dụng công cụ lọc phù hợp và tránh công bố dữ liệu thô. Trong vận hành production, ưu tiên secret được cung cấp qua cơ chế thích hợp, kiểm soát người được xem metadata Docker API và kiểm tra quy tắc log/redaction.
+**Never dump all environment variables to CI logs, tickets, or chat channels if a container holds secrets.** Many systems pass tokens, passwords, or connection strings via environment variables; `docker inspect` exposes those values. When checking a single non-sensitive key, filter appropriately and avoid publishing raw outputs. In production, deliver secrets via dedicated secret mechanisms, restrict who can read Docker API metadata, and enforce log redaction rules.
 
-Giá trị `.Config.Env` phản ánh **cấu hình environment được Docker lưu**, không nhất thiết là toàn bộ environment cuối cùng của mọi tiến trình: entrypoint hoặc ứng dụng có thể sửa, bỏ hoặc tạo thêm biến khi chạy. Docker không thể suy ra trạng thái biến riêng của từng process chỉ từ `inspect`.
+`.Config.Env` reflects **environment settings stored by Docker**, not necessarily the final environment of every process: an entrypoint script or application can edit, unset, or add variables at runtime. Docker cannot infer private per-process variables from `inspect` alone.
 
-## 6. Kiểm tra tài nguyên, restart policy và ràng buộc bảo mật
+## 6. Inspecting Resources, Restart Policies, and Security Constraints
 
-### 6.1. CPU, RAM và giới hạn PID
+### 6.1. CPU, RAM, and PID limits
 
-Với container thực hành:
+On the lab container:
 
 ```bash
 docker container inspect -f \
@@ -230,14 +230,14 @@ docker container inspect -f \
   inspect-lab
 ```
 
-Ý nghĩa các trường:
+Field meanings:
 
-- `.HostConfig.Memory`: hard memory limit cấu hình bằng **byte**. Giá trị `256m` trong Docker CLI thường tương ứng `268435456` byte (256 MiB). `0` thường thể hiện không đặt hard limit qua trường này.
-- `.HostConfig.NanoCpus`: chỉ số CPU quota theo đơn vị **một phần tỷ CPU**. `--cpus 0.5` thường được ghi thành `500000000`. Một số cấu hình dùng `CpuQuota`/`CpuPeriod`, `CpuShares` hoặc các cách điều khiển CPU khác; cần kiểm tra trường liên quan với kiểu cấu hình đã chọn.
-- `.HostConfig.PidsLimit`: giới hạn task/process theo thiết lập của Docker. Giá trị âm, `0` hoặc `null` có thể mang ý nghĩa riêng tùy trường, phiên bản API và nền tảng; cần đối chiếu tài liệu thay vì coi một số là luôn “không giới hạn”.
-- `.HostConfig.MemorySwap`: cấu hình giới hạn tổng memory + swap theo quy tắc Docker; không nên nhầm với số byte swap thuần túy.
+- `.HostConfig.Memory`: configured hard memory limit in **bytes**. `256m` in the Docker CLI typically becomes `268435456` bytes (256 MiB). `0` generally means no hard limit set via this field.
+- `.HostConfig.NanoCpus`: CPU quota in units of **billionths of a CPU**. `--cpus 0.5` is typically stored as `500000000`. Some setups use `CpuQuota`/`CpuPeriod`, `CpuShares`, or other CPU controls; inspect the fields corresponding to the configured mode.
+- `.HostConfig.PidsLimit`: task/process limit configured for Docker. Negative numbers, `0`, or `null` carry distinct meanings depending on the field, API version, and platform; verify against documentation rather than assuming any particular value always means "unlimited."
+- `.HostConfig.MemorySwap`: combined memory + swap limit per Docker rules; do not confuse it with swap-only bytes.
 
-Để kiểm tra các trường CPU khác:
+To inspect other CPU fields:
 
 ```bash
 docker container inspect -f \
@@ -245,20 +245,20 @@ docker container inspect -f \
   inspect-lab
 ```
 
-`inspect` cho biết giá trị **daemon ghi nhận**, nhưng hiệu lực hard limit còn phụ thuộc môi trường hỗ trợ cgroups, quyền runtime và cấu hình host. Khi nghi ngờ cấu hình bị bỏ qua hoặc không được kernel thực thi, kiểm tra tài nguyên thực tế và cgroup trên host/VM cùng với sự kiện, log của daemon. `docker stats` cung cấp quan sát mức sử dụng, **không phải bản thay thế** cho giới hạn cấu hình.
+`inspect` reports values **recorded by the daemon**, whereas actual hard-limit enforcement depends on cgroup support, runtime privileges, and host configuration. If you suspect limits are ignored or unenforced by the kernel, inspect live resource usage and cgroups on the host/VM alongside daemon events and logs. `docker stats` shows live utilization, **not a substitute** for configured limits.
 
-### 6.2. Chính sách khởi động lại
+### 6.2. Restart policy
 
 ```bash
 docker container inspect -f '{{json .HostConfig.RestartPolicy}}' inspect-lab
 docker container inspect -f 'RestartCount={{.RestartCount}}' inspect-lab
 ```
 
-`unless-stopped` thường được ghi trong `.HostConfig.RestartPolicy.Name`. Thông tin `.RestartCount` giúp nhận ra container từng khởi động lại nhiều lần; nếu số lần tăng, kiểm tra `docker logs`, `docker events`, healthcheck và exit code. Restart policy **không đảm bảo ứng dụng đã sẵn sàng**, cũng không thay thế readiness/health probe.
+`unless-stopped` appears in `.HostConfig.RestartPolicy.Name`. `.RestartCount` reveals whether a container has restarted repeatedly; if the count rises, inspect `docker logs`, `docker events`, healthchecks, and exit codes. Restart policies **do not guarantee the app is ready**, nor do they replace readiness/health probes.
 
-### 6.3. User, quyền và root filesystem
+### 6.3. User, privileges, and root filesystem
 
-Một số trường quan trọng:
+Important fields:
 
 ```bash
 docker container inspect -f 'Privileged={{.HostConfig.Privileged}} ReadonlyRootfs={{.HostConfig.ReadonlyRootfs}}' inspect-lab
@@ -266,27 +266,27 @@ docker container inspect -f 'CapAdd={{json .HostConfig.CapAdd}} CapDrop={{json .
 docker container inspect -f 'SecurityOpt={{json .HostConfig.SecurityOpt}}' inspect-lab
 ```
 
-- `Privileged` cho biết container có được tạo ở chế độ privileged theo cấu hình Docker không.
-- `ReadonlyRootfs` phản ánh tùy chọn gắn root filesystem chỉ đọc. Một mount riêng vẫn có thể ghi được nếu cấu hình mount cho phép.
-- `CapAdd`/`CapDrop` và `SecurityOpt` phản ánh một số điều chỉnh quyền/cơ chế bảo mật runtime.
-- `User` trong `.Config` chỉ là user mặc định cho tiến trình; quyền thực tế còn phụ thuộc UID/GID, Linux capabilities, user namespace, host mount và chính sách của kernel.
+- `Privileged` indicates whether the container was created in privileged mode in Docker configuration.
+- `ReadonlyRootfs` reflects the read-only root filesystem option. Individual mounts can still be writable if their mount configuration allows it.
+- `CapAdd`/`CapDrop` and `SecurityOpt` reflect runtime privilege and security adjustments.
+- `User` in `.Config` is only the default process user; effective privileges also depend on UID/GID, Linux capabilities, user namespaces, host mounts, and kernel policies.
 
-**Không kết luận một container “an toàn” chỉ vì `Privileged=false`**. Kiểm tra khả năng truy cập socket Docker, mount nhạy cảm, namespace, user, capabilities, chính sách bảo mật và thiết lập môi trường tương ứng. Ngay cả `ReadonlyRootfs=true` cũng không có nghĩa volume, bind mount hoặc tmpfs đã được đặt read-only.
+**Never conclude a container is "safe" solely because `Privileged=false`.** Check Docker socket access, sensitive mounts, namespaces, user, capabilities, security policies, and environment settings. Even `ReadonlyRootfs=true` does not make volumes, bind mounts, or tmpfs read-only.
 
-## 7. Kiểm tra mạng, port mapping và mount
+## 7. Inspecting Networking, Port Mappings, and Mounts
 
-### 7.1. `EXPOSE`, PortBindings và Ports khác nhau
+### 7.1. `EXPOSE`, PortBindings, and Ports differ
 
-Các trường dễ nhầm:
+Commonly confused fields:
 
-| Trường | Ý nghĩa | Ví dụ cần nhớ |
+| Field | Meaning | Example to remember |
 | --- | --- | --- |
-| `.Config.ExposedPorts` | Các cổng được khai báo trong cấu hình image/container | Có `80/tcp` không có nghĩa host đã publish cổng |
-| `.HostConfig.PortBindings` | Yêu cầu ánh xạ cổng từ container ra host khi tạo/chạy | `80/tcp` → `127.0.0.1:8088` |
-| `.NetworkSettings.Ports` | Kết quả port mapping Docker Engine ghi nhận | Dùng kiểm tra cổng host được gán thực tế, đặc biệt khi `-p 0:80`/cổng động |
-| `.NetworkSettings.Networks` | Các mạng container đang tham gia cùng địa chỉ và metadata | Tìm đúng network, IP, gateway và endpoint |
+| `.Config.ExposedPorts` | Ports declared in image/container metadata | Having `80/tcp` does not mean the host published the port |
+| `.HostConfig.PortBindings` | Host-to-container port mapping requested at create/run | `80/tcp` → `127.0.0.1:8088` |
+| `.NetworkSettings.Ports` | Actual port mappings recorded by Docker Engine | Used to verify assigned host ports, especially with `-p 0:80` / dynamic ports |
+| `.NetworkSettings.Networks` | Networks the container is attached to, with IPs, gateways, and endpoints | Locate exact network, IP, gateway, and endpoint |
 
-Ví dụ:
+Examples:
 
 ```bash
 docker container inspect -f 'Exposed={{json .Config.ExposedPorts}}' inspect-lab
@@ -296,11 +296,11 @@ docker container inspect -f 'Networks={{json .NetworkSettings.Networks}}' inspec
 docker port inspect-lab
 ```
 
-Trong bài thực hành, mục tiêu là một binding dạng `80/tcp` trên host `127.0.0.1:8088`. Nếu thấy `0.0.0.0` hoặc `::` trên các máy khác, phạm vi địa chỉ lắng nghe có thể khác dự kiến và phải xem thêm firewall, NAT, Docker Desktop và chính sách mạng. **Port mapping tồn tại không đảm bảo ứng dụng đang lắng nghe hoặc request từ bên ngoài đi qua được**; hãy kiểm tra tiến trình và kết nối thực tế.
+In this lab, the goal is a binding of `80/tcp` on host `127.0.0.1:8088`. Seeing `0.0.0.0` or `::` on other machines indicates a wider listen scope than expected, requiring review of firewalls, NAT, Docker Desktop, and network policy. **Having a port mapping does not guarantee the app is listening or external requests can traverse the path**; check the process and test real connectivity.
 
-Các địa chỉ IP trong `.NetworkSettings.Networks` cũng có thể thay đổi khi container bị tái tạo hoặc kết nối mạng thay đổi. Trong Compose, ứng dụng nên dùng tên service/DNS khi phù hợp thay vì đóng đinh một IP container.
+IP addresses in `.NetworkSettings.Networks` can change when containers are recreated or network attachments change. In Compose, services should connect via service names/DNS where appropriate rather than hardcoding container IPs.
 
-### 7.2. Volume, bind mount và tmpfs
+### 7.2. Volumes, bind mounts, and tmpfs
 
 ```bash
 docker container inspect -f '{{json .Mounts}}' inspect-lab
@@ -308,37 +308,37 @@ docker container inspect -f 'Binds={{json .HostConfig.Binds}}' inspect-lab
 docker volume inspect inspect-lab-data
 ```
 
-Một phần tử trong `.Mounts` thường có các trường:
+Each entry in `.Mounts` typically includes:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `Type` | `volume`, `bind`, `tmpfs` hoặc kiểu mount được hỗ trợ |
-| `Name` | Tên volume khi áp dụng cho named volume |
-| `Source` | Đường dẫn nguồn hoặc vị trí Docker quản lý, theo góc nhìn daemon |
-| `Destination` | Đường dẫn được mount **bên trong container** |
-| `RW` | Giá trị boolean cho biết mount có quyền ghi theo cấu hình hiện hành |
-| `Propagation` | Thông tin mount propagation khi thích hợp |
+| `Type` | `volume`, `bind`, `tmpfs`, or another supported mount type |
+| `Name` | Volume name when applicable for named volumes |
+| `Source` | Source path or Docker-managed storage location from the daemon's view |
+| `Destination` | Mount target path **inside the container** |
+| `RW` | Boolean showing whether the mount is writable under current configuration |
+| `Propagation` | Mount propagation setting where applicable |
 
-Trong thực hành, sẽ thấy volume `inspect-lab-data` mount vào `/data`. `.HostConfig.Binds` thường phản ánh các khai báo theo cú pháp bind/`-v`; nó có thể rỗng khi mount được khai báo bằng `--mount`. Vì vậy, với câu hỏi **container hiện có những mount nào**, ưu tiên đọc `.Mounts`; khi cần tìm hiểu nguồn khai báo hoặc tùy chọn chi tiết, xem thêm `.HostConfig.Mounts` cùng các trường liên quan.
+In the lab, you will see volume `inspect-lab-data` mounted at `/data`. `.HostConfig.Binds` reflects bind/`-v` syntax declarations and may be empty when mounts use `--mount`. Therefore, to answer **which mounts a container currently has**, read `.Mounts` first; when investigating original options or details, check `.HostConfig.Mounts` and related fields too.
 
-Một số tệp trong thư mục mount có thể bị volume che nội dung nền từ image. Dữ liệu ghi vào volume không nằm trong writable layer thông thường của container; khi container bị xóa, named volume có thể vẫn tồn tại. `docker inspect` giúp xác định đường dẫn lưu trữ, nhưng **không tự xác nhận dữ liệu đã được backup hay đồng bộ chính xác**.
+Files in a mounted directory can mask underlying image contents. Data written into a volume does not reside in the container's standard writable layer; when the container is removed, named volumes normally persist. `docker inspect` reveals storage paths, yet **does not verify that data is backed up or synchronized properly**.
 
-### 7.3. Phân biệt read-only rootfs và read-only mount
+### 7.3. Distinguishing read-only rootfs from read-only mounts
 
-Một container có thể dùng `--read-only` để hạn chế ghi vào root filesystem nhưng vẫn gắn một volume có thể ghi vào `/data`. Ngược lại, container có root filesystem mặc định có thể ghi nhưng một bind mount riêng đặt `readonly`.
+A container can use `--read-only` to prevent writes to its root filesystem while mounting a writable volume at `/data`. Conversely, a container with a default writable root filesystem can attach a specific bind mount with `readonly`.
 
-Muốn kiểm chứng phải đọc **cả**:
+To verify properly, inspect **both**:
 
 ```bash
 docker container inspect -f 'RootFSReadOnly={{.HostConfig.ReadonlyRootfs}}' inspect-lab
 docker container inspect -f '{{json .Mounts}}' inspect-lab
 ```
 
-Sau đó, nếu cần kiểm tra quyền thực tế, thực hiện thử nghiệm an toàn tại đường dẫn dành riêng cho test. Không thử ghi dữ liệu lên đường dẫn chứa secret hoặc dữ liệu production.
+Then, if verifying live write permissions, test safely on a dedicated test path. Never run write tests against paths containing secrets or production data.
 
-## 8. Kiểm tra vòng đời, healthcheck và kết quả thực thi
+## 8. Inspecting Lifecycle, Healthchecks, and Execution Results
 
-Cấu hình đã lưu không đồng nghĩa container đang hoạt động ổn định. Nhóm `.State` là nơi bắt đầu điều tra.
+Stored configuration does not mean a container is operating reliably. `.State` is where lifecycle troubleshooting begins.
 
 ```bash
 docker container inspect -f \
@@ -350,13 +350,13 @@ docker container inspect -f \
   inspect-lab
 ```
 
-- `Status`: thường là `created`, `running`, `exited`, `restarting` hoặc trạng thái tương ứng.
-- `Running`: boolean cho biết container đang ở trạng thái chạy theo daemon.
-- `ExitCode`: có ý nghĩa như kết quả lần chạy khi tiến trình chính đã kết thúc. **Đừng coi ExitCode bằng 0 trong khi container còn chạy là bằng chứng job thành công**.
-- `OOMKilled`: daemon ghi nhận tình huống OOM kill nếu thuộc trường hợp được Docker theo dõi. Mã thoát `137` có thể do nhiều nguyên nhân, không đủ để khẳng định OOM.
-- `StartedAt`/`FinishedAt`: hỗ trợ kiểm tra thời gian chạy và việc tái khởi động; giá trị “zero time” có thể xuất hiện nếu sự kiện chưa từng xảy ra.
+- `Status`: typically `created`, `running`, `exited`, `restarting`, or equivalent.
+- `Running`: boolean indicating whether the daemon considers the container running.
+- `ExitCode`: meaningful as the run outcome once the main process finishes. **Do not treat ExitCode 0 while a container is still running as proof a job succeeded.**
+- `OOMKilled`: daemon-recorded OOM kill indicator where tracked by Docker. Exit code `137` can have multiple causes and is insufficient by itself to prove OOM.
+- `StartedAt`/`FinishedAt`: useful for checking runtime duration and restarts; "zero time" values appear when an event has not occurred yet.
 
-Đọc healthcheck mà không giả định image có cấu hình health:
+Read healthcheck state without assuming every image configures healthchecks:
 
 ```bash
 docker container inspect -f \
@@ -364,13 +364,13 @@ docker container inspect -f \
   inspect-lab
 ```
 
-Một container có thể `running` nhưng health là `unhealthy`; ngược lại, `docker inspect` không tự kiểm thử HTTP hoặc database readiness. Muốn biết vì sao ứng dụng lỗi, đối chiếu `docker logs`, healthcheck output, sự kiện và phép thử dịch vụ. Healthcheck chỉ có khi image/container được cấu hình tương ứng.
+A container can be `running` with health `unhealthy`; conversely, `docker inspect` never executes HTTP or database readiness tests itself. To diagnose why an app fails, inspect `docker logs`, healthcheck output, events, and service probes. Health status exists only when configured on the image or container.
 
-## 9. Đối chiếu cấu hình Compose với container thực tế
+## 9. Comparing Compose Configuration Against Live Containers
 
-Trong môi trường triển khai nhiều service, Compose là nguồn cấu hình dự định, còn container do Docker Engine tạo là đối tượng cần xác minh.
+In multi-service deployments, Compose represents the intended configuration, while containers created by Docker Engine are the objects to verify.
 
-Ví dụ `compose.yaml` tối giản:
+Minimal `compose.yaml` example:
 
 ```yaml
 services:
@@ -387,7 +387,7 @@ services:
       team: "platform"
 ```
 
-Sau khi khởi chạy bằng `docker compose up -d` ở thư mục chứa cấu hình, kiểm tra:
+After running `docker compose up -d` in the directory containing the file, check:
 
 ```bash
 docker compose config
@@ -395,7 +395,7 @@ docker compose ps
 docker compose ps -q web
 ```
 
-`docker compose config` cho biết mô hình cấu hình Compose đã xử lý. `docker compose ps -q web` thường in container ID của service `web`; nếu scale nhiều replica, có thể có nhiều ID. Để kiểm tra từng container, chuyển ID cụ thể vào lệnh inspect:
+`docker compose config` outputs the resolved Compose model. `docker compose ps -q web` prints container ID(s) for service `web`; with multiple replicas, multiple IDs appear. To inspect each container, pass specific IDs to `inspect`:
 
 ```bash
 container_id=$(docker compose ps -q web | head -n 1)
@@ -403,48 +403,48 @@ docker container inspect -f 'Name={{.Name}} Image={{.Config.Image}} Memory={{.Ho
 docker container inspect -f '{{json .NetworkSettings.Ports}}' "$container_id"
 ```
 
-Đoạn này lấy **replica đầu tiên để minh họa**; trong hệ thống có nhiều replica, phải duyệt và kiểm tra **tất cả** container, bởi chúng có thể được tạo ở những thời điểm hoặc cấu hình khác nhau. `head` và cú pháp gán biến là lệnh kiểu Bash/Linux/WSL.
+This snippet grabs **the first replica for illustration**; in multi-replica deployments, iterate and verify **every** container, as replicas might have been created at different times or with different settings. `head` and variable assignment use Bash/Linux/WSL syntax.
 
-### Vì sao có thể thấy “drift”?
+### Why does "drift" occur?
 
-- File Compose đã sửa nhưng container chưa được tái tạo sau khi thay đổi.
-- Deploy nhắm một Docker context hoặc Compose project khác dự kiến.
-- Giá trị biến môi trường bị nội suy khác giữa máy build, runner CI và host triển khai.
-- Container được tạo bằng lệnh thủ công hoặc tùy chọn override riêng.
-- Tag image được push lại, nhưng container hiện tại vẫn dùng image ID cũ.
-- Có cập nhật runtime được hỗ trợ như `docker update` mà file Compose chưa phản ánh.
+- Compose file was edited without recreating containers afterward.
+- Deployment targeted a different Docker context or Compose project than intended.
+- Environment variable interpolation differed across workstation, CI runner, and deployment host.
+- Containers were created manually with CLI flags or extra overrides.
+- An image tag was repushed while existing containers still run the old image ID.
+- Supported runtime updates such as `docker update` changed settings not reflected in Compose files.
 
-Các bước đối chiếu hữu ích:
+Useful reconciliation steps:
 
-1. Xác minh **project và context** bằng `docker context show`, `docker compose ls`, `docker compose ps`.
-2. Ghi lại cấu hình dự định qua `docker compose config` (đầu ra có thể chứa dữ liệu nhạy cảm).
-3. Lấy đúng ID service/replica cần kiểm tra bằng `docker compose ps -q`.
-4. Đọc `.Image`, `.Config.Image`, `.HostConfig`, `.Mounts`, `.NetworkSettings` và `.State` theo yêu cầu.
-5. Chỉ thực hiện bước tái triển khai sau khi đã hiểu khác biệt, kế hoạch cập nhật và tác động đến dữ liệu/traffic.
+1. Verify **project and context** via `docker context show`, `docker compose ls`, and `docker compose ps`.
+2. Capture intended configuration with `docker compose config` (output may contain sensitive data).
+3. Fetch exact service/replica IDs via `docker compose ps -q`.
+4. Inspect `.Image`, `.Config.Image`, `.HostConfig`, `.Mounts`, `.NetworkSettings`, and `.State` as needed.
+5. Redeploy only after understanding the differences, rollout plan, and impact on data and traffic.
 
-`docker inspect` không tự cho biết **ai** đã thay đổi file cấu hình, **commit** nào làm phát sinh thay đổi hoặc **vì sao** drift xuất hiện. Cần kết hợp nhãn, log CI/CD, Git và hệ thống theo dõi triển khai.
+`docker inspect` cannot tell you **who** edited a config file, which **commit** introduced a change, or **why** drift happened. Combine labels, CI/CD logs, Git history, and deployment tracking.
 
-## 10. Giới hạn, an toàn và cách làm báo cáo kiểm tra
+## 10. Limits, Safety, and Writing Audit Reports
 
-### 10.1. Những điều không thể suy ra chỉ từ `inspect`
+### 10.1. What cannot be concluded from `inspect` alone
 
-**Metadata không phải phép đo đầy đủ.** Ví dụ:
+**Metadata is not a complete measurement.** For example:
 
-- `.HostConfig.Memory=268435456` cho biết hạn mức Docker ghi nhận; để chứng minh kernel đang cưỡng chế cần xác minh cgroup và cấu hình host khi có nghi ngờ.
-- `.NetworkSettings.Ports` có binding không chứng minh firewall, routing hay ứng dụng thực sự cho phép truy cập.
-- `.Config.Env` không chứng minh environment hiện tại của mọi process hoặc giá trị được ứng dụng sử dụng đúng cách.
-- `.State.Running=true` không đồng nghĩa service đã sẵn sàng; cần health/readiness và test nghiệp vụ.
-- `.Config.User` không chứng minh mọi process con đều dùng cùng UID hay không có privilege escalation.
-- `.Mounts` thể hiện thiết lập mount nhưng không chứng minh bản sao lưu, dữ liệu đồng bộ hay quyền hiệu lực của mọi đường dẫn.
-- `.Config.Image` là chuỗi tham chiếu lúc tạo, thường có tag; muốn truy vết artifact chính xác phải đối chiếu ID/digest và metadata phát hành.
+- `.HostConfig.Memory=268435456` shows the limit recorded by Docker; proving kernel enforcement requires inspecting cgroups and host config if in doubt.
+- `.NetworkSettings.Ports` showing a binding does not prove firewalls, routing, or the app actually allow traffic through.
+- `.Config.Env` does not prove the live environment of every process or that the app uses the values properly.
+- `.State.Running=true` does not mean the service is ready; run health/readiness checks and functional tests.
+- `.Config.User` does not prove all child processes use that UID or that privilege escalation is absent.
+- `.Mounts` shows mount configuration, not that backups exist, data is synced, or every subpath has valid permissions.
+- `.Config.Image` is the reference string at creation, often a tag; tracing exact artifacts requires checking image ID/digest and release metadata.
 
-### 10.2. Không tiết lộ cấu hình nhạy cảm
+### 10.2. Avoid exposing sensitive configuration
 
-Bản JSON `docker inspect` có thể chứa environment, label, mount path, network metadata và thông tin có giá trị với người tấn công. Một số trường có thể chứa **mật khẩu, token hoặc tên endpoint nội bộ** nếu chúng được đưa vào cấu hình.
+`docker inspect` JSON can contain environment variables, labels, mount paths, network metadata, and details valuable to an attacker. Several fields may hold **passwords, tokens, or internal endpoints** if passed in configuration.
 
-Khi gửi báo cáo sự cố, nên trích **những trường cần thiết**, che dữ liệu nhạy cảm và tránh tải nguyên bản JSON đầy đủ lên kho log công khai. Quyền truy cập Docker daemon/socket trong chế độ rootful cũng có mức đặc quyền quản trị host; chỉ cấp cho người và hệ thống thực sự cần.
+When sharing incident reports, extract **only needed fields**, redact sensitive data, and avoid pasting full raw JSON into public trackers. Rootful Docker daemon/socket access also carries host-level administrative power; restrict it to people and systems that genuinely need it.
 
-Ví dụ tập hợp kết quả gọn, ít nhạy cảm hơn:
+Example of a compact, lower-sensitivity output query:
 
 ```bash
 docker container inspect -f \
@@ -452,64 +452,64 @@ docker container inspect -f \
   inspect-lab
 ```
 
-Khi chạy script kiểm toán, cần đặt chính sách quản lý lỗi: nếu `docker inspect` trả exit status khác 0 hoặc không tìm thấy container, không được gán kết quả mặc định rồi báo “PASS”. Với nhiều container, lặp theo ID rõ ràng để tránh trộn nhầm dữ liệu giữa các service.
+In audit scripts, enforce proper error handling: if `docker inspect` returns a non-zero exit status or cannot find the container, never fall back to default values and report "PASS." When checking multiple containers, loop explicitly by ID to avoid mixing data across services.
 
-### 10.3. Bộ câu hỏi trước khi chốt cấu hình đã áp dụng
+### 10.3. Checklist before confirming applied configuration
 
-| Câu hỏi | Nguồn kiểm tra |
+| Question | Where to verify |
 | --- | --- |
-| Có đúng container và daemon được chọn? | Context, `.Id`, `.Name`, project labels |
-| Đúng bản image đã phát hành? | `.Image` và thông tin build/digest trong pipeline |
-| Lệnh, user và biến môi trường có đúng không? | `.Config.Entrypoint`, `.Config.Cmd`, `.Config.User`, các key environment cần thiết |
-| Resource và restart policy đã được daemon ghi nhận? | `.HostConfig.Memory`, CPU, PIDs, `.HostConfig.RestartPolicy` |
-| Cổng đã publish vào đúng host IP/port? | `.NetworkSettings.Ports`, `docker port`, probe mạng |
-| Volume có gắn đúng đường dẫn, đúng quyền? | `.Mounts`, `docker volume inspect`, kiểm tra quyền thực tế |
-| Có security flags ngoài ý muốn? | `.HostConfig.Privileged`, `.HostConfig.ReadonlyRootfs`, capabilities, security opts |
-| Container có chạy và phục vụ bình thường? | `.State`, healthcheck, log và kiểm tra chức năng |
+| Are we checking the right container and daemon? | Context, `.Id`, `.Name`, project labels |
+| Is it the exact released image? | `.Image` and pipeline build/digest records |
+| Are command, user, and environment variables right? | `.Config.Entrypoint`, `.Config.Cmd`, `.Config.User`, required env keys |
+| Did the daemon record resource and restart policies? | `.HostConfig.Memory`, CPU, PIDs, `.HostConfig.RestartPolicy` |
+| Are ports published to the intended host IP/port? | `.NetworkSettings.Ports`, `docker port`, network probes |
+| Are volumes mounted at the right path with right permissions? | `.Mounts`, `docker volume inspect`, live permission checks |
+| Are there unintended security flags? | `.HostConfig.Privileged`, `.HostConfig.ReadonlyRootfs`, capabilities, security opts |
+| Is the container running and serving normally? | `.State`, healthcheck, logs, and functional checks |
 
-## 11. Chẩn đoán các lỗi thường gặp
+## 11. Troubleshooting Common Issues
 
-| Hiện tượng | Khả năng liên quan | Cách xác minh |
+| Symptom | Related possibilities | How to verify |
 | --- | --- | --- |
-| `docker inspect` báo `No such object` | Sai tên/ID, bị xóa, khác context | `docker context show`, `docker ps -a`, dùng container ID chính xác |
-| JSON dài và khó phân biệt các đối tượng | Inspect nhầm image/network/volume hoặc nhiều đối tượng | `docker container inspect`, `--type container`, `--format` |
-| Thấy memory `0` dù file cấu hình ghi `256m` | Container cũ, deploy sai hoặc giới hạn chưa được gửi như nghĩ | Đối chiếu `docker compose config`, ID, `.HostConfig.Memory` |
-| Cổng có trong `ExposedPorts` nhưng không truy cập từ host | `EXPOSE` chỉ là khai báo, chưa publish hoặc service không nghe | `.NetworkSettings.Ports`, `docker port`, probe kết nối |
-| Có `PortBindings` nhưng không thấy dịch vụ phản hồi | Ứng dụng chưa sẵn sàng, crash, sai interface/port hoặc firewall | `.State`, logs, healthcheck và kết nối thực |
-| `.HostConfig.Binds` trống dù có volume | Mount tạo bằng `--mount` hoặc cơ chế khác | Kiểm tra `.Mounts` và `.HostConfig.Mounts` |
-| Sửa Compose nhưng inspect vẫn là giá trị cũ | Container chưa được tái tạo hoặc thuộc project/context khác | So sánh `Created`, service ID, Compose project |
-| `Health` rỗng hoặc không có | Container/image không cấu hình healthcheck | Kiểm tra `.Config.Healthcheck`; không mặc định coi “healthy” |
-| `.Config.User` là chuỗi rỗng | Không có user override rõ ràng trong config | Xem default của image và UID thực của tiến trình |
-| ExitCode `0` nhưng server vẫn đang chạy | Container chưa kết thúc, mã thoát chưa là kết quả cuối | Kiểm tra `.State.Status`, `.State.Running` |
-| Kết quả thay đổi giữa hai lần inspect | Restart, cập nhật cấu hình runtime hoặc thao tác network/mount/lifecycle | Ghi timestamp, container ID, `docker events` và thay đổi triển khai |
+| `docker inspect` says `No such object` | Wrong name/ID, deleted, wrong context | `docker context show`, `docker ps -a`, use exact container ID |
+| Huge JSON makes objects hard to tell apart | Inspected wrong image/network/volume or multiple objects | `docker container inspect`, `--type container`, `--format` |
+| Memory shows `0` even though config specifies `256m` | Old container, wrong deploy, or limit not sent as assumed | Check `docker compose config`, ID, `.HostConfig.Memory` |
+| Port appears in `ExposedPorts` yet unreachable from host | `EXPOSE` is declarative only; port not published or service not listening | `.NetworkSettings.Ports`, `docker port`, connection probe |
+| `PortBindings` present yet no response from service | App unready, crashed, bound wrong interface/port, or firewall | `.State`, logs, healthcheck, live connection test |
+| `.HostConfig.Binds` empty despite mounted volume | Mount created with `--mount` or another syntax | Check `.Mounts` and `.HostConfig.Mounts` |
+| Edited Compose yet `inspect` still shows old values | Container not recreated or belongs to another project/context | Compare `Created`, service ID, Compose project |
+| `Health` empty or missing | Container/image has no healthcheck configured | Check `.Config.Healthcheck`; never assume "healthy" |
+| `.Config.User` is an empty string | No explicit user override in config | Check image default and live process UID |
+| ExitCode `0` while server is still running | Container has not exited; exit code is not a final outcome yet | Inspect `.State.Status`, `.State.Running` |
+| Output differs between two inspections | Restart, runtime update, or network/mount/lifecycle action | Record timestamps, container ID, `docker events`, deployment history |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **File Compose đã ghi `mem_limit: 256m` có đủ để chứng minh container đang chịu giới hạn đó?** Chưa. Xác minh container cụ thể bằng `docker inspect`, rồi kiểm tra hiệu lực cgroup khi cần.
-2. **Vì sao cần kiểm tra cả `.Config.Image` và `.Image`?** `.Config.Image` lưu tên/tag tham chiếu; `.Image` lưu ID image mà container thực sự dùng khi tạo.
-3. **`ExposedPorts` có `80/tcp`, nhưng `NetworkSettings.Ports` không có binding host. Cổng đã được publish chưa?** Chưa thể kết luận đã publish; cần kiểm tra binding thực tế.
-4. **`ReadonlyRootfs=true` có đồng nghĩa volume mount cũng read-only?** Không. Kiểm tra `.Mounts[].RW` và quyền tại nơi mount.
-5. **Thấy `.Config.Env` chứa token có nên dán nguyên JSON lên ticket công khai?** Không. Trích trường cần thiết và bảo vệ dữ liệu nhạy cảm.
-6. **Một container `running` nhưng healthcheck `unhealthy` có được coi là sẵn sàng phục vụ không?** Không; phải kiểm tra health/probe và dịch vụ thực.
-7. **Nếu `docker inspect` không tìm thấy container, script nên báo PASS với giá trị mặc định?** Không. Phải xử lý đây là lỗi truy vấn hoặc sai đối tượng cần kiểm tra.
+1. **Does `mem_limit: 256m` in Compose prove the container is capped at 256 MiB?** Not yet. Verify the specific container with `docker inspect`, then verify cgroup enforcement if needed.
+2. **Why inspect both `.Config.Image` and `.Image`?** `.Config.Image` records the referenced name/tag; `.Image` records the actual image ID used at creation.
+3. **`ExposedPorts` lists `80/tcp`, yet `NetworkSettings.Ports` shows no host binding. Is the port published?** You cannot conclude it is published; inspect actual bindings.
+4. **Does `ReadonlyRootfs=true` mean volume mounts are also read-only?** No. Check `.Mounts[].RW` and permissions at the mount path.
+5. **If `.Config.Env` contains a token, should you paste the full JSON into a public ticket?** No. Extract only necessary fields and protect sensitive data.
+6. **Should a container that is `running` yet `unhealthy` be considered ready to serve?** No; inspect health/probes and actual service behavior.
+7. **If `docker inspect` cannot find a container, should a script return PASS using defaults?** No. Treat it as a lookup failure or wrong target object.
 
-### Dọn môi trường thực hành
+### Cleaning Up the Lab Environment
 
-Khi đã kiểm tra xong đúng hai tài nguyên tạo ở mục 3:
+Once finished inspecting the two resources created in Section 3:
 
 ```bash
 docker rm -f inspect-lab
 docker volume rm inspect-lab-data
 ```
 
-`docker rm -f` sẽ dừng và xóa container; named volume chỉ bị xóa ở lệnh thứ hai. **Không dùng lệnh xóa volume nếu đã đưa dữ liệu quan trọng vào volume đó.** Nếu tên tài nguyên đã tồn tại từ trước và không phải của bài thực hành, không thực hiện cleanup trên đối tượng đó.
+`docker rm -f` stops and deletes the container; the second command removes the named volume. **Never run the volume removal command if important data was placed into that volume.** If matching names already existed before this lab, do not run cleanup against those pre-existing objects.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs – docker inspect](https://docs.docker.com/reference/cli/docker/inspect/): truy vấn metadata Docker và định dạng đầu ra.
-- [Docker Docs – docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): thông tin dành cho container.
-- [Docker Docs – docker run](https://docs.docker.com/reference/cli/docker/container/run/): cấu hình tiến trình và giới hạn tại thời điểm tạo.
-- [Docker Docs – Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): CPU, RAM và giới hạn tài nguyên.
-- [Docker Docs – Docker Compose CLI](https://docs.docker.com/reference/cli/docker/compose/): kiểm tra cấu hình và service Compose.
+- [Docker Docs – docker inspect](https://docs.docker.com/reference/cli/docker/inspect/): querying Docker metadata and formatting output.
+- [Docker Docs – docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): container-specific fields.
+- [Docker Docs – docker run](https://docs.docker.com/reference/cli/docker/container/run/): process settings and limits at creation time.
+- [Docker Docs – Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): CPU, RAM, and resource limits.
+- [Docker Docs – Docker Compose CLI](https://docs.docker.com/reference/cli/docker/compose/): inspecting Compose configurations and services.
 
-**Mô hình ghi nhớ:** `docker inspect` là **bản ghi cấu hình và trạng thái từ Docker Engine**. Hãy xác định đúng daemon/container, chọn nhóm trường `Config`, `HostConfig`, `Mounts`, `NetworkSettings` hoặc `State` tương ứng với câu hỏi, đối chiếu với cấu hình mong muốn rồi kiểm chứng hiệu lực qua tiến trình, cgroup, volume hoặc probe mạng nếu cần. Nhờ đó có thể phát hiện sai lệch triển khai mà không nhầm metadata với kết quả thực thi của ứng dụng.
+**Mental model:** `docker inspect` is **the configuration and state record held by Docker Engine**. Confirm the target daemon/container, pick the right field group (`Config`, `HostConfig`, `Mounts`, `NetworkSettings`, or `State`) for your question, compare against intended configuration, and verify live enforcement via processes, cgroups, volumes, or network probes when necessary. Doing so uncovers deployment drift without confusing metadata with actual application execution.

@@ -1,58 +1,58 @@
-# Phân biệt tài nguyên do phương thức tạo và tài nguyên được truyền vào trong JDBC
+# Distinguishing Method-Created Resources from Passed-In Resources in JDBC
 
-Khi viết chương trình Java truy cập cơ sở dữ liệu quan hệ qua **JDBC (Java Database Connectivity)**, mỗi thao tác thường liên quan đến nhiều tài nguyên: kết nối (**Connection**), câu lệnh (**Statement** hoặc **PreparedStatement**) và tập kết quả (**ResultSet**). Những tài nguyên này có vòng đời riêng và cần được đóng đúng lúc để tránh rò rỉ kết nối, cursor, bộ nhớ và các tài nguyên ở phía cơ sở dữ liệu.
+When writing Java programs that access a relational database via **JDBC (Java Database Connectivity)**, each operation typically involves multiple resources: a connection (**Connection**), a statement (**Statement** or **PreparedStatement**), and a result set (**ResultSet**). These resources have their own lifecycles and must be closed at the proper time to avoid leaking connections, cursors, memory, and database-side resources.
 
-Một câu hỏi quan trọng hơn việc “có gọi close() hay không” là **ai có trách nhiệm gọi close()?** Để trả lời, cần phân biệt rõ:
+A question more important than "whether to call close() or not" is **who is responsible for calling close()?** To answer this, you must clearly distinguish:
 
-- **Tài nguyên do phương thức tạo hoặc lấy ra để tự sử dụng:** Phương thức thông thường chịu trách nhiệm đóng trước khi kết thúc, trừ khi cố ý chuyển quyền sở hữu cho bên gọi.
-- **Tài nguyên được truyền vào từ bên ngoài:** Phương thức thông thường chỉ **mượn** để làm việc rồi trả quyền sử dụng lại cho bên gọi; nó không tự đóng tài nguyên đó.
+- **Resources created or acquired by a method for its own use:** The method is normally responsible for closing them before returning, unless it intentionally transfers ownership to the caller.
+- **Resources passed in from outside:** The method normally only **borrows** them to perform work and then returns usage to the caller; it does not close those resources itself.
 
-Đây là **quy ước thiết kế về quyền sở hữu tài nguyên (resource ownership)**, không phải quy tắc JVM có thể tự suy ra từ chữ ký Java. Nếu một API có hợp đồng sở hữu khác, cần tuân thủ hợp đồng được công bố.
+This is a **design convention regarding resource ownership**, not a JVM rule that can be automatically inferred from a Java method signature. If an API has a different ownership contract, you must follow the published contract.
 
-## 1. Vì sao nguồn gốc tài nguyên quyết định cách đóng?
+## 1. Why Does Resource Origin Determine How It Is Closed?
 
-Xét hai phương thức cùng thực hiện truy vấn:
+Consider two methods that both execute a query:
 
 ~~~java
-// A: Tự xin kết nối từ DataSource.
+// A: Acquires a connection from DataSource itself.
 public String findName(DataSource dataSource, long id) throws SQLException {
     try (Connection connection = dataSource.getConnection()) {
-        // Truy vấn với connection; phương thức sở hữu lượt sử dụng này.
+        // Query using connection; this method owns this usage lease.
         return queryName(connection, id);
     }
 }
 
-// B: Nhận một kết nối mà bên gọi đang quản lý.
+// B: Receives a connection that the caller is managing.
 public String queryName(Connection connection, long id) throws SQLException {
-    // Phương thức này chỉ mượn connection.
-    // Các PreparedStatement và ResultSet do nó tạo vẫn phải được đóng.
-    // Phần triển khai cụ thể được minh họa ở mục 4.
+    // This method only borrows connection.
+    // The PreparedStatement and ResultSet it creates must still be closed.
+    // The concrete implementation is illustrated in section 4.
     return "...";
 }
 ~~~
 
-Ở ví dụ A, phương thức đã **lấy** Connection từ DataSource nên phải đóng lượt sử dụng kết nối khi xong. Ở ví dụ B, Connection do bên gọi **truyền vào**; phương thức có thể đang tham gia vào một transaction gồm nhiều thao tác. Nếu B tự đóng Connection, các thao tác tiếp theo của bên gọi có thể thất bại, hoặc transaction bị kết thúc không đúng chỗ.
+In example A, the method **acquired** the Connection from DataSource, so it must close that connection lease when finished. In example B, the Connection is **passed in** by the caller; the method may be participating in a transaction spanning multiple operations. If B closes the Connection itself, subsequent operations by the caller may fail, or the transaction may be terminated in the wrong place.
 
-Điểm mấu chốt là **ranh giới sở hữu**, không đơn thuần là tên phương thức hay việc gọi getConnection() trong nội bộ thư viện. Với connection pool, gọi **Connection.close()** trên kết nối lấy từ pool thường **trả kết nối về pool**, thay vì đóng vĩnh viễn kết nối vật lý. Tuy nhiên, bên đã lấy kết nối vẫn cần gọi close() để giải phóng lượt mượn.
+The key point is the **ownership boundary**, not merely the method name or calling `getConnection()` inside a library. With a connection pool, calling **Connection.close()** on a connection obtained from the pool typically **returns the connection to the pool**, rather than permanently closing the physical connection. Nevertheless, the party that acquired the connection still needs to call `close()` to release its borrow lease.
 
-## 2. Bảng xác định ai đóng tài nguyên
+## 2. Table for Identifying Who Closes Each Resource
 
-| Tài nguyên | Xuất hiện từ đâu? | Ai thường có trách nhiệm đóng? | Lưu ý |
+| Resource | Where does it come from? | Who is usually responsible for closing it? | Notes |
 | --- | --- | --- | --- |
-| **DataSource** | Được truyền qua constructor hoặc tham số | Bộ phận cấu hình/vòng đời ứng dụng | DataSource dùng chung không nên bị repository tự ý dừng; một số pool có API shutdown riêng. |
-| **Connection** | Phương thức gọi DataSource.getConnection() | Phương thức lấy kết nối | Đóng khi hoàn thành công việc, kể cả khi lỗi. |
-| **Connection** | Được truyền vào qua tham số | Bên gọi đã truyền kết nối | Phương thức nhận chỉ sử dụng, không tự đóng nếu không có thỏa thuận chuyển quyền. |
-| **PreparedStatement** | Phương thức gọi connection.prepareStatement(sql) | Phương thức tạo statement | Thường dùng try-with-resources. |
-| **Statement** | Phương thức gọi connection.createStatement() | Phương thức tạo statement | Đóng sau khi hoàn thành. |
-| **ResultSet** | Phương thức gọi statement.executeQuery() | Phương thức nhận và xử lý ResultSet | Đóng trước hoặc cùng lúc đóng statement; không giữ ResultSet sau khi statement đóng. |
-| **ResultSet** | Phương thức gọi statement.getGeneratedKeys() | Phương thức yêu cầu khóa được tạo | Cũng là tài nguyên cần được giải phóng. |
-| **PreparedStatement trả về cho bên gọi** | Phương thức tạo nhưng **trả object còn mở** | Bên nhận, nếu hợp đồng xác định chuyển quyền sở hữu | Bên nhận phải đóng; kết nối nền phải còn sống khi dùng. |
+| **DataSource** | Passed via constructor or parameter | Application configuration/lifecycle component | A shared DataSource should not be shut down arbitrarily by a repository; some pools have their own shutdown API. |
+| **Connection** | Method calls `DataSource.getConnection()` | The method that acquired the connection | Close when work finishes, including on errors. |
+| **Connection** | Passed in via parameter | The caller that passed the connection | The receiving method only uses it; does not close it itself without a transfer agreement. |
+| **PreparedStatement** | Method calls `connection.prepareStatement(sql)` | The method that created the statement | Usually uses `try-with-resources`. |
+| **Statement** | Method calls `connection.createStatement()` | The method that created the statement | Close after finishing. |
+| **ResultSet** | Method calls `statement.executeQuery()` | The method that receives and processes the ResultSet | Close before or at the same time as closing the statement; do not keep ResultSet after the statement closes. |
+| **ResultSet** | Method calls `statement.getGeneratedKeys()` | The method that requested generated keys | Also a resource that must be released. |
+| **PreparedStatement returned to caller** | Method creates it but **returns the object still open** | The recipient, if the contract specifies ownership transfer | The recipient must close it; the underlying connection must remain alive while used. |
 
-**Nguồn gốc và quyền sở hữu có thể khác nhau** nếu API cố ý chuyển quyền. Ví dụ, phương thức tạo PreparedStatement rồi trả về cho bên gọi để sử dụng thì không thể đóng statement ngay trong phương thức tạo. Khi đó, tài liệu API phải ghi rõ: **bên gọi chịu trách nhiệm đóng statement**.
+**Origin and ownership may differ** if an API intentionally transfers ownership. For example, a method that creates a `PreparedStatement` and returns it to the caller for use cannot close the statement immediately inside the creating method. In that case, API documentation must state clearly: **the caller is responsible for closing the statement**.
 
-## 3. Tài nguyên được tạo trong phương thức: sử dụng và đóng tại chỗ
+## 3. Resources Created Inside the Method: Use and Close in Place
 
-Ví dụ dưới đây minh họa repository nhận DataSource do ứng dụng cấu hình. Mỗi lần gọi, phương thức tự lấy Connection, tạo PreparedStatement, nhận ResultSet rồi đóng cả ba theo đúng thứ tự.
+The example below illustrates a repository receiving an application-configured DataSource. On each call, the method acquires a Connection, creates a PreparedStatement, obtains a ResultSet, and closes all three in the proper order.
 
 ~~~java
 import java.sql.Connection;
@@ -88,21 +88,21 @@ public final class CustomerLookup {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. **DataSource** là thành phần dùng chung, được cung cấp từ bên ngoài: repository không đóng nó.
-2. **Connection** do phương thức findEmail() lấy ra: phương thức có trách nhiệm đóng.
-3. **PreparedStatement** do phương thức tạo: phương thức có trách nhiệm đóng.
-4. **ResultSet** do executeQuery() trả về: được đọc và đóng ngay trong phạm vi sử dụng.
-5. **Optional<String>** là dữ liệu Java thông thường: có thể trả về an toàn sau khi tài nguyên JDBC đã đóng.
+1. **DataSource** is a shared component provided from outside: the repository does not close it.
+2. **Connection** is acquired by `findEmail()`: the method is responsible for closing it.
+3. **PreparedStatement** is created by the method: the method is responsible for closing it.
+4. **ResultSet** is returned by `executeQuery()`: it is read and closed immediately within the usage scope.
+5. **`Optional<String>`** is ordinary Java data: it can be safely returned after the JDBC resources have closed.
 
-Từ khóa **try-with-resources** giúp tự động gọi close() cả khi có return trong khối try hoặc khi xảy ra lỗi. Tài nguyên được đóng theo **thứ tự ngược với thứ tự khai báo**, nên statement được đóng trước connection; ResultSet trong khối try lồng nhau được đóng trước cả hai.
+The **`try-with-resources`** construct automatically calls `close()` both when returning from inside the `try` block and when an error occurs. Resources are closed in **reverse order of declaration**, so the statement closes before the connection; the `ResultSet` in the nested `try` block closes before both.
 
-Nếu không có try-with-resources, lập trình viên phải tự viết finally và xử lý ngoại lệ của close(), dễ gây thiếu sót hơn.
+Without `try-with-resources`, developers must write `finally` manually and handle `close()` exceptions, which is more prone to omissions.
 
-## 4. Tài nguyên được truyền vào: chỉ mượn để sử dụng
+## 4. Passed-In Resources: Borrowed for Use Only
 
-Một repository đôi khi cần tham gia transaction do tầng service quản lý. Khi đó, tầng service truyền Connection vào phương thức repository.
+A repository sometimes needs to participate in a transaction managed by the service layer. In that case, the service layer passes a `Connection` into the repository method.
 
 ~~~java
 import java.math.BigDecimal;
@@ -111,7 +111,7 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 
 public final class ProductRepository {
-    // Connection do tầng gọi sở hữu; không đóng tại đây.
+    // Connection is owned by the calling layer; do not close it here.
     public int updatePrice(
             Connection connection, long productId, BigDecimal newPrice)
             throws SQLException {
@@ -127,9 +127,9 @@ public final class ProductRepository {
 }
 ~~~
 
-Phương thức **updatePrice()** đóng PreparedStatement vì nó tự tạo statement. Phương thức không đóng Connection vì connection được nhận từ tham số.
+The **`updatePrice()`** method closes the `PreparedStatement` because it created the statement itself. The method does not close `Connection` because the connection was received as a parameter.
 
-Bên gọi quyết định kết nối được sử dụng trong bao lâu:
+The caller decides how long the connection stays open:
 
 ~~~java
 ProductRepository repository = new ProductRepository();
@@ -137,18 +137,18 @@ ProductRepository repository = new ProductRepository();
 try (Connection connection = dataSource.getConnection()) {
     int count = repository.updatePrice(
             connection, 101L, new BigDecimal("125000.00"));
-    System.out.println("Số hàng được cập nhật: " + count);
+    System.out.println("Updated rows: " + count);
 }
-// Connection do bên gọi lấy nên được đóng tại đây.
+// Connection was acquired by the caller, so it is closed here.
 ~~~
 
-Điều gì xảy ra nếu repository tự gọi connection.close() ở cuối updatePrice()? Bên gọi có thể tiếp tục định chạy câu lệnh khác trên chính connection đó nhưng gặp **SQLException** vì connection đã bị đóng, hoặc kết nối đã bị trả về pool. Trong một transaction nhiều bước, hành vi này còn có thể phá vỡ ranh giới commit/rollback đã được thiết kế.
+What happens if the repository calls `connection.close()` itself at the end of `updatePrice()`? The caller might try to execute another statement on that same connection and encounter a **`SQLException`** because the connection was closed, or the connection was already returned to the pool. In a multi-step transaction, this behavior can also break the designed commit/rollback boundary.
 
-Ngược lại, việc “truyền vào” không có nghĩa phương thức được phép bỏ qua **mọi** thao tác đóng. Nó vẫn sở hữu PreparedStatement và ResultSet **do chính nó tạo ra** trong phạm vi gọi.
+Conversely, being "passed in" does not mean the method may skip **all** closing operations. It still owns the `PreparedStatement` and `ResultSet` **that it created itself** within the call scope.
 
-## 5. Ví dụ transaction: quyền quản lý Connection thuộc tầng service
+## 5. Transaction Example: Connection Management Belongs to the Service Layer
 
-Giả sử việc chuyển điểm giữa hai tài khoản yêu cầu hai thao tác cập nhật cùng thành công hoặc cùng rollback. Tầng service lấy Connection và điều phối transaction; các phương thức repository chỉ nhận Connection để thực hiện SQL.
+Suppose transferring points between two accounts requires two update operations to both succeed or both roll back. The service layer acquires the `Connection` and coordinates the transaction; repository methods only receive `Connection` to execute SQL.
 
 ~~~java
 import java.sql.Connection;
@@ -166,7 +166,7 @@ public final class PointTransferService {
     public void transfer(long fromId, long toId, int points)
             throws SQLException {
         if (fromId == toId || points <= 0) {
-            throw new IllegalArgumentException("Yêu cầu chuyển điểm không hợp lệ");
+            throw new IllegalArgumentException("Invalid point transfer request");
         }
 
         try (Connection connection = dataSource.getConnection()) {
@@ -176,7 +176,7 @@ public final class PointTransferService {
                 int debitCount = debit(connection, fromId, points);
                 int creditCount = credit(connection, toId, points);
                 if (debitCount != 1 || creditCount != 1) {
-                    throw new SQLException("Thiếu tài khoản hoặc số điểm không đủ");
+                    throw new SQLException("Missing account or insufficient points");
                 }
                 connection.commit();
             } catch (SQLException | RuntimeException error) {
@@ -187,7 +187,7 @@ public final class PointTransferService {
                 }
                 throw error;
             } finally {
-                // Pool/ứng dụng nên bảo đảm trạng thái connection được khôi phục.
+                // Pool/application should ensure connection state is restored.
                 connection.setAutoCommit(oldAutoCommit);
             }
         }
@@ -217,17 +217,17 @@ public final class PointTransferService {
 }
 ~~~
 
-Ở đây, **transfer()** tạo/lấy Connection nên là nơi đặt transaction và đóng kết nối. **debit()** và **credit()** mượn Connection; mỗi phương thức chỉ đóng PreparedStatement do mình tạo. Nếu debit() tự đóng Connection thì credit() không thể sử dụng kết nối đó để hoàn thành transaction.
+Here, **`transfer()`** creates/acquires the `Connection`, so it is where the transaction is managed and the connection is closed. **`debit()`** and **`credit()`** borrow the `Connection`; each method closes only the `PreparedStatement` it created. If `debit()` closed the `Connection` itself, `credit()` could not use that connection to complete the transaction.
 
-Đây là ví dụ về ranh giới tài nguyên, không thay thế một thiết kế nghiệp vụ chuyển điểm hoàn chỉnh (ví dụ, kiểm soát tranh chấp đồng thời, ghi lịch sử, quy tắc khóa). Việc rollback phụ thuộc khả năng transaction của hệ quản trị cơ sở dữ liệu và bảng dữ liệu. Trong ứng dụng thực tế, cần xử lý cả lỗi khi **khôi phục autoCommit** để không làm mất thông tin về lỗi ban đầu; thư viện giao dịch hoặc connection pool có thể cung cấp cơ chế quản lý trạng thái kết nối phù hợp.
+This is an example of resource boundaries, not a replacement for a complete point-transfer business design (for example, concurrency control, audit logging, locking rules). Rollback depends on transaction support of the DBMS and table engine. In real applications, errors when **restoring autoCommit** must also be handled so the original error information is not lost; transaction libraries or connection pools can provide appropriate connection state management mechanisms.
 
-## 6. Không trả về ResultSet nếu statement hoặc connection sắp đóng
+## 6. Do Not Return ResultSet If Statement or Connection Is About to Close
 
-Một lỗi vòng đời thường thấy là trả thẳng ResultSet từ phương thức tự tạo và đóng statement:
+A common lifecycle bug is returning a `ResultSet` directly from a method that creates and closes the statement itself:
 
 ~~~java
-// SAI: ResultSet phụ thuộc vào statement, nhưng statement đã đóng
-// trước khi bên gọi sử dụng kết quả.
+// WRONG: ResultSet depends on statement, but statement is already closed
+// before the caller uses the result.
 public ResultSet findCustomers(Connection connection) throws SQLException {
     try (PreparedStatement statement = connection.prepareStatement(
             "SELECT id, name FROM customers")) {
@@ -236,9 +236,9 @@ public ResultSet findCustomers(Connection connection) throws SQLException {
 }
 ~~~
 
-Khi PreparedStatement bị đóng ở cuối khối try, ResultSet gắn với nó cũng không còn dùng được. Bên gọi có thể gặp SQLException nếu cố đọc next() hoặc getString().
+When `PreparedStatement` closes at the end of the `try` block, the `ResultSet` tied to it also becomes unusable. The caller may encounter a `SQLException` if it tries to call `next()` or `getString()`.
 
-Giải pháp thường dễ quản lý nhất là **chuyển dữ liệu từ ResultSet sang kiểu Java rồi mới trả về**:
+The solution that is usually easiest to manage is to **convert data from `ResultSet` into Java types before returning**:
 
 ~~~java
 import java.sql.Connection;
@@ -259,18 +259,18 @@ public List<String> findCustomerNames(Connection connection)
             names.add(resultSet.getString("name"));
         }
     }
-    return names; // List không phụ thuộc tài nguyên JDBC đã đóng.
+    return names; // List does not depend on closed JDBC resources.
 }
 ~~~
 
-Với kết quả quá lớn để đưa hết vào List, có thể xử lý theo **callback trong khi ResultSet còn mở**, sử dụng phân trang hoặc thiết kế API stream có hợp đồng đóng tài nguyên rõ ràng. Không nên trả một luồng đọc dữ liệu phụ thuộc ResultSet mà không xác định ai đóng ResultSet, Statement và Connection.
+For results too large to load completely into a `List`, you can process via a **callback while `ResultSet` is still open**, use pagination, or design a stream API with an explicit closing contract. Do not return a data-reading stream backed by `ResultSet` without specifying who closes `ResultSet`, `Statement`, and `Connection`.
 
-## 7. Trường hợp ngoại lệ: phương thức tạo rồi chuyển quyền sở hữu
+## 7. Exception Case: Method Creates and Transfers Ownership
 
-Nguồn gốc tài nguyên không phải lúc nào cũng quyết định người đóng cuối cùng. Một phương thức có thể **tạo PreparedStatement và trả nó cho bên gọi**:
+Resource origin does not always determine the final closer. A method can **create a `PreparedStatement` and return it to the caller**:
 
 ~~~java
-// Hợp đồng: caller sở hữu và phải đóng PreparedStatement trả về.
+// Contract: caller owns and must close the returned PreparedStatement.
 public PreparedStatement prepareFindById(Connection connection)
         throws SQLException {
     return connection.prepareStatement(
@@ -278,7 +278,7 @@ public PreparedStatement prepareFindById(Connection connection)
 }
 ~~~
 
-Bên gọi chịu trách nhiệm đóng statement:
+The caller is responsible for closing the statement:
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
@@ -293,92 +293,92 @@ try (Connection connection = dataSource.getConnection();
 }
 ~~~
 
-Đây là **chuyển quyền sở hữu statement**: phương thức tạo không đóng statement vì bên gọi cần dùng nó sau khi phương thức trả về. Connection vẫn do bên gọi đang sở hữu, và phải còn mở trong toàn bộ thời gian sử dụng statement. Hợp đồng có thể viết trong Javadoc: “Caller must close the returned PreparedStatement.”
+This is **statement ownership transfer**: the creating method does not close the statement because the caller needs to use it after the method returns. `Connection` is still owned by the caller, and must remain open throughout the statement's usage. The contract can be documented in Javadoc: "Caller must close the returned PreparedStatement."
 
-Một nguyên tắc tương tự áp dụng cho các API trả về **InputStream**, **Reader**, stream dữ liệu hoặc wrapper giữ tài nguyên JDBC. Nếu một phương thức truyền quyền sở hữu ra ngoài thì bên gọi cần biết và quản lý vòng đời của tất cả tài nguyên phụ thuộc.
+A similar principle applies to APIs returning **`InputStream`**, **`Reader`**, data streams, or wrappers holding JDBC resources. If a method transfers ownership outward, the caller must know about and manage the lifecycle of all dependent resources.
 
-## 8. Những trường hợp dễ nhầm trong JDBC
+## 8. Common Confusing Cases in JDBC
 
-### Lấy tham chiếu khác không làm phát sinh quyền sở hữu mới
+### Obtaining another reference does not create new ownership
 
-Nếu có một ResultSet, lệnh **resultSet.getStatement()** chỉ lấy tham chiếu đến Statement đã tạo kết quả. Tương tự, **statement.getConnection()** trả về Connection đã liên kết với statement. Các phương thức này không đồng nghĩa phương thức nhận tham chiếu vừa “tạo ra” Statement hoặc Connection mới.
+If you have a `ResultSet`, calling **`resultSet.getStatement()`** only retrieves a reference to the `Statement` that created the result. Similarly, **`statement.getConnection()`** returns the `Connection` associated with the statement. These methods do not mean the receiving method just "created" a new `Statement` or `Connection`.
 
-Vì vậy, không gọi close() trên một Connection nhận từ statement.getConnection() chỉ vì đang ở trong phương thức xử lý ResultSet. Người sở hữu Connection ban đầu vẫn quản lý nó.
+Therefore, do not call `close()` on a `Connection` obtained from `statement.getConnection()` just because you are inside a method processing a `ResultSet`. The original owner of the `Connection` still manages it.
 
-### Đóng tài nguyên phụ thuộc đúng phạm vi
+### Closing dependent resources in the right scope
 
-JDBC quy định đóng Statement cũng đóng ResultSet hiện hành mà nó tạo ra. Dù vậy, vẫn nên **đóng ResultSet rõ ràng** bằng try-with-resources và đóng nó trước Statement, để vòng đời dễ hiểu và dễ duy trì.
+JDBC specifies that closing a `Statement` also closes the current `ResultSet` it created. Even so, you should still **close `ResultSet` explicitly** with `try-with-resources` and close it before `Statement`, so the lifecycle is easy to understand and maintain.
 
-Nếu tái sử dụng cùng Statement cho truy vấn tiếp theo, ResultSet trước đó thường không còn hợp lệ theo quy tắc đóng kết quả hiện hành; hãy đọc/đóng kết quả trước khi thực thi câu khác trên cùng Statement.
+If reusing the same `Statement` for the next query, the previous `ResultSet` typically becomes invalid per the rule for closing current results; finish reading/closing the result before executing another statement on the same `Statement`.
 
-### Không đưa Connection được mượn vào try-with-resources
+### Do not put a borrowed Connection into `try-with-resources`
 
-Đoạn sau **đóng cả Connection**, dù Connection là tham số do bên gọi sở hữu:
+The following snippet **also closes Connection**, even though `Connection` is a parameter owned by the caller:
 
 ~~~java
 public void updateSomething(Connection connection) throws SQLException {
-    try (connection) {  // Java 9+: sẽ gọi connection.close()!
+    try (connection) {  // Java 9+: will call connection.close()!
         // ...
     }
 }
 ~~~
 
-Đoạn mã tương tự trong Java 8 dùng try-with-resources với biến bí danh cũng có thể vô tình đóng Connection được mượn. Cách đúng là chỉ đưa **Statement/ResultSet do phương thức tạo** vào try-with-resources khi phương thức không sở hữu Connection.
+Similar code in Java 8 using `try-with-resources` with an alias variable can also accidentally close a borrowed `Connection`. The right approach is to put only the **`Statement`/`ResultSet` created by the method** into `try-with-resources` when the method does not own the `Connection`.
 
-### Connection pool không thay đổi trách nhiệm giải phóng
+### Connection pools do not change release responsibility
 
-Khi dùng pool, DataSource thường tồn tại lâu dài, còn mỗi lời gọi getConnection() cấp một lượt sử dụng Connection. Phương thức lấy Connection cần close() để trả nó về pool. Không close() có thể làm **cạn pool**, khiến yêu cầu khác phải chờ hoặc timeout, dù kết nối vật lý vẫn hoạt động.
+When using a pool, `DataSource` typically lives for a long time, whereas each `getConnection()` call grants a single `Connection` lease. The method that acquired the `Connection` needs to call `close()` to return it to the pool. Failing to call `close()` can **exhaust the pool**, forcing other requests to wait or time out, even though physical connections are still working.
 
-### Kiểm tra ai quản lý transaction trước khi đóng Connection
+### Check who manages the transaction before closing Connection
 
-Connection đang nằm trong transaction do tầng ngoài quản lý thì repository bên trong không được tự commit(), rollback() hoặc close() nếu không được trao quyền. Hành động này có thể gây commit sớm, rollback ngoài dự kiến hoặc làm hỏng chuỗi thao tác nghiệp vụ.
+When a `Connection` is inside a transaction managed by an outer layer, an inner repository must not arbitrarily `commit()`, `rollback()`, or `close()` it unless granted authority. Doing so can cause premature commits, unexpected rollbacks, or corrupt a sequence of business operations.
 
-### Truyền stream vào JDBC cũng cần hợp đồng rõ ràng
+### Passing streams into JDBC also needs a clear contract
 
-Ví dụ một phương thức nhận InputStream từ bên gọi và chuyển nó vào setBinaryStream(...). JDBC driver có thể đọc stream trong quá trình thực thi. Không nên tự đóng stream do bên gọi truyền vào trừ khi API nêu rõ. Nếu phương thức tự mở FileInputStream, nó thường tự đóng sau khi statement đã hoàn tất việc tiêu thụ dữ liệu, với lưu ý về đặc tính của driver.
+For example, a method receives an `InputStream` from the caller and passes it to `setBinaryStream(...)`. The JDBC driver may read the stream during execution. You should not close a stream passed in by the caller unless the API explicitly states so. If the method opens a `FileInputStream` itself, it normally closes it after the statement finishes consuming the data, keeping driver-specific characteristics in mind.
 
-## 9. Cách thiết kế API dễ kiểm soát vòng đời
+## 9. How to Design APIs with Controllable Lifecycles
 
-Một API JDBC dễ dùng nên thể hiện rõ ranh giới sở hữu. Có thể lựa chọn một trong ba kiểu:
+A user-friendly JDBC API should clearly express ownership boundaries. You can choose one of three styles:
 
-| Kiểu API | Minh họa | Quyền sở hữu |
+| API style | Illustration | Ownership |
 | --- | --- | --- |
-| Repository tự lấy kết nối | findById(long id) | Repository quản lý Connection, Statement và ResultSet. |
-| Repository mượn kết nối | findById(Connection connection, long id) | Bên gọi quản lý Connection; repository quản lý Statement và ResultSet. |
-| API tạo và trả tài nguyên | prepareFindById(Connection connection) | Bên nhận đóng Statement trả về; bên sở hữu Connection đóng Connection. |
+| Repository acquires its own connection | `findById(long id)` | Repository manages `Connection`, `Statement`, and `ResultSet`. |
+| Repository borrows a connection | `findById(Connection connection, long id)` | Caller manages `Connection`; repository manages `Statement` and `ResultSet`. |
+| API creates and returns a resource | `prepareFindById(Connection connection)` | Recipient closes returned `Statement`; `Connection` owner closes `Connection`. |
 
-Khi thiết kế:
+When designing:
 
-1. **Quy định người sở hữu ngay từ chữ ký hoặc tài liệu API.** Đặt tên và Javadoc rõ ràng nếu phương thức trả về một tài nguyên còn mở.
-2. **Giữ thời gian sống càng ngắn càng tốt.** Đọc hết ResultSet trong phạm vi xử lý và đóng sớm.
-3. **Dùng try-with-resources cho tài nguyên mình sở hữu.** Đóng được cả trên đường đi thành công và khi có ngoại lệ.
-4. **Không tự đóng đối tượng được truyền vào** khi không có hợp đồng chuyển quyền.
-5. **Quản lý transaction ở tầng sở hữu Connection.** Một transaction nhiều bước cần cùng Connection cho đến commit/rollback.
-6. **Trả dữ liệu tách khỏi tài nguyên khi phù hợp.** DTO, List hoặc Optional thường thuận tiện hơn trả ResultSet đang mở.
+1. **Specify the owner right in the signature or API documentation.** Use clear naming and Javadoc if the method returns an open resource.
+2. **Keep lifetimes as short as possible.** Finish reading `ResultSet` within the processing scope and close early.
+3. **Use `try-with-resources` for resources you own.** Closes both on the success path and when exceptions occur.
+4. **Do not close objects passed in** without an ownership transfer contract.
+5. **Manage transactions at the layer that owns `Connection`.** A multi-step transaction needs the same `Connection` until commit/rollback.
+6. **Return data decoupled from resources when appropriate.** DTO, `List`, or `Optional` is usually more convenient than returning an open `ResultSet`.
 
-### Quy tắc ghi nhớ: ai mở, ai đóng?
+### Rule to remember: who opens, who closes?
 
-“**Ai mở thì người đó đóng**” là quy tắc khởi đầu hữu ích, nhưng cần hiểu chính xác: **ai nhận trách nhiệm sở hữu tài nguyên thì người đó phải đóng**, kể cả khi một phương thức khác đã tạo ra tài nguyên rồi cố ý chuyển quyền cho bên gọi.
+"**Whoever opens it, closes it**" is a useful starting rule, but it must be understood accurately: **whoever assumes responsibility for owning the resource must close it**, even when another method created the resource and intentionally transferred ownership to the caller.
 
 ~~~mermaid
 flowchart TD
-    A[Phương thức cần dùng tài nguyên JDBC] --> B{Tài nguyên thuộc ai?}
-    B -->|Tự tạo hoặc lấy để dùng| C[Tự quản lý vòng đời]
-    C --> D{Có chuyển quyền sở hữu cho caller?}
-    D -->|Không| E[Đóng bằng try-with-resources]
-    D -->|Có| F[Ghi rõ hợp đồng và trả tài nguyên còn mở]
-    B -->|Caller truyền vào để mượn| G[Dùng trong phạm vi cho phép]
-    G --> H[Không đóng hoặc kết thúc transaction của caller]
-    H --> I[Đóng tài nguyên con do mình tạo]
+    A[Method needs to use JDBC resource] --> B{Who owns the resource?}
+    B -->|Created or acquired for own use| C[Manage lifecycle itself]
+    C --> D{Transfer ownership to caller?}
+    D -->|No| E[Close with try-with-resources]
+    D -->|Yes| F[Document contract clearly and return open resource]
+    B -->|Passed in by caller to borrow| G[Use within allowed scope]
+    G --> H[Do not close or end caller's transaction]
+    H --> I[Close child resources created by itself]
 ~~~
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Một repository nhận DataSource qua constructor và gọi getConnection() trong mỗi truy vấn. Ai đóng DataSource, Connection, PreparedStatement và ResultSet?
-2. Phương thức nhận Connection để thực hiện một bước trong transaction có được đặt Connection vào try-with-resources không? Vì sao?
-3. Tại sao trả ResultSet từ khối try-with-resources đang quản lý PreparedStatement thường là lỗi?
-4. Nếu một helper trả PreparedStatement còn mở, ai có trách nhiệm đóng và cần ghi gì trong tài liệu API?
-5. Trong ứng dụng dùng connection pool, không gọi Connection.close() có thể gây hậu quả gì?
-6. Việc gọi Statement.getConnection() có chuyển quyền đóng Connection sang phương thức vừa nhận tham chiếu không?
+1. A repository receives a `DataSource` via constructor and calls `getConnection()` in each query. Who closes `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`?
+2. Should a method that receives a `Connection` to execute one step in a transaction place `Connection` in `try-with-resources`? Why?
+3. Why is returning a `ResultSet` from a `try-with-resources` block managing `PreparedStatement` usually a bug?
+4. If a helper returns an open `PreparedStatement`, who is responsible for closing it and what must be noted in API documentation?
+5. In an application using a connection pool, what consequences can occur from not calling `Connection.close()`?
+6. Does calling `Statement.getConnection()` transfer closing responsibility of the `Connection` to the method that just received the reference?
 
-**Ghi nhớ:** Trong JDBC, hãy xác định **quyền sở hữu của từng tài nguyên** trước khi quyết định nơi gọi close(). Phương thức thường đóng Connection, Statement và ResultSet mà chính nó lấy hoặc tạo để sử dụng; với Connection do bên ngoài truyền vào, phương thức chỉ mượn và tự đóng những Statement/ResultSet nó tạo. Khi cố ý chuyển quyền sở hữu cho bên gọi, phải mô tả rõ hợp đồng và giữ các tài nguyên phụ thuộc còn sống đủ lâu.
+**Takeaway:** In JDBC, identify the **ownership of each resource** before deciding where to call `close()`. A method normally closes the `Connection`, `Statement`, and `ResultSet` that it acquired or created for its own use; for a `Connection` passed in from outside, the method only borrows it and closes the `Statement`/`ResultSet` it created itself. When intentionally transferring ownership to the caller, clearly document the contract and keep dependent resources alive long enough.

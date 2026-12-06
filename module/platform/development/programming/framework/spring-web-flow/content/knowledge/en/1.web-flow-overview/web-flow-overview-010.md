@@ -1,33 +1,33 @@
-# Lộ trình từ flow tối giản đến ứng dụng nhiều bước có kiểm thử
+# Roadmap from a Minimal Flow to a Tested Multi-Step Application
 
-Trong chương **Bản đồ Web Flow**, bài này xây dựng một hành trình đặt lịch bằng **Spring Web Flow** từ flow đầu tiên chỉ có một chuyển tiếp đến ứng dụng nhiều bước có binding, validation, subflow và kiểm thử. Đây là phạm vi của module `SPRING_WEB_FLOW`: mô hình hóa hành trình web qua state, event, transition và subflow; tích hợp với Spring MVC; quản lý dữ liệu theo scope; và phục hồi luồng khi có lỗi.
+In the **Web Flow Map** chapter, this lesson builds a booking journey with **Spring Web Flow** from an initial flow with a single transition to a multi-step application featuring binding, validation, subflows, and tests. This covers the scope of the `SPRING_WEB_FLOW` module: modeling web journeys through states, events, transitions, and subflows; integrating with Spring MVC; managing scoped data; and recovering flows on error.
 
-Một flow mô tả người dùng đang ở bước nào và sự kiện nào được phép đưa họ sang bước tiếp theo. Spring MVC tiếp nhận HTTP request và hiển thị view; Spring Web Flow quản lý lần thực thi flow, khóa thực thi và các chuyển tiếp giữa những request. Nhờ vậy, controller không phải tự giữ toàn bộ logic điều hướng của một quy trình dài.
+A flow describes which step the user is on and which events are allowed to move them to the next step. Spring MVC receives HTTP requests and renders views; Spring Web Flow manages the flow execution, execution key, and transitions across requests. As a result, controllers do not have to hold all navigation logic for a long process themselves.
 
-## 1. Hiểu các thành phần trước khi viết flow
+## 1. Understand the Components Before Writing a Flow
 
-Spring Web Flow phân biệt **định nghĩa flow** và **lần thực thi flow**:
+Spring Web Flow distinguishes between a **flow definition** and a **flow execution**:
 
-- Định nghĩa flow là cấu hình mô tả state, event, transition, biến và hành động của một quy trình.
-- Lần thực thi flow là một phiên chạy cụ thể của định nghĩa đó cho một người dùng. Một định nghĩa có thể có nhiều lần thực thi độc lập.
-- Event là tín hiệu gửi lên từ giao diện, chẳng hạn `submit`, `edit`, `confirm` hoặc `cancel`.
-- Transition xác định state đích khi flow nhận một event phù hợp.
+- A flow definition is the configuration describing states, events, transitions, variables, and actions of a process.
+- A flow execution is a specific running instance of that definition for a user. One definition can have many independent executions.
+- An event is a signal sent from the UI, such as `submit`, `edit`, `confirm`, or `cancel`.
+- A transition determines the target state when the flow receives a matching event.
 
-Các state thường gặp:
+Common states:
 
-| State | Vai trò |
+| State | Role |
 | --- | --- |
-| `view-state` | Hiển thị một view và nhận dữ liệu do người dùng nhập. |
-| `action-state` | Chạy một hoặc nhiều action ở phía máy chủ rồi chọn transition theo kết quả. |
-| `decision-state` | Rẽ nhánh theo một điều kiện, chẳng hạn người dùng có đủ điều kiện hay không. |
-| `subflow-state` | Gọi một flow con và chờ flow con kết thúc. |
-| `end-state` | Kết thúc flow hoặc trả kết quả về flow cha. |
+| `view-state` | Displays a view and accepts user input. |
+| `action-state` | Runs one or more server-side actions and picks a transition based on the result. |
+| `decision-state` | Branches based on a condition, such as whether a user is eligible. |
+| `subflow-state` | Invokes a child flow and waits for the child flow to finish. |
+| `end-state` | Ends the flow or returns an outcome to a parent flow. |
 
-Một flow thường bắt đầu bằng `view-state`, đi qua một số state xử lý, rồi kết thúc ở `end-state`. Không phải flow nào cũng cần tất cả loại state. Hãy dùng state thể hiện rõ một bước nghiệp vụ; tránh chia nhỏ đến mức mỗi thao tác Java đều trở thành một state.
+A flow usually starts at a `view-state`, passes through processing states, and finishes at an `end-state`. Not every flow needs every state type. Use states that clearly represent a business step; avoid splitting so finely that every Java method call becomes a state.
 
-## 2. Tạo flow tối giản
+## 2. Create a Minimal Flow
 
-Giả sử ứng dụng có flow `booking` cho quy trình đặt lịch. Với ứng dụng Spring MVC đã có view resolver, tạo file `booking-flow.xml` trong thư mục flow được đăng ký, ví dụ `WEB-INF/flows/booking/booking-flow.xml`:
+Suppose the application has a `booking` flow for a booking process. In a Spring MVC application that already has a view resolver, create `booking-flow.xml` inside the registered flow directory, e.g., `WEB-INF/flows/booking/booking-flow.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -44,28 +44,28 @@ Giả sử ứng dụng có flow `booking` cho quy trình đặt lịch. Với �
 </flow>
 ```
 
-`start` là state hiển thị view `booking/start`. Khi view gửi event `continue`, flow chuyển sang `done` và hiển thị view kết thúc. Tên trong `on` phải khớp với event mà giao diện gửi lên; tên trong `to` phải là ID của state đã khai báo trong flow.
+`start` is the state displaying the `booking/start` view. When the view submits the `continue` event, the flow moves to `done` and displays the completion view. The name in `on` must match the event sent by the UI; the name in `to` must be the ID of a state declared in the flow.
 
-Một form JSP tối giản có thể gửi event như sau:
+A minimal JSP form can send the event as follows:
 
 ```jsp
 <form method="post">
     <input type="hidden" name="_flowExecutionKey" value="${flowExecutionKey}" />
     <button type="submit" name="_eventId_continue" value="true">
-        Tiếp tục
+        Continue
     </button>
 </form>
 ```
 
-`_flowExecutionKey` xác định lần thực thi flow đang được tiếp tục. Tên control `_eventId_continue` yêu cầu Spring Web Flow phát event `continue`. Trong ứng dụng thực tế, có thể dùng thẻ JSP của Spring Web Flow để render execution key thay vì tự viết input ẩn. Không tự tạo hoặc sửa execution key trong JavaScript.
+`_flowExecutionKey` identifies the flow execution being resumed. The control name `_eventId_continue` instructs Spring Web Flow to fire the `continue` event. In a real application, you can use Spring Web Flow's JSP tags to render the execution key instead of writing the hidden input manually. Never generate or alter the execution key in JavaScript.
 
-Ở bước này, hãy xác nhận ba điều: URL khởi chạy được ánh xạ đến flow `booking`, view `booking/start` được view resolver tìm thấy, và khi nhấn **Tiếp tục** thì flow đi đến `done`.
+At this step, verify three things: the launch URL maps to the `booking` flow, the `booking/start` view is resolved by the view resolver, and clicking **Continue** moves the flow to `done`.
 
-## 3. Đăng ký flow với Spring MVC
+## 3. Register the Flow with Spring MVC
 
-Spring Web Flow cần ba thành phần chính: registry để tìm định nghĩa flow, executor để quản lý lần thực thi, và các adapter để kết nối flow với cơ chế dispatch của Spring MVC.
+Spring Web Flow needs three primary components: a registry to locate flow definitions, an executor to manage executions, and adapters to connect flows to Spring MVC's dispatching mechanism.
 
-Một cấu hình XML tham khảo trong Spring MVC context:
+A reference XML configuration inside the Spring MVC context:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -93,15 +93,15 @@ Một cấu hình XML tham khảo trong Spring MVC context:
 </beans>
 ```
 
-Registry tìm các file có hậu tố `-flow.xml` dưới `WEB-INF/flows`. ID flow được xác định từ cách đăng ký và vị trí flow; vì vậy cần kiểm tra URL thực tế mà `FlowHandlerMapping` ánh xạ, thay vì mặc định rằng mọi cấu trúc thư mục đều tạo cùng một URL. `FlowHandlerAdapter` chuyển request đã được ánh xạ cho executor. Thứ tự của `FlowHandlerMapping` cần cho phép nó nhận URL flow trước các handler tổng quát có thể bắt cùng URL.
+The registry discovers files ending in `-flow.xml` under `WEB-INF/flows`. The flow ID is determined by registration rules and flow location; therefore check the actual URL mapped by `FlowHandlerMapping` instead of assuming every directory layout yields the same URL. `FlowHandlerAdapter` passes mapped requests to the executor. The `order` of `FlowHandlerMapping` must allow it to intercept flow URLs before broad handlers that might match the same URL.
 
-Ứng dụng cũng cần cấu hình view resolver tương thích với Spring MVC và các bean dịch vụ mà flow gọi đến. Dependency `spring-webflow` phải được chọn ở phiên bản tương thích với phiên bản Spring Framework và Java của ứng dụng; nếu dự án quản lý phiên bản bằng BOM hoặc dependency management, hãy dùng cùng quy tắc đó thay vì ghép các phiên bản tùy ý.
+The application must also configure a compatible Spring MVC view resolver and the service beans called by the flow. The `spring-webflow` dependency must match a version compatible with your application's Spring Framework and Java versions; if your project manages versions through a BOM or dependency management, follow that same mechanism rather than mixing arbitrary versions.
 
-Nếu dự án dùng Java configuration, có thể cấu hình tương đương bằng `AbstractFlowConfiguration`, `FlowDefinitionRegistry`, `FlowExecutor`, `FlowHandlerMapping` và `FlowHandlerAdapter`. Giữ một registry và executor nhất quán trong MVC context; nếu cần tùy chỉnh view factory hoặc flow builder services, khai báo rõ chúng khi tạo registry.
+If the project uses Java configuration, an equivalent setup can be built using `AbstractFlowConfiguration`, `FlowDefinitionRegistry`, `FlowExecutor`, `FlowHandlerMapping`, and `FlowHandlerAdapter`. Keep a consistent registry and executor in the MVC context; if you need to customize the view factory or flow builder services, declare them explicitly when building the registry.
 
-## 4. Mở rộng thành flow đặt lịch nhiều bước
+## 4. Expand Into a Multi-Step Booking Flow
 
-Flow tiếp theo thu thập thông tin, cho người dùng rà soát rồi xác nhận. Dữ liệu đặt lịch được giữ trong `flowScope` trong suốt lần thực thi flow.
+The next flow collects details, lets the user review them, and then confirms. Booking data is retained in `flowScope` throughout the flow execution.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -143,27 +143,27 @@ Flow tiếp theo thu thập thông tin, cho người dùng rà soát rồi xác 
 </flow>
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `on-start` tạo bản nháp khi flow bắt đầu.
-2. `enterDetails` hiển thị form và chỉ cho phép binding ba thuộc tính được liệt kê trong `binder`.
-3. Event `submit` đưa flow đến `validateDetails`. Validator trả về `true` hoặc `false`, tương ứng với event `yes` hoặc `no` của action state.
-4. Nếu dữ liệu hợp lệ, người dùng đến `review`. Event `edit` quay lại form; event `confirm` gọi dịch vụ xác nhận và lưu kết quả vào flow scope.
-5. `complete` kết thúc flow và hiển thị trang xác nhận.
+1. `on-start` creates the draft when the flow begins.
+2. `enterDetails` displays the form and only allows binding the three properties listed inside `binder`.
+3. The `submit` event sends the flow to `validateDetails`. The validator returns `true` or `false`, corresponding to the `yes` or `no` events of the action state.
+4. If the data is valid, the user moves to `review`. The `edit` event returns to the form; the `confirm` event invokes the confirmation service and saves the result in flow scope.
+5. `complete` ends the flow and displays the confirmation page.
 
-`Booking`, `bookingService` và `bookingValidator` là các lớp/bean của ứng dụng, cần được đăng ký trong Spring context. Ví dụ giả định `createDraft()` trả về một đối tượng `Booking`, còn `confirm(...)` thực hiện nghiệp vụ xác nhận và trả về kết quả. Nếu thao tác xác nhận có thể thất bại, hãy bổ sung nhánh xử lý lỗi như phần phục hồi bên dưới.
+`Booking`, `bookingService`, and `bookingValidator` are application classes/beans that must be registered in the Spring context. The example assumes `createDraft()` returns a `Booking` object, and `confirm(...)` performs the confirmation business logic and returns a result. If confirmation can fail, add error-handling branches as described in the recovery section below.
 
-### Form binding và validation
+### Form Binding and Validation
 
-`model="booking"` cho Spring Web Flow biết đối tượng làm model của view state. Binder giới hạn những thuộc tính được phép nhận từ request, giúp tránh bind nhầm các trường nội bộ như `status`, `ownerId` hoặc giá trị tính toán phía máy chủ.
+`model="booking"` tells Spring Web Flow which object serves as the view state's model. The binder restricts which properties may be populated from the request, helping prevent accidental binding of internal fields such as `status`, `ownerId`, or server-computed values.
 
-Ví dụ view JSP dùng Spring Form tag:
+Example JSP view using Spring Form tags:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
 <form:form method="post" modelAttribute="booking">
-    <label for="customerName">Tên người đặt</label>
+    <label for="customerName">Customer name</label>
     <form:input path="customerName" id="customerName" />
     <form:errors path="customerName" />
 
@@ -171,16 +171,16 @@ Ví dụ view JSP dùng Spring Form tag:
     <form:input path="email" id="email" />
     <form:errors path="email" />
 
-    <label for="date">Ngày đặt</label>
+    <label for="date">Booking date</label>
     <form:input path="date" id="date" />
     <form:errors path="date" />
 
     <input type="hidden" name="_flowExecutionKey" value="${flowExecutionKey}" />
-    <button type="submit" name="_eventId_submit" value="true">Rà soát</button>
+    <button type="submit" name="_eventId_submit" value="true">Review</button>
 </form:form>
 ```
 
-Một validator có thể ghi thông báo vào `MessageContext` để view hiển thị lỗi theo field:
+A validator can record messages in `MessageContext` so the view displays field-level errors:
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -195,7 +195,7 @@ public class BookingValidator {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("customerName")
-                    .defaultText("Vui lòng nhập tên người đặt.")
+                    .defaultText("Please enter customer name.")
                     .build());
             valid = false;
         }
@@ -204,7 +204,7 @@ public class BookingValidator {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("email")
-                    .defaultText("Email chưa hợp lệ.")
+                    .defaultText("Email is invalid.")
                     .build());
             valid = false;
         }
@@ -214,27 +214,27 @@ public class BookingValidator {
 }
 ```
 
-Đây là validation minh họa ở mức nhập liệu. Quy tắc nghiệp vụ như ngày còn chỗ, thời hạn đặt hoặc quyền đặt lịch vẫn phải được kiểm tra trong service khi xác nhận, vì dữ liệu có thể thay đổi giữa lúc người dùng mở form và lúc họ gửi xác nhận. Validation phía giao diện chỉ cải thiện trải nghiệm; nó không thay thế kiểm tra phía máy chủ.
+This illustrates input-level validation. Business rules such as date availability, booking deadlines, or booking permissions must still be checked in the service at confirmation time, because data can change between opening the form and submitting confirmation. UI-level validation only improves UX; it does not replace server-side checks.
 
-## 5. Chọn scope và quản lý dữ liệu phiên
+## 5. Choosing Scopes and Managing Session Data
 
-Spring Web Flow cung cấp các scope có vòng đời khác nhau. Chọn scope theo thời gian dữ liệu cần tồn tại:
+Spring Web Flow provides scopes with different lifecycles. Choose a scope based on how long the data needs to exist:
 
-| Scope | Vòng đời và cách dùng |
+| Scope | Lifecycle and usage |
 | --- | --- |
-| `requestScope` | Chỉ tồn tại trong request hiện tại; phù hợp dữ liệu tạm dùng khi xử lý request. |
-| `flashScope` | Dùng để chuyển dữ liệu ngắn hạn qua ranh giới request, thường để hiển thị thông báo sau redirect. |
-| `viewScope` | Gắn với view state hiện tại; phù hợp dữ liệu chỉ phục vụ một màn hình. |
-| `flowScope` | Tồn tại trong một lần thực thi flow; phù hợp model của quy trình đặt lịch. |
-| `conversationScope` | Chia sẻ trong conversation của flow gốc và các subflow; phù hợp dữ liệu cần dùng chung giữa các flow liên quan. |
+| `requestScope` | Exists only during the current request; fits temporary data used while handling a request. |
+| `flashScope` | Used to carry short-lived data across a request boundary, typically to display messages after a redirect. |
+| `viewScope` | Bound to the current view state; fits data serving only a single screen. |
+| `flowScope` | Exists throughout one flow execution; fits the booking process model. |
+| `conversationScope` | Shared across the conversation of the root flow and subflows; fits data shared across related flows. |
 
-Biến khai báo bằng `<var>` được tạo cho flow và thường được truy cập qua `flowScope`. Có thể đặt giá trị trực tiếp bằng EL, ví dụ `flowScope.booking`. Không đưa mọi dữ liệu vào `conversationScope` chỉ vì muốn giữ chúng lâu hơn một view. Scope rộng hơn làm tăng thời gian giữ dữ liệu và khiến việc hiểu nơi cập nhật dữ liệu khó hơn.
+Variables declared via `<var>` are created for the flow and typically accessed through `flowScope`. Values can be set directly via EL, such as `flowScope.booking`. Do not place everything into `conversationScope` just because you want it to outlive a single view. Wider scopes increase data retention time and make it harder to see where data is mutated.
 
-`conversationScope` không phải kho lưu trữ lâu dài và không đồng nghĩa với một bảng dữ liệu nghiệp vụ. Dữ liệu flow được quản lý qua cơ chế lưu trữ execution của Spring Web Flow, thường gắn với session theo cấu hình ứng dụng. Khi cần dữ liệu tồn tại sau khi flow kết thúc, sau khi session hết hạn hoặc để nhiều thiết bị cùng truy cập, hãy lưu vào database qua service và chỉ giữ ID cần thiết trong flow. Tránh giữ thông tin nhạy cảm hoặc object lớn trong scope lâu hơn nhu cầu.
+`conversationScope` is not long-term storage and is not equivalent to a business database table. Flow data is managed through Spring Web Flow's execution storage mechanism, usually tied to the session per application configuration. When data must persist after the flow finishes, after session expiration, or for access across multiple devices, save it to the database via a service and keep only the necessary ID in the flow. Avoid holding sensitive information or large objects in scopes longer than needed.
 
-## 6. Tách quy trình con bằng subflow
+## 6. Extract Sub-Processes Using Subflows
 
-Khi bước thanh toán hoặc xác minh có vòng đời riêng, có thể tách thành flow con. Flow cha gọi flow con bằng `subflow-state`:
+When a payment or verification step has its own lifecycle, it can be extracted into a child flow. The parent flow invokes the child flow using `subflow-state`:
 
 ```xml
 <subflow-state id="payment" subflow="payment">
@@ -244,37 +244,37 @@ Khi bước thanh toán hoặc xác minh có vòng đời riêng, có thể tác
 </subflow-state>
 ```
 
-Flow `payment` nhận input `bookingId`, tự quản lý các state của quá trình thanh toán, rồi kết thúc bằng một trong các end state `paid` hoặc `cancelled`. Flow cha xử lý kết quả theo ID end state tương ứng. Nếu flow con cần trả thêm dữ liệu, khai báo output trên end state và ánh xạ output đó theo cấu hình subflow của dự án.
+The `payment` flow receives `bookingId` as input, manages the payment states itself, and terminates at either the `paid` or `cancelled` end state. The parent flow handles the outcome according to the matching end-state ID. If the child flow needs to return additional data, declare outputs on the end state and map those outputs per the project's subflow configuration.
 
-Subflow hữu ích khi một quy trình có thể tái sử dụng, có nhiều bước nội bộ hoặc cần kiểm thử độc lập. Không cần tạo subflow cho một lời gọi service đơn giản; một action trong flow hiện tại thường dễ hiểu hơn.
+Subflows are useful when a process is reusable, contains multiple internal steps, or needs independent testing. Do not create a subflow for a single simple service call; an action inside the current flow is usually clearer.
 
-## 7. Phục hồi khi flow gặp lỗi
+## 7. Recovering When a Flow Encounters Errors
 
-Một ứng dụng nhiều bước cần xác định lỗi nào cho phép người dùng tiếp tục và lỗi nào buộc quy trình dừng lại.
+A multi-step application must determine which errors allow the user to continue and which errors force the process to stop.
 
-| Tình huống | Cách xử lý phù hợp |
+| Situation | Appropriate handling |
 | --- | --- |
-| Thiếu hoặc sai dữ liệu form | Ghi lỗi theo field vào message context, quay lại view nhập liệu và giữ dữ liệu hợp lệ đã nhập. |
-| Quy tắc nghiệp vụ không còn đúng | Hiển thị state giải thích kết quả, cho phép sửa dữ liệu hoặc bắt đầu lại. Ví dụ: khung giờ vừa hết chỗ. |
-| Người dùng hủy quy trình | Chuyển đến end state hủy; thực hiện dọn dẹp dữ liệu tạm nếu cần. |
-| Service hoặc hệ thống ngoài tạm thời lỗi | Bắt lỗi ở ranh giới service/action, ghi log có correlation ID và đưa người dùng đến state có thể thử lại. |
-| Session hoặc flow execution hết hạn | Hiển thị thông báo dễ hiểu và hướng dẫn khởi chạy flow mới. Không yêu cầu người dùng tự sửa execution key. |
+| Missing or invalid form data | Record field errors in the message context, return to the input view, and preserve valid entered data. |
+| Business rule no longer holds | Display a state explaining the result and let the user edit data or start over (e.g., time slot just sold out). |
+| User cancels the process | Transition to a cancel end state; clean up temporary data if necessary. |
+| Service or external system fails temporarily | Catch errors at the service/action boundary, log with a correlation ID, and route the user to a retryable state. |
+| Session or flow execution expires | Show a clear message and guide the user to launch a new flow. Never ask users to edit execution keys manually. |
 
-Với lỗi nghiệp vụ dự kiến, nên trả về kết quả rõ ràng để flow chọn nhánh phù hợp. Với lỗi kỹ thuật không dự kiến, cấu hình exception handler ở tầng flow execution hoặc xử lý tại action/service phù hợp với chính sách lỗi của ứng dụng. Không hiển thị stack trace hay thông tin nội bộ cho người dùng.
+For expected business failures, return a clear outcome so the flow chooses the right branch. For unexpected technical exceptions, configure exception handlers at the flow execution layer or handle them in actions/services according to the application's error policy. Never expose stack traces or internal details to users.
 
-Các thao tác có tác động bên ngoài như giữ chỗ, thu tiền hoặc gửi yêu cầu đến hệ thống khác cần có cơ chế chống thực hiện lặp. Người dùng có thể gửi lại request, tải lại trang hoặc mở lại một execution cũ. Dùng mã yêu cầu duy nhất, kiểm tra trạng thái nghiệp vụ và thiết kế service theo hướng idempotent để một lần xác nhận không tạo nhiều giao dịch.
+Operations with external effects—such as reserving seats, charging payments, or sending requests to another system—require duplicate-execution protection. Users may resend requests, reload pages, or reopen an old execution. Use unique request identifiers, verify business state, and design idempotent services so one confirmation never produces multiple transactions.
 
-## 8. Kiểm thử flow theo từng lớp
+## 8. Testing the Flow by Layers
 
-Kiểm thử nên bao phủ cả logic nghiệp vụ và cách flow di chuyển giữa các state:
+Testing should cover both business logic and how the flow moves between states:
 
-1. **Unit test cho model và service:** kiểm tra quy tắc ngày đặt, tình trạng còn chỗ, xác nhận và hủy.
-2. **Unit test cho validator:** kiểm tra dữ liệu hợp lệ, dữ liệu thiếu và thông báo gắn đúng field.
-3. **Flow execution test:** khởi chạy flow, gửi event, truyền request parameter và xác nhận state hiện tại sau mỗi bước.
-4. **MVC integration test:** kiểm tra URL flow, view resolver, binding, session và execution key qua request HTTP.
-5. **Kiểm thử lỗi:** kiểm tra nhánh validation thất bại, service lỗi, hủy flow và execution hết hạn.
+1. **Unit tests for models and services:** test booking-date rules, availability, confirmation, and cancellation.
+2. **Unit tests for validators:** test valid input, missing fields, and messages attached to the right fields.
+3. **Flow execution tests:** launch the flow, send events, pass request parameters, and assert the current state after each step.
+4. **MVC integration tests:** verify flow URLs, view resolver, binding, session, and execution keys across HTTP requests.
+5. **Failure tests:** verify validation-failure branches, service errors, flow cancellation, and expired executions.
 
-Spring Web Flow có test support cho flow XML. Một test execution có thể kế thừa `AbstractXmlFlowExecutionTests`, cung cấp resource của flow và dùng `MockExternalContext` để mô phỏng request/event. Ví dụ dưới đây minh họa cấu trúc; package và helper cụ thể cần khớp phiên bản Spring Web Flow mà dự án đang sử dụng:
+Spring Web Flow includes test support for XML flows. An execution test can extend `AbstractXmlFlowExecutionTests`, supply the flow resource, and use `MockExternalContext` to simulate requests/events. The example below illustrates the structure; exact packages and helpers must match the Spring Web Flow version your project uses:
 
 ```java
 public class BookingFlowTests extends AbstractXmlFlowExecutionTests {
@@ -309,41 +309,41 @@ public class BookingFlowTests extends AbstractXmlFlowExecutionTests {
 }
 ```
 
-Tên parameter phải khớp với tên field được binder cho phép. Test hợp lệ cần cung cấp dữ liệu đủ cho model và mock các service mà flow gọi. Bổ sung test gửi dữ liệu không hợp lệ để xác nhận flow quay về `enterDetails` và message context có lỗi; test `edit` để xác nhận dữ liệu vẫn còn; test `confirm` để xác nhận service chỉ được gọi theo đúng kịch bản. Với MVC integration test, kiểm tra cả request tiếp theo có execution key hợp lệ, không chỉ kiểm tra trực tiếp state trong test harness.
+Parameter names must match the field names permitted by the binder. Valid-path tests must supply sufficient data for the model and mock services invoked by the flow. Add tests submitting invalid data to assert the flow returns to `enterDetails` and the message context has errors; an `edit` test to assert data remains intact; and a `confirm` test to assert the service is called only in the intended scenario. With MVC integration tests, also test subsequent requests carrying valid execution keys rather than only checking states directly inside the test harness.
 
-## 9. Lộ trình triển khai và lỗi thường gặp
+## 9. Implementation Roadmap and Common Pitfalls
 
-Nên phát triển theo từng nấc để dễ xác định lỗi nằm ở cấu hình, view hay logic nghiệp vụ:
+Develop incrementally so it is easy to tell whether an issue lies in configuration, views, or business logic:
 
-1. Tạo flow có một `view-state`, một transition và một `end-state`.
-2. Đăng ký flow với MVC, xác nhận URL, view resolver và execution key.
-3. Thêm model vào flow scope, binding một vài field và hiển thị lại dữ liệu đã nhập.
-4. Thêm validation, kiểm tra cả nhánh hợp lệ lẫn không hợp lệ.
-5. Thêm bước review và xác nhận; bảo đảm service kiểm tra lại quy tắc nghiệp vụ.
-6. Tách subflow khi một quy trình con có ý nghĩa độc lập.
-7. Thêm nhánh lỗi, hủy, hết hạn và kiểm thử các đường đi quan trọng.
+1. Create a flow with one `view-state`, one transition, and one `end-state`.
+2. Register the flow with MVC and verify URLs, view resolver, and execution keys.
+3. Add a model to flow scope, bind a few fields, and redisplay entered data.
+4. Add validation and test both valid and invalid branches.
+5. Add review and confirmation steps; ensure the service re-checks business rules.
+6. Extract subflows when a sub-process has independent semantics.
+7. Add error, cancel, and expiration branches and test critical paths.
 
-Một số lỗi dễ gặp:
+Common pitfalls to watch for:
 
-- Event trong HTML không khớp với giá trị `on` của transition, khiến người dùng nhấn nút nhưng flow không đi theo nhánh mong muốn.
-- Flow ID hoặc vị trí file không khớp registry, khiến URL không tìm được định nghĩa.
-- View name không khớp cấu hình view resolver, dẫn đến lỗi render dù state đã được kích hoạt.
-- Binder thiếu thuộc tính cần thiết hoặc cho phép bind các field không nên nhận từ client.
-- Dữ liệu đặt trong `viewScope` nhưng lại cần dùng ở state kế tiếp, hoặc đặt trong scope quá rộng mà không có lý do.
-- Chỉ kiểm tra dữ liệu lúc mở form mà không kiểm tra lại trước thao tác xác nhận.
-- Service thực hiện side effect trước khi flow biết thao tác thất bại, gây trạng thái nghiệp vụ không nhất quán khi người dùng thử lại.
-- Chỉ kiểm thử state cuối cùng mà bỏ qua các nhánh lỗi, hủy, quay lại và subflow.
+- Events in HTML do not match the transition's `on` value, causing button clicks not to follow the expected branch.
+- Flow ID or file path does not match the registry, so the URL cannot find the definition.
+- View name does not match view resolver configuration, causing render failures even though the state was activated.
+- The binder omits needed properties or permits binding fields that should never come from the client.
+- Data is put into `viewScope` when needed in the next state, or placed into an overly broad scope without reason.
+- Checking data only when opening the form without re-checking before confirmation.
+- Services executing side effects before the flow knows the operation failed, leaving inconsistent business state on retry.
+- Testing only the final state while skipping error, cancel, back, and subflow branches.
 
-## 10. Tiêu chí hoàn thành
+## 10. Completion Criteria
 
-Một flow nhiều bước có thể xem là sẵn sàng cho vòng kiểm thử tích hợp khi:
+A multi-step flow can be considered ready for integration testing when:
 
-- Registry tìm đúng flow và Spring MVC ánh xạ đúng URL.
-- Mỗi event của giao diện có transition tương ứng và state đích tồn tại.
-- Model được bind qua danh sách thuộc tính cho phép; validation hiển thị lỗi đúng field.
-- Dữ liệu nằm trong scope có vòng đời phù hợp và được lưu bền vững khi nghiệp vụ yêu cầu.
-- Subflow nhận input, kết thúc bằng kết quả rõ ràng và flow cha xử lý được từng kết quả.
-- Lỗi nghiệp vụ, lỗi kỹ thuật, hủy flow và execution hết hạn đều có hành vi có thể giải thích cho người dùng.
-- Unit test, flow execution test và MVC integration test bao phủ các đường đi quan trọng.
+- The registry locates the flow properly and Spring MVC maps the URLs accurately.
+- Every UI event has a corresponding transition and every target state exists.
+- The model binds through an explicit list of permitted properties; validation displays errors on the proper fields.
+- Data resides in scopes with matching lifecycles and is saved durably when business rules require.
+- Subflows accept inputs, terminate with clear outcomes, and the parent flow handles each outcome.
+- Business failures, technical errors, flow cancellations, and expired executions all produce user-explainable behavior.
+- Unit tests, flow execution tests, and MVC integration tests cover all critical paths.
 
-Khi các tiêu chí này được đáp ứng, Spring Web Flow đã đảm nhiệm rõ ràng vai trò điều phối hành trình nhiều bước; controller và service có thể tập trung vào HTTP integration và nghiệp vụ tương ứng của chúng.
+Once these criteria are met, Spring Web Flow clearly owns multi-step journey orchestration; controllers and services can focus on HTTP integration and business logic respectively.

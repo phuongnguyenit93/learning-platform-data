@@ -1,40 +1,40 @@
-# Xác định chủ sở hữu khi dữ liệu có nhiều liên kết
+# Determining Ownership When Data Has Multiple Links
 
-> **Chương:** Định danh và quan hệ  
-> **Học phần:** `DATA_PERSISTENCE_FUNDAMENTALS` — hiểu nguyên lý lưu trữ dữ liệu bền vững trong Java, từ mô hình dữ liệu, lược đồ, truy vấn, chỉ mục đến giao dịch, cô lập, đồng thời, bảo mật, thay đổi schema, sao lưu và hiệu năng.
+> **Chapter:** Identity and Relationships  
+> **Module:** `DATA_PERSISTENCE_FUNDAMENTALS` — understanding durable data persistence principles in Java, from data modeling, schemas, queries, and indexes to transactions, isolation, concurrency, security, schema changes, backups, and performance.
 
-Một tài liệu được người dùng An tải lên, xuất hiện trong hai dự án và được đính kèm vào một phiếu hỗ trợ. Ai **sở hữu** tài liệu đó? Người tải lên, dự án đầu tiên, phiếu hỗ trợ, hay tổ chức trả tiền lưu trữ? Khi xóa một dự án, tài liệu có bị xóa không? Ai được sửa, chuyển nhượng hoặc quyết định thời hạn lưu giữ?
+A document uploaded by user An appears in two projects and is attached to a support ticket. Who **owns** that document? The uploader, the first project, the support ticket, or the organization paying for storage? When deleting a project, should the document be deleted? Who can edit, transfer, or decide its retention period?
 
-Các câu hỏi này không thể giải quyết chỉ bằng cách chọn khóa chính hay thêm nhiều khóa ngoại. Khi dữ liệu có nhiều liên kết, phải tách **quyền sở hữu nghiệp vụ**, **quyền truy cập**, **quan hệ tham chiếu** và **trách nhiệm quản lý vòng đời**. Nếu trộn chúng, ứng dụng Java dễ xóa nhầm dữ liệu dùng chung, lộ dữ liệu giữa tenant, gây trùng bản ghi hoặc rơi vào trạng thái không rõ ai có quyền cập nhật.
+These questions cannot be answered merely by picking a primary key or adding more foreign keys. When data has multiple links, you must separate **business ownership**, **access permissions**, **reference relationships**, and **lifecycle management responsibility**. Mixing them makes Java applications prone to accidentally deleting shared data, leaking data across tenants, duplicating records, or leaving unclear update authority.
 
-Bài học giúp người học:
+This lesson helps learners:
 
-- Xác định **chủ sở hữu chuẩn** (*canonical owner*) khi một bản ghi được nhiều đối tượng tham chiếu.
-- Phân biệt owner, creator, người chịu trách nhiệm, người được cấp quyền và bản ghi có quan hệ.
-- Thiết kế quan hệ một-nhiều/nhiều-nhiều cùng khóa ngoại bảo vệ ranh giới workspace/tenant.
-- Quy định điều gì xảy ra khi thêm/bỏ liên kết, xóa đối tượng cha, đổi chủ sở hữu và hết thời hạn lưu.
-- Thực thi kiểm tra quyền và cập nhật các liên kết trong một giao dịch JDBC có kiểm soát đồng thời.
-- Hiểu vì sao “owning side” trong JPA không đồng nghĩa với chủ sở hữu dữ liệu về mặt nghiệp vụ.
+- Identify the **canonical owner** when a record is referenced by multiple entities.
+- Distinguish owner, creator, data steward, authorized users, and linked records.
+- Design one-to-many / many-to-many relationships with foreign keys enforcing workspace/tenant boundaries.
+- Specify what happens when adding/removing links, deleting parent objects, transferring ownership, and hitting retention limits.
+- Enforce permission checks and update links within a concurrency-controlled JDBC transaction.
+- Understand why JPA's "owning side" is not synonymous with business data ownership.
 
-## 1. Bốn câu hỏi khác nhau đằng sau từ “sở hữu”
+## 1. Four Different Questions Behind the Word "Own"
 
-Giả sử tài liệu `D-101` do người dùng `U-7` tạo, thuộc không gian làm việc `W-2`, liên kết với dự án `P-3` và phiếu `T-8`.
+Suppose document `D-101` is created by user `U-7`, belongs to workspace `W-2`, and is linked to project `P-3` and ticket `T-8`.
 
-| Câu hỏi | Câu trả lời minh họa | Hệ quả đối với persistence |
+| Question | Illustrative Answer | Impact on Persistence |
 | --- | --- | --- |
-| **Chủ sở hữu nghiệp vụ** là ai? | Workspace `W-2` | Có một nguồn sự thật về nơi tài liệu thuộc về và chính sách áp dụng |
-| **Ai tạo ra** tài liệu? | Người dùng `U-7` | Lưu `created_by_user_id` để truy vết; không suy ra quyền hiện tại |
-| **Ai được truy cập/chỉnh sửa?** | Thành viên có vai trò thích hợp, hoặc người được chia sẻ rõ ràng | Kiểm tra quyền ở thời điểm truy cập; không dựa vào việc biết ID |
-| **Bản ghi nào đang liên kết?** | `P-3`, `T-8` | Quan hệ giúp tìm/hiển thị tài liệu, nhưng không tự quyết định owner |
-| **Ai chịu trách nhiệm lưu giữ/xóa?** | Chính sách retention và quản trị của `W-2` | Xóa một liên kết không mặc nhiên xóa dữ liệu gốc |
+| Who is the **business owner**? | Workspace `W-2` | Establishes a single source of truth for where the document belongs and which policies apply |
+| **Who created** the document? | User `U-7` | Store `created_by_user_id` for auditability; do not infer current permissions from it |
+| **Who can access/edit it?** | Members with an appropriate role, or explicitly shared users | Check permissions at access time; never rely on knowing an ID |
+| **Which records are linked?** | `P-3`, `T-8` | Links help locate/display the document, without deciding ownership |
+| **Who governs retention/deletion?** | Retention and governance policies of `W-2` | Removing one link does not automatically delete the underlying document |
 
-Trong nhiều hệ thống, *owner* có thể là người dùng, tổ chức, nhóm, khách hàng hoặc một thực thể nghiệp vụ khác. Ví dụ này chọn **workspace** để minh họa vì tài liệu có thể được nhiều người và nhiều dự án dùng chung. Đó là một quyết định nghiệp vụ, không phải quy tắc bắt buộc cho mọi mô hình.
+In many systems, an *owner* can be a user, organization, group, customer, or another domain entity. This example picks **workspace** for illustration because documents can be shared across multiple people and projects. That is a business decision, not a mandatory rule for all models.
 
-Cũng phải phân biệt **data steward** (người/bộ phận chịu trách nhiệm chất lượng và quản trị dữ liệu) với owner có quyền thao tác. Có trường hợp người steward xử lý yêu cầu kiểm toán nhưng không được trực tiếp xem dữ liệu nhạy cảm; các trách nhiệm có thể tách theo chính sách.
+Also distinguish **data steward** (person/team responsible for data quality and governance) from an operational owner. Sometimes a steward handles audit requests without being permitted to view sensitive contents directly; responsibilities can be separated by policy.
 
-## 2. Vì sao không thể luôn suy chủ sở hữu từ liên kết?
+## 2. Why Can Ownership Not Always Be Inferred from Links?
 
-Một thiết kế hấp dẫn nhưng sai trong nhiều trường hợp là:
+An appealing yet often flawed design is:
 
 ```text
 document.id = D-101
@@ -43,54 +43,54 @@ document.ticket_id = T-8
 document.created_by = U-7
 ```
 
-Nếu `project` và `ticket` thuộc các workspace khác nhau, owner của tài liệu là workspace nào? Nếu người dùng chuyển dự án, tài liệu có “đổi chủ” không? Nếu xóa phiếu hỗ trợ nhưng vẫn còn dự án đang dùng tài liệu, có được xóa blob/file gốc không?
+If `project` and `ticket` belong to different workspaces, which workspace owns the document? If a user moves a project, does the document "change owners"? If the support ticket is deleted while a project still uses the document, should the underlying blob/file be deleted?
 
-Các trường `project_id`, `ticket_id` và `created_by` chỉ mô tả **quan hệ hoặc nguồn gốc**. Từ việc một bản ghi *liên quan* tới thực thể X không suy ra X *sở hữu* bản ghi đó, trừ khi miền nghiệp vụ đã quy định rõ điều này.
+Fields like `project_id`, `ticket_id`, and `created_by` only describe **relationships or provenance**. A record being *linked* to entity X does not imply X *owns* that record unless the business domain explicitly defines it that way.
 
-Ba kiểu lỗi thường gặp:
+Three common mistakes:
 
-1. **Owner được suy từ liên kết đầu tiên:** thứ tự tạo liên kết vô tình quyết định quyền. Khi chuyển dự án đầu tiên, dữ liệu bị đổi owner ngoài ý muốn.
-2. **Nhiều cột owner tùy chọn:** bản ghi có thể đồng thời mang `user_owner_id` và `project_owner_id` hoặc không mang gì, dẫn đến các tổ hợp vô nghĩa nếu thiếu bất biến.
-3. **Dùng người tạo làm owner suốt đời:** khi nhân viên nghỉ việc hoặc bị thu hồi quyền, hồ sơ nghiệp vụ của tổ chức có thể bị mất khả năng truy cập hoặc bị xóa sai.
+1. **Inferring owner from the first link:** link creation order accidentally dictates ownership. Moving that first project unexpectedly transfers data ownership.
+2. **Multiple optional owner columns:** a record can carry both `user_owner_id` and `project_owner_id`, or neither, leading to invalid combinations without strong invariants.
+3. **Treating the creator as lifelong owner:** when an employee leaves or loses access, organizational records can become inaccessible or get deleted improperly.
 
-Một số tài sản **thực sự được đồng sở hữu**. Trường hợp đó phải xây quy tắc riêng: quyền của mỗi bên, ai chấp thuận xóa, cách xử lý khi một bên rời đi, ai chịu phí và cách bảo vệ tối thiểu một chủ sở hữu hợp lệ. Không thể giải quyết bằng việc vô tình có nhiều khóa ngoại.
+Some assets are **truly co-owned**. That case requires explicit rules: each party's rights, who must approve deletion, what happens when one party leaves, who bears costs, and how to guarantee at least one valid owner remains. It cannot be solved by accidentally accumulating multiple foreign keys.
 
-## 3. Bộ câu hỏi để chọn chủ sở hữu chuẩn
+## 3. A Set of Questions to Choose the Canonical Owner
 
-Khi thiết kế một thực thể có nhiều liên kết, hãy trả lời theo trình tự:
+When designing an entity with multiple links, answer in order:
 
-1. **Ai có thẩm quyền tạo và chấp nhận dữ liệu?** Đó có phải chủ thể có thể quyết định dữ liệu tồn tại lâu dài?
-2. **Nếu tất cả liên kết bị gỡ**, dữ liệu còn giá trị và cần tồn tại không? Nếu có, owner không nên được xác định duy nhất bằng một liên kết có thể gỡ.
-3. **Nếu một đối tượng liên kết bị xóa**, có phải xóa luôn bản ghi hay chỉ xóa cạnh liên kết? Đặt rõ quy tắc vòng đời.
-4. **Ai trả chi phí, quản lý bảo mật và retention?** Đây thường là dấu hiệu về ranh giới sở hữu tổ chức.
-5. **Nếu owner thay đổi**, có phải chuyển quyền và thực hiện audit/approval không? Nếu có, chuyển chủ là một *nghiệp vụ riêng*.
-6. **Một bản ghi có thể thuộc nhiều workspace cùng lúc không?** “Được chia sẻ sang workspace khác” thường là **quyền truy cập**, chưa chắc là đồng sở hữu.
-7. **Owner có thể bị xóa trước bản ghi không?** Xác định cách từ chối xóa, chuyển chủ, lưu trữ hoặc thực hiện xóa theo chính sách.
+1. **Who has authority to create and accept the data?** Is that the party responsible for deciding long-term existence?
+2. **If all links are removed**, does the data still have value and need to exist? If yes, ownership must not depend solely on a removable link.
+3. **If a linked object is deleted**, should the record itself be deleted or only the link edge? Specify lifecycle rules explicitly.
+4. **Who pays for storage, manages security, and sets retention?** This usually signals the organizational ownership boundary.
+5. **If ownership changes**, must permissions transfer and audit/approval occur? If so, ownership transfer is a *dedicated business operation*.
+6. **Can one record belong to multiple workspaces simultaneously?** "Shared with another workspace" is usually **access permission**, not necessarily co-ownership.
+7. **Can the owner be deleted before the record?** Define how to block deletion, transfer ownership, archive, or delete per policy.
 
-Một quy tắc thực dụng là: **ghi owner trực tiếp, ổn định vào thực thể nghiệp vụ**, sau đó lưu các liên kết biến động ở bảng quan hệ riêng. Chỉ áp dụng quy tắc này nếu miền nghiệp vụ thật sự có một owner chuẩn; với đồng sở hữu chính thức, hãy mô hình hóa cấu trúc owner nhiều bên và các bất biến tương ứng.
+A pragmatic rule is: **store a direct, stable owner on the business entity**, then keep fluctuating links in separate relationship tables. Apply this rule only when the domain genuinely has one canonical owner; for formal co-ownership, model a multi-party ownership structure with its invariants.
 
 ```mermaid
 flowchart TD
-    A["Một bản ghi liên kết nhiều đối tượng"] --> B{"Có một chủ thể chịu trách nhiệm vòng đời?"}
-    B -- "Có" --> C["Lưu canonical owner trên bản ghi"]
-    C --> D["Lưu project/ticket/participant ở bảng liên kết"]
-    D --> E["Kiểm tra quyền qua owner + vai trò/ACL"]
-    B -- "Thực sự đồng sở hữu" --> F["Định nghĩa nhiều owner + vai trò + chính sách chuyển/xóa"]
-    F --> G["Ràng buộc số owner hợp lệ và quy trình tranh chấp"]
-    E --> H["Kiểm thử xóa, chuyển chủ, truy cập xuyên tenant"]
+    A["Record linked to multiple objects"] --> B{"One party responsible for lifecycle?"}
+    B -- "Yes" --> C["Store canonical owner on the record"]
+    C --> D["Store project/ticket/participant in join tables"]
+    D --> E["Check access via owner + roles/ACL"]
+    B -- "True co-ownership" --> F["Define multiple owners + roles + transfer/delete policies"]
+    F --> G["Enforce valid owner count & dispute rules"]
+    E --> H["Test delete, transfer, and cross-tenant access"]
     G --> H
 ```
 
-## 4. Một mô hình cụ thể: tài liệu thuộc workspace, liên kết nhiều nơi
+## 4. Concrete Model: Workspace-Owned Document Linked in Multiple Places
 
-Trong ví dụ xuyên suốt:
+In our end-to-end example:
 
-- **`workspace`** là ranh giới nghiệp vụ và tenant.
-- **`app_user`** là danh tính người dùng; một người có thể tham gia nhiều workspace.
-- **`workspace_member`** lưu vai trò OWNER, EDITOR hoặc VIEWER theo từng workspace.
-- **`document`** có một `owner_workspace_id` không rỗng; `created_by_user_id` chỉ ghi tác giả.
-- **`project`** và **`support_ticket`** là hai loại đối tượng nằm trong một workspace.
-- **`document_project_link`** và **`document_ticket_link`** lưu các liên kết nhiều-nhiều.
+- **`workspace`** is the business and tenant boundary.
+- **`app_user`** is user identity; a person can belong to multiple workspaces.
+- **`workspace_member`** stores roles OWNER, EDITOR, or VIEWER per workspace.
+- **`document`** has a non-null `owner_workspace_id`; `created_by_user_id` records only the author.
+- **`project`** and **`support_ticket`** are two object types contained within a workspace.
+- **`document_project_link`** and **`document_ticket_link`** store many-to-many links.
 
 ```mermaid
 erDiagram
@@ -106,9 +106,9 @@ erDiagram
     SUPPORT_TICKET ||--o{ DOCUMENT_TICKET_LINK : referenced
 ```
 
-**Bất biến nghiệp vụ:** một tài liệu bình thường chỉ liên kết trực tiếp tới project/ticket **trong cùng workspace owner**. Chia sẻ cho workspace bên ngoài là luồng nghiệp vụ khác, có grant/ACL và quyền được kiểm soát rõ ràng. Bất biến này cho phép SQL kiểm tra thuộc tính tenant qua các khóa ngoại kết hợp.
+**Business invariant:** an ordinary document can only link directly to projects/tickets **within the same owner workspace**. Sharing with an external workspace is a separate business flow with explicit grants/ACLs and controlled permissions. This invariant allows SQL to enforce tenant alignment via composite foreign keys.
 
-### Lược đồ PostgreSQL minh họa
+### Illustrative PostgreSQL Schema
 
 ```sql
 CREATE TABLE workspace (
@@ -193,36 +193,36 @@ CREATE INDEX idx_ticket_documents
     ON document_ticket_link (workspace_id, ticket_id, document_id);
 ```
 
-Lược đồ này minh họa PostgreSQL, không phải bản thiết kế hoàn chỉnh cho mọi hệ thống. Trong sản phẩm thật, cần cơ chế cấp phát ID, phân quyền theo loại document, giới hạn liên kết, dữ liệu file/blob, audit, retention, backup và kế hoạch migration.
+This schema illustrates PostgreSQL syntax, not a complete production design for every system. Real products also need ID generation, per-document-type permissions, link limits, file/blob metadata, auditing, retention, backups, and migration plans.
 
-**Vì sao có `UNIQUE(id, owner_workspace_id)` khi `id` đã là khóa chính?** PostgreSQL yêu cầu cặp cột tham chiếu bởi một composite foreign key phải có khóa unique/primary key hoặc cơ chế tương ứng. Khóa unique ghép giúp bảng liên kết chứng minh rằng `workspace_id` của chính nó khớp với owner của tài liệu. Nó là một chỉ mục bổ sung có chi phí lưu trữ/ghi; nếu thiết kế khác lấy khóa chính kết hợp (`workspace_id`, `id`), cần đánh giá lại API và mọi khóa ngoại.
+**Why include `UNIQUE(id, owner_workspace_id)` when `id` is already the primary key?** PostgreSQL requires the target columns referenced by a composite foreign key to have a unique/primary key or equivalent index. The composite unique key lets the link table prove that its own `workspace_id` matches the document's owner. It adds an index with storage/write cost; if an alternative design uses a composite primary key (`workspace_id`, `id`), re-evaluate APIs and all foreign keys.
 
-**Hai khóa ngoại dùng chung `workspace_id`** buộc tài liệu và project/ticket cùng workspace. Nếu tài liệu thuộc W-2 còn project thuộc W-5, không có giá trị `workspace_id` nào trong bảng liên kết thỏa cả hai ràng buộc: thao tác thêm liên kết bị database từ chối. Kiểm tra ở application vẫn hữu ích để trả lỗi rõ, nhưng ràng buộc ở database chặn đường ghi khác hoặc lỗi concurrency.
+**Two foreign keys sharing `workspace_id`** force the document and project/ticket into the same workspace. If a document belongs to W-2 while a project belongs to W-5, no single `workspace_id` in the link table can satisfy both constraints: inserting the link is rejected by the database. Application checks still help return clear errors, while database constraints stop other write paths or concurrency bugs.
 
-`created_by_user_id` cố ý chỉ tham chiếu `app_user` thay vì `workspace_member`. Người tạo có thể rời workspace nhưng hồ sơ lịch sử vẫn cần tồn tại; không nên làm việc xóa membership phá vỡ hoặc xóa tác giả của tài liệu. Điều kiện người tạo phải có vai trò phù hợp **tại thời điểm tạo** sẽ được service kiểm tra trong giao dịch.
+`created_by_user_id` intentionally references `app_user` rather than `workspace_member`. A creator can leave a workspace while historical records still need to persist; removing membership must not break or erase document authorship. Ensuring the creator holds an eligible role **at creation time** is enforced by the service inside a transaction.
 
-## 5. Quyền truy cập không tự phát sinh từ khóa ngoại
+## 5. Access Permissions Do Not Automatically Follow from Foreign Keys
 
-Một foreign key trả lời “bản ghi đích có tồn tại không?”; nó không trả lời “người gọi có được đọc nó không?”. Ngay cả khi người dùng đoán được UUID, việc biết ID không phải chứng minh quyền.
+A foreign key answers "does the target record exist?"; it does not answer "can the caller read it?". Even if a user guesses a UUID, knowing an ID never proves authorization.
 
-Một quy tắc truy cập đơn giản cho ví dụ:
+A simple access rule set for this example:
 
-| Hành động | Điều kiện tối thiểu minh họa |
+| Action | Illustrative Minimum Condition |
 | --- | --- |
-| Xem document | Là thành viên workspace owner, có vai trò cho phép xem; tài liệu chưa bị xóa |
-| Tạo document | Là OWNER/EDITOR của workspace và có quyền tạo tài liệu |
-| Gắn document vào project | Có quyền sửa document **và** quyền liên kết với project, cùng tenant |
-| Gỡ liên kết khỏi ticket | Có quyền sửa liên kết; không mặc nhiên xóa document gốc |
-| Đổi owner | Qua nghiệp vụ chuyển quyền riêng, được cả hai phía cho phép theo chính sách |
-| Xóa/purge | Có quyền phù hợp, qua retention, legal hold và audit nếu áp dụng |
+| View document | Member of owner workspace with a viewing-eligible role; document not deleted |
+| Create document | OWNER/EDITOR of workspace with permission to create documents |
+| Attach document to project | Permission to edit document **and** permission to link to project, same tenant |
+| Unlink from ticket | Permission to edit link; does not automatically delete underlying document |
+| Transfer owner | Dedicated ownership-transfer operation, approved by both sides per policy |
+| Delete / purge | Appropriate permission, clearing retention, legal hold, and audit rules if applicable |
 
-Nếu tồn tại ACL riêng ở từng project/ticket, **chỉ** kiểm tra membership workspace là chưa đủ. Ví dụ thành viên VIEWER của workspace có thể không được phép xem project mật. Cần bổ sung điều kiện quyền cấp project/ticket hoặc chính sách hiển thị của document; bảng trên chỉ là quy tắc căn bản cho trường hợp không có ACL con.
+If individual projects/tickets have their own ACLs, checking workspace membership **alone** is insufficient. For example, a workspace VIEWER might not be permitted to view a confidential project. Add project/ticket-level permission predicates or document visibility policies; the table above covers only the baseline case without child ACLs.
 
-### Truy vấn an toàn theo owner và danh tính người gọi
+### Safe Query by Owner and Caller Identity
 
 ```sql
--- user_id phải lấy từ danh tính đã xác thực ở server,
--- không tin một ID bất kỳ do client gửi.
+-- user_id must come from server-authenticated identity,
+-- never trusting an arbitrary ID sent by the client.
 SELECT d.id, d.title, d.created_at
 FROM document AS d
 JOIN workspace_member AS m
@@ -232,7 +232,7 @@ WHERE d.id = ?
   AND d.status = 'ACTIVE';
 ```
 
-Truy vấn theo project có thể chặn cả truy cập xuyên workspace:
+Querying by project can also prevent cross-workspace access:
 
 ```sql
 SELECT d.id, d.title, d.created_at
@@ -250,13 +250,13 @@ ORDER BY d.created_at DESC, d.id DESC
 LIMIT 50;
 ```
 
-Nếu project có chính sách quyền riêng, bổ sung điều kiện đó trước khi trả kết quả. Trong thiết kế đa tenant lớn, có thể dùng PostgreSQL Row-Level Security (RLS) để bổ trợ lớp bảo vệ; cần cấu hình đúng vai trò kết nối, ngữ cảnh tenant của mỗi transaction và hành vi connection pool. RLS không thay thế việc hiểu quy tắc quyền nghiệp vụ.
+If a project has its own permission policy, include that predicate before returning results. In large multi-tenant designs, PostgreSQL Row-Level Security (RLS) can provide a supplemental layer of protection; configure connection roles, per-transaction tenant context, and connection pool behavior properly. RLS does not replace understanding business authorization rules.
 
-## 6. Java JDBC: tạo tài liệu và liên kết trong một transaction
+## 6. Java JDBC: Creating a Document and Linking It in One Transaction
 
-Giả sử request đã được xác thực, `actorUserId` do lớp security phía server lấy ra, không được client tùy ý gán. Service cần thực hiện **một đơn vị công việc nguyên tử**: kiểm tra quyền thành viên, tạo document có owner rõ ràng và liên kết vào project hợp lệ.
+Assume the request is authenticated and `actorUserId` is extracted by the server security layer, never supplied freely by the client. The service must perform **one atomic unit of work**: verify membership permission, create the document with an explicit owner, and link it to a valid project.
 
-Dưới đây dùng Java 17+ và PostgreSQL JDBC:
+Below uses Java 17+ and PostgreSQL JDBC:
 
 ```java
 import java.sql.Connection;
@@ -289,8 +289,8 @@ public final class DocumentService {
         try (Connection conn = dataSource.getConnection()) {
             conn.setAutoCommit(false);
             try {
-                // FOR SHARE bảo vệ hàng membership khỏi đổi role/xóa
-                // trong khi transaction đang xác nhận quyền tạo.
+                // FOR SHARE protects the membership row from role changes/deletes
+                // while the transaction relies on creation permission.
                 String checkAccess = """
                     SELECT role FROM workspace_member
                     WHERE workspace_id = ? AND user_id = ?
@@ -353,53 +353,53 @@ public final class DocumentService {
 }
 ```
 
-Điểm cần đọc từ ví dụ:
+Key takeaways from this example:
 
-1. `owner_workspace_id` được ghi **trực tiếp** và không suy từ project đầu tiên.
-2. Kiểm tra role có khóa hàng `FOR SHARE` (đặc trưng PostgreSQL) để tránh một transaction khác sửa/xóa membership giữa lúc service dùng quyền đó và hoàn tất thao tác. Quy tắc thu hồi quyền tức thời hơn nữa còn cần chính sách nhất quán ở toàn hệ thống.
-3. Hai lệnh `INSERT` chạy cùng connection/transaction. Nếu project không tồn tại hoặc thuộc workspace khác, composite FK làm lệnh liên kết thất bại và toàn bộ transaction rollback; không để document mồ côi một cách vô ý.
-4. `PreparedStatement` truyền tham số an toàn, `try-with-resources` đóng statement/connection, và lỗi rollback được giữ ở `suppressed` mà không che nguyên nhân chính.
-5. `documentId` được cung cấp ổn định để hỗ trợ nhận diện yêu cầu. Nếu client retry sau khi commit nhưng mất HTTP response, cần thêm cơ chế **idempotency**: tra ID cũ, xác minh actor/owner/payload và trả kết quả cũ. Ví dụ không tự xử lý xung đột unique này thành thành công.
-6. Nếu project có ACL riêng, phải kiểm tra quyền trên project trong **cùng transaction**, và cân nhắc khóa/quy tắc đồng thời với thao tác thu hồi quyền. Composite FK chỉ bảo đảm cùng workspace, không tự cấp phép truy cập project.
-7. Nếu document còn kèm file ở object storage, transaction JDBC không bao trùm việc upload/xóa object. Cần lưu trạng thái xử lý hoặc outbox để đối soát và hoàn tất thay đổi giữa hai hệ thống.
+1. `owner_workspace_id` is recorded **directly**, never inferred from the first project.
+2. The role check uses a `FOR SHARE` row lock (PostgreSQL-specific) to prevent another transaction from modifying or deleting membership between checking permission and completing the operation. Even stricter immediate revocation rules require system-wide consistency policies.
+3. Both `INSERT`s run in the same connection/transaction. If the project does not exist or belongs to another workspace, the composite FK fails the link insert and the entire transaction rolls back; no orphan document is left unintentionally.
+4. `PreparedStatement` binds parameters safely, `try-with-resources` closes statements/connections, and rollback errors are preserved via `suppressed` without masking the root cause.
+5. `documentId` is supplied stably to support request identification. If a client retries after commit due to a lost HTTP response, add **idempotency**: look up the prior ID, verify actor/owner/payload, and return the previous result. The example does not automatically turn unique conflicts into success.
+6. If projects have their own ACLs, check project permissions within **the same transaction**, and consider locking/concurrency rules against permission revocation. The composite FK ensures same-workspace membership, not per-project access authorization.
+7. If the document also carries an object-storage file, the JDBC transaction does not span blob uploads/deletes. Track processing state or use an outbox to reconcile and complete changes across both systems.
 
-Một điểm khác: nếu check quyền thất bại, code ném `SecurityException`, rollback và để tầng API ánh xạ thành phản hồi phù hợp; không được trả nguyên thông tin SQL/role nhạy cảm cho client.
+Another point: if the permission check fails, the code throws `SecurityException`, rolls back, and lets the API layer map it to an appropriate response without leaking sensitive SQL or role details to the client.
 
-## 7. Tách quan hệ tham chiếu khỏi vòng đời dữ liệu
+## 7. Separating Reference Relationships from Data Lifecycles
 
-Hãy phân biệt bốn thao tác có vẻ giống nhau:
+Distinguish four seemingly similar operations:
 
-| Thao tác | Điều cần thay đổi | Điều không được tự suy ra |
+| Operation | What Should Change | What Must Not Be Inferred |
 | --- | --- | --- |
-| Gỡ tài liệu khỏi project | Xóa hàng `document_project_link` tương ứng | Không xóa document gốc nếu còn nghĩa vụ lưu |
-| Xóa project | Xóa project; các hàng liên kết project có thể bị cascade | Document vẫn thuộc workspace của nó |
-| Xóa document | Đánh dấu xóa hoặc purge theo chính sách; dọn link và blob phù hợp | Không xóa mọi project/ticket đã từng tham chiếu |
-| Xóa workspace | Áp dụng quy trình sở hữu, retention, chuyển giao và audit | Không mặc định cascade xóa mọi dữ liệu ngay lập tức |
+| Unlink document from project | Delete the matching `document_project_link` row | Do not delete the underlying document if retention obligations remain |
+| Delete project | Delete the project; project-link rows may cascade | The document still belongs to its workspace |
+| Delete document | Mark deleted or purge per policy; clean up links and blobs appropriately | Do not delete any project/ticket that ever referenced it |
+| Delete workspace | Apply ownership, retention, handoff, and audit workflows | Do not blindly cascade-delete all data immediately |
 
-Trong lược đồ mẫu, `ON DELETE CASCADE` nằm **từ document/project/ticket tới bản ghi liên kết**, không phải từ project tới document. Xóa một project khiến các **cạnh liên kết** của nó được dọn; owner của document không đổi. Đây là ý nghĩa quan trọng của bảng nối nhiều-nhiều.
+In the sample schema, `ON DELETE CASCADE` goes **from document/project/ticket to the link rows**, not from project to document. Deleting a project cleans up its **link edges**; document ownership remains untouched. That is a core strength of a many-to-many join table.
 
-Nếu dữ liệu có thể bị yêu cầu giữ vì kiểm toán, khi người dùng chọn “Xóa tài liệu” có thể đổi `status='DELETED'`, ẩn khỏi truy vấn thông thường và tạo tác vụ purge sau thời hạn. Việc mềm hóa xóa không tự bảo đảm an toàn: cần chính sách riêng cho bản sao lưu, log, tìm kiếm, cache và object storage. Với dữ liệu phải xóa nhanh, quy trình có thể khác; định nghĩa chính xác theo nhu cầu nghiệp vụ và quy định áp dụng.
+If data may require retention for audits, a user choosing "Delete document" can flip `status='DELETED'`, hide it from normal queries, and schedule purging after a grace/retention period. Soft deletion alone does not guarantee safety: define matching policies for backups, logs, search indexes, caches, and object storage. For data requiring immediate erasure, workflows differ; tailor them to actual business and regulatory obligations.
 
-**Không cho lịch sử biến mất theo membership.** Một nhân viên rời workspace không có nghĩa tài liệu họ từng tạo được chuyển quyền hoặc bị xóa. `created_by_user_id` phục vụ audit; nếu chính sách xóa danh tính cá nhân yêu cầu ẩn danh, cần quy trình tách dữ liệu nhận dạng khỏi hồ sơ nghiệp vụ, thay vì tự động xóa chuỗi liên kết không kiểm soát.
+**Do not let history vanish with membership.** An employee leaving a workspace does not mean documents they created transfer ownership or get deleted. `created_by_user_id` serves auditability; if personal-identity erasure rules mandate anonymization, use a workflow separating identifying PII from business records instead of unguarded cascading deletes.
 
-## 8. Khi dữ liệu thật sự phải chuyển chủ
+## 8. When Data Truly Must Change Owners
 
-“Thêm tài liệu vào project khác” và “chuyển tài liệu sang workspace khác” là hai hành động có ý nghĩa rất khác:
+"Adding a document to another project" and "transferring a document to another workspace" carry completely different meanings:
 
-- **Thêm liên kết:** owner vẫn là workspace ban đầu; chỉ có một cạnh mới.
-- **Chia sẻ:** owner vẫn giữ nguyên, nhưng thêm quyền truy cập có phạm vi/hạn dùng theo chính sách.
-- **Chuyển sở hữu:** thay đổi chủ thể chịu trách nhiệm vòng đời, quyền và có thể cả vùng lưu trữ, mã hóa, retention, phí và audit.
+- **Adding a link:** the owner stays the original workspace; only a new edge is created.
+- **Sharing:** ownership stays unchanged, while scoped/time-bounded access is granted per policy.
+- **Transferring ownership:** changes the entity responsible for lifecycle, permissions, and potentially storage region, encryption, retention, billing, and audit.
 
-Với ràng buộc composite FK ở trên, việc cập nhật ngay `document.owner_workspace_id` khi tài liệu còn các liên kết cũ có thể bị từ chối. Đó là **hàng rào bảo vệ dữ liệu**, không phải hạn chế cần bỏ đi một cách vội vàng.
+With the composite FK above, directly updating `document.owner_workspace_id` while old links remain will be rejected. That is a **data safety guardrail**, not an inconvenience to strip away hastily.
 
-Một giao dịch chuyển chủ hợp lệ cần những bước sau:
+A valid ownership-transfer transaction requires these steps:
 
-1. Xác thực quyền chuyển của workspace nguồn và quyền tiếp nhận của workspace đích; kiểm tra ràng buộc hợp đồng, retention/legal hold và khả năng chuyển file.
-2. Khóa hàng tài liệu, kiểm tra `version` và owner hiện tại để tránh hai tiến trình chuyển đồng thời.
-3. Quyết định số phận các liên kết cũ: xóa, giữ bản sao chia sẻ, hoặc tạo liên kết mới trong workspace đích. Trong schema mẫu, **phải xóa hoặc chuyển đổi các link cũ** trước khi đổi owner vì composite FK.
-4. Cập nhật owner, tăng version và ghi audit trong **cùng transaction** nếu tất cả dữ liệu liên quan đều ở một database.
-5. Nếu còn ACL, object storage, search index hoặc message broker ngoài database, dùng quy trình có trạng thái/outbox và retry idempotent để hoàn tất và đối soát.
-6. Sau commit, vô hiệu hóa cache và xác minh người ở workspace nguồn không còn quyền không hợp lệ; người ở workspace đích có quyền theo chính sách mới.
+1. Verify transfer authority in the source workspace and acceptance authority in the target workspace; check contract rules, retention/legal holds, and file-transfer feasibility.
+2. Lock the document row, checking `version` and current owner to prevent two concurrent transfers.
+3. Decide the fate of old links: remove them, keep shared copies, or recreate links in the target workspace. In the sample schema, **old links must be deleted or converted** prior to changing owner because of the composite FK.
+4. Update owner, increment version, and write audit records in **the same transaction** when all related data resides in one database.
+5. If external ACLs, object storage, search indexes, or message brokers are involved, use a stateful/outbox workflow with idempotent retries to complete and reconcile.
+6. After commit, invalidate caches and verify users in the source workspace lose unauthorized access while users in the target workspace gain access per policy.
 
 ```mermaid
 sequenceDiagram
@@ -408,39 +408,39 @@ sequenceDiagram
     participant S as Transfer service
     participant DB as Database
     participant Outbox as Event processor
-    Admin->>S: Transfer document từ W-2 sang W-5
-    S->>DB: BEGIN + khóa document + xác nhận quyền
-    S->>DB: Giải quyết/gỡ link thuộc W-2
+    Admin->>S: Transfer document from W-2 to W-5
+    S->>DB: BEGIN + lock document + verify permissions
+    S->>DB: Resolve / remove links belonging to W-2
     S->>DB: UPDATE owner_workspace_id, version
     S->>DB: INSERT audit + outbox event
     S->>DB: COMMIT
-    DB-->>S: Xác nhận giao dịch
-    S-->>Admin: Kết quả chuyển chủ
-    Outbox->>DB: Đọc event chưa xử lý
-    Outbox->>Outbox: Đồng bộ ACL/cache/object theo chính sách
+    DB-->>S: Transaction confirmed
+    S-->>Admin: Transfer result
+    Outbox->>DB: Read unprocessed event
+    Outbox->>Outbox: Sync ACL/cache/object per policy
 ```
 
-Đây là trình tự logic minh họa, **không** phải một lời hứa về atomicity trên object storage và database. Nếu tài liệu gắn nội dung thực ở hệ khác, có thể cần trạng thái `TRANSFERRING` hoặc bước chuyển quyền truy cập theo thứ tự an toàn để tránh rò rỉ dữ liệu trong lúc xử lý.
+This is an illustrative logical sequence, **not** a guarantee of cross-system atomicity across object storage and the database. When the document carries physical files in an external store, you may need a `TRANSFERRING` state or ordered permission switching to avoid data leaks mid-flight.
 
-Nếu nghiệp vụ cho phép **đồng sở hữu thật sự**, thay cột owner đơn bằng quan hệ ownership độc lập với join truy cập, chẳng hạn `document_owner(document_id, workspace_id, ownership_role)`. Phải định nghĩa rõ số lượng owner, ít nhất một owner chịu trách nhiệm, quyền veto/chuyển chủ, và cơ chế transaction/constraint để không rơi vào trạng thái zero owner. Chỉ thêm bảng nhiều-nhiều mà không nêu các bất biến sẽ khiến trách nhiệm bị bỏ ngỏ.
+If business rules permit **true co-ownership**, replace the single owner column with a dedicated ownership relation separate from access joins, such as `document_owner(document_id, workspace_id, ownership_role)`. Clearly specify owner count rules, at least one accountable owner, veto/transfer rights, and transaction/constraint enforcement so zero-owner states cannot occur. Merely adding a many-to-many table without stating invariants leaves accountability undefined.
 
-## 9. Kiểm soát đồng thời khi nhiều liên kết thay đổi
+## 9. Concurrency Control When Multiple Links Change
 
-Hai request có thể xảy ra cùng lúc:
+Requests can arrive concurrently:
 
-- Request A gắn document D vào project P.
-- Request B chuyển document D từ workspace W-2 sang W-5.
-- Request C thu hồi quyền EDITOR của người đang gắn liên kết.
+- Request A attaches document D to project P.
+- Request B transfers document D from workspace W-2 to W-5.
+- Request C revokes EDITOR permission from the user attaching the link.
 
-Nếu mỗi request chỉ kiểm tra dữ liệu ở Java rồi ghi sau, quyền và owner có thể thay đổi giữa chừng (**TOCTOU — time of check to time of use**). Để giữ bất biến:
+If each request checks state in Java and writes afterward, permissions and ownership can change in between (**TOCTOU — time of check to time of use**). To preserve invariants:
 
-- Kiểm tra quyền và ghi trong một transaction; dùng khóa hàng phù hợp khi chính sách cần bảo đảm quyền không đổi đến lúc commit.
-- Dùng FK kết hợp bảo đảm link luôn thuộc cùng workspace.
-- Sử dụng version để phát hiện cập nhật cạnh tranh ở document.
-- Có thứ tự khóa nhất quán, retry có giới hạn cho deadlock/serialization failure khi phù hợp.
-- Định nghĩa rõ hành vi khi thay đổi owner trong lúc request gắn link đang chạy.
+- Check permissions and perform writes inside one transaction; use suitable row locks when policy requires permissions not to change before commit.
+- Use composite FKs so links always stay within the same workspace.
+- Use versions to detect concurrent updates to the document.
+- Enforce a consistent lock ordering and bounded retries for deadlocks/serialization failures where appropriate.
+- Define clear behavior when ownership changes while a link-attachment request is in flight.
 
-Ví dụ optimistic locking:
+Optimistic locking example:
 
 ```sql
 UPDATE document
@@ -451,15 +451,15 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Chỉ khi số hàng cập nhật bằng **1** mới coi lệnh thay đổi thành công; **0** có thể nghĩa là không còn document thuộc owner đó, đã bị chuyển chủ hoặc version đã đổi. Cần đọc trạng thái hiện tại và trả kết quả phù hợp với nghiệp vụ. Cơ chế version không thay thế kiểm tra role.
+Only when the affected row count equals **1** should the update be treated as successful; **0** can mean the document no longer exists under that owner, ownership transferred, or version changed. Re-read current state and return an outcome appropriate to the business rules. Versioning does not replace role checks.
 
-Thêm bảng link cũng cần transaction và ràng buộc duy nhất để không có cạnh trùng. Nếu một request retry làm phát sinh `PRIMARY KEY` conflict, không nên mặc định chuyển mọi lỗi unique thành thành công: phải xác minh liên kết hiện tại đúng cặp document/project và đúng quyền mong muốn.
+Adding link rows also needs transactions and unique constraints to prevent duplicate edges. If a retried request hits a `PRIMARY KEY` conflict, never turn every unique error into success blindly: verify the existing link matches the exact document/project pair and intended permissions.
 
-Khi có nhiều worker/cụm Java, ràng buộc database quan trọng hơn khóa cục bộ trong JVM. `synchronized` hoặc `ReentrantLock` chỉ điều phối những thread chia sẻ cùng tiến trình, không bảo vệ các instance khác; nguồn sự thật chung phải chịu trách nhiệm đảm bảo toàn vẹn.
+Across multiple Java workers/nodes, database constraints matter far more than in-JVM locks. `synchronized` or `ReentrantLock` only coordinate threads sharing one process, offering no protection across instances; the shared source of truth must enforce integrity.
 
-## 10. Trong JPA, “owning side” không phải chủ sở hữu nghiệp vụ
+## 10. In JPA, "Owning Side" Is Not the Business Owner
 
-Trong Hibernate/JPA, thuật ngữ **owning side of association** thường chỉ phía chịu trách nhiệm cập nhật **khóa ngoại hoặc bảng nối** khi ORM đồng bộ quan hệ. Ví dụ:
+In Hibernate/JPA, the term **owning side of association** designates the side responsible for updating the **foreign key or join table** when the ORM synchronizes relationships. For example:
 
 ```java
 @Entity
@@ -474,7 +474,7 @@ class DocumentEntity {
 }
 ```
 
-Đoạn trên mô tả trường FK ở document; `ownerWorkspace` ở đây thực sự có ý nghĩa nghiệp vụ vì schema đã quyết định như vậy. Tuy nhiên, nếu ánh xạ:
+This snippet maps the FK column on document; here `ownerWorkspace` genuinely aligns with business ownership because the schema was designed that way. However, if you map:
 
 ```java
 @ManyToMany
@@ -486,15 +486,15 @@ class DocumentEntity {
 Set<ProjectEntity> projects;
 ```
 
-thì phía JPA quản lý bảng nối **không có nghĩa document sở hữu project, hoặc project sở hữu document**. Với các bảng link chứa `workspace_id`, `linked_at`, người tạo liên kết hoặc chính sách quyền, một **link entity riêng** thường minh bạch hơn `@ManyToMany` trực tiếp. Cần ánh xạ đầy đủ composite FK và quy tắc khóa; đoạn `@ManyToMany` trên chỉ minh họa thuật ngữ ORM, **chưa đủ** để triển khai các bất biến của schema PostgreSQL đã trình bày.
+the JPA side managing the join table **does not mean document owns project, or project owns document**. For link tables carrying `workspace_id`, `linked_at`, creator, or permission policies, a **dedicated link entity** is generally far clearer than a direct `@ManyToMany`. Map the full composite FKs and key rules properly; the `@ManyToMany` snippet above merely illustrates ORM terminology and **is insufficient** to enforce the invariants of our PostgreSQL schema.
 
-Chú ý thêm: `CascadeType.REMOVE` hoặc `orphanRemoval=true` của ORM có thể dẫn tới xóa đối tượng khi gỡ khỏi collection. Không bật cascade xóa thực thể chia sẻ chỉ vì thao tác gỡ liên kết trên UI. Hành vi ORM phải khớp đúng vòng đời đã được định nghĩa ở nghiệp vụ và database.
+Also beware: ORM `CascadeType.REMOVE` or `orphanRemoval=true` can delete entities when removed from a collection. Never enable cascade-deleting shared entities just because a UI unlinks them. ORM behavior must match the lifecycles defined in business rules and the database.
 
-## 11. Bảo mật đa tenant và nguy cơ truy cập xuyên liên kết
+## 11. Multi-Tenant Security and Cross-Link Access Risks
 
-Một API có thể kiểm tra quyền trên document nhưng quên kiểm tra quyền trên ticket; hoặc truy vấn liên kết bằng `project_id` mà không giới hạn tenant. Đây là lối vào phổ biến của lỗi **Broken Object Level Authorization (BOLA)**.
+An API might check permissions on the document while forgetting to check permissions on the ticket, or query links by `project_id` without tenant scoping. That is a common vector for **Broken Object Level Authorization (BOLA)**.
 
-Ví dụ request nguy hiểm:
+Dangerous request example:
 
 ```text
 POST /documents/{documentId}/projects/{projectId}
@@ -503,72 +503,72 @@ POST /documents/{documentId}/projects/{projectId}
 }
 ```
 
-Nếu server tin `workspaceId` do client gửi, chỉ kiểm tra document tồn tại, rồi liên kết với project ID được đoán, có thể làm lộ thông tin hoặc thay đổi dữ liệu ngoài quyền. Trong ví dụ của bài, phải:
+If the server trusts client-supplied `workspaceId`, merely checks that the document exists, and links it to a guessed project ID, it can leak data or mutate unauthorized records. In our example, you must:
 
-1. Xác định người gọi từ phiên/token đã được xác thực.
-2. Lấy owner của document và workspace của project từ nguồn đáng tin cậy; không tự nhận owner do client khai báo.
-3. Kiểm tra cả quyền sửa document lẫn quyền liên kết project.
-4. Dựa vào composite FK để chống dữ liệu xuyên workspace ngay cả khi đường ghi khác bỏ qua kiểm tra.
-5. Trả lỗi phù hợp, không tiết lộ thông tin chi tiết về tài liệu/ticket bí mật chỉ qua khác biệt mã lỗi.
-6. Giám sát các yêu cầu bị từ chối, nhưng không ghi thông tin nhạy cảm hoặc token vào log.
+1. Identify the caller from an authenticated session/token.
+2. Fetch the document's owner and the project's workspace from trusted storage; never accept client-asserted ownership.
+3. Verify both permission to edit the document and permission to link to the project.
+4. Rely on composite FKs to block cross-workspace data even if another write path skips checks.
+5. Return appropriate errors without leaking existence details of secret documents/tickets via differing error codes.
+6. Monitor denied requests without logging sensitive payloads or tokens.
 
-Có những trường hợp cần **chia sẻ xuyên tenant**. Hãy biểu diễn grant rõ ràng, chẳng hạn `document_share(document_id, grantee_workspace_id, permission, expires_at)`, và kiểm tra quyền ở mọi đường đọc/ghi. Grant truy cập không tự động biến grantee thành owner; owner vẫn quyết định thời hạn lưu và điều kiện thu hồi, trừ khi hợp đồng đồng sở hữu quy định khác.
+Some scenarios require **cross-tenant sharing**. Model grants explicitly, such as `document_share(document_id, grantee_workspace_id, permission, expires_at)`, and check permissions on every read/write path. An access grant does not automatically make the grantee an owner; the owner still decides retention and revocation terms unless a co-ownership contract specifies otherwise.
 
-Không dùng việc một người có thể thấy document thông qua link như bằng chứng rằng họ cũng được xem toàn bộ metadata của project hoặc người dùng khác. Các API cần projection và kiểm tra quyền theo dữ liệu thực sự trả ra.
+Never treat the fact that someone can view a document via a link as proof they may also view all metadata of the project or other users. APIs need projections and field-level/object-level authorization aligned with returned data.
 
-## 12. Hiệu năng, audit và khả năng tiến hóa
+## 12. Performance, Auditing, and Evolvability
 
-Mô hình owner chuẩn + nhiều bảng link làm truy vấn rõ ràng nhưng tạo thêm join và chỉ mục. Thiết kế cần dựa trên mẫu truy cập:
+A canonical-owner + multiple-link-table model makes queries explicit while adding joins and indexes. Base design on access patterns:
 
-| Mẫu truy vấn | Cấu trúc hỗ trợ | Điều cần đo |
+| Query Pattern | Supporting Structure | What to Measure |
 | --- | --- | --- |
-| Liệt kê document của workspace theo thời gian | `document(owner_workspace_id, created_at, id)` | `EXPLAIN`, phân trang, số hàng theo tenant |
-| Tìm document của project | `document_project_link(workspace_id, project_id, document_id)` | Độ chọn lọc, index size, join cost |
-| Tìm document của ticket | `document_ticket_link(workspace_id, ticket_id, document_id)` | Số liên kết/ticket, index scan |
-| Tìm các project một document tham gia | Khóa chính bắt đầu bằng `document_id` | Số liên kết/document, truy vấn N+1 |
-| Kiểm tra membership và role | PK `(workspace_id, user_id)` | Chi phí check quyền, cache invalidation |
-| Tra cứu lịch sử chuyển owner | Audit/outbox riêng theo document ID | Retention, quyền đọc log, khả năng truy vết |
+| List workspace documents by time | `document(owner_workspace_id, created_at, id)` | `EXPLAIN`, pagination, rows per tenant |
+| Find project's documents | `document_project_link(workspace_id, project_id, document_id)` | Selectivity, index size, join cost |
+| Find ticket's documents | `document_ticket_link(workspace_id, ticket_id, document_id)` | Links per ticket, index scan |
+| Find projects a document belongs to | Primary key starting with `document_id` | Links per document, N+1 queries |
+| Check membership and role | PK `(workspace_id, user_id)` | Permission check cost, cache invalidation |
+| Query ownership-transfer history | Separate audit/outbox by document ID | Retention, log read permissions, traceability |
 
-Đừng tự tạo hàng chục index trước khi đo; mọi index tăng chi phí ghi và dung lượng. ORM lazy loading có thể tạo lỗi N+1 khi duyệt nhiều document và truy cập collection project/ticket; dùng projection hoặc fetch có kiểm soát theo truy vấn thực tế. Nếu số cạnh liên kết rất lớn, pagination, batch, giới hạn mỗi loại liên kết và archive là một phần thiết kế.
+Do not create dozens of indexes before measuring; every index raises write cost and disk usage. ORM lazy loading can trigger N+1 queries when iterating over documents and accessing project/ticket collections; use projections or controlled fetches per actual query. When link counts grow very large, pagination, batching, per-type link caps, and archiving belong in the design.
 
-**Audit nên tách khỏi quan hệ hiện tại.** Bảng link trả lời “đang gắn vào đâu”; nó không lưu đầy đủ “trước đây từng gắn vào đâu”. Nếu nghiệp vụ cần lịch sử, ghi event như `DOCUMENT_LINKED`, `DOCUMENT_UNLINKED`, `OWNERSHIP_TRANSFERRED` với actor, timestamp, owner trước/sau và request ID. Ghi audit cùng transaction của dữ liệu nghiệp vụ (hoặc outbox bền vững nếu gửi sang hệ khác), tránh nhật ký báo thành công cho thay đổi đã rollback.
+**Separate auditing from live relationships.** Link tables answer "where is it attached right now?"; they do not preserve "where was it attached previously?". When business rules require history, record events like `DOCUMENT_LINKED`, `DOCUMENT_UNLINKED`, and `OWNERSHIP_TRANSFERRED` with actor, timestamp, prior/new owner, and request ID. Write audit entries in the same transaction as business data (or via a durable outbox when sending externally) so logs never claim success for rolled-back changes.
 
-**Tiến hóa schema:** nếu hệ thống cũ suy owner từ project đầu tiên, việc thêm `owner_workspace_id` cần quy trình migration cẩn trọng:
+**Schema evolution:** if a legacy system inferred ownership from the first project, adding `owner_workspace_id` needs a careful migration plan:
 
-1. Xác định quy tắc backfill dựa trên nghiệp vụ, không tùy tiện lấy liên kết bất kỳ.
-2. Tìm bản ghi có liên kết sang nhiều workspace và đưa vào danh sách cần giải quyết, không âm thầm chọn một workspace.
-3. Thêm cột mới tạm cho phép `NULL` hoặc có trạng thái kiểm chứng thích hợp; backfill theo lô, đối soát.
-4. Bổ sung ràng buộc unique/FK, kiểm tra link cross-tenant, sửa các trường hợp vi phạm có kiểm soát.
-5. Triển khai code đọc/ghi tương thích, chuyển mọi request sang owner chuẩn, rồi mới áp `NOT NULL` khi dữ liệu hợp lệ.
-6. Đo hiệu năng các truy vấn mới, thử rollback và kiểm chứng thao tác xóa/chuyển chủ.
+1. Define backfill rules grounded in business logic, never picking an arbitrary link.
+2. Identify records linked across multiple workspaces and route them for explicit resolution rather than silently choosing one.
+3. Add the new column initially nullable or with an appropriate verification state; backfill in batches and reconcile.
+4. Add unique/FK constraints, check for cross-tenant links, and fix violations cleanly.
+5. Deploy compatible read/write code, switch all requests to canonical ownership, and enforce `NOT NULL` only once data is valid.
+6. Benchmark new queries, test rollback, and verify delete/transfer flows.
 
-Không thay đổi owner hàng loạt chỉ vì một dự án được chuyển workspace nếu tài liệu còn liên quan tới dự án khác; đó là thay đổi hợp đồng dữ liệu, cần nghiệp vụ xác nhận.
+Never mass-reassign document ownership merely because one project moved workspaces while the document still serves other projects; that changes the data contract and requires business confirmation.
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercises
 
-**Bài A — phân biệt owner và link.** Một hóa đơn được tạo từ đơn hàng, gửi qua email và đính vào phiếu hỗ trợ. Ai sở hữu hóa đơn? Nếu ticket đóng hoặc email bị xóa, hóa đơn có được xóa không? Hãy chọn owner dựa trên trách nhiệm pháp lý/vòng đời thay vì số lượng link.
+**Exercise A — Separating owner and links.** An invoice is generated from an order, sent via email, and attached to a support ticket. Who owns the invoice? If the ticket closes or the email is deleted, should the invoice be deleted? Choose the owner based on legal/lifecycle responsibility rather than link count.
 
-**Bài B — bảo vệ tenant.** Document D thuộc workspace 10, project P thuộc workspace 20. Hãy giải thích vì sao hai composite FK sử dụng `workspace_id` trong `document_project_link` khiến INSERT không hợp lệ, kể cả khi cả document và project đều tồn tại.
+**Exercise B — Tenant protection.** Document D belongs to workspace 10, and project P belongs to workspace 20. Explain why two composite FKs sharing `workspace_id` in `document_project_link` render the INSERT invalid even though both document and project exist.
 
-**Bài C — xóa project.** Một document đang gắn với hai project và một ticket. Người quản lý xóa một project. Hãy liệt kê những hàng nào cần xóa, những hàng nào vẫn tồn tại, và xử lý thế nào nếu document bị legal hold.
+**Exercise C — Deleting a project.** A document is linked to two projects and one ticket. A manager deletes one project. List which rows should be deleted, which remain intact, and how to handle the case where the document is under a legal hold.
 
-**Bài D — phân quyền.** Người U là VIEWER của workspace A, EDITOR của workspace B, đồng thời là người tạo một document cũ ở A. Hãy xác định U có thể xem/sửa document đó không, và việc `created_by_user_id` có được coi là quyền không.
+**Exercise D — Authorization.** User U is a VIEWER in workspace A, an EDITOR in workspace B, and happens to be the creator of an old document in A. Determine whether U can view/edit that document, and whether `created_by_user_id` counts as a permission grant.
 
-**Bài E — chuyển chủ đồng thời.** Trong lúc admin chuyển document từ A sang B, worker khác thêm link mới trong A. Đề xuất khóa/giao dịch hoặc version để không tạo liên kết sai tenant; mô tả kết quả rollback/retry khi có xung đột.
+**Exercise E — Concurrent transfer.** While an admin transfers a document from A to B, another worker adds a new link in A. Propose locks/transactions or versioning to prevent cross-tenant links; describe rollback/retry outcomes on conflict.
 
-**Bài F — JPA.** Một entity `Project` đánh dấu `mappedBy` cho quan hệ `@ManyToMany`. Điều này có nghĩa project không phải chủ sở hữu nghiệp vụ của tài liệu không? Phân biệt “owning side” của ORM và quy tắc owner từ nghiệp vụ.
+**Exercise F — JPA.** A `Project` entity marks `mappedBy` on a `@ManyToMany` association. Does that mean the project is not the business owner of the document? Distinguish ORM "owning side" from business ownership rules.
 
-## 14. Checklist trước khi chốt thiết kế
+## 14. Pre-Finalization Checklist
 
-- [ ] Định nghĩa rõ **canonical owner**, creator, người được cấp quyền, người quản trị vòng đời và các liên kết.
-- [ ] Xác định owner khi **không có link**, khi có **nhiều link** và khi link cuối bị gỡ.
-- [ ] Không suy quyền truy cập từ UUID, creator hoặc khóa ngoại; kiểm tra quyền theo principal hiện tại.
-- [ ] Có bảng liên kết riêng cho quan hệ nhiều-nhiều và khóa unique chống trùng.
-- [ ] Bảo vệ ranh giới tenant bằng composite FK hoặc cơ chế ràng buộc tương đương, cùng kiểm tra authorization.
-- [ ] Quy định cascade chỉ với các cạnh/thực thể thực sự thuộc vòng đời xóa; xét retention và legal hold.
-- [ ] Thiết kế chuyển chủ thành nghiệp vụ có kiểm tra nguồn/đích, transaction, concurrency, audit và xử lý dữ liệu ngoài DB.
-- [ ] Dùng transaction và version/khóa để xử lý xung đột cập nhật, thu hồi quyền, gỡ link và chuyển owner.
-- [ ] Phân biệt JPA owning side với ownership nghiệp vụ; kiểm tra `CascadeType.REMOVE` và `orphanRemoval`.
-- [ ] Có chỉ mục theo truy vấn, kế hoạch migration dữ liệu cũ, giám sát BOLA, audit và backup/restore.
+- [ ] Clearly define **canonical owner**, creator, grantees, lifecycle steward, and links.
+- [ ] Define ownership when **no links exist**, when **multiple links exist**, and when the last link is removed.
+- [ ] Never infer access permissions from UUIDs, creator fields, or foreign keys; check permissions against the current principal.
+- [ ] Use dedicated join tables for many-to-many links with unique constraints preventing duplicates.
+- [ ] Protect tenant boundaries via composite FKs or equivalent constraints, paired with authorization checks.
+- [ ] Restrict cascades strictly to edges/entities belonging to the deletion lifecycle; account for retention and legal holds.
+- [ ] Model ownership transfers as dedicated operations with source/target checks, transactions, concurrency control, audits, and external-store handling.
+- [ ] Use transactions and versions/locks to handle concurrent updates, permission revocations, unlinking, and transfers.
+- [ ] Distinguish JPA's owning side from business ownership; audit `CascadeType.REMOVE` and `orphanRemoval`.
+- [ ] Include query-driven indexes, legacy data migration plans, BOLA monitoring, auditing, and backup/restore testing.
 
-**Nguyên tắc cốt lõi:** quan hệ tham chiếu nói dữ liệu **đang liên quan tới ai**, quyền truy cập nói **ai được thao tác**, còn chủ sở hữu chuẩn nói **ai chịu trách nhiệm và quyết định vòng đời dữ liệu**. Tách ba điều này và thực thi bất biến tại cả Java lẫn database sẽ giúp hệ thống có nhiều liên kết vẫn nhất quán, an toàn và có thể tiến hóa theo nhu cầu nghiệp vụ.
+**Core principle:** reference relationships state **who data is currently linked to**, access control states **who may operate on it**, and canonical ownership states **who is accountable for and governs its lifecycle**. Separating these three and enforcing invariants in both Java and the database keeps multi-linked systems consistent, secure, and evolvable with business needs.

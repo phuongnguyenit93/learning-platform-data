@@ -1,29 +1,29 @@
-# Ánh xạ đối tượng–quan hệ và những khác biệt mô hình cần giải quyết
+# Object–Relational Mapping and the Model Mismatches to Resolve
 
-Ứng dụng Java thường tổ chức dữ liệu thành **đối tượng**: một đơn hàng có khách hàng, các dòng hàng, phương thức kiểm tra trạng thái và quy tắc nghiệp vụ. Cơ sở dữ liệu quan hệ lại lưu dữ liệu thành **bảng, hàng, cột, khóa chính, khóa ngoại và ràng buộc**. Hai mô hình cùng mô tả nghiệp vụ nhưng khác nhau về cách biểu diễn, vòng đời, danh tính và truy cập dữ liệu.
+Java applications typically organize data into **objects**: an order has a customer, line items, status-checking methods, and business rules. Relational databases, by contrast, store data as **tables, rows, columns, primary keys, foreign keys, and constraints**. Both models describe the same domain yet differ in representation, lifecycle, identity, and data access.
 
-**Ánh xạ đối tượng–quan hệ** (*Object–Relational Mapping, ORM*) là tập kỹ thuật nối hai mô hình đó: biến hàng dữ liệu thành đối tượng Java, biến thay đổi ở đối tượng thành câu lệnh SQL và theo dõi danh tính/vòng đời trong phạm vi làm việc. Trong hệ sinh thái Java, **Jakarta Persistence (JPA)** định nghĩa một API/chuẩn ánh xạ, còn **Hibernate ORM** là một hiện thực được sử dụng rộng rãi. ORM không loại bỏ SQL hoặc các đặc tính của cơ sở dữ liệu; nó tạo một lớp trừu tượng và đồng thời đưa ra những đánh đổi cần được hiểu rõ.
+**Object–Relational Mapping (ORM)** is the set of techniques bridging these two models: turning table rows into Java objects, turning object mutations into SQL statements, and tracking identity/lifecycles within a unit of work. In the Java ecosystem, **Jakarta Persistence (JPA)** defines a standard mapping API, while **Hibernate ORM** is a widely used implementation. An ORM does not eliminate SQL or database characteristics; it introduces an abstraction layer along with trade-offs that must be understood clearly.
 
-Bài thuộc chương **Hệ sinh thái Java** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Bối cảnh là thiết kế lớp persistence bền vững cho Java: hiểu mô hình dữ liệu, truy vấn, chỉ mục, giao dịch, cô lập, kiểm soát đồng thời, thay đổi schema và hiệu năng. Trọng tâm ở đây không phải ghi nhớ annotation, mà là **nhận diện những khác biệt giữa mô hình đối tượng và mô hình quan hệ, rồi lựa chọn cách xử lý có kiểm chứng**.
+This lesson belongs to the **Java Ecosystem** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Its context is designing a durable persistence layer in Java: understanding data models, queries, indexes, transactions, isolation, concurrency control, schema evolution, and performance. The focus here is not memorizing annotations, but **recognizing mismatches between the object model and the relational model, and choosing verified solutions**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích *object–relational impedance mismatch* — sự không khớp giữa mô hình đối tượng và mô hình quan hệ.
-2. Ánh xạ entity, khóa chính, khóa ngoại, quan hệ một–nhiều và value object vào các bảng quan hệ.
-3. Phân biệt **định danh đối tượng**, **định danh hàng trong DB**, **đẳng thức nghiệp vụ** và **vòng đời entity**.
-4. Giải thích sự khác nhau giữa đồ thị đối tượng và kết quả JOIN, cũng như hệ quả của lazy loading và N+1 queries.
-5. Hiểu phạm vi persistence context, dirty checking, flush, commit và giới hạn của cascade.
-6. Dùng transaction, ràng buộc DB và optimistic locking để bảo vệ dữ liệu khi có truy cập đồng thời.
-7. Nhận diện các vấn đề ánh xạ kiểu dữ liệu, null, inheritance, collection, migration và điều kiện truy vấn.
-8. Quyết định khi nào ORM phù hợp, khi nào cần truy vấn/projection chuyên biệt hoặc JDBC/SQL rõ ràng.
+1. Explain *object–relational impedance mismatch* — the gap between the object model and the relational model.
+2. Map entities, primary keys, foreign keys, one-to-many relationships, and value objects onto relational tables.
+3. Distinguish **object identity**, **database row identity**, **business equality**, and **entity lifecycle**.
+4. Explain the difference between object graphs and JOIN results, as well as the consequences of lazy loading and N+1 queries.
+5. Understand the scope of a persistence context, dirty checking, flush, commit, and cascade boundaries.
+6. Use transactions, DB constraints, and optimistic locking to protect data under concurrent access.
+7. Recognize issues in mapping data types, nulls, inheritance, collections, migrations, and query predicates.
+8. Decide when an ORM fits versus when specialized queries/projections or explicit JDBC/SQL are needed.
 
-## 2. Vì sao hai mô hình không khớp hoàn toàn?
+## 2. Why Do the Two Models Not Align Perfectly?
 
-### 2.1. Mô hình đối tượng Java
+### 2.1. The Java Object Model
 
-Trong Java, có thể biểu diễn đơn hàng như một tập đối tượng có tham chiếu qua lại:
+In Java, an order can be modeled as a graph of objects referencing one another:
 
 ~~~text
 PurchaseOrder object
@@ -44,17 +44,17 @@ OrderItem object
   order: PurchaseOrder object
 ~~~
 
-Trong bộ nhớ:
+In memory:
 
-- Một đối tượng có **identity theo tham chiếu**, ví dụ phép so sánh `a == b`.
-- Đồ thị tham chiếu có thể chứa vòng: `order.items[0].order == order`.
-- Collection có thể là `List`, `Set` hoặc `Map`, với quy tắc thứ tự/trùng lặp khác nhau.
-- Phương thức đối tượng có thể bảo vệ bất biến và che giấu trạng thái bên trong.
-- Đối tượng có thể được tạo bằng `new` mà chưa tồn tại trong database.
+- An object has **reference identity**, such as `a == b`.
+- Reference graphs can contain cycles: `order.items[0].order == order`.
+- Collections can be `List`, `Set`, or `Map`, with distinct ordering and uniqueness semantics.
+- Object methods can enforce invariants and encapsulate internal state.
+- An object can be instantiated with `new` before existing in the database.
 
-### 2.2. Mô hình quan hệ
+### 2.2. The Relational Model
 
-Với database quan hệ, dữ liệu thường được lưu như:
+In a relational database, data is typically stored as:
 
 ~~~text
 customers
@@ -79,30 +79,30 @@ order_items
 +-----+----------+---------+----------+------------+
 ~~~
 
-Quan hệ giữa các hàng không phải tham chiếu đối tượng: `purchase_orders.customer_id` chứa **giá trị khóa ngoại** trỏ đến `customers.id`; `order_items.order_id` trỏ đến `purchase_orders.id`. Muốn truy vấn thông tin từ nhiều bảng có thể cần `JOIN` hoặc nhiều câu `SELECT`.
+Links between rows are not object pointers: `purchase_orders.customer_id` holds a **foreign key value** pointing to `customers.id`; `order_items.order_id` points to `purchase_orders.id`. Retrieving combined information across tables may require `JOIN`s or multiple `SELECT` statements.
 
-Bảng so sánh:
+Comparison table:
 
-| Đặc tính | Đối tượng Java | Database quan hệ |
+| Characteristic | Java Objects | Relational Database |
 |---|---|---|
-| Định danh | Tham chiếu đối tượng, hoặc ID miền | Giá trị khóa chính/khóa duy nhất |
-| Quan hệ | Tham chiếu và collection | Khóa ngoại, JOIN, bảng nối |
-| Đơn vị thao tác | Đối tượng và phương thức | Hàng/bộ hàng, SQL statement |
-| Vòng đời | Tạo bằng `new`, GC, thay đổi trạng thái | `INSERT`, `UPDATE`, `DELETE`, transaction |
-| Tính duy nhất | Logic ứng dụng, `equals/hashCode` | `PRIMARY KEY`, `UNIQUE` |
-| Giá trị thiếu | `null`, `Optional`, trạng thái trong domain | `NULL` và logic ba giá trị trong SQL |
-| Kế thừa | Class/interface, polymorphism | Không có inheritance như Java; cần chiến lược bảng |
-| Tải dữ liệu | Theo tham chiếu đã có trong memory | Truy vấn SQL, network I/O, bộ nhớ đệm |
-| Đồng thời | Nhiều thread và object trong JVM | Nhiều transaction/connection, khóa và MVCC |
-| Truy vấn | Traversal qua object graph | Lọc, JOIN, tổng hợp, sort trên tập hàng |
+| Identity | Object reference, or domain ID | Primary key / unique key value |
+| Relationships | References and collections | Foreign keys, JOINs, join tables |
+| Unit of operation | Objects and methods | Rows/row sets, SQL statements |
+| Lifecycle | Created via `new`, GC, state mutation | `INSERT`, `UPDATE`, `DELETE`, transactions |
+| Uniqueness | App logic, `equals/hashCode` | `PRIMARY KEY`, `UNIQUE` |
+| Missing values | `null`, `Optional`, domain states | `NULL` and SQL three-valued logic |
+| Inheritance | Classes/interfaces, polymorphism | No native Java-like inheritance; needs table strategies |
+| Data loading | Traversing references already in memory | SQL queries, network I/O, caches |
+| Concurrency | Multiple threads and objects in JVM | Multiple transactions/connections, locks, and MVCC |
+| Querying | Traversal across an object graph | Filtering, JOIN, aggregation, sorting over row sets |
 
-**Impedance mismatch** chính là khoảng cách giữa những giả định tự nhiên ở hai cột. ORM hỗ trợ ánh xạ nhưng người thiết kế phải quyết định ngữ nghĩa nào cần giữ và chi phí nào có thể chấp nhận.
+**Impedance mismatch** is the gap between the natural assumptions in these two columns. ORMs assist with mapping, yet the designer must decide which semantics to preserve and which costs are acceptable.
 
-## 3. Ví dụ tự chứa: một đơn hàng qua bảng và entity
+## 3. Self-Contained Example: An Order Across Tables and Entities
 
-### 3.1. Thiết kế schema trước
+### 3.1. Design the Schema First
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE customers (
@@ -134,17 +134,17 @@ CREATE INDEX idx_order_items_order
     ON order_items (order_id);
 ~~~
 
-Một số đặc điểm cố ý:
+Intentional characteristics:
 
-- `PRIMARY KEY` và `FOREIGN KEY` bảo vệ định danh/tham chiếu ngay cả khi dữ liệu được ghi ngoài ORM.
-- `CHECK` và `NOT NULL` bảo vệ các quy tắc có thể biểu diễn trên một hàng.
-- `UNIQUE (order_id, sku)` quy định một đơn không có hai dòng riêng biệt cho cùng SKU; thay đổi nếu nghiệp vụ cho phép trùng.
-- Index trên khóa ngoại hỗ trợ một số JOIN và truy vấn theo cha, nhưng việc DBMS tự tạo index cho khóa ngoại phụ thuộc hệ quản trị. Trong PostgreSQL, tạo foreign key không mặc nhiên tạo index trên cột tham chiếu ở phía con.
-- `total_amount` được lưu như một giá trị tổng; ứng dụng phải giữ nó đồng bộ với các dòng hàng, hoặc thiết kế bỏ cột tổng nếu có thể tính khi đọc. Không nên chỉ dựa vào annotation để cho rằng bất biến này được DBMS bảo vệ.
+- `PRIMARY KEY` and `FOREIGN KEY` protect identity and referential integrity even when data is written outside the ORM.
+- `CHECK` and `NOT NULL` enforce single-row rules.
+- `UNIQUE (order_id, sku)` states an order cannot contain two separate lines for the same SKU; adjust if the business permits duplicates.
+- Indexes on foreign keys support JOINs and child lookups by parent, though whether a DBMS auto-creates foreign-key indexes depends on the engine. In PostgreSQL, creating a foreign key does not automatically create an index on the referencing child column.
+- `total_amount` is stored as a total value; the application must keep it synchronized with line items, or omit the total column if computed on read. Never rely solely on annotations thinking the DBMS enforces this cross-table invariant automatically.
 
-### 3.2. Biểu diễn trong Jakarta Persistence
+### 3.2. Representation in Jakarta Persistence
 
-Các đoạn Java dưới đây minh họa **một tập entity tối giản**. Dự án thật cần import, cấu hình persistence provider, repository, dependency và kiểm thử; dùng `jakarta.persistence.*` theo hệ Jakarta Persistence hiện đại.
+The Java snippets below show a **minimal set of entities**. A real project needs full imports, persistence provider configuration, repositories, dependencies, and tests; `jakarta.persistence.*` follows modern Jakarta Persistence.
 
 ~~~java
 import jakarta.persistence.*;
@@ -285,185 +285,185 @@ public class OrderItemEntity {
 }
 ~~~
 
-**Điều cần hiểu sau ví dụ:**
+**What to understand from this example:**
 
-1. `@Entity` nói đây là loại đối tượng được persistence provider quản lý; `@Table` xác định tên bảng.
-2. `@Id` là định danh persistent của entity; `@GeneratedValue(IDENTITY)` minh họa DB cấp ID theo cơ chế identity.
-3. `@ManyToOne` và `@JoinColumn` ánh xạ tham chiếu `customer` thành giá trị cột `customer_id`.
-4. `@OneToMany(mappedBy = "order")` ánh xạ collection các dòng hàng; phía `OrderItemEntity.order` là **phía sở hữu quan hệ** qua khóa ngoại.
-5. `cascade = ALL` cho phép một số thao tác persist/merge/remove từ đơn lan đến các dòng hàng, không phải mặc nhiên áp dụng tới khách hàng.
-6. `orphanRemoval = true` thể hiện chính sách xóa một dòng hàng khi nó bị loại khỏi quan hệ được quản lý; chỉ nên chọn nếu dòng hàng thực sự thuộc vòng đời của đơn.
-7. `@Version` là trường phiên bản hỗ trợ optimistic locking, **không phải khóa DB hoặc transaction manager**.
-8. `@Column` mô tả ánh xạ và có thể tham gia sinh schema, nhưng trong production các ràng buộc thật phải được tạo/duy trì bằng schema migration có kiểm soát.
-9. Phương thức `addItem` cập nhật cả collection, tham chiếu chiều ngược lại và tổng tiền; nếu bổ sung phương thức xóa/sửa dòng thì cũng phải bảo vệ tính nhất quán tương tự.
+1. `@Entity` marks a class managed by the persistence provider; `@Table` specifies the table name.
+2. `@Id` marks the persistent identifier; `@GeneratedValue(IDENTITY)` illustrates DB-assigned identity keys.
+3. `@ManyToOne` and `@JoinColumn` map the `customer` reference to column `customer_id`.
+4. `@OneToMany(mappedBy = "order")` maps the item collection; `OrderItemEntity.order` is the **owning side** holding the foreign key.
+5. `cascade = ALL` propagates persist/merge/remove operations from an order to its items, not to the customer.
+6. `orphanRemoval = true` expresses the policy to delete a line item when removed from the managed collection; choose this only when the item's lifecycle truly belongs to the order.
+7. `@Version` is a version field enabling optimistic locking, **not a DB lock or transaction manager**.
+8. `@Column` describes mapping and can guide schema generation, yet in production real constraints must be created/maintained via controlled schema migrations.
+9. `addItem` updates the collection, back-reference, and total amount together; if item edit/remove methods are added, they must maintain that consistency too.
 
-Ví dụ minh họa một lựa chọn thiết kế, không phải cấu trúc duy nhất hợp lệ. Với hệ thống lớn có thể tách domain model khỏi persistence entity để tránh đưa annotation và lifecycle ORM vào miền nghiệp vụ.
+This illustrates one design choice, not the only valid structure. Large systems may separate domain models from persistence entities to keep ORM annotations and lifecycles out of the business domain.
 
-## 4. Danh tính: `==`, `equals()` và khóa chính không đồng nghĩa
+## 4. Identity: `==`, `equals()`, and Primary Keys Are Not Synonyms
 
-Một trong những khác biệt dễ gây lỗi nhất là **identity**.
+One of the most error-prone differences is **identity**.
 
-### 4.1. Định danh của đối tượng trong bộ nhớ
+### 4.1. In-Memory Object Identity
 
-Trong Java:
+In Java:
 
 ~~~java
 CustomerEntity a = new CustomerEntity("Minh");
 CustomerEntity b = new CustomerEntity("Minh");
 
-System.out.println(a == b); // false: hai instance khác nhau
+System.out.println(a == b); // false: two distinct instances
 ~~~
 
-Hai object có nội dung giống nhau nhưng là hai tham chiếu khác nhau. Nếu không override `equals()`, phép bằng về object thông thường cũng không xem chúng là cùng entity.
+Two objects have identical content yet distinct references. Without overriding `equals()`, standard object equality also treats them as unequal.
 
-### 4.2. Định danh trong database
+### 4.2. Database Identity
 
-Trong mô hình quan hệ, `customers.id = 7` xác định một hàng. Trong **một persistence context**, JPA quản lý identity map cho một loại entity và ID nhất định: tải lại cùng entity thường được trả về cùng instance được quản lý trong phạm vi đó.
+In the relational model, `customers.id = 7` identifies a row. Within **one persistence context**, JPA maintains an identity map per entity type and ID: reloading the same entity normally returns the same managed instance within that scope.
 
-Nhưng ở **hai persistence context khác nhau**:
+Across **two different persistence contexts**:
 
 ~~~text
 Context A: CustomerEntity(id=7) -> Java object A
 Context B: CustomerEntity(id=7) -> Java object B
 
-Cùng hàng DB; có thể là hai instance Java khác nhau.
+Same DB row; can be two different Java instances.
 ~~~
 
-Vì vậy `a == b` không đáng tin để so sánh entity đến từ những session/transaction khác nhau.
+Hence `a == b` is unreliable when comparing entities from different sessions/transactions.
 
-### 4.3. Bẫy `equals()` và `hashCode()` với ID sinh tự động
+### 4.3. `equals()` and `hashCode()` Pitfalls with Generated IDs
 
-Entity mới chưa persist có thể có `id == null`. Sau khi insert, DB cấp ID. Nếu `hashCode()` phụ thuộc trực tiếp vào ID, mã băm của object có thể thay đổi trong lúc object đang nằm trong `HashSet`/`HashMap`, làm hỏng khả năng tìm kiếm theo khóa.
+A newly constructed unpersisted entity may have `id == null`. After insert, the DB assigns an ID. If `hashCode()` depends directly on the ID, the object's hash code changes while sitting in a `HashSet`/`HashMap`, breaking key lookup.
 
-Những lựa chọn phổ biến có đánh đổi:
+Common choices and trade-offs:
 
-- Dùng **business key bất biến và thật sự duy nhất** để định nghĩa đẳng thức nếu miền có khóa như vậy.
-- Dùng ID persistent với cách xử lý đối tượng mới và hash code nhất quán, được kiểm chứng với proxy và vòng đời entity.
-- Không override `equals/hashCode` cho những entity mà ứng dụng không cần đẳng thức xuyên persistence context; sử dụng ID tại ranh giới service/DTO.
+- Use a **truly unique, immutable business key** to define equality when the domain has one.
+- Use persistent ID equality with careful handling for unpersisted instances and consistent hash codes, verified against provider proxies and lifecycles.
+- Avoid overriding `equals/hashCode` on entities that never require equality across persistence contexts; compare by ID at service/DTO boundaries.
 
-Không nên copy một công thức `equals/hashCode` dùng cho mọi entity. Cần xét **ID được gán lúc nào**, proxy của provider, kế thừa, collection sử dụng và ngữ nghĩa miền.
+Never copy-paste one `equals/hashCode` recipe blindly for every entity. Consider **when IDs are assigned**, provider proxies, inheritance, collection usage, and domain semantics.
 
-## 5. Quan hệ: tham chiếu và collection khác khóa ngoại và JOIN
+## 5. Relationships: References and Collections vs. Foreign Keys and JOINs
 
-### 5.1. Khóa ngoại quyết định quan hệ persistent
+### 5.1. Foreign Keys Define Persistent Relationships
 
-Trong ví dụ, DB lưu `order_items.order_id`. Phía `OrderItemEntity.order` sở hữu phép ánh xạ khóa ngoại. `PurchaseOrderEntity.items` là mặt nhìn ngược được khai báo bằng `mappedBy`.
+In the example, the DB stores `order_items.order_id`. `OrderItemEntity.order` is the owning side of the foreign key mapping. `PurchaseOrderEntity.items` is the inverse view declared with `mappedBy`.
 
-Khi quan hệ hai chiều được duy trì trong bộ nhớ, hai phía phải thống nhất:
+When maintaining a bidirectional association in memory, both sides must stay aligned:
 
 ~~~java
-// Phương thức addItem trong PurchaseOrderEntity:
+// addItem method in PurchaseOrderEntity:
 OrderItemEntity item =
     new OrderItemEntity(this, sku, quantity, unitPrice);
 items.add(item);
 ~~~
 
-Nếu chỉ thêm một đối tượng vào collection nhưng phía giữ khóa ngoại không được thiết lập, trạng thái memory có thể không đúng với trạng thái sẽ được ghi. Thiết kế helper method ở aggregate root giúp ngăn lỗi này.
+Adding an item to the collection without setting the foreign-key owner leaves in-memory state inconsistent with what gets persisted. Helper methods on the aggregate root prevent this bug.
 
-**Quan hệ hai chiều không phải bắt buộc.** Nếu ứng dụng chỉ đi từ item về order, một quan hệ một chiều có thể đơn giản và ít trạng thái phải đồng bộ hơn.
+**Bidirectional relationships are not mandatory.** If the app only navigates from item to order, a unidirectional mapping is simpler and has less state to keep synchronized.
 
-### 5.2. `List` có bắt buộc lưu thứ tự không?
+### 5.2. Does `List` Guarantee Stored Order?
 
-Một `List<OrderItemEntity>` trong Java có thứ tự quan sát được; bảng SQL **không có thứ tự dòng mặc định** khi truy vấn không có `ORDER BY`. Trong ORM:
+A Java `List<OrderItemEntity>` has an observable element order; a SQL table has **no default row order** when queried without `ORDER BY`. In an ORM:
 
-- `@OrderBy` thường yêu cầu sắp xếp khi tải collection theo thuộc tính của entity.
-- `@OrderColumn` có thể ánh xạ **vị trí** của phần tử vào một cột riêng để duy trì thứ tự danh sách.
-- Không khai báo chiến lược thứ tự phù hợp thì không nên dựa vào thứ tự hàng khi đọc từ DB.
+- `@OrderBy` typically requests sorting by an entity attribute when loading the collection.
+- `@OrderColumn` can map an element's **index** to a dedicated column to persist list order.
+- Without an explicit ordering strategy, never rely on DB row order on read.
 
-Nếu thứ tự là yêu cầu nghiệp vụ (ví dụ vị trí dòng trên hóa đơn), hãy biểu diễn nó bằng cột rõ ràng và ràng buộc/điều kiện truy vấn phù hợp, thay vì mong DB trả thứ tự insert.
+If ordering is a business requirement (e.g., line position on an invoice), model it with an explicit column and appropriate constraints/queries rather than expecting the DB to preserve insert order.
 
-### 5.3. Quan hệ nhiều–nhiều có thể cần bảng liên kết thành entity
+### 5.3. Many-to-Many May Need the Join Table as an Entity
 
-Quan hệ `Student ↔ Course` có thể biểu diễn bằng bảng nối `enrollments(student_id, course_id)`. Nhưng nếu quan hệ có thêm `enrolled_at`, `grade`, `status`, nó không còn chỉ là một liên kết vô danh.
+A `Student ↔ Course` relationship can be modeled with a join table `enrollments(student_id, course_id)`. Once the relationship gains `enrolled_at`, `grade`, or `status`, however, it is no longer an anonymous link.
 
-Khi bảng nối có **dữ liệu/nghiệp vụ riêng**, thường nên mô hình thành entity `Enrollment` với khóa và thuộc tính rõ ràng, thay vì dùng `@ManyToMany` thuần rồi khó truy cập thuộc tính quan hệ.
+When a join table carries **its own data or domain logic**, model it as an `Enrollment` entity with explicit keys and fields instead of struggling with plain `@ManyToMany`.
 
-Một điểm nữa: **cascade remove** theo nhiều–nhiều phải được xem rất cẩn thận. Xóa một enrollment không có nghĩa xóa luôn một course mà các student khác đang tham gia.
+Also: examine **cascade remove** on many-to-many carefully. Deleting an enrollment must not delete a course still attended by other students.
 
-### 5.4. Aggregate và quyền sở hữu vòng đời
+### 5.4. Aggregates and Lifecycle Ownership
 
-Không phải mọi entity có foreign key đều nên bị xóa theo cascade. Trong ví dụ:
+Not every entity linked by a foreign key should be deleted by cascade. In our example:
 
-- `OrderItem` thường có vòng đời phụ thuộc `PurchaseOrder` nên cascade và orphan removal có thể phù hợp.
-- `Customer` tồn tại độc lập với đơn nên **không** nên xóa customer chỉ vì xóa một order.
+- `OrderItem` has a lifecycle dependent on `PurchaseOrder`, making cascade and orphan removal reasonable.
+- `Customer` exists independently of orders and must **not** be deleted when an order is deleted.
 
-Ranh giới aggregate theo Domain-Driven Design là quyết định của miền nghiệp vụ; nó **không đồng nhất tự động** với bảng, foreign key hoặc annotation cascade. ORM chỉ thực thi quy tắc ánh xạ đã khai báo, không tự biết vòng đời nghiệp vụ của đối tượng.
+Aggregate boundaries in Domain-Driven Design are a domain decision; they do **not automatically equate** to tables, foreign keys, or cascade annotations. The ORM merely executes declared mapping rules without knowing business ownership semantics.
 
-## 6. Vòng đời entity và persistence context
+## 6. Entity Lifecycle and Persistence Context
 
-ORM có một tầng trạng thái không hiện diện trực tiếp trong schema: **entity lifecycle**.
+ORMs introduce a state layer not directly visible in the table schema: the **entity lifecycle**.
 
-| Trạng thái (JPA) | Ý nghĩa | Hệ quả |
+| State (JPA) | Meaning | Consequence |
 |---|---|---|
-| **New / transient** | Tạo bằng `new`, chưa được persistence context quản lý | Chưa có bản ghi DB tương ứng từ lần tạo này |
-| **Managed** | Đang được `EntityManager` quản lý | Thay đổi thuộc tính persistent có thể được phát hiện và đồng bộ |
-| **Detached** | Trước đó được quản lý nhưng đã rời context | Sửa object không tự ghi vào DB |
-| **Removed** | Entity được đánh dấu xóa trong context | `DELETE` có thể được phát ra khi flush theo quy tắc provider |
+| **New / transient** | Created via `new`, not managed by a persistence context | No corresponding DB row yet from this instantiation |
+| **Managed** | Managed by an `EntityManager` | Changes to persistent attributes can be detected and synchronized |
+| **Detached** | Previously managed, now outside the context | Mutating the object does not write to the DB |
+| **Removed** | Marked for deletion in the context | `DELETE` may be emitted at flush per provider rules |
 
-Ví dụ:
+Example:
 
 ~~~java
 PurchaseOrderEntity order = new PurchaseOrderEntity(customer);
-// Mới tạo; chưa là managed entity.
+// Newly created; not yet a managed entity.
 
 entityManager.persist(order);
-// Entity được quản lý; INSERT có thể chưa xảy ra ngay.
+// Entity is managed; INSERT may not run immediately.
 
 entityManager.flush();
-// Đồng bộ những thay đổi cần thiết xuống DB qua SQL.
-// Chưa đồng nghĩa với COMMIT.
+// Synchronizes needed changes to the DB via SQL.
+// Not synonymous with COMMIT.
 ~~~
 
-### 6.1. Dirty checking
+### 6.1. Dirty Checking
 
-Khi một entity đang **managed** được sửa:
+When a **managed** entity is mutated:
 
 ~~~java
 PurchaseOrderEntity order =
     entityManager.find(PurchaseOrderEntity.class, orderId);
 
-// Ví dụ một phương thức miền thay đổi trạng thái:
+// Example domain method mutating state:
 order.confirm();
 ~~~
 
-persistence provider có thể theo dõi thay đổi (*dirty checking*) và phát `UPDATE` khi flush, thay vì yêu cầu gọi `repository.update` cho mọi field. Phương thức `confirm()` chỉ là ví dụ API miền; muốn chạy thực tế phải được định nghĩa trong entity.
+the persistence provider can track changes (*dirty checking*) and emit `UPDATE` at flush instead of forcing explicit `repository.update` calls for every field. `confirm()` is just an example domain method; real code must define it on the entity.
 
-**Không suy ra rằng câu `UPDATE` được gửi ngay khi setter chạy.** Thời điểm flush phụ thuộc flush mode, provider, câu truy vấn tiếp theo và ranh giới transaction.
+**Do not assume the `UPDATE` runs immediately when a setter runs.** Flush timing depends on flush mode, provider, subsequent queries, and transaction boundaries.
 
-### 6.2. Flush không phải commit
+### 6.2. Flush Is Not Commit
 
-Phân biệt:
+Distinguish clearly:
 
-- **Flush:** provider đồng bộ thay đổi trong persistence context với database bằng các thao tác SQL cần thiết.
-- **Commit:** transaction hoàn tất, các thay đổi được chấp nhận bền vững theo hợp đồng giao dịch của DBMS.
+- **Flush:** the provider syncs persistence context changes to the database via SQL statements.
+- **Commit:** the transaction finishes and changes become durably accepted per the DBMS transaction contract.
 
 ~~~text
 BEGIN transaction
   entityManager.persist(order)
-  entityManager.flush()       -> SQL INSERT có thể đã chạy
-  xảy ra lỗi nghiệp vụ
-ROLLBACK                      -> INSERT bị rollback
+  entityManager.flush()       -> SQL INSERT may already have run
+  business error occurs
+ROLLBACK                      -> INSERT is rolled back
 ~~~
 
-Vì vậy việc thấy SQL trong log **không chứng minh** nghiệp vụ đã commit. Ngược lại, vi phạm unique/foreign key có thể chỉ được DB báo tại flush hoặc commit, không nhất thiết ngay tại dòng mã `persist()`.
+Seeing SQL in logs therefore **does not prove** the business operation committed. Conversely, unique or foreign-key violations may surface only at flush or commit, not on the line calling `persist()`.
 
-### 6.3. Detached và `merge()`
+### 6.3. Detached Entities and `merge()`
 
-Một entity được tải trong transaction trước, sau đó mang ra khỏi persistence context, là một object **detached**. Sửa nó không tự được lưu.
+An entity loaded in an earlier transaction and carried outside its persistence context is **detached**. Editing it does not automatically persist.
 
-`EntityManager.merge(detached)` tạo hoặc tìm một **instance managed** tương ứng rồi sao chép trạng thái có thể merge theo quy tắc JPA; **giá trị trả về** là instance managed, còn object truyền vào vẫn không tự biến thành managed.
+`EntityManager.merge(detached)` finds or creates a corresponding **managed instance** and copies mergeable state per JPA rules; the **return value** is the managed instance, whereas the passed-in object remains detached.
 
-Đây là nguồn lỗi phổ biến khi ứng dụng sửa entity ở ngoài transaction rồi merge dữ liệu cũ, vô tình ghi đè thay đổi đồng thời. Cần thiết kế API cập nhật có ngữ nghĩa rõ ràng, optimistic locking và kiểm tra trường nào thực sự được phép sửa.
+This is a common source of bugs when applications edit an entity outside a transaction and merge stale state, silently overwriting concurrent updates. Design explicit update APIs, optimistic locking, and field-level edit permissions.
 
-### 6.4. Persistence context khác database transaction
+### 6.4. Persistence Context vs. Database Transaction
 
-Một persistence context quản lý identity map và tập entity; một transaction quản lý atomicity/consistency với DBMS. Trong các mô hình transaction-scoped thường gặp, hai phạm vi có quan hệ gần nhau nhưng **không phải cùng một khái niệm**.
+A persistence context manages an identity map and entity set; a transaction manages atomicity/consistency with the DBMS. In common transaction-scoped models, the two scopes closely align yet **are not identical concepts**.
 
-Không giữ một `EntityManager` không an toàn luồng rồi chia sẻ cho nhiều request. `EntityManagerFactory` được thiết kế dùng chung, còn `EntityManager` cần theo vòng đời và mô hình đồng thời do framework/container quản lý.
+Never keep a non-thread-safe `EntityManager` and share it across requests. `EntityManagerFactory` is designed to be shared, whereas `EntityManager` must follow the lifecycle and concurrency model managed by the framework/container.
 
-## 7. Lazy loading, eager loading và vấn đề N+1
+## 7. Lazy Loading, Eager Loading, and the N+1 Problem
 
-Với mô hình đối tượng, code có thể truy cập:
+In an object model, code can navigate:
 
 ~~~java
 for (PurchaseOrderEntity order : orders) {
@@ -471,34 +471,34 @@ for (PurchaseOrderEntity order : orders) {
 }
 ~~~
 
-Nhưng `order.getCustomer()` không nhất thiết chỉ là một truy cập bộ nhớ. Nếu thuộc tính chưa được tải, provider có thể phải gửi SQL bổ sung.
+However, `order.getCustomer()` is not necessarily just an in-memory pointer dereference. If the association is unloaded, the provider may issue an extra SQL query.
 
-### 7.1. Ví dụ N+1
+### 7.1. N+1 Example
 
-Giả sử service tải 100 đơn bằng một câu SQL; sau đó vòng lặp cần tên khách hàng của từng đơn.
+Suppose a service loads 100 orders in one SQL query, then loops to print each order's customer name.
 
 ~~~text
 1 query:  SELECT ... FROM purchase_orders
-N query: SELECT ... FROM customers WHERE id = ?
+N queries: SELECT ... FROM customers WHERE id = ?
 
-Tổng có thể gần 101 query cho 100 đơn.
+Total can approach 101 queries for 100 orders.
 ~~~
 
-Nếu nhiều đơn cùng trỏ tới một customer, first-level cache có thể giúp giảm số query; vì vậy con số là minh họa về dạng vấn đề, không phải số query bắt buộc.
+If many orders share one customer, the first-level cache can reduce query counts; thus the number illustrates the pattern rather than a mandatory count.
 
-N+1 thường làm tăng lượt đi mạng, thời gian phản hồi và tải DB. Chỉ nhìn một method Java hoặc tổng số entity trong bộ nhớ không đủ để phát hiện; cần đo **SQL thực tế**.
+N+1 typically inflates network round trips, latency, and DB load. Inspecting a Java method or entity count in memory cannot expose it; measure **actual SQL queries**.
 
-### 7.2. Kiểm soát fetch theo use case
+### 7.2. Controlling Fetch Strategy by Use Case
 
-Các phương án tùy nhu cầu:
+Options depending on need:
 
-- **Fetch join** khi cần tải một đối tượng và quan hệ liên quan trong một truy vấn.
-- **Entity graph** để yêu cầu provider tải các quan hệ cụ thể theo một phương án truy cập.
-- **DTO projection** khi API chỉ cần vài trường, tránh vật thể hóa toàn bộ entity graph.
-- **Batch fetching** khi provider hỗ trợ gom nhiều lần tải quan hệ vào ít query hơn.
-- **Query chuyên biệt** bằng SQL/JPQL/DSL nếu báo cáo cần tổng hợp hoặc nhiều JOIN tối ưu.
+- **Fetch join** to load an entity and related associations in a single query.
+- **Entity graph** to ask the provider to load specific associations for a given access path.
+- **DTO projection** when an API needs only a few fields, avoiding materializing full entity graphs.
+- **Batch fetching** when the provider supports grouping multiple association loads into fewer queries.
+- **Dedicated queries** via SQL/JPQL/DSL when reports need aggregations or tuned JOINs.
 
-Ví dụ JPQL để lấy một đơn với dòng hàng:
+JPQL example fetching an order with its line items:
 
 ~~~java
 PurchaseOrderEntity order = entityManager.createQuery(
@@ -513,39 +513,39 @@ PurchaseOrderEntity order = entityManager.createQuery(
  .getSingleResult();
 ~~~
 
-Ở đây `fetch join` tải `items` cùng truy vấn; `distinct` thể hiện ý định không lặp entity cha ở kết quả JPQL. Hành vi loại trùng, SQL phát ra và số hàng nhận về phụ thuộc provider/phiên bản; phải quan sát SQL thật.
+Here `fetch join` loads `items` in the same query; `distinct` expresses the intent not to duplicate the parent entity in JPQL results. Deduplication behavior, emitted SQL, and returned row counts depend on provider/version; inspect real SQL.
 
-### 7.3. Fetch join collection và pagination
+### 7.3. Collection Fetch Join and Pagination
 
-Một đơn có nhiều item sẽ xuất hiện ở **nhiều dòng kết quả SQL** sau JOIN. Nếu áp dụng `LIMIT/OFFSET` trực tiếp trên những dòng đó, database có thể cắt ngang collection hoặc số lượng đơn thực tế không đúng.
+An order with multiple items spans **multiple SQL result rows** after a JOIN. Applying `LIMIT/OFFSET` directly to those joined rows can truncate a collection or return the wrong number of parent orders.
 
-Vì vậy **phân trang danh sách entity cha kèm fetch join collection** cần đặc biệt thận trọng. Một chiến lược phổ biến:
+Thus **paginating parent entities alongside collection fetch joins** requires extra care. A common strategy:
 
-1. Truy vấn một trang **ID đơn hàng** theo điều kiện và thứ tự xác định.
-2. Tải chi tiết cho tập ID ấy bằng truy vấn khác với fetch cần thiết.
-3. Khôi phục thứ tự của trang theo kết quả ở bước một.
+1. Query a page of **order IDs** with the required filter and deterministic sort.
+2. Load details for that ID set in a second query with the needed fetches.
+3. Re-establish page order matching step one's results.
 
-Provider có thể phát cảnh báo hoặc chọn phân trang trong bộ nhớ ở một số tình huống; không dựa vào hành vi này như tối ưu mặc định.
+Providers may warn or fall back to in-memory pagination in some situations; never rely on that behavior as a default optimization.
 
-### 7.4. Lazy loading ngoài persistence context
+### 7.4. Lazy Loading Outside the Persistence Context
 
-Ví dụ một controller nhận entity rồi truy cập `order.getItems()` sau khi transaction/persistence context đã đóng. Nếu collection chưa được khởi tạo, provider có thể báo lỗi lazy initialization.
+Suppose a controller receives an entity and accesses `order.getItems()` after the transaction/persistence context has closed. If the collection is uninitialized, the provider may throw a lazy initialization exception.
 
-Giải pháp thường bền vững hơn:
+More sustainable approaches:
 
-- Xây DTO của response **trong application service/transaction hợp lệ**.
-- Tải trước đúng những quan hệ cần dùng bằng query/projection/entity graph.
-- Không phụ thuộc vào việc giữ persistence context mở xuyên tới tầng HTTP view chỉ để lazy loading hoạt động.
+- Build response DTOs **inside a valid application service/transaction**.
+- Preload only needed associations via queries, projections, or entity graphs.
+- Avoid keeping the persistence context open through the HTTP view layer solely to make lazy loading work.
 
-Một số ứng dụng bật cơ chế *Open Session in View*, nhưng cách này có thể che các truy vấn N+1 tại view/controller và kéo dài phụ thuộc persistence ra ngoài ranh giới nghiệp vụ. Nếu dùng, phải hiểu rõ đánh đổi.
+Some applications enable *Open Session in View*, which can mask N+1 queries in views/controllers and stretch persistence coupling past business boundaries. If used, understand its trade-offs clearly.
 
-## 8. Ánh xạ kiểu dữ liệu: không chỉ là chọn class tương ứng
+## 8. Data Type Mapping: More Than Picking a Matching Class
 
-Các kiểu ở Java và DBMS không đồng nhất một–một.
+Java types and DBMS types do not map one-to-one without subtleties.
 
-### 8.1. Tiền: `BigDecimal` và `NUMERIC`
+### 8.1. Money: `BigDecimal` and `NUMERIC`
 
-Java `double` là số dấu phẩy động nhị phân, không đại diện chính xác nhiều phân số thập phân như `0.1`. Với tiền, thường dùng `BigDecimal` và `NUMERIC(p, s)`/`DECIMAL(p, s)`.
+Java `double` is binary floating-point and cannot represent decimal fractions like `0.1` exactly. For monetary values, use `BigDecimal` paired with `NUMERIC(p, s)`/`DECIMAL(p, s)`.
 
 ~~~java
 BigDecimal price = new BigDecimal("125.00");
@@ -553,38 +553,38 @@ BigDecimal quantity = BigDecimal.valueOf(2);
 BigDecimal total = price.multiply(quantity);
 ~~~
 
-Tránh `new BigDecimal(0.1)` nếu muốn biểu diễn chính xác chuỗi thập phân `0.1`. Đồng thời phải quy định rõ **currency, scale, rounding** và các giới hạn cột. `BigDecimal.equals` xét cả scale (`1.0` không equals `1.00`), còn `compareTo` so sánh giá trị số; cần chọn theo ngữ nghĩa.
+Avoid `new BigDecimal(0.1)` when exact decimal `0.1` is intended. Also define **currency, scale, rounding**, and column precision explicitly. `BigDecimal.equals` compares scale as well (`1.0` does not equal `1.00`), whereas `compareTo` compares numerical value; pick according to semantics.
 
-### 8.2. Thời gian và múi giờ
+### 8.2. Time and Timezones
 
-Java có `LocalDate`, `LocalDateTime`, `Instant`, `OffsetDateTime` và các kiểu khác. Database có `DATE`, `TIMESTAMP`, `TIMESTAMP WITH TIME ZONE` hoặc các ngữ nghĩa tương tự không hoàn toàn giống nhau giữa DBMS.
+Java provides `LocalDate`, `LocalDateTime`, `Instant`, `OffsetDateTime`, and more. Databases offer `DATE`, `TIMESTAMP`, `TIMESTAMP WITH TIME ZONE`, or similar types whose exact semantics vary across DBMSs.
 
-Ví dụ:
+Examples:
 
-- **Ngày sinh** thường là `LocalDate` và cột `DATE`, không cần thời điểm UTC.
-- **Thời điểm tạo đơn** nên có ngữ nghĩa thời điểm tuyệt đối; `Instant` có thể phù hợp nếu provider/driver và DBMS ánh xạ đúng.
-- **Giờ hẹn tại địa phương** có thể cần thêm timezone ID và quy tắc DST, không chỉ một `Instant`.
+- **Date of birth** is typically `LocalDate` and `DATE`, needing no UTC instant.
+- **Order creation timestamp** needs point-in-time semantics; `Instant` fits well if provider/driver/DBMS map it properly.
+- **Local appointment time** may require a timezone ID and DST rules, not just an `Instant`.
 
-Với PostgreSQL, `timestamptz` lưu giá trị theo nghĩa thời điểm chứ không giữ nguyên timezone name do caller gửi. Hãy quy định timezone ở API và DB, kiểm tra mapping của driver/provider, đặc biệt khi đổi DBMS.
+In PostgreSQL, `timestamptz` stores an instant in time rather than preserving the caller's original timezone name. Standardize timezone handling across API and DB, and verify driver/provider mappings, especially when switching DBMSs.
 
-### 8.3. `NULL`, kiểu nguyên thủy và `Optional`
+### 8.3. `NULL`, Primitives, and `Optional`
 
-Cột SQL `NULL` biểu thị không có giá trị theo ngữ nghĩa ba giá trị; `WHERE col = NULL` không hoạt động như phép bằng Java mà thường cần `IS NULL`.
+SQL `NULL` represents missing/unknown values under three-valued logic; `WHERE col = NULL` does not work like Java equality and requires `IS NULL`.
 
-Trong Java:
+In Java:
 
-- `int`/`long` không biểu diễn được null; `Integer`/`Long` có thể.
-- `@Column(nullable = false)` diễn tả yêu cầu ánh xạ/schema nhưng không thay thế ràng buộc `NOT NULL` thực tế trên DB.
-- `Optional<T>` hữu ích ở API/service khi biểu diễn kết quả có thể không tồn tại; không mặc định mọi provider hỗ trợ `Optional` như persistent field theo cùng cách.
-- Giá trị rỗng và `NULL` khác nhau, cần quyết định rõ ở miền nghiệp vụ.
+- `int`/`long` cannot represent null; `Integer`/`Long` can.
+- `@Column(nullable = false)` expresses mapping/schema intent, yet does not replace an actual `NOT NULL` constraint in the DB.
+- `Optional<T>` is useful at API/service boundaries for potentially absent results; never assume every provider supports `Optional` as a persistent field identically.
+- Empty strings and `NULL` differ; define semantics clearly in the domain.
 
-### 8.4. Enum, JSON và value object
+### 8.4. Enums, JSON, and Value Objects
 
-`@Enumerated(EnumType.STRING)` giúp lưu tên enum dễ đọc hơn ordinal. Tuy nhiên, **đổi tên hằng enum** có thể khiến dữ liệu cũ không còn ánh xạ được; phải lên kế hoạch migration hoặc dùng mã trạng thái ổn định được chuyển đổi có chủ đích.
+`@Enumerated(EnumType.STRING)` stores readable enum names rather than ordinals. Still, **renaming an enum constant** can break mapping of existing rows; plan migrations or map stable explicit codes deliberately.
 
-Nếu dùng `EnumType.ORDINAL`, thay đổi thứ tự khai báo enum có thể khiến dữ liệu cũ mang nghĩa sai. Đây là lý do cần rất cẩn thận với lưu enum bằng chỉ số.
+With `EnumType.ORDINAL`, reordering enum declarations silently corrupts the meaning of stored rows. That is why ordinal enum storage demands extreme caution.
 
-Với *value object* như địa chỉ, có thể dùng `@Embeddable` và `@Embedded` để lưu các thuộc tính vào cột của hàng chủ:
+For *value objects* such as an address, `@Embeddable` and `@Embedded` map fields directly into columns of the owning table:
 
 ~~~java
 @Embeddable
@@ -609,13 +609,13 @@ public class AddressValue {
 private AddressValue shippingAddress;
 ~~~
 
-Đây là minh họa cục bộ. Khi một entity có hai địa chỉ (giao hàng/thanh toán) cần `@AttributeOverrides` hoặc thiết kế ánh xạ khác để tránh xung đột tên cột.
+This is a local illustration. When an entity embeds two addresses (shipping/billing), `@AttributeOverrides` or another mapping design is needed to avoid column-name collisions.
 
-JSON/JSONB có thể hữu ích cho trường linh hoạt, nhưng không phải câu trả lời mặc định cho mọi mối quan hệ. Nếu thuộc tính cần query, JOIN, ràng buộc, thống kê và tiến hóa schema rõ ràng, hãy cân nhắc mô hình quan hệ bình thường trước.
+JSON/JSONB works well for flexible attributes, yet is not a blanket answer for every relationship. When attributes require querying, JOINs, constraints, analytics, and clean schema evolution, evaluate normal relational modeling first.
 
-## 9. Kế thừa Java không tương đương kế thừa bảng
+## 9. Java Inheritance Does Not Equal Table Inheritance
 
-Java cho phép:
+Java supports:
 
 ~~~text
 Payment
@@ -623,31 +623,31 @@ Payment
   |- BankTransfer
 ~~~
 
-Database quan hệ không có một cơ chế đa hình tương đương class hierarchy cho mọi hệ quản trị. ORM thường cung cấp các chiến lược:
+Relational databases lack a universal built-in class-hierarchy polymorphism model. ORMs typically provide strategies:
 
-| Chiến lược | Cách lưu khái quát | Đánh đổi |
+| Strategy | High-Level Storage | Trade-Offs |
 |---|---|---|
-| `SINGLE_TABLE` | Các subtype ở cùng một bảng, có discriminator | Truy vấn đa hình đơn giản hơn, nhưng nhiều cột chỉ dùng cho subtype và `NULL` |
-| `JOINED` | Bảng cha + bảng cho từng subtype | Chuẩn hóa hơn, nhưng query có thể cần JOIN |
-| `TABLE_PER_CLASS` | Mỗi concrete subclass có bảng riêng | Truy vấn đa hình có thể cần UNION và khó tối ưu tùy provider |
+| `SINGLE_TABLE` | All subtypes share one table with a discriminator | Simpler polymorphic queries, yet many subtype-specific columns and `NULL`s |
+| `JOINED` | Parent table + table per subtype | More normalized, yet queries often need JOINs |
+| `TABLE_PER_CLASS` | Each concrete subclass gets its own table | Polymorphic queries may require UNIONs and be harder to tune per provider |
 
-Không nên chọn chỉ vì sơ đồ class đẹp. Cần xem truy vấn chính, ràng buộc dữ liệu, khả năng migration, số subtype và tải thực tế.
+Never pick a strategy purely because a class diagram looks neat. Evaluate core queries, data constraints, migration impact, subtype count, and real traffic.
 
-Trong nhiều hệ thống, **composition hoặc enum trạng thái + value object** có thể đơn giản hơn inheritance. Nhưng nếu subtype thật sự có hành vi và bất biến khác nhau, inheritance có thể có ý nghĩa. Quyết định thuộc mô hình nghiệp vụ và truy vấn, không phải bản thân ORM.
+In many systems, **composition or a status enum + value objects** is simpler than inheritance. When subtypes genuinely differ in behavior and invariants, inheritance can make sense. Let domain needs and queries drive the choice, not the ORM itself.
 
-## 10. Transaction, dirty checking và kiểm soát đồng thời
+## 10. Transactions, Dirty Checking, and Concurrency Control
 
-### 10.1. ORM không thay thế transaction
+### 10.1. ORMs Do Not Replace Transactions
 
-Nếu service thực hiện:
+If a service runs:
 
 ~~~text
-Đọc đơn -> thay trạng thái -> cập nhật tồn kho -> ghi audit
+Read order -> change status -> update inventory -> write audit
 ~~~
 
-mà mỗi repository dùng transaction riêng, thất bại ở bước cuối vẫn có thể để lại dữ liệu commit một phần. ORM ánh xạ object thành SQL, **không xác định tự động ranh giới nguyên tử của nghiệp vụ**.
+and each repository uses a separate transaction, failure on the last step can leave partial data committed. An ORM maps objects to SQL; it **does not automatically define business atomicity boundaries**.
 
-Với Spring, thường đặt transaction ở application service:
+In Spring, transactions normally belong on the application service:
 
 ~~~java
 @Service
@@ -669,25 +669,25 @@ public class ConfirmOrderService {
             throw new IllegalStateException("Insufficient inventory");
         }
         order.confirm();
-        // Entity đang managed: provider flush các thay đổi khi thích hợp.
+        // Managed entity: provider flushes changes when appropriate.
     }
 }
 ~~~
 
-Đây là **khung thiết kế**, cần định nghĩa repository, method `confirm()` và các bất biến miền. Để các thay đổi commit/rollback cùng nhau, tất cả phải tham gia đúng một transaction manager và cùng phạm vi tài nguyên có khả năng giao dịch. Annotation không tự biến hai database hay message broker thành một transaction.
+This is a **design skeleton** requiring repository definitions, `confirm()`, and domain invariants. To commit/roll back together, all operations must join one transaction manager and compatible transactional resources. An annotation cannot span two independent databases or a message broker in one local transaction.
 
-### 10.2. Optimistic locking với `@Version`
+### 10.2. Optimistic Locking with `@Version`
 
-Hai transaction có thể tải cùng hàng `purchase_orders.id = 42` khi `version = 7`:
+Two transactions may load `purchase_orders.id = 42` at `version = 7`:
 
 ~~~text
-T1 đọc (status=CREATED, version=7)
-T2 đọc (status=CREATED, version=7)
-T1 đổi status=CONFIRMED, commit -> version thành 8
-T2 đổi status=CANCELLED, cố commit theo version=7 -> conflict
+T1 reads (status=CREATED, version=7)
+T2 reads (status=CREATED, version=7)
+T1 sets status=CONFIRMED, commits -> version becomes 8
+T2 sets status=CANCELLED, tries to commit with version=7 -> conflict
 ~~~
 
-Với `@Version`, provider thường tạo câu UPDATE có điều kiện phiên bản tương tự:
+With `@Version`, the provider typically emits a version-checked UPDATE similar to:
 
 ~~~sql
 UPDATE purchase_orders
@@ -697,27 +697,27 @@ WHERE id = 42
   AND version = 7;
 ~~~
 
-Câu SQL chỉ để **minh họa ý tưởng**; SQL thực, số lần cập nhật và thời điểm version tăng phụ thuộc provider. Nếu không có hàng nào khớp version cũ, JPA có thể ném `OptimisticLockException` hoặc framework có thể chuyển thành loại ngoại lệ tương ứng. Transaction phải được xử lý rollback; nếu nghiệp vụ cho phép, lần retry phải đọc lại dữ liệu và đánh giá lại quyết định.
+This SQL only **illustrates the concept**; exact SQL, update counts, and increment timing depend on the provider. If no row matches the old version, JPA throws `OptimisticLockException` or the framework translates it accordingly. The transaction must roll back; if business rules allow retries, re-read fresh data and re-evaluate decisions.
 
-`@Version` bảo vệ các cập nhật entity mà provider thực thi với cơ chế version phù hợp; nó **không tự giải quyết** những bất biến liên hàng hoặc mọi câu SQL update chạy bên ngoài ORM.
+`@Version` protects entity updates executed through provider version checks; it **does not automatically solve** cross-row invariants or external SQL updates running outside the ORM.
 
-### 10.3. Bulk update và native SQL cần được xem riêng
+### 10.3. Bulk Updates and Native SQL Need Separate Care
 
-JPQL bulk update/delete hoặc SQL native có thể cập nhật trực tiếp dữ liệu mà không đi qua dirty checking và vòng đời entity như khi sửa một managed entity. Persistence context có thể còn giữ đối tượng **cũ**, và bulk operation có thể không tự tăng/cân nhắc version theo cách của entity update thông thường.
+JPQL bulk updates/deletes or native SQL modify rows directly without going through dirty checking and entity lifecycles. The persistence context may still hold **stale** objects, and bulk operations may not automatically increment/check versions like standard entity updates.
 
-Sau một bulk update, có thể cần `flush` trước và `clear`/`refresh` theo đúng quy tắc của provider, cũng như thiết kế version/concurrency cho câu SQL. Không dùng `@Version` như bằng chứng rằng tất cả đường ghi ngoài ORM sẽ được kiểm soát tự động.
+Around bulk updates, you may need `flush` beforehand and `clear`/`refresh` afterward per provider rules, plus explicit version/concurrency clauses in the SQL. Never cite `@Version` as proof that non-ORM write paths are guarded automatically.
 
-### 10.4. Cascade không tạo transaction mới
+### 10.4. Cascades Do Not Create New Transactions
 
-`CascadeType.PERSIST` hoặc `ALL` quy định **lan truyền thao tác entity**. Nó không có nghĩa là mỗi child có transaction riêng và cũng không thay thế `commit/rollback`.
+`CascadeType.PERSIST` or `ALL` defines **propagation of entity operations**. It does not give each child its own transaction or replace `commit/rollback`.
 
-Ví dụ `persist(order)` cùng cascade có thể ghi các `order_items` trong **một transaction**; nếu một dòng vi phạm `UNIQUE (order_id, sku)` thì transaction có thể thất bại và các ghi trước rollback theo quy tắc DB. Cascade **không hủy bỏ ràng buộc DB**.
+For example, `persist(order)` with cascade inserts `order_items` within **one transaction**; if one line violates `UNIQUE (order_id, sku)`, the transaction fails and earlier writes roll back per DB rules. Cascade **never overrides DB constraints**.
 
-## 11. Truy vấn theo nhu cầu sử dụng, không theo hình dạng object graph
+## 11. Query by Use Case, Not by Object Graph Shape
 
-### 11.1. Entity không nhất thiết là DTO API
+### 11.1. Entities Are Not Always API DTOs
 
-Nếu màn hình chỉ cần ID đơn, tên khách hàng và tổng tiền, tải cả entity đơn và tất cả collection có thể lãng phí. Có thể dùng DTO projection:
+If a screen only needs order ID, customer name, and total amount, loading the full order entity and all collections can be wasteful. Use DTO projections:
 
 ~~~java
 public record OrderSummary(
@@ -742,165 +742,165 @@ List<OrderSummary> summaries = entityManager.createQuery(
  .getResultList();
 ~~~
 
-Tên package `com.example.OrderSummary` chỉ mang tính minh họa; JPQL constructor expression cần tên class/constructor phù hợp với dự án. Việc projection giúp rõ dữ liệu cần đọc và giảm gắn kết tầng API với lifecycle của entity.
+The package name `com.example.OrderSummary` is illustrative; JPQL constructor expressions require the project's actual class/constructor name. Projections clarify read contracts and decouple API shapes from entity lifecycles.
 
-### 11.2. Query SQL vẫn có chi phí và cần chỉ mục
+### 11.2. Generated SQL Still Has Costs and Needs Indexes
 
-ORM sinh SQL không miễn phí. Một truy vấn có `WHERE customer_id = ? ORDER BY id DESC LIMIT 20` vẫn cần cân nhắc chỉ mục, độ chọn lọc, số dòng, JOIN và kế hoạch thực thi.
+ORM-generated SQL is not free. A query with `WHERE customer_id = ? ORDER BY id DESC LIMIT 20` still requires proper indexes, selectivity awareness, row limits, JOIN care, and execution plan review.
 
-Các bước thực tế:
+Practical workflow:
 
-1. Thu thập SQL/JPQL thật của một API có vấn đề hiệu năng.
-2. Xác định số query và số hàng trả về, có N+1 hoặc tải dư quan hệ không.
-3. Đo kế hoạch bằng công cụ DBMS như `EXPLAIN (ANALYZE, BUFFERS)` trên PostgreSQL ở môi trường phù hợp.
-4. Điều chỉnh fetch plan, projection, index hoặc chia nhỏ công việc theo độ ưu tiên.
-5. Kiểm tra lại độ trễ p95/p99, CPU/I/O DB, thời gian giữ connection và correctness.
+1. Capture real SQL/JPQL for an underperforming API.
+2. Check query counts and returned rows for N+1 or over-fetching.
+3. Inspect plans via DB tools like `EXPLAIN (ANALYZE, BUFFERS)` on PostgreSQL in an appropriate environment.
+4. Adjust fetch plans, projections, indexes, or break work down by priority.
+5. Re-verify p95/p99 latency, DB CPU/I/O, connection hold times, and correctness.
 
-**Không sửa N+1 chỉ bằng cách đặt mọi quan hệ thành EAGER**: điều đó có thể tạo đồ thị dữ liệu lớn, nhiều JOIN không cần thiết hoặc N+1 ở chỗ khác. Fetch strategy nên là quyết định theo use case.
+**Never fix N+1 simply by turning every association EAGER**: that can pull huge graphs, add unnecessary JOINs, or trigger N+1 elsewhere. Fetch strategy should be a per-use-case decision.
 
-## 12. Schema migration và hợp đồng dữ liệu
+## 12. Schema Migrations and Data Contracts
 
-### 12.1. Annotation không thay thế quản lý schema
+### 12.1. Annotations Do Not Replace Schema Management
 
-ORM có thể hỗ trợ tự tạo/cập nhật schema trong môi trường phát triển, nhưng production cần quy trình migration có kiểm soát. Ví dụ:
+ORMs can auto-generate or validate schemas in development, yet production demands controlled migrations. Example:
 
 ~~~text
-Phiên bản 1:
+Version 1:
   purchase_orders.status VARCHAR(24)
 
-Phiên bản 2:
-  thêm purchase_orders.currency CHAR(3) NOT NULL
+Version 2:
+  add purchase_orders.currency CHAR(3) NOT NULL
 ~~~
 
-Thêm ngay cột `NOT NULL` lên bảng đã có hàng có thể thất bại hoặc cần giá trị mặc định/backfill. Một quy trình thường an toàn hơn:
+Adding a `NOT NULL` column directly onto a populated table can fail or require defaults/backfills. A safer workflow is typically:
 
-1. **Expand:** thêm cột dưới hình thức tương thích với ứng dụng cũ, nếu có thể.
-2. **Backfill:** cập nhật dữ liệu hiện tại, giới hạn tải và kiểm tra chất lượng.
-3. **Deploy:** cho ứng dụng mới ghi/đọc trường phù hợp với cả giai đoạn chuyển tiếp.
-4. **Contract:** sau khi dữ liệu và mọi instance ứng dụng sẵn sàng, siết `NOT NULL`, loại bỏ mapping/cột cũ.
+1. **Expand:** add the column in a form compatible with old application code where possible.
+2. **Backfill:** populate existing rows in bounded batches and verify quality.
+3. **Deploy:** roll out new app code reading/writing cleanly across the transition.
+4. **Contract:** once data and all app instances are ready, tighten `NOT NULL` and remove old mappings/columns.
 
-Chi tiết DDL, lock và khả năng chạy online phụ thuộc DBMS. Không nên mặc định `schema auto-update` của ORM tự chọn thứ tự chuyển đổi an toàn.
+DDL details, locking, and online execution capabilities depend on the DBMS. Never rely on ORM `schema auto-update` to choose safe migration ordering.
 
-### 12.2. Ràng buộc database vẫn là hàng rào cuối
+### 12.2. Database Constraints Remain the Final Guardrail
 
-Mã Java có thể kiểm tra `quantity > 0`, nhưng một batch import, migration, SQL trực tiếp hoặc dịch vụ khác cũng có thể ghi dữ liệu. Các quy tắc có thể thực thi ở DB cần được biểu diễn bằng:
+Java code can check `quantity > 0`, yet batch imports, migrations, ad-hoc SQL, or other services may also write data. Rules enforceable in the DB should be declared using:
 
-- `PRIMARY KEY` và `UNIQUE` cho danh tính/duy nhất.
-- `FOREIGN KEY` cho tham chiếu.
-- `NOT NULL` và `CHECK` cho các điều kiện phù hợp.
-- Các chính sách transaction/locking phù hợp cho bất biến cần đồng thời.
+- `PRIMARY KEY` and `UNIQUE` for identity/uniqueness.
+- `FOREIGN KEY` for referential integrity.
+- `NOT NULL` and `CHECK` for column/row predicates.
+- Appropriate transaction/locking policies for concurrent invariants.
 
-ORM và database **cùng bảo vệ tính đúng đắn**, nhưng ở các lớp khác nhau. Khi ràng buộc DB báo lỗi, service phải phân loại ngoại lệ theo DBMS/driver, rollback đúng transaction, không coi mọi vi phạm là lỗi tạm thời đáng retry.
+The ORM and database **protect correctness together** at different layers. When a DB constraint rejects a write, the service must classify the exception per DBMS/driver and roll back properly instead of treating every failure as a transient error to retry.
 
-### 12.3. Mô hình object có thể thay đổi nhanh hơn schema
+### 12.3. Object Models Can Evolve Faster Than Schemas
 
-Đổi tên field Java chưa chắc phải đổi tên cột; có thể duy trì ánh xạ bằng `@Column(name=...)`. Ngược lại, đổi tên/độ dài/kiểu cột SQL có thể ảnh hưởng nhiều client và dữ liệu đã lưu.
+Renaming a Java field does not require renaming a DB column; `@Column(name=...)` keeps the mapping intact. Conversely, changing a SQL column name, length, or type affects multiple clients and stored data.
 
-Hãy có hợp đồng ánh xạ rõ ràng, kiểm thử migration và dữ liệu cũ, tránh coupling không cần thiết giữa tên class và tên bảng/cột. Đây là một phần của tiến hóa schema bền vững, không chỉ là thao tác refactor Java.
+Maintain explicit mapping contracts, test migrations against legacy data, and avoid tight coupling between Java class names and table/column names. This is part of sustainable schema evolution, not merely Java refactoring.
 
-## 13. Khi nào ORM phù hợp, khi nào cần SQL rõ ràng?
+## 13. When Does ORM Fit, and When Is Explicit SQL Needed?
 
-| Nhu cầu | ORM/JPA có thể phù hợp | Khi nên cân nhắc cách khác |
+| Need | When ORM/JPA Fits | When to Consider Alternatives |
 |---|---|---|
-| CRUD có domain entity và quy tắc vòng đời | Có identity map, change tracking, mapping quan hệ | Domain rất đơn giản hoặc cần ít trừu tượng |
-| Nhiều association có quản lý aggregate | Cascade và lazy/eager theo nhu cầu | Object graph quá rộng, truy vấn cần tối ưu đặc thù |
-| Danh sách API đọc ít cột | DTO projection qua JPQL/Criteria | SQL chuyên biệt/DSL dễ kiểm soát hơn |
-| Báo cáo tổng hợp nhiều bảng | JPQL/Criteria có thể đáp ứng một phần | SQL thuần/DSL với CTE, window function hoặc tính năng vendor |
-| Batch cập nhật hàng triệu bản ghi | Bulk operations nếu quản lý context đúng | JDBC batch/SQL bulk để tránh tạo hàng triệu object |
-| Tính di động giữa DBMS | JPA tạo một lớp trừu tượng chung | Khác biệt DB vẫn tồn tại về isolation, locking, SQL, data types |
-| Tối ưu query plan đặc biệt | Có thể dùng native query | JDBC, jOOQ hoặc thư viện SQL-centric có thể rõ ràng hơn |
-| Cần transaction phức tạp | Dùng transaction manager cùng ORM | Nhiều nguồn tài nguyên cần chiến lược phối hợp riêng |
+| CRUD with domain entities and lifecycle rules | Identity map, change tracking, association mapping | Very simple domain or minimal abstraction preferred |
+| Many associations with aggregate management | Cascades and tailored lazy/eager fetching | Huge object graphs or specialized query tuning needed |
+| API lists reading few columns | DTO projections via JPQL/Criteria | Dedicated SQL/DSL offers tighter control |
+| Multi-table aggregate reports | JPQL/Criteria covers straightforward cases | Plain SQL/DSL with CTEs, window functions, or vendor features |
+| Bulk updates across millions of rows | Bulk operations if context is managed carefully | JDBC batch / bulk SQL to avoid instantiating millions of objects |
+| Cross-DBMS portability | JPA gives a common abstraction layer | DB differences remain in isolation, locking, SQL, and types |
+| Tuning unusual query plans | Native queries are available | JDBC, jOOQ, or SQL-centric libraries can be clearer |
+| Complex multi-resource transactions | Transaction manager paired with ORM | Multiple resources require dedicated coordination strategies |
 
-**JDBC** cho quyền kiểm soát SQL và lifecycle connection trực tiếp nhưng cần tự map result set, transaction và nhiều chi tiết khác. **MyBatis** hoặc các mapper SQL-centric giúp giữ SQL rõ ràng cùng cơ chế ánh xạ; **jOOQ** cung cấp DSL mạnh cho SQL (tùy cấu hình/phiên bản). **Jakarta Persistence/Hibernate** phù hợp khi lợi ích identity management, object mapping và unit of work vượt chi phí trừu tượng.
+**JDBC** offers direct control over SQL and connection lifecycles at the cost of manual mapping, transactions, and plumbing. **MyBatis** or SQL-centric mappers keep SQL explicit with mapping convenience; **jOOQ** provides a strong SQL DSL (per config/edition). **Jakarta Persistence/Hibernate** fits when identity management, object mapping, and unit-of-work benefits outweigh abstraction costs.
 
-Không cần chọn duy nhất một công cụ cho mọi use case. Có thể dùng ORM cho phần ghi nghiệp vụ, projection/SQL trực tiếp cho báo cáo, miễn là ranh giới transaction, first-level cache và đường ghi đồng thời được thiết kế nhất quán.
+You do not have to pick one tool for every use case. An ORM can handle business writes while projections or direct SQL handle reporting, as long as transaction boundaries, first-level caches, and concurrent write paths stay consistent.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi entity Java là bản sao y nguyên của hàng DB | Bỏ qua lifecycle, proxy, cache và transaction | Phân biệt model miền, entity persistence và schema |
-| Trộn tham chiếu object với khóa ngoại | Quan hệ hai chiều không đồng bộ | Chỉ định owning side và dùng helper method |
-| Dùng `equals/hashCode` phụ thuộc ID chưa cấp | Hash collection hoạt động sai sau persist | Thiết kế identity/equality có xét lifecycle |
-| Đặt mọi quan hệ `EAGER` | Tải dữ liệu thừa, JOIN phình to hoặc N+1 | Fetch theo use case bằng projection/entity graph |
-| Trả entity trực tiếp ra JSON API | Lazy loading ngoài transaction, vòng tham chiếu | Dùng DTO rõ hợp đồng dữ liệu |
-| Gọi `persist()` rồi nghĩ DB đã commit | Sai ranh giới atomicity | Phân biệt persist, flush, commit |
-| Sửa entity detached rồi mong ORM tự lưu | Thay đổi không được ghi | Quản lý persistence context/merge rõ ràng |
-| Dùng cascade remove cho mọi quan hệ | Xóa nhầm đối tượng có vòng đời độc lập | Thiết kế ownership theo nghiệp vụ |
-| Dùng `double` cho tiền | Sai số biểu diễn và phép tính | `BigDecimal` + NUMERIC, quy định scale/rounding |
-| Dùng `EnumType.ORDINAL` rồi sắp lại enum | Dữ liệu cũ đổi nghĩa | Mã trạng thái ổn định, migration |
-| Tin `@Version` bảo vệ mọi SQL ghi | Bulk SQL có thể bỏ qua version check | Thiết kế concurrency cho mọi đường ghi |
-| Dùng ORM auto-update schema ở production | Migration thiếu kiểm soát/khó rollback | Migration phiên bản có expand/backfill/contract |
+| Treating a Java entity as an exact mirror of a DB row | Ignores lifecycles, proxies, caches, and transactions | Distinguish domain models, persistence entities, and schemas |
+| Mixing object references with foreign keys | Bidirectional relationships go out of sync | Designate owning side and use helper methods |
+| Basing `equals/hashCode` on unassigned IDs | Hash collections break after persist | Design identity/equality with lifecycle in mind |
+| Making every association `EAGER` | Over-fetching, bloated JOINs, or hidden N+1 | Fetch per use case via projections/entity graphs |
+| Returning entities straight to JSON APIs | Lazy loading outside transaction, circular references | Use DTOs with clear data contracts |
+| Calling `persist()` and assuming DB committed | Broken atomicity expectations | Separate persist, flush, and commit |
+| Editing detached entities expecting auto-save | Changes silently lost | Manage persistence contexts and `merge()` explicitly |
+| Putting cascade remove on every relationship | Accidentally deleting independent entities | Align ownership with business lifecycles |
+| Using `double` for money | Representation and rounding errors | `BigDecimal` + NUMERIC, explicit scale/rounding |
+| Using `EnumType.ORDINAL` and reordering enums | Existing rows silently change meaning | Use stable codes and controlled migrations |
+| Trusting `@Version` to guard all SQL writes | Bulk SQL can bypass version checks | Enforce concurrency across every write path |
+| Running ORM schema auto-update in production | Uncontrolled migrations and risky rollbacks | Versioned migrations with expand/backfill/contract |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1. Khác biệt identity
+### Exercise 1. Identity Differences
 
-Hai transaction riêng tải `CustomerEntity` có `id = 7`. Một object ở transaction A và object khác ở B. Vì sao `a == b` có thể false dù cùng hàng DB?
+Two separate transactions load `CustomerEntity` with `id = 7`: object `a` in transaction A and `b` in B. Why can `a == b` be false even though both represent the same DB row?
 
-**Gợi ý:** `==` kiểm tra cùng tham chiếu Java, không kiểm tra khóa chính. Identity map của JPA có phạm vi persistence context, không phải toàn JVM.
+**Hint:** `==` checks Java reference identity, not primary keys. JPA's identity map is scoped to a persistence context, not the whole JVM.
 
-### Bài 2. Owning side của quan hệ
+### Exercise 2. Owning Side of an Association
 
-`OrderItemEntity` có `@ManyToOne` với `@JoinColumn(name = "order_id")`; `PurchaseOrderEntity` có `@OneToMany(mappedBy = "order")`. Nếu chỉ thêm item vào collection nhưng không gán `item.order`, điều gì có thể sai?
+`OrderItemEntity` has `@ManyToOne` with `@JoinColumn(name = "order_id")`; `PurchaseOrderEntity` has `@OneToMany(mappedBy = "order")`. Adding an item to the collection without setting `item.order` causes what issue?
 
-**Gợi ý:** Phía sở hữu quan hệ chưa có khóa ngoại. Cần cập nhật cả hai phía trong bộ nhớ hoặc thiết kế quan hệ một chiều rõ ràng.
+**Hint:** The owning side lacks the foreign key reference. Update both sides in memory or use a simpler unidirectional mapping.
 
-### Bài 3. N+1 queries
+### Exercise 3. N+1 Queries
 
-Service tải 100 đơn rồi lặp qua từng đơn để lấy tên khách hàng. SQL log cho thấy 1 query lấy orders và gần 100 query lấy customers. Giải pháp nào phù hợp nếu API chỉ trả ID đơn, tên khách và tổng tiền?
+A service loads 100 orders and loops over each to read customer names. SQL logs show 1 query for orders and nearly 100 queries for customers. What solution fits best if the API only returns order ID, customer name, and total amount?
 
-**Gợi ý:** DTO projection với JOIN để lấy đúng ba cột; cũng có thể cân nhắc fetch join/entity graph nếu thật sự cần entity. Đo SQL thật sau thay đổi.
+**Hint:** A DTO projection with a JOIN fetching just those three columns; fetch joins or entity graphs are also options if entities are genuinely needed. Measure real SQL afterward.
 
-### Bài 4. Flush và commit
+### Exercise 4. Flush vs. Commit
 
-`entityManager.persist(order)` rồi `flush()` đã phát SQL INSERT, sau đó service ném lỗi và transaction rollback. Có phải order đã tồn tại bền vững không?
+`entityManager.persist(order)` followed by `flush()` emits an SQL INSERT, then the service throws an exception and rolls back. Does the order persist durably?
 
-**Gợi ý:** Không. Flush đồng bộ SQL trong transaction; chỉ commit thành công mới hoàn tất thay đổi theo hợp đồng DBMS.
+**Hint:** No. Flush syncs SQL within the transaction; only a successful commit finalizes changes per the DBMS contract.
 
-### Bài 5. Đơn hàng bị cập nhật đồng thời
+### Exercise 5. Concurrently Updated Order
 
-T1 và T2 cùng tải đơn ở version 3. T1 xác nhận và commit làm version tăng. T2 cố hủy theo version cũ. `@Version` giúp gì?
+T1 and T2 both load an order at version 3. T1 confirms and commits, incrementing version. T2 tries to cancel using the stale version. How does `@Version` help?
 
-**Gợi ý:** Provider có thể phát hiện update không khớp version và báo optimistic locking conflict; service cần rollback/đọc lại trước khi quyết định retry.
+**Hint:** The provider detects the version mismatch and reports an optimistic locking conflict; the service must roll back and re-read before deciding whether to retry.
 
-### Bài 6. Collection có thứ tự
+### Exercise 6. Ordered Collections
 
-UI yêu cầu hiện dòng hàng theo thứ tự người dùng đã kéo thả. Java đang dùng `List`, database chỉ có bảng `order_items` không có cột vị trí. Kết quả truy vấn có bảo đảm thứ tự không?
+The UI must display line items in user drag-and-drop order. Java uses a `List`, while the DB table `order_items` has no position column. Do queries guarantee order?
 
-**Gợi ý:** Không. Cần một cột biểu diễn vị trí và ánh xạ/quy tắc `ORDER BY` phù hợp, hoặc cơ chế `@OrderColumn` khi thích hợp.
+**Hint:** No. Add a position column with an explicit `ORDER BY` rule, or `@OrderColumn` when appropriate.
 
-### Bài 7. Thay đổi enum
+### Exercise 7. Changing an Enum
 
-Bảng lưu `status = 'CONFIRMED'` thông qua `EnumType.STRING`. Developer đổi enum `CONFIRMED` thành `APPROVED` mà không migration. Nguy cơ?
+A table stores `status = 'CONFIRMED'` via `EnumType.STRING`. A developer renames enum `CONFIRMED` to `APPROVED` without migrating data. What is the risk?
 
-**Gợi ý:** Dữ liệu cũ có thể không còn ánh xạ được. Cần kế hoạch tương thích/migration hoặc ánh xạ mã ổn định.
+**Hint:** Existing rows can no longer map to the enum. Plan compatibility/migrations or stable code mappings.
 
-### Bài 8. Bulk update bên ngoài ORM
+### Exercise 8. Bulk Update Outside the ORM
 
-Ứng dụng tải entity vào persistence context, sau đó chạy một native SQL cập nhật bảng đó. Khi đọc lại object managed trong cùng context, giá trị có chắc phản ánh thay đổi vừa ghi không?
+An app loads an entity into the persistence context, then runs native SQL updating that table. Re-reading the managed object in the same context: will it reflect the native update?
 
-**Gợi ý:** Không. Cache cấp persistence context có thể còn dữ liệu cũ; cần flush/clear/refresh thích hợp và thiết kế version/concurrency khi trộn đường ghi.
+**Hint:** Not necessarily. Persistence context caching may hold stale data; use flush/clear/refresh appropriately and coordinate versioning/concurrency across mixed write paths.
 
-### Bài 9. Kế thừa trong domain
+### Exercise 9. Domain Inheritance
 
-Java có ba subclass của `Payment`. Có bắt buộc tạo một bảng cho mỗi subclass?
+Java has three subclasses of `Payment`. Must you create one table per subclass?
 
-**Gợi ý:** Không. Có chiến lược single table, joined, table per class hoặc composition; chọn theo truy vấn, ràng buộc và tiến hóa schema.
+**Hint:** No. Options include single-table, joined, table-per-class, or composition; choose based on queries, constraints, and schema evolution.
 
-### Bài 10. Trách nhiệm của ORM
+### Exercise 10. ORM Responsibilities
 
-Một service dùng ORM đúng mọi annotation nhưng hai repository tự commit riêng cho thao tác chuyển tiền. Có bảo đảm trừ và cộng được commit cùng nhau không?
+A service puts all ORM annotations in place, yet two repositories commit separately during a funds transfer. Are debit and credit guaranteed to commit together?
 
-**Gợi ý:** Không. ORM xử lý ánh xạ, không tự đoán transaction boundary nghiệp vụ. Application service/transaction manager phải điều phối một transaction có phạm vi phù hợp.
+**Hint:** No. An ORM handles mapping, not guessing business transaction boundaries. The application service/transaction manager must coordinate one properly scoped transaction.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- **Đối tượng và quan hệ là hai mô hình khác nhau.** ORM nối chúng qua ID, khóa ngoại, mapping và persistence context, nhưng không xóa khác biệt về identity, collection, null, kế thừa, kiểu dữ liệu và vòng đời.
-- **Entity không phải chỉ là POJO được lưu tự động.** Managed/detached, dirty checking, flush, commit và proxy/lazy loading quyết định khi nào SQL chạy và khi nào thay đổi thực sự bền vững.
-- **Quan hệ cần định nghĩa ownership rõ ràng.** Khóa ngoại, mappedBy, cascade và orphan removal phải khớp vòng đời nghiệp vụ, tránh xóa/ghi thiếu dữ liệu.
-- **Fetch là quyết định hiệu năng.** Đo N+1, chọn projection hoặc fetch plan theo từng use case, tránh trả entity graph vô hạn qua API.
-- **Không bỏ qua DBMS.** Ràng buộc, index, transaction, isolation, optimistic locking, query plan và schema migration vẫn cần được thiết kế/đo riêng.
-- **ORM là công cụ, không phải kiến trúc mặc định cho mọi câu SQL.** Kết hợp JPA với SQL-centric access khi phù hợp, nhưng thống nhất transaction và concurrency trên mọi đường ghi.
+- **Objects and relations are distinct models.** ORMs bridge them via IDs, foreign keys, mappings, and persistence contexts without erasing differences in identity, collections, nulls, inheritance, data types, and lifecycles.
+- **Entities are not just auto-saved POJOs.** Managed/detached states, dirty checking, flush, commit, and proxy/lazy loading govern when SQL runs and when changes become durable.
+- **Relationships require explicit ownership.** Foreign keys, `mappedBy`, cascades, and orphan removal must align with business lifecycles to prevent missing or accidental deletes.
+- **Fetching is a performance decision.** Measure N+1, select projections or fetch plans per use case, and avoid exposing unbounded entity graphs via APIs.
+- **Never ignore the DBMS.** Constraints, indexes, transactions, isolation, optimistic locking, query plans, and schema migrations still require dedicated design and measurement.
+- **ORM is a tool, not a mandatory template for every SQL query.** Combine JPA with SQL-centric access where helpful while keeping transactions and concurrency consistent across all write paths.
 
-Một lớp persistence Java bền vững không bắt đầu từ số lượng annotation mà từ sự hiểu biết chính xác về **đối tượng trong bộ nhớ, dữ liệu trong bảng, ranh giới transaction và chi phí truy vấn thực tế**. Khi những khác biệt mô hình được giải quyết có chủ đích, ORM mới phát huy vai trò giảm mã lặp mà không che khuất tính đúng đắn và hiệu năng của cơ sở dữ liệu.
+A resilient Java persistence layer starts not with annotation counts, but with clear understanding of **objects in memory, rows in tables, transaction boundaries, and actual query costs**. Once model mismatches are addressed intentionally, an ORM reduces boilerplate without obscuring database correctness and performance.

@@ -1,20 +1,20 @@
-# Ánh xạ DTO bất biến có generic và đối tượng lồng nhau
+# Mapping Immutable DTOs with Generics and Nested Objects
 
-Trong một ứng dụng Java, DTO thường có nhiều lớp lồng nhau: response chứa page, page chứa danh sách item, mỗi item lại chứa địa chỉ, thông tin người dùng hoặc metadata. Khi các DTO cần bất biến, chúng không có setter và thường được tạo qua constructor, record hoặc builder. Khi một lớp còn có generic type như ApiResponse<T>, Page<T> hoặc Envelope<T>, Jackson cần biết kiểu tham số thực tế để deserialize đúng object ở mọi cấp.
+In a Java application, DTOs often have multiple nested layers: a response contains a page, a page contains a list of items, and each item contains an address, user info, or metadata. When DTOs need to be immutable, they lack setters and are typically created via constructors, records, or builders. When a class also has generic types like `ApiResponse<T>`, `Page<T>`, or `Envelope<T>`, Jackson needs to know the actual type parameters to deserialize the right objects at every level.
 
-Ba yêu cầu phải được giải quyết cùng lúc:
+Three requirements must be solved simultaneously:
 
-1. Jackson phải biết đầy đủ kiểu đích, bao gồm generic parameter và các kiểu lồng nhau.
-2. Jackson phải biết cách tạo object bất biến qua canonical constructor, property-based creator hoặc builder.
-3. Model phải bảo vệ invariant và collection state sau khi được tạo.
+1. Jackson must know the full target type, including generic parameters and nested types.
+2. Jackson must know how to instantiate immutable objects via canonical constructors, property-based creators, or builders.
+3. The model must protect invariants and collection state after creation.
 
-Nếu chỉ truyền raw class cho một generic wrapper, phần payload có thể trở thành LinkedHashMap thay vì DTO mong muốn. Nếu constructor không được mô tả rõ, Jackson có thể không tìm được creator hoặc ánh xạ sai tham số. Nếu chỉ dùng final field mà không defensive-copy collection, object vẫn có thể bị thay đổi từ bên ngoài.
+If only a raw class is passed for a generic wrapper, the payload part may become a `LinkedHashMap` instead of the desired DTO. If the constructor is not clearly described, Jackson may fail to find a creator or bind parameters incorrectly. If only `final` fields are used without defensively copying collections, the object can still be mutated from the outside.
 
-Bài học này trình bày cách thiết kế và ánh xạ DTO bất biến có generic và object lồng nhau bằng Jackson Databind, từ kiểu đơn giản đến các cấu trúc nhiều tầng, đồng thời chỉ ra cách kiểm thử hợp đồng dữ liệu độc lập với implementation.
+This lesson explains how to design and map immutable DTOs with generics and nested objects using Jackson Databind, from simple types to multi-layered structures, and shows how to test data contracts independently of implementation.
 
-## 1. Mô hình dữ liệu lồng nhau và generic
+## 1. Nested and Generic Data Models
 
-Một response API thực tế thường có dạng:
+A real-world API response typically looks like:
 
 ~~~json
 {
@@ -46,7 +46,7 @@ Một response API thực tế thường có dạng:
 }
 ~~~
 
-Cấu trúc này có nhiều tầng:
+This structure has multiple layers:
 
 ~~~text
 ApiResponse<Page<UserDto>>
@@ -65,7 +65,7 @@ ApiResponse<Page<UserDto>>
                                +-- address: AddressDto
 ~~~
 
-Các class có thể được định nghĩa như sau:
+The classes can be defined as follows:
 
 ~~~java
 public record AddressDto(
@@ -93,13 +93,13 @@ public record ApiResponse<T>(
 ) {}
 ~~~
 
-Ở đây Page<T> và ApiResponse<T> là generic; UserDto và AddressDto là các object lồng nhau. Jackson có thể bind cấu trúc này nếu nhận được target type đầy đủ.
+Here `Page<T>` and `ApiResponse<T>` are generic; `UserDto` and `AddressDto` are nested objects. Jackson can bind this structure if given the full target type.
 
-## 2. Vì sao raw Class không đủ cho generic?
+## 2. Why Raw `Class` Is Not Enough for Generics
 
-Java dùng type erasure. Ở runtime, một Class object như ApiResponse.class không giữ đầy đủ thông tin rằng T là UserDto hay Page<UserDto>.
+Java uses type erasure. At runtime, a `Class` object like `ApiResponse.class` does not retain full information that `T` is `UserDto` or `Page<UserDto>`.
 
-Đoạn sau không mô tả được kiểu payload cụ thể:
+The following snippet cannot describe the concrete payload type:
 
 ~~~java
 ApiResponse response = mapper.readValue(
@@ -108,29 +108,29 @@ ApiResponse response = mapper.readValue(
 );
 ~~~
 
-Jackson chỉ biết đang đọc ApiResponse. Với property data có kiểu T, nếu không có type parameter cụ thể, Jackson thường xử lý nó như Object. Object bên trong JSON có thể trở thành LinkedHashMap, array thành List và scalar thành các kiểu Java tương ứng.
+Jackson only knows it is reading `ApiResponse`. For the `data` property of type `T`, without a concrete type parameter, Jackson typically treats it as `Object`. Nested JSON objects may become `LinkedHashMap`, arrays become `List`, and scalars become corresponding Java types.
 
-Hậu quả:
+Consequences:
 
-- response.data() không phải UserDto hoặc Page<UserDto>.
-- Phải ép kiểu thủ công ở runtime.
-- Generic lồng nhau có thể chứa Map/List không có element type cụ thể.
-- Lỗi sai kiểu chỉ xuất hiện khi code truy cập sâu vào payload.
-- Type safety ở compile time không còn phản ánh dữ liệu thực tế.
+- `response.data()` is not `UserDto` or `Page<UserDto>`.
+- Manual casting at runtime is required.
+- Nested generics may contain `Map`/`List` without concrete element types.
+- Type mismatch errors only surface when code accesses deep into the payload.
+- Compile-time type safety no longer reflects actual data.
 
-Không nên giải quyết bằng cast:
+Do not solve this by casting:
 
 ~~~java
 UserDto user = (UserDto) response.data();
 ~~~
 
-Cast không cung cấp type information cho Jackson và có thể ném ClassCastException. Cần truyền target type đầy đủ ngay tại thời điểm deserialize.
+Casting does not provide type information to Jackson and can throw `ClassCastException`. The full target type must be supplied at deserialization time.
 
-## 3. TypeReference cho generic type đã biết
+## 3. `TypeReference` for Known Generic Types
 
-Jackson cung cấp TypeReference để giữ thông tin generic thông qua anonymous subclass.
+Jackson provides `TypeReference` to preserve generic information via an anonymous subclass.
 
-Ví dụ:
+Example:
 
 ~~~java
 ApiResponse<UserDto> response = mapper.readValue(
@@ -139,7 +139,7 @@ ApiResponse<UserDto> response = mapper.readValue(
 );
 ~~~
 
-Với cấu trúc lồng nhau:
+With nested structures:
 
 ~~~java
 ApiResponse<Page<UserDto>> response = mapper.readValue(
@@ -148,7 +148,7 @@ ApiResponse<Page<UserDto>> response = mapper.readValue(
 );
 ~~~
 
-Jackson nhận được cấu trúc kiểu:
+Jackson receives the type structure:
 
 ~~~text
 ApiResponse
@@ -156,18 +156,18 @@ ApiResponse
             T = UserDto
 ~~~
 
-Nó có thể bind:
+It can bind:
 
-- ApiResponse.requestId thành String.
-- ApiResponse.success thành boolean.
-- ApiResponse.data thành Page<UserDto>.
-- Page.items thành List<UserDto>.
-- Mỗi phần tử thành UserDto.
-- UserDto.address thành AddressDto.
+- `ApiResponse.requestId` to `String`.
+- `ApiResponse.success` to `boolean`.
+- `ApiResponse.data` to `Page<UserDto>`.
+- `Page.items` to `List<UserDto>`.
+- Each element to `UserDto`.
+- `UserDto.address` to `AddressDto`.
 
-### 3.1. Test phần tử ở tầng sâu nhất
+### 3.1. Testing Elements at the Deepest Level
 
-Không chỉ assert response hoặc data khác null. Hãy kiểm tra phần tử trong collection và object lồng nhau:
+Do not just assert that `response` or `data` is non-null. Check elements inside collections and nested objects:
 
 ~~~java
 @Test
@@ -193,11 +193,11 @@ void readsNestedGenericResponse() throws Exception {
 }
 ~~~
 
-Test này xác nhận generic type đã được giải quyết đúng ở cấp Page, List, UserDto và AddressDto.
+This test confirms generic types were resolved properly at the `Page`, `List`, `UserDto`, and `AddressDto` levels.
 
-### 3.2. Generic nhiều cấp không làm thay đổi cách khai báo
+### 3.2. Multi-Level Generics Do Not Change the Declaration Approach
 
-Các kiểu như:
+Types such as:
 
 ~~~java
 ApiResponse<List<UserDto>>
@@ -206,15 +206,15 @@ ApiResponse<Page<List<UserDto>>>
 Map<String, List<ApiResponse<UserDto>>>
 ~~~
 
-đều có thể được biểu diễn bằng TypeReference khi kiểu cụ thể được biết tại compile time.
+can all be represented using `TypeReference` when concrete types are known at compile time.
 
-Hãy viết target type theo cấu trúc dữ liệu thực tế. Không rút gọn thành raw ApiResponse hoặc Map chỉ để code ngắn hơn.
+Write target types matching the actual data structure. Do not simplify to raw `ApiResponse` or `Map` just to make code shorter.
 
-## 4. JavaType và TypeFactory cho kiểu được tạo động
+## 4. `JavaType` and `TypeFactory` for Dynamically Constructed Types
 
-TypeReference thuận tiện khi kiểu cụ thể đã biết trong source. Nhưng một số ứng dụng chọn DTO theo cấu hình, endpoint, event type hoặc schema version tại runtime.
+`TypeReference` is convenient when concrete types are known in source code. However, some applications select DTOs by configuration, endpoint, event type, or schema version at runtime.
 
-Khi đó dùng JavaType và TypeFactory:
+In those cases, use `JavaType` and `TypeFactory`:
 
 ~~~java
 TypeFactory types = mapper.getTypeFactory();
@@ -240,17 +240,17 @@ ApiResponse<Page<List<UserDto>>> response =
     mapper.readValue(json, responseType);
 ~~~
 
-JavaType là mô tả kiểu mà Jackson dùng trong databind. Nó hỗ trợ:
+`JavaType` is the type descriptor Jackson uses in databind. It supports:
 
-- Generic parameter.
-- Collection element type.
-- Map key/value type.
-- Generic type lồng nhau.
-- Kiểu được lựa chọn ở runtime.
+- Generic parameters.
+- Collection element types.
+- Map key/value types.
+- Nested generic types.
+- Types selected at runtime.
 
-### 4.1. Helper nhận JavaType thay vì Class
+### 4.1. Helper Accepting `JavaType` Instead of `Class`
 
-Một helper chỉ nhận Class<T> không thể mô tả mọi generic lồng nhau. Nếu API cần hỗ trợ các payload phức tạp, nhận JavaType:
+A helper accepting only `Class<T>` cannot describe arbitrary nested generics. If an API must support complex payloads, accept `JavaType`:
 
 ~~~java
 static <T> T read(
@@ -262,7 +262,7 @@ static <T> T read(
 }
 ~~~
 
-Caller tự tạo type:
+The caller constructs the type:
 
 ~~~java
 JavaType targetType = mapper.getTypeFactory()
@@ -274,11 +274,11 @@ JavaType targetType = mapper.getTypeFactory()
 ApiResponse<UserDto> result = read(mapper, json, targetType);
 ~~~
 
-Helper này giữ nguyên cấu trúc kiểu do caller cung cấp. Nó không phải tự đoán generic parameter từ biến nhận kết quả.
+This helper preserves the type structure supplied by the caller. It does not have to guess generic parameters from the receiving variable.
 
-### 4.2. Helper với TypeReference
+### 4.2. Helper with `TypeReference`
 
-Nếu caller có thể truyền TypeReference:
+If the caller can pass a `TypeReference`:
 
 ~~~java
 static <T> T read(
@@ -290,7 +290,7 @@ static <T> T read(
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 ApiResponse<Page<UserDto>> response = read(
@@ -300,11 +300,11 @@ ApiResponse<Page<UserDto>> response = read(
 );
 ~~~
 
-Đây là cách gọn cho code statically typed.
+This is a clean approach for statically typed code.
 
-### 4.3. Không tạo TypeReference<T> bên trong generic method rồi kỳ vọng T được giữ
+### 4.3. Do Not Create `TypeReference<T>` Inside a Generic Method Expecting `T` to Be Preserved
 
-Đoạn sau không giải quyết được type erasure:
+The following snippet does not solve type erasure:
 
 ~~~java
 static <T> ApiResponse<T> readResponse(
@@ -318,13 +318,13 @@ static <T> ApiResponse<T> readResponse(
 }
 ~~~
 
-T là type variable của method. Runtime không tự biết caller đang muốn UserDto, OrderDto hay Page<UserDto>.
+`T` is a method type variable. Runtime does not automatically know whether the caller wants `UserDto`, `OrderDto`, or `Page<UserDto>`.
 
-Truyền Class<T>, TypeReference<T> hoặc JavaType từ caller. Với nested generic, JavaType thường linh hoạt nhất.
+Pass `Class<T>`, `TypeReference<T>`, or `JavaType` from the caller. For nested generics, `JavaType` is usually the most flexible.
 
-## 5. Ánh xạ immutable record có object lồng nhau
+## 5. Mapping Immutable Records with Nested Objects
 
-Record là một cách tự nhiên để khai báo DTO bất biến:
+Records are a natural way to declare immutable DTOs:
 
 ~~~java
 public record AddressDto(
@@ -339,17 +339,17 @@ public record UserDto(
 ) {}
 ~~~
 
-Record không có setter thông thường. Jackson tạo record qua canonical constructor, sử dụng các component được khai báo trong record header.
+Records do not have conventional setters. Jackson constructs records via the canonical constructor, using components declared in the record header.
 
-Với Jackson Databind từ dòng hỗ trợ record (2.12 trở lên) và JDK hỗ trợ record, có thể deserialize trực tiếp:
+With Jackson Databind versions supporting records (2.12 and above) and a record-supporting JDK, direct deserialization works:
 
 ~~~java
 UserDto user = mapper.readValue(json, UserDto.class);
 ~~~
 
-Nếu object con cũng là record, Jackson tiếp tục gọi canonical constructor của AddressDto.
+If the child object is also a record, Jackson continues by invoking `AddressDto`'s canonical constructor.
 
-### 5.1. Test nested record
+### 5.1. Testing Nested Records
 
 ~~~java
 @Test
@@ -375,11 +375,11 @@ void readsImmutableRecordWithNestedRecord() throws Exception {
 }
 ~~~
 
-Nếu address là object nhưng DTO khai báo AddressDto, Jackson cần bind object con trước khi gọi constructor UserDto. Nếu JSON shape không khớp, lỗi thường xuất hiện ở path của property address.
+If `address` is an object and the DTO declares `AddressDto`, Jackson must bind the child object before calling the `UserDto` constructor. If the JSON shape does not match, errors typically appear at the path of the `address` property.
 
-### 5.2. Đổi tên JSON property
+### 5.2. Renaming JSON Properties
 
-Dùng @JsonProperty khi wire name khác tên component Java:
+Use `@JsonProperty` when the wire name differs from the Java component name:
 
 ~~~java
 public record UserDto(
@@ -402,11 +402,11 @@ JSON:
 }
 ~~~
 
-Hãy kiểm tra cả chiều serialize và deserialize. Global naming strategy có thể ảnh hưởng tên property nếu contract không khai báo tường minh.
+Verify both serialization and deserialization directions. Global naming strategies can affect property names if the contract does not declare them explicitly.
 
-## 6. Immutable POJO qua property-based creator
+## 6. Immutable POJOs via Property-Based Creators
 
-Nếu không dùng record, một class bất biến có thể dùng final field và constructor được đánh dấu @JsonCreator.
+If not using records, an immutable class can use `final` fields and a constructor annotated with `@JsonCreator`.
 
 ~~~java
 public final class AddressDto {
@@ -433,9 +433,9 @@ public final class AddressDto {
 }
 ~~~
 
-Jackson đọc property rồi gọi constructor. Không cần setter hoặc constructor không tham số.
+Jackson reads the properties and then calls the constructor. No setters or no-arg constructor are needed.
 
-### 6.1. Immutable object lồng nhau
+### 6.1. Nested Immutable Objects
 
 ~~~java
 public final class UserDto {
@@ -469,19 +469,19 @@ public final class UserDto {
 }
 ~~~
 
-Jackson deserialize AddressDto trước hoặc trong quá trình giải quyết tham số creator, sau đó truyền object con vào constructor UserDto.
+Jackson deserializes `AddressDto` before or while resolving creator arguments, then passes the child object into the `UserDto` constructor.
 
-### 6.2. Vì sao nên dùng @JsonProperty tường minh?
+### 6.2. Why Use Explicit `@JsonProperty`?
 
-Jackson cần biết tham số constructor nào tương ứng với JSON property nào. Tên tham số Java không phải lúc nào cũng có sẵn trong bytecode hoặc được bật qua compiler option.
+Jackson needs to know which constructor parameter corresponds to which JSON property. Java parameter names are not always present in bytecode or enabled via compiler options.
 
-Dùng @JsonProperty tường minh giúp mapping ổn định hơn giữa build tool, compiler và môi trường triển khai.
+Using explicit `@JsonProperty` makes mapping more stable across build tools, compilers, and deployment environments.
 
-ParameterNamesModule có thể hỗ trợ lấy parameter name metadata trong những trường hợp phù hợp, nhưng không nên dựa vào nó nếu contract quan trọng mà build không đảm bảo metadata.
+`ParameterNamesModule` can help extract parameter name metadata in suitable setups, but do not rely on it for critical contracts if builds do not guarantee metadata retention.
 
-## 7. Kết hợp generic wrapper với immutable constructor
+## 7. Combining Generic Wrappers with Immutable Constructors
 
-Một generic wrapper bất biến:
+An immutable generic wrapper:
 
 ~~~java
 public final class ApiResponse<T> {
@@ -515,7 +515,7 @@ public final class ApiResponse<T> {
 }
 ~~~
 
-Deserialize phải truyền generic type:
+Deserialization must pass the generic type:
 
 ~~~java
 ApiResponse<Page<UserDto>> response = mapper.readValue(
@@ -524,16 +524,16 @@ ApiResponse<Page<UserDto>> response = mapper.readValue(
 );
 ~~~
 
-Hai phần giải quyết hai vấn đề khác nhau:
+The two parts solve two distinct problems:
 
-- @JsonCreator và @JsonProperty cho Jackson cách tạo immutable ApiResponse.
-- TypeReference cho Jackson biết T là Page<UserDto>.
+- `@JsonCreator` and `@JsonProperty` tell Jackson how to instantiate an immutable `ApiResponse`.
+- `TypeReference` tells Jackson that `T` is `Page<UserDto>`.
 
-Nếu chỉ có creator đúng mà truyền raw ApiResponse.class, data vẫn có thể thành Map. Nếu chỉ có TypeReference mà Jackson không tìm được creator, immutable class vẫn không được tạo.
+If you have the right creator but pass raw `ApiResponse.class`, `data` can still become a `Map`. If you have `TypeReference` but Jackson cannot find a creator, the immutable class still cannot be instantiated.
 
-## 8. Generic superclass và kế thừa
+## 8. Generic Superclasses and Inheritance
 
-Một số model dùng generic base class:
+Some models use a generic base class:
 
 ~~~java
 public abstract class BaseEnvelope<T> {
@@ -560,7 +560,7 @@ public abstract class BaseEnvelope<T> {
 }
 ~~~
 
-Subclass có thể cố định type parameter:
+A subclass can fix the type parameter:
 
 ~~~java
 public final class UserEnvelope extends BaseEnvelope<UserDto> {
@@ -575,13 +575,13 @@ public final class UserEnvelope extends BaseEnvelope<UserDto> {
 }
 ~~~
 
-Khi subclass cố định T, Jackson có thể suy ra payload type từ subclass metadata trong các trường hợp thông thường. Tuy nhiên, với base type generic được dùng trực tiếp, vẫn phải truyền JavaType/TypeReference đầy đủ.
+When a subclass fixes `T`, Jackson can infer the payload type from subclass metadata in typical cases. However, if the generic base type is used directly, full `JavaType`/`TypeReference` must still be supplied.
 
-Đừng khai báo hai creator không cần thiết nếu một creator đã đủ. Với inheritance phức tạp, test riêng constructor, property visibility và type resolution của đúng version Jackson.
+Do not declare two unnecessary creators when one suffices. With complex inheritance, specifically test constructors, property visibility, and type resolution on the exact Jackson version.
 
-## 9. Immutable collection trong DTO lồng nhau
+## 9. Immutable Collections in Nested DTOs
 
-Một record có final component không tự bảo đảm collection bên trong bất biến:
+A record with `final` components does not automatically guarantee that inner collections are immutable:
 
 ~~~java
 public record TeamDto(
@@ -590,7 +590,7 @@ public record TeamDto(
 ) {}
 ~~~
 
-List được truyền vào vẫn có thể bị caller sửa sau khi record được tạo. Để bảo vệ state, defensive-copy trong compact constructor:
+The passed `List` can still be modified by the caller after the record is created. To protect state, defensively copy in a compact constructor:
 
 ~~~java
 public record TeamDto(
@@ -604,7 +604,7 @@ public record TeamDto(
 }
 ~~~
 
-Với immutable POJO:
+With an immutable POJO:
 
 ~~~java
 public final class TeamDto {
@@ -631,9 +631,9 @@ public final class TeamDto {
 }
 ~~~
 
-List.copyOf() tạo list không thể sửa qua reference được trả về và từ chối null collection hoặc null element. Nếu hợp đồng cho phép null, cần xử lý rõ trước khi copy hoặc dùng một chính sách khác.
+`List.copyOf()` creates a list that cannot be modified through the returned reference and rejects null collections or null elements. If the contract allows nulls, handle them explicitly before copying or use a different policy.
 
-### 9.1. Kiểm thử defensive copy
+### 9.1. Testing Defensive Copies
 
 ~~~java
 @Test
@@ -654,11 +654,11 @@ void immutableDtoDefensivelyCopiesNestedCollection() {
 }
 ~~~
 
-Đây là test tính bất biến của model Java, không chỉ là test Jackson. Nó bảo vệ object sau khi deserialize và sau khi được truyền qua các layer khác.
+This tests the immutability of the Java model, not just Jackson. It protects the object after deserialization and as it is passed across other layers.
 
-## 10. Collection generic lồng nhau
+## 10. Nested Generic Collections
 
-DTO có thể chứa nhiều collection:
+A DTO can contain multiple collections:
 
 ~~~java
 public record DepartmentDto(
@@ -672,9 +672,9 @@ public record OrganizationDto(
 ) {}
 ~~~
 
-Khi đọc OrganizationDto, Jackson biết kiểu Map value là DepartmentDto từ declaration của field, không cần TypeReference ở root vì root class đã khai báo generic field cụ thể.
+When reading `OrganizationDto`, Jackson knows the `Map` value type is `DepartmentDto` from the field declaration, so no `TypeReference` is needed at the root because the root class already declares concrete generic fields.
 
-Nhưng nếu root chính là một generic collection hoặc wrapper, cần truyền kiểu đích đầy đủ:
+However, if the root itself is a generic collection or wrapper, pass the full target type:
 
 ~~~java
 List<OrganizationDto> organizations = mapper.readValue(
@@ -683,9 +683,9 @@ List<OrganizationDto> organizations = mapper.readValue(
 );
 ~~~
 
-### 10.1. Collection lồng nhiều cấp
+### 10.1. Multi-Level Nested Collections
 
-Ví dụ:
+Example:
 
 ~~~java
 public record CatalogDto(
@@ -693,7 +693,7 @@ public record CatalogDto(
 ) {}
 ~~~
 
-Nếu CatalogDto là root class, field generic được khai báo rõ nên Jackson có thể resolve type. Nếu root là Map<String, List<ProductDto>>, dùng TypeReference:
+If `CatalogDto` is the root class, generic fields are explicitly declared so Jackson can resolve types. If the root is `Map<String, List<ProductDto>>`, use `TypeReference`:
 
 ~~~java
 Map<String, List<ProductDto>> catalog = mapper.readValue(
@@ -702,13 +702,13 @@ Map<String, List<ProductDto>> catalog = mapper.readValue(
 );
 ~~~
 
-Test phải kiểm tra value type và element type, không chỉ kiểm tra key tồn tại.
+Tests must verify value types and element types, not just check that keys exist.
 
-## 11. Map key và generic value trong object lồng nhau
+## 11. Map Keys and Generic Values in Nested Objects
 
-JSON object key luôn là string. Khi bind vào Map, Jackson chuyển key theo key deserializer của target type.
+JSON object keys are always strings. When binding into a `Map`, Jackson converts keys using the target type's key deserializer.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record PriceBook(
@@ -716,7 +716,7 @@ public record PriceBook(
 ) {}
 ~~~
 
-Nếu Map key là enum:
+If the `Map` key is an enum:
 
 ~~~java
 public enum Region {
@@ -741,15 +741,15 @@ JSON:
 }
 ~~~
 
-Jackson cần chuyển text key thành Region. Key không hợp lệ có thể gây mapping exception. Test cả key hợp lệ và không hợp lệ.
+Jackson must convert text keys into `Region`. Invalid keys can cause mapping exceptions. Test both valid and invalid keys.
 
-Nếu key là kiểu phức tạp không thể biểu diễn tự nhiên bằng JSON property name, hãy dùng array of entries hoặc DTO có field key/value thay vì ép một object phức tạp thành Map key.
+If a key is a complex type that cannot be naturally represented as a JSON property name, use an array of entries or a DTO with key/value fields instead of forcing a complex object to be a `Map` key.
 
-## 12. Builder cho immutable DTO lồng nhau
+## 12. Builders for Nested Immutable DTOs
 
-Một số immutable class dùng builder thay vì constructor property-based. Jackson hỗ trợ thông qua @JsonDeserialize và @JsonPOJOBuilder.
+Some immutable classes use a builder instead of a property-based constructor. Jackson supports this via `@JsonDeserialize` and `@JsonPOJOBuilder`.
 
-Ví dụ:
+Example:
 
 ~~~java
 @JsonDeserialize(builder = UserDto.Builder.class)
@@ -805,15 +805,15 @@ public final class UserDto {
 }
 ~~~
 
-Jackson gọi builder methods rồi gọi build(). Nested AddressDto được deserialize thành object trước khi truyền vào builder.
+Jackson invokes the builder methods and then calls `build()`. Nested `AddressDto` is deserialized into an object before being passed to the builder.
 
-Nếu builder dùng withId(), withName() thì prefix phải khớp cấu hình @JsonPOJOBuilder. Mặc định Jackson thường kỳ vọng prefix with; ví dụ trên dùng withPrefix = "" để nhận tên method trực tiếp.
+If the builder uses `withId()`, `withName()`, the prefix must match the `@JsonPOJOBuilder` configuration. By default, Jackson typically expects the `with` prefix; the example above uses `withPrefix = ""` to accept direct method names.
 
-### 12.1. Builder cho generic immutable class
+### 12.1. Builders for Generic Immutable Classes
 
-Generic builder có thể phức tạp hơn vì type parameter phải được giữ qua builder type và annotation. Khi thiết kế, cần bảo đảm builder và target type có cùng generic semantics.
+Generic builders can be trickier because type parameters must be preserved across the builder type and annotations. When designing them, ensure the builder and target type share the same generic semantics.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 @JsonDeserialize(builder = Box.Builder.class)
@@ -845,7 +845,7 @@ public final class Box<T> {
 }
 ~~~
 
-Đọc:
+Reading:
 
 ~~~java
 Box<UserDto> box = mapper.readValue(
@@ -854,13 +854,13 @@ Box<UserDto> box = mapper.readValue(
 );
 ~~~
 
-Với generic builder lồng nhau, hãy test đúng Jackson version và signature builder. Nếu annotation builder class không giữ được type parameter theo cách mong muốn, có thể cần custom deserializer hoặc creator-based immutable class đơn giản hơn.
+With nested generic builders, test the exact Jackson version and builder signatures. If builder annotations do not preserve type parameters as expected, a custom deserializer or a simpler creator-based immutable class may be needed.
 
-## 13. Null, missing và default trong immutable model
+## 13. Null, Missing, and Defaults in Immutable Models
 
-Constructor-based binding phải truyền một giá trị cho từng tham số creator. Vì vậy, cần định nghĩa rõ behavior khi JSON thiếu property hoặc gửi null.
+Constructor-based binding must pass a value for every creator parameter. Therefore, clearly define behavior when JSON omits a property or sends `null`.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record SearchRequest(
@@ -870,7 +870,7 @@ public record SearchRequest(
 ) {}
 ~~~
 
-Các input khác nhau:
+Different inputs:
 
 ~~~json
 {"query": "jackson"}
@@ -884,30 +884,30 @@ Các input khác nhau:
 {"query": "jackson", "page": 0, "tags": []}
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Trạng thái | Khả năng trong Java |
+| State | Possibility in Java |
 |---|---|
-| page missing | null hoặc creator default theo cấu hình |
-| page explicit null | null với Integer |
-| page = 0 | Integer có giá trị 0 |
-| tags missing | Có thể null |
-| tags = null | Null |
-| tags = [] | Collection rỗng |
+| `page` missing | `null` or creator default per configuration |
+| `page` explicit `null` | `null` for `Integer` |
+| `page = 0` | `Integer` with value `0` |
+| `tags` missing | Can be `null` |
+| `tags = null` | `null` |
+| `tags = []` | Empty collection |
 
-Nếu muốn default page = 1 khi missing, hãy thể hiện rõ trong constructor/builder hoặc tầng mapping. Không giả định Jackson tự áp default domain mong muốn.
+If you want `page = 1` by default when missing, express it explicitly in the constructor/builder or mapping layer. Do not assume Jackson automatically applies desired domain defaults.
 
-### 13.1. Primitive hay wrapper?
+### 13.1. Primitive or Wrapper?
 
-Primitive int/boolean không thể giữ null. Wrapper Integer/Boolean có thể.
+Primitive `int`/`boolean` cannot hold `null`. Wrappers `Integer`/`Boolean` can.
 
-Với request DTO cần phân biệt missing/null/zero, wrapper thường phù hợp hơn. Nếu field bắt buộc, validate sau binding hoặc kiểm tra trong constructor.
+For request DTOs that must distinguish missing/null/zero, wrappers are usually better. If a field is required, validate after binding or check inside the constructor.
 
-Có thể bật FAIL_ON_NULL_FOR_PRIMITIVES để từ chối explicit null cho primitive. Nhưng feature này không tự giải quyết mọi trường hợp missing property; creator property requiredness cần được kiểm tra riêng.
+You can enable `FAIL_ON_NULL_FOR_PRIMITIVES` to reject explicit nulls for primitives. However, this feature does not handle all missing property cases; creator property requiredness must be checked separately.
 
-### 13.2. Required creator property
+### 13.2. Required Creator Properties
 
-Có thể dùng @JsonProperty(required = true) cho creator parameter trong các tình huống phù hợp:
+You can use `@JsonProperty(required = true)` on creator parameters in appropriate cases:
 
 ~~~java
 public record CreateUserRequest(
@@ -916,9 +916,9 @@ public record CreateUserRequest(
 ) {}
 ~~~
 
-Hãy kiểm thử behavior trên đúng Jackson version. Annotation required không thay thế validation đầy đủ và không nên được coi là cách duy nhất để bảo vệ invariant.
+Test behavior on your exact Jackson version. The `required` annotation does not replace full validation and should not be relied upon as the sole way to protect invariants.
 
-Một cách khác là kiểm tra trong compact constructor:
+Another approach is checking inside a compact constructor:
 
 ~~~java
 public record CreateUserRequest(String name) {
@@ -931,11 +931,11 @@ public record CreateUserRequest(String name) {
 }
 ~~~
 
-## 14. Validation của nested immutable DTO
+## 14. Validating Nested Immutable DTOs
 
-Jackson chịu trách nhiệm parse và bind. Nó không tự thực hiện mọi business validation.
+Jackson is responsible for parsing and binding. It does not automatically perform all business validation.
 
-Có thể đặt constraint trên field/component:
+Constraints can be placed on fields/components:
 
 ~~~java
 public record AddressDto(
@@ -950,7 +950,7 @@ public record UserDto(
 ) {}
 ~~~
 
-@Valid cho phép validation đi sâu vào object con. Với collection:
+`@Valid` enables validation to cascade into child objects. For collections:
 
 ~~~java
 public record TeamDto(
@@ -959,21 +959,21 @@ public record TeamDto(
 ) {}
 ~~~
 
-Bean Validation cần được kích hoạt trong application flow, ví dụ qua @Valid trong Spring controller hoặc Validator được gọi rõ ràng. Jackson deserialize thành công không có nghĩa constraints đã chạy.
+Bean Validation must be triggered in the application flow, such as via `@Valid` in a Spring controller or explicitly invoking `Validator`. Successful Jackson deserialization does not mean constraints have executed.
 
-### 14.1. Phân biệt ba lớp lỗi
+### 14.1. Distinguishing Three Error Layers
 
-| Lớp | Ví dụ | Cách xử lý |
+| Layer | Example | Handling |
 |---|---|---|
-| Parse/binding | JSON sai cú pháp, string vào number | JsonProcessingException / mapping error |
-| Model invariant | Constructor từ chối amount âm | Creator/instantiation error |
-| Validation/business | City không được hỗ trợ, user không có quyền | Bean Validation hoặc service/domain rule |
+| Parse/binding | Invalid JSON syntax, string for number | `JsonProcessingException` / mapping error |
+| Model invariant | Constructor rejects negative amount | Creator/instantiation error |
+| Validation/business | Unsupported city, unauthorized user | Bean Validation or service/domain rule |
 
-Không bắt mọi lỗi rồi thay bằng DTO mặc định. Cần giữ nguyên lý do để API trả lỗi phù hợp.
+Do not catch all errors and replace them with a default DTO. Preserve the reason so the API returns an appropriate error.
 
-## 15. Nested polymorphic object
+## 15. Nested Polymorphic Objects
 
-Một object lồng nhau có thể là interface hoặc abstract class:
+A nested object can be an interface or abstract class:
 
 ~~~java
 public interface PaymentMethod {}
@@ -997,7 +997,7 @@ public record PaymentDto(
 ) {}
 ~~~
 
-Jackson cần biết subtype cụ thể. Có thể khai báo logical type id:
+Jackson needs to know the concrete subtype. Logical type IDs can be declared:
 
 ~~~java
 @JsonTypeInfo(
@@ -1024,7 +1024,7 @@ JSON:
 }
 ~~~
 
-Generic wrapper có thể chứa object polymorphic:
+A generic wrapper can contain a polymorphic object:
 
 ~~~java
 ApiResponse<PaymentDto> response = mapper.readValue(
@@ -1033,13 +1033,13 @@ ApiResponse<PaymentDto> response = mapper.readValue(
 );
 ~~~
 
-Generic type cho biết wrapper chứa PaymentDto; discriminator cho biết method là CardPayment hay BankTransfer.
+The generic type states that the wrapper holds `PaymentDto`; the discriminator states whether `method` is `CardPayment` or `BankTransfer`.
 
-Không dùng default typing rộng để giải quyết nested polymorphism từ input không tin cậy. Ưu tiên logical type id và subtype allowlist.
+Do not use broad default typing to solve nested polymorphism from untrusted input. Prefer logical type IDs and a subtype allowlist.
 
-## 16. Generic inheritance và type variable resolution
+## 16. Generic Inheritance and Type Variable Resolution
 
-Một số class dùng base generic:
+Some classes use a generic base:
 
 ~~~java
 public abstract class PayloadHolder<T> {
@@ -1055,7 +1055,7 @@ public abstract class PayloadHolder<T> {
 }
 ~~~
 
-Subclass cố định kiểu:
+Subclass fixing the type:
 
 ~~~java
 public final class UserPayloadHolder
@@ -1070,20 +1070,20 @@ public final class UserPayloadHolder
 }
 ~~~
 
-Khi dùng subclass cụ thể, Jackson có thêm thông tin generic từ superclass signature. Nhưng nếu target là PayloadHolder.class, type variable T vẫn không xác định.
+When using a concrete subclass, Jackson gets additional generic info from the superclass signature. However, if the target is `PayloadHolder.class`, type variable `T` remains unresolved.
 
-Với generic inheritance phức tạp, hãy:
+With complex generic inheritance:
 
-- Cung cấp JavaType đầy đủ.
-- Kiểm tra creator ở superclass/subclass.
-- Tránh khai báo cùng một property ở nhiều tầng.
-- Test raw base type và concrete subclass.
-- Assert runtime type của payload.
-- Kiểm tra behavior khi thay đổi generic hierarchy.
+- Supply the full `JavaType`.
+- Verify creators on superclass/subclass.
+- Avoid declaring the same property at multiple levels.
+- Test both the raw base type and concrete subclasses.
+- Assert the runtime type of the payload.
+- Test behavior when changing the generic hierarchy.
 
-## 17. Annotation và naming strategy trong nested DTO
+## 17. Annotations and Naming Strategies in Nested DTOs
 
-Một mapper có thể dùng SNAKE_CASE trong khi Java component dùng camelCase:
+A mapper may use `SNAKE_CASE` while Java components use camelCase:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -1101,7 +1101,7 @@ public record UserDto(
 ) {}
 ~~~
 
-JSON dự kiến:
+Expected JSON:
 
 ~~~json
 {
@@ -1114,15 +1114,15 @@ JSON dự kiến:
 }
 ~~~
 
-Naming strategy áp dụng cho nested object theo mapper configuration. Nếu một property cần tên đặc biệt, có thể dùng @JsonProperty.
+The naming strategy applies to nested objects according to the mapper configuration. If a property needs a special name, `@JsonProperty` can be used.
 
-Test fixture phải phản ánh wire names thực tế, không chỉ tên component Java.
+Test fixtures must reflect actual wire names, not just Java component names.
 
-## 18. Serialization của generic và immutable DTO
+## 18. Serialization of Generic and Immutable DTOs
 
-Serialization thường lấy runtime value của property, nhưng declared type vẫn có thể ảnh hưởng đến polymorphic metadata, custom serializer và type-specific configuration.
+Serialization usually inspects the runtime value of properties, but the declared type can still affect polymorphic metadata, custom serializers, and type-specific configurations.
 
-Có thể tạo writer theo generic JavaType:
+You can create a writer for a generic `JavaType`:
 
 ~~~java
 JavaType responseType = mapper.getTypeFactory()
@@ -1133,7 +1133,7 @@ ObjectWriter writer = mapper.writerFor(responseType);
 String json = writer.writeValueAsString(response);
 ~~~
 
-Với nested generic:
+For nested generics:
 
 ~~~java
 JavaType pageType = mapper.getTypeFactory()
@@ -1145,21 +1145,21 @@ JavaType responseType = mapper.getTypeFactory()
 ObjectWriter writer = mapper.writerFor(responseType);
 ~~~
 
-Test serialization cần kiểm tra:
+Serialization tests should check:
 
-- Tên property ở mọi cấp.
-- Object con được serialize đúng shape.
-- Collection thành array.
-- Generic payload không bị serialize thành dạng ngoài ý muốn.
+- Property names at every level.
+- Child objects serialized in the right shape.
+- Collections as arrays.
+- Generic payloads not serialized in unintended forms.
 - Null/missing inclusion policy.
-- Type discriminator nếu có.
-- BigDecimal/date/time formatting nếu contract có yêu cầu.
+- Type discriminators if present.
+- `BigDecimal`/date/time formatting if required by the contract.
 
-Đừng chỉ kiểm tra chuỗi JSON không rỗng. Parse output thành JsonNode và so sánh với fixture độc lập.
+Do not just check that the JSON string is non-empty. Parse the output into a `JsonNode` and compare it against an independent fixture.
 
-## 19. Dùng ObjectReader và ObjectWriter cho generic DTO
+## 19. Using `ObjectReader` and `ObjectWriter` for Generic DTOs
 
-Có thể tạo reader/writer một lần theo JavaType:
+You can create a reader/writer once for a `JavaType`:
 
 ~~~java
 JavaType targetType = mapper.getTypeFactory()
@@ -1172,18 +1172,18 @@ ObjectReader reader = mapper.readerFor(targetType);
 ObjectWriter writer = mapper.writerFor(targetType);
 ~~~
 
-Sau đó tái sử dụng:
+Then reuse them:
 
 ~~~java
 ApiResponse<UserDto> response = reader.readValue(json);
 String output = writer.writeValueAsString(response);
 ~~~
 
-Reader/Writer giữ target/source type và operation configuration. Chúng không thay thế mapper riêng nếu cần module hoặc JsonFactory khác.
+Readers/writers retain the target/source type and operation configuration. They do not replace a separate mapper if different modules or `JsonFactory` settings are required.
 
-Với mapper dùng chung trong Spring, tạo reader/writer sau khi mapper được cấu hình xong và không mutate mapper sau khi bắt đầu phục vụ request.
+With a shared mapper in Spring, create readers/writers after the mapper is fully configured and do not mutate the mapper after serving requests begins.
 
-## 20. Kiểm thử contract bằng fixture độc lập
+## 20. Testing Contracts with Independent Fixtures
 
 Round-trip:
 
@@ -1194,14 +1194,14 @@ T restored = mapper.readValue(json, targetType);
 assertEquals(source, restored);
 ~~~
 
-là test hữu ích nhưng không đủ. Serializer và deserializer có thể cùng mắc một giả định sai mà vẫn round-trip thành công.
+is a useful test, but insufficient. The serializer and deserializer could share the same incorrect assumption and still pass round-trip.
 
-Nên có ít nhất hai hướng kiểm thử độc lập:
+There should be at least two independent test directions:
 
-1. Deserialize fixture JSON đã được review thành DTO và assert object graph.
-2. Serialize DTO thành JSON rồi so sánh với fixture contract.
+1. Deserialize a reviewed JSON fixture into a DTO and assert the object graph.
+2. Serialize a DTO into JSON and compare against the contract fixture.
 
-Ví dụ fixture:
+Example fixture:
 
 ~~~json
 {
@@ -1225,7 +1225,7 @@ Ví dụ fixture:
 }
 ~~~
 
-Test đọc:
+Read test:
 
 ~~~java
 @Test
@@ -1243,13 +1243,13 @@ void readsPublishedNestedGenericFixture() throws Exception {
 }
 ~~~
 
-Fixture không nên được generate trong lúc test từ chính DTO đang được kiểm tra. Giữ JSON độc lập để thay đổi DTO không tự động thay đổi expected contract.
+Fixtures should not be generated during tests from the DTO being tested. Keep JSON independent so DTO changes do not automatically alter the expected contract.
 
-## 21. So sánh JsonNode thay vì JSON String nguyên văn
+## 21. Comparing `JsonNode` Instead of Raw JSON Strings
 
-JSON object không phụ thuộc thứ tự property hoặc whitespace. So sánh String nguyên văn có thể fail dù cấu trúc và giá trị giống nhau.
+JSON objects do not depend on property ordering or whitespace. Raw string comparison can fail even when structure and values are identical.
 
-Thay vào đó:
+Instead:
 
 ~~~java
 JsonNode expected = mapper.readTree(expectedJson);
@@ -1258,9 +1258,9 @@ JsonNode actual = mapper.readTree(actualJson);
 assertEquals(expected, actual);
 ~~~
 
-JsonNode equality kiểm tra cấu trúc và giá trị. Với array, thứ tự phần tử vẫn có ý nghĩa.
+`JsonNode` equality checks structure and values. For arrays, element order remains significant.
 
-Nếu BigDecimal scale là một phần contract, assert riêng:
+If `BigDecimal` scale is part of the contract, assert separately:
 
 ~~~java
 BigDecimal amount = actual
@@ -1272,34 +1272,34 @@ assertEquals(new BigDecimal("125.50"), amount);
 assertEquals(2, amount.scale());
 ~~~
 
-Nếu chỉ quan tâm giá trị số mà không quan tâm scale, dùng compareTo():
+If only numeric value matters and not scale, use `compareTo()`:
 
 ~~~java
 assertEquals(0, amount.compareTo(new BigDecimal("125.5")));
 ~~~
 
-## 22. Test null, missing, empty và default lồng nhau
+## 22. Testing Nested Null, Missing, Empty, and Defaults
 
-Một bộ fixture nên phân biệt:
+A fixture suite should distinguish:
 
-| JSON | Điều cần kiểm tra |
+| JSON | What to Verify |
 |---|---|
-| Không có address | Constructor có nhận null/default không? |
-| address: null | Có bị từ chối hay chấp nhận? |
-| address: {} | Object rỗng có tạo được không? |
-| address.street: null | Component nested có invariant gì? |
-| items không xuất hiện | Collection default là gì? |
-| items: null | Có chấp nhận null collection? |
-| items: [] | Collection rỗng có hợp lệ? |
-| data: null | Generic payload có nullable không? |
+| `address` missing | Does the constructor accept null/default? |
+| `address: null` | Rejected or accepted? |
+| `address: {}` | Can an empty object be created? |
+| `address.street: null` | What invariant does the nested component have? |
+| `items` absent | What is the collection default? |
+| `items: null` | Is a null collection accepted? |
+| `items: []` | Is an empty collection valid? |
+| `data: null` | Is the generic payload nullable? |
 
-Với immutable DTO, constructor thường là nơi thích hợp để bảo vệ invariant cơ bản. Tuy nhiên, default cho field optional cần được định nghĩa rõ và test riêng.
+With immutable DTOs, constructors are usually the right place to enforce basic invariants. However, defaults for optional fields must be clearly defined and tested separately.
 
-Không tự động đổi missing collection thành empty list nếu contract cần phân biệt hai trạng thái. Nếu model luôn yêu cầu collection non-null, có thể chuẩn hóa trong constructor nhưng phải ghi rõ semantics.
+Do not automatically turn missing collections into empty lists if the contract needs to distinguish the two states. If the model always requires a non-null collection, it can be normalized in the constructor, provided the semantics are clearly documented.
 
-## 23. Test sai kiểu và lỗi ở object lồng nhau
+## 23. Testing Type Mismatches and Errors in Nested Objects
 
-Payload có thể đúng root shape nhưng sai kiểu ở sâu bên trong:
+A payload can have the right root shape while having wrong types deep inside:
 
 ~~~json
 {
@@ -1316,26 +1316,26 @@ Payload có thể đúng root shape nhưng sai kiểu ở sâu bên trong:
 }
 ~~~
 
-Test cần xác nhận mapper từ chối các property sai kiểu theo coercion policy.
+Tests should confirm that the mapper rejects mismatched property types per the coercion policy.
 
-Các lỗi nên có fixture:
+Error cases that should have fixtures:
 
-- String vào long.
-- Decimal vào integer.
-- Object vào String.
-- Array vào object.
-- Nested object thiếu property bắt buộc.
-- Generic element sai shape.
+- String into `long`.
+- Decimal into `integer`.
+- Object into `String`.
+- Array into object.
+- Nested object missing required property.
+- Generic element with wrong shape.
 - Unknown discriminator.
-- Collection chứa null element nếu không cho phép.
-- Constructor invariant thất bại.
-- Builder build() từ chối state không hợp lệ.
+- Collection containing null elements if disallowed.
+- Constructor invariant failure.
+- Builder `build()` rejecting invalid state.
 
-Không assert toàn bộ message nội bộ của Jackson nếu không cần. Hãy kiểm tra exception category hoặc map lỗi sang application error ổn định.
+Do not assert the entire internal Jackson message if unnecessary. Check the exception category or map errors to stable application errors.
 
-## 24. Test immutable state sau deserialize
+## 24. Testing Immutable State After Deserialization
 
-Sau khi deserialize, test object không thể bị thay đổi ngoài ý muốn:
+After deserialization, test that the object cannot be unintentionally mutated:
 
 ~~~java
 @Test
@@ -1362,33 +1362,33 @@ void deserializedTeamKeepsImmutableMembers() throws Exception {
 }
 ~~~
 
-Nếu constructor chỉ gán trực tiếp mutable list được Jackson tạo, test có thể phát hiện collection chưa được bọc/copy đúng theo thiết kế.
+If a constructor directly assigns the mutable list created by Jackson, tests can catch that the collection has not been wrapped/copied as designed.
 
-Immutability cần xem xét cả object graph. Một record bất biến có thể chứa List mutable, Map mutable hoặc nested object mutable. Chỉ final field không làm toàn bộ graph bất biến.
+Immutability must consider the whole object graph. An immutable record can hold a mutable `List`, mutable `Map`, or mutable nested object. `final` fields alone do not make the entire graph immutable.
 
-## 25. Custom deserializer cho generic immutable type
+## 25. Custom Deserializers for Generic Immutable Types
 
-Thông thường TypeReference/JavaType và creator là đủ. Chỉ dùng custom deserializer khi mapping có semantics đặc biệt mà annotation/creator không diễn đạt được.
+Usually `TypeReference`/`JavaType` and creators are sufficient. Only use a custom deserializer when mapping has special semantics that annotations/creators cannot express.
 
-Ví dụ một generic wrapper nhận JSON có hai dạng legacy khác nhau, hoặc cần chuyển một representation phức tạp thành immutable value object. Custom deserializer phải lấy contextual JavaType đúng và không được hard-code payload class nếu wrapper cần generic.
+For example, a generic wrapper receiving JSON in two different legacy shapes, or needing to convert a complex representation into an immutable value object. A custom deserializer must obtain the right contextual `JavaType` and must not hard-code payload classes if the wrapper needs to be generic.
 
-Với generic deserializer, cần chú ý:
+For generic deserializers, pay attention to:
 
-- Contextualization theo BeanProperty.
-- JavaType của target.
-- Type parameter lồng nhau.
-- Cache và thread-safety của deserializer.
-- Không giữ parser hoặc request state trong field.
-- Test nhiều payload type trên cùng mapper.
-- Test nested generic type và null handling.
+- Contextualization via `BeanProperty`.
+- The target `JavaType`.
+- Nested type parameters.
+- Deserializer caching and thread-safety.
+- Never storing parser or request state in fields.
+- Testing multiple payload types on the same mapper.
+- Testing nested generic types and null handling.
 
-Không viết custom deserializer chỉ để tránh truyền TypeReference. Custom code làm tăng độ phức tạp và dễ làm mất type information nếu xử lý không đúng.
+Do not write a custom deserializer just to avoid passing `TypeReference`. Custom code increases complexity and easily loses type information if handled incorrectly.
 
-## 26. Spring integration cho immutable generic DTO
+## 26. Spring Integration for Immutable Generic DTOs
 
-Trong Spring MVC, Jackson HttpMessageConverter có thể deserialize request body trực tiếp vào generic controller parameter khi framework giữ được generic method/parameter metadata.
+In Spring MVC, Jackson's `HttpMessageConverter` can deserialize a request body directly into a generic controller parameter when the framework retains generic method/parameter metadata.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PostMapping("/users/import")
@@ -1398,90 +1398,89 @@ ApiResponse<Page<UserDto>> importUsers(
 }
 ~~~
 
-Framework thường sử dụng generic type metadata của method parameter để tạo JavaType phù hợp. Nhưng nếu code tự đọc body bằng ObjectMapper và chỉ truyền ApiResponse.class, generic payload sẽ bị mất.
+The framework typically uses the method parameter's generic type metadata to construct the appropriate `JavaType`. However, if code manually reads the body with `ObjectMapper` and only passes `ApiResponse.class`, the generic payload type will be lost.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~java
 ApiResponse response =
     objectMapper.readValue(body, ApiResponse.class);
 ~~~
 
-Nếu tự xử lý body, hãy tạo JavaType hoặc dùng TypeReference đầy đủ.
+If handling the body manually, build a `JavaType` or use a full `TypeReference`.
 
-### 26.1. Test qua HTTP adapter
+### 26.1. Testing Through the HTTP Adapter
 
-Unit test mapper không xác nhận Spring converter đang dùng đúng mapper. Có thể dùng MockMvc/WebTestClient để gửi fixture JSON tới endpoint và kiểm tra request được bind thành nested immutable DTO.
+Mapper unit tests do not verify that Spring's converter is using the right mapper. Use `MockMvc`/`WebTestClient` to send JSON fixtures to endpoints and verify requests bind to nested immutable DTOs.
 
-Test cần xác nhận:
+Tests should verify:
 
-- Content-Type.
-- Generic type ở controller parameter.
+- `Content-Type`.
+- Generic types on controller parameters.
 - Naming strategy.
-- JavaTimeModule hoặc module bổ sung.
-- Error response khi nested property sai kiểu.
-- Validation sau binding.
-- Unknown property/coercion policy.
+- `JavaTimeModule` or additional modules.
+- Error responses when nested properties have wrong types.
+- Validation after binding.
+- Unknown property/coercion policies.
 
-## 27. Những lỗi thường gặp
+## 27. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Fix |
 |---|---|---|
-| Generic payload thành LinkedHashMap | Dùng raw Class | TypeReference hoặc JavaType |
-| Generic lồng nhau bị mất kiểu | Chỉ khai báo outer generic | Truyền full nested type |
-| TypeReference<T> trong generic helper không resolve T | Type erasure | Nhận Class/TypeReference/JavaType từ caller |
-| Record không deserialize | Jackson version hoặc JDK không phù hợp | Kiểm tra record support và runtime |
-| Immutable POJO không có creator | Không default constructor/setter | @JsonCreator và @JsonProperty |
-| Constructor parameter bind sai | Thiếu property name metadata | @JsonProperty tường minh |
-| Nested object thành Map | Generic/target type không đầy đủ | Khai báo nested DTO và full JavaType |
-| Collection trong DTO vẫn mutable | Chỉ dùng final reference | Defensive copy |
-| Missing và null bị nhầm | Model chỉ giữ nullable field | Presence model hoặc validation rõ |
-| Primitive null thành default | Primitive không chứa null | Wrapper hoặc strict primitive null policy |
-| Builder không nhận property | Prefix không khớp | Cấu hình @JsonPOJOBuilder |
-| Polymorphic subtype không resolve | Thiếu discriminator/allowlist | Logical type id và subtype mapping |
-| Round-trip pass nhưng contract sai | Hai chiều dùng cùng giả định | Fixture độc lập hai chiều |
-| Test chỉ kiểm tra root object | Không phát hiện nested type sai | Assert sâu đến collection element |
-| Mapper test khác Spring mapper | Khác module/configuration | Dùng mapper production và adapter test |
-| Custom deserializer làm mất generic | Không dùng contextual JavaType | Lấy target JavaType và test nhiều type |
+| Generic payload becomes `LinkedHashMap` | Used raw `Class` | `TypeReference` or `JavaType` |
+| Nested generic loses type | Only declared outer generic | Pass full nested type |
+| `TypeReference<T>` in generic helper does not resolve `T` | Type erasure | Accept `Class`/`TypeReference`/`JavaType` from caller |
+| Record fails to deserialize | Incompatible Jackson version or JDK | Check record support and runtime |
+| Immutable POJO has no creator | No default constructor/setter | `@JsonCreator` and `@JsonProperty` |
+| Constructor parameters bind wrongly | Missing property name metadata | Explicit `@JsonProperty` |
+| Nested object becomes `Map` | Incomplete generic/target type | Declare nested DTO and full `JavaType` |
+| Collection in DTO remains mutable | Only used `final` reference | Defensive copy |
+| Missing and null confused | Model only holds nullable fields | Presence model or explicit validation |
+| Primitive null becomes default | Primitives cannot hold null | Wrappers or strict primitive null policy |
+| Builder does not receive properties | Prefix mismatch | Configure `@JsonPOJOBuilder` |
+| Polymorphic subtype does not resolve | Missing discriminator/allowlist | Logical type ID and subtype mapping |
+| Round-trip passes but contract is wrong | Both directions share same assumption | Independent two-way fixtures |
+| Tests only check root object | Missed wrong nested types | Assert deep into collection elements |
+| Test mapper differs from Spring mapper | Different modules/configuration | Use production mapper and adapter tests |
+| Custom deserializer drops generics | Didn't use contextual `JavaType` | Obtain target `JavaType` and test multiple types |
 
-## 28. Quy trình thiết kế và kiểm thử
+## 28. Design and Testing Workflow
 
-1. Vẽ object graph từ root đến nested DTO.
-2. Đánh dấu class nào generic và type parameter của từng tầng.
-3. Chọn record, constructor creator hoặc builder cho từng immutable type.
-4. Dùng @JsonProperty rõ ràng cho creator parameter và component có wire name riêng.
-5. Dùng TypeReference khi generic type đã biết tại compile time.
-6. Dùng JavaType/TypeFactory khi type được tạo động.
-7. Không dùng raw Class cho generic root nếu cần payload type cụ thể.
-8. Defensive-copy List/Set/Map trong immutable model.
-9. Quy định missing, null, empty và default cho mọi component quan trọng.
-10. Đặt validation ở constructor, Bean Validation hoặc domain layer đúng trách nhiệm.
-11. Dùng logical discriminator và subtype allowlist nếu có polymorphism.
-12. Tạo fixture JSON độc lập với DTO implementation.
-13. Test deserialize và serialize riêng.
-14. Assert kiểu runtime của nested generic element và object con.
-15. Test invalid shape, constructor invariant và collection mutability.
-16. Test mapper/converter thực tế trong Spring.
-17. Chạy lại contract tests khi thay Jackson version, annotation hoặc DTO hierarchy.
+1. Sketch the object graph from root to nested DTOs.
+2. Mark which classes are generic and each layer's type parameters.
+3. Choose record, constructor creator, or builder for each immutable type.
+4. Use explicit `@JsonProperty` for creator parameters and components with custom wire names.
+5. Use `TypeReference` when generic types are known at compile time.
+6. Use `JavaType`/`TypeFactory` when types are constructed dynamically.
+7. Never pass a raw `Class` for a generic root when concrete payload types are needed.
+8. Defensively copy `List`/`Set`/`Map` in immutable models.
+9. Define missing, null, empty, and default behavior for every important component.
+10. Place validation in constructors, Bean Validation, or the domain layer according to responsibility.
+11. Use logical discriminators and subtype allowlists if polymorphism is needed.
+12. Create JSON fixtures independent of DTO implementations.
+13. Test deserialization and serialization separately.
+14. Assert runtime types of nested generic elements and child objects.
+15. Test invalid shapes, constructor invariants, and collection mutability.
+16. Test the actual mapper/converter in Spring.
+17. Re-run contract tests when changing Jackson versions, annotations, or DTO hierarchies.
 
-## 29. Nguyên tắc nên giữ
+## 29. Principles to Keep
 
-- Generic type cần thông tin đầy đủ ở runtime; raw Class thường không đủ.
-- Dùng TypeReference cho kiểu lồng nhau đã biết tại compile time.
-- Dùng JavaType/TypeFactory cho kiểu động.
-- Generic helper phải nhận type information từ caller.
-- DTO nested nên có kiểu cụ thể thay vì Map/Object nếu schema đã biết.
-- Record được tạo qua canonical constructor.
-- Immutable POJO dùng @JsonCreator và @JsonProperty khi cần property-based construction.
-- Builder phải khai báo đúng @JsonDeserialize và @JsonPOJOBuilder.
-- Generic wrapper cần cả creator đúng lẫn target generic type đầy đủ.
-- Final collection reference không tự làm collection immutable; hãy defensive-copy.
-- Phân biệt missing, explicit null, empty và default.
-- Kiểm tra invariant ở nơi phù hợp, không nhầm binding với business validation.
-- Dùng logical subtype id và allowlist cho nested polymorphism.
-- Test sâu đến phần tử collection và object lồng nhau.
-- Dùng fixture độc lập, không chỉ round-trip.
-- Kiểm tra mapper production và Spring adapter thực tế.
+- Generic types need complete runtime information; raw `Class` is usually insufficient.
+- Use `TypeReference` for nested types known at compile time.
+- Use `JavaType`/`TypeFactory` for dynamic types.
+- Generic helpers must accept type information from callers.
+- Nested DTOs should have concrete types rather than `Map`/`Object` when the schema is known.
+- Records are instantiated via their canonical constructor.
+- Immutable POJOs use `@JsonCreator` and `@JsonProperty` for property-based construction.
+- Builders must properly declare `@JsonDeserialize` and `@JsonPOJOBuilder`.
+- Generic wrappers need both a valid creator and a full generic target type.
+- A `final` collection reference does not automatically make a collection immutable; defensively copy it.
+- Distinguish missing, explicit null, empty, and default.
+- Enforce invariants in the appropriate place; do not confuse binding with business validation.
+- Use logical subtype IDs and allowlists for nested polymorphism.
+- Test deep into collection elements and nested objects.
+- Use independent fixtures, not just round-trips.
+- Test against the production mapper and real Spring adapters.
 
-Ánh xạ DTO bất biến có generic và đối tượng lồng nhau đòi hỏi Jackson phải biết đầy đủ type graph và cách tạo từng object. TypeReference hoặc JavaType bảo vệ generic parameter; record, @JsonCreator hoặc builder mô tả construction; defensive copy và validation bảo vệ state sau khi tạo. Khi test độc lập cả JSON contract, nested type, null/missing, constructor invariant và collection mutability, ứng dụng có thể dùng các DTO immutable phức tạp mà vẫn giữ được type safety và behavior ổn định.
-
+Mapping immutable DTOs with generics and nested objects requires Jackson to know the complete type graph and how to construct each object. `TypeReference` or `JavaType` preserves generic parameters; records, `@JsonCreator`, or builders describe construction; defensive copying and validation protect state after instantiation. By independently testing the JSON contract, nested types, null/missing cases, constructor invariants, and collection mutability, an application can use complex immutable DTOs while maintaining type safety and predictable behavior.

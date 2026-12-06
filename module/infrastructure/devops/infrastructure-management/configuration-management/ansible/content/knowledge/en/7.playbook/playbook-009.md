@@ -1,57 +1,57 @@
-# Truyền biến đầu vào bằng --extra-vars
+# Passing Input Variables with `--extra-vars`
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau khi hoàn thành bài học thuộc chương **Playbook**, bạn có thể:
+After completing this lesson in the **Playbook** chapter, you will be able to:
 
-- Giải thích `--extra-vars` (viết tắt `-e`) dùng để truyền giá trị cho playbook tại thời điểm thực thi, không cần chỉnh sửa mã nguồn mỗi lần chạy.
-- Truyền biến qua ba dạng phổ biến: chuỗi `key=value`, đối tượng JSON và tệp YAML/JSON với tiền tố `@`.
-- Phân biệt kiểu dữ liệu **chuỗi**, **số**, **boolean**, **list** và **dictionary** khi chọn dạng đầu vào.
-- Hiểu vì sao extra vars có **độ ưu tiên cao nhất trong hệ thống biến Ansible** và nhận biết những cấu hình bị ghi đè ngoài dự kiến.
-- Kiểm tra, giới hạn và xác thực giá trị đầu vào để playbook hoạt động dự đoán được.
-- Tránh đưa mật khẩu hoặc token trực tiếp lên dòng lệnh; kết hợp Ansible Vault và quản lý bí mật phù hợp.
-- Kiểm tra cú pháp, tập host và khả năng thay đổi trước khi triển khai cho nhiều máy.
+- Explain how `--extra-vars` (abbreviated `-e`) passes runtime values to a playbook without editing source code on each run.
+- Supply variables in three common formats: `key=value` strings, JSON objects, and YAML/JSON files prefixed with `@`.
+- Distinguish **string**, **number**, **boolean**, **list**, and **dictionary** data types when choosing an input format.
+- Understand why extra vars have the **highest precedence in Ansible's variable system** and spot configurations overridden unexpectedly.
+- Inspect, constrain, and validate input values so playbooks behave predictably.
+- Keep passwords and tokens off the command line; combine Ansible Vault and appropriate secrets management.
+- Check syntax, host scope, and predicted changes before deploying across multiple machines.
 
-Trong module Ansible về tự động hóa cấu hình hạ tầng, cùng một playbook có thể được dùng cho `dev`, `staging` và `production`, hoặc triển khai những phiên bản ứng dụng khác nhau. `--extra-vars` cung cấp một cách **truyền tham số cho từng lần chạy**, trong khi inventory xác định máy đích, roles/collections tổ chức nghiệp vụ, Jinja2 chèn các giá trị vào template và Vault bảo vệ bí mật.
+In the Ansible module on infrastructure configuration automation, the same playbook can target `dev`, `staging`, and `production`, or deploy different application versions. `--extra-vars` provides a way to **pass per-run parameters**, while inventory identifies target machines, roles/collections structure operational logic, Jinja2 renders values into templates, and Vault protects secrets.
 
-## 1. --extra-vars hoạt động như thế nào?
+## 1. How Does `--extra-vars` Work?
 
-Playbook là định nghĩa tác vụ; biến là dữ liệu giúp tác vụ hoạt động theo một ngữ cảnh cụ thể. Khi gọi:
+Playbooks define tasks; variables supply the data letting tasks adapt to a specific context. When you run:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml \
   --extra-vars 'deploy_env=staging release_version=1.4.2'
 ```
 
-Ansible nạp biến `deploy_env` và `release_version` cho lượt thực thi đó. Trong playbook hoặc template Jinja2 có thể truy cập bằng cú pháp `{{ deploy_env }}` và `{{ release_version }}`.
+Ansible loads `deploy_env` and `release_version` for that run. Inside the playbook or Jinja2 templates, you can reference them as `{{ deploy_env }}` and `{{ release_version }}`.
 
 ```text
-                      Các giá trị đầu vào
-                   -e, -e @file, CI/CD
+                        Input values
+                     -e, -e @file, CI/CD
                               |
                               v
 Inventory --------> ansible-playbook <-------- Playbook / roles
-(host, group, vars)             |
-                               v
-                     Hợp nhất và giải quyết
-                       độ ưu tiên biến
-                               |
-                               v
-                  Render Jinja2, chạy task trên
-                  những host được chọn
+(hosts, groups, vars)           |
+                                v
+                      Merge and resolve
+                     variable precedence
+                                |
+                                v
+                  Render Jinja2, run tasks on
+                        selected hosts
 ```
 
-**Ba điểm cần nhớ:**
+**Three points to remember:**
 
-1. Extra vars chỉ tồn tại trong **lượt chạy hiện tại**; chúng không tự lưu ngược vào inventory hoặc playbook.
-2. Truyền biến không có nghĩa Ansible tự đổi cấu hình. Playbook phải **tham chiếu đến biến đó** thì nó mới ảnh hưởng đến tác vụ tương ứng.
-3. Giá trị extra vars có ưu tiên cao khi Ansible giải quyết **biến cùng tên**. Dùng sai tên biến hoặc sai kiểu có thể gây lỗi hoặc ghi đè cấu hình có sẵn.
+1. Extra vars exist only for the **current run**; they are not saved back into inventory or playbooks.
+2. Passing a variable does not automatically alter configuration. The playbook must **reference that variable** for it to affect the corresponding task.
+3. Extra vars have high precedence when Ansible resolves **variables with the same name**. Wrong variable names or types can cause errors or override existing settings.
 
-Có thể truyền nhiều biến trong cùng một `-e`, hoặc cung cấp `-e` nhiều lần. Cách đọc và kiểu dữ liệu sẽ khác tùy định dạng.
+You can pass multiple variables in a single `-e`, or supply `-e` multiple times. Parsing rules and resulting data types depend on the input format.
 
-## 2. Chuẩn bị ví dụ tự chứa: inventory và playbook kiểm tra biến
+## 2. Setting Up a Self-Contained Example: Inventory and Variable Inspection Playbook
 
-Đầu tiên, tạo inventory thử nghiệm `inventory.ini`:
+First, create a test inventory `inventory.ini`:
 
 ```ini
 [lab]
@@ -59,13 +59,13 @@ lab01 ansible_host=192.0.2.10 ansible_user=deploy
 lab02 ansible_host=192.0.2.11 ansible_user=deploy
 ```
 
-Dải địa chỉ `192.0.2.0/24` dùng cho tài liệu. Những ví dụ đầu tiên chỉ sử dụng `assert` và `debug` để kiểm tra dữ liệu, chưa cấu hình máy đích. Inventory vẫn cần hợp lệ để Ansible chọn được host.
+The `192.0.2.0/24` range is reserved for documentation. The first examples use only `assert` and `debug` to inspect inputs without modifying target machines. A valid inventory is still required for Ansible to select hosts.
 
-Tạo playbook `inspect-vars.yml`:
+Create `inspect-vars.yml`:
 
 ```yaml
 ---
-- name: Hien thi va xac thuc bien dau vao
+- name: Display and validate input variables
   hosts: lab
   gather_facts: false
 
@@ -76,7 +76,7 @@ Tạo playbook `inspect-vars.yml`:
     replicas: 1
 
   tasks:
-    - name: Kiem tra gia tri truyen vao
+    - name: Validate provided input values
       ansible.builtin.assert:
         that:
           - app_name is string
@@ -86,9 +86,9 @@ Tạo playbook `inspect-vars.yml`:
           - (replicas | string) is match('^[0-9]+$')
           - (replicas | int) >= 1
           - (replicas | int) <= 10
-        fail_msg: "Bien dau vao khong hop le. Kiem tra ten, phien ban va replicas."
+        fail_msg: "Invalid input variables. Check app name, version, and replicas."
 
-    - name: In cac bien khong nhay cam
+    - name: Print non-sensitive variables
       ansible.builtin.debug:
         msg:
           - "app_name={{ app_name }}"
@@ -98,82 +98,82 @@ Tạo playbook `inspect-vars.yml`:
           - "replicas_type={{ replicas | type_debug }}"
 ```
 
-Giá trị trong khối `vars` là mặc định **ở cấp play**, để playbook có thể chạy với bộ dữ liệu hợp lệ mà chưa cần extra vars. Các biểu thức `assert` đóng vai trò giới hạn đầu vào. Ví dụ, `replicas` phải biểu diễn một số nguyên dương trong khoảng 1–10; `release_version` có dạng `1.4.2`.
+Values in the `vars` block act as **play-level defaults**, allowing the playbook to run with valid baseline values even without extra vars. The `assert` expressions enforce input bounds—for example, `replicas` must represent a positive integer between 1 and 10, and `release_version` must follow `1.4.2` format.
 
-Chạy với mặc định:
+Run with defaults:
 
 ```bash
 ansible-playbook -i inventory.ini inspect-vars.yml
 ```
 
-Trong ví dụ này, `assert` và `debug` là các action không thay đổi máy đích; chúng không thực hiện cài đặt, sửa tệp hoặc restart dịch vụ. Các ví dụ ở phần sau áp dụng lại cùng playbook để so sánh cách truyền giá trị.
+Here, `assert` and `debug` make no changes on target hosts; they do not install packages, write files, or restart services. Later sections reuse this same playbook to compare input formats.
 
-## 3. Cách 1: truyền key=value trực tiếp
+## 3. Method 1: Passing `key=value` Directly
 
-Dạng đơn giản nhất là một chuỗi chứa các cặp `tên=giá trị`, phân tách bằng khoảng trắng:
+The simplest form is a string of space-separated `name=value` pairs:
 
 ```bash
 ansible-playbook -i inventory.ini inspect-vars.yml \
   -e 'app_name=orders deploy_env=staging release_version=1.4.2 replicas=3'
 ```
 
-Cú pháp đầy đủ tương đương:
+Equivalent long form:
 
 ```bash
 ansible-playbook -i inventory.ini inspect-vars.yml \
   --extra-vars 'app_name=orders deploy_env=staging release_version=1.4.2 replicas=3'
 ```
 
-Một số đặc điểm:
+Key characteristics:
 
-| Biểu thức | Giá trị Ansible nhận từ dạng `key=value` | Điểm cần chú ý |
+| Expression | Value Ansible Receives from `key=value` | Notes |
 | --- | --- | --- |
-| `app_name=orders` | Chuỗi `"orders"` | Phù hợp với tên ứng dụng |
-| `deploy_env=staging` | Chuỗi `"staging"` | Phù hợp với tên môi trường |
-| `replicas=3` | **Chuỗi `"3"`** | Không tự chuyển thành số nguyên |
-| `enabled=false` | **Chuỗi `"false"`** | Không phải boolean `false` |
-| `port=8080` | Chuỗi `"8080"` | Cần chuyển kiểu khi tính toán |
+| `app_name=orders` | String `"orders"` | Suitable for application names |
+| `deploy_env=staging` | String `"staging"` | Suitable for environment names |
+| `replicas=3` | **String `"3"`** | Not automatically converted to an integer |
+| `enabled=false` | **String `"false"`** | Not boolean `false` |
+| `port=8080` | String `"8080"` | Needs type conversion for arithmetic |
 
-Đặc biệt, **các giá trị `key=value` được hiểu là chuỗi**. Ví dụ, `replicas=3` có thể vượt qua phép kiểm tra `(replicas | int) >= 1` trong playbook nhưng `type_debug` sẽ cho biết đây là `str`, thay vì `int` như giá trị được truyền bằng JSON/YAML.
+Crucially, **`key=value` values are parsed as strings**. For instance, `replicas=3` passes `(replicas | int) >= 1` in the playbook, yet `type_debug` reports `str` instead of `int` as produced by JSON/YAML.
 
-Nếu một giá trị chứa dấu cách, dấu bằng hoặc ký tự đặc biệt, cần lưu ý **hai lớp phân tích cú pháp**: shell của máy chạy lệnh và bộ phân tích extra vars của Ansible. Cách tránh nhầm lẫn dễ nhất là chuyển sang tệp YAML/JSON ở mục 5 thay vì ghép nhiều lớp dấu nháy trên CLI.
+If a value contains spaces, equals signs, or special characters, watch out for **two parsing layers**: your shell and Ansible's extra-vars parser. The cleanest way to avoid escaping bugs is to switch to a YAML/JSON file (Section 5) instead of stacking quotes on the CLI.
 
-**Cảnh báo về boolean:** Không dùng `-e 'enabled=false'` rồi kiểm tra bằng điều kiện `when: enabled` và cho rằng nó sẽ là `false`. Chuỗi không rỗng thường được xem là truthy trong Jinja. Hãy dùng JSON/YAML để giữ kiểu boolean và xác thực kiểu khi cần.
+**Boolean warning:** Never pass `-e 'enabled=false'` and test `when: enabled` expecting it to be `false`. Non-empty strings evaluate as truthy in Jinja. Use JSON/YAML to preserve real boolean types and validate types when needed.
 
-## 4. Cách 2: truyền đối tượng JSON trên CLI
+## 4. Method 2: Passing a JSON Object on the CLI
 
-Khi cần kiểu dữ liệu thực sự như số, boolean, list hoặc dictionary, dùng đối tượng JSON:
+When you need real data types such as numbers, booleans, lists, or dictionaries, pass a JSON object:
 
 ```bash
-# Ví dụ dành cho shell POSIX như bash/zsh
+# Example for POSIX shells such as bash/zsh
 ansible-playbook -i inventory.ini inspect-vars.yml \
   -e '{"app_name":"orders","deploy_env":"staging","release_version":"1.4.2","replicas":3}'
 ```
 
-Với định dạng này, `replicas` là **số nguyên**, nên `type_debug` thường trả về `int`. Có thể mở rộng JSON để truyền danh sách và cấu trúc lồng nhau:
+With this format, `replicas` is an **integer**, so `type_debug` normally returns `int`. You can expand JSON to pass lists and nested objects:
 
 ```bash
 ansible-playbook -i inventory.ini inspect-vars.yml \
   -e '{"app_name":"orders","deploy_env":"staging","release_version":"1.4.2","replicas":3,"feature_enabled":false,"zones":["zone-a","zone-b"],"labels":{"tier":"api","owner":"platform"}}'
 ```
 
-| Dạng JSON | Ví dụ | Kiểu dữ liệu kỳ vọng |
+| JSON Type | Example | Expected Data Type |
 | --- | --- | --- |
-| String | `"release_version":"1.4.2"` | Chuỗi |
-| Number | `"replicas":3` | Số nguyên |
+| String | `"release_version":"1.4.2"` | String |
+| Number | `"replicas":3` | Integer |
 | Boolean | `"feature_enabled":false` | Boolean |
 | Array | `"zones":["zone-a","zone-b"]` | List |
 | Object | `"labels":{"tier":"api"}` | Dictionary |
 
-Trong JSON, tên khóa và giá trị chuỗi cần dùng dấu nháy kép. `true`, `false` và `null` là literal JSON, không đặt trong dấu nháy nếu muốn giữ kiểu.
+In JSON, keys and string values require double quotes. `true`, `false`, and `null` are JSON literals—leave them unquoted to preserve their types.
 
-**Khác biệt giữa các shell:** Ví dụ JSON đặt trong dấu nháy đơn thường thuận tiện trên bash/zsh. PowerShell trên Windows có quy tắc truyền dấu nháy đến chương trình ngoài khác nhau tùy phiên bản; cách phù hợp và dễ kiểm tra nhất khi làm việc đa nền tảng là **lưu dữ liệu vào tệp YAML/JSON rồi sử dụng `-e @file`**. Không sao chép một chuỗi nhiều dấu nháy từ bash sang PowerShell mà chưa kiểm tra kết quả.
+**Shell differences:** Single-quoted JSON examples work conveniently in bash/zsh. Windows PowerShell handles passing quotes to external executables differently across versions; the most portable and testable cross-platform approach is **storing data in a YAML/JSON file and using `-e @file`**. Never copy heavily quoted strings from bash to PowerShell without verifying the result.
 
-## 5. Cách 3: truyền tệp YAML hoặc JSON với @
+## 5. Method 3: Passing a YAML or JSON File with `@`
 
-Đây thường là cách dễ bảo trì nhất khi có nhiều biến, kiểu dữ liệu phức tạp hoặc cần dùng chung bộ tham số cho một môi trường.
+This is usually the most maintainable approach when you have many variables, complex data types, or shared per-environment parameter sets.
 
-Cấu trúc gợi ý:
+Suggested layout:
 
 ```text
 ansible-project/
@@ -184,7 +184,7 @@ ansible-project/
     └── production.json
 ```
 
-Tạo `vars/staging.yml`:
+Create `vars/staging.yml`:
 
 ```yaml
 app_name: orders
@@ -203,16 +203,16 @@ labels:
   owner: platform
 ```
 
-Gọi Ansible:
+Invoke Ansible:
 
 ```bash
 ansible-playbook -i inventory.ini inspect-vars.yml \
   --extra-vars @vars/staging.yml
 ```
 
-Dấu `@` ở đây mang nghĩa **đọc biến từ tệp được chỉ định**. Nó không phải ký hiệu cú pháp YAML và không cần xuất hiện trong nội dung tệp. Ansible nạp các khóa cấp cao nhất của tài liệu YAML làm tên biến cho lượt chạy.
+The `@` prefix means **read variables from the specified file**. It is not YAML syntax and must not appear inside the file itself. Ansible loads top-level keys of the YAML document as variables for the run.
 
-Có thể dùng JSON tương đương, ví dụ `vars/production.json`:
+You can use equivalent JSON, e.g., `vars/production.json`:
 
 ```json
 {
@@ -229,25 +229,25 @@ Có thể dùng JSON tương đương, ví dụ `vars/production.json`:
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i inventory.ini inspect-vars.yml \
   -e @vars/production.json
 ```
 
-Cách truyền qua tệp có các ưu điểm:
+Benefits of passing variables via files:
 
-- Kiểu dữ liệu YAML/JSON rõ ràng, dễ tránh lỗi `"false"` là chuỗi.
-- Cấu hình cho mỗi môi trường có thể được review cùng mã nguồn và kiểm thử trước triển khai.
-- Giảm lỗi escape ký tự trong shell và giúp lệnh ngắn, dễ tự động hóa.
-- Có thể phối hợp với **Ansible Vault** để bảo vệ dữ liệu bí mật.
+- YAML/JSON data types are explicit, avoiding `"false"` string bugs.
+- Per-environment configurations can be reviewed alongside code and tested before deployment.
+- Eliminates shell escaping errors and keeps commands short and automation-friendly.
+- Pairs cleanly with **Ansible Vault** to protect sensitive data.
 
-Chú ý về YAML: `release_version: "1.4.2"` được đặt trong dấu nháy để khẳng định là chuỗi; với các giá trị dễ gây hiểu nhầm kiểu như `yes`, `no`, `on`, `off` hoặc số bắt đầu bằng số 0, hãy khai báo kiểu có chủ đích. Tệp được chọn cần chứa **mapping/dictionary** ở cấp cao nhất, không phải một list thuần.
+YAML note: `release_version: "1.4.2"` is quoted to force a string; for values easily misparsed as booleans or numbers like `yes`, `no`, `on`, `off`, or leading-zero numbers, specify types intentionally. The referenced file must contain a **mapping/dictionary** at the top level, not a bare list.
 
-## 6. Truyền nhiều nguồn extra vars trong cùng một lần chạy
+## 6. Combining Multiple Extra Vars Sources in a Single Run
 
-Bạn có thể phối hợp tệp mặc định của môi trường và giá trị thay đổi riêng trong một lần chạy:
+You can combine an environment defaults file with per-run overrides:
 
 ```bash
 ansible-playbook -i inventory.ini inspect-vars.yml \
@@ -255,50 +255,50 @@ ansible-playbook -i inventory.ini inspect-vars.yml \
   -e 'release_version=1.4.3'
 ```
 
-`release_version` cuối cùng trở thành `"1.4.3"` vì nguồn extra vars sau ghi đè cùng tên biến trong nguồn trước. Các biến khác trong `vars/staging.yml` vẫn được cung cấp.
+`release_version` ends up as `"1.4.3"` because later extra-vars arguments override identically named variables from earlier ones. All other variables from `vars/staging.yml` remain available.
 
-Đối với kiểu dữ liệu, sự khác biệt có ý nghĩa. So sánh:
+Data-type differences still apply. Compare:
 
 ```bash
-# replicas trở thành chuỗi
+# replicas becomes a string
 ansible-playbook -i inventory.ini inspect-vars.yml \
   -e @vars/staging.yml -e 'replicas=4'
 
-# replicas giữ kiểu số nguyên của JSON
+# replicas preserves JSON integer type
 ansible-playbook -i inventory.ini inspect-vars.yml \
   -e @vars/staging.yml -e '{"replicas":4}'
 ```
 
-Cả hai ví dụ đều có thể vượt qua `assert` do playbook đã chuyển `replicas | int` trước khi so sánh, nhưng kiểu thực tế khác nhau. Nếu module đích hoặc template cần kiểu số nguyên/boolean, nên truyền đúng kiểu ngay từ nguồn.
+Both examples pass `assert` because the playbook casts `replicas | int` before comparing, yet their underlying types differ. If a target module or template expects an integer or boolean, supply the proper type from the source.
 
-Với dictionary lồng nhau, **đừng dựa vào việc các khóa con luôn được trộn sâu** khi xuất hiện trùng tên ở nhiều nguồn. Hành vi kết hợp phụ thuộc các quy tắc hợp nhất biến và cấu hình như `hash_behaviour`; mặc định nên thiết kế với kỳ vọng một giá trị dictionary cùng tên có thể **bị thay thế**. Xem giá trị hiệu lực của toàn bộ dictionary trước khi áp dụng.
+For nested dictionaries, **do not assume subkeys are always deep-merged** when the same name appears across multiple sources. Merging behavior depends on variable merge rules and settings such as `hash_behaviour`; by default, design assuming a dictionary variable of the same name may be **replaced**. Inspect the effective dictionary value before applying changes.
 
-Để tránh kết quả khó đoán, hãy chọn chính sách rõ ràng: một tệp làm bộ tham số môi trường, và chỉ một số biến được cho phép ghi đè trong mỗi lần triển khai.
+To avoid unpredictable outcomes, establish a clear convention: one file holds environment defaults, and only specific variables are permitted as per-deployment overrides.
 
-## 7. Extra vars có độ ưu tiên cao nhất
+## 7. Extra Vars Have the Highest Precedence
 
-Ansible tổng hợp biến từ nhiều nơi: role defaults, inventory, `group_vars`, `host_vars`, vars của play, task, facts, `set_fact`, biến của role và extra vars. Trong hệ thống **variable precedence**, extra vars nằm ở mức cao nhất.
+Ansible aggregates variables from many places: role defaults, inventory, `group_vars`, `host_vars`, play vars, task vars, facts, `set_fact`, role vars, and extra vars. In **variable precedence**, extra vars sit at the very top.
 
-Minh họa:
+Illustration:
 
 ```text
-                       ĐỘ ƯU TIÊN CAO HƠN
+                       HIGHER PRECEDENCE
              ┌─────────────────────────────────────┐
              │ --extra-vars / -e                   │
              ├─────────────────────────────────────┤
-             │ Những cấp biến trong playbook       │
+             │ Playbook-level variable scopes      │
              │ (task/role/include_vars/set_fact...)│
              ├─────────────────────────────────────┤
-             │ Biến inventory của host, group      │
+             │ Inventory host and group variables  │
              ├─────────────────────────────────────┤
-             │ Role defaults và các giá trị thấp   │
+             │ Role defaults and lower scopes      │
              └─────────────────────────────────────┘
-                       ĐỘ ƯU TIÊN THẤP HƠN
+                       LOWER PRECEDENCE
 ```
 
-Sơ đồ chỉ thể hiện quan hệ khái quát. Thứ tự đầy đủ giữa các loại biến trung gian phức tạp hơn; xem tài liệu chính thức khi gặp xung đột cụ thể.
+The diagram shows the general hierarchy. Full precedence across intermediate variable types is more detailed; consult official documentation when resolving specific conflicts.
 
-Ví dụ playbook `inspect-vars.yml` đã khai báo:
+For instance, `inspect-vars.yml` declares:
 
 ```yaml
 vars:
@@ -306,112 +306,112 @@ vars:
   replicas: 1
 ```
 
-Nếu chạy:
+If you run:
 
 ```bash
 ansible-playbook -i inventory.ini inspect-vars.yml \
   -e '{"deploy_env":"production","replicas":5}'
 ```
 
-thì giá trị quan sát được là `production` và `5`, vì extra vars ghi đè các biến cùng tên trong play.
+the observed values are `production` and `5`, because extra vars override same-named play variables.
 
-Hãy xét inventory có dòng:
+Even if inventory contains:
 
 ```ini
 [lab:vars]
 deploy_env=dev
 ```
 
-Giá trị `deploy_env=production` từ `-e` vẫn có ưu tiên cao hơn biến group. Tương tự, một task cố gọi `set_fact` để gán lại cùng tên cũng không thể làm extra var đó mất hiệu lực trong lượt chạy.
+`deploy_env=production` from `-e` still takes higher precedence than the group variable. Likewise, a task calling `set_fact` with the same name cannot override an extra var during that run.
 
-### Không nhầm biến với keyword hoặc module argument
+### Do Not Confuse Variables with Keywords or Hardcoded Module Arguments
 
-Extra vars có ưu tiên cao nhất **trong các nguồn biến**. Nó không tự thay thế mọi giá trị hằng được khai báo trực tiếp như module argument:
+Extra vars have the highest precedence **among variable sources**. They do not replace literal constants written directly as module arguments:
 
 ```yaml
-- name: Vi du tham so co dinh
+- name: Fixed parameter example
   ansible.builtin.debug:
-    msg: "Chuoi co dinh"
+    msg: "Fixed string"
 ```
 
-Dù truyền `-e 'message=Gia tri moi'`, chuỗi `"Chuoi co dinh"` vẫn được in vì task không tham chiếu `message`. Muốn dữ liệu đầu vào tham gia, playbook phải dùng biểu thức:
+Even if you pass `-e 'message=New value'`, `"Fixed string"` is still printed because the task does not reference `message`. For runtime input to take effect, the playbook must use an expression:
 
 ```yaml
-- name: Vi du tham so nhan bien
+- name: Variable-backed parameter example
   ansible.builtin.debug:
     msg: "{{ message }}"
 ```
 
-Ngoài ra, extra vars với tên đặc biệt như `ansible_user`, `ansible_connection` hoặc `ansible_become` có thể ảnh hưởng **thông số kết nối hoặc nâng quyền** khi Ansible giải quyết biến kết nối. Vì vậy, chỉ cho phép những tên tham số nghiệp vụ được thiết kế từ trước, tránh chuyển mù quáng toàn bộ dữ liệu bên ngoài sang `-e`.
+In addition, extra vars with special names like `ansible_user`, `ansible_connection`, or `ansible_become` can alter **connection or privilege escalation parameters** when Ansible resolves connection variables. Therefore, expose only explicitly designed operational parameter names rather than blindly forwarding arbitrary external inputs into `-e`.
 
-Nguồn: [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html) và [General precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html).
+Sources: [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html) and [General precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html).
 
-## 8. Xác thực biến đầu vào trước khi thay đổi hệ thống
+## 8. Validating Input Variables Before Modifying Systems
 
-**Extra vars là dữ liệu đầu vào, không phải dữ liệu đã được kiểm chứng.** Một pipeline CI/CD hoặc một người vận hành có thể nhập nhầm môi trường, phiên bản hoặc số lượng instance.
+**Extra vars are untrusted input data, not validated data.** A CI/CD pipeline or operator can mistype an environment, version, or instance count.
 
-Ví dụ một playbook triển khai có thể yêu cầu biến `release_version` được cung cấp rõ ràng:
+For example, a deployment playbook can require `release_version` explicitly:
 
 ```yaml
 ---
-- name: Xac nhan tham so trien khai
+- name: Validate deployment parameters
   hosts: lab
   gather_facts: false
 
   tasks:
-    - name: Kiem tra bien bat buoc da duoc cung cap
+    - name: Verify required variables are provided
       ansible.builtin.assert:
         that:
           - release_version is defined
           - deploy_env is defined
-        fail_msg: "Can cung cap release_version va deploy_env."
+        fail_msg: "Must provide release_version and deploy_env."
 
-    - name: Xac nhan pham vi gia tri
+    - name: Confirm values are within allowed bounds
       ansible.builtin.assert:
         that:
           - deploy_env in ['dev', 'staging', 'production']
           - release_version is match('^[0-9]+[.][0-9]+[.][0-9]+$')
-        fail_msg: "Gia tri release_version hoac deploy_env khong hop le."
+        fail_msg: "Invalid release_version or deploy_env value."
 ```
 
-Khi nhập thiếu biến:
+When a variable is missing:
 
 ```bash
 ansible-playbook -i inventory.ini validate-input.yml \
   -e 'release_version=1.4.2'
 ```
 
-Task kiểm tra biến bắt buộc sẽ thất bại trước khi thực hiện bước cấu hình. Khi cung cấp đủ:
+The required-variable check fails before any configuration step runs. When all required values are provided:
 
 ```bash
 ansible-playbook -i inventory.ini validate-input.yml \
   -e '{"release_version":"1.4.2","deploy_env":"staging"}'
 ```
 
-Playbook đi qua bước `assert` (với điều kiện hợp lệ).
+The playbook passes `assert` (assuming valid values).
 
-**Tại sao tách hai task?** Bước đầu kiểm tra `is defined`, giúp tránh đánh giá biểu thức sử dụng một biến chưa tồn tại. Trong playbook thực tế, có thể thêm xác thực số nguyên, định dạng URL, tên thư mục và danh sách giá trị được phép trước những tác vụ thay đổi trạng thái.
+**Why split into two tasks?** The first checks `is defined`, preventing expression evaluation errors on an undefined variable. In production playbooks, add validation for integers, URL formats, directory names, and allowed value lists before state-changing tasks.
 
-Nếu cần phân biệt một giá trị boolean thật với chuỗi, có thể yêu cầu đúng kiểu:
+If you need to distinguish a real boolean from a string, enforce the exact type:
 
 ```yaml
-- name: Kiem tra feature_enabled la boolean
+- name: Verify feature_enabled is a boolean
   ansible.builtin.assert:
     that:
       - feature_enabled is boolean
-    fail_msg: "feature_enabled phai la true/false cua JSON hoac YAML."
+    fail_msg: "feature_enabled must be a JSON or YAML true/false."
 ```
 
-Khi đó, `-e 'feature_enabled=false'` không đạt, còn `-e '{"feature_enabled":false}'` hoặc `-e @vars/staging.yml` sẽ phù hợp.
+With this check, `-e 'feature_enabled=false'` fails, whereas `-e '{"feature_enabled":false}'` or `-e @vars/staging.yml` passes.
 
-### Kiểm tra tham số trước khi dùng với shell và Jinja2
+### Validating Parameters Before Use with Shell and Jinja2
 
-Giả sử một task dự định truyền `app_name` vào lệnh hệ thống. Nếu dùng `shell: "some-tool {{ app_name }}"` mà chưa xác thực, đầu vào có ký tự điều khiển shell có thể gây tác dụng ngoài ý muốn.
+Suppose a task intends to pass `app_name` to a system command. Using `shell: "some-tool {{ app_name }}"` without validation allows inputs containing shell metacharacters to cause unintended behavior.
 
-Ưu tiên module có tham số cấu trúc hoặc `ansible.builtin.command` với `argv`:
+Prefer structured modules or `ansible.builtin.command` with `argv`:
 
 ```yaml
-- name: Vi du truyen tham so cho chuong trinh
+- name: Example passing an argument safely to a program
   ansible.builtin.command:
     argv:
       - /usr/bin/printf
@@ -421,25 +421,25 @@ Giả sử một task dự định truyền `app_name` vào lệnh hệ thống.
   changed_when: false
 ```
 
-Đây là ví dụ minh họa cách truyền đối số như một phần tử riêng, không yêu cầu shell phân tích chuỗi. Với công việc thực tế, vẫn cần xác thực tên ứng dụng và chọn module chuyên dụng nếu có thể. Không cho phép người dùng bất kỳ truyền tên module hoặc toàn bộ lệnh hệ thống chỉ qua biến extra vars.
+This illustrates passing an argument as a separate list item without shell parsing. In real automation, still validate application names and use dedicated modules whenever possible. Never allow arbitrary callers to supply module names or entire OS commands via extra vars.
 
-## 9. Dùng extra vars để chọn môi trường và giới hạn host
+## 9. Using Extra Vars to Choose Environments and Scope Hosts
 
-Một thiết kế có thể tham số hóa nhóm máy đích:
+A design might parameterize the target host group:
 
 ```yaml
 ---
-- name: Quan sat nhom may duoc yeu cau
+- name: Inspect requested host group
   hosts: "{{ target_group | default('lab') }}"
   gather_facts: false
 
   tasks:
-    - name: Hien thi host va moi truong dang kiem tra
+    - name: Display host and target environment
       ansible.builtin.debug:
         msg: "Host={{ inventory_hostname }}, env={{ deploy_env | default('dev') }}"
 ```
 
-Giả sử lưu thành `select-target.yml`, xem trước danh sách host:
+Saving this as `select-target.yml`, preview the host list:
 
 ```bash
 ansible-playbook -i inventory.ini select-target.yml \
@@ -447,7 +447,7 @@ ansible-playbook -i inventory.ini select-target.yml \
   --list-hosts
 ```
 
-Với inventory minh họa, Ansible chọn `lab01` và `lab02`. Bạn có thể giới hạn thêm:
+With the sample inventory, Ansible selects `lab01` and `lab02`. You can narrow further:
 
 ```bash
 ansible-playbook -i inventory.ini select-target.yml \
@@ -456,40 +456,40 @@ ansible-playbook -i inventory.ini select-target.yml \
   --list-hosts
 ```
 
-Lúc này tập host hiệu lực chỉ còn `lab01`. **`--limit` giới hạn tập máy được chọn; nó không đổi giá trị `target_group` hay `deploy_env`.**
+Now the effective host set is only `lab01`. **`--limit` restricts selected hosts; it does not change the values of `target_group` or `deploy_env`.**
 
-Thực hành vận hành tốt là **không mở tùy ý giá trị `target_group` cho người dùng không được phép triển khai production**. Có thể cố định `hosts` cho từng playbook hoặc xác thực tham số từ hệ thống kiểm soát truy cập/pipeline; kiểm tra `--list-hosts` và dùng `--limit` trước khi chạy thật.
+Good operational practice is **never allowing users unauthorized for production deployment to set `target_group` arbitrarily**. Fix `hosts` per playbook or enforce parameter validation in your access-control/pipeline layer; always inspect `--list-hosts` and use `--limit` before running for real.
 
-Lưu ý: `--extra-vars` cũng có thể đặt những biến Ansible dùng để điều khiển kết nối, chẳng hạn `ansible_user` hoặc `ansible_become`. Đừng dùng cách này để vô tình ghi đè quy tắc SSH/sudo đã được quản lý bằng inventory.
+Note: `--extra-vars` can also set Ansible connection variables like `ansible_user` or `ansible_become`. Avoid accidentally overriding SSH/sudo policies managed by inventory.
 
-## 10. Bí mật: không để token và mật khẩu trên dòng lệnh
+## 10. Secrets: Keep Tokens and Passwords Off the Command Line
 
-Đừng truyền thông tin nhạy cảm trực tiếp như sau:
+Never pass sensitive values directly like this:
 
 ```bash
-# KHONG SU DUNG: ví dụ về kiểu truyền dễ lộ bí mật
+# DO NOT USE: example of an unsafe way that exposes secrets
 ansible-playbook site.yml -e 'api_token=SECRET_VALUE'
 ```
 
-Dù shell có thể ẩn một số dữ liệu khỏi màn hình, nội dung dòng lệnh vẫn có thể xuất hiện trong lịch sử shell, danh sách tiến trình, log CI/CD hoặc log của công cụ chạy job. Quoting chỉ giải quyết cú pháp shell; nó **không mã hóa** giá trị.
+Even when a shell hides some data from the screen, command-line arguments can remain visible in shell history, process listings, CI/CD logs, or job runner logs. Quoting only handles shell syntax; it **does not encrypt** values.
 
-### Dùng tệp biến được bảo vệ bằng Ansible Vault
+### Using Variable Files Protected by Ansible Vault
 
-Tạo tệp Vault bằng trình soạn thảo được Ansible hỗ trợ:
+Create a Vault-encrypted file using Ansible's supported editor:
 
 ```bash
 ansible-vault create vars/secrets.yml
 ```
 
-Trong phiên soạn thảo được bảo vệ, nhập YAML như ví dụ minh họa:
+Inside the protected editor session, enter YAML like this illustrative example:
 
 ```yaml
-api_token: "thay-bang-gia-tri-bi-mat-that"
+api_token: "replace-with-real-secret-value"
 ```
 
-Sau khi lưu, tệp `vars/secrets.yml` được mã hóa và nội dung không còn là YAML dạng rõ trên đĩa. Không dùng lại chuỗi minh họa ở trên làm token thật. Đưa mật khẩu/khóa giải mã Vault vào một kênh bí mật được bảo vệ.
+Once saved, `vars/secrets.yml` is encrypted and no longer stored as plaintext YAML on disk. Do not reuse the placeholder string above as a real token. Supply the Vault password/key through a protected secret channel.
 
-Một playbook có thể nhận cả biến thông thường lẫn biến Vault:
+A playbook can accept both regular and Vault-encrypted variable files:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml \
@@ -498,26 +498,26 @@ ansible-playbook -i inventory.ini site.yml \
   --ask-vault-pass
 ```
 
-`--ask-vault-pass` hỏi mật khẩu **giải mã Vault**; nó khác `--ask-become-pass` dùng cho nâng quyền sudo. Việc Vault giải mã được bí mật chỉ bảo vệ giai đoạn lưu trữ; khi chạy, vẫn cần tránh ghi giá trị vào output, debug, diff hoặc log.
+`--ask-vault-pass` prompts for the **Vault decryption** password; it differs from `--ask-become-pass` used for sudo elevation. Decrypted Vault secrets are only protected at rest; during execution, keep values out of output, debug messages, diffs, and logs.
 
-Khi playbook sử dụng biến nhạy cảm, có thể đánh dấu task phù hợp:
+When a task handles sensitive variables, mark it appropriately:
 
 ```yaml
-- name: Su dung tham so bi mat trong module duoc phep
+- name: Use secret parameter in authorized module
   ansible.builtin.debug:
-    msg: "Task minh hoa - khong in api_token"
+    msg: "Illustrative task - do not print api_token"
   no_log: true
 ```
 
-`no_log: true` chỉ giúp hạn chế hiển thị kết quả **của task đó**; không làm an toàn tất cả các task khác hoặc các công cụ ngoài Ansible. Ví dụ trên chỉ minh họa vị trí cấu hình. Trong dự án thực, thêm `no_log` trực tiếp vào task thực sự dùng `api_token` và tránh in bí mật bằng `debug`.
+`no_log: true` only suppresses output **for that task**; it does not secure other tasks or external tools. The snippet above only shows placement. In real projects, add `no_log` directly on tasks handling `api_token` and avoid printing secrets with `debug`.
 
-Ngoài Vault, môi trường tự động có thể kết nối hệ quản lý bí mật được cho phép. Dù theo cách nào, chỉ người và job cần thiết mới được quyền lấy bí mật, và không đưa password Vault cùng file mã hóa lên chung nguồn không kiểm soát.
+Beyond Vault, automated environments can integrate approved secrets managers. Either way, only authorized users and jobs should access secrets, and never store Vault passwords alongside encrypted files in uncontrolled repositories.
 
-## 11. Kiểm tra cú pháp, giá trị và ảnh hưởng trước khi triển khai
+## 11. Checking Syntax, Values, and Impact Before Deployment
 
-Vì extra vars chỉ được cung cấp khi gọi Ansible, việc kiểm thử nên dùng **cùng bộ biến và inventory** với lượt chạy thực tế.
+Because extra vars are supplied only when invoking Ansible, testing should use the **same variable set and inventory** as the real run.
 
-### Kiểm tra cú pháp playbook
+### Checking Playbook Syntax
 
 ```bash
 ansible-playbook -i inventory.ini inspect-vars.yml \
@@ -525,9 +525,9 @@ ansible-playbook -i inventory.ini inspect-vars.yml \
   --syntax-check
 ```
 
-`--syntax-check` phát hiện một số lỗi cú pháp/cấu trúc playbook, nhưng **không chạy task `assert`**, không xác nhận host kết nối được và không bảo đảm mọi biểu thức chỉ được giải quyết lúc chạy đều hợp lệ.
+`--syntax-check` catches certain playbook syntax/structural errors, though it **does not run `assert` tasks**, verify host connectivity, or guarantee runtime-resolved expressions are valid.
 
-### Xem trước host sẽ bị tác động
+### Previewing Affected Hosts
 
 ```bash
 ansible-playbook -i inventory.ini select-target.yml \
@@ -535,9 +535,9 @@ ansible-playbook -i inventory.ini select-target.yml \
   --list-hosts
 ```
 
-`--list-hosts` đọc host pattern được xác định từ biến để hiện tập máy đích. Đây là bước cần thiết với playbook chọn máy bằng `target_group` hoặc biến khác.
+`--list-hosts` evaluates variable-driven host patterns to show target hosts. This step is essential when playbooks pick targets via `target_group` or other variables.
 
-### Chạy bước xác thực đầu vào
+### Running the Input Validation Step
 
 ```bash
 ansible-playbook -i inventory.ini inspect-vars.yml \
@@ -545,9 +545,9 @@ ansible-playbook -i inventory.ini inspect-vars.yml \
   --limit lab01
 ```
 
-Ví dụ này chỉ chạy `assert` và `debug` trên host `lab01`, không thực hiện tác vụ cấu hình. Khi chuyển sang playbook thật, nên tổ chức bước xác thực trước các task thay đổi trạng thái.
+This example runs only `assert` and `debug` on `lab01` without performing configuration changes. In real playbooks, place input validation before state-changing tasks.
 
-### Kiểm tra trước khi thay đổi cấu hình
+### Previewing Configuration Changes
 
 ```bash
 ansible-playbook -i inventory.ini site.yml \
@@ -556,81 +556,81 @@ ansible-playbook -i inventory.ini site.yml \
   --check --diff
 ```
 
-`--check` yêu cầu mô phỏng thay đổi đối với các module hỗ trợ check mode; `--diff` hiển thị thay đổi được hỗ trợ, có thể chứa nội dung nhạy cảm. Một số module bị bỏ qua trong check mode hoặc có hành vi riêng. **Check mode không thay thế việc review playbook, kiểm soát người dùng/quyền truy cập và kiểm thử trên môi trường thử nghiệm.**
+`--check` requests change simulation from modules supporting check mode; `--diff` shows supported diffs, which may contain sensitive content. Some modules skip in check mode or behave differently. **Check mode is no substitute for playbook review, access controls, and testing in a staging environment.**
 
-Đặc biệt, nếu `-e` ghi đè `ansible_connection`, `ansible_become` hoặc giá trị điều kiện trong task, hành vi của cùng playbook có thể khác xa so với chạy bằng mặc định. Vì thế hãy lưu lại tập tham số không nhạy cảm của từng lượt chạy và kiểm soát nguồn bí mật riêng.
+In particular, if `-e` overrides `ansible_connection`, `ansible_become`, or task conditionals, the same playbook can behave very differently from its defaults. Record non-sensitive parameters for each run and govern secret sources separately.
 
-## 12. Những lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `'release_version' is undefined` | Thiếu biến bắt buộc, gõ sai tên hoặc chưa nạp tệp | Kiểm tra `-e`, tên khóa trong tệp và `is defined` |
-| `replicas` có giá trị "3" nhưng task đòi số nguyên | Dùng `key=value` nên biến là chuỗi | Truyền JSON/YAML hoặc chuyển kiểu có chủ đích |
-| `when: feature_enabled` chạy dù truyền `enabled=false` | Chuỗi `"false"` truthy, hoặc dùng sai tên biến | Dùng boolean thật trong JSON/YAML và kiểm tra đúng biến |
-| JSON truyền từ terminal bị lỗi parse | Shell làm mất hoặc đổi dấu nháy | Dùng `-e @file.json` hoặc escape đúng theo shell |
-| `-e @vars/staging.yml` báo không tìm thấy tệp | Sai đường dẫn hoặc thư mục làm việc | Dùng đường dẫn tuyệt đối hoặc chạy từ đúng thư mục dự án |
-| Biến trong play `vars` bị giá trị khác đè | Extra vars có ưu tiên cao | Kiểm tra toàn bộ `-e` và lựa chọn tên biến |
-| Biến dictionary bị mất khóa con | Hai nguồn đặt lại cùng biến dictionary | Kiểm tra cách hợp nhất, xác định nguồn sở hữu giá trị |
-| Không thấy host nào được chọn | `target_group` hoặc pattern không khớp inventory | Chạy `--list-hosts`, kiểm tra tên group và `--limit` |
-| Kiểm tra cú pháp đạt nhưng khi chạy `assert` lỗi | `--syntax-check` không thực thi task kiểm tra | Chạy playbook xác thực thật với bộ biến cuối cùng |
-| Lộ token trong output hoặc log | Truyền trực tiếp secret qua `-e` hoặc in `debug` | Dùng Vault/secret manager, tránh log bí mật, áp dụng `no_log` cho task phù hợp |
-| `-e 'ansible_become=false'` gây lỗi quyền | Ghi đè biến kết nối/nâng quyền | Không cho đầu vào tùy ý thay các biến `ansible_*`, kiểm tra quyền đúng ngữ cảnh |
+| `'release_version' is undefined` | Missing required variable, typo, or file not loaded | Check `-e`, key names in file, and `is defined` |
+| `replicas` has value `"3"` when task expects an integer | Used `key=value` so variable is a string | Pass JSON/YAML or convert types explicitly |
+| `when: feature_enabled` runs even with `enabled=false` | String `"false"` is truthy, or wrong variable name | Use real booleans in JSON/YAML and check exact variable name |
+| Inline JSON from terminal fails to parse | Shell stripped or altered quotes | Use `-e @file.json` or escape properly for your shell |
+| `-e @vars/staging.yml` reports file not found | Wrong path or working directory | Use an absolute path or run from the project root |
+| Play `vars` overridden unexpectedly | Extra vars have top precedence | Audit all `-e` flags and variable naming |
+| Dictionary variable loses subkeys | Two sources redefined the same dictionary variable | Check merge behavior and assign single ownership |
+| No hosts selected | `target_group` or pattern does not match inventory | Run `--list-hosts`; verify group names and `--limit` |
+| Syntax check passes yet `assert` fails at runtime | `--syntax-check` does not execute validation tasks | Run validation playbook with the final variable set |
+| Token exposed in output or logs | Passed secret directly via `-e` or printed with `debug` | Use Vault/secrets manager, avoid logging secrets, apply `no_log` where needed |
+| `-e 'ansible_become=false'` causes permission errors | Overrode connection/privilege escalation variables | Disallow arbitrary inputs from setting `ansible_*` vars; audit privileges |
 
-### Cách chẩn đoán có hệ thống
+### Systematic Troubleshooting
 
-Khi một tham số không cho kết quả mong muốn, kiểm tra theo thứ tự:
+When a parameter does not behave as expected, inspect in order:
 
-1. **Tên biến:** đã gõ đúng và playbook thực sự tham chiếu tới biến đó chưa?
-2. **Định dạng:** đang dùng `key=value`, JSON hay `@file`; kiểu dữ liệu thực tế là gì?
-3. **Thứ tự nguồn:** có lặp nhiều `-e` hoặc định nghĩa trong play/inventory/role không?
-4. **Phạm vi áp dụng:** biến đó dùng cho task nào, host/group nào, biểu thức Jinja2 nào?
-5. **Xác thực:** điều kiện `assert` có phản ánh yêu cầu của ứng dụng không?
-6. **Tác động thực tế:** đã xem `--list-hosts` và kiểm tra thay đổi trên một host thử nghiệm chưa?
+1. **Variable name:** is it spelled right and actually referenced in the playbook?
+2. **Format:** using `key=value`, JSON, or `@file`; what is the actual data type?
+3. **Source precedence:** are multiple `-e` flags passed, or conflicting definitions in play/inventory/roles?
+4. **Scope:** which tasks, hosts/groups, and Jinja2 expressions use it?
+5. **Validation:** do `assert` conditions accurately reflect application requirements?
+6. **Actual effect:** did you check `--list-hosts` and test changes on a lab host?
 
-Dùng `ansible.builtin.debug` và `type_debug` cho những biến **không nhạy cảm** khi cần xác định giá trị/kiểu trong ngữ cảnh playbook. Hạn chế bật log quá chi tiết hoặc dump toàn bộ biến vì có thể lộ bí mật.
+Use `ansible.builtin.debug` and `type_debug` on **non-sensitive** variables when verifying values and types in playbook context. Avoid turning on excessive verbosity or dumping all variables, which can leak secrets.
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Lab Exercise
 
-**Tình huống:** Đội vận hành quản lý ứng dụng `orders` trên nhóm `lab` và cần kiểm tra bộ tham số để sau này triển khai bằng playbook có roles. Mặc định là môi trường `dev`, nhưng một lần chạy thử cần `staging` với phiên bản `1.4.2` và ba replica.
+**Scenario:** The operations team manages the `orders` application on the `lab` group and wants to validate parameter sets before deploying with role-based playbooks. Default is `dev`, while a test run targets `staging` with version `1.4.2` and three replicas.
 
-Thực hiện trên các tệp `inventory.ini` và `inspect-vars.yml` ở mục 2:
+Using `inventory.ini` and `inspect-vars.yml` from Section 2:
 
-1. Chạy với mặc định, ghi nhận `app_name`, `deploy_env`, `release_version` và kiểu của `replicas`.
-2. Chạy bằng `-e 'app_name=orders deploy_env=staging release_version=1.4.2 replicas=3'` và quan sát kiểu của `replicas`.
-3. Chạy lại bằng đối tượng JSON với `"replicas":3`, so sánh output `type_debug`.
-4. Tạo `vars/staging.yml` như mục 5, chạy `-e @vars/staging.yml` và xác nhận kết quả.
-5. Ghi đè `release_version` bằng `-e 'release_version=1.4.3'` đặt sau `-e @vars/staging.yml`; xác định nguồn có hiệu lực.
-6. Thử `-e '{"replicas":0}'` và `-e '{"deploy_env":"unknown"}'` để quan sát `assert` chặn giá trị không hợp lệ.
-7. Chạy `--syntax-check` và `--list-hosts` với cùng tập tham số dự kiến.
-8. Giải thích vì sao mật khẩu/secret cần được truyền theo kênh Vault hoặc secret manager, thay vì chèn trực tiếp trong `key=value`.
+1. Run with defaults and note `app_name`, `deploy_env`, `release_version`, and the type of `replicas`.
+2. Run with `-e 'app_name=orders deploy_env=staging release_version=1.4.2 replicas=3'` and observe the type of `replicas`.
+3. Re-run using a JSON object with `"replicas":3` and compare `type_debug` output.
+4. Create `vars/staging.yml` as in Section 5, run `-e @vars/staging.yml`, and verify the output.
+5. Override `release_version` using `-e 'release_version=1.4.3'` after `-e @vars/staging.yml`; confirm which source wins.
+6. Test `-e '{"replicas":0}'` and `-e '{"deploy_env":"unknown"}'` to watch `assert` block invalid inputs.
+7. Run `--syntax-check` and `--list-hosts` with the intended parameter set.
+8. Explain why passwords/secrets must be supplied via Vault or a secrets manager rather than passed inline in `key=value`.
 
-Ghi nhận kết quả dự kiến:
+Expected results summary:
 
-| Cách truyền | `deploy_env` | `replicas` | Kiểu `replicas` | Hợp lệ với playbook mẫu? |
+| Passing Method | `deploy_env` | `replicas` | `replicas` Type | Valid for Sample Playbook? |
 | --- | --- | --- | --- | --- |
-| Không truyền `-e` | `dev` | `1` | Integer | Có |
-| `-e '... replicas=3'` | `staging` | `"3"` | String | Có, nhờ kiểm tra chuyển kiểu |
-| `-e '{"replicas":3,...}'` | `staging` | `3` | Integer | Có |
-| `-e @vars/staging.yml` | `staging` | `3` | Integer | Có |
-| `-e '{"replicas":0}'` | `dev` mặc định | `0` | Integer | Không, `replicas >= 1` |
-| `-e '{"deploy_env":"unknown"}'` | `unknown` | `1` mặc định | Integer | Không, ngoài tập môi trường cho phép |
+| No `-e` | `dev` | `1` | Integer | Yes |
+| `-e '... replicas=3'` | `staging` | `"3"` | String | Yes, thanks to cast check |
+| `-e '{"replicas":3,...}'` | `staging` | `3` | Integer | Yes |
+| `-e @vars/staging.yml` | `staging` | `3` | Integer | Yes |
+| `-e '{"replicas":0}'` | `dev` default | `0` | Integer | No, `replicas >= 1` |
+| `-e '{"deploy_env":"unknown"}'` | `unknown` | `1` default | Integer | No, outside allowed environments |
 
-**Tiêu chí hoàn thành:** Bạn chọn được định dạng truyền biến phù hợp với dữ liệu, dự đoán đúng giá trị có hiệu lực khi các nguồn xung đột, xác thực giá trị trước khi cấu hình máy và giữ dữ liệu nhạy cảm ngoài dòng lệnh và log.
+**Completion criterion:** You choose an input format suited to the data types, predict effective values across conflicting sources, validate inputs before modifying machines, and keep sensitive data out of command lines and logs.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. `--extra-vars` khác việc chỉnh sửa biến trong `group_vars` ở điểm nào?
-2. Vì sao `-e 'replicas=3'` và `-e '{"replicas":3}'` không tương đương hoàn toàn?
-3. Dấu `@` trong `-e @vars/staging.yml` có ý nghĩa gì?
-4. Nếu một biến cùng tên được khai báo trong `vars` của play và trong `-e`, nguồn nào ưu tiên?
-5. Vì sao `-e 'feature_enabled=false'` có thể khiến điều kiện boolean chạy sai?
-6. Chạy `--syntax-check` thành công có bảo đảm giá trị đầu vào hợp lệ không? Vì sao?
-7. Bạn nên làm gì trước khi một biến từ `-e` quyết định nhóm host production cần triển khai?
-8. Vì sao không nên đặt token ngay trong chuỗi `--extra-vars`, kể cả khi dùng dấu nháy?
-9. Khi kết hợp hai `-e` có khóa trùng nhau, bạn kiểm tra thứ tự và kiểu dữ liệu thế nào?
-10. Tại sao truyền được biến không có nghĩa playbook tự làm điều gì đó với biến ấy?
+1. How does `--extra-vars` differ from editing variables in `group_vars`?
+2. Why are `-e 'replicas=3'` and `-e '{"replicas":3}'` not completely equivalent?
+3. What does `@` in `-e @vars/staging.yml` mean?
+4. If the same variable is declared in play `vars` and in `-e`, which source wins?
+5. Why can `-e 'feature_enabled=false'` cause a boolean condition to evaluate incorrectly?
+6. Does a passing `--syntax-check` guarantee input values are valid? Why or why not?
+7. What should you verify before allowing a variable from `-e` to select a production host group?
+8. Why should tokens never be placed inside `--extra-vars` strings, even when quoted?
+9. When combining two `-e` flags with overlapping keys, how do you verify order and data types?
+10. Why does passing a variable not automatically cause a playbook to act on it?
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html)
 - [Ansible — Ansible precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html)
@@ -638,4 +638,3 @@ Ghi nhận kết quả dự kiến:
 - [Ansible — Jinja2 filters and data types](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_filters.html)
 - [Ansible — Using encrypted variables and files](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault_using_encrypted_content.html)
 - [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html)
-

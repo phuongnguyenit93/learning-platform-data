@@ -1,23 +1,23 @@
-# Request smuggling: nhận diện nguy cơ khi các tầng hiểu ranh giới khác nhau
+# Request Smuggling: Identifying Risks When Layers Disagree on Boundaries
 
-## 1. Vấn đề nằm ở ranh giới thông điệp
+## 1. The Problem Lies at Message Boundaries
 
-Trong hành trình HTTP request-response, một request có thể đi từ client qua CDN, WAF, load balancer hoặc reverse proxy rồi mới tới ứng dụng. Mỗi tầng phải trả lời cùng một câu hỏi: **request hiện tại kết thúc ở byte nào và request tiếp theo bắt đầu ở đâu?** Nếu hai tầng trả lời khác nhau, dữ liệu mà tầng trước xem là phần thân của một request có thể bị tầng sau xem là phần mở đầu của request khác. Hiện tượng này được gọi là **HTTP request smuggling**, thường thuộc nhóm lỗi **HTTP desynchronization (desync)**.
+In an HTTP request-response journey, a request may pass from client through a CDN, WAF, load balancer, or reverse proxy before reaching the application. Every layer must answer the exact same question: **at which byte does the current request end, and where does the next request begin?** If two layers give different answers, bytes the earlier layer treats as part of one request's body may be treated by the next layer as the start of a different request. This phenomenon is called **HTTP request smuggling**, generally categorized under **HTTP desynchronization (desync)**.
 
-Ví dụ, gateway cho rằng toàn bộ 6 byte thuộc body của request A, nhưng máy chủ phía sau chỉ đọc 5 byte. Byte còn lại vẫn nằm trên kết nối tới máy chủ và có thể ảnh hưởng cách máy chủ đọc các byte tiếp theo. Nguy cơ xuất hiện ở **sự bất đồng khi phân tích cùng một luồng byte**, chứ không phụ thuộc riêng vào một HTTP method, URL hoặc status code.
+For instance, a gateway assumes all 6 bytes belong to request A's body, while the backend server reads only 5 bytes. The remaining byte stays on the connection to the server and can affect how the server reads subsequent bytes. The risk arises from **disagreement when parsing the exact same byte stream**, rather than depending on a specific HTTP method, URL, or status code alone.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Giải thích cách `Content-Length`, `Transfer-Encoding` và ranh giới kết nối quyết định độ dài request HTTP/1.1.
-- Phân biệt các nhóm bất đồng `CL.TE`, `TE.CL`, `TE.TE`, `CL.CL` và nguy cơ khi chuyển HTTP/2 hoặc HTTP/3 xuống HTTP/1.1.
-- Đọc một tình huống có proxy và origin, chỉ ra phần byte mà hai tầng phân tích khác nhau.
-- Nhận diện dấu hiệu qua cấu hình, log, kiểm thử an toàn; chọn cách chuẩn hóa và từ chối request mơ hồ.
+- Explain how `Content-Length`, `Transfer-Encoding`, and connection boundaries determine HTTP/1.1 request length.
+- Distinguish `CL.TE`, `TE.CL`, `TE.TE`, and `CL.CL` discrepancy classes, as well as risks when downgrading HTTP/2 or HTTP/3 to HTTP/1.1.
+- Read a proxy-and-origin scenario and pinpoint the exact bytes parsed differently by the two layers.
+- Identify indicators through configuration, logs, and safe testing; select proper normalization and reject ambiguous requests.
 
-## 2. Vì sao HTTP/1.1 đặc biệt nhạy cảm?
+## 2. Why Is HTTP/1.1 Especially Sensitive?
 
-HTTP/1.1 truyền nhiều thông điệp nối tiếp trên cùng kết nối TCP. TCP chỉ cung cấp **luồng byte**, không tự đánh dấu đâu là ranh giới giữa hai HTTP request. HTTP phải tự xác định ranh giới ấy bằng cú pháp và các trường header.
+HTTP/1.1 transmits multiple messages sequentially over the same TCP connection. TCP provides only **a byte stream**, without natively marking boundaries between two HTTP requests. HTTP must define those boundaries itself using syntax and header fields.
 
-Một request có cấu trúc khái quát:
+A request has the general structure:
 
 ```http
 POST /orders HTTP/1.1
@@ -28,9 +28,9 @@ Content-Length: 5
 hello
 ```
 
-Các dòng header kết thúc bởi `\r\n`; dòng trống `\r\n\r\n` đánh dấu **hết phần header**, chưa nhất thiết là hết thông điệp. Ở ví dụ trên, `Content-Length: 5` cho biết body có đúng **5 octet (byte)**: `hello`. Nếu body chứa ký tự UTF-8 nhiều byte, không được lấy số ký tự hiển thị để thay cho `Content-Length`.
+Header lines end with `\r\n`; the blank line `\r\n\r\n` marks **the end of headers**, not necessarily the end of the message. In the example above, `Content-Length: 5` indicates the body contains exactly **5 octets (bytes)**: `hello`. If a body contains multi-byte UTF-8 characters, never use the displayed character count in place of `Content-Length`.
 
-HTTP/1.1 cũng có cách đóng khung body theo chunk:
+HTTP/1.1 also supports chunked body framing:
 
 ```http
 POST /events HTTP/1.1
@@ -43,52 +43,52 @@ Wiki
 
 ```
 
-Trong ví dụ hiển thị, mỗi lần xuống dòng của cú pháp HTTP thực tế được mã hóa bằng `\r\n`. Dòng `4` là kích thước chunk ở hệ thập lục phân; `Wiki` có 4 byte; chunk kích thước `0` kết thúc chuỗi chunk và được theo sau bởi phần trailer (nếu có) cùng dòng trống kết thúc. Cách đọc ranh giới ở đây dựa vào **cú pháp chunk**, không dựa vào một `Content-Length` cố định.
+In the displayed example, each line break in actual HTTP syntax is encoded as `\r\n`. The line `4` is the chunk size in hexadecimal; `Wiki` is 4 bytes; the zero-size chunk `0` terminates the chunk sequence, followed by trailers (if any) and the terminating blank line. Boundary parsing here relies on **chunk syntax**, not a fixed `Content-Length`.
 
-Với request HTTP/1.1 hợp lệ, các quy tắc quan trọng là:
+For valid HTTP/1.1 requests, the key rules are:
 
-| Tình huống | Cách xác định độ dài request | Lưu ý an toàn |
+| Scenario | How Request Length Is Determined | Security Note |
 | --- | --- | --- |
-| Có `Content-Length` hợp lệ, không có `Transfer-Encoding` | Đọc đúng số byte được khai báo | Giá trị phải là độ dài thập phân hợp lệ; kiểm soát giới hạn kích thước. |
-| Có `Transfer-Encoding: chunked` hợp lệ | Phân tích từng chunk đến chunk `0`, trailer và kết thúc | Kiểm tra chặt cú pháp, thứ tự transfer coding và trailer. |
-| Không có cả hai trường | Body của request có độ dài bằng `0` | Không suy diễn body từ method `POST` hay việc TCP vẫn còn byte. |
-| Có cả `Content-Length` và `Transfer-Encoding` | Thông điệp có khả năng mơ hồ/nguy hiểm | Sender không được tạo tổ hợp này; lớp nhận nên từ chối request thay vì để các tầng tự chọn quy tắc khác nhau. |
-| `Content-Length` lặp hoặc không nhất quán | Có nguy cơ các tầng chọn giá trị khác nhau | Áp dụng chính sách nghiêm ngặt, ưu tiên từ chối giá trị mơ hồ. |
+| Valid `Content-Length`, no `Transfer-Encoding` | Read the exact declared number of bytes | Value must be a valid decimal length; enforce size limits. |
+| Valid `Transfer-Encoding: chunked` | Parse each chunk until chunk `0`, trailers, and termination | Strictly validate syntax, transfer coding order, and trailers. |
+| Neither field present | Request body length is `0` | Never infer a body from `POST` or lingering TCP bytes. |
+| Both `Content-Length` and `Transfer-Encoding` present | Potentially ambiguous/dangerous message | Senders must not emit this combination; receivers should reject rather than letting layers pick different rules. |
+| Duplicate or conflicting `Content-Length` | Risk of different layers picking different values | Enforce strict policy; prefer rejecting ambiguous values. |
 
-Theo quy tắc HTTP/1.1, `Transfer-Encoding` có ưu tiên khi cả hai trường cùng xuất hiện; tuy nhiên sender **không được gửi** đồng thời hai trường. Một intermediary nếu vẫn chuyển tiếp thông điệp như vậy phải loại bỏ `Content-Length` trước khi forward. Trong hệ thống cần giảm nguy cơ smuggling, **từ chối request nhập nhằng ngay tại biên** là lựa chọn phòng thủ rõ ràng, dễ kiểm chứng hơn.
+Under HTTP/1.1 rules, `Transfer-Encoding` takes precedence when both fields appear; however, senders **must not send** both fields simultaneously. Any intermediary that still forwards such a message must remove `Content-Length` before forwarding. In systems aiming to minimize smuggling risk, **rejecting ambiguous requests right at the edge** is a clearer, more auditable defensive choice.
 
-> **Phân biệt:** Header `Connection: close` ảnh hưởng việc tái sử dụng kết nối, nhưng không sửa một parser xác định sai độ dài thông điệp. Việc đóng kết nối có thể giảm một số kịch bản lan truyền sai lệch, song không thay cho kiểm tra framing.
+> **Distinction:** The `Connection: close` header affects connection reuse, yet does not fix a parser that miscalculates message length. Closing connections can mitigate some cross-request propagation scenarios, but does not replace framing validation.
 
-## 3. Hai tầng hiểu khác nhau thì chuyện gì xảy ra?
+## 3. What Happens When Two Layers Disagree?
 
-Xét luồng điển hình:
+Consider a typical flow:
 
 ```text
 Client
-  │  request HTTP
+  │  HTTP request
   ▼
-CDN / WAF / reverse proxy  ── phân tích ranh giới lần 1
-  │  gửi byte đến origin trên kết nối upstream có thể tái sử dụng
+CDN / WAF / reverse proxy  ── boundary parsed (pass 1)
+  │  forwards bytes to origin on a potentially reused upstream connection
   ▼
-Application server        ── phân tích ranh giới lần 2
+Application server        ── boundary parsed (pass 2)
   │
   ▼
-Ứng dụng tạo HTTP response
+Application generates HTTP response
 ```
 
-Một chuỗi nhân quả có thể xảy ra:
+A causal chain can occur:
 
-1. Client gửi một request có cách biểu diễn độ dài không nhất quán hoặc không được các tầng kiểm tra giống nhau.
-2. Frontend đọc request theo quy tắc A và chuyển tiếp dữ liệu tới backend.
-3. Backend đọc cùng dữ liệu theo quy tắc B, kết thúc request tại byte khác frontend.
-4. Byte còn dư hoặc byte bị đọc sang request kế tiếp làm luồng upstream mất đồng bộ.
-5. Nếu kết nối tiếp tục được tái sử dụng, request/response tiếp theo có thể bị gán sai ngữ cảnh hoặc bị phân tích thành request ngoài dự kiến.
+1. The client sends a request with inconsistent length representation or one parsed differently across layers.
+2. The frontend reads the request using rule A and forwards data to the backend.
+3. The backend reads the same data using rule B, ending the request at a different byte than the frontend.
+4. Leftover bytes or bytes consumed by the wrong request desynchronize the upstream stream.
+5. If the connection continues to be reused, subsequent requests/responses can be bound to the wrong context or parsed as unintended requests.
 
-Điểm cần nhớ là **frontend không nhất thiết đã chấp nhận một request độc hại theo nghĩa nghiệp vụ**. Sự không nhất quán ở tầng framing có thể xuất hiện trước khi route, xác thực, kiểm soát truy cập hay logic ứng dụng hoạt động.
+The key takeaway is that **the frontend did not necessarily approve a business-level malicious request**. The inconsistency occurs at the framing layer before routing, authentication, access control, or application logic runs.
 
-### Một phép đếm byte vô hại
+### A Harmless Byte-Counting Example
 
-Giả sử trong một mô hình parser thử nghiệm, frontend *chọn* `Content-Length` còn backend *chọn* `Transfer-Encoding`. Header thử nghiệm có hai trường mâu thuẫn:
+Suppose in an experimental parser model, the frontend *picks* `Content-Length` while the backend *picks* `Transfer-Encoding`. The test header has two conflicting fields:
 
 ```http
 POST /demo HTTP/1.1
@@ -97,89 +97,89 @@ Content-Length: 6
 Transfer-Encoding: chunked
 ```
 
-Sau dòng trống kết thúc header, sáu byte của body được biểu diễn dưới dạng chuỗi escape: `0\r\n\r\nX`.
+After the blank line ending headers, the six body bytes are written as an escape string: `0\r\n\r\nX`.
 
-| Góc nhìn | Cách đọc body | Kết quả |
+| Perspective | How Body Is Read | Result |
 | --- | --- | --- |
-| Frontend dùng `Content-Length: 6` | Đếm đủ 6 byte `0\r\n\r\nX` | Cho rằng request kết thúc sau `X`. |
-| Backend dùng `chunked` | Đọc `0\r\n\r\n` gồm 5 byte | Cho rằng request kết thúc trước `X`; byte `X` còn lại trên luồng. |
+| Frontend uses `Content-Length: 6` | Counts 6 bytes: `0\r\n\r\nX` | Assumes request ends after `X`. |
+| Backend uses `chunked` | Reads `0\r\n\r\n` (5 bytes) | Assumes request ends before `X`; byte `X` remains on the stream. |
 
-Đây chỉ là **ví dụ minh họa phép phân tích byte**, không phải request HTTP hợp lệ để sử dụng với hệ thống thật. Một frontend được cấu hình phòng thủ đúng phải từ chối thông điệp chứa đồng thời `Content-Length` và `Transfer-Encoding`. Một byte `X` đơn lẻ cũng không tự tạo thành request hợp lệ; nguy cơ chỉ hình thành khi phần dư kết hợp với các byte phía sau, đường đi upstream và hành vi parser cụ thể.
+This is solely **a byte-counting illustration**, not a valid HTTP request for real systems. A properly hardened frontend must reject messages containing both `Content-Length` and `Transfer-Encoding`. A single leftover byte `X` does not form a valid request on its own either; risk materializes only when leftovers combine with subsequent bytes, upstream paths, and specific parser behaviors.
 
-## 4. Những nhóm bất đồng thường gặp
+## 4. Common Discrepancy Classes
 
-Tên `CL.TE` và `TE.CL` mô tả **thứ tự tầng quyết định framing**: vế trước là frontend; vế sau là backend. Chúng mô tả một kiểu sai lệch trong triển khai, không phải các biến thể HTTP hợp lệ.
+Names like `CL.TE` and `TE.CL` describe **the order of layers deciding framing**: the first term is the frontend; the second is the backend. They describe implementation mismatch patterns, not valid HTTP variants.
 
-| Nhóm | Frontend hiểu ranh giới theo | Backend hiểu ranh giới theo | Rủi ro chính |
+| Class | Frontend Determines Boundary By | Backend Determines Boundary By | Main Risk |
 | --- | --- | --- | --- |
-| **CL.TE** | `Content-Length` | `Transfer-Encoding` | Backend kết thúc body sớm hoặc muộn hơn frontend. |
-| **TE.CL** | `Transfer-Encoding` | `Content-Length` | Backend có thể coi byte mà frontend đã xử lý như thông điệp mới hoặc body chưa hoàn tất. |
-| **TE.TE** | Một cách phân tích `Transfer-Encoding` | Cách phân tích khác của cùng trường | Khác biệt về nhận dạng coding, thứ tự, cú pháp hay chuẩn hóa header. |
-| **CL.CL** | Một giá trị `Content-Length` | Giá trị `Content-Length` khác | Có thể xảy ra khi header bị lặp, có danh sách giá trị hoặc parser áp dụng quy tắc khác nhau. |
-| **Chuyển giao thức** | HTTP/2 hoặc HTTP/3 có framing riêng | HTTP/1.1 sau khi gateway chuyển đổi | Lỗi chuyển đổi header/body có thể tái tạo thông điệp HTTP/1.1 mơ hồ. |
+| **CL.TE** | `Content-Length` | `Transfer-Encoding` | Backend terminates the body earlier or later than frontend. |
+| **TE.CL** | `Transfer-Encoding` | `Content-Length` | Backend may treat bytes processed by frontend as a new message or incomplete body. |
+| **TE.TE** | One way of parsing `Transfer-Encoding` | Another parsing interpretation of the same field | Differences in coding recognition, order, syntax, or header normalization. |
+| **CL.CL** | One `Content-Length` value | A different `Content-Length` value | Can occur with duplicate headers, value lists, or divergent parser rules. |
+| **Protocol translation** | HTTP/2 or HTTP/3 native framing | HTTP/1.1 after gateway translation | Header/body translation flaws recreate ambiguous HTTP/1.1 messages. |
 
-### Không chỉ là hai header khác nhau
+### More Than Just Two Differing Headers
 
-Một số dấu hiệu đặc biệt cần xem xét khi audit luồng HTTP:
+Several specific indicators warrant inspection during HTTP flow audits:
 
-- **Header trùng lặp hoặc sai cú pháp:** hai dòng `Content-Length` bất đồng; tên trường có khoảng trắng trước dấu `:`; cách xử lý dòng gấp (obsolete line folding); cách gộp nhiều giá trị không giống nhau.
-- **Giá trị `Transfer-Encoding` không được chuẩn hóa thống nhất:** tầng trước và tầng sau khác nhau trong việc chấp nhận transfer coding, dấu phân cách hoặc cú pháp bất thường.
-- **Chunk và trailer không hợp lệ:** các tầng không cùng xác định chunk cuối hay điểm kết thúc trailer.
-- **Khác biệt khi xử lý body theo route:** một server hoặc middleware bỏ qua body ở một endpoint trong khi proxy vẫn tin vào chiều dài khai báo.
-- **Downgrade HTTP/2/HTTP/3:** gateway chuyển pseudo-header, header thường và DATA thành request HTTP/1.1 nhưng không kiểm tra/escape đầy đủ dữ liệu đầu vào.
+- **Duplicate or malformed headers:** two conflicting `Content-Length` lines; field names with whitespace before `:`; obsolete line folding handling; divergent merging of multi-value headers.
+- **Inconsistently normalized `Transfer-Encoding` values:** upstream and downstream disagree on accepting transfer codings, delimiters, or unusual syntax.
+- **Invalid chunks and trailers:** layers disagree on the final chunk or trailer termination.
+- **Route-specific body handling differences:** a server or middleware skips reading the body on an endpoint while a proxy still honors the declared length.
+- **HTTP/2/HTTP/3 downgrades:** a gateway translates pseudo-headers, regular headers, and DATA into an HTTP/1.1 request without adequate validation/escaping.
 
-Không nên kết luận chỉ từ việc thấy `Content-Length` hoặc `Transfer-Encoding`. Hai trường này tự thân là bình thường; **sự mơ hồ, cú pháp sai hoặc khác biệt giữa các parser** mới là yếu tố cần điều tra.
+Do not draw conclusions merely from seeing `Content-Length` or `Transfer-Encoding`. Both headers are normal on their own; **ambiguity, malformed syntax, or parser differentials** are what need investigation.
 
-## 5. HTTP/2, HTTP/3 có giải quyết hoàn toàn vấn đề không?
+## 5. Do HTTP/2 and HTTP/3 Completely Solve the Problem?
 
-HTTP/2 và HTTP/3 định nghĩa ranh giới thông điệp qua **frame/stream**, nên không cần chuỗi chunk của HTTP/1.1 để tìm điểm kết thúc body. Tuy nhiên, một request có thể đi qua nhiều phiên bản giao thức:
+HTTP/2 and HTTP/3 define message boundaries via **frames/streams**, eliminating HTTP/1.1 chunk sequences for body termination. However, a request can traverse multiple protocol versions:
 
 ```text
-Trình duyệt -- HTTP/2 --> Gateway -- HTTP/1.1 --> Origin
+Browser -- HTTP/2 --> Gateway -- HTTP/1.1 --> Origin
                               │
-                              └─ chuyển header + DATA thành request-line,
-                                 header và body HTTP/1.1
+                              └─ translates headers + DATA into HTTP/1.1
+                                 request-line, headers, and body
 ```
 
-Nếu gateway chuyển đổi sai, thông điệp HTTP/1.1 kết quả vẫn có thể mơ hồ. Chẳng hạn, trong HTTP/2, `Content-Length` nếu hiện diện phải phù hợp với kích thước body thực tế; trường `TE` chỉ được dùng với giá trị `trailers`, không được dùng để yêu cầu `chunked` như HTTP/1.1. Một gateway không xác minh các quy tắc này trước khi chuyển đổi có thể tạo điều kiện cho parser phía sau hiểu khác ý định ban đầu.
+If the gateway translates improperly, the resulting HTTP/1.1 message can still be ambiguous. For example, in HTTP/2, `Content-Length` if present must match the actual body size; the `TE` header is only permitted with value `trailers`, never to request `chunked` as in HTTP/1.1. A gateway failing to enforce these rules prior to translation can cause downstream parsers to interpret something unintended.
 
-Điều tương tự cần được xem xét khi gateway nhận HTTP/3 rồi giao tiếp với origin bằng HTTP/1.1. **Dùng HTTP/2/HTTP/3 ở phía client không đủ để khẳng định toàn chuỗi miễn nhiễm**; phải kiểm tra cả điểm chuyển giao thức, cách xây dựng request-line/header và framing ở upstream.
+The same caution applies when a gateway receives HTTP/3 and speaks HTTP/1.1 to the origin. **Using HTTP/2/HTTP/3 client-side is not enough to declare the entire chain immune**; inspect protocol-translation points, request-line/header construction, and upstream framing.
 
-## 6. Tác động có thể xảy ra
+## 6. Potential Impacts
 
-Tác động cụ thể phụ thuộc topology, chính sách chia sẻ kết nối, khả năng kiểm soát byte và logic từng tầng:
+Actual impact depends on topology, connection-pooling policy, byte control, and per-layer logic:
 
-- **Vượt qua kiểm soát ở lớp trước:** WAF hoặc proxy kiểm tra nội dung theo ranh giới A, trong khi ứng dụng xử lý theo ranh giới B.
-- **Nhiễm bẩn request phía sau:** phần dư từ một thông điệp có thể tác động cách backend giải mã request tiếp theo.
-- **Lệch ghép request-response:** trong một số kiến trúc, phản hồi của các request trên kết nối dùng chung có thể bị liên kết sai với client, dẫn tới rò rỉ dữ liệu hoặc sai chức năng.
-- **Cache poisoning:** nếu frontend cache một response dưới khóa của request khác do lệch luồng, nội dung không mong muốn có thể được phân phối lại. Điều này **không tự động xảy ra** ở mọi hệ thống có cache.
-- **Lỗi từ chối dịch vụ:** parser chờ thêm byte, timeout, đóng upstream connection hoặc sinh nhiều lỗi 400/502.
+- **Bypassing front-layer controls:** WAF or proxy inspects content under boundary A while the app processes under boundary B.
+- **Poisoning subsequent requests:** leftover bytes from one message alter how the backend parses the next request.
+- **Request-response desynchronization:** in some architectures, responses on shared connections can be misassociated with clients, leaking data or breaking functionality.
+- **Cache poisoning:** if a frontend caches a response under another request's key due to stream drift, unintended content can be served. This **does not happen automatically** in every caching system.
+- **Denial of service:** parsers wait for more bytes, time out, close upstream connections, or spike 400/502 errors.
 
-Request smuggling khác **HTTP response splitting**: response splitting thường liên quan việc tiêm ký tự phân cách vào dữ liệu response/header. Trong request smuggling, điểm cốt lõi là các thành phần **không đồng ý về ranh giới request**. Hai kiểu lỗi có thể tác động gần nhau nhưng cần phân tích và khắc phục riêng.
+Request smuggling differs from **HTTP response splitting**: response splitting usually involves injecting delimiter characters into response/header data. In request smuggling, the core issue is components **disagreeing on request boundaries**. Both issues can interact closely, yet require separate analysis and remediation.
 
-## 7. Nhận diện nguy cơ từ cấu hình và nhật ký
+## 7. Identifying Risks from Configuration and Logs
 
-Phân tích cấu hình và luồng xử lý trước; không suy đoán chỉ từ một mã trạng thái hoặc một request lạ.
+Analyze configuration and processing flows first; never speculate from a single status code or odd request.
 
-### Các câu hỏi khi rà soát kiến trúc
+### Questions When Reviewing Architecture
 
-1. Client tới edge dùng HTTP/1.1, HTTP/2 hay HTTP/3? Edge tới origin dùng giao thức nào?
-2. Có bao nhiêu tầng tự parse HTTP, thêm/xóa/chuẩn hóa header hoặc chuyển đổi phiên bản giao thức?
-3. Request có được kiểm tra xung đột `Content-Length`/`Transfer-Encoding` **trước** WAF, routing và upstream forwarding không?
-4. Các tầng có cùng quy tắc đối với trường trùng lặp, cú pháp sai, chunk, trailer và giới hạn kích thước không?
-5. Upstream connection được dùng riêng cho từng request hay tái sử dụng cho nhiều request/client? Hệ thống ghi nhận được kết nối nào đã phục vụ request nào không?
+1. Does client-to-edge use HTTP/1.1, HTTP/2, or HTTP/3? Which protocol does edge-to-origin use?
+2. How many layers independently parse HTTP, add/strip/normalize headers, or translate protocol versions?
+3. Are requests checked for `Content-Length`/`Transfer-Encoding` conflicts **before** WAF, routing, and upstream forwarding?
+4. Do all layers share identical rules for duplicate fields, malformed syntax, chunks, trailers, and size limits?
+5. Are upstream connections dedicated per request or reused across multiple requests/clients? Can the system trace which connection served which request?
 
-### Tín hiệu cần đối chiếu
+### Signals to Cross-Reference
 
-| Tín hiệu | Có thể gợi ý | Vì sao chưa đủ để kết luận |
+| Signal | May Suggest | Why Insufficient to Conclude |
 | --- | --- | --- |
-| Edge ghi một request nhưng origin ghi thêm lỗi parse trên cùng upstream connection | Hai tầng có thể kết thúc request tại vị trí khác nhau | Cũng có thể do truyền tải bị cắt, timeout hoặc client lỗi. |
-| Có `400`, `502` hoặc đóng kết nối bất thường theo từng đợt | Một tầng từ chối framing hoặc tầng sau đọc dữ liệu không như dự kiến | Nhiều lỗi HTTP thông thường cũng có triệu chứng này. |
-| Số byte body edge ghi nhận khác số byte origin đọc | Dấu hiệu đáng chú ý của lệch framing | Middleware có thể giải nén, biến đổi hoặc ghi log độ dài khác thời điểm. |
-| Response bị gán nhầm request ID hoặc khác thứ tự mong đợi | Có thể có lệch trạng thái trên kết nối tái sử dụng | Cần loại trừ lỗi correlation, timeout, retry và multiplexing. |
-| Header bất thường xuất hiện dày đặc | Có thể là lưu lượng thử parser | Header lỗi chưa chứng minh đã xảy ra smuggling. |
+| Edge logs one request while origin logs extra parse error on same upstream conn | Both layers may terminate the request at different offsets | Could also be truncated transport, timeout, or client bug. |
+| Bursts of `400`, `502`, or unusual connection closes | A layer rejected framing or downstream read unexpected bytes | Many normal HTTP failures produce similar symptoms. |
+| Edge-logged body byte count differs from origin-read bytes | Notable framing discrepancy indicator | Middleware may decompress, transform, or measure bytes at different stages. |
+| Responses misbound to request IDs or out of expected order | Possible state drift on reused connections | Must rule out correlation bugs, timeouts, retries, and multiplexing. |
+| High volume of unusual headers | Possible parser-probing traffic | Malformed headers alone don't prove smuggling occurred. |
 
-Ví dụ log **giả lập** sau có ích để hình dung cách đối chiếu hai phía:
+The following **simulated** log example illustrates cross-layer correlation:
 
 ```text
 edge   upstream=conn-42 trace=A framing=content-length body_bytes=6
@@ -187,43 +187,43 @@ origin upstream=conn-42 trace=A framing=chunked        body_bytes=5
 origin upstream=conn-42 event=unexpected_unparsed_byte
 ```
 
-Trong thực tế, log của từng tầng có thể định nghĩa `body_bytes` khác nhau; cần biết nó đếm byte nhận trên dây, byte đã giải mã hay byte chuyển vào ứng dụng. Đừng ghi dữ liệu body nhạy cảm chỉ để điều tra. Nên có **request ID**, **upstream connection ID**, phiên bản HTTP ở từng chặng, quyết định framing, số byte sau khi chuẩn hóa và nguyên nhân từ chối. Với HTTP/2/HTTP/3, cần thêm stream ID khi thích hợp.
+In reality, logs across layers may define `body_bytes` differently; check whether they count wire bytes, decoded bytes, or app-delivered bytes. Never log sensitive body content just to investigate. Record **request IDs**, **upstream connection IDs**, per-hop HTTP versions, framing decisions, post-normalization byte counts, and rejection reasons. For HTTP/2/HTTP/3, include stream IDs where relevant.
 
-Một quy trình điều tra an toàn:
+A safe investigation workflow:
 
-1. Vẽ sơ đồ các hop và xác định chính xác chặng có chuyển HTTP/2/3 sang HTTP/1.1.
-2. Kiểm tra phiên bản, cấu hình parser và chính sách lọc header tại từng hop.
-3. Đối chiếu cùng request/connection qua trace ID; phân biệt lỗi trên mạng với lỗi phân tích framing.
-4. Tái hiện bằng **dữ liệu tổng hợp trong môi trường kiểm thử cô lập**; xác nhận mỗi tầng từ chối cùng một đầu vào không hợp lệ hoặc cùng xác định một ranh giới.
-5. Sửa cấu hình/phiên bản và chạy lại bộ kiểm thử hồi quy trên toàn đường đi tới origin.
+1. Diagram every hop and pinpoint exactly where HTTP/2/3 translates to HTTP/1.1.
+2. Audit parser versions, configs, and header-filtering policies at each hop.
+3. Correlate the same request/connection via trace IDs; separate network drops from framing errors.
+4. Reproduce using **synthetic data in an isolated test environment**; verify every layer rejects the same invalid input or agrees on the exact boundary.
+5. Patch configs/versions and re-run regression tests across the full path to the origin.
 
-## 8. Phòng ngừa theo nguyên tắc một ranh giới duy nhất
+## 8. Prevention via the Single-Boundary Principle
 
-Mục tiêu là: **mỗi request được chấp nhận phải có cùng một ranh giới ở mọi hop, hoặc bị từ chối trước khi chuyển tiếp**.
+The goal is: **every accepted request must have the exact same boundary at every hop, or be rejected before forwarding**.
 
-### Tại edge, proxy và gateway
+### At Edge, Proxy, and Gateway
 
-- **Từ chối framing mơ hồ:** đặc biệt tổ hợp `Content-Length` + `Transfer-Encoding`, giá trị `Content-Length` bất hợp lệ hoặc không thống nhất, cú pháp `Transfer-Encoding`/chunk sai và header không tuân thủ chuẩn.
-- **Chuẩn hóa có kiểm soát:** xác định một cách duy nhất để parse, sau đó khi cần chuyển tiếp phải tạo lại header framing phù hợp với body thực tế; không chuyền nguyên các trường có nguy cơ xung đột.
-- **Không chấp nhận cách viết header ngoài quy tắc:** kiểm tra tên trường, khoảng trắng bất hợp lệ, byte điều khiển, dòng gấp cũ và trường trùng lặp theo chính sách nghiêm ngặt.
-- **Xử lý downgrade đúng chuẩn:** xác minh pseudo-header, tên trường và body length của HTTP/2/3; không ghép giá trị header chưa kiểm tra thành cú pháp HTTP/1.1.
-- **Cập nhật và kiểm thử tương thích giữa các tầng:** hai sản phẩm đều "đúng" riêng lẻ vẫn có thể phát sinh rủi ro khi cấu hình hoặc cách normalize khác nhau.
+- **Reject ambiguous framing:** especially `Content-Length` + `Transfer-Encoding` combinations, invalid or inconsistent `Content-Length` values, malformed `Transfer-Encoding`/chunk syntax, and non-compliant headers.
+- **Controlled normalization:** parse in one canonical way, then reconstruct framing headers matching the actual body before forwarding; never pass through conflicting headers verbatim.
+- **Disallow non-standard header formatting:** strictly check field names, invalid whitespace, control bytes, obsolete line folding, and duplicates.
+- **Handle downgrades per spec:** validate HTTP/2/3 pseudo-headers, field names, and body lengths; never concatenate unchecked header values into HTTP/1.1 syntax.
+- **Keep components updated and test cross-layer compatibility:** two individually "compliant" products can still create risk when their configs or normalization differ.
 
-### Tại application server
+### At the Application Server
 
-- Dùng HTTP parser có bản vá, cấu hình chặt và đồng nhất với proxy ở phía trước.
-- Không tự cắt body theo method/route trong khi lớp parser vẫn đang quản lý framing.
-- Xử lý đầy đủ body được định nghĩa bởi parser hoặc từ chối request đúng cách; không để byte chưa đọc làm mất đồng bộ upstream connection.
-- Giới hạn kích thước header, body, chunk, thời gian đọc và số lượng request trên kết nối để giảm ảnh hưởng của input lỗi.
-- Duy trì trace IDs và lý do từ chối để phát hiện bất đồng giữa các hop.
+- Use a patched HTTP parser configured strictly and aligned with front-end proxies.
+- Never silently skip reading bodies based on method/route while the parser layer manages framing.
+- Consume the full parser-defined body or properly reject the request; never leave unread bytes desynchronizing upstream connections.
+- Limit header size, body size, chunk size, read timeouts, and requests per connection to reduce the blast radius of bad input.
+- Maintain trace IDs and rejection reasons to detect cross-hop discrepancies.
 
-### Phòng vệ nhiều lớp không thay thế sửa gốc
+### Defense in Depth Does Not Replace Root Fixes
 
-Giảm tái sử dụng kết nối upstream hoặc buộc đóng kết nối sau lỗi parse có thể hạn chế một số hậu quả. Tuy nhiên, các biện pháp đó **không chứng minh hai parser đã đồng ý về framing** và có thể ảnh hưởng hiệu năng. Tương tự, WAF chỉ kiểm tra đúng khi chính nó và origin thống nhất cách đọc request.
+Reducing upstream connection reuse or forcing connection closure after parse errors can limit some fallout. However, these steps **do not prove two parsers agree on framing** and can hurt performance. Likewise, a WAF inspects accurately only if it and the origin agree on how to read the request.
 
-### Pseudocode của chính sách kiểm tra biên
+### Boundary Validation Policy Pseudocode
 
-Đây là mô hình để thiết kế validation, **không phải parser HTTP hoàn chỉnh**:
+This is a validation design model, **not a complete HTTP parser**:
 
 ```text
 parse_request(request, protocol):
@@ -251,51 +251,51 @@ parse_request(request, protocol):
     return empty_request_body
 ```
 
-Parser thực còn phải tuân thủ nhiều quy tắc giao thức khác, ví dụ trailer, giới hạn bộ nhớ, timeout và việc diễn giải các trường chỉ hợp lệ ở từng phiên bản. Không tự triển khai HTTP parser production từ pseudocode này.
+Real parsers must satisfy many more protocol rules—trailers, memory limits, timeouts, and version-specific field semantics. Never implement a production HTTP parser from this pseudocode.
 
-## 9. Kiểm thử hồi quy mà không cần tấn công hệ thống thật
+## 9. Regression Testing Without Attacking Live Systems
 
-Lập bài kiểm thử bằng các chuỗi byte tổng hợp đưa vào parser ở từng hop trong môi trường cô lập. Với mỗi trường hợp, yêu cầu một trong hai kết quả: **tất cả tầng từ chối nhất quán**, hoặc **tất cả tầng chấp nhận và thống nhất byte kết thúc request**.
+Build tests using synthetic byte sequences fed into parsers at each hop in an isolated environment. For each case, require one of two outcomes: **all layers reject consistently**, or **all layers accept and agree on the exact ending byte of the request**.
 
-| Trường hợp kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 | --- | --- |
-| HTTP/1.1 có `Content-Length` hợp lệ, body đủ số byte | Chấp nhận và cùng xác định vị trí byte kết thúc. |
-| HTTP/1.1 có `Transfer-Encoding: chunked` hợp lệ | Đọc đúng các chunk, trailer và ranh giới. |
-| Đồng thời có `Content-Length` và `Transfer-Encoding` | Chính sách biên từ chối, không forward yêu cầu mơ hồ. |
-| `Content-Length` lặp với các giá trị khác nhau | Từ chối. |
-| `Content-Length` sai cú pháp, âm hoặc vượt giới hạn | Từ chối theo chính sách. |
-| Chunk size/trailer sai định dạng hoặc transfer coding không hỗ trợ | Từ chối với kết nối ở trạng thái an toàn. |
-| HTTP/2/3 có độ dài body không khớp `Content-Length` | Từ chối thông điệp sai. |
-| HTTP/2/3 sử dụng `TE` không hợp lệ | Từ chối trước khi downgrade. |
-| Request hợp lệ liên tiếp trên một upstream connection | Không có byte dư, không gán sai request/response. |
+| HTTP/1.1 with valid `Content-Length` and exact body bytes | Accepted, agreeing on exact end-byte offset. |
+| HTTP/1.1 with valid `Transfer-Encoding: chunked` | Reads chunks, trailers, and boundary accurately. |
+| Both `Content-Length` and `Transfer-Encoding` present | Edge policy rejects; ambiguous request never forwarded. |
+| Duplicate `Content-Length` with differing values | Rejected. |
+| Malformed, negative, or over-limit `Content-Length` | Rejected per policy. |
+| Malformed chunk size/trailer or unsupported transfer coding | Rejected with connection left in safe state. |
+| HTTP/2/3 with body length mismatching `Content-Length` | Malformed message rejected. |
+| HTTP/2/3 with invalid `TE` | Rejected prior to downgrade. |
+| Sequential valid requests on one upstream connection | No leftover bytes, no request/response misbinding. |
 
-Đặc biệt cần chạy các ca trên **toàn chuỗi** (CDN → proxy → WAF → ứng dụng), vì kiểm tra riêng từng thư viện không đủ chứng minh các hop đồng thuận. Nếu dùng fuzzing/property-based testing nội bộ, thuộc tính quan trọng là: một luồng đầu vào không được khiến hai parser hợp lệ đưa ra **hai vị trí kết thúc request khác nhau**.
+Especially run these cases **end-to-end across the full chain** (CDN → proxy → WAF → application), since testing libraries in isolation cannot prove hops agree. If using internal fuzzing/property-based testing, the key invariant is: one input stream must never cause two valid parsers to report **two different request end positions**.
 
-## 10. Tự kiểm tra hiểu bài
+## 10. Self-Check Understanding
 
-**Tình huống A.** Trong môi trường giả lập, frontend đếm 6 byte theo `Content-Length`, backend đọc chunk kết thúc sau 5 byte. Byte thứ sáu có tự động biến thành request hợp lệ không?
+**Scenario A.** In a lab setup, the frontend counts 6 bytes via `Content-Length`, while the backend ends the chunk after 5 bytes. Does the sixth byte automatically become a valid request?
 
-**Đáp án:** Không. Byte ấy chỉ là dữ liệu còn dư. Hậu quả phụ thuộc các byte tiếp theo và cách backend xử lý kết nối; đây vẫn là tín hiệu đáng kiểm tra vì hai tầng không thống nhất ranh giới.
+**Answer:** No. That byte is merely leftover data. Consequences depend on subsequent bytes and how the backend handles the connection; it remains an urgent signal to investigate because the two layers disagree on boundaries.
 
-**Tình huống B.** Người dùng kết nối tới CDN bằng HTTP/2, nhưng CDN giao tiếp với origin bằng HTTP/1.1. Có thể bỏ qua request smuggling không?
+**Scenario B.** Users connect to the CDN via HTTP/2, while the CDN talks to the origin over HTTP/1.1. Can request smuggling be ignored?
 
-**Đáp án:** Không. Phải kiểm tra bước downgrade và cách CDN chuyển header, độ dài body và stream thành HTTP/1.1.
+**Answer:** No. You must verify the downgrade step and how the CDN converts headers, body lengths, and streams into HTTP/1.1.
 
-**Tình huống C.** Sau khi phát hiện hai tầng parse khác nhau, đội vận hành bật `Connection: close` ở một hop. Vậy lỗi đã được khắc phục chưa?
+**Scenario C.** After discovering two layers parse differently, operations turns on `Connection: close` at one hop. Is the bug fixed?
 
-**Đáp án:** Chưa thể kết luận. Cần sửa hoặc chặn input gây sai lệch và xác nhận bằng kiểm thử rằng các tầng chấp nhận cùng ranh giới hoặc đồng loạt từ chối.
+**Answer:** Cannot conclude so. You must fix or block the discrepancy-inducing input and confirm via testing that all layers agree on boundaries or uniformly reject.
 
-**Tình huống D.** Request chứa cả `Content-Length` và `Transfer-Encoding`, nhưng frontend vẫn có thể chọn một trường theo quy tắc. Nên xử lý ra sao ở biên hệ thống?
+**Scenario D.** A request contains both `Content-Length` and `Transfer-Encoding`, yet the frontend can pick one field per spec rules. How should the system edge handle it?
 
-**Đáp án:** Thiết kế phòng thủ nên **từ chối tổ hợp nhập nhằng** ngay tại biên. Chỉ dựa vào việc một tầng có thể diễn giải nó không đảm bảo các tầng phía sau sẽ diễn giải giống nhau.
+**Answer:** Defensive design should **reject the ambiguous combination** right at the edge. Relying solely on one layer interpreting it does not guarantee downstream layers interpret it identically.
 
-## 11. Ghi nhớ và tài liệu chuẩn
+## 11. Takeaways and Normative References
 
-Request smuggling là lỗi **không đồng thuận về độ dài/rào chắn của HTTP message** trên một chuỗi nhiều tầng. Khi đọc một sự cố, hãy lần theo **byte nào thuộc request nào ở từng hop**, cách frame/chunk được xử lý, việc tái sử dụng upstream connection và những thay đổi phiên bản giao thức. Khắc phục bền vững bắt đầu từ parser nghiêm ngặt, chuyển tiếp nhất quán và từ chối request có framing mơ hồ.
+Request smuggling is a failure of **disagreement over HTTP message length/boundaries** across a multi-tier chain. When investigating an incident, trace **which bytes belong to which request at each hop**, how frames/chunks are processed, upstream connection reuse, and protocol version transitions. Sustainable remediation starts with strict parsers, consistent forwarding, and rejecting ambiguously framed requests.
 
-Đọc thêm trong các đặc tả kỹ thuật:
+Further reading in technical specifications:
 
-- **RFC 9112 — HTTP/1.1:** cú pháp thông điệp, `Content-Length`, `Transfer-Encoding`, quy tắc xác định message body length và request smuggling.
-- **RFC 9110 — HTTP Semantics:** ý nghĩa các trường và nguyên tắc HTTP xuyên suốt nhiều phiên bản.
-- **RFC 9113 — HTTP/2:** framing, xử lý request không hợp lệ và quy tắc đối với các trường header.
-- **RFC 9114 — HTTP/3:** cấu trúc thông điệp, trường header và việc chuyển thông điệp qua stream.
+- **RFC 9112 — HTTP/1.1:** message syntax, `Content-Length`, `Transfer-Encoding`, rules for determining message body length, and request smuggling.
+- **RFC 9110 — HTTP Semantics:** field meanings and HTTP principles across protocol versions.
+- **RFC 9113 — HTTP/2:** framing, malformed request handling, and header field rules.
+- **RFC 9114 — HTTP/3:** message structure, header fields, and stream-based message transport.

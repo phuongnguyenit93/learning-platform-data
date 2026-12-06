@@ -1,174 +1,174 @@
-# Kiểm tra Back, Refresh, nhiều tab và phiên hết hạn
+# Testing Back, Refresh, Multiple Tabs, and Expired Sessions
 
-Một flow hoạt động đúng khi người dùng bấm tuần tự các nút chưa chắc hoạt động đúng khi họ dùng Back, tải lại trang, mở hai tab hoặc quay lại sau khi phiên đã hết hạn. Những thao tác này tác động đồng thời lên lịch sử trình duyệt, request HTTP, execution key, snapshot và dữ liệu nghiệp vụ.
+A flow that works when a user clicks buttons sequentially will not necessarily work when they use Back, refresh the page, open two tabs, or return after the session has expired. These actions simultaneously affect browser history, HTTP requests, execution keys, snapshots, and business data.
 
-Bài thuộc chương **Kiểm thử tích hợp** của module **SPRING_WEB_FLOW**. Mục tiêu là kiểm tra toàn bộ đường đi từ trình duyệt qua Spring MVC đến flow executor và repository, rồi xác nhận hành trình được tiếp tục hoặc phục hồi đúng mà không làm lẫn form hay tạo tác dụng phụ ngoài ý muốn.
+This lesson belongs to the **Integration Testing** chapter of the **SPRING_WEB_FLOW** module. The goal is to test the full path from browser through Spring MVC to the flow executor and repository, verifying that the journey resumes or recovers cleanly without mixing forms or causing unintended side effects.
 
-## 1. Kết quả cần kiểm tra ở nhiều lớp
+## 1. Outcomes That Must Be Checked Across Multiple Layers
 
-Một trang hiển thị đúng chưa đủ để kết luận test đạt. Với mỗi kịch bản, cần quan sát ít nhất ba lớp:
+A properly rendered page alone is not enough to declare a test passing. For every scenario, observe at least three layers:
 
-| Lớp | Câu hỏi kiểm tra | Ví dụ |
+| Layer | Inspection Question | Example |
 | --- | --- | --- |
-| Trình duyệt và HTTP | Đang ở màn hình nào, có redirect hoặc gửi lại POST không? | Refresh ở trang review chỉ tải lại dữ liệu hiển thị |
-| Flow và phiên | Request dùng execution nào, snapshot còn hợp lệ không? | Tab B không khôi phục nhầm form của tab A |
-| Nghiệp vụ | Có phát sinh thao tác bền vững hay không? | Chỉ có một đơn hàng cho một yêu cầu xác nhận đã xử lý |
+| Browser and HTTP | Which screen is shown, was there a redirect or re-sent POST? | Refreshing the review page only reloads displayed data |
+| Flow and session | Which execution does the request use, and is the snapshot still valid? | Tab B does not mistakenly restore Tab A's form |
+| Business | Were any persistent operations triggered? | Only one order exists for one processed confirm request |
 
-Một phản hồi `200 OK` có thể là trang đăng nhập, trang bắt đầu lại hoặc trang báo lỗi được render bình thường. Test cần kiểm tra nội dung có ý nghĩa và kết quả nghiệp vụ cụ thể.
+A `200 OK` response could be a login page, a restarted flow page, or a normally rendered error page. Tests must assert meaningful content and concrete business outcomes.
 
-Sau bài này, bạn có thể thiết kế ma trận kiểm thử bốn nhóm thao tác, xây dựng fixture có thể tái hiện và lựa chọn đúng giữa test HTTP phía server với test bằng trình duyệt thật.
+After this lesson, you will be able to design a test matrix covering four action groups, build reproducible fixtures, and choose appropriately between server-side HTTP tests and real browser tests.
 
-## 2. Mô hình: tab, session, execution và snapshot
+## 2. Model: Tabs, Sessions, Executions, and Snapshots
 
 ```mermaid
 flowchart TD
-    A[Tab A] --> S[HTTP session dùng chung]
+    A[Tab A] --> S[Shared HTTP session]
     B[Tab B] --> S
     S --> E1[Execution 1]
     S --> E2[Execution 2]
-    E1 --> H1[Snapshot của execution 1]
-    E2 --> H2[Snapshot của execution 2]
-    A --> K1[URL hoặc form mang execution key]
-    B --> K2[URL hoặc form mang execution key]
+    E1 --> H1[Snapshots of execution 1]
+    E2 --> H2[Snapshots of execution 2]
+    A --> K1[URL or form carrying execution key]
+    B --> K2[URL or form carrying execution key]
 ```
 
-Các quan hệ cần nhớ:
+Relationships to remember:
 
-- Hai tab trong cùng hồ sơ trình duyệt thường dùng chung cookie phiên của ứng dụng.
-- Hai tab có thể khởi chạy hai execution độc lập trong cùng session.
-- Sao chép URL đang có execution key sang tab khác có thể làm cả hai tab thao tác cùng execution, hoặc cùng một điểm snapshot của execution đó.
-- Execution key phải được coi là giá trị do runtime cấp. Không tự tăng phần số hoặc suy ra execution mới từ hình dạng chuỗi.
-- Lịch sử trang của trình duyệt và lịch sử snapshot trên server là hai cơ chế khác nhau.
+- Two tabs in the same browser profile normally share the application's session cookie.
+- Two tabs can launch two independent executions inside the same session.
+- Copying a URL containing an execution key into another tab can cause both tabs to act on the same execution, or the same snapshot point of that execution.
+- Execution keys must be treated as runtime-issued values. Never increment numeric parts or infer new executions from string formatting.
+- Browser page history and server-side snapshot history are two separate mechanisms.
 
-Với [SessionBindingConversationManager](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html), conversation được lưu qua các thuộc tính session. Đừng áp dụng kết luận về mất dữ liệu phiên cho mọi repository tùy biến mà chưa kiểm tra cách triển khai thật.
+With [SessionBindingConversationManager](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html), conversations are stored as session attributes. Do not apply conclusions about session data loss to custom repositories without checking their actual implementation.
 
-Ví dụ URL như `/checkout?execution=...` trong bài chỉ minh họa cấu hình URL của ứng dụng. Test cần đọc key từ URL, form hoặc redirect mà ứng dụng thực sự trả về.
+Example URLs like `/checkout?execution=...` in this lesson merely illustrate application URL configuration. Tests must extract keys from the URLs, forms, or redirects actually returned by the application.
 
-## 3. Chốt chính sách trước khi viết assertion
+## 3. Lock Down Policy Before Writing Assertions
 
-Framework cung cấp cơ chế, còn sản phẩm phải quyết định trải nghiệm mong muốn. Có flow cho sửa bước trước, có flow yêu cầu bắt đầu lại sau một mốc không thể đảo ngược.
+The framework supplies mechanisms, while the product decides the desired experience. Some flows allow editing prior steps; others require restarting after an irreversible milestone.
 
-Ví dụ hợp đồng cho một hành trình đặt hàng:
+Example contract for an ordering journey:
 
-| Thao tác | Chính sách minh họa | Điều không được xảy ra |
+| Action | Illustrative Policy | What Must Never Happen |
 | --- | --- | --- |
-| Back trước khi xác nhận | Khôi phục bước còn được hỗ trợ và cho tiếp tục | Tạo đơn hoặc trộn dữ liệu từ hành trình khác |
-| Refresh ở màn hình chờ | Hiển thị lại màn hình theo trạng thái hợp lệ | Thực hiện lại thao tác ghi ngoài ý muốn |
-| Mở hai hành trình mới trong hai tab | Form riêng theo execution | Tab B sửa form của tab A |
-| Mở cùng URL execution trong hai tab | Chấp nhận hoặc từ chối request cũ theo chính sách đã chọn | Cùng lệnh nghiệp vụ được thực hiện hai lần |
-| Session không còn dùng được | Trang phục hồi hoặc đăng nhập theo cấu hình | Tự chạy lại POST xác nhận cũ |
-| Execution hoặc snapshot đã bị loại bỏ | Thông báo và lối đi tiếp được xác định | Lặp redirect hoặc trả stack trace cho người dùng |
+| Back before confirm | Restores supported step and lets user continue | Creating orders or mixing data from another journey |
+| Refresh on waiting screen | Re-displays screen in valid state | Re-executing unintended write operations |
+| Open two new journeys in two tabs | Separate forms per execution | Tab B modifies Tab A's form |
+| Open same execution URL in two tabs | Accepts or rejects stale request per chosen policy | Same business command executes twice |
+| Session no longer usable | Recovery or login page per configuration | Auto-replaying old confirm POST |
+| Execution or snapshot evicted | Defined message and continuation path | Redirect loops or stack traces shown to user |
 
-Test không nên chấp nhận đồng thời “về màn hình cũ hoặc bắt đầu lại hoặc báo lỗi” chỉ để ít thất bại. Với mỗi cấu hình triển khai, chọn một kết quả mong đợi rõ ràng, rồi kiểm tra đúng kết quả đó.
+Tests must not simultaneously accept "returns to old screen OR restarts OR shows error" just to avoid failures. For each deployment configuration, pick one clear expected outcome and assert that exact outcome.
 
-## 4. Chọn đúng tầng kiểm thử
+## 4. Choosing the Right Testing Layer
 
-| Tầng | Phù hợp để kiểm tra | Giới hạn |
+| Layer | Best Suited to Test | Limitations |
 | --- | --- | --- |
-| Test flow definition | State, event, transition, binding/validation theo fixture | Không tái hiện lịch sử và cache trình duyệt thật |
-| Test HTTP bằng MockMvc | Mapping MVC, handler, session giả lập, request với key cũ | Không chạy trình duyệt hoặc timeout thật của container |
-| Test HTTP trên server đang chạy | Cookie, redirect, container và repository thật | Không tự có hành vi Back, DOM hoặc JavaScript |
-| Test trình duyệt | Back, Refresh, nhiều tab, form và trải nghiệm phục hồi | Cần thêm probe để xác nhận tác dụng phụ nghiệp vụ |
+| Flow definition test | States, events, transitions, binding/validation per fixture | Does not reproduce real browser history or caching |
+| MockMvc HTTP test | MVC mapping, handlers, mock sessions, requests with stale keys | Does not run a real browser or container timeouts |
+| HTTP test against running server | Real cookies, redirects, container, and repository | Lacks real Back behavior, DOM, and JavaScript |
+| Browser test | Back, Refresh, multiple tabs, forms, recovery UX | Needs extra probes to verify business side effects |
 
-[MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc/overview.html) thực thi xử lý Spring MVC qua `DispatcherServlet` với các đối tượng Servlet giả lập. Muốn kiểm thử Web Flow ở tầng này, cấu hình test phải bao gồm flow handler mapping, handler adapter, executor, registry và repository liên quan. Một test chỉ nạp controller thông thường không tự bao phủ đường đi của flow.
+[MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc/overview.html) runs Spring MVC handling through `DispatcherServlet` with mock Servlet objects. To test Web Flow at this layer, test configuration must include the relevant flow handler mapping, handler adapter, executor, registry, and repository. A test loading only regular controllers will not cover flow paths automatically.
 
-Dùng trình duyệt cho hành vi lịch sử thật, đồng thời dùng test phía server để kiểm soát chính xác request cũ, giới hạn repository và lỗi phục hồi.
+Use browser tests for real history behavior, while using server-side tests to precisely control stale requests, repository limits, and recovery errors.
 
-## 5. Chuẩn bị fixture có thể quan sát
+## 5. Preparing Observable Fixtures
 
-Dùng hành trình minh họa:
+Use an illustrative journey:
 
 ```text
 address --next--> review --next--> payment --confirm--> completed
-                         <-- Back của trình duyệt --
+                         <-- Browser Back --
 ```
 
-Giả định ứng dụng phục vụ flow tại `/checkout?cartId=...` và có:
+Assume the application serves the flow at `/checkout?cartId=...` and provides:
 
-- Form nhập tên người nhận ở `address`, lưu vào dữ liệu của execution.
-- Màn hình `review` hiển thị dữ liệu đã gửi.
-- Màn hình `payment` có nút xác nhận cuối.
-- Sau kết thúc, chuyển đến trang xác nhận đơn hàng có thể tải lại độc lập.
-- Một nơi quan sát đơn hàng và lệnh thanh toán đã ghi nhận trong môi trường test.
+- A form entering recipient name in `address`, saved into execution data.
+- A `review` screen displaying submitted data.
+- A `payment` screen with the final confirm button.
+- Upon completion, navigation to an independently reloadable order confirmation page.
+- A way to inspect recorded orders and payment commands in the test environment.
 
-Các marker như `screen-review` hoặc `recipient-summary` trong ví dụ là selector ổn định phục vụ test, không phải API Spring Web Flow. URL, nhãn nút và cấu trúc form cần thay bằng hợp đồng của ứng dụng thực tế.
+Markers like `screen-review` or `recipient-summary` in examples are stable test selectors, not Spring Web Flow APIs. URLs, button labels, and form structure must match the actual application contract.
 
-### Dữ liệu phải cô lập
+### Data Must Be Isolated
 
-Mỗi test dùng mã giỏ hàng hoặc mã yêu cầu riêng. Nếu chạy song song, không dùng một bộ đếm toàn hệ thống rồi mong nó chỉ phản ánh test hiện tại.
+Each test uses a distinct cart ID or request ID. When running in parallel, never rely on a global counter expecting it to reflect only the current test.
 
-Probe có thể là truy vấn repository kiểm thử, stub dịch vụ thanh toán có lưu request hoặc API nội bộ của bộ test. Probe nên đọc trạng thái mà ứng dụng thực sự ghi nhận, không chỉ đọc biến JavaScript trên trang.
+Probes can be test repository queries, a recording payment service stub, or an internal test API. Probes should read state actually persisted by the application, not just JavaScript variables on the page.
 
-Khi dùng fixture phía server để thao tác session, phải xác định chính xác session của test. Không vô hiệu hóa tất cả session để làm một ca kiểm thử nhanh hơn.
+When using server-side test fixtures to manipulate sessions, identify the exact test session. Never invalidate all sessions just to speed up a single test case.
 
-## 6. Back: trang cũ hiển thị được chưa chứng minh snapshot còn dùng được
+## 6. Back: Seeing the Old Page Does Not Prove the Snapshot Still Works
 
-Trình duyệt có thể hiển thị lại trang từ cache hoặc khôi phục trạng thái trang đã lưu mà không gửi request mới ngay lập tức. Vì vậy, bước “bấm Back rồi thấy form” chưa kiểm tra đầy đủ khả năng tiếp tục flow.
+Browsers can re-display pages from cache or restore saved page state without immediately sending a new request. Thus, "click Back and see the form" does not fully verify whether the flow can continue.
 
-Một kịch bản có ý nghĩa:
+A meaningful scenario:
 
-1. Khởi chạy flow và nhập dữ liệu ở `address`.
-2. Gửi form để đến `review`; lưu URL của bước này nếu ứng dụng dùng key trên URL.
-3. Đi tiếp đến `payment`.
-4. Bấm Back thật của trình duyệt.
-5. Kiểm tra màn hình và dữ liệu theo snapshot được hỗ trợ.
-6. Gửi event từ màn hình vừa quay lại.
-7. Kiểm tra server xử lý request đó đúng chính sách, và chưa tạo đơn hàng trước xác nhận cuối.
+1. Start the flow and enter data at `address`.
+2. Submit the form to reach `review`; capture this step's URL if the app puts keys in URLs.
+3. Advance to `payment`.
+4. Click the browser's real Back button.
+5. Check the screen and data against the supported snapshot.
+6. Submit an event from the screen you returned to.
+7. Verify the server handles that request per policy, and no order exists before final confirmation.
 
-Không mặc định mọi field sẽ luôn mang giá trị mới nhất đã nhập ở bất kỳ tab nào. Dữ liệu được khôi phục phụ thuộc snapshot nào được tham chiếu, cách binding và cách ứng dụng quản lý object. Test cần đối chiếu với trạng thái đã lưu ở điểm lịch sử cụ thể.
+Never assume every field will always reflect the latest value typed in any tab. Restored data depends on which snapshot is referenced, how binding runs, and how the app manages objects. Tests must verify against the state stored at that specific history point.
 
-### Chính sách history của transition
+### Transition History Policies
 
-[History API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/History.html) phân biệt bảo toàn lịch sử, bỏ lịch sử của view đang rời và vô hiệu hóa cả lịch sử trước đó. Ví dụ trích từ một view-state:
+The [History API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/History.html) distinguishes preserving history, discarding history of the view being exited, and invalidating all prior history. Snippet from a `view-state`:
 
 ```xml
 <transition on="next" to="payment" history="preserve" />
 ```
 
-Hoặc ở một mốc nghiệp vụ mà ứng dụng muốn chặn quay lại các bước trước:
+Or at a business milestone where the application wants to block going back to earlier steps:
 
 ```xml
 <transition on="confirm" to="submitOrder" history="invalidate" />
 ```
 
-`history="invalidate"` không xóa lịch sử trong giao diện trình duyệt và không hoàn tác giao dịch trong database. Nó tác động tới lịch sử khôi phục của flow theo cơ chế runtime.
+`history="invalidate"` does not delete browser UI history and does not undo database transactions. It governs flow restoration history inside the runtime engine.
 
-Khi kiểm tra chính sách chặn Back, hãy thử cả việc mở lại URL cũ và gửi form cũ. Giao diện có thể còn xuất hiện từ cache, nhưng server vẫn phải xử lý request tiếp theo theo hợp đồng đã xác định.
+When testing a Back-blocking policy, test both reopening old URLs and submitting old forms. The UI might still render from cache, yet the server must handle follow-up requests according to the defined contract.
 
-## 7. Refresh: xác định đang tải lại GET hay gửi lại POST
+## 7. Refresh: Distinguishing GET Reloads from Re-Sent POSTs
 
-Hai thao tác đều được người dùng gọi là Refresh nhưng có ý nghĩa khác nhau:
+Two actions are both called "Refresh" by users, yet mean very different things:
 
-| Vị trí Refresh | Cần quan sát |
+| Refresh Location | What to Observe |
 | --- | --- |
-| GET đang render một view-state | State, model và các action phục vụ render |
-| POST chưa có redirect | Khả năng trình duyệt gửi lại form và tác dụng phụ |
-| GET sau POST–Redirect–GET | Redirect đã tách lần hiển thị khỏi POST trước chưa |
-| Trang kết quả sau khi flow kết thúc | Có đọc lại đơn đã tạo hay khởi chạy hành trình mới ngoài ý muốn |
+| GET rendering a view-state | State, model, and view-rendering actions |
+| POST without a redirect | Whether the browser resends the form and side effects |
+| GET after POST–Redirect–GET | Whether the redirect decoupled display from the prior POST |
+| Result page after flow completion | Whether it re-reads the created order or accidentally starts a new journey |
 
-[FlowExecutorBuilder API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/config/FlowExecutorBuilder.html) có các tùy chọn redirect khi pause và redirect khi vẫn ở cùng state. Không giả định mọi request, kể cả validation hoặc Ajax, luôn có cùng chuỗi redirect.
+The [FlowExecutorBuilder API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/config/FlowExecutorBuilder.html) includes options to redirect on pause and redirect when staying in the same state. Do not assume every request—including validation failures or Ajax—follows the exact same redirect chain.
 
-POST–Redirect–GET giúp giảm việc gửi lại POST khi tải lại trang sau redirect, nhưng không tự bảo đảm idempotency. Một URL cũ, request bị lặp hoặc hai tab vẫn có thể gửi lại yêu cầu nghiệp vụ.
+POST–Redirect–GET reduces accidental POST resubmissions when reloading after a redirect, yet does not guarantee idempotency on its own. An old URL, duplicate request, or second tab can still resubmit a business command.
 
-### Assertion cần có
+### Required Assertions
 
-Với Refresh trước xác nhận cuối:
+For Refresh before final confirmation:
 
-- Vẫn ở màn hình chờ hợp lệ theo chính sách.
-- Dữ liệu đã binding còn đúng.
-- Số đơn và số lệnh thanh toán bền vững chưa tăng.
+- Remains on the valid waiting screen per policy.
+- Bound data remains intact.
+- Count of persisted orders and payment charges has not increased.
 
-Với Refresh trang kết quả:
+For Refresh on the result page:
 
-- Vẫn hiển thị cùng mã đơn hàng đã tạo.
-- Không tạo thêm đơn hoặc charge mới.
-- Không tự điều hướng trở lại bước xác nhận với lệnh cũ còn sẵn sàng gửi lại.
+- Displays the same created order ID.
+- Creates no additional order or charge.
+- Does not navigate back to confirmation with the old command ready to fire again.
 
-Action dùng để nạp dữ liệu cho view có thể chạy lại khi render; đừng kiểm tra rằng mọi service chỉ được gọi đúng một lần nếu hợp đồng không yêu cầu điều đó. Hãy phân biệt đọc dữ liệu với thao tác ghi nghiệp vụ.
+Actions that load data for views may re-execute on render; do not assert that every read service runs only once unless the contract demands it. Distinguish data reads from business write operations.
 
-## 8. Ví dụ trình duyệt: Back và Refresh
+## 8. Browser Examples: Back and Refresh
 
-Ví dụ dùng Playwright Test với `baseURL` đã cấu hình. Các API `goBack()` và `reload()` được mô tả trong [Page API](https://playwright.dev/docs/api/class-page). Mã dưới đây là mẫu học tập, chưa được chạy trên ứng dụng của bạn.
+Examples using Playwright Test with a configured `baseURL`. `goBack()` and `reload()` are documented in the [Page API](https://playwright.dev/docs/api/class-page). The code below is a learning sample, not executed against your application.
 
 ```typescript
 import { test, expect, type Page } from '@playwright/test';
@@ -176,72 +176,72 @@ import { test, expect, type Page } from '@playwright/test';
 async function prepareReview(page: Page, cartId: string, recipient: string) {
   await page.goto(`/checkout?cartId=${encodeURIComponent(cartId)}`);
   await expect(page.getByTestId('screen-address')).toBeVisible();
-  await page.getByLabel('Tên người nhận').fill(recipient);
-  await page.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
+  await page.getByLabel('Recipient Name').fill(recipient);
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page.getByTestId('screen-review')).toBeVisible();
   await expect(page.getByTestId('recipient-summary')).toHaveText(recipient);
 }
 
-test('Back từ payment về review rồi tiếp tục được', async ({ page }) => {
-  await prepareReview(page, 'CART-BACK-01', 'An Nguyễn');
+test('Back from payment to review can resume', async ({ page }) => {
+  await prepareReview(page, 'CART-BACK-01', 'An Nguyen');
 
-  await page.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page.getByTestId('screen-payment')).toBeVisible();
 
   await page.goBack();
   await expect(page.getByTestId('screen-review')).toBeVisible();
-  await expect(page.getByTestId('recipient-summary')).toHaveText('An Nguyễn');
+  await expect(page.getByTestId('recipient-summary')).toHaveText('An Nguyen');
 
-  // Gửi request từ trang cũ để kiểm tra server chấp nhận snapshot/key đó.
-  await page.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
+  // Submit request from the old page to verify server accepts that snapshot/key.
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page.getByTestId('screen-payment')).toBeVisible();
 });
 
-test('Refresh review giữ dữ liệu đã gửi', async ({ page }) => {
-  await prepareReview(page, 'CART-REFRESH-01', 'Bình Trần');
+test('Refresh on review preserves submitted data', async ({ page }) => {
+  await prepareReview(page, 'CART-REFRESH-01', 'Binh Tran');
 
   await page.reload();
   await expect(page.getByTestId('screen-review')).toBeVisible();
-  await expect(page.getByTestId('recipient-summary')).toHaveText('Bình Trần');
+  await expect(page.getByTestId('recipient-summary')).toHaveText('Binh Tran');
 });
 ```
 
-Hai test trên kiểm tra giao diện và khả năng tiếp tục theo chính sách cho phép Back. Chúng cần được bổ sung assertion nghiệp vụ qua probe đã mô tả, chẳng hạn:
+These two tests verify UI and continuation under a policy permitting Back. They should be paired with business assertions via the probe described earlier, such as:
 
 ```text
-trước thao tác: countOrders(cartId) == 0
-sau Back và gửi next: countOrders(cartId) == 0
-sau Refresh review: countOrders(cartId) == 0
-sau confirm thành công: countOrders(cartId) == 1
-sau Refresh trang kết quả: countOrders(cartId) == 1
+before actions: countOrders(cartId) == 0
+after Back and sending next: countOrders(cartId) == 0
+after Refresh review: countOrders(cartId) == 0
+after successful confirm: countOrders(cartId) == 1
+after Refresh result page: countOrders(cartId) == 1
 ```
 
-Nếu lưu dữ liệu bất đồng bộ, probe phải chờ điều kiện có giới hạn thời gian và theo tín hiệu đáng tin cậy. Một lần đọc quá sớm thấy số đếm chưa tăng không chứng minh tác vụ nền sẽ không tạo thêm dữ liệu sau đó.
+If persistence happens asynchronously, probes must wait for conditions with bounded timeouts and reliable signals. Reading too early and seeing an unchanged count does not prove a background job won't create duplicate data later.
 
-## 9. Nhiều tab: kiểm tra hai execution độc lập
+## 9. Multiple Tabs: Testing Two Independent Executions
 
-Muốn kiểm tra hai tab cùng session, dùng hai page trong cùng browser context. Hai context riêng chủ yếu kiểm tra hai phiên trình duyệt độc lập, không tái hiện lỗi dùng chung dữ liệu session.
+To test two tabs in the same session, use two pages inside the same browser context. Two separate contexts mostly test independent browser sessions, failing to reproduce shared-session data leaks.
 
-Playwright mô tả nhiều page trong một context tại [Pages](https://playwright.dev/docs/pages). Ví dụ sau dùng helper `prepareReview` ở phần trước:
+Playwright documents multiple pages per context under [Pages](https://playwright.dev/docs/pages). The example below reuses the `prepareReview` helper from the previous section:
 
 ```typescript
-test('hai flow mới trong cùng session không lẫn form', async ({ context }) => {
+test('two fresh flows in same session do not mix forms', async ({ context }) => {
   const tabA = await context.newPage();
   const tabB = await context.newPage();
 
   try {
-    await prepareReview(tabA, 'CART-TAB-A', 'Người nhận A');
-    await prepareReview(tabB, 'CART-TAB-B', 'Người nhận B');
+    await prepareReview(tabA, 'CART-TAB-A', 'Recipient A');
+    await prepareReview(tabB, 'CART-TAB-B', 'Recipient B');
 
     await tabA.reload();
     await expect(tabA.getByTestId('screen-review')).toBeVisible();
     await expect(tabA.getByTestId('recipient-summary'))
-      .toHaveText('Người nhận A');
+      .toHaveText('Recipient A');
 
     await tabB.reload();
     await expect(tabB.getByTestId('screen-review')).toBeVisible();
     await expect(tabB.getByTestId('recipient-summary'))
-      .toHaveText('Người nhận B');
+      .toHaveText('Recipient B');
   } finally {
     await tabA.close();
     await tabB.close();
@@ -249,113 +249,113 @@ test('hai flow mới trong cùng session không lẫn form', async ({ context })
 });
 ```
 
-Hai lần gọi URL khởi chạy không có execution key phải thực sự tạo hai hành trình mới theo cấu hình ứng dụng. Có ứng dụng cố ý tái sử dụng một flow đang mở; nếu vậy, fixture trên cần thay bằng cơ chế khởi chạy mới đã công bố.
+Two visits to the start URL without an execution key must genuinely launch two separate journeys per app config. Some apps intentionally reuse an open flow; if so, adjust the fixture to use the app's documented new-launch mechanism.
 
-Để mở rộng test:
+To extend the test:
 
-1. Hoàn thành tab A rồi xác nhận tab B vẫn tiếp tục được.
-2. Sửa dữ liệu ở A, gửi form, sau đó tải lại B và xác nhận dữ liệu B không đổi.
-3. Hoàn thành B và truy vấn đơn hàng theo từng giỏ hàng để kiểm tra dữ liệu đã lưu.
+1. Complete Tab A, then verify Tab B can still continue.
+2. Edit data in A, submit the form, then reload B and confirm B's data is unchanged.
+3. Complete B and query orders by each cart ID to inspect saved data.
 
-Các lỗi thường bị lộ ở đây gồm form đặt nhầm trong HTTP session, field mutable trong service singleton và thuộc tính “current checkout” dùng chung cho mọi execution của người dùng.
+Bugs commonly exposed here include forms mistakenly stored directly in HTTP session attributes, mutable fields in singleton services, and a shared "current checkout" attribute across all of a user's executions.
 
-## 10. Nhiều tab: hai bản sao của cùng execution
+## 10. Multiple Tabs: Two Copies of the Same Execution
 
-Đây là kịch bản khác hoàn toàn với phần trước:
+This scenario is completely different from the previous section:
 
 ```text
-Tab A đến payment và có URL chứa execution key K.
-Tab B mở chính URL đó trong cùng session.
-Tab A xác nhận thành công.
-Tab B gửi form vẫn còn mở.
+Tab A reaches payment with URL containing execution key K.
+Tab B opens that exact URL in the same session.
+Tab A confirms successfully.
+Tab B submits the form that is still open.
 ```
 
-Không khẳng định B tự có execution độc lập chỉ vì nó nằm trong tab mới. B có thể đang giữ một snapshot cũ hoặc tham chiếu đến execution đã kết thúc.
+Never assume B automatically owns an independent execution just because it sits in a new tab. B may be holding a stale snapshot or referencing an ended execution.
 
-Thiết kế ít nhất hai test:
+Design at least two tests:
 
-| Test | Cách điều khiển | Kỳ vọng nghiệp vụ |
+| Test | How It Is Driven | Business Expectation |
 | --- | --- | --- |
-| Gửi lần lượt | A hoàn thành trước, sau đó B gửi | Một yêu cầu nghiệp vụ ổn định không tạo hai kết quả |
-| Gửi chồng lấn | Hai request cùng đến gần thời điểm xử lý cuối | Đạt quy tắc idempotency hoặc từ chối xung đột đã công bố |
+| Sequential submit | A finishes first, then B submits | One stable business request never creates two outcomes |
+| Overlapping submit | Both requests arrive near final processing | Meets idempotency rule or rejects conflict as documented |
 
-Ở test gửi lần lượt, yêu cầu giao diện của B phải cụ thể: ví dụ chuyển về trang đơn đã tạo hoặc hiển thị trang hành trình không còn khả dụng. Không coi cả hai là cùng một kỳ vọng nếu sản phẩm chỉ chọn một.
+In the sequential submit test, specify B's expected UI outcome: e.g., redirect to the created order page or display a "journey no longer available" page. Never treat both as simultaneously acceptable if the product specifies only one.
 
-[FlowExecutionLock](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionLock.html) bảo vệ truy cập đồng thời vào một execution theo cơ chế repository. Nó không bảo đảm hai execution khác nhau sẽ không tạo hai đơn cho cùng một yêu cầu nghiệp vụ, cũng không biến một request gửi lại thành thao tác đúng một lần.
+[FlowExecutionLock](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionLock.html) guards concurrent access to a single execution per repository rules. It does not guarantee two different executions won't create two orders for the same business request, nor does it turn a replayed request into an exactly-once operation.
 
-Để kiểm tra chống lặp, định danh yêu cầu nghiệp vụ phải ổn định qua những lần gửi lại được coi là cùng yêu cầu. Tạo khóa mới trong mỗi lần click sẽ biến hai lần gửi thành hai lệnh khác nhau và làm test mất ý nghĩa.
+To test duplicate prevention, the business request identifier must stay stable across retries considered the same request. Generating a fresh key on every click turns two submits into two distinct commands and invalidates the test.
 
-Nếu cần tái hiện tranh chấp có kiểm soát, dùng một điểm đồng bộ ở stub dịch vụ trong bộ test: giữ request A trước bước ghi, cho B tới điểm quan sát được rồi thả tiếp. Không dựa vào hai lệnh click chạy gần nhau hoặc `sleep` để khẳng định đã có cạnh tranh thật.
+To reproduce contention reliably, use a synchronization point in a test service stub: pause request A right before the write step, let B reach the observable point, then release. Never rely on fast clicks or `sleep` to claim real race coverage.
 
-## 11. Phân biệt các nguyên nhân “không tiếp tục được”
+## 11. Distinguishing Reasons for "Unable to Resume"
 
-| Nguyên nhân | Dấu hiệu cần xác minh | Không nên kết luận vội |
+| Cause | Signal to Verify | Do Not Jump to Conclusions |
 | --- | --- | --- |
-| HTTP session đã hết hạn hoặc bị invalidate | Session cũ không còn hợp lệ | Mọi lỗi key đều là hết phiên |
-| Execution đã kết thúc hoặc bị loại khỏi repository | Không còn execution được tham chiếu | Người dùng chắc chắn đã đăng xuất |
-| Snapshot cũ bị loại | Execution có thể vẫn còn, nhưng điểm lịch sử cũ mất | Toàn bộ session đã biến mất |
-| Key sai định dạng hoặc không thuộc phiên hiện tại | Request không truy cập được execution mong muốn | Khôi phục dữ liệu từ URL là an toàn |
-| Lỗi deserialize hoặc phục hồi hạ tầng | Có nguyên nhân kỹ thuật cần điều tra | Đây chỉ là một lần timeout bình thường |
+| HTTP session expired or invalidated | Old session is no longer valid | Every key error is a session timeout |
+| Execution ended or evicted from repository | Referenced execution no longer exists | The user must have logged out |
+| Stale snapshot evicted | Execution may still exist, but older history point is gone | The entire session vanished |
+| Malformed key or belongs to another session | Request cannot access target execution | Restoring data from URL alone is safe |
+| Deserialization or storage recovery failure | Technical root cause needs investigation | This is just a normal idle timeout |
 
-[NoSuchFlowExecutionException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/NoSuchFlowExecutionException.html) biểu thị không tìm thấy execution, chẳng hạn execution đã bị xóa. [SnapshotNotFoundException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SnapshotNotFoundException.html) biểu thị không tìm thấy snapshot. Lỗi snapshot có thể xuất hiện trong chuỗi nguyên nhân của lỗi truy cập/phục hồi tùy repository.
+[NoSuchFlowExecutionException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/NoSuchFlowExecutionException.html) indicates the execution was not found, e.g., already removed. [SnapshotNotFoundException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SnapshotNotFoundException.html) indicates the snapshot was not found. Snapshot errors can appear in the cause chain of access/restoration failures depending on repository.
 
-[FlowExecutionRestorationFailureException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRestorationFailureException.html) mô tả việc không thể phục hồi execution. Đừng mặc định mọi instance của exception này đều do người dùng chờ quá lâu; test cần tách các nguyên nhân mà ứng dụng có chính sách khác nhau.
+[FlowExecutionRestorationFailureException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRestorationFailureException.html) describes inability to restore an execution. Do not assume every instance means the user waited too long; tests must separate causes where the application defines different policies.
 
-## 12. Session hết hạn: kiểm tra hậu quả và cơ chế timeout riêng
+## 12. Expired Sessions: Testing Consequences and Idle Timeouts Separately
 
-Có hai mục tiêu kiểm thử:
+There are two testing goals:
 
-1. **Kiểm tra hậu quả session không còn hợp lệ:** chủ động invalidate đúng session rồi gửi request từ trang cũ.
-2. **Kiểm tra idle timeout thật:** để container hoặc kho session làm session hết hạn theo cấu hình triển khai, rồi xác nhận hành vi đó.
+1. **Testing consequences of an invalid session:** deliberately invalidate the exact session, then submit a request from the old page.
+2. **Testing real idle timeout:** let the container or session store expire the session per deployment config, then verify that behavior.
 
-Mục tiêu thứ nhất nhanh và ổn định hơn cho nhiều test tích hợp, nhưng không chứng minh bộ hẹn giờ hết phiên của container đang cấu hình đúng.
+The first goal is faster and more stable for integration tests, yet does not prove container idle-timeout timers are configured properly.
 
-Theo [HttpSession API](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpSession.html), session có thao tác invalidate và cấu hình khoảng không hoạt động. Trong bộ test phía server, ý tưởng có thể là:
+Per the [HttpSession API](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpSession.html), sessions support invalidation and inactive interval settings. In a server-side test harness, the idea may look like:
 
 ```java
-// Đoạn trích trong hạ tầng test có quyền truy cập request của đúng phiên.
+// Snippet inside test infrastructure with access to the exact session's request.
 HttpSession session = request.getSession(false);
 if (session != null) {
     session.invalidate();
 }
 ```
 
-Với ứng dụng dùng Jakarta Servlet, kiểu `HttpSession` nằm trong `jakarta.servlet.http`; ứng dụng đời cũ có thể dùng namespace khác. Đoạn mã trên không phải một endpoint bắt buộc phải bổ sung vào sản phẩm.
+For Jakarta Servlet apps, `HttpSession` lives in `jakarta.servlet.http`; legacy apps may use a different namespace. The snippet above is not a production endpoint to ship.
 
-### Kịch bản kiểm tra hậu quả
+### Consequence Test Scenario
 
 ```text
-Khởi chạy checkout và đến payment.
-Ghi nhận chưa có đơn hoặc charge nào cho yêu cầu test.
-Hạ tầng test invalidate đúng HTTP session ở server.
-Giữ nguyên trang và form cũ trong trình duyệt.
-Người dùng bấm confirm từ trang cũ.
-Xác nhận đúng trang phục hồi/đăng nhập theo cấu hình.
-Xác nhận không có đơn hoặc charge mới từ request không còn hợp lệ.
-Thực hiện lối đi tiếp và xác nhận không gặp vòng lặp redirect.
+Launch checkout and reach payment.
+Confirm zero orders or charges exist for the test request.
+Test harness invalidates the exact HTTP session on the server.
+Keep the old page and form open in the browser.
+User clicks confirm from the old page.
+Verify the expected recovery/login page per config.
+Confirm no new order or charge was created from the stale request.
+Follow the continuation path and confirm no redirect loop occurs.
 ```
 
-Không gọi `page.reload()` hoặc điều hướng về trang đầu trước khi gửi form cũ nếu mục tiêu là tái hiện POST từ màn hình còn mở: làm như vậy có thể đã thay key hoặc lấy token mới và vô tình tránh tình huống cần kiểm tra.
+Do not call `page.reload()` or navigate back to the start page before submitting the old form when trying to reproduce a POST from an open screen: doing so might refresh keys/tokens and accidentally bypass the scenario under test.
 
-Ở ứng dụng có Spring Security, session mất hiệu lực có thể làm mất cả xác thực hoặc token CSRF. Request có thể bị filter chặn trước khi đến flow executor. Test tích hợp phải bao gồm filter thật và kiểm tra trải nghiệm cuối; test riêng cho repository có thể cần fixture khác để thực sự đi tới lỗi phục hồi flow.
+In apps with Spring Security, invalidating the session can also wipe authentication and CSRF tokens. Filters may reject the request before it ever reaches the flow executor. End-to-end integration tests must include real filters and verify user experience; dedicated repository tests may need a different fixture to actually reach flow restoration errors.
 
-### Xóa cookie không tương đương server hết phiên
+### Clearing Cookies Is Not Server Session Expiration
 
-`context.clearCookies()` làm phía trình duyệt mất cookie trong phạm vi tương ứng; nó không tự invalidate session còn tồn tại trên server. Đây là test hữu ích cho tình huống client mất dấu phiên, nhưng cần đặt tên đúng mục tiêu. Xem [BrowserContext API](https://playwright.dev/docs/api/class-browsercontext).
+`context.clearCookies()` drops browser-side cookies in the matching scope; it does not invalidate the session still stored on the server. This is a useful test for client-lost session cookies, yet must be named accurately. See the [BrowserContext API](https://playwright.dev/docs/api/class-browsercontext).
 
-Cũng không dùng việc chỉnh đồng hồ JavaScript của trình duyệt để chứng minh idle timeout phía server đã xảy ra. Hai đồng hồ và hai cơ chế không đồng nhất.
+Likewise, never manipulate the browser's JavaScript clock to claim a server-side idle timeout happened. The two clocks and mechanisms are unrelated.
 
-### Kiểm tra timeout thật
+### Testing Real Timeouts
 
-Dùng profile test có timeout ngắn phù hợp và giữ client thực sự không hoạt động. Kiểm tra request nền, polling, heartbeat hoặc tab thứ hai có đang gửi request làm phiên tiếp tục được truy cập hay không. Phải xác nhận session cũ hết hiệu lực trước khi đánh giá bước phục hồi.
+Use a test profile with an appropriately short timeout and keep the client genuinely idle. Check whether background requests, polling, heartbeats, or a second tab are touching the session and resetting its idle timer. Confirm the old session has truly expired before evaluating recovery.
 
-Với session phân tán, thời điểm loại bỏ có thể phụ thuộc cơ chế của kho session. Dùng quan sát có giới hạn thời gian theo triển khai thực tế thay cho một khoảng ngủ cố định và kết luận từ cảm giác “đã chờ đủ lâu”.
+With distributed sessions, eviction timing can depend on session store mechanics. Use bounded conditional polling suited to the deployment instead of a fixed sleep and guessing "it waited long enough."
 
-## 13. Hết khả năng lưu execution và snapshot
+## 13. Exhausting Execution and Snapshot Capacity
 
-Một tab cũ không tiếp tục được dù người dùng vẫn đăng nhập chưa chắc là lỗi timeout. Repository có thể đã loại execution hoặc snapshot theo giới hạn tài nguyên.
+An old tab failing to resume while the user is still logged in is not necessarily a timeout. The repository may have evicted the execution or snapshot due to resource limits.
 
-Ví dụ cấu hình cho một profile kiểm thử nhỏ:
+Example configuration for a small test profile:
 
 ```xml
 <webflow:flow-executor id="flowExecutor" flow-registry="flowRegistry">
@@ -365,20 +365,20 @@ Ví dụ cấu hình cho một profile kiểm thử nhỏ:
 </webflow:flow-executor>
 ```
 
-Đây là đoạn trích cấu hình, với namespace `webflow` là `http://www.springframework.org/schema/webflow-config`. Hai con số là lựa chọn minh họa, không phải khuyến nghị cho production.
+This is a configuration snippet with the `webflow` namespace `http://www.springframework.org/schema/webflow-config`. The two numbers are illustrative choices, not production recommendations.
 
-Theo [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html), giới hạn execution áp dụng theo session; vượt giới hạn có thể làm execution cũ nhất bị loại, còn giới hạn snapshot điều khiển số điểm lịch sử được giữ cho từng execution.
+According to the [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html), execution limits apply per session; exceeding them can evict the oldest execution, while snapshot limits govern how many history points are retained per execution.
 
-Hai ca kiểm thử riêng:
+Two separate test cases:
 
-- Khởi chạy đủ hành trình mới trong cùng session để vượt giới hạn execution, rồi quay lại tab chứa hành trình cũ nhất. Kiểm tra chính sách phục hồi mà không đồng nhất nó với đăng xuất.
-- Tạo đủ bước lưu lịch sử để một snapshot đã ghi nhận bị loại, rồi truy cập URL lịch sử đó. Đồng thời kiểm tra URL hiện hành vẫn dùng được nếu execution còn hợp lệ.
+- Launch enough new journeys in the same session to exceed the execution limit, then return to the tab holding the oldest journey. Verify the recovery policy without conflating it with logout.
+- Advance through enough history-saving steps to evict a recorded snapshot, then visit that historical URL. Also verify the current URL still works while the execution remains valid.
 
-Đếm số trang hoặc số click không luôn bằng số snapshot được tạo. Nếu cần kiểm tra biên chính xác, lấy bằng chứng từ repository hoặc từ trace kiểm thử thay vì giả định mỗi click tạo một snapshot mới.
+Counting pages or clicks does not always equal the number of snapshots created. If testing exact boundaries, gather evidence from the repository or test trace rather than assuming every click creates a new snapshot.
 
-## 14. Chính sách phục hồi và handler tích hợp MVC
+## 14. Recovery Policies and MVC Handler Integration
 
-Ứng dụng có thể tùy biến xử lý lỗi truy cập flow ở lớp handler. Ví dụ dưới đây chọn một trang phục hồi chung cho trường hợp không tìm thấy execution, không khẳng định nguyên nhân chắc chắn là hết phiên:
+Applications can customize flow access error handling in the handler layer. The example below chooses a generic recovery page when an execution is not found, without claiming the cause is definitely session expiry:
 
 ```java
 package example.checkout;
@@ -409,89 +409,89 @@ public final class CheckoutFlowHandler extends AbstractFlowHandler {
 }
 ```
 
-Cần đăng ký handler vào cấu hình MVC/Web Flow của ứng dụng và cung cấp trang đích. Trang có thể cho bắt đầu lại hoặc đi đến nơi tra cứu kết quả đã lưu, tùy hợp đồng nghiệp vụ. Không tự phát lại POST xác nhận cũ khi người dùng chọn lối phục hồi.
+Register the handler in the application's MVC/Web Flow configuration and provide the destination view. That page can let users restart or look up saved results, per business contract. Never automatically replay the stale confirm POST when the user picks a recovery path.
 
-Hành vi mặc định cũng phải được nhận diện khi viết test: [FlowHandlerAdapter API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html) mô tả việc cố khởi chạy execution mới khi gặp `NoSuchFlowExecutionException` trong xử lý mặc định tương ứng. Vì vậy, test không được giả định framework luôn tự hiển thị một trang “hết phiên” cố định.
+Default framework behavior must also be recognized when writing tests: the [FlowHandlerAdapter API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html) describes attempting to start a new execution when encountering `NoSuchFlowExecutionException` in its default handling. Thus, tests must not assume the framework automatically shows a fixed "session expired" page.
 
-Lỗi phục hồi dạng khác không nhất thiết đi qua nhánh `instanceof` trong ví dụ. Nếu muốn xử lý snapshot bị loại hoặc nguyên nhân cụ thể trong chuỗi exception, phải bổ sung chính sách và test tương ứng, thay vì bắt mọi lỗi rồi che mất vấn đề hạ tầng.
+Other restoration errors do not necessarily hit the `instanceof` branch in the example. To handle evicted snapshots or specific root causes in the exception chain, add explicit policies and matching tests instead of catching everything and masking infrastructure bugs.
 
-## 15. Ma trận hồi quy tối thiểu
+## 15. Minimal Regression Matrix
 
-| Mã | Tiền điều kiện | Thao tác | Kết quả chính cần assert |
+| Code | Precondition | Action | Key Assertions |
 | --- | --- | --- | --- |
-| B1 | Snapshot trước còn được giữ | Back rồi gửi next | Đúng màn hình, dữ liệu snapshot hợp lệ, tiếp tục được |
-| B2 | Lịch sử đã bị invalidate | Mở/gửi từ URL cũ | Phục hồi đúng chính sách, không lặp ghi nghiệp vụ |
-| R1 | View đang chờ sau GET | Refresh | Màn hình và dữ liệu đúng, chưa có tác dụng phụ ghi |
-| R2 | Đã tạo đơn và chuyển trang kết quả | Refresh kết quả | Cùng đơn, không tạo thêm đơn/charge |
-| T1 | Hai lần khởi chạy mới cùng session | Sửa và gửi xen kẽ | Hai form và hai kết quả không bị tráo |
-| T2 | Hai tab mở cùng key | A hoàn thành rồi B gửi | Một kết quả nghiệp vụ, B nhận phản hồi đã công bố |
-| T3 | Hai request xác nhận chồng lấn | Đồng bộ tại điểm xử lý | Đúng quy tắc chống lặp/xung đột |
-| S1 | Form cũ còn mở | Invalidate session rồi POST | Đúng phục hồi/đăng nhập, không ghi nghiệp vụ mới |
-| S2 | Session thật có idle timeout ngắn | Không hoạt động đến khi hết hạn rồi gửi | Timeout thật và phục hồi đều được chứng minh |
-| E1 | Sắp vượt giới hạn execution | Mở thêm hành trình rồi quay lại tab cũ | Không lẫn dữ liệu; xử lý execution mất đúng |
-| H1 | Snapshot cũ đã bị loại | Mở URL cũ | Xử lý mất lịch sử đúng, execution còn lại vẫn dùng được |
+| B1 | Previous snapshot still retained | Back then submit next | Right screen, valid snapshot data, flow continues |
+| B2 | History invalidated | Open/submit from old URL | Recovers per policy, no duplicate business writes |
+| R1 | View waiting after GET | Refresh | Screen and data intact, no write side effects |
+| R2 | Order created and redirected to result | Refresh result | Same order, no extra order/charge |
+| T1 | Two fresh launches in same session | Edit and submit interleaved | Two forms and two outcomes do not cross-contaminate |
+| T2 | Two tabs open same key | A finishes then B submits | One business result, B gets documented response |
+| T3 | Two overlapping confirm requests | Synchronize at write boundary | Matches anti-duplicate/conflict rule |
+| S1 | Old form still open | Invalidate session then POST | Right recovery/login, no new business write |
+| S2 | Real session with short idle timeout | Stay idle until expired then submit | Real timeout and recovery both proven |
+| E1 | Near execution limit | Open more journeys then return to old tab | No data mixing; lost execution handled properly |
+| H1 | Old snapshot evicted | Open old URL | Lost history handled properly, active execution still works |
 
-Với ứng dụng dùng Ajax, bổ sung biến thể phản hồi của request bất đồng bộ khi session/execution mất hiệu lực. Một phản hồi HTML đầy đủ hoặc redirect thông thường có thể cần được frontend xử lý khác với request tải trang; test phải kiểm tra người dùng cuối có thực sự đến được màn hình phục hồi.
+For Ajax-enabled apps, add response variants for async requests when sessions/executions expire. A full HTML page or standard redirect may need different frontend handling than a full-page load; tests must confirm end users actually reach the recovery screen.
 
-## 16. Giữ test ổn định và kết quả có thể giải thích
+## 16. Keeping Tests Stable and Results Explainable
 
-Dùng assertion chờ theo điều kiện như màn hình đích, giá trị form hoặc trạng thái lệnh, với timeout hữu hạn. Tránh `sleep` cố định và không bật retry vô hạn để biến một lỗi tranh chấp thành test thỉnh thoảng xanh.
+Use conditional waits for targets like destination screens, form values, or order states with bounded timeouts. Avoid fixed `sleep` calls and never enable unbounded retries that mask a concurrency bug as an occasionally green test.
 
-Khi thất bại, nên thu được:
+On failure, capture:
 
-- URL, HTTP method và chuỗi redirect liên quan đến thao tác.
-- Dấu vết tương quan session/execution được xử lý phù hợp trong môi trường test.
-- State hoặc snapshot đang được truy cập nếu hạ tầng quan sát có hỗ trợ.
-- Ảnh trang hoặc trace trình duyệt ở bước lỗi.
-- Bản ghi nghiệp vụ theo mã dữ liệu riêng của test.
+- URL, HTTP method, and redirect chain associated with the action.
+- Safely handled session/execution correlation traces in the test environment.
+- Active state or snapshot accessed, if test observability supports it.
+- Page screenshots or browser traces at the failing step.
+- Business records keyed by the test's isolated identifier.
 
-Đừng ghi tràn lan toàn bộ cookie, token hay dữ liệu form chỉ để dễ debug. Dùng định danh tương quan hoặc dữ liệu fixture có kiểm soát để điều tra đúng request.
+Do not dump full cookies, tokens, or form payloads just for debugging convenience. Use correlation IDs and controlled fixtures to investigate the exact request.
 
-Đặt tên test mô tả hợp đồng cụ thể, ví dụ `backFromPaymentCanResumePreservedReview`, `refreshConfirmationDoesNotCreateSecondOrder` và `stalePostAfterSessionInvalidationShowsRecovery`. Tên như `testBackWorks` không cho biết điều gì đang được bảo đảm.
+Name tests after specific contracts, such as `backFromPaymentCanResumePreservedReview`, `refreshConfirmationDoesNotCreateSecondOrder`, and `stalePostAfterSessionInvalidationShowsRecovery`. Names like `testBackWorks` fail to state what is guaranteed.
 
-## 17. Bài thực hành và tiêu chí hoàn thành
+## 17. Practice Exercise and Completion Criteria
 
-Chọn một flow có ít nhất ba view-state và một thao tác ghi cuối hành trình:
+Pick a flow with at least three view-states and one end-of-journey write operation:
 
-1. Ghi chính sách Back tại từng mốc, kể cả sau mốc không thể đảo ngược.
-2. Xác định Refresh ở mỗi bước là GET hay POST và điều gì có thể chạy lại khi render.
-3. Viết hai ca nhiều tab: hai execution mới và hai tab dùng cùng key.
-4. Kiểm tra hậu quả session bị invalidate, rồi có một ca riêng cho timeout thật.
-5. Giảm giới hạn repository trong profile test để kiểm tra execution/snapshot bị loại.
-6. Bổ sung probe xác nhận số và nội dung kết quả nghiệp vụ.
+1. Document the Back policy at each milestone, including after an irreversible step.
+2. Identify whether Refresh at each step is GET or POST and what may re-run on render.
+3. Write two multi-tab tests: two new executions and two tabs sharing one key.
+4. Test the consequences of an invalidated session, plus a separate case for real timeout.
+5. Lower repository limits in a test profile to test evicted executions/snapshots.
+6. Add probes verifying the count and contents of business outcomes.
 
-Hoàn thành khi các trường hợp có kỳ vọng cụ thể, dữ liệu giữa các execution không bị lẫn, request cũ được xử lý có kiểm soát và tác dụng phụ nghiệp vụ không bị lặp ngoài hợp đồng.
+Complete when test cases assert concrete expectations, data never leaks across executions, stale requests are handled controllably, and business side effects never duplicate outside contract.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Vì sao thấy trang review sau Back chưa đủ?**
+**Why is seeing the review page after Back insufficient?**
 
-Vì trình duyệt có thể hiển thị trang cũ từ cache. Cần gửi request tiếp theo từ trang đó để kiểm tra khả năng phục hồi phía server.
+Because the browser may serve the old page from cache. You must submit the follow-up request from that page to test server-side restoration.
 
-**Hai tab khác nhau có luôn là hai flow execution không?**
+**Are two different tabs always two flow executions?**
 
-Không. Tab thứ hai có thể mở URL của execution đang tồn tại. Phải phân biệt cách khởi chạy và key được gửi.
+No. The second tab might open the URL of an existing execution. You must distinguish how flows are launched and which keys are sent.
 
-**Refresh sau redirect có chứng minh không thể tạo đơn trùng không?**
+**Does refreshing after a redirect prove duplicate orders cannot occur?**
 
-Không. Nó chỉ kiểm tra một đường tải lại cụ thể. Request gửi lại, hai tab và cạnh tranh ở tầng nghiệp vụ vẫn cần kiểm thử riêng.
+No. It tests only one reload path. Replayed requests, two tabs, and business-layer contention still need separate tests.
 
-**Invalidate session có chứng minh idle timeout được cấu hình đúng không?**
+**Does invalidating a session prove idle timeout is configured properly?**
 
-Không. Nó kiểm tra hậu quả khi phiên mất hiệu lực; bộ hẹn giờ và cơ chế hết phiên thật cần ca riêng.
+No. It tests the consequences of an invalid session; real timers and session expiration need a dedicated case.
 
-**Tại sao vẫn đăng nhập nhưng tab cũ không tiếp tục được?**
+**Why can an old tab fail to resume while the user is still logged in?**
 
-Execution hoặc snapshot có thể đã kết thúc, bị vô hiệu hóa lịch sử hoặc bị loại theo giới hạn repository, trong khi session xác thực còn tồn tại.
+The execution or snapshot may have ended, had its history invalidated, or been evicted due to repository limits while the authentication session stayed alive.
 
-## 19. Tài liệu đối chiếu
+## 19. Reference Documentation
 
-- [Spring Web Flow — History](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/History.html): chính sách lịch sử của view-state.
-- [Spring Web Flow — FlowExecutorBuilder](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/config/FlowExecutorBuilder.html): redirect khi pause và giới hạn lưu execution/snapshot.
-- [Spring Web Flow — FlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html): xử lý flow trong tích hợp Servlet MVC.
-- [Spring Framework — MockMvc Overview](https://docs.spring.io/spring-framework/reference/testing/mockmvc/overview.html): phạm vi kiểm thử HTTP phía server không cần server chạy thật.
-- [Jakarta Servlet — HttpSession](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpSession.html): vòng đời session, invalidate và timeout.
-- [Playwright — Pages](https://playwright.dev/docs/pages): nhiều tab trong cùng browser context.
-- [Playwright — Page API](https://playwright.dev/docs/api/class-page): điều hướng Back và reload.
+- [Spring Web Flow — History](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/History.html): view-state history policies.
+- [Spring Web Flow — FlowExecutorBuilder](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/config/FlowExecutorBuilder.html): redirects on pause and execution/snapshot storage limits.
+- [Spring Web Flow — FlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html): flow processing in Servlet MVC integration.
+- [Spring Framework — MockMvc Overview](https://docs.spring.io/spring-framework/reference/testing/mockmvc/overview.html): scope of server-side HTTP testing without a live server.
+- [Jakarta Servlet — HttpSession](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpSession.html): session lifecycle, invalidation, and timeouts.
+- [Playwright — Pages](https://playwright.dev/docs/pages): multiple tabs inside one browser context.
+- [Playwright — Page API](https://playwright.dev/docs/api/class-page): Back navigation and reload.
 
-Các ví dụ cần được điều chỉnh theo phiên bản Spring Web Flow, Spring Framework, Servlet API và Playwright của dự án. Những liên kết `current` theo tài liệu đang công bố; đối chiếu tài liệu đúng phiên bản khi triển khai.
+Examples must be adjusted for your project's versions of Spring Web Flow, Spring Framework, Servlet API, and Playwright. `current` links follow currently published docs; verify against your exact deployed version.

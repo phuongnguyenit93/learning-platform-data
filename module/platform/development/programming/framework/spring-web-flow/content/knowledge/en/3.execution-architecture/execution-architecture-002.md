@@ -1,45 +1,45 @@
-# FlowBuilderServices và các thành phần dựng flow
+# FlowBuilderServices and Flow-Building Components
 
-## 1. Vì sao Spring Web Flow cần một bộ dịch vụ dựng flow?
+## 1. Why Does Spring Web Flow Need a Flow-Building Service Suite?
 
-Trong **Spring Web Flow**, một hành trình web nhiều bước có thể được mô tả bằng XML với các `view-state`, `action-state`, `decision-state`, `subflow-state`, sự kiện và `transition`. Ví dụ, hành trình đăng ký khóa học có các bước nhập thông tin, chọn lịch, xác nhận và hoàn tất. Spring Web Flow cần **biến bản mô tả đó thành một đối tượng flow có thể thực thi**, đồng thời xác định cách phân tích biểu thức, chuyển đổi dữ liệu biểu mẫu, tạo view và kiểm tra tính hợp lệ của model.
+In **Spring Web Flow**, a multi-step web journey can be described in XML using `view-state`, `action-state`, `decision-state`, `subflow-state`, events, and `transition`s. For example, a course enrollment journey has steps for entering details, selecting a schedule, reviewing, and completing. Spring Web Flow needs to **turn that description into an executable flow object**, while also determining how expressions are parsed, form data is converted, views are created, and models are validated.
 
-`FlowBuilderServices` thuộc package `org.springframework.webflow.engine.builder.support` là **đối tượng tập hợp cấu hình và các dịch vụ dùng trong quá trình xây dựng flow**. Nó cho phép nhiều định nghĩa flow sử dụng cùng chính sách về:
+`FlowBuilderServices`, in the `org.springframework.webflow.engine.builder.support` package, is **the object that aggregates configuration and services used during flow building**. It allows multiple flow definitions to share the same policies for:
 
-- **Biểu thức**: hiểu các biểu thức truy cập bean, model và scope trong XML.
-- **Chuyển đổi kiểu**: biến chuỗi từ request thành kiểu dữ liệu Java, cũng như format giá trị để hiển thị.
-- **Tạo view**: thiết lập cách một `view-state` sẽ tạo và render view theo Spring MVC.
-- **Validation**: cấu hình validator và cách diễn giải các validation hint/group.
-- **Chế độ phát triển**: quyết định có theo dõi thay đổi resource định nghĩa để dựng lại flow hay không.
+- **Expressions**: understanding expressions that access beans, models, and scopes in XML.
+- **Type conversion**: converting strings from requests into Java data types, as well as formatting values for display.
+- **View creation**: configuring how a `view-state` creates and renders views in Spring MVC.
+- **Validation**: configuring validators and how validation hints/groups are resolved.
+- **Development mode**: deciding whether to watch definition resources for changes and rebuild the flow.
 
-Đây là một điểm mở rộng quan trọng khi một ứng dụng có nhiều wizard/form: các flow vẫn mô tả **state → event → transition**, trong khi quy tắc parse/binding/validation/rendering được cấu hình tập trung.
+This is an important extension point when an application has many wizards/forms: flows still describe **state → event → transition**, while parsing/binding/validation/rendering rules are configured centrally.
 
-> **Ranh giới trách nhiệm:** `FlowBuilderServices` không lưu trạng thái người dùng, không phải `FlowExecutor` và không phải `FlowExecutionRepository`. Nó cung cấp dịch vụ để **xây dựng định nghĩa**; các dịch vụ tương ứng sau đó có thể được gắn vào definition, view factory hoặc binding/validation machinery để dùng khi flow chạy.
+> **Boundary of responsibility:** `FlowBuilderServices` does not store user state, is not `FlowExecutor`, and is not `FlowExecutionRepository`. It provides services to **build definitions**; the corresponding services can then be attached to the definition, view factory, or binding/validation machinery for use when the flow runs.
 
-Sau bài này, bạn có thể nhận diện chuỗi dựng flow, cấu hình `FlowBuilderServices`, lựa chọn đúng extension point cho từng vấn đề, hiểu tác động với Spring MVC và kiểm tra lỗi thường gặp khi xây dựng hoặc thực thi flow.
+After this lesson, you will be able to identify the flow-building pipeline, configure `FlowBuilderServices`, choose the right extension point for each issue, understand the interaction with Spring MVC, and troubleshoot common errors during flow building or execution.
 
-## 2. Các thành phần của quá trình dựng flow
+## 2. Components of the Flow-Building Process
 
-Từ tệp XML đến một `Flow` có thể thực thi có nhiều lớp trung gian. Không nên xem `FlowBuilderServices` là một parser duy nhất.
+From an XML file to an executable `Flow`, there are several intermediate layers. You should not treat `FlowBuilderServices` as a single parser.
 
-| Thành phần | Chức năng chính | Giai đoạn liên quan |
+| Component | Main Function | Related Phase |
 | --- | --- | --- |
-| `FlowDefinitionRegistryBuilder` | Khai báo vị trí/ID các flow và các dịch vụ dùng để dựng chúng | Cấu hình ứng dụng |
-| `FlowDefinitionRegistry` | Đăng ký và tìm định nghĩa flow theo ID | Tra cứu definition |
-| `XmlFlowModelBuilder` | Đọc resource XML và xây dựng mô hình cấu hình | Phân tích resource |
-| `FlowModel` | Biểu diễn cấu trúc khai báo của flow trước khi dựng thành đối tượng chạy được | Mô hình trung gian |
-| `FlowModelFlowBuilder` | Dựng đối tượng runtime `Flow` từ `FlowModel` | Xây dựng định nghĩa |
-| `FlowBuilderContext` | Cung cấp flow ID, locator, ApplicationContext, factory và các dịch vụ cần thiết cho builder | Ngữ cảnh dựng |
-| `FlowBuilderServices` | Gói các service/policy dùng chung như conversion, expression parsing, view factory và validation | Cấu hình chung |
-| `FlowArtifactFactory` | Tạo các hiện vật của mô hình thực thi, như `Flow`, `State` và `Transition` | Lắp ráp thành phần |
-| `FlowAssembler` | Điều phối các bước mà `FlowBuilder` thực hiện để lắp ráp flow | Lắp ráp |
-| `FlowExecutor` | Bắt đầu/tiếp tục execution khi ứng dụng xử lý request | Thời điểm chạy |
+| `FlowDefinitionRegistryBuilder` | Declare flow locations/IDs and the services used to build them | Application configuration |
+| `FlowDefinitionRegistry` | Register and look up flow definitions by ID | Definition lookup |
+| `XmlFlowModelBuilder` | Read the XML resource and build the configuration model | Resource parsing |
+| `FlowModel` | Declarative structural representation of the flow before building the runnable object | Intermediate model |
+| `FlowModelFlowBuilder` | Build the runtime `Flow` object from `FlowModel` | Definition building |
+| `FlowBuilderContext` | Provide flow ID, locator, ApplicationContext, factory, and services needed by the builder | Build context |
+| `FlowBuilderServices` | Package shared services/policies such as conversion, expression parsing, view factory, and validation | Shared configuration |
+| `FlowArtifactFactory` | Create runtime execution artifacts such as `Flow`, `State`, and `Transition` | Artifact assembly |
+| `FlowAssembler` | Coordinate the steps a `FlowBuilder` executes to assemble a flow | Assembly |
+| `FlowExecutor` | Start/resume executions when the application handles requests | Runtime |
 
-Một sơ đồ khái niệm:
+A conceptual diagram:
 
 ```mermaid
 flowchart TD
-    A["Resource XML: enrollment-flow.xml"] --> B["XmlFlowModelBuilder"]
+    A["XML Resource: enrollment-flow.xml"] --> B["XmlFlowModelBuilder"]
     B --> C["FlowModel"]
     C --> D["FlowModelFlowBuilder"]
     S["FlowBuilderServices"] --> E["FlowBuilderContext"]
@@ -49,39 +49,39 @@ flowchart TD
     G --> H["Flow: states, transitions, actions, view factories"]
     H --> I["FlowDefinitionRegistry"]
     I --> J["FlowExecutor"]
-    J --> K["FlowExecution cho từng người dùng"]
+    J --> K["FlowExecution per user"]
 ```
 
-Sơ đồ thể hiện **quan hệ trách nhiệm**, không phải cam kết rằng mọi implementation chạy một chuỗi lời gọi tuyến tính đúng như các mũi tên. Web Flow có các lớp holder/registry hỗ trợ xây dựng khi cần và, nếu được bật, phát hiện thay đổi resource để làm mới definition.
+The diagram shows **responsibility relationships**, not a guarantee that every implementation executes a linear call chain matching the arrows. Web Flow has holder/registry classes that support building on demand and, if enabled, detecting resource changes to refresh definitions.
 
-### 2.1. `FlowBuilderServices` và `FlowBuilderContext` khác nhau thế nào?
+### 2.1. How Do `FlowBuilderServices` and `FlowBuilderContext` Differ?
 
-`FlowBuilderServices` giữ **dịch vụ dùng chung**. `FlowBuilderContext` bổ sung **thông tin đặc thù cho một definition đang được dựng**, chẳng hạn:
+`FlowBuilderServices` holds **shared services**. `FlowBuilderContext` adds **information specific to a single definition being built**, such as:
 
-- `getFlowId()`: ID gắn cho định nghĩa.
-- `getFlowDefinitionLocator()`: cách tìm flow khác, đặc biệt khi dùng subflow.
-- `getApplicationContext()`: Spring context nơi hệ thống được cấu hình.
-- `getFlowAttributes()`: metadata ngoài XML được gắn vào định nghĩa.
-- `getFlowArtifactFactory()`: factory tạo phần tử runtime.
-- `getConversionService()`, `getExpressionParser()`, `getViewFactoryCreator()`, `getValidator()`, `getValidationHintResolver()`: các service builder sử dụng.
+- `getFlowId()`: the ID assigned to the definition.
+- `getFlowDefinitionLocator()`: how to locate other flows, especially when using subflows.
+- `getApplicationContext()`: the Spring context where the system is configured.
+- `getFlowAttributes()`: external metadata outside XML attached to the definition.
+- `getFlowArtifactFactory()`: the factory that creates runtime artifacts.
+- `getConversionService()`, `getExpressionParser()`, `getViewFactoryCreator()`, `getValidator()`, `getValidationHintResolver()`: services used by the builder.
 
-Như vậy, hai registry có thể dùng chung bộ chính sách `FlowBuilderServices` nhưng tạo ra các flow definition khác ID, khác resource và khác ngữ cảnh. Ngược lại, thay đổi cấu hình dịch vụ của một registry có thể ảnh hưởng đồng loạt những flow được registry đó dựng.
+Thus, two registries can share the same `FlowBuilderServices` policy suite while producing flow definitions with different IDs, resources, and contexts. Conversely, changing the service configuration of one registry can affect all flows built by that registry.
 
-### 2.2. `FlowArtifactFactory` không phải `ViewFactoryCreator`
+### 2.2. `FlowArtifactFactory` Is Not `ViewFactoryCreator`
 
-Tên gần giống nhưng trách nhiệm khác nhau:
+Their names sound similar, but their responsibilities differ:
 
-- `FlowArtifactFactory` tạo **thành phần của state machine** (ví dụ `Flow`, `ViewState`, `Transition`).
-- `ViewFactoryCreator` tạo **factory để xuất view** cho `view-state` (ví dụ cơ chế xem JSP/Thymeleaf qua resolver phù hợp).
-- `FlowBuilder` lắp ráp các thành phần và cấu hình các factory đó thành định nghĩa.
+- `FlowArtifactFactory` creates **state machine components** (such as `Flow`, `ViewState`, `Transition`).
+- `ViewFactoryCreator` creates **factories for producing views** for a `view-state` (for example, rendering JSP/Thymeleaf through the appropriate resolver).
+- `FlowBuilder` assembles the components and configures those factories into the definition.
 
-Ví dụ, XML có `<view-state id="enterDetails" view="enrollment/form" ...>` sẽ cần một `ViewState` của mô hình thực thi và một view factory biết cách xử lý view ID `enrollment/form`. Hai thứ không được tạo bởi cùng một trách nhiệm trừu tượng.
+For example, XML containing `<view-state id="enterDetails" view="enrollment/form" ...>` requires a runtime `ViewState` and a view factory that knows how to handle the view ID `enrollment/form`. The two are not created by the same abstract responsibility.
 
-## 3. Năm nhóm cấu hình quan trọng của FlowBuilderServices
+## 3. Five Key Configuration Groups of FlowBuilderServices
 
-### 3.1. `ConversionService`: chuyển kiểu khi binding
+### 3.1. `ConversionService`: Type Conversion During Binding
 
-HTTP form thường gửi chuỗi:
+HTTP forms typically send strings:
 
 ```text
 email=student@example.org
@@ -89,16 +89,16 @@ startDate=2026-12-05
 attendees=2
 ```
 
-Nhưng model Java có thể chứa `String`, `LocalDate` và `Integer`. Khi `view-state` khai báo `model` và nhận event hợp lệ, Web Flow dùng binding/conversion để cập nhật thuộc tính của model. Dịch vụ chuyển đổi có thể được chọn từ cấu hình `FlowBuilderServices`.
+However, the Java model may contain `String`, `LocalDate`, and `Integer`. When a `view-state` declares a `model` and receives a valid event, Web Flow uses binding/conversion to update model properties. The conversion service can be selected from `FlowBuilderServices` configuration.
 
-Điểm cần chú ý là **có hai kiểu tên gần giống nhau**:
+An important caveat is that **there are two similarly named types**:
 
-- `org.springframework.binding.convert.ConversionService`: hợp đồng conversion của Spring Binding/Web Flow được builder dùng.
-- `org.springframework.core.convert.ConversionService` và `org.springframework.format.support.FormattingConversionService`: hệ thống conversion/formatting của Spring Framework.
+- `org.springframework.binding.convert.ConversionService`: the Spring Binding/Web Flow conversion contract used by the builder.
+- `org.springframework.core.convert.ConversionService` and `org.springframework.format.support.FormattingConversionService`: Spring Framework's conversion/formatting system.
 
-Trong Web Flow, `org.springframework.binding.convert.service.DefaultConversionService` có thể **ủy quyền** sang conversion/formatting service của Spring. Nếu ứng dụng đăng ký formatter tùy chỉnh cho Spring MVC, nên cấu hình Web Flow tham chiếu cùng dịch vụ nền đó để form bình thường và form trong flow hiểu dữ liệu nhất quán.
+In Web Flow, `org.springframework.binding.convert.service.DefaultConversionService` can **delegate** to Spring's conversion/formatting service. If an application registers custom formatters for Spring MVC, you should configure Web Flow to reference that same underlying service so regular forms and flow forms interpret data consistently.
 
-Ví dụ một factory bean Java (giả định ứng dụng đã có bean `FormattingConversionService`):
+Example of a Java factory bean (assuming the application already has an `applicationFormattingService` bean of type `FormattingConversionService`):
 
 ```java
 import org.springframework.binding.convert.service.DefaultConversionService;
@@ -112,19 +112,19 @@ public class WebFlowConversionConfig {
     @Bean
     public DefaultConversionService webFlowConversionService(
             FormattingConversionService applicationFormattingService) {
-        // Adapter Spring Binding, ủy quyền cho formatter/converter Spring MVC.
+        // Spring Binding adapter, delegating to Spring MVC formatters/converters.
         return new DefaultConversionService(applicationFormattingService);
     }
 }
 ```
 
-Sau đó truyền `webFlowConversionService` vào builder qua `setConversionService(...)`. Tên bean `applicationFormattingService` là tên minh họa: cấu hình thực tế phải dùng đúng bean conversion service mà ứng dụng đang sử dụng.
+Then pass `webFlowConversionService` to the builder via `setConversionService(...)`. The bean name `applicationFormattingService` is illustrative: real configuration must use the actual conversion service bean used by your application.
 
-Nếu dữ liệu `startDate` báo lỗi chuyển kiểu, hãy kiểm tra formatter hoặc `@DateTimeFormat`, chuỗi ngày do trình duyệt gửi và locale hiện hành. Không nên xử lý lỗi này bằng cách thay `FlowExecutionRepository`.
+If `startDate` reports a type conversion error, check the formatter or `@DateTimeFormat`, the date string sent by the browser, and the current locale. Do not try to fix this error by swapping `FlowExecutionRepository`.
 
-### 3.2. `ExpressionParser`: hiểu biểu thức trong định nghĩa
+### 3.2. `ExpressionParser`: Understanding Expressions in Definitions
 
-Các phần tử như `<evaluate>` hoặc `<set>` tham chiếu đến đối tượng, bean và scope:
+Elements such as `<evaluate>` or `<set>` reference objects, beans, and scopes:
 
 ```xml
 <on-start>
@@ -137,38 +137,38 @@ Các phần tử như `<evaluate>` hoặc `<set>` tham chiếu đến đối tư
 </view-state>
 ```
 
-Web Flow dùng `ExpressionParser` để diễn giải các biểu thức đó. Builder mặc định dành cho Spring MVC thường sử dụng parser dựa trên **Spring Expression Language (SpEL)**; các cách tích hợp hoặc phiên bản khác có thể có mặc định khác. Khi thay parser, cần cân nhắc biểu thức của **toàn bộ** flow, quyền truy cập bean và các khả năng expression đang dùng.
+Web Flow uses `ExpressionParser` to interpret these expressions. The default builder for Spring MVC typically uses a parser based on **Spring Expression Language (SpEL)**; other integrations or versions may have different defaults. When replacing the parser, consider the expressions across **all** flows, bean access, and expression features in use.
 
-Lỗi chính tả thuộc tính, bean không tồn tại hoặc lời gọi method không phù hợp có thể biểu hiện ở giai đoạn dựng hoặc khi biểu thức được đánh giá lúc chạy. Không nên giả định mọi biểu thức được thực thi ngay khi XML được load.
+Property typos, missing beans, or invalid method calls may surface during building or when the expression is evaluated at runtime. Do not assume every expression is executed as soon as the XML is loaded.
 
-### 3.3. `ViewFactoryCreator`: chuẩn bị view cho mỗi `view-state`
+### 3.3. `ViewFactoryCreator`: Preparing Views for Each `view-state`
 
-`ViewFactoryCreator` quyết định cách tạo `ViewFactory` từ một view ID trong XML. Với tích hợp Spring MVC, triển khai thường dùng là `MvcViewFactoryCreator` thuộc `org.springframework.webflow.mvc.builder`. Nó hỗ trợ các view resolver mà ứng dụng đã định nghĩa.
+`ViewFactoryCreator` determines how a `ViewFactory` is created from a view ID in XML. With Spring MVC integration, the commonly used implementation is `MvcViewFactoryCreator` in `org.springframework.webflow.mvc.builder`. It supports the view resolvers already defined in the application.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="review" view="enrollment/review" />
 ```
 
-`enrollment/review` là **logical view ID**. Đường dẫn template thực tế phụ thuộc cấu hình view resolver, resource và phiên bản stack, chứ không tự động đồng nghĩa với một tệp JSP cụ thể.
+`enrollment/review` is a **logical view ID**. The actual template path depends on the view resolver configuration, resources, and stack version—it does not automatically map to a specific JSP file.
 
-Nếu muốn đưa view vào hạ tầng Spring MVC có sẵn, có thể cung cấp một bean `MvcViewFactoryCreator` được cấu hình với các `ViewResolver` phù hợp rồi gọi `setViewFactoryCreator(...)` trong Java builder.
+If you want to plug views into an existing Spring MVC infrastructure, you can provide an `MvcViewFactoryCreator` bean configured with the appropriate `ViewResolver`s and call `setViewFactoryCreator(...)` in the Java builder.
 
-Hãy phân biệt:
+Distinguish between:
 
-- `ViewFactoryCreator`: lắp ráp khả năng tạo/render view cho **định nghĩa**.
-- `ViewResolver`: ánh xạ tên logical view thành renderer/template trong Spring MVC.
-- `FlowHandlerMapping` và `FlowHandlerAdapter`: ánh xạ **request HTTP** và chuyển xử lý sang `FlowExecutor`. Chúng không nằm trong danh sách view services.
+- `ViewFactoryCreator`: assembles view creation/rendering capability for the **definition**.
+- `ViewResolver`: maps logical view names to renderers/templates in Spring MVC.
+- `FlowHandlerMapping` and `FlowHandlerAdapter`: map **HTTP requests** and delegate handling to `FlowExecutor`. They are not part of the view services list.
 
-### 3.4. `Validator` và `ValidationHintResolver`
+### 3.4. `Validator` and `ValidationHintResolver`
 
-Khi một `view-state` có `model`, Web Flow có thể bind rồi validate model trước khi đi tiếp. Builder cho phép cấu hình:
+When a `view-state` has a `model`, Web Flow can bind and then validate the model before proceeding. The builder lets you configure:
 
-- `setValidator(org.springframework.validation.Validator)`: validator áp dụng cho model trong view state; có thể dùng `LocalValidatorFactoryBean` để hỗ trợ Jakarta Bean Validation khi stack tương thích.
-- `setValidationHintResolver(ValidationHintResolver)`: cách chuyển hint khai báo trong flow thành validation group hoặc thông tin dùng khi validate.
+- `setValidator(org.springframework.validation.Validator)`: the validator applied to the model in a view state; you can use `LocalValidatorFactoryBean` to support Jakarta Bean Validation when the stack is compatible.
+- `setValidationHintResolver(ValidationHintResolver)`: how hints declared in the flow are translated into validation groups or metadata used during validation.
 
-Ví dụ một flow áp dụng nhóm validation của bước hiện tại:
+Example of a flow applying the validation group of the current step:
 
 ```xml
 <view-state id="enterDetails"
@@ -178,22 +178,22 @@ Ví dụ một flow áp dụng nhóm validation của bước hiện tại:
 </view-state>
 ```
 
-Giá trị `validation-hints` là một **expression**; ở đây chuỗi `'details'` được parser đánh giá rồi resolver diễn giải. Resolver mặc định kiểu `BeanValidationHintResolver` có thể tìm group từ kiểu nested trên model hoặc tên class phù hợp. Cách đặt group cụ thể cần phù hợp với model và phiên bản Bean Validation. Hint không tự thay thế việc khai báo constraint.
+The `validation-hints` value is an **expression**; here the string `'details'` is evaluated by the parser and interpreted by the resolver. A default resolver such as `BeanValidationHintResolver` can look up groups from nested types on the model or matching class names. Specific group placement must match the model and Bean Validation version. Hints do not replace declaring constraints themselves.
 
-Validation theo quy ước của Web Flow cũng có thể tồn tại (chẳng hạn phương thức `validateEnterDetails(...)` ở model hoặc validator riêng); Bean Validation và validation theo quy ước không loại trừ nhau.
+Web Flow convention-based validation can also exist (for instance, a `validateEnterDetails(...)` method on the model or a dedicated validator); Bean Validation and convention-based validation are not mutually exclusive.
 
-Một chuyển trạng thái `cancel` hoặc `back` có thể cần:
+A `cancel` or `back` transition may need:
 
 ```xml
 <transition on="back" to="previousStep" validate="false" />
 <transition on="cancel" to="cancelled" bind="false" />
 ```
 
-`validate="false"` bỏ qua validation cho transition đó nhưng binding vẫn có thể chạy; `bind="false"` bỏ qua binding và validation liên quan. Cần chọn đúng theo yêu cầu nghiệp vụ.
+`validate="false"` skips validation for that transition while binding may still run; `bind="false"` skips binding and its associated validation. Choose the right one based on business requirements.
 
-### 3.5. Development mode
+### 3.5. Development Mode
 
-Trong môi trường phát triển, bạn có thể bật chế độ để Web Flow phát hiện một số thay đổi ở definition và resource phụ thuộc rồi dựng lại:
+In a development environment, you can enable a mode where Web Flow detects certain changes in definitions and dependent resources and rebuilds them:
 
 ```xml
 <webflow:flow-builder-services
@@ -201,7 +201,7 @@ Trong môi trường phát triển, bạn có thể bật chế độ để Web 
     development="true" />
 ```
 
-Với Java builder:
+With the Java builder:
 
 ```java
 return getFlowBuilderServicesBuilder()
@@ -209,14 +209,14 @@ return getFlowBuilderServicesBuilder()
         .build();
 ```
 
-Thông thường nên dùng `false` cho production: refresh có chi phí, yêu cầu resource quan sát được sự thay đổi và có thể làm hành vi phức tạp hơn với execution đã tồn tại. Development mode **không phải** cơ chế lưu/khôi phục phiên của người dùng và không bảo đảm mọi thay đổi XML sẽ tự sửa được execution đang chạy dở.
+In production, `false` is normally recommended: refreshing has overhead, requires observable resource changes, and can complicate behavior for existing executions. Development mode is **not** a user session save/restore mechanism and does not guarantee that every XML edit will automatically fix in-progress executions.
 
-## 4. Cấu hình FlowBuilderServices bằng XML
+## 4. Configuring FlowBuilderServices in XML
 
-Ví dụ ứng dụng đăng ký flow `enrollment`. Đường dẫn resource là ví dụ điển hình cho web application truyền thống; có thể thay bằng đường dẫn classpath phù hợp khi đóng gói ứng dụng khác.
+Example of an application registering the `enrollment` flow. The resource path is a typical example for a traditional web application; it can be replaced with an appropriate classpath path when packaging another type of application.
 
 ```xml
-<!-- Trong cấu hình Spring beans đã khai báo namespace webflow -->
+<!-- Inside a Spring beans configuration with the webflow namespace declared -->
 <webflow:flow-registry
     id="flowRegistry"
     flow-builder-services="flowBuilderServices">
@@ -244,21 +244,21 @@ Ví dụ ứng dụng đăng ký flow `enrollment`. Đường dẫn resource là
     flow-registry="flowRegistry" />
 ```
 
-Ở cấu hình này:
+In this configuration:
 
-1. `flowRegistry` biết ID và vị trí file XML.
-2. Thuộc tính `flow-builder-services` trên registry chỉ đến bean chứa policy dựng flow.
-3. `webFlowConversionService` sử dụng `applicationFormattingService` là service nền do ứng dụng cung cấp; đây là bean bắt buộc phải tồn tại trong context.
-4. `flowValidator` là một validator rõ ràng cho form trong các flow.
-5. `flowExecutor` sử dụng registry để bắt đầu các flow execution.
+1. `flowRegistry` knows the ID and XML file location.
+2. The `flow-builder-services` attribute on the registry points to the bean holding the flow-building policies.
+3. `webFlowConversionService` uses `applicationFormattingService` as the underlying service provided by the application; this bean must exist in the context.
+4. `flowValidator` is an explicit validator for forms in the flows.
+5. `flowExecutor` uses the registry to launch flow executions.
 
-Không cần khai báo `expression-parser` hoặc `view-factory-creator` nếu mặc định của builder đã phù hợp. Cách cấu hình này giúp tránh code lặp giữa nhiều flow.
+You do not need to declare `expression-parser` or `view-factory-creator` if the builder defaults are already suitable. This configuration style avoids duplicate configuration across multiple flows.
 
-Trong tệp XML hoàn chỉnh, cần có namespace `beans`, `webflow` và `xsi:schemaLocation` tương thích. Việc mapping HTTP còn đòi hỏi đăng ký `FlowHandlerMapping` và `FlowHandlerAdapter` trong Spring MVC.
+In a complete XML file, compatible `beans`, `webflow` namespaces, and `xsi:schemaLocation` are required. HTTP mapping also requires registering `FlowHandlerMapping` and `FlowHandlerAdapter` in Spring MVC.
 
-## 5. Cấu hình tương đương bằng Java
+## 5. Equivalent Configuration in Java
 
-`AbstractFlowConfiguration` cung cấp các builder chuyên dụng cho Web Flow. Mẫu sau minh họa đầy đủ phần kết nối registry, builder services và Spring MVC; `flowValidator` được khai báo rõ, còn conversion/expression/view dùng mặc định. Các import là API của Spring Web Flow 3.x dùng với Spring MVC.
+`AbstractFlowConfiguration` provides dedicated builders for Web Flow. The following pattern demonstrates wiring the registry, builder services, and Spring MVC; `flowValidator` is declared explicitly, while conversion/expression/view use defaults. The imports are Spring Web Flow 3.x APIs used with Spring MVC.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -318,9 +318,9 @@ public class EnrollmentWebFlowConfiguration extends AbstractFlowConfiguration {
 }
 ```
 
-Đây là một cấu hình tham khảo, cần tích hợp với `DispatcherServlet`, các view resolver, provider Bean Validation và tài nguyên XML thực sự. Đối với ứng dụng sử dụng proxy `@Configuration` mặc định, lời gọi giữa các bean factory method được Spring quản lý theo cơ chế configuration class; nếu thay cách khai báo bean, cần kiểm tra vòng đời và inject dependency rõ ràng.
+This is a reference configuration and must be integrated with `DispatcherServlet`, view resolvers, a Bean Validation provider, and actual XML resources. For applications using the default `@Configuration` proxy, calls between bean factory methods are managed by Spring according to configuration class semantics; if you change how beans are declared, check bean lifecycles and inject dependencies explicitly.
 
-Nếu muốn tùy chỉnh conversion riêng, thay dòng builder bằng:
+If you want custom conversion, replace the builder call with:
 
 ```java
 return getFlowBuilderServicesBuilder()
@@ -330,20 +330,20 @@ return getFlowBuilderServicesBuilder()
         .build();
 ```
 
-Đoạn này giả định bạn đã có phương thức/bean `webFlowConversionService()` trả về `org.springframework.binding.convert.ConversionService` phù hợp, chẳng hạn `DefaultConversionService` trong ví dụ trước.
+This snippet assumes you already have a `webFlowConversionService()` method/bean returning a compatible `org.springframework.binding.convert.ConversionService`, such as `DefaultConversionService` in the previous example.
 
-**Tránh nhầm tên builder:** `org.springframework.webflow.config.FlowBuilderServicesBuilder` dành cho Web Flow/Spring MVC; package `org.springframework.faces.config` có builder khác dành cho tích hợp JSF. Không nên sao chép mặc định `JsfViewFactoryCreator` từ ví dụ JSF sang một ứng dụng chỉ dùng Spring MVC.
+**Avoid confusing builder names:** `org.springframework.webflow.config.FlowBuilderServicesBuilder` is for Web Flow/Spring MVC; the `org.springframework.faces.config` package has a different builder for JSF integration. Do not blindly copy `JsfViewFactoryCreator` from a JSF example into a Spring MVC-only application.
 
-## 6. Đi xuyên qua một form nhiều bước
+## 6. Walking Through a Multi-Step Form
 
-Giả sử ứng dụng định nghĩa một flow `enrollment` theo ý tưởng:
+Suppose the application defines an `enrollment` flow with this idea:
 
-- `enterDetails`: người dùng nhập email và ngày bắt đầu.
-- `review`: xem lại thông tin.
-- `finished`: kết thúc flow.
-- `cancelled`: hủy thao tác.
+- `enterDetails`: the user enters an email and start date.
+- `review`: review the information.
+- `finished`: complete the flow.
+- `cancelled`: cancel the operation.
 
-Một XML minh họa:
+An illustrative XML:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -376,71 +376,71 @@ Một XML minh họa:
 </flow>
 ```
 
-Model `EnrollmentDraft` là một JavaBean có constructor không tham số, getter/setter cho `email` (`String`) và `startDate` (`LocalDate`), cùng constraint phù hợp. Nếu execution được lưu vào session hoặc có snapshot, dữ liệu của nó cũng phải đáp ứng yêu cầu serialization của cơ chế repository được dùng. Đoạn XML trên mô tả **điều hướng**, chưa thực hiện nghiệp vụ đăng ký khóa học; trong triển khai thật, cần gọi service nghiệp vụ ở bước xác nhận.
+The `EnrollmentDraft` model is a JavaBean with a no-arg constructor, getters/setters for `email` (`String`) and `startDate` (`LocalDate`), and appropriate constraints. If executions are stored in the session or snapshotted, its data must also meet the serialization requirements of the repository mechanism in use. The XML above describes **navigation**, not actual course enrollment business logic; in a real implementation, you should invoke a business service at the confirmation step.
 
-Phân tích theo thời điểm:
+Analysis by phase:
 
-| Thời điểm | Thành phần liên quan | Điều xảy ra |
+| Moment | Involved Components | What Happens |
 | --- | --- | --- |
-| Lúc dựng `enrollment` | XML model builder, flow builder, context và services | Phân tích state và expression; cấu hình view factory và binding/validation strategy |
-| Lúc bắt đầu execution | `FlowExecutor`, `Flow` | Tạo một execution, khởi tạo biến `draft`, vào `enterDetails` |
-| Lúc render biểu mẫu | `ViewFactory`/Spring MVC view | Chọn template và hiển thị thuộc tính model |
-| Lúc người dùng gửi `next` | Binder + `ConversionService` | Chuyển input chuỗi sang kiểu thuộc tính, ghi vào `draft` |
-| Sau khi binding thành công | Validator + hint resolver (nếu dùng) | Đánh giá constraint; lỗi sẽ giữ người dùng lại để sửa |
-| Khi transition thành công | `FlowExecution` | Chuyển sang `review`, tiếp tục giữ dữ liệu của lần chạy đó |
-| Khi quay lại/tiếp tục qua request | `FlowExecutionRepository` | Khôi phục execution nếu còn key/snapshot phù hợp |
+| When building `enrollment` | XML model builder, flow builder, context, and services | Parses states and expressions; configures view factory and binding/validation strategy |
+| When starting execution | `FlowExecutor`, `Flow` | Creates an execution, initializes `draft`, enters `enterDetails` |
+| When rendering the form | `ViewFactory`/Spring MVC view | Selects template and displays model properties |
+| When the user submits `next` | Binder + `ConversionService` | Converts string inputs to property types, writes to `draft` |
+| After binding succeeds | Validator + hint resolver (if used) | Evaluates constraints; errors keep the user on the step to fix them |
+| When transition succeeds | `FlowExecution` | Moves to `review`, retaining data for that run |
+| When going back/resuming across requests | `FlowExecutionRepository` | Restores execution if a valid key/snapshot remains |
 
-Một `FlowBuilderServices` có thể phục vụ nhiều definition. Hệ thống **không** tạo một instance dịch vụ dựng flow mới mỗi lần người dùng bấm `next`. Ngược lại, dữ liệu của `draft` được duy trì trong phạm vi execution phù hợp; không đặt một đối tượng form đang chỉnh sửa vào singleton Spring bean.
+One `FlowBuilderServices` instance can serve multiple definitions. The system does **not** create a new flow-building service instance every time a user clicks `next`. Conversely, `draft` data is maintained within the appropriate execution scope; do not place an editable form object in a singleton Spring bean.
 
-### Kiểm tra ranh giới giữa binding và validation
+### Checking the Boundary Between Binding and Validation
 
-Giả sử `startDate` nhận chuỗi `tomorrow` nhưng converter chỉ chấp nhận `yyyy-MM-dd`. Binding có thể thất bại **trước** khi tới constraint kiểm tra ngày tương lai. Nếu người dùng gửi ngày đúng format nhưng ở quá khứ, quá trình chuyển kiểu có thể thành công, rồi validator báo lỗi nghiệp vụ. Hai trường hợp cần cách sửa khác nhau:
+Suppose `startDate` receives the string `tomorrow`, while the converter only accepts `yyyy-MM-dd`. Binding may fail **before** reaching the future-date constraint check. If the user submits a properly formatted date in the past, type conversion may succeed, and then the validator reports a business error. The two cases require different fixes:
 
-- Lỗi parse: kiểm tra formatter, locale, annotation `@DateTimeFormat` và giá trị đầu vào.
-- Lỗi constraint: kiểm tra Bean Validation annotation, group/hint và yêu cầu nghiệp vụ.
+- Parse error: check formatter, locale, `@DateTimeFormat` annotation, and input value.
+- Constraint error: check Bean Validation annotations, groups/hints, and business requirements.
 
-## 7. Những lỗi cấu hình thường gặp
+## 7. Common Configuration Errors
 
-| Triệu chứng | Nguyên nhân có thể | Điểm cần kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| `getFlowDefinition("enrollment")` thất bại lúc dựng | File không tồn tại, XML sai hoặc bean được tham chiếu không hợp lệ | Resource, namespace/XSD, exception gốc và các Spring bean |
-| Ứng dụng không khởi động vì không tìm được `flowBuilderServices` | Registry tham chiếu nhầm bean ID hoặc thứ tự cấu hình context sai | Tên bean, `flow-builder-services` trong registry, @Bean |
-| Form lưu `LocalDate` thất bại | Web Flow dùng conversion service chưa có formatter phù hợp | `setConversionService(...)`, underlying Spring formatter, locale |
-| Form bind được nhưng validation annotation không chạy | Thiếu validator/provider hoặc không gắn đúng service | `setValidator(...)`, `LocalValidatorFactoryBean`, dependency Bean Validation |
-| Validation group không như dự kiến | `validation-hints` hoặc resolver không trỏ tới group đúng | Kiểu kết quả expression, `BeanValidationHintResolver`/custom resolver |
-| View logical ID không render | View factory hoặc Spring MVC view resolver sai | `MvcViewFactoryCreator`, resolver và đường dẫn template |
-| Sửa XML nhưng flow cũ vẫn xuất hiện | Definition chưa refresh hoặc resource không hỗ trợ phát hiện thay đổi | `development`, deployment, flow holder và cache |
-| Request trả 404 dù flow đã dựng | HTTP mapping chưa tìm được handler | `FlowHandlerMapping`, servlet URL mapping, registry ID |
-| Resume mất trạng thái sau thời gian dài | Execution/session đã hết hạn hoặc snapshot không còn | Repository, session, số snapshot; không quy lỗi cho builder |
+| `getFlowDefinition("enrollment")` fails during build | File missing, invalid XML, or invalid referenced bean | Resource, namespace/XSD, root exception, and Spring beans |
+| App fails to start because `flowBuilderServices` is not found | Registry references wrong bean ID or context configuration order is wrong | Bean name, `flow-builder-services` in registry, `@Bean` |
+| Form fails to save `LocalDate` | Web Flow uses a conversion service without an appropriate formatter | `setConversionService(...)`, underlying Spring formatter, locale |
+| Form binds, but validation annotations do not run | Missing validator/provider or service not attached properly | `setValidator(...)`, `LocalValidatorFactoryBean`, Bean Validation dependencies |
+| Validation groups do not behave as expected | `validation-hints` or resolver does not point to the right group | Expression result type, `BeanValidationHintResolver`/custom resolver |
+| Logical view ID does not render | View factory or Spring MVC view resolver is wrong | `MvcViewFactoryCreator`, resolver, and template path |
+| XML edited, yet old flow still appears | Definition not refreshed or resource does not support change detection | `development`, deployment, flow holder, and cache |
+| Request returns 404 even though flow built | HTTP mapping failed to find a handler | `FlowHandlerMapping`, servlet URL mapping, registry ID |
+| Resume loses state after a long period | Execution/session expired or snapshot is gone | Repository, session, snapshot count; do not blame the builder |
 
-Một số lỗi được phát hiện **khi tạo definition**; những lỗi khác chỉ xuất hiện **khi đi qua một state**. Ví dụ, expression hợp lệ về cú pháp vẫn có thể lỗi vì method/bean không phù hợp với dữ liệu thực tế khi được đánh giá.
+Some errors are detected **when creating the definition**; others only appear **when passing through a state**. For instance, a syntactically valid expression can still fail because a method/bean does not match actual runtime data when evaluated.
 
-### 7.1. Khi nào nên thay FlowBuilderServices?
+### 7.1. When Should You Change FlowBuilderServices?
 
-Dùng `FlowBuilderServices` khi cần một chính sách dùng chung, ví dụ:
+Use `FlowBuilderServices` when you need a shared policy, such as:
 
-- Các wizard dùng cùng formatter cho ngày/thời gian hoặc kiểu giá trị miền.
-- Mọi form flow cần cùng Bean Validation provider hoặc logic diễn giải validation group.
-- Mọi `view-state` cần cơ chế view factory tùy chỉnh.
-- Môi trường phát triển cần bật refresh definition.
+- Wizards sharing the same date/time or domain value formatters.
+- All form flows needing the same Bean Validation provider or validation group resolution logic.
+- All `view-state`s needing a custom view factory mechanism.
+- Development environments needing definition refresh enabled.
 
-Nếu vấn đề là **một transition đi sai state**, thường cần sửa flow XML hoặc logic event. Nếu vấn đề là **request không vào flow**, cần xem MVC handler mapping. Nếu vấn đề là **không resume được execution**, cần xem repository/session. Không nên dùng một thay đổi ở builder services để sửa sai trách nhiệm của các thành phần khác.
+If the problem is **a transition going to the wrong state**, you usually need to fix the flow XML or event logic. If the problem is **a request not entering the flow**, inspect the MVC handler mapping. If the problem is **failing to resume an execution**, inspect the repository/session. Do not use a change in builder services to patch misplaced responsibilities in other components.
 
-### 7.2. Bật development mode có thay thế việc deploy không?
+### 7.2. Does Enabling Development Mode Replace Deployment?
 
-Không. Development mode giúp nhận diện thay đổi ở các resource hỗ trợ, nhưng việc refresh phụ thuộc cơ chế tải resource, lifecycle của app và trạng thái execution đang tồn tại. Production vẫn nên có quy trình deploy/versioning ổn định. Nếu cần thay đổi cấu trúc state khi đang có người dùng ở flow cũ, phải cân nhắc khả năng tương thích giữa definition mới và execution đang được lưu.
+No. Development mode helps detect changes in supported resources, but refreshing depends on the resource loading mechanism, application lifecycle, and existing execution state. Production should still have a stable deploy/versioning workflow. If you need to change state structures while users are inside an old flow, consider compatibility between the new definition and stored executions.
 
-## 8. Kiểm thử hợp lý cho cấu hình dựng flow
+## 8. Sensible Testing for Flow-Building Configuration
 
-Kiểm thử có thể chia thành ba lớp:
+Testing can be split into three layers:
 
-**Kiểm tra context và registry.** Khởi tạo Spring context có `flowBuilderServices`, `flowRegistry`, các resource XML và service phụ thuộc; khẳng định `flowRegistry.containsFlowDefinition("enrollment")` là `true` và `getFlowDefinition("enrollment")` trả về định nghĩa đúng ID. Bước này xác minh nhiều lỗi cấu hình sớm.
+**Verify context and registry.** Boot a Spring context containing `flowBuilderServices`, `flowRegistry`, XML resources, and dependent services; assert `flowRegistry.containsFlowDefinition("enrollment")` is `true` and `getFlowDefinition("enrollment")` returns a definition with the expected ID. This step catches many configuration errors early.
 
-**Kiểm tra behavior của flow.** Dùng hỗ trợ test execution của Spring Web Flow (ví dụ `AbstractXmlFlowExecutionTests` hoặc API test tương ứng phiên bản) để bắt đầu flow, gửi event `next`, kiểm tra state và điều kiện không chuyển khi form invalid.
+**Verify flow behavior.** Use Spring Web Flow's execution testing support (such as `AbstractXmlFlowExecutionTests` or the version-appropriate test API) to launch the flow, send the `next` event, and verify states and that invalid forms do not transition.
 
-**Kiểm tra tích hợp HTTP.** Chạy test với `DispatcherServlet`, `FlowHandlerMapping`, `FlowHandlerAdapter`, view resolver, session/repository để kiểm tra mở URL, submit form, redirect và resume. Một test chỉ gọi registry không chứng minh rằng trang thực tế render được.
+**Verify HTTP integration.** Run tests with `DispatcherServlet`, `FlowHandlerMapping`, `FlowHandlerAdapter`, view resolvers, and session/repository to verify opening URLs, submitting forms, redirects, and resuming. A test calling only the registry does not prove that the actual page renders.
 
-Ví dụ phần assert cốt lõi sau khi đã khởi tạo Spring context trong test:
+Example core assertions after bootstrapping the Spring context in a test:
 
 ```java
 FlowDefinitionRegistry registry =
@@ -452,32 +452,32 @@ assertEquals(
         registry.getFlowDefinition("enrollment").getId());
 ```
 
-`context` ở đây là `ApplicationContext` đã được test fixture dựng, không phải một biến tự xuất hiện trong production. Các import JUnit/Spring cũng được lược bỏ để tập trung vào các assertion. Test này chưa kiểm chứng conversion hoặc validation; với các service đó, cần thêm test postback có input đúng và sai.
+Here `context` is an `ApplicationContext` built by the test fixture, not a variable that magically exists in production. JUnit/Spring imports are also omitted to focus on the assertions. This test does not yet verify conversion or validation; for those services, add postback tests with valid and invalid inputs.
 
-## 9. Nguyên tắc thiết kế
+## 9. Design Principles
 
-1. **Tách cấu hình dùng chung khỏi hành trình nghiệp vụ.** Builder services chọn cách parse/bind/validate/render; XML định nghĩa state, event, transition và subflow.
-2. **Dùng đúng service để xử lý lỗi.** Sai định dạng dữ liệu → conversion; sai constraint → validation; view không hiện → view factory/resolver; không thấy URL → handler mapping.
-3. **Tôn trọng hợp đồng Spring MVC.** Khi dùng chung formatter, hãy nối đúng conversion service của Spring Binding với nền Spring Core/Formatting; hai interface có tên gần giống nhau không thay thế trực tiếp cho nhau.
-4. **Giữ flow definition độc lập với execution.** Một cấu hình builder có thể tạo definition cho hàng nghìn execution; dữ liệu form/phiên phải sống trong scope và repository thích hợp.
-5. **Kiểm soát khác biệt phiên bản.** Các API Spring Web Flow 2.x, 3.x và 4.x, Jakarta/Javax Validation, hệ Servlet và view technology có thể khác nhau; đối chiếu Javadoc của phiên bản dự án trước khi sao chép toàn bộ cấu hình.
+1. **Separate shared configuration from business journeys.** Builder services choose how to parse/bind/validate/render; XML defines states, events, transitions, and subflows.
+2. **Use the right service to handle errors.** Wrong data format → conversion; failed constraints → validation; missing view → view factory/resolver; URL not found → handler mapping.
+3. **Respect the Spring MVC contract.** When sharing formatters, connect Spring Binding's conversion service properly to the Spring Core/Formatting foundation; two similarly named interfaces do not substitute for each other directly.
+4. **Keep flow definitions independent of executions.** One builder configuration can produce definitions for thousands of executions; form/session data must live in appropriate scopes and repositories.
+5. **Account for version differences.** APIs across Spring Web Flow 2.x, 3.x, and 4.x, Jakarta/Javax Validation, Servlet APIs, and view technologies may differ; check the Javadoc for your project's version before copying whole configurations.
 
-### Câu hỏi tự luyện
+### Self-Check Questions
 
-1. `FlowBuilderServices` và `FlowBuilderContext` khác nhau về dữ liệu gì?
-2. Vì sao `FlowArtifactFactory` và `MvcViewFactoryCreator` không thể xem là cùng một thành phần?
-3. Spring MVC nhận ngày `2026-12-05` đúng, nhưng flow form báo lỗi conversion. Bạn kiểm tra đường nối nào?
-4. Một form bind thành công nhưng `@NotBlank` không có hiệu lực. Thành phần nào phải được cấu hình/kiểm tra?
-5. Bật `development=true` có giúp khôi phục execution hết hạn không? Vì sao?
-6. Nếu muốn flow gửi event `back` mà không validate form hiện tại, nên thay builder services hay khai báo transition?
+1. How do `FlowBuilderServices` and `FlowBuilderContext` differ in the data they hold?
+2. Why can `FlowArtifactFactory` and `MvcViewFactoryCreator` not be considered the same component?
+3. Spring MVC accepts the date `2026-12-05` properly, but a flow form reports a conversion error. Which link do you check?
+4. A form binds successfully, but `@NotBlank` has no effect. Which component must be configured/checked?
+5. Does enabling `development=true` help recover an expired execution? Why or why not?
+6. If you want a flow to send a `back` event without validating the current form, should you change builder services or declare it on the transition?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow Reference Guide 3.0 — Flow Registry Options, Configuring Custom FlowBuilder Services](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#_configuring_custom_flowbuilder_services)
 - [Spring Web Flow 3.0.1 Javadoc — FlowBuilderServicesBuilder (Spring MVC)](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/FlowBuilderServicesBuilder.html)
 - [Spring Web Flow 3.0.1 Javadoc — FlowBuilderContext](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/engine/builder/FlowBuilderContext.html)
 - [Spring Web Flow 3.0.1 Javadoc — FlowArtifactFactory](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/engine/builder/FlowArtifactFactory.html)
 - [Spring Web Flow 3.0.1 Javadoc — MvcViewFactoryCreator](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/mvc/builder/MvcViewFactoryCreator.html)
-- [Spring Web Flow Reference Guide 3.0 — Binding, Conversion và Validation](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#_binding_to_a_model)
+- [Spring Web Flow Reference Guide 3.0 — Binding, Conversion and Validation](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#_binding_to_a_model)
 
-Bài này tập trung vào kiến trúc dựng flow và một cấu hình Spring MVC đại diện. Trước khi đưa vào hệ thống thực tế, hãy lựa chọn phiên bản Spring Web Flow, Spring Framework, Bean Validation và thư viện view tương thích.
+This article focuses on flow-building architecture and a representative Spring MVC configuration. Before deploying to a real system, choose compatible versions of Spring Web Flow, Spring Framework, Bean Validation, and view libraries.

@@ -1,63 +1,63 @@
-# Service không có endpoint do selector, readiness hoặc cổng cấu hình sai
+# Service Has No Endpoints Due to Misconfigured Selector, Readiness, or Ports
 
-## Mục tiêu
+## Objectives
 
-Trong Kubernetes, **Service** cung cấp địa chỉ truy cập ổn định cho nhóm Pod, còn **EndpointSlice** mô tả các backend mà Service có thể sử dụng. Khi ứng dụng truy cập Service bị timeout, nhận `Connection refused` hoặc dashboard hiển thị `Endpoints: <none>`, cần xác định rõ lỗi đến từ đâu trước khi thay đổi cấu hình.
+In Kubernetes, a **Service** provides a stable access address for a group of Pods, while **EndpointSlice** describes the backends that the Service can use. When an application accessing a Service times out, receives `Connection refused`, or the dashboard shows `Endpoints: <none>`, you need to determine clearly where the error comes from before changing configuration.
 
-Bài học thuộc chương **Chẩn đoán hạ tầng**, gắn với mục tiêu triển khai, giám sát và khắc phục sự cố workload Kubernetes theo nguyên tắc trạng thái mong muốn và vận hành an toàn. Sau bài này, bạn có thể:
+This lesson belongs to the **Infrastructure Troubleshooting** chapter, tied to the objectives of deploying, monitoring, and troubleshooting Kubernetes workloads according to desired-state principles and safe operations. After this lesson, you will be able to:
 
-- Lần theo **Service → selector → Pod → readiness → EndpointSlice → cổng ứng dụng**.
-- Phân biệt Service không chọn được Pod, Pod được chọn nhưng chưa Ready, và Service chọn đúng Pod nhưng gửi tới sai cổng.
-- Sử dụng `kubectl get`, `describe`, `jsonpath`, log và kiểm thử kết nối từ trong cluster để kiểm chứng từng giả thuyết.
-- Đọc thông tin `ready`, `serving`, `terminating` của EndpointSlice, không chỉ nhìn một cột `ENDPOINTS`.
-- Khắc phục tại manifest nguồn/controller phù hợp, xác minh đường đi thực tế và hạn chế thay đổi rủi ro.
+- Trace **Service → selector → Pod → readiness → EndpointSlice → application port**.
+- Distinguish between a Service not selecting any Pods, Pods being selected but not Ready, and a Service selecting the right Pods but forwarding to the wrong port.
+- Use `kubectl get`, `describe`, `jsonpath`, logs, and in-cluster connectivity tests to verify each hypothesis.
+- Read EndpointSlice `ready`, `serving`, and `terminating` fields rather than looking only at a single `ENDPOINTS` column.
+- Fix the issue at the appropriate source manifest/controller, verify the actual traffic path, and minimize risky changes.
 
-## 1. Service, EndpointSlice và Pod liên hệ với nhau như thế nào?
+## 1. How Do Service, EndpointSlice, and Pod Relate to Each Other?
 
-Với Service có `spec.selector`, Kubernetes tìm **Pod cùng namespace** có labels khớp selector, sau đó thành phần quản lý EndpointSlice tạo/cập nhật EndpointSlice của Service. Trạng thái readiness và cấu hình cổng ảnh hưởng tới các endpoint được công bố và việc định tuyến đến chúng.
+For a Service with `spec.selector`, Kubernetes finds **Pods in the same namespace** whose labels match the selector, and then the EndpointSlice controller creates/updates the Service's EndpointSlices. Readiness status and port configuration affect the published endpoints and routing to them.
 
 ```mermaid
 flowchart LR
-    U["Client trong cluster"] --> S["Service: demo-svc<br/>ClusterIP:8080"]
-    S --> E["EndpointSlice<br/>địa chỉ, cổng, conditions"]
+    U["In-cluster client"] --> S["Service: demo-svc<br/>ClusterIP:8080"]
+    S --> E["EndpointSlice<br/>addresses, ports, conditions"]
     E --> P1["Pod A<br/>app=demo, Ready=True"]
-    E -. "not ready: không phục vụ traffic thông thường" .-> P2["Pod B<br/>app=demo, Ready=False"]
-    P1 --> C1["Container / tiến trình<br/>nghe cổng 80"]
+    E -. "not ready: does not serve normal traffic" .-> P2["Pod B<br/>app=demo, Ready=False"]
+    P1 --> C1["Container / process<br/>listening on port 80"]
 ```
 
-Cần phân biệt các thành phần:
+You need to distinguish between these components:
 
-| Thành phần | Nhiệm vụ | Trường cần kiểm tra |
+| Component | Responsibility | Fields to Inspect |
 | --- | --- | --- |
-| Service | Địa chỉ và cổng truy cập ổn định; chọn Pod khi có selector | `spec.selector`, `spec.ports`, `spec.type` |
-| Pod | Mang nhãn và trạng thái sẵn sàng của workload | `metadata.labels`, `status.conditions`, `status.containerStatuses` |
-| EndpointSlice | Đại diện các endpoint và cổng backend cho Service | `metadata.labels["kubernetes.io/service-name"]`, `endpoints[].addresses`, `endpoints[].conditions`, `ports[]` |
-| Container | Chạy ứng dụng và khai báo cổng có tên (nếu dùng) | `spec.containers[].ports`, readiness probe, log |
-| Ứng dụng | Thực sự mở socket/lắng nghe và trả lời request | Địa chỉ bind, cổng, HTTP path, log, health check |
+| Service | Stable access address and port; selects Pods when a selector is present | `spec.selector`, `spec.ports`, `spec.type` |
+| Pod | Carries labels and workload readiness status | `metadata.labels`, `status.conditions`, `status.containerStatuses` |
+| EndpointSlice | Represents backend endpoints and ports for the Service | `metadata.labels["kubernetes.io/service-name"]`, `endpoints[].addresses`, `endpoints[].conditions`, `ports[]` |
+| Container | Runs the application and declares named ports (if used) | `spec.containers[].ports`, readiness probe, logs |
+| Application | Actually opens a socket/listens and responds to requests | Bind address, port, HTTP path, logs, health check |
 
-**Điểm dễ nhầm:** sai số `targetPort` thường **không làm Pod biến mất khỏi EndpointSlice**. Một Service vẫn có địa chỉ endpoint đã Ready nhưng gửi lưu lượng tới một cổng không có ứng dụng lắng nghe, gây lỗi kết nối. Nếu dùng **targetPort dạng tên** không khớp tên cổng khai báo trên Pod, cơ chế phân giải cổng có thể không tạo ra backend port hợp lệ cho Service. Vì vậy phải kiểm tra **địa chỉ, condition và cổng của EndpointSlice** thay vì gom mọi triệu chứng vào “không có endpoint”.
+**Common pitfall:** a wrong `targetPort` number usually **does not make Pods disappear from EndpointSlice**. A Service can still have a Ready endpoint address while forwarding traffic to a port where no application is listening, causing connection errors. If you use a **named targetPort** that does not match the port name declared on the Pod, port resolution may fail to produce a valid backend port for the Service. Therefore, you must check **EndpointSlice addresses, conditions, and ports** instead of lumping every symptom under "no endpoints".
 
-Một số ngoại lệ cần nhận biết:
+Several exceptions to recognize:
 
-- Service **không có selector** không tự động tạo EndpointSlice từ Pod; endpoint có thể được quản lý thủ công hoặc bởi controller khác.
-- Service `type: ExternalName` trả về CNAME DNS cho tên ngoài, không hoạt động như Service chọn Pod thông thường.
-- Headless Service (`clusterIP: None`) không có virtual IP ClusterIP nhưng vẫn có thể dùng EndpointSlice để công bố địa chỉ backend.
-- EndpointSlice có thể chứa endpoint `ready=false`. Điều đó **không có nghĩa** Service có backend sẵn sàng nhận traffic thông thường.
+- A Service **without a selector** does not automatically create EndpointSlices from Pods; endpoints may be managed manually or by another controller.
+- A Service with `type: ExternalName` returns a DNS CNAME for an external name and does not behave like a standard Pod-selecting Service.
+- A Headless Service (`clusterIP: None`) has no ClusterIP virtual IP, but can still use EndpointSlice to publish backend addresses.
+- An EndpointSlice can contain endpoints with `ready=false`. That **does not mean** the Service has a backend ready to serve normal traffic.
 
-## 2. Khoanh vùng triệu chứng trước khi sửa
+## 2. Isolate Symptoms Before Fixing
 
-Các thông báo thường được trộn lẫn trong thực tế:
+Different messages are often conflated in practice:
 
-| Triệu chứng | Bằng chứng cần thu thập | Giả thuyết ban đầu |
+| Symptom | Evidence to Collect | Initial Hypothesis |
 | --- | --- | --- |
-| `kubectl describe service` hiển thị `Endpoints: <none>` | Kiểm tra selector, Pod labels, readiness, EndpointSlice | Không có Pod khớp hoặc không có endpoint được coi là sẵn sàng |
-| Không có EndpointSlice nào cho Service | Kiểm tra loại Service, selector và namespace | Không có Pod được chọn, Service không có selector hoặc controller chưa hội tụ |
-| EndpointSlice có địa chỉ nhưng `ready=false` | Pod conditions, probe, container state | Pod được chọn nhưng chưa sẵn sàng |
-| EndpointSlice có `ready=true` nhưng HTTP lỗi | `Service.port/targetPort`, EndpointSlice ports, socket của ứng dụng | Sai cổng, sai protocol hoặc lỗi ứng dụng/mạng |
-| DNS không phân giải tên Service | DNS, namespace/FQDN, Service tồn tại không | Lỗi tên, namespace hoặc CoreDNS |
-| Chỉ một số client/Node kết nối lỗi | NetworkPolicy, traffic policy, dataplane | Định tuyến, policy hoặc giới hạn theo Node |
+| `kubectl describe service` shows `Endpoints: <none>` | Check selector, Pod labels, readiness, EndpointSlice | No matching Pods or no endpoints considered ready |
+| No EndpointSlice exists for the Service | Check Service type, selector, and namespace | No Pods selected, Service has no selector, or controller has not converged yet |
+| EndpointSlice has addresses but `ready=false` | Pod conditions, probes, container state | Pod is selected but not yet ready |
+| EndpointSlice has `ready=true` but HTTP fails | `Service.port/targetPort`, EndpointSlice ports, application socket | Wrong port, wrong protocol, or application/network error |
+| DNS does not resolve Service name | DNS, namespace/FQDN, whether Service exists | Wrong name, wrong namespace, or CoreDNS issue |
+| Only some clients/Nodes fail to connect | NetworkPolicy, traffic policy, dataplane | Routing, policy, or Node-scoped restriction |
 
-Trước tiên xác nhận context và namespace:
+First confirm the context and namespace:
 
 ```bash
 kubectl config current-context
@@ -67,29 +67,29 @@ kubectl get service -n shop
 kubectl get pods -n shop -o wide
 ```
 
-Trong các ví dụ, `shop` là namespace minh họa; `orders-svc` là Service và `app=orders` là nhãn giả định. Thay bằng tên và selector thực tế của hệ thống.
+In the examples, `shop` is an illustrative namespace; `orders-svc` is the Service and `app=orders` is an assumed label. Replace them with your system's actual names and selectors.
 
-### Một chuỗi lệnh chẩn đoán tối thiểu
+### A minimal diagnostic command sequence
 
 ```bash
-# 1. Service có tồn tại? selector và ports là gì?
+# 1. Does the Service exist? What are its selector and ports?
 kubectl get service orders-svc -n shop -o yaml
 kubectl describe service orders-svc -n shop
 
-# 2. EndpointSlice gắn với Service gồm những gì?
+# 2. What is in the EndpointSlices attached to the Service?
 kubectl get endpointslices -n shop \
   -l kubernetes.io/service-name=orders-svc -o wide
 
-# 3. Pod nào khớp selector?
+# 3. Which Pods match the selector?
 kubectl get pods -n shop -l app=orders --show-labels -o wide
 
-# 4. Vì sao Pod chưa Ready?
+# 4. Why is the Pod not Ready?
 kubectl describe pod <pod-name> -n shop
 ```
 
-**Không lấy nhãn `app=orders` làm mặc định.** Hãy kiểm tra `.spec.selector` thực tế từ Service; selector có thể gồm nhiều cặp khóa/giá trị. Trong môi trường có nhiều namespace, Service chọn Pod **trong chính namespace của Service**, không chọn Pod ở namespace khác chỉ vì nhãn giống nhau.
+**Do not assume the label `app=orders` by default.** Check the actual `.spec.selector` from the Service; a selector can contain multiple key/value pairs. In a multi-namespace environment, a Service selects Pods **within the Service's own namespace**—it will not select Pods in another namespace just because the labels match.
 
-Khi đọc dữ liệu qua `kubectl`, quyền RBAC có thể chỉ cho xem một số resource. Kiểm tra khả năng truy cập khi gặp `Forbidden`:
+When reading data via `kubectl`, RBAC permissions may allow viewing only certain resources. Check access permissions if you encounter `Forbidden`:
 
 ```bash
 kubectl auth can-i get services -n shop
@@ -97,11 +97,11 @@ kubectl auth can-i list pods -n shop
 kubectl auth can-i list endpointslices.discovery.k8s.io -n shop
 ```
 
-## 3. Nhánh A — Service selector không khớp nhãn Pod
+## 3. Branch A — Service Selector Does Not Match Pod Labels
 
-### 3.1. Xác nhận nhãn hai phía
+### 3.1. Verify labels on both sides
 
-Ví dụ Service:
+Example Service:
 
 ```yaml
 apiVersion: v1
@@ -119,7 +119,7 @@ spec:
       targetPort: http
 ```
 
-Pod đang chạy có nhãn:
+Running Pod has labels:
 
 ```yaml
 metadata:
@@ -128,9 +128,9 @@ metadata:
     tier: backend
 ```
 
-Service yêu cầu **đồng thời** `app=orders-api` và `tier=backend`, nhưng Pod mang `app=orders`. Không Pod nào thỏa điều kiện nên Service không có backend được chọn từ Pod này.
+The Service requires **both** `app=orders-api` and `tier=backend`, whereas the Pod carries `app=orders`. No Pod satisfies the condition, so the Service has no backend selected from this Pod.
 
-Xem selector và labels:
+Inspect selector and labels:
 
 ```bash
 kubectl get service orders-svc -n shop \
@@ -138,15 +138,15 @@ kubectl get service orders-svc -n shop \
 
 kubectl get pods -n shop --show-labels
 
-# Với selector ví dụ ở trên
+# For the example selector above
 kubectl get pods -n shop -l app=orders-api,tier=backend -o wide
 ```
 
-Nếu selector không khớp, lệnh lọc Pod trả về danh sách trống, trong khi `kubectl get pods -n shop` vẫn có thể thấy các Pod chạy bình thường.
+If the selector does not match, the Pod filtering command returns an empty list, while `kubectl get pods -n shop` may still show Pods running normally.
 
-### 3.2. Kiểm tra chủ sở hữu nhãn trước khi sửa
+### 3.2. Check the label owner before fixing
 
-Labels của Pod được tạo từ `spec.template.metadata.labels` của Deployment/StatefulSet/DaemonSet/Job. Nếu controller tạo Pod, thay đổi trực tiếp Pod có thể không tồn tại lâu dài.
+Pod labels are created from `spec.template.metadata.labels` of a Deployment/StatefulSet/DaemonSet/Job. If a controller creates the Pods, modifying a Pod directly may not persist.
 
 ```bash
 kubectl get deployments -n shop --show-labels
@@ -155,15 +155,15 @@ kubectl get pod <pod-name> -n shop \
   -o jsonpath='{range .metadata.ownerReferences[*]}{.kind}{"/"}{.name}{"\n"}{end}'
 ```
 
-Chọn phương án sửa có chủ đích: cập nhật selector Service để trỏ đúng nhóm Pod mong muốn, hoặc sửa Pod template/labels của controller nếu chính nhãn workload bị sai. Luôn xác nhận sửa selector không vô tình đưa Pod của workload khác vào Service.
+Choose a deliberate fix: update the Service selector to point to the intended group of Pods, or fix the controller's Pod template/labels if the workload labels themselves are wrong. Always confirm that changing the selector does not accidentally include Pods from another workload into the Service.
 
-**Lưu ý:** Service selector không thể chọn Pod xuyên namespace. Nếu ứng dụng cần gọi Service ở namespace khác, dùng tên DNS đầy đủ của Service đích (nếu được cho phép), ví dụ `orders-svc.shop.svc.cluster.local`, thay vì cố tạo selector liên namespace.
+**Note:** A Service selector cannot select Pods across namespaces. If an application needs to call a Service in another namespace, use the target Service's fully qualified DNS name (if permitted), e.g., `orders-svc.shop.svc.cluster.local`, rather than trying to create a cross-namespace selector.
 
-## 4. Nhánh B — Pod được chọn nhưng chưa Ready
+## 4. Branch B — Pod Is Selected but Not Ready
 
-Sau khi selector khớp, vẫn có thể xảy ra tình huống Pod được công bố trong EndpointSlice với `conditions.ready=false`; Service thông thường không nên đưa traffic tới endpoint chưa sẵn sàng.
+Once the selector matches, a Pod may still be published in an EndpointSlice with `conditions.ready=false`; a standard Service should not send traffic to an endpoint that is not ready.
 
-### 4.1. Kiểm tra readiness của Pod
+### 4.1. Check Pod readiness
 
 ```bash
 kubectl get pods -n shop -l app=orders-api -o wide
@@ -173,41 +173,41 @@ kubectl get pod <pod-name> -n shop \
   -o jsonpath='{range .status.conditions[*]}{.type}{"="}{.status}{" "}{.reason}{" "}{.message}{"\n"}{end}'
 ```
 
-Một Pod `Running` **chưa chắc** `Ready=True`. Các condition đáng chú ý gồm `Ready`, `ContainersReady`, `Initialized` và `PodScheduled`. Khi `Ready=False`, hãy kiểm tra reason/message và sự kiện trong `describe pod`.
+A `Running` Pod is **not necessarily** `Ready=True`. Key conditions to inspect include `Ready`, `ContainersReady`, `Initialized`, and `PodScheduled`. When `Ready=False`, inspect the reason/message and events in `describe pod`.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-| Tình huống | Dấu hiệu | Bước kiểm tra |
+| Scenario | Signs | Next Check |
 | --- | --- | --- |
-| Readiness probe dùng sai path/port | Event `Unhealthy`, probe thất bại | `readinessProbe.httpGet` hoặc `tcpSocket`, port ứng dụng |
-| Ứng dụng chưa khởi tạo xong | Pod chạy nhưng `Ready=False` trong thời gian đầu | Startup time, dependency, log ứng dụng |
-| Container khởi động lại liên tục | `CrashLoopBackOff`, `Restart Count` tăng | `kubectl logs --previous`, `Last State`, exit code |
-| Cấu hình hoặc Secret thiếu | `CreateContainerConfigError`, lỗi khởi động | ConfigMap/Secret ref, env/volume, Event |
-| Custom readiness gate chưa đạt | `Ready=False` dù container có thể đã sẵn sàng | `spec.readinessGates` và Pod conditions |
-| Pod đang terminating | EndpointSlice có thể `terminating=true`, `ready=false` | Deletion timestamp, rollout, `serving` |
+| Readiness probe uses wrong path/port | `Unhealthy` event, probe failure | `readinessProbe.httpGet` or `tcpSocket`, application port |
+| Application has not finished initializing | Pod running but `Ready=False` initially | Startup time, dependencies, application logs |
+| Container restarting repeatedly | `CrashLoopBackOff`, increasing `Restart Count` | `kubectl logs --previous`, `Last State`, exit code |
+| Missing configuration or Secret | `CreateContainerConfigError`, startup error | ConfigMap/Secret refs, env/volume, Events |
+| Custom readiness gate not satisfied | `Ready=False` even though container may be ready | `spec.readinessGates` and Pod conditions |
+| Pod is terminating | EndpointSlice may show `terminating=true`, `ready=false` | Deletion timestamp, rollout, `serving` |
 
-Lấy log container cụ thể khi cần:
+Fetch logs for a specific container when needed:
 
 ```bash
 kubectl logs <pod-name> -n shop -c app --tail=100 --timestamps=true
 
-# Khi container đã restart và log phiên trước còn được lưu
+# When the container has restarted and logs from the previous run are still available
 kubectl logs <pod-name> -n shop -c app \
   --previous --tail=100 --timestamps=true
 ```
 
-Nếu Pod có sidecar, hãy dùng `-c` để chọn đúng container; log ứng dụng và log proxy có thể phản ánh nguyên nhân khác nhau.
+If the Pod has sidecars, use `-c` to select the right container; application logs and proxy logs can reflect different causes.
 
-### 4.2. EndpointSlice cho biết readiness như thế nào?
+### 4.2. How does EndpointSlice represent readiness?
 
-EndpointSlice được lọc theo label `kubernetes.io/service-name`. Có thể xem đầy đủ:
+EndpointSlices are filtered by the `kubernetes.io/service-name` label. You can view the full output:
 
 ```bash
 kubectl get endpointslices -n shop \
   -l kubernetes.io/service-name=orders-svc -o yaml
 ```
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```yaml
 apiVersion: discovery.k8s.io/v1
@@ -229,17 +229,17 @@ endpoints:
       terminating: false
 ```
 
-Trong ví dụ, địa chỉ backend **có tồn tại** nhưng Pod chưa sẵn sàng. Đừng coi `addresses` không rỗng là kết nối chắc chắn thành công.
+In this example, the backend address **does exist**, but the Pod is not ready yet. Do not assume non-empty `addresses` means connections will succeed.
 
-Ý nghĩa thường dùng của các condition EndpointSlice:
+Common meanings of EndpointSlice conditions:
 
-- `ready`: endpoint có sẵn sàng nhận traffic thông thường hay không. Giá trị có thể bị ảnh hưởng bởi trạng thái terminating và một số tùy chọn Service.
-- `serving`: giúp diễn đạt trạng thái sẵn sàng phục vụ kể cả khi endpoint đang kết thúc; đặc biệt hữu ích khi xét traffic draining.
-- `terminating`: endpoint đang thuộc Pod trong quá trình termination hay không.
+- `ready`: whether the endpoint is ready to receive normal traffic. This value can be affected by terminating state and certain Service options.
+- `serving`: helps express readiness to serve even while an endpoint is terminating; especially useful when evaluating traffic draining.
+- `terminating`: whether the endpoint belongs to a Pod currently in termination.
 
-Trường condition có thể không được ghi đầy đủ trong mọi object/version; giá trị bỏ trống có ngữ nghĩa mặc định theo API. Khi Service bật `spec.publishNotReadyAddresses`, readiness trên EndpointSlice có cách diễn giải đặc biệt và có thể được công bố là ready dù Pod không thỏa readiness probe. Không bật tùy chọn này như cách “chữa nhanh” cho probe lỗi; nó có thể gửi traffic tới ứng dụng thực sự chưa sẵn sàng.
+Condition fields may not be populated in every object/version; omitted values carry default API semantics. When a Service enables `spec.publishNotReadyAddresses`, readiness on EndpointSlice is interpreted specially and endpoints may be published as ready even when Pods fail their readiness probes. Do not enable this option as a "quick fix" for failing probes; it can send traffic to an application that is genuinely not ready.
 
-Để xem nhanh endpoint, cổng và điều kiện mà không đọc toàn bộ YAML:
+To quickly inspect endpoints, ports, and conditions without reading the full YAML:
 
 ```bash
 kubectl get endpointslices -n shop \
@@ -247,15 +247,15 @@ kubectl get endpointslices -n shop \
   -o jsonpath='{range .items[*]}{"SLICE "}{.metadata.name}{"\n"}{range .ports[*]}{"  port="}{.port}{" name="}{.name}{" protocol="}{.protocol}{"\n"}{end}{range .endpoints[*]}{"  addresses="}{.addresses}{" ready="}{.conditions.ready}{" serving="}{.conditions.serving}{" terminating="}{.conditions.terminating}{"\n"}{end}{end}'
 ```
 
-Khi một Service có nhiều EndpointSlice, phải xét **tất cả** Slice của nó. Không tự giả định chỉ một EndpointSlice hoặc một endpoint.
+When a Service has multiple EndpointSlices, you must inspect **all** of its Slices. Do not assume there is only one EndpointSlice or one endpoint.
 
-## 5. Nhánh C — Sai cổng Service hoặc cổng ứng dụng
+## 5. Branch C — Wrong Service Port or Application Port
 
-Ngay cả khi selector khớp và Pod Ready, request vẫn có thể thất bại nếu cấu hình cổng không trùng với socket ứng dụng đang nghe.
+Even when the selector matches and the Pod is Ready, requests can still fail if the port configuration does not match the socket the application is listening on.
 
-### 5.1. Phân biệt các loại cổng
+### 5.1. Distinguish port types
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: v1
@@ -273,7 +273,7 @@ spec:
       protocol: TCP
 ```
 
-Pod được chọn:
+Selected Pod:
 
 ```yaml
 apiVersion: v1
@@ -293,88 +293,88 @@ spec:
           protocol: TCP
 ```
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `Service.spec.ports[].port` | Cổng client dùng trên địa chỉ Service, ví dụ `orders-svc:80` |
-| `Service.spec.ports[].targetPort` | Cổng đích của Pod; có thể là **số** (`8080`) hoặc **tên** (`web`) |
-| `Pod.spec.containers[].ports[].name` | Tên cổng để `targetPort` dạng tên phân giải |
-| `Pod.spec.containers[].ports[].containerPort` | Khai báo số cổng container; không tự mở socket |
-| `Service.spec.ports[].nodePort` | Cổng trên Node cho kiểu Service phù hợp, không thay thế `targetPort` |
+| `Service.spec.ports[].port` | Port clients use on the Service address, e.g., `orders-svc:80` |
+| `Service.spec.ports[].targetPort` | Target port on the Pod; can be a **number** (`8080`) or a **name** (`web`) |
+| `Pod.spec.containers[].ports[].name` | Port name used for resolving a named `targetPort` |
+| `Pod.spec.containers[].ports[].containerPort` | Declares the container port number; does not open a socket by itself |
+| `Service.spec.ports[].nodePort` | Port on the Node for applicable Service types; does not replace `targetPort` |
 
-Với `targetPort: web`, tên `web` phải được khai báo phù hợp trên Pod được chọn. Với `targetPort: 8080` dạng **số**, Kubernetes không bắt buộc khai báo `containerPort: 8080` trong Pod spec; tuy nhiên **ứng dụng vẫn phải thực sự lắng nghe trên 8080**.
+With `targetPort: web`, the name `web` must be declared properly on the selected Pod. With a **numeric** `targetPort: 8080`, Kubernetes does not require `containerPort: 8080` to be declared in the Pod spec; however, **the application must still actually listen on 8080**.
 
-### 5.2. Kiểm tra ba lớp cổng
+### 5.2. Check all three port layers
 
 ```bash
-# Cổng Service, protocol, targetPort
+# Service port, protocol, targetPort
 kubectl get service orders-svc -n shop -o yaml
 
-# Cổng container được khai báo trong Pod
+# Container ports declared in the Pod
 kubectl get pod <pod-name> -n shop \
   -o jsonpath='{range .spec.containers[*]}{.name}{"\n"}{range .ports[*]}{"  "}{.name}{":"}{.containerPort}{"/"}{.protocol}{"\n"}{end}{end}'
 
-# Cổng backend thực tế EndpointSlice công bố
+# Actual backend ports published by EndpointSlice
 kubectl get endpointslices -n shop \
   -l kubernetes.io/service-name=orders-svc -o yaml
 ```
 
-Khi `targetPort` là tên bị gõ sai, EndpointSlice controller có thể không giải được backend port tương ứng từ Pod; cần xem trường `ports` của EndpointSlice và tình trạng endpoint thực tế. Khi `targetPort` là số sai, EndpointSlice vẫn có thể có địa chỉ `ready=true` và cổng sai; kết nối sẽ không thành công nếu ứng dụng không lắng nghe ở đó.
+When `targetPort` is a misspelled name, the EndpointSlice controller may fail to resolve the corresponding backend port from the Pod; inspect the EndpointSlice `ports` field and actual endpoint state. When `targetPort` is a wrong number, EndpointSlice may still show a `ready=true` address with the wrong port; connections will fail if the application is not listening there.
 
-Kiểm chứng ứng dụng bằng log hoặc kiểm thử trực tiếp tới Pod trong phạm vi được phép, rồi so sánh với truy cập qua Service. Lưu ý lỗi kết nối còn có thể do HTTP/HTTPS dùng sai protocol, ứng dụng chỉ bind `127.0.0.1` bên trong container, NetworkPolicy, sidecar proxy hoặc dataplane; không quy tất cả về `targetPort` nếu bằng chứng chưa đủ.
+Verify the application via logs or direct testing to the Pod where permitted, then compare with accessing through the Service. Note that connection errors can also stem from HTTP/HTTPS protocol mismatch, the application binding only to `127.0.0.1` inside the container, NetworkPolicy, sidecar proxy, or dataplane; do not blame everything on `targetPort` without sufficient evidence.
 
-**Ví dụ phân biệt:**
+**Distinction examples:**
 
-| Dữ liệu quan sát | Ý nghĩa |
+| Observed Data | Meaning |
 | --- | --- |
-| Service `port: 80`, `targetPort: 8081`; Pod Ready, tiến trình nghe `8080` | Endpoint có thể vẫn ready; kết nối `service:80` sẽ được gửi tới `pod:8081` và lỗi |
-| Service `targetPort: http`; Pod chỉ khai báo cổng tên `web` | Không khớp tên; phân giải named targetPort có vấn đề |
-| Service `port: 8080`, `targetPort: web`; Pod khai báo `web:80` và nginx nghe `80` | Cấu hình hợp lệ: client dùng Service port `8080` để đến Pod port `80` |
+| Service `port: 80`, `targetPort: 8081`; Pod Ready, process listening on `8080` | Endpoint may still be ready; connecting to `service:80` forwards to `pod:8081` and fails |
+| Service `targetPort: http`; Pod declares only port named `web` | Name mismatch; named `targetPort` resolution has an issue |
+| Service `port: 8080`, `targetPort: web`; Pod declares `web:80` and nginx listens on `80` | Valid configuration: client uses Service port `8080` to reach Pod port `80` |
 
-## 6. Quy trình điều tra từng bước
+## 6. Step-by-Step Investigation Workflow
 
 ```mermaid
 flowchart TD
-    A["Service trả lỗi / báo không có endpoint"] --> B["Xác nhận context, namespace,<br/>Service type, selector, ports"]
-    B --> C{"Service có selector?"}
-    C -- "Không" --> C0["Kiểm tra ExternalName hoặc<br/>EndpointSlice do hệ thống khác quản lý"]
-    C -- "Có" --> D{"Có Pod khớp<br/>tất cả nhãn?"}
-    D -- "Không" --> E["Sửa selector / Pod template<br/>đúng workload"]
-    D -- "Có" --> F{"Pod Ready<br/>và không terminating?"}
-    F -- "Không" --> G["Kiểm tra conditions,<br/>probes, Events, logs"]
-    F -- "Có" --> H["Kiểm tra EndpointSlice<br/>addresses / ports / conditions"]
-    H --> I{"Port đích và protocol<br/>khớp ứng dụng?"}
-    I -- "Không" --> J["Sửa targetPort, tên cổng<br/>hoặc cấu hình ứng dụng"]
-    I -- "Có" --> K["Kiểm tra DNS, test nội cluster,<br/>NetworkPolicy, dataplane"]
-    E --> V["Quan sát hội tụ rồi test lại"]
+    A["Service returns error / reports no endpoints"] --> B["Confirm context, namespace,<br/>Service type, selector, ports"]
+    B --> C{"Does Service have a selector?"}
+    C -- "No" --> C0["Check ExternalName or<br/>EndpointSlice managed by another system"]
+    C -- "Yes" --> D{"Do Pods match<br/>all labels?"}
+    D -- "No" --> E["Fix selector / Pod template<br/>for the right workload"]
+    D -- "Yes" --> F{"Is Pod Ready<br/>and not terminating?"}
+    F -- "No" --> G["Check conditions,<br/>probes, Events, logs"]
+    F -- "Yes" --> H["Check EndpointSlice<br/>addresses / ports / conditions"]
+    H --> I{"Do target port and protocol<br/>match application?"}
+    I -- "No" --> J["Fix targetPort, port name,<br/>or application config"]
+    I -- "Yes" --> K["Check DNS, in-cluster test,<br/>NetworkPolicy, dataplane"]
+    E --> V["Observe convergence then retest"]
     G --> V
     J --> V
     K --> V
 ```
 
-Trình tự thực hành:
+Practical sequence:
 
-1. **Định danh:** ghi Service, namespace, cluster context, địa chỉ/cổng mà client dùng, thời điểm lỗi.
-2. **Kiểm tra selector:** liệt kê Pod đúng selector; so sánh nhãn trên Pod/controller.
-3. **Kiểm tra readiness:** nếu có Pod khớp, xem `Ready`, Events, probes, container state và log.
-4. **Kiểm tra EndpointSlice:** tìm theo `kubernetes.io/service-name`; xem địa chỉ, `ready`/`serving`/`terminating` và `ports`.
-5. **Kiểm tra cổng:** đối chiếu `port`, `targetPort`, tên container port, protocol và cổng ứng dụng đang nghe.
-6. **Kiểm tra kết nối:** so sánh gọi trực tiếp Pod (khi phù hợp) với gọi Service; từ đó khoanh vùng ứng dụng, Service/dataplane và DNS.
-7. **Sửa tại nguồn:** cập nhật manifest/controller hoặc nguồn cấu hình được tổ chức quản lý; chờ controller cập nhật EndpointSlice.
-8. **Xác minh:** Pod Ready, EndpointSlice có backend phù hợp và request từ client thành công; theo dõi sau khi sửa.
+1. **Identify:** record Service, namespace, cluster context, address/port used by the client, and failure timestamp.
+2. **Check selector:** list Pods matching the selector; compare labels on the Pod/controller.
+3. **Check readiness:** if matching Pods exist, inspect `Ready`, Events, probes, container state, and logs.
+4. **Check EndpointSlice:** filter by `kubernetes.io/service-name`; inspect addresses, `ready`/`serving`/`terminating`, and `ports`.
+5. **Check ports:** cross-check `port`, `targetPort`, container port name, protocol, and the port the application is actually listening on.
+6. **Check connectivity:** compare calling the Pod directly (when appropriate) with calling the Service; isolate application, Service/dataplane, and DNS.
+7. **Fix at the source:** update the manifest/controller or the configuration source managed by your organization; wait for the controller to update EndpointSlice.
+8. **Verify:** Pod is Ready, EndpointSlice has appropriate backends, and client requests succeed; continue monitoring after the fix.
 
-Khi điều tra trên production, ưu tiên các lệnh đọc; ghi lại kết quả trước thay đổi. Không dùng `publishNotReadyAddresses` hay mở toàn bộ NetworkPolicy chỉ để làm triệu chứng biến mất.
+When investigating in production, prefer read-only commands; record outputs before making changes. Do not use `publishNotReadyAddresses` or open all NetworkPolicies just to make symptoms disappear.
 
-## 7. Bài thực hành: tái hiện cả ba tình huống
+## 7. Hands-On Lab: Reproducing All Three Scenarios
 
-Lab tạo Deployment Nginx và hai Service trong namespace `service-debug-lab`. Nó tái hiện **selector sai**, **Pod chưa Ready** và **targetPort sai** theo các bước có thể kiểm tra độc lập. Chỉ chạy trên cluster học tập được phép tạo tài nguyên.
+This lab creates an Nginx Deployment and two Services in the `service-debug-lab` namespace. It reproduces **wrong selector**, **Pod not Ready**, and **wrong targetPort** in independently testable steps. Run this only on a learning cluster where you are authorized to create resources.
 
-### 7.1. Tạo tài nguyên
+### 7.1. Create resources
 
 ```bash
 kubectl create namespace service-debug-lab
 ```
 
-Lưu nội dung sau thành `service-debug-lab.yaml`:
+Save the following content as `service-debug-lab.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -440,7 +440,7 @@ spec:
       protocol: TCP
 ```
 
-`demo-svc` ban đầu có selector sai, trong khi `demo-svc-bad-port` chọn đúng Pod nhưng cấu hình cổng đích sai. Biến `READY=no` khiến readiness probe thất bại, dù tiến trình Nginx đang chạy.
+`demo-svc` initially has a wrong selector, while `demo-svc-bad-port` selects the right Pod but configures the wrong target port. The `READY=no` variable causes the readiness probe to fail even though the Nginx process is running.
 
 ```bash
 kubectl apply -f service-debug-lab.yaml
@@ -450,7 +450,7 @@ kubectl get pods -n service-debug-lab --show-labels
 kubectl get service -n service-debug-lab
 ```
 
-### 7.2. Tình huống 1 — Không có Pod nào khớp selector
+### 7.2. Scenario 1 — No Pods match the selector
 
 ```bash
 kubectl describe service demo-svc -n service-debug-lab
@@ -462,16 +462,16 @@ kubectl get endpointslices -n service-debug-lab \
   -l kubernetes.io/service-name=demo-svc -o yaml
 ```
 
-Dự kiến: bộ lọc `app=does-not-match` không trả về Pod, và `demo-svc` không có backend được chọn. Sửa **chỉ trong namespace lab**:
+Expected: filtering with `app=does-not-match` returns no Pods, and `demo-svc` has no selected backends. Fix **only inside the lab namespace**:
 
 ```bash
 kubectl set selector service/demo-svc \
   -n service-debug-lab app=demo-web
 ```
 
-Sau khi sửa, Service bắt đầu chọn Pod `demo-web`. Tuy nhiên, Pod vẫn chưa Ready nên không nên kết luận traffic đã phục hồi. Trong hệ thống quản lý khai báo như GitOps, cần đồng bộ sửa đổi này về manifest nguồn; nếu áp dụng lại file lab nguyên bản, selector sai có thể được đưa trở lại.
+After fixing, the Service begins selecting the `demo-web` Pod. However, the Pod is still not Ready, so do not conclude traffic has recovered yet. In declarative management systems such as GitOps, synchronize this fix back to the source manifest; re-applying the original lab file would bring the wrong selector back.
 
-### 7.3. Tình huống 2 — Selector đúng nhưng readiness sai
+### 7.3. Scenario 2 — Correct selector but failing readiness
 
 ```bash
 kubectl get pods -n service-debug-lab \
@@ -483,9 +483,9 @@ kubectl get endpointslices -n service-debug-lab \
   -l kubernetes.io/service-name=demo-svc -o yaml
 ```
 
-Dự kiến: Pod có nhãn khớp, container Nginx chạy, nhưng Pod `Ready=False` vì readiness probe kiểm tra biến `READY`. EndpointSlice có thể chứa địa chỉ Pod với `ready=false`; một số giao diện hiển thị danh sách backend sẵn sàng là rỗng.
+Expected: the Pod has matching labels and the Nginx container is running, but the Pod shows `Ready=False` because the readiness probe checks the `READY` variable. EndpointSlice may contain the Pod's address with `ready=false`; some dashboards display the list of ready backends as empty.
 
-Sửa nguyên nhân tại **Deployment template**:
+Fix the root cause in the **Deployment template**:
 
 ```bash
 kubectl set env deployment/demo-web \
@@ -500,11 +500,11 @@ kubectl get endpointslices -n service-debug-lab \
   -l kubernetes.io/service-name=demo-svc -o yaml
 ```
 
-Khi Deployment mới đạt readiness, EndpointSlice của `demo-svc` sẽ phản ánh endpoint sẵn sàng (đợi controller hội tụ nếu vừa cập nhật). Nginx nghe cổng 80, và Service `demo-svc` chuyển từ port 8080 tới named targetPort `http`, tức container port 80.
+Once the new Deployment becomes ready, `demo-svc`'s EndpointSlice will reflect the ready endpoint (wait for controller convergence if just updated). Nginx listens on port 80, and Service `demo-svc` forwards from port 8080 to the named targetPort `http`, i.e., container port 80.
 
-### 7.4. Tình huống 3 — Endpoint ready nhưng Service trỏ sai targetPort
+### 7.4. Scenario 3 — Ready endpoint but Service points to wrong targetPort
 
-Sau khi Pod Ready, xem Service thứ hai:
+Once the Pod is Ready, inspect the second Service:
 
 ```bash
 kubectl get service demo-svc-bad-port \
@@ -514,26 +514,26 @@ kubectl get endpointslices -n service-debug-lab \
   -l kubernetes.io/service-name=demo-svc-bad-port -o yaml
 ```
 
-Dự kiến: Service `demo-svc-bad-port` có selector đúng và endpoint Ready, nhưng `targetPort: 8081` trong khi Nginx đang nghe cổng `80`. EndpointSlice có thể hiển thị port `8081`. Đây là ví dụ cho thấy **endpoint không trống chưa chắc kết nối được**.
+Expected: Service `demo-svc-bad-port` has the right selector and a Ready endpoint, but `targetPort: 8081` while Nginx listens on port `80`. EndpointSlice may display port `8081`. This demonstrates that **a non-empty endpoint does not guarantee connectivity will succeed**.
 
-Kiểm tra từ Pod client tạm trong cùng namespace, dùng BusyBox có `wget`:
+Test from a temporary client Pod in the same namespace using BusyBox with `wget`:
 
 ```bash
-# Đường đi đúng: Service 8080 -> Pod 80
+# Correct path: Service 8080 -> Pod 80
 kubectl run netcheck-ok -n service-debug-lab \
   --rm -i --restart=Never --image=busybox:1.36 -- \
   wget -qO- -T 5 http://demo-svc:8080/
 
-# Đường đi sai: Service 8080 -> Pod 8081
-# Lệnh này được kỳ vọng báo lỗi kết nối
+# Broken path: Service 8080 -> Pod 8081
+# This command is expected to fail with a connection error
 kubectl run netcheck-bad -n service-debug-lab \
   --rm -i --restart=Never --image=busybox:1.36 -- \
   wget -qO- -T 5 http://demo-svc-bad-port:8080/
 ```
 
-Nếu cơ chế DNS của cluster khác thường hoặc lệnh cần tải image chưa sẵn, hãy kiểm tra Pod client và Event trước khi kết luận lỗi nằm ở Service. Không nên dùng sự thất bại của Pod chẩn đoán chưa chạy để suy ra lỗi cổng.
+If cluster DNS behaves unusually or the command needs to pull an uncached image, inspect the client Pod and Events before concluding the error is on the Service. Do not infer a port error from the failure of a diagnostic Pod that hasn't even started running.
 
-Để sửa Service sai, cập nhật manifest khai báo của `demo-svc-bad-port` thành:
+To fix the misconfigured Service, update `demo-svc-bad-port`'s declarative manifest to:
 
 ```yaml
 spec:
@@ -544,15 +544,15 @@ spec:
       protocol: TCP
 ```
 
-Ví dụ trong lab có thể chỉnh trực tiếp Service bằng:
+For the lab, you can edit the Service directly with:
 
 ```bash
 kubectl edit service demo-svc-bad-port -n service-debug-lab
 ```
 
-Thay duy nhất `targetPort: 8081` thành `targetPort: http`, lưu rồi kiểm tra EndpointSlice và chạy lại client test. Trong môi trường dùng GitOps/Helm, sửa **nguồn cấu hình được quản lý** để tránh bị hệ thống reconcile trả về giá trị sai.
+Change only `targetPort: 8081` to `targetPort: http`, save, then inspect EndpointSlice and rerun the client test. In GitOps/Helm environments, edit the **managed configuration source** to avoid reconciliation reverting the bad value.
 
-### 7.5. Kiểm chứng và dọn dẹp
+### 7.5. Verification and cleanup
 
 ```bash
 kubectl get pods -n service-debug-lab -o wide
@@ -565,9 +565,9 @@ kubectl get endpointslices -n service-debug-lab \
   -l kubernetes.io/service-name=demo-svc-bad-port
 ```
 
-Kết quả mong muốn sau sửa: Service chọn đúng Pod, Pod Ready và cả hai Service có backend port hợp lệ. Kiểm thử HTTP từ Pod client cần thành công.
+Expected state after fixes: Services select the right Pods, Pods are Ready, and both Services have valid backend ports. HTTP tests from the client Pod should succeed.
 
-Dọn dẹp các tài nguyên lab đã tạo:
+Clean up the lab resources you created:
 
 ```bash
 kubectl delete deployment demo-web -n service-debug-lab
@@ -575,59 +575,59 @@ kubectl delete service demo-svc demo-svc-bad-port -n service-debug-lab
 kubectl delete namespace service-debug-lab
 ```
 
-Chỉ xóa namespace khi chính bạn đã tạo namespace đó cho bài lab và nó không chứa tài nguyên cần giữ.
+Only delete the namespace if you created it specifically for this lab and it contains no resources that need to be kept.
 
-## 8. Chẩn đoán thêm khi endpoint có vẻ đúng nhưng ứng dụng vẫn lỗi
+## 8. Further Diagnosis When Endpoints Look Right but the App Still Fails
 
-Nếu selector khớp, Pod `Ready=True` và EndpointSlice có cổng hợp lệ, kiểm tra theo từng lớp để giảm phạm vi giả thuyết:
+If the selector matches, Pod is `Ready=True`, and EndpointSlice has valid ports, inspect layer by layer to narrow down hypotheses:
 
-| Quan sát | Hướng điều tra |
+| Observation | Investigation Direction |
 | --- | --- |
-| Tên Service không phân giải | Kiểm tra namespace, tên FQDN và CoreDNS; `<svc>.<ns>.svc.cluster.local` |
-| Client phân giải được IP nhưng timeout | NetworkPolicy, CNI, kube-proxy/dataplane, route, firewall, app bind address |
-| Client nhận `Connection refused` | Kiểm tra socket ứng dụng, port/protocol, tiến trình lắng nghe, sidecar |
-| HTTP `404` hoặc `503` | App route, reverse proxy, Ingress/Gateway, endpoint health, upstream |
-| Chỉ traffic từ bên ngoài cluster lỗi | Ingress/Gateway/LoadBalancer/NodePort, TLS, route ngoài cluster |
-| Chỉ một Node gặp lỗi | Local traffic policy, node dataplane, CNI, phân bố endpoint |
-| Giao diện `Endpoints` rỗng nhưng EndpointSlice có dữ liệu | Xem readiness, cách UI tổng hợp dữ liệu và trạng thái controller; ưu tiên EndpointSlice API |
+| Service name does not resolve | Check namespace, FQDN, and CoreDNS; `<svc>.<ns>.svc.cluster.local` |
+| Client resolves IP but times out | NetworkPolicy, CNI, kube-proxy/dataplane, routes, firewall, app bind address |
+| Client receives `Connection refused` | Check application socket, port/protocol, listening process, sidecar |
+| HTTP `404` or `503` | App route, reverse proxy, Ingress/Gateway, endpoint health, upstream |
+| Only traffic from outside the cluster fails | Ingress/Gateway/LoadBalancer/NodePort, TLS, external routes |
+| Only one Node experiences errors | Local traffic policy, node dataplane, CNI, endpoint distribution |
+| UI shows `Endpoints` empty while EndpointSlice has data | Check readiness, how the UI aggregates data, and controller state; prefer the EndpointSlice API |
 
-Có thể so sánh truy cập trực tiếp tới Pod và qua Service bằng `kubectl port-forward` khi được cấp quyền, nhưng nhớ rằng **port-forward có thể bỏ qua một phần đường đi mạng Service thông thường**:
+You can compare direct Pod access vs. Service access using `kubectl port-forward` when authorized, but remember that **port-forward can bypass part of the normal Service network path**:
 
 ```bash
-# Chạy ở terminal riêng, thay tên Pod và port thực tế
+# Run in a separate terminal, replacing with actual Pod name and port
 kubectl port-forward -n shop pod/<pod-name> 18080:80
 ```
 
-Truy cập `http://127.0.0.1:18080/` từ máy chạy lệnh để kiểm tra app. Nếu port-forward thành công nhưng Service lỗi, tập trung vào Service/EndpointSlice, DNS, NetworkPolicy và dataplane. Kết quả này không tự chứng minh chính xác thành phần nào hỏng.
+Access `http://127.0.0.1:18080/` from the machine running the command to test the app. If port-forward succeeds while the Service fails, focus on Service/EndpointSlice, DNS, NetworkPolicy, and the dataplane. This result alone does not prove which exact component is broken.
 
-### Một số điểm vận hành dễ bỏ qua
+### Operational details often overlooked
 
-- Một Service có thể có **nhiều EndpointSlice**, đặc biệt khi có nhiều Pod, nhiều cổng hoặc nhiều họ địa chỉ. Không dựa vào một Slice duy nhất.
-- Các Event có thể bị gộp hoặc hết hạn; không thấy Event cảnh báo không có nghĩa toàn bộ cấu hình đúng.
-- Probe sai và ứng dụng thực sự lỗi đều có thể dẫn đến `Ready=False`. Kiểm tra health endpoint/port, dependency và log trước khi nới lỏng probe.
-- Cần phân biệt `Ready` trong Pod với `ready` trong EndpointSlice, nhất là với endpoint đang terminating và Service có `publishNotReadyAddresses`.
-- Với `externalTrafficPolicy: Local` hoặc `internalTrafficPolicy: Local`, khả năng phục vụ traffic có thể phụ thuộc endpoint sẵn sàng **trên từng Node**, dù Service vẫn có endpoint sẵn sàng ở nơi khác.
-- Trước khi thay đổi selector, so sánh nhãn của **tất cả** Pod trong namespace, tránh đưa nhầm workload vào tuyến traffic production.
+- A Service can have **multiple EndpointSlices**, especially when there are many Pods, multiple ports, or multiple address families. Do not rely on a single Slice.
+- Events can be aggregated or expire; seeing no warning Events does not mean the entire configuration is valid.
+- Both a misconfigured probe and an actually broken application can result in `Ready=False`. Check the health endpoint/port, dependencies, and logs before relaxing probes.
+- Distinguish `Ready` on the Pod from `ready` in EndpointSlice, especially for terminating endpoints and Services with `publishNotReadyAddresses`.
+- With `externalTrafficPolicy: Local` or `internalTrafficPolicy: Local`, traffic serving capability may depend on ready endpoints **per Node**, even when the Service still has ready endpoints elsewhere.
+- Before changing a selector, compare labels across **all** Pods in the namespace to avoid accidentally routing another workload into production traffic.
 
-## 9. Bảng kiểm và tóm lược lệnh
+## 9. Checklist and Command Summary
 
-| Câu hỏi | Lệnh |
+| Question | Command |
 | --- | --- |
-| Service chọn Pod nào? | `kubectl get svc <svc> -n <ns> -o yaml` |
-| Pod nào khớp nhãn? | `kubectl get pods -n <ns> -l key=value --show-labels` |
-| Pod vì sao không Ready? | `kubectl describe pod <pod> -n <ns>` |
-| EndpointSlice có địa chỉ, condition, port nào? | `kubectl get endpointslices -n <ns> -l kubernetes.io/service-name=<svc> -o yaml` |
-| Container báo lỗi gì? | `kubectl logs <pod> -n <ns> -c <container> --tail=100` |
-| Có lỗi ở phiên container trước? | `kubectl logs <pod> -n <ns> -c <container> --previous` |
-| Controller đã hội tụ chưa? | `kubectl rollout status deployment/<name> -n <ns>` |
-| Kiểm tra lỗi mạng mà app vẫn Ready? | Thử request nội cluster; đối chiếu Service, DNS, NetworkPolicy và dataplane |
+| Which Pods does the Service select? | `kubectl get svc <svc> -n <ns> -o yaml` |
+| Which Pods match the labels? | `kubectl get pods -n <ns> -l key=value --show-labels` |
+| Why is the Pod not Ready? | `kubectl describe pod <pod> -n <ns>` |
+| Which addresses, conditions, and ports are in EndpointSlice? | `kubectl get endpointslices -n <ns> -l kubernetes.io/service-name=<svc> -o yaml` |
+| What errors is the container reporting? | `kubectl logs <pod> -n <ns> -c <container> --tail=100` |
+| Were there errors in the previous container run? | `kubectl logs <pod> -n <ns> -c <container> --previous` |
+| Has the controller converged? | `kubectl rollout status deployment/<name> -n <ns>` |
+| Testing network failure when app is Ready? | Try an in-cluster request; cross-check Service, DNS, NetworkPolicy, and dataplane |
 
-Trong điều tra thực tế, kết luận cần mô tả **bằng chứng cụ thể**: “Service selector không khớp bất kỳ Pod nào”, “Pod được chọn nhưng `Ready=False` do readiness probe HTTP trả 503”, hoặc “EndpointSlice ready nhưng Service `targetPort` trỏ tới 8081 trong khi ứng dụng nghe 80”. Cách ghi nguyên nhân chính xác giúp sửa đúng cấu hình và xác minh được hiệu quả.
+In real-world investigations, your conclusion should state **specific evidence**: "Service selector matches no Pods", "Pod is selected but `Ready=False` because the HTTP readiness probe returns 503", or "EndpointSlice is ready but Service `targetPort` points to 8081 while the application listens on 80". Writing the exact cause enables fixing the right configuration and verifying the result.
 
-### Tài liệu Kubernetes chính thức
+### Official Kubernetes documentation
 
 - [Service](https://kubernetes.io/docs/concepts/services-networking/service/)
 - [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)
-- [Pod lifecycle và conditions](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)
+- [Pod lifecycle and conditions](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)
 - [Configure liveness, readiness and startup probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 - [Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/)

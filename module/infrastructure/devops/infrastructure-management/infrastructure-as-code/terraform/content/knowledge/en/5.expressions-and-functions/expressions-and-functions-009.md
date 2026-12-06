@@ -1,30 +1,30 @@
-# Hiểu ảnh hưởng của hàm phụ thuộc thời gian hoặc dữ liệu thay đổi tới plan
+# Understanding the Impact of Time-Dependent Functions or Changing Data on Plans
 
-## Vì sao cùng một cấu hình có thể tạo ra plan khác nhau?
+## Why Can the Same Configuration Produce Different Plans?
 
-Terraform đánh giá biểu thức HCL khi lập kế hoạch và áp dụng thay đổi. Nhiều biểu thức là xác định: cùng đầu vào sẽ cho cùng kết quả. Ví dụ, `upper("dev")` luôn trả về `DEV`, còn `sha256("hello")` luôn tạo cùng một chuỗi băm. Những biểu thức như vậy giúp kế hoạch có thể dự đoán.
+Terraform evaluates HCL expressions when planning and applying changes. Many expressions are deterministic: the same inputs produce the same outputs. For example, `upper("dev")` always returns `DEV`, and `sha256("hello")` always produces the same hash string. Such expressions make plans predictable.
 
-Một số biểu thức lại phụ thuộc vào trạng thái bên ngoài cấu hình: thời điểm chạy, nội dung file trên máy, dữ liệu truy vấn từ API hoặc kết quả của một chương trình bên ngoài. Những dữ liệu này có thể thay đổi giữa hai lần chạy dù mã HCL không đổi. Khi giá trị được dùng trong thuộc tính resource, điều kiện, `count`, `for_each` hoặc output, thay đổi đó có thể làm `terraform plan` xuất hiện cập nhật, thay thế tài nguyên hoặc kết quả khác nhau.
+Some expressions depend on state outside the configuration: execution time, file contents on disk, data queried from an API, or the output of an external program. This data can change between two runs even when the HCL code has not changed. When those values are used in resource attributes, conditions, `count`, `for_each`, or outputs, those changes can cause `terraform plan` to show updates, resource replacements, or differing results.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, cần hiểu mối liên hệ này để đọc plan chính xác, kiểm soát drift, bảo vệ state và thiết kế pipeline CI/CD có thể review. Một plan khác nhau không nhất thiết do cấu hình HCL vừa được sửa; nguyên nhân có thể đến từ thời gian, file đầu vào hoặc dữ liệu mới từ hệ thống bên ngoài.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, understanding this relationship is necessary for reading plans accurately, controlling drift, protecting state, and designing reviewable CI/CD pipelines. A different plan does not necessarily mean HCL configuration was recently edited; the cause may come from time, input files, or new data from external systems.
 
-## Plan đánh giá biểu thức và dữ liệu như thế nào?
+## How Does Plan Evaluate Expressions and Data?
 
-Khi chạy `terraform plan`, Terraform đọc cấu hình, nạp biến, kiểm tra state và thường làm mới thông tin của các resource thông qua provider. Terraform sau đó xây dựng đồ thị phụ thuộc và tính toán các thay đổi dự kiến. Một số giá trị có thể biết ngay trong giai đoạn này; các giá trị chỉ được xác định sau khi thao tác tạo hoặc cập nhật tài nguyên có thể xuất hiện là `(known after apply)`.
+When running `terraform plan`, Terraform reads the configuration, loads variables, inspects state, and normally refreshes resource information via providers. Terraform then builds the dependency graph and computes expected changes. Some values can be known immediately during this phase; values determined only after creating or updating resources may appear as `(known after apply)`.
 
-Có thể phân biệt ba nhóm đầu vào thường gặp:
+We can distinguish three common input groups:
 
-- **Biểu thức xác định từ đầu vào đã biết:** kết quả chỉ phụ thuộc vào các giá trị được cung cấp và phép toán thuần, ví dụ `format`, `lower`, `merge`, `cidrsubnet` hoặc `sha256` với cùng đầu vào.
-- **Hàm phụ thuộc thời gian hoặc môi trường cục bộ:** kết quả phụ thuộc vào thời điểm đánh giá hoặc nội dung file trên máy chạy Terraform, ví dụ `timestamp`, `plantimestamp`, `file`, `filesha256` và `fileset`.
-- **Dữ liệu động từ hệ thống bên ngoài:** kết quả đến từ data source của provider hoặc data source `external`, ví dụ truy vấn AMI mới nhất, vùng khả dụng hoặc thông tin từ một API.
+- **Deterministic expressions from known inputs:** results depend only on provided values and pure operations, such as `format`, `lower`, `merge`, `cidrsubnet`, or `sha256` with identical inputs.
+- **Time-dependent or local environment functions:** results depend on evaluation time or file contents on the machine running Terraform, such as `timestamp`, `plantimestamp`, `file`, `filesha256`, and `fileset`.
+- **Dynamic data from external systems:** results come from provider data sources or the `external` data source, such as querying the latest AMI, availability zones, or information from an API.
 
-Các nhóm này khác nhau về thời điểm được đánh giá và cách tạo ra thay đổi. Hàm HCL không tự tạo một resource hay một cạnh phụ thuộc trong đồ thị Terraform. Data source thì là một khối cấu hình được provider đọc dữ liệu, và việc đọc có thể được Terraform sắp xếp theo các phụ thuộc.
+These groups differ in when they are evaluated and how they produce changes. HCL functions do not by themselves create a resource or a dependency edge in Terraform's graph. A data source is a configuration block read by a provider, and its read can be ordered by Terraform according to dependencies.
 
-## Hàm phụ thuộc thời gian
+## Time-Dependent Functions
 
-### timestamp(): thời điểm hiện tại thay đổi theo lần chạy
+### timestamp(): Current Time Changing on Every Run
 
-`timestamp()` trả về thời điểm hiện tại theo UTC ở định dạng RFC 3339. Giá trị này thay đổi theo thời gian, vì vậy không phù hợp để gán trực tiếp vào một thuộc tính resource mà ta mong muốn giữ ổn định.
+`timestamp()` returns the current UTC time in RFC 3339 format. This value changes over time, so it is unsuitable for assigning directly to a resource attribute intended to remain stable.
 
 ```hcl
 resource "aws_s3_bucket" "logs" {
@@ -37,13 +37,13 @@ resource "aws_s3_bucket" "logs" {
 }
 ```
 
-Vì thời điểm hiện tại không thể được giữ cố định giữa các lần chạy, Terraform có thể đánh dấu giá trị là chưa biết trong plan và tạo ra cập nhật khi áp dụng. Lần plan tiếp theo lại có một thời điểm khác, nên thuộc tính `UpdatedAt` tiếp tục thay đổi dù không có yêu cầu nghiệp vụ nào thay đổi. Hệ quả là plan có thể luôn hiển thị một diff mới, làm tăng số lần cập nhật API và gây nhiễu cho quá trình review.
+Because the current time cannot be held constant across runs, Terraform may mark the value as unknown during plan and produce an update when applied. The next plan has a different timestamp, so the `UpdatedAt` attribute keeps changing even though no business requirement changed. Consequently, the plan may always show a new diff, increasing API updates and creating noise during review.
 
-`timestamp()` phù hợp hơn cho dữ liệu tạm thời hoặc nội dung được tạo trong một lần thực thi, khi việc thay đổi theo thời gian là chủ ý. Không nên dùng nó như một cách lưu dấu thời điểm tạo resource lâu dài trong thuộc tính được quản lý nếu không muốn mỗi lần chạy tạo ra thay đổi.
+`timestamp()` is better suited for temporary data or content generated in a single execution when changing over time is intentional. Do not use it to store a long-term resource creation timestamp in a managed attribute unless you want every run to produce a change.
 
-### plantimestamp(): thời điểm ổn định trong một plan
+### plantimestamp(): Time Stable Within a Single Plan
 
-`plantimestamp()` trả về thời điểm bắt đầu của thao tác Terraform hiện tại. Khác với `timestamp()`, giá trị này được xác định trong giai đoạn plan và giữ nguyên trong phạm vi plan/apply tương ứng. Điều đó hữu ích khi nhiều biểu thức cần dùng chung một mốc thời gian trong cùng một lần chạy.
+`plantimestamp()` returns the start time of the current Terraform operation. Unlike `timestamp()`, this value is determined during the plan phase and remains unchanged across the corresponding plan/apply pair. This is useful when multiple expressions need to share one timestamp within the same run.
 
 ```hcl
 locals {
@@ -55,18 +55,18 @@ output "plan_started_at" {
 }
 ```
 
-Tuy nhiên, một plan mới có thời điểm bắt đầu mới. Nếu gán `plantimestamp()` vào thuộc tính resource được lưu lâu dài, mỗi lần tạo plan mới vẫn có thể tạo ra một giá trị khác và dẫn đến diff. Tính ổn định trong một plan không đồng nghĩa với tính ổn định giữa nhiều plan.
+However, a new plan has a new start time. If `plantimestamp()` is assigned to a persistently stored resource attribute, each new plan can still produce a different value and lead to a diff. Stability within one plan does not mean stability across multiple plans.
 
-### Chọn cách lưu thời điểm phù hợp
+### Choosing the Right Way to Store Timestamps
 
-| Nhu cầu | Cách tiếp cận phù hợp | Lưu ý |
+| Need | Suitable Approach | Notes |
 |---|---|---|
-| Hiển thị mốc thời gian của lần chạy hiện tại | `plantimestamp()` | Ổn định trong một plan, thay đổi ở plan tiếp theo |
-| Tạo nội dung tạm thời cần thời điểm hiện tại | `timestamp()` | Giá trị thay đổi theo thời gian; tránh gắn trực tiếp vào thuộc tính cần ổn định |
-| Lưu thời điểm tạo một lần trong state | Resource `time_static` của Time provider | Giá trị được lưu trong state và giữ nguyên cho đến khi resource bị thay thế |
-| Chủ động xoay vòng theo chu kỳ | Resource `time_rotating` của Time provider | Khi đến hạn, giá trị thay đổi có chủ đích và có thể kích hoạt thay đổi phụ thuộc |
+| Displaying the timestamp of the current run | `plantimestamp()` | Stable within a single plan, changes in the next plan |
+| Generating temporary content needing current time | `timestamp()` | Value changes over time; avoid attaching directly to attributes that must stay stable |
+| Storing a creation timestamp once in state | `time_static` resource from the Time provider | Value is stored in state and remains unchanged until the resource is replaced |
+| Intentionally rotating on a schedule | `time_rotating` resource from the Time provider | When due, the value changes intentionally and can trigger dependent changes |
 
-Ví dụ dùng `time_static` để ghi nhận một mốc thời gian tồn tại cùng resource:
+Example using `time_static` to record a timestamp alongside a resource:
 
 ```hcl
 terraform {
@@ -89,11 +89,11 @@ resource "aws_s3_bucket" "archive" {
 }
 ```
 
-Trong ví dụ này, `time_static` là một resource có state riêng. Nó ghi lại thời điểm khi được tạo và không tự thay đổi ở mỗi lần plan. Cần quản lý vòng đời của resource này như các resource khác; nếu bị thay thế hoặc xóa khỏi state, mốc thời gian có thể được tạo lại.
+In this example, `time_static` is a resource with its own state. It records the time when created and does not automatically change on every plan. You must manage this resource's lifecycle like any other resource; if it is replaced or removed from state, the timestamp can be regenerated.
 
-## Hàm tạo giá trị ngẫu nhiên hoặc không ổn định
+## Functions Producing Random or Unstable Values
 
-`uuid()` tạo một UUID ngẫu nhiên. Kết quả không được bảo đảm giữ nguyên giữa các lần chạy, nên nếu dùng trực tiếp trong thuộc tính resource, nó có thể làm giá trị thay đổi ngoài mong đợi.
+`uuid()` generates a random UUID. Its result is not guaranteed to remain the same across runs, so if used directly in a resource attribute, it can cause unexpected value changes.
 
 ```hcl
 resource "aws_s3_bucket" "example" {
@@ -101,9 +101,9 @@ resource "aws_s3_bucket" "example" {
 }
 ```
 
-Đây là cách tạo tên khó dự đoán và không thích hợp cho tài nguyên cần có định danh ổn định. Terraform có thể xem giá trị này là chưa biết trong quá trình lập kế hoạch, rồi tạo ra một giá trị khác ở lần thực thi tiếp theo. Nếu cần một giá trị ngẫu nhiên được lưu và tái sử dụng qua nhiều lần chạy, hãy cân nhắc resource từ Random provider, chẳng hạn `random_uuid` hoặc `random_id`; resource lưu kết quả trong state và chỉ thay đổi khi có điều kiện thay thế phù hợp.
+This creates an unpredictable name and is unsuitable for resources requiring stable identifiers. Terraform may treat this value as unknown during planning and then generate a different value on the next execution. If you need a random value stored and reused across runs, consider resources from the Random provider, such as `random_uuid` or `random_id`; resources store the result in state and only change under appropriate replacement conditions.
 
-Nếu cần một mã định danh có thể tái tạo từ cùng dữ liệu đầu vào, dùng hàm xác định như `uuidv5` với namespace và tên ổn định, hoặc dùng hàm băm như `sha256`:
+If you need an identifier reproducible from the same input data, use deterministic functions such as `uuidv5` with a stable namespace and name, or a hash function like `sha256`:
 
 ```hcl
 locals {
@@ -111,13 +111,13 @@ locals {
 }
 ```
 
-Giá trị trên chỉ giữ nguyên khi `environment` và `service_name` giữ nguyên. Nếu đầu vào thay đổi, kết quả cũng thay đổi. Vì vậy, cần chọn đầu vào phản ánh định danh nghiệp vụ ổn định, không lấy dữ liệu có thể đổi theo thời gian nếu không muốn tài nguyên bị đổi tên hoặc thay thế.
+The value above stays unchanged only while `environment` and `service_name` stay unchanged. If the inputs change, the result changes too. Therefore, choose inputs reflecting a stable business identifier rather than time-varying data unless you want the resource renamed or replaced.
 
-## Hàm đọc file và dữ liệu trên máy chạy Terraform
+## File-Reading Functions and Data on the Machine Running Terraform
 
-Các hàm như `file`, `templatefile`, `filesha256`, `filebase64`, `fileexists` và `fileset` phụ thuộc vào nội dung hoặc sự tồn tại của file trên hệ thống chạy Terraform. Chúng thường được đánh giá khi Terraform xử lý cấu hình trong plan.
+Functions such as `file`, `templatefile`, `filesha256`, `filebase64`, `fileexists`, and `fileset` depend on the contents or existence of files on the system running Terraform. They are normally evaluated when Terraform processes the configuration during plan.
 
-Ví dụ dùng `filesha256` để theo dõi nội dung script khởi tạo:
+Example using `filesha256` to track initialization script contents:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -132,9 +132,9 @@ resource "aws_instance" "app" {
 }
 ```
 
-Khi nội dung `cloud-init.yaml` thay đổi, `file()` trả về nội dung mới và `filesha256()` trả về checksum mới. Terraform có thể phát hiện thay đổi trong thuộc tính và lập kế hoạch cập nhật hoặc thay thế resource tùy schema và hành vi của provider. Điều đó hữu ích khi file là một phần đầu vào triển khai, nhưng cũng có nghĩa plan phụ thuộc vào phiên bản file trên máy đang chạy.
+When the contents of `cloud-init.yaml` change, `file()` returns the new contents and `filesha256()` returns the new checksum. Terraform can detect the attribute change and plan to update or replace the resource depending on the provider's schema and behavior. This is useful when files are part of deployment inputs, but it also means the plan depends on the file version on the machine running Terraform.
 
-`fileset` có thể tạo ra tập tên file từ một thư mục. Nếu danh sách file thay đổi, một biểu thức `for_each` dùng tập đó có thể tạo thêm hoặc loại bỏ địa chỉ resource. Điều này cần được kiểm soát kỹ vì thay đổi file trong thư mục có thể dẫn đến thay đổi số lượng resource:
+`fileset` can produce a set of filenames from a directory. If the file list changes, a `for_each` expression using that set can add or remove resource addresses. This must be carefully controlled because changing files in a directory can change the number of resources:
 
 ```hcl
 locals {
@@ -149,17 +149,17 @@ resource "aws_iam_policy" "managed" {
 }
 ```
 
-Nếu thêm hoặc xóa file JSON trong thư mục `policies`, tập khóa `for_each` thay đổi; Terraform sẽ đề xuất tạo hoặc hủy resource tương ứng. Vì vậy, cần review cả thay đổi file lẫn plan hạ tầng.
+If JSON files are added or removed in the `policies` directory, the `for_each` key set changes; Terraform will propose creating or destroying the corresponding resources. Therefore, review both file changes and the infrastructure plan.
 
-Các hàm đọc file không tạo phụ thuộc đến một resource khác. Ví dụ, nếu một resource `local_file` tạo ra file trong quá trình apply, `file()` không thể dùng để đọc kết quả mới tạo đó trong cùng lượt chạy như thể nó là một cạnh phụ thuộc. Các hàm đọc file yêu cầu file đã tồn tại khi Terraform đánh giá cấu hình. Với dữ liệu do resource tạo ra, nên tham chiếu trực tiếp thuộc tính output của resource đó.
+File-reading functions do not create dependencies on other resources. For example, if a `local_file` resource creates a file during apply, `file()` cannot be used to read that newly created result in the same run as if it were a dependency edge. File-reading functions require the file to already exist when Terraform evaluates the configuration. For data generated by a resource, reference that resource's output attribute directly.
 
-Để plan có thể lặp lại, nên lưu các file đầu vào trong cùng kho mã nguồn, dùng đường dẫn ổn định như `path.module`, và bảo đảm pipeline chạy đúng commit. Tránh để một file cấu hình được tạo thủ công hoặc sửa ngầm trên runner mà không được review.
+To keep plans reproducible, store input files in the same source repository, use stable paths like `path.module`, and ensure the pipeline runs on the right commit. Avoid letting configuration files be generated manually or silently modified on runners without review.
 
-## Data source và dữ liệu thay đổi từ provider
+## Data Sources and Changing Data from Providers
 
-Data source là khối `data` dùng để đọc thông tin từ provider hoặc hệ thống bên ngoài. Nó không giống hàm HCL thuần: Terraform gọi provider để truy vấn dữ liệu, và kết quả có thể thay đổi khi hệ thống bên ngoài thay đổi.
+A data source is a `data` block used to read information from a provider or external system. It differs from pure HCL functions: Terraform calls the provider to query data, and results can change when external systems change.
 
-Ví dụ truy vấn AMI mới nhất phù hợp bộ lọc:
+Example querying the latest AMI matching filters:
 
 ```hcl
 data "aws_ami" "app" {
@@ -183,15 +183,15 @@ resource "aws_instance" "app" {
 }
 ```
 
-Khi có một AMI mới được phát hành và thỏa mãn bộ lọc, lần plan tiếp theo có thể đọc được ID khác. Vì AMI ID thường là thuộc tính buộc thay thế máy ảo, plan có thể đề xuất thay thế `aws_instance.app`. Không có dòng HCL nào thay đổi, nhưng dữ liệu bên ngoài đã thay đổi và làm kết quả kế hoạch khác đi.
+When a new AMI is published matching the filter, the next plan can read a different ID. Since AMI ID is typically an attribute that forces VM replacement, the plan may propose replacing `aws_instance.app`. Not a single line of HCL changed, yet external data changed and altered the plan outcome.
 
-Nếu cần khả năng tái tạo, hãy pin AMI ID hoặc dùng một đầu vào phiên bản đã được phê duyệt thay vì luôn truy vấn bản mới nhất. Nếu mục tiêu là chủ động cập nhật theo bản mới, giữ truy vấn động nhưng phải review kỹ plan và kiểm thử ứng dụng trước khi apply.
+If reproducibility is needed, pin the AMI ID or use an approved version input instead of always querying the latest. If the goal is intentionally updating to new releases, keep the dynamic query but review plans thoroughly and test the application before applying.
 
-### Data source được đọc ở plan hay apply?
+### Are Data Sources Read During Plan or Apply?
 
-Terraform thường đọc data source trong giai đoạn plan nếu các đối số truy vấn đã biết và không có thay đổi phụ thuộc khiến việc đọc cần trì hoãn. Khi đầu vào data source phụ thuộc vào thuộc tính unknown hoặc resource có thay đổi cần apply trước, Terraform có thể hoãn việc đọc đến giai đoạn apply. Khi đó, các thuộc tính của data source cũng có thể hiển thị là `(known after apply)` trong plan.
+Terraform normally reads a data source during the plan phase if its query arguments are known and there are no dependent changes requiring deferral. When data source inputs depend on unknown attributes or resources that must be applied first, Terraform may defer reading until the apply phase. In that case, the data source's attributes may also display as `(known after apply)` in the plan.
 
-Ví dụ, data source cần ID của một resource mới:
+For example, a data source needing the ID of a new resource:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -210,15 +210,15 @@ output "private_subnet_ids" {
 }
 ```
 
-Nếu VPC đang được tạo trong cùng kế hoạch, ID của nó chưa biết. Terraform có thể trì hoãn truy vấn subnet cho đến khi VPC được tạo. Output vì vậy có thể unknown trong plan và được xác định sau apply. Đây là hành vi bình thường khi có phụ thuộc hợp lệ.
+If the VPC is being created in the same plan, its ID is unknown. Terraform can defer querying subnets until the VPC is created. The output may therefore be unknown in the plan and determined after apply. This is normal behavior when there is a valid dependency.
 
-Một số data source phản ánh trạng thái thay đổi thường xuyên như vùng khả dụng, địa chỉ IP, phiên bản phần mềm hoặc bản phát hành mới nhất. Kết quả của chúng có thể khác nhau giữa các lần plan. Cần xem xét liệu thay đổi đó có nên ảnh hưởng đến hạ tầng được quản lý hay chỉ nên là thông tin tham khảo.
+Some data sources reflect frequently changing state such as availability zones, IP addresses, software versions, or latest releases. Their results can differ between plan runs. Consider whether those changes should affect managed infrastructure or serve only as reference information.
 
-## Data source external và chương trình bên ngoài
+## The external Data Source and External Programs
 
-Provider `external` cho phép Terraform gọi một chương trình bên ngoài để đọc dữ liệu và nhận kết quả dưới dạng JSON. Cách này có thể hữu ích khi chưa có provider phù hợp, nhưng kết quả phụ thuộc vào chương trình, môi trường chạy, biến môi trường và dữ liệu mà chương trình truy cập.
+The `external` provider lets Terraform invoke an external program to read data and receive the result as JSON. This can be useful when no suitable provider exists, but results depend on the program, runtime environment, environment variables, and the data the program accesses.
 
-Ví dụ khái quát:
+General example:
 
 ```hcl
 data "external" "build_metadata" {
@@ -234,64 +234,64 @@ output "build_version" {
 }
 ```
 
-Chương trình được gọi cần đọc JSON từ standard input và trả về JSON hợp lệ trên standard output; các giá trị trong kết quả cần có dạng chuỗi theo giao thức external provider. Nếu chương trình trả về thời gian hiện tại, đọc một file thay đổi liên tục hoặc gọi API không ổn định, output data source có thể khác nhau giữa các lần plan.
+The invoked program must read JSON from standard input and return valid JSON on standard output; values in the result must be strings per the external provider protocol. If the program returns the current time, reads a constantly changing file, or calls an unstable API, the data source output can differ between plans.
 
-Chương trình external nên có hành vi chỉ đọc, kết quả xác định theo đầu vào và không tạo side effect. Không dùng nó để thay thế quy trình tạo hoặc cập nhật tài nguyên, vì Terraform không thể quản lý đầy đủ vòng đời các side effect tùy ý của chương trình. Nếu có provider chính thức cho hệ thống cần truy vấn, ưu tiên data source của provider đó để có schema và hành vi rõ ràng hơn.
+An external program should be read-only, deterministic given its inputs, and free of side effects. Do not use it to replace resource creation or update workflows, because Terraform cannot fully manage arbitrary side effects of external programs. If an official provider exists for the target system, prefer that provider's data sources for clearer schemas and behavior.
 
-## Ảnh hưởng đến plan và state
+## Impact on Plan and State
 
-Dữ liệu động có thể tạo ra nhiều dạng thay đổi khác nhau:
+Dynamic data can produce several types of changes:
 
-- **Cập nhật thuộc tính:** một tag, nội dung template hoặc cấu hình thay đổi khi timestamp hoặc file đầu vào đổi.
-- **Thay thế resource:** một thuộc tính bất biến như AMI ID thay đổi do data source tìm được image khác.
-- **Thêm hoặc xóa instance:** tập file hoặc khóa đầu vào của `for_each` thay đổi.
-- **Giá trị unknown trong plan:** đầu vào chỉ có sau khi apply hoặc data source bị trì hoãn.
-- **Plan không ổn định:** cùng một commit nhưng dữ liệu bên ngoài thay đổi giữa các lần chạy, khiến kết quả kế hoạch khác nhau.
+- **Attribute updates:** a tag, template content, or configuration changes when a timestamp or input file changes.
+- **Resource replacement:** an immutable attribute such as AMI ID changes because a data source found a different image.
+- **Instance additions or removals:** a file set or `for_each` input key set changes.
+- **Unknown values in plan:** inputs only available after apply or deferred data sources.
+- **Unstable plans:** the same commit produces different plan results across runs because external data changed.
 
-State lưu trạng thái mà Terraform quản lý, nhưng không biến một nguồn dữ liệu động thành nguồn bất biến. Khi plan refresh resource và đọc lại data source, Terraform có thể nhận được thông tin mới. Nếu thông tin mới khác với state hoặc cấu hình, plan sẽ phản ánh sự khác biệt. Đây có thể là drift do thay đổi ngoài Terraform hoặc là kết quả dự kiến của một truy vấn động.
+State stores the state Terraform manages, but it does not turn a dynamic data source into an immutable source. When plan refreshes resources and re-reads data sources, Terraform can receive new information. If new information differs from state or configuration, the plan reflects that difference. This may be drift from changes outside Terraform or the expected result of a dynamic query.
 
-Không nên tự động kết luận mọi diff là drift. Hãy truy ngược nguồn dữ liệu: biểu thức nào tạo giá trị, file nào được đọc, data source nào được gọi và thuộc tính provider nào đã đổi. Sau đó xác định thay đổi là mong muốn, cần pin đầu vào hay cần cập nhật cấu hình.
+Do not automatically assume every diff is drift. Trace the data source: which expression produced the value, which file was read, which data source was called, and which provider attribute changed. Then determine whether the change is intended, requires pinning inputs, or requires updating the configuration.
 
-## Chiến lược giữ plan có thể dự đoán
+## Strategies for Keeping Plans Predictable
 
-Để hạn chế các thay đổi không mong muốn, có thể áp dụng các nguyên tắc sau:
+To minimize unwanted changes, apply the following principles:
 
-1. **Dùng biểu thức thuần cho định danh ổn định.** Nếu cùng đầu vào cần cùng kết quả, dùng hàm xác định như `sha256` hoặc `uuidv5`; tránh `uuid()` cho tên resource cần giữ lâu dài.
-2. **Chọn đúng cách dùng thời gian.** Dùng `plantimestamp()` cho mốc của một plan; dùng resource thời gian có state nếu cần lưu mốc tạo; chỉ dùng `timestamp()` khi giá trị thay đổi theo thời gian là chủ ý.
-3. **Pin dữ liệu triển khai quan trọng.** Chọn AMI ID, phiên bản image hoặc artifact đã được phê duyệt nếu cần bảo đảm cùng một đầu vào giữa các môi trường.
-4. **Quản lý file đầu vào trong Git.** Đưa template, script và policy vào kho mã nguồn, review diff file cùng plan, và chạy pipeline trên cùng commit.
-5. **Giữ data source có thể dự đoán.** Dùng bộ lọc rõ ràng, tránh truy vấn "mới nhất" khi không muốn tự động đổi phiên bản; nếu chấp nhận dữ liệu động, yêu cầu review khi kết quả thay đổi.
-6. **Giữ external data source chỉ đọc.** Truyền đầu vào tường minh, không phụ thuộc vào biến môi trường ngẫu nhiên hoặc thời gian của runner, và bảo đảm output JSON ổn định.
-7. **Review kế hoạch trước khi apply.** Trong CI/CD, tạo plan file bằng `terraform plan -out=tfplan`, lưu kết quả để review và áp dụng đúng plan đã được phê duyệt bằng `terraform apply tfplan`.
+1. **Use pure expressions for stable identifiers.** If identical inputs must yield identical outputs, use deterministic functions like `sha256` or `uuidv5`; avoid `uuid()` for resource names meant to persist.
+2. **Choose the right timestamp approach.** Use `plantimestamp()` for a single plan's timestamp; use stateful time resources if storing creation timestamps; only use `timestamp()` when time-varying values are intentional.
+3. **Pin critical deployment data.** Choose approved AMI IDs, image versions, or artifacts when consistent inputs across environments are required.
+4. **Manage input files in Git.** Keep templates, scripts, and policies in the source repository, review file diffs alongside plans, and run pipelines on the same commit.
+5. **Keep data sources predictable.** Use explicit filters and avoid "latest" queries when automatic version changes are unwanted; if dynamic data is accepted, require review when results change.
+6. **Keep external data sources read-only.** Pass explicit inputs, avoid relying on random environment variables or runner clocks, and ensure stable JSON outputs.
+7. **Review plans before applying.** In CI/CD, create a plan file with `terraform plan -out=tfplan`, save the output for review, and apply the exact approved plan with `terraform apply tfplan`.
 
-Ví dụ quy trình với một file kế hoạch:
+Example workflow using a plan file:
 
 ```bash
 terraform init
 terraform validate
 terraform plan -out=tfplan
-# Review kế hoạch và phê duyệt theo quy trình của nhóm
+# Review the plan and approve per team workflow
 terraform apply tfplan
 ```
 
-Plan file giúp áp dụng đúng kế hoạch đã review, nhưng không làm cho dữ liệu đầu vào động trở nên ổn định giữa các lần chạy. Pipeline vẫn cần bảo đảm file đầu vào và môi trường liên quan đúng với commit đã tạo plan.
+A plan file ensures the exact reviewed plan is applied, but it does not make dynamic input data stable across separate runs. Pipelines still need to ensure input files and related environments match the commit that produced the plan.
 
-Không nên dùng `lifecycle.ignore_changes` chỉ để che diff do timestamp, file hoặc data source không ổn định. Cách đó có thể bỏ qua thay đổi hợp lệ và khiến Terraform không còn phát hiện thuộc tính cần được quản lý. Hãy xử lý nguyên nhân ở nguồn dữ liệu hoặc chọn cơ chế lưu trữ phù hợp.
+Do not use `lifecycle.ignore_changes` merely to hide diffs caused by timestamps, files, or unstable data sources. Doing so can ignore valid changes and prevent Terraform from detecting attributes that should be managed. Address the root cause at the data source or choose an appropriate storage mechanism.
 
-## Kiểm tra nguyên nhân khi plan thay đổi bất ngờ
+## Investigating Unexpected Plan Changes
 
-Khi một plan xuất hiện diff dù mã HCL không đổi, có thể lần lượt kiểm tra:
+When a plan shows a diff even though HCL code has not changed, inspect in turn:
 
-- **Thời gian:** có `timestamp()` hoặc `plantimestamp()` trong thuộc tính được lưu lâu dài không? Giá trị đó có chủ ý thay đổi ở mỗi plan không?
-- **Giá trị ngẫu nhiên:** có `uuid()` hoặc hàm tạo dữ liệu không ổn định được dùng trực tiếp trong thuộc tính resource không?
-- **File cục bộ:** nội dung, checksum hoặc tập file có thay đổi trên runner không? Pipeline có checkout đúng commit không?
-- **Data source:** truy vấn có trả về ID hoặc phiên bản mới không? API có thay đổi dữ liệu giữa hai lần đọc không?
-- **External program:** chương trình có phụ thuộc vào thời gian, biến môi trường, thư mục làm việc hoặc dịch vụ bên ngoài không?
-- **Refresh và drift:** tài nguyên thực tế có bị sửa ngoài Terraform không? Provider có trả về thuộc tính mới hoặc cách chuẩn hóa khác không?
-- **Phụ thuộc unknown:** data source có bị trì hoãn đến apply do đầu vào chưa biết không? Các khóa `for_each` và số lượng `count` đã biết trước chưa?
+- **Time:** is `timestamp()` or `plantimestamp()` used in a persistently stored attribute? Is that value intended to change on every plan?
+- **Random values:** is `uuid()` or an unstable data-generating function used directly in a resource attribute?
+- **Local files:** did file contents, checksums, or file sets change on the runner? Did the pipeline check out the right commit?
+- **Data sources:** did a query return a new ID or version? Did an API change data between two reads?
+- **External programs:** does the program depend on time, environment variables, working directory, or external services?
+- **Refresh and drift:** was the actual resource modified outside Terraform? Did the provider return a new attribute or different normalization?
+- **Unknown dependencies:** was a data source deferred until apply due to unknown inputs? Are `for_each` keys and `count` values known ahead of time?
 
-`terraform console` có thể giúp thử các biểu thức với đầu vào hiện có. `terraform plan` cho thấy thay đổi mà Terraform dự kiến, còn `terraform providers` giúp kiểm tra provider được dùng trong cấu hình. Trong CI, có thể chạy plan hai lần với cùng commit và cùng đầu vào đã khóa; nếu kết quả khác nhau, cần kiểm tra nguồn dữ liệu động và môi trường chạy thay vì tự động chấp nhận diff.
+`terraform console` can help test expressions against current inputs. `terraform plan` shows changes Terraform expects, while `terraform providers` inspects providers used in the configuration. In CI, you can run plan twice on the same commit with locked inputs; if results differ, inspect dynamic data sources and the runtime environment rather than automatically accepting the diff.
 
-## Kết luận
+## Conclusion
 
-Hàm phụ thuộc thời gian như `timestamp()` và `plantimestamp()`, hàm đọc file như `file()` hoặc `filesha256()`, và data source truy vấn hệ thống bên ngoài đều có thể làm plan thay đổi dù mã HCL không đổi. Nguyên nhân là các giá trị đầu vào của biểu thức thay đổi theo thời gian, filesystem hoặc API. Để kiểm soát kết quả, cần phân biệt giá trị tạm thời với giá trị cần lưu lâu dài, pin dữ liệu triển khai quan trọng, quản lý file đầu vào bằng Git, giữ external data source chỉ đọc và review plan trước khi apply. Khi hiểu nguồn gốc của từng giá trị, nhóm có thể giảm diff không mong muốn và triển khai hạ tầng nhất quán hơn.
+Time-dependent functions such as `timestamp()` and `plantimestamp()`, file-reading functions such as `file()` or `filesha256()`, and data sources querying external systems can all cause plans to change even when HCL code stays unchanged. The reason is that expression inputs vary with time, the filesystem, or APIs. To keep results under control, distinguish temporary values from persistently stored ones, pin critical deployment data, manage input files in Git, keep external data sources read-only, and review plans before applying. Understanding where each value originates helps teams reduce unwanted diffs and deploy infrastructure more consistently.

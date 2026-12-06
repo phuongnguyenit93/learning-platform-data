@@ -1,8 +1,8 @@
-# Kiểm thử idempotency, tranh chấp cập nhật và gửi đồng thời
+# Testing Idempotency, Update Contention, and Concurrent Requests
 
-## 1. Hai request cùng lúc có thể tạo lỗi mà kiểm thử tuần tự không thấy
+## 1. Two Simultaneous Requests Can Trigger Bugs That Sequential Tests Miss
 
-Một hệ thống kho có 5 đơn vị sản phẩm `sku_19` còn có thể giữ chỗ. Nhân viên bấm nút “Giữ 4 sản phẩm để đóng gói”, nhưng kết nối bị gián đoạn; ứng dụng gửi lại yêu cầu. Cùng lúc, một nhân viên khác giữ 3 sản phẩm.
+An inventory system has 5 units of product `sku_19` available to reserve. One staff member clicks “Reserve 4 units for packing,” the connection drops, and the app retries the request. Simultaneously, another staff member reserves 3 units.
 
 ```http
 POST /v1/stock-reservations HTTP/1.1
@@ -18,33 +18,33 @@ Content-Type: application/json
 }
 ```
 
-Nếu hai bản sao **cùng ý định** đều được xử lý, server có thể giữ 8 sản phẩm thay vì 4. Nếu hai ý định **khác nhau** cùng đọc “còn 5” rồi mỗi bên ghi một phép giảm độc lập, tổng số đặt giữ có thể lên 7, vượt 5.
+If both copies of the **same intent** execute, the server might reserve 8 units instead of 4. If two **different intents** both read “5 remaining” and each writes an independent decrement, total reservations can hit 7, exceeding 5.
 
-Hai sự cố này khác nhau:
+These are two distinct failure modes:
 
-- **Trùng lặp ý định:** hai request cùng `Idempotency-Key` tương ứng **một** lần giữ hàng, không được tạo hai reservation.
-- **Tranh chấp tài nguyên:** hai request có **key khác nhau**, đều hợp lệ riêng lẻ, nhưng không được cùng phá ràng buộc lượng hàng có thể đặt giữ.
+- **Duplicate intent:** two requests sharing `Idempotency-Key` represent **one** reservation and must not create two reservations.
+- **Resource contention:** two requests with **different keys** are each individually valid yet must not jointly violate the reservable stock invariant.
 
-Một bài kiểm thử gửi POST một lần rồi nhận `201 Created` **không chứng minh** cả hai thuộc tính. Bài test gửi hai POST liên tiếp cũng chưa chứng minh server đúng khi chúng đến **đồng thời**, khi worker crash hoặc khi response đầu bị mất.
+A test sending POST once and receiving `201 Created` **proves neither property**. Sending two POSTs sequentially still fails to prove correctness when they arrive **concurrently**, when workers crash, or when the first response is lost.
 
-**Chất lượng thiết kế API không chỉ được đánh giá qua JSON schema.** Hợp đồng phải nói rõ ý nghĩa của retry, thứ tự commit, kết quả khi xung đột và cách consumer khôi phục sau sự cố mạng.
+**API design quality is not judged by JSON schemas alone.** Contracts must specify retry semantics, commit ordering, conflict outcomes, and how consumers recover from network faults.
 
-Bài **“Kiểm thử idempotency, tranh chấp cập nhật và gửi đồng thời”** thuộc chương **Kiểm thử hợp đồng và đánh giá chất lượng thiết kế** trong module `INTEGRATION_API_FUNDAMENTALS`. Module hướng đến thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, từ request–response, dữ liệu trao đổi và HTTP đến lỗi, phiên bản và khả năng tương thích, đồng thời cân nhắc bảo mật, độ tin cậy, hiệu năng và cách thiết kế phù hợp nhu cầu tích hợp.
+The lesson **“Testing Idempotency, Update Contention, and Concurrent Requests”** belongs to the chapter **Contract Testing and Design Quality Evaluation** of `INTEGRATION_API_FUNDAMENTALS`. The module focuses on designing APIs as **communication contracts between systems**, from request–response, exchanged data, and HTTP to errors, versioning, compatibility, security, reliability, performance, and practical integration needs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt idempotency, optimistic concurrency, atomicity, isolation và delivery.
-2. Thiết kế/kiểm thử `Idempotency-Key`, fingerprint, retention, replay và request đang chạy.
-3. Kiểm tra race cùng key, khác key và cùng resource khác payload.
-4. Dùng `ETag`, `If-Match`, `412`, `428`, `409` đúng ý nghĩa.
-5. Mô phỏng timeout sau commit, crash, retry, nhiều instance và side effect upstream.
-6. Viết contract tests kiểm cả **HTTP response lẫn bất biến nghiệp vụ**.
+1. Distinguish idempotency, optimistic concurrency, atomicity, isolation, and delivery.
+2. Design and test `Idempotency-Key`, fingerprinting, retention, replay, and in-flight requests.
+3. Test races with identical keys, distinct keys, and identical resources with differing payloads.
+4. Use `ETag`, `If-Match`, `412`, `428`, and `409` accurately by semantics.
+5. Simulate post-commit timeouts, crashes, retries, multi-instance setups, and upstream side effects.
+6. Write contract tests verifying both **HTTP responses and business invariants**.
 
-## 2. Định nghĩa idempotency theo hiệu ứng, không phải byte response
+## 2. Define Idempotency by Effect, Not by Response Bytes
 
-Một thao tác **idempotent** nếu thực hiện nhiều lần cùng yêu cầu về mặt ngữ nghĩa có **cùng intended effect** trên server như thực hiện một lần. Điều đó không yêu cầu mọi byte trong response giống hệt nhau.
+An operation is **idempotent** if executing semantically identical requests multiple times yields the **same intended effect** on the server as executing once. It does not require every byte of the response to match identically.
 
-Ví dụ đặt giá trị:
+Example setting a value:
 
 ```http
 PUT /v1/user-preferences/theme HTTP/1.1
@@ -53,60 +53,60 @@ Content-Type: application/json
 {"theme":"dark"}
 ```
 
-Gửi lại yêu cầu này có thể giữ `theme = dark`. Trái lại, lệnh “tăng số lượng thêm 1” thường không idempotent:
+Resending this request keeps `theme = dark`. Conversely, “increment quantity by 1” is typically non-idempotent:
 
 ```json
 {"incrementBy": 1}
 ```
 
-Gửi hai lần có thể tăng hai đơn vị.
+Sending it twice can add two units.
 
-| HTTP method | Ngữ nghĩa liên quan | Chú ý kiểm thử |
+| HTTP Method | Relevant Semantics | Testing Focus |
 |---|---|---|
-| `GET`, `HEAD`, `OPTIONS` | Safe và idempotent theo semantics HTTP | Không gây thay đổi nghiệp vụ do caller yêu cầu; logs/metrics phụ không phá khái niệm |
-| `PUT` | Idempotent về intended effect khi request giống nhau | Response lần đầu/lần sau có thể khác; vẫn cần concurrency control |
-| `DELETE` | Idempotent về intended effect | `204` lần đầu, `404` lần sau có thể phù hợp theo contract |
-| `POST` | Không mặc định idempotent | Có thể thiết kế idempotency ở cấp API bằng key/intent |
-| `PATCH` | Không mặc định idempotent | Tùy thao tác patch, ngữ nghĩa và điều kiện áp dụng |
+| `GET`, `HEAD`, `OPTIONS` | Safe and idempotent per HTTP semantics | No caller-requested business mutations; auxiliary logs/metrics do not break the concept |
+| `PUT` | Idempotent intended effect for identical requests | First/subsequent response status may differ; still needs concurrency control |
+| `DELETE` | Idempotent intended effect | `204` first time, `404` next time may fit contract |
+| `POST` | Not idempotent by default | API-level idempotency can be designed via keys/intents |
+| `PATCH` | Not idempotent by default | Depends on patch operation, semantics, and preconditions |
 
-Cần phân biệt:
+Distinguish:
 
-- **Idempotent effect:** retry một ý định không nhân đôi hiệu ứng.
-- **Response replay:** server có thể trả lại status/body/`Location` đã cam kết; đây là **chính sách bổ sung**.
-- **Exactly-once execution/delivery:** không tự được bảo đảm bởi HTTP hoặc chỉ một key; nhiều tầng mạng/queue có thể gửi lặp.
+- **Idempotent effect:** retrying one intent never duplicates its effect.
+- **Response replay:** server may return the originally committed status/body/`Location`; this is an **additional policy**.
+- **Exactly-once execution/delivery:** not automatically guaranteed by HTTP or a header key alone; network/queue layers can redeliver.
 
-Một API thực tế thường nhắm tới **một hiệu ứng nghiệp vụ cho một ý định định danh được**, thông qua deduplication, transaction, unique constraint và reconciliation.
+Real APIs generally aim for **one business effect per identifiable intent**, achieved via deduplication, transactions, unique constraints, and reconciliation.
 
-## 3. Idempotency và tranh chấp cập nhật là hai bài toán
+## 3. Idempotency and Update Contention Are Two Distinct Problems
 
 ```text
-A. Hai request cùng key và cùng payload:
+A. Two requests with same key and same payload:
    reserve(ord_401, sku_19, qty=4), key=K
    reserve(ord_401, sku_19, qty=4), key=K
-   → Một intent, nhiều lần truyền.
+   → One intent, multiple transmissions.
 
-B. Hai request khác key:
+B. Two requests with different keys:
    reserve(ord_401, sku_19, qty=4), key=K1
    reserve(ord_402, sku_19, qty=3), key=K2
-   → Hai intents độc lập tranh chấp cùng 5 đơn vị tồn kho.
+   → Two independent intents contending for the same 5 units of stock.
 ```
 
-Idempotency key giúp tránh **trùng ý định A**; nó không tự ngăn K1 và K2 cùng phá bất biến tồn kho. Muốn giải quyết B cần **atomic conditional write/transaction, version guard, lock hoặc constraint theo invariant**.
+Idempotency keys prevent **duplicate intent A**; they do not prevent K1 and K2 from jointly violating stock invariants. Solving B requires **atomic conditional writes/transactions, version guards, locks, or invariant constraints**.
 
-Ngược lại, một transaction kho rất chặt vẫn có thể trừ hai lần nếu hai request cùng intent mà server không nhận ra trùng lặp.
+Conversely, even a strict inventory transaction can still deduct twice if two requests represent one intent and the server fails to recognize the duplicate.
 
-| Thuộc tính | Câu hỏi kiểm chứng |
+| Property | Verification Question |
 |---|---|
-| Deduplication | Một intent gửi N lần có bao nhiêu side effects? |
-| Atomic transition | Hai thao tác tranh một resource có phá invariant không? |
-| Optimistic concurrency | Update dùng version cũ có bị từ chối? |
-| Durability | Crash sau commit có tìm lại kết quả được không? |
-| Isolation | Hai tenant có thể va chạm key, đọc kết quả nhau không? |
-| Recovery | Client sau timeout có thể tra cứu/reconcile? |
-| Availability | Khi ledger/lock/store lỗi, server fail an toàn hay nhân đôi effect? |
-| Ordering | Event/request có thứ tự được bảo đảm ở đâu? |
+| Deduplication | Sent N times, how many side effects does one intent produce? |
+| Atomic transition | Do two operations competing for one resource break invariants? |
+| Optimistic concurrency | Are updates using stale versions rejected? |
+| Durability | After a crash post-commit, can outcomes still be retrieved? |
+| Isolation | Can two tenants collide on keys or read each other's outcomes? |
+| Recovery | Can a client look up/reconcile after a timeout? |
+| Availability | When ledger/lock/store fails, does the server fail safely or duplicate effects? |
+| Ordering | Where is request/event ordering guaranteed? |
 
-## 4. Thiết kế hợp đồng Idempotency-Key cho POST tạo giữ chỗ
+## 4. Designing the Idempotency-Key Contract for Reservation POSTs
 
 Request:
 
@@ -125,7 +125,7 @@ Accept: application/json
 }
 ```
 
-Nếu tạo thành công:
+On creation success:
 
 ```http
 HTTP/1.1 201 Created
@@ -142,31 +142,31 @@ Cache-Control: private, no-store
 }
 ```
 
-**Header trong ví dụ là một thỏa thuận ở cấp API**: chỉ tên `Idempotency-Key` chưa quy định namespace, retention, fingerprint, cách replay hoặc behavior với in-progress.
+**The header here is an API-level agreement**: naming `Idempotency-Key` alone does not define namespace, retention, fingerprinting, replay behavior, or in-progress handling.
 
-Cần công bố:
+Publish explicitly:
 
-- Endpoint/command nào bắt buộc key.
-- Định dạng, độ dài, cách tạo và scope của key.
-- Tiêu chí **hai payload có cùng ý nghĩa**.
-- Behavior khi cùng key/cùng payload hoặc cùng key/khác payload.
-- Behavior khi intent đầu còn đang xử lý.
-- Status/body/headers nào được replay, phần nào được tính lại.
-- Outcome nào được giữ (success, business error, 5xx chưa rõ).
-- TTL của dedup record và thời điểm bắt đầu TTL.
-- Khả năng tra lại outcome theo resource ID/business intent khi response bị mất.
+- Which endpoints/commands require keys.
+- Key format, length, generation rules, and scope.
+- Criteria for **two payloads sharing the same meaning**.
+- Behavior for same key/same payload vs. same key/different payload.
+- Behavior when the initial intent is still in progress.
+- Which statuses/bodies/headers replay vs. recompute.
+- Which outcomes persist (success, business error, uncertain 5xx).
+- Dedup record TTL and when TTL starts ticking.
+- How to look up outcomes by resource ID/business intent when responses drop.
 
-Đừng chỉ ghi “đã hỗ trợ idempotency” rồi để mỗi SDK đoán.
+Never write simply “supports idempotency” and leave every SDK guessing.
 
-## 5. Phạm vi key phải có ranh giới identity và tenant
+## 5. Key Scope Must Enforce Identity and Tenant Boundaries
 
-Một ledger không nên chỉ lấy:
+A ledger must never key solely by:
 
 ```text
 key = "reservation-intent-901"
 ```
 
-khi nhiều tenant/client có thể dùng cùng chuỗi. Một namespace nội bộ:
+when multiple tenants or clients might send the same string. An internal namespace:
 
 ```text
 dedupScope = (
@@ -177,31 +177,31 @@ dedupScope = (
 )
 ```
 
-Phạm vi thực tế phải theo hợp đồng nghiệp vụ: có thể theo tenant, client, principal hoặc business intent. Dùng **danh tính đã xác thực**, không tin `X-Tenant-Id` tự khai.
+Actual scope follows the business contract: per tenant, client, principal, or business intent. Derive scope from **authenticated identity**, never trusting self-declared `X-Tenant-Id` headers.
 
-Ba test cần có:
+Three required tests:
 
-1. **Cùng tenant, cùng client, cùng key và payload:** một intent.
-2. **Khác tenant nhưng cùng chuỗi key:** không replay response lẫn nhau; có thể có hai intents độc lập.
-3. **Cùng tenant nhưng app/user khác:** áp đúng phạm vi dedup đã công bố; không ngầm làm lộ result.
+1. **Same tenant, same client, same key and payload:** one intent.
+2. **Different tenant, same key string:** never replays each other's responses; treated as two independent intents.
+3. **Same tenant, different app/user:** applies published dedup scope without leaking outcomes across callers.
 
-Key thường cần đủ khả năng tránh va chạm và **giữ nguyên qua retry cùng intent**. Không dùng raw bearer token làm key hoặc dữ liệu log. **Biết key không phải bằng chứng quyền** đọc reservation đã tạo.
+Keys should avoid collisions and **stay constant across retries of the same intent**. Never use raw bearer tokens as keys or log values. **Knowing a key is not proof of permission** to read the created reservation.
 
-## 6. Fingerprint: cùng key nhưng request có cùng nghĩa không?
+## 6. Fingerprinting: Same Key, Same Request Meaning?
 
 ```json
 {"orderId":"ord_401","sku":"sku_19","quantity":4}
 ```
 
-và:
+and:
 
 ```json
 {"orderId":"ord_401","sku":"sku_19","quantity":5}
 ```
 
-khác ý định. Nếu server trả reservation 4 cho request quantity 5, client sẽ hiểu sai; nếu tạo thêm reservation thứ hai với key cũ, dedup thất bại.
+differ in intent. Returning a reservation of 4 for a request asking for 5 misleads the client; creating a second reservation under the old key breaks deduplication.
 
-Có thể tính fingerprint:
+Fingerprints can be computed as:
 
 ```text
 fingerprint = hash(
@@ -209,21 +209,21 @@ fingerprint = hash(
 )
 ```
 
-Những điều cần quyết định:
+Design decisions required:
 
-- Thứ tự JSON properties có ảnh hưởng không?
-- `4` và `4.0` có tương đương khi schema là integer không?
-- `null` so với missing field có khác nghĩa không?
-- Defaults được tính thế nào?
-- Currency, locale, filter, headers ảnh hưởng kết quả có nằm trong fingerprint?
-- File upload cần digest nào, version object nào?
-- Unicode normalization có áp dụng không?
+- Does JSON property order matter?
+- Are `4` and `4.0` equivalent when the schema specifies integer?
+- Do `null` vs. missing fields differ semantically?
+- How are defaults accounted for?
+- Are currency, locale, filters, or result-affecting headers included in the fingerprint?
+- For file uploads, which digest and object version apply?
+- Is Unicode normalization applied?
 
-Không có cách normalize duy nhất cho mọi API. Hash **raw bytes** có thể phân biệt hai JSON cùng nghĩa, còn normalize quá mức có thể gộp hai yêu cầu khác nghĩa. Phải chọn policy, công bố và test.
+No single normalization suits every API. Hashing **raw bytes** may treat two semantically identical JSONs as distinct, whereas overly aggressive normalization can merge two meaningfully different requests. Pick a policy, publish it, and test it.
 
-Không log toàn raw body chứa token/PII để debug fingerprint. Log có thể dùng mã match/mismatch và hash/định danh an toàn theo chính sách.
+Never log full raw bodies containing tokens or PII to debug fingerprints. Log match/mismatch codes and safe hashes/identifiers per policy.
 
-## 7. State machine của idempotency ledger
+## 7. State Machine of an Idempotency Ledger
 
 ```mermaid
 stateDiagram-v2
@@ -233,12 +233,12 @@ stateDiagram-v2
     IN_PROGRESS --> RECOVERING: Crash / uncertain outcome
     RECOVERING --> COMPLETED: Reconcile committed effect
     RECOVERING --> FAILED_FINAL: Verified terminal failure
-    IN_PROGRESS --> FAILED_FINAL: Terminal error theo policy
+    IN_PROGRESS --> FAILED_FINAL: Terminal error per policy
     COMPLETED --> [*]: End retention
     FAILED_FINAL --> [*]: End retention
 ```
 
-Đây là **mô hình ứng dụng minh họa**, không phải HTTP states. `FAILED_FINAL` không được gán cho mọi HTTP 500 khi chưa biết side effect có commit hay không.
+This is an **illustrative application model**, not HTTP states. `FAILED_FINAL` must never be assigned automatically to every HTTP 500 before verifying whether side effects committed.
 
 Pseudocode:
 
@@ -258,32 +258,32 @@ if entry.fingerprint != fingerprint:
     reject key reuse mismatch
 
 if entry is IN_PROGRESS:
-    wait / return 202 status / 409 in-progress theo policy
+    wait / return 202 status / 409 in-progress per policy
     NEVER execute duplicate effect
 
 if entry is COMPLETED:
     recheck access and return agreed result/status
 ```
 
-Nếu ledger và side effects nằm ở nhiều hệ giao dịch khác nhau, cần thêm outbox/inbox/reconciliation; pseudocode không tự bảo đảm tính nguyên tử xuyên hệ thống.
+When the ledger and side effects live in separate transactional systems, outbox/inbox/reconciliation is also needed; this pseudocode does not magically provide cross-system atomicity.
 
-## 8. Response của retry phải có chính sách rõ
+## 8. Retry Responses Require Explicit Policies
 
-| Tình huống | Lựa chọn response ví dụ | Bất biến bắt buộc |
+| Situation | Example Response Option | Mandatory Invariant |
 |---|---|---|
-| Intent mới thành công | `201` + `Location` + resource body | Tạo một reservation |
-| Cùng key/payload sau hoàn tất | Replay `201` hoặc trả `200`/resource tùy contract | Không tạo resource mới |
-| Cùng key/payload khi đang chạy | `202` + status URI, `409` in-progress, hoặc wait bounded | Không xử lý effect thứ hai |
-| Cùng key/khác payload | `409`/validation error theo contract | Không gộp hai ý định |
-| Key thiếu ở endpoint bắt buộc | `400` theo contract | Không lặng lẽ tạo key khác |
-| Key đã hết retention | Có thể coi như intent mới | Client biết rủi ro duplicate |
-| Outcome chưa xác định sau crash | Processing/reconciling status | Không tuyên bố chắc chắn failed |
+| New intent succeeds | `201` + `Location` + resource body | Creates one reservation |
+| Same key/payload after completion | Replay `201` or return `200`/resource per contract | Zero new resources created |
+| Same key/payload while in flight | `202` + status URI, `409` in-progress, or bounded wait | Never runs a second effect |
+| Same key/different payload | `409`/validation error per contract | Never merges two intents |
+| Missing key on required endpoint | `400` per contract | Never silently invents a key |
+| Key past retention | May be treated as new intent | Client understands duplicate risk |
+| Outcome uncertain after crash | Processing/reconciling status | Never falsely reports definitive failure |
 
-Không có một HTTP status code duy nhất cho mọi nhánh duplicate. Mỗi API phải định nghĩa behavior để SDK không đoán.
+No single HTTP status fits every duplicate branch. Each API must define behavior so SDKs never guess.
 
-### Replay không nhất thiết replay mọi header
+### Replay Need Not Replay Every Header
 
-Một API có thể replay:
+An API may replay:
 
 ```http
 HTTP/1.1 201 Created
@@ -294,11 +294,11 @@ Cache-Control: private, no-store
 {"id":"res_901","orderId":"ord_401","sku":"sku_19","quantity":4}
 ```
 
-`201` trên retry là replay outcome đã lưu, **không có nghĩa mới tạo lần nữa**. Header `Date`, trace ID hoặc download URL ngắn hạn có thể khác; định nghĩa phần cố định và phần được tái tính theo contract.
+`201` on a retry is a replay of the saved outcome, **not meaning a new creation occurred**. `Date`, trace IDs, or short-lived download URLs may differ; define fixed vs. recomputed parts in the contract.
 
-Nếu business resource đổi trạng thái sau lần đầu, cần nói rõ retry trả **snapshot ban đầu** hay **representation hiện tại**; không để client nhầm một bản replay đã lỗi thời với trạng thái hiện hành.
+If the underlying business resource changed state after the first request, specify whether retries return the **initial snapshot** or **current representation**; never let clients mistake a stale replay for live state.
 
-## 9. Hai request cùng key gửi đồng thời: atomic claim trên hạ tầng chung
+## 9. Two Concurrent Requests with Same Key: Atomic Claim on Shared Storage
 
 ```mermaid
 sequenceDiagram
@@ -310,40 +310,40 @@ sequenceDiagram
     C->>B: POST reserve key K
     A->>DB: Atomic insert K + fingerprint
     B->>DB: Atomic insert K + fingerprint
-    DB-->>A: A thắng unique constraint
-    DB-->>B: Key đã tồn tại / IN_PROGRESS
+    DB-->>A: A wins unique constraint
+    DB-->>B: Key exists / IN_PROGRESS
     A->>DB: Commit one reservation
     A-->>C: 201 res_901
     B->>DB: Check K result/status
-    B-->>C: Replay hoặc in-progress response
+    B-->>C: Replay or in-progress response
 ```
 
-Một map in-memory ở từng API instance **không đủ** nếu load balancer chuyển retry sang instance khác. Atomic claim cần đúng phạm vi multi-instance/region mà contract hứa.
+An in-memory map per API instance **is insufficient** if a load balancer routes retries to another instance. Atomic claims must cover the multi-instance/multi-region scope promised by the contract.
 
-Những điều test phải kiểm:
+Tests must verify:
 
-- Một owner có quyền thực hiện effect.
-- Cùng key/payload không tạo hai reservations hoặc hai trừ kho.
-- Request thứ hai khi request đầu còn chạy không tự thực hiện intent.
-- Crash/lease expiry không cho worker cũ và mới cùng commit (fencing/version).
-- Authorization không bị bỏ qua khi replay, kể cả key trùng tenant khác.
+- At most one owner gains permission to execute the effect.
+- Same key/payload never creates two reservations or two inventory deductions.
+- A second request arriving while the first runs never executes the intent.
+- Crashes/lease expirations prevent old and new workers from both committing (fencing/versioning).
+- Authorization is never skipped during replay, even if keys collide across tenants.
 
-**Hai POST tuần tự chỉ kiểm replay after completion**, chưa chứng minh atomicity khi cùng lúc tranh key.
+**Two sequential POSTs test only post-completion replay**, never proving atomicity under concurrent key contention.
 
-## 10. Cùng key nhưng khác payload đến đồng thời
+## 10. Same Key, Different Payload Arriving Concurrently
 
 ```text
 Request A: key=K, quantity=4
 Request B: key=K, quantity=5
 
-Yêu cầu:
-- Nhiều nhất một intent được nhận.
-- Request còn lại nhận mismatch/conflict.
-- Không tạo cả reservation 4 và 5 dưới cùng key.
-- Fingerprint không bị request thua ghi đè.
+Requirements:
+- At most one intent is accepted.
+- The other request receives mismatch/conflict.
+- Never create both reservation 4 and 5 under the same key.
+- Fingerprint is never overwritten by the losing request.
 ```
 
-Lỗi race thường phát sinh khi server làm:
+Race bugs arise when servers do:
 
 ```text
 if key not found:
@@ -351,14 +351,14 @@ if key not found:
     insert ledger record
 ```
 
-Cả hai requests có thể cùng thấy “not found” và thực hiện effect. **Atomic claim** key phải diễn ra trước hoặc gắn chặt với execution/recovery theo thiết kế.
+Both requests can read “not found” and run the effect. **Atomic key claiming** must precede or tightly couple with execution/recovery by design.
 
-Scheduler không bảo đảm A luôn thắng B. Test có thể chấp nhận **A thắng/B conflict hoặc B thắng/A conflict** miễn bất biến đúng. Nếu cần ép A thắng, điều khiển điểm commit bằng barrier/hook, không dựa vào `sleep(100)`.
+Schedulers do not guarantee A always beats B. Tests should accept **either A wins/B conflicts or B wins/A conflicts** as long as invariants hold. To force A to win, control commit timing via a barrier/hook rather than `sleep(100)`.
 
 
-## 11. Mất response sau commit: trạng thái không biết khác thất bại
+## 11. Lost Response After Commit: Uncertain Differs from Failed
 
-Một request có thể commit thành công, nhưng response `201` bị mất trên đường về. Client chỉ thấy timeout, **không có bằng chứng** server đã rollback.
+A request can commit cleanly while its `201` response disappears in transit. The client sees only a timeout, **with zero proof** the server rolled back.
 
 ```mermaid
 sequenceDiagram
@@ -368,81 +368,81 @@ sequenceDiagram
     C->>API: POST key=K
     API->>DB: Commit res_901 + ledger K
     DB-->>API: Commit success
-    API--xC: Response 201 bị mất
-    Note over C: Không biết outcome
-    C->>API: Retry cùng key K, cùng payload
+    API--xC: 201 response lost
+    Note over C: Outcome unknown
+    C->>API: Retry same key K, same payload
     API->>DB: Lookup ledger K
-    DB-->>API: res_901 đã commit
-    API-->>C: Replay res_901 hoặc current status theo contract
+    DB-->>API: res_901 already committed
+    API-->>C: Replay res_901 or current status per contract
 ```
 
-**Không tạo key mới cho cùng intent chỉ vì HTTP timeout**. Nếu client tạo key mới, server có thể coi đó là reservation thứ hai.
+**Never mint a new key for the same intent merely because HTTP timed out.** Doing so causes the server to treat it as a second reservation.
 
-### Phải kiểm những cửa sổ lỗi khác nhau
+### Test Different Failure Windows
 
-| Điểm gián đoạn | Điều cần kiểm |
+| Disruption Point | What to Verify |
 |---|---|
-| Trước khi request đến server | Không có effect, retry cùng key có thể thực hiện |
-| Sau atomic claim nhưng trước business commit | Recovery phát hiện intent đang/không còn chạy |
-| Sau business commit nhưng trước hoàn tất ledger | Không trừ kho lần hai; có đường reconcile |
-| Sau ledger completion nhưng trước gửi response | Retry có thể tìm lại kết quả |
-| Sau response được gửi nhưng client không nhận | Client vẫn dùng cùng key để tra lại |
-| Sau khi ledger key hết retention | Không hứa dedup vô hạn; business identity/lookup có thể còn bảo vệ |
+| Before request reaches server | Zero effects; retry with same key may execute |
+| After atomic claim, before business commit | Recovery detects intent in-flight or aborted |
+| After business commit, before ledger completion | Never deducts stock twice; reconciliation path exists |
+| After ledger completion, before sending response | Retry retrieves stored outcome |
+| After response sent, client missed it | Client still resolves outcome with same key |
+| After dedup key expires retention | Infinite dedup not promised; business ID/lookup may still guard |
 
-Muốn kiểm “timeout sau commit”, test phải **có hook/failpoint để xác nhận commit đã xảy ra** trước khi cắt response; ngắt request ở thời điểm ngẫu nhiên không chứng minh kịch bản này.
+To test “timeout after commit,” tests must **use a hook/failpoint confirming commit occurred** before dropping the response; cutting connections at random times proves nothing about this window.
 
-## 12. Retention của dedup key khác vòng đời của tài nguyên
+## 12. Dedup Key Retention Differs from Resource Lifecycle
 
-Ví dụ một chính sách:
+Example policy:
 
 ```text
 Reservation resource:
-  tồn tại theo nghiệp vụ giữ chỗ và audit policy.
+  persists per reservation business and audit policies.
 
 Idempotency record:
-  giữ 48 giờ kể từ thời điểm tiếp nhận intent đầu.
+  retained 48 hours from initial intent acceptance.
 
 Business uniqueness:
-  chỉ một active reservation cho
-  (tenantId, orderId, sku, purpose), nếu domain yêu cầu.
+  at most one active reservation for
+  (tenantId, orderId, sku, purpose), if required by domain.
 ```
 
-Những khoảng thời gian là **giả định thiết kế**, không phải quy định HTTP. Sau TTL, cùng key có thể được coi là intent mới nếu không có ràng buộc khác.
+These durations are **design assumptions**, not HTTP mandates. Past TTL, reusing the same key may count as a new intent unless other constraints block it.
 
-Các test cần có:
+Tests needed:
 
-- Retry trước TTL và đúng ranh giới TTL.
-- Retry sau TTL với cùng key/payload; outcome có thể khác theo contract.
-- Resource đã bị hủy nhưng ledger còn: replay ban đầu hay trạng thái mới?
-- Người dùng mất quyền xem resource trước khi retry: không replay dữ liệu nhạy cảm trái quyền.
-- Cleanup vật lý ledger trễ so với TTL logic: behavior có thống nhất không?
-- Clock skew giữa instances: một key không được hết hạn sớm/chậm tùy node ngoài chính sách đã công bố.
+- Retries before TTL and right at the TTL boundary.
+- Retries after TTL with same key/payload; outcome may differ per contract.
+- Resource already cancelled while ledger remains: replay original outcome or current state?
+- User lost read permissions before retrying: never replay sensitive data unlawfully.
+- Physical ledger cleanup lags logical TTL: is behavior consistent?
+- Clock skew across instances: keys never expire early/late per node beyond published policy.
 
-Dùng **fake clock** được kiểm soát, không đợi thật hai ngày hoặc thay clock của môi trường production.
+Use a **controlled fake clock** rather than waiting two real days or altering production clocks.
 
-## 13. Tính nguyên tử giữa ledger và business effect
+## 13. Atomicity Between Ledger and Business Effects
 
-Một lỗi triển khai nguy hiểm:
+A dangerous implementation bug:
 
 ```text
-Transaction 1: ghi ledger K = COMPLETED
-Transaction 2: tạo reservation + trừ availableUnits
+Transaction 1: write ledger K = COMPLETED
+Transaction 2: create reservation + deduct availableUnits
 
-Crash giữa hai transaction:
-ledger báo completed nhưng reservation không tồn tại.
+Crash between transactions:
+ledger says completed while reservation does not exist.
 ```
 
-Lỗi ngược lại:
+The inverse bug:
 
 ```text
-Transaction 1: tạo reservation + trừ availableUnits
-Transaction 2: ghi ledger K = COMPLETED
+Transaction 1: create reservation + deduct availableUnits
+Transaction 2: write ledger K = COMPLETED
 
-Crash giữa hai transaction:
-retry có thể tạo reservation lần hai nếu không đối soát.
+Crash between transactions:
+retry creates a second reservation unless reconciled.
 ```
 
-Khi ledger và tồn kho cùng một database transactional phù hợp, có thể gắn **tạo resource, giảm tồn và ghi outcome ledger** trong một transaction:
+When ledger and inventory share a suitable transactional database, **creating the resource, decrementing stock, and recording the ledger outcome** can occur in one transaction:
 
 ```text
 BEGIN TRANSACTION
@@ -457,47 +457,47 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Đây là pseudocode mô tả **điểm nguyên tử**, không phải SQL chính xác cho mọi DB engine. Locking, deadlock, isolation, row count và retry transaction cần được thiết kế cho công nghệ thực tế.
+This pseudocode illustrates the **atomic boundary**, not exact SQL for every DB engine. Locking, deadlocks, isolation levels, row counts, and transaction retries must be engineered for the actual technology.
 
-Nếu cần ghi trạng thái `IN_PROGRESS` trước transaction dài, có thể tách ledger claim nhưng **phải có state machine recovery** để một crash không làm mất hoặc nhân đôi hiệu ứng.
+If an `IN_PROGRESS` record must commit before a long operation, the claim can separate provided a **recovery state machine** prevents crashes from losing or duplicating effects.
 
-### Bài test sau khi retry
+### Post-Retry Checks
 
-Không chỉ assert response trả cùng `res_901`. Hãy đối chiếu:
+Do not assert only that the response returned `res_901`. Reconcile:
 
-- Một business resource gắn với intent.
-- Kho giảm đúng `quantity` một lần.
-- Ledger liên kết đúng fingerprint, resource ID và outcome.
-- Outbox/event không phát hai hiệu ứng nghiệp vụ.
-- Audit phân biệt “hai lần thử HTTP” với “một lần nghiệp vụ”.
+- One business resource tied to the intent.
+- Stock decreased by `quantity` exactly once.
+- Ledger links exact fingerprint, resource ID, and outcome.
+- Outbox/events emitted no duplicate business effects.
+- Audits distinguish “two HTTP attempts” from “one business execution.”
 
-## 14. External side effect: một database transaction chưa đủ
+## 14. External Side Effects: One Database Transaction Is Not Enough
 
-Giả sử giữ hàng còn gọi API bên vận chuyển để tạo nhãn:
+Suppose reserving stock also calls a carrier API to create a shipping label:
 
 ```text
-1. Reserve stock ở database
-2. Gọi carrier tạo shipping label
-3. Lưu external label ID
-4. Trả kết quả
+1. Reserve stock in database
+2. Call carrier to create shipping label
+3. Persist external label ID
+4. Return result
 ```
 
-Carrier có thể đã tạo nhãn nhưng response bị mất. Nếu hệ thống retry `POST /labels` mù, nó có thể tạo hai nhãn. Ledger của Reservation API chỉ biết reservation được tạo một lần, **không tự dedup ở carrier**.
+The carrier may create the label yet drop its response. If the system blindly retries `POST /labels`, it may create two labels. The Reservation API's ledger only knows the reservation ran once; **it does not automatically deduplicate at the carrier**.
 
-Các cách kiểm soát:
+Controls include:
 
-- Gửi business/idempotency key tới carrier nếu họ hỗ trợ.
-- Lưu external intent/correlation ID bền vững.
-- Đối soát outcome khi caller nhận timeout, không tự coi chưa tạo.
-- Dùng outbox/job recovery có claim và fencing phù hợp.
-- Thiết kế compensation hoặc cleanup cho những side effects có thể đảo.
-- Công bố trạng thái `PENDING_RECONCILIATION` nếu outcome chưa xác định.
+- Pass a business/idempotency key to the carrier if supported.
+- Persist external intent/correlation IDs durably.
+- Reconcile outcome when outbound calls time out instead of assuming nothing was created.
+- Use outbox/recovery jobs with proper claiming and fencing.
+- Design compensation or cleanup for reversible side effects.
+- Expose `PENDING_RECONCILIATION` when outcomes remain uncertain.
 
-**Không hứa exactly-once trên nhiều hệ thống chỉ bằng một bảng idempotency**. Hãy mô tả phạm vi cam kết: “mỗi intent tạo tối đa một reservation trong database này” có thể kiểm chứng được hơn “toàn quy trình chỉ chạy đúng một lần”.
+**Never promise cross-system exactly-once solely from one idempotency table.** State the exact guarantee scope: “at most one reservation per intent in this database” is verifiable, whereas “the entire multi-party flow runs strictly once” requires broader proof.
 
-## 15. Outbox, inbox và webhook lặp
+## 15. Outbox, Inbox, and Duplicate Webhooks
 
-Producer có thể phát:
+A producer may emit:
 
 ```json
 {
@@ -511,54 +511,54 @@ Producer có thể phát:
 }
 ```
 
-Sau khi commit reservation, producer crash trước khi gửi event thì notification có thể mất. Nếu đã gửi nhưng ACK mất, event có thể được phát lại.
+If the producer crashes after committing the reservation yet before sending the event, notifications can vanish. If sent yet the ACK drops, the event may redeliver.
 
-- **Transactional outbox:** ghi event cần gửi trong cùng transaction với business state khi phù hợp.
-- **Inbox/dedup record:** consumer ghi nhận event ID và trạng thái xử lý để không nhân đôi effect.
-- **At-least-once delivery:** có thể gửi lặp; client phải xử lý theo idempotency contract.
-- **Ordering/sequence:** nếu event cũ đến sau event mới, phải có version/authoritative GET để không ghi đè sai.
+- **Transactional outbox:** write events to emit in the same transaction as business state where suitable.
+- **Inbox/dedup record:** consumer persists event ID and processing state to avoid duplicate effects.
+- **At-least-once delivery:** deliveries can repeat; receivers must obey idempotency contracts.
+- **Ordering/sequence:** if an older event arrives after a newer one, use version guards/authoritative GETs to prevent stale overwrites.
 
-Test:
+Tests:
 
-1. Crash sau business commit, trước publish; event vẫn có đường được gửi sau recovery.
-2. Publish thành công, ACK mất; gửi lại cùng event không tạo side effect trùng.
-3. Hai workers tranh một outbox row; chỉ một claim hợp lệ được commit theo chính sách.
-4. Duplicate event ID nhưng payload khác; không âm thầm thay ý nghĩa cũ.
-5. Webhook signature không hợp lệ; consumer từ chối trước khi xử lý.
+1. Crash after business commit, pre-publish; event still delivers after recovery.
+2. Publish succeeds, ACK lost; redelivering same event causes zero duplicate side effects.
+3. Two workers compete for one outbox row; only one valid claim commits per policy.
+4. Duplicate event ID with different payload; never silently alters prior meaning.
+5. Invalid webhook signature; consumer rejects prior to processing.
 
-**Event ID giúp dedup, không tự tạo exactly-once delivery**.
+**Event IDs enable deduplication; they do not magically create exactly-once delivery.**
 
-## 16. Hai ý định khác key tranh cùng số tồn kho
+## 16. Two Different-Key Intents Contending for the Same Inventory
 
-Có 5 đơn vị `sku_19`, cùng lúc:
+With 5 units of `sku_19`, simultaneously:
 
 ```text
 A: key=KA, order=ord_401, quantity=4
 B: key=KB, order=ord_402, quantity=3
 
-A và B là hai intents khác nhau, đều hợp lệ nếu đứng một mình.
-Bất biến: tổng active reservations không vượt stock cho phép.
+A and B are distinct intents, each valid on its own.
+Invariant: total active reservations never exceed available stock.
 ```
 
-Một lỗi lost-update:
+A lost-update bug:
 
 ```text
-A đọc availableUnits = 5
-B đọc availableUnits = 5
+A reads availableUnits = 5
+B reads availableUnits = 5
 
-A thấy 5 >= 4 → PASS
-B thấy 5 >= 3 → PASS
+A sees 5 >= 4 → PASS
+B sees 5 >= 3 → PASS
 
-A ghi availableUnits = 1
-B ghi availableUnits = 2
+A writes availableUnits = 1
+B writes availableUnits = 2
 
-Cả hai tạo reservation thành công
-→ Tổng reserved 7 mặc dù stock ban đầu 5.
+Both create reservations successfully
+→ Total reserved 7 despite initial stock 5.
 ```
 
-Kiểm riêng `availableUnits >= 0` **không phát hiện lỗi này**; số cuối có thể là 2, vẫn không âm dù ledger reservation đã vượt kho.
+Checking `availableUnits >= 0` alone **misses this bug**; the final column reads 2, still non-negative even though the reservation ledger over-allocated stock.
 
-### Conditional update bằng cơ chế atomic thích hợp
+### Atomic Conditional Update with Appropriate Mechanisms
 
 ```sql
 UPDATE stock
@@ -568,40 +568,40 @@ WHERE tenant_id = :tenant_id
   AND available_units >= :requested_quantity;
 ```
 
-Trong cùng transaction, chỉ khi **affected rows = 1** mới tạo reservation; nếu 0, không tạo effect và trả lỗi “không đủ kho” theo contract. Kết quả phụ thuộc DB engine, constraints và isolation thực tế; test phải chạy ở môi trường gần production.
+In the same transaction, create the reservation only when **affected rows = 1**; if 0, create zero effects and return an “insufficient stock” error per contract. Behavior depends on the real DB engine, constraints, and isolation level; run tests in production-like environments.
 
-Kỳ vọng cho hai request reserve 4 và 3:
+Expectations for two concurrent requests reserving 4 and 3:
 
-- **Nhiều nhất một** intent thành công với kho chỉ có 5.
-- Intent còn lại nhận lỗi nghiệp vụ rõ (`409` hoặc `422` theo contract).
-- Tổng lượng đã giữ và còn lại thỏa invariant.
-- Retry intent thắng không giữ thêm; retry intent thua không tự sửa thành intent khác.
-- Không dùng idempotency key như cách thay thế kiểm tra stock atomicity.
+- **At most one** intent succeeds with only 5 in stock.
+- The other receives a clear business error (`409` or `422` per contract).
+- Total reserved and remaining units uphold the invariant.
+- Retrying the winning intent reserves no extra stock; retrying the losing intent does not silently mutate into a different intent.
+- Never treat idempotency keys as a substitute for atomic stock checks.
 
-## 17. Lost update, write skew và nhiều loại concurrency bug
+## 17. Lost Updates, Write Skew, and Other Concurrency Bugs
 
-Không phải mọi race đều là duplicate POST.
+Not every race is a duplicate POST.
 
-| Hiện tượng | Minh họa | Kiểm soát |
+| Phenomenon | Illustration | Control |
 |---|---|---|
-| **Lost update** | Hai PUT từ version cũ; request sau ghi đè request trước | Version guard, ETag/If-Match |
-| **Double effect** | Retry POST tạo hai reservations | Dedup ledger/business uniqueness |
-| **Over-allocation** | Hai intents trừ cùng stock vượt mức | Atomic conditional write/transaction |
-| **Write skew** | Hai transactions đổi hai rows khác nhau nhưng phá invariant chung | Isolation/constraints/locks theo invariant |
-| **Duplicate event** | Cùng event ID phát lại | Inbox/dedup + idempotent handler |
-| **Out-of-order event** | Event cũ cập nhật state sau event mới | Version/sequence + reconciliation |
-| **Stale read** | Client đọc replica trễ rồi quyết định | Freshness policy, authority check |
-| **ABA/version reuse** | Trạng thái A→B→A, client nghĩ không đổi | Monotonic version/strong validator phù hợp |
+| **Lost update** | Two PUTs from stale version; later overwrites earlier | Version guard, ETag/If-Match |
+| **Double effect** | Retried POST creates two reservations | Dedup ledger/business uniqueness |
+| **Over-allocation** | Two intents deduct same stock past zero | Atomic conditional write/transaction |
+| **Write skew** | Two transactions edit different rows yet break a shared invariant | Isolation/constraints/locks matching invariant |
+| **Duplicate event** | Same event ID redelivered | Inbox/dedup + idempotent handlers |
+| **Out-of-order event** | Old event updates state after newer event | Version/sequence + reconciliation |
+| **Stale read** | Client reads lagging replica then decides | Freshness policy, authoritative check |
+| **ABA/version reuse** | State goes A→B→A, client thinks unchanged | Monotonic versions/strong validators |
 
-Một transaction tự nó không hứa mức isolation cao nhất. Test cần dựa trên **invariant nghiệp vụ**, không chỉ việc mỗi thao tác riêng lẻ commit không lỗi.
+A transaction by itself does not guarantee the strongest isolation level. Tests must target **business invariants**, not merely verify individual operations commit error-free.
 
-### Test write skew
+### Testing Write Skew
 
-Ví dụ quy định “ít nhất một người trực ca phải ở trạng thái ON_CALL”. Hai nhân viên khác nhau đồng thời chuyển **chính mình** thành OFF_CALL. Mỗi transaction đọc “người kia vẫn ON_CALL” rồi update một row riêng. Nếu isolation không bảo vệ invariant tập hợp, cuối cùng có thể **không còn ai trực**, dù không hề ghi đè cùng một row. Unique constraint đơn giản trên từng row không giải quyết hết mọi invariant liên hàng.
+Suppose policy states “at least one on-call engineer must remain `ON_CALL`.” Two engineers simultaneously toggle **themselves** to `OFF_CALL`. Each transaction reads “the other is still `ON_CALL`” and updates its own distinct row. Unless isolation protects set-level invariants, **nobody ends up on call**, despite zero row-level overwrites. Simple unique constraints on single rows do not prevent all multi-row invariants.
 
-## 18. ETag và If-Match: optimistic concurrency ở giao diện HTTP
+## 18. ETag and If-Match: Optimistic Concurrency at the HTTP Interface
 
-Client đọc tài nguyên:
+Client reads a resource:
 
 ```http
 GET /v1/orders/ord_401 HTTP/1.1
@@ -615,10 +615,10 @@ ETag: "ord_401-v5"
 Content-Type: application/json
 Cache-Control: private, no-store
 
-{"id":"ord_401","status":"READY","packingNote":"Đóng hộp thường"}
+{"id":"ord_401","status":"READY","packingNote":"Standard box"}
 ```
 
-Client cập nhật trên version đã đọc:
+Client updates against the version it read:
 
 ```http
 PATCH /v1/orders/ord_401 HTTP/1.1
@@ -627,10 +627,10 @@ Authorization: Bearer <access_token>
 If-Match: "ord_401-v5"
 Content-Type: application/merge-patch+json
 
-{"packingNote":"Dùng hộp chống sốc"}
+{"packingNote":"Use shockproof box"}
 ```
 
-Nếu state vẫn là `v5`:
+If state is still `v5`:
 
 ```http
 HTTP/1.1 200 OK
@@ -638,10 +638,10 @@ ETag: "ord_401-v6"
 Content-Type: application/json
 Cache-Control: private, no-store
 
-{"id":"ord_401","status":"READY","packingNote":"Dùng hộp chống sốc"}
+{"id":"ord_401","status":"READY","packingNote":"Use shockproof box"}
 ```
 
-Nếu đã lên `v6`, precondition sai:
+If already at `v6`, precondition fails:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -656,18 +656,18 @@ Cache-Control: no-store
 }
 ```
 
-`code` là extension member theo RFC 9457.
+`code` is an extension member per RFC 9457.
 
-### Lưu ý thiết kế
+### Design Notes
 
-- `If-Match` dùng **strong comparison** theo HTTP; weak ETag không đáp ứng kiểm tra version mạnh.
-- ETag phải gắn đúng selected representation hoặc resource version theo contract.
-- Server phải kiểm tra precondition **atomically với update**; check-then-write tách rời vẫn có race.
-- `ETag` không phải token authorization; cần check authn/authz trước khi ghi.
-- `If-Match: *` yêu cầu điều kiện tài nguyên tồn tại, **không xác nhận đúng version đã đọc**.
-- Có thể chọn policy optimistic lock dựa trên version nội bộ, nhưng behavior qua HTTP phải nhất quán với validator công bố.
+- `If-Match` uses **strong comparison** per HTTP; weak ETags do not satisfy strong version checks.
+- ETags must bind to the exact selected representation or resource version per contract.
+- Servers must evaluate preconditions **atomically with updates**; separate check-then-write still races.
+- `ETag` is not an authorization token; check authn/authz before writing.
+- `If-Match: *` asserts resource existence only, **not matching a specific previously read version**.
+- Policies can rely on internal optimistic lock versions, provided HTTP behavior matches published validators consistently.
 
-## 19. Hai cập nhật đồng thời dựa trên cùng ETag cũ
+## 19. Two Concurrent Updates Using the Same Stale ETag
 
 ```mermaid
 sequenceDiagram
@@ -682,33 +682,33 @@ sequenceDiagram
     A->>API: PATCH If-Match v5
     B->>API: PATCH If-Match v5
     API->>DB: Atomic version check/update for A
-    DB-->>API: A thắng, v6
+    DB-->>API: A wins, v6
     API-->>A: 200 + ETag v6
     API->>DB: Atomic version check/update for B
-    DB-->>API: B phát hiện stale v5
+    DB-->>API: B detects stale v5
     API-->>B: 412 Precondition Failed
 ```
 
-Nếu scheduler đổi thứ tự, B có thể thắng và A nhận `412`. Test **không nên hard-code A thắng** trừ khi đã điều khiển thứ tự tại test hook.
+If scheduling flips, B may win and A gets `412`. Tests **must not hardcode A winning** unless controlled via a test hook.
 
-Bất biến:
+Invariants:
 
-- Với hai updates đối kháng từ cùng `v5`, không được cả hai commit như cùng cập nhật trên v5 khi contract yêu cầu single-version CAS.
-- Request thua không ghi đè state thắng hoặc phát event thành công.
-- Version sau commit phản ánh update thắng.
-- GET sau cùng trả đúng body/ETag phiên bản mới.
+- For two competing updates from `v5`, both must never commit as updates from v5 when single-version CAS is required.
+- Losing request never overwrites winning state or emits a success event.
+- Post-commit version reflects the winning update.
+- Subsequent GET returns the new body and ETag accurately.
 
-Test cần đảm bảo hai requests **thực sự tranh cùng version**; gửi song song không tự bảo đảm chúng cùng đi qua điểm kiểm trước khi một cái kết thúc.
+Tests must ensure both requests **genuinely contend on the same version**; firing in parallel does not automatically guarantee both reach the check before one completes.
 
-## 20. 409, 412 và 428 không nên bị trộn
+## 20. Do Not Mix 409, 412, and 428
 
-| Status | Ngữ nghĩa áp dụng | Client cần làm |
+| Status | Applicable Semantics | Client Action |
 |---|---|---|
-| `409 Conflict` | Domain state conflict; ví dụ order đã SHIPPED không cho sửa kho | Đọc lại state, thay ý định hoặc báo user |
-| `412 Precondition Failed` | `If-Match`/precondition được gửi nhưng không thỏa | GET current version, quyết định merge/retry |
-| `428 Precondition Required` | API bắt buộc precondition nhưng request thiếu | Lấy validator rồi gửi với `If-Match` |
+| `409 Conflict` | Domain state conflict; e.g., order already SHIPPED forbids edit | Re-read state, adjust intent, or inform user |
+| `412 Precondition Failed` | `If-Match`/precondition provided yet unmet | GET current version, decide merge/retry |
+| `428 Precondition Required` | API requires precondition yet request omitted it | Fetch validator and resend with `If-Match` |
 
-`428` được định nghĩa tại RFC 6585; contract có thể chọn dùng nó khi buộc update phải dựa trên version.
+`428` is defined in RFC 6585; contracts can adopt it to require version-guarded updates.
 
 ```http
 PATCH /v1/orders/ord_401 HTTP/1.1
@@ -716,10 +716,10 @@ Host: api.example.test
 Authorization: Bearer <access_token>
 Content-Type: application/merge-patch+json
 
-{"packingNote":"Bảo quản khô ráo"}
+{"packingNote":"Keep dry"}
 ```
 
-Với endpoint yêu cầu version guard:
+For an endpoint mandating version guards:
 
 ```http
 HTTP/1.1 428 Precondition Required
@@ -734,23 +734,23 @@ Cache-Control: no-store
 }
 ```
 
-Đừng dùng `409` chung cho mọi lỗi concurrency; client cần phân biệt **business conflict** với **precondition không thỏa**, đặc biệt khi tự động retry.
+Never lump all concurrency failures under `409`; clients must separate **business conflicts** from **unmet preconditions**, especially for automated retry logic.
 
 
-## 21. PATCH, PUT và DELETE: idempotent effect không loại bỏ lost update
+## 21. PATCH, PUT, and DELETE: Idempotent Effects Do Not Eliminate Lost Updates
 
-Hai client cùng đọc một order rồi muốn sửa:
+Two clients read an order and want to edit it:
 
 ```text
-T0: A đọc {status=READY, packingNote="A"}, version v5
-T0: B đọc {status=READY, packingNote="A"}, version v5
-T1: A đổi packingNote="Đóng hộp chống sốc"
-T2: B đổi status="PACKING"
+T0: A reads {status=READY, packingNote="A"}, version v5
+T0: B reads {status=READY, packingNote="A"}, version v5
+T1: A changes packingNote="Use shockproof box"
+T2: B changes status="PACKING"
 ```
 
-Nếu A/B gửi **PUT toàn representation** từ DTO ở v5, lần ghi sau có thể xóa thay đổi của người trước. Ngay cả khi PUT là idempotent khi gửi cùng payload, **hai payload khác nhau gửi đồng thời vẫn có thể mất cập nhật**.
+If A and B send **full-representation PUTs** from v5 DTOs, the second write can wipe out the first's change. Even though PUT is idempotent when repeating the same payload, **two distinct payloads sent concurrently still cause lost updates**.
 
-### 21.1. PATCH không tự tránh mọi race
+### 21.1. PATCH Does Not Automatically Prevent Every Race
 
 JSON Merge Patch:
 
@@ -758,12 +758,12 @@ JSON Merge Patch:
 PATCH /v1/orders/ord_401 HTTP/1.1
 Content-Type: application/merge-patch+json
 
-{"packingNote":"Đóng hộp chống sốc"}
+{"packingNote":"Use shockproof box"}
 ```
 
-thường chỉ chạm những trường được chỉ ra, giảm rủi ro ghi đè những field độc lập. Nhưng nếu hai client cùng sửa `packingNote` hoặc một rule nghiệp vụ liên quan nhiều fields, vẫn cần conflict policy/version guard.
+typically touches only specified fields, reducing cross-field overwrites. Yet if two clients both edit `packingNote`, or a business rule couples multiple fields, conflict policies/version guards are still needed.
 
-Một JSON Patch:
+A JSON Patch:
 
 ```json
 [
@@ -771,24 +771,24 @@ Một JSON Patch:
 ]
 ```
 
-khác với một thao tác `incrementBy`. JSON Patch có các operation cụ thể; tính idempotent phụ thuộc nội dung/điều kiện hiện trạng. `test` operation của JSON Patch có thể hỗ trợ kiểm điều kiện trong patch, nhưng không tự thay thế authorization và write isolation.
+differs from an `incrementBy` command. JSON Patch specifies exact operations; idempotency depends on content and current state. JSON Patch's `test` operation can check preconditions inside a patch, yet never replaces authorization or write isolation.
 
-### 21.2. DELETE và retry
+### 21.2. DELETE and Retries
 
 ```http
 DELETE /v1/stock-reservations/res_901 HTTP/1.1
 Authorization: Bearer <access_token>
 ```
 
-Nếu contract định nghĩa xóa một reservation đang active sẽ giải phóng đúng 4 sản phẩm, retry DELETE **không được giải phóng thêm 4 lần nữa**. Kết quả lần sau có thể là `204` hoặc `404`, tùy semantics. Nếu operation xóa có side effect ngoài resource như hoàn tiền, vẫn cần business idempotency/reconciliation riêng.
+If the contract specifies deleting an active reservation releases exactly 4 units, retrying DELETE **must never release 4 units a second time**. Subsequent calls may return `204` or `404` per semantics. If deletion triggers external side effects like refunds, business idempotency/reconciliation is still needed.
 
-### 21.3. Đánh giá thực tế
+### 21.3. Practical Evaluation
 
-Đừng gắn nhãn “safe to retry” chỉ theo HTTP method. Hãy hỏi: request có conditional header? business effect nằm ở đâu? outcome lần đầu có thể chưa rõ không? Có external side effect không? Có version và expiry không?
+Never label a request “safe to retry” purely from its HTTP method. Ask: does it carry conditional headers? Where do business effects happen? Could the first attempt's outcome be uncertain? Are there external side effects? What versions and expiries apply?
 
-## 22. Điều kiện tạo tài nguyên: If-None-Match và uniqueness
+## 22. Conditional Resource Creation: If-None-Match and Uniqueness
 
-Một API cho phép caller chọn URI của resource có thể dùng conditional create:
+An API letting callers choose resource URIs can use conditional creation:
 
 ```http
 PUT /v1/client-requests/intent_901 HTTP/1.1
@@ -800,33 +800,33 @@ Content-Type: application/json
 {"orderId":"ord_401","sku":"sku_19","quantity":4}
 ```
 
-`If-None-Match: *` có thể dùng để yêu cầu chỉ áp dụng khi **chưa có current representation của target resource** theo HTTP precondition semantics. Nếu target đã tồn tại, response thường là `412 Precondition Failed`.
+`If-None-Match: *` requests applying the operation only when **no current representation exists for the target resource** per HTTP precondition semantics. If the target already exists, the response is typically `412 Precondition Failed`.
 
-Nhưng cần phân biệt:
+Distinguish:
 
-- **Conditional create bằng URI có chủ đích:** ngăn ghi đè resource đã tồn tại ở URI đó.
-- **Idempotency key trên POST:** nhận diện cùng business intent qua nhiều lần gửi, theo namespace/fingerprint/retention.
-- **Unique constraint nghiệp vụ:** chặn nhiều resource cùng identity hoặc duplicate active reservations.
-- **Conditional stock update:** bảo vệ bất biến lượng tồn.
+- **URI-based conditional create:** prevents overwriting an existing resource at that URI.
+- **POST idempotency key:** identifies the same business intent across submissions by namespace/fingerprint/retention.
+- **Business unique constraint:** prevents multiple resources with the same business identity or duplicate active reservations.
+- **Conditional stock update:** protects inventory quantity invariants.
 
-Bốn cơ chế này có thể bổ sung nhau; **không tự đồng nhất `If-None-Match: *` với idempotency-key ledger**. Một client tạo hai URI khác nhau vẫn có thể tạo hai business intents nếu không có ràng buộc khác.
+These four mechanisms complement each other; **never equate `If-None-Match: *` with an idempotency-key ledger**. A client generating two different URIs can still create two business intents unless constrained otherwise.
 
-### Test quan trọng
+### Key Test
 
-Hai PUT đồng thời cùng URI với `If-None-Match: *` không được cùng tạo hai resource tồn tại độc lập ở cùng identity. Một request có thể thắng; request kia nhận precondition failure theo contract. Kiểm tra outcome ở dữ liệu, không chỉ HTTP status.
+Two concurrent PUTs to the same URI with `If-None-Match: *` must never create two independent resources at that identity. One may succeed; the other receives a precondition failure per contract. Verify outcomes in data, not just HTTP status.
 
-## 23. Kiểm thử tính đúng đắn không chỉ cần kiểm status code
+## 23. Testing Correctness Requires More Than Checking Status Codes
 
-Một test thường thấy:
+A common anti-pattern test:
 
 ```text
 send 100 requests concurrently
 assert all responses are 2xx
 ```
 
-Đây có thể là **anti-test** trong tình huống tranh chấp: nếu kho chỉ có 5 đơn vị và 100 intents giữ 4, mọi response `2xx` là dấu hiệu lỗi nghiêm trọng.
+This can be an **anti-test** under contention: with only 5 units in stock and 100 intents each requesting 4, every response returning `2xx` signals a critical bug.
 
-Thay vào đó, xác định **invariant** trước khi gửi:
+Instead, define **invariants** beforehand:
 
 ```text
 Given stock.totalUnits = 5
@@ -839,34 +839,34 @@ And every rejected intent leaves no side effect
 And all business records are queryable/reconcilable
 ```
 
-### Invariant theo phạm vi
+### Invariants by Scope
 
-| Cấp | Ví dụ |
+| Level | Example |
 |---|---|
-| HTTP | Response có đúng status/Location/headers và body schema |
-| Resource | Không có hai active reservations cùng business identity nếu hợp đồng cấm |
-| Accounting/stock | Available + reserved + committed movements cân bằng |
-| Idempotency | Một dedup scope/key/fingerprint liên kết tối đa một business intent |
-| Concurrency | Hai writes từ cùng version không cùng ghi đè lẫn nhau |
-| Security | Request tenant B không đọc/replay outcome của tenant A |
-| Messaging | Duplicate event không gây hai business effects |
-| Recovery | Crash/timeout không tạo thêm effect ngoài ý định |
+| HTTP | Responses carry right status/Location/headers and body schema |
+| Resource | No two active reservations share a forbidden business identity |
+| Accounting/stock | Available + reserved + committed movements balance |
+| Idempotency | One dedup scope/key/fingerprint maps to at most one business intent |
+| Concurrency | Two writes from the same version never overwrite each other |
+| Security | Tenant B requests never read/replay tenant A outcomes |
+| Messaging | Duplicate events never trigger two business effects |
+| Recovery | Crashes/timeouts never create extra unintended effects |
 
-### Đừng chỉ check final count
+### Never Check Only Final Counts
 
-Nếu một hiệu ứng bị thực hiện hai lần rồi rollback một lần trước khi đọc cuối, final count có thể đúng nhưng đã có hai email/nhãn vận chuyển phát ra. Cần quan sát **business event ledger/upstream mock/correlation ID** để phát hiện duplicate effects.
+If an effect ran twice and rolled back once before final inspection, the final count looks right yet two emails or shipping labels were emitted. Inspect **business event ledgers, upstream mocks, or correlation IDs** to catch duplicate effects.
 
-## 24. Thiết kế kiểm thử đồng thời có thể tái hiện: barrier thay vì sleep
+## 24. Designing Reproducible Concurrency Tests: Barriers Over Sleeps
 
-Một phép thử “gửi cùng lúc” bằng `Promise.all`, nhiều threads hoặc nhiều goroutines **có ích cho tải**, nhưng chưa bảo đảm cả hai request đã bước vào cùng critical section trước khi một cái commit.
+Sending “concurrently” via `Promise.all`, multiple threads, or goroutines **helps generate load**, yet never guarantees both requests entered the critical section before one committed.
 
-### 24.1. Test barrier tại điểm tranh chấp
+### 24.1. Test Barriers at Contention Points
 
 ```text
 Test setup:
   stock availableUnits = 5
-  freeze worker A và worker B
-  tại điểm đã đọc state nhưng chưa ghi.
+  pause worker A and worker B
+  right after reading state yet before writing.
 
 Step 1: start request KA (qty=4)
 Step 2: start request KB (qty=3)
@@ -880,23 +880,23 @@ Assert:
   no orphan idempotency/stock records
 ```
 
-Một **test-only hook** có thể đặt ngay trước atomic update/commit, với giới hạn chỉ dùng trong môi trường test. Không nên triển khai cơ chế pause tùy ý vào public production API vì có thể thành đường gây DoS hoặc lộ nội bộ.
+A **test-only hook** can sit right before atomic updates/commits, strictly confined to test environments. Never ship arbitrary pause hooks in public production APIs where they create DoS or internal exposure risks.
 
-### 24.2. Barrier phải được đặt đúng chỗ
+### 24.2. Place Barriers at the Exact Right Spot
 
-Nếu barrier nằm trước bước **đọc stock**, worker B có thể đọc state mới sau khi A commit và test không ép được race đọc cùng bản. Nếu muốn tái hiện lỗi check-then-write, hook cần nằm **sau khi hai worker đọc/kiểm dữ liệu cũ, trước commit**, hoặc dùng database concurrency schedule có kiểm soát.
+If the barrier sits before **reading stock**, worker B might read updated state after A commits, failing to force a stale-read race. To reproduce check-then-write bugs, place hooks **after both workers read/check stale data, before commit**, or use controlled database concurrency schedules.
 
-### 24.3. Test repeatability và timeouts
+### 24.3. Repeatability and Timeouts
 
-- Mọi barrier phải có deadline; nếu một worker không tới, test thất bại rõ chứ không treo CI.
-- Kết quả có thể có hai thứ tự thắng; assert invariant thay vì thứ tự tùy ý.
-- Reset database/queue/ledger trước mỗi case hoặc dùng namespace cách ly.
-- Dùng cùng DB engine/isolation gần production cho ít nhất một tầng kiểm thử.
-- Chạy lặp nhiều lần để tìm lỗi scheduling nhưng **không thay thế deterministic failpoint**.
+- Every barrier needs a deadline; if a worker stalls, fail loudly instead of hanging CI.
+- Either ordering may win; assert invariants instead of arbitrary winner order.
+- Reset DB/queues/ledgers before every case or use isolated namespaces.
+- Run at least one test tier against a production-like DB engine and isolation level.
+- Repeat runs to surface scheduling bugs, yet **never let random loops replace deterministic failpoints**.
 
-## 25. Mẫu test provider: cùng key trên nhiều HTTP requests
+## 25. Provider Test Example: Same Key Across Multiple HTTP Requests
 
-Ví dụ TypeScript/Node.js với một test server cô lập. Đoạn sau minh họa **test flow**, không phải bài kiểm chứng tự đủ cho mọi race: hai request được gửi cạnh nhau, nhưng để ép trùng critical section vẫn cần barrier/hook được mô tả ở mục trước.
+TypeScript/Node.js example against an isolated test server. The snippet illustrates **test flow**, not a self-sufficient race test: two requests fire together, while forcing critical-section overlap still requires the barriers/hooks described above.
 
 ```typescript
 import assert from "node:assert/strict";
@@ -933,27 +933,27 @@ test("same idempotency key creates one reservation", async () => {
   assert.ok(acceptedStatuses.has(first.status));
   assert.ok(acceptedStatuses.has(second.status));
 
-  // Việc cho phép 409/202 phụ thuộc contract in-progress đã chọn.
-  // Quan trọng: tra ledger/business state sau khi xử lý terminal.
+  // Allowing 409/202 depends on the chosen in-progress contract.
+  // Crucially: inspect ledger/business state after terminal completion.
   const final = await readReservationByIntentFromTestHarness(idempotencyKey);
   assert.equal(final.reservationCount, 1);
   assert.equal(final.totalReservedUnits, 4);
 });
 ```
 
-`readReservationByIntentFromTestHarness` là **hàm test fixture chưa được triển khai trong snippet**; người học cần thay bằng API truy vấn được cho phép hoặc test helper truy cập test database. Nếu contract chỉ replay `201` thì nên assert đúng `201`, **không giữ tập status rộng để làm test luôn PASS**. Mục đích ở đây là phân biệt test transport và kiểm chứng business invariant.
+`readReservationByIntentFromTestHarness` is an **unimplemented test fixture helper in this snippet**; replace it with an authorized lookup API or test-DB helper. If the contract strictly replays `201`, assert exact `201` rather than **keeping a wide status set just to force tests to PASS**. The point here is separating transport observations from business invariant verification.
 
-### Khi in-progress trả 409
+### When In-Progress Returns 409
 
-Không coi `409` thứ hai là “idempotency thất bại”. Nó có thể là kết quả hợp lệ nếu `code = REQUEST_IN_PROGRESS` và API không tạo effect lặp. Cần retry/GET status đến terminal theo policy rồi xác minh cùng resource.
+Do not treat a second `409` as “idempotency failed.” It is valid when `code = REQUEST_IN_PROGRESS` and the API creates no duplicate effect. Poll/GET status to terminal state per policy and confirm the single resource.
 
-### Đừng dùng production credentials
+### Never Use Production Credentials
 
-Test có POST tác động lên stock; chạy trong sandbox/namespace được cách ly, cleanup bền vững và không ghi token thật vào logs.
+These POST tests mutate stock; run in isolated sandboxes/namespaces, clean up reliably, and never log real tokens.
 
-## 26. Mẫu kiểm thử deterministic với harness có fault injection
+## 26. Deterministic Test Specification with a Fault-Injection Harness
 
-Một DSL/pseudocode kiểm thử rõ hơn cho lỗi cạnh tranh:
+A clearer test specification/pseudocode for contention bugs:
 
 ```text
 scenario "duplicate key across two API instances":
@@ -979,26 +979,26 @@ scenario "duplicate key across two API instances":
     no cross-tenant leakage
 ```
 
-Đây là **test specification**, không phải code của một framework cụ thể. Trong kiến trúc atomic claim tối ưu, hook `after_lookup_before_claim` có thể chỉ tồn tại ở lớp mô phỏng; có thể thay bằng barrier trước giao dịch atomic tại DB. Test cần chạy nhiều trạng thái và lịch xử lý, không ép đưa một race-prone check-then-write vào production chỉ để có hook.
+This is a **test specification**, not executable framework code. In architectures using single-statement atomic claims, `after_lookup_before_claim` exists only in simulation; substitute a barrier right before the atomic DB operation. Test across states and schedules rather than shipping race-prone check-then-write code to production just to expose a hook.
 
-### Injection tại các điểm commit
+### Injection at Commit Points
 
-| Failpoint | Điều cần kiểm |
+| Failpoint | What to Verify |
 |---|---|
-| Sau request validation, trước key claim | Không có effect |
-| Sau claim, trước business write | Recovery/lease đúng, không khóa intent vĩnh viễn |
-| Trong business transaction, trước commit | Rollback đúng phạm vi, retry an toàn |
-| Ngay sau commit, trước response | Replay đúng, không tạo thêm effect |
-| Sau lưu outbox, trước phát event | Event được gửi sau recovery |
-| Sau external call success, trước lưu result | Reconcile upstream, không gọi lặp mù |
-| Trong lúc two workers giành ownership | Fencing/unique constraints đúng |
-| Trong quá trình xóa key hết TTL | Không có window tạo trùng ngoài policy |
+| Post-validation, pre-key claim | Zero effects |
+| Post-claim, pre-business write | Recovery/leases clean up without locking intent forever |
+| Mid-business transaction, pre-commit | Clean rollback, safe retry |
+| Immediately post-commit, pre-response | Proper replay, zero extra effects |
+| Post-outbox write, pre-event publish | Event delivers after recovery |
+| Post-external call success, pre-result persist | Upstream reconciled, no blind duplicate calls |
+| While two workers race for ownership | Fencing/unique constraints hold |
+| During expired-key cleanup | No duplicate window outside policy |
 
-Mỗi failpoint phải có cách xác định “đã đến điểm này” và reset fixture, nếu không kết quả chỉ là timing may rủi.
+Each failpoint needs proof it actually fired and a fixture reset, otherwise outcomes are mere timing luck.
 
-## 27. Test optimistic concurrency: hai clients cùng phiên bản
+## 27. Testing Optimistic Concurrency: Two Clients on the Same Version
 
-Một test kịch bản:
+Test scenario:
 
 ```text
 Given order ord_401 with version v5, packingNote="A"
@@ -1016,75 +1016,75 @@ And  final version is v6 according to versioning contract
 And  no event is published for the losing update
 ```
 
-### Trường hợp phải kiểm bổ sung
+### Additional Cases to Test
 
-- Không gửi `If-Match` khi endpoint yêu cầu: `428` theo contract.
-- Gửi weak tag `W/"ord_401-v5"` trong `If-Match`: không thể dùng như strong match; xử lý theo semantics và policy.
-- Gửi ETag từ tài nguyên khác: precondition thất bại, không ghi dữ liệu.
-- Gửi `If-Match: *`: kiểm tồn tại nhưng không đảm bảo version chống lost update; endpoint có thể có policy chặt hơn.
-- Sửa resource đã xóa: lỗi/semantics theo contract; không tự hồi sinh bản ghi.
-- Retry PATCH sau response mất: phải tra state/current version hoặc dùng idempotency cho command có side effect phù hợp; không giả định 412 nghĩa request đầu chưa từng commit.
+- Omitting `If-Match` when required: `428` per contract.
+- Sending weak tag `W/"ord_401-v5"` in `If-Match`: fails strong matching; handled per semantics and policy.
+- Sending an ETag from a different resource: precondition fails, no data written.
+- Sending `If-Match: *`: checks existence only without preventing lost updates; endpoint policy may be stricter.
+- Updating a deleted resource: error/semantics per contract; never resurrects records.
+- Retrying PATCH after lost response: look up state/current version or use command idempotency where applicable; never assume 412 means the first request never committed.
 
-**Đặc biệt:** nếu PATCH lần đầu đã thành công nhưng response mất, client retry cùng `If-Match: v5` có thể nhận `412` vì version giờ là v6. Đó không tự chứng minh update thất bại — phải đối soát current state hoặc dùng request identity phù hợp.
+**Specifically:** if the initial PATCH succeeded yet its response dropped, retrying with `If-Match: v5` can return `412` because the version is now v6. That does not prove the update failed—reconcile current state or use suitable request identities.
 
-## 28. Matrix test cho nhiều client, nhiều payload, một tài nguyên
+## 28. Test Matrix for Multiple Clients, Multiple Payloads, One Resource
 
-Một ma trận theo **hai chiều**: key giống/khác và tài nguyên giống/khác.
+A **two-dimensional** matrix: same/different keys and same/different resources.
 
-| Key | Payload | Resource | Kỳ vọng trọng tâm |
+| Key | Payload | Resource | Core Expectation |
 |---|---|---|---|
-| Cùng K | Cùng payload | Cùng target | Chỉ một intent; replay/status theo contract |
-| Cùng K | Khác payload | Cùng target | Fingerprint mismatch; không nhân đôi hoặc tự sửa intent |
-| Cùng K | Cùng payload | Khác tenant | Không trộn ledger/result; scope theo policy |
-| Khác K | Cùng payload | Cùng business identity | Business uniqueness theo domain; có thể conflict |
-| Khác K | Khác payload | Cùng stock row | Atomic invariant, không oversell |
-| Khác K | Khác payload | Hai stock rows độc lập | Có thể cùng thành công, tránh lock quá rộng |
-| Không K | Command bắt buộc K | Bất kỳ | Lỗi rõ, không chạy effect |
-| Cùng K sau TTL | Cùng payload | Cùng target | Semantics hết retention được công bố |
-| Cùng K sau crash | Cùng payload | Cùng target | Recovery không nhân đôi |
-| Khác K | Cùng ETag cũ | Cùng order | Chỉ một update thắng CAS nếu đối kháng |
-| Khác K | ETags khác version | Cùng order | Cập nhật theo version mới hợp lệ, không lost update |
-| Cùng K | Same payload | Hai region | Có atomic owner/global scope phù hợp deployment |
+| Same K | Same payload | Same target | Single intent; replay/status per contract |
+| Same K | Different payload | Same target | Fingerprint mismatch; never duplicates or mutates intent |
+| Same K | Same payload | Different tenant | Never shares ledger/outcomes; scoped per policy |
+| Different K | Same payload | Same business identity | Domain uniqueness rules; may conflict |
+| Different K | Different payload | Same stock row | Atomic invariant, zero oversell |
+| Different K | Different payload | Two independent stock rows | Concurrent success, avoid coarse locks |
+| Missing K | Command requiring K | Any | Clear error, zero side effects |
+| Same K post-TTL | Same payload | Same target | Published post-retention semantics |
+| Same K post-crash | Same payload | Same target | Recovery creates zero duplicates |
+| Different K | Same stale ETag | Same order | Single winner under CAS contention |
+| Different K | Distinct valid ETags | Same order | Updates sequentially against new version, no lost update |
+| Same K | Same payload | Two regions | Atomic owner/global scope matching deployment |
 
-### Cần xét cả authentication và authorization
+### Check Authentication and Authorization Too
 
-Nếu hai requests dùng cùng key nhưng một request không có quyền, server không được replay body của người có quyền. Kết quả “200 giống nhau” có thể là **lỗ hổng phân quyền**, không phải bằng chứng idempotency đúng.
+If two requests share a key yet one caller lacks permission, the server must never replay the authorized caller's body. Seeing “both returned 200” could be an **authorization vulnerability**, not proof of working idempotency.
 
-## 29. Test retry client: thư viện không được làm xấu đi tình huống
+## 29. Testing Retry Clients: Libraries Must Not Worsen Outages
 
-Một SDK có thể tự retry khi:
+An SDK may auto-retry on:
 
-- Connection reset, timeout, `502`, `503`, `504`.
-- `429` kèm `Retry-After`.
-- Request chưa nhận được response hoặc response không parse được.
+- Connection resets, timeouts, `502`, `503`, `504`.
+- `429` with `Retry-After`.
+- Unreceived or unparseable responses.
 
-Nhưng caller **không biết request POST đã commit hay chưa**. Contract/SDK cần phân biệt:
+However, callers **do not know whether a POST committed**. Contracts/SDKs must distinguish:
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling |
 |---|---|
-| GET safe/idempotent với lỗi tạm | Retry có backoff, jitter, budget và deadline |
-| POST có idempotency key được hỗ trợ | Retry **cùng key/cùng nghĩa** trong window; đối soát nếu không rõ |
-| POST không có dedup/recovery | Không retry tự động một cách mù quáng |
-| `409` do business conflict | Không retry ngay như lỗi mạng; cần thay state/intent |
-| `412` do ETag cũ | GET lại, merge hoặc user quyết định |
-| `428` do thiếu precondition | Bổ sung ETag phù hợp trước request mới |
-| `429`/`503` có Retry-After | Tuân thủ theo policy, không cộng dồn retries nhiều tầng |
-| Cancel request sau commit | Không giả định cancel thành công, GET status |
+| Safe/idempotent GET on transient error | Retry with backoff, jitter, budget, and deadline |
+| POST with supported idempotency key | Retry **same key/same meaning** within window; reconcile if uncertain |
+| POST without dedup/recovery | Never auto-retry blindly |
+| `409` from business conflict | Do not retry immediately like network error; adjust state/intent |
+| `412` from stale ETag | Re-GET, merge, or prompt user |
+| `428` from missing precondition | Supply appropriate ETag on new request |
+| `429`/`503` with Retry-After | Honor per policy, avoid multi-layer retry stacking |
+| Request cancelled post-commit | Do not assume cancel succeeded; GET status |
 
-### Những lỗi của SDK cần test
+### SDK Bugs to Test For
 
-- Tạo `Idempotency-Key` mới **mỗi retry**.
-- Retry POST sau timeout mà **thay payload**, ví dụ timestamp/default được tính lại.
-- Sử dụng raw request body đã hết hạn (signed URL, stream không rewind được).
-- Mỗi tầng client/gateway/service đều retry 3 lần làm bùng số attempts.
-- Không tuân thủ `Retry-After` hoặc retry không giới hạn.
-- Làm mất `If-Match` khi retry PATCH.
-- Coi `412` là failure cuối mà không kiểm tra liệu request trước đó đã thành công.
-- Thay credential/tenant giữa các retry nhưng vẫn dùng idempotency scope cũ.
+- Generating a new `Idempotency-Key` **on every retry**.
+- Retrying POST after timeout while **changing payload** (e.g., recomputing timestamps/defaults).
+- Reusing expired raw request bodies (signed URLs, non-rewindable streams).
+- Client, gateway, and service each retrying 3 times and amplifying attempts.
+- Ignoring `Retry-After` or retrying without limits.
+- Dropping `If-Match` when retrying PATCH.
+- Treating `412` as a terminal failure without checking if the prior attempt already succeeded.
+- Changing credentials/tenants between retries while reusing old idempotency scope.
 
-## 30. Chứng minh tính đúng bằng lịch sử thao tác, không chỉ một snapshot
+## 30. Proving Correctness via Operation Histories, Not Single Snapshots
 
-Một bài test concurrency nâng cao có thể ghi **history** gồm:
+Advanced concurrency tests can record a **history** containing:
 
 ```text
 operationId, intentKey, resourceId,
@@ -1093,130 +1093,130 @@ beforeVersion, afterVersion, observedEffect,
 instanceId, regionId
 ```
 
-Với kho 5 sản phẩm, sau mọi thao tác đã hoàn tất hãy kiểm:
+With 5 units in stock, after all operations settle, verify:
 
-1. Có tối đa 5 units được giữ active.
-2. Mỗi key trong retention kết nối tới một intent đúng fingerprint.
-3. Hai intents khác nhau cùng tranh hàng được serial hóa/resolve theo invariant.
-4. Các response công bố success phải tương ứng **business outcome đã commit**.
-5. Không tồn tại successful reservation không có ID có thể truy vấn.
-6. Không có failed request mà vẫn trừ kho trái semantics (trừ trường hợp contract nói rõ trạng thái outcome không xác định và cần reconcile).
-7. Không có duplicate downstream effects mà hệ thống đã hứa ngăn.
+1. At most 5 units are actively reserved.
+2. Every key within retention binds to one intent matching its fingerprint.
+3. Competing distinct intents serialize/resolve within invariants.
+4. Responses reporting success correspond to **committed business outcomes**.
+5. No successful reservation lacks a queryable ID.
+6. No failed request deducted stock against semantics (unless the contract defines uncertain outcomes needing reconciliation).
+7. Zero duplicate downstream effects occurred where promised.
 
-### Linearizability và những mô hình yếu hơn
+### Linearizability and Weaker Models
 
-**Linearizability** yêu cầu thao tác có thể được giải thích như xảy ra tức thời tại một điểm nằm giữa lời gọi và response, đồng thời tôn trọng thứ tự thực tế của những thao tác không chồng nhau. Đây là mục tiêu có ý nghĩa cho những operation có **strong consistency**.
+**Linearizability** requires operations to appear to take effect atomically at some point between invocation and response while preserving real-time ordering of non-overlapping calls. This makes sense for **strong-consistency** operations.
 
-Tuy nhiên, nhiều API dùng eventual consistency hoặc read replicas. Không nên bắt mọi GET đều linearizable nếu contract không hứa. Hãy xác định:
+However, many APIs use eventual consistency or read replicas. Never demand linearizability on every GET if the contract makes no such promise. Specify:
 
-- **Write authority:** nơi quyết định commit cho reservation.
-- **Read consistency:** status/report từ replica có thể trễ bao lâu?
-- **Visibility guarantees:** sau khi POST success, GET theo URI có đọc được ngay không?
-- **Reconciliation:** client xử lý thế nào khi read chưa thấy write vừa commit?
+- **Write authority:** where reservation commits are decided.
+- **Read consistency:** how far replica status/reports may lag.
+- **Visibility guarantees:** after POST succeeds, can GET at the URI read immediately?
+- **Reconciliation:** how clients handle reads that do not yet reflect a recent write.
 
-Một history checker chỉ hữu ích khi đã xác định đúng semantics và mô hình consistency được cam kết. Không gọi một bài test tải thành công là “chứng minh linearizability”.
+A history checker is only valid against the actual committed semantics and consistency model. Never call a passing load test “proof of linearizability.”
 
 
-## 31. Kiểm thử đa instance, đa vùng và khi failover
+## 31. Multi-Instance, Multi-Region, and Failover Testing
 
-Một implementation có thể đúng trong unit test một process nhưng lỗi trên môi trường thực:
+An implementation can pass single-process unit tests yet break in distributed environments:
 
 ```text
 API instance A → database primary region A
 API instance B → database replica region B
-Background worker C → queue consumer khác region
+Background worker C → queue consumer in another region
 ```
 
-Nếu idempotency key chỉ lưu tại node A hoặc ghi vào store có replication bất đồng bộ, hai request gửi qua load balancer có thể thấy cùng key là `ABSENT`.
+If idempotency keys live only on node A or in an asynchronously replicated store, two requests routed via a load balancer can both observe the key as `ABSENT`.
 
-### Bộ kịch bản bắt buộc cân nhắc
+### Mandatory Scenarios to Consider
 
-- **Cross-instance duplicate:** hai request cùng key đến hai API nodes khác nhau.
-- **Cross-region duplicate:** retry chuyển sang region khác sau timeout.
-- **Failover after claim:** node sở hữu key chết trước business commit.
-- **Failover after commit:** primary chết sau commit nhưng response/replication chưa đồng bộ.
-- **Lease expiry:** worker mới nhận xử lý trong khi worker cũ chưa thực sự dừng.
-- **Network partition:** hai phía không thể liên lạc với store có thẩm quyền.
-- **Clock skew:** TTL và lease không được hiểu sai giữa các machines.
-- **Rolling deployment:** version mới và cũ cùng dùng ledger/schema theo hợp đồng.
-- **Database read replica lag:** GET/retry có thể chưa thấy effect đã commit ở primary.
-- **Gateway retry:** proxy tự phát lại request có side effect mà client không biết.
+- **Cross-instance duplicate:** two same-key requests hit two different API nodes.
+- **Cross-region duplicate:** retry fails over to another region after timeout.
+- **Failover after claim:** key-owning node dies before business commit.
+- **Failover after commit:** primary dies after commit before response/replication syncs.
+- **Lease expiry:** a new worker picks up work while the old worker hasn't truly stopped.
+- **Network partition:** two sides lose contact with the authoritative store.
+- **Clock skew:** TTLs and leases interpreted consistently across machines.
+- **Rolling deployment:** old and new versions share ledgers/schemas per contract.
+- **Database read replica lag:** GET/retries may miss effects just committed on primary.
+- **Gateway retry:** proxy silently replays side-effecting requests unbeknownst to clients.
 
-### Cần xác định phạm vi cam kết
+### Define Commitment Scope Explicitly
 
-Không phải API nào cũng cung cấp **global strong idempotency across regions**. Nếu chỉ bảo đảm trong một region, phải công bố routing/failover restriction và ảnh hưởng tới retry. Nếu quảng bá **một intent không tạo trùng khi failover toàn hệ thống**, cần test dựa trên hạ tầng commit/quorum/authority thực sự hỗ trợ điều đó.
+Not every API promises **global strong idempotency across regions**. If guaranteed only within one region, publish routing/failover constraints and retry impacts. If advertising **zero duplicates across full-system failover**, test against infrastructure with matching commit/quorum authority.
 
-### Fencing token cho worker cũ
+### Fencing Tokens for Stale Workers
 
-Khi worker A mất lease rồi worker B nhận task, A có thể tỉnh lại và tiếp tục. Một monotonic fencing token/version giúp DB/upstream từ chối ghi của worker A sau khi ownership chuyển cho B, **nếu nơi nhận thao tác thực sự kiểm token**. Chỉ có lock TTL mà không có fencing hoặc cách kiểm ownership phù hợp có thể vẫn để hai worker commit.
+When worker A loses its lease and worker B takes over, A may wake up and resume. A monotonic fencing token/version lets the DB/upstream reject late writes from A after ownership moved to B, **provided the target store actually checks the token**. Lock TTLs alone without fencing or ownership checks can still allow two workers to commit.
 
-## 32. Concurrency test cần kiểm cả quyền và phân tách tenant
+## 32. Concurrency Tests Must Verify Permissions and Tenant Isolation
 
-Một test có thể tạo hai sessions:
+A test can establish two sessions:
 
 ```text
-User A thuộc tenant_9, được xem ord_401.
-User B thuộc tenant_10, không có quyền xem ord_401.
+User A in tenant_9, allowed to read ord_401.
+User B in tenant_10, forbidden from ord_401.
 
-A gửi POST reservation key=K.
-B gửi POST reservation key=K với payload giống nhau.
+A sends POST reservation key=K.
+B sends POST reservation key=K with identical payload.
 ```
 
-Những kết quả không được phép:
+Disallowed outcomes:
 
-- B nhận body hoặc `Location` dẫn tới reservation của A do dedup key va chạm.
-- B được quyền sửa tồn kho tenant_9 chỉ vì gửi cùng resource ID.
-- Retry sau khi A mất quyền vẫn trả thông tin nhạy cảm qua ledger cache.
-- Event/result của tenant này xuất hiện trong dashboard tenant khác.
+- B receives A's body or `Location` due to dedup key collision.
+- B modifies tenant_9's inventory merely by sending the same resource ID.
+- Retrying after A loses permissions still leaks sensitive data from the ledger cache.
+- Events/results from one tenant appear in another tenant's dashboard.
 
-### Kiểm tra quyền trước và sau khi đọc ledger
+### Authorize Before and After Ledger Reads
 
-Tùy hệ thống, việc lấy ledger entry có thể diễn ra bên trong đường authorization, nhưng **không được phát nội dung tài nguyên** trước khi xác minh caller còn quyền. Key chưa đủ để cấp quyền. Kết quả “hai người cùng nhận 201/body” có thể là **security failure**, không phải idempotency success.
+Depending on architecture, reading the ledger may sit inside the authorization path, yet **never emit resource content** before confirming the caller remains authorized. Possessing a key never grants permission. Seeing “both callers got 201/body” can be a **security breach**, not idempotency success.
 
-### Tranh chấp quyền theo thời gian
+### Permission Contention Over Time
 
-Một client tạo reservation khi còn quyền; giữa lần gửi đầu và retry, role thay đổi. API phải công bố liệu retry chỉ nhận **metadata tối thiểu**, một response từ chối vì quyền hiện tại, hay đường tra cứu có hạn. Không nên luôn replay raw response đã chứa PII chỉ vì key còn retention.
+A client creates a reservation while authorized; between the first call and retry, its role changes. The API must document whether retries return **minimal metadata**, an authorization denial under current permissions, or a restricted lookup path. Never blindly replay raw PII responses solely because the key remains within retention.
 
-## 33. Hiệu năng và chống lạm dụng khi gửi đồng thời
+## 33. Performance and Abuse Resistance Under Concurrency
 
-Một giải pháp dùng global lock cho mọi request có thể ngăn oversell, nhưng làm giảm throughput và tạo bottleneck nghiêm trọng. Kiểm thử chất lượng thiết kế cần đo cả **đúng** và **đủ nhanh dưới tải phù hợp**.
+A global lock across all requests prevents overselling yet crushes throughput and creates severe bottlenecks. Design-quality tests must measure both **correctness** and **adequate speed under realistic load**.
 
-| Chỉ số | Diễn giải |
+| Metric | Interpretation |
 |---|---|
-| Requests/second theo endpoint/tenant | Khả năng chịu tải và công bằng |
-| p50/p95/p99 latency | Tail latency khi tranh key/row |
-| Lock wait/transaction duration | Nút nghẽn serialization |
-| Duplicate attempts per business intent | Mức retry và lỗi kết nối |
-| Unique-key conflicts | Kết quả gửi trùng/collision |
-| Precondition failures `412` | Tần suất tranh phiên bản |
-| Business conflicts `409` | Tần suất yêu cầu không còn hợp lệ |
-| In-progress ledger age | Những intent có nguy cơ kẹt |
-| Recovery/compensation backlog | Khả năng hồi phục |
-| Outbox retry count và duplicate effects | Delivery so với business effect |
-| Redis/DB write contention | Lỗi do hot keys/hot rows |
-| Quota/rate limiting | Ngăn bão gửi đồng thời |
+| Requests/second per endpoint/tenant | Throughput capacity and fairness |
+| p50/p95/p99 latency | Tail latency under key/row contention |
+| Lock wait/transaction duration | Serialization bottlenecks |
+| Duplicate attempts per business intent | Retry rates and connection errors |
+| Unique-key conflicts | Duplicate submission/collision frequency |
+| Precondition failures `412` | Version contention frequency |
+| Business conflicts `409` | Stale/invalid intent frequency |
+| In-progress ledger age | Intents at risk of stalling |
+| Recovery/compensation backlog | Healing capacity |
+| Outbox retry count and duplicate effects | Delivery vs. business effect counts |
+| Redis/DB write contention | Hot-key/hot-row failures |
+| Quota/rate limiting | Preventing concurrent request floods |
 
-### 33.1. Không chọn lock chỉ theo benchmark một người
+### 33.1. Do Not Choose Locking Strategies from Single-User Benchmarks
 
-Một global mutex có thể đạt tốc độ tốt với 1 client nhưng kém nghiêm trọng khi 1.000 clients cập nhật các resource **độc lập**. Test nên so:
+A global mutex flies with 1 client yet collapses when 1,000 clients update **independent** resources. Tests should compare:
 
-1. N requests cùng key/cùng resource (tranh chấp thực).
-2. N requests khác key/cùng resource (đòi concurrency control).
-3. N requests khác key/khác resource (nên có parallelism).
-4. Các tenant khác nhau, áp quota công bằng.
-5. Cold start, failover và DB pool saturation.
+1. N requests same key/same resource (true contention).
+2. N requests different keys/same resource (demands concurrency control).
+3. N requests different keys/different resources (should parallelize).
+4. Multiple tenants, enforcing fair quotas.
+5. Cold starts, failovers, and DB pool saturation.
 
-### 33.2. Rate limit không thay idempotency
+### 33.2. Rate Limiting Does Not Replace Idempotency
 
-`429 Too Many Requests` giúp giảm tải, nhưng **không bảo đảm không có hai requests trùng đã lọt qua trước khi quota áp dụng**. Hệ thống cần cả rate limiting, backoff/jitter, dedup và atomic business write theo yêu cầu.
+`429 Too Many Requests` sheds load, yet **never prevents two duplicate requests from slipping through before quotas trip**. Systems still need rate limiting, backoff/jitter, deduplication, and atomic business writes where required.
 
-### 33.3. Tránh retry storm
+### 33.3. Prevent Retry Storms
 
-Nếu gateway, SDK và worker mỗi nơi retry tối đa ba lần, một intent có thể tạo nhiều attempts. Cần retry budget/deadline chung theo thiết kế, chỉ retry lỗi phù hợp và tuân thủ `Retry-After` khi có. Số attempts có thể cao nhưng **business effect không được nhân lên**.
+If gateway, SDK, and worker each retry up to three times, one intent multiplies attempts. Use shared retry budgets/deadlines by design, retry only eligible failures, and honor `Retry-After`. Attempt counts can rise while **business effects stay strictly one per intent**.
 
-## 34. OpenAPI 3.1 minh họa hợp đồng idempotency và optimistic concurrency
+## 34. OpenAPI 3.1 Illustrating Idempotency and Optimistic Concurrency Contracts
 
-Một đặc tả rút gọn, công bố request bắt buộc có idempotency key, response khi tạo reservation và precondition cho cập nhật order:
+A condensed spec declaring required idempotency keys, reservation creation responses, and preconditions for order updates:
 
 ```yaml
 openapi: 3.1.0
@@ -1229,7 +1229,7 @@ paths:
   /v1/stock-reservations:
     post:
       operationId: createStockReservation
-      summary: Tạo một intent giữ hàng với khóa idempotency
+      summary: Create a stock reservation intent with idempotency key
       description: >
         A repeated request with the same key, scope and meaningful payload
         must not create an additional reservation.
@@ -1450,89 +1450,89 @@ components:
           type: string
 ```
 
-Đây là **hợp đồng đào tạo**, chưa bao gồm đầy đủ `/operations/{id}`, refresh/recovery, TTL/dedup ledger, outbox, schema lỗi chi tiết hoặc endpoint tra cứu key. Những thứ đó phải được bổ sung ở hệ thống production.
+This is a **training contract**, omitting full `/operations/{id}`, refresh/recovery, TTL/dedup ledgers, outboxes, detailed error schemas, and key-lookup endpoints. Production systems must include those.
 
-### 34.1. Chỗ nào schema không nói hết được?
+### 34.1. What Schemas Leave Unsaid
 
-OpenAPI không tự chứng minh:
+OpenAPI cannot prove on its own that:
 
-- Hai request cùng key chạy đồng thời chỉ tạo một reservation.
-- Transaction được commit atomically.
-- Fingerprint dùng normalize gì.
-- Key giữ bao lâu và cách xử lý khi hết hạn.
-- `If-Match` được kiểm trong cùng atomic write.
-- Mức nhất quán của multi-region.
-- Một intent có side effect bên carrier hay không.
-- Retry client có giữ key và không nhân đôi effect.
+- Two concurrent same-key requests create only one reservation.
+- Transactions commit atomically.
+- What normalization fingerprinting uses.
+- How long keys persist and what happens on expiry.
+- `If-Match` is checked inside the same atomic write.
+- Multi-region consistency guarantees.
+- Whether an intent triggers side effects at a carrier.
+- Clients keep keys stable on retry without duplicating effects.
 
-Các nội dung này phải có **diễn giải hành vi, conformance tests và một số bằng chứng vận hành**.
+These require **behavioral specifications, conformance tests, and operational evidence**.
 
-### 34.2. Đừng biến description thành bảo đảm đã được kiểm
+### 34.2. Never Treat Descriptions as Verified Guarantees
 
-Mô tả trong OpenAPI có ích để định nghĩa expectation, nhưng nếu provider test không mô phỏng race/crash thì câu “must not duplicate” chưa được chứng minh. Cần liên kết mỗi cam kết với test ID và môi trường hỗ trợ.
+OpenAPI descriptions help state expectations, yet if provider tests never simulate races or crashes, “must not duplicate” remains unproven. Link each commitment to test IDs and supporting test environments.
 
-## 35. Ma trận contract tests tổng hợp
+## 35. Comprehensive Contract Test Matrix
 
-Một bộ test đầy đủ nên có cả **dữ liệu, HTTP, quyền, timing, failure và consistency**.
+A complete suite covers **data, HTTP, permissions, timing, failures, and consistency**.
 
-| # | Trường hợp | Kỳ vọng |
+| # | Case | Expectation |
 |---|---|---|
-| 1 | POST mới có key, payload hợp lệ | Một reservation; `201`/`Location` đúng |
-| 2 | POST cùng key/payload sau hoàn tất | Replay/status hợp đồng; không tạo effect mới |
-| 3 | POST cùng key/payload đồng thời trên một node | Không có hai reservations |
-| 4 | POST cùng key/payload trên hai nodes | Shared atomic claim đúng |
-| 5 | POST cùng key/payload qua hai regions | Đúng phạm vi cam kết multi-region |
-| 6 | POST cùng key nhưng quantity khác | Mismatch/conflict; không nhân đôi |
-| 7 | POST key giống nhưng field JSON đổi thứ tự | Fingerprint theo policy normalization |
-| 8 | POST `null` vs missing field | Không gộp sai ngữ nghĩa |
-| 9 | POST thiếu key bắt buộc | Lỗi input; không side effect |
-| 10 | POST key quá dài/sai ký tự | Lỗi theo schema/validation |
-| 11 | POST cùng key khác tenant | Không lộ/replay response xuyên tenant |
-| 12 | POST cùng key sau quyền bị thu hồi | Authorization hiện tại đúng |
-| 13 | Lost response after commit | Retry cùng key tìm lại một intent |
-| 14 | Crash trước commit | Không tạo ghost reservation; recovery |
-| 15 | Crash sau commit, trước ledger response | Đối soát outcome, không trừ kho lần hai |
-| 16 | Retry sau TTL | Behavior theo retention/uniqueness contract |
-| 17 | Hai key khác nhau cùng tồn kho 5, yêu cầu 4 và 3 | Tối đa một commit; không oversell |
-| 18 | Hai key khác nhau cùng business ID | Unique business constraint theo domain |
-| 19 | Hai requests khác SKU | Có thể xử lý song song, không khóa quá rộng |
-| 20 | Hai PATCH với cùng `If-Match` | Một thắng, một `412` trong tình huống đối kháng |
-| 21 | PATCH thiếu `If-Match` | `428` nếu contract bắt buộc |
-| 22 | PATCH gửi weak ETag | Không dùng weak tag như strong match |
-| 23 | PATCH stale version sau lost response | Client không tự suy ra effect chưa xảy ra |
-| 24 | PATCH field ngoài quyền | Không sửa data; lỗi authorization |
-| 25 | PUT từ DTO cũ | Không âm thầm mất fields trái contract |
-| 26 | DELETE reservation lặp | Không giải phóng kho hai lần |
-| 27 | `If-None-Match: *` khi resource đã tồn tại | Precondition failure đúng ngữ nghĩa |
-| 28 | Write skew qua hai hàng liên quan | Invariant tổng vẫn đúng theo isolation policy |
-| 29 | Worker lease hết hạn, worker cũ tỉnh lại | Fencing/version chặn commit muộn |
-| 30 | Outbox event gửi lặp | Consumer effect không nhân đôi |
-| 31 | External provider timeout sau khi commit | Reconciliation, không tạo label/charge thứ hai |
-| 32 | `429`/`503` và `Retry-After` | Client backoff theo policy, không retry storm |
-| 33 | DB/ledger mất kết nối | Fail an toàn, không fallback chạy duplicate |
-| 34 | Read replica lag sau POST success | Visibility/consistency contract được tôn trọng |
-| 35 | Thay version trong rolling deploy | Compatibility ledger/schema không tạo trùng |
-| 36 | Cache hit khi role thay đổi | Không bỏ kiểm tra quyền |
-| 37 | Response error body theo RFC 9457 | Code/status/path đủ, không lộ PII |
-| 38 | Concurrent stress với 100/1000 requests | Invariants đúng, latency/quota trong giới hạn |
-| 39 | Cleanup/retention race | Key không bị xóa sớm trái contract |
-| 40 | Multi-layer retries | Tổng attempts có giới hạn, business effect đúng một lần mỗi intent |
+| 1 | Fresh POST with key, valid payload | One reservation; proper `201`/`Location` |
+| 2 | POST same key/payload after completion | Replay/status per contract; zero new effects |
+| 3 | Concurrent POST same key/payload on one node | Never creates two reservations |
+| 4 | POST same key/payload across two nodes | Shared atomic claim holds |
+| 5 | POST same key/payload across two regions | Matches multi-region commitment scope |
+| 6 | POST same key with different quantity | Mismatch/conflict; no duplicates |
+| 7 | POST same key with reordered JSON fields | Fingerprinted per normalization policy |
+| 8 | POST `null` vs. missing field | Never conflated semantically |
+| 9 | POST missing required key | Input error; zero side effects |
+| 10 | POST oversized/invalid-char key | Error per schema/validation |
+| 11 | POST same key across tenants | Never leaks/replays cross-tenant responses |
+| 12 | POST same key after permissions revoked | Enforces current authorization |
+| 13 | Lost response after commit | Retry same key resolves single intent |
+| 14 | Crash before commit | Zero ghost reservations; clean recovery |
+| 15 | Crash post-commit, pre-ledger response | Reconciles outcome, never deducts stock twice |
+| 16 | Retry after TTL | Matches retention/uniqueness contract |
+| 17 | Two distinct keys against stock 5, asking 4 and 3 | At most one commits; zero oversell |
+| 18 | Two distinct keys with same business ID | Domain unique constraint enforced |
+| 19 | Two requests on distinct SKUs | Parallel execution, avoid coarse locks |
+| 20 | Two PATCHes with same `If-Match` | One wins, one gets `412` under contention |
+| 21 | PATCH missing `If-Match` | `428` if required by contract |
+| 22 | PATCH sending weak ETag | Never accepted as strong match |
+| 23 | PATCH stale version after lost response | Client never assumes prior update failed |
+| 24 | PATCH unauthorized field | Data unchanged; authorization error |
+| 25 | PUT from stale DTO | Never silently drops fields against contract |
+| 26 | Repeated DELETE reservation | Never releases stock twice |
+| 27 | `If-None-Match: *` when resource exists | Precondition failure per semantics |
+| 28 | Write skew across two linked rows | Aggregate invariant holds per isolation policy |
+| 29 | Worker lease expires, old worker wakes up | Fencing/version blocks stale commit |
+| 30 | Duplicate outbox event delivery | Consumer effects never duplicate |
+| 31 | External provider times out post-commit | Reconciliation prevents second label/charge |
+| 32 | `429`/`503` and `Retry-After` | Client backs off per policy, no retry storm |
+| 33 | DB/ledger disconnected | Fails safely, never falls back to duplicates |
+| 34 | Read replica lag post-POST success | Visibility/consistency contract honored |
+| 35 | Version change during rolling deploy | Compatible ledger/schema prevents duplicates |
+| 36 | Cache hit when role changes | Never bypasses permission checks |
+| 37 | Error body per RFC 9457 | Valid code/status/path, leaks no PII |
+| 38 | Concurrent stress with 100/1000 requests | Invariants hold, latency/quotas bounded |
+| 39 | Cleanup/retention race | Keys never evicted early against contract |
+| 40 | Multi-layer retries | Bounded total attempts, single business effect per intent |
 
-### 35.1. Một test pass cần xác minh side effect ở đâu?
+### 35.1. Where Must a Passing Test Verify Side Effects?
 
-- **Wire-level:** HTTP status, headers, body và schema.
-- **Persistence:** reservation rows, stock movement ledger, unique keys và versions.
-- **Async:** queue/outbox/inbox records, terminal status.
-- **External:** calls tới carrier/payment provider trong test double có correlation ID.
-- **Consumer:** kết quả UI/SDK sau timeout, `412` và `409`.
-- **Security:** principal, tenant, object permissions trước cache/ledger replay.
-- **Reliability:** recovery sau crash và khả năng tra cứu outcome.
+- **Wire-level:** HTTP status, headers, body, and schema.
+- **Persistence:** reservation rows, stock movement ledger, unique keys, and versions.
+- **Async:** queue/outbox/inbox records, terminal states.
+- **External:** calls to carrier/payment test doubles with correlation IDs.
+- **Consumer:** UI/SDK outcomes after timeouts, `412`, and `409`.
+- **Security:** principal, tenant, object permissions before cache/ledger replay.
+- **Reliability:** post-crash recovery and outcome lookup.
 
-Không dùng một assert response `201` làm bằng chứng inventory đúng.
+Never treat a `201` response assertion as proof inventory stayed accurate.
 
-## 36. Ví dụ kịch bản kiểm thử đầy đủ cho hai dòng công việc
+## 36. Full Test Scenario Example Across Two Concurrent Flows
 
-Một bộ test nên kết hợp cả idempotency và optimistic concurrency:
+A test suite should exercise both idempotency and optimistic concurrency together:
 
 ```mermaid
 sequenceDiagram
@@ -1543,16 +1543,16 @@ sequenceDiagram
     A->>API: POST reservation key KA qty 4
     B->>API: POST reservation key KB qty 3
     API->>DB: Atomic stock check and reserve
-    DB-->>API: KA thắng hoặc KB thắng
-    API-->>A: Success/conflict theo kết quả
-    API-->>B: Success/conflict theo kết quả
-    Note over API,DB: Chỉ một intent giữ hàng thành công
-    A->>API: Retry POST cùng KA sau mất response
+    DB-->>API: KA wins or KB wins
+    API-->>A: Success/conflict per outcome
+    API-->>B: Success/conflict per outcome
+    Note over API,DB: Only one intent reserves stock
+    A->>API: Retry POST same KA after lost response
     API->>DB: Lookup idempotency outcome KA
-    API-->>A: Không tạo reservation mới
+    API-->>A: Creates no new reservation
 ```
 
-Kết quả cuối **phải kiểm bằng dữ liệu**:
+Final outcomes **must be verified in data**:
 
 ```text
 initialStock = 5
@@ -1562,119 +1562,119 @@ availableUnits + sum(activeReservations.quantity) = initialStock
 reservationIds per committed intent = 1
 ```
 
-Nếu contract có thể thêm stock movements, release/expiry hoặc điều chỉnh kho, công thức invariant phải mở rộng theo ledger: **đừng ép công thức đơn giản vào domain có các chuyển động khác**.
+If the contract includes stock movements, releases/expiries, or inventory adjustments, expand the invariant formula per ledger: **never force a simplified formula onto domains with other stock movements**.
 
-## 37. Bài tập tình huống: thử phá API giữ hàng và cập nhật đơn
+## 37. Scenario Exercise: Trying to Break the Reservation and Order Update API
 
-Một hệ thống phục vụ nhiều tenant có những đặc điểm:
+A multi-tenant system has these characteristics:
 
-- `POST /v1/stock-reservations` có header `Idempotency-Key` và trả `201`.
-- `GET /v1/orders/{id}` trả ETag dạng `"order-v7"`.
-- `PATCH /v1/orders/{id}` yêu cầu `If-Match` theo tài liệu.
-- Mỗi SKU có hàng trăm requests/giây vào thời điểm flash sale.
-- Key được lưu trong Redis ở từng region, replication bất đồng bộ.
-- Server hiện tại đọc stock rồi update ở hai câu SQL riêng không có transaction.
-- SDK tạo UUID mới cho mỗi retry sau timeout.
-- Gateway có thể tự retry `503` và không giữ/công bố đầy đủ idempotency semantics.
-- Một worker tạo shipping label ở carrier trước khi lưu kết quả.
-- Hệ thống dùng queue delivery at-least-once, consumer chưa dedup event.
-- Team QA chỉ có 10 unit tests, tất cả chạy tuần tự và assert status 2xx.
-- User A và user B cùng tenant có quyền khác nhau; một số kết quả cache theo ID đơn, không xét user.
-- Một nhóm muốn dùng `sleep(100)` giữa hai requests để “bảo đảm đồng thời”.
+- `POST /v1/stock-reservations` takes `Idempotency-Key` and returns `201`.
+- `GET /v1/orders/{id}` returns an ETag like `"order-v7"`.
+- `PATCH /v1/orders/{id}` requires `If-Match` per docs.
+- Each SKU receives hundreds of requests/second during flash sales.
+- Keys are stored in per-region Redis with asynchronous replication.
+- Server currently reads stock then updates in two separate SQL statements outside a transaction.
+- SDK generates a fresh UUID on every post-timeout retry.
+- Gateway auto-retries `503` without preserving/publishing full idempotency semantics.
+- A worker creates a carrier shipping label before persisting the result.
+- System uses at-least-once queue delivery, and the consumer lacks event deduplication.
+- QA has only 10 sequential unit tests asserting 2xx statuses.
+- Users A and B in the same tenant have different permissions; some responses cache solely by order ID, ignoring user.
+- One team plans to put `sleep(100)` between two requests to “ensure concurrency.”
 
-### Câu hỏi
+### Questions
 
-1. Chỉ ra ít nhất **tám rủi ro** về duplicate effect, lost update, authorization và concurrency.
-2. Giải thích tại sao `Idempotency-Key` không ngăn oversell khi hai request dùng key khác nhau.
-3. Vẽ một state machine cho idempotency ledger, gồm in-progress, completed, recovery và retention.
-4. Đề xuất namespace và fingerprint; trường nào từ authentication context phải đưa vào phạm vi?
-5. Thiết kế test hai requests cùng key/cùng payload trên hai instances. Barrier đặt ở đâu?
-6. Thiết kế test hai requests cùng key/khác quantity. Kết quả hợp lệ bất kể thứ tự thắng là gì?
-7. Thiết kế test hai keys khác nhau giữ 4 và 3 khi tồn kho chỉ có 5. Kiểm invariant nào?
-8. Với hai PATCH từ cùng ETag `v7`, kết quả HTTP và trạng thái cuối nào chứng minh CAS đúng?
-9. Phân biệt `409`, `412` và `428` trong các tình huống trên.
-10. Test “timeout sau commit” cần điều khiển failpoint nào để chứng minh intent không lặp?
-11. Nếu carrier đã tạo nhãn nhưng response mất, xử lý sao để không tạo hai nhãn?
-12. Khi worker cũ tỉnh sau lease expiry, cơ chế nào cản nó commit kết quả trùng?
-13. Nếu client retry sau TTL key, contract nên công bố rủi ro gì?
-14. Đề xuất ma trận provider/consumer/gateway tests và tối thiểu năm metric vận hành.
-15. Vì sao thêm nhiều `sleep` không làm test concurrency đủ tin cậy?
+1. Identify at least **eight risks** across duplicate effects, lost updates, authorization, and concurrency.
+2. Explain why `Idempotency-Key` does not prevent overselling when two requests use different keys.
+3. Draw a state machine for the idempotency ledger, covering in-progress, completed, recovery, and retention.
+4. Propose a namespace and fingerprint; which fields from the authentication context must enter the scope?
+5. Design a test for two concurrent requests with the same key/payload across two instances. Where goes the barrier?
+6. Design a test for two requests with the same key/different quantities. What are valid outcomes regardless of winner order?
+7. Design a test for two different keys reserving 4 and 3 against stock 5. Which invariants do you check?
+8. For two PATCHes using the same ETag `v7`, which HTTP responses and final state prove CAS works?
+9. Distinguish `409`, `412`, and `428` in these scenarios.
+10. Which failpoint must a “timeout after commit” test control to prove the intent does not repeat?
+11. If the carrier created a label yet the response dropped, how do you avoid creating two labels?
+12. When a stale worker wakes up after lease expiry, what stops it from committing duplicate results?
+13. If a client retries past key TTL, what risk must the contract publish?
+14. Propose a provider/consumer/gateway test matrix and at least five operational metrics.
+15. Why does adding more `sleep` calls fail to make concurrency tests reliable?
 
-### Hướng giải quyết
+### Solutions
 
-- **(1)** Local Redis per region, replica lag, check-then-write, key mới mỗi retry, gateway retry, carrier không có dedup, queue lặp, cache thiếu auth scope và tests tuần tự đều là rủi ro.
-- **(2)** Key xử lý trùng **một intent**; hai intents độc lập cần atomic stock invariant.
-- **(3)** Atomic claim, in-progress, terminal outcome, recovering và TTL; không coi mọi 500 là failed-final.
-- **(4)** Dùng verified tenant/client scope + operation + stable key, fingerprint normalized meaningful payload.
-- **(5)** Chạy hai nodes cùng store có thẩm quyền; dùng barrier/fault injection để ép tranh claim.
-- **(6)** Chỉ một payload sở hữu key; payload còn lại mismatch/conflict. Không hard-code thứ tự nếu không điều khiển scheduler.
-- **(7)** Tối đa một reservation thành công; tổng reserved ≤ 5 và không có phantom side effects.
-- **(8)** Nếu cả hai đối kháng cùng dùng v7 trong atomic CAS, một update commit, request thua trả `412` theo contract và không ghi đè.
-- **(9)** Domain conflict vs failed precondition vs missing required precondition.
-- **(10)** Commit thành công, chặn response, retry cùng key và kiểm ledger/resource.
-- **(11)** Upstream idempotency/correlation ID, lookup/reconcile trước khi retry; outbox nếu phù hợp.
-- **(12)** Fencing/version/ownership check ở nơi commit, không chỉ lock TTL.
-- **(13)** Retention hữu hạn: cùng key sau TTL có thể được coi như mới; business uniqueness/lookup bù đắp khi cần.
-- **(14)** Kết hợp schema/HTTP, invariant, authz, fault injection, consumer retry và multi-region tests; đo conflict, duplicates, tail latency, recovery backlog, retry attempts.
-- **(15)** `sleep` không bảo đảm hai workers ở cùng critical section và có thể tạo flaky tests.
+- **(1)** Per-region local Redis, replica lag, check-then-write, fresh key per retry, gateway retries, non-idempotent carrier calls, duplicate queue deliveries, un-scoped caches, and sequential tests are all active risks.
+- **(2)** Keys deduplicate **one intent**; two independent intents require atomic stock invariants.
+- **(3)** Atomic claim, in-progress, terminal outcome, recovering, and TTL; never assume every 500 is failed-final.
+- **(4)** Use verified tenant/client scope + operation + stable key; fingerprint normalized meaningful payload.
+- **(5)** Run two nodes sharing the authoritative store; use a barrier/fault injection to force claim contention.
+- **(6)** Only one payload owns the key; the other hits mismatch/conflict. Never hardcode winner order unless controlling the scheduler.
+- **(7)** At most one reservation succeeds; total reserved ≤ 5 with zero phantom side effects.
+- **(8)** When both contend on v7 in atomic CAS, one commits, the loser receives `412` per contract without overwriting.
+- **(9)** Domain conflict vs. failed precondition vs. missing required precondition.
+- **(10)** Commit succeeds, block response, retry same key, inspect ledger/resource.
+- **(11)** Upstream idempotency/correlation ID, lookup/reconcile prior to retry; outbox where applicable.
+- **(12)** Fencing/version/ownership checks at the commit target, not lock TTLs alone.
+- **(13)** Finite retention: reusing keys past TTL may be treated as new; business uniqueness/lookup compensates where needed.
+- **(14)** Combine schema/HTTP, invariants, authz, fault injection, consumer retry, and multi-region tests; measure conflicts, duplicates, tail latency, recovery backlog, and retry attempts.
+- **(15)** `sleep` never guarantees two workers meet in the critical section and causes flaky tests.
 
-**Bài tập mở rộng:** Viết pseudocode transactional claim cho ledger và conditional stock update; thêm một test hook deterministic trước atomic write. Chạy 100 cặp request tranh nhau rồi ghi history: thời gian gọi, status, fingerprint, reservation ID, effect ledger và version. Chứng minh hoặc bác bỏ bất biến dưới cùng môi trường DB/isolation thực tế.
+**Extension exercise:** Write transactional claim pseudocode for the ledger and conditional stock update; add a deterministic test hook prior to the atomic write. Run 100 contending request pairs and log history: call timestamps, statuses, fingerprints, reservation IDs, effect ledger, and versions. Prove or falsify the invariants under real DB engine/isolation conditions.
 
-## 38. Checklist thiết kế và kiểm thử
+## 38. Design and Testing Checklist
 
-- [ ] Phân biệt HTTP method idempotency, business intent idempotency và response replay.
-- [ ] Phạm vi key được định nghĩa bằng trusted tenant/client/principal và operation.
-- [ ] Fingerprint bao gồm những yếu tố làm đổi ý nghĩa request.
-- [ ] Cùng key/khác payload không bị gộp im lặng.
-- [ ] Cùng key/cùng payload đồng thời chỉ có một execution owner/effect.
-- [ ] Ledger và business effect có transaction/recovery phù hợp.
-- [ ] Có xử lý trạng thái in-progress và outcome chưa rõ.
-- [ ] Quy định replay status/body/headers, exception và retention.
-- [ ] Sau timeout/lost response, client giữ cùng key và có đường tra cứu.
-- [ ] Idempotency key không bị dùng như bằng chứng authorization.
-- [ ] Khác key nhưng tranh một resource được bảo vệ bằng invariant atomic.
-- [ ] Dùng ETag/If-Match/version guard khi cần ngăn lost update.
-- [ ] Phân biệt `409`, `412` và `428` theo ngữ nghĩa.
-- [ ] PATCH/PUT/DELETE được kiểm về side effects, không chỉ status.
-- [ ] Test khi hai updates dùng chung version cũ và khi version mới đã xuất hiện.
-- [ ] Test conditional create với `If-None-Match: *` khi áp dụng.
-- [ ] Có test write skew/constraints liên hàng nếu domain có invariant đó.
-- [ ] Retry SDK giữ key/payload và không tự nhân attempts nhiều tầng.
-- [ ] Outbox/inbox/webhook consumers có dedup và recovery.
-- [ ] External provider timeout có correlation/reconciliation phù hợp.
-- [ ] Worker lease/fencing không cho commit muộn sau khi ownership đổi.
-- [ ] Multi-instance/region/failover được thử đúng phạm vi cam kết.
-- [ ] Tests dùng barriers/failpoints để ép race, không dựa vào `sleep`.
-- [ ] Test cases có deadline và cleanup, không treo CI hoặc chạm production data.
-- [ ] Assertions kiểm business ledger, final state và downstream effects.
-- [ ] Không coi tất cả 2xx là success khi concurrent intents thực sự xung đột.
-- [ ] Cross-tenant, account switch và permission revoke không rò dữ liệu replay.
-- [ ] Load/concurrency tests đo p95/p99, locks, backlog và resource pressure.
-- [ ] OpenAPI mô tả idempotency key, preconditions, status và lỗi.
-- [ ] Docs cung cấp cách consumer phục hồi sau kết quả không xác định.
-- [ ] Có contract tests chạy với HTTP implementation/gateway, không chỉ mock.
-- [ ] Có giám sát duplicate attempts, conflicts, in-progress age và reconciliation.
-- [ ] Chưa đồng nhất kết quả test kỹ thuật với việc đã hoàn thành QA học thuật/hệ thống thật.
+- [ ] Distinguished HTTP method idempotency, business intent idempotency, and response replay.
+- [ ] Key scope defined via trusted tenant/client/principal and operation.
+- [ ] Fingerprint covers all factors altering request meaning.
+- [ ] Same key/different payload never silently merged.
+- [ ] Concurrent same key/same payload has at most one execution owner/effect.
+- [ ] Ledger and business effects have appropriate transactions/recovery.
+- [ ] In-progress and uncertain outcomes handled explicitly.
+- [ ] Defined replay status/body/headers, exceptions, and retention.
+- [ ] Post-timeout/lost-response clients retain the same key and have a lookup path.
+- [ ] Idempotency keys never accepted as proof of authorization.
+- [ ] Distinct keys contending on one resource protected by atomic invariants.
+- [ ] Used ETag/If-Match/version guards where preventing lost updates.
+- [ ] Semantically distinguished `409`, `412`, and `428`.
+- [ ] PATCH/PUT/DELETE tested for side effects, not just status.
+- [ ] Tested two updates sharing a stale version and updates after newer versions appear.
+- [ ] Tested conditional create with `If-None-Match: *` where applicable.
+- [ ] Tested write skew/cross-row constraints when domain invariants span rows.
+- [ ] SDK retries preserve keys/payloads and avoid multi-layer retry amplification.
+- [ ] Outbox/inbox/webhook consumers enforce deduplication and recovery.
+- [ ] External provider timeouts use correlation/reconciliation properly.
+- [ ] Worker leases/fencing prevent stale commits after ownership shifts.
+- [ ] Multi-instance/region/failover tested across committed scope.
+- [ ] Tests use barriers/failpoints to force races rather than `sleep`.
+- [ ] Test cases enforce deadlines and cleanup without hanging CI or touching production data.
+- [ ] Assertions inspect business ledgers, final state, and downstream effects.
+- [ ] Never accept all 2xxs as success when concurrent intents genuinely conflict.
+- [ ] Cross-tenant, account switches, and permission revocations leak zero replayed data.
+- [ ] Load/concurrency tests measure p95/p99, locks, backlogs, and resource pressure.
+- [ ] OpenAPI documents idempotency keys, preconditions, statuses, and errors.
+- [ ] Docs guide consumers on recovering from uncertain outcomes.
+- [ ] Contract tests run against real HTTP implementations/gateways, not mocks alone.
+- [ ] Monitored duplicate attempts, conflicts, in-progress age, and reconciliation.
+- [ ] Never equate technical test execution with complete academic/production QA sign-off.
 
-## 39. Ghi nhớ
+## 39. Takeaways
 
-**Idempotency, concurrency và atomicity giải quyết các vấn đề liên quan nhưng không đồng nhất.** Một `Idempotency-Key` giúp server nhận ra **cùng một ý định được gửi lại**; nó không ngăn hai ý định độc lập cùng tranh chấp một tài nguyên. Một transaction/lock tốt giữ tồn kho đúng cũng không tự loại duplicate intent khi client retry bằng key mới.
+**Idempotency, concurrency, and atomicity address related yet distinct problems.** An `Idempotency-Key` lets servers recognize **retried submissions of the same intent**; it does not prevent two independent intents from over-allocating a shared resource. Conversely, tight transactions/locks protecting stock do not eliminate duplicate intents when a client retries under a new key.
 
-**Kiểm thử đáng tin phải bắt đầu từ bất biến nghiệp vụ.** Khi kho còn 5, hai intents giữ 4 và 3 không được cùng commit, bất kể request nào đến trước. Khi hai requests dùng cùng key, chỉ một effect được xác lập. Khi hai PATCH dùng cùng ETag cũ, một request không được ghi đè phiên bản mới mà không xử lý precondition. Cần quan sát ledger/resource/event và side effects, không chỉ HTTP `200`/`201`.
+**Trustworthy testing starts from business invariants.** With 5 units in stock, two intents reserving 4 and 3 must never both commit regardless of arrival order. With two requests sharing one key, only one effect establishes. With two PATCHes sharing a stale ETag, neither may blindly overwrite a newer version without precondition checks. Inspect ledgers, resources, events, and side effects—not just HTTP `200`/`201`.
 
-**Các cửa sổ lỗi mạng quan trọng như race:** timeout sau commit không có nghĩa chưa tạo; retry phải giữ ý định, có trạng thái bền vững và đường đối soát. Các hệ thống có queue, nhiều region và upstream cần outbox/inbox, fencing, idempotency downstream hoặc compensation trong phạm vi hợp đồng; không hứa exactly-once xuyên hệ thống khi chưa có thiết kế chứng minh được.
+**Network failure windows matter as much as races:** post-commit timeouts do not mean uncreated; retries must preserve intent, durable state, and lookup paths. Systems with queues, multiple regions, and upstreams need outbox/inbox, fencing, downstream idempotency, or compensation within contract scope—never promising global exactly-once without design proof.
 
-**Kỹ thuật kiểm thử quyết định độ tin cậy của kết luận.** Hai requests trong `Promise.all` hoặc hai thread không tự đảm bảo race tại điểm nguy hiểm; hãy dùng barrier/failpoint, fake clock, fault injection, multi-instance tests và các assertions theo business invariant. Cần thử đường bảo mật và quyền khi replay, không dùng cache/key như token phân quyền.
+**Testing techniques determine conclusion reliability.** Two calls in `Promise.all` or two threads do not guarantee hitting critical races; use barriers/failpoints, fake clocks, fault injection, multi-instance tests, and invariant assertions. Test security and authorization on replays too, never treating keys or caches as access tokens.
 
-Đó là cách nội dung **Kiểm thử hợp đồng và đánh giá chất lượng thiết kế** hỗ trợ mục tiêu của `INTEGRATION_API_FUNDAMENTALS`: hợp đồng API không chỉ đúng schema/HTTP trong một lần gọi bình thường, mà còn đúng về **độ tin cậy, tương thích, bảo mật và hành vi khi thế giới thực gửi lặp, gửi đồng thời hoặc bị ngắt kết nối**.
+This is how **Contract Testing and Design Quality Evaluation** advances `INTEGRATION_API_FUNDAMENTALS`: API contracts must hold not only in schema/HTTP on a single clean call, but also in **reliability, compatibility, security, and behavior when the real world duplicates, races, or drops connections**.
 
-**Tài liệu tham khảo:**
+**References:**
 
 - [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): safe/idempotent methods, conditional requests, `If-Match`/`If-None-Match`, `409`/`412`.
 - [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required`, `429 Too Many Requests`.
-- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789): semantics PATCH và tác động của concurrent updates.
-- [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902): patch operations, `test` và paths.
-- [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396): merge patch và ý nghĩa `null`.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): body lỗi có cấu trúc và extension members.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): mô tả header, request, response và security contract.
-- [OWASP API Security Top 10](https://owasp.org/API-Security/): object-level authorization và các rủi ro abuse/resource consumption.
+- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789): PATCH semantics and concurrent update implications.
+- [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902): patch operations, `test`, and paths.
+- [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396): merge patch and `null` semantics.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured error bodies and extension members.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): describing headers, requests, responses, and security contracts.
+- [OWASP API Security Top 10](https://owasp.org/API-Security/): object-level authorization and abuse/resource consumption risks.

@@ -1,26 +1,26 @@
-# Giới hạn kích thước collection và số lượng tham số
+# Limiting Collection Sizes and Parameter Counts
 
-Một mapper dùng `#{...}` đúng cách vẫn có thể nhận một danh sách quá lớn, tạo hàng chục nghìn placeholder hoặc giữ quá nhiều dữ liệu batch trong bộ nhớ. Khi đó ứng dụng có thể gặp giới hạn JDBC/database, tiêu thụ tài nguyên bất thường hoặc thực hiện nhiều công việc hơn hợp đồng API cho phép.
+A mapper using `#{...}` properly can still receive an oversized list, generating tens of thousands of placeholders or holding excessive batch data in memory. The application may then hit JDBC/database limits, consume abnormal resources, or perform more work than the API contract permits.
 
-Giới hạn collection trong MyBatis cần được thiết kế ở cả đầu vào, quá trình tạo SQL và cách thực thi. Không có một con số tối đa đúng cho mọi database, driver, dialect hoặc loại câu lệnh. Điều cần xác định là ngân sách tài nguyên của từng đường truy cập và cách xử lý khi vượt giới hạn đó.
+Collection limits in MyBatis must be designed across input validation, SQL construction, and execution. There is no single maximum number valid for every database, driver, dialect, or statement type. What must be defined is the resource budget for each access path and how exceeding that budget is handled.
 
-## 1. Phân biệt các loại kích thước
+## 1. Distinguish types of size
 
-| Đại lượng | Ví dụ | Vì sao cần quan tâm |
+| Metric | Example | Why it matters |
 |---|---|---|
-| Số phần tử request | 1.000 ID người dùng gửi lên | Chi phí parse, validation và xử lý đầu vào |
-| Số phần tử khác nhau | 200 ID sau loại trùng | Có thể quyết định số placeholder thực tế |
-| Số tham số của statement | Tenant cộng toàn bộ ID và điều kiện khác | Giới hạn database/driver và chi phí binding |
-| Độ dài SQL | Chuỗi SQL có nhiều nhóm giá trị hoặc điều kiện | Chi phí tạo, truyền, parse và lập kế hoạch |
-| Kích thước giá trị | Một chuỗi hoặc BLOB rất lớn | Bộ nhớ và dung lượng truyền dù chỉ có một tham số |
-| Số statement | Nhiều lô sau khi chia nhỏ | Thời gian, transaction, tải kết nối |
-| Số hàng kết quả | Một ID có thể dẫn đến nhiều dòng join | Bộ nhớ đọc và ánh xạ kết quả |
+| Raw request item count | 1,000 user-submitted IDs | Parsing, validation, and input processing cost |
+| Distinct item count | 200 IDs after deduplication | May determine actual placeholder count |
+| Statement parameter count | Tenant plus all IDs and other predicates | Database/driver limits and binding cost |
+| SQL length | SQL string with many value groups or conditions | Creation, transmission, parsing, and planning cost |
+| Value size | One very large string or BLOB | Memory and payload size even with a single parameter |
+| Statement count | Multiple batches after splitting | Latency, transaction duration, connection load |
+| Result row count | One ID can join to many child rows | Memory for reading and mapping results |
 
-Giới hạn `ids.size() <= 200` chỉ giải quyết một phần. Nếu mỗi phần tử chứa 20 field hoặc một chuỗi rất dài, chi phí vẫn có thể lớn. Ngược lại, một collection lớn có thể được bind thành một giá trị mảng đặc thù của database, nhưng số phần tử và byte dữ liệu vẫn cần giới hạn riêng.
+Capping `ids.size() <= 200` solves only part of the problem. If each item carries 20 fields or a huge string, cost can still be high. Conversely, a large collection might be bound as a single database-specific array parameter, yet item counts and byte sizes still need separate bounds.
 
-## 2. `<foreach>` có thể nhân số placeholder
+## 2. `<foreach>` can multiply placeholder counts
 
-Ví dụ đọc theo danh sách:
+Example reading by list:
 
 ```xml
 SELECT id, display_name
@@ -36,20 +36,20 @@ WHERE tenant_id = #{tenantId}
 </foreach>
 ```
 
-Với 3 ID, SQL có hình dạng:
+With 3 IDs, the SQL looks like:
 
 ```sql
 WHERE tenant_id = ?
   AND id IN (?, ?, ?)
 ```
 
-Nếu không có tham số khác:
+With no other parameters:
 
 ```text
-Tổng số vị trí tham số = 1 + số ID
+Total parameter slots = 1 + number of IDs
 ```
 
-Với insert nhiều hàng:
+With a multi-row insert:
 
 ```xml
 INSERT INTO user_tag (
@@ -63,69 +63,69 @@ VALUES
 </foreach>
 ```
 
-Mỗi hàng tạo 3 vị trí tham số:
+Each row generates 3 parameter slots:
 
 ```text
-Tổng số vị trí tham số = 3 × số hàng
+Total parameter slots = 3 × number of rows
 ```
 
-Một tên property được tham chiếu nhiều lần có thể tạo nhiều vị trí binding. Không đếm số tên Java khác nhau rồi coi đó là số tham số của statement.
+A property name referenced multiple times can create multiple binding slots. Do not count distinct Java property names and mistake that for the statement's parameter count.
 
-## 3. Tính ngân sách theo statement
+## 3. Compute budgets per statement
 
-Với câu lệnh có số tham số mỗi phần tử cố định, có thể ước lượng:
+For statements with a fixed number of parameters per item, you can estimate:
 
 ```text
 P = F + N × K
 ```
 
-Trong đó:
+Where:
 
-- `P`: tổng số vị trí tham số.
-- `F`: số vị trí cố định ngoài collection.
-- `N`: số phần tử đưa vào statement.
-- `K`: số vị trí tham số cho mỗi phần tử.
+- `P`: total parameter slots.
+- `F`: fixed slots outside the collection.
+- `N`: number of items placed into the statement.
+- `K`: parameter slots per item.
 
-Nếu ngân sách an toàn của dự án là `B`, số phần tử tối đa theo tham số là:
+If the project's safe budget is `B`, the maximum items by parameter count is:
 
 ```text
 Nmax = floor((B - F) / K)
 ```
 
-Ví dụ minh họa, không phải giới hạn của một sản phẩm database:
+Illustrative example, not a limit of any specific database product:
 
 ```text
-B = 1.000 vị trí tham số
-F = 8 vị trí cố định
-K = 6 vị trí cho mỗi hàng
+B = 1,000 parameter slots
+F = 8 fixed slots
+K = 6 slots per row
 
-Nmax = floor((1.000 - 8) / 6) = 165 hàng
+Nmax = floor((1,000 - 8) / 6) = 165 rows
 ```
 
-Nếu API chỉ cho phép 100 hàng mỗi lần thì giới hạn ứng dụng vẫn là 100, không phải 165. Nếu độ dài SQL hoặc kích thước giá trị yêu cầu lô nhỏ hơn thì tiếp tục giảm.
+If the API allows only 100 rows per call, the application limit remains 100, not 165. If SQL length or value size demands smaller batches, reduce further.
 
-Ngân sách cần có khoảng dư cho các điều kiện hoặc plugin có thể thêm tham số. Nếu `F >= B`, không có chỗ cho collection theo công thức này; phải từ chối cấu hình hoặc thiết kế lại câu lệnh.
+The budget needs headroom for predicates or plugins that may add parameters. If `F >= B`, there is no room for the collection under this formula; reject the configuration or redesign the statement.
 
-Với SQL động có số field thay đổi theo mỗi phần tử, công thức cần dùng trường hợp xấu nhất hoặc tổng số vị trí thực tế của từng phần tử. Không dùng một hệ số trung bình để bảo đảm một giới hạn cứng.
+For dynamic SQL with varying fields per item, the formula must use worst-case counts or sum actual slots per item. Never use an average factor to guarantee a hard limit.
 
-## 4. Không có giới hạn chung cho mọi môi trường
+## 4. No single limit fits every environment
 
-Các giới hạn có thể nằm ở:
+Limits may live in:
 
-- Số tham số của một prepared statement.
-- Số phần tử trong một biểu thức `IN`.
-- Số hàng của một dạng insert nhiều giá trị.
-- Độ dài statement hoặc kích thước gói truyền.
-- Giới hạn của driver hoặc chế độ protocol đang dùng.
-- Bộ nhớ và thời gian parse/plan trước khi truy vấn thực thi.
+- Parameter count of a single prepared statement.
+- Element count inside an `IN` expression.
+- Row count of a multi-value insert.
+- Statement length or network packet size.
+- Limits of the driver or protocol mode in use.
+- Memory and time spent parsing/planning before the query executes.
 
-Một số giới hạn thay đổi theo phiên bản, driver hoặc cấu hình. Do đó, khi triển khai cần kiểm tra tài liệu và kiểm thử đúng tổ hợp database/driver của dự án. Không lấy một con số được nhớ từ hệ thống khác làm hằng số mặc định cho mọi mapper.
+Some limits vary across versions, drivers, or configurations. Therefore, check documentation and test against the project's exact database/driver combination. Never copy a number remembered from another system as a default constant for every mapper.
 
-Cũng không đặt giới hạn ứng dụng sát giới hạn kỹ thuật chỉ vì statement vẫn chạy. Ngân sách vận hành thường cần nhỏ hơn để kiểm soát độ trễ, bộ nhớ và tải đồng thời.
+Also avoid setting application limits right against technical ceilings merely because a statement still runs. Operational budgets generally need to be smaller to control latency, memory, and concurrent load.
 
-## 5. Giới hạn đầu vào trước khi tạo SQL
+## 5. Limit inputs before building SQL
 
-Ví dụ một API cho phép tối đa 1.000 phần tử thô nhưng chỉ tối đa 200 ID khác nhau cho một truy vấn. Đây là các con số minh họa do ứng dụng lựa chọn.
+Suppose an API accepts at most 1,000 raw items yet at most 200 distinct IDs for a query. These are illustrative application-chosen numbers.
 
 ```java
 import java.util.ArrayList;
@@ -171,47 +171,47 @@ public final class IdSelectionLimits {
 }
 ```
 
-Các quyết định trong ví dụ:
+Decisions in this example:
 
-- Kiểm tra số phần tử thô trước khi tạo một collection mới.
-- Không để một request chứa hàng triệu phần tử trùng lặp vượt qua chỉ vì cuối cùng có ít ID khác nhau.
-- Dừng khi vượt số ID khác nhau cho phép.
-- Giữ thứ tự gặp đầu tiên, dù truy vấn SQL không mặc nhiên trả theo thứ tự đó.
-- Không đưa toàn bộ danh sách vào thông báo lỗi.
+- Check raw item count before allocating a new collection.
+- Do not let a request containing millions of duplicate items pass merely because few distinct IDs remain at the end.
+- Fail fast once distinct IDs exceed the limit.
+- Preserve first-seen order, even though SQL queries do not inherently return results in that order.
+- Never embed the entire list inside error messages.
 
-Điều kiện ID dương là quy ước minh họa. Nếu miền dữ liệu khác, thay bằng quy tắc phù hợp.
+The positive-ID rule is an illustrative convention. If the data domain differs, replace it with the appropriate check.
 
-## 6. Chỉ giới hạn trong service vẫn chưa đủ cho request quá lớn
+## 6. Service-level limits alone are insufficient for huge requests
 
-Khi service nhận được một `List`, request thường đã được đọc và deserialize. Nếu payload rất lớn, bộ nhớ có thể đã bị tiêu thụ trước khi `normalize` chạy.
+By the time a service receives a `List`, the request has typically already been read and deserialized. If the payload is huge, memory may already be consumed before `normalize` runs.
 
-Cần có giới hạn phù hợp ở những lớp trước đó:
+Limits must exist at earlier layers:
 
 ```text
-Giới hạn kích thước request theo byte
+Request byte size limit
                 |
                 v
-Giới hạn cấu trúc và số phần tử khi đọc đầu vào
+Structure and item count limits while reading input
                 |
                 v
-Validation miền giá trị và collection ở ứng dụng
+Domain and collection validation in application
                 |
                 v
-Tạo SQL với ngân sách statement
+SQL generation within statement budget
                 |
                 v
-Thực thi có giới hạn thời gian và tài nguyên
+Execution with time and resource limits
 ```
 
-Với import lớn, có thể cần xử lý theo luồng hoặc một công việc nền thay vì nhận một JSON array khổng lồ trong API đồng bộ. Dù xử lý theo luồng, vẫn phải giới hạn tổng số bản ghi, kích thước từng bản ghi và tổng công việc của job.
+For large imports, streaming or background jobs may be needed instead of accepting a massive JSON array in a synchronous API. Even when streaming, still bound total records, per-record size, and total job work.
 
-Giới hạn ký tự của chuỗi không luôn bằng giới hạn byte UTF-8. Nếu ngân sách gói truyền hoặc file tính theo byte, cần đo và kiểm soát đúng đơn vị.
+String character limits do not always equal UTF-8 byte limits. When packet or file budgets are measured in bytes, measure and enforce the right unit.
 
-## 7. Mapper vẫn phải xử lý collection rỗng an toàn
+## 7. Mappers must still handle empty collections safely
 
-Sau validation, mapper có thể kỳ vọng danh sách không rỗng. Tuy nhiên, với lệnh có ảnh hưởng dữ liệu, nên có hành vi không mở rộng phạm vi nếu có đường gọi bỏ qua service.
+After validation, a mapper may expect a non-empty list. However, for operations affecting data, provide non-widening behavior in case a call path bypasses the service.
 
-Ví dụ đọc theo ID:
+Example reading by IDs:
 
 ```xml
 <select id="findByIds" resultMap="userSummaryMap">
@@ -237,15 +237,15 @@ Ví dụ đọc theo ID:
 </select>
 ```
 
-`userSummaryMap` là result map của projection được dự án định nghĩa. Interface cần đặt tên tham số rõ bằng `@Param("tenantId")` và `@Param("ids")`.
+`userSummaryMap` is the project-defined projection result map. The interface must name parameters explicitly with `@Param("tenantId")` and `@Param("ids")`.
 
-Nhánh `1 = 0` xử lý danh sách rỗng, không phải giới hạn số phần tử lớn. Giới hạn kích thước phải được kiểm tra trước lúc `<foreach>` tạo SQL, hoặc có một lớp bảo vệ bổ sung phù hợp.
+The `1 = 0` branch handles empty lists, not oversized lists. Size limits must be enforced before `<foreach>` builds SQL, or backed by an appropriate additional guard.
 
-Không dựa vào việc bỏ qua một collection `null` để làm thao tác an toàn. Nếu bỏ `IN` làm truy vấn rộng hơn hoặc lệnh ghi tác động thêm bản ghi, đó là lỗi phạm vi.
+Never rely on omitting a `null` collection to make an operation safe. If omitting `IN` widens a query or causes a write command to affect extra records, that is a scoping defect.
 
-## 8. Dùng `BoundSql` để kiểm chứng ngân sách
+## 8. Use `BoundSql` to verify budgets
 
-Với SQL thông thường chỉ có các tham số đầu vào, số `ParameterMapping` giúp kiểm tra số vị trí MyBatis đã tạo:
+For standard SQL containing only input parameters, the count of `ParameterMapping` instances helps verify how many slots MyBatis generated:
 
 ```java
 BoundSql boundSql = mappedStatement.getBoundSql(parameters);
@@ -256,72 +256,72 @@ if (mappingCount > parameterBudget) {
 }
 ```
 
-Đây là một đoạn kiểm chứng hoặc lớp phòng vệ, không phải giải pháp duy nhất:
+This is a verification check or defensive guard, not the sole solution:
 
-- SQL đã được tạo trước khi đếm; một collection cực lớn có thể đã gây chi phí bộ nhớ.
-- Với callable statement và mode `OUT`/`INOUT`, cần hiểu loại mapping và giới hạn tương ứng thay vì coi mọi trường hợp giống một SELECT thông thường.
-- Plugin khác có thể sửa SQL hoặc mapping; cần xác định vị trí kiểm tra trong đường thực thi.
-- Không tạo lại `BoundSql` nhiều lần trong plugin chỉ để đếm nếu đã có đối tượng của lần thực thi hiện tại.
+- The SQL has already been constructed before counting; a gigantic collection may already have caused memory allocation.
+- For callable statements and `OUT`/`INOUT` modes, understand mapping types and corresponding limits rather than treating all cases like a regular `SELECT`.
+- Other plugins may modify SQL or mappings; place the check at the right stage of the execution pipeline.
+- Avoid regenerating `BoundSql` repeatedly inside a plugin solely to count when the current execution already holds one.
 
-Không đếm ký tự `?` trong chuỗi để thay cho metadata. Dấu đó có thể nằm trong literal, comment hoặc cú pháp đặc thù của database.
+Never count `?` characters in the SQL string instead of inspecting metadata. Question marks can appear inside string literals, comments, or database-specific syntax.
 
-Một lớp kiểm tra quá muộn có thể bảo vệ database khỏi statement vượt ngân sách nhưng chưa bảo vệ ứng dụng khỏi chi phí tạo statement. Vì vậy, giới hạn nguồn collection vẫn là bước chính.
+A late check can protect the database from an over-budget statement, yet does not shield the application from the cost of building that statement. Limiting the collection at the source remains primary.
 
-## 9. Chia lô không chỉ là thao tác cắt danh sách
+## 9. Batching is more than slicing a list
 
-Nếu hợp đồng cho phép nhận nhiều phần tử hơn một statement, có thể chia lô. Kích thước lô phải đáp ứng các giới hạn đồng thời:
-
-```text
-Kích thước lô hiệu dụng
-    = giá trị nhỏ nhất trong:
-      - giới hạn theo tham số
-      - giới hạn theo số hàng hoặc biểu thức
-      - giới hạn theo byte và bộ nhớ
-      - ngân sách độ trễ/transaction của ứng dụng
-```
-
-Nhưng còn cần giới hạn tổng số lô. Nếu một request tạo được số lượng truy vấn không giới hạn, việc mỗi truy vấn nhỏ không ngăn được quá tải.
-
-Ví dụ:
+If the contract permits more elements than fit in one statement, you can split into batches. Batch size must satisfy multiple simultaneous constraints:
 
 ```text
-Tổng phần tử được nhận: 1.000
-Mỗi lô: 100
-Số truy vấn tối đa: 10
+Effective batch size
+    = minimum of:
+      - parameter count limit
+      - row or expression count limit
+      - byte and memory limit
+      - application latency/transaction budget
 ```
 
-Các con số này là hợp đồng ứng dụng cần được xác định và đo đạc. Không tự tăng vô hạn tổng đầu vào chỉ vì đã có một vòng lặp chia lô.
+You must also cap the total number of batches. If a single request can trigger an unbounded number of queries, keeping each individual query small will not prevent overload.
 
-## 10. Với truy vấn đọc, kết quả chia lô có thể đổi ngữ nghĩa
+For example:
 
-Truy vấn theo ID đơn giản có thể được chia thành nhiều lần gọi rồi ghép kết quả. Tuy nhiên, cần xem:
+```text
+Total accepted items: 1,000
+Batch size: 100
+Maximum queries: 10
+```
 
-- Thứ tự đầu ra được xác định bằng gì?
-- Có cần loại trùng kết quả sau join không?
-- Nếu mỗi lô có `ORDER BY` và `LIMIT`, ghép lại có còn là top N toàn cục không?
-- Tổng count là count theo từng ID hay số thực thể khác nhau?
-- Các lô có thể quan sát trạng thái dữ liệu khác nhau khi có thay đổi đồng thời không?
+These numbers are application contracts that must be defined and measured. Never let total input grow unboundedly simply because a batching loop exists.
 
-Ví dụ, lấy 10 người dùng mới nhất của mỗi lô rồi nối danh sách không tự tạo thành 10 người dùng mới nhất của toàn bộ tập.
+## 10. For read queries, batching can alter semantics
 
-Với tập dữ liệu lớn hoặc yêu cầu sort/group toàn cục, có thể cần bảng tạm, staging table, tham số mảng hoặc cơ chế nhận tập dữ liệu phù hợp với database. Mỗi lựa chọn có yêu cầu riêng về transaction, connection, quyền và dọn dữ liệu.
+Simple lookups by ID can be split into multiple calls and merged. However, examine:
 
-Không dùng chia lô như một phép biến đổi luôn giữ nguyên mọi truy vấn.
+- What determines the final output order?
+- Is deduplication needed after joins?
+- If each batch has `ORDER BY` and `LIMIT`, does merging them produce the global top N?
+- Is total count per ID or distinct entities?
+- Can batches observe different data snapshots under concurrent writes?
 
-## 11. Nhiều nhóm `IN` trong cùng SQL không giảm tổng số tham số
+For instance, taking the 10 newest users per batch and concatenating lists does not automatically produce the 10 newest users across the entire set.
 
-Một cách biến đổi thường gặp:
+For large sets or global sorting/grouping needs, temporary tables, staging tables, array parameters, or appropriate database set-passing mechanisms may be required. Each option carries its own transaction, connection, privilege, and cleanup requirements.
+
+Never treat batching as an always-equivalent transformation for every query.
+
+## 11. Multiple `IN` groups in one SQL do not reduce total parameters
+
+A common workaround:
 
 ```sql
 WHERE id IN (?, ?, ?)
    OR id IN (?, ?, ?)
 ```
 
-Cách này có thể liên quan đến một giới hạn riêng trên số phần tử mỗi biểu thức `IN`, nếu dialect có giới hạn đó. Nhưng tổng số vị trí tham số của statement vẫn là 6.
+This may address a dialect-specific limit on elements per `IN` expression, if the dialect has one. However, the statement's total parameter count remains 6.
 
-Do đó, chia một danh sách thành nhiều nhóm `IN` trong **cùng statement** không giải quyết giới hạn tổng tham số hoặc độ dài SQL.
+Therefore, splitting a list into multiple `IN` clauses within the **same statement** does not solve total parameter count or SQL length limits.
 
-Cũng cần giữ đúng logic khi có điều kiện tenant:
+Also preserve proper logic with tenant conditions:
 
 ```sql
 WHERE tenant_id = ?
@@ -331,72 +331,72 @@ WHERE tenant_id = ?
   )
 ```
 
-Không làm mất ngoặc rồi để một nhánh `OR` chọn dữ liệu ngoài phạm vi. Với `NOT IN`, phép ghép điều kiện có ngữ nghĩa khác; không đổi `IN` thành `NOT IN` nhưng giữ nguyên cách nối `OR` một cách máy móc.
+Never drop parentheses and let an `OR` branch select out-of-scope data. With `NOT IN`, combining conditions carries different semantics; never mechanically flip `IN` to `NOT IN` while keeping the same `OR` structure.
 
-## 12. Insert nhiều hàng khác với `ExecutorType.BATCH`
+## 12. Multi-row inserts differ from `ExecutorType.BATCH`
 
-Cần phân biệt:
+Distinguish clearly:
 
-### Một statement có nhiều hàng
+### Single statement with multiple rows
 
 ```sql
 INSERT INTO user_tag (tenant_id, user_id, tag_code)
 VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)
 ```
 
-Số tham số của chính statement tăng theo số hàng. SQL cũng dài hơn.
+The statement's own parameter count scales with row count. SQL length also grows.
 
-### Nhiều lần thêm vào JDBC batch
+### Multiple entries added to a JDBC batch
 
 ```text
 INSERT INTO user_tag (tenant_id, user_id, tag_code)
 VALUES (?, ?, ?)
 
-Bộ giá trị 1
-Bộ giá trị 2
-Bộ giá trị 3
+Value set 1
+Value set 2
+Value set 3
 ```
 
-Ở dạng này, mỗi lần binding có hình dạng nhỏ hơn, nhưng driver và MyBatis có thể giữ nhiều giá trị chờ thực thi. Driver cũng có thể có cơ chế viết lại batch theo cấu hình riêng. Phải kiểm tra hành vi thực tế thay vì giả định số placeholder nhìn thấy trong mapper quyết định toàn bộ chi phí.
+In this form, each binding shape is smaller, yet the driver and MyBatis may buffer many queued values pending execution. The driver may also rewrite batches according to its own configuration. Verify real behavior instead of assuming visible mapper placeholders dictate total cost.
 
-`flushStatements()` thực thi phần batch đã tích lũy theo cơ chế tương ứng; nó không tự đồng nghĩa commit. Ngược lại, chờ đến cuối một transaction rất lớn mới flush có thể giữ quá nhiều dữ liệu hoặc làm lỗi xuất hiện muộn.
+`flushStatements()` executes accumulated batch entries per its mechanism; it does not mean commit. Conversely, waiting until the end of a huge transaction to flush can hold excessive data or surface errors late.
 
-Cần xác định giới hạn số phần tử chờ flush, kích thước byte, thời điểm kiểm tra kết quả và chính sách commit.
+Define limits for queued items before flush, byte sizes, when results are inspected, and commit policies.
 
-## 13. Với lệnh ghi, chia lô phải đi cùng transaction
+## 13. For writes, batching must align with transactions
 
-Giả sử có 10 lô cập nhật và lô thứ 7 thất bại. Hai hợp đồng khác nhau:
+Suppose 10 update batches run and batch 7 fails. Two distinct contracts exist:
 
-| Hợp đồng | Hành vi cần thiết |
+| Contract | Required behavior |
 |---|---|
-| Tất cả hoặc không gì cả | Các lô phải tham gia transaction có thể rollback toàn bộ theo thiết kế |
-| Cho phép hoàn tất từng phần | Phải ghi nhận rõ lô đã commit, khả năng chạy lại và cách báo kết quả |
+| All or nothing | All batches must participate in a transaction able to roll back everything per design |
+| Partial completion allowed | Must clearly record committed batches, re-runnability, and how outcomes are reported |
 
-Không để mỗi lô auto-commit rồi ném một exception chung khiến caller tưởng chưa có dữ liệu nào được ghi.
+Never let each batch auto-commit and then throw a generic exception that misleads callers into thinking no data was written.
 
-Một transaction rất lớn có thể giữ khóa lâu và tăng chi phí database, dù mỗi lô có ít placeholder. Giới hạn số tham số không thay thế giới hạn tổng thời gian và lượng dữ liệu của transaction.
+A massive transaction can hold locks for a long time and increase database overhead, even if each batch uses few placeholders. Parameter limits do not replace total transaction duration and data-volume limits.
 
-Nếu xử lý có thể chạy lại, cần kiểm tra tính idempotent hoặc cơ chế tránh ghi trùng. Đây là hợp đồng của luồng nghiệp vụ, không phải điều mà `<foreach>` hoặc batch executor tự bảo đảm.
+If processing can be retried, check idempotency or duplicate-prevention mechanisms. This is a business workflow contract, not something `<foreach>` or the batch executor guarantees automatically.
 
-## 14. Bảo vệ kích thước từng phần tử
+## 14. Protect per-item sizes
 
-Một collection có 20 phần tử vẫn có thể rất lớn nếu mỗi phần tử chứa chuỗi hoặc dữ liệu nhị phân không giới hạn.
+A collection of 20 items can still be massive if each item contains unbounded strings or binary payloads.
 
-Với từng kiểu phần tử, xác định:
+For each item type, define:
 
-- Độ dài chuỗi theo ký tự hoặc byte cần thiết.
-- Kích thước JSON hoặc BLOB tối đa.
-- Số phần tử của collection lồng nhau.
-- Phạm vi số và định dạng giá trị.
-- Có cần giữ toàn bộ giá trị trong bộ nhớ cùng lúc không?
+- String limits in characters or bytes as needed.
+- Maximum JSON or BLOB sizes.
+- Element counts of nested collections.
+- Numeric ranges and value formats.
+- Whether all values must reside in memory simultaneously.
 
-Với cấu trúc lồng nhau, cần xét tổng số phần tử chứ không chỉ từng danh sách con. Ví dụ, 100 đơn hàng với 100 dòng hàng mỗi đơn tạo 10.000 dòng, dù cả hai cấp đều có một giới hạn nhìn riêng có vẻ nhỏ.
+With nested structures, evaluate total item counts rather than each sub-list in isolation. For example, 100 orders with 100 line items each create 10,000 rows, even though both levels appear small individually.
 
-Một phép ước lượng tổng ngân sách nên tính các tích số hoặc tổng thực tế tương ứng. Dừng sớm khi vượt giới hạn, không tạo toàn bộ danh sách phẳng khổng lồ rồi mới đếm.
+Total budget estimation should compute actual products or sums accordingly. Fail fast when limits are exceeded rather than materializing a giant flattened list first and counting afterward.
 
-## 15. Tín hiệu quan sát nên là số lượng, không phải toàn bộ giá trị
+## 15. Observability signals should be counts, not full values
 
-Khi request vượt giới hạn, có thể ghi nhận các trường đã chọn:
+When a request exceeds limits, record selected fields:
 
 ```text
 operation=user_lookup
@@ -405,34 +405,34 @@ limit=1000
 reason=collection_limit_exceeded
 ```
 
-Không cần log toàn bộ ID, email, JSON hoặc SQL chứa dữ liệu để giải thích một lỗi kích thước. Những dữ liệu đó vừa làm log lớn vừa có thể chứa thông tin nhạy cảm.
+Never log all IDs, emails, JSON, or SQL containing data just to explain a size error. Such data bloats logs and can contain sensitive information.
 
-Các chỉ số hữu ích có thể gồm:
+Useful metrics can include:
 
-- Số request bị từ chối do vượt giới hạn.
-- Phân bố số phần tử và số lô.
-- Số mapping tham số theo nhóm statement đã xác định.
-- Thời gian chuẩn bị, thực thi và flush batch.
-- Lỗi giới hạn từ database hoặc driver.
+- Requests rejected due to limit exceedance.
+- Distributions of item counts and batch counts.
+- Parameter mapping counts by defined statement group.
+- Preparation, execution, and batch flush durations.
+- Limit errors from the database or driver.
 
-Nhãn metrics không nên chứa từng ID hoặc một SQL khác nhau cho mỗi request. Chọn nhãn thao tác cố định để kiểm soát số lượng giá trị nhãn.
+Metric labels must not include individual IDs or per-request SQL variants. Use fixed operation labels to keep label cardinality bounded.
 
-## 16. Kiểm thử ở các mốc biên
+## 16. Boundary testing
 
-Với giới hạn ví dụ ở `IdSelectionLimits`, nên kiểm tra:
+For the example limits in `IdSelectionLimits`, test:
 
-| Đầu vào | Kỳ vọng |
+| Input | Expected |
 |---|---|
-| `null` | Từ chối trước mapper |
-| Danh sách rỗng | Từ chối trước mapper |
-| Một ID hợp lệ | Chấp nhận |
-| Đúng 200 ID khác nhau | Chấp nhận |
-| 201 ID khác nhau | Từ chối |
-| Đúng 1.000 phần tử thô nhưng không quá 200 ID khác nhau | Chấp nhận theo chính sách chuẩn hóa |
-| 1.001 phần tử thô dù đều giống nhau | Từ chối trước bước loại trùng |
-| Có phần tử null hoặc sai miền ID | Từ chối |
+| `null` | Rejected before mapper |
+| Empty list | Rejected before mapper |
+| One valid ID | Accepted |
+| Exactly 200 distinct IDs | Accepted |
+| 201 distinct IDs | Rejected |
+| Exactly 1,000 raw items with at most 200 distinct IDs | Accepted per normalization policy |
+| 1,001 raw items even if all identical | Rejected before deduplication |
+| Contains null or out-of-domain ID | Rejected |
 
-Với mapper, kiểm tra số mapping tăng đúng theo công thức. Nếu statement chỉ có một tenant và một placeholder cho mỗi ID:
+For the mapper, verify mapping counts grow per formula. If the statement has one tenant and one placeholder per ID:
 
 ```java
 BoundSql sql = statement.getBoundSql(
@@ -448,50 +448,50 @@ assertEquals(
 );
 ```
 
-Đoạn minh họa dùng `BoundSql` của `org.apache.ibatis.mapping`, `Map` của `java.util` và assertion của framework kiểm thử. `statement` là mapped statement đã được nạp từ cấu hình kiểm thử.
+This illustration uses `BoundSql` from `org.apache.ibatis.mapping`, `Map` from `java.util`, and test framework assertions. `statement` is a mapped statement loaded from the test configuration.
 
-Không assert tên additional parameter nội bộ của từng phần tử nếu mục tiêu chỉ là ngân sách binding. Tập trung vào tổng số, vị trí có ý nghĩa và kết quả thực thi.
+Do not assert internal generated additional-parameter names for each item when the goal is solely binding budget. Focus on total count, meaningful positions, and execution outcomes.
 
-## 17. Kiểm thử tích hợp với môi trường mục tiêu
+## 17. Integration testing against the target environment
 
-Ngoài validation và `BoundSql`, cần kiểm thử khi có liên quan:
+Beyond validation and `BoundSql`, test where relevant:
 
-- Statement ở giới hạn đã chọn chạy thành công trên database/driver mục tiêu.
-- Vượt giới hạn ứng dụng bị chặn trước khi gửi SQL.
-- Kích thước lô thực tế vẫn đúng khi thêm điều kiện hoặc field mới.
-- Driver rewrite batch không tạo hành vi vượt ngân sách bất ngờ.
-- Lỗi một lô tạo rollback hoặc kết quả từng phần đúng hợp đồng.
-- Kết quả đọc sau chia lô giữ đúng thứ tự và ngữ nghĩa mong muốn.
-- Dữ liệu lớn theo byte được chặn dù số phần tử nhỏ.
-- Nhiều request đồng thời không làm vượt ngân sách tài nguyên đã đo.
+- Statements at the chosen limit succeed on the target database/driver.
+- Requests exceeding application limits are blocked before sending SQL.
+- Actual batch sizes remain valid when new predicates or fields are added.
+- Driver batch rewriting does not cause unexpected over-budget behavior.
+- Failure in one batch yields rollback or partial results matching the contract.
+- Batched read results preserve intended ordering and semantics.
+- Oversized byte payloads are blocked even when item counts are small.
+- Concurrent requests do not breach measured resource budgets.
 
-Không cần thử vượt giới hạn kỹ thuật lớn nhất của database trong mọi lần build. Bộ kiểm thử nên xác nhận giới hạn ứng dụng đã chọn và các cấu hình thực sự được hỗ trợ.
+Do not attempt to break the database's highest technical limit on every build. Test suites should verify chosen application limits and actually supported configurations.
 
-## 18. Những cách làm cần tránh
+## 18. Practices to avoid
 
-| Cách làm | Vấn đề |
+| Practice | Problem |
 |---|---|
-| Chỉ giới hạn số ID khác nhau sau khi nhận đầu vào vô hạn | Chi phí parse và loại trùng đã có thể rất lớn |
-| Đếm tên property thay vì vị trí binding | Bỏ sót tham số lặp lại |
-| Dùng một con số tối đa cho mọi mapper | Không tính số cột, điều kiện và dialect |
-| Tách thành nhiều `IN` trong cùng SQL để giảm tổng tham số | Tổng placeholder không giảm |
-| Dùng `${ids}` để tránh tạo nhiều placeholder | Tạo rủi ro SQL injection và vẫn có SQL lớn |
-| Chia lô vô hạn trong API đồng bộ | Số truy vấn và thời gian vẫn không được giới hạn |
-| Flush batch nhưng tưởng đã commit | Nhầm ranh giới thực thi với transaction |
-| Mỗi lô auto-commit trong luồng yêu cầu nguyên tử | Có thể lưu dữ liệu từng phần ngoài hợp đồng |
-| Chỉ kiểm tra collection, bỏ kích thước từng phần tử | Vẫn có thể vượt ngân sách byte và bộ nhớ |
+| Limiting distinct IDs only after accepting unbounded input | Parsing and deduplication cost can already be huge |
+| Counting property names instead of binding slots | Misses repeated parameters |
+| Using one maximum number for every mapper | Ignores column counts, conditions, and dialects |
+| Splitting into multiple `IN` clauses in the same SQL to lower total params | Total placeholders do not decrease |
+| Using `${ids}` to avoid generating many placeholders | Introduces SQL injection risk and still produces huge SQL |
+| Unlimited batching inside a synchronous API | Query counts and duration remain unbounded |
+| Flushing batch thinking it committed | Confuses execution boundary with transaction boundary |
+| Auto-committing each batch in an atomic flow | Can persist partial data against contract |
+| Checking collection size only, ignoring per-item size | Can still exceed byte and memory budgets |
 
-## 19. Cách chọn giới hạn cho một mapper
+## 19. How to choose limits for a mapper
 
-Thực hiện theo trình tự:
+Follow this sequence:
 
-1. Xác định hợp đồng API và tổng công việc được phép.
-2. Xác định số tham số cố định và số tham số trên mỗi phần tử.
-3. Đối chiếu giới hạn database/driver và chọn ngân sách có khoảng dư.
-4. Kiểm tra độ dài SQL, kích thước giá trị và lượng dữ liệu kết quả.
-5. Quyết định từ chối, chia lô hay chuyển sang luồng xử lý khác.
-6. Nếu chia lô, xác định ngữ nghĩa kết quả và transaction.
-7. Kiểm thử các mốc biên và đo trong điều kiện tương ứng.
-8. Giữ hằng số, cấu hình và giả định của giới hạn tại nơi dễ tìm, rồi xem lại khi SQL thay đổi.
+1. Define the API contract and total allowed work.
+2. Determine fixed parameter count and per-item parameter count.
+3. Check database/driver limits and choose a budget with headroom.
+4. Check SQL length, value sizes, and result data volume.
+5. Decide whether to reject, batch, or move to an asynchronous workflow.
+6. If batching, define result semantics and transaction boundaries.
+7. Test boundary values and measure under realistic conditions.
+8. Keep constants, configs, and limit assumptions easy to locate, and revisit them when SQL changes.
 
-Giới hạn collection là một phần của hợp đồng truy cập dữ liệu. Với MyBatis, hãy kiểm soát cả đầu vào lẫn SQL được tạo ra, và coi số tham số, số byte, số truy vấn cùng ranh giới transaction là những ngân sách cần được thiết kế cùng nhau.
+Collection limits are part of the data-access contract. With MyBatis, control both inputs and generated SQL, and treat parameter counts, byte sizes, query counts, and transaction boundaries as budgets designed together.

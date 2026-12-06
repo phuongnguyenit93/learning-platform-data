@@ -1,55 +1,55 @@
-# Đóng nguồn dữ liệu khi không còn bên nhận và tránh đăng ký bị bỏ quên
+# Closing Data Sources When No Receivers Remain and Avoiding Forgotten Subscriptions
 
-Một luồng RSocket có thể phát dữ liệu liên tục trong thời gian dài: telemetry, trạng thái thiết bị, thông báo hoặc sự kiện nghiệp vụ. Khi client hủy subscription hoặc ngắt kết nối, server cần truyền tín hiệu hủy ngược về nguồn dữ liệu và giải phóng listener, cursor, socket hoặc tài nguyên đang mở. Nếu nguồn vẫn chạy sau khi không còn subscriber, ứng dụng sẽ tiêu tốn CPU, bộ nhớ, kết nối và có thể tiếp tục tạo dữ liệu không ai nhận.
+An RSocket stream can emit data continuously over long periods: telemetry, device state, notifications, or business events. When a client cancels its subscription or disconnects, the server must propagate the cancellation signal back to the data source and release open listeners, cursors, sockets, or resources. If the source keeps running after zero subscribers remain, the application wastes CPU, memory, and connections, and may keep generating data nobody receives.
 
-Trong Project Reactor, vòng đời này được quản lý bằng subscription và cancellation. Các operator như **share() / refCount()** điều khiển nguồn dùng chung theo số subscriber; **using** và **usingWhen** gắn tài nguyên với vòng đời một subscription; **doFinally** quan sát kết thúc do complete, error hoặc cancel. Ở tầng Spring RSocket, handler nên trả về Flux để framework quản lý subscription và cancellation thay vì tự gọi subscribe() rồi bỏ quên Disposable.
+In Project Reactor, this lifecycle is managed through subscriptions and cancellation. Operators such as **share() / refCount()** control shared sources by subscriber count; **using** and **usingWhen** bind resources to a subscription's lifecycle; **doFinally** observes termination caused by complete, error, or cancel. At the Spring RSocket layer, handlers should return a Flux so the framework manages subscription and cancellation rather than calling subscribe() manually and discarding the Disposable.
 
-Bài học này tập trung vào việc đóng nguồn khi không còn bên nhận, chia sẻ nguồn cho nhiều RSocket client và quản lý những subscription có chủ đích để tránh rò rỉ tài nguyên.
+This lesson focuses on closing sources when no receivers remain, sharing sources across multiple RSocket clients, and managing intentional background subscriptions to prevent resource leaks.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cold publisher, hot publisher và subscription.
-- Giải thích cancellation từ RSocket request-stream truyền về publisher như thế nào.
-- Dùng share() và refCount() để ngắt upstream khi subscriber cuối cùng rời đi.
-- Phân biệt refCount() với autoConnect() và kết nối thủ công.
-- Gắn vòng đời resource vào subscription bằng using hoặc usingWhen.
-- Dùng doFinally để quan sát complete, error và cancel.
-- Viết adapter cho API listener để đóng đăng ký khi subscription kết thúc.
-- Tránh gọi subscribe() bên trong service hoặc RSocket handler mà không quản lý Disposable.
-- Kiểm thử việc giải phóng nguồn khi một hoặc tất cả subscriber hủy.
+- Distinguish cold publishers, hot publishers, and subscriptions.
+- Explain how cancellation from an RSocket request-stream propagates to a publisher.
+- Use share() and refCount() to disconnect upstream when the last subscriber leaves.
+- Distinguish refCount() from autoConnect() and manual connection.
+- Bind resource lifecycles to subscriptions with using or usingWhen.
+- Use doFinally to observe complete, error, and cancel.
+- Write adapters for listener APIs to close registrations when subscriptions end.
+- Avoid calling subscribe() inside services or RSocket handlers without managing the Disposable.
+- Test resource release when one or all subscribers cancel.
 
-## 1. Subscription quyết định vòng đời luồng dữ liệu
+## 1. Subscriptions Drive Stream Lifecycles
 
-Flux mô tả một nguồn có thể phát từ 0 đến nhiều phần tử. Khi tạo Flux, thông thường ứng dụng mới chỉ mô tả pipeline; nguồn chỉ bắt đầu hoạt động khi có subscriber đăng ký.
+A Flux describes a source capable of emitting 0 to many elements. Creating a Flux usually only describes the pipeline; the source starts working only when a subscriber subscribes.
 
-Một subscription có vòng đời gồm:
+A subscription lifecycle consists of:
 
-1. Subscriber đăng ký với publisher.
-2. Publisher phát dữ liệu theo demand.
-3. Subscriber có thể tiếp tục nhận dữ liệu, hoặc hủy subscription.
-4. Publisher hoàn tất, phát lỗi hoặc nhận cancellation.
-5. Tài nguyên gắn với subscription được giải phóng.
+1. A subscriber subscribes to the publisher.
+2. The publisher emits data according to demand.
+3. The subscriber can keep receiving data or cancel the subscription.
+4. The publisher completes, emits an error, or receives cancellation.
+5. Resources bound to the subscription are released.
 
 ~~~mermaid
 flowchart TD
-    A["Tạo Flux pipeline"] --> B["Subscriber đăng ký"]
-    B --> C["Nguồn bắt đầu phát dữ liệu"]
-    C --> D{"Subscription còn hoạt động?"}
-    D -- Có --> E["Phát dữ liệu theo demand"]
+    A["Create Flux pipeline"] --> B["Subscriber subscribes"]
+    B --> C["Source starts emitting data"]
+    C --> D{"Subscription still active?"}
+    D -- Yes --> E["Emit data per demand"]
     E --> D
-    D -- Hủy --> F["Cancellation truyền lên upstream"]
-    D -- Complete / Error --> G["Tín hiệu kết thúc"]
-    F --> H["Đóng listener / cursor / socket"]
+    D -- Cancel --> F["Cancellation propagates upstream"]
+    D -- Complete / Error --> G["Terminal signal"]
+    F --> H["Close listener / cursor / socket"]
     G --> H
 ~~~
 
-Một nguồn dữ liệu được thiết kế đúng phải phản ứng với cancellation. Nếu nguồn tạo listener bên ngoài, publisher cần có logic gỡ listener. Nếu nguồn mở cursor hoặc kết nối, publisher cần đóng chúng khi subscription kết thúc.
+A properly designed data source must react to cancellation. If the source creates an external listener, the publisher needs logic to unregister it. If the source opens a cursor or connection, the publisher must close it when the subscription ends.
 
-### 1.1. Cold publisher
+### 1.1. Cold Publishers
 
-Cold publisher tạo công việc hoặc tài nguyên riêng cho từng subscriber. Ví dụ:
+A cold publisher creates dedicated work or resources per subscriber. Example:
 
 ~~~java
 Flux<DeviceEvent> events(String deviceId) {
@@ -58,38 +58,38 @@ Flux<DeviceEvent> events(String deviceId) {
 }
 ~~~
 
-Mỗi lần subscribe vào events(deviceId), lambda trong defer được chạy để tạo publisher cho subscriber đó. Nếu repository.watchEvents mở cursor hoặc đăng ký listener, nó phải đóng tài nguyên khi subscriber cancel hoặc luồng kết thúc.
+Every time events(deviceId) is subscribed to, the lambda inside defer runs to create a publisher for that subscriber. If repository.watchEvents opens a cursor or registers a listener, it must close that resource when the subscriber cancels or the stream finishes.
 
-Các ví dụ cold source thường gặp:
+Common cold source examples:
 
-- Mono.fromCallable(...) thực hiện công việc khi subscribe.
-- Flux.defer(...) tạo publisher mới cho mỗi subscriber.
-- Flux.interval(...) tạo lịch phát riêng theo subscription.
-- Query hoặc cursor reactive có vòng đời gắn với subscription.
+- Mono.fromCallable(...) performs work upon subscription.
+- Flux.defer(...) creates a fresh publisher for each subscriber.
+- Flux.interval(...) creates a separate schedule per subscription.
+- Reactive queries or cursors whose lifecycles are tied to a subscription.
 
-### 1.2. Hot publisher
+### 1.2. Hot Publishers
 
-Hot publisher có thể phát dữ liệu độc lập với từng subscriber. Ví dụ một adapter đang lắng nghe thiết bị hoặc một Sinks.Many nhận event từ callback bên ngoài.
+A hot publisher can emit data independently of individual subscribers. Examples include an adapter listening to a device or a Sinks.Many receiving events from external callbacks.
 
-Nếu không có subscriber, producer vẫn có thể chạy. Điều đó không tự động sai: một số producer là dịch vụ nền có chủ đích. Nhưng nếu nguồn chỉ tồn tại để phục vụ người đang xem stream, cần chính sách dừng producer khi subscriber cuối cùng rời đi.
+With zero subscribers, the producer may still run. That is not automatically wrong: some producers are intentional background services. However, if a source exists solely to serve active stream viewers, you need a policy to stop the producer when the last subscriber leaves.
 
-### 1.3. Nhiều subscriber và một nguồn upstream
+### 1.3. Multiple Subscribers and One Upstream Source
 
-Khi nhiều client cùng theo dõi một thiết bị, có thể muốn chia sẻ một listener đến thiết bị thay vì mở một listener cho từng client:
+When multiple clients watch the same device, you may want to share a single device listener instead of opening one listener per client:
 
 ~~~text
 RSocket client A ----\
-RSocket client B -----+--> shared Flux --> một device listener
+RSocket client B -----+--> shared Flux --> one device listener
 RSocket client C ----/
 ~~~
 
-Mỗi client có subscription riêng. Hủy subscription của client A chỉ loại A khỏi nhóm nhận dữ liệu. Nguồn upstream chỉ nên đóng khi không còn client B hoặc C nào đăng ký.
+Each client holds its own subscription. Cancelling client A's subscription only removes A from the receiving group. The upstream source should close only when neither client B nor C remains subscribed.
 
-## 2. Cancellation từ RSocket đến Reactor
+## 2. Cancellation from RSocket to Reactor
 
-Với request-stream và request-channel, RSocket áp dụng Reactive Streams semantics qua ranh giới mạng. Requester gửi demand để responder biết số phần tử có thể phát; khi requester hủy interaction, RSocket gửi tín hiệu CANCEL cho interaction đó. Phía responder cần truyền cancellation vào publisher đang xử lý request.
+For request-stream and request-channel, RSocket applies Reactive Streams semantics across the network boundary. The requester sends demand so the responder knows how many items it may emit; when the requester cancels the interaction, RSocket sends a CANCEL signal for that interaction. The responder must propagate cancellation into the publisher handling the request.
 
-Trong Spring Messaging, một handler có thể trả về Flux:
+In Spring Messaging, a handler can return a Flux:
 
 ~~~java
 @Controller
@@ -108,9 +108,9 @@ public class TelemetryController {
 }
 ~~~
 
-Spring/RSocket đăng ký publisher để xử lý interaction. Khi client cancel stream hoặc interaction kết thúc, cancellation có thể đi ngược vào pipeline của telemetryService.watch.
+Spring/RSocket subscribes to the publisher to handle the interaction. When the client cancels the stream or the interaction terminates, cancellation can travel back up into telemetryService.watch's pipeline.
 
-Client có thể hủy subscription trong ứng dụng:
+A client can cancel a subscription in application code:
 
 ~~~java
 Disposable subscription = requester
@@ -119,19 +119,19 @@ Disposable subscription = requester
         .retrieveFlux(TelemetryEvent.class)
         .subscribe(this::render, this::showError);
 
-// Khi người dùng rời màn hình hoặc không còn cần dữ liệu:
+// When the user leaves the screen or no longer needs data:
 subscription.dispose();
 ~~~
 
-Trong code reactive thông thường, hãy compose Flux với pipeline của component thay vì subscribe thủ công. Ví dụ trên chỉ phù hợp khi component thật sự sở hữu subscription và lưu Disposable để hủy trong lifecycle của nó.
+In regular reactive code, compose the Flux into the component's pipeline instead of subscribing manually. The snippet above is only appropriate when a component truly owns the subscription and stores the Disposable to cancel within its lifecycle.
 
-**Cancellation một stream không đồng nghĩa đóng toàn bộ RSocket connection.** Một connection có thể multiplex nhiều interaction. Hủy telemetry.stream thường chỉ hủy interaction đó; các request khác trên cùng connection vẫn có thể tiếp tục.
+**Cancelling one stream does not mean closing the entire RSocket connection.** One connection can multiplex many interactions. Cancelling telemetry.stream usually cancels only that interaction; other requests on the same connection can continue.
 
-### 2.1. Cancellation phải được nguồn hỗ trợ
+### 2.1. Cancellation Must Be Supported by the Source
 
-Cancellation chỉ có hiệu quả nếu các operator và adapter phía trên truyền tín hiệu đó đến công việc thực tế. Một publisher có thể nhận cancel nhưng một callback API bên ngoài vẫn tiếp tục nếu adapter không gỡ listener.
+Cancellation is only effective if upstream operators and adapters propagate that signal to the actual work. A publisher might receive cancel while an external callback API keeps running if the adapter fails to remove the listener.
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
 Flux<DeviceEvent> watch(String deviceId) {
@@ -143,17 +143,17 @@ Flux<DeviceEvent> watch(String deviceId) {
 }
 ~~~
 
-Lời gọi subscribe tạo một Disposable nhưng code không giữ handle đó và không liên kết nó với subscription của sink. Client hủy stream nhưng subscription đến eventBus vẫn tiếp tục chạy. Adapter cần giữ Disposable và dispose nó khi subscriber cuối cùng rời đi, hoặc dùng using/refCount để quản lý vòng đời.
+Calling subscribe produces a Disposable, yet the code discards that handle and does not link it to the sink's subscription. The client cancels the stream, but the subscription to eventBus keeps running. The adapter must retain the Disposable and dispose of it when the last subscriber leaves, or use using/refCount to manage the lifecycle.
 
-Hãy gắn đăng ký listener vào subscription bằng using, usingWhen hoặc callback cleanup phù hợp.
+Bind listener registration to the subscription using using, usingWhen, or an appropriate cleanup callback.
 
-## 3. Chia sẻ nguồn bằng share() và refCount()
+## 3. Sharing Sources with share() and refCount()
 
-Khi nhiều subscriber cần nhận cùng một nguồn, Reactor cung cấp ConnectableFlux, share() và refCount().
+When multiple subscribers need the same source, Reactor provides ConnectableFlux, share(), and refCount().
 
 ### 3.1. share()
 
-share() là cách viết ngắn cho cơ chế chia sẻ có tham chiếu subscriber. Nguồn upstream được subscribe khi subscriber đầu tiên đăng ký và được cancel khi subscriber cuối cùng hủy:
+share() is shorthand for reference-counted sharing. The upstream source is subscribed to when the first subscriber joins and cancelled when the last subscriber cancels:
 
 ~~~java
 Flux<DeviceEvent> sharedEvents(String deviceId) {
@@ -162,20 +162,20 @@ Flux<DeviceEvent> sharedEvents(String deviceId) {
 }
 ~~~
 
-share() phù hợp khi:
+share() is appropriate when:
 
-- Nhiều subscriber cần cùng một luồng sự kiện.
-- Không cần phát lại các phần tử cũ cho subscriber đến sau.
-- Muốn dừng upstream khi không còn subscriber.
-- Subscriber cuối cùng rời đi trước khi nguồn terminal, sau đó một nhóm subscriber mới có thể tạo subscription upstream mới.
+- Multiple subscribers need the same event stream.
+- Old elements do not need to be replayed to late subscribers.
+- You want upstream to stop when zero subscribers remain.
+- The last subscriber leaves before the source terminates, after which a new group of subscribers can create a fresh upstream subscription.
 
-Nếu nguồn đã complete hoặc error, publisher dùng chung đã terminal; share() không biến nguồn hữu hạn đó thành nguồn tự khởi động lại. Nếu cần khởi động lại sau terminal, hãy định nghĩa retry/repeat hoặc tạo publisher mới theo lifecycle của ứng dụng.
+If the source already completed or errored, the shared publisher is terminal; share() does not turn a finite source into an auto-restarting source. If restarting after termination is needed, define retry/repeat or create a new publisher per application lifecycle.
 
-Với nguồn tài nguyên bên ngoài, vẫn cần bảo đảm publisher trả về từ deviceApi.watch đóng listener khi bị cancel. share() điều khiển subscription; nó không tự biết cách đóng một callback API không hỗ trợ cancellation.
+For external resources, still ensure the publisher returned by deviceApi.watch closes its listener upon cancellation. share() manages subscriptions; it does not automatically know how to close a callback API that ignores cancellation.
 
 ### 3.2. publish().refCount()
 
-Có thể viết rõ ngưỡng subscriber:
+You can specify the subscriber threshold explicitly:
 
 ~~~java
 Flux<DeviceEvent> sharedEvents(String deviceId) {
@@ -185,11 +185,11 @@ Flux<DeviceEvent> sharedEvents(String deviceId) {
 }
 ~~~
 
-refCount(1) kết nối upstream khi có ít nhất một subscriber và ngắt kết nối khi số subscriber còn lại giảm về 0. Dùng refCount(n) nếu nguồn chỉ nên khởi động sau khi có tối thiểu n subscriber.
+refCount(1) connects upstream when at least one subscriber is present and disconnects when remaining subscribers drop to 0. Use refCount(n) if the source should only start once at least n subscribers are present.
 
-### 3.3. Grace period khi subscriber rời đi
+### 3.3. Grace Period When Subscribers Leave
 
-Client realtime có thể reconnect nhanh khi chuyển mạng hoặc khi giao diện chuyển màn hình. Nếu nguồn đắt để mở lại, có thể chờ một khoảng ngắn trước khi đóng:
+Realtime clients may reconnect quickly during network switches or UI screen transitions. If a source is expensive to reopen, you can wait briefly before closing:
 
 ~~~java
 Flux<DeviceEvent> sharedEvents(String deviceId) {
@@ -199,41 +199,41 @@ Flux<DeviceEvent> sharedEvents(String deviceId) {
 }
 ~~~
 
-Khi subscriber cuối cùng hủy, Reactor chờ tối đa ba giây trước khi ngắt upstream. Nếu subscriber mới xuất hiện trong thời gian đó, việc ngắt kết nối được hủy. Grace period là một khoảng giữ tài nguyên có chủ đích; hãy chọn giá trị ngắn và đo số nguồn còn mở trong thời gian chờ.
+When the last subscriber cancels, Reactor waits up to three seconds before disconnecting upstream. If a new subscriber arrives within that time, disconnection is cancelled. A grace period intentionally retains resources briefly; keep it short and monitor how many sources stay open during the wait window.
 
-### 3.4. Nhiều client: chỉ subscriber cuối cùng mới đóng nguồn
+### 3.4. Multiple Clients: Only the Last Subscriber Closes the Source
 
 ~~~mermaid
 flowchart TD
-    S["Một nguồn thiết bị"] --> F["Flux.share()"]
+    S["Single device source"] --> F["Flux.share()"]
     F --> A["RSocket client A"]
     F --> B["RSocket client B"]
     F --> C["RSocket client C"]
-    A --> X["A hủy subscription"]
-    B --> Y["B vẫn nhận dữ liệu"]
+    A --> X["A cancels subscription"]
+    B --> Y["B keeps receiving data"]
     C --> Y
-    Y --> Z["Nguồn vẫn hoạt động"]
-    B --> Q["B và C đều hủy"]
+    Y --> Z["Source remains active"]
+    B --> Q["Both B and C cancel"]
     C --> Q
     Q --> R["RefCount = 0: cancel upstream"]
-    R --> T["Đóng nguồn thiết bị"]
+    R --> T["Close device source"]
 ~~~
 
-Không gọi close() nguồn ngay khi bất kỳ client nào rời đi. Nếu nguồn được chia sẻ, việc đóng phải dựa trên vòng đời upstream sau khi subscriber cuối cùng đã rời đi.
+Do not call close() on the source immediately when just any client leaves. If a source is shared, closing must follow the upstream lifecycle after the last subscriber has departed.
 
-## 4. Phân biệt refCount, autoConnect và connect()
+## 4. Distinguishing refCount, autoConnect, and connect()
 
-Các operator multicast có hành vi vòng đời khác nhau:
+Multicast operators have different lifecycle behaviors:
 
-| Cách kết nối | Khi nào mở upstream? | Khi subscriber về 0 |
+| Connection Method | When Does Upstream Open? | When Subscribers Drop to 0 |
 |---|---|---|
-| share() | Subscriber đầu tiên | Cancel upstream |
-| publish().refCount(1) | Đạt ít nhất 1 subscriber | Cancel upstream |
-| publish().refCount(n) | Đạt ngưỡng n subscriber | Cancel khi số subscriber dưới ngưỡng |
-| publish().autoConnect(n) | Đạt ngưỡng n subscriber | Không tự disconnect chỉ vì không còn subscriber |
-| publish().connect() | Khi code gọi connect | Ứng dụng phải dispose connection |
+| share() | First subscriber | Cancels upstream |
+| publish().refCount(1) | Reaches at least 1 subscriber | Cancels upstream |
+| publish().refCount(n) | Reaches n-subscriber threshold | Cancels when subscribers drop below threshold |
+| publish().autoConnect(n) | Reaches n-subscriber threshold | Does not auto-disconnect just because zero subscribers remain |
+| publish().connect() | When code calls connect | Application must dispose the connection |
 
-Ví dụ autoConnect:
+Example autoConnect:
 
 ~~~java
 Flux<DeviceEvent> feed = deviceApi.watch("sensor-17")
@@ -241,9 +241,9 @@ Flux<DeviceEvent> feed = deviceApi.watch("sensor-17")
         .autoConnect(1);
 ~~~
 
-Sau khi có subscriber đầu tiên, nguồn được kết nối. Khi mọi subscriber hủy, autoConnect không tự ngắt nguồn. Nó phù hợp với producer nền có chủ đích sống đến khi complete hoặc được quản lý ở nơi khác, nhưng không phù hợp nếu yêu cầu là đóng nguồn khi không còn người nhận.
+After the first subscriber arrives, the source connects. When all subscribers cancel, autoConnect does not disconnect the source. It suits intentional background producers that live until completion or are managed elsewhere, but not when sources must close once no receivers remain.
 
-Với kết nối thủ công:
+With manual connection:
 
 ~~~java
 ConnectableFlux<DeviceEvent> connectable =
@@ -251,15 +251,15 @@ ConnectableFlux<DeviceEvent> connectable =
 
 Disposable connection = connectable.connect();
 
-// Khi component sở hữu nguồn dừng:
+// When the component owning the source stops:
 connection.dispose();
 ~~~
 
-connect() trả về Disposable đại diện cho kết nối upstream. Component gọi connect() phải giữ handle đó và dispose khi dừng. Đừng để handle trong biến cục bộ rồi mất khả năng đóng nguồn.
+connect() returns a Disposable representing the upstream connection. The component calling connect() must retain that handle and dispose of it on shutdown. Never leave the handle in a local variable and lose the ability to close the source.
 
-## 5. Gắn resource vào subscription bằng using()
+## 5. Binding Resources to Subscriptions with using()
 
-Nếu mỗi subscription cần mở một resource đồng bộ như listener registration, cursor hoặc handle, Flux.using đảm bảo cleanup khi nguồn complete, error hoặc subscriber cancel.
+If each subscription needs to open a synchronous resource such as a listener registration, cursor, or handle, Flux.using guarantees cleanup on complete, error, or subscriber cancellation.
 
 ~~~java
 Flux<DeviceEvent> watch(String deviceId) {
@@ -270,13 +270,13 @@ Flux<DeviceEvent> watch(String deviceId) {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Supplier mở listener khi subscription bắt đầu.
-- Function tạo Flux từ listener đó.
-- Cleanup consumer đóng listener khi luồng kết thúc hoặc bị cancel.
+- The supplier opens the listener when the subscription starts.
+- The function creates a Flux from that listener.
+- The cleanup consumer closes the listener when the stream ends or is cancelled.
 
-using tạo resource theo từng subscription. Nếu muốn chia sẻ một listener cho nhiều subscriber, đặt using ở upstream rồi chia sẻ publisher bên ngoài:
+using creates a resource per subscription. To share one listener across multiple subscribers, place using upstream and share the publisher outside it:
 
 ~~~java
 Flux<DeviceEvent> sharedWatch(String deviceId) {
@@ -289,13 +289,13 @@ Flux<DeviceEvent> sharedWatch(String deviceId) {
 }
 ~~~
 
-share() tạo một upstream subscription dùng chung. Vì vậy chỉ có một ListenerHandle cho nhóm subscriber hiện tại; khi nhóm đó không còn subscriber, cancellation đi vào using và listener được đóng.
+share() creates one shared upstream subscription. Therefore only one ListenerHandle exists for the current group of subscribers; when that group has no subscribers left, cancellation enters using and the listener is closed.
 
-## 6. Cleanup bất đồng bộ bằng usingWhen()
+## 6. Asynchronous Cleanup with usingWhen()
 
-Một số tài nguyên cần đóng bất đồng bộ: consumer của message broker, cursor reactive, session đến dịch vụ ngoài hoặc stream handle có lệnh close trả về Mono<Void>.
+Some resources require asynchronous closing: message broker consumers, reactive cursors, sessions to external services, or stream handles whose close method returns Mono<Void>.
 
-Dùng Flux.usingWhen để khai báo cleanup riêng cho complete, error và cancel:
+Use Flux.usingWhen to declare separate cleanup handlers for complete, error, and cancel:
 
 ~~~java
 Flux<TelemetryEvent> watch(String deviceId) {
@@ -308,21 +308,21 @@ Flux<TelemetryEvent> watch(String deviceId) {
 }
 ~~~
 
-Các tham số có ý nghĩa:
+Meaning of each parameter:
 
-| Callback | Khi nào chạy? | Ví dụ |
+| Callback | When Does It Run? | Example |
 |---|---|---|
-| Resource supplier | Khi subscribe và mở được resource | openStream(deviceId) |
-| Resource closure | Tạo publisher đọc từ resource | StreamHandle::receive |
-| Async complete | Nguồn hoàn tất bình thường | closeAsync() |
-| Async error | Nguồn phát lỗi | abortAsync(error) |
-| Async cancel | Subscriber hủy | cancelAsync() |
+| Resource supplier | On subscribe when opening the resource | openStream(deviceId) |
+| Resource closure | Creates the publisher reading from the resource | StreamHandle::receive |
+| Async complete | Source completes normally | closeAsync() |
+| Async error | Source emits an error | abortAsync(error) |
+| Async cancel | Subscriber cancels | cancelAsync() |
 
-usingWhen chờ publisher cleanup hoàn tất trước khi kết thúc tín hiệu tương ứng ở downstream. Điều này hữu ích khi đóng resource cần I/O bất đồng bộ. Cần thiết kế các callback cleanup idempotent và xử lý lỗi đóng tài nguyên theo chính sách của ứng dụng.
+usingWhen waits for the cleanup publisher to complete before terminating the corresponding downstream signal. This is useful when closing a resource requires async I/O. Design cleanup callbacks to be idempotent and handle resource-closing errors per application policy.
 
-## 7. doFinally và doOnCancel
+## 7. doFinally and doOnCancel
 
-doFinally chạy khi sequence complete, error hoặc cancel. Nó nhận SignalType để phân biệt nguyên nhân:
+doFinally runs when a sequence completes, errors, or is cancelled. It receives SignalType to distinguish the cause:
 
 ~~~java
 Flux<TelemetryEvent> watch(String deviceId) {
@@ -333,13 +333,13 @@ Flux<TelemetryEvent> watch(String deviceId) {
 }
 ~~~
 
-Các tín hiệu thường gặp:
+Common signals:
 
-- SignalType.ON_COMPLETE: nguồn hoàn tất bình thường.
-- SignalType.ON_ERROR: nguồn kết thúc do lỗi.
-- SignalType.CANCEL: subscriber hủy.
+- SignalType.ON_COMPLETE: source completed normally.
+- SignalType.ON_ERROR: source terminated with an error.
+- SignalType.CANCEL: subscriber cancelled.
 
-doOnCancel chỉ chạy khi cancellation:
+doOnCancel runs only on cancellation:
 
 ~~~java
 return source
@@ -347,11 +347,11 @@ return source
         .doFinally(signal -> metrics.record(signal));
 ~~~
 
-Nên dùng doFinally để đo lường, ghi log hoặc thực hiện side effect đơn giản. Nếu cần sở hữu resource và bảo đảm đóng đúng một lần, ưu tiên using hoặc usingWhen. Không dùng doOnComplete làm cleanup duy nhất vì nó không chạy khi subscriber cancel hoặc nguồn lỗi.
+Use doFinally for metrics, logging, or simple side effects. If you need resource ownership and guaranteed single-time closing, prefer using or usingWhen. Never use doOnComplete as the sole cleanup because it does not run when subscribers cancel or the source errors.
 
-### 7.1. Đặt doFinally trước hay sau share?
+### 7.1. Placing doFinally Before or After share?
 
-Vị trí operator quyết định tín hiệu được quan sát:
+Operator placement determines which signals are observed:
 
 ~~~java
 Flux<Event> shared = source
@@ -359,20 +359,20 @@ Flux<Event> shared = source
         .share();
 ~~~
 
-doFinally nằm trước share() quan sát vòng đời của upstream dùng chung. Nó thường chạy khi upstream complete, error hoặc bị refCount cancel.
+doFinally placed before share() observes the lifecycle of the shared upstream. It typically runs when upstream completes, errors, or is cancelled by refCount.
 
 ~~~java
 Flux<Event> shared = source.share()
         .doFinally(signal -> log.info("One subscriber ended: {}", signal));
 ~~~
 
-doFinally nằm sau share() chạy theo từng subscriber downstream. Khi một client hủy, callback của subscriber đó chạy dù upstream vẫn còn subscriber khác.
+doFinally placed after share() runs per downstream subscriber. When one client cancels, that subscriber's callback runs even though upstream still has other subscribers.
 
-Nếu dùng callback để xóa entry trong registry của nguồn dùng chung, cần đặt callback ở upstream boundary để chỉ xóa khi upstream thực sự dừng, không phải khi một client riêng lẻ rời đi.
+If using a callback to remove an entry from a shared-source registry, place the callback at the upstream boundary so it removes only when upstream truly stops, not when an individual client leaves.
 
-## 8. Adapter cho API listener bên ngoài
+## 8. Adapting External Listener APIs
 
-Nhiều thư viện cung cấp API dạng đăng ký callback và trả về handle để gỡ đăng ký. Hãy chuyển API đó thành publisher có cleanup:
+Many libraries provide callback-registration APIs returning a handle to unregister. Convert such APIs into a publisher with cleanup:
 
 ~~~java
 Flux<DeviceEvent> watch(String deviceId) {
@@ -383,9 +383,9 @@ Flux<DeviceEvent> watch(String deviceId) {
 }
 ~~~
 
-ListenerRegistration đại diện cho một đăng ký cụ thể và có method close() để gỡ listener. Mỗi subscriber mở một registration; complete, error hoặc cancel đều đóng registration đó.
+ListenerRegistration represents a specific registration and exposes a close() method to unregister the listener. Each subscriber opens a registration; complete, error, or cancel all close that registration.
 
-Nếu muốn nhiều client chia sẻ cùng một registration:
+If multiple clients should share the same registration:
 
 ~~~java
 Flux<DeviceEvent> sharedWatch(String deviceId) {
@@ -398,14 +398,14 @@ Flux<DeviceEvent> sharedWatch(String deviceId) {
 }
 ~~~
 
-Đừng chỉ gọi eventApi.register(...) khi tạo bean service. Nếu registration được tạo lúc khởi động ứng dụng và không gắn với subscriber, nó có thể tồn tại suốt vòng đời process dù không còn client nào cần dữ liệu.
+Do not simply call eventApi.register(...) when constructing a service bean. If a registration is opened at application startup without being tied to subscribers, it can live for the entire process lifetime even when no clients want the data.
 
-## 9. Tránh subscription bị bỏ quên
+## 9. Avoiding Forgotten Subscriptions
 
-Một lỗi phổ biến là gọi subscribe() trong service hoặc handler rồi không giữ Disposable:
+A common bug is calling subscribe() inside a service or handler and discarding the Disposable:
 
 ~~~java
-// Không nên: subscription tách khỏi vòng đời request
+// Do not do this: subscription is detached from the request lifecycle
 public Flux<DeviceEvent> watch(String deviceId) {
     eventApi.events(deviceId)
             .subscribe(this::storeEvent);
@@ -414,9 +414,9 @@ public Flux<DeviceEvent> watch(String deviceId) {
 }
 ~~~
 
-Đoạn code trên tạo một subscription độc lập. Khi RSocket client hủy Flux.never(), subscription bên trong vẫn tiếp tục nhận event. Framework không thể hủy subscription mà service tự tạo và không trả về.
+The snippet above creates an independent subscription. When the RSocket client cancels Flux.never(), the inner subscription continues receiving events. The framework cannot cancel a subscription that the service created manually and did not return.
 
-Hãy trả publisher cho caller:
+Return the publisher to the caller:
 
 ~~~java
 public Flux<DeviceEvent> watch(String deviceId) {
@@ -425,11 +425,11 @@ public Flux<DeviceEvent> watch(String deviceId) {
 }
 ~~~
 
-Khi đó subscription do Spring/RSocket quản lý và cancellation có thể truyền về nguồn.
+Then the subscription is managed by Spring/RSocket and cancellation can propagate back to the source.
 
-### 9.1. Khi nào subscribe() là hợp lệ?
+### 9.1. When Is subscribe() Valid?
 
-Có những subscription không thuộc request cụ thể, ví dụ consumer nền đọc event để cập nhật projection. Khi đó component phải sở hữu vòng đời subscription:
+Some subscriptions do not belong to a specific request, such as a background consumer reading events to update projections. In that case, a component must own the subscription lifecycle:
 
 ~~~java
 @Component
@@ -466,19 +466,19 @@ public class ProjectionWorker {
 }
 ~~~
 
-Ở đây subscription là một worker nền có chủ đích sống trong vòng đời ứng dụng. Disposable.Composite giữ các handle và dispose tất cả khi Spring context dừng. Trong production, cần thêm chiến lược retry, giám sát lỗi và xử lý khi worker kết thúc ngoài dự kiến.
+Here the subscription is an intentional background worker living for the application's lifecycle. Disposable.Composite holds the handles and disposes all of them when the Spring context stops. In production, add retry strategies, error monitoring, and handling for unexpected worker termination.
 
-### 9.2. Không để mất Disposable
+### 9.2. Never Lose a Disposable
 
-Khi gọi subscribe(...), giữ Disposable nếu component cần khả năng hủy. Nếu chỉ cần pipeline reactive theo request, không gọi subscribe thủ công. Nếu cần nhiều subscription nền, quản lý chúng bằng Disposable.Composite hoặc một lifecycle component tương đương.
+When calling subscribe(...), retain the Disposable if the component needs cancellation capability. For request-scoped reactive pipelines, do not subscribe manually. If multiple background subscriptions are needed, manage them with Disposable.Composite or an equivalent lifecycle component.
 
-Không lưu Disposable trong static field hoặc map không có cleanup. Chính registry quản lý subscription cũng có thể trở thành nguồn rò rỉ nếu không xóa entry khi component dừng.
+Do not store Disposables in static fields or maps without cleanup. A subscription registry itself can become a leak source if entries are not removed when components stop.
 
-## 10. Chia sẻ nguồn theo khóa và dọn registry
+## 10. Sharing Sources by Key and Cleaning Up Registries
 
-Một service có thể chia sẻ telemetry theo deviceId. Nếu lưu publisher dùng chung trong map, cần dọn map entry khi upstream kết thúc hoặc bị ngắt. Không xóa entry trong doFinally của từng subscriber downstream vì một client rời đi không có nghĩa nguồn dùng chung đã dừng.
+A service might share telemetry by deviceId. If storing shared publishers in a map, clean up the map entry when upstream completes or disconnects. Never delete the entry in a downstream subscriber's doFinally, because one client leaving does not mean the shared source stopped.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 @Component
@@ -521,53 +521,53 @@ public class SharedDeviceFeeds {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- computeIfAbsent trả cùng một shared publisher cho các client cùng device ID.
-- Flux.defer chỉ tạo hoặc lấy entry khi thực sự có subscriber; nếu caller lấy Flux nhưng không subscribe thì registry không giữ entry vô ích.
-- Flux.defer trì hoãn việc mở registration đến khi có subscriber đầu tiên.
-- using gắn registration với upstream subscription.
-- share giữ một registration cho nhóm subscriber hiện tại.
-- doFinally đặt trước share, nên chỉ chạy khi upstream hoàn tất, lỗi hoặc bị hủy do refCount về 0.
-- Registry xóa đúng publisher instance khi upstream dừng để lần yêu cầu sau có thể tạo nguồn mới mà không xóa nhầm entry được tạo đồng thời.
+- computeIfAbsent returns the same shared publisher for clients sharing the same device ID.
+- Flux.defer creates or retrieves the entry only when a subscriber actually subscribes; if a caller obtains the Flux without subscribing, the registry does not hold an unused entry.
+- Flux.defer defers opening the registration until the first subscriber arrives.
+- using binds the registration to the upstream subscription.
+- share retains one registration for the current group of subscribers.
+- doFinally sits before share, so it runs only when upstream completes, errors, or is cancelled because refCount dropped to 0.
+- The registry removes the exact publisher instance when upstream stops so future requests can create a new source without accidentally deleting a concurrently created entry.
 
-Ví dụ giả định ListenerRegistration.close() là thao tác đồng bộ, an toàn khi được gọi một lần; cần import AtomicReference cùng các kiểu collection liên quan. Khi upstream complete, error hoặc bị cancel sau khi nhóm subscriber rời đi, entry được xóa; một subscription mới sẽ tạo publisher và registration mới. Nếu cleanup bất đồng bộ, dùng usingWhen. Với registry phức tạp có nhiều lần tạo/hủy đồng thời, nên bọc entry trong một đối tượng quản lý vòng đời có định danh và xóa có điều kiện.
+This example assumes ListenerRegistration.close() is synchronous and safe to call once; import AtomicReference and the relevant collection types. When upstream completes, errors, or cancels after the subscriber group leaves, the entry is removed; a new subscription creates a fresh publisher and registration. If cleanup is asynchronous, use usingWhen. For complex registries with frequent concurrent creations/cancellations, wrap entries in a lifecycle-managed holder with identity and conditional removal.
 
-## 11. Những operator không tự đóng nguồn như mong đợi
+## 11. Operators That Do Not Close Sources as Expected
 
-Một số operator có thể giữ nguồn hoặc dữ liệu lâu hơn vòng đời subscriber:
+Some operators can keep sources or data alive longer than subscriber lifecycles:
 
-| Operator/cách dùng | Hành vi cần lưu ý |
+| Operator / Usage | Behavior to Note |
 |---|---|
-| autoConnect() | Sau khi đạt ngưỡng, không tự disconnect khi subscriber về 0 |
-| cache() | Giữ và phát lại phần tử đã cache; không phải chính sách dừng producer khi không còn người nhận |
-| replay() | Có thể giữ buffer để phát lại cho subscriber đến sau; cần giới hạn và lifecycle rõ |
-| subscribe() không giữ Disposable | Tạo subscription tách khỏi caller và khó hủy |
-| onBackpressureBuffer() không giới hạn | Có thể tích lũy dữ liệu khi downstream chậm |
-| Sinks.Many dùng như event bus | Producer bên ngoài vẫn có thể tiếp tục emit khi không có subscriber |
+| autoConnect() | Once threshold is reached, does not auto-disconnect when subscribers drop to 0 |
+| cache() | Retains and replays cached items; not a policy to stop producers when no receivers remain |
+| replay() | Can retain a buffer to replay to late subscribers; needs explicit bounds and lifecycle |
+| subscribe() without keeping Disposable | Creates a subscription detached from the caller that is hard to cancel |
+| Unbounded onBackpressureBuffer() | Can accumulate data when downstream is slow |
+| Sinks.Many used as an event bus | External producers can still keep emitting with zero subscribers |
 
-cache() phù hợp khi muốn memoize kết quả hữu hạn hoặc phát lại dữ liệu theo chính sách rõ ràng. Nó không phải lựa chọn mặc định cho telemetry vô hạn cần dừng khi subscriber cuối cùng rời đi. Nếu cần replay, hãy đặt giới hạn số phần tử hoặc TTL và quản lý nguồn upstream riêng.
+cache() is suitable when memoizing finite results or replaying data under an explicit policy. It is not the default choice for unbounded telemetry that must stop when the last subscriber leaves. If replay is required, set item count or TTL limits and manage the upstream source separately.
 
-Sinks.Many chỉ là điểm phát dữ liệu. Nó không tự mở hoặc đóng producer bên ngoài. Nếu sink được nối với một subscription đến message broker, component sở hữu sink cũng phải giữ và dispose subscription đó.
+Sinks.Many is only an emission point. It does not open or close external producers itself. If a sink is wired to a message broker subscription, the component owning the sink must also hold and dispose of that subscription.
 
-## 12. Backpressure và cleanup giải quyết hai vấn đề khác nhau
+## 12. Backpressure and Cleanup Solve Different Problems
 
-Backpressure giới hạn lượng dữ liệu producer phát theo demand của subscriber. Cancellation kết thúc subscription và yêu cầu upstream dừng công việc. Cleanup giải phóng resource đã mở.
+Backpressure limits how much data a producer emits based on subscriber demand. Cancellation ends a subscription and asks upstream to stop work. Cleanup releases opened resources.
 
-| Cơ chế | Câu hỏi được giải quyết |
+| Mechanism | Question Answered |
 |---|---|
-| Backpressure | Subscriber hiện có thể nhận bao nhiêu phần tử? |
-| Cancellation | Subscriber còn muốn tiếp tục nhận dữ liệu không? |
-| Resource cleanup | Listener, cursor hoặc socket nào cần được đóng khi subscription kết thúc? |
-| refCount/share | Có còn subscriber nào cần nguồn upstream dùng chung không? |
+| Backpressure | How many elements can the subscriber currently receive? |
+| Cancellation | Does the subscriber still want to continue receiving data? |
+| Resource cleanup | Which listener, cursor, or socket must close when the subscription ends? |
+| refCount/share | Are there any subscribers still needing the shared upstream source? |
 
-Một stream có thể backpressure đúng nhưng vẫn rò rỉ listener nếu adapter không gỡ callback khi cancel. Ngược lại, nguồn có thể đóng đúng nhưng vẫn tạo buffer quá lớn khi downstream chậm. Cần thiết kế cả flow control và lifecycle.
+A stream can apply backpressure properly yet still leak listeners if the adapter fails to unregister callbacks on cancel. Conversely, a source can close properly yet still build oversized buffers when downstream is slow. Both flow control and lifecycle must be designed.
 
-## 13. Kiểm thử cleanup khi subscriber rời đi
+## 13. Testing Cleanup When Subscribers Leave
 
-Kiểm thử nên xác minh resource được đóng trong cả ba trường hợp: complete, error và cancel.
+Tests should verify that resources close in all three cases: complete, error, and cancel.
 
-### 13.1. Kiểm thử using khi cancel
+### 13.1. Testing using on Cancel
 
 ~~~java
 class TestHandle {
@@ -604,9 +604,9 @@ void closesResourceWhenSubscriberCancels() {
 }
 ~~~
 
-thenCancel() hủy subscription sau khi nhận một phần tử. Cleanup consumer phải được gọi dù nguồn chưa complete.
+thenCancel() cancels the subscription after receiving one element. The cleanup consumer must be invoked even though the source has not completed.
 
-### 13.2. Kiểm thử shared source với nhiều subscriber
+### 13.2. Testing a Shared Source with Multiple Subscribers
 
 ~~~java
 @Test
@@ -628,83 +628,83 @@ void closesSharedSourceOnlyAfterLastSubscriberCancels() {
 }
 ~~~
 
-Khi subscriber đầu tiên hủy, subscriber thứ hai vẫn cần nguồn nên upstream chưa đóng. Khi subscriber cuối cùng hủy, upstream nhận cancel và doFinally chạy một lần.
+When the first subscriber cancels, the second subscriber still needs the source, so upstream does not close yet. When the last subscriber cancels, upstream receives cancel and doFinally runs once.
 
-### 13.3. Ma trận kiểm thử cần có
+### 13.3. Required Test Matrix
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 |---|---|
-| Subscriber nhận đủ dữ liệu và nguồn complete | Resource được đóng |
-| Nguồn phát error | Resource được đóng và lỗi được truyền đúng |
-| Client cancel request-stream | Cancellation đến upstream và resource được đóng |
-| Hai client cùng subscribe | Chỉ mở một nguồn nếu dùng share/refCount |
-| Một trong hai client cancel | Nguồn vẫn hoạt động cho client còn lại |
-| Client cuối cùng cancel | Upstream bị cancel và nguồn được đóng |
-| Subscriber quay lại trong grace period | Nguồn chưa bị đóng nếu refCount grace period còn hiệu lực |
-| Dừng Spring context | Subscription nền và resource do component sở hữu được dispose |
-| Adapter listener nhận cancel | Callback được gỡ, không còn event được chuyển vào sink |
-| Nguồn được tạo lại sau cleanup | Không tái sử dụng handle đã đóng |
+| Subscriber receives all data and source completes | Resource is closed |
+| Source emits error | Resource is closed and error propagates properly |
+| Client cancels request-stream | Cancellation reaches upstream and resource is closed |
+| Two clients subscribe concurrently | Only one source opens if using share/refCount |
+| One of two clients cancels | Source stays active for the remaining client |
+| Last client cancels | Upstream is cancelled and source is closed |
+| Subscriber returns within grace period | Source is not closed yet while refCount grace period is active |
+| Spring context stops | Background subscriptions and component-owned resources are disposed |
+| Listener adapter receives cancel | Callback is unregistered, no further events pushed to sink |
+| Source recreated after cleanup | Closed handle is never reused |
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-### Gọi subscribe() bên trong @MessageMapping
+### Calling subscribe() Inside @MessageMapping
 
-Handler trả về một publisher nhưng đồng thời tự subscribe một publisher khác. Client cancel chỉ ảnh hưởng publisher do framework quản lý; subscription tự tạo có thể tiếp tục chạy. Hãy trả Flux trực tiếp.
+The handler returns one publisher while manually subscribing to another. Client cancellation only affects the framework-managed publisher; the manually created subscription can keep running. Return the Flux directly.
 
-### Đóng nguồn khi một client rời đi
+### Closing the Source When One Client Leaves
 
-Nếu nguồn được share, một subscriber rời đi không có nghĩa những subscriber khác đã rời đi. Dùng refCount hoặc share để đóng upstream khi số subscriber về 0.
+If the source is shared, one subscriber leaving does not mean other subscribers left. Use refCount or share to close upstream when the subscriber count reaches 0.
 
-### Dùng autoConnect cho nguồn cần tự dừng
+### Using autoConnect for Sources That Should Auto-Stop
 
-autoConnect không theo dõi việc subscriber giảm về 0 để tự ngắt. Chọn refCount hoặc quản lý Disposable từ connect().
+autoConnect does not watch for subscriber count dropping to 0 to disconnect. Choose refCount or manage the Disposable from connect().
 
-### Chỉ cleanup khi complete
+### Cleaning Up Only on Complete
 
-Client thường hủy stream trước khi nguồn complete. Cleanup cần chạy cả khi cancel và error. Dùng using/usingWhen hoặc doFinally phù hợp.
+Clients frequently cancel streams before the source completes. Cleanup must run on cancel and error as well. Use using/usingWhen or doFinally appropriately.
 
-### Đăng ký listener khi tạo service bean
+### Registering Listeners When Creating Service Beans
 
-Listener được mở trước khi có subscriber và có thể sống suốt vòng đời ứng dụng. Dùng defer và resource operator để mở theo subscription.
+Listeners open before any subscriber exists and can live for the entire application lifecycle. Use defer and resource operators to open per subscription.
 
-### Cache một Flux vô hạn
+### Caching an Unbounded Flux
 
-Cache/replay có thể giữ dữ liệu và subscription lâu hơn dự kiến. Đặt giới hạn buffer/TTL hoặc chọn share/refCount cho luồng realtime không cần replay.
+Cache/replay can retain data and subscriptions longer than intended. Bound buffers/TTL or choose share/refCount for realtime streams that do not need replay.
 
-### Quên cleanup subscription nền
+### Forgetting Background Subscription Cleanup
 
-Subscription nền là hợp lệ khi có chủ đích, nhưng phải lưu Disposable và dispose khi component hoặc application dừng.
+Background subscriptions are valid when intentional, but you must retain the Disposable and dispose of it when the component or application stops.
 
-### Nghĩ hủy stream sẽ đóng cả RSocket connection
+### Assuming Stream Cancellation Closes the Whole RSocket Connection
 
-Cancellation thường áp dụng cho một interaction. Connection có thể tiếp tục phục vụ request khác.
+Cancellation usually applies to a single interaction. The connection can continue serving other requests.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-Trước khi phát hành luồng dữ liệu realtime, hãy xác nhận:
+Before releasing a realtime data stream, confirm:
 
-1. Nguồn được mở khi subscribe, không mở sớm ngoài lifecycle.
-2. Mỗi subscription sở hữu resource riêng hoặc tham gia một shared source có ref-count.
-3. Cancellation từ RSocket truyền đến publisher upstream.
-4. Adapter của callback/listener gỡ đăng ký khi cancel, error hoặc complete.
-5. Dùng share()/refCount() khi nguồn chỉ cần tồn tại lúc có subscriber.
-6. Không dùng autoConnect() nếu yêu cầu là tự dừng khi subscriber về 0.
-7. Resource đồng bộ dùng using; cleanup bất đồng bộ dùng usingWhen.
-8. doFinally được dùng để quan sát lifecycle và không thay thế resource ownership.
-9. Không gọi subscribe() trong handler/service nếu không sở hữu và quản lý Disposable.
-10. Subscription nền được giữ trong Disposable.Composite hoặc lifecycle manager.
-11. Registry theo key xóa entry khi upstream dừng, không xóa khi một subscriber riêng lẻ rời đi.
-12. Buffer/backpressure có giới hạn và phù hợp với tốc độ downstream.
-13. Có kiểm thử complete, error, cancel và nhiều subscriber.
-14. Hủy một request-stream không làm đóng nhầm các interaction khác trên cùng RSocket connection.
+1. Sources open on subscription, not prematurely outside the lifecycle.
+2. Each subscription owns its own resource or joins a reference-counted shared source.
+3. Cancellation from RSocket propagates to the upstream publisher.
+4. Callback/listener adapters unregister on cancel, error, or complete.
+5. share()/refCount() is used when the source should only exist while subscribers are present.
+6. autoConnect() is not used if the requirement is to stop automatically when subscribers drop to 0.
+7. Synchronous resources use using; async cleanup uses usingWhen.
+8. doFinally is used to observe lifecycle and does not replace resource ownership.
+9. subscribe() is never called in handlers/services without owning and managing the Disposable.
+10. Background subscriptions are held in Disposable.Composite or a lifecycle manager.
+11. Keyed registries remove entries when upstream stops, not when an individual subscriber leaves.
+12. Buffers/backpressure are bounded and matched to downstream speed.
+13. Complete, error, cancel, and multi-subscriber scenarios are tested.
+14. Cancelling one request-stream does not accidentally close other interactions on the same RSocket connection.
 
-## 16. Tổng kết
+## 16. Summary
 
-Một luồng dữ liệu realtime chỉ nên giữ nguồn upstream khi còn subscriber cần nhận dữ liệu, trừ khi producer được thiết kế để chạy nền. RSocket truyền cancellation của request-stream về responder; Spring handler nên trả Flux để framework quản lý subscription. Với nguồn dùng chung, share() hoặc refCount() giúp đóng upstream khi subscriber cuối cùng rời đi. Với resource gắn với một subscription, using và usingWhen bảo đảm cleanup khi complete, error hoặc cancel.
+A realtime data stream should only keep an upstream source open while subscribers still need data, unless the producer is explicitly designed to run in the background. RSocket propagates request-stream cancellation to the responder; Spring handlers should return a Flux so the framework manages subscriptions. For shared sources, share() or refCount() closes upstream when the last subscriber leaves. For per-subscription resources, using and usingWhen guarantee cleanup on complete, error, or cancel.
 
-Tránh gọi subscribe() rồi bỏ quên Disposable. Nếu thật sự cần subscription nền, để một component sở hữu handle và dispose khi dừng. Phân biệt cleanup upstream với kết thúc của từng subscriber, đặc biệt khi chia sẻ nguồn theo device hoặc tenant. Kiểm thử cancellation cùng nhiều subscriber sẽ giúp phát hiện listener, cursor và producer bị bỏ quên trước khi chúng trở thành rò rỉ tài nguyên trong production.
+Avoid calling subscribe() and discarding the Disposable. If a background subscription is genuinely needed, have a component own the handle and dispose of it on shutdown. Distinguish upstream cleanup from individual subscriber termination, especially when sharing sources per device or tenant. Testing cancellation alongside multiple subscribers catches forgotten listeners, cursors, and producers before they become resource leaks in production.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework Reference — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Project Reactor Reference — Using Resources and Finally](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html)

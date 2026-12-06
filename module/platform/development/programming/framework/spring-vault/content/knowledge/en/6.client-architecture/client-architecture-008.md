@@ -1,36 +1,36 @@
-# ReactiveVaultOperations và thành phần cho mô hình không chặn
+# ReactiveVaultOperations and Components for the Non-Blocking Model
 
-Trong Spring Vault, ứng dụng Java có thể truy cập HashiCorp Vault bằng API đồng bộ `VaultOperations`/`VaultTemplate` hoặc API **reactive** `ReactiveVaultOperations`/`ReactiveVaultTemplate`. Mục đích của mô hình reactive là **không giữ một luồng Java chỉ để chờ phản hồi HTTP** khi ứng dụng cần đọc KV secrets, mã hóa bằng Transit hoặc gọi những endpoint khác của Vault. Kết quả được biểu diễn bằng `Mono` và `Flux` của Project Reactor để kết hợp các bước bất đồng bộ.
+In Spring Vault, Java applications can access HashiCorp Vault via the synchronous `VaultOperations`/`VaultTemplate` API or the **reactive** `ReactiveVaultOperations`/`ReactiveVaultTemplate` API. The reactive model aims to **avoid blocking a Java thread just to wait for an HTTP response** when reading KV secrets, encrypting via Transit, or calling other Vault endpoints. Results are represented by Project Reactor's `Mono` and `Flux` so asynchronous steps can be composed cleanly.
 
-Bài học thuộc chương **Kiến trúc client** của module **SPRING_VAULT**. Ngoài kiến trúc client, nội dung kết nối với xác thực theo workload, policy quyền tối thiểu, vòng đời token/lease, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp. Trọng tâm là **hợp đồng truy cập không chặn và các thành phần tạo nên nó**, không phải chỉ đổi kiểu trả về từ `VaultResponse` sang `Mono<VaultResponse>`.
+This lesson belongs to the **Client Architecture** chapter of the **SPRING_VAULT** module. Beyond client architecture, it connects to workload authentication, least-privilege policies, token/lease lifecycles, PKI, error handling, observability, and integration testing. The focus is on **the non-blocking access contract and its building blocks**, rather than merely swapping return types from `VaultResponse` to `Mono<VaultResponse>`.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt API đồng bộ với API reactive, `Mono` với `Flux` và ý nghĩa của việc subscribe.
-- Nhận biết vai trò của `ReactiveVaultOperations`, `ReactiveVaultTemplate`, `ReactiveVaultClient`, `WebClient` và `ClientHttpConnector`.
-- Đọc/ghi KV v2 và mã hóa bằng Transit bằng cách ghép pipeline Reactor, không chặn event loop.
-- Cấu hình `VaultTokenSupplier`/`ReactiveSessionManager` để tái sử dụng token phiên mà vẫn bảo vệ chứng cứ workload.
-- Xử lý `Mono.empty()`, timeout, retry và backpressure đúng ngữ nghĩa của Vault.
-- Viết kiểm thử với `StepVerifier` và chuẩn bị các kịch bản tích hợp với Vault test.
+- Distinguish synchronous vs. reactive APIs, `Mono` vs. `Flux`, and the meaning of subscribing.
+- Identify the roles of `ReactiveVaultOperations`, `ReactiveVaultTemplate`, `ReactiveVaultClient`, `WebClient`, and `ClientHttpConnector`.
+- Read/write KV v2 secrets and encrypt via Transit by composing Reactor pipelines without blocking the event loop.
+- Configure `VaultTokenSupplier`/`ReactiveSessionManager` to reuse session tokens while protecting workload credentials.
+- Handle `Mono.empty()`, timeouts, retries, and backpressure consistently with Vault semantics.
+- Write tests with `StepVerifier` and prepare integration scenarios against a test Vault instance.
 
-> **Phạm vi API:** ví dụ dựa trên dòng Spring Vault **4.1** và Reactor. Các nhóm operations có thể khác giữa phiên bản Spring Vault; đặc biệt không được giả định mọi API đồng bộ đều có đối tác reactive cùng tên. Hãy đối chiếu Javadoc theo đúng phiên bản dependency của dự án.
+> **API scope:** examples target **Spring Vault 4.1** and Reactor. Operation groups may vary across Spring Vault versions; in particular, never assume every synchronous API has an identically named reactive counterpart. Always verify the Javadoc matching your project's dependency version.
 
-## 1. Đồng bộ và không chặn khác nhau ở đâu?
+## 1. How do synchronous and non-blocking differ?
 
-Ở API đồng bộ, lời gọi:
+In the synchronous API, the call:
 
 ```java
 VaultResponse response = vaultOperations.read("secret/data/payments/db");
 ```
 
-thường chờ request HTTP hoàn tất trước khi trả về. Ở API reactive:
+typically blocks until the HTTP request completes before returning. In the reactive API:
 
 ```java
 Mono<VaultResponse> response =
     reactiveVaultOperations.read("secret/data/payments/db");
 ```
 
-biến `response` là một **publisher mô tả công việc bất đồng bộ**, không phải secret vừa được đọc. Khi một subscriber đăng ký, pipeline có thể thực hiện HTTP request, phát dữ liệu, hoàn thành rỗng hoặc phát lỗi.
+the `response` variable is a **publisher describing asynchronous work**, not the already-fetched secret. When a subscriber subscribes, the pipeline executes the HTTP request, emits data, completes empty, or emits an error.
 
 ```mermaid
 sequenceDiagram
@@ -39,102 +39,102 @@ sequenceDiagram
     participant Ops as ReactiveVaultOperations
     participant HTTP as Reactive HTTP connector
     participant Vault as Vault server
-    Controller->>Service: trả Mono<DbConfig>
-    Service->>Ops: tạo pipeline read(...)
+    Controller->>Service: return Mono<DbConfig>
+    Service->>Ops: build read(...) pipeline
     Ops-->>Service: Mono<VaultResponse>
     Service-->>Controller: Mono<DbConfig>
-    Note over Controller,Ops: Chưa cần giữ luồng chờ HTTP
-    Controller->>Ops: subscribe (do runtime quản lý)
-    Ops->>HTTP: HTTP request bất đồng bộ
+    Note over Controller,Ops: No thread held waiting on HTTP yet
+    Controller->>Ops: subscribe (managed by runtime)
+    Ops->>HTTP: asynchronous HTTP request
     HTTP->>Vault: GET /v1/secret/data/payments/db
-    Vault-->>HTTP: JSON hoặc lỗi
-    HTTP-->>Ops: signal onNext/onComplete/onError
-    Ops-->>Controller: kết quả đã ánh xạ
+    Vault-->>HTTP: JSON or error
+    HTTP-->>Ops: onNext/onComplete/onError signal
+    Ops-->>Controller: mapped result
 ```
 
-| Tiêu chí | `VaultOperations` đồng bộ | `ReactiveVaultOperations` |
+| Criterion | Synchronous `VaultOperations` | `ReactiveVaultOperations` |
 |---|---|---|
-| Lời gọi đọc | `VaultResponse` hoặc `null` theo hợp đồng | `Mono<VaultResponse>` |
-| Liệt kê | Danh sách khóa | `Flux<String>` |
-| Xóa | `void` | `Mono<Void>` |
-| Xử lý nhiều bước | Gọi tuần tự trên luồng hiện tại | `map`, `flatMap`, `zip`, `then` và các toán tử khác |
-| Khi Vault chậm | Luồng thực thi có thể bị giữ trong lúc chờ | Transport bất đồng bộ có thể giải phóng luồng chờ I/O |
-| Khi lỗi | Ngoại lệ tại lời gọi | `onError` trong luồng tín hiệu |
-| Khi thiếu dữ liệu | Có API trả `null` | `Mono.empty()` / `Flux.empty()` |
+| Read call | `VaultResponse` or `null` per contract | `Mono<VaultResponse>` |
+| List | List of keys | `Flux<String>` |
+| Delete | `void` | `Mono<Void>` |
+| Multi-step flow | Sequential calls on current thread | `map`, `flatMap`, `zip`, `then`, and other operators |
+| When Vault is slow | Calling thread may stay blocked while waiting | Async transport frees I/O wait threads |
+| On error | Exception thrown at call site | `onError` signal in stream |
+| When data is missing | Some APIs return `null` | `Mono.empty()` / `Flux.empty()` |
 
-**Reactive không có nghĩa Vault xử lý nhanh hơn.** Nó giúp sử dụng tài nguyên luồng hiệu quả hơn trong ứng dụng có nhiều I/O đồng thời, nhưng thời gian đi mạng, giới hạn connection và độ trễ của Vault vẫn tồn tại. Một luồng reactive cũng không biến chuỗi nhiều request thành transaction.
+**Reactive does not mean Vault itself processes requests faster.** It uses thread resources more efficiently in high-concurrency I/O applications, yet network latency, connection limits, and Vault processing time remain. Nor does a reactive stream turn a chain of multiple requests into a transaction.
 
-### Mono và Flux
+### Mono and Flux
 
-- `Mono<T>`: phát **0 hoặc 1** phần tử, hoặc lỗi; phù hợp với một lần đọc secret, một ciphertext Transit, hoặc tín hiệu hoàn thành một thao tác ghi.
-- `Flux<T>`: phát **0 đến nhiều** phần tử, hoặc lỗi; phù hợp với kết quả liệt kê keys hay các batch operation.
-- Publisher thường có tính **lazy/cold**; việc tạo nhiều subscription đến pipeline gọi Vault có thể kích hoạt **nhiều request**. Không dùng `subscribe()` thủ công rồi bỏ qua kết quả khi đang ở controller/service WebFlux.
-- `Mono.empty()` là **hoàn thành không có giá trị**, khác với `Mono.just(null)` (không hợp lệ trong Reactor) và khác với `onError`.
+- `Mono<T>`: emits **0 or 1** element, or an error; suits a single secret read, a Transit ciphertext, or completion of a write operation.
+- `Flux<T>`: emits **0 to many** elements, or an error; suits listing keys or batch operations.
+- Publishers are usually **lazy/cold**; creating multiple subscriptions to a Vault pipeline can trigger **multiple HTTP requests**. Do not manually call `subscribe()` and discard the result inside a WebFlux controller or service.
+- `Mono.empty()` means **completion with no value**, distinct from `Mono.just(null)` (illegal in Reactor) and distinct from `onError`.
 
-## 2. Kiến trúc các thành phần reactive
+## 2. Architecture of reactive components
 
-`ReactiveVaultOperations` thuộc package `org.springframework.vault.core`. `ReactiveVaultTemplate` triển khai interface này và ánh xạ các thao tác Vault thành publisher. Tầng HTTP bên dưới là `WebClient`; từ Spring Vault 4.1 có thêm `ReactiveVaultClient` với API fluent dành riêng cho Vault, xây trên `WebClient`.
+`ReactiveVaultOperations` belongs to package `org.springframework.vault.core`. `ReactiveVaultTemplate` implements this interface and maps Vault operations into publishers. Underneath sits `WebClient`; starting in Spring Vault 4.1, `ReactiveVaultClient` adds a Vault-specific fluent API built on `WebClient`.
 
 ```mermaid
 flowchart TB
     APP["WebFlux handler / Reactive service"] --> OPS["ReactiveVaultOperations"]
-    OPS -. "triển khai" .-> T["ReactiveVaultTemplate"]
+    OPS -. "implements" .-> T["ReactiveVaultTemplate"]
     T --> KV["ReactiveVaultKeyValueOperations"]
     T --> TR["ReactiveVaultTransitOperations"]
     T --> SYS["ReactiveVaultSysOperations"]
     T --> CLIENT["ReactiveVaultClient / WebClient"]
-    CLIENT --> CONN["ClientHttpConnector (ví dụ Reactor Netty)"]
+    CLIENT --> CONN["ClientHttpConnector (e.g., Reactor Netty)"]
     CONN --> VAULT["Vault HTTPS API"]
     TOKEN["VaultTokenSupplier / ReactiveSessionManager"] --> T
     VAULT --> POL["Vault auth + policy + secrets engines"]
 ```
 
-| Thành phần | Hợp đồng và vai trò |
+| Component | Contract and role |
 |---|---|
-| `ReactiveVaultOperations` | Interface đầu vào chính cho các thao tác Vault reactive |
-| `ReactiveVaultTemplate` | Hiện thực các thao tác, chuyển response/error sang Reactor publisher, dùng client và nguồn token |
-| `ReactiveVaultClient` | Client HTTP fluent riêng cho Vault từ Spring Vault 4.1; thích hợp cho endpoint đặc thù |
-| `WebClient` | HTTP client bất đồng bộ của Spring WebFlux, cùng codec giải/đóng gói JSON |
-| `ClientHttpConnector` | Transport HTTP thực tế, mặc định thường dùng Reactor Netty theo cấu hình client |
-| `VaultTokenSupplier` | Cung cấp token qua `Mono<VaultToken>`; có thể login hoặc trả token có sẵn |
-| `ReactiveSessionManager` | Cung cấp token phiên trong mô hình reactive, tái sử dụng/lifecycle tùy hiện thực |
-| `ReactiveVaultEndpointProvider` | Cung cấp `Mono<VaultEndpoint>` khi địa chỉ Vault được chọn bất đồng bộ |
+| `ReactiveVaultOperations` | Primary entry-point interface for reactive Vault operations |
+| `ReactiveVaultTemplate` | Implements operations, converts responses/errors to Reactor publishers, coordinates client and token source |
+| `ReactiveVaultClient` | Vault-specific fluent HTTP client introduced in Spring Vault 4.1; useful for specialized endpoints |
+| `WebClient` | Spring WebFlux asynchronous HTTP client along with JSON codecs |
+| `ClientHttpConnector` | Underlying HTTP transport, defaulting to Reactor Netty depending on client setup |
+| `VaultTokenSupplier` | Supplies tokens via `Mono<VaultToken>`; may perform login or return a pre-issued token |
+| `ReactiveSessionManager` | Supplies session tokens in the reactive model; reuse/lifecycle depends on implementation |
+| `ReactiveVaultEndpointProvider` | Supplies `Mono<VaultEndpoint>` when Vault's address is resolved asynchronously |
 
-Chính Vault server mới kiểm tra capability của token tại API path thật. Một client reactive vẫn nhận `403` nếu thiếu quyền; chạy non-blocking không thay đổi policy, TTL hay yêu cầu TLS.
+The Vault server still checks token capabilities on the real API path. A reactive client still receives `403` when lacking permissions; running non-blocking does not bypass policies, TTLs, or TLS requirements.
 
-## 3. Các phương thức chính của ReactiveVaultOperations
+## 3. Main methods of ReactiveVaultOperations
 
-Trong dòng 4.1, những điểm vào phổ biến gồm:
+In the 4.1 line, common entry points include:
 
-| Nhóm | API tiêu biểu | Kiểu trả về |
+| Group | Representative API | Return type |
 |---|---|---|
-| Đọc path mức thấp | `read(path)` | `Mono<VaultResponse>` |
-| Đọc vào DTO | `read(path, Dto.class)` | `Mono<VaultResponseSupport<Dto>>` |
-| Ghi path mức thấp | `write(path, body)` | `Mono<VaultResponse>` |
-| Xóa path | `delete(path)` | `Mono<Void>` |
-| Liệt kê path | `list(path)` | `Flux<String>` |
+| Low-level path read | `read(path)` | `Mono<VaultResponse>` |
+| Read into DTO | `read(path, Dto.class)` | `Mono<VaultResponseSupport<Dto>>` |
+| Low-level path write | `write(path, body)` | `Mono<VaultResponse>` |
+| Delete path | `delete(path)` | `Mono<Void>` |
+| List path | `list(path)` | `Flux<String>` |
 | KV v1/v2 | `opsForKeyValue(mount, KV_1/KV_2)` | `ReactiveVaultKeyValueOperations` |
-| KV v2 version/CAS | `opsForVersionedKeyValue(mount)` | `ReactiveVaultVersionedKeyValueOperations` |
-| Transit | `opsForTransit()` hoặc `opsForTransit(mount)` | `ReactiveVaultTransitOperations` |
+| Versioned KV v2/CAS | `opsForVersionedKeyValue(mount)` | `ReactiveVaultVersionedKeyValueOperations` |
+| Transit | `opsForTransit()` or `opsForTransit(mount)` | `ReactiveVaultTransitOperations` |
 | System | `opsForSys()` | `ReactiveVaultSysOperations` |
-| API tùy biến đã xác thực | `doWithSession(callback)` | Publisher do callback tạo |
-| API tùy biến không có session | `doWithVault(callback)` | Publisher do callback tạo |
+| Authenticated custom API | `doWithSession(callback)` | Publisher produced by callback |
+| Unauthenticated custom API | `doWithVault(callback)` | Publisher produced by callback |
 
-**Giới hạn quan trọng:** ở Spring Vault 4.1, `ReactiveVaultOperations` không có sẵn một `opsForPki()` tương đương với API đồng bộ. Khi cần endpoint PKI trong luồng reactive, có thể sử dụng `doWithSession(...)`/`WebClient` hoặc `ReactiveVaultClient` cùng một cách cung cấp token phù hợp, thay vì gọi một phương thức không tồn tại.
+**Important limitation:** in Spring Vault 4.1, `ReactiveVaultOperations` does not include an `opsForPki()` matching the synchronous API. When a reactive flow needs PKI endpoints, use `doWithSession(...)`/`WebClient` or `ReactiveVaultClient` with an appropriate token source rather than assuming a nonexistent method.
 
-Đối với đường dẫn KV v2, cần phân biệt:
+For KV v2 paths, distinguish clearly:
 
-| Mức API | Gọi để đọc secret logic `payments/db` ở mount `secret` |
+| API level | Call to read logical secret `payments/db` at mount `secret` |
 |---|---|
-| Mức thấp | `read("secret/data/payments/db")` |
-| Nhóm KV v2 | `opsForKeyValue("secret", KV_2).get("payments/db")` |
-| Nhóm KV phiên bản | `opsForVersionedKeyValue("secret").get("payments/db")` |
+| Low-level | `read("secret/data/payments/db")` |
+| KV v2 group | `opsForKeyValue("secret", KV_2).get("payments/db")` |
+| Versioned KV group | `opsForVersionedKeyValue("secret").get("payments/db")` |
 
-Nhóm KV biết cách thêm tiền tố API như `data/`/`metadata/`. Tự truyền `secret/data/payments/db` vào nhóm KV đã chọn mount `secret` có thể khiến path bị ghép sai. KV v2 cũng hỗ trợ CAS; một chuỗi `get → put` thông thường không tự bảo đảm tránh lost update.
+The KV group automatically prepends API segments like `data/` and `metadata/`. Passing `secret/data/payments/db` into a KV group already configured for mount `secret` constructs the wrong path. KV v2 also supports CAS; a plain `get → put` sequence does not automatically prevent lost updates.
 
-## 4. Tạo ReactiveVaultTemplate và kết nối HTTP
+## 4. Creating ReactiveVaultTemplate and HTTP connectivity
 
-Đối với một ứng dụng Spring, nên đăng ký client ở tầng hạ tầng, tái sử dụng cùng đối tượng đã cấu hình và inject qua `ReactiveVaultOperations`. Cách thuận tiện là dùng `AbstractReactiveVaultConfiguration` hoặc auto-configuration tương ứng của dự án. Ví dụ cấu hình lab dùng một Vault token được cấp sẵn:
+In a Spring application, register the client in the infrastructure layer, reuse the configured bean, and inject via `ReactiveVaultOperations`. A convenient way is using `AbstractReactiveVaultConfiguration` or your project's auto-configuration. Lab configuration example using a pre-issued Vault token:
 
 ```java
 import java.util.Objects;
@@ -153,24 +153,24 @@ public class ReactiveVaultLabConfiguration
     public VaultEndpoint vaultEndpoint() {
         VaultEndpoint endpoint =
             VaultEndpoint.create("127.0.0.1", 8200);
-        endpoint.setScheme("http"); // Chỉ dùng Vault dev trên loopback
+        endpoint.setScheme("http"); // Dev Vault on loopback only
         return endpoint;
     }
 
     @Override
     public ClientAuthentication clientAuthentication() {
         String token = Objects.requireNonNull(
-            System.getenv("VAULT_TOKEN"), "Cần token cho bài lab");
+            System.getenv("VAULT_TOKEN"), "Token required for lab");
         return new TokenAuthentication(token);
     }
 }
 ```
 
-Spring Vault có thể khởi tạo bean `ReactiveVaultTemplate`, `ReactiveVaultClient` và phiên token reactive thông qua lớp cấu hình này. Ví dụ dùng `TokenAuthentication` để bắt đầu đơn giản; môi trường triển khai phải chọn Kubernetes/AppRole/IAM auth hoặc phương pháp phù hợp với danh tính workload, bảo đảm TLS và không đưa token vào code hoặc logs.
+Spring Vault initializes the `ReactiveVaultTemplate`, `ReactiveVaultClient`, and reactive token session beans from this configuration class. This example uses `TokenAuthentication` to start simply; deployed environments must choose Kubernetes/AppRole/IAM auth or a workload-appropriate identity method, enforce TLS, and keep tokens out of code and logs.
 
-### Lắp ghép trực tiếp trong Spring Vault 4.1
+### Direct wiring in Spring Vault 4.1
 
-Nếu không dùng container/auto-configuration, có thể lắp một client reactive và một token supplier. Ví dụ sau chỉ minh họa **cấu trúc constructor**, dùng token test tĩnh:
+Without container auto-configuration, you can wire a reactive client and token supplier directly. The following illustrates **constructor wiring only**, using a static test token:
 
 ```java
 import java.util.Objects;
@@ -195,7 +195,7 @@ public final class ReactiveVaultClientFactory {
             ReactiveVaultClient.builder().endpoint(endpoint).build();
 
         String rawToken = Objects.requireNonNull(
-            System.getenv("VAULT_TOKEN"), "Thiếu token lab");
+            System.getenv("VAULT_TOKEN"), "Missing lab token");
         VaultTokenSupplier tokenSupplier =
             () -> Mono.just(VaultToken.of(rawToken));
 
@@ -204,9 +204,9 @@ public final class ReactiveVaultClientFactory {
 }
 ```
 
-**Phạm vi ví dụ:** token tĩnh ở đây không có logic tự renew hoặc re-login; `ReactiveVaultClient` mặc định cần transport TLS tin cậy với CA của máy chủ. Nếu Vault dùng CA nội bộ, cấu hình `ClientHttpConnector`/SSL context phù hợp. Việc khởi tạo client không chứng minh token có policy hợp lệ hoặc Vault đang khỏe; các lỗi này xuất hiện khi pipeline được thực thi.
+**Scope of example:** a static token here has no auto-renewal or re-login logic; default `ReactiveVaultClient` relies on a transport trusting the server CA. If Vault uses an internal CA, configure an appropriate `ClientHttpConnector`/SSL context. Creating the client does not prove the token has valid policies or Vault is healthy; those surface when the pipeline executes.
 
-Trong Spring Vault 4.1, builder có thể cấu hình:
+In Spring Vault 4.1, the builder supports:
 
 ```java
 ReactiveVaultClient client = ReactiveVaultClient.builder()
@@ -215,11 +215,11 @@ ReactiveVaultClient client = ReactiveVaultClient.builder()
     .build();
 ```
 
-`connector` trong đoạn trên là một `ClientHttpConnector` đã cấu hình timeout, TLS trust, connection pool và proxy. `ReactiveVaultClient.Builder` cũng hỗ trợ `configureWebClient(...)`, `defaultNamespace(...)` và `endpoint(ReactiveVaultEndpointProvider)`. Dùng endpoint từ danh sách được tin cậy; không đưa URL tùy ý do người dùng điều khiển vào request mang token.
+`connector` above is a `ClientHttpConnector` configured with timeouts, TLS trust, connection pooling, and proxy settings. `ReactiveVaultClient.Builder` also supports `configureWebClient(...)`, `defaultNamespace(...)`, and `endpoint(ReactiveVaultEndpointProvider)`. Source endpoints from a trusted list; never pass arbitrary user-controlled URLs into requests carrying tokens.
 
-## 5. Đọc KV v2 mà không chặn luồng
+## 5. Reading KV v2 without blocking threads
 
-Giả sử KV v2 được mount tại `secret` và chứa cấu hình database ở path logic `payments/db`. Adapter dưới đây dùng `ReactiveVaultKeyValueOperations` và trả `Mono<DbConfig>` để service WebFlux có thể tiếp tục kết hợp các bước khác:
+Suppose KV v2 is mounted at `secret` and holds database configuration at logical path `payments/db`. The adapter below uses `ReactiveVaultKeyValueOperations` and returns `Mono<DbConfig>` so a WebFlux service can compose subsequent steps:
 
 ```java
 import org.springframework.vault.core.ReactiveVaultKeyValueOperations;
@@ -244,7 +244,7 @@ public final class PaymentsConfigRepository {
 
     public Mono<DbConfig> requireConfig() {
         return find().switchIfEmpty(Mono.error(
-            new IllegalStateException("Thiếu cấu hình payments/db")));
+            new IllegalStateException("Missing payments/db configuration")));
     }
 
     public static class DbConfig {
@@ -259,17 +259,17 @@ public final class PaymentsConfigRepository {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `kv.get(..., DbConfig.class)` trả publisher của `VaultResponseSupport<DbConfig>`; nếu secret không tồn tại, publisher có thể **hoàn thành rỗng**.
-2. `flatMap(response -> Mono.justOrEmpty(response.getData()))` xử lý trường hợp response có data và không có data mà không phát `null`.
-3. `find()` dùng `Mono.empty()` để biểu diễn thiếu dữ liệu theo hợp đồng; `requireConfig()` chuyển trường hợp này thành lỗi cấu hình bắt buộc.
-4. Lỗi `403`, timeout và TLS không bị biến thành “không tìm thấy”; chúng đi qua `onError` đến tầng xử lý.
-5. Kiểu `DbConfig` phải khớp JSON do KV lưu; ứng dụng thực tế nên kiểm tra các field bắt buộc, tuyệt đối không đưa password ra log.
+1. `kv.get(..., DbConfig.class)` returns a publisher of `VaultResponseSupport<DbConfig>`; if the secret does not exist, the publisher can **complete empty**.
+2. `flatMap(response -> Mono.justOrEmpty(response.getData()))` handles both present and absent response data without emitting `null`.
+3. `find()` uses `Mono.empty()` to represent missing data per contract; `requireConfig()` converts that case into a missing-required-configuration error.
+4. `403`, timeout, and TLS errors are not turned into “not found”; they propagate via `onError` to the handling layer.
+5. `DbConfig` must match the JSON stored in KV; production code should validate required fields and never log passwords.
 
-### Ghi KV v2
+### Writing KV v2
 
-Nhóm KV reactive có phương thức `put(path, body)` trả `Mono<Void>`. Ví dụ:
+The reactive KV group exposes `put(path, body)` returning `Mono<Void>`. Example:
 
 ```java
 import java.util.Map;
@@ -280,15 +280,15 @@ Mono<Void> saving = vault.opsForKeyValue(
     .put("payments/db", Map.of("jdbcUrl",
         "jdbc:postgresql://db.internal/payments"));
 
-// Ở service WebFlux, trả về hoặc nối tiếp publisher để runtime subscribe.
-// Không gọi saving.block() trên event loop.
+// In a WebFlux service, return or chain the publisher for the runtime to subscribe.
+// Never call saving.block() on the event loop.
 ```
 
-Nếu cần xác nhận version hoặc chống ghi đè đồng thời, dùng `ReactiveVaultVersionedKeyValueOperations` và cơ chế CAS của KV v2. `Mono<Void>` phát tín hiệu hoàn thành khi thao tác xong; việc thiếu giá trị `onNext` **không** đồng nghĩa request chưa được gửi.
+If you need version checks or protection against concurrent overwrites, use `ReactiveVaultVersionedKeyValueOperations` and KV v2 CAS. `Mono<Void>` emits completion when finished; lacking an `onNext` value **does not** mean the request was not sent.
 
-## 6. Gọi Transit encryption trong pipeline
+## 6. Calling Transit encryption inside a pipeline
 
-`ReactiveVaultTransitOperations` cung cấp API reactive cho Transit engine. Ví dụ, key `payments-fields` đã tồn tại ở mount `transit`:
+`ReactiveVaultTransitOperations` exposes the reactive API for the Transit engine. Example assuming key `payments-fields` exists at mount `transit`:
 
 ```java
 import org.springframework.vault.core.ReactiveVaultOperations;
@@ -313,9 +313,9 @@ public final class PaymentsFieldCipher {
 }
 ```
 
-Hai method đều trả `Mono<String>`; chúng chỉ phát kết quả khi có subscription. Ciphertext của Transit thường mang dạng `vault:vN:...` và phải được lưu nguyên vẹn. **Transit không làm plaintext biến mất khỏi bộ nhớ ứng dụng**: nó vẫn đi qua client khi encrypt/decrypt và phải được bảo vệ bằng TLS, kiểm soát log và hạn chế quyền.
+Both methods return `Mono<String>` and execute only when subscribed. Transit ciphertext usually follows the `vault:vN:...` format and must be stored intact. **Transit does not remove plaintext from application memory**: it still passes through the client during encryption/decryption and must be protected with TLS, log redaction, and strict authorization.
 
-Một service có thể kết hợp nhiều bước:
+A service can compose multiple steps:
 
 ```java
 public Mono<String> encryptCustomerId(
@@ -328,9 +328,9 @@ public Mono<String> encryptCustomerId(
 }
 ```
 
-Ở đây `flatMap` cho phép bước Transit chạy sau khi có cấu hình. Nếu hai lời gọi độc lập, `Mono.zip(...)` có thể phối hợp chúng thay vì bắt chạy tuần tự; không lạm dụng song song khi cần bảo đảm thứ tự hoặc khi Vault có giới hạn đồng thời.
+Here `flatMap` ensures the Transit step runs after configuration is retrieved. If two calls are independent, `Mono.zip(...)` can combine them rather than serializing them; do not overuse parallelism when ordering matters or Vault enforces concurrency limits.
 
-**Policy tối thiểu cho trường hợp chỉ encrypt:**
+**Minimal policy for encrypt-only workloads:**
 
 ```hcl
 path "transit/encrypt/payments-fields" {
@@ -338,13 +338,13 @@ path "transit/encrypt/payments-fields" {
 }
 ```
 
-Quyền encrypt không tự cấp quyền decrypt. Nếu ứng dụng cần decrypt, phải cấp đúng capability trên `transit/decrypt/payments-fields` và kiểm soát ai có thể sử dụng nó.
+Encrypt permission does not implicitly grant decrypt permission. If the application needs decryption, grant the exact capability on `transit/decrypt/payments-fields` and control who can invoke it.
 
-## 7. Endpoint đặc thù và PKI với doWithSession
+## 7. Specialized endpoints and PKI with doWithSession
 
-`ReactiveVaultOperations` 4.1 có các nhóm reactive cho KV, Transit, Sys nhưng **không có `opsForPki()`** trên interface này. Khi cần gọi PKI issue hoặc endpoint Vault đặc thù mà chưa có wrapper, dùng callback `doWithSession(...)` để truy cập `WebClient` có ngữ cảnh session token.
+`ReactiveVaultOperations` 4.1 provides reactive groups for KV, Transit, and Sys, but **has no `opsForPki()`** on that interface. When you need PKI issuance or specialized Vault endpoints without a wrapper, use `doWithSession(...)` to access a session-token-aware `WebClient`.
 
-Ví dụ khái niệm cấp certificate qua PKI role `payments-service` ở mount `pki-internal`:
+Conceptual example issuing a certificate via PKI role `payments-service` on mount `pki-internal`:
 
 ```java
 import java.util.Map;
@@ -373,24 +373,24 @@ public final class ReactiveCertificateIssuer {
 }
 ```
 
-Đây là **lệnh có side effect**, không nên retry mù sau timeout: Vault có thể đã cấp certificate nhưng response không đến ứng dụng. Response PKI có thể chứa certificate, chain và **private key**; không ghi cả response ra log, test output hay trace. Thời hạn chứng chỉ cũng cần được quản lý riêng với TTL của token dùng để xin cấp chứng chỉ.
+This is a **side-effecting command**—do not retry blindly after a timeout: Vault may already have issued the certificate while the response was lost. A PKI response may contain the certificate, chain, and **private key**; never write the full response to logs, test output, or traces. Certificate validity must also be managed separately from the TTL of the token used to request it.
 
-`doWithVault(callback)` cho phép gọi không gắn session token, chỉ phù hợp với endpoint được thiết kế để truy cập không cần xác thực (hoặc có giao thức bootstrap khác). Với request đọc secret, encrypt hoặc cấp PKI thông thường, cần ngữ cảnh xác thực; không dùng `doWithVault` để né lỗi policy.
+`doWithVault(callback)` invokes Vault without attaching a session token, suitable only for endpoints designed for unauthenticated access (or alternative bootstrap protocols). Normal secret reads, encryption, and PKI issuance require an authenticated session; never use `doWithVault` to work around policy errors.
 
-Từ Spring Vault 4.1, `ReactiveVaultClient` cung cấp API HTTP fluent trên `WebClient`. Khi gọi trực tiếp client này, bạn chịu trách nhiệm đưa token từ `VaultTokenSupplier`/`ReactiveSessionManager` vào request và hiểu payload/response của engine; `ReactiveVaultTemplate` tự phối hợp ngữ cảnh phiên cho nhóm operations và callback có xác thực.
+Starting in Spring Vault 4.1, `ReactiveVaultClient` offers a fluent HTTP API on top of `WebClient`. When calling that client directly, you are responsible for attaching tokens from `VaultTokenSupplier`/`ReactiveSessionManager` and understanding engine payloads/responses; `ReactiveVaultTemplate` automatically coordinates session context for operation groups and authenticated callbacks.
 
-## 8. Phiên xác thực reactive và vòng đời token
+## 8. Reactive authentication sessions and token lifecycles
 
-Một client reactive cần **nguồn token không chặn**. Interface `VaultTokenSupplier` có hợp đồng:
+A reactive client requires a **non-blocking token source**. The `VaultTokenSupplier` interface has the contract:
 
 ```java
 Mono<VaultToken> getVaultToken();
 ```
 
-`ReactiveSessionManager` mở rộng hợp đồng này để cung cấp token phiên, còn `ReactiveLifecycleAwareSessionManager` quản lý việc giữ token và một phần vòng đời khi cấu hình phù hợp. Hai mục tiêu không thể thiếu:
+`ReactiveSessionManager` extends this contract to supply session tokens, while `ReactiveLifecycleAwareSessionManager` manages token retention and parts of the lifecycle when configured appropriately. Two essential goals apply:
 
-- **Không login mỗi request:** reuse token còn hợp lệ, tránh tăng tải auth backend và cấp nhiều token không cần thiết.
-- **Xử lý TTL và renewal:** token có thể hết hạn, bị revoke, không renewable hoặc cần re-login bằng chứng cứ workload mới/còn hợp lệ.
+- **No per-request logins:** reuse still-valid tokens to avoid overloading the auth backend and minting unnecessary tokens.
+- **Handle TTLs and renewal:** tokens may expire, be revoked, be non-renewable, or require re-login with fresh/valid workload credentials.
 
 ```mermaid
 sequenceDiagram
@@ -402,40 +402,40 @@ sequenceDiagram
     participant Vault as Vault auth + engine
     App->>Ops: subscribe read(...)
     Ops->>Session: getVaultToken()
-    alt Chưa có token khả dụng
-        Session->>Auth: chuỗi login reactive
+    alt No usable token yet
+        Session->>Auth: reactive login chain
         Auth->>Vault: Auth request (Kubernetes/AppRole...)
         Vault-->>Auth: LoginToken
         Auth-->>Session: token + TTL
     end
     Session-->>Ops: VaultToken
     Ops->>Vault: KV/Transit request + X-Vault-Token
-    Vault-->>Ops: dữ liệu hoặc lỗi
+    Vault-->>Ops: data or error
     Ops-->>App: Mono result
 ```
 
-**Kubernetes auth:** service account JWT là bằng chứng login, **không** phải Vault token gắn vào request KV. JWT có vòng đời riêng và phải được đọc/đổi mới hợp lệ khi cần đăng nhập lại.
+**Kubernetes auth:** the service account JWT is login proof, **not** the Vault token attached to KV requests. The JWT has its own lifecycle and must be re-read/refreshed properly when re-logging in.
 
-**AppRole:** role ID/secret ID dùng ở bước login; secret ID có thể hết TTL hoặc số lần sử dụng. Một manager có thể renew Vault token nhưng không tự tạo secret ID mới khi chứng cứ bootstrap hết hiệu lực.
+**AppRole:** role ID and secret ID are used during login; secret IDs may have TTL or use-count limits. A manager can renew Vault tokens, yet cannot mint a new secret ID once bootstrap credentials are exhausted.
 
-**Token tĩnh:** `VaultTokenSupplier` trả cùng một `VaultToken` không tự bảo đảm renew/re-login. Nếu token hết hạn hoặc bị revoke, pipeline sẽ gặp lỗi truy cập trừ khi có cơ chế cấp lại hợp lệ.
+**Static token:** a `VaultTokenSupplier` returning the same static `VaultToken` provides no automatic renewal or re-login. Once expired or revoked, pipelines fail with access errors unless a valid replacement mechanism exists.
 
-### Token lease khác secret lease
+### Token leases differ from secret leases
 
-| Tài nguyên | Ví dụ TTL | Ai cần theo dõi? |
+| Resource | Example TTL | Who must track it? |
 |---|---|---|
-| Vault token | 30 phút | `ReactiveSessionManager` và chiến lược auth |
-| Database credentials từ `database/creds/reporting` | 15 phút | Consumer credentials + cơ chế lease/rotation |
-| PKI certificate | 1 giờ | Thành phần TLS/certificate lifecycle |
-| KV v2 secret | Phiên bản secret, không có TTL mặc định như token | Logic cập nhật/version và policy |
+| Vault token | 30 minutes | `ReactiveSessionManager` and auth strategy |
+| Database credentials from `database/creds/reporting` | 15 minutes | Credential consumer + lease/rotation mechanism |
+| PKI certificate | 1 hour | TLS/certificate lifecycle component |
+| KV v2 secret | Secret versions; no token-style default TTL | Update/versioning logic and read policy |
 
-Gia hạn Vault token **không tự gia hạn** dynamic credentials, và certificate PKI không tự được cấp lại khi token được renew. Nếu một cơ chế quản lý lease thực tế cung cấp API imperative, không gọi trực tiếp logic blocking của nó trên event loop; thiết kế adapter phù hợp và kiểm thử vòng đời credentials tại nơi sử dụng.
+Renewing a Vault token **does not automatically renew** dynamic credential leases, and PKI certificates do not automatically re-issue when a token renews. If a lease-management utility only exposes an imperative API, never invoke its blocking logic on the event loop; build an appropriate adapter and test credential rotation where consumed.
 
-## 9. Backpressure, concurrency và rủi ro của block()
+## 9. Backpressure, concurrency, and the risks of block()
 
-**Backpressure** cho phép downstream điều tiết nhu cầu phần tử từ upstream trong chuỗi reactive, nhưng điều đó không có nghĩa Vault tự giới hạn số **HTTP request** theo policy hoặc tốc độ phản hồi của database. Khi nguồn là hàng nghìn ID cần đọc Vault, ứng dụng phải giới hạn concurrency chủ động.
+**Backpressure** lets downstream regulate element demand from upstream in a reactive stream, yet it does not automatically cap **HTTP requests** according to Vault policy or backend database latency. When processing thousands of IDs requiring Vault reads, the application must explicitly bound concurrency.
 
-Ví dụ thực hiện tối đa 8 lời gọi Vault đang được subscribe trong một nhóm xử lý:
+Example limiting concurrent subscribed Vault reads to at most 8:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -449,25 +449,25 @@ public Flux<VaultResponse> loadConfigs(
 
     return paths.flatMap(
         vault::read,
-        8 // Giới hạn số publisher read đang chạy đồng thời
+        8 // Limit concurrently executing read publishers
     );
 }
 ```
 
-`flatMap(..., 8)` cho phép kết quả không theo thứ tự input. Nếu cần giữ thứ tự hoặc giới hạn chặt hơn, cân nhắc `concatMap`, `flatMapSequential` và chính sách pool/tốc độ gọi Vault. Một giới hạn ở Reactor **không thay thế** pool HTTP client, rate limiting, retry budget hoặc khả năng xử lý của Vault.
+`flatMap(..., 8)` may emit results out of input order. When ordering or stricter throttling is required, consider `concatMap`, `flatMapSequential`, and HTTP pool/rate policies. A Reactor concurrency cap **does not replace** HTTP client pooling, rate limiting, retry budgets, or Vault capacity planning.
 
-### Những hành vi làm mất tính không chặn
+### Patterns that break non-blocking execution
 
-| Cách viết | Hệ quả | Hướng xử lý |
+| Anti-pattern | Consequence | Fix |
 |---|---|---|
-| `vault.read(path).block()` trong handler WebFlux | Chặn luồng đang gọi, có thể gây cạn event loop | Trả `Mono` và để runtime subscribe |
-| `Thread.sleep(...)` trong `map`/`flatMap` | Giữ luồng xử lý không cần thiết | Dùng toán tử async/timer hoặc bỏ thao tác chặn |
-| Gọi JDBC hoặc SDK blocking trực tiếp trong pipeline | Pipeline thành hỗn hợp blocking | Dùng client reactive hoặc cô lập lời gọi blocking |
-| Gọi `subscribe()` thủ công trong service | Mất quyền kiểm soát lỗi, thời gian sống và cancellation | Trả publisher cho caller |
-| `collectList()` trên nguồn dữ liệu không giới hạn | Tăng bộ nhớ | Giới hạn dữ liệu hoặc xử lý tuần tự/streaming phù hợp |
-| `cache()` bừa bãi với publisher chứa secrets | Giữ secret trong bộ nhớ lâu ngoài dự kiến | Thiết kế TTL và xóa/rotation rõ ràng |
+| `vault.read(path).block()` inside a WebFlux handler | Blocks the calling thread; risks starving the event loop | Return the `Mono` and let the runtime subscribe |
+| `Thread.sleep(...)` inside `map`/`flatMap` | Ties up processing threads unnecessarily | Use async/timer operators or remove blocking wait |
+| Direct JDBC or blocking SDK calls inside pipeline | Turns pipeline into mixed blocking execution | Use reactive clients or isolate blocking calls |
+| Manual `subscribe()` inside services | Loses error propagation, lifecycle, and cancellation control | Return the publisher to the caller |
+| `collectList()` on unbounded streams | Unbounded memory growth | Bound streams or process incrementally/streaming |
+| Indiscriminate `cache()` on secret publishers | Retains secrets in memory longer than intended | Enforce explicit TTL and eviction/rotation |
 
-Nếu bắt buộc gọi một thư viện chỉ có API blocking, có thể cô lập ở nơi chuyển tiếp:
+If you must invoke a blocking-only library, isolate it at the boundary:
 
 ```java
 Mono<VaultResponse> bridged = Mono.fromCallable(
@@ -475,11 +475,11 @@ Mono<VaultResponse> bridged = Mono.fromCallable(
     .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
 ```
 
-Đây chỉ là **cầu nối** để tránh khóa event loop, không biến API blocking thành non-blocking thực sự: mỗi request vẫn chiếm tài nguyên luồng khi chờ I/O. Nếu ứng dụng có đường đi reactive hoàn chỉnh, hãy ưu tiên `ReactiveVaultOperations` cùng HTTP connector bất đồng bộ.
+This is strictly a **bridge** to avoid stalling the event loop—it does not make a blocking API truly non-blocking: each request still occupies a thread while waiting on I/O. Whenever an application has a reactive end-to-end path, prefer `ReactiveVaultOperations` with an asynchronous HTTP connector.
 
-## 10. Timeout, retry và xử lý lỗi theo tín hiệu
+## 10. Timeouts, retries, and signal-based error handling
 
-Các toán tử của Reactor giúp mô tả cách phản ứng khi Vault không sẵn sàng. Ví dụ một read có hạn thời gian:
+Reactor operators express how pipelines respond when Vault is unavailable. Example bounded read:
 
 ```java
 import java.time.Duration;
@@ -491,55 +491,55 @@ Mono<VaultResponse> result = reactiveVaultOperations
     .timeout(Duration.ofSeconds(2));
 ```
 
-`timeout` đặt một giới hạn cho publisher đang được subscribe. Nó **không** thay thế connect/read timeout ở `ClientHttpConnector`; cần cấu hình cả hai nếu bài toán yêu cầu kiểm soát connection pool, DNS/TLS và tổng deadline request.
+`timeout` caps the subscribed publisher duration. It **does not** replace connect/read timeouts on `ClientHttpConnector`; configure both when controlling connection pools, DNS/TLS handshakes, and overall request deadlines.
 
-### Phân loại ba kết quả quan trọng
+### Classifying three critical outcomes
 
-| Tình huống | Tín hiệu Reactor có thể thấy | Quyết định |
+| Situation | Reactor signal | Decision |
 |---|---|---|
-| Secret không có theo hợp đồng KV | `Mono.empty()` | `switchIfEmpty(...)` nếu secret bắt buộc; hoặc trả empty có chủ đích |
-| Vault trả `403` / token không hợp lệ | `onError` | Kiểm tra role, token lifecycle, policy/mount/path; không coi là missing |
-| Network/TLS/`5xx`/timeout | `onError` | Phân loại tạm thời hay cấu hình; áp timeout và retry giới hạn |
+| Secret absent per KV contract | `Mono.empty()` | `switchIfEmpty(...)` if mandatory; or return empty intentionally |
+| Vault returns `403` / invalid token | `onError` | Check role, token lifecycle, policy/mount/path; never treat as missing |
+| Network/TLS/`5xx`/timeout | `onError` | Classify transient vs. config; apply bounded timeouts and retries |
 
-Tránh:
+Avoid:
 
 ```java
 return repository.find()
-    .onErrorResume(error -> Mono.empty()); // Sai nếu lỗi 403/TLS/timeout
+    .onErrorResume(error -> Mono.empty()); // Wrong for 403/TLS/timeout
 ```
 
-Việc này làm lỗi truy cập bị diễn giải thành “secret không tồn tại”. Thay vào đó, chỉ xử lý lỗi đã phân loại và ghi nhận nguyên nhân an toàn. `doOnError(...)` thích hợp để đo metric/log metadata nhưng không nên ghi payload hay token.
+That converts access or infrastructure failures into “secret missing”. Instead, handle only classified errors and record safe root-cause signals. `doOnError(...)` works well for metrics and metadata logging, provided payloads and tokens are excluded.
 
-### Retry không áp dụng đồng loạt
+### Retries are not one-size-fits-all
 
-| Thao tác | Quyết định retry |
+| Operation | Retry decision |
 |---|---|
-| Đọc KV/metadata | Có thể retry ngắn khi lỗi tạm thời, với backoff/jitter và deadline |
-| Ghi KV v2 | Cần xét CAS/idempotency vì request có thể đã ghi trước timeout |
-| Transit encrypt/decrypt | Xét tính chất thao tác, tải Vault và bảo vệ plaintext |
-| PKI issue | Có thể đã cấp certificate nhưng response bị mất; retry có thể tạo thêm |
-| Tạo token/dynamic credentials | Có thể phát hành thêm token/lease; cần cơ chế theo dõi rõ |
+| KV/metadata read | Brief retry on transient errors with backoff/jitter and deadline |
+| KV v2 write | Evaluate CAS/idempotency because the request may have written before timeout |
+| Transit encrypt/decrypt | Weigh operation semantics, Vault load, and plaintext protection |
+| PKI issue | Certificate may already be issued while response was lost; retry can mint duplicates |
+| Token/dynamic credential creation | May mint extra tokens/leases; requires clear resource tracking |
 
-Một retry pipeline phải **lọc lỗi cụ thể**, không retry `403`, credential bootstrap sai hoặc TLS truststore sai. Cancellation/timeout phía client cũng không bảo đảm Vault server hủy một thao tác đã nhận. Không đưa password, JWT, ciphertext nhạy cảm, PKI private key hay `X-Vault-Token` vào exception message.
+A retry pipeline must **filter specific exceptions**—never retry `403`, invalid bootstrap credentials, or broken TLS truststores. Client-side cancellation or timeout also does not guarantee the Vault server aborts an already-received operation. Never include passwords, JWTs, sensitive ciphertexts, PKI private keys, or `X-Vault-Token` in exception messages.
 
-## 11. Quan sát và vận hành reactive client
+## 11. Observing and operating a reactive client
 
-Môi trường production cần quan sát đồng thời **kết quả Vault** và **sức khỏe reactive runtime**:
+Production needs visibility into both **Vault outcomes** and **reactive runtime health**:
 
-- **Vault operations:** latency p50/p95/p99, HTTP 4xx/5xx, timeout, số request/s, loại operation KV/Transit/PKI.
-- **Phiên xác thực:** lượt login/re-login, token renewal success/failure và số token đã được cấp; không dùng token làm label.
-- **Reactor/HTTP:** số kết nối đang mở, pool saturation, pending acquisition, pending subscription, concurrency và request bị cancellation.
-- **Ứng dụng:** số request user bị chậm vì Vault, thread pool/event loop, backpressure, số lần retry và tổng retry budget.
+- **Vault operations:** p50/p95/p99 latency, HTTP 4xx/5xx rates, timeouts, requests/sec, and operation type (KV/Transit/PKI).
+- **Authentication sessions:** login/re-login counts, token renewal successes/failures, and issued token counts; never use tokens as labels.
+- **Reactor/HTTP:** open connections, pool saturation, pending acquisitions, pending subscriptions, concurrency, and cancelled requests.
+- **Application:** user requests slowed by Vault, thread pools/event loops, backpressure, retry counts, and total retry budget.
 
-Luôn che payload và header nhạy cảm trong tracing/logging. Nếu cần correlate, dùng request ID/correlation ID an toàn; không đưa đường dẫn secret chứa định danh nhạy cảm hoặc giá trị token vào tag có cardinality lớn. Cần kiểm tra TLS certificate, hostname và truststore của connector mà `WebClient` sử dụng.
+Always scrub sensitive payloads and headers in tracing/logging. Correlate with safe request/correlation IDs; avoid placing secret paths containing sensitive identifiers or token values in high-cardinality tags. Verify TLS certificates, hostnames, and truststores on the connector used by `WebClient`.
 
-Với Vault HA sau load balancer, mô hình reactive vẫn phải xử lý timeout và chuyển node có kiểm soát. Không suy đoán `ReactiveVaultEndpointProvider` tự health-check hay retry; đó là hợp đồng **cung cấp endpoint**, không phải cơ chế resilience hoàn chỉnh.
+With HA Vault behind a load balancer, the reactive model still requires controlled timeouts and node failover handling. Never assume `ReactiveVaultEndpointProvider` performs health checks or retries; it is an **endpoint-supplying contract**, not a complete resiliency framework.
 
-## 12. Kiểm thử bằng StepVerifier và Vault test
+## 12. Testing with StepVerifier and test Vault
 
-### 12.1. Unit test publisher
+### 12.1. Unit testing publishers
 
-`StepVerifier` thuộc `reactor-test`, cho phép kiểm tra thứ tự tín hiệu `onNext`, `onComplete` và `onError` mà không phải gọi `block()` trong mã production. Ví dụ với một publisher bất kỳ:
+`StepVerifier` from `reactor-test` verifies `onNext`, `onComplete`, and `onError` signal sequences without calling `block()` in production code. Example with arbitrary publishers:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -566,40 +566,40 @@ class ReactiveResultTest {
 }
 ```
 
-Test này kiểm tra **hợp đồng tín hiệu Reactor**, chưa kiểm tra endpoint Vault. Khi unit test repository, giả lập `ReactiveVaultKeyValueOperations.get(...)` trả response hợp lệ, `Mono.empty()` hoặc `Mono.error(...)`; xác nhận adapter chuyển đúng trạng thái và không nuốt lỗi.
+This test checks the **Reactor signal contract**, not a live Vault endpoint. When unit testing a repository, stub `ReactiveVaultKeyValueOperations.get(...)` to emit valid responses, `Mono.empty()`, or `Mono.error(...)`, confirming the adapter preserves states and never swallows errors.
 
-### 12.2. Kiểm thử tích hợp với Vault dev/test
+### 12.2. Integration testing with dev/test Vault
 
-Chuẩn bị một Vault cô lập và quyền tối thiểu. Các trường hợp cần thực hiện:
+Set up an isolated Vault instance with least-privilege policies. Scenarios to cover:
 
-1. **KV v2 tồn tại:** `opsForKeyValue("secret", KV_2).get("payments/db")` phát dữ liệu đúng schema rồi hoàn thành.
-2. **KV v2 không tồn tại:** pipeline hoàn thành rỗng; test `switchIfEmpty` trong repository.
-3. **Thiếu quyền:** token đăng nhập được nhưng không có `read` ở `secret/data/payments/db` thì publisher phát lỗi, không phải empty.
-4. **Transit:** encrypt/decrypt bằng test key; thử token chỉ có quyền encrypt và xác nhận decrypt bị từ chối.
-5. **Token TTL:** token ngắn hạn được renew/re-login bằng session manager phù hợp, tách khỏi TTL của credentials động.
-6. **PKI:** gọi role test qua callback có xác thực, kiểm tra certificate và thời hạn; tuyệt đối không lưu private key thật vào test report.
-7. **Sự cố mạng:** mô phỏng timeout, TLS CA không tin cậy, Vault tạm unavailable; đo thời gian và xác nhận không block event loop.
-8. **Concurrency:** gửi nhiều request với `flatMap` có giới hạn, quan sát connection pool và không tạo bão login/retry.
-9. **Cancellation:** ngắt subscription giữa chừng; đảm bảo resource client được giải phóng nhưng không suy luận request đã bị Vault hủy.
-10. **Bảo vệ thông tin:** kiểm tra log/tracing/test output không chứa `X-Vault-Token`, credential KV, plaintext Transit hoặc key PKI.
+1. **Existing KV v2:** `opsForKeyValue("secret", KV_2).get("payments/db")` emits schema-valid data and completes.
+2. **Missing KV v2:** pipeline completes empty; test `switchIfEmpty` in the repository.
+3. **Insufficient permissions:** token logs in, yet lacks `read` on `secret/data/payments/db`, emitting an error rather than empty.
+4. **Transit:** encrypt/decrypt with a test key; test an encrypt-only token to confirm decryption is denied.
+5. **Token TTL:** short-lived token renews or re-logs in via the configured session manager, independent of dynamic credential TTLs.
+6. **PKI:** invoke a test role through an authenticated callback, inspect the certificate and validity, and never save real private keys into test reports.
+7. **Network failures:** simulate timeouts, untrusted TLS CA, and temporary Vault unavailability; measure timing and confirm the event loop is never blocked.
+8. **Concurrency:** dispatch multiple requests via bounded `flatMap`, observe connection pooling, and confirm no login/retry storms occur.
+9. **Cancellation:** cancel a subscription mid-flight; verify client resources release without assuming Vault aborted the server-side call.
+10. **Information protection:** verify logs, traces, and test output never contain `X-Vault-Token`, KV credentials, Transit plaintext, or PKI keys.
 
-Không nên dùng root token mặc định khi kiểm thử chính sách, vì test `403` sẽ không phản ánh giới hạn của workload thực tế. Mỗi kịch bản dùng role/policy riêng, dữ liệu giả và cleanup rõ ràng.
+Avoid defaulting to a root token when testing authorization, as `403` scenarios will fail to reflect real workload constraints. Use scenario-specific roles/policies, dummy data, and explicit cleanup.
 
-## 13. Bài thực hành: chuyển payments-api sang WebFlux
+## 13. Practice exercise: migrating payments-api to WebFlux
 
-**Bối cảnh:** `payments-api` chạy Spring WebFlux trên Kubernetes. Vault HA tại `https://vault.service.internal:8200` có KV v2 ở mount `secret`, key Transit `payments-fields`, và PKI role `payments-service`. Workload dùng Kubernetes authentication và token có TTL.
+**Scenario:** `payments-api` runs Spring WebFlux on Kubernetes. HA Vault at `https://vault.service.internal:8200` has KV v2 mounted at `secret`, a Transit key `payments-fields`, and a PKI role `payments-service`. The workload uses Kubernetes authentication with TTL-bound tokens.
 
-### Nhiệm vụ
+### Tasks
 
-1. Cấu hình `ReactiveVaultTemplate` qua `AbstractReactiveVaultConfiguration` hoặc bean tương ứng, dùng HTTPS/TLS trust đúng và `ReactiveSessionManager` phù hợp.
-2. Tạo `PaymentsConfigRepository` trả `Mono<DbConfig>` từ `opsForKeyValue("secret", KV_2)`. Khi không có secret, quyết định hợp đồng `Mono.empty()` hay lỗi cấu hình bắt buộc.
-3. Tạo `PaymentsFieldCipher` dùng `opsForTransit()`. Chỉ cấp policy `update` trên `transit/encrypt/payments-fields` nếu service chỉ mã hóa.
-4. Trong handler WebFlux, **trả publisher** cho runtime; không gọi `block()` hoặc `subscribe()` thủ công.
-5. Nếu có danh sách lớn cần xử lý, giới hạn concurrency bằng `flatMap(..., concurrency)`; đo số connection đồng thời.
-6. Cấu hình timeout và retry có giới hạn cho KV read; không retry mù PKI issue hoặc dynamic credentials.
-7. Test khi Vault trả `403`, khi path không có dữ liệu, khi token hết hạn và khi TLS/timeout thất bại.
+1. Configure `ReactiveVaultTemplate` via `AbstractReactiveVaultConfiguration` or equivalent beans, using proper HTTPS/TLS trust and an appropriate `ReactiveSessionManager`.
+2. Create `PaymentsConfigRepository` returning `Mono<DbConfig>` from `opsForKeyValue("secret", KV_2)`. Decide explicitly between `Mono.empty()` and a required-config error when absent.
+3. Create `PaymentsFieldCipher` using `opsForTransit()`. Grant only `update` on `transit/encrypt/payments-fields` if the service only encrypts.
+4. Inside WebFlux handlers, **return publishers** to the runtime; never call `block()` or manual `subscribe()`.
+5. When processing large lists, bound concurrency via `flatMap(..., concurrency)` and measure concurrent connections.
+6. Configure timeouts and bounded retries for KV reads; never retry PKI issuance or dynamic credentials blindly.
+7. Test `403` from Vault, missing paths, expired tokens, and TLS/timeout failures.
 
-Ví dụ controller WebFlux trả publisher:
+Example WebFlux controller returning a publisher:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -623,21 +623,21 @@ public class PaymentsConfigController {
 }
 ```
 
-Endpoint minh họa chỉ trả **boolean**, không xuất secret ra HTTP response. Trong production phải bảo vệ endpoint bằng cơ chế authorization phù hợp, và nếu `payments/db` là cấu hình bắt buộc thì nên trả trạng thái health/unavailable theo quy định vận hành thay vì diễn giải mọi lỗi là `false`.
+This illustrative endpoint returns only a **boolean**, exposing no secret in the HTTP response. Production deployments must protect this endpoint with proper authorization, and if `payments/db` is mandatory configuration, return operational health/unavailable status rather than collapsing every error into `false`.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao tạo `Mono<VaultResponse>` chưa đồng nghĩa HTTP request đã hoàn tất?
-2. Điều gì khác nhau giữa `Mono.empty()` và `Mono.error(...)` khi Vault thiếu secret hoặc từ chối token?
-3. Vì sao gọi `block()` bên trong handler WebFlux làm mất lợi ích non-blocking?
-4. `ReactiveVaultOperations` 4.1 có `opsForPki()` không? Nếu không, gọi endpoint PKI bằng cách nào?
-5. Vì sao `ReactiveLifecycleAwareSessionManager` không tự gia hạn lease của dynamic database credentials?
-6. `flatMap(..., 8)` có bảo đảm kết quả được phát đúng thứ tự input không?
-7. Timeout/cancellation sau khi gửi yêu cầu cấp chứng chỉ có chứng minh Vault chưa cấp certificate không?
+1. Why does creating a `Mono<VaultResponse>` not mean an HTTP request has completed?
+2. What distinguishes `Mono.empty()` from `Mono.error(...)` when Vault lacks a secret vs. rejects a token?
+3. Why does calling `block()` inside a WebFlux handler defeat non-blocking benefits?
+4. Does `ReactiveVaultOperations` 4.1 provide `opsForPki()`? If not, how do you call PKI endpoints?
+5. Why does `ReactiveLifecycleAwareSessionManager` not automatically renew dynamic database credential leases?
+6. Does `flatMap(..., 8)` guarantee results are emitted in input order?
+7. Does a timeout or cancellation after sending a certificate issuance request prove Vault did not issue the certificate?
 
-**Ghi nhớ:** `ReactiveVaultOperations` là hợp đồng thao tác Vault **không chặn**, `ReactiveVaultTemplate` hiện thực hợp đồng bằng `Mono`/`Flux` và các thành phần HTTP reactive. `VaultTokenSupplier` và `ReactiveSessionManager` quản lý nguồn token cho request, còn Vault server tiếp tục áp policy và TTL. Một thiết kế tốt phải giữ pipeline không chặn từ đầu đến cuối, kiểm soát concurrency, tách missing data khỏi lỗi truy cập và quản lý riêng vòng đời token, dynamic lease và certificate.
+**Key takeaway:** `ReactiveVaultOperations` is the **non-blocking** Vault operations contract, implemented by `ReactiveVaultTemplate` using `Mono`/`Flux` and reactive HTTP components. `VaultTokenSupplier` and `ReactiveSessionManager` manage token supply for requests, while the Vault server continues enforcing policies and TTLs. A sound design keeps pipelines non-blocking end-to-end, bounds concurrency, separates missing data from access errors, and manages token, dynamic lease, and certificate lifecycles independently.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Vault — Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html).
 - [Spring Vault API — ReactiveVaultOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultOperations.html).

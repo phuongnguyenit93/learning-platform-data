@@ -1,69 +1,69 @@
-# Khởi chạy flow và kiểm tra state đầu tiên trong Spring Web Flow
+# Starting a Flow and Verifying the Initial State in Spring Web Flow
 
-Một flow đặt hàng có thể gồm các bước nhập thông tin, xem lại và xác nhận. Trước khi kiểm thử event `next` hay `confirm`, cần biết flow có **khởi chạy đúng hay không**: input ban đầu có được nhận, action `on-start` có chạy, service phụ thuộc có được gọi, và execution có dừng tại đúng state đầu tiên để chờ người dùng không.
+An order flow might include entering details, reviewing, and confirming. Before testing events like `next` or `confirm`, you need to know whether the flow **starts properly**: whether initial inputs are received, `on-start` actions execute, dependent services are called, and the execution pauses at the right initial state to wait for the user.
 
-Spring Web Flow cung cấp bộ test support cho việc kiểm thử trực tiếp **flow execution** mà không cần dựng toàn bộ Servlet container hoặc mở browser. Với flow XML, lớp `AbstractXmlFlowExecutionTests` giúp nạp flow definition, đăng ký service giả, khởi chạy execution bằng input và `MockExternalContext`, rồi kiểm tra state hiện tại và dữ liệu trong scope.
+Spring Web Flow provides test support for testing **flow execution** directly without standing up an entire Servlet container or opening a browser. For XML flows, `AbstractXmlFlowExecutionTests` lets you load the flow definition, register fake services, start an execution with inputs and `MockExternalContext`, and assert the current state and scope data.
 
-Bài học thuộc chương **Kiểm thử flow** của module `SPRING_WEB_FLOW`. Nội dung tập trung vào **khởi chạy flow và kiểm tra state đầu tiên**; đồng thời phân biệt kiểm thử flow engine với kiểm thử tích hợp HTTP/Spring MVC để biết chính xác mỗi loại test chứng minh điều gì.
+This lesson belongs to the **Flow Testing** chapter of the `SPRING_WEB_FLOW` module. Its content focuses on **starting a flow and verifying the initial state**, while distinguishing flow-engine testing from HTTP/Spring MVC integration testing so you know precisely what each test type proves.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích điều cần xác minh trong lần khởi chạy đầu tiên của flow.
-- Dùng `AbstractXmlFlowExecutionTests` để kiểm thử flow định nghĩa bằng XML.
-- Chỉ định flow resource bằng `FlowDefinitionResourceFactory`.
-- Cấp input ban đầu cho `startFlow(input, context)`.
-- Dùng `MockExternalContext` để cung cấp principal, locale và dữ liệu môi trường test.
-- Đăng ký stub/mock service bằng `configureFlowBuilderContext`.
-- Kiểm tra execution đang active, state hiện tại và thuộc tính được tạo trong `on-start`.
-- Kiểm thử input bắt buộc, state khởi đầu không mong đợi và lỗi khởi tạo.
-- Phân biệt flow execution test với MVC integration test và browser end-to-end test.
+- Explain what needs to be verified during a flow's initial startup.
+- Use `AbstractXmlFlowExecutionTests` to test XML-defined flows.
+- Specify flow resources via `FlowDefinitionResourceFactory`.
+- Supply initial inputs to `startFlow(input, context)`.
+- Use `MockExternalContext` to supply principals, locales, and test environment data.
+- Register stub/mock services via `configureFlowBuilderContext`.
+- Verify an active execution, the current state, and attributes created in `on-start`.
+- Test required inputs, unexpected starting states, and startup errors.
+- Distinguish flow execution tests from MVC integration tests and browser end-to-end tests.
 
-## 1. Vì sao cần kiểm tra ngay lúc khởi chạy?
+## 1. Why Test Right at Startup?
 
-Flow có thể thất bại trước khi người dùng nhìn thấy màn hình đầu tiên. Một số nguyên nhân thường gặp:
+A flow can fail before the user ever sees the first screen. Common causes include:
 
-- Flow input bị thiếu, sai tên hoặc không chuyển đổi được kiểu.
-- Flow definition không được nạp hoặc cấu hình state ban đầu không đúng.
-- Bean mà `on-start` gọi chưa được đăng ký trong test context.
-- Action khởi tạo trả dữ liệu sai hoặc ném exception.
-- Flow đi vào một state khác dự kiến do state đầu tiên là action/decision state và tự chuyển tiếp.
-- Flow kết thúc ngay trong lúc khởi chạy thay vì dừng ở view-state cần hiển thị.
+- A flow input is missing, misnamed, or cannot be type-converted.
+- The flow definition fails to load or the initial state is misconfigured.
+- A bean invoked by `on-start` is not registered in the test context.
+- An initialization action returns invalid data or throws an exception.
+- The flow lands in an unexpected state because the first state is an action/decision state that auto-transitions.
+- The flow terminates immediately on startup instead of pausing at the expected view-state.
 
-Một test startup tốt trả lời ít nhất bốn câu hỏi:
+A solid startup test answers at least four questions:
 
-1. **Flow có khởi chạy thành công không?**
-2. **Execution có còn active không?**
-3. **Execution đang dừng ở state nào?**
-4. **Input và dữ liệu khởi tạo có nằm đúng scope, đúng kiểu không?**
+1. **Does the flow start successfully?**
+2. **Is the execution still active?**
+3. **Which state is the execution paused in?**
+4. **Are inputs and initialized data in the right scope with the right types?**
 
-Ví dụ, nếu flow đăng ký cần `applicationId` để tạo bản nháp, chỉ kiểm tra `assertCurrentStateEquals("enterDetails")` chưa đủ. Test cũng nên xác nhận `applicationId` đã được đưa vào flow và service tạo bản nháp đã được gọi đúng.
+For example, if a registration flow requires `applicationId` to create a draft, asserting `assertCurrentStateEquals("enterDetails")` alone is not enough. The test should also verify `applicationId` was passed into the flow and the draft-creation service was called properly.
 
-## 2. Phân biệt flow definition, flow execution và state đầu tiên
+## 2. Distinguishing Flow Definition, Flow Execution, and Initial State
 
-Trước khi viết test, cần phân biệt ba đối tượng:
+Before writing tests, distinguish three concepts:
 
-| Khái niệm | Ý nghĩa | Trong kiểm thử startup |
+| Concept | Meaning | In startup testing |
 | --- | --- | --- |
-| **Flow definition** | Bản thiết kế gồm state, transition, action, input/output | Được nạp từ XML resource |
-| **FlowExecution** | Một lượt chạy cụ thể của flow definition | Được tạo khi gọi `startFlow` |
-| **Current state** | State đang hoạt động trong execution | Được kiểm tra bằng `assertCurrentStateEquals` |
+| **Flow definition** | Blueprint containing states, transitions, actions, inputs/outputs | Loaded from the XML resource |
+| **FlowExecution** | A specific run of a flow definition | Created when calling `startFlow` |
+| **Current state** | Active state within an execution | Verified with `assertCurrentStateEquals` |
 
-Một flow definition có thể được khởi chạy nhiều lần. Mỗi lần test gọi `startFlow` là một lượt execution mới theo test harness. Assertion state kiểm tra **state hiện tại của lượt chạy**, không kiểm tra tên file hoặc thứ tự dòng XML.
+A flow definition can be started many times. Each `startFlow` call in a test creates a new execution run via the test harness. State assertions check the **run's current state**, not filenames or XML line order.
 
-### State đầu tiên trong XML và state đầu tiên execution dừng lại
+### First State in XML vs. First State Where Execution Pauses
 
-State được khai báo đầu tiên trong flow là điểm bắt đầu của flow. Tuy nhiên, không phải lúc nào execution cũng dừng ngay tại phần tử đầu tiên đó:
+The first state declared in the flow is the flow's entry point. However, execution does not always pause at that very first element:
 
-- Nếu state đầu tiên là `view-state`, execution thường dừng ở đó để chờ event và render view.
-- Nếu state đầu tiên là `action-state`, action có thể chạy rồi transition sang state tiếp theo ngay trong cùng lần khởi chạy.
-- Nếu state đầu tiên là `decision-state`, điều kiện có thể chọn nhánh và flow tiếp tục đến state khác.
-- Nếu đường đi ban đầu đến `end-state`, execution có thể kết thúc ngay.
+- If the first state is a `view-state`, execution typically pauses there to wait for events and render the view.
+- If the first state is an `action-state`, the action can run and transition to the next state within the same startup turn.
+- If the first state is a `decision-state`, the condition picks a branch and execution continues to another state.
+- If the initial path reaches an `end-state`, execution may terminate immediately.
 
-Vì vậy, bài kiểm thử nên xác nhận **state đầu tiên mà execution thực sự dừng tại đó sau khi xử lý startup**, thường là view-state đầu tiên chờ tương tác.
+Therefore, tests should verify the **first state where execution actually pauses after startup processing**, typically the first interactive view-state.
 
-## 3. Flow XML dùng trong ví dụ
+## 3. Sample Flow XML Used in Examples
 
-Giả sử flow `registration` nhận input `applicationId`, tạo bản nháp khi bắt đầu và hiển thị màn hình `enterDetails`:
+Suppose the `registration` flow takes `applicationId` as input, creates a draft on start, and displays the `enterDetails` screen:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -92,21 +92,21 @@ Giả sử flow `registration` nhận input `applicationId`, tạo bản nháp k
 </flow>
 ```
 
-Các thành phần có ý nghĩa:
+Key elements:
 
-| Thành phần | Vai trò trong startup |
+| Element | Role at startup |
 | --- | --- |
-| `<input name="applicationId" ... />` | Khai báo input bắt buộc của flow và kiểu dữ liệu mong đợi |
-| `<on-start>` | Chạy action khởi tạo khi flow bắt đầu |
-| `registrationService.createDraft(applicationId)` | Gọi service để tạo bản nháp |
-| `result="flowScope.draft"` | Đưa kết quả khởi tạo vào flow scope |
-| `view-state id="enterDetails"` | State đầu tiên chờ người dùng nhập thông tin |
+| `<input name="applicationId" ... />` | Declares a required flow input and expected data type |
+| `<on-start>` | Runs initialization actions when the flow starts |
+| `registrationService.createDraft(applicationId)` | Calls the service to create a draft |
+| `result="flowScope.draft"` | Stores initialization output in flow scope |
+| `view-state id="enterDetails"` | First state waiting for user input |
 
-`registrationService` là bean của ứng dụng. Trong flow test, ta sẽ đăng ký một **stub** có hành vi xác định để test không phụ thuộc database hoặc dịch vụ bên ngoài.
+`registrationService` is an application bean. In flow tests, we register a **stub** with deterministic behavior so tests do not depend on databases or external services.
 
-## 4. Bộ test support của Spring Web Flow
+## 4. Spring Web Flow Test Support
 
-Với flow định nghĩa bằng XML, lớp thường dùng là:
+For XML-defined flows, the commonly used class is:
 
 ```java
 public class RegistrationFlowExecutionTests
@@ -114,38 +114,38 @@ public class RegistrationFlowExecutionTests
 }
 ```
 
-`AbstractXmlFlowExecutionTests` là test base dành cho flow execution test với XML flow definition. Nó kế thừa `AbstractExternalizedFlowExecutionTests` và cuối cùng là `AbstractFlowExecutionTests`.
+`AbstractXmlFlowExecutionTests` is the test base class for flow execution tests of XML flow definitions. It extends `AbstractExternalizedFlowExecutionTests` and ultimately `AbstractFlowExecutionTests`.
 
-Các khả năng quan trọng:
+Key capabilities:
 
-| API | Mục đích |
+| API | Purpose |
 | --- | --- |
-| `getResource(FlowDefinitionResourceFactory)` | Chỉ định XML flow cần kiểm thử |
-| `configureFlowBuilderContext(MockFlowBuilderContext)` | Đăng ký stub/mock service và các phụ thuộc cần cho flow builder |
-| `getModelResources(...)` | Khai báo flow model cha khi flow cần kế thừa definition |
-| `startFlow(input, context)` | Khởi chạy execution với input và external context |
-| `assertFlowExecutionActive()` | Xác nhận execution đã khởi chạy và chưa kết thúc |
-| `assertCurrentStateEquals(stateId)` | Xác nhận state hiện tại |
-| `getRequiredFlowAttribute(name)` | Lấy thuộc tính bắt buộc trong flow scope |
-| `getFlowScope()` | Truy cập flow scope để kiểm tra dữ liệu |
+| `getResource(FlowDefinitionResourceFactory)` | Specifies the XML flow under test |
+| `configureFlowBuilderContext(MockFlowBuilderContext)` | Registers stub/mock services and dependencies needed by the flow builder |
+| `getModelResources(...)` | Declares parent flow models when the flow inherits definitions |
+| `startFlow(input, context)` | Starts execution with input and external context |
+| `assertFlowExecutionActive()` | Verifies execution started and has not ended |
+| `assertCurrentStateEquals(stateId)` | Verifies the current state |
+| `getRequiredFlowAttribute(name)` | Retrieves a required attribute from flow scope |
+| `getFlowScope()` | Accesses flow scope to inspect data |
 
-### Flow test không cần browser
+### Flow Tests Without a Browser
 
-Test harness chạy flow engine với một external context giả. Bạn có thể kiểm tra việc khởi chạy, state, input, scope và hành vi action mà không phải deploy ứng dụng vào Servlet container.
+The test harness runs the flow engine with a simulated external context. You can test startup, states, inputs, scopes, and action behavior without deploying the application to a Servlet container.
 
-Điều này giúp test nhanh và tập trung vào logic điều phối. Nhưng test harness **không tự kiểm tra**:
+This keeps tests fast and focused on orchestration logic. However, the test harness **does not automatically test**:
 
-- URL mapping của `FlowHandlerMapping`.
-- `FlowHandlerAdapter` có nhận request HTTP đúng không.
-- Cookie, session thực, CSRF filter và authentication filter.
-- View resolver có tìm được JSP/Thymeleaf template không.
-- HTML có render đúng trong browser không.
+- URL mappings in `FlowHandlerMapping`.
+- Whether `FlowHandlerAdapter` receives HTTP requests properly.
+- Cookies, real sessions, CSRF filters, and authentication filters.
+- Whether view resolvers locate JSP/Thymeleaf templates.
+- Whether HTML renders properly in a browser.
 
-Những phần đó cần Spring MVC integration test hoặc end-to-end test riêng.
+Those concerns require separate Spring MVC integration tests or end-to-end tests.
 
-## 5. Chỉ định XML flow resource
+## 5. Specifying the XML Flow Resource
 
-`AbstractXmlFlowExecutionTests` yêu cầu xác định resource của flow cần test. Có thể dùng classpath resource:
+`AbstractXmlFlowExecutionTests` requires identifying the flow resource under test. You can use a classpath resource:
 
 ```java
 @Override
@@ -156,7 +156,7 @@ protected FlowDefinitionResource getResource(
 }
 ```
 
-Nếu file nằm trong `src/test/resources/flows/registration-flow.xml`, có thể tham chiếu theo classpath tương ứng:
+If the file lives in `src/test/resources/flows/registration-flow.xml`, reference it via the matching classpath location:
 
 ```java
 @Override
@@ -167,7 +167,7 @@ protected FlowDefinitionResource getResource(
 }
 ```
 
-Với flow nằm ngoài classpath, có thể dùng file resource:
+For flows outside the classpath, use a file resource:
 
 ```java
 @Override
@@ -178,11 +178,11 @@ protected FlowDefinitionResource getResource(
 }
 ```
 
-Chọn một cách phù hợp với cấu trúc build. Đường dẫn resource trong test phải trỏ tới **đúng flow definition** mà ứng dụng muốn kiểm thử; không dùng một bản XML test khác có state giống tên nhưng nội dung khác với production.
+Choose whichever fits your build layout. The resource path in the test must point to **the exact flow definition** the application intends to test; do not use a separate test XML copy that happens to share state names while differing from production.
 
-## 6. Đăng ký stub/mock cho service mà flow gọi
+## 6. Registering Stubs/Mocks for Services Called by the Flow
 
-Nếu `on-start` gọi bean bên ngoài như `registrationService`, test cần cung cấp bean đó trong flow builder context:
+If `on-start` calls an external bean like `registrationService`, the test must provide that bean in the flow builder context:
 
 ```java
 @Override
@@ -193,9 +193,9 @@ protected void configureFlowBuilderContext(
 }
 ```
 
-`MockFlowBuilderContext` là service locator dành cho môi trường test. Phương thức `registerBean(name, bean)` đăng ký stub/mock để biểu thức trong flow có thể tìm thấy bean theo tên.
+`MockFlowBuilderContext` acts as a service locator for the test environment. `registerBean(name, bean)` registers stubs/mocks so expressions in the flow can resolve beans by name.
 
-### Stub đơn giản
+### Simple Stub
 
 ```java
 public class StubRegistrationService {
@@ -219,13 +219,13 @@ public class StubRegistrationService {
 }
 ```
 
-`ApplicationDraft` là model minh họa do ứng dụng định nghĩa. Stub ghi lại input và số lần gọi để test có thể kiểm tra action `on-start` đã chạy với dữ liệu đúng.
+`ApplicationDraft` is an illustrative application-defined model. The stub records the input and call count so tests can verify `on-start` ran with the right data.
 
-Nên dùng stub có hành vi xác định khi chỉ cần kiểm tra flow orchestration. Nếu cần xác minh nhiều tương tác phức tạp, có thể dùng mock framework phù hợp với stack test của dự án. Không cần kết nối database thật chỉ để chứng minh flow đã gọi service khởi tạo.
+Prefer a deterministic stub when only testing flow orchestration. If you need to verify complex interactions, use a mocking framework compatible with your project's test stack. There is no need to connect to a real database just to prove the flow called an initialization service.
 
-## 7. Viết bài kiểm thử startup đầu tiên
+## 7. Writing the First Startup Test
 
-Kết hợp resource, stub và `MockExternalContext`:
+Combine the resource, stub, and `MockExternalContext`:
 
 ```java
 public class RegistrationFlowExecutionTests
@@ -270,36 +270,36 @@ public class RegistrationFlowExecutionTests
 }
 ```
 
-Ví dụ dùng các lớp test support của Spring Web Flow; các import và class domain như `ApplicationDraft` được lược bớt để tập trung vào flow test.
+This example uses Spring Web Flow's test support classes; imports and domain classes like `ApplicationDraft` are omitted to focus on the flow test.
 
-### Đọc từng bước của test
+### Reading the Test Step by Step
 
-1. `getResource` chỉ ra XML flow mà test sẽ nạp.
-2. `configureFlowBuilderContext` đăng ký bean `registrationService` cho biểu thức `on-start`.
-3. `LocalAttributeMap` tạo map input, ở đây truyền `applicationId = 42L`.
-4. `MockExternalContext` mô phỏng môi trường bên ngoài; `setCurrentUser` cung cấp principal cho flow nếu biểu thức hoặc logic cần `currentUser`.
-5. `startFlow(input, context)` tạo và khởi chạy execution.
-6. `assertFlowExecutionActive()` xác nhận execution chưa kết thúc.
-7. `assertCurrentStateEquals("enterDetails")` xác nhận execution dừng tại state đầu tiên chờ tương tác.
-8. Các assertion còn lại chứng minh input được nhận, `on-start` đã tạo draft và service nhận đúng ID.
+1. `getResource` points to the XML flow the test loads.
+2. `configureFlowBuilderContext` registers the `registrationService` bean for the `on-start` expression.
+3. `LocalAttributeMap` builds the input map, passing `applicationId = 42L`.
+4. `MockExternalContext` simulates the external environment; `setCurrentUser` supplies a principal if expressions or logic reference `currentUser`.
+5. `startFlow(input, context)` creates and starts the execution.
+6. `assertFlowExecutionActive()` verifies the execution has not terminated.
+7. `assertCurrentStateEquals("enterDetails")` verifies execution paused at the first interactive state.
+8. The remaining assertions prove the input was received, `on-start` created the draft, and the service received the right ID.
 
-Test này kiểm tra **cả trạng thái điều phối và dữ liệu khởi tạo**. Nếu chỉ kiểm tra state mà không kiểm tra flow input hoặc action khởi tạo, một số lỗi có thể bị bỏ sót.
+This test verifies **both orchestration state and initialization data**. Only asserting the state without checking flow inputs or initialization actions can let bugs slip through.
 
-## 8. MockExternalContext cung cấp những gì?
+## 8. What Does MockExternalContext Provide?
 
-`MockExternalContext` là implementation giả của `ExternalContext`. Nó cho phép thiết lập thông tin môi trường mà flow có thể truy cập trong test:
+`MockExternalContext` is a mock implementation of `ExternalContext`. It lets you configure environmental details accessible to the flow in tests:
 
-| API | Dùng để |
+| API | Used for |
 | --- | --- |
-| `setCurrentUser("learner")` | Cung cấp principal hiện tại cho biểu thức `currentUser` hoặc logic flow |
-| `setLocale(Locale.forLanguageTag("vi-VN"))` | Cung cấp locale cho conversion/formatting |
-| `setEventId("next")` | Thiết lập event ID khi resume flow trong test |
-| `setAjaxRequest(true)` | Mô phỏng request AJAX trong trường hợp cần kiểm thử |
-| `setSessionMap(...)` | Cung cấp session attribute map cho context |
-| `setRequestMap(...)` | Cung cấp request attribute map |
-| `setRequestParameterMap(...)` | Cung cấp parameter map cho request |
+| `setCurrentUser("learner")` | Supplies the current principal for `currentUser` expressions or flow logic |
+| `setLocale(Locale.forLanguageTag("vi-VN"))` | Supplies locale for conversion/formatting |
+| `setEventId("next")` | Sets the event ID when resuming a flow in tests |
+| `setAjaxRequest(true)` | Simulates an AJAX request when needed |
+| `setSessionMap(...)` | Supplies a session attribute map to the context |
+| `setRequestMap(...)` | Supplies a request attribute map |
+| `setRequestParameterMap(...)` | Supplies a request parameter map |
 
-Ví dụ thiết lập locale:
+Locale setup example:
 
 ```java
 MockExternalContext context = new MockExternalContext();
@@ -307,36 +307,36 @@ context.setCurrentUser("learner");
 context.setLocale(Locale.forLanguageTag("vi-VN"));
 ```
 
-**Giới hạn quan trọng:** `setCurrentUser` chỉ đặt principal trên mock external context. Nó không chạy Spring Security filter chain và không chứng minh authentication/authorization HTTP đã được cấu hình đúng. Tương tự, session map giả không tương đương một phiên HTTP thật qua nhiều request.
+**Important limitation:** `setCurrentUser` only sets the principal on the mock external context. It does not run the Spring Security filter chain and does not prove HTTP authentication/authorization is properly configured. Likewise, a mock session map is not equivalent to a real HTTP session spanning multiple requests.
 
-## 9. Kiểm tra input và on-start một cách có chủ đích
+## 9. Deliberately Testing Inputs and on-start
 
-Startup thường gồm hai nguồn dữ liệu:
+Startup typically involves two data sources:
 
-- **Input do caller truyền vào:** ví dụ `applicationId`.
-- **Dữ liệu do flow khởi tạo:** ví dụ `draft` được tạo từ service trong `on-start`.
+- **Inputs passed by the caller:** such as `applicationId`.
+- **Data initialized by the flow:** such as `draft` created by a service in `on-start`.
 
-Nên kiểm tra riêng hai nhóm:
+Check both groups separately:
 
-| Assertion | Điều chứng minh |
+| Assertion | What it proves |
 | --- | --- |
-| `getRequiredFlowAttribute("applicationId")` | Input đã được map vào flow scope |
-| `getRequiredFlowAttribute("draft")` | Action khởi tạo đã tạo dữ liệu |
-| `registrationService.getLastApplicationId()` | Service nhận đúng input |
-| `getCreateDraftCallCount() == 1` | Action được gọi đúng số lần trong lần launch test |
-| `assertCurrentStateEquals("enterDetails")` | Execution dừng ở state dự kiến |
+| `getRequiredFlowAttribute("applicationId")` | Input was mapped into flow scope |
+| `getRequiredFlowAttribute("draft")` | Initialization action created data |
+| `registrationService.getLastApplicationId()` | Service received the right input |
+| `getCreateDraftCallCount() == 1` | Action ran the expected number of times on launch |
+| `assertCurrentStateEquals("enterDetails")` | Execution paused at the expected state |
 
-Nếu flow khai báo input có kiểu:
+If the flow declares a typed input:
 
 ```xml
 <input name="applicationId" type="long" required="true" />
 ```
 
-test nên truyền giá trị đúng kiểu hoặc kiểm tra rõ hành vi conversion nếu truyền một kiểu khác. Đừng dựa vào một chuỗi ID không xác định rồi chỉ kiểm tra state; conversion có thể thay đổi dữ liệu hoặc khiến startup thất bại.
+tests should pass a value of the right type or explicitly verify conversion behavior when passing another type. Do not rely on an arbitrary string ID and check only the state; conversion may alter data or fail startup.
 
-### Kiểm tra input bắt buộc
+### Testing Required Inputs
 
-Với `required="true"`, test cần có trường hợp không truyền input:
+With `required="true"`, tests need a case where the input is omitted:
 
 ```java
 public void testStartFlowRejectsMissingApplicationId() {
@@ -347,18 +347,18 @@ public void testStartFlowRejectsMissingApplicationId() {
         startFlow(input, context);
         fail("Flow should reject a missing required input");
     } catch (FlowExecutionException expected) {
-        // Input bắt buộc không được cung cấp nên startup thất bại.
+        // Startup fails because required input was not provided.
     }
 }
 ```
 
-Đây là ví dụ định hướng cho trường hợp input thiếu. Exception cụ thể có thể được bọc trong `FlowExecutionException` hoặc exception chuyên biệt tùy phiên bản và vị trí lỗi; khi viết test thực tế, hãy xác nhận exception contract của version đang dùng thay vì phụ thuộc message text không ổn định.
+This is an illustrative example for missing input. The exact exception may be wrapped in `FlowExecutionException` or a specialized exception depending on version and failure point; in real tests, check your version's exception contract rather than relying on fragile message text.
 
-Có thể bổ sung ca input sai kiểu để kiểm tra conversion. Mục tiêu là xác nhận flow **không đi vào state tương tác với một input sai**.
+You can also add an invalid-type input case to test conversion. The goal is to confirm the flow **does not enter an interactive state with invalid input**.
 
-## 10. Kiểm tra state đầu tiên khi flow có nhiều bước khởi tạo
+## 10. Verifying the Initial State When Startup Has Multiple Steps
 
-Không phải flow nào cũng bắt đầu trực tiếp bằng view-state. Ví dụ:
+Not every flow starts directly at a view-state. For example:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -375,14 +375,14 @@ Không phải flow nào cũng bắt đầu trực tiếp bằng view-state. Ví 
 </flow>
 ```
 
-Khi gọi `startFlow`:
+When `startFlow` is called:
 
-1. Flow bắt đầu ở `loadApplication`.
-2. Action `registrationService.load` chạy.
-3. Nếu outcome là `success`, transition đi tới `enterDetails`.
-4. Execution dừng ở `enterDetails` để chờ tương tác.
+1. The flow starts at `loadApplication`.
+2. Action `registrationService.load` executes.
+3. If the outcome is `success`, it transitions to `enterDetails`.
+4. Execution pauses at `enterDetails` waiting for interaction.
 
-Vì vậy, test startup nên kiểm tra state cuối cùng của chuỗi khởi tạo:
+Therefore, the startup test should assert the final state of the initialization chain:
 
 ```java
 startFlow(input, context);
@@ -392,11 +392,11 @@ assertCurrentStateEquals("enterDetails");
 assertTrue(getRequiredFlowAttribute("application") instanceof Application);
 ```
 
-Nếu mục tiêu riêng là kiểm tra action-state đầu tiên, có thể viết test cho action/outcome của nó hoặc quan sát qua listener/test double phù hợp. Không giả định `assertCurrentStateEquals("loadApplication")` luôn đúng sau khi `startFlow` trả về; action-state có thể đã chạy và flow đã đi tiếp.
+If your specific goal is to test the initial action-state, write tests for its action/outcomes or observe it through an appropriate listener/test double. Do not assume `assertCurrentStateEquals("loadApplication")` holds after `startFlow` returns; the action-state may have executed and transitioned onward.
 
-### Decision-state ở đầu flow
+### Decision-State at the Start of a Flow
 
-Nếu flow bắt đầu bằng `decision-state`, test nên chuẩn bị input và service result để xác định nhánh được chọn:
+If a flow starts with a `decision-state`, tests should configure inputs and service results to drive the chosen branch:
 
 ```xml
 <decision-state id="routeApplication">
@@ -408,11 +408,11 @@ Nếu flow bắt đầu bằng `decision-state`, test nên chuẩn bị input v�
 <view-state id="businessDetails" />
 ```
 
-Hai test có input khác nhau nên kiểm tra hai state đầu tiên khác nhau. Điều này chứng minh routing logic tại startup chứ không chỉ chứng minh flow XML parse thành công.
+Two tests with different inputs should assert two different landing states. This proves startup routing logic rather than merely proving the XML parses.
 
-## 11. Khi flow kế thừa definition hoặc cần resource phụ
+## 11. When a Flow Inherits Definitions or Needs Supporting Resources
 
-Nếu flow đang kiểm thử kế thừa từ flow cha hoặc sử dụng state được định nghĩa trong model resource khác, test cần khai báo các model resource:
+If the flow under test inherits from a parent flow or uses states defined in another model resource, the test must declare those model resources:
 
 ```java
 @Override
@@ -425,141 +425,141 @@ protected FlowDefinitionResource[] getModelResources(
 }
 ```
 
-Nếu thiếu parent flow resource, test có thể thất bại khi build flow dù file child riêng lẻ trông hợp lệ. Đây là lỗi **test setup/resource resolution**, không nhất thiết là lỗi logic startup.
+If a parent flow resource is missing, the test may fail while building the flow even though the child file alone looks valid. This is a **test setup/resource resolution** error, not necessarily a startup logic bug.
 
-Với flow gọi subflow, có thể đăng ký stub subflow trong `MockFlowBuilderContext` hoặc registry của test. Tuy nhiên, nếu bài test chỉ xác nhận state đầu tiên trước khi subflow được gọi, không cần dựng toàn bộ hành trình con; chỉ đăng ký các dependency mà startup thực sự sử dụng.
+For flows calling subflows, stub subflows can be registered in `MockFlowBuilderContext` or the test registry. However, if a test only verifies the initial state before any subflow is invoked, there is no need to wire up the entire subflow journey; only register dependencies actually used during startup.
 
-## 12. Những điều AbstractXmlFlowExecutionTests không chứng minh
+## 12. What AbstractXmlFlowExecutionTests Does Not Prove
 
-Flow execution test là kiểm thử ở tầng flow engine. Không nên suy rộng kết quả của nó sang toàn bộ ứng dụng web.
+Flow execution tests operate at the flow-engine layer. Do not extrapolate their results to the entire web application.
 
-| Điều cần xác minh | Flow execution test | MVC integration test |
+| What to verify | Flow execution test | MVC integration test |
 | --- | --- | --- |
-| XML flow nạp được | Có | Có thể |
-| Input được map khi launch | Có | Có thể |
-| `on-start` chạy và cập nhật scope | Có | Có thể |
-| State hiện tại đúng | Có | Có thể |
-| Flow service stub được gọi | Có | Có thể |
-| `FlowHandlerMapping` tìm đúng flow | Không | Có |
-| `FlowHandlerAdapter` dispatch request | Không | Có |
-| URL launch/resume đúng | Không | Có |
-| Cookie/HTTP session thực | Không | Có |
-| CSRF/filter chain | Không | Có |
-| View resolver tìm template | Không | Có |
-| HTML render đúng trên browser | Không | Chỉ khi kết hợp browser/E2E |
+| XML flow loads | Yes | Possible |
+| Input mapped on launch | Yes | Possible |
+| `on-start` runs and updates scope | Yes | Possible |
+| Initial current state is right | Yes | Possible |
+| Flow service stub invoked | Yes | Possible |
+| `FlowHandlerMapping` resolves flow | No | Yes |
+| `FlowHandlerAdapter` dispatches request | No | Yes |
+| Launch/resume URLs work | No | Yes |
+| Real cookies/HTTP sessions | No | Yes |
+| CSRF/filter chains | No | Yes |
+| View resolver finds template | No | Yes |
+| HTML renders properly in browser | No | Only with browser/E2E tests |
 
-### Khi nào cần thêm MockMvc?
+### When Should You Add MockMvc?
 
-Nếu ứng dụng có cấu hình Spring MVC và muốn kiểm tra request HTTP launch flow, hãy bổ sung integration test dùng `MockMvc` với đúng `FlowHandlerMapping`, `FlowHandlerAdapter`, flow executor và security config của ứng dụng.
+If the application configures Spring MVC and you want to test HTTP flow launch requests, add integration tests using `MockMvc` with the application's actual `FlowHandlerMapping`, `FlowHandlerAdapter`, flow executor, and security configuration.
 
-Một kiểm thử MVC có thể:
+An MVC test can:
 
-1. Gửi GET tới URL launch flow.
-2. Kiểm tra response redirect hoặc view theo cấu hình.
-3. Trích execution URL/key từ response hoặc HTML.
-4. Gửi request tiếp tục execution theo đúng event.
-5. Kiểm tra response, cookie/session và trạng thái dữ liệu.
+1. Send GET to the flow launch URL.
+2. Verify the redirect or view response per configuration.
+3. Extract the execution URL/key from the response or HTML.
+4. Send a follow-up request to resume the execution with the right event.
+5. Verify the response, cookies/session, and data state.
 
-Flow test vẫn hữu ích vì nó khoanh vùng lỗi điều phối; MockMvc bổ sung bằng chứng về HTTP integration. Với giao diện phụ thuộc JavaScript, AJAX, browser history hoặc component JSF, có thể cần browser test để xác minh đầy đủ.
+Flow tests remain valuable because they isolate orchestration bugs; `MockMvc` adds evidence for HTTP integration. For UIs relying on JavaScript, AJAX, browser history, or JSF components, browser tests may be needed for full verification.
 
-## 13. JUnit và tổ chức test class
+## 13. JUnit and Test Class Organization
 
-`AbstractXmlFlowExecutionTests` hiện kế thừa `junit.framework.TestCase`. Vì vậy, test class sử dụng quy ước JUnit 3:
+`AbstractXmlFlowExecutionTests` currently extends `junit.framework.TestCase`. Therefore, test classes follow JUnit 3 conventions:
 
-- Test method có tên bắt đầu bằng `test`.
-- Assertion có thể dùng các phương thức kế thừa như `assertTrue`, `assertEquals` và `fail`.
-- Không mặc định rằng chỉ thêm annotation `@Test` của JUnit Jupiter là đủ để chạy lớp test này.
+- Test methods begin with `test`.
+- Assertions can use inherited methods such as `assertTrue`, `assertEquals`, and `fail`.
+- Do not assume simply adding JUnit Jupiter's `@Test` annotation is enough to run this test class.
 
-Nếu dự án đang dùng JUnit 5, cần cấu hình runner/engine tương thích với JUnit 3 (chẳng hạn JUnit Vintage nếu stack test hỗ trợ), hoặc chọn cách tổ chức test khác phù hợp. Kiểm tra dependency và test engine thực tế của dự án.
+If the project uses JUnit 5, configure a JUnit 3-compatible runner/engine (such as JUnit Vintage if supported by your test stack), or choose another suitable test organization. Check your project's actual dependencies and test engine.
 
-### Một test cho mỗi kịch bản startup
+### One Test per Startup Scenario
 
-Không nên dồn mọi tình huống vào một method. Có thể tách:
+Do not cram every condition into one method. Split them up:
 
-- `testStartFlowShowsEnterDetails`: input hợp lệ, state đầu đúng.
-- `testStartFlowCreatesDraft`: `on-start` gọi service và lưu draft.
-- `testStartFlowRejectsMissingApplicationId`: input bắt buộc bị thiếu.
-- `testStartFlowRoutesPersonalApplication`: nhánh decision cho loại cá nhân.
-- `testStartFlowRoutesBusinessApplication`: nhánh decision cho loại doanh nghiệp.
-- `testStartFlowFailsWhenInitializationServiceThrows`: xử lý lỗi khởi tạo.
+- `testStartFlowShowsEnterDetails`: valid input, expected initial state.
+- `testStartFlowCreatesDraft`: `on-start` calls service and saves draft.
+- `testStartFlowRejectsMissingApplicationId`: missing required input.
+- `testStartFlowRoutesPersonalApplication`: decision branch for personal type.
+- `testStartFlowRoutesBusinessApplication`: decision branch for business type.
+- `testStartFlowFailsWhenInitializationServiceThrows`: initialization error handling.
 
-Mỗi test nên chuẩn bị input, context và stub riêng để không phụ thuộc trạng thái còn sót từ ca trước.
+Each test should prepare its own input, context, and stub so it does not depend on leftover state from prior cases.
 
-## 14. Những lỗi thường gặp khi kiểm thử startup
+## 14. Common Errors When Testing Startup
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Không tìm thấy flow resource | Sai classpath/path hoặc resource không được copy vào test runtime | Kiểm tra đường dẫn và build output |
-| Flow build thất bại | XML sai, thiếu bean, thiếu parent model resource | Đọc root cause; đăng ký dependency và resource cần thiết |
-| `assertCurrentStateEquals` thất bại | Flow đi vào state khác hoặc tự chuyển qua action/decision | Theo dõi initial state và outcome của action |
-| Input trong flow scope bị null | Không truyền input hoặc tên input sai | Kiểm tra `<input>` và `startFlow(input, context)` |
-| Input sai kiểu | Không khớp kiểu khai báo hoặc thiếu converter | Truyền kiểu đúng và test conversion riêng |
-| `on-start` không chạy như mong đợi | Biểu thức không được gọi, bean chưa đăng ký hoặc flow không khởi chạy đúng | Stub service và kiểm tra call count |
-| Service thật bị gọi trong test | Thiếu stub/mock hoặc bean được resolve từ context khác | Đăng ký đúng bean name trong builder context |
-| Execution đã kết thúc | Initial action/decision đi tới end-state hoặc outcome | Kiểm tra đường đi startup, không chỉ assert state |
-| Principal không có trong EL | Chưa gọi `setCurrentUser` hoặc logic dùng security context thật | Phân biệt mock principal với Spring Security integration |
-| Test không được chạy trong JUnit 5 | JUnit 3 TestCase không được engine hiện tại phát hiện | Cấu hình JUnit Vintage hoặc runner phù hợp |
-| Test startup pass nhưng URL launch lỗi | Flow test không kiểm tra MVC handler mapping | Viết thêm MockMvc integration test |
-| State đúng nhưng view không render | Flow test không dùng view resolver thực tế | Kiểm tra view bằng MVC/E2E test |
+| Flow resource not found | Wrong classpath/path or resource not copied to test runtime | Check path and build output |
+| Flow build fails | Invalid XML, missing bean, missing parent model resource | Read root cause; register required dependencies and resources |
+| `assertCurrentStateEquals` fails | Flow landed in another state or auto-transitioned via action/decision | Trace initial state and action outcome |
+| Input in flow scope is null | Input omitted or wrong input name | Check `<input>` and `startFlow(input, context)` |
+| Input has wrong type | Mismatch with declared type or missing converter | Pass proper type and test conversion separately |
+| `on-start` doesn't run as expected | Expression not invoked, bean unregistered, or flow failed to launch | Stub service and check call count |
+| Real service called during test | Missing stub/mock or bean resolved from another context | Register exact bean name in builder context |
+| Execution already ended | Initial action/decision reached an end-state or outcome | Trace startup path, don't only assert state |
+| Principal missing in EL | Forgot `setCurrentUser` or logic uses real security context | Distinguish mock principal from Spring Security integration |
+| Tests not executed in JUnit 5 | JUnit 3 `TestCase` not discovered by current engine | Configure JUnit Vintage or compatible runner |
+| Startup test passes but launch URL fails | Flow test does not verify MVC handler mapping | Add `MockMvc` integration test |
+| State is right but view won't render | Flow test does not use real view resolver | Verify views with MVC/E2E tests |
 
-## 15. Ma trận kiểm thử khởi chạy flow
+## 15. Flow Startup Test Matrix
 
-Với flow đăng ký ở ví dụ, một bộ test startup tối thiểu có thể gồm:
+For the registration flow in our example, a minimal startup test suite can cover:
 
-| Kịch bản | Input/context | Kỳ vọng |
+| Scenario | Input/context | Expectation |
 | --- | --- | --- |
-| Input hợp lệ | `applicationId = 42L` | Execution active, dừng tại `enterDetails` |
-| Principal có mặt | `currentUser = learner` | Flow đọc được principal nếu logic sử dụng |
-| Locale được cung cấp | `vi-VN` | Formatter/conversion nhận locale mong đợi |
-| `on-start` tạo draft | Service stub trả `ApplicationDraft` | `flowScope.draft` có đúng kiểu |
-| Service nhận đúng ID | `applicationId = 42L` | Stub ghi nhận đúng tham số |
-| Input thiếu | Không truyền `applicationId` | Startup bị từ chối |
-| Input sai kiểu | Giá trị không chuyển được sang `long` | Startup thất bại theo conversion contract |
-| Bean thiếu | Không đăng ký `registrationService` | Flow build/evaluate thất bại, test phát hiện |
-| Action khởi tạo lỗi | Stub ném exception | Startup không được xem là thành công |
-| Action-state ban đầu | Action trả `success` | Execution dừng ở view-state đích |
-| Decision-state ban đầu | Input chọn nhánh cá nhân | Dừng ở `personalDetails` |
-| Flow đi tới end-state | Nhánh khởi tạo kết thúc ngay | Assert execution ended và outcome phù hợp, không assert active |
+| Valid input | `applicationId = 42L` | Execution active, paused at `enterDetails` |
+| Principal present | `currentUser = learner` | Flow reads principal if logic uses it |
+| Locale provided | `vi-VN` | Formatter/conversion receives expected locale |
+| `on-start` creates draft | Service stub returns `ApplicationDraft` | `flowScope.draft` has expected type |
+| Service receives exact ID | `applicationId = 42L` | Stub records matching argument |
+| Missing input | `applicationId` omitted | Startup rejected |
+| Invalid input type | Value not convertible to `long` | Startup fails per conversion contract |
+| Missing bean | `registrationService` unregistered | Flow build/evaluation fails, caught by test |
+| Initialization action error | Stub throws exception | Startup must not be treated as successful |
+| Initial action-state | Action returns `success` | Execution pauses at target view-state |
+| Initial decision-state | Input selects personal branch | Pauses at `personalDetails` |
+| Flow reaches end-state | Startup branch ends immediately | Assert execution ended and matching outcome, not active |
 
-Không nhất thiết test tất cả trong một lớp. Hãy chọn các trường hợp theo độ phức tạp của flow và rủi ro khởi tạo.
+You do not have to test all of these in a single class. Pick cases proportional to the flow's complexity and startup risks.
 
-## 16. Bài tập thực hành: kiểm thử flow mở hồ sơ vay
+## 16. Practice Exercise: Testing a Loan Application Startup Flow
 
-Tạo flow `loanApplication` gồm input `customerId`, `on-start` tải bản nháp, state `enterApplicantDetails`, `reviewApplication` và end-state `submitted`.
+Create a `loanApplication` flow with input `customerId`, `on-start` loading a draft, states `enterApplicantDetails` and `reviewApplication`, and end-state `submitted`.
 
-1. Khai báo `customerId` là input bắt buộc kiểu `long`.
-2. Trong `on-start`, gọi `loanService.loadDraft(customerId)` và đưa kết quả vào `flowScope.application`.
-3. Tạo `LoanFlowExecutionTests` kế thừa `AbstractXmlFlowExecutionTests`.
-4. Override `getResource` để nạp đúng XML flow từ classpath.
-5. Đăng ký `StubLoanService` trong `configureFlowBuilderContext`.
-6. Tạo `MockExternalContext` và đặt principal test nếu flow dùng `currentUser`.
-7. Gọi `startFlow(input, context)` với `customerId` hợp lệ.
-8. Assert execution active, current state là `enterApplicantDetails` và `application` tồn tại trong flow scope.
-9. Xác minh service nhận đúng `customerId` và được gọi đúng số lần trong startup.
-10. Viết test riêng khi thiếu input, sai kiểu, service ném exception và khi action-state ban đầu tự chuyển sang view-state.
-11. Nếu ứng dụng dùng Spring MVC, viết thêm MockMvc test để xác minh URL launch flow và response thực tế.
+1. Declare `customerId` as a required input of type `long`.
+2. In `on-start`, call `loanService.loadDraft(customerId)` and assign the result to `flowScope.application`.
+3. Create `LoanFlowExecutionTests` extending `AbstractXmlFlowExecutionTests`.
+4. Override `getResource` to load the exact XML flow from the classpath.
+5. Register `StubLoanService` in `configureFlowBuilderContext`.
+6. Create `MockExternalContext` and set a test principal if the flow uses `currentUser`.
+7. Call `startFlow(input, context)` with a valid `customerId`.
+8. Assert the execution is active, current state is `enterApplicantDetails`, and `application` exists in flow scope.
+9. Verify the service received the exact `customerId` and was invoked the expected number of times during startup.
+10. Write separate tests for missing input, wrong type, service throwing an exception, and an initial action-state auto-transitioning to a view-state.
+11. If the application uses Spring MVC, add a `MockMvc` test to verify the flow launch URL and actual HTTP response.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Vì sao `assertCurrentStateEquals` cần được kết hợp với `assertFlowExecutionActive`?
-- `startFlow(input, context)` khác việc gửi GET tới URL launch qua Spring MVC như thế nào?
-- Vì sao cần đăng ký stub service trong `configureFlowBuilderContext`?
-- `MockExternalContext.setCurrentUser` có chứng minh Spring Security filter chain đã xác thực người dùng không?
-- Nếu state đầu tiên là `action-state`, state hiện tại sau `startFlow` có nhất thiết là action-state đó không?
-- Vì sao `setCurrentState` không phù hợp để kiểm tra đường khởi chạy ban đầu?
-- `getRequiredFlowAttribute("draft")` bổ sung bằng chứng gì ngoài việc state đầu đúng?
-- Khi nào cần `getModelResources`?
-- Vì sao flow test pass vẫn chưa chứng minh view resolver và HTTP mapping hoạt động?
+- Why should `assertCurrentStateEquals` be paired with `assertFlowExecutionActive`?
+- How does `startFlow(input, context)` differ from sending a GET to the launch URL through Spring MVC?
+- Why register stub services inside `configureFlowBuilderContext`?
+- Does `MockExternalContext.setCurrentUser` prove the Spring Security filter chain authenticated the user?
+- If the first state is an `action-state`, must the current state after `startFlow` still be that action-state?
+- Why is `setCurrentState` unsuitable for testing the initial startup path?
+- What evidence does `getRequiredFlowAttribute("draft")` add beyond confirming the first state?
+- When is `getModelResources` needed?
+- Why does a passing flow test still not prove view resolvers and HTTP mappings work?
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Spring Web Flow 4.0.2 API — AbstractXmlFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html): lớp test XML flow, `getResource`, `configureFlowBuilderContext` và các assertion kế thừa.
-- [Spring Web Flow 4.0.2 API — AbstractFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html): `startFlow`, `assertCurrentStateEquals`, `assertFlowExecutionActive`, flow scope và các thao tác test.
-- [Spring Web Flow 4.0.2 API — MockExternalContext](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/MockExternalContext.html): external context giả cho test.
-- [Spring Web Flow 4.0.2 API — MockFlowBuilderContext](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/MockFlowBuilderContext.html): đăng ký stub service và subflow.
-- [Spring Web Flow Reference Guide 3.0.1 — Testing Flows](https://docs.spring.io/spring-webflow/docs/3.0.1/reference/#testing-flows): hướng dẫn `AbstractXmlFlowExecutionTests`, flow resource, dependencies, startup và event handling.
-- [Spring Web Flow Reference Guide 2.5.1 — Testing flows](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): ví dụ test startup với input, `MockExternalContext` và assertion state.
+- [Spring Web Flow 4.0.2 API — AbstractXmlFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html): XML flow test class, `getResource`, `configureFlowBuilderContext`, and inherited assertions.
+- [Spring Web Flow 4.0.2 API — AbstractFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html): `startFlow`, `assertCurrentStateEquals`, `assertFlowExecutionActive`, flow scope, and test operations.
+- [Spring Web Flow 4.0.2 API — MockExternalContext](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/MockExternalContext.html): mock external context for tests.
+- [Spring Web Flow 4.0.2 API — MockFlowBuilderContext](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/MockFlowBuilderContext.html): registering stub services and subflows.
+- [Spring Web Flow Reference Guide 3.0.1 — Testing Flows](https://docs.spring.io/spring-webflow/docs/3.0.1/reference/#testing-flows): guide to `AbstractXmlFlowExecutionTests`, flow resources, dependencies, startup, and event handling.
+- [Spring Web Flow Reference Guide 2.5.1 — Testing flows](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): examples of startup tests with input, `MockExternalContext`, and state assertions.
 
-## Ghi nhớ
+## Key Takeaways
 
-Kiểm thử khởi chạy flow cần xác nhận **execution bắt đầu đúng, còn active, dừng ở state dự kiến và nhận đủ dữ liệu khởi tạo**. Với XML flow, `AbstractXmlFlowExecutionTests` cho phép chỉ định resource, đăng ký stub service, gọi `startFlow(input, context)` và kiểm tra bằng `assertCurrentStateEquals`, `assertFlowExecutionActive` cùng các API flow scope. `MockExternalContext` mô phỏng môi trường ngoài cho flow engine, không thay thế kiểm thử HTTP/Spring Security. Nếu flow bắt đầu bằng action-state hoặc decision-state, hãy kiểm tra state mà execution thực sự dừng lại sau chuỗi khởi tạo. Kết hợp flow test với MVC integration test khi cần xác minh URL launch, handler mapping, session và view rendering.
+Startup flow testing must confirm that **execution starts properly, remains active, pauses at the expected state, and receives all initialization data**. For XML flows, `AbstractXmlFlowExecutionTests` lets you specify resources, register stub services, call `startFlow(input, context)`, and assert via `assertCurrentStateEquals`, `assertFlowExecutionActive`, and flow-scope APIs. `MockExternalContext` simulates the external environment for the flow engine without replacing HTTP/Spring Security tests. If a flow begins with an action-state or decision-state, assert the state where execution actually pauses after the startup chain. Pair flow tests with MVC integration tests when verifying launch URLs, handler mappings, sessions, and view rendering.

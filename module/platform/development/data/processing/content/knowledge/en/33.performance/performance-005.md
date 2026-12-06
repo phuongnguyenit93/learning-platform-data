@@ -1,22 +1,22 @@
-# Giảm số lượt dữ liệu trung gian và sao chép không cần thiết
+# Reducing Intermediate Data Passes and Unnecessary Copying
 
-Khi xử lý một tập dữ liệu lớn, chi phí không chỉ nằm ở phép tính lọc, biến đổi, join hay tổng hợp. Mỗi lần dựng một danh sách trung gian, sao chép mảng, chuyển đổi object hoặc serialize lại dữ liệu đều có thể làm tăng cấp phát bộ nhớ, áp lực garbage collector (GC), băng thông bộ nhớ và độ trễ. Trong pipeline nhiều bước, các chi phí này cộng dồn, đặc biệt khi dữ liệu đi qua nhiều tiến trình hoặc phải xử lý liên tục.
+When processing large datasets, cost does not lie solely in filtering, transforming, joining, or aggregating operations. Every time you build an intermediate list, copy an array, convert objects, or re-serialize data, you can increase memory allocations, garbage collector (GC) pressure, memory bandwidth usage, and latency. In multi-step pipelines, these costs compound—especially when data crosses processes or runs continuously.
 
-Bài học thuộc chương **Hiệu năng** của module **DATA_PROCESSING**. Ta sử dụng Java Collections và Stream API để học cách giảm số lượt dữ liệu trung gian, đồng thời phân biệt các yêu cầu riêng của **batch, streaming và xử lý phân tán**: state có giới hạn, cửa sổ thời gian, backpressure, xử lý lỗi và kiểm chứng kết quả. Mục tiêu là giảm công việc không cần thiết **mà vẫn giữ đúng ngữ nghĩa của pipeline**.
+This lesson belongs to the **Performance** chapter of the **DATA_PROCESSING** module. We use Java Collections and the Stream API to learn how to reduce intermediate data passes while distinguishing the specific needs of **batch, streaming, and distributed processing**: bounded state, time windows, backpressure, error handling, and result verification. The goal is to eliminate unnecessary work **while preserving exact pipeline semantics**.
 
-## 1. Thế nào là dữ liệu trung gian và sao chép?
+## 1. What are intermediate data and copying?
 
-Giả sử pipeline đọc đơn hàng, loại bản ghi lỗi, chuyển sang giá trị tính tiền, join với danh mục sản phẩm và gom doanh thu theo vùng.
+Suppose a pipeline reads orders, discards malformed records, converts amounts for billing, joins with a product catalog, and aggregates revenue by region.
 
 ```mermaid
 flowchart LR
-    A[Đơn hàng đầu vào] --> B[Chuẩn hóa và lọc]
-    B --> C[Join danh mục]
-    C --> D[Gom nhóm và tổng hợp]
-    D --> E[Kết quả]
+    A[Input orders] --> B[Normalize and filter]
+    B --> C[Join catalog]
+    C --> D[Group and aggregate]
+    D --> E[Results]
 ```
 
-Một phiên bản đơn giản có thể lưu toàn bộ kết quả sau **từng bước**:
+A straightforward version might store the entire result after **every step**:
 
 ```text
 input List<Order>
@@ -27,50 +27,50 @@ input List<Order>
   -> summary List<RegionRevenue>
 ```
 
-Nếu các collection này cùng còn được tham chiếu, bộ nhớ đỉnh có thể lớn hơn nhiều so với kích thước kết quả cuối. Nếu chúng lần lượt trở thành rác, bộ cấp phát và GC vẫn phải xử lý các object đã tạo.
+If these collections remain referenced together, peak memory can vastly exceed the final result size. Even if they turn into garbage one by one, the allocator and GC still pay to allocate and reclaim those objects.
 
-| Khái niệm | Bản chất | Ví dụ |
+| Concept | Nature | Example |
 |---|---|---|
-| **Một lượt duyệt (pass)** | Đọc qua các phần tử của một nguồn | `for` duyệt `List`, một terminal operation duyệt `Stream` |
-| **Materialization** | Lưu nhiều phần tử trung gian thành cấu trúc trong bộ nhớ hoặc trên đĩa | `stream().filter(...).toList()` |
-| **Cấp phát object tạm** | Tạo object trong lúc duyệt, có thể không cần lưu toàn bộ | `map(x -> new Row(...))` |
-| **Sao chép shallow** | Tạo collection/mảng mới nhưng thường dùng lại các tham chiếu tới object cũ | `new ArrayList<>(orders)` |
-| **Sao chép deep** | Tạo các object dữ liệu bên trong mới | Clone từng bản ghi sang object khác |
-| **Serialization/deserialization** | Chuyển đổi biểu diễn dữ liệu giữa object và byte/string | JSON → object → JSON nhiều lần |
-| **State bắt buộc** | Dữ liệu phải giữ để thực hiện đúng phép toán | Bảng hash cho join, map tổng hợp, cửa sổ streaming |
+| **Single pass** | Scanning elements of a source once | `for` over a `List`, one terminal operation consuming a `Stream` |
+| **Materialization** | Storing intermediate elements into an in-memory or on-disk structure | `stream().filter(...).toList()` |
+| **Temporary object allocation** | Creating objects during traversal without necessarily storing all of them | `map(x -> new Row(...))` |
+| **Shallow copy** | Creating a new collection/array usually reusing references to existing objects | `new ArrayList<>(orders)` |
+| **Deep copy** | Creating new inner data objects | Cloning each record into a separate object |
+| **Serialization/deserialization** | Converting representations between objects and bytes/strings | JSON → object → JSON repeatedly |
+| **Required state** | Data that must be retained to compute the operation accurately | Hash tables for joins, aggregation maps, streaming windows |
 
-**Lưu ý về Stream API:** các thao tác trung gian như `filter`, `map`, `flatMap` thường **lazy**. Viết `orders.stream().filter(...).map(...)` không tự động tạo hai danh sách. Khi có terminal operation, các bước thông thường được thực thi theo pipeline trên từng phần tử. Danh sách dư thừa phát sinh khi dùng terminal operation như `toList()` hoặc `collect(...)` để dựng tập trung gian rồi mở stream mới.
+**Note on the Stream API:** intermediate operations like `filter`, `map`, and `flatMap` are typically **lazy**. Writing `orders.stream().filter(...).map(...)` does not automatically create two lists. Once a terminal operation runs, steps typically execute in a fused per-element pipeline. Redundant lists arise when terminal operations like `toList()` or `collect(...)` materialize intermediate sets only to open a new stream immediately afterward.
 
-Không phải mọi thao tác Stream đều chỉ dùng bộ nhớ hằng số. `sorted`, `distinct`, một số phép gom nhóm và thao tác cần theo dõi trạng thái có thể phải giữ dữ liệu. `map` có thể tạo object mới cho từng phần tử dù không tạo collection; JVM đôi khi loại bỏ được một số cấp phát, nhưng cần đo để biết thực tế.
+Not every Stream operation uses constant memory. `sorted`, `distinct`, some grouping collectors, and stateful operations must buffer data. `map` can allocate a new object per element even without creating a collection; the JVM can sometimes eliminate certain allocations via escape analysis, though you must measure to confirm.
 
-## 2. Vì sao một bản sao nhỏ có thể trở thành vấn đề lớn?
+## 2. Why can a small copy become a big problem?
 
-Ta có thể ước lượng bộ nhớ đỉnh bằng công thức tư duy:
+We can estimate peak memory using a mental formula:
 
 ```text
 memory_peak ≈
-    dữ liệu đầu vào còn giữ
-  + các collection trung gian còn sống
-  + index/state của join và aggregate
-  + bộ đệm đọc, ghi, truyền dữ liệu
-  + object tạm, metadata và bộ nhớ JVM
+    retained input data
+  + live intermediate collections
+  + join/aggregate indexes and state
+  + read, write, and transport buffers
+  + temporary objects, metadata, and JVM overhead
 ```
 
-Ví dụ, một mảng chứa một triệu tham chiếu dùng khoảng **4 MB** nếu mỗi tham chiếu chiếm 4 byte, hoặc khoảng **8 MB** nếu là 8 byte, chưa tính phần đầu mảng, dung lượng dự phòng và object mà chúng trỏ tới. Việc dựng nhiều `ArrayList` trung gian có thể tăng lượng tham chiếu cần giữ; việc dựng một triệu DTO mới sau `map` còn tăng chi phí object và GC. Kích thước thực phụ thuộc cách bố trí object, JVM và cấu hình nén tham chiếu.
+For instance, an array holding one million references consumes roughly **4 MB** with 4-byte compressed references or **8 MB** with 8-byte references, excluding array headers, spare capacity, and the referenced objects themselves. Creating multiple intermediate `ArrayList`s multiplies held references; constructing one million new DTOs in `map` adds per-object and GC costs. Exact footprints depend on object layout, JVM, and compressed-oops settings.
 
-Ngoài dung lượng, còn ba chi phí thường bị bỏ qua:
+Beyond footprint, three often-overlooked costs exist:
 
-- **Băng thông bộ nhớ:** các lượt duyệt và bản sao mới phải đọc/ghi thêm cache line; CPU có thể phải chờ dữ liệu.
-- **GC và độ trễ:** cấp phát object ngắn hạn thường rẻ trên JVM, nhưng với lưu lượng lớn vẫn có thể làm tăng tần suất thu gom và độ trễ đuôi.
-- **Backpressure:** nếu mỗi stage giữ một queue hoặc list không giới hạn, stage sau chậm sẽ khiến dữ liệu chất đống, tăng latency và có thể gây `OutOfMemoryError`.
+- **Memory bandwidth:** extra passes and copies read/write additional cache lines; CPUs may stall waiting for memory.
+- **GC and latency:** short-lived allocations are generally cheap on the JVM, yet at high throughput they still raise collection frequency and tail latency.
+- **Backpressure:** if every stage holds an unbounded queue or list, a slow downstream stage piles up data in RAM, inflating latency and risking `OutOfMemoryError`.
 
-Tuy vậy, **ít cấp phát chưa chắc nhanh hơn**. Một vòng lặp thủ công khó tối ưu có thể chậm hơn Stream được JVM tối ưu; một bảng index có chủ đích lại giúp join từ bậc hai về gần tuyến tính. Quyết định cuối phải dựa trên số liệu đo với đầu vào thực tế.
+Even so, **fewer allocations do not guarantee faster execution**. A poorly optimized manual loop can be slower than a JVM-optimized Stream; an intentional index map turns a quadratic join into near-linear time. Final choices must rely on measurements with realistic inputs.
 
-## 3. Giảm các danh sách trung gian giữa filter, map và aggregate
+## 3. Eliminating intermediate lists between filter, map, and aggregate
 
-### 3.1. Cách làm dễ đọc nhưng materialize nhiều lần
+### 3.1. Readable approach with multiple materializations
 
-Ví dụ sau xử lý các đơn hàng hợp lệ, chuyển sang DTO chỉ gồm vùng và số tiền, sau đó tính tổng theo vùng.
+The example below keeps valid orders, maps them to a DTO with only region and amount, then sums by region.
 
 ```java
 import java.util.List;
@@ -98,9 +98,9 @@ class MultipleLists {
 }
 ```
 
-Ở đây `valid` và `mapped` là hai collection được tạo thật; các `RegionAmount` mới cũng được cấp phát. Phương thức `Stream.toList()` trả về danh sách không thể sửa bằng các thao tác thay đổi cấu trúc. Nếu chỉ muốn tổng hợp, việc tạo cả hai danh sách không phục vụ đầu ra cuối cùng.
+Here `valid` and `mapped` are two materialized collections, and new `RegionAmount` objects are allocated. `Stream.toList()` returns an unmodifiable list. When only aggregation is needed, creating both intermediate lists serves no purpose in the final output.
 
-### 3.2. Gộp các thao tác trong một Stream
+### 3.2. Fusing operations in a single Stream
 
 ```java
 import java.util.List;
@@ -119,22 +119,22 @@ class FusedStream {
 }
 ```
 
-Luồng này không tạo `List<Order>` và `List<RegionAmount>` trung gian. Phép gom nhóm vẫn cần một `Map` để giữ tổng theo vùng; đó là **state cần thiết** cho bài toán.
+This stream allocates neither intermediate `List<Order>` nor `List<RegionAmount>`. Grouping still requires a `Map` to hold regional totals; that is **necessary state** for the problem.
 
-Đường dữ liệu giờ được xử lý theo kiểu:
+The data path now runs as:
 
 ```text
-Order -> predicate -> cập nhật accumulator theo region
-Order -> predicate -> cập nhật accumulator theo region
+Order -> predicate -> update accumulator by region
+Order -> predicate -> update accumulator by region
 ...
 Map<region, total>
 ```
 
-Nếu có thêm phép chuẩn hóa khóa, có thể đưa phép đó vào classifier của `groupingBy` thay vì dựng DTO trung gian. Tuy nhiên, nên tách logic chuẩn hóa thành **hàm thuần** để dễ kiểm thử và tránh lặp phép tính ở nhiều vị trí.
+If key normalization is needed, apply it in the `groupingBy` classifier rather than building an intermediate DTO. Still, extract normalization into a **pure helper function** for testability and to avoid duplicating logic.
 
-### 3.3. Tích lũy trực tiếp trong một vòng lặp
+### 3.3. Accumulating directly in a single loop
 
-Khi đo đạc cho thấy phép gom nhóm bằng Collector là điểm nóng hoặc cần kiểm soát rõ phép cộng, ta có thể dùng vòng lặp:
+When profiling reveals collector overhead or when stricter overflow checks are required, a loop can be used:
 
 ```java
 import java.util.HashMap;
@@ -157,77 +157,77 @@ class SinglePassAggregate {
 }
 ```
 
-Đây cũng là một lượt duyệt, chỉ giữ `Map` kết quả. `Math.addExact` ném `ArithmeticException` nếu tổng vượt giới hạn `long`; đó là thay đổi có chủ đích so với phép cộng `long` thông thường (vốn có thể overflow âm thầm). Nếu dữ liệu có thể vượt giới hạn, chọn kiểu hoặc chiến lược số học đáp ứng nghiệp vụ, chẳng hạn `BigDecimal` hay biểu diễn số nguyên lớn hơn.
+This is also a single pass retaining only the result `Map`. `Math.addExact` throws `ArithmeticException` if a sum overflows `long`; that is an intentional difference from standard `long` addition (which silently wraps on overflow). If inputs can exceed `long`, pick a type or arithmetic strategy meeting requirements, such as `BigDecimal` or wider integer types.
 
-Vòng lặp trên vẫn có chi phí boxing/unboxing vì `Map<String, Long>` dùng object `Long`. Nếu profiling cho thấy đây là vấn đề thực sự, mới cân nhắc một cấu trúc lưu giá trị nguyên thủy hoặc aggregator chuyên biệt. Không nên mặc định mọi `for` đều nhanh hơn `Stream`.
+The loop still incurs boxing/unboxing since `Map<String, Long>` holds `Long` objects. Only switch to primitive-holding structures or specialized accumulators if profiling confirms boxing is a real hotspot. Never assume every `for` loop beats `Stream`.
 
-**Điều kiện so sánh đúng:** dữ liệu đầu vào phải giống nhau; việc lọc `null`, giá trị âm, key rỗng, xử lý overflow và thứ tự xuất kết quả phải thống nhất. `HashMap` không hứa hẹn thứ tự duyệt; nếu output yêu cầu thứ tự, cần sắp xếp ở ranh giới công bố hoặc dùng cấu trúc phù hợp.
+**Fair-comparison prerequisites:** input datasets must match; null checks, negative values, empty keys, overflow behavior, and output ordering must agree. `HashMap` does not guarantee iteration order; if output requires ordering, sort at the publication boundary or use an appropriate structure.
 
-## 4. Tránh chuyển đổi qua lại nhiều dạng dữ liệu
+## 4. Avoiding repeated conversions across representations
 
-Một nguồn tốn tài nguyên phổ biến là chuỗi:
+A common resource drain looks like:
 
 ```text
 CSV text -> Map<String, String> -> JSON string
          -> JSON object -> Domain DTO -> JSON string -> Database
 ```
 
-Mỗi bước có thể tạo map, chuỗi, mảng byte hoặc object mới. Hãy thiết kế biểu diễn dữ liệu dựa trên nơi thực sự cần chuyển ranh giới:
+Each transition can allocate new maps, strings, byte arrays, or objects. Design data representations around where boundaries genuinely require format changes:
 
-1. **Parse một lần** từ nguồn sang cấu trúc phù hợp cho phép tính.
-2. **Chuẩn hóa, lọc và tính toán** trên cấu trúc đó khi có thể.
-3. **Serialize một lần** tại đích cần biểu diễn khác (file, HTTP, broker hoặc database).
+1. **Parse once** from the source into a structure suited for computation.
+2. **Normalize, filter, and compute** on that structure wherever possible.
+3. **Serialize once** at the target boundary requiring another format (file, HTTP, broker, or database).
 
-Ví dụ, nếu cuối cùng cần tổng số tiền theo vùng, có thể parse từng dòng thành `region` và `amountCents` rồi cộng ngay vào map; không nhất thiết phải tạo một DTO đầy đủ chứa mọi trường của bản ghi.
+For example, if you only need total revenue per region, parse each line into `region` and `amountCents` and accumulate directly into a map rather than instantiating a full DTO holding every unused field.
 
-Tuy nhiên, giữ một DTO có kiểu rõ ràng vẫn có thể tốt hơn khi dữ liệu phải qua nhiều phép biến đổi, kiểm tra schema hoặc tái sử dụng ở nhiều nơi. Giảm chuyển đổi có mục đích khác với né mọi abstraction. Ưu tiên khả năng kiểm tra tính đúng và đo phần chi phí thực.
+Still, keeping a strongly typed DTO can remain preferable when data undergoes complex transformations, schema validation, or reuse across components. Purposeful conversion reduction differs from avoiding all abstractions. Prioritize verifiability and measure actual costs.
 
-### Tránh tạo chuỗi chỉ để ghi log
+### Avoid building strings just for logging
 
 ```java
-// Tốn CPU và bộ nhớ dù mức DEBUG bị tắt:
+// Burns CPU and memory even when DEBUG is disabled:
 logger.debug("processed=" + largeObject.toString());
 
-// Logger có hỗ trợ tham số sẽ trì hoãn việc định dạng khi tắt DEBUG:
+// Parameterized logging defers formatting when DEBUG is off:
 logger.debug("stage={}, processedCount={}", stage, count);
 ```
 
-Ngay cả với log có tham số, tránh truyền object có `toString()` rất tốn kém hoặc chứa dữ liệu nhạy cảm. Đối với batch/streaming, ưu tiên ghi **số đếm theo stage hoặc cửa sổ** thay cho từng bản ghi; vừa giảm cấp phát, vừa tránh tăng độ trễ và lộ dữ liệu.
+Even with parameterized logging, avoid passing objects with expensive `toString()` methods or sensitive fields. In batch/streaming pipelines, log **per-stage or per-window counts** rather than individual records; this reduces allocations, avoids latency spikes, and prevents data exposure.
 
-## 5. Phân biệt bản sao cần thiết và bản sao dư thừa
+## 5. Distinguishing necessary copies from redundant copies
 
-`new ArrayList<>(source)` thường tạo một list mới chứa các tham chiếu đến phần tử cũ (**shallow copy**). Nếu các phần tử có thể thay đổi, sửa trạng thái bên trong một object vẫn có thể được quan sát từ cả hai list. `List.copyOf(source)` cung cấp list không cho phép thay đổi cấu trúc và từ chối phần tử `null`, nhưng **không deep-copy từng object**; trong một số trường hợp nó có thể tái sử dụng cấu trúc bất biến sẵn có.
+`new ArrayList<>(source)` typically creates a new list pointing to the same elements (**shallow copy**). If elements are mutable, mutating an object's internal state remains visible through both lists. `List.copyOf(source)` returns an unmodifiable list rejecting `null` elements, yet **does not deep-copy elements**; in some cases it can reuse an already unmodifiable backing structure.
 
-| Kỹ thuật | Lợi ích | Điều phải kiểm tra |
+| Technique | Benefit | What to verify |
 |---|---|---|
-| Truyền `Collection` chỉ đọc giữa các stage đồng bộ | Tránh tạo list mới | Bên sở hữu có sửa collection trong thời gian dùng không? |
-| Tái sử dụng DTO bất biến | Không cần sao chép để phòng mutation | Có tham chiếu nội bộ nào thực sự mutable không? |
-| Dùng `List.subList(from, to)` làm view tạm | Tránh copy phần đoạn | View giữ liên hệ với list gốc, có thể giữ bộ nhớ gốc và bị ảnh hưởng bởi thay đổi cấu trúc |
-| Dùng `ByteBuffer.slice()` cho đoạn byte | View lên dữ liệu nền, tránh copy trong bước cắt | Chung storage và có thể chung trạng thái dữ liệu; lifetime và mutation phải an toàn |
-| Ghi/đọc theo lô | Giảm call và overhead protocol | Không tạo batch quá lớn, có cơ chế xả và retry |
-| Sao chép có chủ đích ở ranh giới async | Bảo đảm ownership và dữ liệu nhất quán | Xác định trường nào cần snapshot, tránh copy cả object graph khi không cần |
+| Pass a read-only `Collection` across synchronous stages | Avoids creating new lists | Could the owner mutate the collection during use? |
+| Reuse immutable DTOs | No defensive copying needed against mutation | Are any nested fields actually mutable? |
+| Use `List.subList(from, to)` as a temporary slice view | Avoids copying slice elements | The view pins the backing list in memory and breaks on structural modifications |
+| Use `ByteBuffer.slice()` for byte ranges | View over underlying data, avoids copy while slicing | Shares backing storage and data visibility; lifetime and mutation must stay safe |
+| Batch reads/writes | Reduces call and protocol overhead | Keep batch sizes bounded; handle flushing and retries |
+| Intentional copy at async boundaries | Ensures ownership and consistent snapshots | Copy only needed fields; avoid cloning whole object graphs unnecessarily |
 
-**Không áp dụng “zero-copy” bằng mọi giá.** Nếu một worker gửi tham chiếu đến buffer cho thread khác, rồi ghi đè buffer ngay sau đó, downstream có thể đọc dữ liệu đã bị thay đổi. Bản sao hoặc cơ chế chuyển quyền sở hữu buffer là cần thiết. Với `subList`, giữ một view rất nhỏ trong thời gian dài đôi khi làm cả list gốc không được giải phóng; một bản sao nhỏ khi đó lại giảm bộ nhớ đỉnh.
+**Do not chase "zero-copy" at all costs.** If a worker passes a buffer reference to another thread and immediately overwrites the buffer, downstream reads corrupted data. Defensive copies or explicit buffer ownership transfer are required there. With `subList`, holding a tiny slice long-term pins the entire backing list in memory; making a small copy in that case actually lowers peak heap.
 
-Trong Java, API tạo view lên mảng/buffer có thể tránh copy ở cấp chương trình, nhưng không mặc nhiên bảo đảm **zero-copy ở cấp kernel, mạng hoặc storage**. Hãy mô tả ranh giới cụ thể, tránh coi mọi phép truyền dữ liệu là không sao chép.
+In Java, buffer/array view APIs avoid copies at the application layer without automatically guaranteeing **zero-copy at the kernel, network, or storage layers**. Specify exact boundaries rather than labeling every transfer zero-copy.
 
-## 6. Join: giảm bản sao nhưng vẫn giữ index cần thiết
+## 6. Joins: cutting copies while keeping necessary indexes
 
-Một phép join giữa `orders` và `products` thường được viết bằng hai vòng lặp lồng nhau:
+A join between `orders` and `products` is often written with nested loops:
 
 ```java
 for (Order order : orders) {
     for (Product product : products) {
         if (product.id().equals(order.productId())) {
-            // xử lý cặp khớp
+            // process matching pair
         }
     }
 }
 ```
 
-Với `N` đơn hàng và `M` sản phẩm, cách này có thể cần tới `O(N × M)` phép so sánh. Dựng **một bảng index** `Map<productId, Product>` tốn thêm bộ nhớ `O(M)` nhưng giúp việc tìm kiếm trung bình gần `O(1)` trên mỗi đơn hàng, giảm tổng thời gian xuống gần `O(N + M)` (giả định hashing thông thường, khóa phù hợp).
+With `N` orders and `M` products, this can perform up to `O(N × M)` comparisons. Building **one hash index** `Map<productId, Product>` uses `O(M)` extra memory yet gives near-`O(1)` expected lookups per order, dropping total time toward `O(N + M)` (assuming normal hashing and well-behaved keys).
 
-Ví dụ tự chứa:
+Self-contained example:
 
 ```java
 import java.util.HashMap;
@@ -265,13 +265,13 @@ class IndexedJoin {
 }
 ```
 
-Phương thức này không tạo `List<JoinedRow>` trung gian; cặp khớp được chuyển trực tiếp tới `receiver` (ví dụ accumulator tổng hợp). Bảng `byId` là **bộ nhớ có chủ đích** để đổi lấy tốc độ. Nếu receiver cần giữ cặp để xử lý bất đồng bộ, nó phải bảo đảm vòng đời dữ liệu và backpressure, có thể cần sao chép hoặc hàng đợi hữu hạn.
+This method avoids creating an intermediate `List<JoinedRow>`; matched pairs stream straight into `receiver` (such as an aggregation accumulator). The `byId` table is **intentional memory** traded for speed. If the receiver buffers pairs asynchronously, it must enforce data lifetime safety and backpressure, potentially needing copies or a bounded queue.
 
-Ví dụ trên giả định **một sản phẩm duy nhất theo ID**. Nếu nhiều dòng dimension cùng một key là hợp lệ, cần `Map<String, List<Product>>` hoặc chiến lược join khác; không được tùy tiện lấy dòng đầu tiên vì sẽ thay đổi kết quả. Khi bảng dimension quá lớn để giữ trong RAM, cân nhắc sort-merge join, partition join hoặc dữ liệu lưu trên đĩa/phân tán; giảm materialization không có nghĩa ép toàn bộ dữ liệu vào một hash map trong bộ nhớ.
+This example assumes **unique products per ID**. If multiple dimension rows per key are valid, use `Map<String, List<Product>>` or another join strategy; never arbitrarily pick the first row, as that changes results. When the dimension table exceeds RAM, consider sort-merge joins, partitioned joins, or disk/distributed storage; avoiding materialization does not mean stuffing everything into an in-memory hash map.
 
-## 7. Batch: xử lý theo luồng và theo lô có giới hạn
+## 7. Batch: streaming I/O and bounded batching
 
-Một batch lớn thường không cần giữ toàn bộ file trong RAM. Cách đọc sau tạo danh sách toàn bộ dòng:
+A large batch rarely needs the entire file held in RAM. The code below loads every line into a list:
 
 ```java
 List<String> allLines = Files.readAllLines(path);
@@ -280,7 +280,7 @@ for (String line : allLines) {
 }
 ```
 
-Thay vào đó, có thể dùng `BufferedReader` và xử lý từng dòng:
+Instead, stream line by line with `BufferedReader`:
 
 ```java
 import java.io.BufferedReader;
@@ -304,133 +304,133 @@ class StreamingFileReader {
 }
 ```
 
-Một cách khác là `try (Stream<String> lines = Files.lines(path, UTF_8))`; nhớ **đóng stream** vì nó sở hữu tài nguyên I/O. Đọc từng dòng không tự bảo đảm bộ nhớ hằng số nếu `process()` vẫn thêm mọi bản ghi vào một `List` hoặc tạo map có số khóa tăng vô hạn.
+Alternatively, use `try (Stream<String> lines = Files.lines(path, UTF_8))`; remember to **close the stream** since it holds an OS I/O handle. Reading line by line does not automatically guarantee constant memory if `process()` still appends every record into a `List` or populates an unbounded-key map.
 
-Khi ghi xuống database hoặc broker, việc ghi riêng từng dòng có thể làm tăng round-trip. Giải pháp thường là **micro-batch có giới hạn**, ví dụ tối đa 500–2.000 dòng mỗi lần tùy phép đo và giới hạn của sink:
+When writing to a database or broker, row-by-row writes inflate round-trips. A common pattern is **bounded micro-batching**, e.g., up to 500–2,000 rows per flush depending on measurements and sink limits:
 
 ```text
-Đọc một phần tử
+Read one element
   -> validate + transform
-  -> thêm vào buffer có dung lượng tối đa B
-  -> đủ B phần tử: flush tới sink, xác nhận theo hợp đồng
-  -> xả buffer và tiếp tục
-Kết thúc nguồn: flush phần còn lại
+  -> append to buffer of max capacity B
+  -> reach B elements: flush to sink, await contract ack
+  -> clear buffer and continue
+End of source: flush remainder
 ```
 
-Buffer giúp giảm số lời gọi I/O nhưng vẫn có giới hạn bộ nhớ `O(B)` cho phần chờ ghi. Cần xử lý riêng tình huống flush thất bại, một phần batch đã commit và retry dẫn đến ghi trùng. Không được xóa buffer hoặc xác nhận tiến độ trước khi các bản ghi bắt buộc đã bền vững theo hợp đồng.
+Buffering cuts I/O calls while bounding buffer memory to `O(B)`. Handle flush failures, partial batch commits, and duplicate writes on retry explicitly. Never clear the buffer or advance progress markers before required records are durable per contract.
 
-## 8. Streaming và xử lý phân tán: quản lý state, cửa sổ, backpressure
+## 8. Streaming and distributed processing: state, windows, and backpressure
 
-Trong streaming, số sự kiện có thể không có điểm kết thúc. Cách viết `events.collect(toList())` hoặc gom mọi bản ghi trong một cửa sổ không giới hạn sẽ làm state tăng theo thời gian.
+In streaming, events may never end. Writing `events.collect(toList())` or buffering all raw records in an unbounded window grows state indefinitely.
 
-### 8.1. Tổng hợp tăng dần theo key
+### 8.1. Incremental aggregation by key
 
-Thay vì giữ mọi giao dịch của một cửa sổ rồi mới tính tổng, duy trì accumulator theo `(windowId, key)`:
+Instead of storing every transaction in a window before summing, maintain an accumulator per `(windowId, key)`:
 
 ```text
 state[(window=10:00-10:05, region=HN)] = {count=127, sum=...}
 state[(window=10:00-10:05, region=HCM)] = {count=85, sum=...}
 ```
 
-Khi cửa sổ được phép hoàn tất theo **watermark** và chính sách late events, ghi kết quả rồi loại bỏ hoặc chuyển trạng thái đã hoàn tất. Cần quy định cách xử lý sự kiện đến muộn: bỏ có báo cáo, cập nhật kết quả đã phát hay giữ thêm thời gian. Nếu late events làm sửa kết quả, sink phải hỗ trợ upsert/version hoặc cơ chế tránh cộng trùng.
+Once a window closes per **watermark** and late-event policy, emit the result and evict or finalize state. Define how late events behave: drop with reporting, emit updates, or keep state longer. If late events revise emitted outputs, sinks must support upserts/versioning or duplicate suppression.
 
-Không phải phép tổng hợp nào cũng cộng dồn được với bộ nhớ nhỏ. Ví dụ:
+Not every aggregation updates incrementally in tiny memory. For example:
 
-- `count`, `sum`, `min`, `max` thường có thể cập nhật tăng dần.
-- `average` có thể lưu `sum` và `count` rồi tính ở cuối.
-- `median` chính xác thường cần nhiều thông tin hơn; thuật toán xấp xỉ có thể giảm state nhưng làm đổi độ chính xác.
-- `distinct` chính xác cần tập khóa đã gặp trong phạm vi xác định; cấu trúc xấp xỉ như HyperLogLog giảm bộ nhớ nhưng đổi lại sai số ước lượng.
+- `count`, `sum`, `min`, `max` usually update incrementally.
+- `average` can store `sum` and `count` and divide at the end.
+- Exact `median` generally requires far more state; approximate algorithms shrink state at the cost of accuracy bounds.
+- Exact `distinct` needs the set of seen keys within scope; sketches like HyperLogLog shrink memory in exchange for estimation error.
 
-### 8.2. Bounded queues và backpressure
+### 8.2. Bounded queues and backpressure
 
-Giữa reader, processor và writer bất đồng bộ, dùng queue **hữu hạn** và chính sách chờ/điều tiết tải. Queue vô hạn trông có vẻ giúp các stage độc lập, nhưng khi sink chậm, nó trở thành bộ nhớ trung gian tăng không kiểm soát.
+Between asynchronous readers, processors, and writers, use **bounded** queues with explicit wait/throttling policies. Unbounded queues appear to decouple stages, yet when a sink slows down they become uncontrolled memory buffers.
 
-Một cấu hình cần cân nhắc:
+Parameters to balance:
 
-| Tham số | Tác dụng | Rủi ro nếu đặt quá lớn |
+| Parameter | Benefit | Risk if set too high |
 |---|---|---|
-| Số phần tử mỗi micro-batch | Giảm overhead gửi/ghi | Tăng thời gian chờ, dung lượng bộ đệm, phạm vi retry |
-| Sức chứa queue giữa stage | Hấp thụ chênh lệch tốc độ ngắn hạn | Tăng memory, làm lỗi chậm biểu lộ |
-| Số cửa sổ mở đồng thời | Cho phép xử lý event đến trễ | State tăng theo key và cửa sổ |
-| Độ dài TTL state | Giới hạn dữ liệu quá cũ | TTL ngắn có thể loại bỏ late events hợp lệ |
-| Kích thước checkpoint | Quyết định chi phí lưu/phục hồi state | Snapshot quá lớn làm tăng I/O và thời gian phục hồi |
+| Elements per micro-batch | Cuts send/write overhead | Raises wait latency, buffer size, retry blast radius |
+| Inter-stage queue capacity | Absorbs brief rate mismatches | Raises memory footprint, delays surfacing failures |
+| Concurrent open windows | Accommodates late events | State grows with key count and open windows |
+| State TTL duration | Caps stale data retention | Too short drops valid late events |
+| Checkpoint size | Governs state save/restore cost | Oversized snapshots inflate I/O and recovery time |
 
-Backpressure không được biến thành “drop” âm thầm khi hệ thống yêu cầu không mất dữ liệu. Khi queue đầy, cần chờ, giảm tốc nguồn, lưu bền vững hoặc xử lý lỗi theo chính sách của pipeline.
+Backpressure must not degrade into silent drops when zero data loss is required. When queues fill, block/wait, throttle the source, persist durably, or route per pipeline error policy.
 
-### 8.3. Khi xử lý phân tán
+### 8.3. In distributed processing
 
-Mỗi bước `shuffle` hoặc chuyển partition có thể kéo theo serialization, truyền mạng, buffer và bản sao dữ liệu. Vì vậy:
+Every `shuffle` or partition transfer triggers serialization, network transfer, buffering, and data copies. Therefore:
 
-- Đẩy lọc và chọn cột cần thiết xuống sớm, **nếu bảo toàn semantics** của join và phép tổng hợp.
-- Thực hiện **partial aggregation** ở nơi dữ liệu đang nằm rồi truyền kết quả gọn hơn khi phép toán cho phép kết hợp (associative) và cách xử lý thứ tự/số học được xác định.
-- Partition theo khóa có chủ đích để giảm shuffle thừa; tránh gom mọi dữ liệu về một worker gây nghẽn.
-- Với dimension nhỏ và được chia sẻ nhiều lần, broadcast/index một bản phù hợp có thể rẻ hơn join phải truyền cả hai phía; hãy tính tổng bộ nhớ khi nhân bản cho mỗi worker.
+- Push filters and column projections early, **provided join and aggregation semantics remain intact**.
+- Perform **partial aggregation** where data resides and ship compact intermediates when operations are associative and ordering/numeric rules are preserved.
+- Partition intentionally by key to avoid pointless shuffles; avoid funneling everything onto one overloaded worker.
+- For small, heavily reused dimension tables, broadcasting/indexing a copy can beat shuffling both sides; calculate total memory across all replicated workers.
 
-Trong phân tán, một phần dữ liệu được sao chép để **chịu lỗi, checkpoint, replay hoặc bảo đảm nhất quán** là cần thiết. Không được loại bỏ chúng chỉ vì mục tiêu giảm bytes; phải phân biệt bản sao vận hành có giá trị với bản sao thừa trong logic biến đổi.
+In distributed setups, certain data copies exist for **fault tolerance, checkpoints, replay, or consistency**. Do not strip those away just to save bytes; separate valuable operational replication from redundant transformation copies.
 
-## 9. Chọn phương án tối ưu theo bài toán
+## 9. Selecting optimizations by problem pattern
 
-| Hiện tượng quan sát | Hướng xử lý | Khi nào không nên áp dụng máy móc |
+| Observed issue | Action to consider | When NOT to apply mechanically |
 |---|---|---|
-| Nhiều `toList()` nối tiếp giữa `filter/map` | Ghép thành một Stream đến terminal operation | Cần giữ snapshot trung gian để tái sử dụng hoặc debug có kiểm soát |
-| `List<DTO>` được tạo chỉ để `groupingBy` | Gom trực tiếp trên dữ liệu hiện có | DTO còn phục vụ kiểm tra/định dạng ở nhiều đầu ra |
-| Join lồng nhau quét lại dimension | Dựng index theo key một lần | Dimension không vừa RAM hoặc cần join nhiều-một |
-| Đọc cả file vào list | Đọc tăng dần và batch có giới hạn | Cần truy cập ngẫu nhiên nhiều lần và file đủ nhỏ |
-| Copy object qua từng stage | Truyền tham chiếu bất biến hoặc view an toàn | Stage khác thread/process có thể sửa hoặc giữ dữ liệu lâu |
-| Queue và window state tăng dần | Giới hạn queue, TTL/window, partial aggregation | Bỏ dữ liệu sẽ làm vi phạm correctness hoặc SLA |
-| Gửi rất nhiều bản ghi qua mạng | Chọn cột cần thiết, partial aggregation, batch hợp lý | Gộp sai thứ tự hoặc làm đổi phép toán không associative |
-| Chạy `parallelStream()` để “giảm thời gian” | Đo workload, contention và overhead; thử nghiệm có kiểm soát | Nguồn nhỏ, phép toán nhẹ, side effect hoặc shared mutable state |
+| Chained `toList()` between `filter/map` | Fuse into one Stream ending at the terminal operation | Intermediate snapshot is genuinely needed for reuse or controlled debugging |
+| `List<DTO>` built solely for `groupingBy` | Aggregate directly from existing input records | DTO also handles validation/formatting for multiple outputs |
+| Nested-loop join rescanning dimension | Build a one-time key index | Dimension does not fit in RAM or requires many-to-one handling |
+| Loading entire file into a list | Stream incrementally and batch within bounds | Random multi-pass access is needed and file is tiny |
+| Copying objects at every stage | Pass immutable references or safe views | Another thread/process may mutate or retain data long-term |
+| Growing queues and window state | Bound queues, apply TTL/windows, partial aggregation | Dropping data violates correctness or SLAs |
+| Sending excessive records over network | Project needed columns, partial aggregate, batch appropriately | Improperly reorders or breaks non-associative operations |
+| Switching to `parallelStream()` to "go faster" | Measure workload, contention, and overhead; test under control | Small inputs, trivial work, side effects, or shared mutable state |
 
-Một số phép toán **buộc phải materialize**: sắp xếp toàn bộ dữ liệu, top-k không có cấu trúc tối ưu phù hợp, full outer join, kiểm tra toàn bộ tập hoặc định dạng cuối cần truy cập ngẫu nhiên. Ở đó, nên chọn cấu trúc dữ liệu thích hợp, giới hạn phạm vi, spill sang đĩa hoặc thay thuật toán; việc chỉ thay `Stream` bằng vòng lặp không giải quyết gốc rễ.
+Some operations **must materialize**: full sorting, top-k without bounded heaps, full outer joins, whole-dataset checks, or final formats requiring random access. There, choose fitting data structures, limit scope, spill to disk, or change the algorithm; simply rewriting a `Stream` as a loop will not fix the root cost.
 
-## 10. Đo lường để xác nhận cải thiện
+## 10. Measuring to confirm improvements
 
-Đề xuất thí nghiệm với cùng một nguồn dữ liệu gồm 10 nghìn, 100 nghìn và 1 triệu bản ghi; thay đổi tỉ lệ bản ghi bị lọc, số key phân nhóm, tỉ lệ match khi join và kích thước dimension. Những biến này có thể làm thay đổi kết luận tối ưu.
+Test against the same data source at 10 thousand, 100 thousand, and 1 million records; vary filter selectivity, group key counts, join match rates, and dimension sizes. These variables can flip which optimization wins.
 
-### Các chỉ số cần theo dõi
+### Metrics to track
 
-| Chỉ số | Ý nghĩa | Cách đọc kết quả |
+| Metric | Meaning | How to interpret |
 |---|---|---|
-| Throughput (bản ghi/giây) | Năng lực xử lý | Cao hơn với cùng đầu vào và kết quả đúng thường là cải thiện |
-| Thời gian xử lý và p95/p99 latency | Trải nghiệm với batch/streaming | Tối ưu throughput có thể làm latency tệ hơn |
-| Allocation rate (byte/bản ghi) | Mức tạo object | Giảm allocation thường giảm áp lực GC nhưng chưa chắc giảm CPU |
-| Số lần và thời lượng GC | Chi phí thu gom | Cần đối chiếu cùng cấu hình heap/JVM |
-| Peak heap / RSS | Bộ nhớ đỉnh | Đánh giá nguy cơ vượt giới hạn container |
-| CPU usage và CPU time | Chi phí tính toán | Kiểm tra mục tiêu CPU-bound hoặc memory-bound |
-| Bytes truyền mạng / ghi storage | Chi phí phân tán và I/O | Giảm chuyển đổi/shuffle có thể cải thiện nhiều hơn tối ưu vòng lặp |
-| Sai lệch đối soát kết quả | Tính đúng sau tối ưu | Phải bằng 0 theo hợp đồng và quy tắc số học đã chọn |
+| Throughput (records/s) | Processing capacity | Higher for identical inputs and valid outputs generally indicates improvement |
+| Processing time and p95/p99 latency | Batch/streaming experience | Optimizing throughput can worsen tail latency |
+| Allocation rate (bytes/record) | Object creation load | Lower allocation reduces GC pressure yet does not guarantee lower CPU |
+| GC count and duration | Collection overhead | Compare under identical heap/JVM settings |
+| Peak heap / RSS | Peak memory footprint | Assess risk of hitting container memory limits |
+| CPU usage and CPU time | Compute cost | Verify CPU-bound vs. memory-bound hypotheses |
+| Network / storage bytes | Distributed and I/O cost | Cutting conversions/shuffles often beats micro-optimizing loops |
+| Result reconciliation diff | Post-optimization correctness | Must be zero per contract and chosen arithmetic rules |
 
-Với microbenchmark Java, dùng **JMH** thay vì tự đo một vòng ngắn bằng `System.nanoTime()`. Cần warm-up, nhiều lần đo/fork, tránh dead-code elimination bằng consumer của benchmark và kiểm tra allocation. Với ứng dụng thực, kết hợp Java Flight Recorder (JFR), công cụ phân tích GC và đo end-to-end trên dữ liệu đại diện.
+For Java microbenchmarks, use **JMH** rather than timing a short loop once with `System.nanoTime()`. Include warm-up, multiple iterations/forks, blackhole consumption, and allocation profiling. For real applications, pair Java Flight Recorder (JFR), GC logs, and end-to-end runs on representative data.
 
-Các phép đo nên thực hiện trong điều kiện tương đương: phiên bản JVM, heap, GC, phần cứng, tải nền, kích thước input và khả năng cache. Nếu thay thuật toán, đo cả chi phí khởi tạo index, serialize, checkpoint và flush; không chỉ đo phần `map` hoặc `filter` tách rời.
+Keep experimental conditions comparable: JVM version, heap, GC, hardware, background load, input size, and cache warmth. When changing algorithms, include index construction, serialization, checkpointing, and flushing costs—not just an isolated `map` or `filter`.
 
-### Ví dụ kết quả giả định để diễn giải
+### Illustrative hypothetical comparison for interpretation
 
-| Phiên bản | Throughput | Allocation/bản ghi | Peak heap | Ghi chú |
+| Version | Throughput | Allocation/record | Peak heap | Notes |
 |---|---:|---:|---:|---|
- Ba pipeline và hai list trung gian | 180.000 dòng/s | 160 B | 620 MB | Baseline giả định |
- Một Stream `filter → groupingBy` | 260.000 dòng/s | 96 B | 430 MB | Giảm materialization |
- Vòng lặp với accumulator | 275.000 dòng/s | 88 B | 400 MB | Cải thiện nhỏ so với Stream |
+| Three pipelines and two intermediate lists | 180,000 rows/s | 160 B | 620 MB | Hypothetical baseline |
+| Single Stream `filter → groupingBy` | 260,000 rows/s | 96 B | 430 MB | Reduced materialization |
+| Loop with accumulator | 275,000 rows/s | 88 B | 400 MB | Modest improvement over Stream |
 
-**Đây là số minh họa, không phải benchmark đã chạy hay kết quả mặc định của Java.** Nếu dữ liệu thật nhỏ, số key ít hoặc JVM tối ưu khác, kết quả có thể đảo chiều. Mục tiêu là đặt giả thuyết, đo, đối soát và chọn triển khai cân bằng hiệu năng với độ rõ ràng.
+**These are illustrative numbers, not executed benchmarks or universal Java guarantees.** With tiny datasets, few keys, or different JVM optimizations, results can invert. The goal is to form hypotheses, measure, reconcile, and pick an implementation balancing speed with clarity.
 
-## 11. Kiểm thử để tránh tối ưu làm sai kết quả
+## 11. Testing so optimizations do not corrupt results
 
-Sau khi giảm dữ liệu trung gian, một bước lọc, chuyển đổi hoặc sao chép trước đây có thể đã vô tình đóng vai trò bảo vệ dữ liệu đầu vào. Bộ kiểm thử cần xác nhận:
+After removing intermediate passes, an earlier filter, conversion, or copy might have been accidentally guarding input invariants. Tests must verify:
 
-1. **Giữ semantics:** kiểm tra null, dòng lỗi, duplicate key, số âm, zero, overflow và dữ liệu đầu vào rỗng.
-2. **Giữ phép join:** đối chiếu số lượng bản ghi match/unmatch, quy tắc duplicate key và các trường hợp one-to-many.
-3. **Giữ ordering khi bắt buộc:** list kết quả có thứ tự hay chỉ là tập/map? Không so sánh `HashMap` bằng thứ tự duyệt không được bảo đảm.
-4. **Không xuất hiện mutation ngoài ý muốn:** thay copy bằng view/tham chiếu phải có contract ownership và immutability rõ.
-5. **Đúng trên restart/retry:** với streaming hoặc batch có checkpoint, flush thất bại không mất dữ liệu hoặc nhân đôi tác động nghiệp vụ.
-6. **Đúng với event-time:** window, watermark, sự kiện đến muộn và TTL state không bị thay đổi do tối ưu.
-7. **Hiệu năng trên tải lớn:** không tăng không giới hạn các buffer, map theo key hoặc list chưa giải phóng.
+1. **Preserved semantics:** nulls, malformed rows, duplicate keys, negatives, zeros, overflows, and empty inputs.
+2. **Preserved join rules:** matched/unmatched counts, duplicate key handling, and one-to-many cases.
+3. **Preserved ordering when required:** is the output list ordered or just a set/map? Never assert `HashMap` iteration order when unordered.
+4. **No unintended mutations:** replacing copies with views/references requires clear ownership and immutability contracts.
+5. **Correctness across restarts/retries:** in streaming or checkpointed batches, flush failures must neither drop records nor double-apply business effects.
+6. **Event-time accuracy:** windows, watermarks, late events, and state TTL must remain unchanged by optimizations.
+7. **Behavior at scale:** no unbounded growth in buffers, keyed maps, or unfreed lists.
 
-Một dạng kiểm thử đối chiếu hữu ích là chạy **bản rõ ràng ban đầu** và **bản đã tối ưu** trên cùng các bộ dữ liệu, so sánh toàn bộ kết quả theo hợp đồng. Nếu dùng số thực hoặc phép tổng hợp phân tán, cần quy định sai số chấp nhận được và thứ tự kết hợp phép tính vì đổi thứ tự cộng số thực có thể thay đổi bit kết quả.
+A practical regression check runs the **clear original implementation** and the **optimized implementation** side by side over shared datasets, comparing full outputs per contract. With floating-point math or distributed aggregation, specify error tolerances and associativity rules because reordering floating-point additions can alter low-order bits.
 
-## 12. Bài tập thực hành
+## 12. Practice exercise
 
-Bạn nhận 1 triệu bản ghi giao dịch với các trường `orderId`, `productId`, `region`, `amountCents`, `valid`. Bảng sản phẩm có 30 nghìn dòng. Pipeline hiện chạy theo thứ tự:
+You receive 1 million transaction records with fields `orderId`, `productId`, `region`, `amountCents`, and `valid`. The product table has 30 thousand rows. Currently the pipeline executes:
 
 ```text
 loadAll
@@ -441,14 +441,14 @@ loadAll
   -> saveResults()
 ```
 
-Hãy triển khai lại theo hướng:
+Refactor it along these steps:
 
-1. Đọc theo lô hữu hạn hoặc xử lý dữ liệu tăng dần; áp dụng validate/filter trước những phép biến đổi tốn kém.
-2. Dựng index `productId → Product` cho bảng dimension nếu phù hợp bộ nhớ và quan hệ khóa.
-3. Join từng đơn hàng rồi **cộng trực tiếp** vào accumulator theo `(region, category)` mà không tạo list các dòng đã join.
-4. Chọn một ranh giới ghi batch có giới hạn và mô tả cách retry/đối soát để không mất hoặc cộng trùng kết quả.
-5. Đo peak heap, allocation, throughput, p95 latency và so sánh kết quả nghiệp vụ với triển khai ban đầu trên các bộ dữ liệu khác kích thước.
+1. Read in bounded chunks or stream incrementally; validate/filter before expensive transformations.
+2. Build a `productId → Product` index for the dimension table when memory and key uniqueness allow.
+3. Join each order and **accumulate directly** into a `(region, category)` accumulator without materializing a joined-rows list.
+4. Define a bounded write batch boundary and describe retry/reconciliation handling to prevent lost or double-counted results.
+5. Measure peak heap, allocation, throughput, and p95 latency, comparing business outputs against the original implementation across varied dataset sizes.
 
-**Câu hỏi mở rộng:** nếu số `(region, category)` tăng đến hàng chục triệu khóa, có nên tiếp tục giữ toàn bộ map trong RAM? Hãy cân nhắc partition, spill-to-disk, database aggregation hoặc hệ thống xử lý phân tán, và giải thích đánh đổi giữa lượng state, I/O, latency và khả năng replay.
+**Extension question:** if `(region, category)` keys grow to tens of millions, should the full map remain in RAM? Weigh partitioning, spill-to-disk, database aggregation, or distributed processing, explaining tradeoffs across state size, I/O, latency, and replayability.
 
-**Tiêu chí hoàn thành:** chỉ loại bỏ các bước materialize/copy không cần thiết; không làm thay đổi quy tắc lọc, join, tổng hợp hoặc checkpoint; có kết quả đo và đối soát để chứng minh cải thiện trên workload mục tiêu.
+**Completion criteria:** remove only unnecessary materializations/copies; preserve all filtering, joining, aggregation, and checkpoint semantics; provide measurements and reconciliation proving improvement on the target workload.

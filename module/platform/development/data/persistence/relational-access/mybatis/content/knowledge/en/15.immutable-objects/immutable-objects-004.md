@@ -1,59 +1,59 @@
-# Ảnh hưởng của thông tin tên tham số khi biên dịch
+# Impact of Parameter Name Information During Compilation
 
-## 1. Tên trong mã nguồn chưa chắc tồn tại trong file `.class`
+## 1. Names in Source Code Are Not Guaranteed to Exist in `.class` Files
 
-Khi viết một mô hình đọc bất biến, ta thường đặt tên đối số constructor theo ý nghĩa nghiệp vụ:
+When writing an immutable read model, we usually name constructor arguments after their domain meaning:
 
 ```java
 public AccountView(Long accountId, String displayName, String email) {
-    // Gán các giá trị vào trường tương ứng.
+    // Assign values to corresponding fields.
 }
 ```
 
-MyBatis chạy với các lớp đã biên dịch. Nếu cơ chế ánh xạ cần biết tên `accountId`, `displayName` hoặc `email`, những tên đó phải được cung cấp theo một cách MyBatis đọc được. Việc nhìn thấy tên đẹp trong file `.java` không bảo đảm Java reflection sẽ trả về chính các tên ấy tại thời điểm chạy.
+MyBatis operates on compiled classes. If the mapping mechanism needs to know the names `accountId`, `displayName`, or `email`, those names must be provided in a way MyBatis can read. Seeing clean names in a `.java` file does not guarantee that Java reflection will return those exact names at runtime.
 
-Với một lớp Java thông thường biên dịch bằng `javac`, cờ `-parameters` lưu thông tin tên tham số hình thức vào file `.class`. Nếu không có metadata này, Java reflection thường trả về các tên tổng hợp như `arg0`, `arg1`, `arg2` và báo rằng tên thật không hiện diện.
+For a regular Java class compiled with `javac`, the `-parameters` flag stores formal parameter name metadata in the `.class` file. Without this metadata, Java reflection typically returns synthetic names such as `arg0`, `arg1`, `arg2` and reports that the real names are not present.
 
-Điều này liên quan trực tiếp đến MyBatis khi:
+This directly affects MyBatis when:
 
-- Dùng `name` trong các phần tử `<idArg>` hoặc `<arg>` để nhận diện đối số constructor.
-- Dùng chế độ tự động ánh xạ constructor theo tên đối số.
-- Dựa vào tên tham số thật của phương thức Mapper cho biểu thức SQL.
+- Using `name` in `<idArg>` or `<arg>` elements to identify constructor arguments.
+- Using name-based constructor auto-mapping mode.
+- Relying on actual parameter names of Mapper methods for SQL expressions.
 
-Các cơ chế trên có liên quan đến tên nhưng thuộc những đường xử lý khác nhau. Bài học tập trung vào constructor của đối tượng kết quả và chỉ đối chiếu Mapper ở mức cần thiết.
+The mechanisms above all relate to names but belong to different processing paths. This lesson focuses on the result object's constructor and compares Mapper methods only where necessary.
 
-## 2. Tách ba lớp thông tin
+## 2. Separating Three Layers of Information
 
-Xét constructor:
+Consider the constructor:
 
 ```java
 public AccountView(Long accountId, String displayName, String email)
 ```
 
-Ta cần phân biệt:
+We need to distinguish:
 
-| Thông tin | Ví dụ | Vai trò |
+| Information | Example | Role |
 | --- | --- | --- |
-| Kiểu và thứ tự đối số | `Long`, `String`, `String` | Xác định chữ ký constructor và cách truyền giá trị theo vị trí |
-| Tên đối số | `accountId`, `displayName`, `email` | Nhận diện ý nghĩa đối số khi ánh xạ theo tên |
-| Nhãn cột kết quả SQL | `account_id`, `display_name`, `email` | Nguồn giá trị lấy từ JDBC |
+| Argument types and order | `Long`, `String`, `String` | Defines constructor signature and positional value passing |
+| Argument names | `accountId`, `displayName`, `email` | Identifies argument meaning during name-based mapping |
+| SQL result column labels | `account_id`, `display_name`, `email` | Source of values fetched from JDBC |
 
-Cờ `-parameters` tác động đến metadata tên đối số. Nó không đổi thứ tự constructor, không đổi kiểu Java, không tự sửa SQL và không tự thêm `resultMap`.
+The `-parameters` flag affects argument name metadata. It does not change constructor order, does not change Java types, does not automatically fix SQL, and does not automatically add a `resultMap`.
 
-Một hợp đồng ánh xạ đầy đủ cần nối được từ nhãn cột đến đúng đối số:
+A complete mapping contract must connect from the column label to the right argument:
 
 ```text
-Nhãn cột account_id
-    → khai báo column="account_id"
-    → đối số có tên accountId
-    → giá trị Long truyền vào constructor
+Column label account_id
+    → declaration column="account_id"
+    → argument named accountId
+    → Long value passed into constructor
 ```
 
-Nếu XML đã ánh xạ theo tên nhưng tên trong bytecode bị mất, việc các cột SQL vẫn đúng không bù được phần metadata thiếu.
+If XML maps by name but names in bytecode are lost, having the right SQL columns cannot compensate for the missing metadata.
 
-## 3. Quan sát metadata bằng Java reflection
+## 3. Observing Metadata with Java Reflection
 
-Giả sử lớp sau được lưu thành `AccountView.java` trong một thư mục thực hành:
+Suppose the following class is saved as `AccountView.java` in a practice directory:
 
 ```java
 public final class AccountView {
@@ -81,7 +81,7 @@ public final class AccountView {
 }
 ```
 
-Đoạn Java dưới đây kiểm tra chính constructor đó:
+The Java snippet below inspects that very constructor:
 
 ```java
 import java.lang.reflect.Constructor;
@@ -104,14 +104,14 @@ public class InspectConstructor {
 }
 ```
 
-Biên dịch và chạy không có `-parameters`:
+Compile and run without `-parameters`:
 
 ```shell
 javac -d out AccountView.java InspectConstructor.java
 java -cp out InspectConstructor
 ```
 
-Với một lớp Java thông thường và công cụ `javac` ở điều kiện này, kết quả điển hình là:
+With a standard Java class and `javac` under these conditions, the typical output is:
 
 ```text
 Long | name=arg0 | present=false
@@ -119,14 +119,14 @@ String | name=arg1 | present=false
 String | name=arg2 | present=false
 ```
 
-Biên dịch lại cùng các lớp với `-parameters`:
+Recompile the same classes with `-parameters`:
 
 ```shell
 javac -parameters -d out AccountView.java InspectConstructor.java
 java -cp out InspectConstructor
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Long | name=accountId | present=true
@@ -134,23 +134,23 @@ String | name=displayName | present=true
 String | name=email | present=true
 ```
 
-Đây là ví dụ để người học tự thực hành. Khi chẩn đoán ứng dụng thật, hãy kiểm tra lớp được nạp từ artifact đang chạy. Một file `.class` mới trong thư mục build không giúp ích nếu ứng dụng vẫn nạp một JAR cũ.
+This is an example for learners to practice on their own. When diagnosing a real application, inspect the class loaded from the running artifact. A fresh `.class` file in a build directory does not help if the application is still loading an older JAR.
 
-### Thông tin debug có thay thế `-parameters` không?
+### Does Debug Information Replace `-parameters`?
 
-Không nên dùng sự hiện diện của thông tin debug làm bằng chứng rằng tên tham số đã sẵn sàng cho Java reflection. Thông tin biến cục bộ và metadata tham số hình thức là các thuộc tính bytecode khác nhau. Chỉ bật `-g` không phải là cách thay thế cho `-parameters` trong cơ chế đang xét.
+Do not use the presence of debug information as proof that parameter names are ready for Java reflection. Local variable info and formal parameter metadata are different bytecode attributes. Enabling only `-g` is not a substitute for `-parameters` in the mechanism under consideration.
 
-Có thể kiểm tra bytecode bằng:
+You can inspect the bytecode with:
 
 ```shell
 javap -v -classpath out AccountView
 ```
 
-Tìm mục `MethodParameters` của constructor tương ứng. Với lớp có nhiều constructor, cần xem đúng constructor mà ánh xạ sẽ sử dụng.
+Look for the `MethodParameters` entry of the corresponding constructor. For classes with multiple constructors, examine the exact constructor that the mapping will use.
 
-## 4. Dùng tên đối số trong `resultMap`
+## 4. Using Argument Names in `resultMap`
 
-Trong ứng dụng thực tế, đặt `AccountView` ở package `example.mybatis.readmodel` và giữ constructor:
+In a real application, place `AccountView` in the `example.mybatis.readmodel` package and keep the constructor:
 
 ```java
 public AccountView(Long accountId, String displayName, String email) {
@@ -160,7 +160,7 @@ public AccountView(Long accountId, String displayName, String email) {
 }
 ```
 
-Một `resultMap` theo tên có thể được khai báo:
+A name-based `resultMap` can be declared as:
 
 ```xml
 <resultMap id="accountViewMap"
@@ -188,16 +188,16 @@ Một `resultMap` theo tên có thể được khai báo:
 </select>
 ```
 
-Ở đây, hai phần tử `<arg>` được viết theo thứ tự `email` rồi `displayName`, trong khi constructor nhận `displayName` rồi `email`. Khai báo `name` cho phép MyBatis đối chiếu chúng với tên đối số tương ứng, khi thông tin tên có thể được xác định hợp lệ.
+Here, the two `<arg>` elements are written in the order `email` then `displayName`, while the constructor takes `displayName` then `email`. Declaring `name` allows MyBatis to match them to the corresponding argument names when name information can be validly resolved.
 
-Để dựa vào tên thật được lưu từ mã nguồn, cần:
+To rely on actual names preserved from source code, you need to:
 
-1. Biên dịch lớp chứa constructor với `-parameters`.
-2. Cho phép MyBatis sử dụng tên tham số thật bằng `useActualParamName`.
-3. Giữ tên trong XML khớp chính xác với tên constructor.
-4. Giữ kiểu và danh sách đối số phù hợp với constructor cần chọn.
+1. Compile the class containing the constructor with `-parameters`.
+2. Allow MyBatis to use actual parameter names via `useActualParamName`.
+3. Keep the names in XML matching the constructor names exactly.
+4. Keep the argument types and list matching the constructor to be selected.
 
-Cấu hình MyBatis có thể ghi tường minh:
+The MyBatis configuration can state this explicitly:
 
 ```xml
 <settings>
@@ -205,13 +205,13 @@ Cấu hình MyBatis có thể ghi tường minh:
 </settings>
 ```
 
-`useActualParamName` không tạo thêm metadata trong bytecode. Nếu lớp đã được biên dịch mà không giữ tên, bật setting này ở thời điểm chạy không khôi phục được `displayName` từ mã nguồn.
+`useActualParamName` does not generate metadata in bytecode. If a class has already been compiled without retaining names, enabling this setting at runtime cannot recover `displayName` from source code.
 
-Tương tự, bật `-parameters` không sửa được tên XML bị gõ sai, chẳng hạn `name="display_name"` trong khi constructor nhận đối số tên `displayName`. Trong ánh xạ tường minh, `name` là tên đối số Java; `column` là nhãn cột SQL. Hai thuộc tính có mục đích riêng.
+Likewise, enabling `-parameters` does not fix a misspelled XML name, such as `name="display_name"` when the constructor takes an argument named `displayName`. In explicit mapping, `name` is the Java argument name; `column` is the SQL column label. The two attributes have separate purposes.
 
-## 5. Cung cấp tên bằng `@Param` trên đối số constructor
+## 5. Providing Names via `@Param` on Constructor Arguments
 
-Một cách khác là khai báo tên trực tiếp bằng annotation của MyBatis:
+Another approach is declaring names directly with MyBatis's annotation:
 
 ```java
 package example.mybatis.readmodel;
@@ -246,24 +246,24 @@ public final class AccountView {
 }
 ```
 
-Với ánh xạ constructor có `name`, MyBatis có thể sử dụng các tên được khai báo bằng `@Param`. Những tên này tạo hợp đồng rõ ràng với XML và không phụ thuộc vào việc Java reflection có giữ tên nguồn của đối số hay không.
+With constructor mapping that uses `name`, MyBatis can use the names declared via `@Param`. These names establish a clear contract with XML and do not depend on whether Java reflection retains source argument names.
 
-Tuy nhiên, `@Param` không thay đổi kết quả của `Parameter.getName()`. Nếu không có metadata tên thật, reflection vẫn có thể trả về `arg0`. MyBatis đọc giá trị annotation theo cơ chế riêng của nó.
+However, `@Param` does not change the result of `Parameter.getName()`. Without actual-name metadata, reflection can still return `arg0`. MyBatis reads the annotation value through its own mechanism.
 
-Điều này cũng tạo một sự phụ thuộc thiết kế: lớp mô hình nhập annotation từ MyBatis. Nếu muốn lớp mô hình chỉ phụ thuộc Java thuần, có thể ưu tiên `-parameters` cùng cấu hình build được kiểm soát, hoặc dùng ánh xạ theo vị trí khi phù hợp.
+This also creates a design dependency: the model class imports a MyBatis annotation. If you want the model class to depend only on plain Java, you can prefer `-parameters` with a controlled build configuration, or use positional mapping when appropriate.
 
-Khi dùng `@Param`, hãy giữ tên annotation và `name` trong XML nhất quán. Đổi tên biến Java nhưng giữ `@Param("displayName")` có thể giữ hợp đồng ánh xạ; đổi giá trị annotation thì cần xem xét lại XML.
+When using `@Param`, keep the annotation name and `name` in XML consistent. Renaming a Java variable while keeping `@Param("displayName")` can preserve the mapping contract; changing the annotation value requires reviewing the XML.
 
-## 6. Phân biệt ánh xạ tường minh với tự động ánh xạ theo tên
+## 6. Distinguishing Explicit Mapping from Name-Based Auto-Mapping
 
-Hai tình huống này dễ bị gộp làm một:
+These two situations are easy to lump together:
 
-| Tình huống | Cách nối cột với đối số |
+| Situation | How columns are matched to arguments |
 | --- | --- |
-| `<constructor>` có các `<arg name="...">` | XML chỉ rõ `name`, `column` và kiểu cho từng đối số |
-| Tự động ánh xạ constructor theo tên | MyBatis tự đối chiếu tên đối số với các cột kết quả theo cấu hình |
+| `<constructor>` with `<arg name="...">` | XML explicitly specifies `name`, `column`, and type for each argument |
+| Name-based constructor auto-mapping | MyBatis automatically matches argument names to result columns according to settings |
 
-MyBatis có setting `argNameBasedConstructorAutoMapping` cho tình huống thứ hai. Khi bật chế độ này, tên đối số trở thành dữ liệu quan trọng trong quá trình tự động ánh xạ constructor:
+MyBatis has the `argNameBasedConstructorAutoMapping` setting for the second situation. When this mode is enabled, argument names become key data during constructor auto-mapping:
 
 ```xml
 <settings>
@@ -273,17 +273,17 @@ MyBatis có setting `argNameBasedConstructorAutoMapping` cho tình huống thứ
 </settings>
 ```
 
-Ví dụ, một đối số `displayName` có thể được đối chiếu với cột `display_name` nhờ cấu hình dấu gạch dưới sang camel case trong cơ chế tự động ánh xạ. Điều kiện còn lại vẫn phải phù hợp, gồm constructor được chọn và các cột mà nó cần.
+For example, an argument `displayName` can be matched to the `display_name` column thanks to underscore-to-camel-case configuration in auto-mapping. The remaining conditions must still match, including the selected constructor and the columns it requires.
 
-Bật `argNameBasedConstructorAutoMapping` không phải yêu cầu để một `<constructor>` tường minh có `name` hoạt động. Với `resultMap` đã chỉ rõ `column="display_name"`, tên cột không cần được suy ra từ đối số nữa.
+Enabling `argNameBasedConstructorAutoMapping` is not a requirement for an explicit `<constructor>` with `name` to work. With a `resultMap` already specifying `column="display_name"`, the column name no longer needs to be inferred from the argument.
 
-Nếu ứng dụng dùng nhiều constructor, cần thêm quy tắc lựa chọn phù hợp thay vì cho rằng `-parameters` tự giải quyết sự mơ hồ. Metadata tên cung cấp thông tin; nó không thay thế toàn bộ hợp đồng chọn constructor.
+If the application uses multiple constructors, add appropriate selection rules rather than assuming `-parameters` resolves ambiguity on its own. Name metadata supplies information; it does not replace the entire constructor selection contract.
 
-## 7. Đưa `-parameters` vào quy trình build
+## 7. Adding `-parameters` to the Build Pipeline
 
 ### 7.1. Gradle
 
-Trong một dự án Gradle dùng Java plugin, có thể cấu hình tác vụ biên dịch Java:
+In a Gradle project using the Java plugin, you can configure Java compilation tasks:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -291,13 +291,13 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Cấu hình cần áp dụng cho module thực sự chứa `AccountView`. Nếu mô hình nằm trong một thư viện riêng, việc chỉ cấu hình module Spring Boot gọi Mapper không làm thay đổi bytecode của thư viện đó.
+The configuration must apply to the module that actually contains `AccountView`. If the model resides in a separate library, configuring only the Spring Boot module that calls the Mapper will not alter that library's bytecode.
 
-Với dự án nhiều module, nên quản lý quy ước biên dịch ở nơi được chia sẻ và xác minh các module đã áp dụng quy ước. Không suy từ một cấu hình cấp cha rằng mọi artifact đã được biên dịch lại.
+For multi-module projects, manage compiler conventions in a shared place and verify that modules apply them. Do not infer from a parent-level setting that every artifact has been recompiled.
 
 ### 7.2. Maven
 
-Với Maven Compiler Plugin hỗ trợ cấu hình này, phần cấu hình liên quan có thể viết:
+With a Maven Compiler Plugin supporting this option, the relevant configuration can be written as:
 
 ```xml
 <plugin>
@@ -309,102 +309,102 @@ Với Maven Compiler Plugin hỗ trợ cấu hình này, phần cấu hình liê
 </plugin>
 ```
 
-Phiên bản plugin nên được quản lý rõ trong cấu hình build của dự án. Ví dụ trên chỉ thể hiện phần bật lưu tên tham số.
+The plugin version should be explicitly managed in the project's build configuration. The snippet above only shows enabling parameter name retention.
 
-### 7.3. Cần biên dịch lại lớp và dùng đúng artifact
+### 7.3. Recompile Classes and Use the Right Artifact
 
-Sau khi thêm cờ, các file `.class` cũ không tự có metadata mới. Quy trình sửa lỗi cần bảo đảm:
+After adding the flag, existing `.class` files do not automatically gain the new metadata. The troubleshooting procedure must ensure:
 
-- Lớp chứa constructor được biên dịch lại.
-- JAR đóng gói chứa phiên bản `.class` vừa tạo.
-- Ứng dụng triển khai dùng đúng JAR đó.
-- Không có phiên bản lớp khác che khuất trên classpath.
+- The class containing the constructor is recompiled.
+- The packaged JAR contains the newly produced `.class` version.
+- The deployed application uses that exact JAR.
+- No other version of the class shadows it on the classpath.
 
-Nếu IDE và CI sử dụng hai cách build khác nhau, một bên có thể giữ tên còn bên kia không. Vì vậy, kiểm tra artifact do quy trình triển khai tạo ra có giá trị hơn việc chỉ nhìn vào thiết lập IDE.
+If the IDE and CI use two different build setups, one side may retain names while the other does not. Therefore, inspecting the artifact produced by the deployment pipeline is more valuable than only looking at IDE settings.
 
-## 8. Đổi tên tham số có thể là thay đổi hợp đồng
+## 8. Renaming Parameters Can Be a Contract Change
 
-Xét constructor ban đầu:
+Consider the original constructor:
 
 ```java
 public AccountView(Long accountId, String displayName, String email)
 ```
 
-Sau khi refactor:
+After refactoring:
 
 ```java
 public AccountView(Long id, String name, String email)
 ```
 
-Chữ ký theo kiểu vẫn là `(Long, String, String)`. Nhiều đoạn Java gọi constructor bằng vị trí vẫn biên dịch bình thường. Nhưng XML dùng `name="accountId"` và `name="displayName"` không còn khớp các tên nguồn mới nếu ứng dụng dựa vào metadata tên thật.
+The signature by types is still `(Long, String, String)`. Many Java call sites invoking the constructor positionally continue to compile normally. Yet XML using `name="accountId"` and `name="displayName"` no longer matches the new source names if the application relies on actual-name metadata.
 
-Do đó, một thay đổi được IDE xem là đổi tên biến nội bộ vẫn có thể ảnh hưởng dữ liệu ánh xạ. Khi dùng tên đối số làm hợp đồng, cần đưa chúng vào phạm vi xem xét của việc refactor.
+Thus, a change treated by the IDE as an internal variable rename can still affect mapped data. When using argument names as a contract, include them within the scope of refactoring review.
 
-Ngược lại, nếu ánh xạ hoàn toàn theo vị trí, việc đổi tên thường không tác động trực tiếp đến cách ghép đối số. Rủi ro của cách đó nằm ở thay đổi thứ tự, nhất là khi hai đối số có cùng kiểu.
+Conversely, if mapping is purely positional, renaming usually has no direct impact on argument matching. The risk of that approach lies in changing order, especially when two arguments share the same type.
 
-| Cách nhận diện đối số | Thay đổi cần chú ý |
+| How arguments are identified | Changes to watch out for |
 | --- | --- |
-| Tên thật từ `-parameters` | Đổi tên constructor, thay đổi build hoặc xử lý bytecode |
-| Giá trị `@Param` | Đổi giá trị annotation hoặc XML tương ứng |
-| Vị trí và kiểu trong ánh xạ tường minh | Đổi thứ tự, kiểu hoặc số lượng đối số |
+| Actual names from `-parameters` | Renaming constructor parameters, build changes, or bytecode processing |
+| `@Param` values | Changing annotation values or corresponding XML |
+| Position and type in explicit mapping | Changing argument order, types, or count |
 
-Chọn một cách rõ ràng và kiểm soát hợp đồng của cách đó. Tránh trộn các giả định mà không biết tên nào được dùng tại thời điểm chạy.
+Pick one clear approach and govern its contract. Avoid mixing assumptions without knowing which names are used at runtime.
 
-## 9. Phân biệt với `@Param` trên phương thức Mapper
+## 9. Distinguishing from `@Param` on Mapper Methods
 
-Ví dụ phương thức Mapper:
+Example Mapper method:
 
 ```java
 AccountView findById(@Param("id") Long accountId);
 ```
 
-Annotation này cung cấp tên `id` cho tham số đầu vào của câu SQL, chẳng hạn `WHERE id = #{id}`. Nó không cung cấp tên cho ba đối số constructor của `AccountView`.
+This annotation provides the name `id` for the input parameter of the SQL statement, such as `WHERE id = #{id}`. It does not provide names for the three constructor arguments of `AccountView`.
 
-Ngược lại, `@Param("displayName")` trên constructor nói MyBatis cách nhận diện đối số tạo đối tượng kết quả. Nó không đặt tên tham số `#{id}` trong câu truy vấn.
+Conversely, `@Param("displayName")` on the constructor tells MyBatis how to identify the argument building the result object. It does not name the `#{id}` parameter in the query.
 
-Trong cùng một luồng gọi Mapper có thể có cả hai:
+Within the same Mapper call flow, both may be present:
 
 ```text
-Tham số phương thức Mapper
-    → tên dùng trong #{...}
-    → SQL và JDBC
-    → các cột kết quả
-    → tên đối số constructor
-    → đối tượng Java bất biến
+Mapper method parameter
+    → name used in #{...}
+    → SQL and JDBC
+    → result columns
+    → constructor argument name
+    → immutable Java object
 ```
 
-Khi gặp lỗi, cần xác định lỗi ở đường đầu vào hay đường dựng kết quả trước khi thay đổi annotation.
+When encountering an error, determine whether the failure is on the input path or the result-construction path before changing annotations.
 
-## 10. Quy trình chẩn đoán khi chạy được ở máy này nhưng lỗi ở máy khác
+## 10. Diagnostic Workflow When It Works on One Machine and Fails on Another
 
-Nếu cùng mã nguồn nhưng ánh xạ constructor theo tên chỉ hoạt động ở một môi trường, hãy kiểm tra theo thứ tự:
+If the same source code works for name-based constructor mapping in only one environment, check in order:
 
-1. Xác định lớp và constructor mà ứng dụng đang thực sự dùng.
-2. Kiểm tra tên bằng reflection, đặc biệt là `isNamePresent()`.
-3. Đối chiếu với metadata của `.class` trong artifact triển khai.
-4. Kiểm tra nơi biên dịch lớp có bật `-parameters` hay có `@Param` phù hợp không.
-5. Đối chiếu `useActualParamName`, cơ chế tự động ánh xạ và XML thực tế.
-6. Kiểm tra bước đóng gói, làm rối hoặc biến đổi bytecode có bảo toàn metadata, annotation cần thiết không.
-7. Đối chiếu tên và kiểu trong XML với constructor hiện tại.
+1. Identify the class and constructor the application is actually using.
+2. Inspect names via reflection, especially `isNamePresent()`.
+3. Compare against the `.class` metadata inside the deployed artifact.
+4. Check whether the build compiling that class enables `-parameters` or has appropriate `@Param` annotations.
+5. Check `useActualParamName`, auto-mapping settings, and the actual XML.
+6. Check whether packaging, obfuscation, or bytecode transformation steps preserve required metadata and annotations.
+7. Compare names and types in XML against the current constructor.
 
-| Hiện tượng | Khả năng cần kiểm tra |
+| Symptom | Possibilities to check |
 | --- | --- |
-| Reflection trả `arg0`, `arg1` | Lớp thường chưa được biên dịch với metadata tên hoặc metadata đã bị loại bỏ |
-| Có tên đúng nhưng XML vẫn lỗi | `name`, kiểu đối số hoặc lựa chọn constructor chưa khớp |
-| IDE chạy được, JAR triển khai lỗi | Cấu hình compiler hoặc artifact của hai môi trường khác nhau |
-| Đổi tên biến constructor làm truy vấn lỗi | Tên nguồn đang là một phần của hợp đồng ánh xạ |
-| Thêm `@Param` ở Mapper không sửa được lỗi tạo đối tượng | Annotation được đặt ở đường tham số truy vấn, còn lỗi nằm ở constructor kết quả |
-| Bật tự động ánh xạ nhưng cột không ghép đúng | Tên cột, tên đối số và quy tắc camel case chưa nhất quán |
+| Reflection returns `arg0`, `arg1` | Class was likely not compiled with name metadata, or metadata was stripped |
+| Names are right yet XML still errors | `name`, argument types, or constructor selection does not match |
+| Works in IDE, deployed JAR fails | Compiler config or artifacts differ between the two environments |
+| Renaming a constructor variable breaks query | Source names are part of the mapping contract |
+| Adding `@Param` on Mapper does not fix object creation | Annotation was placed on query parameter path while the error is in the result constructor |
+| Auto-mapping enabled yet columns fail to match | Column names, argument names, and camel-case rules are inconsistent |
 
-Không nên sửa hàng loạt bằng cách đổi mọi tên XML thành `arg0`, `arg1`. Những tên tổng hợp đó không diễn đạt ý nghĩa nghiệp vụ và dễ gắn cấu hình vào chi tiết biên dịch thiếu ổn định. Hãy chọn rõ nguồn tên hoặc dùng ánh xạ theo vị trí có chủ đích.
+Do not bulk-fix by changing all XML names to `arg0`, `arg1`. Those synthetic names express no domain meaning and easily tie configuration to unstable compilation details. Explicitly choose a source of names or deliberately use positional mapping.
 
-## 11. Tự kiểm tra trước khi dùng trong ứng dụng
+## 11. Pre-Use Self-Check
 
-- Lớp kết quả nhận dữ liệu qua constructor nào?
-- Ánh xạ đang nhận diện đối số bằng vị trí, metadata tên thật hay `@Param`?
-- Quy trình build nào biên dịch lớp đó, và có giữ thông tin cần thiết không?
-- Tên trong `name` của XML có phải tên Java, còn `column` có khớp nhãn cột SQL không?
-- Nếu refactor tên hoặc đổi công cụ build, phần ánh xạ nào cần được xem lại?
-- Artifact triển khai đã được kiểm tra, hay mới chỉ kiểm tra mã nguồn?
+- Through which constructor does the result class receive data?
+- Does the mapping identify arguments by position, actual-name metadata, or `@Param`?
+- Which build pipeline compiles that class, and does it preserve the required information?
+- Are `name` values in XML Java names, while `column` matches SQL column labels?
+- If names are refactored or the build tool changes, which mapping parts need review?
+- Has the deployed artifact been verified, or only the source code?
 
-Thông tin tên tham số là một phần của dữ liệu mà framework có thể sử dụng tại thời điểm chạy. Khi MyBatis dựa vào thông tin đó để tạo đối tượng bất biến, cấu hình biên dịch cần được quản lý cùng với constructor và ánh xạ SQL.
+Parameter name information is part of the data a framework can use at runtime. When MyBatis relies on that information to create immutable objects, build compilation settings must be managed alongside constructors and SQL mappings.

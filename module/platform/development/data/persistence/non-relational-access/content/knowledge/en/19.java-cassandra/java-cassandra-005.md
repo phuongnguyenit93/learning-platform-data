@@ -1,39 +1,39 @@
-# Thao tác bất đồng bộ và giới hạn số yêu cầu đang xử lý
+# Asynchronous Operations and Bounding In-Flight Requests
 
-## 1. Vì sao gọi Cassandra bất đồng bộ vẫn có thể làm nghẽn hệ thống?
+## 1. Why Can Calling Cassandra Asynchronously Still Overload the System?
 
-Một API Java phải lấy timeline đơn hàng từ Cassandra. Khi có 50 người dùng, mỗi request phản hồi nhanh; khi có 5.000 request cùng lúc, latency p99 tăng mạnh và một số request bị timeout. Developer đã dùng `CqlSession.executeAsync()`, không chặn thread xử lý HTTP, nhưng hệ thống vẫn quá tải.
+A Java API must retrieve an order timeline from Cassandra. At 50 concurrent users, every request responds quickly; at 5,000 concurrent requests, p99 latency spikes and some requests time out. Developers used `CqlSession.executeAsync()`, avoiding blocking HTTP worker threads, yet the system still overloaded.
 
-**Nguyên nhân:** *bất đồng bộ* giúp ứng dụng không chiếm một thread trong suốt thời gian chờ I/O, nhưng **không tự giới hạn** số lệnh đang được gửi, độ dài hàng đợi, số trang đang tải hoặc áp lực lên Cassandra cluster. Nếu cứ gọi `executeAsync` cho mọi request ngay khi nhận được, hệ thống có thể tạo:
+**Root cause:** *asynchrony* keeps the application from occupying a thread while waiting on I/O, yet **does not automatically bound** the number of requests being sent, queue depth, pages being fetched, or pressure on the Cassandra cluster. Calling `executeAsync` immediately for every incoming request can generate:
 
-- Quá nhiều request **in-flight** ở client/driver và coordinator.
-- Hàng đợi chờ connection/stream ID hoặc request throttler tăng nhanh.
-- Nhiều completion callbacks chạy trên driver I/O threads khiến các response khác bị chậm.
-- Fan-out tới hàng trăm partition cho một HTTP request.
-- Retry/speculative executions nhân tải đúng lúc cluster đang yếu.
-- Kết quả bất đồng bộ không được quan sát, dẫn đến mất lỗi, quá nhiều memory hoặc cập nhật trùng sau timeout.
+- Too many **in-flight** requests at client/driver and coordinator.
+- Rapidly growing queues waiting for connections/stream IDs or the request throttler.
+- Many completion callbacks running on driver I/O threads, delaying other responses.
+- Fan-out across hundreds of partitions for a single HTTP request.
+- Retries/speculative executions multiplying load precisely when the cluster is unhealthy.
+- Unobserved async results, leading to lost errors, excessive memory, or duplicate updates after timeouts.
 
-Bài thuộc chương **Java và Cassandra** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, học cách Java truy cập MongoDB (document), Redis (key–value), Cassandra (wide-column) và Neo4j (graph), lựa chọn driver, đọc/ghi, chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Trọng tâm tại đây là **API bất đồng bộ Cassandra Java Driver 4.x** và cơ chế **giới hạn số yêu cầu đồng thời/đang chờ**. Các kho khác chỉ xuất hiện trong ví dụ nguồn có thẩm quyền, cache và read model.
+This lesson belongs to the **Java and Cassandra** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, covering how Java accesses MongoDB (document), Redis (key–value), Cassandra (wide-column), and Neo4j (graph), driver selection, reads/writes, indexing, consistency, transactions, scaling, and error handling. The focus here is the **Apache Cassandra Java Driver 4.x asynchronous API** and mechanisms for **bounding concurrent/pending requests**. Other stores appear only in examples of authoritative sources, caches, and read models.
 
-**Mục tiêu học tập:** sau bài này, bạn có thể dùng `CompletionStage<AsyncResultSet>` để đọc/ghi không chặn; nối các thao tác qua `thenApply/thenCompose`; phân trang bất đồng bộ; tránh chặn I/O thread; áp dụng admission control, bounded concurrency và driver throttler; phân biệt timeout, overload, consistency error và outcome chưa rõ; đo p95/p99, queue depth và in-flight; viết bài kiểm thử tải và concurrency.
+**Learning objectives:** after this lesson, you can use `CompletionStage<AsyncResultSet>` for non-blocking reads/writes; chain operations via `thenApply/thenCompose`; paginate asynchronously; avoid blocking I/O threads; apply admission control, bounded concurrency, and the driver throttler; distinguish timeouts, overload, consistency errors, and unknown outcomes; measure p95/p99, queue depth, and in-flight counts; and write load and concurrency tests.
 
-## 2. Bất đồng bộ, song song và backpressure là ba khái niệm khác nhau
+## 2. Asynchrony, Parallelism, and Backpressure Are Three Different Concepts
 
-| Khái niệm | Ý nghĩa | Không bảo đảm |
+| Concept | Meaning | What It Does Not Guarantee |
 |---|---|---|
-| **Asynchronous I/O** | Caller nhận ngay một stage đại diện kết quả tương lai, không ngồi chờ Cassandra ở cùng thread | Request tự nhiên ít đi hoặc cluster chịu tải vô hạn |
-| **Concurrency** | Có nhiều request cùng đang thực hiện hoặc chờ response | Chúng đều thành công hoặc cùng latency thấp |
-| **Parallelism** | Nhiều tác vụ thực sự chạy song song ở CPU/node/connection | Không phải mọi async callback chạy song song |
-| **Backpressure** | Downstream/giới hạn tài nguyên khiến upstream giảm tốc, đợi có hạn hoặc bị từ chối | Không tự xuất hiện khi chỉ có một `CompletionStage` |
-| **Admission control** | Quyết định nhận bao nhiêu công việc ngay từ đầu | Không thay đổi giới hạn vật lý của Cassandra |
-| **Rate limiting** | Giới hạn tần suất *bắt đầu* request trong một khoảng thời gian | Không cố định số request đang chờ I/O |
-| **Concurrency limiting** | Giới hạn số request được *thực thi đồng thời* | Không tự giới hạn tổng RPS khi latency ngắn |
+| **Asynchronous I/O** | Caller immediately receives a stage representing a future result without blocking the same thread waiting for Cassandra | Fewer requests or infinite cluster capacity |
+| **Concurrency** | Multiple requests are executing or awaiting responses simultaneously | All succeed or maintain low latency |
+| **Parallelism** | Multiple tasks literally run simultaneously across CPUs/nodes/connections | Not every async callback runs in parallel |
+| **Backpressure** | Downstream/resource limits cause upstream to slow down, wait boundedly, or be rejected | Does not arise automatically just from using `CompletionStage` |
+| **Admission control** | Deciding upfront how much work to accept | Does not alter Cassandra's physical limits |
+| **Rate limiting** | Bounding the rate of *starting* requests over a time window | Does not fix the number of requests currently waiting on I/O |
+| **Concurrency limiting** | Bounding the number of requests *executing simultaneously* | Does not cap total RPS when latency is short |
 
-Ví dụ có 2.000 req/s, thời gian Cassandra trung bình 25 ms, số yêu cầu *trung bình* đang xử lý xấp xỉ **50** theo định luật Little (`L = λ × W`). Khi latency trung bình tăng lên 250 ms với cùng tốc độ đến, lượng công việc chưa hoàn tất có thể lên tới **500**. Nếu không giới hạn, hiệu ứng **tải tăng → chờ lâu hơn → nhiều in-flight hơn → tải tiếp tục tăng** có thể làm hệ thống suy sụp.
+For instance, at 2,000 req/s with an average Cassandra latency of 25 ms, the *average* in-flight count is roughly **50** by Little's Law (`L = λ × W`). If average latency jumps to 250 ms at the same arrival rate, uncompleted work can climb to **500**. Without bounds, the feedback loop **higher load → longer waits → more in-flight → even higher load** can collapse the system.
 
-Đây chỉ là **phép ước lượng từ giả định**, không phải giá trị tuning dùng nguyên xi trong production. Khi chọn ngưỡng, cần xem phân phối p95/p99, retry, số service instances, số replica, hot partitions, throughput và SLO thật.
+This is only an **estimate from assumptions**, not production tuning values to copy verbatim. Choosing thresholds requires inspecting p95/p99 distributions, retries, service instance counts, replica counts, hot partitions, throughput, and actual SLOs.
 
-## 3. Cấu trúc một lời gọi async từ Java tới Cassandra
+## 3. Anatomy of an Async Call from Java to Cassandra
 
 ~~~mermaid
 sequenceDiagram
@@ -43,31 +43,31 @@ sequenceDiagram
     participant C as Cassandra coordinator
     H->>A: GET /orders/O-42/events
     A->>D: executeAsync(boundStatement)
-    D-->>A: CompletionStage (chưa có kết quả)
-    Note over H,A: Không giữ thread chỉ để chờ I/O
+    D-->>A: CompletionStage (no result yet)
+    Note over H,A: Do not hold thread just to wait on I/O
     D->>C: CQL request
     C-->>D: Response page / error
     D-->>A: Complete stage
     A-->>H: DTO / mapped error
 ~~~
 
-Trong Java Driver 4.x:
+In Java Driver 4.x:
 
-- `CqlSession.executeAsync(...)` trả **`CompletionStage<AsyncResultSet>`**.
-- `CompletionStage` biểu diễn kết quả, lỗi và sự kết hợp thao tác **mà không yêu cầu `get()`/`join()`**.
-- `AsyncResultSet` chỉ chứa **trang dữ liệu hiện tại**. Nếu cần trang khác, gọi `fetchNextPage()` và nối stage tiếp.
-- Các callback gắn trực tiếp vào stage có thể chạy **trên driver Netty I/O threads**; không được chặn những thread này bằng JDBC, HTTP blocking, `sleep` hoặc `session.execute()`.
-- Driver quản lý connection pool, stream IDs, coordinator selection, retry policy và các giới hạn khác; application vẫn phải giới hạn lượng công việc mà nó sinh ra.
+- `CqlSession.executeAsync(...)` returns **`CompletionStage<AsyncResultSet>`**.
+- `CompletionStage` represents the eventual result, error, and composition **without requiring `get()`/`join()`**.
+- `AsyncResultSet` holds only **the current page of data**. For further pages, call `fetchNextPage()` and chain the next stage.
+- Callbacks attached directly to the stage may execute **on driver Netty I/O threads**; never block these threads with JDBC, blocking HTTP, `sleep`, or `session.execute()`.
+- The driver manages connection pools, stream IDs, coordinator selection, retry policies, and other limits; the application must still bound the amount of work it generates.
 
-### 3.1. Hai loại giới hạn quan trọng
+### 3.1. Two Important Kinds of Limits
 
-**Giới hạn ở tầng ứng dụng:** “Trong mỗi instance Java, chỉ tối đa 80 Cassandra operations thuộc API timeline đang chạy; khi hết suất thì trả overload hoặc đưa vào hàng đợi hữu hạn.” Nó bảo vệ tài nguyên application, theo use case, tenant hoặc loại tác vụ.
+**Application-layer limit:** "Within each Java instance, allow at most 80 active Cassandra operations for the timeline API; once exhausted, return overload or place into a bounded queue." This protects application resources by use case, tenant, or operation class.
 
-**Giới hạn trong Cassandra Java Driver:** request throttler có thể chặn số request được phép thực thi đồng thời **trên cả session**, kèm hàng đợi giới hạn. Driver còn giới hạn số stream IDs/requests trên connection. Các giới hạn này **bổ trợ**, không thay thế hoàn toàn nhau.
+**Cassandra Java Driver limit:** the request throttler caps how many requests may execute concurrently **across the entire session**, with a bounded queue. The driver also caps stream IDs/requests per connection. These limits are **complementary**, not substitutes for each other.
 
-## 4. Workload mẫu: timeline đơn hàng theo partition
+## 4. Sample Workload: Order Timeline by Partition
 
-Để nhìn rõ giới hạn I/O, dùng bảng Cassandra thiết kế theo query:
+To examine I/O limits clearly, use a query-designed Cassandra table:
 
 ~~~sql
 CREATE TABLE order_events_by_order (
@@ -84,7 +84,7 @@ CREATE TABLE order_events_by_order (
 );
 ~~~
 
-Query chủ đạo:
+Primary query:
 
 ~~~sql
 SELECT event_ts, event_id, event_type, source_version
@@ -94,38 +94,38 @@ WHERE tenant_id = ?
 LIMIT ?;
 ~~~
 
-Một query có đủ **composite partition key `(tenant_id,order_id)`**, lấy tối đa một số event đã khống chế là nền tảng tốt hơn query phải quét hàng trăm partition. Async API **không thể làm tốt một câu CQL không phù hợp data model**.
+A query with the full **composite partition key `(tenant_id,order_id)`** fetching a bounded number of events is a far sounder foundation than scanning hundreds of partitions. Async APIs **cannot fix a CQL statement mismatched to the data model**.
 
-Trong kiến trúc minh họa, MongoDB là nguồn có thẩm quyền cho trạng thái đơn, Redis giữ cache summary, Cassandra giữ timeline và Neo4j có graph projection. Nếu Cassandra trả rỗng ngay sau MongoDB commit, cần xét **projection lag**, không tự khẳng định Order không tồn tại. Mức nhất quán giữa các kho độc lập không được giải quyết chỉ bằng `executeAsync`.
+In the illustrative architecture, MongoDB is the authoritative source for order state, Redis holds summary caches, Cassandra stores timelines, and Neo4j holds graph projections. If Cassandra returns empty right after a MongoDB commit, consider **projection lag** rather than assuming the Order does not exist. Consistency across independent stores is not solved merely by `executeAsync`.
 
-## 5. Vòng đời CqlSession và PreparedStatement
+## 5. CqlSession and PreparedStatement Lifecycle
 
-### 5.1. Một session cho vòng đời service
+### 5.1. One Session per Service Lifecycle
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
 import java.net.InetSocketAddress;
 
-// Fragment minh họa ở môi trường thử nghiệm.
+// Illustrative fragment for test environments.
 try (CqlSession session = CqlSession.builder()
     .addContactPoint(new InetSocketAddress("127.0.0.1", 9042))
     .withLocalDatacenter("datacenter1")
     .withKeyspace("demo")
     .build()) {
-    // Khởi tạo adapter, prepare statement rồi phục vụ workload.
+    // Initialize adapters, prepare statements, then serve workload.
 }
 ~~~
 
-Ở ứng dụng thật, **`CqlSession` thường được tạo một lần** tại infrastructure và dùng lại. Đừng mở session mới mỗi HTTP request: việc mở kết nối, khám phá topology và quản lý pool sẽ tốn tài nguyên hơn nhiều. Driver chịu trách nhiệm quản lý I/O/connection, không có nghĩa một session phải gắn với một thread request.
+In real applications, **`CqlSession` is typically created once** in infrastructure and reused. Never open a new session per HTTP request: connection establishment, topology discovery, and pool management are far heavier. The driver manages I/O/connections, meaning a session does not belong to a single request thread.
 
-Đối với service thật:
+For real services:
 
-- Cấu hình contact points/local datacenter đúng topology; sử dụng TLS, authentication và secrets an toàn.
-- Xác định các execution profiles, consistency, timeout, page size, load balancing và metrics theo workload.
-- Không đóng `CqlSession` trong khi vẫn còn các stage đang được dùng; shutdown nên **ngừng nhận việc mới, đợi các tác vụ được cho phép rồi đóng session** có giới hạn thời gian.
-- Dùng method async initialization nếu cần khởi tạo non-blocking; ở lifecycle startup cho phép khởi tạo synchronous khi phù hợp.
+- Configure contact points/local datacenter matching topology; use TLS, authentication, and secrets securely.
+- Define execution profiles, consistency, timeouts, page sizes, load balancing, and metrics for the workload.
+- Never close `CqlSession` while stages are still active; shutdown should **stop accepting new work, drain allowed tasks with a deadline, then close the session**.
+- Use async initialization methods if non-blocking startup is required; synchronous startup initialization is acceptable where appropriate.
 
-### 5.2. Chuẩn bị query một lần và tái sử dụng
+### 5.2. Prepare Queries Once and Reuse
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -144,11 +144,11 @@ final class OrderEventQueries {
 }
 ~~~
 
-`PreparedStatement` có thể được dùng nhiều lần để tạo các `BoundStatement`. Không dựng CQL bằng ghép chuỗi từ tenant, orderId hay pageSize do người dùng gửi: dùng bind parameters và validation. Việc prepare bên trong **mọi request** cũng tạo overhead và có thể góp vào throttle/queue.
+`PreparedStatement` can be reused repeatedly to create `BoundStatement` instances. Never build CQL by concatenating user-supplied tenant, orderId, or pageSize: use bind parameters and validation. Calling prepare inside **every request** also adds overhead and can contribute to throttling/queueing.
 
-Với driver 4.x, các statement kiểu immutable: các setter như `setPageSize` hoặc `setConsistencyLevel` trả **statement mới**; phải giữ return value.
+In Driver 4.x, statements are immutable: setters like `setPageSize` or `setConsistencyLevel` return **a new statement**; always capture the return value.
 
-## 6. Đọc bất đồng bộ bằng executeAsync và thenApply
+## 6. Async Reads with executeAsync and thenApply
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -208,21 +208,21 @@ final class AsyncOrderEventReader {
 }
 ~~~
 
-**Vì `LIMIT ≤ 100` và page-size hint là 100**, ví dụ được thiết kế để thông thường dữ liệu nhỏ được lấy từ một trang; tuy nhiên kích thước trang là **gợi ý**, không phải bảo đảm tuyệt đối, nên với API cần đủ tất cả hàng phải kiểm tra `hasMorePages()` hoặc đặt hợp đồng chỉ xử lý một page rõ ràng.
+**Because `LIMIT ≤ 100` and page-size hint is 100**, this example is designed so small results typically arrive in one page; however, page size is a **hint**, not an absolute guarantee, so an API needing all rows must inspect `hasMorePages()` or explicitly contract to return one page only.
 
-**`LOCAL_QUORUM` ở đây chỉ là cấu hình minh họa**, không có nghĩa mọi deployment đều nên dùng. Chọn consistency theo replication factor, datacenter và yêu cầu đọc; đừng sao chép số hoặc CL mà không hiểu môi trường.
+**`LOCAL_QUORUM` here is only an illustrative config**, not a recommendation for every deployment. Choose consistency based on replication factor, datacenter, and read requirements; never copy numbers or CL without understanding the environment.
 
-### 6.1. Không trả AsyncResultSet ra tận controller nếu không cần
+### 6.1. Do Not Leak AsyncResultSet All the Way to Controllers Unnecessarily
 
-Adapter nên trả DTO/domain view (`OrderEvent`) hoặc một kết quả có kiểu. `Row`, `AsyncResultSet` và `BoundStatement` thuộc tầng persistence, không nên rò sang business logic. Cách này giúp xử lý null/schema lỗi ở một nơi và bảo vệ controller khỏi phụ thuộc Cassandra Driver.
+Adapters should return DTOs/domain views (`OrderEvent`) or typed results. `Row`, `AsyncResultSet`, and `BoundStatement` belong to persistence and should not leak into business logic. This centralizes null/schema error handling and shields controllers from Cassandra Driver coupling.
 
-### 6.2. Đọc thiếu phiên bản không nên âm thầm thành 0
+### 6.2. Missing Version Must Not Silently Become 0
 
-`row.getLong("source_version")` giả định cột tồn tại, đúng kiểu và non-null. Dữ liệu migration có thể thiếu giá trị. Khi version mang ý nghĩa business (so thứ tự event), mapper cần kiểm tra `row.isNull("source_version")` trước rồi trả lỗi dữ liệu lưu trữ/compatibility rõ ràng, thay vì sử dụng version 0 như thể hợp lệ.
+`row.getLong("source_version")` assumes the column exists, matches the type, and is non-null. Migrated records might lack values. When version carries business meaning (ordering events), the mapper must check `row.isNull("source_version")` first and raise an explicit storage/compatibility error rather than treating version 0 as valid.
 
-## 7. Kết hợp các thao tác bằng CompletionStage
+## 7. Composing Operations with CompletionStage
 
-### 7.1. thenApply: biến đổi dữ liệu sau một I/O
+### 7.1. thenApply: Transforming Data After One I/O
 
 ~~~java
 CompletionStage<Integer> eventCount =
@@ -230,9 +230,9 @@ CompletionStage<Integer> eventCount =
         .thenApply(List::size);
 ~~~
 
-`thenApply` chạy function sau khi stage trước hoàn thành. Nó **không tạo một request Cassandra mới** trong ví dụ. Với phép ánh xạ nhỏ, nhanh, đây là lựa chọn gọn.
+`thenApply` runs a function after the prior stage finishes. It **does not issue a new Cassandra request** in this example. For small, fast mappings, this is concise and clean.
 
-### 7.2. thenCompose: bước I/O thứ hai phụ thuộc bước đầu
+### 7.2. thenCompose: Second I/O Step Depending on the First
 
 ~~~java
 CompletionStage<String> result =
@@ -248,11 +248,11 @@ CompletionStage<String> result =
         });
 ~~~
 
-`auditLookup` là **dependency minh họa** có API async `fetchStatusAsync(UUID)` cần tự định nghĩa; snippet chỉ minh họa pattern. `thenCompose` làm phẳng `CompletionStage<CompletionStage<T>>` khi việc sau **phụ thuộc kết quả trước**.
+`auditLookup` is an **illustrative dependency** with an async API `fetchStatusAsync(UUID)` to be defined; the snippet only demonstrates the pattern. `thenCompose` flattens `CompletionStage<CompletionStage<T>>` when the next step **depends on the prior result**.
 
-Không gọi `session.execute(... )` synchronous bên trong callback rồi nghĩ toàn chuỗi vẫn non-blocking.
+Never call synchronous `session.execute(...)` inside a callback and assume the pipeline stays non-blocking.
 
-### 7.3. thenCombine: hai I/O độc lập
+### 7.3. thenCombine: Two Independent I/O Calls
 
 ~~~java
 CompletionStage<List<OrderEvent>> a =
@@ -264,51 +264,51 @@ CompletionStage<Integer> combined =
     a.thenCombine(b, (left, right) -> left.size() + right.size());
 ~~~
 
-Hai request **được khởi chạy trước** rồi mới combine. Nếu áp dụng công thức này trên danh sách hàng nghìn partition mà không giới hạn, application có thể tạo hàng nghìn in-flight — chính là tình huống bài này cần tránh.
+Both requests are **started beforehand** and then combined. Applying this pattern across a list of thousands of partitions without bounds fires thousands of in-flight requests simultaneously — precisely the failure mode this lesson warns against.
 
-### 7.4. whenComplete/handle/exceptionally không đồng nghĩa
+### 7.4. whenComplete/handle/exceptionally Are Not Interchangeable
 
-| Phương thức | Dùng để | Chú ý |
+| Method | Purpose | Caution |
 |---|---|---|
-| `thenApply` | Transform kết quả khi thành công | Exception được truyền xuống stage mới |
-| `thenCompose` | Gọi async step kế tiếp có phụ thuộc | Bảo toàn chuỗi lỗi |
-| `thenCombine` | Ghép hai stage độc lập | Cả hai có thể đã gửi request trước khi combine |
-| `whenComplete` | Quan sát thành công/thất bại và cleanup | Không tự recovery error theo ý định |
-| `handle` | Biến cả kết quả lẫn lỗi thành giá trị khác | Tránh biến timeout thành empty result |
-| `exceptionally` | Recovery từ lỗi theo phân loại | Không catch-all để báo thành công giả |
+| `thenApply` | Transform result on success | Exceptions propagate to the returned stage |
+| `thenCompose` | Chain dependent async step | Preserves failure chain |
+| `thenCombine` | Combine two independent stages | Both may already have dispatched requests before combining |
+| `whenComplete` | Observe success/failure and clean up | Does not automatically recover from errors |
+| `handle` | Map both result and error into another value | Avoid turning timeouts into empty results |
+| `exceptionally` | Recover from classified errors | Do not catch-all to report fake success |
 
-Callback dùng để log hoặc metric cũng có thể ném exception. **Phải giữ và quan sát stage được trả về** từ `whenComplete`/`thenApply` nếu callback có logic có thể lỗi; đừng fire-and-forget rồi bỏ qua failure.
+Callbacks used for logging or metrics can also throw exceptions. **Retain and observe the stage returned** by `whenComplete`/`thenApply` if the callback can fail; avoid fire-and-forget that drops failures.
 
-## 8. Driver I/O threads: tuyệt đối không gọi blocking API trong callback
+## 8. Driver I/O Threads: Never Call Blocking APIs in Callbacks
 
-Driver 4.x dùng Netty I/O threads để nhận response và hoàn thành stage. Theo tài liệu driver, **callback thường được thực thi trên thread hoàn thành stage**, có thể là driver I/O thread. Vì thế:
+Driver 4.x uses Netty I/O threads to receive responses and complete stages. Per driver documentation, **callbacks typically run on the thread completing the stage**, which can be a driver I/O thread. Therefore:
 
 ~~~java
-// PHẢN VÍ DỤ — không sử dụng trong production.
+// ANTI-PATTERN — never use in production.
 session.executeAsync(bound).thenApply(page -> {
-    // Driver có thể phát hiện và từ chối lời gọi sync này
-    // vì nó có nguy cơ deadlock I/O thread.
+    // The driver may detect and reject this sync call
+    // because it risks deadlocking the I/O thread.
     return session.execute(otherStatement);
 });
 ~~~
 
-Những việc khác cũng không nên làm trực tiếp trong callback I/O:
+Other things never to run directly inside an I/O callback:
 
-- `Thread.sleep` hoặc chờ `CountDownLatch.await()`.
-- `CompletableFuture.join()/get()` trên một stage khác.
-- Gọi JDBC blocking, HTTP client blocking hoặc filesystem I/O nặng.
-- JSON serialize payload cực lớn, image processing, mã hóa nặng, nén batch lớn.
-- Vòng lặp CPU dài, đồng bộ mutex có contention hoặc log synchronous quá nhiều.
+- `Thread.sleep` or waiting on `CountDownLatch.await()`.
+- `CompletableFuture.join()/get()` on another stage.
+- Blocking JDBC, blocking HTTP clients, or heavy filesystem I/O.
+- Massive JSON serialization, image processing, heavy cryptography, or large batch compression.
+- Long CPU loops, contended mutex synchronization, or excessive synchronous logging.
 
-Nếu mọi response handler của driver mất vài chục mili giây để xử lý CPU, các response khác phải **xếp hàng trên I/O thread** dù Cassandra đã trả nhanh. Async I/O không giải quyết tắc nghẽn này.
+If every driver response handler takes tens of milliseconds of CPU, other responses must **queue up behind the I/O thread** even when Cassandra replied fast. Async I/O does not fix that bottleneck.
 
-### 8.1. Offload xử lý CPU nặng ra executor riêng
+### 8.1. Offload Heavy CPU Work to a Separate Executor
 
 ~~~java
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 
-// computeExecutor là Executor dùng chung có giới hạn và vòng đời rõ.
+// computeExecutor is a shared bounded Executor with a clear lifecycle.
 CompletionStage<EnrichedEvents> result =
     session.executeAsync(bound).thenApplyAsync(
         page -> expensiveMapping(page),
@@ -316,25 +316,25 @@ CompletionStage<EnrichedEvents> result =
     );
 ~~~
 
-`EnrichedEvents` và `expensiveMapping` là **kiểu/hàm minh họa**. Ý tưởng là `thenApplyAsync(..., computeExecutor)` đưa công việc CPU nặng sang **bounded executor của ứng dụng**. Không tạo `new Thread` hoặc `newCachedThreadPool` vô hạn mỗi request. Nếu executor queue tăng nhanh, đó là dấu hiệu overload khác cần backpressure.
+`EnrichedEvents` and `expensiveMapping` are **illustrative types/functions**. The idea is that `thenApplyAsync(..., computeExecutor)` shifts heavy CPU work onto a **bounded application executor**. Never create `new Thread` or an unbounded `newCachedThreadPool` per request. If the executor queue grows rapidly, that is another overload signal requiring backpressure.
 
-Không tự động dùng `thenApplyAsync` cho mọi ánh xạ một vài primitive vì chuyển context cũng có overhead. Chọn theo đo đạc, độ nặng và giới hạn callback.
+Do not blindly use `thenApplyAsync` for trivial mappings of a few primitives because context switching has overhead too. Decide based on measurements, CPU weight, and callback limits.
 
-## 9. Phân trang bất đồng bộ với AsyncResultSet
+## 9. Asynchronous Pagination with AsyncResultSet
 
-Một khác biệt quan trọng giữa sync và async API: iterator của `ResultSet` đồng bộ có thể tự lấy các trang kế tiếp trong khi duyệt; **`AsyncResultSet.currentPage()` chỉ trả hàng của trang hiện tại** và **`fetchNextPage()`** trả một `CompletionStage<AsyncResultSet>` cho trang tiếp.
+A key difference between sync and async APIs: synchronous `ResultSet` iterators can automatically fetch subsequent pages during iteration; **`AsyncResultSet.currentPage()` returns only the current page's rows**, and **`fetchNextPage()`** returns a `CompletionStage<AsyncResultSet>` for the next page.
 
 ~~~mermaid
 flowchart TD
     A["executeAsync(bound)"] --> P["AsyncResultSet: currentPage"]
-    P --> M["Map số hàng trong trang hiện tại"]
-    M --> Q{"hasMorePages và còn budget?"}
-    Q -- "Không" --> R["Trả kết quả / cursor"]
-    Q -- "Có" --> N["fetchNextPage()"]
+    P --> M["Map rows in current page"]
+    M --> Q{"hasMorePages and budget left?"}
+    Q -- "No" --> R["Return result / cursor"]
+    Q -- "Yes" --> N["fetchNextPage()"]
     N --> P
 ~~~
 
-### 9.1. Một pipeline lấy tối đa N trang
+### 9.1. A Pipeline Fetching at Most N Pages
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -390,98 +390,98 @@ final class LimitedAsyncPaging {
 }
 ~~~
 
-Ví dụ chỉ nhằm giải thích **nối page stages mà không block thread**. Nó chưa giới hạn tổng số hàng/bytes trong mỗi page, chưa cung cấp token để tiếp tục sau trang cuối được đọc. Đối với API phục vụ người dùng, nên giới hạn đồng thời **page size, max pages, max rows, payload bytes và deadline** theo query shape.
+This example only demonstrates **chaining page stages without blocking threads**. It does not yet cap total rows/bytes per page or emit a continuation token after the last page read. For user-facing APIs, bound **page size, max pages, max rows, payload bytes, and deadline** together per query shape.
 
-Lưu ý `List` accumulator chỉ được mutate theo chuỗi stage của một lời gọi, không được chia sẻ giữa những request khác. Nếu mỗi callback xử lý page lớn hoặc làm việc nặng, chuyển xử lý sang bounded executor hoặc dùng cơ chế streaming có backpressure.
+Note that the `List` accumulator is mutated strictly sequentially along the stage chain of one invocation and never shared across concurrent requests. If each callback handles large pages or heavy processing, offload work to a bounded executor or use backpressure-aware streaming.
 
-### 9.2. Vì sao mỗi fetchNextPage cũng tiêu tốn concurrency?
+### 9.2. Why Does Every fetchNextPage Also Consume Concurrency?
 
-Khi gọi `fetchNextPage()`, driver tạo một yêu cầu để lấy thêm dữ liệu từ Cassandra. Nếu application đồng thời đọc 2.000 result sets và mỗi result set tự lấy trang kế, có thể có **nhiều page fetches in-flight** bên cạnh truy vấn ban đầu. Driver throttler tính cả hoạt động lấy trang; một semaphore đặt quanh **chỉ `executeAsync` lần đầu** không tự giới hạn mọi page fetch ngoài đó.
+Calling `fetchNextPage()` creates a new request to pull more data from Cassandra. If the application concurrently reads 2,000 result sets and each fetches subsequent pages, **many page fetches can be in-flight** beyond the initial queries. The driver throttler counts page fetches too; a semaphore wrapping **only the initial `executeAsync`** fails to bound follow-up page fetches.
 
-Hai chiến lược:
+Two strategies:
 
-1. **Driver request throttler** để kiểm soát request trong cả session, bao gồm page fetch theo semantics driver.
-2. **Application-level budget** cho toàn bộ logical operation (giữ một permit đến khi API hoàn thành tất cả trang cần thiết), kết hợp giới hạn kích thước trang/số trang.
+1. **Driver request throttler** to control session-wide requests, including page fetches per driver semantics.
+2. **Application-level budget** for the entire logical operation (holding one permit until the API finishes all required pages), combined with page-size/page-count bounds.
 
-Nếu chọn giữ permit cho toàn logical query, không giải phóng sau trang đầu rồi xem API đã xong; completion phải tương ứng với toàn bộ workflow mà permit bảo vệ.
+If choosing to hold a permit for the whole logical query, do not release it after the first page as if the API were done; completion must align with the full workflow the permit protects.
 
-### 9.3. Paging state là cursor opaque
+### 9.3. Paging State Is an Opaque Cursor
 
-`AsyncResultSet` và execution information của driver hỗ trợ lấy trạng thái phân trang theo contract. Với API client có nút "Next":
+`AsyncResultSet` and driver execution info support extracting paging state per contract. For client APIs with a "Next" button:
 
-- Lưu/biểu diễn **paging state opaque**, không sửa bytes.
-- Ràng buộc token với CQL, params, tenant, user authorization, page size và schema/query version.
-- Giới hạn thời gian sống; xử lý token không hợp lệ/đổi schema.
-- Không chia sẻ cursor tenant A để truy vấn dữ liệu tenant B.
-- Paging không cung cấp **snapshot bất biến** khi dữ liệu được ghi/xóa trong lúc client duyệt nhiều trang.
+- Store/represent **paging state opaquely** without modifying bytes.
+- Bind the token to CQL, parameters, tenant, user authorization, page size, and schema/query version.
+- Bound token lifetime; handle invalid tokens or schema changes.
+- Never allow tenant A's cursor to query tenant B's data.
+- Paging does not provide an **immutable snapshot** when data is written/deleted while the client browses pages.
 
-Đừng dùng một token paging của query `WHERE tenant_id=? AND order_id=?` cho một query shape khác. Cassandra không hỗ trợ offset pagination rẻ kiểu `OFFSET 100000` trên dữ liệu phân tán; giới hạn fan-out là quyết định kiến trúc.
+Never reuse a paging token from `WHERE tenant_id=? AND order_id=?` for another query shape. Cassandra does not support cheap `OFFSET 100000` pagination over distributed data; bounding fan-out is an architectural decision.
 
-## 10. Tại sao ứng dụng cần giới hạn số request in-flight?
+## 10. Why Must Applications Bound In-Flight Requests?
 
-Giả sử server Cassandra xử lý tốt 200 request song song từ một service instance. Nếu application khởi phát 20.000 stage cùng lúc, chúng không biến mất chỉ vì thread HTTP đã được trả lại:
+Suppose a Cassandra cluster handles 200 parallel requests cleanly from one service instance. If the application fires 20,000 stages at once, they do not vanish just because HTTP threads were freed:
 
-- Mỗi request giữ metadata, callback, bound values và kết quả tương lai trong JVM.
-- Driver có thể phải queue, tìm stream IDs và kết nối còn chỗ.
-- Cassandra coordinator/replicas phải thực hiện nhiều phép đọc/ghi.
-- Khi latency tăng, request tồn đọng lâu hơn, tăng heap và số lượng timeouts.
-- Request timeout ở hàng đợi có thể xảy ra trước khi Cassandra kịp nhận lệnh.
+- Each request holds metadata, callbacks, bound values, and future state in the JVM.
+- The driver must queue and hunt for stream IDs and available connections.
+- Cassandra coordinators/replicas must execute massive concurrent reads/writes.
+- As latency rises, requests linger longer, inflating heap and timeouts.
+- Queue timeouts can expire before Cassandra ever receives the command.
 
-**Giới hạn in-flight là bảo vệ cả client và Cassandra**, không phải thủ thuật để che latency. Nếu bị vượt, cần **backpressure hoặc fail fast** thay vì tạo hàng đợi vô hạn.
+**Bounding in-flight requests protects both client and Cassandra**, rather than being a trick to hide latency. When exceeded, apply **backpressure or fail fast** instead of building unbounded queues.
 
-### 10.1. Phân biệt giới hạn theo tầng
+### 10.1. Separating Limits by Layer
 
-| Tầng | Giới hạn nên đặt | Nếu vượt |
+| Layer | Limits to Enforce | When Exceeded |
 |---|---|---|
-| HTTP/API | Concurrent requests, body/page limits, tenant quotas | 429/503 hoặc trì hoãn hữu hạn |
-| Application use case | Số logical Cassandra workflows đồng thời | Reject/fail fast hoặc bounded queue |
-| Driver session throttler | Số request driver được thực thi đồng thời, queue size | Queue/throttling exception |
-| Driver connection pool | Số connection và stream IDs/requests trên mỗi connection | Busy connection / node error |
+| HTTP/API | Concurrent requests, body/page limits, tenant quotas | 429/503 or bounded delay |
+| Application use case | Concurrent logical Cassandra workflows | Reject/fail fast or bounded queue |
+| Driver session throttler | Concurrent driver requests, queue size | Queueing or throttling exception |
+| Driver connection pool | Connections and stream IDs/requests per connection | Busy connection / node error |
 | Cassandra cluster | CPU, memory, disk, compaction, coordinator capacity | Overload/timeouts/tail latency |
-| Projection consumer | Event inflight, max retry, pending backlog | Lag/đợi/rebalance/DLQ |
+| Projection consumer | In-flight events, max retries, pending backlog | Lag/waiting/rebalance/DLQ |
 
-Nhiều tầng giới hạn là bình thường, nhưng các con số phải **được phối hợp**. Nếu application cho phép 10.000 request mà driver throttler có queue 10.000, lỗi có thể bị dồn thành latency dài trước khi HTTP deadline hết.
+Layered limits are normal, provided the numbers are **coordinated**. If the application admits 10,000 requests while the driver throttler has a 10,000-entry queue, failures turn into huge latency spikes before HTTP deadlines expire.
 
-## 11. Ước lượng ban đầu bằng Little's law và tải thực
+## 11. Initial Sizing with Little's Law and Real Load
 
-Công thức hữu ích:
+Useful formula:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- `L`: số lượng công việc trung bình đang ở trong hệ thống được đo.
-- `λ`: tốc độ đến/hoàn thành trong trạng thái ổn định (operations/s).
-- `W`: thời gian trung bình trong hệ (s), **bao gồm phần đang chờ** nếu ranh giới đo bao gồm queue.
+- `L`: average amount of work inside the measured system.
+- `λ`: steady-state arrival/completion rate (operations/s).
+- `W`: average time in system (s), **including wait time** if the measurement boundary includes queues.
 
-Ví dụ **giả định**:
+**Hypothetical** examples:
 
-| Khối lượng | Mean latency quan sát | Số in-flight trung bình ước lượng |
+| Throughput | Observed Mean Latency | Estimated Avg In-Flight |
 |---|---:|---:|
-| 1.000 ops/s | 10 ms | 10 |
-| 1.000 ops/s | 50 ms | 50 |
-| 1.000 ops/s | 200 ms | 200 |
-| 2.000 ops/s | 200 ms | 400 |
+| 1,000 ops/s | 10 ms | 10 |
+| 1,000 ops/s | 50 ms | 50 |
+| 1,000 ops/s | 200 ms | 200 |
+| 2,000 ops/s | 200 ms | 400 |
 
-**Không lấy L làm max concurrency cố định ngay.** Dữ liệu burst, p99, số trang, retries, speculative executions, không đồng nhất theo tenant và một số hot partition có thể khiến mức in-flight thực cao hơn rất nhiều so với trung bình.
+**Do not treat `L` as a fixed max concurrency immediately.** Bursts, p99 tails, page counts, retries, speculative executions, tenant skew, and hot partitions can drive actual in-flight counts far higher than the mean.
 
-### 11.1. Quy trình chọn ngưỡng đầu tiên
+### 11.1. Steps to Pick Initial Thresholds
 
-1. Chọn SLO cho **end-to-end** latency, không chỉ thời gian server xử lý một CQL.
-2. Đo throughput bền, mean/p95/p99 và số requests in-flight hiện tại.
-3. Chạy bài thử tải tăng dần với phân bố tenant/partition/key đại diện.
-4. Tìm vùng mà tăng concurrency **không còn tăng throughput hữu ích** nhưng p99/timeouts tăng.
-5. Chọn max concurrent requests thấp hơn vùng sụp đổ, với headroom và điều chỉnh theo số instance.
-6. Chọn **queue size nhỏ có hạn** theo deadline; queue dài có thể khiến toàn bộ lời gọi hết thời gian trước khi tới Cassandra.
-7. Đo lại sau thay đổi query, page size, driver pooling hoặc topology cluster.
+1. Define SLOs for **end-to-end** latency, not just server execution time of one CQL call.
+2. Measure sustained throughput, mean/p95/p99, and current in-flight counts.
+3. Run step-up load tests with representative tenant/partition/key distributions.
+4. Locate the knee where raising concurrency **stops increasing useful throughput** while p99/timeouts climb.
+5. Set max concurrent requests below that saturation zone with headroom, scaled by instance count.
+6. Choose a **small bounded queue size** aligned with deadlines; oversized queues cause calls to time out before reaching Cassandra.
+7. Re-measure after changing queries, page size, driver pooling, or cluster topology.
 
-**Ví dụ:** nếu có 10 Java instances và mỗi instance cho phép 300 driver requests, tổng hệ có thể phát sinh hàng nghìn requests đồng thời, chưa tính những client khác vào cùng cluster. Không tune một instance độc lập rồi bỏ qua hệ thống nhiều service.
+**Example:** if 10 Java instances each permit 300 driver requests, the deployment can emit thousands of concurrent requests — before counting other clients sharing the cluster. Never tune one instance in isolation while ignoring multi-service totals.
 
-## 12. Semaphore tryAcquire: giới hạn ngay tại tầng ứng dụng
+## 12. Semaphore tryAcquire: Bounding Right at the Application Layer
 
-Một lựa chọn đơn giản, dễ hiểu là **fail fast** khi không còn permit. Không gọi `Semaphore.acquire()` trên event loop/driver callback, vì nó **block thread**.
+A simple, clear choice is to **fail fast** when permits run out. Never call `Semaphore.acquire()` on an event loop/driver callback, as it **blocks the thread**.
 
 ~~~java
 import java.util.Objects;
@@ -528,7 +528,7 @@ final class AsyncAdmissionGate {
 }
 ~~~
 
-### 12.1. Sử dụng gate
+### 12.1. Using the Gate
 
 ~~~java
 AsyncAdmissionGate gate = new AsyncAdmissionGate(80);
@@ -538,36 +538,36 @@ CompletionStage<List<OrderEvent>> result = gate.admit(
 );
 ~~~
 
-**Điểm quan trọng:**
+**Key points:**
 
-- `tryAcquire()` không block; nếu hết permit, stage được hoàn thành lỗi **RejectedExecutionException** ngay.
-- Permit được giữ từ khi bắt đầu thao tác cho đến khi **stage operation đó hoàn thành**, dù thành công hay exception.
-- Nếu supplier ném exception trước khi trả stage, `catch` giải phóng permit.
-- Ví dụ chỉ bảo vệ phạm vi **một instance Java** và một nhóm operation đi qua gate; các nơi gọi driver trực tiếp vẫn có thể vượt giới hạn.
-- Một permit là **một logical workflow**. Nếu supplier gọi đến hết 10 trang rồi mới trả stage cuối, permit bảo vệ cả workflow; nếu supplier chỉ trả kết quả của trang đầu, phần tiếp theo không còn nằm trong phạm vi đó.
-- `CompletionStage` không phải cơ chế hủy toàn bộ I/O. **Cancel stage được trả cho client không bảo đảm request đã gửi bị dừng trên server ngay**; cần thử và theo dõi lifecycle thật để tránh giữ quá nhiều công việc sau HTTP disconnect.
+- `tryAcquire()` does not block; when permits are exhausted, the stage immediately fails with **`RejectedExecutionException`**.
+- The permit is held from operation start until **that operation's stage completes**, whether via success or exception.
+- If the supplier throws synchronously before returning a stage, `catch` releases the permit.
+- This example protects only **one Java instance** and operations routed through the gate; direct driver calls elsewhere can still bypass it.
+- One permit covers **one logical workflow**. If the supplier fetches up to 10 pages before completing the final stage, the permit covers the whole workflow; if it returns only the first page, later work falls outside its protection.
+- `CompletionStage` is not a full I/O cancellation mechanism. **Cancelling a client-facing stage does not guarantee an already-sent server request stops immediately**; test and monitor real lifecycles to avoid leaking work after HTTP disconnects.
 
-Đoạn code thể hiện mô hình đơn giản khi stage của operation cuối cùng sẽ hoàn thành. Trong production cần lifecycle/shutdown, metric permits/inflight và bảo vệ fairness/cancellation/độ trễ theo thực tế.
+This code shows a simple model assuming the operation stage eventually completes. Production needs shutdown/drain lifecycle, permit/in-flight metrics, and fairness/cancellation/latency safeguards.
 
-### 12.2. Vì sao fail fast có thể tốt hơn queue vô hạn?
+### 12.2. Why Can Fail-Fast Beat Unbounded Queues?
 
-Một API p99 mục tiêu 200 ms mà driver queue trung bình 500 ms sẽ trả timeout dù command có thể chạy rất nhanh sau khi được gửi. Nếu queue tăng, **thất bại sớm** có thể tốt hơn việc để người dùng chờ rồi chắc chắn hết hạn. Tùy contract:
+An API targeting 200 ms p99 with a 500 ms average driver queue will time out even if each command runs fast once dispatched. When queues grow, **failing fast** can be better than making users wait only to expire. Depending on contract:
 
-- **429 Too Many Requests** cho quota/limit của client/tenant.
-- **503 Service Unavailable** khi backend quá tải, có retry guidance hợp lý.
-- **202 Accepted** khi command được **ghi bền vào hàng đợi** và xử lý sau; đừng trả 202 chỉ vì giữ một `CompletableFuture` trong RAM.
+- **429 Too Many Requests** for client/tenant quotas/limits.
+- **503 Service Unavailable** for backend overload with sensible retry guidance.
+- **202 Accepted** when a command is **durably persisted to a queue** for later processing; never return 202 merely for holding an in-memory `CompletableFuture`.
 
-Không dùng retry vô hạn từ client sau 429/503; nên có backoff, jitter, deadline và quota chống retry storm.
+Avoid infinite client retries after 429/503; enforce backoff, jitter, deadlines, and retry-storm quotas.
 
-### 12.3. Đếm concurrency bằng Semaphore khác ThreadPool size
+### 12.3. Counting Concurrency with a Semaphore Differs from ThreadPool Size
 
-Một thread có thể gửi nhiều async requests và không block chờ. Giới hạn pool 20 thread **không tự giới hạn** Cassandra concurrency ở 20 nếu mỗi task gửi 500 stage. Semaphore/throttler **đếm công việc chưa hoàn tất**, không đếm số Java threads.
+A single thread can dispatch many async requests without blocking. A 20-thread pool **does not cap** Cassandra concurrency at 20 if each task fires 500 stages. Semaphores/throttlers **count unfinished work**, not Java threads.
 
-## 13. Request throttler có sẵn trong Java Driver 4.x
+## 13. Built-In Request Throttler in Java Driver 4.x
 
-Apache Cassandra Java Driver 4.x hỗ trợ **request throttling** ở session. Mặc định thường là **PassThroughRequestThrottler** (không throttle request), có lựa chọn **ConcurrencyLimitingRequestThrottler** hoặc rate-based throttler.
+Apache Cassandra Java Driver 4.x supports session-level **request throttling**. The default is typically **`PassThroughRequestThrottler`** (no request throttling), with options for **`ConcurrencyLimitingRequestThrottler`** or a rate-based throttler.
 
-Ví dụ cấu hình `application.conf` / HOCON cho **driver 4.18.x**:
+Example `application.conf` / HOCON config for **driver 4.18.x**:
 
 ~~~hocon
 datastax-java-driver {
@@ -584,11 +584,11 @@ datastax-java-driver {
 }
 ~~~
 
-**300 và 100 là số giả định để học, không phải default/khuyến nghị production.** Cần chọn bằng đo đạc như phần 11. Nếu vượt 300 active requests, một request có thể được **xếp hàng**; nếu queue cũng đã đầy, driver trả **RequestThrottlingException**. Hàng đợi không được tăng vô hạn.
+**300 and 100 are hypothetical teaching numbers, not production defaults/recommendations.** Pick values via measurement as in Section 11. Beyond 300 active requests, incoming requests can be **queued**; if the queue is also full, the driver fails them with **`RequestThrottlingException`**. Queues must never grow unboundedly.
 
-### 13.1. Timeout bao gồm cả thời gian chờ trong throttler
+### 13.1. Timeout Includes Time Spent Waiting in the Throttler
 
-Thời gian chờ trong throttling queue **nằm trong request timeout** của driver. Một request có thể hết hạn trước khi được gửi tới Cassandra. Vì vậy chỉ nhìn server query latency thấp là chưa đủ để giải thích API p99 cao.
+Time waiting in the throttling queue **counts toward the driver's request timeout**. A request can expire before ever being sent to Cassandra. Hence low server query latency alone cannot explain high API p99.
 
 ~~~text
 Client starts executeAsync()
@@ -599,21 +599,21 @@ Client starts executeAsync()
   -> complete stage
 ~~~
 
-Khi xảy ra timeout, phải phân biệt bằng telemetry nếu có: **timeout khi còn queue**, timeout sau khi đã gửi, lỗi coordinator hay lỗi trong callback mapping. Với một lệnh ghi, sau khi đã gửi mà phản hồi bị mất thì outcome có thể **chưa rõ**; không tự retry side effect.
+When timeouts occur, distinguish via telemetry where available: **queued timeout**, post-send timeout, coordinator error, or mapping callback failure. For writes, losing the response after dispatch leaves an **unknown outcome**; never blindly retry side effects.
 
-### 13.2. Các hoạt động nào bị throttler tính?
+### 13.2. Which Operations Does the Throttler Count?
 
-Request throttler không chỉ tính `session.executeAsync` lần đầu mà còn có thể tính:
+The request throttler counts not only the initial `session.executeAsync` but also:
 
-- Prepare / reprepare statement theo driver.
-- Fetch page kế tiếp.
-- Các yêu cầu lấy query trace.
+- Driver-issued prepare / re-prepare statements.
+- Next-page fetches.
+- Query trace requests.
 
-Do đó, giới hạn session-wide bảo vệ nhiều loại request mà một semaphore ở adapter có thể bỏ sót. Nhưng driver throttler **không biết quyền tenant hoặc ưu tiên nghiệp vụ**; application nên có quota/giới hạn theo use case trước khi tới driver.
+Thus, a session-wide limit catches classes of requests that an adapter-level semaphore can miss. However, the driver throttler **has no awareness of tenant permissions or business priority**; the application should enforce use-case quotas before hitting the driver.
 
-### 13.3. Rate limiter khác concurrency limiter
+### 13.3. Rate Limiter vs. Concurrency Limiter
 
-Driver còn có `RateLimitingRequestThrottler` với giới hạn số request **bắt đầu mỗi giây** và hàng đợi hữu hạn.
+The driver also offers `RateLimitingRequestThrottler`, capping requests **started per second** with a bounded queue.
 
 ~~~hocon
 datastax-java-driver {
@@ -626,59 +626,59 @@ datastax-java-driver {
 }
 ~~~
 
-Không bật đồng thời hai implementation trong cùng một thuộc tính `class` như thể chúng tự chain. Chọn một cơ chế driver phù hợp hoặc phối hợp driver concurrency limit với **rate/quota ở tầng application/gateway**. Khi latency tăng mà RPS không đổi, concurrency có thể tăng rất nhanh — vì vậy chỉ giới hạn RPS **không bảo đảm giới hạn in-flight**.
+Do not enable two implementations in the same `class` property expecting them to chain. Pick the suitable driver mechanism or pair a driver concurrency limit with **application/gateway rate/quota limits**. When latency spikes at constant RPS, concurrency climbs rapidly — so capping RPS alone **does not guarantee bounded in-flight counts**.
 
-## 14. Connection pool, stream IDs và BusyConnectionException
+## 14. Connection Pools, Stream IDs, and BusyConnectionException
 
-Cassandra native protocol cho phép nhiều request in-flight trên một connection thông qua **stream IDs**. Số stream IDs khả dụng không vô hạn; nó phụ thuộc protocol, số connection/node, cấu hình pool và giới hạn request trên connection.
+Cassandra's native protocol multiplexes multiple in-flight requests per connection via **stream IDs**. Available stream IDs are finite, governed by protocol version, connections/node, pool config, and max requests per connection.
 
-Driver có những lựa chọn như:
+Driver options include:
 
-- `advanced.connection.pool.local.size` và các cấu hình pool tương ứng.
+- `advanced.connection.pool.local.size` and related pool settings.
 - `advanced.connection.max-requests-per-connection`.
-- Chọn coordinator/token-aware routing, số node kết nối, replica placement.
-- Retry/speculative execution có thể tạo thêm attempt/request so với số logical operation trên API.
+- Coordinator selection/token-aware routing, connected node count, and replica placement.
+- Retries/speculative executions creating extra attempts beyond logical API operations.
 
-**Nếu driver hết stream IDs trước khi throttler chặn**, request có thể lỗi `BusyConnectionException` (thường được bọc trong `AllNodesFailedException` với thông tin theo node), dù bạn nghĩ đã cấu hình concurrency limit.
+**If the driver exhausts stream IDs before the throttler triggers**, requests fail with `BusyConnectionException` (often wrapped inside `AllNodesFailedException` with per-node details), even when you thought concurrency limits were set.
 
-### 14.1. Một cây phân tích lỗi pool
+### 14.1. Pool Failure Triage Tree
 
 ~~~mermaid
 flowchart TD
-    A["Async request thất bại"] --> B{"RequestThrottlingException?"}
-    B -- "Có" --> C["Session quá ngưỡng hoặc queue đầy"]
-    B -- "Không" --> D{"AllNodesFailed / BusyConnection?"}
-    D -- "Có" --> E["Kiểm tra pool.available-streams, retries, node health"]
-    D -- "Không" --> F{"Timeout / unavailable / codec / app callback?"}
-    F -- "Có" --> G["Phân loại theo nguyên nhân và outcome"]
-    C --> H["Giới hạn admission, tuning có số đo"]
+    A["Async request failed"] --> B{"RequestThrottlingException?"}
+    B -- "Yes" --> C["Session over limit or queue full"]
+    B -- "No" --> D{"AllNodesFailed / BusyConnection?"}
+    D -- "Yes" --> E["Check pool.available-streams, retries, node health"]
+    D -- "No" --> F{"Timeout / unavailable / codec / app callback?"}
+    F -- "Yes" --> G["Classify by root cause and outcome"]
+    C --> H["Bound admission, tune with measurements"]
     E --> H
     G --> H
 ~~~
 
-**Không lập tức tăng max connections hay max requests lên mức cực lớn.** Tăng in-flight capacity có thể chỉ chuyển bottleneck sang Cassandra coordinator. Đồng thời phải xét cluster size, partition hot spots, CPU, compaction và tài nguyên mạng.
+**Do not immediately crank max connections or max requests up to huge values.** Expanding client in-flight capacity may simply shift the bottleneck onto Cassandra coordinators. Also evaluate cluster size, partition hotspots, CPU, compaction, and network resources.
 
-### 14.2. Metric driver cần quan sát
+### 14.2. Driver Metrics to Monitor
 
-Các tên có thật trong tài liệu driver gồm **`throttling.delay`**, **`throttling.queue-size`**, **`throttling.errors`** và **`pool.available-streams`**. Bạn cần bật metrics theo API của bản driver và exporter đang dùng.
+Actual names documented by the driver include **`throttling.delay`**, **`throttling.queue-size`**, **`throttling.errors`**, and **`pool.available-streams`**. Enable metrics using the API of your driver version and chosen exporter.
 
-Một triển khai có queue-size thường xuyên gần max và `pool.available-streams` vẫn dư có thể do throttler quá chặt hoặc workload vượt ngân sách. Ngược lại, `available-streams` tiệm cận 0 nhưng throttling queue trống gợi ý pooling/limit bị phối hợp sai hoặc retry/speculative execution tạo tải ẩn.
+A deployment where queue size regularly approaches max while `pool.available-streams` remains plentiful may have an overly tight throttler or workload exceeding budget. Conversely, `available-streams` nearing 0 while the throttling queue stays empty points to misaligned pooling/limits or hidden attempts from retries/speculative execution.
 
-## 15. Bounded fan-out: lấy nhiều partition nhưng không gửi tất cả cùng lúc
+## 15. Bounded Fan-Out: Querying Multiple Partitions Without Firing Everything at Once
 
-Giả sử giao diện cần ghép timeline của 300 đơn. Nếu làm:
+Suppose a UI needs to merge timelines across 300 orders. Writing:
 
 ~~~java
-// PHẢN VÍ DỤ: list có thể chứa hàng nghìn order IDs.
+// ANTI-PATTERN: list can hold thousands of order IDs.
 List<CompletionStage<List<OrderEvent>>> stages =
     orderIds.stream()
         .map(id -> reader.latest(tenantId, id, 20))
         .toList();
 ~~~
 
-Mỗi `map` **khởi chạy một query**. Dù cuối cùng gọi `allOf` để đợi, việc chờ **không giới hạn** số request đã được gửi. Đây là unbounded fan-out.
+Each `map` **launches a query**. Even if you call `allOf` afterward, awaiting **does not bound** how many requests were already sent. This is unbounded fan-out.
 
-### 15.1. Chạy theo từng batch hữu hạn, nối các wave
+### 15.1. Running in Bounded Batches, Chaining Waves
 
 ~~~java
 import java.util.List;
@@ -720,34 +720,34 @@ final class BoundedTimelineFanout {
 }
 ~~~
 
-**Giới hạn:** tối đa **8 logical queries** được khởi phát mỗi wave từ lần gọi này; sau khi cả wave hoàn thành mới chạy wave tiếp. Đây là ví dụ minh họa bounded fan-out, **không phải thuật toán tối ưu cho mọi workload**:
+**Limit:** at most **8 logical queries** are launched per wave from this call; the next wave begins only after the current wave finishes. This illustrates bounded fan-out, **not an optimal algorithm for every workload**:
 
-- Nếu một query trong wave lỗi, `allOf` hoàn thành lỗi; những query khác đã gửi **vẫn có thể tiếp tục**.
-- Wave đợi kết quả chậm nhất; một **windowed scheduler** có thể đạt throughput tốt hơn nếu có yêu cầu và test phức tạp hơn.
-- Không tự tăng concurrency nếu mỗi logical query đọc tiếp nhiều trang.
-- Không đủ khi **100 HTTP requests cùng gọi method này**; cần thêm **admission gate session/use case** để giới hạn tổng.
-- Mẫu không trả nội dung merge; hệ thật phải định nghĩa thứ tự, partial failure, deadline và giới hạn memory.
+- If one query in a wave fails, `allOf` completes exceptionally; other already-dispatched queries in the wave **may keep running**.
+- A wave waits for its slowest item; a **windowed scheduler** can yield higher throughput at the cost of added complexity and testing.
+- Concurrency can still grow if each logical query fetches multiple pages.
+- Insufficient if **100 HTTP requests invoke this method concurrently**; a **session/use-case admission gate** is still required to cap the aggregate.
+- The sample omits merging results; real systems must define ordering, partial failure semantics, deadlines, and memory bounds.
 
-### 15.2. Một partition tốt hơn 100 partitions
+### 15.2. One Partition Beats 100 Partitions
 
-Nếu truy vấn thường xuyên cần “20 sự kiện mới nhất của mọi đơn của khách C-71”, đừng mặc định gửi 100 request theo từng order rồi merge. Có thể phù hợp hơn khi tạo **read table Cassandra theo (tenant_id,customer_id,bucket)** với clustering order theo thời gian. Bounded fan-out là biện pháp bảo vệ khi cần truy cập nhiều partition, **không thay thế data model phục vụ query**.
+If a frequent query needs "20 latest events across all orders of customer C-71", do not default to sending 100 per-order requests and merging. Creating a **Cassandra read table keyed by `(tenant_id,customer_id,bucket)`** clustered by time may fit better. Bounded fan-out is a safeguard when multi-partition reads are unavoidable, **not a substitute for query-driven data modeling**.
 
-## 16. Batch CQL không phải công cụ giảm số request tùy ý
+## 16. CQL Batches Are Not an Arbitrary Request-Reduction Tool
 
-Trong Cassandra, `BEGIN BATCH ... APPLY BATCH` có semantics/chi phí khác “gom nhiều request để nhanh hơn”. Một **logged batch trên nhiều partition** có thể tăng coordinator overhead và không tự biến một bulk import thành đường ghi có throughput cao nhất. Unlogged batch cũng không có nghĩa là an toàn xuyên partition hoặc miễn phí.
+In Cassandra, `BEGIN BATCH ... APPLY BATCH` has different semantics and costs from "grouping requests to go faster". A **multi-partition logged batch** adds coordinator overhead and does not automatically make bulk imports achieve maximum throughput. Nor are unlogged batches cross-partition safe or free.
 
-**Phân biệt:**
+**Distinguish:**
 
-- **Bounded parallel prepared writes:** nhiều request độc lập với giới hạn concurrency, có thể đạt throughput tốt khi partition phân bố đều.
-- **CQL batch:** phù hợp trong các tình huống nghiệp vụ/partition có nguyên tắc rõ, không chọn chỉ để “giảm round trip”.
-- **Client-side chunking:** gom task thành những wave hữu hạn, mỗi statement vẫn là lệnh riêng.
-- **Atomic conditional update (LWT):** bảo vệ điều kiện cụ thể, thường có chi phí phối hợp; không tự bằng batch.
+- **Bounded parallel prepared writes:** multiple independent requests with concurrency limits can achieve strong throughput when partitions distribute evenly.
+- **CQL batch:** suitable for specific business/partition patterns with clear rules, never chosen solely to "reduce round trips".
+- **Client-side chunking:** grouping tasks into bounded waves where each statement remains an independent command.
+- **Atomic conditional update (LWT):** guards explicit conditions with coordination cost; not automatically equivalent to a batch.
 
-Nếu mỗi request chỉ cập nhật một hàng theo primary key và không cần ràng buộc cross-row, **prepared async writes với bounded in-flight** thường là cơ sở dễ kiểm soát hơn một giant batch.
+When each request updates a single row by primary key without cross-row constraints, **prepared async writes with bounded in-flight concurrency** are generally easier to control than one giant batch.
 
-## 17. Ghi bất đồng bộ, sự kiện ổn định và idempotency
+## 17. Async Writes, Stable Events, and Idempotency
 
-Trong hệ thống nhận event qua outbox, Cassandra thường được dùng để lưu timeline. Một lệnh ghi có thể chạy bất đồng bộ:
+In systems receiving events via an outbox, Cassandra often stores timelines. Writes can run asynchronously:
 
 ~~~sql
 INSERT INTO order_events_by_order
@@ -791,29 +791,29 @@ final class AsyncOrderEventWriter {
 }
 ~~~
 
-`setIdempotent(true)` là **khai báo cho driver về đặc tính của statement**, có thể ảnh hưởng retry/speculative execution theo policy. Nó **không biến một command không an toàn thành idempotent**. Chỉ đánh dấu như vậy khi:
+`setIdempotent(true)` is a **declaration to the driver about the statement's nature**, influencing retries/speculative execution per policy. It **does not turn an unsafe command into an idempotent one**. Only mark it true when:
 
-- Cùng sự kiện luôn dùng **cùng full primary key** qua retry: tenant, order, eventTime, eventId.
-- Payload và các giá trị quan trọng **không thay đổi** giữa lần đầu/lần gửi lại.
-- Quy tắc CQL write timestamps, TTL và xung đột được đánh giá trong context thật.
-- Việc gửi lại không tạo side effect độc lập như trừ tiền, gửi email hoặc tạo UUID mới.
-- Nếu có writer khác cạnh tranh trên cùng hàng với dữ liệu khác, **upsert đơn thuần không đảm bảo đúng business semantics**.
+- The same event always uses the **exact same full primary key** across retries: tenant, order, eventTime, eventId.
+- Payload and critical values **do not change** between initial attempt and replay.
+- CQL write timestamp, TTL, and conflict rules have been evaluated in real context.
+- Resending causes no independent side effects like charging money, sending email, or generating new UUIDs.
+- If competing writers touch the same row with different data, **a plain upsert does not preserve business semantics**.
 
-Nếu mỗi retry tạo một UUID hoặc `Instant.now()` mới, Cassandra sẽ thấy **một full primary key khác**, có thể sinh hai hàng trong timeline. Với event-driven projections, dùng event ID/time được tạo từ nguồn, giữ nguyên qua mọi attempt.
+If each retry generates a new UUID or `Instant.now()`, Cassandra sees **a different full primary key**, potentially creating two timeline rows. For event-driven projections, use the source-generated event ID/timestamp unchanged across all attempts.
 
-### 17.1. Có thể retry ngay sau timeout không?
+### 17.1. Can You Retry Immediately After a Timeout?
 
-Một timeout có thể xảy ra **trước khi lệnh được gửi**, trong lúc coordinator xử lý, hoặc **sau khi server đã áp dụng nhưng ACK bị mất**. Caller không luôn biết chính xác giai đoạn đó. Phải phân loại **UNKNOWN_OUTCOME** khi cần.
+A timeout can occur **before the command leaves the client**, during coordinator processing, or **after the server applied it while the ACK was lost**. Callers cannot always tell which stage failed. Classify **`UNKNOWN_OUTCOME`** where needed.
 
-Với timeline event được thiết kế idempotent theo full key, retry bounded có thể chấp nhận, nhưng nên đối soát/kiểm tra payload khi xung đột và theo dõi số lần phát lại. Với `counter increment`, LWT có side effect hoặc thanh toán ở nguồn khác, **không mù quáng retry**.
+For timeline events designed idempotently over the full key, bounded retries can be acceptable, though conflicts should be reconciled and replay counts monitored. For `counter increment`, LWTs with side effects, or external payments, **never blindly retry**.
 
-### 17.2. Async không miễn phí về consistency
+### 17.2. Async Does Not Make Consistency Free
 
-`CompletionStage<Void>` hoàn thành thành công cho một lệnh insert chỉ phản ánh **mức xác nhận** theo consistency/write policy đã được cấu hình. Nó không chứng minh các projection khác đã cập nhật hoặc mọi replica luôn lập tức trả cùng dữ liệu. Chọn write/read CL theo replication factor, datacenter và SLO; không lấy `LOCAL_QUORUM` trong ví dụ làm quy tắc chung cho mọi cluster.
+A `CompletionStage<Void>` completing successfully for an insert only reflects the **acknowledgment level** of the configured consistency/write policy. It does not prove other projections updated or that every replica immediately returns identical data. Choose write/read CL by replication factor, datacenter, and SLO; never treat `LOCAL_QUORUM` from an example as a universal rule for every cluster.
 
-## 18. LWT bất đồng bộ: phân biệt condition-not-met với exception
+## 18. Async LWT: Distinguishing Condition-Not-Met from Exceptions
 
-Nếu muốn ghi một locator theo event ID chỉ khi chưa tồn tại:
+To record an event locator only if absent:
 
 ~~~sql
 INSERT INTO event_locator_by_id
@@ -822,7 +822,7 @@ VALUES (?, ?, ?, ?)
 IF NOT EXISTS;
 ~~~
 
-Với LWT, kết quả **`[applied]=false`** nghĩa điều kiện chưa đạt; đó không phải timeout/exception từ driver.
+With LWT, **`[applied]=false`** means the condition was not met; that is not a driver timeout/exception.
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -855,25 +855,25 @@ final class AsyncEventReservation {
 }
 ~~~
 
-**Hợp đồng kết quả:** `true` = điều kiện được áp dụng; `false` = đã có hàng hoặc điều kiện không thỏa. Lỗi kết nối/timeout được truyền thành **stage thất bại**, không trả `false`. Bảng và câu CQL chỉ là ví dụ; cần tạo DDL tương ứng và đánh giá chi phí LWT ở workload thật. Không dùng `IF NOT EXISTS` trên mọi insert nhằm “cho chắc”, vì LWT có chi phí đồng bộ/coordination.
+**Result contract:** `true` = condition applied; `false` = row already existed or condition unmet. Connection/timeout failures propagate as a **failed stage**, never returning `false`. Table and CQL are illustrative; define the corresponding DDL and measure LWT cost under real workloads. Do not slap `IF NOT EXISTS` onto every insert "just to be safe", as LWT incurs coordination overhead.
 
-### 18.1. LWT bị timeout sau commit
+### 18.1. LWT Timed Out After Commit
 
-Nếu lần đầu áp dụng thành công nhưng response mất, retry có thể trả `wasApplied=false` vì hàng đã tồn tại — **không có nghĩa writer khác chắc chắn đã thắng**. Dùng eventId/commandId và payload để phân biệt idempotent replay với dữ liệu khác.
+If the first attempt applied successfully yet the response was lost, a retry can return `wasApplied=false` because the row now exists — **which does not mean a different writer won**. Use `eventId`/`commandId` and payload checks to distinguish an idempotent replay from conflicting data.
 
-## 19. Timeout, deadline và cancellation
+## 19. Timeouts, Deadlines, and Cancellation
 
-Không nên chỉ đặt một timeout ở một tầng. Có ít nhất:
+Do not set a timeout at just one layer. There are at least:
 
-| Loại thời hạn | Phạm vi | Điều quan trọng |
+| Timeout Type | Scope | Key Consideration |
 |---|---|---|
-| HTTP request deadline | Người dùng chờ một response | Có thể hết hạn trước hoặc sau khi Cassandra xử lý |
-| Application queue budget | Đợi admission/tenant quota | Queue dài gây timeout trước khi gửi CQL |
-| Driver request timeout | Driver xử lý, bao gồm thời gian chờ throttler và retry theo hợp đồng version | Không chứng minh lệnh ghi chưa đến server |
-| Cassandra coordinator timeout | Phản hồi/quorum/đường thực thi trong cluster | Không đồng nghĩa client cancellation |
-| Stream/consumer deadline | Xử lý một event và ACK | Cần retry/backoff và idempotency |
+| HTTP request deadline | Client waiting for a response | Can expire before or after Cassandra processes the command |
+| Application queue budget | Waiting for admission/tenant quota | Long queues cause timeouts before sending CQL |
+| Driver request timeout | Driver execution, including throttler wait and retries per version contract | Does not prove writes never reached the server |
+| Cassandra coordinator timeout | Replica responses/quorum/cluster execution | Not equivalent to client cancellation |
+| Stream/consumer deadline | Processing one event and ACKing | Needs retries/backoff and idempotency |
 
-Ví dụ cấu hình:
+Config example:
 
 ~~~hocon
 datastax-java-driver {
@@ -881,65 +881,65 @@ datastax-java-driver {
 }
 ~~~
 
-Với từng statement, driver 4.x cũng cho phép đặt timeout tường minh thông qua API statement phù hợp. **Đừng đặt HTTP deadline 150 ms nhưng driver timeout 10 giây và tạo 20.000 tasks không thể phục hồi**, vì các tác vụ có thể tiếp tục chiếm tài nguyên dù client đã ngừng đợi.
+Per statement, Driver 4.x also allows explicit timeouts via the statement API. **Never set a 150 ms HTTP deadline alongside a 10-second driver timeout and launch 20,000 unrecoverable tasks**, as those tasks keep consuming resources long after callers gave up.
 
-### 19.1. Hủy future không đồng nghĩa đã dừng thao tác database
+### 19.1. Cancelling a Future Does Not Mean Database Work Stopped
 
-Một số framework hủy subscription hoặc future khi HTTP client disconnect. Tuy nhiên **cancellation của `CompletableFuture`/Reactor publisher không chứng minh Cassandra đã ngừng xử lý request**. Request có thể đã được gửi, thậm chí đã ghi thành công.
+Some frameworks cancel subscriptions or futures when an HTTP client disconnects. However, **cancelling a `CompletableFuture`/Reactor publisher does not prove Cassandra stopped processing the request**. The request may already have been dispatched or even committed.
 
-Thiết kế permit/metrics phải không báo “đã hết in-flight” chỉ vì HTTP layer trả timeout trong khi driver vẫn còn công việc. Trong mẫu `AsyncAdmissionGate` trước đó, permit được trả khi **stage gốc của operation hoàn thành**; nếu application dùng timeout wrapper để tự hoàn tất sớm stage, phải phân biệt “caller xong” với “driver request xong”, tránh giải phóng permit quá sớm.
+Permits and metrics must not report "no longer in-flight" just because the HTTP layer timed out while driver work remains active. In the earlier `AsyncAdmissionGate`, the permit is released when **the operation's original stage finishes**; if an application adds a timeout wrapper that completes early, distinguish "caller finished" from "driver request finished" to avoid releasing permits prematurely.
 
-### 19.2. Không dùng delay rồi retry không có giới hạn
+### 19.2. Do Not Retry Immediately Without Bounds
 
 ~~~text
-Client timeout → retry ngay → timeout
-                      ↘ thêm retry → queue tăng
-                                          ↘ p99 tăng
-                                              ↘ nhiều timeout hơn
+Client timeout → immediate retry → timeout
+                       ↘ more retries → queues grow
+                                           ↘ p99 rises
+                                               ↘ even more timeouts
 ~~~
 
-Mỗi retry cần:
+Every retry needs:
 
-- Có **ngữ nghĩa idempotent** thực tế.
-- Có **retry budget** theo request và theo toàn service.
-- Tôn trọng deadline còn lại; không retry khi chắc chắn không đủ thời gian.
-- Có backoff/jitter nếu chính sách cho phép.
-- Không tự hạ consistency level để “chạy cho được” khi nghiệp vụ yêu cầu xác nhận mạnh.
-- Quan sát số attempt, candidate coordinator và queue depth.
+- Genuine **idempotent semantics**.
+- A **retry budget** per request and service-wide.
+- Respect for remaining deadline; never retry when time is already exhausted.
+- Backoff/jitter where policy permits.
+- No silently downgrading consistency level "just to make it succeed" when business rules require stronger acks.
+- Observability of attempts, candidate coordinators, and queue depth.
 
-## 20. Speculative execution: giảm tail latency nhưng có thể nhân tải
+## 20. Speculative Execution: Cuts Tail Latency Yet Can Multiply Load
 
-Cassandra Java Driver hỗ trợ speculative execution theo cấu hình phù hợp. Ý tưởng: khi một request đọc chậm, driver có thể gửi **attempt bổ sung** tới node khác để rút ngắn tail latency. Nhưng mỗi attempt có thể tiêu thụ stream ID, bandwidth, coordinator/replica work.
+Cassandra Java Driver supports configurable speculative execution. The idea: when a read is slow, the driver sends an **extra attempt** to another node to trim tail latency. Every attempt still consumes stream IDs, bandwidth, and coordinator/replica work.
 
-**Không tự bật speculative execution cho mọi write**:
+**Do not blindly enable speculative execution for all writes**:
 
-- Đánh dấu `isIdempotent` đúng khi và chỉ khi lệnh thực sự cho phép replay.
-- Đo trước/sau p99, throughput, retries, available streams và số attempts.
-- Khi cluster quá tải, speculative execution có thể **đổ thêm dầu vào lửa**.
-- Với hot partition, nhiều attempt vẫn phải tranh cùng replica set; không chữa được partition key không phù hợp.
-- Một request logic có thể dẫn tới **nhiều network attempts**, nên sizing throttler/connection pool cần headroom.
+- Set `isIdempotent` true if and only if the command is genuinely replay-safe.
+- Measure before/after p99, throughput, retries, available streams, and attempt counts.
+- When a cluster is already overloaded, speculative execution can **pour fuel on the fire**.
+- On hot partitions, extra attempts still contend on the same replica set; it never cures a bad partition key.
+- One logical request can generate **multiple network attempts**, so throttler/connection-pool sizing needs headroom.
 
-**Nền tảng:** giảm chi phí của query và giới hạn concurrency trước, rồi mới đánh giá speculative execution như một chiến thuật tail-latency có kiểm soát.
+**Foundation:** reduce query cost and bound concurrency first, then evaluate speculative execution as a controlled tail-latency tactic.
 
-## 21. Phân loại lỗi và truyền lỗi qua CompletionStage
+## 21. Classifying Errors and Propagating Failures Through CompletionStage
 
-Async API trả **kết quả tương lai hoặc lỗi tương lai**. Một exception có thể xuất hiện trực tiếp khi tạo statement hoặc nằm trong stage đã hoàn thành thất bại.
+Async APIs yield **a future result or a future failure**. Exceptions can be thrown synchronously while constructing a statement or arrive inside a failed stage.
 
-| Kết quả / tín hiệu | Diễn giải | Hướng xử lý |
+| Result / Signal | Interpretation | Handling |
 |---|---|---|
-| `AsyncResultSet` có 0 hàng | Query hợp lệ, không có hàng theo read policy | Có thể là EMPTY/NOT_FOUND, xét projection lag |
-| `RequestThrottlingException` | Driver đang quá ngưỡng/queue đầy | OVERLOADED, bounded retry hoặc báo 429/503 |
-| `AllNodesFailedException`, lỗi `BusyConnectionException` bên trong | Không có node/stream capacity phù hợp | Kiểm tra pool, node health, config |
-| `QueryTimeoutException` hoặc timeout tương ứng | Không có kết quả trong thời hạn | Với write có thể UNKNOWN_OUTCOME |
-| `UnavailableException` hoặc lỗi consistency | Không đạt điều kiện replica/CL phù hợp | STORE_UNAVAILABLE/consistency failure |
-| `CodecException`/decode failure | Sai kiểu CQL hoặc codec | INVALID_STORED_DATA/INTEGRATION_ERROR |
-| LWT `wasApplied() == false` | CQL condition không được áp dụng | CONDITION_NOT_MET, không phải exception |
-| `CompletionException` | Wrapper do stage composition/`join` | Đọc nguyên nhân gốc trước khi phân loại |
-| `RejectedExecutionException` từ application gate | Không còn permit ở use case | OVERLOADED trước driver |
+| `AsyncResultSet` with 0 rows | Valid query, zero matching rows per read policy | May be EMPTY/NOT_FOUND; consider projection lag |
+| `RequestThrottlingException` | Driver over threshold / queue full | OVERLOADED, bounded retry or return 429/503 |
+| `AllNodesFailedException`, inner `BusyConnectionException` | Lacking eligible nodes/stream capacity | Check pool, node health, config |
+| `QueryTimeoutException` or equivalent timeout | No result within deadline | For writes, may be `UNKNOWN_OUTCOME` |
+| `UnavailableException` or consistency error | Replica/CL requirements unmet | `STORE_UNAVAILABLE`/consistency failure |
+| `CodecException`/decode failure | CQL type or codec mismatch | `INVALID_STORED_DATA`/`INTEGRATION_ERROR` |
+| LWT `wasApplied() == false` | CQL condition not applied | `CONDITION_NOT_MET`, not an exception |
+| `CompletionException` | Wrapper from stage composition/`join` | Unwrap root cause before classifying |
+| `RejectedExecutionException` from app gate | No permits left at use case | OVERLOADED before reaching driver |
 
-**Tên class exception cụ thể có thể khác theo version/path của driver.** Không xây một `catch(Exception) -> null` cho tất cả trường hợp; dùng domain outcome hoặc exception mapping có phân loại, log có redaction và correlation ID.
+**Exact exception classes may vary by driver version/path.** Never write a blanket `catch(Exception) -> null`; map to typed domain outcomes with redacted logs and correlation IDs.
 
-### 21.1. Phân loại CompletionException có kiểm soát
+### 21.1. Controlled Classification of CompletionException
 
 ~~~java
 import java.util.concurrent.CompletionException;
@@ -956,20 +956,20 @@ static Throwable rootCause(Throwable error) {
 }
 ~~~
 
-Đây là **utility method cần đặt trong class**. Không dùng nó để tùy tiện hiển thị thông điệp raw cho HTTP client vì lỗi driver có thể chứa IP/host, query, binding hoặc data nhạy cảm. Trả code có kiểu cho client và lưu dữ liệu chẩn đoán trong log được kiểm soát.
+This is a **utility method to place inside a class**. Never expose raw error messages to HTTP clients because driver exceptions may reveal IPs/hosts, queries, bindings, or sensitive data. Return typed error codes to clients and retain diagnostic details in controlled logs.
 
-### 21.2. Một lỗi async không được “mất tích”
+### 21.2. Async Failures Must Not "Vanish"
 
 ~~~java
-// PHẢN VÍ DỤ: không giữ stage và không xử lý lỗi.
+// ANTI-PATTERN: stage discarded and errors unhandled.
 session.executeAsync(bound).thenAccept(page -> {
     publishToMonitoring(page);
 });
 ~~~
 
-`publishToMonitoring` là hàm minh họa; nếu stage trước lỗi, callback có thể không chạy, và nếu callback tự ném lỗi, **stage trả về** có thể hoàn thành thất bại mà không ai quan sát.
+`publishToMonitoring` is illustrative; if the prior stage fails, the callback never runs, and if the callback itself throws, **the returned stage** completes exceptionally with nobody watching.
 
-Nên trả stage về caller hoặc gắn handler cuối có theo dõi:
+Return the stage to the caller or attach a final observer:
 
 ~~~java
 return session.executeAsync(bound)
@@ -981,11 +981,11 @@ return session.executeAsync(bound)
     });
 ~~~
 
-`mapSmallPage`, `recordFailure` là các method tại adapter, phải có implementation thật. Handler quan sát nên nhanh và không block I/O thread. Khi task fire-and-forget đã được chấp nhận, cần **ownership và một nơi giữ/đếm/đóng lifecycle stage**, không bỏ mặc lỗi.
+`mapSmallPage` and `recordFailure` are adapter methods requiring real implementations. Observation handlers should be fast and never block I/O threads. When fire-and-forget tasks are accepted, maintain **ownership and a registry/counter/shutdown drain** rather than abandoning errors.
 
-## 22. Tích hợp với Reactor/WebFlux có backpressure ở tầng gọi
+## 22. Integrating with Reactor/WebFlux with Caller-Side Backpressure
 
-Nếu ứng dụng dùng Reactor, có thể chuyển `CompletionStage` sang `Mono` **một cách lazy**:
+With Reactor, convert `CompletionStage` to `Mono` **lazily**:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -998,9 +998,9 @@ Mono<AsyncResultSet> pageMono = Mono.defer(
 );
 ~~~
 
-`Mono.defer` hoãn lời gọi `executeAsync` tới thời điểm subscription. Nếu tạo stage **trước** `Mono` trong mỗi request rồi ghép `Mono.just(stage)`, Cassandra I/O đã khởi phát dù chưa có subscriber.
+`Mono.defer` defers `executeAsync` until subscription time. Creating the stage **before** `Mono` on every request and wrapping it in `Mono.just(stage)` fires Cassandra I/O even before any subscriber attaches.
 
-### 22.1. flatMap(..., concurrency) để giới hạn fan-out
+### 22.1. flatMap(..., concurrency) to Bound Fan-Out
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -1012,89 +1012,89 @@ Flux<OrderEvent> events = Flux.fromIterable(orderIds)
                 reader.latest(tenantId, id, 20)
             )
         ).flatMapMany(Flux::fromIterable),
-        8 // Tối đa khoảng 8 inner publishers hoạt động cùng lúc
+        8 // Roughly at most 8 active inner publishers concurrently
     );
 ~~~
 
-`flatMap` với tham số concurrency giúp giới hạn số inner publishers đang được subscribe từ **một dòng Flux này**, nhưng:
+`flatMap` with a concurrency argument caps active inner publishers within **this single Flux stream**, yet:
 
-- Nếu 100 request cùng chạy Flux, tổng số in-flight vẫn có thể lớn.
-- Một inner publisher có thể tự tạo nhiều Cassandra requests/pages.
-- `flatMap` có thể làm **thứ tự kết quả khác thứ tự ID đầu vào**. Nếu cần thứ tự xác định, cân nhắc `concatMap`, `flatMapSequential` hoặc sort/merge theo quy tắc có đo đạc.
-- Khi subscriber cancel, underlying Cassandra operation không nhất thiết dừng tức thì.
-- Đừng dùng `block()` trên WebFlux event loop.
+- If 100 HTTP requests run the Flux simultaneously, aggregate in-flight can still grow large.
+- A single inner publisher can still trigger multiple Cassandra requests/pages.
+- `flatMap` can **reorder results relative to input ID order**. If deterministic order is needed, consider `concatMap`, `flatMapSequential`, or measured sort/merge.
+- When a subscriber cancels, the underlying Cassandra operation does not necessarily halt instantly.
+- Never call `block()` on a WebFlux event loop.
 
-### 22.2. Reactive Streams khác CompletionStage về demand
+### 22.2. Reactive Streams Differ from CompletionStage on Demand
 
-`CompletionStage<T>` đại diện một kết quả tương lai, **không có giao thức `request(n)`** để áp backpressure cho nhiều phần tử. `Flux<T>`/Reactive Streams có demand và operator để giới hạn concurrency/prefetch, nhưng **không tự biến database driver thành một stream vô hạn được điều tiết hoàn hảo**. Nếu gọi `fetchNextPage` quá nhanh trong operator tự viết, vẫn có thể đẩy nhiều requests vào driver.
+`CompletionStage<T>` represents one future value and **has no `request(n)` protocol** to backpressure multiple items. `Flux<T>`/Reactive Streams offer demand and operators for concurrency/prefetch bounds, yet **do not turn a database driver into an effortlessly throttled infinite stream**. Calling `fetchNextPage` aggressively inside custom operators can still flood the driver.
 
-Cassandra Java Driver có reactive support trong những phiên bản phù hợp. Khi chọn API đó, kiểm tra contract về demand, paging và execution context; không trộn sync iterator vào reactive flow.
+Cassandra Java Driver offers reactive support in compatible versions. When adopting it, verify contracts for demand, paging, and execution context; never mix sync iterators into reactive flows.
 
-## 23. Backpressure cho consumer sự kiện và nhiều kho dữ liệu
+## 23. Backpressure for Event Consumers and Multiple Datastores
 
-Giả sử một consumer đọc outbox từ MongoDB, viết Cassandra timeline, cập nhật Redis summary và Neo4j projection. Một đợt replay 1 triệu event có thể tạo nhiều Cassandra inserts nếu consumer không tự hạn chế.
+Suppose a consumer reads a MongoDB outbox, writes Cassandra timelines, updates Redis summaries, and updates Neo4j projections. Replaying 1 million events can flood Cassandra with inserts unless the consumer throttles itself.
 
 ~~~mermaid
 flowchart LR
     Q["Broker / Outbox events"] --> A["Consumer admission / bounded queue"]
     A --> C["Cassandra executeAsync, max in-flight"]
-    C --> O["ACK event sau hiệu ứng được xác nhận"]
+    C --> O["ACK event after confirmed effects"]
     O --> Q
     C --> R["Metrics + retry/unknown outcome"]
-    R --> D["Reconciliation/DLQ theo policy"]
+    R --> D["Reconciliation/DLQ per policy"]
 ~~~
 
-**Thiết kế cần có:**
+**Required design elements:**
 
-1. Định nghĩa event ID và full Cassandra primary key ổn định qua retry.
-2. Giới hạn **in-flight writes** theo mỗi instance lẫn toàn group (qua partition assignment/concurrency).
-3. Chỉ ACK source event sau khi hiệu ứng cần thiết đã được xác nhận theo contract; ACK không tự có transaction xuyên nguồn và Cassandra.
-4. Khi Cassandra chậm, **pause/giảm poll/prefetch** để event tồn tại ở broker/outbox thay vì chất vô hạn trong RAM.
-5. Nếu event bị redeliver sau consumer crash, ghi lại bằng khóa ổn định/idempotent hoặc đối soát.
-6. Với poison event (schema sai, ID thiếu), dùng quarantine/DLQ có theo dõi, không retry vô hạn.
+1. Stable event ID and full Cassandra primary key across retries.
+2. Bound **in-flight writes** both per instance and across the consumer group (via partition assignment/concurrency).
+3. ACK source events only after required effects are confirmed per contract; ACKing does not create an atomic cross-store transaction with Cassandra.
+4. When Cassandra slows down, **pause/reduce poll/prefetch** so events stay safely in the broker/outbox rather than piling up unboundedly in RAM.
+5. When events are redelivered after a consumer crash, handle them via stable keys/idempotency or reconciliation.
+6. For poison events (bad schema, missing ID), route to monitored quarantine/DLQ instead of infinite retries.
 
-**Chống cập nhật sai thứ tự:** nếu Cassandra là event timeline, có thể giữ nhiều event duy nhất theo event ID; nếu một bảng khác lưu **latest status**, nó cần guard theo `aggregateVersion` và nguồn có thẩm quyền. Một "last write wins" dựa trên thời điểm xử lý consumer có thể khiến event v7 đến muộn ghi đè v8.
+**Preventing out-of-order overwrites:** if Cassandra is an event timeline, it can retain distinct events by event ID; if another table stores **latest status**, guard it with `aggregateVersion` and the authoritative source. "Last write wins" driven by consumer processing time can let a late v7 event overwrite v8.
 
-## 24. Quan sát workload và đặt alarm trước khi sự cố
+## 24. Observing Workloads and Alerting Before Incidents
 
-Một dashboard có ích gồm **cả metric của ứng dụng, driver và cluster**, không chỉ tổng số async stages.
+A useful dashboard combines **application, driver, and cluster metrics**, not just total async stages.
 
-| Metric đề xuất | Đọc thế nào |
+| Suggested Metric | How to Read It |
 |---|---|
-| `app_cassandra_admitted_inflight` | Số logical workflows đang giữ permit |
-| `app_cassandra_admission_rejected_total` | Tần suất fail-fast/quota |
-| `cassandra_request_p50/p95/p99` | Latency của driver request theo query shape |
-| `http_request_p95/p99` | Latency end-to-end, gồm admission/mapping |
-| `throttling.delay` | Thời gian chờ throttler của driver |
-| `throttling.queue-size` | Độ dài queue driver hiện tại |
-| `throttling.errors` | Số request bị throttler từ chối |
-| `pool.available-streams` | Stream IDs khả dụng theo node/connection metrics |
-| `retry_attempts_total` | Tổng attempts, phân theo operation/idempotent |
-| `speculative_attempts_total` | Cảnh báo tải tăng từ speculative execution |
-| `paging_fetch_total` | Nhiều page fetch không được dự kiến |
-| `consumer_pending_or_lag` | Event bị dồn do Cassandra chậm |
-| `cassandra_timeout_total` | Phân biệt timeouts theo read/write/CL |
-| `cassandra_hot_partition_signal` | Tìm partition có latency/tải bất thường |
+| `app_cassandra_admitted_inflight` | Active logical workflows holding permits |
+| `app_cassandra_admission_rejected_total` | Rate of fail-fast/quota rejections |
+| `cassandra_request_p50/p95/p99` | Driver request latency by query shape |
+| `http_request_p95/p99` | End-to-end latency, including admission/mapping |
+| `throttling.delay` | Wait time in the driver throttler |
+| `throttling.queue-size` | Current driver queue length |
+| `throttling.errors` | Requests rejected by the throttler |
+| `pool.available-streams` | Available stream IDs in node/connection metrics |
+| `retry_attempts_total` | Total attempts, split by operation/idempotency |
+| `speculative_attempts_total` | Extra load warning from speculative execution |
+| `paging_fetch_total` | Unexpected spikes in page fetches |
+| `consumer_pending_or_lag` | Backlog growing because Cassandra is slow |
+| `cassandra_timeout_total` | Timeouts broken down by read/write/CL |
+| `cassandra_hot_partition_signal` | Identify partitions with abnormal latency/load |
 
-Tên `app_...` là **metric đề xuất do ứng dụng tự định nghĩa**; `throttling.*` và `pool.available-streams` tương ứng với tên trong tài liệu driver. Tên exported thật tùy tích hợp Micrometer/Prometheus.
+`app_...` names are **application-defined suggested metrics**; `throttling.*` and `pool.available-streams` correspond to driver documentation names. Actual exported names depend on Micrometer/Prometheus integration.
 
-### 24.1. Ba hình dạng sự cố thường gặp
+### 24.1. Three Common Failure Signatures
 
-**A. Queue dài, pool còn stream IDs:** throttler/admission quá chặt so với query throughput hoặc workload đến vượt ngân sách. Đánh giá SLO/cluster capacity; không tăng ngưỡng một cách cảm tính.
+**A. Long queue, plenty of pool stream IDs:** throttler/admission is tighter than query throughput or incoming load exceeds budget. Evaluate SLO/cluster capacity; never raise thresholds purely by gut feel.
 
-**B. Pool.available-streams gần 0, throttler queue không tăng:** stream IDs/connection capacity là giới hạn trước, hoặc speculative/retries nhân attempts. Kiểm tra pooling và giới hạn đồng thời đã phối hợp đúng chưa.
+**B. `pool.available-streams` near 0, throttler queue not growing:** stream IDs/connection capacity hit first, or speculative executions/retries are multiplying attempts. Check whether pooling and concurrency limits align.
 
-**C. API p99 cao nhưng driver request nhanh:** chờ admission, mapping JSON, HTTP thread, downstream khác hoặc cache miss có thể là bottleneck. Đừng sửa Cassandra data model khi đã có bằng chứng issue ở tầng ứng dụng.
+**C. High API p99 yet fast driver requests:** bottleneck lies in admission wait, JSON mapping, HTTP threads, another downstream dependency, or cache misses. Do not refactor the Cassandra data model when metrics prove the bottleneck is in the application tier.
 
-### 24.2. Cardinality và dữ liệu nhạy cảm
+### 24.2. Cardinality and Sensitive Data
 
-Không dùng `orderId`, `tenantId` cá nhân, eventId hoặc payload JSON làm Prometheus label vì cardinality và privacy. Metric labels nên hữu hạn như `operation`, `result`, `consistency`, `table_role`; dùng tracing/log có quyền truy cập và redaction cho một request cụ thể.
+Never use `orderId`, personal `tenantId`, `eventId`, or JSON payloads as Prometheus labels due to cardinality and privacy. Metric labels should stay bounded, such as `operation`, `result`, `consistency`, and `table_role`; use access-controlled, redacted tracing/logs for individual requests.
 
-## 25. Kiểm thử admission control và callback bất đồng bộ
+## 25. Testing Admission Control and Async Callbacks
 
-### 25.1. Unit test giới hạn permit không cần Cassandra thật
+### 25.1. Unit Testing Permit Limits Without Real Cassandra
 
-Có thể kiểm thử logic gate bằng một `CompletableFuture` do test điều khiển:
+Test gate logic using a test-controlled `CompletableFuture`:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -1157,207 +1157,207 @@ class AsyncAdmissionGateTest {
 }
 ~~~
 
-Đây là **test skeleton** dùng JUnit 5, chưa chạy trong bước tạo nội dung. `join()` trong **test thread** là công cụ để kiểm chứng stage, **không có nghĩa nên dùng `join()` trong callback I/O của driver**.
+This is a JUnit 5 **test skeleton**, not executed during content authoring. `join()` inside a **test thread** is a verification tool, **not an endorsement of calling `join()` inside a driver I/O callback**.
 
-Các trường hợp test thêm:
+Additional test cases:
 
-- Supplier ném exception **trước** khi trả stage: permit phải được giải phóng.
-- Supplier trả stage lỗi sau một khoảng thời gian: không giải phóng permit trước khi stage hoàn thành.
-- Nhiều thread cùng gọi `admit`: số active không bao giờ vượt max.
-- Caller timeout/cancel wrapper sớm: permit không được trả sớm nếu underlying operation vẫn chạy.
-- Executor callback bị reject hoặc shutdown: phải quan sát lỗi và không giữ tài nguyên mãi.
+- Supplier throws synchronously **before** returning a stage: permit must be released.
+- Supplier returns a stage failing after a delay: do not release permit before stage completion.
+- Many threads calling `admit` concurrently: active count never exceeds max.
+- Caller timeout/cancel wrapper triggers early: permit is not released early while the underlying operation still runs.
+- Callback executor rejects or shuts down: failure is observed and resources are not leaked indefinitely.
 
-### 25.2. Unit test không đủ để xác minh driver throttler
+### 25.2. Unit Tests Do Not Verify the Driver Throttler
 
-Mock `CqlSession` không chứng minh rằng driver đã thực hiện `advanced.throttler`, pool stream IDs hoặc xử lý paging đúng. Cần **integration test** trên Cassandra test instance/cluster tương thích và cấu hình throttler thật. Kiểm thử `RequestThrottlingException` có thể cần giữ nhiều stage outstanding bằng một workload kiểm soát; không chạy stress test trên production.
+Mocking `CqlSession` does not prove the driver honors `advanced.throttler`, pool stream IDs, or paging behavior. Run **integration tests** against a compatible Cassandra test instance/cluster with real throttler config. Testing `RequestThrottlingException` may require holding many outstanding stages via a controlled workload; never run stress tests against production.
 
-## 26. Ma trận kiểm thử tích hợp và tải
+## 26. Integration and Load Testing Matrix
 
-| Kịch bản | Phép đo / kỳ vọng |
+| Scenario | Measurement / Expectation |
 |---|---|
-| 1 query `executeAsync` | Không block thread chờ Cassandra, trả đúng hàng |
-| Hai thao tác dependent qua `thenCompose` | Thao tác sau chỉ bắt đầu khi có dữ liệu bước trước |
-| Hai thao tác independent qua `thenCombine` | Cả hai hoạt động và lỗi được truyền đúng |
-| Callback có `session.execute()` sync | Phải loại khỏi code; test chứng minh nguy cơ/lỗi driver nếu cần |
-| Callback CPU nặng | Di chuyển sang bounded executor giúp driver I/O không bị giữ lâu |
-| Result nhiều page | Chỉ đọc `currentPage` khi chưa `fetchNextPage` |
-| Max pages = 3 | Không fetch trang thứ tư |
-| HTTP client cancel | Không coi Cassandra write chắc chắn đã bị hủy |
-| 80 permits, 1.000 concurrent callers | Chỉ 80 logical operations được nhận cùng lúc từ gate |
-| Supplier ném lỗi synchronous | Permit được trả |
-| Stage lỗi/timeout asynchronous | Permit được trả đúng lúc stage kết thúc |
-| Driver max concurrency + queue hữu hạn | Có queue delay, rejection khi đầy |
-| Pool stream IDs cạn | Quan sát `available-streams` và nguyên nhân per-node |
-| LWT `IF NOT EXISTS` lặp | `wasApplied=false` khác exception |
-| Timeout sau insert đã commit | Domain event ID ổn định, không nhân đôi event |
-| `setIdempotent(true)` sai trên side effect | Test chứng minh không được khai báo idempotency giả |
-| 200-partition fan-out | Throttle/gate giới hạn tổng, merge xử lý lỗi rõ |
-| Rate 2x bình thường | p99, timeout, queue và throughput hữu ích không sụp |
-| Cassandra node down/failover | Retry/CL/deadline theo policy, không tạo retry storm |
-| MongoDB event đã commit, Cassandra chưa có | API phân biệt projection lag và source absence |
-| 2 service instances cùng nóng một order | Hot partition/replica được đo, không chỉ giảm thread count |
-| App shutdown giữa nhiều stage | Có drain deadline, không nhận mới và không bịa thành công |
+| Single `executeAsync` query | Does not block calling thread; returns expected rows |
+| Two dependent ops via `thenCompose` | Second starts only with result of the first |
+| Two independent ops via `thenCombine` | Both run and errors propagate accurately |
+| Sync `session.execute()` inside callback | Eliminated from code; test proves driver error/risk if needed |
+| CPU-heavy callback | Offloaded to bounded executor; driver I/O threads stay responsive |
+| Multi-page result | Reads only `currentPage` before `fetchNextPage` |
+| Max pages = 3 | Does not fetch fourth page |
+| HTTP client cancellation | Does not assume Cassandra write was rolled back |
+| 80 permits, 1,000 concurrent callers | Only 80 logical operations admitted concurrently by gate |
+| Supplier throws synchronously | Permit released |
+| Stage fails/times out asynchronously | Permit released exactly when stage terminates |
+| Driver max concurrency + bounded queue | Queue delay observed, rejections when full |
+| Pool stream IDs exhausted | `available-streams` and per-node root cause observed |
+| Repeated LWT `IF NOT EXISTS` | `wasApplied=false` distinguished from exceptions |
+| Timeout after committed insert | Stable domain event ID; no duplicate events |
+| Wrong `setIdempotent(true)` on side effect | Test ensures non-idempotent ops are not falsely marked |
+| 200-partition fan-out | Throttler/gate caps total; merge handles errors explicitly |
+| 2x normal rate | p99, timeouts, queues, and useful throughput do not collapse |
+| Cassandra node down/failover | Retries/CL/deadlines follow policy without retry storms |
+| MongoDB committed, Cassandra lagging | API distinguishes projection lag from source absence |
+| 2 service instances hitting one hot order | Hot partition/replica load measured, not just thread counts |
+| App shutdown mid-flight | Drain deadline honored; rejects new work and never fakes success |
 
-### 26.1. Thiết kế bài thử tải tăng dần
+### 26.1. Designing a Step-Up Load Test
 
-**Mục tiêu:** tìm mức concurrency giữ được p99 và throughput ổn định, không phải tìm ra ngưỡng khiến Cassandra sập.
+**Goal:** find the concurrency level keeping p99 and throughput stable, not to crash Cassandra.
 
-Một kế hoạch hợp lý:
+A sound plan:
 
-1. **Warm-up:** chuẩn bị schema, đủ partition và dữ liệu đại diện; không chỉ một partition rỗng.
-2. **Baseline:** chạy tải thấp, đo p50/p95/p99, throughput, CPU, pool streams và queue.
-3. **Ramp:** tăng request rate từng bước với cùng tỷ lệ GET/INSERT/LWT/paging như production.
-4. **Compare:** thử `max-concurrent-requests`, `max-queue-size` và admission threshold khác nhau **từng biến một**.
-5. **Failure injection có kiểm soát:** tăng latency/coordinator failover trong môi trường test, quan sát retry và unknown outcomes.
-6. **Recovery:** hạ tải, kiểm tra queue rút xuống, p99 hồi phục, backlog consumer được xử lý không trùng.
-7. **Release criteria:** chọn ngưỡng có headroom và đảm bảo cả query correctness, consistency và SLO end-to-end.
+1. **Warm-up:** prepare schema, sufficient partitions, and representative data; never test an empty single partition.
+2. **Baseline:** run low load, capture p50/p95/p99, throughput, CPU, pool streams, and queues.
+3. **Ramp:** step up request rate preserving production mix of GET/INSERT/LWT/paging.
+4. **Compare:** vary `max-concurrent-requests`, `max-queue-size`, and admission thresholds **one variable at a time**.
+5. **Controlled failure injection:** add replica latency/coordinator failover in test environments, observing retries and unknown outcomes.
+6. **Recovery:** drop load back down; verify queues drain, p99 recovers, and consumer backlogs process without duplicates.
+7. **Release criteria:** pick thresholds with headroom while preserving query correctness, consistency, and end-to-end SLOs.
 
-Không đo chỉ một biến “số ops/s” khi schema hoặc payload bị thay đổi giữa các lần thử. Với multi-tenant, thêm ca **một tenant chiếm phần lớn tải** và ca tải đều để nhìn rõ contention.
+Never compare a single ops/s metric if schemas or payloads changed between runs. For multi-tenant workloads, include both **skewed single-tenant load** and balanced load to expose contention.
 
-### 26.2. Test dữ liệu bất đồng bộ phải kiểm tra thứ tự và tính đúng
+### 26.2. Testing Async Data Must Verify Order and Correctness
 
-Trong Cassandra, một insert cùng full primary key thường là upsert. Điều đó có thể giúp replay cùng event ID không tạo hàng mới, nhưng **không bảo đảm nội dung event giống nhau** nếu nhiều writer dùng cùng khóa với payload khác. Hãy kiểm tra:
+In Cassandra, an insert with the full primary key is normally an upsert. Replaying the same event ID avoids creating a duplicate row, yet **does not guarantee identical payloads** if multiple writers race on the same key with different data. Verify:
 
-- Event ID/time/version không đổi qua retry.
-- Nội dung mới nhất/nguồn có thẩm quyền không bị event cũ ghi đè.
-- Consumer xử lý event lặp mà không làm sai counter/summary.
-- Khi deadline hết, response API **không khẳng định ghi chưa xảy ra** nếu request đã có khả năng gửi.
-- Projection có cơ chế đối soát khi thiếu event/đến sai thứ tự.
+- Event ID/timestamp/version stay invariant across retries.
+- Latest state/authoritative source is not overwritten by stale events.
+- Consumer replays do not corrupt counters/summaries.
+- When deadlines expire, API responses **never assert "not written"** if the request could have been sent.
+- Projections reconcile missing or out-of-order events.
 
-## 27. Runbook khi async throughput cao nhưng p99 tăng
+## 27. Runbook When Async Throughput Is High Yet p99 Spikes
 
 ~~~mermaid
 flowchart TD
-    A["p99 tăng, throughput có dấu hiệu bão hòa"] --> B["Đo inflight / queue / errors"]
-    B --> C{"Admission rejections cao?"}
-    C -- "Có" --> D["Kiểm tra burst, quota, tenant hot, SLO"]
-    C -- "Không" --> E{"Throttling queue/delay cao?"}
-    E -- "Có" --> F["Kiểm tra threshold, request duration và cluster capacity"]
-    E -- "Không" --> G{"pool.available-streams gần 0?"}
-    G -- "Có" --> H["Kiểm tra pool, retries, speculative attempts"]
-    G -- "Không" --> I["Kiểm tra coordinator, hot partition, tombstones, callback CPU"]
-    D --> J["Giảm producer rate / bounded fanout"]
+    A["p99 climbs, throughput appears saturated"] --> B["Measure inflight / queue / errors"]
+    B --> C{"High admission rejections?"}
+    C -- "Yes" --> D["Check bursts, quotas, hot tenants, SLO"]
+    C -- "No" --> E{"High throttling queue/delay?"}
+    E -- "Yes" --> F["Check thresholds, request duration, cluster capacity"]
+    E -- "No" --> G{"pool.available-streams near 0?"}
+    G -- "Yes" --> H["Check pooling, retries, speculative attempts"]
+    G -- "No" --> I["Check coordinators, hot partitions, tombstones, callback CPU"]
+    D --> J["Throttle producers / bound fan-out"]
     F --> J
     H --> J
     I --> J
-    J --> K["Benchmark và theo dõi p95/p99, error, backlog"]
+    J --> K["Benchmark and monitor p95/p99, errors, backlog"]
 ~~~
 
-**Thứ tự xử lý sự cố:**
+**Incident response order:**
 
-1. Xác định thời điểm latency tăng và phân biệt **HTTP timeouts**, **driver request timeouts**, **Cassandra coordinator timeouts**.
-2. Đo số in-flight thật và queue, xem overload bị từ chối ở tầng nào.
-3. Kiểm tra một query shape hoặc tenant/partition nóng có kéo dài service time không.
-4. Kiểm tra callback I/O có bị CPU task, logging hoặc blocking API giữ lâu không.
-5. Kiểm tra retries/speculative executions có làm request attempts tăng nhanh hơn logical requests không.
-6. Giảm fan-out, ngừng các job backfill không ưu tiên và hạn chế producer có chủ đích.
-7. Chỉ tăng cấu hình concurrency/pool khi **cluster thực sự còn capacity** và kiểm thử chứng minh có lợi.
-8. Theo dõi recovery, backlog và tính đúng của các event từng gặp timeout.
+1. Identify when latency spiked and separate **HTTP timeouts**, **driver request timeouts**, and **Cassandra coordinator timeouts**.
+2. Measure actual in-flight counts and queues to see which layer is rejecting or queueing.
+3. Check whether one query shape or hot tenant/partition is inflating service time.
+4. Check whether I/O callbacks are stalled by CPU tasks, logging, or blocking APIs.
+5. Check whether retries/speculative executions are inflating network attempts relative to logical requests.
+6. Reduce fan-out, pause low-priority backfill jobs, and throttle producers deliberately.
+7. Increase concurrency/pool limits only when **the cluster actually has spare capacity** and tests prove benefit.
+8. Monitor recovery, backlog drain, and correctness of timed-out events.
 
-**Không xóa queue hoặc bỏ event chỉ để metric về 0.** Nếu event đã được nhận bền, phải xử lý hoặc chuyển vào workflow đối soát/DLQ theo chính sách. Nếu queue chỉ nằm trong memory và app restart có thể mất task, đó là một rủi ro kiến trúc cần khắc phục, không phải “đặc tính async”.
+**Never purge queues or drop events just to make metrics return to zero.** Durably accepted events must be processed or routed to reconciliation/DLQ per policy. If queues live only in memory and app restarts lose tasks, that is an architectural risk to fix, not an "async feature".
 
-## 28. Bài tập thực hành
+## 28. Practice Exercises
 
-**Bối cảnh:** Java Order Service dùng MongoDB làm nguồn đơn hàng, Cassandra lưu timeline, Redis giữ cache trạng thái và Neo4j là projection quan hệ. Một đợt backfill và giờ cao điểm cùng chạy khiến Cassandra p99 tăng. Bạn được giao sửa **tầng Java Cassandra adapter và policy concurrency**, không thay đổi owner của đơn hàng.
+**Context:** A Java Order Service uses MongoDB as the order source of truth, Cassandra for timelines, Redis for status caching, and Neo4j for relationship projections. A backfill job coinciding with peak traffic spikes Cassandra p99. You are tasked with fixing **the Java Cassandra adapter and concurrency policy**, without changing the order owner.
 
-### Bài A — Chuyển sync sang async đúng cách
+### Exercise A — Properly Converting Sync to Async
 
-Cho API cũ:
+Given legacy code:
 
 ~~~java
-// Đang chạy trong HTTP handler.
+// Running inside an HTTP handler.
 ResultSet result = session.execute(
     prepared.bind(tenantId, orderId, 20)
 );
 ~~~
 
-**Yêu cầu:** viết lại thành `CompletionStage<List<OrderEvent>>` bằng `executeAsync`; ánh xạ trang đầu; giải thích cách giải quyết nếu server trả nhiều trang. Nêu rõ vì sao gọi `join()` ngay trong HTTP event loop làm mất lợi ích async.
+**Task:** rewrite to return `CompletionStage<List<OrderEvent>>` via `executeAsync`; map the first page; explain how to handle multi-page server responses. Explain why calling `join()` directly on an HTTP event loop forfeits async benefits.
 
-### Bài B — Giới hạn concurrent requests
+### Exercise B — Bounding Concurrent Requests
 
-Một application instance phát 600 requests đồng thời trong khi Cassandra chịu được mức thấp hơn trên workload hiện tại. Hãy:
+One application instance receives 600 concurrent requests while Cassandra sustains fewer under current workload. Perform:
 
-1. Thêm `AsyncAdmissionGate(maxConcurrent=80)` vào adapter.
-2. Định nghĩa kết quả khi đã hết permit: fail fast hay queue có hạn?
-3. Thêm `ConcurrencyLimitingRequestThrottler` trong driver, lựa chọn ngưỡng ban đầu và metrics.
-4. Giải thích vì sao driver queue không nên quá dài so với HTTP deadline.
-5. Nêu điều gì xảy ra khi service tăng từ 1 instance lên 10 instances.
+1. Add `AsyncAdmissionGate(maxConcurrent=80)` to the adapter.
+2. Define behavior when permits are exhausted: fail fast or bounded queue?
+3. Configure `ConcurrencyLimitingRequestThrottler` in the driver, choosing initial thresholds and metrics.
+4. Explain why the driver queue should not be oversized relative to HTTP deadlines.
+5. Explain what happens when the service scales from 1 instance to 10 instances.
 
-### Bài C — Fan-out 500 partitions
+### Exercise C — 500-Partition Fan-Out
 
-Một API lấy sự kiện mới nhất của 500 order IDs bằng `thenCombine/allOf` sau khi đã khởi phát cả 500 truy vấn.
+An API fetches latest events for 500 order IDs using `thenCombine/allOf` after launching all 500 queries at once.
 
-**Yêu cầu:** viết bounded fan-out concurrency 8, áp global gate và chọn limit/page size. Nêu rõ semantics khi một request trong wave thất bại, có nên trả partial result hay fail toàn bộ.
+**Task:** write bounded fan-out with concurrency 8, apply a global gate, and choose limit/page size. Define semantics when one request in a wave fails: return partial results or fail the whole call?
 
-### Bài D — Một triệu event cần ghi
+### Exercise D — One Million Events to Write
 
-Consumer nhận 1 triệu `OrderPaid` events từ outbox. Mỗi event có `eventId`, `orderId`, `eventTs` và `sourceVersion`.
+A consumer receives 1 million `OrderPaid` events from an outbox. Each event has `eventId`, `orderId`, `eventTs`, and `sourceVersion`.
 
-**Yêu cầu:**
+**Task:**
 
-- Viết prepared insert async bảo toàn full primary key.
-- Tạo bounded inflight và backpressure cho consumer.
-- Phân biệt retry khi INSERT idempotent với retry một counter increment.
-- Nếu MongoDB đã commit nhưng Cassandra đang unavailable, event ở đâu để replay?
-- Khi consumer crash **sau Cassandra write, trước ACK broker**, sự kiện được xử lý lại ra sao?
+- Write an async prepared insert preserving the full primary key.
+- Implement bounded in-flight writes and consumer backpressure.
+- Contrast retrying an idempotent `INSERT` vs. retrying a counter increment.
+- If MongoDB committed while Cassandra is unavailable, where do events live for replay?
+- If the consumer crashes **after the Cassandra write, before broker ACK**, how is the redelivered event handled?
 
-### Bài E — Timeout không rõ kết quả
+### Exercise E — Timeout with Unknown Outcome
 
-Một `executeAsync(insert)` trả timeout. Event có thể đã tồn tại; lần thử sau dùng **cùng event ID**.
+An `executeAsync(insert)` times out. The event may already exist; the next attempt uses **the same event ID**.
 
-**Yêu cầu:** giải thích khác nhau giữa **timeout, `wasApplied=false` của LWT và overload rejection**. Thiết kế cách tra cứu/đối soát và payload lỗi; không khẳng định chắc “chưa ghi” chỉ vì timeout.
+**Task:** explain the difference between **timeout, LWT `wasApplied=false`, and overload rejection**. Design lookup/reconciliation and error payloads; never assert "not written" solely from a timeout.
 
-### Bài F — Reactive/WebFlux
+### Exercise F — Reactive/WebFlux
 
-Cho danh sách 100 order IDs. Sử dụng `Flux.fromIterable(ids).flatMap(...,8)` để gọi reader async.
+Given 100 order IDs, use `Flux.fromIterable(ids).flatMap(...,8)` to call the async reader.
 
-**Yêu cầu:** giải thích demand, concurrency, thứ tự kết quả, cancellation và tại sao vẫn cần driver throttler/global gate khi có hàng trăm HTTP clients cùng gọi.
+**Task:** explain demand, concurrency, output ordering, cancellation, and why a driver throttler/global gate is still required when hundreds of HTTP clients invoke this concurrently.
 
-### Hướng giải tham khảo
+### Reference Solutions
 
-- **A:** `executeAsync` trả `CompletionStage<AsyncResultSet>`; xử lý `currentPage`, dùng `fetchNextPage` và `thenCompose` khi cần; không block I/O callback.
-- **B:** admission fail-fast/queue hữu hạn bảo vệ application; driver throttler chặn requests session-wide, tính cả paging; phối hợp ngưỡng với pool stream IDs và toàn bộ instances.
-- **C:** bounded waves tối đa 8 query tại một thời điểm từ một API, nhưng global gate vẫn cần. Đừng coi `allOf` tự giới hạn những request đã phát.
-- **D:** cùng eventId/eventTs qua retry, prepared statement dùng full key; outbox giữ event ở nguồn, consumer chỉ ACK sau hiệu ứng hợp lệ, xử lý redelivery idempotent.
-- **E:** timeout có thể là unknown outcome; overload rejection có thể xảy ra trước khi gửi; `wasApplied=false` là kết quả điều kiện CQL đã trả về.
-- **F:** Reactor `flatMap` concurrency giới hạn inner subscriptions trong một pipeline, không giới hạn tổng request của nhiều request subscriptions; cancellation không chứng minh database chưa ghi.
+- **A:** `executeAsync` returns `CompletionStage<AsyncResultSet>`; process `currentPage`, chain `fetchNextPage` with `thenCompose` when needed; never block I/O callbacks.
+- **B:** fail-fast/bounded-queue admission protects the application; driver throttler caps session-wide requests including paging; align thresholds with pool stream IDs and total instance count.
+- **C:** bounded waves launch at most 8 queries at a time from one API call, yet a global gate is still needed. Do not assume `allOf` limits requests already dispatched.
+- **D:** keep `eventId`/`eventTs` invariant across retries with a full-key prepared statement; the outbox preserves source events, the consumer ACKs only after valid effects, and redeliveries process idempotently.
+- **E:** timeout can be an unknown outcome; overload rejection may happen before sending; `wasApplied=false` is a returned CQL conditional result.
+- **F:** Reactor `flatMap` concurrency caps inner subscriptions within one pipeline, not aggregate requests across concurrent HTTP subscriptions; cancellation does not prove the database did not write.
 
-## 29. Checklist trước khi vận hành
+## 29. Pre-Production Checklist
 
-1. **Query shape:** CQL có đủ partition key, clustering range và giới hạn payload không?
-2. **Session:** có dùng `CqlSession` chung, connection/TLS/auth/CL đúng topology?
-3. **Prepared:** chuẩn bị query dùng lại, bind dữ liệu đúng kiểu, không ghép untrusted values vào CQL?
-4. **Async:** mọi đường I/O dùng `executeAsync`, callback không block/sync query?
-5. **Callback:** transformation nặng được đưa sang bounded executor nếu cần?
-6. **Stage ownership:** mọi failure được quan sát; không fire-and-forget vô chủ?
-7. **Paging:** `currentPage` và `fetchNextPage` được hiểu đúng; có limit/page/byte/deadline budget?
-8. **Admission:** giới hạn logical operations theo instance/use case, fail-fast hoặc bounded queue?
-9. **Driver throttler:** có `max-concurrent-requests` và `max-queue-size` phù hợp workload và version?
-10. **Pool:** ngưỡng throttle thấp hơn stream capacity có headroom; không gặp BusyConnection liên tục?
-11. **Multi-instance:** tổng concurrency của toàn deployment được xét, không chỉ một JVM?
-12. **Fan-out:** số partition mỗi API chạm và số request mỗi wave có giới hạn?
-13. **Retry:** policy có xét idempotency, deadline, backoff và speculative execution không?
-14. **Writes:** event ID/time giữ nguyên qua retry; unknown outcome không bị coi là failure chắc chắn?
-15. **LWT:** phân biệt `wasApplied=false` với exception, dùng đúng chỗ có nhu cầu điều kiện?
-16. **Timeout:** biết hàng đợi throttler nằm trong driver request timeout?
-17. **Cancellation:** không giải phóng permit sai trước khi underlying operation kết thúc?
-18. **Reactive:** `Mono.defer` lazy, `flatMap` concurrency hợp lý, không `block()` trong event loop?
-19. **Consistency:** read/write CL, replication factor, projection lag và read-your-writes được công bố?
-20. **Consumer:** pause/backpressure, ACK, idempotent redelivery, poison events và reconciliation?
-21. **Observability:** theo dõi p95/p99, inflight, queue, throttling errors, available streams, retry/timeout?
-22. **Tests:** có unit test gate và integration/load tests driver thật, paging, node failure và concurrent writers?
-23. **Security:** không để secret trong CQL/log, tenant scope, token pagination, redaction được kiểm soát?
-24. **Shutdown:** ngừng nhận việc mới, drain có deadline, đóng session khi stage không còn bị sử dụng?
+1. **Query shape:** does CQL bind full partition keys, clustering ranges, and payload limits?
+2. **Session:** is one shared `CqlSession` used with topology-matching connections/TLS/auth/CL?
+3. **Prepared:** are queries prepared and reused, typed accurately, with no untrusted values concatenated?
+4. **Async:** do all I/O paths use `executeAsync`, with zero blocking/sync queries in callbacks?
+5. **Callbacks:** is heavy transformation offloaded to a bounded executor where needed?
+6. **Stage ownership:** are all failures observed, with no orphaned fire-and-forget stages?
+7. **Paging:** are `currentPage` and `fetchNextPage` used properly with limit/page/byte/deadline budgets?
+8. **Admission:** are logical operations bounded per instance/use case via fail-fast or bounded queues?
+9. **Driver throttler:** are `max-concurrent-requests` and `max-queue-size` tuned to workload and version?
+10. **Pool:** do throttle limits stay below stream capacity with headroom, avoiding chronic `BusyConnection`?
+11. **Multi-instance:** is total deployment concurrency factored in, not just a single JVM?
+12. **Fan-out:** are partitions touched per API call and requests per wave bounded?
+13. **Retry:** do policies consider idempotency, deadlines, backoff, and speculative execution?
+14. **Writes:** are event IDs/times preserved across retries; are unknown outcomes never treated as definite failures?
+15. **LWT:** is `wasApplied=false` distinguished from exceptions and used only where conditions truly demand it?
+16. **Timeouts:** is it accounted for that throttler queue wait sits inside driver request timeout?
+17. **Cancellation:** are permits never released prematurely before underlying operations finish?
+18. **Reactive:** is `Mono.defer` lazy, `flatMap` concurrency bounded, and `block()` absent from event loops?
+19. **Consistency:** are read/write CL, replication factor, projection lag, and read-your-writes explicitly specified?
+20. **Consumers:** are pause/backpressure, ACK semantics, idempotent redelivery, poison events, and reconciliation handled?
+21. **Observability:** are p95/p99, in-flight, queues, throttling errors, available streams, and retries/timeouts tracked?
+22. **Tests:** do gate unit tests and real-driver integration/load tests cover paging, node failures, and concurrent writers?
+23. **Security:** are secrets kept out of CQL/logs, and tenant scopes, pagination tokens, and redaction enforced?
+24. **Shutdown:** does shutdown stop new work, drain with a deadline, and close the session once stages complete?
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-`executeAsync()` giúp Java không giữ một thread chờ response Cassandra, **không phải chiếc van điều khiển lưu lượng tự động**. Một dịch vụ có thể đạt nhiều request/giây với ít thread nhưng vẫn làm cluster quá tải nếu nó phát nhiều yêu cầu hơn mức có thể hoàn tất. **Bounded concurrency, admission control, driver throttling và page/request budgets** mới là những yếu tố giữ hệ thống ổn định.
+`executeAsync()` frees Java from tying up a thread waiting on Cassandra responses, **not acting as an automatic traffic valve**. A service can handle high RPS with few threads yet still crush a cluster if it dispatches more work than can complete. **Bounded concurrency, admission control, driver throttling, and page/request budgets** are what keep systems stable.
 
-Trong Cassandra Java Driver 4.x, hãy nối `CompletionStage` bằng `thenApply/thenCompose`, tránh blocking API trong driver I/O callback, dùng `AsyncResultSet.currentPage()` và `fetchNextPage()` đúng cách. Cấu hình `ConcurrencyLimitingRequestThrottler` với queue hữu hạn, phối hợp với pool stream IDs và tính đến tải của nhiều service instances, retries, speculative attempts và fan-out.
+In Cassandra Java Driver 4.x, compose `CompletionStage` with `thenApply/thenCompose`, avoid blocking APIs inside driver I/O callbacks, and use `AsyncResultSet.currentPage()` and `fetchNextPage()` properly. Configure `ConcurrencyLimitingRequestThrottler` with bounded queues, align with pool stream IDs, and account for multiple service instances, retries, speculative attempts, and fan-out.
 
-Đối với lệnh ghi, **không nhầm timeout với chắc chắn chưa commit**. Giữ event identity ổn định, chỉ khai báo idempotency khi đúng, sử dụng outbox/reconciliation khi Cassandra là projection từ MongoDB và điều tiết consumer theo downstream capacity. Một thiết kế async tốt phải đồng thời **không chặn luồng, không tạo hàng đợi vô hạn, không mất lỗi và không nhân đôi tác dụng phụ khi retry/failover**.
+For writes, **never confuse a timeout with a guaranteed non-commit**. Keep event identities stable, declare idempotency only when true, rely on outbox/reconciliation when Cassandra projects from MongoDB, and throttle consumers to downstream capacity. Good async design is simultaneously **non-blocking, bounded in queues, lossless on error observability, and free of duplicate side effects on retry/failover**.
 
-### Tài liệu tham khảo chính thức để đối chiếu phiên bản
+### Official Technical References for Version Verification
 
 - [Apache Cassandra Java Driver 4.18 — Asynchronous Programming](https://apache.github.io/cassandra-java-driver/4.18.0/core/async/)
 - [Apache Cassandra Java Driver 4.18 — Request Throttling](https://apache.github.io/cassandra-java-driver/4.18.0/core/throttling/)

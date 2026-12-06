@@ -1,34 +1,34 @@
-# Consumer ưu tiên và giới hạn bảo đảm công bằng trong RabbitMQ
+# Priority Consumers and Fairness Guarantee Limitations in RabbitMQ
 
-## 1. Bài toán: consumer chính và consumer dự phòng cùng đọc một queue
+## 1. Problem: Primary and Standby Consumers Reading from the Same Queue
 
-Trong một hệ thống RabbitMQ, exchange định tuyến thông điệp vào queue dựa trên binding và routing key. Sau đó, **consumer** đăng ký nhận message để xử lý nghiệp vụ và gửi acknowledgement. Khi nhiều consumer cùng đăng ký **một queue**, RabbitMQ phải quyết định consumer nào nhận delivery tiếp theo.
+In a RabbitMQ system, an exchange routes messages into queues based on bindings and routing keys. Next, **consumers** subscribe to receive messages, execute business logic, and send acknowledgements. When multiple consumers subscribe to **one queue**, RabbitMQ must decide which consumer receives the next delivery.
 
-Giả sử dịch vụ xử lý đơn hàng có hai nhóm worker:
+Suppose an order-processing service has two groups of workers:
 
-- **Worker chính:** nằm gần cơ sở dữ liệu, tốc độ tốt, chi phí vận hành dự kiến thấp. Ưu tiên dùng nhóm này khi còn khả năng nhận.
-- **Worker dự phòng:** chạy ở môi trường khác, vẫn hoạt động nhưng chỉ muốn nhận việc khi worker chính bị nghẽn, mất kết nối hoặc không thể nhận thêm delivery.
+- **Primary workers:** located close to the database, fast, with expected lower operating costs. Prefer this group whenever it has capacity to receive.
+- **Standby workers:** running in another environment, kept alive, but intended to take work only when primary workers are congested, disconnected, or unable to accept more deliveries.
 
-Đăng ký cả hai với cùng mức ưu tiên thường khiến broker phân phối message giữa các consumer sẵn sàng theo cơ chế gần **round-robin**. Nếu muốn broker **ưu tiên worker chính hơn**, RabbitMQ hỗ trợ **consumer priority**, truyền bằng argument `x-priority` lúc đăng ký `basic.consume`.
+Registering both with the same priority normally makes the broker distribute messages across ready consumers in an approximately **round-robin** manner. If you want the broker to **prefer primary workers**, RabbitMQ supports **consumer priority**, passed via the `x-priority` argument when calling `basic.consume`.
 
-Điều quan trọng: **consumer priority là chính sách chọn consumer sẵn sàng, không phải bộ chia tải công bằng**. Một consumer ưu tiên thấp không được bảo đảm sẽ nhận 10%, 20% hay bất cứ tỉ lệ message cụ thể nào. Consumer ưu tiên cao có thể nhận gần như tất cả message hoặc bị giới hạn bởi prefetch và nhường cho nhóm ưu tiên thấp.
+Crucially: **consumer priority is a policy for choosing among ready consumers, not a fair load balancer**. A low-priority consumer is not guaranteed to receive 10%, 20%, or any specific percentage of messages. A high-priority consumer may receive nearly every message, or hit its prefetch limit and yield to the lower-priority group.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích consumer priority `x-priority` và khác biệt với message priority, queue priority hay mức ưu tiên thread.
-2. Mô tả cách RabbitMQ chọn consumer khi có nhiều độ ưu tiên, khi cùng mức ưu tiên và khi consumer bị blocked.
-3. Phân tích tác động của `basic.qos`/prefetch, manual acknowledgement và concurrency đối với phân phối message.
-4. Cấu hình high-priority/low-priority consumers bằng RabbitMQ Java Client và Spring AMQP.
-5. Nêu rõ vì sao consumer priority **không bảo đảm fairness, quota, SLA hoặc thứ tự xử lý tuyệt đối**.
-6. Thiết kế giám sát, thí nghiệm và chiến lược thay thế nếu cần công bằng theo tenant, loại công việc hoặc chi phí.
+1. Explain consumer priority `x-priority` and how it differs from message priority, queue priority, or thread priority.
+2. Describe how RabbitMQ chooses a consumer when priorities differ, when priorities match, and when consumers are blocked.
+3. Analyze the effects of `basic.qos`/prefetch, manual acknowledgement, and concurrency on message distribution.
+4. Configure high-priority/low-priority consumers with the RabbitMQ Java Client and Spring AMQP.
+5. Clearly state why consumer priority **does not guarantee fairness, quotas, SLAs, or strict processing order**.
+6. Design monitoring, experiments, and alternative strategies when fairness by tenant, job type, or cost is required.
 
-## 2. Cơ chế `x-priority` của consumer
+## 2. The Consumer `x-priority` Mechanism
 
-### 2.1. Độ ưu tiên gắn với consumer, không gắn với queue
+### 2.1. Priority Belongs to the Consumer, Not the Queue
 
-Khi một client AMQP 0-9-1 đăng ký consumer, nó có thể truyền:
+When an AMQP 0-9-1 client registers a consumer, it can pass:
 
 ```java
 Map<String, Object> arguments = Map.of("x-priority", 10);
@@ -41,119 +41,119 @@ channel.basicConsume(
 );
 ```
 
-Ở đây:
+Here:
 
-- `x-priority` là **consumer argument** trong lệnh `basic.consume`.
-- Giá trị là một **số nguyên**; giá trị càng lớn thì ưu tiên càng cao. RabbitMQ hỗ trợ cả số âm và số dương.
-- Nếu không truyền `x-priority`, consumer có **mức ưu tiên mặc định là 0**.
-- Mức ưu tiên được thiết lập **khi đăng ký consumer**, không phải field trong từng message.
-- Consumer priority áp dụng khi **các consumer đang cạnh tranh nhận từ cùng một queue**.
+- `x-priority` is a **consumer argument** on the `basic.consume` command.
+- Its value is an **integer**; higher values mean higher priority. RabbitMQ supports both negative and positive integers.
+- If `x-priority` is omitted, the consumer has a **default priority of 0**.
+- Priority is set **when registering the consumer**, not as a field inside each message.
+- Consumer priority applies when **consumers are competing to consume from the same queue**.
 
-| Consumer | `x-priority` | Ý nghĩa |
+| Consumer | `x-priority` | Meaning |
 |---|---:|---|
-| `worker-primary-A` | 10 | Nhóm được chọn trước khi còn khả năng nhận |
-| `worker-primary-B` | 10 | Cùng nhóm ưu tiên cao, chia delivery với primary A khi cả hai sẵn sàng |
-| `worker-standby` | 0 (hoặc bỏ qua argument) | Chỉ nhận khi các consumer mức cao hơn không thể nhận |
-| `worker-last-resort` | -5 | Dự phòng mức thấp hơn nữa |
+| `worker-primary-A` | 10 | Group selected first whenever it has capacity to receive |
+| `worker-primary-B` | 10 | Same high-priority tier; shares deliveries with primary A when both are ready |
+| `worker-standby` | 0 (or argument omitted) | Receives only when higher-priority consumers cannot receive |
+| `worker-last-resort` | -5 | Lower-tier fallback |
 
-Không cần đặt số thật lớn như `999999` để “ép” broker giao nhiều message hơn: quan trọng là **thứ tự tương đối** giữa các mức, khả năng nhận và chính sách xử lý.
+There is no need to set huge numbers like `999999` to "force" the broker to deliver more messages: what matters is the **relative ordering** between tiers, receive capacity, and processing policy.
 
-### 2.2. Quy tắc phân phối cần ghi nhớ
+### 2.2. Distribution Rules to Remember
 
-RabbitMQ áp dụng nguyên tắc:
+RabbitMQ applies these rules:
 
-1. Trong nhóm **consumer đang có thể nhận delivery ngay**, ưu tiên những consumer có `x-priority` lớn nhất.
-2. Nếu có **nhiều consumer cùng mức ưu tiên cao nhất đang có thể nhận**, broker phân phối giữa chúng theo cơ chế round-robin thông thường.
-3. Nếu toàn bộ consumer mức cao hơn **tạm thời không thể nhận** (ví dụ đã đạt prefetch hoặc mạng đang bị nghẽn), broker có thể giao message cho consumer mức thấp hơn còn khả năng nhận.
-4. Broker **không đợi** consumer ưu tiên cao hết blocked nếu đã có consumer ưu tiên thấp sẵn sàng.
-5. Khi consumer ưu tiên cao trở lại trạng thái nhận được delivery, các delivery tiếp theo lại được ưu tiên cho nhóm đó.
+1. Among **consumers currently able to accept a delivery immediately**, prefer those with the highest `x-priority`.
+2. If **multiple consumers share the highest priority and can receive**, the broker distributes among them using standard round-robin.
+3. If all higher-priority consumers are **temporarily unable to receive** (e.g., prefetch exhausted or network congested), the broker can deliver messages to lower-priority consumers that still have capacity.
+4. The broker **does not wait** for a high-priority consumer to become unblocked if a lower-priority consumer is ready.
+5. Once a high-priority consumer becomes able to receive again, subsequent deliveries prefer that tier again.
 
 ```mermaid
 flowchart TD
-    Q[("orders.work.q<br/>có message Ready")] --> H{"Có consumer ưu tiên cao nhất<br/>đang nhận thêm được?"}
-    H -->|Có| C["Giao cho consumer ở nhóm ưu tiên cao nhất<br/>round-robin nếu có nhiều consumer ngang mức"]
-    H -->|Không| L{"Có consumer mức ưu tiên thấp hơn<br/>nhận thêm được?"}
-    L -->|Có| D["Giao cho consumer mức thấp đang sẵn sàng"]
-    L -->|Không| W["Giữ message Ready cho tới khi<br/>một consumer có credit / kết nối"]
+    Q[("orders.work.q<br/>has Ready messages")] --> H{"Can a highest-priority consumer<br/>accept more now?"}
+    H -->|Yes| C["Deliver to highest-priority tier<br/>round-robin if multiple tie"]
+    H -->|No| L{"Can a lower-priority consumer<br/>accept more?"}
+    L -->|Yes| D["Deliver to ready lower-priority consumer"]
+    L -->|No| W["Keep message Ready until<br/>a consumer has credit / connects"]
 ```
 
-Sơ đồ này mô tả **quyết định giao một delivery**. Không thể từ đó suy ra thứ tự hoàn thành nghiệp vụ, thời gian ack hoặc tỷ lệ phân phối được bảo đảm.
+This flowchart describes the **decision to dispatch a single delivery**. You cannot infer business completion order, ack timing, or guaranteed distribution ratios from it.
 
-### 2.3. Những điều `x-priority` không làm
+### 2.3. What `x-priority` Does NOT Do
 
-Consumer priority **không**:
+Consumer priority does **not**:
 
-- Đổi thứ tự các message đang nằm trong queue theo `eventType` hoặc mức khẩn.
-- Tạo thêm một bản message cho mỗi nhóm consumer.
-- Tự giới hạn số message một tenant được phép gửi.
-- Đảm bảo một consumer ưu tiên thấp nhận một tỉ lệ tối thiểu.
-- Ngăn message đã được giao cho consumer thấp chuyển thành message “của consumer cao” khi consumer cao trở lại.
-- Thay thế ack, retry, dead-letter, prefetch, rate limiting hoặc bảo mật.
-- Là cơ chế ưu tiên CPU thread của Java hay bộ lập lịch của hệ điều hành.
+- Reorder messages sitting inside the queue by `eventType` or urgency.
+- Create an extra copy of each message for each consumer tier.
+- Automatically rate-limit how many messages a tenant may publish.
+- Guarantee a low-priority consumer receives any minimum percentage.
+- Reassign a message already delivered to a low-priority consumer over to a high-priority consumer when the high-priority consumer recovers.
+- Replace acks, retries, dead-lettering, prefetch, rate limiting, or security.
+- Act as Java CPU thread priority or an OS scheduler policy.
 
-Nếu business cần xử lý **message khẩn cấp trước message thường**, đó là một yêu cầu khác: hãy xem **message priority** hoặc **tách queue** phù hợp. Consumer priority chỉ ảnh hưởng **consumer được chọn** cho message tiếp theo.
+If business logic needs **urgent messages processed before normal messages**, that is a different requirement: look at **message priority** or **separate queues**. Consumer priority only affects **which consumer is selected** for the next message.
 
-## 3. “Sẵn sàng” và “bị chặn” phụ thuộc prefetch và mạng
+## 3. "Ready" and "Blocked" Depend on Prefetch and Network
 
-### 3.1. Prefetch là số delivery chưa ack được phép giữ
+### 3.1. Prefetch Is the Allowed Number of Unacked Deliveries
 
-Với consumer dùng manual ack:
+For a consumer using manual ack:
 
 ```java
 channel.basicQos(1);
 ```
 
-Trong cách sử dụng RabbitMQ thông thường, `basicQos(1)` đặt giới hạn **một delivery chưa ack** cho mỗi consumer được áp dụng quy tắc này. Khi broker đã giao một message và chưa nhận ack, consumer đó không được cấp delivery mới vượt giới hạn. Đó là một lý do khiến nó tạm thời **blocked** về khả năng nhận message.
+In typical RabbitMQ usage, `basicQos(1)` caps **unacked deliveries at one** for each consumer governed by this rule. Once the broker delivers a message and has not yet received an ack, that consumer cannot receive additional deliveries beyond the cap. That is one reason it becomes temporarily **blocked** from receiving messages.
 
-RabbitMQ có cách áp dụng prefetch theo consumer khác chi tiết AMQP 0-9-1 truyền thống: khi dùng `basicQos(count)` dạng thông thường (không `global`), hạn mức được áp dụng riêng cho mỗi consumer mới trên channel. Nếu cấu hình phạm vi global hoặc nhiều consumers/channels đặc biệt, phải kiểm tra semantics và giới hạn thực tế.
+RabbitMQ applies per-consumer prefetch differently from traditional AMQP 0-9-1 details: in standard `basicQos(count)` calls (non-`global`), the limit applies individually to each new consumer on the channel. If you configure global scope or special multi-consumer/channel setups, verify actual semantics and limits.
 
-| Prefetch | Khi đã nhận message chưa ack | Hệ quả có thể gặp |
+| Prefetch | When holding unacked messages | Possible consequence |
 |---:|---|---|
-| 1 | Consumer nhận tối đa một delivery chưa ack | Dễ quan sát việc high consumer bị blocked; hạn chế memory nhưng có thể giảm throughput |
-| 10 | Có thể giữ tối đa 10 delivery chưa ack | High consumer còn credit lâu hơn, có thể lấy nhiều message trước low |
-| 100 | Có thể giữ nhiều delivery chưa ack | Tăng pipeline nhưng cũng tăng memory, số message đã giao và độ trễ phát hiện sự cố |
-| 0 | Không giới hạn theo prefetch count | Rủi ro một consumer nhận trước rất nhiều message; không thích hợp để chứng minh fairness |
+| 1 | Consumer receives at most one unacked delivery | Easy to observe high consumer becoming blocked; bounds memory but may reduce throughput |
+| 10 | Can hold up to 10 unacked deliveries | High consumer keeps credit longer, taking more messages before low |
+| 100 | Can hold many unacked deliveries | Increases pipelining but also memory, pre-delivered count, and failure-detection lag |
+| 0 | No prefetch count limit | Risk of one consumer grabbing huge numbers of messages; unsuitable for demonstrating fairness |
 
-**Manual ack** khác với `autoAck=true`: khi bật auto ack, broker không chờ ứng dụng xác nhận sau khi xử lý, nên prefetch không mang cùng ý nghĩa bảo vệ số công việc đang xử lý. Nếu ứng dụng cần xử lý đáng tin cậy, hãy ack sau khi nghiệp vụ thành công và dùng prefetch phù hợp.
+**Manual ack** differs from `autoAck=true`: with auto-ack enabled, the broker does not wait for application confirmation after processing, so prefetch does not provide the same protection for in-flight work. For reliable processing, ack after business logic succeeds and configure an appropriate prefetch.
 
-### 3.2. Ví dụ: high bị blocked, low được giao việc
+### 3.2. Example: High Blocked, Low Assigned Work
 
-Giả sử:
+Suppose:
 
 ```text
 Queue: orders.work.q
-Consumer HIGH: x-priority=10, prefetch=1, xử lý 2 giây/message
-Consumer LOW:  x-priority=0,  prefetch=1, xử lý 0,2 giây/message
+Consumer HIGH: x-priority=10, prefetch=1, processes 2 seconds/message
+Consumer LOW:  x-priority=0,  prefetch=1, processes 0.2 seconds/message
 ```
 
-Một kịch bản giao message **có thể xảy ra**:
+A **possible** delivery sequence:
 
-| Thời điểm | Consumer HIGH | Consumer LOW | Quyết định broker |
+| Time | Consumer HIGH | Consumer LOW | Broker decision |
 |---|---|---|---|
-| t0 | Có credit, chưa nhận | Có credit | Message #1 có thể được giao HIGH |
-| t1 | Giữ #1, chưa ack, hết credit | Có credit | Message #2 được giao LOW |
-| t2 | Vẫn đang xử lý #1 | Đã ack #2, lại có credit | LOW có thể nhận thêm message |
-| t3 | Ack #1, có credit trở lại | Có thể đang giữ message khác | Các delivery tiếp theo ưu tiên HIGH khi HIGH có khả năng nhận |
+| t0 | Has credit, idle | Has credit | Message #1 may go to HIGH |
+| t1 | Holding #1, unacked, out of credit | Has credit | Message #2 goes to LOW |
+| t2 | Still processing #1 | Acked #2, has credit again | LOW can receive more messages |
+| t3 | Acked #1, has credit again | May be holding another message | Subsequent deliveries prefer HIGH while HIGH can receive |
 
-**Không suy ra** HIGH luôn nhận nhiều message hơn LOW. Với HIGH rất chậm và prefetch thấp, LOW có thể hoàn thành phần lớn workload trong khi HIGH bị blocked phần lớn thời gian. Đây là kết quả hợp lệ của chính sách ưu tiên **consumer sẵn sàng**, không phải broker đã đảo ưu tiên.
+**Do not conclude** HIGH will always receive more messages than LOW. When HIGH is very slow with low prefetch, LOW can end up completing most of the workload while HIGH stays blocked most of the time. That is the valid result of preferring **ready consumers**, not the broker inverting priorities.
 
-### 3.3. “Blocked” ở đây không hoàn toàn giống `connection.blocked`
+### 3.3. "Blocked" Here Is Not Quite `connection.blocked`
 
-Cần phân biệt:
+Distinguish between:
 
-- **Consumer bị blocked trong bộ lập lịch giao message:** không thể nhận thêm delivery vì đạt prefetch hoặc điều kiện vận chuyển; đây là điều kiện được cơ chế consumer priority xét đến.
-- **Connection bị broker blocked do memory/disk resource alarm:** cơ chế flow control/backpressure đặc biệt ảnh hưởng chủ yếu hoạt động publish.
-- **Consumer business logic chậm:** có thể làm delivery chưa ack giữ lâu và gián tiếp khiến consumer đạt prefetch.
+- **Consumer blocked in the delivery scheduler:** unable to take more deliveries due to hitting prefetch or transport conditions; this is what consumer priority considers.
+- **Connection blocked by broker due to memory/disk resource alarms:** a flow-control/backpressure mechanism primarily affecting publishing.
+- **Slow consumer business logic:** keeps unacked deliveries open longer and indirectly causes the consumer to hit prefetch.
 
-Không dựa trên một flag `active` đơn lẻ của Management UI để kết luận consumer hiện đang đủ credit hoặc bị blocked theo logic ưu tiên. Trạng thái `active` được hiển thị còn phụ thuộc queue type và Single Active Consumer; nó **không phải** phép đo trực tiếp khả năng nhận theo prefetch tại mọi thời điểm.
+Never rely on a single `active` flag in the Management UI to conclude whether a consumer currently has credit or is priority-blocked. The displayed `active` state also depends on queue type and Single Active Consumer; it is **not** a direct instantaneous measure of prefetch availability.
 
-## 4. Consumer priority không bảo đảm công bằng
+## 4. Consumer Priority Does Not Guarantee Fairness
 
-### 4.1. Starvation ở nhóm ưu tiên thấp
+### 4.1. Starvation in the Low-Priority Group
 
-Nếu HIGH luôn có credit, broker có thể liên tục chọn HIGH. LOW có thể chờ rất lâu mà không nhận được message nào, dù nó kết nối khỏe, đã subscribe đúng queue và có tài nguyên xử lý trống.
+If HIGH always has credit, the broker can keep selecting HIGH continuously. LOW can wait indefinitely without receiving a single message, even though its connection is healthy, it is subscribed to the right queue, and it has spare processing capacity.
 
-Đây là **starvation** hợp lệ của mô hình ưu tiên, không phải lỗi RabbitMQ. Consumer priority không có cơ chế bảo đảm “mỗi 10 message dành một message cho LOW”, không có aging mặc định cho consumer thấp và không tính tỉ lệ phân bổ CPU theo SLA.
+This is valid **starvation** in a priority model, not a RabbitMQ bug. Consumer priority has no "give LOW 1 message out of every 10" guarantee, no built-in aging for lower-priority consumers, and no SLA-based CPU allocation.
 
 ```mermaid
 sequenceDiagram
@@ -166,97 +166,97 @@ sequenceDiagram
     Q->>H: Deliver B
     H-->>Q: Ack B
     Q->>H: Deliver C
-    Note over L: LOW vẫn subscribe nhưng có thể chưa nhận
+    Note over L: LOW stays subscribed yet may receive nothing
     H-->>Q: Ack C
     Q->>H: Deliver D
 ```
 
-Sơ đồ trên **có thể xảy ra** khi HIGH luôn nhận tiếp được. Nếu HIGH đạt prefetch hoặc bị nghẽn, LOW có thể bắt đầu nhận việc ngay.
+This diagram **can occur** whenever HIGH stays able to receive. If HIGH hits prefetch or stalls, LOW can begin receiving work immediately.
 
-### 4.2. Round-robin cùng ưu tiên cũng không phải SLA công bằng
+### 4.2. Round-Robin at Equal Priority Is Also Not a Fairness SLA
 
-Khi HIGH-A và HIGH-B đều có `x-priority=10`, RabbitMQ phân phối delivery giữa các consumer mức cao đang sẵn sàng theo round-robin. Tuy nhiên, **tổng số message xử lý thành công** có thể khác nhau vì:
+When HIGH-A and HIGH-B both have `x-priority=10`, RabbitMQ distributes deliveries round-robin among ready high-tier consumers. Yet **total successfully processed messages** can still diverge because:
 
-- Khác biệt tốc độ xử lý khiến mỗi consumer đạt/giải phóng prefetch ở thời điểm khác nhau.
-- Consumer có thể mất kết nối, bị cancel, bị nghẽn I/O hoặc bắt đầu không cùng thời điểm.
-- Message bị nack/requeue, retry hoặc consumer bị crash có thể được giao lại.
-- Thời gian hoàn thành của nghiệp vụ không giống thời gian broker giao delivery.
-- Việc scale thêm consumer hoặc listener concurrency thay đổi tập consumer đang sẵn sàng.
+- Processing-speed differences cause each consumer to hit and release prefetch at different moments.
+- Consumers can disconnect, get cancelled, stall on I/O, or start at different times.
+- Messages can be nacked/requeued, retried, or redelivered after a crash.
+- Business completion time is not the same as broker dispatch time.
+- Scaling consumers or listener concurrency changes the set of ready consumers.
 
-Vì vậy, **round-robin khi đủ điều kiện** không đồng nghĩa “mỗi consumer nhận chính xác 50% message theo mọi cửa sổ thời gian” hay “mỗi tenant được hưởng cùng độ trễ”.
+Therefore, **round-robin when eligible** does not mean "each consumer gets exactly 50% of messages in every time window" or "every tenant experiences identical latency".
 
-### 4.3. Fairness theo tenant cần cơ chế khác
+### 4.3. Per-Tenant Fairness Requires a Different Mechanism
 
-Ví dụ `orders.shared.q` chứa message của `tenant=acme` và `tenant=nova`. Nếu một nhóm consumer đặt `x-priority=10` và nhóm khác đặt 0, RabbitMQ **không quan sát tenant ID để cấp tỷ lệ xử lý cho từng tenant**.
+Suppose `orders.shared.q` holds messages for `tenant=acme` and `tenant=nova`. If one consumer group sets `x-priority=10` and another sets 0, RabbitMQ **does not inspect tenant IDs to allocate processing shares per tenant**.
 
-| Yêu cầu | Consumer priority có đáp ứng trực tiếp không? | Thiết kế nên xem xét |
+| Requirement | Does consumer priority directly solve it? | Design to consider |
 |---|---|---|
-| Ưu tiên worker chính, worker khác chỉ nhận khi primary blocked | **Có**, phù hợp | `x-priority` + manual ack/prefetch + giám sát |
-| Mỗi tenant ít nhất 10% năng lực xử lý | **Không** | Fair scheduler và quota/rate limit ở ứng dụng, hoặc queue/shard riêng |
-| Worker đắt tiền chỉ nhận khi nhóm thường quá tải | **Có thể**, nhưng không đo chi phí trực tiếp | Ưu tiên thấp, kết hợp giới hạn công suất và autoscaling |
-| Message khẩn phải vượt message thường trong cùng backlog | **Không** | Message priority khi queue type hỗ trợ hoặc queue riêng |
-| Đảm bảo thứ tự xử lý theo `orderId` | **Không** | Partition/key serialization, consumer concurrency phù hợp |
-| Một consumer độc quyền xử lý, có failover dự phòng | **Không tương đương** | Single Active Consumer, kiểm tra khác biệt theo queue type/version |
+| Prefer primary workers; others take work only when primary is blocked | **Yes**, appropriate | `x-priority` + manual ack/prefetch + monitoring |
+| Every tenant gets at least 10% processing capacity | **No** | Fair scheduler and application quotas/rate limits, or separate queues/shards |
+| Expensive workers take work only when normal workers are overloaded | **Can help**, though does not measure cost directly | Lower priority, paired with capacity limits and autoscaling |
+| Urgent messages must jump ahead of normal messages in backlog | **No** | Message priority where queue type supports it, or separate queues |
+| Guarantee processing order per `orderId` | **No** | Key-based partitioning/serialization, controlled consumer concurrency |
+| Exclusive single active consumer with standby failover | **Not equivalent** | Single Active Consumer; verify differences by queue type/version |
 
-### 4.4. Không coi consumer priority là giới hạn tỷ lệ lưu lượng
+### 4.4. Do Not Treat Consumer Priority as Traffic Rate Limiting
 
-RabbitMQ không cung cấp **minimum guaranteed share** hay **weighted fair queueing** chỉ bằng `x-priority`. Nếu doanh nghiệp cam kết 95% sự kiện của tenant VIP xử lý dưới 500 ms, cần đo queue wait/processing latency của tenant VIP và dành đủ năng lực, chứ không chỉ đặt `x-priority=100` cho một consumer.
+RabbitMQ does not provide a **minimum guaranteed share** or **weighted fair queueing** via `x-priority` alone. If the business promises 95% of VIP tenant events finish under 500 ms, measure VIP tenant queue wait and processing latency and dedicate sufficient capacity—do not simply set `x-priority=100` on a consumer.
 
-Khi phải chia tải có trách nhiệm, có thể sử dụng:
+When responsible load sharing is needed, use:
 
-1. **Queue riêng theo nhóm/SLA** để cô lập backlog, retry và consumer pools.
-2. **Shard queues** cố định để giới hạn số queue nhưng giảm phạm vi noisy neighbor.
-3. **Rate limiting / bounded fair scheduler** ở producer và consumer.
-4. **Per-tenant in-flight quota** và theo dõi latency từng tenant.
-5. **Autoscaling** dựa trên backlog, consumer capacity, CPU và downstream latency.
+1. **Separate queues per tier/SLA** to isolate backlogs, retries, and consumer pools.
+2. **Fixed shard queues** to bound queue count while reducing noisy-neighbor blast radius.
+3. **Rate limiting / bounded fair schedulers** at producers and consumers.
+4. **Per-tenant in-flight quotas** and per-tenant latency tracking.
+5. **Autoscaling** driven by backlog, consumer capacity, CPU, and downstream latency.
 
-## 5. Phân biệt consumer priority với các cơ chế khác
+## 5. Distinguishing Consumer Priority from Other Mechanisms
 
-| Cơ chế | Được đặt ở đâu? | Tác động chính | Giới hạn |
+| Mechanism | Where is it configured? | Main effect | Limitations |
 |---|---|---|---|
-| **Consumer priority** | `basic.consume` argument `x-priority` | Chọn consumer có ưu tiên cao hơn khi có credit | Không bảo đảm fairness hoặc sắp xếp message theo mức khẩn |
-| **Message priority** | `BasicProperties.priority` và khả năng ưu tiên của queue | Xếp/chọn message ưu tiên trước khi giao | Tùy loại queue/version; message đã giao không được thu hồi |
-| **Prefetch** | `basic.qos` / listener container | Giới hạn delivery chưa ack, tạo backpressure | Không chia công bằng workload theo tenant |
-| **Manual acknowledgement** | Consumer channel | Xác nhận hoàn thành delivery | Không chống trùng nghiệp vụ nếu ack mất |
-| **Single Active Consumer (SAC)** | Queue argument `x-single-active-consumer` | Chỉ một consumer active tại một thời điểm | Không dùng để chia message cho nhiều consumer cùng lúc |
-| **Exclusive consumer** | Cờ lúc `basic.consume`, classic queue | Yêu cầu một consumer duy nhất | Không phù hợp cho các mô hình multi-consumer phổ biến |
-| **Publisher confirms** | Publisher channel | Broker xác nhận trách nhiệm với publish | Không chứng minh consumer đã hoàn thành |
+| **Consumer priority** | `basic.consume` argument `x-priority` | Picks higher-priority consumer when it has credit | Does not guarantee fairness or reorder urgent messages |
+| **Message priority** | `BasicProperties.priority` and queue priority support | Orders/picks higher-priority messages first on delivery | Depends on queue type/version; delivered messages aren't recalled |
+| **Prefetch** | `basic.qos` / listener container | Caps unacked deliveries, creating backpressure | Does not fairly divide workload across tenants |
+| **Manual acknowledgement** | Consumer channel | Confirms delivery completion | Does not prevent duplicate business work if ack is lost |
+| **Single Active Consumer (SAC)** | Queue argument `x-single-active-consumer` | Only one active consumer at a time | Not used to spread messages across multiple consumers simultaneously |
+| **Exclusive consumer** | Flag at `basic.consume`, classic queues | Demands a single exclusive consumer | Unsuitable for common multi-consumer patterns |
+| **Publisher confirms** | Publisher channel | Broker confirms responsibility for publish | Does not prove a consumer completed processing |
 
-**Message priority và consumer priority là hai lớp độc lập.** Ví dụ classic priority queue có thể khai báo `x-max-priority`; publisher gửi `BasicProperties.priority` cho từng message. Nhưng muốn broker giao message cho **consumer cụ thể** khi có nhiều consumer thì phải dùng `x-priority` ở lúc `basic.consume`.
+**Message priority and consumer priority are two independent layers.** For example, a classic priority queue can declare `x-max-priority`, and publishers send `BasicProperties.priority` per message. Yet telling the broker which **specific consumer** to deliver to when multiple consumers exist requires `x-priority` on `basic.consume`.
 
-Với quorum queue, hỗ trợ message priority và các mức ưu tiên đã thay đổi theo phiên bản RabbitMQ; vì vậy không áp dụng cứng mọi ví dụ `x-max-priority` của classic cho quorum. Đối với **consumer priority**, vẫn cần đối chiếu với kiểu tiêu thụ và chế độ SAC của phiên bản đang dùng.
+For quorum queues, message priority support and levels have evolved across RabbitMQ releases; do not blindly apply every classic `x-max-priority` example to quorum queues. For **consumer priority**, always check the consumption style and SAC mode in your target release.
 
-**SAC là trường hợp đặc biệt:** khi bật `x-single-active-consumer=true`, cơ chế chọn consumer active khác với dispatch ưu tiên thông thường. Trên quorum queue ở các phiên bản hỗ trợ preemption theo priority (RabbitMQ 4.0 trở lên), consumer có độ ưu tiên cao hơn có thể được chọn thay thế sau khi các delivery cũ được ack. Trên classic queue, không nên suy rằng consumer priority sẽ có cùng hành vi chuyển active như quorum SAC. Không dùng hai khái niệm thay thế cho nhau.
+**SAC is a special case:** when `x-single-active-consumer=true` is enabled, active consumer selection differs from ordinary priority dispatch. On quorum queues in releases supporting priority preemption (RabbitMQ 4.0+), a higher-priority consumer can take over once older deliveries are acked. On classic queues, do not assume consumer priority behaves identically to quorum SAC active switching. Never use the two concepts interchangeably.
 
-## 6. Java Client: hai consumer ưu tiên khác nhau trên cùng queue
+## 6. Java Client: Two Consumers with Different Priorities on One Queue
 
-Ví dụ sử dụng **RabbitMQ Java Client** (`com.rabbitmq:amqp-client` 5.x) và Java 17+. Mục tiêu là **quan sát**, không phải chứng minh tỷ lệ giao chính xác. Chạy trên broker/vhost lab có quyền `configure`, `write`, `read`, và đặt `RABBITMQ_URI` qua biến môi trường.
+This example uses the **RabbitMQ Java Client** (`com.rabbitmq:amqp-client` 5.x) and Java 17+. Its goal is **observation**, not proving exact delivery ratios. Run against a lab broker/vhost with `configure`, `write`, and `read` permissions, supplying `RABBITMQ_URI` via an environment variable.
 
-### 6.1. Topology của bài lab
+### 6.1. Lab Topology
 
 ```text
 Exchange: lab.consumer-priority.x       (direct, durable)
 Queue:    lab.consumer-priority.q       (classic, durable)
 Binding:  "work.created" -> lab.consumer-priority.q
 
-Consumer HIGH: x-priority=10, prefetch=1, xử lý giả lập 1400 ms
-Consumer LOW:  x-priority=0,  prefetch=1, xử lý giả lập 100 ms
-Publisher:     24 message nhỏ, deliveryMode=2, publisher confirms
+Consumer HIGH: x-priority=10, prefetch=1, simulated processing 1400 ms
+Consumer LOW:  x-priority=0,  prefetch=1, simulated processing 100 ms
+Publisher:     24 small messages, deliveryMode=2, publisher confirms
 ```
 
-Hai consumer mở **connection và channel riêng**, để quan sát rõ luồng và không chia sẻ một channel Java từ nhiều thread. Cả hai đều dùng `autoAck=false` và chỉ gửi `basicAck` sau khi công việc giả lập hoàn tất.
+Both consumers open **separate connections and channels** so flows stay clear and a single Java channel is never shared across threads. Both use `autoAck=false` and call `basicAck` only after simulated work finishes.
 
 ```mermaid
 flowchart LR
     PUB["Publisher"] -->|"work.created"| X{"Direct exchange<br/>lab.consumer-priority.x"}
     X --> Q[("lab.consumer-priority.q")]
-    Q -->|"Nếu HIGH còn credit"| H["HIGH consumer<br/>x-priority=10<br/>prefetch=1"]
-    Q -->|"Khi HIGH blocked"| L["LOW consumer<br/>x-priority=0<br/>prefetch=1"]
+    Q -->|"If HIGH has credit"| H["HIGH consumer<br/>x-priority=10<br/>prefetch=1"]
+    Q -->|"When HIGH is blocked"| L["LOW consumer<br/>x-priority=0<br/>prefetch=1"]
     H -.->|"basic.ack"| Q
     L -.->|"basic.ack"| Q
 ```
 
-### 6.2. Mã Java chạy được trên lab
+### 6.2. Runnable Lab Java Code
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -277,7 +277,7 @@ public class ConsumerPriorityLab {
     private static final String ROUTING_KEY = "work.created";
     private static final int TOTAL = 24;
 
-    // Một callback chỉ ack trên channel đã nhận delivery.
+    // A callback only acks on the channel that received the delivery.
     private static DeliverCallback handler(
         String label,
         Channel channel,
@@ -288,21 +288,21 @@ public class ConsumerPriorityLab {
         return (consumerTag, delivery) -> {
             long tag = delivery.getEnvelope().getDeliveryTag();
             try {
-                // Mô phỏng tốc độ xử lý, KHÔNG sleep trong production.
+                // Simulates processing time; NEVER sleep in production.
                 Thread.sleep(delayMillis);
                 String payload = new String(
                     delivery.getBody(), StandardCharsets.UTF_8
                 );
                 System.out.println(label + " processed " + payload);
 
-                // Demo: thay bằng validate, idempotency và commit.
+                // Demo: replace with validation, idempotency, and commit.
                 channel.basicAck(tag, false);
                 processed.incrementAndGet();
                 finished.countDown();
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                // Nếu dừng trong lúc xử lý: trả lại message cho queue.
-                // Production phải xử lý retry/redelivery có giới hạn.
+                // If interrupted mid-processing: return message to queue.
+                // Production must handle bounded retries/redelivery.
                 channel.basicNack(tag, false, true);
             }
         };
@@ -311,7 +311,7 @@ public class ConsumerPriorityLab {
     public static void main(String[] args) throws Exception {
         String uri = System.getenv("RABBITMQ_URI");
         if (uri == null || uri.isBlank()) {
-            throw new IllegalStateException("Thiếu RABBITMQ_URI");
+            throw new IllegalStateException("Missing RABBITMQ_URI");
         }
         ConnectionFactory factory = new ConnectionFactory();
         factory.setUri(uri);
@@ -341,7 +341,7 @@ public class ConsumerPriorityLab {
             );
             publisher.queueBind(QUEUE, EXCHANGE, ROUTING_KEY);
 
-            // Prefetch trên channel tương ứng, trước basic.consume.
+            // Prefetch on each respective channel before basic.consume.
             high.basicQos(1);
             low.basicQos(1);
 
@@ -383,13 +383,13 @@ public class ConsumerPriorityLab {
             publisher.waitForConfirmsOrDie(10_000);
             if (returned.get() != 0) {
                 throw new IllegalStateException(
-                    "Có message không định tuyến được"
+                    "Unroutable message detected"
                 );
             }
 
             if (!finished.await(60, TimeUnit.SECONDS)) {
                 throw new IllegalStateException(
-                    "Consumer xử lý chưa xong trong thời gian lab"
+                    "Consumers did not finish within lab timeout"
                 );
             }
             System.out.println(
@@ -401,46 +401,46 @@ public class ConsumerPriorityLab {
 }
 ```
 
-**Cách đọc mã:**
+**Reading the code:**
 
-1. Mỗi consumer có một `Channel` riêng; `basicQos(1)` tạo một credit cho mỗi consumer. Ack dùng **delivery tag của chính channel nhận message**.
-2. `Map.of("x-priority", 10)` và `Map.of("x-priority", 0)` được gửi ở **lời gọi basic.consume**, không nằm trong `queueDeclare` hay `BasicProperties`.
-3. Khi HIGH đã nhận một message và đang ngủ 1400 ms, nó hết credit; LOW có thể được giao message và xử lý nhiều lượt nhanh hơn.
-4. Khi HIGH ack và có credit trở lại, RabbitMQ lại có thể ưu tiên HIGH cho delivery mới. Không có quy tắc HIGH chắc chắn xử lý quá nửa tổng message.
-5. Publisher dùng confirms, `mandatory=true` và return listener để không đồng nhất “publish method không ném lỗi” với “đã đến queue”. Phần này **độc lập** với consumer priority.
-6. Chương trình chờ tối đa 60 giây rồi dừng; lỗi mạng, redelivery hoặc workload quá chậm có thể làm timeout. Đây là demo, chưa có retry policy/DLQ/idempotency production hoàn chỉnh.
+1. Each consumer has its own `Channel`; `basicQos(1)` gives one credit per consumer. Ack uses the **delivery tag on the exact channel that received the message**.
+2. `Map.of("x-priority", 10)` and `Map.of("x-priority", 0)` are passed in **`basic.consume`**, not in `queueDeclare` or `BasicProperties`.
+3. While HIGH holds one message and sleeps for 1400 ms, it is out of credit; LOW can receive messages and finish multiple turns faster.
+4. Once HIGH acks and regains credit, RabbitMQ can prefer HIGH again for the next delivery. There is no rule guaranteeing HIGH handles over half the messages.
+5. The publisher uses confirms, `mandatory=true`, and a return listener so "publish call didn't throw" is not confused with "reached a queue". This is **independent** of consumer priority.
+6. The program waits up to 60 seconds and exits; network errors, redeliveries, or overly slow workloads can time out. This is a demo without full production retry/DLQ/idempotency logic.
 
-### 6.3. Thay đổi từng tham số để hiểu tác động
+### 6.3. Tweaking Parameters One by One to Understand Impact
 
-| Thay đổi trong lab | Điều cần quan sát |
+| Lab change | What to observe |
 |---|---|
-| Đặt HIGH và LOW cùng `x-priority=0` | Broker không còn ưu tiên HIGH theo cấp; quan sát cơ chế phân phối giữa hai consumer sẵn sàng |
-| Để HIGH = 10, LOW = 0, cả hai xử lý 100 ms | HIGH có thể nhận phần lớn khi luôn đủ credit; LOW có thể ít nhận |
-| HIGH xử lý 1400 ms, LOW 100 ms, prefetch = 1 | LOW có thể xử lý nhiều lượt trong thời gian HIGH bị blocked |
-| HIGH prefetch = 20, LOW prefetch = 1 | HIGH có thể được giao nhiều message chưa ack hơn; chưa chắc hoàn tất nhanh hơn |
-| Tắt LOW, chỉ còn HIGH | HIGH xử lý theo tốc độ của mình, queue tích tụ nếu publisher nhanh hơn |
-| Tắt HIGH, chỉ còn LOW | LOW xử lý mọi message mà nó đủ khả năng nhận |
-| Cho HIGH reconnect | Consumer mới đăng ký lại với argument priority; các message đã giao LOW không tự bị thu hồi |
+| Set both HIGH and LOW to `x-priority=0` | Broker no longer prefers HIGH by tier; observe distribution between two ready consumers |
+| Keep HIGH = 10, LOW = 0, both process in 100 ms | HIGH can receive most messages while keeping credit; LOW may get very few |
+| HIGH processes in 1400 ms, LOW in 100 ms, prefetch = 1 | LOW can process many turns while HIGH is blocked |
+| HIGH prefetch = 20, LOW prefetch = 1 | HIGH can receive more unacked messages upfront; not necessarily faster overall |
+| Stop LOW, keep only HIGH | HIGH processes at its own pace; queue builds up if publisher is faster |
+| Stop HIGH, keep only LOW | LOW processes every message it can accept |
+| Reconnect HIGH | New consumer registers with priority argument; messages already delivered to LOW are not recalled |
 
-Kết quả mỗi lần chạy có thể khác nhau do thời điểm đăng ký consumer, scheduling, xác nhận và tình trạng queue. **Đừng viết kiểm thử yêu cầu HIGH nhận đúng 12/24 message**. Thay vào đó kiểm tra tính chất: khi HIGH đủ credit broker ưu tiên HIGH; khi HIGH blocked, LOW có thể nhận và tiếp tục công việc.
+Results vary across runs due to registration timing, scheduling, confirms, and queue state. **Never write a test asserting HIGH receives exactly 12/24 messages.** Instead verify the property: when HIGH has credit, the broker prefers HIGH; when HIGH is blocked, LOW can receive and keep processing.
 
-### 6.4. Thận trọng với xử lý lỗi trong callback
+### 6.4. Caution with Error Handling in Callbacks
 
-`Thread.sleep` ở đây **chỉ để tạo điều kiện quan sát**. Trong production, business handler cần thực hiện transaction thật, ack sau khi commit và dùng error path rõ ràng:
+`Thread.sleep` here is **solely to make behavior observable**. In production, business handlers must execute real transactions, ack after commit, and have clear error paths:
 
-- Lỗi tạm thời: retry có giới hạn/backoff, tránh `basicNack(..., requeue=true)` liên tục tạo vòng lặp nóng.
-- Lỗi vĩnh viễn: reject/nack không requeue để dead-letter nếu DLX/DLQ đã được cấu hình đầy đủ; nếu thiếu DLX, message có thể bị loại.
-- Consumer crash trước ack: broker có thể redeliver; dùng `eventId` và idempotency.
-- Không dùng delivery tag để làm business ID; tag chỉ có ý nghĩa trên channel hiện tại.
-- Nếu thay đổi priority của một consumer đang chạy, cần cancel/re-register consumer hoặc tái cấu hình listener container phù hợp; không sửa priority bằng cách thay message header.
+- Transient errors: bounded retry/backoff; avoid repeated `basicNack(..., requeue=true)` hot loops.
+- Permanent errors: reject/nack without requeue to dead-letter if DLX/DLQ is fully configured; without a DLX, messages can be dropped.
+- Consumer crash before ack: broker can redeliver; use `eventId` and idempotency.
+- Never use a delivery tag as a business ID; tags are valid only on the current channel.
+- To change priority of a running consumer, cancel/re-register the consumer or reconfigure the listener container; you cannot change consumer priority via message headers.
 
-## 7. Spring AMQP: đặt consumer argument ở listener container
+## 7. Spring AMQP: Setting Consumer Arguments on Listener Containers
 
-Trong Spring AMQP, cách rõ ràng để đặt `x-priority` là cấu hình **`SimpleMessageListenerContainer`** bằng `setConsumerArguments`. Cách này được Spring AMQP hỗ trợ; đừng nhầm nó với priority của message hay với `concurrency` của `@RabbitListener`.
+In Spring AMQP, the explicit way to set `x-priority` is configuring **`SimpleMessageListenerContainer`** with `setConsumerArguments`. This is directly supported by Spring AMQP; do not confuse it with message priority or `@RabbitListener` `concurrency`.
 
-### 7.1. Khai báo hai container với priority khác nhau
+### 7.1. Declaring Two Containers with Different Priorities
 
-Ví dụ dùng Spring Boot/Spring AMQP (bean `ConnectionFactory` đã cấu hình broker/vhost phù hợp). Trong môi trường lab, hai container cùng đọc queue được khai báo sẵn bằng `RabbitAdmin` hoặc quy trình provisioning.
+Example using Spring Boot/Spring AMQP (`ConnectionFactory` bean already configured for broker/vhost). In the lab, both containers read a queue pre-declared via `RabbitAdmin` or provisioning.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -482,8 +482,8 @@ public class ConsumerPriorityContainers {
         String json = new String(
             message.getBody(), StandardCharsets.UTF_8
         );
-        // DEMO: thay bằng validate, xử lý idempotent,
-        // transaction nghiệp vụ và commit trước khi method return.
+        // DEMO: replace with validation, idempotent processing,
+        // business transaction, and commit before returning.
         System.out.println(label + " processed " + json);
     }
 
@@ -503,174 +503,174 @@ public class ConsumerPriorityContainers {
 }
 ```
 
-Trong code:
+In this code:
 
-- Mỗi container có **một consumer** và **prefetch=1** để dễ nhìn ra điều kiện blocked/unblocked. Có thể chạy hai container trong cùng ứng dụng lab hoặc tách thành hai service/pod riêng, với cấu hình chỉ tạo container đúng vai trò ở từng process.
-- `setConsumerArguments(Map.of("x-priority", priority))` áp dụng argument khi **consumer được đăng ký với broker**.
-- `AcknowledgeMode.AUTO` của Spring có nghĩa container thường ack **sau khi listener xử lý thành công**; nó **không tương đương** AMQP `autoAck=true`.
-- Method `handleSafely` chỉ in payload để minh họa; trong ứng dụng thật cần validate schema, transaction, idempotency và timeout. Khi method ném exception, reject/requeue/retry phụ thuộc cấu hình container/error handler.
-- Spring Boot phải có connection factory, queue và binding đúng; ví dụ không tự khai báo exchange/queue trong đoạn code này. Nếu đã có `@RabbitListener` khác cùng queue, nó tạo **consumer cạnh tranh bổ sung** với độ ưu tiên riêng, làm kết quả khác dự kiến.
+- Each container has **one consumer** and **prefetch=1** to make blocked/unblocked states easy to see. You can run both containers in the same lab app or separate them into two services/pods configured to instantiate only the container matching each process's role.
+- `setConsumerArguments(Map.of("x-priority", priority))` applies the argument when the **consumer registers with the broker**.
+- Spring's `AcknowledgeMode.AUTO` means the container typically acks **after the listener succeeds**; it is **not equivalent** to AMQP `autoAck=true`.
+- `handleSafely` only prints the payload for demonstration; real apps need schema validation, transactions, idempotency, and timeouts. When the method throws an exception, reject/requeue/retry depends on container/error-handler configuration.
+- Spring Boot requires proper connection factory, queue, and binding configuration; this snippet does not declare the exchange/queue itself. If another `@RabbitListener` also listens on the same queue, it adds an **extra competing consumer** with its own priority, altering expected results.
 
-### 7.2. Có nên dùng nhiều `@RabbitListener` để tạo ưu tiên?
+### 7.2. Should You Use Multiple `@RabbitListener`s to Create Priority?
 
-Bạn có thể tổ chức listener theo application profile hoặc listener container factory riêng, nhưng phải đảm bảo **consumer argument `x-priority` thật sự được truyền khi `basic.consume`**. Chỉ gán tên bean “highPriority” hoặc đặt `@Order` trên method không điều khiển thứ tự giao message của broker.
+You can organize listeners by application profile or separate listener container factories, provided you ensure the **`x-priority` consumer argument is actually sent during `basic.consume`**. Naming a bean "highPriority" or putting `@Order` on a method does not control broker delivery order.
 
-Nếu một listener container tự động tăng concurrency, nó có thể tạo **nhiều consumer với cùng priority**. Vì vậy khi mở rộng:
+If a listener container scales concurrency automatically, it creates **multiple consumers with the same priority**. Thus when scaling:
 
 ```text
 HIGH container: concurrency = 4, x-priority = 10
 LOW container:  concurrency = 2, x-priority = 0
 ```
 
-điều đó nghĩa là **bốn high-priority consumers và hai low-priority consumers**, không phải một “hàng đợi ưu tiên 4:2”. Khi cả bốn HIGH còn credit, LOW có thể không được giao message. Khi cả bốn HIGH blocked, LOW có thể nhận thêm.
+this means **four high-priority consumers and two low-priority consumers**, not a "4:2 weighted priority queue". While all four HIGH consumers have credit, LOW may get zero messages. When all four HIGH consumers are blocked, LOW can accept more.
 
-### 7.3. Prefetch mặc định của framework không nên đoán
+### 7.3. Never Guess Framework Default Prefetch
 
-Spring AMQP đã thay đổi giá trị prefetch mặc định ở một số thế hệ phiên bản; các phiên bản hiện đại thường sử dụng giá trị mặc định đủ lớn để giữ consumer bận. Trong bài lab về ưu tiên, hãy **đặt tường minh `setPrefetchCount(1)`** thay vì dựa vào mặc định.
+Spring AMQP has changed default prefetch across releases; modern versions often use a default large enough to keep consumers busy. In priority labs, **explicitly call `setPrefetchCount(1)`** instead of relying on defaults.
 
-Trong production, chọn prefetch theo kích thước message, thời gian xử lý, memory, concurrency và độ trễ mạng. Prefetch thấp giúp broker thấy consumer đạt giới hạn sớm hơn nhưng có thể làm throughput thấp; prefetch cao tăng pipeline và memory nhưng có thể khiến high-priority consumers lấy trước nhiều delivery.
+In production, pick prefetch based on message size, processing time, memory, concurrency, and network latency. Low prefetch helps the broker detect saturated consumers sooner at the cost of potential throughput loss; high prefetch boosts pipelining and memory usage while letting high-priority consumers pull more deliveries upfront.
 
-## 8. Thiết kế ưu tiên mà không phá fairness và SLA
+## 8. Designing Priority Without Breaking Fairness and SLAs
 
-### 8.1. Hãy xác định mục tiêu trước khi chọn priority
+### 8.1. Define Your Goal Before Choosing Priority
 
-Một số nhu cầu trông giống nhau nhưng thực tế khác nhau:
+Several requirements look similar yet differ fundamentally:
 
-| Yêu cầu nghiệp vụ | Consumer priority có phù hợp? | Lý do |
+| Business requirement | Is consumer priority a good fit? | Reason |
 |---|---|---|
-| Dùng worker ở vùng chính, chỉ dùng vùng dự phòng nếu vùng chính không thể nhận thêm | **Phù hợp có điều kiện** | Có thể đặt primary priority cao, standby thấp; cần biết fallback có thể xảy ra do prefetch |
-| Dùng máy rẻ trước, máy đắt khi máy rẻ quá tải | **Có thể phù hợp** | Standby có thể nhận khi high bị blocked; chi phí thực tế không được broker tự đo |
-| Đảm bảo mỗi nhóm worker nhận ít nhất 30% message | **Không** | Không có minimum-share guarantee trong `x-priority` |
-| Dành năng lực xử lý riêng cho tenant VIP | **Không đủ** | Cần queue/consumer pool, quota và định tuyến tenant đúng |
-| Message SLA khẩn cần được xử lý trước message thường | **Không trực tiếp** | Cần phân loại message, queue priority hoặc queue/worker tách biệt |
-| Một consumer xử lý, consumer khác chờ failover nhưng không chạy song song | **Không tương đương SAC** | Consumer priority vẫn có thể cho LOW nhận khi HIGH bị prefetch-blocked |
-| Cần chia công việc gần đều giữa các worker ngang vai | **Không nên đặt priority khác nhau** | Có thể giữ cùng `x-priority=0`, điều chỉnh prefetch và concurrency |
+| Prefer primary-region workers; use standby region only if primary cannot take more | **Conditionally suitable** | Set high priority on primary, low on standby; understand fallback happens via prefetch |
+| Use cheap machines first, expensive ones when cheap machines saturate | **Can work** | Standby receives when high is blocked; actual cost is not measured by the broker |
+| Guarantee each worker group gets at least 30% of messages | **No** | No minimum-share guarantee exists in `x-priority` |
+| Dedicate processing capacity for VIP tenants | **Insufficient** | Needs per-tenant queues/consumer pools, quotas, and routing |
+| Urgent SLA messages must jump ahead of normal messages | **Not directly** | Needs message classification, queue priority, or separate queues/workers |
+| One consumer processes while another waits strictly for failover without running concurrently | **Not equivalent to SAC** | Consumer priority still lets LOW receive whenever HIGH is prefetch-blocked |
+| Split work roughly evenly across peer workers | **Do not set different priorities** | Keep equal `x-priority=0`, tune prefetch and concurrency |
 
-### 8.2. Chính sách ưu tiên “mềm” và ưu tiên “cứng”
+### 8.2. "Soft" Priority vs. "Hard" Priority
 
-**Ưu tiên mềm** là “HIGH được chọn khi có thể”; LOW vẫn có thể nhận việc khi HIGH bị blocked. Consumer priority phù hợp với kiểu ưu tiên mềm này.
+**Soft priority** means "pick HIGH when possible"; LOW can still take work when HIGH is blocked. Consumer priority fits this soft-priority pattern well.
 
-**Ưu tiên cứng** như “LOW không bao giờ nhận việc trong lúc HIGH còn sống” hoặc “message loại A luôn vượt loại B” đòi hỏi cơ chế khác. Nếu HIGH có prefetch=1 và đang xử lý message rất lâu, RabbitMQ có thể giao việc cho LOW dù connection HIGH còn sống. Đây là hành vi **đúng** của consumer priority.
+**Hard priority** such as "LOW must never take work while HIGH is alive" or "type A messages always overtake type B" requires different mechanisms. If HIGH has `prefetch=1` and takes a long time on one message, RabbitMQ can deliver to LOW even while HIGH's connection is alive. That is **correct** consumer-priority behavior.
 
-Nếu yêu cầu **chính xác một consumer active**, hãy nghiên cứu Single Active Consumer cùng cách failover trên queue type phù hợp. Nếu yêu cầu **chính xác một loại message xử lý trước loại khác**, tách high/low work queues hoặc sử dụng message priority đúng tính năng của broker. Không dùng consumer priority để thay cho những hợp đồng mạnh này.
+If you need **strictly one active consumer**, evaluate Single Active Consumer and failover behavior on a suitable queue type. If you need **one message class strictly prioritized over another**, split high/low work queues or use supported message priority features. Do not substitute consumer priority for these stronger contracts.
 
-### 8.3. Thứ tự message và xử lý song song
+### 8.3. Message Ordering and Concurrent Processing
 
-Giả sử broker giao event `A` cho HIGH và `B` cho LOW ngay sau đó:
+Suppose the broker delivers event `A` to HIGH and `B` to LOW shortly after:
 
 ```text
 HIGH receives A   → takes 5 seconds → commits A
 LOW receives B    → takes 100 ms    → commits B
 ```
 
-Thứ tự **giao** có thể là A rồi B, nhưng thứ tự **commit nghiệp vụ** lại là B rồi A. Consumer priority không thu hồi B khi HIGH có credit trở lại, không tự bảo đảm FIFO xử lý và không bảo vệ tính đúng của các thao tác phụ thuộc thứ tự như `OrderCreated` rồi `OrderCancelled`.
+**Delivery** order might be A then B, yet **business commit** order is B then A. Consumer priority does not recall B when HIGH regains credit, does not guarantee FIFO execution, and does not protect order-dependent operations like `OrderCreated` followed by `OrderCancelled`.
 
-Nếu thứ tự theo `orderId` là bắt buộc, cần chọn thiết kế tương thích, ví dụ phân partition/queue theo khóa, xử lý tuần tự trong partition hoặc sử dụng consumer concurrency có kiểm soát. Với nhiều consumer cạnh tranh trên cùng queue, cần tính tới redelivery, nack và race nghiệp vụ.
+If ordering per `orderId` is mandatory, choose a compatible design such as key-based partitioning/queues, sequential processing per partition, or controlled concurrency. With competing consumers on one queue, account for redeliveries, nacks, and business races.
 
-### 8.4. Tenant fairness trong cùng queue
+### 8.4. Tenant Fairness Within a Shared Queue
 
-Một shared queue có thể chứa:
+A shared queue may hold:
 
 ```text
-tenant=acme:  8.000 message đang chờ
-tenant=nova:    200 message đang chờ
+tenant=acme:  8,000 waiting messages
+tenant=nova:    200 waiting messages
 ```
 
-Consumer priority chỉ quyết định **worker nào** có thể nhận delivery tiếp theo, chứ không quyết định **tenant nào** phải được phục vụ. Nếu broker đang giao liên tiếp message của `acme` từ đầu queue, đặt priority cao cho worker “nova” **không** khiến broker đọc trường `tenantId` và chỉ cấp message nova cho worker đó.
+Consumer priority only decides **which worker** receives the next delivery, not **which tenant** deserves service. If the broker is delivering consecutive `acme` messages from the head of the queue, giving a "nova" worker high priority **will not** make the broker inspect `tenantId` and feed only nova messages to that worker.
 
-Cách giải quyết tùy yêu cầu:
+Solutions depending on requirements:
 
-- Tách queue theo tenant/SLA nếu cần cô lập backlog rõ ràng; tránh tạo quá nhiều queue nếu số tenant rất lớn.
-- Dùng một số shard queues và thiết kế mapping/worker pool có kiểm soát, kết hợp rate limit theo tenant.
-- Nếu dùng shared queue, xử lý fair scheduling ở ứng dụng/đầu vào trước khi publish thay vì hy vọng broker phân tích tenant ID.
-- Theo dõi queue wait, processing latency và in-flight work **theo tenant**, không chỉ theo tổng queue.
+- Separate queues per tenant/SLA when strict backlog isolation is needed; avoid creating excessive queues if tenant counts are huge.
+- Use a fixed set of shard queues with controlled key mapping/worker pools and per-tenant rate limits.
+- If sharing a queue, implement fair scheduling upstream before publishing instead of expecting the broker to inspect tenant IDs.
+- Track queue wait, processing latency, and in-flight work **per tenant**, not just queue totals.
 
-Vhost riêng giúp quản lý namespace/permissions nhưng không biến các tenant thành cụm RabbitMQ vật lý riêng. Các giải pháp fairness cũng không thay thế **authorization**: consumer phải validate tenant context trước khi truy cập dữ liệu của tenant.
+Separate vhosts isolate namespaces/permissions, yet do not turn tenants into physically isolated RabbitMQ clusters. Fairness mechanisms also do not replace **authorization**: consumers must validate tenant context before accessing tenant data.
 
-## 9. Priority khi có lỗi, retry, quorum và Single Active Consumer
+## 9. Priority Under Failures, Retries, Quorum Queues, and Single Active Consumer
 
-### 9.1. Khi consumer ưu tiên cao bị lỗi
+### 9.1. When a High-Priority Consumer Fails
 
-| Sự kiện | Tác động thường thấy | Cần xử lý |
+| Event | Typical impact | Required handling |
 |---|---|---|
-| HIGH giữ đủ số delivery chưa ack bằng prefetch | LOW có thể bắt đầu nhận message mới | Giám sát thời gian xử lý, prefetch và unacked |
-| HIGH ngừng ack do database chậm | HIGH có thể blocked khi hết credit; LOW tiếp tục lấy việc nếu còn credit | Kiểm tra downstream; đừng coi lỗi database chỉ là vấn đề priority |
-| HIGH mất connection | Broker có thể giao lại delivery chưa ack; LOW có thể nhận | Idempotency, reconnect, timeout và kiểm tra duplicate |
-| HIGH hủy đăng ký `basic.cancel` | HIGH không còn tranh nhận từ queue | Kiểm tra listener lifecycle và đăng ký lại khi khỏe |
-| HIGH phục hồi và đăng ký lại priority cao | Message mới có thể ưu tiên HIGH | Không thu hồi delivery LOW đã nhận |
-| LOW xử lý thất bại và requeue liên tục | Có thể tạo vòng lặp redelivery, tăng tải | Retry có backoff/giới hạn, DLX/DLQ |
+| HIGH holds unacked deliveries equal to prefetch | LOW can begin receiving new messages | Monitor processing duration, prefetch, and unacked |
+| HIGH stops acking due to slow DB | HIGH blocks when credit runs out; LOW keeps taking work if it has credit | Fix downstream; do not treat DB issues as priority issues |
+| HIGH loses connection | Broker can redeliver unacked deliveries; LOW can receive them | Idempotency, reconnects, timeouts, and duplicate checks |
+| HIGH unsubscribes via `basic.cancel` | HIGH stops competing on queue | Manage listener lifecycle and re-subscribe when healthy |
+| HIGH recovers and re-registers high priority | New deliveries prefer HIGH again | Deliveries already taken by LOW are not recalled |
+| LOW repeatedly fails and requeues | Can create redelivery loops, adding load | Retry with backoff/limits, DLX/DLQ |
 
-**Không xem LOW như cơ chế failover nghiệp vụ đầy đủ.** Hai nhóm phải cùng có khả năng đọc schema, truy cập đúng database và xử lý idempotent. Nếu HIGH và LOW chạy ở các vùng có quyền khác nhau, cần thiết kế replication, secret, TLS và downstream connectivity trước khi dùng làm dự phòng.
+**Do not treat LOW as an effortless business failover.** Both groups must support the same schema, reach the right database, and process idempotently. If HIGH and LOW run in regions with different permissions, design replication, secrets, TLS, and downstream connectivity before relying on standby fallback.
 
-### 9.2. Quorum queue và consumer priority
+### 9.2. Quorum Queues and Consumer Priority
 
-Quorum queue là queue được nhân bản theo Raft, phục vụ workload quan trọng cần chịu lỗi node khi còn đủ majority. Consumer priority vẫn là khái niệm **chọn consumer nhận delivery**, không phải priority của replica/leader và không điều khiển việc ghi message vào quorum.
+Quorum queues are Raft-replicated queues meant for critical workloads needing node-failure resilience while a majority remains. Consumer priority remains a **consumer-selection** concept, not replica/leader priority, and does not govern quorum writes.
 
-- Một quorum queue dùng nhiều consumer bình thường có thể phân phối theo consumer priority; **không suy ra ưu tiên giúp tăng replication capacity**.
-- Quorum queue có thể phát sinh redelivery hoặc giới hạn số lần giao message theo chính sách. Khi message trở thành poison message, cần DLX và quan sát delivery-limit.
-- Nếu queue bật **Single Active Consumer**, RabbitMQ có semantics riêng: ở các phiên bản quorum hỗ trợ, consumer priority có thể ảnh hưởng lựa chọn consumer active khi một consumer mới ưu tiên cao hơn xuất hiện; chuyển đổi diễn ra sau khi giải quyết delivery cũ theo cơ chế SAC.
-- Queue trong lab của bài này **không bật SAC**; do đó HIGH/LOW là hai consumer cạnh tranh bình thường, LOW vẫn có thể nhận khi HIGH bị blocked.
+- A quorum queue with normal multiple consumers can distribute by consumer priority; **never infer priority increases replication capacity**.
+- Quorum queues can emit redeliveries or enforce delivery limits per policy. For poison messages, configure DLX and monitor delivery-limit.
+- If a queue enables **Single Active Consumer**, RabbitMQ applies distinct semantics: in supporting quorum queue versions, consumer priority can influence active consumer choice when a higher-priority consumer joins, transitioning once prior deliveries are acked per SAC rules.
+- The lab queue in this lesson **does not enable SAC**; thus HIGH/LOW are normal competing consumers and LOW can receive while HIGH is blocked.
 
-Không bật `x-single-active-consumer=true` chỉ để “thử ưu tiên mạnh hơn” mà chưa hiểu nó thay đổi tính song song và cách failover. Đây là **thuộc tính khai báo queue** cần thiết kế từ trước, không phải chỉ đổi một trường trong `basic.consume`.
+Never turn on `x-single-active-consumer=true` just to "test stronger priority" without understanding how it alters concurrency and failover. It is a **queue declaration attribute** requiring upfront design, not just a `basic.consume` flag.
 
-### 9.3. Retry/Dead-letter phải tách khỏi priority
+### 9.3. Separate Retries/Dead-Lettering from Priority
 
-`x-priority` không xác định việc message bị nack sẽ đi đâu. Khi một consumer xử lý thất bại:
+`x-priority` does not determine where a nacked message goes. When a consumer fails:
 
 ```mermaid
 flowchart TD
-    C["HIGH hoặc LOW consumer"] --> OK{"Business xử lý thành công?"}
-    OK -->|Có| ACK["basic.ack sau commit"]
-    OK -->|Không| E{"Lỗi tạm thời?<br/>Còn số lần thử?"}
-    E -->|Có| RETRY["Retry giới hạn + backoff<br/>có lưu trạng thái"]
-    E -->|Không| DLX["Reject/nack không requeue<br/>→ DLX/DLQ nếu cấu hình"]
-    RETRY --> Q[("Queue xử lý khi đến hạn")]
+    C["HIGH or LOW consumer"] --> OK{"Business processing succeeded?"}
+    OK -->|Yes| ACK["basic.ack after commit"]
+    OK -->|No| E{"Transient error?<br/>Attempts left?"}
+    E -->|Yes| RETRY["Bounded retry + backoff<br/>with persisted state"]
+    E -->|No| DLX["Reject/nack without requeue<br/>→ DLX/DLQ if configured"]
+    RETRY --> Q[("Queue processed when due")]
 ```
 
-Nếu dùng `basicNack(tag, false, true)` liên tục, message lỗi có thể được giao đi giao lại, chiếm credit và gây thêm tải. Giới hạn retry, phân loại lỗi và quy trình điều tra DLQ là yêu cầu riêng, bất kể consumer nào được ưu tiên.
+Calling `basicNack(tag, false, true)` repeatedly bounces failing messages around, consuming credit and adding load. Retry limits, error classification, and DLQ triage are independent requirements regardless of which consumer holds priority.
 
-### 9.4. Publisher confirm không liên quan đến lựa chọn consumer
+### 9.4. Publisher Confirms Are Unrelated to Consumer Choice
 
-Một publisher có thể đã nhận confirm `ack` từ broker, trong khi message vẫn ở trạng thái `Ready`, hoặc đang được HIGH/LOW xử lý. Publisher confirm báo broker đã chấp nhận message theo semantics queue; nó **không thông báo consumer nào sẽ nhận** hay consumer đã commit hay chưa.
+A publisher may receive a confirm `ack` from the broker while the message sits `Ready` or is being handled by HIGH/LOW. Publisher confirms report that the broker accepted the message per queue semantics; they **do not report which consumer will receive it** or whether the consumer committed.
 
-Nếu publish confirm bị mất, publisher retry có thể tạo bản trùng; nếu consumer commit xong rồi mất ack, broker có thể redeliver. Vì vậy hai nhóm HIGH/LOW phải cùng áp dụng idempotency qua `eventId`, đồng thời ack sau khi xử lý an toàn.
+If a publish confirm is lost, publisher retries can create duplicates; if a consumer commits and loses its ack, the broker can redeliver. Therefore both HIGH and LOW must enforce idempotency via `eventId` and ack after safe completion.
 
-## 10. Giám sát phân phối và giới hạn fairness
+## 10. Monitoring Distribution and Fairness Limits
 
-### 10.1. Metrics nên có
+### 10.1. Recommended Metrics
 
-| Chỉ số | Tầng quan sát | Tác dụng |
+| Metric | Layer | Purpose |
 |---|---|---|
-| `messages_ready` | Queue | Có message chờ giao vì thiếu consumer capacity không? |
-| `messages_unacknowledged` | Queue | Bao nhiêu delivery đang giữ chưa ack? |
-| Deliver rate / ack rate | Queue/consumer application | Broker đang giao và worker đang hoàn thành với tốc độ nào? |
-| `consumer.received.count{role=HIGH/LOW}` | Ứng dụng | Vai trò nào nhận bao nhiêu delivery? |
-| `consumer.ack.count{role=HIGH/LOW}` | Ứng dụng | Vai trò nào xử lý thành công? |
-| `consumer.processing.latency` p50/p95/p99 | Ứng dụng | Có nhóm xử lý chậm dẫn đến hết prefetch không? |
-| `consumer.inflight` / credit estimate | Ứng dụng | Worker nào đang giữ nhiều message chưa ack? |
-| Consumer count / reconnect / cancellation | Broker và ứng dụng | Consumer ưu tiên cao có thực sự subscribe và khỏe không? |
-| Redelivery / nack / DLQ rate | Broker và ứng dụng | Có retry loop hoặc poison message không? |
-| CPU, RAM, DB pool, network | Ứng dụng và hạ tầng | Nút nghẽn có nằm ngoài RabbitMQ không? |
+| `messages_ready` | Queue | Are messages piling up due to lack of consumer capacity? |
+| `messages_unacknowledged` | Queue | How many deliveries are currently unacked? |
+| Deliver rate / ack rate | Queue/consumer app | How fast is the broker dispatching vs. workers completing? |
+| `consumer.received.count{role=HIGH/LOW}` | Application | How many deliveries did each tier receive? |
+| `consumer.ack.count{role=HIGH/LOW}` | Application | How many did each tier finish successfully? |
+| `consumer.processing.latency` p50/p95/p99 | Application | Is a tier slow and exhausting prefetch? |
+| `consumer.inflight` / credit estimate | Application | Which workers hold many unacked messages? |
+| Consumer count / reconnects / cancellations | Broker & app | Are high-priority consumers actually subscribed and healthy? |
+| Redelivery / nack / DLQ rate | Broker & app | Are there retry loops or poison messages? |
+| CPU, RAM, DB pool, network | App & infra | Is the bottleneck outside RabbitMQ? |
 
-Các metric có tên `consumer.received.count` và tương tự là **tên gợi ý cho telemetry của ứng dụng**, không phải khẳng định RabbitMQ xuất sẵn chính xác các tên đó. Dùng tag `role`, `queue`, `service` hợp lý và giới hạn cardinality; không tạo một time series riêng cho mọi `eventId`.
+Names like `consumer.received.count` are **suggested application telemetry names**, not assertions that RabbitMQ exports those exact metric names natively. Use sensible tags like `role`, `queue`, and `service` while bounding cardinality; never create a time series per `eventId`.
 
-### 10.2. Không suy từ một biểu đồ rằng broker chia tải “sai”
+### 10.2. Do Not Conclude from One Chart That the Broker Dispatched "Wrongly"
 
-Ví dụ HIGH nhận 5 message, LOW nhận 95 message trong một phút. Trước khi kết luận RabbitMQ bỏ qua priority, hãy hỏi:
+Suppose HIGH gets 5 messages and LOW gets 95 in one minute. Before concluding RabbitMQ ignored priority, ask:
 
-1. HIGH có đúng `x-priority=10` khi đăng ký, hay chỉ được đặt trong cấu hình mà container không áp dụng?
-2. HIGH có `basicQos(1)`, xử lý rất chậm hoặc giữ nhiều delivery chưa ack không?
-3. HIGH đã đăng ký trước khi message đến hay sau khi backlog đã được LOW nhận?
-4. Có bao nhiêu consumer HIGH/LOW thực sự đang hoạt động trên queue?
-5. Có consumer khác (ví dụ `@RabbitListener` mặc định priority 0) ngoài dự tính không?
-6. Có network congestion, timeout downstream, nack/requeue hoặc consumer reconnect không?
-7. Con số đang đo là **delivery**, **ack thành công** hay **lần xử lý nghiệp vụ**, vì chúng có thể khác nhau?
+1. Did HIGH actually register with `x-priority=10`, or was it only in a config object the container never applied?
+2. Does HIGH have `basicQos(1)`, process slowly, or hold unacked deliveries?
+3. Did HIGH subscribe before messages arrived, or after LOW already drained the backlog?
+4. How many HIGH/LOW consumers are actually active on the queue?
+5. Are unexpected consumers (e.g., a `@RabbitListener` defaulting to priority 0) also subscribed?
+6. Are there network stalls, downstream timeouts, nacks/requeues, or consumer reconnects?
+7. Are you measuring **deliveries**, **successful acks**, or **business executions**, since they can differ?
 
-Consumer có thể chuyển giữa khả năng nhận và blocked nhiều lần mỗi giây; Management UI không cung cấp một tín hiệu trực tiếp, ổn định cho từng lần lựa chọn ưu tiên đó. Hãy đối chiếu **độ ưu tiên đã đăng ký**, prefetch, unacked và tốc độ xử lý trong cùng khoảng thời gian.
+A consumer can flip between ready and blocked many times per second; the Management UI does not expose a stable per-decision trace of every priority choice. Always correlate **registered priority**, prefetch, unacked count, and processing speed over the same window.
 
-### 10.3. Theo dõi fairness bằng cách phù hợp với SLA
+### 10.3. Track Fairness in Ways Aligned with SLAs
 
-Nếu yêu cầu mỗi nhóm/tenant nhận một phần capacity tối thiểu, hãy đo một chỉ số phù hợp, ví dụ:
+If every group/tenant requires a minimum share of capacity, track a relevant ratio, such as:
 
 ```text
 accepted_share(group, 1 minute)
@@ -678,15 +678,15 @@ accepted_share(group, 1 minute)
       / total_successfully_processed_messages
 ```
 
-Và theo dõi `queue_wait_age` cùng processing latency theo nhóm. Tuy nhiên **chỉ số phân chia 50/50 không phải hợp đồng của RabbitMQ consumer priority**. Nếu SLA đòi tỉ lệ tối thiểu, hãy áp dụng quota/fair scheduling trực tiếp, rồi dùng metrics kiểm chứng.
+and monitor `queue_wait_age` plus processing latency per group. Still, **a 50/50 split is not a RabbitMQ consumer priority contract**. When SLAs demand minimum shares, enforce quotas/fair scheduling directly and verify with metrics.
 
-## 11. Thực hành kiểm chứng trên RabbitMQ Management UI
+## 11. Hands-On Verification in the RabbitMQ Management UI
 
-### 11.1. Chuẩn bị môi trường
+### 11.1. Environment Setup
 
-Chỉ sử dụng RabbitMQ **lab riêng**, không thao tác trên queue chứa dữ liệu thật. Broker cần bật Management UI, tài khoản có quyền phù hợp trong vhost, và Java project có thư viện `com.rabbitmq:amqp-client`. Với môi trường local thường gặp, UI ở `http://localhost:15672`, còn Java AMQP client dùng `5672` (hoặc listener TLS khác do hệ thống cấu hình).
+Use only a **dedicated lab** RabbitMQ instance—never touch queues holding real data. Enable the Management UI, ensure an account with matching vhost permissions, and add `com.rabbitmq:amqp-client` to your Java project. Typically the UI runs at `http://localhost:15672` and Java AMQP connects on `5672` (or your configured TLS port).
 
-Trong toàn bộ lab, dùng **cùng vhost** và topology:
+Throughout the lab, use the **same vhost** and topology:
 
 ```text
 Exchange: lab.consumer-priority.x   type=direct, durable=true
@@ -696,167 +696,167 @@ Consumer HIGH: x-priority=10
 Consumer LOW:  x-priority=0
 ```
 
-Tạo exchange, queue và binding trong UI hoặc chạy chương trình `ConsumerPriorityLab` ở phần 6. Đừng vô tình đặt `x-max-priority` rồi cho rằng đã cấu hình ưu tiên consumer: `x-max-priority` là thuộc tính cho **message priority** ở classic queue, còn consumer priority phải truyền trong `basic.consume`.
+Create the exchange, queue, and binding in the UI or by running `ConsumerPriorityLab` from Section 6. Do not accidentally set `x-max-priority` thinking you configured consumer priority: `x-max-priority` enables **message priority** on classic queues, whereas consumer priority is passed in `basic.consume`.
 
-Đặt `RABBITMQ_URI` qua biến môi trường có username/password được bảo vệ. Ví dụ hình thức:
+Pass `RABBITMQ_URI` via an environment variable with protected credentials. Format example:
 
 ```text
 amqp://<user>:<encoded-password>@localhost:5672/%2F
 ```
 
-`%2F` là vhost mặc định `/`. Trong production nên dùng TLS, secret manager, không ghi URI chứa password vào log. Những thông số trong lab không phải thông số khuyến nghị để dùng nguyên trạng ở production.
+`%2F` is the default vhost `/`. In production, use TLS and a secret manager, and never log URIs containing passwords. Lab settings are not production recommendations verbatim.
 
-### 11.2. Thí nghiệm A — Cùng ưu tiên
+### 11.2. Experiment A — Equal Priority
 
-1. Đặt HIGH và LOW cùng priority `0`, prefetch `1`, thời gian giả lập xử lý ngang nhau.
-2. Đảm bảo queue ban đầu trống, không có consumer thứ ba.
-3. Publish vài chục message có `eventId` khác nhau.
-4. Ghi số delivery/ack của mỗi consumer. Có thể phân phối tương đối đều khi cả hai luôn đủ credit, nhưng không bắt buộc đúng 50/50.
-5. Trong UI, quan sát `Ready`, `Unacked`, consumer count; theo dõi log ứng dụng để phân biệt HIGH/LOW.
+1. Set both HIGH and LOW to priority `0`, prefetch `1`, and equal simulated processing times.
+2. Ensure the queue starts empty with no third consumer.
+3. Publish a few dozen messages with distinct `eventId`s.
+4. Record delivery/ack counts per consumer. Distribution can look roughly even when both keep credit, though exact 50/50 is not required.
+5. In the UI, watch `Ready`, `Unacked`, and consumer count; use app logs to tell HIGH and LOW apart.
 
-**Bài học:** round-robin trong nhóm có cùng mức ưu tiên là cơ chế phân phối cơ bản, không bảo đảm thời gian hoàn thành hay SLA tương đương.
+**Takeaway:** round-robin within an equal-priority tier is a basic dispatch mechanism, not a guarantee of equal completion times or SLAs.
 
-### 11.3. Thí nghiệm B — HIGH ưu tiên cao và luôn sẵn sàng
+### 11.3. Experiment B — HIGH Has Higher Priority and Stays Ready
 
-1. Đặt HIGH `x-priority=10`, LOW `x-priority=0`.
-2. Cho HIGH có thời gian xử lý ngắn và prefetch thích hợp để nó thường còn credit.
-3. Publish loạt message sau khi **cả hai consumer đã đăng ký**.
-4. Quan sát HIGH có thể nhận gần như mọi message, còn LOW ít hoặc không nhận.
+1. Set HIGH `x-priority=10`, LOW `x-priority=0`.
+2. Give HIGH a short processing time and sufficient prefetch so it usually keeps credit.
+3. Publish a batch of messages after **both consumers are registered**.
+4. Observe HIGH can take almost every message, while LOW gets few or none.
 
-**Bài học:** consumer ưu tiên thấp có thể bị starvation khi nhóm ưu tiên cao luôn nhận được. Đó **không phải** vi phạm cơ chế ưu tiên.
+**Takeaway:** lower-priority consumers can starve when higher-priority consumers stay eligible to receive. That does **not** violate priority semantics.
 
-### 11.4. Thí nghiệm C — HIGH chậm và đạt prefetch
+### 11.4. Experiment C — HIGH Is Slow and Hits Prefetch
 
-1. Giữ HIGH priority `10`, LOW `0`, cả hai prefetch `1`.
-2. Dùng thời gian xử lý giả lập: HIGH `1400 ms`, LOW `100 ms`.
-3. Publish 24 message như mã Java.
-4. Ghi số HIGH/LOW xử lý và `Unacked`. HIGH giữ một delivery chưa ack và bị blocked về credit; LOW có thể tiếp tục nhận khi còn khả năng.
-5. Thay prefetch của HIGH thành `10`, giữ các tham số khác rồi chạy một lần thí nghiệm mới với queue sạch. So sánh phân phối và bộ nhớ.
+1. Keep HIGH priority `10`, LOW `0`, both prefetch `1`.
+2. Use simulated delays: HIGH `1400 ms`, LOW `100 ms`.
+3. Publish 24 messages as in the Java code.
+4. Record HIGH/LOW processed counts and `Unacked`. HIGH holds one unacked delivery and blocks on credit; LOW keeps taking work when able.
+5. Change HIGH's prefetch to `10` while keeping everything else fixed, and run a fresh test on a clean queue. Compare distribution and memory.
 
-**Bài học:** thay đổi prefetch có thể làm thay đổi mức độ ưu tiên được quan sát trong thực tế, nhưng không biến `x-priority` thành hợp đồng tỉ lệ giao việc.
+**Takeaway:** changing prefetch shifts observed priority behavior in practice, yet does not turn `x-priority` into a ratio-splitting contract.
 
-### 11.5. Thí nghiệm D — HIGH mất kết nối
+### 11.5. Experiment D — HIGH Disconnects
 
-Trong **lab cô lập**, để HIGH đang giữ delivery chưa ack rồi dừng connection/process của HIGH một cách có kiểm soát. Quan sát:
+In an **isolated lab**, let HIGH hold an unacked delivery and stop HIGH's connection/process in a controlled way. Observe:
 
-- Message chưa ack có thể được giao lại cho một consumer còn hoạt động.
-- LOW có thể tiếp tục nhận việc nếu đủ credit.
-- Khi HIGH kết nối lại và đăng ký `x-priority=10`, các delivery mới được xét theo mức ưu tiên mới; message đang xử lý ở LOW không tự bị chuyển về HIGH.
-- Nếu một side effect đã commit trước khi mất ack, redelivery có thể gây xử lý trùng nếu không có idempotency.
+- The unacked message can be redelivered to an active remaining consumer.
+- LOW can keep taking work while it has credit.
+- When HIGH reconnects and registers `x-priority=10`, new deliveries consider the restored priority; messages already being processed by LOW are not pulled back to HIGH.
+- If a side effect committed before the ack was lost, redelivery can cause duplicate execution without idempotency.
 
-**Không** dùng thao tác này trên RabbitMQ cluster production, và không ép memory/disk alarm trên broker chia sẻ để “thử fairness”.
+**Never** perform this test on a production RabbitMQ cluster, and never force memory/disk alarms on a shared broker to "test fairness".
 
-### 11.6. Bảng ghi nhận kết quả
+### 11.6. Results Recording Table
 
-| Phép thử | HIGH priority | LOW priority | HIGH prefetch | Kết luận cần kiểm chứng |
+| Test | HIGH priority | LOW priority | HIGH prefetch | Conclusion to verify |
 |---|---:|---:|---:|---|
-| A: ngang mức | 0 | 0 | 1 | Chia giữa consumers đang sẵn sàng, không cần tỉ lệ chính xác |
-| B: HIGH khỏe | 10 | 0 | 1 hoặc cao hơn | HIGH được ưu tiên khi còn credit |
-| C: HIGH chậm | 10 | 0 | 1 | LOW có thể nhận khi HIGH blocked |
-| C2: HIGH chậm, prefetch lớn | 10 | 0 | 10 | HIGH có thể nhận nhiều delivery chưa ack hơn |
-| D: HIGH disconnect | Đang offline | 0 | Không áp dụng | LOW tiếp tục nhận, có thể xảy ra redelivery |
+| A: equal tier | 0 | 0 | 1 | Shared across ready consumers, exact ratio not required |
+| B: HIGH healthy | 10 | 0 | 1 or higher | HIGH preferred whenever it has credit |
+| C: HIGH slow | 10 | 0 | 1 | LOW can take work while HIGH is blocked |
+| C2: HIGH slow, larger prefetch | 10 | 0 | 10 | HIGH can pull more unacked deliveries upfront |
+| D: HIGH disconnected | Offline | 0 | N/A | LOW continues receiving; redelivery can occur |
 
-Với các thử nghiệm dùng cùng queue, cần **làm sạch dữ liệu lab có kiểm soát** hoặc tạo queue mới cho từng đợt, tránh message tồn đọng và redelivery từ phép thử trước làm kết quả khó đọc. Chỉ purge queue của chính lab khi chắc chắn không có dữ liệu cần giữ.
+When reusing a queue across tests, **clean up lab data safely** or create a new queue per run so leftover messages and redeliveries do not muddy results. Purge only your own lab queue when sure nothing needs to be kept.
 
-## 12. Chẩn đoán vấn đề thường gặp
+## 12. Common Troubleshooting Scenarios
 
-| Triệu chứng | Giả thuyết sai phổ biến | Điều cần kiểm tra và cách xử lý |
+| Symptom | Common wrong hypothesis | What to check and how to resolve |
 |---|---|---|
-| LOW nhận nhiều hơn HIGH | “RabbitMQ không hiểu priority.” | HIGH có thể bị blocked do prefetch, chậm downstream hoặc đăng ký sau; đo unacked/latency và arguments thực tế |
-| LOW không nhận message nào | “LOW đã hỏng.” | HIGH có thể luôn đủ credit; starvation hợp lệ; xem consumer count, log và connection |
-| Cùng priority nhưng hai worker nhận không đều | “Round-robin bị lỗi.” | Thời điểm active, prefetch, tốc độ ack, reconnect, nacks và concurrency |
-| Sửa `x-priority` trong code nhưng phân phối không đổi | “Phải restart broker.” | Consumer đã đăng ký cần được cancel/re-register, listener container phải áp dụng consumer arguments mới |
-| Đổi `BasicProperties.priority` nhưng worker HIGH/LOW vẫn như cũ | “Đặt priority chưa đủ lớn.” | `BasicProperties.priority` là **message priority**, khác `x-priority` trong `basic.consume` |
-| Tăng prefetch khiến LOW ít việc hơn | “Broker ưu tiên HIGH quá mức.” | HIGH giữ nhiều delivery chưa ack hơn, nên ít khi bị blocked |
-| Hai worker xử lý cùng eventId | “Consumer priority phát bản trùng.” | Điều tra redelivery, retry publish, confirm/ack bị mất; thiết kế idempotency |
-| Queue `Ready` tăng khi HIGH đang hoạt động | “HIGH có priority nên queue không thể tồn.” | Capacity của consumers/downstream có thể thấp hơn tốc độ publish |
-| UI báo consumer `active=true` nhưng LOW vẫn nhận message | “Dữ liệu UI mâu thuẫn priority.” | `active` không đại diện trực tiếp cho trạng thái credit/blocked của bộ lập lịch ưu tiên |
-| HIGH bị lỗi liên tục, message requeue nóng | “Chỉ cần nâng priority của LOW.” | Cần xử lý poison message/retry có giới hạn, DLX/DLQ và lỗi downstream |
-| Bật Single Active Consumer rồi LOW không nhận dù HIGH hết prefetch | “Priority bị hỏng.” | SAC thay đổi semantics tiêu thụ; kiểm tra queue type, phiên bản và cách chuyển consumer active |
+| LOW receives more than HIGH | "RabbitMQ is ignoring priority." | HIGH may be blocked on prefetch, slow downstream, or subscribed late; measure unacked/latency and actual arguments |
+| LOW receives zero messages | "LOW is broken." | HIGH may always have credit; starvation is normal; check consumer count, logs, and connection |
+| Equal priority yet uneven counts | "Round-robin is broken." | Active timing, prefetch, ack speed, reconnects, nacks, and concurrency |
+| Changed `x-priority` in code yet distribution didn't change | "Must restart broker." | Registered consumers must cancel/re-register, and listener container must apply new consumer arguments |
+| Changed `BasicProperties.priority` yet HIGH/LOW didn't shift | "Didn't set priority high enough." | `BasicProperties.priority` is **message priority**, distinct from `x-priority` on `basic.consume` |
+| Raising prefetch gave LOW less work | "Broker over-prioritizes HIGH." | HIGH holds more unacked deliveries before hitting prefetch, blocking less often |
+| Both workers processed the same `eventId` | "Consumer priority duplicates messages." | Investigate redelivery, publish retries, lost confirms/acks; implement idempotency |
+| Queue `Ready` grows while HIGH is active | "HIGH has priority so queue can't back up." | Consumer/downstream capacity may be lower than publish rate |
+| UI shows consumer `active=true` yet LOW still gets messages | "UI contradicts priority." | `active` does not directly represent the priority scheduler's instantaneous credit/blocked state |
+| HIGH keeps failing, messages hot-requeue | "Just raise LOW's priority." | Fix poison-message handling, bounded retries, DLX/DLQ, and downstream errors |
+| Enabled Single Active Consumer and LOW gets nothing even when HIGH hits prefetch | "Priority broke." | SAC changes consumption semantics; inspect queue type, version, and active-consumer switching |
 
-### 12.1. Checklist xác minh cấu hình trước khi tìm bug
+### 12.1. Configuration Verification Checklist Before Hunting for Bugs
 
-- Consumer HIGH và LOW có subscribe **cùng queue trong cùng vhost** không?
-- `x-priority` có nằm trong **consumer arguments** của `basic.consume` không?
-- Hai consumer có `autoAck=false`/ack mode tương ứng và prefetch đã đặt như dự kiến không?
-- Queue có bật `x-single-active-consumer` hoặc exclusive consumer ngoài dự tính không?
-- Có bao nhiêu consumer từ các instance Spring hoặc deployment khác cũng đang đọc queue?
-- Producer có đang publish đúng exchange/routing key/binding không, có message `Ready` không?
-- Consumer có ack sau commit, có timeout downstream, GC pause hay network congestion không?
-- Có retry/requeue loop hoặc policy dead-letter gây thay đổi số message quan sát không?
-- Metrics đang phản ánh **delivered** hay **successfully processed**?
+- Are HIGH and LOW subscribed to the **same queue in the same vhost**?
+- Is `x-priority` placed in **consumer arguments** of `basic.consume`?
+- Do both consumers have `autoAck=false` / expected ack mode and configured prefetch?
+- Does the queue unexpectedly have `x-single-active-consumer` or an exclusive consumer enabled?
+- How many other consumers from Spring instances or other deployments are also reading the queue?
+- Is the producer publishing to the right exchange/routing key/binding with `Ready` messages present?
+- Are consumers acking after commit, experiencing downstream timeouts, GC pauses, or network congestion?
+- Are retry/requeue loops or dead-letter policies altering observed counts?
+- Do metrics track **delivered** vs. **successfully processed** counts?
 
-## 13. Bài tập ứng dụng và tự đánh giá
+## 13. Applied Exercises and Self-Assessment
 
-### Tình huống 1 — Primary và backup
+### Scenario 1 — Primary and Backup
 
-Một queue có hai consumer:
+A queue has two consumers:
 
 ```text
 PRIMARY: x-priority = 20, prefetch = 5
 BACKUP:  x-priority = 0,  prefetch = 5
 ```
 
-PRIMARY còn credit và xử lý rất nhanh. BACKUP có được bảo đảm nhận ít nhất 1 trên mỗi 10 message không?
+PRIMARY still has credit and processes very quickly. Is BACKUP guaranteed to receive at least 1 out of every 10 messages?
 
-**Đáp án:** Không. PRIMARY có thể được chọn cho gần như mọi delivery khi đang sẵn sàng. Consumer priority không có quota tối thiểu cho BACKUP.
+**Answer:** No. PRIMARY can be selected for nearly every delivery while ready. Consumer priority gives no minimum quota to BACKUP.
 
-### Tình huống 2 — Tốc độ xử lý đảo ngược kỳ vọng
+### Scenario 2 — Processing Speed Reverses Expectations
 
-HIGH `x-priority=10`, prefetch=1, xử lý 3 giây/message; LOW `x-priority=0`, prefetch=1, xử lý 100 ms/message. Một đợt 50 message được publish. LOW có thể xử lý nhiều hơn HIGH không?
+HIGH `x-priority=10`, prefetch=1, processes in 3 seconds/message; LOW `x-priority=0`, prefetch=1, processes in 100 ms/message. A burst of 50 messages is published. Can LOW process more than HIGH?
 
-**Đáp án:** Có. HIGH bị blocked khi giữ delivery chưa ack; LOW có thể tiếp tục nhận trong thời gian đó. Priority ưu tiên **lần giao tiếp theo khi consumer còn credit**, không phân chia tổng số message theo cấp ưu tiên.
+**Answer:** Yes. HIGH becomes blocked while holding an unacked delivery; LOW keeps receiving during that time. Priority governs **the next delivery when consumers have credit**, not how total messages are divided.
 
-### Tình huống 3 — Mức ưu tiên của message
+### Scenario 3 — Message Priority
 
-Publisher đặt `BasicProperties.priority=9` nhưng tất cả consumer đều dùng `x-priority=0`. Consumer nào được ưu tiên?
+A publisher sets `BasicProperties.priority=9`, while all consumers use `x-priority=0`. Which consumer gets priority?
 
-**Đáp án:** Giá trị `priority` của message không thay đổi độ ưu tiên **consumer**. Việc một message được xếp/chọn trước tùy loại queue và cấu hình hỗ trợ message priority. Sau khi message được chọn để giao, các consumer cùng `x-priority=0` cạnh tranh theo trạng thái sẵn sàng.
+**Answer:** A message's `priority` does not change **consumer** priority. Whether a message is ordered ahead depends on queue type and message-priority configuration. Once selected for delivery, consumers tied at `x-priority=0` compete based on readiness.
 
-### Tình huống 4 — Cùng mức ưu tiên
+### Scenario 4 — Same Priority Tier
 
-Ba consumer cùng priority 10, mỗi consumer có prefetch 1, nhưng một consumer xử lý chậm hơn nhiều. Broker có buộc mỗi consumer hoàn tất đúng một phần ba message không?
+Three consumers share priority 10, each with prefetch 1, yet one is much slower. Does the broker force each consumer to finish exactly one-third of messages?
 
-**Đáp án:** Không. Phân phối round-robin chỉ xét các consumer có thể nhận delivery; tốc độ ack, network và trạng thái blocked thay đổi liên tục. Số message **hoàn thành** không được bảo đảm bằng nhau.
+**Answer:** No. Round-robin dispatch only considers consumers able to accept deliveries; ack speed, network, and blocked status fluctuate continuously. **Completed** message counts are never guaranteed equal.
 
-### Tình huống 5 — Ưu tiên theo tenant
+### Scenario 5 — Per-Tenant Priority
 
-Một queue chứa message từ ba tenant. Có hai consumer với ưu tiên 10 và 0. Doanh nghiệp muốn tenant VIP nhận tối thiểu 40% năng lực xử lý. Chỉ nâng `x-priority` có đủ không?
+One queue holds messages from three tenants. Two consumers have priorities 10 and 0. The business wants VIP tenants to get at least 40% of processing capacity. Is raising `x-priority` sufficient?
 
-**Đáp án:** Không. Broker không cấp phần trăm theo tenant ID dựa trên consumer priority. Cần phân loại/định tuyến theo tenant hoặc fair scheduler, rate limit, quota và giám sát SLA thực tế.
+**Answer:** No. The broker does not allocate percentages by tenant ID via consumer priority. You need tenant-based classification/routing or a fair scheduler, rate limits, quotas, and actual SLA monitoring.
 
-### Tình huống 6 — Consumer crash và xử lý trùng
+### Scenario 6 — Consumer Crash and Duplicate Processing
 
-HIGH đã commit nghiệp vụ nhưng connection đứt trước `basic.ack`. LOW nhận redelivery của cùng message. Consumer priority có ngăn xử lý trùng không?
+HIGH committed business changes, then disconnected before `basic.ack`. LOW receives the redelivery of the same message. Does consumer priority prevent duplicate processing?
 
-**Đáp án:** Không. LOW có thể nhận lại delivery vì broker chưa nhận ack. Cần `eventId` và transaction idempotent/inbox hoặc unique constraint để side effect không bị thực hiện lặp.
+**Answer:** No. LOW can receive the delivery because the broker never got the ack. You need `eventId` and idempotent transactions/inbox or unique constraints so side effects do not execute twice.
 
-### Tình huống 7 — Single Active Consumer
+### Scenario 7 — Single Active Consumer
 
-Một quorum queue bật `x-single-active-consumer=true`. Consumer priority có ý nghĩa y hệt hai consumer thường trên queue không bật SAC không?
+A quorum queue enables `x-single-active-consumer=true`. Does consumer priority mean the exact same thing as on two normal consumers without SAC?
 
-**Đáp án:** Không. SAC giữ **một consumer active** tại một thời điểm, có cơ chế chuyển consumer active riêng. Trên quorum queue phiên bản hỗ trợ, higher-priority consumer có thể được chọn thay sau khi delivery cũ được ack. Không sử dụng kết quả lab không bật SAC để suy ra behavior của SAC.
+**Answer:** No. SAC maintains **one active consumer** at a time with its own active-switching rules. On supporting quorum queue versions, a higher-priority consumer can replace the active one once prior deliveries are acked. Do not extrapolate non-SAC lab behavior onto SAC.
 
-### Checklist vận hành
+### Operations Checklist
 
-- [ ] Đã xác định mục tiêu là **ưu tiên consumer sẵn sàng**, không phải công bằng bắt buộc hay ưu tiên từng message.
-- [ ] `x-priority` được truyền đúng qua `basic.consume` hoặc Spring listener container; consumer mặc định có priority 0.
-- [ ] Prefetch/concurrency được đặt rõ, có ước lượng bộ nhớ và số delivery chưa ack.
-- [ ] Ack sau khi xử lý thành công; đã có idempotency cho redelivery và retry.
-- [ ] Có retry giới hạn, backoff, DLX/DLQ và cách xử lý poison message.
-- [ ] Không nhầm consumer priority với Single Active Consumer hoặc message priority.
-- [ ] Đã kiểm tra primary khỏe, primary bị blocked, mất kết nối và phục hồi trên broker lab.
-- [ ] Đang đo số delivery/ack, processing latency, Ready/Unacked, reconnect và trạng thái downstream.
-- [ ] Nếu có SLA fairness theo tenant/workload, đã triển khai quota, scheduler hoặc queue/shard riêng chứ không trông chờ `x-priority`.
-- [ ] Broker, vhost, TLS, credentials và quyền `read`/write được thiết kế đúng cho consumer/producer.
+- [ ] Confirmed the goal is **preferring ready consumers**, not enforcing fairness or per-message priority.
+- [ ] `x-priority` is passed accurately via `basic.consume` or Spring listener containers; default consumer priority is 0.
+- [ ] Prefetch/concurrency are set explicitly, accounting for memory and unacked deliveries.
+- [ ] Ack occurs after successful processing; idempotency covers redeliveries and retries.
+- [ ] Bounded retries, backoff, DLX/DLQ, and poison-message handling exist.
+- [ ] Consumer priority is not confused with Single Active Consumer or message priority.
+- [ ] Tested healthy primary, blocked primary, disconnection, and recovery on a lab broker.
+- [ ] Measuring deliveries/acks, processing latency, Ready/Unacked, reconnects, and downstream health.
+- [ ] If tenant/workload fairness SLAs exist, implemented quotas, schedulers, or separate queues/shards instead of relying on `x-priority`.
+- [ ] Broker, vhost, TLS, credentials, and `read`/write permissions are configured cleanly for consumers/producers.
 
-## 14. Tài liệu tham khảo và kết luận
+## 14. References and Conclusion
 
-Đối chiếu thêm với tài liệu chính thức để kiểm tra semantics theo phiên bản:
+Consult official docs to verify version-specific semantics:
 
-- [RabbitMQ — Consumer Priorities](https://www.rabbitmq.com/docs/consumer-priority): khái niệm active/blocked, `x-priority`, ưu tiên giữa các consumer và round-robin khi cùng mức.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): ý nghĩa của `basic.qos`, phạm vi prefetch theo consumer trong RabbitMQ.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): acknowledgement, Single Active Consumer, consumer activity và concurrency.
-- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): cấu hình `SimpleMessageListenerContainer.setConsumerArguments` và consumer priority.
+- [RabbitMQ — Consumer Priorities](https://www.rabbitmq.com/docs/consumer-priority): active/blocked concepts, `x-priority`, consumer preference, and equal-tier round-robin.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): `basic.qos` meaning and RabbitMQ's per-consumer prefetch scope.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): acknowledgements, Single Active Consumer, consumer activity, and concurrency.
+- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): configuring `SimpleMessageListenerContainer.setConsumerArguments` and consumer priority.
 
-**Ghi nhớ:** `x-priority` ưu tiên **consumer đang có khả năng nhận message**, không áp đặt tỉ lệ phân phối hay công bằng. Nếu HIGH còn credit, LOW có thể không nhận được việc; nếu HIGH bị giới hạn bởi prefetch hoặc mạng, LOW có thể nhận và hoàn tất nhiều việc hơn. Muốn hệ thống vừa tin cậy vừa công bằng, phải thiết kế thêm prefetch, manual acknowledgements, idempotency, retry/dead-letter, fair scheduling/rate limit và giám sát theo SLA — không chỉ đặt một số priority lớn.
+**Takeaway:** `x-priority` prefers **consumers currently able to receive messages**—it does not enforce distribution ratios or fairness. While HIGH has credit, LOW may receive no work; when HIGH is constrained by prefetch or network, LOW can take and complete far more work. To build a system that is both reliable and fair, pair it with prefetch, manual acknowledgements, idempotency, retry/dead-lettering, fair scheduling/rate limiting, and SLA monitoring—never just a large priority integer.

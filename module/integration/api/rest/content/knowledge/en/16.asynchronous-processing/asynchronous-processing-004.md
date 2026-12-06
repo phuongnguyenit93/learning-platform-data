@@ -1,31 +1,31 @@
-# Polling, khoảng chờ và giới hạn tần suất kiểm tra
+# Polling, Intervals, and Check Rate Limits
 
-## 1. Vấn đề: job chạy lâu, HTTP request không nên chờ mãi
+## 1. The Problem: Jobs Run Long, HTTP Requests Should Not Wait Forever
 
-Một API xuất báo cáo có thể mất vài phút để tổng hợp dữ liệu. Nếu client giữ `POST /reports` mở đến khi hoàn tất, kết nối dễ hết timeout và client khó biết công việc đang chạy hay đã thất bại. Mẫu REST phổ biến là **nhận yêu cầu, tạo một tài nguyên job, rồi cho client kiểm tra trạng thái (polling)**.
+A reporting API may take several minutes to aggregate data. If the client keeps `POST /reports` open until completion, the connection easily times out and the client cannot tell whether the job is still running or has already failed. A common REST pattern is to **accept the request, create a job resource, and let the client poll its status**.
 
 ```text
 POST /report-jobs         -> 202 Accepted, Location: /report-jobs/j-91
 GET  /report-jobs/j-91    -> 200, phase: RUNNING
 GET  /report-jobs/j-91    -> 200, phase: SUCCEEDED
-GET  /reports/r-91       -> 200, tải kết quả khi được phép
+GET  /reports/r-91       -> 200, download result if authorized
 ```
 
-Thách thức không chỉ là gửi GET lặp lại: nếu 10.000 client kiểm tra mỗi giây, **10.000 request/giây** có thể đổ vào endpoint chỉ để hỏi “xong chưa?”. Polling quá nhanh làm tăng CPU, kết nối và truy vấn database; quá chậm gây UX thiếu phản hồi.
+The challenge is not just sending repeated GETs: if 10,000 clients check every second, **10,000 requests/second** hit the endpoint solely to ask “done yet?”. Polling too fast spikes CPU, connections, and database queries; too slowly degrades UX responsiveness.
 
-Bài thuộc chương **Xử lý bất đồng bộ** của module **INTEGRATION_API_REST**, tập trung vào **khoảng chờ, giới hạn tần suất, hợp đồng trạng thái job và cách dừng polling**. Những chủ đề HTTP status, cache, idempotency, phân quyền và OpenAPI chỉ được áp dụng đúng phần liên quan để thực hành với Java/Spring.
+This lesson belongs to the **Asynchronous Processing** chapter of the `INTEGRATION_API_REST` module, focusing on **wait intervals, rate limiting, job status contracts, and when to stop polling**. Topics such as HTTP statuses, caching, idempotency, authorization, and OpenAPI are applied as needed for hands-on practice with Java/Spring.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-- Thiết kế cặp endpoint **submit + status** với `202`, `Location`, status resource và trạng thái terminal.
-- Chọn lịch polling cố định, tăng dần hoặc theo gợi ý từ server; áp dụng **jitter, deadline, retry budget**.
-- Phân biệt **“job chưa xong”** với lỗi HTTP như `429`, `503`, `404` và với job `FAILED`.
-- Tính tải từ số client/interval; giới hạn polling theo người dùng, tenant và hệ thống.
-- Triển khai server/client Spring và viết kiểm thử về lịch gửi request, bảo mật và trạng thái cuối.
+- Design a **submit + status** endpoint pair with `202`, `Location`, status resource, and terminal states.
+- Choose fixed, backoff, or server-directed polling schedules; apply **jitter, deadlines, and retry budgets**.
+- Distinguish **“job not finished”** from HTTP errors such as `429`, `503`, `404`, and from a `FAILED` job.
+- Estimate load from client count and interval; rate-limit polling by user, tenant, and system.
+- Implement a Spring server/client and write tests for polling schedules, security, and terminal states.
 
-## 2. Hợp đồng HTTP tối thiểu cho một job
+## 2. Minimal HTTP Contract for a Job
 
-Client gửi:
+The client sends:
 
 ```http
 POST /report-jobs HTTP/1.1
@@ -37,7 +37,7 @@ Idempotency-Key: export-c42-2026-10
 {"month":"2026-10","format":"csv"}
 ```
 
-Server chỉ **chấp nhận xử lý**, chưa có kết quả:
+The server only **accepts for processing**, with no result yet:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -54,11 +54,11 @@ Content-Type: application/json
 }
 ```
 
-`202 Accepted` nghĩa là yêu cầu đã được nhận để xử lý nhưng **chưa xác nhận hoàn tất**; job vẫn có thể thất bại hoặc bị hủy. `Location` theo hợp đồng này trỏ đến **resource theo dõi job**.
+`202 Accepted` means the request has been accepted for processing but **completion is not yet confirmed**; the job may still fail or be cancelled. Under this contract, `Location` points to the **job tracking resource**.
 
-**Cẩn trọng về `Retry-After` trên `202`:** API này quy ước header là gợi ý chờ trước lần GET đầu. Không nên khẳng định mọi HTTP client tự hiểu ý nghĩa polling đó; đây là **quy ước ứng dụng phải công bố**. Field `nextPollAfterSeconds` thể hiện cùng quy tắc trong body.
+**Caution on `Retry-After` with `202`:** this API adopts the convention that the header suggests how long to wait before the first GET. Do not assume every HTTP client automatically understands that polling meaning; it is an **application convention that must be documented**. The `nextPollAfterSeconds` field expresses the same rule in the body.
 
-Sau khi đợi, client gửi:
+After waiting, the client sends:
 
 ```http
 GET /report-jobs/j-91 HTTP/1.1
@@ -79,59 +79,59 @@ Content-Type: application/json
 }
 ```
 
-`200` là đúng vì **GET trạng thái thành công**, dù job chưa hoàn tất. Nếu `phase = FAILED`, GET vẫn có thể trả 200: lỗi nghiệp vụ của job và lỗi HTTP của request đọc là hai lớp khác nhau.
+`200` is right because **the status GET succeeded**, even though the job has not finished. Even if `phase = FAILED`, GET can still return 200: a business failure of the job and an HTTP failure of the read request are two separate layers.
 
-### Các điều khoản cần công bố
+### Contract Terms to Publish
 
-| Thuộc tính | Ý nghĩa cần xác định |
+| Property | Meaning to specify |
 |---|---|
-| `Location` | URI của job, có thể đọc ngay sau `202` hay có trễ visibility |
-| `phase` | Những trạng thái hợp lệ, terminal và chuyển trạng thái được phép |
-| Polling hint | Khoảng chờ lần đầu/tiếp theo, min/max và fallback |
-| Kết quả | `resultUrl` hoặc liên kết tải khi `SUCCEEDED` |
-| Lỗi job | `errorCode` an toàn khi `FAILED`, không lộ exception nội bộ |
-| Retention | Thời điểm status/result hết hạn và phản hồi khi đã xóa |
-| Quyền | Ai được GET trạng thái, hủy job, đọc kết quả |
-| Hạn mức | Tốc độ polling, số job cùng lúc theo principal/tenant |
-| Request lặp | Cách tránh tạo job trùng khi POST mất response |
+| `Location` | URI of the job, whether readable right after `202` or subject to visibility lag |
+| `phase` | Valid states, terminal states, and allowed state transitions |
+| Polling hint | Initial/subsequent wait interval, min/max bounds, and fallback |
+| Result | `resultUrl` or download link upon `SUCCEEDED` |
+| Job error | Safe `errorCode` upon `FAILED`, without exposing internal exceptions |
+| Retention | When status/result expire and what response is returned after deletion |
+| Permissions | Who may GET status, cancel the job, and read the result |
+| Quotas | Polling rate, concurrent jobs per principal/tenant |
+| Duplicate requests | How duplicate job creation is prevented if POST loses its response |
 
-Không cần nhồi mọi metadata vào mọi response: chỉ công bố dữ liệu thực sự giúp client xử lý đúng.
+Do not stuff every piece of metadata into every response: publish only what genuinely helps clients behave correctly.
 
-## 3. Vòng đời job: biết lúc nào phải dừng
+## 3. Job Lifecycle: Knowing When to Stop
 
 ```mermaid
 stateDiagram-v2
     [*] --> QUEUED: 202 Accepted
-    QUEUED --> RUNNING: worker nhận việc
-    RUNNING --> SUCCEEDED: hoàn tất
-    RUNNING --> FAILED: lỗi cuối
-    QUEUED --> CANCELLED: hủy được xác nhận
-    RUNNING --> CANCELLED: worker xác nhận hủy
-    QUEUED --> FAILED: không thể xử lý
+    QUEUED --> RUNNING: worker claims work
+    RUNNING --> SUCCEEDED: completed
+    RUNNING --> FAILED: terminal error
+    QUEUED --> CANCELLED: cancellation confirmed
+    RUNNING --> CANCELLED: worker confirms cancel
+    QUEUED --> FAILED: cannot process
     SUCCEEDED --> [*]
     FAILED --> [*]
     CANCELLED --> [*]
 ```
 
-**`SUCCEEDED`, `FAILED` và `CANCELLED` là terminal**. Đến một trạng thái cuối, client dừng polling; không tiếp tục gửi GET mỗi vài giây.
+**`SUCCEEDED`, `FAILED`, and `CANCELLED` are terminal**. Upon reaching a terminal state, the client stops polling; do not keep sending GET every few seconds.
 
-| Phase | HTTP của GET status | Hành động client |
+| Phase | GET status HTTP code | Client action |
 |---|---|---|
-| `QUEUED` | Thường `200` | Chờ và thử lại theo hint |
-| `RUNNING` | Thường `200` | Hiển thị tiến độ nếu có, poll có kiểm soát |
-| `SUCCEEDED` | `200` | Dừng, tải kết quả qua URL có quyền |
-| `FAILED` | `200` | Dừng, hiển thị mã lỗi nghiệp vụ |
-| `CANCELLED` | `200` | Dừng, xác nhận hủy |
-| Job không tồn tại/không được phép biết | Thường `404` | Không retry vô hạn |
-| Job đã hết retention, biết từng tồn tại | Có thể `410 Gone` | Dừng hoặc đề nghị tạo job mới |
+| `QUEUED` | Usually `200` | Wait and retry per hint |
+| `RUNNING` | Usually `200` | Show progress if available, poll with bounds |
+| `SUCCEEDED` | `200` | Stop, download result via authorized URL |
+| `FAILED` | `200` | Stop, display business error code |
+| `CANCELLED` | `200` | Stop, confirm cancellation |
+| Job does not exist / hidden | Usually `404` | Do not retry indefinitely |
+| Job past retention, known to have existed | Optionally `410 Gone` | Stop or offer creating a new job |
 
-Nếu worker tự retry một bước, có thể có `RETRYING` hoặc attempt counter; **logical job ID nên giữ ổn định** để client không phải theo dõi nhiều job mới.
+If a worker retries a step internally, there may be a `RETRYING` state or attempt counter; the **logical job ID should remain stable** so the client does not have to track multiple new jobs.
 
-### Tiến độ phần trăm không bắt buộc
+### Percentage Progress Is Optional
 
-Nhiều job không ước lượng được tiến độ chính xác. Đừng trả `80%` giả rồi đứng mãi. Nếu có `progressPercent`, hãy công bố đó là tiến độ của toàn bộ công việc hay một bước, có thể giảm khi worker retry không và tần suất cập nhật. Không biến ghi progress thành thao tác nặng hơn chính job.
+Many jobs cannot estimate progress accurately. Do not return a fake `80%` and stall there. If `progressPercent` is present, state whether it measures the entire job or a single step, whether it can decrease on worker retry, and how often it updates. Do not make recording progress heavier than the job itself.
 
-## 4. Luồng polling đúng: chờ, GET, đánh giá, rồi mới lập lịch
+## 4. Proper Polling Loop: Wait, GET, Evaluate, Then Schedule Next
 
 ```mermaid
 sequenceDiagram
@@ -139,117 +139,117 @@ sequenceDiagram
   participant API as REST API
   participant W as Worker
   C->>API: POST /report-jobs
-  API->>W: Enqueue sau khi lưu trạng thái bền vững
+  API->>W: Enqueue after durable state commit
   API-->>C: 202 + Location + wait 3s
-  Note over C: Đợi khoảng 3 giây
+  Note over C: Wait ~3 seconds
   C->>API: GET /report-jobs/j-91
   API-->>C: 200 RUNNING + wait 5s
-  Note over C: Đợi khoảng 5 giây
+  Note over C: Wait ~5 seconds
   W-->>API: Update SUCCEEDED
   C->>API: GET /report-jobs/j-91
   API-->>C: 200 SUCCEEDED + resultUrl
-  Note over C: Dừng polling
+  Note over C: Stop polling
 ```
 
-Một client tốt đảm bảo **một GET status đang xử lý tại một thời điểm trên mỗi job**. Không dùng `setInterval` một cách vô điều kiện nếu lần GET trước có thể chậm hơn interval; khi đó request chồng chéo và response cũ có thể về sau response mới, khiến UI lùi trạng thái.
+A well-designed client ensures **at most one in-flight status GET per job at a time**. Do not use `setInterval` unconditionally if the previous GET could take longer than the interval; overlapping requests allow an older response to arrive after a newer one, causing the UI to regress states.
 
-Trước khi lập lịch GET tiếp, kiểm tra:
+Before scheduling the next GET, check:
 
-1. Job có còn non-terminal?
-2. Có hint hợp lệ không?
-3. User còn xem/trông đợi kết quả không?
-4. Có vượt giới hạn số lượt hoặc overall deadline không?
-5. Có `429`/`503` yêu cầu đợi lâu hơn không?
-6. Đã có một subscription/timer khác đang poll cùng job trên thiết bị chưa?
+1. Is the job still non-terminal?
+2. Is there a valid hint?
+3. Is the user still viewing/expecting the result?
+4. Has the max attempt count or overall deadline been exceeded?
+5. Did `429`/`503` require waiting longer?
+6. Is another subscription/timer on the device already polling the same job?
 
-**Polling một job không phải thao tác tạo job lần nữa.** Nếu lần POST đầu đã trả 202, client nên theo dõi URI có sẵn, không lặp POST chỉ để hỏi tiến độ.
+**Polling a job is not submitting the job again.** Once the initial POST returned 202, the client must monitor the provided URI rather than repeating POST to check progress.
 
-## 5. Ba chiến lược khoảng chờ
+## 5. Three Wait Interval Strategies
 
-| Chiến lược | Ví dụ | Lợi ích | Đánh đổi |
+| Strategy | Example | Benefit | Trade-off |
 |---|---|---|---|
-| **Cố định** | GET mỗi 5 giây | Dễ hiểu, ổn định | Tốn request với job lâu |
-| **Exponential backoff** | 2s → 4s → 8s → 15s | Giảm tải khi chờ lâu | Có thể phát hiện hoàn tất muộn |
-| **Server-directed** | `nextPollAfterSeconds` theo phase/công suất | Phù hợp tình trạng server | Cần schema/hint nhất quán và fallback |
+| **Fixed** | GET every 5 seconds | Simple, predictable | Wastes requests on long jobs |
+| **Exponential backoff** | 2s → 4s → 8s → 15s | Cuts load during long waits | May detect completion slightly later |
+| **Server-directed** | `nextPollAfterSeconds` by phase/capacity | Adapts to server conditions | Needs consistent schema/hints and a fallback |
 
-### Khoảng chờ cố định
+### Fixed Interval
 
-Phù hợp với job có thời gian xử lý khá ổn định và lượng client vừa phải. **Không chọn 1 giây chỉ vì UI muốn nhanh**: phải tính tải trên endpoint status và độ mới thực sự cần.
+Suitable when job duration is fairly consistent and client count is moderate. **Do not pick 1 second just because the UI wants fast updates**: calculate load on the status endpoint and the freshness actually required.
 
-### Backoff có jitter
+### Backoff with Jitter
 
-Một công thức minh họa cho khoảng chờ trước poll thứ `n`:
+An illustrative formula for the wait before poll `n`:
 
 \[
 d_n=\min(d_{\max}, d_0 \times 2^{n-1})+J_n
 \]
 
-Với `d_0=2s`, `d_max=15s` và `J_n` là jitter không âm 0–1 giây. Nếu hợp đồng yêu cầu trần **cứng**, áp trần sau khi cộng jitter hoặc nêu rõ `d_max` chỉ là trần base.
+With `d_0=2s`, `d_max=15s`, and `J_n` as non-negative jitter from 0–1 second. If the contract requires a **hard** ceiling, clamp after adding jitter or state clearly that `d_max` is only the base cap.
 
-Jitter giảm nguy cơ các client đồng loạt GET vào giây thứ 2, 4, 8 sau một đợt tạo job lớn. Nếu server yêu cầu **đợi tối thiểu** một thời gian, không dùng jitter âm khiến client poll sớm hơn.
+Jitter reduces the risk of clients simultaneously firing GETs at seconds 2, 4, and 8 after a large burst of job submissions. When the server requires a **minimum wait**, do not use negative jitter that would cause the client to poll earlier.
 
-### Server-directed
+### Server-Directed
 
-Server có thể gợi ý `QUEUED → 10s` và `RUNNING → 5s`. Client vẫn cần clamp những giá trị sai như số âm, đồng thời tránh mâu thuẫn với hạn mức. Một quy tắc:
+The server can hint `QUEUED → 10s` and `RUNNING → 5s`. Clients still need to clamp invalid values such as negatives while avoiding conflicts with rate limits. One rule:
 
 ```text
-suggested = hint hợp lệ hoặc localBackoff
+suggested = valid hint or localBackoff
 minimumWait = max(suggested, serverRateLimitMinimumIfAny)
 actualWait = minimumWait + nonNegativeJitter
 
-if actualWait vượt deadline tương tác:
-    dừng phiên polling và cho phép người dùng quay lại sau
+if actualWait exceeds interactive deadline:
+    stop polling session and allow the user to check back later
 else:
-    schedule GET sau actualWait
+    schedule GET after actualWait
 ```
 
-**Không clamp xuống dưới mức chờ tối thiểu server yêu cầu.** Khi `Retry-After` là 60 giây nhưng deadline còn 5 giây, dừng có kiểm soát thay vì poll sau 5 giây.
+**Never clamp below the minimum wait required by the server.** If `Retry-After` is 60 seconds while the deadline only has 5 seconds left, stop cleanly rather than polling after 5 seconds.
 
-## 6. Tính tải polling trước khi triển khai
+## 6. Estimating Polling Load Before Deployment
 
-Nếu có `N` job được theo dõi đồng thời, mỗi job được hỏi khoảng `T` giây/lần:
+With `N` jobs actively monitored, each queried roughly every `T` seconds:
 
 \[
 \mathrm{poll\ RPS}\approx\frac{N}{T}
 \]
 
-| Job đang được poll | Interval | Poll RPS xấp xỉ |
+| Actively polled jobs | Interval | Approximate poll RPS |
 |---:|---:|---:|
-| 1.000 | 2 giây | 500 |
-| 10.000 | 2 giây | 5.000 |
-| 10.000 | 10 giây | 1.000 |
-| 50.000 | 10 giây | 5.000 |
+| 1,000 | 2 seconds | 500 |
+| 10,000 | 2 seconds | 5,000 |
+| 10,000 | 10 seconds | 1,000 |
+| 50,000 | 10 seconds | 5,000 |
 
-Đây là **trung bình khi client phân bố đều**, chưa tính burst, retry hoặc nhiều tab. Nếu tất cả 10.000 client đồng thời poll ở mốc 10 giây, peak vẫn có thể lớn. **Jitter giảm đồng bộ, rate limit bảo vệ server**, còn index/query rẻ giúp endpoint chịu tải.
+This is the **average when clients are evenly spread**, before accounting for bursts, retries, or multiple open tabs. If all 10,000 clients poll together on the 10-second mark, peaks can still be huge. **Jitter reduces synchronization, rate limits protect the server**, and cheap indexed queries let the endpoint absorb load.
 
-### Làm cho GET status nhẹ
+### Keeping GET Status Lightweight
 
-- Query theo **job ID và phạm vi quyền/tenant**, có index thích hợp.
-- Trả DTO nhỏ, không tính lại báo cáo hoặc truy vấn tổng số kết quả.
-- Đọc trạng thái lưu sẵn, không enqueue một job mới trên GET.
-- Không JOIN toàn bộ dữ liệu xuất báo cáo chỉ để lấy progress.
-- Tách tải status read khỏi worker nếu hai đường đang tranh connection pool.
-- Giám sát p95, DB read QPS, rows scanned, throughput worker.
+- Query by **job ID and permission/tenant scope**, with an appropriate index.
+- Return a small DTO—do not recompute the report or query total result rows.
+- Read pre-persisted status—do not enqueue a new job on GET.
+- Never JOIN the full report dataset just to fetch progress.
+- Separate status read traffic from worker paths if they contend for the same connection pool.
+- Monitor p95, DB read QPS, rows scanned, and worker throughput.
 
-Endpoint polling 5.000 RPS không nên trở thành nơi chạy SQL báo cáo nặng.
+A 5,000 RPS polling endpoint must never become the place where heavy reporting SQL runs.
 
-## 7. Phân biệt 202, 200, 429, 503 và những lỗi khác
+## 7. Distinguishing 202, 200, 429, 503, and Other Errors
 
-| Phản hồi | Diễn giải | Client nên làm gì |
+| Response | Interpretation | What the client should do |
 |---|---|---|
-| **202** từ POST | Đã nhận xử lý, chưa xong | Lấy Location, đợi rồi GET status |
-| **200** từ GET status | Đọc job thành công | Kiểm tra `phase`; terminal thì dừng |
-| **304** từ conditional GET | Representation chưa thay đổi | Dùng bản đã lưu nếu được phép |
-| **429** | Poll vượt rate/quota | Tôn trọng Retry-After/backoff hoặc dừng |
-| **503** | Status service tạm không sẵn sàng | Retry GET có giới hạn/deadline |
-| **401** | Chưa xác thực hợp lệ | Làm mới thông tin xác thực có giới hạn |
-| **403** | Không có quyền truy cập job | Dừng, không retry mù |
-| **404** | Không tìm thấy hoặc che giấu resource | Dừng, trừ ngoại lệ eventual consistency có hợp đồng |
-| **410** | Job đã biến mất theo nghĩa của mã | Dừng hoặc tạo job mới có chủ đích |
+| **202** from POST | Accepted for processing, not done | Take Location, wait, then GET status |
+| **200** from GET status | Job read succeeded | Check `phase`; stop if terminal |
+| **304** from conditional GET | Representation unchanged | Use stored copy if permitted |
+| **429** | Poll exceeded rate/quota | Respect Retry-After/backoff or stop |
+| **503** | Status service temporarily unavailable | Retry GET within budget/deadline |
+| **401** | Missing/invalid credentials | Refresh credentials within limits |
+| **403** | Not authorized to access job | Stop, do not retry blindly |
+| **404** | Not found or hidden resource | Stop, except under bounded eventual consistency contracts |
+| **410** | Job gone per status code semantics | Stop or intentionally create a new job |
 
-`Retry-After` có thể là **số giây không âm** hoặc **HTTP-date**. Với `429` và `503`, nó thường được dùng để định thời điểm gửi lại. Với **`202`**, ví dụ đầu bài dùng nó làm **hướng dẫn polling do API tự quy định**; việc poll status qua GET không được tự chuẩn hóa chỉ nhờ header đó.
+`Retry-After` can be a **non-negative integer number of seconds** or an **HTTP-date**. On `429` and `503`, it is commonly used to schedule when to try again. On **`202`**, the example at the start uses it as an **API-defined polling hint**; GET status polling is not automatically standardized by that header alone.
 
-Ví dụ giới hạn tần suất:
+Rate-limit example:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -264,65 +264,65 @@ Content-Type: application/problem+json
 }
 ```
 
-Client đang poll mỗi 2 giây không được tiếp tục nhịp đó khi nhận yêu cầu chờ 12 giây. `Retry-After` **không bảo đảm lần sau sẽ thành công**, cũng không thay thế deadline và retry budget.
+A client polling every 2 seconds must not keep that cadence after receiving a 12-second wait instruction. `Retry-After` **does not guarantee the next attempt will succeed**, nor does it replace deadlines and retry budgets.
 
-## 8. Server phải thực thi giới hạn, không chỉ khuyên client
+## 8. The Server Must Enforce Limits, Not Merely Advise Clients
 
-Client lỗi, crawler hoặc nhiều tab vẫn có thể gửi request dày. Các tầng giới hạn thường cần kết hợp:
+Buggy clients, crawlers, or multiple open tabs can still fire rapid requests. Rate limiting typically needs layered enforcement:
 
-- **Per job**: chống hỏi cùng một job quá nhanh.
-- **Per user/tenant**: tổng quota polling của nhiều job.
-- **Per IP**: bổ sung chống abuse nhưng không thay auth; nhiều người có thể cùng NAT.
-- **Global**: bảo vệ status service và database bằng concurrency/rate cap.
-- **Số job đang chạy**: quota tạo job là giới hạn khác với quota polling.
+- **Per job**: prevent polling the same job too rapidly.
+- **Per user/tenant**: total polling quota across multiple jobs.
+- **Per IP**: secondary abuse protection, though not a substitute for auth; many users share a NAT.
+- **Global**: protect the status service and database with concurrency/rate caps.
+- **Concurrent active jobs**: job-creation quota is separate from polling quota.
 
-Một limiter dạng token bucket có **tốc độ nạp** và **burst capacity**. Khi vượt, server trả `429` với chính sách đợi; có thể có một lượng burst hợp lý khi user vừa mở màn hình, nhưng **không mở vô hạn**.
+A token-bucket limiter provides a **refill rate** and **burst capacity**. When exceeded, the server returns `429` with a wait policy; a small reasonable burst when a user opens the screen is fine, **not unlimited bursting**.
 
-Nếu API có nhiều instance, bộ đếm chỉ trong RAM mỗi node có thể khiến quota không chính xác. Xem xét gateway/shared limiter hay cơ chế phân tán tương ứng.
+If the API runs multiple instances, in-memory counters per node make quotas inaccurate. Consider a gateway/shared limiter or corresponding distributed mechanism.
 
-Không cập nhật timestamp `lastPolledAt` lên database chính cho **mọi** GET nếu nó biến status endpoint thành write bottleneck. Hãy dùng limiter được thiết kế cho lưu lượng cao hoặc telemetry được sampling phù hợp.
+Do not update a `lastPolledAt` timestamp on the primary database for **every** GET if doing so turns the status endpoint into a write bottleneck. Use a high-throughput limiter or suitably sampled telemetry.
 
-## 9. Deadline, vòng đời màn hình và dừng đúng lúc
+## 9. Deadlines, Screen Lifecycles, and Stopping on Time
 
-Một phiên polling không nên kéo dài vô hạn.
+A polling session should not run forever.
 
-| Giới hạn | Ý nghĩa | Ví dụ minh họa |
+| Limit | Meaning | Illustrative example |
 |---|---|---|
-| `maxPolls` | Số GET status tối đa trong một phiên | 30 |
-| `overallDeadline` | Tổng thời gian chờ trước khi chuyển sang UX khác | 2 phút |
-| `backgroundPolicy` | Khi tab nền/user rời màn hình | Tạm dừng và cho quay lại |
-| `serverWaitHint` | Khoảng chờ tối thiểu cần tuân theo | 3–10 giây theo phase |
+| `maxPolls` | Max status GETs in a single session | 30 |
+| `overallDeadline` | Total wait time before switching UX | 2 minutes |
+| `backgroundPolicy` | When tab is backgrounded / user leaves screen | Pause and allow resuming |
+| `serverWaitHint` | Minimum wait interval to obey | 3–10 seconds by phase |
 
-Ba kết quả khác nhau cần UI khác nhau:
+Three distinct outcomes require different UI states:
 
-- **SUCCEEDED**: dừng polling, cho tải báo cáo.
-- **FAILED/CANCELLED**: dừng, thông báo lý do có thể xử lý.
-- **Hết deadline**: dừng phiên chờ và nói **“Công việc có thể vẫn đang chạy; hãy quay lại kiểm tra sau”**, không tuyên bố job đã thất bại.
+- **SUCCEEDED**: stop polling, allow downloading the report.
+- **FAILED/CANCELLED**: stop, show an actionable reason.
+- **Deadline exceeded**: stop the active waiting loop and say **“Work may still be running; please check back later”**—never claim the job failed.
 
-Khi user đóng tab, việc hủy timer/subscription **không tự hủy job server**. Nếu cần hủy tác vụ, cung cấp action hủy riêng với quyền và trạng thái được công bố; request hủy cũng có thể chỉ được tiếp nhận rồi worker mới xác nhận `CANCELLED`.
+When a user closes the tab, cancelling the timer/subscription **does not cancel the server-side job**. If cancellation is needed, expose a dedicated cancel action with published permissions and states; the cancel request itself may only be accepted while a worker later confirms `CANCELLED`.
 
-## 10. Eventual consistency: vì sao 404 ngay sau 202 là nguy hiểm?
+## 10. Eventual Consistency: Why 404 Right After 202 Is Dangerous
 
-Một lỗi thiết kế: POST trả `202 + Location`, nhưng GET ngay sau lại trả `404` do record job chưa được lưu, queue đã nhận mà database chưa commit hoặc read replica chưa đồng bộ.
+A design bug: POST returns `202 + Location`, yet an immediate GET returns `404` because the job record was not persisted yet, the queue received it before the DB committed, or a read replica lagged.
 
-**Thiết kế ưu tiên:** công bố `202` chỉ sau khi đã có record/operation identity **bền vững và truy xuất được** qua đường đã cam kết. Cần phối hợp transaction/queue để tránh job mồ côi.
+**Preferred design:** emit `202` only after a **durable and queryable** record/operation identity exists via the committed path. Coordinate transactions and queues to avoid orphan jobs.
 
-Nếu hệ thống **có trễ visibility** và không thể bỏ, hợp đồng phải mô tả:
+If the system **has visibility lag** that cannot be eliminated, the contract must specify:
 
-- `404` tạm chỉ áp dụng với **job vừa được tạo đã biết ID**, trong một cửa sổ nhỏ có giới hạn.
-- Client dùng backoff và deadline, không retry mọi `404` trên mọi URI.
-- Hết cửa sổ mà vẫn 404 thì dừng/báo lỗi, không polling vô hạn.
-- `410 Gone` có thể biểu thị đã hết retention nếu server biết resource từng tồn tại.
+- Temporary `404` applies only to a **newly created job with a known ID**, within a small bounded window.
+- Clients use backoff and deadlines, never retrying every `404` on arbitrary URIs.
+- Once the window expires and `404` persists, stop/error instead of polling forever.
+- `410 Gone` can indicate expired retention when the server knows the resource used to exist.
 
-Client phải phân biệt `404` do che giấu quyền với 404 tạm sau tạo job; **không tạo cơ chế retry làm lộ sự tồn tại của job user khác**.
+Clients must distinguish `404` used to hide unauthorized access from transient post-creation `404`; **never build retry behavior that probes and leaks the existence of other users' jobs**.
 
-## 11. Cache, ETag và bản status cũ
+## 11. Caching, ETags, and Stale Status Responses
 
-Job status thay đổi thường xuyên và thường là dữ liệu riêng theo user/tenant. Với dữ liệu nhạy cảm, trả `Cache-Control: no-store`, không lưu trong shared cache. Khi chính sách cho phép **cache riêng**, có thể dùng `Cache-Control: private, no-cache` kết hợp ETag để client gửi `If-None-Match` và nhận `304 Not Modified` nếu nội dung chưa đổi.
+Job status changes frequently and is usually private per user/tenant. For sensitive data, return `Cache-Control: no-store` so it is never kept in shared caches. When policy permits **private caching**, you can use `Cache-Control: private, no-cache` paired with ETags so clients send `If-None-Match` and receive `304 Not Modified` if unchanged.
 
-**304 không có body**, nên client phải giữ representation hợp lệ từ lần GET trước. Không dùng `no-store` rồi lại phụ thuộc vào body đã lưu để xử lý 304. ETag phải đổi khi phase, progress hoặc kết quả thay đổi; GET vẫn cần kiểm tra quyền. **304 không thay thế giới hạn polling:** revalidation vẫn tiêu thụ request và tài nguyên server.
+**304 has no body**, so the client must retain a valid representation from the prior GET. Do not pair `no-store` with logic that expects a stored body to handle 304. ETags must change whenever phase, progress, or result changes; GET must still verify authorization. **304 does not replace polling limits:** revalidation still consumes requests and server resources.
 
-## 12. Tách status read path khỏi worker path
+## 12. Separating the Status Read Path from the Worker Path
 
 ```mermaid
 flowchart LR
@@ -333,24 +333,24 @@ flowchart LR
   W --> D
   W --> R[(Result storage)]
   C -->|GET status| A
-  A -->|Query theo job ID và tenant| D
+  A -->|Query by job ID and tenant| D
 ```
 
-Một backend vững cần:
+A solid backend requires:
 
-1. Tạo identity và lưu trạng thái job **bền vững** trước khi ACK theo hợp đồng.
-2. Worker cập nhật `QUEUED → RUNNING → terminal`; transition được bảo vệ bởi transaction/version, tránh ghi lùi terminal.
-3. GET status chỉ đọc record nhỏ, không gọi lại nghiệp vụ nặng.
-4. Kết quả có retention và authorization riêng.
-5. Worker retry nội bộ không tạo resource job mới cho từng attempt.
-6. Trạng thái tiến độ không ghi quá dày, tránh database write pressure.
-7. Nếu queue/store tạm unavailable, POST phải trả lỗi HTTP phù hợp thay vì giả `202` đã nhận thành công.
+1. Generate identity and persist job state **durably** before ACKing per contract.
+2. Workers transition `QUEUED → RUNNING → terminal`; guard transitions with transactions/versions so terminal states cannot move backward.
+3. GET status reads only a lightweight record, never re-invoking heavy business logic.
+4. Results have their own retention and authorization.
+5. Internal worker retries do not create a new job resource per attempt.
+6. Progress updates are throttled rather than written too frequently, avoiding DB write pressure.
+7. If the queue/store is temporarily unavailable, POST must return an appropriate HTTP error instead of faking a successful `202`.
 
-Thiết kế job có thể dựa trên relational DB, queue, workflow engine hoặc công nghệ tương đương. Điều quan trọng là **đường tạo/quan sát có nghĩa rõ**, không phải công cụ cụ thể.
+Job orchestration can sit on a relational DB, queue, workflow engine, or equivalent technology. What matters is **clear creation/observation path semantics**, not a specific tool.
 
-## 13. Server Java/Spring: tạo và tra cứu job
+## 13. Java/Spring Server: Creating and Querying Jobs
 
-Ví dụ Spring MVC kết hợp DTO và status/header; các service/type ngoài controller là **trừu tượng minh họa**:
+Spring MVC example combining DTOs, statuses, and headers; services/types outside the controller are **illustrative abstractions**:
 
 ```java
 import java.net.URI;
@@ -413,13 +413,13 @@ class ReportJobController {
 }
 ```
 
-**Cần bổ sung trong ứng dụng thật:** `ReportJobService` với persistence/queue, kiểm tra auth/tenant trong `submitDurably` và `findVisible`, input validation, quota tạo job, idempotency cho POST, 404/429/503/Problem Details và schema DTO. Không xem việc có `Authentication` parameter là đã phân quyền.
+**Required in a real application:** `ReportJobService` with persistence/queueing, auth/tenant checks inside `submitDurably` and `findVisible`, input validation, job creation quotas, POST idempotency, 404/429/503/Problem Details, and DTO schemas. Having an `Authentication` parameter alone does not mean authorization is enforced.
 
-`nextPollAfterSeconds` chỉ nên xuất hiện hoặc có ý nghĩa khi job chưa terminal; `resultUrl` chỉ có khi kết quả sẵn sàng và caller có quyền. **Job `FAILED` đọc qua GET vẫn là 200**, không bọc thành HTTP 500.
+`nextPollAfterSeconds` should only appear or carry meaning while the job is non-terminal; `resultUrl` should only be populated when the result is ready and the caller is authorized. **A `FAILED` job read via GET still returns 200**, never wrapped as HTTP 500.
 
-## 14. Client Java/Spring WebClient: polling không block thread
+## 14. Java/Spring WebClient: Non-Blocking Polling
 
-Ví dụ dưới dùng **Reactor Mono** và một vòng polling tuần tự. Nó cố ý **chưa tự retry HTTP errors**: trong production cần thêm policy cho `429/503`, auth và mạng thay vì retry mọi exception.
+The example below uses **Reactor Mono** and a sequential polling loop. It intentionally **does not automatically retry HTTP errors**: production code must add explicit policies for `429/503`, auth, and network errors rather than retrying every exception.
 
 ```java
 import java.time.Duration;
@@ -442,7 +442,7 @@ public class ReportJobPoller {
     private Mono<JobView> poll(UUID id, int polls) {
         if (polls >= 30) {
             return Mono.error(new IllegalStateException(
-                    "Vượt giới hạn kiểm tra trạng thái"));
+                    "Status check limit exceeded"));
         }
 
         return client.get()
@@ -468,18 +468,18 @@ public class ReportJobPoller {
 }
 ```
 
-### Đọc đúng giới hạn của ví dụ
+### Reading the Example's Boundaries Accurately
 
-- Tối đa **30 GET cho một subscription**, tổng timeout 2 phút.
-- `Mono.delay` không chặn event loop; request sau chỉ bắt đầu khi request trước đã trả và đã đợi.
-- Hủy subscription sẽ dừng timer/client request còn hoạt động; **không tự hủy job server**.
-- Phải tránh nhiều component cùng gọi `awaitTerminal` cho một job rồi gây các vòng polling trùng nhau.
-- `retrieve()` mặc định chuyển 4xx/5xx thành exception, không tự retry; đây là hành vi có thể kiểm soát.
-- Đoạn code **chưa parse `Retry-After`, chưa xử lý 429/503, token refresh, ETag, network failures hoặc rate policy**. Những phần này cần triển khai ở lớp adapter/policy đã kiểm thử.
-- Phép clamp tối đa 15 giây **chỉ minh họa**: nếu server yêu cầu chờ ít nhất 60 giây thì không dùng clamp này để poll sớm; cần dừng hoặc lên lịch đúng hợp đồng.
-- Trong dự án client riêng, định nghĩa DTO `JobView`/`JobPhase` hoặc sinh từ hợp đồng, không phụ thuộc vào package server.
+- Maximum of **30 GETs per subscription**, overall timeout 2 minutes.
+- `Mono.delay` does not block the event loop; the next request starts only after the previous one returned and waited.
+- Cancelling the subscription stops active timers/client requests; **it does not cancel the server job**.
+- Prevent multiple components from calling `awaitTerminal` on the same job and spawning duplicate polling loops.
+- `retrieve()` turns 4xx/5xx into exceptions by default without retrying; this behavior is controllable.
+- The snippet **does not yet parse `Retry-After`, handle 429/503, refresh tokens, handle ETags, handle network failures, or enforce rate policies**. Those belong in a tested adapter/policy layer.
+- Clamping to at most 15 seconds is **illustrative only**: if the server asks to wait at least 60 seconds, do not clamp down to poll early; stop or schedule according to contract.
+- In a standalone client project, define `JobView`/`JobPhase` DTOs or generate them from the contract instead of depending on server packages.
 
-### Policy đầy đủ nên có những nhánh nào?
+### What Branches Should a Complete Policy Have?
 
 ```text
 GET status:
@@ -494,50 +494,50 @@ GET status:
   network timeout       -> retry GET only within budget/deadline
 ```
 
-Không gắn `retryWhen` cho mọi exception: 403/404/410, validation hoặc schema lỗi thường không hồi phục bằng gửi lại nguyên xi.
+Do not attach `retryWhen` to all exceptions: 403/404/410, validation failures, or schema errors rarely recover by resending the exact same request.
 
-## 15. Bảo mật: status resource cũng phải được phân quyền
+## 15. Security: The Status Resource Must Also Be Authorized
 
-`/report-jobs/j-91` có thể tiết lộ tên báo cáo, tiến độ xử lý dữ liệu khách hàng, đường dẫn file hoặc lỗi hệ thống. **Biết job ID không có nghĩa có quyền xem nó.**
+`/report-jobs/j-91` can reveal report names, customer data processing progress, file paths, or system errors. **Knowing a job ID does not grant permission to view it.**
 
-- **Authenticate/authorize từng GET** theo owner/tenant/role, không chỉ kiểm tra tại POST.
-- Job ID khó đoán giúp giảm enumeration nhưng **không thay thế phân quyền**.
-- Suy tenant từ danh tính đã kiểm chứng, không tin `tenantId` do caller tự khai.
-- Có thể dùng `404` để ẩn sự tồn tại thay vì trả 403, theo chính sách nhất quán.
-- Không đưa SQL, hostname nội bộ, stack trace, PII hoặc đường dẫn storage bí mật vào `errorCode`/`resultUrl`.
-- Đường tải kết quả phải kiểm tra quyền; nếu dùng signed URL có hạn, chỉ phát sau authorization và quản lý expiration.
-- Giới hạn cả **số job tạo được** lẫn **tần suất polling** để chống abuse.
-- Không để CDN cache chung status giữa user/tenant; lựa chọn no-store/private theo policy.
-- Khi quyền bị thu hồi giữa chừng, lần GET tiếp theo phải dùng quyền **hiện tại**.
-- CORS không thay thế authorization; token và job ID động không nên đưa vào metric labels.
+- **Authenticate/authorize every GET** by owner/tenant/role, not only on POST.
+- Unguessable job IDs reduce enumeration but **do not replace authorization**.
+- Derive tenant from verified identity, never trust a caller-supplied `tenantId`.
+- `404` may be used to hide existence instead of `403`, applied consistently per policy.
+- Do not put SQL, internal hostnames, stack traces, PII, or secret storage paths in `errorCode`/`resultUrl`.
+- Result download paths must verify authorization; if using limited signed URLs, mint them only after authorization and manage expiration.
+- Limit both **how many jobs can be created** and **polling frequency** to prevent abuse.
+- Never allow CDNs to share cached status across users/tenants; choose `no-store`/`private` per policy.
+- If permissions are revoked mid-job, the next GET must evaluate **current** permissions.
+- CORS does not replace authorization; dynamic tokens and job IDs should not be used as metric labels.
 
-### Trường hợp nhiều tab
+### Multiple Tabs Scenario
 
-Một user mở 5 tab đều theo dõi một job: mỗi tab tự poll 2 giây tạo 2,5 GET/s cho cùng một job. Frontend có thể chia sẻ subscription giữa component hoặc có chiến lược điều phối theo tab; nhưng **server vẫn phải enforce quota**, không dựa vào thiện chí của client.
+A user opens 5 tabs all tracking one job: each tab polling every 2 seconds generates 2.5 GET/s for the same job. The frontend can share subscriptions across components or coordinate across tabs; however, **the server must still enforce quotas**, never relying on client goodwill.
 
-## 16. Kiểm thử HTTP và lịch kiểm tra bằng Spring
+## 16. Testing HTTP Behavior and Polling Schedules in Spring
 
-### Ma trận test quan trọng
+### Essential Test Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| POST hợp lệ | 202, Location trỏ status resource, body QUEUED, hint phù hợp |
-| GET RUNNING | 200, progress/hint hợp lệ |
-| GET SUCCEEDED/FAILED/CANCELLED | 200 và phase terminal; client dừng |
-| Poll vượt quota | 429 và Retry-After hợp lệ |
-| Status service tạm unavailable | 503; client backoff trong deadline |
-| Token sai/hết hạn | 401; không lặp refresh vô hạn |
-| User B đọc job của A | 403 hoặc 404; không lộ status/kết quả |
-| Job hết hạn | 404/410 theo retention contract |
-| Lịch polling | Không GET trước hint, không request chồng nhau |
-| Client hủy | Dừng timer, job server không bị coi đã hủy |
-| Response thứ tự đảo | UI không lùi từ terminal về RUNNING |
-| Visibility sau 202 | Status URI truy xuất theo hợp đồng |
-| Load test | Poll RPS, p95, quota và tải DB nằm trong SLO |
+| Valid POST | 202, Location pointing to status resource, body QUEUED, proper hint |
+| GET RUNNING | 200, valid progress/hint |
+| GET SUCCEEDED/FAILED/CANCELLED | 200 and terminal phase; client stops |
+| Poll exceeding quota | 429 and valid Retry-After |
+| Status service temporarily unavailable | 503; client backs off within deadline |
+| Invalid/expired token | 401; no infinite refresh loop |
+| User B reads A's job | 403 or 404; status/result not leaked |
+| Expired job | 404/410 per retention contract |
+| Polling schedule | No GET before hint, no overlapping requests |
+| Client cancels | Timer stops, server job not assumed cancelled |
+| Out-of-order responses | UI never regresses from terminal back to RUNNING |
+| Visibility after 202 | Status URI queryable per contract |
+| Load test | Poll RPS, p95, quotas, and DB load within SLO |
 
-### MockMvc minh họa
+### Illustrative MockMvc Assertions
 
-Giả sử có `mockMvc`, service mock/fixture phù hợp và Spring Security test dependency:
+Assuming `mockMvc`, appropriate service mocks/fixtures, and Spring Security test dependencies:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -559,64 +559,63 @@ mockMvc.perform(get("/report-jobs/{id}", id)
     .andExpect(jsonPath("$.phase").value("RUNNING"));
 ```
 
-Đây là phần assertion, **không phải test class chạy độc lập**. Nếu ứng dụng dùng CSRF protection cho POST theo session, cần setup CSRF token; đồng thời xác minh Location chứa đúng ID vừa tạo, không chỉ tồn tại.
+These are assertion fragments, **not a standalone runnable test class**. If the application enables CSRF protection for session-based POSTs, set up a CSRF token; also verify Location contains the newly created ID rather than merely existing.
 
-### Client và integration test
+### Client and Integration Tests
 
-1. Stub trả RUNNING ba lần rồi SUCCEEDED: client dừng chính xác, không GET thừa.
-2. Stub gợi ý 5 giây: dùng **virtual time/test scheduler** để xác nhận không poll trước mốc, tránh sleep thật gây flaky test.
-3. Stub trả `429 Retry-After: 20` khi deadline còn 4 giây: client dừng, không gửi lại ở mốc 2 giây.
-4. Stub trả 503 liên tục: dừng khi hết budget, không tạo retry storm.
-5. Kiểm tra job FAILED: dừng, không tự POST một job khác.
-6. Hai tài khoản A/B gọi cùng URL: không lộ dữ liệu qua API hoặc proxy.
-7. Load test từ 1.000–10.000 client ảo: đo RPS trung bình/peak, p95, DB QPS, 429 và worker throughput.
+1. Stub returns RUNNING three times then SUCCEEDED: client stops cleanly with no extra GETs.
+2. Stub hints 5 seconds: use **virtual time / test scheduler** to verify no polling before the mark, avoiding real sleeps that cause flaky tests.
+3. Stub returns `429 Retry-After: 20` with 4 seconds left on deadline: client stops rather than retrying at 2 seconds.
+4. Stub returns 503 repeatedly: stops when budget is exhausted, avoiding a retry storm.
+5. Check FAILED job: stops, does not automatically POST another job.
+6. Two accounts A/B call the same URL: no data leaks via API or proxy.
+7. Load test from 1,000–10,000 virtual clients: measure avg/peak RPS, p95, DB QPS, 429s, and worker throughput.
 
-MockMvc **không kiểm chứng** rate limiter phân tán, CDN, status visibility qua replica hoặc mạng thực. Dùng môi trường tích hợp có đường request tương tự production cho những yêu cầu đó.
+MockMvc **does not verify** distributed rate limiters, CDNs, replica visibility lag, or real networking. Use an integration environment matching production request paths for those requirements.
 
-## 17. Quan sát hệ thống và lựa chọn thay thế polling
+## 17. Observability and Alternatives to Polling
 
-Đo **status GET RPS, p95 latency, số polls/job, 429/503 và deadline exceeded** riêng với **queue depth, queue wait, execution time, tỷ lệ SUCCEEDED/FAILED** của worker. Theo dõi cross-tenant denials và các request vượt quota. Không đưa job ID, user ID, token hoặc raw URL vào metric labels có cardinality cao; chỉ dùng log/trace bảo vệ khi cần điều tra từng job.
+Measure **status GET RPS, p95 latency, polls/job, 429/503s, and deadline exceeded** separately from worker **queue depth, queue wait, execution time, and SUCCEEDED/FAILED rates**. Track cross-tenant denials and quota-exceeded requests. Do not put job IDs, user IDs, tokens, or raw URLs in high-cardinality metric labels; use protected logs/traces only when investigating specific jobs.
 
-Nếu cần cập nhật gần tức thời ở quy mô lớn hoặc client không giữ màn hình mở, cân nhắc **SSE** (push một chiều), **WebSocket** (hai chiều), **webhook** (callback giữa hệ thống) hoặc **long polling** (giữ GET có timeout). Mỗi lựa chọn tăng yêu cầu về kết nối, reconnect hoặc bảo vệ callback. Dù dùng push, `GET /report-jobs/{id}` vẫn hữu ích để phục hồi trạng thái sau mất kết nối.
+When near-real-time updates are needed at scale or clients do not keep screens open, consider **SSE** (one-way push), **WebSocket** (two-way), **webhooks** (system-to-system callback), or **long polling** (held GET with timeout). Each option adds requirements for connections, reconnection, or callback protection. Even when using push, `GET /report-jobs/{id}` remains valuable to recover state after a disconnect.
 
-## 18. Case study: 20.000 người dùng cùng chờ xuất báo cáo
+## 18. Case Study: 20,000 Users Waiting on Report Exports
 
-Hệ thống có 20.000 job được theo dõi. Poll **một giây/lần** tạo khoảng **20.000 GET/s** chưa tính retry, có thể tranh connection pool với worker.
+A system has 20,000 monitored jobs. Polling **once per second** generates roughly **20,000 GET/s** before retries, risking connection-pool contention with workers.
 
-**Phương án cải tiến:**
+**Improvement plan:**
 
-1. POST trả `202` + Location sau khi lưu job bền vững; GET chỉ đọc DTO theo ID + tenant.
-2. `QUEUED` gợi ý 10 giây, `RUNNING` 5 giây; client thêm jitter và không gửi GET chồng nhau.
-3. Server giới hạn per-job/tenant; trả `429`/Retry-After nếu vượt, client có deadline và dừng ở terminal.
-4. Giám sát riêng poll RPS, queue time và job completion; rời trang chỉ dừng polling.
+1. POST returns `202` + Location after durably persisting the job; GET reads only a DTO by ID + tenant.
+2. `QUEUED` hints 10 seconds, `RUNNING` 5 seconds; clients add jitter and never overlap GETs.
+3. Server limits per-job/tenant polling; returns `429`/Retry-After when exceeded, clients enforce deadlines and stop at terminal states.
+4. Monitor poll RPS, queue time, and job completion separately; leaving the page only stops polling.
 
-Với interval trung bình 10 giây, số GET trung bình giảm từ **20.000 xuống xấp xỉ 2.000 RPS** trong mô hình đơn giản. Đỉnh tải vẫn cần load test với jitter, lỗi 429/503 và nhiều tenant.
+With an average 10-second interval, average GET rate drops from **20,000 down to roughly 2,000 RPS** in the simple model. Peak traffic still requires load testing with jitter, 429/503 responses, and multiple tenants.
 
-### Bài tập
+### Exercise
 
-Thiết kế status GET cho job 15 phút với 5.000 client: định nghĩa phase, hint, quota, RPS dự kiến, terminal, 429, 404 sau 202, quyền tải kết quả và ít nhất năm integration tests về lịch poll.
+Design the status GET contract for a 15-minute job with 5,000 clients: define phases, hints, quotas, expected RPS, terminal states, 429, 404 after 202, result download permissions, and at least five integration tests covering the polling schedule.
 
-## 19. Checklist phát hành
+## 19. Release Checklist
 
-- [ ] POST trả `202` khi chỉ chấp nhận xử lý; `Location` trỏ job có thể theo dõi.
-- [ ] Trạng thái job bền vững; GET không enqueue hoặc chạy lại nghiệp vụ.
-- [ ] GET thường trả `200` cho cả RUNNING và FAILED, client phân nhánh bằng `phase`.
-- [ ] Terminal states rõ; client dừng polling đúng lúc.
-- [ ] Hint, khoảng chờ tối thiểu, fallback, jitter và deadline được công bố.
-- [ ] `Retry-After` trên 202 (nếu dùng) được giải thích là quy ước API.
-- [ ] 429/503 được xử lý có backoff và budget, không spam.
-- [ ] Không có các GET status chồng chéo ngoài ý muốn.
-- [ ] Server giới hạn rate theo job/principal/tenant và tải toàn hệ thống.
-- [ ] Endpoint status đủ nhẹ, có index, không tính lại báo cáo.
-- [ ] 404 sau 202 và retention/410 có hợp đồng rõ; không retry vô hạn.
-- [ ] GET job và URL kết quả đều áp quyền hiện hành, tránh leak xuyên tenant.
-- [ ] Cache policy bảo vệ dữ liệu riêng; 304 chỉ dùng khi có representation hợp lệ.
-- [ ] Test HTTP 202/200/429/503, terminal, quyền A/B, virtual time và tải đồng thời.
-- [ ] Có metric riêng cho polling và worker; có giải pháp chuyển SSE/webhook nếu workload cần.
+- [ ] POST returns `202` when only accepting work; `Location` points to a trackable job.
+- [ ] Job state is durable; GET never enqueues or re-runs business logic.
+- [ ] GET typically returns `200` for both RUNNING and FAILED, with clients branching on `phase`.
+- [ ] Terminal states are explicit; clients stop polling promptly.
+- [ ] Hints, minimum wait intervals, fallback, jitter, and deadlines are published.
+- [ ] `Retry-After` on 202 (if used) is documented as an API convention.
+- [ ] 429/503 responses are handled with backoff and budgets, never spamming.
+- [ ] No unintended overlapping status GETs.
+- [ ] Server enforces rate limits per job/principal/tenant and system-wide load.
+- [ ] Status endpoint is lightweight, indexed, and never recomputes reports.
+- [ ] 404 after 202 and retention/410 have clear contracts; no infinite retries.
+- [ ] Both GET job and result URLs enforce current authorization, preventing cross-tenant leaks.
+- [ ] Cache policies protect private data; 304 is used only with valid representations.
+- [ ] Tests cover HTTP 202/200/429/503, terminal states, A/B authorization, virtual time, and concurrent load.
+- [ ] Separate metrics exist for polling and workers; transition paths to SSE/webhooks exist if workloads demand it.
 
-## 20. Ghi nhớ cốt lõi
+## 20. Core Takeaways
 
-**Polling là hợp đồng nhịp giao tiếp**, không phải vòng GET vô hạn. Mẫu REST phổ biến: **`POST → 202 + Location`**, sau đó **`GET status → 200 + phase`** cho tới khi job terminal. Khoảng chờ hợp lý, jitter, deadline và server-side rate limiting quyết định hệ thống có chịu được hàng nghìn client đang chờ hay không.
+**Polling is a communication-cadence contract**, not an infinite GET loop. The common REST pattern is: **`POST → 202 + Location`**, followed by **`GET status → 200 + phase`** until the job reaches a terminal state. Sensible intervals, jitter, deadlines, and server-side rate limiting determine whether the system survives thousands of waiting clients.
 
-Trong Java/Spring, hãy lưu trạng thái job bền vững, giữ GET nhẹ và kiểm tra phân quyền ở mỗi lần đọc. Test không chỉ status code mà cả **thời điểm client gửi GET, số request, việc dừng khi terminal và phản ứng với 429/503**. Khi cần cập nhật gần thời gian thực ở quy mô lớn, có thể chọn SSE, WebSocket, webhook hoặc long polling — nhưng vẫn cần nguồn trạng thái job đáng tin để khôi phục sau mất kết nối.
-
+In Java/Spring, persist job state durably, keep GET lightweight, and verify authorization on every read. Test not only status codes, but **when clients send GETs, request counts, stopping on terminal states, and reactions to 429/503**. When near-real-time updates at scale are needed, choose SSE, WebSockets, webhooks, or long polling—while keeping a reliable job status source to recover after disconnects.

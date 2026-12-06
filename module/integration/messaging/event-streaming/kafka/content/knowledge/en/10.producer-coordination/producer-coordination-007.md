@@ -1,117 +1,117 @@
-# `request.timeout.ms` và `delivery.timeout.ms`
+# `request.timeout.ms` and `delivery.timeout.ms`
 
-## Mục tiêu
+## Objectives
 
-Kafka producer có nhiều lớp timeout vì một record có thể phải chờ metadata, chờ batch, gửi request tới broker, chờ acknowledgement và retry khi gặp lỗi tạm thời. Hai cấu hình thường bị nhầm là `request.timeout.ms` và `delivery.timeout.ms`.
+A Kafka producer has multiple timeout layers because a record may have to wait for metadata, wait for batching, send a request to the broker, wait for acknowledgement, and retry on transient errors. Two settings that are frequently confused are `request.timeout.ms` and `delivery.timeout.ms`.
 
-`request.timeout.ms` giới hạn thời gian client chờ phản hồi cho một request tới broker. `delivery.timeout.ms` giới hạn tổng thời gian producer được phép hoàn tất hoặc báo lỗi cho một record sau khi `send()` trả về. Hiểu đúng phạm vi của từng timeout giúp tránh retry quá sớm, tránh chờ quá lâu và phân biệt lỗi mạng với việc record đã hết hạn gửi.
+`request.timeout.ms` bounds how long the client waits for a response to a single request to the broker. `delivery.timeout.ms` bounds the total time the producer is allowed to complete or fail a record after `send()` returns. Understanding the exact scope of each timeout prevents premature retries, avoids overly long waits, and separates network errors from expired record delivery deadlines.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt timeout của một request với deadline giao một record.
-- Giải thích quan hệ giữa `request.timeout.ms`, `delivery.timeout.ms` và `linger.ms`.
-- Phân biệt hai cấu hình trên với `max.block.ms`, `Future.get(timeout)` và timeout của transaction.
-- Hiểu cách retry bị giới hạn bởi delivery deadline.
-- Nhận biết kết quả không xác định khi broker đã append record nhưng acknowledgement bị mất.
-- Cấu hình timeout trong Java Kafka Producer và Spring Kafka.
-- Chẩn đoán lỗi timeout bằng log, callback, producer metrics và thực nghiệm.
+- Distinguish a single-request timeout from a record delivery deadline.
+- Explain the relationship among `request.timeout.ms`, `delivery.timeout.ms`, and `linger.ms`.
+- Distinguish these two settings from `max.block.ms`, `Future.get(timeout)`, and transaction timeouts.
+- Understand how retries are bounded by the delivery deadline.
+- Recognize ambiguous outcomes when the broker appended a record but the acknowledgement was lost.
+- Configure timeouts in Java Kafka Producer and Spring Kafka.
+- Diagnose timeout errors using logs, callbacks, producer metrics, and experiments.
 
-## 1. Một record đi qua nhiều khoảng chờ
+## 1. A record passes through multiple waiting intervals
 
-Khi ứng dụng gọi `producer.send(record)`, record chưa nhất thiết được gửi ngay lập tức. Producer có thể cần metadata để tìm partition leader, đợi thêm record để gom batch, sau đó gửi Produce request và chờ broker phản hồi. Nếu gặp lỗi tạm thời, producer có thể thử lại request trong giới hạn deadline.
+When the application calls `producer.send(record)`, the record is not necessarily sent immediately. The producer may need metadata to locate the partition leader, wait for more records to form a batch, then send a Produce request and wait for the broker's response. If a transient error occurs, the producer can retry the request within the deadline.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng gọi send(record)] --> B[Chờ metadata / cấp phát buffer]
-    B --> C[Record được enqueue]
-    C --> D[Chờ batch: linger.ms]
-    D --> E[Gửi request tới broker]
-    E --> F{Có response trước request timeout?}
-    F -->|Có, thành công| G[Hoàn tất record thành công]
-    F -->|Có, lỗi| H{Lỗi có thể retry?}
-    F -->|Không| H
-    H -->|Có| I{Còn delivery time?}
-    I -->|Còn| E
-    I -->|Hết| J[Hoàn tất record với lỗi timeout]
-    H -->|Không| K[Hoàn tất record với lỗi cuối cùng]
+    A[Application calls send(record)] --> B[Wait for metadata / allocate buffer]
+    B --> C[Record is enqueued]
+    C --> D[Wait for batch: linger.ms]
+    D --> E[Send request to broker]
+    E --> F{Response before request timeout?}
+    F -->|Yes, success| G[Complete record successfully]
+    F -->|Yes, error| H{Error retriable?}
+    F -->|No| H
+    H -->|Yes| I{Delivery time left?}
+    I -->|Yes| E
+    I -->|No| J[Complete record with timeout error]
+    H -->|No| K[Complete record with final error]
 ```
 
-Hai timeout này bảo vệ hai phạm vi khác nhau:
+These two timeouts protect two different scopes:
 
-- `request.timeout.ms`: một request đã gửi tới broker có bao lâu để nhận response.
-- `delivery.timeout.ms`: một record đã được `send()` chấp nhận có bao lâu để producer báo thành công hoặc thất bại.
+- `request.timeout.ms`: how long a request already sent to a broker has to receive a response.
+- `delivery.timeout.ms`: how long a record accepted by `send()` has for the producer to report success or failure.
 
-Một record có thể trải qua nhiều request/retry trong một delivery deadline. Vì vậy `delivery.timeout.ms` thường lớn hơn `request.timeout.ms`.
+A record can go through multiple requests/retries within one delivery deadline. Therefore `delivery.timeout.ms` is normally larger than `request.timeout.ms`.
 
-## 2. `request.timeout.ms`: thời gian chờ một request
+## 2. `request.timeout.ms`: wait time for one request
 
-`request.timeout.ms` là thời gian tối đa Kafka client chờ response cho một request tới broker. Nếu response không tới trước timeout, client sẽ retry khi request có thể retry và còn thời gian cho phép; nếu không thể retry hoặc đã hết điều kiện retry, request sẽ thất bại.
+`request.timeout.ms` is the maximum time the Kafka client waits for a response to a single request to the broker. If no response arrives before the timeout, the client retries if the request is retriable and time permits; if not retriable or retry conditions are exhausted, the request fails.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```properties
 request.timeout.ms=30000
 ```
 
-Với giá trị 30.000 ms, producer chờ tối đa khoảng 30 giây cho response của request đó. Đây không phải thời gian tối đa từ lúc gọi `send()` đến lúc record hoàn tất, vì record còn có thể chờ batch trước khi gửi và có thể cần nhiều lần request.
+With a value of 30,000 ms, the producer waits up to roughly 30 seconds for that request's response. This is not the maximum time from calling `send()` to record completion, because the record may also wait in a batch before sending and may require multiple request attempts.
 
-### 2.1. Điều gì có thể khiến request không nhận response?
+### 2.1. What can prevent a request from receiving a response?
 
-- Broker xử lý chậm do CPU, disk I/O, request queue hoặc replication bị chậm.
-- Network bị nghẽn, mất packet hoặc kết nối bị gián đoạn.
-- Broker restart, leader thay đổi hoặc partition tạm thời không có leader.
-- Broker đã xử lý request nhưng response bị mất trên đường về client.
-- Producer kết nối tới broker không còn khả dụng hoặc đang chuyển đổi leader.
+- Slow broker processing due to CPU, disk I/O, request queues, or slow replication.
+- Network congestion, packet loss, or connection disruption.
+- Broker restart, leader change, or partition temporarily having no leader.
+- The broker processed the request, but the response was lost on its way back to the client.
+- The producer connected to a broker that became unavailable or is transitioning leadership.
 
-Khi timeout, producer không thể luôn biết broker chưa xử lý request. Có trường hợp broker đã append record nhưng acknowledgement không tới client. Vì vậy timeout của request không đồng nghĩa chắc chắn record chưa được ghi.
+Upon timeout, the producer cannot always know that the broker did not process the request. In some cases the broker already appended the record, but the acknowledgement never reached the client. Therefore, a request timeout does not guarantee the record was not written.
 
-### 2.2. Quan hệ với `replica.lag.time.max.ms`
+### 2.2. Relationship with `replica.lag.time.max.ms`
 
-Tài liệu Kafka khuyến nghị `request.timeout.ms` lớn hơn `replica.lag.time.max.ms` của broker để giảm khả năng producer retry không cần thiết khi replication đang chậm. Nếu request timeout quá ngắn so với thời gian broker cần để xử lý và xác nhận request, client có thể retry trong khi request cũ đã được xử lý.
+Kafka documentation recommends setting `request.timeout.ms` larger than the broker's `replica.lag.time.max.ms` to reduce unnecessary producer retries when replication is slow. If the request timeout is too short relative to the time the broker needs to process and acknowledge the request, the client may retry while the earlier request was already handled.
 
-Hãy kiểm tra cấu hình broker và điều kiện network thực tế trước khi giảm request timeout. Không dùng giá trị cực nhỏ chỉ để làm lỗi xuất hiện nhanh trong production.
+Verify broker configuration and real network conditions before lowering request timeout. Do not use an extremely small value in production just to surface errors faster.
 
-## 3. `delivery.timeout.ms`: deadline của một record
+## 3. `delivery.timeout.ms`: deadline for a record
 
-`delivery.timeout.ms` là giới hạn trên của thời gian producer báo thành công hoặc thất bại sau khi lời gọi `send()` trả về. Deadline này bao gồm:
+`delivery.timeout.ms` is the upper bound on how long the producer takes to report success or failure after the `send()` call returns. This deadline includes:
 
-- Thời gian record chờ trong accumulator/batch trước khi gửi.
-- Thời gian chờ broker acknowledgement nếu cấu hình `acks` yêu cầu.
-- Thời gian dành cho các lần retry khi gặp lỗi có thể retry.
+- Time the record waits in the accumulator/batch before being sent.
+- Time waiting for broker acknowledgement if required by `acks`.
+- Time spent on retries when encountering retriable errors.
 
-Producer có thể báo lỗi sớm hơn deadline nếu gặp lỗi không thể retry, hết số lần retry được cấu hình hoặc batch chứa record đã chạm deadline hết hạn sớm hơn.
+The producer may report an error earlier than the deadline if it hits a non-retriable error, exhausts configured retries, or the batch containing the record hits an earlier expiration deadline.
 
-Ví dụ:
+Example:
 
 ```properties
 delivery.timeout.ms=120000
 ```
 
-Producer có tối đa khoảng 120 giây kể từ khi `send()` trả về để hoàn tất record. Nếu record đã chờ 5 ms để gom batch, phần thời gian còn lại cho các request và retry sẽ ít hơn 120 giây. Nếu broker trả lỗi không thể retry ở giây thứ hai, producer không cần chờ đủ 120 giây mới báo lỗi.
+The producer has up to about 120 seconds from when `send()` returns to complete the record. If the record already waited 5 ms for batching, the remaining time for requests and retries is slightly less than 120 seconds. If the broker returns a non-retriable error at second two, the producer does not wait the full 120 seconds to report the error.
 
-### 3.1. Vì sao delivery timeout không phải timeout của một lần request?
+### 3.1. Why is delivery timeout not a single-request timeout?
 
-Giả sử `request.timeout.ms=10.000` và `delivery.timeout.ms=45.000`. Một request có thể chờ response tối đa khoảng 10 giây. Nếu request thất bại theo cách có thể retry, producer có thể gửi lại request trong phần thời gian delivery còn lại. Producer báo kết quả cuối cùng khi:
+Suppose `request.timeout.ms=10.000` and `delivery.timeout.ms=45.000`. One request can wait up to roughly 10 seconds for a response. If the request fails in a retriable way, the producer can resend the request within the remaining delivery time. The producer reports the final result when:
 
-- Có acknowledgement thành công.
-- Gặp lỗi không thể retry.
-- Retry bị giới hạn và không còn lần thử.
-- Deadline giao record hết hạn.
+- A successful acknowledgement arrives.
+- A non-retriable error occurs.
+- Retries are bounded and no attempts remain.
+- The record delivery deadline expires.
 
-Vì thế, một record có thể tồn tại qua nhiều request timeout trước khi delivery timeout kết thúc. Các lần retry thực tế còn phụ thuộc backoff, kết nối, leader metadata, trạng thái batch và loại lỗi.
+Thus, a record can span multiple request timeouts before the delivery timeout ends. Actual retry attempts also depend on backoff, connectivity, leader metadata, batch state, and error type.
 
-## 4. Quan hệ giữa ba cấu hình timeout chính
+## 4. Relationship among the three main timeout settings
 
-Kafka yêu cầu:
+Kafka requires:
 
 \[
 \texttt{delivery.timeout.ms} \geq
 \texttt{request.timeout.ms} + \texttt{linger.ms}
 \]
 
-Delivery timeout nên đủ lớn để bao gồm ít nhất một khoảng chờ batch và một request timeout. Nếu đặt nhỏ hơn tổng này, producer có thể không có đủ thời gian cho một lần gửi bình thường; cấu hình có thể bị từ chối khi khởi tạo hoặc không đạt mục tiêu vận hành.
+Delivery timeout should be large enough to include at least one batch wait window and one request timeout. If set smaller than this sum, the producer may not have enough time for a single normal send; the configuration may be rejected at startup or fail operational goals.
 
-Ví dụ hợp lệ về quan hệ số học:
+Valid arithmetic relationship example:
 
 ```properties
 linger.ms=5
@@ -119,93 +119,93 @@ request.timeout.ms=30000
 delivery.timeout.ms=120000
 ```
 
-Với cấu hình này, delivery deadline lớn hơn `30.000 + 5` ms. Phần thời gian còn lại tạo dư địa cho retry và các khoảng chờ khác trong vòng đời gửi.
+With this configuration, the delivery deadline is greater than `30,000 + 5` ms. The remaining time leaves headroom for retries and other waits in the send lifecycle.
 
-| Cấu hình | Phạm vi | Bắt đầu tính từ đâu? | Tác động khi hết hạn |
+| Configuration | Scope | When counting starts | Effect upon expiration |
 |---|---|---|---|
-| `linger.ms` | Thời gian chờ thêm để gom batch | Khi batch chưa đủ điều kiện gửi | Batch được gửi khi đủ kích thước hoặc hết thời gian chờ |
-| `request.timeout.ms` | Một request tới broker | Khi request đang chờ response | Request có thể retry hoặc thất bại |
-| `delivery.timeout.ms` | Một record trong producer | Sau khi `send()` trả về | Producer hoàn tất future/callback với lỗi nếu record chưa được xác nhận thành công |
+| `linger.ms` | Extra wait time to accumulate a batch | When the batch does not yet meet send conditions | Batch is sent once full or wait time expires |
+| `request.timeout.ms` | One request to a broker | While the request is awaiting a response | Request may be retried or fail |
+| `delivery.timeout.ms` | One record in the producer | After `send()` returns | Producer completes future/callback with an error if the record is not yet acknowledged |
 
-Lưu ý: `linger.ms` là khoảng chờ batching tối đa được cấu hình, không phải một khoản luôn cộng chính xác vào latency. Batch có thể được gửi sớm khi đầy hoặc khi điều kiện gửi khác được thỏa mãn.
+Note: `linger.ms` is the configured maximum batching wait, not a fixed amount always added to latency. A batch can be sent early when full or when another send condition is met.
 
-## 5. Phân biệt với `max.block.ms` và timeout ở phía ứng dụng
+## 5. Distinguishing from `max.block.ms` and application-side timeouts
 
-Producer có các timeout khác nhau cho từng lớp. Không tăng một timeout để giải quyết lỗi thuộc lớp khác.
+The producer has distinct timeouts for each layer. Do not increase one timeout to fix errors belonging to another layer.
 
-| Timeout | Phạm vi | Ý nghĩa |
+| Timeout | Scope | Meaning |
 |---|---|---|
-| `max.block.ms` | Lời gọi API producer | Giới hạn thời gian `send()` có thể block khi chờ metadata hoặc cấp phát buffer; không phải thời gian chờ broker acknowledgement. Thời gian chạy serializer/partitioner do ứng dụng cung cấp không được tính vào giới hạn này |
-| `request.timeout.ms` | Một request broker | Giới hạn thời gian client chờ response của request |
-| `delivery.timeout.ms` | Một record | Giới hạn thời gian producer báo kết quả sau khi `send()` trả về |
-| `Future.get(timeout)` | Luồng ứng dụng | Giới hạn thời gian thread gọi `get()` chờ future; không tự hủy record đang gửi |
-| HTTP/request timeout | Caller hoặc API gateway | Giới hạn thời gian người gọi chờ response từ ứng dụng; không tự hủy Kafka produce request |
-| `transaction.timeout.ms` | Một Kafka transaction | Giới hạn thời gian transaction được phép mở trước khi coordinator có thể chủ động abort theo cấu hình |
+| `max.block.ms` | Producer API call | Limits how long `send()` can block waiting for metadata or buffer allocation; not broker acknowledgement wait time. Execution time of application-supplied serializers/partitioners is not counted in this limit |
+| `request.timeout.ms` | One broker request | Limits how long the client waits for that request's response |
+| `delivery.timeout.ms` | One record | Limits how long the producer takes to report a result after `send()` returns |
+| `Future.get(timeout)` | Application thread | Limits how long the thread calling `get()` waits on the future; does not cancel the in-flight record |
+| HTTP/request timeout | Caller or API gateway | Limits how long the caller waits for the application's response; does not cancel the Kafka produce request |
+| `transaction.timeout.ms` | One Kafka transaction | Limits how long a transaction may remain open before the coordinator can proactively abort it per configuration |
 
-Ví dụ:
+Example:
 
 ```java
 Future<RecordMetadata> future = producer.send(record);
 RecordMetadata metadata = future.get(5, TimeUnit.SECONDS);
 ```
 
-Nếu `get(5, SECONDS)` ném `TimeoutException`, chỉ có nghĩa thread ứng dụng đã chờ 5 giây mà chưa nhận kết quả. Future/request Kafka có thể vẫn đang tiếp tục và sau đó hoàn tất. Không được coi thao tác này là lệnh hủy record hoặc kết luận chắc chắn broker chưa append record.
+If `get(5, SECONDS)` throws `TimeoutException`, it only means the application thread waited 5 seconds without receiving the result. The Kafka Future/request may still be in progress and complete later. Do not treat this as cancelling the record or concluding with certainty that the broker did not append the record.
 
-Tương tự, `max.block.ms` chủ yếu tác động trước khi `send()` trả về. `delivery.timeout.ms` bắt đầu tính sau khi `send()` trả về. Vì vậy thời gian toàn bộ lời gọi từ góc nhìn ứng dụng có thể gồm thời gian block trong `send()` cộng với thời gian giao record.
+Similarly, `max.block.ms` mainly applies before `send()` returns. `delivery.timeout.ms` starts counting after `send()` returns. Thus total call duration from the application's perspective can include blocking time inside `send()` plus record delivery time.
 
-## 6. Retry và kết quả không xác định
+## 6. Retries and ambiguous outcomes
 
-Producer tự retry một số lỗi tạm thời. Số lần retry không phải cách tốt nhất để đặt tổng thời gian chờ; `delivery.timeout.ms` là deadline tổng thể phù hợp hơn. Kafka hiện đại mặc định `retries` ở giá trị rất lớn, còn delivery deadline giới hạn thời gian producer cố gắng giao record.
+The producer automatically retries certain transient errors. Retry count is not the best way to cap total wait time; `delivery.timeout.ms` is the more appropriate overall deadline. Modern Kafka defaults `retries` to a very large value, while the delivery deadline bounds how long the producer attempts to deliver the record.
 
-### 6.1. Request timeout và retry
+### 6.1. Request timeouts and retries
 
-Khi request không nhận response đúng hạn, client có thể retry nếu lỗi thuộc nhóm có thể retry và record còn thời gian giao. Nếu response thực ra đã bị mất sau khi broker append record, lần retry tạo ra nguy cơ duplicate khi producer không có cơ chế idempotence phù hợp.
+When a request does not receive a response on time, the client can retry if the error is retriable and delivery time remains. If the response was actually lost after the broker appended the record, retrying risks creating duplicates unless the producer has proper idempotence.
 
 ### 6.2. Idempotent producer
 
-Với `enable.idempotence=true`, Kafka dùng producer ID, epoch và sequence number để nhận diện retry của cùng một producer session, giúp tránh duplicate do retry ở protocol. Đây là cơ chế quan trọng khi producer gặp timeout hoặc lỗi mạng.
+With `enable.idempotence=true`, Kafka uses producer ID, epoch, and sequence numbers to recognize retries within the same producer session, preventing duplicates caused by protocol retries. This is critical when producers encounter timeouts or network errors.
 
-Idempotence không đồng nghĩa mọi lần ứng dụng gọi `send()` với cùng payload đều được xem là một record. Nếu ứng dụng nhận HTTP retry rồi gọi `send()` lần nữa như một thao tác mới, đó là lần gửi mới. Đối với event nghiệp vụ quan trọng, hãy duy trì `eventId` ổn định và thiết kế consumer idempotent.
+Idempotence does not mean every call the application makes to `send()` with the same payload is treated as one record. If the application receives an HTTP retry and calls `send()` again as a new operation, that is a new send. For critical business events, maintain a stable `eventId` and design idempotent consumers.
 
-### 6.3. Delivery timeout hết hạn
+### 6.3. Delivery timeout expiration
 
-Khi deadline hết hạn, producer báo lỗi cho future/callback. Tuy nhiên, trong tình huống response bị mất hoặc timeout xảy ra sau khi broker append record, ứng dụng có thể không biết chắc record đã được ghi hay chưa. Không nên lập tức tạo event mới với ID khác để gửi lại.
+When the deadline expires, the producer reports an error to the future/callback. However, in cases where the response was lost or timeout occurred after the broker appended the record, the application may not know for sure whether the record was written. Do not immediately create a new event with a different ID and resend it.
 
-Quy trình xử lý phù hợp:
+Proper handling steps:
 
-1. Ghi log `eventId`, topic, key, `client.id`, loại exception và thời điểm gửi.
-2. Phân biệt lỗi tạm thời, lỗi cấu hình và lỗi không thể retry.
-3. Nếu retry ở tầng nghiệp vụ, giữ nguyên event ID hoặc idempotency key.
-4. Dùng consumer deduplication/unique constraint để ngăn tác động nghiệp vụ lặp.
-5. Theo dõi kết quả gửi và đối soát khi hệ thống không thể xác định record đã được append hay chưa.
+1. Log `eventId`, topic, key, `client.id`, exception type, and send timestamp.
+2. Distinguish transient errors, configuration errors, and non-retriable errors.
+3. If retrying at the business layer, keep the same event ID or idempotency key.
+4. Use consumer deduplication/unique constraints to prevent duplicate business effects.
+5. Track send results and reconcile when the system cannot determine whether the record was appended.
 
-## 7. Chọn timeout theo mục tiêu vận hành
+## 7. Choosing timeouts by operational goals
 
-Timeout cần dựa trên latency thực tế của cluster, yêu cầu API và chính sách retry. Không nên đặt tất cả timeout bằng nhau.
+Timeouts should be based on actual cluster latency, API requirements, and retry policy. Do not set all timeouts equal.
 
-### 7.1. Ứng dụng ưu tiên latency thấp
+### 7.1. Applications prioritizing low latency
 
-Một API đồng bộ có thể chỉ chờ vài trăm mili giây hoặc vài giây. Tuy nhiên, deadline của Kafka không nhất thiết phải bằng HTTP timeout. Ứng dụng có thể trả trạng thái `accepted` sau khi lưu outbox, rồi publish bất đồng bộ ở background. Nếu ứng dụng cần đợi Kafka acknowledgement trước khi trả HTTP response, phải thiết kế ngân sách thời gian sao cho caller timeout không xảy ra trước mọi lần thử có ích.
+A synchronous API might only wait a few hundred milliseconds or a few seconds. However, the Kafka deadline does not have to equal the HTTP timeout. The application can return an `accepted` status after writing to an outbox, then publish asynchronously in the background. If the application must wait for Kafka acknowledgement before returning an HTTP response, design the time budget so the caller timeout does not fire before useful retry attempts complete.
 
-### 7.2. Luồng ingestion ưu tiên khả năng phục hồi
+### 7.2. Ingestion pipelines prioritizing resilience
 
-Với ingestion chạy nền, có thể cho delivery deadline dài hơn để producer có cơ hội retry qua một đợt broker restart hoặc leader election. Hãy cân nhắc kích thước queue, lượng dữ liệu chờ, memory pressure và SLA của pipeline. Deadline quá dài có thể khiến ứng dụng giữ nhiều record pending lâu và làm chậm phát hiện lỗi.
+For background ingestion, a longer delivery deadline can let the producer retry across a broker restart or leader election. Weigh queue sizes, pending data volume, memory pressure, and pipeline SLAs. An overly long deadline can leave many records pending for a long time and delay failure detection.
 
-### 7.3. Producer ghi dữ liệu quan trọng
+### 7.3. Producers writing critical data
 
-Kết hợp timeout hợp lý với:
+Combine appropriate timeouts with:
 
-- `acks=all` và `min.insync.replicas` phù hợp với yêu cầu durability.
-- `enable.idempotence=true` để xử lý retry protocol.
-- Event ID ổn định và consumer idempotency.
-- Monitoring cho request latency, retry, record error và buffer exhaustion.
-- Outbox/transactional design khi phải phối hợp database với Kafka.
+- `acks=all` and `min.insync.replicas` aligned with durability requirements.
+- `enable.idempotence=true` to handle protocol retries.
+- Stable event IDs and consumer idempotency.
+- Monitoring for request latency, retries, record errors, and buffer exhaustion.
+- Outbox/transactional design when coordinating a database with Kafka.
 
-Timeout dài hơn không tự làm dữ liệu bền hơn. Nó chỉ cho producer thêm thời gian thử gửi và chờ acknowledgement.
+Longer timeouts do not by themselves make data more durable. They only give the producer more time to attempt sending and wait for acknowledgement.
 
-## 8. Ví dụ cấu hình Java Kafka Producer
+## 8. Java Kafka Producer configuration example
 
-Ví dụ sau dùng `Properties` để cấu hình producer:
+The following example uses `Properties` to configure the producer:
 
 ```java
 import java.util.Properties;
@@ -229,19 +229,19 @@ props.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 120_000);
 props.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, 60_000);
 ```
 
-Quan hệ kiểm tra:
+Check constraint:
 
 \[
 120000 \geq 30000 + 5
 \]
 
-Producer có thể chờ tối đa 60 giây trong một số bước `send()` cần metadata/buffer trước khi API trả về. Sau khi `send()` trả về, delivery deadline tối đa là 120 giây. Mỗi Produce request có thời gian chờ response tối đa 30 giây.
+The producer can wait up to 60 seconds in `send()` steps needing metadata/buffers before the API returns. After `send()` returns, the maximum delivery deadline is 120 seconds. Each Produce request has a maximum response wait of 30 seconds.
 
-Đây là cấu hình minh họa, không phải khuyến nghị cho mọi cluster. Giá trị phải được kiểm chứng với broker latency, replication lag, network và SLA thực tế.
+This is an illustrative configuration, not a recommendation for every cluster. Values must be validated against real broker latency, replication lag, network, and SLAs.
 
-## 9. Cấu hình Spring Boot / Spring Kafka
+## 9. Spring Boot / Spring Kafka configuration
 
-Trong Spring Boot, các producer property có thể khai báo trong `application.yml`:
+In Spring Boot, producer properties can be declared in `application.yml`:
 
 ```yaml
 spring:
@@ -257,7 +257,7 @@ spring:
         max.block.ms: 60000
 ```
 
-Khi dùng `KafkaTemplate`, cần phân biệt timeout của Kafka producer với timeout chờ của application code:
+When using `KafkaTemplate`, distinguish the Kafka producer's timeouts from the application code's wait timeout:
 
 ```java
 public RecordMetadata publishAndWait(String key, String value) {
@@ -268,27 +268,27 @@ public RecordMetadata publishAndWait(String key, String value) {
         return result.getRecordMetadata();
     } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
-        throw new IllegalStateException("Thread bị interrupt", e);
+        throw new IllegalStateException("Thread interrupted", e);
     } catch (ExecutionException e) {
-        throw new IllegalStateException("Kafka publish thất bại", e.getCause());
+        throw new IllegalStateException("Kafka publish failed", e.getCause());
     } catch (TimeoutException e) {
-        // Caller ngừng chờ; Kafka send có thể vẫn đang được xử lý.
-        throw new IllegalStateException("Caller hết thời gian chờ", e);
+        // Caller stopped waiting; Kafka send may still be processing.
+        throw new IllegalStateException("Caller timed out waiting", e);
     }
 }
 ```
 
-`get(10, SECONDS)` là deadline của thread gọi phương thức. Nó không thay đổi `request.timeout.ms` hoặc `delivery.timeout.ms` của Kafka client. Nếu API web có timeout ngắn hơn, việc client HTTP ngắt kết nối cũng không tự hủy record đang gửi.
+`get(10, SECONDS)` is the deadline of the thread calling the method. It does not change `request.timeout.ms` or `delivery.timeout.ms` of the Kafka client. If a web API has a shorter timeout, an HTTP client disconnecting does not automatically cancel the in-flight Kafka send either.
 
-Với API bất đồng bộ, có thể trả `CompletableFuture` cho tầng gọi và áp dụng timeout ở đúng ranh giới API. Hãy ghi rõ timeout đó chỉ điều khiển response của ứng dụng; việc publish Kafka vẫn theo cấu hình producer.
+With asynchronous APIs, you can return a `CompletableFuture` to the calling layer and apply a timeout at the proper API boundary. Make clear that such a timeout only controls the application response; Kafka publishing still follows the producer configuration.
 
-## 10. Thực hành quan sát các timeout
+## 10. Lab: observing timeouts
 
-Thực hành trên Kafka cluster local hoặc môi trường lab riêng. Không gây gián đoạn broker production để thử timeout.
+Practice on a local Kafka cluster or dedicated lab environment. Do not disrupt production brokers to test timeouts.
 
-### 10.1. Ghi nhận thời gian gửi bình thường
+### 10.1. Recording normal send time
 
-Tạo producer với cấu hình:
+Create a producer with the configuration:
 
 ```properties
 acks=all
@@ -299,100 +299,100 @@ delivery.timeout.ms=10000
 max.block.ms=5000
 ```
 
-Giá trị delivery timeout thỏa điều kiện `10000 >= 3000 + 5`. Gửi một nhóm record và đo thời gian từ lúc `send()` trả về đến callback/future hoàn tất. Trong môi trường khỏe mạnh, record thường được xác nhận nhanh hơn deadline.
+The delivery timeout satisfies `10000 >= 3000 + 5`. Send a set of records and measure the time from when `send()` returns until the callback/future completes. In a healthy environment, records are typically acknowledged well before the deadline.
 
-### 10.2. Quan sát request timeout
+### 10.2. Observing request timeout
 
-Trong lab, tạo tình huống broker response bị chậm hoặc mất kết nối tới broker. Có thể dùng công cụ mô phỏng network như Toxiproxy nếu đã có sẵn trong môi trường thử nghiệm. Quan sát producer log và callback/future:
+In the lab, simulate slow broker responses or lost connectivity to the broker. A network simulation tool such as Toxiproxy can be used if available in your test environment. Observe producer logs and callbacks/futures:
 
-- Request có thể hết `request.timeout.ms`.
-- Producer có thể retry nếu lỗi có thể retry và delivery deadline còn.
-- Kết quả cuối cùng có thể thành công sau retry hoặc thất bại khi deadline hết.
+- A request may hit `request.timeout.ms`.
+- The producer may retry if the error is retriable and delivery deadline remains.
+- The final result may succeed after retry or fail when the deadline expires.
 
-Một lần ngắt kết nối đơn giản có thể tạo lỗi connection/disconnect trước khi request timeout đủ lâu; điều này vẫn là lỗi ở tầng kết nối và không nhất thiết chứng minh `request.timeout.ms` đã hết. Muốn kiểm tra đúng request timeout, cần mô phỏng broker không trả response trong khi kết nối vẫn tồn tại.
+A simple disconnect can trigger a connection/disconnect error before the request timeout elapses; that is still a connection-layer error and does not necessarily demonstrate `request.timeout.ms` expiring. To test request timeout properly, simulate a broker not returning a response while the connection remains open.
 
-### 10.3. Quan sát delivery timeout
+### 10.3. Observing delivery timeout
 
-Đặt delivery timeout ngắn trong lab và làm cho broker không thể xác nhận record trong khoảng thời gian đó. Producer sẽ hoàn tất record với lỗi khi delivery deadline hết hoặc sớm hơn nếu gặp lỗi không retry được.
+Set a short delivery timeout in the lab and make the broker unable to acknowledge records within that window. The producer will complete records with an error when the delivery deadline expires, or earlier if a non-retriable error occurs.
 
-Ghi nhận:
+Record:
 
-| Quan sát | Giá trị cần ghi |
+| Observation | Value to record |
 |---|---|
-| Thời điểm gọi `send()` | Timestamp bắt đầu |
-| Thời điểm `send()` trả về | Xác định mốc bắt đầu delivery deadline |
-| Request timeout | Giá trị cấu hình và số lần request timeout |
-| Delivery timeout | Giá trị cấu hình và thời gian callback báo lỗi |
-| Số lần retry | Theo producer log/metrics |
-| Kết quả record | Success, lỗi timeout hoặc lỗi không retry được |
-| Khả năng record đã được append | Đối chiếu topic/partition/offset hoặc event ID nếu có thể |
+| `send()` call time | Start timestamp |
+| `send()` return time | Marks start of delivery deadline |
+| Request timeout | Configured value and number of request timeouts |
+| Delivery timeout | Configured value and time callback reports error |
+| Retry count | From producer logs/metrics |
+| Record outcome | Success, timeout error, or non-retriable error |
+| Possibility record was appended | Check topic/partition/offset or event ID if possible |
 
-Không kết luận record chắc chắn chưa tồn tại chỉ vì producer callback báo timeout. Hãy kiểm tra topic bằng consumer hoặc công cụ quản trị khi môi trường phục hồi.
+Do not conclude a record definitely does not exist just because the producer callback reported a timeout. Check the topic using a consumer or admin tool once the environment recovers.
 
-### 10.4. Phân biệt timeout của caller
+### 10.4. Distinguishing caller timeout
 
-Giữ delivery timeout dài hơn, nhưng gọi `future.get(1, SECONDS)` trong ứng dụng. Nếu caller hết một giây, thread nhận `TimeoutException` trong khi Kafka producer có thể tiếp tục gửi. So sánh thời điểm caller timeout với thời điểm callback hoàn tất để thấy hai deadline độc lập.
+Keep delivery timeout longer, but call `future.get(1, SECONDS)` in the application. If the caller times out after one second, the thread receives `TimeoutException` while the Kafka producer can continue sending. Compare the caller timeout timestamp with the callback completion timestamp to see the two independent deadlines.
 
-## 11. Theo dõi và chẩn đoán
+## 11. Monitoring and diagnostics
 
-Khi producer gặp timeout, cần xem log và metrics theo từng lớp.
+When a producer experiences timeouts, inspect logs and metrics layer by layer.
 
-| Dấu hiệu | Khả năng | Hướng kiểm tra |
+| Symptom | Possibility | What to check |
 |---|---|---|
-| `send()` block lâu trước khi trả về | Thiếu metadata hoặc producer buffer đầy | `max.block.ms`, metadata refresh, `buffer.memory`, broker throughput |
-| Request timeout lặp lại | Broker/network phản hồi chậm hoặc leader/replication bất ổn | Request latency, network, broker request queue, ISR và leader election |
-| Delivery timeout | Record không được xác nhận trong deadline tổng thể | `linger.ms`, request timeout, retry/backoff, broker errors và delivery deadline |
-| Timeout ngay khi topic/broker lỗi cấu hình | Lỗi không retry được hoặc metadata không hợp lệ | Topic tồn tại, ACL, serializer, partition leader và broker logs |
-| Producer retry tăng nhưng record cuối cùng thành công | Có lỗi tạm thời nhưng deadline còn đủ | Theo dõi retry rate và request latency để phát hiện cluster suy giảm |
-| Callback báo lỗi nhưng record có trong topic | Response có thể bị mất sau khi broker append | Dùng event ID và đối soát; không tạo event mới tùy tiện |
-| HTTP request timeout nhưng Kafka callback đến sau | Timeout của caller ngắn hơn thời gian gửi Kafka | Thiết kế API async/outbox hoặc ngân sách timeout phù hợp |
+| `send()` blocks long before returning | Missing metadata or full producer buffer | `max.block.ms`, metadata refresh, `buffer.memory`, broker throughput |
+| Repeated request timeouts | Slow broker/network or unstable leader/replication | Request latency, network, broker request queue, ISR, and leader election |
+| Delivery timeout | Record not acknowledged within overall deadline | `linger.ms`, request timeout, retry/backoff, broker errors, and delivery deadline |
+| Immediate timeout on misconfigured topic/broker | Non-retriable error or invalid metadata | Topic existence, ACLs, serializers, partition leader, and broker logs |
+| Producer retries rise but records eventually succeed | Transient errors within sufficient deadline | Watch retry rate and request latency to spot cluster degradation |
+| Callback reports error but record exists in topic | Response may have been lost after broker append | Use event ID and reconcile; do not arbitrarily create a new event |
+| HTTP request times out while Kafka callback arrives later | Caller timeout is shorter than Kafka send time | Design async/outbox API or appropriate timeout budgets |
 
-Producer metrics nên được theo dõi gồm request latency, record retry rate, record error rate, request error rate, buffer available bytes, buffer wait time và batch size. Tên metric cụ thể có thể khác theo phiên bản client.
+Producer metrics to track include request latency, record retry rate, record error rate, request error rate, buffer available bytes, buffer wait time, and batch size. Exact metric names may vary by client version.
 
-## 12. Các sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đặt `request.timeout.ms` bằng `delivery.timeout.ms` | Chỉ còn ít hoặc không có dư địa cho batching và retry | Delivery timeout phải đủ lớn so với request timeout và linger |
-| Nghĩ request timeout là tổng thời gian gửi record | Hiểu sai nhiều lần retry và thời gian chờ batch | Dùng delivery timeout để giới hạn toàn bộ vòng đời gửi |
-| Đặt delivery timeout quá ngắn | Producer báo lỗi trước khi cluster có thời gian phục hồi | Dựa trên latency, replication và SLA để chọn deadline |
-| Tăng request timeout để xử lý buffer đầy | Không giải quyết việc `send()` chờ buffer/metadata | Kiểm tra `max.block.ms`, buffer memory và tốc độ drain |
-| Tăng delivery timeout để sửa ACL/serializer lỗi | Lỗi không retry được vẫn thất bại ngay | Sửa nguyên nhân cấu hình hoặc quyền truy cập |
-| Nghĩ `Future.get(timeout)` hủy request Kafka | Có thể gửi lại trong khi request cũ vẫn đang hoàn tất | Xem đây là timeout của caller; theo dõi future và dùng idempotency |
-| Retry ở tầng nghiệp vụ với event ID mới | Có thể tạo duplicate event | Giữ event ID ổn định và deduplicate ở consumer |
-| Đặt timeout rất thấp để phát hiện broker lỗi nhanh | Retry không cần thiết, tăng tải và có thể tạo duplicate nếu không idempotent | Đo latency và đặt request timeout lớn hơn thời gian broker cần cho xử lý/replication |
+| Setting `request.timeout.ms` equal to `delivery.timeout.ms` | Leaves little or no headroom for batching and retries | Delivery timeout must be sufficiently larger than request timeout plus linger |
+| Thinking request timeout is total record send time | Misunderstands multiple retries and batch wait time | Use delivery timeout to bound the entire send lifecycle |
+| Setting delivery timeout too short | Producer fails before the cluster has time to recover | Choose deadline based on latency, replication, and SLA |
+| Increasing request timeout to fix a full buffer | Does not address `send()` waiting for buffers/metadata | Check `max.block.ms`, buffer memory, and drain rate |
+| Increasing delivery timeout to fix ACL/serializer errors | Non-retriable errors still fail immediately | Fix configuration or access permissions |
+| Thinking `Future.get(timeout)` cancels the Kafka request | May resend while the old request is still completing | Treat as caller timeout; track future and use idempotency |
+| Retrying at the business layer with a new event ID | Can create duplicate events | Keep event ID stable and deduplicate on the consumer |
+| Setting timeouts very low to detect broker failures quickly | Unnecessary retries, extra load, and potential duplicates if non-idempotent | Measure latency and set request timeout above broker processing/replication time |
 
-## 13. Checklist cấu hình timeout
+## 13. Timeout configuration checklist
 
-- [ ] `request.timeout.ms` phù hợp với thời gian phản hồi broker và replication lag.
+- [ ] `request.timeout.ms` matches broker response time and replication lag.
 - [ ] `delivery.timeout.ms >= request.timeout.ms + linger.ms`.
-- [ ] Delivery deadline cho phép số lần retry có ích nhưng không giữ record pending quá lâu.
-- [ ] `max.block.ms` được cân nhắc riêng cho metadata và buffer allocation.
-- [ ] Timeout của HTTP/API và `Future.get(timeout)` được xem là deadline của caller, không phải lệnh hủy Kafka send.
-- [ ] Producer idempotence được bật khi cần bảo vệ retry ở protocol.
-- [ ] Event ID ổn định và consumer idempotent để xử lý kết quả không xác định.
-- [ ] Callback/future error được ghi nhận cùng topic, key, event ID và client ID.
-- [ ] Có metrics cho request latency, retry, error, buffer wait và record delivery.
-- [ ] Đã thử nghiệm broker/network failure trên môi trường lab trước khi áp dụng production.
+- [ ] Delivery deadline allows useful retry attempts without holding pending records too long.
+- [ ] `max.block.ms` is sized separately for metadata and buffer allocation.
+- [ ] HTTP/API timeouts and `Future.get(timeout)` are treated as caller deadlines, not Kafka send cancellations.
+- [ ] Producer idempotence is enabled when protocol retry protection is needed.
+- [ ] Stable event IDs and idempotent consumers handle ambiguous outcomes.
+- [ ] Callback/future errors are logged with topic, key, event ID, and client ID.
+- [ ] Metrics exist for request latency, retries, errors, buffer wait, and record delivery.
+- [ ] Broker/network failures were tested in a lab environment before production rollout.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. `request.timeout.ms` bắt đầu có ý nghĩa ở giai đoạn nào của Produce request?
-2. Vì sao một record có thể trải qua nhiều request timeout trước khi delivery timeout kết thúc?
-3. `delivery.timeout.ms` tính từ thời điểm nào và bao gồm những khoảng chờ nào?
-4. Vì sao Kafka yêu cầu delivery timeout lớn hơn hoặc bằng request timeout cộng linger?
-5. `max.block.ms` khác `delivery.timeout.ms` như thế nào?
-6. Nếu `Future.get(1, SECONDS)` timeout, Kafka có tự hủy record không?
-7. Vì sao producer có thể báo timeout dù broker đã append record?
-8. Idempotent producer bảo vệ loại retry nào? Vì sao vẫn cần event ID nghiệp vụ?
-9. Khi request timeout liên tục, cần kiểm tra những chỉ số broker và network nào?
-10. Vì sao tăng timeout không sửa được lỗi serializer hoặc ACL?
+1. At which stage of a Produce request does `request.timeout.ms` take effect?
+2. Why can a record experience multiple request timeouts before the delivery timeout ends?
+3. From what point does `delivery.timeout.ms` start, and which wait intervals does it include?
+4. Why does Kafka require delivery timeout to be greater than or equal to request timeout plus linger?
+5. How does `max.block.ms` differ from `delivery.timeout.ms`?
+6. If `Future.get(1, SECONDS)` times out, does Kafka automatically cancel the record?
+7. Why can a producer report a timeout even when the broker already appended the record?
+8. Which kind of retry does the idempotent producer protect against? Why is a business event ID still needed?
+9. When request timeouts occur repeatedly, which broker and network metrics should be checked?
+10. Why does increasing timeouts not fix serializer or ACL errors?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka 4.4 — Producer Configs](https://kafka.apache.org/44/configuration/producer-configs/): định nghĩa, phạm vi và giá trị mặc định của `request.timeout.ms`, `delivery.timeout.ms`, `linger.ms`, `max.block.ms` và `retries`.
-- [Apache Kafka — Producer API](https://kafka.apache.org/documentation/#producerapi): `KafkaProducer.send`, `Future`, callback, flush và close.
-- [Apache Kafka — Producer Metrics](https://kafka.apache.org/documentation/#producer_monitoring): metric để theo dõi request latency, retry, error và buffer.
-- [Spring for Apache Kafka — Sending Messages](https://docs.spring.io/spring-kafka/reference/kafka/sending-messages.html): `KafkaTemplate`, kết quả gửi và `CompletableFuture`.
+- [Apache Kafka 4.4 — Producer Configs](https://kafka.apache.org/44/configuration/producer-configs/): definitions, scopes, and defaults of `request.timeout.ms`, `delivery.timeout.ms`, `linger.ms`, `max.block.ms`, and `retries`.
+- [Apache Kafka — Producer API](https://kafka.apache.org/documentation/#producerapi): `KafkaProducer.send`, `Future`, callbacks, flush, and close.
+- [Apache Kafka — Producer Metrics](https://kafka.apache.org/documentation/#producer_monitoring): metrics for monitoring request latency, retries, errors, and buffers.
+- [Spring for Apache Kafka — Sending Messages](https://docs.spring.io/spring-kafka/reference/kafka/sending-messages.html): `KafkaTemplate`, send results, and `CompletableFuture`.
 
-> `request.timeout.ms` kiểm soát thời gian chờ response của một request; `delivery.timeout.ms` kiểm soát deadline tổng thể để producer báo kết quả cho record. Timeout chỉ quyết định thời gian chờ và retry, không tự xác định record đã được append hay chưa.
+> `request.timeout.ms` controls response wait time for a single request; `delivery.timeout.ms` controls the overall deadline for the producer to report a record's outcome. Timeouts only govern waiting and retries, not whether the record was actually appended.

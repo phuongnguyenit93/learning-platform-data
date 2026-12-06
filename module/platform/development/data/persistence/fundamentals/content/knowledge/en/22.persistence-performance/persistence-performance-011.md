@@ -1,78 +1,78 @@
-# Đo tải với dữ liệu và phân bố truy cập đại diện
+# Load Testing with Representative Data and Access Distributions
 
-Một câu SQL chạy trong 4 ms trên máy phát triển không có nghĩa API Java sẽ phản hồi nhanh khi có hàng nghìn request, nhiều tenant, giao dịch ghi cạnh tranh và dữ liệu lớn hơn bộ nhớ đệm. Ngược lại, một bài benchmark tạo hàng triệu dòng giả nhưng luôn truy cập những khóa ngẫu nhiên, đồng đều cũng có thể cho kết quả lạc quan hoặc bi quan sai lệch so với lưu lượng thật.
+A SQL query finishing in 4 ms on a developer laptop does not mean a Java API will respond fast under thousands of requests, multiple tenants, contending writes, and data larger than buffer caches. Conversely, a benchmark seeding millions of synthetic rows yet hitting keys uniformly at random can produce wildly optimistic or pessimistic results compared to real traffic.
 
-**Đo tải có giá trị khi dữ liệu, hành vi truy cập, mức đồng thời và điều kiện vận hành đủ đại diện cho mục tiêu cần quyết định.** Không chỉ hỏi “DB xử lý được bao nhiêu query/giây?”, ta phải hỏi “với phân bố khách hàng, bảng và transaction thực tế, hệ thống đáp ứng được bao nhiêu yêu cầu *đúng* trong giới hạn p95/p99 và tỷ lệ lỗi chấp nhận được?”.
+**Load testing is meaningful only when data, access patterns, concurrency, and operating conditions are representative enough for the decision at hand.** Rather than asking only "how many queries/second can the DB run?", ask "given realistic customer skew, tables, and transactions, how many *correct* requests can the system satisfy within acceptable p95/p99 latency and error budgets?"
 
-Trong chương **Hiệu năng** của **DATA_PERSISTENCE_FUNDAMENTALS**, bài này kết nối kiến thức về lược đồ, chỉ mục, truy vấn, transaction, connection pool, kiểm soát đồng thời và tối ưu Java persistence. Ta sẽ thiết kế một workload có tỷ lệ đọc/ghi, *hot keys*, độ lớn tenant và nhịp tải rõ ràng; xây dữ liệu thử nghiệm; đo theo nhiều lớp; phân tích kết quả; và tránh các sai lầm làm benchmark không có ý nghĩa.
+Within the **Performance** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, this lesson connects schemas, indexes, queries, transactions, connection pools, concurrency control, and Java persistence tuning. We design a workload with explicit read/write mixes, *hot keys*, tenant skew, and arrival patterns; seed test data; instrument across layers; analyze results; and avoid mistakes that render benchmarks meaningless.
 
-## 1. “Đại diện” nghĩa là đại diện cho điều gì?
+## 1. What Does "Representative" Actually Represent?
 
-Đối tượng thử nghiệm là **một hệ thống đang thực hiện các use case**, không chỉ một câu SQL rời rạc. Tính đại diện có ít nhất năm chiều:
+The system under test is **an application executing business use cases**, not an isolated SQL snippet. Representativeness spans at least five dimensions:
 
-1. **Dữ liệu:** số hàng, kích thước hàng, số tenant, tuổi dữ liệu, dữ liệu NULL, phân bố trạng thái, độ trùng giá trị, index và tỷ lệ dữ liệu có thể nằm trong RAM.
-2. **Truy cập:** tỷ lệ từng loại yêu cầu, tham số được truy vấn, độ lệch về tenant/khóa, quét phạm vi hay tra một hàng, đọc trang đầu hay trang sâu.
-3. **Thời gian:** request đều hay theo đợt, giờ cao điểm, burst ngắn, thời gian chuẩn bị, số lần chạy lại và tác vụ nền cùng hoạt động.
-4. **Đồng thời:** số client, số transaction, độ dài transaction, tranh chấp cùng hàng, connection pool, retry, timeout và mức cô lập.
-5. **Hạ tầng:** CPU, RAM, IOPS, network, DB version/config, connection pool, cache, replica/replication, WAL/checkpoint, GC và tài nguyên của bộ phát tải.
+1. **Data:** row counts, row sizes, tenant counts, data age, NULL ratios, status skew, duplicate frequencies, indexes, and how much fits in RAM.
+2. **Access:** endpoint ratios, queried parameters, tenant/key skew, range scans vs. point lookups, first-page vs. deep-page reads.
+3. **Timing:** steady vs. bursty traffic, peak hours, short spikes, warm-up state, retries, and co-scheduled background jobs.
+4. **Concurrency:** clients, transactions, transaction durations, single-row contention, connection pools, retries, timeouts, and isolation levels.
+5. **Infrastructure:** CPU, RAM, IOPS, network, DB version/config, pools, caches, replicas/replication, WAL/checkpoints, GC, and load-generator capacity.
 
-Nếu mục tiêu là cải thiện endpoint tìm kiếm đơn hàng, có thể ưu tiên các phân bố và metric của endpoint đó. Nếu mục tiêu là đánh giá **sức chịu tải cả nền tảng**, phải bổ sung các command thay đổi trạng thái, background jobs, replication lag và cạnh tranh tài nguyên giữa nhiều use case.
+If the goal is improving an order-search endpoint, prioritize that endpoint's skew and metrics. If the goal is assessing **overall platform capacity**, include state-mutating commands, background jobs, replication lag, and multi-use-case resource contention.
 
-| Benchmark | Đo được | Không được suy ra |
+| Benchmark | What it measures | What you must not infer |
 | --- | --- | --- |
-| `EXPLAIN (ANALYZE, BUFFERS)` của một SQL | Kế hoạch và thời gian thực thi một lần trong điều kiện cụ thể | p99 API, tải tối đa, độ trễ lấy connection hoặc tác động của traffic burst |
-| Microbenchmark mapping Java | Chi phí đoạn code/ánh xạ trong điều kiện cô lập | Khả năng chịu tải DB hoặc độ trễ end-to-end |
-| DB-only load test | Năng lực truy vấn/giao dịch dưới một hỗn hợp tải | Chi phí HTTP, xác thực, serialization và mạng phía người dùng |
-| API end-to-end load test | Trải nghiệm qua ứng dụng, pool, mạng và DB | Chi tiết nút thắt DB nếu không có trace/metric nội bộ |
-| Soak test nhiều giờ | Tích lũy connection, memory, bloat, WAL, GC, sự cố dài hạn | Đỉnh tải ngắn nếu không có stress/burst riêng |
+| Single SQL `EXPLAIN (ANALYZE, BUFFERS)` | One execution plan and timing under specific conditions | API p99, peak capacity, pool acquire wait, or burst behavior |
+| Java mapping microbenchmark | Isolated mapping/code cost | DB capacity or end-to-end latency |
+| DB-only load test | Query/transaction capacity under a synthetic mix | HTTP, auth, serialization, and client network overhead |
+| API end-to-end load test | User-facing behavior across app, pools, network, and DB | Exact internal DB bottlenecks without internal traces/metrics |
+| Multi-hour soak test | Leak accumulation, memory, bloat, WAL, GC, long-term drift | Short peak capacity unless bursts/stress are included |
 
-Chọn benchmark theo câu hỏi. Một con số “100.000 operations/giây” không có giá trị so sánh nếu không biết operation đó là một SELECT trong cache hay một transaction gồm nhiều UPDATE và commit.
+Pick the test to match the question. A headline "100,000 ops/second" means nothing without knowing whether an operation was a cached `SELECT` or a multi-`UPDATE` committed transaction.
 
-## 2. Từ telemetry thật đến workload model
+## 2. From Live Telemetry to a Workload Model
 
-Giả sử một dịch vụ Java quản lý đơn hàng cho nhiều tenant. Các số sau **chỉ là kịch bản minh họa**, không phải số liệu đã đo của một ứng dụng cụ thể:
+Suppose a Java service manages multi-tenant orders. The numbers below are **illustrative test scenarios only**, not measurements from any specific production app:
 
-| Tham số | Kịch bản thử nghiệm minh họa |
+| Parameter | Illustrative test scenario |
 | --- | --- |
-| Quy mô | 1 triệu đơn hàng, 1.000 tenant, dữ liệu của 90 ngày gần nhất |
-| Phân bố yêu cầu | 70% từ 10 tenant “nóng”; 30% từ 990 tenant còn lại |
-| Hỗn hợp | 70% danh sách đơn, 20% tra chi tiết, 10% cập nhật |
-| Dữ liệu | 65% `PAID`, 25% `PENDING`, 10% `CANCELLED` |
-| Trang đọc | Chủ yếu trang 1; cần một kịch bản riêng cho trang sâu |
-| Độ trễ kỳ vọng | Tự đặt SLO đo từ HTTP ingress đến response, không suy từ SQL duration |
-| Nền tải | Có ingestion, cleanup, checkpoint/vacuum và replica nếu kiến trúc thật có chúng |
+| Scale | 1 million orders, 1,000 tenants, trailing 90 days of data |
+| Request skew | 70% from 10 "hot" tenants; 30% across remaining 990 tenants |
+| Operation mix | 70% order lists, 20% detail lookups, 10% updates |
+| Data distribution | 65% `PAID`, 25% `PENDING`, 10% `CANCELLED` |
+| Page depth | Mostly page 1; separate scenario required for deep pages |
+| Expected latency | Define SLOs from HTTP ingress to response, never infer from SQL duration |
+| Background load | Ingestion, cleanup, checkpoints/vacuum, and replicas if production uses them |
 
-Đây mới là **giả thuyết workload**. Trước khi coi nó đại diện, phải kiểm tra telemetry thực:
+This starts as a **workload hypothesis**. Before treating it as representative, validate against production telemetry:
 
-- Lấy tỷ lệ request theo endpoint và thời điểm (giờ thường, giờ cao điểm, chiến dịch).
-- Thu phân bố tenant theo **số request, số hàng, số byte và số thao tác ghi**; chúng có thể lệch nhau.
-- Phân tích query fingerprint/shape từ log tổng hợp hoặc metric DB, không chỉ URL API.
-- Tách đọc từ cache với đọc thực sự tới DB; cache hit ratio thay đổi theo tenant và thời điểm.
-- Đo số hàng trả về, độ sâu trang, số bản ghi trong transaction và tỷ lệ optimistic conflict/deadlock.
-- Lấy thông tin chính xác về giá trị NULL, chuỗi dài, giá trị trùng và độ chọn lọc của predicate.
+- Measure per-endpoint traffic ratios across off-peak, peak, and campaign windows.
+- Capture tenant distributions by **requests, rows, bytes, and write counts**—all four can skew differently.
+- Inspect query fingerprints/shapes from aggregated DB metrics or logs, not merely HTTP URLs.
+- Separate cache hits from actual DB reads; cache hit rates shift by tenant and time.
+- Measure returned rows, page depth, rows modified per transaction, and optimistic conflict/deadlock rates.
+- Check NULL distributions, long strings, duplicate counts, and predicate selectivity.
 
-**Không lấy dữ liệu sản xuất chứa thông tin nhạy cảm rồi đưa nguyên xi vào môi trường test.** Cần ẩn danh, tổng hợp hoặc sinh dữ liệu có cùng thuộc tính thống kê, theo chính sách bảo mật. Việc thay email bằng giá trị giả nhưng giữ nguyên khóa định danh liên kết hoặc dữ liệu quá hiếm vẫn có thể làm lộ thông tin; kiểm tra tính riêng tư trước khi xuất dữ liệu.
+**Never copy raw production data containing sensitive information straight into test environments.** Anonymize, aggregate, or synthesize data matching statistical properties per security policy. Even replacing emails while leaving rare values or joinable IDs intact can leak PII; audit privacy before exporting data.
 
-### Phân biệt phân bố dữ liệu với phân bố yêu cầu
+### Distinguishing Data Distribution from Request Distribution
 
-Một tenant có 20% số đơn nhưng chỉ 1% request, trong khi tenant khác giữ 1% số đơn mà phát sinh 35% request. Nếu generator giả định **xác suất truy cập tỷ lệ thuận số hàng**, bài test sẽ bỏ sót tenant nóng có ít dữ liệu nhưng gây contention. Vì vậy, nên biểu diễn hai phân bố riêng:
+One tenant might own 20% of stored orders yet emit 1% of requests, while another owns 1% of rows yet drives 35% of requests. If a generator assumes **access probability scales with row count**, tests miss small-data hot tenants that cause heavy contention. Model the two distributions separately:
 
 ```text
-             Phân bố lưu trữ               Phân bố truy cập
-             ----------------              ----------------
-Tenant A     20% số hàng                   1% request
-Tenant B      1% số hàng                  35% request
-Tenant khác  79% số hàng                  64% request
+             Storage distribution           Access distribution
+             --------------------           -------------------
+Tenant A     20% of rows                     1% of requests
+Tenant B      1% of rows                    35% of requests
+Others       79% of rows                    64% of requests
 
-Lưu trữ quyết định kích thước/index/cache.
-Truy cập quyết định hot rows, khóa, CPU và I/O đang chịu tải.
+Storage governs table/index/cache sizing.
+Access governs hot rows, locks, CPU, and active I/O load.
 ```
 
-Phân bố có thể gần Zipf/Pareto: một nhóm nhỏ khóa nhận phần lớn lượt truy cập. Không cần ép dữ liệu thật vào một phân phối toán học nếu histogram thực tế đã đủ; điều quan trọng là **giữ lại độ lệch**, thay vì dùng uniform random cho mọi tham số.
+Access often resembles Zipf/Pareto distributions where a tiny key group draws most hits. You do not need to force real data onto a closed-form curve if empirical histograms work; the crucial requirement is **preserving skew** rather than sampling parameters uniformly.
 
-## 3. Chuẩn bị dữ liệu có cấu trúc và thống kê thực tế
+## 3. Preparing Realistic Data Structure and Statistics
 
-Schema thử nghiệm PostgreSQL sau được tạo **trong database test độc lập**. Không chạy thao tác sinh/xóa dữ liệu hay lệnh cập nhật benchmark lên production:
+The following PostgreSQL test schema belongs **in an isolated test database**. Never run benchmark data generation, deletes, or updates against production:
 
 ```sql
 CREATE TABLE bench_orders (
@@ -89,12 +89,12 @@ CREATE INDEX bench_orders_tenant_recent
 ON bench_orders (tenant_id, status, created_at DESC, order_id DESC);
 ```
 
-Một cách sinh **dữ liệu giả có chủ ý tạo độ lệch** cho ví dụ 1 triệu hàng:
+Generating **1 million intentionally skewed synthetic rows**:
 
 ```sql
--- Chỉ chạy trong database dành riêng cho benchmark.
--- setseed giúp chuỗi random() có điểm khởi đầu lặp lại
--- trên một session, không bảo đảm mọi môi trường giống hệt.
+-- Run only in a dedicated benchmark database.
+-- setseed gives random() a repeatable starting sequence within one session,
+-- though exact results across environments are not guaranteed.
 SELECT setseed(0.42);
 
 WITH generated AS (
@@ -125,9 +125,9 @@ FROM generated;
 ANALYZE bench_orders;
 ```
 
-Phép `CASE` ở đây đưa xấp xỉ 70% hàng tới mười tenant đầu, 30% tới những tenant còn lại. Mỗi hàng dùng mẫu random để chọn status và tuổi; **đây vẫn là dữ liệu giả**: số tiền và thời gian có tương quan nhân tạo với `order_id`/phép sinh, không có payload lớn, trả hàng, hoàn tiền hay mùa vụ. Không mặc định nó đã mô phỏng ứng dụng thật.
+The `CASE` routes roughly 70% of rows to the first 10 tenants and 30% to the rest. Random draws assign statuses and ages; **this remains synthetic data**: amounts and timestamps correlate artificially with `order_id`/generation, lacking wide payloads, refunds, returns, or seasonality. Never assume it mirrors a full production app on its own.
 
-Trước khi chạy, kiểm tra dữ liệu generator thực sự tạo ra:
+Verify generated distributions before running tests:
 
 ```sql
 SELECT COUNT(*) AS orders_count,
@@ -147,21 +147,21 @@ ORDER BY orders_count DESC
 LIMIT 20;
 ```
 
-Thử nghiệm gần production hơn thường cần thêm **nhiều bảng và tương quan khóa ngoại**: `orders`, `order_items`, `payments`, `shipments`, `outbox_events`. Một transaction cập nhật nhiều bảng và ghi WAL không thể được mô phỏng trung thực bằng một câu `UPDATE version = version + 1`. Với dữ liệu lớn, cũng cần giữ đúng tỷ lệ hàng lớn, cột nullable, giá trị hiếm, lịch sử xóa/sửa và table/index bloat.
+Production-fidelity tests often require **multiple tables and foreign-key interactions**: `orders`, `order_items`, `payments`, `shipments`, and `outbox_events`. Multi-table transactions and WAL load cannot be modeled faithfully by a single `UPDATE version = version + 1`. At scale, also preserve wide-row ratios, nullable columns, rare values, delete/update churn, and table/index bloat.
 
-**Sau bulk load phải cập nhật statistics** phù hợp (ở PostgreSQL có `ANALYZE` hoặc autovacuum/autoanalyze); nếu planner chưa có thống kê đại diện, benchmark có thể chỉ đo tác động của plan sai do khâu chuẩn bị, không phải kiến trúc được thử.
+**Always refresh statistics after bulk loads** (`ANALYZE` or autovacuum/autoanalyze in PostgreSQL); without representative planner stats, a benchmark may just measure bad plans from stale test setup rather than the architecture under test.
 
-## 4. Mô hình query shape và tỷ lệ đọc/ghi
+## 4. Query Shapes and Read/Write Ratios
 
-Một workload hữu ích nên là tập những **operation có ý nghĩa**, ví dụ:
+A useful workload comprises meaningful **business operations**, e.g.:
 
-| Operation | Tỷ lệ ví dụ | SQL/transaction chính | Điều cần mô phỏng |
+| Operation | Example share | Core SQL/transaction | What to simulate |
 | --- | ---: | --- | --- |
-| `listRecentPaid(tenantId)` | 70% | Filter + sort + limit | Tenant nóng/lạnh, số row trả về, trang đầu và cache |
-| `getOrder(tenantId, orderId)` | 20% | Lookup theo khóa | Tỷ lệ hit/miss, tenant đúng, index lookup |
-| `updateOrder(...)` | 10% | UPDATE có điều kiện hoặc transaction | Hot rows, khóa, optimistic conflict, WAL/commit |
+| `listRecentPaid(tenantId)` | 70% | Filter + sort + limit | Hot/cold tenants, returned rows, first-page & cache effects |
+| `getOrder(tenantId, orderId)` | 20% | Key lookup | Hit/miss ratios, tenant scoping, index lookup |
+| `updateOrder(...)` | 10% | Conditional UPDATE or transaction | Hot rows, locks, optimistic conflicts, WAL/commit |
 
-SQL list thực tế của ví dụ:
+Example list SQL:
 
 ```sql
 SELECT order_id, created_at, total_amount, version
@@ -172,7 +172,7 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 50;
 ```
 
-Lookup chi tiết:
+Detail lookup:
 
 ```sql
 SELECT order_id, status, total_amount, version
@@ -180,90 +180,90 @@ FROM bench_orders
 WHERE order_id = ? AND tenant_id = ?;
 ```
 
-Một command giả lập tối thiểu phục vụ đo **chi phí ghi và khóa**:
+Minimal synthetic write command to measure **write and lock cost**:
 
 ```sql
--- Chỉ dành cho bộ dữ liệu test có thể tạo lại.
+-- For resettable test datasets only.
 UPDATE bench_orders
 SET version = version + 1
 WHERE order_id = ? AND tenant_id = ?;
 ```
 
-Câu UPDATE cuối **không đại diện cho giao dịch nghiệp vụ thật** và **không idempotent**; nó chỉ tạo write load đơn giản. Trong bài test đánh giá khả năng chịu tải nghiệp vụ, thay bằng command thực tế: kiểm tra trạng thái/version, cập nhật nhiều bảng trong một transaction, tạo outbox nếu cần, commit hoặc rollback theo đúng quy tắc, và ghi nhận conflict như một kết quả riêng.
+That `UPDATE` **does not represent real business transactions** and **is not idempotent**; it merely generates simple write load. For capacity evaluations, substitute real business commands: status/version checks, multi-table transactional writes, outbox inserts, proper commits/rollbacks, and explicit conflict accounting.
 
-**Không nên trộn lẫn “90% query là SELECT” với “90% chi phí là đọc”.** Một thao tác ghi có thể phát sinh nhiều index update, WAL, khóa và đồng bộ; một SELECT có thể quét hàng triệu hàng. Đo từng nhóm và cả hỗn hợp để hiểu tác động chéo.
+**Never equate "90% of queries are SELECT" with "90% of cost is reads."** One write can trigger multiple index updates, WAL writes, locks, and replication sync; one `SELECT` can scan millions of rows. Measure each category individually and mixed together to see cross-effects.
 
-### Truy vấn cùng hình dạng nhưng tham số khác
+### Same Query Shape, Different Parameters
 
-Với cùng câu `WHERE tenant_id = ?`, tenant lớn có thể trả hàng nghìn kết quả trước LIMIT, tenant nhỏ chỉ có vài hàng. Một truy vấn phân trang sâu hoặc `status` hiếm có thể dùng kế hoạch khác. Cần lấy mẫu theo **độ chọn lọc** của bind values, không chỉ thay ngẫu nhiên `order_id`.
+In `WHERE tenant_id = ?`, a giant tenant may match thousands of rows before `LIMIT`, while a small tenant has only a few. Deep pages or rare `status` filters can switch plans entirely. Sample bind parameters by **selectivity distribution**, not uniform random `order_id`s alone.
 
-Trên PostgreSQL, prepared statements có thể dùng **custom plan** hoặc **generic plan** theo điều kiện của engine. Một lần `EXPLAIN` với literal chưa chắc đại diện cho kế hoạch của câu SQL mà JDBC gửi thực tế. Khi so sánh trước/sau tối ưu, ghi lại cách driver bind, khả năng server-side prepare, thống kê và phân bố tham số.
+In PostgreSQL, prepared statements switch between **custom plans** and **generic plans** per engine rules. An `EXPLAIN` with literals may not match the plan JDBC actually runs. When comparing before/after changes, record driver binding behavior, server-side prepare settings, statistics, and parameter distributions.
 
-## 5. Độ lệch truy cập, hot keys và tranh chấp khóa
+## 5. Access Skew, Hot Keys, and Lock Contention
 
-Nếu hai mươi thread cập nhật cùng một hàng, database phải phối hợp khóa và version; thông lượng không tăng tuyến tính theo số thread. Nếu các thread cập nhật hai mươi hàng độc lập, kết quả có thể khác hẳn.
+If twenty threads update the exact same row, the DB serializes locks and version updates; throughput stops scaling linearly with threads. If they update twenty independent rows, behavior looks completely different.
 
 ```text
-Workload A — phân bố đều:
+Workload A — uniform spread:
   T1 -> row 1     T2 -> row 2     T3 -> row 3
-  Ít tranh chấp trên cùng khóa (nhưng vẫn tranh chấp I/O)
+  Little lock contention (though still shares I/O)
 
 Workload B — hot key:
   T1 -> row 42 <- T2
             ^      ^
             T3     T4
-  Các transaction phải phối hợp ghi trên cùng hàng
+  Transactions must serialize writes on the same row
 ```
 
-Do đó nên tạo ít nhất ba kịch bản truy cập:
+Run at least three access scenarios:
 
-1. **Uniform/control:** tham số phân đều để đo baseline có ít tranh chấp.
-2. **Observed skew:** mô phỏng histogram tenant/khóa gần thực tế; đây là kịch bản dùng cho quyết định chính.
-3. **Stress hot spot:** tăng lệch, chẳng hạn dồn nhiều update vào cùng một nhóm khóa, để đo headroom và khả năng hệ thống xuống cấp có kiểm soát.
+1. **Uniform/control:** evenly spread parameters to measure a low-contention baseline.
+2. **Observed skew:** mirrors production tenant/key histograms; primary decision-making baseline.
+3. **Hotspot stress:** amplified skew targeting a small key group to measure headroom and graceful degradation.
 
-Cần ghi riêng **tỷ lệ conflict, lock wait, deadlock, số lần retry, transaction duration**. Một lần retry do deadlock thường chạy lại **toàn transaction**, không thể chỉ đo thời gian của SQL cuối. Retry vô hạn hoặc không có idempotency khiến benchmark vừa sai hiệu năng vừa nguy hiểm về tính đúng đắn.
+Separately record **conflict rates, lock waits, deadlocks, retry counts, and transaction durations**. A deadlock retry normally replays **the entire transaction**, never just the final SQL call. Unbounded retries or non-idempotent code corrupt both benchmarks and correctness.
 
-## 6. Cách phát tải: mô hình đóng và mô hình mở
+## 6. Load Generation: Closed-Loop vs. Open-Loop Models
 
-Hai kiểu mô phỏng tải không tương đương:
+These two load patterns are not interchangeable:
 
-**Closed-loop (số client cố định):** mỗi virtual user gửi request, chờ kết quả, có thể chờ thêm *think time*, rồi mới gửi request tiếp. Nếu server chậm, tốc độ phát request tự giảm. Kiểu này phản ánh một số hành vi người dùng và phù hợp bài test concurrency cố định.
+**Closed-loop (fixed client count):** each virtual user sends a request, awaits the response, optionally pauses for *think time*, and then sends the next. If the server slows down, the request rate automatically drops. This reflects certain human browsing patterns and suits fixed-concurrency tests.
 
-**Open-loop (arrival rate cố định/định trước):** bộ phát tạo request theo lịch/tốc độ đích tương đối độc lập với tốc độ server trả lời. Khi server chậm, số request đang chờ có thể tăng. Kiểu này hữu ích khi yêu cầu đến từ hệ thống ngoài, queue hoặc traffic burst.
+**Open-loop (fixed/scheduled arrival rate):** the generator dispatches requests on a target arrival schedule independent of server response time. When the server slows down, in-flight queues grow. This models external arrivals, queues, and traffic bursts.
 
 ```text
 Closed-loop:
-client -> request -> chờ response -> think time -> request kế tiếp
+client -> request -> await response -> think time -> next request
                      |
-               server chậm -> số request/s thực phát giảm
+               slow server -> actual send rate drops
 
 Open-loop:
 clock  -> req 1
-       -> req 2 -> vẫn đến dù req 1 chưa xong
+       -> req 2 -> arrives even if req 1 hasn't finished
        -> req 3
                      |
-               server chậm -> queue/tồn đọng tăng
+               slow server -> queue/backlog grows
 ```
 
-Sai lầm phổ biến là dùng benchmark closed-loop với 20 threads, thấy p99 ổn và kết luận hệ thống chịu được 2.000 request/giây. **Concurrency không phải arrival rate**. Phải đo tốc độ thực phát, số request hoàn tất và thời gian chờ; một phép ước lượng ở trạng thái ổn định theo Little's Law là:
+A classic blunder is running a 20-thread closed-loop test, seeing steady p99, and claiming the system handles 2,000 req/s. **Concurrency is not arrival rate.** Measure actual sent rates, completed throughput, and wait times; Little's Law in steady state gives:
 
 \[
 L \approx \lambda \times W
 \]
 
-Trong đó `L` là số yêu cầu trung bình đang ở trong hệ thống, `λ` là throughput (request hoàn tất/giây) và `W` là thời gian tồn tại trung bình của yêu cầu. Công thức là **quan hệ trung bình trong điều kiện hệ thống ổn định**, không cho phép suy thẳng p99 từ số thread, cũng không đúng nếu cứ tăng arrival rate trong khi backlog tăng vô hạn.
+where `L` is average requests in the system, `λ` is completed throughput (requests/s), and `W` is average residence time. This links **averages in steady state**—never compute p99 from thread counts, nor apply it when arrival rates grow unbounded backlogs.
 
-### Coordinated omission
+### Coordinated Omission
 
-Một công cụ chỉ phát request mới **sau khi request trước hoàn tất** có thể bỏ sót những request *đáng lẽ phải đến* trong khoảng server bị treo. Kết quả latency histogram có thể **đẹp giả tạo**, vì không ghi nhận thời gian chờ của các lượt đến theo lịch.
+A generator that issues a new request **only after the prior one finishes** skips requests that *would have arrived* while the server stalled. Latency histograms look **artificially good** because scheduled wait times were omitted.
 
-Đối với workload open-loop, cần đo latency từ **thời điểm request theo lịch được xem là đến** hoặc dùng công cụ có cơ chế xử lý coordinated omission phù hợp. Nếu bộ phát tải không theo kịp lịch, phải ghi nhận *missed/late starts*, không lặng lẽ giảm request rate rồi vẫn báo đã đạt mục tiêu.
+For open-loop workloads, measure latency from **scheduled arrival time** or use load tools supporting coordinated-omission correction. If the generator itself falls behind schedule, log *missed/late starts* rather than quietly throttling down and reporting green numbers.
 
-## 7. Java/JDBC: một bộ đo tải nhỏ có chủ đích
+## 7. Java/JDBC: A Purpose-Built Minimal Load Probe
 
-Ví dụ sau là **harness đóng (closed-loop)** với `ExecutorService`, mỗi worker mượn connection riêng cho từng operation. Nó dùng dataset ở phần 3 và minh họa cách phối hợp ba operation, lấy mẫu hot tenant, đo latency end-to-end **ở lớp JDBC**, đếm lỗi và hoàn trả tài nguyên.
+The following is a **closed-loop harness** using `ExecutorService`, with each worker borrowing a connection per operation. It uses section 3's dataset to demonstrate mixing the three operations, sampling hot tenants, measuring end-to-end **JDBC-layer** latency, counting errors, and cleaning up resources.
 
-Đây **không thay thế công cụ tải production-grade**: nó chưa hỗ trợ arrival schedule, histogram streaming, HTTP latency, think time, warmup riêng, TLS, phân tán bộ phát hoặc bảo vệ khỏi coordinated omission. Số dòng dữ liệu và UPDATE được cố định cho database benchmark độc lập; **không chạy trên production**.
+It **does not replace production load tools**: it omits arrival schedules, streaming histograms, HTTP overhead, think time, separate warmup, TLS, distributed generators, and coordinated-omission protection. Data sizes and `UPDATE`s target a resettable benchmark DB—**never run against production**.
 
 ```java
 import javax.sql.DataSource;
@@ -294,7 +294,7 @@ public final class JdbcWorkloadProbe {
     public static Summary run(DataSource dataSource, int workers,
                               int operationsPerWorker) throws Exception {
         if (workers <= 0 || operationsPerWorker <= 0) {
-            throw new IllegalArgumentException("Số worker/operation phải > 0");
+            throw new IllegalArgumentException("workers/operations must be > 0");
         }
 
         ExecutorService executor = Executors.newFixedThreadPool(workers);
@@ -328,7 +328,7 @@ public final class JdbcWorkloadProbe {
                             }
                         } catch (SQLException failure) {
                             errors.increment();
-                            // Không tự retry: retry policy là một phần workload.
+                            // No auto-retry: retry policy belongs to workload definition.
                         } finally {
                             samplesNs.add(System.nanoTime() - started);
                         }
@@ -340,7 +340,7 @@ public final class JdbcWorkloadProbe {
             long startNs = System.nanoTime();
             startGate.countDown();
             for (Future<?> task : tasks) {
-                task.get(); // Không bỏ sót exception từ worker.
+                task.get(); // Surface any worker exceptions.
             }
             long elapsedNs = System.nanoTime() - startNs;
 
@@ -360,8 +360,8 @@ public final class JdbcWorkloadProbe {
     }
 
     private static long chooseOrderId(SplittableRandom random) {
-        // Cùng phép phân bucket được dùng lúc sinh dataset ở mục 3.
-        // 70% yêu cầu nhắm vào nhóm tenant nóng.
+        // Matches bucket formula used when generating section 3 dataset.
+        // 70% of requests target hot tenant group.
         boolean hot = random.nextDouble() < 0.70;
         long orderId;
         do {
@@ -390,7 +390,7 @@ public final class JdbcWorkloadProbe {
             ps.setQueryTimeout(3);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    // Phải tiêu thụ kết quả: không đo chỉ executeQuery().
+                    // Must consume results: never time only executeQuery().
                     rs.getLong("order_id");
                     rs.getBigDecimal("total_amount");
                     rs.getLong("version");
@@ -413,7 +413,7 @@ public final class JdbcWorkloadProbe {
             ps.setQueryTimeout(3);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    throw new SQLException("Thiếu row dự kiến trong data test");
+                    throw new SQLException("Missing expected row in test data");
                 }
                 rs.getString("status");
                 rs.getBigDecimal("total_amount");
@@ -435,7 +435,7 @@ public final class JdbcWorkloadProbe {
             ps.setLong(2, tenantId);
             ps.setQueryTimeout(3);
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("UPDATE không khớp row test");
+                throw new SQLException("UPDATE missed test row");
             }
         }
     }
@@ -449,10 +449,10 @@ public final class JdbcWorkloadProbe {
 }
 ```
 
-Ví dụ cách gọi sau khi khởi tạo `DataSource` bằng pool của ứng dụng test:
+Sample invocation after initializing a pooled test `DataSource`:
 
 ```java
-// Đo sau khi đã có bước warmup riêng, trên database có dữ liệu đã seed.
+// Measure after a separate warmup step, on a seeded database.
 var result = JdbcWorkloadProbe.run(dataSource, 16, 2500);
 System.out.printf(
     "attempted=%d errors=%d rps=%.1f p50=%.1fms p95=%.1fms p99=%.1fms%n",
@@ -460,57 +460,57 @@ System.out.printf(
     result.p50Ms(), result.p95Ms(), result.p99Ms());
 ```
 
-### Những giới hạn bắt buộc ghi trong báo cáo
+### Mandatory Caveats to Include in Any Report
 
-- Đây là **closed-loop**: mỗi worker chờ operation trước hoàn tất rồi mới gọi operation sau. Tăng `workers` không tương đương đặt một arrival rate độc lập.
-- `attempted / elapsedSeconds` tính **throughput đã được thử**, gồm cả yêu cầu lỗi; để báo **goodput**, cần riêng `success = attempted - errors` và xác nhận các kết quả “đúng nghiệp vụ”. Một lệnh `SELECT` trả HTTP 200 nhưng dữ liệu sai không được tính là thành công.
-- Latency đo từ trước `getConnection()` đến sau khi đọc/ghi xong, vì vậy bao gồm **thời gian chờ pool và thời gian JDBC**, nhưng **không** bao gồm HTTP, deserialize request, serialize response, mạng từ load generator hay side effect khác.
-- Mọi mẫu latency được giữ trong RAM và sort sau test; chỉ phù hợp lượt test có kích thước hạn chế. Chạy hàng triệu/billion request nên dùng histogram streaming/công cụ chuyên dụng, tránh tự tạo áp lực heap ở load generator.
-- `touchVersion()` là phép ghi giả lập không có kiểm tra nghiệp vụ, dùng trên **database test có thể reset**. Nó không mô phỏng hết transaction thật và có thể làm thay đổi distribution/cache trong quá trình benchmark.
-- Dataset generator cũng dùng khóa suy từ `order_id`; hai phân bố dữ liệu và truy cập ở đây được gắn với nhau để ví dụ có thể tái lập. Một workload có tính đại diện hơn phải điều chỉnh độc lập hai phân bố từ telemetry đã tổng hợp.
-- Cần đo tỷ lệ lỗi/timeout, không được xóa mẫu chậm hoặc chỉ báo percentile trên yêu cầu thành công. Nếu connection pool quá nhỏ hoặc hệ thống đến ngưỡng, lỗi có thể tăng trong khi p99 của **nhóm thành công** nhìn có vẻ ổn.
+- This is **closed-loop**: each worker waits for its prior operation before starting the next. Raising `workers` is not setting an independent arrival rate.
+- `attempted / elapsedSeconds` reports **attempted throughput**, including errors; to report **goodput**, isolate `success = attempted - errors` and validate business correctness. A `SELECT` returning HTTP 200 with stale/wrong rows is not a success.
+- Latency spans from before `getConnection()` until read/write completion, covering **pool waits and JDBC time**, yet **excluding** HTTP, request deserialization, response serialization, generator network hops, and external side effects.
+- All samples stay in RAM and sort post-run, suiting only bounded runs. Multi-million-request runs need streaming histograms/dedicated tools to avoid heap pressure inside the load generator.
+- `touchVersion()` is a synthetic write lacking business checks for a **resettable test DB**. It omits full transactional complexity and alters caches/distributions during runs.
+- The generator couples access and storage distributions via `order_id` so the example stays reproducible. More realistic workloads calibrate both distributions independently from aggregated telemetry.
+- Always report error/timeout rates—never discard slow samples or compute percentiles solely over successes. When pools or DBs saturate, errors rise while successful-only p99 can look falsely calm.
 
-## 8. Thiết kế pha thử nghiệm và đường cong tải
+## 8. Designing Test Phases and Load Curves
 
-Một bài đo chỉ chạy 30 giây ở 16 threads chưa đủ. Cần xác định **điểm đạt SLO, điểm bão hòa và cách hệ thống hồi phục**.
+A single 30-second run at 16 threads proves little. Map **the SLO boundary, saturation knee, and recovery behavior**.
 
-| Pha | Cách thực hiện | Mục đích |
+| Phase | Execution | Purpose |
 | --- | --- | --- |
-| Chuẩn bị | Tạo schema/data/index, cập nhật statistics, kiểm tra tỷ lệ và phân bố | Tránh benchmark sai do dữ liệu không đúng |
-| Warmup | Chạy tải vừa phải rồi bỏ metric trong khoảng warmup khỏi kết quả chính | Ổn định JIT, pool, cache và kế hoạch truy vấn |
-| Baseline | Chạy mức tải hiện tại theo phân bố thực | So sánh sau thay đổi |
-| Step/ramp | Tăng arrival rate hoặc concurrency theo từng nấc, giữ đủ lâu ở mỗi nấc | Tìm ngưỡng p95/p99, error rate và bão hòa |
-| Burst | Tăng nhanh tải theo kịch bản đỉnh ngắn | Đo backlog, pool wait và khả năng hồi phục |
-| Soak | Giữ tải trong nhiều giờ theo mục tiêu | Phát hiện bloat, memory leak, log growth, GC và suy giảm theo thời gian |
-| Recovery | Hạ tải, xem hệ thống thoát backlog; tùy mục tiêu thử failover | Đo khả năng phục hồi sau quá tải/sự cố |
+| Preparation | Build schema/data/indexes, update stats, verify ratios and skew | Avoid invalid tests from flawed seeding |
+| Warmup | Run moderate traffic and discard warmup metrics from main results | Stabilize JIT, pools, caches, and query plans |
+| Baseline | Run current normal load with realistic skew | Comparison anchor after changes |
+| Step/ramp | Increase arrival rate or concurrency in steps, holding each step steady | Locate p95/p99 knees, error onset, and saturation |
+| Burst | Spike load sharply in short bursts | Measure backlogs, pool waits, and recovery |
+| Soak | Sustain target load for hours | Catch bloat, memory leaks, log growth, GC, and slow drift |
+| Recovery | Drop load and watch backlog drain; optionally test failover | Measure recovery from overload or failures |
 
-Khi so sánh index A và B, dùng **cùng workload, cùng quy mô dữ liệu, cùng hạ tầng và trạng thái được kiểm soát**; chạy nhiều lần và ghi lại độ biến thiên. Không so một kịch bản cache lạnh với một kịch bản đã cache nóng rồi kết luận index mới giúp nhanh gấp đôi.
+When comparing index A vs. B, hold **workload, data scale, infrastructure, and state controlled**; repeat runs and report variance. Never compare a cold-cache baseline against a warm-cache run and declare an index 2x faster.
 
-### Cache nóng và cache lạnh đều có giá trị
+### Both Warm and Cold Caches Matter
 
-- **Warm cache:** nhiều index/data pages đã ở RAM; phản ánh hệ thống ổn định nếu working set vừa bộ nhớ và truy cập lặp.
-- **Cold/recovery cache:** nhiều page chưa được nạp; phản ánh startup, failover hoặc thay đổi working set. Có thể tăng disk I/O và latency rõ rệt.
+- **Warm cache:** index/data pages sit in RAM; reflects steady state when working sets fit memory and repeat.
+- **Cold/recovery cache:** pages are uncached; reflects startups, failovers, or shifting working sets, driving sharp disk I/O and latency increases.
 
-Không nên xóa cache hệ điều hành trên máy chung hoặc can thiệp vào hệ thống khác để “thử cache lạnh”. Dùng môi trường độc lập, restart có kiểm soát hoặc một phương pháp được đội vận hành chấp thuận. Ghi rõ mức cache đạt được; đừng khẳng định “cold” chỉ vì vừa chạy lệnh nào đó.
+Never flush OS caches on shared machines or disrupt other workloads to "force a cold test." Use isolated environments, controlled restarts, or operator-approved methods. Report actual cache states rather than claiming "cold" casually.
 
-## 9. Đo đúng metric ở cả Java và cơ sở dữ liệu
+## 9. Capturing Proper Metrics Across Java and Database
 
-Một API có p99 tăng có thể do chờ pool, khóa DB, network, GC hoặc SQL scan. Cần đo ở các lớp để tìm nút thắt.
+High API p99 can stem from pool waits, DB locks, network, GC, or SQL scans. Instrument across layers to isolate the cause.
 
-| Lớp | Metric cần thu | Câu hỏi |
+| Layer | Metrics to collect | Questions |
 | --- | --- | --- |
-| Bộ phát tải | Requests scheduled/sent/completed, late starts, lỗi phía client, CPU | Công cụ có phát đúng tốc độ đích không? |
-| HTTP/API | End-to-end p50/p95/p99, goodput, timeout, status codes | Người dùng trải nghiệm thế nào? |
-| Java runtime | CPU, heap, GC pause, thread count, queue depth | Có nghẽn trước khi chạm DB không? |
-| Connection pool | Active/idle/pending, acquire time, usage time | Yêu cầu đang đợi pool hay giữ connection quá lâu? |
-| JDBC/ORM | SQL count, query duration, N+1, flush/commit time | Một use case thực hiện bao nhiêu SQL và round-trip? |
-| DB execution | Plan, rows scanned/returned, buffers, temp files, I/O | SQL dùng index/scan/sort ra sao? |
-| Concurrency | Lock waits, deadlocks, retries, transaction duration | Có hotspot/transaction dài hay không? |
-| Durability/replication | WAL rate, checkpoints, replication lag, disk free | Tải ghi có đẩy rủi ro sang log/replica không? |
+| Load generator | Requests scheduled/sent/completed, late starts, client errors, CPU | Did the tool sustain the target schedule? |
+| HTTP/API | End-to-end p50/p95/p99, goodput, timeouts, status codes | What did users actually experience? |
+| Java runtime | CPU, heap, GC pauses, thread counts, queue depth | Did bottlenecks occur before reaching the DB? |
+| Connection pool | Active/idle/pending, acquire time, usage time | Are requests queuing on the pool or holding connections too long? |
+| JDBC/ORM | SQL count, query duration, N+1, flush/commit time | How many SQL calls and round trips per use case? |
+| DB execution | Plans, rows scanned/returned, buffers, temp files, I/O | How are queries using indexes, scans, and sorts? |
+| Concurrency | Lock waits, deadlocks, retries, transaction duration | Are hotspots or long transactions stalling work? |
+| Durability/replication | WAL rate, checkpoints, replication lag, disk free | Does write load endanger logs or replicas? |
 
-**p95 và p99 không phải trung bình.** Nếu có 10.000 yêu cầu, p99 gần phản ánh mốc mà khoảng 99% mẫu có latency không vượt quá (theo quy ước percentile được dùng); nó không có nghĩa 1% còn lại “không quan trọng”. Các lỗi timeout phải được báo riêng, vì tùy cách đo chúng có thể bị loại khỏi histogram thành công.
+**p95 and p99 are not averages.** Across 10,000 requests, p99 marks roughly the threshold not exceeded by ~99% of samples (per the chosen percentile rule)—it never implies the slowest 1% "doesn't matter." Report timeouts separately so they aren't quietly dropped from success histograms.
 
-Phân tích truy vấn bằng PostgreSQL:
+Analyzing queries with PostgreSQL:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -521,107 +521,107 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 50;
 ```
 
-`EXPLAIN ANALYZE` thực thi câu SQL; ví dụ là SELECT phù hợp để kiểm tra trên môi trường test. Với UPDATE/DELETE, chạy `EXPLAIN ANALYZE` có thể thay đổi dữ liệu; đừng dùng trực tiếp trên production mà không có biện pháp an toàn. Khi workload có nhiều tenant lớn/nhỏ, chạy trên các mẫu tham số **đại diện**, không chỉ một tenant “đẹp”.
+`EXPLAIN ANALYZE` executes the SQL statement; this `SELECT` suits test environments. On `UPDATE`/`DELETE`, `EXPLAIN ANALYZE` alters data—never run directly on production without safeguards. For multi-tenant skew, sample **representative** hot and cold parameters rather than one flattering tenant.
 
-Khi đọc execution plan, quan sát loại scan, filter, row estimate so với actual, sort method, temporary files, buffer hits/reads và I/O timing nếu đã bật. Một index mới có thể giúp tenant nóng nhưng làm ghi chậm hơn; đánh giá **cả hệ thống** chứ không chỉ thời gian câu SELECT sau khi tạo index.
+Inspect scan types, filters, estimated vs. actual rows, sort methods, temp files, buffer hits/reads, and `track_io_timing` if enabled. A new index may speed a hot tenant's reads while slowing writes; evaluate **the entire system** rather than one `SELECT` time post-index.
 
-## 10. Đọc kết quả và quyết định có tối ưu hay chưa
+## 10. Interpreting Results and Deciding Whether Optimization Succeeded
 
-Không có “số RPS tốt” độc lập với yêu cầu. Đặt **SLO và điều kiện pass/fail trước khi chạy**, chẳng hạn (ví dụ giả định):
+There is no "good RPS" divorced from requirements. Define **SLOs and pass/fail gates upfront**, e.g. (hypothetical):
 
 ```text
-Mức tải mục tiêu: 300 arrival requests/giây, chạy ổn định 20 phút
-Yêu cầu:
-  - tỷ lệ lỗi hạ tầng dưới 0,1%
-  - p95 end-to-end dưới 180 ms
-  - p99 end-to-end dưới 400 ms
-  - không xuất hiện lỗi vi phạm bất biến đơn hàng
-  - replica lag và thời gian chờ pool trong ngưỡng vận hành đã chọn
+Target load: 300 arrival requests/second sustained for 20 minutes
+Requirements:
+  - infra error rate < 0.1%
+  - end-to-end p95 < 180 ms
+  - end-to-end p99 < 400 ms
+  - zero order invariant violations
+  - replica lag and pool waits within defined operational bounds
 ```
 
-Các con số này chỉ minh họa phương pháp đặt điều kiện; không phải mức chuẩn chung cho Java hay PostgreSQL.
+These numbers illustrate gate-setting only, never universal Java or PostgreSQL targets.
 
-Một bảng báo cáo mẫu nên **tránh điền số giả làm kết quả thật**:
+A reporting table must **never substitute placeholder guesses for real results**:
 
-| Chỉ số | Baseline | Sau thay đổi | Nguồn |
+| Metric | Baseline | Post-change | Source |
 | --- | --- | --- | --- |
-| Kịch bản và data version | Ghi mã phiên bản | Giữ nguyên hoặc ghi khác biệt | Manifest môi trường |
-| Arrival rate / sent / completed | Giá trị đo | Giá trị đo | Load generator |
-| Goodput và lỗi/timeout | Giá trị đo | Giá trị đo | Client/server traces |
-| API p50/p95/p99 | Giá trị đo | Giá trị đo | Histogram/metrics |
-| Pool acquire p95/p99 | Giá trị đo | Giá trị đo | Pool metrics |
-| DB CPU/I/O, lock wait | Giá trị đo | Giá trị đo | DB monitoring |
-| WAL rate/replica lag | Giá trị đo | Giá trị đo | DB/replication |
-| Vi phạm bất biến | Số lượng + bằng chứng | Số lượng + bằng chứng | Kiểm tra trạng thái dữ liệu |
+| Scenario and data version | Record version tag | Keep identical or note diff | Environment manifest |
+| Arrival rate / sent / completed | Measured | Measured | Load generator |
+| Goodput and errors/timeouts | Measured | Measured | Client/server traces |
+| API p50/p95/p99 | Measured | Measured | Histograms/metrics |
+| Pool acquire p95/p99 | Measured | Measured | Pool metrics |
+| DB CPU/I/O, lock waits | Measured | Measured | DB monitoring |
+| WAL rate / replica lag | Measured | Measured | DB/replication |
+| Invariant violations | Count + evidence | Count + evidence | Data integrity checks |
 
-Đọc kết quả theo thứ tự:
+Evaluate results in order:
 
-1. **Bài test có hợp lệ?** Generator có đúng lịch, có lỗi phía client, dữ liệu có đúng phân bố, ứng dụng có hoàn thành đúng công việc?
-2. **SLO có đạt ở mức tải mục tiêu?** Cần đánh giá p95/p99, lỗi, goodput và backlog *cùng nhau*.
-3. **Hệ thống nghẽn ở đâu?** Pool, SQL, lock, disk, WAL, CPU, GC, network hay dependency ngoài?
-4. **Thay đổi có tạo trade-off khác?** Index mới giảm SELECT nhưng tăng chi phí UPDATE, cache giúp p50 nhưng p99 vẫn chịu timeout, batch tăng throughput nhưng transaction dài hơn?
-5. **Kết quả có lặp lại được?** Cùng manifest và môi trường, nhiều lần chạy có cho kết quả cùng xu hướng không?
+1. **Was the test valid?** Did the generator hold schedule without client errors, did data match skew, and did the app complete real work?
+2. **Did SLOs hold at target load?** Evaluate p95/p99, errors, goodput, and backlogs *together*.
+3. **Where did the system bottleneck?** Pools, SQL, locks, disk, WAL, CPU, GC, network, or external dependencies?
+4. **Did the change introduce trade-offs?** Faster SELECTs vs. slower UPDATEs from an index, better p50 with persistent p99 timeouts, higher batch throughput at the cost of longer transactions?
+5. **Are results reproducible?** Do repeated runs under the same manifest show consistent trends?
 
-Trước khi kết luận “tối ưu thành công”, kiểm tra **tính đúng đắn**: số đơn không âm nếu invariant yêu cầu, không có booking trùng, không mất outbox event, số hàng cập nhật đúng, không có lỗi idempotency. Performance tốt trên dữ liệu sai không phải hiệu năng đạt yêu cầu.
+Before claiming success, verify **correctness**: non-negative counts where invariants demand, zero duplicate bookings, zero lost outbox events, exact affected rows, and intact idempotency. Fast throughput over corrupted data fails requirements.
 
-## 11. Những sai lầm thường khiến benchmark vô nghĩa
+## 11. Mistakes That Render Benchmarks Meaningless
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why it misleads | Fix |
 | --- | --- | --- |
-| 100 dòng dữ liệu thay vì hàng triệu | Toàn bộ dữ liệu nằm trong cache, query plan khác | Seed số hàng, kích thước hàng và thống kê đại diện |
-| Mọi tenant đều giống nhau | Bỏ sót hot tenant, lệch dữ liệu và tranh chấp | Giữ histogram tenant/key/query thực tế |
-| Mọi request đều `SELECT 1` | Không phản ánh JOIN, sort, transaction và WAL | Mô phỏng operation/use case thật |
-| Chỉ đọc trang đầu | Bỏ sót trang sâu, filter hiếm và báo cáo | Phân mẫu theo page depth, predicate, số hàng |
-| Không có job nền | Thiếu cạnh tranh I/O, lock, vacuum và log | Chạy những background task quan trọng |
-| Không warmup hoặc so cold vs warm | JIT/cache và plan thay đổi giữa hai lượt | Quy định warmup/cache state và chạy nhiều lần |
-| Chỉ tăng số thread | Không kiểm soát arrival rate hay backlog | Dùng open-loop khi mục tiêu là lưu lượng đến |
-| Đếm attempted là successful | Timeout/data corruption bị che | Ghi sent/completed/goodput/error/correctness riêng |
-| Chỉ đo trung bình | Bỏ lỡ tail latency và timeout | p95/p99, histogram và error rate |
-| Load generator hết CPU | Bài test đo khả năng generator, không phải server | Giám sát generator và phân tán khi cần |
-| Sử dụng data production không được bảo vệ | Vi phạm quyền riêng tư và an toàn | Dùng dữ liệu tổng hợp/ẩn danh đúng quy trình |
-| Chạy UPDATE benchmark trên production | Tạo dữ liệu sai và khóa thật | Chỉ chạy trên môi trường cách ly có thể reset |
+| 100 rows instead of millions | Everything stays cached; planner picks toy plans | Seed realistic row counts, sizes, and stats |
+| Every tenant identical | Misses hot tenants, skew, and contention | Preserve real tenant/key/query histograms |
+| Every request runs `SELECT 1` | Misses joins, sorts, transactions, and WAL | Simulate real use cases and operations |
+| Reading only page 1 | Misses deep paging, rare filters, and reports | Sample across page depths, predicates, row counts |
+| No background jobs | Ignores I/O, lock, vacuum, and log competition | Run essential background tasks alongside load |
+| No warmup or mixing cold vs. warm | JIT/caches/plans shift mid-run | Define warmup/cache states and repeat runs |
+| Only scaling threads | Leaves arrival rates and backlogs uncontrolled | Use open-loop when testing arrival rates |
+| Counting attempts as successes | Hides timeouts and data corruption | Separate sent/completed/goodput/errors/correctness |
+| Measuring averages only | Hides tail latencies and timeouts | Track p95/p99, histograms, and error rates |
+| Generator hits 100% CPU | Measures generator bottleneck, not server | Monitor generator resources and scale out |
+| Using unprotected production data | Violates privacy and security | Use properly anonymized/synthetic datasets |
+| Running `UPDATE` benchmarks on prod | Corrupts real data and takes real locks | Test only in isolated, resettable environments |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài tập 1: dữ liệu đều nhưng traffic lệch
+### Exercise 1: Uniform Data vs. Skewed Traffic
 
-Một bộ đo có 1.000 tenant, mỗi tenant đúng 1.000 đơn và mỗi tenant được chọn với xác suất 0,1%. Thực tế 5 tenant tạo ra 80% yêu cầu. Bài benchmark có nguy cơ bỏ sót điều gì?
+A test suite seeds 1,000 tenants with 1,000 orders each and picks tenants uniformly (0.1% each). In reality, 5 tenants generate 80% of requests. What risks does the test miss?
 
-**Đáp án:** bỏ sót tenant/khóa nóng, cache và lock contention, mức sử dụng tài nguyên lệch giữa tenant, cũng như khả năng query planner có lựa chọn khác cho tenant nhiều dữ liệu. Phải mô hình hóa phân bố **lưu trữ** và **truy cập** riêng, lấy mẫu theo telemetry.
+**Answer:** misses hot tenants/keys, cache and lock contention, skewed resource usage across tenants, and planner choices triggered on high-volume tenants. Model **storage** and **access** distributions separately from live telemetry.
 
-### Bài tập 2: p99 cải thiện nhưng tỷ lệ lỗi tăng
+### Exercise 2: Better p99, Higher Error Rate
 
-Trước tối ưu: p99 của nhóm thành công là 300 ms, lỗi 0,1%. Sau tối ưu: p99 của nhóm thành công là 150 ms, lỗi 8%. Có thể coi hệ thống nhanh hơn không?
+Before: success p99 = 300 ms, errors = 0.1%. After: success p99 = 150 ms, errors = 8%. Is the system faster?
 
-**Đáp án:** không. Nhiều request chậm có thể đã thành timeout và bị loại khỏi histogram. Phải báo sent/completed/goodput, lỗi, timeout và latency của tất cả request theo chính sách đo; nếu vượt error budget thì thay đổi không đạt.
+**Answer:** no. Slow requests likely timed out and dropped out of success histograms. Report sent/completed/goodput, errors, timeouts, and latencies across all requests per policy; blowing the error budget fails the change.
 
-### Bài tập 3: concurrency không phải RPS
+### Exercise 3: Concurrency Is Not RPS
 
-Một script có 10 worker, mỗi worker gọi SQL và đợi phản hồi rồi mới gọi tiếp. Khi DB chậm, số RPS giảm còn một nửa. Điều này chứng minh hệ thống chịu được arrival rate ban đầu không?
+A 10-worker script sends SQL and waits for each response before sending the next. When the DB slows down, RPS halves. Does this prove the system handles the initial arrival rate?
 
-**Đáp án:** không. Đây là closed-loop với tốc độ phát tự giảm khi server chậm. Nếu mục tiêu là tải đến cố định, cần mô hình open-loop và ghi backlog/late starts, đồng thời tránh coordinated omission.
+**Answer:** no. Closed-loop senders naturally slow down when the server stalls. For fixed arrival rates, run open-loop tests, track backlogs/late starts, and guard against coordinated omission.
 
-### Bài tập 4: chọn chỉ số để tối ưu
+### Exercise 4: Picking What to Optimize
 
-API p99 tăng vào giờ cao điểm. SQL duration p95 chỉ 8 ms, nhưng pool pending tăng, thời gian mượn connection p99 lên 900 ms. Nên chỉ thêm index trước không?
+API p99 spikes at peak hours. SQL p95 is only 8 ms, while pool pending climbs and connection acquire p99 hits 900 ms. Should you start by adding indexes?
 
-**Đáp án:** chưa có đủ bằng chứng. Cần điều tra connection được giữ quá lâu (HTTP bên trong transaction, ORM lazy loading, connection leak, transaction dài) và cấu hình pool/DB. Thêm index chỉ có ích khi query plan là nút thắt được đo.
+**Answer:** not enough evidence yet. Investigate why connections stay held (HTTP inside transactions, ORM lazy loads, connection leaks, long transactions) and check pool/DB sizing. Indexes help only when query plans are the measured bottleneck.
 
-### Bài tập 5: benchmark UPDATE nhưng bỏ kiểm tra nghiệp vụ
+### Exercise 5: Benchmarking `UPDATE` Without Business Checks
 
-Trong production, đặt chỗ dùng transaction đọc tồn, giảm số lượng có điều kiện, insert booking và outbox. Benchmark chỉ chạy `UPDATE version=version+1` rồi báo throughput cao. Có thể dùng kết quả đó để chọn kích thước DB production không?
+In production, reservations use a transaction reading stock, conditionally decrementing, and inserting a booking + outbox record. A benchmark runs only `UPDATE version=version+1` and reports great throughput. Can you size production DB hardware from that?
 
-**Đáp án:** không trực tiếp. Workload giả bỏ qua nhiều SQL, index update, transaction boundary, WAL/commit, lock và tính đúng đắn. Cần bổ sung transaction tương đương, kiểm tra kết quả, retries và contention thực tế.
+**Answer:** not directly. The toy workload skips multiple SQL calls, index updates, transaction boundaries, WAL/commits, locks, and correctness checks. Model the full equivalent transaction, verify invariants, and include realistic retries and contention.
 
-### Checklist chuẩn bị trước khi công bố kết quả
+### Pre-Publication Benchmark Checklist
 
-- Đã ghi rõ **câu hỏi benchmark**, workload, SLO, cấu hình và phạm vi đo chưa?
-- Dữ liệu có đúng số hàng, kích thước, tenant, độ lệch, lịch sử và trạng thái/NULL/quan hệ quan trọng chưa?
-- Phân bố **traffic và tham số** có phản ánh hot keys, filter, page depth, read/write mix và background tasks chưa?
-- Có tách closed-loop với open-loop, kiểm soát rate, think time, concurrency và coordinated omission chưa?
-- Đã warmup, kiểm soát cache, kiểm tra CPU của bộ phát, lập lại nhiều lượt và lưu manifest môi trường chưa?
-- Có đo p50/p95/p99, goodput, lỗi, backlog, pool wait, SQL plan, lock wait, WAL và replica lag chưa?
-- Có kiểm tra correctness, transaction/idempotency, dữ liệu test an toàn và khả năng reset sau từng lượt không?
-- Kết luận có dựa trên mức tải đạt SLO và trade-off, không chỉ một con số RPS đẹp không?
+- Documented **benchmark question**, workload, SLOs, configs, and measurement scope?
+- Do data volumes, row sizes, tenants, skew, history, NULLs, and relationships match?
+- Do **traffic and parameter distributions** reflect hot keys, filters, page depths, read/write mixes, and background jobs?
+- Separated closed-loop from open-loop, controlling rates, think time, concurrency, and coordinated omission?
+- Warmed up, controlled cache states, verified generator headroom, repeated runs, and archived environment manifests?
+- Measured p50/p95/p99, goodput, errors, backlogs, pool waits, SQL plans, lock waits, WAL, and replica lag?
+- Verified correctness, transaction/idempotency behavior, data privacy, and clean resets between runs?
+- Grounded conclusions in SLO-compliant loads and trade-offs rather than one flashy RPS number?
 
-**Kết luận:** Benchmark persistence đáng tin cậy không bắt đầu từ công cụ phát tải, mà bắt đầu từ **mô hình dữ liệu và truy cập đủ đại diện**. Cần giữ đúng độ lệch tenant/khóa, tỷ lệ đọc–ghi, transaction, mức đồng thời, cache và hạ tầng; sau đó đo cùng lúc latency đuôi, throughput thành công, lỗi và độ đúng nghiệp vụ. Khi các điều kiện thử và dữ liệu được ghi chép, kiểm chứng và lặp lại được, kết quả mới đủ giá trị để quyết định thêm chỉ mục, chỉnh query, tăng pool, đổi chiến lược transaction hoặc mở rộng database.
+**Conclusion:** Credible persistence benchmarking starts not with load-generator scripts, but with **representative data and access models**. Preserve tenant/key skew, read–write ratios, transactions, concurrency, cache states, and infrastructure limits; then measure tail latency, goodput, errors, and business correctness together. Only when test conditions and measurements are documented, verified, and repeatable do results justify adding indexes, rewriting queries, resizing pools, changing transaction boundaries, or scaling databases.

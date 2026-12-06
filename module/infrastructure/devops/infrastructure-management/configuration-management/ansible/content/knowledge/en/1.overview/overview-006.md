@@ -1,130 +1,130 @@
-# Phân biệt ansible-core, gói Ansible, collections và nền tảng thương mại
+# Distinguishing ansible-core, the Ansible Package, Collections, and Commercial Platforms
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `ansible-core`, gói cộng đồng `ansible`, Ansible Collections và Red Hat Ansible Automation Platform (AAP).
-- Chọn cách cài đặt phù hợp với mục tiêu học tập, tự động hóa cấu hình trên vài máy hoặc vận hành ở quy mô tổ chức.
-- Đọc một playbook có tên module dạng FQCN, xác định module nào thuộc lõi và module nào phải được cung cấp qua collection.
-- Kiểm tra phiên bản, nguồn cài đặt và phụ thuộc khi chuyển playbook từ máy cá nhân sang môi trường chạy chung.
+- Explain the roles of `ansible-core`, the community `ansible` package, Ansible Collections, and Red Hat Ansible Automation Platform (AAP).
+- Choose an installation option suited to learning, automating configuration on a few machines, or operating at organizational scale.
+- Read a playbook using FQCN module names and identify which modules belong to the core vs. which must be provided via collections.
+- Verify versions, installation sources, and dependencies when moving a playbook from a personal machine to a shared execution environment.
 
-## 1. Bốn khái niệm thường bị gọi chung là “Ansible”
+## 1. Four Concepts Often Collectively Called "Ansible"
 
-Giả sử một đội vận hành muốn quản lý cấu hình của 200 máy Linux. Họ cần một công cụ đọc *inventory*, kết nối tới máy đích, chạy *playbook* và sử dụng các module để bảo đảm trạng thái cấu hình. Khi số lượng đội sử dụng tăng, họ còn cần lịch chạy, phân quyền, quản lý thông tin xác thực và lưu vết các lần tự động hóa.
+Suppose an operations team wants to manage the configuration of 200 Linux machines. They need a tool to read *inventory*, connect to target machines, run *playbooks*, and use modules to enforce configuration state. As the number of using teams grows, they also need scheduling, access control, credential management, and audit trails of automation runs.
 
-Các nhu cầu đó thuộc **hai lớp khác nhau**: lớp thực thi nội dung tự động hóa và lớp tổ chức vận hành. Trong hệ sinh thái Ansible, bốn tên sau mô tả những phạm vi khác nhau:
+Those needs belong to **two different layers**: the automation content execution layer and the operational orchestration layer. In the Ansible ecosystem, four names describe distinct scopes:
 
-| Thành phần | Bản chất | Cung cấp chủ yếu | Cách thường dùng |
+| Component | Nature | Primarily provides | Typical usage |
 | --- | --- | --- | --- |
-| **`ansible-core`** | Gói Python chứa ngôn ngữ và bộ máy thực thi Ansible | CLI, xử lý inventory/playbook, cơ chế kết nối, plugin và các module tích hợp | Cài `ansible-core` rồi chọn thêm collection cần thiết |
-| **`ansible` (Ansible community package)** | Gói phân phối Python lớn hơn, phụ thuộc vào `ansible-core` | `ansible-core` cùng tập hợp các collection được cộng đồng tuyển chọn theo từng bản phát hành | Cài `ansible` để có sẵn nhiều module/plugin phục vụ nhiều loại hạ tầng |
-| **Ansible Collection** | Đơn vị đóng gói và phát hành **nội dung tự động hóa** | Module, plugin, role, playbook và tài liệu của một namespace cụ thể | Cài từ Ansible Galaxy, Automation Hub hoặc nguồn khác; gọi qua FQCN |
-| **Red Hat Ansible Automation Platform (AAP)** | Nền tảng thương mại để phát triển, chia sẻ, điều phối và quản trị automation | Automation controller, automation hub, Event-Driven Ansible, execution environments, phân quyền và khả năng quản trị | Triển khai/đăng ký nền tảng theo nhu cầu tổ chức và chính sách hỗ trợ |
+| **`ansible-core`** | Python package containing the Ansible language and execution engine | CLI, inventory/playbook processing, connection mechanics, plugins, and built-in modules | Install `ansible-core`, then selectively add needed collections |
+| **`ansible` (Ansible community package)** | Larger Python distribution package depending on `ansible-core` | `ansible-core` plus a community-curated set of collections per release | Install `ansible` to get many ready-to-use modules/plugins across varied infrastructure |
+| **Ansible Collection** | Packaging and distribution unit for **automation content** | Modules, plugins, roles, playbooks, and docs under a specific namespace | Install from Ansible Galaxy, Automation Hub, or other sources; reference via FQCN |
+| **Red Hat Ansible Automation Platform (AAP)** | Commercial platform for developing, sharing, orchestrating, and governing automation | Automation controller, automation hub, Event-Driven Ansible, execution environments, RBAC, and governance | Deploy/subscribe to the platform based on organizational needs and support policies |
 
-**Mối quan hệ quan trọng:** collection được *nạp bởi runtime*; gói `ansible` là một cách phân phối runtime kèm nhiều collection; AAP tổ chức việc chạy và quản trị nội dung Ansible qua những môi trường thực thi được cấu hình.
+**Key relationship:** collections are *loaded by the runtime*; the `ansible` package is one way of distributing the runtime bundled with many collections; AAP organizes running and governing Ansible content through configured execution environments.
 
 ```text
-                         Dự án tự động hóa
+                         Automation project
           inventory + playbooks + variables + roles
                                   |
                                   v
                      ansible-core (runtime)
                         |              |
-                  ansible.builtin   collections bổ sung
+                  ansible.builtin   additional collections
                                   |
-                           Máy được quản lý
-                      Linux, Windows, thiết bị mạng...
+                           Managed machines
+                      Linux, Windows, network devices...
 
-Gói pip "ansible": ansible-core + bộ collections do cộng đồng tuyển chọn
+pip package "ansible": ansible-core + community-curated collections
 
 Ansible Automation Platform:
-  controller / hub / Event-Driven Ansible / phân quyền / giám sát
+  controller / hub / Event-Driven Ansible / RBAC / monitoring
                                   |
                                   v
                Execution Environment (container)
-                   runtime + collections + phụ thuộc
+                   runtime + collections + dependencies
                                   |
                                   v
-                           Máy được quản lý
+                           Managed machines
 ```
 
-Trong bài này, “máy điều khiển” (*control node*) là nơi Ansible thực thi lệnh; “máy được quản lý” (*managed node*) là đích của playbook. Ở mô hình thông dụng, Ansible điều khiển từ xa qua SSH, WinRM hoặc giao thức phù hợp với thiết bị; việc dùng AAP không làm thay đổi định nghĩa hai vai trò đó.
+In this lesson, the "control node" is where Ansible executes commands; the "managed node" is the playbook's target. In the standard model, Ansible controls remotely over SSH, WinRM, or a device-appropriate protocol; using AAP does not change the definition of those two roles.
 
-## 2. `ansible-core`: phần lõi thực thi
+## 2. `ansible-core`: The Execution Core
 
-`ansible-core` là lựa chọn tối giản khi bạn muốn kiểm soát nội dung Ansible đưa vào môi trường chạy. Nó đảm nhiệm những công việc nền tảng:
+`ansible-core` is the minimal choice when you want tight control over what Ansible content enters your runtime environment. It handles the foundational work:
 
-1. Đọc inventory để biết các host và nhóm host.
-2. Đọc playbook YAML, triển khai task, điều kiện, vòng lặp, biến và template Jinja2.
-3. Dùng connection/action/strategy plugin phù hợp để tương tác với máy đích và điều phối tác vụ.
-4. Tìm và thực thi module hoặc plugin theo tên mà playbook yêu cầu.
+1. Reading inventory to determine hosts and host groups.
+2. Reading YAML playbooks and executing tasks, conditionals, loops, variables, and Jinja2 templates.
+3. Using appropriate connection/action/strategy plugins to interact with target machines and orchestrate tasks.
+4. Locating and executing modules or plugins requested by the playbook.
 
-Cài `ansible-core` vẫn có các lệnh quen thuộc như `ansible`, `ansible-playbook`, `ansible-inventory`, `ansible-doc` và `ansible-galaxy`. Bạn **không cần cài gói cộng đồng `ansible`** để chạy một playbook chỉ sử dụng nội dung tích hợp trong lõi.
+Installing `ansible-core` still gives you familiar commands such as `ansible`, `ansible-playbook`, `ansible-inventory`, `ansible-doc`, and `ansible-galaxy`. You **do not need the community `ansible` package** to run a playbook that uses only built-in core content.
 
-Ví dụ các module tích hợp:
+Examples of built-in modules:
 
-- `ansible.builtin.ping`: kiểm tra Ansible có thể kết nối và thực thi module trên host hay không; đây không phải ICMP ping.
-- `ansible.builtin.copy`: chép nội dung hoặc tệp tới host đích.
-- `ansible.builtin.template`: tạo tệp từ mẫu Jinja2.
-- `ansible.builtin.apt`: quản lý gói trên hệ dùng APT.
+- `ansible.builtin.ping`: verifies Ansible can connect and execute a module on the host; this is not ICMP ping.
+- `ansible.builtin.copy`: copies content or files to the target host.
+- `ansible.builtin.template`: creates files from Jinja2 templates.
+- `ansible.builtin.apt`: manages packages on APT-based systems.
 
-Những module này được tham chiếu qua `ansible.builtin`. Đây là **collection tổng hợp ảo** (*synthetic collection*) do `ansible-core` cung cấp, không phải collection mà bạn cần tải từ Galaxy. `ansible.legacy` cũng là collection tổng hợp ảo, có cơ chế tra cứu plugin tương thích với cách gọi tên cũ.
+These modules are referenced via `ansible.builtin`. This is a **synthetic collection** provided by `ansible-core`, not a collection you need to download from Galaxy. `ansible.legacy` is also a synthetic collection providing backward-compatible plugin lookup for legacy short names.
 
-Ví dụ playbook chỉ dùng lõi:
+Example playbook using only core:
 
 ```yaml
 ---
-- name: Tao tep cau hinh minh hoa
+- name: Create illustrative configuration file
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Tao mot tep do Ansible quan ly
+    - name: Create a file managed by Ansible
       ansible.builtin.copy:
         dest: /tmp/ansible-core-demo.txt
         content: "managed_by=ansible-core\n"
         mode: "0644"
 ```
 
-Task này có thể chạy chỉ với `ansible-core` trên máy Linux hoặc macOS có thư mục `/tmp` và Python phù hợp. Tên đầy đủ `ansible.builtin.copy` chỉ rõ module được cung cấp bởi lõi.
+This task can run with only `ansible-core` on a Linux or macOS machine that has `/tmp` and a compatible Python. The full name `ansible.builtin.copy` clearly indicates the module comes from core.
 
-**Giới hạn cần hiểu:** `ansible-core` không bao gồm mọi module cho AWS, thiết bị Cisco, Docker hoặc các dịch vụ chuyên biệt. Những khả năng đó có thể đến từ collection bên ngoài và các thư viện mà collection yêu cầu.
+**Important limitation:** `ansible-core` does not include modules for AWS, Cisco devices, Docker, or specialized services. Those capabilities come from external collections and any libraries those collections require.
 
-## 3. Gói `ansible`: bộ phân phối dành cho cộng đồng
+## 3. The `ansible` Package: Community Distribution
 
-Tên `ansible` xuất hiện trong nhiều ngữ cảnh. Khi nói về **gói Python có tên `ansible`**, ta đang nói tới *Ansible community package*.
+The name `ansible` appears in many contexts. When speaking about the **Python package named `ansible`**, we mean the *Ansible community package*.
 
-Gói này:
+This package:
 
-- Có `ansible-core` làm phụ thuộc nên vẫn dùng cùng nền tảng xử lý playbook và các CLI quen thuộc.
-- Đưa vào một bộ collection do cộng đồng tuyển chọn tại thời điểm phát hành; đó không phải toàn bộ collection có trên Ansible Galaxy.
-- Có lịch phát hành và **hệ đánh số phiên bản riêng** so với `ansible-core`. Ví dụ theo bảng phát hành của cộng đồng trong năm 2026, dòng Ansible 15.x sử dụng `ansible-core` 2.22; không suy ra phiên bản lõi từ chữ số của gói `ansible`.
+- Depends on `ansible-core`, so it uses the same playbook engine and familiar CLI tools.
+- Bundles a curated set of collections selected by the community at release time; this is not every collection available on Ansible Galaxy.
+- Has its own release schedule and **separate version numbering** compared to `ansible-core`. For example, per the 2026 community release schedule, the Ansible 15.x line uses `ansible-core` 2.22; never infer the core version from the `ansible` package's version number.
 
-Nếu cài gói `ansible`, bạn có nhiều nội dung sẵn dùng hơn. Nhưng nó **không tự cung cấp** giao diện quản trị tập trung, lịch chạy cho nhiều nhóm, RBAC hay các dịch vụ AAP.
+Installing the `ansible` package gives you more content out of the box. However, it **does not automatically provide** a centralized management UI, multi-team scheduling, RBAC, or AAP services.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- `pip install ansible-core`: bắt đầu với runtime và module/plugin tích hợp.
-- `pip install ansible`: bắt đầu với runtime cộng một tập collection có sẵn.
-- `ansible-galaxy collection install namespace.collection`: thêm hoặc cập nhật nội dung một collection từ nguồn phân phối đã cấu hình.
+- `pip install ansible-core`: start with the runtime and built-in modules/plugins.
+- `pip install ansible`: start with the runtime plus a curated bundle of collections.
+- `ansible-galaxy collection install namespace.collection`: add or update a collection from a configured distribution source.
 
-Một collection được cài riêng bằng `ansible-galaxy` có vòng đời độc lập. Việc nâng cấp `ansible-core` hoặc gói `ansible` không đồng nghĩa mọi collection cài riêng cũng được cập nhật theo.
+A collection installed separately with `ansible-galaxy` has an independent lifecycle. Upgrading `ansible-core` or the `ansible` package does not mean separately installed collections are automatically updated alongside it.
 
-## 4. Collections: mở rộng nội dung Ansible theo namespace
+## 4. Collections: Extending Ansible Content by Namespace
 
-Một collection đóng gói nội dung dưới dạng tên `namespace.collection`. Ví dụ:
+A collection packages content under a `namespace.collection` name. For example:
 
-| Collection | Ví dụ FQCN | Mục đích minh họa |
+| Collection | Example FQCN | Illustrative purpose |
 | --- | --- | --- |
-| `ansible.builtin` | `ansible.builtin.copy` | Module có sẵn trong `ansible-core` |
-| `community.general` | `community.general.ini_file` | Quản lý tham số trong tệp INI |
-| `ansible.posix` | `ansible.posix.authorized_key` | Quản lý public key SSH trên hệ POSIX |
-| `cisco.ios` | `cisco.ios.ios_config` | Tự động hóa cấu hình thiết bị Cisco IOS |
+| `ansible.builtin` | `ansible.builtin.copy` | Modules built into `ansible-core` |
+| `community.general` | `community.general.ini_file` | Manage parameters in INI files |
+| `ansible.posix` | `ansible.posix.authorized_key` | Manage SSH public keys on POSIX systems |
+| `cisco.ios` | `cisco.ios.ios_config` | Automate Cisco IOS device configuration |
 
-Ba phần của tên **`namespace.collection.plugin`** lần lượt chỉ không gian tên, collection và tên nội dung cụ thể. Cách gọi này là *Fully Qualified Collection Name* (**FQCN**).
+The three parts of **`namespace.collection.plugin`** specify the namespace, collection, and specific content item respectively. This naming form is a *Fully Qualified Collection Name* (**FQCN**).
 
-Collection do tác giả tạo có thể có cấu trúc nguồn như sau (chỉ là ví dụ):
+An authored collection can have a source layout such as (illustrative only):
 
 ```text
 my_namespace/
@@ -139,11 +139,11 @@ my_namespace/
     docs/
 ```
 
-Không phải collection nào cũng có đầy đủ mọi thư mục. Collection có thể chứa module, role, plugin (filter, lookup, inventory, connection...), playbook và tài liệu. **Collection không phải là một bản cài `ansible-core` riêng**: nội dung của nó cần runtime tương thích để thực thi.
+Not every collection contains all of these directories. A collection can hold modules, roles, plugins (filter, lookup, inventory, connection, etc.), playbooks, and documentation. **A collection is not a standalone `ansible-core` installation**: its content requires a compatible runtime to execute.
 
-### Cài và khai báo phụ thuộc
+### Installing and Declaring Dependencies
 
-Để thử riêng một collection:
+To try a single collection individually:
 
 ```bash
 ansible-galaxy collection install community.general
@@ -151,7 +151,7 @@ ansible-galaxy collection list
 ansible-doc -t module community.general.ini_file
 ```
 
-Trong dự án, hãy khai báo các collection cần thiết bằng `requirements.yml`:
+In a project, declare required collections in `requirements.yml`:
 
 ```yaml
 ---
@@ -160,25 +160,25 @@ collections:
   - name: ansible.posix
 ```
 
-Sau đó cài chúng:
+Then install them:
 
 ```bash
 ansible-galaxy collection install -r requirements.yml
 ```
 
-Ví dụ trên phù hợp để khám phá; khi dùng trong CI/CD và production, hãy **chốt phiên bản collection đã kiểm thử** qua khóa `version` trong `requirements.yml` và kiểm tra phiên bản `ansible-core` tương thích. Đối với các tổ chức, cần quản lý thêm phiên bản Python, gói hệ điều hành và thư viện Python mà module yêu cầu. Cài collection không bảo đảm tự cài đủ các phụ thuộc ngoài Ansible.
+The example above works for exploration; in CI/CD and production, **pin tested collection versions** using the `version` key in `requirements.yml` and check `ansible-core` compatibility. Organizations must also manage Python versions, OS packages, and Python libraries required by modules. Installing a collection does not guarantee that non-Ansible dependencies are automatically installed.
 
-Mặc định, collection cài thủ công qua `ansible-galaxy` thường nằm trong `~/.ansible/collections/ansible_collections/`, trừ khi đã cấu hình đường dẫn khác. Khi chuyển sang container hoặc execution environment, phải bảo đảm collection thực sự hiện diện trong **môi trường đang chạy job**, thay vì chỉ tồn tại trên laptop.
+By default, collections installed manually via `ansible-galaxy` usually reside in `~/.ansible/collections/ansible_collections/`, unless a different path is configured. When moving to containers or execution environments, ensure collections are genuinely present inside the **job execution environment**, rather than existing only on a laptop.
 
-### Tại sao nên dùng FQCN?
+### Why Use FQCNs?
 
-Hai collection có thể cùng định nghĩa plugin tên `copy` hoặc `config`. Nếu chỉ viết tên ngắn, kết quả phụ thuộc quy tắc tìm kiếm plugin và bối cảnh của playbook/role. Viết `ansible.builtin.copy` hoặc `community.general.ini_file` giúp người đọc biết chính xác nội dung đến từ đâu và giảm nhầm lẫn khi bổ sung collection.
+Two collections can both define a plugin named `copy` or `config`. If you only write the short name, resolution depends on plugin search rules and the playbook/role context. Writing `ansible.builtin.copy` or `community.general.ini_file` tells readers exactly where the content comes from and reduces ambiguity when adding collections.
 
-Từ khóa `collections:` trong playbook chỉ thiết lập phạm vi tìm kiếm cho một số tên ngắn; **nó không cài collection**. Vì vậy, khai báo `collections: [community.general]` mà chưa cài `community.general` vẫn có thể gặp lỗi không tìm thấy module.
+The `collections:` keyword in a playbook only sets the search scope for certain short names; **it does not install collections**. Therefore, declaring `collections: [community.general]` without installing `community.general` can still fail with a module-not-found error.
 
-## 5. Thử nghiệm: so sánh lõi và collection bổ sung
+## 5. Lab: Comparing Core and an Additional Collection
 
-Nên thực hiện trên một **môi trường Python ảo** riêng. Ví dụ trên Linux/macOS:
+Perform this in a dedicated **Python virtual environment**. Example on Linux/macOS:
 
 ```bash
 python3 -m venv .venv
@@ -190,24 +190,24 @@ python3 -m pip show ansible-core
 ansible-doc -t module ansible.builtin.copy
 ```
 
-`ansible --version` sẽ in phiên bản **ansible-core** hiện chạy. Bạn có thể quan sát đường dẫn Python và nơi Ansible tra cứu collection trong phần thông tin phiên bản.
+`ansible --version` prints the active **ansible-core** version. You can observe the Python path and where Ansible searches for collections in that version output.
 
-Tạo file `site.yml`:
+Create `site.yml`:
 
 ```yaml
 ---
-- name: Thuc hanh module tu core va collection
+- name: Practice modules from core and a collection
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Ghi dau hieu bang module cua core
+    - name: Write marker using core module
       ansible.builtin.copy:
         dest: /tmp/ansible-overview.txt
         content: "created_by=ansible\n"
         mode: "0644"
 
-    - name: Ghi cau hinh INI bang community.general
+    - name: Write INI config using community.general
       community.general.ini_file:
         path: /tmp/ansible-overview.ini
         section: app
@@ -216,23 +216,23 @@ Tạo file `site.yml`:
         mode: "0644"
 ```
 
-Với môi trường mới chỉ có `ansible-core`, task `ansible.builtin.copy` được cung cấp sẵn; task `community.general.ini_file` đòi hỏi collection `community.general`. Cài collection rồi chạy:
+In a fresh environment with only `ansible-core`, the `ansible.builtin.copy` task is built in; `community.general.ini_file` requires the `community.general` collection. Install the collection and run:
 
 ```bash
 ansible-galaxy collection install community.general
 
-# Xem truoc thay doi, neu module ho tro check/diff:
+# Preview changes, if modules support check/diff:
 ansible-playbook -i localhost, site.yml --check --diff
 
-# Ap dung tren may dang thuc hanh:
+# Apply on the practice machine:
 ansible-playbook -i localhost, site.yml
 ```
 
-Thí nghiệm chỉ tác động tới hai tệp dưới `/tmp` trên máy chạy lệnh. Lần chạy thực đầu tiên thường báo thay đổi do tạo tệp; lần chạy sau lý tưởng báo trạng thái không đổi nếu nội dung đã khớp. Đây là cách quan sát **tính hội tụ/idempotency** của những module trên.
+This experiment only touches two files under `/tmp` on the machine running the command. The first real run typically reports changes for creating the files; subsequent runs ideally report unchanged status if contents already match. This demonstrates **convergence and idempotency** for those modules.
 
-Nếu thay `python3 -m pip install ansible-core` bằng `python3 -m pip install ansible` trong một môi trường ảo **mới**, bộ collection do gói cộng đồng phát hành có thể đã bao gồm `community.general`. Hãy kiểm tra bằng `ansible-galaxy collection list` thay vì mặc định suy đoán mọi phiên bản đều có cùng tập collection.
+If you replace `python3 -m pip install ansible-core` with `python3 -m pip install ansible` in a **new** virtual environment, the community package's bundled collections may already include `community.general`. Check with `ansible-galaxy collection list` rather than assuming every version bundles the exact same collection set.
 
-Để xem rõ các gói Python nào được cài trong môi trường hiện tại:
+To inspect which Python packages are installed in the current environment:
 
 ```bash
 python3 -m pip show ansible ansible-core
@@ -240,85 +240,85 @@ ansible --version
 ansible-galaxy collection list
 ```
 
-Việc không thấy gói Python `ansible` khi đã cài `ansible-core` là hoàn toàn bình thường. Ngược lại, một collection có thể tồn tại ngoài môi trường `pip` (ví dụ thư mục người dùng), nên phải kiểm tra **cả gói Python lẫn đường dẫn collection** khi xử lý lỗi.
+Not seeing the `ansible` Python package when `ansible-core` is installed is completely normal. Conversely, a collection can exist outside the `pip` environment (such as in a user directory), so check **both Python packages and collection paths** when troubleshooting.
 
-## 6. Ansible Automation Platform: quản trị việc chạy automation
+## 6. Ansible Automation Platform: Governing Automation Execution
 
-Khi một cá nhân chạy `ansible-playbook` trên máy của mình, thông tin xác thực, môi trường Python và nhật ký thường gắn với máy đó. Trong tổ chức, cần thống nhất ai được chạy, chạy trên inventory nào, theo lịch gì, với phiên bản nội dung và thư viện nào, và ai có thể xem kết quả.
+When an individual runs `ansible-playbook` on their own machine, credentials, Python environments, and logs usually live on that machine. In an organization, you need agreement on who can run what, against which inventory, on what schedule, with which content and library versions, and who can view results.
 
-**Red Hat Ansible Automation Platform (AAP)** đáp ứng nhu cầu vận hành đó. Theo cách phân nhóm trong tài liệu AAP 2.6, các chức năng chính gồm:
+**Red Hat Ansible Automation Platform (AAP)** addresses those operational needs. As grouped in the AAP 2.6 documentation, the main capabilities include:
 
-| Khả năng | Thành phần / khái niệm trong AAP | Giá trị |
+| Capability | AAP component / concept | Value |
 | --- | --- | --- |
-| Điều phối chạy playbook | **Automation controller** (Automation Execution) | Project, inventory, credential, job template, workflow, phân quyền, lịch chạy và lịch sử job |
-| Phân phối nội dung | **Automation hub** (Automation Content) | Lưu trữ/chia sẻ collection và hình ảnh execution environment theo chính sách tổ chức |
-| Phản ứng theo sự kiện | **Event-Driven Ansible controller** (Automation Decisions) | Rulebook theo dõi event và kích hoạt hành động khi thỏa điều kiện |
-| Chạy nhất quán | **Automation execution environment (EE)** | Container image chứa runtime, collection và các phụ thuộc cần thiết |
-| Phân phối tải ở nhiều vị trí | **Automation mesh** | Kết nối và định tuyến công việc đến các execution node phù hợp |
+| Playbook execution orchestration | **Automation controller** (Automation Execution) | Projects, inventories, credentials, job templates, workflows, RBAC, schedules, and job history |
+| Content distribution | **Automation hub** (Automation Content) | Store/share collections and execution environment images according to organizational policy |
+| Event-driven response | **Event-Driven Ansible controller** (Automation Decisions) | Rulebooks monitor events and trigger actions when conditions match |
+| Consistent execution | **Automation execution environment (EE)** | Container image holding the runtime, collections, and required dependencies |
+| Multi-location workload distribution | **Automation mesh** | Connects and routes work to appropriate execution nodes |
 
-Trong một chu trình điển hình:
+In a typical lifecycle:
 
-1. Nhóm kỹ thuật lưu playbook, role và `requirements.yml` trong Git.
-2. Nhóm nền tảng xây dựng **execution environment** với phiên bản `ansible-core`, collection và dependency đã được kiểm thử.
-3. Automation controller lấy nội dung dự án, sử dụng inventory và credential được cấp quyền, rồi chạy job trong EE tương ứng.
-4. Người có quyền kiểm tra kết quả, nhật ký và lịch sử chạy; rulebook có thể kích hoạt workflow khi sự kiện phù hợp xuất hiện.
+1. Engineering teams store playbooks, roles, and `requirements.yml` in Git.
+2. Platform teams build an **execution environment** with tested versions of `ansible-core`, collections, and dependencies.
+3. Automation controller pulls project content, uses authorized inventories and credentials, and runs jobs inside the corresponding EE.
+4. Authorized users inspect results, logs, and run history; rulebooks can trigger workflows when matching events occur.
 
-**AAP không thay thế cú pháp playbook hay khái niệm collection.** Playbook được viết theo Ansible vẫn là nội dung được chạy; AAP bổ sung các cơ chế tổ chức, kiểm soát và mở rộng. Một job chạy thành công trên laptop vẫn có thể thất bại trong AAP nếu EE thiếu collection/thư viện, tài khoản chạy thiếu quyền, inventory không đúng hoặc thiết lập kết nối khác.
+**AAP does not replace playbook syntax or the collection concept.** Ansible-authored playbooks remain the executed content; AAP adds organizational, governance, and scaling mechanisms. A job that succeeds on a laptop can still fail in AAP if the EE lacks a collection/library, the run account lacks permissions, the inventory is wrong, or connection settings differ.
 
-### AAP, AWX, Galaxy và Automation Hub có giống nhau?
+### Are AAP, AWX, Galaxy, and Automation Hub the Same?
 
-- **AWX** là dự án nguồn mở ở thượng nguồn của công nghệ automation controller. Không nên mặc định AWX có cùng phạm vi sản phẩm, quy trình phát hành hay cam kết hỗ trợ như AAP thương mại.
-- **Ansible Galaxy** là hệ sinh thái/dịch vụ cộng đồng để khám phá và phân phối role, collection.
-- **Automation Hub** là thành phần phục vụ phân phối nội dung trong AAP, có thể phục vụ các quy trình nội dung được tổ chức quản lý và tuyển chọn.
-- **Collection community** và **collection có chứng nhận/hỗ trợ của nhà cung cấp** khác nhau về nguồn bảo trì, mức kiểm thử và chính sách hỗ trợ. Cài AAP không có nghĩa mọi collection bất kỳ trên Galaxy đều được Red Hat bảo đảm hỗ trợ.
+- **AWX** is the upstream open-source project behind automation controller technology. Do not assume AWX has the same product scope, release process, or support commitments as commercial AAP.
+- **Ansible Galaxy** is the community ecosystem/service for discovering and distributing roles and collections.
+- **Automation Hub** is the content distribution component within AAP, supporting organization-curated and managed content workflows.
+- **Community collections** and **vendor-certified/supported collections** differ in maintenance origin, testing rigor, and support policy. Installing AAP does not mean every arbitrary collection on Galaxy is supported by Red Hat.
 
-AAP là sản phẩm thương mại gắn với điều khoản và quyền hỗ trợ theo gói sử dụng; `ansible-core` và gói Ansible cộng đồng có thể dùng độc lập cho tự động hóa nguồn mở. Chọn nền tảng dựa trên yêu cầu quản trị thực tế, không chỉ dựa vào số lượng máy.
+AAP is a commercial product tied to subscription terms and support entitlements; `ansible-core` and the community `ansible` package can be used independently for open-source automation. Choose the platform based on actual governance needs, not merely host count.
 
-## 7. Chọn công cụ cho từng tình huống
+## 7. Choosing the Right Tooling for Each Scenario
 
-| Tình huống | Lựa chọn khởi đầu hợp lý | Lý do |
+| Scenario | Reasonable starting choice | Reason |
 | --- | --- | --- |
-| Học inventory, SSH, playbook, biến, template và các module nền tảng | `ansible-core` | Phạm vi nhỏ, thấy rõ những gì lõi cung cấp |
-| Muốn có nhiều module cho nhiều loại hạ tầng ngay lúc thử nghiệm | Gói `ansible` | Có sẵn bộ collection cộng đồng được tuyển chọn |
-| Tự động hóa một công nghệ cụ thể (Linux POSIX, thiết bị mạng, cloud...) | `ansible-core` + collection cần dùng | Chủ động phạm vi và phiên bản phụ thuộc |
-| Chạy CI/CD hoặc nhiều dự án cần kết quả lặp lại | Khóa phiên bản core/collection và chuẩn hóa EE | Hạn chế sai khác giữa máy phát triển và nơi chạy |
-| Nhiều đội cần phân quyền, lịch chạy, quy trình phê duyệt, báo cáo và quản trị tập trung | Đánh giá AAP theo nhu cầu tổ chức | Có các cơ chế điều phối, phân phối nội dung và quản trị ở mức nền tảng |
+| Learning inventory, SSH, playbooks, variables, templates, and core modules | `ansible-core` | Small scope; clearly shows what core provides |
+| Wanting many modules for varied infrastructure immediately during experimentation | `ansible` package | Includes a pre-selected bundle of community collections |
+| Automating a specific technology (Linux POSIX, network devices, cloud, etc.) | `ansible-core` + needed collections | Explicit control over scope and dependency versions |
+| Running in CI/CD or multiple projects needing repeatable results | Pinned core/collection versions and standardized EE | Minimizes drift between developer machines and runtime |
+| Multiple teams needing RBAC, schedules, approvals, reporting, and centralized governance | Evaluate AAP against organizational requirements | Provides platform-level orchestration, content distribution, and governance |
 
-**Hai nguyên tắc khi vận hành nhiều máy:**
+**Two principles when operating across many machines:**
 
-1. Tách **nội dung** (playbook, role, collection) khỏi **môi trường chạy** (core, Python, dependency và EE). Hai thứ cùng quyết định kết quả.
-2. Kiểm soát phiên bản và đánh giá thay đổi. `--check`/`--diff` giúp quan sát trước ở những module hỗ trợ, nhưng không chứng minh rằng mọi module hay hệ thống ngoài Ansible đều được mô phỏng đầy đủ.
+1. Separate **content** (playbooks, roles, collections) from the **runtime environment** (core, Python, dependencies, and EE). Together they determine the outcome.
+2. Control versions and review changes. `--check`/`--diff` help preview supported modules, but do not prove every module or external system is fully simulated.
 
-## 8. Những hiểu nhầm thường gặp và cách chẩn đoán
+## 8. Common Misconceptions and Troubleshooting
 
-| Nhận định hoặc lỗi | Cách hiểu và xử lý |
+| Statement or error | Correct understanding and resolution |
 | --- | --- |
-| “Chưa cài gói `ansible` thì không chạy được playbook.” | Sai; `ansible-core` cung cấp CLI và đủ khả năng chạy playbook dùng nội dung tích hợp. |
-| “`ansible.builtin` phải cài từ Galaxy.” | Sai; đây là collection tổng hợp của lõi. |
-| “Có `collections: [community.general]` trong playbook là đủ.” | Sai; khai báo đó không cài nội dung. Dùng `ansible-galaxy collection install` hoặc tích hợp collection vào EE. |
-| “Cài `ansible` là có toàn bộ module từ Galaxy.” | Sai; chỉ có tập collection được chọn trong bản phát hành cộng đồng, và những phụ thuộc ngoài collection vẫn có thể cần cài riêng. |
-| “Phiên bản Ansible 15 đồng nghĩa core 15.” | Sai; mỗi gói có cách đánh số riêng. Tra bảng tương thích và kiểm tra runtime thực tế. |
-| “Playbook chạy trên laptop nên đương nhiên chạy trong AAP.” | Sai; kiểm tra EE, collection, Python, credential, inventory, quyền và kết nối. |
-| “Dùng AAP thì mọi nội dung tự động hóa đều được hỗ trợ.” | Sai; phạm vi hỗ trợ tùy sản phẩm, phiên bản, nguồn nội dung và điều khoản của nhà cung cấp. |
+| "Without the `ansible` package installed, playbooks cannot run." | False; `ansible-core` provides the CLI and can run playbooks using built-in content. |
+| "`ansible.builtin` must be installed from Galaxy." | False; it is core's synthetic built-in collection. |
+| "Putting `collections: [community.general]` in the playbook is enough." | False; that declaration does not install content. Run `ansible-galaxy collection install` or bake the collection into the EE. |
+| "Installing `ansible` gives you every module from Galaxy." | False; it only includes the community release's curated collection set, and non-collection dependencies may still need separate installation. |
+| "Ansible version 15 means core 15." | False; each package has its own numbering. Check the compatibility matrix and verify the actual runtime. |
+| "The playbook ran on my laptop so it will naturally run in AAP." | False; verify the EE, collections, Python, credentials, inventory, permissions, and connectivity. |
+| "Using AAP means all automation content is supported." | False; support scope depends on product, version, content origin, and vendor terms. |
 
-Khi nhận lỗi `couldn't resolve module/action 'community.general.ini_file'`, hãy kiểm tra theo thứ tự: FQCN viết đúng chưa; collection đã được cài trong đúng môi trường chạy chưa; đường dẫn collection có được Ansible tìm kiếm không; phiên bản core có tương thích với collection không. Sử dụng `ansible-doc` và `ansible-galaxy collection list` từ **cùng môi trường** với lệnh thực thi job để tránh chẩn đoán nhầm.
+When encountering `couldn't resolve module/action 'community.general.ini_file'`, check in order: is the FQCN spelled correctly; is the collection installed in the right runtime environment; is the collection path searched by Ansible; is the core version compatible with the collection. Run `ansible-doc` and `ansible-galaxy collection list` from **the exact same environment** as the job command to avoid misdiagnosis.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-1. Một playbook chỉ có `ansible.builtin.copy` và `ansible.builtin.template` cần tối thiểu gói nào?  
-   **Đáp án:** `ansible-core` cùng các điều kiện chạy cơ bản phù hợp.
-2. Vì sao bạn có thể cài `ansible-core` rồi vẫn dùng được `community.general.ini_file`?  
-   **Đáp án:** vì `community.general` là collection riêng có thể cài bổ sung và được runtime nạp khi cần.
-3. Hai nhân viên chạy cùng repository nhưng nhận kết quả khác nhau. Ngoài inventory, cần kiểm tra những gì?  
-   **Đáp án:** phiên bản `ansible-core`, collection, Python/thư viện liên quan, cấu hình Ansible, credential và môi trường thực thi.
-4. Tổ chức muốn cấp quyền để nhiều nhóm chạy playbook theo lịch và lưu vết tập trung. Họ nên nghiên cứu thành phần nào?  
-   **Đáp án:** các khả năng của Ansible Automation Platform, nhất là automation controller và execution environments.
+1. What is the minimum package needed for a playbook using only `ansible.builtin.copy` and `ansible.builtin.template`?  
+   **Answer:** `ansible-core` along with appropriate basic runtime prerequisites.
+2. Why can you install `ansible-core` and still use `community.general.ini_file`?  
+   **Answer:** because `community.general` is a separate collection that can be installed additionally and loaded by the runtime when needed.
+3. Two engineers run the same repository but get different results. Aside from inventory, what should be checked?  
+   **Answer:** `ansible-core` version, collections, Python/related libraries, Ansible configuration, credentials, and execution environment.
+4. An organization wants to grant permissions for multiple teams to run playbooks on schedule with centralized audit logs. Which components should they evaluate?  
+   **Answer:** capabilities of Ansible Automation Platform, especially automation controller and execution environments.
 
-## Tài liệu chính thức để đối chiếu
+## Official References
 
-- [Installing Ansible — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html): hai gói `ansible-core` và `ansible`.
-- [Releases and maintenance — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html): vòng đời và bảng tương thích phiên bản.
-- [Using collections in a playbook](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_using_playbooks.html): FQCN và phạm vi tìm kiếm collection.
-- [Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): Galaxy, `requirements.yml` và đường dẫn cài đặt.
-- [Ansible components — Red Hat Ansible Automation Platform 2.6](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/discover-ansible_components): automation execution, content, decisions và mesh.
-- [Define, create, and build execution environments — AAP 2.6](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/administer-define__create__and_build_execution_environments): vai trò của môi trường thực thi dạng container.
+- [Installing Ansible — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html): the `ansible-core` and `ansible` packages.
+- [Releases and maintenance — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html): lifecycles and version compatibility tables.
+- [Using collections in a playbook](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_using_playbooks.html): FQCNs and collection search scope.
+- [Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): Galaxy, `requirements.yml`, and installation paths.
+- [Ansible components — Red Hat Ansible Automation Platform 2.6](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/discover-ansible_components): automation execution, content, decisions, and mesh.
+- [Define, create, and build execution environments — AAP 2.6](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/administer-define__create__and_build_execution_environments): role of container-based execution environments.

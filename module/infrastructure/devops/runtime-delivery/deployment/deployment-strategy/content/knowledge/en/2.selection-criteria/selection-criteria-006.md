@@ -1,115 +1,115 @@
-# Cân đối tài nguyên dự phòng, chi phí và thời gian hoàn thành triển khai
+# Balancing Spare Resources, Cost, and Deployment Completion Time
 
-> **Chương:** Tiêu chí lựa chọn  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`  
-> **Phạm vi:** lựa chọn Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên, chi phí và thời gian; thực hành tính capacity, chuyển lưu lượng, kiểm tra sức khỏe, quan sát và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Selection Criteria  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`  
+> **Scope:** choosing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, cost, and time; practicing capacity calculation, traffic shifting, health checks, observability, and rollbacks on Kubernetes or cloud platforms.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Ước lượng tài nguyên cần có khi triển khai đồng thời phiên bản cũ và mới.
-2. Phân biệt capacity phục vụ tải bình thường với **capacity dự phòng cho rollout**, đồng thời nhận diện CPU, memory, quota và giới hạn node.
-3. Ước tính chi phí tăng thêm theo thời gian giữ tài nguyên chồng lấp.
-4. Phân tích các thành phần làm kéo dài thời gian hoàn thành triển khai, bao gồm khởi tạo, health check, quan sát và quyết định chuyển traffic.
-5. So sánh Recreate, Rolling Update, Blue-Green và Canary theo ràng buộc tài nguyên, ngân sách, thời hạn và mức chấp nhận downtime.
-6. Lập phương án rollout có headroom, ngưỡng dừng và đường rollback đã được kiểm chứng.
+1. Estimate resources needed when deploying old and new versions concurrently.
+2. Distinguish capacity for normal load from **rollout spare capacity (headroom)**, while identifying CPU, memory, quotas, and node limits.
+3. Estimate incremental costs based on how long overlapping resources are retained.
+4. Analyze factors that lengthen deployment completion time, including initialization, health checks, observation, and traffic shift decisions.
+5. Compare Recreate, Rolling Update, Blue-Green, and Canary under constraints of resources, budget, deadlines, and downtime tolerance.
+6. Draft a rollout plan with verified headroom, stop thresholds, and a proven rollback path.
 
-## 2. Ba đại lượng cần cân đối
+## 2. Three Quantities to Balance
 
-Một chiến lược triển khai thường được chọn dưới ba giới hạn: **tài nguyên dự phòng**, **chi phí**, và **thời gian hoàn thành**. Ba đại lượng liên hệ với nhau nhưng không thể thay thế cho nhau.
+A deployment strategy is typically chosen under three constraints: **spare resources**, **cost**, and **completion time**. These three quantities interact, yet cannot substitute for one another.
 
-### 2.1. Tài nguyên dự phòng (headroom)
+### 2.1. Spare Resources (Headroom)
 
-Capacity phục vụ tải bình thường là lượng CPU, memory, network và các giới hạn phụ thuộc mà hệ thống cần để đáp ứng tải dự kiến. Khi rollout, hệ thống có thể phải chạy thêm Pod, VM hoặc một môi trường thứ hai. Phần capacity phải dành thêm cho thời gian chồng lấp đó chính là **rollout headroom**.
+Normal load capacity is the CPU, memory, network, and dependency limits a system needs to handle expected load. During a rollout, the system may have to run extra Pods, VMs, or a second environment. The additional capacity reserved for that overlap period is **rollout headroom**.
 
-Headroom không chỉ là số CPU còn trống. Cần xét:
+Headroom is more than free CPU cores. Account for:
 
-- CPU và memory requests/limits của từng Pod hoặc VM.
-- Số replica cần có để chịu peak traffic và mất một instance.
-- Node allocatable, quota của namespace, quota cloud, giới hạn IP và storage.
-- Tài nguyên dùng chung như database connection, cache, queue, NAT, load balancer và bandwidth.
-- Dung lượng warm-up: cache, JVM, model, kết nối và dữ liệu được nạp khi instance mới khởi động.
-- Khả năng scale node: thời gian cấp máy, tải image, gắn volume và khởi động workload.
+- CPU and memory requests/limits per Pod or VM.
+- Replica counts required to handle peak traffic and survive losing an instance.
+- Node allocatable resources, namespace quotas, cloud quotas, IP limits, and storage.
+- Shared resources such as database connections, caches, queues, NAT gateways, load balancers, and bandwidth.
+- Warm-up capacity: caches, JVMs, models, connections, and data loaded when new instances start.
+- Node scaling capability: time to provision machines, pull images, attach volumes, and boot workloads.
 
-Một cluster có CPU trung bình thấp vẫn có thể không đủ headroom nếu memory bị phân mảnh, node không đủ kích thước, quota đã chạm trần hoặc Pod mới không thể đặt vào node phù hợp.
+A cluster with low average CPU may still lack headroom if memory is fragmented, nodes are too small, quotas are maxed out, or new Pods cannot be scheduled onto suitable nodes.
 
-### 2.2. Chi phí
+### 2.2. Cost
 
-Chi phí rollout có ít nhất bốn nhóm:
+Rollout costs fall into at least four buckets:
 
-1. **Compute:** CPU, memory, VM, Pod/node capacity, GPU nếu có.
-2. **Hạ tầng phụ trợ:** load balancer, network egress, storage, database, cache, queue và telemetry.
-3. **Vận hành:** pipeline, hệ thống progressive delivery, người trực theo dõi và thời gian điều tra.
-4. **Tác động gián đoạn:** request thất bại, đơn hàng mất, SLA/SLO bị vi phạm, công việc phải làm lại và ảnh hưởng khách hàng.
+1. **Compute:** CPU, memory, VMs, Pod/node capacity, and GPUs if applicable.
+2. **Supporting infrastructure:** load balancers, network egress, storage, databases, caches, queues, and telemetry.
+3. **Operations:** pipelines, progressive delivery tooling, on-call monitoring staff, and investigation time.
+4. **Disruption impact:** failed requests, lost orders, breached SLAs/SLOs, rework, and customer impact.
 
-Vì vậy, phương án ít Pod nhất chưa chắc là phương án rẻ nhất. Nếu Recreate làm dịch vụ ngừng trong 8 phút vào giờ cao điểm, chi phí kinh doanh kỳ vọng có thể lớn hơn khoản compute tiết kiệm được.
+Thus, the option with the fewest Pods is not necessarily the cheapest. If Recreate takes a service down for 8 minutes during peak hours, expected business losses can far exceed the compute savings.
 
-### 2.3. Thời gian hoàn thành triển khai
+### 2.3. Deployment Completion Time
 
-Cần định nghĩa rõ “hoàn thành” là thời điểm nào. Một pipeline báo xanh sau khi controller tạo đủ Pod chưa chắc đã hoàn thành phát hành. Một mốc hoàn tất đáng tin cậy thường bao gồm:
+Clearly define what "complete" means. A pipeline turning green after a controller creates Pods does not necessarily mean the release is finished. A reliable completion milestone typically includes:
 
-- Artifact và cấu hình đã được chuẩn bị.
-- Instance mới khởi động và đạt readiness.
-- Traffic đã chuyển theo kế hoạch.
-- Các chỉ số kỹ thuật và nghiệp vụ đạt ngưỡng trong cửa sổ quan sát.
-- Quyết định mở rộng hoặc dừng đã được đưa ra.
-- Tài nguyên cũ được giữ hoặc thu hồi theo chính sách rollback.
+- Artifacts and configurations prepared.
+- New instances started and passing readiness.
+- Traffic shifted according to plan.
+- Technical and business metrics staying within thresholds throughout the observation window.
+- Decision made to expand or halt.
+- Old resources retained or reclaimed per rollback policy.
 
-Thời gian này có thể dài hơn thời gian thực hiện lệnh deploy vì còn phụ thuộc warm-up, thời gian lấy đủ mẫu telemetry, thời gian chờ phê duyệt hoặc thời gian giữ phiên bản cũ.
+This total duration can far exceed deployment command execution time because it also includes warm-up, collecting sufficient telemetry samples, waiting for approvals, or retaining the old version.
 
-## 3. Mô hình ước lượng capacity và chi phí
+## 3. Capacity and Cost Estimation Model
 
-### 3.1. Tính capacity cơ sở
+### 3.1. Calculating Baseline Capacity
 
-Giả sử một dịch vụ chạy `N` replica. Mỗi replica khai báo CPU request `c` và memory request `m`. Capacity cơ sở theo request là:
+Suppose a service runs `N` replicas. Each replica declares CPU request `c` and memory request `m`. Baseline requested capacity is:
 
 ```text
 CPU_base    = N × c
 Memory_base = N × m
 ```
 
-Đây là mức request được scheduler dùng để đặt Pod, không phải dự báo chính xác CPU/memory thực dùng. Khi tính headroom cần xét cả request, limit, peak usage và các workload dùng chung.
+This is the requested capacity used by the scheduler to place Pods, not an exact forecast of actual CPU/memory consumption. When calculating headroom, examine requests, limits, peak usage, and shared workloads.
 
-Ví dụ: dịch vụ có 10 Pod, mỗi Pod request 500m CPU và 512 MiB memory:
+Example: a service has 10 Pods, each requesting 500m CPU and 512 MiB memory:
 
-- CPU request cơ sở: 10 × 0,5 = 5 vCPU.
-- Memory request cơ sở: 10 × 512 = 5.120 MiB, xấp xỉ 5 GiB.
+- Baseline CPU request: 10 × 0.5 = 5 vCPU.
+- Baseline memory request: 10 × 512 = 5,120 MiB, roughly 5 GiB.
 
-Đây là capacity của riêng workload theo request. Cluster còn cần tài nguyên cho system Pod, DaemonSet, workload khác và khoảng trống để scheduler xử lý thay đổi.
+This is the workload's requested capacity alone. The cluster also needs capacity for system Pods, DaemonSets, other workloads, and scheduling slack to absorb changes.
 
-### 3.2. Tính peak resource trong lúc rollout
+### 3.2. Calculating Peak Resources During Rollout
 
-Một mô hình ước lượng đơn giản:
+A simple estimation model:
 
 ```text
 Peak rollout capacity
-  = capacity của các instance đang cần giữ
-  + capacity của instance mới chạy chồng lấp
-  + overhead của hệ thống triển khai
+  = capacity of existing instances that must be retained
+  + capacity of overlapping new instances
+  + deployment system overhead
 ```
 
-Với Rolling Update, số Pod có thể tăng theo `maxSurge`. Nếu có `N` replica mong muốn và `S` Pod surge tối đa:
+With Rolling Update, Pod count can grow per `maxSurge`. Given `N` desired replicas and `S` maximum surge Pods:
 
 ```text
 Pod_peak ≈ N + S
 ```
 
-Với `N = 10` và `maxSurge = 2`, rollout có thể cần tối đa 12 Pod. Nếu mọi Pod có cùng request như ví dụ trước, peak request ước tính là 6 vCPU và 6 GiB, cao hơn mức cơ sở khoảng 20%.
+With `N = 10` and `maxSurge = 2`, a rollout may require up to 12 Pods. If all Pods share the requests from the previous example, estimated peak requests are 6 vCPU and 6 GiB—about 20% above baseline.
 
-Với Blue-Green, nếu giữ nguyên cả 10 Pod Blue và tạo 10 Pod Green:
+With Blue-Green, if keeping all 10 Blue Pods and spinning up 10 Green Pods:
 
 ```text
 Pod_peak ≈ N_blue + N_green = 2N
 ```
 
-Peak request của ví dụ có thể gần 10 vCPU và 10 GiB cho hai nhóm ứng dụng, chưa tính overhead. Đây là ước lượng khi cả hai môi trường có quy mô bằng nhau; Green có thể được dựng nhỏ hơn nếu đủ sức chạy smoke test và được scale trước cutover. Tuy nhiên, phải scale lên đủ capacity trước khi nhận tải thật.
+The example's peak requests could approach 10 vCPU and 10 GiB for the two application groups, excluding overhead. This estimate assumes both environments are sized equally; Green can be provisioned smaller for smoke tests and scaled up before cutover. However, it must be scaled to full capacity before taking live load.
 
-Với Canary, không thể suy ra số Pod Canary bằng cách lấy tỷ lệ traffic nhân số replica một cách máy móc. Nếu Canary nhận 5% request, số Pod cần thiết phụ thuộc peak QPS, độ nặng request, throughput an toàn của từng Pod và headroom cần thiết. Một nhóm Canary chỉ có một Pod có thể quá tải nếu traffic tập trung hoặc một số request rất tốn CPU.
+With Canary, you cannot mechanically derive Canary Pod count by multiplying traffic percentage by replica count. If Canary gets 5% of requests, needed Pods depend on peak QPS, request weight, safe per-Pod throughput, and required headroom. A single-Pod Canary group can overload if traffic spikes or certain requests are CPU-heavy.
 
-### 3.3. Tính capacity Canary theo tải
+### 3.3. Sizing Canary Capacity by Load
 
-Một cách tiếp cận thực tế:
+A practical approach:
 
 ```text
 QPS_canary = QPS_peak × traffic_weight
@@ -118,27 +118,27 @@ Pods_canary =
   ceil(QPS_canary / safe_QPS_per_pod)
 ```
 
-Trong đó `safe_QPS_per_pod` là throughput mỗi Pod đã được đo bằng load test ở mức latency và error rate chấp nhận được, không phải throughput tối đa trước khi sập.
+Where `safe_QPS_per_pod` is the per-Pod throughput measured via load testing at acceptable latency and error rates, not the breaking-point maximum.
 
-Ví dụ minh họa:
+Illustrative example:
 
-- Peak traffic dự kiến: 2.000 request/giây.
+- Expected peak traffic: 2,000 requests/second.
 - Canary weight: 5%.
-- Throughput an toàn đo được: 100 request/giây mỗi Pod.
+- Measured safe throughput: 100 requests/second per Pod.
 
-Khi đó Canary cần khoảng `ceil(2.000 × 5% / 100) = 1` Pod theo phép tính cơ sở. Trong sản xuất, có thể cần nhiều hơn một Pod để dự phòng lỗi instance, phân tán zone, chống đột biến tải và tránh biến một Pod thành điểm lỗi đơn. Cũng cần tính request không phân bố đều, kết nối dài và session affinity.
+Canary needs roughly `ceil(2,000 × 5% / 100) = 1` Pod by baseline math. In production, more than one Pod may be necessary to survive instance failure, span zones, absorb traffic bursts, and avoid a single point of failure. Also factor in uneven request distribution, long-lived connections, and session affinity.
 
-### 3.4. Ước tính chi phí chồng lấp
+### 3.4. Estimating Overlap Cost
 
-Nếu một nhóm tài nguyên bổ sung có chi phí trung bình `C_hour` mỗi giờ và được giữ thêm `T` giờ:
+If an additional resource group has an average hourly cost `C_hour` and is retained for `T` extra hours:
 
 ```text
 Incremental compute cost ≈ C_hour × T
 ```
 
-Đối với Blue-Green, nếu môi trường Green có cùng quy mô với Blue và được giữ trong 2 giờ sau cutover, chi phí compute của nhóm Green sẽ tương đương khoảng 2 giờ chạy một môi trường đầy đủ (theo đơn giá giả định). Nếu giữ Blue 24 giờ để rollback, thời gian giữ đó cũng phải được đưa vào dự toán.
+For Blue-Green, if Green is the same size as Blue and kept 2 hours post-cutover, Green's compute cost equals roughly 2 hours of running a full environment (at the assumed unit price). If Blue is retained for 24 hours for rollback, that retention duration must also enter the budget.
 
-Mô hình tổng quát hơn:
+A more general model:
 
 ```text
 Total rollout cost =
@@ -149,28 +149,28 @@ Total rollout cost =
   + expected cost of downtime or incident
 ```
 
-Không cộng hai lần tài nguyên đã nằm trong hóa đơn cơ sở. Khi so sánh các chiến lược, hãy chỉ tính **chi phí tăng thêm so với trạng thái chạy bình thường**, đồng thời ghi riêng chi phí gián đoạn kỳ vọng.
+Do not double-count resources already in the baseline bill. When comparing strategies, count only **incremental costs relative to steady state**, while separately noting expected disruption costs.
 
-## 4. Recreate: tiết kiệm headroom, trả giá bằng khoảng gián đoạn
+## 4. Recreate: Saving Headroom at the Price of a Service Gap
 
-**Cách hoạt động:** dừng các instance cũ trước, sau đó tạo instance mới. Với Kubernetes Deployment, cấu hình `strategy.type: Recreate` yêu cầu controller dừng nhóm cũ trước khi tạo nhóm mới.
+**How it works:** stops old instances first, then creates new instances. With a Kubernetes Deployment, `strategy.type: Recreate` instructs the controller to stop the old group before creating the new group.
 
-**Nhu cầu tài nguyên:** thường không cần chạy đồng thời hai nhóm đầy đủ. Đây là lợi thế khi cluster gần hết capacity hoặc ngân sách không cho phép surge. Dù vậy, vẫn cần capacity để khởi chạy nhóm mới, system overhead và các workload phụ trợ. Nếu ứng dụng phải chạy migration hoặc job chuyển đổi, các tài nguyên đó vẫn phát sinh.
+**Resource demand:** usually does not require running two full groups concurrently. This helps when a cluster nears capacity limits or budgets disallow surge. Still, capacity is needed to boot the new group, cover system overhead, and run auxiliary workloads. If the app runs migrations or conversion jobs, those resources still apply.
 
-**Thời gian hoàn thành:** thời gian thao tác có thể ngắn vì không phải chờ hai nhóm cùng chạy và không cần nhiều vòng tăng traffic. Nhưng thời gian người dùng bị gián đoạn bao gồm dừng cũ, scheduling, tải image, startup, warm-up và readiness. Nếu image lớn hoặc node thiếu capacity, khoảng gián đoạn kéo dài.
+**Completion time:** execution steps can be short because you do not wait for two groups to coexist or step through traffic ramps. However, user-facing outage time includes stopping old Pods, scheduling, image pulls, startup, warm-up, and readiness. Large images or node shortages lengthen the outage.
 
-**Chi phí:** compute chồng lấp thấp; chi phí gián đoạn có thể cao. Nếu phải triển khai lại bản cũ khi phiên bản mới lỗi, người vận hành lại phải chờ một vòng khởi động và kiểm tra.
+**Cost:** low overlapping compute; disruption cost can be high. If the old version must be redeployed after a bad release, operators must wait through another startup and verification cycle.
 
-**Phù hợp khi:**
+**Best suited when:**
 
-- Ứng dụng nội bộ hoặc batch có cửa sổ bảo trì được chấp nhận.
-- Có thể dừng hoàn toàn workload trước khi thay thế.
-- Tài nguyên hạn chế và downtime đã được thống nhất.
-- Hai phiên bản không thể cùng tồn tại do ràng buộc singleton hoặc trạng thái.
+- Internal apps or batch jobs have an approved maintenance window.
+- Workloads can stop completely prior to replacement.
+- Resources are tight and downtime has been agreed upon.
+- Two versions cannot coexist due to singleton or state locks.
 
-**Không phù hợp khi:** dịch vụ public cần liên tục nhận request, hệ thống xử lý giao dịch không có cơ chế queue/buffer hoặc SLA không cho phép khoảng ngừng.
+**Unsuitable when:** public services require continuous request handling, transaction systems lack queuing/buffering, or SLAs forbid outages.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 apiVersion: apps/v1
@@ -194,17 +194,17 @@ spec:
           image: registry.example.com/report-worker:v2
 ```
 
-Manifest chỉ minh họa chiến lược. Cần xác minh worker đã dừng nhận job, hoàn tất hoặc checkpoint công việc đang xử lý, và không có hai tiến trình cùng chiếm một tài nguyên độc quyền.
+This manifest illustrates the strategy only. Confirm workers stop fetching jobs, finish or checkpoint in-flight tasks, and never let two processes claim an exclusive resource simultaneously.
 
-## 5. Rolling Update: mua thêm headroom để giữ năng lực phục vụ
+## 5. Rolling Update: Buying Headroom to Preserve Serving Capacity
 
-**Cách hoạt động:** tạo Pod mới theo từng đợt, chờ Pod mới sẵn sàng rồi mới giảm Pod cũ. Kubernetes Deployment sử dụng `maxSurge` và `maxUnavailable` để điều khiển mức chồng lấp và mức thiếu replica cho phép.
+**How it works:** creates new Pods in batches, waits until new Pods are ready, then scales down old Pods. Kubernetes Deployments use `maxSurge` and `maxUnavailable` to govern overlap and allowable replica reduction.
 
-- `maxSurge` cao hơn: có thể tạo nhiều Pod mới cùng lúc, rollout nhanh hơn nhưng cần thêm CPU/memory và chỗ đặt Pod.
-- `maxUnavailable` cao hơn: cho phép giảm số Pod khả dụng trong lúc cập nhật, giảm nhu cầu surge nhưng làm giảm capacity phục vụ và tăng nguy cơ quá tải.
-- `maxUnavailable: 0` giúp duy trì số Pod available theo yêu cầu của controller, nhưng cần đủ tài nguyên để tạo Pod mới và readiness phải phản ánh đúng khả năng phục vụ.
+- Higher `maxSurge`: creates more new Pods simultaneously, speeding rollouts at the cost of extra CPU/memory and scheduling slots.
+- Higher `maxUnavailable`: allows fewer available Pods during updates, cutting surge demand while reducing serving capacity and raising overload risk.
+- `maxUnavailable: 0` helps maintain desired available Pods per controller rules, provided enough resources exist to create new Pods and readiness reflects real serving ability.
 
-Ví dụ 10 replica, `maxSurge: 2` và `maxUnavailable: 1` có thể tạo tối đa 12 Pod và cho phép số Pod available giảm tối đa 1 so với số replica mong muốn trong điều kiện rollout tương ứng. Với request 500m CPU và 512 MiB mỗi Pod, peak do surge khoảng 6 vCPU và 6 GiB; khi một Pod không available, số capacity thực phục vụ có thể thấp hơn mục tiêu.
+Example with 10 replicas, `maxSurge: 2`, and `maxUnavailable: 1`: allows up to 12 Pods total and lets available Pods drop by at most 1 below desired count under corresponding rollout conditions. At 500m CPU and 512 MiB per Pod, surge peak is roughly 6 vCPU and 6 GiB; while one Pod is unavailable, actual serving capacity drops below steady state.
 
 ```yaml
 strategy:
@@ -214,201 +214,200 @@ strategy:
     maxUnavailable: 1
 ```
 
-**Nhu cầu tài nguyên:** thường cao hơn Recreate nhưng thấp hơn Blue-Green đầy đủ. Headroom tăng theo surge. Cần cộng thêm tài nguyên warm-up, node autoscaling và các thành phần không nằm trong replica count.
+**Resource demand:** higher than Recreate, lower than full Blue-Green. Headroom scales with surge. Add warm-up resources, node autoscaling, and components outside replica counts.
 
-**Thời gian hoàn thành:** thay Pod theo từng đợt. Thời gian phụ thuộc số batch, thời gian scheduling, image pull, startup, readiness và `minReadySeconds`. Tăng surge có thể giảm số vòng chờ, nhưng nếu cluster không có capacity, Pod mới Pending và rollout còn chậm hơn. Tăng `maxUnavailable` có thể giảm nhu cầu tài nguyên nhưng khiến hệ thống phục vụ với ít replica hơn.
+**Completion time:** replaces Pods batch by batch. Duration depends on batch count, scheduling, image pulls, startup, readiness, and `minReadySeconds`. Raising surge can reduce wait cycles, though if the cluster lacks capacity, new Pods sit `Pending` and slow rollouts further. Raising `maxUnavailable` reduces resource demand while serving with fewer replicas.
 
-**Chi phí:** compute tăng trong thời gian rollout; thường chỉ tăng một phần so với chạy hai môi trường. Nếu cluster phải scale node để đáp ứng surge, cần tính cả thời gian node khởi tạo và chi phí node trong thời gian tồn tại. Node mới có thể tiếp tục được giữ sau rollout nếu autoscaler chưa thu hẹp.
+**Cost:** compute rises during rollout; typically only a fraction of running two full environments. If the cluster must scale nodes for surge, factor in node boot times and billing duration. New nodes may stay alive post-rollout before autoscalers scale back down.
 
-**Phù hợp khi:**
+**Best suited when:**
 
-- Dịch vụ stateless hoặc có thiết kế hỗ trợ nhiều phiên bản cùng hoạt động.
-- Có headroom vừa đủ cho một phần Pod mới.
-- Cần rollout thường xuyên với downtime thấp.
-- Có readiness, graceful shutdown và khả năng tương thích API/DB giữa các phiên bản.
+- Stateless services or architectures supporting multi-version coexistence.
+- Moderate headroom exists for a subset of new Pods.
+- Frequent low-downtime rollouts are required.
+- Readiness probes, graceful shutdown, and cross-version API/DB compatibility exist.
 
-**Rủi ro:** rollout có thể bị chặn vì thiếu tài nguyên; hoặc Pod mới Ready quá sớm, nhận traffic trước khi warm-up xong. Nếu phiên bản cũ và mới ghi dữ liệu không tương thích, giảm Pod cũ không đồng nghĩa dữ liệu đã an toàn.
+**Risks:** rollouts can stall from resource exhaustion; or new Pods report Ready prematurely, taking traffic before warm-up completes. If old and new versions write incompatible data, scaling down old Pods does not make data safe.
 
-## 6. Blue-Green: trả chi phí cho hai môi trường để rút ngắn cutover
+## 6. Blue-Green: Paying for Two Environments to Shorten Cutover
 
-**Cách hoạt động:** duy trì Blue đang phục vụ và triển khai Green song song. Kiểm tra Green, warm-up và xác nhận capacity, sau đó đổi route sang Green. Giữ Blue trong thời gian quan sát để có thể chuyển ngược nếu cần.
+**How it works:** keeps Blue serving while deploying Green in parallel. Verify Green, warm it up, and confirm capacity, then switch routing to Green. Retain Blue during an observation window to allow reverting if needed.
 
-**Nhu cầu tài nguyên:** thường cao nhất trong bốn lựa chọn khi cả hai môi trường có quy mô đầy đủ. Nếu mỗi môi trường có 10 Pod, peak gần 20 Pod cho riêng ứng dụng. Các tài nguyên dùng chung như DB, queue và cache có thể không nhân đôi nhưng có thể phải tăng connection, throughput hoặc dung lượng do hai phiên bản cùng truy cập.
+**Resource demand:** usually the highest of the four options when both environments run at full scale. If each environment runs 10 Pods, peak approaches 20 Pods for the application alone. Shared resources like DBs, queues, and caches might not double, yet may need extra connections, throughput, or storage while both versions access them.
 
-**Thời gian hoàn thành:** thời gian cutover có thể ngắn vì Green đã chạy và được kiểm tra trước. Nhưng tổng thời gian từ lúc bắt đầu triển khai tới lúc hoàn tất có thể dài do cần provision Green, tải image, warm-up, smoke test và cửa sổ quan sát. Nếu node mới phải cấp từ đầu, thời gian chuẩn bị môi trường có thể là thành phần lớn nhất.
+**Completion time:** cutover itself can be brief since Green is already running and verified. However, total end-to-end deployment duration can be long due to provisioning Green, pulling images, warm-up, smoke tests, and observation windows. If new nodes must be provisioned from scratch, environment prep may dominate total time.
 
-**Chi phí:** cao trong khoảng thời gian hai môi trường cùng chạy. Chi phí tăng theo quy mô Green và thời gian giữ Blue sau cutover. Muốn tiết kiệm có thể dựng Green nhỏ để kiểm tra ban đầu rồi scale lên trước khi chuyển tải; không được cutover khi Green chưa đủ capacity cho peak traffic.
+**Cost:** high while both environments run concurrently. Cost scales with Green's size and how long Blue is retained post-cutover. To save cost, spin up a smaller Green for initial checks and scale up before shifting load; never cut over before Green has full peak capacity.
 
-**Phù hợp khi:**
+**Best suited when:**
 
-- Hệ thống quan trọng cần cutover rõ ràng và có đường quay lại nhanh ở tầng routing.
-- Có đủ quota/capacity để giữ hai môi trường.
-- Có thể kiểm tra Green độc lập trước khi nhận traffic thật.
-- Database, cache, queue và contract tương thích với cả hai phiên bản trong thời gian chồng lấp.
+- Critical systems needing a crisp cutover and fast routing-level revert.
+- Sufficient quotas/capacity exist to maintain two environments.
+- Green can be tested independently before taking live traffic.
+- Databases, caches, queues, and contracts stay compatible across both versions during overlap.
 
-**Rủi ro:** chuyển 100% traffic có thể làm toàn bộ người dùng gặp lỗi nếu smoke test không phản ánh tải thật. Giữ Blue không có nghĩa rollback chắc chắn thành công nếu Green đã thay đổi schema hoặc dữ liệu dùng chung.
+**Risks:** shifting 100% traffic can expose all users to bugs if smoke tests fail to mirror live load. Keeping Blue does not guarantee rollback succeeds if Green already altered shared schemas or data.
 
-## 7. Canary: tăng tài nguyên vừa đủ để thử dưới tải thật
+## 7. Canary: Adding Just Enough Resources to Test Under Live Load
 
-**Cách hoạt động:** giữ nhóm Stable và nhóm Canary chạy đồng thời, sau đó định tuyến một phần traffic đến Canary. Tăng trọng số theo các bước khi metric đạt tiêu chí. Có thể triển khai Canary bằng Gateway, service mesh, ingress controller hoặc cloud load balancer hỗ trợ traffic splitting.
+**How it works:** keeps Stable and Canary running concurrently, routing a portion of traffic to Canary. Ramp weights up in steps as metrics pass criteria. Canary can be implemented via Gateway, service mesh, ingress controller, or cloud load balancer supporting traffic splitting.
 
-**Nhu cầu tài nguyên:** thường thấp hơn Blue-Green vì nhóm Canary ban đầu chỉ cần capacity cho một phần tải. Tuy nhiên, không được chọn số Pod chỉ theo phần trăm traffic mà bỏ qua throughput, tải không đồng đều, yêu cầu dự phòng và số zone. Stable vẫn phải đủ capacity cho phần lớn traffic và có thể cần gánh toàn bộ traffic khi rollback.
+**Resource demand:** typically lower than Blue-Green since Canary initially only needs capacity for a fraction of load. Still, never size Pods by traffic percentage alone while ignoring throughput, skewed load, redundancy, and zone distribution. Stable must keep enough capacity for the bulk of traffic and handle 100% load on rollback.
 
-Ví dụ: nếu Canary nhận 5% request, phải xác định QPS ở peak và số request mỗi Pod có thể xử lý trong ngưỡng SLO. Sau khi route Canary về 0%, Stable phải chịu được 100% tải mà không vượt capacity.
+Example: if Canary receives 5% of requests, determine peak QPS and how many requests each Pod handles within SLO. After dropping Canary back to 0%, Stable must absorb 100% of load without exceeding capacity.
 
-**Thời gian hoàn thành:** triển khai nhóm Canary có thể nhanh, nhưng tổng thời gian phát hành thường kéo dài bởi các cửa sổ quan sát ở mỗi bước 5% → 25% → 50% → 100%. Nếu lưu lượng thấp, cần thời gian lâu hơn để có đủ mẫu. Nếu lỗi nghiêm trọng, quy trình dừng sớm có thể tiết kiệm thời gian và giảm phạm vi ảnh hưởng.
+**Completion time:** deploying Canary Pods can be fast, yet total release duration stretches across observation windows at each step, e.g. 5% → 25% → 50% → 100%. Low traffic demands longer holds for adequate samples. Upon severe bugs, early-halt procedures save time and limit blast radius.
 
-**Chi phí:** compute bổ sung ban đầu thấp hơn Blue-Green, nhưng có chi phí định tuyến, metric theo phiên bản, phân nhóm người dùng và vận hành progressive delivery. Canary được giữ nhiều giờ để thu đủ mẫu vẫn phát sinh chi phí theo thời gian.
+**Cost:** initial extra compute is lower than Blue-Green, though routing infrastructure, per-version metrics, cohort splitting, and progressive delivery operations add cost. Leaving a Canary running for hours to gather samples still accrues time-based compute cost.
 
-**Phù hợp khi:**
+**Best suited when:**
 
-- Lỗi chỉ bộc lộ dưới traffic thật hoặc theo nhóm người dùng.
-- Có metric đáng tin và có thể phân biệt Stable/Canary.
-- Có thể điều khiển traffic theo trọng số hoặc cohort.
-- Có khả năng giảm Canary về 0 nhanh và Stable đủ sức gánh tải.
+- Bugs only surface under real traffic or specific user cohorts.
+- Reliable metrics exist and can distinguish Stable from Canary.
+- Traffic can be controlled by weight or cohort.
+- Canary can drop to 0 quickly and Stable can bear full load.
 
-**Rủi ro:** một tỷ lệ traffic nhỏ không đồng nghĩa với tỷ lệ tác động nhỏ nếu phiên bản mới ghi dữ liệu sai vào tài nguyên dùng chung. Canary quá nhỏ có thể thiếu tính đại diện; Canary quá lớn làm mất lợi ích giới hạn phạm vi.
+**Risks:** a small traffic percentage does not mean small impact if the new version writes bad data to shared resources. Too small a Canary lacks statistical significance; too large a Canary defeats blast-radius containment.
 
-## 8. So sánh bốn chiến lược theo ba ràng buộc
+## 8. Comparing the Four Strategies Across Three Constraints
 
-| Chiến lược | Headroom/capacity chồng lấp | Chi phí compute tăng thêm | Thời gian cutover | Tổng thời gian rollout |
+| Strategy | Overlap Headroom/Capacity | Incremental Compute Cost | Cutover Time | Total Rollout Duration |
 |---|---|---|---|---|
-| **Recreate** | Thấp; dừng cũ rồi mới tạo mới | Thấp trong thời gian thay thế | Có khoảng gián đoạn để khởi động bản mới | Có thể ngắn về thao tác nhưng thời gian ngừng phục vụ dài |
-| **Rolling Update** | Vừa; phụ thuộc `maxSurge` và `maxUnavailable` | Thấp đến vừa, cộng node autoscaling nếu cần | Từng phần theo readiness | Phụ thuộc số batch và thời gian chờ từng batch |
-| **Blue-Green** | Cao; thường gần hai nhóm đầy đủ | Cao trong thời gian giữ cả hai môi trường | Có thể rất ngắn sau khi Green sẵn sàng | Provision và kiểm thử Green có thể làm tổng thời gian dài |
-| **Canary** | Thấp đến vừa; theo capacity thực của nhóm Canary | Thấp lúc đầu, tăng theo tỷ trọng và thời gian quan sát | Từng bước theo trọng số | Có thể dài do các cửa sổ quan sát và cổng quyết định |
+| **Recreate** | Low; stops old before creating new | Low during replacement | Incurs outage gap while starting new version | Execution steps can be short, yet service outage is long |
+| **Rolling Update** | Moderate; depends on `maxSurge` and `maxUnavailable` | Low to moderate, plus node autoscaling if needed | Incremental per readiness | Depends on batch count and wait per batch |
+| **Blue-Green** | High; typically nearly two full sets | High while keeping both environments | Can be very brief once Green is ready | Provisioning and testing Green can lengthen total time |
+| **Canary** | Low to moderate; per actual Canary group capacity | Low initially, grows with weights and hold duration | Step-by-step by weights | Can be long due to observation windows and decision gates |
 
-Bảng này mô tả xu hướng. Thực tế phụ thuộc kích thước phiên bản mới, cách đặt Pod, tải thực, kiến trúc routing, thời gian provision và thời gian giữ bản cũ.
+This table reflects general tendencies. Real outcomes depend on new version size, Pod placement, live load, routing architecture, provisioning speed, and old-version retention time.
 
-### Không đồng nhất thời gian cutover với thời gian hoàn thành
+### Do Not Confuse Cutover Time with Completion Time
 
-Ví dụ Blue-Green có thể chuyển route trong vài giây khi Green đã sẵn sàng, nhưng cần 20 phút để cấp node, 8 phút warm-up, 5 phút smoke test và 30 phút quan sát. Tổng quy trình dài hơn thời điểm đổi route rất nhiều.
+For instance, Blue-Green can switch routes in seconds once Green is ready, yet require 20 minutes to provision nodes, 8 minutes to warm up, 5 minutes for smoke tests, and 30 minutes of observation. The end-to-end process is far longer than the route switch itself.
 
-Canary có thể chỉ cần vài phút để cập nhật trọng số, nhưng nếu mỗi bước phải quan sát 15 phút và có bốn bước, cửa sổ quan sát đã chiếm khoảng một giờ. Thời gian đó là một phần chủ đích của kiểm soát rủi ro.
+Canary may take mere minutes to update weights, yet if four steps each require 15 minutes of observation, observation windows alone take an hour. That duration is an intentional part of risk control.
 
-## 9. Ví dụ định lượng: dịch vụ 10 Pod
+## 9. Quantitative Example: 10-Pod Service
 
-Giả sử `checkout-api` có 10 Pod, mỗi Pod request 500m CPU và 512 MiB memory. Capacity request cơ sở là 5 vCPU và khoảng 5 GiB. Đội vận hành cần triển khai `v2`, muốn giữ khả năng phục vụ và có 30 phút để hoàn tất cutover.
+Suppose `checkout-api` runs 10 Pods, each requesting 500m CPU and 512 MiB memory. Baseline requested capacity is 5 vCPU and roughly 5 GiB. Operations needs to deploy `v2`, maintain availability, and complete cutover within 30 minutes.
 
-Các con số dưới đây là ví dụ để so sánh; chưa tính system Pod, DaemonSet, node overhead, database, cache, network và phần dự phòng cho sự cố node.
+Numbers below are illustrative comparisons; they exclude system Pods, DaemonSets, node overhead, databases, caches, networking, and node-failure buffers.
 
-| Phương án | Pod peak giả định | CPU request ứng dụng | Memory request ứng dụng | Nhận xét |
+| Option | Assumed Peak Pods | App CPU Request | App Memory Request | Notes |
 |---|---:|---:|---:|---|
-| Recreate | 10 sau khi dừng nhóm cũ | 5 vCPU | ~5 GiB | Không có nhóm chạy chồng lấp; chấp nhận khoảng ngừng trong lúc thay |
-| Rolling, surge 2 | 12 | 6 vCPU | ~6 GiB | Cần thêm 20% capacity ứng dụng trong giai đoạn peak |
-| Blue-Green đủ 10+10 | 20 | 10 vCPU | ~10 GiB | Cần gần gấp đôi capacity ứng dụng trong thời gian giữ cả hai nhóm |
-| Canary 1 Pod | 11 | 5,5 vCPU | ~5,5 GiB | Chỉ hợp lệ nếu 1 Pod đáp ứng được QPS Canary và có dự phòng thích hợp |
+| Recreate | 10 after stopping old group | 5 vCPU | ~5 GiB | Zero overlapping group; accepts outage during swap |
+| Rolling, surge 2 | 12 | 6 vCPU | ~6 GiB | Needs +20% app capacity during peak |
+| Full Blue-Green 10+10 | 20 | 10 vCPU | ~10 GiB | Needs nearly double app capacity while keeping both groups |
+| Canary 1 Pod | 11 | 5.5 vCPU | ~5.5 GiB | Valid only if 1 Pod handles Canary QPS with proper redundancy |
 
-Canary một Pod trong bảng là phép tính sơ bộ, không phải khuyến nghị production. Nếu cần ít nhất hai replica Canary để chịu lỗi instance hoặc trải trên nhiều zone, peak sẽ là 12 Pod và capacity gần Rolling surge 2. Tuy vậy, mục đích khác nhau: Rolling thay replica theo đợt, còn Canary duy trì backend riêng để kiểm soát traffic.
+A single Canary Pod in the table is a rough calculation, not a production recommendation. If at least two Canary replicas are needed for instance fault tolerance or multi-zone spread, peak hits 12 Pods—similar to Rolling surge 2. However, their goals differ: Rolling swaps replicas in batches, while Canary maintains a separate backend for traffic control.
 
-### Tính thời gian với cùng một thời hạn
+### Time Calculation Against the Same Deadline
 
-Giả sử thời gian provision nhóm mới là 8 phút, startup/warm-up 5 phút và health/smoke test 3 phút:
+Assume provisioning a new group takes 8 minutes, startup/warm-up takes 5 minutes, and health/smoke tests take 3 minutes:
 
-- Recreate: dừng nhóm cũ, provision/startup/health mất ít nhất 16 phút; trong phần lớn khoảng này dịch vụ có thể gián đoạn. Rollback cần thêm thời gian.
-- Rolling: nếu chia 5 batch, mỗi batch trung bình 3 phút để tạo, sẵn sàng và ổn định, tổng có thể khoảng 15 phút; các batch có thể nhanh/chậm khác nhau. Nếu node thiếu capacity, thời gian tăng.
-- Blue-Green: provision 8 phút + warm-up 5 phút + test 3 phút = 16 phút trước cutover; cutover ngắn, sau đó vẫn cần quan sát. Nếu Green được provision sẵn, thời gian tới cutover giảm.
-- Canary: có thể tạo backend trong 16 phút, sau đó quan sát 5%, 25%, 50%, 100%. Nếu ba cửa sổ quan sát đầu mỗi cửa sổ 5 phút, thời gian tới 100% tăng thêm 15 phút.
+- Recreate: stopping old group plus provision/startup/health takes at least 16 minutes; during most of that window the service may be down. Rollback needs additional time.
+- Rolling: with 5 batches averaging 3 minutes each to create, ready, and stabilize, total time can reach ~15 minutes; batches may vary. If nodes lack capacity, time increases.
+- Blue-Green: 8 min provision + 5 min warm-up + 3 min test = 16 minutes pre-cutover; cutover is short, followed by observation. Pre-provisioning Green reduces time-to-cutover.
+- Canary: creating the backend takes 16 minutes, followed by observing 5%, 25%, 50%, 100%. If the first three windows take 5 minutes each, time to 100% adds 15 minutes.
 
-Ví dụ cho thấy: một chiến lược có thể hoàn tất cutover trong thời gian ngắn nhưng tổng phát hành vẫn vượt 30 phút. Cần làm rõ deadline áp dụng cho **đưa bản mới vào chạy**, **chuyển 100% traffic**, hay **hoàn tất cửa sổ quan sát và thu hồi tài nguyên cũ**.
+The example shows a strategy can finish cutover quickly while total release time still exceeds 30 minutes. Clarify whether the deadline applies to **bringing the new version online**, **shifting 100% traffic**, or **completing observation and reclaiming old resources**.
 
-## 10. Các yếu tố thường làm dự toán thiếu chính xác
+## 10. Factors That Frequently Skew Estimates
 
-### 10.1. CPU và memory request không phản ánh peak
+### 10.1. CPU and Memory Requests Do Not Reflect Peak Usage
 
-Nếu request thấp hơn nhiều so với mức sử dụng peak, scheduler có thể đặt quá nhiều Pod lên một node. Khi rollout, các Pod mới cùng warm-up sẽ tranh CPU/memory. Đo p95/p99 usage và kiểm tra giới hạn container thay vì dựa trên trung bình ngày.
+If requests sit far below peak usage, the scheduler can pack too many Pods onto one node. During rollout, newly warming Pods contend for CPU/memory. Measure p95/p99 usage and check container limits instead of relying on daily averages.
 
-### 10.2. Autoscaler có độ trễ
+### 10.2. Autoscalers Have Latency
 
-Khi surge tạo Pod Pending, Cluster Autoscaler hoặc cơ chế cấp node cloud có thể cần thời gian để thêm máy. Tải image, attach volume, khởi động daemon và đăng ký node đều làm rollout chậm. Không nên coi capacity autoscale là tức thời.
+When surge creates `Pending` Pods, Cluster Autoscaler or cloud node provisioning takes time to add machines. Image pulls, volume attaches, daemon startup, and node registration all delay rollouts. Never treat autoscaled capacity as instantaneous.
 
-### 10.3. Resource quota và giới hạn cloud
+### 10.3. Resource Quotas and Cloud Limits
 
-Namespace có thể hết quota Pod/CPU/memory; cloud account có thể chạm giới hạn instance, IP, load balancer hoặc disk. Có đủ tài nguyên vật lý trong cluster nhưng không đủ quota để tạo nhóm mới vẫn khiến rollout mắc kẹt.
+Namespaces can run out of Pod/CPU/memory quotas; cloud accounts can hit instance, IP, load balancer, or disk caps. Having physical cluster capacity while lacking quota still stalls rollouts.
 
-### 10.4. Readiness và warm-up
+### 10.4. Readiness and Warm-Up
 
-Readiness quá lỏng làm Pod mới nhận traffic trước khi cache hoặc kết nối sẵn sàng, dẫn tới latency cao. Readiness quá chặt có thể khiến rollout chờ vô hạn khi dependency không ổn định. Cần đo thời gian startup thực tế và đặt timeout/threshold có căn cứ.
+Overly loose readiness admits traffic before caches or connections are warm, spiking latency. Overly strict readiness can stall rollouts indefinitely when dependencies jitter. Measure actual startup durations and set grounded timeouts/thresholds.
 
-### 10.5. Tài nguyên dùng chung
+### 10.5. Shared Resources
 
-Hai phiên bản cùng chạy có thể làm tăng số DB connection, queue consumer, cache miss, log volume và trace. Nếu mỗi Pod tạo 20 connection, tăng từ 10 lên 20 Pod có thể làm connection tăng gấp đôi. DB hoặc downstream service có thể trở thành nút thắt trước khi CPU của ứng dụng đạt giới hạn.
+Two versions running concurrently can multiply DB connections, queue consumers, cache misses, log volume, and traces. If each Pod opens 20 connections, going from 10 to 20 Pods doubles connections. Databases or downstream services may bottleneck before application CPU maxes out.
 
-### 10.6. Giữ phiên bản cũ quá lâu
+### 10.6. Retaining Old Versions Too Long
 
-Giữ Blue hoặc Stable giúp rollback, nhưng kéo dài chi phí compute và có thể làm phiên bản cũ tiếp tục tương tác với dữ liệu mới. Đặt thời hạn giữ, tiêu chí kết thúc rollback window và quy trình thu hồi tài nguyên.
+Keeping Blue or Stable aids rollback, yet extends compute costs and can leave old versions interacting with new data. Set retention deadlines, rollback-window exit criteria, and resource teardown procedures.
 
-## 11. Cách chọn chiến lược theo ràng buộc
+## 11. Selecting a Strategy by Constraints
 
-| Ràng buộc chính | Hướng lựa chọn ban đầu | Cần xác minh |
+| Key Constraint | Initial Selection Direction | What to Verify |
 |---|---|---|
-| Không có headroom, downtime được chấp nhận | **Recreate** | Thời gian ngừng phục vụ, xử lý job đang chạy, khởi động lại bản cũ |
-| Headroom nhỏ nhưng có thể dành một phần surge | **Rolling Update** với surge thấp | Capacity tối thiểu, thời gian từng batch, readiness và tương thích phiên bản |
-| Có ngân sách/capacity dư, cần cutover nhanh và điểm quay lại rõ | **Blue-Green** | Green đủ peak load, chi phí giữ Blue, schema tương thích |
-| Cần kiểm tra tác động dưới traffic thật và có telemetry tốt | **Canary** | Canary đủ capacity/mẫu, Stable đủ sức gánh 100%, thời gian quan sát |
-| Deadline rất gấp nhưng thiếu telemetry hoặc rollback chưa kiểm chứng | **Chưa nên tăng tốc rollout** | Hoàn thiện health check, metric, capacity và runbook trước |
+| Zero headroom, downtime acceptable | **Recreate** | Outage duration, handling in-flight jobs, restarting old version |
+| Small headroom, some surge affordable | **Rolling Update** with low surge | Minimum capacity, per-batch time, readiness, and version compatibility |
+| Spare budget/capacity, fast cutover and clear revert needed | **Blue-Green** | Green handles peak load, Blue retention cost, schema compatibility |
+| Need live-traffic validation with strong telemetry | **Canary** | Canary capacity/samples, Stable handles 100%, observation window |
+| Tight deadline but missing telemetry or untested rollback | **Do not accelerate rollout** | Complete health checks, metrics, capacity, and runbook first |
 
-Một số nguyên tắc ra quyết định:
+Decision-making principles:
 
-- Bắt đầu bằng **ràng buộc cứng**: downtime tối đa, ngân sách, quota, deadline và mức tải.
-- Tính capacity peak trong rollout, không chỉ capacity ở trạng thái ổn định.
-- Ước tính thời gian tới mốc hoàn tất thật sự, bao gồm quan sát và rollback.
-- Đưa chi phí gián đoạn kỳ vọng vào so sánh; đừng chỉ so giá CPU/Pod.
-- Chọn chiến lược đơn giản nhất vẫn đáp ứng các ràng buộc và khả năng phục hồi đã đặt ra.
-- Nếu không đủ capacity cho Blue-Green, có thể dùng Rolling hoặc Canary; nếu Canary backend phải có nhiều replica, chi phí thực tế có thể gần Rolling.
-- Không giảm headroom tới mức một Pod hoặc một node lỗi là toàn bộ rollout mất khả năng phục vụ.
+- Start with **hard constraints**: maximum downtime, budget, quotas, deadlines, and load levels.
+- Size for peak rollout capacity, not steady-state capacity.
+- Estimate time to true completion, including observation and rollback buffers.
+- Factor expected disruption cost into comparisons; never compare Pod CPU pricing alone.
+- Pick the simplest strategy that meets all constraints and required recoverability.
+- If capacity cannot support Blue-Green, use Rolling or Canary; if the Canary backend requires many replicas, real costs may approach Rolling.
+- Never trim headroom so tightly that a single Pod or node failure breaks the entire rollout.
 
-## 12. Bài thực hành: lập dự toán và kiểm chứng rollout
+## 12. Hands-On Exercise: Budgeting and Validating a Rollout
 
-**Tình huống:** dịch vụ `checkout-api` đang chạy 10 Pod. Mỗi Pod request 500m CPU, 512 MiB memory. Peak traffic là 2.000 request/giây. Load test cho thấy một Pod xử lý an toàn 100 request/giây ở SLO hiện tại. Nhóm phát triển muốn phát hành `v2`; ngân sách cho phép tăng tối đa 25% compute ứng dụng trong giai đoạn rollout, deadline cutover là 30 phút và downtime cho phép tối đa 1 phút.
+**Scenario:** `checkout-api` currently runs 10 Pods. Each Pod requests 500m CPU and 512 MiB memory. Peak traffic is 2,000 requests/second. Load tests show one Pod safely handles 100 requests/second within current SLOs. The team wants to release `v2`; budget allows at most a 25% compute increase during rollout, cutover deadline is 30 minutes, and maximum allowable downtime is 1 minute.
 
-### Nhiệm vụ
+### Tasks
 
-1. Tính capacity request cơ sở của 10 Pod.
-2. Với Rolling Update `maxSurge: 2`, tính peak Pod/CPU/memory và tỷ lệ tăng so với cơ sở.
-3. Với Blue-Green hai nhóm 10 Pod, tính peak và so với giới hạn ngân sách 25%.
-4. Với Canary 5%, tính QPS Canary và số Pod tối thiểu theo throughput an toàn 100 QPS/Pod. Đề xuất số replica thực tế có xét lỗi một Pod và phân bố zone.
-5. Tính số Pod Stable tối thiểu cần để chịu toàn bộ peak traffic khi Canary bị đưa về 0. Đối chiếu với 10 Pod hiện tại.
-6. Ước tính tổng thời gian của từng chiến lược từ provision đến cutover và cửa sổ quan sát. Chỉ rõ mốc nào nằm trong deadline 30 phút.
-7. Chọn chiến lược đáp ứng ngân sách, downtime và deadline; ghi rõ các giả định và rủi ro còn lại.
+1. Calculate baseline requested capacity for 10 Pods.
+2. For Rolling Update `maxSurge: 2`, calculate peak Pods/CPU/memory and percentage increase over baseline.
+3. For Blue-Green with two 10-Pod groups, calculate peak and compare against the 25% budget cap.
+4. For a 5% Canary, calculate Canary QPS and minimum Pods at 100 safe QPS/Pod. Propose a practical replica count accounting for single-Pod failure and zone spread.
+5. Calculate minimum Stable Pods needed to handle full peak traffic if Canary drops to 0. Compare against the current 10 Pods.
+6. Estimate total time per strategy from provisioning to cutover and observation windows. Indicate which milestones fit within the 30-minute deadline.
+7. Choose a strategy meeting budget, downtime, and deadline; state remaining assumptions and risks.
 
-### Gợi ý giải
+### Solution Hints
 
-- Capacity cơ sở: 5 vCPU và khoảng 5 GiB memory theo request.
-- Rolling surge 2: 12 Pod, 6 vCPU, khoảng 6 GiB; tăng 20%, nằm trong ngân sách compute 25% nếu không có overhead bổ sung vượt phần còn lại.
-- Blue-Green 10+10: 20 Pod, 10 vCPU, khoảng 10 GiB; tăng 100%, vượt giới hạn 25%.
-- Canary 5%: 100 QPS, cần ít nhất 1 Pod theo throughput lý thuyết; để chịu lỗi một Pod cần tối thiểu 2 Pod, nếu yêu cầu phân tán nhiều zone có thể cần nhiều hơn.
-- Stable cần chịu 2.000 QPS khi rollback. Với 100 QPS/Pod, cần ít nhất 20 Pod nếu throughput an toàn giữ nguyên. 10 Pod hiện tại chỉ có capacity lý thuyết 1.000 QPS theo giả định, do đó đội phải tăng Stable capacity, giảm tải hoặc chứng minh bằng load test rằng giả định QPS/Pod khác thực tế. Đây là một phát hiện quan trọng: **Canary nhỏ không giúp rollback nếu Stable không đủ sức gánh toàn bộ traffic.**
-- Rolling 12 Pod chỉ tăng 20%, nhưng khi v2 lỗi, số Pod Stable có thể không đủ peak nếu không giữ/khôi phục capacity cũ phù hợp. Cần lập kế hoạch capacity trong thời gian rollback.
+- Baseline capacity: 5 vCPU and roughly 5 GiB memory requested.
+- Rolling surge 2: 12 Pods, 6 vCPU, roughly 6 GiB; +20%, fitting inside the 25% compute budget unless extra overhead exceeds the remaining 5%.
+- Blue-Green 10+10: 20 Pods, 10 vCPU, roughly 10 GiB; +100%, exceeding the 25% cap.
+- Canary 5%: 100 QPS, needing at least 1 Pod theoretically; surviving one Pod failure requires at least 2 Pods, and multi-zone spread may require more.
+- Stable must bear 2,000 QPS on rollback. At 100 QPS/Pod, at least 20 Pods are needed if safe throughput remains constant. The current 10 Pods only offer 1,000 QPS theoretical capacity under these assumptions, meaning the team must increase Stable capacity, shed load, or prove via load testing that real QPS/Pod differs. Key insight: **a small Canary does not make rollback safe if Stable cannot carry full traffic.**
+- Rolling with 12 Pods adds only 20%, yet if `v2` fails, Stable Pods may fall short at peak unless prior capacity is retained/restored appropriately. Plan rollback capacity carefully.
 
-### Mẫu bảng ghi nhận
+### Recording Table Template
 
-| Tiêu chí | Recreate | Rolling | Blue-Green | Canary |
+| Criterion | Recreate | Rolling | Blue-Green | Canary |
 |---|---|---|---|---|
-| Peak Pod/CPU/memory | | | | |
-| Tỷ lệ tăng compute | | | | |
-| Thời gian tới Ready | | | | |
-| Thời gian tới cutover | | | | |
-| Cửa sổ quan sát | | | | |
-| Downtime dự kiến | | | | |
-| Capacity khi rollback | | | | |
-| Chi phí chồng lấp | | | | |
-| Điều kiện dừng | | | | |
+| Peak Pods/CPU/memory | | | | |
+| Compute increase % | | | | |
+| Time to Ready | | | | |
+| Time to cutover | | | | |
+| Observation window | | | | |
+| Expected downtime | | | | |
+| Rollback capacity | | | | |
+| Overlap cost | | | | |
+| Stop conditions | | | | |
 
-Khi hoàn thành, giải thích tại sao phương án có compute tăng thấp nhất chưa chắc có tổng chi phí thấp nhất, và tại sao thời gian cutover nhanh không đồng nghĩa toàn bộ quá trình phát hành nhanh.
+Upon finishing, explain why the option with the lowest incremental compute does not necessarily have the lowest total cost, and why fast cutover time does not mean fast end-to-end release time.
 
-## 13. Checklist trước khi chốt phương án
+## 13. Pre-Finalization Checklist
 
-- [ ] Đã đo request và usage của CPU/memory ở peak, không chỉ trung bình.
-- [ ] Đã tính surge hoặc số replica của nhóm Green/Canary.
-- [ ] Đã kiểm tra node allocatable, quota, IP, storage và khả năng autoscale.
-- [ ] Đã tính capacity cho DB connection, cache, queue và downstream.
-- [ ] Đã xác minh Stable/Blue đủ sức nhận tải khi rollback.
-- [ ] Đã định nghĩa deadline là thời điểm Ready, cutover 100% hay kết thúc quan sát.
-- [ ] Đã đưa thời gian startup, warm-up, health check, smoke test và observation vào dự toán.
-- [ ] Đã tính chi phí giữ tài nguyên cũ và chi phí downtime kỳ vọng.
-- [ ] Đã đặt ngưỡng dừng rollout theo SLO và metric nghiệp vụ.
-- [ ] Đã thử rollback với schema và dữ liệu tương thích.
+- [ ] CPU/memory requests and actual peak usage measured, not just averages.
+- [ ] Surge or Green/Canary replica counts calculated.
+- [ ] Node allocatable capacity, quotas, IPs, storage, and autoscaling checked.
+- [ ] Capacity accounted for DB connections, caches, queues, and downstreams.
+- [ ] Stable/Blue verified capable of absorbing full load on rollback.
+- [ ] Deadline clarified as Ready, 100% cutover, or end of observation.
+- [ ] Startup, warm-up, health check, smoke test, and observation times budgeted.
+- [ ] Old-resource retention cost and expected downtime cost calculated.
+- [ ] Rollout stop thresholds set per SLO and business metrics.
+- [ ] Rollback tested with compatible schemas and data.
 
-**Kết luận:** lựa chọn chiến lược triển khai là bài toán cân bằng giữa capacity chồng lấp, chi phí tổng thể và thời gian đến trạng thái phát hành an toàn. Recreate tiết kiệm headroom nhưng thường chấp nhận gián đoạn; Rolling dùng surge vừa phải để thay dần; Blue-Green mua capacity để có cutover nhanh và giữ đường quay lại; Canary dùng nhóm nhỏ để kiểm tra dưới tải thật nhưng cần telemetry và capacity Stable đủ mạnh. Quyết định đúng phải dựa trên tải peak, quota thực tế, thời gian quan sát, chi phí giữ tài nguyên và khả năng rollback đã được kiểm chứng.
-
+**Conclusion:** choosing a deployment strategy is a balancing act among overlapping capacity, total cost, and time to a safe release state. Recreate saves headroom while accepting disruption; Rolling uses moderate surge for gradual replacement; Blue-Green buys capacity for rapid cutover and clear fallback; Canary uses a small cohort to test under live load while demanding telemetry and strong Stable capacity. The right choice rests on peak load, real quotas, observation time, resource retention costs, and proven rollback capability.

@@ -1,61 +1,61 @@
-# Kiểm tra dữ liệu trong flowScope và conversationScope
+# Verifying Data in flowScope and conversationScope
 
-Một flow chuyển đúng từ trang nhập liệu sang trang xác nhận vẫn có thể sai: bản nháp bị tạo lại, subflow ghi đè dữ liệu cha hoặc hai hành trình dùng chung một collection có thể thay đổi. Vì vậy, kiểm thử Spring Web Flow cần kiểm tra cả state hiện tại lẫn dữ liệu mà mỗi bước để lại.
+A flow that transitions correctly from an input page to a confirmation page can still be broken: a draft gets recreated, a subflow overwrites parent data, or two journeys share a mutable collection. Therefore, Spring Web Flow testing needs to verify both the current state and the data left behind by each step.
 
-Bài thuộc chương **Kiểm thử flow** của module **SPRING_WEB_FLOW**, tập trung vào cách kiểm chứng dữ liệu trong `flowScope` và `conversationScope` khi khởi động, xử lý event, gọi subflow và kết thúc hành trình. Qua đó, logic điều hướng và hợp đồng dữ liệu được kiểm tra ngay trong flow, thay vì chỉ suy ra từ controller hoặc HTML.
+This lesson belongs to the **Flow Testing** chapter of the `SPRING_WEB_FLOW` module, focusing on verifying data in `flowScope` and `conversationScope` during startup, event processing, subflow calls, and journey completion. That way, navigation logic and data contracts are verified directly inside the flow instead of being inferred solely from controllers or HTML.
 
-Ví dụ dùng **Spring Web Flow 3.0.1** làm mốc API. Các đoạn Java dựa trên `AbstractFlowExecutionTests`, vốn kế thừa `junit.framework.TestCase`: phương thức kiểm thử có dạng `public void test...()`. Nếu dự án chạy trên JUnit Platform, cần engine hỗ trợ kiểu JUnit này, chẳng hạn Vintage; không mặc nhiên coi chúng là test Jupiter chỉ bằng cách thêm `@Test` của JUnit 5. [API AbstractFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html)
+Examples use **Spring Web Flow 3.0.1** as the API baseline. The Java snippets rely on `AbstractFlowExecutionTests`, which extends `junit.framework.TestCase`: test methods take the form `public void test...()`. If the project runs on JUnit Platform, provide an engine that supports this JUnit style, such as Vintage; do not assume they become Jupiter tests simply by adding JUnit 5 `@Test`. [AbstractFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html)
 
-## 1. Xác định đúng phạm vi dữ liệu trước khi viết assertion
+## 1. Identify the Right Data Scope Before Writing Assertions
 
-`flowScope` gắn với **một flow session đang hoạt động**. Flow cha có một flow session; mỗi lần gọi subflow tạo một flow session con với flow scope riêng. Khi subflow hoạt động, `getFlowScope()` trong bộ hỗ trợ test đọc scope của subflow đang active, không phải luôn đọc scope của flow gốc.
+`flowScope` is tied to **an active flow session**. The parent flow has a flow session; each subflow invocation creates a child flow session with its own flow scope. When a subflow is active, `getFlowScope()` in the test support reads the active subflow's scope, not always the root flow's scope.
 
-`conversationScope` thuộc **toàn bộ một flow execution**, được dùng chung giữa flow gốc và các flow session con. Hợp đồng này được mô tả trực tiếp bởi `FlowExecutionContext`. [API FlowExecutionContext](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowExecutionContext.html)
+`conversationScope` belongs to **an entire flow execution**, shared across the root flow and child flow sessions. This contract is defined directly by `FlowExecutionContext`. [FlowExecutionContext API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowExecutionContext.html)
 
-| Câu hỏi | `flowScope` | `conversationScope` |
+| Question | `flowScope` | `conversationScope` |
 | --- | --- | --- |
-| Ai sở hữu dữ liệu? | Một flow session | Cả flow execution |
-| Qua hai view-state của cùng flow có còn dữ liệu không? | Có, trừ khi ứng dụng chủ động thay đổi hoặc xóa | Có, trừ khi ứng dụng chủ động thay đổi hoặc xóa |
-| Flow cha và subflow có cùng map không? | Không | Dùng chung conversation map của execution |
-| Khi subflow kết thúc thì điều gì xảy ra? | Flow scope con không còn là scope active; cha tiếp tục với scope của cha | Conversation vẫn tiếp tục cùng flow gốc |
-| Khi tạo một root execution độc lập khác? | Có scope mới | Có conversation scope mới |
+| Who owns the data? | A single flow session | The entire flow execution |
+| Does data survive across two view-states of the same flow? | Yes, unless explicitly modified or removed by the app | Yes, unless explicitly modified or removed by the app |
+| Do parent flow and subflow share the same map? | No | Share the execution's conversation map |
+| What happens when the subflow ends? | Child flow scope is no longer active; parent resumes with parent scope | Conversation continues with the root flow |
+| When creating another independent root execution? | Gets a new scope | Gets a new conversation scope |
 
-Đừng đồng nhất conversation scope với toàn bộ HTTP session. Một phiên HTTP có thể chứa nhiều hành trình độc lập. Dữ liệu dùng chung trong một cây flow không vì thế trở thành dữ liệu dùng chung cho mọi flow của người dùng.
+Do not equate conversation scope with the entire HTTP session. A single HTTP session can contain multiple independent journeys. Data shared within one flow tree does not automatically become data shared across every flow for that user.
 
 ```mermaid
 flowchart TD
-    E[Flow execution checkout] --> C[conversationScope dùng chung]
-    E --> P[Flow session cha]
-    P --> PF[flowScope cha: draft và parentOnly]
-    P --> S[Flow session subflow address]
-    S --> SF[flowScope con: selectedAddress và childOnly]
-    P -. sử dụng .-> C
-    S -. sử dụng .-> C
+    E[Flow execution checkout] --> C[Shared conversationScope]
+    E --> P[Parent flow session]
+    P --> PF[Parent flowScope: draft and parentOnly]
+    P --> S[Subflow session address]
+    S --> SF[Child flowScope: selectedAddress and childOnly]
+    P -. uses .-> C
+    S -. uses .-> C
     S --> O[Output addressId]
-    O --> M[Cha ánh xạ output vào draft]
+    O --> M[Parent maps output into draft]
 ```
 
-Theo vòng đời được tài liệu Web Flow mô tả, flow scope bắt đầu và kết thúc cùng flow tương ứng; conversation scope bắt đầu cùng top-level flow và kết thúc cùng top-level flow đó. Dữ liệu lưu giữa các request cũng cần phù hợp với cơ chế serialization/session replication được sử dụng. [Tài liệu về variable scopes](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#variable-scopes)
+According to the lifecycle described in Web Flow documentation, flow scope starts and ends with its corresponding flow; conversation scope starts with the top-level flow and ends with that top-level flow. Data persisted between requests must also be compatible with the serialization/session replication mechanism in use. [Variable Scopes Documentation](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#variable-scopes)
 
-## 2. Thiết kế assertion theo hợp đồng dữ liệu
+## 2. Designing Assertions Around the Data Contract
 
-Với mỗi event, xác định trước năm điều:
+For each event, determine five things beforehand:
 
-1. Flow nào sẽ active sau event?
-2. State nào sẽ được chọn?
-3. Khóa nào phải có mặt, thuộc scope nào và mang giá trị gì?
-4. Khóa nào phải giữ nguyên hoặc không được xuất hiện ở scope khác?
-5. Nếu một flow kết thúc, dữ liệu nào phải được trả qua output?
+1. Which flow will be active after the event?
+2. Which state will be selected?
+3. Which keys must be present, in which scope, and with what values?
+4. Which keys must remain unchanged or stay absent from other scopes?
+5. If a flow ends, what data must be returned via outputs?
 
-Ví dụ, khi mở subflow chọn địa chỉ, yêu cầu không chỉ là đến state `editAddress`. Cần biết bản nháp của cha còn nguyên, con nhận đúng mã đơn hàng và dữ liệu tạm của con không tự xuất hiện trong map của cha.
+For example, when opening an address-selection subflow, the requirement is not just reaching `editAddress`. You need to know the parent's draft stays intact, the child receives the right order ID, and the child's temporary data does not leak into the parent's map.
 
-Một assertion yếu:
+A weak assertion:
 
 ```java
 assertNotNull(getFlowScope().get("draft"));
 ```
 
-Nó không chỉ ra bản nháp có thuộc đúng flow, có đúng kiểu hoặc có còn giữ số lượng đã chọn hay không. Một kiểm tra rõ hơn ở thời điểm flow cha đang active:
+It does not show whether the draft belongs to the right flow, has the right type, or still retains the chosen quantity. A clearer check when the parent flow is active:
 
 ```java
 assertActiveFlowEquals("checkout");
@@ -64,13 +64,13 @@ assertTrue(getFlowScope().contains("draft"));
 assertTrue(getFlowScope().get("draft") instanceof java.util.Map);
 ```
 
-Sau đó kiểm tra từng trường có ý nghĩa nghiệp vụ. Không cần so sánh toàn bộ map nếu map còn chứa các giá trị không liên quan đến hành vi đang kiểm tra.
+Then assert each business-relevant field. There is no need to compare the entire map if it also contains fields unrelated to the behavior under test.
 
-`assertNull(scope.get("key"))` cũng không luôn diễn đạt được yêu cầu “khóa không tồn tại”: một map có thể chứa khóa với giá trị `null`. Khi hợp đồng yêu cầu không có khóa, dùng `assertFalse(scope.contains("key"))`.
+`assertNull(scope.get("key"))` also does not always express "key does not exist": a map can contain a key mapped to `null`. When the contract requires the key to be absent, use `assertFalse(scope.contains("key"))`.
 
-## 3. Fixture minh họa: checkout gọi subflow chọn địa chỉ
+## 3. Illustrative Fixture: Checkout Calling an Address-Selection Subflow
 
-Các tên file dưới đây là cấu trúc gợi ý cho một dự án thực hành, không phải các file phải có sẵn trong module bài học:
+The filenames below represent a suggested practice project structure, not files required to exist in the lesson module:
 
 ```text
 src/test/resources/flows/
@@ -80,9 +80,9 @@ src/test/java/example/webflow/
     CheckoutScopeTests.java
 ```
 
-Fixture dùng các map, collection và chuỗi để tập trung vào scope. Ứng dụng thật có thể thay chúng bằng DTO hoặc JavaBean phù hợp.
+The fixture uses maps, collections, and strings to focus on scopes. A real application can substitute appropriate DTOs or JavaBeans.
 
-### Flow cha: checkout-flow.xml
+### Parent Flow: checkout-flow.xml
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -135,9 +135,9 @@ Fixture dùng các map, collection và chuỗi để tập trung vào scope. Ứ
 </flow>
 ```
 
-Các hành động khởi tạo chỉ nằm trong `on-start`, nên việc quay lại state `edit` bằng event `back` không có chủ đích tạo lại bản nháp. Fixture chưa thực hiện thanh toán, lưu đơn hoặc kiểm tra địa chỉ bắt buộc; đây là mô hình để kiểm tra phạm vi dữ liệu.
+Initialization actions live solely in `on-start`, so returning to `edit` via `back` does not intentionally recreate the draft. The fixture does not yet perform payment, order persistence, or required-address checks; it is a model for testing data scopes.
 
-### Flow con: address-flow.xml
+### Subflow: address-flow.xml
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -170,15 +170,15 @@ Các hành động khởi tạo chỉ nằm trong `on-start`, nên việc quay l
 </flow>
 ```
 
-Ba khóa `flowScope.status` của cha, `flowScope.status` của con và `conversationScope.status` có cùng tên ngắn nhưng được dùng để chỉ ba giá trị khác nhau. Chúng giúp test phát hiện đọc nhầm scope.
+The three keys—parent `flowScope.status`, child `flowScope.status`, and `conversationScope.status`—share the same short name yet represent three distinct values. They help tests catch reading from the wrong scope.
 
-Subflow trả output khi kết thúc; flow cha đọc output đó trong event kết quả. Trong fixture, `addressId` không tự xuất hiện trong bản nháp chỉ vì subflow có một biến tên gần giống: transition `saved` phải thực hiện phép gán tường minh.
+The subflow returns output on termination; the parent reads that output in the outcome transition. In this fixture, `addressId` does not appear in the draft automatically just because the subflow has a similarly named variable: the `saved` transition must perform the assignment explicitly.
 
-## 4. Chuẩn bị bộ kiểm thử chạy cả hai flow
+## 4. Setting Up the Test Suite to Run Both Flows
 
-Dùng `AbstractFlowExecutionTests` để kiểm soát trực tiếp định nghĩa flow được trả về. Bộ registry nạp cả XML cha lẫn XML con, nhờ đó ví dụ kiểm tra vòng đời subflow thật trong engine thay vì thay subflow bằng một outcome giả.
+Use `AbstractFlowExecutionTests` to control the returned flow definition directly. The registry loads both parent and child XMLs, letting the example test the real subflow lifecycle inside the engine instead of replacing the subflow with a fake outcome.
 
-Phần khung của `CheckoutScopeTests.java`:
+Skeleton of `CheckoutScopeTests.java`:
 
 ```java
 package example.webflow;
@@ -246,7 +246,7 @@ public class CheckoutScopeTests extends AbstractFlowExecutionTests {
     @SuppressWarnings("unchecked")
     private Map<String, Object> draft() {
         Object value = getFlowScope().get("draft");
-        assertTrue("draft phải là Map trong scope của flow cha",
+        assertTrue("draft must be a Map in the parent flow's scope",
                 value instanceof Map);
         return (Map<String, Object>) value;
     }
@@ -254,28 +254,28 @@ public class CheckoutScopeTests extends AbstractFlowExecutionTests {
     @SuppressWarnings("unchecked")
     private List<String> audit() {
         Object value = getConversationScope().get("audit");
-        assertTrue("audit phải là List trong conversationScope",
+        assertTrue("audit must be a List in conversationScope",
                 value instanceof List);
         return (List<String>) value;
     }
 
-    // Thêm các phương thức test ở những mục tiếp theo vào lớp này.
+    // Add the test methods from the following sections to this class.
 }
 ```
 
-`FlowDefinitionRegistryBuilder` cho phép đăng ký đường dẫn XML cùng id tường minh và nhận `FlowBuilderServices` phục vụ việc dựng flow. [API FlowDefinitionRegistryBuilder](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/FlowDefinitionRegistryBuilder.html)
+`FlowDefinitionRegistryBuilder` registers XML paths with explicit IDs and accepts `FlowBuilderServices` for building flows. [FlowDefinitionRegistryBuilder API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/FlowDefinitionRegistryBuilder.html)
 
-`TestFlowBuilderServicesFactory` chuẩn bị bộ services cho môi trường kiểm thử, bao gồm mock view factory. [Mã nguồn TestFlowBuilderServicesFactory 3.0.1](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/test/TestFlowBuilderServicesFactory.java)
+`TestFlowBuilderServicesFactory` prepares services for the test environment, including the mock view factory. [TestFlowBuilderServicesFactory 3.0.1 Source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/test/TestFlowBuilderServicesFactory.java)
 
-Điểm cần nhớ về giới hạn: mock view trong mốc phiên bản này đọc event nhưng không thực hiện vòng form binding/validation của MVC như một trang thật. Vì vậy, việc gán map trong những test bên dưới có mục đích thiết lập dữ liệu trước event; nó không chứng minh request parameter đã được bind đúng. [Mã nguồn mock view 3.0.1](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/test/MockViewFactoryCreator.java)
+Keep this limitation in mind: the mock view in this version reads events without performing a full MVC form binding/validation cycle like a real page. Thus, mutating maps in the tests below sets up data prior to an event; it does not prove request parameters bound properly. [Mock View 3.0.1 Source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/test/MockViewFactoryCreator.java)
 
-Để thực hành cần dependency Web Flow tương ứng, các dependency Spring tương thích và JUnit hỗ trợ `TestCase`. Hai XML đặt trong test resources nên có thể đọc bằng classpath. Không cần JSP cho fixture dùng mock view này.
+To run this hands-on, you need the corresponding Web Flow dependency, compatible Spring dependencies, and JUnit supporting `TestCase`. Both XMLs sit in test resources so they can be read from the classpath. No JSPs are needed for this mock-view fixture.
 
-## 5. Kiểm tra dữ liệu khi khởi động và qua nhiều bước
+## 5. Verifying Data at Startup and Across Multiple Steps
 
-### 5.1. Input và khởi tạo phải được kiểm tra qua startFlow
+### 5.1. Inputs and Initialization Must Be Verified via startFlow
 
-Thêm phương thức sau vào lớp test:
+Add the following method to the test class:
 
 ```java
 public void testStartInitializesBothScopes() {
@@ -296,11 +296,11 @@ public void testStartInitializesBothScopes() {
 }
 ```
 
-Test đi từ input của flow để kiểm tra mapping và `on-start`. Nếu tự đặt `draft` và `workflowId` vào scope trước khi assertion, test sẽ không phát hiện flow quên khởi tạo chúng.
+The test starts from flow input to verify mapping and `on-start`. If you manually insert `draft` and `workflowId` into scopes before asserting, the test will miss when the flow forgets to initialize them.
 
-Giá trị `Integer.valueOf(1)` còn làm rõ kiểu mong đợi. Chuỗi `"1"` và số `1` có thể được giao diện hiển thị giống nhau, nhưng chúng có ý nghĩa khác với một phép tính hoặc lời gọi service.
+`Integer.valueOf(1)` also clarifies the expected type. String `"1"` and integer `1` may render identically in a UI, yet behave differently in arithmetic or service calls.
 
-### 5.2. Chuyển bước và quay lại không làm mất bản nháp
+### 5.2. Moving Forward and Back Does Not Lose the Draft
 
 ```java
 public void testDraftSurvivesNextAndBack() {
@@ -324,13 +324,13 @@ public void testDraftSurvivesNextAndBack() {
 }
 ```
 
-Ở đây giá trị 3 là dữ liệu đã có trong model trước khi xử lý event. Test sẽ bắt được lỗi đặt lại `draft` trong `on-entry` của state `edit`, bởi sau `back`, số lượng có thể trở về 1.
+Here, `3` is data already present in the model before processing the event. This test catches bugs that reset `draft` inside `edit`'s `on-entry`, because after `back`, the quantity would revert to `1`.
 
-Event `back` này là transition nghiệp vụ của flow. Nó không mô phỏng nút Back của trình duyệt hay việc nạp lại một execution snapshot cũ.
+This `back` event is a business transition of the flow. It does not simulate the browser Back button or reloading an old execution snapshot.
 
-## 6. Kiểm tra ranh giới giữa cha, subflow và conversation
+## 6. Testing Boundaries Between Parent, Subflow, and Conversation
 
-### 6.1. Con có flow scope riêng nhưng dùng chung conversation
+### 6.1. Child Has Its Own Flow Scope While Sharing the Conversation
 
 ```java
 public void testSubflowHasOwnScopeAndMapsOutputBack() {
@@ -368,11 +368,11 @@ public void testSubflowHasOwnScopeAndMapsOutputBack() {
 }
 ```
 
-Trong `AbstractFlowExecutionTests`, `getFlowScope()` truy cập `getActiveSession().getScope()`, còn `getConversationScope()` truy cập map của execution. Đây là lý do phải assertion active flow trước khi diễn giải dữ liệu lấy được. [Mã nguồn các accessor scope](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.java)
+In `AbstractFlowExecutionTests`, `getFlowScope()` accesses `getActiveSession().getScope()`, while `getConversationScope()` accesses the execution's map. That is why you must assert the active flow before interpreting retrieved data. [Scope Accessor Source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.java)
 
-`assertSame` ở ví dụ có ý nghĩa hẹp: cùng execution đang chạy trong bộ nhớ và chưa qua bước lưu/phục hồi. Không dùng việc giữ nguyên địa chỉ object Java làm hợp đồng bắt buộc sau serialization; ở tình huống đó, kiểm tra nội dung và quan hệ dữ liệu cần thiết.
+`assertSame` in this example has a narrow meaning: the same execution running in memory without passing through save/restore. Do not treat Java object identity preservation as a hard contract across serialization; in that scenario, verify the required content and data relationships.
 
-### 6.2. Hủy subflow không tự hoàn tác conversation
+### 6.2. Cancelling a Subflow Does Not Automatically Undo the Conversation
 
 ```java
 public void testCancelDoesNotCopyChildSelectionIntoParent() {
@@ -392,11 +392,11 @@ public void testCancelDoesNotCopyChildSelectionIntoParent() {
 }
 ```
 
-Fixture chỉ copy địa chỉ ở transition `saved`; nhánh `cancelled` không copy. Tuy nhiên, dấu vết `address-opened` đã thêm vào conversation lúc khởi động con vẫn tồn tại. Kết thúc subflow không đồng nghĩa rollback mọi thay đổi dữ liệu dùng chung.
+The fixture only copies the address on the `saved` transition; the `cancelled` branch does not copy it. However, the `address-opened` trace added to conversation scope when the child started remains. Ending a subflow does not roll back changes to shared data.
 
-Nếu nghiệp vụ yêu cầu hủy phải hoàn tác một thay đổi, cần mô hình hóa điều đó: giữ dữ liệu chỉnh sửa trong scope con và chỉ áp dụng khi lưu, hoặc dùng chính sách bù trừ phù hợp. Test phải phản ánh chính sách đã chọn.
+If business rules require cancellation to undo a change, model it explicitly: keep edits in child scope and apply them only on save, or implement an appropriate compensation policy. Tests must reflect the chosen policy.
 
-### 6.3. Gọi lại subflow phải tạo dữ liệu cục bộ mới
+### 6.3. Re-Entering a Subflow Must Create Fresh Local Data
 
 ```java
 public void testReenteringSubflowDoesNotReuseOldLocalData() {
@@ -418,11 +418,11 @@ public void testReenteringSubflowDoesNotReuseOldLocalData() {
 }
 ```
 
-Mặc định `ADDR-01` ở lần gọi thứ hai là hành vi của fixture. Một ứng dụng thật có thể chủ động truyền địa chỉ đã lưu về làm input; khi đó expectation phải đổi theo hợp đồng ấy. Điều cần kiểm chứng là dữ liệu không được truyền hoặc khởi tạo không tự rò từ flow scope của lần gọi trước.
+Defaulting to `ADDR-01` on the second entry is the fixture's behavior. A real application might intentionally pass the saved address back as an input; then expectations should match that contract. What must be verified is that unpassed/uninitialized data does not leak from the prior invocation's flow scope.
 
-## 7. Kiểm tra execution độc lập và dữ liệu đầu ra khi kết thúc
+## 7. Testing Independent Executions and Output Data on Completion
 
-### 7.1. Hai execution không dùng chung collection thay đổi được
+### 7.1. Two Executions Must Not Share Mutable Collections
 
 ```java
 public void testIndependentExecutionsDoNotShareMutableData() {
@@ -458,13 +458,13 @@ public void testIndependentExecutionsDoNotShareMutableData() {
 }
 ```
 
-Bộ test giữ hai execution do factory tạo và chuyển execution đang được kiểm tra bằng `updateFlowExecution(...)`. Nó phát hiện việc initializer trả về cùng một map/list dùng chung, chẳng hạn collection được đặt trong field `static` hoặc singleton service.
+The test retains two executions created by the factory and switches the execution under inspection via `updateFlowExecution(...)`. It catches initializers returning the same shared map/list instance, such as a collection held in a `static` field or singleton service.
 
-Đây chưa phải mô phỏng hai tab qua HTTP session, execution key hoặc repository. Nếu cần chứng minh cách ly ở tầng web, bổ sung kiểm tra tích hợp khởi chạy hai flow qua cùng một phiên HTTP, tiếp tục từng flow bằng đúng key của nó và quan sát dữ liệu tương ứng.
+This does not yet simulate two browser tabs via an HTTP session, execution keys, or a repository. If you need to prove isolation at the web tier, add integration tests starting two flows within the same HTTP session, resuming each with its own key, and observing their respective data.
 
-Hai tab sao chép cùng một URL chứa execution key cũng không mặc nhiên đại diện cho hai execution độc lập. Test cần nêu rõ đang kiểm tra trường hợp nào.
+Nor do two tabs duplicating the exact same URL with an execution key automatically represent two independent executions. Tests must clearly state which case they verify.
 
-### 7.2. Khi root kết thúc, kiểm tra outcome/output
+### 7.2. When the Root Flow Ends, Verify Outcomes and Outputs
 
 ```java
 public void testCompletionExposesExpectedOutput() {
@@ -484,19 +484,19 @@ public void testCompletionExposesExpectedOutput() {
 }
 ```
 
-Outcome chứa id kết quả và map output của execution đã kết thúc. Nó là nơi phù hợp để kiểm tra hợp đồng trả dữ liệu cho bên gọi. [API FlowExecutionOutcome](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowExecutionOutcome.html)
+The outcome holds the result ID and output map of the finished execution. It is the proper place to check the data-return contract to the caller. [FlowExecutionOutcome API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowExecutionOutcome.html)
 
-Không dùng `getFlowScope()` sau root end để đòi đọc lại bản nháp từ active session: lúc đó không còn flow session active. Cũng không khẳng định conversation map trong một object test cũ phải lập tức có kích thước 0. Việc vòng đời kết thúc không có nghĩa mọi tham chiếu Java mà test đã giữ đều bị xóa nội dung.
+Do not call `getFlowScope()` after root termination expecting to read the draft from an active session: there is no active flow session anymore. Nor assert that the conversation map in an old test variable must immediately have size 0. Ending the lifecycle does not imply every Java reference retained by the test is cleared of contents.
 
-Muốn kiểm tra repository đã dọn execution, cần kiểm tra tại tầng repository/executor được triển khai thực tế. Muốn kiểm tra dữ liệu nghiệp vụ đã được lưu, cần assertion ở service hoặc persistence tương ứng. Hai điều đó không được chứng minh chỉ bằng `assertFlowExecutionEnded()`.
+To verify the repository cleaned up the execution, test at the actual repository/executor layer. To verify business data was persisted, assert against the corresponding service or persistence layer. Neither is proved solely by `assertFlowExecutionEnded()`.
 
-## 8. Những kiểu test dễ cho kết quả đúng giả
+## 8. Test Patterns Prone to False Positives
 
-### Bỏ qua khởi động bằng setCurrentState
+### Skipping Startup with setCurrentState
 
-`setCurrentState("review")` hữu ích khi muốn cô lập hành vi xử lý một event ở review. Nhưng nó bỏ qua quy trình `start(...)`; không dùng test như vậy để kết luận input mapper, `on-start` hoặc các action trước review đã chạy đúng. [API FlowExecutionImpl về setCurrentState](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/engine/impl/FlowExecutionImpl.html)
+`setCurrentState("review")` is useful when isolating event handling at `review`. However, it bypasses the `start(...)` sequence; do not use such a test to conclude that input mappers, `on-start`, or pre-review actions worked properly. [FlowExecutionImpl API on setCurrentState](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/engine/impl/FlowExecutionImpl.html)
 
-Ví dụ, có thể viết một test cô lập như sau, thêm vào lớp test hiện có:
+For instance, you can add an isolated test like this to the existing test class:
 
 ```java
 public void testBackFromReviewWithExplicitPreconditions() {
@@ -512,73 +512,73 @@ public void testBackFromReviewWithExplicitPreconditions() {
 }
 ```
 
-Phần dữ liệu được gán là **tiền điều kiện do test dựng**, không phải kết quả khởi tạo do flow tạo ra. Giữ riêng test khởi động ở mục 5.1 để không bỏ sót hợp đồng đầu vào.
+The assigned data is a **test-constructed precondition**, not initialization output produced by the flow. Keep the startup test in section 5.1 separate so the input contract is never missed.
 
-### Dùng lookup không ghi scope để chứng minh dữ liệu nằm đúng scope
+### Using Unscoped Lookups to Prove Data Lives in the Right Scope
 
-Trong biểu thức flow, tên ngắn có thể được tìm qua nhiều scope. Một biểu thức `status` trả về đúng chuỗi mong đợi chưa đủ chứng minh code dùng đúng nơi lưu trữ. Khi kiểm tra ranh giới scope, đọc tường minh `flowScope.status` hoặc `conversationScope.status`, rồi kiểm tra cả trường hợp cùng tên nhưng khác giá trị.
+In flow expressions, short names can search across multiple scopes. An expression `status` returning the expected string does not prove code used the right storage scope. When testing scope boundaries, explicitly read `flowScope.status` or `conversationScope.status`, and test cases sharing the same key name with different values.
 
-### Nhầm scope riêng với bản sao sâu của object
+### Confusing Separate Scopes with Deep Object Copies
 
-Cha và con có hai map flow scope riêng, nhưng có thể chứa cùng một object nếu input mapping truyền một DTO hoặc map có thể thay đổi. Mapping không nên được coi là cơ chế tự động deep copy.
+Parent and child have two distinct flow-scope maps, yet they can reference the same object if input mapping passes a mutable DTO or map. Mapping must not be assumed to perform an automatic deep copy.
 
-Nếu thiết kế cho con nhận trực tiếp `draft` của cha, việc con gọi setter có thể thay đổi dữ liệu cha ngay trước khi phát event lưu. Nhánh cancel vì thế chưa chắc giữ nguyên bản nháp.
+If the design passes the parent's `draft` directly to the child, calling setters in the child mutates parent data even before a save event fires. Consequently, a cancel branch would not necessarily leave the draft untouched.
 
-Để kiểm tra chính sách chỉnh sửa, chụp các giá trị nghiệp vụ trước khi vào con, sửa object trong con, đi nhánh cancel rồi so sánh lại. Nếu cần bản nháp riêng, thiết kế một bản sao phù hợp và chỉ ánh xạ kết quả khi thành công. Với DTO lồng nhau, kiểm tra cả collection và object con vì một bản sao nông vẫn có thể chia sẻ chúng.
+To verify edit isolation, capture business values before entering the child, mutate the object inside the child, take the cancel branch, and compare again. If a separate draft is required, design an explicit copy and map results back only on success. For nested DTOs, check collections and nested objects too because a shallow copy still shares them.
 
-### Chỉ giữ tham chiếu cũ để làm expected value
+### Keeping an Old Reference as the Expected Value
 
 ```java
 Map<String, Object> expectedDraft = draft();
 ```
 
-Biến này trỏ tới cùng map, nên khi code sửa map, expected cũng bị sửa theo. Để kiểm tra một trường không đổi, lưu giá trị bất biến như số lượng hoặc mã đơn hàng trước event. Nếu cần snapshot một cấu trúc, tạo bản sao với độ sâu phù hợp với dữ liệu được kiểm tra.
+This variable points to the same map, so when code mutates the map, `expectedDraft` mutates along with it. To verify a field did not change, store immutable values such as quantity or order ID before the event. If you need a structural snapshot, create a copy deep enough for the data under test.
 
-## 9. Bổ sung kiểm tra binding, validation và phục hồi đúng tầng
+## 9. Adding Binding, Validation, and Recovery Tests at the Right Layer
 
-Những test trên kiểm tra dữ liệu của engine và input/output giữa các flow. Các lỗi từ giao diện cần bộ kiểm thử sử dụng cấu hình MVC/binder/validator thật hoặc mức tích hợp phù hợp.
+The tests above verify engine data and inter-flow inputs/outputs. UI-driven errors require test suites using real MVC/binder/validator configurations or an appropriate integration layer.
 
-| Kịch bản bổ sung | Điều cần quan sát |
+| Additional scenario | What to observe |
 | --- | --- |
-| Gửi quantity hợp lệ từ form | Giá trị được chuyển đúng kiểu trong DTO/map mà ứng dụng dùng |
-| Gửi quantity không chuyển đổi được | Không đi tiếp trái phép; có lỗi binding và chính sách giữ dữ liệu phù hợp |
-| Validation nghiệp vụ thất bại | Ở đúng state; lỗi được công bố; chưa gọi thao tác xác nhận không được phép |
-| Sửa dữ liệu rồi thử lại | Chỉ các trường cần thay đổi được cập nhật; dữ liệu khác còn đúng |
-| Gọi service thất bại giữa hành trình | Nhánh phục hồi giữ hoặc làm mới draft theo chính sách đã định |
-| Resume bằng key không còn hợp lệ | Tầng tích hợp phản hồi phù hợp; không lấy nhầm draft của một execution khác |
+| Submit valid quantity from form | Value converted to exact type in the app's DTO/map |
+| Submit unconvertible quantity | Does not proceed improperly; binding error and proper data-retention policy |
+| Business validation fails | Stays in right state; errors published; disallowed confirmation action not called |
+| Edit data and retry | Only fields meant to change are updated; other data remains valid |
+| Service call fails mid-journey | Recovery branch keeps or refreshes draft per policy |
+| Resume with invalid key | Integration layer responds properly; never picks up another execution's draft |
 
-Không đặt expectation chung rằng validation thất bại thì toàn bộ model phải nguyên vẹn. Binding có thể đã cập nhật một số trường trước khi validation báo lỗi. Chọn assertion theo hợp đồng cụ thể: trường nào được cập nhật, trường nào phải giữ và thao tác nghiệp vụ nào chưa được thực hiện.
+Do not make a blanket assumption that failed validation leaves the entire model untouched. Binding may have updated certain fields before validation reported errors. Choose assertions according to the exact contract: which fields update, which remain, and which business operations have not run.
 
-### Lưu/phục hồi và serialization
+### Save/Restore and Serialization
 
-Bộ test chạy liên tục trong bộ nhớ có thể bỏ sót một DTO không serialize được hoặc một thuộc tính bị mất khi phục hồi. Nếu ứng dụng lưu snapshot/session, bổ sung kịch bản:
+Tests running continuously in memory can miss a non-serializable DTO or a property lost during restore. If the application persists snapshots/sessions, add a scenario:
 
-1. Khởi động flow và tạo dữ liệu có ý nghĩa ở cả hai scope.
-2. Lưu execution qua cơ chế repository của ứng dụng.
-3. Lấy lại execution bằng key hợp lệ trong request tiếp theo.
-4. Kiểm tra active flow, state, kiểu và giá trị dữ liệu.
-5. Tiếp tục event để chứng minh dữ liệu phục hồi vẫn dùng được.
+1. Start the flow and populate meaningful data in both scopes.
+2. Save the execution through the application's repository mechanism.
+3. Restore the execution with a valid key in the next request.
+4. Assert active flow, state, data types, and values.
+5. Dispatch another event to prove restored data remains usable.
 
-Một test serialize riêng DTO chỉ kiểm tra khả năng serialize object graph đó. Nó không thay thế kiểm tra round trip của flow execution cùng cấu hình phục hồi, definition registry và repository.
+A standalone DTO serialization test only tests serializing that object graph. It does not replace round-trip testing of the flow execution alongside recovery configuration, definition registry, and repository.
 
-Cũng không giả định việc nạp snapshot cũ sẽ tự đưa conversation scope về giá trị cũ. Trong triển khai `FlowExecutionImpl` ở mốc 3.0.1, dữ liệu conversation được phục hồi riêng với flow execution; phần serialization của execution không đơn giản ghi toàn bộ mọi scope thành một bản sao chung. [Mã nguồn FlowExecutionImpl 3.0.1](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/engine/impl/FlowExecutionImpl.java)
+Nor assume loading an old snapshot automatically reverts conversation scope to its old values. In the 3.0.1 `FlowExecutionImpl` implementation, conversation data is restored separately from the flow execution; execution serialization does not simply snapshot every scope into one combined copy. [FlowExecutionImpl 3.0.1 Source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/engine/impl/FlowExecutionImpl.java)
 
-Khi có yêu cầu backtracking, hãy kiểm tra riêng kỳ vọng đối với bản nháp trong flow scope và dữ liệu chia sẻ trong conversation scope. Tránh suy luận “quay lại trang trước” đồng nghĩa “rollback mọi thay đổi”.
+When backtracking is required, separately verify expectations for drafts in flow scope and shared data in conversation scope. Avoid assuming "going back a page" means "rolling back all changes."
 
-## 10. Ma trận bao phủ và cách đọc một test thất bại
+## 10. Coverage Matrix and Diagnosing a Failing Test
 
-| Nhóm hành vi | Kiểm tra trọng tâm | Lỗi có thể phát hiện |
+| Behavior group | Primary check | Bugs it can catch |
 | --- | --- | --- |
-| Khởi động | Input, kiểu dữ liệu, giá trị mặc định, đúng scope | Thiếu mapper, quên initializer |
-| Chuyển view-state | Dữ liệu còn đúng sau next/back | Tạo lại draft sai thời điểm |
-| Vào subflow | Active flow, input con, map riêng | Đọc nhầm scope cha hoặc thiếu input |
-| Subflow lưu | Output áp dụng đúng vào cha | Sai tên output, thiếu transition action |
-| Subflow hủy | Không áp dụng dữ liệu chưa xác nhận | Chia sẻ DTO ngoài ý muốn hoặc mapping sai |
-| Gọi lại subflow | Không có dữ liệu tạm từ lần trước | Dùng scope quá rộng |
-| Execution độc lập | Không dùng chung map/list có thể thay đổi | Field static hoặc singleton giữ dữ liệu hành trình |
-| Root kết thúc | Outcome và output đúng | Trả thiếu hoặc sai dữ liệu cho bên gọi |
-| Lưu/phục hồi | Giá trị và kiểu còn đúng sau round trip | Object không serialize được, thiếu cấu hình khôi phục |
+| Startup | Inputs, types, defaults, right scope | Missing mapper, forgotten initializer |
+| View-state transitions | Data stays intact after next/back | Recreating draft at the wrong moment |
+| Enter subflow | Active flow, child inputs, isolated map | Reading parent scope by mistake or missing input |
+| Subflow save | Output applied properly to parent | Wrong output name, missing transition action |
+| Subflow cancel | Unconfirmed data not applied | Accidental DTO sharing or wrong mapping |
+| Re-enter subflow | No leftover temporary data from prior run | Using too broad a scope |
+| Independent executions | No shared mutable maps/lists | Static field or singleton holding journey data |
+| Root completion | Correct outcome and outputs | Missing or wrong return data for caller |
+| Save/restore | Values and types survive round trip | Non-serializable object, missing restore config |
 
-Khi test thất bại, đọc theo thứ tự: active flow, current state, scope, sự có mặt của khóa, kiểu dữ liệu rồi giá trị. Ví dụ, không tìm được `draft` trong lúc active flow là `address` có thể là hành vi đúng của scope con; không tìm được nó sau khi cha đã trở lại review mới gợi ý lỗi giữ dữ liệu cha.
+When a test fails, inspect in order: active flow, current state, scope, key presence, data type, and then value. For example, not finding `draft` while the active flow is `address` may be proper child-scope isolation; failing to find it after the parent returns to `review` points to a parent data-retention bug.
 
-Bài thực hành: triển khai fixture, thêm từng test vào cùng lớp, rồi thay thử initializer của `draft` từ `on-start` sang `on-entry` của state `edit`. Xác định test nào phát hiện bản nháp bị reset. Sau đó đổi một collection từ khởi tạo mới sang object dùng chung và quan sát test cách ly execution. Mỗi thay đổi nên có một expectation rõ ràng về dữ liệu, thay vì chỉ kiểm tra flow đã đi tới một state có tên đúng.
+Practice exercise: implement the fixture, add each test to the same class, then temporarily move `draft`'s initializer from `on-start` to `edit`'s `on-entry`. Identify which test catches the draft being reset. Next, change one collection from a fresh instance to a shared object and observe the execution isolation test. Every change should have a clear data expectation, rather than merely checking that the flow reached a state with the right name.

@@ -1,105 +1,105 @@
-# Áp dụng hàm chuyển đổi dùng chung cho nhiều công đoạn
+# Applying Shared Transformation Functions Across Multiple Stages
 
-Một pipeline xử lý dữ liệu thường nhận cùng một ý nghĩa nghiệp vụ qua nhiều đường: đơn hàng được đọc từ file trong job batch, nhận từ API khi xử lý trực tuyến và phát lại từ hàng đợi khi khôi phục sự cố. Nếu mỗi công đoạn tự viết cách chuẩn hóa mã, chuyển số tiền hoặc diễn giải thời gian, cùng một bản ghi có thể cho ra các kết quả khác nhau. Sự không nhất quán ấy lan sang bước lọc, gom nhóm, join và tổng hợp; đến lúc đối soát rất khó biết kết quả sai ở đâu.
+A data processing pipeline often encounters the same business semantics along multiple paths: orders read from files in batch jobs, received from APIs in online processing, and replayed from queues during incident recovery. If each stage writes its own code to normalize codes, convert money, or interpret timestamps, the same record can yield different outcomes. That inconsistency propagates into filtering, grouping, joining, and aggregation; by reconciliation time, pinpointing where numbers diverged becomes difficult.
 
-Trong chương **Biến đổi dữ liệu** của module **DATA_PROCESSING**, bài này hướng dẫn xây dựng **hàm chuyển đổi dùng chung có hợp đồng rõ ràng**, kết hợp thành các phép biến đổi bản ghi, rồi áp dụng an toàn ở nhiều công đoạn. Kiến thức liên quan trực tiếp đến Java Collections và Stream API, pipeline batch, streaming và phân tán, cũng như xử lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+In the **Data Transformation** chapter of the **DATA_PROCESSING** module, this lesson guides you in building **shared transformation functions with explicit contracts**, composing them into record transformations, and applying them safely across stages. These concepts connect directly to Java Collections and the Stream API, batch, streaming, and distributed pipelines, as well as state, time windows, backpressure, errors, and output verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt hàm chuyển đổi một trường, hàm chuyển đổi bản ghi và một công đoạn pipeline.
-2. Thiết kế hàm có đầu vào/đầu ra, quy tắc null, lỗi, kiểu dữ liệu và phiên bản rõ ràng để tái sử dụng.
-3. Dùng `Function<T, R>`, method reference, `map`, `andThen` và `compose` để ghép các hàm trong Java.
-4. Áp dụng cùng một bộ chuyển đổi cho batch, sự kiện trực tuyến và phát lại mà không làm thay đổi ý nghĩa dữ liệu.
-5. Đặt đúng ranh giới giữa hàm thuần và truy cập I/O, tra cứu bảng đối chiếu hoặc thao tác có trạng thái.
-6. Kiểm chứng kết quả sau từng công đoạn, nhận diện sai số, mất bản ghi, xử lý trùng và thay đổi phiên bản.
+1. Distinguish a single-field transformation function, a record transformation function, and a pipeline stage.
+2. Design reusable functions with clear inputs/outputs, null rules, error behavior, types, and versioning.
+3. Use `Function<T, R>`, method references, `map`, `andThen`, and `compose` to chain functions in Java.
+4. Apply the exact same transformers across batch, live event streams, and replays without altering data semantics.
+5. Draw clean boundaries between pure functions and I/O access, reference lookups, or stateful operations.
+6. Verify outputs after each stage, catching numeric drift, dropped records, duplicates, and version changes.
 
-## 2. Vì sao nhiều công đoạn cần dùng chung một hàm?
+## 2. Why Should Multiple Stages Share a Function?
 
-Giả sử đơn hàng có các trường:
+Suppose an order carries these fields:
 
-| Trường nguồn | Dữ liệu ví dụ | Kết quả cần có |
+| Source Field | Sample Input | Desired Output |
 |---|---|---|
 | `orderId` | `" O-001 "` | `"O-001"` |
 | `sourceSystem` | `" pos "` | `"POS"` |
-| `categoryAlias` | `" dt "` | `"DT"`; sau lookup thành `"PHONE"` |
-| `amount` | `"12.50"` | `1250` đơn vị tiền nhỏ nhất |
+| `categoryAlias` | `" dt "` | `"DT"`; after lookup becomes `"PHONE"` |
+| `amount` | `"12.50"` | `1250` minor currency units |
 | `occurredAt` | `"2026-11-29T01:00:00Z"` | Java `Instant` |
 
-Cùng bản ghi có thể đi qua ba đường xử lý:
+The same record may travel three paths:
 
-- **Batch:** đọc file đơn hàng trong ngày, chuẩn hóa rồi tổng hợp doanh thu.
-- **Streaming:** nhận sự kiện mới, chuẩn hóa rồi ghép với danh mục và cập nhật số liệu theo cửa sổ.
-- **Replay/đối soát:** đọc lại dữ liệu hoặc log sau sự cố để so sánh kết quả.
+- **Batch:** read daily order files, normalize, and aggregate revenue.
+- **Streaming:** receive live events, normalize, enrich with catalog data, and update windowed metrics.
+- **Replay/reconciliation:** reread data or logs after an incident to compare outputs.
 
-Nếu batch dùng `trim()` nhưng streaming bỏ khoảng trắng theo cách khác, mã danh mục có thể không join được. Nếu một nơi chuyển tiền bằng `double` rồi làm tròn, nơi khác dùng `BigDecimal`, tổng có thể lệch. Nếu một nơi dùng múi giờ máy chủ còn nơi khác dùng UTC, các cửa sổ thời gian có thể phân nhóm khác nhau.
+If batch uses `trim()` while streaming strips whitespace differently, category codes may fail to join. If one path converts money with `double` and rounds while another uses `BigDecimal`, totals can diverge. If one path uses the host time zone while another uses UTC, time windows partition differently.
 
-Đưa quy tắc chuyển đổi về **một hợp đồng có thể gọi lại** giúp mọi đường xử lý dùng cùng cách hiểu dữ liệu. Tuy nhiên, chỉ nên dùng chung khi **ngữ nghĩa thực sự giống nhau**. Ví dụ, mã danh mục có thể không phân biệt chữ hoa/thường nhưng mã xác thực hoặc khóa định danh của một hệ thống khác lại phân biệt; không ép cả hai dùng chung một hàm viết hoa.
+Centralizing transformation rules into **a reusable contract-backed function** ensures all paths interpret data identically. However, share code only when **semantics genuinely match**. For example, category codes might be case-insensitive whereas another system's auth tokens or identifiers are case-sensitive; never force both through the same uppercasing helper.
 
-## 3. Ba cấp độ chuyển đổi
+## 3. Three Levels of Transformation
 
-| Cấp độ | Ví dụ | Đầu vào → đầu ra | Khả năng dùng lại |
+| Level | Example | Input → Output | Reusability |
 |---|---|---|---|
-| Chuyển đổi trường | `normalizeCategoryAlias` | `String → String` | Nhiều nguồn và nhiều bước cần cùng quy tắc alias |
-| Chuyển đổi bản ghi | `cleanOrder` | `RawOrder → CleanOrder` | Batch và streaming cùng dùng schema chuẩn hóa |
-| Chuyển đổi giàu ngữ cảnh | `classifyOrder` | `CleanOrder + MappingSnapshot → ClassifiedOrder` | Nhiều job dùng một bảng mapping đã chốt phiên bản |
+| Field transformation | `normalizeCategoryAlias` | `String → String` | Multiple sources and stages needing the same alias rule |
+| Record transformation | `cleanOrder` | `RawOrder → CleanOrder` | Batch and streaming sharing a normalized schema |
+| Context-enriched transformation | `classifyOrder` | `CleanOrder + MappingSnapshot → ClassifiedOrder` | Multiple jobs sharing a pinned mapping table version |
 
-Một pipeline là **chuỗi công đoạn**, có thể chứa nhiều hàm chuyển đổi và cả bước không phải hàm thuần: đọc nguồn, ghi kết quả, phân vùng, nhận checkpoint hoặc gọi dịch vụ. Không nên trộn mọi việc này vào một hàm tổng quát chỉ để có một điểm gọi duy nhất.
+A pipeline is a **sequence of stages**, combining pure transformation functions with non-pure steps: reading sources, writing sinks, partitioning, checkpointing, or calling services. Never cram all of these into one mega-function merely to have a single call site.
 
-### Hàm thuần và hàm có tác dụng phụ
+### Pure Functions vs. Functions with Side Effects
 
-Một **hàm thuần** chỉ phụ thuộc vào đối số, không sửa dữ liệu được chia sẻ và không thực hiện I/O. Với cùng giá trị đầu vào và cùng cấu hình bất biến, hàm cho cùng kết quả. Hàm như chuẩn hóa chuỗi hoặc chuyển chuỗi tiền thành đơn vị nhỏ nhất phù hợp với mô hình này.
+A **pure function** depends solely on its arguments, mutates no shared data, and performs no I/O. Given identical inputs and immutable configuration, it yields identical outputs. String normalization or converting monetary strings to minor units fits this model cleanly.
 
-Ngược lại, một hàm vừa chuyển đổi vừa truy vấn database, ghi log nghiệp vụ, tăng bộ đếm mutable hay gọi API từ xa có tác dụng phụ. Khi chạy lại, chạy song song hoặc retry, các tác dụng phụ có thể phát sinh thêm một lần và khiến kết quả khó dự đoán. Nên tách **lấy dữ liệu tham chiếu** ra khỏi **hàm ánh xạ theo dữ liệu tham chiếu**.
+By contrast, a function that transforms data while also querying a database, writing audit logs, incrementing mutable counters, or calling remote APIs has side effects. During replays, parallel runs, or retries, side effects can fire extra times and yield unpredictable results. Separate **fetching reference data** from **mapping records against that reference data**.
 
-## 4. Hợp đồng của một hàm chuyển đổi dùng chung
+## 4. Contract of a Shared Transformation Function
 
-Trước khi chia sẻ một hàm cho nhiều công đoạn, ghi rõ:
+Before sharing a function across stages, document:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to Answer |
 |---|---|
-| Kiểu đầu vào và đầu ra | Hàm nhận chuỗi, record hay object? Trả kiểu nào? |
-| Ý nghĩa nghiệp vụ | Đơn vị tiền là đồng, cent hay số thập phân? Mã có phân biệt hoa thường không? |
-| Quy tắc chuẩn hóa | Có được xóa khoảng trắng, viết hoa, chuẩn hóa Unicode không? |
-| Null và dữ liệu rỗng | Từ chối, trả kết quả đánh dấu lỗi hay sử dụng giá trị mặc định hợp lệ? |
-| Dữ liệu sai | Ném exception, trả `Result`, đưa vào luồng lỗi hay bỏ qua có thống kê? |
-| Tính xác định | Có phụ thuộc múi giờ máy, thời điểm hiện tại, locale hay bảng mapping đang thay đổi không? |
-| Khả năng chạy đồng thời | Có trạng thái mutable được chia sẻ giữa các thread/worker không? |
-| Phiên bản | Khi quy tắc hoặc bảng mapping đổi, có tái lập được kết quả cũ không? |
-| Kiểm chứng | Những trường hợp kiểm thử và bất biến nào chứng minh kết quả đúng? |
+| Input and output types | Does it take a string, record, or object? What type does it return? |
+| Business meaning | Is money in major units, cents, or decimals? Are codes case-sensitive? |
+| Normalization rules | May it strip whitespace, uppercase, or normalize Unicode? |
+| Nulls and empty data | Reject, return a tagged error, or substitute an approved default? |
+| Invalid data | Throw an exception, return a `Result`, route to error stream, or skip with metrics? |
+| Determinism | Does it depend on host time zone, wall clock, default locale, or mutable mapping tables? |
+| Concurrency safety | Is any mutable state shared across threads or workers? |
+| Versioning | When rules or mappings change, can historical outputs be reproduced? |
+| Verification | Which test cases and invariants prove correctness? |
 
-Ví dụ một hợp đồng chuyển tiền:
+Example contract for currency parsing:
 
-> Đầu vào là chuỗi thập phân không âm, dùng dấu chấm, tối đa hai chữ số sau dấu thập phân; đầu ra là `long` biểu diễn đơn vị tiền nhỏ nhất với hệ số 100. Không nhận dấu phân tách hàng nghìn, dạng số mũ, chuỗi rỗng, số âm hoặc giá trị vượt phạm vi `long`. Dữ liệu không hợp lệ tạo lỗi rõ ràng và không bị làm tròn âm thầm.
+> Input is a non-negative decimal string using a dot separator with at most two fractional digits; output is a `long` representing minor units scaled by 100. Thousands separators, scientific notation, empty strings, negatives, and `long` overflows are rejected. Invalid data produces an explicit error and is never silently rounded.
 
-Hợp đồng trên là **ví dụ cho nghiệp vụ giả định có hai chữ số thập phân**. Không phải mọi loại tiền tệ đều có hai chữ số thập phân. Hệ thống thật cần định nghĩa hệ số, đơn vị và quy tắc làm tròn theo nghiệp vụ.
+This contract is **illustrative for a hypothetical currency with two decimal places**. Not every currency uses two decimal places. Production systems must declare scaling factors, units, and rounding rules per business requirement.
 
-### Đừng nhầm “dùng chung” với “dùng cho mọi trường”
+### Do Not Confuse "Shared" with "Applied to Every Field"
 
-Hàm `normalizeCode(String)` viết hoa có thể thích hợp cho mã nguồn `sourceSystem` và alias danh mục **nếu** cả hai đều không phân biệt hoa thường. Nhưng không nên áp dụng bừa cho email, tên riêng, mật khẩu, mã SKU phân biệt chữ hoa hay giá trị cần giữ nguyên dấu. Chia sẻ **hợp đồng** trước rồi mới chia sẻ **implementation**.
+A `normalizeCode(String)` helper that uppercases text fits `sourceSystem` and category aliases **if** both are case-insensitive. Never apply it blindly to emails, personal names, passwords, case-sensitive SKU codes, or values whose diacritics matter. Share the **contract** first, then share the **implementation**.
 
-## 5. Tổ chức pipeline từ những hàm nhỏ
+## 5. Organizing a Pipeline from Small Functions
 
 ```mermaid
 flowchart TD
-    A[File, API hoặc message] --> B[Đọc và giải mã nguồn]
-    B --> C[cleanOrder: chuẩn hóa các trường]
-    C --> D[Kiểm tra dữ liệu và quy tắc nghiệp vụ]
-    D --> E[classifyOrder: tra snapshot danh mục]
-    E --> F{Bản ghi hợp lệ?}
-    F -->|Có| G[Filter và định tuyến]
-    F -->|Không| H[Luồng lỗi và thống kê]
-    G --> I[GroupBy, join, tổng hợp theo cửa sổ]
-    I --> J[Ghi đầu ra và checkpoint]
-    E -. dùng mappingVersion .-> K[Mapping snapshot đã kiểm tra]
+    A[File, API, or message] --> B[Read and decode source]
+    B --> C[cleanOrder: normalize fields]
+    C --> D[Validate data and business rules]
+    D --> E[classifyOrder: lookup catalog snapshot]
+    E --> F{Valid record?}
+    F -->|Yes| G[Filter and route]
+    F -->|No| H[Error stream and metrics]
+    G --> I[GroupBy, join, aggregate by window]
+    I --> J[Write outputs and checkpoint]
+    E -. uses mappingVersion .-> K[Validated mapping snapshot]
 ```
 
-**Điểm tái sử dụng chính** là các hàm chuẩn hóa trường, chuyển bản ghi và tra cứu theo snapshot. Bước đọc nguồn và ghi đầu ra có thể khác nhau giữa file, message broker và database; không cần ép chúng có chung implementation. Sau khi chuyển đổi, các bước lọc, gom nhóm và join có thể dựa vào kiểu dữ liệu chuẩn thay vì liên tục giải mã lại chuỗi thô.
+**The main reuse points** are field normalizers, record mappers, and snapshot-backed lookups. Source reading and sink writing vary across files, message brokers, and databases; do not force them into one shared implementation. Once transformed, filtering, grouping, and joining operate on strongly typed canonical records instead of repeatedly re-parsing raw strings.
 
-## 6. Java 17+: ví dụ hoàn chỉnh, có thể gọi lại từ nhiều công đoạn
+## 6. Java 17+: Complete Example Reusable Across Stages
 
-Ví dụ dùng `record` bất biến để phân tách schema thô, schema sạch và schema đã phân loại. Bảng đối chiếu có khóa là bộ `(sourceSystem, categoryAlias)` để cùng một alias ở hai nguồn có thể có ý nghĩa khác nhau. Các hàm chuyển đổi **không đọc/ghi I/O** và không sửa dữ liệu nguồn.
+This example uses immutable `record`s to separate raw, clean, and classified schemas. The lookup table keys by `(sourceSystem, categoryAlias)` so identical aliases from two sources can carry different meanings. Transformation functions perform **no I/O** and never mutate inputs.
 
 ```java
 import java.math.BigDecimal;
@@ -140,30 +140,30 @@ public class SharedTransformDemo {
 
     static String requiredId(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new IllegalArgumentException("Thiếu orderId");
+            throw new IllegalArgumentException("Missing orderId");
         }
         return raw.strip();
     }
 
-    // Chỉ dùng cho các trường mà hợp đồng cho phép bỏ
-    // khoảng trắng đầu/cuối và không phân biệt hoa/thường.
+    // Use only for fields where the contract allows stripping outer
+    // whitespace and treats letter case as insignificant.
     static String normalizeCode(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new IllegalArgumentException("Mã không được rỗng");
+            throw new IllegalArgumentException("Code must not be blank");
         }
         return raw.strip().toUpperCase(Locale.ROOT);
     }
 
-    // Đầu vào: số tiền dạng decimal, tối đa 2 chữ số lẻ.
-    // Ví dụ "12.50" -> 1250. Không làm tròn âm thầm.
+    // Input: decimal money string, at most 2 fractional digits.
+    // Example "12.50" -> 1250. No silent rounding.
     static long parseCents(String raw) {
         if (raw == null) {
-            throw new IllegalArgumentException("Thiếu số tiền");
+            throw new IllegalArgumentException("Missing amount");
         }
         String value = raw.strip();
         if (!value.matches("\\d+(?:\\.\\d{1,2})?")) {
             throw new IllegalArgumentException(
-                    "Số tiền không đúng định dạng: " + value);
+                    "Invalid amount format: " + value);
         }
         try {
             return new BigDecimal(value)
@@ -171,24 +171,24 @@ public class SharedTransformDemo {
                     .longValueExact();
         } catch (ArithmeticException ex) {
             throw new IllegalArgumentException(
-                    "Số tiền vượt phạm vi long: " + value, ex);
+                    "Amount exceeds long range: " + value, ex);
         }
     }
 
-    // Hợp đồng: ISO-8601 với thời điểm xác định.
+    // Contract: ISO-8601 instant with explicit offset/UTC designator.
     static Instant parseOccurredAt(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new IllegalArgumentException("Thiếu occurredAt");
+            throw new IllegalArgumentException("Missing occurredAt");
         }
         try {
             return Instant.parse(raw.strip());
         } catch (DateTimeParseException ex) {
             throw new IllegalArgumentException(
-                    "Thời điểm không hợp lệ: " + raw, ex);
+                    "Invalid timestamp: " + raw, ex);
         }
     }
 
-    // Chuyển record thô sang schema sạch, gọi lại các hàm trường.
+    // Convert raw record to clean schema by reusing field helpers.
     static CleanOrder cleanOrder(RawOrder raw) {
         return new CleanOrder(
                 requiredId(raw.orderId()),
@@ -199,7 +199,7 @@ public class SharedTransformDemo {
         );
     }
 
-    // Mapping được truyền vào thay vì truy cập DB hoặc state ẩn.
+    // Mapping is passed in rather than hitting a DB or hidden state.
     static ClassifiedOrder classifyOrder(
             CleanOrder clean,
             Map<LookupKey, String> mapping
@@ -209,7 +209,7 @@ public class SharedTransformDemo {
         String categoryCode = mapping.get(key);
         if (categoryCode == null) {
             throw new IllegalArgumentException(
-                    "Chưa có mapping danh mục cho " + key);
+                    "Missing category mapping for " + key);
         }
         return new ClassifiedOrder(
                 clean.orderId(), categoryCode,
@@ -217,7 +217,7 @@ public class SharedTransformDemo {
         );
     }
 
-    // Tái sử dụng cùng transformer cho nhiều tập đầu vào.
+    // Reuse the same transformer across multiple input datasets.
     static Map<String, Long> totalByCategory(
             List<RawOrder> orders,
             Function<RawOrder, ClassifiedOrder> transformer
@@ -233,8 +233,8 @@ public class SharedTransformDemo {
     }
 
     public static void main(String[] args) {
-        // Snapshot tham chiếu đã được chuẩn hóa và kiểm tra
-        // tính duy nhất của LookupKey tại bước nạp cấu hình.
+        // Reference snapshot already normalized and checked for
+        // LookupKey uniqueness during configuration loading.
         Map<LookupKey, String> mapping = Map.of(
                 new LookupKey("POS", "DT"), "PHONE",
                 new LookupKey("CRM", "01"), "PHONE",
@@ -267,28 +267,28 @@ public class SharedTransformDemo {
 }
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 {PHONE=1975}
 {LAPTOP=300, PHONE=110}
 ```
 
-Hai tập `online` và `replay` sử dụng **cùng một `sharedTransformer`**, nên mã `pos`, `POS`, ` dt ` và `DT` được xử lý theo cùng hợp đồng. Giá trị tiền được đổi sang đơn vị nhỏ nhất trước khi tổng hợp; `Math.addExact()` phát hiện tràn `long` thay vì âm thầm tạo số sai. `TreeMap` chỉ giúp thứ tự hiển thị có tính ổn định trong ví dụ; kết quả nghiệp vụ không phụ thuộc thứ tự bản đồ.
+Both `online` and `replay` use **the exact same `sharedTransformer`**, so `pos`, `POS`, ` dt `, and `DT` follow identical rules. Monetary amounts convert to minor units before aggregation; `Math.addExact()` catches `long` overflow instead of silently wrapping around. `TreeMap` merely stabilizes display order in this example; business results do not depend on map ordering.
 
-**Giới hạn có chủ ý của ví dụ:** nó áp dụng chính sách **fail-fast** khi gặp bản ghi sai hoặc thiếu mapping; một exception sẽ dừng phép tổng hợp hiện tại. Hệ thống thật cần quyết định chính sách bản ghi lỗi, theo dõi số lượng lỗi và bảo toàn các bản ghi để đối soát. Ví dụ sử dụng bảng mapping tĩnh đã kiểm tra; mã sản xuất cần quy trình nạp, xác thực và quản lý phiên bản mapping.
+**Intentional limitation of this example:** it uses a **fail-fast** policy on invalid records or missing mappings; a single exception aborts the current aggregation. Production systems must define invalid-record policies, count errors, and preserve bad records for reconciliation. The example uses a static validated mapping table; production code needs processes to load, validate, and version mappings.
 
-### Vì sao chia thành ba hàm?
+### Why Split Into Three Functions?
 
-- `normalizeCode`, `parseCents` và `parseOccurredAt` có hợp đồng riêng; dùng ở bất cứ công đoạn nào nhận dữ liệu cùng định dạng.
-- `cleanOrder` kết hợp các hàm trường thành một phép chuyển schema, nên mọi pipeline có thể nhận cùng kiểu `CleanOrder`.
-- `classifyOrder` bổ sung ngữ nghĩa từ bảng đối chiếu; bảng này được **truyền vào** để có thể dùng snapshot khác nhau khi cần tái lập một batch cũ.
+- `normalizeCode`, `parseCents`, and `parseOccurredAt` have standalone contracts usable wherever data arrives in those formats.
+- `cleanOrder` composes field helpers into a schema transition, letting any pipeline rely on the `CleanOrder` type.
+- `classifyOrder` enriches semantics from a lookup table; passing the table in allows re-running an older batch with its historical snapshot.
 
-Nếu mục tiêu chỉ tính doanh thu theo nguồn, có thể dùng `cleanOrder` mà chưa cần `classifyOrder`. Nếu mục tiêu báo cáo theo danh mục, ghép thêm `classifyOrder`. Việc tách nhỏ khiến hàm dùng chung được tái sử dụng đúng mức, không buộc mọi luồng phải làm toàn bộ công việc.
+If a job only computes revenue by source, it can call `cleanOrder` without `classifyOrder`. If a report breaks down by category, compose `classifyOrder` as well. Fine-grained splitting enables targeted reuse without forcing every stream through unnecessary work.
 
-## 7. Kết hợp hàm với `Function`, `map`, `compose` và `andThen`
+## 7. Composing Functions with `Function`, `map`, `compose`, and `andThen`
 
-Trong Java:
+In Java:
 
 ```java
 Function<String, String> strip = String::strip;
@@ -299,24 +299,24 @@ Function<String, String> normalizeA = strip.andThen(upper);
 Function<String, String> normalizeB = upper.compose(strip);
 ```
 
-Cả hai tương đương cho hợp đồng minh họa:
+Both are equivalent under the illustrative contract:
 
 ```text
 normalizeA(x) = upper(strip(x))
 normalizeB(x) = upper(strip(x))
 ```
 
-- `a.andThen(b)` nghĩa là thực hiện `a` **trước**, sau đó `b`.
-- `b.compose(a)` nghĩa là thực hiện `a` **trước**, sau đó `b`.
-- `stream.map(f)` áp dụng `f` cho **từng phần tử**; nó không tự loại bản ghi lỗi.
-- `stream.filter(predicate)` chỉ giữ phần tử thỏa điều kiện, làm thay đổi số bản ghi.
-- `stream.flatMap(f)` dùng khi **một phần tử đầu vào sinh ra không, một hoặc nhiều phần tử đầu ra**.
+- `a.andThen(b)` runs `a` **first**, then `b`.
+- `b.compose(a)` runs `a` **first**, then `b`.
+- `stream.map(f)` applies `f` to **each element**; it does not filter out bad records by itself.
+- `stream.filter(predicate)` retains matching elements, changing record count.
+- `stream.flatMap(f)` is used when **one input element produces zero, one, or many output elements**.
 
-Đối với `RawOrder → CleanOrder → ClassifiedOrder`, thứ tự có ý nghĩa: không thể phân loại theo `LookupKey` sạch trước khi chuẩn hóa nguồn và alias. Với xử lý đa luồng, các hàm được gọi trong `map` nên tránh sửa state chia sẻ hoặc phụ thuộc vào thứ tự không được cam kết.
+For `RawOrder → CleanOrder → ClassifiedOrder`, order matters: you cannot look up a clean `LookupKey` before normalizing source and alias. Under multi-threaded execution, functions invoked inside `map` must avoid mutating shared state or depending on unguaranteed execution order.
 
-### Tái sử dụng qua method reference
+### Reusing via Method References
 
-Hai cách sau đều gọi cùng bộ quy tắc:
+Both approaches below invoke the exact same rules:
 
 ```java
 List<CleanOrder> cleanA =
@@ -328,47 +328,47 @@ List<CleanOrder> cleanB =
         online.stream().map(clean).toList();
 ```
 
-Chọn cách thứ hai khi cần truyền transformer sang các thành phần khác hoặc xây dựng chuỗi `andThen`. Nếu chỉ dùng tại một điểm, method reference trực tiếp thường dễ đọc hơn. Không cần tạo lớp tiện ích hoặc cấu trúc generic phức tạp cho mọi phép gọi nhỏ.
+Choose the second style when passing transformers as parameters or assembling `andThen` chains. When used at a single call site, a direct method reference is usually clearer. Avoid over-engineering generic wrapper classes for trivial calls.
 
-## 8. Chia sẻ hàm giữa các công đoạn khác nhau
+## 8. Sharing Functions Across Different Stages
 
-| Nơi sử dụng | Hàm có thể dùng chung | Dữ liệu sau chuyển đổi |
+| Usage Point | Reusable Function | Data After Conversion |
 |---|---|---|
-| Đọc file batch | `cleanOrder` | Schema chuẩn để lọc, join, tổng hợp |
-| Nhận message streaming | `cleanOrder` | Event đã kiểm tra và có thời điểm chuẩn |
-| Đối soát/replay | `cleanOrder` với cùng version | Kết quả có thể so sánh với lần xử lý trước |
-| Join danh mục | `normalizeCode` rồi `classifyOrder` | Khóa danh mục chuẩn |
-| Xác định cửa sổ thời gian | `parseOccurredAt`, hoặc `Instant` đã có từ `CleanOrder` | Tránh diễn giải lại chuỗi timestamp |
-| Tổng hợp doanh thu | `parseCents` tại ranh giới nhập; về sau dùng `long` | Không lặp lại thao tác parse ở `groupBy` |
-| Kiểm tra dữ liệu | Dùng cùng parser để tạo test case hợp lệ/lỗi | Quy tắc kiểm chứng nhất quán |
+| Batch file reader | `cleanOrder` | Clean schema ready for filter, join, aggregate |
+| Streaming event consumer | `cleanOrder` | Validated event with canonical timestamp |
+| Reconciliation/replay | `cleanOrder` with same version | Comparable output matching prior run |
+| Catalog join | `normalizeCode` then `classifyOrder` | Canonical catalog key |
+| Time window assignment | `parseOccurredAt`, or `Instant` already in `CleanOrder` | Avoids re-parsing timestamp strings |
+| Revenue aggregation | `parseCents` at ingress; use `long` downstream | No repeated parsing inside `groupBy` |
+| Data validation | Share parser across valid/invalid test suites | Consistent validation behavior |
 
-**Không nên parse nhiều lần:** nếu bản ghi đã được chuyển thành `CleanOrder`, công đoạn tiếp theo nên dùng `amountCents` và `occurredAt` đã có kiểu dữ liệu chính xác. Gọi lại parser từ chuỗi gốc ở mỗi bước vừa tốn CPU vừa tạo khả năng mỗi nơi áp một phiên bản quy tắc khác nhau.
+**Avoid parsing multiple times:** once a record becomes `CleanOrder`, downstream stages should consume the typed `amountCents` and `occurredAt`. Re-parsing raw strings at later steps wastes CPU and risks applying mismatched rule versions.
 
-### Ngữ cảnh pipeline và dependency injection
+### Pipeline Context and Dependency Injection
 
-Không phải mọi phép biến đổi đều chỉ nhận một đối số. Phân loại theo bảng danh mục, chuyển đổi tỷ giá hoặc áp lịch nghiệp vụ cần thêm ngữ cảnh:
+Not every transformation takes a single argument. Catalog classification, FX conversion, or business calendars require extra context:
 
 ```java
-// Snapshot được cấp trước khi xử lý, không truy vấn DB trong mapper.
+// Snapshot supplied before processing; no DB queries inside the mapper.
 Function<CleanOrder, ClassifiedOrder> classify =
         order -> SharedTransformDemo.classifyOrder(order, mapping);
 ```
 
-Khi toàn bộ `mapping` là snapshot bất biến, transformer tạo từ lambda này vẫn cho cùng kết quả với cùng bản ghi. Nếu lambda đọc một `HashMap` đang được sửa từ thread khác, kết quả có thể khác nhau giữa các phần tử của cùng batch và gặp lỗi race condition. Hãy tải và kiểm tra snapshot trước, sau đó công bố phiên bản hoàn chỉnh cho pipeline dùng.
+When `mapping` is an immutable snapshot, the lambda remains deterministic for a given record. If the lambda reads a `HashMap` mutated concurrently by another thread, records in the same batch can diverge and hit race conditions. Load and validate snapshots upfront, then publish an immutable version to the pipeline.
 
-## 9. Xử lý lỗi ở ranh giới chuyển đổi
+## 9. Handling Errors at Transformation Boundaries
 
-Hàm dùng chung phải có **chính sách lỗi**, vì một lỗi trong `map` thường làm terminal operation thất bại nếu không được xử lý. Với batch lớn hoặc streaming, việc dừng cả luồng vì một mã thiếu có thể không phù hợp, nhưng bỏ qua bản ghi âm thầm cũng gây mất dữ liệu.
+Shared functions need an **error policy**, because an uncaught exception inside `map` aborts the terminal operation. For large batches or continuous streams, halting everything over one missing code is often unacceptable, while silently dropping records loses data.
 
-Ba kiểu hợp đồng phổ biến:
+Three common contract styles:
 
-| Cách thiết kế | Hành vi | Phù hợp khi |
+| Design Pattern | Behavior | When It Fits |
 |---|---|---|
-| Fail-fast bằng exception | Dừng xử lý ở lỗi đầu tiên | Dữ liệu đầu vào phải sạch, cấu hình sai cần chặn ngay |
-| Kết quả có trạng thái | `Success<T>` hoặc `Failure(code, reason, raw)` | Cần tiếp tục xử lý và đối soát từng bản ghi lỗi |
-| Phân nhánh lỗi ở pipeline | Đưa lỗi sang quarantine/dead-letter, metric, log | Streaming cần không làm tắc toàn luồng bởi một record |
+| Fail-fast via exception | Stops processing on first error | Inputs must be clean; misconfigurations must halt immediately |
+| Tagged result type | `Success<T>` or `Failure(code, reason, raw)` | Must keep processing and reconcile every error record |
+| Pipeline error routing | Routes bad records to quarantine/DLQ, metrics, logs | Streaming must not stall a partition over one bad record |
 
-Một hợp đồng kết quả có thể định nghĩa:
+A result contract can be modeled as:
 
 ```java
 sealed interface TransformResult<T>
@@ -381,223 +381,223 @@ record TransformFailure<T>(String errorCode, String description)
         implements TransformResult<T> {}
 ```
 
-Đoạn trên minh họa **kiểu dữ liệu**. Khi triển khai thực tế, có thể bổ sung định danh bản ghi, giá trị thô hoặc tham chiếu tới đầu vào để điều tra. Không đặt mọi lỗi vào chung một chuỗi tự do nếu các hệ thống sau cần thống kê theo loại.
+This illustrates **type structure**. In production, attach record identifiers, raw values, or input references for investigation. Never collapse all failures into free-form text if downstream metrics aggregate by error code.
 
-Quy trình có thể là:
+Flow structure:
 
 ```text
 raw record
   -> validate/convert
-       -> Success(record sạch) -> filter -> join -> aggregate -> sink
+       -> Success(clean record) -> filter -> join -> aggregate -> sink
        -> Failure(code, context) -> quarantine + error metrics
 ```
 
-Số bản ghi phải được **đối soát**, chẳng hạn:
+Record counts must be **reconciled**, for example:
 
 ```text
 input = success + rejected
 ```
 
-Điều kiện trên tính ở ranh giới chuyển đổi một-đầu-vào-một-kết-quả. Nếu các bước trước đó đã lọc hoặc loại trùng, hoặc một bản ghi có thể sinh ra nhiều bản ghi mới, phải điều chỉnh bất biến theo ngữ nghĩa thực tế. Khi ghi song song hai nhánh thành công/lỗi, cần thiết kế cách xác nhận tiến độ và retry tránh mất hoặc nhân đôi bản ghi.
+This holds at a one-input-to-one-outcome boundary. If earlier steps filtered or deduplicated, or one record expands into multiple rows, adjust invariants to match actual semantics. When writing success and error branches concurrently, coordinate progress acks and retries to prevent lost or duplicated records.
 
-### Ngoại lệ không phải là điều khiển luồng miễn phí
+### Exceptions Are Not Free Control Flow
 
-Exception phù hợp với lỗi nghiêm trọng hoặc trường hợp hiếm. Nếu một nguồn có hàng triệu bản ghi và vài phần trăm mã lỗi, việc ném exception cho mỗi bản ghi có thể tạo overhead lớn và làm log khó đọc. Một `TransformResult` có mã trạng thái rõ ràng có thể thuận tiện hơn. Tuy nhiên vẫn cần chặn lỗi lập trình, cấu hình mapping mâu thuẫn hoặc vi phạm invariant; không chuyển mọi exception thành “dữ liệu xấu” rồi tiếp tục.
+Exceptions suit severe errors or rare failures. Over millions of rows with several percent malformed codes, throwing an exception per bad record adds heavy overhead and clutters logs. A `TransformResult` with explicit status codes works much better. Still, let programming bugs, conflicting mapping configs, and invariant violations fail loudly—never convert every `Exception` into "bad data" and press on.
 
-## 10. Tính xác định, idempotence và thứ tự biến đổi
+## 10. Determinism, Idempotence, and Transformation Order
 
-Để cùng một dữ liệu có thể được phát lại và đối soát, các hàm dùng chung nên có tính **xác định**:
+To make replays and reconciliations trustworthy, shared functions should be **deterministic**:
 
-- Chọn `Locale.ROOT` hoặc locale được hợp đồng chỉ định thay vì locale mặc định của máy.
-- Chuyển thời điểm về kiểu `Instant`/`ZonedDateTime` theo quy tắc nhất quán; làm rõ múi giờ của chuỗi không chứa offset.
-- Dùng `BigDecimal` hoặc đơn vị tiền nguyên để xử lý dữ liệu cần độ chính xác; tránh tính tiền bằng `double`.
-- Không gọi `Instant.now()`, số ngẫu nhiên, API ngoài hoặc đọc cấu hình mutable trực tiếp trong hàm thuần nếu kết quả cần tái lập; đưa các giá trị phụ thuộc ngữ cảnh vào dưới dạng đối số.
-- Lưu phiên bản bộ quy tắc và dữ liệu tham chiếu khi chúng ảnh hưởng đến kết quả.
+- Use `Locale.ROOT` or a contract-specified locale rather than the host's default locale.
+- Parse timestamps to `Instant`/`ZonedDateTime` consistently; specify time zones for offset-less strings.
+- Use `BigDecimal` or integer minor units for exact arithmetic; avoid `double` for money.
+- Never call `Instant.now()`, random generators, external APIs, or read mutable config inside pure functions when reproducibility is needed; pass context explicitly as arguments.
+- Record rule versions and reference snapshot versions whenever they influence output.
 
-### Idempotence chỉ áp dụng khi hợp đồng cho phép
+### Idempotence Applies Only When the Contract Permits
 
-Một hàm chuẩn hóa alias có thể được thiết kế sao cho:
+An alias normalizer can be designed so that:
 
 ```text
 normalizeCode(normalizeCode(x)) = normalizeCode(x)
 ```
 
-Nhưng không thể mặc định mọi phép chuyển đổi đều idempotent. Ví dụ, phép `amountInCents = amountDecimal * 100` không được chạy hai lần trên số đã chuyển sang cent; đó là lý do kiểu dữ liệu/record sau chuyển đổi phải phân biệt với đầu vào. Tương tự, cộng vào bộ đếm tổng hợp có tác dụng phụ, chạy lại có thể làm tăng số lần đóng góp nếu không có idempotency key hoặc cơ chế chống xử lý trùng.
+Yet not all transformations are idempotent. For example, `amountInCents = amountDecimal * 100` must never run twice on values already converted to cents—which is why post-conversion records should use distinct types from raw inputs. Similarly, incrementing an aggregate counter has side effects; rerunning without idempotency keys or deduplication inflates counts.
 
-### Thứ tự chuyển đổi có thể đổi kết quả
+### Transformation Order Can Alter Results
 
-Ví dụ nếu tính doanh thu chỉ cho danh mục `PHONE`:
+For example, when calculating revenue for category `PHONE` only:
 
 ```text
-Sai:  lọc rawCategory = "PHONE" -> bỏ mất "DT", "dt"
-Đúng: chuẩn hóa alias -> lookup mã chuẩn -> lọc categoryCode = "PHONE"
+Wrong: filter rawCategory == "PHONE" -> misses "DT", "dt"
+Right: normalize alias -> lookup canonical code -> filter categoryCode == "PHONE"
 ```
 
-Với giá trị tiền, nên parse và kiểm tra tính hợp lệ **trước** tổng hợp. Với thời điểm, cần xác định event time **trước** phân cửa sổ. Không đổi thứ tự `map` và `filter` chỉ vì trông chúng giống hai thao tác độc lập; kiểm tra xem predicate đang dựa trên dạng thô hay dạng đã biến đổi.
+Parse and validate monetary values **before** aggregating. Resolve `eventTime` **before** assigning windows. Never reorder `map` and `filter` casually as if independent; check whether the predicate inspects raw or transformed fields.
 
-## 11. Batch, streaming và xử lý phân tán
+## 11. Batch, Streaming, and Distributed Processing
 
 ### 11.1. Batch
 
-Batch thường có một phạm vi dữ liệu xác định, nên dễ:
+Batch jobs process bounded scopes, making it straightforward to:
 
-1. Chốt phiên bản mã nguồn, quy tắc chuyển đổi và snapshot mapping.
-2. Đọc nguồn theo từng phần; chuyển record rồi xử lý/ghi phần đã hợp lệ.
-3. Thống kê số đầu vào, số lỗi, số đầu ra và tổng giá trị trước/sau.
-4. Lưu metadata cho lần chạy để khi xử lý lại có thể dùng đúng logic cũ hoặc chủ đích nâng phiên bản.
+1. Pin source code version, transformation rules, and mapping snapshots.
+2. Stream inputs in chunks; transform and process/write valid records.
+3. Tally input count, error count, output count, and monetary totals before/after.
+4. Persist run metadata so reruns can match historical logic or intentionally upgrade versions.
 
-Trong ví dụ Java, `List<RawOrder>` chỉ là đầu vào nhỏ để minh họa. Với dữ liệu lớn, cần iterator/reader theo batch, đóng tài nguyên I/O đúng lúc và không tích toàn bộ record vào `List`. Map tổng hợp vẫn dùng bộ nhớ phụ thuộc số nhóm, dù đã chuyển dữ liệu theo dòng.
+In the Java example, `List<RawOrder>` is a small illustrative input. For large datasets, use streaming readers/iterators, close I/O resources cleanly, and avoid collecting all records into a `List`. Note that aggregate `Map`s still consume memory proportional to group count even when reading incrementally.
 
 ### 11.2. Streaming
 
-Trong luồng liên tục, hàm chuyển đổi có thể được gọi hàng nghìn lần mỗi giây, ngay trước bước phân vùng hoặc cập nhật state. Nếu một worker dùng mapping mới còn worker khác dùng mapping cũ, cùng mã nguồn có thể được gán thành hai khóa chuẩn khác nhau; các phép `groupBy` theo cửa sổ sẽ bị chia lệch.
+In continuous streams, transformation functions may run thousands of times per second right before partitioning or state updates. If one worker runs a new mapping and another runs an old mapping, identical source codes resolve to different canonical keys, fragmenting windowed `groupBy` aggregations.
 
-Cần định nghĩa điểm kích hoạt phiên bản (ví dụ ranh giới batch, checkpoint hoặc event time), cách phân phối snapshot và quy tắc với sự kiện đến muộn. **Thay đổi logic hoặc bảng mapping** có thể yêu cầu di chuyển hoặc tính lại state hiện có; chỉ cập nhật hàm ở đầu vào không tự chuyển đổi các khóa cũ đã lưu trong state.
+Define explicit version cutover points (e.g., batch boundary, checkpoint, or event time), snapshot distribution, and late-event rules. **Changing logic or mapping tables** may require migrating or recomputing existing state; updating the ingress mapper alone does not rewrite keys already stored in state.
 
-Hàm dùng chung không tự tạo ra khả năng **exactly-once**. Nếu consumer đọc lại sự kiện sau lỗi, việc chuyển đổi thuần có thể lặp an toàn về **giá trị**, nhưng phép ghi sink hoặc cập nhật tổng cần idempotency/checkpoint/transaction theo bảo đảm hệ thống.
+Shared pure functions do not create **exactly-once** processing on their own. When a consumer replays events after failure, pure transformations safely reproduce identical **values**, while sink writes and aggregate updates still require idempotency, checkpointing, or transactions.
 
-### 11.3. Xử lý phân tán
+### 11.3. Distributed Execution
 
-Khi triển khai lên nhiều partition/worker:
+Across multiple partitions/workers:
 
-- Phiên bản hàm và dữ liệu tham chiếu phải tương thích trên mọi worker của cùng một đợt xử lý.
-- Ưu tiên record bất biến và hàm không chứa trạng thái mutable chia sẻ, nhất là khi dùng Java `parallelStream()`.
-- Đảm bảo dependency có thể được phân phối/khởi tạo trên worker; tránh capture kết nối DB, stream I/O hoặc object không thể serialize trong closure khi framework cần gửi function qua mạng.
-- Nếu phải tra cứu remote mỗi record, đặt cache, giới hạn request, timeout và backpressure; tránh biến mapper thành nút nghẽn I/O.
-- Quan sát độ lệch khóa sau chuẩn hóa: gộp nhiều alias thành một mã chuẩn có thể làm xuất hiện hot key tại bước phân vùng hoặc gom nhóm.
+- Function and reference versions must match across all workers for a given processing run.
+- Prefer immutable records and functions free of shared mutable state, especially with Java `parallelStream()`.
+- Ensure dependencies distribute/initialize cleanly on workers; avoid capturing DB connections, I/O streams, or non-serializable objects inside closures shipped over the network.
+- If remote lookups per record are unavoidable, add caching, rate limits, timeouts, and backpressure so mappers do not become I/O bottlenecks.
+- Watch for post-normalization skew: collapsing multiple aliases into one canonical code can create hot keys during partitioning or grouping.
 
-Việc dùng Java Stream API trên một JVM và một hệ thống stream processing phân tán là hai mô hình khác nhau. Các hàm chuyển đổi thuần có thể dùng chung về **ngữ nghĩa** hoặc đóng gói thư viện, nhưng lifecycle của consumer, checkpoint và state do hệ chạy tương ứng quản lý.
+Using Java's Stream API inside one JVM differs fundamentally from distributed stream processing engines. Pure transformation functions can be shared semantically or packaged as libraries, while consumer lifecycle, checkpoints, and state remain managed by the execution engine.
 
-## 12. Thiết kế thư viện chuyển đổi dùng chung
+## 12. Designing a Shared Transformation Library
 
-Với module DATA_PROCESSING, có thể tổ chức theo các nhóm trách nhiệm:
+In `DATA_PROCESSING`, responsibilities can be organized into cohesive modules:
 
-| Thành phần | Trách nhiệm | Tránh chứa |
+| Component | Responsibility | Avoid Including |
 |---|---|---|
-| `CodeNormalization` | Chuẩn hóa mã theo hợp đồng cho từng loại trường | Truy vấn database, sửa bảng mapping |
-| `MoneyParsing` | Chuyển chuỗi tiền sang kiểu chính xác | Đọc tỷ giá hiện tại hoặc thay đổi đơn vị âm thầm |
-| `TimeParsing` | Parse timestamp, xác thực timezone/offset | Gọi đồng hồ hệ thống trong phép parse thuần |
-| `RecordTransformers` | Ghép các hàm trường thành bản ghi sạch | Logic I/O nguồn hoặc ghi sink |
-| `MappingResolver` | Đối chiếu bằng snapshot được truyền vào | Cache toàn cục mutable không có version |
-| `PipelineOrchestrator` | Kết nối reader, transformer, error route, aggregator, sink | Sao chép quy tắc chuẩn hóa |
+| `CodeNormalization` | Contract-based code normalization per field type | DB queries, mutating mapping tables |
+| `MoneyParsing` | Convert money strings to exact types | Reading live FX rates or silent unit changes |
+| `TimeParsing` | Parse timestamps, validate time zone/offset | Calling system clock in pure parsing |
+| `RecordTransformers` | Compose field helpers into clean records | Source I/O or sink write logic |
+| `MappingResolver` | Lookup via passed-in snapshot | Unversioned mutable global caches |
+| `PipelineOrchestrator` | Wire reader, transformer, error route, aggregator, sink | Duplicating normalization rules |
 
-Không bắt buộc phải tạo sáu lớp cho một chương trình nhỏ. Cách tách phù hợp dựa trên **mức thay đổi và hợp đồng nghiệp vụ**: hai hàm chỉ dùng ở cùng một chỗ có thể ở chung lớp; một quy tắc áp dụng ở nhiều job nên có tên rõ ràng, ví dụ kiểm thử và phiên bản được quản lý.
+A small program does not require six separate classes. Group code by **rate of change and business contract**: helpers used in one place can live together; rules shared across jobs deserve clear names, tests, and version tracking.
 
-### Chọn giao diện hàm phù hợp
+### Choosing the Right Functional Interface
 
-Java hỗ trợ:
+Java provides:
 
-- `Function<T,R>`: chuyển `T` thành `R`.
-- `UnaryOperator<T>`: trường hợp đầu vào và đầu ra cùng kiểu `T`.
-- `Predicate<T>`: điều kiện lọc, trả `boolean`.
-- `BiFunction<T,U,R>`: cần hai đối số, như record và cấu hình.
-- Method reference: gọi lại phương thức đã có khi chữ ký phù hợp.
+- `Function<T,R>`: converts `T` to `R`.
+- `UnaryOperator<T>`: special case where input and output share type `T`.
+- `Predicate<T>`: filtering condition returning `boolean`.
+- `BiFunction<T,U,R>`: requires two inputs, such as record and configuration.
+- Method reference: reuses an existing method with a matching signature.
 
-Không cần bọc mọi phép biến đổi thành một `Function` mới nếu lời gọi phương thức trực tiếp dễ đọc hơn. Khi cần cấu hình, có thể dùng lambda đóng trên **snapshot bất biến** hoặc một lớp transformer mang dependency đã kiểm soát. Cần phân biệt “code dùng chung” với việc chia sẻ **trạng thái chạy**.
+Do not wrap every call in a `Function` object when a direct method call is clearer. When context is needed, bind an **immutable snapshot** in a lambda or pass a dependency-injected transformer class. Distinguish "shared code" from shared **mutable runtime state**.
 
-### Một API được dùng chung phải tiến hóa có kiểm soát
+### Shared APIs Must Evolve Under Control
 
-Đổi quy tắc `parseCents()` từ hai chữ số lẻ sang tự động làm tròn có thể thay đổi doanh thu lịch sử. Đổi `normalizeCode()` thành bỏ dấu có thể gộp nhầm khóa. Những thay đổi như vậy cần:
+Changing `parseCents()` from rejecting >2 decimals to auto-rounding can alter historical revenue. Changing `normalizeCode()` to strip diacritics can merge distinct keys. Such changes require:
 
-1. Sửa và ghi rõ hợp đồng mới.
-2. Bổ sung ca kiểm thử dữ liệu điển hình và dữ liệu biên.
-3. Đánh giá hệ quả lên lookup, join, các khóa partition và state.
-4. Xác định cần giữ version cũ cho replay hay migrate dữ liệu.
-5. Theo dõi chỉ số chất lượng trước/sau rollout.
+1. Writing and publishing the updated contract.
+2. Adding unit tests for typical and boundary cases.
+3. Assessing downstream effects on lookups, joins, partition keys, and state.
+4. Deciding whether to retain old versions for replays or migrate persisted data.
+5. Monitoring quality metrics before and after rollout.
 
-Không giả định chỉ vì hàm “nằm trong thư viện chung” mà mọi thay đổi đều tương thích ngược.
+Never assume a change is backward-compatible simply because it lives in a "shared library."
 
-## 13. Hiệu năng và quan sát
+## 13. Performance and Observability
 
-Hàm dùng chung **không đảm bảo** chạy nhanh hơn hay chậm hơn hàm sao chép. Điểm quan trọng là đo đúng chi phí theo từng bước:
+Shared functions are **not guaranteed** to be faster or slower than duplicated ones. Measure costs per stage:
 
-| Điểm đo | Chỉ số hữu ích | Ý nghĩa |
+| Measurement Point | Useful Metrics | Meaning |
 |---|---|---|
-| Parse/normalize | Thời gian xử lý mỗi record, allocation, CPU | Phát hiện parse lặp hoặc thao tác chuỗi đắt |
-| Mapping/lookup | Cache hit/miss, độ trễ, số mã unmapped | Xác định nút nghẽn tra cứu và chất lượng mã |
-| Error route | Tỷ lệ lỗi theo mã lỗi, nguồn và version | Nhận biết lỗi cấu hình so với dữ liệu nguồn |
-| Group/aggregate | Số khóa, độ lệch partition, state size | Gộp alias có thể tạo hot key |
-| Đầu cuối pipeline | Throughput, p95/p99 latency, queue lag | Phát hiện nghẽn và backpressure |
-| Đối soát | Input, accepted, rejected, output, tổng tiền | Xác định mất bản ghi, nhân đôi hoặc sai số |
+| Parse/normalize | Per-record duration, allocations, CPU | Detects redundant parsing or costly string ops |
+| Mapping/lookup | Cache hit/miss, latency, unmapped code count | Pinpoints lookup bottlenecks and code quality |
+| Error route | Error rate by code, source, version | Separates config mistakes from bad source data |
+| Group/aggregate | Key count, partition skew, state size | Alias collapsing may introduce hot keys |
+| Pipeline end-to-end | Throughput, p95/p99 latency, queue lag | Identifies congestion and backpressure |
+| Reconciliation | Input, accepted, rejected, output, money sums | Detects dropped, duplicated, or drifted records |
 
-Với phép biến đổi gần như tuyến tính trên mỗi record, CPU thường tăng theo số bản ghi nhân với chi phí xử lý mỗi record. Đừng gọi parser hoặc chuẩn hóa khóa nhiều lần trong một nhánh pipeline khi kết quả đã tồn tại trong bản ghi đã sạch. Ngược lại, không cache mọi kết quả theo khóa nếu cardinality rất cao khiến bộ nhớ tăng không giới hạn.
+For linear per-record transformations, CPU scales roughly with record count times per-record cost. Avoid re-parsing or re-normalizing keys downstream when clean typed fields already exist. Conversely, avoid caching unbounded high-cardinality keys indefinitely in memory.
 
-Đối với các hàm có tham chiếu tới dữ liệu ngoài, hãy đo **thời gian chờ I/O** riêng với CPU chuyển đổi. Khi downstream chậm, cần điều tiết lượng record in-flight, không tích hàng đợi vô hạn chỉ vì mapper có tốc độ xử lý cao.
+When functions look up external data, measure **I/O wait** separately from transformation CPU. When downstream sinks slow down, throttle in-flight records instead of buffering unbounded queues just because the mapper runs fast.
 
-## 14. Kiểm chứng tính đúng đắn của phép chuyển đổi
+## 14. Verifying Transformation Correctness
 
-### Kiểm thử theo hợp đồng
+### Contract-Based Testing
 
-| Đầu vào / tình huống | Kết quả mong đợi |
+| Input / Scenario | Expected Result |
 |---|---|
-| `" dt "`, `"Dt"`, `"DT"` theo hợp đồng viết hoa | Cùng khóa `"DT"` |
-| `null` hoặc chuỗi trắng ở trường bắt buộc | Lỗi rõ ràng, không thành mã mặc định tùy tiện |
-| `"12.50"` | `1250` đơn vị nhỏ nhất |
-| `"12.345"`, `"1,000"`, số âm | Từ chối theo hợp đồng ví dụ |
-| Giá trị tiền vượt `long` | Bị phát hiện, không wrap-around |
-| Timestamp ISO-8601 có `Z` | Được parse thành `Instant` tương ứng |
-| Timestamp không có múi giờ | Từ chối nếu hợp đồng yêu cầu thời điểm xác định |
-| POS/`DT` và CRM/`01` | Cùng ra `PHONE` theo snapshot minh họa |
-| Alias không tìm thấy | Lỗi mapping hoặc trạng thái rejected theo chính sách |
-| Hai batch dùng cùng version hàm và mapping | Cùng record cho kết quả chuyển đổi bằng nhau |
-| Replay có trùng eventId | Bước xử lý đầu ra phát hiện/chống trùng nếu nghiệp vụ yêu cầu |
+| `" dt "`, `"Dt"`, `"DT"` under uppercase contract | Identical key `"DT"` |
+| `null` or blank string on required field | Explicit error, no arbitrary default code |
+| `"12.50"` | `1250` minor units |
+| `"12.345"`, `"1,000"`, negative numbers | Rejected per example contract |
+| Monetary value exceeding `long` | Caught cleanly without silent wrap-around |
+| ISO-8601 timestamp with `Z` | Parsed into matching `Instant` |
+| Timestamp missing time zone | Rejected if contract requires an absolute instant |
+| POS/`DT` and CRM/`01` | Both yield `PHONE` per illustrative snapshot |
+| Unmapped alias | Mapping error or rejected status per policy |
+| Two batches with same function and mapping version | Identical records yield equal transformed outputs |
+| Replay with duplicate `eventId` | Downstream output deduplicates if business requires |
 
-### Bất biến cần bảo toàn
+### Invariants to Preserve
 
-Với pipeline mỗi bản ghi sinh đúng một kết quả thành công hoặc một kết quả lỗi:
+In pipelines emitting one success or one error per input record:
 
 ```text
 count(input) = count(success) + count(rejected)
 ```
 
-Với một nguồn có phép tổng hợp tiền, kiểm chứng tổng trên tập bản ghi hợp lệ:
+For single-currency monetary aggregation, verify totals over accepted records:
 
 ```text
-sum(amountCents của các bản ghi hợp lệ)
-  = sum(amountCents theo từng nhóm trong kết quả tổng hợp)
+sum(amountCents across valid records)
+  = sum(amountCents across aggregated groups)
 ```
 
-Các phép `filter`, loại trùng và join nhiều-nhiều có thể thay đổi số dòng; bất biến phải đặt **đúng ranh giới** để không kết luận sai. Nếu join theo danh mục có thể match nhiều dòng mapping, việc nhân đôi số tiền là lỗi thiết kế lookup khi nghiệp vụ chỉ cho một mã chuẩn trên mỗi khóa.
+Filters, deduplication, and many-to-many joins alter row counts; place invariants at the **proper boundary** to avoid false conclusions. If a catalog join matches multiple mapping rows, doubling money is a lookup design bug when business logic allows only one canonical code per key.
 
-### Thử nghiệm thay đổi phiên bản
+### Testing Version Upgrades
 
-Khi nâng quy tắc:
+When upgrading rules:
 
-1. Chạy bộ dữ liệu mẫu với version cũ và mới.
-2. So sánh số dòng thành công/lỗi, mã chuẩn, số tiền và cửa sổ thời gian.
-3. Liệt kê trường hợp khác nhau cùng nguyên nhân thay đổi.
-4. Xác định liệu cần backfill, cập nhật state hoặc giữ phiên bản cũ cho dữ liệu lịch sử.
-5. Chỉ dùng phiên bản mới khi đã xác nhận các khác biệt nghiệp vụ được chấp nhận.
+1. Run representative sample datasets through both old and new versions.
+2. Compare accepted/error counts, canonical codes, monetary sums, and time windows.
+3. Document every differing record and its root cause.
+4. Decide whether backfills, state migrations, or retaining old versions for history are needed.
+5. Roll out the new version only after confirming business diffs are expected and approved.
 
-Đây là kiểm chứng **hành vi xử lý dữ liệu**; không thể chỉ dựa vào việc code biên dịch thành công để biết dữ liệu có còn đúng.
+This validates **data behavior**; clean compilation alone never proves data correctness.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-1. **Sao chép quy tắc chuyển đổi vào mỗi job.** Về lâu dài, các bản sao sai khác nhau dù cùng tên trường.
-2. **Dùng một hàm chuẩn hóa cho mọi kiểu mã.** Một số khóa phân biệt chữ hoa, dấu hoặc số 0 đầu chuỗi.
-3. **Dùng `double` và làm tròn sau khi tổng hợp tiền.** Lỗi số học dấu phẩy động có thể ảnh hưởng kết quả.
-4. **Trả giá trị mặc định khi parse lỗi mà không báo trạng thái.** Bản ghi không hợp lệ âm thầm thành số 0 hoặc khóa `UNKNOWN`.
-5. **Truy vấn DB bên trong mỗi lời gọi `map`.** Tạo N+1 requests và phụ thuộc độ trễ, dễ gây quá tải.
-6. **Để mapper ghi mutable state chung.** Khó kiểm soát với `parallelStream`, retry và worker phân tán.
-7. **Trộn thay đổi phiên bản mapping trong cùng batch.** Không thể tái lập kết quả lịch sử theo một snapshot.
-8. **Đọc lại chuỗi thô ở các bước sau.** Trùng chi phí và rủi ro mỗi bước dùng hàm parse khác nhau.
-9. **Cho rằng hàm thuần bảo đảm exactly-once cho cả pipeline.** Sink và state cần cơ chế commit/dedup riêng.
-10. **Chỉ kiểm tra ví dụ hợp lệ.** Không phát hiện null, overflow, locale, timestamp không múi giờ và mapping thiếu.
+1. **Duplicating transformation logic across jobs.** Over time, copies diverge despite sharing field names.
+2. **Using one normalizer for every code type.** Some identifiers are case-, diacritic-, or leading-zero-sensitive.
+3. **Using `double` and rounding after aggregating money.** Binary floating-point error distorts results.
+4. **Returning default values on parse failures silently.** Bad records silently turn into `0` or `UNKNOWN`.
+5. **Querying the DB inside every `map` call.** Causes N+1 requests, latency coupling, and overload.
+6. **Letting mappers mutate shared state.** Breaks `parallelStream`, retries, and distributed workers.
+7. **Mixing mapping versions inside one batch.** Prevents reproducing historical outputs from a snapshot.
+8. **Re-parsing raw strings downstream.** Wastes CPU and risks diverging parser rules across steps.
+9. **Assuming pure functions guarantee pipeline-wide exactly-once.** Sinks and state still need commits and deduplication.
+10. **Testing only valid examples.** Misses nulls, overflows, locales, zone-less timestamps, and unmapped codes.
 
-## 16. Câu hỏi và bài tập vận dụng
+## 16. Questions and Practice Exercises
 
-**Bài 1 — Tách hàm.** Một pipeline hiện có một phương thức `processOrder()` vừa parse tiền, đổi mã danh mục, gọi database và ghi báo cáo. Hãy đề xuất ranh giới các hàm thuần dùng chung và các bước I/O để có thể gọi lại từ batch lẫn streaming.
+**Exercise 1 — Extracting functions.** A pipeline currently has a `processOrder()` method that parses money, maps category codes, queries a database, and writes reports. Propose boundaries separating shared pure functions from I/O steps so both batch and streaming can reuse them.
 
-**Bài 2 — Hàm không đúng hợp đồng.** Có hai trường `categoryAlias` và `apiToken`. Một nhóm phát triển muốn gọi `toUpperCase(Locale.ROOT)` cho cả hai. Hãy giải thích tại sao có thể đúng với alias nhưng sai với token.
+**Exercise 2 — Contract mismatch.** A record has `categoryAlias` and `apiToken`. A team proposes applying `toUpperCase(Locale.ROOT)` to both. Explain why that works for aliases yet breaks tokens.
 
-**Bài 3 — Thứ tự phép biến đổi.** Nguồn chứa `"DT"` và `"PHONE"`, cả hai ánh xạ thành `PHONE`. Hãy so sánh kết quả khi lọc `rawCode == "PHONE"` trước lookup và lọc `canonicalCode == "PHONE"` sau lookup.
+**Exercise 3 — Transformation order.** Inputs contain `"DT"` and `"PHONE"`, both mapping to `PHONE`. Compare filtering `rawCode == "PHONE"` before lookup versus `canonicalCode == "PHONE"` after lookup.
 
-**Bài 4 — Xử lý lỗi.** Trong 10.000 bản ghi, có 20 mã danh mục chưa map, 5 chuỗi tiền sai và 3 timestamp không hợp lệ. Thiết kế `TransformResult` để ghi trạng thái rõ ràng, tránh tính một bản ghi hai lần nếu có nhiều lỗi và nêu bất biến đối soát số dòng.
+**Exercise 4 — Error handling.** Out of 10,000 records, 20 have unmapped category codes, 5 have invalid amounts, and 3 have invalid timestamps. Design a `TransformResult` that records clear statuses, avoids double-counting records with multiple errors, and state the row reconciliation invariant.
 
-**Bài 5 — Replay.** Bảng mapping danh mục được đổi vào ngày hôm sau. Cùng tập đơn hàng cũ được phát lại để kiểm tra tổng. Cần giữ những thông tin nào về phiên bản hàm, mapping và dữ liệu nguồn để kết quả có thể so sánh?
+**Exercise 5 — Replay.** The category mapping table updates the next day. The old order set is replayed to verify totals. What version metadata must be retained for functions, mappings, and source inputs so results remain comparable?
 
-**Bài 6 — Phân tán.** Hai worker đang xử lý cùng cửa sổ thời gian nhưng sử dụng hai phiên bản chuẩn hóa khóa. Điều gì có thể xảy ra với `groupBy` theo danh mục? Bạn sẽ chọn cách phát hành phiên bản và di chuyển state nào?
+**Exercise 6 — Distributed rollout.** Two workers processing the same time window run different versions of key normalization. What happens to `groupBy` by category, and how would you roll out versions and migrate state?
 
-## 17. Ghi nhớ
+## 17. Key Takeaway
 
-Hàm chuyển đổi dùng chung giúp các công đoạn **cùng thực thi một hợp đồng dữ liệu**, từ khi đọc nguồn đến khi lọc, join, gom nhóm, tổng hợp và đối soát. Để dùng an toàn trong DATA_PROCESSING, hãy giữ hàm nhỏ, có kiểu dữ liệu và quy tắc lỗi rõ ràng, tránh trạng thái mutable và I/O ẩn, truyền dữ liệu tham chiếu dưới dạng snapshot có phiên bản, và chỉ chuyển đổi trường khi ngữ nghĩa của chúng thực sự tương đồng. Sau cùng, kiểm chứng bằng các bản ghi hợp lệ/lỗi, các bất biến đếm và giá trị cùng phép so sánh trước/sau thay đổi phiên bản; việc chia sẻ code chỉ có ý nghĩa khi kết quả nghiệp vụ vẫn nhất quán.
+Shared transformation functions ensure all stages **enforce a single data contract**, from ingestion through filtering, joining, grouping, aggregation, and reconciliation. To use them safely in DATA_PROCESSING, keep functions small with explicit types and error rules, avoid mutable state and hidden I/O, pass reference data as versioned snapshots, and share field transformations only where business semantics match. Finally, verify with valid/invalid records, count and value invariants, and pre/post-upgrade diffs; sharing code only succeeds when business outcomes stay consistent.

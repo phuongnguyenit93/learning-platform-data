@@ -1,27 +1,27 @@
-# Áp dụng precondition cho điều kiện cần trước thao tác tài nguyên
+# Applying Preconditions for Required Conditions Before Resource Operations
 
-Terraform có thể tạo hoặc thay đổi tài nguyên thật sau khi đánh giá cấu hình, state và thông tin provider. Một cấu hình hợp lệ về cú pháp vẫn có thể vi phạm giả định quan trọng của hệ thống: subnet thuộc sai VPC, provider đang trỏ nhầm account, kích thước tài nguyên không nằm trong danh sách được phép hoặc một dependency chưa đáp ứng điều kiện cần thiết.
+Terraform can create or modify real resources after evaluating configuration, state, and provider information. A syntactically valid configuration can still violate critical system assumptions: a subnet belongs to the wrong VPC, the provider points to the wrong account, a resource size is outside the approved list, or a dependency fails to meet a required condition.
 
-`precondition` cho phép khai báo điều kiện phải đúng trước khi Terraform thực hiện thao tác liên quan đến resource hoặc đọc data source. Khi điều kiện sai, Terraform báo lỗi với thông điệp do người viết cấu hình cung cấp và dừng thao tác bị bảo vệ. Cơ chế này đặt các giả định vận hành ngay cạnh đối tượng sử dụng chúng, giúp người review nhìn thấy vì sao một resource chỉ được phép triển khai trong một số điều kiện nhất định.
+`precondition` lets you declare conditions that must be true before Terraform performs an operation on a resource or reads a data source. When the condition is false, Terraform reports an error with the message provided by the author and stops the protected operation. This mechanism places operational assumptions right beside the object using them, helping reviewers see why a resource is only allowed to deploy under certain conditions.
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của `precondition` trong vòng đời resource Terraform.
-- Khai báo `precondition` trong `lifecycle` của resource hoặc data source.
-- Chọn điều kiện phù hợp để kiểm tra account, region, network, quota và input phụ thuộc.
-- Hiểu thời điểm đánh giá precondition và cách xử lý giá trị chưa biết (unknown).
-- Dùng `count` và `for_each` trong các điều kiện áp dụng theo từng instance.
-- Phân biệt precondition với variable validation, postcondition và `check` block.
-- Thiết kế thông điệp lỗi có thể hành động và tránh tạo dependency cycle.
-- Kiểm thử cả trường hợp điều kiện đạt và không đạt trước khi đưa module vào sử dụng.
+- Explain the role of `precondition` in the Terraform resource lifecycle.
+- Declare `precondition` inside the `lifecycle` block of a resource or data source.
+- Choose appropriate conditions to verify account, region, network, quotas, and dependent inputs.
+- Understand when preconditions are evaluated and how unknown values are handled.
+- Use `count` and `for_each` in per-instance conditions.
+- Distinguish preconditions from variable validation, postconditions, and `check` blocks.
+- Design actionable error messages and avoid creating dependency cycles.
+- Test both passing and failing cases before putting a module into use.
 
-## 1. Precondition bảo vệ điều gì?
+## 1. What Does a Precondition Protect?
 
-Precondition là một điều kiện tiên quyết mà Terraform phải xác nhận trước khi tiếp tục thao tác với đối tượng được cấu hình. Nó thường bảo vệ một giả định mà nếu sai sẽ khiến thao tác không an toàn hoặc tạo ra hạ tầng không đúng môi trường.
+A precondition is a prerequisite condition that Terraform must confirm before proceeding with operations on the configured object. It typically protects an assumption whose violation would make the operation unsafe or create infrastructure in the wrong environment.
 
-Ví dụ, application chỉ được triển khai vào subnet thuộc VPC đã chọn. Nếu người vận hành truyền nhầm subnet của một VPC khác, Terraform không nên tiếp tục tạo instance chỉ vì subnet ID có định dạng hợp lệ.
+For example, an application may only be deployed into a subnet belonging to the selected VPC. If an operator accidentally passes a subnet from another VPC, Terraform should not continue creating the instance merely because the subnet ID has a valid format.
 
-Một resource có thể khai báo:
+A resource can declare:
 
 ```hcl
 data "aws_subnet" "selected" {
@@ -36,19 +36,19 @@ resource "aws_instance" "application" {
   lifecycle {
     precondition {
       condition     = data.aws_subnet.selected.vpc_id == var.expected_vpc_id
-      error_message = "Subnet được chọn phải thuộc VPC đã khai báo cho application."
+      error_message = "Selected subnet must belong to the VPC declared for the application."
     }
   }
 }
 ```
 
-Terraform đọc thông tin subnet qua data source. Trước khi thực hiện thao tác với instance, precondition kiểm tra `vpc_id` thực tế có khớp với VPC mong đợi hay không. Nếu sai, plan/apply dừng với thông điệp rõ ràng thay vì tiếp tục tạo instance trong mạng không đúng.
+Terraform reads subnet details through the data source. Before operating on the instance, the precondition checks whether the actual `vpc_id` matches the expected VPC. If it does not, plan/apply stops with a clear message instead of continuing to create the instance in the wrong network.
 
-Precondition đặc biệt hữu ích khi điều kiện phụ thuộc vào nhiều giá trị, dữ liệu đọc từ provider hoặc một giả định kiến trúc mà không thể kiểm tra chỉ bằng kiểu dữ liệu của biến.
+Preconditions are especially useful when the condition depends on multiple values, data read from a provider, or an architectural assumption that cannot be checked solely through a variable's data type.
 
-## 2. Cú pháp precondition trong lifecycle
+## 2. Precondition Syntax in lifecycle
 
-Với resource và data source, `precondition` được khai báo bên trong khối `lifecycle`:
+For resources and data sources, `precondition` is declared inside the `lifecycle` block:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -59,18 +59,18 @@ resource "aws_instance" "application" {
   lifecycle {
     precondition {
       condition     = var.instance_type != "t2.nano"
-      error_message = "Không được dùng instance type t2.nano cho application."
+      error_message = "Instance type t2.nano is not allowed for the application."
     }
   }
 }
 ```
 
-Một precondition có hai thành phần bắt buộc:
+A precondition has two required components:
 
-- `condition`: biểu thức phải trả về giá trị boolean `true` để Terraform tiếp tục.
-- `error_message`: thông điệp giải thích vì sao điều kiện không đạt và người vận hành nên kiểm tra gì.
+- `condition`: an expression that must return the boolean value `true` for Terraform to continue.
+- `error_message`: a message explaining why the condition failed and what the operator should check.
 
-Có thể khai báo nhiều `precondition` trong cùng `lifecycle` nếu resource cần bảo vệ nhiều giả định độc lập:
+You can declare multiple `precondition` blocks in the same `lifecycle` if the resource needs to guard several independent assumptions:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -81,35 +81,35 @@ resource "aws_instance" "application" {
   lifecycle {
     precondition {
       condition     = contains(var.allowed_instance_types, var.instance_type)
-      error_message = "Instance type phải nằm trong danh sách được nền tảng cho phép."
+      error_message = "Instance type must be in the platform-approved list."
     }
 
     precondition {
       condition     = var.environment != "production" || var.enable_encryption
-      error_message = "Môi trường production bắt buộc bật encryption."
+      error_message = "Production environment requires encryption to be enabled."
     }
   }
 }
 ```
 
-Mỗi điều kiện nên có một thông điệp riêng. Tránh gộp quá nhiều kiểm tra không liên quan vào một biểu thức phức tạp vì người vận hành sẽ khó xác định giả định nào đã thất bại.
+Each condition should have its own message. Avoid combining too many unrelated checks into one complex expression because operators will struggle to tell which assumption failed.
 
-## 3. Thời điểm Terraform đánh giá precondition
+## 3. When Terraform Evaluates Preconditions
 
-Thời điểm đánh giá rất quan trọng vì nó quyết định precondition có thể ngăn thao tác trước khi provider thực hiện thay đổi hay không.
+Evaluation timing matters because it determines whether a precondition can prevent an operation before the provider makes changes.
 
-Với resource:
+For resources:
 
-1. Terraform đánh giá các giá trị cần thiết để xác định `count` hoặc `for_each`.
-2. Terraform đánh giá các precondition của resource instance.
-3. Nếu điều kiện đạt, Terraform tiếp tục đánh giá các đối số resource và xây dựng kế hoạch thao tác.
-4. Khi apply, provider thực hiện các thao tác theo plan đã được chấp thuận.
+1. Terraform evaluates the values needed to determine `count` or `for_each`.
+2. Terraform evaluates the preconditions of the resource instances.
+3. If the conditions pass, Terraform proceeds to evaluate resource arguments and build the operation plan.
+4. During apply, the provider performs operations according to the approved plan.
 
-Thứ tự này cho phép precondition kiểm tra các giá trị từ biến, local, data source và các resource khác trước khi resource được tạo hoặc cập nhật. Do `count`/`for_each` phải được xác định trước, điều kiện có thể sử dụng `count.index`, `each.key` và `each.value` trong phạm vi phù hợp.
+This order allows preconditions to check values from variables, locals, data sources, and other resources before a resource is created or updated. Because `count`/`for_each` must be resolved first, conditions can use `count.index`, `each.key`, and `each.value` within their appropriate scope.
 
-### Precondition trong data source
+### Preconditions in Data Sources
 
-Data source cũng có thể có `lifecycle` với precondition. Điều kiện được kiểm tra trước khi Terraform đọc dữ liệu từ provider. Điều này hữu ích để ngăn một truy vấn được thực hiện khi các tham số hoặc ngữ cảnh không đáp ứng chính sách.
+A data source can also have a `lifecycle` with preconditions. The condition is checked before Terraform reads data from the provider. This is useful for preventing a query from executing when parameters or context do not comply with policy.
 
 ```hcl
 data "aws_ami" "approved" {
@@ -124,56 +124,56 @@ data "aws_ami" "approved" {
   lifecycle {
     precondition {
       condition     = var.approved_ami_owner != ""
-      error_message = "Phải chỉ định owner của AMI đã được phê duyệt trước khi tra cứu."
+      error_message = "An approved AMI owner must be specified before lookup."
     }
   }
 }
 ```
 
-Ví dụ trên kiểm tra input trước khi data source thực hiện truy vấn. Nó không chứng minh AMI trả về là an toàn về mặt nội dung; việc phê duyệt AMI vẫn cần tiêu chí và quy trình riêng.
+The example above checks the input before the data source runs the query. It does not prove the returned AMI is safe in content; AMI approval still requires its own criteria and process.
 
-### Điều kiện chưa biết tại thời điểm plan
+### Unknown Conditions at Plan Time
 
-Một số giá trị chỉ có sau khi resource upstream được tạo hoặc data source được đọc trong apply. Khi biểu thức precondition chứa giá trị unknown, Terraform có thể trì hoãn đánh giá đến khi giá trị được xác định.
+Some values are only available after an upstream resource is created or a data source is read during apply. When a precondition expression contains an unknown value, Terraform can defer evaluation until the value is determined.
 
-Ví dụ, ID của một resource mới tạo có thể chưa biết ở plan. Nếu precondition phụ thuộc vào thuộc tính đó, Terraform chưa thể kết luận ngay. Khi giá trị trở nên xác định, Terraform mới có thể đánh giá điều kiện.
+For example, the ID of a newly created resource may be unknown during plan. If a precondition depends on that attribute, Terraform cannot conclude immediately. Once the value becomes known, Terraform can evaluate the condition.
 
-Nếu điều kiện đã biết là `false`, Terraform báo lỗi trong plan. Nếu còn unknown, plan có thể tiếp tục với phần điều kiện được trì hoãn; khi Terraform có đủ dữ liệu ở giai đoạn sau, điều kiện vẫn phải đạt trước khi thao tác được bảo vệ tiếp tục.
+If a condition is already known to be `false`, Terraform reports an error during plan. If it is still unknown, plan can proceed with the condition deferred; when Terraform has enough data at a later stage, the condition must still pass before the protected operation proceeds.
 
-Không nên cố ép mọi giá trị unknown thành một giá trị mặc định bằng `coalesce`, `try` hoặc `can` nếu điều đó làm mất ý nghĩa kiểm tra. Hãy xác định rõ dữ liệu nào có thể biết ở plan và dữ liệu nào chỉ có sau khi provider thực hiện thao tác.
+Do not try to force every unknown value to a default using `coalesce`, `try`, or `can` if doing so defeats the purpose of the check. Clarify which data is knowable at plan time and which is only available after the provider performs the operation.
 
-## 4. Chọn đúng loại điều kiện
+## 4. Choosing the Right Condition Type
 
-Terraform có nhiều cơ chế kiểm tra. Chọn đúng nơi khai báo giúp lỗi xuất hiện đúng thời điểm và người dùng hiểu được đối tượng chịu trách nhiệm.
+Terraform offers several checking mechanisms. Choosing the right place helps errors appear at the right moment and lets users see which object is responsible.
 
-| Cơ chế | Phạm vi | Thời điểm/mục đích | Khi thất bại |
+| Mechanism | Scope | Timing/Purpose | On Failure |
 | --- | --- | --- | --- |
-| Variable validation | Input variable | Kiểm tra giá trị đầu vào ngay tại ranh giới module. | Plan/apply dừng với lỗi validation. |
-| `precondition` | Resource, data source hoặc output | Kiểm tra giả định cần đúng trước khi tiếp tục thao tác/đánh giá đối tượng. | Terraform báo lỗi và chặn thao tác được bảo vệ. |
-| `postcondition` | Resource, data source hoặc output | Kiểm tra kết quả sau khi đối tượng được đọc hoặc thao tác. | Đối tượng có thể đã được tạo/cập nhật; Terraform chặn các đối tượng downstream phụ thuộc. |
-| `check` block | Assertion ở phạm vi cấu hình | Kiểm tra điều kiện tổng thể hoặc trạng thái hệ thống. | Thông thường tạo warning; không chặn plan/apply. |
+| Variable validation | Input variable | Checks input values right at the module boundary. | Plan/apply stops with a validation error. |
+| `precondition` | Resource, data source, or output | Checks assumptions that must be true before continuing an operation/object evaluation. | Terraform reports an error and blocks the protected operation. |
+| `postcondition` | Resource, data source, or output | Checks results after the object is read or operated on. | The object may already have been created/updated; Terraform blocks dependent downstream objects. |
+| `check` block | Configuration-wide assertion | Checks overall conditions or system state. | Normally emits a warning; does not block plan/apply. |
 
-### Dùng variable validation cho input thuần túy
+### Use Variable Validation for Pure Inputs
 
-Nếu điều kiện chỉ kiểm tra một giá trị do caller truyền vào, hãy ưu tiên validation ngay tại variable:
+If a condition only checks a value passed in by the caller, prefer validation directly on the variable:
 
 ```hcl
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
 
   validation {
     condition     = contains(["dev", "staging", "production"], var.environment)
-    error_message = "environment phải là dev, staging hoặc production."
+    error_message = "environment must be dev, staging, or production."
   }
 }
 ```
 
-Điều này giúp lỗi được gắn với input sai, thay vì chờ đến khi một resource cụ thể sử dụng biến đó.
+This associates the error directly with the bad input instead of waiting until a specific resource uses the variable.
 
-### Dùng precondition cho giả định gắn với resource
+### Use Preconditions for Resource-Bound Assumptions
 
-Nếu điều kiện phụ thuộc vào resource hoặc data source khác, hoặc chỉ áp dụng cho một thao tác cụ thể, precondition ở resource phù hợp hơn:
+If a condition depends on another resource or data source, or applies only to a specific operation, a resource precondition fits better:
 
 ```hcl
 data "aws_caller_identity" "current" {}
@@ -184,51 +184,51 @@ resource "aws_s3_bucket" "production_logs" {
   lifecycle {
     precondition {
       condition     = data.aws_caller_identity.current.account_id == var.expected_account_id
-      error_message = "Provider phải xác thực vào AWS account production đã cấu hình."
+      error_message = "Provider must authenticate into the configured production AWS account."
     }
   }
 }
 ```
 
-Variable validation có thể xác nhận `expected_account_id` không rỗng, nhưng chỉ precondition có tham chiếu caller identity mới so sánh được account mà provider đang thực sự sử dụng.
+Variable validation can verify that `expected_account_id` is non-empty, but only a precondition referencing caller identity can compare the account the provider is actually using.
 
-## 5. Bảo vệ account và region trước khi tạo resource
+## 5. Guarding Account and Region Before Creating Resources
 
-Một lỗi nghiêm trọng là chạy Terraform với credential hợp lệ nhưng trỏ nhầm account hoặc region. Provider vẫn có thể tạo tài nguyên thành công, chỉ là ở sai phạm vi.
+A serious mistake is running Terraform with valid credentials that point to the wrong account or region. The provider can still create resources successfully, just in the wrong scope.
 
-Có thể dùng data source để xác định identity hiện tại và precondition để so sánh:
+You can use data sources to determine the current identity and preconditions to compare them:
 
 ```hcl
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
 resource "aws_kms_key" "application" {
-  description             = "KMS key cho application"
+  description             = "KMS key for application"
   deletion_window_in_days = 30
 
   lifecycle {
     precondition {
       condition     = data.aws_caller_identity.current.account_id == var.expected_account_id
-      error_message = "Sai AWS account. Hãy kiểm tra role hoặc credential của pipeline."
+      error_message = "Wrong AWS account. Check pipeline role or credentials."
     }
 
     precondition {
       condition     = data.aws_region.current.name == var.expected_region
-      error_message = "Sai AWS region. Hãy kiểm tra provider configuration."
+      error_message = "Wrong AWS region. Check provider configuration."
     }
   }
 }
 ```
 
-Các data source identity cho biết provider configuration đang được sử dụng. Nếu module có provider alias, cần tham chiếu data source được cấu hình với đúng alias tương ứng. Không so sánh với một data source dùng default provider nếu resource thực tế dùng alias khác.
+Identity data sources reveal which provider configuration is active. If a module uses provider aliases, reference the data source configured with the matching alias. Do not compare against a data source using the default provider if the resource actually uses a different alias.
 
-Precondition là lớp bảo vệ bổ sung. IAM, account boundary, policy và credential separation vẫn là kiểm soát chính. Một người có quyền rộng vẫn có thể chạy lệnh khác ngoài Terraform hoặc thay đổi cấu hình để vượt qua điều kiện trong module.
+Preconditions are an additional safeguard. IAM, account boundaries, policies, and credential separation remain the primary controls. Anyone with broad permissions can still run commands outside Terraform or modify the configuration to bypass conditions in the module.
 
-## 6. Kiểm tra quan hệ giữa các tài nguyên
+## 6. Checking Relationships Between Resources
 
-Precondition có thể kiểm tra một resource chỉ được tạo khi dữ liệu từ resource khác đáp ứng yêu cầu.
+Preconditions can ensure a resource is only created when data from another resource meets requirements.
 
-Ví dụ application phải nằm trong VPC dự kiến:
+For example, an application must reside in the expected VPC:
 
 ```hcl
 variable "expected_vpc_id" {
@@ -251,30 +251,30 @@ resource "aws_instance" "application" {
   lifecycle {
     precondition {
       condition     = data.aws_subnet.selected.vpc_id == var.expected_vpc_id
-      error_message = "Subnet không thuộc VPC mong đợi; hãy kiểm tra subnet_id và expected_vpc_id."
+      error_message = "Subnet does not belong to the expected VPC; check subnet_id and expected_vpc_id."
     }
   }
 }
 ```
 
-Tham chiếu `data.aws_subnet.selected.vpc_id` tạo dependency trong graph. Terraform cần đọc subnet trước khi có thể kết luận precondition của instance. Nếu data source không tìm thấy subnet hoặc thiếu quyền đọc, Terraform báo lỗi truy vấn trước khi tạo instance.
+Referencing `data.aws_subnet.selected.vpc_id` creates a dependency in the graph. Terraform needs to read the subnet before it can resolve the instance's precondition. If the data source cannot find the subnet or lacks read permissions, Terraform reports a query error before creating the instance.
 
-### Tránh dependency cycle
+### Avoiding Dependency Cycles
 
-Không để precondition của resource A tham chiếu một giá trị từ resource B trong khi B lại phụ thuộc vào A. Khi đó dependency graph có thể tạo cycle và Terraform không thể xác định thứ tự thao tác.
+Do not let a precondition on resource A reference a value from resource B while B depends on A. Otherwise the dependency graph can form a cycle and Terraform cannot determine an operation order.
 
-Ví dụ về thiết kế cần tránh:
+Design to avoid:
 
-- Resource A có precondition kiểm tra output của B.
-- Resource B dùng thuộc tính của A để xác định đối số hoặc precondition của chính nó.
+- Resource A has a precondition checking an output of B.
+- Resource B uses an attribute of A to determine its arguments or its own precondition.
 
-Hãy tìm một nguồn dữ liệu độc lập, tách resource nền tảng thành module riêng hoặc đưa điều kiện lên một ranh giới cấu hình cao hơn. Precondition không phải công cụ để phá vỡ dependency cycle.
+Find an independent data source, split foundational resources into a separate module, or move the condition to a higher configuration boundary. Preconditions are not a tool for breaking dependency cycles.
 
-## 7. Dùng `can` và `try` để tạo điều kiện an toàn
+## 7. Using `can` and `try` to Write Safe Conditions
 
-Một biểu thức có thể phát sinh lỗi khi dữ liệu không đúng định dạng hoặc thiếu thuộc tính. `can` giúp kiểm tra một biểu thức có thể đánh giá thành công hay không; `try` giúp chọn biểu thức thay thế khi một biểu thức lỗi.
+An expression can error when data is malformed or missing attributes. `can` checks whether an expression evaluates without error; `try` selects a fallback expression when an expression errors.
 
-Ví dụ kiểm tra CIDR:
+Example checking a CIDR:
 
 ```hcl
 variable "vpc_cidr" {
@@ -287,13 +287,13 @@ resource "aws_vpc" "main" {
   lifecycle {
     precondition {
       condition     = can(cidrhost(var.vpc_cidr, 0))
-      error_message = "vpc_cidr phải là một CIDR IPv4 hợp lệ."
+      error_message = "vpc_cidr must be a valid IPv4 CIDR."
     }
   }
 }
 ```
 
-Tuy nhiên, nếu đây chỉ là kiểm tra định dạng input, variable validation thường phù hợp hơn:
+However, if this is purely an input format check, variable validation is usually more appropriate:
 
 ```hcl
 variable "vpc_cidr" {
@@ -301,16 +301,16 @@ variable "vpc_cidr" {
 
   validation {
     condition     = can(cidrhost(var.vpc_cidr, 0))
-    error_message = "vpc_cidr phải là một CIDR IPv4 hợp lệ."
+    error_message = "vpc_cidr must be a valid IPv4 CIDR."
   }
 }
 ```
 
-Dùng `can` khi muốn biểu thức trả về boolean thay vì phát sinh lỗi đánh giá. Không dùng `try` để che mọi lỗi thành giá trị mặc định mà không có lý do; một điều kiện bảo vệ phải thất bại rõ ràng khi dữ liệu không đáp ứng yêu cầu.
+Use `can` when you want an expression to return a boolean instead of raising an evaluation error. Do not use `try` to mask every error into a default value without reason; a protective condition must fail clearly when data does not meet requirements.
 
-## 8. Áp dụng precondition cho từng instance với `for_each`
+## 8. Applying Preconditions Per Instance with `for_each`
 
-Khi resource dùng `for_each`, precondition được đánh giá theo từng instance. Có thể sử dụng `each.key` và `each.value` để kiểm tra dữ liệu riêng của từng phần tử.
+When a resource uses `for_each`, preconditions are evaluated per instance. You can use `each.key` and `each.value` to check each element's own data.
 
 ```hcl
 variable "ingress_rules" {
@@ -335,19 +335,19 @@ resource "aws_security_group_rule" "ingress" {
   lifecycle {
     precondition {
       condition     = each.value.from_port <= each.value.to_port
-      error_message = "Cổng bắt đầu phải nhỏ hơn hoặc bằng cổng kết thúc cho từng ingress rule."
+      error_message = "Start port must be less than or equal to end port for each ingress rule."
     }
   }
 }
 ```
 
-Nếu một phần tử có khoảng cổng không hợp lệ, precondition của instance tương ứng sẽ thất bại. Tên key giúp người vận hành xác định rule nào cần sửa.
+If an element has an invalid port range, that instance's precondition fails. The key name helps the operator identify which rule needs fixing.
 
-Với kiểm tra chỉ dựa trên cấu trúc input, có thể dùng variable validation để phát hiện lỗi sớm hơn. Precondition phù hợp khi điều kiện gắn với resource instance hoặc cần dữ liệu phụ thuộc chỉ có trong ngữ cảnh resource.
+For checks based purely on input structure, variable validation can catch errors earlier. Preconditions fit when the condition is tied to the resource instance or requires dependent data available only in the resource context.
 
-## 9. Áp dụng precondition với `count`
+## 9. Applying Preconditions with `count`
 
-Resource dùng `count` có thể tham chiếu `count.index` trong precondition vì Terraform xác định số instance trước khi đánh giá điều kiện:
+A resource using `count` can reference `count.index` in a precondition because Terraform determines the instance count before evaluating the condition:
 
 ```hcl
 variable "subnet_ids" {
@@ -364,21 +364,21 @@ resource "aws_instance" "worker" {
   lifecycle {
     precondition {
       condition     = length(var.subnet_ids) > 0
-      error_message = "Phải cung cấp ít nhất một subnet cho worker."
+      error_message = "At least one subnet must be provided for worker."
     }
   }
 }
 ```
 
-Ví dụ trên minh họa phạm vi instance. Vì `count = length(var.subnet_ids)`, khi list rỗng Terraform không tạo instance nào để đánh giá precondition. Do đó, điều kiện “phải có ít nhất một subnet” nên được đặt ở variable validation hoặc một kiểm tra ở module boundary, không chỉ dựa vào precondition của resource lặp.
+The example above illustrates instance scope. Because `count = length(var.subnet_ids)`, when the list is empty Terraform creates no instances on which to evaluate the precondition. Therefore, the condition "there must be at least one subnet" should be placed in variable validation or a module-boundary check, not relied upon solely in a looped resource's precondition.
 
-Đây là điểm cần nhớ: precondition của resource không thể bảo vệ một thao tác không tồn tại khi `count = 0`. Hãy đặt điều kiện ở nơi luôn được đánh giá nếu nó phải đúng cho toàn bộ module.
+This is a key point to remember: a resource precondition cannot guard an operation that does not exist when `count = 0`. Place conditions where they are always evaluated if they must hold for the entire module.
 
-## 10. Precondition trên data source
+## 10. Preconditions on Data Sources
 
-Data source đọc thông tin từ provider, thường trong plan nếu mọi đối số đã biết. Precondition trong `lifecycle` có thể kiểm tra tham số truy vấn hoặc điều kiện cần trước khi đọc.
+Data sources read information from providers, usually during plan if all arguments are known. Preconditions in `lifecycle` can check query parameters or prerequisites before reading.
 
-Ví dụ chỉ cho phép truy vấn AMI từ owner đã phê duyệt:
+Example allowing AMI lookups only from an approved owner:
 
 ```hcl
 data "aws_ami" "application" {
@@ -393,21 +393,21 @@ data "aws_ami" "application" {
   lifecycle {
     precondition {
       condition     = can(regex("^[0-9]{12}$", var.ami_owner_id))
-      error_message = "ami_owner_id phải là AWS account ID gồm 12 chữ số."
+      error_message = "ami_owner_id must be a 12-digit AWS account ID."
     }
   }
 }
 ```
 
-Precondition xác nhận định dạng owner ID trước khi data source truy vấn. Nó không xác nhận owner đó thuộc danh sách tin cậy; danh sách tin cậy phải được cấu hình từ nguồn policy có thẩm quyền.
+The precondition confirms the owner ID format before the data source queries. It does not confirm that the owner belongs to a trusted list; the trusted list must be configured from an authoritative policy source.
 
-Nếu điều kiện cần kiểm tra kết quả trả về từ data source, hãy dùng postcondition hoặc một kiểm tra phù hợp sau khi data source đã đọc. Precondition chạy trước khi đọc nên không thể kiểm tra thuộc tính do chính lần đọc đó tạo ra.
+If the condition needs to inspect results returned by the data source, use a postcondition or an appropriate check after the data source has read. Preconditions run before reading and therefore cannot check attributes produced by that read.
 
-## 11. Phân biệt precondition với postcondition
+## 11. Distinguishing Preconditions from Postconditions
 
-Precondition kiểm tra điều phải đúng trước thao tác; postcondition kiểm tra kết quả sau khi đối tượng đã được đọc hoặc thao tác.
+Preconditions check what must be true before an operation; postconditions check results after the object has been read or operated on.
 
-Ví dụ, trước khi tạo load balancer, có thể yêu cầu ít nhất hai subnet ở các Availability Zone khác nhau. Sau khi tạo, có thể kiểm tra DNS name đã được provider trả về.
+For example, before creating a load balancer, you can require at least two subnets in different Availability Zones. After creation, you can verify that a DNS name was returned by the provider.
 
 ```hcl
 resource "aws_lb" "application" {
@@ -418,26 +418,26 @@ resource "aws_lb" "application" {
   lifecycle {
     precondition {
       condition     = length(var.subnet_ids) >= 2
-      error_message = "Application Load Balancer cần ít nhất hai subnet."
+      error_message = "Application Load Balancer requires at least two subnets."
     }
 
     postcondition {
       condition     = self.dns_name != ""
-      error_message = "Load balancer phải có DNS name sau khi được tạo."
+      error_message = "Load balancer must have a DNS name after creation."
     }
   }
 }
 ```
 
-`self` dùng trong postcondition để truy cập thuộc tính của chính resource. Không dùng `self` trong precondition của resource vì precondition được đánh giá trước khi Terraform xử lý các đối số và trạng thái của chính resource đó.
+`self` is used in postconditions to access attributes of the resource itself. Do not use `self` in a resource's precondition because preconditions are evaluated before Terraform processes the arguments and state of that resource itself.
 
-Nếu postcondition thất bại, resource có thể đã được tạo hoặc cập nhật. Terraform ngăn các resource downstream phụ thuộc tiếp tục, nhưng không tự động hoàn tác thao tác đã xảy ra. Vì vậy, điều kiện cần ngăn một thao tác ngay từ đầu phải đặt ở precondition.
+If a postcondition fails, the resource may already have been created or updated. Terraform stops dependent downstream resources from proceeding, but does not automatically undo the operation that occurred. Hence, conditions meant to prevent an operation from starting in the first place belong in a precondition.
 
-## 12. Phân biệt precondition với `check` block
+## 12. Distinguishing Preconditions from `check` Blocks
 
-`check` block phù hợp cho các assertion tổng thể hoặc kiểm tra trạng thái hệ thống mà nhóm muốn quan sát trong quá trình plan/apply. Khi assertion trong check block thất bại, Terraform thường phát cảnh báo và tiếp tục thay vì chặn thao tác.
+`check` blocks suit overall assertions or system-state checks that the team wants to observe during plan/apply. When an assertion in a check block fails, Terraform typically emits a warning and continues instead of blocking the operation.
 
-Ví dụ kiểm tra endpoint bằng provider HTTP:
+Example checking an endpoint with the HTTP provider:
 
 ```hcl
 check "application_endpoint" {
@@ -447,23 +447,23 @@ check "application_endpoint" {
 
   assert {
     condition     = data.http.application.status_code == 200
-    error_message = "Application health endpoint chưa trả về HTTP 200."
+    error_message = "Application health endpoint did not return HTTP 200."
   }
 }
 ```
 
-Kiểm tra này hữu ích để quan sát health của endpoint, nhưng không phải hàng rào chặn tạo resource. Nếu một điều kiện phải đúng để resource được phép triển khai, dùng precondition hoặc một cơ chế policy/approval có khả năng chặn tương ứng.
+This check is useful for observing endpoint health, but it is not a barrier blocking resource creation. If a condition must hold for a resource to be deployed, use a precondition or a policy/approval mechanism capable of blocking.
 
-## 13. Thông điệp lỗi cần giúp người vận hành hành động
+## 13. Error Messages Must Enable Operators to Take Action
 
-Một precondition tốt phải nói rõ:
+A good precondition should clearly state:
 
-- Điều kiện nào không đạt.
-- Giá trị hoặc đối tượng nào cần kiểm tra.
-- Vì sao điều kiện quan trọng.
-- Người vận hành nên sửa input, provider hay dependency nào.
+- Which condition failed.
+- Which value or object needs checking.
+- Why the condition matters.
+- Whether the operator should fix an input, provider, or dependency.
 
-Thông điệp quá chung:
+Overly generic message:
 
 ```hcl
 precondition {
@@ -472,103 +472,103 @@ precondition {
 }
 ```
 
-Thông điệp hữu ích hơn:
+More useful message:
 
 ```hcl
 precondition {
   condition     = var.environment != "production" || var.enable_encryption
-  error_message = "Production yêu cầu enable_encryption=true; hãy kiểm tra file tfvars và policy môi trường."
+  error_message = "Production requires enable_encryption=true; check tfvars file and environment policy."
 }
 ```
 
-Không đưa secret, token, private key hoặc dữ liệu nhạy cảm vào `error_message`. Thông điệp có thể xuất hiện trong terminal, CI log và pull request check.
+Do not put secrets, tokens, private keys, or sensitive data into `error_message`. Messages can appear in terminals, CI logs, and pull request checks.
 
-## 14. Những giới hạn cần hiểu
+## 14. Limitations to Understand
 
-Precondition là kiểm tra trong quá trình đánh giá Terraform, không phải transaction lock đối với toàn bộ hệ thống.
+Preconditions are checks during Terraform evaluation, not a transaction lock over the entire system.
 
-Các giới hạn chính:
+Key limitations:
 
-- Điều kiện chỉ kiểm tra những dữ liệu mà Terraform có thể truy cập trong graph.
-- Giá trị unknown có thể khiến đánh giá bị trì hoãn.
-- Thay đổi ngoài Terraform sau khi plan được tạo có thể làm giả định không còn đúng.
-- Precondition không thay thế IAM, SCP, policy engine hoặc kiểm soát cloud account.
-- Precondition không bảo đảm provider API sẽ chấp nhận thao tác.
-- Precondition không tự hoàn tác thao tác khác đã thực hiện trước đó.
-- Điều kiện tham chiếu resource khác có thể tạo dependency hoặc cycle.
-- Một precondition đặt trên resource có `count = 0` không được đánh giá cho instance nào.
+- Conditions only check data Terraform can access in the graph.
+- Unknown values can cause evaluation to be deferred.
+- Out-of-band changes outside Terraform after a plan is created can invalidate assumptions.
+- Preconditions do not replace IAM, SCPs, policy engines, or cloud account controls.
+- Preconditions do not guarantee the provider API will accept the operation.
+- Preconditions do not automatically roll back other operations already executed earlier.
+- Conditions referencing other resources can create dependencies or cycles.
+- A precondition placed on a resource with `count = 0` is not evaluated for any instance.
 
-Với môi trường production, cần kết hợp precondition với saved plan được review, backend locking, approval gate, credential riêng và policy ở nền tảng cloud.
+For production environments, combine preconditions with reviewed saved plans, backend locking, approval gates, separate credentials, and cloud-platform policies.
 
-### Plan có thể trở nên cũ
+### Plans Can Become Stale
 
-Nếu precondition dựa trên dữ liệu đọc ở plan, trạng thái bên ngoài có thể thay đổi trong khoảng thời gian chờ approval. Saved plan gắn với state và dữ liệu đã được đánh giá tại thời điểm tạo plan; nó không phải khóa toàn bộ remote infrastructure.
+If a precondition relies on data read at plan time, external state may change while waiting for approval. A saved plan is tied to the state and data evaluated when the plan was created; it does not lock the entire remote infrastructure.
 
-Nếu có thay đổi quan trọng giữa plan và apply, hãy tạo plan mới, review lại điều kiện và approval. Không dùng saved plan cũ khi đã biết giả định môi trường không còn đúng.
+If important changes happen between plan and apply, generate a new plan, re-review conditions, and re-approve. Do not apply an old saved plan when you already know environmental assumptions no longer hold.
 
-## 15. Lỗi thường gặp
+## 15. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Precondition không ngăn lỗi input sớm | Điều kiện thuần túy của biến được đặt ở resource thay vì variable validation. | Chuyển kiểm tra input sang `validation` ở variable. |
-| Điều kiện luôn unknown trong plan | Biểu thức phụ thuộc thuộc tính chỉ có sau apply. | Xác định liệu điều kiện có thể kiểm tra bằng input hoặc data source sớm hơn không. |
-| Dùng `self` trong precondition | Nhầm precondition với postcondition. | Dùng input hoặc reference tới resource khác; chỉ dùng `self` trong postcondition. |
-| Không có lỗi dù list rỗng | Resource dùng `count = 0`, không có instance để đánh giá precondition. | Đặt điều kiện ở variable validation hoặc module-level check phù hợp. |
-| Plan bị cycle | Precondition tham chiếu resource phụ thuộc ngược lại resource đang kiểm tra. | Tách dependency, dùng dữ liệu nền độc lập hoặc chuyển kiểm tra lên ranh giới module. |
-| Thông điệp lỗi không hữu ích | `error_message` quá chung hoặc không chỉ ra hành động. | Viết thông điệp nêu input/resource và bước khắc phục. |
-| Dùng `check` để chặn apply | Check assertion thất bại thường chỉ tạo warning. | Dùng precondition cho điều kiện bắt buộc hoặc policy gate có khả năng chặn. |
-| Precondition đạt nhưng provider vẫn từ chối | Điều kiện chỉ kiểm tra một giả định, không xác nhận mọi quy tắc API/quota/quyền. | Xử lý diagnostic provider và bổ sung kiểm tra/policy cần thiết. |
-| Apply dùng plan cũ sau khi môi trường thay đổi | Giả định được kiểm tra ở plan đã stale. | Tạo plan mới và review lại trước apply. |
+| Precondition does not catch input errors early | Pure variable condition placed on resource instead of variable validation. | Move input checks to `validation` on the variable. |
+| Condition is always unknown in plan | Expression depends on attributes only available after apply. | Determine whether the condition can be checked earlier using inputs or data sources. |
+| Using `self` in precondition | Confusing precondition with postcondition. | Use inputs or references to other resources; only use `self` in postconditions. |
+| No error even when list is empty | Resource uses `count = 0`, leaving no instances to evaluate the precondition. | Put the condition in variable validation or an appropriate module-level check. |
+| Plan fails with cycle | Precondition references a resource that depends back on the checked resource. | Split dependencies, use independent base data, or move the check to a module boundary. |
+| Unhelpful error message | `error_message` is too generic or gives no action. | Write messages naming the input/resource and remediation steps. |
+| Using `check` to block apply | Failed check assertions normally emit warnings only. | Use preconditions for mandatory rules or a blocking policy gate. |
+| Precondition passes yet provider rejects | Condition only checks one assumption, not all API/quota/permission rules. | Handle provider diagnostics and add needed checks/policies. |
+| Applying stale plan after environment changes | Assumptions checked during plan are stale. | Generate a new plan and re-review before apply. |
 
-## 16. Quy trình thiết kế precondition
+## 16. Precondition Design Workflow
 
-1. **Xác định rủi ro:** thao tác nào sẽ nguy hiểm nếu một giả định không đúng?
-2. **Chọn chủ thể:** điều kiện thuộc input, resource, data source hay toàn hệ thống?
-3. **Chọn cơ chế:** variable validation, precondition, postcondition hay check block.
-4. **Xác định nguồn dữ liệu:** biến, local, data source hoặc resource upstream nào cung cấp giá trị?
-5. **Kiểm tra thời điểm:** điều kiện có biết được ở plan không, hay sẽ unknown đến apply?
-6. **Viết biểu thức rõ:** trả về boolean, xử lý null/unknown và tránh che lỗi.
-7. **Viết error message:** giải thích nguyên nhân và hành động khắc phục.
-8. **Kiểm tra dependency graph:** tránh cycle và dependency quá rộng.
-9. **Kiểm thử hai nhánh:** điều kiện đúng phải cho phép plan; điều kiện sai phải dừng với thông điệp mong đợi.
-10. **Review giới hạn:** xác nhận precondition không thay thế quyền IAM, policy hoặc provider validation.
-11. **Theo dõi sau triển khai:** lưu plan và lỗi điều kiện trong audit trail theo chính sách.
+1. **Identify risk:** which operation would be dangerous if an assumption is false?
+2. **Choose subject:** does the condition belong to an input, resource, data source, or whole system?
+3. **Choose mechanism:** variable validation, precondition, postcondition, or check block.
+4. **Identify data source:** which variable, local, data source, or upstream resource supplies the value?
+5. **Check timing:** is the condition knowable at plan time, or will it be unknown until apply?
+6. **Write clear expression:** return a boolean, handle null/unknown, and avoid masking errors.
+7. **Write error message:** explain cause and remediation action.
+8. **Check dependency graph:** avoid cycles and overly broad dependencies.
+9. **Test both branches:** true condition must allow plan; false condition must stop with the expected message.
+10. **Review limits:** confirm the precondition does not replace IAM permissions, policies, or provider validation.
+11. **Post-deployment tracking:** retain plans and condition errors in the audit trail per policy.
 
-## 17. Kiểm thử precondition
+## 17. Testing Preconditions
 
-Không chỉ kiểm tra trường hợp thành công. Mỗi precondition nên có ít nhất một trường hợp đạt và một trường hợp không đạt.
+Do not test only the success case. Every precondition should have at least one passing case and one failing case.
 
-Ví dụ kiểm thử logic cho VPC account guard:
+Example logic test cases for a VPC account guard:
 
-| Trường hợp | Account thực tế | Account mong đợi | Kết quả |
+| Case | Actual Account | Expected Account | Result |
 | --- | --- | --- | --- |
-| Đúng account | `111122223333` | `111122223333` | Precondition đạt. |
-| Sai account | `444455556666` | `111122223333` | Precondition thất bại và dừng thao tác. |
-| Thiếu account ID mong đợi | `111122223333` | Rỗng | Input validation nên thất bại trước. |
+| Right account | `111122223333` | `111122223333` | Precondition passes. |
+| Wrong account | `444455556666` | `111122223333` | Precondition fails and stops operation. |
+| Missing expected account ID | `111122223333` | Empty | Input validation should fail earlier. |
 
-Với Terraform test framework (Terraform 1.6 trở lên), có thể xây test case dùng fixture hoặc mock provider để xác minh điều kiện đạt và thất bại. Cần bảo đảm test xác nhận hành vi chặn đúng đối tượng, không chỉ xác nhận biểu thức HCL có thể parse.
+With the Terraform test framework (Terraform 1.6 and later), you can build test cases using fixtures or mock providers to verify passing and failing conditions. Ensure tests confirm that the right object is blocked, not merely that the HCL expression parses.
 
-### Checklist kiểm thử
+### Testing Checklist
 
-- Test với giá trị hợp lệ.
-- Test với giá trị sai có chủ đích.
-- Test với giá trị null/rỗng nếu kiểu dữ liệu cho phép.
-- Test với dữ liệu unknown nếu graph có thể tạo tình huống đó.
-- Xác nhận thông điệp lỗi có thể hành động.
-- Xác nhận resource không được tạo/cập nhật khi precondition thất bại.
-- Xác nhận các resource không liên quan không bị phụ thuộc quá rộng.
-- Test khi dùng `count` hoặc `for_each` với nhiều instance.
+- Test with valid values.
+- Test with intentionally invalid values.
+- Test with null/empty values if data types allow them.
+- Test with unknown data if the graph can produce that scenario.
+- Confirm error messages are actionable.
+- Confirm resources are not created/updated when a precondition fails.
+- Confirm unrelated resources do not gain overly broad dependencies.
+- Test when using `count` or `for_each` with multiple instances.
 
-## 18. Ví dụ tổng hợp: chỉ tạo database khi điều kiện môi trường đạt
+## 18. Comprehensive Example: Creating a Database Only When Environment Conditions Pass
 
-Giả sử database production chỉ được tạo khi:
+Suppose a production database can only be created when:
 
-- Provider đang dùng đúng account.
-- Encryption được bật.
-- Subnet group thuộc đúng VPC.
-- Có ít nhất hai subnet private.
+- The provider uses the right account.
+- Encryption is enabled.
+- The subnet group belongs to the right VPC.
+- There are at least two private subnets.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```hcl
 data "aws_caller_identity" "current" {}
@@ -585,23 +585,23 @@ resource "aws_db_subnet_group" "application" {
   lifecycle {
     precondition {
       condition     = data.aws_caller_identity.current.account_id == var.expected_account_id
-      error_message = "Database chỉ được tạo trong account đã khai báo cho môi trường này."
+      error_message = "Database may only be created in the account declared for this environment."
     }
 
     precondition {
       condition     = var.environment != "production" || var.storage_encrypted
-      error_message = "Database production bắt buộc bật storage_encrypted."
+      error_message = "Production database requires storage_encrypted to be enabled."
     }
 
     precondition {
       condition     = length(var.private_subnet_ids) >= 2
-      error_message = "Database subnet group cần ít nhất hai private subnet."
+      error_message = "Database subnet group requires at least two private subnets."
     }
   }
 }
 ```
 
-Để xác nhận mỗi subnet thuộc VPC mong đợi, có thể bổ sung điều kiện phù hợp dựa trên data source `aws_subnet.private` và đảm bảo biểu thức xử lý đúng collection. Ví dụ:
+To verify that each subnet belongs to the expected VPC, you can add an appropriate condition based on the `aws_subnet.private` data source and ensure the expression handles the collection properly. Example:
 
 ```hcl
 resource "aws_db_subnet_group" "application" {
@@ -613,48 +613,48 @@ resource "aws_db_subnet_group" "application" {
       condition = alltrue([
         for subnet in data.aws_subnet.private : subnet.vpc_id == var.expected_vpc_id
       ])
-      error_message = "Tất cả private subnet phải thuộc expected_vpc_id."
+      error_message = "All private subnets must belong to expected_vpc_id."
     }
   }
 }
 ```
 
-Đây là hai đoạn minh họa cùng ý tưởng; trong cấu hình thật, hợp nhất các điều kiện vào một resource block duy nhất và xác nhận input/data source có cùng tập subnet. Ngoài ra, cần kiểm tra quota, engine version, backup retention và các yêu cầu database khác bằng validation/policy phù hợp.
+These are two snippets illustrating the same idea; in a real configuration, merge the conditions into a single resource block and confirm that inputs and data sources share the same subnet set. In addition, check quotas, engine version, backup retention, and other database requirements with appropriate validations/policies.
 
-## 19. Checklist review trước khi đưa precondition vào module
+## 19. Review Checklist Before Adding Preconditions to a Module
 
-**Mục đích**
+**Purpose**
 
-- Rủi ro nào được ngăn chặn?
-- Điều kiện có thực sự phải đúng trước thao tác không?
-- Có nên dùng variable validation thay vì precondition không?
+- What risk is being prevented?
+- Must the condition truly hold before the operation?
+- Should variable validation be used instead of a precondition?
 
-**Biểu thức**
+**Expression**
 
-- `condition` có trả về boolean rõ ràng không?
-- Có xử lý null, collection rỗng và unknown phù hợp không?
-- Có tham chiếu đúng provider alias/account/region không?
-- Có vô tình tham chiếu `self` trong precondition không?
+- Does `condition` return a clear boolean?
+- Are null, empty collections, and unknowns handled properly?
+- Does it reference the right provider alias/account/region?
+- Is `self` accidentally referenced inside a precondition?
 
-**Dependency**
+**Dependencies**
 
-- Điều kiện có tạo dependency hợp lý không?
-- Có nguy cơ cycle hoặc dependency quá rộng không?
-- Giá trị có biết được ở plan hay phải chờ apply?
+- Does the condition create sensible dependencies?
+- Is there any risk of cycles or overly broad dependencies?
+- Are values known at plan time or do they wait for apply?
 
-**Thông điệp và kiểm thử**
+**Messages and Testing**
 
-- Error message có chỉ rõ điều kiện thất bại và cách khắc phục không?
-- Có test trường hợp đúng và sai không?
-- Có xác nhận thao tác được bảo vệ thực sự bị chặn không?
-- Có kiểm tra trường hợp nhiều instance với `count`/`for_each` không?
+- Does the error message clearly state the failed condition and remediation?
+- Are both passing and failing cases tested?
+- Is it verified that the protected operation is actually blocked?
+- Are multi-instance cases with `count`/`for_each` tested?
 
-**Vận hành**
+**Operations**
 
-- Precondition có được kết hợp với IAM và policy phù hợp không?
-- Saved plan có được review và tạo lại khi giả định thay đổi không?
-- Log có tránh chứa secret hoặc thông tin nhạy cảm không?
+- Are preconditions combined with proper IAM and policies?
+- Are saved plans reviewed and regenerated when assumptions change?
+- Do logs avoid containing secrets or sensitive information?
 
-## Kết luận
+## Conclusion
 
-`precondition` giúp đặt điều kiện bắt buộc ngay cạnh resource hoặc data source cần được bảo vệ. Terraform đánh giá điều kiện trước khi tiếp tục thao tác được bảo vệ; nếu điều kiện sai, nó dừng với thông điệp do nhóm định nghĩa. Hãy dùng variable validation cho input thuần túy, precondition cho giả định cần đúng trước thao tác, postcondition cho kết quả sau thao tác và `check` block cho kiểm tra tổng thể không mang tính chặn. Điều kiện cần có nguồn dữ liệu rõ, xử lý unknown hợp lý, không tạo dependency cycle và được kiểm thử ở cả nhánh thành công lẫn thất bại. Precondition là một lớp bảo vệ trong Terraform; nó cần đi cùng IAM, policy, review plan và kiểm soát triển khai để bảo vệ hạ tầng production.
+`precondition` places mandatory conditions right next to the resource or data source that needs protection. Terraform evaluates the condition before proceeding with the protected operation; if the condition is false, it stops with a team-defined message. Use variable validation for pure inputs, preconditions for assumptions required before operations, postconditions for post-operation results, and `check` blocks for non-blocking overall checks. Conditions need clear data sources, sensible handling of unknowns, no dependency cycles, and testing across both passing and failing branches. Preconditions are one layer of defense in Terraform; they must work alongside IAM, policies, plan reviews, and deployment controls to protect production infrastructure.

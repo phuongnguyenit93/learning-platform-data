@@ -1,6 +1,6 @@
-# Kiểm tra mã trạng thái cùng ý nghĩa dữ liệu phản hồi
+# Verifying Status Codes Together with Response Data Semantics
 
-Một client gọi `POST /v1/orders` và nhận:
+A client calls `POST /v1/orders` and receives:
 
 ```http
 HTTP/1.1 200 OK
@@ -9,108 +9,108 @@ Content-Type: application/json
 {"success":false,"error":"OUT_OF_STOCK"}
 ```
 
-Bài kiểm thử chỉ có `assert status == 200` nên báo **PASS**, dù nghiệp vụ không tạo được đơn. Ở một tình huống khác, provider trả `201 Created` và JSON có `id`, nhưng `Location` lại trỏ sang một đơn hàng khác. Hoặc CDN trả `304 Not Modified` với một JSON body mới, trái semantics của `304`. **Một HTTP status đứng riêng không đủ để kết luận response đúng**: cần đọc **method, mục tiêu URL, status, response fields, body, quá trình xử lý và kết quả nghiệp vụ** như một tổ hợp.
+A test containing only `assert status == 200` reports **PASS**, even though no order was created in business terms. In another case, the provider returns `201 Created` and JSON containing `id`, yet `Location` points to a different order. Or a CDN returns `304 Not Modified` with a new JSON body, violating `304` semantics. **An HTTP status code alone is insufficient to judge a response valid**: you must evaluate **method, target URL, status, response fields, body, processing flow, and business outcome** together as a whole.
 
-Đây là chủ đề của bài **“Kiểm tra mã trạng thái cùng ý nghĩa dữ liệu phản hồi”**, thuộc chương **Kiểm thử giao tiếp** của module **HTTP request–response fundamentals**. Bài tập trung đọc và xác minh thông điệp HTTP từ client tới server qua URL, method, status code, header, body, các phiên bản/kết nối; đồng thời xét cache, redirect, content negotiation, lỗi truyền tải và tương thích giữa consumer/provider.
+This is the subject of **"Verifying Status Codes Together with Response Data Semantics"**, in the **Communication Testing** chapter of the **HTTP request–response fundamentals** module. The lesson focuses on reading and verifying HTTP messages from client to server across URLs, methods, status codes, headers, bodies, protocol versions, and connections; while also examining caching, redirects, content negotiation, transport errors, and consumer/provider compatibility.
 
-Mục tiêu không phải học thuộc bảng status code. Mục tiêu là trả lời được: **“Với request và trạng thái hệ thống này, status có diễn đạt đúng kết quả hay không; nếu có, dữ liệu phản hồi có nhất quán với ý nghĩa ấy không?”**
+The goal is not to memorize status code tables. The goal is to answer: **"Given this request and system state, does the status accurately express the outcome; and if so, is the response data consistent with that meaning?"**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại các nhóm `1xx`, `2xx`, `3xx`, `4xx`, `5xx` mà không đơn giản gộp mọi `2xx` thành “đã hoàn tất nghiệp vụ”.
-2. Liên kết **request method, target URI, tài nguyên hiện tại, status, headers và representation body** vào cùng bộ assertions.
-3. Phân biệt đúng `200 OK`, `201 Created`, `202 Accepted`, `204 No Content`, `205 Reset Content`, `206 Partial Content` và `207 Multi-Status` khi có extension hỗ trợ.
-4. Kiểm tra các response **không có content**: các thông điệp `1xx`, `204`, `205`, `304`, cùng response của `HEAD`.
-5. Kiểm tra `3xx Location`, `304` cache revalidation, `ETag`, `If-None-Match`, `Vary` và điều kiện redirect đúng method.
-6. Phân biệt `400`, `401`, `403`, `404`, `405`, `406`, `409`, `410`, `412`, `413`, `415`, `416`, `422`, `428`, `429` theo tình huống.
-7. Phân biệt `500`/`501`/`502`/`503`/`504` và nguồn phát sinh lỗi ở origin hoặc gateway.
-8. Kiểm tra **error representation** như `application/problem+json` theo RFC 9457, không nhầm `status` trong JSON với status HTTP thật.
-9. Kiểm tra media type, charset, content coding, Content-Length, body completeness và checksum phù hợp.
-10. Phân loại lỗi **DNS/TCP/TLS/QUIC/timeout/reset** không có HTTP status, và response có status nhưng body bị cắt.
-11. Thực hành kiểm tra bằng `curl`, Java 17 `HttpClient`, JUnit 5, Jackson và Spring MockMvc khi thích hợp.
-12. Thiết kế test matrix, dữ liệu fixture, negative cases, concurrency/retry và checklist CI cho response semantics.
+1. Classify `1xx`, `2xx`, `3xx`, `4xx`, and `5xx` without naively equating every `2xx` to "business work completed".
+2. Bind **request method, target URI, current resource state, status, headers, and representation body** into one cohesive assertion set.
+3. Distinguish `200 OK`, `201 Created`, `202 Accepted`, `204 No Content`, `205 Reset Content`, `206 Partial Content`, and `207 Multi-Status` where extensions apply.
+4. Test **no-content** responses: `1xx`, `204`, `205`, `304` messages, as well as `HEAD` responses.
+5. Verify `3xx Location`, `304` cache revalidation, `ETag`, `If-None-Match`, `Vary`, and proper method-preserving redirect conditions.
+6. Distinguish `400`, `401`, `403`, `404`, `405`, `406`, `409`, `410`, `412`, `413`, `415`, `416`, `422`, `428`, and `429` by scenario.
+7. Distinguish `500`/`501`/`502`/`503`/`504` and identify whether failures originated at the origin or gateway.
+8. Verify **error representations** such as `application/problem+json` per RFC 9457 without confusing `status` in JSON with the real HTTP status.
+9. Verify media types, charsets, content codings, `Content-Length`, body completeness, and appropriate checksums.
+10. Separate **DNS/TCP/TLS/QUIC/timeout/reset** errors lacking HTTP statuses from responses having a status yet truncated bodies.
+11. Practice verification using `curl`, Java 17 `HttpClient`, JUnit 5, Jackson, and Spring MockMvc where appropriate.
+12. Design test matrices, fixture data, negative cases, concurrency/retry cases, and CI checklists for response semantics.
 
-## 2. Một status code không phải toàn bộ kết quả
+## 2. A Status Code Is Not the Entire Outcome
 
-Một response hợp lệ với yêu cầu của ứng dụng cần ít nhất ba lớp xác minh.
+A valid application response requires at least three verification layers.
 
 ```mermaid
 flowchart TB
     Q["Request: method + URL + headers + body"] --> S["HTTP response status"]
     S --> H["Response fields: Content-Type, Location, ETag..."]
-    H --> B["Body: schema, giá trị, business invariants"]
-    B --> O["Đối chiếu trạng thái hệ thống/side effects"]
-    O --> D{"Đúng toàn bộ hợp đồng?"}
-    D -->|"Có"| P["PASS"]
-    D -->|"Không"| F["FAIL / điều tra"]
+    H --> B["Body: schema, values, business invariants"]
+    B --> O["Cross-check system state / side effects"]
+    O --> D{"Entire contract satisfied?"}
+    D -->|"Yes"| P["PASS"]
+    D -->|"No"| F["FAIL / investigate"]
 ```
 
-Ví dụ:
+Examples:
 
-| Status | Chỉ nhìn status nói được gì? | Còn phải kiểm |
+| Status | What does status alone tell you? | What else must be checked? |
 | --- | --- | --- |
-| `200` | Request được xử lý thành công theo HTTP semantics | Body đại diện đúng tài nguyên? Content-Type hợp lệ? |
-| `201` | Resource đã được tạo theo semantics | Location/ID trỏ đúng resource? Tạo một lần hay hai lần? |
-| `202` | Đã chấp nhận request để xử lý | Kết quả **chưa nhất thiết hoàn thành**; có resource/trạng thái theo dõi không? |
-| `204` | Thành công, không có response content | Body phải rỗng; intended state effect có xảy ra? |
-| `206` | Content là partial response | `Content-Range` và bytes có đúng `Range` không? |
-| `304` | Representation được xác định là không sửa đổi theo điều kiện | Không body; ETag/Vary và stored representation phù hợp? |
-| `400` | Client request bị xem là sai | Error model đúng, không có side effect ngoài ý muốn? |
-| `409` | Có conflict với trạng thái tài nguyên | Business state/context có tương ứng conflict? |
-| `422` | Nội dung được hiểu nhưng không xử lý theo semantics | Trường nào invalid? Error path/code ổn định? |
-| `503` | Service tạm không sẵn sàng | Client có được hướng dẫn retry an toàn; data có bị commit không? |
+| `200` | Request succeeded per HTTP semantics | Does body represent the right resource? Is Content-Type valid? |
+| `201` | Resource created per semantics | Does Location/ID point to the right resource? Created once or twice? |
+| `202` | Request accepted for processing | Result **not necessarily finished**; is there a tracking resource/state? |
+| `204` | Succeeded, no response content | Body must be empty; did intended state effect happen? |
+| `206` | Content is a partial response | Do `Content-Range` and bytes match `Range`? |
+| `304` | Representation determined unmodified per conditions | No body; do ETag/Vary and stored representation match? |
+| `400` | Client request considered invalid | Right error model, no unintended side effects? |
+| `409` | Conflict with resource state | Does business state/context reflect a conflict? |
+| `422` | Content understood yet semantically unprocessable | Which field is invalid? Stable error path/code? |
+| `503` | Service temporarily unavailable | Is client guided to retry safely; was data committed? |
 
-**Một HTTP response có thể có status “đúng số” nhưng body sai dữ liệu; ngược lại, một body nhìn hợp lý không sửa được status sai.**
+**An HTTP response can have the "right number" status yet wrong body data; conversely, a reasonable-looking body cannot fix a wrong status.**
 
-### 2.1. Vì sao phải xem request trước?
+### 2.1. Why Inspect the Request First?
 
-`200` là bình thường cho `GET /products/42`, nhưng `200` cho `POST /orders` có thể khác hợp đồng đã công bố nếu API yêu cầu `201`. `304` chỉ có ý nghĩa khi xử lý conditional request/cache validation đúng điều kiện. `412` có nghĩa khác `409` khi request mang `If-Match`.
+`200` is normal for `GET /products/42`, whereas `200` for `POST /orders` may violate a published contract requiring `201`. `304` makes sense only when processing a conditional/cache-validation request under matching conditions. `412` differs from `409` when the request carries `If-Match`.
 
-Muốn assert đúng status, test phải biết:
+To assert the right status, tests must know:
 
-- Method và target resource.
-- Request fields như `Accept`, `Content-Type`, `Authorization`, `If-Match`/`If-None-Match`.
-- Request body có hợp lệ không.
-- Tài nguyên tồn tại, phiên bản hiện tại và quyền truy cập.
-- Provider có thực sự commit, queue, update, delete hay fail.
-- Proxy/cache có thể đã tạo response trên đường đi.
+- Method and target resource.
+- Request fields like `Accept`, `Content-Type`, `Authorization`, `If-Match`/`If-None-Match`.
+- Whether the request body is valid.
+- Resource existence, current version, and access permissions.
+- Whether the provider actually committed, queued, updated, deleted, or failed.
+- Whether a proxy/cache may have generated the response along the way.
 
-### 2.2. Status class chỉ là khung định hướng
+### 2.2. Status Classes Are Only a Guiding Frame
 
-| Class | Ý nghĩa rộng | Điều không nên suy |
+| Class | Broad meaning | What not to infer |
 | --- | --- | --- |
-| `1xx` Informational | Thông tin tạm thời trong exchange | Đây là final response hoặc có response content |
-| `2xx` Successful | Request được xử lý thành công theo loại status | Mọi thay đổi nghiệp vụ đã hoàn tất (ví dụ `202`) |
-| `3xx` Redirection | Cần hành động/điều kiện khác liên quan representation/resource | Tất cả `3xx` đều phải có `Location` redirect |
-| `4xx` Client Error | Request có vấn đề hoặc không được đáp ứng theo semantics | Mọi `4xx` đều do JSON syntax sai |
-| `5xx` Server Error | Server/gateway không hoàn thành yêu cầu | Mọi `5xx` đều do một bug trong controller origin |
+| `1xx` Informational | Provisional info during exchange | That this is the final response or carries response content |
+| `2xx` Successful | Request handled successfully for its status type | That all business changes have finished (e.g. `202`) |
+| `3xx` Redirection | Further action/condition needed regarding representation/resource | That every `3xx` must have a `Location` redirect |
+| `4xx` Client Error | Request has an issue or cannot be fulfilled per semantics | That every `4xx` comes from invalid JSON syntax |
+| `5xx` Server Error | Server/gateway failed to fulfill request | That every `5xx` comes from an origin controller bug |
 
-Mã ba chữ số có semantics quy chuẩn và extension. Không tạo test chỉ kiểm `status / 100 == 2` rồi bỏ qua ý nghĩa riêng của `201`, `202`, `204` hay `206`.
+Three-digit codes carry standardized and extension semantics. Never write tests checking only `status / 100 == 2` while ignoring the distinct meanings of `201`, `202`, `204`, or `206`.
 
-## 3. API minh họa xuyên suốt bài
+## 3. Illustrative API Used Throughout This Lesson
 
-Hệ thống bán hàng giả định có các operations:
+Our hypothetical e-commerce system exposes these operations:
 
-| Operation | Điều kiện | Status dự kiến theo hợp đồng mẫu |
+| Operation | Condition | Expected status per sample contract |
 | --- | --- | --- |
-| `GET /v1/products/42` | Product tồn tại, Accept JSON | `200` + product representation |
-| `GET /v1/products/999999` | Product không tồn tại | `404` + error representation |
-| `HEAD /v1/products/42` | Product tồn tại | `200` + metadata, không body |
-| `POST /v1/orders` | JSON hợp lệ, hàng còn, auth đúng | `201` + Location + order |
-| `POST /v1/orders` | Hàng không đủ | `409` + conflict detail |
-| `POST /v1/orders` | Quantity ngoài range | `422` + validation detail |
-| `POST /v1/orders/async` | Chấp nhận xử lý nền | `202` + tracking resource |
-| `GET /v1/jobs/{id}` | Job đang xử lý | `200` + trạng thái `PENDING` |
-| `DELETE /v1/orders/{id}` | Hủy thành công, không response content | `204` |
-| `GET /v1/products/42` + `If-None-Match` | Validator khớp current representation | `304`, không body |
-| `GET /v1/reports/7` + `Range` | Hỗ trợ bytes range | `206` + partial bytes |
-| `PUT /v1/products/42` + `If-Match` stale | Precondition không thỏa | `412` |
+| `GET /v1/products/42` | Product exists, Accept JSON | `200` + product representation |
+| `GET /v1/products/999999` | Product does not exist | `404` + error representation |
+| `HEAD /v1/products/42` | Product exists | `200` + metadata, no body |
+| `POST /v1/orders` | Valid JSON, in stock, valid auth | `201` + Location + order |
+| `POST /v1/orders` | Insufficient stock | `409` + conflict detail |
+| `POST /v1/orders` | Quantity out of range | `422` + validation detail |
+| `POST /v1/orders/async` | Accepted for background processing | `202` + tracking resource |
+| `GET /v1/jobs/{id}` | Job processing | `200` + status `PENDING` |
+| `DELETE /v1/orders/{id}` | Canceled successfully, no response content | `204` |
+| `GET /v1/products/42` + `If-None-Match` | Validator matches current representation | `304`, no body |
+| `GET /v1/reports/7` + `Range` | Byte ranges supported | `206` + partial bytes |
+| `PUT /v1/products/42` + stale `If-Match` | Precondition not satisfied | `412` |
 
-Tất cả đây là **API contract thiết kế để học**, không phải mỗi REST provider bắt buộc chọn y hệt `409` hay `422`. Người học cần phân biệt **HTTP protocol semantics** (ví dụ `204` không có content) và **business contract** (ví dụ hết hàng được biểu diễn bằng `409`).
+All of these are **API contracts designed for learning**, not mandates forcing every REST provider to pick identical `409` or `422` codes. Learners must separate **HTTP protocol semantics** (e.g. `204` has no content) from **business contracts** (e.g. out-of-stock represented as `409`).
 
-### 3.1. Fixture dùng cho các tests
+### 3.1. Fixture Used for Tests
 
 ```text
 Product:
@@ -119,30 +119,30 @@ Product:
   priceMinor = 15000
   currency = "VND"
   stock = 10
-  ETag = "p42-v3"     (giá trị giả định, opaque)
+  ETag = "p42-v3"     (hypothetical opaque value)
 
 Product 999999:
-  không tồn tại
+  does not exist
 
 User A:
-  có quyền tạo/đọc order của A
+  permitted to create/read A's orders
 
 User B:
-  không có quyền đọc order của A
+  not permitted to read A's orders
 
 Order:
-  ID được cấp động, không cố định là 9001
+  ID assigned dynamically, not hardcoded to 9001
 ```
 
-Fixture phải được seed/reset hoặc tạo có kiểm soát để test chạy độc lập, song song và không ảnh hưởng production.
+Fixtures must be seeded/reset or isolated so tests run independently, in parallel, and without touching production.
 
-## 4. HTTP `1xx`: provisional response không phải kết quả cuối
+## 4. HTTP `1xx`: Provisional Responses, Not Final Results
 
-`1xx` là informational; client có thể nhận **một hoặc nhiều informational responses** trước final response. Đừng lưu `100` hay `103` thành result của toàn exchange rồi dừng đọc response.
+`1xx` is informational; a client may receive **one or more informational responses** before the final response. Never record `100` or `103` as the exchange's final result and stop reading.
 
 ### 4.1. `100 Continue`
 
-Một client có thể gửi `Expect: 100-continue` để hỏi server về việc gửi request content:
+A client may send `Expect: 100-continue` to ask the server about sending request content:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -152,20 +152,20 @@ Content-Type: application/json
 
 ```
 
-Server có thể đáp:
+The server may respond:
 
 ```http
 HTTP/1.1 100 Continue
 
 ```
 
-Client tiếp tục gửi body, và server còn phải trả **final response**, chẳng hạn `201`, `400` hoặc `415` theo request.
+The client then sends the body, and the server must still return a **final response**, such as `201`, `400`, or `415` depending on the request.
 
-**Assertions:** `100` không có response content, không được đánh dấu operation thành công chỉ vì đã nhận `100`. Không có nghĩa mọi server đều phải gửi `100` cho mọi request có `Expect`.
+**Assertions:** `100` has no response content; never mark the operation successful simply upon receiving `100`. Nor is every server obligated to send `100` for every request carrying `Expect`.
 
 ### 4.2. `103 Early Hints`
 
-`103` có thể truyền gợi ý sớm (ví dụ `Link` preload) trước final response:
+`103` can convey early hints (such as `Link` preload) before the final response:
 
 ```http
 HTTP/1.1 103 Early Hints
@@ -177,15 +177,15 @@ Content-Type: text/html
 <html><body>...</body></html>
 ```
 
-Ví dụ text gộp hai message để minh họa, thực tế HTTP/1.1 có CRLF framing. **`103` không phải final status**, không có response content và không quyết định rằng response cuối là `200`.
+The text example combines two messages for illustration; real HTTP/1.1 uses CRLF framing. **`103` is not a final status**, carries no response content, and does not guarantee the final response will be `200`.
 
 ### 4.3. `101 Switching Protocols`
 
-`101` có ý nghĩa protocol switch theo HTTP/1.1 khi cơ chế upgrade hợp lệ được dùng. Nó không phải response JSON thành công thông thường; sau switch, parsing trao đổi có thể chuyển sang protocol khác. HTTP/2/H3 không sử dụng H1 `101 Upgrade` như một bước bình thường để bật H2/H3.
+`101` denotes a protocol switch in HTTP/1.1 when a valid upgrade mechanism is used. It is not an ordinary JSON success response; after switching, exchange parsing may transition to another protocol. HTTP/2 and HTTP/3 do not use H1 `101 Upgrade` as a normal step to enable H2/H3.
 
-## 5. `200 OK`: thành công cần đúng representation
+## 5. `200 OK`: Success Requires the Right Representation
 
-Một GET hợp lệ:
+A valid GET:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -208,27 +208,27 @@ Vary: Accept-Language
 {"id":42,"name":"Bút bi","priceMinor":15000,"currency":"VND","available":true}
 ```
 
-### 5.1. Một bài test đủ ý nghĩa
+### 5.1. A Meaningful Test
 
-1. Status thực là `200`.
-2. `Content-Type` là JSON phù hợp contract, không phải `text/plain`.
-3. Body parse được JSON object hợp lệ.
-4. `id` là integer dương và đúng target product.
-5. `name` là string, `priceMinor` là integer không âm, `available` boolean.
-6. `Content-Language` phù hợp representation nếu API hỗ trợ language negotiation.
-7. `ETag`/`Cache-Control`/`Vary` đúng khi API công bố caching behavior.
-8. Response body đã được nhận **hoàn chỉnh**, không chỉ response headers.
-9. GET không được chủ đích tạo order hoặc mutation ngoài semantics.
+1. Actual status is `200`.
+2. `Content-Type` is JSON matching the contract, not `text/plain`.
+3. Body parses as a valid JSON object.
+4. `id` is a positive integer matching the target product.
+5. `name` is a string, `priceMinor` is a non-negative integer, `available` is boolean.
+6. `Content-Language` matches the representation if the API supports language negotiation.
+7. `ETag`/`Cache-Control`/`Vary` match when the API publishes caching behavior.
+8. The response body was received **completely**, not headers alone.
+9. GET did not intentionally create orders or mutate outside semantics.
 
-### 5.2. `200` với `{"success":false}` có phải HTTP-invalid?
+### 5.2. Is `200` with `{"success":false}` HTTP-Invalid?
 
-Không nhất thiết **vi phạm cú pháp HTTP**: provider có thể trả `200` cùng application-level result object. Tuy nhiên nếu API đã cam kết business failure được báo bằng `409`/`422`, thì đây là **contract violation**. Nếu dùng `200` cho mọi lỗi, generic HTTP clients, retries, monitoring, caches và gateways có thể phân loại sai.
+Not necessarily an **HTTP syntax violation**: a provider may return `200` with an application-level result object. However, if the API committed to reporting business failures via `409`/`422`, this is a **contract violation**. Using `200` for every error causes generic HTTP clients, retries, monitoring, caches, and gateways to misclassify outcomes.
 
-Trong thực hành, cần thiết kế HTTP status diễn đạt outcome phù hợp và error model có machine-readable code; không khẳng định mọi `success:false` đều bị chuẩn HTTP cấm.
+In practice, design HTTP statuses to express appropriate outcomes alongside machine-readable error codes; never claim every `success:false` is prohibited by HTTP standards.
 
-### 5.3. Empty collection không tự là error
+### 5.3. An Empty Collection Is Not Automatically an Error
 
-`GET /v1/products?category=unknown` trả:
+`GET /v1/products?category=unknown` returning:
 
 ```http
 HTTP/1.1 200 OK
@@ -237,11 +237,11 @@ Content-Type: application/json
 {"items":[],"total":0}
 ```
 
-có thể hoàn toàn hợp lệ: collection tồn tại, query không có phần tử. `404` cũng có semantics riêng với target resource; không tự dùng `404` chỉ vì mảng kết quả rỗng nếu contract nói `200`.
+can be completely valid: the collection exists and the query matched zero items. `404` has its own semantics for target resources; do not return `404` merely because a result array is empty when the contract specifies `200`.
 
-## 6. `201 Created`: resource đã được tạo
+## 6. `201 Created`: Resource Was Created
 
-`201` diễn đạt request đã được đáp ứng và một hay nhiều resources mới đã được tạo. Với API mẫu, contract thêm yêu cầu response `Location` trỏ tới order vừa tạo:
+`201` states the request succeeded and one or more new resources were created. In our sample API, the contract additionally requires a `Location` response header pointing to the newly created order:
 
 ```http
 HTTP/1.1 201 Created
@@ -252,16 +252,16 @@ Cache-Control: no-store
 {"id":9001,"productId":42,"quantity":2,"status":"CREATED"}
 ```
 
-### 6.1. Điều nào là HTTP semantics, điều nào là API convention?
+### 6.1. Which Parts Are HTTP Semantics and Which Are API Conventions?
 
-- **HTTP `201`**: resource creation đã xảy ra theo semantics.
-- **`Location`**: nếu có, xác định primary resource được tạo theo rules. `Location` không bắt buộc tuyệt đối trong mọi `201` theo HTTP; tuy nhiên **API này công bố bắt buộc**, nên test phải kiểm.
-- **JSON body**: không phải mọi `201` đều phải trả JSON. Trong contract mẫu, response JSON được yêu cầu.
-- **Resource URI**: có thể là relative reference hoặc absolute URI theo hợp đồng; client resolve an toàn.
-- **Business persistence**: test cần query lại resource hoặc kiểm storage event/state trong môi trường được phép, không chỉ tin chuỗi `id`.
-- **Concurrency**: cùng idempotency key trong scope được hỗ trợ không tạo hai order logic.
+- **HTTP `201`**: resource creation occurred per semantics.
+- **`Location`**: if present, identifies the primary created resource per rules. `Location` is not strictly mandatory on every HTTP `201`; however, **this API declares it required**, so tests must check it.
+- **JSON body**: not every `201` must return JSON. In the sample contract, a JSON response is required.
+- **Resource URI**: may be a relative reference or absolute URI per contract; clients resolve safely.
+- **Business persistence**: tests should re-query the resource or inspect storage events/state in authorized environments, not blindly trust an `id` string.
+- **Concurrency**: identical idempotency keys within supported scope do not create two logical orders.
 
-### 6.2. Một status đúng nhưng Location sai
+### 6.2. Right Status Yet Wrong Location
 
 ```http
 HTTP/1.1 201 Created
@@ -271,15 +271,15 @@ Content-Type: application/json
 {"id":9001,"productId":42,"quantity":2,"status":"CREATED"}
 ```
 
-Nếu `7007` không phải resource được tạo, contract **FAIL** dù status và schema JSON đều đúng. Test không nhất thiết hardcode `9001`; nó có thể trích `id` rồi đối chiếu location path/GET resource.
+If `7007` is not the created resource, the contract **FAILS** even though status and JSON schema are right. Tests need not hardcode `9001`; extract `id` and cross-check the location path / GET resource.
 
-### 6.3. POST có thể trả 200/204 không?
+### 6.3. Can POST Return 200 or 204?
 
-Có, tùy semantics và contract. Không phải mọi POST đều **tạo resource**: POST có thể xử lý một action và trả `200` hoặc `204` hợp lệ khi thiết kế thích hợp. Chỉ khi hợp đồng `POST /v1/orders` đã cam kết `201` cho create success thì đó là kỳ vọng cần enforce.
+Yes, depending on semantics and contract. Not every POST **creates a resource**: POST can execute an action and validly return `200` or `204` when designed appropriately. Only when the `POST /v1/orders` contract commits to `201` for creation success is that expectation enforced.
 
-## 7. `202 Accepted`: nhận xử lý, chưa có bảo đảm hoàn thành
+## 7. `202 Accepted`: Accepted for Processing, Completion Not Guaranteed
 
-Giả sử việc xuất báo cáo mất vài phút:
+Suppose exporting a report takes several minutes:
 
 ```http
 POST /v1/reports/exports HTTP/1.1
@@ -289,7 +289,7 @@ Content-Type: application/json
 {"range":"last_30_days"}
 ```
 
-Server trả:
+Server returns:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -300,26 +300,26 @@ Cache-Control: no-store
 {"jobId":"job-47","state":"PENDING"}
 ```
 
-**`202` không cam kết công việc đã thành công hoặc cuối cùng chắc chắn thành công.** Job có thể tiếp tục, thất bại hoặc bị hủy.
+**`202` does not promise the work succeeded or will eventually succeed.** The job may continue, fail, or be canceled.
 
-### 7.1. Hai tầng kết quả cần kiểm thử
+### 7.1. Two Result Layers to Test
 
-**Tầng HTTP submission:**
+**HTTP submission layer:**
 
-- `202` đúng theo contract.
-- Có tracking URI/ID nếu API cam kết.
-- Body/state hợp lệ, ví dụ `PENDING`/`QUEUED`.
-- Không ngụ ý report file đã tồn tại ngay.
+- `202` per contract.
+- Tracking URI/ID present if promised by the API.
+- Valid body/state, e.g. `PENDING`/`QUEUED`.
+- Does not imply the report file already exists.
 
-**Tầng operation lifecycle:**
+**Operation lifecycle layer:**
 
-- `GET /v1/jobs/job-47` trả state progression hợp lệ.
-- Khi `SUCCEEDED`, có result URI/metadata đúng.
-- Khi `FAILED`, có machine-readable failure code.
-- Không polling vô hạn; có timeout/backoff và auth/ownership.
-- Retry submission phải xem idempotency, không tạo nhiều export jobs ngoài ý muốn.
+- `GET /v1/jobs/job-47` returns valid state progression.
+- When `SUCCEEDED`, valid result URI/metadata exist.
+- When `FAILED`, machine-readable failure code exists.
+- No infinite polling; bounded timeouts/backoff and auth/ownership enforced.
+- Retrying submission checks idempotency without creating unintended extra export jobs.
 
-### 7.2. Mẫu polling response
+### 7.2. Sample Polling Responses
 
 ```http
 HTTP/1.1 200 OK
@@ -329,7 +329,7 @@ Cache-Control: no-store
 {"jobId":"job-47","state":"RUNNING","progress":55}
 ```
 
-và cuối cùng:
+and eventually:
 
 ```http
 HTTP/1.1 200 OK
@@ -339,27 +339,27 @@ Cache-Control: no-store
 {"jobId":"job-47","state":"SUCCEEDED","result":"/v1/reports/files/47"}
 ```
 
-`GET` trả `200` vì job status resource được đọc thành công; giá trị `state` mới biểu đạt tiến độ async operation. Đây là hợp đồng ứng dụng, không phải một HTTP `200` riêng cho “job đã hoàn thành”.
+`GET` returns `200` because the job status resource was read successfully; the `state` value expresses the async operation's progress. This is an application contract, not a special HTTP `200` meaning "job finished".
 
-## 8. `203 Non-Authoritative Information` và nguồn response
+## 8. `203 Non-Authoritative Information` and Response Provenance
 
-`203` cho biết successful response có thông tin đã được sửa đổi bởi transforming proxy so với origin response theo semantics liên quan. Nó **không đồng nghĩa** `200` bị lỗi hoặc origin đã gửi dữ liệu sai. Trong hệ thống qua CDN/reverse proxy:
+`203` indicates a successful response whose metadata/representation was modified by a transforming proxy compared to the origin response per relevant semantics. It **does not mean** `200` failed or the origin sent bad data. In systems behind CDNs/reverse proxies:
 
-- Cần biết proxy nào transform representation.
-- `Content-Type`/`Content-Encoding`/`Content-Length`/`ETag`/digest metadata phải phù hợp representation thực.
-- Cache/integrity rules vẫn áp dụng.
-- Không đặt test cứng rằng mọi proxy transformation đều bắt buộc `203`; behavior phụ thuộc protocol semantics, proxy và contract.
+- Know which proxy transforms representations.
+- `Content-Type`/`Content-Encoding`/`Content-Length`/`ETag`/digest metadata must match the actual representation.
+- Caching/integrity rules still apply.
+- Never hardcode tests insisting every proxy transformation must return `203`; behavior depends on protocol semantics, proxies, and contracts.
 
-Trọng tâm bài kiểm thử vẫn là **representation client nhận có đúng yêu cầu và status có đúng contract không**.
+The test focus remains **whether the representation the client receives meets requirements and whether status fits the contract**.
 
-## 9. `204 No Content`: thành công nhưng **không có response content**
+## 9. `204 No Content`: Success with **No Response Content**
 
-Ví dụ hủy order thành công:
+Example successful order cancellation:
 
 ```http
 DELETE /v1/orders/9001 HTTP/1.1
 Host: api.example.test
-Authorization: Bearer <token-mau>
+Authorization: Bearer <sample-token>
 
 ```
 
@@ -371,40 +371,40 @@ Cache-Control: no-store
 
 ```
 
-Điểm kiểm thử:
+Test checks:
 
 1. Status `204`.
-2. Không có response content; **không phải JSON `{}`, `null`, `"ok"` hoặc một byte newline ngoài body**.
-3. Có thể có response metadata phù hợp khi HTTP semantics/contract cho phép.
-4. Đơn hàng được hủy/xóa theo ý nghĩa nghiệp vụ.
-5. Retry `DELETE` đúng idempotent intended effect; lần gọi thứ hai có thể nhận `404` hay `204` tùy contract.
-6. Không mặc định `204` luôn buộc connection đóng; H1 persistence có thể tiếp tục nếu hợp lệ.
-7. Không đòi `Content-Length: 0`: với `204`, server **không được gửi Content-Length** theo HTTP semantics.
+2. No response content; **not JSON `{}`, `null`, `"ok"`, or an extra newline byte in a body**.
+3. Relevant response metadata may appear when allowed by HTTP semantics/contract.
+4. Order is canceled/deleted in business terms.
+5. Retrying `DELETE` preserves idempotent intended effect; the second call may receive `404` or `204` depending on contract.
+6. Do not assume `204` always forces connection closure; H1 persistence can continue if valid.
+7. Do not demand `Content-Length: 0`: for `204`, servers **must not send `Content-Length`** per HTTP semantics.
 
-### 9.1. Vì sao không trả `204` kèm JSON?
+### 9.1. Why Not Return `204` with JSON?
 
-`204` kết thúc ở cuối header section theo framing rules; thêm JSON body có thể làm client/proxy parse sai hoặc làm hỏng exchange kế tiếp ở H1. Nếu cần trả representation chứa result/error data, chọn status phù hợp và contract rõ, ví dụ `200` với body.
+`204` terminates at the end of the header section per framing rules; adding a JSON body can break client/proxy parsing or corrupt the next H1 exchange. If you need to return a representation containing result/error data, choose an appropriate status and clear contract, such as `200` with a body.
 
-### 9.2. Xác nhận side effect
+### 9.2. Verifying Side Effects
 
-Một server trả `204` nhưng order vẫn active nếu hợp đồng là xóa/hủy tức thời thì test phải **FAIL**. Có những DELETE APIs mang semantics async hoặc soft-delete; xác minh đúng invariant mà API đã công bố.
+If a server returns `204` while the order stays active when the contract specifies immediate cancellation/deletion, the test must **FAIL**. Some DELETE APIs have async or soft-delete semantics; verify the exact invariant published by the API.
 
-## 10. `205 Reset Content`: không có content, yêu cầu reset view
+## 10. `205 Reset Content`: No Content, Requesting View Reset
 
-`205` mô tả server đã đáp ứng request và muốn user agent reset document view (theo semantics). Giống `204` về khía cạnh **không tạo response content**, nhưng ý định dành cho user agent khác.
+`205` indicates the server fulfilled the request and wants the user agent to reset the document view (per semantics). It resembles `204` in **producing no response content**, yet its intent for user agents differs.
 
-Một test đúng cần:
+A proper test checks:
 
-- Status `205` ở scenario mà UI interaction contract có lý do sử dụng.
-- Không có response content; framing phải thể hiện zero-length theo cách được chuẩn cho phép.
-- Không đòi payload JSON chứa chỉ thị reset.
-- Không nhầm `205` với “xóa dữ liệu” hoặc “server restarted”.
+- Status `205` in scenarios where the UI interaction contract calls for it.
+- No response content; framing indicates zero length in standard-permitted ways.
+- Do not demand a JSON payload containing reset instructions.
+- Do not confuse `205` with "data deleted" or "server restarted".
 
-**`205` hiếm gặp trong JSON service APIs**; không nên gán cho mọi POST thành công khi chưa có yêu cầu tương ứng.
+**`205` is rare in JSON service APIs**; do not assign it to every successful POST without a corresponding requirement.
 
-## 11. `206 Partial Content`: trả đúng một phần của representation
+## 11. `206 Partial Content`: Returning Exactly a Slice of a Representation
 
-Client muốn tải một phần file:
+Client wants to download part of a file:
 
 ```http
 GET /v1/files/report.bin HTTP/1.1
@@ -414,7 +414,7 @@ Accept: application/octet-stream
 
 ```
 
-Server **có hỗ trợ byte ranges** có thể trả:
+A server **supporting byte ranges** may return:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -425,25 +425,25 @@ Content-Length: 5
 hello
 ```
 
-Giả định toàn bộ representation dài 12 octets và 5 bytes đầu là ASCII `hello`.
+Assuming the full representation is 12 octets long and the first 5 bytes are ASCII `hello`.
 
-### 11.1. Assertions của 206
+### 11.1. Assertions for 206
 
-- Request thực sự có `Range` hợp lệ trên `GET`.
-- Status `206`, không nhầm `200` full content.
-- `Content-Range` biểu thị start/end/complete length đúng.
-- Response content bytes thực có length 5 và bằng đoạn tương ứng.
-- `Content-Length` nếu có nhất quán với content bytes được truyền.
-- Content coding, validator, `If-Range` và file version được xử lý phù hợp.
-- Nếu range request không được đáp ứng, server **có thể bỏ qua Range và trả `200` toàn representation** theo HTTP rules; test phải theo hợp đồng hỗ trợ range cụ thể, không khẳng định mọi `Range` luôn được `206`.
+- The request actually carried a valid `Range` on `GET`.
+- Status `206`, not mistaken for full `200` content.
+- `Content-Range` states accurate start/end/complete length.
+- Actual response content bytes have length 5 and match the corresponding slice.
+- `Content-Length`, if present, agrees with the transmitted content bytes.
+- Content coding, validators, `If-Range`, and file versions are handled appropriately.
+- If a range request cannot be satisfied or is ignored, the server **may ignore Range and return `200` with the full representation** per HTTP rules; tests must follow the specific range-support contract rather than asserting every `Range` always returns `206`.
 
-### 11.2. Multiple ranges
+### 11.2. Multiple Ranges
 
-Nếu client yêu cầu nhiều byte ranges, provider có thể trả `multipart/byteranges` theo rules, mỗi part có Content-Range riêng. Test phải parse multipart boundary, kiểm từng range/bytes. Không giả định mọi `206` đều có **một** `Content-Range` ở response top-level.
+If a client requests multiple byte ranges, a provider may return `multipart/byteranges` per rules, each part having its own `Content-Range`. Tests must parse multipart boundaries and check each range/bytes. Do not assume every `206` has a **single** top-level `Content-Range`.
 
 ### 11.3. `416 Range Not Satisfiable`
 
-Khi range không thể đáp ứng với representation hiện tại:
+When a range cannot be satisfied against the current representation:
 
 ```http
 GET /v1/files/report.bin HTTP/1.1
@@ -452,7 +452,7 @@ Range: bytes=999-1000
 
 ```
 
-Có thể nhận:
+May receive:
 
 ```http
 HTTP/1.1 416 Range Not Satisfiable
@@ -460,72 +460,72 @@ Content-Range: bytes */12
 
 ```
 
-Kiểm status `416` và `Content-Range` trong trường hợp phản hồi dạng byte-range hỗ trợ thông báo complete length; đừng chờ 2 bytes dữ liệu. Với invalid range syntax và các điều kiện khác, phản ứng có thể khác theo quy tắc/hợp đồng.
+Verify status `416` and `Content-Range` when responding to supported byte-range semantics reporting complete length; do not expect 2 bytes of data. For invalid range syntax or other conditions, responses may vary per rules/contract.
 
-## 12. `207 Multi-Status`: thành công HTTP chưa nói từng phần thành công
+## 12. `207 Multi-Status`: HTTP Success Does Not Mean Every Item Succeeded
 
-`207` chủ yếu được định nghĩa bởi **WebDAV** cho kết quả nhiều resources/operations. Một response status `207` có thể bao gồm **nhiều trạng thái bên trong representation**, không thể coi “mọi item đều OK” chỉ vì nó thuộc 2xx.
+`207` is primarily defined by **WebDAV** for results across multiple resources/operations. A `207` response may contain **multiple statuses inside its representation**; you cannot assume "every item is OK" simply because it is 2xx.
 
 ```text
-Mẫu giải thích ý tưởng (không phải format WebDAV chuẩn):
+Conceptual illustration (not standard WebDAV format):
   overall HTTP status: 207
   results:
     /files/a → 200
     /files/b → 404
 ```
 
-Một WebDAV contract test cần parse **format theo WebDAV specification**, không suy `207` là JSON list chuẩn. Trong API batch tự thiết kế, nếu dùng một status tương tự, phải công bố rõ body schema, per-item result và phần nào đã commit.
+A WebDAV contract test must parse **the format defined by the WebDAV specification**, rather than assuming `207` is a standard JSON list. In custom batch APIs, if using a similar status, explicitly publish body schemas, per-item results, and what committed.
 
-### 12.1. Batch success không đồng nghĩa atomicity
+### 12.1. Batch Success Does Not Imply Atomicity
 
-`200`/`207`/`202` ở batch endpoint **không tự bảo đảm** tất cả item thành công hoặc transaction atomic. Contract phải nói rõ failure model, partial success, rollback và response codes.
+`200`/`207`/`202` on a batch endpoint **does not guarantee** all items succeeded or transactional atomicity. The contract must state the failure model, partial success, rollback, and response codes clearly.
 
-## 13. Những response **không có content** và HEAD
+## 13. Responses **Without Content** and HEAD
 
-Một test thường sai là “mọi status 2xx phải có JSON body”. Bảng sau hữu ích hơn:
+A common buggy test rule is "every 2xx status must have a JSON body". The table below is more accurate:
 
-| Trường hợp | Response content? | Ghi chú |
+| Case | Response content? | Notes |
 | --- | --- | --- |
-| `100 Continue`, `103 Early Hints` | **Không** | Informational, không phải final result |
-| `101 Switching Protocols` | Không theo normal HTTP response content | Protocol switch semantics |
-| `204 No Content` | **Không** | Không gửi body; không Content-Length |
-| `205 Reset Content` | **Không** | Framing zero-length theo rules |
-| `304 Not Modified` | **Không** | Validator/cache metadata có thể có |
-| Response cho `HEAD` | **Không** | Status/headers có thể mô tả GET representation |
-| `200` cho GET | Có thể có content theo operation | Không bắt buộc luôn JSON |
-| `201` cho POST | Có thể có content | API mẫu yêu cầu JSON |
-| `202` cho POST | Có thể có content | Trạng thái async, không cam kết hoàn tất |
-| `206` | Có partial content | Phụ thuộc Range/multipart |
+| `100 Continue`, `103 Early Hints` | **No** | Informational, not final result |
+| `101 Switching Protocols` | Not normal HTTP response content | Protocol switch semantics |
+| `204 No Content` | **No** | No body sent; no Content-Length |
+| `205 Reset Content` | **No** | Zero-length framing per rules |
+| `304 Not Modified` | **No** | Validator/cache metadata may be present |
+| Response to `HEAD` | **No** | Status/headers may describe GET representation |
+| `200` for GET | May have content per operation | Not required to always be JSON |
+| `201` for POST | May have content | Sample API requires JSON |
+| `202` for POST | May have content | Async status, does not promise completion |
+| `206` | Has partial content | Depends on Range/multipart |
 
-### 13.1. `Content-Length` không đồng nghĩa luôn có body
+### 13.1. `Content-Length` Does Not Always Imply a Body
 
-- Một response cho `HEAD` **có thể** có `Content-Length` mô tả độ dài content nếu GET tương ứng được trả (theo rules), nhưng **không truyền body**.
-- `304` có thể có `Content-Length` trong điều kiện cụ thể, nếu bằng length của `200` response tương ứng; `304` **vẫn không có content**.
-- `204` **không được** có `Content-Length`.
-- `1xx` thông thường không có content; rules cho Content-Length riêng.
-- Đừng hardcode assertion `Content-Length == 0` cho mọi no-content response.
+- A response to `HEAD` **may** carry `Content-Length` describing the content length a corresponding GET would return (per rules), yet **transmits no body**.
+- `304` may carry `Content-Length` under specific conditions if equal to the length of the corresponding `200` response; `304` **still has no content**.
+- `204` **must not** carry `Content-Length`.
+- `1xx` normally has no content; separate `Content-Length` rules apply.
+- Do not hardcode assertions demanding `Content-Length == 0` for every no-content response.
 
-### 13.2. BodyHandlers.ofString và empty content
+### 13.2. BodyHandlers.ofString and Empty Content
 
-`HttpResponse<String>.body()` có thể là chuỗi rỗng cho no-content response, tùy body handler; nhưng với stream-based handlers API hành vi khác. Test tốt kiểm **HTTP semantics** và cách library expose content, không giả định mọi runtime trả JSON `null` cho `204`.
+`HttpResponse<String>.body()` may return an empty string for no-content responses depending on the body handler; stream-based handlers behave differently. Good tests verify **HTTP semantics** and how the library exposes content, without assuming every runtime returns JSON `null` for `204`.
 
-## 14. `3xx`: redirect hay cache validation?
+## 14. `3xx`: Redirect or Cache Validation?
 
-`3xx` có nhiều semantics. Trong HTTP giao tiếp thường gặp:
+`3xx` covers multiple semantics. Common ones in HTTP communication:
 
-| Status | Ý nghĩa chủ đạo | Response fields/body cần xét |
+| Status | Primary meaning | Response fields/body to inspect |
 | --- | --- | --- |
-| `300 Multiple Choices` | Có nhiều representation choices | Cơ chế selection theo server/agent, không mặc định Location |
-| `301 Moved Permanently` | Redirect lâu dài | `Location` khi có; historical POST→GET behavior cần lưu ý |
-| `302 Found` | Redirect tạm | `Location` khi có; historical POST→GET |
-| `303 See Other` | Chỉ tới resource khác, thường follow GET | `Location` khi có; phù hợp POST-redirect-GET |
-| `304 Not Modified` | Conditional GET/HEAD cache revalidation | **Không content; không phải Location redirect** |
-| `307 Temporary Redirect` | Redirect tạm **không đổi method/body** khi follow | `Location`, request body replayability |
-| `308 Permanent Redirect` | Redirect lâu dài **không đổi method/body** khi follow | `Location`, auth/scope |
+| `300 Multiple Choices` | Multiple representation choices exist | Server/agent selection mechanism, do not assume Location |
+| `301 Moved Permanently` | Permanent redirect | `Location` if present; note historical POST→GET behavior |
+| `302 Found` | Temporary redirect | `Location` if present; historical POST→GET |
+| `303 See Other` | Points to another resource, typically follow with GET | `Location` if present; fits POST-redirect-GET |
+| `304 Not Modified` | Conditional GET/HEAD cache revalidation | **No content; not a Location redirect** |
+| `307 Temporary Redirect` | Temporary redirect **preserving method/body** when followed | `Location`, request body replayability |
+| `308 Permanent Redirect` | Permanent redirect **preserving method/body** when followed | `Location`, auth/scope |
 
-**Không viết một test “mọi `3xx` là redirect với JSON body”**.
+**Never write a test claiming "every `3xx` is a redirect with a JSON body"**.
 
-### 14.1. Redirect 303 sau POST
+### 14.1. 303 Redirect After POST
 
 ```mermaid
 sequenceDiagram
@@ -538,19 +538,19 @@ sequenceDiagram
     S-->>C: 200 OK + order representation
 ```
 
-Test nên tách **response của POST** với **response GET sau redirect**; nếu client auto-follow, final `200` có thể che `303` ban đầu. Có thể dùng cấu hình không tự follow để assert từng hop.
+Tests should separate **the POST response** from **the post-redirect GET response**; if the client auto-follows, the final `200` can hide the initial `303`. Disable auto-follow to assert each hop individually.
 
-### 14.2. Redirect 307/308 giữ method
+### 14.2. 307/308 Redirects Preserve Method
 
-Nếu `POST` nhận `307` hoặc `308` và client follow, nó **không được âm thầm đổi thành GET**. Tuy nhiên việc replay streaming request body có thể không khả thi hoặc không an toàn; client cần policy rõ cho redirects, trust boundary và credentials.
+If `POST` receives `307` or `308` and the client follows, it **must not silently switch to GET**. However, replaying streaming request bodies may be infeasible or unsafe; clients need clear policies for redirects, trust boundaries, and credentials.
 
-### 14.3. Location đổi origin
+### 14.3. Location Changing Origin
 
-Một `Location: https://files.example.test/...` có thể tạo request mới với DNS/TLS/connection và cookie/auth scope khác. Test phải kiểm redirect không làm lộ `Authorization` hoặc cookies trái policy. `Location` có thể là relative URI-reference, không phải luôn absolute URL.
+A `Location: https://files.example.test/...` can trigger a new request with different DNS/TLS/connections and cookie/auth scopes. Tests must verify redirects do not leak `Authorization` or cookies outside policy. `Location` can be a relative URI-reference, not always an absolute URL.
 
-## 15. `304 Not Modified`: body không có, cache mới kết hợp thành representation
+## 15. `304 Not Modified`: No Body, Cache Combines Stored Representation
 
-Client/cache từng lưu:
+Client/cache previously stored:
 
 ```http
 HTTP/1.1 200 OK
@@ -562,7 +562,7 @@ Vary: Accept-Language
 {"id":42,"name":"Bút bi"}
 ```
 
-Sau khi stale, client/cache revalidate:
+When stale, client/cache revalidates:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -572,7 +572,7 @@ Accept-Language: vi
 
 ```
 
-Nếu representation thích hợp chưa đổi:
+If the matching representation has not changed:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -582,28 +582,27 @@ Vary: Accept-Language
 
 ```
 
-### 15.1. Điều nào cần assert?
+### 15.1. What Needs Asserting?
 
-1. Conditional GET/HEAD có precondition phù hợp.
-2. Status `304` chỉ khi representation không sửa đổi theo conditions.
-3. Không có response content.
-4. `ETag`/`Vary`/cache metadata nhất quán.
-5. Cache/client có thể **kết hợp** representation đã lưu theo quy tắc; `304` tự nó **không phải full JSON product response**.
-6. Khi resource đổi, validator cũ không còn match, server phải đáp ứng theo semantics (thường `200` representation mới).
-7. Nếu response thay đổi theo language/coding, `Vary` và cache key ngăn dùng nhầm variants.
+1. Conditional GET/HEAD carries an appropriate precondition.
+2. Status `304` only when the representation is unmodified per conditions.
+3. No response content.
+4. `ETag`/`Vary`/cache metadata are consistent.
+5. Cache/client can **combine** the stored representation per rules; `304` itself **is not a full JSON product response**.
+6. When the resource changes, the old validator no longer matches and the server must respond per semantics (typically `200` with the new representation).
+7. If responses vary by language/coding, `Vary` and cache keys prevent serving mismatched variants.
 
-### 15.2. `304` không tương đương `204`
+### 15.2. `304` Is Not Equivalent to `204`
 
-`204` là success no-content theo operation. `304` là một **cache validation outcome**, có liên kết với previously stored representation. Client không nên coi `304` là “resource không tồn tại” hoặc “JSON body rỗng thành công”.
+`204` is an operation success with no content. `304` is a **cache validation outcome** tied to a previously stored representation. Clients must not treat `304` as "resource does not exist" or "successful empty JSON body".
 
-### 15.3. Conditional request không đúng thứ tự dễ tạo test giả
+### 15.3. Out-of-Order Conditional Requests Easily Produce False Tests
 
-Nếu fixture cập nhật resource giữa lần GET đầu và lần revalidation, `ETag` có thể đổi và `304` không còn đúng. Hãy khóa/seed state test hoặc dùng deterministic version; không assert 304 trong môi trường production có concurrent writes không kiểm soát.
+If a fixture updates the resource between the initial GET and revalidation, `ETag` may change and `304` will no longer apply. Pin/seed test state or use deterministic versions; do not assert 304 in production environments with uncontrolled concurrent writes.
 
+## 16. `400 Bad Request` and `422 Unprocessable Content`: Syntax vs Semantics
 
-## 16. `400 Bad Request` và `422 Unprocessable Content`: cú pháp với ngữ nghĩa
-
-Một API nhận JSON có thể phân biệt:
+An API accepting JSON may distinguish:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -613,7 +612,7 @@ Content-Type: application/json
 {"productId":42,"quantity":
 ```
 
-Body này là JSON không hoàn chỉnh. Provider có thể trả:
+This body is incomplete JSON. The provider may return:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -622,7 +621,7 @@ Content-Type: application/problem+json
 {"type":"https://api.example.test/problems/invalid-json","title":"Invalid JSON","status":400}
 ```
 
-Còn request có JSON parse được nhưng giá trị không hợp lệ:
+Whereas a request whose JSON parses cleanly yet has an invalid value:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -632,7 +631,7 @@ Content-Type: application/json
 {"productId":42,"quantity":0}
 ```
 
-API mẫu chọn:
+Our sample API chooses:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -641,25 +640,25 @@ Content-Type: application/problem+json
 {"type":"https://api.example.test/problems/validation","title":"Invalid order","status":422,"errors":[{"field":"quantity","code":"OUT_OF_RANGE"}]}
 ```
 
-### 16.1. Có bắt buộc validation phải là 422?
+### 16.1. Is 422 Mandatory for Validation?
 
-**Không.** HTTP cho phép nhiều cách lựa chọn error status tùy điều kiện; một API có thể công bố `400` cho cả JSON syntax và schema validation. Test phải theo **hợp đồng đã công bố**, không mặc định một framework cụ thể.
+**No.** HTTP allows multiple choices of error status depending on conditions; an API can publish `400` for both JSON syntax and schema validation. Tests must follow the **published contract**, not assume a single framework's conventions.
 
-Điều quan trọng là:
+What matters is:
 
-- Bad input không gây `500` do exception không được xử lý.
-- Error status đúng với **loại lỗi** mà API đã định nghĩa.
-- Error body có machine-readable type/code và field path khi contract yêu cầu.
-- **Không có side effect không mong muốn**: order không được commit sau validation fail.
-- Không rò stack trace, tên bảng DB, credential hoặc PII.
+- Bad input never triggers `500` from an unhandled exception.
+- Error status matches the **error category** defined by the API.
+- Error body carries machine-readable type/code and field paths when required by contract.
+- **No unintended side effects**: the order must not commit after validation fails.
+- Never leak stack traces, DB table names, credentials, or PII.
 
-### 16.2. `400` không phải tên chung của mọi request fail
+### 16.2. `400` Is Not a Catch-All Name for Every Failed Request
 
-`401`, `403`, `404`, `405`, `406`, `409`, `412`, `415`, `422` đều có semantics riêng. Nếu mapping tất cả thành `400`, consumer không phân biệt auth cần làm mới, resource không tồn tại, conflict cần sửa state hay content type cần đổi.
+`401`, `403`, `404`, `405`, `406`, `409`, `412`, `415`, and `422` each carry distinct semantics. Mapping everything to `400` prevents consumers from telling whether auth needs refreshing, a resource is absent, a conflict needs state resolution, or the content type must change.
 
-## 17. `401 Unauthorized`, `403 Forbidden` và `404 Not Found`
+## 17. `401 Unauthorized`, `403 Forbidden`, and `404 Not Found`
 
-### 17.1. Chưa có authentication hợp lệ: 401
+### 17.1. Missing Valid Authentication: 401
 
 ```http
 GET /v1/orders/9001 HTTP/1.1
@@ -668,7 +667,7 @@ Accept: application/json
 
 ```
 
-Nếu API bảo vệ route và thiếu credential:
+If the API protects the route and credentials are missing:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -679,13 +678,13 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Unauthorized","status":401}
 ```
 
-**Khi server tạo `401`, HTTP semantics yêu cầu `WWW-Authenticate` chứa ít nhất một challenge phù hợp.** Test không chỉ assert status, mà còn đọc authentication challenge đúng scheme, và không lộ token trong error details.
+**When a server emits `401`, HTTP semantics require `WWW-Authenticate` containing at least one applicable challenge.** Tests should not only assert status, but also verify the right authentication challenge scheme and confirm tokens are never leaked in error details.
 
-Tên `Unauthorized` dễ gây nhầm: `401` chủ yếu liên quan **authentication credentials chưa đủ/hợp lệ**, không đồng nghĩa người dùng đã xác thực nhưng bị cấm.
+The name `Unauthorized` can mislead: `401` primarily concerns **missing/invalid authentication credentials**, not an authenticated user who is forbidden.
 
-### 17.2. Có authentication nhưng không đủ quyền: 403
+### 17.2. Authenticated Yet Insufficient Permissions: 403
 
-User B có token hợp lệ nhưng không được xem order của user A:
+User B has a valid token yet is not allowed to view user A's order:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -695,9 +694,9 @@ Cache-Control: no-store
 {"type":"https://api.example.test/problems/access-denied","title":"Forbidden","status":403}
 ```
 
-**`403`** biểu diễn server hiểu request nhưng từ chối đáp ứng. Cần kiểm **không trả order data**, dù status `403` đã đúng. API có thể dùng **`404` để không tiết lộ sự tồn tại của một tài nguyên bị cấm truy cập** theo security policy.
+**`403`** indicates the server understood the request yet refuses to authorize it. Verify **no order data is returned**, even when status `403` is right. An API may also use **`404` to avoid disclosing the existence of a forbidden resource** per security policy.
 
-### 17.3. Resource không tồn tại hoặc không được tiết lộ: 404
+### 17.3. Resource Absent or Concealed: 404
 
 ```http
 HTTP/1.1 404 Not Found
@@ -706,22 +705,22 @@ Content-Type: application/problem+json
 {"type":"https://api.example.test/problems/not-found","title":"Not Found","status":404}
 ```
 
-`404` không chứng minh một product **vĩnh viễn không tồn tại**. Nó cho biết server không tìm thấy hoặc không muốn tiết lộ target resource ở thời điểm request theo semantics.
+`404` does not prove a product **permanently never exists**. It indicates the server could not find or does not wish to disclose the target resource at the time of the request per semantics.
 
-Test nên phân biệt fixture:
+Tests should separate fixtures:
 
-- ID chưa được tạo → `404` theo contract.
-- ID tồn tại nhưng user không được quyền xem → `403` hoặc concealment `404` theo policy.
-- ID sai cú pháp → có thể `400` hay `404` tùy route contract.
-- Resource từng tồn tại nhưng đã bị xóa vĩnh viễn → có thể `410 Gone` nếu server biết và muốn biểu đạt tính lâu dài.
+- Uncreated ID → `404` per contract.
+- Existing ID yet user lacks read permission → `403` or concealment `404` per policy.
+- Syntactically invalid ID → may be `400` or `404` depending on route contract.
+- Resource previously existed and was permanently deleted → may be `410 Gone` if the server knows and wishes to express permanence.
 
-### 17.4. Bảo mật phải được kiểm cùng body
+### 17.4. Security Must Be Verified Alongside the Body
 
-Một `404` nhưng JSON chứa `"ownerEmail":"a@example.test"` là **rò dữ liệu**. Một `403` với stack trace/SQL query cũng có thể lỗi. Status đúng không thay privacy/security invariants.
+A `404` whose JSON contains `"ownerEmail":"a@example.test"` is a **data leak**. A `403` with a stack trace or SQL query is also broken. The right status does not replace privacy/security invariants.
 
-## 18. `405 Method Not Allowed` và `Allow`
+## 18. `405 Method Not Allowed` and `Allow`
 
-Một endpoint chấp nhận `GET` và `HEAD` nhưng không cho `DELETE`:
+An endpoint accepts `GET` and `HEAD` yet disallows `DELETE`:
 
 ```http
 DELETE /v1/products/42 HTTP/1.1
@@ -729,7 +728,7 @@ Host: api.example.test
 
 ```
 
-Có thể trả:
+May return:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -739,24 +738,24 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Method Not Allowed","status":405}
 ```
 
-**`405` yêu cầu `Allow` field** liệt kê các methods hiện được hỗ trợ đối với target resource theo HTTP semantics. Test phải xác minh giá trị phù hợp API thay vì chỉ “Allow tồn tại nhưng rỗng/sai”.
+**`405` requires an `Allow` field** listing methods currently supported by the target resource per HTTP semantics. Tests must verify the value matches the API rather than merely checking "Allow exists even if empty/wrong".
 
-So sánh:
+Comparison:
 
-| Status | Điều kiện chính |
+| Status | Primary condition |
 | --- | --- |
-| `405` | Method được server hiểu nhưng **không được phép** trên target resource |
-| `501 Not Implemented` | Server không có chức năng hỗ trợ method ấy theo semantics |
-| `403` | Server từ chối yêu cầu vì chính sách/quyền, không thuần method mapping |
-| `404` | Target resource không có hoặc không được tiết lộ |
+| `405` | Method is understood by the server yet **not allowed** on the target resource |
+| `501 Not Implemented` | Server lacks the functionality to support that method per semantics |
+| `403` | Server refuses request due to policy/permissions, not pure method mapping |
+| `404` | Target resource is absent or concealed |
 
-Một reverse proxy/security filter có thể chặn request trước controller; test muốn kiểm method mapping phải setup auth và test tier đúng.
+A reverse proxy/security filter may intercept requests before the controller; tests verifying method mapping need appropriate auth and test tier setup.
 
-## 19. `406 Not Acceptable` và `415 Unsupported Media Type`
+## 19. `406 Not Acceptable` and `415 Unsupported Media Type`
 
-Hai status hay bị đảo ngược vì đều liên quan content type.
+These two statuses are often swapped because both involve content types.
 
-### 19.1. `406`: consumer yêu cầu representation không đáp ứng được
+### 19.1. `406`: Consumer Requests an Unsatisfiable Representation
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -765,7 +764,7 @@ Accept: application/xml
 
 ```
 
-API chỉ có JSON và **hợp đồng chọn từ chối**:
+API has only JSON and **contract chooses rejection**:
 
 ```http
 HTTP/1.1 406 Not Acceptable
@@ -774,9 +773,9 @@ Content-Type: application/problem+json
 {"type":"https://api.example.test/problems/not-acceptable","title":"Not Acceptable","status":406}
 ```
 
-Không phải mọi server bắt buộc trả `406` khi không có representation khớp; HTTP cho phép những cách phản ứng khác tùy negotiation. Trong contract mẫu, behavior đã được công bố nên test phải giữ.
+Not every server is required to return `406` when no representation matches; HTTP permits other responses depending on negotiation. In our sample contract, the behavior is published so tests enforce it.
 
-### 19.2. `415`: consumer gửi request content format không hỗ trợ
+### 19.2. `415`: Consumer Sends an Unsupported Request Content Format
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -786,25 +785,25 @@ Content-Type: text/plain
 productId=42,quantity=2
 ```
 
-Provider chỉ chấp nhận JSON → `415 Unsupported Media Type` theo contract.
+Provider accepts only JSON → `415 Unsupported Media Type` per contract.
 
-### 19.3. Kiểm đủ request và response fields
+### 19.3. Check Both Request and Response Fields
 
-- `Content-Type` mô tả **request/response content hiện có**.
-- `Accept` nói consumer muốn nhận **response representation** nào.
-- `Content-Encoding` mô tả representation coding, có thể gây `415` nếu request content coding không hỗ trợ.
-- `Accept-Encoding` nêu coding consumer chấp nhận; nó **không bắt server phải nén**.
-- `Vary: Accept`/`Vary: Accept-Encoding` có vai trò khi cache lưu variants được chọn theo các field đó.
+- `Content-Type` describes the **present request/response content**.
+- `Accept` states which **response representation** the consumer wants.
+- `Content-Encoding` describes representation coding, which can cause `415` if request content coding is unsupported.
+- `Accept-Encoding` lists codings the consumer accepts; it **does not force the server to compress**.
+- `Vary: Accept`/`Vary: Accept-Encoding` matter when caches store variants chosen from those fields.
 
-**Không kết luận `406`/`415` chỉ từ một field** nếu auth/routing layer đã tạo response khác trước.
+**Never conclude `406`/`415` from a single field alone** if an auth/routing layer generated a different response earlier.
 
-## 20. `409 Conflict`, `412 Precondition Failed` và `428 Precondition Required`
+## 20. `409 Conflict`, `412 Precondition Failed`, and `428 Precondition Required`
 
-Các status này thường gặp trong cập nhật tài nguyên có state hoặc optimistic concurrency.
+These statuses arise frequently in stateful resource updates or optimistic concurrency.
 
-### 20.1. `409`: business/resource state xung đột
+### 20.1. `409`: Business/Resource State Conflict
 
-Giả sử user tạo order `quantity=20` trong khi stock=10:
+Suppose a user creates an order with `quantity=20` when stock=10:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -813,11 +812,11 @@ Content-Type: application/problem+json
 {"type":"https://api.example.test/problems/stock-conflict","title":"Insufficient stock","status":409,"available":10}
 ```
 
-Đây là **contract của API mẫu**, không phải mọi hệ thống hết hàng đều bắt buộc trả `409`. Test cần kiểm stock vẫn nhất quán, không tạo order thành công nếu business policy nói reject.
+This is the **sample API's contract**, not a mandate that every out-of-stock system must return `409`. Tests must verify stock remains consistent and no order is created when business policy dictates rejection.
 
-### 20.2. `412`: HTTP precondition đánh giá false
+### 20.2. `412`: HTTP Precondition Evaluates to False
 
-Hai clients cùng đọc `ETag: "p42-v3"`. Client A update và ETag đổi; client B gửi:
+Two clients both read `ETag: "p42-v3"`. Client A updates and ETag changes; client B sends:
 
 ```http
 PUT /v1/products/42 HTTP/1.1
@@ -828,7 +827,7 @@ Content-Type: application/json
 {"name":"Bút bi xanh","priceMinor":15000}
 ```
 
-Server đánh giá `If-Match` với resource state mới, precondition false:
+The server evaluates `If-Match` against the new resource state and the precondition is false:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -839,14 +838,14 @@ Content-Type: application/problem+json
 
 Assertions:
 
-- Status `412`, không update tài nguyên bằng stale ETag.
-- Không đòi exact ETag string theo công thức; ETag là **opaque validator**.
-- `If-Match` dùng **strong comparison** theo HTTP semantics.
-- Nếu current ETag match, request có thể tiếp tục đến business validation và trả status khác.
+- Status `412`, resource not updated using the stale ETag.
+- Do not demand an exact ETag string formula; ETag is an **opaque validator**.
+- `If-Match` uses **strong comparison** per HTTP semantics.
+- If the current ETag matches, the request may proceed to business validation and return another status.
 
-### 20.3. `428`: provider yêu cầu conditional request
+### 20.3. `428`: Provider Requires Conditional Requests
 
-Một API có thể quy định updates **phải** mang `If-Match` để tránh lost update. Nếu thiếu:
+An API may stipulate that updates **must** carry `If-Match` to prevent lost updates. If omitted:
 
 ```http
 HTTP/1.1 428 Precondition Required
@@ -855,34 +854,34 @@ Content-Type: application/problem+json
 {"type":"https://api.example.test/problems/precondition-required","title":"Precondition Required","status":428}
 ```
 
-`428` là một lựa chọn policy phù hợp trong trường hợp server yêu cầu precondition, không phải status bắt buộc của mọi PUT. Test cần phân biệt **thiếu precondition** (`428` theo hợp đồng) với **precondition có nhưng false** (`412`).
+`428` is an appropriate policy choice when the server requires a precondition, not a mandatory status on every PUT. Tests must distinguish **missing precondition** (`428` per contract) from **present precondition evaluating false** (`412`).
 
 ## 21. `408 Request Timeout`, `413 Content Too Large`, `431 Request Header Fields Too Large`
 
-### 21.1. `408` phải thực sự là HTTP response
+### 21.1. `408` Must Be a Real HTTP Response
 
-`408 Request Timeout` biểu đạt server không nhận được complete request đúng thời gian mà nó sẵn sàng chờ. Nhưng **server đóng TCP idle connection không bắt buộc gửi `408`**. Nếu client nhận socket reset/timeout mà không có HTTP response, không được log “HTTP 408” tự suy.
+`408 Request Timeout` indicates the server did not receive a complete request within the time it was prepared to wait. However, **a server closing an idle TCP connection is not required to send `408`**. If a client gets a socket reset/timeout without an HTTP response, never fabricate a log entry saying "HTTP 408".
 
-### 21.2. `413` là giới hạn request content
+### 21.2. `413` Concerns Request Content Limits
 
-Khi request content vượt giới hạn server/proxy chấp nhận, provider có thể trả `413 Content Too Large`. Kiểm:
+When request content exceeds the server/proxy limit, the provider may return `413 Content Too Large`. Verify:
 
-- Status đúng khi kích thước vượt policy.
-- Request không được commit ngoài dự kiến.
-- Không dùng body error response quá lớn hoặc leak server internals.
-- `Retry-After` có thể xuất hiện khi giới hạn là tạm thời theo semantics.
+- Right status when size exceeds policy.
+- Request is not committed unexpectedly.
+- Error response body is not oversized and leaks no server internals.
+- `Retry-After` may appear when the limit is temporary per semantics.
 
-### 21.3. `431` liên quan request field section
+### 21.3. `431` Concerns the Request Field Section
 
-`431 Request Header Fields Too Large` khác `413`: nguyên nhân nằm ở **request headers/fields** quá lớn. Test robustess trong lab có quyền có thể thử oversize headers, nhưng gateway có thể reject trước origin controller hoặc đóng connection trước khi có status. Không mặc định mọi header-too-large đều chắc chắn tạo `431` cho client.
+`431 Request Header Fields Too Large` differs from `413`: the cause lies in oversized **request headers/fields**. Robustness tests in authorized labs can test oversized headers, though gateways may reject before the origin controller or close connections before emitting a status. Do not assume every header-too-large event guarantees `431` reaches the client.
 
-### 21.4. Status ở proxy có thể khác status ở origin
+### 21.4. Proxy Statuses May Differ from Origin Statuses
 
-Nếu ingress giới hạn body=1 MiB còn origin cho 10 MiB, request 2 MiB có thể bị ingress trả `413` mà origin **không nhìn thấy**. Bài test phải ghi nó đang xác minh **gateway contract** hay **origin contract**.
+If ingress caps body at 1 MiB while origin allows 10 MiB, a 2 MiB request may receive `413` from ingress without the origin **ever seeing it**. Tests must state whether they are verifying the **gateway contract** or the **origin contract**.
 
-## 22. `429 Too Many Requests` và phản hồi rate limit
+## 22. `429 Too Many Requests` and Rate-Limit Responses
 
-`429` cho biết client gửi quá nhiều requests trong một khoảng/quota context theo policy.
+`429` indicates the client sent too many requests within a window/quota context per policy.
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -893,38 +892,38 @@ Cache-Control: no-store
 {"type":"https://api.example.test/problems/rate-limit","title":"Too Many Requests","status":429}
 ```
 
-### 22.1. Kiểm gì ngoài 429?
+### 22.1. What to Check Besides 429?
 
-- Limiter có thực sự kích hoạt đúng quota/scope (user, token, IP, route...)?
-- Không leak rate-limit state của người khác.
-- `Retry-After` nếu được công bố có cú pháp hợp lệ (delay-seconds hoặc HTTP-date), không chỉ giả định integer.
-- Business operation có bị commit khi provider công bố reject vì rate-limit không?
-- Client có backoff/upper bound/retry budget hay spam ngay lập tức?
-- Khi quota reset, request hợp lệ được phục vụ lại.
-- Nếu gateway tạo `429`, origin có thể không nhận request.
+- Does the limiter actually trigger at the right quota/scope (user, token, IP, route...)?
+- Does it avoid leaking another user's rate-limit state?
+- Does `Retry-After`, if published, have valid syntax (delay-seconds or HTTP-date), not assuming integers only?
+- Was the business operation prevented from committing when rate-limited?
+- Does the client apply backoff/upper bounds/retry budgets instead of hammering immediately?
+- When the quota resets, are valid requests served again?
+- If the gateway generates `429`, the origin may never receive the request.
 
-`Retry-After` là hướng dẫn; consumer cần áp dụng chính sách an toàn, không đảm bảo retry sau đúng mốc sẽ thành công.
+`Retry-After` is guidance; consumers must apply safe policies rather than assuming a retry right at that timestamp will succeed.
 
-### 22.2. `429` khác `503`
+### 22.2. `429` Differs from `503`
 
-`429` tập trung rate limitation trên requester/scope; `503` tập trung service đang không sẵn sàng/tạm quá tải/bảo trì. Có hệ thống dùng những status này theo policy khác nhau; test cần đọc **ngữ nghĩa và metadata**, không gom chung “thử lại luôn”.
+`429` focuses on requester/scope rate limiting; `503` focuses on the service being temporarily unavailable/overloaded/in maintenance. Systems apply different policies to these statuses; tests must read **semantics and metadata**, not lump both into "always retry".
 
-### 22.3. Không tạo DoS để kiểm rate limit
+### 22.3. Do Not Cause a DoS to Test Rate Limits
 
-Không chạy hàng chục nghìn requests vào production để ép status `429`. Dùng test environment, controllable quota/clock hoặc test hooks, giới hạn lưu lượng và cleanup.
+Never fire tens of thousands of requests at production to force `429`. Use test environments, controllable quotas/clocks, or test hooks, limit traffic, and clean up.
 
-## 23. `500`, `501`, `502`, `503`, `504` và nơi lỗi xảy ra
+## 23. `500`, `501`, `502`, `503`, `504` and Where Errors Occur
 
-| Status | Semantics | Trọng tâm kiểm |
+| Status | Semantics | Testing focus |
 | --- | --- | --- |
-| `500 Internal Server Error` | Server gặp điều kiện bất ngờ khiến không đáp ứng request | Error model không leak internals, alerting |
-| `501 Not Implemented` | Server không hỗ trợ chức năng cần để hoàn thành request (thường method) | Không nhầm với `405` |
-| `502 Bad Gateway` | Proxy/gateway nhận response không hợp lệ từ upstream | Hop nào tạo `502`, có upstream HTTP response hợp lệ không? |
-| `503 Service Unavailable` | Tạm không phục vụ do quá tải/bảo trì | Retry-After nếu áp dụng, không khẳng định đã/ chưa commit |
-| `504 Gateway Timeout` | Proxy/gateway không nhận upstream response kịp thời | Upstream timeout khác client TCP connect timeout |
-| `505 HTTP Version Not Supported` | Server không hỗ trợ HTTP major version trong request | Protocol support, không nhầm API path `/v1` |
+| `500 Internal Server Error` | Server encountered unexpected condition preventing fulfillment | Error model leaks no internals, alerting |
+| `501 Not Implemented` | Server lacks functionality required to fulfill request (typically method) | Do not confuse with `405` |
+| `502 Bad Gateway` | Proxy/gateway received invalid response from upstream | Which hop produced `502`, was there a valid upstream HTTP response? |
+| `503 Service Unavailable` | Temporarily unable to serve due to overload/maintenance | Retry-After if applicable, do not assume commit/no-commit |
+| `504 Gateway Timeout` | Proxy/gateway did not receive timely upstream response | Upstream timeout differs from client TCP connect timeout |
+| `505 HTTP Version Not Supported` | Server does not support HTTP major version in request | Protocol support, do not confuse with API path `/v1` |
 
-### 23.1. Gateway failure minh họa
+### 23.1. Illustrative Gateway Failure
 
 ```mermaid
 sequenceDiagram
@@ -934,24 +933,24 @@ sequenceDiagram
 
     C->>G: GET /v1/products/42
     G->>O: Forward GET
-    Note over O: Không trả response đúng deadline upstream
+    Note over O: Fails to respond before upstream deadline
     G-->>C: HTTP 504 Gateway Timeout + error body
-    Note over C: Có HTTP status do gateway tạo, không phải origin 504
+    Note over C: HTTP status generated by gateway, not origin 504
 ```
 
-Nếu gateway tự tạo `504`, origin controller **có thể chưa từng trả HTTP response `504`**. Test phải phân biệt **response status trên client-facing hop** với root-cause transport/upstream.
+If the gateway generates `504`, the origin controller **may never have returned HTTP `504`**. Tests must separate the **response status on the client-facing hop** from the upstream/transport root cause.
 
-### 23.2. `503` không tự chứng minh POST chưa commit
+### 23.2. `503` Does Not Prove POST Did Not Commit
 
-Một server/gateway có thể gặp lỗi response sau khi origin đã commit side effect, nhất là trong distributed workflow. Nếu `POST /orders` gặp `503` hoặc connection loss, đừng tự retry vô điều kiện. Cần idempotency key theo **server-backed contract**, read-after-write reconciliation hoặc transaction result query.
+A server/gateway can encounter a response error after the origin already committed side effects, especially in distributed workflows. If `POST /orders` hits `503` or connection loss, never retry unconditionally. Use a **server-backed idempotency key**, read-after-write reconciliation, or transaction result queries.
 
-### 23.3. 5xx body vẫn phải an toàn
+### 23.3. 5xx Bodies Must Still Be Safe
 
-Một `500` cùng `{"password":"...","sql":"SELECT ..."}` là security regression. Error model nên ổn định (type/code/trace reference), redacted, không chứa user secrets hoặc internal infrastructure topology.
+A `500` carrying `{"password":"...","sql":"SELECT ..."}` is a security regression. Error models should be stable (type/code/trace reference), redacted, and free of user secrets or internal infrastructure topology.
 
-## 24. `application/problem+json`: dữ liệu lỗi là một representation thực
+## 24. `application/problem+json`: Error Data Is a Real Representation
 
-RFC 9457 mô tả **Problem Details for HTTP APIs**. Ví dụ:
+RFC 9457 defines **Problem Details for HTTP APIs**. Example:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -970,36 +969,36 @@ Cache-Control: no-store
 }
 ```
 
-Các thành phần quan trọng:
+Key members:
 
-| Member | Vai trò |
+| Member | Role |
 | --- | --- |
-| `type` | Định danh loại vấn đề; `about:blank` có semantics mặc định |
-| `title` | Tóm tắt dễ đọc về loại vấn đề |
-| `status` | HTTP status code cho problem occurrence khi được đưa vào body |
-| `detail` | Giải thích cho lần xảy ra cụ thể, có thể thay đổi/ngôn ngữ |
-| `instance` | Reference xác định occurrence theo quy tắc |
-| Extension fields | Ví dụ `errors[]`, `traceId` nếu contract công bố |
+| `type` | Identifies problem type; `about:blank` carries default semantics |
+| `title` | Human-readable summary of the problem type |
+| `status` | HTTP status code for this problem occurrence when included in body |
+| `detail` | Specific explanation for this occurrence, may vary/localize |
+| `instance` | Reference identifying the specific occurrence per rules |
+| Extension fields | E.g. `errors[]`, `traceId` if published by contract |
 
-### 24.1. HTTP status line / :status vẫn là thông tin chính
+### 24.1. HTTP Status Line / `:status` Remains Authoritative
 
-Nếu HTTP response thực là `422` nhưng JSON chứa `"status":200`, test phải phát hiện **bất nhất**. Body `status` **không thay thế** HTTP status thực; không cần giả định mọi error response đều có member `status` vì RFC 9457 không yêu cầu mọi field đều phải xuất hiện.
+If the actual HTTP response is `422` yet JSON contains `"status":200`, tests must catch the **inconsistency**. Body `status` **does not replace** the real HTTP status; nor should tests assume every error response contains a `status` member, as RFC 9457 does not require every field to appear.
 
-### 24.2. Title/detail có thể localize
+### 24.2. Title/Detail May Be Localized
 
-Nếu request `Accept-Language: vi`, provider có thể chọn Vietnamese descriptions. Consumer không nên parse tự nhiên `detail` thành business logic. Hãy dựa vào stable `type`/extension `code` đã công bố và test các trường bắt buộc.
+With `Accept-Language: vi`, a provider may select Vietnamese descriptions. Consumers should not parse natural-language `detail` strings for business logic. Rely on stable `type`/extension `code` values and test required fields.
 
-### 24.3. Response 404 không phải Problem Details mặc định
+### 24.3. 404 Responses Are Not Problem Details by Default
 
-Một API có thể có error envelope riêng:
+An API may use its own error envelope:
 
 ```json
-{"error":{"code":"PRODUCT_NOT_FOUND","message":"Không tìm thấy sản phẩm"}}
+{"error":{"code":"PRODUCT_NOT_FOUND","message":"Product not found"}}
 ```
 
-Nếu contract dùng format này thì test schema đó. **Không bắt mọi HTTP `4xx`/`5xx` bắt buộc trả Problem Details**; RFC 9457 là định dạng được chuẩn hóa, không phải yêu cầu tổng quát của HTTP status.
+If the contract uses this format, test that schema. **Do not force every HTTP `4xx`/`5xx` to return Problem Details**; RFC 9457 is a standardized format, not a universal HTTP status requirement.
 
-### 24.4. Error response không được biến thành success chỉ vì có JSON
+### 24.4. An Error Response Does Not Become Success Just Because It Has JSON
 
 ```http
 HTTP/1.1 200 OK
@@ -1008,66 +1007,66 @@ Content-Type: application/json
 {"error":{"code":"INSUFFICIENT_STOCK"}}
 ```
 
-Nếu API cam kết hết hàng là `409`, đây là **status/representation mismatch**. Ngược lại, một `409` với malformed JSON/invalid Content-Type cũng không đạt contract.
+If the API commits to reporting out-of-stock as `409`, this is a **status/representation mismatch**. Conversely, a `409` with malformed JSON or invalid `Content-Type` also fails the contract.
 
-## 25. Body schema và business invariants: test sâu hơn JSON parse
+## 25. Body Schema and Business Invariants: Test Deeper Than JSON Parse
 
-Một body:
+A body:
 
 ```json
 {"id":42,"name":"Bút bi","priceMinor":"15000","currency":"VND","available":true}
 ```
 
-parse JSON thành công nhưng **`priceMinor` là string**, sai contract integer.
+parses cleanly as JSON yet **`priceMinor` is a string**, violating the integer contract.
 
-### 25.1. Phân biệt các lớp đúng sai
+### 25.1. Separating Classes of Right and Wrong
 
-| Lớp | Ví dụ lỗi |
+| Class | Example bug |
 | --- | --- |
-| Syntax | `{"id":42,` không là JSON hợp lệ |
-| Data type | `"priceMinor":"15000"` thay integer |
-| Presence | Thiếu `id` required |
-| Nullability | `"name":null` khi chỉ cho string |
-| Range | `priceMinor=-1` khi min 0 |
-| Domain | `currency:"ZZZ"` khi chưa hỗ trợ |
-| Referential | `GET /products/42` nhưng body `id=43` |
-| State consistency | `POST /orders` trả `201` nhưng DB không có order |
-| Security | `GET /orders/A` lộ dữ liệu của B |
-| Temporal | Async job báo `SUCCEEDED` nhưng result chưa tồn tại, trái contract |
-| Cache | `ETag` giữ nguyên dù representation thay đổi cần invalidation |
-| Compression | `Content-Encoding:gzip` nhưng bytes không giải nén được |
+| Syntax | `{"id":42,` is not valid JSON |
+| Data type | `"priceMinor":"15000"` instead of integer |
+| Presence | Missing required `id` |
+| Nullability | `"name":null` when only string is allowed |
+| Range | `priceMinor=-1` when min is 0 |
+| Domain | `currency:"ZZZ"` when unsupported |
+| Referential | `GET /products/42` yet body has `id=43` |
+| State consistency | `POST /orders` returns `201` yet DB has no order |
+| Security | `GET /orders/A` leaks B's data |
+| Temporal | Async job reports `SUCCEEDED` yet result does not exist, violating contract |
+| Cache | `ETag` stays unchanged despite representation change needing invalidation |
+| Compression | `Content-Encoding:gzip` yet bytes fail to decompress |
 
-### 25.2. JSON object property order
+### 25.2. JSON Object Property Order
 
 ```json
 {"id":42,"available":true}
 ```
 
-và:
+and:
 
 ```json
 {"available":true,"id":42}
 ```
 
-thường tương đương về object semantics. Test nên parse và kiểm fields/types, không so raw JSON string để fail chỉ vì property order/whitespace.
+are normally equivalent in object semantics. Tests should parse and validate fields/types rather than comparing raw JSON strings and failing on key order or whitespace.
 
-### 25.3. Không khóa cứng IDs và timestamps ngẫu nhiên
+### 25.3. Do Not Hardcode Random IDs and Timestamps
 
-Nếu `POST` tạo order ID mới, test cần kiểm ID type/format, Location khớp, truy vấn được; không bắt luôn `9001`. `Date`/`createdAt` có thể kiểm presence/format/expected tolerance với controlled clock. Snapshot hardcoded dễ flaky.
+When `POST` creates a new order ID, tests should verify ID type/format, matching `Location`, and queryability, rather than always demanding `9001`. `Date`/`createdAt` can be checked for presence/format/expected tolerance using controlled clocks. Hardcoded snapshots flake easily.
 
-### 25.4. Nullable khác missing
+### 25.4. Nullable Differs from Missing
 
-`{"discountPercent":null}` khác `{}`. Nếu response schema nói field optional nhưng khi có chỉ nhận number, `null` có thể sai. Khi validate, phải phân biệt field present với null value.
+`{"discountPercent":null}` differs from `{}`. If the response schema marks a field optional yet number-only when present, `null` may be invalid. Validation must distinguish field presence from null values.
 
-## 26. Content-Type, Content-Language, Content-Encoding và byte-level integrity
+## 26. Content-Type, Content-Language, Content-Encoding, and Byte-Level Integrity
 
-### 26.1. Content-Type nói representation được trả
+### 26.1. Content-Type Declares the Returned Representation
 
-`Content-Type: application/json; charset=utf-8` và `Content-Type: application/problem+json` có ý nghĩa khác nhau. Một API success JSON có thể yêu cầu `application/json`; một error có thể yêu cầu `application/problem+json` theo contract.
+`Content-Type: application/json; charset=utf-8` and `Content-Type: application/problem+json` mean different things. A success JSON API may require `application/json`, while an error may require `application/problem+json` per contract.
 
-Test nên parse media type và parameters theo HTTP grammar, không dùng exact string compare `"application/json"` nếu parameters hợp lệ được cho phép.
+Tests should parse media types and parameters per HTTP grammar rather than exact-string-comparing `"application/json"` when valid parameters are permitted.
 
-### 26.2. Content-Language đi cùng language negotiation
+### 26.2. Content-Language Accompanies Language Negotiation
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -1076,28 +1075,28 @@ Accept-Language: vi
 
 ```
 
-Nếu provider có variants theo language, test status `200` + `Content-Language: vi` và body tên tiếng Việt, đồng thời kiểm `Vary: Accept-Language` khi representation phụ thuộc field đó và shared cache cần phân biệt.
+If the provider offers language variants, test `200` + `Content-Language: vi` and Vietnamese body text, while verifying `Vary: Accept-Language` when representation depends on that field and shared caches must distinguish variants.
 
-### 26.3. Content-Encoding khác Transfer-Encoding
+### 26.3. Content-Encoding Differs from Transfer-Encoding
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| `Content-Encoding` | `gzip`, `br` | Coding của representation content |
+| `Content-Encoding` | `gzip`, `br` | Coding of representation content |
 | `Transfer-Encoding` | `chunked` | HTTP/1.1 transfer/message framing |
-| HPACK | H2 headers | Nén field section, không nén body |
-| QPACK | H3 headers | Nén field section, không nén body |
-| `Content-Length` | `1234` | Độ dài content octets khi khai báo theo rules |
-| `Content-Digest` | Hash digest theo structured field semantics | Integrity metadata nếu sử dụng đúng RFC/contract |
+| HPACK | H2 headers | Header field compression, not body compression |
+| QPACK | H3 headers | Header field compression, not body compression |
+| `Content-Length` | `1234` | Length of content octets when declared per rules |
+| `Content-Digest` | Hash digest per structured field semantics | Integrity metadata if used per RFC/contract |
 
-Một JSON string dài 100 Java UTF-16 code units không nhất thiết có 100 UTF-8 bytes. Nếu gzip, wire content bytes còn khác hơn. Không tự so `Content-Length` với `String.length()`.
+A JSON string 100 Java UTF-16 code units long does not necessarily occupy 100 UTF-8 bytes. When gzipped, wire content bytes differ further. Never compare `Content-Length` with `String.length()`.
 
-### 26.4. Không đòi gzip chỉ vì Accept-Encoding cho phép
+### 26.4. Do Not Demand gzip Just Because Accept-Encoding Permits It
 
-`Accept-Encoding: gzip` bày tỏ khả năng nhận gzip. Server có thể chọn identity khi được phép. Test phải theo negotiation semantics/contract; nếu server thật sự gửi `Content-Encoding: gzip` thì body phải giải nén được và metadata/chosen representation đúng.
+`Accept-Encoding: gzip` expresses capability to receive gzip. The server may choose identity when permitted. Tests must follow negotiation semantics/contracts; if the server actually sends `Content-Encoding: gzip`, the body must decompress cleanly and match metadata/chosen representation.
 
-## 27. Khi status là 200 nhưng body bị cắt: response **chưa hoàn thành**
+## 27. When Status Is 200 Yet the Body Is Truncated: An **Incomplete** Response
 
-Một HTTP client có thể nhận headers:
+An HTTP client may receive headers:
 
 ```http
 HTTP/1.1 200 OK
@@ -1106,48 +1105,48 @@ Content-Length: 100000
 
 ```
 
-rồi TCP connection reset sau 40000 bytes. HTTP status `200` đã xuất hiện nhưng **content chưa nhận đủ**.
+and then the TCP connection resets after 40000 bytes. HTTP status `200` arrived, yet **the content was not fully received**.
 
-### 27.1. Điều phải kiểm đối với download/stream
+### 27.1. What Must Be Verified for Downloads/Streams
 
-1. Đã đọc tới **HTTP message completion**, không chỉ headers.
-2. Nếu `Content-Length` có giá trị hợp lệ thì received content bytes khớp theo protocol semantics.
-3. Với HTTP/1.1 chunked, nhận đúng terminating chunk và trailers nếu có.
-4. Với HTTP/2, nhận `END_STREAM` theo stream framing.
-5. Với HTTP/3, nhận QUIC request stream FIN theo message framing.
-6. Nếu có checksum/digest/application signature, validate phù hợp.
-7. Nếu client bị hủy giữa stream hoặc timeout, test phải phân loại transfer failure.
-8. Không trả file incomplete cho user như một download thành công.
+1. Reached **HTTP message completion**, not just headers.
+2. If `Content-Length` has a valid value, received content bytes match per protocol semantics.
+3. For HTTP/1.1 chunked, received the terminating chunk and trailers if any.
+4. For HTTP/2, received `END_STREAM` per stream framing.
+5. For HTTP/3, received QUIC request stream FIN per message framing.
+6. If checksums/digests/application signatures exist, validate appropriately.
+7. If the client cancels mid-stream or times out, tests must classify it as a transfer failure.
+8. Never deliver an incomplete file to the user as a successful download.
 
-### 27.2. `200` response header không đảm bảo success ở tầng app
+### 27.2. `200` Response Headers Do Not Guarantee App-Level Success
 
-Một server streaming CSV 1 GiB có thể gửi `200` rồi giữa chừng mất DB connection. Lúc ấy không thể đơn giản thay status đã gửi thành `500`. Application phải định nghĩa cách client phát hiện truncated stream, checksum, retry ranges hoặc job-level result states.
+A server streaming a 1 GiB CSV may send `200` and lose its DB connection midway. At that point, it cannot simply change the already-sent status to `500`. The application must define how clients detect truncated streams, verify checksums, retry ranges, or check job-level result states.
 
-### 27.3. Content-Length có thể không có
+### 27.3. Content-Length May Be Absent
 
-Streaming chunked/H2/H3 responses có thể không biết length trước. Test không được mặc định thiếu `Content-Length` là lỗi. Cần dựa vào **framing/message completion** và integrity contract.
+Streaming chunked/H2/H3 responses may not know length in advance. Tests must not treat missing `Content-Length` as an automatic error. Rely on **framing/message completion** and integrity contracts.
 
-## 28. Status HTTP và network/protocol errors: không đánh đồng
+## 28. HTTP Statuses vs Network/Protocol Errors: Never Equate Them
 
-| Tình huống | Có HTTP status? | Test nên làm gì |
+| Scenario | HTTP status present? | What tests should do |
 | --- | --- | --- |
-| Origin trả `503` kèm body | Có | Assert 503/error schema, retry policy |
-| Gateway tạo `504` | Có nếu gửi được downstream | Assert 504 và xác định hop tạo response |
-| DNS lookup fail | Không | Report name-resolution failure |
-| TCP connect refused/timeout | Không | Report connect failure; chưa có HTTP exchange |
-| TLS certificate/handshake fail | Không | Report TLS failure |
-| QUIC handshake/path fail | Không | Report QUIC/transport failure |
-| HTTP/2 `RST_STREAM` | Không tự tạo HTTP status | Stream error; có thể đã có headers trước |
-| HTTP/2 `GOAWAY` | Không tự là HTTP status | Connection drain/lifecycle |
-| HTTP/3 `CONNECTION_CLOSE` | Không tự là HTTP status | QUIC transport event |
-| HTTP `200` headers rồi truncated content | Có status, **transfer không hoàn chỉnh** | Fail download, reconcile if side effect |
-| Pool acquire timeout trước send | Không bắt buộc có status | Client queue/resource error |
+| Origin returns `503` with body | Yes | Assert 503/error schema, retry policy |
+| Gateway generates `504` | Yes if delivered downstream | Assert 504 and identify which hop generated it |
+| DNS lookup fails | No | Report name-resolution failure |
+| TCP connect refused/timeout | No | Report connect failure; no HTTP exchange occurred |
+| TLS certificate/handshake fails | No | Report TLS failure |
+| QUIC handshake/path fails | No | Report QUIC/transport failure |
+| HTTP/2 `RST_STREAM` | Does not create HTTP status by itself | Stream error; headers may have arrived earlier |
+| HTTP/2 `GOAWAY` | Not an HTTP status itself | Connection drain/lifecycle |
+| HTTP/3 `CONNECTION_CLOSE` | Not an HTTP status itself | QUIC transport event |
+| HTTP `200` headers then truncated content | Status present, **incomplete transfer** | Fail download, reconcile if side effect |
+| Pool acquire timeout before send | Not necessarily | Client queue/resource error |
 
-### 28.1. Status 0 là quy ước của SDK, không phải HTTP
+### 28.1. Status 0 Is an SDK Convention, Not HTTP
 
-Một browser API/SDK có thể dùng `status=0` khi network failure. **HTTP không có status code 0**. Telemetry nên có các nhóm riêng `HTTP_RESPONSE`, `NETWORK_ERROR`, `TIMEOUT`, `PROTOCOL_ERROR` và `INCOMPLETE_RESPONSE`.
+A browser API/SDK may use `status=0` for network failures. **HTTP has no status code 0**. Telemetry should separate `HTTP_RESPONSE`, `NETWORK_ERROR`, `TIMEOUT`, `PROTOCOL_ERROR`, and `INCOMPLETE_RESPONSE`.
 
-### 28.2. TLS/ALPN và HTTP versions là thuộc tính từng hop
+### 28.2. TLS/ALPN and HTTP Versions Are Per-Hop Properties
 
 ```mermaid
 flowchart LR
@@ -1156,13 +1155,13 @@ flowchart LR
     G -->|"h1 TLS/TCP"| O["Java Origin"]
 ```
 
-Browser có thể thấy `504` qua HTTP/3 do gateway H2→H1 upstream timeout. Không gán root-cause ở Java origin chỉ từ browser-facing protocol. Test business status/representation phải giữ semantics tương ứng; test transport version/ALPN riêng khi contract yêu cầu.
+A browser may see `504` over HTTP/3 due to an H2→H1 upstream timeout at the gateway. Do not blame the Java origin solely from the browser-facing protocol. Business status/representation tests must preserve corresponding semantics; test transport versions/ALPN separately when required by contract.
 
-### 28.3. API /v1 khác HTTP/1.1
+### 28.3. API /v1 Differs from HTTP/1.1
 
-`/v1/orders` là version path của API. HTTP/1.1, HTTP/2, HTTP/3 là wire/transport versions. Một API `/v1` có thể được truy cập qua h3; kiểm thử không cần bắt protocol h1 nếu provider công bố hỗ trợ cả h2/h3.
+`/v1/orders` is an API path version. HTTP/1.1, HTTP/2, and HTTP/3 are wire/transport versions. A `/v1` API can be served over h3; tests need not force h1 if the provider supports h2/h3.
 
-## 29. Retry và outcome bất định: status có thể không giải đáp tất cả
+## 29. Retries and Ambiguous Outcomes: Status May Not Tell Everything
 
 Request:
 
@@ -1175,12 +1174,12 @@ Idempotency-Key: create-order-K
 {"productId":42,"quantity":2}
 ```
 
-Sau đó client nhận network reset. Có khả năng:
+Then the client hits a network reset. Possibilities:
 
-1. Request chưa tới origin.
-2. Origin đã nhận nhưng reject trước commit.
-3. Origin đã commit order, response mất.
-4. Gateway retry nội bộ và client không biết attempts.
+1. Request never reached origin.
+2. Origin received it yet rejected before commit.
+3. Origin committed the order, response lost.
+4. Gateway retried internally without client knowing attempts.
 
 ```mermaid
 sequenceDiagram
@@ -1193,56 +1192,56 @@ sequenceDiagram
     G->>O: Forward POST
     O->>D: COMMIT order
     D-->>O: committed
-    Note over C,G: Response path reset trước khi client nhận status
+    Note over C,G: Response path reset before client received status
     O-->>G: 201 Created
-    Note over C: Không biết chắc outcome, không retry mù quáng
+    Note over C: Outcome uncertain, do not retry blindly
 ```
 
-### 29.1. Idempotency-Key phải có server-backed contract
+### 29.1. Idempotency-Key Must Have a Server-Backed Contract
 
-- Scope: cùng user/account/operation? Hãy công bố.
-- Payload mismatch cùng key → reject/`409`/error theo policy.
-- Same key/payload trong window → không tạo operation thứ hai.
-- Concurrent duplicate requests → không tạo race double-commit.
-- TTL/key expiry → hành vi sau expiry phải rõ.
-- Retry response replay policy và Location/body consistency.
-- Client có bounded retry/backoff/total deadline.
+- Scope: per user/account/operation? Publish it.
+- Payload mismatch with same key → reject/`409`/error per policy.
+- Same key/payload within window → do not create a second operation.
+- Concurrent duplicate requests → prevent double-commit races.
+- TTL/key expiry → post-expiry behavior must be clear.
+- Retry response replay policy and Location/body consistency.
+- Client has bounded retries/backoff/total deadline.
 
-Header `Idempotency-Key` tự nó **không bảo đảm exactly-once execution** nếu provider không triển khai.
+The `Idempotency-Key` header alone **does not guarantee exactly-once execution** if the provider does not implement it.
 
-### 29.2. `Retry-After` không có nghĩa mọi method retry được
+### 29.2. `Retry-After` Does Not Mean Every Method Is Safe to Retry
 
-`429`/`503` có thể kèm `Retry-After`, nhưng client **không được hiểu là bảo đảm an toàn retry POST có side effects**. Trước khi retry, phải kiểm method semantics/idempotency/transaction status. `GET`/`HEAD` thường an toàn hơn nếu endpoint tuân HTTP safe semantics.
+`429`/`503` may carry `Retry-After`, yet clients **must not interpret it as guaranteeing safe retries of side-effecting POSTs**. Before retrying, check method semantics, idempotency, and transaction status. `GET`/`HEAD` are generally safer if endpoints obey HTTP safe semantics.
 
-### 29.3. HTTP `202` không giải quyết exactly-once tự động
+### 29.3. HTTP `202` Does Not Solve Exactly-Once Automatically
 
-Một `202 Accepted` chỉ nói work đã được nhận xử lý, không bảo đảm queue durable exactly-once, job hoàn thành hay retry không trùng. Nếu async submit endpoint có retry, contract phải có deduplication/tracking.
+`202 Accepted` only says work was accepted for processing; it does not guarantee durable exactly-once queuing, job completion, or duplicate-free retries. If an async submit endpoint is retried, the contract needs deduplication/tracking.
 
-## 30. Test fixture và ma trận trạng thái để tránh assert sai
+## 30. Test Fixtures and State Matrices to Prevent False Assertions
 
-Một status code phải được kiểm với **precondition** rõ ràng:
+Every status code must be tested with explicit **preconditions**:
 
 | Case | Given | When | Then |
 | --- | --- | --- | --- |
-| Product found | Product #42 seed tồn tại | GET JSON | `200` + body đúng product |
-| Product missing | ID không tồn tại | GET | `404` + error representation |
+| Product found | Product #42 seeded | GET JSON | `200` + matching product body |
+| Product missing | Nonexistent ID | GET | `404` + error representation |
 | Read after update | Product version v4 | GET | `200` + new ETag/body |
-| Cache validator match | Version không đổi | If-None-Match current | `304` + no content |
-| Cache validator stale | Version đã đổi | If-None-Match old | `200` + new representation |
-| Create success | Auth, stock đủ, key mới | POST valid JSON | `201`, Location, record tồn tại |
+| Cache validator match | Unchanged version | If-None-Match current | `304` + no content |
+| Cache validator stale | Version changed | If-None-Match old | `200` + new representation |
+| Create success | Auth, sufficient stock, new key | POST valid JSON | `201`, Location, record exists |
 | Create syntax invalid | Auth, invalid JSON | POST | `400`, no commit |
-| Create out of range | Quantity=0 | POST | `422` mẫu, no commit |
-| Stock conflict | Stock=0 | POST quantity=2 | `409` mẫu, no commit |
+| Create out of range | Quantity=0 | POST | Sample `422`, no commit |
+| Stock conflict | Stock=0 | POST quantity=2 | Sample `409`, no commit |
 | Async submit | Job accepted | POST exports | `202`, trackable job ID |
 | Async completed | Job completed | GET job | `200`, state SUCCEEDED |
-| Delete success | Order active, authorized | DELETE | `204`, no body, state updated |
+| Delete success | Active order, authorized | DELETE | `204`, no body, state updated |
 | Unauthorized | No token | GET protected | `401` + WWW-Authenticate |
-| Forbidden | Auth user B, order A | GET/DELETE | `403` hoặc concealment `404` theo policy |
+| Forbidden | Auth user B, order A | GET/DELETE | `403` or concealment `404` per policy |
 | Method unsupported | Existing route | Unsupported method | `405` + Allow |
-| Wrong Accept | API JSON-only | GET Accept XML | `406` khi contract chọn từ chối |
+| Wrong Accept | JSON-only API | GET Accept XML | `406` when contract rejects |
 | Wrong Content-Type | POST text/plain | POST | `415` |
 | Stale If-Match | Resource v4, precondition v3 | PUT | `412`, no overwrite |
-| No required precondition | Conditional update required | PUT no If-Match | `428` mẫu |
+| No required precondition | Conditional update required | PUT no If-Match | Sample `428` |
 | Rate limit | Quota exhausted | GET/POST | `429`, valid Retry-After if used |
 | Temporary downtime | Service maintenance | GET | `503`, error, Retry-After if used |
 | Partial range | File length 12 | Range bytes=0-4 | `206`, Content-Range, 5 bytes |
@@ -1250,55 +1249,54 @@ Một status code phải được kiểm với **precondition** rõ ràng:
 | Redirect 303 | Order creation PRG | POST | `303` → GET final resource |
 | Redirect 307 | Temporary preserve method | POST | `307` + Location; method preserved if followed |
 
-### 30.1. Không hardcode status theo một framework ngoài contract
+### 30.1. Do Not Hardcode Statuses from One Framework Outside the Contract
 
-Spring, Express, ASP.NET, proxies và gateways có thể chọn default status khác nhau. Test là cách bảo vệ **API đã công bố**, không phải ép mọi API phải dùng bộ status của framework mà người viết quen thuộc.
+Spring, Express, ASP.NET, proxies, and gateways may pick different default statuses. Tests guard the **published API**, not force every API to match the status conventions of a familiar framework.
 
-### 30.2. Tránh kiểm status trên dữ liệu không ổn định
+### 30.2. Avoid Checking Status Against Unstable Data
 
-Nếu fixture stock=10 nhưng test khác chạy song song đã tạo order, kỳ vọng `201` có thể biến thành `409` hợp lý theo state thật. Setup test transaction/reset/isolated tenant và dùng deterministic clocks/rate-limit quotas khi cần.
+If a fixture starts with stock=10 yet a parallel test creates an order, an expected `201` can legitimately turn into `409` from real state. Set up test transactions/resets/isolated tenants and use deterministic clocks/rate-limit quotas where needed.
 
+## 31. Writing Assertions in Order: "Status → Metadata → Representation → Outcome"
 
-## 31. Viết assertions theo “status → metadata → representation → outcome”
-
-Một mẫu test dễ tái sử dụng:
+A reusable test pattern:
 
 ```text
 Given:
-  fixture/resource state và quyền truy cập xác định
+  defined fixture/resource state and access permissions
 
 When:
-  gửi method + target URL + request fields + body hợp lệ/sai có chủ đích
+  send method + target URL + request fields + intentionally valid/invalid body
 
 Then:
-  1. Có HTTP response thật hay không?
-  2. Final HTTP status đúng theo scenario?
-  3. Response fields đúng và có ràng buộc hợp lệ?
-  4. Response có được phép có content không?
-  5. Nếu có content, type/schema/values/integrity đúng?
-  6. Side effect / resource state có nhất quán với status?
-  7. Security/cache/retry/redirect semantics có phù hợp?
+  1. Was a real HTTP response received?
+  2. Does final HTTP status match scenario?
+  3. Are response fields valid and constrained properly?
+  4. Is response content permitted?
+  5. If content exists, are type/schema/values/integrity accurate?
+  6. Are side effects / resource state consistent with status?
+  7. Do security/cache/retry/redirect semantics hold?
 ```
 
-### 31.1. Ví dụ ba kết quả khác nhau sau POST
+### 31.1. Example: Three Distinct Outcomes After POST
 
-| Kết quả thực | Status kỳ vọng theo contract mẫu | Body/side effect cần kiểm |
+| Actual outcome | Expected status per sample contract | Body/side-effect checks |
 | --- | --- | --- |
-| Tạo order thành công | `201` | `Location`, ID, persisted order |
-| Hết stock | `409` | Error type `STOCK_CONFLICT`, không tạo order |
-| JSON không parse được | `400` | Error type `INVALID_JSON`, không tạo order |
+| Order created | `201` | `Location`, ID, persisted order |
+| Out of stock | `409` | Error type `STOCK_CONFLICT`, no order created |
+| Unparseable JSON | `400` | Error type `INVALID_JSON`, no order created |
 
-Nếu backend trả `201` cho cả ba kịch bản, status mapping đã sai. Nếu backend trả đúng `409` nhưng vẫn tạo order, **business invariant sai**.
+If the backend returns `201` for all three scenarios, status mapping is wrong. If the backend properly returns `409` yet still creates the order, the **business invariant failed**.
 
-### 31.2. Không chọn status theo “có data hay không”
+### 31.2. Do Not Pick Status Based on "Whether Data Exists"
 
-`GET /products?filter=unknown` có thể trả `200` với `{"items":[]}`. Empty result không mặc định `404`. Ngược lại, `GET /products/999999` có thể `404` vì target resource không tồn tại. **Resource semantics khác giá trị rỗng của collection**.
+`GET /products?filter=unknown` may return `200` with `{"items":[]}`. Empty results do not default to `404`. Conversely, `GET /products/999999` may return `404` because the target resource does not exist. **Resource semantics differ from empty collection values**.
 
-## 32. Thực hành với `curl`: quan sát response trước khi tự động assert
+## 32. Practicing with `curl`: Inspecting Responses Before Automating Assertions
 
-Các lệnh sau dùng hostname **minh họa**; thay bằng API test bạn có quyền truy cập. Cú pháp status/headers/body sẽ thay đổi theo API contract.
+Commands below use an **illustrative** hostname; substitute a test API you have permission to access. Status/header/body formats vary by API contract.
 
-### 32.1. Xem status + headers + content
+### 32.1. Inspecting Status + Headers + Content
 
 ```bash
 curl --silent --show-error --include \
@@ -1306,15 +1304,15 @@ curl --silent --show-error --include \
   'https://api.example.test/v1/products/42'
 ```
 
-Đọc:
+Read:
 
-- HTTP status ở dòng response/final stream.
+- HTTP status on the response/final stream line.
 - `Content-Type`/`Content-Encoding`.
 - `ETag`/`Cache-Control`/`Vary`.
-- Body JSON có đúng product 42 không.
-- Nếu có proxy, các fields hiển thị ở **client-facing hop**; upstream có thể khác.
+- Whether the JSON body matches product 42.
+- If proxied, fields shown reflect the **client-facing hop**; upstream may differ.
 
-### 32.2. Lấy status mà không tải output lên terminal
+### 32.2. Capturing Status Without Printing Output to Terminal
 
 ```bash
 curl --silent --show-error --output /dev/null \
@@ -1322,9 +1320,9 @@ curl --silent --show-error --output /dev/null \
   'https://api.example.test/v1/products/42'
 ```
 
-`%{http_code}` biểu diễn status curl đã nhận khi có HTTP response; có network failures trong đó chưa có response. `%{http_version}` là negotiated version của **curl transfer**, không phải API `/v1` hay mọi hop ở backend.
+`%{http_code}` represents the status curl received when an HTTP response arrived; network failures can occur without a response. `%{http_version}` is the negotiated version of the **curl transfer**, not API `/v1` or every backend hop.
 
-### 32.3. Tạo resource và đọc Location
+### 32.3. Creating a Resource and Reading Location
 
 ```bash
 curl --silent --show-error --include \
@@ -1336,9 +1334,9 @@ curl --silent --show-error --include \
   'https://api.example.test/v1/orders'
 ```
 
-Chỉ chạy trên **test tenant**. Đọc `201`, `Location` và order body; xác minh ID trong Location khớp record mới. Không dùng literal ID 9001 làm assertion dài hạn.
+Run only on a **test tenant**. Read `201`, `Location`, and the order body; verify the ID in Location matches the new record. Never rely on literal ID 9001 as a long-term assertion.
 
-### 32.4. Kiểm 304 và không có body
+### 32.4. Checking 304 and Absence of Body
 
 ```bash
 curl --silent --show-error --include \
@@ -1346,18 +1344,18 @@ curl --silent --show-error --include \
   'https://api.example.test/v1/products/42'
 ```
 
-Nếu test fixture ETag vẫn là `"p42-v3"`, contract mẫu kỳ vọng `304` với no content. Nếu fixture đã đổi hoặc cache/CDN can thiệp, cần xem lại preconditions thay vì tự tuyên bố provider sai.
+If the fixture's ETag is still `"p42-v3"`, the sample contract expects `304` with no content. If the fixture changed or a cache/CDN intervened, recheck preconditions before declaring the provider broken.
 
-### 32.5. HEAD không phải GET được bỏ in body
+### 32.5. HEAD Is Not GET with Body Suppressed
 
 ```bash
 curl --silent --show-error --head \
   'https://api.example.test/v1/products/42'
 ```
 
-`--head` gửi `HEAD` và hiển thị headers. Không kỳ vọng body JSON như GET. `Content-Length` nếu có có thể nói về content GET tương ứng, không có nghĩa HEAD truyền content.
+`--head` sends `HEAD` and displays headers. Do not expect a JSON body like GET. `Content-Length`, if present, describes the corresponding GET content, not that HEAD transfers content.
 
-### 32.6. Kiểm partial content
+### 32.6. Checking Partial Content
 
 ```bash
 curl --silent --show-error --include \
@@ -1365,33 +1363,33 @@ curl --silent --show-error --include \
   'https://api.example.test/v1/files/report.bin'
 ```
 
-Nếu provider cam kết hỗ trợ byte-range GET cho fixture có bytes đầu `hello`, kỳ vọng `206`, `Content-Range: bytes 0-4/12` và 5 bytes content. Nếu provider hợp lệ bỏ qua range theo rules, có thể trả `200` full representation; phải có contract-specific assertion.
+If the provider commits to byte-range GET support for a fixture starting with `hello`, expect `206`, `Content-Range: bytes 0-4/12`, and 5 content bytes. If the provider validly ignores ranges per rules, it may return `200` full representation; write contract-specific assertions.
 
-### 32.7. Đừng để auto redirect che response 3xx
+### 32.7. Do Not Let Auto-Redirect Mask 3xx Responses
 
 ```bash
-# Mặc định curl không tự follow Location nếu không -L.
+# By default, curl does not follow Location without -L.
 curl --silent --show-error --include \
   'https://api.example.test/v1/old-products/42'
 
-# Theo redirect để kiểm final response; phải kiểm thêm chain.
+# Follow redirects to check final response; also inspect the chain.
 curl --silent --show-error --location \
   'https://api.example.test/v1/old-products/42'
 ```
 
-Với unsafe methods, phải hiểu `301`/`302`/`303`/`307`/`308` và chính sách curl. Không follow redirect cross-origin chứa credentials trong test nhạy cảm nếu chưa kiểm trust policy.
+For unsafe methods, understand `301`/`302`/`303`/`307`/`308` and curl's policy. Never follow cross-origin redirects carrying credentials in sensitive tests without verifying trust policies.
 
-### 32.8. curl exit code không phải HTTP status
+### 32.8. curl Exit Code Is Not the HTTP Status
 
-`curl` mặc định có thể exit code `0` khi HTTP transfer thành công dù server trả `422`. `--fail-with-body`, khi build hỗ trợ, coi HTTP status 400+ là failure của công cụ và vẫn cho body, nhưng vẫn cần đọc status/error schema.
+`curl` by default can exit `0` when the HTTP transfer succeeds even if the server returns `422`. `--fail-with-body`, where supported, treats HTTP statuses 400+ as tool failures while preserving the body, yet you must still inspect the status and error schema.
 
-**Không viết CI chỉ assert exit code 0, rồi kết luận contract pass.**
+**Never write CI that checks only exit code 0 and declares the contract passing.**
 
-## 33. Java 17 `HttpClient`: một client kiểm status và content đúng tầng
+## 33. Java 17 `HttpClient`: Verifying Status and Content at the Right Layer
 
-JDK 17 có `java.net.http.HttpClient` cho HTTP/1.1 và HTTP/2. API chuẩn của JDK 17 không có `HTTP_3` enum. Ví dụ dưới đây yêu cầu một **test server thật** ở URI được cung cấp; nó không tạo server hoặc thay đổi production data.
+JDK 17 includes `java.net.http.HttpClient` for HTTP/1.1 and HTTP/2. The standard JDK 17 API has no `HTTP_3` enum. The example below requires a **real test server** at the provided URI; it neither starts a server nor mutates production data.
 
-### 33.1. GET + conditional GET
+### 33.1. GET + Conditional GET
 
 ```java
 import java.net.URI;
@@ -1471,30 +1469,30 @@ public final class ProductStatusContractDemo {
 }
 ```
 
-### 33.2. Điều code này làm đúng và chưa làm
+### 33.2. What This Code Checks and What It Misses
 
-- Kiểm `statusCode()` thật của hai responses.
-- Kiểm `Content-Type` và `ETag` theo contract mẫu.
-- Kiểm `304` không có content.
-- Giữ cùng `Accept`/`Accept-Language` cho cả hai requests để không vô tình đổi cache variant.
-- Tắt auto redirect để status trung gian không bị che.
-- `HttpClient.Version.HTTP_2` là preference; `response.version()` báo **actual transfer version**.
+- Checks real `statusCode()` of both responses.
+- Checks `Content-Type` and `ETag` per sample contract.
+- Verifies `304` has no content.
+- Keeps identical `Accept`/`Accept-Language` across both requests so it does not accidentally switch cache variants.
+- Disables auto-redirects so intermediate statuses are never hidden.
+- `HttpClient.Version.HTTP_2` is a preference; `response.version()` reports the **actual transfer version**.
 
-**Chưa kiểm đầy đủ** JSON schema, property types, resource name/price, `Vary` và cache behavior ở CDN. Ngoài ra `304` test chỉ ổn định nếu fixture **không thay đổi giữa hai requests** và endpoint có semantics conditional GET đúng như hợp đồng.
+It **does not yet fully check** JSON schema, property types, resource name/price, `Vary`, or CDN caching behavior. Moreover, the `304` test is stable only if the fixture **does not change between requests** and the endpoint implements conditional GET semantics per contract.
 
-### 33.3. Tại sao dùng `byte[]`?
+### 33.3. Why Use `byte[]`?
 
-`BodyHandlers.ofByteArray()` cho phép kiểm empty body theo byte length và tránh phụ thuộc số ký tự Unicode khi kiểm content length. Tuy nhiên với file lớn, thu toàn bộ body vào RAM không nên dùng; thay bằng streaming/file handler, byte limit và checksum.
+`BodyHandlers.ofByteArray()` enables verifying empty bodies by byte length without depending on Unicode character counts when checking content length. For large files, however, buffering the entire body in RAM should be avoided; use streaming/file handlers, byte limits, and checksums instead.
 
-### 33.4. Phân biệt IOException và HTTP error status
+### 33.4. Distinguishing IOException from HTTP Error Status
 
-`client.send(...)` có thể throw `IOException` khi DNS/connect/TLS/reset/transfer failure, `InterruptedException` khi bị interrupt. Đó **không phải** HTTP status `500` do server gửi. Một `HttpResponse` với `statusCode()==503` là trường hợp khác: đã nhận HTTP response.
+`client.send(...)` may throw `IOException` on DNS/connect/TLS/reset/transfer failures, or `InterruptedException` when interrupted. Those are **not** HTTP status `500` returned by the server. An `HttpResponse` with `statusCode()==503` is a different case: an HTTP response was actually received.
 
-## 34. Java: kiểm 201/204/422 bằng asserts gắn nghĩa
+## 34. Java: Checking 201/204/422 with Meaning-Bound Assertions
 
-Ví dụ dưới đây mô tả cách viết test với Java 17 client, **chỉ chạy ở môi trường fixture cô lập** vì các request tạo/xóa tài nguyên.
+Examples below show how to write tests with the Java 17 client, **run only in isolated fixture environments** because the requests create/delete resources.
 
-### 34.1. Tạo đơn và đối chiếu Location/body
+### 34.1. Creating an Order and Cross-Checking Location/Body
 
 ```java
 import java.net.URI;
@@ -1540,23 +1538,23 @@ public final class OrderCreateStatusDemo {
             throw new AssertionError("Bad resource URI: " + resource);
         }
 
-        // Dùng JSON parser/schema validator ở bước tiếp theo để xác minh
-        // response.id khớp ID trong Location, status và dữ liệu thực.
+        // Use a JSON parser/schema validator in the next step to verify
+        // response.id matches the ID in Location, status, and persisted data.
 
         System.out.println("Created URI = " + resource);
     }
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `Location` có thể là relative reference hoặc absolute URI; nên resolve theo **response target URI** đúng rules, không ép string bắt đầu `/v1` trong mọi API.
-- Ví dụ không tự chứng minh order được persist, cũng không verify JSON; cần thêm GET/DB fixture assertion.
-- `Idempotency-Key` phải **duy nhất theo mỗi logical operation**, không reuse cố định giữa các test runs nếu môi trường server giữ key. String demo chỉ minh họa cú pháp.
-- Khi chạy thực tế, nên kiểm Location cùng-origin/allowlist theo security policy trước khi tự follow.
-- Với URI chứa path prefix khác root hoặc query, cần giải quyết URI đúng hợp đồng; regex chỉ phù hợp API minh họa.
+- `Location` may be a relative reference or absolute URI; resolve against the **response target URI** per rules rather than forcing strings to start with `/v1` across all APIs.
+- The example does not by itself prove the order persisted or validate JSON; add GET/DB fixture assertions.
+- `Idempotency-Key` must be **unique per logical operation**, never reused across test runs if the server retains keys. The demo string illustrates syntax only.
+- In real execution, check `Location` against same-origin/allowlist security policies before following automatically.
+- For URIs with non-root path prefixes or queries, resolve URIs per contract; the regex fits only the illustrative API.
 
-### 34.2. 204 phải không có content
+### 34.2. 204 Must Have No Content
 
 ```java
 static void assert204NoContent(
@@ -1573,9 +1571,9 @@ static void assert204NoContent(
 }
 ```
 
-Đây là hàm assertion với contract không có body; nó không tự gửi `DELETE`. Lưu ý các frameworks/test adapters có thể xử lý malformed responses trước khi trả đối tượng `HttpResponse`, nên cần network-level/provider conformance tests nếu muốn xác minh raw framing tuyệt đối.
+This is a bodyless-contract assertion helper; it does not send `DELETE` itself. Note that frameworks/test adapters may sanitize malformed responses before returning an `HttpResponse` object, so network-level/provider conformance tests are needed to verify strict raw framing.
 
-### 34.3. 422 phải có error type nhất quán
+### 34.3. 422 Must Have Consistent Error Type
 
 ```java
 static void assert422Error(
@@ -1590,16 +1588,16 @@ static void assert422Error(
             .startsWith("application/problem+json")) {
         throw new AssertionError("Expected Problem Details media type");
     }
-    // Parse JSON và kiểm type/code/status bằng Jackson/JSON Schema,
-    // không dùng String.contains làm contract validator.
+    // Parse JSON and check type/code/status with Jackson/JSON Schema,
+    // do not use String.contains as a contract validator.
 }
 ```
 
-## 35. JUnit 5 + Spring MockMvc: kiểm provider semantics không cần HTTP network
+## 35. JUnit 5 + Spring MockMvc: Verifying Provider Semantics Without HTTP Network
 
-Ví dụ theo **Spring Framework 6 / Spring Boot 3** với `org.springframework.test.web.servlet.MockMvc`, JUnit 5 và Jackson trên classpath. Nó giúp test **controller mapping, serialization và response status** trong môi trường kiểm soát; nó **không thay thế network/proxy/CDN/ALPN tests**.
+Example based on **Spring Framework 6 / Spring Boot 3** with `org.springframework.test.web.servlet.MockMvc`, JUnit 5, and Jackson on the classpath. It tests **controller mapping, serialization, and response status** in a controlled environment; it **does not replace network/proxy/CDN/ALPN tests**.
 
-### 35.1. Controller lab đơn giản
+### 35.1. Simple Lab Controller
 
 ```java
 import java.net.URI;
@@ -1655,7 +1653,7 @@ class StatusLabController {
                 .body(Map.of("code", "INVALID_ORDER"));
         }
 
-        // Chỉ là lab: ID cố định và không có database/idempotency.
+        // Lab only: fixed ID and no database/idempotency.
         return ResponseEntity.created(
                 URI.create("/v1/orders/9001"))
             .contentType(MediaType.APPLICATION_JSON)
@@ -1673,16 +1671,16 @@ class StatusLabController {
 }
 ```
 
-Đây là **đoạn lab** không đáp ứng mọi contract production:
+This is a **lab snippet** that does not cover every production contract:
 
-- Không có auth/persistence/order state/idempotency.
-- `GET` chỉ có product #42, không có error representation cho #404.
-- Validation dùng `Map` và type checks đơn giản; production nên có DTO/Bean Validation/JSON Schema.
-- `422` lab dùng JSON envelope `{"code":"INVALID_ORDER"}`, không phải Problem Details; test phải theo **format lab thực sự công bố**.
-- `304` conditional code chỉ so một ETag; test production cần HTTP precondition rules đầy đủ.
-- ID `9001` cố định để test dễ hiểu; không làm vậy cho API tạo đơn thật.
+- No auth, persistence, order state, or idempotency.
+- `GET` covers only product #42 with no error representation for #404.
+- Validation uses `Map` and simple type checks; production should use DTOs/Bean Validation/JSON Schema.
+- Lab `422` uses JSON envelope `{"code":"INVALID_ORDER"}`, not Problem Details; tests must match the **format actually published by the lab**.
+- Conditional `304` checks only one ETag; production tests need full HTTP precondition rules.
+- Fixed ID `9001` keeps the test easy to follow; never do this in a real order-creation API.
 
-### 35.2. Provider tests bằng MockMvc
+### 35.2. Provider Tests with MockMvc
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1763,15 +1761,15 @@ class StatusLabContractTest {
 }
 ```
 
-### 35.3. Phạm vi test phải được nói rõ
+### 35.3. Test Scope Must Be Stated Clearly
 
-`MockMvcBuilders.standaloneSetup` chủ yếu kiểm controller + MVC infrastructure tối thiểu. Nó không chạy security filter chain, real reverse proxy, TLS/ALPN hoặc database trừ khi bạn tự tích hợp. Hãy dùng `@WebMvcTest` hoặc `@SpringBootTest`/embedded server/provider verification nếu cần scope rộng hơn.
+`MockMvcBuilders.standaloneSetup` primarily tests controllers plus minimal MVC infrastructure. It does not run security filter chains, real reverse proxies, TLS/ALPN, or databases unless explicitly wired. Use `@WebMvcTest` or `@SpringBootTest`/embedded servers/provider verification when broader scope is needed.
 
-Một số mapping/exception handler behavior tùy Spring version/config; code trên là **minh họa cấu trúc kiểm thử**, không thay dự án thực tế có security, problem detail formatter và global exception handling.
+Some mapping/exception-handler behaviors depend on Spring version/config; the code above **illustrates test structure** and does not replace real projects having security, problem detail formatters, and global exception handling.
 
-## 36. Dùng Jackson kiểm body thay vì so raw JSON string
+## 36. Using Jackson to Verify Bodies Instead of Comparing Raw JSON Strings
 
-Ví dụ assertion cho product body (cần dependency Jackson Databind, không có trong standard JDK):
+Assertion example for a product body (requires Jackson Databind dependency, not included in standard JDK):
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -1809,42 +1807,42 @@ public final class ProductResponseAssertions {
 }
 ```
 
-### 36.1. Ưu tiên JSON Schema cho full schema coverage
+### 36.1. Prefer JSON Schema for Full Schema Coverage
 
-Code trên cố tình ngắn, không validate every possible condition như currency enum, unknown fields, numeric overflow hoặc price policy. JSON Schema Draft 2020-12 có thể diễn đạt required/types/minimum/enums/nested objects; OpenAPI 3.1 có thể mô tả response theo từng status.
+The code above is intentionally concise and does not validate every possible condition such as currency enums, unknown fields, numeric overflows, or pricing policies. JSON Schema Draft 2020-12 can express required/types/minimum/enums/nested objects; OpenAPI 3.1 can describe responses per status.
 
-### 36.2. Một response đúng schema vẫn có thể sai business
+### 36.2. A Schema-Valid Response Can Still Be Business-Wrong
 
-`{"id":43,"name":"...","priceMinor":15000}` có thể đúng schema nhưng sai target `GET /products/42`. Contract tests nên kiểm **semantic invariant** `body.id == requestedId` cùng validators/schema.
+`{"id":43,"name":"...","priceMinor":15000}` may satisfy the schema yet mismatch the target `GET /products/42`. Contract tests should check the **semantic invariant** `body.id == requestedId` alongside validators/schemas.
 
-### 36.3. Một response có content không thuộc JSON
+### 36.3. Non-JSON Content Responses
 
-`206` trả binary range, `200` tải PDF hoặc SSE events; không ép chúng qua JSON parser. Test media type, byte length/content-range, checksum hoặc stream event framing đúng hợp đồng.
+`206` returns binary ranges, `200` downloads PDFs or SSE events; do not force them through a JSON parser. Test media types, byte lengths/content-ranges, checksums, or stream event framing per contract.
 
-## 37. Kiểm thử async, range và stream bằng nhiều lớp
+## 37. Testing Async, Range, and Streaming Across Layers
 
-### 37.1. Async job `202`
+### 37.1. Async Job `202`
 
 ```text
 Test 1 - Submission:
   POST /exports → 202, jobId PENDING, tracking URI
 
 Test 2 - Progress:
-  GET /jobs/{id} → 200, state RUNNING, tiến độ hợp lệ
+  GET /jobs/{id} → 200, state RUNNING, valid progress
 
 Test 3 - Completion:
-  GET /jobs/{id} → 200, state SUCCEEDED, result URI tồn tại
+  GET /jobs/{id} → 200, state SUCCEEDED, result URI exists
 
 Test 4 - Failure:
-  Job thực sự thất bại → state FAILED, error code có nghĩa
+  Job actually fails → state FAILED, meaningful error code
 
 Test 5 - Idempotency:
-  Retry cùng logical submission không nhân đôi job ngoài policy
+  Retrying same logical submission does not multiply jobs outside policy
 ```
 
-Không buộc mọi job chạy xong trong số mili-giây cố định; dùng deterministic worker/test hook hoặc eventual assertion có timeout để tránh flaky.
+Do not force every job to finish within a fixed number of milliseconds; use deterministic worker/test hooks or bounded eventual assertions to avoid flakiness.
 
-### 37.2. Download partial `206`
+### 37.2. Partial Download `206`
 
 ```text
 Fixture:
@@ -1865,64 +1863,64 @@ GET Range: bytes=999-1000
   expect 416 if unsatisfiable with supported range semantics
 ```
 
-Nếu server có `Content-Encoding` hoặc transform response, cần định nghĩa range semantics theo **selected representation**. Không giả định characters/UTF-8 code points là byte range boundaries.
+If the server applies `Content-Encoding` or transforms responses, define range semantics over the **selected representation**. Never assume characters/UTF-8 code points correspond to byte range boundaries.
 
-### 37.3. Download lớn/truncated content
+### 37.3. Large/Truncated Downloads
 
-Test trong lab có thể cố ý đóng upstream stream giữa chừng để kiểm client:
+Lab tests can intentionally close an upstream stream midway to verify the client:
 
-- Không ghi nhận file đã hoàn tất.
-- Không cache representation incomplete như fresh success.
-- Không dùng `200` headers làm đủ bằng chứng.
-- Có resume/range/retry nếu contract và method cho phép.
-- Giới hạn buffers/threads và không leak response streams.
+- Does not record the file as complete.
+- Does not cache an incomplete representation as a fresh success.
+- Does not treat `200` headers as sufficient proof.
+- Supports resume/range/retry if allowed by contract and method.
+- Bounds buffers/threads and does not leak response streams.
 
-## 38. Compatibility và CI: status là một phần của API contract
+## 38. Compatibility and CI: Status Is Part of the API Contract
 
-Một provider đổi code:
+A provider changes code:
 
-`POST /orders` trước đây trả `201` + `Location`, phiên bản mới trả `200` + body giống nhau. **Có thể là breaking change** nếu consumer dựa vào `201`/Location để phát hiện newly created resource.
+`POST /orders` previously returned `201` + `Location`, and the new version returns `200` + the same body. **This can be a breaking change** if consumers rely on `201`/Location to detect a newly created resource.
 
-| Thay đổi | Có thể gây lỗi vì |
+| Change | Can break because |
 | --- | --- |
-| `201` → `200` khi contract yêu cầu create semantics | Client không nhận biết resource creation |
-| `202` → `200` mà job chưa hoàn thành | Client hiểu sai outcome |
-| `204` → `200` + JSON | Consumer kỳ vọng empty response |
-| `304` → `200` full body | Cache behavior/performance thay đổi, conditional contract |
+| `201` → `200` when contract requires create semantics | Client fails to recognize resource creation |
+| `202` → `200` before job finishes | Client misinterprets outcome |
+| `204` → `200` + JSON | Consumer expects empty response |
+| `304` → `200` full body | Cache behavior/performance changes, conditional contract |
 | `404` → `200` + error envelope | Monitoring/client error handling |
-| `409` → `422` cho cùng stock conflict | Consumer branching theo error semantics |
-| `503` → socket close không response | Error classification/retry khác |
-| Error `type`/code thay đổi | Machine-readable client parser |
-| `Content-Type` thay từ JSON sang text | Client parsing |
-| `Location` bị xóa | Client không resolve created resource |
-| `Retry-After` thay format không parse được | Rate-limit recovery |
-| Thêm optional JSON field | Có thể breaking nếu consumer strict; policy quyết định |
+| `409` → `422` for same stock conflict | Consumer branches on error semantics |
+| `503` → socket close with no response | Error classification/retry differs |
+| Error `type`/code changed | Machine-readable client parser |
+| `Content-Type` changed from JSON to text | Client parsing |
+| `Location` removed | Client cannot resolve created resource |
+| `Retry-After` changed to unparseable format | Rate-limit recovery |
+| Added optional JSON field | Can break strict consumers; policy decides |
 
-### 38.1. Quy trình CI gợi ý
+### 38.1. Suggested CI Workflow
 
 ```mermaid
 flowchart TD
     PR["Pull request: API code/spec"] --> Spec["Lint OpenAPI/JSON Schema"]
     Spec --> Diff["Diff status/field/schema contract"]
     Diff --> Unit["Provider unit + controller tests"]
-    Unit --> Integration["HTTP integration tests với fixtures"]
+    Unit --> Integration["HTTP integration tests with fixtures"]
     Integration --> Consumer["Verify consumer interactions"]
-    Consumer --> Gateway["Proxy/cache/redirect/transport tests khi liên quan"]
-    Gateway --> Gate{"Regression hoặc breaking change?"}
-    Gate -->|"Có"| Fail["Fail hoặc yêu cầu migration/version plan"]
-    Gate -->|"Không"| Deploy["Staged deploy + observability"]
+    Consumer --> Gateway["Proxy/cache/redirect/transport tests where relevant"]
+    Gateway --> Gate{"Regression or breaking change?"}
+    Gate -->|"Yes"| Fail["Fail or require migration/version plan"]
+    Gate -->|"No"| Deploy["Staged deploy + observability"]
 ```
 
-- Test fixtures phải cô lập và khôi phục được.
-- Không dùng production IDs/credentials.
-- Có deterministic clock/ETag/resource version hoặc setup hooks phù hợp.
-- Không cho retry test flaky che lỗi contract.
-- Gateway/CDN cần integration suite riêng khi status/data có thể bị transform.
-- Consumer-driven verification cần chạy với **provider implementation thật**, không chỉ mock.
+- Test fixtures must be isolated and restorable.
+- Never use production IDs/credentials.
+- Use deterministic clocks/ETags/resource versions or appropriate setup hooks.
+- Never let flaky test retries hide contract bugs.
+- Gateways/CDNs need separate integration suites when status/data can be transformed.
+- Consumer-driven verification must run against the **real provider implementation**, not only mocks.
 
-### 38.2. Testing status mà không có side-effect verification là chưa đủ
+### 38.2. Testing Status Without Side-Effect Verification Is Insufficient
 
-Với POST/PUT/DELETE, status chính là một phát biểu về operation, nên test trạng thái cuối:
+For POST/PUT/DELETE, status is a statement about an operation, so test the final state:
 
 ```text
 Given: order #9001 is CREATED
@@ -1930,15 +1928,15 @@ When: DELETE /v1/orders/9001
 Then:
   HTTP 204
   response content absent
-  GET/query state không còn active theo contract
-  repeated DELETE không gây unintended new side effects
+  GET/query state no longer active per contract
+  repeated DELETE causes no unintended new side effects
 ```
 
-Nếu hệ thống soft delete/asynchronous cancellation, hãy đổi invariant theo contract cụ thể.
+If the system uses soft delete or asynchronous cancellation, adjust the invariant to match the specific contract.
 
-## 39. Observability: biết status do ai tạo và body có hoàn chỉnh không
+## 39. Observability: Knowing Who Emitted Status and Whether Body Completed
 
-Một trace minh họa:
+An illustrative trace:
 
 ```text
 trace_id:           demo-47
@@ -1955,292 +1953,292 @@ body_complete:      true
 error_type:         UPSTREAM_TIMEOUT
 ```
 
-Nó cho biết **gateway trả `504`**, origin không nhất thiết trả HTTP status. Một trace khác có origin `200`, gateway body truncation và client transfer failure; không được coi bằng nhau.
+This shows the **gateway returned `504`**, while the origin did not necessarily return an HTTP status. Another trace showing origin `200`, gateway body truncation, and client transfer failure must not be treated as equivalent.
 
-### 39.1. Metrics nên phân loại
+### 39.1. Metrics to Categorize
 
-| Nhóm | Quan sát |
+| Group | Observations |
 | --- | --- |
 | HTTP status | Status code/class per route/method/hop |
-| Contract validation | Schema invalid, required fields missing, status-body mismatch |
+| Contract validation | Invalid schema, missing required fields, status-body mismatch |
 | Representation | Content-Type, Content-Encoding, body bytes, completeness |
-| Cache | HIT/MISS/revalidation, ETag/Vary variant |
-| Redirect | Number/target/status of each hop |
+| Cache | HIT/MISS/revalidation, ETag/Vary variants |
+| Redirect | Count/targets/statuses of each hop |
 | Timeouts | Pool acquire/connect/TLS/response/read/total |
 | Protocol | H1/H2/H3 per hop, RST_STREAM, GOAWAY, QUIC close |
 | Async work | Submission vs final job state |
-| Business | Commit/no-commit, conflict, idempotency dedup |
+| Business | Commit/no-commit, conflicts, idempotency dedup |
 | Security | 401/403/404 concealment, sensitive-data leakage checks |
 
-### 39.2. Không log raw body để “debug cho đủ”
+### 39.2. Do Not Log Raw Bodies Just to "Debug Thoroughly"
 
-Đặc biệt với orders/payment/login, body/cookies/Authorization có thể chứa PII và secrets. Ưu tiên machine-readable error type, safe correlation ID, schema validation result và redaction. Không đưa API tokens vào `curl --verbose` logs chia sẻ công khai.
+Especially for orders/payments/logins, bodies/cookies/Authorization can hold PII and secrets. Prefer machine-readable error types, safe correlation IDs, schema validation outcomes, and redaction. Never share `curl --verbose` logs publicly with API tokens inside.
 
-## 40. Playbook: khi client báo “response đúng status nhưng kết quả sai”
+## 40. Playbook: When a Client Reports "Right Status Yet Wrong Result"
 
-1. Ghi method và **target URI** chính xác (path/query/authority).
-2. Xác định authentication/authorization và fixture resource state.
-3. Kiểm request `Content-Type`, `Accept`, language/coding và body schema.
-4. Có response HTTP cuối thật không, hay network/protocol error?
-5. Status code/class đúng theo **scenario + contract** không?
-6. Có informational `1xx` trước final response không?
-7. Có redirect chain nào auto-follow che `3xx` ban đầu không?
-8. Response có **được phép** có content không (`HEAD`/`204`/`205`/`304`)?
-9. `Content-Type`/`Content-Encoding` đúng representation bytes thực không?
-10. Body đã nhận hoàn chỉnh chưa, có truncated stream/reset không?
-11. Body parse được và đúng JSON Schema/domain invariant không?
-12. `Location` với `201`/`3xx` có đúng resource/authority không?
-13. `ETag`/`Vary`/`304` đúng cache variant không?
-14. `If-Match`/`412` có ngăn lost update không?
-15. `Range`/`206`/`416` đúng byte offsets/content length không?
-16. `401` có `WWW-Authenticate` phù hợp; `405` có `Allow` đúng không?
-17. `429`/`503` có `Retry-After` hợp lệ nếu API công bố không?
-18. `500`/`502`/`503`/`504` do hop nào tạo; origin có nhận request không?
-19. Với write methods, outcome/commit có được đối chiếu an toàn trước retry không?
-20. Dữ liệu error có leaked secrets, PII, stack trace không?
-21. Test có bị cache/parallel fixture/stale ETag/clock làm sai không?
-22. Đã thêm regression test và compatibility check trước deploy chưa?
+1. Record the exact method and **target URI** (path/query/authority).
+2. Identify authentication/authorization and fixture resource state.
+3. Check request `Content-Type`, `Accept`, language/coding, and body schema.
+4. Was there a real final HTTP response, or a network/protocol error?
+5. Does the status code/class match **scenario + contract**?
+6. Were there informational `1xx` responses before the final response?
+7. Did auto-following a redirect chain hide an initial `3xx`?
+8. Is the response **permitted** to carry content (`HEAD`/`204`/`205`/`304`)?
+9. Do `Content-Type`/`Content-Encoding` match actual representation bytes?
+10. Did the body arrive completely, or was there a truncated stream/reset?
+11. Does the body parse and satisfy JSON Schema/domain invariants?
+12. Does `Location` on `201`/`3xx` point to the right resource/authority?
+13. Do `ETag`/`Vary`/`304` match the right cache variant?
+14. Did `If-Match`/`412` prevent lost updates?
+15. Do `Range`/`206`/`416` match byte offsets/content lengths?
+16. Does `401` include an appropriate `WWW-Authenticate`, and `405` include an accurate `Allow`?
+17. Do `429`/`503` include valid `Retry-After` if published by the API?
+18. Which hop generated `500`/`502`/`503`/`504`; did the request reach origin?
+19. For write methods, was outcome/commit safely reconciled before retrying?
+20. Did error payloads leak secrets, PII, or stack traces?
+21. Did caching, parallel fixtures, stale ETags, or clocks skew the test?
+22. Were regression tests and compatibility checks added before deployment?
 
-### 40.1. Decision tree tổng quát
+### 40.1. General Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Consumer báo response sai"] --> B{"Có final HTTP status không?"}
-    B -->|"Không"| N["DNS/TCP/TLS/QUIC/timeout/stream error"]
-    B -->|"Có"| C{"Status đúng theo contract + fixture?"}
-    C -->|"Không"| S["Sai status mapping / auth / routing / state"]
-    C -->|"Có"| D{"Có cho phép response content?"}
-    D -->|"Không"| E{"Body thực rỗng?"}
-    E -->|"Không"| F["Vi phạm no-content semantics"]
-    D -->|"Có"| G{"Media type/encoding/body complete?"}
-    G -->|"Không"| H["Framing/truncation/content coding"]
-    G -->|"Có"| I{"Schema và business invariant đúng?"}
-    I -->|"Không"| J["Representation/side-effect regression"]
-    I -->|"Có"| K["Kiểm cache/redirect/race/consumer assumptions"]
-    E -->|"Có"| K
+    A["Consumer reports wrong response"] --> B{"Final HTTP status present?"}
+    B -->|"No"| N["DNS/TCP/TLS/QUIC/timeout/stream error"]
+    B -->|"Yes"| C{"Status valid per contract + fixture?"}
+    C -->|"No"| S["Wrong status mapping / auth / routing / state"]
+    C -->|"Yes"| D{"Response content permitted?"}
+    D -->|"No"| E{"Actual body empty?"}
+    E -->|"No"| F["Violates no-content semantics"]
+    D -->|"Yes"| G{"Media type/encoding/body complete?"}
+    G -->|"No"| H["Framing/truncation/content coding"]
+    G -->|"Yes"| I{"Schema and business invariants valid?"}
+    I -->|"No"| J["Representation/side-effect regression"]
+    I -->|"Yes"| K["Check cache/redirect/race/consumer assumptions"]
+    E -->|"Yes"| K
 ```
 
-## 41. Các hiểu lầm thường gặp
+## 41. Common Misconceptions
 
-- **“Status `200` là đủ để đánh dấu API test pass.”** Sai. Còn content, schema và state.
-- **“Mọi `2xx` có nghĩa operation đã hoàn thành.”** Sai, `202` mới accepted.
-- **“`201` luôn bắt buộc Location trên mọi API.”** Không phải điều kiện tuyệt đối của HTTP, nhưng có thể required theo contract.
-- **“`201` + JSON ID là bằng chứng DB persist.”** Chưa đủ khi test business invariant.
-- **“`202` là công việc đã chạy xong.”** Sai.
-- **“`204` nên trả body `{}` để dễ parse.”** Sai, `204` không có content.
-- **“`204` cần Content-Length: 0.”** Sai; không được gửi Content-Length với `204`.
-- **“`205` là HTTP status xóa record.”** Sai, nó nói về reset document view.
-- **“`206` luôn trả nguyên file.”** Sai, nó là partial content.
-- **“Range là character positions.”** Sai, byte ranges là byte offsets của representation được chọn.
-- **“`207` chắc chắn mọi item thành công.”** Sai, per-resource statuses có thể khác.
-- **“`103` là final response.”** Sai, informational.
-- **“`304` là redirect sang URL mới.”** Sai, cache validation.
-- **“`304` cần gửi lại JSON body.”** Sai, không có response content.
-- **“`HEAD` trả body giống GET.”** Sai.
-- **“Empty collection phải trả 404.”** Không bắt buộc, phụ thuộc resource contract.
-- **“Status `400` luôn là business validation.”** Không; 400 rộng, 422 tùy policy.
-- **“`422` bắt buộc cho mọi invalid quantity.”** Sai, contract quyết định.
-- **“`401` và `403` giống nhau.”** Sai, authentication vs forbidden semantics.
-- **“`401` không cần WWW-Authenticate.”** Sai.
-- **“`404` khẳng định resource vĩnh viễn không tồn tại.”** Sai.
-- **“`405` không cần Allow.”** Sai.
-- **“`406` do request JSON không parse được.”** Sai, response negotiation.
-- **“`415` do client không nhận được JSON.”** Sai, request media type/content coding support.
-- **“`409` luôn cùng nghĩa `412`.”** Sai, conflict vs conditional precondition false.
-- **“`428` có nghĩa ETag đã stale.”** Không; 428 yêu cầu precondition.
-- **“TCP idle close phải tạo HTTP 408.”** Sai.
-- **“`429` bắt buộc có Retry-After trên mọi API.”** Không; nếu có phải parse đúng.
-- **“Retry-After chứng minh POST retry an toàn.”** Sai.
-- **“`502` nghĩa Java controller trả 502.”** Không nhất thiết; gateway có thể tạo.
-- **“`504` là lỗi DNS của browser.”** Sai, gateway timeout semantics khác raw network failure.
-- **“`503` chứng minh write chưa commit.”** Sai.
-- **“Problem Details status trong body thay HTTP status.”** Sai.
-- **“Mọi lỗi đều phải trả Problem Details.”** Không bắt buộc nếu API không dùng định dạng này.
-- **“Error detail English text phải đúng từng ký tự.”** Thường không nên nếu có localization.
-- **“JSON parse thành công là schema đúng.”** Sai.
-- **“Content-Type phải đúng chữ hoa/thường khi HTTP/2 truyền.”** Sai, H2 field names lowercase.
-- **“Content-Encoding gzip là HPACK.”** Sai; HPACK nén headers của H2.
-- **“Content-Length bằng Java String.length.”** Sai, length tính theo octets và content coding.
-- **“`200` headers đến nghĩa file download xong.”** Sai.
-- **“`status=0` của SDK là HTTP status.”** Sai.
-- **“API `/v1` nghĩa đang dùng HTTP/1.1.”** Sai.
-- **“HTTP/3 dùng Connection: keep-alive như H1.”** Sai.
-- **“Có gateway là status do origin tạo.”** Không chắc, có thể từ edge/cache/gateway.
-- **“Auto-follow redirect rồi chỉ test final 200 là đủ.”** Chưa đủ với redirect semantics.
-- **“Retry POST sau reset luôn an toàn.”** Sai, có thể origin đã commit.
-- **“Một test hardcode order ID chứng minh tạo resource.”** Không đáng tin.
-- **“Test chạy cùng production data thì luôn ổn định hơn.”** Sai, gây flaky và rủi ro.
+- **"Status `200` is enough to mark an API test passing."** False. Content, schema, and state still matter.
+- **"Every `2xx` means the operation completed."** False; `202` means merely accepted.
+- **"`201` always mandates Location on every API."** Not an absolute HTTP mandate, though it can be required by contract.
+- **"`201` + JSON ID proves DB persistence."** Insufficient when testing business invariants.
+- **"`202` means the job already finished."** False.
+- **"`204` should return `{}` to make parsing easier."** False; `204` has no content.
+- **"`204` needs Content-Length: 0."** False; `Content-Length` must not be sent on `204`.
+- **"`205` is an HTTP status for deleting records."** False; it concerns resetting document views.
+- **"`206` always returns the whole file."** False; it is partial content.
+- **"Range uses character positions."** False; byte ranges are byte offsets of the selected representation.
+- **"`207` guarantees every item succeeded."** False; per-resource statuses may differ.
+- **"`103` is a final response."** False, informational.
+- **"`304` redirects to a new URL."** False, cache validation.
+- **"`304` needs to resend the JSON body."** False, no response content.
+- **"`HEAD` returns a body like GET."** False.
+- **"Empty collections must return 404."** Not required; depends on resource contract.
+- **"Status `400` always means business validation."** No; 400 is broad, 422 depends on policy.
+- **"`422` is mandatory for every invalid quantity."** False; the contract decides.
+- **"`401` and `403` mean the same thing."** False; authentication vs forbidden semantics.
+- **"`401` does not need WWW-Authenticate."** False.
+- **"`404` asserts the resource permanently does not exist."** False.
+- **"`405` does not need Allow."** False.
+- **"`406` means request JSON failed to parse."** False, response negotiation.
+- **"`415` means client cannot accept JSON."** False, request media type/content coding support.
+- **"`409` always means the same as `412`."** False, conflict vs failed conditional precondition.
+- **"`428` means the ETag is stale."** No; 428 requires a precondition.
+- **"Idle TCP close must produce HTTP 408."** False.
+- **"`429` must always carry Retry-After on every API."** No; if present, parse properly.
+- **"Retry-After proves POST retries are safe."** False.
+- **"`502` means the Java controller returned 502."** Not necessarily; a gateway can emit it.
+- **"`504` is a browser DNS error."** False; gateway timeout semantics differ from raw network failures.
+- **"`503` proves a write did not commit."** False.
+- **"Problem Details status in body overrides HTTP status."** False.
+- **"Every error must return Problem Details."** Not mandatory if the API does not use that format.
+- **"Error detail English text must match character-for-character."** Usually avoid when localized.
+- **"Successful JSON parse means valid schema."** False.
+- **"Content-Type must preserve exact casing over HTTP/2."** False; H2 field names are lowercase.
+- **"Content-Encoding gzip is HPACK."** False; HPACK compresses H2 headers.
+- **"Content-Length equals Java String.length."** False; length counts octets and content coding.
+- **"`200` headers arriving means file download finished."** False.
+- **"SDK `status=0` is an HTTP status."** False.
+- **"API `/v1` means HTTP/1.1 is in use."** False.
+- **"HTTP/3 uses Connection: keep-alive like H1."** False.
+- **"With a gateway, statuses come from origin."** Uncertain; could come from edge/cache/gateway.
+- **"Auto-following redirects and testing final 200 is enough."** Insufficient for redirect semantics.
+- **"Retrying POST after reset is always safe."** False; origin may already have committed.
+- **"A test hardcoding order ID proves resource creation."** Unreliable.
+- **"Running tests against production data is always more stable."** False; causes flakiness and risk.
 
-## 42. Bài tập tự kiểm tra
+## 42. Self-Check Exercises
 
-**Tình huống A.** GET `/products/42` trả `200` nhưng body `{"id":43}`. Status đúng có đủ pass không?
+**Scenario A.** `GET /products/42` returns `200` yet body is `{"id":43}`. Is right status enough to pass?
 
-**Tình huống B.** POST tạo order trả `201`, nhưng contract yêu cầu `Location` và field này bị thiếu. Kết quả test?
+**Scenario B.** Order creation POST returns `201`, yet the contract requires `Location` and that field is missing. Test result?
 
-**Tình huống C.** Một API khác dùng POST để thực hiện action không tạo resource và trả `200`. Có tự vi phạm HTTP không?
+**Scenario C.** Another API uses POST for a non-resource-creating action and returns `200`. Does this automatically violate HTTP?
 
-**Tình huống D.** Submit job trả `202` và state `PENDING`. Có được đánh dấu job “đã chạy xong” không?
+**Scenario D.** Submitting a job returns `202` and state `PENDING`. Can the job be marked "finished running"?
 
-**Tình huống E.** `GET /jobs/47` trả `200`, body `{"state":"FAILED"}`. HTTP GET và business job outcomes khác gì?
+**Scenario E.** `GET /jobs/47` returns `200`, body `{"state":"FAILED"}`. How do HTTP GET and business job outcomes differ?
 
-**Tình huống F.** DELETE trả `204` nhưng body có ký tự `\n`. Có phù hợp không?
+**Scenario F.** DELETE returns `204` yet the body contains a `\n` character. Valid?
 
-**Tình huống G.** Response `204` có `Content-Length: 0`. Có đúng HTTP semantics không?
+**Scenario G.** A `204` response has `Content-Length: 0`. Does this follow HTTP semantics?
 
-**Tình huống H.** `205` dùng cho POST thành công. Provider có được gửi JSON reset instruction body không?
+**Scenario H.** `205` is used on a successful POST. May the provider send a JSON reset-instruction body?
 
-**Tình huống I.** GET gửi `Range: bytes=0-4` với fixture bytes `hello world!`. Nếu server hỗ trợ range và trả `206`, Content-Range/body phải là gì?
+**Scenario I.** GET sends `Range: bytes=0-4` against fixture bytes `hello world!`. If the server supports ranges and returns `206`, what must `Content-Range`/body be?
 
-**Tình huống J.** Client yêu cầu unsatisfiable byte range của file dài 12 bytes. Status/Content-Range có thể là gì?
+**Scenario J.** A client requests an unsatisfiable byte range on a 12-byte file. What might status/`Content-Range` be?
 
-**Tình huống K.** Response `207` chứa một item `404`. Có thể tuyên bố toàn batch hoàn toàn thành công chỉ vì 207 là 2xx không?
+**Scenario K.** A `207` response contains one `404` item. Can you declare the whole batch completely successful just because 207 is 2xx?
 
-**Tình huống L.** Client nhận `100 Continue` rồi chưa gửi body. Operation có hoàn tất không?
+**Scenario L.** A client receives `100 Continue` before sending the body. Is the operation finished?
 
-**Tình huống M.** Client nhận `103 Early Hints`. Có thể coi đây là final status của GET không?
+**Scenario M.** A client receives `103 Early Hints`. Can this be treated as the GET's final status?
 
-**Tình huống N.** `GET /products?filter=unknown` trả `200` với danh sách rỗng. Có phải bắt buộc `404` không?
+**Scenario N.** `GET /products?filter=unknown` returns `200` with an empty list. Must it return `404`?
 
-**Tình huống O.** `HEAD /products/42` trả `200`, `Content-Length: 100` nhưng không body. Có thể hợp lệ không?
+**Scenario O.** `HEAD /products/42` returns `200`, `Content-Length: 100`, yet no body. Can this be valid?
 
-**Tình huống P.** `304` response gửi JSON representation. Test nên làm gì?
+**Scenario P.** A `304` response sends a JSON representation. What should the test do?
 
-**Tình huống Q.** `If-None-Match` khớp với current ETag và representation không đổi. Status `304` có ý nghĩa gì?
+**Scenario Q.** `If-None-Match` matches the current ETag and the representation is unchanged. What does status `304` mean?
 
-**Tình huống R.** Test nhận `304` trong khi ETag fixture đã đổi giữa hai requests. Có nên kết luận origin sai ngay không?
+**Scenario R.** A test receives `304` even though the fixture ETag changed between requests. Should you immediately conclude the origin is broken?
 
-**Tình huống S.** `POST /orders` có JSON bị cắt giữa object. API mẫu kỳ vọng status gì?
+**Scenario S.** `POST /orders` has JSON cut off mid-object. Which status does the sample API expect?
 
-**Tình huống T.** JSON hợp lệ với `quantity=0`, API mẫu đã quy định `422`. Provider trả `400`. Có pass theo contract không?
+**Scenario T.** Valid JSON with `quantity=0`; the sample API specifies `422`. Provider returns `400`. Does it pass the contract?
 
-**Tình huống U.** User thiếu token khi GET order và server trả `401`. Ngoài status, field nào cần kiểm?
+**Scenario U.** User lacks a token when GETting an order and server returns `401`. Besides status, which field must be checked?
 
-**Tình huống V.** User B có token hợp lệ nhưng không có quyền xem order A. Vì sao `403` hoặc concealment `404` có thể được chọn?
+**Scenario V.** User B has a valid token yet lacks permission to view A's order. Why might `403` or concealment `404` be chosen?
 
-**Tình huống W.** `404` có nghĩa product sẽ không bao giờ tồn tại về sau không?
+**Scenario W.** Does `404` mean the product will never exist in the future?
 
-**Tình huống X.** Unsupported method trên resource có response `405` nhưng không có `Allow`. Kết luận?
+**Scenario X.** Unsupported method on a resource receives `405` without `Allow`. Conclusion?
 
-**Tình huống Y.** Client yêu cầu `Accept: application/xml`, provider chỉ JSON và contract dùng `406`. Provider trả `200` JSON. Sai ở đâu?
+**Scenario Y.** Client requests `Accept: application/xml`, provider supports only JSON, and contract uses `406`. Provider returns `200` JSON. Where is the bug?
 
-**Tình huống Z.** Request POST gửi `Content-Type: text/plain` tới endpoint chỉ JSON. Status nào phù hợp?
+**Scenario Z.** POST request sends `Content-Type: text/plain` to a JSON-only endpoint. Which status fits?
 
-**Tình huống AA.** Hết stock được API mô tả `409`; provider trả `201` và vẫn tạo order. Có mấy loại lỗi hợp đồng?
+**Scenario AA.** Out-of-stock is specified as `409`; provider returns `201` and still creates the order. How many contract failures occurred?
 
-**Tình huống AB.** `If-Match` với ETag cũ, provider vẫn update và trả `200`. Lỗi gì?
+**Scenario AB.** `If-Match` with an old ETag, yet provider still updates and returns `200`. What bug is this?
 
-**Tình huống AC.** API yêu cầu precondition update; client không gửi `If-Match`. `428` có ý nghĩa gì?
+**Scenario AC.** API requires a precondition on updates; client omits `If-Match`. What does `428` mean?
 
-**Tình huống AD.** LB đóng idle TCP mà không có HTTP response. Client nên log HTTP 408 không?
+**Scenario AD.** LB closes an idle TCP connection without an HTTP response. Should the client log HTTP 408?
 
-**Tình huống AE.** Request body quá lớn nhưng headers nhỏ. Vì sao `413` thích hợp hơn `431`?
+**Scenario AE.** Request body is oversized yet headers are small. Why is `413` better than `431`?
 
-**Tình huống AF.** Gateway trả `429` với `Retry-After: 15`. Có chắc retry POST sau 15 giây không trùng side effect không?
+**Scenario AF.** Gateway returns `429` with `Retry-After: 15`. Does retrying POST after 15 seconds guarantee no duplicate side effects?
 
-**Tình huống AG.** Provider trả `503` trong maintenance. Điều gì phải kiểm thêm nếu API dùng Retry-After?
+**Scenario AG.** Provider returns `503` during maintenance. What else must be tested if the API uses `Retry-After`?
 
-**Tình huống AH.** Browser nhận HTTP `504`, origin logs không có `504`. Có thể vì sao?
+**Scenario AH.** Browser receives HTTP `504`, while origin logs show no `504`. Why might this happen?
 
-**Tình huống AI.** Provider trả `502` từ gateway. Có tự khẳng định origin code bug không?
+**Scenario AI.** Provider returns `502` from the gateway. Can you automatically claim an origin code bug?
 
-**Tình huống AJ.** HTTP response thực `422` nhưng Problem Details JSON có `"status":200`. Test pass không?
+**Scenario AJ.** Real HTTP response is `422`, yet Problem Details JSON has `"status":200`. Does the test pass?
 
-**Tình huống AK.** API không dùng RFC 9457 mà dùng error envelope riêng. Có bắt buộc mọi lỗi phải đổi sang Problem Details không?
+**Scenario AK.** An API does not use RFC 9457 and instead uses a custom error envelope. Must all errors switch to Problem Details?
 
-**Tình huống AL.** Error JSON có `"detail":"...stack trace..."` chứa password. Status `500` có đủ hợp lệ không?
+**Scenario AL.** Error JSON has `"detail":"...stack trace..."` containing a password. Is status `500` valid enough?
 
-**Tình huống AM.** Body `{"priceMinor":"15000"}` parse JSON thành công nhưng contract integer. Có pass không?
+**Scenario AM.** Body `{"priceMinor":"15000"}` parses as JSON yet contract specifies integer. Does it pass?
 
-**Tình huống AN.** Một response `200` có `Content-Encoding: gzip`, client test coi raw body bytes là UTF-8 JSON. Sai ở đâu?
+**Scenario AN.** A `200` response has `Content-Encoding: gzip`, and a client test treats raw body bytes as UTF-8 JSON. Where is the bug?
 
-**Tình huống AO.** Response có Content-Length=100000 nhưng nhận 40000 bytes rồi TCP reset. Có được tính download success không?
+**Scenario AO.** Response has `Content-Length=100000` yet receives 40000 bytes before TCP reset. Does this count as download success?
 
-**Tình huống AP.** HTTP/2 response có `:status=200` rồi RST_STREAM trước END_STREAM. Body complete chưa?
+**Scenario AP.** An HTTP/2 response has `:status=200` followed by `RST_STREAM` before `END_STREAM`. Is the body complete?
 
-**Tình huống AQ.** HTTP/3 download có headers 200 nhưng QUIC stream bị reset trước FIN. Có thành công không?
+**Scenario AQ.** An HTTP/3 download has 200 headers yet the QUIC stream resets before FIN. Success?
 
-**Tình huống AR.** Browser thấy H3 response `504`, Java origin dùng H1. Có mâu thuẫn protocol không?
+**Scenario AR.** Browser sees H3 response `504`, while Java origin uses H1. Is there a protocol contradiction?
 
-**Tình huống AS.** API route `/v1/orders` chạy qua HTTP/2. Có phải API đã nâng cấp thành version 2 không?
+**Scenario AS.** API route `/v1/orders` runs over HTTP/2. Has the API upgraded to version 2?
 
-**Tình huống AT.** `curl` exit code 0 khi server trả `422`. Vì sao test chỉ nhìn exit code có thể sai?
+**Scenario AT.** `curl` exits 0 when the server returns `422`. Why can a test checking only exit codes be wrong?
 
-**Tình huống AU.** `curl --location` theo `303` và final nhận `200`. Nếu muốn kiểm `303` ban đầu, phải làm gì?
+**Scenario AU.** `curl --location` follows `303` and finally gets `200`. To check the initial `303`, what must you do?
 
-**Tình huống AV.** `307` sau POST được client follow bằng GET. Có đúng semantics không?
+**Scenario AV.** `307` after POST is followed by the client using GET. Does this obey semantics?
 
-**Tình huống AW.** `POST` đã commit nhưng response mất; client muốn retry. Cần gì để tránh duplicate order?
+**Scenario AW.** `POST` committed yet response was lost; client wants to retry. What is needed to avoid duplicate orders?
 
-**Tình huống AX.** Test yêu cầu order ID luôn bằng 9001. ID 9002 được tạo đúng. Test nào có vấn đề?
+**Scenario AX.** Test demands order ID always equals 9001. ID 9002 was properly created. Which side has the bug?
 
-**Tình huống AY.** Response `200` có body hợp schema nhưng `Content-Type: text/plain` trong khi contract yêu cầu JSON. Có pass không?
+**Scenario AY.** `200` response has a schema-valid body yet `Content-Type: text/plain` while the contract requires JSON. Does it pass?
 
-**Tình huống AZ.** Product trả đúng `200` nhưng `Vary` thiếu dù representation đổi theo `Accept-Language` và shared cache đang lưu variants. Nguy cơ gì?
+**Scenario AZ.** Product returns `200` yet `Vary` is omitted even though representation changes by `Accept-Language` and a shared cache stores variants. What is the risk?
 
-**Tình huống BA.** Conditional GET trả `304` body rỗng; test client đòi JSON object. Test nào sai?
+**Scenario BA.** Conditional GET returns `304` empty body; a client test demands a JSON object. Which side is wrong?
 
-**Tình huống BB.** Controller MockMvc tests pass nhưng CDN cache trả product sai ngôn ngữ. Thiếu kiểm thử gì?
+**Scenario BB.** Controller MockMvc tests pass, yet CDN cache returns products in the wrong language. What testing is missing?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **A:** Không. Body.id không khớp target resource; status đúng nhưng semantic invariant sai.
-2. **B:** Fail API contract mẫu; `Location` được công bố bắt buộc.
-3. **C:** Không tự vi phạm. POST không nhất thiết tạo resource; status phụ thuộc operation semantics.
-4. **D:** Không. 202 accepted, chưa bảo đảm completion.
-5. **E:** GET job resource thành công (HTTP 200) nhưng business job FAILED theo body.
-6. **F:** Không. 204 không được có response content, kể cả một byte newline.
-7. **G:** Không. 204 không được gửi Content-Length.
-8. **H:** Không. 205 không tạo response content theo semantics.
+1. **A:** No. `body.id` does not match target resource; status is right yet semantic invariant fails.
+2. **B:** Fails the sample API contract; `Location` is published as required.
+3. **C:** Does not automatically violate HTTP. POST need not create a resource; status depends on operation semantics.
+4. **D:** No. 202 means accepted, not guaranteed completion.
+5. **E:** GET on job resource succeeded (HTTP 200), yet the business job FAILED per body.
+6. **F:** No. 204 must have no response content, not even one newline byte.
+7. **G:** No. 204 must not send `Content-Length`.
+8. **H:** No. 205 produces no response content per semantics.
 9. **I:** `206`, `Content-Range: bytes 0-4/12`, content `hello` (5 bytes).
-10. **J:** `416` với `Content-Range: bytes */12` trong trường hợp byte-range unsatisfiable phù hợp.
-11. **K:** Không. `207` có per-resource results; cần đọc representation theo extension.
-12. **L:** Không. 100 là provisional; chờ final response.
-13. **M:** Không. 103 chỉ là informational.
-14. **N:** Không. Empty collection có thể trả 200 nếu resource/query hợp lệ.
-15. **O:** Có. HEAD không có content; Content-Length có thể mô tả GET tương ứng theo rules.
-16. **P:** Fail. 304 không chứa response content.
-17. **Q:** Cache có thể reuse stored representation theo validator/HTTP caching rules.
-18. **R:** Chưa. Phải kiểm fixture/validator/representation version tại thời điểm đánh giá.
-19. **S:** `400` theo contract mẫu cho invalid JSON syntax.
-20. **T:** Không. API công bố 422 cho quantity out-of-range, provider mapping khác.
-21. **U:** `WWW-Authenticate` challenge và no sensitive data leakage.
-22. **V:** Security policy có thể chọn 403 hoặc 404 để conceal existence; cần nhất quán và không leak.
-23. **W:** Không. 404 không khẳng định permanent absence; 410 có semantics khác.
-24. **X:** Fail. 405 yêu cầu Allow field.
-25. **Y:** Provider vi phạm content negotiation contract đã công bố.
-26. **Z:** `415 Unsupported Media Type` phù hợp.
-27. **AA:** Status mapping sai và unwanted side effect; body/data/business invariant cũng cần xét.
-28. **AB:** Vi phạm conditional request; stale If-Match phải không overwrite, thường 412.
-29. **AC:** `428` nói provider yêu cầu precondition cho request; khác precondition false 412.
-30. **AD:** Không. TCP close không tự tạo HTTP 408.
-31. **AE:** 413 liên quan request content quá lớn; 431 liên quan request fields quá lớn.
-32. **AF:** Không. Retry-After là hint, POST cần idempotency/reconciliation.
-33. **AG:** Cú pháp hợp lệ (seconds hoặc date), policy/backoff và response/error semantics.
-34. **AH:** Gateway có thể tạo 504 vì upstream timeout; origin không trả status 504.
-35. **AI:** Không. Gateway response có thể do upstream/mạng/protocol, cần trace từng hop.
-36. **AJ:** Fail. Problem body status không nhất quán HTTP status thật.
-37. **AK:** Không. Problem Details là một format chuẩn, API có thể dùng envelope riêng.
-38. **AL:** Không. Lộ password/stack trace là security regression.
-39. **AM:** Không. JSON parse OK nhưng schema type string khác integer.
-40. **AN:** Cần giải nén/đọc Content-Encoding đúng trước khi parse representation JSON.
-41. **AO:** Không. Transfer chưa hoàn chỉnh, Content-Length mismatch.
-42. **AP:** Chưa. Status headers không chứng minh END_STREAM/body completion.
-43. **AQ:** Không. QUIC stream bị reset trước khi hoàn tất.
-44. **AR:** Không. Version theo từng hop: browser h3→edge, origin h1.
-45. **AS:** Không. `/v1` là API path version; HTTP/2 là protocol version.
-46. **AT:** Curl có thể exit 0 vì network transfer thành công dù HTTP 4xx; phải kiểm http_code.
-47. **AU:** Tắt auto-follow/ghi nhận redirect chain và kiểm intermediate 303/Location.
-48. **AV:** Không. `307`/`308` bảo toàn method/body khi follow.
-49. **AW:** Server-backed idempotency key hoặc xác minh outcome trước retry; bounded attempts.
-50. **AX:** Test overfit ID động; cần kiểm shape/Location/resource state.
-51. **AY:** Không. Response field Content-Type sai hợp đồng.
-52. **AZ:** Cache có thể trộn language variants và trả sai dữ liệu; cần Vary/key consistency.
-53. **BA:** Test sai. 304 không có response content; cache kết hợp stored representation.
-54. **BB:** Thiếu gateway/CDN cache/content-negotiation integration tests.
+10. **J:** `416` with `Content-Range: bytes */12` for appropriate unsatisfiable byte ranges.
+11. **K:** No. `207` carries per-resource results; read the representation per extension.
+12. **L:** No. 100 is provisional; wait for final response.
+13. **M:** No. 103 is informational only.
+14. **N:** No. An empty collection can return 200 if resource/query are valid.
+15. **O:** Yes. HEAD has no content; `Content-Length` may describe the corresponding GET per rules.
+16. **P:** Fail. 304 must contain no response content.
+17. **Q:** Cache may reuse stored representation per validator/HTTP caching rules.
+18. **R:** Not yet. Check fixture/validator/representation version at evaluation time.
+19. **S:** `400` per sample contract for invalid JSON syntax.
+20. **T:** No. API published 422 for out-of-range quantity; provider mapped differently.
+21. **U:** `WWW-Authenticate` challenge and no sensitive data leakage.
+22. **V:** Security policy may choose 403 or 404 to conceal existence; must be consistent and leak-free.
+23. **W:** No. 404 does not assert permanent absence; 410 has different semantics.
+24. **X:** Fail. 405 requires an `Allow` field.
+25. **Y:** Provider violated the published content negotiation contract.
+26. **Z:** `415 Unsupported Media Type` fits.
+27. **AA:** Wrong status mapping and unwanted side effect; body/data/business invariants must also be checked.
+28. **AB:** Violates conditional requests; stale `If-Match` must not overwrite, typically 412.
+29. **AC:** `428` states the provider requires a precondition on the request; distinct from failed precondition 412.
+30. **AD:** No. TCP close does not synthesize HTTP 408.
+31. **AE:** 413 concerns oversized request content; 431 concerns oversized request fields.
+32. **AF:** No. `Retry-After` is a hint; POST needs idempotency/reconciliation.
+33. **AG:** Valid syntax (seconds or date), policy/backoff, and response/error semantics.
+34. **AH:** Gateway may emit 504 on upstream timeout while origin never returned 504.
+35. **AI:** No. Gateway responses can stem from upstream/network/protocol issues; trace each hop.
+36. **AJ:** Fail. Problem body status contradicts real HTTP status.
+37. **AK:** No. Problem Details is a standard format; APIs may use custom envelopes.
+38. **AL:** No. Leaking passwords/stack traces is a security regression.
+39. **AM:** No. JSON parsed cleanly yet schema type string differs from integer.
+40. **AN:** Must decompress/decode `Content-Encoding` properly before parsing JSON representation.
+41. **AO:** No. Transfer incomplete, `Content-Length` mismatch.
+42. **AP:** Not yet. Status headers do not prove `END_STREAM`/body completion.
+43. **AQ:** No. QUIC stream reset before completion.
+44. **AR:** No. Version is per hop: browser h3→edge, origin h1.
+45. **AS:** No. `/v1` is API path version; HTTP/2 is protocol version.
+46. **AT:** Curl can exit 0 because network transfer succeeded despite HTTP 4xx; inspect `http_code`.
+47. **AU:** Disable auto-follow or record the redirect chain and inspect intermediate 303/Location.
+48. **AV:** No. `307`/`308` preserve method/body when followed.
+49. **AW:** Server-backed idempotency key or outcome verification before retry; bounded attempts.
+50. **AX:** Test overfit dynamic ID; check shape/Location/resource state.
+51. **AY:** No. Response `Content-Type` field violates contract.
+52. **AZ:** Cache may mix language variants and return wrong data; verify Vary/key consistency.
+53. **BA:** The test is wrong. 304 has no response content; caches merge stored representations.
+54. **BB:** Missing gateway/CDN cache/content-negotiation integration tests.
 
-## 43. Tài liệu chuẩn để đối chiếu
+## 43. Standards References
 
-| Tài liệu | Chủ đề |
+| Document | Topic |
 | --- | --- |
 | [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) | Status codes, methods, content, preconditions, negotiation, redirects/ranges |
 | [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111) | `304`, ETag, validators, Vary, freshness |
@@ -2249,12 +2247,12 @@ flowchart TD
 | [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114) | HTTP status on QUIC request streams, framing/FIN |
 | [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) | `application/problem+json` and problem members |
 | [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585) | `428`, `429`, `431` |
-| [RFC 4918 — WebDAV](https://www.rfc-editor.org/rfc/rfc4918) | `207 Multi-Status` và WebDAV response semantics |
+| [RFC 4918 — WebDAV](https://www.rfc-editor.org/rfc/rfc4918) | `207 Multi-Status` and WebDAV response semantics |
 | [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html) | Operation responses, headers, schemas, content |
 | [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12) | Schema validation of response representations |
 
-Các RFC định nghĩa semantics giao thức; **kỳ vọng trạng thái nghiệp vụ và mẫu JSON phải căn cứ hợp đồng API cụ thể**. Ví dụ Java/Spring/curl cần được đối chiếu với phiên bản dependency và môi trường test thực tế. STEP 6 sẽ thực hiện vòng QA chuyên môn riêng; việc có tài liệu tham khảo không đồng nghĩa đã có runtime conformance verification.
+RFCs define protocol semantics; **business state expectations and JSON examples must follow the specific API contract**. Java/Spring/curl examples must be checked against your actual dependency versions and test environment. STEP 6 performs a separate technical QA pass; citing standards references does not substitute for runtime conformance verification.
 
 ---
 
-**Ghi nhớ:** **Status HTTP và dữ liệu phản hồi phải kể cùng một câu chuyện về request đã xảy ra.** `200` không tự chứng minh body đúng schema; `201` chỉ có ý nghĩa tạo tài nguyên và cần đối chiếu ID/Location/state theo hợp đồng; `202` mới **chấp nhận xử lý**, không bảo đảm job hoàn tất; `204`/`205` và `304` không chứa response content; `206` chỉ đúng khi partial bytes/range metadata nhất quán. `401` cần authentication challenge phù hợp, `405` cần `Allow`, `409` khác `412`, `429` khác `503`, `502`/`504` có thể do gateway tạo. Khi lỗi, kiểm **HTTP status thật, response fields, media type/encoding, JSON schema, validator/cache/redirect semantics, body completion và business side effects**; đừng gộp DNS/TLS/TCP/QUIC failure vào HTTP status giả. Chạy provider verification bằng fixtures ổn định, kiểm consumer assumptions và compatibility trong CI; đặc biệt **không retry POST mù quáng** nếu kết quả giao dịch có thể đã commit.
+**Remember:** **HTTP status and response data must tell the same story about the request that occurred.** `200` does not by itself prove the body matches the schema; `201` signifies resource creation and requires verifying ID/Location/state per contract; `202` means merely **accepted for processing**, not job completion; `204`/`205` and `304` carry no response content; `206` is valid only when partial bytes and range metadata align. `401` needs an appropriate authentication challenge, `405` needs `Allow`, `409` differs from `412`, `429` differs from `503`, and `502`/`504` may be emitted by gateways. On failures, inspect **real HTTP status, response fields, media type/encoding, JSON schema, validator/cache/redirect semantics, body completion, and business side effects**; never lump DNS/TLS/TCP/QUIC failures into fake HTTP statuses. Run provider verification with stable fixtures, check consumer assumptions and compatibility in CI, and especially **never retry POST blindly** when a transaction may already have committed.

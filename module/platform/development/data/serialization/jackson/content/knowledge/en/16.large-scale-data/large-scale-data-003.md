@@ -1,17 +1,17 @@
-# Ghi nhiều giá trị với ObjectWriter và SequenceWriter
+# Writing Multiple Values with ObjectWriter and SequenceWriter
 
-Khi xuất dữ liệu lớn, ứng dụng thường cần ghi nhiều object liên tiếp ra file, HTTP response hoặc một luồng dữ liệu. Việc gom toàn bộ object thành một `List` rồi serialize cả danh sách có thể làm tăng mức sử dụng bộ nhớ. Jackson Databind cung cấp `ObjectWriter` và `SequenceWriter` để cấu hình cách ghi và tuần tự hóa nhiều giá trị theo từng lần gọi.
+When exporting large datasets, an application often needs to write many consecutive objects to a file, an HTTP response, or a data stream. Collecting all objects into a `List` and then serializing the entire list can increase memory usage. Jackson Databind provides `ObjectWriter` and `SequenceWriter` to configure how writing is performed and serialize multiple values call by call.
 
-Hai API có vai trò khác nhau:
+The two APIs play different roles:
 
-- **`ObjectWriter`** là đối tượng ghi đã được cấu hình cho một lần serialize hoặc cho một kiểu dữ liệu. Nó có thể được tái sử dụng và không giữ trạng thái của một lần ghi cụ thể.
-- **`SequenceWriter`** là writer có trạng thái, được tạo từ `ObjectWriter`, dùng để ghi nhiều giá trị lần lượt vào cùng một output. Nó quản lý ranh giới giữa các giá trị và có thể ghi chúng thành một JSON array.
+- **`ObjectWriter`** is a writer object already configured for a single serialization or for a specific data type. It can be reused and holds no state for a particular write operation.
+- **`SequenceWriter`** is a stateful writer, created from an `ObjectWriter`, used to write multiple values sequentially to the same output. It manages the boundaries between values and can write them as a JSON array.
 
-Bài học này giải thích cách chọn định dạng đầu ra, cách cấu hình writer, ghi từng phần tử hoặc cả iterator, xử lý JSON Lines, quản lý tài nguyên và tránh tạo một file JSON không hoàn chỉnh.
+This lesson explains how to choose an output format, configure writers, write individual elements or an entire iterator, handle JSON Lines, manage resources, and avoid producing an incomplete JSON file.
 
-## 1. Vì sao cần ghi nhiều giá trị theo luồng?
+## 1. Why Stream Multiple Values When Writing?
 
-Giả sử hệ thống cần xuất hàng trăm nghìn sản phẩm. Cách đơn giản là lấy toàn bộ dữ liệu thành List rồi serialize:
+Suppose the system needs to export hundreds of thousands of products. The simple approach is to fetch all data into a `List` and serialize it:
 
 ```java
 List<ProductDto> products = repository.findAll();
@@ -21,63 +21,63 @@ String json = mapper.writeValueAsString(products);
 Files.writeString(path, json, StandardCharsets.UTF_8);
 ```
 
-Cách này dễ hiểu nhưng thường giữ đồng thời:
+This approach is easy to understand, but it typically holds in memory simultaneously:
 
-1. Toàn bộ danh sách đối tượng Java.
-2. Chuỗi JSON hoàn chỉnh trong bộ nhớ.
-3. Có thể thêm các buffer hoặc bản sao dữ liệu khi ghi file.
+1. The entire list of Java objects.
+2. The complete JSON string in memory.
+3. Potentially additional buffers or data copies when writing the file.
 
-Với dữ liệu lớn, mức sử dụng bộ nhớ có thể tăng đáng kể. Nếu ứng dụng đã có một nguồn dữ liệu dạng Iterator hoặc Stream, có thể serialize từng phần tử khi đọc được nó.
+For large datasets, memory consumption can rise significantly. If the application already has a data source in the form of an `Iterator` or `Stream`, it can serialize each element as it is read.
 
-`SequenceWriter` hỗ trợ cách làm đó:
+`SequenceWriter` supports that approach:
 
 ```text
-Nguồn dữ liệu
+Data source
    │
    ▼
 Iterator / Stream / cursor
    │
-   ├── phần tử 1 ──> serialize ──┐
-   ├── phần tử 2 ──> serialize ──┤
-   ├── phần tử 3 ──> serialize ──┼──> OutputStream / Writer
+   ├── element 1 ──> serialize ──┐
+   ├── element 2 ──> serialize ──┤
+   ├── element 3 ──> serialize ──┼──> OutputStream / Writer
    └── ...                       │
                                 ▼
-                         File hoặc response
+                         File or response
 ```
 
-Writer không cần giữ toàn bộ sequence đã ghi. Tuy nhiên, để tiết kiệm bộ nhớ thực sự, nguồn dữ liệu cũng phải được đọc tuần tự. Nếu ứng dụng vẫn gọi `findAll()` và giữ một List lớn, `SequenceWriter` chỉ giảm phần bộ nhớ dành cho chuỗi JSON đầu ra, không loại bỏ bộ nhớ của danh sách đầu vào.
+The writer does not need to keep the entire sequence that has been written. However, to truly save memory, the data source must also be read sequentially. If the application still calls `findAll()` and holds a large `List`, `SequenceWriter` only reduces the memory used for the output JSON string, not the memory used by the input list.
 
-## 2. ObjectWriter là gì?
+## 2. What Is ObjectWriter?
 
-`ObjectWriter` thuộc Jackson Databind. Nó đại diện cho một cấu hình serialize cụ thể được tạo từ `ObjectMapper`.
+`ObjectWriter` belongs to Jackson Databind. It represents a specific serialization configuration created from an `ObjectMapper`.
 
-Có thể tạo writer mặc định:
+You can create a default writer:
 
 ```java
 ObjectWriter writer = mapper.writer();
 ```
 
-Hoặc chỉ định kiểu dữ liệu:
+Or specify a data type:
 
 ```java
 ObjectWriter productWriter = mapper.writerFor(ProductDto.class);
 ```
 
-Một `ObjectWriter` có thể lưu các lựa chọn như:
+An `ObjectWriter` can store choices such as:
 
-- Kiểu Java đích hoặc kiểu gốc mong đợi.
+- Target Java type or expected root type.
 - Pretty printing.
-- Root name và root wrapping.
-- Root value separator khi ghi nhiều root value.
-- Serialization feature.
-- Date format, locale, timezone hoặc attributes.
-- Schema hoặc cấu hình serializer phù hợp với lần ghi.
+- Root name and root wrapping.
+- Root value separator when writing multiple root values.
+- Serialization features.
+- Date format, locale, timezone, or attributes.
+- Schema or serializer configuration suited to the write operation.
 
-`ObjectWriter` là đối tượng cấu hình bất biến theo cách sử dụng thông thường. Các method như `with(...)`, `without(...)`, `withRootName(...)` tạo ra một writer cấu hình mới thay vì thay đổi writer ban đầu. Vì vậy, có thể chuẩn bị nhiều writer cho nhiều định dạng đầu ra mà không cần thay đổi cấu hình toàn cục của mapper.
+`ObjectWriter` is an immutable configuration object in normal usage. Methods like `with(...)`, `without(...)`, and `withRootName(...)` create a newly configured writer instead of mutating the original writer. Therefore, you can prepare multiple writers for different output formats without changing the global configuration of the mapper.
 
-### 2.1. Ghi một giá trị bằng ObjectWriter
+### 2.1. Writing a Single Value with ObjectWriter
 
-`ObjectWriter` có thể ghi một giá trị vào String, File, OutputStream hoặc Writer:
+`ObjectWriter` can write a single value to a `String`, `File`, `OutputStream`, or `Writer`:
 
 ```java
 ObjectWriter writer = mapper.writerFor(ProductDto.class);
@@ -87,7 +87,7 @@ String json = writer.writeValueAsString(product);
 writer.writeValue(outputStream, product);
 ```
 
-Ví dụ:
+Example:
 
 ```java
 public record ProductDto(
@@ -107,7 +107,7 @@ ProductDto product = new ProductDto(
 String json = productWriter.writeValueAsString(product);
 ```
 
-Kết quả là một JSON object đơn:
+The result is a single JSON object:
 
 ```json
 {
@@ -117,59 +117,59 @@ Kết quả là một JSON object đơn:
 }
 ```
 
-Đây là một lần ghi một giá trị. Nếu cần ghi nhiều object vào cùng một output theo từng lần gọi, hãy tạo `SequenceWriter` từ writer đó.
+This is a single-value write. If you need to write multiple objects to the same output across multiple calls, create a `SequenceWriter` from that writer.
 
-### 2.2. Cấu hình writer mà không thay đổi ObjectMapper
+### 2.2. Configuring a Writer Without Modifying ObjectMapper
 
-Có thể bật pretty printing cho một writer:
+You can enable pretty printing for a single writer:
 
 ```java
 ObjectWriter prettyWriter = mapper.writerFor(ProductDto.class)
     .withDefaultPrettyPrinter();
 ```
 
-Hoặc cấu hình feature:
+Or configure a feature:
 
 ```java
 ObjectWriter writer = mapper.writerFor(ProductDto.class)
     .with(SerializationFeature.INDENT_OUTPUT);
 ```
 
-Có thể tạo writer riêng cho dữ liệu không cần pretty printing:
+You can create a separate writer for data that does not need pretty printing:
 
 ```java
 ObjectWriter compactWriter = mapper.writerFor(ProductDto.class)
     .without(SerializationFeature.INDENT_OUTPUT);
 ```
 
-Cách này hữu ích khi cùng một ứng dụng cần response dễ đọc cho mục đích debug và file xuất gọn nhẹ cho xử lý máy. Cấu hình writer chỉ áp dụng cho thao tác dùng writer đó.
+This is useful when the same application needs human-readable responses for debugging and compact export files for machine processing. Writer configuration applies only to operations using that writer.
 
-### 2.3. Writer có kiểu tường minh
+### 2.3. Explicitly Typed Writers
 
-`writerFor(ProductDto.class)` giúp Jackson biết kiểu mà writer được thiết kế để serialize. Điều này hữu ích khi dùng generic wrapper, interface, abstract class hoặc polymorphic type.
+`writerFor(ProductDto.class)` tells Jackson the type the writer is designed to serialize. This is helpful when using generic wrappers, interfaces, abstract classes, or polymorphic types.
 
 ```java
 ObjectWriter eventWriter = mapper.writerFor(EventDto.class);
 ```
 
-Khi dùng writer có kiểu cụ thể, hãy truyền các giá trị phù hợp với kiểu đã khai báo. Nếu cần ghi nhiều kiểu Java khác nhau trong cùng sequence, dùng writer tổng quát hoặc thiết kế một kiểu envelope/discriminator rõ ràng để định nghĩa hợp đồng dữ liệu.
+When using a typed writer, pass values compatible with the declared type. If you need to write multiple different Java types in the same sequence, use a general writer or design an explicit envelope/discriminator type to define the data contract.
 
-## 3. SequenceWriter là gì?
+## 3. What Is SequenceWriter?
 
-`SequenceWriter` là API ghi một chuỗi giá trị Java ra cùng một output. Nó được tạo từ `ObjectWriter` bằng `writeValues(...)` hoặc `writeValuesAsArray(...)`.
+`SequenceWriter` is the API for writing a sequence of Java values to the same output. It is created from `ObjectWriter` via `writeValues(...)` or `writeValuesAsArray(...)`.
 
-Có hai hình thức quan trọng:
+There are two important forms:
 
-| Cách tạo | Hình dạng đầu ra | Ý nghĩa |
+| Creation method | Output shape | Meaning |
 | --- | --- | --- |
-| `writeValues(output)` | Nhiều JSON root value nối tiếp nhau | Sequence không có array bao ngoài |
-| `writeValuesAsArray(output)` | Một JSON array chứa các phần tử | Một JSON document có root là array |
+| `writeValues(output)` | Multiple consecutive JSON root values | Sequence without an enclosing array |
+| `writeValuesAsArray(output)` | One JSON array containing elements | A single JSON document with an array root |
 
-Hai hình thức này khác nhau về hợp đồng dữ liệu. Hãy chọn theo định dạng mà consumer cần đọc.
+These two forms differ in data contract. Choose according to the format the consumer expects to read.
 
-### 3.1. Ghi nhiều root value không bọc array
+### 3.1. Writing Multiple Root Values Without Array Wrapping
 
-Ví dụ:
+Example:
 
 ```java
 ObjectWriter writer = mapper.writerFor(ProductDto.class);
@@ -185,19 +185,19 @@ try (SequenceWriter sequence = writer.writeValues(outputStream)) {
 }
 ```
 
-Đầu ra có dạng nhiều JSON value ở cấp root, được ngăn cách bằng root value separator:
+The output consists of multiple root-level JSON values separated by the root value separator:
 
 ```text
 {"id":101,"name":"Keyboard","price":1250000.00} {"id":102,"name":"Mouse","price":350000.00}
 ```
 
-Separator mặc định phụ thuộc cấu hình generator/writer. Với dữ liệu trao đổi giữa các hệ thống, hãy cấu hình separator tường minh thay vì dựa vào mặc định.
+The default separator depends on generator/writer configuration. For data exchange between systems, configure the separator explicitly instead of relying on the default.
 
-Lưu ý: nhiều root value nối tiếp nhau không phải là một JSON document chuẩn duy nhất. Một JSON document thông thường có một giá trị gốc. Sequence này chỉ phù hợp khi giao thức hoặc consumer biết cách đọc nhiều giá trị liên tiếp.
+Note: consecutive root values do not form a single standard JSON document. A normal JSON document has a single root value. This sequence is only appropriate when the protocol or consumer knows how to read multiple consecutive values.
 
-### 3.2. Ghi nhiều giá trị thành một JSON array
+### 3.2. Writing Multiple Values as a Single JSON Array
 
-Nếu consumer cần một JSON document hợp lệ có root là array, dùng `writeValuesAsArray(...)`:
+If the consumer requires a valid JSON document with an array root, use `writeValuesAsArray(...)`:
 
 ```java
 ObjectWriter writer = mapper.writerFor(ProductDto.class);
@@ -213,7 +213,7 @@ try (SequenceWriter sequence = writer.writeValuesAsArray(outputStream)) {
 }
 ```
 
-Kết quả:
+Result:
 
 ```json
 [
@@ -230,19 +230,19 @@ Kết quả:
 ]
 ```
 
-`SequenceWriter` tự ghi dấu ngoặc vuông mở khi bắt đầu và dấu ngoặc vuông đóng khi sequence được đóng. Nó cũng quản lý dấu phẩy giữa các phần tử.
+`SequenceWriter` automatically writes the opening square bracket at the start and the closing square bracket when the sequence is closed. It also manages commas between elements.
 
-Nếu sequence không có phần tử, chế độ array vẫn tạo một JSON array rỗng:
+If the sequence has no elements, array mode still produces an empty JSON array:
 
 ```json
 []
 ```
 
-Với đầu ra array, không tự ghi thêm dấu phẩy hoặc dấu ngoặc bằng tay. Để `SequenceWriter` quản lý cấu trúc.
+In array output mode, do not manually write extra commas or brackets. Let `SequenceWriter` manage the structure.
 
-## 4. Ghi dữ liệu từng phần tử bằng write
+## 4. Writing Data Element by Element with write
 
-Method `write(value)` serialize một giá trị rồi ghi nó vào sequence hiện tại:
+The `write(value)` method serializes one value and writes it to the current sequence:
 
 ```java
 try (SequenceWriter sequence =
@@ -255,9 +255,9 @@ try (SequenceWriter sequence =
 }
 ```
 
-Mỗi lần gọi `write` xử lý một phần tử. Ứng dụng có thể đọc từ database cursor, iterator hoặc nguồn dữ liệu khác rồi ghi ngay, không cần gom toàn bộ kết quả vào một List.
+Each call to `write` processes one element. The application can read from a database cursor, iterator, or other data source and write immediately without collecting all results into a `List`.
 
-Ví dụ dùng Iterator:
+Example using an `Iterator`:
 
 ```java
 Iterator<ProductDto> iterator = productIterator();
@@ -273,11 +273,11 @@ try (SequenceWriter sequence =
 }
 ```
 
-Đây là pattern phù hợp với export dữ liệu lớn. Nguồn dữ liệu chỉ cần cung cấp phần tử tiếp theo khi writer sẵn sàng ghi.
+This is a suitable pattern for large data exports. The data source only needs to supply the next element when the writer is ready to write.
 
-### 4.1. Xử lý và biến đổi từng phần tử trước khi ghi
+### 4.1. Processing and Transforming Each Element Before Writing
 
-Có thể chuyển đổi dữ liệu trước khi serialize:
+You can transform data before serialization:
 
 ```java
 try (SequenceWriter sequence =
@@ -298,13 +298,13 @@ try (SequenceWriter sequence =
 }
 ```
 
-Cách này giữ ranh giới rõ ràng giữa mô hình lưu trữ và hợp đồng export. Chỉ một DTO của mỗi phần tử cần được tạo tại thời điểm ghi, nếu logic nguồn không tích lũy các DTO đó vào collection.
+This keeps a clear boundary between the persistence model and the export contract. Only one DTO per element needs to be created at write time, provided the source logic does not accumulate those DTOs in a collection.
 
-## 5. Ghi nhiều phần tử bằng writeAll
+## 5. Writing Multiple Elements with writeAll
 
-`SequenceWriter` hỗ trợ `writeAll(...)` để ghi toàn bộ phần tử từ array, `Iterable` hoặc `Iterator`.
+`SequenceWriter` supports `writeAll(...)` to write all elements from an array, `Iterable`, or `Iterator`.
 
-Ví dụ với Iterable:
+Example with `Iterable`:
 
 ```java
 try (SequenceWriter sequence =
@@ -315,7 +315,7 @@ try (SequenceWriter sequence =
 }
 ```
 
-Ví dụ với Iterator:
+Example with `Iterator`:
 
 ```java
 try (SequenceWriter sequence =
@@ -326,7 +326,7 @@ try (SequenceWriter sequence =
 }
 ```
 
-Ví dụ với array Java:
+Example with a Java array:
 
 ```java
 ProductDto[] products = loadProducts();
@@ -339,13 +339,13 @@ try (SequenceWriter sequence =
 }
 ```
 
-`writeAll` là cách viết ngắn gọn. Về bản chất, writer vẫn xử lý từng phần tử của nguồn lần lượt. Nó không tự biến một nguồn dữ liệu đã materialize thành một nguồn lazy.
+`writeAll` is a concise syntax. Under the hood, the writer still processes each element of the source one by one. It does not automatically turn a pre-materialized data source into a lazy source.
 
-Nếu `products` là một List lớn đã được tạo trước, List vẫn chiếm bộ nhớ. Để giảm memory footprint, hãy truyền một Iterator hoặc Iterable đọc dữ liệu theo từng trang/cursor và tránh giữ mọi phần tử trong bộ nhớ.
+If `products` is a large pre-built `List`, that `List` still occupies memory. To reduce memory footprint, pass an `Iterator` or `Iterable` that reads data page by page or via a cursor and avoids keeping every element in memory.
 
-## 6. Tạo JSON Lines bằng ObjectWriter và SequenceWriter
+## 6. Creating JSON Lines with ObjectWriter and SequenceWriter
 
-Một định dạng thường gặp khi xuất dữ liệu lớn là **JSON Lines (NDJSON)**. Mỗi dòng chứa một JSON value độc lập, thường là một object. Ví dụ:
+A common format for large data exports is **JSON Lines (NDJSON)**. Each line contains an independent JSON value, usually an object. Example:
 
 ```text
 {"id":101,"name":"Keyboard"}
@@ -353,11 +353,11 @@ Một định dạng thường gặp khi xuất dữ liệu lớn là **JSON Lin
 {"id":103,"name":"Monitor"}
 ```
 
-Đây không phải một JSON array. Mỗi dòng là một JSON document riêng; consumer đọc từng dòng rồi parse như một tài liệu độc lập.
+This is not a JSON array. Each line is a separate JSON document; the consumer reads line by line and parses each as an independent document.
 
-### 6.1. Cấu hình newline làm root value separator
+### 6.1. Configuring Newline as the Root Value Separator
 
-Có thể cấu hình separator là ký tự xuống dòng:
+You can configure the separator to be a newline character:
 
 ```java
 ObjectWriter lineWriter = mapper.writerFor(ProductDto.class)
@@ -372,68 +372,68 @@ try (OutputStream output = Files.newOutputStream(path);
 }
 ```
 
-Mỗi root value được ngăn cách bằng newline. Khi dùng JSON Lines, nên serialize mỗi record ở dạng compact, không dùng pretty printer tạo nhiều dòng cho một object. Nếu một object trải trên nhiều dòng vật lý, consumer đọc từng dòng sẽ không còn nhận được một JSON document hoàn chỉnh cho mỗi record.
+Each root value is separated by a newline. When using JSON Lines, serialize each record in compact form—do not use a pretty printer that splits a single object across multiple lines. If one object spans multiple physical lines, a line-by-line consumer will no longer receive a complete JSON document per record.
 
-Root value separator chỉ ngăn cách các root value liên tiếp. Nó không tự biến sequence thành JSON array và cũng không tự thêm một newline kết thúc sau phần tử cuối cùng.
+The root value separator only separates consecutive root values. It does not turn the sequence into a JSON array, nor does it automatically append a trailing newline after the last element.
 
-### 6.2. JSON Lines và JSON array khác nhau
+### 6.2. Differences Between JSON Lines and a JSON Array
 
-| Tiêu chí | JSON Lines | JSON array |
+| Criterion | JSON Lines | JSON array |
 | --- | --- | --- |
-| Root | Nhiều JSON document nối tiếp, một document mỗi dòng | Một document có root là array |
-| Writer | `writeValues()` với separator newline | `writeValuesAsArray()` |
-| Đọc | Đọc từng dòng rồi parse từng JSON value, hoặc dùng reader phù hợp | Đọc một JSON array |
-| Xử lý tăng dần | Thuận tiện cho consumer đọc từng record | Có thể stream phần tử trong array bằng parser |
-| Kết thúc file | Thường có newline giữa các record; newline cuối file là quy ước nên thống nhất | Cần có dấu `]` đóng array |
-| Dùng làm JSON document chuẩn đơn | Không | Có |
+| Root | Multiple consecutive JSON documents, one document per line | One document with an array root |
+| Writer | `writeValues()` with newline separator | `writeValuesAsArray()` |
+| Reading | Read line by line and parse each JSON value, or use an appropriate reader | Read a single JSON array |
+| Incremental processing | Convenient for consumers reading record by record | Can stream elements inside the array using a parser |
+| End of file | Usually has newlines between records; trailing newline at EOF is a convention to agree upon | Requires a closing `]` bracket for the array |
+| Valid as a single standard JSON document | No | Yes |
 
-Nếu API hoặc hệ thống đích yêu cầu JSON array, đừng gửi JSON Lines chỉ vì nó dễ ghi theo luồng. Hình dạng root là một phần của hợp đồng dữ liệu.
+If the API or target system requires a JSON array, do not send JSON Lines just because it is easy to stream. The root shape is part of the data contract.
 
-### 6.3. JSON Lines không đồng nghĩa với JSON Text Sequences
+### 6.3. JSON Lines Is Not the Same as JSON Text Sequences
 
-Có một định dạng khác là JSON Text Sequences (RFC 7464), sử dụng ký tự Record Separator (RS, U+001E) để đánh dấu ranh giới record và thường kết thúc record bằng LF.
+Another format is JSON Text Sequences (RFC 7464), which uses the Record Separator character (RS, U+001E) to mark record boundaries and typically ends records with LF.
 
-Cấu hình `withRootValueSeparator("\n")` tạo sequence phân tách bằng newline, phù hợp với quy ước JSON Lines khi mỗi record compact. Nó không tự thêm ký tự RS, vì vậy không phải cách tạo đầy đủ JSON Text Sequences.
+Configuring `withRootValueSeparator("\n")` creates a newline-separated sequence suitable for JSON Lines conventions when each record is compact. It does not automatically prepend the RS character, so it is not a full way to produce JSON Text Sequences.
 
-Hãy chọn định dạng theo giao thức của consumer, không dùng các tên JSON Lines, JSON sequence và JSON array như thể chúng tương đương nhau.
+Choose the format according to the consumer's protocol; do not treat the names JSON Lines, JSON sequence, and JSON array as interchangeable.
 
-## 7. Cấu hình root value separator
+## 7. Configuring the Root Value Separator
 
-`ObjectWriter.withRootValueSeparator(...)` cho phép cấu hình chuỗi phân cách giữa các root value khi dùng `writeValues(...)`.
+`ObjectWriter.withRootValueSeparator(...)` lets you configure the separator string between root values when using `writeValues(...)`.
 
-Ví dụ dùng newline:
+Example using newline:
 
 ```java
 ObjectWriter ndjsonWriter = mapper.writerFor(EventDto.class)
     .withRootValueSeparator("\n");
 ```
 
-Ví dụ dùng một khoảng trắng:
+Example using a single space:
 
 ```java
 ObjectWriter spacedSequenceWriter = mapper.writerFor(EventDto.class)
     .withRootValueSeparator(" ");
 ```
 
-Separator cần phù hợp với định dạng và consumer. Đối với JSON Lines, newline giúp mỗi object nằm trên một dòng. Đối với sequence nội bộ, whitespace có thể đủ nếu parser phía đọc biết rằng có nhiều root value nối tiếp.
+The separator should match the format and consumer. For JSON Lines, newline keeps each object on its own line. For internal sequences, whitespace may suffice if the reading parser knows there are consecutive root values.
 
-Không nên đặt separator là dấu phẩy rồi ghi các root value không có array bao ngoài:
+Do not set the separator to a comma and write root values without an enclosing array:
 
 ```text
 {"id":1},{"id":2}
 ```
 
-Chuỗi này không phải JSON document chuẩn vì thiếu `[` và `]`. Nếu cần dấu phẩy giữa phần tử, hãy dùng `writeValuesAsArray(...)` để generator quản lý array.
+This string is not a valid standard JSON document because it lacks `[` and `]`. If commas are needed between elements, use `writeValuesAsArray(...)` so the generator manages the array.
 
-### 7.1. Separator không phải ký tự kết thúc record
+### 7.1. Separator Is Not a Record Terminator
 
-Root separator được dùng giữa hai root value. Với một sequence chỉ có một phần tử, sẽ không có separator giữa các phần tử. Với sequence có nhiều phần tử, separator xuất hiện ở ranh giới giữa chúng.
+The root separator is placed between two root values. For a sequence with only one element, there will be no separator between elements. For a sequence with multiple elements, the separator appears at the boundaries between them.
 
-Nếu hệ thống nhận yêu cầu newline cuối file, hãy xử lý quy ước đó ở lớp output sau khi sequence đã hoàn tất, đồng thời bảo đảm stream/generator còn được quản lý đúng. Không nên giả định `SequenceWriter.close()` luôn thêm newline cuối cùng.
+If the receiving system requires a trailing newline at the end of the file, handle that convention at the output layer after the sequence completes, while ensuring the stream/generator is properly managed. Do not assume `SequenceWriter.close()` always adds a final newline.
 
-## 8. Pretty printing khi ghi sequence
+## 8. Pretty Printing When Writing a Sequence
 
-Pretty printing hữu ích cho JSON array hoặc file JSON dùng để con người đọc. Có thể tạo writer:
+Pretty printing is useful for JSON arrays or JSON files intended for human reading. You can create a writer:
 
 ```java
 ObjectWriter prettyWriter = mapper.writerFor(ProductDto.class)
@@ -445,15 +445,15 @@ try (SequenceWriter sequence =
 }
 ```
 
-Trong array mode, pretty printer có thể định dạng dấu ngoặc và phần tử thành nhiều dòng dễ đọc.
+In array mode, the pretty printer formats brackets and elements across multiple readable lines.
 
-Với JSON Lines, không nên bật pretty printing vì một object có thể được tách thành nhiều dòng. JSON Lines yêu cầu mỗi JSON value nằm trên một dòng vật lý. Dùng writer compact cho định dạng này.
+For JSON Lines, do not enable pretty printing because an object can be split across multiple lines. JSON Lines requires each JSON value to reside on a single physical line. Use a compact writer for this format.
 
-Pretty printing làm tăng kích thước đầu ra và có thể tăng lượng byte ghi. Nếu file phục vụ máy đọc hoặc truyền qua mạng, compact JSON thường phù hợp hơn.
+Pretty printing increases output size and can increase bytes written. If the file is for machine consumption or network transfer, compact JSON is usually more appropriate.
 
-## 9. Ghi ra File, OutputStream và Writer
+## 9. Writing to File, OutputStream, and Writer
 
-### 9.1. Ghi JSON array ra File
+### 9.1. Writing a JSON Array to a File
 
 ```java
 Path path = Path.of("exports", "products.json");
@@ -471,9 +471,9 @@ try (OutputStream output = Files.newOutputStream(
 }
 ```
 
-Các option trên tạo file nếu chưa có và ghi đè nội dung cũ. Hãy chọn option phù hợp với quy trình export của ứng dụng.
+The options above create the file if it does not exist and overwrite existing content. Choose options that match your application's export workflow.
 
-Jackson ghi JSON ra OutputStream bằng UTF-8 theo cấu hình generator thông thường. Nếu dùng Writer, hãy chỉ định charset rõ ràng:
+Jackson writes JSON to `OutputStream` using UTF-8 under standard generator configuration. If using a `Writer`, specify the charset explicitly:
 
 ```java
 try (BufferedWriter output = Files.newBufferedWriter(
@@ -489,9 +489,9 @@ try (BufferedWriter output = Files.newBufferedWriter(
 }
 ```
 
-### 9.2. Ghi một giá trị ra OutputStream
+### 9.2. Writing a Single Value to OutputStream
 
-Khi chỉ ghi một object:
+When writing only one object:
 
 ```java
 ObjectWriter writer = mapper.writerFor(ProductDto.class);
@@ -501,11 +501,11 @@ try (OutputStream output = Files.newOutputStream(path)) {
 }
 ```
 
-Không cần `SequenceWriter` nếu chỉ có một giá trị. Dùng API đơn giản nhất tương ứng với hợp đồng đầu ra.
+`SequenceWriter` is unnecessary if there is only one value. Use the simplest API matching the output contract.
 
-### 9.3. Dùng JsonGenerator có sẵn
+### 9.3. Using an Existing JsonGenerator
 
-Nếu ứng dụng cần kiểm soát generator, có thể tạo generator trước rồi chuyển cho ObjectWriter:
+If the application needs control over the generator, you can create the generator first and pass it to `ObjectWriter`:
 
 ```java
 JsonFactory factory = mapper.getFactory();
@@ -519,22 +519,22 @@ try (JsonGenerator generator = factory.createGenerator(outputStream)) {
 }
 ```
 
-Khi truyền generator có sẵn, ứng dụng chịu trách nhiệm quản lý vòng đời generator. `SequenceWriter` quản lý sequence và có thể được đóng để hoàn tất array; generator bên ngoài vẫn được đóng ở scope của ứng dụng.
+When passing an existing generator, the application is responsible for managing the generator's lifecycle. `SequenceWriter` manages the sequence and can be closed to complete the array; the outer generator is still closed in the application's scope.
 
-Cách này hữu ích khi cần tùy chỉnh encoding, generator feature hoặc kết hợp ghi dữ liệu JSON với một pipeline streaming khác.
+This approach is useful when customizing encoding, generator features, or combining JSON writing with another streaming pipeline.
 
-## 10. Quản lý tài nguyên và đóng SequenceWriter
+## 10. Resource Management and Closing SequenceWriter
 
-`SequenceWriter` triển khai `Closeable`. Hãy đóng nó sau khi hoàn tất ghi.
+`SequenceWriter` implements `Closeable`. Always close it after finishing writes.
 
-Đóng writer quan trọng vì:
+Closing the writer is important because:
 
-- Buffer có thể cần được flush.
-- Generator có thể cần ghi token kết thúc.
-- Ở chế độ array, dấu `]` được ghi khi sequence hoàn tất.
-- Tài nguyên gắn với generator/output target cần được giải phóng theo cấu hình ownership.
+- Buffers may need to be flushed.
+- The generator may need to write closing tokens.
+- In array mode, the closing `]` bracket is written when the sequence completes.
+- Resources attached to the generator/output target must be released according to ownership configuration.
 
-Dùng try-with-resources:
+Use try-with-resources:
 
 ```java
 try (SequenceWriter sequence =
@@ -546,13 +546,13 @@ try (SequenceWriter sequence =
 }
 ```
 
-Không chỉ gọi `flush()` rồi bỏ writer. Flush đẩy dữ liệu đang buffer ra output nhưng không thay thế thao tác close để hoàn tất cấu trúc array.
+Do not just call `flush()` and discard the writer. Flushing pushes buffered data to the output, but does not replace closing to finalize the array structure.
 
-Khi tạo `SequenceWriter` từ một OutputStream/Writer, writer thường tạo generator riêng để quản lý output. Khi truyền một `JsonGenerator` có sẵn, ứng dụng cần quản lý generator bên ngoài. Hãy xác định rõ ai sở hữu stream/generator và không đóng cùng tài nguyên theo cách gây lỗi ở phần xử lý tiếp theo.
+When creating a `SequenceWriter` from an `OutputStream`/`Writer`, the writer typically creates its own generator to manage the output. When passing an existing `JsonGenerator`, the application must manage the external generator. Clearly establish who owns the stream/generator and do not close the same resource in a way that breaks subsequent processing.
 
-### 10.1. Flush định kỳ
+### 10.1. Periodic Flushing
 
-Có thể gọi `sequence.flush()` khi cần đẩy dữ liệu ra output trước khi sequence kết thúc:
+You can call `sequence.flush()` when buffered data needs to be pushed to the output before the sequence ends:
 
 ```java
 try (SequenceWriter sequence = writer.writeValues(outputStream)) {
@@ -569,15 +569,15 @@ try (SequenceWriter sequence = writer.writeValues(outputStream)) {
 }
 ```
 
-Flush định kỳ có thể hữu ích khi consumer cần đọc dữ liệu trong lúc producer vẫn đang chạy hoặc khi output được truyền qua kết nối lâu dài. Tuy nhiên, flush quá thường xuyên có thể giảm hiệu năng do tăng số lần I/O. Hãy chọn chu kỳ theo yêu cầu độ trễ và throughput.
+Periodic flushing can be useful when the consumer needs to read data while the producer is still running or when output is sent over a long-lived connection. However, flushing too frequently can degrade performance due to increased I/O calls. Choose the interval according to latency and throughput requirements.
 
-## 11. Ghi sequence từ nguồn dữ liệu lớn
+## 11. Writing a Sequence from a Large Data Source
 
-Để tận dụng lợi ích của sequence writing, nguồn dữ liệu nên cung cấp phần tử theo từng bước.
+To gain the benefits of sequence writing, the data source should supply elements incrementally.
 
-### 11.1. Dùng Stream
+### 11.1. Using a Stream
 
-Ví dụ với Java Stream:
+Example with a Java `Stream`:
 
 ```java
 try (Stream<ProductDto> products = repository.streamAll()) {
@@ -590,13 +590,13 @@ try (Stream<ProductDto> products = repository.streamAll()) {
 }
 ```
 
-Stream được đóng sau khi ghi xong, giúp giải phóng tài nguyên nguồn như cursor hoặc kết nối được quản lý bởi repository. Thứ tự đóng resource trong try-with-resources là ngược thứ tự khai báo; trong ví dụ lồng nhau, sequence đóng trước rồi stream đóng.
+The `Stream` is closed after writing finishes, freeing underlying source resources such as cursors or connections managed by the repository. Resource closing order in try-with-resources is the reverse of declaration order; in the nested example, `sequence` closes first, then `products`.
 
-Nếu Stream được tạo từ JPA hoặc database cursor, hãy bảo đảm transaction/session còn mở trong suốt thời gian duyệt. Không lấy Stream từ một transaction đã kết thúc rồi mới serialize.
+If the `Stream` comes from JPA or a database cursor, ensure the transaction/session remains open throughout iteration. Do not obtain a `Stream` from a transaction that has already ended and then serialize it.
 
-### 11.2. Dùng phân trang
+### 11.2. Using Pagination
 
-Nếu repository chỉ hỗ trợ paging, có thể đọc từng trang:
+If the repository only supports paging, you can read page by page:
 
 ```java
 try (SequenceWriter sequence =
@@ -617,15 +617,15 @@ try (SequenceWriter sequence =
 }
 ```
 
-Cách này giới hạn số bản ghi được giữ cùng lúc theo kích thước trang. Mỗi trang vẫn có thể được giữ trong bộ nhớ, nhưng ứng dụng không cần nạp toàn bộ dữ liệu trước khi bắt đầu ghi.
+This limits the number of records held in memory simultaneously to the page size. Each page is still held in memory, but the application does not need to load all data before starting to write.
 
-Kích thước trang cần cân bằng giữa số lần truy vấn, memory footprint và thời gian xử lý. Nếu nguồn dữ liệu thay đổi trong lúc phân trang, cần cân nhắc tính nhất quán của snapshot và cách sắp xếp ổn định.
+Page size should balance query count, memory footprint, and processing time. If the data source changes during pagination, consider snapshot consistency and stable sorting.
 
-### 11.3. Xử lý lỗi khi đang ghi
+### 11.3. Handling Errors While Writing
 
-Nếu serialize phần tử thứ N bị lỗi hoặc output stream gặp lỗi I/O, file có thể đã chứa một phần sequence. Với array mode, nếu writer chưa đóng thành công, file có thể thiếu dấu `]` và không phải JSON document hoàn chỉnh.
+If serializing the Nth element fails or the output stream encounters an I/O error, the file may already contain a partial sequence. In array mode, if the writer was not closed successfully, the file may lack the closing `]` and not be a complete JSON document.
 
-Với file export cần tính toàn vẹn, có thể ghi vào file tạm:
+For export files requiring integrity, write to a temporary file:
 
 ```java
 Path temporary = Path.of("exports", "products.json.tmp");
@@ -651,34 +651,34 @@ Files.move(
 );
 ```
 
-Chỉ thay thế file đích sau khi sequence đã ghi và đóng thành công. `ATOMIC_MOVE` phụ thuộc filesystem; nếu không được hỗ trợ, ứng dụng cần xử lý fallback phù hợp. Nếu export thất bại, file tạm có thể được giữ để chẩn đoán hoặc xóa theo chính sách vận hành.
+Only replace the destination file after the sequence has been written and closed successfully. `ATOMIC_MOVE` depends on the filesystem; if unsupported, the application must handle an appropriate fallback. If the export fails, the temporary file can be kept for diagnostics or deleted according to operational policy.
 
-## 12. Ghi nối tiếp vào file có sẵn
+## 12. Appending to an Existing File
 
-Không nên mặc định rằng mở OutputStream với chế độ append rồi gọi `writeValuesAsArray(...)` sẽ tạo được một JSON array hợp lệ. Array cần một dấu `[` ở đầu và một dấu `]` ở cuối. Ghi thêm một array mới vào cuối file sẽ tạo nhiều root document, không phải một array duy nhất.
+Do not assume that opening an `OutputStream` in append mode and calling `writeValuesAsArray(...)` will produce a valid JSON array. An array requires one `[` at the beginning and one `]` at the end. Appending a new array at the end of the file creates multiple root documents, not a single array.
 
-Với JSON Lines, append có thể phù hợp hơn, nhưng ứng dụng phải quản lý delimiter ở ranh giới giữa batch cũ và batch mới. `withRootValueSeparator("\n")` chỉ tạo separator giữa các giá trị được ghi trong cùng sequence; nó không biết byte cuối file cũ là gì và không tự chèn separator trước phần tử đầu tiên của batch mới.
+For JSON Lines, appending can be more appropriate, but the application must manage the delimiter at the boundary between the old batch and the new batch. `withRootValueSeparator("\n")` only inserts a separator between values written within the same sequence; it does not know what the last byte of the existing file is and does not automatically insert a separator before the first element of the new batch.
 
-Trước khi append, cần xác định:
+Before appending, determine:
 
-- File hiện có có kết thúc bằng newline không?
-- Dòng cuối có phải một JSON value hoàn chỉnh không?
-- Batch mới có bắt đầu bằng delimiter cần thiết không?
-- Có nhiều writer đồng thời có thể ghi vào cùng file không?
-- Có cần khóa file hoặc ghi vào file riêng rồi hợp nhất không?
+- Does the existing file end with a newline?
+- Is the last line a complete JSON value?
+- Does the new batch start with the required delimiter?
+- Could multiple concurrent writers write to the same file?
+- Is file locking needed, or writing to separate files and merging later?
 
-Nếu không có nhu cầu append được thiết kế rõ, hãy tạo file mới hoặc ghi file tạm rồi thay thế file đích sau khi hoàn tất.
+If there is no explicitly designed append requirement, create a new file or write a temporary file and replace the target after completion.
 
-## 13. ObjectWriter và SequenceWriter có thể tái sử dụng như thế nào?
+## 13. How Can ObjectWriter and SequenceWriter Be Reused?
 
-`ObjectWriter` là cấu hình serialize bất biến, nên có thể tạo trước và tái sử dụng cho nhiều lần ghi cùng kiểu dữ liệu:
+`ObjectWriter` is an immutable serialization configuration, so it can be created upfront and reused for multiple writes of the same data type:
 
 ```java
 private final ObjectWriter productWriter =
     mapper.writerFor(ProductDto.class);
 ```
 
-Mỗi lần export, tạo `SequenceWriter` mới cho output tương ứng:
+For each export, create a new `SequenceWriter` for the corresponding output:
 
 ```java
 try (SequenceWriter sequence =
@@ -687,15 +687,15 @@ try (SequenceWriter sequence =
 }
 ```
 
-Không chia sẻ một `SequenceWriter` đang ghi giữa nhiều request hoặc nhiều thread. Nó giữ trạng thái của một sequence cụ thể, bao gồm generator, trạng thái array và ranh giới các phần tử.
+Do not share an active `SequenceWriter` across multiple requests or multiple threads. It holds state for a specific sequence, including the generator, array state, and element boundaries.
 
-Có thể chia sẻ `ObjectWriter` đã được tạo xong giữa các luồng theo cách dùng thông thường. Cũng như `ObjectMapper`, hãy hoàn tất cấu hình trước khi đưa writer vào sử dụng đồng thời.
+A finished `ObjectWriter` can be shared across threads under normal usage. Just like `ObjectMapper`, complete configuration before putting the writer into concurrent use.
 
-## 14. Root wrapping và kiểu dữ liệu polymorphic
+## 14. Root Wrapping and Polymorphic Types
 
-`ObjectWriter` có thể được cấu hình root wrapping hoặc serializer cho kiểu polymorphic. Nếu bật `SerializationFeature.WRAP_ROOT_VALUE`, mỗi giá trị được ghi có thể được bọc trong root object theo tên kiểu đã cấu hình.
+`ObjectWriter` can be configured with root wrapping or serializers for polymorphic types. If `SerializationFeature.WRAP_ROOT_VALUE` is enabled, each written value can be wrapped in a root object using the configured type name.
 
-Ví dụ, một phần tử có thể trở thành:
+For example, one element may become:
 
 ```json
 {
@@ -706,7 +706,7 @@ Ví dụ, một phần tử có thể trở thành:
 }
 ```
 
-Nếu dùng `writeValuesAsArray`, array sẽ chứa từng root-wrapped value:
+If using `writeValuesAsArray`, the array will contain each root-wrapped value:
 
 ```json
 [
@@ -725,17 +725,17 @@ Nếu dùng `writeValuesAsArray`, array sẽ chứa từng root-wrapped value:
 ]
 ```
 
-Chỉ bật root wrapping khi hợp đồng yêu cầu. Không nhầm wrapper của từng phần tử với array bao ngoài toàn sequence.
+Enable root wrapping only when required by the contract. Do not confuse the wrapper around each element with the array enclosing the entire sequence.
 
-Với polymorphic type, mỗi phần tử có thể mang type metadata theo annotation/configuration của kiểu. Consumer cần có cấu hình tương ứng để deserialize. Đặc biệt, không cho dữ liệu không đáng tin cậy tùy ý quyết định class Java cần khởi tạo thông qua default typing thiếu kiểm soát.
+With polymorphic types, each element can carry type metadata according to the type's annotations/configuration. The consumer needs matching configuration to deserialize. In particular, do not allow untrusted data to arbitrarily choose Java classes to instantiate via uncontrolled default typing.
 
-## 15. Đọc lại các định dạng đã ghi
+## 15. Reading Back Written Formats
 
-Cách đọc phụ thuộc định dạng đầu ra.
+How data is read back depends on the output format.
 
-### 15.1. Đọc JSON array
+### 15.1. Reading a JSON Array
 
-Nếu ghi bằng `writeValuesAsArray`, có thể đọc lại toàn bộ array thành List:
+If written with `writeValuesAsArray`, the entire array can be read back as a `List`:
 
 ```java
 List<ProductDto> products = mapper.readValue(
@@ -744,11 +744,11 @@ List<ProductDto> products = mapper.readValue(
 );
 ```
 
-Nếu file rất lớn và muốn đọc tuần tự, có thể dùng `JsonParser` hoặc `MappingIterator` để xử lý từng phần tử mà không materialize toàn bộ List.
+If the file is very large and sequential reading is desired, use `JsonParser` or `MappingIterator` to process each element without materializing the entire `List`.
 
-### 15.2. Đọc JSON Lines
+### 15.2. Reading JSON Lines
 
-Với JSON Lines, mỗi dòng là một JSON document riêng. Có thể đọc từng dòng rồi deserialize:
+With JSON Lines, each line is a separate JSON document. You can read line by line and deserialize:
 
 ```java
 try (BufferedReader reader = Files.newBufferedReader(
@@ -769,53 +769,53 @@ try (BufferedReader reader = Files.newBufferedReader(
 }
 ```
 
-Cách này đơn giản và thể hiện rõ framing theo dòng. Với dòng cực lớn hoặc yêu cầu xử lý đặc biệt, có thể dùng parser/iterator thích hợp. Không đọc toàn bộ file JSON Lines thành một String rồi truyền cho `readValue(..., List.class)`, vì JSON Lines không phải một JSON array.
+This approach is simple and makes line-based framing explicit. For extremely large lines or special processing needs, use an appropriate parser/iterator. Do not read an entire JSON Lines file into one `String` and pass it to `readValue(..., List.class)`, because JSON Lines is not a JSON array.
 
-### 15.3. Đọc nhiều root value không có separator newline
+### 15.3. Reading Multiple Root Values Without a Newline Separator
 
-Nếu sequence được ghi bằng separator khác, consumer phải biết chính xác quy ước framing đó. Một `JsonParser` có thể đọc nhiều root value nối tiếp bằng cách lặp `nextToken()`/`readValue` theo kiểu dữ liệu đã biết, nhưng phải xử lý delimiter và end-of-input đúng theo giao thức.
+If the sequence was written with a different separator, the consumer must know that exact framing convention. A `JsonParser` can read consecutive root values by looping `nextToken()`/`readValue` for the known data type, but delimiters and end-of-input must be handled according to the protocol.
 
-Không nên gửi sequence không bọc array tới consumer chỉ biết gọi một lần `readValue` cho một JSON document. Nếu consumer chỉ hỗ trợ một document, hãy dùng array mode hoặc một định dạng truyền tải có framing được quy định rõ.
+Do not send an unwrapped sequence to a consumer that only knows how to call `readValue` once for a single JSON document. If the consumer only supports a single document, use array mode or a transport format with well-defined framing.
 
-## 16. So sánh ObjectWriter, SequenceWriter và writeValue
+## 16. Comparing ObjectWriter, SequenceWriter, and writeValue
 
-| API | Mục đích | Số giá trị |
+| API | Purpose | Number of values |
 | --- | --- | ---: |
-| `ObjectMapper.writeValue(...)` | Ghi một giá trị với cấu hình mapper | Một |
-| `ObjectWriter.writeValue(...)` | Ghi một giá trị với cấu hình writer cụ thể | Một |
-| `ObjectWriter.writeValues(...)` | Tạo sequence writer không bọc array | Nhiều |
-| `ObjectWriter.writeValuesAsArray(...)` | Tạo sequence writer có array bao ngoài | Nhiều |
-| `SequenceWriter.write(...)` | Ghi một phần tử vào sequence | Một lần gọi |
-| `SequenceWriter.writeAll(...)` | Ghi các phần tử từ array/Iterable/Iterator | Nhiều |
+| `ObjectMapper.writeValue(...)` | Write one value with mapper configuration | One |
+| `ObjectWriter.writeValue(...)` | Write one value with specific writer configuration | One |
+| `ObjectWriter.writeValues(...)` | Create a sequence writer without array wrapping | Multiple |
+| `ObjectWriter.writeValuesAsArray(...)` | Create a sequence writer with an enclosing array | Multiple |
+| `SequenceWriter.write(...)` | Write one element to the sequence | One per call |
+| `SequenceWriter.writeAll(...)` | Write elements from an array/Iterable/Iterator | Multiple |
 
-Cách chọn:
+How to choose:
 
-- Một object hoặc scalar: dùng `ObjectWriter.writeValue`.
-- Nhiều object thành một JSON array: dùng `writeValuesAsArray`.
-- Nhiều JSON value độc lập theo giao thức sequence: dùng `writeValues` và separator được quy định.
-- JSON Lines: dùng `writeValues` với separator newline và record compact.
-- File lớn: kết hợp SequenceWriter với iterator/cursor/stream để không materialize toàn bộ dữ liệu.
+- Single object or scalar: use `ObjectWriter.writeValue`.
+- Multiple objects as one JSON array: use `writeValuesAsArray`.
+- Multiple independent JSON values under a sequence protocol: use `writeValues` and the specified separator.
+- JSON Lines: use `writeValues` with a newline separator and compact records.
+- Large files: combine `SequenceWriter` with an iterator/cursor/stream to avoid materializing all data.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Solution |
 | --- | --- | --- |
-| File array thiếu dấu `]` | SequenceWriter chưa đóng hoặc có lỗi trước khi hoàn tất | Dùng try-with-resources và chỉ publish file sau khi close thành công |
-| Output có nhiều object nối tiếp nhưng consumer parse lỗi | Dùng `writeValues` trong khi consumer mong một JSON document | Dùng `writeValuesAsArray` hoặc thống nhất định dạng sequence |
-| JSON Lines bị tách một object thành nhiều dòng | Writer dùng pretty printer | Dùng compact writer cho NDJSON |
-| Hai batch append dính vào nhau | Không thêm delimiter giữa file cũ và batch mới | Kiểm tra byte cuối và quản lý ranh giới batch |
-| Bộ nhớ vẫn tăng cao khi export | Nguồn đã nạp toàn bộ List hoặc logic giữ lại mọi phần tử | Dùng iterator/cursor/paging và giải phóng tham chiếu |
-| File có nội dung một phần sau exception | Lỗi serialize hoặc I/O giữa sequence | Ghi file tạm, đóng thành công rồi move sang đích |
-| Output bị đóng quá sớm | Không rõ ownership của generator/output stream | Quản lý stream và generator theo một scope rõ ràng |
-| Mỗi phần tử có wrapper không mong muốn | Bật root wrapping hoặc type metadata | Kiểm tra ObjectWriter và annotation/configuration |
-| Các phần tử có hình dạng không đồng nhất | Ghi nhiều kiểu không có schema/discriminator rõ ràng | Dùng writer có kiểu hoặc envelope chung |
-| Không thấy dữ liệu khi consumer đọc đồng thời | Buffer chưa được flush | Flush theo chu kỳ khi yêu cầu giao thức cần dữ liệu xuất hiện sớm |
+| Array file missing closing `]` | `SequenceWriter` not closed or error occurred before completion | Use try-with-resources and publish file only after close succeeds |
+| Output has consecutive objects and consumer fails to parse | Used `writeValues` while consumer expects a single JSON document | Use `writeValuesAsArray` or agree on sequence format |
+| JSON Lines splits one object across multiple lines | Writer uses pretty printer | Use a compact writer for NDJSON |
+| Two appended batches stick together | Missing delimiter between old file and new batch | Check final byte and manage batch boundaries |
+| Memory still grows high during export | Source loaded full `List` or logic retains all elements | Use iterator/cursor/paging and release references |
+| File has partial content after exception | Serialization or I/O error mid-sequence | Write to a temporary file, close successfully, then move to destination |
+| Output closed prematurely | Unclear ownership of generator/output stream | Manage stream and generator within a single clear scope |
+| Each element has an unwanted wrapper | Root wrapping or type metadata enabled | Check `ObjectWriter` and annotations/configuration |
+| Elements have inconsistent shapes | Writing multiple types without a clear schema/discriminator | Use a typed writer or shared envelope |
+| Consumer sees no data when reading concurrently | Buffer has not been flushed | Flush periodically when protocol requires early data visibility |
 
-Khi gặp lỗi, xác định trước output dự kiến là một array, JSON Lines hay sequence nhiều root value. Sau đó kiểm tra writer mode, separator, pretty printer và thời điểm close.
+When troubleshooting, first verify whether the expected output is an array, JSON Lines, or a sequence of root values. Then check the writer mode, separator, pretty printer, and close timing.
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive Practice Exercise
 
-Xây dựng chức năng export sản phẩm từ repository:
+Build a product export feature from a repository:
 
 ```java
 public record ProductExportDto(
@@ -825,38 +825,38 @@ public record ProductExportDto(
 ) {}
 ```
 
-Thực hiện lần lượt:
+Perform step by step:
 
-1. Tạo `ObjectWriter` bằng `mapper.writerFor(ProductExportDto.class)`.
-2. Ghi một sản phẩm bằng `writeValueAsString` và `writeValue`.
-3. Tạo `SequenceWriter` bằng `writeValuesAsArray` và ghi ba sản phẩm bằng các lần gọi `write`.
-4. Tạo một array khác bằng `writeAll(Iterable)` và `writeAll(Iterator)`.
-5. Đọc lại file array thành `List<ProductExportDto>`.
-6. Tạo JSON Lines bằng `withRootValueSeparator("\n")` và `writeValues`.
-7. Đọc lại JSON Lines theo từng dòng.
-8. Bật pretty printer cho array output và so sánh với JSON Lines compact.
-9. Dùng Stream hoặc repository paging để ghi nhiều sản phẩm mà không gọi `findAll()` tạo một List lớn.
-10. Cố ý tạo một phần tử gây lỗi serialize và quan sát file đầu ra chưa hoàn chỉnh.
-11. Chuyển sang file tạm và chỉ move file khi sequence đóng thành công.
-12. Thử append batch thứ hai vào JSON Lines; kiểm tra delimiter giữa hai batch.
-13. Thử ghi array mode vào file đã có dữ liệu để thấy vì sao không thể append một array mới vào cuối tài liệu cũ.
-14. Viết test xác nhận số phần tử, hình dạng root, thứ tự record và giá trị sau khi đọc lại.
+1. Create an `ObjectWriter` via `mapper.writerFor(ProductExportDto.class)`.
+2. Write one product using `writeValueAsString` and `writeValue`.
+3. Create a `SequenceWriter` via `writeValuesAsArray` and write three products using `write` calls.
+4. Create another array using `writeAll(Iterable)` and `writeAll(Iterator)`.
+5. Read the array file back into `List<ProductExportDto>`.
+6. Create JSON Lines using `withRootValueSeparator("\n")` and `writeValues`.
+7. Read JSON Lines back line by line.
+8. Enable pretty printer for array output and compare with compact JSON Lines.
+9. Use a `Stream` or repository paging to write many products without calling `findAll()` to create a large `List`.
+10. Intentionally trigger a serialization error on one element and observe the incomplete output file.
+11. Switch to a temporary file and move the file only when the sequence closes successfully.
+12. Try appending a second batch to JSON Lines; verify the delimiter between the two batches.
+13. Try writing in array mode to a file that already has data to see why a new array cannot simply be appended to the end of an old document.
+14. Write tests verifying element count, root shape, record order, and values after reading back.
 
-Bài thực hành hoàn thành khi có thể chọn đúng writer mode cho hợp đồng đầu ra, ghi dữ liệu theo từng phần tử và xử lý được vòng đời file khi export thành công hoặc thất bại.
+The exercise is complete when you can select the right writer mode for the output contract, write data element by element, and handle the file lifecycle when export succeeds or fails.
 
-## 19. Nguyên tắc ghi nhớ
+## 19. Key Principles to Remember
 
-- `ObjectWriter` là cấu hình serialize có thể tái sử dụng; `SequenceWriter` là writer có trạng thái cho một sequence cụ thể.
-- Dùng `writeValue` cho một giá trị; dùng `writeValues` hoặc `writeValuesAsArray` cho nhiều giá trị.
-- `writeValuesAsArray` tạo một JSON document có root là array và tự quản lý dấu ngoặc/phân cách phần tử.
-- `writeValues` ghi nhiều root value nối tiếp; toàn bộ sequence không phải một JSON document chuẩn đơn.
-- `withRootValueSeparator("\n")` phù hợp để phân tách record JSON Lines compact; separator chỉ nằm giữa các root value.
-- JSON Lines, JSON array và JSON Text Sequences là các định dạng khác nhau.
-- `writeAll(Iterator)` cho phép ghi từ nguồn tuần tự; tránh tạo List lớn nếu mục tiêu là giảm bộ nhớ.
-- Đóng `SequenceWriter` để flush và hoàn tất cấu trúc, đặc biệt khi ghi array.
-- Không chia sẻ một SequenceWriter đang hoạt động giữa nhiều thread hoặc nhiều output.
-- Khi export file quan trọng, ghi file tạm và publish sau khi sequence hoàn tất thành công.
-- Quản lý rõ quyền sở hữu của SequenceWriter, JsonGenerator và OutputStream.
-- Kiểm tra định dạng thực tế bằng cách đọc lại bằng consumer đúng với giao thức đã chọn.
+- `ObjectWriter` is a reusable serialization configuration; `SequenceWriter` is a stateful writer for a specific sequence.
+- Use `writeValue` for one value; use `writeValues` or `writeValuesAsArray` for multiple values.
+- `writeValuesAsArray` creates a JSON document with an array root and automatically manages brackets/element delimiters.
+- `writeValues` writes consecutive root values; the entire sequence is not a single standard JSON document.
+- `withRootValueSeparator("\n")` is suitable for separating compact JSON Lines records; the separator is placed only between root values.
+- JSON Lines, JSON arrays, and JSON Text Sequences are different formats.
+- `writeAll(Iterator)` allows writing from a sequential source; avoid creating a large `List` if the goal is reducing memory.
+- Close `SequenceWriter` to flush and finalize structure, especially when writing an array.
+- Do not share an active `SequenceWriter` across multiple threads or multiple outputs.
+- For important file exports, write to a temporary file and publish only after the sequence completes successfully.
+- Clearly manage ownership of `SequenceWriter`, `JsonGenerator`, and `OutputStream`.
+- Verify the actual format by reading it back with a consumer matching the chosen protocol.
 
-Khi ghi nhiều giá trị, hãy xác định trước consumer cần một JSON array hay một sequence các JSON document, cấu hình `ObjectWriter` theo hợp đồng đó, rồi dùng `SequenceWriter` để ghi tuần tự và đóng đúng vòng đời output.
+When writing multiple values, first determine whether the consumer expects a JSON array or a sequence of JSON documents, configure `ObjectWriter` according to that contract, and then use `SequenceWriter` to write sequentially and close the output lifecycle properly.

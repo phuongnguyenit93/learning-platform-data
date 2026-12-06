@@ -1,127 +1,127 @@
-# Thiết kế graceful shutdown và thứ tự ngừng nhận yêu cầu
+# Designing Graceful Shutdown and Request Admission Stop Ordering
 
-> **Chương:** Phiên và kết nối  
-> **Học phần:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Sessions and Connections  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; practicing traffic shifting, health checks, release observability, data compatibility assurance, and rollback on Kubernetes or cloud.
 
-Khi một Pod hoặc instance cần dừng để deploy, scale down hay bảo trì, việc kết thúc process ngay lập tức có thể làm request đang xử lý bị ngắt, WebSocket bị rơi, RPC đang chạy thất bại hoặc client nhận lỗi kết nối. Graceful shutdown (dừng có kiểm soát) cho phép instance báo trước rằng nó sắp rời khỏi hệ thống, ngừng nhận công việc mới, hoàn tất hoặc đóng có chủ đích các request/connection đang tồn tại, rồi mới đóng dependency và thoát.
+When a Pod or instance needs to stop for a deployment, scale-down, or maintenance, terminating the process immediately can sever in-flight requests, drop WebSockets, fail active RPCs, or cause connection errors for clients. Graceful shutdown allows an instance to signal in advance that it is leaving the system, stop accepting new work, intentionally finish or close existing requests and connections, and only then close dependencies and exit.
 
-Thứ tự là yếu tố quyết định. Nếu đóng listener trước khi load balancer và service discovery ngừng gửi traffic, request mới vẫn có thể được định tuyến tới instance đang đóng. Nếu đóng database pool trước khi request đang chạy hoàn tất, handler có thể lỗi giữa chừng. Nếu chờ WebSocket vô hạn, rollout có thể không bao giờ hoàn tất và Pod cuối cùng vẫn bị kill khi hết termination grace period.
+Ordering is decisive. If you close the listener before the load balancer and service discovery stop sending traffic, new requests can still be routed to the shutting-down instance. If you close the database pool before in-flight requests finish, handlers can fail mid-execution. If you wait indefinitely for WebSockets, a rollout may never complete and the Pod will eventually be killed when the termination grace period expires.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt ngừng nhận request mới, drain request đang chạy và đóng session dài hạn.
-- Thiết kế state machine cho shutdown có giới hạn thời gian.
-- Chọn thứ tự phối hợp giữa readiness, endpoint removal, load balancer và application listener.
-- Drain HTTP/1.1 keep-alive, HTTP/2, gRPC, WebSocket và Server-Sent Events.
-- Tính shutdown budget và xử lý session không thể tự kết thúc trong thời hạn.
-- Cấu hình Kubernetes `preStop`, `SIGTERM`, `terminationGracePeriodSeconds`, readiness và PDB.
-- Đóng outbound connection pool sau khi handler đã hoàn tất.
-- Đo lường, kiểm thử và xử lý các tình huống shutdown không hoàn tất.
+- Distinguish stopping new request admission, draining in-flight requests, and closing long-lived sessions.
+- Design a time-bounded state machine for shutdown.
+- Choose the coordination order across readiness, endpoint removal, load balancers, and application listeners.
+- Drain HTTP/1.1 keep-alive, HTTP/2, gRPC, WebSockets, and Server-Sent Events.
+- Calculate a shutdown budget and handle sessions that cannot finish naturally within the deadline.
+- Configure Kubernetes `preStop`, `SIGTERM`, `terminationGracePeriodSeconds`, readiness, and PDBs.
+- Close outbound connection pools after handlers complete.
+- Measure, test, and handle incomplete shutdown scenarios.
 
-## 1. Graceful shutdown bảo vệ điều gì?
+## 1. What does graceful shutdown protect?
 
-Một service có nhiều loại hoạt động tồn tại đồng thời:
+A service runs multiple types of concurrent activity:
 
-- Request ngắn như HTTP GET/POST.
-- Request dài như export report, upload hoặc streaming.
-- Connection keep-alive được tái sử dụng cho nhiều request.
-- HTTP/2 hoặc gRPC connection mang nhiều stream/RPC đồng thời.
-- WebSocket/SSE giữ kết nối lâu để gửi dữ liệu liên tục.
-- Outbound connection tới database, cache, broker hoặc service khác.
+- Short requests such as HTTP GET/POST.
+- Long requests such as report exports, uploads, or streaming.
+- Keep-alive connections reused across multiple requests.
+- HTTP/2 or gRPC connections carrying multiple concurrent streams/RPCs.
+- WebSockets/SSE holding long-lived connections for continuous data delivery.
+- Outbound connections to databases, caches, brokers, or other services.
 
-Graceful shutdown cần xử lý riêng từng loại. Việc đánh dấu Pod NotReady không tự đóng các kết nối đang mở. Việc đóng listener không tự hoàn tất các request đang chạy. Việc gọi `SIGTERM` không bảo đảm framework tự drain mọi protocol.
+Graceful shutdown must handle each type separately. Marking a Pod NotReady does not automatically close open connections. Closing the listener does not automatically finish in-flight requests. Sending `SIGTERM` does not guarantee a framework drains every protocol automatically.
 
-### 1.1. Ba mục tiêu cần đạt
+### 1.1. Three goals to achieve
 
-1. **Ngăn nhận công việc mới:** hệ thống điều phối không chọn instance này cho request hoặc connection mới.
-2. **Hoàn tất công việc đang tồn tại:** request/RPC ngắn được hoàn tất trong thời hạn; session dài được thông báo và đóng hoặc chuyển trạng thái theo policy.
-3. **Đóng dependency an toàn:** chỉ đóng database pool, broker client và outbound connection sau khi handler không còn cần chúng.
+1. **Prevent new work admission:** the orchestration/routing layer stops selecting this instance for new requests or connections.
+2. **Finish existing work:** short requests/RPCs complete within the deadline; long sessions are notified and closed or transitioned according to policy.
+3. **Close dependencies safely:** close database pools, broker clients, and outbound connections only after handlers no longer need them.
 
-### 1.2. Graceful shutdown khác restart và crash
+### 1.2. Graceful shutdown vs. restarts and crashes
 
-| Tình huống | Đặc điểm | Kết quả mong muốn |
+| Scenario | Characteristics | Desired outcome |
 |---|---|---|
-| Graceful shutdown | Có tín hiệu và thời gian để drain | Request hoàn tất hoặc được đóng có chủ đích |
-| Restart cưỡng bức | Process dừng đột ngột hoặc hết grace period | Client có thể phải retry; server cần chịu được xử lý lại |
-| Node/host crash | Không có cơ hội chạy shutdown hook | Client reconnect; trạng thái quan trọng phải nằm ngoài process |
-| Rolling Update | Pod cũ bị thay thế dần | Pod mới Ready trước khi Pod cũ rời traffic |
-| Scale down | Replica bị giảm | Các Pod bị chọn vẫn drain theo cùng chính sách |
+| Graceful shutdown | Receives signal and time to drain | Requests complete or are closed intentionally |
+| Forced restart | Process stops abruptly or grace period expires | Clients may have to retry; server must tolerate reprocessing |
+| Node/host crash | No opportunity to run shutdown hooks | Clients reconnect; critical state must live outside the process |
+| Rolling Update | Old Pods are replaced gradually | New Pods become Ready before old Pods leave traffic |
+| Scale down | Replicas are reduced | Selected Pods still drain under the same policy |
 
-Graceful shutdown giảm lỗi khi dừng có kế hoạch, nhưng không loại bỏ nhu cầu idempotency, retry và phục hồi khi process chết đột ngột.
+Graceful shutdown reduces errors during planned stops, but it does not eliminate the need for idempotency, retries, and recovery when a process dies unexpectedly.
 
-## 2. Thứ tự ngừng nhận yêu cầu
+## 2. Ordering for stopping request admission
 
-Một trình tự phổ biến là: đánh dấu đang drain → readiness chuyển NotReady → chờ endpoint/load balancer cập nhật → ngừng nhận connection/request mới → drain request và session đang mở → đóng outbound dependency → thoát process.
+A common sequence is: mark draining -> readiness becomes NotReady -> wait for endpoints/load balancers to update -> stop accepting new connections/requests -> drain open requests and sessions -> close outbound dependencies -> exit process.
 
-Không nên hiểu đây là một chuỗi thời gian tuyệt đối giống nhau ở mọi nền tảng. Endpoint controller, ingress, cloud load balancer và application hook có thể hoạt động bất đồng bộ. Thiết kế cần đo propagation thực tế và có bước xác nhận thay vì chỉ sleep một khoảng thời gian tùy ý.
+Do not treat this as an identical absolute timeline across all platforms. Endpoint controllers, ingress, cloud load balancers, and application hooks may act asynchronously. Designs must measure actual propagation and include verification rather than merely sleeping for an arbitrary interval.
 
-### 2.1. State machine gợi ý
+### 2.1. Suggested state machine
 
-| Trạng thái | Hành động | Điều kiện chuyển tiếp |
+| State | Actions | Transition condition |
 |---|---|---|
-| `RUNNING` | Nhận request và connection mới bình thường | Nhận tín hiệu shutdown |
-| `DRAINING` | Ghi nhận drain mode, readiness trả NotReady | Endpoint/service discovery bắt đầu loại instance |
-| `DEREGISTERING` | Chờ routing layer ngừng chọn instance cho kết nối mới | Propagation/ack đạt hoặc hết propagation budget |
-| `STOP_ACCEPTING` | Đóng listener hoặc từ chối connection mới; phát tín hiệu protocol phù hợp | Không còn connection/request mới hợp lệ |
-| `DRAINING_ACTIVE` | Hoàn tất request/RPC đang chạy; thông báo và đóng session dài | Active work bằng 0 hoặc hết drain deadline |
-| `CLOSING_DEPENDENCIES` | Đóng pool và client outbound theo thứ tự | Dependency đã đóng hoặc đạt close timeout |
-| `EXITED` | Process thoát với mã trạng thái phù hợp | Hoàn tất |
-| `FORCED_EXIT` | Hết grace period hoặc lỗi không thể phục hồi | Hệ thống runtime buộc kết thúc |
+| `RUNNING` | Accept new requests and connections normally | Shutdown signal received |
+| `DRAINING` | Record drain mode, readiness returns NotReady | Endpoints/service discovery begin removing the instance |
+| `DEREGISTERING` | Wait for routing layer to stop selecting instance for new connections | Propagation/ack achieved or propagation budget reached |
+| `STOP_ACCEPTING` | Close listener or reject new connections; emit protocol-appropriate signals | No more valid new connections/requests |
+| `DRAINING_ACTIVE` | Finish in-flight requests/RPCs; notify and close long-lived sessions | Active work hits 0 or drain deadline reached |
+| `CLOSING_DEPENDENCIES` | Close outbound pools and clients in order | Dependencies closed or close timeout reached |
+| `EXITED` | Process exits with appropriate exit code | Completed |
+| `FORCED_EXIT` | Grace period expired or unrecoverable error | Runtime forces termination |
 
-`DRAINING` và `STOP_ACCEPTING` là hai mốc khác nhau. Trong giai đoạn đầu, ứng dụng có thể vẫn giữ listener mở để các request đã được định tuyến trước đó hoàn tất handshake hoặc nhận phản hồi có kiểm soát. Sau khi routing layer đã ngừng gửi connection mới, ứng dụng mới đóng listener hoặc chuyển sang từ chối connection mới.
+`DRAINING` and `STOP_ACCEPTING` are two distinct milestones. Initially, the application can keep its listener open so requests already routed to it can finish handshakes or receive controlled responses. Only after the routing layer stops sending new connections should the application close its listener or start rejecting new connections.
 
-### 2.2. Sơ đồ thứ tự
+### 2.2. Sequence diagram
 
 ```mermaid
 flowchart TD
-    A[Nhận SIGTERM hoặc lệnh drain] --> B[Đặt trạng thái DRAINING]
-    B --> C[Readiness trả NotReady]
-    C --> D[Endpoint / ingress / load balancer cập nhật]
-    D --> E[Chờ propagation và xác nhận deregistration]
-    E --> F[Ngừng nhận connection mới]
-    F --> G[Drain request và RPC đang chạy]
-    F --> H[Thông báo, đóng session dài hạn]
-    G --> I{Còn active work khi hết deadline?}
+    A[Receive SIGTERM or drain command] --> B[Set state to DRAINING]
+    B --> C[Readiness returns NotReady]
+    C --> D[Endpoint / ingress / load balancer updates]
+    D --> E[Wait for propagation and confirm deregistration]
+    E --> F[Stop accepting new connections]
+    F --> G[Drain in-flight requests and RPCs]
+    F --> H[Notify and close long-lived sessions]
+    G --> I{Active work left at deadline?}
     H --> I
-    I -->|Có| J[Đóng cưỡng bức theo policy, ghi metric]
-    I -->|Không| K[Đóng DB/cache/broker outbound pool]
+    I -->|Yes| J[Force close per policy, record metrics]
+    I -->|No| K[Close DB/cache/broker outbound pools]
     J --> K
-    K --> L[Thoát process]
+    K --> L[Exit process]
 ```
 
-Thứ tự thực tế giữa request ngắn và session dài có thể chạy song song sau khi ngừng nhận mới. Tuy nhiên, outbound dependency chỉ nên đóng khi các handler/session cần nó đã hoàn tất hoặc đã được chuyển sang trạng thái không còn sử dụng dependency đó.
+In practice, short requests and long sessions can drain in parallel after new admission stops. However, outbound dependencies should only close once handlers and sessions requiring them have completed or moved to a state that no longer uses them.
 
-### 2.3. Tại sao readiness phải đổi trước?
+### 2.3. Why must readiness change first?
 
-Readiness cho biết instance có nên nhận traffic mới hay không. Khi bắt đầu drain, endpoint nên được đánh dấu không sẵn sàng trước khi listener bị đóng. Điều này cho routing layer thời gian cập nhật danh sách backend.
+Readiness indicates whether an instance should receive new traffic. When draining begins, the endpoint should be marked not ready before the listener closes. This gives the routing layer time to update its backend list.
 
-Readiness không phải cơ chế đóng kết nối. Một HTTP keep-alive hoặc HTTP/2 connection đã được thiết lập có thể tiếp tục gửi request/stream đến instance cũ. Vì vậy, cần thêm protocol drain và giới hạn thời gian connection.
+Readiness is not a connection-closing mechanism. An already-established HTTP keep-alive or HTTP/2 connection can continue sending requests/streams to the old instance. Therefore, protocol-level draining and connection age limits are also needed.
 
-### 2.4. Không phụ thuộc vào sleep cố định
+### 2.4. Do not rely on fixed sleeps
 
-Một lệnh `sleep 10` trong shutdown hook không chứng minh mọi load balancer đã cập nhật. Thời gian propagation phụ thuộc EndpointSlice, ingress controller, cloud LB, health check interval, connection draining và mạng.
+A `sleep 10` in a shutdown hook does not prove every load balancer has updated. Propagation time depends on EndpointSlice, ingress controllers, cloud LBs, health check intervals, connection draining, and networking.
 
-Ưu tiên:
+Prefer:
 
-- Theo dõi endpoint state hoặc deregistration acknowledgement nếu nền tảng cung cấp.
-- Đo thời gian từ readiness false đến request mới cuối cùng tới instance.
-- Chọn propagation budget dựa trên p99/p99.9 thực đo và thêm margin.
-- Có timeout rõ ràng để shutdown không chờ vô hạn.
-- Nếu không thể nhận acknowledgement, giữ một khoảng chờ có căn cứ và tiếp tục quan sát lỗi connection.
+- Observing endpoint state or deregistration acknowledgements if the platform provides them.
+- Measuring the time from readiness false until the last new request arrives at the instance.
+- Choosing a propagation budget based on measured p99/p99.9 plus margin.
+- Setting explicit timeouts so shutdown does not wait indefinitely.
+- If acknowledgements are unavailable, keeping an evidence-based wait window and continuing to monitor connection errors.
 
-## 3. Ngừng nhận request mới nhưng giữ request đang chạy
+## 3. Stopping new requests while keeping in-flight requests
 
-### 3.1. Drain mode ở application
+### 3.1. Application drain mode
 
-Ứng dụng nên có một cờ drain mode được bật một lần và không tự quay về `RUNNING` trong cùng vòng đời process. Khi cờ được bật:
+Applications should have a one-way drain mode flag that never reverts to `RUNNING` within the same process lifecycle. When enabled:
 
-- Readiness endpoint trả trạng thái không sẵn sàng.
-- Admission middleware từ chối request mới nếu request đến sau mốc stop-accepting.
-- Request đã được nhận tiếp tục chạy trong giới hạn thời gian.
-- Metrics ghi số request active và thời gian drain.
-- Endpoint quản trị chỉ cho phép thao tác drain từ nguồn tin cậy.
+- The readiness endpoint returns not ready.
+- Admission middleware rejects new requests arriving after the stop-accepting milestone.
+- Already-admitted requests continue running within time limits.
+- Metrics record active request counts and drain duration.
+- Admin endpoints only permit drain operations from trusted sources.
 
-Ví dụ pseudo-code:
+Example pseudocode:
 
 ```text
 on_shutdown_signal():
@@ -138,199 +138,199 @@ on_shutdown_signal():
         exit_process()
 ```
 
-Đây là trình tự khái niệm. Trong triển khai thực tế, request drain và session close có thể diễn ra song song với deadline riêng. Cần tránh gọi shutdown handler nhiều lần làm lặp side effect; tín hiệu lặp nên idempotent.
+This is a conceptual sequence. In real implementations, request draining and session closing may run concurrently with separate deadlines. Avoid running shutdown handlers multiple times and repeating side effects; repeated signals should be idempotent.
 
-### 3.2. Request mới đến sau khi bắt đầu drain
+### 3.2. New requests arriving after drain begins
 
-Có thể có race giữa endpoint removal và routing cache. Nếu request mới vẫn tới instance:
+Races can occur between endpoint removal and routing caches. If a new request still reaches the instance:
 
-- Nếu listener vẫn mở trong propagation phase, server có thể trả `503 Service Unavailable` hoặc phản hồi retryable phù hợp cho request chưa được nhận.
-- Với HTTP/1.1, có thể trả header `Connection: close` cho response cuối cùng trong thời gian drain để client không tái sử dụng connection.
-- Không trả lỗi cho request đã bắt đầu xử lý chỉ vì drain mode vừa bật.
-- Client cần retry có backoff/jitter và idempotency key cho thao tác ghi.
+- If the listener remains open during the propagation phase, the server can return `503 Service Unavailable` or an appropriate retryable response for requests not yet admitted.
+- For HTTP/1.1, return `Connection: close` on the final response during drain so clients do not reuse the connection.
+- Do not fail requests that already started processing just because drain mode was enabled.
+- Clients must retry with backoff/jitter and use idempotency keys for write operations.
 
-Không retry tự động một POST có side effect nếu client không biết request đã commit hay chưa. Với thao tác quan trọng, cần idempotency key hoặc truy vấn trạng thái trước khi gửi lại.
+Never automatically retry a POST with side effects if the client does not know whether the request committed. For critical operations, use an idempotency key or query operation status before resending.
 
-### 3.3. Giới hạn thời gian request
+### 3.3. Bounding request duration
 
-Request có thể kéo dài hơn termination grace period. Mỗi loại request cần deadline riêng:
+Requests can outlive the termination grace period. Each request type needs its own deadline:
 
-- Request API thông thường: deadline ngắn theo SLO.
-- Export/report: có thể lưu job và trả job ID thay vì giữ HTTP connection.
-- Upload: hỗ trợ resume/chunk hoặc từ chối phần mới khi đang drain.
-- Streaming: gửi thông báo kết thúc và cho client reconnect.
-- Transaction quan trọng: hoàn tất transaction nguyên tử hoặc rollback transaction chưa commit.
+- Standard API requests: short deadline matching the SLO.
+- Exports/reports: persist a job and return a job ID instead of holding an HTTP connection.
+- Uploads: support resume/chunking or reject new parts while draining.
+- Streaming: send an end notice and let clients reconnect.
+- Critical transactions: complete atomic transactions or roll back uncommitted ones.
 
-Không để request không giới hạn giữ process sống mãi. Nếu deadline kết thúc, trả lỗi/close có chủ đích và ghi rõ trạng thái để client xử lý.
+Do not let unbounded requests keep a process alive forever. When a deadline expires, return an error/close intentionally and record status cleanly for client handling.
 
-## 4. Drain theo giao thức kết nối
+## 4. Draining by connection protocol
 
-Mỗi protocol có cách báo cho peer rằng server sắp ngừng phục vụ. Đóng TCP socket đột ngột là phương án cuối cùng vì client có thể thấy reset hoặc timeout.
+Each protocol has a way to signal to peers that the server is stopping service. Abruptly closing TCP sockets is a last resort because clients can see resets or timeouts.
 
 ### 4.1. HTTP/1.1 keep-alive
 
-HTTP/1.1 có thể tái sử dụng một TCP connection cho nhiều request. Sau khi instance vào drain:
+HTTP/1.1 can reuse a TCP connection across multiple requests. Once the instance enters drain:
 
-- Không nhận connection mới sau thời điểm stop-accepting.
-- Hoàn tất request đang chạy.
-- Với response cuối cùng trên connection đang drain, gửi `Connection: close` nếu phù hợp để báo client không tái sử dụng connection.
-- Đóng socket sau khi response đã flush.
-- Đặt idle timeout và maximum connection age để connection không tồn tại vô hạn.
+- Stop accepting new connections after the stop-accepting point.
+- Finish in-flight requests.
+- On the final response over a draining connection, send `Connection: close` where appropriate to tell the client not to reuse the connection.
+- Close the socket after the response flushes.
+- Set idle timeouts and maximum connection age so connections do not live forever.
 
-Header `Connection: close` không phải cách đóng mọi kết nối ngay lập tức; nó báo peer đóng sau response hiện tại. Proxy có thể quản lý connection pool riêng nên phải kiểm tra cả kết nối client→proxy và proxy→backend.
+The `Connection: close` header does not immediately close all connections; it tells the peer to close after the current response. Proxies may manage separate connection pools, so verify both client->proxy and proxy->backend connections.
 
 ### 4.2. HTTP/2
 
-HTTP/2 cho phép nhiều stream đồng thời trên một connection. Đóng TCP ngay có thể làm nhiều stream đang hoạt động bị ảnh hưởng.
+HTTP/2 multiplexes multiple concurrent streams over one connection. Closing TCP immediately can disrupt many active streams.
 
-Graceful drain thường dùng frame `GOAWAY` để thông báo endpoint không nhận stream mới trên connection đó. Các stream đã được chấp nhận có thể hoàn tất theo deadline. Client có thể thiết lập connection mới tới endpoint khác.
+Graceful drain typically uses a `GOAWAY` frame to announce that the endpoint will accept no new streams on that connection. Already-accepted streams can finish within their deadlines. Clients can open new connections to other endpoints.
 
-Cần kiểm tra:
+Verify:
 
-- Server/proxy có gửi GOAWAY khi shutdown không?
-- Stream nào đã được chấp nhận và stream nào cần retry?
-- Client có retry an toàn và giữ request ID/idempotency key không?
-- Connection có được đóng sau khi active stream về 0 hoặc hết timeout không?
+- Does the server/proxy send `GOAWAY` on shutdown?
+- Which streams were accepted and which need retrying?
+- Do clients retry safely and preserve request IDs/idempotency keys?
+- Is the connection closed once active streams hit 0 or timeout expires?
 
 ### 4.3. gRPC
 
-gRPC thường chạy trên HTTP/2 và có thể có unary RPC, client/server streaming hoặc bidirectional streaming. Dùng graceful stop API của server library để ngừng nhận RPC mới và chờ RPC đang chạy trong giới hạn.
+gRPC typically runs over HTTP/2 and supports unary RPCs, client/server streaming, or bidirectional streaming. Use the server library's graceful stop API to stop accepting new RPCs and wait for active RPCs within limits.
 
-Với stream dài, cần deadline hoặc protocol-level signal để client reconnect. Một số thư viện có graceful stop với timeout; sau timeout có thể force stop. Kiểm tra hành vi chính xác của runtime/language và phiên bản gRPC đang dùng.
+For long streams, use deadlines or protocol-level signals so clients reconnect. Some libraries accept a timeout on graceful stop before forcing a stop. Verify the exact behavior of your runtime/language and gRPC version.
 
 ### 4.4. WebSocket
 
-WebSocket là connection dài hạn. Khi drain:
+WebSockets are long-lived connections. When draining:
 
-1. Đánh dấu instance không nhận handshake mới.
-2. Gửi close frame với mã phù hợp, thường `1001 Going Away`, kèm thông báo ngắn nếu ứng dụng có quy ước.
-3. Cho client thời gian đóng handshake và lưu state cần thiết.
-4. Đóng socket trước drain deadline.
-5. Client reconnect tới endpoint mới với backoff và jitter.
+1. Mark the instance as rejecting new handshakes.
+2. Send a close frame with an appropriate code, commonly `1001 Going Away`, with a brief reason if specified by application convention.
+3. Give the client time to complete the close handshake and save required state.
+4. Close the socket before the drain deadline.
+5. Clients reconnect to a new endpoint with backoff and jitter.
 
-Nếu session cần tiếp tục sau reconnect, lưu state ở shared store hoặc cung cấp resume token/cursor. Sticky session chỉ giúp định tuyến vào cùng backend trong thời gian connection còn sống; nó không bảo đảm session sống qua Pod termination.
+If sessions must continue across reconnects, store state in a shared store or provide resume tokens/cursors. Sticky sessions only route to the same backend while the connection is alive; they do not keep sessions alive across Pod termination.
 
 ### 4.5. Server-Sent Events (SSE)
 
-SSE giữ HTTP response mở để server gửi event một chiều. Khi drain:
+SSE keeps an HTTP response open for unidirectional server events. When draining:
 
-- Gửi event báo server sắp đóng nếu client protocol có hỗ trợ.
-- Flush event cuối và đóng response có chủ đích.
-- Client reconnect và gửi `Last-Event-ID` nếu cơ chế event ID được triển khai.
-- Server mới tiếp tục từ cursor đã lưu, tránh mất hoặc gửi lặp ngoài kiểm soát.
+- Send an event notifying of impending server shutdown if the client protocol supports it.
+- Flush the final event and close the response intentionally.
+- Clients reconnect and send `Last-Event-ID` if event IDs are implemented.
+- New servers resume from the saved cursor, avoiding uncontrolled drops or duplicates.
 
-### 4.6. Database và outbound connection pool
+### 4.6. Databases and outbound connection pools
 
-Sau khi request/stream đã kết thúc, đóng pool theo thứ tự:
+After requests/streams end, close pools in order:
 
-1. Ngừng nhận request/handler mới có thể tạo truy vấn.
-2. Chờ handler và transaction đang chạy hoàn tất.
-3. Dừng scheduler/producer nội bộ có thể mở connection mới theo policy riêng.
-4. Flush telemetry/log cần thiết.
-5. Đóng broker, cache và database pool theo thứ tự dependency.
-6. Thoát process.
+1. Stop accepting new requests/handlers that could issue queries.
+2. Wait for running handlers and transactions to finish.
+3. Stop internal schedulers/producers that could open new connections under their own policies.
+4. Flush required telemetry/logs.
+5. Close broker, cache, and database pools in dependency order.
+6. Exit the process.
 
-Không đóng database pool ngay khi nhận SIGTERM nếu HTTP handler còn đang chạy. Ngược lại, không giữ pool mở sau khi tất cả handler đã dừng quá lâu; connection có thể giữ quota và làm shutdown kéo dài.
+Do not close database pools immediately upon receiving SIGTERM while HTTP handlers are still running. Conversely, do not leave pools open long after all handlers have stopped; idle connections consume quotas and prolong shutdown.
 
-## 5. Session dài hạn và trạng thái cần bảo toàn
+## 5. Long-lived sessions and state to preserve
 
-### 5.1. Session không đồng nghĩa connection
+### 5.1. Session does not equal connection
 
-Một user session có thể tồn tại lâu hơn một TCP connection. Ví dụ user đăng nhập trên trình duyệt, connection WebSocket bị đóng rồi mở lại; session xác thực vẫn tồn tại nếu token/cookie và server-side state còn hợp lệ.
+A user session can outlive a TCP connection. For instance, a browser user logs in, their WebSocket closes and reopens, and the authentication session remains valid as long as the token/cookie and server-side state remain valid.
 
-Phân biệt:
+Distinguish:
 
 - **Transport connection:** TCP/TLS/QUIC connection.
-- **Protocol stream:** HTTP/2 stream, gRPC RPC hoặc SSE response.
-- **Application session:** trạng thái đăng nhập, giỏ hàng, workflow hoặc phiên tương tác.
-- **Server-local state:** dữ liệu chỉ nằm trong memory của một instance.
+- **Protocol stream:** HTTP/2 stream, gRPC RPC, or SSE response.
+- **Application session:** login state, cart, workflow, or interaction session.
+- **Server-local state:** data held only in a single instance's memory.
 
-Graceful shutdown có thể đóng transport mà không làm mất application session nếu state được lưu bền vững hoặc client có thể khôi phục. Trạng thái quan trọng không nên chỉ nằm trong memory của Pod nếu cần sống qua deploy.
+Graceful shutdown can close the transport without losing the application session if state is durably persisted or recoverable by the client. Critical state must not reside solely in Pod memory if it must survive deployments.
 
-### 5.2. Chuyển session hoặc reconnect
+### 5.2. Session migration or reconnect
 
-Các lựa chọn:
+Options:
 
-- **Reconnect:** client kết nối lại tới instance khác và tải session từ shared store.
-- **Resume token/cursor:** client gửi token/cursor để tiếp tục stream hoặc workflow.
-- **Session handoff:** server ghi checkpoint rồi cấp thông tin tiếp tục cho instance mới.
-- **Close and restart:** đóng session có chủ đích và yêu cầu người dùng khởi động lại luồng.
+- **Reconnect:** client reconnects to another instance and loads the session from a shared store.
+- **Resume token/cursor:** client sends a token/cursor to resume a stream or workflow.
+- **Session handoff:** server writes a checkpoint and issues continuation info for the new instance.
+- **Close and restart:** close the session intentionally and ask the user to restart the flow.
 
-Không phải session nào cũng cần migrate. Chọn cách phù hợp với tính chất nghiệp vụ và chi phí đồng bộ.
+Not every session needs migration. Pick the option matching business needs and synchronization cost.
 
-### 5.3. Xử lý session không thể đóng ngay
+### 5.3. Handling sessions that cannot close immediately
 
-Nếu một WebSocket hoặc stream không thể kết thúc trong deadline:
+If a WebSocket or stream cannot finish within the deadline:
 
-- Gửi thông báo và close frame trước deadline.
-- Lưu cursor/checkpoint hoặc state tối thiểu.
-- Đặt maximum lifetime để session có cơ hội reconnect định kỳ.
-- Có policy force close khi hết grace period.
-- Ghi metric số session bị force close và nguyên nhân.
+- Send a notice and close frame before the deadline.
+- Save a cursor/checkpoint or minimal state.
+- Enforce a maximum lifetime so sessions periodically reconnect.
+- Have a force-close policy when the grace period expires.
+- Record metrics on force-closed sessions and reasons.
 
-Không cho một session vô hạn chặn rollout. Với kết nối quan trọng, thiết kế reconnect/resume là một phần của protocol ứng dụng.
+Do not let an unbounded session block a rollout. For critical connections, design reconnect/resume as part of the application protocol.
 
-## 6. Tính shutdown budget
+## 6. Calculating a shutdown budget
 
-Kubernetes hoặc process supervisor chỉ dành cho ứng dụng một khoảng thời gian trước khi kết thúc cưỡng bức. Shutdown plan phải nằm trong ngân sách đó.
+Kubernetes or a process supervisor grants an application only a bounded window before forced termination. The shutdown plan must fit inside that budget.
 
-### 6.1. Các thành phần thời gian
+### 6.1. Time components
 
-Gọi:
+Let:
 
-- (T_{prop}): thời gian readiness/endpoint/load balancer propagation chưa được tiêu thụ trước khi process bắt đầu phần drain sau SIGTERM.
-- (T_{req}): thời gian chờ request/RPC đang chạy.
-- (T_{session}): thời gian thông báo và đóng session dài hạn.
-- (T_{deps}): thời gian đóng outbound dependency và flush dữ liệu.
-- (T_{hook}): thời gian chạy `preStop` hoặc hook trước tín hiệu process.
-- (T_{margin}): khoảng dự phòng cho scheduling, jitter và sai số đo.
+- $T_{prop}$: readiness/endpoint/load balancer propagation time not already consumed before the process begins its post-SIGTERM drain phase.
+- $T_{req}$: wait time for in-flight requests/RPCs.
+- $T_{session}$: time to notify and close long-lived sessions.
+- $T_{deps}$: time to close outbound dependencies and flush data.
+- $T_{hook}$: runtime of `preStop` or pre-signal hooks.
+- $T_{margin}$: buffer for scheduling, jitter, and measurement variance.
 
-Nếu propagation wait, request drain và session drain được thực hiện sau hook, ước lượng bảo thủ là:
+If propagation wait, request drain, and session drain execute after the hook, a conservative estimate is:
 
 \[
 T_{grace} \geq T_{hook} + T_{prop} + \max(T_{req}, T_{session}) + T_{deps} + T_{margin}
 \]
 
-Nếu request drain và session drain chạy tuần tự, phải dùng tổng thời gian của hai giai đoạn thay vì `max`. Nếu `preStop` đã chờ hết propagation window, không cộng lại cùng khoảng đó vào `T_{prop}`; hãy tính mỗi khoảng thời gian đúng một lần. Cần tính theo cách triển khai thực tế, không dùng công thức để che đi một bước đang chờ vô hạn.
+If request drain and session drain run sequentially, use the sum of both phases instead of `max`. If `preStop` already waits out the full propagation window, do not double-count that same interval in $T_{prop}$; count each duration once. Calculate based on actual implementation rather than using a formula to hide an unbounded wait step.
 
-### 6.2. Ví dụ
+### 6.2. Example
 
-Giả sử đo staging cho thấy:
+Suppose staging measurements show:
 
-| Thành phần | Ngân sách |
+| Component | Budget |
 |---|---:|
-| Hook bật drain mode rồi trả về | 3 giây |
-| Endpoint/LB propagation còn lại sau hook | 8 giây |
-| Request/RPC đang chạy | 20 giây |
-| WebSocket close/reconnect notice | 15 giây |
-| Đóng outbound pool và flush | 5 giây |
-| Margin | 10 giây |
+| Hook enables drain mode and returns | 3 seconds |
+| Remaining endpoint/LB propagation after hook | 8 seconds |
+| In-flight requests/RPCs | 20 seconds |
+| WebSocket close/reconnect notice | 15 seconds |
+| Closing outbound pools and flushing | 5 seconds |
+| Margin | 10 seconds |
 
-Nếu request và session drain chạy song song, tổng ước lượng là 3 + 8 + max(20, 15) + 5 + 10 = 46 giây. Nếu tuần tự, cần 61 giây. Có thể cấu hình grace period 75–90 giây sau khi kiểm thử và tính cả giới hạn của nền tảng. Đây chỉ là ví dụ; hãy dùng p99/p99.9 và worst-case có thể kiểm soát.
+If request and session drains run in parallel, the estimated total is 3 + 8 + max(20, 15) + 5 + 10 = 46 seconds. If sequential, 61 seconds are needed. You might configure a 75–90 second grace period after testing and checking platform limits. This is only an example; use measured p99/p99.9 and manageable worst-case bounds.
 
-### 6.3. Deadline lồng nhau
+### 6.3. Nested deadlines
 
-Các timeout phải giảm dần theo tầng:
+Timeouts must decrease across layers:
 
-- Client request timeout không được dài hơn khả năng server hoàn tất request.
-- Application drain deadline phải ngắn hơn process grace period.
-- `preStop` hook phải nằm trong tổng termination grace period, không được coi là thời gian miễn phí.
-- Load balancer deregistration delay và idle timeout phải phù hợp với application drain.
-- Session max lifetime/close timeout phải có điểm kết thúc trước khi process bị kill.
+- Client request timeout must not exceed the server's ability to finish requests.
+- Application drain deadline must be shorter than the process grace period.
+- `preStop` hooks must fit within the total termination grace period; they are not free extra time.
+- Load balancer deregistration delay and idle timeout must align with application drain.
+- Session max lifetime/close timeouts must end before the process is killed.
 
-Nếu load balancer chờ 60 giây nhưng Pod chỉ có 30 giây grace period, Pod có thể bị kill trước khi LB ngừng gửi traffic. Nếu app chờ request 120 giây nhưng grace period là 60 giây, request dài có thể bị cắt ở giây 60.
+If a load balancer waits 60 seconds while a Pod only has a 30-second grace period, the Pod can be killed before the LB stops sending traffic. If the app waits 120 seconds for requests while the grace period is 60 seconds, long requests can be cut at second 60.
 
-## 7. Graceful shutdown trên Kubernetes
+## 7. Graceful shutdown on Kubernetes
 
-### 7.1. Pod termination diễn ra thế nào?
+### 7.1. How does Pod termination work?
 
-Khi Pod bị xóa hoặc Deployment thay thế Pod, Kubernetes bắt đầu termination. Control plane bắt đầu cập nhật EndpointSlice để đánh dấu endpoint đang terminating/not-ready, trong khi kubelet chạy `preStop` hook nếu có; hai hoạt động này có thể diễn ra đồng thời. Sau khi hook hoàn tất, container nhận tín hiệu dừng (thường là `SIGTERM`); hết `terminationGracePeriodSeconds`, runtime có thể gửi `SIGKILL`.
+When a Pod is deleted or a Deployment replaces a Pod, Kubernetes begins termination. The control plane starts updating EndpointSlices to mark the endpoint terminating/not-ready, while kubelet runs the `preStop` hook if present; these two actions can occur concurrently. After the hook completes, the container receives a stop signal (usually `SIGTERM`); once `terminationGracePeriodSeconds` expires, the runtime can send `SIGKILL`.
 
-Một số hoạt động như endpoint propagation và `preStop` có thể diễn ra bất đồng bộ. Không dựa vào giả định rằng mọi proxy đã bỏ endpoint trước khi hook bắt đầu. Ứng dụng cần readiness false, drain mode và quan sát request còn đến trong khoảng propagation.
+Activities such as endpoint propagation and `preStop` can happen asynchronously. Do not assume every proxy has dropped the endpoint before the hook starts. The application needs readiness false, drain mode, and monitoring of requests still arriving during propagation.
 
-`terminationGracePeriodSeconds` là tổng thời gian cho termination, bao gồm cả thời gian chạy `preStop`. Nếu hook chờ 20 giây và grace period là 60 giây, ứng dụng sau SIGTERM chỉ còn khoảng 40 giây cho phần còn lại.
+`terminationGracePeriodSeconds` is the total time for termination, including `preStop` execution. If a hook waits 20 seconds within a 60-second grace period, the application only has roughly 40 seconds left after SIGTERM for everything else.
 
-### 7.2. Ví dụ Deployment
+### 7.2. Deployment example
 
 ```yaml
 apiVersion: apps/v1
@@ -380,270 +380,270 @@ spec:
                 port: admin
 ```
 
-Ví dụ giả định ứng dụng cung cấp endpoint quản trị `/internal/drain` để bật drain mode, làm readiness chuyển NotReady rồi trả về. Sau đó handler `SIGTERM` tiếp tục chờ propagation budget trước khi đóng listener. Endpoint này phải được bảo vệ, không expose công khai. Thay image digest bằng artifact đã xác minh. Cấu hình thực tế cần được kiểm tra theo ingress, service mesh và load balancer đang dùng.
+This example assumes the application exposes an admin endpoint `/internal/drain` to enable drain mode, flip readiness to NotReady, and return. Then the `SIGTERM` handler waits out the propagation budget before closing the listener. This endpoint must be protected and never exposed publicly. Replace the image digest with a verified artifact. Actual configurations must be tested against your ingress, service mesh, and load balancer.
 
-### 7.3. Readiness và liveness có mục tiêu khác nhau
+### 7.3. Readiness and liveness have different purposes
 
-- Readiness: instance có nhận traffic mới hay không. Khi drain bắt đầu, trả NotReady.
-- Liveness: process còn sống và có thể tiếp tục chạy hay không. Không đổi liveness thành fail chỉ để rút instance khỏi traffic; kubelet có thể restart process và cắt request đang chạy.
-- Startup probe: dành cho ứng dụng khởi động chậm, tránh liveness kiểm tra quá sớm.
+- Readiness: whether the instance should receive new traffic. When drain starts, return NotReady.
+- Liveness: whether the process is alive and can continue running. Never fail liveness just to pull an instance from traffic; kubelet can restart the process and sever in-flight requests.
+- Startup probe: for slow-starting applications, preventing liveness from checking too early.
 
-Không dùng liveness fail như tín hiệu drain. Dùng readiness và application drain state.
+Do not use liveness failures as a drain signal. Use readiness and application drain state.
 
-### 7.4. `preStop` và `SIGTERM`
+### 7.4. `preStop` and `SIGTERM`
 
-`preStop` chạy trước khi container nhận `SIGTERM`. Hook có thể gọi endpoint nội bộ để ứng dụng:
+`preStop` runs before the container receives `SIGTERM`. The hook can invoke an internal endpoint so the application:
 
-1. Chuyển sang drain mode.
-2. Đánh dấu readiness false.
-3. Chờ routing propagation trong giới hạn.
-4. Trả kết quả cho hook; sau đó kubelet gửi SIGTERM.
+1. Enters drain mode.
+2. Marks readiness false.
+3. Waits for bounded routing propagation.
+4. Returns to the hook; kubelet then sends SIGTERM.
 
-Ứng dụng vẫn cần xử lý SIGTERM idempotent vì Pod có thể bị dừng theo đường khác hoặc hook không chạy như dự kiến. Không đặt toàn bộ logic shutdown trong `preStop` rồi giả định process sẽ luôn nhận đủ tín hiệu.
+The application still needs an idempotent SIGTERM handler because Pods can stop via other paths or hooks may not run as expected. Do not put all shutdown logic inside `preStop` and assume the process will always receive complete signals.
 
 ### 7.5. PodDisruptionBudget
 
-PDB giới hạn số Pod sẵn sàng bị gián đoạn đồng thời bởi các voluntary disruption như eviction qua Eviction API. PDB hỗ trợ bảo vệ capacity khi node drain hoặc thao tác bảo trì, nhưng không thay thế graceful shutdown và không bảo đảm một connection sẽ hoàn tất.
+A PDB limits how many ready Pods can be disrupted concurrently by voluntary disruptions such as Eviction API evictions. PDBs help protect capacity during node drains or maintenance, but they do not replace graceful shutdown and do not guarantee an individual connection completes.
 
-PDB cũng không phải cơ chế giới hạn mọi lần xóa Pod do controller rollout; Deployment rollout được điều khiển bởi `maxUnavailable`/`maxSurge`. Cần cấu hình cả rollout strategy, PDB, readiness và termination grace period theo capacity thực tế.
+PDBs also do not govern every Pod deletion caused by controller rollouts; Deployment rollouts are governed by `maxUnavailable`/`maxSurge`. Configure rollout strategy, PDB, readiness, and termination grace period together according to actual capacity.
 
-### 7.6. Tác động của autoscaling và node drain
+### 7.6. Impact of autoscaling and node drains
 
-Scale down do HPA hoặc cluster autoscaler cũng có thể kết thúc Pod. Graceful shutdown phải hoạt động cho mọi nguyên nhân termination, không chỉ khi deploy. Với node drain, PDB có thể làm eviction chờ; khi node mất đột ngột, hook không có cơ hội chạy.
+Scale-downs triggered by HPA or cluster autoscalers can also terminate Pods. Graceful shutdown must work for all termination causes, not just deployments. During node drains, PDBs may cause evictions to wait; on sudden node loss, hooks have no chance to run.
 
-## 8. Load balancer, ingress và service mesh
+## 8. Load balancers, ingress, and service mesh
 
-### 8.1. Endpoint removal chưa chắc đóng connection
+### 8.1. Endpoint removal may not close connections
 
-Service/EndpointSlice removal thường ảnh hưởng lựa chọn backend cho connection mới. Connection đã tồn tại ở load balancer, ingress hoặc sidecar có thể tiếp tục gửi request tới backend cũ.
+Service/EndpointSlice removal typically affects backend selection for new connections. Existing connections in load balancers, ingress, or sidecars can continue sending requests to old backends.
 
-Cần kiểm tra riêng:
+Check each hop individually:
 
-- Client → external load balancer.
-- Load balancer → ingress/gateway.
-- Ingress → Pod.
-- Sidecar/proxy → upstream service.
-- Service mesh endpoint discovery và connection pool.
+- Client -> external load balancer.
+- Load balancer -> ingress/gateway.
+- Ingress -> Pod.
+- Sidecar/proxy -> upstream service.
+- Service mesh endpoint discovery and connection pools.
 
-Mỗi hop có health check, endpoint cache và connection-drain policy riêng.
+Each hop has its own health checks, endpoint caches, and connection-drain policies.
 
 ### 8.2. Deregistration delay
 
-Một số cloud load balancer cho phép đặt thời gian deregistration/draining. Trong thời gian này, LB ngừng tạo connection mới tới target nhưng có thể cho connection đang hoạt động hoàn tất theo chính sách provider.
+Some cloud load balancers support configuring a deregistration/draining delay. During this window, the LB stops opening new connections to the target while allowing active connections to finish according to provider policy.
 
-Không đặt delay quá ngắn nếu có request dài; cũng không đặt quá dài nếu target đã không còn phục vụ hoặc capacity cần được giải phóng. So sánh delay với app drain deadline và termination grace period.
+Do not set the delay too short if long requests exist; do not set it too long if the target is already out of service or capacity needs reclaiming. Compare the delay with the app drain deadline and termination grace period.
 
 ### 8.3. Service mesh
 
-Sidecar có thể giữ connection pool và retry riêng. Khi Pod drain:
+Sidecars can maintain their own connection pools and retries. When a Pod drains:
 
-- Proxy cần nhận biết endpoint đang terminating.
-- Upstream connection pool phải ngừng mở connection mới tới endpoint đó.
-- Active request/stream được drain theo timeout.
-- Proxy và application phải phối hợp thứ tự dừng; sidecar không được thoát trước khi app hoàn tất nếu traffic còn đi qua sidecar.
+- The proxy must recognize the endpoint is terminating.
+- Upstream connection pools must stop opening new connections to that endpoint.
+- Active requests/streams drain per timeout.
+- The proxy and application must coordinate shutdown order; the sidecar must not exit before the app finishes if traffic still passes through the sidecar.
 
-Một số mesh có lifecycle coordination riêng giữa proxy và application container. Kiểm tra hành vi của phiên bản mesh đang dùng, đặc biệt thứ tự container termination và proxy shutdown.
+Some meshes have specific lifecycle coordination between the proxy and application container. Check the behavior of your mesh version, especially container termination ordering and proxy shutdown.
 
-## 9. Ứng dụng với Rolling Update, Blue-Green, Canary và Recreate
+## 9. Applying to Rolling Update, Blue-Green, Canary, and Recreate
 
 ### 9.1. Rolling Update
 
-Rolling Update thay Pod theo từng đợt. Để tránh mất capacity:
+Rolling Update replaces Pods in waves. To avoid capacity loss:
 
-- Pod mới phải Ready trước khi Pod cũ bị loại theo chiến lược.
-- Pod cũ chuyển NotReady trước khi đóng listener.
-- Giữ thời gian drain phù hợp với request/session dài.
-- `maxUnavailable: 0` có thể giữ capacity nhưng cần tài nguyên cho surge replica.
-- Kiểm tra PDB, HPA và node capacity để rollout không bị kẹt.
+- New Pods must be Ready before old Pods are removed per strategy.
+- Old Pods flip to NotReady before closing listeners.
+- Keep drain duration aligned with long requests/sessions.
+- `maxUnavailable: 0` preserves capacity but requires resources for surge replicas.
+- Check PDB, HPA, and node capacity so rollouts do not stall.
 
 ### 9.2. Blue-Green
 
-Blue-Green chuyển traffic từ blue sang green. Sau cutover:
+Blue-Green shifts traffic from blue to green. After cutover:
 
-- Ngừng gửi connection mới đến blue.
-- Cho request và session hiện tại trên blue drain.
-- Giữ blue sống trong rollback window nếu cần quay lại.
-- Nếu rollback, bảo đảm green/blue không cùng xử lý một session hoặc transaction theo cách gây duplicate.
+- Stop sending new connections to blue.
+- Let existing requests and sessions on blue drain.
+- Keep blue alive during the rollback window if rollback may be needed.
+- On rollback, ensure green and blue do not process the same session or transaction in a way that causes duplicates.
 
-Không scale down blue ngay khi DNS/load balancer đổi route; connection cũ có thể vẫn tồn tại.
+Do not scale down blue immediately when DNS/load balancers switch routes; old connections may still be active.
 
 ### 9.3. Canary
 
-Canary giảm dần traffic vào stable và tăng vào candidate. Khi dừng canary:
+Canary gradually decreases traffic to stable and increases traffic to candidate. When stopping a canary:
 
-- Ngừng mở connection mới đến candidate.
-- Giữ hoặc đóng stream đang hoạt động theo deadline.
-- Đo connection distribution thực tế; tỷ lệ request không nhất thiết bằng tỷ lệ connection, đặc biệt với HTTP/2 và WebSocket.
-- Nếu abort, chuyển request mới về stable và drain candidate đang hoạt động.
+- Stop opening new connections to candidate.
+- Keep or close active streams per deadline.
+- Measure actual connection distribution; request ratio does not necessarily equal connection ratio, especially with HTTP/2 and WebSockets.
+- If aborting, route new requests back to stable and drain active work on candidate.
 
 ### 9.4. Recreate
 
-Recreate dừng phiên bản cũ trước khi tạo phiên bản mới nên có thể gây downtime. Graceful shutdown vẫn cần để hoàn tất request, lưu session state và đóng dependency. Nếu downtime được chấp nhận, thông báo client và dùng maintenance response/retry policy để giảm lỗi.
+Recreate stops old versions before creating new versions, which can cause downtime. Graceful shutdown is still needed to finish requests, persist session state, and close dependencies. If downtime is acceptable, notify clients and use maintenance responses/retry policies to reduce errors.
 
-### 9.5. So sánh
+### 9.5. Comparison
 
-| Chiến lược | Vai trò của graceful shutdown | Rủi ro session/connection |
+| Strategy | Role of graceful shutdown | Session/connection risk |
 |---|---|---|
-| Recreate | Drain trước khi dừng toàn bộ old replicas | Downtime rõ; session dài cần reconnect/resume |
-| Rolling Update | Drain từng Pod khi Pod mới Ready | Connection phân tán giữa Pod cũ/mới; cần readiness và grace budget |
-| Blue-Green | Drain toàn bộ blue sau khi traffic chuyển sang green | Connection cũ có thể còn bám blue trong rollback window |
-| Canary | Drain candidate khi abort hoặc kết thúc wave | HTTP/2/WebSocket có thể làm phân phối request khác tỷ lệ traffic cấu hình |
+| Recreate | Drain before stopping all old replicas | Clear downtime; long sessions need reconnect/resume |
+| Rolling Update | Drain each Pod as new Pods become Ready | Connections split across old/new Pods; requires readiness and grace budget |
+| Blue-Green | Drain all of blue after traffic shifts to green | Old connections may stick to blue during rollback window |
+| Canary | Drain candidate on abort or wave completion | HTTP/2/WebSocket can skew request distribution vs. configured traffic weights |
 
-## 10. Quan sát và đo graceful shutdown
+## 10. Observing and measuring graceful shutdown
 
-Không thể chứng minh shutdown tốt chỉ bằng việc Pod biến mất khỏi `kubectl get pods`. Cần đo từ lúc bắt đầu drain đến request/connection cuối cùng và xác nhận không có lỗi tăng bất thường.
+You cannot prove shutdown works merely by seeing Pods disappear from `kubectl get pods`. Measure from drain start to the last request/connection and confirm no abnormal error spikes occur.
 
-### 10.1. Metric cần có
+### 10.1. Essential metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `shutdown_phase` | Giai đoạn shutdown hiện tại |
-| `shutdown_duration_seconds` | Tổng thời gian shutdown |
-| `shutdown_forced_total` | Số lần phải force close hoặc bị hết grace period |
-| `active_requests` | Request đang xử lý |
-| `active_http2_streams` | Stream HTTP/2 đang hoạt động |
-| `active_grpc_rpcs` | RPC đang chạy |
-| `active_websocket_sessions` | WebSocket còn mở |
-| `active_sse_streams` | SSE stream còn mở |
-| `connection_drain_duration_seconds` | Thời gian từ drain đến connection cuối |
-| `requests_after_not_ready_total` | Request mới vẫn đến sau khi readiness false |
-| `shutdown_dependency_close_seconds` | Thời gian đóng DB/cache/broker pool |
-| `termination_grace_remaining_seconds` | Ngân sách shutdown còn lại |
+| `shutdown_phase` | Current shutdown phase |
+| `shutdown_duration_seconds` | Total shutdown duration |
+| `shutdown_forced_total` | Count of forced closes or grace period expirations |
+| `active_requests` | In-flight requests |
+| `active_http2_streams` | Active HTTP/2 streams |
+| `active_grpc_rpcs` | Running RPCs |
+| `active_websocket_sessions` | Open WebSockets |
+| `active_sse_streams` | Open SSE streams |
+| `connection_drain_duration_seconds` | Time from drain start to last connection close |
+| `requests_after_not_ready_total` | New requests still arriving after readiness goes false |
+| `shutdown_dependency_close_seconds` | Time to close DB/cache/broker pools |
+| `termination_grace_remaining_seconds` | Remaining shutdown budget |
 
-Tên metric tùy ứng dụng. Tránh label theo raw user ID, session ID hoặc connection ID vì cardinality cao và có thể chứa thông tin nhạy cảm.
+Metric names depend on the application. Avoid labeling by raw user ID, session ID, or connection ID due to high cardinality and potential sensitive data exposure.
 
-### 10.2. Log và trace
+### 10.2. Logs and traces
 
-Ghi các mốc:
+Log these milestones:
 
 - Shutdown signal received.
-- Drain mode enabled và readiness changed.
+- Drain mode enabled and readiness changed.
 - Endpoint/LB deregistration requested/acknowledged.
 - Stop accepting new connections.
-- Active request/session count theo loại.
+- Active request/session counts by type.
 - Last request/stream completed.
 - Outbound pool close started/completed.
-- Grace deadline reached hoặc forced close.
-- Process exit code và termination reason.
+- Grace deadline reached or forced close.
+- Process exit code and termination reason.
 
-Gắn Pod UID, release version, node/zone và trace ID nếu có. Không log cookie, token, payload riêng tư hoặc nội dung session.
+Attach Pod UID, release version, node/zone, and trace ID if available. Do not log cookies, tokens, private payloads, or session contents.
 
-### 10.3. Guardrail
+### 10.3. Guardrails
 
-Ví dụ guardrail cần xác định theo SLO:
+Example guardrails to define per SLO:
 
-- Không có request bị reset tăng vượt ngưỡng trong rollout.
-- Số request đến Pod sau deregistration giảm về 0 trong propagation budget.
-- Tỷ lệ shutdown bị force không vượt ngưỡng.
-- p95/p99 latency không tăng bất thường khi drain replica.
-- Số WebSocket reconnect và lỗi gRPC không vượt mức chấp nhận.
-- Pod mới Ready trước khi Pod cũ rời capacity cần thiết.
+- No connection reset spike exceeding thresholds during rollout.
+- Requests arriving at a Pod after deregistration drop to 0 within the propagation budget.
+- Forced shutdown rate stays below threshold.
+- p95/p99 latency does not spike abnormally while draining replicas.
+- WebSocket reconnects and gRPC errors stay within acceptable limits.
+- New Pods become Ready before old Pods leave needed capacity.
 
-## 11. Xử lý lỗi và tình huống biên
+## 11. Handling failures and edge cases
 
-### 11.1. Hết termination grace period
+### 11.1. Grace period expiration
 
-Khi hết grace period, container có thể bị `SIGKILL`. Mọi request/connection còn lại bị cắt. Hãy:
+When the grace period expires, containers can receive `SIGKILL`. Any remaining requests/connections are severed. You should:
 
-- Chọn grace period dựa trên số đo và deadline thật.
-- Giới hạn request/stream để không vượt shutdown budget.
-- Force close session dài có thông báo và reconnect/resume.
-- Ghi metric và alert khi shutdown thường xuyên chạm deadline.
-- Không tăng grace period vô hạn để che một handler bị treo.
+- Choose grace periods based on measurements and real deadlines.
+- Bound requests/streams so they do not exceed the shutdown budget.
+- Force-close long sessions with notice and reconnect/resume.
+- Record metrics and alert when shutdowns frequently hit the deadline.
+- Never increase the grace period indefinitely to mask a hung handler.
 
-### 11.2. Pod bị kill trước khi nhận SIGTERM
+### 11.2. Pod killed before receiving SIGTERM
 
-Node crash, OOM kill hoặc runtime failure có thể bỏ qua graceful hook. Client phải có reconnect/retry; server cần state bền vững, idempotency và transaction để phục hồi. Graceful shutdown là đường tối ưu cho termination có kế hoạch, không phải bảo đảm duy nhất về độ tin cậy.
+Node crashes, OOM kills, or runtime failures can bypass graceful hooks. Clients must support reconnect/retry; servers need durable state, idempotency, and transactions to recover. Graceful shutdown is the optimal path for planned terminations, not the sole reliability guarantee.
 
-### 11.3. Load balancer vẫn gửi traffic sau khi app đã đóng listener
+### 11.3. Load balancer still sends traffic after app closed its listener
 
-Đây thường là race hoặc propagation budget không đủ. Xem log theo timestamp, endpoint state, LB health check và connection pool. Có thể giữ listener ở chế độ trả lỗi retryable trong một khoảng chuyển tiếp, nhưng phải tránh xử lý side effect sau khi đã tuyên bố không nhận request mới.
+This is usually a race or insufficient propagation budget. Inspect timestamped logs, endpoint state, LB health checks, and connection pools. You can keep the listener returning retryable errors during a transition window, while avoiding side effects once you declare admission stopped.
 
-### 11.4. Request ghi đã commit nhưng client không nhận response
+### 11.4. Write request committed but client missed the response
 
-Server có thể commit database rồi connection bị đóng trước khi response đến client. Client retry có thể tạo duplicate. Dùng idempotency key, unique constraint hoặc trạng thái operation có thể truy vấn để bảo đảm retry an toàn.
+The server may commit to the database and then the connection closes before the response reaches the client. Client retries can create duplicates. Use idempotency keys, unique constraints, or queryable operation status to make retries safe.
 
-### 11.5. Session sticky không rời Pod
+### 11.5. Sticky sessions not leaving the Pod
 
-Sticky session có thể tiếp tục định tuyến client vào Pod cũ dù Pod đã NotReady nếu proxy giữ connection hoặc cookie affinity. Kiểm tra chính sách stickiness, connection pool và thời gian affinity. Có thể cần giảm maximum connection age hoặc gửi close/reconnect signal.
+Sticky sessions can keep routing clients to an old Pod even after NotReady if proxies hold connections or affinity cookies. Check stickiness policy, connection pools, and affinity lifetimes. You may need to reduce maximum connection age or send close/reconnect signals.
 
-### 11.6. Shutdown lặp hoặc nhiều tín hiệu
+### 11.6. Repeated shutdowns or multiple signals
 
-SIGTERM có thể được gửi lặp hoặc endpoint drain bị gọi nhiều lần. Dùng state transition nguyên tử; lần gọi sau đọc trạng thái hiện tại và tiếp tục/return mà không khởi tạo một quy trình shutdown mới gây race.
+SIGTERM can be delivered repeatedly or the drain endpoint called multiple times. Use atomic state transitions; subsequent invocations read the current state and return or continue without spawning a duplicate racy shutdown flow.
 
-## 12. Runbook shutdown cho một Pod
+## 12. Pod shutdown runbook
 
-Khi Pod chuẩn bị bị thay thế:
+When a Pod is about to be replaced:
 
-1. Nhận tín hiệu termination hoặc drain request.
-2. Ghi release version, Pod UID và timestamp vào log.
-3. Bật drain mode; readiness trả NotReady.
-4. Xác nhận endpoint/service discovery và load balancer bắt đầu loại Pod.
-5. Trong propagation window, quan sát request mới còn đến; xử lý theo policy.
-6. Ngừng accept connection mới; phát GOAWAY/close signal phù hợp với protocol.
-7. Chờ active request/RPC hoàn tất theo deadline.
-8. Thông báo WebSocket/SSE và đóng session hoặc lưu resume cursor.
-9. Xác nhận không còn handler sử dụng database/cache/broker pool.
-10. Flush telemetry và đóng outbound dependencies.
-11. Thoát trước khi termination grace period hết.
-12. Nếu deadline bị chạm, ghi số request/session bị force close và điều tra.
+1. Receive termination signal or drain request.
+2. Log release version, Pod UID, and timestamp.
+3. Enable drain mode; readiness returns NotReady.
+4. Confirm endpoints/service discovery and load balancers begin removing the Pod.
+5. During the propagation window, observe any new requests arriving; handle per policy.
+6. Stop accepting new connections; emit protocol-appropriate GOAWAY/close signals.
+7. Wait for active requests/RPCs to complete within the deadline.
+8. Notify WebSockets/SSE and close sessions or persist resume cursors.
+9. Verify no handlers are still using database/cache/broker pools.
+10. Flush telemetry and close outbound dependencies.
+11. Exit before the termination grace period expires.
+12. If the deadline is reached, record counts of force-closed requests/sessions and investigate.
 
-Nếu rollout bị pause giữa quá trình drain, không tự đưa Pod về Ready nếu nó đã đóng listener hoặc bắt đầu shutdown. Chỉ resume phục vụ nếu ứng dụng có state machine cho phép hủy drain an toàn và mọi dependency/listener vẫn khỏe; nếu không, để Pod kết thúc và giữ capacity bằng replica mới.
+If a rollout is paused mid-drain, do not flip a Pod back to Ready if it has already closed its listener or begun shutting down. Only resume serving if the application has a state machine supporting safe drain cancellation and all dependencies/listeners remain healthy; otherwise, let the Pod terminate and maintain capacity via new replicas.
 
-## 13. Bài thực hành: kiểm chứng thứ tự graceful shutdown
+## 13. Lab exercise: verifying graceful shutdown ordering
 
-Thực hiện trên Kubernetes staging hoặc môi trường local có load balancer/proxy. Dùng request giả lập; không thử trên production.
+Execute on a Kubernetes staging cluster or local environment with a load balancer/proxy. Use simulated requests; never test on production.
 
-1. **Tạo service mẫu.** Có endpoint `/ready`, `/live`, `/internal/drain`, API request có thời gian xử lý và metric active request.
-2. **Mở nhiều kiểu kết nối.** Tạo HTTP/1.1 keep-alive, HTTP/2/gRPC stream và WebSocket/SSE nếu ứng dụng hỗ trợ.
-3. **Ghi baseline.** Đo request rate, active connection, latency và số session trước rollout.
-4. **Bắt đầu drain.** Gọi internal drain endpoint hoặc xóa Pod; ghi timestamp readiness false.
-5. **Đo propagation.** Theo dõi EndpointSlice, ingress/LB và request mới cuối cùng đến Pod.
-6. **Kiểm tra protocol.** Xác nhận HTTP response hoàn tất, HTTP/2 GOAWAY/gRPC graceful stop, WebSocket close frame và SSE reconnect theo thiết kế.
-7. **Kiểm tra dependency.** Giữ một request đang truy vấn database; xác minh DB pool chỉ đóng sau khi request hoàn tất hoặc deadline được xử lý.
-8. **Thử session dài.** Giữ WebSocket lâu hơn drain deadline; xác minh server thông báo, force close có kiểm soát và client reconnect/resume.
-9. **Thử timeout.** Cấu hình grace period ngắn trong staging; xác minh metric báo forced shutdown và không tuyên bố drain thành công giả.
-10. **Thử rollout.** Cập nhật Deployment với `maxSurge`/`maxUnavailable` phù hợp; xác minh Pod mới Ready trước khi Pod cũ rời capacity.
-11. **Thử failure.** Mô phỏng Pod OOM/kill để xác nhận client retry và idempotency bảo vệ thao tác ghi.
-12. **Báo cáo.** So sánh thời gian drain p50/p95/p99, số connection reset, reconnect, request đến sau readiness false và số lần chạm grace deadline.
+1. **Create a sample service.** Include `/ready`, `/live`, `/internal/drain`, API requests with processing duration, and an active request metric.
+2. **Open multiple connection types.** Create HTTP/1.1 keep-alive, HTTP/2/gRPC streams, and WebSocket/SSE if supported.
+3. **Record baseline.** Measure request rate, active connections, latency, and session count before rollout.
+4. **Start drain.** Call the internal drain endpoint or delete a Pod; record the readiness-false timestamp.
+5. **Measure propagation.** Observe EndpointSlice, ingress/LB, and the last new request reaching the Pod.
+6. **Verify protocols.** Confirm HTTP responses finish, HTTP/2 GOAWAY/gRPC graceful stop, WebSocket close frames, and SSE reconnects behave as designed.
+7. **Verify dependencies.** Hold a request querying the database; confirm the DB pool closes only after the request finishes or its deadline is handled.
+8. **Test long sessions.** Hold a WebSocket longer than the drain deadline; verify the server notifies, performs a controlled force-close, and the client reconnects/resumes.
+9. **Test timeouts.** Configure a short grace period in staging; confirm metrics report forced shutdown and do not falsely claim a clean drain.
+10. **Test rollout.** Update the Deployment with appropriate `maxSurge`/`maxUnavailable`; verify new Pods become Ready before old Pods leave capacity.
+11. **Test failures.** Simulate Pod OOM/kill to confirm client retries and idempotency protect write operations.
+12. **Report.** Compare p50/p95/p99 drain duration, connection resets, reconnects, requests arriving after readiness false, and grace deadline hits.
 
-Bảng kết quả:
+Results table:
 
-| Chỉ số | Kết quả |
+| Metric | Result |
 |---|---|
-| `terminationGracePeriodSeconds` | … |
-| `preStop` duration | … |
-| Readiness false → endpoint removed | … |
-| Endpoint removed → request mới cuối cùng | … |
-| Active request drain duration p50/p95/p99 | … |
-| HTTP/2 active stream cuối cùng kết thúc | … |
-| gRPC active RPC cuối cùng kết thúc | … |
-| WebSocket/SSE close và reconnect result | … |
-| Outbound pool close duration | … |
-| Request/connection bị force close | … |
-| Request reset/5xx trong rollout | … |
-| Pod mới Ready trước Pod cũ termination | … |
-| Shutdown chạm grace deadline | … |
+| `terminationGracePeriodSeconds` | ... |
+| `preStop` duration | ... |
+| Readiness false -> endpoint removed | ... |
+| Endpoint removed -> last new request | ... |
+| Active request drain duration p50/p95/p99 | ... |
+| Last HTTP/2 active stream completed | ... |
+| Last gRPC active RPC completed | ... |
+| WebSocket/SSE close and reconnect result | ... |
+| Outbound pool close duration | ... |
+| Force-closed requests/connections | ... |
+| Request resets/5xx during rollout | ... |
+| New Pod Ready before old Pod termination | ... |
+| Shutdown hit grace deadline | ... |
 
-**Tiêu chí hoàn thành:** người học chứng minh readiness và endpoint removal diễn ra trước khi listener bị đóng; request đang chạy có thời hạn hoàn tất; session dài được thông báo/đóng hoặc resume; dependency đóng sau handler; và shutdown hoàn thành trong grace budget với metric xác nhận.
+**Completion criteria:** learners demonstrate that readiness and endpoint removal happen before the listener closes; in-flight requests finish within deadlines; long sessions are notified/closed or resumed; dependencies close after handlers; and shutdown completes within the grace budget with confirming metrics.
 
-## 14. Checklist trước khi bật graceful shutdown
+## 14. Pre-enablement checklist for graceful shutdown
 
-- [ ] Ứng dụng có state machine shutdown idempotent.
-- [ ] Readiness chuyển NotReady ngay khi drain bắt đầu.
-- [ ] Liveness không bị dùng nhầm để rút traffic.
-- [ ] Đã đo endpoint/LB/service mesh propagation.
-- [ ] Listener chỉ ngừng nhận connection mới sau khi routing layer có thời gian cập nhật.
-- [ ] HTTP/1.1 keep-alive được đóng sau response cuối phù hợp.
-- [ ] HTTP/2/gRPC có graceful drain/GOAWAY theo library.
-- [ ] WebSocket/SSE có close/reconnect/resume policy.
-- [ ] Request/RPC có deadline và retry/idempotency phù hợp.
-- [ ] Active handler hoàn tất trước khi DB/cache/broker pool đóng.
-- [ ] `preStop` và `SIGTERM` phối hợp đúng; tính cả hook vào grace period.
-- [ ] `terminationGracePeriodSeconds` lớn hơn shutdown budget có margin.
-- [ ] PDB, `maxSurge`, `maxUnavailable`, HPA và node drain được kiểm tra cùng nhau.
-- [ ] Có metric active connection/request, drain duration và forced shutdown.
-- [ ] Đã diễn tập Pod bị kill đột ngột và client reconnect/retry.
-- [ ] Runbook xác định người chịu trách nhiệm và cách xử lý khi drain không hoàn tất.
+- [ ] Application has an idempotent shutdown state machine.
+- [ ] Readiness switches to NotReady as soon as drain begins.
+- [ ] Liveness is not misused to pull traffic.
+- [ ] Measured endpoint/LB/service mesh propagation.
+- [ ] Listener stops accepting new connections only after the routing layer has time to update.
+- [ ] HTTP/1.1 keep-alive connections close after the appropriate final response.
+- [ ] HTTP/2/gRPC use library graceful drain/GOAWAY.
+- [ ] WebSockets/SSE have close/reconnect/resume policies.
+- [ ] Requests/RPCs have deadlines and appropriate retry/idempotency.
+- [ ] Active handlers complete before DB/cache/broker pools close.
+- [ ] `preStop` and `SIGTERM` coordinate properly; hook time is included in the grace period.
+- [ ] `terminationGracePeriodSeconds` exceeds the shutdown budget with margin.
+- [ ] PDB, `maxSurge`, `maxUnavailable`, HPA, and node drains are tested together.
+- [ ] Metrics exist for active connections/requests, drain duration, and forced shutdowns.
+- [ ] Rehearsed sudden Pod kills and client reconnect/retry.
+- [ ] Runbook identifies owners and handling when drain does not finish.
 
-**Nguyên tắc vận hành:** báo cho hệ thống routing ngừng chọn instance trước; sau đó ngừng nhận connection mới, drain request/session hiện tại, rồi mới đóng outbound dependency và process. Hãy đo từng khoảng thời gian, đặt deadline có margin và thiết kế reconnect/idempotency cho những kết nối không thể bảo đảm hoàn tất trước khi instance dừng.
+**Operational principle:** tell the routing system to stop selecting the instance first; then stop accepting new connections, drain current requests/sessions, and only then close outbound dependencies and the process. Measure each interval, set deadlines with margin, and design reconnect/idempotency for connections that cannot be guaranteed to finish before the instance stops.

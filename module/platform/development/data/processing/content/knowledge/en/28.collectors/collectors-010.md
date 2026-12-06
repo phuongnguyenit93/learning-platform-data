@@ -1,25 +1,25 @@
-# Kết hợp hai phép tổng hợp bằng teeing
+# Combining Two Aggregations with teeing
 
-Khi thiết kế pipeline **DATA_PROCESSING** bằng Java Collections và Stream API, một danh sách giao dịch thường cần được tổng hợp thành **nhiều kết quả liên quan**: vừa đếm số giao dịch, vừa cộng doanh thu; vừa tìm đơn hàng nhỏ nhất, vừa tìm lớn nhất; hoặc vừa tính tổng của các bản ghi hợp lệ, vừa đếm những bản bị loại. Có thể tạo hai stream và gọi `collect` hai lần, nhưng điều đó thường lặp quá trình duyệt, xử lý nguồn đắt hoặc không khả thi với **nguồn chỉ được tiêu thụ một lần**.
+When designing **DATA_PROCESSING** pipelines using Java Collections and the Stream API, a list of transactions often needs to be aggregated into **multiple related results**: counting transactions while summing revenue; finding both the smallest and largest orders; or summing valid records while counting rejected ones. Opening two streams and calling `collect` twice works, yet repeats traversal, re-runs expensive upstream steps, or is impossible on **single-use sources**.
 
-Từ Java 12, **`Collectors.teeing`** cho phép đưa **mỗi phần tử của một stream** vào **hai downstream collectors**, sau đó ghép **hai kết quả đã hoàn tất** bằng một hàm `merger`. Trong Java 17, đây là một công cụ rõ ràng để tạo một **kết quả tổng hợp dạng value object** mà không cần tự viết `Collector` nhiều accumulator cho trường hợp có đúng hai nhánh.
+Since Java 12, **`Collectors.teeing`** feeds **each element of a stream** into **two downstream collectors**, and then combines **both finished results** with a `merger` function. In Java 17, it is a clean way to produce an **aggregated value object** without writing a custom multi-accumulator `Collector` for the common two-branch case.
 
-Chương **Collector** này trình bày cú pháp, cách hoạt động, xử lý tập rỗng, grouping/window, tính chính xác số học, tính tương thích với parallel streams, dữ liệu đến trễ và kiểm chứng đầu ra. Ví dụ liên hệ pipeline chuẩn hóa, lọc, biến đổi, join và tổng hợp của module DATA_PROCESSING, đồng thời phân biệt **kết quả tính toán trong Java heap** với **trạng thái đã checkpoint hoặc ghi bền** trong batch, streaming và hệ phân tán.
+This **Collector** chapter lesson covers syntax, mechanics, empty inputs, grouping/windowing, numeric precision, parallel compatibility, late data, and output verification. Examples connect to normalization, filtering, transformation, join, and aggregation pipelines in `DATA_PROCESSING`, distinguishing **in-heap computation results** from **checkpointed or durably persisted state** across batch, streaming, and distributed systems.
 
-> **Nguyên tắc:** `teeing` kết hợp **hai phép tổng hợp của cùng đầu vào logic** rồi gọi `merger` để tạo kết quả cuối. Hãy thiết kế hai downstream độc lập, nêu rõ đơn vị của từng kết quả, xử lý dữ liệu rỗng và số học an toàn. `teeing` **không tự** dedup event, khử fan-out join, biến toàn bộ thao tác thành một giao dịch, hay bảo đảm exactly-once khi đọc và ghi lại.
+> **Guiding principle:** `teeing` combines **two aggregations over the same logical input** and invokes `merger` to build the final result. Keep both downstreams independent, specify each result's units, handle empty inputs, and use safe arithmetic. `teeing` **does not** deduplicate events, undo join fanout, turn the whole operation into a transaction, or guarantee exactly-once reading and writing.
 
-## 1. Bài toán: cần hai thống kê từ một tập giao dịch
+## 1. Problem Statement: Needing Two Statistics from One Transaction Set
 
-Giả sử một batch có bốn thanh toán hợp lệ, đã chuẩn hóa về **cent**:
+Suppose a batch contains four valid payments, normalized to **cents**:
 
-| Event ID | Tenant | Nhóm | Số tiền (cent) |
+| Event ID | Tenant | Category | Amount (cents) |
 |---|---|---|---:|
-| `e1` | T1 | BOOK | 1.000 |
-| `e2` | T1 | BOOK | 2.000 |
+| `e1` | T1 | BOOK | 1,000 |
+| `e2` | T1 | BOOK | 2,000 |
 | `e3` | T1 | OFFICE | 500 |
-| `e4` | T2 | BOOK | 1.500 |
+| `e4` | T2 | BOOK | 1,500 |
 
-Ta muốn trả về:
+We want to return:
 
 ```text
 count = 4
@@ -27,7 +27,7 @@ totalCents = 5000
 averageCents = 1250
 ```
 
-Hai lượt `collect` trên một `List` có thể thực hiện:
+Two `collect` passes over a `List`:
 
 ```java
 import java.util.List;
@@ -49,9 +49,9 @@ long total = payments.stream().collect(
 );
 ```
 
-Cách này **không sai** với một `List` ổn định nhỏ, nhưng đã tạo và tiêu thụ **hai stream khác nhau**, mỗi lượt tự duyệt tập. Nếu nguồn là stream đọc file, broker adapter hoặc generator chỉ một lần, ta **không thể** chỉ tái sử dụng cùng biến stream sau terminal operation.
+This is **valid** on a small, stable `List`, yet creates and consumes **two distinct streams**, each traversing the collection separately. If the stream reads a file, broker adapter, or one-shot generator, you **cannot** reuse the same stream variable after a terminal operation.
 
-### Dùng một lần `collect` với `teeing`
+### Single `collect` Pass with `teeing`
 
 ```java
 import static java.util.stream.Collectors.*;
@@ -71,11 +71,11 @@ if (!summary.equals(new CountAndTotal(4L, 5000L))) {
 }
 ```
 
-Một lần terminal `collect` tạo đồng thời `count` và `totalCents`. Mỗi downstream vẫn phải thực hiện **phần công việc của riêng mình** với từng phần tử; điều này không có nghĩa độ phức tạp giảm một nửa hoặc kết quả được cache miễn phí.
+A single terminal `collect` computes both `count` and `totalCents`. Each downstream still performs **its own work** on every element; complexity is not halved, nor are results cached for free.
 
-## 2. Cú pháp và các kiểu generic của `Collectors.teeing`
+## 2. Syntax and Generic Types of `Collectors.teeing`
 
-Hình thức API Java 17:
+Java 17 API form:
 
 ```java
 static <T, R1, R2, R> Collector<T, ?, R> teeing(
@@ -85,22 +85,22 @@ static <T, R1, R2, R> Collector<T, ?, R> teeing(
 )
 ```
 
-Đây là **chữ ký minh họa** của API; trong chương trình dùng `Collectors.teeing(...)` hoặc `import static java.util.stream.Collectors.teeing`.
+This is an **illustrative API signature**; in code call `Collectors.teeing(...)` or `import static java.util.stream.Collectors.teeing`.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| `T` | Kiểu phần tử đầu vào của stream | `Payment` |
-| `downstream1` | Collector nhận mọi phần tử logic | `counting()` → `Long` |
-| `downstream2` | Collector nhận cùng đầu vào logic | `summingLong(Payment::amountCents)` → `Long` |
-| `R1` | Kết quả nhánh 1 | `Long` |
-| `R2` | Kết quả nhánh 2 | `Long` |
-| `merger` | Gộp hai kết quả đã thu thập | `(count,total) -> new CountAndTotal(...)` |
-| `R` | Kết quả cuối của `collect` | `CountAndTotal` |
+| `T` | Stream input element type | `Payment` |
+| `downstream1` | Collector receiving every logical element | `counting()` → `Long` |
+| `downstream2` | Collector receiving the same logical input | `summingLong(Payment::amountCents)` → `Long` |
+| `R1` | Branch 1 result | `Long` |
+| `R2` | Branch 2 result | `Long` |
+| `merger` | Combines both collected results | `(count,total) -> new CountAndTotal(...)` |
+| `R` | Final `collect` result | `CountAndTotal` |
 
-Sơ đồ:
+Diagram:
 
 ```text
-Stream<Payment> (cùng input đã validate)
+Stream<Payment> (same validated input)
                  |
                  v
        Collectors.teeing(...)
@@ -117,13 +117,13 @@ Stream<Payment> (cùng input đã validate)
        CountAndTotal(count,total)
 ```
 
-`teeing` **không** chia stream thành “nửa phần tử sang collector A, nửa phần tử sang B”. Nó chuyển **mỗi phần tử** tới **cả hai collector con**; muốn hai nhánh nhận **hai tập con khác nhau**, phải dùng `filtering` trong từng downstream hoặc một thuật toán partition phù hợp.
+`teeing` **does not** split the stream "half to collector A, half to collector B." It feeds **every element** to **both child collectors**; if the two branches need **two different subsets**, use `filtering` inside each downstream or an appropriate partitioning pattern.
 
-### Merger được gọi khi nào?
+### When Is `merger` Called?
 
-`merger` nhận **hai kết quả cuối đã được finisher của downstream xử lý**. Nó không được gọi cho từng `Payment`. Đừng đặt tại merger logic cần chạy mỗi event như dedup, validate hay cập nhật external database. Nếu muốn kiểm một phần tử trước cả hai nhánh, nên chuẩn hóa/validate trong upstream `map/filter` hoặc ở stage trước.
+`merger` receives **both final results after their downstream finishers have run**. It is not called per `Payment`. Never put per-event logic such as dedup, validation, or external DB updates inside `merger`. To inspect each element before both branches, normalize/validate in upstream `map/filter` or an earlier stage.
 
-### Đầu vào có thể là một stream chỉ tiêu thụ một lần
+### Input Can Be a Single-Use Stream
 
 ```java
 import java.util.stream.Stream;
@@ -139,14 +139,14 @@ CountAndTotal value = oneShot.collect(
            CountAndTotal::new)
 );
 
-// Không gọi tiếp oneShot.count(); stream đã bị tiêu thụ.
+// Do not call oneShot.count() afterward; the stream is consumed.
 ```
 
-Nếu input là `Files.lines` hoặc một stream từ I/O, việc chỉ có một terminal operation càng có ý nghĩa, nhưng **vẫn phải đóng tài nguyên** bằng `try-with-resources` và xử lý lỗi I/O theo đúng hợp đồng.
+When the input is `Files.lines` or an I/O-backed stream, having a single terminal operation is especially helpful, yet you **must still close resources** via `try-with-resources` and handle I/O failures per contract.
 
-## 3. Tạo kết quả có nghĩa bằng record bất biến
+## 3. Creating Meaningful Results with Immutable Records
 
-Một `record` phù hợp hơn `Map<String,Object>` khi hai thống kê có nghĩa vụ khác nhau:
+A `record` fits better than `Map<String,Object>` when the two statistics have distinct meanings:
 
 ```java
 import java.math.BigDecimal;
@@ -175,9 +175,9 @@ record CountAndTotal(long count, long totalCents) {
 }
 ```
 
-Đoạn này giả định **chỉ cộng các amount không âm**, nên tổng không được âm. Với luồng có hoàn tiền/điều chỉnh âm, cần một value object và policy khác; không dùng điều kiện `totalCents >= 0` để bác bỏ dữ liệu nghiệp vụ hợp lệ.
+This snippet assumes **only non-negative amounts are summed**, so totals cannot be negative. For streams with refunds or negative adjustments, use a different value object and policy; never let a `totalCents >= 0` check reject valid business records.
 
-### Không dữ liệu khác dữ liệu có giá trị 0
+### No Data Differs from Data Equal to Zero
 
 ```java
 import java.util.stream.Stream;
@@ -197,11 +197,11 @@ if (empty.count() != 0L
 }
 ```
 
-Một batch **không có thanh toán** trả `count=0,total=0` nhưng `average=missing`. Không nên mặc định “average = 0” vì giá trị 0 là một trung bình hợp lệ khi có nhiều giao dịch zero hoặc dữ liệu đo zero; schema báo cáo nên phân biệt **NO_DATA** và **VALUE_ZERO**.
+A batch with **zero payments** yields `count=0,total=0` and `average=missing`. Never default to "average = 0" because `0` is a valid average when zero-valued transactions or measurements exist; reporting schemas should distinguish **NO_DATA** from **VALUE_ZERO**.
 
-### Thiết kế snapshot để truy vết
+### Designing Snapshots for Lineage
 
-Trong pipeline thật, record kết quả có thể mang thêm:
+In real pipelines, the result record can carry additional metadata:
 
 ```text
 SummaryEnvelope {
@@ -216,11 +216,11 @@ SummaryEnvelope {
 }
 ```
 
-`teeing` chỉ tạo `summary`; metadata của snapshot, identity/tenant và phiên bản kết quả cần được giữ **ngoài** hoặc trong record chuyên biệt. Nếu không, cùng số `count,total` có thể xuất phát từ **hai nguồn hoặc hai cửa sổ khác nhau** nhưng bị hiểu nhầm là cùng output.
+`teeing` produces only `summary`; snapshot metadata, identity/tenant, and result versions must live **outside** or in a dedicated envelope record. Otherwise, identical `(count,total)` numbers from **two different sources or windows** can be mistaken for the same output.
 
-## 4. `teeing` khác `summarizingLong` ở điểm nào?
+## 4. How Does `teeing` Differ from `summarizingLong`?
 
-`Collectors.summarizingLong` đã thu thập `count,sum,min,max,average` trong một collector:
+`Collectors.summarizingLong` already collects `count,sum,min,max,average` in one collector:
 
 ```java
 import java.util.LongSummaryStatistics;
@@ -235,29 +235,29 @@ if (stats.getCount() != 4L || stats.getSum() != 5000L
 }
 ```
 
-**Không cần `teeing` chỉ để lấy `count` và `sum`** nếu một `summarizingLong` đã đáp ứng hoàn toàn ngữ nghĩa. `teeing` nổi bật khi hai nhánh cần **các dạng kết quả khác nhau**, ví dụ:
+**Do not reach for `teeing` just for `count` and `sum`** if a single `summarizingLong` already satisfies semantics. `teeing` shines when the two branches need **different result shapes**, such as:
 
-- **Tổng doanh thu + danh tính đơn hàng lớn nhất** (`Long` + `Optional<Payment>`).
-- **Số bản ghi lỗi + tổng tiền bản hợp lệ** (hai điều kiện/filter khác nhau).
-- **Tập event ID khác nhau + khoảng event-time** (`Set` + min/max).
-- **Tổng doanh thu chính xác kiểu `BigInteger` + count** (một nhánh reduce object, một nhánh counting).
-- **Một metric giá trị + một bằng chứng/provenance** (khi có giá trị cần giữ để đối soát).
+- **Total revenue + full largest-order object** (`Long` + `Optional<Payment>`).
+- **Rejected record count + accepted revenue sum** (two different filter predicates).
+- **Set of distinct event IDs + event-time range** (`Set` + min/max).
+- **Exact `BigInteger` revenue + count** (object reducer + counting).
+- **A metric + reconciliation evidence/provenance** (retaining IDs for audit).
 
-| Câu hỏi | Công cụ thường đơn giản hơn |
+| Need | Often Simpler Tool |
 |---|---|
-| Chỉ cần một tổng | `mapToLong(...).sum()` hoặc checked reducer |
-| Count, sum, min, max, average của **một cột `long`** | `summarizingLong` |
-| Count tất cả và sum một cột | `teeing(counting(),summingLong(...),merger)` |
-| Min/max **của object gốc** | `teeing(minBy(...),maxBy(...),merger)` |
-| Nhiều nhóm có hai metric | `groupingBy(key,teeing(...))` |
-| Muốn hai nhóm dữ liệu chia tách thực sự | `partitioningBy` hoặc downstream `filtering` |
-| Hàng chục metric kết hợp | Custom collector hoặc nhiều collector lồng nhau, cân nhắc độ dễ bảo trì |
+| Only one sum | `mapToLong(...).sum()` or checked reducer |
+| Count, sum, min, max, average of **one `long` column** | `summarizingLong` |
+| Count all and sum one column | `teeing(counting(),summingLong(...),merger)` |
+| Min/max **of original objects** | `teeing(minBy(...),maxBy(...),merger)` |
+| Two metrics per group | `groupingBy(key,teeing(...))` |
+| Two truly disjoint data buckets | `partitioningBy` or downstream `filtering` |
+| Dozens of combined metrics | Custom collector or nested collectors, weighed for readability |
 
-`summarizingLong` vẫn có thể bị **overflow `long`** như `summingLong`. Collector “chuyên thống kê” không tự xử lý numeric precision hay sự kiện replay.
+`summarizingLong` can still **overflow `long`** just like `summingLong`. Calling a collector "statistics" does not solve numeric precision or event replay.
 
-## 5. Dùng `teeing` để tìm min và max của object gốc
+## 5. Using `teeing` to Find Min and Max of Original Objects
 
-Khi cần **đơn hàng đầy đủ**, không chỉ giá trị nhỏ nhất/lớn nhất, hai downstream có thể là `minBy` và `maxBy`:
+When you need **the full order objects** rather than only min/max numeric values, use `minBy` and `maxBy`:
 
 ```java
 import java.util.Comparator;
@@ -285,9 +285,9 @@ if (extremes.min().isEmpty()
 }
 ```
 
-Với tie-break theo `eventId`, `minBy` chọn amount nhỏ nhất rồi ID nhỏ nhất, còn `maxBy` chọn amount lớn nhất rồi ID lớn nhất. Cần xác định **policy tie-break** phù hợp nghiệp vụ; không dựa vào “phần tử nào đến cuối” vì khi xử lý song song/thứ tự khác nhau, kết quả có thể thay đổi.
+With the `eventId` tie-breaker, `minBy` picks smallest amount then smallest ID, and `maxBy` picks largest amount then largest ID. Define a **tie-breaking policy** matching business rules; never rely on "whichever element arrived last," which changes under parallel execution or reordering.
 
-### Empty min/max là `Optional.empty`
+### Empty Min/Max Yield `Optional.empty`
 
 ```java
 Extremes none = java.util.stream.Stream.<Payment>empty()
@@ -302,11 +302,11 @@ if (none.min().isPresent() || none.max().isPresent()) {
 }
 ```
 
-Không gọi `Optional.get` khi thiếu giá trị. Với báo cáo, nên cho đầu ra kiểu **optional/missing** hoặc biểu diễn rõ **NO_DATA**, không tạo một `Payment` giả có amount=0 rồi đưa vào tính toán sau này.
+Never call `Optional.get` on empty values. Reports should preserve **optional/missing** or explicit **NO_DATA** rather than fabricating a dummy `Payment` with `amount=0` that leaks into downstream sums.
 
-## 6. Hai nhánh có thể có hai quy tắc lọc khác nhau
+## 6. Two Branches Can Apply Two Different Filter Rules
 
-Ví dụ muốn vừa **đếm bản bị từ chối**, vừa **cộng tiền của bản hợp lệ**. `teeing` **không tự lọc đầu vào cho từng collector**, nhưng có thể kết hợp `Collectors.filtering` (Java 9+) làm downstream:
+Suppose you want to **count rejected records** and **sum amounts of valid records** together. `teeing` **does not filter inputs per branch by itself**, yet pairs cleanly with `Collectors.filtering` (Java 9+) as downstreams:
 
 ```java
 import java.util.List;
@@ -340,14 +340,14 @@ if (!audit.equals(new Audit(1L, 3000L))) {
 }
 ```
 
-Ở đây **cùng ba `Incoming`** đi vào cấu trúc teeing; nhánh trái chỉ đếm invalid, nhánh phải chỉ tổng hợp valid. Không phải hai stream hay hai source offsets được đọc riêng.
+Here **the exact same three `Incoming` items** enter `teeing`; the left branch counts invalids while the right branch sums valids. They are not two separate streams or source offsets.
 
-**Điều kiện:** `valid` phải là quyết định validation đã được định nghĩa và có bằng chứng. Trong production, không được chỉ tăng `rejectedCount` rồi bỏ dữ liệu sai mà vẫn checkpoint nếu hợp đồng yêu cầu lưu **DLQ/quarantine**. `teeing` là tính toán trong bộ nhớ, **không** thay thao tác lưu lỗi bền.
+**Condition:** `valid` must be a well-defined, auditable validation decision. In production, never merely increment `rejectedCount` and drop invalid rows before checkpointing if the contract requires persisting **DLQ/quarantine** records. `teeing` performs in-memory computation; it **does not** durably persist errors.
 
-### `filter` trước teeing khác `filtering` ở downstream
+### Pre-`teeing` `filter` Differs from Downstream `filtering`
 
 ```java
-// Chỉ bản hợp lệ đi vào CẢ HAI downstream:
+// Only valid items enter BOTH downstreams:
 var acceptedOnly = input.stream()
     .filter(Incoming::valid)
     .collect(Collectors.teeing(
@@ -355,15 +355,15 @@ var acceptedOnly = input.stream()
         Collectors.summingLong(Incoming::amountCents),
         Audit::new
     ));
-// acceptedOnly = Audit(2, 3000); trường đầu ở đây là acceptedCount,
-// KHÔNG còn là rejectedCount như tên record Audit ngầm gợi ý.
+// acceptedOnly = Audit(2, 3000); the first field here is acceptedCount,
+// NO LONGER rejectedCount as the record field name Audit implies.
 ```
 
-Đây là bài học về **đặt tên và grain**: dữ liệu trong mỗi downstream khác nhau, nên kiểu record/field names phải phù hợp. Không dùng cùng `Audit(rejectedCount,...)` cho một thiết kế đã đổi nghĩa thành `acceptedCount`.
+This is a lesson in **naming and grain**: because the elements entering each downstream changed, record and field names must match. Never reuse `Audit(rejectedCount,...)` when its first field has shifted to `acceptedCount`.
 
-## 7. `groupingBy(key, teeing(...))`: hai metric cho từng nhóm
+## 7. `groupingBy(key, teeing(...))`: Two Metrics Per Group
 
-Không chỉ tổng hợp toàn bộ đầu vào, `teeing` còn có thể là **downstream của `groupingBy`**. Khi đó, mỗi nhóm nhận các phần tử tương ứng, rồi tạo summary của **nhóm đó**, không phải của toàn stream.
+Beyond summarizing an entire input, `teeing` also works as a **downstream inside `groupingBy`**. Each group receives only its matching elements and computes **its own summary**, rather than a global one.
 
 ```java
 import java.util.Map;
@@ -387,7 +387,7 @@ if (!byTenant.get("T1").equals(new GroupTotal(3L, 3500L))
 }
 ```
 
-`groupingBy` quyết định **khóa và phạm vi nhóm**; `teeing` quyết định **kết quả của từng nhóm**. Nếu cần group theo tenant **và category**, hãy dùng một key bất biến chứa cả hai:
+`groupingBy` determines the **grouping key and scope**; `teeing` produces **each group's result**. When grouping by tenant **and category**, use an immutable composite key carrying both:
 
 ```java
 record GroupKey(String tenantId, String category) {}
@@ -408,26 +408,26 @@ if (!byTenantCategory.get(new GroupKey("T1", "BOOK"))
 }
 ```
 
-**Đừng chỉ group theo `category`** nếu dữ liệu đa tenant yêu cầu tách biệt. Một kết quả `BOOK=4500` gộp T1 và T2 có thể sai do ghi đè vùng dữ liệu hoặc gây rò dữ liệu giữa tenant.
+**Never group solely by `category`** if multi-tenant data requires separation. An output `BOOK=4500` mixing T1 and T2 corrupts figures and leaks cross-tenant data.
 
-### Snapshot kết quả sau grouping
+### Snapshotting Grouped Results
 
-`Collectors.groupingBy` mặc định không cam kết map trả về là immutable. Nếu downstream trả `GroupTotal` record với trường nguyên thủy, có thể tạo snapshot:
+`Collectors.groupingBy` does not guarantee an immutable map. When downstream returns a `GroupTotal` record with primitive fields, you can freeze a snapshot:
 
 ```java
 Map<GroupKey, GroupTotal> immutableResult =
     Map.copyOf(byTenantCategory);
 ```
 
-`Map.copyOf` đóng băng cấu trúc map, và `GroupTotal` là immutable record. Nếu `merger` trả `ArrayList` hoặc `HashMap` mutable, `Map.copyOf` **không freeze sâu** các value ấy; cần defensive copy trong record constructor hoặc trong merger.
+`Map.copyOf` freezes map structure, and `GroupTotal` is an immutable record. If `merger` returns a mutable `ArrayList` or `HashMap`, `Map.copyOf` **does not deep-freeze** those values; copy defensively inside the record constructor or merger.
 
-### Có cần tạo nhóm rỗng không?
+### Do You Need Empty Groups?
 
-`groupingBy` chỉ tạo key cho những nhóm thực sự xuất hiện; **không tự tạo các tenant/category/window rỗng**. Nếu dashboard cần hiển thị cả nhóm không có dữ liệu, hãy có danh mục expected keys, rồi điền `GroupTotal(0,0)` theo chính sách hoặc một kiểu có trạng thái `NO_DATA`. Không suy từ việc key vắng mặt rằng “doanh thu chính xác bằng 0”.
+`groupingBy` creates keys only for observed groups; it **does not synthesize empty tenants, categories, or windows**. If a dashboard must display groups with zero data, supply an expected-keys catalog and fill `GroupTotal(0,0)` per policy or with an explicit `NO_DATA` status. Never infer "revenue is strictly zero" solely from an absent key.
 
-## 8. `groupingBy` nhiều cấp và khóa cửa sổ thời gian
+## 8. Multi-Level `groupingBy` and Time-Window Keys
 
-Một pipeline thời gian thực có thể group theo `(tenant,category,windowStart,windowEnd)`. Không được tạo key chỉ có category nếu output cần phân biệt **cửa sổ và tenant**.
+A real-time pipeline often groups by `(tenant,category,windowStart,windowEnd)`. Never key solely by category when outputs must distinguish **windows and tenants**.
 
 ```java
 import java.time.Instant;
@@ -465,13 +465,13 @@ if (byHour.size() != 2) {
 }
 ```
 
-Trong ví dụ này, các nhóm giờ là **UTC fixed-hour windows** vì `Instant.truncatedTo(HOURS)`. Nếu yêu cầu theo múi giờ nghiệp vụ có daylight saving, dùng quy tắc chia cửa sổ phù hợp với `ZoneId` và chính sách thời gian, không mặc định UTC giờ cố định thay thế cho ngày/giờ địa phương.
+Here the hourly buckets are **UTC fixed-hour windows** via `Instant.truncatedTo(HOURS)`. If business rules use a local timezone with daylight saving time, compute window boundaries with `ZoneId` and appropriate calendar rules rather than defaulting to fixed UTC hours.
 
-### Grouping theo event-time khác streaming window engine
+### Grouping by Event Time Differs from a Streaming Window Engine
 
-`events.stream().collect(groupingBy(...))` làm việc trên **tập input hữu hạn đã có**, không tự có watermark, allowed lateness, timer, state eviction hay cập nhật kết quả đã xuất bản. Khi nhận event đến muộn ở micro-batch sau, hệ cần **hợp nhất state** và phát một **output version mới** cho window, không coi hai `WindowStats` được tạo bởi hai lần chạy là hai doanh thu độc lập.
+`events.stream().collect(groupingBy(...))` runs over a **finite in-hand input**, with no watermarks, allowed lateness, timers, state eviction, or updates to previously emitted outputs. When a late event arrives in a later micro-batch, the system must **merge state** and emit a **new output version** for that window instead of treating two `WindowStats` from two runs as independent revenue.
 
-### Một ví dụ nhiều cấp
+### Multi-Level Example
 
 ```java
 Map<String, Map<String, GroupTotal>> nested =
@@ -488,16 +488,16 @@ Map<String, Map<String, GroupTotal>> nested =
     ));
 ```
 
-Cấu trúc này tiện khi API cần `Map<tenant,Map<category,summary>>`. Tuy nhiên, nếu xuất dữ liệu qua JSON, key và thứ tự iteration của `HashMap` **không mặc định ổn định**; muốn canonical serialization/checksum, cần sort/serialize theo thứ tự đã định. Khi freeze nested map, copy **từng map con**, rồi mới `Map.copyOf` map ngoài.
+This shape is handy when an API expects `Map<tenant,Map<category,summary>>`. When exporting to JSON, however, `HashMap` iteration order is **not guaranteed deterministic**; for canonical serialization or checksums, sort/serialize deterministically. To freeze a nested map, copy **each inner map** first, then call `Map.copyOf` on the outer map.
 
-## 9. `teeing` so với `partitioningBy` và `filtering`
+## 9. `teeing` vs. `partitioningBy` and `filtering`
 
-Hai thao tác có mục đích khác nhau:
+The two serve different goals:
 
-- `teeing(A,B,merge)`: **mọi phần tử** đi tới **cả hai cấu trúc downstream**, trừ khi một downstream tự lọc.
-- `partitioningBy(predicate, downstream)`: chia thành **hai tập con** theo predicate, rồi áp dụng cùng một dạng downstream lên từng tập. Kết quả là `Map<Boolean,D>`.
+- `teeing(A,B,merge)`: **every element** goes to **both downstream structures**, unless a downstream filters internally.
+- `partitioningBy(predicate, downstream)`: splits into **two disjoint subsets** by predicate, applying the same downstream shape to each. Returns `Map<Boolean,D>`.
 
-### Partition thành valid/invalid
+### Partitioning into Valid/Invalid
 
 ```java
 import java.util.Map;
@@ -513,9 +513,9 @@ if (counts.get(true) != 2L || counts.get(false) != 1L) {
 }
 ```
 
-Nếu chỉ muốn **hai count giống nhau** cho hai nhánh, `partitioningBy` ngắn và đúng nghĩa hơn. Nếu muốn **`rejectedCount` và `acceptedTotalCents`** với kiểu kết quả khác nhau, `teeing(filtering(...),filtering(...),merge)` thường dễ thể hiện hơn.
+When you only need **the same count metric** on both branches, `partitioningBy` is shorter and clearer. When you need **`rejectedCount` and `acceptedTotalCents`** with different types, `teeing(filtering(...),filtering(...),merge)` expresses it more naturally.
 
-### Kết hợp cả hai khi cần
+### Combining Both When Needed
 
 ```java
 record ResultBucket(long count, long totalCents) {}
@@ -531,11 +531,11 @@ Map<Boolean, ResultBucket> bucketSummary = input.stream()
     ));
 ```
 
-Điều này tạo **count+total cho cả hai nhóm**. Nhưng tổng `amountCents` của nhánh invalid **không mặc nhiên có nghĩa vụ nghiệp vụ**; nếu input invalid chưa xác thực đơn vị/giá trị, không nên cộng bừa để đưa lên dashboard. Có thể thay nhánh invalid bằng `counting`/audit hoặc custom rejection collector.
+This yields **count+total for both buckets**. Keep in mind that `amountCents` on the `false`/invalid bucket **does not automatically carry valid business meaning**; if invalid records failed unit or amount parsing, do not surface their sum on a dashboard. Replace the invalid branch with `counting`/audit or a dedicated rejection collector.
 
-## 10. Hai downstream khác kiểu dữ liệu: `mapping` và tập danh tính
+## 10. Two Downstreams with Different Types: `mapping` and Identity Sets
 
-Một bài toán kiểm chứng: vừa tính **tổng tiền** vừa lấy **tập event ID duy nhất** trong nhóm.
+A reconciliation pattern: compute **total money** alongside the **set of distinct event IDs** in a group.
 
 ```java
 import java.util.Set;
@@ -564,11 +564,11 @@ if (evidence.totalCents() != 5000L
 }
 ```
 
-**Cảnh báo lớn:** nếu input chứa `e1` hai lần, nhánh `toSet` sẽ có một `e1`, còn `summingLong` vẫn cộng **cả hai giao dịch**. `teeing` không tự phối hợp set với tổng để loại replay. Nếu muốn “mỗi event ID một lần”, phải **validate/dedup input trước cả hai nhánh** hoặc dùng một collector chuyên biệt bảo vệ phép cộng bằng same-key rule.
+**Major warning:** if input contains `e1` twice, `toSet` retains one `e1` while `summingLong` still adds **both occurrences**. `teeing` does not coordinate the set with the sum to suppress replays. To guarantee "once per event ID," **validate/dedup input before both branches** or write a dedicated collector enforcing same-key dedup on the sum.
 
-### Identity, payload conflict và nghiệp vụ
+### Identity, Payload Conflicts, and Business Rules
 
-Một `eventId` trùng với payload giống nhau có thể là replay. Nhưng cùng `eventId` với `amountCents` khác nhau có thể là **conflict**, không được lấy first/last tùy ý. Hai event khác ID nhưng cùng amount là **hai giao dịch hợp lệ**. Vì vậy:
+A repeated `eventId` with an identical payload can be a replay. Yet the same `eventId` with differing `amountCents` is a **conflict**, never resolved by arbitrarily picking first/last. Two events with different IDs and equal amounts are **two valid transactions**. Hence:
 
 ```text
 Dedup key  = (sourceNamespace, tenantId, businessEventId)
@@ -576,34 +576,34 @@ Payload    = (currency, amountCents, entityRevision, eventTime, ...)
 
 same key + same canonical payload -> replay
 same key + different payload     -> conflict
-different key                    -> event độc lập
+different key                    -> independent event
 ```
 
-`MoneyAndIds` cung cấp một bằng chứng kiểm đếm, nhưng không có cơ chế so payload conflict và retention. Đối với pipeline at-least-once, cần giữ **idempotency marker/revision state** bền hoặc replay từ một snapshot đã khử trùng hợp lệ.
+`MoneyAndIds` provides audit evidence, not payload-conflict checks or retention. At-least-once pipelines need **durable idempotency markers/revision state** or replay from an already-deduplicated snapshot.
 
-## 11. Join fan-out: `teeing` không chữa sai grain
+## 11. Join Fanout: `teeing` Does Not Fix Mismatched Grain
 
-Giả sử một giao dịch `p1=1000 cent` ghép với hai dòng catalog vì dimension được phép N:M. Sau join, dữ liệu có:
+Suppose one transaction `p1=1000 cents` joins with two catalog rows in an allowed N:M dimension join. Post-join data contains:
 
 ```text
 (p1, tag=A, 1000)
 (p1, tag=B, 1000)
 ```
 
-Nếu gọi `teeing(counting(),summingLong(...),...)` trên **hai output rows**, kết quả là `count=2,total=2000`. Đây là **đúng theo grain của kết quả join**, nhưng **sai** nếu KPI muốn đếm **giao dịch trước join** một lần.
+Running `teeing(counting(),summingLong(...),...)` over **these two output rows** produces `count=2,total=2000`. That is **right at post-join grain**, yet **wrong** if the KPI intends to count each **pre-join transaction** once.
 
-### Hai ngữ nghĩa tổng hợp hợp lệ khác nhau
+### Two Distinct Valid Aggregation Semantics
 
-| KPI | Grain | Đầu vào để teeing |
+| KPI | Grain | Input Fed to teeing |
 |---|---|---|
-| Tổng tiền giao dịch duy nhất | Một hàng/payment event | Fact đã dedup theo event ID, trước fan-out |
-| Số dòng match của join | Một hàng/(payment,dimension row) | Output join N:M |
-| Tổng tiền được phân bổ theo tag | Một hàng/tag contribution có trọng số | Output join đã có allocation rule |
-| Số giao dịch theo mỗi tag | Một hàng/(payment,tag) | Join output, nhưng không được cộng lại giữa tags để coi là global unique |
+| Total amount of unique transactions | One row per payment event | Fact deduplicated by event ID, before fanout |
+| Matched join row count | One row per `(payment,dimension row)` | N:M join output |
+| Tag-allocated revenue | Weighted contribution per tag | Join output with explicit allocation rules |
+| Transactions per tag | One row per `(payment,tag)` | Join output (never sum across tags claiming global uniqueness) |
 
-Với Catalog kỳ vọng N:1, hai dòng cùng `(tenant,sku)` là **lỗi uniqueness**, không nên dùng `distinct` hoặc teeing để “bù” sau join. Với N:M hợp lệ, cần phân biệt **row count** và **distinct business event count**. Một collector chỉ nhận giá trị tiền không thể tự hiểu identity của event.
+With an expected N:1 catalog, two rows sharing `(tenant,sku)` are a **uniqueness error**—never patch it afterward with `distinct` or `teeing`. With legitimate N:M joins, separate **row count** from **distinct business event count**. A collector seeing only monetary amounts cannot know event identity.
 
-### Đặt `teeing` ở đúng bước
+### Place `teeing` at the Right Step
 
 ```text
 raw inputs
@@ -615,11 +615,11 @@ raw inputs
   -> versioned output/checkpoint
 ```
 
-Hãy tính **baseline total** trước join để đối soát với aggregate sau join khi nghiệp vụ mong một giao dịch chỉ đóng góp một lần. Khi fan-out hợp lệ, có thể phải có **allocation weights** hoặc nhiều metrics khác nhau, không ép hai tổng bằng nhau.
+Compute a **pre-join baseline total** to reconcile against post-join aggregates whenever business rules expect each transaction to contribute once. For valid fanouts, apply **allocation weights** or track separate metrics instead of forcing mismatched sums to agree.
 
-## 12. `summingLong` có thể tràn: chọn collector theo yêu cầu chính xác
+## 12. `summingLong` Can Overflow: Pick Collectors by Precision Needs
 
-`Collectors.summingLong` không hứa phát hiện tràn `long`. Nếu cộng một giá trị rất lớn với một giá trị dương khác, kết quả có thể wrap-around:
+`Collectors.summingLong` does not guarantee `long` overflow detection. Summing a huge value with another positive value wraps around:
 
 ```java
 import java.util.List;
@@ -635,9 +635,9 @@ if (wrapped != Long.MIN_VALUE) {
 }
 ```
 
-**Đừng** coi `wrapped < 0` như doanh thu âm hợp lệ mà không kiểm nguồn và phép tính. Với luồng có refund/delta âm, dấu âm có thể hợp lệ; cần phát hiện overflow bằng **phương pháp số học**, không chỉ dựa dấu.
+**Never** mistake `wrapped < 0` for valid negative revenue without inspecting the source and arithmetic. When streams include valid refunds or negative deltas, detect overflow with **exact arithmetic**, not sign checks.
 
-### Dùng `BigInteger` cho tổng không tràn và `teeing` với count
+### Using `BigInteger` for Overflow-Free Sums Alongside Count in `teeing`
 
 ```java
 import java.math.BigInteger;
@@ -667,11 +667,11 @@ if (exact.count() != 2L
 }
 ```
 
-Mọi `long` amount được chuyển sang `BigInteger` **trước khi cộng**, vì vậy không tạo một partial sum `long` đã tràn rồi mới chuyển đổi. Điều này tốn object allocations và CPU so với primitive sum, nhưng hợp lý khi dữ liệu phải chính xác vượt phạm vi `long`. Nếu tổng count về lý thuyết có thể vượt `Long.MAX_VALUE`, `Collectors.counting` cũng cần xem lại miền dữ liệu/big count; trong nhiều job thực tế giới hạn nguồn nhỏ hơn rất nhiều.
+Every `long` amount converts to `BigInteger` **before addition**, preventing overflowed `long` partial sums prior to conversion. This costs more object allocations and CPU than primitive sums, yet pays off when exact totals can exceed `long`. If counts could theoretically exceed `Long.MAX_VALUE`, `Collectors.counting` also needs reviewing; in most practical jobs source counts stay far below that bound.
 
-### Checked addition trong custom collector
+### Checked Addition in a Custom Collector
 
-Khi biết chắc mọi partial sum đều nằm trong `long`, có thể tạo collector có `Math.addExact` để **fail thay vì ghi giá trị wrap**:
+When every partial sum is known to stay within `long`, a custom collector using `Math.addExact` **fails instead of writing wrapped numbers**:
 
 ```java
 import java.util.stream.Collector;
@@ -698,15 +698,15 @@ Collector<Payment, CheckedAccumulator, CountAndTotal> checked =
     );
 ```
 
-Đây là mẫu **custom collector thay thế `teeing`**, không phải công thức bắt buộc. Nó gộp count và sum trong cùng accumulator, có checked arithmetic cho từng lần cộng. Tuy nhiên, trong parallel combine, số âm/dương cực lớn có thể làm **partial sum bị tràn theo một thứ tự nhất định dù tổng cuối có thể nằm trong `long`**. Nếu cần đúng độc lập với grouping/order, hãy dùng `BigInteger` cho accumulator hoặc chứng minh mọi partial sum đều nằm trong phạm vi.
+This is a **custom-collector alternative to `teeing`**, not mandatory. It tracks count and sum in one accumulator with checked arithmetic per addition. Note that in parallel combines, extreme positive and negative values can cause **an intermediate partial sum to overflow in one tree order even if the final sum fits in `long`**. When strict order-independence is required, use `BigInteger` or prove all partials stay in range.
 
-### Vì sao không đơn giản chuyển `long` thành `double`?
+### Why Not Simply Convert `long` to `double`?
 
-`double` không biểu diễn chính xác mọi số nguyên lớn và có thể làm mất cent khi giá trị vượt độ chính xác biểu diễn. Nó cũng có `NaN`/Infinity và phép cộng không kết hợp bit-for-bit. Với tiền, dùng **`long` có guard**, `BigInteger` hoặc `BigDecimal` theo đơn vị/scale yêu cầu; không dùng `averagingDouble` chỉ vì mọi phép tính cần “có dấu thập phân”.
+`double` cannot represent all large integers exactly and drops cent precision above 2⁵³. It also introduces `NaN`/Infinity and non-bit-associative addition. For money, use **guarded `long`**, `BigInteger`, or `BigDecimal` per unit/scale contract; never switch to `averagingDouble` just to get decimal places.
 
-## 13. `teeing` với số thực: average, `NaN` và dữ liệu rỗng
+## 13. `teeing` with Floating-Point Values: Averages, `NaN`, and Empty Data
 
-Giả sử cảm biến cung cấp các phép đo `double`; nghiệp vụ muốn **đếm mẫu không hữu hạn** và **trung bình mẫu hợp lệ**:
+Suppose sensors emit `double` readings; business logic wants **count of non-finite samples** and **mean of valid samples**:
 
 ```java
 import java.util.List;
@@ -734,8 +734,8 @@ SensorSummary summary = sensors.stream().collect(
             s -> Double.isFinite(s.value()),
             Collectors.averagingDouble(Sensor::value)
         ),
-        // averagingDouble trả double 0.0 khi nhánh rỗng.
-        // Chưa đủ để biểu diễn NO_DATA.
+        // averagingDouble returns double 0.0 when the branch is empty.
+        // Insufficient to represent NO_DATA.
         (bad, avg) -> new SensorSummary(
             bad, OptionalDouble.of(avg)
         )
@@ -743,9 +743,9 @@ SensorSummary summary = sensors.stream().collect(
 );
 ```
 
-**Chú ý lỗi ngữ nghĩa trong ví dụ cố ý đơn giản hóa:** `Collectors.averagingDouble` trả `0.0` nếu không có phần tử được chấp nhận, nên `OptionalDouble.of(avg)` sẽ tạo **present(0)** kể cả với nhánh valid rỗng. Đây **không phải** triển khai đúng nếu cần phân biệt NO_DATA. Muốn làm đúng, hãy cho nhánh thứ hai trả **count và average** bằng một collector thích hợp, hoặc thu `DoubleSummaryStatistics`, rồi chuyển `count==0` thành Optional empty.
+**Notice the intentional semantic flaw in the oversimplified example:** `Collectors.averagingDouble` returns `0.0` when zero elements pass, so `OptionalDouble.of(avg)` wraps **present(0)** even when the valid branch is empty. That is **incorrect** when distinguishing `NO_DATA`. To do it properly, have the second branch collect both **count and average**—for instance via `DoubleSummaryStatistics`—and return `OptionalDouble.empty()` when `count==0`.
 
-### Triển khai đúng với `summarizingDouble` ở nhánh thứ hai
+### Correct Implementation Using `summarizingDouble` in Branch Two
 
 ```java
 import java.util.DoubleSummaryStatistics;
@@ -778,15 +778,15 @@ if (robust.invalidCount() != 2L
 }
 ```
 
-Đếm invalid không có nghĩa **được phép vứt dữ liệu invalid**. Nếu đây là hệ thống đo an toàn, dữ liệu `NaN`/Infinity cần được phân loại, audit và có thể chuyển rejected/quarantine bền trước khi checkpoint.
+Counting invalids does not mean **permission to discard invalid data**. In safety-critical telemetry, `NaN`/Infinity samples must be classified, audited, and optionally persisted to quarantine/rejects before checkpointing.
 
-### Double và parallel merge
+### `double` and Parallel Merges
 
-`Collectors.summarizingDouble` hoặc `averagingDouble` có thể bị ảnh hưởng bởi **thứ tự cộng**, đặc biệt trong parallel stream. Java có các kỹ thuật cải thiện sai số nhất định nhưng không có bảo đảm đồng nhất từng bit cho mọi thứ tự xử lý. Với số liệu cần precision tuyệt đối, chọn `BigDecimal`/quy tắc làm tròn và cùng kế hoạch merge, hoặc công bố sai số/tolerance rõ.
+`Collectors.summarizingDouble` and `averagingDouble` remain sensitive to **addition order**, especially on parallel streams. Java uses compensated summation to reduce error yet offers no bit-identical guarantee across execution orders. When exact reproducibility is required, choose `BigDecimal`/rounding rules and fixed merge plans, or publish explicit tolerances.
 
-## 14. Lồng `teeing` khi cần hơn hai chỉ số
+## 14. Nesting `teeing` When More Than Two Metrics Are Needed
 
-`teeing` có đúng **hai** downstream trực tiếp, nhưng một downstream có thể **lại là một teeing**:
+`teeing` accepts exactly **two** direct downstreams, yet either downstream can **itself be another `teeing`**:
 
 ```java
 import java.util.Optional;
@@ -818,21 +818,21 @@ if (triple.summary().count() != 4L
 }
 ```
 
-Điều này tránh duyệt nguồn hai hoặc ba lần và tạo value object rõ nghĩa. Tuy nhiên, khi lồng nhiều tầng, kiểu generic và error handling sẽ khó đọc. Với **count/sum/min/max của cùng cột**, `summarizingLong` có thể đơn giản hơn. Với hàng chục metric, custom `Collector` có accumulator và combiner rõ ràng thường dễ kiểm soát memory/overflow/replay hơn một cây `teeing` quá sâu.
+This avoids traversing the source twice or thrice and returns a clean value object. However, deeply nested generics and error handling quickly lose readability. For **count/sum/min/max of the same column**, `summarizingLong` is simpler. For dozens of metrics, a custom `Collector` with explicit accumulator and combiner makes memory, overflow, and replay far easier to reason about than deeply nested `teeing`.
 
-## 15. Java 17 hoàn chỉnh: phân loại → làm giàu → tổng hợp bằng `teeing`
+## 15. Complete Java 17 Example: Classify → Enrich → Aggregate with `teeing`
 
-Ví dụ sau có thể lưu thành **`TeeCollectorsPipelineDemo.java`** và chạy bằng JDK 17. Dữ liệu gốc có **sáu** dòng, trong đó **năm** giao dịch hợp lệ và một dòng có `units=-1` cần loại theo validation policy. Năm giao dịch hợp lệ được normalize amount về cent, làm giàu với Catalog N:1 theo khóa `(tenantId,sku)` rồi nhóm theo tenant/category/giờ UTC.
+Save the following as **`TeeCollectorsPipelineDemo.java`** and run with JDK 17. The raw dataset has **six** rows: **five** valid sales and one row with `units=-1` rejected by validation policy. The five valid sales normalize amounts to cents, enrich via an N:1 Catalog on `(tenantId,sku)`, and group by tenant/category/UTC hour.
 
-Ta dùng `teeing` ở **ba ranh giới** khác nhau:
+We apply `teeing` at **three boundaries**:
 
-1. **Phân loại đầu vào:** nhánh 1 tạo danh sách normalized records hợp lệ; nhánh 2 đếm số dòng không hợp lệ. Cả hai nhận cùng một stream thô.
-2. **Group/window:** nhánh 1 đếm event; nhánh 2 tính tổng `BigInteger` chính xác; merger tạo `GroupSummary`.
-3. **Toàn batch:** dùng hai nhánh để tạo tổng kiểm chứng độc lập theo group và qua toàn bộ các sự kiện hợp lệ.
+1. **Input classification:** branch 1 produces the list of valid normalized records; branch 2 counts invalid rows. Both observe the same raw stream.
+2. **Group/window:** branch 1 counts events; branch 2 computes exact `BigInteger` sum; `merger` builds `GroupSummary`.
+3. **Whole batch:** builds an independent batch-wide summary to reconcile against the sum of groups and accepted/rejected counts.
 
-Ví dụ giữ `sourceSnapshotId` và `catalogSnapshotId` trong record kết quả, cố ý dùng những value objects bất biến. Nó **không** tự triển khai việc lưu rejected records, checkpoint hoặc transaction sink: đây là tầng tính toán, không phải một streaming engine.
+The example pins `sourceSnapshotId` and `catalogSnapshotId` inside immutable result records. It does **not** persist rejected records, checkpoints, or sink transactions: it covers the computation layer, not a full streaming engine.
 
-### 15.1. Mã độc lập
+### 15.1. Standalone Source
 
 ```java
 import java.math.BigInteger;
@@ -962,7 +962,7 @@ public final class TeeCollectorsPipelineDemo {
     }
 
     static Classified classify(SourceBatch input) {
-        // CẢ HAI downstream nhận cùng mỗi RawSale.
+        // BOTH downstreams receive every RawSale.
         return input.rows().stream().collect(Collectors.teeing(
             Collectors.filtering(
                 TeeCollectorsPipelineDemo::isValid,
@@ -1009,7 +1009,7 @@ public final class TeeCollectorsPipelineDemo {
 
     static GroupSummary aggregateWhole(
             List<EnrichedSale> enriched) {
-        // Một traversal: count + tổng số cent chính xác.
+        // Single traversal: count + exact cent total.
         return enriched.stream().collect(Collectors.teeing(
             Collectors.counting(),
             Collectors.reducing(
@@ -1155,8 +1155,8 @@ public final class TeeCollectorsPipelineDemo {
             throw new AssertionError("Incorrect teeing pipeline");
         }
 
-        // Khi nguồn/transform/reference giống nhau, kết quả phải
-        // có cùng value theo hợp đồng deterministic của bài toán.
+        // When source/transform/reference match, result must share
+        // identical values under the problem's deterministic contract.
         if (!report.equals(run(input, catalog))) {
             throw new AssertionError("Replay changed computation");
         }
@@ -1167,68 +1167,68 @@ public final class TeeCollectorsPipelineDemo {
 }
 ```
 
-### 15.2. Mỗi chỗ dùng `teeing` giải quyết một nhu cầu khác
+### 15.2. Each `teeing` Site Addresses a Different Need
 
-| Vị trí | Downstream 1 | Downstream 2 | Merger |
+| Location | Downstream 1 | Downstream 2 | Merger |
 |---|---|---|---|
 | `classify` | `filtering(valid,mapping(normalize,toList))` | `filtering(invalid,counting)` | `Classified` |
 | `aggregateWhole` | `counting()` | `reducing(BigInteger.ZERO,amount,add)` | `GroupSummary` |
-| `aggregateWindows` | `counting()` mỗi nhóm | `reducing(...BigInteger...)` mỗi nhóm | `GroupSummary` theo `WindowKey` |
+| `aggregateWindows` | `counting()` per group | `reducing(...BigInteger...)` per group | `GroupSummary` per `WindowKey` |
 
-**Không nhầm:** cùng một `classify` chỉ duyệt input raw **một lượt logic qua terminal `collect`**, nhưng toàn chương trình còn các lượt xử lý normalize/enrich/aggregate/đối soát riêng. `teeing` không gộp tất cả pipeline thành một lượt duy nhất xuyên qua mọi stage.
+**Do not confuse:** `classify` traverses raw input **once logically via terminal `collect`**, yet the whole program still performs separate passes for normalization/enrichment/aggregation/reconciliation. `teeing` does not collapse every stage of an entire pipeline into one pass.
 
-### 15.3. Vì sao dùng `BigInteger` cho tổng tiền?
+### 15.3. Why Use `BigInteger` for Monetary Totals?
 
-`CanonicalSale.amountCents` là `long` vì một giao dịch trong mô hình này có giới hạn hợp lệ sau `Math.multiplyExact`. Tuy nhiên **tổng của nhiều giao dịch** có thể vượt `long`. `BigInteger` tránh overflow trong phép cộng tổng; `Math.addExact` vẫn được dùng cho count merge/đối soát khi phù hợp.
+`CanonicalSale.amountCents` is `long` because a single transaction in this model stays bounded after `Math.multiplyExact`. However, **the sum of many transactions** can exceed `long`. `BigInteger` prevents overflow during total summation; `Math.addExact` still guards counts during merging/reconciliation.
 
-Nếu domain quy định tổng luôn nằm trong `long` và cần tối ưu allocation, có thể dùng custom collector checked sum; chọn chiến lược sau khi xác định bounds. **Không đổi tiền sang `double`** chỉ để có phép tổng “không âm” trên dữ liệu lớn.
+If the domain caps totals within `long` and allocation matters, use a checked-sum custom collector after verifying bounds. **Never convert money to `double`** merely to avoid overflow on large totals.
 
-### 15.4. Còn thiếu gì trong production?
+### 15.4. What Is Still Missing for Production?
 
-- `SourceBatch` và `Catalog` là snapshot **trong Java heap**, không phải checkpoint/file đã commit. Một restart không tự khôi phục state này.
-- Chưa có cơ chế lưu reject/quarantine; `rejectedCount=1` không đủ để giải quyết nghĩa vụ xử lý dữ liệu lỗi.
-- `checkBusinessIds` chỉ kiểm trùng trong **batch hiện tại**. Replay cùng event ở batch khác cần marker/dedup/CDC revision bền hoặc source snapshot đã chuẩn hóa.
-- `Math.multiplyExact` ném lỗi khi một event valid về schema nhưng overflow: theo policy cần fail chunk hoặc phân loại số liệu sai; demo chọn fail-fast.
-- `Catalog` chưa có effective-time/as-of join, revision/tombstone; ví dụ chỉ có một snapshot N:1 có sẵn.
-- Grouping theo giờ ở đây là **UTC** trên input đã có, không có streaming watermark, allowed lateness hay late UPDATE.
-- Chưa có idempotent sink/output version. `report.equals(...)` chứng minh **tính lặp lại của tính toán trên cùng snapshot**, không chứng minh exactly-once khi ghi DB/warehouse.
-- `BigInteger` đảm bảo tổng chính xác nhưng không giải quyết việc một event hợp lệ bị **nhân hai lần vì join N:M** hoặc source duplicate.
+- `SourceBatch` and `Catalog` are snapshots **in Java heap**, not committed checkpoints or files. A restart does not automatically recover them.
+- There is no durable reject/quarantine store; `rejectedCount=1` does not fulfill invalid-data handling duties.
+- `checkBusinessIds` checks uniqueness only within **the current batch**. Cross-batch replays require durable dedup/idempotency markers, CDC revisions, or a pre-normalized snapshot.
+- `Math.multiplyExact` throws when a schema-valid event overflows: policy must decide whether to fail the chunk or quarantine invalid amounts; the demo fails fast.
+- `Catalog` lacks effective-time/as-of joins, revisions, or tombstones; the example uses a ready N:1 snapshot.
+- Hourly grouping here is **UTC** over static input, lacking streaming watermarks, allowed lateness, or late UPDATE handling.
+- There is no idempotent sink or output versioning. `report.equals(...)` proves **deterministic computation on the same snapshot**, not exactly-once writes to a DB/warehouse.
+- `BigInteger` guarantees exact addition yet does not stop a valid event from being **counted twice by an N:M join** or source duplicates.
 
-## 16. `teeing` và tài nguyên bộ nhớ của hai downstream
+## 16. `teeing` and Memory Resources of Both Downstreams
 
-Một misconception thường gặp: vì upstream chỉ được duyệt một lần nên `teeing` chắc chắn tiết kiệm **cả** bộ nhớ. Thực tế, bộ nhớ được giữ bởi **cả hai accumulator downstream**, cùng tồn tại cho tới khi kết thúc:
+A common misconception: because upstream is traversed once, `teeing` must save memory **as well**. In reality, memory is retained by **both downstream accumulators simultaneously** until collection finishes:
 
-| Hai downstream | Thông thường giữ gì? | Rủi ro |
+| Two Downstreams | Typically Retained | Risk |
 |---|---|---|
-| `counting + summingLong` | Hai số/trạng thái nhỏ | Tổng có thể overflow |
-| `counting + minBy` | Một count và một object min | Object min mutable thì alias có thể đổi |
-| `toList + counting` | **Toàn bộ danh sách** + count | O(n) memory, dễ OOM |
-| `toSet(eventId) + summingLong` | Set nhiều ID + tổng | High cardinality/memory; total vẫn đếm duplicates |
-| `groupingBy(key,teeing(count,sum))` | Một trạng thái cho **mỗi key** | Key cardinality/hot key |
-| `teeing(groupingBy(...),groupingBy(...))` | **Hai map** theo các chiều | Nhiều phiên bản state, overhead lớn |
-| `filtering(valid,toList) + filtering(invalid,toList)` | Cả hai nhóm rows | Materialize gần như toàn nguồn |
-| `reducing(BigInteger) + counting` | BigInteger accumulator + count | Allocation và phép cộng big integer |
+| `counting + summingLong` | Two small numbers/states | Sum can overflow |
+| `counting + minBy` | One count and one min object | Mutable min object may mutate via aliasing |
+| `toList + counting` | **Entire list** + count | O(n) memory, OOM risk |
+| `toSet(eventId) + summingLong` | Set of many IDs + sum | High cardinality/RAM; total still counts duplicates |
+| `groupingBy(key,teeing(count,sum))` | One state **per key** | Key cardinality / hot keys |
+| `teeing(groupingBy(...),groupingBy(...))` | **Two maps** across dimensions | Multiple state structures, high overhead |
+| `filtering(valid,toList) + filtering(invalid,toList)` | Both row lists | Materializes almost entire source |
+| `reducing(BigInteger) + counting` | `BigInteger` accumulator + count | Big-integer allocations and additions |
 
-**Một traversal không đồng nghĩa “không materialize”.** Nếu một downstream là `toList`, nó vẫn có thể giữ mọi row. Với nguồn lớn, chọn aggregate có bộ nhớ bounded, chia chunk, spill/snapshot khi cần hoặc đặt quota theo số bytes/key.
+**Single traversal does not mean "zero materialization."** If either downstream uses `toList`, it still buffers all matching rows. On large sources, pick bounded-memory aggregates, chunking, disk spilling, or byte/key quotas.
 
-### Tại sao `teeing(toList(), toSet(), ...)` thường không phải lựa chọn tốt?
+### Why Is `teeing(toList(), toSet(), ...)` Often a Poor Choice?
 
-Nó có thể cần gần **hai bản cấu trúc lưu trữ** cho cùng hàng triệu phần tử. Nếu cả list và set là nghĩa vụ thật, có thể chấp nhận hoặc thiết kế data structure chia sẻ an toàn; nếu chỉ cần count+distinctCount, có thể dùng `counting + mapping(eventId,toSet)` và không tạo list. Tuy nhiên set vẫn tăng theo cardinality và phải có retention/approximation policy nếu dữ liệu vô hạn.
+It can allocate nearly **two storage structures** across millions of elements. If both a list and a set are truly required, that cost may be unavoidable or warrant a custom shared structure; if you only need count + distinct count, use `counting + mapping(eventId,toSet)` without keeping a list. Even then, the Set scales with cardinality and needs retention or approximation policies on unbounded streams.
 
-### Khi nào chọn hai lượt duyệt thay vì `teeing`?
+### When to Prefer Two Passes Over `teeing`?
 
-Nếu nguồn là collection nhỏ, không đắt và có thể đọc lại ổn định, hai phép `collect` riêng có thể **dễ hiểu hơn**. Nếu hai phép thống kê có nhu cầu scheduling/resource khác nhau hoặc một phép cần sort/materialize, việc gộp cứng có thể gây memory pressure và coupling không cần thiết. Tối ưu **chỉ một lượt đọc nguồn** có giá trị nhất khi dữ liệu one-shot/đọc I/O đắt và hai downstream được thiết kế gọn.
+When the source is a small, cheap, stably re-readable collection, two separate `collect` calls can be **clearer**. When two metrics have different scheduling/resource profiles or one requires sorting/materialization, forcing them into one `teeing` creates memory pressure and unnecessary coupling. The **single-pass** benefit matters most when input is one-shot or I/O-expensive and both downstreams stay compact.
 
-## 17. Collector hoạt động thế nào khi stream chạy song song?
+## 17. How Does a Collector Behave on Parallel Streams?
 
-Một `Collector` thường có bốn thành phần:
+A `Collector` typically has four parts:
 
-1. **Supplier** tạo accumulator mới.
-2. **Accumulator** nhận từng phần tử và cập nhật state nội bộ.
-3. **Combiner** hợp nhất hai accumulator khi thực thi song song.
-4. **Finisher** chuyển state thành kết quả cuối.
+1. **Supplier** allocates a fresh accumulator.
+2. **Accumulator** folds each element into internal state.
+3. **Combiner** merges two accumulators during parallel execution.
+4. **Finisher** transforms final state into the result.
 
-`teeing` tổ chức **hai bộ state con**. Ở mỗi leaf task, phần tử logic đi qua accumulator của cả hai downstream; khi kết hợp các task, collector kết hợp state của **nhánh thứ nhất với nhánh thứ nhất**, **nhánh thứ hai với nhánh thứ hai**, rồi mới áp dụng `finisher/merger` để tạo kết quả cuối.
+`teeing` maintains **two sub-states**. At each leaf task, each logical element passes through both downstream accumulators; when merging tasks, the collector merges **branch 1 with branch 1** and **branch 2 with branch 2**, and applies `finisher/merger` at the very end to build the final result.
 
 ```text
 Partition A                    Partition B
@@ -1249,9 +1249,9 @@ countA sumA                   countB sumB
               CountAndTotal
 ```
 
-**Không** hiểu `merger` của `teeing` là combiner xử lý mọi partial result của parallel stream. `merger` làm việc sau khi các downstream đã hoàn tất thu thập; yêu cầu kết hợp đúng trong parallel phụ thuộc **combiner của từng downstream**.
+**Do not** mistake `teeing`'s `merger` for a parallel combiner handling partial results. `merger` runs after both downstreams finish collecting; parallel correctness relies on **each downstream's own combiner**.
 
-### Một bài kiểm tra song song
+### Parallel Verification Example
 
 ```java
 import java.math.BigInteger;
@@ -1278,33 +1278,33 @@ if (!sequential.equals(new Stats(4L, BigInteger.valueOf(1000L)))
 }
 ```
 
-Ví dụ an toàn cho tổng vì `BigInteger::add` **kết hợp theo phép cộng chính xác** và có identity `0`. Nếu thay bằng một reducer phụ thuộc thứ tự, ghi vào state bên ngoài, hoặc dùng số thực có rounding, kết quả parallel có thể khác.
+This is safe for summing because `BigInteger::add` is **associative under exact addition** with identity `0`. Replacing it with an order-dependent reducer, external state mutation, or rounded floating-point arithmetic can make parallel results diverge.
 
-### Các đặc tính `Collector.Characteristics`
+### `Collector.Characteristics` Behavior
 
-Trong Java 17, `teeing` có đặc tính được suy ra từ **cả hai downstream**:
+In Java 17, `teeing`'s characteristics derive from **both downstreams**:
 
-- **`CONCURRENT`:** chỉ khi cả hai downstream có đặc tính tương ứng theo contract.
-- **`UNORDERED`:** chỉ khi cả hai downstream có thể bỏ thứ tự.
-- **`IDENTITY_FINISH`:** **không** có trong collector `teeing` vì còn cần gộp hai downstream result bằng `merger`.
+- **`CONCURRENT`:** only if both downstreams carry the corresponding contract characteristic.
+- **`UNORDERED`:** only if both downstreams are order-insensitive.
+- **`IDENTITY_FINISH`:** **absent** on `teeing` because `merger` must still combine the two downstream results.
 
-Không dựa vào một downstream `toConcurrentMap` để mặc định toàn `teeing` là concurrent; nhánh còn lại cũng phải phù hợp. Đồng thời, có collector không `CONCURRENT` **không có nghĩa `parallelStream().collect(...)` bị cấm**: framework có thể duy trì các accumulator riêng cho từng task rồi hợp nhất.
+Do not expect `toConcurrentMap` on one branch to make the entire `teeing` concurrent; the second branch must also qualify. Conversely, a non-`CONCURRENT` collector **is still safe to run with `parallelStream().collect(...)`**: the framework assigns separate accumulators per task and combines them afterward.
 
-### Concurrency của collector khác thread-safety của object đầu vào
+### Collector Concurrency Differs from Input Object Thread Safety
 
-Nếu các `Payment` tham chiếu tới object mutable được một thread khác sửa trong lúc collect, dù downstream collectors thread-safe, kết quả vẫn có thể không nhất quán. Tạo immutable snapshot đầu vào hoặc bảo vệ ownership/synchronization **trước** parallel collect. Đặc biệt, một mapper `p -> p.mutableBalance.get()` có thể thấy giá trị khác nhau giữa hai nhánh nếu bên ngoài còn thay đổi state.
+If `Payment` objects reference mutable objects modified by another thread during collection, results can still become inconsistent even with thread-safe downstreams. Snapshot immutable inputs or enforce ownership/synchronization **before** parallel collection. In particular, a mapper like `p -> p.mutableBalance.get()` can observe differing values across branches if external code keeps mutating state.
 
-## 18. Quy tắc reduction: associative, stateless và non-interfering
+## 18. Reduction Rules: Associative, Stateless, and Non-Interfering
 
-Một reduction parallel đáng tin cậy cần:
+Reliable parallel reduction requires:
 
-- **Phần tử đầu vào ổn định** trong lúc xử lý.
-- **Accumulator** phù hợp với collector contract; không chia sẻ một `ArrayList`/`HashMap` tự tạo giữa các task.
-- **Combiner** ghép state không làm mất count/sum hoặc nhân dữ liệu.
-- **Identity** phù hợp với phép toán và trạng thái rỗng.
-- **Không phụ thuộc vào lịch thực thi** khi business đòi kết quả deterministic.
+- **Stable input elements** throughout execution.
+- **Accumulators** obeying the collector contract; never share a hand-built `ArrayList`/`HashMap` across tasks.
+- **Combiners** merging state without losing count/sum or duplicating entries.
+- **Identities** matching the operation and empty state.
+- **Schedule independence** whenever business rules require deterministic output.
 
-Phản ví dụ cố tình sai:
+Intentional counterexample:
 
 ```java
 import java.util.ArrayList;
@@ -1312,7 +1312,7 @@ import java.util.List;
 
 List<Long> shared = new ArrayList<>();
 
-// SAI: side effect vào một ArrayList dùng chung:
+// WRONG: side effect mutating a shared ArrayList:
 // payments.parallelStream()
 //     .peek(p -> shared.add(p.amountCents()))
 //     .collect(Collectors.teeing(
@@ -1322,19 +1322,19 @@ List<Long> shared = new ArrayList<>();
 //     ));
 ```
 
-`peek` có thể chạy ở nhiều thread, bị short-circuit/optimization trong các tình huống khác, và shared `ArrayList` không thread-safe. Thay vì dùng side effect để giữ bằng chứng, hãy thiết kế **downstream collector thực sự tạo kết quả** và đóng băng dữ liệu sau khi hoàn tất.
+`peek` can run on multiple threads, be elided by short-circuit/optimization, and corrupt a non-thread-safe `ArrayList`. Instead of using side effects to capture evidence, build **real downstream collectors** and freeze outputs on completion.
 
-### `forEachOrdered` không giải quyết giao dịch
+### `forEachOrdered` Does Not Solve Transactions
 
-Với một stream có encounter order, `forEachOrdered` có thể bảo toàn thứ tự action, nhưng **không làm ghi HTTP/DB bên trong trở thành atomic hay idempotent**. Khi job crash sau commit trước checkpoint, cùng event vẫn có thể được gửi lại. `teeing` chỉ giải quyết phép thu thập dữ liệu, không phải ranh giới commit.
+On an ordered stream, `forEachOrdered` preserves action order yet **does not make HTTP/DB writes inside it atomic or idempotent**. On crash after commit before checkpoint, events still replay. `teeing` covers data collection, not commit boundaries.
 
-### Hai downstream không nên tương tác qua side effects
+### Two Downstreams Must Never Communicate via Side Effects
 
-Đừng viết nhánh A cập nhật `static long count` rồi nhánh B đọc `count` để tính average trong cùng `teeing`. Thứ tự accumulator của hai downstream **không được xem như một kênh phối hợp nghiệp vụ**, nhất là khi chạy parallel. Hãy cho A trả count, B trả sum, rồi tính average trong **merger** khi đã có cả hai kết quả.
+Never make branch A increment `static long count` while branch B reads `count` to compute an average inside the same `teeing`. Accumulator execution order between downstreams **must never serve as coordination**, especially under parallelism. Have A return count, B return sum, and compute the average inside **`merger`** once both finish.
 
-## 19. Khi hai downstream có trạng thái khác nhau về thứ tự
+## 19. When Two Downstreams Have Different Ordering Expectations
 
-Một nhánh có thể phụ thuộc encounter order, nhánh khác không:
+One branch can depend on encounter order while the other does not:
 
 ```java
 import java.util.List;
@@ -1357,7 +1357,7 @@ CountAndIds result = payments.stream().collect(
 );
 ```
 
-Với **ordered source**, collector `toList` có hợp đồng giữ encounter order phù hợp, còn `counting` không cần quan tâm thứ tự. Nếu chuyển upstream thành `unordered()`, kết quả list IDs có thể thay đổi thứ tự; không dựa vào nó để lập hash/canonical JSON. Khi cần output deterministic, hãy **sort IDs theo business key** trước khi serialize:
+On an **ordered source**, `toList` preserves encounter order per contract while `counting` ignores order. Adding `unordered()` upstream lets the ID list order vary; do not rely on it for hashes or canonical JSON. For deterministic output, **sort IDs by business key** before serializing:
 
 ```java
 List<String> stableIds = result.ids().stream()
@@ -1365,11 +1365,11 @@ List<String> stableIds = result.ids().stream()
     .toList();
 ```
 
-Một tập `Set.copyOf` hoặc `toSet` không mặc định cung cấp encounter order ổn định. Với số liệu phân tán cần checksum giống nhau, cần canonical form cho keys, timestamp, numeric precision, null và encoding; sort list **chỉ giải quyết một phần** bài toán tái lập.
+`Set.copyOf` or `toSet` does not guarantee stable iteration order. For distributed checksum reproducibility, canonicalize keys, timestamps, numeric precision, nulls, and encoding; sorting a list **solves only part** of reproducibility.
 
-## 20. One-shot stream, I/O và `teeing`
+## 20. One-Shot Streams, I/O, and `teeing`
 
-Một stream đã có terminal operation thì không dùng lại:
+Once a stream runs a terminal operation, it cannot be reused:
 
 ```java
 import java.util.stream.Stream;
@@ -1382,10 +1382,10 @@ var output = lines.collect(Collectors.teeing(
     CountAndTotal::new
 ));
 
-// SAI: lines.count() sau collect là tái sử dụng stream.
+// WRONG: calling lines.count() after collect reuses a consumed stream.
 ```
 
-`summingLong(String::length)` phù hợp với record `CountAndTotal(long,long)`, tránh dùng tổng kiểu `int` khi file lớn. Nếu cần chạy một terminal khác, phải tạo một stream **mới** từ nguồn đã ổn định:
+`summingLong(String::length)` matches `CountAndTotal(long,long)`, avoiding `int` overflow on large files. To run another terminal op, open a **fresh** stream from a stable source:
 
 ```java
 CountAndTotal lineStats = Stream.of("a", "bb", "ccc")
@@ -1396,9 +1396,9 @@ CountAndTotal lineStats = Stream.of("a", "bb", "ccc")
     ));
 ```
 
-### Khi đầu vào là file
+### When Input Is a File
 
-`Files.lines` trả `Stream<String>` gắn với file handle. Đọc một lượt và **đóng tài nguyên**:
+`Files.lines` returns a `Stream<String>` backed by a file handle. Read in one pass and **close the resource**:
 
 ```java
 import java.io.IOException;
@@ -1421,15 +1421,15 @@ static CountAndTotal linesAndUtf16Units(Path path)
 }
 ```
 
-`String.length()` là số **UTF-16 code units** trên từng dòng, không phải byte size file hay Unicode code points. Để đo byte size hoặc code points, phải thay metric và xác định có tính newline/encoding hay không.
+`String.length()` measures **UTF-16 code units** per line, not file byte size or Unicode code points. To measure bytes or code points, swap the metric and clarify whether newlines/encodings count.
 
-### Một lượt collect không tự tạo snapshot nguồn
+### One collect Pass Does Not Create a Source Snapshot
 
-Nếu file đang bị process khác sửa khi đọc, việc chỉ gọi `teeing` một lần **không tự đảm bảo snapshot nhất quán**. Nếu cần kết quả có thể replay, phải chốt file version/cutoff hoặc manifest và lưu provenance. Khi lỗi I/O xảy ra giữa terminal operation, **không** checkpoint phần input chưa được giải quyết; nếu đã gây side effect theo từng dòng, cần idempotency để replay an toàn.
+If another process modifies the file mid-read, calling `teeing` once **does not guarantee a consistent snapshot**. For replayability, pin a file version/cutoff or manifest and store provenance. If an I/O error occurs mid-terminal, **never** checkpoint unresolved input ranges; if per-row side effects happened, idempotency is needed for safe replay.
 
-## 21. Batch chunk: kết hợp partial summaries không giống collect lại toàn bộ
+## 21. Batch Chunks: Merging Partial Summaries Differs from Re-Collecting Everything
 
-Với một batch lớn, dữ liệu được chia thành chunk. Mỗi chunk có thể chạy:
+Large batches split into chunks. Each chunk can run:
 
 ```text
 Chunk C0:  count=2, sum=3000
@@ -1439,15 +1439,15 @@ Chunk C2:  count=1, sum=1500
 Final:     count=4, sum=5000
 ```
 
-Khi tất cả chunk đã xác nhận hợp lệ, các partial summaries **có thể được hợp nhất** bằng phép:
+Once every chunk is verified valid, partial summaries **can be merged** via:
 
 \[
  (n_1,s_1) \oplus (n_2,s_2) = (n_1+n_2,\ s_1+s_2).
 \]
 
-Phép này có identity `(0,0)` và associative theo toán học, nên phù hợp với parallel/distributed reduction khi sử dụng kiểu số đủ chính xác. Tuy nhiên **kết quả đã nhận từ `teeing` của mỗi chunk** không tự mang idempotency marker; nếu C1 phát lại và merger cộng thêm lần hai, tổng sẽ sai.
+This has identity `(0,0)` and is mathematically associative, fitting parallel/distributed reduction with sufficiently wide numeric types. However, **the output returned by `teeing` for each chunk** carries no automatic idempotency marker; if `C1` replays and the merger adds it twice, the total breaks.
 
-### Java 17: merge partials theo ID sau khi kiểm uniqueness
+### Java 17: Merging Partials by ID After Checking Uniqueness
 
 ```java
 import java.math.BigInteger;
@@ -1490,43 +1490,43 @@ if (total.count() != 4L
 }
 ```
 
-Đây là kiểm uniqueness trong một **danh sách confirmed trong RAM**. Production cần biết mỗi partial đã **commit bền** dưới khóa `(runId,sourceSnapshotId,chunkId,transformVersion)` và có payload/commit receipt, rồi bảo vệ replay từ nguồn khác hoặc khi worker crash. Nếu `summingLong(Partial::count)` có thể vượt `long`, dùng checked reduction/`BigInteger` tương ứng; ở ví dụ, số chunk hữu hạn nhỏ.
+This validates uniqueness within an **in-RAM confirmed list**. Production must track **durable commits** per `(runId,sourceSnapshotId,chunkId,transformVersion)` with payload/commit receipts, guarding against replays across workers or restarts. If `summingLong(Partial::count)` could overflow `long`, use checked reduction or `BigInteger`; here chunk count is small.
 
-### Chỉ nâng frontier qua những chunk liên tục đã xác nhận
+### Advance Frontiers Only Across Contiguous Confirmed Chunks
 
-Nếu C0 và C2 đã commit nhưng C1 vẫn chạy, `maxCompletedChunkId=C2` **không** chứng minh C1 đã xong. Khi checkpoint theo offset liên tục, frontier chỉ tiến qua chuỗi khoảng đã commit từ vị trí cũ. Một snapshot output được publish theo run phải có manifest/chunk coverage đầy đủ, không chỉ có một tổng cộng `teeing`.
+If `C0` and `C2` committed while `C1` is still running, `maxCompletedChunkId=C2` **does not** prove `C1` finished. With contiguous offset checkpoints, advance the frontier only across contiguous committed intervals from the previous frontier. Publishing a run's output snapshot requires full manifest/chunk coverage, not merely a `teeing` sum.
 
-## 22. Streaming window: `teeing` tạo snapshot, không duy trì state mãi mãi
+## 22. Streaming Windows: `teeing` Creates Snapshots, Not Eternal State
 
-`teeing` trên một micro-batch hữu hạn có thể tính `count` và `sum` cho mỗi window. Nhưng operator streaming thực tế có **state qua nhiều micro-batches**, watermark, late events và output revisions.
+`teeing` on a finite micro-batch can compute `count` and `sum` per window. Real streaming operators, however, maintain **cross-batch state**, watermarks, late events, and output revisions.
 
 ```text
 Window W=(T1,BOOK,[10:00,10:05))
   e1 at 10:01 -> +1000
   e2 at 10:04 -> +2000
   watermark 10:05 -> INITIAL v1 (count=2,total=3000)
-  e3 at 10:03 đến trễ, còn hạn -> +500
+  e3 at 10:03 arrives late, within lateness -> +500
   watermark 10:06 -> UPDATE v2 (count=3,total=3500)
   watermark 10:07 -> FINAL v3 (count=3,total=3500)
 ```
 
-Nếu consumer lấy `v1.total`, `v2.total`, `v3.total` rồi gọi `teeing(counting(),summingLong(...))`, nó sẽ đếm **ba snapshot** và cộng `10000`, sai doanh thu thực `3500`. Cần **versioned UPSERT** theo `(tenant,category,windowStart,windowEnd)` hoặc changelog/retraction; không coi mỗi bản UPDATE là một giao dịch độc lập.
+If a consumer feeds `v1.total`, `v2.total`, `v3.total` into `teeing(counting(),summingLong(...))`, it counts **three snapshots** and sums `10000`, misstating true revenue `3500`. Use **versioned UPSERTs** by `(tenant,category,windowStart,windowEnd)` or changelogs/retractions; never treat every `UPDATE` emission as an independent transaction.
 
-### `teeing` không tự biết watermark
+### `teeing` Knows Nothing About Watermarks
 
-`groupingBy(WindowKey,teeing(...))` trong Java Stream:
+`groupingBy(WindowKey,teeing(...))` in a Java Stream:
 
-- Chỉ biết những event đã có trong nguồn đầu vào lúc terminal chạy.
-- Không có event-time timers, watermark, allowed lateness hay state backend tự động.
-- Không tự xóa window state khi đã hết hạn nghiệp vụ.
-- Không phát retraction khi entity chuyển group hoặc event cũ bị correction.
-- Không chặn cùng event được phát lại từ broker ở lần xử lý sau.
+- Sees only events already present in the input when the terminal runs.
+- Has no event-time timers, watermarks, allowed lateness, or automatic state backend.
+- Never evicts expired window state on its own.
+- Emits no retractions when an entity switches groups or a past event is corrected.
+- Cannot stop a broker from replaying the same event on a subsequent run.
 
-Hãy dùng primitive/object collectors **bên trong** operator hoặc micro-batch, sau đó để runtime quản lý state, checkpoint, phiên bản output và nhánh late/rejected đúng contract.
+Use primitive/object collectors **inside** an operator or micro-batch while letting the streaming runtime manage state, checkpoints, output versions, and late/rejected branches per contract.
 
-### CDC correction phải rút đóng góp cũ
+### CDC Corrections Must Retract Old Contributions
 
-Một order `O9` sửa category BOOK→MEDIA, amount 1000→1500:
+An order `O9` changes category `BOOK→MEDIA` and amount `1000→1500`:
 
 ```text
 old:  BOOK  +1000
@@ -1535,14 +1535,14 @@ new:  MEDIA +1500
 Transition logic:
   BOOK  -= 1000
   MEDIA += 1500
-  entityState[O9] = revision mới
+  entityState[O9] = new revision
 ```
 
-Không thể chỉ tính `teeing` trên danh sách after-images mới rồi cộng vào tổng cũ; phải **trừ before-image**, thêm after-image và cập nhật revision trong một consistency boundary hoặc effect ledger idempotent. Nếu crash giữa hai cập nhật, có thể thiếu hoặc nhân doanh thu. Primitive collectors không cung cấp transaction cho keyed state/sink.
+You cannot simply run `teeing` over new after-images and add them to old totals; you must **subtract the before-image**, add the after-image, and update the revision within one consistency boundary or idempotent effect ledger. Crashing between the two updates under- or overstates revenue. Primitive collectors provide no transactional keyed state/sink guarantees.
 
-## 23. Phân tán: `teeing` là local reduction, không phải giao thức cluster
+## 23. Distributed Processing: `teeing` Is Local Reduction, Not a Cluster Protocol
 
-Khi pipeline chạy trên nhiều worker, mỗi worker có thể dùng `Collectors.teeing` để tính local metrics cho partition của mình:
+When a pipeline runs across multiple workers, each worker can run `Collectors.teeing` for local partition metrics:
 
 ```text
 Source snapshot S1, catalog-v7
@@ -1566,21 +1566,21 @@ Source snapshot S1, catalog-v7
                                   Partial(P2,v4)
                                          |
                                          v
-                    verify snapshot/version/partition IDs
+                   verify snapshot/version/partition IDs
                                          |
                                          v
-                              exactly one accepted
-                              partial per partition
+                             exactly one accepted
+                             partial per partition
                                          |
                                          v
-                            merge + publish snapshot
+                           merge + publish snapshot
 ```
 
-**Dùng `parallelStream()` trong Worker A không đồng nghĩa đã phân tán sang B và C.** Stream API tiêu chuẩn không quản lý network shuffle, worker rescale, cluster consensus, broker offsets, lease hoặc checkpoint.
+**Calling `parallelStream()` inside Worker A does not distribute across B and C.** The standard Stream API manages neither network shuffling, worker rescaling, cluster consensus, broker offsets, leases, nor checkpoints.
 
-### Partial summary phải có provenance
+### Partial Summaries Need Provenance
 
-Một record thực tế có thể gồm:
+A realistic partial record includes:
 
 ```text
 PartialSummary {
@@ -1600,63 +1600,63 @@ PartialSummary {
 }
 ```
 
-**`attemptId` không phải khóa lũy đẳng nghiệp vụ.** Khi worker A bị restart, nó có thể gửi lại partial của cùng `(run,partition,offsetRange,transformVersion)` với attempt mới. Nếu nơi nhận gộp cả hai, KPI bị nhân. Cần khóa theo đơn vị hiệu lực bền, kiểm **same key/same payload → replay**, **same key/different payload → conflict**, rồi chỉ merge một lần.
+**`attemptId` is not a business idempotency key.** If Worker A restarts, it can emit a partial for the same `(run,partition,offsetRange,transformVersion)` under a new attempt ID. Merging both doubles KPIs. Key durably by effective logical unit, verify **same key/same payload → replay** and **same key/different payload → conflict**, and merge once.
 
-### Fencing khi đổi owner
+### Fencing on Ownership Changes
 
-Nếu worker A giữ epoch 7 và B được cấp epoch 8 sau rebalance, A có thể tỉnh lại từ pause rồi gửi partial cũ. Sink/coordinator cần kiểm owner epoch hoặc output version ở ranh giới có hiệu lực; một lock trong RAM của A không đủ. Tuy nhiên **fencing không thay event dedup**: cùng event được đọc lại dưới owner epoch mới vẫn phải được chống nhân theo business event hoặc partial key.
+Suppose Worker A holds epoch 7 while Worker B acquires epoch 8 after a rebalance; A resumes from a pause and sends its stale partial. The sink/coordinator must enforce owner epoch or output version at the commitment boundary; an in-RAM lock inside A cannot protect anything. Still, **fencing does not replace event deduplication**: re-read events under the new owner epoch must still be deduplicated by business event or partial key.
 
-### Không giả định số lượng partial theo max offset
+### Never Infer Partial Completeness from Max Offset
 
-P0 và P2 hoàn tất, P1 chưa hoàn tất: `maxOffset(P2)` không chứng minh toàn snapshot đã xong. Phải biết **tập partition/range bắt buộc** và commit receipts của chúng; khi cần source offset frontier tuần tự, chỉ nâng qua các khoảng liên tục đã xác nhận. Kết quả `teeing` có thể hoàn hảo trên hai partial hiện có nhưng vẫn **thiếu một partition**.
+If `P0` and `P2` finished while `P1` is pending, `maxOffset(P2)` does not prove the snapshot is complete. Track the **mandatory set of partitions/ranges** and their commit receipts; advance sequential source frontiers only across contiguous confirmed ranges. `teeing` may look perfect over two existing partials while still **missing an entire partition**.
 
-## 24. `teeing` có thay thế idempotent sink hoặc transaction không?
+## 24. Does `teeing` Replace Idempotent Sinks or Transactions?
 
-Không. Ví dụ:
+No. Consider:
 
 ```text
 Read chunk C0
   -> teeing(count, sum) = (2, 3000)
   -> DB UPSERT/CREDIT
-  -> backend COMMIT thành công
-  -> client timeout trước ACK
-  -> checkpoint vẫn ở đầu C0
-  -> restart đọc lại C0
-  -> teeing(count,sum) = (2,3000) lần nữa
+  -> backend COMMIT succeeds
+  -> client times out before ACK
+  -> checkpoint remains at start of C0
+  -> restart re-reads C0
+  -> teeing(count,sum) = (2,3000) again
 ```
 
-**Hai lần tính ra cùng kết quả không đồng nghĩa chỉ một tác động ở sink.** Nếu sink dùng `UPDATE total=total+3000` không có operation key, replay có thể cộng hai lần. Có thể dùng:
+**Computing the same result twice does not mean only one sink effect happened.** If the sink runs `UPDATE total=total+3000` without an operation key, replay adds it twice. Mitigations include:
 
-- **Versioned UPSERT** theo `(tenant,group,windowStart,windowEnd)` và `resultVersion`.
-- **Transaction + processed operation marker** cho phép tăng delta không lũy đẳng tự nhiên.
-- **Transactional outbox/inbox** nếu ghi DB rồi phát broker hay consumer nhận message có thể lặp.
-- **Staging immutable + manifest/active pointer** khi công bố một batch nhiều file.
-- **Checkpoint phối hợp** và sink receipt/commit protocol khi engine hỗ trợ.
+- **Versioned UPSERT** by `(tenant,group,windowStart,windowEnd)` and `resultVersion`.
+- **Transactions + processed operation markers** for non-idempotent delta increments.
+- **Transactional outbox/inbox** when writing to DB and emitting messages or handling redeliveries.
+- **Immutable staging + manifest/active pointer** for multi-file batch publications.
+- **Coordinated checkpoints** and sink receipts/commit protocols when supported by the engine.
 
-`teeing` nằm **trong bước tính toán**, không quyết định khi nào consumer nên ACK nguồn.
+`teeing` lives **in the computation step**; it never decides when a consumer may safely ACK the source.
 
-### Commit output trước checkpoint cần replay an toàn
+### Output Commit Before Checkpoint Requires Safe Replay
 
-Nếu hai hệ không có transaction chung, thứ tự output commit rồi checkpoint có thể tạo cửa sổ replay sau crash; **idempotent sink** là cách xử lý thường dùng. Nếu checkpoint đi trước output, crash có thể làm mất dữ liệu. Với output và progress cùng một database, có thể cân nhắc commit chúng trong một transaction, kiểm trạng thái/offset bằng CAS.
+When two systems lack a shared transaction, committing output before checkpointing creates a crash replay window; an **idempotent sink** is the standard safeguard. Checkpointing before output risks losing data on crash. When output and progress live in the same database, commit both inside a single transaction using CAS state/offset checks.
 
-### Result snapshot và các phiên bản cập nhật
+### Result Snapshots and Revision Updates
 
-Một lần `teeing` trên window v1 tạo `CountAndTotal(2,3000)`; lần khác sau late event tạo v2 `(3,3500)`. Nếu lưu hai record theo `(windowKey,resultVersion)`, consumer phải hiểu **đó là changelog**. Nếu lưu bảng trạng thái, một versioned UPSERT sẽ thay v1 bằng v2. Không cộng `3000+3500` rồi nói doanh thu cửa sổ là 6500.
+`teeing` on window `v1` yields `CountAndTotal(2,3000)`; after a late event, `v2` yields `(3,3500)`. Storing both rows under `(windowKey,resultVersion)` makes the table a **changelog**—consumers must understand that. In a state table, a versioned UPSERT replaces `v1` with `v2`. Never add `3000+3500` and claim window revenue is `6500`.
 
-## 25. Hiệu năng, kiểm thử thực địa và giới hạn tài nguyên
+## 25. Performance, Field Testing, and Resource Limits
 
-Với hai phép thống kê độc lập, `teeing` thường **tiết kiệm một lượt duyệt nguồn** so với gọi hai terminal `collect` tách rời trên cùng collection. Nhưng điều này không bảo đảm giảm một nửa thời gian:
+For two independent statistics, `teeing` normally **saves one source traversal** compared to two separate terminal `collect` calls on the same collection. That does not guarantee cutting runtime in half:
 
-- **Mapper/predicate có thể chạy hai lần:** `teeing(filtering(isValid,A),filtering(!isValid,B))` có thể đánh giá `isValid` ở **hai downstream**. Nếu validation tốn chi phí, có thể gắn kết quả validation một lần ở upstream `map`.
-- **Hai accumulator tồn tại đồng thời:** `toList`, `toSet` hoặc `groupingBy` có thể làm memory tăng theo số phần tử/key.
-- **Merger vẫn phải thực hiện:** nếu merger sort list, ghi file hay làm network I/O, cost không còn nhỏ.
-- **Boxing/generic state:** count/`BigInteger`/Optional và record outputs có overhead; cần đo với JDK/workload thật.
-- **Parallel overhead:** tách task, combiner và memory pressure có thể làm nhỏ lợi ích.
-- **I/O bottleneck:** nếu phần đắt nhất là đọc DB hoặc ghi sink, microbenchmark của `teeing` trong RAM chưa phản ánh throughput production.
+- **Mappers/predicates may run twice:** `teeing(filtering(isValid,A),filtering(!isValid,B))` evaluates `isValid` in **both downstreams**. If validation is costly, attach the validation outcome once in an upstream `map`.
+- **Two accumulators coexist:** `toList`, `toSet`, or `groupingBy` expand memory with elements/keys.
+- **Merger cost still applies:** if `merger` sorts lists, writes files, or performs network I/O, it can dominate runtime.
+- **Boxing/generic state:** boxed counts, `BigInteger`, `Optional`, and record outputs add overhead; measure on real JDK/workloads.
+- **Parallel overhead:** task splitting, combiners, and memory pressure can reduce speedups.
+- **I/O bottlenecks:** if reading DB or writing sinks dominates, in-RAM `teeing` microbenchmarks do not reflect production throughput.
 
-### Validate một lần nếu hai nhánh cùng cần kết quả
+### Validate Once When Both Branches Need the Outcome
 
-Trong ví dụ ở mục 6, `isValid` được gọi độc lập bởi hai downstream cho cùng row. Với validation thuần, kết quả vẫn đúng; với validation stateful hoặc không deterministic, hai nhánh có thể phân loại **mâu thuẫn**. Có thể chuẩn bị một record immutable:
+In Section 6's example, `isValid` is evaluated independently by both downstreams on each row. With pure validation, results remain identical; with stateful or non-deterministic validation, the two branches could classify **contradictorily**. Pre-compute an immutable decision record:
 
 ```java
 record Decision(Incoming input, boolean valid) {}
@@ -1677,113 +1677,113 @@ Audit consistent = decisions.collect(Collectors.teeing(
 ));
 ```
 
-Trong trường hợp validation thực sự phức tạp, thay `row.valid()` bằng một **hàm kiểm dữ liệu thuần** trả `ValidationResult`; giữ reason/error code cho nhánh rejected. **Không** dùng một biến đếm shared được chỉnh trong predicate để định nghĩa đồng thời hai nhánh, vì khi chạy parallel thứ tự không bảo đảm và có data race.
+For complex validation, replace `row.valid()` with a **pure validation function** returning `ValidationResult`, retaining reasons/error codes for rejects. **Never** mutate a shared counter inside a predicate to coordinate two branches, as parallel execution creates race conditions and unordered runs.
 
-### Đo thứ gì?
+### What to Measure?
 
-| Chỉ số | Giúp quyết định |
+| Metric | Helps Decide |
 |---|---|
-| Read I/O time và số lần duyệt source | `teeing` có lợi khi tránh lần đọc thứ hai không? |
-| CPU/allocations/GC | Hai collector có tạo nhiều object hơn custom accumulator không? |
-| Peak heap | `toList`/`toSet`/`groupingBy` có giữ quá nhiều dữ liệu không? |
-| Key cardinality/hot key | Có nhóm rất lớn gây skew, memory spikes không? |
-| Completion latency p95/p99 | Parallelism và merger có làm tail latency xấu không? |
-| Sink confirmed throughput | Có thật sự xuất kết quả bền nhanh hơn không? |
-| Checkpoint size/recovery duration | Trạng thái lưu/restore có đáp ứng SLA không? |
-| Replay/conflict/unknown commit counts | Có nhân tác động khi lỗi hay retry không? |
-| Precision/overflow incidents | Numeric policy đã được kiểm soát chưa? |
+| Read I/O time and traversal count | Does `teeing` meaningfully save a second read? |
+| CPU/allocations/GC | Do two collectors allocate more than one custom accumulator? |
+| Peak heap | Are `toList`/`toSet`/`groupingBy` holding too much data? |
+| Key cardinality / hot keys | Are giant groups causing skew and memory spikes? |
+| Completion latency p95/p99 | Do parallelism and mergers hurt tail latency? |
+| Confirmed sink throughput | Are durable outputs actually written faster? |
+| Checkpoint size / recovery time | Do state snapshots/restores meet SLAs? |
+| Replay / conflict / unknown-commit counts | Are failures/retries duplicating effects? |
+| Precision / overflow incidents | Are numeric boundaries guarded properly? |
 
-Đừng tối ưu bằng cách bỏ **event IDs, tenant keys, result versions** khỏi luồng trước khi dedup/join chỉ để giảm allocations. Chi phí khắc phục số liệu sai có thể lớn hơn nhiều so với tiết kiệm một vài wrapper objects.
+Never optimize by stripping **event IDs, tenant keys, or result versions** before deduplication/joins solely to save object allocations. Recovering from wrong financial figures costs far more than a few wrapper objects.
 
-## 26. Những lỗi thường gặp và cách sửa
+## 26. Common Pitfalls and Fixes
 
-| Lỗi/giả định | Hậu quả | Cách sửa |
+| Mistake / Assumption | Consequence | Fix |
 |---|---|---|
-| Nghĩ `teeing` chia input thành hai nửa | Count/sum không theo yêu cầu | Nhớ mỗi downstream nhận **cùng phần tử** |
-| Cả hai downstream cùng mutate một shared `ArrayList` | Data race, nondeterminism | Stateful work qua collector riêng, không side effect shared |
-| Đặt effect/DB write vào `merger` | Retry/commit không rõ, coupling logic | Ghi qua idempotent sink **sau** collect |
-| Gọi `sum()` rồi `count()` trên cùng Stream | Single-use violation | Dùng `teeing`, `summarizing*` hoặc tạo stream mới |
-| Nhánh downstream đầu dùng `toList` trên hàng triệu rows | OOM dù chỉ duyệt source một lần | Chọn bounded collector/chunk/spill |
-| `summingLong` cho tiền không kiểm bounds | Wrap-around âm thầm | `BigInteger`/checked arithmetic |
-| `averagingDouble` cho empty group và tự hiểu 0 là giá trị | NO_DATA bị che | Giữ count + Optional/result status |
-| Dùng `teeing` để dedup sau khi đã cộng duplicate | Tổng đã nhân | Dedup/validate event identity trước cả hai nhánh |
-| `toSet(eventId)` và `summingLong(amount)` rồi coi sum unique | Set và sum dùng multiplicity khác | Dedup upstream hoặc collector có keyed state |
-| Group chỉ theo `category` | Trộn tenant/window | Dùng immutable composite group key |
-| Gọi `teeing` trên rows sau join N:M rồi coi đó là fact total | Double count do fan-out | Chọn đúng grain hoặc allocation rule |
-| Nhận `minBy/maxBy` mà bỏ Optional empty | Exception hoặc fake row | Thiết kế empty semantics |
-| Dựa vào thứ tự iteration của map/set | Checksum không tái lập | Sort canonical trước serialize |
-| Dùng `parallel` cho reducer có side effect | Race hoặc khác kết quả | Associative/stateless collector, test parallel |
-| Hai downstream dùng validation có side effect | Hai nhánh quyết định khác nhau | Validate một lần thành immutable decision |
-| Kết hợp `DoubleSummaryStatistics` từ nhiều partition rồi giả định bit-identical | Sai số rounding khác | Precision/tolerance và thứ tự merge rõ |
-| Partial chunk retry tạo partial ID mới | Merge cùng dữ liệu hai lần | Stable operation/chunk key + marker |
-| Sau `teeing` gọi checkpoint trước sink commit | Mất output khi crash | Commit theo giao thức, replay idempotent |
-| Dùng `teeing` như streaming engine | Không có watermark/state restore | Runtime/state/checkpoint riêng |
-| Không giữ reference snapshot version khi join | Replay cho kết quả khác | Pin catalog version/as-of semantics |
+| Thinking `teeing` splits input in half | Unexpected counts/sums | Remember each downstream receives **the same elements** |
+| Both downstreams mutating one shared `ArrayList` | Data race, nondeterminism | Isolate state per collector; never share mutable side effects |
+| Putting effects/DB writes inside `merger` | Unclear retries/commits, tight coupling | Write via idempotent sink **after** collecting |
+| Calling `sum()` then `count()` on the same Stream | Single-use violation | Use `teeing`, `summarizing*`, or open a fresh stream |
+| First downstream using `toList` on millions of rows | OOM despite single pass | Use bounded collectors/chunks/spilling |
+| Unbounded `summingLong` for money | Silent wraparound | `BigInteger` or checked arithmetic |
+| Using `averagingDouble` on empty groups and reading 0 as a value | Masks `NO_DATA` | Track count + `Optional`/explicit status |
+| Trying to deduplicate with `teeing` after summing duplicates | Sum already inflated | Deduplicate/validate event identity before both branches |
+| `toSet(eventId)` + `summingLong(amount)` thinking sum is deduplicated | Set and sum use different multiplicities | Deduplicate upstream or use keyed collector state |
+| Grouping only by `category` | Mixes tenants/windows | Use immutable composite group key |
+| Calling `teeing` on post-N:M-join rows as fact totals | Double counting from fanout | Pick right grain or allocation rules |
+| Ignoring `Optional.empty` from `minBy/maxBy` | Exceptions or fake rows | Define explicit empty semantics |
+| Relying on map/set iteration order | Non-reproducible checksums | Canonical-sort before serialization |
+| Parallel execution on side-effecting reducer | Races or drifting results | Associative, stateless collectors + parallel tests |
+| Two downstreams running stateful validation | Two branches disagree | Validate once into an immutable decision |
+| Expecting bit-identical `DoubleSummaryStatistics` across partitions | Rounding drift | Explicit precision/tolerance and merge order |
+| Chunk retry generating a new partial ID | Same chunk merged twice | Stable operation/chunk key + commit marker |
+| Checkpointing after `teeing` before sink commit | Lost output on crash | Commit per protocol, replay idempotently |
+| Using `teeing` as a streaming engine | Lacks watermarks/state recovery | Separate runtime/state/checkpoints |
+| Omitting reference snapshot version on joins | Replays drift | Pin catalog version / as-of semantics |
 
-### Chẩn đoán theo bản chất lỗi
+### Diagnosing by Error Category
 
-Một báo cáo sai có thể do nhiều nguyên nhân độc lập:
+A bad report can stem from several independent root causes:
 
 1. **Numeric:** overflow, rounding, `NaN`/Infinity.
-2. **Identity:** duplicate event, same-key payload conflict.
-3. **Grain:** group key thiếu tenant/window hoặc join fan-out.
-4. **State/time:** late update, CDC revision cũ hoặc session merge.
-5. **Commit:** sink đã commit nhưng checkpoint chưa, timeout outcome không rõ.
-6. **Resource:** quá nhiều key, list, future hoặc pending I/O.
+2. **Identity:** duplicate events, same-key payload conflicts.
+3. **Grain:** group keys missing tenant/window, or join fanout.
+4. **State/time:** late updates, stale CDC revisions, or session merges.
+5. **Commit:** sink committed before checkpoint, or unknown-outcome timeouts.
+6. **Resource:** excessive keys, lists, futures, or pending I/O.
 
-`teeing` chỉ giải quyết bài toán **kết hợp hai phép thu thập trên cùng stream**, không sửa thay các nhóm lỗi còn lại.
+`teeing` solves only **combining two aggregations over one stream**; it does not resolve the other failure categories.
 
-## 27. Ma trận kiểm thử cho `Collectors.teeing`
+## 27. Test Matrix for `Collectors.teeing`
 
-Một bài kiểm thử chỉ có ba phần tử rồi in hai con số chưa bao phủ được việc collector chạy song song, rỗng input, không đồng nhất sau join hoặc replay chunk. Nên kiểm ở **ba lớp**: kết quả thu thập trong Java, tính đúng đắn dữ liệu sau transform/join/group, và hiệu lực/khôi phục khi output được lưu bền.
+A three-element test printing two numbers misses parallel execution, empty inputs, post-join mismatches, and chunk replays. Test across **three layers**: Java collection logic, post-transform/join/group data accuracy, and durability/recovery when outputs persist.
 
-| Ca | Input / lỗi mô phỏng | Kết quả mong đợi |
+| Case | Input / Fault Simulation | Expected Outcome |
 |---|---|---|
-| `counting+summingLong` cơ bản | 1000,2000,500,1500 | count 4, sum 5000 |
-| Empty stream | Không có `Payment` | count 0, total 0, average missing |
-| Một event hợp lệ | `e1=1000` | count 1, total 1000 |
-| Amount bằng 0 | Một dòng amount=0 hợp lệ | Count tăng, total không tăng |
-| Refund/delta âm | Payment adjustment -500 theo policy | Total âm/giảm hợp lệ; validator phù hợp |
-| `minBy/maxBy` rỗng | Không phần tử | Hai `Optional.empty` |
-| Min/max cùng số tiền | Hai IDs cùng amount | Tie-break đúng và ổn định |
-| `filtering` hai nhánh | 2 valid, 1 invalid | rejected 1, valid total đúng |
-| Predicate stateful | Thay kết quả khi gọi lần hai | Test phải phát hiện/loại thiết kế không deterministic |
-| Validation một lần | Upstream tạo `Decision` | Hai nhánh dùng cùng boolean |
-| `partitioningBy` | Cả true/false | Hai bucket đúng, không nhầm teeing là partition |
-| `groupingBy` tenant | T1 và T2 có category giống nhau | Không gộp tenant |
-| `groupingBy` tenant/category | T1/BOOK có hai dòng | group count/sum đúng |
-| Group không xuất hiện | T3 không có event | Không tự tạo group `T3` nếu chưa thiết kế |
-| UTC window boundary | 10:59:59 và 11:00:00 | Hai window keys |
-| Late event | Window đã phát INITIAL, nhận event muộn | Tạo UPDATE version, không cộng hai snapshots |
-| N:1 dimension duplicate | Hai rows cùng `(tenant,sku)` | Phát data-contract error |
-| N:M join hợp lệ | Một fact có hai matches | Count match rows 2, distinct fact count 1 |
-| Event replay | Cùng event ID/payload hai lần | Upstream/sink idempotency, không nhân KPI |
-| Same event ID khác payload | Payload conflict | Không chọn first/last âm thầm |
-| `toSet` và `sum` | Duplicate event ID có amount lặp | Test chứng minh set không dedup sum |
-| `summingLong` overflow | MAX_VALUE + 1 | Không publish wrap như kết quả hợp lệ |
-| `BigInteger` exact sum | MAX_VALUE + 1 | Tổng chính xác vượt `long` |
-| Đếm vượt miền | Count cực lớn theo hợp đồng | Bounds/kiểu rộng phù hợp |
-| Empty sensor stats | Chỉ invalid/không phần tử hữu hạn | `OptionalDouble.empty` theo policy |
-| Sensor `NaN` | 20,NaN,21.5 | Invalid count riêng, không thay bằng 0 |
-| Sensor Infinity | +Infinity giữa các mẫu | Reject/quarantine theo policy |
-| Parallel với integer exact sum | Chạy số worker khác nhau | Count/sum BigInteger giống nhau |
-| Parallel với `double` | Khác thứ tự combine | Kiểm tolerance, không đòi bit-exact mặc định |
-| Merger có side effect | Viết DB trong merger | Bác bỏ thiết kế; dùng sink giao dịch riêng |
-| Downstream `toList` lớn | Nhiều hàng | Memory quota/benchmark, không OOM vô kiểm soát |
-| Nested grouping result | `Map<Key,MutableList>` | Cần defensive freeze từng value |
-| Map iteration order | HashMap/Map.copyOf | Không dựa thứ tự để tạo checksum |
-| One-shot stream | Collect xong rồi collect lại | Không reuse; `teeing` trong một terminal |
-| I/O stream | `Files.lines` và lỗi giữa đọc | Close resource; xử lý partial input |
-| Chunks out of order | C0,C2 xong; C1 chưa | Không nâng contiguous frontier qua C1 |
-| Partial replay | C1 gửi lại sau timeout | Stable chunk ID và marker tránh double merge |
-| Reference snapshot lệch | Worker dùng catalog v7/v8 | Không trộn kết quả không tương thích |
-| Rescale/stale owner | Worker epoch cũ ghi chậm | Fencing/conditional write từ chối |
-| Sink commit rồi mất ACK | Client timeout, checkpoint cũ | Replay cùng key an toàn |
-| Backpressure | Queues/keys tăng vượt quota | Điều tiết nguồn, không drop/ACK sớm |
+| Basic `counting+summingLong` | `1000,2000,500,1500` | `count=4`, `sum=5000` |
+| Empty stream | Zero `Payment`s | `count=0`, `total=0`, average absent |
+| Single valid event | `e1=1000` | `count=1`, `total=1000` |
+| Zero amount | Valid row with `amount=0` | Count increments, total unchanged |
+| Negative refund/delta | Adjustment `-500` per policy | Valid reduced/negative total; validator allows it |
+| Empty `minBy/maxBy` | Zero elements | Both `Optional.empty` |
+| Tied min/max amounts | Two IDs sharing amount | Deterministic, stable tie-break |
+| Two `filtering` branches | 2 valid, 1 invalid | `rejected=1`, valid total right |
+| Stateful predicate | Output flips on second call | Test detects/forbids non-deterministic design |
+| Validate once | Upstream creates `Decision` | Both branches observe same boolean |
+| `partitioningBy` | Both `true/false` | Accurate buckets, not confused with `teeing` |
+| `groupingBy` tenant | `T1` and `T2` share categories | Tenants never merged |
+| `groupingBy` tenant/category | Two rows in `T1/BOOK` | Accurate group count/sum |
+| Absent group | `T3` has zero events | `T3` not fabricated unless designed |
+| UTC window boundary | `10:59:59` and `11:00:00` | Two distinct window keys |
+| Late event | Window emitted `INITIAL`, late arrives | Emits `UPDATE` version, never adds two snapshots |
+| N:1 dimension duplicate | Two rows for same `(tenant,sku)` | Raises data-contract error |
+| Valid N:M join | One fact matches two rows | Matched row count 2, distinct fact count 1 |
+| Event replay | Same event ID/payload twice | Upstream/sink idempotency stops KPI inflation |
+| Same event ID, different payload | Payload conflict | Never silently picks first/last |
+| `toSet` + `sum` | Duplicate event ID with repeated amount | Test proves Set does not dedup the sum |
+| `summingLong` overflow | `MAX_VALUE + 1` | Wrapped result never published as valid |
+| `BigInteger` exact sum | `MAX_VALUE + 1` | Exact sum beyond `long` |
+| Huge count | Count near range limit per contract | Bounds / wide types checked |
+| Empty sensor stats | Only invalids / zero finite samples | `OptionalDouble.empty` per policy |
+| Sensor `NaN` | `20, NaN, 21.5` | Separate invalid count, never replaced with `0` |
+| Sensor Infinity | `+Infinity` among samples | Rejected/quarantined per policy |
+| Parallel exact integer sum | Varying worker counts | Identical `BigInteger` count/sum |
+| Parallel `double` | Differing combine order | Tested with tolerance, never expecting bit-exact |
+| Side-effecting merger | DB write inside merger | Design rejected; use dedicated transactional sink |
+| Large downstream `toList` | Many rows | Memory quota/benchmark, no unbounded OOM |
+| Nested grouping result | `Map<Key,MutableList>` | Each inner value defensively frozen |
+| Map iteration order | `HashMap`/`Map.copyOf` | Checksums do not rely on map order |
+| One-shot stream | Collect twice on same Stream | No reuse; single terminal with `teeing` |
+| I/O stream | `Files.lines` failing mid-read | Resource closed; partial input handled |
+| Out-of-order chunks | `C0,C2` done; `C1` pending | Contiguous frontier does not pass `C1` |
+| Partial replay | `C1` resent after timeout | Stable chunk ID + marker prevent double merge |
+| Mismatched reference snapshot | Workers on catalog `v7` vs `v8` | Incompatible partials never mixed |
+| Rescale / stale owner | Old-epoch worker writes late | Fencing / conditional write rejects |
+| Sink commit then lost ACK | Client timeout, old checkpoint | Replay with same operation key stays safe |
+| Backpressure | Queues/keys exceed quota | Throttle source, never drop or ACK early |
 
-### Kiểm thử Java 17 ngắn cho dữ liệu rỗng và exact sum
+### Short Java 17 Test for Empty Inputs and Exact Sums
 
-Các snippet độc lập:
+Standalone snippet:
 
 ```java
 import java.math.BigInteger;
@@ -1814,55 +1814,55 @@ if (!empty.equals(new ExactCountSum(0L, BigInteger.ZERO))
 }
 ```
 
-### Kiểm thử dữ liệu có thể replay
+### Testing Replayable Pipelines
 
-Một harness kiểm chứng ngoài Java heap nên:
+An external test harness beyond the Java heap should:
 
-1. Tạo source snapshot `S1` và reference snapshot `R7`, ghi expected input IDs.
-2. Xử lý qua các công đoạn, chạy `teeing` theo đúng grain, tạo kết quả với result key và output version.
-3. Ghi sink bền, **cố tình cắt kết nối sau backend commit nhưng trước ACK**.
-4. Restart từ checkpoint cũ, đọc lại cùng input/reference và tính cùng kết quả.
-5. Retry ghi **cùng operation key/content**; sink phải trả receipt cũ hoặc no-op an toàn, không nhân tổng.
-6. So dữ liệu sink với bản tính lại trên **cùng cutoff/version**; kiểm unmatched/rejected count, group cardinality, partial merge và latest window revision.
-7. Lặp với 1 worker và nhiều worker, dữ liệu sai thứ tự, partition skew và resource pressure.
+1. Build source snapshot `S1` and reference snapshot `R7`, recording expected input IDs.
+2. Run all stages including grain-accurate `teeing`, producing results with result keys and output versions.
+3. Write to a durable sink and **intentionally drop the connection after backend commit before ACK**.
+4. Restart from the old checkpoint, re-read the exact same input/reference, and recompute the exact same result.
+5. Retry writing with the **same operation key/content**; the sink must return the prior receipt or no-op safely without inflating totals.
+6. Reconcile sink state against recomputation over the **same cutoff/version**; verify unmatched/rejected counts, group cardinality, partial merges, and latest window revisions.
+7. Repeat with 1 worker and multiple workers, out-of-order data, partition skew, and resource pressure.
 
-**Giới hạn:** mã Java trong bài chỉ minh họa collector, không chạy transaction hoặc fault injection thực. Tuyên bố **exactly-once effect** cần bằng chứng từ giao thức source–state–sink và test backend, không chỉ từ một phép `teeing` trả cùng value khi replay.
+**Limitation:** the Java snippets in this lesson illustrate collectors only and do not execute real transactions or fault injection. Claiming **exactly-once effects** requires end-to-end evidence across source–state–sink protocols and backend testing, not merely `teeing` returning equal values on replay.
 
-## 28. Checklist trước khi dùng `teeing` trong pipeline
+## 28. Pre-Use Checklist for `teeing` in Pipelines
 
-1. **Có thật sự cần hai kết quả từ cùng input không?** Nếu chỉ cần một sum hoặc `LongSummaryStatistics`, dùng công cụ đơn giản hơn.
-2. **Input type `T` là gì?** Có giữ event ID/tenant/window/reference version cho tới bước cần thiết không?
-3. **Hai downstream nhìn cùng input không?** Có hiểu teeing không chia hai nửa stream không?
-4. **Điều kiện lọc mỗi nhánh** được viết trong `filtering` hay upstream `filter`, và tên field kết quả đúng nghĩa không?
-5. **Validation** có thuần/deterministic không? Nếu đắt hoặc stateful, đã tính một lần thành immutable `Decision` chưa?
-6. **Merger** chỉ kết hợp hai kết quả cuối, không được đặt side effect/DB commit bắt buộc trong đó chứ?
-7. **Empty semantics** đã rõ: count 0, sum 0, min/max Optional.empty và average missing khác 0?
-8. **Số học** có thể overflow `int/long` không? Có dùng `BigInteger`/checked arithmetic hoặc policy decimal phù hợp?
-9. **Refund/delta âm** có hợp lệ không? Record validator có vô tình từ chối giá trị âm cần thiết không?
-10. **`double` precision/NaN/Infinity** có được kiểm, và tolerance/rounding đã công bố rõ chưa?
-11. **`groupingBy` key** có gồm tenant/category/window và không mất đơn vị xử lý hợp lệ không?
-12. **Join cardinality** có được xác định N:1 hay N:M? Count trên fact hay join rows?
-13. **Duplicate ID/payload conflict** được xử lý trước tổng hợp chưa? Có lạm dụng `toSet` hoặc `distinct(amount)` để xóa giao dịch thật không?
-14. **Nested collections** được freeze nếu trả ra ranh giới stage không? Record có giữ mutable references không?
-15. **Memory bounded** không? Hai accumulator `toList/toSet/groupingBy` có thể lớn đến đâu?
-16. **Parallel safety** đúng không? Accumulator/combiner associative, không chia sẻ mutable state hoặc phụ thuộc execution order?
-17. **Collector characteristics** có được hiểu, không mặc định concurrent hay identity-finish chỉ vì một downstream hỗ trợ?
-18. **Output order** có cần deterministic không? Nếu có, đã canonical-sort keys/IDs trước serialize chưa?
-19. **One-shot resource** được đóng đúng scope, không tái sử dụng stream sau terminal?
-20. **Source/reference snapshot** có cố định khi replay hoặc backfill? Có evidence về schema/transform version không?
-21. **Batch chunks** có stable IDs/commit receipts, coverage và contiguous confirmed frontier không?
-22. **Streaming windows** có watermark, allowed lateness, retractions và result version ở runtime ngoài collector không?
-23. **Partial aggregate merge** có bảo đảm mỗi chunk/partition đúng một lần và các partial đều cùng grain không?
-24. **Sink** có stable operation/result key, xử lý timeout/unknown commit, checkpoint an toàn và fencing khi rescale không?
-25. **Backpressure/quota** có giới hạn số work/keys/bytes đang in-flight và giữ nghĩa vụ nguồn khi overload không?
-26. **Observability** có phân biệt input attempts, valid accepted, rejected, emitted groups, committed output và replay hits không?
-27. **Tests** đã bao phủ empty, min/max tie, duplicates, overflow, NaN, parallel, join fan-out, late update, crash và resource pressure chưa?
-28. **Có thể giải thích kết quả không?** Một người đọc có thể truy về source snapshot, reference version, event count, sum và ranh giới commit không?
+1. **Do you genuinely need two results from the same input?** If one sum or `LongSummaryStatistics` suffices, use the simpler tool.
+2. **What is the input type `T`?** Does it preserve event IDs, tenants, windows, and reference versions up to where needed?
+3. **Do both downstreams see the same input?** Is it clear `teeing` does not split the stream in half?
+4. **Are branch filters** expressed inside `filtering` or upstream `filter`, with field names matching the exact meaning?
+5. **Is validation** pure/deterministic? If expensive or stateful, is it evaluated once into an immutable `Decision`?
+6. **Does `merger`** strictly combine the two final results with zero required side effects or DB commits?
+7. **Are empty semantics** explicit: count `0`, sum `0`, min/max `Optional.empty`, and absent average vs. `0`?
+8. **Can arithmetic** overflow `int`/`long`? Are `BigInteger`, checked arithmetic, or decimal policies applied?
+9. **Are negative refunds/deltas** valid? Make sure record validators do not wrongly reject valid negatives.
+10. **Are `double` precision, `NaN`, and Infinity** checked with published tolerances/rounding?
+11. **Do `groupingBy` keys** include tenant/category/window without dropping required units?
+12. **Is join cardinality** confirmed N:1 vs. N:M, and are counts scoped properly to facts vs. joined rows?
+13. **Are duplicate IDs and payload conflicts** resolved before aggregating, without abusing `toSet` or `distinct(amount)` to drop real transactions?
+14. **Are nested collections** frozen at stage boundaries, and do records avoid mutable references?
+15. **Is memory bounded?** How big can both `toList/toSet/groupingBy` accumulators grow?
+16. **Is parallel execution safe?** Are accumulators/combiners associative, without shared mutable state or execution-order reliance?
+17. **Are collector characteristics** understood without assuming `CONCURRENT` or `IDENTITY_FINISH` from one branch?
+18. **Must output order** be deterministic? If so, are keys/IDs canonical-sorted before serialization?
+19. **Are one-shot resources** closed in scope without reusing consumed streams?
+20. **Are source/reference snapshots** pinned for replays/backfills with schema/transform version evidence?
+21. **Do batch chunks** carry stable IDs, commit receipts, coverage checks, and contiguous confirmed frontiers?
+22. **Do streaming windows** handle watermarks, allowed lateness, retractions, and result versions outside the collector?
+23. **Do partial aggregate merges** guarantee each chunk/partition enters once at identical grain?
+24. **Do sinks** use stable operation/result keys, unknown-commit recovery, safe checkpoints, and rescale fencing?
+25. **Do backpressure/quotas** cap in-flight work/keys/bytes and retain source durability under overload?
+26. **Does observability** distinguish read attempts, accepted valids, rejects, emitted groups, committed outputs, and replay hits?
+27. **Do tests** cover empty, min/max ties, duplicates, overflow, `NaN`, parallelism, join fanout, late updates, crashes, and resource pressure?
+28. **Can the result be explained?** Can a reader trace back to source snapshot, reference version, event count, sum, and commit boundary?
 
-## 29. Kết luận
+## 29. Conclusion
 
-**`Collectors.teeing`** giúp kết hợp **hai phép tổng hợp cùng nhận một luồng đầu vào logic** vào một kết quả được xác định rõ: `counting + summingLong` tạo count/total, `minBy + maxBy` giữ được object gốc, `filtering` tạo hai metric theo hai điều kiện, và `groupingBy(key,teeing(...))` tạo **summary cho từng nhóm hoặc cửa sổ**. `merger` nhận hai kết quả downstream đã hoàn tất, vì vậy nó phù hợp để tạo **record bất biến** với count, sum, Optional và thông tin đối soát.
+**`Collectors.teeing`** combines **two aggregations over the same logical input stream** into one cleanly defined result: `counting + summingLong` produces count and total, `minBy + maxBy` keeps original objects, `filtering` tracks two differently filtered metrics, and `groupingBy(key,teeing(...))` produces **per-group or per-window summaries**. Because `merger` runs on finished downstream results, it cleanly constructs **immutable records** carrying counts, sums, `Optional`s, and reconciliation evidence.
 
-Trong DATA_PROCESSING, chọn `teeing` sau khi đã xác định **event identity, kết quả join và grain của phép tổng hợp**. Khi cần chính xác vượt phạm vi `long`, dùng `BigInteger` hoặc accumulator kiểm overflow; với dữ liệu đo `double`, kiểm `NaN`/Infinity và trạng thái rỗng. Khi chạy song song, cả hai downstream phải có contract reduction đúng và không dùng side effect chia sẻ. Khi triển khai batch, streaming hoặc phân tán, `teeing` vẫn chỉ là **công đoạn tính toán**: snapshot nguồn, watermark/late correction, checkpoint, idempotent sink, owner fencing và backpressure phải được thiết kế ở các lớp thích hợp.
+In `DATA_PROCESSING`, choose `teeing` only after defining **event identity, join behavior, and aggregation grain**. When totals can exceed `long`, use `BigInteger` or overflow-checked accumulators; for `double` measurements, guard against `NaN`/Infinity and empty sets. Under parallelism, ensure both downstreams satisfy reduction contracts with zero shared side effects. Across batch, streaming, and distributed deployments, `teeing` remains **the computation step**: source snapshots, watermarks/late corrections, checkpoints, idempotent sinks, owner fencing, and backpressure must be engineered at their respective layers.
 
-**Giá trị cốt lõi không phải là viết ít dòng hơn bằng mọi giá**, mà là cho hai phép thu thập **cùng một đầu vào nhất quán**, trả về kết quả có kiểu và ngữ nghĩa rõ ràng, rồi công bố/khôi phục đúng để tránh **mất dữ liệu, nhân đôi tác động hoặc đưa ra chỉ số không thể đối soát**.
+**The core value is not saving a few lines of code at all costs**, but running two collections over **one consistent input**, returning strongly typed, unambiguous results, and publishing/recovering reliably to avoid **lost data, duplicated effects, or unreconcilable metrics**.

@@ -1,12 +1,12 @@
-# Kế thừa cấu hình resultMap bằng extends
+# Inheriting resultMap Configuration with extends
 
-Nhiều cấu trúc đọc dữ liệu có chung một nhóm trường nền: ID, tên hoặc mã nghiệp vụ. Một truy vấn chỉ cần nhóm trường đó, còn truy vấn chi tiết cần thêm email, hạn mức và trạng thái. Nếu khai báo lặp lại mọi cặp cột–thuộc tính ở mỗi resultMap, các định nghĩa dễ lệch nhau khi được sửa ở những thời điểm khác nhau.
+Many read structures share a common group of base fields: ID, name, or business code. One query needs only that base group, while a detail query also needs email, credit limit, and active status. Repeating every column–property pair across each resultMap makes definitions prone to drifting apart when edited at different times.
 
-Trong chương **resultMap** của MYBATIS, thuộc tính `extends` cho phép một resultMap nhận lại các mapping của một resultMap khác rồi bổ sung hoặc thay thế các mapping cần thiết. Cơ chế này hỗ trợ ứng dụng Java chủ động viết SQL, đồng thời giữ việc chuyển kết quả JDBC về đối tượng nhất quán.
+In the **resultMap** chapter of MYBATIS, the `extends` attribute allows a resultMap to inherit mappings from another resultMap and then add or override mappings as needed. This mechanism supports Java applications that write SQL explicitly while keeping JDBC-to-object conversion consistent.
 
-Bài học xây dựng mapping khách hàng nền và chi tiết, minh họa cách ghi đè một thuộc tính, tham chiếu khác namespace và những giới hạn cần hiểu trước khi dùng kế thừa.
+This lesson builds base and detail customer mappings, demonstrates overriding a property, cross-namespace referencing, and the limitations to understand before using inheritance.
 
-## 1. extends kế thừa cấu hình nào?
+## 1. What configuration does extends inherit?
 
 ```xml
 <resultMap id="customerDetailMap"
@@ -17,31 +17,31 @@ Bài học xây dựng mapping khách hàng nền và chi tiết, minh họa cá
 </resultMap>
 ```
 
-Khai báo này có nghĩa:
+This declaration means:
 
-1. Tìm resultMap nền có định danh `customerBaseMap`.
-2. Dùng lại các mapping tương thích từ định nghĩa nền.
-3. Kết hợp với mapping được khai báo tại `customerDetailMap`.
-4. Dùng cấu hình đã kết hợp để tạo đối tượng `CustomerDetailView` khi một statement tham chiếu nó.
+1. Locate the base resultMap identified by `customerBaseMap`.
+2. Reuse compatible mappings from the base definition.
+3. Combine them with the mappings declared in `customerDetailMap`.
+4. Use the combined configuration to build `CustomerDetailView` objects when a statement references it.
 
-`extends` không chạy truy vấn của mapper nền. Nó cũng không gọi một phương thức Java của lớp cha khi đọc từng hàng. Quan hệ kế thừa được xử lý như một phần của cấu hình ánh xạ.
+`extends` does not execute the base mapper's queries. Nor does it invoke a Java method on a superclass when reading each row. The inheritance relationship is processed as part of mapping configuration.
 
-Có thể phân biệt:
+We can distinguish:
 
-| Cơ chế | Việc được dùng lại |
+| Mechanism | What is reused |
 |---|---|
-| Nhiều statement cùng `resultMap="customerDetailMap"` | Toàn bộ một định nghĩa kết quả đã có |
-| Một resultMap `extends="customerBaseMap"` | Các mapping nền để tạo một định nghĩa kết quả khác |
-| Java `class A extends B` | Thuộc tính, phương thức và quan hệ kiểu Java |
-| SQL fragment với `<include>` | Một đoạn văn bản SQL |
+| Multiple statements sharing `resultMap="customerDetailMap"` | An entire existing result definition |
+| A resultMap with `extends="customerBaseMap"` | Base mappings to form a different result definition |
+| Java `class A extends B` | Java properties, methods, and type hierarchy |
+| SQL fragment with `<include>` | A snippet of SQL text |
 
-Bốn cơ chế không tự thay thế cho nhau.
+The four mechanisms do not substitute for one another.
 
-## 2. Schema thực hành và mô hình Java
+## 2. Practice schema and Java model
 
-### 2.1. Bảng customer
+### 2.1. The customer table
 
-Ví dụ SQL sau có thể thực hành trên PostgreSQL:
+The following SQL examples can be practiced on PostgreSQL:
 
 ```sql
 CREATE TABLE customer (
@@ -67,7 +67,7 @@ VALUES (
 );
 ```
 
-### 2.2. DTO nền
+### 2.2. Base DTO
 
 ```java
 package example.customers;
@@ -94,7 +94,7 @@ public class CustomerBaseView {
 }
 ```
 
-### 2.3. DTO chi tiết
+### 2.3. Detail DTO
 
 ```java
 package example.customers;
@@ -132,13 +132,13 @@ public class CustomerDetailView extends CustomerBaseView {
 }
 ```
 
-Trong ví dụ này có cả kế thừa Java và kế thừa resultMap để quan hệ dễ quan sát. Tuy nhiên, `extends` của resultMap không tự tạo dòng `extends CustomerBaseView` trong Java.
+This example uses both Java inheritance and resultMap inheritance so the relationship is easy to observe. However, resultMap `extends` does not generate `extends CustomerBaseView` in Java.
 
-Một resultMap nền và con cũng có thể cùng dùng một lớp Java. Điều cần bảo đảm là lớp đích của resultMap con nhận được mọi thuộc tính đã kế thừa, với kiểu phù hợp. Nếu hai lớp độc lập đều có các thuộc tính tương thích, quan hệ kế thừa cấu hình cũng không tự biến chúng thành cùng một hệ phân cấp Java.
+A base resultMap and a child resultMap can also share the exact same Java class. What must be ensured is that the child resultMap's target class accepts all inherited properties with compatible types. If two independent classes happen to have compatible properties, configuration inheritance does not put them into a Java class hierarchy either.
 
-## 3. Khai báo mapping nền và mapping con
+## 3. Declaring base and child mappings
 
-Interface mapper:
+Mapper interface:
 
 ```java
 package example.customers;
@@ -155,7 +155,7 @@ public interface CustomerMapper {
 }
 ```
 
-XML cho hai luồng nền và chi tiết:
+XML for the base and detail flows:
 
 ```xml
 <mapper namespace="example.customers.CustomerMapper">
@@ -194,53 +194,53 @@ XML cho hai luồng nền và chi tiết:
 </mapper>
 ```
 
-Phương thức `findDisplayById` được dùng ở phần ghi đè phía dưới; khi ghép ví dụ, thêm resultMap và statement tương ứng vào cùng mapper.
+The `findDisplayById` method is used in the override section below; when assembling the example, add the corresponding resultMap and statement to the same mapper.
 
-### Những mapping có hiệu lực ở cấu hình con
+### Effective mappings in the child configuration
 
-| Thuộc tính | Cột kết quả | Nguồn khai báo |
+| Property | Result column | Declaration source |
 |---|---|---|
-| `id` | `customer_id` | Mapping nền |
-| `name` | `full_name` | Mapping nền |
-| `email` | `email_address` | Mapping con |
-| `creditLimit` | `credit_limit` | Mapping con |
-| `active` | `is_active` | Mapping con |
+| `id` | `customer_id` | Base mapping |
+| `name` | `full_name` | Base mapping |
+| `email` | `email_address` | Child mapping |
+| `creditLimit` | `credit_limit` | Child mapping |
+| `active` | `is_active` | Child mapping |
 
-Statement chỉ cần tham chiếu `customerDetailMap`. Không cần đồng thời khai báo `resultMap="customerBaseMap,customerDetailMap"` để yêu cầu gộp hai cấu hình.
+Statements only need to reference `customerDetailMap`. Do not write `resultMap="customerBaseMap,customerDetailMap"` expecting the two configurations to merge.
 
-## 4. type và autoMapping vẫn phải được xác định tại từng resultMap
+## 4. type and autoMapping must still be specified on each resultMap
 
-### 4.1. type là lớp đích của cấu hình hiện tại
+### 4.1. type is the target class of the current configuration
 
-Mapping con khai báo:
+The child mapping declares:
 
 ```xml
 type="example.customers.CustomerDetailView"
 ```
 
-để MyBatis biết phải tạo một đối tượng chi tiết. Không bỏ kiểu đích với giả định `extends` sẽ suy ra chính xác lớp con mong muốn.
+so MyBatis knows to instantiate a detail object. Do not omit the target type assuming `extends` will infer the exact subclass you want.
 
-Nếu mapping con dùng một kiểu không có thuộc tính `name` hoặc không nhận được kiểu mà mapping nền yêu cầu, việc kế thừa tạo ra cấu hình không tương thích. Lỗi có thể xuất hiện khi nạp cấu hình hoặc khi đọc dữ liệu, tùy tình huống cụ thể.
+If the child mapping specifies a type lacking the `name` property or unable to accept the type required by the base mapping, inheritance produces an incompatible configuration. Errors may appear at configuration load time or during data reading, depending on the exact case.
 
-Kiểu trả về trong interface cũng cần tương thích với đối tượng thực sự được resultMap tạo ra. `extends` không làm phép ép kiểu bất kỳ trở nên hợp lệ.
+The return type on the interface must also be compatible with the object actually created by the resultMap. `extends` does not make an arbitrary cast valid.
 
-### 4.2. autoMapping là chính sách của từng cấu hình
+### 4.2. autoMapping is a per-configuration policy
 
-Không coi `extends` là thao tác sao chép nguyên mọi thuộc tính của thẻ XML cha. Chính sách `autoMapping` cần được đọc tại resultMap hiện tại; khi không khai báo, hành vi còn dựa trên cấu hình toàn cục và ngữ cảnh ánh xạ.
+Do not treat `extends` as copying every attribute of the parent XML tag verbatim. The `autoMapping` policy should be read on the current resultMap; when omitted, behavior depends on global settings and mapping context.
 
-Ví dụ chủ động ghi `autoMapping="false"` ở cả nền và con để mọi thuộc tính cần dùng đều đến từ mapping tường minh. Như vậy, không cần dựa vào quy tắc camelCase cho cặp `credit_limit`–`creditLimit`.
+The example explicitly sets `autoMapping="false"` on both base and child so all active properties come from explicit mappings. That avoids relying on camelCase rules for the `credit_limit`–`creditLimit` pair.
 
-Nếu lớp Java có thêm một thuộc tính mới và SQL dùng `SELECT *`, bật tự động ở cấu hình con có thể làm hình dạng đối tượng thay đổi ngoài nhóm mapping đã kế thừa. Cần chọn chính sách đó có chủ đích.
+If a new property is added to the Java class and SQL uses `SELECT *`, enabling auto-mapping on the child configuration can alter the object shape beyond the inherited mapping group. Choose that policy deliberately.
 
-## 5. Ghi đè một mapping theo property
+## 5. Overriding a mapping by property
 
-Giả sử một màn hình muốn hiển thị tên có thêm mã khách hàng:
+Suppose a screen wants to display the name together with the customer code:
 
 ```text
 Nguyễn An #101
 ```
 
-Không cần sao chép lại mọi mapping chi tiết. Có thể tạo một cấu hình con khác và khai báo lại thuộc tính `name`:
+You do not need to duplicate all detail mappings. You can create another child configuration and redeclare the `name` property:
 
 ```xml
 <resultMap id="customerDisplayMap"
@@ -251,7 +251,7 @@ Không cần sao chép lại mọi mapping chi tiết. Có thể tạo một c�
 </resultMap>
 ```
 
-Statement tương ứng:
+Corresponding statement:
 
 ```xml
 <select id="findDisplayById" resultMap="customerDisplayMap">
@@ -266,53 +266,53 @@ Statement tương ứng:
 </select>
 ```
 
-Với mapping thuộc tính thông thường, khai báo ở cấu hình con cho cùng `property` sẽ thay thế mapping kế thừa tương ứng. Ở đây:
+For regular property mappings, declaring the same `property` in the child configuration replaces the corresponding inherited mapping. Here:
 
 ```text
 customerDetailMap.name  ← full_name
 customerDisplayMap.name ← display_name
 ```
 
-`customerDetailMap` vẫn giữ mapping gốc. Thêm cấu hình con không sửa ngược cấu hình nền.
+`customerDetailMap` retains its original mapping. Adding a child configuration does not retroactively modify the base configuration.
 
-### Ghi đè không phải chắp vá từng thuộc tính XML
+### Overriding does not patch individual XML attributes
 
-Khi khai báo lại mapping cùng property, hãy coi đó là một mapping thay thế. Nếu mapping nền có `javaType`, `jdbcType` hoặc `typeHandler` đặc biệt mà mapping mới vẫn cần, phải xác định lại những thông tin cần thiết.
+When redeclaring a mapping for the same property, treat it as a full replacement mapping. If the base mapping had a special `javaType`, `jdbcType`, or `typeHandler` that the new mapping still needs, specify the required information again.
 
-Không giả định chỉ đổi `column` thì mọi thiết lập tùy chỉnh của phần tử cũ sẽ được giữ lại tự động. Mapping mới có thể được suy ra kiểu hoặc chọn handler theo cách khác.
+Do not assume changing only `column` preserves all custom settings from the old element automatically. The new mapping may infer types or resolve handlers differently.
 
-### Giữ vai trò định danh khi ghi đè ID
+### Preserving identity role when overriding an ID
 
-Nếu cần đổi nguồn của thuộc tính định danh, nên khai báo bằng `<id>` tương ứng:
+If you need to change the source of an identifier property, declare it with `<id>` accordingly:
 
 ```xml
 <id property="id" column="archived_customer_id"/>
 ```
 
-Đừng thay một mapping `<id>` bằng một `<result>` cùng property mà bỏ qua việc nó còn cần vai trò định danh, nhất là khi cấu hình được dùng trong ánh xạ kết quả lồng nhau.
+Do not replace an `<id>` mapping with a `<result>` for the same property and forget it still needs its identifier role, especially if the configuration is used in nested result mappings.
 
-## 6. Không khai báo lại không có nghĩa là loại bỏ
+## 6. Omitting a declaration does not remove it
 
-Một mapping con kế thừa `email` nhưng không nhắc đến `email` vẫn nhận lại mapping đó.
+A child mapping that inherits `email` without mentioning `email` still receives that mapping.
 
 ```xml
 <resultMap id="anotherDetailMap"
            type="example.customers.CustomerDetailView"
            extends="customerDetailMap"
            autoMapping="false">
-    <!-- Không nhắc email không làm email biến mất khỏi cấu hình kế thừa. -->
+    <!-- Omitting email does not remove email from the inherited configuration. -->
 </resultMap>
 ```
 
-Nếu một truy vấn không nên có email trong hợp đồng kết quả, nên chọn một DTO/resultMap phù hợp hoặc một định nghĩa nền nhỏ hơn. Không dùng việc bỏ cột khỏi `SELECT` như một cơ chế xóa mapping có chủ đích.
+If a query should not include `email` in its result contract, pick a suitable DTO/resultMap or a smaller base definition. Do not treat omitting a column from `SELECT` as an intentional way to delete a mapping.
 
-Khi cột không được chọn, thuộc tính có thể không được điền, nhưng điều đó khác với một giá trị SQL NULL và cũng khác một mô hình không có trường email.
+When a column is not selected, the property remains unpopulated, which is different from a SQL NULL value and different from a model without an email field.
 
-Một định nghĩa nền nên chứa các mapping mà những cấu hình con thực sự cần dùng chung. Đưa quá nhiều trường vào nền khiến cấu hình con khó thu hẹp về sau.
+A base definition should contain only mappings that all child configurations genuinely share. Putting too many fields in the base makes child configurations hard to narrow down later.
 
-## 7. Tham chiếu extends sang namespace khác
+## 7. Referencing extends across namespaces
 
-Tên cục bộ `customerBaseMap` được phân giải theo namespace hiện tại. Khi một mapper khác cần kế thừa định nghĩa này, dùng tên đầy đủ:
+The local name `customerBaseMap` resolves within the current namespace. When another mapper needs to inherit this definition, use the full name:
 
 ```xml
 <mapper namespace="example.reports.CustomerReportMapper">
@@ -338,7 +338,7 @@ Tên cục bộ `customerBaseMap` được phân giải theo namespace hiện t�
 </mapper>
 ```
 
-Interface tương ứng:
+Corresponding interface:
 
 ```java
 package example.reports;
@@ -351,19 +351,19 @@ public interface CustomerReportMapper {
 }
 ```
 
-Tên đầy đủ được tạo từ:
+The full name is formed from:
 
 ```text
-namespace của mapping nền + "." + id của mapping nền
+namespace of base mapping + "." + id of base mapping
 ```
 
-Cả định nghĩa nền và cấu hình con cần được nạp vào cùng cấu hình MyBatis. Nếu ứng dụng có nhiều `SqlSessionFactory`, không mặc định một resultMap trong factory này tồn tại trong factory khác.
+Both the base definition and the child configuration must be loaded into the same MyBatis configuration. If the application has multiple `SqlSessionFactory` instances, do not assume a resultMap in one factory exists in another.
 
-Đổi namespace hoặc ID của nền là thay đổi có ảnh hưởng đến mọi tham chiếu `extends` đầy đủ. Đổi tên file XML không tự sửa các định danh bên trong.
+Renaming the base namespace or ID affects all full `extends` references. Renaming the XML file does not automatically fix internal identifiers.
 
-## 8. Chuỗi kế thừa cần ngắn và không có vòng
+## 8. Keep inheritance chains short and acyclic
 
-Ví dụ màn hình sử dụng một chuỗi:
+The display screen example uses a chain:
 
 ```text
 customerBaseMap
@@ -371,43 +371,43 @@ customerBaseMap
         → customerDisplayMap
 ```
 
-Để biết cột nào đi vào `name` ở lớp cuối, cần đọc cả khai báo nền lẫn phần ghi đè tại các cấp sau.
+To know which column populates `name` at the final level, you must read both the base declaration and the overrides at subsequent levels.
 
-MyBatis không dùng cú pháp danh sách nhiều cha như:
+MyBatis does not support a multi-parent list syntax such as:
 
 ```xml
-<!-- Không phải cách khai báo nhiều resultMap nền bằng extends. -->
+<!-- Not a valid way to declare multiple base resultMaps with extends. -->
 <resultMap id="combinedMap" extends="baseMap,contactMap" .../>
 ```
 
-`extends` tham chiếu một định nghĩa nền. Nếu cần kết hợp trách nhiệm, hãy tổ chức lại nền, cấu hình con hoặc các mapping quan hệ phù hợp.
+`extends` references one base definition. If you need to combine responsibilities, reorganize the base, child configurations, or relationship mappings appropriately.
 
-Không tạo vòng như:
+Do not create cycles such as:
 
 ```text
 mapA extends mapB
 mapB extends mapA
 ```
 
-Một cấu hình con cần có nền có thể được phân giải. Chuỗi sâu hoặc phụ thuộc chéo phức tạp cũng làm việc chẩn đoán lỗi khó hơn, dù không tạo vòng.
+A child configuration must have a resolvable base. Deep chains or complex cross-dependencies also make debugging harder, even without cycles.
 
-Có thể giữ một chuỗi dài hơn nếu thực sự có ý nghĩa, nhưng cần biết mỗi cấp bổ sung trách nhiệm nào. Không thêm cấp chỉ để tránh lặp một phần tử XML rất nhỏ.
+You can keep a longer chain when truly meaningful, provided you know what responsibility each level adds. Do not add an extra level just to avoid repeating a tiny XML element.
 
-## 9. Kế thừa cấu hình không kế thừa truy vấn SQL
+## 9. Configuration inheritance does not inherit SQL queries
 
-`customerDetailMap` có mapping `email_address`, nhưng câu SQL vẫn phải chọn cột đó với nhãn phù hợp.
+`customerDetailMap` has a mapping for `email_address`, yet the SQL statement must still select that column with the matching label.
 
-`extends` không tự thêm:
+`extends` does not automatically add:
 
-- Danh sách cột vào `SELECT`.
-- `JOIN` tới bảng chứa dữ liệu bổ sung.
-- Điều kiện trạng thái hoặc giới hạn tenant.
-- `ORDER BY`, phân trang hoặc tiêu chí duy nhất.
-- Điều kiện `WHERE` theo ID.
+- Column lists to `SELECT`.
+- `JOIN` clauses to tables holding extra data.
+- Status conditions or tenant restrictions.
+- `ORDER BY`, pagination, or uniqueness criteria.
+- `WHERE` conditions by ID.
 
-Nếu một truy vấn cha từng lọc dữ liệu theo tenant, việc dùng lại resultMap của nó không mang bộ lọc sang truy vấn con. Mapping và điều kiện truy vấn là những hợp đồng riêng cần được bảo đảm.
+If a parent query previously filtered by tenant, reusing its resultMap does not carry that filter into child queries. Mappings and query filters are separate contracts that must each be ensured.
 
-Nếu muốn tái sử dụng một danh sách cột, có thể dùng SQL fragment:
+To reuse a column list, use a SQL fragment:
 
 ```xml
 <sql id="customerDetailColumns">
@@ -419,31 +419,31 @@ Nếu muốn tái sử dụng một danh sách cột, có thể dùng SQL fragme
 </sql>
 ```
 
-rồi `<include refid="customerDetailColumns"/>` trong statement thích hợp. Đây là tái sử dụng SQL, không phải phần tự động của `extends`.
+and `<include refid="customerDetailColumns"/>` in the appropriate statements. That is SQL reuse, not an automatic effect of `extends`.
 
-## 10. Những mapping phức tạp cần đọc kỹ khi kế thừa
+## 10. Complex mappings that need careful reading when inherited
 
-### 10.1. association và collection
+### 10.1. association and collection
 
-Các mapping quan hệ trong nền có thể trở thành một phần của cấu hình con. Điều đó kéo theo yêu cầu về alias, prefix, định danh và hình dạng kết quả tương ứng.
+Relationship mappings in the base become part of the child configuration. That brings along requirements for aliases, prefixes, identifiers, and matching result shapes.
 
-Không kế thừa một nền có collection nếu truy vấn con chỉ cung cấp vài cột phẳng rồi mong quan hệ sẽ tự đầy đủ. Nếu quan hệ dùng truy vấn phụ, cũng cần xem tác động lên số câu truy vấn thay vì chỉ nhìn số dòng XML giảm đi.
+Do not inherit a base containing a collection when the child query only provides flat columns and expect the relationship to populate itself. If a relationship uses a nested query, evaluate the impact on query count rather than looking only at saved lines of XML.
 
 ### 10.2. Constructor mapping
 
-Constructor mapping có cách xử lý riêng. Khi cấu hình con tự khai báo constructor mapping, không nên coi các tham số constructor ở nền sẽ được ghép đơn giản vào constructor con như danh sách thuộc tính bean.
+Constructor mapping has its own resolution rules. When a child configuration declares constructor mappings, do not assume constructor arguments from the base merge into the child constructor as simply as bean property lists.
 
-Cần xác định constructor thực tế của kiểu đích, thứ tự hoặc tên tham số được dùng và kiểu từng giá trị. Nếu dùng một mô hình bất biến, hãy kiểm tra hợp đồng constructor độc lập với giả định kế thừa setter của bean.
+Check the actual constructor on the target type, the parameter order or names used, and each value's type. When using an immutable model, verify the constructor contract independently of bean setter inheritance assumptions.
 
-### 10.3. Không sao chép nguyên mọi thành phần cấu hình
+### 10.3. Does not copy every configuration element verbatim
 
-`extends` chủ yếu dùng lại các mapping kết quả. Không xem nó như thao tác chép toàn bộ XML rồi chỉnh vài dòng, bao gồm mọi thuộc tính của resultMap và những cấu trúc điều khiển khác.
+`extends` primarily reuses result mappings. Do not treat it as copying the entire XML block and tweaking a few lines, including all resultMap attributes and other control structures.
 
-Những cấu hình như kiểu đích, tự động ánh xạ hoặc discriminator cần được xác định theo đúng vai trò của cấu hình hiện tại. Khi có một trường hợp nâng cao, nên đọc cấu trúc kết quả có hiệu lực thay vì suy từ hình thức “lớp cha–lớp con”.
+Settings such as target type, auto-mapping, or discriminator must be determined according to the current configuration's role. For advanced cases, inspect the effective result structure instead of reasoning purely from a "superclass–subclass" analogy.
 
-## 11. Gọi mapper và đối chiếu nguồn dữ liệu
+## 11. Calling the mapper and verifying data sources
 
-Đoạn mã sau giả định `SqlSessionFactory sqlSessionFactory` đã được cấu hình và toàn bộ statement của ví dụ được đăng ký:
+The following code assumes `SqlSessionFactory sqlSessionFactory` is configured and all statements from the example are registered:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -455,7 +455,7 @@ try (org.apache.ibatis.session.SqlSession session =
     CustomerDetailView display = mapper.findDisplayById(101L);
 
     if (detail == null || display == null) {
-        throw new IllegalStateException("Không tìm thấy khách hàng mẫu");
+        throw new IllegalStateException("Sample customer not found");
     }
 
     System.out.println(baseViews.size());
@@ -465,41 +465,41 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Với dữ liệu mẫu:
+With the sample data:
 
 ```text
 detail.name  = Nguyễn An
 display.name = Nguyễn An #101
 ```
 
-Cả hai đối tượng vẫn có cùng ID và email từ những mapping còn hiệu lực. Phần ghi đè chỉ thay đổi nguồn của `name` tại `customerDisplayMap`.
+Both objects still receive the same ID and email from the active inherited mappings. The override only changes the source of `name` in `customerDisplayMap`.
 
-Kiểm tra một đối tượng khác NULL chưa đủ để chứng minh kế thừa đúng. Cần đối chiếu những thuộc tính kế thừa, thuộc tính bổ sung và thuộc tính ghi đè bằng giá trị cụ thể.
+Checking that an object is non-null is not enough to prove inheritance works. Verify inherited properties, added properties, and overridden properties with concrete values.
 
-## 12. Lỗi thường gặp khi dùng extends
+## 12. Common errors when using extends
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 |---|---|---|
-| Không phân giải được mapping nền | Sai ID, thiếu namespace hoặc XML nền chưa được nạp | Dùng định danh đúng và đăng ký tài nguyên trong cùng cấu hình |
-| Con không nhận thuộc tính nền | Kiểu đích không tương thích hoặc SQL không trả cột đúng nhãn | Đối chiếu lớp Java và hợp đồng cột kế thừa |
-| Một thuộc tính ghi đè bị sai chuyển đổi | Mapping mới không còn handler hoặc kiểu tùy chỉnh cần thiết | Khai báo đủ cấu hình cho mapping thay thế |
-| ID không còn được dùng đúng như định danh trong mapping lồng nhau | Ghi đè `<id>` bằng một mapping thông thường | Giữ vai trò `<id>` khi cần |
-| Bỏ khai báo một trường ở con nhưng nó vẫn được điền | Mapping đó vẫn được kế thừa | Chọn nền nhỏ hơn hoặc một cấu hình độc lập phù hợp |
-| Thêm trường ở nền làm nhiều truy vấn con thay đổi | Nền là hợp đồng dùng chung của nhiều cấu hình | Xem lại tất cả nơi kế thừa trước khi đổi nền |
-| Kết quả con thiếu dữ liệu dù cấu hình nạp được | Mong extends tự bổ sung SELECT hoặc JOIN | Sửa SQL để cung cấp đúng các cột cần thiết |
-| Hành vi tự động khác mong muốn | Không khai báo rõ chính sách của resultMap hiện tại | Xác định `autoMapping` cục bộ và cấu hình toàn cục |
+| Base mapping cannot be resolved | Wrong ID, missing namespace, or base XML not loaded | Use exact identifier and register resources in the same configuration |
+| Child does not receive base properties | Incompatible target type or SQL not returning expected labels | Check Java class and inherited column contract |
+| Overridden property converts incorrectly | Replacement mapping lacks needed handler or custom types | Declare all required settings on the replacement mapping |
+| ID stops acting as identifier in nested mapping | Overrode `<id>` with a regular `<result>` mapping | Keep the `<id>` element where needed |
+| Field omitted in child still gets populated | Mapping is still inherited from base | Choose a smaller base or a separate configuration |
+| Adding a field to base alters many child queries | Base is a shared contract across configurations | Review all inheriting maps before changing the base |
+| Child results miss data even though config loads | Expected `extends` to add SELECT or JOIN clauses | Update SQL to supply all required columns |
+| Unexpected auto-mapping behavior | Policy not declared explicitly on current resultMap | Set local `autoMapping` and review global config |
 
-Một định nghĩa nền dùng chung là điểm tập trung thay đổi. Sửa một mapping nền có thể tác động đến nhiều statement mà không sửa trực tiếp XML của chúng, nên cần biết những cấu hình con nào đang phụ thuộc vào nó.
+A shared base definition is a centralized point of change. Modifying a base mapping can affect many statements without touching their XML directly, so track which child configurations depend on it.
 
-## 13. Bài tập thực hành
+## 13. Practice exercises
 
-Với dữ liệu và mapper của bài:
+Using the data and mapper from this lesson:
 
-1. Đọc danh sách nền và đối tượng chi tiết của khách hàng `101`; xác định thuộc tính nào đến từ mapping nền.
-2. Đọc bằng `customerDisplayMap`; kiểm tra tên đã đổi nguồn trong khi ID, email, hạn mức và trạng thái vẫn đúng.
-3. Tạm bỏ `email` khỏi phần khai báo của một cấu hình con đang kế thừa `customerDetailMap`; giải thích vì sao mapping email vẫn được nhận lại.
-4. Đổi alias nguồn của một thuộc tính ghi đè và xác định cột mà truy vấn mới phải cung cấp.
-5. Tạo mapper báo cáo kế thừa bằng tên đầy đủ; xác nhận cả hai namespace được nạp vào cùng cấu hình thực hành.
-6. Phân tích một thay đổi thêm thuộc tính vào mapping nền: những truy vấn nào cần được xem lại về danh sách cột và kiểu đích?
+1. Read the base list and detail object for customer `101`; identify which properties come from the base mapping.
+2. Read using `customerDisplayMap`; verify that `name` changed source while ID, email, credit limit, and status remain correct.
+3. Temporarily omit `email` from a child configuration extending `customerDetailMap`; explain why the email mapping is still inherited.
+4. Change the source alias of an overridden property and identify which column the new query must return.
+5. Create a report mapper inheriting by full name; confirm both namespaces are loaded into the same practice configuration.
+6. Analyze adding a property to the base mapping: which queries must be reviewed for column lists and target types?
 
-Dùng `extends` hiệu quả khi nhóm mapping nền có ý nghĩa ổn định, kiểu đích tương thích và mỗi cấu hình con thể hiện rõ phần bổ sung hoặc ghi đè. SQL vẫn phải cung cấp đúng dữ liệu cho cấu hình có hiệu lực, dù phần XML được tái sử dụng qua bao nhiêu cấp.
+Use `extends` effectively when a base mapping group has stable semantics, target types are compatible, and each child configuration clearly expresses its additions or overrides. SQL must still supply the exact data for the effective configuration, regardless of how many levels reuse the XML.

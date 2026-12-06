@@ -1,39 +1,39 @@
-# Kiểm tra kiểu nội dung, checksum và quyền truy cập trong Nexus Raw Repository
+# Checking Content Types, Checksums, and Access Permissions in a Nexus Raw Repository
 
-## 1. Vì sao Raw repository cần quy tắc rõ ràng?
+## 1. Why Does a Raw Repository Need Clear Rules?
 
-Một tổ chức dùng **Sonatype Nexus Repository** để phân phối thư viện Maven, npm, Docker và các artifact build. Nhưng không phải file nào cũng có package manager riêng. Pipeline có thể cần lưu file ZIP của ứng dụng, binary installer, firmware, source map, tài liệu phát hành, checksum, chữ ký, bundle cấu hình hoặc bộ dữ liệu kiểm thử.
+An organization uses **Sonatype Nexus Repository** to distribute Maven, npm, Docker libraries, and build artifacts. However, not every file has a dedicated package manager. Pipelines may need to store application ZIPs, binary installers, firmware, source maps, release docs, checksums, signatures, configuration bundles, or test datasets.
 
-Các file đó có thể được lưu trong **Raw repository**. Nexus cung cấp endpoint HTTP để upload, tải xuống và quản lý nội dung theo đường dẫn. Raw không tự hiểu cấu trúc nghiệp vụ của ZIP, firmware hay manifest. Người vận hành cần xác định **định dạng nội dung**, **checksum kỳ vọng** và **ai được phép đọc/ghi/xóa**.
+Those files can be stored in a **Raw repository**. Nexus provides HTTP endpoints to upload, download, and manage content by path. Raw does not inherently understand the business structure of a ZIP, firmware, or manifest. Operators must define **content types**, **expected checksums**, and **who can read/write/delete**.
 
-Ví dụ, pipeline phát hành file:
+For example, a pipeline publishes the file:
 
 ~~~text
 billing-api/2.4.0/billing-api-2.4.0-linux-amd64.tar.gz
 ~~~
 
-Consumer tải file từ Nexus. Để tin cậy artifact, consumer cần biết file thuộc release nào, được tạo bởi pipeline nào, SHA-256 đã phê duyệt là gì và endpoint có yêu cầu xác thực hay không. Chỉ thấy HTTP 200 chưa đủ chứng minh byte đúng hoặc nguồn phát hành hợp lệ.
+Consumers download the file from Nexus. To trust the artifact, consumers need to know which release it belongs to, which pipeline produced it, what the approved SHA-256 is, and whether the endpoint requires authentication. Seeing HTTP 200 alone does not prove the bytes are right or the release source is valid.
 
-Bài thuộc chương **Kho Raw** trong module vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành. Đề bài trực tiếp là **kiểm tra kiểu nội dung, checksum và quyền truy cập**.
+This lesson belongs to the **Raw Repositories** chapter of the Sonatype Nexus Repository operations module for managing, distributing, and controlling artifacts in build/release pipelines. The direct focus is **verifying content types, checksums, and access permissions**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Raw repository lưu asset theo đường dẫn và khác repository có format package metadata ra sao.
-2. Phân biệt Raw hosted, proxy và group, đồng thời chọn đúng endpoint cho upload/download.
-3. Kiểm tra content type, filename, kích thước, checksum và metadata của artifact.
-4. Tạo checksum SHA-256 độc lập và đối chiếu với checksum trong release manifest.
-5. Phân quyền read, add/edit và delete phù hợp cho publisher, consumer và operator.
-6. Kiểm tra anonymous access, HTTP authentication và quyền truy cập theo repository.
-7. Thiết kế CI/CD upload/download có kiểm chứng, audit trail và xử lý lỗi.
-8. Xây dựng quy trình retention, backup và điều tra khi checksum hoặc quyền truy cập không đúng.
+1. Explain how Raw repositories store assets by path and differ from repositories with package metadata formats.
+2. Distinguish Raw hosted, proxy, and group repositories, and select the right endpoint for upload/download.
+3. Inspect an artifact's content type, filename, size, checksum, and metadata.
+4. Generate independent SHA-256 checksums and verify them against release manifests.
+5. Assign appropriate read, add/edit, and delete permissions for publishers, consumers, and operators.
+6. Verify anonymous access, HTTP authentication, and repository-level access permissions.
+7. Design CI/CD upload/download flows with verification, audit trails, and error handling.
+8. Establish retention, backup, and investigation procedures when checksums or permissions are wrong.
 
-> Hostname, repository name, path và file trong bài là ví dụ. Tên privilege, cấu hình HTTP client, giao diện quản trị và hành vi Raw có thể khác theo phiên bản Nexus Repository. Bài phân biệt checksum do Nexus ghi nhận với checksum kỳ vọng do pipeline hoặc hệ thống phát hành quản lý; không xem hai giá trị đó là cùng một bằng chứng.
+> Hostnames, repository names, paths, and files in this lesson are examples. Privilege names, HTTP client configs, admin UIs, and Raw behaviors may vary across Nexus Repository versions. This lesson distinguishes checksums recorded by Nexus from expected checksums managed by the pipeline or release system; do not treat both values as identical evidence.
 
-## 2. Raw repository lưu gì?
+## 2. What Does a Raw Repository Store?
 
-### 2.1. Raw là format phân phối file theo path
+### 2.1. Raw Is a Path-Based File Distribution Format
 
-Raw phù hợp với nội dung không cần package manager chuyên biệt để hiểu metadata. Một asset được đặt dưới một path, ví dụ:
+Raw fits content that does not require a specialized package manager to understand metadata. An asset is placed under a path, for example:
 
 ~~~text
 /releases/billing-api/2.4.0/linux-amd64/billing-api-2.4.0-linux-amd64.tar.gz
@@ -43,54 +43,54 @@ Raw phù hợp với nội dung không cần package manager chuyên biệt đ�
 /firmware/device-x/rev-12/device-x.bin
 ~~~
 
-Path là cách tổ chức và truy cập file. Nexus có thể lưu metadata asset như tên, kích thước, checksum và content type theo khả năng format/version. Nhưng Raw không tự hiểu file đầu tiên là release production, file thứ hai là firmware đã ký hay file thứ ba là manifest bắt buộc. Ý nghĩa đó cần được thống nhất bằng naming convention, manifest, pipeline và quyền truy cập.
+Paths organize and access files. Nexus can store asset metadata such as name, size, checksum, and content type depending on format/version capabilities. However, Raw does not inherently understand that the first file is a production release, the second is signed firmware, or the third is a mandatory manifest. That meaning must be established through naming conventions, manifests, pipelines, and access control.
 
-### 2.2. Raw khác Maven, npm và Docker
+### 2.2. How Raw Differs from Maven, npm, and Docker
 
-| Đặc điểm | Raw | Maven/npm/Docker |
+| Feature | Raw | Maven/npm/Docker |
 | --- | --- | --- |
-| Cấu trúc nội dung | Path và file do publisher định nghĩa | Layout/API theo format |
-| Metadata | Chủ yếu gắn với asset và cấu hình repository | Component/package/manifest theo chuẩn hệ sinh thái |
-| Client | HTTP client, curl, wget, script | Maven/Gradle, npm, Docker CLI |
-| Dependency resolution | Không tự resolve dependency theo package graph | Có metadata và resolver của format |
-| Checksum | Có metadata checksum của asset; policy kỳ vọng cần quản lý rõ | Có cơ chế theo format/client, vẫn cần verification phù hợp |
-| Group | Có thể cung cấp endpoint đọc tổng hợp Raw members | Tùy format và capability |
-| Upload | HTTP request tới path hosted | API/endpoint upload theo format |
+| Content structure | Paths and files defined by publisher | Format-specific layouts/APIs |
+| Metadata | Primarily tied to assets and repo config | Ecosystem-standard components/packages/manifests |
+| Client | HTTP client, curl, wget, scripts | Maven/Gradle, npm, Docker CLI |
+| Dependency resolution | Does not resolve dependencies via package graph | Has format metadata and resolvers |
+| Checksum | Has asset checksum metadata; expected policies need explicit management | Has format/client mechanisms, still requires verification |
+| Group | Can provide aggregated read endpoint for Raw members | Depends on format and capabilities |
+| Upload | HTTP request to hosted path | Format-specific upload APIs/endpoints |
 
-Dùng Raw khi nội dung thực sự là file phân phối theo path và consumer đã biết cách xử lý file. Nếu package là Maven artifact, npm package hoặc Docker image, dùng format chuyên biệt để có metadata và hành vi client đúng.
+Use Raw when content truly consists of path-distributed files and consumers know how to handle them. If a package is a Maven artifact, npm package, or Docker image, use the specialized format for proper metadata and client behavior.
 
-### 2.3. Những trường hợp dùng Raw hợp lý
+### 2.3. Reasonable Use Cases for Raw
 
-- Release bundle gồm nhiều file build đã được kiểm thử.
-- Binary không có package manager tương ứng.
-- Firmware hoặc image thiết bị cần tải theo model/revision.
-- Tài liệu phát hành, checksum và chữ ký.
-- Tool nội bộ được pipeline phân phối cho runner.
+- Release bundles comprising multiple tested build files.
+- Binaries without a corresponding package manager.
+- Firmware or device images downloaded by model/revision.
+- Release documentation, checksums, and signatures.
+- Internal tools distributed to runners by pipelines.
 
-Không nên dùng Raw để tạo package manager tự phát với naming/version/dependency không có quy tắc. Nếu số lượng file, metadata và dependency ngày càng phức tạp, xem xét format chuyên biệt hoặc catalog/artifact service có schema phù hợp.
+Do not use Raw to build an ad-hoc package manager with unstandardized naming/versioning/dependencies. If file counts, metadata, and dependencies grow complex, consider a specialized format or a catalog/artifact service with a proper schema.
 
-## 3. Hosted, proxy và group trong Raw
+## 3. Hosted, Proxy, and Group in Raw
 
-### 3.1. Hosted: nơi publisher ghi artifact
+### 3.1. Hosted: Where Publishers Write Artifacts
 
-Raw hosted lưu file do tổ chức phát hành. Ví dụ:
+Raw hosted stores files published by the organization. Example:
 
 ~~~text
 raw-releases (hosted)
 https://nexus.example.internal/repository/raw-releases/
 ~~~
 
-CI có thể upload path:
+CI can upload the path:
 
 ~~~text
 billing-api/2.4.0/billing-api-2.4.0-linux-amd64.tar.gz
 ~~~
 
-Hosted là đích ghi phù hợp cho release nội bộ. Cần xác định deployment policy có cho phép ghi đè asset đã tồn tại hay không. Với release bất biến, nên cấu hình chống redeploy theo khả năng Nexus và quản lý quyền write hẹp.
+Hosted is the appropriate write target for internal releases. Decide whether deployment policy allows overwriting existing assets. For immutable releases, configure anti-redeploy policies per Nexus capabilities and keep write permissions narrow.
 
-### 3.2. Proxy: cache file từ nguồn HTTP bên ngoài
+### 3.2. Proxy: Caching Files from External HTTP Sources
 
-Raw proxy có thể truy cập nguồn remote HTTP/HTTPS phù hợp với cách nội dung được công bố. Ví dụ:
+A Raw proxy can access remote HTTP/HTTPS sources compatible with how the content is published. Example:
 
 ~~~text
 raw-vendor-proxy
@@ -98,13 +98,13 @@ Remote storage:
 https://downloads.vendor.example/releases/
 ~~~
 
-Client có thể đọc qua Nexus thay vì gọi trực tiếp host bên ngoài. Khi file chưa cache hoặc cache cần được kiểm tra theo policy, Nexus có thể gọi upstream.
+Clients can read through Nexus instead of calling external hosts directly. When a file is uncached or the cache needs checking per policy, Nexus fetches upstream.
 
-Raw proxy không biến nguồn remote thành một release nội bộ đã phê duyệt. Owner vẫn cần đánh giá vendor, TLS, quyền upstream, checksum/chữ ký và điều khoản phân phối.
+A Raw proxy does not turn a remote source into an approved internal release. Owners must still assess the vendor, TLS, upstream permissions, checksums/signatures, and distribution terms.
 
-### 3.3. Group: một endpoint đọc cho nhiều nguồn Raw
+### 3.3. Group: One Read Endpoint for Multiple Raw Sources
 
-Một group ví dụ:
+An example group:
 
 ~~~text
 raw-downloads (group)
@@ -112,13 +112,13 @@ raw-downloads (group)
   - raw-vendor-proxy
 ~~~
 
-Consumer dùng một URL ổn định:
+Consumers use one stable URL:
 
 ~~~text
 https://nexus.example.internal/repository/raw-downloads/
 ~~~
 
-Group hợp nhất các Raw member phù hợp để đọc. Nó không phải vùng upload tổng quát và không tự giải quyết collision path giữa các member. Nếu cùng path xuất hiện trong hosted và proxy với nội dung khác byte, cần kiểm tra group member, thứ tự và response thực tế của phiên bản Nexus. Không coi group là công cụ tự so hash hay tự chọn bản đã được phê duyệt.
+A group combines Raw members suitable for reading. It is not a general upload zone and does not automatically resolve path collisions across members. If the same path appears in both hosted and proxy with different bytes, check the group members, ordering, and actual Nexus version response. Do not treat a group as a tool that automatically compares hashes or selects approved versions.
 
 ~~~mermaid
 flowchart LR
@@ -129,27 +129,27 @@ flowchart LR
   P --> U["Vendor HTTP source"]
 ~~~
 
-| Nhu cầu | Repository/endpoint |
+| Need | Repository/Endpoint |
 | --- | --- |
-| CI publish release nội bộ | Raw hosted |
-| Consumer tải release nội bộ và vendor | Raw group |
-| Kiểm tra một nguồn remote | Raw proxy |
-| Xác minh file đã publish | Hosted URL hoặc group URL theo mục đích |
-| Xóa/cleanup | Quy trình operator có quyền và được phê duyệt |
+| CI publishing internal releases | Raw hosted |
+| Consumer downloading internal and vendor releases | Raw group |
+| Checking a single remote source | Raw proxy |
+| Verifying a published file | Hosted URL or group URL depending on purpose |
+| Deleting/cleanup | Authorized and approved operator workflow |
 
-## 4. Thiết kế path và naming convention
+## 4. Designing Paths and Naming Conventions
 
-### 4.1. Một path cần trả lời được file thuộc về đâu
+### 4.1. A Path Should Answer Where a File Belongs
 
-Ví dụ:
+Example:
 
 ~~~text
 /releases/<product>/<version>/<os>-<arch>/<filename>
 ~~~
 
-Khi thiết kế path, thống nhất product/project, version release bất biến, operating system và architecture, filename/extension, phân biệt release/snapshot/nightly/beta/candidate, và vị trí manifest/checksum/signature nếu dùng.
+When designing paths, standardize product/project, immutable release version, operating system and architecture, filename/extension, distinction between release/snapshot/nightly/beta/candidate, and locations for manifests/checksums/signatures if used.
 
-Ví dụ đầy đủ:
+Complete example:
 
 ~~~text
 /releases/billing-api/2.4.0/linux-amd64/billing-api-2.4.0-linux-amd64.tar.gz
@@ -157,11 +157,11 @@ Ví dụ đầy đủ:
 /releases/billing-api/2.4.0/release-manifest.json
 ~~~
 
-Không trộn file tạm của build vào path release chính thức. Dùng path riêng cho CI staging nếu cần, sau đó promote/copy bằng quy trình được duyệt.
+Never mix temporary build files into official release paths. Use separate paths for CI staging if needed, then promote/copy via an approved process.
 
-### 4.2. Không dùng tên file làm bằng chứng nguồn gốc
+### 4.2. Do Not Use Filenames as Proof of Origin
 
-Một file tên billing-api-2.4.0-linux-amd64.tar.gz không cho biết ai build, từ commit nào hay có nội dung đúng không. Manifest release nên lưu:
+A file named `billing-api-2.4.0-linux-amd64.tar.gz` does not tell you who built it, from which commit, or whether its content is right. Release manifests should record:
 
 ~~~json
 {
@@ -179,166 +179,166 @@ Một file tên billing-api-2.4.0-linux-amd64.tar.gz không cho biết ai build,
 }
 ~~~
 
-Các giá trị hash và commit là placeholder. Manifest nên được tạo trong pipeline phát hành và có kiểm soát truy cập/integrity. Nếu manifest nằm cùng nơi với file và cùng quyền ghi, tài khoản bị xâm nhập có thể thay cả hai; với yêu cầu assurance cao, ký manifest hoặc lưu digest ở hệ thống kiểm soát độc lập.
+Hash and commit values are placeholders. Manifests should be generated in the release pipeline with access/integrity controls. If a manifest lives alongside files under the same write permissions, a compromised account can alter both; for higher assurance, sign the manifest or store digests in an independently controlled system.
 
-### 4.3. Tránh collision path
+### 4.3. Avoiding Path Collisions
 
-Nếu hai team upload cùng path, nội dung có thể cạnh tranh hoặc lần upload sau thất bại do deployment policy. Quy ước cần có owner và namespace, ví dụ:
+If two teams upload to the same path, contents may compete or the second upload may fail due to deployment policy. Conventions must define owners and namespaces, for example:
 
 ~~~text
 tools/platform/deploy-agent/5.1.0/...
 tools/security/scanner/3.8.2/...
 ~~~
 
-Không dựa vào thứ tự group để giải quyết xung đột path lâu dài. Xác định authoritative source, repository ownership và publisher identity trước khi công bố endpoint group.
+Do not rely on group order to resolve path collisions long-term. Determine authoritative sources, repository ownership, and publisher identities before exposing group endpoints.
 
-## 5. Content type: file bytes và cách client hiểu response
+## 5. Content Type: File Bytes and Client Interpretation
 
-### 5.1. Content-Type là gì?
+### 5.1. What Is Content-Type?
 
-HTTP Content-Type mô tả kiểu nội dung response:
+HTTP Content-Type describes the response body's media type:
 
-| File | Content-Type thường gặp |
+| File | Common Content-Type |
 | --- | --- |
 | JSON | application/json |
 | ZIP | application/zip |
-| TAR.GZ | application/gzip hoặc application/x-gzip tùy server |
+| TAR.GZ | application/gzip or application/x-gzip depending on server |
 | PDF | application/pdf |
-| Binary tổng quát | application/octet-stream |
+| Generic binary | application/octet-stream |
 | Text | text/plain |
 
-Giá trị chính xác phụ thuộc MIME mapping của server, tên file và cấu hình. Không suy luận file bytes đúng chỉ vì Content-Type hợp lý. Ngược lại, binary có Content-Type application/octet-stream không đồng nghĩa file bị hỏng.
+Exact values depend on server MIME mappings, filenames, and configurations. Do not infer file bytes are valid just because Content-Type looks reasonable. Conversely, a binary with `application/octet-stream` does not mean it is corrupted.
 
-### 5.2. Kiểm tra response header
+### 5.2. Inspecting Response Headers
 
-Có thể xem headers từ Nexus:
+Headers from Nexus can be viewed via:
 
 ~~~bash
 curl --silent --show-error --head \
   https://nexus.example.internal/repository/raw-releases/releases/billing-api/2.4.0/linux-amd64/billing-api-2.4.0-linux-amd64.tar.gz
 ~~~
 
-Quan sát HTTP status, Content-Type, Content-Length nếu được cung cấp, Last-Modified hoặc ETag nếu có, cache headers và redirect Location.
+Observe HTTP status, Content-Type, Content-Length if provided, Last-Modified or ETag if present, cache headers, and redirect Location.
 
-HEAD chỉ kiểm tra response headers của request HEAD. Một số proxy/upstream hoặc reverse proxy có thể xử lý HEAD khác GET; khi điều tra tải thật, thử GET một file nhỏ hoặc tải file vào thư mục kiểm thử rồi xác minh hash.
+HEAD only checks response headers for a HEAD request. Some proxies/upstreams or reverse proxies handle HEAD differently from GET; when investigating real downloads, test GETting a small file or downloading into a test directory and verifying hashes.
 
-### 5.3. Content-Type không phải checksum
+### 5.3. Content-Type Is Not a Checksum
 
-Content-Type là mô tả cách xử lý nội dung. Checksum là giá trị tính từ bytes. Hai file có cùng tên và Content-Type vẫn có thể có byte khác nhau.
+Content-Type describes how content should be handled. A checksum is calculated from the bytes. Two files with the same name and Content-Type can still have different bytes.
 
-Không dùng Content-Type làm allowlist bảo mật duy nhất. Nếu pipeline chỉ chấp nhận ZIP/TAR.GZ, hãy kiểm tra cả file format thực tế, checksum, nguồn build và nội dung archive trong môi trường kiểm tra phù hợp.
+Never use Content-Type as the sole security allowlist. If a pipeline only accepts ZIP/TAR.GZ, inspect the actual file format, checksum, build source, and archive contents in an appropriate verification environment.
 
-### 5.4. File extension và MIME mapping
+### 5.4. File Extensions and MIME Mapping
 
-Nếu file được tải với tên hoặc Content-Type sai, kiểm tra asset path/filename khi upload, HTTP response từ Nexus, mapping ở reverse proxy/CDN, client có tự suy luận MIME theo extension hay không, và file có bị trả về trang login/error HTML thay vì binary hay không.
+If a file downloads with the wrong name or Content-Type, inspect the asset path/filename on upload, HTTP responses from Nexus, reverse proxy/CDN mappings, whether the client infers MIME from extensions, and whether an HTML login/error page was returned instead of the binary.
 
-Một lỗi phổ biến là file tải về có kích thước rất nhỏ vì thực chất là trang lỗi; curl vẫn ghi file nếu không dùng tùy chọn fail. Hãy kiểm tra status, kích thước và hash trước khi dùng artifact.
+A common mistake is downloading a tiny file that is actually an error page; curl still writes the file unless fail options are enabled. Check status, size, and hash before using any artifact.
 
-## 6. Checksum: kiểm tra byte có đúng không?
+## 6. Checksums: Are the Bytes Correct?
 
-### 6.1. Checksum là gì?
+### 6.1. What Is a Checksum?
 
-Checksum là giá trị được tính từ nội dung file bằng thuật toán hash. SHA-256 tạo digest 256-bit, thường biểu diễn thành chuỗi hex 64 ký tự.
+A checksum is a value computed from file contents using a hash algorithm. SHA-256 produces a 256-bit digest, commonly represented as a 64-character hex string.
 
-Nếu hai file có cùng SHA-256, xác suất chúng khác byte nhưng cùng digest là cực nhỏ trong use case thông thường; SHA-256 phù hợp để kiểm tra integrity. Tuy nhiên, checksum tự nó **không xác thực nguồn gốc** nếu người tấn công có thể thay cả file lẫn checksum đi kèm.
+If two files share a SHA-256 digest, the probability of differing bytes is negligible in normal use cases; SHA-256 is suitable for integrity checks. However, a checksum alone **does not authenticate origin** if an attacker can replace both the file and its accompanying checksum.
 
-### 6.2. Tạo SHA-256 trên Linux
+### 6.2. Generating SHA-256 on Linux
 
 ~~~bash
 sha256sum billing-api-2.4.0-linux-amd64.tar.gz
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~text
 <sha256-value>  billing-api-2.4.0-linux-amd64.tar.gz
 ~~~
 
-Giữ lại giá trị thực từ file đã được tạo và kiểm tra trong pipeline. Không chép placeholder vào manifest phát hành.
+Keep actual values from files generated and verified in the pipeline. Never copy placeholders into release manifests.
 
-### 6.3. Tạo SHA-256 trên PowerShell
+### 6.3. Generating SHA-256 on PowerShell
 
 ~~~powershell
 Get-FileHash .\billing-api-2.4.0-linux-amd64.tar.gz -Algorithm SHA256
 ~~~
 
-PowerShell trả Algorithm, Hash và Path. So sánh chuỗi hash sau khi chuẩn hóa chữ hoa/thường và bỏ khoảng trắng không liên quan. Không so sánh chỉ dựa trên tên file.
+PowerShell returns Algorithm, Hash, and Path. Compare hash strings after normalizing case and trimming extraneous whitespace. Never compare based solely on filenames.
 
-### 6.4. Tính checksum độc lập ở hai phía
+### 6.4. Independent Two-Sided Checksum Calculation
 
-Một quy trình đơn giản:
+A straightforward workflow:
 
-1. CI build file và tính SHA-256 trước upload.
-2. CI lưu hash trong release manifest hoặc metadata được bảo vệ.
-3. CI upload file lên Raw hosted.
-4. Consumer tải file qua Raw group hoặc hosted.
-5. Consumer tính SHA-256 trên file tải về.
-6. So hash với giá trị đã phê duyệt từ kênh tin cậy.
-7. Nếu khác, dừng triển khai và điều tra.
+1. CI builds the file and computes SHA-256 before upload.
+2. CI stores the hash in a protected release manifest or metadata store.
+3. CI uploads the file to Raw hosted.
+4. Consumer downloads the file via Raw group or hosted.
+5. Consumer computes SHA-256 on the downloaded file.
+6. Compare the hash against the approved value from a trusted channel.
+7. If different, halt deployment and investigate.
 
 ~~~mermaid
 flowchart TD
-  A["Build artifact"] --> B["Tính SHA-256 tại CI"]
-  B --> C["Lưu release manifest có kiểm soát"]
-  C --> D["Upload vào Raw hosted"]
-  D --> E["Consumer tải qua Nexus"]
-  E --> F["Tính SHA-256 lần hai"]
-  F --> G{"Digest có khớp?"}
-  G -->|"Có"| H["Cho phép bước deploy tiếp theo"]
-  G -->|"Không"| I["Dừng; giữ file/log và điều tra"]
+  A["Build artifact"] --> B["Compute SHA-256 in CI"]
+  B --> C["Store controlled release manifest"]
+  C --> D["Upload to Raw hosted"]
+  D --> E["Consumer downloads via Nexus"]
+  E --> F["Compute SHA-256 a second time"]
+  F --> G{"Do digests match?"}
+  G -->|"Yes"| H["Allow next deploy step"]
+  G -->|"No"| I["Stop; preserve file/logs and investigate"]
 ~~~
 
-Tính hash tại client và so với manifest độc lập giúp phát hiện lỗi truyền tải hoặc thay đổi nội dung. Nếu attacker kiểm soát cả file và manifest, phải bổ sung chữ ký số hoặc provenance được bảo vệ riêng.
+Computing the hash client-side and comparing against an independent manifest catches transfer errors or content tampering. If an attacker controls both the file and manifest, separately protected digital signatures or provenance must be added.
 
-## 7. Nexus checksum metadata và checksum sidecar khác nhau
+## 7. Nexus Checksum Metadata vs. Checksum Sidecars
 
-### 7.1. Nexus có thể ghi nhận checksum asset
+### 7.1. Nexus Can Record Asset Checksums
 
-Nexus lưu metadata của asset, trong đó có thể có checksum tính trên nội dung đã lưu, tùy repository format/version và API được dùng. Các thông tin đó hữu ích cho quản trị và kiểm tra dữ liệu trong repository.
+Nexus stores asset metadata, which may include checksums computed over stored content depending on repository format/version and APIs used. This data helps administration and repository inspection.
 
-Tuy nhiên, không mặc định Nexus sẽ từ chối mọi upload Raw chỉ vì file không khớp SHA-256 do pipeline kỳ vọng. Muốn bảo đảm release đúng, pipeline cần tự tính và so hash, hoặc dùng cơ chế validation/verification được tổ chức triển khai rõ ràng.
+However, do not assume Nexus automatically rejects Raw uploads just because a file does not match a pipeline's expected SHA-256. To guarantee release accuracy, pipelines must compute and compare hashes themselves, or use explicitly implemented validation/verification mechanisms.
 
-### 7.2. Checksum sidecar
+### 7.2. Checksum Sidecars
 
-Một số hệ thống phát hành phân phối file:
+Some release systems distribute files like:
 
 ~~~text
 billing-api.tar.gz
 billing-api.tar.gz.sha256
 ~~~
 
-Nội dung sidecar có thể là:
+Sidecar contents might be:
 
 ~~~text
 <sha256-value>  billing-api.tar.gz
 ~~~
 
-Sidecar là một file bình thường trong Raw repository nếu được upload. Không phải mọi client tự động đọc nó, và Nexus không nhất thiết tự xác minh quan hệ giữa hai file chỉ vì tên sidecar có đuôi .sha256.
+A sidecar is an ordinary file in a Raw repository once uploaded. Not every client reads it automatically, and Nexus does not automatically verify the relationship between two files simply because the sidecar ends in `.sha256`.
 
-Consumer cần tải cả hai file và chạy công cụ kiểm tra. Ví dụ Linux:
+Consumers must download both files and run verification tools. Linux example:
 
 ~~~bash
 sha256sum --check billing-api.tar.gz.sha256
 ~~~
 
-Nếu sidecar có định dạng khác, dùng cú pháp phù hợp với định dạng thực tế. Không xem kết quả pass là đủ nếu sidecar và binary cùng đến từ một nguồn không tin cậy mà không có chữ ký/provenance.
+If a sidecar uses another format, use syntax matching that actual format. Do not consider a pass result sufficient if both the sidecar and binary came from an untrusted source without signatures/provenance.
 
-### 7.3. Checksum khác chữ ký số
+### 7.3. Checksums vs. Digital Signatures
 
-| Cơ chế | Chứng minh chính | Giới hạn |
+| Mechanism | Primary Proof | Limitation |
 | --- | --- | --- |
-| SHA-256 | Byte tải về khớp digest tham chiếu | Không tự xác định ai tạo digest |
-| Checksum sidecar | File khớp digest trong sidecar | Sidecar có thể bị thay cùng file |
-| Chữ ký số | Digest/manifest được ký bởi private key tương ứng public key tin cậy | Cần quản lý key và trust distribution |
-| Provenance/attestation | Liên kết artifact với build process, source và identity | Cần bảo vệ hệ thống phát hành/attestation |
+| SHA-256 | Downloaded bytes match reference digest | Does not prove who created the digest |
+| Checksum sidecar | File matches digest in sidecar | Sidecar can be replaced alongside file |
+| Digital signature | Digest/manifest signed by private key matching trusted public key | Requires key management and trust distribution |
+| Provenance/attestation | Links artifact to build process, source, and identity | Requires securing release/attestation systems |
 
-Với release quan trọng, kết hợp checksum với chữ ký hoặc attestation theo chính sách supply chain. Private signing key không nằm trong Raw repository công khai và không nằm trong cùng quyền ghi với publisher thông thường.
+For critical releases, combine checksums with signatures or attestations per supply chain policies. Private signing keys do not belong in public Raw repositories or under the same write permissions as regular publishers.
 
-## 8. Upload Raw asset bằng HTTP
+## 8. Uploading Raw Assets via HTTP
 
-### 8.1. Upload vào hosted
+### 8.1. Uploading to Hosted
 
-Raw hosted thường nhận file bằng HTTP PUT tới path asset theo endpoint repository. Ví dụ:
+Raw hosted typically accepts files via HTTP PUT to the asset path at the repository endpoint. Example:
 
 ~~~bash
 curl --fail --show-error \
@@ -347,13 +347,13 @@ curl --fail --show-error \
   "https://nexus.example.internal/repository/raw-releases/releases/billing-api/2.4.0/linux-amd64/billing-api-2.4.0-linux-amd64.tar.gz"
 ~~~
 
-Đây là mẫu minh họa cho HTTP Basic credentials. Không dùng giá trị secret thật trong shell history hoặc log. Trong CI, ưu tiên secret masking và credential injection phù hợp runner; tránh bật shell tracing khi có credential.
+This illustrates HTTP Basic credentials. Never use real secret values in shell history or logs. In CI, prefer secret masking and runner-appropriate credential injection; avoid enabling shell tracing when credentials are active.
 
-Cần xác nhận URL là Raw hosted, path nằm dưới repository path, user có quyền upload, deployment policy cho phép path, file đã được kiểm tra checksum và reverse proxy hỗ trợ request body/kích thước file.
+Confirm the URL targets Raw hosted, the path lies under the repository path, the user has upload permissions, deployment policy permits the path, file checksums have been verified, and the reverse proxy supports the request body/file size.
 
-### 8.2. Upload sidecar và manifest
+### 8.2. Uploading Sidecars and Manifests
 
-Có thể upload checksum và manifest như asset riêng:
+Checksums and manifests can be uploaded as separate assets:
 
 ~~~bash
 curl --fail --show-error \
@@ -362,26 +362,26 @@ curl --fail --show-error \
   "https://nexus.example.internal/repository/raw-releases/releases/billing-api/2.4.0/linux-amd64/billing-api-2.4.0-linux-amd64.tar.gz.sha256"
 ~~~
 
-Sau đó upload release manifest vào cùng version path. Nếu manifest chứa checksum, tạo manifest sau khi đã xác định đúng file bytes; bảo vệ hoặc ký manifest nếu cần assurance cao.
+Then upload the release manifest to the same version path. If the manifest contains checksums, generate it after exact file bytes are finalized; protect or sign the manifest if higher assurance is required.
 
-### 8.3. Kiểm tra upload
+### 8.3. Verifying the Upload
 
 ~~~bash
 curl --fail --silent --show-error --head \
   "https://nexus.example.internal/repository/raw-releases/releases/billing-api/2.4.0/linux-amd64/billing-api-2.4.0-linux-amd64.tar.gz"
 ~~~
 
-Tiếp theo tải lại file và so SHA-256. HEAD thành công chỉ cho thấy server trả headers cho asset, chưa chứng minh nội dung download byte-for-byte khớp.
+Next, re-download the file and compare SHA-256. A successful HEAD only indicates the server returned headers for the asset; it does not prove downloaded content matches byte-for-byte.
 
-### 8.4. PUT, POST và path semantics
+### 8.4. PUT, POST, and Path Semantics
 
-Raw upload thường dùng PUT theo đường dẫn repository, nhưng endpoint và cách xử lý phụ thuộc loại repository/version. Không chuyển hướng tùy tiện sang POST hoặc REST API component upload của Maven khi repository là Raw. Dùng tài liệu Raw format của Nexus và thử endpoint với file lab.
+Raw uploads typically use PUT against repository paths, though exact endpoints and handling depend on repository type/version. Do not arbitrarily switch to POST or Maven component upload REST APIs when working with Raw. Follow Nexus Raw format documentation and test endpoints with a lab file.
 
-Path trong URL cần encode đúng các ký tự đặc biệt. Không để filename/path chứa slash ngoài ý muốn hoặc ký tự khiến reverse proxy/Nexus chuẩn hóa sang asset khác. Giữ naming convention đơn giản, chuẩn hóa trước upload.
+URL paths must properly encode special characters. Do not let filenames/paths contain unexpected slashes or characters that cause the reverse proxy/Nexus to normalize to another asset. Keep naming conventions simple and normalize before upload.
 
-## 9. Download và xác minh asset
+## 9. Downloading and Verifying Assets
 
-### 9.1. Download qua group
+### 9.1. Downloading via a Group
 
 ~~~bash
 curl --fail --location --silent --show-error \
@@ -389,9 +389,9 @@ curl --fail --location --silent --show-error \
   "https://nexus.example.internal/repository/raw-downloads/releases/billing-api/2.4.0/linux-amd64/billing-api-2.4.0-linux-amd64.tar.gz"
 ~~~
 
-Tùy repository có yêu cầu authentication hay không, client cần credential read phù hợp. Không dùng --insecure để bỏ qua TLS certificate validation trong production.
+Depending on whether the repository requires authentication, clients need appropriate read credentials. Never use `--insecure` to bypass TLS certificate validation in production.
 
-### 9.2. Kiểm tra status và file size
+### 9.2. Checking Status and File Size
 
 ~~~bash
 test -s billing-api.tar.gz
@@ -400,94 +400,94 @@ file billing-api.tar.gz
 tar -tzf billing-api.tar.gz
 ~~~
 
-test -s kiểm tra file không rỗng; sha256sum tính digest; file nhận diện kiểu nội dung theo magic/heuristic; tar -tzf liệt kê nội dung archive mà không giải nén ra hệ thống.
+`test -s` checks the file is non-empty; `sha256sum` computes the digest; `file` identifies content type via magic/heuristics; `tar -tzf` lists archive contents without extracting to the system.
 
-Các lệnh trên chỉ là bước kiểm tra cơ bản. Archive không tin cậy cần được kiểm tra path traversal, symlink, file size expansion và nội dung trước khi giải nén/chạy. Không chạy installer/binary chỉ vì checksum khớp với sidecar chưa được xác thực nguồn.
+These commands are basic checks only. Untrusted archives must be inspected for path traversal, symlinks, file size expansion, and contents before extraction/execution. Never execute installers/binaries merely because a checksum matches an unauthenticated sidecar.
 
-### 9.3. Kiểm tra redirect và domain
+### 9.3. Inspecting Redirects and Domains
 
-Raw proxy/upstream hoặc reverse proxy có thể redirect. Khi sử dụng --location, ghi nhận đích cuối cùng và xác minh host. Kiểm tra redirect có sang HTTPS không, host đích có nằm trong trust boundary không, credential có thể bị gửi sang host khác không, Content-Length/Content-Type/hash có phù hợp không và redirect có làm mất path/authorization cần thiết không.
+Raw proxies/upstreams or reverse proxies may issue redirects. When using `--location`, log the final destination and verify the host. Check whether redirects stay on HTTPS, whether the target host lies inside the trust boundary, whether credentials could be forwarded to another host, whether Content-Length/Content-Type/hashes align, and whether redirects drop needed paths/authorization.
 
-Không đặt credential vào URL để tiện xử lý redirect.
+Never put credentials into URLs to handle redirects conveniently.
 
-## 10. Quyền truy cập: read, upload và delete
+## 10. Access Permissions: Read, Upload, and Delete
 
-### 10.1. Ba hành động khác nhau
+### 10.1. Three Distinct Actions
 
-| Hành động | Ý nghĩa | Danh tính phù hợp |
+| Action | Meaning | Appropriate Identity |
 | --- | --- | --- |
-| Read/Browse | Tải asset hoặc xem metadata | Consumer/deployment runner |
-| Add/Edit/Upload | Tạo asset hoặc thay đổi nội dung theo policy | CI publisher |
-| Delete | Xóa asset hoặc component | Operator/retention service được duyệt |
+| Read/Browse | Download assets or view metadata | Consumer/deployment runner |
+| Add/Edit/Upload | Create assets or alter content per policy | CI publisher |
+| Delete | Delete assets or components | Approved operator/retention service |
 
-Tên privilege chính xác phụ thuộc Nexus version và repository format. Hãy kiểm tra privilege thực tế trong Security/Privileges và thử bằng account lab. Không chỉ tạo role với tên dễ hiểu rồi giả định role có quyền.
+Exact privilege names depend on Nexus version and repository format. Verify actual privileges under Security/Privileges and test with lab accounts. Do not just create a role with a clear name and assume it has permissions.
 
-### 10.2. Role theo trách nhiệm
+### 10.2. Roles by Responsibility
 
-| Role | Raw repository | Quyền gợi ý |
+| Role | Raw Repository | Suggested Permissions |
 | --- | --- | --- |
 | raw-release-reader | raw-downloads group | Read/Browse |
-| billing-release-publisher | raw-releases hosted | Upload trong phạm vi được giao theo quyền Nexus |
+| billing-release-publisher | raw-releases hosted | Upload within assigned scope per Nexus permissions |
 | vendor-cache-reader | raw-vendor-proxy | Read |
-| raw-retention-operator | repository được quản lý | Delete theo quy trình |
-| nexus-admin | Nexus system | Chỉ nhóm vận hành được ủy quyền |
+| raw-retention-operator | managed repositories | Delete per workflow |
+| nexus-admin | Nexus system | Authorized operations group only |
 
-Nếu Nexus chỉ cung cấp privilege ở mức repository thay vì path-specific trong cấu hình đang dùng, không giả định có thể giới hạn một publisher vào một thư mục con bằng role. Khi đó, tạo hosted repository riêng theo team/product hoặc bổ sung kiểm soát ở API gateway/pipeline để chia phạm vi.
+If Nexus only provides repository-level privileges rather than path-specific ones in your active configuration, do not assume a role can restrict a publisher to a subfolder. In that case, create separate hosted repositories per team/product or add controls at an API gateway/pipeline to scope access.
 
-### 10.3. Anonymous access
+### 10.3. Anonymous Access
 
-Raw repository có thể được công bố cho truy cập ẩn danh nếu chính sách cho phép. Trước khi bật, xác định nội dung có thật sự public không: file có chứa license nội bộ/config/debug symbols/dữ liệu nhạy cảm không; release có embargo hoặc chưa duyệt không; group có member private khác không; anonymous privilege áp dụng phạm vi nào; direct URL hosted/proxy có bị public ngoài ý muốn không.
+A Raw repository can be exposed for anonymous access if policy allows. Before enabling, confirm the content is truly public: verify no internal licenses/configs/debug symbols/sensitive data exist; no embargoed or unapproved releases exist; the group has no private members; what scope anonymous privileges cover; and that direct hosted/proxy URLs are not unintentionally public.
 
-Thử từ client không có credential hoặc HTTP credential store sạch. Một máy developer tải được file chưa chứng minh file public vì browser/curl có thể đang dùng credential đã lưu.
+Test from a client without credentials or a clean HTTP credential store. A developer machine successfully downloading a file does not prove it is public, as browsers/curl may be using cached credentials.
 
-### 10.4. Test phân quyền âm tính
+### 10.4. Negative Access Control Testing
 
-| Test | Identity | Hành động | Kỳ vọng |
+| Test | Identity | Action | Expected Result |
 | --- | --- | --- | --- |
-| A | Consumer | Download release đã duyệt | Thành công |
-| B | Consumer | Upload file mới | Bị từ chối |
-| C | Publisher | Upload vào hosted được giao | Thành công |
-| D | Publisher | Delete release cũ | Bị từ chối nếu không được giao quyền |
-| E | Anonymous | Download file private | Bị từ chối |
-| F | Operator | Xóa asset theo change được duyệt | Thành công và có audit evidence |
+| A | Consumer | Download approved release | Success |
+| B | Consumer | Upload new file | Denied |
+| C | Publisher | Upload to assigned hosted | Success |
+| D | Publisher | Delete old release | Denied unless granted permission |
+| E | Anonymous | Download private file | Denied |
+| F | Operator | Delete asset under approved change | Success with audit evidence |
 
-Các kỳ vọng phải khớp policy thật. Thực hiện negative test trên lab hoặc repository thử nghiệm, không thử xóa asset production.
+Expectations must match real policies. Execute negative tests in a lab or test repository; never test deletions on production assets.
 
-## 11. Authentication và bí mật trong CI
+## 11. Authentication and Secrets in CI
 
-### 11.1. Client-to-Nexus credentials
+### 11.1. Client-to-Nexus Credentials
 
-Upload/download có thể sử dụng user/password, token hoặc reverse proxy authentication tùy cấu hình. Tách identity: consumer token chỉ đọc; publisher token chỉ upload repository được giao; operator credentials chỉ dùng quản trị/xóa khi cần; upstream credentials chỉ dùng bởi Nexus proxy nếu remote yêu cầu.
+Uploads/downloads may use username/password, tokens, or reverse proxy authentication depending on configuration. Separate identities: read-only consumer tokens; publisher tokens restricted to assigned hosted repositories; operator credentials strictly for admin/delete when needed; and upstream credentials used only by Nexus proxies if remotes require them.
 
-Không dùng admin account cho curl trong CI.
+Never use an admin account for curl in CI.
 
-### 11.2. Không lộ token trong shell
+### 11.2. Avoiding Token Exposure in Shells
 
 ~~~bash
 : "$NEXUS_USER"
 : "$NEXUS_TOKEN"
 ~~~
 
-Đây chỉ kiểm tra biến đã có giá trị, không in secret. Đừng dùng lệnh echo token, bật set -x quanh lệnh có credential hoặc ghi toàn bộ environment vào artifact build.
+This only checks that variables are set without printing secrets. Never `echo` tokens, enable `set -x` around commands with credentials, or dump the entire environment into build artifacts.
 
-Trong CI:
+In CI:
 
-1. Lưu secret trong secret manager/credential store.
-2. Chỉ inject vào job cần thiết.
-3. Mask log và tránh command line exposure khi runner hiển thị process arguments.
-4. Thu hồi/rotate token theo chu kỳ và khi nghi lộ.
-5. Kiểm tra access log theo identity mà không lưu credential.
-6. Không đưa token vào release manifest, checksum file hoặc archive.
+1. Store secrets in a secret manager/credential store.
+2. Inject only into required jobs.
+3. Mask logs and avoid command-line exposure when runners display process arguments.
+4. Revoke/rotate tokens periodically and upon suspected exposure.
+5. Audit access logs by identity without storing credentials.
+6. Never include tokens in release manifests, checksum files, or archives.
 
-### 11.3. Reverse proxy và HTTP authentication
+### 11.3. Reverse Proxies and HTTP Authentication
 
-Nếu Nexus nằm sau reverse proxy, xác nhận proxy chuyển tiếp Authorization theo thiết kế, không cache response private thành public và không làm rò credential giữa host. TLS cần được xác minh từ client tới endpoint công khai; nếu có TLS termination và hop nội bộ, bảo vệ cả đoạn theo kiến trúc tổ chức.
+If Nexus sits behind a reverse proxy, confirm the proxy forwards Authorization as designed, does not cache private responses as public, and does not leak credentials across hosts. TLS must be verified from clients to public endpoints; if TLS terminates with internal hops, secure those segments per organizational architecture.
 
-Một 401 có thể là client chưa xác thực; 403 là identity không được phép; 404 có thể che tài nguyên không tồn tại hoặc không được phép tùy policy và cấu hình. Đối chiếu Nexus log để biết nguyên nhân.
+A 401 may mean an unauthenticated client; 403 means an unauthorized identity; 404 may mask nonexistent or unauthorized resources depending on policies and settings. Cross-reference Nexus logs to find the root cause.
 
-## 12. Checksum, manifest và chữ ký trong pipeline release
+## 12. Checksums, Manifests, and Signatures in Release Pipelines
 
-### 12.1. Một release manifest có cấu trúc
+### 12.1. A Structured Release Manifest
 
 ~~~json
 {
@@ -509,100 +509,100 @@ Một 401 có thể là client chưa xác thực; 403 là identity không đư�
 }
 ~~~
 
-Manifest giúp consumer và hệ thống audit biết file nào thuộc release. Size, media type và path hỗ trợ sanity check. Digest phải được tính từ file thật sau khi hoàn thành build.
+The manifest tells consumers and auditing systems which files belong to the release. Size, media type, and path support sanity checks. Digests must be computed from real files after build completion.
 
-### 12.2. Thứ tự tạo và upload
+### 12.2. Creation and Upload Order
 
-1. Build artifact từ source đã review.
-2. Chạy test, scan và tạo SBOM/provenance theo policy.
-3. Tính SHA-256 cho từng file.
-4. Sinh manifest từ danh sách file và digest.
-5. Ký manifest hoặc attestation nếu yêu cầu.
-6. Upload artifact, sidecar, manifest và signature vào Raw hosted.
-7. Tải lại từng asset qua endpoint consumer.
-8. Tính hash phía consumer/runner và so với manifest đã được xác thực.
-9. Chỉ promote/deploy khi toàn bộ kiểm tra đạt.
-10. Lưu record release gồm version, path, digest, key ID và pipeline run.
+1. Build artifacts from reviewed source.
+2. Run tests, scans, and generate SBOM/provenance per policy.
+3. Compute SHA-256 for each file.
+4. Generate the manifest from the file list and digests.
+5. Sign the manifest or attestation if required.
+6. Upload artifacts, sidecars, manifest, and signatures to Raw hosted.
+7. Re-download each asset via consumer endpoints.
+8. Compute hashes on the consumer/runner side and compare against the verified manifest.
+9. Promote/deploy only when all checks pass.
+10. Save a release record containing version, paths, digests, key ID, and pipeline run.
 
-### 12.3. Xử lý khi checksum không khớp
+### 12.3. Handling Checksum Mismatches
 
-Khi hash khác, dừng deploy hoặc publish tiếp; giữ file tải về và file gốc trong vùng điều tra có quyền truy cập hạn chế; ghi endpoint, path, thời điểm, identity, status và response headers; tính lại hash trên file gốc và file tải về; kiểm tra collision path, redeploy, reverse proxy cache, transfer failure và nguồn group member; đối chiếu manifest/chữ ký/provenance từ kênh tin cậy.
+When hashes differ, stop further deployment or publishing; quarantine downloaded and original files in a restricted investigation area; record endpoint, path, timestamp, identity, status, and response headers; recompute hashes on original and downloaded files; check path collisions, redeploys, reverse proxy caches, transfer failures, and group member sources; and cross-check manifests/signatures/provenance from a trusted channel.
 
-Không đơn giản upload lại đè file cùng path. Nếu release đã được tiêu thụ, phát hành version mới hoặc hành động thu hồi theo policy.
+Do not simply re-upload over the same path. If the release has already been consumed, publish a new version or perform a recall action per policy.
 
-## 13. Retention, cleanup và backup
+## 13. Retention, Cleanup, and Backup
 
-### 13.1. Raw path không tự cho biết file còn được dùng không
+### 13.1. Raw Paths Do Not Tell You If a File Is Still in Use
 
-Một file cũ trong Raw repository có thể được deployment đang chạy tham chiếu, quy trình rollback sử dụng, bản cài client cũ cần tải lại, audit/điều tra sự cố giữ làm bằng chứng hoặc release branch còn được hỗ trợ.
+An old file in a Raw repository might be referenced by running deployments, used by rollback procedures, needed by older client installers, preserved as incident/audit evidence, or belong to a still-supported release branch.
 
-Không dọn chỉ dựa vào Last-Modified hoặc lượt download thấp. Cần mapping artifact path với owner, consumer và retention period.
+Do not clean up solely based on Last-Modified or low download counts. Map artifact paths to owners, consumers, and retention periods.
 
-### 13.2. Quy tắc retention
+### 13.2. Retention Rules
 
-| Nội dung | Chính sách gợi ý |
+| Content | Suggested Policy |
 | --- | --- |
-| Release production | Giữ theo vòng đời hỗ trợ/rollback/audit |
-| Nightly build | TTL ngắn hơn, có owner |
-| CI temporary artifacts | Cleanup sau khi hết thời hạn review |
-| Vendor binaries | Giữ theo license và quyền phân phối |
-| Firmware | Theo thiết bị, phiên bản triển khai và rollback |
-| Checksum/manifest/signature | Giữ cùng thời gian với artifact tương ứng |
-| Evidence sự cố | Legal/security hold nếu có |
+| Production releases | Retain per support/rollback/audit lifecycle |
+| Nightly builds | Shorter TTL, with owner |
+| CI temporary artifacts | Clean up after review period expires |
+| Vendor binaries | Retain per license and distribution rights |
+| Firmware | Per device, deployed versions, and rollback needs |
+| Checksums/manifests/signatures | Retain for the same duration as corresponding artifacts |
+| Incident evidence | Legal/security hold if applicable |
 
-Nếu dùng cleanup policy, kiểm tra policy có tương thích Raw repository và path semantics không. Không giả định cleanup rule của Maven component áp dụng giống hệt Raw. Thử trên repository lab trước khi chạy trên release store.
+If using cleanup policies, verify compatibility with Raw repositories and path semantics. Do not assume Maven component cleanup rules apply identically to Raw. Test in a lab repository before running against a release store.
 
-### 13.3. Backup và khôi phục
+### 13.3. Backup and Recovery
 
-Backup Nexus phải xét tính nhất quán của database/metadata, blob store và cấu hình repository theo kiến trúc và phiên bản. Với Raw, tên path giúp tìm file nhưng không thay thế metadata cần để Nexus phục vụ asset đúng.
+Nexus backups must account for consistency across databases/metadata, blob stores, and repository configurations per architecture and version. With Raw, path names help locate files but do not replace metadata needed for Nexus to serve assets properly.
 
-Sau restore, kiểm tra repository/blob store Online; path asset đại diện có thể đọc; kích thước và SHA-256 khớp manifest backup; role/read/write policy được khôi phục; anonymous access không bị mở rộng; endpoint group/proxy trỏ đúng member/upstream; consumer tải được file qua URL đã công bố.
+After restoring, verify repositories/blob stores are Online; representative asset paths are readable; sizes and SHA-256 match backup manifests; roles/read/write policies are restored; anonymous access is not expanded; group/proxy endpoints point to proper members/upstreams; and consumers can download files via published URLs.
 
-Không coi backup thành công là bằng chứng restore thành công. Thử khôi phục định kỳ trong môi trường tách biệt.
+Do not treat a successful backup as proof of a successful restore. Perform periodic restore drills in an isolated environment.
 
-## 14. Troubleshooting Raw repository
+## 14. Troubleshooting a Raw Repository
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Bằng chứng |
+| Symptom | Causes to Check | Evidence |
 | --- | --- | --- |
-| Upload trả 401 | Credential không hợp lệ hoặc thiếu authentication | Auth configuration và identity |
-| Upload trả 403 | User thiếu add/edit privilege hoặc policy từ chối | Role, privilege và repository |
-| Upload trả 404 | Sai tên repository/path hoặc endpoint không phải hosted | URL, repository type và log |
-| Upload trả 405 | HTTP method/endpoint không được hỗ trợ như đang gọi | Raw format docs, request method |
-| Upload trả 409 hoặc lỗi redeploy | Asset path đã tồn tại/deployment policy | Asset hiện có và policy |
-| Upload timeout/413 | Reverse proxy body limit, timeout hoặc file quá lớn | Proxy/Nexus logs và request size |
-| Download trả 404 | Sai path, asset chưa upload, group thiếu member | Browse, hosted/proxy/group và URL |
-| Download trả HTML thay vì binary | Trang login/error hoặc proxy route sai | Status, Content-Type, file size |
-| Content-Type không như mong muốn | MIME mapping hoặc extension/response config | HEAD/GET headers và file signature |
-| SHA-256 khác | File thay đổi, sai release, proxy cache hoặc truyền tải | Hash hai phía, manifest và log |
-| Checksum sidecar không verify | Sidecar sai format hoặc khác file | Nội dung sidecar và lệnh verify |
-| Consumer tải được nhưng không nên được phép | Anonymous role hoặc credential cache rộng | Test không credential, RBAC |
-| Hosted đúng nhưng group khác byte | Path collision/member/routing/cache | Download từng member và group |
-| Cache hit được, cache miss lỗi | Upstream DNS/TLS/auth/timeout | Proxy config, upstream response |
-| Restore trả 404/byte khác | Blob/metadata/config chưa nhất quán | Restore logs, path, checksum và repository state |
+| Upload returns 401 | Invalid credentials or missing authentication | Auth configuration and identity |
+| Upload returns 403 | User lacks add/edit privilege or denied by policy | Roles, privileges, and repository |
+| Upload returns 404 | Wrong repository name/path or endpoint is not hosted | URL, repository type, and logs |
+| Upload returns 405 | HTTP method/endpoint not supported as invoked | Raw format docs, request method |
+| Upload returns 409 or redeploy error | Asset path already exists/deployment policy | Existing asset and policy |
+| Upload timeout/413 | Reverse proxy body limit, timeout, or oversized file | Proxy/Nexus logs and request size |
+| Download returns 404 | Wrong path, unuploaded asset, missing group member | Browse, hosted/proxy/group, and URL |
+| Download returns HTML instead of binary | Login/error page or wrong proxy route | Status, Content-Type, file size |
+| Unexpected Content-Type | MIME mapping or extension/response config | HEAD/GET headers and file signature |
+| SHA-256 differs | Modified file, wrong release, proxy cache, or transfer | Two-sided hashes, manifest, and logs |
+| Checksum sidecar fails verification | Wrong sidecar format or different file | Sidecar contents and verify command |
+| Consumer downloads when unauthorized | Anonymous role or broad credential cache | Unauthenticated test, RBAC |
+| Hosted right but group returns different bytes | Path collision/members/routing/cache | Download each member and group |
+| Cache hit works, cache miss fails | Upstream DNS/TLS/auth/timeout | Proxy config, upstream responses |
+| Restore returns 404/different bytes | Blob/metadata/config inconsistency | Restore logs, path, checksum, and repository state |
 
-### 14.1. Thu thập thông tin mà không lộ bí mật
+### 14.1. Gathering Information Without Leaking Secrets
 
-Ghi Nexus version và repository name/type; path asset đã bỏ dữ liệu nhạy cảm; HTTP method/status; timestamp và request ID nếu có; Content-Type, Content-Length và ETag; identity/service account ID theo policy; SHA-256 ở publisher và consumer; Nexus/reverse proxy logs đã lọc Authorization/cookie; cache hit/miss và upstream nếu là proxy.
+Record Nexus version and repository name/type; sanitized asset paths; HTTP method/status; timestamps and request IDs if present; Content-Type, Content-Length, and ETag; identity/service account ID per policy; publisher and consumer SHA-256s; Nexus/reverse proxy logs stripped of Authorization/cookies; and cache hit/miss plus upstream if proxied.
 
-Không ghi password, access token, Authorization header đầy đủ hoặc private key. Khi chia sẻ log, loại bỏ userinfo trong URL.
+Never record passwords, access tokens, full Authorization headers, or private keys. Strip userinfo from URLs before sharing logs.
 
-### 14.2. Quy trình khoanh vùng
+### 14.2. Isolation Procedure
 
-1. Kiểm tra URL và repository type.
-2. Kiểm tra account/role với cùng request.
-3. Xác nhận path và asset có trong hosted/proxy.
-4. Tải trực tiếp từ repository member nếu có quyền.
-5. Tải qua group và so hash.
-6. Xem content type, length và redirect.
-7. Nếu proxy, thử cache miss trong lab và kiểm tra upstream.
-8. Sửa một nguyên nhân đã xác định, sau đó lặp lại cùng test.
-9. Ghi root cause và thay đổi cấu hình.
+1. Verify URL and repository type.
+2. Check account/role with the same request.
+3. Confirm the path and asset exist in hosted/proxy.
+4. Download directly from the member repository if authorized.
+5. Download via the group and compare hashes.
+6. Inspect content type, length, and redirects.
+7. If proxy, test a cache miss in the lab and inspect upstream.
+8. Fix one identified cause, then repeat the exact same test.
+9. Document root cause and configuration changes.
 
-## 15. Bài thực hành: phát hành và xác minh một Raw artifact
+## 15. Hands-on Lab: Publishing and Verifying a Raw Artifact
 
-### 15.1. Bối cảnh lab
+### 15.1. Lab Context
 
-Nexus lab đã có:
+Lab Nexus already has:
 
 ~~~text
 raw-releases (hosted)
@@ -610,17 +610,17 @@ raw-vendor-proxy (proxy)
 raw-downloads (group)
 ~~~
 
-Một CI job tạo file:
+A CI job builds the file:
 
 ~~~text
 demo-agent-1.3.0-linux-amd64.tar.gz
 ~~~
 
-Mục tiêu là upload vào hosted, tải qua group, kiểm tra content type/size/checksum và phân quyền publisher/consumer.
+The goal is to upload to hosted, download via group, check content type/size/checksum, and verify publisher/consumer permissions.
 
-### 15.2. Phần A — Tạo artifact và checksum
+### 15.2. Part A — Creating the Artifact and Checksum
 
-Trên Linux lab, tạo archive mẫu từ dữ liệu không nhạy cảm:
+On a Linux lab host, create a sample archive from non-sensitive data:
 
 ~~~bash
 mkdir -p demo-agent
@@ -629,11 +629,11 @@ tar -czf demo-agent-1.3.0-linux-amd64.tar.gz demo-agent
 sha256sum demo-agent-1.3.0-linux-amd64.tar.gz
 ~~~
 
-Ghi lại SHA-256 và kích thước file. Tạo manifest nhỏ chứa product/version/path/hash. Không ghi hash placeholder vào manifest thật.
+Record the SHA-256 and file size. Create a small manifest containing product/version/path/hash. Never put placeholder hashes into real manifests.
 
-### 15.3. Phần B — Upload vào Raw hosted
+### 15.3. Part B — Uploading to Raw Hosted
 
-Sử dụng publisher identity được cấp trong lab:
+Use the lab-assigned publisher identity:
 
 ~~~bash
 curl --fail --show-error \
@@ -642,13 +642,13 @@ curl --fail --show-error \
   "https://nexus.example.internal/repository/raw-releases/releases/demo-agent/1.3.0/linux-amd64/demo-agent-1.3.0-linux-amd64.tar.gz"
 ~~~
 
-Không in token, không bật shell trace. Xác nhận asset xuất hiện trong hosted và request status thành công.
+Do not print tokens or enable shell tracing. Confirm the asset appears in hosted and the request status succeeded.
 
-Upload manifest/checksum vào path release tương ứng. Ghi lại người publish và CI run.
+Upload the manifest/checksum to the corresponding release path. Record the publisher and CI run.
 
-### 15.4. Phần C — Download qua group
+### 15.4. Part C — Downloading via Group
 
-Với consumer identity:
+With the consumer identity:
 
 ~~~bash
 curl --fail --location --silent --show-error \
@@ -656,36 +656,36 @@ curl --fail --location --silent --show-error \
   "https://nexus.example.internal/repository/raw-downloads/releases/demo-agent/1.3.0/linux-amd64/demo-agent-1.3.0-linux-amd64.tar.gz"
 ~~~
 
-Tính lại hash:
+Recompute the hash:
 
 ~~~bash
 sha256sum downloaded.tar.gz
 ~~~
 
-So với hash tại bước build và manifest đã được phê duyệt. Kiểm tra size, file type và liệt kê archive mà không giải nén.
+Compare against the build-step hash and approved manifest. Check size, file type, and list the archive without extracting.
 
-### 15.5. Phần D — Kiểm tra quyền
+### 15.5. Part D — Verifying Permissions
 
-Dùng các identity lab:
+Use the lab identities:
 
-| Test | Identity | Hành động | Kết quả mong muốn |
+| Test | Identity | Action | Expected Result |
 | --- | --- | --- | --- |
-| A | Consumer | Download qua group | Thành công |
-| B | Consumer | Upload vào hosted | Bị từ chối |
-| C | Publisher | Upload vào hosted được giao | Thành công |
-| D | Publisher | Delete release | Bị từ chối nếu không có quyền |
-| E | Anonymous | Download file private | Bị từ chối |
-| F | Operator | Kiểm tra metadata/log | Theo quyền được cấp |
+| A | Consumer | Download via group | Success |
+| B | Consumer | Upload to hosted | Denied |
+| C | Publisher | Upload to assigned hosted | Success |
+| D | Publisher | Delete release | Denied if unauthorized |
+| E | Anonymous | Download private file | Denied |
+| F | Operator | Inspect metadata/logs | Per granted permissions |
 
-Chạy negative test trong lab, không xóa asset production.
+Run negative tests in the lab; never delete production assets.
 
-### 15.6. Phần E — Tạo lỗi kiểm chứng
+### 15.6. Part E — Triggering Verification Errors
 
-Trong môi trường lab, thử download sai path để quan sát 404; dùng account read-only để upload; tải file với checksum tham chiếu cố ý sai để xác nhận pipeline dừng; upload lại path đã tồn tại để quan sát deployment policy; dùng group làm đích upload và ghi nhận hành vi; kiểm tra Content-Type và kích thước khi request thành công và thất bại.
+In the lab environment, try downloading a wrong path to observe 404; attempt an upload with a read-only account; download a file with an intentionally wrong reference checksum to confirm the pipeline halts; re-upload to an existing path to observe deployment policy; target the group for an upload and record behavior; and check Content-Type and size on both successful and failed requests.
 
-Sau mỗi test, ghi status, timestamp, repository/path và log đã lọc secret.
+After each test, record status, timestamp, repository/path, and secret-scrubbed logs.
 
-### 15.7. Mẫu phiếu bằng chứng
+### 15.7. Evidence Sheet Template
 
 ~~~text
 Nexus version:
@@ -702,48 +702,48 @@ HTTP download status:
 SHA-256 before upload:
 SHA-256 after download:
 Manifest verification:
-Signature/attestation (nếu có):
+Signature/attestation (if applicable):
 Read privilege result:
 Upload privilege result:
 Delete negative test:
 Group member/source:
-Root cause (nếu có lỗi):
+Root cause (if error):
 Corrective action:
 Reviewer/owner:
 ~~~
 
-### 15.8. Checklist nghiệm thu
+### 15.8. Acceptance Checklist
 
-| Hạng mục | Bằng chứng đạt |
+| Item | Passing Evidence |
 | --- | --- |
-| Đúng format | Raw hosted/proxy/group được xác nhận |
-| Path rõ ràng | Có product/version/platform/filename |
-| Content type được kiểm tra | HEAD/GET headers và file type |
-| Kích thước hợp lý | Content-Length và file local được đối chiếu |
-| Checksum độc lập | SHA-256 trước và sau tải khớp |
-| Sidecar/manifest đúng | Digest được tạo từ artifact thật |
-| Nguồn tin cậy | Pipeline/commit/owner được ghi nhận |
-| Upload đúng endpoint | Publisher dùng hosted |
-| Download đúng endpoint | Consumer dùng group hoặc endpoint đọc đã duyệt |
-| RBAC đúng | Read, upload, delete tách theo nhiệm vụ |
-| Anonymous policy đúng | Thử từ client không credential |
-| Không lộ secret | Log và manifest không chứa token/private key |
-| Retention/backup có owner | Có thời hạn, rollback và restore test |
-| Troubleshooting có bằng chứng | Status, path, log, hash và root cause |
+| Right format | Raw hosted/proxy/group confirmed |
+| Clear path | Has product/version/platform/filename |
+| Content type checked | HEAD/GET headers and file type |
+| Reasonable size | Content-Length compared with local file |
+| Independent checksum | Pre- and post-download SHA-256 match |
+| Valid sidecar/manifest | Digests generated from real artifacts |
+| Trusted source | Pipeline/commit/owner recorded |
+| Right upload endpoint | Publisher uses hosted |
+| Right download endpoint | Consumer uses group or approved read endpoint |
+| Proper RBAC | Read, upload, delete separated by duty |
+| Proper anonymous policy | Tested from credential-free client |
+| No leaked secrets | Logs and manifests contain no tokens/private keys |
+| Owned retention/backup | Has retention period, rollback, and restore test |
+| Evidenced troubleshooting | Status, path, logs, hashes, and root cause |
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Raw repository phù hợp loại artifact nào và khi nào nên dùng format chuyên biệt?
-2. Hosted, proxy và group có vai trò gì trong luồng Raw?
-3. Vì sao group không phải đích upload mặc định?
-4. Content-Type có chứng minh bytes của file là đúng không?
-5. SHA-256 do Nexus ghi nhận khác checksum kỳ vọng từ pipeline ở điểm nào?
-6. Vì sao checksum sidecar không tự xác thực publisher?
-7. Khi nào nên ký release manifest thay vì chỉ lưu SHA-256?
-8. Tại sao publisher không nên có delete privilege mặc định?
-9. Làm thế nào xác định download thành công là từ anonymous access hay credential đã lưu?
-10. Nếu cùng path có trong hosted và proxy với hash khác nhau, cần điều tra gì?
-11. Vì sao HEAD thành công chưa chứng minh GET tải đúng file?
-12. Khi restore Nexus, cần kiểm tra những gì ngoài việc asset xuất hiện trong Browse?
+1. Which artifact types fit a Raw repository, and when should a specialized format be used?
+2. What roles do hosted, proxy, and group play in a Raw flow?
+3. Why is a group not a default upload target?
+4. Does Content-Type prove a file's bytes are correct?
+5. How does a Nexus-recorded SHA-256 differ from a pipeline's expected checksum?
+6. Why does a checksum sidecar not authenticate a publisher by itself?
+7. When should you sign a release manifest instead of storing only SHA-256?
+8. Why should publishers not have delete privileges by default?
+9. How do you determine whether a successful download used anonymous access or cached credentials?
+10. If the same path exists in both hosted and proxy with different hashes, what must be investigated?
+11. Why does a successful HEAD request not prove GET downloads the right file?
+12. When restoring Nexus, what must be checked beyond assets appearing in Browse?
 
-**Tiêu chí hoàn thành:** người học phân biệt được Raw hosted/proxy/group, tổ chức path và content type rõ ràng, tính và đối chiếu SHA-256 độc lập, phân biệt checksum với chữ ký/provenance, cấu hình quyền read/upload/delete tối thiểu, đồng thời chứng minh upload/download qua Nexus bằng HTTP status, metadata, log và hash trong quy trình CI/CD có thể tái lập.
+**Completion Criteria:** learners can distinguish Raw hosted/proxy/group, organize clear paths and content types, compute and compare SHA-256 independently, distinguish checksums from signatures/provenance, configure least-privilege read/upload/delete permissions, and demonstrate uploads/downloads via Nexus with HTTP status, metadata, logs, and hashes in a reproducible CI/CD workflow.

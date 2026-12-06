@@ -1,22 +1,22 @@
-# Ghi dữ liệu bằng `write()` và đối tượng đầu vào trong Spring Vault
+# Writing Data with `write()` and Input Objects in Spring Vault
 
-Trong **Spring Vault**, `VaultTemplate` cho phép ứng dụng Java gửi yêu cầu đến HashiCorp Vault mà không phải tự viết HTTP client. Sau thao tác đọc qua `read()`, kỹ năng quan trọng tiếp theo là **ghi dữ liệu** bằng `write(path, body)`: lựa chọn đúng API path, chuẩn bị đối tượng Java để được chuyển thành JSON và hiểu phản hồi cũng như các trường hợp lỗi.
+In **Spring Vault**, `VaultTemplate` lets a Java application send requests to HashiCorp Vault without writing an HTTP client from scratch. After reading via `read()`, the next essential skill is **writing data** with `write(path, body)`: choosing the right API path, preparing a Java object to be serialized into JSON, and understanding the response as well as error cases.
 
-Bài thuộc chương **VaultTemplate** của module **SPRING_VAULT**. Phạm vi module gồm truy cập Vault bằng Java, xác thực theo workload, policy phân quyền, KV secrets, vòng đời token và lease, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp. Bài này đi sâu vào **`write()` và đối tượng đầu vào**, chủ yếu với KV v1/KV v2; sự khác biệt giữa các secrets engine được nhắc đến khi quyết định cấu trúc request.
+This lesson belongs to the **VaultTemplate** chapter of the **SPRING_VAULT** module. The module scope covers accessing Vault from Java, workload authentication, authorization policies, KV secrets, token and lease lifecycles, Transit encryption, PKI, error handling, monitoring, and integration testing. This lesson dives into **`write()` and input objects**, primarily with KV v1/KV v2; differences across other secrets engines are noted when deciding on request structures.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `VaultTemplate.write(String path, Object body)` gửi yêu cầu đến Vault như thế nào.
-2. Dùng `Map` hoặc đối tượng Java (POJO/record) làm request body; dự đoán đúng JSON được gửi.
-3. Phân biệt đường dẫn API và payload cần dùng để ghi KV v1 so với KV v2.
-4. Áp dụng **check-and-set (CAS)** của KV v2 khi cần ngăn ghi đè ngoài ý muốn.
-5. Cấu hình policy ghi tối thiểu, xử lý lỗi và kiểm thử mà không làm lộ secret.
+1. Explain how `VaultTemplate.write(String path, Object body)` sends a request to Vault.
+2. Use a `Map` or a Java object (POJO/record) as the request body and accurately predict the resulting JSON.
+3. Distinguish the API paths and payloads required to write KV v1 versus KV v2.
+4. Apply KV v2 **check-and-set (CAS)** when you need to prevent unintended overwrites.
+5. Configure minimal write policies, handle errors, and test without exposing secrets.
 
-## 1. `VaultTemplate.write()` làm gì?
+## 1. What Does `VaultTemplate.write()` Do?
 
-Ở mức API, thao tác có dạng:
+At the API level, the operation looks like this:
 
 ```java
 VaultResponse response = vaultTemplate.write(
@@ -24,37 +24,37 @@ VaultResponse response = vaultTemplate.write(
         Map.of("username", "demo_user", "password", "demo-only"));
 ```
 
-- `path` là **đường dẫn API tương đối** sau `/v1/`. Không truyền URL máy chủ hay `/v1/` vào đầu path.
-- `body` là đối tượng Java được bộ chuyển đổi HTTP của Spring Vault chuyển thành nội dung yêu cầu, thường là **JSON**.
-- Với đường dẫn KV phù hợp, Vault thực hiện thao tác tạo/cập nhật secret nếu identity có quyền.
-- `write()` trả về `VaultResponse` khi endpoint có phản hồi phù hợp; **có endpoint ghi thành công mà không trả nội dung**. Vì vậy không dùng điều kiện `response != null` làm tiêu chí thành công chung.
-- Khi Vault hoặc tầng HTTP từ chối yêu cầu, thao tác có thể ném exception; cần phân biệt lỗi dữ liệu, quyền và hạ tầng.
+- `path` is the **relative API path** after `/v1/`. Do not pass the server URL or `/v1/` at the start of the path.
+- `body` is a Java object converted by Spring Vault's HTTP converter into the request content, usually **JSON**.
+- For an appropriate KV path, Vault creates or updates the secret if the identity has permission.
+- `write()` returns a `VaultResponse` when the endpoint returns a response payload; **some endpoints succeed on write without returning any content**. Therefore, do not use `response != null` as a universal success criterion.
+- When Vault or the HTTP layer rejects the request, the operation may throw an exception; you need to distinguish data errors, permission errors, and infrastructure errors.
 
-Đối với các endpoint được bàn trong bài, yêu cầu HTTP tương đương là `POST /v1/{path}` với JSON body. Đây là thao tác gọi một API endpoint; `write()` **không có nghĩa** mọi endpoint đều lưu một cặp key/value. Ví dụ, đối với Transit engine, cùng cơ chế `write()` có thể gửi dữ liệu tới endpoint mã hóa và nhận lại ciphertext, chứ không tạo một KV secret.
+For the endpoints discussed in this lesson, the equivalent HTTP request is `POST /v1/{path}` with a JSON body. This is an operation that invokes an API endpoint; `write()` **does not mean** every endpoint stores a key/value pair. For example, with the Transit engine, the same `write()` mechanism can send data to an encryption endpoint and receive ciphertext back rather than creating a KV secret.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
+    participant App as Java Application
     participant VT as VaultTemplate
     participant Vault as HashiCorp Vault
     participant KV as KV secrets engine
     App->>VT: write(path, Java object)
-    VT->>VT: Chuyển object thành JSON
-    VT->>Vault: POST /v1/{path} + xác thực
-    Vault->>Vault: Kiểm tra policy + body
-    Vault->>KV: Tạo hoặc cập nhật secret
-    KV-->>Vault: Kết quả / metadata (tùy API)
-    Vault-->>VT: HTTP 2xx hoặc lỗi
-    VT-->>App: VaultResponse / null hoặc exception
+    VT->>VT: Serialize object to JSON
+    VT->>Vault: POST /v1/{path} + auth
+    Vault->>Vault: Check policy + body
+    Vault->>KV: Create or update secret
+    KV-->>Vault: Result / metadata (API-dependent)
+    Vault-->>VT: HTTP 2xx or error
+    VT-->>App: VaultResponse / null or exception
 ```
 
-Ví dụ mặc định giả sử `VaultTemplate` đã được cấu hình endpoint HTTPS, chứng chỉ TLS và danh tính workload thích hợp (như Kubernetes Auth hoặc AppRole). **Không nhúng Vault token, thông tin đăng nhập thật hoặc endpoint quản trị nhạy cảm vào source code.**
+The default examples assume `VaultTemplate` is already configured with an HTTPS endpoint, TLS certificates, and an appropriate workload identity (such as Kubernetes Auth or AppRole). **Never embed Vault tokens, real credentials, or sensitive administrative endpoints in source code.**
 
-## 2. Đối tượng đầu vào được biểu diễn thành JSON
+## 2. How Input Objects Are Represented as JSON
 
-Đối số `Object body` có thể là một `Map` hoặc object với các thuộc tính được bộ chuyển đổi JSON hỗ trợ. Hình dạng JSON là **contract của endpoint Vault**, nên cần kiểm tra nó trước khi chọn kiểu Java.
+The `Object body` argument can be a `Map` or an object with properties supported by the JSON converter. The JSON shape is the **Vault endpoint's contract**, so verify it before choosing a Java type.
 
-### Cách 1: dùng `Map`
+### Approach 1: Using a `Map`
 
 ```java
 Map<String, Object> credentials = Map.of(
@@ -65,7 +65,7 @@ Map<String, Object> credentials = Map.of(
 vaultTemplate.write("legacy/app/db", credentials);
 ```
 
-Khi được chuyển thành JSON, body tương ứng:
+When converted to JSON, the body corresponds to:
 
 ```json
 {
@@ -74,18 +74,18 @@ Khi được chuyển thành JSON, body tương ứng:
 }
 ```
 
-Ưu điểm của `Map` là nhanh, linh hoạt và dễ biểu diễn body lồng nhau. Đổi lại, các tên key ở dạng chuỗi nên dễ gõ sai; người viết code phải tự đảm bảo đúng schema. Lưu ý `Map.of(...)` **không chấp nhận key/value `null`**; xác thực đầu vào trước khi tạo map.
+The advantage of `Map` is that it is fast, flexible, and easy to represent nested bodies. On the other hand, key names are strings and prone to typos; the code author must manually ensure the schema is correct. Note that `Map.of(...)` **does not accept `null` keys or values**; validate inputs before constructing the map.
 
-### Cách 2: dùng POJO hoặc Java record
+### Approach 2: Using a POJO or Java Record
 
-Với Java 17+ và một bộ chuyển đổi JSON hỗ trợ record (chẳng hạn Jackson được cấu hình trong HTTP client), có thể dùng kiểu dữ liệu có tên trường rõ ràng:
+With Java 17+ and a JSON converter that supports records (such as Jackson configured in the HTTP client), you can use a type with explicit field names:
 
 ```java
 public record DbCredentials(String username, String password) {
     public DbCredentials {
         if (username == null || username.isBlank()
                 || password == null || password.isBlank()) {
-            throw new IllegalArgumentException("Thiếu trường secret bắt buộc");
+            throw new IllegalArgumentException("Missing required secret field");
         }
     }
 
@@ -99,24 +99,24 @@ DbCredentials credentials = new DbCredentials("demo_user", "demo-only");
 vaultTemplate.write("legacy/app/db", credentials);
 ```
 
-Nếu serializer hoạt động như mong đợi, object `DbCredentials` tạo ra JSON với hai trường `username` và `password`, giống `Map` ở ví dụ trên. Cần kiểm tra tên field thực tế nếu dùng annotations đổi tên thuộc tính, cấu hình Jackson riêng, kiểu ngày/giờ hoặc object phức tạp.
+If the serializer behaves as expected, the `DbCredentials` object produces JSON with the two fields `username` and `password`, identical to the `Map` example above. Check the actual field names if you use annotations that rename properties, custom Jackson configurations, date/time types, or complex objects.
 
-**Bảo vệ dữ liệu đầu vào:** `record` mặc định sinh `toString()` chứa tất cả field; override ở ví dụ nhằm giảm nguy cơ ghi mật khẩu vào log. Tuy nhiên `toString()` an toàn không ngăn mọi cách rò rỉ: không in toàn bộ body, exception, HTTP trace hoặc log debug có chứa request.
+**Protecting input data:** a `record` generates a default `toString()` containing all fields; overriding it in the example reduces the risk of printing passwords into logs. However, a safe `toString()` does not prevent all leaks: never print the full body, raw exceptions, HTTP traces, or debug logs containing the request.
 
-## 3. KV v1 và KV v2: cùng ý định ghi, khác API path và body
+## 3. KV v1 vs. KV v2: Same Write Intent, Different API Path and Body
 
-Giả sử ta dùng **hai mount riêng** để minh họa: `legacy` là KV v1 và `secret` là KV v2. Với key logic `app/db`:
+Suppose we use **two separate mounts** to illustrate: `legacy` is KV v1 and `secret` is KV v2. For the logical key `app/db`:
 
-| Thuộc tính | KV v1 (`legacy`) | KV v2 (`secret`) |
+| Property | KV v1 (`legacy`) | KV v2 (`secret`) |
 |---|---|---|
-| Đường dẫn `write(...)` | `legacy/app/db` | `secret/data/app/db` |
-| JSON body | Các key/value của secret ở cấp ngoài | Phải bọc secret trong trường `data` |
-| Metadata phiên bản | Không có versioning | Có phiên bản và metadata sau khi ghi |
-| Tùy chọn CAS | Không hỗ trợ CAS của KV v2 | Hỗ trợ `options.cas` |
-| Ghi lại key đã tồn tại | Thay thế nội dung hiện tại | Tạo phiên bản mới với nội dung được gửi |
-| Path policy để ghi | `legacy/app/db` | `secret/data/app/db` |
+| `write(...)` path | `legacy/app/db` | `secret/data/app/db` |
+| JSON body | Secret key/value pairs at the outer level | Secret must be wrapped inside the `data` field |
+| Version metadata | No versioning | Produces version and metadata after writing |
+| CAS option | Does not support KV v2 CAS | Supports `options.cas` |
+| Rewriting an existing key | Replaces current contents | Creates a new version with the submitted contents |
+| Policy path for writing | `legacy/app/db` | `secret/data/app/db` |
 
-### Ghi KV v1
+### Writing KV v1
 
 ```java
 vaultTemplate.write(
@@ -124,7 +124,7 @@ vaultTemplate.write(
         Map.of("username", "demo_user", "password", "demo-only"));
 ```
 
-Yêu cầu gửi tới `POST /v1/legacy/app/db` có body:
+The request sent to `POST /v1/legacy/app/db` has the body:
 
 ```json
 {
@@ -133,11 +133,11 @@ Yêu cầu gửi tới `POST /v1/legacy/app/db` có body:
 }
 ```
 
-Với KV v1, dữ liệu gửi lên là nội dung của secret. Một lần ghi mới thay thế dữ liệu đang lưu tại key đó; **đừng giả định các field không có trong body cũ sẽ tự được giữ nguyên**. Để bổ sung một field trong khi vẫn giữ các field khác, ứng dụng phải thiết kế thao tác đọc–gộp–ghi và chấp nhận rủi ro tranh chấp khi không có CAS.
+With KV v1, the data sent is the content of the secret. A new write replaces the data currently stored at that key; **do not assume fields omitted from the new body are automatically preserved**. To add one field while keeping others, the application must implement a read-merge-write flow and accept contention risks without CAS.
 
-### Ghi KV v2
+### Writing KV v2
 
-KV v2 yêu cầu phần dữ liệu được đặt **bên trong `data`**:
+KV v2 requires the data portion to be placed **inside `data`**:
 
 ```java
 vaultTemplate.write(
@@ -148,7 +148,7 @@ vaultTemplate.write(
         )));
 ```
 
-Yêu cầu gửi tới `POST /v1/secret/data/app/db` có body:
+The request sent to `POST /v1/secret/data/app/db` has the body:
 
 ```json
 {
@@ -159,9 +159,9 @@ Yêu cầu gửi tới `POST /v1/secret/data/app/db` có body:
 }
 ```
 
-Phần `/data/` trong URL là thành phần **API path** của KV v2; `data` trong JSON là thành phần **request body**. Hai vị trí này có ý nghĩa khác nhau và **đều cần đúng** khi gọi `write()` trực tiếp. Nếu chỉ truyền `Map.of("username", ...)` cho API KV v2, Vault không nhận được cấu trúc `data` yêu cầu.
+The `/data/` segment in the URL is part of the KV v2 **API path**; `data` in the JSON is part of the **request body**. These two places have distinct meanings and **both must be right** when calling `write()` directly. If you only pass `Map.of("username", ...)` to the KV v2 API, Vault will not receive the required `data` structure.
 
-Phản hồi ghi KV v2 thành công thường có metadata về version mới, ví dụ rút gọn:
+A successful KV v2 write response usually includes metadata about the new version, as in this abbreviated example:
 
 ```json
 {
@@ -172,13 +172,13 @@ Phản hồi ghi KV v2 thành công thường có metadata về version mới, v
 }
 ```
 
-Đây là **metadata về lần ghi**, không phải nội dung secret. Với `VaultResponse`, metadata kiểu này được đọc qua `response.getData()` khi endpoint trả payload. KV v1 có thể trả phản hồi HTTP thành công nhưng không có body, khiến kết quả `write()` là `null`.
+This is **metadata about the write**, not the secret content. With `VaultResponse`, metadata like this is read via `response.getData()` when the endpoint returns a payload. KV v1 may return a successful HTTP response with no body, causing `write()` to return `null`.
 
-> **Lưu ý về cập nhật:** Với KV v2, ghi một object `data` mới tạo **một phiên bản chứa toàn bộ object vừa gửi**; thao tác này không tự hợp nhất từng field với phiên bản trước. Nếu cần patch riêng một phần dữ liệu, hãy cân nhắc API KV v2 PATCH và các điều kiện về version/policy của endpoint, thay vì cho rằng `write()` tự thực hiện merge.
+> **Note on updates:** With KV v2, writing a new `data` object creates **a version containing the entire submitted object**; this operation does not automatically merge individual fields with the previous version. If you need to patch only part of the data, consider the KV v2 PATCH API and the endpoint's version/policy requirements instead of assuming `write()` performs a merge.
 
-## 4. Ví dụ Spring Java: viết `Map`, record và bảo vệ bằng CAS
+## 4. Spring Java Example: Writing `Map`, Records, and Guarding with CAS
 
-Dịch vụ dưới đây cho thấy cách sử dụng object có kiểu ở KV v1 và cách bọc object tương tự thành request KV v2. Ví dụ dùng Java 17+, `VaultTemplate` đã được cấu hình và hai mount như mục trước.
+The service below demonstrates how to use a typed object with KV v1 and how to wrap the same object into a KV v2 request. The example uses Java 17+, a configured `VaultTemplate`, and the two mounts from the previous section.
 
 ```java
 import java.util.Map;
@@ -197,20 +197,20 @@ public class DatabaseSecretWriter {
         this.vaultTemplate = vaultTemplate;
     }
 
-    // KV v1: Object được serialize trực tiếp thành JSON secret.
+    // KV v1: Object is serialized directly into the secret JSON.
     public void replaceKv1(DbCredentials secret) {
         vaultTemplate.write("legacy/app/db", secret);
     }
 
-    // KV v2: cas=0 chỉ cho tạo key khi key chưa tồn tại.
+    // KV v2: cas=0 only allows creating the key if it does not already exist.
     public OptionalInt createKv2(DbCredentials secret) {
         return writeKv2(secret, 0);
     }
 
-    // KV v2: chỉ cập nhật khi version hiện tại khớp expectedVersion.
+    // KV v2: updates only when the current version matches expectedVersion.
     public OptionalInt replaceKv2(DbCredentials secret, int expectedVersion) {
         if (expectedVersion <= 0) {
-            throw new IllegalArgumentException("expectedVersion phải lớn hơn 0");
+            throw new IllegalArgumentException("expectedVersion must be greater than 0");
         }
         return writeKv2(secret, expectedVersion);
     }
@@ -223,12 +223,12 @@ public class DatabaseSecretWriter {
         VaultResponse response = vaultTemplate.write(
                 "secret/data/app/db", payload);
 
-        // Không có response body không tự động đồng nghĩa với thất bại.
+        // An empty response body does not automatically mean failure.
         if (response == null || response.getData() == null) {
             return OptionalInt.empty();
         }
 
-        // KV v2 thường trả version ở response.data.version.
+        // KV v2 typically returns the version at response.data.version.
         Object version = response.getData().get("version");
         if (version instanceof Number number) {
             return OptionalInt.of(number.intValue());
@@ -241,7 +241,7 @@ public class DatabaseSecretWriter {
             if (username == null || username.isBlank()
                     || password == null || password.isBlank()) {
                 throw new IllegalArgumentException(
-                        "Secret thiếu username hoặc password hợp lệ");
+                        "Secret is missing a valid username or password");
             }
         }
 
@@ -253,42 +253,42 @@ public class DatabaseSecretWriter {
 }
 ```
 
-Ở đây `OptionalInt` chỉ cho biết **có đọc được số version từ response hay không**. Một response không có metadata không đủ để kết luận thao tác thất bại; thông tin lỗi phải được xử lý từ exception/trạng thái HTTP của lời gọi. Không ghi `secret`, `payload` hoặc `response` ra log.
+Here `OptionalInt` only indicates **whether a version number could be read from the response**. A response without metadata is not enough to conclude the operation failed; error information must be handled via exceptions/HTTP status of the call. Never log `secret`, `payload`, or `response`.
 
-Ví dụ dùng record để giữ schema ổn định; `Map.of("data", secret, ...)` cho phép serializer chuyển record nằm bên trong `data` thành JSON. Nếu HTTP message converter trong dự án không hỗ trợ kiểu object này, có thể truyền `Map<String, Object>` chứa giá trị đơn giản thay thế và kiểm tra JSON thực tế bằng kiểm thử tích hợp.
+The example uses a record to keep the schema stable; `Map.of("data", secret, ...)` lets the serializer convert the nested record inside `data` into JSON. If your project's HTTP message converter does not support this object type, pass a `Map<String, Object>` containing simple values instead and verify the actual JSON via integration tests.
 
-### Vì sao cần `cas`?
+### Why Is `cas` Needed?
 
-KV v2 hỗ trợ **Check-And-Set** (kiểm tra phiên bản trước khi ghi). `options.cas` giúp tránh tình huống hai phiên bản ghi đè không có kiểm soát:
+KV v2 supports **Check-And-Set** (checking the version before writing). `options.cas` prevents two concurrent writers from overwriting each other unchecked:
 
-| Giá trị `cas` | Ý nghĩa trong KV v2 |
+| `cas` Value | Meaning in KV v2 |
 |---|---|
-| Không truyền | Ghi theo cấu hình mount; nếu `cas_required=true`, Vault từ chối yêu cầu thiếu CAS |
-| `0` | Chỉ ghi khi key chưa có dữ liệu hiện hành; thường dùng cho thao tác tạo mới |
-| Số nguyên dương `N` | Chỉ ghi khi version hiện tại của key bằng `N` |
+| Omitted | Writes according to mount configuration; if `cas_required=true`, Vault rejects requests missing CAS |
+| `0` | Writes only if the key has no current data; typically used for creation |
+| Positive integer `N` | Writes only if the key's current version equals `N` |
 
-Ví dụ hai workload đều đọc version 4. Workload A ghi với `cas=4` và tạo version 5. Workload B vẫn gửi `cas=4`: Vault từ chối, giúp B phát hiện rằng dữ liệu đã thay đổi, thay vì âm thầm tạo phiên bản mới đè lên kết quả của A.
+For example, two workloads both read version 4. Workload A writes with `cas=4` and creates version 5. Workload B still sends `cas=4`: Vault rejects it, helping B detect that the data changed instead of silently creating a new version that overwrites A's result.
 
 ```mermaid
 sequenceDiagram
     participant A as Workload A
     participant B as Workload B
     participant V as Vault KV v2
-    A->>V: Đọc version = 4
-    B->>V: Đọc version = 4
+    A->>V: Read version = 4
+    B->>V: Read version = 4
     A->>V: write(data, cas=4)
-    V-->>A: Thành công, version = 5
+    V-->>A: Success, version = 5
     B->>V: write(data, cas=4)
-    V-->>B: Lỗi CAS mismatch
+    V-->>B: CAS mismatch error
 ```
 
-Trước khi gọi `replaceKv2(..., expectedVersion)`, ứng dụng cần biết version kỳ vọng từ **một lần đọc/metadata đáng tin cậy**. Nếu gặp CAS mismatch, hãy đọc lại phiên bản mới nhất và giải quyết xung đột theo nghiệp vụ. Không tự động bỏ CAS hoặc retry cùng version mãi mãi.
+Before calling `replaceKv2(..., expectedVersion)`, the application must obtain the expected version from **a reliable read/metadata check**. If a CAS mismatch occurs, re-read the latest version and resolve the conflict according to business rules. Do not automatically drop CAS or retry the same version forever.
 
-Nếu thiết kế cần đảm bảo mọi writer dùng CAS, Vault KV v2 có tùy chọn cấu hình `cas_required` ở cấp mount hoặc key; ví dụ Java vẫn gửi CAS tường minh để tránh phụ thuộc vào mặc định. Tùy phiên bản và trạng thái key, việc xóa/destroy phiên bản ảnh hưởng tới khả năng tạo lại; kiểm thử các trường hợp này trên Vault dùng thực tế.
+If the design must ensure every writer uses CAS, Vault KV v2 has a `cas_required` configuration option at the mount or key level; the Java example still sends CAS explicitly to avoid relying on defaults. Depending on the version and key state, deleting/destroying versions affects recreation ability; test these cases against the actual Vault setup.
 
-## 5. Quyền ghi được áp dụng trên API path, không phải key logic
+## 5. Write Permissions Apply to the API Path, Not the Logical Key
 
-Một token hợp lệ chỉ xác định danh tính của workload; **policy** mới cho phép hay từ chối thao tác. Ví dụ policy HCL cho workload có quyền tạo và cập nhật đúng một key KV v2:
+A valid token only establishes the workload's identity; the **policy** is what allows or denies an operation. Example HCL policy granting a workload permission to create and update exactly one KV v2 key:
 
 ```hcl
 path "secret/data/app/db" {
@@ -296,7 +296,7 @@ path "secret/data/app/db" {
 }
 ```
 
-Đối với KV v1 tại mount `legacy`, quy tắc path tương ứng là:
+For KV v1 on mount `legacy`, the corresponding path rule is:
 
 ```hcl
 path "legacy/app/db" {
@@ -304,39 +304,39 @@ path "legacy/app/db" {
 }
 ```
 
-Hai quyền này phục vụ các tình huống khác nhau: `create` cho việc tạo key mới; `update` cho cập nhật key đã tồn tại. Chỉ cấp quyền thực sự cần thiết. Nếu writer cần **đọc phiên bản hiện hành** trước khi thực hiện CAS, có thể cần cấp thêm `read` cho path đọc KV v2 `secret/data/app/db`; nếu quy trình tách reader/writer, hãy phân quyền cho từng identity theo nhiệm vụ.
+These two capabilities serve different cases: `create` is for creating a new key; `update` is for updating an existing key. Grant only the capabilities truly required. If a writer needs to **read the current version** before performing CAS, you may also need to grant `read` on the KV v2 read path `secret/data/app/db`; if the workflow separates readers and writers, assign permissions to each identity by role.
 
-Không cần cấp `list` chỉ để ghi một key cụ thể. Không dùng policy rộng `path "secret/*" { capabilities = ["sudo", ...] }` cho trường hợp này. Tùy hạ tầng, gắn policy với identity từ Kubernetes Auth/AppRole, để quản lý việc cấp, thu hồi và xoay vòng token. KV secret đã ghi không mặc nhiên hết hạn theo lease của token ghi; vòng đời token/lease và dữ liệu KV là hai khái niệm khác nhau.
+Do not grant `list` just to write a specific key. Do not use a broad policy like `path "secret/*" { capabilities = ["sudo", ...] }` for this case. Depending on your infrastructure, bind policies to identities from Kubernetes Auth/AppRole to manage token issuance, revocation, and rotation. A written KV secret does not automatically expire with the writer token's lease; token/lease lifecycles and KV data are two separate concepts.
 
-## 6. Xử lý phản hồi và lỗi ghi dữ liệu
+## 6. Handling Write Responses and Errors
 
-Thao tác ghi có thể thất bại trước khi Vault chấp nhận JSON, tại bước kiểm tra policy hoặc khi xác minh CAS/schema. Không nên bắt mọi exception rồi báo "ghi thành công" hoặc chỉ trả về `false`, vì như vậy sẽ che khuất nguyên nhân cần sửa.
+A write operation can fail before Vault accepts the JSON, during policy evaluation, or during CAS/schema validation. Never catch all exceptions and report "write succeeded" or simply return `false`, as doing so hides the root cause that needs fixing.
 
-| Tình huống | Dấu hiệu thường gặp | Phản ứng phù hợp |
+| Situation | Common Sign | Appropriate Reaction |
 |---|---|---|
-| Ghi KV v1 thành công, endpoint không có body | HTTP thành công, `VaultResponse` có thể là `null` | Chấp nhận kết quả thành công; đừng ép `response != null` |
-| Ghi KV v2 thành công | Có metadata về version mới (nếu endpoint trả) | Chỉ trích xuất metadata cần dùng; không log toàn bộ response |
-| Sai đường dẫn KV v2 hoặc thiếu `data` | HTTP 400/404 hoặc lỗi endpoint/schema | Kiểm tra API path `secret/data/... ` và lớp JSON `data` |
-| CAS không khớp hoặc thiếu CAS bắt buộc | Lỗi yêu cầu (thường HTTP 400) | Đọc lại version, xử lý tranh chấp, không bỏ CAS để lách lỗi |
-| Thiếu quyền ghi | Vault từ chối (thường HTTP 403) | Kiểm tra policy `create`/`update` trên đúng API path |
-| Danh tính/token không hợp lệ | Lỗi authentication/permission | Kiểm tra cấu hình workload authentication và vòng đời token |
-| Timeout, TLS lỗi, Vault 5xx | Exception kết nối hoặc lỗi dịch vụ | Đặt timeout; giám sát độ trễ; thận trọng retry vì chưa chắc server chưa nhận lần ghi trước |
+| KV v1 write succeeds, endpoint returns no body | HTTP success, `VaultResponse` may be `null` | Accept the success result; do not enforce `response != null` |
+| KV v2 write succeeds | Contains metadata for the new version (if returned by the endpoint) | Extract only needed metadata; do not log the full response |
+| Wrong KV v2 path or missing `data` | HTTP 400/404 or endpoint/schema error | Check `secret/data/...` API path and JSON `data` layer |
+| CAS mismatch or missing required CAS | Request error (typically HTTP 400) | Re-read version, handle conflict, do not drop CAS to bypass the error |
+| Missing write permission | Vault denies request (typically HTTP 403) | Check `create`/`update` policy on the exact API path |
+| Invalid identity/token | Authentication/permission error | Check workload authentication config and token lifecycle |
+| Timeout, TLS error, Vault 5xx | Connection exception or service error | Set timeouts; monitor latency; retry cautiously because the server may have received the previous write |
 
-Một timeout sau khi gửi POST **không chứng minh rằng Vault chưa ghi**. Nếu retry mù với KV v2, bạn có thể tạo thêm version; với CAS, lời gọi lặp thường sẽ phát hiện version đã thay đổi nhưng vẫn cần cơ chế xác minh kết quả theo nghiệp vụ. Khi thiết kế luồng cập nhật quan trọng, kết hợp CAS với đọc lại metadata để xác định tình trạng trước khi quyết định thử lại.
+A timeout after sending a POST **does not prove Vault did not write**. Blindly retrying with KV v2 can create duplicate versions; with CAS, a repeated call will usually detect that the version changed, but you still need business-level verification. When designing critical update flows, combine CAS with re-reading metadata to determine state before deciding to retry.
 
-Hướng xử lý lỗi ở tầng service:
+Service-layer error-handling guidelines:
 
-1. Phân loại lỗi xác thực/phân quyền, sai schema, CAS conflict, key/mount không đúng và lỗi hạ tầng. Mã lỗi nghiệp vụ cần ổn định, tránh phụ thuộc tuyệt đối vào thông điệp HTTP.
-2. Giới hạn retry, backoff và timeout cho lỗi có thể phục hồi; không retry vô hạn với 400/403.
-3. Ghi metric như số lần ghi thành công/thất bại, latency, loại lỗi và phiên bản thư viện nếu hữu ích. Hạn chế log path nếu tên key là thông tin nhạy cảm.
-4. Không log raw HTTP request body, credentials, token, `Map` chứa secret hoặc exception được định dạng kèm dữ liệu nhạy cảm.
-5. Sử dụng HTTPS/TLS được xác minh và quản lý chứng chỉ, identity, policy bằng cơ chế phù hợp với môi trường triển khai.
+1. Categorize authentication/authorization errors, invalid schemas, CAS conflicts, invalid keys/mounts, and infrastructure errors. Keep business error codes stable and avoid hard dependency on exact HTTP message strings.
+2. Bound retries, backoff, and timeouts for recoverable errors; never retry 400/403 indefinitely.
+3. Record metrics such as write success/failure counts, latency, error categories, and library version if useful. Restrict logging paths if key names are sensitive.
+4. Never log raw HTTP request bodies, credentials, tokens, `Map` objects containing secrets, or formatted exceptions carrying sensitive data.
+5. Use verified HTTPS/TLS and manage certificates, identities, and policies with mechanisms suited to your deployment environment.
 
-## 7. Khi nào nên dùng `VaultKeyValueOperations`?
+## 7. When Should You Use `VaultKeyValueOperations`?
 
-`VaultTemplate.write()` là API mức thấp, phù hợp khi cần kiểm soát chính xác **đường dẫn** và **request body** của endpoint. Nó hữu ích cả khi làm việc với các engine khác KV nhưng đòi hỏi người phát triển hiểu contract riêng của từng endpoint.
+`VaultTemplate.write()` is a low-level API suitable when you need precise control over the endpoint **path** and **request body**. It is also useful when working with engines other than KV, though it requires the developer to understand each endpoint's contract.
 
-Nếu ứng dụng chủ yếu thao tác KV secrets, Spring Vault có API chuyên biệt:
+If your application mainly works with KV secrets, Spring Vault offers a dedicated API:
 
 ```java
 import org.springframework.vault.core.VaultKeyValueOperations;
@@ -351,63 +351,63 @@ kv2.put("app/db", Map.of(
         "password", "demo-only"));
 ```
 
-Ở API này, `"secret"` là mount còn `"app/db"` là **key logic**; thư viện tự xử lý sự khác nhau về API path/body của KV v2 cho thao tác cơ bản. Đừng chuyển nguyên chuỗi `secret/data/app/db` vào `put()` khi nó mong đợi key logic. Với yêu cầu CAS hoặc tùy chọn endpoint chuyên biệt, xem contract API/version Spring Vault đang dùng và lựa chọn cách gọi hỗ trợ điều kiện ghi cần thiết.
+In this API, `"secret"` is the mount and `"app/db"` is the **logical key**; the library handles the KV v2 API path/body differences for basic operations. Do not pass the raw string `secret/data/app/db` into `put()` when it expects a logical key. For CAS requirements or specialized endpoint options, check the API contract/version of Spring Vault you are using and choose a call style that supports the needed write conditions.
 
-## 8. Thực hành và kiểm thử tích hợp
+## 8. Hands-On Practice and Integration Testing
 
-Trong môi trường Vault **thử nghiệm**, tạo mount v1/v2 trên hai đường dẫn riêng nếu các mount đó chưa tồn tại:
+In a **test** Vault environment, create v1/v2 mounts on two separate paths if those mounts do not already exist:
 
 ```bash
-# Chạy trong Vault test, khi mount legacy/secret chưa tồn tại.
+# Run in test Vault when legacy/secret mounts do not yet exist.
 vault secrets enable -path=legacy -version=1 kv
 vault secrets enable -path=secret -version=2 kv
 
-# Xác minh nội dung sau khi Java service gọi write().
+# Verify contents after the Java service calls write().
 vault kv get -mount=legacy app/db
 vault kv get -mount=secret app/db
 
-# Xem version KV v2 khi cần kiểm tra CAS.
+# View KV v2 versions when verifying CAS.
 vault kv metadata get -mount=secret app/db
 ```
 
-Các lệnh CLI chỉ minh họa môi trường test; Vault dev server có thể đã có mount `secret` mặc định. Ví dụ `demo-only` trong tài liệu là secret giả; không nhập mật khẩu thực vào lệnh shell vì nó có thể lưu trong history hoặc log.
+These CLI commands only illustrate a test environment; a Vault dev server may already have a default `secret` mount. Values like `demo-only` in this guide are dummy secrets; never enter real passwords into shell commands as they may be saved in shell history or logs.
 
-Đề xuất thực hiện lần lượt:
+Suggested tests to run sequentially:
 
-| Bài thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| `replaceKv1()` với record hợp lệ | KV v1 lưu được `username` và `password` như JSON ở cấp ngoài |
-| `createKv2()` với key chưa tồn tại | Tạo version đầu tiên; JSON có lớp `data` đúng |
-| Gọi `createKv2()` lần nữa với cùng key | Bị từ chối do `cas=0`, tránh ghi đè |
-| `replaceKv2()` với version chính xác | Tạo version mới và trả metadata (nếu endpoint hỗ trợ) |
-| `replaceKv2()` với version cũ | Bị từ chối do CAS mismatch; không thay thế secret hiện tại |
-| Thiếu quyền `create` hoặc `update` | Vault từ chối; ứng dụng phân loại đúng lỗi policy |
-| Thiếu `data` trong payload KV v2 | Bị từ chối như request không hợp lệ |
-| Đầu vào có `username`/`password` trống | Validation từ chối trước khi gửi secret |
-| Mô phỏng timeout hoặc Vault không sẵn sàng | Nhận lỗi hạ tầng và xử lý retry có giới hạn; không log nội dung bí mật |
+| `replaceKv1()` with valid record | KV v1 stores `username` and `password` as outer-level JSON |
+| `createKv2()` with non-existent key | Creates version 1; JSON has the proper `data` layer |
+| Call `createKv2()` again with the same key | Rejected due to `cas=0`, preventing overwrite |
+| `replaceKv2()` with exact version | Creates a new version and returns metadata (if supported by endpoint) |
+| `replaceKv2()` with stale version | Rejected due to CAS mismatch; current secret is not replaced |
+| Missing `create` or `update` capability | Vault rejects request; application properly classifies policy error |
+| Missing `data` in KV v2 payload | Rejected as an invalid request |
+| Input with blank `username`/`password` | Validation rejects before sending secret |
+| Simulate timeout or unavailable Vault | Receives infrastructure error and applies bounded retries; logs no secret contents |
 
-Trong unit test, có thể mock `VaultTemplate` để kiểm tra path, wrapper `data`/`options.cas`, validation và việc xử lý response `null`. Với integration test, dùng Vault server/container cô lập và identity có policy thật để xác minh serializer, HTTP, KV v2 versioning và ACL; mock không thể khẳng định policy/endpoint tương tác đúng.
+In unit tests, you can mock `VaultTemplate` to verify paths, the `data`/`options.cas` wrapper, validation, and handling of `null` responses. For integration tests, use an isolated Vault server/container and an identity with real policies to verify the serializer, HTTP, KV v2 versioning, and ACLs; mocks cannot confirm that policies and endpoints interact properly.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-**Gửi JSON của KV v1 tới KV v2.** Đường dẫn `secret/data/app/db` vẫn cần body có `data`. Tên JSON field `data` không tự xuất hiện khi truyền `DbCredentials` trực tiếp cho `write()`.
+**Sending KV v1 JSON to KV v2.** The path `secret/data/app/db` still requires a body containing `data`. The JSON field name `data` does not appear automatically when passing `DbCredentials` directly to `write()`.
 
-**Trộn lẫn API path và key logic.** `write("secret/data/app/db", ...)` dùng đường dẫn HTTP của KV v2; `opsForKeyValue("secret", KV_2).put("app/db", ...)` dùng key logic.
+**Mixing up API paths and logical keys.** `write("secret/data/app/db", ...)` uses the KV v2 HTTP path; `opsForKeyValue("secret", KV_2).put("app/db", ...)` uses the logical key.
 
-**Coi `null` response là ghi thất bại.** Nhiều endpoint ghi không có response body. Cần phân biệt HTTP thành công, response có metadata và exception.
+**Treating a `null` response as a failed write.** Many write endpoints have no response body. Distinguish between HTTP success, responses with metadata, and exceptions.
 
-**Giả định ghi sẽ tự merge các field cũ.** KV v1 và thao tác ghi phiên bản KV v2 thường thay thế nội dung secret. Đọc–gộp–ghi không có CAS còn có nguy cơ lost update.
+**Assuming writes automatically merge old fields.** KV v1 and KV v2 version writes typically replace the secret contents. Read-merge-write without CAS also carries the risk of lost updates.
 
-**Thử lại mọi lỗi giống nhau.** CAS mismatch, thiếu quyền và JSON sai cần sửa logic/policy, trong khi timeout có thể đòi hỏi kiểm tra hậu trạng thái trước khi thử lại.
+**Retrying all errors identically.** CAS mismatches, missing permissions, and malformed JSON require fixing logic/policies, whereas timeouts may require checking post-write state before retrying.
 
-**Đặt secret vào log hoặc source code.** Mọi object đầu vào có thể chứa dữ liệu nhạy cảm; quản lý vòng đời dữ liệu trong bộ nhớ, log và monitoring tương xứng với mức độ bí mật.
+**Putting secrets into logs or source code.** Any input object may contain sensitive data; manage data lifecycles in memory, logs, and monitoring appropriately for the sensitivity level.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Trong `vaultTemplate.write("secret/data/app/db", body)`, path và body đóng vai trò gì? Body tối thiểu của KV v2 phải có trường nào?
-2. Vì sao có thể dùng `Map` hoặc Java record làm đầu vào, và cần kiểm tra điều gì liên quan đến serializer?
-3. `cas=0` khác `cas=5` như thế nào? CAS giúp xử lý tình huống hai workload cập nhật cùng key ra sao?
-4. Nếu `VaultTemplate.write()` trả `null` nhưng không có exception, bạn có thể kết luận thao tác thất bại không?
-5. Vì sao quyền `create`/`update` cần khai báo trên `secret/data/app/db` thay vì `secret/app/db` đối với KV v2?
+1. In `vaultTemplate.write("secret/data/app/db", body)`, what roles do `path` and `body` play? What field must the minimal KV v2 body contain?
+2. Why can you use either a `Map` or a Java record as input, and what should you verify regarding the serializer?
+3. How does `cas=0` differ from `cas=5`? How does CAS help handle two workloads updating the same key?
+4. If `VaultTemplate.write()` returns `null` without an exception, can you conclude the operation failed?
+5. Why must `create`/`update` permissions be declared on `secret/data/app/db` instead of `secret/app/db` for KV v2?
 
-**Gợi ý đối chiếu:** `write()` gửi object đã serialize tới API path; KV v2 cần lớp `data`; CAS 0 dùng khi tạo, CAS dương phải khớp version; `null` không đủ kết luận lỗi; policy phải khớp đường dẫn API thực tế. Khi nắm chắc các nguyên tắc này, bạn có thể mở rộng sang thao tác KV nâng cao và những endpoint Vault dùng POST cho các nghiệp vụ khác như Transit hoặc PKI.
+**Reference Hints:** `write()` sends the serialized object to the API path; KV v2 requires a `data` layer; CAS 0 is used for creation, positive CAS must match the version; `null` is not sufficient to conclude failure; policies must match the actual API path. Once you master these principles, you can extend to advanced KV operations and Vault endpoints that use POST for other domains like Transit or PKI.

@@ -1,30 +1,30 @@
-# Kết hợp leasing với giới hạn đồng thời và kiểm soát tải
+# Combining leasing with concurrency limits and load control
 
-RSocket leasing giúp một peer kiểm soát số request mới mà peer còn lại được phép khởi tạo trong một khoảng thời gian. Cơ chế này hữu ích khi một server phục vụ nhiều client realtime và cần điều tiết lượng công việc đi vào. Tuy nhiên, quota request không giới hạn trực tiếp số request đang chạy đồng thời. Một client có thể mở nhiều request gần như cùng lúc rồi giữ chúng hoạt động lâu; ngược lại, một lượng request mới không lớn nhưng mỗi request kéo dài vẫn có thể làm cạn tài nguyên.
+RSocket leasing helps a peer control how many new requests the other peer is allowed to initiate over a period of time. This mechanism is useful when a server serves many realtime clients and needs to throttle incoming work. However, a request quota does not directly cap how many requests run concurrently. A client can open many requests nearly simultaneously and keep them active for a long time; conversely, a modest rate of new requests where each request runs long can still exhaust resources.
 
-Vì vậy, hệ thống cần kết hợp nhiều lớp bảo vệ: leasing để kiểm soát admission từ peer, giới hạn concurrency để giới hạn số thao tác đang thực thi, rate limit để kiểm soát tốc độ đến, hàng đợi có giới hạn để hấp thụ burst ngắn và load shedding để từ chối sớm khi hệ thống không còn khả năng phục vụ. Với request-stream và request-channel, flow control bằng `REQUEST_N` còn điều tiết số payload trong từng stream. Mỗi cơ chế giải quyết một loại áp lực khác nhau.
+Therefore, a system must combine multiple protection layers: leasing to control admission from the peer, concurrency limits to cap actively executing operations, rate limits to control arrival rate, bounded queues to absorb short bursts, and load shedding to reject early when the system can no longer serve. For request-stream and request-channel, flow control via `REQUEST_N` also regulates payload counts within each stream. Each mechanism addresses a distinct kind of pressure.
 
-## 1. Leasing kiểm soát điều gì?
+## 1. What does leasing control?
 
-Leasing là cơ chế cấp quyền mở request trong RSocket. Khi peer khởi tạo muốn responder cấp lease, peer đó bật khả năng yêu cầu leasing trong frame `SETUP`. Responder có thể gửi frame `LEASE` để cấp một allowance cho requester.
+Leasing is a mechanism for granting request-opening permission in RSocket. When an initiating peer wants the responder to grant leases, that peer enables lease requesting in the `SETUP` frame. The responder can send `LEASE` frames to grant an allowance to the requester.
 
-Một frame `LEASE` chứa hai giới hạn chính:
+A `LEASE` frame contains two primary limits:
 
-- **TTL (time to live):** thời gian lease có hiệu lực.
-- **Number of requests:** số request mới tối đa requester được phép khởi tạo trong thời gian hiệu lực.
+- **TTL (time to live):** how long the lease remains valid.
+- **Number of requests:** the maximum number of new requests the requester is allowed to initiate during the validity period.
 
-Requester chỉ được mở request mới trong phạm vi lease hợp lệ. Nếu quota đã dùng hết hoặc TTL đã hết, requester phải chờ grant hợp lệ tiếp theo trước khi mở request mới. Metadata tùy chọn của lease có thể mang thông tin về chính sách hoặc ngữ cảnh cấp quyền nếu ứng dụng và thư viện hai phía hỗ trợ.
+The requester may open new requests only within a valid lease. If the quota is exhausted or the TTL expires, the requester must wait for the next valid grant before opening new requests. Optional lease metadata can carry policy or granting context if both sides' applications and libraries support it.
 
-Các interaction mở request gồm:
+Request-opening interactions include:
 
-- `REQUEST_RESPONSE` — một yêu cầu, tối đa một response.
-- `REQUEST_FNF` — gửi một yêu cầu không chờ response nghiệp vụ.
-- `REQUEST_STREAM` — mở một response stream.
-- `REQUEST_CHANNEL` — mở một channel hai chiều.
+- `REQUEST_RESPONSE` — one request, at most one response.
+- `REQUEST_FNF` — sends a request without expecting a business response.
+- `REQUEST_STREAM` — opens a response stream.
+- `REQUEST_CHANNEL` — opens a bidirectional channel.
 
-Mỗi frame mở interaction là một request mới và tiêu thụ một đơn vị allowance. Khi stream đã được mở, các payload tiếp theo của stream không phải request mới. `PAYLOAD`, `REQUEST_N`, `CANCEL`, `KEEPALIVE` và `METADATA_PUSH` không tiêu thụ quota mở request như các frame `REQUEST_*`.
+Each frame that opens an interaction is a new request and consumes one unit of allowance. Once a stream is open, subsequent stream payloads are not new requests. `PAYLOAD`, `REQUEST_N`, `CANCEL`, `KEEPALIVE`, and `METADATA_PUSH` do not consume request-opening quota like `REQUEST_*` frames do.
 
-Ví dụ server cấp lease TTL 10 giây với quota 40 request. Client có thể khởi tạo tối đa 40 interaction mới trong khoảng hiệu lực đó. Một request-stream vẫn chỉ tiêu thụ một đơn vị khi mở stream, dù sau đó server phát hàng nghìn payload theo demand. `REQUEST_N` bổ sung demand cho stream hiện có, không tiêu thụ thêm lease.
+For example, the server grants a lease with a 10-second TTL and a quota of 40 requests. The client can initiate at most 40 new interactions during that validity window. A request-stream still consumes only one unit when opening the stream, even if the server later emits thousands of payloads according to demand. `REQUEST_N` adds demand to an existing stream without consuming additional lease credits.
 
 ```mermaid
 sequenceDiagram
@@ -36,87 +36,87 @@ sequenceDiagram
     S-->>C: PAYLOAD (stream 2, item 1)
     C->>S: REQUEST_N (stream 2, N=5)
     S-->>C: PAYLOAD (stream 2, item 2)
-    Note over C,S: Payload và REQUEST_N không mở request mới
-    Note over C: Các request mới vẫn tiêu thụ allowance của lease
+    Note over C,S: Payloads and REQUEST_N do not open new requests
+    Note over C: New requests still consume the lease allowance
 ```
 
-Leasing là cơ chế tùy chọn và phải được thương lượng khi thiết lập phiên. Nếu phiên không bật hoặc không triển khai leasing, không nên giả định rằng một quota lease đang có hiệu lực. Cách cấu hình cụ thể phụ thuộc phiên bản RSocket Java và Spring đang sử dụng.
+Leasing is an optional mechanism and must be negotiated during session setup. If the session does not enable or implement leasing, do not assume a lease quota is in effect. Exact configuration depends on the RSocket Java and Spring versions in use.
 
-## 2. Vì sao lease quota không thay thế concurrency limit?
+## 2. Why don't lease quotas replace concurrency limits?
 
-Quota của lease giới hạn tổng số request mới được mở trong TTL. Concurrency limit giới hạn số thao tác còn đang hoạt động tại cùng một thời điểm. Hai đại lượng này khác nhau.
+A lease quota limits the total number of new requests opened within the TTL. A concurrency limit restricts how many operations remain active at the same moment. These two quantities are different.
 
-Giả sử server cấp 100 request trong 10 giây. Client có thể gửi cả 100 request trong giây đầu tiên. Nếu mỗi request mất 5 giây, server có thể phải xử lý gần 100 thao tác đồng thời dù quota lease không bị vượt. Nếu mỗi request mất 30 giây, một burst tương tự có thể giữ tài nguyên lâu hơn nhiều.
+Suppose the server grants 100 requests in 10 seconds. The client can send all 100 requests in the very first second. If each request takes 5 seconds, the server may have to handle nearly 100 concurrent operations without the lease quota ever being exceeded. If each request takes 30 seconds, a similar burst can hold resources much longer.
 
-Ngược lại, một server có concurrency limit bằng 20 vẫn có thể bị quá tải nếu request đến với tốc độ cao hơn tốc độ hoàn tất. Các request mới chờ trong queue, chiếm bộ nhớ hoặc làm tăng độ trễ. Concurrency limit cần đi cùng rate limit và queue có giới hạn.
+Conversely, a server with a concurrency limit of 20 can still become overloaded if requests arrive faster than they complete. New requests wait in queues, consume memory, or drive up latency. Concurrency limits must go hand in hand with rate limits and bounded queues.
 
-| Cơ chế | Kiểm soát | Câu hỏi được trả lời |
+| Mechanism | Controls | Question answered |
 |---|---|---|
-| RSocket `LEASE` | Số request mới trong TTL | Peer được phép mở thêm bao nhiêu request? |
-| Concurrency limit / bulkhead | Số thao tác đang chạy | Tại một thời điểm hệ thống xử lý tối đa bao nhiêu việc? |
-| Rate limiter | Số request trong một đơn vị thời gian | Request đến với tốc độ bao nhiêu? |
-| Bounded queue | Số request đang chờ | Có thể giữ lại bao nhiêu việc chưa chạy? |
-| Load shedding | Khả năng chấp nhận tải hiện tại | Khi quá tải, request nào cần bị từ chối sớm? |
-| `REQUEST_N` | Số payload được phát trên một stream | Consumer được nhận thêm bao nhiêu phần tử? |
+| RSocket `LEASE` | New requests within TTL | How many more requests is the peer allowed to open? |
+| Concurrency limit / bulkhead | Running operations | At most how many jobs is the system processing at once? |
+| Rate limiter | Requests per unit time | At what rate are requests arriving? |
+| Bounded queue | Waiting requests | How many unstarted jobs can be held? |
+| Load shedding | Current load acceptance capacity | When overloaded, which requests must be rejected early? |
+| `REQUEST_N` | Payloads emitted on a stream | How many more items can the consumer receive? |
 
-Không nên lấy số request trong lease làm giới hạn số request đồng thời. Cũng không nên coi TCP flow control hoặc `REQUEST_N` là giới hạn số route nghiệp vụ có thể được khởi tạo.
+Do not use the lease request count as the limit on concurrent requests. Nor should you treat TCP flow control or `REQUEST_N` as a limit on how many business routes can be initiated.
 
-## 3. Mô hình admission control nhiều lớp
+## 3. Multi-layered admission control model
 
-Một request mới có thể đi qua các bước kiểm soát sau:
+A new request can pass through the following control steps:
 
-1. **Kiểm tra phiên và danh tính:** kết nối đã setup thành công, peer được xác thực và route được phép gọi.
-2. **Kiểm tra lease ở requester:** client chỉ gửi request mới nếu còn allowance hợp lệ.
-3. **Kiểm tra quota/rate limit nghiệp vụ:** áp dụng giới hạn theo tenant, user, route hoặc loại tác vụ.
-4. **Kiểm tra concurrency:** chỉ bắt đầu xử lý khi còn slot phù hợp.
-5. **Queue có giới hạn (nếu được phép):** nếu hết slot tạm thời, có thể xếp hàng trong giới hạn thời gian và kích thước.
-6. **Thực thi và giải phóng:** khi request hoàn tất, lỗi hoặc bị hủy, giải phóng permit và ghi nhận kết quả.
+1. **Session and identity check:** the connection is set up, the peer is authenticated, and the route is permitted.
+2. **Requester-side lease check:** the client sends a new request only if valid allowance remains.
+3. **Business quota/rate-limit check:** apply limits by tenant, user, route, or operation type.
+4. **Concurrency check:** start processing only when an appropriate slot is free.
+5. **Bounded queue (if permitted):** if slots are temporarily full, queue within time and size bounds.
+6. **Execute and release:** when the request completes, errors, or is canceled, release the permit and record metrics.
 
 ```mermaid
 flowchart TD
-    A[Request mới] --> B{Phiên và quyền hợp lệ?}
-    B -- Không --> R[Từ chối]
-    B -- Có --> C{Còn lease allowance?}
-    C -- Không --> Q[Chờ lease mới / từ chối]
-    C -- Có --> D{Rate limit cho phép?}
-    D -- Không --> R
-    D -- Có --> E{Còn concurrency slot?}
-    E -- Có --> X[Thực thi request]
-    E -- Không --> F{Queue còn chỗ và còn deadline?}
-    F -- Không --> R
-    F -- Có --> W[Queue có giới hạn]
+    A[New request] --> B{Session and permissions valid?}
+    B -- No --> R[Reject]
+    B -- Yes --> C{Lease allowance left?}
+    C -- No --> Q[Wait for new lease / reject]
+    C -- Yes --> D{Rate limit allows?}
+    D -- No --> R
+    D -- Yes --> E{Concurrency slot free?}
+    E -- Yes --> X[Execute request]
+    E -- No --> F{Queue space and deadline left?}
+    F -- No --> R
+    F -- Yes --> W[Bounded queue]
     W --> E
-    X --> G[Hoàn tất / lỗi / cancel]
-    G --> H[Giải phóng slot và ghi metric]
+    X --> G[Complete / error / cancel]
+    G --> H[Release slot and record metrics]
 ```
 
-Đây là mô hình khái niệm. Một hệ thống có thể thực hiện một số kiểm tra ở client, một số ở gateway và phần quyết định cuối cùng ở server. Server luôn phải tự bảo vệ tài nguyên của mình; lease là cơ chế điều tiết peer hợp tác, không phải ranh giới bảo mật để tin tưởng tuyệt đối mọi client.
+This is a conceptual model. A system may perform some checks on the client, some at a gateway, and the final decision on the server. The server must always protect its own resources; leasing is a cooperative peer-throttling mechanism, not a security boundary for blindly trusting every client.
 
-## 4. Chọn concurrency limit theo tài nguyên
+## 4. Choosing concurrency limits by resource
 
-Concurrency limit nên dựa trên loại công việc và dependency bị giới hạn. Không nhất thiết mọi route dùng chung một con số.
+Concurrency limits should reflect the workload type and constrained dependencies. Every route does not necessarily share the same number.
 
-- **CPU-bound:** giới hạn gần năng lực CPU và số worker có thể chạy song song hiệu quả. Tăng concurrency quá cao có thể gây context switching và tăng latency.
-- **Database-bound:** giới hạn theo connection pool, khả năng xử lý truy vấn và mức tải database. Không để số request đang chờ connection tăng vô hạn.
-- **HTTP downstream:** giới hạn theo connection pool, quota của dịch vụ đích và timeout của mỗi call.
-- **Memory-bound:** giới hạn số request đang giữ payload hoặc kết quả lớn trong bộ nhớ.
-- **Long-lived stream:** giới hạn số stream đang hoạt động riêng với số request-response ngắn hạn, vì stream có thể giữ subscription và tài nguyên trong thời gian dài.
+- **CPU-bound:** cap near CPU capacity and the number of workers that can run effectively in parallel. Setting concurrency too high can cause context switching and increase latency.
+- **Database-bound:** cap by connection pool size, query processing capacity, and database load. Never let requests waiting for connections grow unbounded.
+- **HTTP downstream:** cap by connection pool, target service quota, and per-call timeout.
+- **Memory-bound:** cap how many requests hold large payloads or results in memory.
+- **Long-lived stream:** cap active streams separately from short-lived request-response calls, because streams can hold subscriptions and resources for a long time.
 
-Có thể áp dụng bulkhead theo nhiều phạm vi:
+Bulkheads can be applied at multiple scopes:
 
-| Phạm vi | Mục đích |
+| Scope | Purpose |
 |---|---|
-| Toàn server | Bảo vệ tổng CPU, heap và khả năng phục vụ |
-| Theo route | Một route chậm không chiếm hết slot của route khác |
-| Theo tenant hoặc client | Một khách hàng không chiếm toàn bộ năng lực của hệ thống |
-| Theo dependency | Giới hạn số call đến database hoặc dịch vụ downstream |
-| Theo loại interaction | Tách request-response ngắn khỏi stream dài hạn |
+| Server-wide | Protect overall CPU, heap, and serving capacity |
+| Per route | Prevent a slow route from consuming slots of other routes |
+| Per tenant or client | Prevent one customer from monopolizing total system capacity |
+| Per dependency | Limit calls to a database or downstream service |
+| Per interaction type | Isolate short request-response calls from long-lived streams |
 
-Giới hạn quá thấp làm giảm throughput dù hệ thống còn tài nguyên. Giới hạn quá cao làm tăng queue, memory pressure và tail latency. Nên đo tải thực tế, đặt ngưỡng ban đầu thận trọng rồi điều chỉnh dựa trên p95/p99 latency, tỷ lệ lỗi, queue depth và mức sử dụng tài nguyên.
+Too low a limit wastes throughput even when resources are idle. Too high a limit increases queueing, memory pressure, and tail latency. Measure real load, set conservative initial thresholds, and tune based on p95/p99 latency, error rate, queue depth, and resource utilization.
 
-## 5. Triển khai bulkhead không chặn trong Reactor
+## 5. Implementing a non-blocking bulkhead in Reactor
 
-Khi không còn concurrency slot, handler nên từ chối nhanh hoặc đưa request vào queue có giới hạn. Không gọi `Semaphore.acquire()` theo kiểu chờ trên EventLoop vì thao tác đó chặn thread I/O. Có thể dùng `tryAcquire()` để kiểm tra ngay và giải phóng permit khi publisher kết thúc.
+When no concurrency slot remains, the handler should fail fast or place the request into a bounded queue. Never call blocking `Semaphore.acquire()` on an EventLoop because that blocks I/O threads. You can use `tryAcquire()` to check immediately and release the permit when the publisher terminates.
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -137,17 +137,17 @@ public class InventoryService {
     }
 
     private Mono<Reservation> performReservation(ReserveCommand command) {
-        // Gọi repository/client reactive và trả về Mono.
+        // Call reactive repository/client and return Mono.
         return reservationRepository.reserve(command);
     }
 }
 ```
 
-`tryAcquire()` không chờ slot. `doFinally` giải phóng permit khi publisher hoàn tất, phát lỗi hoặc bị hủy. `Mono.defer` đảm bảo việc lấy permit diễn ra khi có subscription, không phải lúc tạo biến `Mono`.
+`tryAcquire()` does not wait for a slot. `doFinally` releases the permit when the publisher completes, emits an error, or is canceled. `Mono.defer` ensures acquiring the permit happens upon subscription, not when constructing the `Mono` variable.
 
-Đây là ví dụ đơn giản cho một instance. Khi chạy nhiều replica, mỗi instance có semaphore riêng; tổng concurrency toàn cụm có thể lớn hơn giới hạn mỗi instance nhân với số replica. Nếu cần quota toàn cụm hoặc công bằng theo tenant, phải dùng bộ điều phối tập trung hoặc phân bổ ngân sách rõ ràng. Với production, có thể dùng bulkhead của Resilience4j Reactor hoặc cơ chế giới hạn đã được chuẩn hóa trong hệ thống.
+This is a simple single-instance example. Across multiple replicas, each instance has its own semaphore; cluster-wide concurrency can reach the per-instance limit multiplied by the replica count. If you need cluster-wide quotas or per-tenant fairness, use a central coordinator or explicit budget allocation. In production, you can use Resilience4j's Reactor bulkhead or your system's standardized limiting mechanism.
 
-Handler Spring có thể trả lỗi overload để tầng mapping chuyển thành lỗi stream phù hợp:
+A Spring handler can return the overload error so the mapping layer translates it into an appropriate stream error:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -160,109 +160,109 @@ public Mono<Reservation> reserve(@Payload ReserveCommand command) {
 }
 ```
 
-Không nên bắt mọi lỗi overload rồi trả response thành công giả. Client cần phân biệt bị từ chối do tải với kết quả nghiệp vụ như hết hàng.
+Do not catch every overload error and return a fake success response. Clients must distinguish load-based rejection from business outcomes such as out-of-stock.
 
-## 6. Hàng đợi có giới hạn và thời gian chờ
+## 6. Bounded queues and wait timeouts
 
-Queue hấp thụ burst ngắn khi concurrency slot tạm thời đã dùng hết. Nhưng queue không tạo thêm năng lực xử lý. Nếu tốc độ đến liên tục cao hơn tốc độ hoàn tất, queue sẽ tăng cho đến khi đầy, làm latency và bộ nhớ tăng.
+Queues absorb short bursts when concurrency slots are temporarily exhausted. Yet queues do not create extra processing capacity. If arrival rate continuously exceeds completion rate, the queue grows until full, raising both latency and memory usage.
 
-Một queue an toàn cần có:
+A safe queue needs:
 
-- **Capacity hữu hạn:** giới hạn số request hoặc tổng byte đang chờ.
-- **Queue timeout:** request chỉ được chờ trong khoảng thời gian còn hữu ích với nghiệp vụ.
-- **Deadline:** không bắt đầu thực thi một request đã hết hạn.
-- **Fairness:** tránh để một tenant hoặc route chiếm toàn bộ queue.
-- **Overflow policy:** từ chối nhanh, thay thế dữ liệu cũ hoặc ghi vào hàng đợi bền vững tùy loại tác vụ.
-- **Cancellation:** nếu client hủy khi đang chờ, loại request khỏi queue và giải phóng trạng thái.
+- **Finite capacity:** cap waiting request count or total queued bytes.
+- **Queue timeout:** requests may wait only as long as they remain useful to the business.
+- **Deadline:** do not start executing an already expired request.
+- **Fairness:** prevent a single tenant or route from occupying the entire queue.
+- **Overflow policy:** fail fast, evict stale entries, or persist to a durable queue depending on task type.
+- **Cancellation:** if the client cancels while waiting, remove the request from the queue and free state.
 
-Không phải request nào cũng nên xếp hàng. Một truy vấn dashboard có thể hết giá trị sau vài giây; một lệnh thanh toán cần được xử lý bền vững có thể cần queue durable và trạng thái job thay vì giữ một stream mạng mở.
+Not every request should be queued. A dashboard query may become worthless after a few seconds; a payment command needing durable processing may require a persistent queue and job status rather than holding an open network stream.
 
-Khi queue đầy, server có thể trả lỗi overload với mã có thể nhận diện, ví dụ `REJECTED_OVERLOADED`, và gợi ý thời gian thử lại nếu chính sách cho phép. Không nên để client tự retry liên tục ngay lập tức, vì điều đó tạo retry storm và làm tải nặng hơn.
+When the queue is full, the server can return an overload error with a recognizable code, such as `REJECTED_OVERLOADED`, and suggest a retry delay if policy permits. Do not let clients automatically retry immediately in a loop, as that triggers a retry storm and worsens load.
 
-## 7. Kết hợp lease với concurrency budget
+## 7. Combining leases with a concurrency budget
 
-Server cấp lease nên tính đến năng lực còn lại, không chỉ một quota cố định. Một chính sách đơn giản có thể dựa trên:
+A server issuing leases should factor in remaining capacity rather than using only a fixed quota. A straightforward policy can rely on:
 
-- Số concurrency slot còn trống.
-- Độ sâu queue hiện tại.
-- Latency gần đây của các route quan trọng.
-- Tỷ lệ lỗi và timeout.
-- Tải CPU, heap và trạng thái dependency.
-- Mức quota đã phân bổ cho các peer/tenant khác.
+- Available concurrency slots.
+- Current queue depth.
+- Recent latency on critical routes.
+- Error and timeout rates.
+- CPU, heap load, and dependency health.
+- Quotas already allocated to other peers/tenants.
 
-Ví dụ, server có thể cấp grant nhỏ hơn khi queue sâu hoặc p99 latency tăng, và cấp grant lớn hơn khi tải thấp. TTL ngắn giúp quyền đã cấp không tồn tại quá lâu sau khi điều kiện tải thay đổi; TTL dài giảm overhead cấp lease nhưng khiến allowance đã phát khó thích ứng nhanh với burst hoặc thay đổi tải.
+For example, the server can issue smaller grants when queues deepen or p99 latency climbs, and larger grants when load is low. Short TTLs keep issued permissions from lingering too long after load conditions shift; long TTLs reduce lease-issuance overhead but make issued allowances slow to adapt to bursts or load changes.
 
-Không có công thức grant chung cho mọi ứng dụng. Một mô hình khái niệm là:
+There is no universal grant formula for every application. A conceptual model is:
 
 ```text
 available = max(0, capacity - active - reserved)
 grant = min(perPeerCap, fairShare, available * safetyFactor)
 ```
 
-Trong đó `active` là số thao tác đang chạy, `reserved` là năng lực đã dành cho công việc khác, `fairShare` là ngân sách của peer hiện tại và `safetyFactor` để lại khoảng dự phòng. Đây là cách suy nghĩ về admission budget, không phải thuật toán bắt buộc của giao thức RSocket.
+Here `active` is the number of running operations, `reserved` is capacity set aside for other work, `fairShare` is the current peer's budget, and `safetyFactor` leaves a safety margin. This is a way of thinking about an admission budget, not a mandatory RSocket protocol algorithm.
 
-Lease quota và concurrency permit cần được quản lý riêng. Khi client thực sự mở request mới, allowance của lease được tiêu thụ. Khi server bắt đầu xử lý, concurrency permit được giữ; permit được giải phóng khi xử lý kết thúc hoặc bị hủy. Một request đã tiêu thụ lease nhưng sau đó bị server từ chối do bulkhead vẫn đã dùng một lượt mở request theo lease.
+Lease quotas and concurrency permits must be managed separately. When the client actually opens a new request, the lease allowance is consumed. When the server starts processing, a concurrency permit is held; the permit is released when processing ends or is canceled. A request that consumed a lease credit yet is later rejected by the server's bulkhead still spent one request-opening credit under the lease.
 
-## 8. Kiểm soát tải ở client
+## 8. Client-side load control
 
-Client cũng cần tự bảo vệ mình. Nếu nhận lease với allowance lớn, client không nhất thiết phải dùng hết ngay lập tức. Client có thể kết hợp:
+Clients also need to protect themselves. Upon receiving a lease with a large allowance, a client does not necessarily have to spend it all immediately. A client can combine:
 
-1. Theo dõi quota và thời điểm hết hạn của lease.
-2. Duy trì giới hạn số request đang chờ phản hồi.
-3. Giới hạn số request đang chờ gửi trong queue nội bộ.
-4. Ưu tiên request quan trọng và loại bỏ request đã hết deadline.
-5. Chỉ tiêu thụ allowance khi request thực sự sẵn sàng được gửi.
-6. Dùng cùng idempotency key khi retry một ý định nghiệp vụ đã có tác động phụ.
+1. Tracking lease quota and expiration time.
+2. Maintaining a cap on in-flight requests awaiting responses.
+3. Bounding requests queued internally waiting to be sent.
+4. Prioritizing important requests and dropping requests past their deadline.
+5. Consuming allowance only when a request is genuinely ready to be sent.
+6. Using the same idempotency key when retrying a business intent that has side effects.
 
-Nếu client đã hết lease, có thể chờ grant mới trong một queue có giới hạn, trả lỗi cho caller hoặc dùng fallback phù hợp. Không nên giữ hàng nghìn request trong bộ nhớ chỉ để chờ lease tiếp theo. Nếu TTL của lease hết khi request vẫn đang chờ, request đó cần được đánh giá lại theo grant mới trước khi gửi.
+If the client runs out of lease credits, it can wait for a new grant in a bounded queue, return an error to the caller, or use an appropriate fallback. Never hold thousands of requests in memory just waiting for the next lease. If a lease's TTL expires while a request is still waiting, that request must be re-evaluated against the new grant before sending.
 
-Khi dùng Spring RSocket, thư viện có thể đảm nhiệm việc nhận lease và từ chối request vượt allowance khi leasing được cấu hình. Ứng dụng vẫn cần chính sách queue, concurrency và retry ở tầng nghiệp vụ. Hãy kiểm tra API và cấu hình của đúng phiên bản Spring/RSocket Java đang triển khai thay vì giả định mọi phiên bản có cùng cách bật hoặc quan sát lease.
+When using Spring RSocket, the library can handle receiving leases and rejecting requests exceeding allowance once leasing is configured. The application still needs queuing, concurrency, and retry policies at the business layer. Check the API and configuration of the exact Spring/RSocket Java version you deploy rather than assuming every version enables or observes leases the same way.
 
-## 9. Rate limit, lease và flow control là các lớp khác nhau
+## 9. Rate limits, leases, and flow control are distinct layers
 
-Các cơ chế thường bị gộp chung thành “giới hạn tải”, nhưng đơn vị và phạm vi khác nhau:
+These mechanisms are often lumped together as "load limiting," yet their units and scopes differ:
 
-| Cơ chế | Đơn vị | Phạm vi |
+| Mechanism | Unit | Scope |
 |---|---|---|
-| Leasing | Request mới trong TTL | Quyền mở request trên kết nối/peer |
-| Token bucket hoặc sliding window | Request trong một đơn vị thời gian | Route, user, tenant hoặc toàn hệ thống |
-| Concurrency bulkhead | Request đang thực thi | Instance, route hoặc dependency |
-| Queue limit | Request đang chờ hoặc byte đang giữ | Hàng đợi nội bộ |
-| `REQUEST_N` | Payload trong stream | Một stream request-stream/channel |
-| TCP flow control | Byte | Kết nối TCP |
+| Leasing | New requests within TTL | Permission to open requests on a connection/peer |
+| Token bucket or sliding window | Requests per unit time | Route, user, tenant, or system-wide |
+| Concurrency bulkhead | Executing requests | Instance, route, or dependency |
+| Queue limit | Waiting requests or held bytes | Internal queue |
+| `REQUEST_N` | Payloads in a stream | One request-stream/channel stream |
+| TCP flow control | Bytes | TCP connection |
 
-Ví dụ một request-stream chỉ tiêu thụ một đơn vị lease khi mở. Server có thể phát hàng trăm payload nếu requester đã cấp demand đủ lớn bằng initial N và `REQUEST_N`. Trong khi đó, rate limiter có thể giới hạn số stream mới mỗi giây, concurrency bulkhead giới hạn số stream đang xử lý, còn TCP điều tiết byte trên socket.
+For example, a request-stream consumes only one lease unit when opened. The server can emit hundreds of payloads if the requester granted enough demand via initial N and `REQUEST_N`. Meanwhile, a rate limiter can cap new streams per second, a concurrency bulkhead caps streams being processed, and TCP regulates bytes on the socket.
 
-Với hệ thống realtime, nên áp dụng các lớp theo thứ tự phù hợp: admission cho request mới, concurrency cho công việc đang chạy, flow control cho payload của stream và giới hạn byte/buffer cho bộ nhớ. Không dùng một con số duy nhất để đại diện cho tất cả.
+For realtime systems, apply layers in the right order: admission for new requests, concurrency for running work, flow control for stream payloads, and byte/buffer bounds for memory. Never use a single number to represent all of them.
 
-## 10. Công bằng giữa nhiều client và tenant
+## 10. Fairness across multiple clients and tenants
 
-Nếu mỗi kết nối nhận cùng một lease grant, client có thể tạo ra tải tổng vượt năng lực server khi số kết nối tăng. Ví dụ 200 client, mỗi client được cấp 50 request trong cùng TTL, có thể tạo ra 10.000 request mới trong một cửa sổ ngắn.
+If every connection receives the same lease grant, clients can generate total load exceeding server capacity as connection counts grow. For example, 200 clients each granted 50 requests in the same TTL can generate 10,000 new requests in a short window.
 
-Để tránh một nhóm client chiếm hết tài nguyên:
+To prevent one group of clients from monopolizing resources:
 
-- Đặt giới hạn toàn server bên cạnh giới hạn từng kết nối.
-- Phân bổ ngân sách theo tenant hoặc mức dịch vụ.
-- Đặt cap theo peer để một client không chiếm toàn bộ allowance.
-- Dùng weighted fair queue hoặc round-robin cho các tenant có mức ưu tiên khác nhau.
-- Dành capacity cho route quan trọng hoặc tác vụ vận hành.
-- Theo dõi số lease grant và request thực tế theo peer/tenant.
+- Set a server-wide cap alongside per-connection limits.
+- Allocate budgets by tenant or service tier.
+- Set per-peer caps so one client cannot claim the entire allowance.
+- Use weighted fair queuing or round-robin across tenants with different priority tiers.
+- Reserve capacity for critical routes or operational tasks.
+- Track lease grants and actual requests per peer/tenant.
 
-Nếu một tenant phát burst, có thể giảm grant tiếp theo cho tenant đó hoặc áp dụng rate limit riêng. Tránh dùng một queue chung không phân vùng nếu các tenant có SLA khác nhau, vì một tenant có thể tạo head-of-line blocking cho những tenant khác.
+If a tenant sends a burst, you can reduce subsequent grants for that tenant or apply a dedicated rate limit. Avoid a single unpartitioned shared queue when tenants have different SLAs, because one tenant can cause head-of-line blocking for others.
 
-## 11. Retry và overload: tránh retry storm
+## 11. Retries and overload: avoiding retry storms
 
-Khi server từ chối do quá tải, retry ngay lập tức thường làm tình hình xấu hơn. Client nên phân biệt lỗi tạm thời có thể thử lại với lỗi nghiệp vụ hoặc lỗi không thể phục hồi.
+When the server rejects due to overload, immediate retries typically make matters worse. Clients must distinguish transient retryable errors from business or unrecoverable errors.
 
-- Dùng exponential backoff và jitter để phân tán thời điểm retry.
-- Giới hạn số lần retry và tổng thời gian retry.
-- Tôn trọng `Retry-After` hoặc thông tin thời gian chờ nếu ứng dụng có quy ước truyền.
-- Không retry lỗi validation, authentication hoặc authorization.
-- Với lệnh có tác động phụ, dùng idempotency key ổn định qua mọi lần retry.
-- Khi lease hết quota, chờ grant hợp lệ tiếp theo thay vì mở request vượt allowance.
-- Khi deadline đã hết, dừng retry vì kết quả không còn hữu ích.
+- Use exponential backoff and jitter to spread out retry attempts.
+- Cap retry count and total retry duration.
+- Honor `Retry-After` or wait-time hints if your application defines a convention for transmitting them.
+- Never retry validation, authentication, or authorization errors.
+- For commands with side effects, use a stable idempotency key across all retries.
+- When lease quota is exhausted, wait for the next valid grant instead of opening requests beyond allowance.
+- Once a deadline has passed, stop retrying because the result is no longer useful.
 
-Ví dụ retry có giới hạn ở Reactor:
+Bounded retry example in Reactor:
 
 ```java
 import java.time.Duration;
@@ -275,65 +275,65 @@ Mono<Reservation> reservation = sendReservation(command, idempotencyKey)
         .filter(this::isTransientOverloadOrTransportFailure));
 ```
 
-Đoạn mã minh họa chính sách retry; cần cấu hình filter chỉ cho phép retry những lỗi thực sự tạm thời. Không nên retry vô điều kiện mọi `RSocketException` hoặc mọi lỗi ứng dụng.
+This snippet illustrates a retry policy; configure the filter so only truly transient errors are retried. Do not unconditionally retry every `RSocketException` or every application error.
 
-## 12. Quan sát và điều chỉnh grant
+## 12. Observing and tuning grants
 
-Để biết hệ thống cần cấp lease và concurrency limit bao nhiêu, cần quan sát cả tải đến và năng lực xử lý.
+To know how much lease quota and concurrency limit the system should issue, observe both incoming load and processing capacity.
 
-Các metric nên có:
+Recommended metrics:
 
-- Lease grant: số grant, TTL, allowance được cấp và allowance đã sử dụng.
-- Admission: request được chấp nhận, bị từ chối do hết lease, rate limit hoặc bulkhead.
-- Concurrency: số request đang chạy theo route, tenant và dependency.
-- Queue: depth, thời gian chờ, overflow và số request bị hủy khi đang chờ.
-- Latency: p50, p95 và p99 theo route; thời gian xử lý và thời gian chờ tách biệt.
-- Dependency: connection pool, query latency, lỗi downstream và timeout.
-- Resource: CPU, heap, GC pause, network throughput và số stream hoạt động.
-- Retry: số lần thử lại, lý do retry và tỷ lệ retry thành công.
+- Lease grants: grant count, TTL, granted allowance, and consumed allowance.
+- Admission: admitted requests, rejections due to exhausted lease, rate limit, or bulkhead.
+- Concurrency: running requests by route, tenant, and dependency.
+- Queue: depth, wait time, overflow, and requests canceled while waiting.
+- Latency: p50, p95, and p99 per route; separate processing time from queue wait time.
+- Dependency: connection pool usage, query latency, downstream errors, and timeouts.
+- Resource: CPU, heap, GC pauses, network throughput, and active streams.
+- Retry: retry count, retry reason, and retry success rate.
 
-Một số dấu hiệu chẩn đoán:
+Diagnostic signals:
 
-| Dấu hiệu | Khả năng cần kiểm tra |
+| Symptom | Likely area to inspect |
 |---|---|
-| Queue tăng liên tục, concurrency luôn đầy | Tốc độ đến vượt năng lực xử lý; cần giảm admission hoặc tăng capacity có kiểm chứng |
-| Concurrency thấp nhưng latency cao | Dependency chậm, network latency hoặc timeout/retry không hợp lý |
-| CPU thấp nhưng request bị từ chối | Bulkhead có thể đặt quá thấp hoặc dependency/connection pool là nút thắt |
-| Nhiều request bị từ chối ngay sau khi grant | Grant có thể quá lớn so với concurrency budget hoặc client phát burst |
-| Một tenant chiếm phần lớn queue | Cần quota/fairness theo tenant |
-| Retry tăng cùng timeout | Có nguy cơ retry storm; cần backoff, jitter và load shedding |
+| Queue grows steadily, concurrency always full | Arrival rate exceeds processing capacity; reduce admission or add verified capacity |
+| Low concurrency yet high latency | Slow dependency, network latency, or misconfigured timeouts/retries |
+| Low CPU yet requests rejected | Bulkhead may be set too low, or dependency/connection pool is the bottleneck |
+| Many requests rejected right after grant | Grant may be too large relative to concurrency budget, or client is bursting |
+| One tenant dominates the queue | Per-tenant quota/fairness is needed |
+| Retries climb alongside timeouts | Risk of retry storm; add backoff, jitter, and load shedding |
 
-Điều chỉnh lease TTL, quota và concurrency theo tải thực tế. Tránh thay đổi nhiều ngưỡng cùng lúc vì sẽ khó xác định yếu tố nào cải thiện hoặc làm xấu hệ thống.
+Tune lease TTL, quota, and concurrency based on actual load. Avoid changing multiple thresholds at once because it becomes hard to identify which factor improved or degraded the system.
 
-## 13. Kiểm thử phối hợp leasing và concurrency
+## 13. Testing coordinated leasing and concurrency
 
-Kiểm thử cần xác minh các lớp bảo vệ phối hợp đúng:
+Tests should verify that protection layers work together properly:
 
-1. **Lease hợp lệ:** requester chỉ mở request mới trong quota và TTL được cấp.
-2. **Hết quota:** requester không gửi thêm request mới cho đến khi có grant hợp lệ.
-3. **Hết TTL:** allowance chưa dùng cũng không còn hiệu lực.
-4. **Concurrency đầy:** server từ chối hoặc xếp hàng theo capacity đã định; không block EventLoop.
-5. **Queue đầy:** request bị từ chối theo chính sách overflow, bộ nhớ không tăng vô hạn.
-6. **Burst:** nhiều request đến cùng lúc không làm vượt giới hạn concurrency.
-7. **Nhiều client:** tổng tải từ nhiều lease không vượt giới hạn toàn server; fairness theo tenant được duy trì.
-8. **Stream dài:** một request-stream tiêu thụ một lượt lease khi mở; payload và `REQUEST_N` không bị tính thành request mới.
-9. **Cancellation:** request bị hủy giải phóng concurrency permit và loại khỏi queue nếu chưa chạy.
-10. **Retry:** client dùng backoff, jitter và idempotency; không tạo retry storm khi server overload.
-11. **Lỗi dependency:** khi database hoặc downstream chậm, grant/admission được điều chỉnh hoặc load shedding kích hoạt.
+1. **Valid lease:** requester opens new requests only within granted quota and TTL.
+2. **Quota exhausted:** requester sends no further new requests until a valid grant arrives.
+3. **TTL expired:** unused allowance also loses validity.
+4. **Concurrency full:** server rejects or queues within configured capacity; never blocks the EventLoop.
+5. **Queue full:** requests are rejected per overflow policy; memory does not grow unbounded.
+6. **Bursts:** many simultaneous requests do not breach concurrency limits.
+7. **Multiple clients:** combined load from multiple leases does not exceed server-wide limits; per-tenant fairness holds.
+8. **Long streams:** a request-stream consumes one lease credit when opened; payloads and `REQUEST_N` are not counted as new requests.
+9. **Cancellation:** canceled requests release concurrency permits and are removed from queues if not yet running.
+10. **Retries:** client uses backoff, jitter, and idempotency; does not trigger a retry storm during server overload.
+11. **Dependency failures:** when a database or downstream slows down, grants/admission are adjusted or load shedding engages.
 
-Có thể dùng `StepVerifier` để kiểm tra publisher, cancellation và retry ở tầng Reactor. Kiểm thử tích hợp nên chạy RSocket client/server thật để xác minh lease frame, quota và stream behavior. Kiểm thử tải cần mô phỏng số client, burst, request duration khác nhau và payload stream lớn; một bài unit test với vài request không chứng minh được hệ thống chịu tải.
+You can use `StepVerifier` to verify publishers, cancellation, and retries at the Reactor layer. Integration tests should run real RSocket clients/servers to verify lease frames, quotas, and stream behavior. Load tests should simulate varying client counts, bursts, request durations, and large stream payloads; a unit test with a few requests does not prove the system handles load.
 
-## 14. Quy tắc thiết kế
+## 14. Design rules
 
-1. Dùng leasing để giới hạn request mới theo TTL và quota; không coi nó là concurrency limit.
-2. Nhớ rằng mỗi interaction mở bằng `REQUEST_*` tiêu thụ một lượt; payload và `REQUEST_N` trong stream không mở request mới.
-3. Giới hạn concurrency theo tài nguyên thực tế, có thể tách theo route, tenant và dependency.
-4. Dùng rate limiter để kiểm soát tốc độ, bounded queue để hấp thụ burst ngắn và load shedding khi quá tải.
-5. Không block EventLoop khi chờ concurrency slot hoặc chờ lease mới.
-6. Cấp lease dựa trên capacity còn lại, queue, latency và fairness giữa các peer.
-7. Giữ queue hữu hạn, có timeout, deadline và overflow policy rõ ràng.
-8. Retry overload có backoff, jitter, giới hạn và idempotency cho lệnh có tác động phụ.
-9. Phân biệt lease admission, `REQUEST_N` flow control và TCP byte flow control.
-10. Đo tải nhiều client và stream dài trước khi điều chỉnh quota hoặc concurrency.
+1. Use leasing to limit new requests by TTL and quota; do not treat it as a concurrency limit.
+2. Remember that each interaction opened by `REQUEST_*` consumes one credit; payloads and `REQUEST_N` inside a stream do not open new requests.
+3. Bound concurrency by actual resources, optionally split by route, tenant, and dependency.
+4. Use rate limiters to control rate, bounded queues to absorb short bursts, and load shedding during overload.
+5. Never block the EventLoop while waiting for a concurrency slot or a new lease.
+6. Grant leases based on remaining capacity, queues, latency, and fairness across peers.
+7. Keep queues finite with explicit timeouts, deadlines, and overflow policies.
+8. Retry overload errors with backoff, jitter, caps, and idempotency for side-effecting commands.
+9. Distinguish lease admission, `REQUEST_N` flow control, and TCP byte flow control.
+10. Load-test with multiple clients and long streams before tuning quotas or concurrency.
 
-Leasing điều tiết số request mới mà một peer được phép mở; concurrency limit bảo vệ số thao tác đang chạy; rate limit, bounded queue và load shedding kiểm soát tốc độ cùng lượng việc chờ. Khi kết hợp đúng các lớp này, hệ thống RSocket có thể hấp thụ burst ngắn, giữ công bằng giữa client và bảo vệ tài nguyên mà vẫn duy trì giao tiếp realtime có độ trễ dự đoán được.
+Leasing regulates how many new requests a peer may open; concurrency limits protect how many operations are running; rate limits, bounded queues, and load shedding control arrival rate and queued work. When these layers are combined properly, an RSocket system can absorb short bursts, maintain fairness across clients, and protect resources while preserving predictable realtime communication latency.

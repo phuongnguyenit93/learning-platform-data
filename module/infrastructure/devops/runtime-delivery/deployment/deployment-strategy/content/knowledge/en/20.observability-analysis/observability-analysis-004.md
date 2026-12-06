@@ -1,146 +1,146 @@
-# So sánh phiên bản mới với nhóm đối chứng trong cùng điều kiện
+# Comparing a New Version Against a Control Group Under Equivalent Conditions
 
-> **Chương:** Quan sát và phân tích  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh các chiến lược triển khai Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Observability and Analysis  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — comparing Recreate, Rolling Update, Blue-Green, and Canary strategies by downtime requirements, resources, and risk. Learners practice traffic shifting, health checks, release observation, data compatibility, and rollback on Kubernetes or cloud.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao cần nhóm đối chứng khi đánh giá một phiên bản mới.
-2. Thiết kế nhóm treatment và control có điều kiện vận hành tương đương.
-3. Chọn đơn vị phân nhóm và phương pháp phân phối traffic phù hợp với kiến trúc.
-4. Kiểm soát các yếu tố gây nhiễu như thời điểm, vùng, tenant, loại request, cache, cấu hình và tải dependency.
-5. Xây dựng metric, guardrail và cửa sổ quan sát trước khi bắt đầu rollout.
-6. Đọc chênh lệch giữa hai nhóm bằng tỷ lệ, phân vị latency, confidence interval và mức ảnh hưởng nghiệp vụ.
-7. Tránh các sai lầm như so sánh hai khung giờ khác nhau, đổi cấu hình cùng lúc hoặc dừng thử nghiệm ngay khi thấy kết quả thuận lợi.
-8. Đưa ra quyết định promote, pause hoặc rollback dựa trên bằng chứng có thể kiểm tra lại.
+1. Explain why a control group is needed when evaluating a new version.
+2. Design treatment and control groups with equivalent operating conditions.
+3. Choose an assignment unit and traffic distribution method suitable for the architecture.
+4. Control confounders such as time of day, region, tenant, request type, cache, config, and dependency load.
+5. Define metrics, guardrails, and observation windows before starting rollout.
+6. Interpret differences between the two groups using ratios, latency percentiles, confidence intervals, and business impact.
+7. Avoid pitfalls such as comparing two different time windows, changing multiple configurations simultaneously, or stopping an experiment early upon seeing favorable results.
+8. Make promote, pause, or rollback decisions backed by auditable evidence.
 
-## 1. Vì sao cần nhóm đối chứng?
+## 1. Why Is a Control Group Needed?
 
-Khi triển khai phiên bản mới, các chỉ số sau phát hành có thể thay đổi vì nhiều nguyên nhân: code mới, lưu lượng tăng, chiến dịch marketing, một dependency chậm, cache lạnh, thay đổi dữ liệu, thời tiết tải theo giờ hoặc một sự cố hạ tầng.
+When deploying a new version, post-release metrics can shift for many reasons: new code, rising traffic, marketing campaigns, a slow dependency, cold caches, data changes, hourly load patterns, or an infrastructure incident.
 
-Nếu chỉ so sánh số liệu trước và sau deploy, ta không thể biết chắc thay đổi đến từ phiên bản mới hay từ điều kiện vận hành đã đổi.
+If you only compare metrics before and after deploy, you cannot be certain whether changes stem from the new version or altered operating conditions.
 
-Ví dụ:
+Example:
 
-- Trước deploy, API có p95 latency 180 ms.
-- Sau deploy, p95 latency tăng lên 220 ms.
-- Cùng thời điểm, traffic tăng 40% và database vừa failover.
+- Before deploy, the API had p95 latency of 180 ms.
+- After deploy, p95 latency rose to 220 ms.
+- At the same time, traffic grew 40% and the database just failed over.
 
-Không thể kết luận phiên bản mới làm API chậm thêm 40 ms chỉ từ hai con số đó.
+You cannot conclude the new version slowed the API by 40 ms from those two numbers alone.
 
-Một nhóm đối chứng giúp trả lời câu hỏi: **trong cùng khoảng thời gian và điều kiện tương đương, nhóm chạy phiên bản ổn định có kết quả thế nào so với nhóm chạy candidate?**
+A control group helps answer the question: **during the same time interval and under equivalent conditions, how does the group running the stable version perform compared to the group running the candidate?**
 
-- **Treatment group (nhóm thử nghiệm):** nhận phiên bản mới hoặc hành vi mới cần đánh giá.
-- **Control group (nhóm đối chứng):** tiếp tục dùng phiên bản ổn định để tạo mốc so sánh.
-- **Assignment:** quy tắc phân chia request, user, tenant, session hoặc workload vào hai nhóm.
-- **Outcome:** kết quả cần đo, ví dụ error rate, latency, tỷ lệ hoàn tất checkout hoặc mức tiêu thụ tài nguyên.
+- **Treatment group:** receives the new version or new behavior under evaluation.
+- **Control group:** continues using the stable version to provide a comparison reference.
+- **Assignment:** rule splitting requests, users, tenants, sessions, or workloads into the two groups.
+- **Outcome:** results to measure, such as error rate, latency, checkout completion rate, or resource consumption.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    T[Traffic đủ điều kiện] --> A[Quy tắc phân nhóm ổn định]
+    T[Eligible traffic] --> A[Stable assignment rule]
     A --> C[Control: stable version]
     A --> X[Treatment: candidate version]
-    C --> MC[Metrics và business outcomes]
-    X --> MX[Metrics và business outcomes]
-    MC --> D[So sánh cùng cửa sổ thời gian]
+    C --> MC[Metrics and business outcomes]
+    X --> MX[Metrics and business outcomes]
+    MC --> D[Compare over same time window]
     MX --> D
-    D --> G{Guardrail và hiệu quả đạt?}
-    G -->|Đạt| P[Promote theo từng giai đoạn]
-    G -->|Không đạt| R[Pause / rollback / điều tra]
+    D --> G{Guardrails and effectiveness met?}
+    G -->|Met| P[Promote in stages]
+    G -->|Not met| R[Pause / rollback / investigate]
 ```
 
-Nhóm đối chứng không tự động loại bỏ mọi yếu tố gây nhiễu. Chất lượng của kết luận phụ thuộc vào cách phân nhóm, tính tương đương của traffic, việc giữ cấu hình nhất quán và cách đo lường.
+A control group does not automatically eliminate all confounders. Conclusion quality depends on assignment design, traffic equivalence, consistent configuration, and measurement rigor.
 
-## 2. Phân biệt nhóm đối chứng với các khái niệm triển khai khác
+## 2. Distinguishing Control Groups from Other Deployment Concepts
 
-### 2.1. Control group và baseline
+### 2.1. Control Group vs. Baseline
 
-- **Baseline** là dữ liệu tham chiếu từ một giai đoạn trước đó hoặc từ một trạng thái đã chọn.
-- **Control group** là nhóm tiếp tục chạy stable đồng thời với treatment trong cùng cửa sổ thử nghiệm.
-- **Treatment group** nhận candidate trong cửa sổ đó.
+- **Baseline** is reference data from a prior period or selected state.
+- **Control group** is the group continuing to run stable concurrently with treatment within the same experiment window.
+- **Treatment group** receives the candidate during that window.
 
-Baseline hữu ích để hiểu mùa vụ và biến động lịch sử. Control đồng thời hữu ích hơn khi cần tách ảnh hưởng của phiên bản khỏi biến động theo thời gian.
+Baselines help understand seasonality and historical variance. Concurrent controls are stronger for isolating version impact from temporal fluctuations.
 
-### 2.2. Control group và Canary
+### 2.2. Control Group vs. Canary
 
-Canary là cách giới hạn phạm vi tiếp xúc với candidate rồi mở rộng dần. Canary có thể có control group, nhưng không phải Canary nào cũng là thử nghiệm đối chứng đúng nghĩa.
+Canary is a way to limit candidate exposure and gradually expand. A Canary can have a control group, but not every Canary is a true controlled experiment.
 
-Ví dụ, gửi 5% traffic đầu tiên vào candidate và 95% vào stable tạo ra hai nhóm theo tỷ lệ. Tuy nhiên, nếu 5% đó chỉ là một số tenant lớn, một vùng có database riêng hoặc request có độ phức tạp cao, hai nhóm không tương đương.
+For example, routing the initial 5% of traffic to candidate and 95% to stable creates two proportional groups. However, if that 5% consists solely of a few large tenants, a region with its own database, or high-complexity requests, the two groups are not comparable.
 
-Canary tập trung vào giảm blast radius và quan sát trước khi mở rộng. Thử nghiệm có đối chứng tập trung vào so sánh có kiểm soát để ước lượng ảnh hưởng của thay đổi.
+Canary focuses on limiting blast radius and observing before expanding. Controlled experiments focus on controlled comparisons to estimate the effect of a change.
 
-### 2.3. Control group và A/B testing
+### 2.3. Control Group vs. A/B Testing
 
-A/B testing thường đánh giá thay đổi sản phẩm hoặc trải nghiệm người dùng, ví dụ hai luồng checkout. Đối chứng khi phát hành có thể đánh giá cả hành vi vận hành như latency, error rate, CPU, memory, database load và business outcomes.
+A/B testing usually evaluates product or user-experience changes, such as two checkout flows. Release controls can also evaluate operational behaviors such as latency, error rate, CPU, memory, database load, and business outcomes.
 
-Cả hai đều cần phân nhóm đúng, metric định nghĩa trước và xử lý yếu tố gây nhiễu. Không nên gọi một đợt traffic split là A/B test nếu không có quy tắc assignment, outcome và phân tích rõ ràng.
+Both require proper bucketing, pre-defined metrics, and confounder control. Do not label a traffic split an A/B test without explicit assignment rules, outcomes, and analysis.
 
-### 2.4. Control group và Blue-Green
+### 2.4. Control Group vs. Blue-Green
 
-Blue-Green tạo hai môi trường để chuyển traffic giữa stable và candidate. Nếu cả hai cùng phục vụ traffic đồng thời với cách phân nhóm có kiểm soát, có thể dùng Blue-Green làm nền tảng cho một phép so sánh. Nếu chỉ chuyển toàn bộ traffic từ Blue sang Green rồi quan sát, đó là cutover chứ chưa phải so sánh với control đồng thời.
+Blue-Green provisions two environments for shifting traffic between stable and candidate. If both serve traffic concurrently with controlled assignment, Blue-Green can serve as the foundation for a comparison. If you simply switch all traffic from Blue to Green and observe, that is a cutover rather than a concurrent control comparison.
 
-## 3. Xác định câu hỏi và giả thuyết trước khi thử nghiệm
+## 3. Defining Questions and Hypotheses Before Experimenting
 
-Trước khi chia traffic, hãy viết rõ điều cần biết. Một giả thuyết tốt xác định thay đổi, nhóm chịu tác động, metric và giới hạn chấp nhận.
+Before splitting traffic, write down what you need to learn. A good hypothesis specifies the change, target group, metrics, and acceptance limits.
 
-Ví dụ:
+Example:
 
-- **Thay đổi:** candidate chuyển từ thư viện truy vấn A sang B.
-- **Đối tượng:** request tìm kiếm đủ điều kiện ở production.
-- **Giả thuyết:** candidate giảm p95 latency ít nhất 10% mà không làm tăng error rate hoặc chi phí database vượt guardrail.
-- **Primary metric:** p95 latency theo request thành công và loại request.
-- **Guardrails:** HTTP 5xx, timeout, database CPU, query latency, tỷ lệ kết quả tìm kiếm rỗng.
-- **Thời gian:** đủ số mẫu và bao phủ các khung giờ tải chính.
+- **Change:** candidate switches from query library A to B.
+- **Target:** eligible search requests in production.
+- **Hypothesis:** candidate reduces p95 latency by at least 10% without increasing error rate or database cost beyond guardrails.
+- **Primary metric:** p95 latency by successful request and request class.
+- **Guardrails:** HTTP 5xx, timeouts, database CPU, query latency, empty search result rate.
+- **Duration:** sufficient sample size covering key load windows.
 
-Một giả thuyết khác có thể đặt mục tiêu non-inferiority: candidate không được làm error rate hoặc conversion xấu hơn quá một biên đã xác định. Điều này phù hợp khi mục tiêu release là thay đổi nội bộ mà không làm suy giảm chất lượng.
+Another hypothesis may target non-inferiority: candidate must not degrade error rate or conversion beyond a defined margin. This fits internal releases aimed at refactoring without hurting quality.
 
-### 3.1. Chọn primary metric
+### 3.1. Selecting the Primary Metric
 
-Chỉ nên có một hoặc một số rất ít primary metrics được xác định trước. Nếu sau khi xem kết quả mới chọn metric thuận lợi nhất, nguy cơ cherry-picking tăng cao.
+Define only one or very few primary metrics upfront. Choosing the best-looking metric after inspecting results invites cherry-picking.
 
-Primary metric cần:
+A primary metric needs:
 
-- Có định nghĩa và denominator rõ.
-- Nhạy với thay đổi cần đo.
-- Có thể so sánh giữa hai nhóm.
-- Có ý nghĩa với người dùng hoặc hệ thống.
-- Không dễ bị thay đổi bởi cách sampling hoặc instrumentation.
+- Clear definition and denominator.
+- Sensitivity to the change being measured.
+- Comparability between both groups.
+- Meaningfulness to users or the system.
+- Resistance to distortion from sampling or instrumentation changes.
 
-### 3.2. Định nghĩa giả thuyết định lượng
+### 3.2. Defining Quantitative Hypotheses
 
-Ví dụ:
+Example:
 
-- H0: candidate không cải thiện p95 latency so với stable.
-- H1: candidate giảm p95 latency.
-- Non-inferiority guardrail: error rate candidate không tăng quá 0,1 điểm phần trăm so với control.
+- H0: candidate does not improve p95 latency compared to stable.
+- H1: candidate reduces p95 latency.
+- Non-inferiority guardrail: candidate error rate increases by no more than 0.1 percentage points relative to control.
 
-Các ngưỡng trên chỉ là ví dụ. Đội phát triển cần chọn ngưỡng dựa trên SLO, baseline, mức rủi ro và tác động nghiệp vụ.
+These thresholds are illustrative. Engineering teams must choose limits based on SLOs, baselines, risk, and business impact.
 
-Không chỉ dựa vào việc p-value nhỏ hơn một ngưỡng. Cần xem cả độ lớn tác động, confidence interval, số mẫu, chất lượng phân nhóm và các guardrail.
+Do not rely solely on a p-value falling below a cutoff. Examine effect size, confidence intervals, sample size, bucketing quality, and guardrails.
 
-## 4. Chọn đơn vị phân nhóm
+## 4. Choosing the Assignment Unit
 
-Đơn vị assignment ảnh hưởng trực tiếp đến tính độc lập của mẫu và khả năng tránh nhiễu.
+The assignment unit directly affects sample independence and interference avoidance.
 
-| Đơn vị | Khi phù hợp | Rủi ro cần xét |
+| Unit | When suitable | Risks to consider |
 |---|---|---|
-| Request | Request stateless, mỗi request độc lập | Một user có thể nhận cả hai version, cache hoặc session bị trộn |
-| User/account | Trải nghiệm gắn với người dùng | Cần assignment ổn định; user có thể dùng nhiều thiết bị |
-| Tenant/organization | Dữ liệu và cấu hình phân theo tenant | Tenant lớn nhỏ khác nhau, số tenant có thể ít |
-| Session | Hành vi trong một phiên cần nhất quán | Reconnect có thể đổi version nếu assignment không ổn định |
-| Connection | WebSocket/gRPC connection dài | Connection duration khác nhau; số connection không đại diện số user/message |
-| Region/cluster | Khi cần cô lập hạ tầng hoặc blast radius | Mỗi region/cluster có điều kiện khác nhau, dễ confound |
-| Worker/job partition | Xử lý bất đồng bộ | Partition có thể có workload hoặc dữ liệu khác nhau |
+| Request | Stateless requests, each request independent | One user may hit both versions; caches or sessions may mix |
+| User/account | Experience tied to a user | Requires stable assignment; users may use multiple devices |
+| Tenant/organization | Data and configuration partitioned by tenant | Tenant sizes vary; tenant count may be small |
+| Session | Behavior within one session needs consistency | Reconnects may switch versions if assignment is unstable |
+| Connection | Long-lived WebSocket/gRPC connections | Connection durations vary; connection count does not represent user/message count |
+| Region/cluster | When infrastructure or blast radius isolation is needed | Regions/clusters differ in conditions, easily confounding results |
+| Worker/job partition | Asynchronous processing | Partitions may differ in workload or data |
 
-### 4.1. Assignment ổn định
+### 4.1. Stable Assignment
 
-Với user/tenant/session, nên dùng assignment ổn định trong suốt thử nghiệm. Có thể hash một identifier đã chuẩn hóa cùng experiment ID để quyết định nhóm.
+For users/tenants/sessions, use sticky/stable assignment throughout the experiment. You can hash a normalized identifier combined with the experiment ID to assign the group.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
 bucket = stable_hash(experiment_id, tenant_id) % 100
@@ -151,320 +151,320 @@ else:
     group = "control"
 ```
 
-Đây là pseudocode, không phải thuật toán hash tiêu chuẩn. Cần chọn hash ổn định, không dùng dữ liệu nhạy cảm làm seed có thể bị lộ và bảo đảm cùng tenant luôn nhận cùng nhóm trong thử nghiệm.
+This is pseudocode, not a standard hash algorithm. Choose a deterministic hash, avoid exposing sensitive data as seeds, and ensure the same tenant consistently receives the same group during the experiment.
 
-Không dùng random assignment mới cho mỗi request nếu cùng một user cần trải nghiệm nhất quán hoặc hai phiên bản chia sẻ state.
+Do not re-randomize per request if a user requires a consistent experience or the two versions share state.
 
-### 4.2. Tránh phân nhóm theo đặc điểm có sẵn
+### 4.2. Avoid Bucketing by Pre-Existing Traits
 
-Không nên đưa tất cả user mới vào candidate và user cũ vào stable nếu mục tiêu là đo tác động version. User mới/cũ có thể có hành vi và dữ liệu khác nhau.
+Do not route all new users to candidate and old users to stable when measuring version impact. New and returning users often have different behaviors and data profiles.
 
-Nếu cần stratification, hãy chia ngẫu nhiên trong từng tầng, ví dụ:
+If stratification is needed, randomize within each stratum, such as:
 
-- Tenant size: nhỏ/vừa/lớn.
+- Tenant size: small/medium/large.
 - Region: APAC/EU/US.
 - Request class: search/detail/checkout.
 - Client type: web/mobile/API.
 
-Stratification giúp hai nhóm cân bằng các yếu tố quan trọng, nhưng cần đủ mẫu trong mỗi tầng và không tạo quá nhiều bucket nhỏ.
+Stratification balances important factors across both groups, provided each stratum has enough samples and you avoid creating too many tiny buckets.
 
-## 5. Giữ hai nhóm trong cùng điều kiện
+## 5. Keeping Both Groups Under Equivalent Conditions
 
-Đây là phần quan trọng nhất của so sánh. Hai nhóm nên khác nhau chủ yếu ở phiên bản hoặc thay đổi đang được đánh giá.
+This is the most critical part of comparison. The two groups should differ primarily in the version or change under evaluation.
 
-### 5.1. Các điều kiện cần kiểm soát
+### 5.1. Conditions to Control
 
-| Điều kiện | Cách giữ tương đương |
+| Condition | How to keep equivalent |
 |---|---|
-| Thời gian | Hai nhóm chạy đồng thời trong cùng cửa sổ |
-| Loại traffic | Cùng eligibility rule và request mix |
-| Region/zone | Phân nhóm trong cùng vùng nếu có thể |
-| CPU/memory limit | Cùng resource request/limit hoặc ghi rõ khác biệt |
-| Replica capacity | Đảm bảo capacity đủ và không nhóm nào bị throttling riêng |
-| Database | Cùng source/dependency và chính sách connection pool |
-| Cache | Cùng semantics; tránh candidate ghi format stable không đọc được |
-| Feature flags | Cùng giá trị các flag ngoài biến đang thử |
-| Config | Giữ cùng timeout, retry, pool, routing và rate limit |
-| Dependency | Cùng phiên bản và endpoint của downstream service |
-| Client mix | Cùng phân bố client/app/protocol version |
-| Data freshness | Cùng quy tắc snapshot/replication và thời điểm dữ liệu |
-| Instrumentation | Cùng cách đo, sampling và định nghĩa metric |
+| Time | Both groups run concurrently in the same window |
+| Traffic type | Identical eligibility rules and request mix |
+| Region/zone | Bucket within the same region when possible |
+| CPU/memory limits | Identical resource requests/limits or document differences explicitly |
+| Replica capacity | Ensure sufficient capacity and neither group throttles disproportionately |
+| Database | Same source/dependency and connection pool policies |
+| Cache | Same semantics; prevent candidate from writing formats unreadable by stable |
+| Feature flags | Identical flag values outside the tested variable |
+| Config | Keep timeouts, retries, pools, routing, and rate limits equal |
+| Dependencies | Same downstream service versions and endpoints |
+| Client mix | Equivalent client/app/protocol version distribution |
+| Data freshness | Same snapshot/replication rules and data timing |
+| Instrumentation | Identical measurement, sampling, and metric definitions |
 
-Nếu candidate được cấp gấp đôi CPU so với control, so sánh latency không còn chỉ đo ảnh hưởng code. Có thể đó là phép thử hiệu năng tổng thể của hai cấu hình, nhưng cần nêu rõ câu hỏi đã thay đổi.
+If candidate receives double the CPU of control, latency comparisons no longer isolate code impact. That may test two configuration profiles overall, but you must explicitly state that the question changed.
 
-### 5.2. Không để shared dependency làm sai kết luận
+### 5.2. Prevent Shared Dependencies from Skewing Conclusions
 
-Hai nhóm có thể dùng chung database, cache hoặc queue. Candidate có thể làm tăng tải dependency và ảnh hưởng ngược lại control. Đây là interference giữa nhóm.
+Both groups may share a database, cache, or queue. Candidate can increase dependency load and degrade control in return. This is cross-group interference.
 
-Ví dụ candidate chạy query mới gây tăng CPU database. Control cũng chậm hơn vì database dùng chung. Chênh lệch latency giữa hai nhóm có thể nhỏ, dù toàn hệ thống đang bị candidate làm xấu đi.
+For example, candidate runs a new query driving up database CPU. Control also slows down due to the shared database. The latency gap between the two groups looks small even as candidate degrades the entire system.
 
-Cần theo dõi cả:
+Track all of:
 
-- Outcome theo treatment/control.
-- Tài nguyên và latency của dependency dùng chung.
-- Tổng tải hệ thống.
-- Tác động spillover lên nhóm control.
+- Outcomes by treatment/control.
+- Resources and latency of shared dependencies.
+- Overall system load.
+- Spillover impact onto the control group.
 
-Nếu cần đo độc lập hoàn toàn, có thể dùng database/cluster riêng trong môi trường thử nghiệm, nhưng khi đó phải cân nhắc điều kiện có giống production không.
+For completely isolated measurement, a dedicated database/cluster can be used in test environments, though you must weigh how closely conditions resemble production.
 
-### 5.3. Không đổi nhiều biến cùng lúc
+### 5.3. Do Not Change Multiple Variables Simultaneously
 
-Nếu candidate vừa đổi code, database schema, cache format, retry policy và resource limit trong cùng một release, kết quả không chỉ ra được nguyên nhân nếu có vấn đề.
+If candidate alters code, database schema, cache format, retry policy, and resource limits in a single release, results cannot isolate which change caused an issue.
 
-Có thể phát hành một bundle nhiều thay đổi khi cần, nhưng giả thuyết lúc đó là đánh giá bundle tổng thể. Nếu cần hiểu tác động từng thay đổi, tách thử nghiệm hoặc dùng thiết kế factorial có chủ đích và đủ mẫu.
+Bundling changes is acceptable when necessary, provided the hypothesis evaluates the bundle as a whole. To understand individual effects, separate experiments or use intentional factorial designs with adequate sample size.
 
-## 6. Thiết kế phân phối traffic và tránh bias
+## 6. Designing Traffic Distribution and Avoiding Bias
 
 ### 6.1. Randomization
 
-Randomization giúp phân phối cả yếu tố quan sát được và không quan sát được giữa hai nhóm theo kỳ vọng thống kê.
+Randomization balances both observed and unobserved factors across groups in expectation.
 
-Quy trình cơ bản:
+Basic workflow:
 
-1. Xác định population đủ điều kiện.
-2. Chọn unit assignment.
-3. Gán treatment/control bằng cơ chế ổn định.
-4. Ghi lại assignment và version thực tế cho mỗi outcome.
-5. Kiểm tra sample ratio và phân bố đặc điểm giữa hai nhóm.
-6. Phân tích theo nhóm được gán ban đầu và ghi nhận crossover.
+1. Define the eligible population.
+2. Select the assignment unit.
+3. Assign treatment/control deterministically.
+4. Record both assignment and actual serving version for every outcome.
+5. Check sample ratios and feature balance across both groups.
+6. Analyze by initial assigned group and log crossovers.
 
 ### 6.2. Sample Ratio Mismatch
 
-Nếu dự kiến treatment 10%, control 90% nhưng log cho thấy treatment chỉ có 4%, có thể có lỗi routing, filter, telemetry hoặc assignment.
+If you expect 10% treatment and 90% control, yet logs show only 4% treatment, there may be a routing, filtering, telemetry, or assignment bug.
 
-Đây là **Sample Ratio Mismatch (SRM)**. Không nên tiếp tục phân tích kết quả như thể hai nhóm đã được phân bổ đúng.
+This is a **Sample Ratio Mismatch (SRM)**. Do not proceed with analyzing results as if the two groups were properly split.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Một nhóm có lỗi trước khi event được ghi nhận.
-- Logging chỉ hoạt động ở một version.
-- Eligibility filter khác nhau giữa hai nhóm.
-- Hash key bị null hoặc không ổn định.
-- Client reconnect đổi nhóm.
-- Request bị retry và tính nhiều lần ở một phía.
-- Metric pipeline drop event theo partition.
+- One group errors before events are logged.
+- Logging works on only one version.
+- Eligibility filters differ between groups.
+- Hash key is null or unstable.
+- Client reconnects switch groups.
+- Requests retry and count multiple times on one side.
+- Metric pipeline drops events by partition.
 
-### 6.3. Assignment khác exposure
+### 6.3. Assignment Differs from Exposure
 
-Một user được gán treatment chưa chắc đã thực sự chạy code candidate. Ví dụ routing failover đưa request sang stable, hoặc candidate chưa Ready nên request không được xử lý.
+A user assigned to treatment may not actually execute candidate code. For instance, routing failover sends requests to stable, or candidate is not Ready so requests bypass it.
 
-Phải ghi riêng:
+Record separately:
 
-- Assigned group: nhóm đã được gán.
-- Exposed version: version thực sự xử lý request/session.
-- Outcome: kết quả đo được.
+- Assigned group: the group assigned initially.
+- Exposed version: the version that actually handled the request/session.
+- Outcome: the measured result.
 
-Phân tích chính thường nên giữ theo nhóm assignment ban đầu (intention-to-treat) để tránh bias do chỉ chọn những trường hợp candidate chạy thành công. Có thể phân tích theo exposure như một góc nhìn bổ sung, nhưng cần giải thích cách chọn mẫu.
+Primary analysis should typically preserve initial assignment (intention-to-treat) to avoid selection bias from counting only cases where candidate succeeded. Exposure-based analysis can be a secondary view with selection rules clearly explained.
 
-### 6.4. Sticky routing
+### 6.4. Sticky Routing
 
-Với user, tenant hoặc session, sticky assignment tránh một đối tượng chuyển qua lại giữa stable và candidate. Điều này đặc biệt quan trọng khi:
+For users, tenants, or sessions, sticky assignment prevents an entity from bouncing between stable and candidate. This matters especially when:
 
-- Session state nằm trong cache.
-- Một workflow có nhiều request.
-- WebSocket/gRPC connection tồn tại lâu.
-- Client nhận nhiều message theo cùng protocol version.
-- Cache hoặc dữ liệu ghi có thể ảnh hưởng request tiếp theo.
+- Session state resides in cache.
+- A workflow spans multiple requests.
+- Long-lived WebSocket/gRPC connections are used.
+- Clients receive multiple messages under the same protocol version.
+- Caches or written data affect subsequent requests.
 
-Sticky routing phải có fallback khi candidate unhealthy. Khi failover, ghi nhận exposure thực tế và giữ session/data compatibility.
+Sticky routing must fall back gracefully if candidate becomes unhealthy. On failover, record actual exposure and preserve session/data compatibility.
 
-## 7. Chọn metrics: hệ thống, ứng dụng và nghiệp vụ
+## 7. Selecting Metrics: System, Application, and Business
 
-Không thể đánh giá một release chỉ bằng CPU hoặc HTTP 5xx. Nên dùng ba lớp metric.
+You cannot evaluate a release using only CPU or HTTP 5xx. Use three metric layers.
 
-### 7.1. System metrics
+### 7.1. System Metrics
 
-- CPU usage và throttling.
+- CPU usage and throttling.
 - Memory usage, RSS, heap/GC.
-- Network throughput, retransmission và connection count.
+- Network throughput, retransmissions, and connection counts.
 - File descriptor/socket usage.
-- Pod restart, OOMKilled và eviction.
-- Node pressure và scheduling delay.
-- Database CPU/IOPS/connection pool.
-- Cache hit/miss, eviction và memory.
-- Queue lag và consumer throughput.
+- Pod restarts, OOMKilled, and evictions.
+- Node pressure and scheduling delays.
+- Database CPU/IOPS/connection pools.
+- Cache hit/miss, evictions, and memory.
+- Queue lag and consumer throughput.
 
-### 7.2. Application metrics
+### 7.2. Application Metrics
 
-- Request rate theo endpoint/class.
-- Error rate theo status/reason.
-- Timeout và retry rate.
-- Latency histogram: p50, p90, p95, p99.
+- Request rate by endpoint/class.
+- Error rate by status/reason.
+- Timeout and retry rates.
+- Latency histograms: p50, p90, p95, p99.
 - Dependency latency.
 - Saturation/concurrency.
-- Serialization/validation error.
+- Serialization/validation errors.
 - Session reconnect/resume success.
 - Business operation success/failure.
 
-### 7.3. Business metrics
+### 7.3. Business Metrics
 
-- Tỷ lệ checkout hoàn tất.
-- Tỷ lệ thanh toán thành công.
-- Tỷ lệ đơn hàng được tạo hợp lệ.
-- Search result usefulness hoặc tỷ lệ click nếu có định nghĩa rõ.
-- Tỷ lệ job hoàn tất đúng hạn.
-- Tỷ lệ thao tác người dùng thành công.
-- Duplicate/lost transaction hoặc reconciliation mismatch.
+- Checkout completion rate.
+- Payment success rate.
+- Valid order creation rate.
+- Search result usefulness or click rate if clearly defined.
+- On-time job completion rate.
+- User task success rate.
+- Duplicate/lost transactions or reconciliation mismatches.
 
-Metric nghiệp vụ phải được định nghĩa theo event và denominator rõ ràng. Ví dụ conversion rate cần xác định population, cửa sổ attribution, cách xử lý user quay lại và event bị duplicate.
+Business metrics must specify events and denominators clearly. For example, conversion rate requires population definition, attribution window, handling of returning users, and duplicate event handling.
 
-### 7.4. Metric phải có nhãn version và group
+### 7.4. Metrics Must Carry Version and Group Labels
 
-Để so sánh, cần có tối thiểu:
+To compare properly, capture at minimum:
 
-- release/version hoặc image digest.
+- release/version or image digest.
 - assigned group.
 - actual serving version.
 - environment/region.
 - endpoint/request class.
-- protocol/client version nếu liên quan.
-- experiment ID và cohort ID có cardinality kiểm soát.
+- protocol/client version if relevant.
+- experiment ID and cohort ID with controlled cardinality.
 
-Không gắn raw user ID, token hoặc dữ liệu nhạy cảm vào metric label. Dùng log/trace có kiểm soát nếu cần điều tra mẫu cụ thể.
+Do not attach raw user IDs, tokens, or sensitive data to metric labels. Use controlled logs/traces when inspecting specific samples.
 
-## 8. Định nghĩa metric đúng để so sánh
+## 8. Defining Metrics Properly for Comparison
 
-### 8.1. Error rate
+### 8.1. Error Rate
 
-Cần xác định numerator và denominator:
+Specify numerator and denominator:
 
-`error_rate = số request lỗi / tổng request đủ điều kiện`
+`error_rate = failed requests / total eligible requests`
 
-Phân biệt:
+Distinguish:
 
-- 5xx do server.
-- 4xx do input/client.
-- Timeout.
-- Dependency failure.
-- Business rejection hợp lệ.
-- Retry attempt và logical operation.
+- Server 5xx.
+- Client/input 4xx.
+- Timeouts.
+- Dependency failures.
+- Valid business rejections.
+- Retry attempts vs. logical operations.
 
-Không tính mỗi retry như một logical operation nếu mục tiêu là tỷ lệ nghiệp vụ thành công. Đồng thời không bỏ retry khỏi system load vì retry vẫn tiêu tốn tài nguyên.
+Do not count each retry as a separate logical operation when measuring business success rates. At the same time, do not exclude retries from system load since retries still consume resources.
 
 ### 8.2. Latency
 
-So sánh histogram hoặc phân vị được tính từ dữ liệu đủ tương đương. Không lấy trung bình của p95 từng Pod để suy ra p95 toàn nhóm.
+Compare histograms or quantiles computed from equivalent data. Do not average per-Pod p95 values to derive group p95.
 
-Cần:
+Ensure:
 
-- Dùng cùng điểm bắt đầu/kết thúc đo.
-- Tách endpoint/request class.
-- Phân biệt server-side và end-to-end latency.
-- Xử lý timeout/censored request nhất quán.
-- Dùng cùng bucket hoặc cách tính histogram.
-- So sánh phân vị theo cùng khoảng thời gian và traffic mix.
+- Identical start/end measurement points.
+- Separation by endpoint/request class.
+- Distinction between server-side and end-to-end latency.
+- Consistent handling of timeouts/censored requests.
+- Identical histogram buckets or computation methods.
+- Percentile comparison across matching time intervals and traffic mixes.
 
-### 8.3. Throughput và saturation
+### 8.3. Throughput and Saturation
 
-Nếu candidate nhận ít request hơn, CPU thấp hơn không có nghĩa hiệu quả hơn. So sánh throughput, concurrency và tài nguyên trên mỗi operation.
+If candidate receives fewer requests, lower CPU does not mean higher efficiency. Compare throughput, concurrency, and resource cost per operation.
 
-Ví dụ:
+Examples:
 
-- CPU tổng theo Pod.
-- CPU trên 1.000 request.
-- Database query trên mỗi checkout thành công.
-- Memory peak theo số active connection.
-- Queue lag theo số event được xử lý.
+- Total CPU per Pod.
+- CPU per 1,000 requests.
+- Database queries per successful checkout.
+- Peak memory per active connection.
+- Queue lag relative to processed events.
 
-### 8.4. Business outcome
+### 8.4. Business Outcomes
 
-Chọn denominator phù hợp với cơ hội phát sinh outcome. Ví dụ payment success rate nên tính trên các payment attempt đủ điều kiện, không chia cho tổng request API của mọi loại.
+Choose a denominator matching the opportunity for the outcome. For instance, payment success rate should divide by eligible payment attempts, not total API requests of all types.
 
-Cần kiểm tra event completeness: nếu candidate không emit event do bug instrumentation, tỷ lệ thành công có thể trông cao hoặc thấp sai lệch.
+Verify event completeness: if candidate fails to emit events due to an instrumentation bug, success rates can appear artificially high or low.
 
-## 9. Cửa sổ quan sát và yếu tố thời gian
+## 9. Observation Windows and Temporal Factors
 
-### 9.1. Hai nhóm phải được so sánh đồng thời
+### 9.1. Both Groups Must Be Compared Concurrently
 
-So sánh candidate lúc cao điểm với stable lúc thấp điểm là không hợp lệ. Ưu tiên chạy đồng thời trong cùng cửa sổ.
+Comparing candidate at peak hours against stable at off-peak hours is invalid. Prefer concurrent execution within the same window.
 
-Cửa sổ cần bao phủ:
+The window must cover:
 
-- Khung giờ cao điểm và thấp điểm liên quan.
-- Chu kỳ cache warm-up/expiry.
-- Chu kỳ batch hoặc scheduler.
-- Chu kỳ thanh toán/đối soát.
-- Thời gian đủ để có số mẫu cần thiết.
-- Độ trễ của metric pipeline.
+- Relevant peak and off-peak hours.
+- Cache warm-up/expiry cycles.
+- Batch or scheduler cycles.
+- Payment/reconciliation cycles.
+- Duration sufficient for required sample sizes.
+- Metric pipeline ingestion delay.
 
-### 9.2. Không dừng quá sớm
+### 9.2. Do Not Stop Too Early
 
-Nếu liên tục nhìn dashboard và dừng ngay khi candidate có kết quả tốt, xác suất kết luận nhầm tăng lên. Đây là vấn đề multiple looks/sequential testing.
+Continuously watching dashboards and stopping as soon as candidate looks good increases false conclusions. This is the multiple looks / sequential testing problem.
 
-Có thể chọn một trong các cách:
+Choose one approach:
 
-- Xác định trước sample size và thời lượng tối thiểu.
-- Dùng sequential testing với alpha-spending hoặc phương pháp được thiết kế cho việc xem kết quả nhiều lần.
-- Đặt guardrail tự động dừng khi có nguy cơ an toàn, nhưng tách quyết định dừng vì an toàn khỏi kết luận hiệu quả thống kê.
+- Pre-determine sample size and minimum duration.
+- Use sequential testing with alpha-spending or methods built for repeated peeking.
+- Set automated safety guardrails to stop on risk, while separating safety stops from statistical efficacy claims.
 
-Không nên kéo dài thử nghiệm chỉ để chờ kết quả thuận lợi. Nếu đã đủ mẫu hoặc đã chạm guardrail, hành động theo kế hoạch.
+Do not extend an experiment solely hoping for favorable results. Once sample targets are met or guardrails trip, follow the plan.
 
-### 9.3. Mùa vụ và khác biệt theo thời gian
+### 9.3. Seasonality and Time Differences
 
-Nếu không thể chạy control đồng thời, so sánh trước/sau có thể dùng phương pháp như difference-in-differences với nhóm tham chiếu và giả định xu hướng song song. Tuy nhiên, phương pháp này cần kiểm tra giả định và không mạnh bằng randomization tốt trong cùng thời điểm.
+When concurrent control is impossible, before/after comparisons can use methods such as difference-in-differences with a reference group and parallel-trends assumptions. However, such methods rely on stricter assumptions to verify and are weaker than concurrent randomization.
 
-Không chỉ so sánh "thứ Hai tuần trước" với "thứ Hai tuần này" mà bỏ qua campaign, holiday, data volume hoặc thay đổi hạ tầng.
+Do not simply compare "last Monday" with "this Monday" while ignoring campaigns, holidays, data volume, or infrastructure changes.
 
-## 10. Cỡ mẫu và ý nghĩa thống kê
+## 10. Sample Size and Statistical Significance
 
-### 10.1. Vì sao cần đủ mẫu?
+### 10.1. Why Enough Samples Are Needed
 
-Một vài lỗi trong 100 request có thể làm error rate biến động rất lớn. Khi sample size nhỏ, confidence interval rộng và khó phân biệt thay đổi thật với nhiễu ngẫu nhiên.
+A few errors out of 100 requests cause large swings in error rate. At small sample sizes, confidence intervals are wide and real effects are hard to distinguish from random noise.
 
-Cỡ mẫu cần xét:
+Sample sizing considers:
 
 - Baseline rate/variance.
 - Minimum detectable effect (MDE).
-- Mức ý nghĩa thống kê (alpha).
+- Significance level (alpha).
 - Statistical power (1 - beta).
-- Tỷ lệ treatment/control.
-- Đơn vị randomization và correlation giữa các quan sát.
+- Treatment/control split ratio.
+- Randomization unit and correlation across observations.
 
-Nếu phân nhóm theo tenant nhưng mỗi tenant tạo hàng nghìn request tương quan, không thể coi mọi request là các quan sát độc lập. Cần phân tích ở cấp unit hoặc dùng phương pháp điều chỉnh clustering.
+If bucketing by tenant where each tenant produces thousands of correlated requests, do not treat every request as independent. Analyze at the unit level or apply clustering adjustments.
 
-### 10.2. MDE và power
+### 10.2. MDE and Power
 
-- **MDE:** mức thay đổi nhỏ nhất mà thử nghiệm được thiết kế để phát hiện.
-- **Alpha:** xác suất false positive được chấp nhận theo thiết kế.
-- **Power:** xác suất phát hiện hiệu ứng ở mức MDE nếu hiệu ứng thực sự tồn tại.
+- **MDE:** smallest effect the experiment is designed to detect.
+- **Alpha:** acceptable false-positive probability by design.
+- **Power:** probability of detecting an effect of size MDE if it truly exists.
 
-MDE không phải mức thay đổi candidate chắc chắn đạt. Nó là mục tiêu thiết kế thử nghiệm để biết cần bao nhiêu mẫu và bao lâu.
+MDE is not the effect size candidate is guaranteed to achieve. It is a planning target used to calculate required sample size and duration.
 
-Không cần biến mọi quyết định rollout thành bài thống kê phức tạp. Với guardrail an toàn, có thể dùng ngưỡng kỹ thuật rõ ràng. Với kết luận cải thiện nhỏ về conversion hoặc latency, cần thiết kế mẫu và phân tích phù hợp.
+Not every rollout needs heavy statistical machinery. Safety guardrails can use clear engineering thresholds. Small improvements in conversion or latency require proper sample sizing and analysis.
 
-### 10.3. Confidence interval
+### 10.3. Confidence Intervals
 
-Báo cáo chênh lệch kèm confidence interval, không chỉ một điểm ước lượng.
+Report differences alongside confidence intervals, not just point estimates.
 
-Ví dụ minh họa:
+Illustrative example:
 
-- Control error rate: 0,80%.
-- Treatment error rate: 0,82%.
-- Chênh lệch: +0,02 điểm phần trăm.
-- 95% CI của chênh lệch: [-0,04; +0,08] điểm phần trăm.
+- Control error rate: 0.80%.
+- Treatment error rate: 0.82%.
+- Difference: +0.02 percentage points.
+- 95% CI of difference: [-0.04; +0.08] percentage points.
 
-Kết quả này chưa chứng minh treatment tốt hơn hoặc tệ hơn; khoảng ước lượng còn bao gồm cả hai hướng. Nếu guardrail cho phép tăng tối đa 0,1 điểm phần trăm, kết quả có thể phù hợp với biên đó tùy thiết kế và mức tin cậy yêu cầu.
+This result proves neither superiority nor inferiority; the interval spans both directions. If a guardrail allows up to +0.1 percentage points, this result may fall within that bound depending on design and confidence requirements.
 
-Số liệu chỉ là ví dụ. Cách tính confidence interval phải phù hợp với metric (tỷ lệ, trung bình, phân vị, cluster assignment) và giả định dữ liệu.
+Numbers are illustrative. Confidence interval formulas must match the metric (proportion, mean, quantile, cluster assignment) and data assumptions.
 
-### 10.4. Ý nghĩa thống kê và ý nghĩa thực tế
+### 10.4. Statistical vs. Practical Significance
 
-Một cải thiện 0,1 ms có thể có ý nghĩa thống kê với lượng request rất lớn nhưng không có ý nghĩa sản phẩm. Ngược lại, một thay đổi lớn về conversion có thể chưa đạt significance vì sample quá ít.
+A 0.1 ms improvement may be statistically significant at huge request volumes yet have zero product impact. Conversely, a large conversion shift may lack significance due to tiny sample sizes.
 
-Báo cáo cần trả lời:
+Reports should answer:
 
-- Độ lớn hiệu ứng là bao nhiêu?
-- Khoảng bất định ra sao?
-- Có vượt ngưỡng có ý nghĩa nghiệp vụ không?
-- Guardrail có bị xấu đi không?
-- Kết quả có nhất quán theo cohort/region/request class không?
-- Có spillover hoặc lỗi đo lường không?
+- What is the effect size?
+- What is the uncertainty interval?
+- Does it cross a business-meaningful threshold?
+- Did any guardrails degrade?
+- Are results consistent across cohorts/regions/request classes?
+- Is there spillover or measurement error?
 
-## 11. Phân tích theo cohort và kiểm tra tính tương đương
+## 11. Cohort Analysis and Equivalence Checks
 
-### 11.1. Kiểm tra phân bố trước khi so outcome
+### 11.1. Check Distribution Before Reading Outcomes
 
-Trước khi đọc kết quả, kiểm tra treatment/control có tương đương ở:
+Before interpreting outcomes, verify treatment/control equivalence across:
 
 - Region/zone.
 - Tenant size.
@@ -476,290 +476,289 @@ Trước khi đọc kết quả, kiểm tra treatment/control có tương đươ
 - Cache hit state.
 - Traffic source.
 
-Nếu phân bố khác nhiều, có thể assignment hoặc routing bị lỗi. Cần điều tra trước khi diễn giải hiệu ứng.
+Large imbalances suggest broken assignment or routing. Investigate before interpreting effects.
 
-### 11.2. Stratified analysis
+### 11.2. Stratified Analysis
 
-Tổng thể có thể che giấu tác động khác nhau giữa các nhóm. Ví dụ candidate nhanh hơn cho request nhỏ nhưng chậm hơn cho request lớn.
+Overall aggregates can mask opposing effects across subgroups. For example, candidate might be faster on small requests yet slower on large ones.
 
-Phân tích thêm theo cohort có ý nghĩa:
+Analyze meaningful cohorts:
 
 - Region.
 - Endpoint.
 - Tenant size.
 - Client/protocol version.
-- Cold-cache vs warm-cache.
+- Cold-cache vs. warm-cache.
 - Request payload size.
 - Traffic source.
 
-Không phân tích quá nhiều cohort rồi chọn cohort có kết quả đẹp nhất. Xác định trước các subgroup quan trọng hoặc ghi rõ kết quả là exploratory.
+Do not slice into dozens of cohorts and pick the prettiest one. Pre-specify key subgroups or label extra breakdowns as exploratory.
 
-### 11.3. Simpson's paradox
+### 11.3. Simpson's Paradox
 
-Một tỷ lệ tổng hợp có thể đảo chiều khi phân bố nhóm con khác nhau.
+An aggregate rate can reverse direction when subgroup proportions differ.
 
-Ví dụ candidate có tỷ lệ thành công cao hơn trong từng nhóm request nhỏ/lớn, nhưng tổng thể thấp hơn vì candidate nhận nhiều request khó hơn. Ngược lại cũng có thể xảy ra.
+For example, candidate has higher success rates in both small and large request groups, yet lower overall success because candidate received disproportionately more hard requests. The reverse can also occur.
 
-Vì vậy, so sánh cần có:
+Therefore, comparisons should include:
 
-- Tổng thể theo assignment.
-- Kết quả theo các tầng quan trọng.
-- Phân bố traffic giữa các tầng.
-- Phương pháp chuẩn hóa/điều chỉnh nếu cần.
+- Aggregate by assignment.
+- Results across key strata.
+- Traffic distribution across strata.
+- Normalization/adjustment methods when needed.
 
-Không tự động loại bỏ nhóm khó chỉ vì nó làm kết quả xấu.
+Never automatically exclude hard cohorts merely because they pull results down.
 
-## 12. Guardrail và quy tắc quyết định
+## 12. Guardrails and Decision Rules
 
-### 12.1. Guardrail là giới hạn an toàn
+### 12.1. Guardrails Are Safety Boundaries
 
-Primary metric trả lời candidate có đạt mục tiêu không. Guardrail bảo đảm candidate không làm hỏng những điều quan trọng khác.
+The primary metric answers whether candidate meets its goal. Guardrails ensure candidate does not break other critical invariants.
 
-Ví dụ:
+Examples:
 
-| Nhóm | Metric | Điều kiện minh họa |
+| Category | Metric | Illustrative condition |
 |---|---|---|
-| Reliability | HTTP 5xx | Không vượt stable quá biên cho phép |
-| Availability | Successful operation rate | Không giảm dưới SLO |
-| Latency | p99 | Không vượt ngưỡng người dùng chịu được |
-| Data correctness | Duplicate/missing record | Không tăng ngoài ngưỡng |
-| Dependency | DB CPU/connection saturation | Không vượt capacity budget |
-| Cost | CPU/request hoặc cost/operation | Không tăng quá mức đã chấp thuận |
-| Security | Authorization failure/leak | Không có regression nghiêm trọng |
-| User experience | Checkout/payment completion | Không suy giảm quá biên non-inferiority |
+| Reliability | HTTP 5xx | Does not exceed stable beyond allowed margin |
+| Availability | Successful operation rate | Does not fall below SLO |
+| Latency | p99 | Stays below user-tolerable limit |
+| Data correctness | Duplicate/missing records | No increase outside limits |
+| Dependency | DB CPU/connection saturation | Within capacity budget |
+| Cost | CPU/request or cost/operation | Does not exceed approved budget |
+| Security | Authorization failures/leaks | Zero critical regressions |
+| User experience | Checkout/payment completion | Does not degrade beyond non-inferiority margin |
 
-Các ngưỡng phải được định nghĩa trước khi xem kết quả. Lỗi bảo mật hoặc data corruption nghiêm trọng có thể là điều kiện dừng ngay, không cần chờ đủ sample size.
+Thresholds must be defined before inspecting results. Severe security bugs or data corruption are immediate stop triggers without waiting for full sample size.
 
-### 12.2. Ba quyết định chính
+### 12.2. Three Core Decisions
 
-- **Promote:** primary metric đạt mục tiêu hoặc non-inferiority đạt; guardrail đạt; sample và cửa sổ quan sát đủ.
-- **Pause:** dữ liệu chưa đủ, phân nhóm sai, metric pipeline lỗi hoặc có tín hiệu cần điều tra.
-- **Rollback:** guardrail vi phạm, data correctness/security có vấn đề hoặc candidate gây suy giảm vượt ngưỡng.
+- **Promote:** primary metric achieves target or passes non-inferiority; guardrails hold; samples and window are sufficient.
+- **Pause:** insufficient data, broken bucketing, metric pipeline failures, or signals needing investigation.
+- **Rollback:** guardrails breached, data correctness/security compromised, or candidate degrades beyond threshold.
 
-Không promote chỉ vì CPU thấp hơn nếu latency hoặc business outcome xấu đi. Không rollback chỉ vì một metric nhiễu nhỏ nếu chưa chạm guardrail; cần xem mức độ nghiêm trọng và độ tin cậy của tín hiệu.
+Do not promote simply because CPU is lower if latency or business outcomes worsen. Do not rollback on minor metric noise below guardrails; weigh severity and signal confidence.
 
-### 12.3. Quy tắc dừng khẩn cấp
+### 12.3. Emergency Stop Rules
 
-Một số điều kiện không cần đợi phân tích thống kê:
+Certain conditions bypass statistical waiting:
 
-- Mất dữ liệu hoặc ghi sai dữ liệu.
-- Lộ dữ liệu giữa tenant/user.
+- Data loss or incorrect writes.
+- Cross-tenant/cross-user data leakage.
 - Authorization bypass.
-- Duplicate payment hoặc side effect không thể đảo ngược.
-- Error rate vượt hard SLO.
-- Dependency saturation đe dọa toàn hệ thống.
-- Candidate gây ảnh hưởng đáng kể tới control qua shared dependency.
+- Duplicate payments or irreversible side effects.
+- Error rate exceeding hard SLO.
+- Dependency saturation threatening the entire system.
+- Candidate severely degrading control via shared dependencies.
 
-Khi đó dừng exposure trước, sau đó điều tra nguyên nhân và dữ liệu.
+In those cases, halt exposure first, then investigate root cause and data impact.
 
-## 13. Quy trình triển khai thử nghiệm có đối chứng
+## 13. Controlled Experiment Rollout Workflow
 
-### Bước 1 — Chuẩn bị
+### Step 1 — Preparation
 
-- Ghi release ID, image digest và config revision.
-- Chọn primary metric, guardrails và MDE.
-- Chọn unit assignment và eligibility.
-- Xác định tỷ lệ treatment/control.
-- Kiểm tra instrumentation hai version.
-- Xác định cửa sổ tối thiểu và điều kiện dừng.
+- Record release ID, image digest, and config revision.
+- Choose primary metric, guardrails, and MDE.
+- Choose assignment unit and eligibility.
+- Set treatment/control split ratio.
+- Verify instrumentation on both versions.
+- Define minimum window and stop conditions.
 
-### Bước 2 — Kiểm tra trước khi nhận traffic
+### Step 2 — Pre-Traffic Checks
 
-- Contract/integration test đạt.
-- Candidate Ready và capacity đủ.
-- Stable/candidate cùng dependency hoặc khác biệt đã được ghi rõ.
-- Session/cache/schema tương thích.
-- Rollback đã diễn tập ở mức phù hợp.
-- Dashboard hiển thị version và group chính xác.
+- Contract/integration tests pass.
+- Candidate Ready with sufficient capacity.
+- Stable/candidate share dependencies or differences are documented.
+- Session/cache/schema compatibility verified.
+- Rollback rehearsed appropriately.
+- Dashboards display version and group accurately.
 
-### Bước 3 — Mở exposure nhỏ
+### Step 3 — Small Exposure
 
-Ví dụ bắt đầu 1–5% treatment tùy rủi ro. Kiểm tra routing, sample ratio, error, saturation và data correctness. Tỷ lệ nhỏ không thay thế guardrail.
+For example, start at 1–5% treatment depending on risk. Check routing, sample ratios, errors, saturation, and data correctness. Small percentages do not replace guardrails.
 
-### Bước 4 — Chạy đồng thời
+### Step 4 — Concurrent Execution
 
-- Giữ control tiếp tục chạy stable.
-- Giữ assignment ổn định.
-- Không thay đổi config không liên quan.
-- Thu thập cùng metrics cho hai nhóm.
-- Theo dõi shared dependencies và spillover.
-- Đợi đủ mẫu và bao phủ thời gian cần thiết.
+- Keep control running stable.
+- Keep assignment stable.
+- Do not alter unrelated configs.
+- Collect identical metrics for both groups.
+- Monitor shared dependencies and spillover.
+- Wait for sufficient samples and time coverage.
 
-### Bước 5 — Phân tích
+### Step 5 — Analysis
 
-- Kiểm tra sample ratio mismatch.
-- Kiểm tra phân bố traffic/cohort.
-- So primary metric và confidence interval.
-- So guardrails và business outcomes.
-- Kiểm tra metric completeness và actual exposure.
-- Đánh giá tác động theo cohort đã định trước.
+- Check for sample ratio mismatch.
+- Check traffic/cohort distribution.
+- Compare primary metric and confidence intervals.
+- Compare guardrails and business outcomes.
+- Check metric completeness and actual exposure.
+- Evaluate effects across pre-defined cohorts.
 
-### Bước 6 — Quyết định
+### Step 6 — Decision
 
-- Promote một bước exposure tiếp theo nếu đủ bằng chứng.
-- Pause nếu dữ liệu hoặc assignment không đáng tin.
-- Rollback nếu guardrail vi phạm.
-- Ghi quyết định, số liệu, cửa sổ và người phê duyệt.
+- Promote to the next exposure step if evidence suffices.
+- Pause if data or assignment is untrustworthy.
+- Rollback if guardrails are breached.
+- Record decision, numbers, window, and approver.
 
-### Bước 7 — Kết thúc control
+### Step 7 — Conclude Control
 
-Khi candidate đã được promote rộng hơn:
+Once candidate is promoted broadly:
 
-- Giữ control đủ lâu theo thiết kế nếu cần xác nhận.
-- Sau đó đóng experiment có chủ đích.
-- Không tiếp tục chia traffic nếu đã thay đổi mục tiêu hoặc control không còn đại diện.
-- Lưu kết quả và các giới hạn của kết luận.
+- Keep control long enough per design if confirmation is needed.
+- Intentionally close out the experiment afterward.
+- Do not continue splitting traffic once goals change or control is no longer representative.
+- Archive results and conclusion caveats.
 
-## 14. Ví dụ thực hành: so sánh API v2 với stable v1
+## 14. Practical Example: Comparing API v2 vs. Stable v1
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một API xử lý checkout có phiên bản stable v1 và candidate v2. v2 thay đổi cách tính shipping fee và tối ưu truy vấn tồn kho. Mục tiêu là giảm latency mà không làm giảm tỷ lệ checkout thành công hoặc sai số tiền.
+A checkout API has stable v1 and candidate v2. v2 modifies shipping fee calculation and optimizes inventory queries. The goal is reducing latency without hurting checkout completion or miscalculating amounts.
 
-### 14.2. Thiết kế
+### 14.2. Design
 
-- **Population:** checkout request đủ điều kiện, không bao gồm internal test và health check.
-- **Unit assignment:** tenant hoặc user ID ổn định.
-- **Control:** 90% dùng v1.
-- **Treatment:** 10% dùng v2.
-- **Primary metric:** p95 end-to-end latency của checkout.
-- **Guardrails:** checkout success, payment success, shipping fee mismatch, inventory reservation failure, 5xx, DB saturation.
-- **Conditions:** cùng region, database, feature flags liên quan, timeout, retry và instrumentation.
-- **Window:** đủ mẫu và bao phủ giờ cao điểm/thấp điểm cùng một chu kỳ nghiệp vụ phù hợp.
+- **Population:** eligible checkout requests excluding internal tests and health checks.
+- **Assignment unit:** deterministic tenant or user ID.
+- **Control:** 90% on v1.
+- **Treatment:** 10% on v2.
+- **Primary metric:** p95 end-to-end checkout latency.
+- **Guardrails:** checkout success, payment success, shipping fee mismatch, inventory reservation failures, 5xx, DB saturation.
+- **Conditions:** identical region, database, relevant feature flags, timeouts, retries, and instrumentation.
+- **Window:** sufficient samples spanning peak/off-peak hours and an appropriate business cycle.
 
-### 14.3. Kiểm tra trước khi phân tích
+### 14.3. Pre-Analysis Checks
 
-Giả sử sau 2 giờ:
+Suppose after 2 hours:
 
-- Assignment dự kiến: 10% treatment.
-- Log outcome: 7% treatment.
-- Treatment có tỷ lệ request bị timeout trước khi ghi metric cao hơn.
-- Candidate được route chủ yếu vào một region.
+- Expected assignment: 10% treatment.
+- Outcome logs: 7% treatment.
+- Treatment shows a higher rate of requests timing out before metrics are recorded.
+- Candidate is routed predominantly into a single region.
 
-Không nên kết luận từ latency hiện có. Cần điều tra SRM, telemetry loss và routing bias. Các request timeout bị thiếu khỏi denominator có thể khiến candidate trông nhanh hơn một cách giả tạo.
+Do not conclude from current latency numbers. Investigate SRM, telemetry loss, and routing bias. Missing timed-out requests from the denominator can make candidate appear artificially faster.
 
-### 14.4. Kết quả giả định
+### 14.4. Hypothetical Results
 
-Sau khi sửa instrumentation và chạy đủ cửa sổ:
+After fixing instrumentation and running an adequate window:
 
-| Metric | Control v1 | Treatment v2 | Diễn giải |
+| Metric | Control v1 | Treatment v2 | Interpretation |
 |---|---:|---:|---|
-| p95 checkout latency | 620 ms | 560 ms | Candidate thấp hơn 60 ms |
-| Checkout success | 98,7% | 98,6% | Chênh lệch nhỏ, cần CI/non-inferiority |
-| Payment failure | 0,42% | 0,43% | Theo dõi guardrail |
-| Shipping mismatch | 0 | 0 | Không thấy mismatch trong mẫu |
-| DB CPU | 58% | 61% | Có tăng, còn trong budget giả định |
-| HTTP 5xx | 0,35% | 0,36% | Chênh lệch nhỏ, xem CI và hard threshold |
+| p95 checkout latency | 620 ms | 560 ms | Candidate is 60 ms lower |
+| Checkout success | 98.7% | 98.6% | Small difference, check CI/non-inferiority |
+| Payment failure | 0.42% | 0.43% | Monitor guardrail |
+| Shipping mismatch | 0 | 0 | No mismatches observed in sample |
+| DB CPU | 58% | 61% | Slight increase, within assumed budget |
+| HTTP 5xx | 0.35% | 0.36% | Small difference, check CI and hard threshold |
 
-Các con số chỉ là ví dụ minh họa, không phải kết quả thực tế. Không thể tuyên bố v2 tốt hơn chỉ từ bảng điểm ước lượng. Cần sample size, confidence interval, phân tích cohort và guardrail đã định nghĩa trước.
+Numbers are illustrative only, not actual results. You cannot declare v2 better from a point-estimate table alone. You need sample size, confidence intervals, cohort breakdowns, and pre-defined guardrails.
 
-### 14.5. Quyết định giả định
+### 14.5. Hypothetical Decision
 
-Nếu p95 cải thiện có ý nghĩa thực tế, checkout success đạt non-inferiority, shipping mismatch vẫn bằng 0 và DB còn đủ capacity, có thể tăng treatment lên bước tiếp theo.
+If p95 shows a practically meaningful improvement, checkout success passes non-inferiority, shipping mismatches stay at 0, and DB retains headroom, treatment can expand to the next step.
 
-Nếu checkout success có khoảng tin cậy vượt biên suy giảm cho phép hoặc shipping mismatch xuất hiện, pause/rollback và điều tra trước khi mở rộng.
+If checkout success confidence intervals breach the allowed degradation margin or shipping mismatches appear, pause/rollback and investigate before expanding.
 
-## 15. Khi không thể randomize: phương pháp thay thế và giới hạn
+## 15. When Randomization Is Not Possible: Alternatives and Limits
 
-Một số môi trường không thể phân nhóm ngẫu nhiên theo request/user, ví dụ cluster production riêng theo region hoặc thiết bị chuyên dụng.
+Some environments cannot randomize per request/user, such as regional production clusters or dedicated hardware appliances.
 
-Có thể cân nhắc:
+Consider:
 
-- Matched cohorts: ghép các tenant/cluster có đặc điểm gần nhau.
-- Difference-in-differences: so thay đổi trước/sau giữa nhóm được cập nhật và nhóm tham chiếu.
-- Stepped rollout: lần lượt mở version ở các nhóm, giữ nhóm chưa cập nhật làm tham chiếu tạm thời.
-- Synthetic control hoặc mô hình dự báo baseline cho trường hợp có dữ liệu lịch sử phù hợp.
+- Matched cohorts: pair tenants/clusters with similar characteristics.
+- Difference-in-differences: compare before/after changes between updated and reference groups.
+- Stepped rollout: roll out versions sequentially across groups, using un-updated groups as temporary references.
+- Synthetic controls or baseline forecasting models when suitable historical data exists.
 
-Các phương pháp này cần giả định mạnh hơn. Matched cohorts không kiểm soát được yếu tố không quan sát; difference-in-differences cần giả định xu hướng song song; stepped rollout có thể bị ảnh hưởng bởi thời gian và thứ tự triển khai.
+These methods carry stronger assumptions. Matched cohorts cannot control unobserved factors; difference-in-differences requires parallel trends; stepped rollouts can be confounded by time and rollout order.
 
-Khi dùng phương pháp thay thế, báo cáo rõ:
+When using alternatives, explicitly report:
 
-- Vì sao không randomize.
-- Cách chọn nhóm tham chiếu.
-- Các yếu tố đã match/điều chỉnh.
-- Giả định chưa thể kiểm chứng.
-- Phân tích độ nhạy.
-- Mức độ chắc chắn thấp hơn so với thử nghiệm ngẫu nhiên đồng thời.
+- Why randomization was not feasible.
+- How reference groups were chosen.
+- Factors matched/adjusted for.
+- Unverifiable assumptions.
+- Sensitivity analysis.
+- Lower certainty compared to concurrent randomized experiments.
 
-## 16. Các sai lầm thường gặp
+## 16. Common Pitfalls
 
-1. **So sánh trước và sau deploy rồi quy mọi thay đổi cho code.** Tải, mùa vụ và dependency có thể đã đổi; dùng control đồng thời khi có thể.
-2. **Chia traffic theo tỷ lệ nhưng không randomize.** Candidate có thể nhận một cohort khác hẳn; kiểm tra assignment và cân bằng.
-3. **Gán treatment theo region duy nhất.** Khác biệt hạ tầng vùng trở thành confounder; phân nhóm trong cùng region hoặc có thiết kế cluster phù hợp.
-4. **Đổi code và config cùng lúc.** Không biết yếu tố nào gây ra kết quả; xác định rõ đang đánh giá code hay cả release bundle.
-5. **Không kiểm tra Sample Ratio Mismatch.** Telemetry/routing lỗi làm sai mẫu; xác minh tỷ lệ assignment và exposure.
-6. **Chỉ phân tích request thành công.** Candidate timeout bị loại khỏi mẫu và trông nhanh hơn; định nghĩa denominator bao gồm lỗi/timeout phù hợp.
-7. **Gộp mọi endpoint thành một latency.** Traffic mix khác nhau che giấu regression; phân tầng theo request class.
-8. **Dùng average thay cho histogram/percentile.** Tail latency xấu bị che; xem p95/p99 và phân bố.
-9. **Xem mỗi request là độc lập khi randomize theo tenant.** Confidence interval quá hẹp; điều chỉnh clustering.
-10. **Xem dashboard liên tục rồi dừng khi đẹp.** Tăng false positive; xác định sample/time hoặc dùng sequential method.
-11. **Chọn metric sau khi thấy kết quả.** Dễ cherry-pick; định nghĩa primary metric trước.
-12. **Bỏ qua shared dependency.** Candidate có thể làm control chậm theo; theo dõi spillover và tổng tải.
-13. **Chỉ nhìn system metric.** CPU thấp không đồng nghĩa checkout thành công; kết hợp business outcome.
-14. **Chỉ nhìn business metric.** Có thể bỏ qua saturation hoặc lỗi vận hành tiềm ẩn; dùng guardrail kỹ thuật.
-15. **Không ghi version thực tế xử lý outcome.** Assignment khác exposure; instrument cả hai.
-16. **Promote khi chưa đủ mẫu.** Kết quả nhiễu bị hiểu thành cải thiện; chờ tiêu chí đã định.
-17. **Để candidate ghi state không tương thích.** Rollback có thể ảnh hưởng control; kiểm tra cache/schema/session compatibility trước.
-18. **Không lưu experiment configuration.** Không tái tạo được kết quả; lưu release ID, assignment, metric definition và time window.
+1. **Comparing before/after deploy and attributing everything to code.** Load, seasonality, and dependencies may have shifted; use concurrent control when possible.
+2. **Splitting traffic proportionally without randomizing.** Candidate may receive an unrepresentative cohort; verify assignment and balance.
+3. **Assigning treatment to a single region.** Regional infrastructure differences become confounders; bucket within regions or design clusters accordingly.
+4. **Changing code and config simultaneously.** Impossible to tell which factor drove outcomes; clarify whether you are evaluating code or the full release bundle.
+5. **Skipping Sample Ratio Mismatch checks.** Broken telemetry/routing skews samples; verify assignment and exposure ratios.
+6. **Analyzing only successful requests.** Candidate timeouts get dropped and make candidate look faster; define denominators to include failures/timeouts appropriately.
+7. **Lumping all endpoints into one latency.** Differing traffic mixes hide regressions; stratify by request class.
+8. **Using average instead of histograms/percentiles.** Bad tail latency stays hidden; inspect p95/p99 and distributions.
+9. **Treating every request as independent under tenant randomization.** Confidence intervals become too narrow; adjust for clustering.
+10. **Peeking at dashboards continuously and stopping when pretty.** Inflates false positives; lock sample/time rules or use sequential testing.
+11. **Choosing metrics after seeing results.** Invites cherry-picking; lock primary metrics upfront.
+12. **Ignoring shared dependencies.** Candidate may slow control down too; monitor spillover and total load.
+13. **Looking only at system metrics.** Low CPU does not mean checkout succeeds; combine with business outcomes.
+14. **Looking only at business metrics.** May miss saturation or latent operational faults; use technical guardrails.
+15. **Not logging actual serving version for outcomes.** Assignment differs from exposure; instrument both.
+16. **Promoting before sufficient samples.** Random noise gets mistaken for improvement; wait for defined criteria.
+17. **Allowing candidate to write incompatible state.** Rollback can break control; verify cache/schema/session compatibility upfront.
+18. **Not archiving experiment configuration.** Results become irreproducible; log release ID, assignment, metric definitions, and time window.
 
-## 17. Checklist trước khi so sánh phiên bản
+## 17. Pre-Comparison Checklist
 
-| Hạng mục | Câu hỏi kiểm tra | Bằng chứng |
+| Item | Check question | Evidence |
 |---|---|---|
-| Hypothesis | Đã nêu thay đổi và outcome cần đo? | Experiment brief |
-| Primary metric | Có metric chính và denominator rõ? | Metric specification |
-| Guardrails | Có hard limit và non-inferiority margin? | SLO/guardrail sheet |
-| Population | Eligibility rule có giống nhau? | Routing rule |
-| Assignment | Unit và hash/randomization ổn định? | Assignment implementation |
-| Sample ratio | Có kiểm tra SRM? | Assignment dashboard |
-| Exposure | Biết version thực tế xử lý outcome? | Version telemetry |
-| Conditions | Region/config/dependency/resource tương đương? | Environment matrix |
-| Shared state | Cache/session/schema có tương thích? | Compatibility test |
-| Instrumentation | Metric được emit đồng nhất? | Telemetry contract |
-| Sample size | Có MDE/power hoặc thời lượng hợp lý? | Experiment plan |
-| Time window | Bao phủ traffic cycle cần thiết? | Observation schedule |
-| Statistics | Có CI và xử lý repeated looks/clustering? | Analysis method |
-| Spillover | Có theo dõi tác động lên control/dependency? | Dependency dashboard |
-| Rollback | Có điều kiện dừng và rollback? | Runbook |
-| Decision record | Có lưu dữ liệu, giới hạn và người quyết định? | Release report |
+| Hypothesis | Are the change and target outcome stated? | Experiment brief |
+| Primary metric | Are primary metric and denominator clear? | Metric specification |
+| Guardrails | Are hard limits and non-inferiority margins defined? | SLO/guardrail sheet |
+| Population | Are eligibility rules identical? | Routing rules |
+| Assignment | Are unit and hash/randomization deterministic? | Assignment implementation |
+| Sample ratio | Is SRM checked? | Assignment dashboard |
+| Exposure | Is actual serving version recorded for outcomes? | Version telemetry |
+| Conditions | Are region/config/dependency/resources equivalent? | Environment matrix |
+| Shared state | Are cache/session/schema compatible? | Compatibility tests |
+| Instrumentation | Are metrics emitted consistently? | Telemetry contract |
+| Sample size | Are MDE/power or reasonable duration planned? | Experiment plan |
+| Time window | Are required traffic cycles covered? | Observation schedule |
+| Statistics | Are CIs computed and repeated looks/clustering handled? | Analysis method |
+| Spillover | Is impact on control/dependencies monitored? | Dependency dashboard |
+| Rollback | Are stop and rollback conditions defined? | Runbook |
+| Decision record | Are data, limits, and decision makers archived? | Release report |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** Vì sao nhóm đối chứng chạy đồng thời thường đáng tin hơn so sánh trước/sau deploy?
+**Q1.** Why is a concurrent control group usually more reliable than before/after deploy comparisons?
 
-*Gợi ý trả lời:* Hai nhóm cùng chịu biến động thời gian, traffic và dependency; khác biệt có cơ hội phản ánh tác động của version hơn. Vẫn phải kiểm tra assignment và spillover.
+*Suggested answer:* Both groups experience the same temporal, traffic, and dependency fluctuations; differences are more likely to reflect version impact. Assignment and spillover still require checks.
 
-**Câu 2.** Treatment 10% nhưng log outcome chỉ có 4%. Cần làm gì?
+**Q2.** Treatment is set to 10%, yet outcome logs show only 4%. What should you do?
 
-*Gợi ý trả lời:* Điều tra Sample Ratio Mismatch, eligibility, routing, logging loss và exposure trước khi phân tích hiệu quả.
+*Suggested answer:* Investigate Sample Ratio Mismatch, eligibility, routing, logging loss, and exposure before analyzing effectiveness.
 
-**Câu 3.** Vì sao nên randomize theo user hoặc tenant thay vì mỗi request trong một workflow nhiều bước?
+**Q3.** Why randomize by user or tenant instead of per request in multi-step workflows?
 
-*Gợi ý trả lời:* Giữ trải nghiệm và state nhất quán, tránh cùng một user ghi dữ liệu theo hai version hoặc chuyển cohort giữa các request.
+*Suggested answer:* Keeps experience and state consistent, preventing one user from writing data across two versions or switching cohorts mid-flow.
 
-**Câu 4.** Candidate có p95 thấp hơn nhưng checkout success giảm. Có nên promote?
+**Q4.** Candidate has lower p95 latency, yet checkout success drops. Should you promote?
 
-*Gợi ý trả lời:* Không chỉ dựa vào latency. Phải xem business guardrail và non-inferiority; nếu success suy giảm vượt biên thì pause/rollback.
+*Suggested answer:* Do not decide on latency alone. Check business guardrails and non-inferiority; if success drops past the margin, pause/rollback.
 
-**Câu 5.** Vì sao candidate có thể làm control chậm dù control vẫn chạy stable?
+**Q5.** Why can candidate slow down control even while control still runs stable?
 
-*Gợi ý trả lời:* Hai nhóm dùng chung database/cache/queue. Candidate tăng tải dependency gây spillover; phải đo cả outcome nhóm và tổng tải shared dependency.
+*Suggested answer:* Both share databases/caches/queues. Candidate raises dependency load causing spillover; measure both group outcomes and total shared dependency load.
 
-**Câu 6.** Sample size nhỏ có thể gây hiểu nhầm gì?
+**Q6.** What misconceptions can small sample sizes cause?
 
-*Gợi ý trả lời:* Confidence interval rộng; biến động ngẫu nhiên có thể trông như hiệu ứng thật. Cần xác định MDE, power và đơn vị phân nhóm.
+*Suggested answer:* Wide confidence intervals; random variance can look like real effects. Define MDE, power, and assignment units.
 
-**Câu 7.** Vì sao không nên xem dashboard liên tục rồi dừng ngay khi candidate thắng?
+**Q7.** Why avoid checking dashboards continuously and stopping the moment candidate wins?
 
-*Gợi ý trả lời:* Nhiều lần xem làm tăng xác suất false positive nếu không có sequential testing phù hợp. Cần quy tắc sample/time hoặc phương pháp kiểm định tuần tự.
+*Suggested answer:* Repeated peeking inflates false positives without proper sequential testing. Use fixed sample/time rules or sequential methods.
 
-**Câu 8.** Nếu không thể randomize, có thể dùng cách nào và cần nêu giới hạn gì?
+**Q8.** If randomization is impossible, what alternatives exist and what limits must be stated?
 
-*Gợi ý trả lời:* Matched cohorts, difference-in-differences hoặc stepped rollout. Phải nêu giả định, yếu tố gây nhiễu còn lại và độ chắc chắn thấp hơn.
+*Suggested answer:* Matched cohorts, difference-in-differences, or stepped rollouts. Must disclose assumptions, remaining confounders, and lower certainty.
 
-## Kết luận
+## Conclusion
 
-So sánh phiên bản mới với nhóm đối chứng trong cùng điều kiện giúp tách ảnh hưởng của release khỏi biến động theo thời gian và traffic. Kết quả đáng tin bắt đầu từ một giả thuyết rõ, đơn vị phân nhóm phù hợp, assignment ổn định, instrumentation đồng nhất và hai nhóm có điều kiện vận hành tương đương.
+Comparing a new version against a control group under equivalent conditions isolates release impact from temporal and traffic fluctuations. Reliable conclusions start with a clear hypothesis, proper assignment unit, stable assignment, consistent instrumentation, and equivalent operating conditions across both groups.
 
-Hãy xác định primary metric, guardrail, sample size và cửa sổ quan sát trước khi mở traffic. Kiểm tra sample ratio, exposure thực tế, cohort, shared dependency và confidence interval trước khi quyết định. Promote khi hiệu quả có ý nghĩa và guardrail đạt; pause khi dữ liệu không đáng tin; rollback khi có regression nghiêm trọng hoặc vi phạm an toàn. Lưu lại cấu hình thử nghiệm và bằng chứng để quyết định có thể được xem xét, tái tạo và kiểm toán.
-
+Define primary metrics, guardrails, sample size, and observation windows before opening traffic. Verify sample ratios, actual exposure, cohorts, shared dependencies, and confidence intervals before deciding. Promote when effectiveness is meaningful and guardrails pass; pause when data is untrustworthy; rollback on severe regressions or safety breaches. Record experiment configuration and evidence so decisions can be reviewed, reproduced, and audited.

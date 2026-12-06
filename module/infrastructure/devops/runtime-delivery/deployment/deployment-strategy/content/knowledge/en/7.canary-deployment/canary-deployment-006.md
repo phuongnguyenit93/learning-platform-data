@@ -1,397 +1,397 @@
-# Xác định cỡ mẫu tối thiểu và xử lý hệ thống có ít lưu lượng
+# Determining Minimum Sample Size and Handling Low-Traffic Systems
 
-**Chương: Triển khai Canary**
+**Chapter: Canary Deployment**
 
-Bài học thuộc dịch vụ `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Canary đưa một phần traffic production đến phiên bản mới trong khi phần còn lại tiếp tục dùng phiên bản ổn định. Nhóm vận hành quan sát chất lượng của hai nhóm trước khi tăng tỷ lệ traffic hoặc hoàn tất phát hành.
+This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module. Canary routes a portion of production traffic to a new version while the remainder continues using the stable version. The operations team observes the quality of both groups before increasing traffic share or completing the release.
 
-Quyết định tăng traffic cần dựa trên số liệu đủ đại diện. Với hệ thống có ít request, một khoảng thời gian không thấy lỗi có thể chỉ phản ánh số mẫu quá nhỏ. Bài học này hướng dẫn xác định đơn vị quan sát, baseline, mức thay đổi cần phát hiện, cỡ mẫu, thời gian thu thập và cách bổ sung bằng chứng khi traffic thấp.
+Decisions to ramp up traffic must rely on sufficiently representative data. In low-request systems, an error-free interval may simply reflect a sample size that is too small. This lesson guides you through defining the observation unit, baseline, minimum detectable effect, sample size, collection duration, and ways to supplement evidence when traffic is low.
 
-## 1. Cỡ mẫu trả lời câu hỏi gì?
+## 1. What question does sample size answer?
 
-Cỡ mẫu là số quan sát cần thu thập để đánh giá một chỉ số với mức độ chắc chắn đã chọn. Trong Canary, câu hỏi thường gặp là:
+Sample size is the number of observations required to evaluate a metric with a chosen level of certainty. In Canary, common questions include:
 
-- Tỷ lệ lỗi của phiên bản mới có tăng so với phiên bản ổn định không?
-- Độ trễ p95 hoặc p99 có vượt mức chấp nhận không?
-- Tỷ lệ thanh toán, đăng ký hoặc xử lý job thành công có giảm không?
-- Đã quan sát đủ request, người dùng hoặc giao dịch để tăng traffic chưa?
+- Has the new version's error rate increased compared to the stable version?
+- Does p95 or p99 latency exceed acceptable limits?
+- Has the success rate of payments, sign-ups, or job processing dropped?
+- Have enough requests, users, or transactions been observed to increase traffic?
 
-Không có một con số mẫu tối thiểu dùng được cho mọi dịch vụ. Cỡ mẫu phụ thuộc vào:
+No single minimum sample count works for every service. Sample size depends on:
 
-1. **Baseline:** mức bình thường của metric trước phát hành.
-2. **Mức thay đổi cần phát hiện (MDE):** thay đổi nhỏ nhất có ý nghĩa vận hành mà nhóm muốn nhận diện.
-3. **Mức ý nghĩa (alpha):** xác suất chấp nhận cảnh báo dương tính giả theo thiết kế kiểm định.
-4. **Power:** xác suất phát hiện thay đổi đã định nghĩa nếu thay đổi đó thực sự xảy ra.
-5. **Đơn vị quan sát:** request, phiên người dùng, tài khoản, giao dịch hay job.
-6. **Phân bổ traffic:** tỷ lệ Canary và Stable, cùng mức độ độc lập của các quan sát.
-7. **Tính đại diện:** thời điểm, route, vùng, loại người dùng và loại dữ liệu được bao phủ.
+1. **Baseline:** the normal level of the metric before release.
+2. **Minimum Detectable Effect (MDE):** the smallest operationally meaningful change the team wants to detect.
+3. **Significance level (alpha):** the probability of accepting a false positive alert per test design.
+4. **Power:** the probability of detecting the defined change if it actually occurs.
+5. **Observation unit:** request, user session, account, transaction, or job.
+6. **Traffic allocation:** Canary vs. Stable ratio, along with independence across observations.
+7. **Representativeness:** time of day, routes, regions, user types, and data types covered.
 
-Cỡ mẫu chỉ có ý nghĩa khi cách lấy mẫu và metric phù hợp với rủi ro cần phát hiện. Hàng chục nghìn request đến một endpoint health đơn giản không thể thay thế vài trăm giao dịch checkout thực tế nếu điều cần bảo vệ là tỷ lệ checkout thành công.
+Sample size is only meaningful when sampling methods and metrics align with the risk being guarded against. Tens of thousands of requests to a simple health endpoint cannot replace a few hundred real checkout transactions if the metric you need to protect is checkout success rate.
 
-## 2. Chọn metric và đơn vị quan sát trước khi tính mẫu
+## 2. Choose the metric and observation unit before calculating samples
 
-Trước khi tính, hãy xác định rõ tử số, mẫu số và nhóm so sánh.
+Before calculating, clearly define the numerator, denominator, and comparison groups.
 
-| Metric | Tử số / giá trị đo | Mẫu số / đơn vị quan sát | Lưu ý |
+| Metric | Numerator / measured value | Denominator / observation unit | Notes |
 |---|---|---|---|
-| HTTP 5xx rate | Số request 5xx | Tổng request hợp lệ | Phân biệt lỗi do client, dependency và phiên bản |
-| Timeout rate | Số request timeout | Tổng request có thể timeout | Dùng cùng timeout policy ở hai nhóm |
-| Tỷ lệ giao dịch thành công | Số giao dịch hoàn tất | Số giao dịch bắt đầu hợp lệ | Theo dõi theo transaction ID, tránh đếm retry thành giao dịch mới |
-| Tỷ lệ job thành công | Job hoàn tất đúng hạn | Job được nhận xử lý | Phân biệt loại job và độ phức tạp |
-| Session failure | Session bị lỗi hoặc mất trạng thái | Session hoạt động | Một người có nhiều request nhưng chỉ là một session |
-| Latency | Thời gian phản hồi | Tập request đại diện | So sánh phân phối và percentile, không chỉ trung bình |
-| CPU/memory | Mức sử dụng theo thời gian | Pod hoặc khoảng thời gian | Cần so sánh cùng tải và cùng loại workload |
+| HTTP 5xx rate | Count of 5xx requests | Total valid requests | Distinguish client, dependency, and version errors |
+| Timeout rate | Count of timed-out requests | Total requests eligible to timeout | Use identical timeout policies for both groups |
+| Transaction success rate | Completed transactions | Validly initiated transactions | Track by transaction ID; avoid counting retries as new transactions |
+| Job success rate | Jobs completed on time | Jobs accepted for processing | Differentiate job types and complexity |
+| Session failure | Failed or state-lost sessions | Active sessions | One user may send many requests within a single session |
+| Latency | Response time | Representative request set | Compare distributions and percentiles, not just averages |
+| CPU/memory | Utilization over time | Pod or time interval | Must compare under equal load and workload mix |
 
-Chọn đơn vị quan sát theo cách phiên bản được phân phối:
+Choose the observation unit based on how versions are distributed:
 
-- Nếu load balancer chọn phiên bản theo từng request và các request gần độc lập, request có thể là đơn vị phù hợp.
-- Nếu một người dùng được ghim vào một phiên bản trong cả session, đơn vị phân bổ có thể là user hoặc session.
-- Nếu một tenant hoặc tài khoản có nhiều request liên quan, cần xem xét tương quan trong cùng tenant.
-- Với giao dịch có nhiều lần retry, hãy định nghĩa một giao dịch logic và theo dõi toàn bộ vòng đời của nó.
+- If the load balancer selects a version per request and requests are nearly independent, request can be an appropriate unit.
+- If a user is pinned to one version for an entire session, the assignment unit may be user or session.
+- If a tenant or account issues many related requests, account for intra-tenant correlation.
+- For transactions with multiple retries, define one logical transaction and track its full lifecycle.
 
-Không coi các request lặp từ cùng một người dùng là hoàn toàn độc lập nếu hành vi của chúng tương quan. Khi phân bổ theo user, tenant hoặc session, cỡ mẫu cần tính theo số đơn vị độc lập đó hoặc điều chỉnh cho hiệu ứng nhóm.
+Do not treat repeated requests from the same user as fully independent when their behaviors correlate. When assigning by user, tenant, or session, calculate sample size in those independent units or adjust for clustering effects.
 
-## 3. Thiết lập baseline và mức thay đổi cần phát hiện
+## 3. Establishing baseline and minimum detectable effect
 
-Baseline nên lấy từ phiên bản Stable trong điều kiện tải có thể so sánh với Canary. Có thể dùng cửa sổ gần đây đủ dài để bao phủ biến động theo giờ, ngày trong tuần và loại traffic.
+The baseline should come from the Stable version under load conditions comparable to Canary. Use a recent window long enough to cover hourly, day-of-week, and traffic-type variations.
 
-Ví dụ:
+Example:
 
-- HTTP 5xx rate của Stable: 1%.
-- Nhóm muốn phát hiện mức tăng lên 2%.
-- Mức chênh lệch tuyệt đối cần phát hiện: 1 điểm phần trăm.
-- Alpha hai phía: 5%.
-- Power mục tiêu: 80%.
+- Stable HTTP 5xx rate: 1%.
+- Team wants to detect an increase to 2%.
+- Absolute difference to detect: 1 percentage point.
+- Two-sided alpha: 5%.
+- Target power: 80%.
 
-Đây là ví dụ tính toán cho metric tỷ lệ lỗi nhị phân. Mức 1% lên 2% là MDE trong ví dụ, không phải ngưỡng phù hợp cho mọi hệ thống. Với thanh toán hoặc an toàn dữ liệu, một mức tăng nhỏ hơn có thể đã không chấp nhận được; mức MDE càng nhỏ thường đòi hỏi nhiều mẫu hơn.
+This is a calculation example for a binary error-rate metric. Moving from 1% to 2% is the MDE in this example, not a universal threshold for every system. For payments or data safety, a smaller increase may already be unacceptable; a smaller MDE generally demands more samples.
 
-Phân biệt hai cách diễn đạt:
+Distinguish two ways of phrasing change:
 
-- **Chênh lệch tuyệt đối:** từ 1% lên 2% là tăng 1 điểm phần trăm.
-- **Thay đổi tương đối:** từ 1% lên 2% là tỷ lệ lỗi tăng 100% so với baseline.
+- **Absolute difference:** from 1% to 2% is an increase of 1 percentage point.
+- **Relative change:** from 1% to 2% is a 100% increase in error rate over baseline.
 
-Trong Canary, cần ghi rõ cách diễn đạt để tránh đặt ngưỡng sai.
+In Canary, explicitly specify the phrasing to avoid misconfiguring thresholds.
 
-## 4. Tính cỡ mẫu cho một tỷ lệ
+## 4. Calculating sample size for a single proportion
 
-Nếu mục tiêu là ước lượng một tỷ lệ với biên sai số E ở mức tin cậy đã chọn, công thức xấp xỉ cho mẫu độc lập là:
+If the goal is estimating one proportion within margin of error E at a chosen confidence level, the approximate formula for independent samples is:
 
 ```text
 n ≈ z² × p × (1 - p) / E²
 ```
 
-Trong đó:
+Where:
 
-- `n` là số quan sát cần thu thập.
-- `p` là tỷ lệ dự kiến.
-- `E` là biên sai số tuyệt đối mong muốn.
-- `z` là hệ số theo mức tin cậy; với khoảng tin cậy 95% hai phía, z xấp xỉ 1,96.
+- `n` is the number of observations to collect.
+- `p` is the expected proportion.
+- `E` is the desired absolute margin of error.
+- `z` is the factor for the confidence level; for a two-sided 95% confidence interval, z is approximately 1.96.
 
-Khi chưa biết p, dùng p = 0,5 cho ước lượng bảo thủ vì p(1-p) đạt cực đại tại 0,5.
+When p is unknown, use p = 0.5 for a conservative estimate since p(1-p) reaches its maximum at 0.5.
 
-Ví dụ, muốn ước lượng một tỷ lệ chưa biết với độ chính xác khoảng ±1 điểm phần trăm ở mức tin cậy 95%:
+For example, to estimate an unknown rate to within roughly ±1 percentage point at 95% confidence:
 
 ```text
-n ≈ 1,96² × 0,5 × 0,5 / 0,01²
-  ≈ 9.604 quan sát
+n ≈ 1.96² × 0.5 × 0.5 / 0.01²
+  ≈ 9,604 observations
 ```
 
-Nếu metric là lỗi hiếm và baseline đã biết gần đúng, có thể dùng p dự kiến để tính mẫu nhỏ hơn cho mục tiêu ước lượng. Tuy nhiên, khi cần **so sánh hai phiên bản và phát hiện mức tăng lỗi**, phải tính cỡ mẫu cho phép so sánh hai tỷ lệ, không chỉ dùng công thức ước lượng một tỷ lệ.
+If the metric is a rare error and the baseline is roughly known, you can use expected p for a smaller estimation sample. However, when you need to **compare two versions and detect an error increase**, compute sample size for comparing two proportions rather than relying only on the single-proportion formula.
 
-Với tỷ lệ lỗi nhỏ, không nên chỉ dùng xấp xỉ chuẩn khi số lỗi kỳ vọng rất thấp. Hãy dùng khoảng tin cậy Wilson hoặc exact binomial để trình bày độ bất định.
+For small error rates, do not rely solely on normal approximations when expected error counts are very low. Use Wilson or exact binomial confidence intervals to express uncertainty.
 
-## 5. Tính cỡ mẫu để so sánh Canary và Stable
+## 5. Calculating sample size to compare Canary and Stable
 
-Với hai nhóm độc lập, phân bổ mẫu bằng nhau và metric dạng tỷ lệ, công thức xấp xỉ thường dùng là:
+For two independent groups with equal sample allocation and a proportion metric, a commonly used approximation is:
 
 ```text
-n mỗi nhóm ≈
+n per group ≈
 [ z(1-α/2) × √(2 × p̄ × (1-p̄))
   + z(1-β) × √(p0 × (1-p0) + p1 × (1-p1)) ]²
 / (p1 - p0)²
 ```
 
-Trong đó:
+Where:
 
-- `p0` là tỷ lệ lỗi baseline.
-- `p1` là tỷ lệ lỗi mới cần phát hiện.
+- `p0` is the baseline error rate.
+- `p1` is the new error rate to detect.
 - `p̄ = (p0 + p1) / 2`.
-- `α` là mức ý nghĩa.
-- `1-β` là power.
-- `n` là số quan sát cần có trong mỗi nhóm khi phân bổ bằng nhau.
+- `α` is the significance level.
+- `1-β` is power.
+- `n` is the required observations per group under equal allocation.
 
-Ví dụ với baseline 1%, cần phát hiện lỗi tăng lên 2%, alpha 5% hai phía và power 80%, phép tính xấp xỉ cho kết quả khoảng **2.300 quan sát mỗi nhóm**. Đây là mức minh họa cho hai nhóm độc lập, không điều chỉnh cho phân nhóm, tương quan hoặc nhiều lần kiểm tra trong quá trình rollout.
+For example, with a 1% baseline, detecting an increase to 2%, two-sided alpha 5%, and 80% power, the approximation yields roughly **2,300 observations per group**. This is an illustrative figure for two independent groups, unadjusted for clustering, correlation, or repeated peeking during rollout.
 
-Với Canary chỉ nhận 5% traffic, nhóm Canary là nhóm thu thập mẫu chậm hơn. Khi Canary có 2.300 request hợp lệ, Stable đã nhận phần lớn traffic còn lại; cần bảo đảm nhóm Stable cũng được lấy mẫu trong cùng thời gian và điều kiện tương đương.
+When Canary receives only 5% of traffic, the Canary group accumulates samples more slowly. By the time Canary has 2,300 valid requests, Stable will have received the bulk of remaining traffic; ensure Stable is also sampled over the same time window and equivalent conditions.
 
-Nếu tỷ lệ phân bổ hai nhóm rất khác nhau, cỡ mẫu tối ưu không còn là công thức phân bổ bằng nhau ở trên. Hãy dùng công cụ thống kê hỗ trợ phân bổ không cân bằng hoặc chọn trước số mẫu tối thiểu cho từng nhóm. Không được coi số mẫu Stable rất lớn là bù được cho số mẫu Canary quá nhỏ.
+When allocation ratios between the two groups differ sharply, optimal sample sizes no longer follow the equal-allocation formula above. Use statistical tools supporting unequal allocation or set minimum sample counts for each group upfront. Never assume a massive Stable sample compensates for an undersized Canary sample.
 
-## 6. Ước lượng thời gian đạt cỡ mẫu trong traffic thấp
+## 6. Estimating time to reach sample size under low traffic
 
-Khi biết tổng tốc độ request hợp lệ và tỷ lệ traffic Canary, có thể ước lượng thời gian thu thập:
+Once total valid request rate and Canary traffic ratio are known, collection time can be estimated:
 
 ```text
-Tốc độ mẫu Canary = Tổng tốc độ request × Tỷ lệ Canary
-Thời gian đạt mẫu = Cỡ mẫu Canary / Tốc độ mẫu Canary
+Canary sample rate = Total request rate × Canary ratio
+Time to sample = Canary sample size / Canary sample rate
 ```
 
-Ví dụ cần 2.300 request Canary:
+Example requiring 2,300 Canary requests:
 
-| Tổng traffic hợp lệ | Canary weight | Tốc độ Canary | Thời gian ước tính |
+| Total valid traffic | Canary weight | Canary rate | Estimated time |
 |---:|---:|---:|---:|
-| 1 request/giây | 5% | 0,05 request/giây | Khoảng 12,8 giờ |
-| 1 request/giây | 10% | 0,10 request/giây | Khoảng 6,4 giờ |
-| 0,2 request/giây | 5% | 0,01 request/giây | Khoảng 64 giờ |
-| 0,2 request/giây | 20% | 0,04 request/giây | Khoảng 16 giờ |
+| 1 request/sec | 5% | 0.05 requests/sec | About 12.8 hours |
+| 1 request/sec | 10% | 0.10 requests/sec | About 6.4 hours |
+| 0.2 requests/sec | 5% | 0.01 requests/sec | About 64 hours |
+| 0.2 requests/sec | 20% | 0.04 requests/sec | About 16 hours |
 
-Đây là ước lượng lý tưởng giả định traffic ổn định, mọi request đều hợp lệ và phân bổ đúng trọng số. Thời gian thực tế có thể dài hơn do giờ thấp điểm, session affinity, route không được chọn ngẫu nhiên, request bị loại khỏi metric hoặc traffic tập trung vào một số người dùng.
+These are ideal estimates assuming steady traffic, all requests valid, and exact weight distribution. Actual time may be longer due to off-peak hours, session affinity, unrandomized routes, requests filtered out of metrics, or traffic concentrated among a few users.
 
-Tăng Canary weight giúp thu thập mẫu nhanh hơn nhưng đồng thời tăng số người dùng có thể chịu ảnh hưởng. Chỉ tăng tỷ lệ khi nhóm vận hành chấp nhận mức phơi nhiễm cao hơn và đã xác minh các guardrail hiện tại.
+Increasing Canary weight gathers samples faster but also increases the number of users potentially impacted. Only increase the ratio when operations accept higher exposure and existing guardrails are verified.
 
-Không nên chọn tỷ lệ Canary chỉ để đạt mẫu nhanh. Hãy xác định mức rủi ro tối đa trước, sau đó tính thời gian quan sát tương ứng.
+Do not pick a Canary ratio just to reach sample size quickly. Determine maximum acceptable risk first, then compute the corresponding observation time.
 
-## 7. Đọc khoảng tin cậy và xử lý trường hợp không có lỗi
+## 7. Reading confidence intervals and handling zero errors
 
-Một kết quả quan sát cần được đọc cùng khoảng tin cậy. Tỷ lệ lỗi 0/100 không chứng minh phiên bản không có lỗi; nó chỉ nói rằng chưa quan sát thấy lỗi trong 100 mẫu.
+Observed results should be read alongside confidence intervals. A 0/100 error rate does not prove the version is bug-free; it only states that no errors were observed in 100 samples.
 
-Khi không có sự kiện lỗi trong n quan sát độc lập, quy tắc gần đúng “3/n” cho cận trên 95% của tỷ lệ lỗi:
+When zero error events occur across n independent observations, the "3/n" rule of thumb approximates the 95% upper bound on the error rate:
 
 ```text
-Cận trên 95% ≈ 3 / n
+95% upper bound ≈ 3 / n
 ```
 
-Ví dụ:
+Examples:
 
-| Quan sát | Lỗi ghi nhận | Cận trên 95% xấp xỉ |
+| Observations | Recorded errors | Approximate 95% upper bound |
 |---:|---:|---:|
-| 100 request | 0 | 3% |
-| 300 request | 0 | 1% |
-| 1.000 request | 0 | 0,3% |
-| 3.000 request | 0 | 0,1% |
+| 100 requests | 0 | 3% |
+| 300 requests | 0 | 1% |
+| 1,000 requests | 0 | 0.3% |
+| 3,000 requests | 0 | 0.1% |
 
-Vì vậy, nếu Canary chỉ có 100 request và không thấy lỗi, chưa đủ bằng chứng để kết luận tỷ lệ lỗi thấp hơn 0,1%. Muốn chứng minh một mức lỗi hiếm hơn, cần số mẫu lớn hơn đáng kể hoặc kết hợp phương pháp kiểm tra khác.
+Thus, if Canary has only 100 requests and sees zero errors, there is insufficient evidence to conclude the error rate is below 0.1%. Proving a rarer error rate requires a substantially larger sample or combining other verification methods.
 
-Nên báo cáo đồng thời:
+Report simultaneously:
 
-- Số request Canary và Stable.
-- Số lỗi và tỷ lệ lỗi.
-- Khoảng tin cậy của từng nhóm hoặc chênh lệch giữa hai nhóm.
-- Thời gian thu thập và phân bố traffic.
-- Các route, vùng hoặc loại người dùng được bao phủ.
+- Canary and Stable request counts.
+- Error counts and error rates.
+- Confidence intervals for each group or the difference between groups.
+- Collection window and traffic distribution.
+- Covered routes, regions, or user classes.
 
-Với tỷ lệ hiếm, dùng Wilson hoặc exact binomial thay vì chỉ dựa vào xấp xỉ chuẩn. Nếu khoảng tin cậy còn bao gồm cả mức tăng có thể gây hại, kết quả nên được coi là chưa đủ bằng chứng.
+For rare rates, use Wilson or exact binomial intervals instead of relying solely on normal approximations. If the confidence interval still spans potentially harmful increases, treat the result as insufficient evidence.
 
-## 8. Latency và metric không phải tỷ lệ cần cỡ mẫu khác
+## 8. Latency and non-proportion metrics require different sample sizing
 
-Công thức tỷ lệ lỗi không áp dụng trực tiếp cho p95/p99 latency, CPU, memory hoặc giá trị liên tục.
+Error-rate proportion formulas do not apply directly to p95/p99 latency, CPU, memory, or continuous values.
 
-Với latency:
+For latency:
 
-- So sánh phân phối của Canary và Stable dưới tải tương đương.
-- Theo dõi p50, p95, p99 và tỷ lệ vượt SLO.
-- Dùng histogram có bucket phù hợp, tránh chỉ lưu một giá trị trung bình.
-- Có thể dùng bootstrap hoặc phương pháp thống kê phù hợp để ước lượng khoảng tin cậy cho percentile.
-- Đảm bảo số request đủ lớn ở phần đuôi phân phối; p99 của 100 request chỉ dựa trên khoảng một quan sát ở đuôi và rất không ổn định.
+- Compare distributions of Canary and Stable under equivalent load.
+- Monitor p50, p95, p99, and SLO breach rate.
+- Use histograms with appropriate buckets; avoid storing only a single average.
+- Use bootstrapping or suitable statistical methods to estimate confidence intervals for percentiles.
+- Ensure enough requests in the distribution tail; p99 of 100 requests rests on roughly one tail observation and is highly unstable.
 
-Với chỉ số nghiệp vụ, chọn đơn vị logic như giao dịch, tài khoản hoặc job. Một tài khoản có hàng nghìn request không đồng nghĩa có hàng nghìn người dùng độc lập. Với metric theo user hoặc tenant, phân tích theo nhóm phân bổ thực tế.
+For business metrics, pick logical units such as transactions, accounts, or jobs. One account sending thousands of requests does not equal thousands of independent users. For user- or tenant-level metrics, analyze by the actual assignment group.
 
-Không gộp tất cả route thành một tỷ lệ nếu một route quan trọng có thể bị che khuất bởi lượng lớn request ở route ít rủi ro. Hãy định nghĩa metric cho các luồng quan trọng trước khi phát hành.
+Do not merge all routes into one rate if a critical route could be masked by high request volume on a low-risk route. Define metrics for critical paths prior to release.
 
-## 9. Traffic thấp: các phương án tăng chất lượng bằng chứng
+## 9. Low traffic: options to strengthen evidence quality
 
-Khi hệ thống có ít traffic, có thể kết hợp nhiều phương án. Mỗi phương án trả lời một câu hỏi khác nhau và có giới hạn riêng.
+When a system has low traffic, multiple approaches can be combined. Each answers a different question and has distinct limitations.
 
-| Phương án | Cách áp dụng | Giá trị | Giới hạn |
+| Approach | How to apply | Value | Limitations |
 |---|---|---|---|
-| Kéo dài thời gian Canary | Giữ tỷ lệ nhỏ qua nhiều chu kỳ hoạt động | Thu thập thêm mẫu production và bao phủ giờ/ngày khác nhau | Phát hành kéo dài; vẫn có thể không đủ mẫu |
-| Tăng tỷ lệ có kiểm soát | Tăng từ 5% lên 10% hoặc 20% sau khi guardrail đạt | Tăng tốc độ lấy mẫu | Tăng phạm vi ảnh hưởng nếu phiên bản có lỗi |
-| Cohort có chủ đích | Chọn nhân viên nội bộ, tenant thử nghiệm hoặc nhóm người dùng đại diện | Kiểm tra luồng ít gặp và trải nghiệm end-to-end | Không đại diện hoàn toàn cho toàn bộ traffic |
-| Synthetic monitoring | Tạo request định kỳ cho luồng quan trọng | Kiểm tra tính sẵn sàng và luồng nghiệp vụ có kiểm soát | Không thay thế hành vi người dùng production; cần tránh side effect |
-| Shadow traffic | Nhân bản request production sang Green nhưng không gửi response Green về người dùng | So sánh hành vi hoặc latency mà không chuyển response | Có thể tăng tải; phải chặn ghi và side effect |
-| Replay dữ liệu | Phát lại request đã ẩn danh trong staging hoặc môi trường cô lập | Tạo tải lặp lại được và kiểm tra tính tương thích | Dữ liệu lịch sử có thể không phản ánh trạng thái production hiện tại |
-| Load test | Tạo tải đại diện trong môi trường kiểm thử | Kiểm tra capacity, saturation và hiệu năng | Không chứng minh đầy đủ hành vi dưới trạng thái production thật |
-| Kiểm tra offline | Unit, integration, contract, migration và replay test | Phát hiện lỗi trước khi nhận traffic thật | Không thay thế Canary production |
+| Extend Canary duration | Keep a small ratio across multiple operating cycles | Gathers more production samples and covers different hours/days | Prolonged release; may still lack samples |
+| Controlled ratio increase | Step from 5% to 10% or 20% after guardrails pass | Accelerates sampling | Increases blast radius if version is buggy |
+| Targeted cohort | Select internal staff, pilot tenants, or representative users | Tests rare flows and end-to-end experience | Not fully representative of all traffic |
+| Synthetic monitoring | Generate periodic requests for critical paths | Verifies availability and business flows cleanly | Does not replace production user behavior; must avoid side effects |
+| Shadow traffic | Mirror production requests to Green without returning Green responses to users | Compares behavior or latency without exposing responses | Can raise load; must block writes and side effects |
+| Data replay | Replay anonymized requests in staging or isolated environments | Creates repeatable load and tests compatibility | Historical data may not reflect current production state |
+| Load testing | Generate representative load in test environments | Checks capacity, saturation, and performance | Does not fully prove behavior under real production state |
+| Offline checks | Unit, integration, contract, migration, and replay tests | Catches bugs before real traffic hits | Does not replace production Canary |
 
-### 9.1. Kéo dài thời gian thay vì tăng rủi ro quá sớm
+### 9.1. Extending time rather than increasing risk prematurely
 
-Nếu Canary chỉ có vài request mỗi giờ, giữ một tỷ lệ nhỏ qua nhiều chu kỳ có thể an toàn hơn việc tăng ngay lên tỷ lệ lớn. Cần bao phủ:
+If Canary gets only a few requests per hour, keeping a small ratio across multiple cycles can be safer than jumping to a large share immediately. Cover:
 
-- Giờ cao điểm và thấp điểm.
-- Ngày làm việc và cuối tuần nếu hành vi khác nhau.
-- Các loại người dùng, tenant và route.
-- Tác vụ nền hoặc batch theo lịch.
-- Chu kỳ hết hạn token, refresh session hoặc xử lý queue.
+- Peak and off-peak hours.
+- Weekdays and weekends if behavior differs.
+- User types, tenants, and routes.
+- Background tasks or scheduled batches.
+- Token expiration, session refresh, or queue processing cycles.
 
-Thời gian quan sát cần gắn với chu kỳ nghiệp vụ. Một ứng dụng chỉ có job chạy mỗi đêm không thể được đánh giá đầy đủ sau 30 phút dù đã có một số request API.
+Observation duration should align with business cycles. An application whose core job runs nightly cannot be fully validated in 30 minutes even after several API requests.
 
-### 9.2. Tăng tỷ lệ Canary có điều kiện
+### 9.2. Conditional Canary ratio increases
 
-Có thể dùng các bước như 1%, 5%, 10%, 20%, 50%, 100%, nhưng đây chỉ là lộ trình ví dụ. Mỗi bước cần:
+Steps like 1%, 5%, 10%, 20%, 50%, 100% can be used, though this is only an example path. Each step requires:
 
-1. Đạt ngưỡng guardrail đã định.
-2. Có đủ mẫu tối thiểu cho metric đang xét hoặc ghi rõ bằng chứng còn thiếu.
-3. Không có lỗi nghiêm trọng, lỗi dữ liệu hoặc side effect không mong muốn.
-4. Đủ capacity để nhóm Canary tăng tải.
-5. Có khả năng dừng hoặc chuyển traffic về Stable.
+1. Meeting defined guardrail thresholds.
+2. Reaching minimum samples for the evaluated metric or explicitly noting missing evidence.
+3. Zero critical errors, data corruption, or unintended side effects.
+4. Adequate capacity for Canary to handle increased load.
+5. Ability to halt or shift traffic back to Stable.
 
-Nếu hệ thống ít traffic, tỷ lệ 5% có thể chỉ nhận một vài request trong nhiều giờ. Tăng lên 20% giúp tăng tốc lấy mẫu nhưng phải cân nhắc mức ảnh hưởng tối đa nếu phiên bản lỗi. Có thể giới hạn Canary theo một số tenant thử nghiệm để tăng độ tập trung, đồng thời theo dõi rằng cohort đó có đại diện cho luồng cần kiểm tra hay không.
+If traffic is scarce, 5% may receive only a handful of requests over many hours. Stepping up to 20% speeds up sampling but requires evaluating maximum impact if the version fails. You can scope Canary to a few pilot tenants to concentrate traffic while verifying that the cohort represents the target flows.
 
-### 9.3. Shadow traffic và replay an toàn
+### 9.3. Safe shadow traffic and replay
 
-Shadow traffic gửi bản sao request đến Green trong khi response thật vẫn đến từ Blue. Cần bảo đảm:
+Shadow traffic sends copied requests to Green while real responses still come from Blue. Ensure:
 
-- Request Green không ghi database production hoặc phát sinh side effect.
-- Các thao tác gửi email, thanh toán, webhook, publish message và tạo job được vô hiệu hóa hoặc chuyển sang sandbox.
-- Dữ liệu nhạy cảm được xử lý theo chính sách bảo vệ dữ liệu.
-- Tải nhân đôi không làm quá tải database hoặc downstream.
-- Kết quả so sánh theo cùng request ID và release ID.
+- Green requests do not write to production databases or trigger side effects.
+- Actions like sending emails, payments, webhooks, publishing messages, and creating jobs are disabled or sandboxed.
+- Sensitive data is handled per data protection policies.
+- Duplicated load does not overload databases or downstream services.
+- Results are matched by the same request ID and release ID.
 
-Replay cần dùng dữ liệu được phép sử dụng, đã loại bỏ hoặc giả danh thông tin nhạy cảm khi cần. Không phát lại các thao tác ghi production như thể chúng là request mới.
+Replay must use authorized data with sensitive fields scrubbed or pseudonymized as needed. Never replay production write operations as if they were fresh requests.
 
-## 10. Tránh kết luận sai khi traffic ít hoặc phân bổ lệch
+## 10. Avoiding false conclusions with low traffic or skewed allocation
 
-Các tình huống sau có thể làm số liệu Canary không đáng tin:
+The following situations can make Canary data unreliable:
 
-- **Session affinity:** weight 10% không nhất thiết có nghĩa 10% request được phân bổ cho Canary; một số session có thể tạo rất nhiều request cùng backend.
-- **Traffic không đại diện:** nhóm thử nghiệm chỉ dùng một route hoặc một loại tài khoản nên bỏ sót luồng khác.
-- **Giờ hoạt động khác nhau:** Canary chạy ban đêm còn Stable được so sánh bằng số liệu ban ngày.
-- **Retry làm phình mẫu:** một request lỗi được retry nhiều lần có thể tạo nhiều bản ghi và làm sai mẫu số.
-- **Mix traffic khác nhau:** Canary nhận nhiều request nặng hơn hoặc nhẹ hơn Stable.
-- **Cỡ mẫu theo tenant quá nhỏ:** vài tenant lớn chi phối toàn bộ metric.
-- **Nhiều lần xem kết quả:** liên tục kiểm tra và dừng ngay khi một lần thấy kết quả thuận lợi làm tăng nguy cơ kết luận dương tính giả.
-- **Metric bị thiếu:** log hoặc trace của Green không gắn release ID nên không phân biệt được phiên bản.
+- **Session affinity:** a 10% weight does not necessarily mean 10% of requests hit Canary; some sessions may send many requests to the same backend.
+- **Unrepresentative traffic:** the test group hits only one route or account type, missing other flows.
+- **Mismatched operating hours:** Canary runs at night while Stable is compared using daytime metrics.
+- **Retries inflating samples:** one failing request retried multiple times creates multiple records and skews denominators.
+- **Different traffic mixes:** Canary receives heavier or lighter requests than Stable.
+- **Tiny tenant sample size:** a few large tenants dominate all metrics.
+- **Repeated peeking:** continuously checking and stopping as soon as one snapshot looks favorable increases false-positive risk.
+- **Missing metrics:** Green logs or traces lack release IDs, making versions indistinguishable.
 
-Biện pháp kiểm soát:
+Controls:
 
-1. Dùng cùng định nghĩa metric và cách lọc request cho cả hai nhóm.
-2. Gắn version, release ID, route, region và cohort vào telemetry.
-3. Phân bổ ngẫu nhiên theo đúng đơn vị quan sát nếu hạ tầng hỗ trợ.
-4. So sánh các nhóm traffic tương đồng hoặc phân tầng theo route/tenant.
-5. Loại retry trùng theo request hoặc transaction ID khi tính metric phù hợp.
-6. Định nghĩa trước thời điểm đánh giá, cỡ mẫu và ngưỡng dừng.
-7. Nếu cần kiểm tra liên tục, dùng phương pháp sequential testing hoặc quy tắc dừng đã thiết kế trước; không áp dụng tùy tiện cùng một ngưỡng kiểm định lặp lại mỗi phút.
+1. Use identical metric definitions and request filters for both groups.
+2. Tag version, release ID, route, region, and cohort in telemetry.
+3. Randomize at the right observation unit when infrastructure permits.
+4. Compare similar traffic segments or stratify by route/tenant.
+5. Deduplicate retries by request or transaction ID when calculating relevant metrics.
+6. Predefine evaluation points, sample sizes, and stop thresholds.
+7. If continuous monitoring is required, use sequential testing methods or pre-designed stopping rules; do not repeatedly apply the same fixed threshold test every minute.
 
-## 11. Quy tắc quyết định khi chưa đủ mẫu
+## 11. Decision rules when samples are insufficient
 
-Kết quả Canary nên có ít nhất ba trạng thái:
+Canary outcomes should have at least three states:
 
-| Trạng thái | Điều kiện | Hành động |
+| State | Condition | Action |
 |---|---|---|
-| Pass | Đủ mẫu, khoảng tin cậy và guardrail nằm trong ngưỡng chấp nhận, không có lỗi nghiêm trọng | Có thể tăng traffic theo bước đã định |
-| Fail | Vượt ngưỡng lỗi, có lỗi dữ liệu/an toàn hoặc metric nghiệp vụ giảm vượt giới hạn | Dừng rollout, đưa traffic về Stable hoặc rollback theo runbook |
-| Inconclusive | Chưa đủ mẫu, khoảng tin cậy quá rộng hoặc traffic không đại diện | Giữ nguyên tỷ lệ, kéo dài quan sát hoặc bổ sung bằng chứng |
+| Pass | Sufficient samples, confidence intervals and guardrails within limits, zero critical bugs | Proceed to ramp traffic per planned steps |
+| Fail | Breaches error threshold, data/safety error, or business metric drops past limit | Stop rollout, revert traffic to Stable, or roll back per runbook |
+| Inconclusive | Insufficient samples, overly wide confidence interval, or unrepresentative traffic | Hold current ratio, extend observation, or gather supplemental evidence |
 
-Không đổi trạng thái Inconclusive thành Pass chỉ vì chưa quan sát thấy lỗi. Khi mẫu nhỏ, kết quả không có ý nghĩa thống kê có thể đơn giản là chưa đủ dữ liệu.
+Never convert Inconclusive to Pass simply because no errors were observed. With small samples, lack of statistical significance may simply mean insufficient data.
 
-Một quy tắc vận hành nên xác định:
+An operational rule set should define:
 
-- Ngưỡng dừng ngay cho lỗi nghiêm trọng như mất dữ liệu, sai quyền truy cập hoặc giao dịch sai.
-- Ngưỡng thống kê cho error rate, latency và metric nghiệp vụ.
-- Mẫu tối thiểu và cửa sổ thời gian tối đa.
-- Người có quyền quyết định tăng traffic hoặc dừng release.
-- Cách xử lý nếu hết thời gian mà vẫn chưa đủ mẫu.
+- Immediate stop triggers for critical errors like data loss, authorization failures, or faulty transactions.
+- Statistical thresholds for error rates, latency, and business metrics.
+- Minimum sample size and maximum time window.
+- Who holds authority to ramp traffic or halt the release.
+- What to do if the window expires without enough samples.
 
-Nếu đến hết cửa sổ phát hành mà mẫu vẫn thiếu, có thể giữ phiên bản ở một cohort nhỏ, hoãn phát hành rộng hoặc dùng thêm kiểm thử offline/shadow. Không nên tăng lên 100% chỉ để hoàn thành lịch phát hành.
+If samples remain insufficient when the release window closes, you can leave the version on a small cohort, defer broad release, or add offline/shadow validation. Never jump to 100% merely to meet a release schedule.
 
-## 12. Ví dụ kế hoạch Canary cho dịch vụ ít traffic
+## 12. Example Canary plan for a low-traffic service
 
-Giả sử một API nội bộ có trung bình 0,2 request/giây. Nhóm muốn kiểm tra liệu error rate có tăng từ 1% lên 2% hay không. Với giả định đơn giản hai nhóm độc lập, alpha 5%, power 80%, mẫu minh họa cần khoảng 2.300 request ở mỗi nhóm.
+Suppose an internal API averages 0.2 requests/second. The team wants to test whether the error rate climbs from 1% to 2%. Under simple assumptions of two independent groups, 5% alpha, and 80% power, the illustrative calculation requires roughly 2,300 requests per group.
 
-Nếu chỉ phân bổ 5% traffic cho Canary:
+If Canary receives only 5% of traffic:
 
-- Tốc độ Canary dự kiến: 0,2 × 5% = 0,01 request/giây.
-- Thời gian đạt 2.300 request: khoảng 64 giờ nếu traffic ổn định liên tục.
-- Cần kiểm tra thêm giờ cao điểm, route hiếm, session và job theo lịch.
-- Nếu traffic thực tế thấp hơn hoặc nhiều request bị loại, thời gian sẽ dài hơn.
+- Expected Canary rate: 0.2 × 5% = 0.01 requests/second.
+- Time to reach 2,300 requests: roughly 64 hours assuming continuous steady traffic.
+- Must also verify peak hours, rare routes, sessions, and scheduled jobs.
+- If actual traffic is lower or many requests are filtered out, duration will be even longer.
 
-Kế hoạch có thể là:
+A viable plan could be:
 
-1. Chạy unit, integration, contract và migration test trước.
-2. Dùng preview hoặc shadow traffic để kiểm tra response và hành vi không side effect.
-3. Chọn một cohort thử nghiệm có đại diện cho luồng nghiệp vụ.
-4. Bắt đầu Canary 5% và đặt ngưỡng dừng nghiêm ngặt.
-5. Theo dõi số mẫu, CI, error rate, latency, session failure và metric nghiệp vụ.
-6. Nếu chưa đủ mẫu, giữ tỷ lệ hoặc tăng có kiểm soát sau khi đánh giá blast radius.
-7. Chỉ tăng lên bước tiếp theo khi đạt cả ngưỡng thống kê và điều kiện vận hành.
-8. Nếu hết cửa sổ mà chưa đủ mẫu, ghi nhận Inconclusive và chọn phương án phát hành tiếp theo dựa trên rủi ro.
+1. Run unit, integration, contract, and migration tests first.
+2. Use preview or shadow traffic to inspect responses and side-effect-free behavior.
+3. Select a test cohort representative of core business flows.
+4. Start a 5% Canary with strict stop thresholds.
+5. Monitor sample counts, CIs, error rate, latency, session failures, and business metrics.
+6. If samples remain short, hold the ratio or step up in a controlled manner after assessing blast radius.
+7. Advance to the next step only when both statistical thresholds and operational conditions pass.
+8. If the window ends without enough samples, record Inconclusive and choose the next release action based on risk.
 
-Các con số chỉ minh họa cách lập kế hoạch. Cần tính lại theo baseline thật, mức MDE được chấp nhận, traffic distribution và đơn vị phân bổ thực tế.
+These numbers only illustrate planning methodology. Recalculate using real baselines, acceptable MDE, traffic distribution, and actual assignment units.
 
-## 13. Bài thực hành: thiết kế cỡ mẫu và xử lý traffic thấp
+## 13. Practice: designing sample size and handling low traffic
 
-Thực hiện trong lab hoặc staging với dữ liệu thử. Dùng một service có thể phân bổ traffic theo weight và gắn version vào metrics.
+Execute in a lab or staging environment with test data. Use a service capable of weighted traffic splitting and version-tagged metrics.
 
-**Bước 1 – Chọn metric**
+**Step 1 – Select the metric**
 
-- Chọn một metric tỷ lệ, ví dụ HTTP 5xx hoặc giao dịch thành công.
-- Xác định rõ tử số, mẫu số và đơn vị quan sát.
-- Ghi baseline từ phiên bản Stable.
-- Chọn mức thay đổi tối thiểu cần phát hiện.
+- Choose a proportion metric, e.g., HTTP 5xx or successful transactions.
+- Clearly define numerator, denominator, and observation unit.
+- Record baseline from the Stable version.
+- Choose the minimum detectable effect.
 
-**Bước 2 – Tính cỡ mẫu**
+**Step 2 – Calculate sample size**
 
-- Chọn alpha và power phù hợp với mức rủi ro.
-- Tính mẫu cho một tỷ lệ hoặc so sánh hai tỷ lệ.
-- Ghi rõ giả định độc lập, phân bổ mẫu và khoảng tin cậy.
-- Kiểm tra xem mẫu có quá nhỏ đối với lỗi hiếm không.
+- Pick alpha and power aligned with risk level.
+- Compute sample size for one proportion or comparing two proportions.
+- Document independence assumptions, sample allocation, and confidence intervals.
+- Check whether sample size is too small for rare errors.
 
-**Bước 3 – Ước lượng thời gian**
+**Step 3 – Estimate duration**
 
-- Đo tốc độ traffic hợp lệ trong cửa sổ đại diện.
-- Tính tốc độ Canary theo weight.
-- Ước lượng thời gian đạt mẫu và bổ sung chu kỳ giờ/ngày cần bao phủ.
-- So sánh thời gian cần thiết với cửa sổ phát hành cho phép.
+- Measure valid traffic rate across a representative window.
+- Compute Canary rate by weight.
+- Estimate time to reach sample size and add required hour/day cycles to cover.
+- Compare required time against the allowed release window.
 
-**Bước 4 – Mô phỏng traffic thấp**
+**Step 4 – Simulate low traffic**
 
-- Đặt weight nhỏ và quan sát tốc độ mẫu.
-- Thử tăng weight một bước trong giới hạn blast radius đã chọn.
-- So sánh thời gian đạt mẫu và mức traffic chịu ảnh hưởng.
-- Ghi nhận tác động của session affinity hoặc phân bổ lệch.
+- Set a small weight and observe sampling speed.
+- Try raising weight by one step within the chosen blast radius limit.
+- Compare time to sample and impacted traffic volume.
+- Note effects of session affinity or skewed distribution.
 
-**Bước 5 – Bổ sung bằng chứng**
+**Step 5 – Supplement evidence**
 
-- Tạo synthetic request cho luồng quan trọng.
-- Thử shadow traffic với side effect bị vô hiệu hóa.
-- Replay dữ liệu thử trong môi trường cô lập.
-- Phân biệt kết quả test bổ sung với mẫu production thực tế.
+- Generate synthetic requests for critical paths.
+- Test shadow traffic with side effects disabled.
+- Replay test data in an isolated environment.
+- Distinguish supplemental test results from real production samples.
 
-**Bước 6 – Quyết định**
+**Step 6 – Decide**
 
-- Đánh dấu Pass, Fail hoặc Inconclusive.
-- Thử một tình huống lỗi để xác nhận ngưỡng dừng.
-- Thử chuyển traffic về Stable.
-- Lưu cỡ mẫu, CI, thời gian và lý do quyết định.
+- Mark Pass, Fail, or Inconclusive.
+- Simulate a failure scenario to confirm stop thresholds trigger.
+- Practice shifting traffic back to Stable.
+- Save sample sizes, CIs, durations, and decision rationale.
 
-### Phiếu ghi nhận
+### Record sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Required entry |
 |---|---|
-| Metric | Định nghĩa tử số, mẫu số và đơn vị |
-| Baseline | Tỷ lệ hoặc phân phối của Stable |
-| MDE | Mức thay đổi nhỏ nhất cần phát hiện |
-| Alpha / Power | Mức ý nghĩa và khả năng phát hiện |
-| Cỡ mẫu | Số mẫu Canary và Stable cần có |
-| Traffic | Tốc độ request và tỷ lệ Canary |
-| Thời gian | Thời gian ước lượng và cửa sổ quan sát |
-| Độ tin cậy | Khoảng tin cậy và giả định |
-| Tính đại diện | Route, region, tenant, user và chu kỳ nghiệp vụ |
-| Bổ sung | Synthetic, shadow, replay hoặc load test |
-| Quyết định | Pass / Fail / Inconclusive và lý do |
-| Rollback | Thời điểm, thao tác và bằng chứng phục hồi |
+| Metric | Numerator, denominator, and unit definitions |
+| Baseline | Stable's rate or distribution |
+| MDE | Smallest change to detect |
+| Alpha / Power | Significance level and detection power |
+| Sample size | Required Canary and Stable sample counts |
+| Traffic | Request rate and Canary percentage |
+| Duration | Estimated time and observation window |
+| Confidence | Confidence intervals and assumptions |
+| Representativeness | Routes, regions, tenants, users, and business cycles |
+| Supplemental | Synthetic, shadow, replay, or load tests |
+| Decision | Pass / Fail / Inconclusive and rationale |
+| Rollback | Timestamps, actions, and recovery evidence |
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion criteria
 
-Một quyết định Canary có cơ sở khi nhóm vận hành chứng minh được:
+A Canary decision is well-founded when the operations team demonstrates:
 
-- Metric và đơn vị quan sát phản ánh đúng rủi ro cần kiểm tra.
-- Baseline, MDE, alpha và power được xác định trước khi xem kết quả.
-- Cỡ mẫu được tính theo loại metric và cách phân bổ traffic.
-- Thời gian đạt mẫu được ước lượng từ traffic thực tế.
-- Khoảng tin cậy và độ bất định được báo cáo cùng số lỗi.
-- Traffic đủ đại diện hoặc giới hạn của mẫu được ghi rõ.
-- Các phương án synthetic, shadow, replay và load test được dùng đúng mục đích, không thay thế bằng chứng production.
-- Có trạng thái Inconclusive khi chưa đủ mẫu.
-- Ngưỡng dừng, rollback và người ra quyết định đã được xác định.
-- Chỉ tăng traffic khi bằng chứng thống kê và guardrail vận hành đều đạt yêu cầu.
+- Metrics and observation units accurately reflect the risk under test.
+- Baseline, MDE, alpha, and power are defined before inspecting outcomes.
+- Sample size is computed for the metric type and traffic split method.
+- Time to sample is estimated from real traffic rates.
+- Confidence intervals and uncertainty are reported alongside error counts.
+- Traffic is representative or sample limitations are explicitly documented.
+- Synthetic, shadow, replay, and load tests are used appropriately without replacing production evidence.
+- An Inconclusive state exists when samples are insufficient.
+- Stop thresholds, rollback procedures, and decision owners are defined.
+- Traffic is increased only when both statistical evidence and operational guardrails pass.
 
-Canary là quá trình giảm rủi ro bằng cách quan sát phiên bản mới trên một phần traffic. Khi traffic thấp, chất lượng quyết định phụ thuộc vào cách chọn metric, đơn vị mẫu và thời gian quan sát. Nếu chưa đủ dữ liệu, hãy thể hiện rõ độ bất định và bổ sung bằng chứng phù hợp trước khi mở rộng phạm vi phát hành.
+Canary is a risk-reduction process based on observing a new version on a slice of traffic. When traffic is low, decision quality hinges on choosing the right metrics, sample units, and observation windows. If data is still lacking, make uncertainty explicit and add appropriate evidence before expanding release scope.

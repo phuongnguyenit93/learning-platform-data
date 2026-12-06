@@ -1,67 +1,67 @@
-# Hiểu cấu hình khai báo và cách Compose đưa ứng dụng về trạng thái mong muốn
+# Understanding Declarative Configuration and How Compose Converges Applications to Desired State
 
-Docker Compose cho phép mô tả **một ứng dụng gồm nhiều container** bằng YAML: từng service dùng image nào, giao tiếp qua network nào, mở cổng nào, lưu dữ liệu ở đâu và được xem là sẵn sàng trong điều kiện nào. Khi chạy `docker compose up`, Compose đọc cấu hình, đối chiếu với tài nguyên thuộc project hiện có trong Docker Engine, sau đó tạo, khởi động hoặc tạo lại những container cần thiết.
+Docker Compose lets you describe **a multi-container application** using YAML: which image each service uses, which networks it communicates over, which ports it exposes, where it stores data, and under what conditions it is considered ready. When running `docker compose up`, Compose reads the configuration, compares it against existing project resources in Docker Engine, and then creates, starts, or recreates the necessary containers.
 
-Đây là tinh thần **khai báo trạng thái mong muốn**: mô tả kết quả cần có, rồi để công cụ thực hiện những thao tác tương ứng. Điểm cần hiểu đúng là Compose **không phải bộ điều khiển liên tục** như Kubernetes. Sau khi `up -d` hoàn tất, Compose không tự động phát hiện rồi áp dụng mọi chỉnh sửa YAML, hoặc tự chữa mọi container unhealthy. Muốn áp dụng khai báo mới, người vận hành gọi lại lệnh phù hợp.
+This is the spirit of **declaring desired state**: describe the target outcome, and let the tool perform the corresponding operations. A crucial point to understand accurately is that Compose **is not a continuous controller** like Kubernetes. Once `up -d` finishes, Compose does not automatically detect and apply subsequent YAML edits or self-heal unhealthy containers. To apply new declarations, the operator must invoke the appropriate command again.
 
-## 1. Từ chuỗi lệnh thủ công đến mô hình khai báo
+## 1. From Manual Command Sequences to a Declarative Model
 
-Giả sử ứng dụng quản trị dữ liệu gồm PostgreSQL và Adminer. Khi chạy từng container thủ công, ta phải tự tạo network, cấp volume, truyền biến môi trường, cấu hình mật khẩu và canh thứ tự khởi động. Nếu container bị thay thế, phải tái lập đúng các tham số cũ.
+Suppose a data-management application consists of PostgreSQL and Adminer. When running each container manually, you must create the network, provision the volume, pass environment variables, configure passwords, and manage startup order yourself. If a container is replaced, you must faithfully re-enter all the old flags.
 
-Với Compose, cùng một ý định được biểu diễn trong `compose.yaml`:
+With Compose, the same intent is expressed in `compose.yaml`:
 
-| Tiếp cận | Cách nghĩ | Hệ quả |
+| Approach | Mindset | Consequence |
 | --- | --- | --- |
-| Mệnh lệnh (imperative) | “Tạo network, tạo volume, chạy DB, đợi DB sẵn sàng, chạy web.” | Người vận hành duy trì chuỗi bước và xử lý ngoại lệ. |
-| Khai báo (declarative) | “Phải có service `db` và `adminer`, cùng network nội bộ; DB có volume, web đợi DB healthy.” | Compose suy ra thao tác cần làm để đạt mô hình đó. |
+| Imperative | "Create network, create volume, run DB, wait for DB ready, run web." | The operator maintains the step sequence and handles exceptions. |
+| Declarative | "Services `db` and `adminer` must exist on an internal network; DB has a volume; web waits for DB healthy." | Compose derives the actions needed to reach that model. |
 
-**Trạng thái mong muốn** là mô hình được khai báo. **Trạng thái thực tế** là những container, network, volume cùng trạng thái hoạt động đang tồn tại. Compose giúp hai phía tiến gần nhau mỗi khi ta thực hiện `up`. Ví dụ, nếu container Adminer chưa tồn tại, Compose tạo mới; nếu định nghĩa cổng của nó đổi, Compose tạo lại container để áp dụng cấu hình mới; nếu không có thay đổi cần áp dụng, container có thể được tái sử dụng.
+**Desired state** is the declared model. **Actual state** consists of the existing containers, networks, volumes, and their running status. Compose brings these two closer together each time you run `up`. For example, if the Adminer container does not yet exist, Compose creates it; if its port definition changes, Compose recreates the container to apply the new config; if no changes apply, the container can be reused.
 
-## 2. Mô hình mà Compose đọc và áp dụng
+## 2. The Model Compose Reads and Applies
 
-Một project thường dùng `compose.yaml` hoặc `compose.yml`. Từ các tệp cấu hình được chỉ định, Compose thực hiện:
+A project typically uses `compose.yaml` or `compose.yml`. From the specified configuration files, Compose performs:
 
-1. Phân tích cú pháp YAML; hợp nhất các tệp Compose nếu được dùng; nội suy biến như `${ADMINER_PORT:-8080}` dựa trên biến shell và `.env` theo quy tắc ưu tiên của Compose.
-2. Xây dựng mô hình project với service, network, volume, secret, cấu hình runtime và quan hệ phụ thuộc.
-3. Khi gọi `docker compose up`, so mô hình với tài nguyên Docker hiện có trong project, tạo phần còn thiếu, khởi động container đang dừng hoặc tạo lại container có cấu hình/image thay đổi.
-4. Khởi động các service theo quan hệ phụ thuộc, phản ánh kết quả qua `ps`, log và trạng thái healthcheck.
+1. Parses YAML; merges multiple Compose files if used; interpolates variables such as `${ADMINER_PORT:-8080}` using shell variables and `.env` according to Compose precedence rules.
+2. Builds the project model containing services, networks, volumes, secrets, runtime configurations, and dependency relationships.
+3. When `docker compose up` is called, compares the model against existing Docker resources in the project, creates missing pieces, starts stopped containers, or recreates containers whose configuration/image changed.
+4. Starts services according to dependency relationships, reflecting results through `ps`, logs, and healthcheck status.
 
 ~~~mermaid
 flowchart TD
-    A["compose.yaml + biến môi trường + secret"] --> B["Mô hình Compose sau nội suy"]
-    B --> C["Đối chiếu tài nguyên hiện có trong project"]
-    C --> D{"Có thay đổi?"}
-    D -->|Thiếu tài nguyên| E["Tạo network, volume, container"]
-    D -->|Định nghĩa service hoặc image đổi| F["Tạo lại container bị ảnh hưởng"]
-    D -->|Đã phù hợp| G["Giữ container hiện có"]
-    E --> H["Khởi động theo phụ thuộc"]
+    A["compose.yaml + environment variables + secrets"] --> B["Interpolated Compose model"]
+    B --> C["Compare against existing project resources"]
+    C --> D{"Any differences?"}
+    D -->|Missing resources| E["Create network, volume, container"]
+    D -->|Service definition or image changed| F["Recreate affected container"]
+    D -->|Already matches| G["Keep existing container"]
+    E --> H["Start according to dependencies"]
     F --> H
     G --> H
-    H --> I["Quan sát: ps / logs / healthcheck"]
+    H --> I["Observe: ps / logs / healthcheck"]
 ~~~
 
-**Project** là phạm vi định danh tài nguyên của một stack Compose. Hai thư mục dùng cùng tên project trên một Docker Engine có thể tác động lên cùng tập tài nguyên; hãy đặt tên project riêng cho các phiên bản môi trường bằng `name` hoặc tùy chọn `-p`.
+**Project** is the resource naming scope of a Compose stack. Two directories using the same project name on one Docker Engine can affect the same set of resources; assign distinct project names for different environment instances using `name` or the `-p` option.
 
-| Thành phần YAML | Vai trò đối với trạng thái mong muốn |
+| YAML Component | Role in Desired State |
 | --- | --- |
-| `services` | Định nghĩa những thành phần ứng dụng cần chạy dưới dạng container. |
-| `image` / `build` | Chỉ ra image sử dụng hoặc cách build image của service. |
-| `ports` | Ánh xạ cổng container ra host; khác với giao tiếp nội bộ giữa các service. |
-| `environment` / `env_file` | Truyền cấu hình vào môi trường tiến trình container. |
-| `networks` | Tạo kết nối giữa service, hỗ trợ phân giải DNS theo tên service. |
-| `volumes` | Duy trì dữ liệu ngoài vòng đời container. |
-| `secrets` | Cấp dữ liệu nhạy cảm qua tệp mount cho service được phép truy cập. |
-| `healthcheck` | Xác định phép thử để đánh dấu healthy/unhealthy. |
-| `depends_on` | Quy định thứ tự khởi động và điều kiện đợi phụ thuộc. |
-| `restart` | Chính sách Docker Engine khởi động lại container sau khi tiến trình thoát. |
+| `services` | Defines application components to run as containers. |
+| `image` / `build` | Specifies the image to use or how to build the service's image. |
+| `ports` | Maps container ports to the host; distinct from internal communication between services. |
+| `environment` / `env_file` | Passes configuration into the container process environment. |
+| `networks` | Establishes connectivity between services and enables DNS resolution by service name. |
+| `volumes` | Persists data outside the container lifecycle. |
+| `secrets` | Supplies sensitive data via mounted files to authorized services. |
+| `healthcheck` | Defines the probe used to mark a container healthy or unhealthy. |
+| `depends_on` | Specifies startup order and dependency wait conditions. |
+| `restart` | Docker Engine policy for restarting a container after its process exits. |
 
-Một **service** là định nghĩa logic, còn một **container** là lần hiện thực hóa service ở runtime. Container có thể bị thay thế sau cập nhật, nhưng hostname service (ví dụ `db`) trong network Compose vẫn giúp các thành phần tìm thấy nhau mà không phụ thuộc vào IP container cụ thể.
+A **service** is a logical definition, while a **container** is its runtime realization. A container may be replaced after an update, yet the service hostname (such as `db`) on the Compose network still allows components to find each other without relying on a specific container IP.
 
-## 3. Thực hành: stack PostgreSQL và Adminer
+## 3. Hands-On: PostgreSQL and Adminer Stack
 
-Mục tiêu: khai báo hai service, cho giao diện Adminer truy cập từ host, để DB chỉ lộ trên network nội bộ, lưu dữ liệu DB bền vững và đợi DB chấp nhận kết nối trước khi khởi động Adminer. Ví dụ hướng tới phát triển/kiểm thử; triển khai production cần thêm các biện pháp vận hành và an toàn phù hợp.
+Goal: declare two services, allow host access to the Adminer UI, keep the DB exposed only on the internal network, persist DB data, and wait for the DB to accept connections before starting Adminer. This example targets development/testing; production deployments require additional operational and security measures.
 
-**Điều kiện:** Docker Engine/Docker Desktop và Docker Compose CLI phiên bản 2 đã được cài. Kiểm tra bằng `docker compose version`. Tạo thư mục:
+**Prerequisites:** Docker Engine/Docker Desktop and Docker Compose CLI v2 installed. Verify with `docker compose version`. Create the directory:
 
 ~~~text
 compose-lab/
@@ -71,7 +71,7 @@ compose-lab/
     └── db_password.txt
 ~~~
 
-Nội dung tệp `compose.yaml`:
+Contents of `compose.yaml`:
 
 ~~~yaml
 name: compose-lab
@@ -122,7 +122,7 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Tệp `.env` chứa các giá trị không nhạy cảm:
+The `.env` file holds non-sensitive values:
 
 ~~~dotenv
 DB_USER=demo
@@ -130,25 +130,25 @@ DB_NAME=demo_db
 ADMINER_PORT=8080
 ~~~
 
-Tạo tệp `secrets/db_password.txt` chứa **một mật khẩu riêng, mạnh, trên một dòng**. Không đưa tệp này vào Git; thêm `secrets/` vào `.gitignore`, cấp quyền đọc tệp phù hợp và quản lý bản sao lưu nếu cần. Compose secret lấy từ file cục bộ không tự biến thành kho lưu secret có mã hóa hoặc có cơ chế phân quyền tập trung.
+Create `secrets/db_password.txt` containing **a dedicated, strong password on a single line**. Do not commit this file to Git; add `secrets/` to `.gitignore`, set appropriate file read permissions, and manage backups if needed. A Compose secret backed by a local file does not automatically turn into an encrypted secret store or provide centralized access control.
 
-### Vì sao khai báo như vậy?
+### Why Is It Declared This Way?
 
-- **`name: compose-lab`:** đặt tên project để các tài nguyên thuộc cùng một stack được nhận diện nhất quán.
-- **`db`:** dùng PostgreSQL 16; named volume `pgdata` gắn tại đường dẫn dữ liệu PostgreSQL 16 là `/var/lib/postgresql/data`. DB không xuất bản cổng ra host; Adminer truy cập qua network `internal`.
-- **`adminer`:** cổng `8080` trong container được ánh xạ tới `127.0.0.1:8080` trên host. Cú pháp này cho phép truy cập từ máy đang chạy Docker qua loopback, hạn chế công bố trên các interface bên ngoài.
-- **DNS service:** `ADMINER_DEFAULT_SERVER: db` cho Adminer biết hostname PostgreSQL là tên service `db`. Không cần hardcode địa chỉ IP container, vốn có thể đổi sau khi tạo lại.
-- **Healthcheck:** lệnh `pg_isready` kiểm tra PostgreSQL có đang chấp nhận kết nối. Nó **không** chứng minh thông tin đăng nhập chính xác, schema đã migration xong hay toàn bộ logic nghiệp vụ đã sẵn sàng.
-- **`depends_on: condition: service_healthy`:** yêu cầu Compose đợi healthcheck của `db` thành công trước khi khởi động `adminer`. Đây là bảo đảm khi khởi động, không phải cơ chế tự phục hồi liên tục cho các lỗi phát sinh sau đó.
-- **Secret file:** PostgreSQL official image hỗ trợ `POSTGRES_PASSWORD_FILE`. Compose mount secret ở `/run/secrets/db_password` cho service `db`; tránh nhúng mật khẩu trực tiếp vào YAML hoặc output nội suy.
-- **Nội suy biến:** `${DB_NAME:-demo_db}` nghĩa là dùng giá trị được cung cấp, nếu thiếu hoặc rỗng thì dùng mặc định. Dấu `$$` trong healthcheck được Compose chuyển thành `$` để shell bên trong container đọc biến `POSTGRES_USER`/`POSTGRES_DB` tại thời điểm kiểm tra.
-- **`restart: unless-stopped`:** Docker Engine có thể khởi động lại container khi tiến trình thoát. Một container còn chạy nhưng bị đánh dấu `unhealthy` **không tự động được restart** chỉ bởi healthcheck.
+- **`name: compose-lab`:** sets the project name so resources belonging to the same stack are consistently identified.
+- **`db`:** uses PostgreSQL 16; the named volume `pgdata` is mounted at PostgreSQL 16's data path `/var/lib/postgresql/data`. The DB publishes no port to the host; Adminer accesses it over the `internal` network.
+- **`adminer`:** container port `8080` is mapped to `127.0.0.1:8080` on the host. This syntax allows loopback access from the machine running Docker while limiting exposure on external interfaces.
+- **Service DNS:** `ADMINER_DEFAULT_SERVER: db` tells Adminer the PostgreSQL hostname is the service name `db`. There is no need to hardcode container IP addresses, which can change upon recreation.
+- **Healthcheck:** `pg_isready` checks whether PostgreSQL is accepting connections. It does **not** prove credentials are correct, schemas have finished migrating, or full business logic is ready.
+- **`depends_on: condition: service_healthy`:** tells Compose to wait for `db`'s healthcheck to succeed before starting `adminer`. This is a startup guarantee, not continuous self-healing for errors occurring later.
+- **Secret file:** the official PostgreSQL image supports `POSTGRES_PASSWORD_FILE`. Compose mounts the secret at `/run/secrets/db_password` for the `db` service, avoiding embedding passwords directly in YAML or interpolated output.
+- **Variable interpolation:** `${DB_NAME:-demo_db}` means use the supplied value, or fall back to the default if missing or empty. `$$` inside the healthcheck is converted by Compose into `$` so the shell inside the container reads `POSTGRES_USER`/`POSTGRES_DB` at check time.
+- **`restart: unless-stopped`:** Docker Engine can restart a container when its process exits. A container that is still running but marked `unhealthy` **is not automatically restarted** solely by the healthcheck.
 
-**Phân biệt `.env` và môi trường container:** `.env` được Compose sử dụng để nội suy các trường trong YAML; nó không mặc nhiên chuyển mọi biến vào container. Muốn đưa biến vào container cần khai báo qua `environment`, `env_file` hoặc cơ chế được hỗ trợ. Đối với dữ liệu nhạy cảm, ví dụ dùng secret mount thay vì giá trị mật khẩu trong `environment`.
+**Distinguishing `.env` and container environment:** `.env` is used by Compose to interpolate fields in YAML; it does not automatically pass every variable into containers. To inject variables into a container, declare them via `environment`, `env_file`, or another supported mechanism. For sensitive data, use a secret mount rather than placing password values in `environment`.
 
-### Chạy và kiểm chứng
+### Running and Verifying
 
-Tại thư mục chứa `compose.yaml`, chạy:
+In the directory containing `compose.yaml`, run:
 
 ~~~bash
 docker compose version
@@ -157,33 +157,33 @@ docker compose up -d --wait
 docker compose ps
 ~~~
 
-`docker compose config` cho thấy cấu hình đã được nội suy và chuẩn hóa, rất hữu ích để phát hiện YAML sai, giá trị cổng không đúng hoặc biến chưa được khai báo. Chú ý: nếu cấu hình đưa mật khẩu trực tiếp vào biến môi trường, lệnh này có thể in giá trị đó ra terminal hoặc log được chia sẻ.
+`docker compose config` displays the interpolated and normalized configuration, which is very useful for catching invalid YAML, incorrect port values, or undeclared variables. Note: if a configuration places passwords directly in environment variables, this command can print those values to the terminal or shared logs.
 
-`docker compose up -d --wait` khởi động các service và đợi chúng đạt trạng thái running hoặc healthy theo healthcheck đã khai báo. Nếu bản Compose không hỗ trợ `--wait`, dùng `docker compose up -d` rồi kiểm tra bằng `docker compose ps` và log. Service `adminer` trong ví dụ không có healthcheck, nên trạng thái “running” của container chưa chắc giao diện web đã sẵn sàng phản hồi.
+`docker compose up -d --wait` starts the services and waits until they reach running or healthy state according to declared healthchecks. If your Compose version does not support `--wait`, use `docker compose up -d` and then inspect with `docker compose ps` and logs. The `adminer` service in this example has no healthcheck, so a container state of "running" does not necessarily mean the web UI is ready to respond yet.
 
-Trên máy chạy Docker, mở **http://localhost:8080**. Trong Adminer, chọn hệ PostgreSQL, server `db`, user `demo`, database `demo_db` và nhập mật khẩu từ `secrets/db_password.txt`. Tên `db` phân giải trong network container; host bên ngoài network này thường không phân giải được tên đó.
+On the Docker host, open **http://localhost:8080**. In Adminer, choose system PostgreSQL, server `db`, user `demo`, database `demo_db`, and enter the password from `secrets/db_password.txt`. The name `db` resolves inside the container network; the host outside that network typically cannot resolve that name.
 
-Có thể kiểm tra DB và xem log:
+You can check the DB and view logs:
 
 ~~~bash
 docker compose exec db pg_isready -U demo -d demo_db
 docker compose logs --tail=100 db
 ~~~
 
-Các lệnh trên giả định user và database là `demo`/`demo_db`. Nếu đổi biến ở `.env`, sửa đối số chẩn đoán tương ứng.
+These commands assume the user and database are `demo`/`demo_db`. If you change variables in `.env`, adjust the diagnostic arguments accordingly.
 
-## 4. Cơ chế đối chiếu khi chạy lại `up`
+## 4. Reconciliation Behavior When Re-Running `up`
 
-| Trạng thái thực tế hoặc thay đổi | Hành vi dự kiến khi chạy `docker compose up -d` |
+| Actual state or change | Expected behavior when running `docker compose up -d` |
 | --- | --- |
-| Chưa có project | Tạo network, volume và container cần thiết; khởi động service theo phụ thuộc. |
-| Service đang chạy và cấu hình/image hiện có không đổi | Có thể tái sử dụng container đang chạy. |
-| Container của một service bị dừng | Khởi động lại container để phù hợp yêu cầu chạy service. |
-| Ánh xạ cổng `adminer` bị đổi trong YAML/`.env` | Tạo lại container `adminer` với ánh xạ cổng mới. |
-| Image hoặc cấu hình `db` đổi | Có thể tạo lại container DB nhưng vẫn gắn named volume hiện có. |
-| Xóa service khỏi cấu hình | Container của định nghĩa cũ có thể trở thành orphan; cần quyết định dọn bằng `--remove-orphans`. |
+| Project does not exist yet | Creates required networks, volumes, and containers; starts services according to dependencies. |
+| Service is running and current config/image is unchanged | Existing running container can be reused. |
+| A service's container is stopped | Restarts the container to match the service's run specification. |
+| `adminer` port mapping changed in YAML/`.env` | Recreates the `adminer` container with the new port mapping. |
+| `db` image or config changed | May recreate the DB container while still attaching the existing named volume. |
+| Service removed from configuration | Container from the old definition may become an orphan; clean up explicitly with `--remove-orphans` if desired. |
 
-Thử sửa `ADMINER_PORT=8080` trong `.env` thành `ADMINER_PORT=8081`, sau đó:
+Try changing `ADMINER_PORT=8080` in `.env` to `ADMINER_PORT=8081`, then run:
 
 ~~~bash
 docker compose config
@@ -191,26 +191,26 @@ docker compose up -d
 docker compose ps
 ~~~
 
-Kết quả mong đợi: Adminer được xuất bản tại `127.0.0.1:8081` thay vì `127.0.0.1:8080`. Container Adminer có thể được tạo lại để thay đổi mapping; volume PostgreSQL vẫn được giữ. Nếu chỉ chạy `docker compose restart adminer` thì cấu hình cổng **không được cập nhật**, vì `restart` chỉ khởi động lại container đã có. Khi sửa YAML hoặc biến nội suy, sử dụng `up` để áp dụng mô hình mới.
+Expected result: Adminer is published at `127.0.0.1:8081` instead of `127.0.0.1:8080`. The Adminer container is recreated to apply the mapping change; the PostgreSQL volume remains preserved. If you only run `docker compose restart adminer`, the port configuration **is not updated**, because `restart` only restarts the existing container. Whenever you edit YAML or interpolated variables, use `up` to apply the new model.
 
-Muốn chủ động dùng phiên bản image mới hơn từ registry, có thể chạy:
+To explicitly adopt a newer image version from a registry, you can run:
 
 ~~~bash
 docker compose pull
 docker compose up -d
 ~~~
 
-Compose không tự kéo mọi image mới từ registry và áp dụng chúng chỉ vì có một bản image đã xuất hiện ở xa. Để tái tạo kết quả chính xác giữa các môi trường, nên pin phiên bản cụ thể hoặc digest thay cho tag `latest`. Dù image đã được pin, **nội dung runtime của volume và secret** vẫn là những đầu vào riêng cần chuẩn bị.
+Compose does not automatically pull every new image from a registry and apply it simply because a remote image was updated. For exact reproducibility across environments, pin specific versions or digests instead of using the `latest` tag. Even when images are pinned, **runtime contents of volumes and secrets** remain separate inputs that must be prepared.
 
-### Ba giới hạn dễ nhầm lẫn
+### Three Easily Confused Limitations
 
-1. **`depends_on` quản lý phụ thuộc lúc khởi động.** Nếu DB mất kết nối sau khi Adminer đã lên, `depends_on` không liên tục dừng, khởi động lại hoặc sửa ứng dụng thay ta. Ứng dụng cần timeout và retry kết nối hợp lý.
-2. **`healthcheck` báo trạng thái, không tự sửa lỗi.** Container có thể `unhealthy` nhưng tiến trình PID 1 vẫn chạy. `restart: unless-stopped` không tự restart chỉ vì kết quả healthcheck thất bại.
-3. **`up` là một lần áp dụng, không phải vòng điều khiển bất tận.** Chỉnh YAML không tự ảnh hưởng đến container đang chạy; phải thực thi lại `up`. Các thao tác tạo lại container có thể gây gián đoạn tạm thời, nhất là service có state.
+1. **`depends_on` manages startup dependencies.** If the DB drops connections after Adminer is already up, `depends_on` does not continuously stop, restart, or fix the application for you. Applications need proper timeouts and connection retries.
+2. **`healthcheck` reports status; it does not auto-repair errors.** A container can be `unhealthy` while its PID 1 process keeps running. `restart: unless-stopped` does not automatically restart a container solely because its healthcheck fails.
+3. **`up` is a one-time apply, not an infinite control loop.** Editing YAML does not automatically affect running containers; you must re-run `up`. Recreating containers can cause brief downtime, especially for stateful services.
 
-## 5. Data volume tồn tại qua container mới, nhưng không tự thay đổi dữ liệu cũ
+## 5. Data Volumes Persist Across New Containers, Without Auto-Updating Old Data
 
-Named volume `pgdata` giúp dữ liệu PostgreSQL nằm ngoài vòng đời container. Thử thực hành khi dùng user/database mặc định:
+Named volume `pgdata` keeps PostgreSQL data outside the container lifecycle. Try this practice exercise using the default user/database:
 
 ~~~bash
 docker compose exec db psql -U demo -d demo_db -c "CREATE TABLE IF NOT EXISTS compose_probe (id integer PRIMARY KEY);"
@@ -220,23 +220,23 @@ docker compose up -d --wait
 docker compose exec db psql -U demo -d demo_db -c "SELECT * FROM compose_probe;"
 ~~~
 
-Nếu giữ nguyên project và volume, truy vấn cuối cùng vẫn thấy hàng `id = 1`. Điều đó cho thấy **container và dữ liệu là hai vòng đời khác nhau**.
+If the project name and volume stay the same, the final query still returns the row `id = 1`. This shows that **containers and data have two separate lifecycles**.
 
-| Lệnh | Ảnh hưởng chính |
+| Command | Primary effect |
 | --- | --- |
-| `docker compose stop` | Dừng các container, giữ tài nguyên để chạy lại. |
-| `docker compose start` | Khởi động các container đã được tạo trước đó, không cập nhật khai báo mới. |
-| `docker compose up -d` | Áp dụng mô hình service hiện tại; có thể tạo hoặc tạo lại container nếu cần. |
-| `docker compose down` | Xóa container và network do project tạo; mặc định **giữ named volume**. |
-| `docker compose down --volumes` | Xóa thêm volume được Compose khai báo và anonymous volume liên quan; mất dữ liệu chưa sao lưu. |
+| `docker compose stop` | Stops containers while keeping resources to restart later. |
+| `docker compose start` | Starts previously created containers without applying new declarations. |
+| `docker compose up -d` | Applies the current service model; creates or recreates containers as needed. |
+| `docker compose down` | Removes containers and networks created by the project; **preserves named volumes** by default. |
+| `docker compose down --volumes` | Also removes Compose-declared volumes and associated anonymous volumes; unbacked-up data is lost. |
 
-**Lưu ý với PostgreSQL:** các biến `POSTGRES_USER`, `POSTGRES_DB` và mật khẩu khởi tạo của official image được dùng chủ yếu khi data directory **chưa có dữ liệu**. Thay đổi `DB_USER`, `DB_NAME` hay nội dung secret khi volume đã khởi tạo không tự sửa account, database hoặc password bên trong PostgreSQL. Muốn thay đổi phải thực hiện SQL, migration hay quy trình quản trị dữ liệu tương ứng; không xóa volume chỉ để ép khởi tạo lại khi còn dữ liệu cần giữ.
+**Note on PostgreSQL:** `POSTGRES_USER`, `POSTGRES_DB`, and the initial password in the official image are mainly used when the data directory **contains no data yet**. Changing `DB_USER`, `DB_NAME`, or secret contents once the volume is initialized does not automatically update accounts, databases, or passwords inside PostgreSQL. To change them, run appropriate SQL, migrations, or data management procedures; do not delete the volume just to force re-initialization when you have data to keep.
 
-Vì vậy, một Compose file tái sử dụng được giúp tái tạo **topology và cấu hình chạy** của stack. Nó không tự tái tạo đúng schema, dữ liệu, tài khoản hiện có hay bảo đảm việc migration đã diễn ra.
+Therefore, a reusable Compose file reproduces the stack's **topology and runtime configuration**. It does not automatically reproduce schemas, data, existing accounts, or guarantee that migrations have run.
 
-## 6. Chẩn đoán khi trạng thái thực tế khác mong muốn
+## 6. Diagnosing When Actual State Differs from Desired State
 
-Quan sát từ cấu hình đã nội suy đến tài nguyên đang chạy:
+Inspect from interpolated configuration down to running resources:
 
 ~~~bash
 docker compose config --services
@@ -246,31 +246,31 @@ docker compose logs --tail=100 db
 docker compose logs --tail=100 adminer
 ~~~
 
-| Triệu chứng | Cần kiểm tra | Cách xử lý |
+| Symptom | What to check | How to handle |
 | --- | --- | --- |
-| YAML lỗi hoặc biến không được nội suy như mong đợi | `docker compose config` | Rà soát indent, cú pháp `${VAR}`, `.env` và biến shell. |
-| Không tìm thấy file secret | `secrets/db_password.txt` và đường dẫn trong YAML | Tạo file đúng đường dẫn rồi chạy `up` lại; không đưa mật khẩu vào Git. |
-| Cổng host `8080` bị chiếm | Thông báo `up`, `docker compose ps` | Đổi `ADMINER_PORT` sang cổng còn trống rồi `up` lại. |
-| `db` báo unhealthy | `docker compose logs db`, `pg_isready` | Kiểm tra quá trình DB khởi tạo, volume, tài nguyên và mật khẩu. |
-| Adminer không kết nối được DB | `ADMINER_DEFAULT_SERVER`, network, log DB | Dùng server `db` từ container; kiểm tra DB đang chạy và tài khoản thực tế. |
-| Đổi Compose file nhưng cổng vẫn cũ | `docker compose config` so với `ps` | Chạy `docker compose up -d`; `restart` không áp dụng YAML mới. |
-| Xóa service trong YAML nhưng container vẫn còn | Danh sách orphan và tên project | Nếu chắc chắn không cần, chạy `docker compose up -d --remove-orphans`. |
-| Đổi mật khẩu trong secret mà đăng nhập vẫn thất bại | Có dữ liệu PostgreSQL cũ trong volume không? | Quản trị mật khẩu bằng SQL/quy trình DB thay vì xóa dữ liệu. |
+| Invalid YAML or variables not interpolated as expected | `docker compose config` | Check indentation, `${VAR}` syntax, `.env`, and shell variables. |
+| Secret file not found | `secrets/db_password.txt` and path in YAML | Create the file at the exact path and re-run `up`; do not commit passwords to Git. |
+| Host port `8080` already in use | `up` output, `docker compose ps` | Change `ADMINER_PORT` to a free port and re-run `up`. |
+| `db` reports unhealthy | `docker compose logs db`, `pg_isready` | Inspect DB initialization, volume, resources, and password. |
+| Adminer cannot connect to DB | `ADMINER_DEFAULT_SERVER`, network, DB logs | Use server `db` from the container; verify DB is running and credentials match. |
+| Changed Compose file but port stayed the same | `docker compose config` vs `ps` | Run `docker compose up -d`; `restart` does not apply new YAML. |
+| Removed service in YAML but container remains | Orphan list and project name | If certain it is unneeded, run `docker compose up -d --remove-orphans`. |
+| Changed password in secret but login still fails | Is old PostgreSQL data in the volume? | Manage passwords via SQL/DB procedures instead of deleting data. |
 
-Đừng chia sẻ log hoặc output `docker compose config` nếu chúng chứa thông tin nhạy cảm. Khi có nhiều môi trường, xác minh tên project và những tệp `-f` được sử dụng trước khi kết luận một container thuộc stack nào.
+Do not share logs or `docker compose config` output if they contain sensitive information. When multiple environments exist, verify the project name and `-f` files being used before concluding which stack a container belongs to.
 
-## 7. Bài tập kiểm tra hiểu biết
+## 7. Exercises to Test Understanding
 
-1. **Dựng stack.** Chạy `config`, `up -d --wait`, `ps` và giải thích vì sao Adminer gọi được `db:5432` dù DB không có `ports`.
-2. **Thay đổi trạng thái mong muốn.** Đổi `ADMINER_PORT` thành `8081`, chạy lại `up`, xác định service nào phải áp dụng lại cấu hình và kiểm tra địa chỉ web mới.
-3. **Tạo sai lệch runtime.** Chạy `docker compose stop adminer`; xem `ps`; rồi chạy `docker compose up -d`. Giải thích vì sao Adminer được khởi động lại.
-4. **Kiểm tra tính bền vững.** Tạo bảng/hàng `compose_probe`, chạy `down` rồi `up`, xác nhận dữ liệu còn. So sánh hậu quả nếu dùng `down --volumes`.
-5. **Phân tích sự cố.** Nếu DB chuyển sang unhealthy sau khi Adminer đã khởi động, chỉ ra giới hạn của `depends_on`, `healthcheck` và `restart`. Đề xuất ít nhất một biện pháp ở tầng ứng dụng để xử lý kết nối bị đứt.
+1. **Bring up the stack.** Run `config`, `up -d --wait`, `ps`, and explain why Adminer can reach `db:5432` even though the DB has no `ports`.
+2. **Change desired state.** Change `ADMINER_PORT` to `8081`, re-run `up`, identify which service must have its config re-applied, and verify the new web address.
+3. **Create runtime drift.** Run `docker compose stop adminer`; check `ps`; then run `docker compose up -d`. Explain why Adminer is started again.
+4. **Verify persistence.** Create the `compose_probe` table/row, run `down` then `up`, and confirm the data remains. Compare the consequence of using `down --volumes`.
+5. **Analyze a failure.** If the DB turns unhealthy after Adminer has already started, point out the limitations of `depends_on`, `healthcheck`, and `restart`. Propose at least one application-layer measure to handle broken connections.
 
-**Tiêu chí đạt:** đọc được mô hình khai báo và phụ thuộc; dự đoán khi nào Compose giữ, tạo hoặc tạo lại container; phân biệt running và healthy; hiểu sự khác nhau giữa vòng đời container và volume; dùng đúng lệnh quan sát/áp dụng khi YAML lệch với runtime.
+**Passing criteria:** you can read the declarative model and dependencies; predict when Compose keeps, creates, or recreates containers; distinguish `running` from `healthy`; understand the difference between container and volume lifecycles; and use the right commands to inspect/apply changes when YAML diverges from runtime.
 
-Khi dọn lab nhưng muốn **giữ dữ liệu**, dùng `docker compose down`. Chỉ dùng `docker compose down --volumes` nếu chủ ý xóa toàn bộ dữ liệu thử nghiệm.
+When cleaning up the lab while wanting to **keep data**, use `docker compose down`. Only use `docker compose down --volumes` if you intentionally want to wipe all test data.
 
-## Ghi nhớ
+## Key Takeaways
 
-Docker Compose giúp khai báo và chạy lại stack nhiều container một cách nhất quán qua `services`, `networks`, `volumes`, biến môi trường, secret, healthcheck và phụ thuộc. `docker compose up` đưa các tài nguyên của project về gần trạng thái được khai báo **tại thời điểm chạy lệnh**. Vận hành đáng tin cậy vẫn đòi hỏi quản trị dữ liệu, bảo vệ secret, kiểm tra log/health, cơ chế ứng dụng tự phục hồi và quy trình cập nhật image phù hợp.
+Docker Compose helps declare and repeatedly run multi-container stacks consistently through `services`, `networks`, `volumes`, environment variables, secrets, healthchecks, and dependencies. `docker compose up` converges project resources toward the declared state **at the moment the command runs**. Reliable operations still require data management, secret protection, log/health monitoring, application self-recovery mechanisms, and proper image update workflows.

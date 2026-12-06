@@ -1,51 +1,51 @@
-# Giới hạn tra cứu dịch vụ ngoài theo từng bản ghi
+# Bounding External Service Lookups Per Record
 
-> **Chương:** Ghép và làm giàu  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp với Java Collections và Stream API; phân biệt batch, streaming, xử lý phân tán và quản lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi, kiểm chứng kết quả.
+> **Chapter:** Joining and Enrichment  
+> **Module:** `DATA_PROCESSING` — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API; distinguishing batch, streaming, and distributed processing while managing state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao gọi dịch vụ ngoài **mỗi bản ghi một lần** có thể tạo vấn đề *N+1 lookups*, gây độ trễ, tắc nghẽn và chi phí cao.
-2. Phân biệt **số bản ghi**, **số khóa tra cứu duy nhất**, **số lượt gọi API**, **giới hạn đồng thời** và **giới hạn tốc độ**.
-3. Thiết kế các phương án giảm lượt gọi: lọc sớm có điều kiện, trích khóa duy nhất, API batch, cache, hợp nhất yêu cầu trùng và join với dữ liệu tham chiếu nội bộ.
-4. Viết Java 17 để làm giàu tập đơn hàng có nhiều khóa khách hàng trùng bằng batch lookup, giữ thứ tự và kiểm chứng đầu ra với cách gọi theo từng bản ghi.
-5. Xử lý rõ trường hợp khóa không tồn tại, lỗi timeout, đáp ứng thiếu một phần, retry, giới hạn tải, circuit breaker và bản ghi đến muộn.
-6. Đánh giá tính đúng và hiệu quả của chiến lược trong batch, streaming và xử lý phân tán, gồm kiểm soát thời gian hiệu lực của dữ liệu tham chiếu.
+1. Explain why calling an external service **once per record** creates an *N+1 lookups* problem, causing high latency, congestion, and cost.
+2. Distinguish **record count**, **distinct lookup key count**, **API call count**, **concurrency limits**, and **rate limits**.
+3. Design call-reduction approaches: conditional early filtering, extracting distinct keys, batch APIs, caching, request coalescing, and joining against internal reference data.
+4. Write Java 17 code to enrich an order set with repeated customer keys using batch lookups, preserving order and verifying output against per-record calls.
+5. Explicitly handle missing keys, timeouts, partial responses, retries, load limits, circuit breakers, and late-arriving records.
+6. Evaluate correctness and efficiency across batch, streaming, and distributed processing, including controlling effective times of reference data.
 
-## 2. Làm giàu dữ liệu bằng dịch vụ ngoài là gì?
+## 2. What Is External Service Enrichment?
 
-Giả sử nguồn có đơn hàng `Order(orderId, customerId, status, amountVnd)`. Báo cáo cần thêm `customerTier` (hạng khách hàng) do một dịch vụ hồ sơ khách hàng cung cấp. Công đoạn làm giàu có thể được hình dung:
+Suppose a source provides orders `Order(orderId, customerId, status, amountVnd)`. A report needs `customerTier` supplied by a customer profile service. The enrichment stage can be visualized as:
 
 ```mermaid
 flowchart LR
-    S[(Đơn hàng)] --> V["Validate + chuẩn hóa"]
-    V --> F["Lọc đơn cần báo cáo"]
-    F --> E["Tra cứu hồ sơ khách hàng"]
+    S[(Orders)] --> V["Validate + normalize"]
+    V --> F["Filter reportable orders"]
+    F --> E["Lookup customer profile"]
     P[("Customer Profile API")] --> E
     E --> G["EnrichedOrder"]
     G --> A["groupBy(tier) + sum(amount)"]
-    A --> K[(Sink báo cáo)]
-    V -->|Sai schema| Q[(Quarantine)]
-    E -->|Không thể làm giàu| R[(Retry / sink lỗi)]
+    A --> K[(Report sink)]
+    V -->|Invalid schema| Q[(Quarantine)]
+    E -->|Cannot enrich| R[(Retry / error sink)]
 ```
 
-Khi `customerId` là khóa dùng chung giữa đơn hàng và bảng khách hàng, đây là một **join theo khóa**. Nếu thông tin khách hàng đã ở trong một `Map`, database hoặc snapshot có thể đọc cục bộ thì join thường rẻ. Nếu phải gọi HTTP/gRPC hoặc một dịch vụ qua mạng cho **mỗi** đơn, chi phí truy cập ngoài có thể lớn hơn nhiều so với parse, filter hay `map` trong Java.
+When `customerId` is shared between orders and the customer table, this is a **keyed join**. If customer info resides in a local `Map`, database, or readable snapshot, joining is usually cheap. If an HTTP/gRPC or network service must be called for **each** order, external access costs can dwarf parsing, filtering, or `map` inside Java.
 
-Ví dụ năm đơn có khóa khách hàng lần lượt:
+For example, five orders carry customer keys in sequence:
 
 ```text
 c-01, c-02, c-01, c-03, c-02
 ```
 
-Một vòng lặp gọi `GET /customers/{id}` năm lần trong khi chỉ có **ba khóa khác nhau**. Nếu dịch vụ hỗ trợ lấy nhiều ID trong một request, có thể chỉ cần hai lần gọi khi giới hạn mỗi request là hai khóa; nếu có snapshot đã chuẩn bị sẵn, số lượt gọi từ vòng xử lý đơn có thể bằng 0.
+A loop calling `GET /customers/{id}` runs five times even though there are only **three distinct keys**. If the service supports fetching multiple IDs per request, two calls suffice with a two-key-per-request limit; with a prepared local snapshot, network calls inside the order loop drop to 0.
 
-Điểm quan trọng: tối ưu không chỉ là “gọi nhanh hơn”, mà là **không tạo những lượt tra cứu không cần thiết mà vẫn giữ đúng ý nghĩa dữ liệu**.
+Key insight: optimization is not merely "calling faster", but **eliminating unnecessary lookups while preserving exact data semantics**.
 
-## 3. Vấn đề N+1 và chi phí thực tế
+## 3. The N+1 Problem and Real-World Costs
 
-Một đoạn code tự nhiên nhưng dễ tạo điểm nghẽn:
+A natural snippet that easily creates a bottleneck:
 
 ```java
 for (Order order : orders) {
@@ -55,73 +55,73 @@ for (Order order : orders) {
 }
 ```
 
-Nếu có `N` đơn hàng và mỗi lần lặp tạo một request, tổng số request là `N`. Cụm từ *N+1* xuất phát từ mẫu quen thuộc “một lượt lấy danh sách cha, sau đó N lượt lấy thông tin liên quan”; trong pipeline, ngay cả khi không có “+1” vẫn có **N remote lookups**.
+With `N` orders and each iteration making one request, total requests equal `N`. The term *N+1* comes from the pattern "one call to fetch a parent list, then N calls for related details"; in pipelines, even without the "+1", there are **N remote lookups**.
 
-Đặt:
+Let:
 
-- `N`: số bản ghi nguồn cần làm giàu.
-- `U`: số khóa tra cứu **duy nhất** sau chuẩn hóa và lọc hợp lệ.
-- `B`: số khóa tối đa trong một yêu cầu batch.
-- `L`: độ trễ trung bình/điển hình một request theo bối cảnh đang đo.
+- `N`: source records requiring enrichment.
+- `U`: **distinct** lookup keys after normalization and validity filtering.
+- `B`: maximum keys allowed per batch request.
+- `L`: average/typical single-request latency in the measured context.
 
-Trong tình huống lý tưởng chỉ tính chi phí mạng tuần tự:
+In an idealized sequential network-cost model:
 
-| Phương án | Số lượt gọi tra cứu gần đúng | Đặc điểm |
-|---|---:|---|
-| Gọi mỗi bản ghi | `N` | Dễ code nhưng nhiều request trùng |
-| Tra cứu từng khóa duy nhất | `U` | Giảm nếu nhiều bản ghi chung khóa |
-| Tra cứu khóa duy nhất theo batch | `ceil(U / B)` | Giảm thêm nếu API thực sự hỗ trợ batch |
-| Cache đã được làm nóng hoàn toàn | Gần 0 request cho các khóa đã có | Phải quản lý TTL, sai lệch dữ liệu và phạm vi cache |
-| Join với snapshot cục bộ | 0 request mạng **trong vòng xử lý từng bản ghi** | Có chi phí đồng bộ snapshot, bộ nhớ và nhất quán |
+| Approach | Approximate lookup calls | Characteristics |
+|---|---|---|
+| Call per record | `N` | Simple code, many duplicate requests |
+| Lookup per distinct key | `U` | Reduced when many records share keys |
+| Batched distinct-key lookup | `ceil(U / B)` | Reduced further if the API genuinely supports batching |
+| Fully warmed cache | Near 0 requests for cached keys | Requires managing TTL, data staleness, and cache scope |
+| Join against local snapshot | 0 network requests **inside per-record loop** | Carries snapshot sync, memory, and consistency costs |
 
-Với `N = 1.000.000`, `U = 20.000`, `B = 500`, số lượt gọi có thể từ **1.000.000** xuống **40** nếu toàn bộ các khóa duy nhất được gom và API đáp ứng đầy đủ. Đây là so sánh lượt gọi về mặt mô hình; không phải dự báo tốc độ thực tế vì response batch lớn hơn, giới hạn payload, tốc độ xử lý và mức song song thay đổi.
+With `N = 1,000,000`, `U = 20,000`, `B = 500`, call counts can drop from **1,000,000** down to **40** if all distinct keys are batched and the API responds in full. This is a modeled call-count comparison, not a real throughput forecast—larger batch responses, payload limits, processing rates, and concurrency all vary.
 
-**Độ trễ, thông lượng và chi phí API là ba vấn đề riêng:** số request ít hơn thường giảm chi phí cố định, nhưng một response lớn có thể tốn CPU parse và bộ nhớ, làm tăng thời gian chờ của bản ghi đầu tiên. Một kế hoạch tốt cần đo đồng thời request count, response bytes, p95 latency và độ trễ của pipeline.
+**Latency, throughput, and API cost are three separate concerns:** fewer requests cut per-request fixed overhead, yet large responses consume parsing CPU and memory, increasing time-to-first-record. Good plans measure request count, response bytes, p95 latency, and pipeline delay together.
 
-## 4. Trước khi tối ưu: xác định hợp đồng làm giàu
+## 4. Before Optimizing: Define the Enrichment Contract
 
-Không nên biến việc gọi API thành một `Map.get` nếu chưa giải quyết những câu hỏi nghiệp vụ:
+Do not turn an API call into a `Map.get` without settling business rules first:
 
-| Câu hỏi | Ví dụ quy tắc cần ghi rõ |
+| Question | Example rule to document |
 |---|---|
-| Khóa tra cứu là gì? | `(tenantId, customerId)`, không chỉ `customerId` nếu ID có thể trùng giữa các tenant |
-| Chuẩn hóa khóa ra sao? | Bỏ khoảng trắng/đổi hoa thường **chỉ khi hợp đồng cho phép** |
-| Trường làm giàu nào bắt buộc? | `tier` có bắt buộc để xuất báo cáo không? |
-| Không tìm thấy khóa nghĩa là gì? | `404/NOT_FOUND` hợp lệ về mặt dữ liệu hay lỗi cần điều tra? |
-| Dịch vụ lỗi có được gán `UNKNOWN` không? | Thường **không**: lỗi mạng khác với khách hàng không tồn tại |
-| Dữ liệu tham chiếu thuộc thời điểm nào? | Hạng khách hàng hiện tại hay hạng tại thời điểm đơn phát sinh? |
-| Một khóa có thể cho nhiều bản ghi không? | Nếu tra cứu trả lịch sử, cần chọn bản hiệu lực hoặc thiết kế join một-nhiều |
-| Đầu ra có giữ thứ tự đơn đầu vào không? | Các bản ghi cần giữ encounter order hay có thể phát theo lúc hoàn thành? |
-| Khi retry có làm phát trùng xuống sink không? | Cần khóa ghi idempotent, checkpoint và version |
-| Đầu vào có thông tin nhạy cảm không? | Không log thông tin cá nhân/credential tùy tiện |
+| What is the lookup key? | `(tenantId, customerId)`, not `customerId` alone if IDs can repeat across tenants |
+| How are keys normalized? | Trim whitespace / change case **only when contract allows** |
+| Which enriched fields are mandatory? | Is `tier` required to publish the report? |
+| What does key-not-found mean? | Is `404/NOT_FOUND` valid data or an error needing investigation? |
+| May service errors map to `UNKNOWN`? | Usually **no**: network errors differ from nonexistent customers |
+| What point in time does reference data represent? | Current customer tier or tier when the order occurred? |
+| Can one key yield multiple records? | If lookup returns history, select effective version or model one-to-many join |
+| Must output preserve input order? | Must records keep encounter order or emit as completed? |
+| Do retries duplicate sink writes? | Require idempotent write keys, checkpoints, and versioning |
+| Do inputs contain sensitive data? | Never arbitrarily log PII or credentials |
 
-Đặc biệt, **cache theo mỗi `customerId` hiện tại** không nhất thiết đúng với yêu cầu “hạng khách hàng **tại thời điểm mua hàng**”. Nếu dữ liệu có thời gian hiệu lực, cần tra cứu *as-of* theo `eventTime`, `validFrom/validTo` hoặc snapshot/version đúng hợp đồng.
+In particular, **caching by current `customerId`** is not necessarily accurate for "customer tier **at purchase time**". If data has effective times, use *as-of* lookups by `eventTime`, `validFrom/validTo`, or contract-compliant snapshots/versions.
 
-## 5. Chiến lược 1: không làm giàu các bản ghi không cần thiết
+## 5. Strategy 1: Do Not Enrich Unnecessary Records
 
-Nếu một báo cáo chỉ dùng đơn `PAID`, nên cân nhắc đặt điều kiện `PAID` trước công đoạn tra cứu hồ sơ:
+If a report uses only `PAID` orders, consider placing the `PAID` filter before profile lookups:
 
 ```java
 var selected = orders.stream()
     .filter(order -> order.status() == Status.PAID)
     .toList();
 
-// Chỉ làm giàu các đơn PAID cho nhánh báo cáo doanh thu.
+// Enrich only PAID orders for the revenue-reporting branch.
 ```
 
-Việc này **chỉ an toàn khi** trạng thái đã được chuẩn hóa, điều kiện lọc không phụ thuộc hồ sơ khách hàng và các nhánh còn lại (audit, thống kê `PENDING`, validation, sink lỗi) không bị cắt mất. Nếu cần xác thực mọi `customerId` bất kể trạng thái, lọc trước tra cứu có thể làm thay đổi báo cáo chất lượng dữ liệu.
+This is **safe only when** status is already normalized, the filter does not depend on customer profile fields, and remaining branches (auditing, `PENDING` stats, validation, error sinks) are not clipped off. If every `customerId` must be validated regardless of status, filtering ahead of lookup can skew data-quality reports.
 
-Phân biệt:
+Distinguish:
 
-- **Lọc nghiệp vụ:** bản ghi hợp lệ không thuộc mục tiêu nhánh này, có thể bỏ qua tra cứu tốn kém cho chính nhánh đó.
-- **Validation:** bản ghi sai hợp đồng nguồn vẫn phải đi vào luồng lỗi phù hợp.
-- **Routing:** bản ghi có thể cần gửi sang nhiều sink; tối ưu một nhánh không được phá các nhánh khác.
+- **Business filtering:** valid records outside this branch's scope can skip expensive lookups for that branch.
+- **Validation:** records violating the source contract must still route to the proper error stream.
+- **Routing:** records may feed multiple sinks; optimizing one branch must not break others.
 
-Đừng tự động đẩy điều kiện lọc lên trước một join nếu điều kiện thực sự phụ thuộc dữ liệu từ join. Ví dụ `customerTier == GOLD` không thể kiểm tra trước khi có tier, trừ khi đã có nguồn khác cung cấp cùng dữ liệu.
+Never push a filter ahead of a join if the predicate actually depends on joined fields. For instance, `customerTier == GOLD` cannot be evaluated before obtaining tier unless another source already supplies it.
 
-## 6. Chiến lược 2: tra cứu các khóa duy nhất, không lặp lại từng bản ghi
+## 6. Strategy 2: Look Up Distinct Keys Instead of Repeating Per Record
 
-Với một tập đơn hữu hạn, có thể trích khóa từ các đơn cần làm giàu và loại trùng theo **khóa tra cứu đã chuẩn hóa**:
+For a finite order set, extract keys from orders needing enrichment and deduplicate by the **normalized lookup key**:
 
 ```java
 List<String> uniqueCustomerIds = selected.stream()
@@ -130,9 +130,9 @@ List<String> uniqueCustomerIds = selected.stream()
     .toList();
 ```
 
-`List.stream()` có encounter order, nên `distinct()` giữ khóa ở lần xuất hiện đầu. Nếu cần thứ tự gọi API xác định, đây là một lợi ích; nếu dịch vụ batch yêu cầu thứ tự khác, có thể sắp khóa **sau khi** đã chốt ngữ nghĩa.
+`List.stream()` preserves encounter order, so `distinct()` keeps keys in first-seen order. When deterministic API call order is helpful, this is an advantage; if a batch service requires another ordering, sort keys **after** finalizing semantics.
 
-Sau khi nhận kết quả tra cứu:
+After fetching lookup results:
 
 ```java
 Map<String, CustomerProfile> profiles = fetchProfiles(uniqueCustomerIds);
@@ -145,13 +145,13 @@ List<EnrichedOrder> enriched = selected.stream()
     .toList();
 ```
 
-Đây là **join nhiều-một** giữa mỗi đơn và một hồ sơ duy nhất, không phải join một-một của toàn bộ hai tập. Thứ tự đầu ra có thể giữ theo `selected` nếu `map` không làm thay đổi encounter order, khác với việc duyệt `profiles.values()` vốn chỉ có thứ tự theo cấu trúc Map.
+This is a **many-to-one join** between each order and a unique profile, not a one-to-one join across the whole datasets. Output ordering stays aligned with `selected` when `map` preserves encounter order—unlike iterating `profiles.values()`, which follows the `Map`'s internal ordering.
 
-**Chi phí bộ nhớ:** map tra cứu giữ khoảng `O(U)` hồ sơ, ngoài bộ nhớ nguồn `O(N)` nếu ứng dụng đã giữ tất cả đơn trong List. Khi nguồn lớn hoặc vô hạn, không nên tích lũy tất cả khóa mãi mãi; dùng lô có giới hạn, cache có chính sách lưu giữ hoặc snapshot/state store tùy bài toán.
+**Memory cost:** the lookup map holds roughly `O(U)` profiles, in addition to `O(N)` source memory if orders sit in a `List`. For large or unbounded streams, do not accumulate all keys indefinitely; use bounded batches, size-limited caches, or snapshots/state stores as appropriate.
 
-## 7. Chiến lược 3: batch lookup với giới hạn số ID và số byte
+## 7. Strategy 3: Batch Lookups Bounded by Key Count and Byte Size
 
-Nếu API hỗ trợ `POST /customer-profiles:batchGet` trả hồ sơ của nhiều ID trong một lần gọi, có thể chia tập khóa duy nhất thành những lô không vượt giới hạn:
+If the API offers `POST /customer-profiles:batchGet` returning profiles for multiple IDs in one call, chunk distinct keys within limits:
 
 ```text
 unique keys = [c-01, c-02, c-03, c-04, c-05]
@@ -159,25 +159,25 @@ maxKeysPerCall = 2
 
 Request 1: [c-01, c-02]
 Request 2: [c-03, c-04]
-Request 3: [c-05]  ← lô cuối không đủ kích thước vẫn phải gửi
+Request 3: [c-05]  ← partial final batch still must be sent
 ```
 
-Một API batch tốt nên xác định:
+A well-defined batch API should specify:
 
-1. `maxKeysPerCall` và **max request/response bytes**; nhiều ID có chuỗi rất dài vẫn có thể vượt payload limit.
-2. Cách ánh xạ phản hồi về **ID**, không dựa vào thứ tự mảng phản hồi nếu dịch vụ không cam kết.
-3. Hành vi với **ID trùng**, ID không tồn tại, bản ghi lỗi riêng lẻ và batch lỗi toàn bộ.
-4. Cách phân trang/continuation nếu kết quả trả về chưa đầy đủ; có thể có giới hạn kích thước response.
-5. Giới hạn tốc độ, timeout và chính sách retry; một batch lớn bị lỗi có thể cần chia nhỏ.
-6. Quy tắc snapshot/version để không nhận hồ sơ ở những thời điểm hiệu lực không nhất quán.
+1. `maxKeysPerCall` and **max request/response bytes**; many long string IDs can still exceed payload limits.
+2. How responses map back to **IDs**—never rely on response array position unless explicitly guaranteed.
+3. Behavior on **duplicate IDs**, missing IDs, individual item failures, and whole-batch failures.
+4. Pagination/continuation tokens if partial results return due to response size caps.
+5. Rate limits, timeouts, and retry policies; a failing large batch may need splitting.
+6. Snapshot/version rules so profiles aren't returned from inconsistent effective times.
 
-`Batch lookup` không phải là gửi đồng thời B request đơn lẻ; nó là **một request hỗ trợ nhiều khóa**. Nếu dịch vụ không có API batch, vẫn có thể giảm lượt gọi bằng cache hoặc chuyển dữ liệu tham chiếu sang nơi join cục bộ.
+`Batch lookup` does not mean firing B individual requests concurrently; it means **one request carrying multiple keys**. If no batch API exists, you can still cut calls via caching or bringing reference data locally for joins.
 
-## 8. Ví dụ Java 17 hoàn chỉnh: giảm 4 lượt gọi xuống 2
+## 8. Complete Java 17 Example: Cutting 4 Calls Down to 2
 
-Ví dụ dưới đây dùng **dịch vụ giả lập** có hợp đồng `fetchBatch` để tập trung vào chiến lược; chương trình chạy được bằng Java 17 mà **không cần HTTP thật**. Đầu vào có năm đơn, một đơn `PENDING` được loại khỏi **nhánh báo cáo doanh thu** sau validation; bốn đơn `PAID` còn lại có **ba** `customerId` duy nhất. Giới hạn mỗi batch là **2** khóa.
+The example below uses a **simulated service** implementing `fetchBatch` to focus on the strategy; it runs in Java 17 **without real HTTP**. Input has five orders: one `PENDING` order is excluded from **this revenue-reporting branch** after validation; the remaining four `PAID` orders have **three** distinct `customerId`s. Batch limit is **2** keys.
 
-Để phép so sánh công bằng, cách ngây thơ và cách tối ưu gọi vào **cùng một danh mục hồ sơ bất biến**, và thứ tự đầu ra phải bằng nhau.
+For a fair comparison, naive and optimized paths hit **the exact same immutable profile catalog**, and their ordered outputs must match.
 
 ```java
 import java.math.BigDecimal;
@@ -202,8 +202,8 @@ public class BoundedEnrichmentExample {
     record EnrichedOrder(Order order, String customerTier) {}
 
     interface ProfileService {
-        // Trả profile theo key; ID không có trong danh mục bị lược bỏ.
-        // Lỗi dịch vụ phải ném exception, không được giả thành "không tìm thấy".
+        // Returns profiles by key; absent IDs are omitted.
+        // Service errors must throw exceptions, never masquerade as "not found".
         Map<String, CustomerProfile> fetchBatch(List<String> customerIds);
     }
 
@@ -244,15 +244,15 @@ public class BoundedEnrichmentExample {
         }
     }
 
-    // Quy tắc bài học: profile thực sự không tồn tại -> tier UNKNOWN.
-    // Trong hệ thống thật, phải phân biệt NOT_FOUND và lỗi dịch vụ.
+    // Lesson rule: genuinely missing profile -> tier UNKNOWN.
+    // Real systems must distinguish NOT_FOUND from service failures.
     static EnrichedOrder merge(
             Order order, CustomerProfile profile) {
         String tier = profile == null ? "UNKNOWN" : profile.tier();
         return new EnrichedOrder(order, tier);
     }
 
-    // Phương án N+1: mỗi đơn gọi service một lần.
+    // N+1 approach: one service call per order.
     static List<EnrichedOrder> perRecord(
             List<Order> orders, ProfileService service) {
         List<EnrichedOrder> out = new ArrayList<>();
@@ -265,7 +265,7 @@ public class BoundedEnrichmentExample {
         return List.copyOf(out);
     }
 
-    // Phương án 2 bước: lấy khóa duy nhất -> gọi API theo lô -> join.
+    // Two-step approach: extract unique keys -> batch API -> join.
     static List<EnrichedOrder> batched(
             List<Order> orders,
             ProfileService service,
@@ -311,7 +311,7 @@ public class BoundedEnrichmentExample {
             "c-03", new CustomerProfile("c-03", "BASIC")
         );
 
-        // Giả định tất cả Order đã được validate/normalize ở stage trước.
+        // Assume all Orders passed validation/normalization in an earlier stage.
         List<Order> paid = all.stream()
             .filter(order -> order.status() == Status.PAID)
             .toList();
@@ -349,7 +349,7 @@ public class BoundedEnrichmentExample {
 }
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 Paid records: 4
@@ -361,103 +361,103 @@ GOLD: 150000
 SILVER: 10000
 ```
 
-### Điểm cần đọc kỹ trong ví dụ
+### Details to Examine in the Example
 
-- `filter(PAID)` loại một đơn không thuộc **nhánh báo cáo này**, vì quy tắc nghiệp vụ chỉ yêu cầu doanh thu `PAID`.
-- `distinct()` giảm bốn đơn cần làm giàu thành ba khóa: `c-01`, `c-03`, `c-02`. Với batch size 2, cần hai lượt gọi.
-- Bản đồ `byId` giữ một hồ sơ cho mỗi khóa, sau đó `map` trên `orders` để giữ **thứ tự đơn hàng gốc** và tái sử dụng hồ sơ cho các đơn chung khách hàng.
-- Hai phiên bản dùng hai service giả lập độc lập để đo số lượt gọi không lẫn nhau. Trong dịch vụ thực, cần đo thêm thời gian, payload, retry và lỗi.
-- `HashMap` không cam kết thứ tự duyệt; điều này **không ảnh hưởng** vì mã xuất kết quả theo `orders.stream()`, không duyệt `byId.values()`.
-- Quy tắc `UNKNOWN` trong hàm `merge` chỉ áp dụng cho một **missing key được service trả về thành công** theo hợp đồng minh họa. Trả timeout/HTTP 500/429 thành `UNKNOWN` sẽ che lỗi vận hành và làm sai báo cáo.
-- `batched` là ví dụ cho **tập dữ liệu hữu hạn đã nằm trong List**, chưa phải triển khai streaming giữ bộ nhớ giới hạn. Với nguồn lớn, cần dùng bộ đệm lô, cache giới hạn dung lượng hoặc một join cục bộ.
+- `filter(PAID)` removes one order outside **this reporting branch**, because business rules call only for `PAID` revenue.
+- `distinct()` shrinks four enrichable orders to three keys: `c-01`, `c-03`, `c-02`. At batch size 2, two calls suffice.
+- `byId` holds one profile per key, then `map` over `orders` preserves **original order sequence** and reuses profiles for orders sharing customers.
+- Both variants use independent simulated services so call counts do not mix. In live services, also measure latency, payload sizes, retries, and errors.
+- `HashMap` does not guarantee iteration order; this **does not affect output** because results stream from `orders.stream()`, never iterating `byId.values()`.
+- The `UNKNOWN` rule in `merge` applies only to a **missing key returned cleanly by the service** per the illustrative contract. Turning timeouts or HTTP 500/429 into `UNKNOWN` masks operational outages and corrupts reports.
+- `batched` illustrates a **finite dataset already in a List**, not a bounded-memory streaming design. Large sources require batch buffers, bounded caches, or local joins.
 
-## 9. Chiến lược 4: cache, negative cache và hợp nhất yêu cầu đồng thời
+## 9. Strategy 4: Caching, Negative Caching, and Request Coalescing
 
-API batch không phải lựa chọn duy nhất. Nếu nhiều đơn xuất hiện vào các thời điểm khác nhau với cùng `customerId`, **cache theo khóa** có thể tránh gọi lại trong những lô khác nhau:
+Batch APIs are not the only option. When orders arrive at different times with the same `customerId`, **keyed caching** avoids repeat calls across batches:
 
-| Kiểu cache | Lợi ích | Rủi ro / ràng buộc |
+| Cache type | Benefit | Risks / constraints |
 |---|---|---|
-| Cache **trong một lô** | Tránh tra cứu cùng khóa nhiều lần trong lô | Không tái sử dụng giữa các lô |
-| Cache **theo job** | Giảm request xuyên các chunk của job batch | Tốn bộ nhớ theo số khóa, cần policy làm mới |
-| Cache **có TTL và giới hạn dung lượng** | Hữu ích cho luồng dài hạn | Dữ liệu có thể cũ; bản ghi bị eviction cần tra cứu lại |
-| Cache kết quả **NOT_FOUND** (*negative cache*) | Tránh lặp lại tra cứu khóa thật sự không tồn tại | Không cache vô hạn vì đối tượng có thể được tạo sau |
-| **Single-flight** theo khóa | Nhiều tác vụ đồng thời cùng tra cứu một khóa chia sẻ một request đang chạy | Phải xử lý khi future lỗi và xóa state chờ đúng lúc |
-| **Reference snapshot**/local lookup | Đọc cục bộ, tránh API request từng record | Chi phí tải snapshot, version, memory và thời điểm hiệu lực |
+| **Intra-batch** cache | Avoids looking up the same key multiple times in one batch | Not reused across batches |
+| **Job-scoped** cache | Cuts requests across chunks of a batch job | Memory grows with key count; needs refresh policy |
+| **Bounded TTL** cache | Practical for long-running streams | Data can go stale; evicted keys must be re-fetched |
+| **NOT_FOUND** cache (*negative cache*) | Avoids repeatedly querying genuinely absent keys | Never cache indefinitely since entities may be created later |
+| Keyed **single-flight** | Concurrent tasks requesting one key share one in-flight request | Must handle failed futures and clean pending state promptly |
+| **Reference snapshot**/local lookup | Local reads, zero per-record API calls | Snapshot load cost, versioning, memory, and effective-time rules |
 
-**Cache key** phải chứa mọi thuộc tính ảnh hưởng kết quả: có thể gồm `tenantId`, `customerId`, `profileVersion`, `effectiveDate`, locale hoặc quyền truy cập. Chỉ dùng mỗi `customerId` khi dịch vụ đa tenant có thể làm rò rỉ dữ liệu và trả nhầm hồ sơ.
+A **cache key** must include every attribute affecting output: potentially `tenantId`, `customerId`, `profileVersion`, `effectiveDate`, locale, or access rights. Using `customerId` alone in a multi-tenant service risks data leakage and wrong profiles.
 
-### Cache hit không đồng nghĩa với tính đúng
+### Cache Hits Do Not Equal Correctness
 
-Một profile cập nhật từ `SILVER` lên `GOLD` lúc 10:00. Báo cáo “hạng hiện tại” cần dữ liệu mới khi chính sách yêu cầu; cache TTL 24 giờ có thể trả `SILVER` sai. Ngược lại, báo cáo “hạng tại thời điểm mua” cần tra cứu snapshot lịch sử, không phải luôn trả `GOLD` hiện tại.
+A profile upgrades from `SILVER` to `GOLD` at 10:00. A "current tier" report needs fresh data per policy; a 24-hour TTL cache can serve stale `SILVER`. Conversely, a "tier at purchase time" report requires historical snapshots, not always the current `GOLD`.
 
-Khi có khả năng sửa nguồn, định nghĩa chính sách cache theo **độ mới chấp nhận được** hoặc theo **version**. TTL chỉ là cơ chế kỹ thuật; độ mới là cam kết nghiệp vụ.
+When sources can mutate, define cache policies by **acceptable staleness** or **version**. TTL is a technical mechanism; freshness is a business commitment.
 
-### Đừng dùng `computeIfAbsent` một cách máy móc cho remote I/O
+### Do Not Mechanically Use `computeIfAbsent` for Remote I/O
 
-`Map.computeIfAbsent` có thể hữu ích cho cache đơn giản nhưng gọi mạng bên trong hàm tính có thể chặn luồng lâu, gây cạnh tranh khóa trong một số cấu trúc và khó kiểm soát timeout/retry. Trong concurrent cache, cần phân tích chính sách một request/khóa, xử lý exception, xóa future lỗi và giới hạn tổng số lookup đang chạy. Với stream phân tán, cache riêng mỗi worker không tự tạo cache toàn cục.
+`Map.computeIfAbsent` works nicely for simple in-memory caches, yet performing network calls inside the mapping function can block threads for long durations, cause lock contention in certain structures, and complicate timeout/retry handling. Concurrent caches must address single-flight-per-key semantics, exception cleanup, failing-future eviction, and global in-flight caps. In distributed streams, per-worker caches do not form a global cache.
 
-## 10. Chiến lược 5: local join hoặc làm giàu theo snapshot
+## 10. Strategy 5: Local Joins or Snapshot-Based Enrichment
 
-Khi thông tin tra cứu thay đổi không quá thường xuyên và số lượng khóa có giới hạn, có thể:
+When lookup data updates infrequently and key volume is bounded, you can:
 
-1. Tải một snapshot có version và thời điểm hiệu lực từ nguồn tham chiếu trước khi xử lý.
-2. Xây `Map<Key, Profile>` hoặc bảng tra cứu cục bộ, kiểm tra khóa duy nhất.
-3. Duyệt nguồn đơn hàng và dùng `Map.get(key)` để làm giàu, không gọi mạng trong từng record.
-4. Đối soát snapshot, lưu version đã dùng và có quy trình refresh có kiểm soát.
+1. Fetch a versioned, effective-time-stamped snapshot from the reference source before processing.
+2. Build `Map<Key, Profile>` or a local lookup table, enforcing key uniqueness.
+3. Scan the order source and enrich via `Map.get(key)`, making zero per-record network calls.
+4. Reconcile the snapshot, record the version used, and establish a controlled refresh process.
 
 ```mermaid
 flowchart TB
-    R[(Reference service / database)] --> S["Lấy snapshot/version"]
-    S --> M["Map<Key, Profile> hoặc bảng local"]
+    R[(Reference service / database)] --> S["Fetch snapshot/version"]
+    S --> M["Map<Key, Profile> or local table"]
     O[(Orders source)] --> V["Validate + filter"]
-    V --> J["Local join theo key"]
+    V --> J["Local keyed join"]
     M --> J
     J --> A["Group / aggregate"]
     A --> D[(Sink)]
 ```
 
-Với **batch**, snapshot giúp nhiều bản ghi trong job tham chiếu cùng phiên bản dữ liệu, thuận tiện kiểm chứng và chạy lại. Với **phân tán**, một snapshot nhỏ có thể được broadcast đến worker; snapshot lớn cần cơ chế phân vùng hoặc external state store. Với **streaming**, việc thay snapshot cần chiến lược version/broadcast state và làm rõ một event sẽ dùng phiên bản nào.
+In **batch**, snapshots ensure every record in a job references the same data version, aiding verification and re-runs. In **distributed** setups, small snapshots can be broadcast to workers; large ones require partitioning or external state stores. In **streaming**, swapping snapshots demands version/broadcast-state strategies and clear rules on which version each event uses.
 
-Không áp dụng local snapshot khi dữ liệu có yêu cầu cực mới mà không có cơ chế cập nhật phù hợp, hoặc khi bảng tham chiếu quá lớn so với tài nguyên worker. Nếu join một-nhiều, `Map<Key, Profile>` một giá trị/khóa sẽ làm mất hàng; cần mô hình quan hệ/hồ sơ hiệu lực thay vì lựa đại diện tùy tiện.
+Avoid local snapshots when data needs ultra-low freshness without an update path, or when the reference table exceeds worker resources. For one-to-many joins, a single-value `Map<Key, Profile>` drops rows; model the full relationship or effective-time profile instead of picking arbitrarily.
 
-## 11. Giới hạn tốc độ khác giới hạn đồng thời và giới hạn kích thước lô
+## 11. Rate Limits vs. Concurrency Limits vs. Batch Size Limits
 
-Ba khái niệm thường bị gọi chung là “rate limit” nhưng kiểm soát ba yếu tố khác nhau:
+Three mechanisms are often lumped together as "rate limits", yet each controls something different:
 
-| Cơ chế | Khống chế cái gì? | Ví dụ |
+| Mechanism | What does it bound? | Example |
 |---|---|---|
-| **Batch size** | Số khóa trong **một request** | Tối đa 100 ID/request |
-| **Concurrency / in-flight limit** | Số request **đang chạy cùng lúc** | Tối đa 4 request |
-| **Rate limit** | Số request hoặc đơn vị quota trên **mỗi khoảng thời gian** | Tối đa 20 request/giây |
+| **Batch size** | Keys inside **one request** | Max 100 IDs/request |
+| **Concurrency / in-flight limit** | Requests **running simultaneously** | Max 4 requests |
+| **Rate limit** | Requests or quota units **per time interval** | Max 20 requests/second |
 
-Giới hạn đồng thời `C` không bảo đảm tốc độ dưới `R` request/giây. Nếu server trả lời cực nhanh, 4 request đồng thời vẫn có thể tạo hàng trăm request/giây. Ngược lại, giới hạn 20 request/giây không bảo đảm số request đang chờ sẽ thấp khi độ trễ rất lớn.
+A concurrency limit `C` does not guarantee staying below `R` requests/second. If the server replies instantly, 4 concurrent requests can generate hundreds of requests/second. Conversely, a 20 requests/second cap does not keep in-flight counts low when latency spikes.
 
-Một mô hình thông lượng sơ bộ với request kéo dài trung bình `L` giây:
+A rough throughput model with average request duration `L` seconds:
 
 \[
-\text{throughput request/giây} \lesssim \min\left(R,\frac{C}{L}\right)
+\text{throughput requests/sec} \lesssim \min\left(R,\frac{C}{L}\right)
 \]
 
-Đây là cách nhìn gần đúng trong điều kiện ổn định; không thay thế đo p95/p99 latency, biến động tải, thời gian chờ và quota thực tế. Cần giới hạn **cả số request, số ID và byte payload** nếu API đặt cả ba loại quota.
+This is a steady-state approximation, not a substitute for measuring p95/p99 latency, load bursts, queue wait times, and actual quotas. Limit **request counts, ID counts, and payload bytes** whenever the API enforces all three quotas.
 
-### Kế hoạch chạy có kiểm soát
+### Controlled Execution Plan
 
-Giả sử dịch vụ cho tối đa 20 request/giây, bốn request đồng thời và mỗi batch 100 khóa:
+Suppose a service allows at most 20 requests/second, four concurrent requests, and 100 keys per batch:
 
 ```text
-Nguồn → lấy 100 khóa hoặc hết thời gian đợi
-      → xếp vào hàng đợi CÓ GIỚI HẠN
-      → lấy quota gửi request (20 req/s)
-      → chỉ chạy nếu còn slot in-flight (4)
-      → kiểm tra response + trả kết quả về các bản ghi
-      → ghi sink / checkpoint theo hợp đồng
+Source → gather 100 keys or wait timeout expires
+       → enqueue into BOUNDED queue
+       → acquire request-rate quota (20 req/s)
+       → run only when an in-flight slot is free (4)
+       → validate response + map results back to records
+       → write sink / checkpoint per contract
 ```
 
-Với nguồn lớn, không submit toàn bộ một triệu công việc rồi mới giới hạn luồng chạy: executor có queue không giới hạn có thể ngốn bộ nhớ. Nên **giới hạn số request chờ**, hoặc chỉ nhận thêm dữ liệu sau khi hoàn tất một số request trước đó.
+For large sources, never submit all one million tasks at once and rely solely on thread count: executors with unbounded queues exhaust memory. **Bound pending requests**, or admit new data only as prior requests finish.
 
-### Phác thảo Java 17: giới hạn số tác vụ đang chạy
+### Java 17 Sketch: Bounding In-Flight Tasks
 
-Ví dụ dưới chỉ mô tả cơ chế bounded in-flight cho một nguồn hữu hạn các `request`. Đây không phải một client HTTP hoàn chỉnh và chưa có rate limiter theo giây:
+The snippet below illustrates only bounded in-flight execution over a finite set of `request`s. It is not a full HTTP client and omits a per-second rate limiter:
 
 ```java
 ExecutorService pool = Executors.newFixedThreadPool(4);
@@ -469,7 +469,7 @@ try {
     for (BatchRequest request : requests) {
         if (inFlight == 4) {
             BatchResult finished = done.take().get();
-            persist(finished); // Cần phân biệt lỗi/commit theo hợp đồng.
+            persist(finished); // Must distinguish errors/commits per contract.
             inFlight--;
         }
         done.submit(() -> callBatchApi(request));
@@ -484,152 +484,152 @@ try {
 }
 ```
 
-Ví dụ giả định `BatchRequest`, `BatchResult`, `requests`, `persist` và `callBatchApi` do ứng dụng định nghĩa; cần import từ `java.util.concurrent`. Khi dùng `CompletionService`, kết quả được lấy theo **thứ tự hoàn thành**, không mặc định theo thứ tự nguồn. Nếu sink yêu cầu thứ tự, phải gắn `sequenceId` và dựng lại thứ tự trước khi ghi, với giới hạn bộ đệm và chính sách xử lý request bị treo.
+The snippet assumes application-defined `BatchRequest`, `BatchResult`, `requests`, `persist`, and `callBatchApi`, plus imports from `java.util.concurrent`. With `CompletionService`, results arrive in **completion order**, not guaranteed source order. If the sink requires ordering, tag each item with `sequenceId` and re-order before writing, using bounded reorder buffers and policies for stalled requests.
 
-Trong hệ thực, đặt **timeout** cho mỗi request và có cơ chế hủy/thoát khi tác vụ thất bại; đừng để các request treo giữ slot mãi. Rate limiter theo giây là **một lớp riêng** ngoài ví dụ này.
+In real systems, enforce **timeouts** on every request and cancellation/abort paths on failure so hanging requests never pin slots forever. Per-second rate limiting sits as **a separate layer** alongside this.
 
-## 12. Timeout, retry, backoff, circuit breaker và backpressure
+## 12. Timeouts, Retries, Backoff, Circuit Breakers, and Backpressure
 
-Điểm yếu của remote lookup là biến một pipeline đọc dữ liệu tốc độ cao thành pipeline phụ thuộc hạ tầng bên ngoài. Cần phân loại lỗi trước khi quyết định làm gì:
+The weakness of remote lookups is making a high-speed data pipeline depend on external infrastructure. Classify failures before reacting:
 
-| Tình huống | Phản ứng nên cân nhắc | Điều không nên làm |
+| Situation | Recommended response | What not to do |
 |---|---|---|
-| Khóa không tồn tại và API trả `NOT_FOUND` hợp lệ | Xử lý missing theo hợp đồng: `UNKNOWN`, quarantine hoặc bỏ riêng | Giả định đây là timeout |
-| `429 Too Many Requests` | Tuân thủ `Retry-After` khi phù hợp, giảm tốc, backoff có jitter | Retry tức thì và không giới hạn |
-| Timeout, lỗi mạng tạm thời | Retry có giới hạn, timeout rõ, idempotency nếu request gây hiệu ứng ghi | Chặn toàn bộ worker vô hạn |
-| `5xx` tạm thời | Retry có backoff/jitter theo ngân sách và chính sách API | Tăng mạnh concurrency trong lúc server quá tải |
-| `400` do batch chứa ID sai định dạng | Sửa/quarantine dữ liệu, chia batch để cô lập lỗi nếu API hỗ trợ | Retry y nguyên vô hạn |
-| `401/403` | Sửa quyền/credential/config, báo lỗi vận hành | Thử vô hạn hoặc gắn `UNKNOWN` |
-| Trả một phần ID | Đối chiếu ID requested/returned/error, retry đúng phần thất bại | Mặc định mọi ID thiếu đều “không tồn tại” |
+| Key missing and API returns valid `NOT_FOUND` | Apply missing policy: `UNKNOWN`, quarantine, or separate route | Treat it as a timeout |
+| `429 Too Many Requests` | Respect `Retry-After` where applicable, throttle, backoff with jitter | Immediate unbounded retries |
+| Timeout, transient network error | Bounded retries, explicit timeouts, idempotency if request writes | Block all workers indefinitely |
+| Transient `5xx` | Exponential backoff + jitter within retry budget and API policy | Crank up concurrency while server is overloaded |
+| `400` because batch contains malformed ID | Fix/quarantine data, split batch to isolate bad IDs if API supports | Retry identical payload endlessly |
+| `401/403` | Fix permissions/credentials/config, alert operations | Retry infinitely or assign `UNKNOWN` |
+| Partial ID response | Reconcile requested/returned/error IDs, retry only failed items | Assume every missing ID "does not exist" |
 
-Một request có thể **timeout ở phía gọi sau khi server đã xử lý**. Với hoạt động đọc không gây tác dụng phụ, retry thường có thể chấp nhận; nếu dịch vụ lookup thực chất ghi nhận lượt sử dụng, tính phí, làm đổi trạng thái hoặc request kích hoạt thao tác ghi, cần chính sách idempotency chính xác.
+A request can **time out on the caller side after the server already processed it**. For read-only lookups without side effects, retries are usually safe; if the lookup logs usage, bills, mutates state, or triggers writes, strict idempotency policies are required.
 
-### Retry phải có ngân sách
+### Retries Must Have a Budget
 
-Ví dụ một request thử tối đa ba lần, backoff tăng dần cùng jitter để nhiều worker không retry đồng loạt. Tổng thời gian retry phải nằm trong SLA của bản ghi/job. Với rate limit, cần **giảm tải** thay vì chỉ gửi thêm request. Cần tính cả số request phát sinh do retry vào quota.
+For example, retry a request at most three times with increasing backoff plus jitter so workers don't stampede simultaneously. Total retry time must fit within the record/job SLA. Under rate limits, **shed/reduce load** rather than simply injecting extra requests. Count retry-generated requests against the quota.
 
-### Circuit breaker và bulkhead
+### Circuit Breakers and Bulkheads
 
-- **Circuit breaker:** khi tỷ lệ lỗi/quá hạn vượt ngưỡng, tạm thời không gửi thêm vào dịch vụ không khỏe; sau một thời gian thử phục hồi có kiểm soát. Điều kiện/ngưỡng cần đo thực tế.
-- **Bulkhead:** giới hạn số worker/connection/slot dành riêng cho dịch vụ hồ sơ; khi dịch vụ này nghẽn không được làm cạn toàn bộ tài nguyên của pipeline.
-- **Backpressure:** nếu queue tra cứu hoặc sink kết quả đầy, giảm hoặc tạm dừng tốc độ đọc nguồn; không giữ một danh sách chờ không giới hạn trong RAM.
+- **Circuit breaker:** when error/timeout rates breach thresholds, temporarily pause calls to an unhealthy service; probe recovery carefully after a cooldown. Thresholds must be tuned from real measurements.
+- **Bulkhead:** cap workers/connections/slots dedicated to the profile service so its congestion cannot starve the entire pipeline.
+- **Backpressure:** if the lookup queue or output sink fills up, slow or pause source reads; never hold an unbounded backlog in RAM.
 
 ```mermaid
 flowchart TD
-    A["Bản ghi đã validate"] --> Q{"Queue bounded còn chỗ?"}
-    Q -->|Không| B["Backpressure / tạm dừng đọc"]
-    Q -->|Có| C["Batch & lấy quota"]
-    C --> D{"Circuit breaker cho phép?"}
-    D -->|Không| E["Defer / xử lý fallback theo hợp đồng"]
-    D -->|Có| F["Call service với timeout"]
-    F --> G{"Kết quả"}
-    G -->|Thành công| H["Join & ghi sink"]
-    G -->|Not found| I["Đường missing riêng"]
-    G -->|Lỗi tạm| J{"Còn retry budget?"}
-    J -->|Có| K["Backoff + jitter"]
+    A["Validated record"] --> Q{"Space in bounded queue?"}
+    Q -->|No| B["Backpressure / pause reads"]
+    Q -->|Yes| C["Batch & acquire quota"]
+    C --> D{"Circuit breaker allows?"}
+    D -->|No| E["Defer / fallback per contract"]
+    D -->|Yes| F["Call service with timeout"]
+    F --> G{"Outcome"}
+    G -->|Success| H["Join & write sink"]
+    G -->|Not found| I["Dedicated missing path"]
+    G -->|Transient error| J{"Retry budget left?"}
+    J -->|Yes| K["Backoff + jitter"]
     K --> C
-    J -->|Không| L[(DLQ / cảnh báo)]
+    J -->|No| L[(DLQ / alert)]
 ```
 
-**Fallback cần bảo toàn ngữ nghĩa:** nếu `customerTier` chỉ dùng để trang trí giao diện, có thể trả trạng thái “chưa có dữ liệu” khi lookup lỗi nếu giao diện cho phép. Nếu báo cáo tính doanh thu `GOLD`/`SILVER`, tự gán `UNKNOWN` khi service 500 sẽ làm sai số liệu; thường phải giữ bản ghi chờ, báo lỗi hoặc dừng theo SLA dữ liệu.
+**Fallbacks must preserve semantics:** if `customerTier` is purely decorative UI metadata, returning "unavailable" on lookup failure may be acceptable. If reports calculate `GOLD`/`SILVER` revenue, substituting `UNKNOWN` on HTTP 500 corrupts numbers; typically hold records pending, raise errors, or halt per data SLA.
 
-## 13. Batch, streaming và phân tán: tối ưu ở nhiều mức
+## 13. Batch, Streaming, and Distributed: Multi-Level Optimization
 
-### Batch hữu hạn
+### Finite Batch
 
-Trong job đêm, có thể trích các khóa khách hàng duy nhất, đọc profile thành snapshot rồi join cục bộ. Nếu nguồn quá lớn, có thể gom khóa theo chunk hoặc dùng bảng tạm chứa distinct keys; tránh `collect(toList())` toàn bộ nguồn khi không có giới hạn bộ nhớ.
+In nightly jobs, extract distinct customer keys, fetch profiles into a snapshot, and join locally. For huge inputs, group keys in chunks or use temporary tables of distinct keys; avoid `collect(toList())` over the entire input without memory bounds.
 
-**Ranh giới chunk không phải ranh giới cache:** nếu cùng khóa xuất hiện ở lô 1 và lô 100, cache chỉ trong lô sẽ gọi lại; cache theo job hoặc snapshot có thể tái sử dụng. Đổi lại, cần giới hạn dung lượng, TTL và snapshot/version để không giữ profile quá cũ.
+**Chunk boundaries are not cache boundaries:** if the same key appears in chunk 1 and chunk 100, an intra-chunk cache re-fetches it; a job-level cache or snapshot reuses it. In return, bound cache size, TTL, and snapshots/versions to avoid stale profiles.
 
-### Streaming liên tục
+### Continuous Streaming
 
-Không thể chờ đủ tất cả khóa duy nhất của một luồng không kết thúc. Có thể dùng **micro-batch theo số khóa hoặc thời gian đợi**, cache TTL, request coalescing và async I/O có giới hạn số in-flight.
+You cannot wait for all distinct keys of an endless stream. Use **micro-batches capped by key count or max wait time**, TTL caches, request coalescing, and bounded in-flight async I/O.
 
-Nếu enrichment cần giữ thứ tự của **mỗi partition hoặc mỗi khóa**, các request chạy song song có thể hoàn thành ngược thứ tự sự kiện. Khi đó cần gắn sequence/offset, tái sắp kết quả ở ranh giới đúng và giới hạn bộ đệm reorder. Không được nhận định `CompletableFuture` tự bảo toàn thứ tự.
+If enrichment must preserve order **per partition or per key**, parallel requests can finish out of event order. Attach sequence/offset IDs, reorder at the proper boundary, and bound the reorder buffer. Never assume `CompletableFuture` preserves order automatically.
 
-Đối với join theo **event time**, một profile hiện tại có thể không phù hợp với sự kiện đến muộn. Cần bảng tham chiếu có hiệu lực thời gian hoặc version, đặc biệt nếu trạng thái khách hàng được thay đổi sau khi sự kiện xảy ra.
+For **event-time** joins, the current profile may not fit a late-arriving event. Use effective-time or versioned reference tables, especially when customer status changed after the event occurred.
 
-### Phân tán
+### Distributed
 
-Nếu mỗi worker có concurrency limit = 4 nhưng hệ thống chạy **20 worker**, toàn hệ thống có thể có **80 request đồng thời** đến cùng service. Tương tự, 20 worker mỗi worker 20 req/s có thể tạo tới 400 req/s, vượt quota chung.
+If each worker has a concurrency limit of 4 across **20 workers**, the cluster can fire **80 concurrent requests** at the service. Likewise, 20 workers at 20 req/s each generate up to 400 req/s, blowing past shared quotas.
 
-Thiết kế quota phải xét **toàn cụm**: đặt shared rate limiter, quota phân bổ theo worker, hoặc dùng gateway/adapter tập trung phù hợp. Từ góc độ latency, tránh một điểm nghẽn đơn; từ góc độ tính đúng, một bản ghi có thể chuyển partition sau retry hay rescale và vẫn phải dùng cùng hợp đồng khóa/cache/version.
+Quota design must be **cluster-wide**: use a shared rate limiter, per-worker quota allocations, or a centralized gateway/adapter. For latency, avoid single bottlenecks; for correctness, records shifting partitions on retry or rescale must still honor identical key/cache/version contracts.
 
-Trong hệ phân tán, cache mỗi worker có thể tăng hit-rate cục bộ nhưng cũng tạo các request trùng đến source trên nhiều worker. Có thể phân vùng theo `customerId` hoặc sử dụng dữ liệu tham chiếu được broadcast nếu phù hợp, với chi phí shuffle và duy trì state cần đo.
+In distributed setups, per-worker caches improve local hit rates yet still trigger duplicate calls to the source across workers. Partition by `customerId` or broadcast reference data where appropriate, weighing shuffle and state-maintenance costs.
 
-## 14. Các lỗi tính đúng dễ bỏ sót khi tối ưu lookup
+## 14. Correctness Bugs Easily Missed When Optimizing Lookups
 
-### 14.1. Missing khác unavailable
+### 14.1. Missing Differs from Unavailable
 
-Nếu service trả `404` cho `c-404` có thể là khách hàng chưa đăng ký — một dữ kiện hợp lệ. Nếu service trả `503` thì **không biết** `c-404` có tồn tại hay không. Cả hai không nên trở thành `tier=UNKNOWN` nếu hợp đồng phân biệt chúng.
+If the service returns `404` for `c-404`, the customer may simply be unregistered—a valid fact. If it returns `503`, it is **unknown** whether `c-404` exists. Both should not collapse into `tier=UNKNOWN` if the contract distinguishes them.
 
-### 14.2. Batch trả dữ liệu không theo thứ tự yêu cầu
+### 14.2. Batch Returns Data Out of Request Order
 
-Giả sử gửi `[c-01, c-02]`, API trả `[profile(c-02), profile(c-01)]`. Nếu ghép bằng **chỉ số mảng**, đơn hàng bị gắn nhầm tier. Hãy xây map theo khóa và xác minh response không có ID ngoài danh sách đã yêu cầu.
+Suppose you send `[c-01, c-02]` and the API returns `[profile(c-02), profile(c-01)]`. Matching by **array index** assigns orders the wrong tiers. Always build a keyed map and verify the response contains no unrequested IDs.
 
-### 14.3. Join một-nhiều làm thay đổi số hàng
+### 14.3. One-to-Many Join Changes Row Counts
 
-Nếu API trả **nhiều** hợp đồng hiệu lực cho một khách hàng, join có thể tạo nhiều hàng. Đưa dữ liệu vào `Map<String, Profile>` một giá trị/ID sẽ âm thầm làm mất các bản còn lại. Phải chọn đúng profile theo thời gian hoặc mô hình `Map<Key,List<Profile>>` và định nghĩa ngữ nghĩa nhân bản hàng.
+If the API returns **multiple** active contracts for one customer, joining can emit multiple rows. Putting them into a single-value `Map<String, Profile>` silently drops records. Either select the right profile by time or model `Map<Key,List<Profile>>` with explicit row-multiplication semantics.
 
-### 14.4. Trộn profile giữa các tenant
+### 14.4. Mixing Profiles Across Tenants
 
-Một cache keyed chỉ bằng `customerId` có thể trả nhầm tier và rò rỉ dữ liệu nếu `c-01` tồn tại ở hai tenant. Dùng khóa truy cập đúng phạm vi và xác nhận quyền của dịch vụ; không chia sẻ cache không phân vùng giữa các nhóm truy cập không tương thích.
+A cache keyed only by `customerId` returns wrong tiers and leaks data if `c-01` exists in two tenants. Include full scope in cache keys and verify service authorization; never share unpartitioned caches across incompatible access groups.
 
-### 14.5. Race khi profile thay đổi
+### 14.5. Race When Profile Mutates
 
-Nếu trong cùng job một nửa đơn được làm giàu lúc `c-01` còn `SILVER`, nửa sau lúc đã `GOLD`, việc nhóm theo tier có thể không tái lập được khi replay. Cần **snapshot consistency**, version hoặc thời điểm hiệu lực tùy bài toán. Cache chỉ làm thay đổi thời điểm đọc; không tự bảo đảm tính nhất quán.
+If half the orders in one job enrich while `c-01` is `SILVER` and the other half after it turns `GOLD`, tier groupings become irreproducible on replay. Ensure **snapshot consistency**, versions, or effective timestamps per use case. Caching only shifts read timing; it does not guarantee consistency.
 
-### 14.6. Lọc và dedup sai thứ tự
+### 14.6. Filtering and Deduplicating Out of Order
 
-Nếu cần xác thực tất cả đơn, lọc `PAID` trước validation có thể che bản ghi sai. Nếu cùng một đơn có nhiều khoản thanh toán hợp lệ, dedup theo `orderId` sẽ mất dữ liệu; nếu cùng `eventId` được replay, không dedup trước tổng hợp sẽ nhân đôi tiền. Các phép lọc/dedup phải được đặt theo hợp đồng trước khi tối ưu số request.
+When all orders need validation, filtering `PAID` ahead of validation masks bad records. If one order has multiple valid payments, deduping by `orderId` drops data; if the same `eventId` replays, failing to dedup before aggregating doubles amounts. Order filters and dedup per contract before optimizing request counts.
 
-### 14.7. Retry rồi ghi trùng sink
+### 14.7. Retries Writing Duplicates to Sink
 
-Ngay cả khi tra cứu profile là read-only, một bản ghi đã enriched và ghi thành công xuống sink có thể được xử lý lại nếu checkpoint bị lỗi. Ghi sink nên dùng khóa idempotent/upsert hoặc transaction tương ứng. Giảm số lượt gọi API **không tự bảo đảm exactly-once** cho toàn pipeline.
+Even when profile lookups are read-only, an enriched record already written to the sink can be reprocessed after a checkpoint failure. Sink writes should use idempotent/upsert keys or transactions. Reducing API calls **does not automatically ensure end-to-end exactly-once** for the pipeline.
 
-## 15. Đo hiệu năng và kiểm chứng kết quả
+## 15. Benchmarking Performance and Verifying Results
 
-Để đánh giá một tối ưu, giữ **cùng nguồn, cùng phiên bản hồ sơ và cùng quy tắc làm giàu** khi chạy hai phương án. Trước tiên so tính đúng, sau đó mới so hiệu năng:
+To evaluate an optimization, hold **source data, profile version, and enrichment rules identical** between runs. Verify correctness first, then benchmark performance:
 
-| Nhóm kiểm chứng | Điều cần so |
+| Verification area | What to compare |
 |---|---|
-| Đầu ra nghiệp vụ | `orderId`, `customerId`, `tier`, `amount` và **số hàng** |
-| Thứ tự | Encounter order của đơn được giữ hay hợp đồng cho phép đổi |
-| Kết quả tổng hợp | `groupBy(tier)`, sum/count và tổng toàn cục giống nhau |
-| Đường lỗi | ID thiếu, response thiếu một phần, `429/500`, timeout, malformed payload |
-| Số request | `request_count`, `batch_size`, số ID duy nhất, `cache_hit_rate` |
-| Hạn mức | Peak in-flight, request/giây, response byte, queue length |
-| Độ trễ | Thời gian đến kết quả đầu tiên, p50/p95/p99 lookup, throughput |
-| Tài nguyên | Heap, CPU, GC, số lượng cache entries và queue pending |
-| Độ mới | Profile version/age, tỷ lệ dữ liệu hết hạn |
-| Khôi phục | Kết quả replay, số retry, sink idempotency và checkpoint |
+| Business output | `orderId`, `customerId`, `tier`, `amount`, and **row counts** |
+| Ordering | Whether order encounter order is preserved or contract permits reordering |
+| Aggregations | `groupBy(tier)`, sums/counts, and global totals match |
+| Error paths | Missing IDs, partial responses, `429/500`, timeouts, malformed payloads |
+| Request metrics | `request_count`, `batch_size`, unique IDs, `cache_hit_rate` |
+| Limits | Peak in-flight, req/s, response bytes, queue length |
+| Latency | Time to first result, p50/p95/p99 lookup latency, throughput |
+| Resources | Heap, CPU, GC, cache entry count, and pending queue depth |
+| Freshness | Profile version/age, expired-data rate |
+| Recovery | Replay outputs, retry counts, sink idempotency, and checkpoints |
 
-### Bảng ca kiểm thử khuyến nghị
+### Recommended Test Cases
 
-| Ca | Dữ liệu | Kỳ vọng |
+| Case | Input | Expectation |
 |---|---|---|
-| Không có đơn cần tra cứu | `[]` hoặc tất cả đơn bị lọc | 0 request; 0 đầu ra trong nhánh này |
-| Một khóa lặp ở nhiều đơn | `[c-01,c-01,c-01]` | Một lookup nếu cache/batch trong cùng phạm vi |
-| Ba khóa, batch size 2 | `[c-01,c-02,c-03]` | 2 request, xử lý lô cuối 1 khóa |
-| API trả profile đảo thứ tự | `[c-02,c-01]` | Join theo ID, không gắn nhầm |
-| ID không tồn tại | `c-404` | Chính sách missing đã định, không lẫn với lỗi dịch vụ |
-| Response thiếu một phần | Một số ID không xuất hiện | Phân biệt missing và partial failure; kiểm tra coverage |
-| `429` và `Retry-After` | Service quá quota | Giảm nhịp theo chính sách, retry có giới hạn |
-| Timeout/`503` | Lookup lỗi tạm thời | Không tự gán tier nghiệp vụ làm sai tổng |
-| Profile đổi phiên bản giữa job | `SILVER → GOLD` | Kết quả theo snapshot/as-of đã cam kết |
-| Hai tenant có cùng customerId | `tenant-A/c-01` và `tenant-B/c-01` | Không chia sẻ cache hoặc trả nhầm |
-| Nhiều worker chạy đồng thời | 20 worker, mỗi worker 4 slot | Global limit không vượt quota thực |
-| Phát lại sau lỗi checkpoint | Cùng đơn được làm giàu lại | Sink không nhận hai đóng góp cho cùng khóa nếu nghiệp vụ cấm |
+| No orders needing lookup | `[]` or all orders filtered out | 0 requests; 0 outputs on this branch |
+| Same key repeated across orders | `[c-01,c-01,c-01]` | One lookup if cached/batched in same scope |
+| Three keys, batch size 2 | `[c-01,c-02,c-03]` | 2 requests, partial final batch of 1 key handled |
+| API returns profiles out of order | `[c-02,c-01]` | Joined by ID, never misaligned |
+| Nonexistent ID | `c-404` | Defined missing policy, never mixed with service errors |
+| Partial response | Some requested IDs absent | Distinguish missing from partial failure; check coverage |
+| `429` and `Retry-After` | Service over quota | Back off per policy, bounded retries |
+| Timeout/`503` | Transient lookup failure | Never assign business tier that corrupts totals |
+| Profile changes version mid-job | `SILVER → GOLD` | Output matches committed snapshot/as-of rule |
+| Two tenants share customerId | `tenant-A/c-01` and `tenant-B/c-01` | No shared cache or cross-tenant leakage |
+| Multiple concurrent workers | 20 workers, 4 slots each | Global limit stays within real quota |
+| Replay after checkpoint failure | Same order re-enriched | Sink does not receive duplicate contributions for same key if disallowed |
 
-### Đối soát số lượng
+### Count Reconciliation
 
-Trong một stage đã validate, nếu mọi bản ghi hợp lệ được định tuyến vào đúng một nhánh:
+In a validated stage, if every valid record routes to exactly one branch:
 
 \[
 \text{recordsValid}=\text{recordsSelected}+\text{recordsNotSelected}.
 \]
 
-Sau bước làm giàu, nếu hợp đồng là join **một-vào-một hoặc nhiều-vào-một** và mỗi đơn được phân loại chính xác một lần:
+Post-enrichment, if the contract is **one-to-one or many-to-one** and each order is classified exactly once:
 
 \[
 \text{recordsSelected}=\text{enrichedSuccess}
@@ -637,47 +637,48 @@ Sau bước làm giàu, nếu hợp đồng là join **một-vào-một hoặc n
 +\text{enrichmentFailed}.
 \]
 
-Các hạng phải **loại trừ nhau**. Không được coi một bản ghi bị retry là một đơn hàng mới khi đối soát. Với join một-nhiều, phải thiết kế phép đối soát số hàng khác vì mỗi đơn có thể sinh nhiều kết quả.
+Categories must be **mutually exclusive**. Never count a retried record as a new order during reconciliation. For one-to-many joins, design separate row-count reconciliation since each order can emit multiple outputs.
 
-### Kiểm tra budget API
+### Checking API Budget
 
-Một ngân sách request sơ bộ trong một job hữu hạn có thể tính:
+A rough request budget for a finite job can be estimated as:
 
 \[
-\text{requestsExpected}\approx
+\text{requestsExpected}
+\approx
 \left\lceil \frac{\text{uniqueKeysMissCache}}{\text{maxKeysPerBatch}}\right\rceil
 +\text{retries}.
 \]
 
-Trong thực tế, phân chia request theo byte, quota riêng từng tenant, response lỗi một phần và nhiều worker làm con số tăng. Đo `request_count` thực tế để kiểm tra giả định thay vì chỉ dựa vào công thức.
+In practice, byte-based batch splitting, per-tenant quotas, partial-error responses, and multi-worker contention push counts higher. Measure actual `request_count` to validate assumptions instead of relying solely on formulas.
 
-## 16. Quy trình thiết kế giới hạn tra cứu theo bản ghi
+## 16. Design Process for Bounding Per-Record Lookups
 
-1. **Chốt nhu cầu enrichment:** trường cần bổ sung, khóa join, tính bắt buộc, thời điểm hiệu lực và xử lý thiếu dữ liệu.
-2. **Đo hiện trạng:** số record, số unique keys, hit-rate tiềm năng, calls/record, p95 latency và lỗi/quota.
-3. **Giảm đầu vào cần tra cứu:** validate/normalize khóa, chỉ lọc sớm khi không làm đổi kết quả hoặc làm mất nhánh audit.
-4. **Chọn mức tái sử dụng:** dedup keys theo chunk, cache TTL/version, batch API hoặc snapshot/local join.
-5. **Giới hạn tài nguyên:** request size, concurrency, rate limit, queue depth, timeout và retry budget; xét quota toàn cụm.
-6. **Thiết kế đường lỗi:** missing, unavailable, partial failure, schema mismatch, circuit breaker, DLQ và chính sách dữ liệu cũ.
-7. **Bảo toàn ngữ nghĩa:** join theo khóa (không theo vị trí response), giữ thứ tự khi cần, bảo toàn tenant/snapshot/as-of và không làm mất hàng hợp lệ.
-8. **Kiểm chứng và vận hành:** so với phương án mốc, thử lỗi, đo request/CPU/latency, đối soát sink và kiểm tra replay/checkpoint.
+1. **Lock enrichment requirements:** fields to add, join key, mandatory vs. optional, effective time, and missing-data handling.
+2. **Measure baseline:** record count, unique keys, potential hit rate, calls/record, p95 latency, and errors/quotas.
+3. **Shrink lookup inputs:** validate/normalize keys; filter early only when output semantics and audit branches stay intact.
+4. **Pick reuse scope:** dedup keys per chunk, TTL/versioned cache, batch API, or snapshot/local join.
+5. **Bound resources:** request size, concurrency, rate limit, queue depth, timeout, and retry budget across the cluster.
+6. **Design error paths:** missing, unavailable, partial failure, schema mismatch, circuit breaker, DLQ, and staleness policies.
+7. **Preserve semantics:** join by key (not response index), preserve order if required, preserve tenant/snapshot/as-of rules, and retain valid rows.
+8. **Verify and operate:** compare against baseline, inject failures, measure requests/CPU/latency, reconcile sink, and test replay/checkpoints.
 
-Đầu ra thiết kế nên là hợp đồng API/key, sơ đồ luồng, ngân sách quota, cache policy, test case lỗi và một phép đối chiếu kết quả trên cùng snapshot dữ liệu.
+Design deliverables should include the API/key contract, flow diagram, quota budget, cache policy, failure test cases, and a result comparison on an identical data snapshot.
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercises
 
-**Bài 1 — Tính lượt gọi.** Một job đọc 2 triệu đơn, 10% thuộc trạng thái cần báo cáo. Trong tập đơn cần báo cáo có 15.000 khóa khách hàng duy nhất. API cho phép 250 ID/request, tối đa 30 request/giây. Tính số request lý thuyết khi gọi theo bản ghi, khi tra cứu từng khóa và khi dùng batch. Giải thích những yếu tố khiến thời gian thật khác `requests/30`.
+**Exercise 1 — Calculating Call Counts.** A job reads 2 million orders, 10% in a reportable status. Among reportable orders there are 15,000 distinct customer keys. The API allows 250 IDs/request and up to 30 requests/second. Calculate theoretical requests for per-record calls, distinct-key lookups, and batched lookups. Explain factors causing actual duration to differ from `requests/30`.
 
-**Bài 2 — Hoàn thiện Java.** Sửa `BoundedEnrichmentExample` để `ProfileService.fetchBatch` trả về cấu trúc gồm `found`, `notFound` và `failed` theo từng khóa. Viết kiểm thử chứng minh timeout hoặc lỗi `503` không bị biến thành `UNKNOWN` và không làm thay đổi tổng doanh thu của các nhóm `GOLD/SILVER/BASIC` một cách âm thầm.
+**Exercise 2 — Completing the Java Example.** Update `BoundedEnrichmentExample` so `ProfileService.fetchBatch` returns a structure separating `found`, `notFound`, and `failed` per key. Write tests proving a timeout or `503` is never turned into `UNKNOWN` and never silently alters `GOLD/SILVER/BASIC` totals.
 
-**Bài 3 — Đọc streaming.** Một nguồn Kafka có 5.000 sự kiện/giây, nhiều sự kiện cùng `customerId`. Thiết kế micro-batch tối đa 100 khóa, ngưỡng flush sau thời gian đợi hợp lý, cache TTL, bounded queue và global rate limiter. Mô tả khi nào cần chặn nguồn bằng backpressure và cách xử lý một request bị treo.
+**Exercise 3 — Streaming Reads.** A Kafka source delivers 5,000 events/second, many sharing `customerId`. Design a micro-batch of up to 100 keys, a reasonable flush timeout, a TTL cache, a bounded queue, and a global rate limiter. Describe when backpressure must throttle the source and how to handle a stalled request.
 
-**Bài 4 — Dữ liệu tham chiếu theo thời gian.** Khách `c-01` được nâng từ `SILVER` lên `GOLD` ngày 28/11. Một giao dịch tạo ngày 27/11 được xử lý ngày 29/11. Báo cáo cần hạng khách hàng **tại thời điểm mua**. Hãy chọn cache key/as-of join hoặc snapshot version; chỉ ra vì sao `GET current-tier(c-01)` có thể sai.
+**Exercise 4 — Time-Varying Reference Data.** Customer `c-01` upgrades from `SILVER` to `GOLD` on Nov 28. A transaction created on Nov 27 is processed on Nov 29. The report needs customer tier **at purchase time**. Choose a cache key/as-of join or snapshot version; explain why `GET current-tier(c-01)` can fail.
 
-**Bài 5 — Phân tán.** 25 worker mỗi worker cấu hình 5 in-flight và 10 req/s. Service chỉ cho phép 50 in-flight và 100 req/s trên toàn tài khoản. Chỉ ra nguy cơ vượt quota và đề xuất cách phối hợp toàn cụm, dự trù retry, thay đổi số worker khi autoscale.
+**Exercise 5 — Distributed.** 25 workers are each configured with 5 in-flight slots and 10 req/s. The service permits only 50 in-flight and 100 req/s account-wide. Identify quota-breach risks and propose cluster-wide coordination accounting for retries and autoscaling worker counts.
 
-**Bài 6 — Kiểm chứng pipeline.** Tạo bộ dữ liệu có cùng `customerId` nhiều lần, một ID không tồn tại, một API response trả thứ tự đảo và một batch lỗi tạm. So hai phương án per-record và batched khi API khỏe; sau đó viết bảng kết quả mong đợi khi API lỗi. Không chỉ so tổng tiền chung — hãy so cả tier từng đơn, số hàng, thứ tự, request count và sink lỗi.
+**Exercise 6 — Pipeline Verification.** Build a dataset with repeated `customerId`, one nonexistent ID, one out-of-order API response, and one transient batch error. Compare per-record vs. batched when the API is healthy; then write an expected-results table when the API fails. Do not compare only grand totals—compare per-order tiers, row counts, ordering, request counts, and error sinks.
 
-### Ghi nhớ
+### Takeaways
 
-**Giới hạn tra cứu dịch vụ ngoài theo từng bản ghi là tối ưu cả về hiệu năng lẫn tính đúng.** Hãy lọc đúng nhánh, tái sử dụng tra cứu theo khóa duy nhất, ưu tiên batch lookup hoặc local join khi phù hợp, và kiểm soát cache, quota, concurrency, timeout, retry cùng backpressure. Luôn phân biệt **không tìm thấy** với **dịch vụ không sẵn sàng**, giữ đúng snapshot/thời điểm hiệu lực và kiểm chứng kết quả trước khi kết luận giảm lượt gọi là một tối ưu an toàn.
+**Bounding external service lookups per record improves both performance and correctness.** Filter the right branches, reuse lookups across distinct keys, prefer batch lookups or local joins where appropriate, and govern caches, quotas, concurrency, timeouts, retries, and backpressure. Always separate **not found** from **service unavailable**, preserve proper snapshots/effective times, and verify outputs before declaring reduced call counts a safe optimization.

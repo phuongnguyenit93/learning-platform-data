@@ -1,40 +1,40 @@
-# Bộ nhớ heap, bộ nhớ trực tiếp và ByteBuf của Netty
+# Heap Memory, Direct Memory, and Netty ByteBuf
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-RSocket chạy trên các thư viện mạng reactive như Reactor Netty và Netty. Dữ liệu có thể đi qua nhiều vùng nhớ khác nhau trước khi tới handler: buffer ở tầng transport, ByteBuf, payload RSocket, object Java sau khi deserialize và queue trong ứng dụng. Nếu không hiểu quyền sở hữu và vòng đời của các vùng nhớ này, ứng dụng có thể tăng heap, cạn direct memory hoặc gặp lỗi rò rỉ ByteBuf dù garbage collector vẫn hoạt động.
+RSocket runs on reactive networking libraries such as Reactor Netty and Netty. Data can pass through several different memory regions before reaching the handler: transport-layer buffers, ByteBuf, RSocket payloads, deserialized Java objects, and application queues. Without understanding the ownership and lifecycle of these memory regions, an application may suffer heap growth, direct memory exhaustion, or ByteBuf leak errors even while the garbage collector is still running.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt heap memory, direct memory và bộ nhớ do Netty allocator quản lý.
-- Hiểu vai trò của ByteBuf và sự khác nhau giữa heap/direct, pooled/unpooled.
-- Quản lý reference count bằng retain và release.
-- Nhận biết quyền sở hữu buffer khi truyền qua pipeline bất đồng bộ.
-- Hiểu chi phí bộ nhớ khi RSocket reassemble payload lớn.
-- Thiết kế giới hạn payload, stream, queue và concurrency để kiểm soát bộ nhớ.
-- Phát hiện và điều tra memory leak, direct memory exhaustion và lỗi giải phóng buffer.
+- Distinguish between heap memory, direct memory, and memory managed by Netty's allocator.
+- Understand the role of ByteBuf and the differences between heap/direct and pooled/unpooled.
+- Manage reference counts using retain and release.
+- Identify buffer ownership when passing through an asynchronous pipeline.
+- Understand the memory cost when RSocket reassembles large payloads.
+- Design payload, stream, queue, and concurrency limits to control memory usage.
+- Detect and investigate memory leaks, direct memory exhaustion, and buffer release errors.
 
-## Vì sao cần hiểu nhiều vùng nhớ?
+## Why Understand Multiple Memory Regions?
 
-Một request RSocket không nhất thiết chỉ chiếm bộ nhớ bằng kích thước object Java cuối cùng. Trong quá trình nhận dữ liệu, hệ thống có thể giữ frame, fragment, buffer reassembly, payload, object đã deserialize và dữ liệu đang chờ xử lý.
+An RSocket request does not necessarily occupy only the memory size of the final Java object. While receiving data, the system may hold frames, fragments, reassembly buffers, payloads, deserialized objects, and data waiting to be processed.
 
-Ví dụ, một payload có 8 MiB dữ liệu sau serialization. Trong quá trình xử lý, receiver có thể cần vùng nhớ cho các fragment, payload đã ghép, bản sao khi decode và object ứng dụng. Nếu nhiều stream cùng nhận payload lớn, tổng bộ nhớ có thể tăng nhanh.
+For example, a payload has 8 MiB of serialized data. During processing, the receiver may need memory for fragments, the reassembled payload, copies made during decoding, and application objects. If multiple streams receive large payloads concurrently, total memory usage can rise rapidly.
 
-Cần phân biệt ba vùng quan trọng:
+Three important areas should be distinguished:
 
-| Vùng nhớ | Được dùng cho | Cách quản lý chính |
+| Memory Region | Used For | Primary Management Mechanism |
 |---|---|---|
-| Java heap | Object Java, DTO, String, collection, queue và phần lớn dữ liệu ứng dụng | Garbage collector |
-| Direct/native memory | Buffer ngoài heap, I/O buffer và một số vùng nhớ mạng | Vòng đời buffer, allocator và cơ chế giải phóng của runtime |
-| Netty ByteBuf allocator | Buffer heap hoặc direct do Netty cấp, có thể được pool để tái sử dụng | Reference counting và allocator |
+| Java heap | Java objects, DTOs, Strings, collections, queues, and most application data | Garbage collector |
+| Direct/native memory | Off-heap buffers, I/O buffers, and certain network memory regions | Buffer lifecycle, allocator, and runtime release mechanisms |
+| Netty ByteBuf allocator | Heap or direct buffers allocated by Netty, which can be pooled for reuse | Reference counting and allocator |
 
-Netty ByteBuf không phải một vùng nhớ độc lập thứ ba tách biệt hoàn toàn với heap và direct memory. ByteBuf là abstraction quản lý buffer; phần dữ liệu bên dưới có thể nằm trên heap hoặc direct memory. Allocator có thể cấp phát trực tiếp hoặc lấy một vùng đã được pool.
+Netty ByteBuf is not a third independent memory region completely separate from heap and direct memory. ByteBuf is a buffer management abstraction; the underlying data can reside on heap or direct memory. The allocator may allocate directly or obtain a pooled region.
 
-## Heap memory
+## Heap Memory
 
-Java heap chứa các object được tạo trong ứng dụng: DTO, String, collection, wrapper, object đã deserialize và nhiều cấu trúc quản lý request.
+The Java heap holds objects created in the application: DTOs, Strings, collections, wrappers, deserialized objects, and many request-management structures.
 
-Ví dụ:
+Example:
 
 ~~~java
 byte[] data = new byte[1024 * 1024];
@@ -42,22 +42,22 @@ String message = new String(data);
 List<Quote> quotes = new ArrayList<>();
 ~~~
 
-Các object này được garbage collector quản lý khi không còn reachable từ các root của ứng dụng. Nếu một queue giữ tham chiếu đến hàng triệu object, GC không thể thu hồi chúng dù ứng dụng không còn cần về mặt nghiệp vụ.
+These objects are managed by the garbage collector when they are no longer reachable from application roots. If a queue holds references to millions of objects, the GC cannot reclaim them even if the application no longer needs them functionally.
 
-Các nguyên nhân heap tăng thường gặp trong ứng dụng realtime:
+Common causes of heap growth in realtime applications:
 
-- Giữ lịch sử event không có giới hạn.
-- Queue request hoặc response không giới hạn.
-- Cache không có eviction hoặc TTL.
-- Buffer hóa toàn bộ file trước khi xử lý.
-- Giữ subscription hoặc callback khiến object không được thu hồi.
-- Chuyển ByteBuf thành byte[] hoặc String nhiều lần, tạo bản sao lớn.
+- Keeping unbounded event history.
+- Unbounded request or response queues.
+- Caches without eviction or TTL.
+- Buffering an entire file before processing.
+- Retaining subscriptions or callbacks that prevent objects from being collected.
+- Converting ByteBuf to byte[] or String repeatedly, creating large copies.
 
-Heap exhaustion thường biểu hiện bằng OutOfMemoryError: Java heap space hoặc GC overhead limit exceeded. Hãy kiểm tra heap dump, retained size, object histogram và đường tham chiếu giữ object.
+Heap exhaustion usually manifests as OutOfMemoryError: Java heap space or GC overhead limit exceeded. Inspect heap dumps, retained sizes, object histograms, and reference chains retaining objects.
 
-## Direct memory
+## Direct Memory
 
-Direct memory là bộ nhớ ngoài heap được dùng bởi các buffer trực tiếp. Java cung cấp ByteBuffer.allocateDirect() để tạo direct ByteBuffer. Các thư viện mạng thường dùng direct buffer để giảm một số lần sao chép giữa heap và native I/O.
+Direct memory is off-heap memory used by direct buffers. Java provides ByteBuffer.allocateDirect() to create a direct ByteBuffer. Networking libraries often use direct buffers to reduce certain copies between the heap and native I/O.
 
 ~~~java
 ByteBuffer direct = ByteBuffer.allocateDirect(64 * 1024);
@@ -65,15 +65,15 @@ direct.put(data);
 direct.flip();
 ~~~
 
-Object ByteBuffer vẫn có wrapper trên heap, nhưng vùng dữ liệu chính nằm ngoài heap. Direct buffer không được thu hồi theo cùng cách với byte[] thông thường; việc giải phóng phụ thuộc vòng đời wrapper, runtime và cơ chế cleaner nội bộ. API ByteBuffer công khai không cung cấp một phương thức release() thông dụng giống Netty ByteBuf.
+The ByteBuffer object still has a wrapper on the heap, but the main data region resides off-heap. Direct buffers are not reclaimed in the same way as a regular byte[]; release depends on the wrapper's lifecycle, the runtime, and internal cleaner mechanisms. The public ByteBuffer API does not provide a common release() method like Netty ByteBuf.
 
-Direct memory có thể cạn ngay cả khi heap còn nhiều dung lượng. Một lỗi thường thấy là OutOfMemoryError: Direct buffer memory. Việc chỉ tăng -Xmx không nhất thiết giải quyết được lỗi này.
+Direct memory can be exhausted even when the heap still has plenty of space. A common error is OutOfMemoryError: Direct buffer memory. Simply increasing -Xmx does not necessarily solve this error.
 
-JVM có tùy chọn -XX:MaxDirectMemorySize để đặt giới hạn cho direct ByteBuffer memory. Cách Netty cấp phát và theo dõi native memory còn phụ thuộc phiên bản Netty, JVM và allocator path. Khi vận hành, hãy theo dõi cả heap lẫn direct/native memory thay vì suy luận direct memory chỉ từ heap usage.
+The JVM has the -XX:MaxDirectMemorySize option to set a limit for direct ByteBuffer memory. How Netty allocates and tracks native memory also depends on the Netty version, JVM, and allocator path. In operations, monitor both heap and direct/native memory instead of inferring direct memory usage solely from heap usage.
 
 ## Netty ByteBuf
 
-Netty cung cấp ByteBuf để đọc và ghi dữ liệu hiệu quả. ByteBuf có readerIndex và writerIndex, giúp quản lý vùng dữ liệu đã đọc và vùng dữ liệu có thể đọc tiếp.
+Netty provides ByteBuf for efficient reading and writing of data. ByteBuf has a readerIndex and writerIndex, helping manage the region that has been read and the region available for further reading.
 
 ~~~java
 ByteBuf buffer = PooledByteBufAllocator.DEFAULT.directBuffer(1024);
@@ -90,47 +90,47 @@ try {
 }
 ~~~
 
-Ví dụ tạo direct ByteBuf từ pooled allocator, ghi dữ liệu, sao chép phần có thể đọc sang byte[] rồi release ByteBuf. Trong code thực tế, chỉ sao chép sang byte[] khi ứng dụng thực sự cần dữ liệu độc lập; thao tác sao chép có thể tăng chi phí CPU và heap.
+This example creates a direct ByteBuf from the pooled allocator, writes data, copies the readable portion into a byte[], and then releases the ByteBuf. In production code, only copy to byte[] when the application genuinely needs independent data; copying can increase CPU and heap costs.
 
-### Heap ByteBuf và direct ByteBuf
+### Heap ByteBuf vs. Direct ByteBuf
 
-ByteBuf có thể lưu dữ liệu trên heap hoặc direct memory:
+ByteBuf can store data on heap or direct memory:
 
-| Loại | Vùng nhớ dữ liệu | Đặc điểm |
+| Type | Data Memory Region | Characteristics |
 |---|---|---|
-| Heap ByteBuf | Java heap | Có thể truy cập backing array khi implementation hỗ trợ; chịu ảnh hưởng GC |
-| Direct ByteBuf | Direct/native memory | Phù hợp với một số đường I/O; cần quản lý vòng đời reference count |
+| Heap ByteBuf | Java heap | Can access the backing array when supported by the implementation; subject to GC |
+| Direct ByteBuf | Direct/native memory | Suitable for certain I/O paths; requires reference count lifecycle management |
 
-Direct không luôn nhanh hơn heap trong mọi thao tác. Nếu ứng dụng liên tục chuyển direct buffer thành byte[] để xử lý, lợi ích giảm copy có thể mất đi. Hãy đo theo workload thật.
+Direct is not always faster than heap for every operation. If an application continually converts direct buffers into byte[] for processing, the benefit of reducing copies may be lost. Measure against your actual workload.
 
-### Pooled và unpooled
+### Pooled vs. Unpooled
 
-Pooled/unpooled mô tả cách allocator quản lý vùng nhớ, không phải vị trí heap/direct:
+Pooled/unpooled describes how the allocator manages memory regions, not whether they reside in heap or direct memory:
 
-- **Pooled allocator:** tái sử dụng vùng nhớ đã cấp phát để giảm chi phí cấp phát/giải phóng thường xuyên.
-- **Unpooled allocator:** cấp buffer mà không dùng cơ chế pool tương ứng.
+- **Pooled allocator:** reuses already allocated memory regions to reduce the cost of frequent allocation/deallocation.
+- **Unpooled allocator:** allocates buffers without using the corresponding pooling mechanism.
 
-Do đó có thể gặp heap pooled, direct pooled, heap unpooled và direct unpooled tùy allocator. Khi ByteBuf được release, bộ nhớ pooled có thể được trả về pool để tái sử dụng thay vì trả ngay cho hệ điều hành. Vì vậy, mức direct memory của process có thể vẫn cao sau khi các buffer đã được release đúng cách.
+Therefore, you can encounter heap pooled, direct pooled, heap unpooled, and direct unpooled depending on the allocator. When a ByteBuf is released, pooled memory may be returned to the pool for reuse rather than immediately returned to the operating system. Thus, the process's direct memory level may remain high even after buffers have been properly released.
 
-Một mức sử dụng direct memory ổn định không nhất thiết là leak. Điều cần điều tra là xu hướng tăng không hồi phục, số buffer đang được giữ, reference count và các chỉ số allocator.
+A stable direct memory usage level is not necessarily a leak. What warrants investigation is an unrecoverable upward trend, the number of retained buffers, reference counts, and allocator metrics.
 
-## Reference counting: retain và release
+## Reference Counting: retain and release
 
-Khác với object Java thông thường, nhiều ByteBuf của Netty dùng reference counting. Khi buffer được tạo, nó có reference count ban đầu. Mỗi lần một thành phần khác cần giữ buffer lâu hơn vòng đời hiện tại, nó có thể retain để tăng reference count. Khi không còn sử dụng, mỗi quyền sở hữu phải được release đúng một lần.
+Unlike ordinary Java objects, many Netty ByteBuf instances use reference counting. When a buffer is created, it has an initial reference count. Each time another component needs to keep the buffer longer than the current lifecycle, it can call retain to increment the reference count. When no longer in use, each ownership must be released exactly once.
 
-Quy tắc cốt lõi:
+Core rules:
 
-1. Thành phần tạo buffer chịu trách nhiệm release nếu không chuyển quyền sở hữu.
-2. Khi chuyển buffer cho thành phần khác theo hợp đồng ownership transfer, bên gửi không tiếp tục release cùng quyền sở hữu đó.
-3. Khi cần giữ buffer vượt qua callback hoặc scope hiện tại, phải retain theo đúng API.
-4. Mỗi retain cần một release tương ứng.
-5. Không release hai lần cùng một quyền sở hữu.
+1. The component that creates a buffer is responsible for releasing it if ownership is not transferred.
+2. When transferring a buffer to another component under an ownership transfer contract, the sender must not continue releasing that same ownership.
+3. When a buffer needs to be kept beyond the current callback or scope, it must be retained using the proper API.
+4. Every retain requires a corresponding release.
+5. Never release the same ownership twice.
 
-Nếu reference count về 0, Netty có thể giải phóng hoặc trả vùng nhớ về allocator pool. Gọi release quá nhiều lần có thể gây IllegalReferenceCountException hoặc lỗi truy cập buffer đã giải phóng.
+If the reference count reaches 0, Netty may free the memory or return it to the allocator pool. Calling release too many times can cause an IllegalReferenceCountException or errors from accessing a freed buffer.
 
-### Ví dụ retain khi tạo một view cần sống độc lập
+### Example of retaining when creating an independently-lived view
 
-Các phương thức slice(), duplicate() và các biến thể tạo view có thể chia sẻ vùng nhớ gốc. View thông thường không nhất thiết tăng reference count. Nếu view cần sống lâu hơn buffer gốc, dùng biến thể retained tương ứng:
+Methods like slice(), duplicate(), and their variants create views that can share the underlying memory. Regular views do not necessarily increment the reference count. If a view needs to outlive the original buffer, use the corresponding retained variant:
 
 ~~~java
 ByteBuf source = allocator.buffer();
@@ -146,37 +146,37 @@ try {
 source.release();
 ~~~
 
-retainedSlice() tăng reference count để view có một quyền sở hữu riêng. Khi xử lý xong, release view và release buffer gốc theo đúng quyền sở hữu của từng bên.
+retainedSlice() increments the reference count so the view has its own ownership. Once processing finishes, release the view and release the source buffer according to each side's ownership.
 
-Ngược lại, copy() tạo vùng dữ liệu độc lập, nên có chi phí cấp phát và sao chép nhưng không chia sẻ nội dung với buffer gốc.
+Conversely, copy() creates an independent data region, which incurs allocation and copying costs but does not share content with the original buffer.
 
-### Tránh release khi thành phần khác vẫn đang dùng
+### Avoid releasing while another component is still using it
 
-Ví dụ, một handler nhận ByteBuf và chuyển việc xử lý sang scheduler khác. Nếu handler release buffer ngay sau khi gửi tác vụ bất đồng bộ, worker có thể đọc vùng nhớ đã được giải phóng.
+For example, a handler receives a ByteBuf and offloads processing to another scheduler. If the handler releases the buffer immediately after submitting the asynchronous task, the worker may read already-freed memory.
 
-Hãy retain trước khi chuyển quyền sử dụng sang tác vụ bất đồng bộ, rồi release trong nhánh kết thúc của tác vụ. Cách đơn giản hơn trong nhiều trường hợp là decode hoặc copy dữ liệu cần thiết trước khi rời khỏi callback nhận buffer.
+Retain before passing usage rights to the asynchronous task, then release in the task's completion branch. In many cases, a simpler approach is to decode or copy the required data before leaving the callback that receives the buffer.
 
-## Quyền sở hữu buffer trong pipeline Netty
+## Buffer Ownership in the Netty Pipeline
 
-Trong pipeline Netty, ownership cần rõ ràng ở mỗi bước. Một handler có thể:
+In a Netty pipeline, ownership must be clear at each step. A handler can:
 
-- Đọc buffer và xử lý ngay trong callback.
-- Chuyển buffer sang handler tiếp theo.
-- Tạo retained slice để xử lý bất đồng bộ.
-- Copy phần dữ liệu cần giữ sang object ứng dụng.
-- Giải phóng buffer khi không chuyển tiếp.
+- Read the buffer and process it immediately within the callback.
+- Forward the buffer to the next handler.
+- Create a retained slice for asynchronous processing.
+- Copy the required data into an application object.
+- Release the buffer when not forwarding it.
 
-Với outbound write, khi buffer được chuyển cho pipeline thông qua write(), ownership được chuyển theo hợp đồng của Netty. Không tiếp tục release cùng quyền sở hữu sau khi đã chuyển thành công. Nếu thao tác write ném lỗi đồng bộ trước khi pipeline nhận ownership, code vẫn cần giải phóng buffer đã tạo.
+For outbound writes, when a buffer is passed to the pipeline via write(), ownership is transferred according to Netty's contract. Do not continue releasing the same ownership after it has been successfully transferred. If the write operation throws a synchronous error before the pipeline takes ownership, the code still needs to release the created buffer.
 
-Với inbound handler, hãy kiểm tra loại base class và hợp đồng xử lý. SimpleChannelInboundHandler thường tự release message được chấp nhận sau callback; ChannelInboundHandlerAdapter không tự động có cùng hành vi. Không copy một mẫu release từ handler này sang handler khác mà không kiểm tra ownership.
+For inbound handlers, check the base class type and processing contract. SimpleChannelInboundHandler typically auto-releases the accepted message after the callback; ChannelInboundHandlerAdapter does not automatically exhibit the same behavior. Do not copy a release pattern from one handler to another without checking ownership.
 
-Trong ứng dụng Spring RSocket thông thường, handler nhận DTO đã deserialize nên không phải tự release ByteBuf. Việc quản lý buffer thường do transport và framework đảm nhiệm. Khi làm việc trực tiếp với ByteBuf hoặc Payload ref-counted, trách nhiệm ownership chuyển tới code ứng dụng theo API cụ thể.
+In a typical Spring RSocket application, handlers receive deserialized DTOs and do not need to manually release ByteBufs. Buffer management is usually handled by the transport and framework. When working directly with ByteBuf or reference-counted Payload, ownership responsibility moves to application code per the specific API.
 
-## ByteBuf và Payload trong RSocket
+## ByteBuf and Payload in RSocket
 
-RSocket Java xây dựng payload trên các buffer của implementation. Payload có Data và Metadata, còn transport/decoder quyết định cách buffer được giữ và chuyển cho tầng ứng dụng.
+RSocket Java builds payloads on top of implementation buffers. A Payload contains Data and Metadata, and the transport/decoder determines how buffers are held and handed to the application layer.
 
-Với cách dùng Spring thông thường:
+With standard Spring usage:
 
 ~~~java
 @MessageMapping("quotes.latest")
@@ -185,57 +185,57 @@ Mono<Quote> latest(QuoteRequest request) {
 }
 ~~~
 
-Handler làm việc với DTO và Reactor type. Không cần gọi ByteBuf.release() cho các DTO này.
+The handler works with DTOs and Reactor types. There is no need to call ByteBuf.release() for these DTOs.
 
-Khi dùng API RSocket mức thấp và nhận trực tiếp Payload, hãy đọc hợp đồng của decoder đang cấu hình. Một số chế độ decode có thể tạo bản sao dữ liệu, trong khi chế độ zero-copy giữ liên hệ với buffer ref-counted. Nếu dùng PayloadDecoder.ZERO_COPY, code cần release Payload đúng lúc sau khi hoàn tất việc đọc; nếu giữ dữ liệu cho tác vụ bất đồng bộ, cần retain hoặc tạo bản sao theo hợp đồng của phiên bản thư viện.
+When using low-level RSocket APIs and receiving Payload directly, read the contract of the configured decoder. Some decode modes may copy the data, whereas zero-copy mode maintains a link to the ref-counted buffer. If using PayloadDecoder.ZERO_COPY, code must release the Payload at the appropriate time after reading completes; if holding data for an asynchronous task, retain or make a copy per the library version's contract.
 
-Không nên release Payload khi một pipeline bất đồng bộ vẫn còn đọc Data hoặc Metadata. Cũng không nên retain mọi Payload một cách phòng ngừa nếu không có kế hoạch release tương ứng.
+Do not release a Payload while an asynchronous pipeline is still reading Data or Metadata. Nor should you defensively retain every Payload without a corresponding release plan.
 
-## Fragmentation và reassembly ảnh hưởng bộ nhớ ra sao?
+## How Do Fragmentation and Reassembly Affect Memory?
 
-RSocket có thể chia một payload lớn thành nhiều frame để truyền. Receiver ghép các fragment thành payload hoàn chỉnh trước khi giao cho handler. Điều này giảm kích thước mỗi frame trên đường truyền, nhưng không loại bỏ nhu cầu bộ nhớ cho payload hoàn chỉnh.
+RSocket can split a large payload into multiple frames for transmission. The receiver reassembles the fragments into a complete payload before delivering it to the handler. This reduces the size of each frame on the wire, but it does not eliminate the memory needed for the complete payload.
 
-Ví dụ, một payload 12 MiB được chia thành nhiều fragment 64 KiB. Receiver vẫn phải giữ đủ dữ liệu cần thiết để reassemble payload trước khi handler xử lý. Nếu nhiều stream cùng làm việc này, bộ nhớ sử dụng có thể tăng đáng kể.
+For example, a 12 MiB payload is split into multiple 64 KiB fragments. The receiver still has to hold enough data to reassemble the payload before the handler processes it. If multiple streams do this concurrently, memory usage can grow substantially.
 
-Một ước lượng thô:
+A rough estimate:
 
 ~~~text
-Bộ nhớ reassembly đồng thời
-≈ số payload đang reassemble × kích thước payload trung bình
+Concurrent reassembly memory
+≈ number of payloads currently being reassembled × average payload size
 ~~~
 
-Ví dụ, 40 payload đồng thời, mỗi payload khoảng 8 MiB, đã cần khoảng 320 MiB dữ liệu payload thô trước khi tính overhead, object wrapper, bản sao decode và buffer của các tầng khác. Đây chỉ là phép ước lượng dung lượng dữ liệu, không phải dự báo chính xác heap/direct memory.
+For example, 40 concurrent payloads, each around 8 MiB, already require about 320 MiB of raw payload data before accounting for overhead, wrapper objects, decode copies, and buffers at other layers. This is only a data-volume estimate, not an exact prediction of heap/direct memory.
 
-Hãy phối hợp:
+Combine the following:
 
-- maxInboundPayloadSize để giới hạn kích thước payload sau reassembly.
-- fragment size để kiểm soát kích thước frame gửi.
-- Giới hạn số stream hoặc request đang hoạt động.
-- Backpressure và queue hữu hạn.
-- Timeout cho stream hoặc thao tác kéo dài.
-- Chunking ở tầng ứng dụng cho file hoặc dữ liệu lớn cần xử lý từng phần.
+- maxInboundPayloadSize to limit payload size after reassembly.
+- fragment size to control outbound frame size.
+- Limits on the number of active streams or requests.
+- Backpressure and bounded queues.
+- Timeouts for streams or long-running operations.
+- Application-layer chunking for files or large data that need incremental processing.
 
-## Backpressure không tự bảo đảm bộ nhớ có giới hạn
+## Backpressure Alone Does Not Guarantee Bounded Memory
 
-Backpressure điều tiết số phần tử mà consumer yêu cầu. Nhưng một phần tử có thể là payload 20 MiB. Nếu consumer yêu cầu 100 phần tử cùng lúc, tổng dữ liệu đang được giữ vẫn có thể rất lớn.
+Backpressure throttles the number of items a consumer requests. However, a single item could be a 20 MiB payload. If a consumer requests 100 items at once, the total retained data can still be huge.
 
-Ngoài ra, các toán tử buffer có thể giữ dữ liệu trong queue. Ví dụ onBackpressureBuffer() không giới hạn có thể khiến heap tăng liên tục khi producer nhanh hơn consumer.
+In addition, buffering operators can hold data in a queue. For example, an unbounded onBackpressureBuffer() can cause the heap to grow continuously when the producer is faster than the consumer.
 
-Một thiết kế an toàn cần xác định:
+A safe design needs to specify:
 
-- Số phần tử tối đa đang chờ.
-- Tổng dung lượng byte tối đa nếu payload có kích thước biến đổi.
-- Hành vi khi queue đầy: từ chối, drop, coalesce hoặc lưu bền vững.
-- Số stream đồng thời được phép.
-- Thời gian tối đa một phần tử được giữ trong queue.
+- Maximum number of pending items.
+- Maximum total byte capacity if payloads vary in size.
+- Behavior when the queue is full: reject, drop, coalesce, or persist durably.
+- Number of allowed concurrent streams.
+- Maximum duration an item is kept in the queue.
 
-Khi payload có kích thước thay đổi lớn, giới hạn số phần tử chưa đủ. Có thể cần một budget theo byte ở tầng ứng dụng để kiểm soát tổng dữ liệu đang chờ.
+When payload sizes vary widely, limiting only the item count is insufficient. An application-level byte budget may be needed to control total queued data.
 
-## Quản lý tài nguyên theo vòng đời stream
+## Stream-Lifecycle Resource Management
 
-Một stream có thể giữ subscription, ByteBuf, Payload, queue, timer hoặc listener. Khi stream complete, error hoặc cancel, các tài nguyên liên quan cần được giải phóng.
+A stream may hold subscriptions, ByteBufs, Payloads, queues, timers, or listeners. When the stream completes, errors, or cancels, associated resources must be released.
 
-Với Reactor, doFinally là hook phù hợp để quan sát mọi terminal signal:
+With Reactor, doFinally is an appropriate hook to observe all terminal signals:
 
 ~~~java
 Flux<Quote> stream = quoteService.watch(symbol)
@@ -245,108 +245,107 @@ Flux<Quote> stream = quoteService.watch(symbol)
     });
 ~~~
 
-Nếu resource được cấp phát theo subscription, hãy tạo resource theo từng subscription và gắn cleanup với cùng vòng đời. Tránh tạo ByteBuf hoặc listener ở ngoài pipeline rồi quên giải phóng khi publisher không bao giờ được subscribe.
+If resources are allocated per subscription, create resources per subscription and tie cleanup to the same lifecycle. Avoid creating ByteBufs or listeners outside the pipeline and forgetting to release them when the publisher is never subscribed to.
 
-Với cleanup bất đồng bộ, dùng các cơ chế quản lý resource phù hợp như using hoặc usingWhen, để tài nguyên được đóng cả khi complete, error hoặc cancel. Cleanup nên idempotent và không chặn event loop.
+For asynchronous cleanup, use appropriate resource management mechanisms such as using or usingWhen so resources are closed across complete, error, or cancel signals. Cleanup should be idempotent and non-blocking on the event loop.
 
-## Phát hiện ByteBuf leak
+## Detecting ByteBuf Leaks
 
-Netty có ResourceLeakDetector để phát hiện một số trường hợp buffer được cấp phát nhưng không được release đúng cách. Trong môi trường kiểm thử hoặc điều tra, có thể bật mức phát hiện cao hơn bằng JVM property:
+Netty has ResourceLeakDetector to detect certain cases where allocated buffers are not properly released. In testing or investigation environments, a higher detection level can be enabled via a JVM property:
 
 ~~~text
 -Dio.netty.leakDetection.level=paranoid
 ~~~
 
-Mức PARANOID tạo thêm overhead đáng kể, vì vậy chỉ nên bật trong test hoặc một phiên điều tra có kiểm soát. Với môi trường chạy thường xuyên, chọn mức phát hiện phù hợp với chi phí quan sát và tải thực tế.
+The PARANOID level adds significant overhead, so it should only be enabled in tests or a controlled investigation session. For regular runtime environments, choose a detection level suited to observability cost and actual load.
 
-Khi phát hiện leak:
+When a leak is detected:
 
-1. Xem stack trace nơi buffer được cấp phát.
-2. Tìm đường đi mà buffer được chuyển qua handler hoặc publisher.
-3. Xác định nơi ownership được chuyển giao.
-4. Kiểm tra mọi nhánh complete, error, cancel và exception đồng bộ.
-5. Kiểm tra retained slice/duplicate có release tương ứng hay không.
-6. Viết test tái hiện nhánh lỗi và xác nhận buffer được giải phóng.
+1. Inspect the stack trace where the buffer was allocated.
+2. Trace the path through which the buffer passed across handlers or publishers.
+3. Identify where ownership was transferred.
+4. Check every complete, error, cancel, and synchronous exception branch.
+5. Check whether retained slices/duplicates have corresponding releases.
+6. Write a test reproducing the failing branch and verify the buffer is released.
 
-Leak detector không đảm bảo phát hiện mọi lỗi và có thể chỉ báo khi buffer đã bị GC mà vẫn chưa release. Không có cảnh báo leak cũng không chứng minh code quản lý ownership đúng.
+The leak detector does not guarantee detection of every bug and may only report when a buffer has been garbage-collected without being released. The absence of leak warnings also does not prove that the code manages ownership correctly.
 
-## Theo dõi heap, direct memory và allocator
+## Monitoring Heap, Direct Memory, and the Allocator
 
-Đừng chỉ nhìn biểu đồ heap. Một ứng dụng RSocket có thể có heap ổn định nhưng direct memory tăng, hoặc direct memory ổn định trong khi heap tăng do queue và DTO.
+Do not look solely at heap charts. An RSocket application can have a stable heap while direct memory rises, or stable direct memory while the heap grows due to queues and DTOs.
 
-Các nguồn quan sát hữu ích:
+Useful observation sources:
 
-| Nguồn | Thông tin cần theo dõi |
+| Source | Information to Monitor |
 |---|---|
-| JVM heap metrics | Heap used/committed, GC pause, allocation rate |
-| BufferPoolMXBean | Dung lượng và số buffer direct/mapped đang được JVM theo dõi |
-| Netty allocator metrics | Số vùng nhớ heap/direct được allocator quản lý, mức sử dụng pool theo API của phiên bản |
-| Process/container metrics | RSS, native memory, giới hạn container và mức sử dụng tổng |
-| RSocket/application metrics | Số stream, payload size, request in-flight, queue depth và lỗi vượt giới hạn |
+| JVM heap metrics | Heap used/committed, GC pauses, allocation rate |
+| BufferPoolMXBean | Capacity and count of direct/mapped buffers tracked by the JVM |
+| Netty allocator metrics | Heap/direct memory regions managed by the allocator, pool usage per version API |
+| Process/container metrics | RSS, native memory, container limits, and total usage |
+| RSocket/application metrics | Stream count, payload size, in-flight requests, queue depth, and limit-exceeded errors |
 
-Nếu Native Memory Tracking được bật khi khởi động JVM, có thể dùng công cụ chẩn đoán JVM để xem thống kê native memory. Cần nhớ RSS của process bao gồm nhiều loại vùng nhớ, không chỉ direct ByteBuffer.
+If Native Memory Tracking is enabled at JVM startup, JVM diagnostic tools can be used to inspect native memory statistics. Keep in mind that a process's RSS includes many types of memory regions, not just direct ByteBuffers.
 
-Một số dấu hiệu thường gặp:
+Common symptoms:
 
-- Heap tăng liên tục: kiểm tra collection, cache, queue, DTO và subscription bị giữ.
-- Direct buffer memory OOME: kiểm tra direct memory cap, ByteBuf chưa release, payload lớn đồng thời và allocator.
-- RSS tăng nhưng heap/direct metric ổn định: xem thêm thread stack, native library, memory mapping và vùng native khác.
-- Direct memory vẫn cao nhưng không tăng theo thời gian: có thể allocator đang giữ pool để tái sử dụng; so sánh metric pool và số buffer đang được giữ trước khi kết luận leak.
+- Continuous heap growth: check collections, caches, queues, DTOs, and retained subscriptions.
+- Direct buffer memory OOME: check the direct memory cap, unreleased ByteBufs, concurrent large payloads, and the allocator.
+- Increasing RSS with stable heap/direct metrics: also inspect thread stacks, native libraries, memory mappings, and other native regions.
+- Direct memory remains high but does not grow over time: the allocator may be retaining pooled memory for reuse; compare pool metrics and retained buffer counts before concluding a leak.
 
-## Thiết kế ngân sách bộ nhớ cho RSocket
+## Designing a Memory Budget for RSocket
 
-Hãy lập ngân sách theo các giới hạn đồng thời, thay vì chỉ chọn một giới hạn payload.
+Budget based on concurrency limits rather than choosing only a single payload limit.
 
-Ví dụ, giả sử:
+For example, suppose:
 
-- Payload inbound tối đa: 8 MiB.
-- Tối đa 20 stream đồng thời có thể reassemble payload lớn.
-- Queue ứng dụng tối đa 100 phần tử, mỗi phần tử tối đa 64 KiB.
-- Mỗi stream có timeout và cleanup rõ ràng.
+- Maximum inbound payload: 8 MiB.
+- Up to 20 concurrent streams that can reassemble large payloads.
+- Application queue of at most 100 items, each up to 64 KiB.
+- Every stream has clear timeouts and cleanup.
 
-Phần dữ liệu reassembly có thể cần đến khoảng 160 MiB trong trường hợp tất cả stream cùng nhận payload sát giới hạn. Queue có thể cần thêm tối đa khoảng 6,25 MiB dữ liệu thô, chưa tính object và overhead. Đây là ngân sách minh họa để thấy ảnh hưởng của concurrency; khi triển khai phải đo bằng payload thực tế và tính cả bản sao.
+The reassembly portion may need up to roughly 160 MiB if all streams receive payloads near the limit simultaneously. The queue may need up to an additional ~6.25 MiB of raw data, excluding objects and overhead. This is an illustrative budget to show the impact of concurrency; in implementation, measure with realistic payloads and include copies.
 
-Các nguyên tắc:
+Principles:
 
-- Đặt maxInboundPayloadSize theo nhu cầu nghiệp vụ.
-- Giới hạn số request/stream đang hoạt động.
-- Giới hạn queue theo phần tử và byte.
-- Tránh buffer vô hạn.
-- Giải phóng Payload/ByteBuf theo đúng ownership.
-- Giám sát heap, direct memory, allocator và RSS.
-- Kiểm thử nhiều stream đồng thời với payload lớn, không chỉ một request đơn lẻ.
+- Set maxInboundPayloadSize according to business requirements.
+- Limit the number of active requests/streams.
+- Bound queues by both item count and bytes.
+- Avoid unbounded buffering.
+- Release Payloads/ByteBufs according to exact ownership.
+- Monitor heap, direct memory, the allocator, and RSS.
+- Test multiple concurrent streams with large payloads, not just a single isolated request.
 
-## Kiểm thử và xử lý sự cố
+## Testing and Troubleshooting
 
-Các kịch bản nên có:
+Scenarios to include:
 
-1. Cấp phát và release ByteBuf trong nhánh thành công.
-2. Exception xảy ra sau cấp phát nhưng trước khi chuyển ownership.
-3. Buffer được chuyển sang xử lý bất đồng bộ và vẫn còn hợp lệ.
-4. retainedSlice hoặc retainedDuplicate được release đúng một lần.
-5. Cancel stream khi buffer đang được giữ.
-6. Payload lớn được fragmentation và reassembly trong giới hạn.
-7. Payload vượt maxInboundPayloadSize bị từ chối.
-8. Nhiều stream đồng thời tạo áp lực direct memory.
-9. Queue đầy khi producer nhanh hơn consumer.
-10. Dùng leak detector trong test để phát hiện đường đi quên release.
+1. Allocate and release ByteBuf in the success path.
+2. Exception thrown after allocation but before ownership transfer.
+3. Buffer transferred to asynchronous processing and remains valid.
+4. retainedSlice or retainedDuplicate is released exactly once.
+5. Stream cancellation while buffers are held.
+6. Large payload fragmented and reassembled within limits.
+7. Payload exceeding maxInboundPayloadSize is rejected.
+8. Multiple concurrent streams putting pressure on direct memory.
+9. Queue full when the producer outpaces the consumer.
+10. Use the leak detector in tests to catch paths missing a release.
 
-Khi gặp lỗi OutOfMemoryError, ghi nhận loại lỗi và thời điểm xảy ra. Heap dump hữu ích cho Java heap; direct/native memory cần thêm BufferPoolMXBean, allocator metrics, process metrics và công cụ native memory. Tăng heap hoặc direct memory limit mà không tìm nguyên nhân có thể chỉ trì hoãn lần lỗi tiếp theo.
+When encountering an OutOfMemoryError, record the error type and when it occurred. Heap dumps are useful for Java heap; direct/native memory additionally requires BufferPoolMXBean, allocator metrics, process metrics, and native memory tools. Raising heap or direct memory limits without finding the root cause may only postpone the next failure.
 
-## Checklist quản lý bộ nhớ
+## Memory Management Checklist
 
-Trước khi triển khai RSocket ở tải thực tế, hãy trả lời:
+Before deploying RSocket under real load, answer:
 
-1. Object ứng dụng chiếm heap bao nhiêu và buffer transport chiếm direct memory bao nhiêu?
-2. ByteBuf được tạo ở đâu và ai sở hữu quyền release?
-3. Buffer có được giữ qua callback hoặc tác vụ bất đồng bộ không?
-4. Mỗi retain có release tương ứng ở complete, error và cancel không?
-5. Payload decoder có dùng zero-copy không và ai release Payload?
-6. maxInboundPayloadSize và fragment size được cấu hình ở cả hai phía chưa?
-7. Có giới hạn số stream, queue và tổng byte đang chờ không?
-8. Direct memory, heap và Netty allocator được giám sát riêng chưa?
-9. Leak detection đã được dùng trong kiểm thử hoặc điều tra chưa?
-10. Có test tải với nhiều payload lớn đồng thời không?
+1. How much heap do application objects occupy, and how much direct memory do transport buffers occupy?
+2. Where are ByteBufs created, and who owns the responsibility to release them?
+3. Are buffers held across callbacks or asynchronous tasks?
+4. Does every retain have a corresponding release across complete, error, and cancel?
+5. Does the payload decoder use zero-copy, and who releases the Payload?
+6. Are maxInboundPayloadSize and fragment size configured on both sides?
+7. Are stream counts, queues, and total pending bytes bounded?
+8. Are direct memory, heap, and the Netty allocator monitored separately?
+9. Is leak detection used during testing or investigation?
+10. Are there load tests with multiple large concurrent payloads?
 
-Heap, direct memory và Netty ByteBuf có vòng đời khác nhau. Garbage collector quản lý object Java, còn ByteBuf ref-counted cần ownership và release chính xác. Khi kết hợp giới hạn payload, concurrency, queue, backpressure và giám sát allocator, ứng dụng RSocket có thể xử lý dữ liệu realtime mà vẫn kiểm soát được tài nguyên.
-
+Heap, direct memory, and Netty ByteBuf have different lifecycles. The garbage collector manages Java objects, whereas reference-counted ByteBufs require precise ownership and release. By combining payload limits, concurrency bounds, queue limits, backpressure, and allocator monitoring, an RSocket application can process realtime data while keeping resources under control.

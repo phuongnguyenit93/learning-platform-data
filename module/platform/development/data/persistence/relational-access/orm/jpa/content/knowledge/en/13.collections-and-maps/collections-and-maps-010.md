@@ -1,21 +1,21 @@
-# Theo dõi thay đổi tập hợp và chi phí SQL khi cập nhật
+# Collection Change Tracking and SQL Update Costs
 
-Trong JPA/Hibernate, entity không chỉ chứa các thuộc tính đơn như `name`, `price` hay `status`. Nó còn có thể chứa **tập hợp** như `Set<OrderLine>`, `List<Comment>`, `List<String>` hoặc `Map<String, String>`. Khi chương trình gọi `add()`, `remove()`, `clear()` hoặc thay một phần tử, câu hỏi không chỉ là “collection trong Java đã thay đổi chưa?” mà còn là:
+In JPA/Hibernate, an entity does not just contain scalar attributes like `name`, `price`, or `status`. It can also hold **collections** such as `Set<OrderLine>`, `List<Comment>`, `List<String>`, or `Map<String, String>`. When a program calls `add()`, `remove()`, `clear()`, or replaces an element, the question is not merely "did the Java collection change?"—it is also:
 
-- Entity có đang được **persistence context** quản lý không?
-- Quan hệ có **phía sở hữu** nào thực sự được ghi vào database?
-- Hibernate theo dõi thay đổi collection bằng cơ chế nào?
-- Sau `flush()`, provider sẽ sinh **INSERT, UPDATE hay DELETE**, và bao nhiêu câu lệnh?
-- Một thao tác thay đổi một phần tử có làm xóa rồi chèn lại **nhiều hàng trong bảng nối/bảng collection** không?
-- Cách chọn `Set`, `List`, bag, `Map`, khóa hàng, index và cascade ảnh hưởng thế nào tới SQL?
+- Is the entity currently managed by a **persistence context**?
+- Which **owning side** of the relationship actually gets written to the database?
+- By what mechanism does Hibernate track collection changes?
+- Upon `flush()`, will the provider generate **`INSERT`, `UPDATE`, or `DELETE`**, and how many statements?
+- Does modifying a single element cause deleting and reinserting **many rows in the join/collection table**?
+- How do choosing `Set`, `List`, bag, `Map`, row keys, indexes, and cascades affect SQL?
 
-Bài học này đi từ **dirty checking và collection snapshot** tới thiết kế mapping và quan sát SQL, giúp lựa chọn cấu trúc collection phù hợp với nghiệp vụ thay vì giả định một lời gọi Java luôn tương đương đúng một câu SQL.
+This lesson walks from **dirty checking and collection snapshots** to mapping design and SQL observation, helping you pick collection structures fitting business semantics rather than assuming one Java call always maps to one SQL statement.
 
-> Cần phân biệt hai tầng: **JPA** quy định các trạng thái entity, quan hệ và ngữ nghĩa đồng bộ persistence context; **Hibernate** là một JPA provider có các cơ chế cụ thể như `PersistentBag`, `PersistentSet`, snapshot, batching và chiến lược recreate collection. SQL thực tế còn phụ thuộc phiên bản Hibernate, dialect, loại bảng, ràng buộc, trạng thái collection và thời điểm flush. Các SQL trong bài là **minh họa có điều kiện**, không phải cam kết provider luôn sinh đúng từng câu.
+> Keep two layers distinct: **JPA** specifies entity states, relationships, and persistence context synchronization semantics; **Hibernate** is a JPA provider with specific mechanisms such as `PersistentBag`, `PersistentSet`, snapshots, batching, and collection recreation strategies. Actual SQL also depends on Hibernate version, dialect, table structure, constraints, collection state, and flush timing. SQL examples in this lesson are **conditional illustrations**, not guarantees that a provider always emits those exact statements.
 
-## 1. Từ collection Java tới hàng trong database
+## 1. From Java Collections to Database Rows
 
-Giả sử một đơn hàng `PurchaseOrder` có nhiều dòng `OrderLine`:
+Suppose a `PurchaseOrder` has multiple `OrderLine` items:
 
 ~~~text
 PurchaseOrder #500
@@ -25,15 +25,15 @@ PurchaseOrder #500
     +-- OrderLine #9003: Product C, quantity 4
 ~~~
 
-Trong Java:
+In Java:
 
 ~~~java
-order.getLines();         // Tập các dòng hàng
-order.addLine(newLine);   // Thêm dòng
-order.removeLine(line);   // Bỏ dòng
+order.getLines();         // Collection of order lines
+order.addLine(newLine);   // Add a line
+order.removeLine(line);   // Remove a line
 ~~~
 
-Trong database, quan hệ thường được lưu qua **khóa ngoại trên bảng con**:
+In the database, the relationship is usually stored via **a foreign key on the child table**:
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -52,15 +52,15 @@ CREATE TABLE order_lines (
 CREATE INDEX idx_order_lines_order_id ON order_lines(order_id);
 ~~~
 
-Khi thêm một `OrderLine` vào đơn hàng, ta thường mong thêm **một hàng ở `order_lines`**. Khi sửa số lượng một dòng, ta mong **UPDATE một hàng**. Khi xóa một dòng không còn thuộc đơn hàng và có `orphanRemoval = true`, ta mong **DELETE dòng đó**.
+When adding an `OrderLine` to an order, we usually expect **one row inserted into `order_lines`**. When editing a line's quantity, we expect **one row updated**. When removing a line that no longer belongs to the order with `orphanRemoval = true`, we expect **that row deleted**.
 
-Nhưng với `@ElementCollection`, `@ManyToMany` hoặc `List` không có cột định danh/phân biệt từng phần tử, Hibernate có thể cần thao tác SQL khác. Để hiểu, trước hết cần biết **persistence context theo dõi collection thế nào**.
+However, with `@ElementCollection`, `@ManyToMany`, or a `List` lacking a column to identify/distinguish individual elements, Hibernate may need different SQL operations. To understand why, first look at **how the persistence context tracks collections**.
 
-## 2. Dirty checking của entity và collection
+## 2. Dirty Checking of Entities and Collections
 
-### 2.1. Entity managed là gì?
+### 2.1. What Is a Managed Entity?
 
-Entity được tải bằng `EntityManager.find(...)` trong một persistence context đang hoạt động thường ở trạng thái **managed**:
+An entity loaded via `EntityManager.find(...)` inside an active persistence context is normally **managed**:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -70,11 +70,11 @@ try {
     tx.begin();
 
     PurchaseOrder order = em.find(PurchaseOrder.class, 500L);
-    // order đang managed nếu hàng tồn tại.
+    // order is managed if the row exists.
 
-    // Thay đổi thuộc tính hoặc collection ở đây...
+    // Modify attributes or collections here...
 
-    tx.commit(); // Thường kích hoạt flush trước commit.
+    tx.commit(); // Normally triggers flush before commit.
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
         tx.rollback();
@@ -85,87 +85,87 @@ try {
 }
 ~~~
 
-Trong một context đang quản lý entity, Hibernate có thể **phát hiện thay đổi** và tạo SQL khi `flush()`, dù không có lệnh `repository.save(...)` cho từng field. Đây là *dirty checking*.
+Inside a context managing the entity, Hibernate can **detect changes** and generate SQL on `flush()`, even without calling `repository.save(...)` for each field. This is *dirty checking*.
 
-Đối với scalar field, provider có thể so sánh trạng thái hiện tại với trạng thái đã ghi nhận khi load hoặc dùng cơ chế bytecode enhancement để theo dõi thay đổi. Đối với collection, Hibernate thường dùng các wrapper collection chuyên biệt, kết hợp **snapshot** hoặc tín hiệu mutation, để biết tập hợp đã thay đổi thế nào.
+For scalar fields, the provider can compare current state against the state recorded at load time, or use bytecode enhancement to track changes. For collections, Hibernate typically uses specialized collection wrappers combined with **snapshots** or mutation signals to determine how the collection changed.
 
-### 2.2. Persistent collection là gì?
+### 2.2. What Is a Persistent Collection?
 
-Khai báo trong entity:
+Declaring inside an entity:
 
 ~~~java
 private Set<OrderLine> lines = new HashSet<>();
 ~~~
 
-không bảo đảm sau khi entity được tải từ database, field vẫn giữ đúng instance `HashSet` do constructor tạo. Hibernate có thể đặt vào đó một wrapper triển khai giao diện collection tương ứng, ví dụ `PersistentSet`, để quản lý trạng thái.
+does not guarantee that after the entity is loaded from the database, the field still holds the exact `HashSet` instance created by the constructor. Hibernate can place a wrapper implementing the corresponding collection interface, such as `PersistentSet`, to manage state.
 
 ~~~text
-Ứng dụng nhìn thấy:
+Application sees:
     Set<OrderLine> lines
           |
           v
-Hibernate wrapper quản lý collection
+Hibernate collection-tracking wrapper
           |
-          +-- Trạng thái hiện tại trong Java
-          +-- Snapshot / thông tin dirty
-          +-- Owner và collection role
-          +-- Trạng thái initialized / uninitialized
+          +-- Current in-memory Java state
+          +-- Snapshot / dirty flags
+          +-- Owner and collection role
+          +-- Initialized / uninitialized state
           |
           v
-Flush -> tính toán và tạo SQL thích hợp
+Flush -> compute and generate appropriate SQL
 ~~~
 
-Các tên lớp như `PersistentBag`/`PersistentSet` là chi tiết triển khai của Hibernate; code domain nên phụ thuộc vào giao diện `List`, `Set` hoặc `Map`, không ép kiểu collection sang một lớp wrapper cụ thể.
+Class names like `PersistentBag`/`PersistentSet` are Hibernate implementation details; domain code should depend only on `List`, `Set`, or `Map` interfaces, never casting collections to specific wrapper classes.
 
-### 2.3. Snapshot dùng để làm gì?
+### 2.3. What Is a Snapshot Used For?
 
-Một cách hình dung đơn giản:
+A simplified mental model:
 
 ~~~text
-Khi load:
+On load:
     snapshot = [A, B, C]
 
-Trong transaction:
+During transaction:
     remove(B)
     add(D)
 
-Trước flush:
+Before flush:
     current = [A, C, D]
 
-Provider xác định:
+Provider determines:
     removed = B
     added   = D
 ~~~
 
-Nếu mapping và khóa hàng hỗ trợ cập nhật từng phần tử, provider có thể tạo:
+When the mapping and row keys allow per-element updates, the provider can generate:
 
 ~~~sql
 DELETE FROM order_tags WHERE order_id = 500 AND tag = 'B';
 INSERT INTO order_tags (order_id, tag) VALUES (500, 'D');
 ~~~
 
-Tuy nhiên, **snapshot không phải là một cam kết SQL diff tối ưu cho mọi kiểu collection**. Nếu provider không thể nhận diện từng hàng để xóa/cập nhật an toàn, nó có thể chọn xóa tập hàng của owner rồi chèn lại phần còn tồn tại.
+However, **a snapshot is not a guarantee of minimal SQL diffs for every collection type**. If the provider cannot safely identify individual rows to delete/update, it may delete the owner's rows and reinsert the remaining elements.
 
-Các khác biệt phụ thuộc vào: loại collection, định danh phần tử, schema, vị trí owning side, thứ tự, duplicate semantics và thuật toán của provider.
+Differences depend on: collection type, element identity, schema, owning-side placement, ordering, duplicate semantics, and provider algorithms.
 
-### 2.4. Khi nào flush diễn ra?
+### 2.4. When Does Flush Occur?
 
-Thông thường flush xảy ra:
+Normally flush occurs:
 
-- Khi gọi `em.flush()`.
-- Trước commit một transaction có thay đổi cần đồng bộ.
-- Trước một số truy vấn khi `FlushModeType.AUTO` yêu cầu đồng bộ để bảo đảm ngữ nghĩa truy vấn.
-- Theo những điểm do provider/transaction manager quản lý.
+- When calling `em.flush()`.
+- Before committing a transaction with pending changes.
+- Before certain queries when `FlushModeType.AUTO` requires synchronization to preserve query semantics.
+- At points managed by the provider/transaction manager.
 
-`flush()` **không phải commit**. Nó đồng bộ SQL vào transaction đang mở, nhưng transaction vẫn có thể rollback. Nhìn log SQL sau flush không có nghĩa dữ liệu đã được commit hoặc các hệ thống khác đã thấy kết quả.
+`flush()` **is not commit**. It synchronizes SQL into the open transaction, yet the transaction can still roll back. Seeing SQL in logs after a flush does not mean data has committed or is visible to other systems.
 
-Không dùng `em.flush()` sau mỗi `add()` chỉ để “lưu chắc chắn” mà không có lý do. Việc flush liên tục có thể phá khả năng gom thao tác/batching và làm tăng round-trip.
+Do not call `em.flush()` after every `add()` just to "save safely" without reason. Frequent flushes can defeat operation grouping/batching and increase round-trips.
 
-## 3. Mẫu mapping một-nhiều dễ kiểm soát thay đổi
+## 3. A One-to-Many Mapping Pattern Easy to Track Changes On
 
-Một cách phổ biến là để child sở hữu khóa ngoại bằng `@ManyToOne` và parent có `@OneToMany(mappedBy = "...")`.
+A common pattern is letting the child own the foreign key via `@ManyToOne` while the parent uses `@OneToMany(mappedBy = "...")`.
 
-### 3.1. Entity PurchaseOrder
+### 3.1. The PurchaseOrder Entity
 
 ~~~java
 package com.example.shop;
@@ -219,7 +219,7 @@ public class PurchaseOrder {
         Objects.requireNonNull(line);
         if (line.getOrder() != null && line.getOrder() != this) {
             throw new IllegalArgumentException(
-                "Dòng hàng đã thuộc đơn hàng khác"
+                "Line already belongs to another order"
             );
         }
         if (!lines.contains(line)) {
@@ -236,7 +236,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-### 3.2. Entity OrderLine
+### 3.2. The OrderLine Entity
 
 ~~~java
 package com.example.shop;
@@ -265,7 +265,7 @@ public class OrderLine {
 
     public OrderLine(String productCode, int quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải > 0");
+            throw new IllegalArgumentException("quantity must be > 0");
         }
         this.productCode = productCode;
         this.quantity = quantity;
@@ -289,41 +289,41 @@ public class OrderLine {
 
     public void changeQuantity(int newQuantity) {
         if (newQuantity <= 0) {
-            throw new IllegalArgumentException("quantity phải > 0");
+            throw new IllegalArgumentException("quantity must be > 0");
         }
         this.quantity = newQuantity;
     }
 }
 ~~~
 
-Trong ví dụ, `OrderLine.order` là **owning side** vì nó chứa `@JoinColumn`; `PurchaseOrder.lines` là phía nghịch đảo vì có `mappedBy = "order"`. Helper trên parent đồng bộ cả hai phía trong Java object graph.
+In this example, `OrderLine.order` is the **owning side** because it holds `@JoinColumn`; `PurchaseOrder.lines` is the inverse side via `mappedBy = "order"`. Helpers on the parent synchronize both sides in the Java object graph.
 
-`cascade = ALL` và `orphanRemoval = true` có ý nghĩa ở đây vì **OrderLine phụ thuộc vào vòng đời của PurchaseOrder**, không phải đối tượng chia sẻ như Product hoặc Course. Một dòng hàng rời khỏi đơn hàng sẽ được coi là orphan để xóa khi flush. Đây không phải cấu hình nên sao chép sang mọi `@OneToMany`.
+`cascade = ALL` and `orphanRemoval = true` make sense here because **`OrderLine` depends on `PurchaseOrder`'s lifecycle**, unlike shared objects such as `Product` or `Course`. A line removed from an order is treated as an orphan to be deleted on flush. This is not a configuration to copy blindly onto every `@OneToMany`.
 
-### 3.3. Thêm một dòng mới
+### 3.3. Adding a New Line
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, 500L);
 order.addLine(new OrderLine("JAVA-BOOK", 2));
 ~~~
 
-Nếu mapping và transaction đang hoạt động đúng, khi flush provider có thể phát:
+With a properly functioning mapping and transaction, on flush the provider can emit:
 
 ~~~sql
 INSERT INTO order_lines (order_id, product_code, quantity)
 VALUES (500, 'JAVA-BOOK', 2);
 ~~~
 
-Do khóa ngoại được đặt ở `order_lines.order_id`, hệ thống thường không cần một bảng join riêng. Chi tiết số câu SQL có thể thay đổi theo chiến lược sinh ID, versioning, cascade và provider.
+Because the foreign key resides on `order_lines.order_id`, the system avoids a separate join table. Exact statement counts can vary with ID generation strategy, versioning, cascade, and provider.
 
-### 3.4. Thay đổi thuộc tính của phần tử
+### 3.4. Modifying an Element's Attribute
 
 ~~~java
 OrderLine line = em.find(OrderLine.class, 9001L);
 line.changeQuantity(3);
 ~~~
 
-Nếu `OrderLine` managed, Hibernate phát hiện thay đổi của **entity child**. SQL về cơ bản có thể là:
+If `OrderLine` is managed, Hibernate detects the change on the **child entity**. SQL is basically:
 
 ~~~sql
 UPDATE order_lines
@@ -331,11 +331,11 @@ SET quantity = 3
 WHERE id = 9001;
 ~~~
 
-Đây là dirty checking **thuộc tính của OrderLine**, không nhất thiết là “collection bị thay đổi”. Số phần tử của `PurchaseOrder.lines` không thay đổi; chỉ giá trị của một phần tử entity đổi.
+This is dirty checking of an **`OrderLine` attribute**, not necessarily a "collection change". The number of elements in `PurchaseOrder.lines` did not change; only a field on one entity element changed.
 
-Điểm này quan trọng khi phân tích hiệu năng: **sửa một thuộc tính của entity trong collection** có thể là UPDATE child, còn **thêm hoặc bỏ một phần tử** thường thay đổi cấu trúc association và có SQL khác.
+This distinction matters when analyzing performance: **modifying an attribute on an entity inside a collection** can be a single child `UPDATE`, whereas **adding or removing an element** alters association membership and produces different SQL.
 
-### 3.5. Xóa một dòng hàng
+### 3.5. Removing a Line
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, 500L);
@@ -348,19 +348,19 @@ OrderLine lineToRemove = order.getLines().stream()
 order.removeLine(lineToRemove);
 ~~~
 
-Với `orphanRemoval = true`, việc loại một child khỏi collection có thể khiến provider DELETE hàng child:
+With `orphanRemoval = true`, removing a child from the collection can cause the provider to `DELETE` the child row:
 
 ~~~sql
 DELETE FROM order_lines WHERE id = 9002;
 ~~~
 
-Không được nhầm với thao tác chỉ tháo một FK để child tiếp tục tồn tại. Trong mô hình đơn hàng này, một OrderLine không có đơn hàng không hợp lệ, nên xóa child là semantics đã chọn.
+Do not confuse this with merely clearing an FK while keeping the child alive. In this order model, an `OrderLine` without an order is invalid, so deleting the child matches the chosen semantics.
 
-Nếu child **được chia sẻ**, hoặc cần giữ lịch sử riêng, tránh `orphanRemoval = true` và thiết kế thay đổi association theo đúng vòng đời nghiệp vụ.
+If a child **is shared** or must retain independent history, avoid `orphanRemoval = true` and design association changes around the true business lifecycle.
 
-## 4. Vì sao owning side ảnh hưởng SQL?
+## 4. Why Does the Owning Side Affect SQL?
 
-Trong quan hệ hai chiều, JPA phân biệt owning side và inverse side. Ví dụ:
+In bidirectional relationships, JPA distinguishes the owning side from the inverse side. Example:
 
 ~~~java
 // OrderLine — owning side
@@ -373,17 +373,17 @@ private PurchaseOrder order;
 private List<OrderLine> lines;
 ~~~
 
-Nếu chỉ gọi:
+If code only calls:
 
 ~~~java
 order.getLines().add(line);
 ~~~
 
-mà không đặt `line.order = order`, trạng thái hai phía trong Java bị lệch nhau. Provider căn cứ vào owning side khi đồng bộ khóa ngoại. Vì vậy cần helper duy trì nhất quán cả hai phía.
+without setting `line.order = order`, the two sides in Java are out of sync. The provider relies on the owning side when synchronizing foreign keys. Hence helpers should keep both sides consistent.
 
-Với `@ManyToMany`, owning side thường là field có `@JoinTable`, còn bên kia có `mappedBy`. Thao tác thêm/xóa trên collection inverse **không được bảo đảm** sẽ thay đổi join table nếu owning collection không đổi.
+With `@ManyToMany`, the owning side is typically the field carrying `@JoinTable`, while the other side carries `mappedBy`. Adding/removing on the inverse collection **is not guaranteed** to modify the join table if the owning collection is left unchanged.
 
-### 4.1. Ví dụ nhiều-nhiều: Student và Course
+### 4.1. Many-to-Many Example: Student and Course
 
 ~~~java
 @Entity
@@ -440,38 +440,38 @@ CREATE TABLE student_courses (
 );
 ~~~
 
-Khi rút một Course từ Student managed trên owning side, nghiệp vụ thường muốn:
+When withdrawing a `Course` from a managed `Student` on the owning side, business logic usually wants:
 
 ~~~sql
 DELETE FROM student_courses
 WHERE student_id = 10 AND course_id = 100;
 ~~~
 
-**Không phải**:
+**Not**:
 
 ~~~sql
 DELETE FROM courses WHERE id = 100;
 ~~~
 
-Với endpoint là entity độc lập được nhiều đối tượng sử dụng, không cấu hình `CascadeType.REMOVE` hoặc `CascadeType.ALL` một cách vô điều kiện. Xóa một **liên kết** là chuyện khác với xóa entity ở đầu kia.
+When endpoints are independent entities used by many objects, never configure `CascadeType.REMOVE` or `CascadeType.ALL` unconditionally. Deleting an **association link** is entirely different from deleting the entity on the other end.
 
-## 5. Set, List, bag và Map: khác nhau về ý nghĩa và cách cập nhật
+## 5. Set, List, Bag, and Map: Differences in Semantics and Update Patterns
 
-Loại collection trong Java ảnh hưởng khả năng nhận diện phần tử và chiến lược SQL, nhưng còn phụ thuộc schema và mapping.
+Java collection types influence element identification and SQL strategies, alongside schema and mapping factors.
 
-| Collection | Semantics trong Java | Cách sử dụng thường gặp | Điều cần chú ý khi ghi |
+| Collection | Semantics in Java | Typical Usage | Write-Time Considerations |
 |---|---|---|---|
-| `Set<E>` | Không chứa hai phần tử bằng nhau theo `equals/hashCode` | Quan hệ không trùng, các nhãn/tags | Hash ổn định; DB vẫn cần UNIQUE; có thể diff phần tử khi row identifiable |
-| `List<E>` | Có thứ tự truy cập qua index, cho phép trùng | Các bước xử lý, dòng hiển thị theo vị trí | Phải phân biệt bag không có index với indexed list có `@OrderColumn` |
-| **Bag** (khái niệm Hibernate) | Cho phép phần tử trùng, không có index persistence riêng | List không lưu vị trí trong DB | Một số mapping có thể DELETE toàn bộ link rows rồi INSERT lại |
-| `Map<K,V>` | Tra cứu bằng key, mỗi key xuất hiện tối đa một lần trong Map | Cài đặt theo tên thuộc tính, bản dịch theo locale | Key phải ổn định; DB cần constraint về (owner, key); thay key có thể là DELETE + INSERT |
-| `Collection<E>` | Không yêu cầu thứ tự/index hoặc uniqueness | Danh sách không cần semantics đặc biệt | Cách Hibernate biểu diễn có thể là bag, chi phí tùy row identifier |
+| `Set<E>` | No two equal elements per `equals/hashCode` | Non-duplicate associations, labels/tags | Stable hashes; DB still needs `UNIQUE`; can diff elements when rows are identifiable |
+| `List<E>` | Indexed access order, duplicates allowed | Process steps, position-ordered display lines | Distinguish unindexed bag from indexed list with `@OrderColumn` |
+| **Bag** (Hibernate concept) | Allows duplicates, no separate persisted index | `List` without persisted positions in DB | Some mappings may `DELETE` all link rows and `INSERT` again |
+| `Map<K,V>` | Lookup by key, each key appears at most once in `Map` | Settings by name, translations by locale | Keys must be stable; DB needs constraint on `(owner, key)`; changing key may mean `DELETE` + `INSERT` |
+| `Collection<E>` | No ordering/indexing or uniqueness contract | Lists needing no special semantics | Hibernate may treat it as a bag; cost depends on row identifiers |
 
-**Đừng kết luận “dùng `Set` luôn nhanh hơn `List`”.** Với `@OneToMany` có child entity mang PK riêng, `List` và `Set` đều có thể phát SQL hiệu quả khi thay từng child. Vấn đề “xóa hết rồi chèn lại” thường nổi bật ở một số **bảng nối và bảng collection không có khóa định danh hàng phù hợp**, đặc biệt với bag hoặc list không được đánh index.
+**Do not conclude "`Set` is always faster than `List`".** With `@OneToMany` where child entities carry their own PKs, both `List` and `Set` can emit efficient SQL when changing individual children. The "delete everything and reinsert" issue shows up prominently in **join tables and collection tables lacking a suitable row-identifying key**, especially with bags or unindexed lists.
 
-### 5.1. List không có @OrderColumn có thể được Hibernate coi là bag
+### 5.1. A List Without @OrderColumn May Be Treated as a Bag by Hibernate
 
-Ví dụ:
+Example:
 
 ~~~java
 @ManyToMany
@@ -483,9 +483,9 @@ Ví dụ:
 private List<Track> tracks = new ArrayList<>();
 ~~~
 
-Nếu không có cột index thứ tự và không có ràng buộc/định danh phù hợp, cùng một `Track` có thể xuất hiện nhiều lần trong bag. Để xóa **một occurrence**, ORM có thể không có cột nào phân biệt nó với occurrence còn lại.
+Without an order index column or suitable row-identifying constraint, the same `Track` can appear multiple times in the bag. To delete **one occurrence**, the ORM may have no column distinguishing it from remaining occurrences.
 
-Một chiến lược có thể gặp ở Hibernate là:
+One strategy Hibernate may use is:
 
 ~~~sql
 DELETE FROM playlist_tracks
@@ -494,18 +494,18 @@ WHERE playlist_id = 42;
 INSERT INTO playlist_tracks (playlist_id, track_id) VALUES (42, 7);
 INSERT INTO playlist_tracks (playlist_id, track_id) VALUES (42, 8);
 INSERT INTO playlist_tracks (playlist_id, track_id) VALUES (42, 9);
--- Chèn lại các phần tử còn lại.
+-- Reinsert remaining elements.
 ~~~
 
-Tức là thao tác Java `tracks.remove(track)` có thể dẫn đến **recreate nhiều hàng**, không phải một DELETE. Mức độ và điều kiện phụ thuộc Hibernate version, mapping và loại collection; không coi mẫu SQL trên là quy tắc bắt buộc cho mọi `List`.
+Thus, a Java `tracks.remove(track)` call can **recreate many rows**, rather than executing a single `DELETE`. Exact extent and conditions depend on Hibernate version, mapping, and collection type; do not treat this SQL pattern as a universal rule for every `List`.
 
-Nếu nghiệp vụ yêu cầu không có track trùng trong một playlist, dùng `Set<Track>` với unique constraint `(playlist_id, track_id)` có thể phản ánh domain và cho provider khả năng nhận diện link row tốt hơn.
+If business rules forbid duplicate tracks within a playlist, using `Set<Track>` with unique constraint `(playlist_id, track_id)` expresses the domain and enables the provider to identify link rows more cleanly.
 
-Nếu nghiệp vụ **cần trùng và cần thứ tự cụ thể**, nên thiết kế row có identity hoặc index rõ ràng thay vì dựa vào bag vô danh.
+If business rules **require both duplicates and specific ordering**, design rows with explicit identity or indices instead of relying on an anonymous bag.
 
-### 5.2. @OrderColumn tạo indexed list
+### 5.2. @OrderColumn Creates an Indexed List
 
-Với danh sách có thứ tự persistence:
+For a list with persisted order:
 
 ~~~java
 @ElementCollection
@@ -518,7 +518,7 @@ Với danh sách có thứ tự persistence:
 private List<String> titles = new ArrayList<>();
 ~~~
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE playlist_titles (
@@ -530,28 +530,28 @@ CREATE TABLE playlist_titles (
 );
 ~~~
 
-Khi gọi:
+When calling:
 
 ~~~java
 titles.add(0, "Intro");
 ~~~
 
-các phần tử cũ có thể phải chuyển vị trí index. Với `n` phần tử, chèn vào đầu hoặc xóa giữa danh sách có thể gây **nhiều UPDATE index** hoặc các thao tác DELETE/INSERT liên quan, không nhất thiết một INSERT.
+existing elements must shift index positions. With `n` elements, inserting at the front or deleting in the middle can trigger **many index `UPDATE`s** or related `DELETE`/`INSERT` operations—not necessarily one `INSERT`.
 
-Vì có constraint `PRIMARY KEY(playlist_id, position)`, thứ tự thay đổi index phải được sắp xếp an toàn để không tạm thời tạo vị trí trùng. Provider và schema cần tương thích. Nếu cần thao tác reorder phức tạp với concurrency cao, entity riêng có trường `position` và khóa rõ ràng có thể dễ kiểm soát hơn.
+Because of `PRIMARY KEY(playlist_id, position)`, index updates must be ordered safely so they do not temporarily collide on duplicate positions. The provider and schema must be compatible. For complex, high-concurrency reordering, a dedicated entity with a `position` field and explicit locking can be easier to control.
 
-### 5.3. @OrderBy không giống @OrderColumn
+### 5.3. @OrderBy Is Not Like @OrderColumn
 
-Hai annotation giải quyết các việc khác nhau:
+These two annotations solve different problems:
 
-- `@OrderBy("name ASC")` yêu cầu sắp xếp kết quả theo **thuộc tính/cột dữ liệu** khi tải collection; không nhất thiết tạo cột vị trí và lưu lại thứ tự do người dùng kéo-thả.
-- `@OrderColumn(name = "position")` ánh xạ **vị trí của phần tử trong List** thành cột thứ tự trong bảng quan hệ/collection.
+- `@OrderBy("name ASC")` requests sorting results by **attribute/data column** when loading the collection; it does not create a position column or persist user drag-and-drop order.
+- `@OrderColumn(name = "position")` maps **the element's position in the `List`** to an order column in the association/collection table.
 
-Nếu user kéo phần tử từ vị trí 10 lên vị trí 1, `@OrderBy("name ASC")` không có cơ chế lưu “ý định kéo thả” trừ khi thay đổi thuộc tính dùng để sắp xếp. `@OrderColumn` lưu vị trí nhưng có thể phát sinh SQL cập nhật nhiều hàng.
+If a user drags an element from position 10 to position 1, `@OrderBy("name ASC")` has no way to save that "drag-and-drop intent" unless the sorted attribute itself changes. `@OrderColumn` stores positions, though it can emit SQL updating multiple rows.
 
-## 6. @ElementCollection: lưu value collection
+## 6. @ElementCollection: Storing Value Collections
 
-Không phải tập hợp nào cũng chứa entity. Ví dụ `UserProfile` có nhiều nhãn (tags) và cài đặt nhỏ:
+Not every collection holds entities. For example, `UserProfile` has multiple tags and small settings:
 
 ~~~java
 @Entity
@@ -593,7 +593,7 @@ CREATE TABLE user_profile_tags (
 );
 ~~~
 
-`String` không có entity identity; mỗi tag là giá trị thuộc owner. Với bảng có khóa ghép `(user_profile_id, tag)`, provider có thể xác định từng row để thêm/xóa:
+`String` has no entity identity; each tag is a value owned by the profile. With a composite key `(user_profile_id, tag)`, the provider can pinpoint individual rows to insert/delete:
 
 ~~~sql
 INSERT INTO user_profile_tags (user_profile_id, tag)
@@ -603,11 +603,11 @@ DELETE FROM user_profile_tags
 WHERE user_profile_id = 15 AND tag = 'hibernate';
 ~~~
 
-Nhưng vì `@ElementCollection` không dùng entity ID riêng cho value, chi phí SQL vẫn có thể phụ thuộc collection type, thuộc tính nullable, duplicate semantics và Hibernate version.
+Still, because `@ElementCollection` has no separate entity ID per value, SQL costs can depend on collection type, nullable attributes, duplicate semantics, and Hibernate version.
 
-### 6.1. Nếu phần tử là @Embeddable?
+### 6.1. What If Elements Are @Embeddable?
 
-Giả sử mỗi địa chỉ nhận hàng có `street`, `city`, `countryCode` và nằm trong `List<Address>`:
+Suppose each shipping address has `street`, `city`, and `countryCode` inside `List<Address>`:
 
 ~~~java
 @Embeddable
@@ -633,26 +633,26 @@ class Customer {
 }
 ~~~
 
-Nếu bảng `customer_addresses` không có ID hoặc khóa hàng ổn định và có thể chứa hai địa chỉ giống nhau, việc xóa riêng một occurrence có thể không xác định duy nhất row cần xóa. ORM có thể dùng cách xóa rồi chèn lại các hàng của owner.
+If `customer_addresses` has no ID or stable row key and can hold two identical addresses, deleting a single occurrence cannot uniquely pinpoint which row to remove. The ORM may delete and reinsert the owner's rows.
 
-Nếu địa chỉ cần ID, nhãn “HOME/WORK”, trạng thái xác minh, lịch sử, hoặc được nhiều bảng tham chiếu, nên cân nhắc **entity Address riêng** thay vì `@ElementCollection`.
+If addresses need IDs, labels like `"HOME"/"WORK"`, verification status, history, or references from other tables, consider a **separate `Address` entity** instead of `@ElementCollection`.
 
-### 6.2. Thay đổi một value trong collection khác với sửa entity
+### 6.2. Changing a Value in a Collection Differs from Editing an Entity
 
-Với `Set<String> tags`, để đổi nhãn “old” thành “new”, về mặt dữ liệu tập hợp đó là:
+With `Set<String> tags`, changing `"old"` to `"new"` at the data level is:
 
 ~~~java
 tags.remove("old");
 tags.add("new");
 ~~~
 
-Không có entity `Tag` managed để UPDATE từng field. Tùy mapping, SQL có thể là DELETE hàng giá trị cũ và INSERT hàng giá trị mới.
+There is no managed `Tag` entity to `UPDATE` field by field. Depending on mapping, SQL may `DELETE` the old value row and `INSERT` the new value row.
 
-Với `List<Address>` chứa embeddable mutable, việc sửa field bên trong một phần tử có thể được phát hiện qua snapshot, nhưng provider không phải lúc nào cũng có row ID để UPDATE chính xác một hàng; có thể phải recreate nhiều row. Dùng value object bất biến hoặc thay cả giá trị giúp biểu đạt domain rõ ràng, nhưng không tự bảo đảm SQL tối ưu.
+With `List<Address>` holding mutable embeddables, editing a field inside an element may be detected via snapshots, yet the provider does not always have a row ID to `UPDATE` one exact row; it may recreate multiple rows. Using immutable value objects or replacing the whole value expresses domain intent cleanly, though it does not itself guarantee minimal SQL.
 
-## 7. Map được lưu như thế nào và khi nào bị cập nhật hàng loạt?
+## 7. How Are Maps Stored and When Are They Bulk-Updated?
 
-JPA có thể ánh xạ `Map` như value collection. Ví dụ các thiết lập dạng `settingKey -> settingValue` thuộc `UserProfile`:
+JPA can map a `Map` as a value collection. For example, settings formatted as `settingKey -> settingValue` on `UserProfile`:
 
 ~~~java
 @Entity
@@ -680,7 +680,7 @@ public class UserProfile {
 }
 ~~~
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE user_settings (
@@ -691,25 +691,25 @@ CREATE TABLE user_settings (
 );
 ~~~
 
-Map có key duy nhất trong phạm vi owner nên cặp `(user_profile_id, setting_key)` là một định danh row tự nhiên ở database.
+Because `Map` keys are unique within the owner's scope, `(user_profile_id, setting_key)` serves as a natural row identifier in the database.
 
-Một thao tác:
+Calling:
 
 ~~~java
 profile.putSetting("theme", "dark");
 ~~~
 
-có thể tương ứng với:
+can correspond to:
 
-- INSERT nếu chưa có key “theme”.
-- UPDATE `setting_value` nếu đã có key và provider có thể định vị row.
-- Hoặc chuỗi SQL khác khi Hibernate chọn recreate collection theo metadata.
+- `INSERT` if key `"theme"` does not exist yet.
+- `UPDATE setting_value` if the key exists and the provider can locate the row.
+- Or another SQL sequence if Hibernate chooses to recreate the collection based on metadata.
 
-Không nên xem `put` là câu SQL `UPSERT` chuẩn. Phía ứng dụng chỉ thay đổi Java Map; provider tự quyết định các thao tác đồng bộ khi flush.
+Do not think of `put` as a standard SQL `UPSERT`. The application simply mutates the Java `Map`; the provider decides synchronization operations at flush time.
 
-### 7.1. Đổi key là thay đổi định danh của phần tử Map
+### 7.1. Changing a Key Changes the Map Element's Identity
 
-Nếu cần đổi key từ `"theme"` sang `"ui.theme"`:
+If you need to rename key `"theme"` to `"ui.theme"`:
 
 ~~~java
 String value = settings.remove("theme");
@@ -718,16 +718,16 @@ if (value != null) {
 }
 ~~~
 
-Ở tầng database, thường hợp lý để DELETE hàng key cũ rồi INSERT key mới. Vì key tham gia PK của bảng collection, không giả định `Map` sẽ tạo một UPDATE PK duy nhất.
+At the database layer, deleting the old key row and inserting the new key row makes sense. Because the key participates in the collection table's PK, do not assume `Map` will emit a single PK-updating `UPDATE`.
 
-### 7.2. @MapKey và @MapKeyColumn khác nhau
+### 7.2. @MapKey and @MapKeyColumn Differ
 
-Đối với Map chứa entity, JPA có:
+For `Map`s holding entities, JPA provides:
 
-- `@MapKey(name = "code")`: dùng một **thuộc tính của entity đích** như key trong Map.
-- `@MapKeyColumn(name = "setting_key")`: lưu key trong **cột map-key riêng** của bảng chứa quan hệ/collection.
+- `@MapKey(name = "code")`: uses **an attribute of the target entity** as the `Map` key.
+- `@MapKeyColumn(name = "setting_key")`: stores the key in **a dedicated map-key column** of the association/collection table.
 
-Ví dụ với entity đích có mã ngôn ngữ:
+Example with a target entity having a language code:
 
 ~~~java
 @OneToMany(mappedBy = "article")
@@ -735,33 +735,33 @@ Ví dụ với entity đích có mã ngôn ngữ:
 private Map<String, Translation> translations = new HashMap<>();
 ~~~
 
-Key được suy ra từ `Translation.localeCode`. Nếu `localeCode` bị thay đổi sau khi collection đã được tải, Java Map trong bộ nhớ có thể không tự cập nhật key để phản ánh giá trị mới. Nên coi map key là ổn định hoặc có method nghiệp vụ duy trì nhất quán khi thay đổi.
+The key comes from `Translation.localeCode`. If `localeCode` is mutated after the collection is loaded, the in-memory Java `Map` may not automatically update its keys to reflect the new value. Keep map keys stable or provide business methods that maintain consistency when changing them.
 
-Map không tự thay thế constraint tại DB. Với `Translation`, vẫn cần unique constraint bảo đảm không có hai bản dịch cùng locale cho một bài viết nếu domain đòi hỏi vậy.
+`Map` does not replace DB constraints either. For `Translation`, you still need a unique constraint ensuring no two translations share the same locale per article if the domain requires it.
 
-## 8. Chi phí SQL: một thao tác Java không đồng nghĩa một câu lệnh
+## 8. SQL Costs: One Java Call Does Not Equal One Statement
 
-Xét một collection có `n` hàng đang lưu.
+Consider a collection with `n` stored rows.
 
-| Thay đổi | Mapping có thể tối ưu theo từng row | Mapping phải recreate collection |
+| Change | Mapping That Can Optimize per Row | Mapping That Must Recreate Collection |
 |---|---|---|
-| Thêm một phần tử | Thường 1 INSERT | Có thể DELETE nhiều hàng + INSERT lại nhiều hàng |
-| Bỏ một phần tử | Thường 1 DELETE | Có thể DELETE cả collection của owner rồi INSERT lại `n-1` hàng |
-| Sửa value của một row có khóa | Có thể 1 UPDATE, hoặc DELETE + INSERT | Có thể recreate hàng loạt |
-| Xóa toàn bộ collection | Một DELETE theo owner hoặc nhiều DELETE tùy mapping | Có thể DELETE tất cả hàng của owner |
-| Đổi vị trí một item trong indexed List | Có thể nhiều UPDATE index hoặc chiến lược tương đương | Phụ thuộc index/constraint/provider |
-| Thay toàn bộ collection Java | Provider phải phân tích trạng thái cũ và mới; có thể phát nhiều SQL | Có thể làm mất tối ưu delta hoặc gây lỗi wrapper orphan |
+| Add one element | Usually 1 `INSERT` | May `DELETE` multiple rows + re-`INSERT` multiple rows |
+| Remove one element | Usually 1 `DELETE` | May `DELETE` the owner's entire collection then re-`INSERT` `n-1` rows |
+| Edit value of a keyed row | Possible 1 `UPDATE`, or `DELETE` + `INSERT` | May bulk-recreate |
+| Clear entire collection | One `DELETE` by owner or multiple `DELETE`s per mapping | May `DELETE` all owner rows |
+| Move an item in an indexed `List` | Possible multiple index `UPDATE`s or equivalent strategy | Depends on indexes/constraints/provider |
+| Replace entire Java collection | Provider must diff old vs. new state; can emit many SQLs | Can lose delta optimizations or fail on orphan wrappers |
 
-Ví dụ với collection ban đầu `[A, B, C, D, E]` và bỏ `C`:
+Example starting with `[A, B, C, D, E]` and removing `C`:
 
-**Trường hợp có khóa hàng rõ ràng:**
+**With an explicit row key:**
 
 ~~~sql
 DELETE FROM owner_items
 WHERE owner_id = 1 AND item_id = 3;
 ~~~
 
-**Trường hợp không thể định vị occurrence an toàn:**
+**When occurrence cannot be located safely:**
 
 ~~~sql
 DELETE FROM owner_items WHERE owner_id = 1;
@@ -772,23 +772,23 @@ INSERT INTO owner_items (owner_id, item_value) VALUES (1, 'D');
 INSERT INTO owner_items (owner_id, item_value) VALUES (1, 'E');
 ~~~
 
-Hai phương án khác nhau rất lớn khi `n` là 10 so với 100.000. Phương án thứ hai còn tạo thêm ghi WAL/redo, index maintenance, lock và có thể kích hoạt trigger/audit, không chỉ tốn thêm round-trip.
+The difference between the two strategies is huge when `n` is 10 vs. 100,000. The second strategy also generates extra WAL/redo logging, index maintenance, locks, and potential trigger/audit firing—not just extra round-trips.
 
-**Đây là so sánh hành vi có thể xảy ra**, không phải lời hứa rằng bất kỳ `List` nào cũng xóa toàn bộ và bất kỳ `Set` nào cũng cập nhật từng row. Hãy xem mapping thực tế và SQL mà provider phát ra.
+**This compares possible behaviors**, not a guarantee that every `List` wipes everything or every `Set` updates row by row. Inspect your actual mapping and provider-emitted SQL.
 
-### 8.1. Chi phí network round-trip và số hàng bị chạm
+### 8.1. Network Round-Trip Cost and Rows Touched
 
-Một batch 100 câu INSERT có thể được JDBC gửi hiệu quả hơn 100 round-trip độc lập, nhưng database vẫn phải xử lý 100 hàng. Vì vậy hãy phân tích ít nhất ba chỉ số:
+A JDBC batch of 100 `INSERT`s can travel much more efficiently than 100 separate round-trips, yet the database still processes 100 rows. Therefore, analyze at least three metrics:
 
-1. **Số statement SQL** được thực thi.
-2. **Số row** bị insert/update/delete.
-3. **Số round-trip** và thời gian giữ lock/transaction.
+1. **Number of SQL statements** executed.
+2. **Number of rows** inserted/updated/deleted.
+3. **Number of round-trips** and lock/transaction duration.
 
-Chỉ đếm câu SQL không đủ đánh giá chi phí tổng; một lệnh DELETE theo `owner_id` có thể xóa hàng chục nghìn dòng và kéo theo cập nhật nhiều index.
+Counting SQL statements alone is not enough to assess total cost; a single `DELETE` by `owner_id` can wipe tens of thousands of rows and update multiple indexes.
 
-### 8.2. Index giúp truy vấn và xóa nhưng cũng có chi phí ghi
+### 8.2. Indexes Help Queries and Deletes but Carry Write Costs
 
-Với bảng join:
+On a join table:
 
 ~~~sql
 CREATE TABLE student_courses (
@@ -801,40 +801,40 @@ CREATE INDEX idx_student_courses_course_id
     ON student_courses(course_id);
 ~~~
 
-PK giúp tra cứu một cặp `(student_id, course_id)` và thường hỗ trợ lấy các course theo student. Index theo `course_id` giúp truy vấn các student của một course, nhưng mỗi INSERT/DELETE link cũng phải cập nhật index.
+The PK accelerates looking up a `(student_id, course_id)` pair and usually helps fetch courses for a student. An index on `course_id` helps query students of a course, yet every link `INSERT`/`DELETE` must also update that index.
 
-Đừng thêm index thiếu kiểm soát chỉ để tối ưu một truy vấn; cần cân bằng đọc/ghi theo workload thực tế và DBMS.
+Do not add indexes indiscriminately to optimize one query; balance read/write costs against real workloads and DBMS behavior.
 
-## 9. clear(), removeIf() và thay hẳn collection: cẩn thận
+## 9. Be Careful with clear(), removeIf(), and Replacing Entire Collections
 
-### 9.1. clear() không phải câu lệnh SQL tức thì
+### 9.1. clear() Is Not an Instant SQL Command
 
 ~~~java
 order.getMutableLines().clear();
 ~~~
 
-Nếu method domain cho phép clear ở owning/inverse collection thích hợp, Java collection có thể trống ngay nhưng database chỉ được đồng bộ khi flush. Với `orphanRemoval = true`, clear có thể dẫn đến DELETE tất cả child. Với join table, có thể DELETE các hàng liên kết; entity đầu kia vẫn tồn tại nếu không có cascade remove.
+If a domain method allows clearing an appropriate owning/inverse collection, the Java collection empties immediately, while the database synchronizes only on flush. With `orphanRemoval = true`, `clear()` can `DELETE` all children. With join tables, it can `DELETE` link rows while entities on the other side remain unless cascade remove is active.
 
-Trong code domain, nên cung cấp method có tên thể hiện rule, ví dụ `removeAllLines()`, để tránh caller xóa hàng loạt ngoài ý muốn.
+In domain code, expose intention-revealing methods like `removeAllLines()` so callers do not wipe collections accidentally.
 
-### 9.2. Thay collection bằng HashSet/List mới có thể làm mất quản lý wrapper
+### 9.2. Replacing a Collection with a New HashSet/List Can Lose Wrapper Management
 
-Một lỗi hay thấy:
+A common mistake:
 
 ~~~java
-// Nguy cơ với managed entity có Hibernate persistent collection:
+// Risky on a managed entity with a Hibernate persistent collection:
 order.setLines(new ArrayList<>(incomingLines));
 ~~~
 
-Nếu entity đã managed, field `lines` có thể đang trỏ đến wrapper Hibernate. Thay reference bằng một collection hoàn toàn mới có thể:
+If the entity is managed, `lines` may point to a Hibernate wrapper. Replacing the reference with a brand-new collection can:
 
-- Làm provider coi collection cũ bị dereference và collection mới thay thế.
-- Gây SQL diff lớn, recreate hoặc thay đổi không như mong muốn.
-- Với một số mapping dùng `orphanRemoval` trong Hibernate, có thể gây lỗi dạng “collection with cascade all-delete-orphan was no longer referenced”.
+- Cause the provider to treat the old collection as dereferenced and replaced by a new one.
+- Produce large SQL diffs, recreations, or unexpected modifications.
+- On some mappings using `orphanRemoval` in Hibernate, throw an error like `"collection with cascade all-delete-orphan was no longer referenced"`.
 
-**Không phải mọi phép gán collection mới đều lỗi theo JPA**, nhưng việc giữ wrapper managed và dùng helper thêm/bỏ phần tử thường an toàn và dễ kiểm soát hơn trong domain.
+**Not every collection reassignment fails in JPA**, yet keeping the managed wrapper and using helpers to add/remove elements is much safer and easier to control in domain code.
 
-Một cách cập nhật theo yêu cầu mới:
+One way to apply a new desired state:
 
 ~~~java
 public void replaceTags(Set<String> incoming) {
@@ -847,37 +847,37 @@ public void replaceTags(Set<String> incoming) {
 }
 ~~~
 
-Đoạn này là ví dụ method bên trong entity có field `Set<String> tags`. Nó giữ nguyên object collection đang được provider quản lý và thể hiện một phép cập nhật theo delta, nhưng SQL cuối cùng vẫn tùy mapping/optimizer.
+This example is a method inside an entity owning `Set<String> tags`. It keeps the provider-managed collection object intact and expresses a delta update, though final SQL still depends on mapping/optimizer.
 
-### 9.3. Không sửa collection qua getter không kiểm soát
+### 9.3. Do Not Mutate Collections via Uncontrolled Getters
 
-Nếu getter trả collection mutable trực tiếp:
+If a getter returns a mutable collection directly:
 
 ~~~java
 order.getLines().remove(line);
 ~~~
 
-caller có thể bỏ phần tử ở phía inverse nhưng quên cập nhật `line.order`. Thay vào đó cung cấp helper:
+callers can remove an element from the inverse side while forgetting to clear `line.order`. Instead provide a helper:
 
 ~~~java
 order.removeLine(line);
 ~~~
 
-Helper đồng bộ cả object graph và thực thi validation nghiệp vụ. Nếu dùng getter trả `Collections.unmodifiableList(...)`, cần cung cấp method domain để thay đổi hợp lệ.
+Helpers synchronize the entire object graph and enforce business validation. When getters return `Collections.unmodifiableList(...)`, expose domain methods for valid mutations.
 
-### 9.4. removeIf có thể load nhiều phần tử
+### 9.4. removeIf May Load Many Elements
 
 ~~~java
 order.removeLinesMatching(line -> line.isCanceled());
 ~~~
 
-Nếu thao tác này lặp qua collection lazy, Hibernate có thể phải tải toàn bộ collection rồi mới lọc. Với hàng trăm nghìn child, chi phí memory và truy vấn có thể lớn hơn một câu DELETE theo predicate ở database.
+If this operation iterates over a lazy collection, Hibernate may load the whole collection before filtering. With hundreds of thousands of children, memory and query costs can far exceed a predicate-based `DELETE` in the database.
 
-Nếu mục tiêu chỉ là xóa tất cả child thỏa điều kiện, có thể cần một bulk operation riêng và kế hoạch đồng bộ persistence context phù hợp.
+If the sole goal is deleting all children matching a predicate, use a dedicated bulk operation alongside an appropriate persistence-context synchronization plan.
 
-## 10. Bulk JPQL/native SQL bypass persistence context như thế nào?
+## 10. How Bulk JPQL/Native SQL Bypasses the Persistence Context
 
-Khi dùng bulk DML:
+When running bulk DML:
 
 ~~~java
 int deleted = em.createQuery(
@@ -891,16 +891,16 @@ int deleted = em.createQuery(
     .executeUpdate();
 ~~~
 
-Đây là bulk delete entity row (ví dụ minh họa, dữ liệu mẫu ở trên vốn có CHECK quantity > 0). Bulk JPQL DML **không vận hành giống thao tác loại phần tử khỏi collection managed**. Nó có thể bỏ qua per-entity callbacks, cascade/orphanRemoval và không tự cập nhật các entity/collection đã được load trong persistence context.
+This is a bulk delete of entity rows (illustrative example; the earlier sample schema had `CHECK (quantity > 0)`). Bulk JPQL DML **does not behave like removing elements from a managed collection**. It can bypass per-entity callbacks and cascade/`orphanRemoval`, and does not automatically update entities/collections already loaded in the persistence context.
 
-Nếu `order.lines` đã được initialize trước bulk delete, collection trong bộ nhớ có thể vẫn chứa các child vừa bị xóa ở DB. Để tránh inconsistency:
+If `order.lines` was initialized before the bulk delete, the in-memory collection may still hold children already deleted in the DB. To avoid inconsistency:
 
-1. Quy định ranh giới transaction và điểm flush trước khi bulk DML khi cần.
-2. Không tiếp tục sử dụng các entity/collection stale mà không `clear()`, `refresh()` hoặc tải lại phù hợp.
-3. Nắm rõ bulk DML có thể bypass optimistic locking/per-entity events; nếu cần kiểm soát version, thiết kế điều kiện/update version thích hợp.
-4. Với bảng join thuần, JPQL bulk delete thường nhắm tới entity chứ không trực tiếp một join table ẩn; cần native SQL hoặc entity liên kết khi muốn thao tác trực tiếp từng row.
+1. Define transaction boundaries and flush before bulk DML when needed.
+2. Do not continue using stale entities/collections without `clear()`, `refresh()`, or reloading appropriately.
+3. Understand that bulk DML can bypass optimistic locking and per-entity events; if version checks are needed, include version conditions/updates explicitly.
+4. For pure join tables, JPQL bulk deletes target entities rather than hidden join tables directly; use native SQL or an explicit join entity when targeting join rows directly.
 
-Ví dụ native SQL:
+Native SQL example:
 
 ~~~java
 int removed = em.createNativeQuery(
@@ -915,16 +915,16 @@ int removed = em.createNativeQuery(
     .executeUpdate();
 ~~~
 
-Nếu trong cùng EntityManager, `Student.courses` đã được load trước đó, native delete không làm collection tự giảm phần tử trong bộ nhớ. Không trộn native DML và sửa object graph tùy tiện; cần cơ chế đồng bộ rõ ràng.
+If `Student.courses` was already loaded in the same `EntityManager`, native delete does not shrink the in-memory collection automatically. Do not mix native DML and object-graph edits carelessly without a clear synchronization plan.
 
-## 11. N+1 khi đọc collection và chi phí cập nhật
+## 11. N+1 on Collection Reads vs. Update Costs
 
-Hai bài toán thường bị gom chung nhưng cần phân biệt:
+Two issues are often conflated and must be distinguished:
 
-- **N+1 SELECT**: tải `N` parent, sau đó truy cập collection của từng parent dẫn tới thêm `N` câu SELECT.
-- **SQL write amplification**: sửa một collection có thể gây nhiều INSERT/UPDATE/DELETE hơn số thay đổi về nghiệp vụ.
+- **N+1 SELECTs**: loading `N` parents, then accessing each parent's collection, triggering `N` extra `SELECT`s.
+- **SQL write amplification**: modifying a collection emits far more `INSERT`/`UPDATE`/`DELETE` statements than business changes.
 
-### 11.1. Ví dụ N+1
+### 11.1. N+1 Example
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -938,18 +938,18 @@ for (PurchaseOrder order : orders) {
 }
 ~~~
 
-Nếu `lines` lazy và từng collection được tải riêng, có thể phát N truy vấn để biết size/lấy dữ liệu, tùy trạng thái collection và Hibernate capabilities.
+If `lines` is lazy and each collection loads individually, N queries may run to determine sizes or fetch data, depending on collection state and Hibernate capabilities.
 
-Các cách cải thiện cho nhu cầu đọc:
+Read-path improvements:
 
-- Query projection/DTO theo dữ liệu thật cần hiển thị.
-- `JOIN FETCH` khi số collection phù hợp và không gây Cartesian product khổng lồ.
-- Batch fetch hoặc subselect fetch theo cơ chế Hibernate được cấu hình.
-- Truy vấn aggregate/count ở database nếu chỉ cần số lượng.
+- Query projections/DTOs tailored to what actually needs displaying.
+- `JOIN FETCH` when collection counts fit and avoid huge Cartesian products.
+- Batch fetching or subselect fetching via configured Hibernate strategies.
+- Database aggregate/`COUNT` queries when only counts are needed.
 
-Tuy nhiên, fetch tất cả child để thay một liên kết nhỏ có thể tăng chi phí update path. Mỗi use case nên được thiết kế với yêu cầu đọc/ghi riêng.
+However, fetching all children just to update one small link can inflate update paths. Design each use case around its own read/write needs.
 
-### 11.2. JOIN FETCH nhiều collection có thể gây vấn đề khác
+### 11.2. JOIN FETCH on Multiple Collections Can Cause Other Issues
 
 ~~~java
 SELECT o FROM PurchaseOrder o
@@ -957,13 +957,13 @@ JOIN FETCH o.lines
 JOIN FETCH o.tags
 ~~~
 
-Nếu một order có 50 lines và 40 tags, join có thể tạo tới 2.000 row ở result set trước khi ORM ghép lại object graph. Với nhiều bag trong Hibernate, còn có thể gặp hạn chế như `MultipleBagFetchException` tùy mapping/version.
+If an order has 50 lines and 40 tags, the join can produce up to 2,000 result rows before the ORM assembles the object graph. With multiple bags in Hibernate, you can also hit limits like `MultipleBagFetchException` depending on mapping/version.
 
-Không giải quyết N+1 bằng cách fetch-join mọi collection trên mọi trang. Cần pagination, projection, batch/subselect hoặc chia truy vấn phù hợp.
+Do not solve N+1 by fetch-joining every collection on every page. Use pagination, projections, batch/subselect fetching, or split queries appropriately.
 
-## 12. Batching khi ghi nhiều phần tử
+## 12. Batching When Writing Many Elements
 
-Khi cần chèn nhiều child, JDBC batching có thể giảm round-trip. Với Hibernate, các cấu hình thường gặp:
+When inserting many children, JDBC batching reduces round-trips. Common Hibernate settings:
 
 ~~~properties
 hibernate.jdbc.batch_size=50
@@ -971,39 +971,39 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ~~~
 
-Ý nghĩa khái quát:
+General meaning:
 
-- `hibernate.jdbc.batch_size`: kích thước batch JDBC khi các thao tác phù hợp có thể gom.
-- `hibernate.order_inserts`: có thể nhóm các INSERT theo entity/table để tăng khả năng batching.
-- `hibernate.order_updates`: có thể sắp xếp UPDATE để tăng khả năng batching và giảm một số kiểu deadlock.
+- `hibernate.jdbc.batch_size`: JDBC batch size when eligible operations can be grouped.
+- `hibernate.order_inserts`: groups `INSERT`s by entity/table to improve batching opportunities.
+- `hibernate.order_updates`: orders `UPDATE`s to improve batching and reduce certain deadlocks.
 
-Đây là cấu hình **Hibernate-specific**, không phải thuộc tính chuẩn của JPA. Tác dụng phụ thuộc phiên bản, JDBC driver, khóa chính, provider và trình tự thao tác.
+These are **Hibernate-specific** properties, not standard JPA settings. Effectiveness depends on version, JDBC driver, primary key strategy, provider, and operation sequence.
 
-### 12.1. IDENTITY có thể hạn chế JDBC insert batching
+### 12.1. IDENTITY Can Limit JDBC Insert Batching
 
-Với `GenerationType.IDENTITY`, provider thường phải thực thi INSERT để lấy ID do database sinh; ở một số phiên bản Hibernate, điều này hạn chế hoặc vô hiệu hóa khả năng batch insert cho entity tương ứng.
+With `GenerationType.IDENTITY`, the provider usually has to execute each `INSERT` immediately to obtain the database-generated ID; in several Hibernate versions, this restricts or disables batch inserts for that entity.
 
-Nếu ứng dụng tạo hàng nghìn child entity một lúc, chiến lược `SEQUENCE` với cơ chế cấp phát tương thích có thể giúp batching hơn trong một số môi trường. Nhưng việc đổi ID generator liên quan tới schema/migration và không nên quyết định chỉ dựa trên ví dụ.
+If the application creates thousands of child entities at once, `SEQUENCE` with compatible allocation increments can enable better batching in many environments. However, switching ID generators affects schemas/migrations and should not be decided purely from an example.
 
-### 12.2. Batch không chữa được recreate không cần thiết
+### 12.2. Batching Cannot Cure Unnecessary Collection Recreation
 
-Nếu xóa một phần tử khỏi bag khiến 10.000 row bị DELETE rồi INSERT lại 9.999 row, batching có thể giảm round-trip của INSERT, nhưng vẫn phải ghi lại gần 10.000 row. Để giảm bản chất chi phí phải **đổi mô hình collection/khóa hàng hoặc cách cập nhật**, không chỉ tăng batch size.
+If deleting one element from a bag triggers deleting 10,000 rows and reinserting 9,999 rows, batching can reduce `INSERT` round-trips, yet the DB still rewrites nearly 10,000 rows. To fix the root cost, **change the collection model, row key, or update strategy**, not just the batch size.
 
-## 13. Collection lớn: chọn cấu trúc phù hợp với thao tác chính
+## 13. Large Collections: Matching Structure to the Primary Operation
 
-Nếu một parent có hàng chục nghìn child nhưng nghiệp vụ chỉ thêm hoặc xóa từng child theo ID, việc giữ một collection lớn và thường xuyên initialize nó để sửa một phần tử có thể không phù hợp.
+If a parent has tens of thousands of children yet business logic only adds or deletes one child by ID, keeping a huge collection and initializing it just to change one item may not fit.
 
-Một số phương án:
+Options:
 
-### 13.1. Entity liên kết có primary key riêng
+### 13.1. Association Entity with Its Own Primary Key
 
-Với membership giữa User và Group có ngày tham gia, vai trò và trạng thái:
+For memberships between `User` and `Group` carrying join date, role, and status:
 
 ~~~text
 User 1 ---- n Membership n ---- 1 Group
 ~~~
 
-Bảng:
+Table:
 
 ~~~sql
 CREATE TABLE memberships (
@@ -1018,54 +1018,54 @@ CREATE TABLE memberships (
 CREATE INDEX idx_memberships_group_id ON memberships(group_id);
 ~~~
 
-Entity `Membership` có hai quan hệ `@ManyToOne`, một khóa riêng và các field nghiệp vụ. Khi rút khỏi nhóm, xóa hoặc cập nhật **một Membership** là thao tác rõ ràng; không cần tải tất cả group của User.
+The `Membership` entity has two `@ManyToOne` associations, its own key, and business fields. When leaving a group, deleting or updating **one `Membership`** is explicit; there is no need to load all of a `User`'s groups.
 
-### 13.2. Truy vấn từng child thay vì duyệt collection
+### 13.2. Querying Individual Children Instead of Iterating a Collection
 
-Nếu `OrderLine` là entity có ID, service có thể tải thẳng:
+If `OrderLine` is an entity with an ID, the service can load it directly:
 
 ~~~java
 OrderLine line = em.find(OrderLine.class, lineId);
 
 if (line == null ||
     !line.getOrder().getId().equals(orderId)) {
-    throw new IllegalArgumentException("Không đúng dòng hàng");
+    throw new IllegalArgumentException("Invalid order line");
 }
 
 line.changeQuantity(newQuantity);
 ~~~
 
-Cách này không cần duyệt toàn bộ `order.getLines()` để tìm phần tử, dù có thể phát sinh truy vấn association tùy proxy. Nên xác thực quyền và quan hệ sở hữu qua query hoặc điều kiện database thích hợp trong hệ thống thực.
+This avoids iterating all of `order.getLines()` to locate the element, though checking the association may still trigger a query depending on proxy state. Validate ownership and permissions via explicit queries or database filters in real systems.
 
-Nếu sử dụng `orphanRemoval`, thao tác xóa child trực tiếp phải phối hợp object graph đã load và quy tắc aggregate; không dùng `em.remove(line)` tùy tiện khi collection owner còn giữ reference stale.
+When using `orphanRemoval`, deleting children directly must stay consistent with any loaded parent object graph and aggregate rules; do not call `em.remove(line)` carelessly while the parent's collection still holds a stale reference.
 
-### 13.3. Map/Set với khóa ổn định
+### 13.3. Map/Set with Stable Keys
 
-Nếu use case là thêm/bỏ **một cặp** mà không có metadata khác, dùng `Set` hoặc `Map` với khóa row rõ ràng (kết hợp unique DB constraint) thường cho schema dễ cập nhật theo cặp hơn bag không định danh. Nhưng SQL thực tế vẫn phải đo theo provider.
+When the use case is adding/removing **a pair** without extra metadata, using `Set` or `Map` with an explicit row key (paired with DB unique constraints) usually makes pair-level updates cleaner than an unkeyed bag. Still, measure actual SQL with your provider.
 
-### 13.4. Chia collection theo phạm vi nếu nghiệp vụ cho phép
+### 13.4. Scoping Collections When Business Rules Allow
 
-Thay vì một collection chứa mọi sự kiện từ khi tạo tài khoản, có thể lưu event thành bảng entity độc lập và query theo trang/thời gian. Không nên biến một entity thành aggregate khổng lồ chỉ để duyệt hết mọi dữ liệu qua một getter.
+Instead of one collection holding every event since account creation, store events in an independent entity table and query by page/time range. Do not turn an entity into a massive aggregate just to iterate all data through one getter.
 
-## 14. Concurrency và optimistic locking của collection
+## 14. Concurrency and Optimistic Locking of Collections
 
-Một collection managed không có nghĩa mọi cập nhật đồng thời được bảo vệ.
+A managed collection does not automatically protect concurrent updates.
 
-Ví dụ:
+Example:
 
 ~~~text
-Transaction A tải Student 10 với courses = {100}
-Transaction B tải Student 10 với courses = {100}
+Transaction A loads Student 10 with courses = {100}
+Transaction B loads Student 10 with courses = {100}
 
-A thêm Course 101.
-B thêm Course 102.
+A adds Course 101.
+B adds Course 102.
 
-Cả hai cùng commit gần nhau.
+Both commit close together.
 ~~~
 
-Kết quả phụ thuộc mapping, SQL sinh ra, constraint và cơ chế locking. Với thao tác insert độc lập vào join table, có thể cả hai liên kết được thêm thành công; với cách recreate collection, một transaction có thể tạo trạng thái không mong muốn nếu concurrency không được kiểm soát.
+The outcome depends on the mapping, generated SQL, constraints, and locking. With independent inserts into a join table, both links may succeed; with collection recreation, one transaction can produce an unintended state if concurrency is uncontrolled.
 
-### 14.1. @Version có bảo vệ collection không?
+### 14.1. Does `@Version` Protect Collections?
 
 ~~~java
 @Entity
@@ -1078,29 +1078,29 @@ public class Student {
 }
 ~~~
 
-`@Version` là optimistic locking cho entity. Việc cập nhật một collection có làm tăng version của owner hay không **phụ thuộc association ownership, mapping và provider**. Không mặc định rằng mọi thay đổi inverse collection hay bulk/native DML đều increment version.
+`@Version` provides optimistic locking for an entity. Whether modifying a collection increments the owner's version **depends on association ownership, mapping, and provider**. Do not assume every inverse collection edit or bulk/native DML automatically increments version.
 
-Nếu domain rule cần kiểm soát đồng thời một cách chặt chẽ, hãy thiết kế rõ:
+If domain rules demand strict concurrency control, design explicitly:
 
-- Ai là aggregate root của quy tắc?
-- Row nào mang version và điều kiện cập nhật?
-- Khi nào xảy ra optimistic lock exception và retry?
-- Có cần pessimistic lock trong transaction không?
-- Constraint nào ở database bảo vệ trạng thái cuối cùng?
+- Which entity is the aggregate root for the rule?
+- Which row carries the version and update condition?
+- When do optimistic lock exceptions occur and retry?
+- Is pessimistic locking needed within the transaction?
+- Which database constraints guard the final state?
 
-### 14.2. Quy tắc giới hạn số phần tử
+### 14.2. Element Count Limit Rules
 
-Ví dụ “mỗi khóa học chỉ có tối đa 30 sinh viên”. Hai transaction cùng thấy đang có 29 sinh viên rồi cùng đăng ký, dẫn tới 31. Dùng `Set` và unique constraint không ngăn được tình huống này vì hai sinh viên khác nhau.
+For example, "each course has at most 30 students." Two transactions both observe 29 students and both enroll someone, reaching 31. Using `Set` and a unique constraint cannot prevent this because the two students are different.
 
-Cần một cơ chế đồng bộ cho **quy tắc tổng số**, như row lock trên Course, counter/slot constraint hoặc chiến lược concurrency khác. Không trông đợi dirty checking collection tự đảm bảo một bất biến nhiều hàng trong database.
+You need synchronization for **aggregate count rules**, such as a row lock on `Course`, a counter/slot constraint, or another concurrency strategy. Never expect collection dirty checking to enforce multi-row database invariants on its own.
 
-### 14.3. Nguy cơ deadlock khi ghi nhiều collection
+### 14.3. Deadlock Risks When Writing Multiple Collections
 
-Hai transaction cập nhật cùng các bảng theo thứ tự khác nhau có thể gây deadlock, nhất là khi xóa/insert nhiều hàng join và cập nhật nhiều index. Thiết kế transaction ngắn, thứ tự thao tác nhất quán, index phù hợp và chính sách retry đối với deadlock/serialization failure có thể cần thiết.
+Two transactions updating the same tables in different orders can deadlock, especially when deleting/inserting many join rows and updating multiple indexes. Keep transactions short, enforce consistent operation order, use appropriate indexes, and implement retry policies for deadlocks/serialization failures where needed.
 
-## 15. Theo dõi SQL thực tế của Hibernate
+## 15. Observing Hibernate's Actual SQL
 
-Vì SQL phụ thuộc provider/version, cách ra quyết định đáng tin cậy là **quan sát mapping và SQL trên workload điển hình**. Các tùy chọn Hibernate hay dùng trong môi trường phát triển:
+Because SQL depends on provider/version, the reliable way to decide is **observing mappings and SQL on representative workloads**. Common Hibernate options in development:
 
 ~~~properties
 hibernate.show_sql=true
@@ -1108,7 +1108,7 @@ hibernate.format_sql=true
 hibernate.generate_statistics=true
 ~~~
 
-Trong ứng dụng Spring Boot sử dụng Hibernate, có thể cấu hình qua thuộc tính vendor tương ứng:
+In a Spring Boot application using Hibernate, configure via vendor properties:
 
 ~~~properties
 spring.jpa.properties.hibernate.format_sql=true
@@ -1116,163 +1116,163 @@ spring.jpa.properties.hibernate.generate_statistics=true
 logging.level.org.hibernate.SQL=DEBUG
 ~~~
 
-Tùy phiên bản Hibernate, logging bind parameters có category khác nhau. Với Hibernate 6, một category phổ biến là:
+Depending on Hibernate version, logging bind parameters uses different categories. In Hibernate 6, a common category is:
 
 ~~~properties
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-**Chỉ bật log tham số có kiểm soát trong môi trường phù hợp**, vì bind values có thể chứa email, token, địa chỉ hoặc dữ liệu nhạy cảm. Không bật TRACE toàn hệ thống production một cách vô điều kiện.
+**Only enable parameter logging carefully in suitable environments**, as bind values may contain emails, tokens, addresses, or sensitive data. Do not enable `TRACE` system-wide in production unconditionally.
 
-### 15.1. Cần quan sát những gì?
+### 15.1. What Should You Observe?
 
-Với một thao tác thay đổi collection, ghi nhận:
+For a collection modification operation, check:
 
-1. Bao nhiêu SELECT phát sinh để initialize/tra cứu collection?
-2. Có bao nhiêu INSERT/UPDATE/DELETE?
-3. Những SQL nào có điều kiện `WHERE owner_id = ?`, và SQL nào nhắm chính xác một row bằng PK/unique key?
-4. Có hiện tượng DELETE cả collection rồi INSERT lại không?
-5. Có UPDATE cột index do `@OrderColumn` không?
-6. Có UPDATE owner/version hoặc trigger nào bị kích hoạt không?
-7. Thời gian flush/commit và số row bị ảnh hưởng là bao nhiêu?
-8. Có batch JDBC thực sự hay chỉ có nhiều statement độc lập?
+1. How many `SELECT`s are issued to initialize/look up the collection?
+2. How many `INSERT`/`UPDATE`/`DELETE` statements occur?
+3. Which SQL statements filter by `WHERE owner_id = ?`, and which pinpoint a row by PK/unique key?
+4. Is there a `DELETE` of the whole collection followed by re-`INSERT`?
+5. Are there `UPDATE`s on an `@OrderColumn` index column?
+6. Are owner/version `UPDATE`s or triggers fired?
+7. What are the flush/commit duration and affected row counts?
+8. Is JDBC batching actually occurring, or just many standalone statements?
 
-Đừng chỉ nhìn một dòng log `Hibernate: insert into ...` và kết luận chi phí O(1). Cần xem toàn bộ transaction và dữ liệu tương ứng.
+Do not look at a single `Hibernate: insert into ...` log line and assume `O(1)` cost. Inspect the entire transaction and corresponding data.
 
 ### 15.2. Hibernate Statistics
 
-Hibernate có API thống kê có thể hỗ trợ quan sát lượng entity load/insert/update/delete, collection load/update/recreate/remove và query statistics tùy phiên bản.
+Hibernate provides a statistics API tracking entity loads/inserts/updates/deletes, collection loads/updates/recreations/removals, and query metrics depending on version.
 
-Trong môi trường phù hợp, có thể lấy `SessionFactory` và `Statistics` bằng API Hibernate tương ứng. Đây là tính năng riêng của Hibernate, không phải API portable của JPA.
+Where appropriate, you can obtain `SessionFactory` and `Statistics` using Hibernate APIs. This is a Hibernate-specific feature, not a portable JPA API.
 
-Các con số thống kê thường phản ánh hoạt động ở một session factory và có cách đếm riêng; không thay thế việc đọc SQL, execution plan hoặc đo thời gian database khi phân tích một mapping cụ thể.
+Statistics summarize activity on a session factory with their own counting rules; they do not replace reading SQL, execution plans, or measuring DB latency when analyzing a specific mapping.
 
-### 15.3. Phân biệt số câu SQL với chi phí database
+### 15.3. Distinguish Statement Count from Database Cost
 
-Nếu một transaction phát:
+If a transaction executes:
 
 ~~~sql
 DELETE FROM user_profile_tags WHERE user_profile_id = 15;
 ~~~
 
-đó chỉ là **một câu SQL**, nhưng nó có thể xóa hàng nghìn row. Vì vậy số SQL nhỏ không chắc chi phí nhỏ. Ngược lại, 100 INSERT được batch có thể có nhiều thao tác row nhưng ít round-trip.
+that is **only one SQL statement**, yet it can delete thousands of rows. So a low SQL count does not guarantee low cost. Conversely, 100 batched `INSERT`s touch 100 rows yet take very few round-trips.
 
-Khi cần đánh giá performance, xem thêm index, khóa, row count, WAL/redo, CPU/I/O, lock wait, độ dài transaction và khối lượng dữ liệu trả về.
+When evaluating performance, also examine indexes, locks, row counts, WAL/redo, CPU/I/O, lock waits, transaction length, and returned data volume.
 
-## 16. So sánh thiết kế của ba use case phổ biến
+## 16. Design Comparison Across Three Common Use Cases
 
-### 16.1. Tags của người dùng
+### 16.1. User Tags
 
-Yêu cầu: mỗi user có một tập tag không trùng; thêm/bỏ từng tag thường xuyên; không có metadata riêng.
+Requirement: each user has a unique set of tags; individual tags are added/removed frequently; no per-tag metadata.
 
-**Mapping phù hợp:** `@ElementCollection Set<String>` với bảng collection có PK `(user_id, tag)`.
+**Suitable mapping:** `@ElementCollection Set<String>` with collection table PK `(user_id, tag)`.
 
-**Dự kiến hành vi:** thêm/bỏ giá trị trong Set managed; provider có thể cập nhật riêng các link rows nếu schema/mapping hỗ trợ. DB unique constraint bảo vệ tính không trùng giữa các transaction.
+**Expected behavior:** add/remove values in the managed `Set`; the provider can update individual link rows when schema/mapping support it. DB unique constraints protect uniqueness across transactions.
 
-### 16.2. Các dòng đơn hàng
+### 16.2. Order Lines
 
-Yêu cầu: mỗi dòng có ID, số lượng, giá, lifecycle thuộc đơn hàng; sửa số lượng thường xuyên.
+Requirement: each line has an ID, quantity, price, and lifecycle tied to the order; quantities are edited frequently.
 
-**Mapping phù hợp:** entity `OrderLine`, `@ManyToOne` sở hữu FK, `@OneToMany(mappedBy = ..., orphanRemoval = true)` ở `PurchaseOrder` nếu child phụ thuộc owner.
+**Suitable mapping:** `OrderLine` entity, `@ManyToOne` owning the FK, `@OneToMany(mappedBy = ..., orphanRemoval = true)` on `PurchaseOrder` if children depend on the owner.
 
-**Dự kiến hành vi:** thay quantity dẫn tới UPDATE một child; thêm dòng INSERT child; bỏ dòng DELETE child theo orphanRemoval. Dù field trên parent là `List`, mapping này khác bag join table vô danh.
+**Expected behavior:** changing quantity emits an `UPDATE` on one child; adding a line emits a child `INSERT`; removing a line emits a child `DELETE` via `orphanRemoval`. Even though the parent field is a `List`, this differs from an anonymous join-table bag.
 
-### 16.3. Playlist có thứ tự, cho phép bài hát trùng
+### 16.3. Ordered Playlist Allowing Duplicate Songs
 
-Yêu cầu: playlist có thể chứa cùng một bài hát nhiều lần ở vị trí khác nhau; cần kéo-thả reorder.
+Requirement: a playlist can contain the same song multiple times at different positions; drag-and-drop reordering is needed.
 
-**Mapping nên cân nhắc:** entity `PlaylistEntry` có ID riêng, `playlist_id`, `track_id`, `position` và constraint phù hợp; hoặc indexed list với `@OrderColumn` nếu hành vi update/index của provider thỏa nhu cầu.
+**Mapping to consider:** `PlaylistEntry` entity with its own ID, `playlist_id`, `track_id`, `position`, and suitable constraints; or an indexed list with `@OrderColumn` if provider index-update behavior fits requirements.
 
-**Không nên mặc định:** `@ManyToMany List<Track>` không có index rồi trông đợi SQL chỉ sửa một hàng và bảo toàn mọi occurrence theo vị trí.
+**Do not assume:** `@ManyToMany List<Track>` without an index will magically update a single row and preserve every occurrence by position.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-### 17.1. Coi `List`, `Set` và `Map` chỉ khác cú pháp Java
+### 17.1. Treating `List`, `Set`, and `Map` as Purely Java Syntax Differences
 
-Chúng có semantics về trùng lặp, index, key và khả năng nhận diện hàng khác nhau. Chọn collection phải dựa trên domain và cách lưu dữ liệu, không chỉ vì `List` dễ thêm vào cuối.
+They carry different semantics for duplicates, indexing, keys, and row identification. Choose collections based on domain rules and storage, not just because `List` is convenient to append to.
 
-### 17.2. Đặt `cascade = ALL` lên mọi association
+### 17.2. Putting `cascade = ALL` on Every Association
 
-Cascade REMOVE trên entity dùng chung có thể xóa đối tượng đầu kia. Orphan removal dùng với child phụ thuộc vòng đời owner, không nên áp dụng vô điều kiện. Chi phí SQL xóa cũng có thể lan rộng.
+Cascade `REMOVE` on shared entities can delete objects referenced elsewhere. `orphanRemoval` belongs on children dependent on the owner's lifecycle, never applied unconditionally. Deletion SQL costs can also fan out unexpectedly.
 
-### 17.3. Không giữ hai phía quan hệ nhất quán
+### 17.3. Failing to Keep Both Sides of an Association Consistent
 
-Chỉ sửa inverse collection trong quan hệ hai chiều có thể không cập nhật khóa ngoại/join table. Helper methods nên sửa owning side và đồng bộ object graph.
+Mutating only the inverse collection in a bidirectional relationship may leave foreign keys/join tables un-updated. Helpers should set the owning side and keep the object graph synchronized.
 
-### 17.4. Dùng `equals/hashCode` chứa collection
+### 17.4. Including Collections in `equals/hashCode`
 
-Một `equals()` hoặc `hashCode()` tự sinh bao gồm các quan hệ lazy có thể gây truy vấn N+1, đệ quy vô hạn trong quan hệ hai chiều hoặc hash thay đổi khi thêm/bỏ phần tử. Với `Set`, việc hash thay đổi có thể làm `remove/contains` thất bại.
+Auto-generated `equals()` or `hashCode()` that touches lazy associations can trigger N+1 queries, infinite recursion in bidirectional links, or changing hashes when elements are added/removed. In a `Set`, changing hashes breaks `remove/contains`.
 
-### 17.5. Thay hẳn wrapper managed bằng collection mới
+### 17.5. Replacing Managed Wrappers with New Collections
 
-Thao tác `setChildren(new HashSet<>(...))` có thể khiến Hibernate mất khả năng quản lý delta hoặc báo lỗi orphan collection tùy mapping. Dùng helper trên collection managed khi phù hợp.
+Calling `setChildren(new HashSet<>(...))` can cause Hibernate to lose delta-tracking or throw orphan-collection errors depending on mapping. Use helpers on the managed collection instead.
 
-### 17.6. Nghĩ Hibernate luôn làm diff từng hàng
+### 17.6. Assuming Hibernate Always Diffs Row by Row
 
-Với một số bag/element collections không có khóa hàng ổn định, provider có thể xóa toàn bộ và chèn lại phần còn lại. Phải quan sát SQL thực tế.
+With bags or element collections lacking stable row keys, the provider may delete all rows and reinsert remaining ones. Always inspect actual SQL.
 
-### 17.7. Dùng `@OrderBy` để lưu thứ tự kéo-thả
+### 17.7. Using `@OrderBy` to Persist Drag-and-Drop Order
 
-`@OrderBy` sắp xếp khi đọc theo thuộc tính; `@OrderColumn` lưu vị trí. Reorder indexed list có thể phải update nhiều index.
+`@OrderBy` sorts on read by attribute; `@OrderColumn` persists positions. Reordering an indexed list may require updating multiple index values.
 
-### 17.8. Dùng `clear()` trên collection lớn để xóa một phần tử
+### 17.8. Using `clear()` on a Large Collection to Remove One Element
 
-`clear()` là xóa tất cả phần tử của collection trong bộ nhớ, không phải tối ưu thay đổi một item. Với orphanRemoval, có thể DELETE nhiều child; với bảng nối, có thể DELETE mọi link của owner.
+`clear()` removes every element of the collection in memory—it is not a single-item optimization. With `orphanRemoval`, it can `DELETE` many children; with join tables, it can `DELETE` all of the owner's links.
 
-### 17.9. Chạy bulk SQL rồi tiếp tục tin vào entity đã load
+### 17.9. Running Bulk SQL and Continuing to Trust Loaded Entities
 
-Bulk JPQL/native SQL không tự cập nhật persistence context. Phải quản lý flush/clear/refresh hoặc tách transaction cho nhất quán.
+Bulk JPQL/native SQL does not automatically update the persistence context. Manage flush/clear/refresh or separate transactions for consistency.
 
-### 17.10. Tăng `hibernate.jdbc.batch_size` để giải quyết mọi vấn đề
+### 17.10. Increasing `hibernate.jdbc.batch_size` to Cure Everything
 
-Batching giảm round-trip, nhưng không loại bỏ write amplification do recreate hoặc UPDATE index hàng loạt. Trước tiên cần chọn mapping/schema phù hợp với thao tác thực tế.
+Batching cuts round-trips, yet does not eliminate write amplification from full collection recreation or bulk index `UPDATE`s. Fix the mapping/schema to fit actual operations first.
 
-## 18. Quy trình thiết kế và cập nhật collection
+## 18. Process for Designing and Updating Collections
 
-Khi gặp một collection mới trong entity, áp dụng thứ tự suy nghĩ:
+When adding a new collection to an entity, follow this sequence:
 
-1. **Xác định semantics:** có trùng không, có thứ tự không, có key hay metadata riêng không?
-2. **Xác định phần tử:** entity độc lập, child thuộc owner, hay value object?
-3. **Chọn mapping:** `@ManyToMany`, `@OneToMany/@ManyToOne`, `@ElementCollection` hoặc entity liên kết.
-4. **Xác định owning side** và viết helper để duy trì object graph.
-5. **Thiết kế khóa hàng:** PK/UNIQUE/FK/index để database nhận diện và bảo vệ liên kết.
-6. **Chọn collection:** `Set` cho uniqueness, indexed `List` cho thứ tự, `Map` cho key, bag khi trùng lặp thực sự cần thiết và chi phí chấp nhận được.
-7. **Quy định vòng đời:** cascade và orphanRemoval phải phù hợp domain.
-8. **Cập nhật trên managed entity trong transaction**; không tùy tiện thay collection wrapper hay trộn bulk SQL.
-9. **Đo số SELECT và write statements** khi thêm/bỏ một item, đổi thứ tự, `clear()` và sửa value.
-10. **Đánh giá concurrency:** optimistic/pessimistic locking, unique constraint, rule tổng số, transaction retry.
-11. **Tối ưu theo bottleneck thật:** cấu trúc bảng và row identity trước, batching và fetch sau.
-12. **Xem xét lại mô hình nếu collection quá lớn:** entity liên kết, phân trang hoặc thao tác theo ID có thể phù hợp hơn.
+1. **Clarify semantics:** are duplicates allowed, is order needed, is there a key or extra metadata?
+2. **Identify elements:** independent entities, owner-dependent children, or value objects?
+3. **Choose the mapping:** `@ManyToMany`, `@OneToMany/@ManyToOne`, `@ElementCollection`, or an association entity.
+4. **Identify the owning side** and write helpers maintaining the object graph.
+5. **Design row keys:** PK/`UNIQUE`/FK/indexes so the database identifies and protects links.
+6. **Choose the collection:** `Set` for uniqueness, indexed `List` for order, `Map` for keys, bag only when duplicates are truly needed and cost is acceptable.
+7. **Define lifecycles:** cascade and `orphanRemoval` must fit the domain.
+8. **Mutate managed entities inside transactions**; never swap collection wrappers arbitrarily or mix in bulk SQL carelessly.
+9. **Measure `SELECT` and write statement counts** when adding/removing an item, reordering, calling `clear()`, and editing values.
+10. **Evaluate concurrency:** optimistic/pessimistic locking, unique constraints, aggregate count rules, and transaction retries.
+11. **Optimize real bottlenecks:** table structure and row identity first, batching and fetching second.
+12. **Re-evaluate the model if collections grow huge:** association entities, pagination, or ID-based operations may fit better.
 
-### Bảng chọn nhanh
+### Quick Selection Table
 
-| Tình huống | Hướng ban đầu | Cảnh báo chính |
+| Scenario | Initial Direction | Key Warning |
 |---|---|---|
-| Một đơn hàng có nhiều dòng riêng biệt | `@OneToMany(mappedBy)` + child `@ManyToOne` | Helper duy trì FK; orphanRemoval chỉ khi child thực sự phụ thuộc |
-| Tập tag không trùng | `@ElementCollection Set<String>` | Constraint PK(owner, tag), equality và SQL provider |
-| User tham gia nhiều Group dùng chung | `@ManyToMany Set<Group>` | Không cascade REMOVE endpoint |
-| Playlist cần vị trí và cho phép trùng Track | `PlaylistEntry` entity hoặc indexed List | Reorder có thể UPDATE nhiều hàng |
-| Các cài đặt theo khóa | `@ElementCollection Map<String,String>` | Map key ổn định, unique(owner, key) |
-| Link có role/status/createdAt | Entity liên kết | Không ép metadata vào join table ẩn của @ManyToMany |
-| Rất nhiều link, thao tác theo từng ID | Entity liên kết hoặc DML chuyên biệt | Không initialize toàn collection vô ích; tránh PC stale |
+| An order has many separate line items | `@OneToMany(mappedBy)` + child `@ManyToOne` | Helpers maintain FK; `orphanRemoval` only if child truly depends on owner |
+| Non-duplicate tag set | `@ElementCollection Set<String>` | PK`(owner, tag)`, equality, and provider SQL behavior |
+| Users belong to many shared `Group`s | `@ManyToMany Set<Group>` | Do not cascade `REMOVE` to endpoint |
+| Playlist needs positions and allows duplicate `Track`s | `PlaylistEntry` entity or indexed `List` | Reordering can `UPDATE` many rows |
+| Settings by key | `@ElementCollection Map<String,String>` | Stable map keys, `unique(owner, key)` |
+| Link has role/status/`createdAt` | Association entity | Do not force metadata into a hidden `@ManyToMany` join table |
+| Very many links, per-ID operations | Association entity or targeted DML | Avoid initializing huge collections pointlessly; prevent stale PC |
 
-## 19. Bài tập vận dụng
+## 19. Practice Exercises
 
-### Bài 1 — Dirty checking và flush
+### Exercise 1 — Dirty Checking and Flush
 
-Một `PurchaseOrder` managed chứa ba `OrderLine`. Trong transaction, bạn gọi `line.changeQuantity(5)` trên một child managed rồi `em.flush()`.
+A managed `PurchaseOrder` contains three `OrderLine`s. Inside a transaction, you call `line.changeQuantity(5)` on a managed child and then `em.flush()`.
 
-Hỏi:
+Questions:
 
-- Đây là thay đổi scalar field hay thay đổi membership của collection?
-- SQL thường tác động vào bảng nào?
-- Sau flush có chắc transaction đã commit không?
+- Is this a scalar field change or a collection membership change?
+- Which table does SQL typically touch?
+- After flush, is the transaction guaranteed to be committed?
 
-**Gợi ý:** đây là cập nhật child entity; thường UPDATE `order_lines`. Flush không phải commit.
+**Hint:** This is a child entity update; normally `UPDATE order_lines`. Flush is not commit.
 
-### Bài 2 — Set và bag trên bảng nối
+### Exercise 2 — Set and Bag on a Join Table
 
-Hai mapping đều liên kết Student với Course:
+Both mappings associate `Student` with `Course`:
 
 ~~~java
 @ManyToMany
@@ -1282,56 +1282,56 @@ private Set<Course> coursesSet;
 private List<Course> coursesList;
 ~~~
 
-Giả sử DB có bảng join và List không có `@OrderColumn`. Hãy giải thích vì sao không nên tự cho rằng hai mapping sẽ phát SQL y hệt khi xóa một Course, và dữ liệu nào cần quan sát.
+Suppose the DB has a join table and the `List` has no `@OrderColumn`. Explain why you must not assume both mappings emit identical SQL when removing a `Course`, and what metrics to inspect.
 
-**Gợi ý:** bag có thể chứa duplicate và thiếu định danh occurrence; provider có thể recreate collection. Quan sát SQL/row count, DB constraints và collection classification theo version.
+**Hint:** A bag allows duplicates and lacks occurrence identity; the provider may recreate the collection. Inspect SQL/row counts, DB constraints, and collection classification per version.
 
-### Bài 3 — Reorder playlist
+### Exercise 3 — Reordering a Playlist
 
-Một playlist có 500 bài được lưu bằng `List<Track>` và cột `position`. Người dùng chuyển bài cuối lên đầu.
+A playlist of 500 songs is stored using `List<Track>` and a `position` column. The user moves the last song to the front.
 
-Hỏi vì sao có thể phát nhiều UPDATE index thay vì chỉ một UPDATE, và khi nào entity `PlaylistEntry` với position riêng có thể phù hợp hơn.
+Explain why multiple index `UPDATE`s may occur instead of a single `UPDATE`, and when a `PlaylistEntry` entity with its own position field may fit better.
 
-### Bài 4 — Thêm một phần tử vào Map
+### Exercise 4 — Updating a Map Key
 
-`UserProfile.settings` là `Map<String, String>` lưu theo bảng `(user_id, setting_key, setting_value)`. Bạn đổi key từ `theme` thành `ui.theme`.
+`UserProfile.settings` is `Map<String, String>` stored in `(user_id, setting_key, setting_value)`. You change key `theme` to `ui.theme`.
 
-Hỏi cần có constraint nào trên database, và vì sao thay key có thể là xóa row cũ/chèn row mới.
+Ask which database constraint should exist, and why changing a key can mean deleting the old row and inserting a new row.
 
-### Bài 5 — Replace collection và orphanRemoval
+### Exercise 5 — Replacing a Collection with orphanRemoval
 
-Một service tải `PurchaseOrder` managed rồi gọi `order.setLines(new ArrayList<>(dto.lines()))`. Mapping có `orphanRemoval = true`.
+A service loads a managed `PurchaseOrder` and calls `order.setLines(new ArrayList<>(dto.lines()))`. The mapping has `orphanRemoval = true`.
 
-Hãy giải thích rủi ro mất wrapper, SQL xóa/chèn hàng loạt và cách sử dụng helper để cập nhật theo phần tử dựa trên ID.
+Explain the risks of losing the wrapper, bulk delete/reinsert SQL, and how to use helpers to perform ID-based element updates.
 
-### Bài 6 — Bulk DELETE và persistence context
+### Exercise 6 — Bulk DELETE and Persistence Context
 
-Transaction đã load `order.lines`, sau đó gọi native DELETE xóa một `order_lines` row nhưng không refresh/clear context.
+A transaction already loaded `order.lines`, then runs a native `DELETE` removing an `order_lines` row without refreshing/clearing the context.
 
-Hỏi vì sao collection Java có thể còn chứa child cũ và cách tổ chức transaction để tránh dùng dữ liệu stale.
+Explain why the Java collection can still hold the stale child, and how to structure transactions to avoid stale data.
 
-### Bài 7 — Concurrency giới hạn chỗ
+### Exercise 7 — Seat-Limit Concurrency
 
-Một khóa học còn 1 chỗ. Hai người khác nhau cùng đăng ký; mỗi request đọc thấy 29/30 sinh viên.
+A course has 1 seat left. Two different people enroll concurrently; each request reads 29/30 students.
 
-Hỏi `Set<Student>` và unique(student, course) có tự ngăn vượt 30 không? Cần loại cơ chế đồng bộ nào cho rule tổng số?
+Ask whether `Set<Student>` and `unique(student, course)` automatically prevent exceeding 30, and what synchronization mechanism is needed for aggregate capacity rules.
 
-**Gợi ý:** unique chỉ ngăn cặp trùng, không ngăn hai cặp khác nhau. Cần locking/constraint hoặc protocol capacity trong database.
+**Hint:** `UNIQUE` only blocks duplicate pairs, not two distinct pairs. You need database locking/constraints or a capacity protocol.
 
-## 20. Kết luận
+## 20. Conclusion
 
-**Một lời gọi `add()` hay `remove()` không có nghĩa JPA sẽ phát đúng một INSERT/DELETE.** Hibernate cần biết collection đang managed, owning side, snapshot, khóa từng hàng và kiểu semantics của `Set`, `List`, bag hoặc `Map` để quyết định SQL.
+**One `add()` or `remove()` call does not mean JPA will emit exactly one `INSERT`/`DELETE`.** Hibernate needs to know whether the collection is managed, which side is the owning side, its snapshot, row keys, and the semantics of `Set`, `List`, bag, or `Map` to decide what SQL to execute.
 
-Những nguyên tắc nên nhớ:
+Key principles to remember:
 
-- **Dirty checking** giúp đồng bộ thay đổi trong persistence context, nhưng SQL thực tế chỉ được tạo khi flush.
-- **Phía sở hữu quan hệ** quyết định khóa ngoại hoặc join table được cập nhật thế nào; helper methods giữ hai phía Java nhất quán.
-- `Set`, indexed `List`, bag và `Map` không tương đương; khác biệt về row identity và thứ tự có thể dẫn tới SQL delta hoặc recreate nhiều hàng.
-- `@ElementCollection` chứa giá trị, không có entity ID riêng; khi phần tử thiếu định danh hàng ổn định, thay đổi nhỏ có thể tốn nhiều SQL.
-- `@OneToMany` với child entity có PK và FK ở child thường dễ cập nhật theo từng hàng; `orphanRemoval` chỉ dùng khi child thật sự thuộc vòng đời parent.
-- `@OrderColumn` lưu vị trí và có chi phí reorder; `@OrderBy` chỉ yêu cầu sắp xếp khi đọc.
-- **Batching không chữa được mapping gây write amplification**; hãy xác định cấu trúc dữ liệu trước khi tối ưu round-trip.
-- Native/bulk SQL có thể làm persistence context stale; concurrency còn cần ràng buộc, locking và transaction phù hợp.
-- **Quan sát SQL, số row bị ảnh hưởng và thời gian thực tế** là cách kết luận chi phí của mapping cụ thể, không suy đoán từ một annotation.
+- **Dirty checking** synchronizes changes within the persistence context, while actual SQL is generated on flush.
+- **The owning side** determines how foreign keys or join tables are updated; helpers keep both sides of Java graphs consistent.
+- `Set`, indexed `List`, bag, and `Map` are not equivalent; differences in row identity and ordering lead to delta SQL or multi-row recreation.
+- `@ElementCollection` holds values without entity IDs; when elements lack stable row identifiers, small edits can cost significant SQL.
+- `@OneToMany` with child entities having PKs and child-side FKs usually updates row by row cleanly; use `orphanRemoval` only when children truly belong to the parent's lifecycle.
+- `@OrderColumn` persists positions and carries reorder costs; `@OrderBy` only sorts on read.
+- **Batching cannot cure a mapping that causes write amplification**; fix data structures before optimizing round-trips.
+- Native/bulk SQL can leave the persistence context stale; concurrency also requires appropriate constraints, locking, and transactions.
+- **Observing actual SQL, affected row counts, and timings** is how you evaluate a mapping's cost—never guess from a single annotation.
 
-Khi thiết kế collection JPA, hãy chọn mô hình phản ánh đúng nghiệp vụ và có khóa hàng rõ ràng ở database. Một quyết định nhỏ như `Set` so với bag, `@OrderColumn` hay entity liên kết có thể quyết định việc một thay đổi một phần tử tạo ra một câu DELETE hay hàng nghìn thao tác ghi.
+When designing JPA collections, pick a model that faithfully reflects the business domain and has explicit row keys in the database. A small decision—such as `Set` vs. bag, `@OrderColumn`, or an association entity—can determine whether changing one element produces a single `DELETE` or thousands of write operations.

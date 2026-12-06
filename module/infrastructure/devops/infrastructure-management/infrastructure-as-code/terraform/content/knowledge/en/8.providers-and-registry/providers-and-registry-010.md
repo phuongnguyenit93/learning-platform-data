@@ -1,14 +1,14 @@
-# Kiểm tra độ tin cậy, checksum và chính sách sử dụng provider
+# Verifying Provider Trustworthiness, Checksums, and Usage Policies
 
-Provider là thành phần mở rộng giúp Terraform giao tiếp với API của nền tảng hoặc dịch vụ bên ngoài. Một provider có thể tạo, đọc, cập nhật và xóa tài nguyên; vì vậy việc chọn nhầm provider, tải gói không đáng tin cậy hoặc dùng phiên bản không được kiểm soát có thể ảnh hưởng trực tiếp đến hạ tầng và dữ liệu vận hành.
+A provider is an extension component that enables Terraform to communicate with the API of an external platform or service. A provider can create, read, update, and delete resources; therefore, choosing the wrong provider, downloading an untrusted package, or running an uncontrolled version can directly impact infrastructure and operational data.
 
-Trong module Terraform, độ tin cậy của provider cần được kiểm soát ở cả nguồn phát hành, tính toàn vẹn của gói cài đặt và chính sách phiên bản được phép sử dụng. Registry giúp tìm và phân phối provider; chữ ký và checksum hỗ trợ xác minh nguồn gốc, tính toàn vẹn; còn required_providers, .terraform.lock.hcl, cấu hình cài đặt và quy trình CI/CD giúp tổ chức thực thi chính sách nhất quán.
+In a Terraform module, provider trustworthiness must be controlled across the release source, installation package integrity, and allowed version policies. The Registry helps locate and distribute providers; signatures and checksums support verifying origin and integrity; and `required_providers`, `.terraform.lock.hcl`, installation configurations, and CI/CD workflows allow an organization to enforce policies consistently.
 
-## 1. Provider đến từ đâu và vì sao cần xác minh?
+## 1. Where Do Providers Come From and Why Verify Them?
 
-Provider là plugin mà Terraform CLI cài đặt để hiểu schema và gọi API của một nền tảng. Ví dụ, provider AWS quản lý tài nguyên AWS; provider Kubernetes tương tác với Kubernetes API; provider nội bộ có thể tích hợp với hệ thống riêng của tổ chức.
+A provider is a plugin installed by the Terraform CLI to understand schemas and call a platform's API. For instance, the AWS provider manages AWS resources; the Kubernetes provider interacts with the Kubernetes API; an internal provider can integrate with proprietary organizational systems.
 
-Provider thường được phân phối qua Terraform Registry hoặc một registry riêng. Địa chỉ nguồn provider có cấu trúc:
+Providers are typically distributed through Terraform Registry or a private registry. A provider source address has the structure:
 
 ```hcl
 terraform {
@@ -21,62 +21,62 @@ terraform {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- aws ở bên trái là local name mà cấu hình dùng để tham chiếu provider.
-- hashicorp/aws là source address gồm namespace và loại provider.
-- ~> 5.0 là version constraint giới hạn các phiên bản được phép chọn.
+- `aws` on the left is the local name configuration uses to reference the provider.
+- `hashicorp/aws` is the source address consisting of namespace and provider type.
+- `~> 5.0` is the version constraint restricting eligible versions.
 
-Một source address đầy đủ có thể gồm hostname, namespace và type, ví dụ registry.terraform.io/hashicorp/aws. Khi hostname mặc định là Terraform Registry, có thể viết dạng rút gọn hashicorp/aws.
+A full source address can include hostname, namespace, and type, such as `registry.terraform.io/hashicorp/aws`. When the hostname defaults to Terraform Registry, the shorthand `hashicorp/aws` can be used.
 
-Không nên chỉ dựa vào local name như aws để xác định danh tính provider. Local name là tên dùng trong module; source address mới cho biết Terraform cần tải plugin từ nhà phát hành nào. Hai provider khác nhau có thể được đặt local name giống nhau trong hai module khác nhau, nhưng source address quyết định mã plugin thực tế.
+Never rely solely on a local name like `aws` to identify a provider. The local name is module-scoped; the source address tells Terraform which publisher to download the plugin from. Two different providers can share the same local name across two modules, while the source address dictates the actual plugin code.
 
-Việc xác minh provider quan trọng vì provider có quyền sử dụng thông tin xác thực được cấu hình và thực hiện các thao tác API theo quyền đó. Trước khi thêm provider vào module, cần xác nhận:
+Verifying providers matters because a provider has access to configured credentials and executes API operations under those permissions. Before adding a provider to a module, confirm:
 
-- Source address có đúng nhà phát hành dự kiến hay không.
-- Trang Registry, tài liệu, repository và lịch sử phát hành có phù hợp với nhu cầu hay không.
-- Nhà phát hành và mức xác minh của provider có đáp ứng chính sách tổ chức hay không.
-- Phiên bản được chọn có được hỗ trợ và có lịch sử thay đổi phù hợp hay không.
-- Gói cài đặt có được xác minh chữ ký/checksum theo cơ chế của Terraform hay không.
+- Does the source address match the intended publisher?
+- Do the Registry page, documentation, repository, and release history meet project needs?
+- Do the publisher and verification tier satisfy organizational policy?
+- Is the selected version supported with an acceptable change history?
+- Is the installation package verified via signatures/checksums using Terraform's mechanisms?
 
-## 2. Đọc thông tin provider trên Registry
+## 2. Reading Provider Information on the Registry
 
-Terraform Registry hiển thị provider theo namespace và type. Trang provider thường cung cấp mô tả, tài liệu cấu hình, danh sách resource/data source, các phiên bản phát hành, thông tin nguồn mã và thông tin xác minh nhà phát hành.
+Terraform Registry organizes providers by namespace and type. A provider page typically provides a description, configuration documentation, a list of resources/data sources, released versions, source repository information, and publisher verification details.
 
-Khi đánh giá provider, hãy xem xét các yếu tố sau:
+When evaluating a provider, examine these items:
 
-| Nội dung cần xem | Câu hỏi kiểm tra |
+| Item to Check | Verification Question |
 | --- | --- |
-| Source address | Hostname, namespace và type có đúng provider cần dùng không? |
-| Publisher | Provider do HashiCorp, đối tác hay cộng đồng phát hành? |
-| Verification badge | Registry có hiển thị trạng thái xác minh nhà phát hành không? |
-| Tài liệu | Resource, data source, cấu hình và ví dụ có đầy đủ, phù hợp phiên bản không? |
-| Release history | Provider có được duy trì, có ghi chú thay đổi và quy trình phát hành rõ ràng không? |
-| Repository | Mã nguồn, issue và cách tiếp nhận báo cáo bảo mật có minh bạch không? |
-| Version compatibility | Phiên bản có tương thích với Terraform CLI và các module đang dùng không? |
+| Source address | Do hostname, namespace, and type match the intended provider? |
+| Publisher | Is the provider published by HashiCorp, a partner, or the community? |
+| Verification badge | Does the Registry display a publisher verification status? |
+| Documentation | Are resources, data sources, configuration, and examples complete and version-accurate? |
+| Release history | Is the provider actively maintained with clear changelogs and release processes? |
+| Repository | Are source code, issues, and security reporting processes transparent? |
+| Version compatibility | Is the version compatible with Terraform CLI and existing modules? |
 
-Registry có thể phân biệt provider chính thức, provider của đối tác và provider cộng đồng. Nhãn hoặc trạng thái xác minh giúp người dùng hiểu ai phát hành và mức độ xác nhận danh tính mà Registry cung cấp. Điều đó không thay thế việc đánh giá chất lượng mã, quyền truy cập, lịch sử bảo trì hoặc mức phù hợp với môi trường của tổ chức.
+The Registry may distinguish official, partner, and community providers. Badges or verification statuses help users understand who published a provider and what level of identity verification the Registry provides. That does not replace evaluating code quality, access permissions, maintenance history, or fit for the organization's environment.
 
-Không nên nhầm lẫn giữa việc provider xuất hiện trên Registry với việc provider đã được tổ chức phê duyệt. Một provider có thể được công khai và tải được nhưng vẫn không nằm trong danh sách được phép dùng ở môi trường sản xuất.
+Do not confuse a provider appearing on the Registry with organizational approval. A provider can be public and downloadable while still not being approved for production environments.
 
-## 3. Chữ ký phát hành và checksum bảo vệ điều gì?
+## 3. What Do Release Signatures and Checksums Protect?
 
-Chữ ký và checksum hỗ trợ xác minh hai khía cạnh liên quan nhưng khác nhau:
+Signatures and checksums verify two related yet distinct aspects:
 
-- **Chữ ký phát hành** giúp xác minh gói hoặc metadata phát hành được ký bởi khóa của nhà phát hành tương ứng. Đây là một phần của cơ chế xác nhận nguồn gốc.
-- **Checksum** là giá trị băm tính từ nội dung gói. Khi tải gói, Terraform có thể so sánh checksum với giá trị đã được tin cậy để phát hiện nội dung bị thay đổi hoặc không khớp.
+- **Release signatures** help verify that a package or release metadata was signed by the corresponding publisher's key. This is part of origin verification.
+- **Checksums** are hash values computed from package contents. When downloading a package, Terraform can compare the checksum against a trusted value to detect altered or mismatched content.
 
-Nếu checksum của gói tải về khác checksum đã ghi nhận, Terraform không nên cài đặt gói đó như thể nó là cùng một bản phát hành. Sự khác biệt có thể do lỗi truyền tải, gói bị thay đổi, nguồn phân phối không đồng nhất hoặc dấu hiệu can thiệp cần điều tra.
+If the checksum of a downloaded package differs from the recorded checksum, Terraform should not install that package as if it were the same release. A mismatch can indicate transmission corruption, package modification, an inconsistent distribution source, or tampering requiring investigation.
 
-Checksum không chứng minh provider không có lỗ hổng hay mã độc. Nó chỉ cho biết nội dung đang dùng có khớp với nội dung được tham chiếu bởi checksum tin cậy hay không. Một provider hợp lệ về chữ ký và checksum vẫn cần được đánh giá về quyền truy cập, chất lượng, bảo trì và rủi ro vận hành.
+Checksums do not prove a provider is free of vulnerabilities or malicious code. They only prove the active content matches the content referenced by a trusted checksum. A provider with valid signatures and checksums still requires assessment of permissions, quality, maintenance, and operational risk.
 
-Tương tự, việc xác minh chữ ký chỉ có ý nghĩa khi khóa công khai được tin cậy và gắn đúng với nhà phát hành mong đợi. Khi Terraform thông báo khóa ký không được nhận diện hoặc chữ ký không hợp lệ, không nên bỏ qua cảnh báo chỉ để tiếp tục cài đặt.
+Likewise, signature verification is meaningful only when the public key is trusted and bound to the expected publisher. When Terraform reports an unrecognized signing key or invalid signature, never ignore the warning just to proceed with installation.
 
-## 4. File khóa provider .terraform.lock.hcl
+## 4. Provider Lock File `.terraform.lock.hcl`
 
-Khi chạy terraform init, Terraform chọn phiên bản provider phù hợp với các version constraint trong cấu hình và ghi nhận lựa chọn đó vào .terraform.lock.hcl. File này lưu thông tin provider source address, phiên bản đã chọn và các checksum dùng để xác minh những gói tương ứng.
+When running `terraform init`, Terraform selects a provider version satisfying configuration version constraints and records that selection in `.terraform.lock.hcl`. This file stores the provider source address, selected version, and checksums used to verify corresponding packages.
 
-Ví dụ rút gọn về cấu trúc file khóa:
+Simplified example of lock file structure:
 
 ```hcl
 provider "registry.terraform.io/hashicorp/aws" {
@@ -89,53 +89,53 @@ provider "registry.terraform.io/hashicorp/aws" {
 }
 ```
 
-Các chuỗi hash trong ví dụ đã được rút gọn để minh họa. File thật do Terraform tạo sẽ chứa các giá trị đầy đủ. Không tự điền hoặc sửa checksum bằng tay.
+The hash strings in the example are shortened for illustration. Real files generated by Terraform contain complete values. Never manually fill in or edit checksums.
 
-File khóa có các vai trò chính:
+The lock file serves key purposes:
 
-- Ghi lại phiên bản provider đã được chọn để các lần khởi tạo tiếp theo dùng cùng lựa chọn.
-- Ghi lại checksum đã tin cậy để kiểm tra gói provider tải về.
-- Giúp các thành viên trong nhóm và CI sử dụng cùng dependency đã được review.
-- Làm rõ thay đổi phiên bản provider qua diff trong hệ thống quản lý mã nguồn.
+- Records the selected provider version so subsequent initializations use the same selection.
+- Records trusted checksums to verify downloaded provider packages.
+- Ensures team members and CI use the same reviewed dependencies.
+- Makes provider version changes visible through diffs in version control.
 
-.terraform.lock.hcl thường nên được commit vào repository cùng cấu hình Terraform. Khi một thành viên chạy terraform init, Terraform đọc file khóa và ưu tiên cài đúng phiên bản đã ghi nếu phiên bản đó vẫn đáp ứng cấu hình và có thể tải từ nguồn cài đặt được chọn.
+`.terraform.lock.hcl` should normally be committed to the repository alongside Terraform configuration. When a team member runs `terraform init`, Terraform reads the lock file and prefers installing the recorded version if it still satisfies configuration and is available from the chosen installation source.
 
-File khóa chỉ quản lý dependency provider. Nó không phải file state, không chứa cấu hình resource và không khóa phiên bản module con. Module có cơ chế khai báo nguồn và phiên bản riêng; cần quản lý module dependency theo quy tắc phù hợp của module source.
+The lock file manages provider dependencies only. It is not a state file, contains no resource configurations, and does not lock child module versions. Modules have their own source and version declaration mechanisms; manage module dependencies according to module source rules.
 
-## 5. Terraform kiểm tra checksum trong quá trình init
+## 5. Terraform Verifies Checksums During `init`
 
-Khi khởi tạo thư mục làm việc, terraform init đọc các khai báo required_providers, xác định nguồn cài đặt, chọn phiên bản và tải plugin nếu cần. Với provider có file khóa, Terraform kiểm tra gói tải về với checksum đã lưu trước khi sử dụng.
+When initializing a working directory, `terraform init` reads `required_providers` declarations, resolves installation sources, selects versions, and downloads plugins if needed. For providers listed in the lock file, Terraform verifies downloaded packages against stored checksums before use.
 
-Quy trình cơ bản:
+Basic command:
 
 ```bash
 terraform init
 ```
 
-Nếu file khóa chưa có provider tương ứng, Terraform cần lấy thông tin phát hành và checksum từ nguồn phân phối được cấu hình, sau đó ghi lựa chọn và các hash vào file khóa. Với provider đã có trong lock file, Terraform dùng lựa chọn đó và xác minh gói tải về.
+If the lock file does not yet contain a provider, Terraform retrieves release info and checksums from the configured distribution source, then writes the selection and hashes into the lock file. For providers already in the lock file, Terraform uses that selection and verifies downloaded packages.
 
-Trong quá trình init, cần đọc thông báo xác minh nhà phát hành, chữ ký và checksum. Nếu Terraform báo checksum không khớp, chữ ký không hợp lệ hoặc không thể xác minh nguồn, hãy dừng quy trình và điều tra nguồn gói, mirror, file khóa và thay đổi vừa xảy ra.
+During `init`, read publisher, signature, and checksum verification messages. If Terraform reports a checksum mismatch, invalid signature, or inability to verify origin, stop the workflow and investigate the package source, mirror, lock file, and recent changes.
 
-Không nên xử lý lỗi checksum bằng cách xóa file khóa rồi chạy init lại một cách máy móc. Làm vậy có thể khiến Terraform chọn một phiên bản hoặc checksum mới mà chưa qua review. Trước hết cần xác định vì sao checksum khác nhau và đối chiếu với nguồn phát hành chính thức hoặc mirror được tổ chức phê duyệt.
+Do not handle checksum errors by mechanically deleting the lock file and re-running `init`. Doing so can cause Terraform to pick a new version or checksum without review. First identify why checksums differ and cross-check against the official release source or an organization-approved mirror.
 
-## 6. Hai loại checksum thường gặp trong lock file
+## 6. Two Common Checksum Types in Lock Files
 
-File .terraform.lock.hcl có thể chứa nhiều dạng hash cho một provider package. Hai tiền tố thường gặp là:
+`.terraform.lock.hcl` can store multiple hash formats for a provider package. Two common prefixes are:
 
-| Tiền tố | Ý nghĩa khái quát |
+| Prefix | General Meaning |
 | --- | --- |
-| h1: | Hash nội dung package theo định dạng hash của Go module |
-| zh: | Hash của gói phân phối dạng ZIP |
+| `h1:` | Hash of package contents in Go module hash format |
+| `zh:` | Hash of the ZIP distribution archive |
 
-Một file khóa có thể chứa checksum cho nhiều nền tảng hoặc nhiều dạng xác minh. Điều này giúp nhóm làm việc trên các hệ điều hành khác nhau vẫn có thể xác minh gói provider tương ứng mà không cần thay đổi file khóa mỗi lần chuyển máy.
+A lock file can hold checksums for multiple platforms or verification formats. This enables team members working across different operating systems to verify matching provider packages without altering the lock file every time someone switches machines.
 
-Không nên tự tính một chuỗi hash rồi chèn vào lock file chỉ vì nó có vẻ đúng định dạng. Hash phải đến từ quy trình tin cậy mà Terraform sử dụng hoặc từ nguồn phân phối được xác minh. File khóa là dữ liệu bảo đảm tính nhất quán dependency, vì vậy mọi thay đổi cần được review như thay đổi mã nguồn.
+Never compute a hash string yourself and paste it into the lock file just because it looks properly formatted. Hashes must come from Terraform's trusted workflow or verified distribution sources. The lock file guarantees dependency consistency, so every change to it must be reviewed like source code.
 
-## 7. Chuẩn bị checksum cho nhiều nền tảng
+## 7. Preparing Checksums for Multiple Platforms
 
-Một nhóm có thể chạy Terraform trên Windows, Linux và macOS, trong khi CI chỉ dùng Linux. Provider thường phát hành package riêng cho từng hệ điều hành và kiến trúc CPU. Để lock file có checksum cho các nền tảng cần hỗ trợ, có thể dùng terraform providers lock.
+A team may run Terraform on Windows, Linux, and macOS while CI runs only on Linux. Providers typically publish separate packages per operating system and CPU architecture. To ensure the lock file includes checksums for all supported platforms, use `terraform providers lock`.
 
-Ví dụ:
+Example:
 
 ```bash
 terraform providers lock \
@@ -144,13 +144,13 @@ terraform providers lock \
   -platform=darwin_arm64
 ```
 
-Lệnh này yêu cầu Terraform truy xuất thông tin checksum cho các nền tảng được chỉ định và cập nhật file khóa. Các platform string phải tương ứng với môi trường thật của nhóm. Chỉ thêm nền tảng mà nhóm hoặc pipeline cần sử dụng.
+This command tells Terraform to retrieve checksum information for the specified platforms and update the lock file. Platform strings must match the team's actual environments. Include only platforms needed by the team or pipelines.
 
-Sau khi chạy lệnh, hãy review diff của .terraform.lock.hcl, kiểm tra provider source address, version và hash được thêm. Không chấp nhận thay đổi file khóa chỉ dựa trên việc lệnh kết thúc thành công; vẫn cần xác minh nguồn provider và lý do cập nhật.
+After running the command, review the `.terraform.lock.hcl` diff, verifying the provider source address, version, and added hashes. Do not accept lock file changes merely because the command succeeded; still verify provider origin and the reason for updating.
 
-## 8. Quản lý version constraint và cập nhật provider
+## 8. Managing Version Constraints and Provider Updates
 
-Version constraint trong required_providers xác định phạm vi phiên bản mà Terraform được phép chọn. Ví dụ:
+Version constraints in `required_providers` define the version range Terraform is permitted to choose. Example:
 
 ```hcl
 terraform {
@@ -163,60 +163,60 @@ terraform {
 }
 ```
 
-Constraint ~> 5.0 cho phép các phiên bản tương thích trong nhánh 5.x theo quy tắc pessimistic constraint. Có thể dùng constraint chặt hơn hoặc rộng hơn tùy chính sách, nhưng cần hiểu phạm vi cập nhật mà nó cho phép.
+The constraint `~> 5.0` allows compatible versions within the 5.x branch under pessimistic constraint rules. Tighter or looser constraints can be used depending on policy, provided you understand the update scope permitted.
 
-Ví dụ một số cách viết:
+Examples of constraint syntax:
 
-| Constraint | Ý nghĩa sử dụng |
+| Constraint | Usage Meaning |
 | --- | --- |
-| = 5.90.0 | Chỉ chấp nhận đúng phiên bản này |
-| ~> 5.90 | Cho phép các bản vá trong nhánh 5.90.x |
-| ~> 5.0 | Cho phép các bản phát hành phù hợp trong nhánh 5.x |
-| >= 5.0, < 6.0 | Cho phép phạm vi từ 5.0 đến trước 6.0 |
+| `= 5.90.0` | Accepts only this exact version |
+| `~> 5.90` | Allows minor/patch updates from 5.90 up to before 6.0 (or within compatible branch) |
+| `~> 5.0` | Allows compatible releases within the 5.x branch |
+| `>= 5.0, < 6.0` | Allows range from 5.0 up to before 6.0 |
 
-Version constraint và lock file bổ sung cho nhau. Constraint xác định những phiên bản được phép; lock file ghi lại phiên bản cụ thể đã chọn cùng checksum. Chỉ constraint rộng không bảo đảm mọi máy sẽ dùng cùng phiên bản nếu không quản lý lock file.
+Version constraints and the lock file complement each other. Constraints define permitted versions; the lock file records the specific selected version and checksums. A broad constraint alone does not guarantee every machine uses the same version without managing the lock file.
 
-Khi chủ động cập nhật provider, dùng:
+When intentionally updating providers, run:
 
 ```bash
 terraform init -upgrade
 ```
 
--upgrade yêu cầu Terraform tìm phiên bản mới hơn phù hợp với các constraint và cập nhật file khóa. Đây là thao tác thay đổi dependency, nên cần được thực hiện có chủ đích, kiểm tra release notes và review diff lock file. Không nên chạy -upgrade tự động trong mọi lần triển khai sản xuất vì có thể làm thay đổi provider giữa các lần chạy.
+`-upgrade` instructs Terraform to search for newer versions matching constraints and update the lock file. This is a dependency-changing action, so execute it intentionally, check release notes, and review lock file diffs. Never run `-upgrade` automatically on every production deployment because it can change the provider between runs.
 
-Trong CI, có thể dùng chế độ chỉ đọc file khóa:
+In CI, you can enforce read-only lock file mode:
 
 ```bash
 terraform init -lockfile=readonly
 ```
 
-Chế độ này yêu cầu Terraform không cập nhật lock file. Nếu cấu hình đòi hỏi thay đổi file khóa, init sẽ báo lỗi để nhóm xử lý thay đổi dependency riêng và review trước.
+This mode prohibits Terraform from modifying the lock file. If configuration requires lock file changes, `init` fails so the team handles dependency updates separately with prior review.
 
-## 9. Xem provider nào đang được module sử dụng
+## 9. Viewing Which Providers a Module Uses
 
-Lệnh terraform providers hiển thị provider requirements được tìm thấy trong cấu hình và module dependency:
+The `terraform providers` command shows provider requirements found in configuration and module dependencies:
 
 ```bash
 terraform providers
 ```
 
-Lệnh này hữu ích khi kiểm tra một module có đang phụ thuộc vào provider nào, source address nào được yêu cầu và provider nào đến từ module con. Khi thêm module mới, hãy xem lại danh sách để phát hiện provider ngoài danh sách phê duyệt hoặc source address không mong muốn.
+This command is useful for checking which providers a module depends on, which source addresses are requested, and which providers come from child modules. When adding a new module, review this list to catch unapproved providers or unexpected source addresses.
 
-Có thể kết hợp kiểm tra file cấu hình và lock file trong pull request:
+You can combine checks across configuration files and the lock file in pull requests:
 
-- Tìm các block required_providers mới hoặc bị thay đổi.
-- So sánh source address với danh sách cho phép.
-- Kiểm tra version constraint có phù hợp với chính sách cập nhật không.
-- Xem phiên bản và checksum thay đổi trong .terraform.lock.hcl.
-- Xác nhận tài liệu và release notes của provider.
+- Locate new or modified `required_providers` blocks.
+- Compare source addresses against the allowlist.
+- Check whether version constraints comply with update policy.
+- Inspect version and checksum changes in `.terraform.lock.hcl`.
+- Verify provider documentation and release notes.
 
-## 10. Cấu hình nguồn cài đặt provider và mirror
+## 10. Configuring Provider Installation Sources and Mirrors
 
-Terraform CLI có thể lấy provider trực tiếp từ Registry hoặc thông qua filesystem/network mirror. Tổ chức có thể dùng mirror để kiểm soát nguồn phân phối, lưu gói đã phê duyệt và giảm phụ thuộc vào việc mỗi máy phát triển tự truy cập Internet.
+Terraform CLI can fetch providers directly from the Registry or through filesystem/network mirrors. Organizations can use mirrors to control distribution sources, host approved packages, and reduce reliance on individual developer machines reaching the Internet.
 
-Quy tắc cài đặt provider được cấu hình trong CLI configuration, thường là ~/.terraformrc trên Linux/macOS hoặc terraform.rc trong thư mục cấu hình người dùng trên Windows. Có thể chỉ định tệp cấu hình khác bằng biến môi trường TF_CLI_CONFIG_FILE.
+Provider installation rules are set in CLI configuration, typically `~/.terraformrc` on Linux/macOS or `terraform.rc` in the user configuration folder on Windows. An alternate config file can be specified with `TF_CLI_CONFIG_FILE`.
 
-Ví dụ minh họa dùng network mirror cho các provider được chỉ định và dùng nguồn trực tiếp cho những provider khác:
+Illustrative example using a network mirror for specified providers and direct access for others:
 
 ```hcl
 provider_installation {
@@ -225,7 +225,7 @@ provider_installation {
 
     include = [
       "registry.terraform.io/hashicorp/*",
-      "registry.terraform.io/acme-platform/*",
+       "registry.terraform.io/acme-platform/*",
     ]
   }
 
@@ -238,40 +238,40 @@ provider_installation {
 }
 ```
 
-Đây là ví dụ cấu hình CLI ở máy hoặc runner; URL mirror phải là endpoint tương thích với giao thức network mirror của Terraform. Các source address trong include và exclude cần khớp với namespace provider thực tế.
+This is an example of workstation or runner CLI configuration; the mirror URL must be an endpoint compatible with Terraform's network mirror protocol. Source addresses in `include` and `exclude` must match real provider namespaces.
 
-Mirror giúp kiểm soát nơi tải gói, nhưng không tự chứng minh mọi gói trong mirror đều an toàn. Quy trình đồng bộ mirror cần xác minh nguồn gốc, checksum và phiên bản trước khi đưa package vào kho dùng chung. Hạn chế quyền ghi mirror và lưu log thay đổi để có thể truy vết.
+Mirrors control where packages are downloaded from, yet do not automatically guarantee every package in the mirror is safe. Mirror synchronization workflows must verify origin, checksums, and versions before placing packages into shared storage. Restrict mirror write permissions and log changes for traceability.
 
-## 11. Chính sách cho phép và từ chối provider
+## 11. Provider Allow and Deny Policies
 
-Một tổ chức có thể xây dựng allowlist provider để chỉ những source address được phê duyệt mới được sử dụng trong môi trường phát triển hoặc CI/CD.
+An organization can maintain a provider allowlist so only approved source addresses are permitted in development or CI/CD environments.
 
-Một chính sách thực tế có thể gồm:
+A practical policy may include:
 
-- Chỉ cho phép provider chính thức hoặc provider nội bộ đã qua review.
-- Yêu cầu source address đầy đủ, không dựa vào suy đoán từ local name.
-- Giới hạn version constraint theo major version đã được kiểm thử.
-- Yêu cầu commit .terraform.lock.hcl.
-- Dùng mirror nội bộ cho provider được phép trong môi trường CI.
-- Chặn hoặc yêu cầu phê duyệt riêng với provider cộng đồng chưa được đánh giá.
-- Review mọi thay đổi required_providers và lock file trong pull request.
+- Allowing only official providers or vetted internal providers.
+- Requiring full source addresses rather than relying on local-name guesses.
+- Restricting version constraints to tested major versions.
+- Requiring `.terraform.lock.hcl` to be committed.
+- Using an internal mirror for approved providers in CI environments.
+- Blocking or requiring special approval for unreviewed community providers.
+- Reviewing all `required_providers` and lock file changes in pull requests.
 
-Có thể thực thi một phần chính sách nguồn cài đặt bằng provider_installation trong CLI configuration. Đối với môi trường tổ chức, nên kết hợp với quy tắc repository, quyền phê duyệt pull request, runner được quản lý và chính sách của nền tảng Terraform đang sử dụng.
+Part of installation-source policy can be enforced using `provider_installation` in CLI configuration. In enterprise environments, combine this with repository rules, pull request approval gates, managed runners, and policies of the Terraform platform in use.
 
-Chính sách phải nêu rõ ai có quyền phê duyệt provider mới, ai được cập nhật mirror, cách xử lý lỗ hổng bảo mật và thời gian loại bỏ phiên bản không còn được hỗ trợ. Một danh sách cho phép chỉ có giá trị khi được duy trì và áp dụng nhất quán trên các môi trường.
+Policies should clearly state who can approve new providers, who updates mirrors, how security vulnerabilities are handled, and timelines for retiring unsupported versions. An allowlist is only effective when maintained and applied consistently across environments.
 
-## 12. Tích hợp kiểm soát provider vào CI/CD
+## 12. Integrating Provider Controls into CI/CD
 
-Pipeline nên phát hiện thay đổi provider trước khi chạy plan hoặc apply. Một quy trình tham khảo:
+Pipelines should detect provider changes before running `plan` or `apply`. A reference workflow:
 
 ```text
 Pull request
     |
     v
-Review required_providers và source address
+Review required_providers and source addresses
     |
     v
-Kiểm tra version constraint và lock file
+Check version constraints and lock file
     |
     v
 terraform init -lockfile=readonly
@@ -283,86 +283,86 @@ terraform validate
 terraform plan
     |
     v
-Review kế hoạch và phê duyệt triển khai
+Review plan and approve deployment
 ```
 
-Trong pipeline:
+In the pipeline:
 
-1. Kiểm tra các provider mới có nằm trong allowlist hay không.
-2. Yêu cầu lock file đã được commit và phù hợp với cấu hình.
-3. Chạy terraform init -lockfile=readonly để phát hiện lock file thiếu hoặc cần cập nhật.
-4. Chạy terraform validate và terraform plan trong runner có nguồn cài đặt được kiểm soát.
-5. Lưu log xác minh provider và artifact plan theo chính sách bảo mật của tổ chức.
-6. Chỉ triển khai sau khi thay đổi dependency và kế hoạch hạ tầng được review.
+1. Check whether new providers are on the allowlist.
+2. Require the lock file to be committed and consistent with configuration.
+3. Run `terraform init -lockfile=readonly` to catch missing or outdated lock files.
+4. Run `terraform validate` and `terraform plan` on runners with controlled installation sources.
+5. Retain provider verification logs and plan artifacts per organizational security policy.
+6. Deploy only after dependency changes and infrastructure plans are reviewed.
 
-Việc nâng cấp provider nên diễn ra trong pull request riêng hoặc phạm vi thay đổi có thể đánh giá rõ ràng. Nhóm có thể chạy kiểm thử trong môi trường phát triển trước, sau đó mới cập nhật lock file và đưa phiên bản đã kiểm tra vào pipeline sản xuất.
+Provider upgrades should happen in separate pull requests or clearly scoped changes. Teams can run tests in development environments first before updating the lock file and promoting tested versions into production pipelines.
 
-## 13. Xử lý tình huống xác minh thất bại
+## 13. Handling Verification Failures
 
-Khi Terraform báo lỗi liên quan đến chữ ký hoặc checksum, cần giữ nguyên bằng chứng và xác định nguyên nhân trước khi tiếp tục.
+When Terraform reports signature or checksum errors, preserve evidence and identify the root cause before proceeding.
 
-| Tình huống | Việc cần kiểm tra |
+| Situation | What to Check |
 | --- | --- |
-| Checksum không khớp | Provider package tải về, lock file, mirror và nguồn phát hành |
-| Chữ ký không xác minh được | Khóa ký, thông tin publisher và metadata phát hành |
-| Provider source không đúng | required_providers, namespace, hostname và module con |
-| Lock file thay đổi bất ngờ | Diff file khóa, lệnh init đã chạy và version constraint |
-| Provider không có package cho platform | Hệ điều hành/kiến trúc runner và danh sách platform được khóa |
-| Mirror không có provider | Quy trình đồng bộ, include/exclude và source address |
+| Checksum mismatch | Downloaded provider package, lock file, mirror, and release source |
+| Signature cannot be verified | Signing keys, publisher info, and release metadata |
+| Wrong provider source | `required_providers`, namespace, hostname, and child modules |
+| Unexpected lock file change | Lock file diff, `init` command run, and version constraints |
+| Missing package for platform | Runner OS/architecture and locked platforms list |
+| Provider missing from mirror | Sync workflow, `include`/`exclude`, and source address |
 
-Quy trình xử lý:
+Resolution workflow:
 
-1. Dừng bước triển khai phụ thuộc vào provider chưa xác minh.
-2. Lưu thông báo lỗi, source address, phiên bản và môi trường chạy.
-3. Kiểm tra thay đổi gần nhất trong required_providers và .terraform.lock.hcl.
-4. Đối chiếu gói và checksum với Registry hoặc mirror được tổ chức tin cậy.
-5. Xác nhận khóa ký hoặc thông tin publisher qua kênh đáng tin cậy nếu có cảnh báo về chữ ký.
-6. Chỉ cập nhật lock file hoặc mirror sau khi đã xác định được nguyên nhân và có review.
+1. Halt deployment steps depending on the unverified provider.
+2. Save error messages, source address, version, and runtime environment details.
+3. Inspect recent changes to `required_providers` and `.terraform.lock.hcl`.
+4. Compare the package and checksum against the Registry or an organization-trusted mirror.
+5. Confirm signing keys or publisher information via a trusted channel if a signature warning appears.
+6. Update the lock file or mirror only after identifying the root cause and completing review.
 
-Không nên tắt xác minh, xóa lock file, tải binary từ một URL không rõ nguồn hoặc chấp nhận khóa ký mới chỉ để làm pipeline chạy tiếp. Nếu cần thay đổi nguồn tin cậy, thay đổi đó phải được phê duyệt và ghi lại theo quy trình quản trị dependency.
+Never disable verification, delete the lock file, download binaries from an unverified URL, or accept a new signing key simply to keep a pipeline moving. If trust roots must change, that change must be approved and recorded under dependency governance workflows.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-**Provider có trên Registry nghĩa là tổ chức đã phê duyệt.** Không đúng. Registry là nơi phân phối và cung cấp thông tin; allowlist nội bộ quyết định provider nào được phép dùng.
+**A provider on the Registry means the organization has approved it.** False. The Registry is a distribution and information hub; an internal allowlist decides which providers are permitted.
 
-**Checksum đúng nghĩa là provider an toàn tuyệt đối.** Không đúng. Checksum xác minh tính toàn vẹn so với giá trị tin cậy, không chứng minh mã không có lỗ hổng.
+**A matching checksum means the provider is completely safe.** False. Checksums verify integrity against a trusted value, not that code is vulnerability-free.
 
-**Version constraint đã đủ để mọi máy dùng cùng phiên bản.** Không đúng. Constraint đặt phạm vi được phép; lock file ghi phiên bản cụ thể và checksum để giữ lựa chọn nhất quán.
+**Version constraints are enough for all machines to use the same version.** False. Constraints set allowed ranges; the lock file records exact versions and checksums to keep selections consistent.
 
-**Xóa .terraform.lock.hcl là cách xử lý lỗi checksum.** Không đúng. Việc xóa file khóa có thể khiến Terraform chọn dependency mới mà chưa được review.
+**Deleting `.terraform.lock.hcl` is how to fix checksum errors.** False. Deleting the lock file can cause Terraform to pick a new unreviewed dependency.
 
-**terraform init -upgrade chỉ tải lại đúng phiên bản cũ.** Không đúng. Lệnh này có thể chọn phiên bản mới hơn nằm trong constraint và cập nhật lock file.
+**`terraform init -upgrade` just re-downloads the same old version.** False. This command can pick a newer version within constraints and update the lock file.
 
-**Lock file khóa cả provider lẫn module.** Không đúng. .terraform.lock.hcl khóa lựa chọn provider; module dependency cần được quản lý bằng nguồn và phiên bản module.
+**The lock file locks both providers and modules.** False. `.terraform.lock.hcl` locks provider selections; module dependencies must be managed via module sources and versions.
 
-**Dùng mirror là không cần kiểm tra chữ ký và checksum.** Không đúng. Mirror thay đổi nơi phân phối, không loại bỏ yêu cầu xác minh tính toàn vẹn và nguồn gốc.
+**Using a mirror eliminates the need for signature and checksum checks.** False. Mirrors change where packages are served from, not the requirement to verify integrity and origin.
 
-## 15. Checklist quản trị provider
+## 15. Provider Governance Checklist
 
-Trước khi thêm hoặc cập nhật provider, hãy xác nhận:
+Before adding or updating a provider, confirm:
 
-- [ ] Source address và namespace đúng với nhà phát hành dự kiến.
-- [ ] Publisher, tài liệu và lịch sử phát hành đã được đánh giá.
-- [ ] Provider nằm trong danh sách được phép sử dụng của nhóm.
-- [ ] Version constraint thể hiện phạm vi cập nhật có chủ đích.
-- [ ] .terraform.lock.hcl được tạo/cập nhật bởi Terraform và được review.
-- [ ] Checksum có cho các nền tảng mà nhóm và CI cần dùng.
-- [ ] Nguồn cài đặt hoặc mirror nằm trong phạm vi kiểm soát.
-- [ ] CI chạy init ở chế độ phù hợp với chính sách lock file.
-- [ ] Thay đổi provider được kiểm thử và phê duyệt trước khi apply.
-- [ ] Có quy trình xử lý khi chữ ký, checksum hoặc nguồn phát hành bị cảnh báo.
+- [ ] Source address and namespace match the expected publisher.
+- [ ] Publisher, documentation, and release history have been evaluated.
+- [ ] The provider is on the team's approved list.
+- [ ] Version constraints reflect intentional upgrade boundaries.
+- [ ] `.terraform.lock.hcl` is generated/updated by Terraform and reviewed.
+- [ ] Checksums exist for all platforms required by the team and CI.
+- [ ] Installation sources or mirrors are under controlled management.
+- [ ] CI runs `init` in a mode matching lock file policy.
+- [ ] Provider changes are tested and approved before `apply`.
+- [ ] Procedures exist for handling signature, checksum, or origin warnings.
 
-Checklist này nên được điều chỉnh theo mô hình vận hành, công cụ registry, nền tảng CI/CD và yêu cầu bảo mật của tổ chức.
+Adapt this checklist to your organization's operating model, registry tooling, CI/CD platform, and security requirements.
 
-## 16. Tự kiểm tra mức độ hiểu bài
+## 16. Self-Check Questions
 
-1. Vì sao cần kiểm tra source address thay vì chỉ nhìn local name của provider?
-2. Chữ ký phát hành và checksum hỗ trợ xác minh những khía cạnh nào? Chúng không chứng minh được điều gì?
-3. .terraform.lock.hcl lưu thông tin gì và vì sao nên commit file này?
-4. Version constraint khác lock file ở điểm nào?
-5. Khi nào nên dùng terraform init -upgrade, và vì sao không nên dùng nó như mặc định trong mọi lần triển khai?
-6. terraform init -lockfile=readonly giúp kiểm soát điều gì trong CI?
-7. Vì sao sử dụng network mirror vẫn cần xác minh checksum và quản lý quyền ghi mirror?
-8. Cần làm gì khi Terraform báo checksum không khớp hoặc chữ ký provider không xác minh được?
+1. Why check the provider source address instead of looking only at its local name?
+2. What aspects do release signatures and checksums help verify? What do they not prove?
+3. What information does `.terraform.lock.hcl` store, and why commit this file?
+4. How does a version constraint differ from the lock file?
+5. When should `terraform init -upgrade` be used, and why should it not be the default on every deployment?
+6. What does `terraform init -lockfile=readonly` help enforce in CI?
+7. Why does using a network mirror still require verifying checksums and managing mirror write permissions?
+8. What should you do when Terraform reports a checksum mismatch or unverifiable provider signature?
 
-Khi trả lời được các câu hỏi này, người học có thể đánh giá nguồn provider, giải thích vai trò của chữ ký và checksum, quản lý phiên bản qua lock file, cấu hình nguồn cài đặt và đưa chính sách sử dụng provider vào quy trình CI/CD.
+Once you can answer these questions, you can evaluate provider sources, explain the roles of signatures and checksums, manage versions through lock files, configure installation sources, and integrate provider usage policies into CI/CD workflows.

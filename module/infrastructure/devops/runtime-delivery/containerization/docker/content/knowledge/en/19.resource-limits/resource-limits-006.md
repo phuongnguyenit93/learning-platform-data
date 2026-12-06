@@ -1,158 +1,158 @@
-# Giới hạn số tiến trình và nguy cơ tạo quá nhiều tiến trình con
+# Limiting Process Counts and the Risk of Spawning Too Many Child Processes
 
-## 1. Vì sao một container cần giới hạn số tiến trình?
+## 1. Why Does a Container Need a Process Count Limit?
 
-Một ứng dụng chạy trong container có thể trông rất đơn giản: một tiến trình chính lắng nghe HTTP, một vài worker xử lý nền và một số thread phục vụ I/O. Khi có tải lớn hoặc lỗi lập trình, số tác vụ thực thi có thể tăng bất thường: mỗi request sinh thêm một process, worker khởi chạy child process nhưng không thu hồi, chương trình tạo thread mới vô hạn, hoặc một script lặp việc gọi lệnh hệ thống. Kết quả có thể là **không tạo thêm được tiến trình**, request thất bại, healthcheck không chạy, hoặc host Docker bị cạn tài nguyên nếu không có cơ chế kiểm soát.
+An application running in a container may look simple: one main process listening for HTTP, a few background workers, and several I/O threads. Under heavy load or a software bug, the number of active execution tasks can surge abnormally: each request spawns a new process, workers launch child processes without reaping them, a program spawns threads endlessly, or a script invokes system commands in a tight loop. The result can be **inability to create new processes**, failed requests, failing healthchecks, or host resource exhaustion if left unconstrained.
 
-Bản chất của vấn đề không nằm ở việc image lớn hay nhỏ. Một image chỉ vài MB vẫn có thể tạo hàng trăm hoặc hàng nghìn tác vụ nếu chương trình bên trong liên tục gọi `fork`, `clone`, `pthread_create` hoặc tương đương. Ngay cả khi container có giới hạn CPU và bộ nhớ, **số lượng tiến trình/thread** vẫn là một chiều tài nguyên cần được quản lý riêng.
+The root issue has nothing to do with image size. Even a tiny few-MB image can spawn hundreds or thousands of tasks if code inside continuously calls `fork`, `clone`, `pthread_create`, or equivalents. Even when a container has CPU and memory limits, **process/thread count** remains an independent resource dimension requiring dedicated control.
 
-Docker Engine trên Linux cung cấp cơ chế giới hạn số tác vụ trong container bằng **PIDs controller của cgroups**, thường được cấu hình qua `docker run --pids-limit` hoặc `pids_limit` trong Docker Compose. Giới hạn này giúp khoanh vùng một kiểu lỗi tiêu thụ tài nguyên, nhưng không thay thế việc sửa lỗi lập trình, thiết kế worker pool, xử lý tiến trình con hoặc giám sát.
+Docker Engine on Linux enforces container task limits using the **cgroups PIDs controller**, typically configured via `docker run --pids-limit` or `pids_limit` in Docker Compose. This limit contains the blast radius of runaway task-creation bugs, though it does not replace fixing application code, sizing worker pools, handling child processes, or monitoring.
 
-Bài thuộc chương **Giới hạn tài nguyên** của module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**, liên hệ kiến trúc Docker Engine, image/container, Dockerfile, BuildKit, Compose, mạng, volume, kiểm soát tài nguyên và vận hành an toàn.
+This lesson belongs to the **Resource Limits** chapter of the **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER** module, connecting Docker Engine architecture, images/containers, Dockerfiles, BuildKit, Compose, networking, volumes, resource control, and safe operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa **PID namespace** và **PIDs cgroup controller**.
-- Hiểu vì sao **thread cũng có thể chiếm hạn mức PIDs**, không chỉ các process hiển thị dưới tên chương trình.
-- Cấu hình `--pids-limit` bằng Docker CLI và `pids_limit` bằng Compose.
-- Phân biệt giới hạn PIDs với `--cpus`, `--memory`, `--ulimit nproc` và giới hạn file descriptors.
-- Nhận diện nguyên nhân tăng tiến trình: process leak, thread leak, retry không kiểm soát, worker pool và zombie/orphan.
-- Sử dụng `docker stats`, `docker top`, `docker inspect`, application logs và `pids.current`/`pids.events` để chẩn đoán.
-- Thực hành quan sát số tiến trình bằng một bài lab **hữu hạn**, không thực hiện fork bomb không giới hạn.
-- Xác định ngưỡng hợp lý, thiết kế backpressure, cảnh báo và ứng phó khi container đạt trần PIDs.
+- Explain the difference between a **PID namespace** and the **PIDs cgroup controller**.
+- Understand why **threads also consume the PIDs limit**, not only processes listed under distinct program names.
+- Configure `--pids-limit` via Docker CLI and `pids_limit` via Compose.
+- Distinguish PIDs limits from `--cpus`, `--memory`, `--ulimit nproc`, and file descriptor limits.
+- Identify causes of process growth: process leaks, thread leaks, uncontrolled retries, worker pools, and zombie/orphan processes.
+- Use `docker stats`, `docker top`, `docker inspect`, application logs, and `pids.current`/`pids.events` for diagnosis.
+- Practice observing process counts using a **bounded** lab rather than an unbounded fork bomb.
+- Choose sensible thresholds, design backpressure, configure alerts, and respond when a container hits its PIDs ceiling.
 
-## 2. Hiểu đúng “process”, “thread”, “PID” và “tiến trình con”
+## 2. Understanding "Process," "Thread," "PID," and "Child Process"
 
-### 2.1 Process và thread ở Linux
+### 2.1 Processes and Threads on Linux
 
-**Process** là một tiến trình thực thi có không gian địa chỉ và tài nguyên theo mô hình của hệ điều hành. Một process có thể có một hoặc nhiều **thread**, tức các luồng thực thi chia sẻ nhiều tài nguyên của cùng process.
+A **process** is an execution unit with its own address space and OS-managed resources. A process can contain one or more **threads**, i.e., execution streams sharing most resources of the same process.
 
-Ví dụ:
+Examples:
 
-- Một ứng dụng Python dùng `multiprocessing` có thể tạo nhiều process con.
-- Một JVM có thể chỉ xuất hiện như một process Java ở góc nhìn đơn giản, nhưng bên trong tồn tại nhiều Java/native threads.
-- Một server HTTP có thể sử dụng một master process và nhiều worker process.
-- Một chương trình Node.js có một main event loop, nhưng cũng có thể dùng worker threads, thread pool và child processes.
-- Một shell script chạy nhiều lệnh `sleep` với dấu `&` sẽ tạo các tiến trình con chạy nền.
+- A Python app using `multiprocessing` can spawn multiple child processes.
+- A JVM may appear as a single Java process in a simple view while running dozens of Java/native threads inside.
+- An HTTP server may use one master process and multiple worker processes.
+- A Node.js program has one main event loop, yet can also use worker threads, thread pools, and child processes.
+- A shell script running multiple `sleep` commands with `&` spawns background child processes.
 
-Ở Linux, PIDs controller tính các **tasks** thuộc cgroup: trong thực tế, điều này bao gồm những luồng thực thi của process nhiều thread. Do đó, **giới hạn PIDs không chỉ là số dòng process khác nhau trong một màn hình `ps` đơn giản**.
+On Linux, the PIDs controller counts **tasks** belonging to the cgroup: in practice, this includes threads inside multi-threaded processes. Therefore, **the PIDs limit is not merely the number of process rows shown in a basic `ps` listing**.
 
-### 2.2 PID, PPID và quan hệ cha–con
+### 2.2 PID, PPID, and Parent–Child Relationships
 
-Mỗi task/process có định danh trong PID namespace tương ứng. Trong cách quan sát process thông thường:
+Each task/process has an identifier within its PID namespace. In standard process inspection:
 
-- **PID** là số định danh tiến trình theo namespace đang được xem.
-- **PPID** là PID của tiến trình cha ở góc nhìn đó.
-- **Child process** là tiến trình được tạo bởi một tiến trình khác theo cơ chế hệ điều hành.
-- **Thread** có thể chia sẻ một thread-group ID với các thread khác trong cùng process, nhưng vẫn tiêu thụ task slot.
+- **PID** is the process ID within the viewed namespace.
+- **PPID** is the parent process ID in that same view.
+- **Child process** is a process created by another process through OS mechanisms.
+- **Threads** can share a thread-group ID with sibling threads in the same process while still consuming task slots.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-PID 1: init hoặc ứng dụng chính
+PID 1: init or main application
 └── PID 7: web-server master
     ├── PID 13: worker A
     ├── PID 14: worker B
     └── PID 15: worker C
-        └── PID 21: lệnh xử lý ảnh con
+        └── PID 21: child image-processing command
 ```
 
-Cây process có thể thay đổi theo runtime và cách `PID 1` được tổ chức. Trong Docker, không nên mặc định mọi ứng dụng có một PID 1 là server trực tiếp: với `docker run --init`, một init nhỏ nhận vai trò PID 1 và ứng dụng thường là process con của nó.
+The process tree varies by runtime and how `PID 1` is launched. In Docker, do not assume every app runs directly as PID 1: with `docker run --init`, a tiny init process takes PID 1 and the application runs as its child.
 
-### 2.3 Một container không nhất thiết chỉ có một process
+### 2.3 A Container Does Not Necessarily Have Only One Process
 
-Docker thường khuyến khích một container có **một vai trò dịch vụ chính** với vòng đời rõ ràng. Điều đó **không có nghĩa** container bị giới hạn kỹ thuật ở đúng một process. Web server có thể tạo worker, chương trình có thể gọi subprocess, và runtime có thể dùng nhiều threads.
+Docker generally encourages one **primary service concern** per container with a clear lifecycle. That **does not mean** a container is technically restricted to a single process. Web servers spawn workers, programs invoke subprocesses, and runtimes maintain multiple threads.
 
-Rủi ro xuất hiện khi khả năng sinh thêm task không có **giới hạn hữu hạn** hoặc không có cơ chế thu hồi khi công việc kết thúc.
+Risk arises when task creation has no **finite bound** or lacks cleanup when work completes.
 
-## 3. Hai tầng khác nhau: PID namespace và PIDs controller
+## 3. Two Different Layers: PID Namespace vs. PIDs Controller
 
-### 3.1 PID namespace giải quyết vấn đề “nhìn thấy ai?”
+### 3.1 PID Namespace Answers "Who Can I See?"
 
-Linux PID namespace giúp tách góc nhìn process của container với host và với các container khác. Một tiến trình có thể hiển thị PID nhỏ như `1` trong container, trong khi trên host nó có PID khác.
+A Linux PID namespace isolates a container's process view from the host and other containers. A process can appear as PID `1` inside the container while holding a different PID on the host.
 
-PID namespace chủ yếu liên quan đến:
+The PID namespace primarily governs:
 
-- Khả năng nhìn và tương tác với các tiến trình theo namespace.
-- Số PID được trình bày trong container.
-- Hành vi PID 1, thu hồi child process và tín hiệu.
-- Mức cô lập process theo chính sách container.
+- Which processes are visible and signalable within the namespace.
+- PID numbers presented inside the container.
+- PID 1 behavior, child reaping, and signal handling.
+- Process-level isolation per container policy.
 
-**PID namespace không tự áp đặt một trần nhỏ cho tổng số process/thread container được phép tạo.** Một container có namespace riêng vẫn có thể tiêu thụ tài nguyên kernel của host nếu không có giới hạn phù hợp.
+**A PID namespace does not impose a small ceiling on total processes/threads a container may create.** A container with its own namespace can still exhaust host kernel process tables if unconstrained.
 
-### 3.2 PIDs cgroup controller trả lời “được có bao nhiêu task?”
+### 3.2 PIDs Cgroup Controller Answers "How Many Tasks Are Allowed?"
 
-Trên Linux, **control groups (cgroups)** quản lý và giới hạn tài nguyên của một tập process/task. Với PIDs controller, kernel có thể theo dõi số task trong một cgroup và các cgroup con của nó, đồng thời từ chối tạo task mới khi đạt giới hạn hiệu lực.
+On Linux, **control groups (cgroups)** manage and limit resources for a set of processes/tasks. With the PIDs controller, the kernel tracks the number of tasks in a cgroup and its descendants, rejecting new task creation once the effective limit is reached.
 
 ```mermaid
 flowchart TD
-    H["Linux host: tập tài nguyên process/task hữu hạn"] --> CG["Cgroup hierarchy: PIDs controller"]
+    H["Linux host: finite process/task pool"] --> CG["Cgroup hierarchy: PIDs controller"]
     CG --> C1["Container A: pids.max = 64"]
     CG --> C2["Container B: pids.max = 128"]
     C1 --> M["Main process + init"]
     C1 --> W["Child processes / worker processes"]
-    C1 --> T["Threads do các process tạo ra"]
-    C2 --> B["Tasks của container B"]
-    C1 -.-> NS["PID namespace: góc nhìn PID riêng"]
-    C2 -.-> NS2["PID namespace khác"]
+    C1 --> T["Threads created by processes"]
+    C2 --> B["Container B tasks"]
+    C1 -.-> NS["PID namespace: isolated PID view"]
+    C2 -.-> NS2["Separate PID namespace"]
 ```
 
-Khi container A đạt trần, một yêu cầu tạo task mới trong phạm vi của nó có thể bị kernel từ chối, dù container B còn khả năng tạo task theo hạn mức của B. Tính cô lập này chỉ có ý nghĩa khi PIDs controller được cấu hình và cưỡng chế đúng ở host/Engine.
+When container A hits its ceiling, requests to spawn new tasks inside it can be rejected by the kernel, while container B can still spawn tasks up to B's limit. This isolation holds only when the PIDs controller is properly configured and enforced by the host/Engine.
 
-**Giới hạn PIDs không bảo đảm host không bao giờ hết tài nguyên.** Một process có thể dùng quá nhiều CPU/memory/file descriptors, và nhiều container cùng có trần PIDs cao vẫn có thể làm host bị áp lực. Hệ thống còn có giới hạn cấp host và cgroup cha.
+**A PIDs limit does not guarantee the host can never run out of resources.** Even a single process can consume excessive CPU/memory/file descriptors, and many containers with high PIDs ceilings can still pressure the host. Host-level and parent-cgroup limits also apply.
 
-### 3.3 Cgroup v1 và cgroup v2
+### 3.3 Cgroup v1 and Cgroup v2
 
-Tên file kiểm soát PIDs có những điểm tương đồng nhưng đường dẫn có thể khác:
+Control file names look similar, though paths differ:
 
-| Cơ chế | Ví dụ file | Ý nghĩa |
+| Mechanism | Example File | Meaning |
 | --- | --- | --- |
-| Cgroup v2 | `pids.max` | Số task tối đa trong cgroup và phạm vi con, hoặc `max` nếu không đặt giới hạn ở cấp đó |
-| Cgroup v2 | `pids.current` | Số task hiện được tính trong cgroup và các cgroup con |
-| Cgroup v2 | `pids.events` | Bộ đếm sự kiện PIDs, thường có trường `max` cho lần yêu cầu tạo task bị từ chối do giới hạn |
-| Cgroup v1 PIDs | `pids.max`, `pids.current`, `pids.events` dưới mount của controller | Vai trò tương tự; vị trí mount và cách quan sát phụ thuộc hệ thống |
+| Cgroup v2 | `pids.max` | Maximum tasks in this cgroup and descendants, or `max` if unset at this level |
+| Cgroup v2 | `pids.current` | Current number of tasks accounted in this cgroup and descendants |
+| Cgroup v2 | `pids.events` | PIDs event counter, usually containing `max` for task-creation rejections due to the limit |
+| Cgroup v1 PIDs | `pids.max`, `pids.current`, `pids.events` under controller mount | Similar role; mount location and observability depend on the system |
 
-Ví dụ đường dẫn có thể gặp:
+Common paths you may encounter:
 
 ```text
-# Cgroup v2 trong một số Linux containers:
+# Cgroup v2 in some Linux containers:
 /sys/fs/cgroup/pids.max
 /sys/fs/cgroup/pids.current
 /sys/fs/cgroup/pids.events
 
-# Cgroup v1 ở một số môi trường:
+# Cgroup v1 in some environments:
 /sys/fs/cgroup/pids/pids.max
 /sys/fs/cgroup/pids/pids.current
 /sys/fs/cgroup/pids/pids.events
 ```
 
-Đây là các đường dẫn **thường gặp**, không cam kết container nào cũng mount những file này đúng vị trí hoặc cho phép đọc. Trên Docker Desktop, rootless Docker hoặc cgroup namespace tùy cấu hình, khả năng quan sát có thể khác. Không tự chỉnh file cgroup trên host khi chỉ cần đọc và chẩn đoán.
+These are **common** paths, not a guarantee every container mounts them at those exact locations or permits reading them. On Docker Desktop, rootless Docker, or custom cgroup namespaces, visibility may differ. Never edit host cgroup files when only reading and diagnosing.
 
-## 4. Vì sao sinh quá nhiều tiến trình là nguy hiểm?
+## 4. Why Is Spawning Too Many Processes Dangerous?
 
-### 4.1 Process leak và thread leak
+### 4.1 Process Leaks and Thread Leaks
 
-**Process leak** xảy ra khi ứng dụng tạo child processes liên tục nhưng không quản lý vòng đời hoặc không kết thúc/thu hồi chúng đúng cách. **Thread leak** tương tự ở mức luồng thực thi: thread mới được tạo, tồn tại lâu không cần thiết hoặc không được join/giải phóng.
+A **process leak** occurs when an application repeatedly spawns child processes without managing their lifecycle or terminating/reaping them properly. A **thread leak** is the execution-thread equivalent: new threads are created, linger unnecessarily, or are never joined/released.
 
-Các nguyên nhân điển hình:
+Typical causes:
 
-1. Mỗi HTTP request tạo một tiến trình thay vì dùng worker pool giới hạn.
-2. Một vòng retry gọi lại external command liên tục và không chờ lần trước kết thúc.
-3. Các lệnh nền được khởi động nhưng process cha không theo dõi/`wait`.
-4. Hệ thống giám sát nội bộ mở một thread riêng cho mỗi kết nối và không có timeout.
-5. Một scheduler kích hoạt cùng job mới trước khi job trước kết thúc.
-6. Một worker con gặp lỗi, supervisor ngay lập tức tạo worker thay thế liên tục (spawn loop).
-7. Chương trình nhận yêu cầu không tin cậy có thể bị khai thác để mở quá nhiều tiến trình/threads.
+1. Spawning a new process per HTTP request instead of using a bounded worker pool.
+2. A retry loop repeatedly invoking an external command without waiting for the prior one to exit.
+3. Background commands launched without the parent process tracking/`wait`ing on them.
+4. Internal monitors opening a dedicated thread per connection with no timeout.
+5. A scheduler firing a new job instance before the previous one finishes.
+6. A crashing worker causing a supervisor to endlessly respawn replacements (spawn loop).
+7. Untrusted inputs exploited to trigger excessive process/thread creation.
 
-### 4.2 Hiện tượng fork bomb
+### 4.2 Fork Bombs
 
-**Fork bomb** là mẫu lỗi hoặc tấn công mà tiến trình tạo thêm tiến trình con với tốc độ vượt khả năng tài nguyên, thường có đặc điểm tự khuếch đại. Không cần chạy một đoạn mã fork bomb để học giới hạn tài nguyên: **tạo số lượng tiến trình hữu hạn** và quan sát bộ đếm là đủ.
+A **fork bomb** is a bug or attack pattern where processes spawn child processes faster than resources allow, typically self-amplifying. You do not need to run fork bomb code to learn resource limits: **spawning a finite number of processes** and watching the counters is enough.
 
-Giới hạn PIDs có thể ngăn một container tạo thêm task khi đạt trần, hạn chế phạm vi ảnh hưởng của kiểu tiêu thụ này. Tuy nhiên, nó **không chữa** thuật toán tạo process bất thường; ứng dụng sẽ bắt đầu gặp lỗi spawn/fork và có thể không đáp ứng request.
+A PIDs limit stops a container from creating additional tasks at the ceiling, containing the blast radius. However, it **does not cure** buggy spawning logic; the app will begin seeing spawn/fork failures and stop serving requests properly.
 
-### 4.3 Các triệu chứng khi vượt giới hạn
+### 4.3 Symptoms When Exceeding the Limit
 
-Tùy runtime, ngôn ngữ, syscall và nguyên nhân, có thể gặp:
+Depending on runtime, language, syscall, and root cause, you may see:
 
 ```text
 fork: Resource temporarily unavailable
@@ -162,27 +162,27 @@ java.lang.OutOfMemoryError: unable to create native thread
 OSError: [Errno 11] Resource temporarily unavailable
 ```
 
-Đây là **ví dụ lỗi thường gặp**, không phải bằng chứng tự động rằng Docker đã chặn vì `--pids-limit`. Những nguyên nhân khác như memory pressure, `RLIMIT_NPROC`, kernel-wide process/thread limit hoặc cgroup cha cũng có thể gây lỗi tương tự.
+These are **common error examples**, not automatic proof that Docker blocked them due to `--pids-limit`. Other causes such as memory pressure, `RLIMIT_NPROC`, kernel-wide process/thread limits, or parent cgroups can trigger similar messages.
 
-Ở Linux, syscall tạo task như `fork`/`clone` thường trả lỗi kiểu `EAGAIN` khi gặp giới hạn số process/task. Chương trình phải xử lý lỗi có kiểm soát thay vì retry sát vòng lặp và làm host càng bị áp lực.
+On Linux, task-creation syscalls like `fork`/`clone` typically fail with `EAGAIN` when hitting process/task limits. Programs must handle errors gracefully instead of retrying in tight loops that worsen host pressure.
 
-### 4.4 Tác động lan sang healthcheck và công cụ debug
+### 4.4 Cascading Impact on Healthchecks and Debug Tools
 
-Khi container gần trần PIDs:
+When a container nears its PIDs ceiling:
 
-- Ứng dụng có thể không tạo được request handler hoặc worker mới.
-- Healthcheck dùng `sh`, `curl` hoặc chương trình con có thể **không khởi tạo được**, khiến trạng thái container chuyển `unhealthy`.
-- `docker exec` có thể bị từ chối hoặc lỗi nếu không còn chỗ tạo process mới trong cgroup.
-- Script shutdown hoặc cleanup có thể không chạy được theo kế hoạch.
-- PID 1 vẫn sống, nên `docker ps` có thể hiện `running` trong khi dịch vụ không phục vụ bình thường.
+- The app may fail to spawn new request handlers or workers.
+- Healthchecks relying on `sh`, `curl`, or helper binaries may **fail to launch**, flipping the container status to `unhealthy`.
+- `docker exec` can be rejected or fail if no task slot remains in the cgroup.
+- Shutdown or cleanup scripts may fail to run as planned.
+- PID 1 stays alive, so `docker ps` may report `running` even while the service stops serving traffic.
 
-Vì vậy cần chuẩn bị cách quan sát **từ phía Docker host/Engine** như `docker top`, `docker stats` và `docker inspect`, không phụ thuộc hoàn toàn vào việc exec được vào container.
+Therefore, prepare **Docker host/Engine-side** observability such as `docker top`, `docker stats`, and `docker inspect`, rather than relying solely on `docker exec` into the container.
 
-## 5. Thiết lập giới hạn bằng `docker run --pids-limit`
+## 5. Setting Limits With `docker run --pids-limit`
 
-### 5.1 Cú pháp cơ bản
+### 5.1 Basic Syntax
 
-Ví dụ Docker Engine Linux hỗ trợ PIDs controller:
+Example on a Linux Docker Engine supporting the PIDs controller:
 
 ```bash
 docker run -d \
@@ -195,23 +195,23 @@ docker run -d \
   sh -c 'sleep 300'
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `--pids-limit 64` yêu cầu áp dụng trần khoảng **64 tasks** trong cgroup container theo cơ chế kernel; **thread cũng có thể dùng hạn mức này**.
-- `--memory 128m` đặt giới hạn bộ nhớ riêng, không thay giới hạn PIDs.
-- `--cpus 0.5` kiểm soát quota CPU theo cơ chế được hỗ trợ, không thay số tasks.
-- `--init` chạy init process nhỏ để hỗ trợ chuyển tiếp tín hiệu và thu hồi các tiến trình con mồ côi.
-- `alpine:3.21` là image nhỏ phục vụ thí nghiệm; lệnh `sleep 300` giữ container chạy trong thời gian quan sát.
+- `--pids-limit 64` requests a ceiling of roughly **64 tasks** in the container cgroup per kernel rules; **threads also consume this limit**.
+- `--memory 128m` sets a separate memory limit; it does not replace the PIDs limit.
+- `--cpus 0.5` controls CPU quota where supported; it does not limit task count.
+- `--init` runs a small init process to forward signals and reap orphaned child processes.
+- `alpine:3.21` is a small image for experimentation; `sleep 300` keeps the container alive during observation.
 
-Ví dụ tạo một container mới; chỉ chạy trên Docker Engine thử nghiệm có quyền pull image. Nếu tên đã được sử dụng, chọn tên mới thay vì xóa một container không thuộc bài lab.
+This example creates a new container; run only on a test Docker Engine authorized to pull images. If the name is already taken, pick a new name rather than deleting an unrelated container.
 
-### 5.2 Không giới hạn nghĩa là sao?
+### 5.2 What Does "Unlimited" Mean?
 
-Khi không chỉ định `--pids-limit`, hạn mức hiệu lực phụ thuộc mặc định của Docker daemon, chính sách cgroup cha, cấu hình rootless/systemd và giới hạn kernel của host. Không được hiểu “không cấu hình” là **vô hạn về mặt vật lý** hoặc luôn có một mặc định giống nhau trên mọi Engine.
+When `--pids-limit` is omitted, the effective limit depends on the Docker daemon's defaults, parent cgroup policies, rootless/systemd configuration, and host kernel limits. Never interpret "not configured" as **physically infinite** or identical defaults across all Engines.
 
-Với nhiều phiên bản Docker Linux, giá trị âm thích hợp như `--pids-limit=-1` biểu thị không giới hạn ở cấp tùy chọn này; **không dùng làm cách khắc phục lâu dài** cho process leak. Hệ thống vẫn có giới hạn kernel, user, cgroup cha và tài nguyên vật lý.
+In many Linux Docker versions, an appropriate negative value like `--pids-limit=-1` indicates no limit at this flag level; **never use this as a long-term fix** for a process leak. Kernel, user, parent cgroup, and physical resource limits still apply.
 
-Kiểm tra tham số và khả năng hỗ trợ ở môi trường cụ thể:
+Verify flags and support in your specific environment:
 
 ```bash
 docker run --help
@@ -219,30 +219,30 @@ docker info
 docker version
 ```
 
-Trên Windows containers và các backend không dùng Linux cgroups theo cách thông thường, cấu hình/ý nghĩa của giới hạn tiến trình có thể khác hoặc không được hỗ trợ. Bài này tập trung **Linux containers trên Docker Engine hỗ trợ PIDs controller**.
+On Windows containers and backends not using Linux cgroups normally, process-limit configuration and semantics may differ or be unsupported. This lesson focuses on **Linux containers on Docker Engines supporting the PIDs controller**.
 
-### 5.3 Hạn mức không phải lệnh giết tiến trình
+### 5.3 The Limit Is Not a Process-Killing Command
 
-Khi đã đạt trần, PIDs controller thường **ngăn các tác vụ mới được tạo**. Nó không tự lựa chọn rồi giết một worker cũ để nhường chỗ. Các process hiện hữu có thể tiếp tục chạy và kết thúc bình thường, từ đó giải phóng hạn mức cho việc tạo task sau.
+Once the ceiling is reached, the PIDs controller typically **blocks creation of new tasks**. It does not select and kill an older worker to make room. Existing processes continue running and exiting normally, freeing slots for future tasks.
 
-Đây là khác biệt với một số cơ chế **memory OOM**, trong đó hệ thống có thể kết thúc process khi áp lực bộ nhớ vượt khả năng. Không coi lỗi fork vì PIDs là bằng chứng `OOMKilled`.
+This differs from **memory OOM**, where the system may terminate a process when memory pressure exceeds capacity. Do not treat fork failures from PIDs limits as evidence of `OOMKilled`.
 
-### 5.4 Thay đổi giới hạn container đang chạy
+### 5.4 Updating the Limit on a Running Container
 
-Docker cung cấp `docker update` để điều chỉnh một số ràng buộc tài nguyên cho container trên các Engine hỗ trợ:
+Docker provides `docker update` to adjust certain resource constraints on supporting Engines:
 
 ```bash
 docker update --pids-limit 96 pids-demo-006
 docker inspect --format '{{.HostConfig.PidsLimit}}' pids-demo-006
 ```
 
-Đây chỉ là thao tác minh họa trên **container lab của chính bạn**. Khả năng cập nhật và hạn chế theo nền tảng/phiên bản cần kiểm tra bằng `docker update --help`. Trên hệ thống thật, thay đổi giới hạn nên qua Compose/deployment configuration và quy trình rollout để tránh tình trạng cấu hình runtime khác file khai báo.
+This is purely an illustrative action on **your own lab container**. Check update capabilities and platform/version caveats via `docker update --help`. In real systems, limit changes should go through Compose/deployment manifests and rollout workflows so runtime settings do not drift from declared files.
 
-Giảm giới hạn thấp hơn số tasks đang chạy không tạo ra một cơ chế “thu hồi ngay các process dư”. Nó có thể khiến việc tạo task mới bị chặn cho tới khi số tasks xuống dưới ngưỡng, ảnh hưởng tới phục vụ request và điều khiển container.
+Lowering the limit below the currently running task count does not "immediately reap excess processes." Instead, new task creation is blocked until the active count drops below the new threshold, affecting request handling and container management.
 
-## 6. Docker Compose: cấu hình giới hạn có thể tái lập
+## 6. Docker Compose: Configuring Reproducible Limits
 
-Trong dự án Compose dùng Docker Engine Linux hỗ trợ tùy chọn, có thể đặt **`pids_limit`** trực tiếp ở service:
+In Compose projects running on Linux Docker Engines supporting the option, **`pids_limit`** can be set directly on a service:
 
 ```yaml
 services:
@@ -256,13 +256,13 @@ services:
     command: ["sh", "-c", "sleep 300"]
 ```
 
-- `pids_limit: 64` giới hạn số tasks theo cgroups cho container của service.
-- `init: true` thêm init process hỗ trợ signal forwarding và reaping; **init cũng chiếm một task**.
-- `mem_limit` và `cpus` bổ sung các giới hạn khác, không thay thế PIDs.
-- `restart: "no"` tránh tự khởi động lại sau khi container kết thúc trong bài lab.
-- `command` giữ chương trình hoạt động trong thời gian quan sát.
+- `pids_limit: 64` caps task count via cgroups for the service container.
+- `init: true` adds an init process for signal forwarding and reaping; **init itself consumes one task**.
+- `mem_limit` and `cpus` add complementary limits; they do not replace PIDs.
+- `restart: "no"` prevents automatic restarts after container exit in the lab.
+- `command` keeps the container alive during observation.
 
-Kiểm tra cấu hình sau khi tạo một project lab độc lập:
+Validate configuration after creating an isolated lab project:
 
 ```bash
 docker compose config
@@ -271,50 +271,50 @@ docker compose ps
 docker compose down
 ```
 
-`docker compose up -d` có thể tạo container/network; chỉ chạy trong thư mục lab và Engine được phép. `docker compose down` trong bài này không có volume dữ liệu cần dọn. Đừng dùng `docker compose down --volumes` như thói quen ở một dự án có dữ liệu thực.
+`docker compose up -d` can create containers/networks; run only inside the lab directory on an authorized Engine. `docker compose down` here has no data volumes to remove. Never run `docker compose down --volumes` out of habit on a project holding real data.
 
-Khi thay `pids_limit` trong Compose, cần **áp dụng/recreate** container theo quy trình triển khai phù hợp để cấu hình có hiệu lực ổn định. `docker compose restart` đơn thuần không bảo đảm mọi thay đổi trong service definition được áp dụng.
+When changing `pids_limit` in Compose, **apply/recreate** the container through the appropriate deployment workflow so the change takes effect reliably. A plain `docker compose restart` does not guarantee all service definition changes are applied.
 
-### 6.1 Một bản Compose không quyết định mọi môi trường
+### 6.1 One Compose File Does Not Govern Every Environment
 
-Docker Compose standalone và việc triển khai dưới Docker Swarm/Kubernetes có những schema/hành vi resource limits khác nhau. Không mặc định `pids_limit` trên Compose standalone đồng nghĩa có một trường tương ứng được mọi orchestrator chấp nhận.
+Standalone Docker Compose and deployments under Docker Swarm/Kubernetes have different resource-limit schemas and behaviors. Do not assume `pids_limit` in standalone Compose implies an identical field accepted by every orchestrator.
 
-Trong hệ thống có quản lý container bên ngoài, cần kiểm tra cách nền tảng đó áp dụng PIDs controller và giới hạn cấp pod/service/node. Không copy một cấu hình Compose sang công cụ khác rồi cho rằng khả năng cưỡng chế giống hệt.
+In externally managed container platforms, check how that platform applies the PIDs controller and pod/service/node limits. Never copy a Compose config to another orchestrator assuming identical enforcement.
 
-## 7. Giới hạn PIDs khác CPU, RAM, ulimit và PID namespace
+## 7. PIDs Limit vs. CPU, RAM, Ulimit, and PID Namespace
 
-### 7.1 Ma trận đối chiếu
+### 7.1 Comparison Matrix
 
-| Cơ chế | Tài nguyên hoặc phạm vi | Khi đạt ngưỡng | Có thể thay `--pids-limit`? |
+| Mechanism | Resource or Scope | When Threshold Reached | Can Replace `--pids-limit`? |
 | --- | --- | --- | --- |
-| `--pids-limit` | Số Linux tasks trong cgroup container và phạm vi con | Tạo task mới bị từ chối theo hạn mức hiệu lực | **Đây là cơ chế đúng mục đích** |
-| `--cpus` / CPU quota | Phần CPU container được dùng theo thời gian | Throttling/chậm thực thi | Không |
-| `--memory` | Bộ nhớ cgroup container | Reclaim, OOM hoặc thất bại cấp phát tùy tình huống | Không |
-| `--ulimit nproc` / `RLIMIT_NPROC` | Giới hạn process/thread theo **real user ID** trong ngữ nghĩa Linux, có ngoại lệ | Spawn/thread creation có thể bị từ chối | **Không tương đương, không đảm bảo cô lập per-container** |
-| `--ulimit nofile` | Số file descriptors mà một process có thể mở | Mở file/socket mới lỗi | Không |
-| PID namespace | Góc nhìn và cô lập định danh process | Không định nghĩa một quota task nhỏ | Không |
-| Host `kernel.pid_max` và giới hạn hệ thống | Không gian PID/threads cấp host | Tạo process có thể lỗi ở cấp toàn host | Không thay chính sách riêng từng container |
+| `--pids-limit` | Number of Linux tasks in the container cgroup and descendants | New task creation rejected per effective limit | **This is the purpose-built mechanism** |
+| `--cpus` / CPU quota | CPU time share over time | Throttling / slower execution | No |
+| `--memory` | Container cgroup memory | Reclaim, OOM, or allocation failure depending on case | No |
+| `--ulimit nproc` / `RLIMIT_NPROC` | Process/thread limit per **real user ID** in Linux semantics, with exceptions | Spawn/thread creation may be rejected | **Not equivalent; does not guarantee per-container isolation** |
+| `--ulimit nofile` | Number of file descriptors a process can open | Opening new files/sockets fails | No |
+| PID namespace | Process visibility and ID isolation | Does not define a small task quota | No |
+| Host `kernel.pid_max` and system limits | Host-wide PID/thread space | Process creation can fail host-wide | Does not replace per-container policy |
 
-Giới hạn theo tài nguyên cần được thiết kế **kết hợp**, vì workload tiêu thụ cả CPU, RAM, descriptors, I/O, sockets và số tasks.
+Resource limits must be designed **together**, because workloads consume CPU, RAM, descriptors, I/O, sockets, and task slots simultaneously.
 
-### 7.2 Vì sao `nproc` không thay `pids-limit`?
+### 7.2 Why Doesn't `nproc` Replace `pids-limit`?
 
-`RLIMIT_NPROC` có hành vi dựa vào real UID và các quy tắc/ngoại lệ của Linux; không phải bộ đếm độc lập tuyệt đối chỉ của một Docker container. Trong một số trường hợp, những process cùng UID ở nhiều nơi có thể ảnh hưởng nhau; tài khoản đặc quyền hoặc capabilities đặc biệt có thể được miễn áp dụng theo quy tắc kernel.
+`RLIMIT_NPROC` operates based on real UID and Linux-specific rules/exceptions; it is not an isolated counter exclusively for one Docker container. In some cases, processes sharing the same UID across contexts can affect one another; privileged accounts or certain capabilities can be exempted by kernel rules.
 
-Vì vậy, muốn hạn chế số task trong **phạm vi cgroup container**, dùng **PIDs controller**, không chỉ dựa vào:
+Therefore, to restrict task counts within **a container's cgroup scope**, use the **PIDs controller**, not merely:
 
 ```bash
-# Ví dụ cú pháp để nhận diện, không phải cấu hình thay thế pids-limit.
+# Syntax example for recognition, not a replacement for pids-limit.
 docker run --ulimit nproc=64:64 alpine:3.21 true
 ```
 
-Lệnh trên không tự mang lại giới hạn PIDs cgroup tương đương. Nếu cần `nproc` cho một chính sách riêng, hãy áp dụng có hiểu biết về UID/capabilities và thử nghiệm thực tế.
+That command does not deliver equivalent cgroup PIDs isolation. If you need `nproc` for a specific policy, apply it understanding UID/capability rules and test in practice.
 
-### 7.3 Không suy diễn `OOMKilled` từ lỗi không tạo được thread
+### 7.3 Do Not Infer `OOMKilled` From Thread-Creation Failures
 
-Một runtime có thể in chữ “out of memory” dù nguyên nhân trực tiếp là **không tạo được native thread** vì số tasks, user limit, thiếu native memory hoặc ràng buộc kernel.
+A runtime may print "out of memory" even when the immediate cause is **inability to spawn a native thread** due to task limits, user limits, native memory shortage, or kernel constraints.
 
-Để phân biệt, cần kết hợp:
+To distinguish them, check together:
 
 ```bash
 docker inspect --format '{{.State.Status}} {{.State.OOMKilled}} {{.State.ExitCode}}' pids-demo-006
@@ -322,119 +322,119 @@ docker inspect --format '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}}' pids-
 docker stats --no-stream pids-demo-006
 ```
 
-Một container còn `running` và `OOMKilled=false` vẫn có thể đang gặp lỗi không tạo thêm process do PIDs cap. Ngược lại, exit code 137 chỉ nói rằng tiến trình bị `SIGKILL` trong bối cảnh nhất định, **không tự chứng minh OOM**.
+A container that is still `running` with `OOMKilled=false` may still be failing to spawn new processes due to a PIDs cap. Conversely, exit code 137 only says a process received `SIGKILL` in some context—**it does not prove OOM on its own**.
 
-## 8. PID 1, zombie processes và việc thu hồi tiến trình con
+## 8. PID 1, Zombie Processes, and Child Process Reaping
 
-### 8.1 Vòng đời tiến trình con
+### 8.1 Child Process Lifecycle
 
-Khi process cha tạo child, thường cần xử lý kết quả/exit status của child bằng các cơ chế như `wait`, `waitpid` hoặc API tương ứng. Nếu child đã kết thúc nhưng cha chưa thu nhận trạng thái của nó, child có thể tồn tại ở dạng **zombie** cho đến khi được reap.
+When a parent process spawns a child, it normally collects the child's exit status via `wait`, `waitpid`, or equivalent APIs. If the child exits yet the parent has not collected its status, the child can remain as a **zombie** until reaped.
 
-Một child mồ côi (orphan) khi cha kết thúc có thể được nhận bởi process init/subreaper thích hợp. Trong PID namespace container, **PID 1 có trách nhiệm đặc biệt đối với vòng đời các tiến trình được nhận**.
+An orphaned child whose parent exited is adopted by an appropriate init/subreaper process. Inside a container's PID namespace, **PID 1 carries special responsibility for the lifecycle of adopted processes**.
 
-Zombies có thể làm rối process table/giám sát và là dấu hiệu xử lý vòng đời kém. Việc chúng xuất hiện trong bộ đếm PIDs của cgroup tại một thời điểm phụ thuộc trạng thái kernel/cgroup accounting; vì vậy **không lấy số zombie trong `ps` làm công thức duy nhất để tính `pids.current`**. Quan trọng là ứng dụng/supervisor phải thu hồi child đúng cách.
+Zombies clutter process tables/monitoring and signal poor lifecycle handling. Whether they count toward cgroup PIDs accounting at any instant depends on kernel/cgroup accounting specifics; hence **do not treat zombie counts in `ps` as a direct formula for `pids.current`**. What matters is that the application/supervisor properly reaps children.
 
-### 8.2 Vai trò của `--init`
+### 8.2 Role of `--init`
 
-Khi chạy:
+When running:
 
 ```bash
 docker run --init --pids-limit 64 alpine:3.21 sh -c 'sleep 300'
 ```
 
-Docker khởi chạy một init process nhỏ có chức năng chuyển tiếp tín hiệu và reap các tiến trình mồ côi mà nó nhận. Điều này giúp xử lý nhiều lỗi phổ biến liên quan PID 1 và child processes.
+Docker starts a tiny init process that forwards signals and reaps orphaned processes it adopts. This solves many common PID 1 and child-process bugs.
 
-**Nhưng `--init` không tự:**
+**However, `--init` does not automatically:**
 
-- Chặn ứng dụng tạo quá nhiều worker hoặc thread.
-- Tự sửa lỗi gọi subprocess liên tục.
-- Thiết lập `--pids-limit` nếu không có cấu hình riêng.
-- Đảm bảo child mà ứng dụng vẫn sở hữu được thu hồi khi ứng dụng bỏ quên `wait`.
-- Thay thế logic shutdown, timeout hoặc supervision của ứng dụng.
+- Stop an application from spawning too many workers or threads.
+- Fix bugs that continuously invoke subprocesses.
+- Set `--pids-limit` unless explicitly configured.
+- Reap children still owned by a living application that forgot to call `wait`.
+- Replace application shutdown logic, timeouts, or supervision.
 
-Nên dùng các công cụ/quy tắc đúng vai trò: init cho reaping/signal forwarding, PIDs controller cho trần task và ứng dụng cho lifecycle/backpressure.
+Use each tool/practice in its proper role: init for reaping/signal forwarding, the PIDs controller for task ceilings, and the application for lifecycle/backpressure.
 
-### 8.3 PID 1 và tín hiệu khi stop container
+### 8.3 PID 1 and Signals During Container Stop
 
-Docker thường gửi tín hiệu dừng tới process khởi đầu của container, đợi một khoảng thời gian, rồi có thể dùng tín hiệu mạnh hơn nếu process không thoát. Một shell wrapper làm PID 1 và không chuyển tiếp tín hiệu đúng có thể khiến child bị kết thúc đột ngột hoặc không có thời gian cleanup.
+Docker typically sends a stop signal to the container's initial process, waits a grace period, and then sends a stronger signal if it has not exited. A shell wrapper running as PID 1 that fails to forward signals can cause children to be killed abruptly without cleanup time.
 
-Khuyến nghị:
+Recommendations:
 
-- Dùng **exec form** cho `ENTRYPOINT`/`CMD` khi hợp lý.
-- Nếu shell script khởi động server, dùng `exec server ...` ở bước cuối khi đúng kịch bản.
-- Có handler cho `SIGTERM` và cơ chế graceful shutdown.
-- Reap các subprocess/worker do ứng dụng tạo.
-- Đặt thời gian shutdown phù hợp với công việc và tài nguyên.
+- Use **exec form** for `ENTRYPOINT`/`CMD` where appropriate.
+- If a shell script launches the server, finish with `exec server ...` when fitting the scenario.
+- Handle `SIGTERM` and implement graceful shutdown.
+- Reap subprocesses/workers created by the application.
+- Tune shutdown grace periods to match active work and resources.
 
-Một quá trình shutdown tốt có thể làm giảm zombie, work còn dang dở và hiện tượng process tồn tại lâu sau khi request kết thúc.
+Clean shutdown reduces zombies, half-finished work, and lingering processes after requests end.
 
-## 9. Ước lượng trần PIDs phù hợp với workload
+## 9. Estimating an Appropriate PIDs Ceiling for a Workload
 
-### 9.1 Không chọn 16, 64 hay 1.024 chỉ vì là số tròn
+### 9.1 Do Not Pick 16, 64, or 1,024 Just Because They Are Round Numbers
 
-Giới hạn quá thấp làm dịch vụ hợp lệ không tạo được worker, thread hoặc healthcheck. Giới hạn quá cao giảm khả năng khoanh vùng khi phát sinh fork bomb hoặc thread leak.
+Too low a limit blocks legitimate services from spawning workers, threads, or healthchecks. Too high a limit weakens containment during a fork bomb or thread leak.
 
-Một cách ước lượng:
+One estimation model:
 
 ```text
 PIDs budget =
-  tasks của PID 1 / init và chương trình chính
-+ tasks của worker processes
-+ threads do các process tạo ra
-+ helper processes / healthchecks / CLI exec cần thiết
-+ độ dư cho peak hợp lệ và shutdown / recovery
+  tasks for PID 1 / init and main process
++ tasks for worker processes
++ threads created across processes
++ helper processes / healthchecks / required exec CLI commands
++ headroom for valid peaks and shutdown / recovery
 ```
 
-Đây là **mô hình sizing**; không phải công thức chính xác cho mọi runtime. Một worker Java có thể tạo nhiều thread; một process Python có thể ít thread nhưng tạo nhiều worker process; một thư viện native có thể tạo background threads mà người viết ứng dụng không nhìn thấy ngay.
+This is a **sizing model**, not an exact formula for every runtime. A Java worker may spawn many threads; a Python process may spawn few threads yet many worker processes; a native library may spawn background threads not immediately obvious to the author.
 
-### 9.2 Ví dụ sizing có số liệu minh họa
+### 9.2 Illustrative Sizing Example
 
-Giả sử theo đo đạc thực tế ở tải cao hợp lệ, một container có:
+Suppose measurements under valid peak load show a container uses:
 
-| Thành phần | Số tasks minh họa |
+| Component | Illustrative Task Count |
 | --- | ---: |
-| Init và tiến trình chính | 2 |
-| 8 worker processes, mỗi worker có 2 threads | 16 |
-| Logging/metrics/helper và background threads | 8 |
-| Healthcheck, lệnh quản trị, burst tạm thời | 10 |
-| **Nhu cầu dự kiến khi peak** | **36** |
+| Init and main process | 2 |
+| 8 worker processes, 2 threads each | 16 |
+| Logging/metrics/helper and background threads | 8 |
+| Healthchecks, admin commands, temporary bursts | 10 |
+| **Expected peak demand** | **36** |
 
-Có thể thử nghiệm mức trần **64 tasks** trong staging để có khoảng dư và quan sát lỗi/cảnh báo. Con số 64 **không phải khuyến nghị mặc định cho mọi dịch vụ**. Nếu runtime Java cần hàng trăm thread hoặc worker process nhiều hơn, giới hạn 64 sẽ quá thấp.
+You might test a **64-task** ceiling in staging to allow headroom and watch errors/warnings. The number 64 **is not a universal default recommendation**. If a Java runtime needs hundreds of threads or more workers, 64 will be far too low.
 
-Trước khi đặt trần production, hãy đo:
+Before setting a production ceiling, measure:
 
-- `docker stats` trong idle, peak hợp lệ và lúc scale/redeploy.
-- PIDs hiện tại, mức đỉnh và tốc độ tăng theo thời gian.
-- Số thread/worker tối đa theo cấu hình ứng dụng.
-- Sự gia tăng khi dùng healthcheck, log agent, subprocess và rolling shutdown.
-- Ảnh hưởng của giới hạn cgroup cha và số container trên một host.
+- `docker stats` at idle, normal peak, and during scale/redeploy.
+- Current PIDs, peaks, and growth rate over time.
+- Maximum configured workers/threads in application settings.
+- Increases during healthchecks, log agents, subprocesses, and rolling shutdowns.
+- Interaction with parent cgroup limits and total container density per host.
 
-### 9.3 Hạn mức tổng ở cấp host/parent
+### 9.3 Aggregate Limits at the Host/Parent Level
 
-Giả sử host chạy 40 container, mỗi container đặt `--pids-limit 500`. Tổng mức tối đa lý thuyết lớn hơn nhiều so với khả năng host ở một thời điểm. Một cgroup/systemd unit cấp cha có thể áp mức thấp hơn và từ chối tạo task trước khi từng container chạm trần riêng.
+Suppose a host runs 40 containers, each with `--pids-limit 500`. Their theoretical sum far exceeds what the host can sustainably manage at one time. A parent cgroup or systemd unit may enforce a lower cap and reject task creation before any individual container hits its own ceiling.
 
-Cần thiết kế **capacity ở cả cấp container và host**, có headroom cho Docker daemon, SSH, logging, monitoring và tác vụ khôi phục sự cố. Không phân phối quota lớn hơn nguồn thực quá mức mà không có kế hoạch kiểm soát.
+Design **capacity at both container and host levels**, leaving headroom for the Docker daemon, SSH, logging, monitoring, and incident recovery. Avoid heavily oversubscribing quotas without active controls.
 
-## 10. Quan sát số process và thread bằng Docker
+## 10. Observing Process and Thread Counts With Docker
 
-### 10.1 `docker stats` và cột PIDS
+### 10.1 `docker stats` and the PIDS Column
 
 ```bash
 docker stats --no-stream pids-demo-006
 ```
 
-Docker CLI thường hiển thị cột `PIDS` cho Linux containers. Giá trị này phản ánh số tasks đang được tính cho container ở góc nhìn của Engine; **không nên hiểu là số process ứng dụng độc lập** vì có thể bao gồm threads.
+The Docker CLI typically displays a `PIDS` column for Linux containers. This reflects the number of tasks accounted to the container from the Engine's perspective; **do not read it as strictly independent application processes**, since it can include threads.
 
-Ví dụ **bảng minh họa**:
+**Illustrative table** example:
 
 ```text
 NAME           CPU %   MEM USAGE / LIMIT    PIDS
 pids-demo-006  0.01%   2.5MiB / 128MiB     11
 ```
 
-Đây không phải dữ liệu đã đo từ môi trường người học. Nếu PIDS tăng từ 11 lên 40 rồi 63 trong khi workload không đổi, đó là dấu hiệu cần điều tra; không thể kết luận process leak chỉ từ một snapshot đơn lẻ.
+This is not measured output from your machine. If `PIDS` climbs from 11 to 40 and then 63 under constant workload, investigate; however, you cannot diagnose a process leak from a single snapshot alone.
 
-Có thể dùng format để tập trung vào các cột:
+You can format output to focus on specific columns:
 
 ```bash
 docker stats --no-stream \
@@ -442,19 +442,19 @@ docker stats --no-stream \
   pids-demo-006
 ```
 
-Tùy phiên bản CLI, các trường format và khả năng hiện PIDS cần kiểm tra bằng tài liệu/help của CLI đang dùng.
+Check your CLI version's docs/help for exact format fields and `PIDS` support.
 
-### 10.2 `docker top` xem process từ phía Engine
+### 10.2 `docker top` Inspects Processes From the Engine Side
 
 ```bash
 docker top pids-demo-006
 ```
 
-Lệnh này đọc thông tin process qua Docker Engine/host và **không cần spawn một shell bên trong container** như `docker exec`. Vì vậy nó đặc biệt hữu ích khi container đang gần hoặc đã chạm PIDs limit, nơi `exec` có thể thất bại.
+This command reads process info through the Docker Engine/host and **does not spawn a shell inside the container** like `docker exec`. Thus it is especially useful when a container is near or at its PIDs limit, where `exec` may fail.
 
-Kết quả và cách hiển thị PID/PPID là **góc nhìn của Engine/host**, không nhất thiết trùng PID nhìn trong container. Một số runtime dùng nhiều thread nhưng output `docker top` đơn giản chưa liệt kê từng thread; cần thêm metric cgroup hoặc công cụ hệ thống phù hợp.
+Output and PID/PPID values reflect the **Engine/host perspective**, not necessarily the PIDs seen inside the container. Some runtimes use many threads that a basic `docker top` output does not list individually; supplement with cgroup metrics or appropriate OS tools.
 
-### 10.3 `docker inspect` để xem cấu hình thay vì đoán
+### 10.3 `docker inspect` to Read Config Instead of Guessing
 
 ```bash
 docker inspect --format '{{.HostConfig.PidsLimit}}' pids-demo-006
@@ -462,18 +462,18 @@ docker inspect --format '{{.HostConfig.Init}}' pids-demo-006
 docker inspect --format '{{.State.Status}} {{.State.OOMKilled}}' pids-demo-006
 ```
 
-Các trường giúp phân biệt:
+These fields distinguish:
 
-- **PidsLimit:** giá trị giới hạn đã cấu hình cho container.
-- **Init:** có dùng init theo HostConfig hay không.
-- **State.Status:** container đang running/exited hoặc trạng thái khác.
-- **OOMKilled:** dấu hiệu container bị OOM theo báo cáo của Engine khi có, không phải kết luận về PIDs.
+- **PidsLimit:** configured limit for the container.
+- **Init:** whether init is enabled per `HostConfig`.
+- **State.Status:** whether the container is running/exited or in another state.
+- **OOMKilled:** whether the Engine recorded an OOM kill, unrelated to PIDs conclusions.
 
-`HostConfig.PidsLimit` phản ánh cấu hình Docker. Để xác định **giới hạn cgroups thực sự hiệu lực**, cần xem thêm bộ đếm/kernel khi môi trường cho phép.
+`HostConfig.PidsLimit` reflects Docker's stored configuration. To confirm the **effective cgroup limit**, inspect kernel counters where the environment permits.
 
-### 10.4 Bộ đếm cgroup bên trong container
+### 10.4 Cgroup Counters Inside the Container
 
-Nếu cgroup v2 được mount và các file có thể đọc:
+If cgroup v2 is mounted and files are readable:
 
 ```bash
 docker exec pids-demo-006 sh -c '
@@ -487,9 +487,9 @@ docker exec pids-demo-006 sh -c '
 '
 ```
 
-Ở cgroup v1, có thể thử các file dưới `/sys/fs/cgroup/pids/`; chỉ đọc những gì tồn tại và được phép. Image tối giản có thể không có shell/cat, còn container đã chạm PIDs limit có thể không exec được. Khi đó sử dụng công cụ giám sát ở host/Engine hoặc metrics cgroup mà hệ thống đã thu thập sẵn.
+On cgroup v1, try files under `/sys/fs/cgroup/pids/`; read only what exists and is allowed. Minimal images may lack shell/`cat`, and a container at its PIDs limit may reject `exec`. In that case, use host/Engine-side monitoring or pre-collected cgroup metrics.
 
-Ví dụ output minh họa:
+Illustrative output:
 
 ```text
 /sys/fs/cgroup/pids.max
@@ -500,19 +500,19 @@ Ví dụ output minh họa:
 max 0
 ```
 
-`pids.events` có bộ đếm **cộng dồn** cho các sự kiện tương ứng; để xác định một đợt vượt giới hạn cần so sánh **giá trị trước và sau** trong cùng cgroup. Không coi một số `max` khác 0 từ quá khứ là lỗi đang xảy ra ngay lúc đọc.
+`pids.events` holds **cumulative** counters for those events; to confirm a recent limit hit, compare **before and after values** in the same cgroup. Do not treat a historical non-zero `max` as an active error occurring at the exact moment you read it.
 
-### 10.5 Có phải `docker events` luôn báo “PIDs limit exceeded”?
+### 10.5 Does `docker events` Always Report "PIDs limit exceeded"?
 
-Không. Không nên chờ Docker Engine phát một sự kiện lifecycle tên “pids-limit-hit” cho mọi lần fork bị từ chối. `docker events` giúp theo dõi start, die, health status và những thay đổi Engine hỗ trợ, nhưng **PIDs cgroup events, application logs và metrics** mới là nguồn thích hợp để xác minh giới hạn tasks.
+No. Do not expect Docker Engine to emit a lifecycle event named "pids-limit-hit" for every rejected fork. `docker events` tracks start, die, health status, and supported Engine changes, while **PIDs cgroup events, application logs, and metrics** are the right sources to confirm task-limit rejections.
 
-## 11. Thực hành A: tạo một số child processes hữu hạn
+## 11. Lab A: Spawning a Finite Number of Child Processes
 
-**Mục tiêu:** quan sát số tasks tăng lên khi shell tạo các tiến trình con, đồng thời giới hạn container bằng cgroups và kiểm tra từ ngoài. Đây là bài lab **an toàn với số tiến trình hữu hạn**, không có vòng tự nhân bản không giới hạn.
+**Objective:** observe task count increasing as the shell spawns child processes while constraining the container via cgroups and inspecting from outside. This is a **safe lab with a finite process count**, with no unbounded self-replication loop.
 
-**Điều kiện:** Docker Engine Linux thử nghiệm hỗ trợ `--pids-limit`, tài nguyên CPU/RAM còn đủ, có thể pull `alpine:3.21`. Các lệnh dành cho shell kiểu POSIX; khi dùng PowerShell trên Windows có thể dùng các lệnh Docker riêng lẻ và giữ phần shell script nguyên vẹn trong dấu nháy thích hợp. Không thực hiện trên Docker host dùng chung đang quá tải.
+**Prerequisites:** A test Linux Docker Engine supporting `--pids-limit`, sufficient CPU/RAM, and ability to pull `alpine:3.21`. Commands assume a POSIX shell; on PowerShell on Windows, invoke individual Docker commands and keep inner shell scripts properly quoted. Do not run on an overloaded shared Docker host.
 
-### Bước 1 — Xác nhận context và tên lab
+### Step 1 — Confirm Context and Lab Name
 
 ```bash
 docker context show
@@ -520,9 +520,9 @@ docker ps -a --filter name=pids-demo-006
 docker run --help
 ```
 
-Nếu đã có container cùng tên, **không xóa** khi chưa xác định owner; hãy chọn tên lab mới và dùng thống nhất.
+If a container with that name already exists, **do not delete it** without verifying ownership; pick a new lab name and use it consistently.
 
-### Bước 2 — Tạo container giới hạn 64 tasks
+### Step 2 — Create a Container Limited to 64 Tasks
 
 ```bash
 docker run -d \
@@ -535,7 +535,7 @@ docker run -d \
   sh -c 'sleep 300'
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker inspect --format '{{.HostConfig.PidsLimit}}' pids-demo-006
@@ -543,11 +543,11 @@ docker stats --no-stream pids-demo-006
 docker top pids-demo-006
 ```
 
-Một container có `--init` thường có ít nhất một init task và một process phục vụ chương trình chính. Con số thực còn phụ thuộc image/runtime và thời điểm đo.
+A container with `--init` typically has at least one init task and one main-program process. Exact counts vary with image/runtime and sampling timing.
 
-### Bước 3 — Tạo đúng tám tiến trình con ngủ tạm thời
+### Step 3 — Spawn Exactly Eight Temporary Sleeping Child Processes
 
-Mở **terminal A** trên máy có Docker CLI:
+Open **terminal A** on the machine with the Docker CLI:
 
 ```bash
 docker exec pids-demo-006 sh -c '
@@ -560,9 +560,9 @@ docker exec pids-demo-006 sh -c '
 '
 ```
 
-Lệnh chạy nhiều nhất **8 child processes `sleep`** ở một thời điểm trong vòng lặp này và kết thúc khi chúng hoàn thành. Nó không tự gọi lại chính script và không tạo một cây process theo cấp số nhân.
+This loop spawns at most **8 `sleep` child processes** concurrently and exits once they finish. It does not recursively call itself or create an exponential process tree.
 
-Trong khi terminal A đang chờ, mở **terminal B**:
+While terminal A is waiting, open **terminal B**:
 
 ```bash
 docker stats --no-stream pids-demo-006
@@ -570,9 +570,9 @@ docker top pids-demo-006
 docker inspect --format '{{.HostConfig.PidsLimit}}' pids-demo-006
 ```
 
-Quan sát mong đợi: `PIDS` tăng so với lúc idle, còn trần vẫn là 64. Sau khi các `sleep 25` kết thúc và được `wait`, số tasks giảm. Không cần đưa container đến sát trần để hiểu mối liên hệ giữa child processes và bộ đếm.
+Expected observation: `PIDS` rises compared to idle while the ceiling remains 64. After the `sleep 25` processes exit and are reaped by `wait`, task count drops. You do not need to push the container up against the ceiling to see the relationship between child processes and the counter.
 
-### Bước 4 — Xem cgroup khi điều kiện cho phép
+### Step 4 — Inspect Cgroups When Permitted
 
 ```bash
 docker exec pids-demo-006 sh -c '
@@ -586,33 +586,33 @@ docker exec pids-demo-006 sh -c '
 '
 ```
 
-Nếu không có file ở đường dẫn giả định hoặc không thể exec, ghi nhận giới hạn môi trường. Không tự remount/đổi quyền host chỉ để chạy một bài lab.
+If files do not exist at those assumed paths or `exec` fails, note the environment limitation. Do not remount or alter host permissions just to run a lab.
 
-### Bước 5 — Dọn container của lab
+### Step 5 — Clean Up the Lab Container
 
 ```bash
 docker rm -f pids-demo-006
 ```
 
-Chỉ xóa container **đúng do bài lab tạo**. Lệnh `docker rm -f` có thể kết thúc process đang chạy ngay, nên không sử dụng cho workload production hoặc tên chưa xác minh. Không dùng `docker system prune` để dọn bài này.
+Remove **only the container created by this lab**. `docker rm -f` terminates running processes immediately, so never run it on production workloads or unverified names. Do not use `docker system prune` to clean up this exercise.
 
-### Kết quả cần tự ghi
+### Record Your Observations
 
-| Thời điểm | `docker stats PIDS` | `pids.current` nếu xem được | `pids.max` | Nhận xét |
+| Moment | `docker stats PIDS` | `pids.current` (if readable) | `pids.max` | Notes |
 | --- | --- | --- | --- | --- |
-| Ngay sau khi chạy container | Người học tự điền | Người học tự điền | 64 khi được áp dụng | Idle |
-| Khi có 8 `sleep` đang chạy | Người học tự điền | Người học tự điền | 64 | Child processes đang tồn tại |
-| Sau khi `wait` hoàn tất | Người học tự điền | Người học tự điền | 64 | Tasks đã được thu hồi |
+| Right after container starts | Fill in observed value | Fill in observed value | 64 when enforced | Idle |
+| While 8 `sleep`s are running | Fill in observed value | Fill in observed value | 64 | Child processes active |
+| After `wait` finishes | Fill in observed value | Fill in observed value | 64 | Tasks reaped |
 
-Các số thực tế có thể thay đổi do init, shell exec, các tasks do runtime tạo và thời điểm quan sát. Không coi số PIDS phải đúng một giá trị cố định mới là bài lab thành công.
+Actual numbers can vary due to init, shell exec, runtime-created tasks, and sampling timing. Do not treat hitting one exact magic `PIDS` number as the definition of lab success.
 
-## 12. Thực hành B: xác nhận giới hạn bằng một phép thử có trần
+## 12. Lab B: Confirming the Limit With a Bounded Test
 
-**Mục tiêu:** trong một container tách biệt, cố gắng khởi tạo **tối đa 20 lệnh `sleep`**, với trần PIDs chỉ **12**. Phép thử vẫn **hữu hạn** cả số lần sinh tiến trình lẫn thời gian chạy; tuyệt đối không thực hiện fork bomb tự nhân bản.
+**Objective:** inside an isolated container, attempt to spawn **at most 20 `sleep` commands** under a PIDs ceiling of only **12**. The test stays **finite** in both spawn attempts and duration; never execute a self-replicating fork bomb.
 
-Chỉ thực hiện trên **Engine lab riêng**, không ở host nhạy cảm hoặc container đang phục vụ ứng dụng thật. Nếu môi trường Docker/rootless không cưỡng chế cgroup như mong muốn, dừng và ghi nhận, không tăng mức tạo task để “ép” host lỗi.
+Run only on a **dedicated lab Engine**, never on sensitive hosts or containers serving real applications. If Docker/rootless mode does not enforce cgroups as expected, stop and record that finding rather than scaling spawns up to "force" the host to fail.
 
-### 12.1 Ví dụ có hạn mức thấp
+### 12.1 Low-Limit Example
 
 ```bash
 docker run --rm \
@@ -632,257 +632,256 @@ docker run --rm \
   '
 ```
 
-Điều cần hiểu:
+What to understand:
 
-- Vòng lặp có **tối đa 20 lần** thử chạy `sleep`, không có nhánh tự nhân bản vô tận.
-- Mỗi `sleep` sống khoảng 12 giây nếu được tạo thành công.
-- Trần 12 tasks bao gồm init/shell và các task khác thuộc cgroup, nên không có bảo đảm đúng 12 `sleep` chạy.
-- Khi chạm trần, shell có thể báo lỗi kiểu `can't fork`/`Resource temporarily unavailable`; một số shell có thể dừng script sớm.
-- `--rm` dọn container sau khi kết thúc, nên bài thử tập trung vào việc quan sát stdout/stderr. Muốn xem `pids.events` trong lúc chạy, phải có kênh giám sát cgroup phù hợp được chuẩn bị trước, không phụ thuộc `docker exec` lúc trần đã đầy.
+- The loop makes **at most 20 attempts** to launch `sleep`, with zero infinite replication branches.
+- Each `sleep` lives roughly 12 seconds if successfully spawned.
+- The 12-task ceiling includes init/shell and other tasks in the cgroup, so there is no guarantee exactly 12 `sleep`s launch.
+- Upon hitting the ceiling, the shell may report errors like `can't fork`/`Resource temporarily unavailable`; some shells may exit the script early.
+- `--rm` cleans up the container upon exit, so this test focuses on observing stdout/stderr. To watch `pids.events` during execution, prepare an appropriate cgroup monitoring channel beforehand rather than relying on `docker exec` once the ceiling is full.
 
-Đây **không phải cách đo sức tải production**. Nó chứng minh cơ chế từ chối tạo task ở mức đơn giản, với giới hạn nhỏ để khoanh vùng tác động. Không lặp lại hàng loạt lần trên host dùng chung.
+This is **not a production load test**. It demonstrates task-creation rejection simply, using a small bound to contain impact. Do not repeat it continuously on a shared host.
 
-### 12.2 Nếu không thấy lỗi spawn?
+### 12.2 What If No Spawn Error Appears?
 
-Có thể vòng lặp diễn ra đủ chậm để một số `sleep` kết thúc trước khi chạm trần, builder/host áp dụng giới hạn khác, hoặc Engine/backend không hỗ trợ cấu hình theo mong đợi. Hãy kiểm tra `HostConfig.PidsLimit` và bộ đếm cgroup của container khi có, không tự tăng vòng lặp lên hàng nghìn tasks.
+The loop might run slowly enough that earlier `sleep`s exit before hitting the ceiling, the host/builder might enforce different bounds, or the Engine/backend might not support that configuration as expected. Check `HostConfig.PidsLimit` and cgroup counters when available rather than raising the loop to thousands of tasks.
 
-**Không thấy lỗi không chứng minh hệ thống thiếu bảo vệ.** Phải đọc trạng thái thực tế và xem quyền/cgroup của môi trường.
+**Seeing no error does not prove the system lacks protection.** Read actual state and verify environment permissions/cgroups.
 
-## 13. Thiết kế ứng dụng để không tạo quá nhiều tasks
+## 13. Designing Applications to Avoid Excessive Tasks
 
-### 13.1 Giới hạn concurrency ngay từ ứng dụng
+### 13.1 Cap Concurrency Inside the Application
 
-Giới hạn PIDs là **lớp bảo vệ cuối**, không phải bộ điều phối công việc. Ứng dụng nên có:
+A PIDs limit is the **last line of defense**, not a job scheduler. Applications should implement:
 
-- **Worker pool với kích thước tối đa hữu hạn**, thay vì spawn mỗi request.
-- **Queue/backpressure:** khi quá tải, chờ có giới hạn hoặc trả `429`/`503` có chủ đích.
-- **Timeout cho subprocess** và giới hạn số lệnh chạy đồng thời.
-- **Cancellation:** request bị hủy thì công việc con có thể được dừng/thu hồi.
-- **Retry có backoff và jitter:** không spawn worker liên tục trong vòng lặp lỗi.
-- **Reaping/join:** thu hồi child processes, threads và các resource tương ứng.
-- **Giới hạn runtime-specific:** số worker/thread theo cấu hình framework, task queue hoặc process manager.
+- **Bounded worker pools** with a finite max size instead of spawning per request.
+- **Queues/backpressure:** under overload, wait with a timeout or deliberately return `429`/`503`.
+- **Timeouts on subprocesses** and caps on concurrent external commands.
+- **Cancellation:** when a request is canceled, terminate/reclaim child work.
+- **Retries with backoff and jitter:** never respawn failing workers continuously in a tight error loop.
+- **Reaping/joining:** collect child processes, threads, and associated resources.
+- **Runtime-specific limits:** configure worker/thread counts in framework, task-queue, or process-manager settings.
 
-### 13.2 Mô hình backpressure
+### 13.2 Backpressure Model
 
 ```mermaid
 flowchart TD
-    REQUEST["Request / job mới"] --> CAP{"Worker pool còn chỗ?"}
-    CAP -->|"Có"| EXEC["Giao vào worker hiện có"]
-    CAP -->|"Không"| QUEUE{"Queue còn chỗ?"}
-    QUEUE -->|"Có"| WAIT["Xếp hàng có timeout"]
-    QUEUE -->|"Không"| REJECT["Từ chối hoặc giảm tải có kiểm soát"]
-    EXEC --> DONE["Hoàn tất + trả worker"]
+    REQUEST["New request / job"] --> CAP{"Worker pool has capacity?"}
+    CAP -->|"Yes"| EXEC["Assign to available worker"]
+    CAP -->|"No"| QUEUE{"Queue has space?"}
+    QUEUE -->|"Yes"| WAIT["Enqueue with timeout"]
+    QUEUE -->|"No"| REJECT["Reject or shed load cleanly"]
+    EXEC --> DONE["Complete + return worker"]
     WAIT --> CAP
-    REJECT --> METRIC["Ghi metric và cảnh báo"]
+    REJECT --> METRIC["Record metric and alert"]
     DONE --> METRIC
 ```
 
-Không xây hệ thống bằng cách “mỗi request tạo một process rồi để kernel/Docker tự chặn khi đầy”. Khi PIDs cgroup chặn, nhiều chức năng cốt lõi đã có thể thất bại và quá trình phục hồi sẽ khó hơn.
+Never build a system around "spawn one process per request and let the kernel/Docker block when full." By the time the PIDs cgroup blocks spawns, core functionality may already be failing and recovery becomes harder.
 
-### 13.3 Ví dụ các loại workload
+### 13.3 Examples Across Workload Types
 
-| Runtime/workload | Nguồn phát sinh tasks thường gặp | Cần giới hạn |
+| Runtime / Workload | Common Task Sources | What to Bound |
 | --- | --- | --- |
-| Python web + Gunicorn | Master và worker processes; thread workers tùy cấu hình | Số workers/threads, request timeout, max requests và queue/backlog |
-| Python `multiprocessing` | Process pool, tác vụ async dùng subprocess | Pool size, timeout, join, thu hồi process |
-| Java/JVM | Java/native threads, compiler/GC/runtime background threads | Thread pools, executor queue, JVM/native memory, CPU quotas |
-| Node.js | Worker threads, libuv thread pool, `child_process` | Worker pool/queue, concurrency và subprocess lifecycle |
-| Shell/CI jobs | `xargs -P`, `make -j`, lệnh nền với `&` | Parallelism hữu hạn, `wait` và xử lý exit code |
-| Go services | Goroutines không đồng nghĩa Linux threads 1:1; runtime vẫn tạo OS threads khi cần | Giới hạn goroutines/concurrency và đo OS threads thực tế |
-| Image/video processing | Worker processes, codec threads, external encoder | Worker count, threads per encoder, memory và timeout |
+| Python web + Gunicorn | Master and worker processes; thread workers depending on config | Worker/thread count, request timeout, max requests, and queue/backlog |
+| Python `multiprocessing` | Process pools, async tasks invoking subprocesses | Pool size, timeout, `join`, process cleanup |
+| Java/JVM | Java/native threads, compiler/GC/runtime background threads | Thread pools, executor queues, JVM/native memory, CPU quotas |
+| Node.js | Worker threads, libuv thread pool, `child_process` | Worker pool/queues, concurrency, and subprocess lifecycle |
+| Shell/CI jobs | `xargs -P`, `make -j`, background commands via `&` | Finite parallelism, `wait`, and exit code handling |
+| Go services | Goroutines do not map 1:1 to Linux threads; runtime still creates OS threads as needed | Bound goroutines/concurrency and measure real OS threads |
+| Image/video processing | Worker processes, codec threads, external encoders | Worker count, threads per encoder, memory, and timeouts |
 
-Đừng suy ra “có 500 goroutines nên dùng 500 PIDs” hoặc “có một JVM process nên chỉ cần PIDs=2”. Phải đo những **Linux tasks thực tế** và hiểu chiến lược scheduling của runtime.
+Do not assume "500 goroutines means 500 PIDs" or "one JVM process means PIDs=2." Measure actual **Linux tasks** and understand the runtime's scheduling strategy.
 
-### 13.4 CPU quota có thể làm hành vi thay đổi
+### 13.4 CPU Quotas Can Change Behavior
 
-Ví dụ áp `--cpus 0.5` nhưng chương trình vẫn tạo 16 workers/threads, thì quota CPU bị chia nhỏ cho các tasks ấy. Tăng số worker không nhất thiết làm throughput tốt hơn, nhưng vẫn tốn PIDs, memory stacks và scheduling.
+For instance, if `--cpus 0.5` is applied yet a program still spawns 16 workers/threads, the CPU quota is split across all of them. Adding more workers does not necessarily improve throughput, while still consuming PIDs, stack memory, and scheduling overhead.
 
-Tối ưu bằng cách kết hợp **concurrency hợp lý, CPU quota, memory limit và PIDs headroom**. Thử nghiệm dưới tải thật quan trọng hơn một công thức cố định.
+Optimize by balancing **sensible concurrency, CPU quota, memory limit, and PIDs headroom**. Testing under real load beats any fixed rule-of-thumb formula.
 
-## 14. Chẩn đoán sự cố cạn PIDs có hệ thống
+## 14. Systematic Diagnosis of PIDs Exhaustion
 
-### 14.1 Quy trình 7 bước
+### 14.1 Seven-Step Workflow
 
-1. **Xác định đúng Engine/container:** `docker context show`, container name/ID và service đang ảnh hưởng.
-2. **Xác nhận mức giới hạn:** `docker inspect .HostConfig.PidsLimit`; nếu có thể, đọc `pids.max`.
-3. **Xem hiện tại và xu hướng:** `docker stats` / `pids.current` / dashboard history; đừng chỉ xem một snapshot.
-4. **Tìm bằng chứng chạm trần:** so sánh `pids.events` trước/sau hoặc metrics tương ứng, cùng app logs có lỗi spawn/thread.
-5. **Quan sát process tree từ ngoài:** `docker top`, host metrics, hoặc công cụ debug an toàn đã được chuẩn bị.
-6. **Xác định nguyên nhân gốc:** worker pool mở rộng đúng tải, process leak, child không được reap, thread pool quá lớn hay giới hạn cha/host.
-7. **Khắc phục có kiểm soát:** giới hạn concurrency, sửa lifecycle, điều chỉnh trần khi có dữ liệu, rollout và theo dõi sau sửa.
+1. **Identify the exact Engine/container:** `docker context show`, affected container name/ID, and service.
+2. **Confirm the limit:** `docker inspect .HostConfig.PidsLimit`; if readable, check `pids.max`.
+3. **Check current count and trend:** `docker stats` / `pids.current` / dashboard history; never rely on a single snapshot.
+4. **Find evidence of hitting the ceiling:** compare `pids.events` before/after or matching metrics, plus app logs showing spawn/thread errors.
+5. **Inspect the process tree from outside:** `docker top`, host metrics, or pre-staged safe debug tools.
+6. **Find the root cause:** legitimate load-driven worker scaling, process leak, unreaped children, oversized thread pool, or parent/host limits.
+7. **Remediate carefully:** cap concurrency, fix lifecycle handling, adjust the ceiling with data, roll out, and monitor afterward.
 
-Nếu `docker exec` thất bại do hết PIDs, **đừng tăng quyền `--privileged` hoặc tắt bảo vệ chỉ để truy cập shell**. Hãy dùng các công cụ host-side có quyền phù hợp.
+If `docker exec` fails due to PID exhaustion, **do not grant `--privileged` or disable protections just to get a shell**. Use authorized host-side tools.
 
-### 14.2 Phân biệt ba loại áp lực
+### 14.2 Distinguishing Three Types of Pressure
 
-| Dấu hiệu | Khả năng | Bằng chứng nên thu thập |
+| Signal | Likely Cause | Evidence to Collect |
 | --- | --- | --- |
-| `pids.current` gần `pids.max` và `pids.events max` tăng | Đụng PIDs cgroup limit | Stats/inspect, cgroup counters, app lỗi fork |
-| Memory tăng và `OOMKilled=true` | Áp lực bộ nhớ dẫn đến OOM | Memory cgroup, Docker state, kernel/app logs |
-| CPU % cao, response chậm nhưng PIDs ổn định | CPU saturation/throttling hoặc code lỗi | `docker stats`, CPU throttle metrics, profiling |
-| `pthread_create` lỗi nhưng PIDs còn thấp | Native memory, `nproc`, cgroup cha hoặc kernel limit | Native memory, per-UID limits, parent cgroup và host metrics |
-| `docker exec` không hoạt động, PID1 vẫn chạy | Có thể hết PIDs hoặc trạng thái Engine/runtime khác | Host-side inspect/top, app logs, cgroup events |
+| `pids.current` near `pids.max` and `pids.events max` rising | Hit PIDs cgroup limit | Stats/inspect, cgroup counters, app fork errors |
+| Memory rising and `OOMKilled=true` | Memory pressure leading to OOM | Memory cgroup, Docker state, kernel/app logs |
+| High CPU%, slow responses, yet PIDs stable | CPU saturation/throttling or code bug | `docker stats`, CPU throttle metrics, profiling |
+| `pthread_create` fails while PIDs remains low | Native memory, `nproc`, parent cgroup, or kernel limit | Native memory, per-UID limits, parent cgroups, and host metrics |
+| `docker exec` hangs/fails while PID 1 is alive | Possibly out of PIDs or another Engine/runtime issue | Host-side inspect/top, app logs, cgroup events |
 
-Một sự cố có thể đồng thời chịu **nhiều giới hạn**, ví dụ thread leak làm tăng cả PIDs và memory. Đừng chỉ chỉnh một tham số rồi kết luận vấn đề đã được khắc phục.
+An incident can hit **multiple limits at once**—for example, a thread leak raises both PIDs and memory. Do not tweak one parameter and declare victory.
 
-### 14.3 Cấp cứu khi container không tạo được task mới
+### 14.3 Emergency Response When a Container Cannot Spawn New Tasks
 
-Thứ tự ưu tiên:
+Order of priority:
 
-1. **Dừng khuếch đại:** tạm giảm traffic/job enqueue, chặn request kích hoạt bug nếu có thể.
-2. **Thu thập bằng chứng:** số PIDs, giới hạn, log và thời điểm; tránh tạo thêm process vào cgroup đã đầy.
-3. **Giải phóng công việc an toàn:** nếu ứng dụng có lệnh/API giảm worker hoặc shutdown sạch từ ngoài, dùng nó theo runbook.
-4. **Tăng hạn mức tạm thời chỉ khi có cơ sở:** xem capacity host và cgroup cha; việc tăng trần có thể chỉ trì hoãn lỗi nếu code tiếp tục leak.
-5. **Rollout bản sửa:** giới hạn concurrency, timeouts, reap children; tạo lại container theo cấu hình.
-6. **Kiểm chứng phục hồi:** latency, throughput, healthcheck, `pids.current` và sự kiện từ chối tạo task phải ổn định.
+1. **Stop amplification:** temporarily shed traffic/job enqueueing, block bug-triggering requests if possible.
+2. **Capture evidence:** PID count, limits, logs, and timestamps; avoid spawning additional processes inside the full cgroup.
+3. **Drain work safely:** if the app offers a command/API to scale down workers or shut down cleanly from outside, follow the runbook.
+4. **Raise limits temporarily only with justification:** verify host capacity and parent cgroups; raising the cap only delays failure if code keeps leaking.
+5. **Roll out the fix:** bound concurrency, add timeouts, reap children; recreate the container with the updated config.
+6. **Verify recovery:** latency, throughput, healthchecks, `pids.current`, and task-rejection events must stabilize.
 
-Nếu ứng dụng đã mất khả năng phục hồi, restart/recreate có thể cần thiết, nhưng phải biết tác động đến in-flight jobs, volume và dữ liệu. Restart policy **không tự sửa** process leak; nếu lỗi tái diễn, container sẽ lại đạt trần.
+If the application cannot recover, a restart/recreate may be necessary, keeping in mind impacts on in-flight jobs, volumes, and data. A restart policy **does not fix** a process leak; if the bug recurs, the container will hit the ceiling again.
 
-## 15. Bảo mật: hạn chế tác động của fork bomb và resource exhaustion
+## 15. Security: Containing Fork Bombs and Resource Exhaustion
 
-### 15.1 PIDs limit là một lớp defense-in-depth
+### 15.1 PIDs Limit as Defense-in-Depth
 
-Một ứng dụng mở endpoint nhận dữ liệu không tin cậy có thể bị khai thác để khởi tạo nhiều child processes hoặc threads. PIDs controller làm giảm nguy cơ **một container** tiêu thụ quá nhiều task slots khi xảy ra lỗi hoặc bị tấn công.
+An application exposing an endpoint for untrusted data could be exploited to spawn many child processes or threads. The PIDs controller reduces the risk of **a single container** exhausting task slots during a bug or attack.
 
-Nhưng khả năng chống DoS còn phụ thuộc:
+However, DoS resilience also depends on:
 
-- Rate limiting và authentication/authorization ở API.
-- Queue/backpressure và concurrency limits trong ứng dụng.
-- Memory, CPU, I/O và network limits.
-- Quyền runtime tối thiểu, không gắn Docker socket vào container không cần thiết.
-- Phân tách tenants/containers và hạn mức ở cấp host/cgroup cha.
-- Monitoring, alerting, khả năng cách ly và rollback.
+- API rate limiting and authentication/authorization.
+- Application queues/backpressure and concurrency caps.
+- Memory, CPU, I/O, and network limits.
+- Least-privilege runtime permissions; never mount the Docker socket unnecessarily.
+- Tenant/container isolation and host/parent-cgroup limits.
+- Monitoring, alerting, isolation, and rollback capabilities.
 
-Không có một tham số đơn lẻ bảo đảm container không thể gây ảnh hưởng đến host.
+No single flag guarantees a container cannot affect the host.
 
-### 15.2 Không thử fork bomb không giới hạn
+### 15.2 Never Test With Unbounded Fork Bombs
 
-Việc chạy một đoạn script tự tạo bản sao liên tục có thể gây mất khả năng truy cập tới host, ảnh hưởng service khác và làm khó công việc phục hồi. Đối với đào tạo, **phép thử hữu hạn** với `--pids-limit` thấp, thời gian ngắn và Engine lab độc lập là đủ để quan sát hành vi.
+Running self-replicating code can make the host unreachable, disrupt other services, and complicate recovery. For training, a **finite test** with a low `--pids-limit`, short duration, and an isolated lab Engine is enough to observe the mechanism.
 
-Không kiểm tra “độ an toàn” của production bằng cách cố tạo thật nhiều tiến trình đến khi hệ thống ngừng đáp ứng. Thay vào đó, kiểm thử có ngân sách hữu hạn, kiểm soát tài nguyên và có người quản lý host.
+Do not test production "safety" by spawning processes until the system stops responding. Instead, test with bounded budgets, resource controls, and host-owner coordination.
 
-### 15.3 Quyền và namespace không thay PIDs quota
+### 15.3 Privileges and Namespaces Do Not Replace PIDs Quotas
 
-Chạy container non-root là biện pháp tốt để giảm đặc quyền, nhưng **non-root không tự đặt quota tasks per-container**. Tương tự, PID namespace cô lập process visibility chứ không giới hạn số process mặc định.
+Running containers non-root is good practice to reduce privileges, yet **non-root does not set a per-container task quota**. Likewise, PID namespaces isolate process visibility rather than capping default process count.
 
-Cấu hình `--pid=host` (nếu được hỗ trợ và cho phép) thay đổi mức cô lập **PID namespace**, không đồng nghĩa “bỏ mọi cgroup resource limits”. Tuy nhiên, chế độ này có rủi ro quan sát/tương tác process host và không nên dùng như biện pháp debug mặc định.
+Configuring `--pid=host` (where supported and permitted) alters **PID namespace** isolation—it does not mean "remove all cgroup resource limits." However, it carries risks of inspecting/interacting with host processes and should not be used as a routine debugging shortcut.
 
-### 15.4 Kiểm soát sự phụ thuộc vào healthcheck
+### 15.4 Managing Healthcheck Dependency
 
-Một healthcheck là chương trình được Engine chạy định kỳ, có thể tiêu tốn thêm task slots nếu nó cần process/shell. Khi gần trần PIDs, healthcheck có thể thất bại do không fork được, làm container `unhealthy` dù PID 1 vẫn chạy.
+A healthcheck is executed periodically by the Engine and can consume task slots if it spawns a process/shell. Near the PIDs ceiling, healthchecks may fail to fork, marking the container `unhealthy` even while PID 1 keeps running.
 
-Hãy thiết kế healthcheck:
+Design healthchecks to be:
 
-- Nhẹ, có timeout và không tạo hàng loạt subprocess.
-- Sử dụng công cụ có sẵn trong runtime image.
-- Tránh thao tác nặng, không chạy migration/backup dưới dạng health probe.
-- Có đủ PIDs headroom cho các tác vụ quản lý cần thiết.
-- Kết hợp quan sát PIDs riêng; health status một mình không cho biết nguyên nhân.
+- Lightweight, with timeouts and without spawning chains of subprocesses.
+- Built using tools already in the runtime image.
+- Free of heavy operations—never run migrations or backups inside a health probe.
+- Backed by enough PIDs headroom for required management tasks.
+- Paired with dedicated PIDs monitoring; health status alone does not explain why a probe failed.
 
-## 16. Các lỗi thường gặp và cách khắc phục
+## 16. Common Pitfalls and Fixes
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `fork: Resource temporarily unavailable` | PIDs cap, per-UID nproc, parent cgroup hoặc host limit | So `pids.current/max/events`, kiểm tra `ulimit`/host limits |
-| `docker stats` PIDS tăng mãi | Process/thread leak hoặc workload thực sự tăng | Quan sát theo thời gian, process tree, worker pool và request rate |
-| Một JVM process nhưng PIDS rất cao | JVM/native threads được tính vào cgroup tasks | Đo Java thread count, tune pools/runtime và memory |
-| `docker exec` không chạy nhưng PID 1 còn | Đụng hạn mức hoặc vấn đề runtime/host | Dùng `docker top`, `inspect`, host metrics; tránh exec liên tục |
-| Container `unhealthy` khi PIDs gần trần | Probe không tạo được process hoặc app quá tải | Xem health log/cgroup, giảm tải và giữ headroom |
-| Đặt `--cpus` thấp nhưng vẫn fork nhiều | CPU quota không giới hạn số tasks | Thêm PIDs limit và app concurrency cap |
-| Đặt `--memory` nhưng process vẫn tăng | Memory limit không thay PIDs controller | Đo cả PIDs và memory, sửa process leak |
-| Đặt `--ulimit nproc` tưởng là per-container | Theo UID và có ngoại lệ | Dùng `--pids-limit` cho cgroup container |
-| `pids.current` thấp nhưng vẫn lỗi thread | Native memory, cgroup cha hoặc RLIMIT_NPROC | Kiểm tra parent/system limits, thread stack và app logs |
-| Trần đặt quá thấp gây lỗi ngay khi startup | Runtime cần nhiều threads/helper | Đo peak hợp lệ rồi tăng trần theo capacity |
-| Đã tăng trần nhưng lỗi lặp lại | Child leak/thread leak chưa được sửa | Sửa lifecycle, pool, timeout, backpressure |
-| `--init` vẫn không hết leak | Init không giới hạn worker hoặc tự reap mọi child còn thuộc app | Thêm quản lý child trong app, áp PIDs quota |
-| Restart liên tục vì lỗi tạo task | Startup script tạo nhiều worker vượt trần | Sửa worker count/config, kiểm tra restart policy |
-| Cgroup file không có trong container | Backend khác, mount/cgroup namespace hạn chế | Quan sát từ host/metrics, xác minh Engine/cgroup version |
-| `pids.events max` > 0 nhưng app hiện khỏe | Counter đã từng tăng trong quá khứ | So theo thời gian, đối chiếu thời điểm và PIDs current |
-| Compose đã sửa `pids_limit` nhưng container còn cũ | Chưa áp cấu hình/recreate | `docker compose config`, triển khai lại đúng service, inspect |
-| BuildKit build chạy quá nhiều process dù app có pids_limit | Giới hạn runtime không tự áp cho builder | Quản trị resource của builder/CI riêng, xem build concurrency |
-| Một host vẫn cạn process dù từng container có quota | Tổng quotas, host tasks hoặc cgroup cha quá tải | Thiết kế host capacity, limits và reserved headroom |
+| `fork: Resource temporarily unavailable` | PIDs cap, per-UID `nproc`, parent cgroup, or host limit | Compare `pids.current/max/events`, check `ulimit`/host limits |
+| `docker stats` PIDS climbs endlessly | Process/thread leak or legitimately rising workload | Track over time, inspect process tree, worker pools, and request rate |
+| One JVM process yet PIDS is very high | JVM/native threads count as cgroup tasks | Measure Java thread count, tune pools/runtime and memory |
+| `docker exec` fails while PID 1 lives | Hit limit or runtime/host issue | Use `docker top`, `inspect`, host metrics; avoid repeated `exec`s |
+| Container turns `unhealthy` near PIDs ceiling | Probe cannot spawn process or app is overloaded | Inspect health logs/cgroups, reduce load, and maintain headroom |
+| Low `--cpus` set yet container forks heavily | CPU quota does not limit task count | Add PIDs limit and app concurrency cap |
+| `--memory` set yet process count keeps rising | Memory limit does not replace PIDs controller | Measure both PIDs and memory; fix process leak |
+| `--ulimit nproc` assumed to be per-container | Applies per UID with exceptions | Use `--pids-limit` for container cgroups |
+| `pids.current` low yet thread creation fails | Native memory, parent cgroup, or `RLIMIT_NPROC` | Check parent/system limits, thread stacks, and app logs |
+| Ceiling set too low breaks startup | Runtime requires multiple threads/helpers | Measure valid peak then raise ceiling within capacity |
+| Raised ceiling yet errors return | Unfixed child leak or thread leak | Fix lifecycle, pools, timeouts, and backpressure |
+| `--init` does not stop leak | Init does not limit workers or reap children still owned by app | Manage children in app and enforce PIDs quota |
+| Continuous restarts from task-creation error | Startup script spawns more workers than ceiling allows | Fix worker count/config and review restart policy |
+| Cgroup files absent inside container | Different backend, restricted mount/cgroup namespace | Observe from host/metrics; verify Engine/cgroup version |
+| `pids.events max` > 0 while app looks healthy | Counter recorded past rejections | Track deltas over time, correlate timestamps and `pids.current` |
+| Compose `pids_limit` updated yet container unchanged | Config not applied/recreated | Run `docker compose config`, redeploy service, inspect |
+| BuildKit build spawns many processes despite app `pids_limit` | Runtime limits do not govern the builder | Manage builder/CI resources separately; tune build concurrency |
+| Host still runs out of processes despite per-container quotas | Combined quotas, host tasks, or parent cgroup overloaded | Plan host capacity, limits, and reserved headroom |
 
-### 16.1 Đừng nhầm sự cố tài nguyên với lỗi mạng
+### 16.1 Do Not Confuse Resource Exhaustion With Network Errors
 
-Một ứng dụng không thể spawn worker mới có thể trả timeout HTTP, khiến người vận hành tưởng Docker bridge hoặc DNS lỗi. Trước khi sửa firewall/network driver, xem CPU, memory, PIDs và application logs.
+An app unable to spawn new workers may return HTTP timeouts, leading operators to suspect Docker bridge or DNS bugs. Before altering firewalls or network drivers, check CPU, memory, PIDs, and application logs.
 
-Ví dụ client nhận `503 Service Unavailable` trong khi container `running`; vấn đề có thể nằm ở worker pool/PIDs, không phải published port. Phải xác minh request đã đến ứng dụng và có log lỗi tạo task trước khi kết luận.
+For example, clients receive `503 Service Unavailable` while the container is `running`; the root cause may be worker pool/PID exhaustion, not published ports. Confirm requests reached the app and look for task-creation errors before concluding.
 
-## 17. Quy trình thiết kế và triển khai giới hạn PIDs
+## 17. Process for Designing and Deploying PIDs Limits
 
-Một quy trình thực tế có thể gồm:
+A practical workflow includes:
 
-1. **Phân loại workload:** web API, queue worker, Java service, data processor, CI job, shell helper.
-2. **Đo baseline:** PID/thread count lúc idle, khi startup, tải peak hợp lệ và shutdown.
-3. **Xác định concurrency hữu hạn:** tối đa worker, pool thread và subprocess; thêm queue/backpressure.
-4. **Ước lượng trần và headroom:** đủ cho startup, probes, quản trị và đỉnh tải, nhưng không quá cao so với host.
-5. **Cấu hình dưới dạng code:** `--pids-limit` hoặc Compose `pids_limit`, cùng CPU/memory limits phù hợp.
-6. **Thử nghiệm tải hợp lệ:** ứng dụng phải đạt throughput/latency và không bị lỗi spawn trong tình huống dự kiến.
-7. **Thử nghiệm lỗi hữu hạn:** đánh giá hành vi khi cgroup gần ngưỡng mà không tạo fork bomb.
-8. **Thiết lập cảnh báo:** xu hướng PIDs, tỷ lệ sử dụng quota, tăng `pids.events max`, lỗi spawn và sức khỏe dịch vụ.
-9. **Giới hạn quyền và tác động:** tránh Docker socket/privileged, đặt mức host/tenant phù hợp.
-10. **Triển khai theo đợt:** canary/staging trước, theo dõi lại PIDs và rollback nếu limit quá thấp.
-11. **Cập nhật runbook:** cách thu thập số liệu từ host khi `docker exec` không thể hoạt động.
-12. **Rà soát định kỳ:** khi ứng dụng đổi runtime, thêm worker, bật thread pool mới hoặc thay cấu hình cgroup/backend.
+1. **Classify the workload:** web API, queue worker, Java service, data processor, CI job, shell helper.
+2. **Measure baseline:** PID/thread counts at idle, startup, valid peak load, and shutdown.
+3. **Define finite concurrency:** max workers, thread pools, and subprocesses; add queues/backpressure.
+4. **Estimate ceiling and headroom:** sufficient for startup, probes, admin tasks, and peaks without overcommitting the host.
+5. **Configure as code:** `--pids-limit` or Compose `pids_limit`, paired with appropriate CPU/memory limits.
+6. **Load test valid traffic:** app must hit throughput/latency targets with zero spawn errors under expected load.
+7. **Test bounded failure behavior:** verify how the app behaves near the cgroup ceiling without running fork bombs.
+8. **Set up alerts:** PIDs trend, quota utilization ratio, rising `pids.events max`, spawn errors, and service health.
+9. **Limit privileges and blast radius:** avoid Docker socket/privileged mode; apply host/tenant caps.
+10. **Roll out progressively:** canary/staging first, monitor PIDs again, and roll back if the limit is too tight.
+11. **Update runbooks:** document how to gather metrics from the host when `docker exec` fails.
+12. **Review periodically:** whenever changing runtimes, adding workers, enabling new thread pools, or changing cgroup/backend configs.
 
-Một giới hạn tốt là giới hạn **được đo và kiểm thử**, không phải số chép từ một Dockerfile khác.
+A good limit is one that is **measured and tested**, not copied from another Dockerfile.
 
-## 18. Checklist nghiệm thu
+## 18. Acceptance Checklist
 
-### Trước khi triển khai
+### Before Deployment
 
-- [ ] Đã xác nhận môi trường **Linux containers** hỗ trợ PIDs controller.
-- [ ] Đã hiểu PID namespace khác PIDs cgroup limit.
-- [ ] Đã đo số tasks, gồm cả **threads**, trong tải bình thường và peak.
-- [ ] Đã cấu hình worker/process/thread pool có trần hữu hạn.
-- [ ] Đã xác định headroom cho init, healthcheck, exec và shutdown.
-- [ ] Đã cấu hình `--pids-limit` hoặc `pids_limit` trong manifest triển khai.
-- [ ] Có thêm CPU/memory limits và host capacity plan phù hợp.
-- [ ] Đã kiểm tra hành vi ứng dụng khi không tạo được task mới.
-- [ ] Đã xác nhận không dùng `--ulimit nproc` thay thế một cách nhầm lẫn.
-- [ ] Đã thiết lập metric, logging và alert khi áp lực PIDs tăng.
-- [ ] Không có script không giới hạn số subprocess; không dùng fork bomb để test.
+- [ ] Confirmed a **Linux container** environment supporting the PIDs controller.
+- [ ] Understood the difference between PID namespace and PIDs cgroup limit.
+- [ ] Measured task count, including **threads**, under normal and peak load.
+- [ ] Configured bounded worker/process/thread pools.
+- [ ] Reserved headroom for init, healthchecks, exec, and shutdown.
+- [ ] Configured `--pids-limit` or `pids_limit` in deployment manifests.
+- [ ] Paired with suitable CPU/memory limits and host capacity planning.
+- [ ] Tested application behavior when new tasks cannot be created.
+- [ ] Confirmed `--ulimit nproc` is not mistakenly used as a substitute.
+- [ ] Configured metrics, logging, and alerts for rising PIDs pressure.
+- [ ] Verified no scripts spawn unbounded subprocesses; no fork bombs used in tests.
 
-### Sau khi triển khai
+### After Deployment
 
-- [ ] `docker inspect` xác nhận cấu hình PidsLimit đang áp dụng.
-- [ ] `docker stats` cho thấy PIDS phù hợp với tải thực tế.
-- [ ] Nếu có quyền đọc, `pids.current`/`pids.max` đúng dự kiến.
-- [ ] `pids.events max` không tăng bất thường trong tải hợp lệ.
-- [ ] Healthcheck và lệnh quản trị vẫn chạy được với headroom.
-- [ ] Container khởi động/dừng/recreate được và thu hồi child processes đúng.
-- [ ] Service đáp ứng throughput/latency, không gặp lỗi fork/thread create.
-- [ ] Có alert về xu hướng tăng PIDs kéo dài hoặc áp sát ngưỡng.
-- [ ] Runbook sự cố có cách xử lý **không phụ thuộc docker exec**.
-- [ ] Những thay đổi trong Compose/deployment được version-control và kiểm chứng sau rollout.
+- [ ] `docker inspect` confirms the active `PidsLimit` configuration.
+- [ ] `docker stats` shows `PIDS` consistent with real load.
+- [ ] Where readable, `pids.current`/`pids.max` match expectations.
+- [ ] `pids.events max` does not climb abnormally under valid load.
+- [ ] Healthchecks and admin commands run cleanly within headroom.
+- [ ] Container starts/stops/recreates cleanly and reaps child processes properly.
+- [ ] Service meets throughput/latency targets with no fork/thread-creation errors.
+- [ ] Alerts exist for sustained PIDs growth or approaching the ceiling.
+- [ ] Incident runbook includes remediation steps **not dependent on `docker exec`**.
+- [ ] Compose/deployment changes are version-controlled and verified post-rollout.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. **PID namespace có tự giới hạn số process được tạo không?** Không. Nó chủ yếu tách góc nhìn PID; trần tasks cần cgroups/giới hạn tài nguyên.
-2. **`--pids-limit` giới hạn chỉ process mà không tính threads?** Không. PIDs controller tính Linux tasks, nên thread cũng dùng quota.
-3. **Vì sao container có một process Java nhưng PIDS vẫn cao?** Vì JVM có nhiều native threads được kernel tính là tasks.
-4. **Nếu đạt `pids.max`, Docker có tự kill một worker cũ không?** Không. Kernel thường từ chối tạo task mới; các task cũ vẫn chạy.
-5. **`--memory` có thay thế `--pids-limit` không?** Không. Đây là hai chiều tài nguyên khác nhau.
-6. **`--cpus 0.5` có ngăn ứng dụng tạo 1.000 threads không?** Không tự ngăn. CPU quota không đặt trần thread count.
-7. **`--ulimit nproc` và `--pids-limit` khác nhau thế nào?** `nproc` liên quan real UID và ngoại lệ của Linux; PIDs cgroup áp quota theo nhóm tasks.
-8. **`--init` có chống fork bomb không?** Không. Init giúp reaping/forward signals, còn quota và app concurrency là các cơ chế khác.
-9. **Vì sao healthcheck có thể thất bại khi PIDs cap đầy?** Probe cần tạo task để chạy; việc spawn có thể bị từ chối.
-10. **`docker top` hữu ích gì khi `docker exec` thất bại?** Xem process từ phía Engine/host mà không cần khởi tạo shell trong container.
-11. **`pids.current` thể hiện điều gì?** Số tasks hiện được tính trong cgroup và các cgroup con theo cơ chế controller.
-12. **`pids.events max` tăng có ý nghĩa gì?** Có sự kiện không thể tạo thêm task do hạn mức PIDs tương ứng; cần đối chiếu thời gian và trạng thái.
-13. **`fork: Resource temporarily unavailable` có chắc là lỗi `--pids-limit` không?** Không. Cần xem cả memory, `nproc`, cgroup cha và giới hạn hệ thống.
-14. **Vì sao không nên chạy fork bomb không giới hạn để test?** Có thể làm host mất khả năng đáp ứng và ảnh hưởng các workload khác; bài lab hữu hạn là đủ.
-15. **Giới hạn 64 có luôn phù hợp cho Java service không?** Không. JVM có thể cần nhiều threads; phải đo peak thực tế.
-16. **Một process leak được xử lý bền vững bằng cách tăng giới hạn từ 64 lên 1.024 không?** Không. Nó chỉ trì hoãn chạm trần và tăng nguy cơ host bị ảnh hưởng.
-17. **Compose dùng thuộc tính gì để giới hạn tasks ở mức container?** `pids_limit` trên service khi môi trường hỗ trợ.
-18. **Vì sao cgroup cha vẫn có thể chặn tạo task dù container chưa đạt pids.max riêng?** Vì giới hạn có tính phân cấp và host còn các hạn mức khác.
-19. **Chạy container non-root có loại bỏ nhu cầu đặt PIDs limit không?** Không. User không đặc quyền vẫn có thể tạo nhiều process/thread.
-20. **Backpressure giúp gì?** Giữ hàng đợi/concurrency có kiểm soát và từ chối/giảm tải thay vì tạo vô hạn workers.
-21. **Khi app nhận `SIGTERM`, vì sao nên xử lý child processes?** Để hoàn tất/huỷ công việc, tránh process tồn tại không kiểm soát và đảm bảo shutdown sạch.
-22. **`docker stats PIDS` có đủ để khẳng định leak không?** Không. Cần lịch sử theo tải, process tree và bằng chứng lifecycle.
-23. **BuildKit có tự bị giới hạn bởi `pids_limit` của service runtime không?** Không. Builder và container runtime có phạm vi resource riêng.
-24. **Vì sao cần giữ headroom cho quản trị?** Vì `docker exec`, healthcheck, shell/helper và shutdown có thể cần task slots.
-25. **Một rollout giới hạn PIDs đã đạt khi nào?** Khi ứng dụng chạy đúng ở peak hợp lệ, không có lỗi spawn, có bộ đếm/alert và có kịch bản khôi phục đã thử.
+1. **Does a PID namespace automatically cap how many processes can be created?** No. It mainly isolates PID visibility; task ceilings require cgroups/resource limits.
+2. **Does `--pids-limit` count only processes and ignore threads?** No. The PIDs controller counts Linux tasks, so threads also consume the quota.
+3. **Why can a container with a single Java process show a high `PIDS` count?** Because the JVM creates many native threads counted as tasks by the kernel.
+4. **Upon reaching `pids.max`, does Docker automatically kill an old worker?** No. The kernel generally rejects new task creation while existing tasks keep running.
+5. **Does `--memory` replace `--pids-limit`?** No. They govern two separate resource dimensions.
+6. **Does `--cpus 0.5` stop an app from creating 1,000 threads?** Not directly. CPU quota does not cap thread count.
+7. **How do `--ulimit nproc` and `--pids-limit` differ?** `nproc` tracks per real UID with Linux exceptions; PIDs cgroups enforce quotas per task group.
+8. **Does `--init` prevent fork bombs?** No. Init handles reaping/signal forwarding, while quotas and app concurrency are separate controls.
+9. **Why can healthchecks fail when the PIDs cap is full?** Probes must spawn a task to run; spawning can be rejected.
+10. **Why is `docker top` useful when `docker exec` fails?** It inspects processes from the Engine/host side without spawning a shell inside the container.
+11. **What does `pids.current` show?** The number of tasks currently accounted to the cgroup and its descendants per the controller.
+12. **What does a rising `pids.events max` indicate?** Events where task creation was rejected due to the PIDs limit; correlate with timestamps and current state.
+13. **Is `fork: Resource temporarily unavailable` guaranteed to be caused by `--pids-limit`?** No. Check memory, `nproc`, parent cgroups, and system-wide limits too.
+14. **Why shouldn't you test with an unbounded fork bomb?** It can lock up the host and disrupt other workloads; bounded labs suffice.
+15. **Is a limit of 64 always appropriate for a Java service?** No. A JVM may require many threads; measure real peak usage.
+16. **Is raising a limit from 64 to 1,024 a sustainable fix for a process leak?** No. It merely delays hitting the ceiling and increases host impact risk.
+17. **Which Compose property limits container tasks?** Service-level `pids_limit` where supported by the environment.
+18. **Why can a parent cgroup block task creation even before a container hits its own `pids.max`?** Because limits are hierarchical and host-wide caps also apply.
+19. **Does running a container non-root eliminate the need for a PIDs limit?** No. Unprivileged users can still spawn many processes/threads.
+20. **What does backpressure achieve?** Keeps queues/concurrency controlled and sheds/rejects excess load rather than spawning unlimited workers.
+21. **When an app receives `SIGTERM`, why should it clean up child processes?** To finish/cancel work, prevent lingering processes, and ensure clean shutdown.
+22. **Is `docker stats PIDS` alone enough to confirm a leak?** No. You need historical trends against load, process trees, and lifecycle evidence.
+23. **Is BuildKit automatically bounded by a service's runtime `pids_limit`?** No. Builders and runtime containers have separate resource scopes.
+24. **Why reserve headroom for administration?** Because `docker exec`, healthchecks, helper shells, and shutdown require task slots.
+25. **When is a PIDs limit rollout considered verified?** When the app sustains valid peaks with zero spawn errors, active counters/alerts, and tested recovery procedures.
 
-**Ghi nhớ:** **PID namespace giúp cô lập góc nhìn tiến trình; PIDs cgroup controller giúp giới hạn số Linux tasks (cả process và thread)** mà container có thể tạo. `--pids-limit` và Compose `pids_limit` là lớp bảo vệ hữu ích trước process/thread explosion, nhưng không thay thế worker pool hữu hạn, backpressure, reaping child processes, giới hạn CPU/RAM và giám sát. Hãy đo tải thật, đặt ngưỡng có headroom, kiểm chứng bằng `docker stats`/`inspect`/cgroup metrics và ứng phó từ phía Engine khi container không còn khả năng tạo process mới.
-
+**Key Takeaway:** **A PID namespace isolates process visibility; the PIDs cgroup controller limits the number of Linux tasks (both processes and threads)** a container can create. `--pids-limit` and Compose `pids_limit` provide vital protection against process/thread explosion, yet do not replace bounded worker pools, backpressure, child reaping, CPU/RAM limits, and monitoring. Measure real load, set thresholds with headroom, verify via `docker stats`/`inspect`/cgroup metrics, and act from the Engine side whenever a container can no longer spawn processes.

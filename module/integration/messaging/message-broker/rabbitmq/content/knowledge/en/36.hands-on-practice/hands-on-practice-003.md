@@ -1,25 +1,25 @@
-# Xây dựng nhóm worker với prefetch và acknowledgement thủ công trong RabbitMQ
+# Building a Worker Group with Prefetch and Manual Acknowledgement in RabbitMQ
 
-## Mục tiêu và kết quả thực hành
+## Objectives and Practice Deliverables
 
-Trong hệ thống nhắn tin bất đồng bộ, publisher Java/Spring AMQP gửi công việc đến exchange, exchange định tuyến bằng binding/routing key vào queue, nhiều worker cạnh tranh nhận message và gửi **consumer acknowledgement** khi xử lý thành công. Chỉ cần cấu hình sai một lựa chọn như `autoAck=true` hoặc `prefetch=0`, hệ thống có thể nhận quá nhiều message, tạo backlog `unacknowledged`, thất thoát công việc khi worker chết hoặc lặp xử lý không kiểm soát.
+In an asynchronous messaging system, a Java/Spring AMQP publisher sends jobs to an exchange, the exchange routes them via bindings and routing keys into a queue, multiple workers compete for messages, and each sends a **consumer acknowledgement** upon successful processing. Misconfiguring a single option such as `autoAck=true` or `prefetch=0` can cause a worker to pull too many messages, build up an `unacknowledged` backlog, lose work when a worker dies, or trigger uncontrolled processing loops.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. Bạn sẽ tạo một **worker group** thực sự bằng RabbitMQ Java Client: các worker cùng đọc **một queue**, mỗi worker có channel riêng và giới hạn prefetch, tự gửi ACK sau xử lý, requeue một lỗi tạm thời có giới hạn và chuyển lỗi không phục hồi được sang **dead-letter queue (DLQ)**.
+This lesson belongs to the **Comprehensive Hands-On Practice** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. You will build a real **worker group** using the RabbitMQ Java Client: workers consume from **one queue**, each worker maintains its own channel and prefetch limit, manually ACKs after processing, performs a bounded requeue for transient failures, and routes unrecoverable failures to a **dead-letter queue (DLQ)**.
 
-**Sau khi học, bạn làm được:**
+**After completing this lesson, you will be able to:**
 
-1. Dựng broker RabbitMQ lab trên Docker, khai báo durable direct exchange, quorum work queue, DLX/DLQ và binding.
-2. Viết Java publisher có **persistent messages** và **publisher confirms**; tạo job có ID và thời gian xử lý khác nhau.
-3. Chạy **2–3 consumer workers trên cùng queue**, mỗi worker dùng `basicQos(n, false)` và `basicConsume(queue, false, callback)`.
-4. Chứng minh số message in-flight được giới hạn bởi prefetch và số consumer, phân biệt `messages_ready` với `messages_unacknowledged`.
-5. Thực hành `basicAck` sau khi hoàn tất, `basicNack` khi muốn requeue có kiểm soát, `basicReject(requeue=false)` cho poison message.
-6. Mô phỏng worker crash giữa xử lý và ACK, quan sát redelivery và giải thích nhu cầu **idempotency**.
-7. Đo throughput, fairness, retry/DLQ, timeout và mở rộng mô hình sang **Spring AMQP `@RabbitListener`**.
-8. Phân biệt tính sẵn sàng, độ tin cậy của quorum queue và giới hạn của lab một node.
+1. Stand up a lab RabbitMQ broker on Docker and declare a durable direct exchange, quorum work queue, DLX/DLQ, and bindings.
+2. Write a Java publisher with **persistent messages** and **publisher confirms**, generating jobs with distinct IDs and processing durations.
+3. Run **2–3 consumer workers on the same queue**, each using `basicQos(n, false)` and `basicConsume(queue, false, callback)`.
+4. Demonstrate that in-flight messages are bounded by prefetch and consumer count, and distinguish `messages_ready` from `messages_unacknowledged`.
+5. Practice `basicAck` upon completion, `basicNack` for controlled requeues, and `basicReject(requeue=false)` for poison messages.
+6. Simulate a worker crash between processing and ACK, observe redelivery, and explain the need for **idempotency**.
+7. Measure throughput, fairness, retry/DLQ, and timeouts, and extend the model to **Spring AMQP `@RabbitListener`**.
+8. Distinguish availability and reliability guarantees of quorum queues from the limits of a single-node lab.
 
-> **An toàn:** Chỉ chạy ví dụ trên **container/vhost lab**. Một vài lệnh tạo hoặc gửi message; ví dụ `crash` chỉ kết thúc **tiến trình Java worker trong lab**, không tắt RabbitMQ. Không dùng user, password hay queue production. Ví dụ Java được cung cấp để người học tự tạo project; worker biên soạn tài liệu không chạy Java/Maven hoặc chỉnh sửa file ngoài bài được giao.
+> **Safety:** Run examples strictly on a **lab container/vhost**. Commands create or publish messages; the `crash` scenario only terminates the **lab Java worker process**, not RabbitMQ itself. Never use production users, passwords, or queues. The Java code is provided for learners to create their own project; the documentation authoring process does not run Java/Maven or modify files outside the assigned lesson.
 
-## 1. Hiểu kiến trúc: một queue, nhiều workers
+## 1. Understanding the Architecture: One Queue, Multiple Workers
 
 ```mermaid
 flowchart LR
@@ -35,20 +35,20 @@ flowchart LR
     DX --> DLQ["hp003.jobs.dlq"]
 ```
 
-**Điểm cốt lõi:** **Ba workers cùng một queue** là mô hình *competing consumers*. Khi queue giao một delivery tới worker A, nó **không đồng thời giao cùng delivery đó cho B và C**. Nếu A mất connection trước khi ACK, message chưa xác nhận có thể được giao lại cho worker khác.
+**Core point:** **Three workers on one queue** implements the *competing consumers* pattern. When the queue delivers a message to worker A, it **does not simultaneously deliver that same message to B and C**. If A loses its connection before ACKing, the unacknowledged message can be redelivered to another worker.
 
-Khác với **fanout tới ba queues**: fanout sinh một bản **ở mỗi queue**, phù hợp pub/sub; ở bài này một job thông thường chỉ cần **một worker hoàn thành**.
+Contrast this with **fanout to three queues**: fanout produces one copy **in each queue**, suited for pub/sub; here, a single job normally needs **only one worker to complete it**.
 
-| Thành phần | Trách nhiệm | Không nên làm |
+| Component | Responsibility | What NOT to do |
 | --- | --- | --- |
-| Publisher | Gửi công việc với ID ổn định, bật confirms | Coi `basicPublish` trả về là job đã được xử lý |
-| Direct exchange | Route routing key `jobs.created` | Giữ backlog như queue |
-| Quorum work queue | Lưu job, theo dõi ready/unacked, phân phối deliveries | Tự biết DB transaction thành công |
-| Worker group | Chạy tác vụ, ACK đúng delivery tag sau xử lý | Chia sẻ một Java `Channel` giữa nhiều worker threads |
-| Prefetch | Hạn chế deliveries chưa ACK **trên từng consumer** | Giới hạn tổng số job trong queue |
-| DLX/DLQ | Giữ message thất bại hoặc bị từ chối | Tự động khắc phục poison-message logic |
+| Publisher | Sends jobs with stable IDs, enables confirms | Treat `basicPublish` returning as proof the job was processed |
+| Direct exchange | Routes routing key `jobs.created` | Hold backlog like a queue |
+| Quorum work queue | Stores jobs, tracks ready/unacked, distributes deliveries | Assume DB transaction succeeded on its own |
+| Worker group | Executes tasks, ACKs exact delivery tag after processing | Share a single Java `Channel` across multiple worker threads |
+| Prefetch | Caps unACKed deliveries **per consumer** | Limit total jobs in the queue |
+| DLX/DLQ | Holds failed or rejected messages | Automatically fix poison-message logic |
 
-### 1.1. Hai kiểu ACK, hai trách nhiệm
+### 1.1. Two Types of ACK, Two Responsibilities
 
 ```text
 Publisher                      RabbitMQ                      Worker
@@ -56,125 +56,125 @@ Publisher                      RabbitMQ                      Worker
     |--------------------------->|                             |
     |<-- publisher confirm ACK --|                             |
     |                            |-------- basic.deliver ------>|
-    |                            |                         xử lý DB
+    |                            |                         process DB
     |                            |                         COMMIT DB
     |                            |<------- basic.ack -----------|
     |                            |                             |
 ```
 
-**Publisher confirm ACK** xác nhận RabbitMQ đã nhận trách nhiệm publication theo semantics broker/queue; **consumer `basicAck`** xác nhận một delivery đã xử lý ở phía consumer. Chúng **không thay thế nhau**. Nếu bạn cần đảm bảo business, commit DB/idempotency phải xảy ra **trước consumer ACK**.
+**Publisher confirm ACK** confirms RabbitMQ accepted responsibility for the publication per broker/queue semantics; **consumer `basicAck`** confirms a delivery was processed at the consumer side. They **do not substitute for each other**. When business guarantees matter, DB commit/idempotency must occur **before the consumer ACK**.
 
-## 2. Prefetch là gì, giới hạn vào đâu?
+## 2. What Is Prefetch, and Where Does It Apply?
 
-Một consumer đang xử lý chậm có thể nhận thêm deliveries khi những message trước chưa ACK. `basic.qos` với `prefetch_count` kiểm soát số message ở trạng thái **unacknowledged** broker có thể giao cho consumer.
+A slow consumer can receive additional deliveries before earlier ones are ACKed. `basic.qos` with `prefetch_count` controls how many **unacknowledged** messages the broker may dispatch to a consumer.
 
-RabbitMQ mở rộng AMQP 0-9-1 theo hướng **per-consumer prefetch**:
+RabbitMQ extends AMQP 0-9-1 with **per-consumer prefetch**:
 
 ```java
-// Gọi trước basicConsume:
-channel.basicQos(5, false); // tối đa khoảng 5 in-flight / consumer
+// Call before basicConsume:
+channel.basicQos(5, false); // up to ~5 in-flight per consumer
 channel.basicConsume("hp003.jobs.q", false, deliverCallback, cancelCallback);
 ```
 
-- `prefetch=1`: consumer thường chỉ có một delivery chưa ACK tại một thời điểm; worker đang bận sẽ không được giao thêm cho đến ACK/NACK.
-- `prefetch=5`: broker có thể gửi tối đa năm deliveries chưa ACK đến **mỗi consumer**; xử lý I/O có thể hưởng lợi nhưng có thêm buffering và phân phối có thể không đều.
-- `prefetch=0`: **không giới hạn bằng basic.qos** theo ý nghĩa AMQP; **không nên dùng mặc định** với worker có thời gian xử lý lâu.
-- `basicQos(n, false)`: `global=false`, tức per-consumer theo RabbitMQ.
-- **Không dùng `global=true`** trong bài. Cơ chế global/channel prefetch đã **deprecated và bị vô hiệu hóa mặc định từ RabbitMQ 4.3**.
+- `prefetch=1`: a consumer typically holds at most one unACKed delivery at a time; a busy worker receives no more until it ACKs/NACKs.
+- `prefetch=5`: the broker can send up to five unACKed deliveries to **each consumer**; I/O-bound work may benefit, at the cost of extra buffering and uneven distribution.
+- `prefetch=0`: **unlimited via basic.qos** in AMQP terms; **avoid as a default** for long-running workers.
+- `basicQos(n, false)`: `global=false`, meaning per-consumer in RabbitMQ.
+- **Do not use `global=true`** in this exercise. Global/channel-level prefetch has been **deprecated and disabled by default since RabbitMQ 4.3**.
 
-Đối với quorum queues, RabbitMQ còn áp dụng giới hạn bảo vệ ở phía broker (ví dụ giới hạn prefetch lớn), vì vậy `prefetch=0` không nên được hiểu là vô hạn thật trong mọi queue type. Hãy chọn một giá trị dương có chủ đích và đo thực tế.
+For quorum queues, RabbitMQ also enforces broker-side protective bounds (such as capping very large prefetch values), so `prefetch=0` should not be assumed truly infinite across all queue types. Choose an intentional positive value and measure it.
 
-### 2.1. Giới hạn in-flight và concurrency không phải một thứ
+### 2.1. In-Flight Limit and Concurrency Are Not the Same Thing
 
-Với **W consumers** và prefetch **P**, khi mỗi consumer dùng một channel, ước lượng số deliveries đang chờ ACK tối đa là:
+With **W consumers** and prefetch **P**, when each consumer uses its own channel, the estimated maximum number of deliveries awaiting ACK is:
 
 \[
 U_{\max} \approx W \times P
 \]
 
-Ví dụ `3 workers × prefetch 4 ≈ 12 unacked` là **giới hạn lý thuyết của broker delivery** trong trạng thái ổn định, không phải cam kết luôn có đúng 12 message in-flight. Nếu queue rỗng hoặc worker nhanh, số unacked thấp hơn.
+For instance, `3 workers × prefetch 4 ≈ 12 unacked` is a **theoretical broker delivery ceiling** in steady state, not a guarantee that 12 messages are always in-flight. If the queue is empty or workers are fast, unacked will be lower.
 
-| Workers (W) | Prefetch (P) | Tối đa unacked dự kiến | Công việc đang thực thi thật sự |
+| Workers (W) | Prefetch (P) | Expected max unacked | Actually executing work |
 | ---: | ---: | ---: | --- |
-| 1 | 1 | 1 | Một job tại một thời điểm |
-| 2 | 1 | 2 | Hai jobs cùng xử lý |
-| 3 | 5 | 15 | Nếu callback xử lý tuần tự trên mỗi worker: tối đa **3 jobs đang thực thi**, còn lại chờ |
-| 8 | 20 | 160 | Có thể chỉ 8 jobs thực thi nếu một consumer callback/worker |
+| 1 | 1 | 1 | One job at a time |
+| 2 | 1 | 2 | Two jobs concurrently |
+| 3 | 5 | 15 | If each worker callback runs sequentially: at most **3 jobs executing**, the rest waiting |
+| 8 | 20 | 160 | Potentially only 8 executing if one callback per worker |
 
-**Prefetch không tự làm một worker xử lý song song 20 jobs.** Nó chỉ cho phép broker gửi trước và giữ message ở trạng thái unacked. Với worker callback đồng bộ, concurrency chủ yếu do **số worker**.
+**Prefetch does not automatically make one worker execute 20 jobs in parallel.** It only allows the broker to send messages ahead and keep them in unacked state. With synchronous worker callbacks, concurrency is governed primarily by the **number of workers**.
 
-### 2.2. Vì sao không đặt prefetch cực lớn?
+### 2.2. Why Not Set an Extremely Large Prefetch?
 
-- Worker chậm có thể **giữ nhiều deliveries** mà worker nhanh chưa thể lấy, gây phân phối không đều.
-- Message đang unacked không được tính là `ready`; nhìn ready thấp có thể đánh lừa rằng queue đã được xử lý.
-- Khi một connection chết, nhiều unacked deliveries phải được requeue, gây **redelivery burst**.
-- Payload/unacked lớn có thể tăng memory ở client, broker và mở rộng thời gian recovery.
-- Nếu retry sai, prefetch lớn khiến một loạt messages cùng bị requeue hoặc rơi vào delivery-limit khi worker crash liên tục.
-- Tăng P quá cao thường không giúp nếu nút cổ chai là DB/API throughput.
+- A slow worker can **hoard many deliveries** that fast workers cannot pick up, causing uneven load distribution.
+- Unacked messages do not count toward `ready`; seeing low ready counts can mislead you into thinking the queue is drained.
+- When a connection drops, many unacked deliveries must be requeued, triggering a **redelivery burst**.
+- Large unacked payloads increase memory usage on clients and brokers and prolong recovery time.
+- With flawed retry logic, high prefetch can cause an entire batch to requeue or hit delivery-limit together when workers crash repeatedly.
+- Raising P excessively rarely helps if the bottleneck is DB/API throughput.
 
-### 2.3. Khi nào nên thử tăng prefetch?
+### 2.3. When Should You Try Raising Prefetch?
 
-Nếu network latency cao, callback async/non-blocking hoặc xử lý rất ngắn, `prefetch=1` có thể giới hạn throughput. Hãy đo:
+If network latency is high, callbacks are async/non-blocking, or processing is very short, `prefetch=1` can throttle throughput. Measure:
 
-- Successful consumer ACK/s, job processing p50/p95/p99.
-- `messages_ready` tăng hay giảm theo thời gian.
-- `messages_unacknowledged` và heap/memory trên consumer.
-- Số DB connections, latency, rate limit downstream.
-- Redeliveries, duplicates, retry và DLQ khi worker mất kết nối.
+- Successful consumer ACK/s and job processing p50/p95/p99.
+- Whether `messages_ready` grows or shrinks over time.
+- `messages_unacknowledged` and consumer heap/memory.
+- DB connections, latency, and downstream rate limits.
+- Redeliveries, duplicates, retries, and DLQ counts when workers disconnect.
 
-**Bắt đầu với P=1 để học fairness**, sau đó thử P=5, 20 và giữ cùng workload. Không đổi P và số worker cùng lúc nếu mục tiêu là xác định biến nào tạo khác biệt.
+**Start with P=1 to observe fairness**, then test P=5 and 20 under the same workload. Do not change P and worker count simultaneously if your goal is to isolate which variable made the difference.
 
-## 3. Manual acknowledgement: ACK, NACK, reject
+## 3. Manual Acknowledgement: ACK, NACK, Reject
 
-| Cách kết thúc delivery | Thao tác Java Client | RabbitMQ hiểu là gì? | Dùng khi |
+| Way to settle a delivery | Java Client call | What RabbitMQ understands | When to use |
 | --- | --- | --- | --- |
-| **ACK** | `basicAck(tag, false)` | Consumer đã xử lý delivery, bỏ trạng thái unacked | Business transaction commit thành công |
-| **NACK + requeue** | `basicNack(tag, false, true)` | Chưa xử lý được, đưa lại hàng đợi theo semantics requeue | Lỗi tạm thời **có giới hạn** |
-| **NACK không requeue** | `basicNack(tag, false, false)` | Không xử lý lại ở source; dead-letter hoặc discard | Error nên tới DLQ theo policy |
-| **Reject không requeue** | `basicReject(tag, false)` | Từ chối delivery; dead-letter/discard | Invalid/poison message |
-| **Không ACK vì crash** | Connection/channel đóng khi còn unacked | Broker có thể tự requeue và giao lại | Worker chết, timeout/mất connection |
-| **Auto ACK** | `basicConsume(queue, true, callback)` | Broker coi delivery được xử lý ngay khi giao | Chỉ workload chịu mất message; **không dùng ở lab này** |
+| **ACK** | `basicAck(tag, false)` | Consumer processed delivery; clear unacked state | Business transaction committed successfully |
+| **NACK + requeue** | `basicNack(tag, false, true)` | Not processed yet; return to queue per requeue semantics | **Bounded** transient error |
+| **NACK without requeue** | `basicNack(tag, false, false)` | Do not reprocess at source; dead-letter or discard | Errors routed to DLQ per policy |
+| **Reject without requeue** | `basicReject(tag, false)` | Reject delivery; dead-letter or discard | Invalid/poison message |
+| **No ACK due to crash** | Connection/channel closes with unacked | Broker may automatically requeue and redeliver | Worker crashes, timeout/connection loss |
+| **Auto ACK** | `basicConsume(queue, true, callback)` | Broker treats delivery as settled immediately upon dispatch | Only workloads tolerating message loss; **do not use in this lab** |
 
-Trong cả `basicAck` và `basicNack`, đối số thứ hai `multiple=false` nghĩa là xử lý **chỉ delivery tag này**. Dùng `multiple=true` bừa bãi có thể ACK/NACK hàng loạt delivery đang in-flight, kể cả những message chưa commit.
+In both `basicAck` and `basicNack`, the second argument `multiple=false` means settle **only this delivery tag**. Using `multiple=true` carelessly can ACK/NACK an entire range of in-flight deliveries, including uncommitted ones.
 
-### 3.1. Delivery tag thuộc channel
+### 3.1. Delivery Tags Are Scoped to a Channel
 
-`deliveryTag` là con số chỉ có ý nghĩa **trên channel đã giao delivery**. Không ACK một delivery từ channel A bằng channel B. Nếu sử dụng tag hai lần, dùng tag không hợp lệ hoặc ACK trên channel khác, broker có thể đóng channel với `PRECONDITION_FAILED`.
+A `deliveryTag` is a number meaningful **only on the channel that delivered the message**. Never ACK a delivery from channel A on channel B. Reusing a tag twice, passing an invalid tag, or ACKing on a different channel can cause the broker to close the channel with `PRECONDITION_FAILED`.
 
-Worker trong ví dụ dưới đây có **channel riêng**; callbacks chỉ gửi ACK/NACK trên đúng channel của chính chúng. Trong Spring AMQP, listener container sẽ quản lý channel, nhưng nguyên tắc vẫn giống nhau.
+Workers in the example below each have **their own channel**; callbacks only ACK/NACK on their own channel. In Spring AMQP, the listener container manages channels, yet the underlying rule remains identical.
 
-### 3.2. Requeue không đồng nghĩa retry có backoff
+### 3.2. Requeue Does Not Mean Backoff Retry
 
-`basicNack(tag, false, true)` có thể làm message **sớm được giao lại**, tạo vòng lặp `NACK → deliver → NACK` rất nhanh khi lỗi còn tồn tại. Trong production:
+`basicNack(tag, false, true)` can cause a message to be **redelivered immediately**, creating a rapid `NACK → deliver → NACK` spin while the failure persists. In production:
 
-1. Phân biệt lỗi **tạm thời** (timeout DB/network) với lỗi **không thể sửa bằng retry** (schema invalid).
-2. Có **max attempts** lưu bền theo business ID, hoặc chuyển message qua retry queue/delayed mechanism.
-3. Backoff có giới hạn và theo dõi poison-message count.
-4. Dùng DLX/DLQ cho việc điều tra, không drop âm thầm.
-5. Với quorum queue RabbitMQ **4.3 trở lên**, `basic.nack(requeue=true)` **không còn làm tăng delivery-count** dùng cho delivery-limit; không trông chờ delivery-limit tự dừng vòng lặp NACK-requeue này.
-6. `basic.reject`, consumer crash và các failed deliveries khác có semantics tính delivery-count khác; tham khảo docs của đúng broker version trước khi thiết kế retry policy.
+1. Distinguish **transient** errors (DB/network timeouts) from **non-retryable** errors (invalid schema).
+2. Enforce **max attempts** durably per business ID, or route messages through retry queues/delayed mechanisms.
+3. Apply bounded backoff and monitor poison-message counts.
+4. Use DLX/DLQ for investigation rather than silent dropping.
+5. In RabbitMQ **4.3+** quorum queues, `basic.nack(requeue=true)` **no longer increments the delivery-count** used for delivery-limit; do not rely on delivery-limit to break a NACK-requeue loop.
+6. `basic.reject`, consumer crashes, and other delivery failures have distinct delivery-count semantics; consult the documentation for your exact broker version before designing retry policies.
 
-Bài demo chỉ **requeue một lần trong cùng tiến trình Java** bằng một tập ID lưu trong memory. Đây là cách tạo thí nghiệm, **không phải retry tracking bền vững** cho production: restart process làm bộ đếm mất đi.
+This demo only **requeues once within the same Java process** using an in-memory ID set. That is solely for experimentation, **not durable retry tracking** for production: restarting the process wipes the counter.
 
-## 4. Dựng RabbitMQ lab cô lập
+## 4. Setting Up an Isolated RabbitMQ Lab
 
-### 4.1. Yêu cầu
+### 4.1. Requirements
 
-- Docker Desktop hoặc Docker Engine.
-- JDK 17+ và Maven 3.9+.
-- Terminal Bash, PowerShell hoặc terminal IDE; Management UI qua trình duyệt.
-- Cổng host `5672` (AMQP) và `15672` (Management) đang rảnh.
-- Đủ RAM/disk cho container RabbitMQ 4.x; bài này một node chỉ để học, **không mô phỏng HA cluster**.
+- Docker Desktop or Docker Engine.
+- JDK 17+ and Maven 3.9+.
+- Bash, PowerShell, or an IDE terminal; Management UI in a browser.
+- Free host ports `5672` (AMQP) and `15672` (Management).
+- Enough RAM/disk for a RabbitMQ 4.x container; this single-node setup is for learning only and **does not simulate an HA cluster**.
 
-### 4.2. Khởi động broker
+### 4.2. Starting the Broker
 
 ```bash
 docker run --rm -d --name rmq-worker-lab -p 127.0.0.1:5672:5672 -p 127.0.0.1:15672:15672 -e RABBITMQ_DEFAULT_USER=lab_user -e RABBITMQ_DEFAULT_PASS=lab_only_123 -e RABBITMQ_DEFAULT_VHOST=worker_lab rabbitmq:4-management
 ```
 
-Container không dùng volume mount, ports bind vào loopback, user/password chỉ dùng trong lab cục bộ. **Không mang `lab_only_123`, cổng Management HTTP không TLS hoặc ví dụ Docker này sang production.**
+The container uses no volume mount, binds ports to loopback, and uses credentials strictly for the local lab. **Never carry `lab_only_123`, plaintext Management HTTP, or this Docker configuration into production.**
 
-Kiểm tra readiness:
+Verify readiness:
 
 ```bash
 docker ps --filter name=rmq-worker-lab
@@ -182,19 +182,19 @@ docker ps --filter name=rmq-worker-lab
 docker exec rmq-worker-lab rabbitmq-diagnostics -q ping
 docker exec rmq-worker-lab rabbitmqctl list_vhosts
 
-# Nếu broker chưa sẵn sàng, đọc log và thử ping lại sau.
+# If the broker is not ready yet, check logs and ping again later.
 docker logs rmq-worker-lab
 ```
 
-Truy cập UI `http://localhost:15672`, đăng nhập `lab_user / lab_only_123`, chuyển sang vhost `worker_lab`.
+Open UI `http://localhost:15672`, log in with `lab_user / lab_only_123`, and switch to vhost `worker_lab`.
 
-**Lưu ý quorum queue:** container chỉ có **một RabbitMQ node**. Quorum queue có thể được tạo để học ACK và quorum queue semantics nhưng không có **đa số độc lập qua ba nodes**; một node mất là toàn bộ lab unavailable. Muốn chứng minh chịu lỗi một node phải dựng cluster ba RabbitMQ nodes, không thuộc phạm vi bài này.
+**Quorum queue note:** the container runs **one RabbitMQ node**. A quorum queue can be declared to study ACKs and quorum queue semantics, yet it lacks **an independent majority across three nodes**; losing the single node makes the entire lab unavailable. Proving single-node fault tolerance requires a three-node RabbitMQ cluster, which is outside this lesson's scope.
 
-### 4.3. Nếu port host đang bị chiếm
+### 4.3. If Host Ports Are Occupied
 
-Dùng `-p 127.0.0.1:5673:5672` và `-p 127.0.0.1:15673:15672`, rồi đặt `RABBITMQ_PORT=5673` và mở UI `http://localhost:15673`. Không chạy hai lệnh `docker run` cùng `--name`; nếu đang có container lab, kiểm tra nó thay vì tạo lại bất ngờ.
+Use `-p 127.0.0.1:5673:5672` and `-p 127.0.0.1:15673:15672`, then set `RABBITMQ_PORT=5673` and open UI `http://localhost:15673`. Do not run two `docker run` commands with the same `--name`; if a lab container already exists, inspect it instead of unexpectedly recreating it.
 
-## 5. Topology thực hành: work queue, dead-letter exchange và DLQ
+## 5. Practice Topology: Work Queue, Dead-Letter Exchange, and DLQ
 
 ```mermaid
 flowchart LR
@@ -207,28 +207,28 @@ flowchart LR
     D --> DLQ["hp003.jobs.dlq<br/>classic durable"]
 ```
 
-Để tránh việc nhiều queue type có queue attributes giống tên không tương đương, bài dùng **tên riêng có tiền tố `hp003`**:
+To avoid attribute conflicts across queue types with colliding names, this lab uses **dedicated names prefixed with `hp003`**:
 
-| Resource | Loại | Chức năng |
+| Resource | Type | Function |
 | --- | --- | --- |
-| `hp003.jobs.x` | Durable direct exchange | Nhận jobs từ publisher |
-| `hp003.jobs.q` | Durable quorum queue | Giữ jobs cho **nhiều workers cùng tiêu thụ** |
-| `hp003.jobs.dlx` | Durable direct exchange | Nhận message bị từ chối / hết attempts |
-| `hp003.jobs.dlq` | Durable classic queue | Lưu poison jobs để điều tra trong lab |
-| Binding `jobs.created` | `jobs.x → jobs.q` | Chuyển job đúng work queue |
-| Binding `jobs.dead` | `jobs.dlx → jobs.dlq` | Đưa job bị dead-letter vào DLQ |
+| `hp003.jobs.x` | Durable direct exchange | Receives jobs from publisher |
+| `hp003.jobs.q` | Durable quorum queue | Holds jobs for **multiple competing workers** |
+| `hp003.jobs.dlx` | Durable direct exchange | Receives rejected / exhausted-attempt messages |
+| `hp003.jobs.dlq` | Durable classic queue | Stores poison jobs for lab investigation |
+| Binding `jobs.created` | `jobs.x → jobs.q` | Routes jobs to the work queue |
+| Binding `jobs.dead` | `jobs.dlx → jobs.dlq` | Routes dead-lettered jobs into the DLQ |
 
-**Vì sao DLQ dùng classic?** Để minh họa rằng source work queue và DLQ có thể có type khác nhau. Đây không phải lựa chọn production mặc định; yêu cầu độ bền/replication của DLQ cần thiết kế riêng. Với quorum queue source, chiến lược dead-letter mặc định có thể là **at-most-once transfer**; nếu bắt buộc an toàn dữ liệu khi chuyển sang DLQ, cần nghiên cứu `dead-letter-strategy=at-least-once` và điều kiện cấu hình tương ứng.
+**Why does the DLQ use classic?** To illustrate that a source work queue and its DLQ can use different queue types. This is not a default production choice; DLQ durability/replication requirements must be designed explicitly. With a quorum source queue, the default dead-letter strategy can be **at-most-once transfer**; when guaranteed safety on DLQ transfer is mandatory, study `dead-letter-strategy=at-least-once` and its configuration prerequisites.
 
-### 5.1. Message format có chủ đích
+### 5.1. Intentional Message Format
 
-Mỗi job sẽ có body:
+Each job carries a body formatted as:
 
 ```text
 job-<runId>-<i>|<workMs>|<mode>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 job-a8f1-001|250|OK
@@ -237,16 +237,16 @@ job-a8f1-007|250|RETRY
 job-a8f1-011|250|FAIL
 ```
 
-- `OK`: xử lý giả lập bằng `Thread.sleep(workMs)` rồi ACK.
-- `CRASH`: mặc định xử lý như `OK`. Khi chạy worker ở chế độ `crash`, worker sẽ kết thúc JVM ngay **sau mô phỏng xử lý nhưng trước ACK**.
-- `RETRY`: NACK-requeue **một lần** theo ID trong bộ nhớ tiến trình, rồi ACK ở lần tiếp theo.
-- `FAIL`: từ chối bằng `basicReject(requeue=false)`, message vào DLQ nếu topology còn đúng.
+- `OK`: simulates work via `Thread.sleep(workMs)` then ACKs.
+- `CRASH`: behaves like `OK` by default. When running the worker in `crash` mode, the worker halts the JVM **immediately after simulated processing and before ACK**.
+- `RETRY`: NACK-requeues **once** per ID in process memory, then ACKs on the next attempt.
+- `FAIL`: rejects with `basicReject(requeue=false)`, sending the message to the DLQ if topology is intact.
 
-Các job IDs được giữ nguyên khi broker redeliver. Đừng dùng `deliveryTag` làm ID nghiệp vụ vì tag thay đổi theo channel và có thể thay đổi qua redelivery.
+Job IDs remain unchanged when the broker redelivers. Never use `deliveryTag` as a business ID because tags are per-channel and can change across redeliveries.
 
-## 6. Tạo dự án Maven và cách chạy
+## 6. Creating the Maven Project and Running Modes
 
-Cấu trúc file người học sẽ tạo trong **một project lab riêng**:
+File structure learners create in **a dedicated lab project**:
 
 ```text
 rabbitmq-worker-lab/
@@ -298,9 +298,9 @@ rabbitmq-worker-lab/
 </project>
 ```
 
-Phiên bản RabbitMQ Java Client `5.37.0` là một phiên bản công bố trên Maven Central dùng trong lab; với production hãy chọn phiên bản đã được BOM/security review của dự án phê duyệt. Không cần Spring Boot để chạy chương trình Java Client này.
+RabbitMQ Java Client `5.37.0` is a published Maven Central release used for this lab; for production, select a version approved by your project's BOM and security review. Spring Boot is not needed to run this Java Client program.
 
-### 6.2. Biến môi trường lab
+### 6.2. Lab Environment Variables
 
 Bash:
 
@@ -318,23 +318,23 @@ $env:RABBITMQ_PORT = "5672"
 $env:RABBITMQ_PASSWORD = "lab_only_123"
 ```
 
-Nếu dùng nhiều terminals để chạy publisher/worker song song, **mỗi terminal cần các biến môi trường trên**. Không để password production trong project file hoặc version control.
+When using multiple terminals to run the publisher and workers concurrently, **each terminal needs these environment variables**. Never put production passwords in project files or version control.
 
-### 6.3. Các chế độ chương trình
+### 6.3. Program Modes
 
-| Command | Hành vi |
+| Command | Behavior |
 | --- | --- |
-| `setup` | Khai báo exchange, work queue, DLX/DLQ và bindings |
-| `publish 16` | Gửi 16 jobs vào work queue, gồm job thử CRASH/RETRY/FAIL |
-| `work 2 1 normal` | Mở 2 workers, prefetch 1 mỗi worker, chạy tới khi tiến trình dừng |
-| `work 2 5 normal` | Mở 2 workers, prefetch 5 mỗi worker |
-| `work 1 1 crash` | Một worker kết thúc JVM khi nhận job `CRASH`, trước consumer ACK |
+| `setup` | Declares exchange, work queue, DLX/DLQ, and bindings |
+| `publish 16` | Sends 16 jobs to the work queue, including CRASH/RETRY/FAIL test jobs |
+| `work 2 1 normal` | Starts 2 workers, prefetch 1 each, running until the process stops |
+| `work 2 5 normal` | Starts 2 workers, prefetch 5 each |
+| `work 1 1 crash` | Single worker halts its JVM upon receiving a `CRASH` job, before consumer ACK |
 
-**Thứ tự:** hãy chạy `setup`, khởi động workers hoặc publish theo kế hoạch thí nghiệm, rồi đối chiếu queue metrics. Code không thực hiện queue purge; vì vậy chạy nhiều lần có thể còn message cũ/đã xử lý từ đợt trước.
+**Ordering:** run `setup`, start workers or publish per the experiment plan, then cross-check queue metrics. The code does not purge queues, so repeated runs may retain earlier unprocessed/dead-lettered messages.
 
-## 7. Mã Java hoàn chỉnh: publisher và worker group
+## 7. Complete Java Code: Publisher and Worker Group
 
-Tạo `src/main/java/vn/example/WorkerGroupLab.java`:
+Create `src/main/java/vn/example/WorkerGroupLab.java`:
 
 ```java
 package vn.example;
@@ -361,8 +361,8 @@ public final class WorkerGroupLab {
     private static final String DLQ = "hp003.jobs.dlq";
     private static final String DEAD_KEY = "jobs.dead";
 
-    // CHỈ LAB: đếm retry trong memory của một process.
-    // Restart worker làm set này mất dữ liệu, KHÔNG phải durable retry policy.
+    // LAB ONLY: tracks retries in memory of a single process.
+    // Restarting the worker loses this set; NOT a durable retry policy.
     private static final Set<String> retriedOnce =
         ConcurrentHashMap.newKeySet();
 
@@ -382,7 +382,7 @@ public final class WorkerGroupLab {
 
         String password = System.getenv("RABBITMQ_PASSWORD");
         if (password == null || password.isBlank()) {
-            throw new IllegalStateException("Thiếu RABBITMQ_PASSWORD");
+            throw new IllegalStateException("Missing RABBITMQ_PASSWORD");
         }
         factory.setPassword(password);
 
@@ -398,7 +398,7 @@ public final class WorkerGroupLab {
                         ? Integer.parseInt(args[1]) : 16;
                     if (count < 1 || count > 1000) {
                         throw new IllegalArgumentException(
-                            "Lab publish count phải trong [1, 1000]");
+                            "Lab publish count must be in [1, 1000]");
                     }
                     publishJobs(connection, count);
                 }
@@ -413,7 +413,7 @@ public final class WorkerGroupLab {
                     if (workers < 1 || workers > 16
                             || prefetch < 1 || prefetch > 100) {
                         throw new IllegalArgumentException(
-                            "Lab workers trong [1,16], prefetch trong [1,100]");
+                            "Lab workers in [1,16], prefetch in [1,100]");
                     }
                     startWorkers(connection, workers, prefetch, crash);
                 }
@@ -434,21 +434,21 @@ public final class WorkerGroupLab {
 
     private static void provision(Connection connection)
             throws Exception {
-        // Dùng channel quản trị riêng; không declare trên hot path mỗi job.
+        // Use a separate admin channel; never declare on the per-job hot path.
         try (Channel admin = connection.createChannel()) {
             admin.exchangeDeclare(
                 EXCHANGE, BuiltinExchangeType.DIRECT, true);
             admin.exchangeDeclare(
                 DLX, BuiltinExchangeType.DIRECT, true);
 
-            // DLQ được khai báo trước work queue.
+            // Declare DLQ before the work queue.
             admin.queueDeclare(
                 DLQ, true, false, false,
                 Map.of("x-queue-type", "classic"));
             admin.queueBind(DLQ, DLX, DEAD_KEY);
 
-            // Lab dùng x-arguments cố định để tự chạy được;
-            // production nên dùng policy cho DLX, tránh config drift.
+            // Lab uses fixed x-arguments so it is self-contained;
+            // production should use policies for DLX to avoid config drift.
             admin.queueDeclare(
                 QUEUE, true, false, false,
                 Map.of(
@@ -463,7 +463,7 @@ public final class WorkerGroupLab {
     private static void publishJobs(
             Connection connection, int count) throws Exception {
         try (Channel publisher = connection.createChannel()) {
-            // Confirm phía publisher là KHÁC consumer basicAck.
+            // Publisher confirm is DISTINCT from consumer basicAck.
             publisher.confirmSelect();
 
             publisher.addReturnListener(
@@ -502,12 +502,12 @@ public final class WorkerGroupLab {
                     id, mode, workMs);
             }
 
-            // Chờ broker confirms cho batch vừa publish.
-            // Nếu timeout/nack: kết quả có thể UNKNOWN, cần outbox.
+            // Wait for broker confirms for the published batch.
+            // On timeout/nack: outcome may be UNKNOWN, requiring an outbox.
             publisher.waitForConfirmsOrDie(10_000);
             System.out.println("Batch publisher confirms received.");
             System.out.println(
-                "Kiểm tra returns, queue ready và DLQ trong UI/CLI.");
+                "Check returns, queue ready, and DLQ in UI/CLI.");
         }
     }
 
@@ -519,15 +519,15 @@ public final class WorkerGroupLab {
             final int workerId = i;
             final int speedFactor = i == 1 ? 3 : 1;
 
-            // Một channel cho MỘT worker/consumer.
-            // Các workers không publish/ACK đồng thời trên cùng Channel.
+            // One channel per worker/consumer.
+            // Workers do not publish/ACK concurrently on a shared Channel.
             final Channel channel = connection.createChannel();
             channel.basicQos(prefetch, false); // per-consumer QoS
 
             channel.basicConsume(
                 QUEUE, false, // autoAck=false => MANUAL ACK
                 (consumerTag, delivery) -> {
-                    // Java Client tuần tự hóa callbacks trên một channel.
+                    // Java Client serializes callbacks on a single channel.
                     onDelivery(
                         workerId, speedFactor, channel,
                         delivery, crashMode);
@@ -542,9 +542,9 @@ public final class WorkerGroupLab {
         }
 
         System.out.println(
-            "WORKERS RUNNING. Giám sát UI; Ctrl+C để dừng process.");
-        // Chỉ giữ process sống cho lab. Trong service thật dùng
-        // lifecycle/health checks và shutdown control của framework.
+            "WORKERS RUNNING. Monitor UI; Ctrl+C to stop process.");
+        // Keep process alive for lab only. In real services, use
+        // framework lifecycle/health checks and shutdown control.
         new CountDownLatch(1).await();
     }
 
@@ -560,8 +560,8 @@ public final class WorkerGroupLab {
         String body = new String(
             delivery.getBody(), StandardCharsets.UTF_8);
 
-        // Thử nghiệm chỉ dùng payload format đơn giản ID|duration|mode.
-        // Production phải validate schema, content-type, tenant và auth.
+        // Experiment uses a simple ID|duration|mode payload format only.
+        // Production must validate schema, content-type, tenant, and auth.
         try {
             String[] parts = body.split("\\|", 3);
             if (parts.length != 3) {
@@ -574,7 +574,7 @@ public final class WorkerGroupLab {
 
             if (durationMs < 0 || durationMs > 10000) {
                 throw new IllegalArgumentException(
-                    "Job duration ngoài phạm vi lab");
+                    "Job duration out of lab range");
             }
 
             System.out.printf(
@@ -582,21 +582,21 @@ public final class WorkerGroupLab {
                 workerId, id, tag, redelivered, mode);
 
             if ("FAIL".equals(mode)) {
-                // Poison message: vào DLX/DLQ, KHÔNG requeue vòng lặp.
+                // Poison message: route to DLX/DLQ, DO NOT requeue loop.
                 System.err.println("REJECT poison id=" + id);
                 channel.basicReject(tag, false);
                 return;
             }
 
             if ("RETRY".equals(mode) && retriedOnce.add(id)) {
-                // Chỉ NACK-requeue một lần trong process lab.
-                // Không coi cách này là durable retry strategy.
+                // NACK-requeue only once in the lab process.
+                // Do not treat this as a durable retry strategy.
                 System.out.println("REQUEUE_ONCE id=" + id);
                 channel.basicNack(tag, false, true);
                 return;
             }
 
-            // Giả lập business work; worker-1 cố tình chậm gấp 3.
+            // Simulate business work; worker-1 is intentionally 3x slower.
             Thread.sleep((long) durationMs * speedFactor);
 
             System.out.printf(
@@ -607,12 +607,12 @@ public final class WorkerGroupLab {
                 System.err.println(
                     "LAB CRASH before ACK, id=" + id);
                 System.err.flush();
-                // CHỈ LAB: kết thúc tức thì JVM của worker.
-                // Không dùng trong ứng dụng production.
+                // LAB ONLY: immediately terminate worker JVM.
+                // Never use in production applications.
                 Runtime.getRuntime().halt(33);
             }
 
-            // Chỉ ACK SAU xử lý/commit thành công.
+            // ACK ONLY AFTER successful processing/commit.
             channel.basicAck(tag, false);
             System.out.printf(
                 "ACK worker-%d id=%s tag=%d%n",
@@ -620,12 +620,12 @@ public final class WorkerGroupLab {
 
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            // Chưa hoàn tất xử lý: trả về queue để worker khác thử.
+            // Incomplete processing: return to queue for another worker.
             channel.basicNack(tag, false, true);
 
         } catch (RuntimeException invalid) {
-            // Trong lab mọi lỗi payload đều được coi là poison.
-            // Production cần phân loại transient/invalid, policy retry.
+            // In the lab, all payload errors are treated as poison.
+            // Production needs transient/invalid classification and retry policy.
             System.err.println(
                 "REJECT invalid job: " + invalid.getMessage());
             channel.basicReject(tag, false);
@@ -634,60 +634,60 @@ public final class WorkerGroupLab {
 }
 ```
 
-### 7.1. Đọc code theo vòng đời
+### 7.1. Reading the Code by Lifecycle
 
-**Provisioning:** `provision(connection)` mở channel quản trị trong từng process lúc startup rồi đóng; các declarations tương đương là idempotent. Không khai báo exchange/queue/binding trên **mỗi job**.
+**Provisioning:** `provision(connection)` opens an admin channel at startup in each process and closes it; equivalent declarations are idempotent. Never declare exchanges/queues/bindings **per job**.
 
-**Publisher:** tạo một channel, bật `confirmSelect()`, publish batch với message persistent và ID, đợi confirms. `mandatory=true` giúp nhận `basic.return` khi không route; production còn cần correlation theo từng publish, outbox và return-tracking đáng tin.
+**Publisher:** creates one channel, enables `confirmSelect()`, publishes a batch with persistent messages and IDs, and awaits confirms. `mandatory=true` detects unroutable messages via `basic.return`; production also needs per-publish correlation, an outbox, and reliable return tracking.
 
-**Workers:** tạo `workerCount` channels riêng, mỗi channel đăng ký **một consumer**, `basicQos(prefetch,false)` trước `basicConsume`. Java Client dispatch callbacks phù hợp channel; mỗi callback ACK/NACK trên đúng channel/delivery tag.
+**Workers:** creates `workerCount` separate channels, registering **one consumer** per channel with `basicQos(prefetch,false)` before `basicConsume`. The Java Client dispatches callbacks per channel; each callback ACKs/NACKs on its matching channel and delivery tag.
 
-**Processing:** log `PROCESS_COMMIT` là **mô phỏng commit**. Trong hệ thống thực phải có DB transaction và persisted `processed_event_id`. Không coi log line là trạng thái bền vững hay exactly-once.
+**Processing:** the `PROCESS_COMMIT` log is a **simulated commit**. Real systems require a DB transaction and a persisted `processed_event_id`. Never treat a log line as durable state or exactly-once execution.
 
-**RETRY:** dùng `ConcurrentHashMap.newKeySet()` vì callbacks của **nhiều channels** có thể chạy đồng thời. Dữ liệu retry trong memory mất khi process restart, nên bài này không nhằm cung cấp chiến lược retry production.
+**RETRY:** uses `ConcurrentHashMap.newKeySet()` because callbacks across **multiple channels** can run concurrently. In-memory retry state is lost on process restart, so this exercise does not provide a production retry strategy.
 
-**CRASH:** `halt(33)` chỉ kích hoạt khi chọn `work ... crash` và job mode `CRASH`, tạo tình huống "đã xử lý nhưng chưa ACK". Đây là một failure injection có chủ đích để kiểm tra redelivery.
+**CRASH:** `halt(33)` triggers only under `work ... crash` and job mode `CRASH`, creating the "processed but not yet ACKed" scenario. This is an intentional fault injection to verify redelivery.
 
-### 7.2. Những giới hạn của code demo
+### 7.2. Limitations of the Demo Code
 
-- Worker process chạy tới khi bị dừng; chương trình không triển khai graceful shutdown, liveness/readiness, TLS hay multi-broker failover hoàn chỉnh.
-- Không phân tán retry state, không có DB và không có transactional outbox.
-- Batch publisher confirm không gắn kết quả từng message với DB outbox; không nên dùng như publisher production mẫu.
-- Quorum queue một node không mô phỏng Raft majority/replica failover.
-- DLX arguments được đặt trong queue declaration để lab tự chạy. **Trong production**, RabbitMQ khuyến nghị dùng **policies** cho các khóa như DLX để thay đổi mà không redeclare queue.
-- Retry trong lab một lần với `NACK-requeue` là bài thực hành; production cần backoff, maximum attempts và circuit breaker để tránh hot requeue.
+- The worker process runs until stopped; it does not implement graceful shutdown, liveness/readiness probes, TLS, or full multi-broker failover.
+- No distributed retry state, no DB, and no transactional outbox.
+- Batch publisher confirm does not tie individual message outcomes to a DB outbox; do not use it as a production publisher template.
+- A single-node quorum queue does not simulate Raft majority/replica failover.
+- DLX arguments are set in the queue declaration so the lab is self-contained. **In production**, RabbitMQ recommends using **policies** for keys like DLX so they can be updated without redeclaring queues.
+- The lab's single `NACK-requeue` retry is for demonstration only; production needs backoff, maximum attempts, and circuit breakers to prevent hot requeues.
 
-## 8. Thí nghiệm A — Hai workers, prefetch = 1
+## 8. Experiment A — Two Workers, Prefetch = 1
 
-Mở **terminal A** với biến môi trường đã khai báo:
+Open **Terminal A** with the declared environment variables:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=vn.example.WorkerGroupLab -Dexec.args="setup"
 ```
 
-Mở **terminal B** để chạy hai workers:
+Open **Terminal B** to start two workers:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=vn.example.WorkerGroupLab -Dexec.args="work 2 1 normal"
 ```
 
-Mở **terminal C** để publish 16 jobs:
+Open **Terminal C** to publish 16 jobs:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=vn.example.WorkerGroupLab -Dexec.args="publish 16"
 ```
 
-Với `prefetch=1` và **mỗi channel một consumer**:
+With `prefetch=1` and **one consumer per channel**:
 
-- Worker-1 chậm hơn (factor 3), Worker-2 nhanh hơn (factor 1).
-- Broker không giao job tiếp cho worker đang giữ một delivery chưa ACK.
-- Worker-2 có thể xử lý **nhiều job hơn** Worker-1 vì nhận job mới sau khi ACK nhanh hơn.
-- Khi cả hai đang xử lý, `messages_unacknowledged` thường khoảng **2**; con số thay đổi theo thời điểm lấy snapshot.
-- Khi job `RETRY` được NACK-requeue một lần, log có `REQUEUE_ONCE` và sau đó một delivery nữa có `redelivered=true` (nếu broker đánh dấu redelivery).
-- Job `FAIL` bị reject không requeue, được đưa sang `hp003.jobs.dlq`.
-- Job `CRASH` được xử lý bình thường trong chế độ `normal`.
+- Worker-1 is slower (factor 3), Worker-2 is faster (factor 1).
+- The broker does not send another job to a worker already holding an unACKed delivery.
+- Worker-2 can process **more jobs than** Worker-1 because it ACKs faster and receives new work sooner.
+- When both are busy, `messages_unacknowledged` is typically around **2**; the exact figure varies with snapshot timing.
+- When the `RETRY` job is NACK-requeued once, logs show `REQUEUE_ONCE` followed by another delivery with `redelivered=true` (when marked by the broker).
+- The `FAIL` job is rejected without requeue and routed to `hp003.jobs.dlq`.
+- The `CRASH` job is processed normally under `normal` mode.
 
-Ví dụ log **minh họa**, thứ tự thực tế không cố định:
+**Illustrative** log example; exact ordering is non-deterministic:
 
 ```text
 START worker-1 prefetch=1 speedFactor=3
@@ -704,11 +704,11 @@ RECEIVE worker-2 id=job-abc123-007 tag=8 redelivered=true mode=RETRY
 REJECT poison id=job-abc123-011
 ```
 
-**Không dự đoán worker cụ thể nhận job nào.** RabbitMQ dispatch phụ thuộc thời điểm subscribe, tốc độ ACK, queue state và network. Bài yêu cầu chứng minh **quy luật**, không yêu cầu một sequence log cố định.
+**Do not predict which specific worker gets which job.** RabbitMQ dispatch depends on subscription timing, ACK speed, queue state, and network behavior. The exercise validates the **overall pattern**, not a fixed log sequence.
 
-### 8.1. Quan sát ready/unacked/consumers
+### 8.1. Observing Ready / Unacked / Consumers
 
-Trong khi workers đang chạy:
+While workers are running:
 
 ```bash
 docker exec rmq-worker-lab rabbitmqctl -p worker_lab list_queues \
@@ -722,102 +722,102 @@ docker exec rmq-worker-lab rabbitmqctl list_channels \
 docker exec rmq-worker-lab rabbitmq-diagnostics alarms
 ```
 
-CLI output thay đổi theo thời gian; thí nghiệm 16 jobs có thể hoàn tất quá nhanh để chụp đúng lúc. Để dễ quan sát, thử `publish 100` (trong giới hạn code), hoặc giảm số workers và tăng thời gian xử lý trong code.
+CLI output changes over time; a 16-job run may finish too fast to capture mid-flight. To observe more easily, try `publish 100` (within the code limit), or reduce workers and increase work duration in code.
 
-### 8.2. Không nhầm READY với UNACKED
+### 8.2. Do Not Confuse READY with UNACKED
 
 ```text
-total jobs trong queue = ready + unacknowledged
-                 (trong một snapshot ổn định của queue)
+total jobs in queue = ready + unacknowledged
+                 (in a consistent queue snapshot)
 
 READY:
-  Broker còn giữ, chưa giao cho consumer.
+  Held by the broker, not yet delivered to a consumer.
 
 UNACKED:
-  Đã giao cho consumer với manual ACK,
-  đang đợi ACK/NACK hoặc channel/connection recovery.
+  Delivered to a consumer under manual ACK,
+  awaiting ACK/NACK or channel/connection recovery.
 ```
 
-Khi queue có `ready=0`, `unacked=2`, **vẫn còn hai jobs chưa được broker xác nhận xử lý**. Không quyết định "xong backlog" chỉ dựa trên ready count. Khi một worker crash, những messages unacked của connection/channel đó có thể quay về ready rồi được redeliver.
+When a queue shows `ready=0`, `unacked=2`, **two jobs are still unconfirmed as processed by the broker**. Never declare "backlog finished" based solely on ready count. If a worker crashes, unacked messages on its connection/channel can return to ready and be redelivered.
 
-## 9. Thí nghiệm B — Tăng prefetch lên 5
+## 9. Experiment B — Increasing Prefetch to 5
 
-Dừng **chỉ Java worker process lab** ở terminal B, giữ broker và queue. Chạy lại workers mới:
+Stop **only the lab Java worker process** in Terminal B, keeping the broker and queues running. Start new workers:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=vn.example.WorkerGroupLab -Dexec.args="work 2 5 normal"
 ```
 
-Ở terminal C, tạo một batch **mới**:
+In Terminal C, publish a **fresh** batch:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=vn.example.WorkerGroupLab -Dexec.args="publish 100"
 ```
 
-Quan sát trong khi backlog lớn:
+Observe while the backlog is large:
 
-| Chỉ số | Prefetch 1 | Prefetch 5 |
+| Metric | Prefetch 1 | Prefetch 5 |
 | --- | --- | --- |
-| Consumers đang chạy | 2 | 2 |
-| Max unacked dự kiến | Khoảng **2** | Khoảng **10** |
-| Jobs đang thực thi thật sự | Thường tối đa 2 | Vẫn thường tối đa 2 trong callback đồng bộ |
-| Deliveries chờ ở client | Ít | Có thể nhiều hơn |
-| Worker chậm giữ trước nhiều jobs? | Hạn chế | Có thể, làm phân phối không đều |
-| Throughput | Đo thực tế | Có thể tốt hơn, tương đương hoặc kém hơn |
-| Khi worker chết | Ít messages requeue hơn | Có thể nhiều unacked redeliver hơn |
+| Active consumers | 2 | 2 |
+| Expected max unacked | Around **2** | Around **10** |
+| Actually executing jobs | Typically at most 2 | Still typically at most 2 with synchronous callbacks |
+| Deliveries buffered at client | Minimal | Potentially more |
+| Slow worker hoarding jobs? | Limited | Possible, causing uneven distribution |
+| Throughput | Measure empirically | Could be higher, similar, or lower |
+| On worker crash | Fewer messages requeued | Potentially more unacked redeliveries |
 
-**Câu hỏi:** Nếu thấy `messages_unacknowledged = 10`, có nghĩa 10 job đang được xử lý song song không?
+**Question:** If you see `messages_unacknowledged = 10`, does that mean 10 jobs are executing in parallel?
 
-> **Không.** Với 2 consumer callbacks tuần tự, chỉ khoảng 2 jobs đang thực thi; 8 deliveries còn lại có thể đã được broker gửi trước và đang chờ trong client dispatch/buffer.
+> **No.** With 2 sequential consumer callbacks, only around 2 jobs are actively executing; the other 8 deliveries may have been pre-dispatched by the broker and are sitting in the client's dispatch/buffer.
 
-### 9.1. Vì sao cần đo cùng workload?
+### 9.1. Why Measure with the Same Workload?
 
-Không so sánh trực tiếp lần chạy 16 jobs với lần 100 jobs. Muốn có benchmark có ý nghĩa:
+Never compare a 16-job run directly against a 100-job run. For a meaningful benchmark:
 
-1. Dùng **batch size giống nhau** và **lab queue trống** trước mỗi lần.
-2. Giữ một số worker cố định, chỉ đổi prefetch.
-3. Đo tổng thời gian từ bắt đầu publish tới khi work queue `ready=0` và `unacked=0`, DLQ ổn định.
-4. Chạy nhiều lượt, dùng median/p95; ghi CPU/heap và DB latency nếu có.
-5. So sánh successful ACK/s, throughput và tail latency, không chỉ số messages/s publisher.
+1. Use the **same batch size** and an **empty lab queue** before each run.
+2. Keep the worker count fixed and vary only prefetch.
+3. Measure total elapsed time from publish start until work queue `ready=0` and `unacked=0` with DLQ settled.
+4. Run multiple iterations and compare median/p95; record CPU/heap and DB latency if present.
+5. Compare successful ACK/s, throughput, and tail latency, not merely publisher messages/s.
 
-Trong lab, Worker-1 chậm hơn Worker-2 nên prefetch lớn có thể khiến worker chậm **giữ nhiều job hơn**. Đây là quan sát thường gặp, không phải bảo đảm mọi lần chạy có cùng phân phối.
+In the lab, Worker-1 is slower than Worker-2, so higher prefetch can let the slow worker **hold more jobs**. This is a common observation, not a guarantee that every run yields the exact same distribution.
 
-## 10. Thí nghiệm C — Crash sau xử lý nhưng trước ACK
+## 10. Experiment C — Crash After Processing but Before ACK
 
-Đây là phần quan trọng nhất để hiểu **at-least-once delivery** và tại sao code phải idempotent.
+This is the most critical experiment for understanding **at-least-once delivery** and why code must be idempotent.
 
-### 10.1. Chuẩn bị trạng thái sạch
+### 10.1. Prepare a Clean State
 
-Nên chạy thí nghiệm này trên **container/vhost lab mới hoặc queue đã xác nhận trống**, không dùng queue đang có job chưa xử lý. Mở riêng terminal worker và publisher.
+Run this experiment on a **fresh lab container/vhost or a verified empty queue**, not a queue holding pending jobs. Use separate terminals for worker and publisher.
 
-Chạy một worker với prefetch 1 và chế độ crash:
+Start one worker with prefetch 1 in crash mode:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=vn.example.WorkerGroupLab -Dexec.args="work 1 1 crash"
 ```
 
-Sau đó publish đúng ba jobs:
+Then publish exactly three jobs:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=vn.example.WorkerGroupLab -Dexec.args="publish 3"
 ```
 
-Trong batch này, job thứ ba có mode `CRASH`. Worker sẽ:
+In this batch, the third job has mode `CRASH`. The worker will:
 
-1. Nhận `job-...-003` trên channel, có delivery tag.
-2. Chạy mô phỏng `Thread.sleep(...)`.
-3. In `PROCESS_COMMIT`.
-4. Gọi `Runtime.getRuntime().halt(33)` **trước `basicAck`**.
+1. Receive `job-...-003` on its channel with a delivery tag.
+2. Run the simulated `Thread.sleep(...)`.
+3. Print `PROCESS_COMMIT`.
+4. Call `Runtime.getRuntime().halt(33)` **before `basicAck`**.
 
-Kết quả: JVM worker kết thúc đột ngột, RabbitMQ phát hiện connection bị đóng, delivery chưa ACK được đưa lại queue theo semantics broker. Trong lab một node, **không** có worker nào khác cho đến khi bạn chạy worker lại.
+Result: the worker JVM terminates abruptly, RabbitMQ detects the closed connection, and the unACKed delivery is returned to the queue per broker semantics. In this single-node lab, **no** other worker exists until you start a worker again.
 
-### 10.2. Khởi động worker mới
+### 10.2. Start a New Worker
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=vn.example.WorkerGroupLab -Dexec.args="work 1 1 normal"
 ```
 
-Kỳ vọng job `...-003` xuất hiện trở lại, thường với `redelivered=true`, và được ACK ở lần xử lý mới. **Event ID không đổi**, nhưng delivery tag có thể khác vì nó thuộc channel mới.
+Expect `...-003` to reappear, typically with `redelivered=true`, and get ACKed on the new attempt. The **event ID stays the same**, though the delivery tag may differ because it belongs to a new channel.
 
 ```text
 Worker A:
@@ -834,17 +834,17 @@ Worker B:
   PROCESS_COMMIT job-...-003
   ACK job-...-003
 
-=> business processing có thể lặp lại dù broker bảo toàn delivery.
+=> business processing can repeat even though the broker preserved delivery.
 ```
 
-Với ví dụ chỉ log, hai lần `PROCESS_COMMIT` chưa gây side effect thật. Trong hệ thống đơn hàng, điều này có thể là trừ tồn kho hoặc ghi hóa đơn hai lần nếu không có **idempotency**.
+Because the demo only logs, two `PROCESS_COMMIT` lines cause no real side effect. In an ordering system, this could deduct inventory or issue an invoice twice without **idempotency**.
 
-### 10.3. Cách thiết kế idempotency đúng
+### 10.3. Designing Idempotency Properly
 
-Trong database, lưu `eventId` hoặc `jobId` làm unique key của bảng processed events và ghi business change **trong cùng transaction**:
+In your database, store `eventId` or `jobId` as a unique key in a processed-events table and commit business changes **in the same transaction**:
 
 ```sql
--- Sơ đồ minh họa, cú pháp tùy RDBMS
+-- Illustrative schema, syntax depends on RDBMS
 CREATE TABLE processed_jobs (
     job_id VARCHAR(128) PRIMARY KEY,
     processed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -857,9 +857,9 @@ Pseudocode:
 BEGIN DATABASE TRANSACTION
 
     INSERT processed_jobs(jobId)
-    nếu unique conflict:
-        ROLLBACK hoặc no-op theo contract
-        ACK duplicate (vì business đã hoàn tất trước đó)
+    if unique conflict:
+        ROLLBACK or no-op per contract
+        ACK duplicate (because business already completed earlier)
         RETURN
 
     APPLY business change
@@ -869,46 +869,46 @@ COMMIT
 basicAck(deliveryTag, multiple=false)
 ```
 
-Nếu DB commit thành công nhưng ACK mất, lần redelivery sẽ gặp duplicate ID và **không làm lại business change**, sau đó ACK message. Ngược lại, nếu DB transaction fail thì **không ACK**; để broker redeliver/retry theo policy.
+If the DB commit succeeds but ACK is lost, redelivery hits the duplicate ID, **skips repeating the business change**, and ACKs the message. Conversely, if the DB transaction fails, **do not ACK**; let the broker redeliver/retry per policy.
 
-**Lưu ý:** kiểm tra header `redelivered` không phải cơ chế dedup bền vững. Flag này chỉ gợi ý broker đã giao message trước đó; không đại diện business đã commit hay chưa.
+**Note:** checking the `redelivered` flag is not a durable deduplication mechanism. That flag only hints that the broker delivered the message previously; it does not reflect whether the DB committed.
 
-## 11. Thí nghiệm D — NACK một lần và dead-letter job lỗi
+## 11. Experiment D — Single NACK and Dead-Lettering Failed Jobs
 
-Lab mã hóa hai loại lỗi:
+The lab encodes two failure types:
 
 ### 11.1. Job `RETRY`
 
 ```text
 RECEIVE job-...-007, mode=RETRY
    |
-   +--> retriedOnce.add(id) trả true lần đầu
+   +--> retriedOnce.add(id) returns true the first time
          basicNack(tag, multiple=false, requeue=true)
            |
            v
-     RabbitMQ đưa job trở lại queue
+     RabbitMQ returns job to queue
            |
            v
-RECEIVE job-...-007 lần tiếp theo
+RECEIVE job-...-007 next time
    |
-   +--> retriedOnce.add(id) trả false
+   +--> retriedOnce.add(id) returns false
          PROCESS_COMMIT
          basicAck(tag, false)
 ```
 
-Điều cần quan sát:
+What to observe:
 
-- Cùng `messageId`/job ID có thể được giao cho worker khác.
-- Delivery tag phụ thuộc channel, không giữ nguyên sau retry.
-- `redelivered` thường được đánh dấu true, nhưng không thay thế attempt counter.
-- Code demo **chỉ giới hạn NACK-requeue trong bộ nhớ tiến trình**. Nếu worker JVM restart, nó có thể NACK lần đầu thêm một lần nữa.
-- RabbitMQ 4.3+ không tự tăng delivery-count cho trường hợp `basicNack(requeue=true)`, vì vậy **không dựa vào quorum delivery-limit để cắt vòng requeue**.
+- The same `messageId`/job ID may be delivered to a different worker.
+- The delivery tag is channel-scoped and not preserved across retries.
+- `redelivered` is typically set to true, but it does not replace an attempt counter.
+- Demo code **limits NACK-requeue in process memory only**. If the worker JVM restarts, it may NACK the first encounter once more.
+- RabbitMQ 4.3+ does not increment `delivery-count` for `basicNack(requeue=true)`, so **do not rely on quorum `delivery-limit` to break requeue loops**.
 
-Trong production nên có retry queue TTL + DLX, delayed exchange/worker scheduler hoặc hệ thống retry có backoff, maximum attempts và quan sát source của lỗi.
+Production systems should use TTL retry queues + DLX, delayed exchanges/worker schedulers, or retry mechanisms with backoff, maximum attempts, and error-source observability.
 
 ### 11.2. Job `FAIL`
 
-Job `...-011` luôn được `basicReject(tag, false)`:
+Job `...-011` is always rejected via `basicReject(tag, false)`:
 
 ```text
 Worker:
@@ -924,7 +924,7 @@ RabbitMQ:
     hp003.jobs.dlq (ready +1)
 ```
 
-Kiểm tra:
+Inspect:
 
 ```bash
 docker exec rmq-worker-lab rabbitmqctl -p worker_lab list_queues \
@@ -933,140 +933,140 @@ docker exec rmq-worker-lab rabbitmqctl -p worker_lab list_queues \
 docker exec rmq-worker-lab rabbitmqctl -p worker_lab list_bindings
 ```
 
-Khi work queue đã xử lý hết, `hp003.jobs.dlq` dự kiến giữ **một message cho mỗi batch có job FAIL**. Vì DLQ không có consumer trong bài, `consumers=0` ở DLQ **không phải lỗi**. Không purge DLQ để che poison message.
+Once the work queue finishes, `hp003.jobs.dlq` is expected to hold **one message per batch containing a FAIL job**. Because the DLQ has no consumer in this exercise, `consumers=0` on the DLQ **is not an error**. Never purge the DLQ to hide poison messages.
 
-**Quan trọng:** `basicReject(tag,false)` có thể làm message bị **discard** nếu DLX không tồn tại, binding không route, permission/policy sai hoặc dead-letter transfer thất bại. Vì vậy phải kiểm chứng DLX + DLQ đầy đủ; không mặc định reject đồng nghĩa chắc chắn đã lưu DLQ.
+**Important:** `basicReject(tag,false)` can **discard** messages if the DLX does not exist, the binding does not route, permissions/policies are wrong, or the dead-letter transfer fails. Always verify the full DLX + DLQ setup; never assume reject automatically guarantees DLQ storage.
 
-### 11.3. Vì sao không `basicAck` trong mọi nhánh catch?
+### 11.3. Why Not Call `basicAck` in Every Catch/Finally Branch?
 
-Nếu DB commit thất bại nhưng code vẫn `basicAck` trong `finally`, RabbitMQ xóa delivery khỏi queue dù business chưa hoàn tất — một dạng **mất công việc**. Chỉ ACK sau kết quả đã commit; với lỗi tạm thời chọn retry có giới hạn; với invalid job chọn DLQ/poison handling phù hợp.
+If a DB commit fails yet the code still calls `basicAck` in `finally`, RabbitMQ deletes the delivery from the queue even though business work never completed—causing **silent work loss**. Only ACK after a committed outcome; for transient failures use bounded retries; for invalid jobs route to the DLQ/poison handler.
 
-## 12. Quan sát sâu bằng CLI và Management UI
+## 12. Deep Observation via CLI and Management UI
 
-### 12.1. Các chỉ số quan trọng
+### 12.1. Key Metrics
 
-| Chỉ số | Ý nghĩa | Khi nào đáng lo? |
+| Metric | Meaning | When to worry |
 | --- | --- | --- |
-| `messages_ready` | Chờ giao, chưa gửi cho consumer | Liên tục tăng vì arrivals vượt successful ACK/s |
-| `messages_unacknowledged` | Đã giao nhưng chưa ACK/NACK | Sát `W×P` kéo dài; worker treo, DB chậm hoặc prefetch quá cao |
-| `consumers` | Đang đăng ký với work queue | Bằng 0 không mong đợi khi dịch vụ cần luôn xử lý |
-| `deliver/s` | Rate broker giao deliveries | Cao không có nghĩa business success cao |
-| `ack/s` | Rate consumer ACK thành công ở broker | Thấp hơn publish/s lâu dài → backlog tăng |
-| `redeliver/s` | Messages giao lại | Tăng liên tục: crash/requeue/timeouts |
-| `reject/nack/s` | Messages bị từ chối/nack | Retry loop, poison messages hoặc resource downstream |
-| `DLQ depth` | Message lỗi đang chờ điều tra | Tăng nhanh và không có owner xử lý |
-| `oldest message age` | Job chờ lâu nhất | SLA xử lý có nguy cơ trễ |
-| `publisher confirms` | Broker đã confirm publication | Không thay cho consumer ACK/DB commit |
+| `messages_ready` | Waiting for delivery, not yet sent to consumers | Continuously growing because arrivals exceed successful ACK/s |
+| `messages_unacknowledged` | Delivered but not yet ACKed/NACKed | Pinned near `W×P` for long periods; hung workers, slow DB, or prefetch too high |
+| `consumers` | Registered on the work queue | Unexpectedly 0 when the service should be active |
+| `deliver/s` | Rate broker sends deliveries | High rate does not imply high business success |
+| `ack/s` | Rate broker receives successful consumer ACKs | Lower than publish/s over long periods → growing backlog |
+| `redeliver/s` | Redelivered messages | Rising continuously: crashes/requeues/timeouts |
+| `reject/nack/s` | Rejected/NACKed messages | Retry loops, poison messages, or downstream outages |
+| `DLQ depth` | Failed messages awaiting investigation | Growing rapidly with no owner handling triage |
+| `oldest message age` | Longest-waiting job | Processing SLA at risk of breach |
+| `publisher confirms` | Broker confirmed publication | Not a substitute for consumer ACK/DB commit |
 
-### 12.2. CLI giám sát broker
+### 12.2. Broker Monitoring CLI
 
 ```bash
 # Queue totals
 docker exec rmq-worker-lab rabbitmqctl -p worker_lab list_queues \
   name type state messages_ready messages_unacknowledged consumers
 
-# Consumer registrations, kèm channel/ack required/prefetch
+# Consumer registrations, with channel/ack required/prefetch
 docker exec rmq-worker-lab rabbitmqctl -p worker_lab list_consumers
 
-# Active channel states và unacked in-flight
+# Active channel states and in-flight unacked
 docker exec rmq-worker-lab rabbitmqctl list_channels \
   number consumer_count messages_unacknowledged prefetch_count
 
-# Nếu dùng quorum work queue, inspect leader/member
+# For quorum work queues, inspect leader/members
 docker exec rmq-worker-lab rabbitmq-queues quorum_status \
   --vhost worker_lab hp003.jobs.q
 
-# Alarms: nếu memory/disk alarm xảy ra, publisher có thể bị block
+# Alarms: if a memory/disk alarm triggers, publishers may be blocked
 docker exec rmq-worker-lab rabbitmq-diagnostics alarms
 ```
 
-Nếu một trường của CLI khác theo version, xem `rabbitmqctl help list_channels` hoặc Management UI thay vì coi số liệu vắng mặt là 0.
+If a CLI field differs by version, run `rabbitmqctl help list_channels` or check Management UI instead of assuming missing fields equal zero.
 
 ### 12.3. Management UI
 
-Mở `http://localhost:15672` → **Queues and Streams** → vhost `worker_lab` → `hp003.jobs.q`. Trong lúc workers đang bận, quan sát:
+Open `http://localhost:15672` → **Queues and Streams** → vhost `worker_lab` → `hp003.jobs.q`. While workers are busy, observe:
 
-- **Ready** giảm dần khi broker giao.
-- **Unacked** tăng tới mức liên quan đến prefetch/consumer concurrency rồi giảm khi ACK.
-- **Consumers** bằng 2 hoặc 3 theo command.
-- **Consumer details** thể hiện prefetch và ack requirement.
-- `hp003.jobs.dlq` tăng khi job FAIL bị reject.
+- **Ready** draining as the broker delivers.
+- **Unacked** rising up to the prefetch/consumer concurrency bound, then falling on ACKs.
+- **Consumers** showing 2 or 3 matching your command.
+- **Consumer details** showing prefetch and ack-required settings.
+- `hp003.jobs.dlq` increasing when the FAIL job is rejected.
 
-Có thể xem Connections/Channels để xác nhận một connection worker process chứa nhiều channels. Sau khi worker process dừng, connection đóng; unacked deliveries có thể được requeue.
+You can check Connections/Channels to confirm one worker process connection holds multiple channels. When the worker process stops, the connection closes and unacked deliveries may be requeued.
 
-### 12.4. Thu thập timeline đơn giản
+### 12.4. Collecting a Simple Timeline
 
-Trong staging, ghi snapshot sau mỗi 2–5 giây:
+In staging, record snapshots every 2–5 seconds:
 
-| Mốc | Ready | Unacked | Consumers | Ack/s | DLQ ready | Ghi chú |
+| Point | Ready | Unacked | Consumers | Ack/s | DLQ ready | Notes |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Trước publish | 0 | 0 | 2 | 0 | 0 | Baseline |
-| Ngay sau publish | 98 | 2 | 2 | Thấp | 0 | P=1 |
-| Khi workers bận | 40 | 2 | 2 | Tăng | 1 | Một poison job reject |
-| Sau khi xử lý | 0 | 0 | 2 | 0 | 1 | Main queue drained |
-| Sau worker crash | Tăng tạm | Giảm | 1/0 | Gián đoạn | Không đổi | Redelivery |
+| Before publish | 0 | 0 | 2 | 0 | 0 | Baseline |
+| Right after publish | 98 | 2 | 2 | Low | 0 | P=1 |
+| While workers busy | 40 | 2 | 2 | Rising | 1 | One poison job rejected |
+| After draining | 0 | 0 | 2 | 0 | 1 | Main queue drained |
+| After worker crash | Rises briefly | Drops | 1/0 | Interrupted | Unchanged | Redelivery |
 
-**Đây là bảng giả định để học cách đọc chỉ số**, không phải số liệu đo từ một lần chạy cụ thể. Hãy thu kết quả thật và ghi timestamp, workload, prefetch và workers.
+**This is a synthetic table for learning how to read metrics**, not measurements from a specific run. Capture real measurements with timestamps, workload, prefetch, and worker counts.
 
-## 13. Tính toán capacity: workers, service rate và backlog
+## 13. Capacity Math: Workers, Service Rate, and Backlog
 
-Giả sử:
+Suppose:
 
-- Mỗi worker xử lý tuần tự, thời gian job trung bình `S = 0,5 giây`.
-- `W = 4` workers độc lập, backend DB đáp ứng cùng lúc.
-- Publisher tạo `λ = 5 jobs/s`.
+- Each worker processes sequentially with average job duration `S = 0.5 seconds`.
+- `W = 4` independent workers, with the backend DB handling them concurrently.
+- Publisher generates `λ = 5 jobs/s`.
 
-Throughput lý thuyết tối đa trong điều kiện đơn giản:
+Maximum theoretical throughput under simplified conditions:
 
 \[
 \mu_{\text{max}} \approx \frac{W}{S}
 = \frac{4}{0{,}5} = 8\ \text{jobs/s}
 \]
 
-Như vậy nếu `λ=5` và các giả định đúng, queue có khả năng xả nhanh hơn tốc độ đến. Nhưng nếu DB chỉ commit được 3 jobs/s tổng cộng, throughput thật bị DB giới hạn, không phải prefetch.
+If `λ=5` and assumptions hold, the queue drains faster than arrivals. However, if the DB can commit only 3 jobs/s total, actual throughput is DB-bound, not prefetch-bound.
 
-### 13.1. Nếu consumer outage 2 phút?
+### 13.1. What If There Is a 2-Minute Consumer Outage?
 
 ```text
 arrival rate λ = 5 jobs/s
 consumer outage = 120 seconds
 initial backlog ≈ 5 × 120 = 600 jobs
 
-sau recovery:
+after recovery:
 successful worker rate μ = 8 jobs/s
-arrivals tiếp tục λ = 5 jobs/s
+continuing arrivals λ = 5 jobs/s
 net drain = μ - λ = 3 jobs/s
 
-T_clear ≈ 600 / 3 = 200 seconds (3 phút 20 giây)
+T_clear ≈ 600 / 3 = 200 seconds (3 minutes 20 seconds)
 ```
 
-**Prefetch không làm thay đổi phép tính khi CPU/DB mới là giới hạn thực.** Muốn giảm `T_clear`, phải tăng năng lực xử lý thành công `μ`, giảm arrival tạm thời hoặc phân phối tải/đặt backlog hợp lý.
+**Prefetch does not change this math when CPU/DB is the true bottleneck.** To reduce `T_clear`, you must increase successful processing capacity `μ`, temporarily throttle arrivals, or size load/backlog budgets appropriately.
 
-### 13.2. Prefetch ảnh hưởng memory thế nào?
+### 13.2. How Does Prefetch Affect Memory?
 
-Giả sử `W=10`, `P=100` và message body trung bình `100 KiB`, chỉ riêng **payload unacked tiềm năng** có thể cỡ:
+Suppose `W=10`, `P=100`, and average message body is `100 KiB`; **potential unacked payloads** alone amount to roughly:
 
 ```text
-Unacked capacity = 10 × 100 = 1.000 messages
-Payload ≈ 1.000 × 100 KiB ≈ 97,7 MiB
+Unacked capacity = 10 × 100 = 1,000 messages
+Payload ≈ 1,000 × 100 KiB ≈ 97.7 MiB
 
-Chưa gồm headers, client buffers, heap/GC, queue metadata,
-quorum WAL và các messages trong ready backlog.
+Not including headers, client buffers, heap/GC, queue metadata,
+quorum WAL, and messages sitting in the ready backlog.
 ```
 
-Vì vậy tăng prefetch từ 1 lên 100 mà không có lý do có thể tăng memory và làm việc phục hồi sau crash phức tạp hơn đáng kể.
+Raising prefetch from 1 to 100 without justification can inflate memory usage and significantly complicate crash recovery.
 
-### 13.3. Một worker chậm không nhất thiết kéo cả nhóm chậm
+### 13.3. One Slow Worker Need Not Slow Down the Whole Group
 
-Với `P=1`, worker đang xử lý job dài sẽ không được giao thêm delivery trước khi ACK. Broker có thể giao jobs tiếp theo cho workers đang rảnh. Nếu `P=20`, worker chậm có thể đang giữ 20 jobs **unacked** dù mới xử lý 1 job, làm worker nhanh không lấy được những jobs đó.
+With `P=1`, a worker busy with a long job receives no further deliveries until it ACKs. The broker can dispatch subsequent jobs to idle workers. With `P=20`, a slow worker may hold 20 **unacked** jobs while still working on the first, preventing faster workers from picking them up.
 
-Đây là lý do thử `P=1` khi job durations biến động lớn. Không mặc định RabbitMQ bảo đảm fairness tuyệt đối trong mọi thời điểm; routing/scheduling và prefetch quyết định kết quả.
+This is why `P=1` is tested when job durations vary widely. Do not assume RabbitMQ guarantees absolute fairness at every instant; routing/scheduling and prefetch determine the outcome.
 
-## 14. Mở rộng sang Spring AMQP và Spring Boot
+## 14. Extending to Spring AMQP and Spring Boot
 
-Trong Spring Boot, `CachingConnectionFactory` quản lý connection/channel; `@RabbitListener` tạo consumer subscriptions. Bạn **không** cần viết vòng `basicConsume` bằng tay trong từng controller.
+In Spring Boot, `CachingConnectionFactory` manages connections/channels and `@RabbitListener` creates consumer subscriptions. You do **not** write manual `basicConsume` loops inside controllers.
 
-### 14.1. Cấu hình listener group
+### 14.1. Configuring a Listener Group
 
 ```yaml
 spring:
@@ -1090,13 +1090,13 @@ spring:
         default-requeue-rejected: false
 ```
 
-`concurrency=3` và `max-concurrency=3` cố định ba concurrent consumers cho ví dụ; `prefetch=5` đặt giới hạn khoảng 15 unacked deliveries. Nếu bạn muốn autoscaling consumers, có thể đặt `max-concurrency` lớn hơn nhưng phải kiểm soát DB capacity và side effects.
+`concurrency=3` and `max-concurrency=3` fix three concurrent consumers for the example; `prefetch=5` caps unacked deliveries around 15. If you enable consumer autoscaling with a higher `max-concurrency`, guard DB capacity and side effects.
 
-`default-requeue-rejected: false` chỉ đặt behavior mặc định cho exception mà framework quản lý; nếu tự `basicNack`/`basicReject` trong manual-ack listener, phải bảo đảm không đồng thời để container tự xử lý cùng delivery. Cần kiểm tra error handler/container semantics của phiên bản Spring AMQP cụ thể.
+`default-requeue-rejected: false` sets default behavior for exceptions handled by the framework; if you call `basicNack`/`basicReject` manually inside a manual-ack listener, ensure the container does not also attempt to settle the same delivery. Verify error handler and container semantics for your exact Spring AMQP version.
 
-**Production:** dùng AMQPS/TLS, xác thực hostname/CA, secret manager, outbox/idempotency và cluster endpoints; cấu hình 5672 chỉ để minh họa cơ chế listener.
+**Production:** use AMQPS/TLS, CA/hostname verification, a secrets manager, outbox/idempotency, and cluster endpoints; port 5672 here merely illustrates listener configuration.
 
-### 14.2. Spring topology beans
+### 14.2. Spring Topology Beans
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -1130,9 +1130,9 @@ class WorkerTopology {
 }
 ```
 
-Đây là phần **work topology**, chưa gồm DLX/retry queue, permissions, monitoring. Production nên quản lý DLX bằng policy (không hardcode mọi arguments trong Java), và xác minh RabbitAdmin không redeclare queue đang tồn tại với type/flags không tương đương.
+This defines the **work topology** only, without DLX/retry queues, permissions, or monitoring. Production should manage DLX via policies (rather than hardcoding every argument in Java) and ensure RabbitAdmin does not redeclare existing queues with incompatible types/flags.
 
-### 14.3. Manual ACK trong `@RabbitListener`
+### 14.3. Manual ACK in `@RabbitListener`
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -1156,90 +1156,90 @@ public class OrdersJobListener {
         long tag = message.getMessageProperties().getDeliveryTag();
 
         try {
-            // Giả định xử lý có DB transaction + idempotency.
+            // Assumes processing includes DB transaction + idempotency.
             jobService.processOnce(message.getBody());
-            channel.basicAck(tag, false); // ACK sau COMMIT
+            channel.basicAck(tag, false); // ACK after COMMIT
 
         } catch (IllegalArgumentException malformed) {
-            // Job lỗi payload: gửi tới DLQ nếu topology cấu hình.
+            // Malformed job payload: route to DLQ if topology is configured.
             channel.basicReject(tag, false);
 
         } catch (RuntimeException transientOrUnknown) {
-            // Trong ví dụ: chuyển sang DLQ để retry operator xử lý.
-            // Production: phân loại lỗi, delayed retry có giới hạn.
+            // In example: send to DLQ for operator retry handling.
+            // Production: classify errors, bounded delayed retries.
             channel.basicNack(tag, false, false);
         }
     }
 }
 ```
 
-`JobService` là interface/service giả định do dự án cung cấp; fragment tập trung vào delivery/ack. **Không** bắt IOException từ `channel.basicAck` rồi cố ACK lại trên channel mới; ACK timeout/connection loss có thể khiến message redeliver dù DB commit xong. Handler phải idempotent.
+`JobService` is a project-provided interface/service; the snippet focuses on delivery and acking. **Never** catch an `IOException` from `channel.basicAck` and try to ACK again on a new channel; ACK timeouts or connection drops can cause redelivery even after DB commit. Handlers must be idempotent.
 
-Nếu yêu cầu exactly-once business effect, triển khai unique constraints/outbox/inbox theo `jobId`. RabbitMQ thông thường cung cấp **at-least-once delivery** khi dùng manual ACK và retry, không tự đảm bảo business exactly-once.
+When exactly-once business effects are required, implement unique constraints/outbox/inbox keyed by `jobId`. With manual ACK and retries, RabbitMQ provides **at-least-once delivery**, not automatic business exactly-once.
 
-## 15. Troubleshooting: worker chậm, backlog và sai ACK
+## 15. Troubleshooting: Slow Workers, Backlogs, and Incorrect ACKs
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra/sửa |
+| Symptom | Possible cause | Check/Fix direction |
 | --- | --- | --- |
-| `messages_ready` tăng lâu dài | Successful ACK rate thấp hơn arrival, DB chậm | Đo ACK/s, consumer count, DB p95, scale hợp lý |
-| `messages_unacknowledged` tăng tới `W×P` rồi đứng | Workers treo/chậm, prefetch lớn | Quan sát worker logs, DB calls, consumer timeouts |
-| Một worker xử lý nhiều hơn worker khác | Worker speeds khác, P=1 fair dispatch tương đối | Có thể là behavior bình thường, đo thời gian commit |
-| Worker chậm giữ nhiều jobs | P lớn, deliveries prefetched | Giảm P, tăng workers nếu backend chịu được |
-| Job biến mất khi consumer crash | `autoAck=true` hoặc đã ACK trước DB commit | Dùng manual ACK, commit trước ACK, outbox |
-| Job được xử lý hai lần | DB commit xong nhưng ACK mất | Dedup theo job ID, unique constraint |
-| `PRECONDITION_FAILED unknown delivery tag` | ACK hai lần hoặc tag từ channel khác | ACK đúng channel, `multiple=false` |
-| Queue không có consumers | Worker process đã dừng, wrong vhost/queue | `list_consumers`, check connection health |
-| `basicNack(requeue=true)` lặp mãi | Poison/transient retry không có giới hạn | Retry budget + delay/DLQ, không trông chờ default delivery-limit |
-| DLQ không tăng sau reject | Sai DLX/binding/permissions hoặc source config | `list_bindings`, policy, server logs, dead-letter strategy |
-| Job bị DLQ khi worker chết nhiều lần | Quorum delivery-limit hoặc poison handling | Xem `x-delivery-count` và version semantics |
-| Publisher confirms ACK nhưng không thấy job trong queue | Sai routing/mandatory returns, consumer đã nhận rất nhanh | Kiểm tra bindings, returns, ready/unacked/ACK rates |
-| Quorum queue không chịu lỗi khi tắt container lab | Một-node quorum group, không có majority dự phòng | Test HA trên cluster 3 nodes khác |
-| Quorum queue không nhận message | Disk/memory alarm, quorum unavailable | `rabbitmq-diagnostics alarms`, `quorum_status` |
-| Worker reconnect tạo consumers trùng | Custom recovery cộng với client/framework recovery | Chỉ một lifecycle/recovery owner |
+| `messages_ready` grows long-term | Successful ACK rate below arrival rate, slow DB | Measure ACK/s, consumer count, DB p95, scale appropriately |
+| `messages_unacknowledged` hits `W×P` and stalls | Hung/slow workers, oversized prefetch | Inspect worker logs, DB calls, consumer timeouts |
+| One worker handles more jobs than another | Different worker speeds, P=1 relatively fair dispatch | Can be normal behavior; measure commit duration |
+| Slow worker hoards many jobs | High P, prefetched deliveries | Lower P, add workers if backend can sustain load |
+| Job disappears on consumer crash | `autoAck=true` or ACKed before DB commit | Use manual ACK, commit before ACK, outbox |
+| Job processed twice | DB committed but ACK lost | Deduplicate by job ID with unique constraint |
+| `PRECONDITION_FAILED unknown delivery tag` | Double ACK or tag from a different channel | ACK on matching channel, `multiple=false` |
+| Queue has zero consumers | Worker process stopped, wrong vhost/queue | `list_consumers`, check connection health |
+| `basicNack(requeue=true)` loops forever | Unbounded poison/transient retries | Retry budget + delay/DLQ; do not rely on default delivery-limit |
+| DLQ stays empty after reject | Wrong DLX/binding/permissions or source config | `list_bindings`, policies, server logs, dead-letter strategy |
+| Job enters DLQ after repeated worker deaths | Quorum delivery-limit or poison handling | Inspect `x-delivery-count` and version semantics |
+| Publisher confirms ACK yet job missing from queue | Misrouting/mandatory returns, or consumer processed rapidly | Check bindings, returns, ready/unacked/ACK rates |
+| Quorum queue fails when lab container stops | Single-node quorum group, no backup majority | Test HA on a separate 3-node cluster |
+| Quorum queue stops accepting messages | Disk/memory alarm, quorum unavailable | `rabbitmq-diagnostics alarms`, `quorum_status` |
+| Reconnecting worker creates duplicate consumers | Custom recovery stacked with client/framework recovery | Maintain a single lifecycle/recovery owner |
 
-### 15.1. Quy trình điều tra trong 5 phút
+### 15.1. Five-Minute Investigation Procedure
 
-1. **Xác định queue/vhost thật**, không dựa trên tên ứng dụng đã cấu hình.
-2. Chạy `list_queues` lấy ready/unacked/consumers và quan sát **ít nhất hai snapshots**.
-3. Chạy `list_consumers`, `list_channels`: có bao nhiêu workers? QoS/prefetch đúng không?
-4. Kiểm tra consumer logs theo jobId, exception, `basicAck`/`basicNack` và redelivered.
-5. Phân biệt broker vấn đề (memory/disk alarm, quorum loss) với downstream DB/API chậm.
-6. Xác minh DLQ và routing retries trước khi thay retry policy.
-7. Không purge queue, tăng prefetch lên vô hạn hoặc ACK hàng loạt để "xóa backlog" khi business chưa commit.
+1. **Verify the real queue and vhost**, rather than trusting app config names blindly.
+2. Run `list_queues` for ready/unacked/consumers and capture **at least two snapshots**.
+3. Run `list_consumers`, `list_channels`: how many workers exist? Are QoS/prefetch correct?
+4. Check consumer logs by `jobId` for exceptions, `basicAck`/`basicNack`, and `redelivered`.
+5. Separate broker issues (memory/disk alarms, quorum loss) from slow downstream DB/APIs.
+6. Verify DLQ and retry routing before changing retry policies.
+7. Never purge queues, set prefetch to unlimited, or batch-ACK to "clear backlog" when business work has not committed.
 
-## 16. Bài tập mở rộng và tiêu chí nghiệm thu
+## 16. Extension Exercises and Acceptance Criteria
 
-### Bài 1 — Giải thích giới hạn unacked
+### Exercise 1 — Explaining the Unacked Bound
 
-Bạn có `4 workers`, mỗi consumer prefetch `6`, mỗi worker xử lý đồng bộ từng callback. Tổng có 1.000 jobs đang chờ.
+You have `4 workers`, each with consumer prefetch `6`, each processing callbacks synchronously. There are 1,000 jobs waiting.
 
-**Câu hỏi:** tối đa bao nhiêu deliveries có thể `unacknowledged`? Có bao nhiêu jobs thực thi song song?
+**Question:** What is the maximum number of `unacknowledged` deliveries? How many jobs actually execute in parallel?
 
-> **Đáp án:** khoảng `4 × 6 = 24 unacked`; nhưng thường chỉ **4 jobs thực sự đang xử lý** vì mỗi worker callback đồng bộ. 20 deliveries còn lại có thể đã được prefetched và đang chờ.
+> **Answer:** Around `4 × 6 = 24 unacked`; yet typically only **4 jobs are actively processing** because each worker callback is synchronous. The remaining 20 deliveries may be prefetched and waiting.
 
-### Bài 2 — Fairness khi job durations khác nhau
+### Exercise 2 — Fairness When Job Durations Vary
 
-Đặt worker A chậm gấp bốn lần worker B. Chạy hai lượt riêng: `P=1` và `P=10`, cùng batch, cùng số workers.
+Make worker A four times slower than worker B. Run two separate tests: `P=1` and `P=10`, with identical batch size and worker count.
 
-**Yêu cầu:** ghi số jobs ACK theo worker, tổng thời gian xử lý, p95 lag, peak unacked và redeliveries. Dự đoán `P=1` thường giúp worker nhanh nhận thêm jobs hơn, nhưng kết luận phải dựa số đo thật.
+**Task:** Record ACKed jobs per worker, total completion time, p95 lag, peak unacked, and redeliveries. Predict that `P=1` generally allows the faster worker to take more jobs, then verify against actual measurements.
 
-### Bài 3 — Worker crash và at-least-once
+### Exercise 3 — Worker Crash and At-Least-Once
 
-Một worker đã commit đơn hàng vào DB nhưng chết trước ACK. Worker khác nhận lại cùng job.
+A worker commits an order to the DB but dies before ACKing. Another worker receives the same job again.
 
-**Câu hỏi:** message có bị mất không? Nghiệp vụ có thể trùng không?
+**Question:** Is the message lost? Can the business operation repeat?
 
-> **Đáp án:** message chưa ACK thường được redeliver khi broker phát hiện mất channel/connection; **business side effect có thể trùng**. Cần `jobId` duy nhất và DB transaction ghi processed marker cùng business change.
+> **Answer:** An unACKed message is normally redelivered once the broker detects channel/connection loss; **business side effects can repeat**. A unique `jobId` and a DB transaction recording a processed marker alongside the business change are required.
 
-### Bài 4 — Poison message, DLX và không requeue vô hạn
+### Exercise 4 — Poison Messages, DLX, and Avoiding Infinite Requeues
 
-Job schema không hợp lệ, retry 100 lần cũng không sửa được. Hành động thích hợp?
+A job has an invalid schema; retrying 100 times will never fix it. What is the right action?
 
-> **Đáp án:** `basicReject(tag,false)` hoặc `basicNack(tag,false,false)` để dead-letter vào queue có owner, kèm alarm và quy trình sửa/replay. Không requeue vô hạn.
+> **Answer:** `basicReject(tag,false)` or `basicNack(tag,false,false)` to dead-letter into an owned queue, paired with alerts and a fix/replay process. Never requeue infinitely.
 
-### Bài 5 — Đọc số liệu queue
+### Exercise 5 — Interpreting Queue Metrics
 
-Một snapshot hiển thị:
+A snapshot shows:
 
 ```text
 messages_ready = 0
@@ -1248,62 +1248,62 @@ consumers = 3
 prefetch = 4
 ```
 
-**Câu hỏi:** Queue đã xử lý hết chưa? Có thể dừng workers an toàn không?
+**Question:** Has the queue finished processing? Is it safe to kill the workers?
 
-> **Đáp án:** **Chưa.** Vẫn có 12 deliveries chưa ACK, bằng giới hạn dự kiến `3×4`. Dừng workers có thể khiến 12 messages requeue; nên đợi processed ACK/commit, hoặc shutdown có kiểm soát với idempotent recovery.
+> **Answer:** **No.** 12 deliveries remain unACKed, matching the expected `3×4` bound. Killing the workers can cause all 12 messages to requeue; wait for processed ACK/commit, or perform a controlled shutdown with idempotent recovery.
 
-### Bài 6 — Phân biệt publisher confirm và consumer ACK
+### Exercise 6 — Distinguishing Publisher Confirm from Consumer ACK
 
-Publisher nhận confirm ACK cho job J-7, nhưng worker DB transaction thất bại.
+A publisher receives confirm ACK for job J-7, yet the worker's DB transaction fails.
 
-> **Đáp án:** publisher confirm không phải business success. Consumer **không ACK**, phải retry hoặc dead-letter theo policy; outbox của publisher và inbox/dedup của consumer chịu trách nhiệm khác nhau.
+> **Answer:** Publisher confirm is not business success. The consumer **does not ACK**, and instead retries or dead-letters per policy; the publisher's outbox and consumer's inbox/dedup own separate responsibilities.
 
-### Bài 7 — RabbitMQ 4.3 và poison-message delivery limit
+### Exercise 7 — RabbitMQ 4.3 and Poison-Message Delivery Limit
 
-Có một worker luôn `basicNack(tag,false,true)` khi gặp exception. Nó trông chờ quorum queue mặc định sẽ chuyển DLQ sau 20 lần, vì broker đang chạy 4.4.
+A worker always calls `basicNack(tag,false,true)` on exceptions, expecting the quorum queue's default delivery limit to move it to the DLQ after 20 attempts since the broker runs 4.4.
 
-> **Đáp án:** **Sai.** RabbitMQ 4.3+ không tăng `delivery-count` khi chỉ `basic.nack(requeue=true)` theo semantics mới; cần retry budget/backoff ở ứng dụng hoặc cấu hình phù hợp, không để vòng lặp vô hạn.
+> **Answer:** **Incorrect.** Under RabbitMQ 4.3+ semantics, `basic.nack(requeue=true)` alone does not increment `delivery-count`; you need an application retry budget/backoff or appropriate configuration rather than an infinite loop.
 
-### 16.1. Checklist hoàn thành lab
+### 16.1. Lab Completion Checklist
 
-- [ ] RabbitMQ lab riêng chạy, vhost/user/password riêng và broker accessible qua 127.0.0.1.
-- [ ] `hp003.jobs.x`, `hp003.jobs.q` (quorum), `hp003.jobs.dlx` và `hp003.jobs.dlq` được declare đúng.
-- [ ] Producer publish có ID, persistent properties, publisher confirms và mandatory returns logging.
-- [ ] Ít nhất 2 workers cùng consume **một work queue**, có channels riêng, `autoAck=false`.
-- [ ] Prefetch được đặt trước `basicConsume` và quan sát `unacked ≲ workerCount×prefetch`.
-- [ ] Manual ACK chỉ sau job xử lý xong, không `multiple=true` khi không cần.
-- [ ] Bài RETRY requeue một lần, sau đó được ACK; hiểu giới hạn in-memory retry.
-- [ ] Bài FAIL xuất hiện trong DLQ; không purge dữ liệu.
-- [ ] Bài CRASH làm redelivery cùng job ID, giải thích tại sao cần idempotency.
-- [ ] Có số liệu ready/unacked/consumers/ACK/s/redelivery từ CLI hoặc UI.
-- [ ] Thực hiện hai lượt benchmark có số workers/batch giống nhau và chỉ khác prefetch.
-- [ ] Hiểu vì sao lab quorum một node **không** chứng minh RabbitMQ HA.
-- [ ] Biết chuyển logic sang Spring `@RabbitListener` manual acknowledgement.
+- [ ] Dedicated lab RabbitMQ running with dedicated vhost/user/password accessible on `127.0.0.1`.
+- [ ] `hp003.jobs.x`, `hp003.jobs.q` (quorum), `hp003.jobs.dlx`, and `hp003.jobs.dlq` properly declared.
+- [ ] Producer publishes with IDs, persistent properties, publisher confirms, and mandatory return logging.
+- [ ] At least 2 workers consuming from **one work queue**, using separate channels and `autoAck=false`.
+- [ ] Prefetch set before `basicConsume`, observing `unacked ≲ workerCount×prefetch`.
+- [ ] Manual ACK sent only after job completion, avoiding unnecessary `multiple=true`.
+- [ ] RETRY job requeues once then ACKs; limitations of in-memory retry understood.
+- [ ] FAIL job arrives in DLQ; no data purged.
+- [ ] CRASH job triggers redelivery of the same job ID; idempotency need explained.
+- [ ] Ready/unacked/consumers/ACK/s/redelivery metrics captured from CLI or UI.
+- [ ] Two benchmark runs executed with identical worker count and batch size, varying only prefetch.
+- [ ] Understood why a single-node quorum lab **does not** prove RabbitMQ HA.
+- [ ] Know how to translate the logic to Spring `@RabbitListener` manual acknowledgement.
 
-## 17. Kết thúc lab và dọn tài nguyên
+## 17. Ending the Lab and Cleaning Up Resources
 
-Khi không còn cần dữ liệu lab:
+When lab data is no longer needed:
 
 ```bash
-# Chỉ xóa container rmq-worker-lab ĐÃ XÁC MINH là môi trường riêng
-# không mount data volume và không phục vụ người khác.
+# Delete only the rmq-worker-lab container AFTER VERIFYING it is an isolated environment
+# with no mounted data volume and not serving anyone else.
 docker rm -f rmq-worker-lab
 ```
 
-Lệnh này xóa **toàn bộ broker lab container**, không chỉ queue của bài. Không chạy với container/cluster production hoặc nơi có dữ liệu chưa được kiểm tra. Nếu muốn chạy lại mà vẫn giữ broker, tạo **vhost lab khác** hoặc áp dụng quy trình cleanup được phê duyệt cho các tài nguyên `hp003.*`, không purge DLQ để che lỗi ứng dụng.
+This deletes the **entire lab broker container**, not just the lesson's queues. Never run against production containers/clusters or anywhere unverified data resides. To rerun while keeping the broker, create **another lab vhost** or follow an approved cleanup procedure for `hp003.*` resources—never purge the DLQ to mask application errors.
 
-### Tài liệu tham khảo
+### References
 
-- [RabbitMQ — Java Tutorial 2: Work Queues](https://www.rabbitmq.com/tutorials/tutorial-two-java): worker group, manual ACK và `basicQos(1)` để fair dispatch.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): prefetch per-consumer, `global=false`, `prefetch=0` và khác biệt với AMQP spec.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer ACK/NACK/reject, delivery tags, prefetch, requeue và confirms.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): quorum data safety, delivery-limit mặc định, khác biệt `basic.nack`/`basic.reject` ở 4.3+ và DLX.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): `x-dead-letter-exchange`, dead-letter routing, permissions và khuyến nghị policies.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durable, queue type, declaration equivalence và queue lifecycle.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): Channel thread safety, `basicConsume`, recovery, consumer callbacks.
-- [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management): Management UI và metrics queue/consumer/channel.
-- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): concurrency và listener containers.
-- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): manual acknowledgement, prefetch, error handling và requeue.
-- [RabbitMQ — Production Deployment Guidelines](https://www.rabbitmq.com/docs/production-checklist): resource headroom, prefetch, network, disk và monitoring.
+- [RabbitMQ — Java Tutorial 2: Work Queues](https://www.rabbitmq.com/tutorials/tutorial-two-java): worker groups, manual ACK, and `basicQos(1)` for fair dispatch.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): per-consumer prefetch, `global=false`, `prefetch=0`, and differences from the AMQP spec.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer ACK/NACK/reject, delivery tags, prefetch, requeue, and confirms.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): quorum data safety, default delivery-limit, `basic.nack`/`basic.reject` changes in 4.3+, and DLX.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): `x-dead-letter-exchange`, dead-letter routing, permissions, and policy recommendations.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durability, queue types, declaration equivalence, and queue lifecycle.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): Channel thread safety, `basicConsume`, recovery, and consumer callbacks.
+- [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management): Management UI and queue/consumer/channel metrics.
+- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): concurrency and listener containers.
+- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): manual acknowledgement, prefetch, error handling, and requeue.
+- [RabbitMQ — Production Deployment Guidelines](https://www.rabbitmq.com/docs/production-checklist): resource headroom, prefetch, network, disk, and monitoring.
 
-**Ghi nhớ:** nhóm worker xử lý theo **competing consumers trên một queue**; **prefetch điều khiển số delivery chưa ACK**, không phải số tác vụ thực thi song song. Để tránh mất việc, dùng `autoAck=false` và **ACK sau business commit**; để tránh xử lý trùng khi crash, cần **event/job ID và idempotency**; để tránh retry storm, dùng **retry có giới hạn cùng DLQ**. Điều chỉnh số workers và prefetch bằng số liệu thực thay vì chọn giá trị càng lớn càng tốt.
+**Takeaway:** A worker group operates as **competing consumers on a single queue**; **prefetch limits unACKed deliveries**, not parallel task execution. To avoid losing work, use `autoAck=false` and **ACK after business commit**; to prevent duplicate side effects on crashes, use **event/job IDs and idempotency**; to avoid retry storms, use **bounded retries with a DLQ**. Tune worker count and prefetch using real measurements rather than picking arbitrarily large values.

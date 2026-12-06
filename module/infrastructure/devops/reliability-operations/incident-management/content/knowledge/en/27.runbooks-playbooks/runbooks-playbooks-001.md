@@ -1,114 +1,114 @@
-# Phân biệt runbook thao tác với playbook điều phối ứng phó
+# Distinguishing Operational Runbooks from Incident Response Playbooks
 
-> **Chương:** Runbook và playbook  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Runbooks and playbooks  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-**Tình huống mở đầu.** Hệ thống thanh toán bắt đầu timeout. Người trực mở tài liệu có tên “Payment Incident Runbook” và thấy hướng dẫn kiểm tra dashboard, xem provider status, mở support ticket, giảm retry, chuyển traffic và cập nhật khách hàng. Một kỹ sư làm theo từng dòng nhưng không biết ai có quyền phê duyệt failover, khi nào cần gọi Incident Commander, hay điều kiện nào cho phép khôi phục traffic. Tài liệu đang trộn thao tác kỹ thuật, quyết định ứng phó và truyền thông vào một danh sách dài.
+**Opening scenario.** The payment system begins timing out. The on-call engineer opens a document titled “Payment Incident Runbook” and sees instructions to check dashboards, view provider status, open a support ticket, reduce retries, shift traffic, and update customers. An engineer follows it line by line but does not know who has authority to approve a failover, when to page the Incident Commander, or what conditions permit restoring traffic. The document is mixing technical operations, response decisions, and communications into one long list.
 
-Trong vận hành dịch vụ, **runbook** và **playbook** đều giúp đội ngũ hành động nhất quán khi có sự cố. Tuy nhiên, chúng giải quyết hai nhu cầu khác nhau:
+In service operations, both **runbooks** and **playbooks** help teams act consistently during an incident. However, they solve two different needs:
 
-- **Runbook thao tác** hướng dẫn thực hiện một công việc hoặc quy trình kỹ thuật cụ thể, có đầu vào, bước làm, kết quả mong đợi và cách xác minh.
-- **Playbook điều phối ứng phó** hướng dẫn đội ngũ tổ chức phản ứng trước một tình huống hoặc loại sự cố: ai chỉ huy, mục tiêu nào ưu tiên, cần huy động vai trò nào, quyết định nào cần cân nhắc, và khi nào gọi các runbook liên quan.
+- An **operational runbook** guides the execution of a specific technical task or procedure, with inputs, steps, expected results, and verification methods.
+- An **incident response playbook** guides the team in organizing a response to a situation or incident type: who commands, which objectives take priority, which roles to mobilize, which decisions to weigh, and when to invoke related runbooks.
 
-Có thể nhớ ngắn gọn: **playbook giúp điều phối “chúng ta cần làm gì và ai quyết định”; runbook giúp thực hiện “làm việc này như thế nào và xác minh ra sao”.** Đây là cách phân biệt thực dụng, không phải chuẩn tên gọi bắt buộc. Một số tổ chức dùng hai từ thay thế nhau hoặc gộp nội dung; điều quan trọng là người đọc nhận ra loại hướng dẫn, phạm vi và quyền hạn ngay khi mở tài liệu.
+A short way to remember this: **a playbook helps coordinate “what we need to do and who decides”; a runbook helps execute “how to do this task and how to verify it”.** This is a pragmatic distinction, not a mandatory naming standard. Some organizations use the two terms interchangeably or combine content; what matters is that the reader recognizes the guidance type, scope, and authority as soon as they open the document.
 
-Trong DEVOPS_INCIDENT_MANAGEMENT, năng lực quản lý sự cố bao gồm phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận phục hồi, truyền thông và postmortem. Playbook giữ bức tranh ứng phó tổng thể; các runbook cung cấp thao tác chuyên biệt ở từng workstream. Hai loại tài liệu cần liên kết, được duy trì và diễn tập cùng nhau.
+In DEVOPS_INCIDENT_MANAGEMENT, incident management capability includes detection, impact tiering, Incident Command organization, investigation, mitigation, recovery verification, communication, and postmortem. The playbook holds the overall response picture; runbooks provide specialized procedures in each workstream. Both document types need to be linked, maintained, and drilled together.
 
-**Kết quả học tập:** Sau bài này, người học có thể:
+**Learning outcomes:** After this lesson, learners can:
 
-1. Giải thích mục đích và phạm vi của runbook thao tác và playbook điều phối ứng phó.
-2. Phân biệt hướng dẫn quy trình xác định trước với điều phối tình huống cần phán đoán.
-3. Chọn loại tài liệu phù hợp cho một công việc hoặc kịch bản incident.
-4. Thiết kế cấu trúc, metadata, trigger, owner và tiêu chí hoàn tất cho từng loại.
-5. Liên kết playbook với các runbook theo từng workstream.
-6. Phân biệt vai trò Incident Commander, operator, technical lead, approver, scribe và communications.
-7. Ghi rõ điều kiện dừng, rollback, escalation và quyền phê duyệt.
-8. Tích hợp automation với guardrails, audit và human approval phù hợp.
-9. Dùng evidence, timeline, decision log và communication cadence trong playbook.
-10. Kiểm thử tài liệu bằng walkthrough, tabletop, game day và review sau incident.
-11. Quản lý version, ownership, freshness và liên kết tài liệu.
-12. Cải tiến runbook/playbook từ postmortem mà không biến chúng thành tài liệu dài khó dùng.
+1. Explain the purpose and scope of an operational runbook and an incident response playbook.
+2. Distinguish deterministic procedural guidance from situational coordination requiring judgment.
+3. Choose the appropriate document type for a task or incident scenario.
+4. Design structure, metadata, triggers, owners, and completion criteria for each type.
+5. Link a playbook to runbooks by workstream.
+6. Distinguish the roles of Incident Commander, operator, technical lead, approver, scribe, and communications.
+7. Explicitly state stop conditions, rollback, escalation, and approval authority.
+8. Integrate automation with appropriate guardrails, audit, and human approval.
+9. Use evidence, timeline, decision log, and communication cadence in a playbook.
+10. Test documentation through walkthroughs, tabletops, game days, and post-incident reviews.
+11. Manage version, ownership, freshness, and document links.
+12. Improve runbooks/playbooks from postmortems without turning them into long, hard-to-use documents.
 
-## 1. Vì sao cần hai loại hướng dẫn?
+## 1. Why do we need two types of guidance?
 
-Incident không chỉ là một chuỗi lệnh kỹ thuật. Người trực có thể phải:
+An incident is not just a sequence of technical commands. The on-call responder may have to:
 
-- Xác định mức độ ảnh hưởng và mở incident;
-- Tập hợp đúng vai trò và phân công workstream;
-- Kiểm tra telemetry, logs, traces và dependency status;
-- Giảm tải, bật safe mode hoặc áp dụng workaround;
-- Phối hợp vendor và các nhóm nội bộ;
-- Bảo vệ dữ liệu, giao dịch và quyền truy cập;
-- Cập nhật stakeholder/khách hàng;
-- Xác nhận phục hồi và quản lý công việc tồn;
-- Tổ chức postmortem và theo dõi action items.
+- Determine impact severity and open an incident;
+- Assemble the right roles and assign workstreams;
+- Check telemetry, logs, traces, and dependency status;
+- Shed load, enable safe mode, or apply a workaround;
+- Coordinate with vendors and internal teams;
+- Protect data, transactions, and access permissions;
+- Update stakeholders/customers;
+- Verify recovery and manage backlog work;
+- Organize a postmortem and track action items.
 
-Một tài liệu đơn lẻ chứa tất cả các bước cho mọi tình huống dễ trở thành danh sách khổng lồ. Ngược lại, chỉ có các hướng dẫn kỹ thuật rời rạc khiến đội ứng phó thiếu command structure và không biết lúc nào nên gọi ai.
+A single document containing all steps for every situation easily becomes an unwieldy list. Conversely, having only fragmented technical guides leaves the response team without a command structure and unsure when to call whom.
 
-### 1.1. Runbook giải quyết tính nhất quán của thao tác
+### 1.1. Runbooks address execution consistency
 
-Runbook hữu ích khi một công việc có thể mô tả thành quy trình tương đối rõ:
+A runbook is useful when a task can be described as a relatively clear procedure:
 
-- Kiểm tra trạng thái một dependency;
-- Xác minh DNS/TLS;
-- Thu thập evidence pack;
-- Đối soát giao dịch UNKNOWN;
-- Drain queue theo giới hạn;
-- Restart một worker theo điều kiện;
-- Kiểm tra replication lag;
-- Rollback một deployment đã được phê duyệt.
+- Checking the status of a dependency;
+- Verifying DNS/TLS;
+- Collecting an evidence pack;
+- Reconciling UNKNOWN transactions;
+- Draining a queue within bounds;
+- Restarting a worker under defined conditions;
+- Checking replication lag;
+- Rolling back an approved deployment.
 
-Người thực hiện cần biết điều kiện trước, lệnh hoặc thao tác, output mong đợi, lỗi thường gặp và cách dừng an toàn.
+The executor needs to know the preconditions, commands or operations, expected output, common errors, and how to stop safely.
 
-### 1.2. Playbook giải quyết nhu cầu điều phối
+### 1.2. Playbooks address coordination needs
 
-Playbook hữu ích khi tình huống cần nhiều vai trò, nhiều lựa chọn hoặc quyết định dựa trên tác động:
+A playbook is useful when a situation requires multiple roles, multiple options, or impact-based decisions:
 
-- Payment provider suy giảm;
-- Nhiều region cùng timeout;
-- Rò rỉ credential hoặc nghi ngờ security incident;
+- Payment provider degradation;
+- Multiple regions timing out simultaneously;
+- Credential leak or suspected security incident;
 - Database failover;
-- Mất khả năng đăng nhập công cụ ứng phó;
-- Nhiều vendor cùng tham gia;
-- Khôi phục dịch vụ sau outage diện rộng.
+- Loss of access to response tooling;
+- Multiple vendors involved simultaneously;
+- Restoring service after a widespread outage.
 
-Người điều phối cần biết mục tiêu, vai trò, workstream, decision points, escalation, communication và điều kiện chuyển trạng thái.
+The coordinator needs to know the objectives, roles, workstreams, decision points, escalation, communication, and state transition conditions.
 
-## 2. So sánh runbook và playbook
+## 2. Comparing runbooks and playbooks
 
-| Chiều | Runbook thao tác | Playbook điều phối ứng phó |
+| Dimension | Operational runbook | Incident response playbook |
 | --- | --- | --- |
-| Câu hỏi chính | Thực hiện một việc cụ thể như thế nào? | Tổ chức phản ứng trước tình huống này ra sao? |
-| Trọng tâm | Quy trình, lệnh, kiểm tra, kết quả | Mục tiêu, vai trò, ưu tiên, quyết định, phối hợp |
-| Trigger | Một task hoặc điều kiện kỹ thuật | Một loại sự cố hoặc ngưỡng tác động |
-| Độc giả chính | Operator, on-call, kỹ sư chuyên môn | IC, incident team, service owner, stakeholder leads |
-| Cấu trúc | Preconditions → steps → verification → rollback | Trigger → command → assess → workstreams → decisions → recovery |
-| Tính lặp lại | Thường cao hơn | Có thể thay đổi theo scope và severity |
-| Phán đoán | Hạn chế trong phạm vi procedure | Cao hơn; cần đánh giá evidence và trade-offs |
-| Quyền hạn | Nêu ai được chạy/thay đổi | Nêu ai chỉ huy, ai phê duyệt, ai thực hiện |
-| Đầu ra | Một task hoàn thành và được xác minh | Incident được điều phối qua các trạng thái |
-| Automation | Có thể tự động hóa các bước xác định | Có thể gọi automation nhưng cần orchestration/approval |
-| Kiểm thử | Procedure test, command validation, rollback test | Tabletop, scenario exercise, cross-team drill |
-| Cập nhật | Khi command, config, tool hoặc dependency thay đổi | Khi policy, roles, escalation, scenario hoặc lessons thay đổi |
+| Primary question | How do we execute a specific task? | How do we organize the response to this situation? |
+| Focus | Procedure, commands, checks, results | Objectives, roles, priorities, decisions, coordination |
+| Trigger | A task or technical condition | An incident type or impact threshold |
+| Primary audience | Operator, on-call, domain engineer | IC, incident team, service owner, stakeholder leads |
+| Structure | Preconditions → steps → verification → rollback | Trigger → command → assess → workstreams → decisions → recovery |
+| Repeatability | Generally higher | May vary by scope and severity |
+| Judgment | Limited within the procedure scope | Higher; requires evaluating evidence and trade-offs |
+| Authority | States who may execute/make changes | States who commands, who approves, who executes |
+| Output | A completed and verified task | Incident coordinated across states |
+| Automation | Deterministic steps can be automated | Can invoke automation but requires orchestration/approval |
+| Testing | Procedure test, command validation, rollback test | Tabletop, scenario exercise, cross-team drill |
+| Updates | When command, config, tool, or dependency changes | When policy, roles, escalation, scenario, or lessons change |
 
-### 2.1. Ranh giới không tuyệt đối
+### 2.1. The boundary is not absolute
 
-Một runbook có thể chứa decision tree nhỏ, ví dụ chọn region theo health check. Một playbook có thể chứa một số thao tác chi tiết. Điều đó không làm sai tài liệu nếu người đọc vẫn nhận ra:
+A runbook may contain a small decision tree, such as choosing a region based on a health check. A playbook may contain some detailed operations. That does not make the document wrong if the reader can still tell:
 
-- Phần nào là procedure có thể lặp lại;
-- Phần nào là quyết định cần người có thẩm quyền;
-- Điều kiện nào phải dừng và escalation;
-- Runbook chuyên sâu nào cần mở tiếp.
+- Which part is a repeatable procedure;
+- Which part is a decision requiring an authorized person;
+- Which conditions require stopping and escalating;
+- Which specialized runbook needs to be opened next.
 
-Nếu một tài liệu có quá nhiều mục tiêu, nhiều vai trò và nhiều nhánh tình huống, hãy tách phần điều phối và procedure thành tài liệu riêng rồi liên kết chúng.
+If a document has too many objectives, multiple roles, and many situational branches, separate the coordination part and the procedure into distinct documents and link them.
 
-### 2.2. Tên file không quyết định bản chất
+### 2.2. Filenames do not determine nature
 
-Tài liệu tên “database-playbook” nhưng chỉ có 8 bước restart database có thể thực chất là runbook. Tài liệu tên “incident-runbook” nhưng tổ chức IC, severity, communications và workstreams có thể thực chất là playbook. Đặt tên theo nội dung và cách sử dụng; nếu tên cũ đã quen thuộc, bổ sung loại tài liệu trong metadata/heading.
+A document named “database-playbook” that only contains 8 steps to restart a database may actually be a runbook. A document named “incident-runbook” that organizes the IC, severity, communications, and workstreams may actually be a playbook. Name documents according to their content and usage; if an old name is already familiar, add the document type in the metadata/heading.
 
-## 3. Mối quan hệ giữa playbook và runbook
+## 3. Relationship between playbooks and runbooks
 
-Một playbook điều phối các workstream; mỗi workstream có thể gọi một hoặc nhiều runbook.
+A playbook coordinates workstreams; each workstream may invoke one or more runbooks.
 
 ~~~mermaid
 flowchart TD
@@ -128,91 +128,91 @@ flowchart TD
     DEC --> CLOSE["Verify recovery and closeout"]
 ~~~
 
-### 3.1. Playbook là bản đồ điều phối
+### 3.1. The playbook is a coordination map
 
-Playbook không cần lặp lại toàn bộ lệnh truy vấn, câu lệnh CLI hay hướng dẫn thao tác trong từng công cụ. Nó xác định:
+A playbook does not need to repeat every query, CLI command, or tool-specific operation guide. It defines:
 
-- Khi nào gọi runbook;
-- Ai chịu trách nhiệm chạy;
-- Evidence nào cần trả lại;
-- Kết quả nào ảnh hưởng decision point;
-- Khi nào cần escalation hoặc dừng.
+- When to invoke a runbook;
+- Who is responsible for running it;
+- What evidence needs to be returned;
+- Which results affect a decision point;
+- When escalation or stopping is required.
 
-### 3.2. Runbook không tự quyết định incident strategy
+### 3.2. Runbooks do not decide incident strategy
 
-Runbook có thể hướng dẫn cách thực hiện failover đã được phê duyệt, nhưng không nên tự tuyên bố rằng mọi incident đều phải failover. Playbook/IC và approval policy quyết định có dùng phương án đó trong tình huống hiện tại hay không.
+A runbook can guide how to execute an approved failover, but it should not declare that every incident must fail over. The playbook/IC and approval policy decide whether to use that option in the current situation.
 
-### 3.3. Một runbook có thể được gọi từ nhiều playbook
+### 3.3. One runbook can be invoked from multiple playbooks
 
-Ví dụ runbook “xác minh database replication” có thể được dùng trong:
+For example, the “verify database replication” runbook can be used in:
 
 - Database failover playbook;
 - Payment incident playbook;
 - Data integrity incident playbook;
 - Regional outage playbook.
 
-Giữ một nguồn procedure chuẩn giúp tránh các bản sao khác nhau dần theo thời gian.
+Maintaining a single canonical source for a procedure prevents copies from drifting apart over time.
 
-## 4. Khi nào nên tạo runbook?
+## 4. When should you create a runbook?
 
-Tạo hoặc cập nhật runbook khi:
+Create or update a runbook when:
 
-- Một thao tác được lặp lại trong on-call;
-- Có nhiều bước dễ quên hoặc dễ thực hiện sai;
-- Cần evidence đầu ra có định dạng nhất quán;
-- Có điều kiện trước/sau rõ;
-- Có lệnh hoặc thay đổi cần kiểm soát;
-- Một task cần handoff giữa nhiều người;
-- Một thao tác có thể tự động hóa an toàn.
+- An operation is repeated during on-call;
+- There are multiple steps that are easy to forget or execute incorrectly;
+- Output evidence needs a consistent format;
+- There are clear preconditions and postconditions;
+- There are commands or changes requiring control;
+- A task requires handoff across multiple people;
+- An operation can be safely automated.
 
-### 4.1. Dấu hiệu task phù hợp
+### 4.1. Signs of a suitable task
 
-Một task thường phù hợp với runbook nếu có:
+A task is usually suitable for a runbook if it has:
 
-1. Trigger hoặc mục tiêu rõ;
-2. Preconditions có thể kiểm tra;
-3. Bước thực hiện theo thứ tự;
+1. A clear trigger or objective;
+2. Verifiable preconditions;
+3. Ordered execution steps;
 4. Expected output;
 5. Verification;
 6. Error handling/rollback;
-7. Owner và quyền thực hiện.
+7. An owner and execution authority.
 
-### 4.2. Ví dụ task
+### 4.2. Task examples
 
-- Kiểm tra certificate expiry;
-- Thu thập 10 provider request IDs đại diện;
-- Kiểm tra queue oldest age và DLQ;
-- Restart một deployment theo rolling strategy đã duyệt;
-- Chạy status query cho payment UNKNOWN;
-- Kiểm tra backup/replication status;
-- Re-enable một consumer sau khi recovery gate pass.
+- Checking certificate expiry;
+- Collecting 10 representative provider request IDs;
+- Checking queue oldest age and DLQ;
+- Restarting a deployment using an approved rolling strategy;
+- Running a status query for UNKNOWN payments;
+- Checking backup/replication status;
+- Re-enabling a consumer after recovery gates pass.
 
-### 4.3. Không tạo runbook cho một hành động không có điều kiện an toàn
+### 4.3. Do not create a runbook for an action without safe conditions
 
-Nếu thao tác có thể xóa dữ liệu, gây side effect, ảnh hưởng toàn bộ traffic hoặc thay đổi quyền, runbook cần nêu authority, scope, approval và rollback. Nếu không thể xác định điều kiện an toàn, tài liệu phải yêu cầu escalation thay vì đưa một lệnh “cứ chạy”.
+If an operation can delete data, cause side effects, impact all traffic, or change permissions, the runbook must state authority, scope, approval, and rollback. If safe conditions cannot be determined, the document must require escalation rather than giving a “just run it” command.
 
-## 5. Khi nào nên tạo playbook?
+## 5. When should you create a playbook?
 
-Tạo playbook khi một loại tình huống cần phối hợp nhiều vai trò hoặc có các quyết định phụ thuộc impact:
+Create a playbook when a type of situation requires coordinating multiple roles or making impact-dependent decisions:
 
-- Nhiều service/region bị ảnh hưởng;
-- Có customer/business impact cần phân cấp;
-- Có nhiều dependency/vendor;
-- Cần Incident Command và workstream;
-- Có các phương án mitigation khác nhau;
-- Có truyền thông nội bộ/khách hàng;
-- Cần quyết định recovery/closeout.
+- Multiple services/regions are affected;
+- There is customer/business impact requiring tiering;
+- Multiple dependencies/vendors are involved;
+- Incident Command and workstreams are needed;
+- Different mitigation options exist;
+- Internal/customer communications are needed;
+- Recovery/closeout decisions are required.
 
-### 5.1. Dấu hiệu scenario phù hợp
+### 5.1. Signs of a suitable scenario
 
-- Alert có thể đại diện cho nhiều nguyên nhân;
-- Một nhóm kỹ thuật không thể tự giải quyết toàn bộ;
-- Thứ tự ưu tiên phụ thuộc severity và blast radius;
-- Có nhiều lựa chọn với trade-off;
-- Cần approval từ service/data/security/business owner;
-- Cần phối hợp bên ngoài hoặc nhiều ca trực.
+- An alert can represent multiple causes;
+- One technical team cannot resolve the whole issue alone;
+- Priority order depends on severity and blast radius;
+- Multiple options exist with trade-offs;
+- Approval is needed from service/data/security/business owners;
+- External coordination or multiple shifts are required.
 
-### 5.2. Ví dụ playbook
+### 5.2. Playbook examples
 
 - Major service outage;
 - Payment dependency degradation;
@@ -222,196 +222,196 @@ Tạo playbook khi một loại tình huống cần phối hợp nhiều vai tr�
 - Multi-vendor incident;
 - Recovery after prolonged outage.
 
-### 5.3. Không tạo playbook quá chung chung
+### 5.3. Do not create overly generic playbooks
 
-“Mọi sự cố” thường quá rộng để hướng dẫn hữu ích. Có thể có một incident command framework chung, sau đó là các playbook theo scenario như payment, database, region, security hoặc vendor outage. Scenario playbook cần nêu trigger và decision points riêng.
+“All incidents” is usually too broad to provide useful guidance. You can have a general incident command framework, followed by scenario playbooks such as payment, database, region, security, or vendor outage. A scenario playbook needs to state its own triggers and decision points.
 
-## 6. Cấu trúc chuẩn của runbook thao tác
+## 6. Standard structure of an operational runbook
 
-Một runbook cần giúp operator thực hiện đúng một task mà không phải suy đoán ý định tác giả.
+A runbook needs to help the operator execute a single task accurately without guessing the author's intent.
 
 ### 6.1. Metadata
 
-- Title và ID;
-- Loại tài liệu: operational runbook;
+- Title and ID;
+- Document type: operational runbook;
 - Service/component/environment;
-- Owner và backup;
+- Owner and backup;
 - Version, last reviewed, next review;
 - Trigger/use case;
 - Required access/tools;
 - Risk/impact classification;
-- Related playbooks và runbooks.
+- Related playbooks and runbooks.
 
-### 6.2. Nội dung
+### 6.2. Content
 
-1. **Purpose:** task này giải quyết việc gì?
-2. **When to use:** trigger và scope;
-3. **When not to use:** điều kiện cần escalation;
-4. **Preconditions:** quyền, health, backup, change approval;
+1. **Purpose:** what task does this solve?
+2. **When to use:** trigger and scope;
+3. **When not to use:** conditions requiring escalation;
+4. **Preconditions:** permissions, health, backup, change approval;
 5. **Inputs:** environment, account, region, IDs;
-6. **Procedure:** các bước rõ, đánh số;
-7. **Expected result:** output mong đợi;
-8. **Verification:** cách chứng minh task thành công;
-9. **Failure handling:** lỗi thường gặp và next action;
-10. **Stop conditions:** khi nào dừng;
-11. **Rollback/cleanup:** cách khôi phục trạng thái;
-12. **Evidence:** dữ liệu cần ghi vào incident record;
-13. **Escalation:** owner/contact khi procedure không phù hợp.
+6. **Procedure:** clear, numbered steps;
+7. **Expected result:** expected output;
+8. **Verification:** how to prove the task succeeded;
+9. **Failure handling:** common errors and next action;
+10. **Stop conditions:** when to stop;
+11. **Rollback/cleanup:** how to restore state;
+12. **Evidence:** data to record in the incident record;
+13. **Escalation:** owner/contact when the procedure is unsuitable.
 
-### 6.3. Mỗi bước cần nói đủ
+### 6.3. Each step must say enough
 
-Một bước tốt có:
+A good step includes:
 
-- **Action:** làm gì;
-- **Target:** ở environment/component nào;
-- **Expected output:** kết quả bình thường;
-- **Failure signal:** dấu hiệu bất thường;
-- **Next action:** tiếp tục, dừng hay escalation.
+- **Action:** what to do;
+- **Target:** in which environment/component;
+- **Expected output:** normal result;
+- **Failure signal:** abnormal sign;
+- **Next action:** continue, stop, or escalate.
 
-Không viết “kiểm tra hệ thống” mà không chỉ rõ dashboard, metric, scope và tiêu chí.
+Do not write “check the system” without specifying the dashboard, metric, scope, and criteria.
 
-## 7. Cấu trúc chuẩn của playbook điều phối ứng phó
+## 7. Standard structure of an incident response playbook
 
-Playbook cần giúp IC và incident team tổ chức hành động trong một scenario có thể thay đổi theo evidence.
+A playbook needs to help the IC and incident team organize actions in a scenario that may evolve with evidence.
 
 ### 7.1. Metadata
 
-- Title và ID;
-- Loại tài liệu: incident response playbook;
-- Scenario và affected services;
+- Title and ID;
+- Document type: incident response playbook;
+- Scenario and affected services;
 - Trigger/activation criteria;
 - Incident owner/maintainer;
 - Version, last reviewed, next review;
 - Related policies, service maps, runbooks;
 - Escalation/support contacts.
 
-### 7.2. Nội dung
+### 7.2. Content
 
-1. **Purpose and scope:** scenario nào được bao phủ?
-2. **Activation criteria:** khi nào kích hoạt?
-3. **Initial objectives:** bảo vệ người dùng/dữ liệu, giảm tác động;
+1. **Purpose and scope:** which scenario is covered?
+2. **Activation criteria:** when to activate?
+3. **Initial objectives:** protect users/data, reduce impact;
 4. **Command structure:** IC, technical, data, communications, scribe;
 5. **Initial assessment:** impact, severity, blast radius;
-6. **Workstreams:** các nhánh điều tra song song;
-7. **Decision points:** lựa chọn, điều kiện và thẩm quyền;
+6. **Workstreams:** parallel investigation tracks;
+7. **Decision points:** options, conditions, and authority;
 8. **Mitigation options:** safe mode, load shed, failover, workaround;
 9. **Communications:** audience, cadence, approved message owner;
-10. **Recovery gates:** tiêu chí phục hồi;
+10. **Recovery gates:** recovery criteria;
 11. **Closeout:** backlog, handoff, postmortem;
-12. **Linked runbooks:** procedure cụ thể cho từng task.
+12. **Linked runbooks:** specific procedures for each task.
 
-### 7.3. Playbook không phải kịch bản cứng
+### 7.3. A playbook is not a rigid script
 
-Không thể dự đoán mọi incident. Playbook cung cấp mục tiêu, vai trò, lựa chọn và guardrails; IC điều chỉnh dựa trên bằng chứng, policy và thẩm quyền. Nếu một nhánh không phù hợp, ghi lý do và chọn nhánh khác an toàn.
+Not every incident can be predicted. A playbook provides objectives, roles, options, and guardrails; the IC adjusts based on evidence, policy, and authority. If a branch is unsuitable, record the reason and choose another safe branch.
 
-## 8. Trigger và điều kiện kích hoạt
+## 8. Triggers and activation conditions
 
-Runbook thường bắt đầu từ một task; playbook bắt đầu từ một scenario hoặc điều kiện ảnh hưởng.
+A runbook usually starts from a task; a playbook starts from a scenario or impact condition.
 
-### 8.1. Trigger của runbook
+### 8.1. Runbook triggers
 
-Ví dụ:
+Examples:
 
-- Alert TLS certificate còn dưới ngưỡng;
-- On-call cần tra một provider request reference;
-- Queue oldest age vượt threshold;
-- Cần kiểm tra database replication lag.
+- TLS certificate alert falls below threshold;
+- On-call needs to look up a provider request reference;
+- Queue oldest age exceeds threshold;
+- Database replication lag needs to be checked.
 
-Trigger cần nói rõ environment, scope, precondition và khi nào không áp dụng.
+The trigger must specify the environment, scope, preconditions, and when it does not apply.
 
-### 8.2. Trigger của playbook
+### 8.2. Playbook triggers
 
-Ví dụ:
+Examples:
 
-- Timely completion của payment giảm dưới SLO trong cửa sổ đủ mẫu;
-- Nhiều service cùng mất kết nối tới shared dependency;
-- Có nghi ngờ mất tính toàn vẹn dữ liệu;
-- Incident vượt một mức severity cần Incident Command;
-- Vendor outage ảnh hưởng journey critical.
+- Timely completion of payments drops below SLO in a window with sufficient sample size;
+- Multiple services lose connectivity to a shared dependency simultaneously;
+- Suspected loss of data integrity;
+- Incident exceeds a severity level requiring Incident Command;
+- Vendor outage impacts a critical journey.
 
-Activation criteria nên dựa trên impact/risk và policy, không chỉ một alert đơn lẻ.
+Activation criteria should be based on impact/risk and policy, not just a single alert.
 
-### 8.3. Trigger không phải bằng chứng nguyên nhân
+### 8.3. A trigger is not proof of root cause
 
-Alert “PSP timeout tăng” có thể kích hoạt payment dependency playbook. Nó không chứng minh PSP là nguyên nhân. Playbook phải mở các workstream để xác định failure domain.
+An alert “PSP timeouts increasing” may activate the payment dependency playbook. It does not prove the PSP is the cause. The playbook must open workstreams to identify the failure domain.
 
-## 9. Quyền quyết định: procedure không trao quyền
+## 9. Decision authority: procedures do not grant permissions
 
-Một trong những lỗi nguy hiểm nhất là hiểu rằng vì runbook có lệnh, người đọc đương nhiên được phép chạy lệnh đó.
+One of the most dangerous mistakes is assuming that because a runbook contains a command, the reader is automatically permitted to run it.
 
-### 9.1. Ghi quyền theo hành động
+### 9.1. Recording permissions by action
 
-| Hành động | Thực hiện | Approval có thể cần |
+| Action | Executor | Approval that may be required |
 | --- | --- | --- |
-| Đọc dashboard/log | On-call được cấp quyền | Theo access policy |
-| Thu thập evidence đã redaction | Incident role được chỉ định | Security/Privacy nếu cần |
-| Restart một instance | Authorized operator | Theo change/incident policy |
-| Scale deployment | Platform operator | IC/change approver theo blast radius |
-| Chuyển traffic/region | Authorized network/service owner | Incident/change authority |
-| Tắt WAF/security control | Security authority | Security approver |
+| Read dashboards/logs | Authorized on-call | Per access policy |
+| Collect redacted evidence | Assigned incident role | Security/Privacy if needed |
+| Restart an instance | Authorized operator | Per change/incident policy |
+| Scale deployment | Platform operator | IC/change approver based on blast radius |
+| Shift traffic/region | Authorized network/service owner | Incident/change authority |
+| Disable WAF/security control | Security authority | Security approver |
 | Replay payment/booking | Authorized business/data operator | Data/Business Owner |
-| Xóa queue/DLQ | Queue owner | Business/data approval; thường cần escalation |
-| Failover database writer | DB operator | DB authority/IC theo policy |
+| Delete queue/DLQ | Queue owner | Business/data approval; usually requires escalation |
+| Failover database writer | DB operator | DB authority/IC per policy |
 
-### 9.2. Phân biệt operator và approver
+### 9.2. Distinguishing operator and approver
 
-Người chạy lệnh không nhất thiết là người phê duyệt. Runbook phải ghi rõ ai thực hiện, ai approve, ai verify. Playbook phải nêu ai có quyền quyết định giữa các phương án ứng phó.
+The person running the command is not necessarily the person approving it. The runbook must clearly state who executes, who approves, and who verifies. The playbook must state who has authority to decide between response options.
 
 ### 9.3. Emergency authority
 
-Nếu tổ chức có emergency change policy, playbook/runbook phải trỏ tới policy đó và ghi yêu cầu audit, scope, expiry và review sau hành động. Không tự tạo quyền khẩn cấp mới bằng một câu trong tài liệu.
+If the organization has an emergency change policy, the playbook/runbook must point to that policy and record audit requirements, scope, expiry, and post-action review. Do not invent new emergency authority with a single sentence in a document.
 
-## 10. Phân biệt command, coordination và execution
+## 10. Distinguishing command, coordination, and execution
 
-Trong Incident Command:
+In Incident Command:
 
-- **Incident Commander:** điều phối mục tiêu, ưu tiên, quyết định và checkpoint;
-- **Technical Lead:** tổ chức điều tra kỹ thuật và đề xuất mitigation;
-- **Workstream Lead:** sở hữu một nhánh công việc;
-- **Operator:** thực hiện procedure trong phạm vi quyền;
-- **Approver:** phê duyệt thay đổi/rủi ro theo policy;
-- **Scribe:** ghi timeline, decision và action;
-- **Communications Lead:** chuẩn bị và phát hành thông tin theo phê duyệt.
+- **Incident Commander:** coordinates objectives, priorities, decisions, and checkpoints;
+- **Technical Lead:** organizes technical investigation and proposes mitigation;
+- **Workstream Lead:** owns one track of work;
+- **Operator:** executes procedures within their authority scope;
+- **Approver:** approves changes/risks per policy;
+- **Scribe:** records timeline, decisions, and actions;
+- **Communications Lead:** prepares and issues approved communications.
 
-Playbook xác định command structure và cách giao việc. Runbook cung cấp procedure cho operator. Một người có thể giữ nhiều vai trò trong incident nhỏ, nhưng cần nói rõ ai đang giữ vai trò nào.
+The playbook defines the command structure and task delegation. The runbook provides procedures for operators. One person may hold multiple roles in a small incident, but it must be clear who holds which role.
 
-## 11. Decision point trong playbook và step trong runbook
+## 11. Decision points in playbooks vs. steps in runbooks
 
-Đây là hai loại chỉ dẫn dễ bị nhầm.
+These are two types of instructions that are easily confused.
 
 ### 11.1. Decision point
 
-Playbook có thể hỏi:
+A playbook might ask:
 
-- Có đủ evidence để xác định blast radius không?
-- Tác động có đạt ngưỡng severity cần mở incident?
-- Có nên bật degraded mode hoặc load shedding?
-- Có đủ readiness để failover?
-- Có thể mở lại traffic hay phải giữ safe mode?
-- Có cần Security/Legal/Business Owner tham gia?
+- Is there enough evidence to determine the blast radius?
+- Does the impact reach the severity threshold to open an incident?
+- Should degraded mode or load shedding be enabled?
+- Is there sufficient readiness to fail over?
+- Can traffic be reopened or must safe mode be maintained?
+- Do Security/Legal/Business Owners need to join?
 
-Mỗi quyết định cần options, evidence, trade-offs, approver và stop condition.
+Each decision requires options, evidence, trade-offs, an approver, and a stop condition.
 
 ### 11.2. Procedure step
 
-Runbook có thể hướng dẫn:
+A runbook might instruct:
 
-- Mở dashboard cụ thể;
-- Lọc theo service/region/account;
-- Chạy query/command đã được kiểm thử;
-- Ghi output và timestamp;
-- Xác minh metric sau thay đổi;
-- Dừng và escalation nếu output không khớp.
+- Open a specific dashboard;
+- Filter by service/region/account;
+- Run a tested query/command;
+- Record output and timestamp;
+- Verify metrics after the change;
+- Stop and escalate if output does not match.
 
-### 11.3. Ví dụ kết hợp
+### 11.3. Combined example
 
-Playbook nói: “Nếu user impact lan sang nhiều region và local mitigation không hiệu quả, IC cùng Platform Owner đánh giá failover; chỉ thực hiện khi data/replication gate đạt.”
+The playbook says: “If user impact spreads across multiple regions and local mitigation is ineffective, the IC and Platform Owner evaluate failover; execute only when data/replication gates pass.”
 
-Runbook được liên kết nói: “Kiểm tra replication lag, xác minh writer ownership, chuẩn bị target, thực hiện failover qua quy trình được phê duyệt, kiểm tra read/write và rollback criteria.”
+The linked runbook says: “Check replication lag, verify writer ownership, prepare target, execute failover through the approved procedure, check read/write, and verify rollback criteria.”
 
-## 12. Liên kết tài liệu và tránh trùng lặp
+## 12. Document linking and avoiding duplication
 
-Một hệ thống tài liệu tốt có thể tổ chức:
+A good documentation system can be organized as follows:
 
 ~~~mermaid
 flowchart TD
@@ -430,137 +430,137 @@ flowchart TD
 
 ### 12.1. Single source of truth
 
-Một procedure được dùng ở nhiều playbook nên có một bản chuẩn. Playbook trỏ tới runbook bằng link/ID và nêu phiên bản hoặc compatibility nếu cần. Không copy/paste cùng một lệnh vào năm tài liệu.
+A procedure used across multiple playbooks should have one canonical version. Playbooks point to the runbook by link/ID and note version or compatibility if needed. Do not copy/paste the same command into five documents.
 
-### 12.2. Liên kết hai chiều
+### 12.2. Bidirectional linking
 
-- Playbook liên kết tới runbook được gọi;
-- Runbook nêu scenario/playbook nào thường gọi nó;
-- Cả hai liên kết tới policy, service map và escalation route phù hợp.
+- Playbooks link to invoked runbooks;
+- Runbooks state which scenarios/playbooks commonly invoke them;
+- Both link to relevant policies, service maps, and escalation routes.
 
-### 12.3. Liên kết phải bền vững
+### 12.3. Links must be durable
 
-Dùng URL/ID ổn định hoặc repository path được quản lý. Kiểm tra link khi đổi tên/move file. Một playbook có link hỏng tới runbook failover có thể gây chậm trễ trong incident.
+Use stable URLs/IDs or managed repository paths. Check links when renaming/moving files. A playbook with a broken link to a failover runbook can cause delays during an incident.
 
-## 13. Evidence và output giữa playbook với runbook
+## 13. Evidence and output between playbooks and runbooks
 
-Playbook giao một task cho workstream; runbook trả lại kết quả có thể dùng để ra quyết định.
+A playbook assigns a task to a workstream; the runbook returns results usable for decision-making.
 
-### 13.1. Đầu ra của runbook
+### 13.1. Runbook output
 
-Một kết quả tốt nên gồm:
+A good result should include:
 
-- Task/runbook ID và version;
-- Người thực hiện và thời điểm;
+- Task/runbook ID and version;
+- Executor and timestamp;
 - Environment, component, region/account;
-- Inputs và command/query đã dùng (nếu được phép lưu);
-- Output chính và nguồn;
-- Expected vs actual;
-- Kết quả PASS/FAIL/INCONCLUSIVE;
-- Stop condition đã gặp hay chưa;
+- Inputs and command/query used (if allowed to be stored);
+- Key output and source;
+- Expected vs. actual;
+- PASS/FAIL/INCONCLUSIVE result;
+- Whether stop conditions were met;
 - Evidence reference;
-- Next action hoặc escalation.
+- Next action or escalation.
 
-### 13.2. Không chỉ trả “đã kiểm tra”
+### 13.2. Do not just return “checked”
 
-Ví dụ kết quả hữu ích:
+Example of a useful result:
 
-“Runbook RB-DNS-02 v1.4 đã chạy lúc 03:12 UTC ở resolver region A. 20/20 lookup trả đúng record; median 8 ms, max 14 ms; resolver B chưa kiểm tra. Kết quả PASS trong phạm vi resolver A; không loại trừ stale connection hoặc resolver khác.”
+“Runbook RB-DNS-02 v1.4 executed at 03:12 UTC in resolver region A. 20/20 lookups returned correct records; median 8 ms, max 14 ms; resolver B not yet checked. Result PASS within resolver A scope; does not rule out stale connections or other resolvers.”
 
-### 13.3. Playbook dùng output để cập nhật tình huống
+### 13.3. Playbooks use output to update the situation
 
-IC/Technical Lead tổng hợp kết quả từ các runbook, cập nhật hypothesis/confidence, impact, decision log và next workstream. Không coi một runbook PASS là bằng chứng toàn bộ incident đã được giải quyết.
+The IC/Technical Lead synthesizes results from runbooks, updates hypotheses/confidence, impact, decision log, and next workstreams. Do not treat a single runbook PASS as proof that the entire incident is resolved.
 
-## 14. Automation trong runbook và playbook
+## 14. Automation in runbooks and playbooks
 
-Automation có thể giảm thao tác thủ công và lỗi nhập liệu, nhưng cần phân biệt **automation thực hiện procedure** với **automation điều phối hoặc quyết định**.
+Automation can reduce manual work and typing errors, but we must distinguish **automation that executes procedures** from **automation that coordinates or makes decisions**.
 
-### 14.1. Automation phù hợp với runbook
+### 14.1. Automation suitable for runbooks
 
-- Thu thập metrics/logs/traces theo scope;
-- Kiểm tra certificate/DNS/replication;
-- Tạo evidence bundle đã redaction;
-- Kiểm tra queue depth/oldest age;
-- Chạy health/read-only probes;
-- Thực hiện rolling restart đã được phê duyệt;
-- Tạo support case draft hoặc incident timeline entry.
+- Collecting metrics/logs/traces by scope;
+- Checking certificates/DNS/replication;
+- Creating a redacted evidence bundle;
+- Checking queue depth/oldest age;
+- Running health/read-only probes;
+- Performing an approved rolling restart;
+- Creating a support case draft or incident timeline entry.
 
-### 14.2. Automation trong playbook
+### 14.2. Automation in playbooks
 
-Playbook có thể gọi workflow để:
+A playbook can invoke workflows to:
 
-- Tạo incident channel/bridge;
-- Gán role và mở checklist;
-- Tạo các workstream tasks;
-- Thu thập status từ nhiều nguồn;
-- Nhắc checkpoint;
-- Tổng hợp impact và action status.
+- Create an incident channel/bridge;
+- Assign roles and open checklists;
+- Create workstream tasks;
+- Gather status from multiple sources;
+- Remind of checkpoints;
+- Summarize impact and action status.
 
-Các hành động thay đổi production hoặc ảnh hưởng khách hàng vẫn cần policy/authority phù hợp.
+Actions that modify production or affect customers still require appropriate policy/authority.
 
 ### 14.3. Automation guardrails
 
-Mỗi automation cần nêu:
+Each automation must state:
 
-- Trigger và scope;
+- Trigger and scope;
 - Identity/service account;
 - Least privilege;
 - Preconditions;
-- Dry-run/preview nếu phù hợp;
-- Rate/concurrency limit;
+- Dry-run/preview where appropriate;
+- Rate/concurrency limits;
 - Timeout/retry/cancellation;
-- Human approval khi rủi ro yêu cầu;
+- Human approval when risk requires;
 - Audit trail;
 - Stop conditions;
 - Rollback/compensation;
-- Verification và owner.
+- Verification and owner.
 
-### 14.4. Không tự động hóa quyết định mơ hồ
+### 14.4. Do not automate ambiguous decisions
 
-Không tự failover chỉ vì status page xanh; không tự xóa DLQ để giảm queue depth; không tự replay payment UNKNOWN; không tự tắt security control chỉ vì request bị chặn. Nếu automation không thể xác minh điều kiện an toàn, nó phải dừng và yêu cầu người có thẩm quyền đánh giá.
+Do not auto-failover just because a status page is green; do not auto-delete DLQs to reduce queue depth; do not auto-replay UNKNOWN payments; do not auto-disable security controls just because requests are blocked. If automation cannot verify safe conditions, it must stop and require evaluation by an authorized person.
 
-## 15. Cấu trúc ví dụ: runbook kiểm tra dependency
+## 15. Example structure: dependency check runbook
 
 ~~~markdown
-# Runbook: Kiểm tra health của payment dependency
+# Runbook: Check payment dependency health
 
 **ID:** RB-PAY-HEALTH-01
 **Type:** Operational runbook
 **Owner:** Payments On-call
 **Version:** 1.2
-**Use when:** Payment dependency alert hoặc được gọi từ Payment Incident Playbook
+**Use when:** Payment dependency alert or invoked from Payment Incident Playbook
 
 ## Purpose
-Thu thập bằng chứng về endpoint, latency, errors và request references.
+Collect evidence on endpoints, latency, errors, and request references.
 
 ## Preconditions
-- Đã xác định production account alias và region.
-- Có quyền read-only tới dashboard/log/trace.
-- Không gửi PII, secret hoặc full payment payload.
+- Production account alias and region confirmed.
+- Read-only access to dashboards/logs/traces available.
+- Do not send PII, secrets, or full payment payloads.
 
 ## Procedure
-1. Ghi internal incident ID và time window UTC.
-2. Kiểm tra endpoint/method và client version.
-3. Lấy request count, p95/p99, timeout, 429 và 5xx.
-4. Chọn request references đại diện theo pattern.
-5. Đối chiếu client phase timing và provider reference.
-6. Ghi sample count, source freshness và cohort.
+1. Record internal incident ID and UTC time window.
+2. Check endpoint/method and client version.
+3. Retrieve request count, p95/p99, timeouts, 429, and 5xx.
+4. Select representative request references by pattern.
+5. Correlate client phase timing with provider reference.
+6. Record sample count, source freshness, and cohort.
 
 ## Expected result
-Có evidence index, scope và danh sách facts/unknowns.
+Evidence index, scope, and list of facts/unknowns available.
 
 ## Stop conditions
-- Không xác định được account/scope.
-- Dashboard stale hoặc không đủ sample.
-- Evidence có secret/PII chưa redaction.
+- Unable to determine account/scope.
+- Dashboard stale or insufficient sample.
+- Evidence contains unredacted secrets/PII.
 
 ## Escalation
-Bàn giao Vendor Liaison/Technical Lead để mở support case hoặc chọn phép kiểm tra khác.
+Hand off to Vendor Liaison/Technical Lead to open a support case or select another check.
 ~~~
 
-Đây là mẫu minh họa, không phải lệnh vận hành production. Runbook thực tế cần tên dashboard, metric, query và quyền truy cập đã được kiểm thử.
+This is an illustrative template, not a production operating command. Real runbooks need tested dashboard names, metrics, queries, and access permissions.
 
-## 16. Cấu trúc ví dụ: playbook payment incident
+## 16. Example structure: payment incident playbook
 
 ~~~markdown
 # Playbook: Payment dependency degradation
@@ -570,14 +570,14 @@ Bàn giao Vendor Liaison/Technical Lead để mở support case hoặc chọn ph
 **Owner:** Payments Service Owner
 
 ## Activation
-- Timely payment completion giảm theo impact policy.
-- Timeout/429/5xx tăng hoặc payment state UNKNOWN.
+- Timely payment completion drops per impact policy.
+- Timeouts/429/5xx increase or payment state is UNKNOWN.
 
 ## Objectives
-1. Bảo vệ khách hàng và trạng thái giao dịch.
-2. Giảm tác động và ngăn retry amplification.
-3. Xác định failure domain bằng evidence.
-4. Khôi phục an toàn và đối soát công việc tồn.
+1. Protect customers and transaction state.
+2. Reduce impact and prevent retry amplification.
+3. Identify failure domain using evidence.
+4. Recover safely and reconcile backlog work.
 
 ## Command
 - IC: severity, priorities, decisions, cadence.
@@ -612,32 +612,32 @@ Bàn giao Vendor Liaison/Technical Lead để mở support case hoặc chọn ph
 - Record follow-up actions and schedule postmortem.
 ~~~
 
-Playbook này minh họa phần điều phối. Các trigger, severity threshold, quyền và runbook links thực tế phải theo policy của tổ chức.
+This playbook illustrates the coordination layer. Actual triggers, severity thresholds, permissions, and runbook links must follow the organization's policy.
 
-## 17. Cách viết step trong runbook rõ ràng
+## 17. How to write clear runbook steps
 
-### 17.1. Dùng động từ cụ thể
+### 17.1. Use specific verbs
 
-Ưu tiên:
+Prefer:
 
-- Mở dashboard X;
-- Chọn environment production;
-- Lọc theo region A và endpoint B;
-- Ghi timestamp UTC;
-- So sánh p95/p99 với baseline;
-- Dừng nếu freshness vượt giới hạn;
-- Gọi owner Y nếu condition Z xảy ra.
+- Open dashboard X;
+- Select production environment;
+- Filter by region A and endpoint B;
+- Record UTC timestamp;
+- Compare p95/p99 against baseline;
+- Stop if freshness exceeds limit;
+- Call owner Y if condition Z occurs.
 
-Tránh:
+Avoid:
 
-- Kiểm tra xem có vấn đề không;
-- Đảm bảo hệ thống bình thường;
-- Chạy lệnh phù hợp;
-- Nếu lỗi thì xử lý như thường lệ.
+- Check if there is an issue;
+- Ensure the system is normal;
+- Run the appropriate command;
+- If errors occur, handle as usual.
 
-### 17.2. Tách lệnh đọc và lệnh thay đổi
+### 17.2. Separate read commands and mutating commands
 
-Nếu runbook có CLI/API commands, đánh dấu rõ:
+If a runbook contains CLI/API commands, clearly label:
 
 - Read-only inspection;
 - Dry-run/preview;
@@ -645,130 +645,130 @@ Nếu runbook có CLI/API commands, đánh dấu rõ:
 - Destructive action;
 - Rollback/compensation.
 
-Không đặt lệnh xóa/ghi đè cạnh lệnh đọc mà không cảnh báo, approval và xác nhận target.
+Do not place delete/overwrite commands next to read commands without warnings, approval, and target confirmation.
 
-### 17.3. Nêu expected output
+### 17.3. State expected output
 
-Người trực cần biết output nào là bình thường, output nào yêu cầu dừng. Nếu output phụ thuộc version hoặc environment, ghi phiên bản và nguồn tham chiếu.
+The on-call responder needs to know which output is normal and which requires stopping. If output depends on version or environment, note the version and reference source.
 
-### 17.4. Lệnh cần có scope rõ
+### 17.4. Commands need clear scope
 
-Không dùng ví dụ command có wildcard rộng hoặc placeholder mơ hồ mà người đọc có thể chạy nhầm. Đánh dấu placeholder bằng cú pháp dễ nhận ra và hướng dẫn thay thế; nếu thiếu input an toàn, yêu cầu escalation.
+Do not use command examples with broad wildcards or vague placeholders that a reader could run by mistake. Mark placeholders with recognizable syntax and substitution instructions; if safe inputs are missing, require escalation.
 
-## 18. Cách viết decision point trong playbook
+## 18. How to write decision points in a playbook
 
-### 18.1. Câu hỏi trước, lựa chọn sau
+### 18.1. Question first, options second
 
-Ví dụ: “Có đủ bằng chứng để failover không?”
+Example: “Is there sufficient evidence to fail over?”
 
-Evidence cần:
+Required evidence:
 
-- Primary path thực sự suy giảm;
-- Secondary path đã được kiểm tra;
-- Capacity/quota đủ;
-- Data replication và writer ownership rõ;
-- Stateful operations có idempotency/reconciliation;
-- Approver có thẩm quyền.
+- Primary path is genuinely degraded;
+- Secondary path has been verified;
+- Capacity/quota is sufficient;
+- Data replication and writer ownership are clear;
+- Stateful operations have idempotency/reconciliation;
+- Approver has authority.
 
-Options có thể là:
+Options may include:
 
 - Continue safe mode;
 - Limited canary;
-- Failover theo runbook đã duyệt;
-- Escalate vì chưa đủ evidence.
+- Failover per approved runbook;
+- Escalate due to insufficient evidence.
 
-### 18.2. Ghi trade-off
+### 18.2. Document trade-offs
 
-Mỗi option nêu:
+Each option states:
 
-- Lợi ích kỳ vọng;
+- Expected benefit;
 - Blast radius;
-- Rủi ro dữ liệu/bảo mật;
-- Phụ thuộc;
-- Cách rollback;
-- Thời gian quan sát;
-- Người approve và verify.
+- Data/security risk;
+- Dependencies;
+- Rollback method;
+- Observation window;
+- Approver and verifier.
 
 ### 18.3. Decision log
 
-Playbook nên yêu cầu ghi:
+The playbook should require recording:
 
 - Decision ID;
 - Timestamp/timezone;
-- Evidence và scope;
-- Options đã cân nhắc;
-- Quyết định và lý do;
+- Evidence and scope;
+- Options considered;
+- Decision and rationale;
 - Approver/operator;
 - Stop conditions;
 - Review/expiry time.
 
-Không chỉ ghi “IC đồng ý” mà thiếu phạm vi và căn cứ.
+Do not just write “IC agreed” without scope and basis.
 
-## 19. Quản lý owner, version và freshness
+## 19. Managing owner, version, and freshness
 
-Runbook sai có thể khiến operator làm hỏng dữ liệu; playbook lỗi thời có thể khiến cả đội gọi sai người hoặc chọn sai chiến lược. Cả hai phải có owner và chu kỳ review.
+A wrong runbook can cause an operator to corrupt data; an outdated playbook can cause the whole team to call the wrong people or pick the wrong strategy. Both must have an owner and review cycle.
 
 ### 19.1. Ownership
 
-Mỗi tài liệu cần:
+Each document needs:
 
-- Một accountable owner chịu trách nhiệm nội dung;
-- Technical reviewer cho procedure hoặc scenario;
-- Security/Data/Business reviewer khi có rủi ro liên quan;
-- Backup/maintainer;
-- Kênh feedback và cách báo tài liệu sai.
+- An accountable owner responsible for content;
+- A technical reviewer for the procedure or scenario;
+- A Security/Data/Business reviewer when related risks exist;
+- A backup/maintainer;
+- A feedback channel and a way to report inaccurate documentation.
 
-Không dùng “team SRE” làm owner duy nhất nếu không có người chịu trách nhiệm cập nhật.
+Do not use “SRE team” as the sole owner if no one is responsible for updates.
 
-### 19.2. Version và lịch sử thay đổi
+### 19.2. Version and change history
 
-Ghi version, ngày hiệu lực, người review và change summary. Với runbook có lệnh/automation, liên kết tới commit hoặc release đã kiểm thử. Với playbook, ghi policy/role/escalation changes liên quan.
+Record version, effective date, reviewer, and change summary. For runbooks with commands/automation, link to tested commits or releases. For playbooks, note related policy/role/escalation changes.
 
-### 19.3. Review theo trigger
+### 19.3. Event-triggered reviews
 
-Review khi:
+Review when:
 
-- Service architecture/dependency thay đổi;
-- Endpoint, dashboard, CLI, API hoặc tool đổi;
-- Incident policy/severity/role thay đổi;
-- Vendor contract/support tier/contact thay đổi;
-- Runbook được dùng nhưng bước không còn đúng;
-- Postmortem phát hiện gap;
-- Automation hoặc permission thay đổi.
+- Service architecture/dependencies change;
+- Endpoints, dashboards, CLI, APIs, or tools change;
+- Incident policy/severity/roles change;
+- Vendor contracts/support tiers/contacts change;
+- A runbook is used and steps are no longer accurate;
+- A postmortem reveals a gap;
+- Automation or permissions change.
 
-Không chỉ review theo lịch năm nếu service thay đổi thường xuyên.
+Do not rely only on annual reviews if the service changes frequently.
 
-### 19.4. Freshness signal
+### 19.4. Freshness signals
 
-Hiển thị:
+Display:
 
 - Last reviewed;
 - Next review due;
 - Owner;
 - Last successfully tested;
-- Dependencies/links chưa xác minh;
+- Unverified dependencies/links;
 - Known limitations.
 
-Nếu runbook có thao tác rủi ro cao quá hạn kiểm thử, playbook nên yêu cầu owner xác minh trước khi dùng hoặc escalation.
+If a runbook with high-risk operations is overdue for testing, the playbook should require owner verification before use or escalation.
 
-## 20. Kiểm thử runbook
+## 20. Testing runbooks
 
-Runbook cần được kiểm thử trong môi trường phù hợp trước khi dùng làm procedure ứng phó.
+Runbooks must be tested in an appropriate environment before being used as response procedures.
 
-### 20.1. Các cấp kiểm thử
+### 20.1. Testing levels
 
-| Cấp | Cách kiểm tra | Mục tiêu |
+| Level | How to test | Objective |
 | --- | --- | --- |
-| Static review | Review câu chữ, links, placeholders, permissions | Phát hiện mơ hồ/sai scope |
-| Read-through | Người khác làm theo trên giấy | Kiểm tra khả năng hiểu |
-| Sandbox test | Chạy procedure ở test environment | Xác minh command/API/output |
-| Dry-run | Chạy preview/read-only nếu có | Xác minh target và dự kiến thay đổi |
-| Controlled test | Thực hiện trong scope được duyệt | Kiểm tra end-to-end và rollback |
-| Production verification | Xác nhận bước quan sát an toàn | Kiểm tra dashboard/metric thực tế |
+| Static review | Review wording, links, placeholders, permissions | Detect ambiguity/wrong scope |
+| Read-through | Another person follows along on paper | Check comprehensibility |
+| Sandbox test | Run procedure in a test environment | Verify command/API/output |
+| Dry-run | Run preview/read-only if available | Verify target and expected changes |
+| Controlled test | Execute within approved scope | Check end-to-end and rollback |
+| Production verification | Confirm safe observation steps | Check real dashboards/metrics |
 
-### 20.2. Kiểm tra cả failure path
+### 20.2. Test failure paths as well
 
-Không chỉ kiểm tra đường thành công. Hãy xác minh:
+Do not test only the success path. Verify:
 
 - Permission denied;
 - Missing dependency/credential;
@@ -776,59 +776,59 @@ Không chỉ kiểm tra đường thành công. Hãy xác minh:
 - Empty/partial output;
 - Stale dashboard;
 - Wrong environment/region;
-- Rollback thất bại;
-- Operator dừng giữa quy trình.
+- Rollback failure;
+- Operator stopping mid-procedure.
 
-Runbook phải nói cách dừng và ai cần gọi khi gặp những trường hợp này.
+The runbook must state how to stop and whom to call when encountering these cases.
 
-### 20.3. Không test destructive action trên production tùy tiện
+### 20.3. Do not test destructive actions arbitrarily on production
 
-Restart, failover, delete, replay, revoke credential hoặc traffic shift cần môi trường/scope/approval phù hợp. Test procedure không tự tạo quyền thay đổi production.
+Restarts, failovers, deletes, replays, credential revocations, or traffic shifts require appropriate environments/scope/approvals. Testing a procedure does not grant permission to modify production.
 
-## 21. Kiểm thử playbook
+## 21. Testing playbooks
 
-Playbook kiểm tra năng lực phối hợp và ra quyết định, không chỉ việc đọc hết checklist.
+Playbook testing checks coordination and decision-making capability, not just reading through a checklist.
 
-### 21.1. Các hình thức
+### 21.1. Formats
 
-- **Walkthrough:** đọc playbook và rà logic/roles/links;
-- **Tabletop:** thảo luận scenario với inject;
-- **Functional exercise:** một phần team thực hiện quy trình thật trong môi trường test;
-- **Game day:** tạo điều kiện lỗi có kiểm soát để kiểm tra ứng phó;
-- **Live incident review:** đánh giá playbook sau incident thực tế.
+- **Walkthrough:** read the playbook and review logic/roles/links;
+- **Tabletop:** discuss a scenario with injects;
+- **Functional exercise:** part of the team executes real procedures in a test environment;
+- **Game day:** induce controlled failures to test response;
+- **Live incident review:** evaluate the playbook after a real incident.
 
-### 21.2. Điều cần đánh giá
+### 21.2. What to evaluate
 
-- Kích hoạt có đúng trigger không?
-- Có xác định IC và roles nhanh không?
-- Severity/impact có được đánh giá từ evidence?
-- Workstream có owner và checkpoint?
-- Decision point có đủ thông tin và authority?
-- Runbook links có đúng và dùng được?
-- Communications có đúng audience/cadence?
-- Recovery gates có bảo vệ dữ liệu?
-- Handoff/closeout có đầy đủ?
+- Did activation occur on the right trigger?
+- Were the IC and roles identified quickly?
+- Were severity/impact assessed from evidence?
+- Did workstreams have owners and checkpoints?
+- Did decision points have sufficient information and authority?
+- Were runbook links accurate and usable?
+- Did communications match audience/cadence?
+- Did recovery gates protect data?
+- Were handoff/closeout complete?
 
-### 21.3. Tabletop không chứng minh command đã hoạt động thật
+### 21.3. Tabletops do not prove commands actually work
 
-Tabletop kiểm tra hiểu biết và coordination. Nó không chứng minh quyền truy cập, tool, paging, bridge, automation hay vendor support route thực sự hoạt động. Cần functional test hoặc game day phù hợp để kiểm tra các yếu tố đó.
+A tabletop tests understanding and coordination. It does not prove access permissions, tools, paging, bridges, automation, or vendor support routes actually work. Appropriate functional tests or game days are needed to verify those elements.
 
-## 22. Đo chất lượng runbook và playbook
+## 22. Measuring runbook and playbook quality
 
-Đo chất lượng dựa trên hiệu quả khi sử dụng, không phải số trang hoặc số checklist.
+Measure quality based on effectiveness in use, not page count or checklist count.
 
-### 22.1. Chỉ số cho runbook
+### 22.1. Runbook metrics
 
 - Task completion rate;
 - Procedure error/step retry rate;
-- Thời gian từ bắt đầu tới verified result;
-- Số lần phải escalation vì thiếu thông tin;
-- Tỷ lệ command/API còn hợp lệ;
+- Time from start to verified result;
+- Number of escalations due to missing information;
+- Percentage of commands/APIs still valid;
 - Link/permission failure rate;
 - Rollback success;
 - Last tested age.
 
-### 22.2. Chỉ số cho playbook
+### 22.2. Playbook metrics
 
 - Time to declare/activate;
 - Time to assign IC/workstreams;
@@ -840,142 +840,142 @@ Tabletop kiểm tra hiểu biết và coordination. Nó không chứng minh quy�
 - Recovery gate compliance;
 - Tabletop/game-day findings closed.
 
-### 22.3. Tránh vanity metrics
+### 22.3. Avoid vanity metrics
 
-“Có 100 runbooks” không chứng minh đội xử lý tốt. “100% checklist được tick” cũng không chứng minh quyết định đúng. Cần đánh giá outcome, safety, clarity, time-to-action và khả năng tái lập.
+“Having 100 runbooks” does not prove the team responds well. “100% of checkboxes ticked” also does not prove decisions were right. Evaluate outcomes, safety, clarity, time-to-action, and repeatability.
 
-## 23. Anti-patterns thường gặp
+## 23. Common anti-patterns
 
-| Anti-pattern | Hệ quả | Cách sửa |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Một tài liệu dài cho mọi sự cố | Khó tìm phần cần dùng | Framework chung + scenario playbooks + task runbooks |
-| Playbook chỉ là danh sách lệnh | Thiếu command/decision | Thêm roles, impact, workstreams và gates |
-| Runbook chỉ ghi “kiểm tra” | Operator phải tự đoán | Nêu dashboard, metric, scope, expected output |
-| Runbook không có stop condition | Tiếp tục khi dữ liệu/permission sai | Thêm hard stop và escalation |
-| Playbook quyết định thay đổi không có authority | Rủi ro production | Nêu approver theo policy |
-| Copy procedure sang nhiều playbooks | Các bản lệch nhau | Một runbook chuẩn, link từ nhiều playbooks |
-| Không có owner/last reviewed | Tài liệu lỗi thời | Owner, review date và tested version |
-| Link tới dashboard cá nhân | On-call không truy cập được | Link ổn định, role-based access |
-| Lệnh có placeholder mơ hồ | Chạy nhầm environment | Validate target, explicit inputs, dry-run |
-| Tự động hóa mọi decision | Hành động sai khi context đổi | Guardrails, bounded scope, human approval |
-| Checklist không có evidence | Tick nhưng không chứng minh | Ghi output/source/timestamp |
-| Không cập nhật sau incident | Cùng lỗi lặp lại | Action owner, deadline và retest |
+| One long document for all incidents | Hard to find the needed section | Shared framework + scenario playbooks + task runbooks |
+| Playbook is just a list of commands | Lacks command/decisions | Add roles, impact, workstreams, and gates |
+| Runbook just says “check” | Operator must guess | State dashboard, metric, scope, expected output |
+| Runbook lacks stop conditions | Continuing when data/permissions are wrong | Add hard stops and escalation |
+| Playbook decides changes without authority | Production risk | Specify approver per policy |
+| Copying procedures into multiple playbooks | Copies diverge | One canonical runbook, linked from multiple playbooks |
+| No owner/last reviewed | Outdated documentation | Owner, review date, and tested version |
+| Links to personal dashboards | On-call cannot access | Stable links, role-based access |
+| Commands with vague placeholders | Running in the wrong environment | Validate target, explicit inputs, dry-run |
+| Automating every decision | Wrong action when context changes | Guardrails, bounded scope, human approval |
+| Checklist without evidence | Checked off without proof | Record output/source/timestamp |
+| No post-incident updates | Same mistakes repeat | Action owner, deadline, and retest |
 
-## 24. Một playbook có thể điều phối nhiều runbook
+## 24. One playbook can coordinate multiple runbooks
 
-Ví dụ payment dependency incident:
+Example payment dependency incident:
 
-| Workstream | Runbook | Output trả về playbook |
+| Workstream | Runbook | Output returned to playbook |
 | --- | --- | --- |
-| Observability | RB-OBS-01: thu thập SLI/trace | Impact, time window, sample, cohort |
-| Network | RB-NET-02: xác minh DNS/TLS/egress | Kết quả từng phase, resolver/region |
-| Payment | RB-PAY-03: tra request reference | Provider receipt/status |
-| Data | RB-DATA-04: đối soát UNKNOWN | Final state hoặc reconciliation owner |
+| Observability | RB-OBS-01: collect SLI/traces | Impact, time window, sample, cohort |
+| Network | RB-NET-02: verify DNS/TLS/egress | Result per phase, resolver/region |
+| Payment | RB-PAY-03: look up request reference | Provider receipt/status |
+| Data | RB-DATA-04: reconcile UNKNOWN | Final state or reconciliation owner |
 | Queue | RB-QUEUE-05: bounded drain | Backlog, oldest age, throughput |
-| Vendor | RB-VENDOR-06: mở support case | Case ID, priority, owner, checkpoint |
+| Vendor | RB-VENDOR-06: open support case | Case ID, priority, owner, checkpoint |
 | Recovery | RB-REC-07: staged traffic ramp | Gate result, stage, stop conditions |
 
-Playbook không cần chứa chi tiết từng query. Nó xác định lúc nào gọi mỗi runbook và kết quả nào ảnh hưởng quyết định.
+The playbook does not need to contain the details of each query. It defines when to call each runbook and which results affect decisions.
 
-## 25. Tình huống xuyên suốt: payment timeout
+## 25. End-to-end scenario: payment timeout
 
-### 25.1. Phát hiện
+### 25.1. Detection
 
-Alert cho thấy timely payment completion giảm, gateway timeout tăng và một số operation UNKNOWN. Đây là trigger để IC xem xét kích hoạt Payment Incident Playbook.
+Alerts show timely payment completion dropping, gateway timeouts increasing, and some operations UNKNOWN. This triggers the IC to evaluate activating the Payment Incident Playbook.
 
-### 25.2. Playbook điều phối
+### 25.2. Playbook coordination
 
-IC:
+The IC:
 
-1. Xác nhận impact và severity theo policy;
-2. Gọi Technical Lead, Vendor Liaison, Data Owner, Communications và Scribe;
-3. Mở workstream network, payment adapter, provider và ledger;
-4. Đặt mục tiêu bảo vệ giao dịch và giảm retry amplification;
-5. Quyết định giữ safe mode trong khi thu thập evidence;
-6. Đặt checkpoint và stakeholder update.
+1. Confirms impact and severity per policy;
+2. Pages Technical Lead, Vendor Liaison, Data Owner, Communications, and Scribe;
+3. Opens network, payment adapter, provider, and ledger workstreams;
+4. Sets objectives to protect transactions and reduce retry amplification;
+5. Decides to maintain safe mode while collecting evidence;
+6. Sets checkpoints and stakeholder updates.
 
-### 25.3. Runbook được gọi
+### 25.3. Invoked runbooks
 
-- Observability runbook thu thập SLI/trace và evidence;
-- Network runbook kiểm tra DNS/TLS/egress;
-- Payment runbook tra provider references;
-- Data runbook kiểm tra transaction UNKNOWN;
-- Vendor runbook mở case qua secure support route.
+- Observability runbook collects SLI/traces and evidence;
+- Network runbook checks DNS/TLS/egress;
+- Payment runbook looks up provider references;
+- Data runbook checks UNKNOWN transactions;
+- Vendor runbook opens a case via the secure support route.
 
-Mỗi runbook trả output có scope, timestamp, source và kết quả PASS/FAIL/INCONCLUSIVE.
+Each runbook returns output with scope, timestamp, source, and PASS/FAIL/INCONCLUSIVE result.
 
-### 25.4. Quyết định
+### 25.4. Decisions
 
-Nếu provider 429 tăng theo merchant account, IC và Payments Owner đánh giá giảm admission/retry. Nếu ledger còn UNKNOWN, Data Owner yêu cầu reconciliation trước khi replay. Nếu network path lỗi, Platform Owner đánh giá mitigation riêng.
+If provider 429s increase by merchant account, the IC and Payments Owner evaluate reducing admission/retries. If the ledger still has UNKNOWNs, the Data Owner requires reconciliation before replay. If the network path fails, the Platform Owner evaluates separate mitigation.
 
-Playbook điều phối các lựa chọn; runbook hướng dẫn thực hiện thao tác được phê duyệt.
+The playbook coordinates options; runbooks guide execution of approved operations.
 
 ### 25.5. Recovery
 
-Playbook yêu cầu recovery gates: provider scope/quota, network, latency/errors, data integrity, queue và telemetry. Khi gates đạt, gọi runbook staged ramp và bounded queue drain. IC giữ incident ở Monitoring tới khi business outcomes được xác nhận.
+The playbook requires recovery gates: provider scope/quota, network, latency/errors, data integrity, queue, and telemetry. When gates pass, invoke the staged ramp and bounded queue drain runbooks. The IC keeps the incident in Monitoring until business outcomes are confirmed.
 
-## 26. Tình huống: database failover
+## 26. Scenario: database failover
 
 ### 26.1. Playbook
 
-Database failover playbook cần:
+A database failover playbook needs:
 
-- Activation criteria và blast radius;
+- Activation criteria and blast radius;
 - IC/DB lead/application owners;
-- Read/write impact và data risk;
-- Decision point về failover;
+- Read/write impact and data risk;
+- Decision point on failover;
 - Replication/writer gates;
-- Communications và dependent service coordination;
+- Communications and dependent service coordination;
 - Recovery/consistency/closeout.
 
-### 26.2. Runbooks liên quan
+### 26.2. Related runbooks
 
-- Kiểm tra replication lag;
-- Xác minh leader/writer ownership;
-- Chuẩn bị failover target;
-- Thực hiện promotion theo procedure;
-- Cập nhật connection endpoints;
+- Check replication lag;
+- Verify leader/writer ownership;
+- Prepare failover target;
+- Execute promotion per procedure;
+- Update connection endpoints;
 - Verify read/write/replication;
 - Reconcile transaction state.
 
-Không đưa một lệnh promote database vào playbook như thể mọi outage đều cần chạy lệnh đó. Decision và approval phải xảy ra trước procedure.
+Do not put a database promote command in the playbook as if every outage requires running it. Decision and approval must precede the procedure.
 
-## 27. Tình huống: nghi ngờ security incident
+## 27. Scenario: suspected security incident
 
-Playbook security-related incident điều phối Security Incident Commander/Incident Commander theo policy, Security, Legal/Privacy, Service Owner, Communications và các workstream. Nó quyết định containment priorities, evidence preservation, access control, notification assessment và recovery gates.
+A security-related incident playbook coordinates the Security Incident Commander/Incident Commander per policy, Security, Legal/Privacy, Service Owner, Communications, and workstreams. It decides containment priorities, evidence preservation, access control, notification assessment, and recovery gates.
 
-Runbook có thể hướng dẫn:
+Runbooks can guide:
 
-- Thu thập audit logs;
-- Rotate/revoke credential theo quy trình;
-- Disable một integration account;
-- Preserve forensic evidence;
-- Verify key/certificate rotation;
-- Restore service access sau approval.
+- Collecting audit logs;
+- Rotating/revoking credentials per procedure;
+- Disabling an integration account;
+- Preserving forensic evidence;
+- Verifying key/certificate rotation;
+- Restoring service access after approval.
 
-Không để runbook tự xóa log, xóa tài khoản hoặc phát thông báo breach nếu chưa có thẩm quyền và quy trình tương ứng.
+Do not let a runbook delete logs, delete accounts, or issue breach notifications without proper authority and procedures.
 
-## 28. Tình huống: nhiều vendor và shared dependency
+## 28. Scenario: multiple vendors and shared dependencies
 
-Playbook multi-vendor incident xác định IC, Vendor Liaison, workstreams, evidence sharing, escalation, bridge, communications và decision log.
+A multi-vendor incident playbook defines the IC, Vendor Liaison, workstreams, evidence sharing, escalation, bridge, communications, and decision log.
 
-Runbooks có thể gồm:
+Runbooks may include:
 
-- Xác minh DNS resolver;
-- Thu thập edge request IDs;
-- Kiểm tra cloud egress/NAT;
-- Nối integration partner IDs với provider references;
-- Kiểm tra payment UNKNOWN;
-- Xác minh status/freshness của vendor feeds.
+- Verifying DNS resolvers;
+- Collecting edge request IDs;
+- Checking cloud egress/NAT;
+- Correlating integration partner IDs with provider references;
+- Checking UNKNOWN payments;
+- Verifying status/freshness of vendor feeds.
 
-Kết quả runbook được đưa về một timeline chung; playbook giúp IC phân biệt facts, hypotheses và unknowns.
+Runbook results are brought into a shared timeline; the playbook helps the IC separate facts, hypotheses, and unknowns.
 
-## 29. Mẫu metadata cho runbook
+## 29. Metadata template for a runbook
 
 ~~~yaml
 document:
   id: RB-PAY-HEALTH-01
-  title: "Kiểm tra health của payment dependency"
+  title: "Check payment dependency health"
   type: operational-runbook
   service: DEVOPS_INCIDENT_MANAGEMENT
   owner: payments-oncall
@@ -997,7 +997,7 @@ document:
     - RB-PAY-UNKNOWN-02
 ~~~
 
-## 30. Mẫu metadata cho playbook
+## 30. Metadata template for a playbook
 
 ~~~yaml
 document:
@@ -1032,68 +1032,68 @@ document:
     - backlog-owned-or-resolved
 ~~~
 
-Các metadata fields là ví dụ thiết kế, không phải schema bắt buộc. Dùng taxonomy và status lifecycle đã được tổ chức phê duyệt.
+These metadata fields are design examples, not a mandatory schema. Use the taxonomy and status lifecycle approved by the organization.
 
-## 31. Quy trình review tài liệu sau incident
+## 31. Post-incident document review process
 
-Sau incident hoặc exercise, review riêng hai lớp:
+After an incident or exercise, review two layers separately:
 
 ### 31.1. Runbook review
 
-- Bước nào khó hiểu hoặc thiếu input?
-- Command/API có còn đúng version?
-- Expected output có khớp thực tế?
-- Có thiếu stop condition/rollback?
-- Permission/secret/access path có hoạt động?
-- Evidence output có đủ cho playbook decision?
-- Có thao tác nào nên tự động hóa an toàn?
+- Which step was hard to understand or missing inputs?
+- Are commands/APIs still on the right version?
+- Did expected output match reality?
+- Were stop conditions/rollback missing?
+- Did permissions/secrets/access paths work?
+- Was evidence output sufficient for playbook decisions?
+- Should any operation be safely automated?
 
 ### 31.2. Playbook review
 
-- Trigger có kích hoạt đúng lúc?
-- Role/backup/escalation có chính xác?
-- Workstream có chồng chéo hoặc bỏ sót?
-- Decision point có thiếu evidence/authority?
-- Communication cadence có phù hợp?
-- Runbook links có đúng và truy cập được?
-- Recovery gates có xác minh business outcome?
-- Handoff/closeout có rõ?
+- Did triggers activate at the right time?
+- Were roles/backups/escalations accurate?
+- Did workstreams overlap or miss anything?
+- Did decision points lack evidence/authority?
+- Was communication cadence appropriate?
+- Were runbook links accurate and accessible?
+- Did recovery gates verify business outcomes?
+- Were handoff/closeout clear?
 
-### 31.3. Chuyển finding thành action
+### 31.3. Turning findings into actions
 
-Mỗi finding cần:
+Each finding needs:
 
-- Vấn đề quan sát được;
-- Tác động;
-- Tài liệu/section liên quan;
+- Observed issue;
+- Impact;
+- Related document/section;
 - Owner;
 - Deadline;
-- Cách nghiệm thu;
+- Acceptance criteria;
 - Retest date.
 
-Không sửa tài liệu trực tiếp trong lúc incident mà bỏ qua review/version control, trừ khi emergency correction process cho phép và có audit.
+Do not edit documents directly during an incident while bypassing review/version control, unless allowed by an emergency correction process with audit.
 
-## 32. Checklist nghiệm thu phân biệt runbook và playbook
+## 32. Acceptance checklist for distinguishing runbooks and playbooks
 
-- [ ] Tài liệu ghi rõ type: operational runbook hoặc incident response playbook.
-- [ ] Runbook trả lời task cụ thể cần thực hiện thế nào.
-- [ ] Playbook trả lời scenario được điều phối ra sao, ai chỉ huy và quyết định gì.
-- [ ] Trigger, scope và điều kiện không áp dụng được nêu rõ.
-- [ ] Runbook có preconditions, inputs, steps, expected outputs, verification, stop, rollback và escalation.
-- [ ] Playbook có activation criteria, objectives, command roles, impact assessment và workstreams.
-- [ ] Playbook có decision points, options, trade-offs, approver và recovery gates.
-- [ ] Operator, approver, verifier và Incident Commander được phân biệt.
-- [ ] Runbook không tự trao quyền production hoặc buộc failover/replay khi chưa đủ điều kiện.
-- [ ] Playbook liên kết đúng runbooks cho từng workstream.
-- [ ] Runbook nêu playbook/scenario thường gọi nó.
-- [ ] Procedure dùng chung có single source of truth, không copy/paste nhiều bản.
-- [ ] Links/IDs bền vững và được kiểm tra.
-- [ ] Automation có scope, least privilege, limits, audit, approval, stop và rollback.
-- [ ] Evidence output có timestamp, source, scope, expected/actual và outcome.
-- [ ] Runbook đã được read-through/sandbox/dry-run phù hợp.
-- [ ] Playbook đã được walkthrough/tabletop hoặc exercise phù hợp.
-- [ ] Có owner, backup, version, last reviewed, next review và last tested.
-- [ ] Findings từ incident/exercise có owner, deadline, evidence và retest.
-- [ ] Tài liệu ngắn gọn đủ để tìm nhanh trong incident, có link tới chi tiết chuyên sâu.
+- [ ] Document clearly states type: operational runbook or incident response playbook.
+- [ ] Runbook answers how a specific task is executed.
+- [ ] Playbook answers how a scenario is coordinated, who commands, and what decisions are made.
+- [ ] Triggers, scope, and non-applicable conditions are clearly stated.
+- [ ] Runbook includes preconditions, inputs, steps, expected outputs, verification, stop, rollback, and escalation.
+- [ ] Playbook includes activation criteria, objectives, command roles, impact assessment, and workstreams.
+- [ ] Playbook includes decision points, options, trade-offs, approvers, and recovery gates.
+- [ ] Operator, approver, verifier, and Incident Commander are distinguished.
+- [ ] Runbook does not self-grant production authority or force failover/replay without sufficient conditions.
+- [ ] Playbook links the right runbooks for each workstream.
+- [ ] Runbook lists playbooks/scenarios that commonly invoke it.
+- [ ] Shared procedures have a single source of truth, without copy/pasted duplicates.
+- [ ] Links/IDs are durable and verified.
+- [ ] Automation has scope, least privilege, limits, audit, approval, stop, and rollback.
+- [ ] Evidence output includes timestamp, source, scope, expected/actual, and outcome.
+- [ ] Runbook has undergone appropriate read-through/sandbox/dry-run.
+- [ ] Playbook has undergone appropriate walkthrough/tabletop or exercise.
+- [ ] Owner, backup, version, last reviewed, next review, and last tested are present.
+- [ ] Findings from incidents/exercises have an owner, deadline, evidence, and retest.
+- [ ] Document is concise enough for quick lookup during an incident, with links to deep details.
 
-**Ghi nhớ:** Runbook và playbook bổ sung cho nhau. **Playbook điều phối incident, xác định vai trò, ưu tiên, decision points và recovery gates; runbook hướng dẫn operator thực hiện từng task với preconditions, bước làm, expected output, verification và stop/rollback.** Playbook gọi đúng runbook và nhận lại evidence để IC quyết định bước tiếp theo. Tách rõ command, approval và execution; liên kết tài liệu theo một nguồn chuẩn; kiểm thử và review cả hai sau incident. Mục tiêu không phải có thật nhiều tài liệu, mà là giúp người trực tìm đúng hướng dẫn, hành động trong đúng quyền và xác minh được kết quả.
+**Takeaway:** Runbooks and playbooks complement each other. **A playbook coordinates the incident, defining roles, priorities, decision points, and recovery gates; a runbook guides operators in executing each task with preconditions, steps, expected output, verification, and stop/rollback.** The playbook invokes the right runbook and receives evidence so the IC can decide the next step. Separate command, approval, and execution; link documents to one canonical source; test and review both after incidents. The goal is not to have lots of documents, but to help responders find the right guidance, act within the right authority, and verify the result.

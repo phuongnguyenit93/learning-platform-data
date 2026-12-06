@@ -1,74 +1,74 @@
-# Thông điệp biến mất do sai binding, hết hạn hoặc auto acknowledgement
+# Messages Disappearing Due to Wrong Binding, Expiration, or Auto Acknowledgement
 
-## 1. Một sự cố có ba khả năng hoàn toàn khác nhau
+## 1. One Incident with Three Completely Different Possibilities
 
-Hệ thống `Order Service` gửi sự kiện `OrderCreated` qua RabbitMQ để `Inventory Service` và `Billing Service` xử lý. Publisher ghi log `sent successfully`, nhưng người vận hành mở RabbitMQ Management UI không thấy message trong queue và database của consumer chưa có bản ghi tương ứng. Đội phát triển nhận định ngay: **“RabbitMQ làm mất message.”**
+The `Order Service` sends `OrderCreated` events through RabbitMQ for `Inventory Service` and `Billing Service` to process. The publisher logs `sent successfully`, yet operators open the RabbitMQ Management UI and see no messages in the queue, and the consumer's database has no corresponding records. The development team immediately concludes: **"RabbitMQ lost the messages."**
 
-Trước khi kết luận, phải phân biệt ba con đường:
+Before drawing conclusions, three paths must be distinguished:
 
-1. **Message chưa từng được định tuyến vào queue đích:** exchange nhận publish nhưng routing key/binding hoặc vhost sai; có thể bị drop vì unroutable nếu không có đường dự phòng.
-2. **Message đã vào queue nhưng hết hạn:** message TTL của queue, expiration trên message hoặc policy làm broker loại message; tùy dead-letter configuration, message có thể đi vào DLQ hoặc bị mất khỏi luồng đang quan sát.
-3. **Message đã được delivery rồi được coi là ACK quá sớm:** với RabbitMQ Java Client `autoAck=true` (AMQP `noAck`), broker không chờ consumer xử lý thành công; process chết sau lúc delivery có thể khiến nghiệp vụ chưa xong mà message không còn ở queue.
+1. **The message was never routed to the target queue:** the exchange received the publish, but the routing key, binding, or vhost is wrong; it may be dropped as unroutable if there is no fallback path.
+2. **The message entered the queue but expired:** queue message TTL, per-message expiration, or a policy caused the broker to remove the message; depending on dead-letter configuration, the message may go to a DLQ or disappear from the observed flow.
+3. **The message was delivered and considered ACKed too early:** with RabbitMQ Java Client `autoAck=true` (AMQP `noAck`), the broker does not wait for the consumer to finish processing; if the process dies after delivery, business processing may be incomplete while the message is no longer in the queue.
 
-Ngoài ba nguyên nhân trọng tâm, queue trống có thể do consumer khác đã lấy message, `AcknowledgeMode.AUTO` ACK sau handler thành công, queue bị purge/delete, max-length/overflow policy, DLX, retry, TTL khác tầng, hoặc đơn giản là ứng dụng đang nhìn **sai vhost/cluster/queue**.
+Beyond these three core causes, an empty queue can result from another consumer already taking the message, `AcknowledgeMode.AUTO` ACKing after a successful handler, queue purge/delete, max-length/overflow policy, DLX, retry, multi-layer TTL differences, or simply the application looking at the **wrong vhost/cluster/queue**.
 
-Bài thuộc chương **Chẩn đoán sự cố** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`: xây dựng hệ thống nhắn tin bất đồng bộ với exchange, queue, binding, routing qua Java/Spring AMQP, cùng publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queues, giới hạn tải, bảo mật và vận hành cụm.
+This lesson belongs to the **Troubleshooting** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module: building asynchronous messaging systems with exchanges, queues, bindings, and routing via Java/Spring AMQP, along with publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-**Mục tiêu học tập:**
+**Learning Objectives:**
 
-- Xác định chính xác message bị mất ở ranh giới **publish → route → enqueue → expire/dead-letter → deliver → ACK → commit nghiệp vụ**.
-- Hiểu publisher confirm ACK **khác** route success, consumer ACK và DB commit.
-- Kiểm tra exchange, binding, routing key, vhost bằng những lệnh quan sát an toàn.
-- Giải thích queue-level TTL, per-message TTL, dead-lettering, message expiration và giới hạn độ dài queue.
-- Phân biệt rõ AMQP `autoAck=true`, Spring `AcknowledgeMode.NONE`, Spring `AcknowledgeMode.AUTO` và `MANUAL`.
-- Xây ví dụ tái hiện sự cố và cách sửa bằng Java Client/Spring AMQP, có cơ chế publisher confirms, mandatory returns, idempotency và DLQ.
-- Thiết kế test matrix và runbook xử lý mà **không purge/reset queue sản xuất**.
+- Pinpoint where a message is lost along the **publish → route → enqueue → expire/dead-letter → deliver → ACK → business commit** boundary.
+- Understand how a publisher confirm ACK **differs** from route success, consumer ACK, and DB commit.
+- Inspect exchanges, bindings, routing keys, and vhosts using safe read-only observation commands.
+- Explain queue-level TTL, per-message TTL, dead-lettering, message expiration, and queue length limits.
+- Clearly distinguish AMQP `autoAck=true`, Spring `AcknowledgeMode.NONE`, Spring `AcknowledgeMode.AUTO`, and `MANUAL`.
+- Build examples reproducing the failures and fixes using Java Client/Spring AMQP with publisher confirms, mandatory returns, idempotency, and DLQs.
+- Design a test matrix and troubleshooting runbook **without purging or resetting production queues**.
 
-## 2. Bản đồ đời sống một message: “không thấy trong ready” chưa phải đã mất
+## 2. Lifecycle Map of a Message: "Not Visible in Ready" Does Not Mean Lost
 
 ```mermaid
 flowchart TD
-    A["Publisher basic.publish"] --> B["Exchange nhận và định tuyến"]
-    B --> C{"Có queue phù hợp binding?"}
-    C -->|Không| D["Unroutable: return nếu mandatory, hoặc drop/alternate exchange"]
-    C -->|Có| E["Queue nhận message"]
-    E --> F{"Message hết hạn / queue giới hạn?"}
-    F -->|Có| G["Expire/overflow: DLX nếu cấu hình, hoặc bị loại"]
-    F -->|Chưa| H["Broker deliver tới consumer"]
+    A["Publisher basic.publish"] --> B["Exchange receives and routes"]
+    B --> C{"Matching binding for queue?"}
+    C -->|No| D["Unroutable: return if mandatory, or drop/alternate exchange"]
+    C -->|Yes| E["Queue receives message"]
+    E --> F{"Message expired / queue limit reached?"}
+    F -->|Yes| G["Expire/overflow: DLX if configured, or removed"]
+    F -->|Not yet| H["Broker delivers to consumer"]
     H --> I{"ACK mode?"}
-    I -->|"AMQP autoAck / noAck"| J["Broker coi delivery đã được ACK"]
-    I -->|"Manual/container-controlled"| K["Chờ consumer ACK/NACK/reject"]
-    K --> L["ACK sau xử lý => bỏ khỏi queue"]
-    K --> M["NACK/reject: requeue hoặc dead-letter/drop"]
-    J --> N["Process có thể crash trước business commit"]
+    I -->|"AMQP autoAck / noAck"| J["Broker treats delivery as ACKed"]
+    I -->|"Manual/container-controlled"| K["Wait for consumer ACK/NACK/reject"]
+    K --> L["ACK after processing => removed from queue"]
+    K --> M["NACK/reject: requeue or dead-letter/drop"]
+    J --> N["Process may crash before business commit"]
 ```
 
-### 2.1. Các trạng thái thường thấy
+### 2.1. Common Observed States
 
-| Quan sát | Có thể có nghĩa gì? | Chưa chứng minh được điều gì? |
+| Observation | What Might It Mean? | What Does It Not Prove? |
 | --- | --- | --- |
-| `messages_ready=0` | Không có message đang **chờ giao** tại thời điểm đọc. | Không chứng minh message chưa đến hoặc business đã xử lý xong. |
-| `messages_unacknowledged > 0` | Có deliveries đã đưa tới consumers nhưng broker đang chờ ACK. | Không có nghĩa message đã DB commit. |
-| `messages_ready` giảm đột ngột | Có consumer nhận, TTL/overflow loại, purge, move/retry hoặc thay topology. | Chưa biết nguyên nhân nếu thiếu log, counters, DLQ và audit. |
-| Publisher nhận **confirm ACK** | Broker xử lý publish theo điều kiện xác nhận của exchange/queue type. | Không chứng minh queue đích đã nhận nếu chưa xét returned/unroutable. |
-| Publisher nhận **basic.return** | Message mandatory không được route tới queue cuối cùng theo semantics routing áp dụng. | Không có nghĩa broker gửi confirm NACK; thường có thể kèm confirm ACK. |
-| Consumer `@RabbitListener` log “received” | Handler đã bắt đầu xử lý delivery. | Không chứng minh DB commit hoặc ACK đã tới broker. |
-| DLQ tăng | Message bị dead-letter theo một nguyên nhân như rejected, expired, maxlen. | Không xác định nguyên nhân nếu chưa đọc headers/queue policies. |
-| DB chưa có record | Business side effect chưa hiện diện hoặc đang pending/rollback. | Không trực tiếp chứng minh RabbitMQ đã drop message. |
+| `messages_ready=0` | No messages currently **waiting to be delivered** at the time of reading. | Does not prove the message never arrived or business processing succeeded. |
+| `messages_unacknowledged > 0` | Deliveries have been sent to consumers and the broker is awaiting ACKs. | Does not mean the message has committed to the DB. |
+| `messages_ready` drops suddenly | A consumer fetched it, TTL/overflow removed it, purge, move/retry, or topology changed. | Cause is unknown without logs, counters, DLQ, and audit trails. |
+| Publisher receives **confirm ACK** | Broker processed the publish under the confirm conditions of the exchange/queue type. | Does not prove the target queue received it without checking returned/unroutable. |
+| Publisher receives **basic.return** | A mandatory message was not routed to any final queue per applicable routing semantics. | Does not mean the broker sent a confirm NACK; a confirm ACK often accompanies it. |
+| Consumer `@RabbitListener` logs "received" | Handler has started processing the delivery. | Does not prove DB commit or that an ACK reached the broker. |
+| DLQ grows | Messages were dead-lettered for a reason such as rejected, expired, or maxlen. | Does not identify the reason without reading headers/queue policies. |
+| DB has no record | Business side effect is not present yet, or is pending/rolled back. | Does not directly prove RabbitMQ dropped the message. |
 
-### 2.2. Phân biệt năm loại ID phục vụ điều tra
+### 2.2. Distinguishing Five Types of IDs for Investigation
 
-- `messageId` hoặc `eventId`: định danh logic bất biến của **cùng một sự kiện**, nên giữ qua retry.
-- `correlationId`: liên kết một request/workflow hoặc RPC; nhiều events thuộc cùng workflow có thể có message IDs khác.
-- `attemptId`/`CorrelationData.id`: định danh **mỗi lần publisher gửi**, giúp phân biệt confirm ACK/NACK/timeout.
-- `traceId`: nối các spans khi trace context được propagate và sampling phù hợp, không thay khóa chống trùng nghiệp vụ.
-- `deliveryTag`: chỉ có ý nghĩa trên **một AMQP channel**, không phải định danh toàn cục để truy một message.
+- `messageId` or `eventId`: immutable logical identifier of the **same event**, preserved across retries.
+- `correlationId`: links a request/workflow or RPC; multiple events in the same workflow can have different message IDs.
+- `attemptId`/`CorrelationData.id`: identifies **each publisher send attempt**, distinguishing confirm ACK/NACK/timeout.
+- `traceId`: links spans when trace context is propagated and sampled appropriately; does not replace a business deduplication key.
+- `deliveryTag`: meaningful only on **a single AMQP channel**, not a global identifier to track a message.
 
-**RabbitMQ không tự tạo một `messageId` duy nhất cho tất cả các messages và không tự deduplicate theo `messageId`.** Publisher cần đặt ID có chủ đích, consumer thực hiện idempotency theo durable store nếu nghiệp vụ yêu cầu.
+**RabbitMQ does not automatically generate a unique `messageId` for all messages and does not automatically deduplicate by `messageId`.** The publisher must set IDs intentionally, and the consumer must enforce idempotency via a durable store if required by business logic.
 
-## 3. Bước đầu incident: xác định scope trước khi thay đổi bất kỳ tài nguyên nào
+## 3. Initial Incident Step: Define Scope Before Modifying Any Resource
 
-Trước khi điều tra, chốt năm thông tin:
+Before investigating, lock down five pieces of information:
 
 ```text
 Environment / cluster:  staging-rmq-a
@@ -78,16 +78,16 @@ Routing key:            orders.created
 Expected queue:         orders.created.q
 Event/message ID:       evt-order-2026-0001
 Correlation/workflow ID:order-flow-2026-123
-Publish time (UTC):     2026-11-28T08:00:00Z (minh họa)
+Publish time (UTC):     2026-11-28T08:00:00Z (illustrative)
 ```
 
-**Không** dùng message IDs có PII hoặc bí mật; ví dụ trên là dữ liệu giả.
+Do **not** use message IDs containing PII or secrets; the example above uses synthetic data.
 
-Với quyền chỉ đọc, chụp snapshot:
+With read-only permissions, take a snapshot:
 
 ```bash
-# Các lệnh minh họa với vhost 'orders' đã tồn tại.
-# Luôn kiểm tra help/field names theo phiên bản RabbitMQ thực tế.
+# Illustrative commands for an existing vhost 'orders'.
+# Always verify help/field names against your actual RabbitMQ version.
 rabbitmq-diagnostics -q check_running
 rabbitmq-diagnostics listeners
 rabbitmqctl cluster_status
@@ -100,67 +100,67 @@ rabbitmqctl list_bindings -p orders
 rabbitmqctl list_policies -p orders
 ```
 
-**Đừng chạy `purge_queue`, `delete_queue`, `reset`, `force_reset` hoặc sửa binding ngay lúc mới thấy `messages_ready=0`.** Việc xóa queue/message hoặc thay topology có thể làm mất bằng chứng và gây data loss thật.
+**Do not run `purge_queue`, `delete_queue`, `reset`, `force_reset`, or modify bindings immediately upon seeing `messages_ready=0`.** Deleting queues/messages or altering topology can destroy evidence and cause real data loss.
 
-### 3.1. Bắt đầu từ chính process publisher và consumer
+### 3.1. Start from the Publisher and Consumer Processes Themselves
 
-Với Spring Boot/Java, cần biết:
+For Spring Boot/Java, you need to know:
 
-- `spring.rabbitmq.addresses` hoặc `host/port` thực tế, load balancer và TLS.
-- `virtual-host`, account, permissions `write`/`read`/`configure`.
-- Exchange và routing key thực tế **ở thời điểm publish**, không chỉ giá trị trong code hiện tại.
-- Queue name của `@RabbitListener` (hoặc `basicConsume`), container có bao nhiêu instances/consumers.
-- `messageId`, `correlationId`, confirm/return outcome, timestamps và retry attempts.
-- TTL/policies/queue arguments, DLX và dead-letter queue.
+- Actual `spring.rabbitmq.addresses` or `host/port`, load balancer, and TLS settings.
+- `virtual-host`, account, and `write`/`read`/`configure` permissions.
+- The actual exchange and routing key **at publish time**, not just the values in current source code.
+- Queue name of `@RabbitListener` (or `basicConsume`), and how many instances/consumers the container runs.
+- `messageId`, `correlationId`, confirm/return outcomes, timestamps, and retry attempts.
+- TTL/policies/queue arguments, DLX, and dead-letter queue.
 
-Một application log ghi `convertAndSend returned` chưa đủ chứng minh broker nhận. Phải phân biệt **đã gọi gửi**, **đã được broker xác nhận**, **đã route**, **đã delivery** và **đã commit nghiệp vụ**.
+An application log stating `convertAndSend returned` is not enough to prove the broker accepted the message. You must distinguish **send called**, **broker confirmed**, **routed**, **delivered**, and **business committed**.
 
-## 4. Nguyên nhân thứ nhất: sai exchange, routing key, binding hoặc vhost
+## 4. First Cause: Wrong Exchange, Routing Key, Binding, or Vhost
 
-### 4.1. Exchange nhận message không có nghĩa một queue đã nhận
+### 4.1. An Exchange Receiving a Message Does Not Mean a Queue Received It
 
-AMQP publisher gửi đến **exchange**, không gửi trực tiếp đến một queue tùy ý (ngoại trừ dùng default exchange với routing key là queue name). Exchange định tuyến theo **loại exchange** và các bindings hiện tại:
+An AMQP publisher sends to an **exchange**, not directly to an arbitrary queue (except when using the default exchange with the queue name as the routing key). The exchange routes according to the **exchange type** and current bindings:
 
-| Exchange type | Quy tắc định tuyến | Sai sót thường gặp |
+| Exchange Type | Routing Rule | Common Mistake |
 | --- | --- | --- |
-| `direct` | Routing key bằng binding key. | Publish `orders.created.v1` nhưng binding là `orders.created`. |
-| `topic` | Dùng pattern `*` (một từ) và `#` (0 hoặc nhiều từ), tách bởi dấu chấm. | Nhầm `orders.*` với `orders.#`, hoặc viết pattern sai cấp. |
-| `fanout` | Gửi bản tới mọi queue được bind, bỏ qua routing key. | Queue chưa bind hoặc bind vào exchange khác. |
-| `headers` | Match theo header rules; không dựa vào routing key. | Thiếu header hoặc giá trị/kiểu không khớp. |
-| Default exchange `""` | Direct exchange có binding ngầm tới queue theo tên queue. | Dùng exchange mặc định nhưng routing key lại là event type, không phải queue name. |
+| `direct` | Routing key equals binding key. | Publishing `orders.created.v1` when the binding is `orders.created`. |
+| `topic` | Uses patterns `*` (one word) and `#` (zero or more words), dot-separated. | Confusing `orders.*` with `orders.#`, or writing the wrong level pattern. |
+| `fanout` | Sends a copy to every bound queue, ignoring the routing key. | Queue not bound or bound to a different exchange. |
+| `headers` | Matches by header rules; does not rely on routing key. | Missing header or value/type mismatch. |
+| Default exchange `""` | Direct exchange with implicit bindings to queues by queue name. | Using the default exchange while passing an event type instead of a queue name as routing key. |
 
-Ví dụ với direct exchange:
+Example with a direct exchange:
 
 ```mermaid
 flowchart LR
     P["Publisher: orders.created.v2"] --> E["direct exchange: orders.events.x"]
     E --> B{"Binding key = orders.created.v1"}
-    B -->|"Không match"| U["Không đến orders.created.q"]
-    E -. "Nếu có binding orders.created.v2" .-> Q["orders.created.q"]
+    B -->|"No match"| U["Does not reach orders.created.q"]
+    E -. "If binding orders.created.v2 existed" .-> Q["orders.created.q"]
 ```
 
-Một message **unroutable** có thể bị broker bỏ qua nếu publisher không dùng `mandatory` và không có alternate exchange route phù hợp. Đây là lý do queue trống nhưng publisher vẫn tưởng đã gửi thành công.
+An **unroutable** message can be dropped by the broker if the publisher does not use `mandatory` and there is no matching alternate exchange route. This is why a queue can be empty while the publisher still believes the send succeeded.
 
-### 4.2. Publisher confirm ACK không đồng nghĩa routed
+### 4.2. Publisher Confirm ACK Does Not Equal Routed
 
-Với AMQP 0-9-1:
+With AMQP 0-9-1:
 
-1. Publisher bật confirm mode và gửi message.
-2. Broker xử lý publish tới exchange.
-3. Nếu message không được route và `mandatory=false`, broker có thể loại message nhưng vẫn gửi **confirm ACK**.
-4. Nếu `mandatory=true` và message không được route sau các routing/alternate-exchange semantics liên quan, broker phát **`basic.return`**; publisher vẫn có thể nhận **confirm ACK** cho lần publish.
+1. The publisher enables confirm mode and sends a message.
+2. The broker processes the publish to the exchange.
+3. If the message is not routed and `mandatory=false`, the broker can drop the message while still sending a **confirm ACK**.
+4. If `mandatory=true` and the message is not routed after relevant routing/alternate-exchange semantics, the broker emits **`basic.return`**; the publisher can still receive a **confirm ACK** for that publish attempt.
 
-Vì vậy, chỉ gắn nhãn `publish_success=true` khi thấy confirm ACK mà không xử lý returns là **sai chuẩn đo lường delivery đến queue yêu cầu**.
+Therefore, labeling `publish_success=true` solely upon seeing a confirm ACK without handling returns is an **incorrect measurement of delivery to the required queue**.
 
-| Outcome | Ý nghĩa đúng | Không nên kết luận |
+| Outcome | Correct Meaning | Do Not Conclude |
 | --- | --- | --- |
-| Send call trả về | Client đã thực hiện thao tác gửi không lỗi đồng bộ. | Broker đã lưu hoặc route. |
-| Confirm ACK + không return quan sát được | Broker xác nhận publish; không có return theo thiết lập mandatory/returns. | Business đã commit hoặc có đúng queue mong muốn nếu topology sai ngoài contract. |
-| Confirm ACK + returned | Broker xử lý publish, nhưng publish mandatory không route đến queue phù hợp. | Consumer đã nhận. |
-| Confirm NACK | Broker không xác nhận publish thành công. | Có thể tự retry không giới hạn và chắc chắn không trùng. |
-| Timeout/connection closed trước confirm | **Unknown outcome:** broker có thể đã nhận/ghi nhưng confirm không tới client. | Chắc chắn chưa publish. |
+| Send call returns | Client executed the send operation without synchronous error. | Broker persisted or routed the message. |
+| Confirm ACK + no return observed | Broker confirmed publish; no return observed under mandatory/returns settings. | Business committed, or reached the intended queue if topology violates the contract. |
+| Confirm ACK + returned | Broker handled the publish, but mandatory publish did not route to a matching queue. | Consumer received it. |
+| Confirm NACK | Broker did not confirm publish success. | Safe to retry infinitely without risk of duplicates. |
+| Timeout/connection closed before confirm | **Unknown outcome:** broker may have received/written it, but confirm did not reach client. | Definitely not published. |
 
-### 4.3. Đọc binding đúng vhost
+### 4.3. Inspect Bindings in the Right Vhost
 
 ```bash
 rabbitmqctl list_exchanges -p orders name type durable
@@ -168,36 +168,36 @@ rabbitmqctl list_bindings -p orders
 rabbitmqctl list_queues -p orders name type messages_ready consumers
 ```
 
-So sánh ba tập:
+Compare all three sets:
 
 ```text
-Producer (thực tế): exchange=orders.events.x, routingKey=orders.created
+Producer (actual):  exchange=orders.events.x, routingKey=orders.created
 Broker:             source=orders.events.x, destination=orders.created.q
                     binding_key=orders.created
 Consumer:           queue=orders.created.q, vhost=orders
 ```
 
-Nếu producer/consumer dùng khác `vhost` (ví dụ `/` và `orders`), **hai queue trùng tên vẫn là hai tài nguyên độc lập**. Kiểm tra DNS/cluster/virtual host và effective configuration, không chỉ dựa vào tên resource trong screenshot Management UI.
+If producer and consumer use different `vhost`s (e.g., `/` and `orders`), **two queues with the same name are still two independent resources**. Check DNS/cluster/virtual host and effective configuration rather than relying solely on resource names in a Management UI screenshot.
 
-### 4.4. Alternate exchange và default exchange
+### 4.4. Alternate Exchange and Default Exchange
 
-Khi có **alternate exchange** đã cấu hình, message không route ở exchange chính có thể được chuyển sang alternate exchange rồi vào queue dự phòng. Khi điều tra `mandatory` returns, cần xét toàn bộ routing chain thay vì cho rằng mọi message không match binding đầu tiên đều lập tức được return.
+When an **alternate exchange** is configured, messages unroutable on the primary exchange can be forwarded to the alternate exchange and into a fallback queue. When investigating `mandatory` returns, evaluate the entire routing chain rather than assuming every message that misses the first binding is immediately returned.
 
-Nếu dùng default exchange `""`, routing key thường là **tên queue**:
+If using the default exchange `""`, the routing key is normally the **queue name**:
 
 ```java
-// Đúng cho default exchange nếu queue 'orders.created.q' tồn tại
-// và producer có quyền publish phù hợp.
+// Correct for default exchange if queue 'orders.created.q' exists
+// and the producer has appropriate publish permissions.
 rabbitTemplate.convertAndSend("", "orders.created.q", body);
 ```
 
-**Không** nhầm cách gửi này với direct exchange tùy chỉnh `orders.events.x`, nơi routing key được so với binding key do application/topology owner thiết lập.
+Do **not** confuse this style with a custom direct exchange `orders.events.x`, where the routing key is matched against binding keys configured by the application/topology owner.
 
-## 5. Ngăn silent unroutable: mandatory returns, confirms và topology ownership
+## 5. Preventing Silent Unroutables: Mandatory Returns, Confirms, and Topology Ownership
 
-### 5.1. Spring Boot configuration
+### 5.1. Spring Boot Configuration
 
-Ví dụ cho Java 17+, Spring Boot 3.x và Spring AMQP 3.x:
+Example for Java 17+, Spring Boot 3.x, and Spring AMQP 3.x:
 
 ```yaml
 spring:
@@ -215,9 +215,9 @@ spring:
       mandatory: true
 ```
 
-`publisher-confirm-type: correlated` cho phép theo dõi từng publish attempt bằng `CorrelationData`. `publisher-returns: true` và `mandatory: true` cho phép nhận returned messages khi không route; kiểm tra đường callback/future của đúng phiên bản đang chạy. Vhost, exchange, binding và permissions phải thực sự tồn tại ở broker.
+`publisher-confirm-type: correlated` lets you track each publish attempt with `CorrelationData`. `publisher-returns: true` and `mandatory: true` enable receiving returned messages when unroutable; check the callback/future API for your exact version. Vhost, exchange, bindings, and permissions must actually exist on the broker.
 
-### 5.2. Topology lab: direct exchange và binding chính xác
+### 5.2. Lab Topology: Exact Direct Exchange and Binding
 
 ```java
 package example.troubleshooting;
@@ -278,11 +278,11 @@ public class LabTopology {
 }
 ```
 
-Code trên khai báo topology chỉ trong profile `local`, gồm cả DLX/terminal DLQ để quan sát message bị reject (`requeue=false`). `RabbitAdmin` có thể tự declare khi auto-declaration được bật và account có quyền `configure`. Trong production cần **topology owner/IaC** rõ ràng, runtime publisher không nên được cấp admin chỉ để tự sửa lỗi binding. Tài nguyên cùng tên có arguments khác nhau có thể gây `PRECONDITION_FAILED`, không nên “xóa đi tạo lại” vì sẽ mất message.
+The code above declares the topology only under the `local` profile, including a DLX/terminal DLQ to observe rejected messages (`requeue=false`). `RabbitAdmin` can auto-declare resources when auto-declaration is enabled and the account has `configure` permission. In production, clear **topology ownership/IaC** is needed; runtime publishers should not be granted admin permissions just to self-fix binding errors. Resources with the same name but different arguments can cause `PRECONDITION_FAILED` and must not be "deleted and recreated" because that loses messages.
 
-### 5.3. CorrelationData và kết quả returned/confirm theo một publish attempt
+### 5.3. CorrelationData and Returned/Confirm Outcomes per Publish Attempt
 
-Ví dụ `src/main/java/example/troubleshooting/ObservedPublisher.java`:
+Example `src/main/java/example/troubleshooting/ObservedPublisher.java`:
 
 ```java
 package example.troubleshooting;
@@ -352,7 +352,7 @@ public class ObservedPublisher {
             log.info("send API returned eventId={} attemptId={} routingKey={}",
                     eventId, attemptId, routingKey);
         } catch (AmqpException error) {
-            // Không suy rằng broker chắc chắn không thấy message.
+            // Do not assume the broker definitely did not see the message.
             result.complete(new SendOutcome(eventId, attemptId, "UNKNOWN"));
             log.warn("send API failed eventId={} attemptId={} errorType={}",
                     eventId, attemptId, error.getClass().getSimpleName());
@@ -362,102 +362,102 @@ public class ObservedPublisher {
 }
 ```
 
-**Cách hiểu ví dụ:**
+**How to read this example:**
 
-- `eventId` giữ nguyên nếu phải gửi lại **cùng sự kiện logic**; `attemptId` mới cho mỗi lần gửi.
-- `ACK_NO_RETURN` chỉ cho biết confirm ACK và không quan sát được returned message trong cấu hình mandatory/returns tương ứng; không tự xác nhận business processed.
-- `RETURNED` là một kết quả cần điều tra routing, ngay cả khi confirm ACK. Không được đưa nó vào số `delivered_success_total`.
-- Lời gọi `convertAndSend` trả về **không** kết luận broker đã route; phải xem callback/future.
-- Callback có thể chạy trên thread khác; không đặt DB/HTTP I/O nặng vào callback. Trong ví dụ, log và complete future là thao tác nhẹ.
-- `CompletableFuture` trong ví dụ chưa có **timeout riêng**, pending limit, durable outbox hay reconnect strategy. Trong production cần xử lý deadline và trạng thái unknown; timeout không phải bằng chứng broker chưa nhận.
-- `CorrelationData.getReturned()` chỉ có ý nghĩa khi publisher returns/mandatory được cấu hình đúng và version Spring AMQP kết hợp kết quả như mong đợi; phải kiểm thử trên version thực tế.
+- `eventId` stays unchanged if you must resend the **same logical event**; `attemptId` is new for every send attempt.
+- `ACK_NO_RETURN` only indicates confirm ACK and no returned message observed under the corresponding mandatory/returns configuration; it does not confirm business processing.
+- `RETURNED` is an outcome requiring routing investigation, even when confirmed ACK. It must not be counted toward `delivered_success_total`.
+- Returning from `convertAndSend` does **not** prove the broker routed the message; you must check the callback/future.
+- The callback may run on another thread; do not place heavy DB/HTTP I/O inside the callback. In this example, logging and completing the future are lightweight operations.
+- The `CompletableFuture` here lacks its own **timeout**, pending limit, durable outbox, or reconnect strategy. In production, handle deadlines and unknown outcomes; a timeout is not proof that the broker did not receive the message.
+- `CorrelationData.getReturned()` is only meaningful when publisher returns/mandatory are properly configured and the Spring AMQP version correlates results as expected; verify on your actual version.
 
-### 5.4. Hai lời gọi để tái hiện binding đúng và binding sai
+### 5.4. Two Calls to Reproduce Correct and Incorrect Bindings
 
 ```java
 String eventId1 = UUID.randomUUID().toString();
 String eventId2 = UUID.randomUUID().toString();
 
-// Binding đúng (direct exchange).
+// Correct binding (direct exchange).
 publisher.send(eventId1, "flow-lab-1", "orders.created");
 
-// Sai key => không match binding "orders.created".
+// Wrong key => does not match binding "orders.created".
 publisher.send(eventId2, "flow-lab-2", "orders.created.v2");
 ```
 
-Đây là mảnh code cần `publisher` và imports trong lớp gọi. Với `mandatory=true`, lần gửi thứ hai **nên có returned message** nếu không có alternate exchange/binding nào khác route nó. Đừng chạy thử routing key sai trên exchange production nơi có alternate exchange hoặc binding `#` bao phủ mọi key, vì kết quả sẽ khác lab.
+This is a snippet requiring `publisher` and imports in the calling class. With `mandatory=true`, the second send **should produce a returned message** if no alternate exchange or other binding routes it. Do not test a wrong routing key on a production exchange that has an alternate exchange or a `#` binding covering all keys, because the behavior will differ from the lab.
 
-### 5.5. Vì sao xác nhận không đủ nếu định nghĩa topology sai?
+### 5.5. Why Confirmation Is Insufficient When the Topology Definition Is Wrong
 
-Ngay cả publish có confirm ACK + không returned vẫn có thể tới **một queue khác với queue nghiệp vụ mong đợi** nếu exchange được bind sai. Broker không biết “đúng theo yêu cầu nghiệp vụ” là queue nào; nó chỉ áp dụng định nghĩa hiện tại.
+Even a publish with confirm ACK + no return can arrive in **a different queue than the expected business queue** if the exchange is bound incorrectly. The broker does not know which queue is "correct per business requirements"; it simply evaluates the current definition.
 
-Vì vậy:
+Therefore:
 
-1. Có **topology contract** dạng IaC/version-controlled, ownership và review binding changes.
-2. Trong integration test, khai báo exchange/queue/binding theo contract rồi publish event ID test.
-3. Consumer xác minh event ID đến đúng queue và business state được commit.
-4. Bật publisher confirms, mandatory returns; sử dụng DLQ/alternate exchange theo yêu cầu.
-5. Theo dõi `messages_ready`/`unacknowledged`/consumers trên queue đúng **vhost**.
+1. Maintain an IaC/version-controlled **topology contract** with ownership and review for binding changes.
+2. In integration tests, declare the exchange/queue/binding per contract and publish a test event ID.
+3. Have the consumer verify the event ID arrives in the intended queue and business state commits.
+4. Enable publisher confirms and mandatory returns; use DLQs/alternate exchanges as required.
+5. Monitor `messages_ready`/`unacknowledged`/consumers on the queue in the right **vhost**.
 
-**Không** sửa binding bằng cách thêm `#` cho một topic exchange production nếu điều đó khiến dữ liệu nhạy cảm được fan-out sang queue không có quyền xử lý.
+Do **not** "fix" bindings by adding `#` to a production topic exchange if doing so fans out sensitive data to queues not authorized to process it.
 
-## 6. Nguyên nhân thứ hai: TTL khiến message hết hạn trước khi consumer nhận
+## 6. Second Cause: TTL Causing Messages to Expire Before Consumer Delivery
 
-RabbitMQ có nhiều kiểu “hạn sử dụng”, cần phân biệt:
+RabbitMQ has multiple types of "expiration" that must be distinguished:
 
-| Cơ chế | Áp dụng lên | Hành vi chính | Nhầm lẫn thường gặp |
+| Mechanism | Applies To | Core Behavior | Common Confusion |
 | --- | --- | --- | --- |
-| **Per-message TTL / expiration** | Từng message khi được enqueue. | Message không được giữ trong queue quá thời gian hiệu lực được quy định; có thể expired/dead-lettered. | Nghĩ rằng property này là timeout của `@RabbitListener`. |
-| **Queue-level message TTL** (`x-message-ttl` / policy `message-ttl`) | Messages trong queue áp dụng policy/argument. | Giới hạn tuổi tối đa của messages khi chờ ở queue. | Không kiểm tra policy đang áp ngầm lên queue. |
-| **Queue expiration** (`x-expires` / policy `expires`) | **Bản thân queue** sau khoảng thời gian không được sử dụng theo semantics RabbitMQ. | Queue có thể tự bị xóa; messages trong queue theo đó không còn. | Nhầm `expires` với message TTL. |
-| **Max-length / max-length-bytes** | Sức chứa queue. | Queue overflow có thể loại message hoặc từ chối publish theo chính sách. | Quy lỗi “TTL” khi thực tế queue đã chạm giới hạn. |
-| **Consumer application deadline** | Request/processing logic của app. | Ứng dụng ngừng chờ hoặc xử lý timeout theo code. | Tưởng deadline trong Java tự là broker message TTL. |
+| **Per-message TTL / expiration** | Individual message when enqueued. | The message is not kept in the queue longer than the specified validity period; may expire/dead-letter. | Thinking this property is a timeout for `@RabbitListener`. |
+| **Queue-level message TTL** (`x-message-ttl` / policy `message-ttl`) | Messages in the queue governed by the argument/policy. | Caps maximum age of messages waiting in the queue. | Failing to check policies applied implicitly to the queue. |
+| **Queue expiration** (`x-expires` / policy `expires`) | **The queue itself** after a period of disuse per RabbitMQ semantics. | The queue may be automatically deleted along with its messages. | Confusing `expires` with message TTL. |
+| **Max-length / max-length-bytes** | Queue capacity. | Queue overflow can drop messages or reject publishes depending on strategy. | Blaming "TTL" when the queue actually hit a capacity limit. |
+| **Consumer application deadline** | Application request/processing logic. | The app stops waiting or handles timeout in code. | Assuming a Java deadline automatically acts as broker message TTL. |
 
-RabbitMQ message TTL thường tính theo **mili-giây** trong các thuộc tính/policies tương ứng; per-message `expiration` được biểu diễn dưới dạng **chuỗi chứa số mili-giây** ở AMQP basic properties. Cần xác minh version/client semantics và giá trị thực tế, không gửi một object `Duration` hay chuỗi `"5s"` vào AMQP expiration rồi giả định broker sẽ diễn giải như Spring properties.
+RabbitMQ message TTL is typically expressed in **milliseconds** in queue arguments/policies; per-message `expiration` is represented as a **string containing milliseconds** in AMQP basic properties. Verify version/client semantics and actual values—do not send a `Duration` object or `"5s"` string into AMQP expiration assuming the broker interprets it like Spring properties.
 
-### 6.1. TTL bắt đầu ở đâu?
+### 6.1. Where Does TTL Start?
 
-Với message được route vào queue:
+When a message is routed into a queue:
 
-1. Producer publish message.
-2. Exchange định tuyến tới một hay nhiều queues.
-3. Mỗi bản trong queue chịu TTL/retention policy của **queue nhận** và per-message expiration nếu có.
-4. Nếu message quá tuổi và chưa được giao, broker có thể loại hoặc dead-letter nó theo cấu hình.
+1. The producer publishes the message.
+2. The exchange routes it to one or more queues.
+3. Each queued copy is governed by the **receiving queue's** TTL/retention policy and per-message expiration if set.
+4. If the message ages past its limit without being delivered, the broker can drop or dead-letter it according to configuration.
 
-Điều này khác với **transaction deadline của consumer**. Nếu message đã được delivery và đang ở trạng thái `unacknowledged`, thay đổi queue TTL không phải một cơ chế đáng tin cậy để ngắt handler đang chạy. Broker không tự undo DB transaction của consumer khi TTL đã quá.
+This is separate from a **consumer transaction deadline**. Once a message is delivered and sits in `unacknowledged`, changing queue TTL is not a reliable way to cancel an in-flight handler. The broker does not automatically roll back a consumer's DB transaction when TTL passes.
 
-### 6.2. Ví dụ: backlog làm message “biến mất”
+### 6.2. Example: Backlog Making Messages "Disappear"
 
 ```text
-T0:             Producer publish evt-101 vào orders.created.q
-Queue TTL:      3.000 ms
-Consumer:       Down / không có worker trong 6 giây
-T0 + 3 s:       evt-101 trở thành expired
-T0 + 6 s:       Consumer khởi động, queue không còn evt-101 ở ready
+T0:             Producer publishes evt-101 to orders.created.q
+Queue TTL:      3,000 ms
+Consumer:       Down / no worker for 6 seconds
+T0 + 3 s:       evt-101 becomes expired
+T0 + 6 s:       Consumer starts, queue no longer has evt-101 in ready
 ```
 
-Nếu queue **không có DLX phù hợp**, expired message có thể bị bỏ. Nếu có DLX/DLQ được cấu hình đúng, nó có thể nằm ở queue dead-letter thay vì queue chính. Nếu DLX/routing bị sai, message cũng có thể không xuất hiện trong DLQ mong đợi.
+If the queue **lacks an appropriate DLX**, the expired message can be dropped. If a DLX/DLQ is properly configured, it can reside in the dead-letter queue instead of the main queue. If DLX/routing is misconfigured, the message may also fail to appear in the expected DLQ.
 
-### 6.3. Queue TTL và per-message TTL cùng tồn tại
+### 6.3. Queue TTL and Per-Message TTL Coexisting
 
-Nếu một queue giới hạn message TTL `10.000 ms`, còn message cụ thể có expiration `3.000 ms`, thời hạn hiệu lực của message thường là **giới hạn chặt hơn**, tức khoảng 3 giây trong ví dụ. Nếu per-message là 60 giây nhưng queue giới hạn 10 giây thì queue-level TTL vẫn có thể khiến message expired sau khoảng 10 giây.
+If a queue caps message TTL at `10,000 ms` while a specific message sets expiration to `3,000 ms`, the effective lifetime is usually the **stricter limit**, around 3 seconds here. Conversely, if per-message expiration is 60 seconds but the queue caps TTL at 10 seconds, queue-level TTL can still expire the message after around 10 seconds.
 
-**Không dùng TTL như cơ chế thay thế idempotency hoặc business deadline:** việc message được expired ở broker không hủy side effect đã bắt đầu ở một consumer trước đó.
+**Do not use TTL as a substitute for idempotency or business deadlines:** a message expiring on the broker does not undo a side effect already started by an earlier consumer.
 
-### 6.4. Thời điểm broker loại expired message có thể không ngay tức thì
+### 6.4. Broker Removal of Expired Messages May Not Be Instantaneous
 
-Việc message trở thành **eligible for expiry** và thời điểm nó thực sự bị dọn khỏi queue/metrics không phải lúc nào cũng trùng từng mili-giây. Một số queue types và tình huống backlog thực hiện kiểm tra/loại bỏ ở những mốc thích hợp, ví dụ khi message đến đầu hàng đợi hoặc khi có sự kiện queue liên quan.
+When a message becomes **eligible for expiry** and when it is physically removed from the queue/metrics do not always match to the millisecond. Depending on queue type and backlog state, checks and removals happen at specific points—for example, when messages reach the head of the queue or upon relevant queue events.
 
-Vì vậy:
+Therefore:
 
-- Không viết assertion integration test: “sau đúng `3.000 ms` message chắc chắn đã biến mất khỏi `messages_ready`”.
-- Dùng polling với deadline và kiểm tra message đã vào DLQ hoặc bị loại theo semantics queue type/version.
-- Với nhiều message có TTL khác nhau, không suy thứ tự loại bỏ phải hoàn toàn theo expiration timestamp.
-- Khi thay TTL policy trên queue đang có backlog, phải đánh giá tác động đến **messages đã enqueue** theo RabbitMQ version và policy behavior, thay vì giả định chỉ message mới chịu ảnh hưởng.
+- Do not write an integration test asserting: "after exactly `3,000 ms` the message is definitely gone from `messages_ready`."
+- Use polling with a deadline and verify the message moved to the DLQ or was removed per queue type/version semantics.
+- With multiple messages having different TTLs, do not assume removal order strictly follows expiration timestamps in all cases.
+- When changing a TTL policy on a queue with existing backlog, evaluate its effect on **already enqueued messages** for your RabbitMQ version and policy behavior rather than assuming only new messages are affected.
 
-## 7. Cấu hình TTL và DLX trong môi trường lab
+## 7. Configuring TTL and DLX in a Lab Environment
 
-Để quan sát message expired mà không mất dấu, có thể cấu hình một **dead-letter exchange (DLX)** và queue chẩn đoán riêng. Mẫu Spring AMQP:
+To observe expired messages without losing track of them, configure a **dead-letter exchange (DLX)** and a diagnostic queue. Spring AMQP example:
 
 ```java
 package example.troubleshooting;
@@ -520,15 +520,15 @@ public class TtlLabTopology {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Main queue durable, có queue-level message TTL 3.000 ms.
-- Khi message expired, broker sẽ cố dead-letter sang `diag.ttl.dlx` với routing key `expired`.
-- Binding từ DLX tới DLQ phải tồn tại và publisher/queue configuration phải hợp lệ; **chỉ khai báo DLX không đảm bảo mọi expired message sẽ được lưu an toàn vào DLQ** trong mọi lỗi.
-- Ví dụ tạo queue arguments trong code để lab dễ nhìn. Trên production, RabbitMQ thường khuyến nghị **policies** cho TTL/DLX để có thể thay đổi vận hành mà không phải redeclare queue với `x-arguments` khác. Chính sách cần change approval và rollout có kiểm soát.
-- Không đặt TTL ba giây lên queue nghiệp vụ thật chỉ để tái hiện sự cố.
+- The main queue is durable with a 3,000 ms queue-level message TTL.
+- When a message expires, the broker attempts to dead-letter it to `diag.ttl.dlx` with routing key `expired`.
+- The binding from DLX to DLQ must exist and publisher/queue configuration must be valid; **merely declaring a DLX does not guarantee every expired message is safely stored in the DLQ** across all failure modes.
+- The example sets queue arguments in code for easy lab visibility. In production, RabbitMQ typically recommends **policies** for TTL/DLX so operations can adjust them without redeclaring queues with changed `x-arguments`. Policy changes require change approval and controlled rollout.
+- Do not put a 3-second TTL on a real business queue just to reproduce an incident.
 
-### 7.1. Gửi message có expiration riêng
+### 7.1. Sending a Message with Per-Message Expiration
 
 ```java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -540,65 +540,65 @@ rabbitTemplate.convertAndSend(
         message -> {
             var props = message.getMessageProperties();
             props.setMessageId("evt-ttl-test-101");
-            props.setExpiration("1000"); // 1.000 ms, ngắn hơn queue TTL 3.000 ms
+            props.setExpiration("1000"); // 1,000 ms, shorter than queue TTL 3,000 ms
             props.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
             props.setContentType("application/json");
             return message;
         });
 ```
 
-Đây là mảnh code tích hợp với `RabbitTemplate` đã có; chưa đợi publisher confirm. Để làm test, hãy đo confirms/returns riêng và **không khởi động consumer main queue** trước khi message expired. Nếu một consumer hoạt động và nhận ngay, message có thể được giao trước khi hết hạn; điều đó **không** phản bác TTL.
+This snippet integrates with an existing `RabbitTemplate`; it does not wait for a publisher confirm. For testing, measure confirms/returns separately and **do not start the main queue consumer** before the message expires. If an active consumer grabs it immediately, the message may be delivered before expiry; that does **not** disprove TTL.
 
-### 7.2. Kiểm tra policy và arguments thực tế
+### 7.2. Checking Effective Policies and Arguments
 
 ```bash
-# Lệnh chỉ đọc.
+# Read-only commands.
 rabbitmqctl list_queues -p orders name arguments policy \
   messages_ready messages_unacknowledged
 rabbitmqctl list_policies -p orders
 ```
 
-Trường `policy` và `arguments` phụ thuộc khả năng `list_queues` của phiên bản; kiểm tra `rabbitmqctl help list_queues`. Một queue được khai báo từ trước có thể đã chịu policy TTL trong Management nhưng source code Java mới không còn nhắc TTL.
+The `policy` and `arguments` fields depend on `list_queues` support in your version; check `rabbitmqctl help list_queues`. A previously declared queue might already have a TTL policy applied in Management even though current Java source code no longer mentions TTL.
 
-Ví dụ policy TTL/DLX chỉ dành cho một queue **lab** (lệnh dưới đây **thay đổi broker state**):
+Example TTL/DLX policy strictly for a **lab** queue (the command below **mutates broker state**):
 
 ```bash
-# CHỈ TRONG LAB: không chạy trên production.
-# Kiểm tra syntax rabbitmqctl help set_policy theo phiên bản.
+# LAB ONLY: do not run in production.
+# Check rabbitmqctl help set_policy syntax for your version.
 rabbitmqctl set_policy -p orders lab-ttl '^diag[.]ttl[.]q$' \
   '{"message-ttl":3000,"dead-letter-exchange":"diag.ttl.dlx","dead-letter-routing-key":"expired"}' \
   --apply-to queues
 ```
 
-Khi vừa có `x-arguments` vừa có policy, cách ưu tiên/áp dụng cần được đối chiếu theo docs của RabbitMQ version (thường optional argument do client set có thể ưu tiên regular user policy, còn operator policy đặt giới hạn riêng). Không đặt cả TTL hardcoded trong code và policy khác giá trị rồi tự cho rằng policy luôn thắng.
+When both `x-arguments` and a policy are present, precedence/application rules must be checked against your RabbitMQ version docs (typically client-set optional arguments can take precedence over regular user policies, whereas operator policies enforce separate caps). Never hardcode one TTL in code and set a different value in a policy assuming the policy always wins.
 
-## 8. Đọc dấu vết expired message và lý do dead-letter
+## 8. Reading Traces of Expired Messages and Dead-Letter Reasons
 
-### 8.1. Vì sao message không còn ở main queue nhưng DLQ có dữ liệu?
+### 8.1. Why Is the Message Gone from the Main Queue While the DLQ Has Data?
 
-Dead-lettering là cơ chế broker republish message sang một dead-letter exchange khi xuất hiện điều kiện phù hợp, ví dụ:
+Dead-lettering is the mechanism where the broker republishes a message to a dead-letter exchange when qualifying conditions occur, such as:
 
-- Consumer `basic.reject` hoặc `basic.nack` với `requeue=false`.
-- Message expired do TTL.
-- Queue vượt giới hạn length/bytes theo overflow strategy tương ứng.
-- Một số giới hạn/chính sách riêng của quorum queues, tùy RabbitMQ version.
+- Consumer `basic.reject` or `basic.nack` with `requeue=false`.
+- Message expiration due to TTL.
+- Queue exceeding length/byte limits under the corresponding overflow strategy.
+- Specific quorum queue limits/policies depending on RabbitMQ version.
 
-Dead-letter exchange vẫn là **exchange**: cần binding/routing phù hợp tới DLQ. Nếu khai báo DLX sai tên, không có binding nhận, thiếu permission trong tình huống tương ứng hoặc đích không khả dụng, **không** được cam kết message sẽ luôn nằm trong DLQ.
+A dead-letter exchange is still an **exchange**: it needs proper bindings and routing to the DLQ. If the DLX name is wrong, no binding matches, permissions fail in the relevant context, or the destination is unavailable, there is **no guarantee the message will always land in the DLQ**.
 
-### 8.2. `x-death` giúp xác định nguồn gốc, nhưng phải đọc đúng
+### 8.2. `x-death` Identifies Origin, but Must Be Read Correctly
 
-RabbitMQ thường ghi metadata `x-death` vào headers khi dead-letter message. Metadata có thể chứa:
+RabbitMQ typically writes `x-death` metadata into headers when dead-lettering a message. That metadata can contain:
 
-| Trường | Ý nghĩa thường gặp | Lưu ý |
+| Field | Common Meaning | Notes |
 | --- | --- | --- |
-| `reason` | Lý do dead-letter, ví dụ `expired`, `rejected`, `maxlen`. | Không suy mọi message DLQ đều do exception handler. |
-| `queue` | Queue nơi sự kiện dead-lettering xảy ra. | Có thể có nhiều queues trong chuỗi retry/DLQ. |
-| `exchange` | Exchange trước khi dead-letter. | Đối chiếu routing chain/vhost. |
-| `routing-keys` | Các routing keys gắn với message trước khi dead-letter. | Có thể bị sửa bởi dead-letter routing key. |
-| `count` | Số lần chết được gộp theo một số đặc tính trong headers. | **Không** bằng số lần Spring Retry gọi method. |
-| `time` / `first-time` / `last-time` | Các mốc thời gian trong các bản/protocol có hỗ trợ. | Không giả định cùng format ở mọi RabbitMQ versions. |
+| `reason` | Dead-letter reason, e.g., `expired`, `rejected`, `maxlen`. | Do not assume every DLQ message came from an exception handler. |
+| `queue` | Queue where the dead-lettering event occurred. | Multiple queues may appear across a retry/DLQ chain. |
+| `exchange` | Exchange prior to dead-lettering. | Cross-check against the routing chain/vhost. |
+| `routing-keys` | Routing keys attached to the message prior to dead-lettering. | Can be overwritten by a dead-letter routing key. |
+| `count` | Death count aggregated by certain header attributes. | **Not** equal to Spring Retry invocation count. |
+| `time` / `first-time` / `last-time` | Timestamps on supported versions/protocols. | Do not assume identical formatting across all RabbitMQ versions. |
 
-Ví dụ **minh họa**, không phải JSON RabbitMQ chuẩn được bảo đảm nguyên vẹn:
+**Illustrative** example, not a guaranteed verbatim RabbitMQ JSON format:
 
 ```json
 {
@@ -618,45 +618,45 @@ Ví dụ **minh họa**, không phải JSON RabbitMQ chuẩn được bảo đ�
 }
 ```
 
-Trong Java AMQP, headers là các giá trị AMQP với kiểu dữ liệu thực tế; không nên lấy một JSON ví dụ rồi giả định `MessageProperties.getHeaders().get("x-death")` đã là một chuỗi JSON. Dùng serializer/logging converter có kiểm soát và chỉ xuất metadata không nhạy cảm. RabbitMQ có thể thêm `x-first-death-*`, `x-last-death-*` hoặc đổi cách trình bày theo phiên bản/protocol.
+In Java AMQP, headers are AMQP values with native types; do not look at a JSON example and assume `MessageProperties.getHeaders().get("x-death")` is already a JSON string. Use a controlled serializer/logging converter and emit only non-sensitive metadata. RabbitMQ may include `x-first-death-*`, `x-last-death-*`, or change representations by version/protocol.
 
-### 8.3. Không “peek” production queue bằng cách consume dữ liệu thật
+### 8.3. Do Not "Peek" Production Queues by Consuming Live Data
 
-RabbitMQ Management UI/API có chức năng lấy message, nhưng **lấy message là thao tác broker delivery**, không phải một phép đọc database hoàn toàn vô tác động. Tùy `ackmode` và giao thức, nó có thể khiến message bị ACK, requeue, thay trạng thái hoặc mất thứ tự.
+RabbitMQ Management UI/API provides a message retrieval feature, but **fetching a message is a broker delivery operation**, not a completely side-effect-free database read. Depending on `ackmode` and protocol, it can ACK, requeue, alter state, or break ordering.
 
-Trong production:
+In production:
 
-- Ưu tiên đọc **metadata**, metrics, queue policy, log headers đã redacted và DLQ observation có kiểm soát.
-- Nếu thật sự cần lấy payload khỏi DLQ, dùng công cụ quarantine được phê duyệt, account read-only theo yêu cầu (nhưng AMQP “read” vẫn có thể tiêu thụ), chế độ no-destructive/requeue phù hợp và kế hoạch restore/order rõ ràng.
-- Không ấn nút “Get messages” tùy tiện rồi chọn **ack** khi mục tiêu chỉ là quan sát.
-- Đừng tự re-publish poison message từ DLQ về main queue vô hạn; xác định nguyên nhân, sửa schema/handler rồi replay bounded/idempotent.
+- Prefer reading **metadata**, metrics, queue policies, redacted header logs, and controlled DLQ observations.
+- If you truly must inspect a payload from a DLQ, use an approved quarantine tool, appropriately scoped read-only accounts (remembering AMQP "read" can still consume), non-destructive/requeue modes as appropriate, and a clear restore/ordering plan.
+- Do not casually click "Get messages" and choose **ack** when your goal is only observation.
+- Do not blindly republish poison messages from a DLQ back into the main queue indefinitely; identify the root cause, fix the schema/handler, and run a bounded/idempotent replay.
 
-### 8.4. TTL, dead-lettering và độ bền không phải lúc nào cũng tuyệt đối
+### 8.4. TTL, Dead-Lettering, and Durability Are Not Always Absolute
 
-Thông thường DLX được broker xử lý khi dead-letter, nhưng **mức bảo đảm truyền từ source queue sang DLQ** phụ thuộc queue type, phiên bản, dead-letter strategy và trạng thái đích. Đặc biệt, trong một số chế độ việc republish nội bộ có thể không bảo đảm at-least-once khi queue đích không khả dụng; quorum queue có hỗ trợ chế độ at-least-once dead-lettering theo điều kiện cấu hình tương ứng.
+Normally the broker handles DLX forwarding on dead-letter, but **the delivery guarantee from source queue to DLQ** depends on queue type, version, dead-letter strategy, and destination state. In particular, in some modes internal republishing may not guarantee at-least-once delivery if the destination queue is unavailable; quorum queues support an at-least-once dead-lettering mode under corresponding configuration conditions.
 
-Với messages bắt buộc không mất:
+For messages that must never be lost:
 
-1. Chọn queue type và dead-letter strategy có bảo đảm phù hợp.
-2. Xác minh DLX/queue/binding/permissions trước deploy.
-3. Giám sát dead-letter failures, DLQ capacity và queue overflow.
-4. Dùng outbox/replay và reconciliation nếu RPO không cho phép silent loss.
-5. Thực hành kịch bản DLX target unavailable trong **lab**, không suy từ việc mọi test happy path đều pass.
+1. Choose a queue type and dead-letter strategy with suitable guarantees.
+2. Verify DLX, queue, bindings, and permissions before deployment.
+3. Monitor dead-letter failures, DLQ capacity, and queue overflow.
+4. Use outbox/replay and reconciliation if your RPO cannot tolerate silent loss.
+5. Exercise "DLX target unavailable" scenarios in the **lab**, rather than extrapolating from passing happy-path tests.
 
-## 9. Nguyên nhân thứ ba: consumer auto acknowledgement quá sớm
+## 9. Third Cause: Consumer Auto Acknowledgement Too Early
 
-Trong RabbitMQ có **hai ngữ cảnh sử dụng từ “auto”** thường bị nhầm:
+In RabbitMQ, there are **two distinct contexts using the word "auto"** that are frequently confused:
 
-| Cơ chế | Tên trong API | Broker đợi consumer xử lý xong trước khi ACK? | Khi handler crash sau delivery |
+| Mechanism | API Name | Does the Broker Wait for Processing Before ACKing? | When Handler Crashes After Delivery |
 | --- | --- | --- | --- |
-| **AMQP automatic acknowledgement** | Java Client `basicConsume(queue, true, ...)`; `autoAck=true`/`noAck=true`. | **Không.** Delivery được xem là đã xác nhận ngay khi broker gửi. | Message thường **không** được requeue chỉ vì handler crash. |
-| **Spring AMQP NONE** | `AcknowledgeMode.NONE`; `acknowledge-mode: none`. | **Không.** Tương ứng RabbitMQ automatic/noAck. | Có nguy cơ mất message nếu consumer xử lý chưa xong. |
-| **Spring AMQP AUTO** | `AcknowledgeMode.AUTO`; `acknowledge-mode: auto`. | **Có cơ chế ACK do listener container quản lý sau khi listener thành công**; không phải broker noAck. | Khi exception, container có thể reject/nack/requeue theo config/recoverer; không tự coi đã hoàn tất. |
-| **Spring AMQP MANUAL** | `AcknowledgeMode.MANUAL`; `acknowledge-mode: manual`. | Ứng dụng gọi `basicAck/basicNack/basicReject` một cách rõ ràng. | Nếu chưa ACK và connection/channel đóng, delivery có thể được redeliver. |
+| **AMQP automatic acknowledgement** | Java Client `basicConsume(queue, true, ...)`; `autoAck=true`/`noAck=true`. | **No.** The delivery is treated as confirmed the moment the broker sends it. | The message is normally **not** requeued merely because the handler crashed. |
+| **Spring AMQP NONE** | `AcknowledgeMode.NONE`; `acknowledge-mode: none`. | **No.** Corresponds to RabbitMQ automatic/noAck. | Risk of losing messages if consumer processing has not finished. |
+| **Spring AMQP AUTO** | `AcknowledgeMode.AUTO`; `acknowledge-mode: auto`. | **Container-managed ACK after the listener succeeds**; not broker noAck. | On exception, the container can reject/nack/requeue per config/recoverer; not treated as done. |
+| **Spring AMQP MANUAL** | `AcknowledgeMode.MANUAL`; `acknowledge-mode: manual`. | The application explicitly calls `basicAck/basicNack/basicReject`. | If unACKed and connection/channel closes, the delivery can be redelivered. |
 
-**Đây là phần quan trọng nhất của bài:** `@RabbitListener(acknowledge-mode=AUTO)` trong Spring **không** đồng nghĩa Java Client `autoAck=true`. Chúng có semantics khác, nên kết luận “mất message vì auto ACK” phải dựa vào **configuration thực tế**.
+**This is the most important takeaway in this lesson:** `@RabbitListener(acknowledge-mode=AUTO)` in Spring is **not** equivalent to Java Client `autoAck=true`. Their semantics differ, so concluding "messages were lost due to auto ACK" must be backed by the **actual effective configuration**.
 
-### 9.1. Sơ đồ so sánh vòng đời
+### 9.1. Lifecycle Comparison Diagram
 
 ```mermaid
 sequenceDiagram
@@ -665,20 +665,20 @@ sequenceDiagram
     participant S as Spring AUTO container
     participant D as Business DB
     B->>J: Deliver evt-101 (noAck)
-    Note over B,J: Broker coi delivery là được ACK
-    J->>D: DB write (có thể lỗi/crash)
-    Note over J: Broker không đợi business result
-    B->>S: Deliver evt-102 (chờ ACK)
-    S->>D: Gọi handler/service
+    Note over B,J: Broker treats delivery as ACKed
+    J->>D: DB write (may fail/crash)
+    Note over J: Broker does not wait for business outcome
+    B->>S: Deliver evt-102 (awaits ACK)
+    S->>D: Invoke handler/service
     D-->>S: Transaction commit
-    S-->>B: ACK do container xử lý khi listener thành công
+    S-->>B: Container handles ACK upon listener success
 ```
 
-Sơ đồ Spring là khái quát cho xử lý thành công. Khi kết hợp external transactions, retry interceptors hoặc async listener, thời điểm ACK tùy configuration và API contract; không nên hiểu container ACK là một giao dịch nguyên tử với database nếu không có thiết kế transaction/idempotency tương ứng.
+The Spring diagram illustrates normal successful processing. When combined with external transactions, retry interceptors, or async listeners, exact ACK timing depends on configuration and API contracts; do not assume container ACK forms an atomic transaction with the database without corresponding transaction/idempotency design.
 
-### 9.2. Java Client `autoAck=true`: cách làm dễ gây silent loss
+### 9.2. Java Client `autoAck=true`: A Pattern Prone to Silent Loss
 
-Mảnh code minh họa:
+Illustrative snippet:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -688,17 +688,17 @@ import java.nio.charset.StandardCharsets;
 Channel channel = connection.createChannel();
 DeliverCallback callback = (consumerTag, delivery) -> {
     String payload = new String(delivery.getBody(), StandardCharsets.UTF_8);
-    // Dù transaction DB dưới đây chưa commit, broker đã coi delivery được ACK.
+    // Even before the DB transaction below commits, the broker already considers the delivery ACKed.
     businessService.saveOrder(payload);
 };
 channel.basicConsume("diag.orders.created.q", true, callback, consumerTag -> {});
 ```
 
-Đây là mảnh code cần `connection` và `businessService` của một ứng dụng. Tham số thứ hai `true` là **autoAck** ở RabbitMQ Java Client. Nếu `saveOrder(...)` ném exception hoặc process chết sau lúc nhận delivery, broker **không dựa vào lỗi đó để phát lại message** vì không còn outstanding manual ACK.
+This snippet requires `connection` and `businessService` from an application. The second parameter `true` enables **autoAck** in the RabbitMQ Java Client. If `saveOrder(...)` throws an exception or the process crashes after receiving the delivery, the broker **will not redeliver the message based on that failure** because there is no outstanding manual ACK.
 
-Mô hình này có thể phù hợp cho dữ liệu **có thể mất** (telemetry best-effort, thông báo có thể dựng lại), nhưng nguy hiểm với thanh toán, đặt hàng, trừ tồn kho hoặc event bắt buộc không mất.
+This model can fit **loss-tolerant** data (best-effort telemetry, reconstructible notifications), but is dangerous for payments, order placement, inventory deduction, or loss-intolerant events.
 
-### 9.3. Raw Java Client với manual ACK
+### 9.3. Raw Java Client with Manual ACK
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -716,11 +716,11 @@ DeliverCallback callback = (consumerTag, delivery) -> {
         businessService.commitIdempotently(payload);
         channel.basicAck(deliveryTag, false);
     } catch (InvalidBusinessEventException terminalError) {
-        // Nếu queue có DLX, broker có thể dead-letter; nếu không, message bị bỏ.
+        // If the queue has a DLX, the broker can dead-letter; otherwise the message is dropped.
         channel.basicReject(deliveryTag, false);
     } catch (Exception transientOrUnknownError) {
-        // Demo chọn không requeue ngay để tránh vòng lặp nóng.
-        // Production: retry bounded, DLQ và phân loại lỗi phải được thiết kế.
+        // Demo avoids immediate requeue to prevent a hot loop.
+        // Production: bounded retry, DLQ, and error classification must be designed.
         channel.basicNack(deliveryTag, false, false);
     }
 };
@@ -728,18 +728,18 @@ DeliverCallback callback = (consumerTag, delivery) -> {
 channel.basicConsume("diag.orders.created.q", false, callback, consumerTag -> {});
 ```
 
-Đoạn này là logic minh họa; `businessService` và `InvalidBusinessEventException` phải do dự án cung cấp. Ở đây `basicConsume(..., false, ...)` yêu cầu **explicit ACK**. `basicQos(10)` giới hạn các deliveries chưa được ACK theo phạm vi QoS tương ứng; cần xác định concurrency và prefetch cho consumer thực.
+This is illustrative logic; `businessService` and `InvalidBusinessEventException` must be provided by the project. Here `basicConsume(..., false, ...)` requires **explicit ACK**. `basicQos(10)` limits unacknowledged deliveries within the applicable QoS scope; you must size concurrency and prefetch for real consumers.
 
-**Điểm an toàn:**
+**Safety Points:**
 
-- Gọi `basicAck(deliveryTag, false)` trên đúng **channel đã nhận delivery** sau khi business operation bền vững.
-- Đừng dùng `deliveryTag` như global event ID hoặc ACK lại một tag đã ACK.
-- `basicNack(..., false, true)` requeue tức thì có thể tạo vòng lặp CPU cao với poison message; ví dụ dùng `false` để hướng terminal failure sang DLQ nếu có.
-- `basicReject(..., false)` cần DLX nếu muốn giữ message để điều tra; không có DLX thì có thể bị drop.
-- RabbitMQ Java `Channel` không thread-safe cho việc dùng tùy tiện đồng thời; nếu đưa delivery sang worker thread, phải quản lý ACK/channel lifecycle đúng, không dùng một channel chung trên nhiều thread không phối hợp.
-- `basicAck` là frame client gửi tới broker, **không có publisher-confirm-style ACK hồi đáp**. Nếu connection chết sát thời điểm ACK, redelivery vẫn có thể xảy ra; idempotency là bắt buộc khi cần bảo đảm không lặp side effect.
+- Call `basicAck(deliveryTag, false)` on the exact **channel that received the delivery** after durable business completion.
+- Never use `deliveryTag` as a global event ID or ACK an already-ACKed tag.
+- `basicNack(..., false, true)` immediate requeue can trigger a high-CPU loop on poison messages; the example passes `false` to route terminal failures to a DLQ if present.
+- `basicReject(..., false)` requires a DLX if you want to retain messages for investigation; without a DLX they may be dropped.
+- A RabbitMQ Java `Channel` is not thread-safe for arbitrary concurrent use; if dispatching deliveries to worker threads, manage ACK/channel lifecycle properly rather than sharing one channel uncoordinated across threads.
+- `basicAck` is a client-to-broker frame with **no publisher-confirm-style response ACK**. If the connection drops right around the ACK, redelivery can still occur; idempotency is mandatory when duplicate side effects must be prevented.
 
-### 9.4. Spring Boot: `acknowledge-mode` thể hiện semantics
+### 9.4. Spring Boot: `acknowledge-mode` Expresses Semantics
 
 ```yaml
 spring:
@@ -751,13 +751,13 @@ spring:
         default-requeue-rejected: false
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `acknowledge-mode: auto`: Spring listener container quản lý ACK khi method thành công; **không phải AMQP noAck**.
-- `default-requeue-rejected: false`: những exceptions được xử lý ở nhánh reject theo container/error-handler thường không requeue vô hạn, có thể dead-letter theo DLX. Nó không thay thế bounded retry/exception classification; đặc biệt failure trong conversion/error handler/recoverer cần test riêng.
-- `prefetch: 20`: mỗi consumer có thể giữ nhiều messages chưa ACK; queue `messages_ready` có thể giảm khi messages đã được **delivered** nhưng còn `messages_unacknowledged`.
+- `acknowledge-mode: auto`: The Spring listener container manages ACKs upon method success; **this is not AMQP noAck**.
+- `default-requeue-rejected: false`: Exceptions routed through the container/error-handler rejection path typically do not requeue infinitely and can dead-letter via DLX. It does not replace bounded retries/exception classification; failures in conversion, error handlers, or recoverers require separate testing.
+- `prefetch: 20`: Each consumer can hold multiple unACKed messages; queue `messages_ready` can drop once messages are **delivered** even while `messages_unacknowledged` remains elevated.
 
-Trái lại, cấu hình:
+Conversely, this configuration:
 
 ```yaml
 spring:
@@ -767,9 +767,9 @@ spring:
         acknowledge-mode: none
 ```
 
-thường tương ứng RabbitMQ **noAck/autoAck**; nếu handler lỗi sau delivery, broker không tự requeue do handler failure. Đây mới là trường hợp Spring gần giống Java Client `basicConsume(..., true, ...)`.
+typically maps to RabbitMQ **noAck/autoAck**; if the handler fails after delivery, the broker does not automatically requeue on handler failure. This is the Spring setting analogous to Java Client `basicConsume(..., true, ...)`.
 
-### 9.5. Spring `@RabbitListener` và commit nghiệp vụ
+### 9.5. Spring `@RabbitListener` and Business Commit
 
 ```java
 package example.troubleshooting;
@@ -801,33 +801,33 @@ public class OrderListener {
         log.info("consume.received eventId={} redelivered={}",
                 eventId, message.getMessageProperties().isRedelivered());
 
-        // Phải commit side effect bền vững / deduplicate trước khi return.
+        // Must commit durable side effect / deduplicate before returning.
         processor.commitOnce(eventId, message.getBody());
         log.info("consume.business_committed eventId={}", eventId);
-        // Khi listener trả về không lỗi, container AUTO xử lý ACK.
+        // When the listener returns without error, the AUTO container handles ACK.
     }
 }
 ```
 
-`OrderProcessor` là service ứng dụng được tự triển khai, ví dụ method `@Transactional commitOnce(...)` lưu processed-event row có unique key và cập nhật tồn kho trong cùng transaction DB. Ví dụ này **chưa phải project biên dịch độc lập** vì chưa định nghĩa service/DB, nhưng minh họa đúng thứ tự business commit trước listener return.
+`OrderProcessor` is an application-implemented service, such as a `@Transactional commitOnce(...)` method inserting a unique-keyed processed-event row and updating inventory in the same DB transaction. This snippet is **not yet a standalone compilable project** because the service/DB are omitted, but it illustrates the proper order: business commit before listener return.
 
-Nếu `commitOnce` throw exception, Spring AUTO không đơn giản ACK thành công rồi bỏ qua; container áp dụng retry/nack/requeue/recoverer theo cấu hình. **Đừng catch exception rồi chỉ log** mà không ném lại hoặc có một quyết định ACK/terminal failure rõ ràng:
+If `commitOnce` throws an exception, Spring AUTO does not simply ACK and move on; the container applies retry/nack/requeue/recoverer behavior according to config. **Do not catch exceptions and merely log them** without rethrowing or making an explicit ACK/terminal failure decision:
 
 ```java
-// ANTI-PATTERN khi dùng Spring AcknowledgeMode.AUTO:
+// ANTI-PATTERN when using Spring AcknowledgeMode.AUTO:
 try {
     processor.commitOnce(eventId, payload);
 } catch (Exception error) {
     log.error("DB failed but swallowed: {}", error.toString());
 }
-// Method return "thành công" => container có thể ACK dù DB chưa commit.
+// Method returns "successfully" => container may ACK even though DB did not commit.
 ```
 
-Đây là dạng **application-level premature ACK** ngay cả khi không dùng RabbitMQ autoAck=true. Cần phân biệt lỗi cấu hình `NONE` với lỗi code **nuốt exception** trong `AUTO`.
+This is a form of **application-level premature ACK** even without RabbitMQ `autoAck=true`. Distinguish a `NONE` configuration mistake from code **swallowing exceptions** under `AUTO`.
 
-## 10. Spring MANUAL: ACK sau business commit và xử lý terminal failure
+## 10. Spring MANUAL: ACK After Business Commit and Handling Terminal Failures
 
-`AcknowledgeMode.MANUAL` phù hợp khi listener phải quyết định ACK/NACK rõ ràng. Ví dụ Spring Boot 3.x:
+`AcknowledgeMode.MANUAL` is suitable when the listener must explicitly decide ACK/NACK. Spring Boot 3.x example:
 
 ```java
 package example.troubleshooting;
@@ -855,7 +855,7 @@ public class ManualListenerConfiguration {
 }
 ```
 
-Và một listener minh họa:
+And an illustrative listener:
 
 ```java
 package example.troubleshooting;
@@ -893,30 +893,30 @@ public class ManualOrderListener {
             }
             processor.commitOnce(eventId, message.getBody());
         } catch (InvalidBusinessEventException poison) {
-            channel.basicReject(tag, false); // DLX nếu được cấu hình.
+            channel.basicReject(tag, false); // DLX if configured.
             log.warn("consume.rejected eventId={} errorType={}",
                     eventId, poison.getClass().getSimpleName());
             return;
         } catch (Exception error) {
-            // Demo terminal reject. Production: retry bounded, backoff và DLQ.
+            // Demo terminal reject. Production: bounded retry, backoff, and DLQ.
             channel.basicNack(tag, false, false);
             log.error("consume.nacked eventId={} errorType={}",
                     eventId, error.getClass().getSimpleName());
             return;
         }
 
-        // Tách lệnh ACK khỏi try xử lý nghiệp vụ:
-        // nếu chính basicAck ném IOException, không cố NACK lại trên channel
-        // có thể đang đóng; connection recovery/redelivery sẽ xử lý bất định.
+        // Separate ACK from the business-processing try block:
+        // if basicAck itself throws IOException, do not try to NACK on a channel
+        // that may be closing; connection recovery/redelivery handles the uncertainty.
         channel.basicAck(tag, false);
         log.info("consume.ack_requested eventId={}", eventId);
     }
 }
 ```
 
-Các đoạn code này là ví dụ tích hợp, cần tự định nghĩa `OrderProcessor`, `InvalidBusinessEventException` và các beans khác. **Đặc biệt khi `basicAck/basicReject/basicNack` ném IOException hoặc connection bị cắt, đừng coi broker đã chắc chắn ghi nhận trạng thái.** Có thể xảy ra redelivery sau commit; consumer phải idempotent.
+These snippets are integration examples requiring `OrderProcessor`, `InvalidBusinessEventException`, and other beans. **In particular, when `basicAck/basicReject/basicNack` throws an `IOException` or the connection drops, never assume the broker definitely recorded the settlement.** Redelivery after commit can happen; consumers must be idempotent.
 
-### 10.1. Thứ tự bảo đảm nghiệp vụ
+### 10.1. Business Guarantee Ordering
 
 ```text
 Valid message:
@@ -927,21 +927,21 @@ Valid message:
   -> Transaction COMMIT
   -> Channel.basicAck(deliveryTag, false)
 
-Crash trước DB COMMIT:
-  -> transaction rollback
-  -> broker có thể redeliver nếu chưa ACK
+Crash before DB COMMIT:
+  -> transaction rolls back
+  -> broker can redeliver if unACKed
 
-Crash sau DB COMMIT nhưng trước ACK được broker xử lý:
-  -> broker có thể redeliver
-  -> unique(eventId) chặn side effect trùng
-  -> ACK lại một delivery mới với deliveryTag mới
+Crash after DB COMMIT but before broker processes ACK:
+  -> broker can redeliver
+  -> unique(eventId) blocks duplicate side effect
+  -> ACK the new delivery with its new deliveryTag
 ```
 
-Không có **một transaction ACID chung mặc định** giữa RabbitMQ consumer ACK và database commit. Vì thế không thể đảm bảo exactly-once side effects chỉ bằng `acknowledge-mode: manual`; cần durable dedup/transaction và xử lý retry.
+There is **no default shared ACID transaction** spanning a RabbitMQ consumer ACK and a database commit. Therefore, `acknowledge-mode: manual` alone cannot guarantee exactly-once side effects; durable deduplication/transactions and retry handling are required.
 
-### 10.2. Idempotency với unique constraint
+### 10.2. Idempotency with a Unique Constraint
 
-Ví dụ schema cho DB quan hệ, minh họa ý tưởng:
+Illustrative relational DB schema:
 
 ```sql
 CREATE TABLE processed_event (
@@ -952,241 +952,241 @@ CREATE TABLE processed_event (
 );
 ```
 
-Nghiệp vụ xử lý:
+Processing flow:
 
-1. Tạo transaction DB.
-2. Thử `INSERT` khóa `(consumer_name, event_id)`.
-3. Nếu duplicate key **đã commit**: không thực hiện side effect lần nữa; return trạng thái “already processed” để ACK delivery mới.
-4. Nếu insert thành công: cập nhật database/ledger trong **cùng transaction**.
-5. Commit transaction rồi ACK broker.
+1. Start DB transaction.
+2. Attempt `INSERT` for key `(consumer_name, event_id)`.
+3. If the key **already exists (committed)**: do not repeat the side effect; return an "already processed" status so the new delivery can be ACKed.
+4. If the insert succeeds: update database/ledger tables in the **same transaction**.
+5. Commit the transaction, then ACK the broker.
 
-Nếu database trả duplicate key trong một transaction đã đánh dấu rollback-only, phải xử lý đúng semantics của DB/ORM (ví dụ dùng atomic insert-if-absent rồi kiểm tra kết quả) thay vì tiếp tục commit một transaction lỗi. Với các side effects ngoài DB như gọi payment gateway, cần idempotency key ở hệ thống ngoài, saga hoặc outbox; unique constraint trong DB nội bộ **không tự bảo vệ** side effect HTTP đã xảy ra.
+If the database raises a duplicate key error inside a transaction marked rollback-only, handle DB/ORM semantics properly (for example, using an atomic insert-if-absent and checking the affected row count) instead of trying to commit a broken transaction. For external side effects outside the DB—such as calling a payment gateway—use an idempotency key on the external system, a saga, or an outbox; an internal DB unique constraint **does not protect** an HTTP side effect that already executed.
 
-### 10.3. Terminal failure không được nuốt mất
+### 10.3. Terminal Failures Must Not Be Swallowed
 
-Nếu payload schema sai, consumer nên ghi error classification, routing/headers, event ID và chuyển đến DLQ/quarantine được giám sát; một message luôn fail không nên requeue tức thì không giới hạn.
+If the payload schema is invalid, the consumer should record the error classification, routing/headers, and event ID, and move the message to a monitored DLQ/quarantine; an always-failing message must not be immediately requeued infinitely.
 
-Với lỗi tạm thời như DB timeout, dùng bounded retry/backoff và terminal DLQ, hoặc delayed retry pipeline được kiểm tra chống vòng lặp. **Không** coi mọi Exception đều “poison” mà drop ngay; cần một retry matrix theo error types.
+For transient errors like DB timeouts, use bounded retry/backoff and a terminal DLQ, or a delayed retry pipeline guarded against loops. Do **not** treat every `Exception` as "poison" and drop it immediately; establish a retry matrix by error type.
 
-### 10.4. `messages_unacknowledged` không tự hết nhờ TTL
+### 10.4. `messages_unacknowledged` Does Not Self-Clear via TTL
 
-Một delivery đã được gửi tới consumer và đang chờ ACK có thể khiến queue `messages_ready` về 0 trong khi `messages_unacknowledged` tăng. TTL dành cho messages trong queue **không phải cơ chế cancel công việc của consumer** hoặc time limit cứng cho handler.
+Once a delivery is sent to a consumer and awaits an ACK, queue `messages_ready` can hit 0 while `messages_unacknowledged` rises. Queue message TTL is **not a mechanism to cancel consumer work** or enforce a hard handler time limit.
 
-Khi một consumer bị treo nhưng connection vẫn mở, message có thể nằm ở trạng thái unacked; RabbitMQ có cơ chế consumer delivery acknowledgement timeout tùy version/configuration, nhưng không nên dựa vào đó thay cho **client application timeout, bounded concurrency và giám sát unacked age**. Nếu timeout làm channel đóng, deliveries chưa ACK có thể được requeued/redelivered.
+When a consumer hangs with its connection open, messages can remain unacknowledged; RabbitMQ provides a consumer delivery acknowledgement timeout depending on version/configuration, but you should not rely on it in place of **client application timeouts, bounded concurrency, and unacked-age monitoring**. If the timeout closes the channel, unACKed deliveries may be requeued/redelivered.
 
-## 11. Những lý do khác khiến message “không thấy trong main queue”
+## 11. Other Reasons Messages Are "Not Seen in the Main Queue"
 
-### 11.1. Consumer cạnh tranh đã nhận trước
+### 11.1. A Competing Consumer Already Took It
 
-Một queue có nhiều competing consumers chỉ gửi **mỗi delivery tới một consumer tại một thời điểm** theo scheduling của broker. Nếu `Billing Service` lỡ subscribe vào `orders.created.q` của Inventory, nó có thể nhận/ACK event thay Inventory. Trường hợp có nhiều ứng dụng cần **mỗi ứng dụng có bản riêng**, hãy dùng **nhiều queues** cùng bind vào exchange, không dùng chung một queue để broadcast.
+A queue with multiple competing consumers sends **each delivery to one consumer at a time** per broker scheduling. If `Billing Service` accidentally subscribes to Inventory's `orders.created.q`, it can receive and ACK events meant for Inventory. When multiple applications each need **their own copy**, bind **separate queues** to the exchange instead of sharing one queue for broadcast.
 
 ```mermaid
 flowchart LR
     P["Publisher OrderCreated"] --> E["fanout/topic exchange"]
     E --> IQ["inventory.orders.q"]
     E --> BQ["billing.orders.q"]
-    IQ --> IC["Inventory consumers: competing cùng một queue"]
-    BQ --> BC["Billing consumers: competing cùng một queue"]
+    IQ --> IC["Inventory consumers: competing on same queue"]
+    BQ --> BC["Billing consumers: competing on same queue"]
 ```
 
-Nếu hai services vô tình consume cùng một queue, `messages_ready=0` có thể là do service kia đã ACK message. Kiểm tra consumer registration, connection/user/client properties, delivery logs và side effects, không quy ngay cho TTL.
+If two services accidentally consume from the same queue, `messages_ready=0` may simply mean the other service ACKed the message. Check consumer registrations, connection/user/client properties, delivery logs, and side effects rather than jumping to TTL.
 
-### 11.2. Queue bị xóa, tự xóa hoặc hết hạn
+### 11.2. Queue Deleted, Auto-Deleted, or Expired
 
-- `auto-delete` queue có lifecycle gắn với consumers theo semantics RabbitMQ; khi queue bị xóa, messages trong đó cũng mất.
-- `exclusive` queue chỉ dùng cho connection chủ sở hữu, thường có lifecycle ngắn; khi connection đóng, resource có thể bị xóa.
-- `x-expires`/`expires` là **queue expiration**, khác message TTL.
-- `purge` và `delete` do người vận hành hoặc automation thực hiện là **thao tác thay đổi dữ liệu**, cần audit.
-- `RabbitAdmin`/topology provisioning có thể declare queue sai parameters; đừng xóa queue để “fix” `PRECONDITION_FAILED` nếu nó đang giữ dữ liệu.
+- An `auto-delete` queue has its lifecycle tied to consumers per RabbitMQ semantics; when the queue is deleted, its messages are lost too.
+- An `exclusive` queue is usable only by its owning connection and typically short-lived; when that connection closes, the queue can be deleted.
+- `x-expires`/`expires` is **queue expiration**, distinct from message TTL.
+- Operator- or automation-triggered `purge` and `delete` are **data-mutating operations** requiring audit logs.
+- `RabbitAdmin`/topology provisioning might declare queues with mismatched parameters; never delete a queue to "fix" `PRECONDITION_FAILED` if it holds data.
 
-Khi queue không tồn tại, phải điều tra **audit/definitions/IaC, app startup hooks, queue flags và phiên bản**; không suy rằng message đã expired.
+When a queue is missing, inspect **audit logs/definitions/IaC, app startup hooks, queue flags, and version**; do not assume messages expired.
 
-### 11.3. Queue max-length/overflow policy
+### 11.3. Queue Max-Length / Overflow Policy
 
-Queue có giới hạn:
+If a queue defines limits:
 
 ```text
 x-max-length
 x-max-length-bytes
-overflow = drop-head / reject-publish / reject-publish-dlx (nếu version hỗ trợ)
+overflow = drop-head / reject-publish / reject-publish-dlx (if supported by version)
 ```
 
-thì message có thể bị loại hoặc publisher bị từ chối theo chiến lược. Dead-lettering của overflow cũng cần DLX/routing phù hợp. Đọc policy và queue arguments, xem publisher NACK/return (nếu có theo semantics) và metrics `drop`/`dead-letter` của version. Không dùng queue `messages_ready` làm bằng chứng duy nhất.
+messages may be dropped or publishers rejected according to the strategy. Overflow dead-lettering also requires proper DLX/routing. Inspect policies and queue arguments, publisher NACKs/returns (if applicable), and version-specific `drop`/`dead-letter` metrics. Do not rely on queue `messages_ready` as your sole evidence.
 
-### 11.4. DLX chain hoặc retry queue đang giữ message
+### 11.4. A DLX Chain or Retry Queue Is Holding the Message
 
-Message đã được chuyển từ main queue sang retry queue/DLQ bởi reject, TTL hoặc một republisher ứng dụng. `messageId`/`correlationId` có thể còn, nhưng **queue name/routing key** thay đổi. Khi tìm, phải theo **tất cả các queue liên quan** qua routing/DLX topology:
+Messages may have moved from the main queue to a retry queue or DLQ via rejection, TTL, or an application republisher. `messageId`/`correlationId` may remain intact while the **queue name/routing key** changed. When searching, follow **all related queues** across the routing/DLX topology:
 
 ```text
 orders.main.q
-  -> orders.retry.q (delay TTL)
-  -> orders.main.q (retry bounded)
+  -> orders.retry.q (TTL delay)
+  -> orders.main.q (bounded retry)
   -> orders.failed.q (terminal DLQ)
 ```
 
-**Cảnh báo:** không thiết kế chu trình TTL/DLX lặp vô hạn để “đảm bảo retry” — có thể tạo hot loop, giữ backlog khổng lồ và không bao giờ có terminal failure. Cần attempts budget, idempotency, backoff và giám sát.
+**Warning:** Do not design an infinite TTL/DLX loop to "guarantee retries"—it can cause a hot loop, huge backlogs, and never reach terminal failure. Enforce an attempt budget, idempotency, backoff, and monitoring.
 
-### 11.5. Message non-persistent, classic queue/cluster failover
+### 11.5. Non-Persistent Messages, Classic Queue / Cluster Failover
 
-Message được publish `transient` vào một classic queue có thể không còn sau broker restart/crash theo durability semantics. Một queue `durable` chỉ lưu metadata tồn tại qua restart, **không tự biến mọi message transient thành persistent**. Với quorum queue, durability/replication semantics khác classic queue; benchmark/troubleshooting phải ghi rõ queue type và phiên bản.
+A `transient` message published to a classic queue may not survive a broker restart/crash under durability semantics. A `durable` queue only persists queue metadata across restarts; **it does not automatically turn transient messages into persistent ones**. Quorum queues have different durability and replication semantics from classic queues; benchmarks and troubleshooting must state the exact queue type and version.
 
-Nếu nghi mất message sau restart, đối chiếu publisher confirmations, delivery mode, queue type, replica majority, volume/storage và logs. Đừng nhầm tình huống này với sai binding hoặc autoAck.
+If you suspect message loss after a restart, correlate publisher confirmations, delivery mode, queue type, replica majority, storage/volumes, and logs. Do not confuse this with wrong bindings or `autoAck`.
 
-## 12. Một timeline điều tra không bỏ sót ranh giới
+## 12. An Investigation Timeline That Covers Every Boundary
 
 ```text
-T0  API/DB tạo logical eventId=evt-101
-T1  Outbox row persisted (nếu ứng dụng dùng outbox)
+T0  API/DB creates logical eventId=evt-101
+T1  Outbox row persisted (if the app uses an outbox)
 T2  Publisher publish attemptId=pub-1, exchange + routingKey
 T3  Broker publish outcome: ACK/NACK/returned/unknown
-T4  Queue nhận message? [có bằng chứng routing/topology]
-T5  Queue retention: TTL/max-length/DLX hay tồn tại?
+T4  Did the queue receive the message? [evidence from routing/topology]
+T5  Queue retention: TTL/max-length/DLX or still present?
 T6  Consumer delivery: queue/consumer/autoAck/manual ACK mode
 T7  Business DB commit: processed_event(eventId)?
-T8  Consumer ACK/NACK/requeue, hoặc mất connection
-T9  Retry/DLQ/các bản redelivery [nếu có]
+T8  Consumer ACK/NACK/requeue, or connection loss
+T9  Retry/DLQ/redeliveries [if any]
 ```
 
-Tại mỗi mốc, phân biệt **sự kiện đã quan sát** và **điều chỉ suy đoán**. Một log `send_success` không tự tạo bằng chứng T3–T8. Một ảnh queue depth=0 ở T10 cũng không tái hiện được toàn bộ lịch sử.
+At every step, separate **observed facts** from **guesses**. A `send_success` log does not fabricate proof for T3–T8. A queue depth=0 snapshot at T10 does not reconstruct the full history either.
 
-### 12.1. Logging contract tối thiểu
+### 12.1. Minimum Logging Contract
 
-| Log event | Các trường nên có | Điều tuyệt đối không nên suy ra |
+| Log Event | Recommended Fields | Never Infer From This Alone |
 | --- | --- | --- |
 | `rabbit.publish.attempt` | `eventId`, `attemptId`, vhost, exchange, key, type. | Broker accepted. |
 | `rabbit.publish.confirm_ack` | `eventId`, `attemptId`, return outcome, latency. | Consumer processed. |
-| `rabbit.publish.returned` | `eventId`, exchange, key, replyCode/replyText. | NACK luôn xảy ra. |
+| `rabbit.publish.returned` | `eventId`, exchange, key, replyCode/replyText. | NACK always occurred. |
 | `rabbit.consume.received` | `eventId`, correlationId, queue, redelivered, deliveryTag (channel-scoped). | DB committed. |
-| `rabbit.consume.failed` | eventId, errorClass, retryAttempt, queue. | Broker đã nack/requeue. |
-| `business.transaction.committed` | `eventId`, state change ID, transaction outcome. | Broker ACK được xác nhận. |
-| `rabbit.consume.ack_requested` | eventId, queue, channel scoped deliveryTag. | ACK đã tới broker chắc chắn. |
-| `rabbit.dlq.observed` | eventId, origin queue, death reason, policy/version. | Mọi events lỗi đều còn ở DLQ. |
+| `rabbit.consume.failed` | eventId, errorClass, retryAttempt, queue. | Broker nacked/requeued. |
+| `business.transaction.committed` | `eventId`, state change ID, transaction outcome. | Broker ACK confirmed. |
+| `rabbit.consume.ack_requested` | eventId, queue, channel-scoped deliveryTag. | ACK definitely reached broker. |
+| `rabbit.dlq.observed` | eventId, origin queue, death reason, policy/version. | All failed events remain in DLQ. |
 
-**Không log** password, token, private key, raw order/payment payload, AMQP URI chứa credential hoặc PII trong headers. ID dùng cho tìm kiếm không nên chứa dữ liệu cá nhân.
+**Never log** passwords, tokens, private keys, raw order/payment payloads, AMQP URIs containing credentials, or PII in headers. Searchable IDs should not contain personal data.
 
-### 12.2. Tracing không thay event ID
+### 12.2. Tracing Does Not Replace Event IDs
 
-Micrometer Observation/OpenTelemetry có thể propagate W3C `traceparent` từ publisher qua message headers tới listener. Tuy nhiên, trace có thể bị sampling, rơi vào retention timeout hoặc đứt khi message được republish qua bridge. Dùng `eventId`/`correlationId` để đối soát lịch sử, `traceId` để xem spans khi còn dữ liệu.
+Micrometer Observation/OpenTelemetry can propagate W3C `traceparent` from publisher through message headers to listener. However, traces can be sampled out, hit retention limits, or break when messages are republished across a bridge. Use `eventId`/`correlationId` to reconcile history, and `traceId` to inspect spans when available.
 
-## 13. Decision tree: khi queue trống thì hỏi điều gì trước?
+## 13. Decision Tree: When a Queue Is Empty, What to Ask First
 
 ```mermaid
 flowchart TD
-    A["Không thấy event ở queue đích"] --> B{"Đúng broker cluster/vhost/queue?"}
-    B -->|Không| C["Sửa scope theo effective application config"]
-    B -->|Có| D{"Có publish attempt + confirm evidence?"}
-    D -->|Không| E["Xem outbox/publisher logs, connection, error, pending confirms"]
-    D -->|Có| F{"Có basic.return / unroutable?"}
-    F -->|Có| G["Kiểm tra exchange, routing key, binding, alternate exchange"]
-    F -->|Không| H{"Queue có ready > 0?"}
-    H -->|Có| I["Message đang chờ; kiểm tra consumers/capacity"]
-    H -->|Không| J{"Unacknowledged > 0?"}
-    J -->|Có| K["Đã delivery; kiểm tra ACK mode, consumer, transaction, prefetch"]
-    J -->|Không| L{"DLQ/retry queue có event ID?"}
-    L -->|Có| M["Đọc x-death, TTL, reject, overflow, retry"]
-    L -->|Không| N["Đối soát commits/ACKs, TTL không DLX, purge/delete, queue policy"]
+    A["Event not visible in target queue"] --> B{"Right broker cluster/vhost/queue?"}
+    B -->|No| C["Fix scope using effective application config"]
+    B -->|Yes| D{"Publish attempt + confirm evidence present?"}
+    D -->|No| E["Check outbox/publisher logs, connection, errors, pending confirms"]
+    D -->|Yes| F{"Any basic.return / unroutable?"}
+    F -->|Yes| G["Check exchange, routing key, binding, alternate exchange"]
+    F -->|No| H{"Queue ready > 0?"}
+    H -->|Yes| I["Messages waiting; check consumers/capacity"]
+    H -->|No| J{"Unacknowledged > 0?"}
+    J -->|Yes| K["Delivered; check ACK mode, consumer, transaction, prefetch"]
+    J -->|No| L{"Event ID in DLQ/retry queue?"}
+    L -->|Yes| M["Inspect x-death, TTL, reject, overflow, retry"]
+    L -->|No| N["Reconcile commits/ACKs, TTL without DLX, purge/delete, queue policy"]
 ```
 
-Sơ đồ chỉ đưa **hướng điều tra ban đầu**. Một event có thể qua nhiều queues/republishes, và cùng lúc có message khác làm `ready/unacked` thay đổi. **Không suy trạng thái của một ID cụ thể từ counters tổng hợp**; cần kết hợp outbox, publisher logs, per-event consumer logs và trạng thái nghiệp vụ.
+This diagram gives only the **initial investigation direction**. An event can traverse multiple queues/republishes while other messages shift `ready/unacked`. **Never infer the state of a specific ID from aggregate counters**; combine outbox records, publisher logs, per-event consumer logs, and business state.
 
-### 13.1. Bốn câu hỏi ưu tiên trước khi mở rộng điều tra
+### 13.1. Four Priority Questions Before Expanding Scope
 
-1. **Đúng scope chưa?** Kiểm tra application actual endpoint/cluster, `virtual-host`, exchange, key, queue và tenant/environment. Trong staging/prod có thể có queue trùng tên nhưng dữ liệu khác.
-2. **Broker đã làm gì với publish?** Phân biệt send call, correlated confirm ACK/NACK/unknown và mandatory returns; tìm `attemptId`.
-3. **Queue đã làm gì với message?** Kiểm tra binding, TTL/overflow policies, DLX chain, queue type, x-death và thay đổi definitions.
-4. **Consumer đã làm gì?** Đếm competing consumers, ACK mode, redelivery, logs DB transaction, ACK timing và retries.
+1. **Is the scope right?** Verify actual application endpoint/cluster, `virtual-host`, exchange, key, queue, and tenant/environment. Staging/prod may share identical queue names with different data.
+2. **What did the broker do with the publish?** Distinguish send call, correlated confirm ACK/NACK/unknown, and mandatory returns; locate `attemptId`.
+3. **What did the queue do with the message?** Check bindings, TTL/overflow policies, DLX chain, queue type, `x-death`, and definition changes.
+4. **What did the consumer do?** Check competing consumer counts, ACK mode, redeliveries, DB transaction logs, ACK timing, and retries.
 
-### 13.2. Ma trận quyết định nhanh
+### 13.2. Quick Decision Matrix
 
-| Bằng chứng | Giả thuyết ưu tiên | Phép kiểm tra tiếp | Tuyệt đối tránh |
+| Evidence | Top Hypothesis | Next Verification | Strictly Avoid |
 | --- | --- | --- | --- |
-| `basic.return` với `NO_ROUTE` hoặc equivalent | Routing key/binding/vhost/alternate exchange. | `list_bindings` và exchange type, account đúng vhost. | Bật binding wildcard `#` vội để “làm hết lỗi”. |
-| Confirm ACK, không return, queue main trống | Đã route queue khác, consumed/expired/overflow, hoặc no mandatory returns. | Topology contract + consumers + TTL/DLX. | Kết luận đã xử lý nghiệp vụ. |
-| `ready=0`, `unacked>0` | Consumer giữ deliveries đang chờ ACK. | Prefetch/concurrency, DB latency, listener logs. | Purge queue để giảm số unacked. |
-| `ready=0`, `unacked=0`, DLQ tăng | Dead-letter do expire/reject/maxlen. | Read `x-death`/policy/headers, DLQ binding. | Replay toàn bộ DLQ khi chưa sửa nguyên nhân. |
-| Queue policy TTL 3s, consumer down 30s | Expired before delivery. | Correlate enqueue/expiry timestamps, DLQ và metrics. | Tăng timeout HTTP của consumer để sửa TTL. |
-| `autoAck=true`, handler crash | Premature ACK/no redelivery. | Java `basicConsume` boolean, Spring `NONE`, worker exception. | Cho rằng retry Spring sẽ gọi lại từ broker. |
-| Spring `AUTO`, method nuốt DB exception | Container ACK khi handler return bình thường. | Logs/transaction/exception handling. | Chỉ đổi sang `MANUAL` mà không sửa code/transaction. |
-| Consumer logs “success”, DB không có row | Commit rollback/async, log quá sớm, wrong DB/env. | Transaction boundaries, idempotency ledger, DB. | Dựa duy nhất log “received”. |
-| Cùng event ID xuất hiện hai lần sau retry | Publish unknown outcome hoặc consumer redelivery. | Outbox attempts, confirm/ACK logs, dedup constraints. | Đổi event ID mỗi retry và tạo side effect trùng. |
-| Queue biến mất sau restart | `auto-delete`, `exclusive`, `x-expires`, delete, ephemeral topology. | Queue arguments, audit/IaC/cluster. | Redeclare “trống” rồi tuyên bố event được phục hồi. |
-| Queue N=3 thiếu majority | Cluster/queue availability. | Queue member status, partitions, storage alarms. | `force_reset` hoặc discard replica tùy ý. |
-| `max-length` policy có hiệu lực | Drop-head/reject-publish policy. | Queue arguments/policy, overflow outcomes và DLQ. | Quy hết cho TTL. |
+| `basic.return` with `NO_ROUTE` or equivalent | Wrong routing key/binding/vhost/alternate exchange. | `list_bindings`, exchange type, right vhost account. | Adding wildcard `#` binding hastily to "stop errors." |
+| Confirm ACK, no return, main queue empty | Routed elsewhere, consumed/expired/overflowed, or mandatory returns disabled. | Topology contract + consumers + TTL/DLX. | Concluding business processing succeeded. |
+| `ready=0`, `unacked>0` | Consumers holding deliveries awaiting ACK. | Prefetch/concurrency, DB latency, listener logs. | Purging the queue to reduce unacked. |
+| `ready=0`, `unacked=0`, DLQ rising | Dead-lettered via expire/reject/maxlen. | Read `x-death`/policy/headers, DLQ binding. | Replaying the entire DLQ before fixing the root cause. |
+| Queue TTL policy 3s, consumer down 30s | Expired before delivery. | Correlate enqueue/expiry timestamps, DLQ, and metrics. | Raising consumer HTTP timeout to fix broker TTL. |
+| `autoAck=true`, handler crashed | Premature ACK/no redelivery. | Java `basicConsume` boolean, Spring `NONE`, worker exceptions. | Assuming Spring retry will redeliver from broker. |
+| Spring `AUTO`, method swallows DB exception | Container ACKs on normal return. | Logs/transaction/exception handling. | Switching to `MANUAL` without fixing code/transactions. |
+| Consumer logs "success", no DB row | Rollback/async commit, premature log, wrong DB/env. | Transaction boundaries, idempotency ledger, DB. | Relying solely on "received" log lines. |
+| Same event ID appears twice after retry | Unknown publish outcome or consumer redelivery. | Outbox attempts, confirm/ACK logs, dedup constraints. | Changing event ID per retry and causing duplicate side effects. |
+| Queue vanishes after restart | `auto-delete`, `exclusive`, `x-expires`, deletion, ephemeral topology. | Queue arguments, audit/IaC/cluster state. | Redeclaring an empty queue and claiming recovery. |
+| N=3 queue lacks majority | Cluster/queue availability issue. | Queue member status, partitions, storage alarms. | Running `force_reset` or discarding replicas arbitrarily. |
+| Active `max-length` policy | Drop-head/reject-publish policy triggered. | Queue arguments/policy, overflow outcomes, and DLQ. | Blaming everything on TTL. |
 
-### 13.3. Đừng tạo lỗi mới khi thu thập bằng chứng
+### 13.3. Do Not Cause New Failures While Gathering Evidence
 
-Các hành động rủi ro trong production:
+High-risk actions in production:
 
-- `rabbitmqctl purge_queue` hoặc xóa queue, vì có thể mất messages còn chờ xử lý.
-- `rabbitmqadmin get`/Management “Get messages” với ACK/auto-delete mode không phù hợp; đây là một **consume**, có thể làm thay đổi trạng thái.
-- Bật `autoAck=true` để “giải phóng backlog”: sẽ bỏ đảm bảo nhận lại khi consumer crash.
-- Tạm tắt TTL/DLX/queue limits trên tất cả queues mà không đánh giá rủi ro disk/memory.
-- Bật immediate requeue vô hạn trong lúc poison message chưa được xử lý.
-- Quên vhost khi list queues và vô tình thao tác trên vhost mặc định `/`.
+- Running `rabbitmqctl purge_queue` or deleting queues, which destroys pending messages.
+- Using `rabbitmqadmin get`/Management "Get messages" with inappropriate ACK/auto-delete modes; this is a **consume** that alters state.
+- Turning on `autoAck=true` to "clear backlog": removes redelivery safety if consumers crash.
+- Disabling TTL/DLX/queue limits globally without evaluating disk/memory risk.
+- Enabling infinite immediate requeue while a poison message remains unfixed.
+- Forgetting the vhost flag when listing queues and accidentally acting on the default `/` vhost.
 
-**Mẫu điều tra an toàn:** chụp read-only topology/policies/metrics → tìm logs theo event ID → kiểm tra DLQ/retry chain và business state → tái hiện trên lab → phê duyệt fix → giám sát outcome. Không có lý do nào buộc phải purge data chỉ để nhìn rõ nguyên nhân.
+**Safe investigation pattern:** take read-only topology/policy/metric snapshots → search logs by event ID → inspect DLQ/retry chain and business state → reproduce in lab → approve fix → monitor outcome. There is never a reason to purge data solely to see the root cause.
 
-## 14. Phân biệt TTL/ACK với lỗi broker khi failover
+## 14. Distinguishing TTL/ACK Issues from Broker Failover Bugs
 
-Một queue không còn message sau rolling restart có thể kết hợp nhiều yếu tố:
+An empty queue after a rolling restart can involve several factors combined:
 
-| Mốc | Tình huống | Điều tra |
+| Step | Scenario | Investigation |
 | --- | --- | --- |
-| T0 | Event persistent được publish; confirm chưa đến client. | Outcome unknown, không chắc broker chưa nhận. |
-| T1 | Queue leader đổi; client reconnect. | Quorum majority/leader, logs, publisher retries. |
-| T2 | Consumer nhận delivery trong chế độ autoAck=true. | Broker không còn chờ consumer ACK; nếu consumer chết sau delivery thì có thể mất work. |
-| T3 | Một event khác chờ quá TTL khi consumers down. | Kiểm tra DLQ/expired metrics và queue TTL policies. |
-| T4 | Publisher retry vì timeout, tạo duplicate event. | Giữ logical event ID, consumer idempotency. |
+| T0 | Persistent event published; confirm never reached client. | Unknown outcome; do not assume broker never received it. |
+| T1 | Queue leader changes; client reconnects. | Quorum majority/leader, logs, publisher retries. |
+| T2 | Consumer receives delivery under `autoAck=true`. | Broker no longer waits for consumer ACK; work can be lost if consumer dies post-delivery. |
+| T3 | Another event waits past TTL while consumers are down. | Check DLQ/expired metrics and queue TTL policies. |
+| T4 | Publisher retries on timeout, producing a duplicate event. | Keep logical event ID stable; rely on consumer idempotency. |
 
-**Một incident có thể đồng thời có unroutable, expired và autoAck.** Đừng cố gắn toàn bộ sự cố vào một nguyên nhân vì dễ bỏ sót nguồn mất dữ liệu khác.
+**A single incident can simultaneously involve unroutable publishes, TTL expiry, and autoAck.** Do not force everything onto one cause and miss another source of data loss.
 
-### 14.1. Quorum queue không sửa được sơ suất ở ứng dụng
+### 14.1. Quorum Queues Cannot Fix Application Oversights
 
-Quorum queue cung cấp replicated log, majority và các tính năng độ tin cậy theo version, nhưng:
+Quorum queues provide a replicated log, majority consensus, and version-specific reliability features, yet:
 
-- Nếu publish không route vào queue, replication không có dữ liệu để bảo vệ.
-- Nếu TTL hợp lệ làm message expire, nhiều replicas **không ngăn** cơ chế expiry.
-- Nếu consumer dùng noAck/autoAck=true, quorum queue vẫn coi delivery không chờ ACK nghiệp vụ.
-- Nếu producer chưa xác minh confirm/returns, application vẫn có unknown/unroutable outcome.
-- Nếu consumer không idempotent, redelivery sau crash vẫn có thể tạo side effect lặp.
+- If a publish fails to route into the queue, replication has nothing to protect.
+- If a valid TTL expires a message, having multiple replicas **does not stop** expiration.
+- If a consumer uses `noAck`/`autoAck=true`, a quorum queue still treats delivery as requiring no business ACK.
+- If the producer ignores confirms/returns, the application still faces unknown/unroutable outcomes.
+- If the consumer is not idempotent, redelivery after a crash can still create duplicate side effects.
 
-Vì vậy không có lựa chọn “dùng quorum queue rồi không cần xác nhận, retry và idempotency”.
+There is no option to "just use quorum queues and skip confirmations, retries, and idempotency."
 
-### 14.2. Audit thay đổi topology là bằng chứng quan trọng
+### 14.2. Topology Change Audits Are Critical Evidence
 
-Giữa T0 và T1, một deployment hoặc automation có thể thay:
+Between T0 and T1, a deployment or automation run may have changed:
 
-- Binding key/exchange type/alternate exchange.
-- Queue `x-arguments`/policy TTL, DLX, max-length hoặc overflow.
-- `@RabbitListener` queue name, vhost, acknowledgement mode, concurrency.
+- Binding keys, exchange types, or alternate exchanges.
+- Queue `x-arguments`/policies for TTL, DLX, max-length, or overflow.
+- `@RabbitListener` queue names, vhost, acknowledgement mode, or concurrency.
 - User write/read permissions.
-- Queue declarations dùng `auto-delete`/`exclusive`.
+- Queue declarations using `auto-delete`/`exclusive`.
 
-Lưu change IDs, phiên bản cấu hình/IaC, thời điểm áp dụng policy và application image digest. Khi tìm nguyên nhân, so sánh **trạng thái tại thời điểm sự cố** với trạng thái hiện tại; một screenshot sau khi rollback không chứng minh binding lúc publish cũng giống thế.
+Record change IDs, config/IaC versions, policy application timestamps, and application image digests. When performing RCA, compare **the state at the time of the incident** against the current state; a post-rollback screenshot does not prove bindings were identical at publish time.
 
-## 15. Metrics đúng để phát hiện “message biến mất”
+## 15. The Right Metrics to Detect "Disappearing Messages"
 
-| Tập tín hiệu | Ý nghĩa | Vai trò trong điều tra |
+| Signal Group | Meaning | Role in Investigation |
 | --- | --- | --- |
-| Publisher attempted/s | Số lần ứng dụng gọi publish. | Đầu vào quan sát, có thể bao gồm retry trùng. |
-| Correlated valid confirm ACK/s | Broker xác nhận publish và không returned theo contract. | Bước xác nhận broker, không bằng business completed. |
-| Publisher NACK/returned/unknown/s | Nhận dạng unroutable/reliability errors. | Tìm sai binding hoặc mạng/failover. |
-| Queue publish/incoming, deliver/ack rates | Số messages vào/giao/được ACK theo queue. | Phân biệt messages bị route sai với đã giao và ACK. |
-| `messages_ready` / `unacknowledged` | Trạng thái hiện tại chờ giao và đang chờ ACK. | Không xác định trực tiếp một event ID riêng. |
-| Expired/dead-lettered/dropped counters | Broker loại/chuyển message theo nguyên nhân. | Kiểm tra TTL, overflow và DLQ pipeline. |
-| Consumer processed/failed, DB committed/s | Kết quả handler/DB thực. | Phân biệt autoAck sớm với hoàn tất nghiệp vụ. |
-| DLQ ready + oldest age | Số message lỗi còn chờ xử lý, freshness. | Phát hiện expiry/rejected/retry loops. |
-| Queue max-length, disk/memory alarms | Ranh giới capacity và flow control. | Không nhầm overflow với TTL/ACK. |
-| Idempotency duplicate detection | Event đã từng commit. | Chứng minh retry/redelivery không làm side effect trùng. |
+| Publisher attempted/s | Rate of application publish calls. | Observation baseline; may include duplicate retries. |
+| Correlated valid confirm ACK/s | Broker confirmed publish without return per contract. | Broker confirmation milestone; does not equal business completed. |
+| Publisher NACK/returned/unknown/s | Identifies unroutable or reliability errors. | Catches wrong bindings or network/failover failures. |
+| Queue publish/incoming, deliver/ack rates | Messages entering, delivered from, and ACKed per queue. | Separates misrouted messages from delivered and ACKed ones. |
+| `messages_ready` / `unacknowledged` | Current counts waiting for delivery vs awaiting ACK. | Does not directly identify an individual event ID. |
+| Expired/dead-lettered/dropped counters | Broker discarding/rerouting messages by reason. | Verifies TTL, overflow, and DLQ pipelines. |
+| Consumer processed/failed, DB committed/s | Actual handler and DB outcomes. | Separates premature autoAck from real business completion. |
+| DLQ ready + oldest age | Failed messages waiting for handling and their freshness. | Surfaces expiry, rejections, and retry loops. |
+| Queue max-length, disk/memory alarms | Capacity bounds and flow control. | Prevents confusing overflow with TTL/ACK. |
+| Idempotency duplicate detection | Events previously committed. | Proves retries/redeliveries caused no duplicate side effects. |
 
-Tên metric **chính xác** tùy RabbitMQ Prometheus plugin, Spring AMQP/Micrometer và queue type/version; không giả định tất cả counters đều có cùng tên ở mọi deployment. Metrics tổng hợp cần được kết hợp **logs có `eventId`** để tìm một sự kiện cụ thể.
+Exact metric names depend on the RabbitMQ Prometheus plugin, Spring AMQP/Micrometer, and queue type/version; do not assume identical counter names across every deployment. Aggregate metrics must be paired with **logs containing `eventId`** to trace a specific event.
 
-### 15.1. Tránh metric label cardinality cao
+### 15.1. Avoid High-Cardinality Metric Labels
 
-`eventId`/`messageId`/`correlationId`/`traceId` không nên dùng làm label cho mọi Prometheus counter vì mỗi event có thể tạo series mới, gây áp lực lưu trữ và RAM.
+`eventId`, `messageId`, `correlationId`, or `traceId` must not be used as labels on every Prometheus counter because each event creates a new time series, straining storage and RAM.
 
 ```text
-# Nên: các dimensions hữu hạn (ví dụ minh họa, không phải metric có sẵn).
+# Good: bounded dimensions (illustrative example, not a built-in metric).
 messaging_publish_outcome_total{
   service="order-publisher",
   exchange="orders.events.x",
@@ -1194,31 +1194,31 @@ messaging_publish_outcome_total{
   environment="staging"
 }
 
-# Tránh dùng cho mỗi event:
+# Avoid using per-event IDs:
 messaging_publish_outcome_total{eventId="evt-each-message-uuid"}
 ```
 
-### 15.2. Alert không chỉ dựa trên queue depth
+### 15.2. Alerts Beyond Queue Depth Alone
 
-Những mẫu alert bổ sung:
+Additional alert patterns:
 
-1. `publisher_returned_rate > 0` bất thường sau rollout topology.
-2. Tỷ lệ messages expired/dead-lettered tăng so baseline.
-3. `consumer DB commit rate` giảm nhưng queue ACK rate không giảm tương ứng, gợi ý ACK quá sớm/handler nuốt lỗi hoặc sự kiện không còn cần xử lý theo contract.
-4. `messages_unacknowledged` tăng trong khi consumer processing duration p99 xấu.
-5. `DLQ oldest age` vượt ngưỡng, messages lỗi không được triage.
-6. Outbox pending age tăng dù publisher logs “send success”.
-7. Number of active consumers thay đổi bất thường hoặc xuất hiện consumer user/app không đúng quyền sở hữu queue.
+1. Abnormal `publisher_returned_rate > 0` after a topology rollout.
+2. Rise in expired/dead-lettered message rate over baseline.
+3. `consumer DB commit rate` drops without a matching drop in queue ACK rate—suggesting premature ACKs, swallowed errors, or events skipped by contract.
+4. `messages_unacknowledged` rising while consumer processing duration p99 degrades.
+5. `DLQ oldest age` exceeding threshold, meaning failed messages are not being triaged.
+6. Outbox pending age growing even though publisher logs show "send success."
+7. Unusual change in active consumer count or an unexpected user/app consuming a queue.
 
-**Cần baseline và điều kiện nghiệp vụ**: Một queue dùng autoAck cho best-effort telemetry không nên bị alert như queue thanh toán yêu cầu không mất event. Cảnh báo phải phản ánh contract thực tế.
+**Baseline and business context matter:** a queue using `autoAck` for best-effort telemetry should not alert identically to a payments queue requiring zero event loss. Alerts must reflect the real contract.
 
-## 16. Lab tái hiện ba nguyên nhân mất message
+## 16. Lab: Reproducing All Three Causes of Message Loss
 
-**Phạm vi:** RabbitMQ lab riêng với vhost test `orders`, không dùng production. Các bước sau có thể dùng Java 17+, Spring Boot 3.x/Spring AMQP 3.x và RabbitMQ broker có Management plugin để dễ quan sát; phiên bản khác phải kiểm tra tên CLI/options.
+**Scope:** Isolated lab RabbitMQ instance with test vhost `orders`; never use production. The following steps can use Java 17+, Spring Boot 3.x/Spring AMQP 3.x, and a RabbitMQ broker with the Management plugin for easy inspection; verify CLI names/options on other versions.
 
-### 16.1. Chuẩn bị broker riêng
+### 16.1. Preparing an Isolated Broker
 
-Một ví dụ Compose dùng port chỉ bind loopback trên host; credentials lấy từ môi trường/secret:
+Example Compose file binding ports strictly to host loopback with credentials passed via environment/secrets:
 
 ```yaml
 services:
@@ -1239,13 +1239,13 @@ volumes:
   rabbitmq-diagnostics-data:
 ```
 
-Đây là cấu hình lab single-node, **không** có quorum redundancy/TLS. Production cần pin RabbitMQ image version/digest đã kiểm thử, storage, TLS, access control, monitoring và replica strategy riêng. Với Docker Compose, tên service `rabbitmq` được resolve từ các containers cùng Compose network; ứng dụng Java chạy trên host dùng `127.0.0.1:5672` trong ví dụ.
+This is a single-node lab configuration with **no** quorum redundancy or TLS. Production requires pinning a tested RabbitMQ image version/digest, dedicated storage, TLS, access control, monitoring, and a replica strategy. In Docker Compose, the service name `rabbitmq` resolves from containers on the same Compose network; Java apps running on the host connect to `127.0.0.1:5672` in this example.
 
-**Lưu ý volume có dữ liệu:** biến `RABBITMQ_DEFAULT_USER/PASS/VHOST` thường chỉ ảnh hưởng bootstrap ban đầu, không tự ghi đè users/vhosts đã tồn tại trên volume. Không kết luận auth sai chỉ vì đổi giá trị environment ở lần chạy thứ hai. Dọn dẹp volume lab chỉ theo chỉ dẫn của người quản lý môi trường và khi xác nhận không còn dữ liệu cần giữ.
+**Data volume note:** `RABBITMQ_DEFAULT_USER/PASS/VHOST` normally apply only during initial bootstrap and do not overwrite existing users/vhosts on a persisted volume. Do not assume auth is broken just because changing environment variables on a second run has no effect. Clean up lab volumes only as directed by the environment owner once confirmed no needed data remains.
 
-### 16.2. Dependencies và cấu hình Spring Boot
+### 16.2. Dependencies and Spring Boot Configuration
 
-Với Maven dùng Spring Boot parent/BOM quản lý versions:
+With Maven using the Spring Boot parent/BOM to manage versions:
 
 ```xml
 <dependencies>
@@ -1265,10 +1265,10 @@ Với Maven dùng Spring Boot parent/BOM quản lý versions:
 </dependencies>
 ```
 
-Chạy `LabTopology` và `TtlLabTopology` ở profile `local`, bảo đảm account lab có quyền declare topology:
+Run `LabTopology` and `TtlLabTopology` under the `local` profile, ensuring the lab account has permission to declare topology:
 
 ```yaml
-# application-local.yml — dùng cùng thuộc tính broker ở mục 5.
+# application-local.yml — uses the same broker properties from Section 5.
 spring:
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
@@ -1286,130 +1286,130 @@ spring:
         default-requeue-rejected: false
 ```
 
-**Chọn consumer theo profile:** `OrderListener` có `@Profile("auto-consumer")` và `ManualOrderListener` có `@Profile("manual-consumer")`. Trong mỗi thí nghiệm chỉ kích hoạt **một** profile listener hoặc không kích hoạt profile listener nào. Nếu bật cả hai, chúng cạnh tranh trên cùng main queue; số liệu test có thể bị sai.
+**Selecting consumers via profiles:** `OrderListener` uses `@Profile("auto-consumer")` and `ManualOrderListener` uses `@Profile("manual-consumer")`. In each experiment, activate **only one** listener profile—or none at all. Enabling both causes them to compete on the same main queue and skew test metrics.
 
-Ví dụ khi muốn quan sát TTL và binding mà **không có consumer main queue**:
+Example when observing TTL and bindings **without any main-queue consumer**:
 
 ```text
 spring.profiles.active=local
 ```
 
-Khi muốn dùng Spring AUTO consumer:
+When using the Spring AUTO consumer:
 
 ```text
 spring.profiles.active=local,auto-consumer
 ```
 
-Khi muốn dùng manual listener:
+When using the manual listener:
 
 ```text
 spring.profiles.active=local,manual-consumer
 ```
 
-Những ví dụ listener cần một `OrderProcessor` bean/DB fixture được triển khai theo contract. Nếu không có processor, Spring app sẽ fail startup — không tự khai báo rằng các đoạn class rời rạc đã tạo nên một ứng dụng hoàn chỉnh.
+These listener examples require an `OrderProcessor` bean/DB fixture implemented to contract. Without the processor, the Spring app will fail startup—do not claim these standalone class snippets form a complete runnable project.
 
-### 16.3. Test sai binding, không có consumer
+### 16.3. Testing Wrong Binding with No Consumer
 
-1. Xác minh direct exchange `diag.orders.events.x`, binding key `orders.created` tới `diag.orders.created.q` trong vhost `orders`.
-2. Chạy publisher trong profile `local`, không kích hoạt consumer.
-3. Gửi `evt-route-ok-1` tới key `orders.created` và `evt-route-bad-1` tới key `orders.created.v2`.
-4. Quan sát `CorrelationData` future, returned outcome và queue ready.
-5. So sánh routing log và `rabbitmqctl list_bindings -p orders`.
+1. Verify direct exchange `diag.orders.events.x` with binding key `orders.created` to `diag.orders.created.q` in vhost `orders`.
+2. Run the publisher under profile `local` with no consumer active.
+3. Send `evt-route-ok-1` with key `orders.created` and `evt-route-bad-1` with key `orders.created.v2`.
+4. Observe the `CorrelationData` future, returned outcome, and queue ready count.
+5. Compare routing logs against `rabbitmqctl list_bindings -p orders`.
 
-Kỳ vọng:
+Expected:
 
-| Event | Routing key | Confirm | Return | Queue chính |
+| Event | Routing Key | Confirm | Return | Main Queue |
 | --- | --- | --- | --- | --- |
-| `evt-route-ok-1` | `orders.created` | Thường ACK khi broker khỏe. | Không returned. | Có message ready nếu không consumer/TTL khác. |
-| `evt-route-bad-1` | `orders.created.v2` | Vẫn có thể ACK. | **Returned** với mandatory, nếu không alternate exchange/binding khác. | Không nhận message. |
+| `evt-route-ok-1` | `orders.created` | Normally ACK when broker is healthy. | Not returned. | Message sits in ready if no consumer/TTL applies. |
+| `evt-route-bad-1` | `orders.created.v2` | Can still ACK. | **Returned** with mandatory if no alternate exchange/other binding matches. | Does not receive the message. |
 
-**Kết luận:** confirm ACK không chứng minh event đi tới queue đích; mandatory returns và binding test phân biệt routing failure.
+**Conclusion:** Confirm ACK does not prove an event reached the target queue; mandatory returns and binding tests isolate routing failures.
 
-### 16.4. Test TTL và DLQ, không có consumer
+### 16.4. Testing TTL and DLQ with No Consumer
 
-1. Dùng `TtlLabTopology` tạo main queue `diag.ttl.q` có TTL 3.000 ms và DLX `diag.ttl.dlx`.
-2. Không tạo listener trên `diag.ttl.q` trong lab.
-3. Publish message `evt-ttl-test-101` với per-message `expiration="1000"`.
-4. Poll metrics/queue trạng thái trong cửa sổ hợp lý (ví dụ tối đa 15–30 giây trong lab), không assert cứng ở mốc 1.000 ms.
-5. Đọc **headers được redacted** của message tại DLQ bằng công cụ test tiêu thụ an toàn, xác định `x-death` reason `expired`.
+1. Use `TtlLabTopology` to create main queue `diag.ttl.q` with 3,000 ms TTL and DLX `diag.ttl.dlx`.
+2. Do not attach any listener to `diag.ttl.q` in the lab.
+3. Publish message `evt-ttl-test-101` with per-message `expiration="1000"`.
+4. Poll metrics/queue status over a reasonable window (e.g., up to 15–30 seconds in lab); do not assert strictly at 1,000 ms.
+5. Inspect **redacted headers** of the message in the DLQ with a safe test consumer and verify `x-death` reason `expired`.
 
-Kỳ vọng: message rời main queue theo TTL chặt hơn, có thể xuất hiện ở terminal DLQ khi DLX/binding và broker hoạt động đúng. Nếu DLQ không có, phải kiểm tra DLX, routing, queue readiness và dead-letter failures; **đừng mặc định message chưa từng được publish**.
+Expected: the message leaves the main queue under the stricter TTL and should appear in the terminal DLQ when DLX/bindings and broker are functioning properly. If absent from the DLQ, check DLX, routing, queue readiness, and dead-letter failures; **do not assume it was never published**.
 
-### 16.5. Test Java Client `autoAck=true`
+### 16.5. Testing Java Client `autoAck=true`
 
-1. Dùng queue test khác (không dùng chung với listeners đang chạy).
-2. Gửi event `evt-autoack-loss-1` và xác minh publisher confirm.
-3. Khởi động raw Java consumer với `basicConsume(queue, true, ...)`.
-4. Trong callback test, cố ý làm business handler ném exception **sau delivery**, chỉ trong một process lab cô lập.
-5. Quan sát queue `ready/unacked` và processed-event ledger.
+1. Use a separate test queue (not shared with running listeners).
+2. Send event `evt-autoack-loss-1` and verify publisher confirm.
+3. Start a raw Java consumer with `basicConsume(queue, true, ...)`.
+4. In the test callback, deliberately make the business handler throw an exception **after delivery** inside an isolated lab process.
+5. Observe queue `ready/unacked` counts and the processed-event ledger.
 
-Kỳ vọng: broker không chờ explicit ACK; một lỗi business sau delivery có thể khiến event **không còn trong queue**, không có DB commit và không được broker requeue chỉ vì handler exception.
+Expected: the broker does not wait for an explicit ACK; a post-delivery business error can leave the event **absent from the queue**, uncommitted in the DB, and not requeued by the broker on handler exception alone.
 
-**Không dùng sự kiện thanh toán/thực đơn hàng để thử case này**. Trong chương trình demo, không bắt buộc `System.exit` hay kill broker; có thể làm handler ném exception có kiểm soát. Tránh để test autoAck đang chạy đồng thời với manual consumer trên cùng queue.
+**Never use real payment/order events for this test.** In a demo program, calling `System.exit` or killing the broker is unnecessary; simply throwing a controlled exception from the handler suffices. Avoid running an `autoAck` test alongside a manual consumer on the same queue.
 
-### 16.6. Test Spring `AUTO`, `NONE` và `MANUAL`
+### 16.6. Testing Spring `AUTO`, `NONE`, and `MANUAL`
 
-| Cấu hình / hành động | Kỳ vọng |
+| Configuration / Action | Expected Behavior |
 | --- | --- |
-| Spring `NONE`, handler fail sau delivery. | Không có broker-side pending ACK; có nguy cơ silent loss. |
-| Spring `AUTO`, handler success sau DB commit. | Container ACK khi listener thành công theo lifecycle. |
-| Spring `AUTO`, handler ném exception. | Retry/error-handler/requeue/reject theo cấu hình, **không** mặc nhiên ACK thành công. |
-| Spring `AUTO`, handler nuốt DB exception và return. | Container có thể ACK dù DB chưa commit — bug ở application code. |
-| Spring `MANUAL`, `basicAck` sau commit. | Có đường explicit ACK; cần dedup vì crash trước broker nhận ACK. |
-| Spring `MANUAL`, `basicNack(requeue=false)`. | Có thể dead-letter nếu queue có DLX/route phù hợp, nếu không thì drop. |
-| Spring `MANUAL`, `basicNack(requeue=true)` liên tục. | Có thể tạo hot retry loop, cần backoff/attempt budget thay vì bật vô hạn. |
+| Spring `NONE`, handler fails after delivery. | No broker-side pending ACK; risk of silent loss. |
+| Spring `AUTO`, handler succeeds after DB commit. | Container ACKs upon listener success per lifecycle. |
+| Spring `AUTO`, handler throws exception. | Retry/error-handler/requeue/reject per config; **does not** implicitly ACK success. |
+| Spring `AUTO`, handler swallows DB exception and returns. | Container may ACK despite uncommitted DB—application code bug. |
+| Spring `MANUAL`, `basicAck` after commit. | Explicit ACK path; still needs deduplication for crashes before broker receives ACK. |
+| Spring `MANUAL`, `basicNack(requeue=false)`. | Can dead-letter if queue has matching DLX/route; otherwise dropped. |
+| Spring `MANUAL`, continuous `basicNack(requeue=true)`. | Can trigger a hot retry loop; use backoff/attempt budget instead of infinite requeue. |
 
-Với Spring AUTO, nên kiểm tra `default-requeue-rejected`, retry interceptor/recoverer, error handler, listener type (simple/direct) và transaction context. Hai app có cùng `AcknowledgeMode.AUTO` nhưng error handling khác nhau có thể có kết quả khác.
+With Spring AUTO, also inspect `default-requeue-rejected`, retry interceptor/recoverer, error handler, listener type (`simple`/`direct`), and transaction context. Two apps both using `AcknowledgeMode.AUTO` with different error handling can behave differently.
 
-### 16.7. Test một message đã commit nhưng ACK không đến
+### 16.7. Testing a Committed Message Whose ACK Never Arrives
 
-1. Consumer lab manual ACK ghi `processed_event(eventId)` và business state trong một transaction.
-2. Tạo fault tại ranh giới **sau DB commit, trước khi ACK được broker ghi nhận** bằng cơ chế test kiểm soát.
-3. Khi connection/channel được phục hồi, message có thể được redeliver với delivery tag mới.
-4. Consumer thấy `eventId` đã xử lý, không thực hiện side effect lần nữa và ACK delivery mới.
+1. The manual-ACK lab consumer writes `processed_event(eventId)` and business state in a single transaction.
+2. Inject a controlled test fault at the boundary **after DB commit, before the broker records the ACK**.
+3. Once connection/channel recovers, the message can be redelivered with a new delivery tag.
+4. The consumer finds `eventId` already processed, skips repeating the side effect, and ACKs the new delivery.
 
-Đây là **bằng chứng idempotency**, không phải thông điệp “at least once đảm bảo không có message trùng”. Nếu consumer không có durable dedup store, kết quả double charge/double decrement là rủi ro nghiệp vụ thực.
+This is **proof of idempotency**, not a claim that "at-least-once guarantees zero duplicates." Without a durable deduplication store, double charges or double inventory deductions are real business risks.
 
-## 17. Ma trận kiểm thử hồi quy: lỗi nào cần chặn ở CI/staging?
+## 17. Regression Test Matrix: Which Failures Must CI/Staging Block?
 
-Tất cả test dưới đây chạy trên broker test/namespace cô lập. Nếu dùng RabbitMQ Testcontainers, đảm bảo container image và application Spring AMQP đúng version, topology fixture và thời gian polling có deadline.
+Run all tests below against an isolated test broker/namespace. When using RabbitMQ Testcontainers, verify matching container image and Spring AMQP versions, topology fixtures, and bounded polling deadlines.
 
-| ID | Case | Bằng chứng PASS |
+| ID | Case | Passing Evidence |
 | --- | --- | --- |
-| **T01** | Publish direct exchange/key/binding đúng. | Confirm ACK + không returned, event tới đúng queue. |
-| **T02** | Direct exchange key sai. | Mandatory basic.return, không đánh dấu delivered. |
-| **T03** | Topic exchange `orders.*` vs `orders.#`. | Routing đúng ngữ nghĩa từng wildcard. |
-| **T04** | Fanout exchange thiếu binding. | Không có bản ở queue chưa bind; binding fixture phát hiện. |
-| **T05** | Producer và consumer khác vhost. | Test fail với mismatch, không tự sửa bằng tạo queue prod. |
-| **T06** | Default exchange `""` với queue-name routing key. | Đến queue theo tên; key event type sai không route. |
-| **T07** | `mandatory=false` trên unroutable message. | Có thể confirm ACK mà queue không nhận; app không suy success sai. |
-| **T08** | `mandatory=true` và publisher returns. | Returned event được log với attempt ID; ACK không coi success. |
-| **T09** | Alternate exchange có route fallback. | Event vào fallback queue nếu topology route được; không kỳ vọng return sai. |
-| **T10** | Queue-level TTL 3.000 ms, không consumer. | Message expire theo semantics version, có DLQ nếu cấu hình. |
-| **T11** | Per-message TTL 1.000 ms. | Không áp `expiration="1s"` sai định dạng; expire có deadline test. |
-| **T12** | Queue TTL 10.000 ms + per-message TTL 3.000 ms. | Giới hạn chặt hơn có hiệu lực theo queue type/version. |
-| **T13** | Policy TTL áp lên queue đã tồn tại. | Đọc policy/arguments thật; app phát hiện config drift. |
-| **T14** | DLX binding sai. | DLQ không nhận như mong đợi, monitor/routing test phát hiện. |
-| **T15** | DLQ có `x-death` reason expired. | Phân biệt `expired` với `rejected` trong log/quarantine. |
-| **T16** | Queue max-length/overflow. | Phân loại overflow/reject/drop khác TTL. |
-| **T17** | Queue `x-expires`/auto-delete/exclusive lifecycle. | Phân biệt xóa queue với message TTL; không dùng production. |
-| **T18** | Java `basicConsume(..., true, ...)`, handler fail. | Thể hiện nguy cơ không redeliver dù chưa business commit. |
-| **T19** | Spring `acknowledge-mode: none`. | Phân biệt broker autoAck với Spring AUTO. |
-| **T20** | Spring `acknowledge-mode: auto`, handler success. | Container-controlled ACK sau handler, DB commit đúng. |
-| **T21** | Spring AUTO, handler throw/retry. | Reject/requeue/DLQ đúng cấu hình, không ACK sớm. |
-| **T22** | Spring AUTO, handler nuốt exception. | Test phát hiện DB chưa commit dù message đã ACK. |
-| **T23** | Spring MANUAL, ACK sau commit. | Manual ACK đúng channel/deliveryTag, idempotency. |
-| **T24** | Manual NACK requeue=false có DLX. | Message vào terminal DLQ theo thiết kế. |
-| **T25** | Crash sau DB commit trước ACK. | Redelivery không tạo duplicate side effect. |
-| **T26** | Hai consumers nhầm dùng một queue. | Chỉ một consumer nhận mỗi delivery; contract fanout bị test phát hiện. |
-| **T27** | Prefetch cao, messages_ready=0, unacked>0. | Runbook không kết luận lost, đo consumer ACK/commit. |
-| **T28** | Confirm unknown sau connection loss. | Retry cùng event ID, attempt ID khác và dedup tại consumer. |
-| **T29** | DLQ message replay sau fix schema. | Replay bounded/idempotent, không loop vô hạn. |
-| **T30** | Quorum queue leader failover. | Phân biệt quorum availability, consumer redelivery và TTL/routing. |
+| **T01** | Direct exchange/key/binding match. | Confirm ACK + no return, event reaches target queue. |
+| **T02** | Wrong direct exchange key. | Mandatory `basic.return`, not marked delivered. |
+| **T03** | Topic exchange `orders.*` vs `orders.#`. | Routing respects exact wildcard semantics. |
+| **T04** | Fanout exchange missing binding. | Unbound queue receives nothing; caught by binding fixture. |
+| **T05** | Producer and consumer on different vhosts. | Test fails on mismatch rather than auto-creating prod queues. |
+| **T06** | Default exchange `""` with queue-name key. | Reaches named queue; event-type key does not route. |
+| **T07** | `mandatory=false` on unroutable message. | Confirm ACK may arrive while queue receives nothing; app avoids false success. |
+| **T08** | `mandatory=true` and publisher returns. | Returned event logged with attempt ID; ACK not treated as success. |
+| **T09** | Alternate exchange fallback route. | Event lands in fallback queue when routable; unexpected return not asserted. |
+| **T10** | Queue-level TTL 3,000 ms, no consumer. | Message expires per version semantics, moves to DLQ if configured. |
+| **T11** | Per-message TTL 1,000 ms. | Avoids invalid `"1s"` format; expiry verified with test deadline. |
+| **T12** | Queue TTL 10,000 ms + per-message TTL 3,000 ms. | Stricter limit takes effect per queue type/version. |
+| **T13** | TTL policy applied to existing queue. | Reads actual policy/arguments; app detects config drift. |
+| **T14** | Misconfigured DLX binding. | DLQ misses message as expected, caught by monitor/routing test. |
+| **T15** | DLQ shows `x-death` reason `expired`. | Distinguishes `expired` from `rejected` in logs/quarantine. |
+| **T16** | Queue max-length/overflow. | Distinguishes overflow/reject/drop from TTL. |
+| **T17** | Queue `x-expires`/auto-delete/exclusive lifecycle. | Distinguishes queue deletion from message TTL; banned in production. |
+| **T18** | Java `basicConsume(..., true, ...)`, handler fails. | Demonstrates risk of no redelivery despite failed business commit. |
+| **T19** | Spring `acknowledge-mode: none`. | Distinguishes broker autoAck from Spring AUTO. |
+| **T20** | Spring `acknowledge-mode: auto`, handler succeeds. | Container-controlled ACK after handler, DB committed properly. |
+| **T21** | Spring AUTO, handler throws/retries. | Reject/requeue/DLQ per config; no premature ACK. |
+| **T22** | Spring AUTO, handler swallows exception. | Test catches uncommitted DB despite message ACK. |
+| **T23** | Spring MANUAL, ACK after commit. | Manual ACK on right channel/deliveryTag with idempotency. |
+| **T24** | Manual NACK `requeue=false` with DLX. | Message enters terminal DLQ as designed. |
+| **T25** | Crash after DB commit before ACK. | Redelivery creates zero duplicate side effects. |
+| **T26** | Two consumers mistakenly share one queue. | Only one consumer receives each delivery; test catches broken fanout contract. |
+| **T27** | High prefetch, `messages_ready=0`, `unacked>0`. | Runbook avoids false "lost" claim; measures consumer ACK/commit. |
+| **T28** | Unknown confirm after connection drop. | Retries same logical event ID with new attempt ID; consumer deduplicates. |
+| **T29** | DLQ replay after schema fix. | Bounded/idempotent replay with no infinite loop. |
+| **T30** | Quorum queue leader failover. | Separates quorum availability, consumer redelivery, and TTL/routing. |
 
-### 17.1. Chờ điều kiện thật, không chỉ `Thread.sleep`
+### 17.1. Wait for Real Conditions, Not Just `Thread.sleep`
 
-Với các kiểm thử async, dùng Awaitility, polling API được kiểm soát hoặc metrics/DB assertions có timeout hữu hạn. Ví dụ pseudocode test:
+For async tests, use Awaitility, controlled polling APIs, or bounded DB/metric assertions. Pseudocode test example:
 
 ```java
 String eventId = UUID.randomUUID().toString();
@@ -1421,222 +1421,222 @@ await().atMost(Duration.ofSeconds(15))
         assertThat(processedEventRepository.existsByEventId(eventId)).isTrue());
 ```
 
-Đây là **mảnh tích hợp**, cần imports, Awaitility/AssertJ, repository/consumer test thực. Assertion DB chỉ chứng minh outcome được lưu vào repository theo logic ứng dụng; để chứng minh routing/confirm phải có **assertions riêng** trên publish outcome, returned callback và queue status.
+This is an **integration snippet** requiring imports, Awaitility/AssertJ, and a real test repository/consumer. The DB assertion only proves the application logic saved the outcome; proving routing and confirms requires **separate assertions** on publish outcomes, returned callbacks, and queue status.
 
-### 17.2. Đánh giá lỗi ngay cả khi snapshot metrics trông bình thường
+### 17.2. Evaluating Failures Even When Snapshot Metrics Look Normal
 
-Một message có thể được publish, delivered và ACK trong vài mili-giây. Khi SRE mở Management UI một phút sau, cả `ready` lẫn `unacknowledged` đều bằng 0. Điều này có thể là **healthy flow**, không phải sự cố.
+A message can be published, delivered, and ACKed within milliseconds. When an SRE opens the Management UI a minute later, both `ready` and `unacknowledged` read 0. That could represent a **healthy flow**, not an incident.
 
-Ngược lại, event bị autoAck rồi DB fail cũng có thể tạo ra snapshot **giống hệt**. Chỉ có **per-event logs/ledger** và kiểm tra đúng ACK mode/transaction mới phân biệt hai tình huống.
+Conversely, an event dropped after `autoAck` and a failed DB write produces an **identical** snapshot. Only **per-event logs/ledgers** and verifying the exact ACK mode and transaction boundaries can tell the two apart.
 
-## 18. Runbook xử lý production: ba nhánh khác nhau, ba phương án khắc phục
+## 18. Production Runbook: Three Branches, Three Remediation Paths
 
-Một incident cần có **incident ID**, owner, thời gian quan sát (UTC), scope hệ thống và dữ liệu đã xác minh. Không sửa queue/binding/policy trong production khi chưa phân tích tác động đến các messages vẫn đang chờ.
+Every incident needs an **incident ID**, owner, observation timestamp (UTC), affected scope, and verified evidence. Never modify production queues, bindings, or policies before analyzing the impact on messages still queued.
 
-### 18.1. Nhánh A — Bằng chứng `basic.return` hoặc routing sai
+### 18.1. Branch A — Evidence of `basic.return` or Misrouting
 
-**Dấu hiệu:** publisher có event ID, confirm ACK nhưng `CorrelationData.getReturned()` có returned message, hoặc binding đối chiếu với producer routing key không khớp.
+**Symptoms:** Publisher has an event ID and confirm ACK, yet `CorrelationData.getReturned()` holds a returned message, or existing bindings mismatch the producer routing key.
 
-**Quy trình:**
+**Procedure:**
 
-1. Chụp publish metadata: vhost, exchange, routing key, event ID, attempt ID, return code/reason, timestamps.
-2. Dùng `list_exchanges` và `list_bindings` ở đúng vhost; kiểm tra exchange type, binding key/pattern, alternate exchange và target queue.
-3. Kiểm tra deploy history: producer đổi event naming? topology owner đổi binding? queue bị xóa/tự hết hạn? client trỏ sai cluster?
-4. Phân loại phạm vi messages ảnh hưởng theo outbox/event ledger, không suy số lượng lost từ queue depth hiện tại.
-5. Chuẩn bị fix **thu hẹp**: sửa producer routing key hoặc binding chính xác theo contract; không tự thêm wildcard rộng.
-6. Trong staging, gửi synthetic event có mandatory returns và confirms; kiểm tra consumer của đúng queue nhận và business commit.
-7. Áp fix có change approval, tiếp tục monitor returns, queue ingress, DLQ và consumer throughput.
-8. Nếu những events trước đây bị drop và còn nguồn dữ liệu, **replay từ outbox/source of truth** với logical event IDs ổn định và consumer idempotent.
+1. Capture publish metadata: vhost, exchange, routing key, event ID, attempt ID, return code/reason, timestamps.
+2. Run `list_exchanges` and `list_bindings` in the exact vhost; check exchange type, binding key/pattern, alternate exchange, and target queue.
+3. Check deployment history: did the producer change event naming? Did the topology owner change bindings? Was the queue deleted/expired? Is the client pointing at the wrong cluster?
+4. Scope affected messages from the outbox/event ledger—never estimate loss from current queue depth.
+5. Prepare a **narrow** fix: correct the producer routing key or exact binding per contract; do not slap on a broad wildcard.
+6. In staging, send a synthetic event with mandatory returns and confirms enabled; verify the intended queue's consumer receives and commits it.
+7. Apply the approved fix and continue monitoring returns, queue ingress, DLQ, and consumer throughput.
+8. If earlier events were dropped and source data remains, **replay from outbox/source of truth** with stable logical event IDs and idempotent consumers.
 
-**Điều kiện đóng incident:** returned/unroutable giảm về baseline, end-to-end test pass, các event chưa xử lý được đối soát/replay hoặc ghi rõ mức dữ liệu không thể khôi phục.
+**Closure criteria:** returned/unroutable rate returns to baseline, end-to-end test passes, and affected unprocessed events are reconciled/replayed or unrecoverable gaps are explicitly documented.
 
-### 18.2. Nhánh B — Bằng chứng TTL/overflow/dead-letter
+### 18.2. Branch B — Evidence of TTL / Overflow / Dead-Lettering
 
-**Dấu hiệu:** message đã route vào queue nhưng chờ quá TTL, `x-death.reason=expired` trong DLQ hoặc broker metrics cho thấy expired/dead-letter rates tăng.
+**Symptoms:** Messages routed to the queue timed out past TTL, DLQ shows `x-death.reason=expired`, or broker metrics show rising expired/dead-letter rates.
 
-**Quy trình:**
+**Procedure:**
 
-1. Chụp queue arguments, effective policies, operator policy và queue type/version.
-2. Xác định TTL từ **hai nguồn**: per-message `expiration` và queue-level `message-ttl`. Kiểm tra thêm `x-expires`, max-length và overflow.
-3. Xem consumer count, throughput, prefetch, DB latency và tình trạng backlog lúc sự cố. Một TTL có thể từng hợp lý khi consumer khỏe nhưng quá ngắn khi downstream outage.
-4. Theo dõi DLX routing chain: DLX có tồn tại, có binding tới DLQ, DLQ có capacity/permissions và consumer nào đang consume DLQ không?
-5. Đọc metadata `x-death` được redacted để phân biệt `expired`/`rejected`/`maxlen`; không dựa vào một screenshot queue trống.
-6. Đánh giá **business event lifetime** với product owner: event có còn giá trị sau 3 giây/10 phút không? Có cần nâng TTL, tách retry queue hoặc không dùng TTL cho event cần xử lý cuối cùng?
-7. Thay đổi policy/topology ở staging, kiểm thử messages đã tồn tại và messages mới; xác minh DLQ/retention/capacity.
-8. Chỉ áp policy production sau approval; theo dõi expired rate, DLQ, oldest event age, disk usage và backlog.
-9. Với expired events có thể replay từ source/outbox, replay bounded và idempotent theo trạng thái nghiệp vụ hiện tại.
+1. Snapshot queue arguments, effective policies, operator policies, and queue type/version.
+2. Check TTL from **both sources**: per-message `expiration` and queue-level `message-ttl`. Also inspect `x-expires`, max-length, and overflow behavior.
+3. Review consumer count, throughput, prefetch, DB latency, and backlog state during the incident. A TTL tuned for healthy consumers may be far too short during a downstream outage.
+4. Trace the DLX routing chain: does the DLX exist, does a binding reach the DLQ, does the DLQ have capacity/permissions, and is anything unexpectedly consuming the DLQ?
+5. Inspect redacted `x-death` metadata to separate `expired`, `rejected`, and `maxlen`; never rely solely on an empty queue screenshot.
+6. Review **business event lifetime** with the product owner: is an event still valid after 3 seconds or 10 minutes? Should TTL increase, move to a separate retry queue, or be removed for must-process events?
+7. Test policy/topology changes in staging across both existing and new messages; verify DLQ retention and capacity.
+8. Roll out production policy changes only after approval; monitor expiry rate, DLQ depth, oldest event age, disk usage, and backlog.
+9. Replay eligible expired events from source/outbox in a bounded, idempotent manner consistent with current business state.
 
-**Không** kéo TTL lên vô hạn nếu disk capacity không chịu nổi backlog, và không requeue mọi DLQ event khi consumer vẫn lỗi. Nếu một message có deadline nghiệp vụ (ví dụ giá đã hết hiệu lực), replay phải đánh giá **còn hợp lệ hay không**, không chỉ “còn payload”.
+**Never** extend TTL infinitely if disk capacity cannot absorb a backlog, and never requeue all DLQ events while the consumer is still broken. If a message carries a business deadline (such as an expired price quote), evaluate **whether it is still valid**, not just whether the payload still exists.
 
-### 18.3. Nhánh C — Bằng chứng ACK sớm hoặc Spring handler return sai
+### 18.3. Branch C — Evidence of Premature ACK or Faulty Spring Handler Return
 
-**Dấu hiệu:** message được delivered, `messages_ready`/`unacknowledged` về 0, nhưng consumer DB chưa commit; listener logs có error sau delivery hoặc code dùng `autoAck=true`.
+**Symptoms:** Messages were delivered and `messages_ready`/`unacknowledged` dropped to 0, yet the consumer DB has no committed rows; listener logs show post-delivery errors or code uses `autoAck=true`.
 
-**Quy trình:**
+**Procedure:**
 
-1. Xác định client framework và **effective ACK mode**:
+1. Identify the client framework and **effective ACK mode**:
    - Java Client: `basicConsume(queue, true/false, ...)`.
    - Spring `AcknowledgeMode.NONE`: RabbitMQ noAck.
-   - Spring `AcknowledgeMode.AUTO`: container ACK theo kết quả method.
-   - Spring `MANUAL`: application trực tiếp ACK/NACK.
-2. Đọc handler/error path: có catch exception rồi return thành công không? Có gọi `basicAck` trước DB commit hoặc publish downstream không?
-3. Xác minh DB transaction boundaries, async tasks, retry interceptor, listener error handler và `default-requeue-rejected`.
-4. Xem competing consumer registrations: ai thật sự nhận message? Có queue dùng chung cho hai ứng dụng với hợp đồng khác nhau không?
-5. Dùng logs theo event ID để đối chiếu delivery, commit, ACK requested/connection failure; tách `unacked` khỏi `ready`.
-6. Reproduce trong lab: message sau delivery + handler fail, so `NONE`/`AUTO`/`MANUAL`, đừng giả định Spring AUTO là noAck.
-7. Khắc phục bằng ACK sau durable processing; giữ exception propagation/terminal handling rõ ràng; thêm idempotency và bounded retry/DLQ.
-8. Replay những events chưa commit từ outbox/source nếu còn, theo trạng thái nghiệp vụ.
+   - Spring `AcknowledgeMode.AUTO`: container ACK based on method outcome.
+   - Spring `MANUAL`: application calls ACK/NACK directly.
+2. Inspect handler and error paths: does it catch exceptions and return normally? Does it call `basicAck` before DB commit or downstream publish?
+3. Verify DB transaction boundaries, async tasks, retry interceptors, listener error handlers, and `default-requeue-rejected`.
+4. Check competing consumer registrations: who is actually consuming the messages? Are two services accidentally sharing one queue under conflicting contracts?
+5. Correlate logs by event ID across delivery, commit, ACK request, and connection failures; separate `unacked` from `ready`.
+6. Reproduce in the lab: fail the handler post-delivery and compare `NONE`/`AUTO`/`MANUAL` instead of assuming Spring AUTO behaves like noAck.
+7. Fix by ACKing only after durable processing, preserving clear exception propagation/terminal handling, and adding idempotency plus bounded retry/DLQ.
+8. Replay uncommitted events from outbox/source if available, respecting current business state.
 
-**Không** chỉ đổi `acknowledge-mode` từ `none` sang `manual` rồi deploy nếu listener code **chưa gọi `basicAck`**; message sẽ tích `unacknowledged`, có thể bị redeliver sau timeout/connection close và làm hệ thống đình trệ.
+**Never** change `acknowledge-mode` from `none` to `manual` and deploy without adding `basicAck` calls to the listener; messages will pile up in `unacknowledged`, eventually trigger timeouts/connection closes for redelivery, and stall the system.
 
-### 18.4. Recovery không được tạo thêm mất mát
+### 18.4. Recovery Must Not Create Further Loss
 
-| Loại dữ liệu | Nguồn phục hồi khả dĩ | Kiểm tra trước replay |
+| Data Category | Possible Recovery Source | Checks Before Replay |
 | --- | --- | --- |
-| Unroutable event, publisher có outbox | Outbox events chưa được đánh dấu fully confirmed. | Event ID, workflow state, duplicate side effect, target routing. |
-| Expired message đã tới DLQ | DLQ/quarantine với metadata nguyên nhân. | Payload còn hợp lệ? consumer đã sửa? DLQ route đúng? |
-| Expired message bị drop, không có DLQ | Source transaction log/outbox hoặc business ledger. | Có đủ dữ liệu tái dựng event? có nguy cơ sai thứ tự? |
-| Consumer autoAck nhưng DB fail | Outbox/source of truth hoặc manual business reconciliation. | Broker không còn bản có thể redeliver; phải tìm source độc lập. |
-| Publish outcome unknown | Durable outbox hoặc retry ledger. | Giữ cùng logical event ID, dùng idempotent consumer. |
-| Message đã commit DB nhưng ACK bị mất | Processed-event unique ledger. | Khi redelivery, bỏ qua side effect trùng và ACK delivery mới. |
+| Unroutable event, publisher has outbox | Outbox events not marked fully confirmed. | Event ID, workflow state, duplicate side effects, target routing. |
+| Expired message inside DLQ | DLQ/quarantine with death-reason metadata. | Payload still valid? Consumer fixed? DLQ routing intact? |
+| Expired message dropped without DLQ | Source transaction log/outbox or business ledger. | Enough data to reconstruct event? Ordering risk? |
+| Consumer `autoAck` with failed DB write | Outbox/source of truth or manual business reconciliation. | Broker has no copy left to redeliver; must use an independent source. |
+| Unknown publish outcome | Durable outbox or retry ledger. | Preserve logical event ID; require idempotent consumer. |
+| DB committed, ACK lost | Unique processed-event ledger. | On redelivery, skip duplicate side effect and ACK the new delivery. |
 
-Nếu source event không còn và broker đã drop/ACK message, **không hứa “khôi phục từ queue”**. Ghi rõ khả năng mất dữ liệu, phạm vi ảnh hưởng, phương án bù trừ/đối soát và RPO thực tế.
+If the source event is gone and the broker already dropped or ACKed the message, **never promise "queue recovery."** Document potential data loss, impact scope, reconciliation/compensation steps, and true RPO.
 
-### 18.5. Quy trình xác minh sau khi fix
+### 18.5. Post-Fix Verification Steps
 
 ```text
-1. Event ID mới được tạo/persist tại source theo contract.
-2. Publish ACK được broker xác nhận; không có return không mong muốn.
-3. Đúng binding/queue nhận message (đối chiếu vhost).
-4. TTL/retention budget lớn hơn độ trễ xử lý dự kiến.
-5. Consumer thực sự nhận event, commit business transaction.
-6. Consumer ACK sau xử lý; không nuốt lỗi.
-7. Không có DLQ/expired spike bất thường, không duplicate side effects.
-8. Pending outbox, backlog và oldest event age giảm về SLO.
-9. Các event trong incident window được đối soát/replay hoặc ghi trạng thái rõ.
+1. New event ID is created/persisted at source per contract.
+2. Publish ACK is confirmed by broker; zero unexpected returns.
+3. Exact binding/queue receives the message (vhost verified).
+4. TTL/retention budget exceeds expected processing latency.
+5. Consumer actually receives event and commits business transaction.
+6. Consumer ACKs after processing; no swallowed exceptions.
+7. No abnormal DLQ/expiry spike, no duplicate side effects.
+8. Pending outbox, backlog, and oldest event age return within SLO.
+9. Incident-window events are reconciled/replayed or clearly accounted for.
 ```
 
-**Fix thành công không chỉ là “queue ready = 0”**. Cần có bằng chứng đúng event và state ở đích.
+**A successful fix is never just "`queue ready = 0`."** You must prove the right events arrived and target business state committed cleanly.
 
-## 19. Checklist ngăn sự cố tái diễn ở production
+## 19. Checklist to Prevent Production Recurrence
 
-### Publisher và routing
+### Publisher and Routing
 
-- [ ] Publisher đặt `messageId`/`eventId` và workflow `correlationId` rõ ràng; event ID ổn định qua retry.
-- [ ] Có correlated publisher confirms cho từng attempt và xử lý NACK/timeout/unknown.
-- [ ] Bật `mandatory`/publisher returns khi cần phát hiện unroutable, hoặc đã thiết kế alternate exchange có quan sát.
-- [ ] Test đúng direct/topic/fanout/headers/default exchange và các binding keys.
-- [ ] Topology owner/IaC kiểm soát exchange/queue/binding thay đổi; không tự tạo wildcard routing rộng trong production.
-- [ ] Vhost, cluster, exchange và routing key lấy từ effective configuration đã được giám sát.
-- [ ] Không đánh dấu outbox event “đã hoàn tất nghiệp vụ” chỉ vì lời gọi gửi trả về.
+- [ ] Publisher sets explicit `messageId`/`eventId` and workflow `correlationId`; event ID stays stable across retries.
+- [ ] Correlated publisher confirms track every attempt and handle NACK/timeout/unknown.
+- [ ] `mandatory`/publisher returns enabled to catch unroutables, or an observable alternate exchange is designed.
+- [ ] Direct/topic/fanout/headers/default exchanges and binding keys are tested.
+- [ ] Topology owner/IaC governs exchange/queue/binding changes; no ad-hoc broad wildcard routing in production.
+- [ ] Vhost, cluster, exchange, and routing key come from monitored effective configuration.
+- [ ] Outbox events are never marked "business completed" merely because the send call returned.
 
-### TTL, queue limits và dead-letter
+### TTL, Queue Limits, and Dead-Lettering
 
-- [ ] Tài liệu hóa queue/message TTL và lý do business chọn thời gian ấy.
-- [ ] Tách message TTL, queue `x-expires` và consumer application deadline.
-- [ ] Đọc cả queue arguments và policies/operator policies, không suy từ code Java.
-- [ ] Mọi DLX/DLQ có exchange, binding, routing, quyền và capacity được test.
-- [ ] Phân biệt `x-death` reason expired/rejected/maxlen, không dùng count làm số Spring Retry attempts.
-- [ ] Backlog và oldest event age có alert trước khi messages bắt đầu expired hàng loạt.
-- [ ] Queue max-length/overflow policies có behavior được chọn có chủ đích.
-- [ ] Không có chu trình retry TTL/DLX vô hạn; có terminal DLQ và replay runbook.
-- [ ] Nếu yêu cầu at-least-once dead-lettering, đã kiểm chứng queue type/strategy/version phù hợp.
+- [ ] Queue/message TTLs and the business rationale for choosing them are documented.
+- [ ] Message TTL, queue `x-expires`, and consumer application deadlines are kept distinct.
+- [ ] Both queue arguments and policies/operator policies are inspected rather than inferred from Java code.
+- [ ] Every DLX/DLQ has tested exchanges, bindings, routing, permissions, and capacity.
+- [ ] `x-death` reasons (`expired`/`rejected`/`maxlen`) are distinguished; `count` is not treated as Spring Retry attempts.
+- [ ] Backlog and oldest event age alert before mass TTL expiration begins.
+- [ ] Queue max-length/overflow policies have intentionally chosen behavior.
+- [ ] No infinite TTL/DLX retry loops exist; terminal DLQ and replay runbooks are in place.
+- [ ] If at-least-once dead-lettering is required, appropriate queue type/strategy/version has been verified.
 
-### Consumer ACK và idempotency
+### Consumer ACK and Idempotency
 
-- [ ] Không dùng raw AMQP `autoAck=true`/Spring `NONE` cho event nghiệp vụ bắt buộc không mất, trừ khi có cơ chế bù trừ đã được chấp nhận.
-- [ ] Spring `AUTO` được hiểu là container-controlled ACK, không bị nhầm với noAck.
-- [ ] Listener không nuốt exception làm container coi xử lý thành công.
-- [ ] Với `MANUAL`, ACK/NACK trên đúng channel/deliveryTag và sau business commit.
-- [ ] Business transaction có unique event/consumer constraint hoặc idempotency strategy phù hợp.
-- [ ] Handling redelivery sau crash **giữa DB commit và broker ACK** đã được test.
-- [ ] Lỗi poison và transient được phân loại, retry bounded/backoff và DLQ.
-- [ ] Prefetch/concurrency phù hợp DB throughput và không tạo unacked backlog quá lớn.
-- [ ] Consumer registrations đúng queue owner, không chia sẻ queue khi cần mỗi service một bản event.
+- [ ] Raw AMQP `autoAck=true`/Spring `NONE` is avoided for lossless business events unless an accepted compensating mechanism exists.
+- [ ] Spring `AUTO` is understood as container-controlled ACK, not confused with `noAck`.
+- [ ] Listeners never swallow exceptions that trick the container into ACKing failure as success.
+- [ ] Under `MANUAL`, ACK/NACK executes on the right channel/deliveryTag and after business commit.
+- [ ] Business transactions enforce unique event/consumer constraints or an equivalent idempotency strategy.
+- [ ] Redelivery after a crash **between DB commit and broker ACK** is tested.
+- [ ] Poison and transient errors are classified with bounded retry/backoff and DLQ.
+- [ ] Prefetch/concurrency matches DB throughput without building huge unacked backlogs.
+- [ ] Consumer registrations match queue ownership; queues are not shared when each service needs its own copy.
 
-### Observability và vận hành
+### Observability and Operations
 
-- [ ] Logs có eventId, attemptId, correlationId, queue/vhost, exchange/key, outcome và timestamps UTC.
-- [ ] Monitoring theo dõi valid confirms, returned/unroutable, expired/dead-lettered, ready/unacked, DLQ, consumer commits.
-- [ ] Metrics tags không có event IDs/cardinality không giới hạn.
-- [ ] Có cách đối chiếu outbox, broker state, consumer ledger và business state.
-- [ ] Incident runbook bắt đầu từ lệnh **chỉ đọc**; không tự purge/reset/delete queue.
-- [ ] Các kịch bản binding sai, TTL ngắn, autoAck crash, Spring swallowed exception và redelivery có integration tests.
-- [ ] Có owner/phê duyệt khi thay policies, TTL, routing và ACK mode.
-- [ ] Sau release, theo dõi SLO business và DLQ/tracing, không chỉ broker CPU/queue depth.
+- [ ] Logs include `eventId`, `attemptId`, `correlationId`, queue/vhost, exchange/key, outcome, and UTC timestamps.
+- [ ] Monitoring tracks valid confirms, returned/unroutable, expired/dead-lettered, ready/unacked, DLQ, and consumer commits.
+- [ ] Metric tags exclude unbounded event IDs.
+- [ ] Reconciliation bridges outbox, broker state, consumer ledger, and business state.
+- [ ] Incident runbooks start with **read-only** commands; no ad-hoc purge/reset/delete.
+- [ ] Integration tests cover wrong bindings, short TTL, autoAck crash, Spring swallowed exceptions, and redelivery.
+- [ ] Ownership and approval are required for changes to policies, TTL, routing, and ACK modes.
+- [ ] Post-release checks monitor business SLOs and DLQ/tracing, not only broker CPU or queue depth.
 
-## 20. Bài tập và câu hỏi tự kiểm tra
+## 20. Exercises and Self-Check Questions
 
-### Bài tập A — Sai binding nhưng confirm ACK
+### Exercise A — Wrong Binding with Confirm ACK
 
-Producer phát `OrderCreated` vào direct exchange với key `orders.created.v2`, nhưng queue chỉ bind bằng `orders.created.v1`. Publisher nhận confirm ACK, không bật mandatory. Hãy giải thích vì sao event không tới queue và nêu ít nhất **ba thay đổi** giúp phát hiện sự cố trước production.
+A producer publishes `OrderCreated` to a direct exchange with key `orders.created.v2`, while the queue is only bound with `orders.created.v1`. The publisher receives a confirm ACK with `mandatory` disabled. Explain why the event never reaches the queue and propose at least **three changes** to catch this before production.
 
-### Bài tập B — TTL ngắn hơn outage
+### Exercise B — TTL Shorter Than an Outage
 
-Queue có `message-ttl=5.000 ms`; consumer tạm không hoạt động 30 giây. Một message cũng có per-message expiration `2.000 ms`. Hãy nêu thời hạn nào chi phối, các điều kiện ảnh hưởng thời điểm broker thực sự loại message và cách cấu hình DLX để điều tra thay vì mất dấu.
+A queue has `message-ttl=5,000 ms`; the consumer goes down for 30 seconds. One message also carries per-message expiration `2,000 ms`. State which limit governs, what conditions influence when the broker actually removes the message, and how to configure a DLX to investigate rather than lose trace.
 
-### Bài tập C — Hai loại “auto”
+### Exercise C — Two Kinds of "Auto"
 
-So sánh hai ứng dụng:
+Compare two applications:
 
 ```text
 App A (Java Client): basicConsume(queue, true, callback)
 App B (Spring):      acknowledge-mode: auto
 ```
 
-Nếu handler của cả hai ném exception trước DB commit, broker có thể redeliver trong trường hợp nào? Phụ thuộc cấu hình gì? Vì sao App B vẫn có thể mất event nếu code catch exception rồi return bình thường?
+If handlers in both throw an exception before DB commit, in which case can the broker redeliver? What configuration does it depend on? Why can App B still lose events if the code catches the exception and returns normally?
 
-### Bài tập D — Queue trống, unacked cao
+### Exercise D — Empty Queue, High Unacked
 
-Management UI hiển thị `messages_ready=0` và `messages_unacknowledged=180`, trong khi consumer prefetch 200 và DB đang chậm. Có thể nói messages đã mất không? Hãy thiết kế ba phép đo để phân biệt consumer chậm, ACK lỗi và event đã commit.
+Management UI shows `messages_ready=0` and `messages_unacknowledged=180`, while consumer prefetch is 200 and the DB is slow. Can you claim the messages are lost? Design three measurements to distinguish slow consumers, failed ACKs, and already-committed events.
 
-### Bài tập E — Crash sau DB commit
+### Exercise E — Crash After DB Commit
 
-Consumer đã update DB nhưng bị đóng connection trước khi ACK tới broker. RabbitMQ redeliver cùng `eventId`. Viết transaction/idempotency pseudocode để tránh tính phí hai lần rồi ACK delivery mới. Vì sao `deliveryTag` không phải khóa chống trùng?
+A consumer updates the DB, then loses its connection before the ACK reaches the broker. RabbitMQ redelivers the same `eventId`. Write transaction/idempotency pseudocode to avoid double charging and then ACK the new delivery. Why is `deliveryTag` not a deduplication key?
 
-### Bài tập F — Recovery từ ba nguồn
+### Exercise F — Recovery from Three Sources
 
-Một incident có 2.000 events unroutable, 500 expired events trong DLQ và 50 messages bị autoAck rồi handler fail. Hãy xây một bảng đối soát từ outbox, DLQ, processed-event ledger, xác định nguồn replay cho từng nhóm, checkpoint business và ngưỡng dừng replay nếu xuất hiện duplicate side effects.
+An incident involves 2,000 unroutable events, 500 expired events in the DLQ, and 50 messages lost after `autoAck` and handler failure. Build a reconciliation table using outbox, DLQ, and processed-event ledger; identify the replay source for each group, business checkpoints, and a circuit-breaker threshold to halt replay if duplicate side effects appear.
 
-### 20.1. Câu hỏi tự đánh giá
+### 20.1. Self-Assessment Questions
 
-1. Publisher gửi đến exchange hay queue? Trường hợp default exchange khác gì?
-2. Direct exchange kiểm tra routing key thế nào? Topic `*` và `#` khác nhau ở đâu?
-3. Vì sao publisher confirm ACK không chứng minh message đã vào đúng queue?
-4. `mandatory` và `basic.return` có thể giúp nhận biết trường hợp nào?
-5. Tại sao một message có thể vừa returned vừa nhận publisher confirm ACK?
-6. Alternate exchange có thể thay đổi cách suy luận “unroutable” ra sao?
-7. Những bằng chứng nào giúp phân biệt sai binding với sai virtual host?
-8. Vì sao `messages_ready=0` không đủ kết luận RabbitMQ đã làm mất message?
-9. `messages_unacknowledged` cao cho biết điều gì về consumer?
-10. Message TTL khác queue expiration (`x-expires`) và HTTP timeout như thế nào?
-11. AMQP per-message `expiration` được biểu diễn theo đơn vị/kiểu dữ liệu nào?
-12. Nếu queue TTL 10 giây và per-message TTL 3 giây, thời hạn nào chi phối?
-13. Vì sao việc message được expired không bảo đảm nó biến khỏi metrics đúng từng mili-giây?
-14. Khi message expired nhưng không có DLX, điều gì có thể xảy ra?
-15. `x-death.reason` có thể có những giá trị nào và vì sao cần phân biệt?
-16. `x-death.count` có bằng số lần Spring Retry gọi lại method không?
-17. Queue max-length/overflow có thể khiến message mất dấu giống TTL thế nào?
-18. Vì sao không dùng Management “Get messages” tùy tiện để chỉ quan sát dữ liệu production?
-19. Java Client `basicConsume(..., true, ...)` đã ACK theo thời điểm nào?
-20. Spring `AcknowledgeMode.NONE` có gần với Java `autoAck=true` không?
-21. Spring `AcknowledgeMode.AUTO` có phải RabbitMQ noAck không? Giải thích.
-22. Tại sao catch rồi nuốt DB exception trong Spring AUTO có thể gây mất message?
-23. Với `AcknowledgeMode.MANUAL`, vì sao ACK nên gửi sau DB commit?
-24. Nếu `basicAck` không tới broker sau khi DB đã commit, consumer cần cơ chế gì?
-25. Dùng `deliveryTag` như khóa idempotency có đúng không? Vì sao?
-26. `basicNack(..., requeue=true)` liên tục có thể gây vấn đề gì?
-27. Khi hai consumer services cùng nghe một queue, cả hai có nhận bản sao mỗi message không?
-28. Vì sao quorum queues vẫn không thể bảo vệ một publish unroutable hay consumer noAck?
-29. Mỗi khi retry publish sau timeout, vì sao phải giữ logical event ID?
-30. Incident được xem là khắc phục khi queue trống, hay khi event/business state đã được đối soát?
+1. Does a publisher send to an exchange or a queue? How does the default exchange differ?
+2. How does a direct exchange evaluate routing keys? How do topic `*` and `#` differ?
+3. Why does a publisher confirm ACK not prove a message entered the right queue?
+4. Which scenario do `mandatory` and `basic.return` help detect?
+5. Why can a message simultaneously be returned and receive a publisher confirm ACK?
+6. How can an alternate exchange alter reasoning about "unroutable" messages?
+7. What evidence separates a wrong binding from a wrong virtual host?
+8. Why is `messages_ready=0` insufficient to conclude RabbitMQ lost messages?
+9. What does high `messages_unacknowledged` tell you about consumers?
+10. How does message TTL differ from queue expiration (`x-expires`) and HTTP timeouts?
+11. What unit and data type represent AMQP per-message `expiration`?
+12. If queue TTL is 10 seconds and per-message TTL is 3 seconds, which limit governs?
+13. Why does message expiry not guarantee disappearance from metrics at the exact millisecond?
+14. When a message expires without a DLX, what can happen?
+15. What values can `x-death.reason` hold, and why must they be distinguished?
+16. Does `x-death.count` equal the number of times Spring Retry invoked the method?
+17. How can queue max-length/overflow mimic TTL-based disappearance?
+18. Why shouldn't Management "Get messages" be used casually just to inspect production data?
+19. At what point does Java Client `basicConsume(..., true, ...)` consider a message ACKed?
+20. Is Spring `AcknowledgeMode.NONE` close to Java `autoAck=true`?
+21. Is Spring `AcknowledgeMode.AUTO` equivalent to RabbitMQ `noAck`? Explain.
+22. Why can catching and swallowing a DB exception in Spring AUTO cause message loss?
+23. With `AcknowledgeMode.MANUAL`, why should ACK happen after DB commit?
+24. If `basicAck` fails to reach the broker after DB commit, what mechanism does the consumer need?
+25. Is using `deliveryTag` as an idempotency key valid? Why or why not?
+26. What problem can repeated `basicNack(..., requeue=true)` cause?
+27. When two consumer services listen to the same queue, do both receive a copy of every message?
+28. Why can quorum queues still not protect an unroutable publish or a `noAck` consumer?
+29. Whenever retrying a publish after a timeout, why must the logical event ID remain unchanged?
+30. Is an incident considered resolved when the queue empties, or when events and business state are reconciled?
 
-## 21. Tài liệu tham khảo cho phiên bản đang vận hành
+## 21. References for Your Running Version
 
-RabbitMQ có sự khác biệt implementation theo queue type và phiên bản; trước khi sửa policies, dead-letter behavior hoặc ACK strategy, đối chiếu tài liệu đúng bản triển khai:
+RabbitMQ behavior differs across queue types and versions; before changing policies, dead-letter behavior, or ACK strategies, consult documentation for your exact deployed version:
 
 - RabbitMQ **Exchanges**: https://www.rabbitmq.com/docs/exchanges
-- RabbitMQ **Publishers / routing, mandatory flag và confirms**: https://www.rabbitmq.com/docs/publishers
+- RabbitMQ **Publishers / routing, mandatory flag and confirms**: https://www.rabbitmq.com/docs/publishers
 - RabbitMQ **Consumer Acknowledgements and Publisher Confirms**: https://www.rabbitmq.com/docs/confirms
 - RabbitMQ **Time-to-Live and Expiration**: https://www.rabbitmq.com/docs/ttl
 - RabbitMQ **Dead Letter Exchanges**: https://www.rabbitmq.com/docs/dlx
@@ -1645,6 +1645,6 @@ RabbitMQ có sự khác biệt implementation theo queue type và phiên bản; 
 - RabbitMQ **Quorum Queues**: https://www.rabbitmq.com/docs/quorum-queues
 - Spring AMQP **Reference Documentation**: https://docs.spring.io/spring-amqp/reference/
 
-Các liên kết trên được đưa để người học kiểm tra khả năng/cú pháp của **đúng RabbitMQ, Java Client và Spring AMQP version**, không phải lệnh yêu cầu thay đổi production khi chưa có approval.
+These links are provided so learners can verify capabilities and syntax for their **exact RabbitMQ, Java Client, and Spring AMQP versions**, not as authorization to alter production without approval.
 
-**Tiêu chí hoàn thành:** người học không chỉ nhìn `messages_ready=0` mà tái dựng được vòng đời publish → routing → enqueue → TTL/DLX → delivery → ACK → commit; dùng mandatory returns và correlated confirms để phát hiện sai binding; đọc đúng queue-level/per-message TTL, `x-death` và policies; phân biệt Java `autoAck=true`/Spring `NONE` với Spring `AUTO`/`MANUAL`; xử lý exception, retry/DLQ và idempotency để ngăn premature ACK; và đưa ra bằng chứng per-event/outbox/DB khi đối soát sự cố. **Không có một chỉ số đơn lẻ hoặc một lệnh purge nào thay thế được việc chứng minh event đã được định tuyến và nghiệp vụ đã commit đúng.**
+**Completion criteria:** learners do not stop at reading `messages_ready=0`, but reconstruct the full publish → routing → enqueue → TTL/DLX → delivery → ACK → commit lifecycle; use mandatory returns and correlated confirms to detect binding mismatches; correctly interpret queue-level/per-message TTL, `x-death`, and policies; distinguish Java `autoAck=true`/Spring `NONE` from Spring `AUTO`/`MANUAL`; handle exceptions, retry/DLQ, and idempotency to prevent premature ACKs; and supply per-event/outbox/DB evidence when reconciling an incident. **No single metric or purge command can substitute for proving events were routed and business state committed correctly.**

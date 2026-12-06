@@ -1,27 +1,27 @@
-# Chọn giai đoạn đích bằng --target
+# Selecting a target stage with --target
 
-## 1. Tại sao phải chọn giai đoạn đích khi build nhiều giai đoạn?
+## 1. Why select a target stage in a multi-stage build?
 
-Một Dockerfile có thể vừa **biên dịch ứng dụng**, vừa **chạy kiểm thử**, vừa tạo **image runtime gọn nhẹ**. Mỗi phần có thể được đặt trong một *stage* riêng, bắt đầu bởi chỉ thị `FROM`. Khi muốn thử riêng bước biên dịch, người phát triển không cần đóng gói đến image production. Ngược lại, khi phát hành production, ta không muốn vô tình xuất một image chứa compiler, debugger và công cụ kiểm thử.
+A single Dockerfile can **compile an application**, **run tests**, and produce a **lean runtime image**. Each part can sit in its own *stage*, started by a `FROM` instruction. When wanting to test only the compilation step, a developer does not need to package all the way to the production image. Conversely, when releasing to production, you do not want to accidentally export an image containing compilers, debuggers, and test tools.
 
-Tùy chọn **`--target`** giải quyết nhu cầu này: nó yêu cầu Docker builder tạo **kết quả của một stage được chỉ định** trong Dockerfile nhiều giai đoạn, thay vì mặc nhiên xuất stage cuối. Đây là một lựa chọn tại **thời điểm build image**, không phải tham số khởi chạy container.
+The **`--target`** option addresses this need: it instructs the Docker builder to produce the **output of a specified stage** in a multi-stage Dockerfile, rather than defaulting to the final stage. This is a **build-time** option, not a container startup parameter.
 
-Bài nằm trong chương **Build đa giai đoạn** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Việc chọn đúng target kết nối các kiến thức về Dockerfile, BuildKit/Buildx, image và layer, tối ưu cache, kiểm thử CI/CD, triển khai qua Compose và bảo mật chuỗi cung ứng.
+This lesson belongs to the **Multi-stage builds** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. Selecting the right target connects concepts across Dockerfiles, BuildKit/Buildx, images and layers, cache optimization, CI/CD testing, Compose deployments, and supply chain security.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Chỉ định stage đích bằng `docker build --target` hoặc `docker buildx build --target`.
-2. Giải thích mối quan hệ giữa **stage cuối mặc định**, **stage được chọn** và **các dependency** mà builder phải thực hiện.
-3. Tạo Dockerfile có `builder`, `test`, `debug`, `runtime` và kiểm chứng sự khác nhau của các kết quả build.
-4. Dùng `build.target` trong Docker Compose và chọn đúng image khi CI/CD chạy nhiều target.
-5. Tránh sai lầm “stage test đứng trước runtime thì test chắc chắn chạy”, “chọn target không cần build dependency” hoặc “build target test là đã chạy container test”.
-6. Quan sát quá trình giải dependency/cache bằng BuildKit và hạn chế xuất nhầm image debug ra production.
+1. Specify a target stage using `docker build --target` or `docker buildx build --target`.
+2. Explain the relationship between the **default final stage**, the **selected stage**, and the **dependencies** the builder must execute.
+3. Create a Dockerfile containing `builder`, `test`, `debug`, and `runtime` stages and verify differences in the build results.
+4. Use `build.target` in Docker Compose and choose the right image when CI/CD builds multiple targets.
+5. Avoid the misconceptions that "placing a test stage before runtime guarantees tests run," "selecting a target skips building its dependencies," or "building the test target already ran the test container."
+6. Observe dependency/cache resolution with BuildKit and prevent accidentally shipping a debug image to production.
 
-> **Điều kiện thực hành:** Docker Engine chạy Linux containers, Docker CLI có Buildx khi dùng các lệnh `docker buildx`, và quyền pull image base. Các ví dụ dùng Alpine và thư mục lab riêng. Không chạy lệnh build/push vào Docker host hoặc registry production ngoài ý muốn.
+> **Lab prerequisites:** Docker Engine running Linux containers, Docker CLI with Buildx when running `docker buildx` commands, and permission to pull base images. The examples use Alpine and a dedicated lab directory. Do not run build/push commands against an unintended production Docker host or registry.
 
-## 2. Multi-stage build và quy tắc mặc định chọn stage cuối
+## 2. Multi-stage builds and the default final-stage rule
 
-Mỗi chỉ thị `FROM` bắt đầu một stage mới. Ta có thể đặt tên bằng `AS`:
+Each `FROM` instruction begins a new stage. You can assign a name with `AS`:
 
 ```dockerfile
 FROM alpine:3.21 AS builder
@@ -35,21 +35,21 @@ COPY --from=builder /out/result.txt /app/result.txt
 CMD ["cat", "/app/result.txt"]
 ```
 
-Dockerfile trên có ba stage:
+The Dockerfile above has three stages:
 
-| Stage | Nhiệm vụ | Nội dung có thể xuất thành image |
+| Stage | Responsibility | Contents exportable as an image |
 | --- | --- | --- |
-| `builder` | Tạo `/out/result.txt` | Base image và các artifact/build dependency của stage builder |
-| `test` | Kiểm tra artifact | Trạng thái filesystem/config sau bước kiểm tra |
-| `runtime` | Copy artifact cần chạy vào base image riêng | Runtime image gọn, không cần mang toàn bộ môi trường build |
+| `builder` | Create `/out/result.txt` | Base image and artifacts/build dependencies of the builder stage |
+| `test` | Verify artifact | Filesystem/config state after the verification step |
+| `runtime` | Copy runnable artifact into a separate base image | Lean runtime image without carrying the full build environment |
 
-Nếu không có `--target`, lệnh sau chọn **stage cuối của Dockerfile** — ở đây là `runtime`:
+Without `--target`, the following command picks the **last stage of the Dockerfile**—here, `runtime`:
 
 ```bash
 docker build -t myapp:default .
 ```
 
-Dùng `--target` sẽ thay đổi **điểm đầu ra** của bản dựng:
+Using `--target` changes the build's **output endpoint**:
 
 ```bash
 docker build --target builder -t myapp:builder .
@@ -57,33 +57,33 @@ docker build --target test -t myapp:test .
 docker build --target runtime -t myapp:runtime .
 ```
 
-Khi target là `builder`, image được xuất từ trạng thái cuối stage `builder`; khi target `test`, image được xuất từ trạng thái cuối stage `test`, và tương tự với `runtime`. Các tag ở đây là tên local do người dùng đặt để dễ so sánh. `--target` không tự gán tag theo tên stage.
+When the target is `builder`, the image is exported from the end state of `builder`; when the target is `test`, it exports from `test`; and similarly for `runtime`. The tags here are local user-assigned names for easy comparison. `--target` does not automatically tag an image using the stage name.
 
-### 2.1. Cú pháp các lệnh liên quan
+### 2.1. Syntax of related commands
 
 ```text
 docker build [OPTIONS] PATH | URL | -
 
-docker build --target TEN_STAGE -t ten-image:tag CONTEXT
+docker build --target STAGE_NAME -t image-name:tag CONTEXT
 
-docker buildx build --target TEN_STAGE \
-  --load -t ten-image:tag CONTEXT
+docker buildx build --target STAGE_NAME \
+  --load -t image-name:tag CONTEXT
 ```
 
-Trong đó:
+Where:
 
-- `--target TEN_STAGE` hoặc `--target=TEN_STAGE`: tên stage cần lấy kết quả.
-- `-f Dockerfile`: dùng Dockerfile khác tên mặc định, khi cần.
-- `-t repository:tag`: gắn tag cho **image kết quả**; khác hoàn toàn với tên target.
-- `.` cuối lệnh: **build context** là thư mục hiện tại, từ đó `COPY`/`ADD` lấy file.
-- `--load` của Buildx: yêu cầu xuất kết quả build **một platform** vào local Docker image store để có thể kiểm tra bằng `docker run` (khả năng output phụ thuộc driver và cấu hình).
-- `--progress=plain`: trình bày log theo từng thao tác để quan sát stage nào cần build/cache.
+- `--target STAGE_NAME` or `--target=STAGE_NAME`: name of the stage whose output to produce.
+- `-f Dockerfile`: use a non-default Dockerfile name when needed.
+- `-t repository:tag`: assigns a tag to the **resulting image**; completely distinct from the target name.
+- Trailing `.`: the **build context** is the current directory from which `COPY`/`ADD` read files.
+- Buildx `--load`: requests exporting a **single-platform** build result into the local Docker image store for inspection via `docker run` (output capabilities depend on driver and configuration).
+- `--progress=plain`: prints step-by-step logs to observe which stages build or hit cache.
 
-Trong bản dựng dùng BuildKit thông thường, `docker build` cũng chấp nhận `--target`. `docker buildx build` cho phép dùng Buildx chọn/điều khiển builder và các chế độ output phong phú hơn. Đừng nhầm `--target` với `--platform`: **target chọn stage**, còn **platform chọn OS/CPU architecture của image**.
+In standard BuildKit-backed builds, `docker build` also accepts `--target`. `docker buildx build` allows using Buildx to select/control builders and richer output modes. Do not confuse `--target` with `--platform`: **target selects a stage**, whereas **platform selects the OS/CPU architecture of the image**.
 
-### 2.2. Đặt tên stage thay vì dựa vào số thứ tự
+### 2.2. Name stages instead of relying on positional order
 
-Dockerfile có thể tham chiếu stage theo số thứ tự trong một số ngữ cảnh, nhưng nên đặt tên mô tả như `builder`, `test`, `runtime`:
+Dockerfiles can reference stages by index in some contexts, yet descriptive names like `builder`, `test`, and `runtime` are preferable:
 
 ```dockerfile
 FROM alpine:3.21 AS builder
@@ -93,36 +93,36 @@ FROM alpine:3.21 AS runtime
 COPY --from=builder /out.txt /out.txt
 ```
 
-Tên stage giúp thay đổi thứ tự hoặc thêm stage mới mà ít gây nhầm lẫn. Trong CI, `--target runtime` cũng thể hiện ý định rõ hơn tham chiếu bằng chỉ số.
+Stage names make reordering or inserting new stages less error-prone. In CI, `--target runtime` also communicates intent more clearly than numeric references.
 
-**Chú ý:** Nếu bạn vô tình thêm stage mới phía sau `runtime`, lệnh build **không dùng `--target`** sẽ chuyển mặc định sang stage mới đó. Pipeline phát hành nên nêu target release một cách tường minh để tránh xuất nhầm stage debug/test.
+**Note:** If you accidentally add a new stage after `runtime`, builds **without `--target`** switch their default to that new stage. Release pipelines should explicitly declare the release target to avoid shipping a debug/test stage by mistake.
 
-## 3. Khi chọn target, những stage nào thực sự được build?
+## 3. When selecting a target, which stages actually build?
 
-Lệnh `--target` **không có nghĩa chỉ chạy một stage duy nhất**. Stage đích có thể cần kết quả từ các stage khác qua `FROM`, `COPY --from`, hoặc thao tác BuildKit như `RUN --mount=...from=...`. Builder vẫn phải giải các dependency đó.
+The `--target` flag **does not mean running only a single stage**. The target stage may depend on outputs from other stages via `FROM`, `COPY --from`, or BuildKit operations such as `RUN --mount=...from=...`. The builder must still resolve those dependencies.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
-    Base["Base image Alpine"] --> Builder["builder\nTạo artifact"]
-    Builder --> Test["test\nRUN kiểm tra"]
-    Builder --> Debug["debug\nThêm công cụ/log"]
+    Base["Alpine base image"] --> Builder["builder\nCreate artifact"]
+    Builder --> Test["test\nRUN checks"]
+    Builder --> Debug["debug\nAdd tools/logs"]
     Builder --> Runtime["runtime\nCOPY --from=builder"]
-    RBase["Base runtime Alpine"] --> Runtime
+    RBase["Alpine runtime base"] --> Runtime
 ```
 
-Giả sử `runtime` chỉ có cạnh đến `builder`, **không có cạnh đến `test` hay `debug`**:
+Assume `runtime` has an edge only to `builder`, and **no edge to `test` or `debug`**:
 
-| Lệnh chọn target | Những stage cần đến theo dependency | Stage độc lập có thể bị bỏ qua |
+| Target option | Stages needed by dependency | Independent stages that may be skipped |
 | --- | --- | --- |
-| `--target builder` | `builder` và base image/input của nó | `test`, `debug`, `runtime` |
+| `--target builder` | `builder` and its base image/inputs | `test`, `debug`, `runtime` |
 | `--target test` | `builder → test` | `debug`, `runtime` |
 | `--target debug` | `builder → debug` | `test`, `runtime` |
-| `--target runtime` | `builder → runtime` (và base runtime) | `test`, `debug` |
-| Không có `--target`, nếu `runtime` nằm cuối | Như `--target runtime` | `test`, `debug` |
+| `--target runtime` | `builder → runtime` (and runtime base) | `test`, `debug` |
+| No `--target`, if `runtime` is last | Same as `--target runtime` | `test`, `debug` |
 
-**Từ khóa là _reachable dependencies_**, tức những thao tác có đường phụ thuộc dẫn đến kết quả cần xuất. Với BuildKit, một stage tồn tại trong Dockerfile nhưng **không được target tham chiếu trực tiếp hoặc gián tiếp** thường không cần thực thi.
+**The key concept is _reachable dependencies_**, i.e., operations with a dependency path leading to the requested output. With BuildKit, a stage present in the Dockerfile that is **not referenced directly or indirectly by the target** generally does not need to execute.
 
 ```mermaid
 flowchart LR
@@ -130,13 +130,13 @@ flowchart LR
     Build --> Tests["test\nRUN assertions"]
     Build --> Debug["debug\nRUN inspection"]
     Build --> Runtime["runtime\nCOPY artifact"]
-    Tests -. "Không có cạnh dependency" .-> Note["Chọn runtime không tự chạy test"]
-    Debug -. "Không có cạnh dependency" .-> Note
+    Tests -. "No dependency edge" .-> Note["Selecting runtime does not automatically run tests"]
+    Debug -. "No dependency edge" .-> Note
 ```
 
-Với **legacy builder**, lịch sử từng có hành vi xử lý các stage đứng trước target nhiều hơn mức BuildKit cần. Bài này nói về BuildKit/Buildx hiện đại: giải dependency thay vì mặc định chạy tuần tự mọi stage theo thứ tự trong file.
+With the **legacy builder**, history included behavior that processed preceding stages more than BuildKit requires. This lesson covers modern BuildKit/Buildx: resolving dependencies rather than blindly running every stage sequentially by file position.
 
-### 3.1. Cạnh từ `FROM`
+### 3.1. Edges from `FROM`
 
 ```dockerfile
 FROM alpine:3.21 AS prepare
@@ -146,9 +146,9 @@ FROM prepare AS test
 RUN test -s /prepared.txt
 ```
 
-`test` **kế thừa** filesystem/config của `prepare`. Nếu muốn build target `test`, phải có output từ `prepare`.
+`test` **inherits** the filesystem/configuration of `prepare`. Building target `test` requires the output of `prepare`.
 
-### 3.2. Cạnh từ `COPY --from`
+### 3.2. Edges from `COPY --from`
 
 ```dockerfile
 FROM alpine:3.21 AS compile
@@ -158,9 +158,9 @@ FROM alpine:3.21 AS runtime
 COPY --from=compile /binary.txt /app/binary.txt
 ```
 
-`runtime` **không kế thừa toàn bộ môi trường `compile`**, nhưng vẫn cần file trong output stage `compile`. Vì vậy, `compile` thuộc đồ thị cần giải khi build target `runtime`.
+`runtime` **does not inherit the entire `compile` environment**, yet still needs a file from `compile`'s output. Thus, `compile` belongs to the graph solved when building target `runtime`.
 
-### 3.3. Cạnh từ BuildKit mount
+### 3.3. Edges from BuildKit mounts
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -172,21 +172,21 @@ RUN --mount=type=bind,from=source,source=/status.txt,target=/tmp/status.txt,ro \
     test -s /tmp/status.txt
 ```
 
-Stage `checker` phụ thuộc vào `source` vì thao tác `RUN` đọc tệp từ stage đó. Tệp được bind mount ở đây chỉ là **đầu vào tạm cho bước RUN**; nó không tự được giữ trong filesystem layer đầu ra của checker. Cách viết này có ích khi muốn tạo một dependency kiểm chứng mà không copy nguyên output vào image cuối.
+Stage `checker` depends on `source` because its `RUN` operation reads a file from that stage. The bind-mounted file here is only a **temporary input for the `RUN` step**; it is not kept in `checker`'s output filesystem layer. This pattern is useful when you want a verification dependency without copying the entire output into the final image.
 
-### 3.4. Cache hit khác với stage không được chọn
+### 3.4. Cache hits differ from unchosen stages
 
-Khi log hiển thị `CACHED`, nghĩa là BuildKit **có dependency đó nhưng có thể dùng lại kết quả đã lưu** thay vì thực thi bước lần nữa. Một stage không reachable từ target có thể không được giải; đây là tình huống khác với việc nó reachable nhưng mọi bước đã có cache hit.
+When logs show `CACHED`, BuildKit **had that dependency yet could reuse a stored result** instead of re-running the step. A stage unreachable from the target may not be solved at all; that differs from being reachable where all steps hit cache.
 
-Không nên khẳng định “test đã chạy” chỉ từ việc thấy các stage khác `CACHED`. Cần biết target nào đang được build và log/chứng cứ xác nhận test target.
+Never conclude "tests ran" simply from seeing other stages marked `CACHED`. Know which target was built and examine logs/evidence confirming the test target.
 
-## 4. Thực hành: Dockerfile có builder, test, debug và runtime
+## 4. Hands-on: Dockerfile with builder, test, debug, and runtime
 
-Đây là một lab tự chứa để **trực tiếp quan sát `--target`**. Nó sử dụng một tệp văn bản thay cho mã ứng dụng thật, nhưng các nguyên tắc áp dụng tương tự cho JAR, Go binary, frontend static assets và service Docker.
+This is a self-contained lab to **directly observe `--target`**. It uses a text file in place of real application code, yet the same principles apply to JARs, Go binaries, frontend static assets, and Docker services.
 
-### 4.1. Chuẩn bị build context
+### 4.1. Prepare the build context
 
-Mở terminal POSIX (Bash, zsh hoặc shell Linux) trong một thư mục thử nghiệm **riêng**, không ghi thêm file vào module học tập:
+Open a POSIX terminal (Bash, zsh, or Linux shell) in a **separate** experiment directory without writing files into the learning module:
 
 ```bash
 mkdir target-selection-lab
@@ -195,34 +195,34 @@ cd target-selection-lab
 printf 'PASS: Docker multi-stage target\n' > app.txt
 ```
 
-Tệp `app.txt` đóng vai trò một input. Dấu `PASS:` cho phép test stage chứng minh đã nhận đúng dữ liệu. Nếu dùng PowerShell, bạn có thể tạo `app.txt` bằng lệnh ghi tệp tương ứng, lưu ý encoding và dấu xuống dòng.
+The file `app.txt` acts as an input. The `PASS:` prefix lets the test stage verify it received the expected data. On PowerShell, create `app.txt` with the corresponding file-writing command, paying attention to encoding and line endings.
 
-### 4.2. Dockerfile đầy đủ
+### 4.2. Full Dockerfile
 
-Trong cùng thư mục, tạo `Dockerfile`:
+In the same directory, create `Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 
-# Stage 1: tạo artifact từ dữ liệu nguồn.
+# Stage 1: produce artifact from source data.
 FROM alpine:3.21 AS builder
 WORKDIR /src
 COPY app.txt ./app.txt
 RUN mkdir -p /out \
     && cp /src/app.txt /out/result.txt
 
-# Stage 2: kiểm thử artifact; fail nếu input không có PASS:.
+# Stage 2: test artifact; fail if input lacks PASS:.
 FROM builder AS test
 RUN grep -q '^PASS:' /out/result.txt \
     && printf 'verified\n' > /out/test-result.txt
 CMD ["cat", "/out/test-result.txt"]
 
-# Stage 3: môi trường hỗ trợ phân tích, không dành cho production.
+# Stage 3: analysis environment, not intended for production.
 FROM builder AS debug
 RUN printf 'debug stage enabled\n' > /out/debug-info.txt
 CMD ["sh", "-c", "cat /out/result.txt /out/debug-info.txt"]
 
-# Stage 4: runtime gọn; chỉ cần artifact, không cần công cụ test.
+# Stage 4: lean runtime; needs only artifact, not test tools.
 FROM alpine:3.21 AS runtime
 WORKDIR /app
 COPY --from=builder /out/result.txt ./result.txt
@@ -230,17 +230,17 @@ USER 10001:10001
 CMD ["cat", "/app/result.txt"]
 ```
 
-Các điểm kỹ thuật:
+Technical points:
 
-- `builder` tạo `/out/result.txt`.
-- `test` kế thừa builder, chạy `grep` và tạo `/out/test-result.txt` khi điều kiện thỏa mãn.
-- `debug` kế thừa builder và thêm tệp debug; nó không cần hoàn thành `test`.
-- `runtime` bắt đầu từ **base Alpine riêng**, chỉ `COPY` một artifact từ builder, rồi chạy bằng UID/GID số không phải root. Trình biên dịch và công cụ test không phải dependency của runtime stage.
-- `runtime` nằm **cuối Dockerfile**, nên lệnh build không có target cũng xuất runtime trong ví dụ này.
-- `CMD` là lệnh chạy khi container start; `RUN` là lệnh thực hiện lúc build. Vì vậy `RUN grep ...` ở target test có thể thất bại **trong lúc build**, trước khi chạy container.
-- Container trong lab chỉ `cat` một tệp rồi thoát; đây là hành vi đúng cho ví dụ về build, không phải một web service cần chạy liên tục.
+- `builder` creates `/out/result.txt`.
+- `test` inherits builder, runs `grep`, and writes `/out/test-result.txt` if satisfied.
+- `debug` inherits builder and adds a debug file; it does not require `test` to finish.
+- `runtime` starts from a **separate Alpine base**, copies a single artifact from builder, and runs under a non-root numeric UID/GID. Compilers and test tools are not dependencies of the runtime stage.
+- `runtime` sits at **the end of the Dockerfile**, so an untargeted build also exports runtime in this example.
+- `CMD` executes when a container starts; `RUN` executes at build time. Therefore `RUN grep ...` in the test target can fail **during the build**, before running a container.
+- The lab container just `cat`s a file and exits; that is proper behavior for a build-focused example, not a long-running web service.
 
-### 4.3. Kiểm tra Docker/Buildx
+### 4.3. Check Docker/Buildx
 
 ```bash
 docker version
@@ -248,9 +248,9 @@ docker buildx version
 docker buildx ls
 ```
 
-Phải kết nối đến đúng Docker daemon/context dự định dùng. Nếu `docker buildx` chưa có, kiểm tra cách cài plugin tương thích hoặc dùng `docker build --target` với Docker Engine có BuildKit. Không tự cài plugin hoặc cấu hình Docker trên máy khác chỉ để thực hiện bài tập.
+Ensure you are connected to the intended Docker daemon/context. If `docker buildx` is unavailable, check compatible plugin installation or use `docker build --target` with a BuildKit-enabled Docker Engine. Do not install plugins or alter Docker configuration on another machine just for an exercise.
 
-### 4.4. Xuất image từ target `builder`
+### 4.4. Export an image from target `builder`
 
 ```bash
 docker buildx build \
@@ -260,7 +260,7 @@ docker buildx build \
   -t target-lab:builder .
 ```
 
-Builder image có filesystem chứa `/out/result.txt` và cấu hình kế thừa từ base, **không phải runtime image đã tối ưu**. Có thể inspect:
+The builder image has a filesystem containing `/out/result.txt` and inherited base config, **not an optimized runtime image**. You can inspect it:
 
 ```bash
 docker image inspect \
@@ -268,9 +268,9 @@ docker image inspect \
   target-lab:builder
 ```
 
-`--load` cho phép lưu image vào local store sau build single-platform. Nếu chỉ muốn kiểm tra build thành công mà không cần `docker run`, có thể chọn chiến lược output phù hợp cho builder, nhưng không mặc định mỗi driver/exporter có cùng hành vi.
+`--load` saves the single-platform build into the local store. If you only want to verify the build succeeds without `docker run`, pick an output strategy suited to your builder rather than assuming every driver/exporter behaves identically.
 
-### 4.5. Xuất image từ target `test` và chạy nó
+### 4.5. Export an image from target `test` and run it
 
 ```bash
 docker buildx build \
@@ -282,11 +282,11 @@ docker buildx build \
 docker run --rm target-lab:test
 ```
 
-Build target `test` buộc BuildKit giải `builder → test`. Kết quả chạy container in `verified` do `CMD` đã được định nghĩa ở test stage.
+Building target `test` forces BuildKit to resolve `builder → test`. Running the container prints `verified` from the `CMD` defined in the test stage.
 
-**Quan trọng:** Kiểm thử `grep -q '^PASS:' ...` đã chạy **khi build image test**, không phải vì lệnh `docker run target-lab:test` thực thi `RUN` lần nữa. Container chạy chỉ thực thi `CMD ["cat", ...]`. Nếu thay app.txt để test fail, build target test có thể lỗi trước khi có image mới.
+**Important:** The check `grep -q '^PASS:' ...` ran **while building the test image**, not because `docker run target-lab:test` executed `RUN` again. Running the container only executes `CMD ["cat", ...]`. Changing `app.txt` so the test fails causes the test target build to fail before producing a new image.
 
-### 4.6. Xuất image từ target `debug`
+### 4.6. Export an image from target `debug`
 
 ```bash
 docker buildx build \
@@ -298,9 +298,9 @@ docker buildx build \
 docker run --rm target-lab:debug
 ```
 
-Kết quả chứa artifact và dòng `debug stage enabled`. Image debug có thêm file/cấu hình phân tích mà runtime không cần. Với ứng dụng thật, stage debug có thể chứa trình gỡ lỗi, symbol hoặc tool chẩn đoán; **không phát hành stage này làm image production** nếu chỉ intended cho nội bộ.
+The output contains the artifact and `debug stage enabled`. The debug image adds diagnostic files/settings unnecessary for runtime. In real applications, a debug stage may contain debuggers, symbols, or diagnostic utilities; **do not release this stage as a production image** if it is meant for internal use only.
 
-### 4.7. Xuất image production từ `runtime`
+### 4.7. Export the production image from `runtime`
 
 ```bash
 docker buildx build \
@@ -312,9 +312,9 @@ docker buildx build \
 docker run --rm target-lab:runtime
 ```
 
-Kết quả chạy hiển thị `PASS: Docker multi-stage target` từ tệp được copy. Output của build runtime không yêu cầu stage `test` hoặc `debug` vì không có cạnh phụ thuộc tới chúng.
+Running it outputs `PASS: Docker multi-stage target` from the copied file. Building runtime does not require stages `test` or `debug` because it has no dependency edge to them.
 
-Để so sánh hành vi mặc định:
+To compare default behavior:
 
 ```bash
 docker buildx build \
@@ -323,11 +323,11 @@ docker buildx build \
   -t target-lab:default .
 ```
 
-Trong Dockerfile này, lệnh không có `--target` xuất **runtime** vì đó là stage cuối. Nếu đảo vị trí, đưa `debug` xuống cuối và không nêu `--target`, build mặc định có thể xuất **debug** — một rủi ro trong pipeline phát hành.
+In this Dockerfile, an untargeted build exports **runtime** because it is the last stage. If stages were reordered, putting `debug` last without passing `--target`, the default build could ship **debug**—a real risk in release pipelines.
 
-### 4.8. Dọn các image thử nghiệm
+### 4.8. Clean up lab images
 
-Sau khi kết thúc, nếu không còn container nào sử dụng:
+When done, if no containers still use them:
 
 ```bash
 docker image rm target-lab:builder
@@ -337,109 +337,109 @@ docker image rm target-lab:runtime
 docker image rm target-lab:default
 ```
 
-Chỉ xóa các tag bạn thực sự đã tạo. Nếu một tag chưa tồn tại hoặc đang được container sử dụng, kiểm tra trước khi thao tác; không dùng `docker system prune -a` để dọn một bài lab đơn lẻ.
+Remove only tags you actually created. If a tag does not exist or is used by a container, inspect before acting; do not run `docker system prune -a` to clean up a single lab.
 
-## 5. `--target` có chạy hết mọi stage đứng trước không?
+## 5. Does `--target` run every preceding stage?
 
-**Không**, đối với BuildKit thông thường. Hãy xét stage `test` và `debug` đứng trước `runtime` trong ví dụ trên. Khi gọi `--target runtime`:
+**No**, under standard BuildKit. Consider `test` and `debug` positioned before `runtime` in the example above. When invoking `--target runtime`:
 
-- `runtime` phải được xuất làm kết quả.
-- `builder` được yêu cầu vì `COPY --from=builder` cung cấp artifact cho runtime.
-- `test` và `debug` có thể **không được thực thi**, dù chúng nằm ở giữa Dockerfile.
-- Nếu `builder` đã có cache phù hợp, các bước trong builder cũng có thể hiển thị `CACHED` thay vì chạy lại.
+- `runtime` must be produced as the result.
+- `builder` is required because `COPY --from=builder` supplies an artifact to runtime.
+- `test` and `debug` may **not be executed**, even though they sit earlier in the Dockerfile.
+- If `builder` already has matching cache, builder steps may also show `CACHED` instead of running again.
 
 ```mermaid
 flowchart TD
     S["app.txt"] --> B["builder\nCOPY + RUN"]
     B --> T["test\nRUN grep"]
-    B --> D["debug\nRUN tạo marker"]
+    B --> D["debug\nRUN create marker"]
     B --> R["runtime\nCOPY --from=builder"]
-    R --> O["Image target runtime"]
+    R --> O["Target runtime image"]
 ```
 
-Đồ thị cho thấy đường dẫn từ `builder` tới `runtime`, không có đường nối từ `test` tới `runtime`. Vì vậy:
+The graph shows a path from `builder` to `runtime`, and no path from `test` to `runtime`. Therefore:
 
-**Một stage tồn tại trong Dockerfile không chứng minh stage đó được thực thi trong mọi bản dựng.** Nếu chính sách phát hành yêu cầu test thành công, cần tạo **dependency thực** hoặc **cổng kiểm thử ở pipeline**.
+**A stage existing in the Dockerfile does not prove it executes on every build.** If release policy requires passing tests, build either an **actual dependency** or a **pipeline test gate**.
 
-### 5.1. Thử lỗi test nhưng runtime vẫn build được
+### 5.1. Reproduce a failing test while runtime still builds
 
-Trong lab, sửa nội dung `app.txt` thành dòng không bắt đầu bằng `PASS:`, chẳng hạn:
+In the lab, edit `app.txt` to a line not starting with `PASS:`, for instance:
 
 ```bash
 printf 'FAIL: missing approval marker\n' > app.txt
 ```
 
-Sau đó thử:
+Then try:
 
 ```bash
-# Target test phải thất bại vì grep không tìm thấy ^PASS:.
+# Target test must fail because grep does not find ^PASS:.
 docker buildx build --progress=plain \
   --target test --load -t target-lab:test .
 
-# Target runtime vẫn có thể build, vì nó không phụ thuộc test.
+# Target runtime can still build, because it does not depend on test.
 docker buildx build --progress=plain \
   --target runtime --load -t target-lab:runtime .
 ```
 
-Bước đầu có thể trả exit code khác 0; đây là lỗi **có chủ đích** để minh họa. Nếu lệnh được đặt trong một script CI bật `set -e`, script sẽ dừng sau lệnh test lỗi — đó là cơ chế gate của pipeline, không phải cạnh trong Dockerfile. Khi thử thủ công, chạy lệnh runtime riêng mới thấy sự khác biệt.
+The first step will exit non-zero; this is an **intentional** failure to demonstrate the point. In a CI script with `set -e`, the script halts after the failed test command—that is a pipeline gate mechanism, not a Dockerfile edge. Running the runtime command separately manually demonstrates the difference.
 
-Khôi phục input trước khi tiếp tục:
+Restore the input before continuing:
 
 ```bash
 printf 'PASS: Docker multi-stage target\n' > app.txt
 ```
 
-Khi đã build runtime mới với input FAIL, tag local `target-lab:runtime` có thể trỏ sang image có nội dung FAIL. Phải build lại từ đầu vào PASS và kiểm tra output trước khi coi đó là bản thành công.
+After building runtime with the FAIL input, the local tag `target-lab:runtime` points to an image containing FAIL. Rebuild from the PASS input and verify output before treating it as a passing build.
 
-### 5.2. Chọn test làm target không tự chạy CMD
+### 5.2. Targeting test does not automatically run CMD
 
-`--target test` chỉ **build** stage test. Nó không tự thực thi `CMD` của test stage khi kết thúc build. Chỉ các chỉ thị build như `RUN` của stage test được thực thi trong build; nếu muốn kiểm tra hành vi runtime của image test, cần `docker run` với image đã load, hoặc một lệnh kiểm thử ở pipeline phù hợp.
+`--target test` only **builds** the test stage. It does not automatically execute the test stage's `CMD` when the build ends. Only build instructions like `RUN` in the test stage execute during the build; to test runtime behavior of a test image, run `docker run` against the loaded image or use an appropriate pipeline test step.
 
-Đây là khác biệt giữa “**build target test đã pass**” và “**test container đã chạy**”. Cần hiểu test được đặt ở `RUN` hay `CMD` để xây dựng gate CI đúng.
+This is the difference between "**building target test passed**" and "**the test container ran**." Understand whether tests reside in `RUN` or `CMD` to design accurate CI gates.
 
-## 6. Làm sao bảo đảm test là điều kiện bắt buộc trước khi build runtime?
+## 6. How to ensure tests are mandatory before building runtime
 
-Có hai chiến lược phổ biến, mỗi cách tạo quan hệ kiểm soát ở tầng khác nhau.
+There are two common strategies, each establishing control at a different layer.
 
-### 6.1. Cách A — CI chạy target test trước target runtime
+### 6.1. Approach A — CI runs target test before target runtime
 
-Một pipeline ở shell POSIX có thể thực hiện:
+A POSIX shell pipeline can do:
 
 ```bash
 set -eu
 
-# Nếu stage test có RUN thất bại, script sẽ dừng.
+# If the test stage's RUN fails, the script stops.
 docker buildx build \
   --progress=plain \
   --target test \
   --load \
   -t target-lab:test .
 
-# Chỉ đến đây khi lệnh phía trên thành công.
+# Reached only when the command above succeeds.
 docker buildx build \
   --progress=plain \
   --target runtime \
   --load \
   -t target-lab:runtime .
 
-# Smoke test kết quả runtime image.
+# Smoke test the resulting runtime image.
 docker run --rm target-lab:runtime
 ```
 
-`set -e` làm shell dừng nếu một lệnh đơn thất bại theo quy tắc của shell; `set -u` giúp phát hiện biến shell chưa định nghĩa. Trong PowerShell, cần cơ chế kiểm tra mã thoát của lệnh native tương ứng, không dùng nguyên xi `set -eu`.
+`set -e` makes the shell stop if a simple command fails per shell rules; `set -u` catches undefined shell variables. In PowerShell, use native command exit code checks rather than copying `set -eu` verbatim.
 
-Ở cách này:
+With this approach:
 
-- Dockerfile **không có dependency edge từ runtime đến test**.
-- Pipeline CI tạo **workflow gate**: không cho qua bước phát hành nếu build target test trả lỗi.
-- Có thể publish image runtime theo digest sau khi kiểm thử và các yêu cầu bảo mật khác thành công.
-- Người dùng chạy riêng `docker build --target runtime` ở laptop vẫn có thể bỏ qua test. Vì vậy, chính sách phát hành phải được kiểm soát trong pipeline.
+- The Dockerfile **has no dependency edge from runtime to test**.
+- The CI pipeline creates a **workflow gate**: preventing release steps if building the test target errors out.
+- You can publish the runtime image by digest after tests and other security checks pass.
+- Someone running `docker build --target runtime` directly on a laptop can still bypass tests. Hence, release policy must be enforced in the pipeline.
 
-Ví dụ test stage chỉ chứa `RUN grep` là phép kiểm tra **build-time**. Nếu unit test của ứng dụng chỉ được gọi qua `CMD`, pipeline còn phải **chạy test container** và xác nhận exit code; build thành công tự nó chưa xác nhận test command của `CMD` đã chạy.
+For instance, a test stage containing only `RUN grep` is a **build-time** check. If application unit tests are invoked only via `CMD`, the pipeline must also **run the test container** and check its exit code; build success alone does not verify that `CMD` tests ran.
 
-### 6.2. Cách B — Tạo dependency thật từ runtime đến test
+### 6.2. Approach B — Create an actual dependency from runtime to test
 
-Trong Dockerfile lab, có thể sửa stage runtime:
+In the lab Dockerfile, modify the runtime stage:
 
 ```dockerfile
 FROM alpine:3.21 AS runtime
@@ -447,28 +447,28 @@ WORKDIR /app
 
 COPY --from=builder /out/result.txt ./result.txt
 
-# Đầu ra từ stage test biến test thành dependency của runtime.
+# Output from test stage turns test into a dependency of runtime.
 COPY --from=test /out/test-result.txt ./verification.txt
 
 USER 10001:10001
 CMD ["cat", "/app/result.txt"]
 ```
 
-Lúc này, build target `runtime` yêu cầu cả `builder` lẫn `test`. Nếu `grep` trong test không pass, không tạo được artifact test để copy và build runtime sẽ thất bại.
+Now building target `runtime` requires both `builder` and `test`. If `grep` in test fails, the test artifact is never created to be copied, and the runtime build fails.
 
-Đổi lại, file `verification.txt` có mặt trong image runtime. Nếu đó là chứng cứ build có chủ đích và không nhạy cảm, có thể chấp nhận; nhưng không nên copy log, dữ liệu kiểm thử hoặc secret vào image chỉ để tạo dependency.
+In exchange, `verification.txt` sits in the runtime image. If it is intentional, non-sensitive build evidence, that may be acceptable; never copy logs, test data, or secrets into an image merely to establish a dependency.
 
-Một lựa chọn nâng cao của BuildKit là bind mount kết quả test **chỉ trong thao tác kiểm tra**:
+An advanced BuildKit option is bind-mounting test output **only during a verification operation**:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 
-# Giữ các stage builder/test như ví dụ lab.
+# Keep builder/test stages as in the lab example.
 FROM alpine:3.21 AS runtime
 WORKDIR /app
 COPY --from=builder /out/result.txt ./result.txt
 
-# Tạo dependency từ runtime đến test nhưng không giữ file mount.
+# Establish dependency from runtime to test without keeping the mounted file.
 RUN --mount=type=bind,from=test,source=/out/test-result.txt,target=/tmp/verification.txt,ro \
     test -s /tmp/verification.txt
 
@@ -476,27 +476,27 @@ USER 10001:10001
 CMD ["cat", "/app/result.txt"]
 ```
 
-Mẫu trên có cú pháp BuildKit và dựa vào việc stage `test` thật sự tạo `/out/test-result.txt`. Dữ liệu bind mount có mặt tạm thời khi lệnh `RUN` thực thi; nó không tự trở thành một file cố định trong filesystem image. Tuy vậy, đây vẫn là một build step và cần được kiểm tra trên phiên bản Dockerfile frontend/BuildKit sử dụng.
+The pattern above uses BuildKit syntax and relies on `test` actually creating `/out/test-result.txt`. Bind-mounted data is present temporarily while `RUN` executes; it does not persist as a file in the image filesystem. Still, this remains a build step and should be tested on the Dockerfile frontend/BuildKit version in use.
 
-### 6.3. Tại sao không dùng `FROM test AS runtime` cho mọi trường hợp?
+### 6.3. Why not use `FROM test AS runtime` in every case?
 
-Có thể viết `FROM test AS runtime`, khiến runtime kế thừa **toàn bộ filesystem và config** của stage test. Nhưng mục tiêu của multi-stage thường là tách toolchain/test dependencies khỏi image chạy thật. Kế thừa test có thể vô tình mang compiler, source code hoặc những cấu hình không cần thiết vào runtime.
+You could write `FROM test AS runtime`, causing runtime to inherit the **entire filesystem and configuration** of the test stage. Yet the purpose of multi-stage builds is usually separating toolchain/test dependencies from the live runtime image. Inheriting `test` risks dragging compilers, source code, or unneeded config into runtime.
 
-| Chiến lược | Test bắt buộc khi build runtime? | Ảnh hưởng image cuối |
+| Strategy | Mandatory tests when building runtime? | Effect on final image |
 | --- | --- | --- |
-| Chỉ có stage `test` không được runtime tham chiếu | Không | Runtime gọn, nhưng build runtime riêng có thể bỏ qua test |
-| CI gate chạy `--target test` trước `runtime` | Có trong **workflow CI** | Không cần thêm file test vào runtime |
-| Runtime dùng `COPY --from=test` | Có trong **DAG Dockerfile** | File được copy có mặt trong runtime |
-| Runtime dùng `RUN --mount=...from=test` | Có trong **DAG BuildKit** | Có dependency kiểm tra nhưng không giữ nội dung mount |
-| `FROM test AS runtime` | Có | Kế thừa filesystem/config của test, có thể làm image lớn hoặc kém an toàn |
+| Standalone `test` stage unreferenced by runtime | No | Lean runtime, yet direct runtime builds can skip tests |
+| CI gate running `--target test` before `runtime` | Yes, in the **CI workflow** | No need to add test files into runtime |
+| Runtime uses `COPY --from=test` | Yes, in the **Dockerfile DAG** | Copied file exists inside runtime |
+| Runtime uses `RUN --mount=...from=test` | Yes, in the **BuildKit DAG** | Verification dependency without retaining mounted contents |
+| `FROM test AS runtime` | Yes | Inherits test filesystem/config, potentially bloating or weakening image security |
 
-**Không có cách “tối ưu nhất” cho mọi repo.** Một pipeline có kiểm tra quyền phát hành, test và scan riêng thường dễ audit. Một Dockerfile có dependency kiểm thử thật giúp giảm rủi ro khi có người build release ngoài pipeline. Hai cơ chế có thể bổ sung nhau.
+**There is no single "best" approach for every repo.** A pipeline enforcing release permissions, tests, and separate scans is often easier to audit. A Dockerfile with a real test dependency lowers the risk when someone builds a release outside the pipeline. The two mechanisms complement each other.
 
-## 7. Sử dụng `build.target` trong Docker Compose
+## 7. Using `build.target` in Docker Compose
 
-Docker Compose cho phép đặt stage đích trong phần `build` của service. Đây là cách dùng `--target` **theo cấu hình khai báo** thay vì viết lệnh CLI khác nhau cho mỗi người.
+Docker Compose lets you set the target stage inside a service's `build` section. This applies `--target` **declaratively** instead of relying on individuals passing different CLI flags.
 
-Ví dụ `compose.yaml` của lab:
+Example `compose.yaml` for the lab:
 
 ```yaml
 services:
@@ -516,67 +516,67 @@ services:
     image: target-lab:compose-debug
 ```
 
-Ở đây:
+Here:
 
-- `app.build.target: runtime` yêu cầu Compose build stage `runtime` của Dockerfile.
-- `diagnostics.build.target: debug` yêu cầu image của service diagnostics từ stage `debug`.
-- `profiles: ["debug"]` giúp service chẩn đoán không tự động tham gia workflow Compose mặc định.
-- `image` là tên tag cho kết quả; nó **không thay thế** lựa chọn stage ở `build.target`.
-- Stage `test` chưa được chọn tự động bởi cấu hình này. Nếu test là gate CI, cần pipeline riêng hoặc thêm dependency thật trong Dockerfile.
+- `app.build.target: runtime` tells Compose to build the Dockerfile's `runtime` stage.
+- `diagnostics.build.target: debug` builds the `diagnostics` service image from stage `debug`.
+- `profiles: ["debug"]` keeps the diagnostics service out of the default Compose workflow.
+- `image` names the resulting tag; it **does not replace** stage selection in `build.target`.
+- Stage `test` is not automatically selected by this config. If testing is a CI gate, run a separate pipeline step or add a real Dockerfile dependency.
 
-Kiểm tra cấu hình:
+Verify the config:
 
 ```bash
 docker compose config
 docker compose build app
 
-# Build service debug khi chủ động cần.
+# Build the debug service only when intentionally needed.
 docker compose --profile debug build diagnostics
 ```
 
-Vì ví dụ lab dùng `CMD cat` rồi thoát ngay, có thể chạy từng container như một job ngắn:
+Because the lab uses `CMD cat` and exits immediately, you can run each container as a short-lived task:
 
 ```bash
 docker compose run --rm app
 docker compose --profile debug run --rm diagnostics
 ```
 
-**Đây không phải một dịch vụ web cần chạy dài hạn.** Việc container thoát với code 0 sau khi in nội dung là bình thường. Nếu dùng Compose cho API thực, `CMD`/`ENTRYPOINT` cần chạy tiến trình service, và cần cấu hình network, volume, environment, secrets, healthcheck và restart policy phù hợp.
+**This is not a long-running web service.** Exiting with code 0 after printing output is expected. When using Compose for a real API, `CMD`/`ENTRYPOINT` must run the service process, with appropriate networks, volumes, environment, secrets, healthchecks, and restart policies configured.
 
-### 7.1. Compose target khác với Buildx target nào?
+### 7.1. How does a Compose target differ from a Buildx target?
 
-Đừng nhầm hai ngữ cảnh:
+Do not mix up these contexts:
 
-- `docker buildx build --target debug ...`: chọn **Dockerfile stage** đích cho lệnh Buildx đó.
-- `services.app.build.target: debug`: Compose khai báo **Dockerfile stage** cho image của service `app`.
-- `docker compose build app`: `app` là **tên service Compose**, không phải stage.
-- `-t target-lab:debug` hoặc `image: target-lab:compose-debug`: đây là **image tag**, không phải stage.
+- `docker buildx build --target debug ...`: selects the target **Dockerfile stage** for that Buildx command.
+- `services.app.build.target: debug`: Compose declares the **Dockerfile stage** for service `app`'s image.
+- `docker compose build app`: `app` is the **Compose service name**, not a stage.
+- `-t target-lab:debug` or `image: target-lab:compose-debug`: this is an **image tag**, not a stage.
 
-Compose có thể tạo lại container từ image mới sau build trong các workflow thích hợp. Tuy nhiên, chỉ `docker compose restart` container đang tồn tại không tự biến image của nó thành stage khác; cần build image mới và tạo lại container để thay đổi nội dung/image.
+Compose can recreate containers from new images after building in appropriate workflows. However, merely running `docker compose restart` on an existing container does not switch its image to a different stage; you must build a new image and recreate the container to change image contents.
 
-### 7.2. Đừng để config debug lọt vào production
+### 7.2. Do not let debug config leak into production
 
-Một project Compose dùng chung file cho dev và production nên đặt target rõ ràng hoặc dùng file override/profiles có kiểm soát. Khi tạo release, CI nên xác minh image thật có cấu hình và filesystem đúng, không chỉ tin vào tag `:prod`.
+A Compose project sharing files across dev and production should set targets explicitly or use controlled override files/profiles. When cutting a release, CI should verify the actual image has the right configuration and filesystem, rather than trusting a `:prod` tag blindly.
 
-Nếu môi trường production dùng image đã build/push từ CI, nên triển khai bằng **tham chiếu image đã phê duyệt** (ví dụ repository@digest) thay vì cho mỗi host build lại source với target có thể khác. Stage target là quyết định của pipeline build; digest xác định artifact cuối được triển khai.
+If production deploys images built and pushed by CI, deploy using **approved image references** (e.g., `repository@digest`) rather than letting every host rebuild from source with potentially differing targets. Stage targeting is a build pipeline decision; digests identify the final deployed artifact.
 
-## 8. Chọn target để tối ưu cache và thời gian build
+## 8. Choosing targets to optimize caching and build times
 
-`--target` giúp tránh yêu cầu những nhánh không cần thiết, nhưng hiệu năng thực tế còn phụ thuộc **BuildKit cache**, cấu trúc Dockerfile, số lượng CPU/RAM, tốc độ I/O và registry.
+`--target` avoids building unneeded branches, yet real performance still depends on **BuildKit cache**, Dockerfile layout, CPU/RAM, I/O speed, and registry speed.
 
-### 8.1. Cache được chia sẻ giữa các target có dependency chung
+### 8.1. Cache is shared across targets with common dependencies
 
-Trong lab:
+In the lab:
 
-- Build `--target test` yêu cầu `builder`.
-- Build `--target runtime` cũng yêu cầu `builder`.
-- Nếu đầu vào không đổi và BuildKit cache còn hiệu lực, lần build runtime có thể **tái sử dụng** kết quả `builder` từ lần build test.
+- Building `--target test` requires `builder`.
+- Building `--target runtime` also requires `builder`.
+- If inputs do not change and BuildKit cache remains valid, the runtime build can **reuse** `builder`'s result from the test build.
 
-Lợi ích này giảm công việc lặp mà không cần gộp cả test và runtime vào một image. Nhưng cache không phải bảo đảm: builder khác, cache đã bị xóa, platform khác hoặc input thay đổi có thể khiến bước chạy lại.
+This reduces duplicated work without merging tests and runtime into a single image. Cache is not guaranteed, however: different builders, cleared caches, different platforms, or modified inputs cause steps to re-run.
 
-### 8.2. Thứ tự COPY/ARG quyết định phạm vi invalidation
+### 8.2. COPY/ARG ordering governs invalidation scope
 
-Mẫu cho một ứng dụng Go (minh họa cấu trúc, **không phải lab chạy độc lập nếu chưa có source/module**):
+Pattern for a Go application (illustrative structure, **not a standalone runnable lab without source/modules**):
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -598,24 +598,24 @@ USER 10001:10001
 ENTRYPOINT ["/server"]
 ```
 
-Mục tiêu ở đây:
+Goals here:
 
-1. Copy file mô tả dependency trước để tận dụng cache tải module nếu source code thay đổi nhưng dependencies không đổi.
-2. Compile thành artifact `/out/server` trong stage build.
-3. Cung cấp target `unit-test` cho CI.
-4. Tạo runtime từ base khác và chỉ copy executable.
+1. Copy dependency manifests first so module downloads can stay cached when source changes without changing dependencies.
+2. Compile into artifact `/out/server` in the build stage.
+3. Expose target `unit-test` for CI.
+4. Create runtime from a different base and copy only the executable.
 
-Lưu ý riêng cho Go: image runtime phải có những thư viện/certificates mà binary thực sự cần; sử dụng `CGO_ENABLED=0` không tự chứng minh ứng dụng đủ root CAs hoặc timezone data. Nếu test đòi dịch vụ ngoài, build stage phải có dependency/môi trường thử phù hợp.
+Go-specific note: the runtime image must have libraries/certificates the binary actually needs; setting `CGO_ENABLED=0` alone does not prove the app has root CAs or timezone data. If tests require external services, the test environment/stage must supply compatible dependencies.
 
-**Điểm dễ bỏ sót:** runtime ở ví dụ Go không tham chiếu `unit-test`, nên chỉ build runtime không bảo đảm test chạy. Phải dùng CI gate hoặc thêm dependency kiểm thử.
+**Easy-to-miss detail:** runtime in this Go example does not reference `unit-test`, so building runtime alone does not guarantee tests ran. Use a CI gate or add a test dependency.
 
-### 8.3. Nhánh độc lập có thể được BuildKit giải song song
+### 8.3. Independent branches can be solved in parallel by BuildKit
 
-Nếu có hai nhánh `frontend-build` và `backend-build` không phụ thuộc nhau, BuildKit có thể giải các thao tác đã sẵn sàng đồng thời. Khi target runtime dùng `COPY --from` ở cả hai, builder cần cả hai kết quả trước khi xuất image cuối.
+If two branches `frontend-build` and `backend-build` do not depend on each other, BuildKit can solve ready operations concurrently. When target `runtime` uses `COPY --from` on both, the builder needs both results before exporting the final image.
 
-Trong ví dụ lab hiện tại, `test` và `debug` đều phụ thuộc `builder` nhưng runtime **không phụ thuộc chúng**. Chọn runtime không làm BuildKit “tận dụng song song” bằng cách chạy cả test/debug. Nó chủ động tránh công việc không cần thiết trong DAG.
+In our current lab, both `test` and `debug` depend on `builder`, while `runtime` **does not depend on them**. Targeting `runtime` does not make BuildKit "leverage parallelism" by running `test` and `debug`; it actively avoids unnecessary work in the DAG.
 
-### 8.4. Quan sát chứ không suy đoán
+### 8.4. Observe instead of guessing
 
 ```bash
 docker buildx build \
@@ -625,20 +625,20 @@ docker buildx build \
   -t target-lab:runtime .
 ```
 
-Trong log có thể thấy `CACHED` cho các bước `builder` đã giải trước đó; nếu cần phân biệt cache với việc thực thi lại, đọc log theo từng step. Không đánh đồng:
+Logs may show `CACHED` for previously solved `builder` steps; read step-by-step logs to tell cached steps from re-executed ones. Do not conflate:
 
-- **Stage bị bỏ qua vì không reachable**: không thuộc output cần xây.
-- **Step được cache**: vẫn thuộc dependency nhưng tái sử dụng kết quả.
-- **Step thực thi lại**: cần chạy vì cache miss hoặc có thay đổi đầu vào.
+- **Stage skipped because unreachable**: not part of the requested output.
+- **Cached step**: still a dependency, yet reused a stored result.
+- **Re-executed step**: needed to run due to a cache miss or changed input.
 
-`--no-cache` có thể hữu ích khi **cố ý** đo lại một số bước trong lab, nhưng không nên là phương án “chữa build chậm” mặc định; nó bỏ lợi ích cache và có thể làm tăng thời gian, mạng, điện năng.
+`--no-cache` can help when **intentionally** benchmarking steps in a lab, but should not be the default fix for "slow builds"; it discards cache benefits and increases duration, network traffic, and power consumption.
 
-## 9. Build target trên một hoặc nhiều platform
+## 9. Building targets for one or multiple platforms
 
-Tùy chọn `--target` và `--platform` giải quyết **hai trục khác nhau** của bản dựng.
+`--target` and `--platform` control **two separate axes** of a build.
 
 ```bash
-# Runtime cho Linux/AMD64, xuất vào local image store.
+# Runtime for Linux/AMD64, exported to the local image store.
 docker buildx build \
   --platform linux/amd64 \
   --target runtime \
@@ -646,12 +646,12 @@ docker buildx build \
   -t target-lab:amd64 .
 ```
 
-Cần builder có khả năng build platform được yêu cầu (native execution, cross-compile hoặc emulation phù hợp). Nếu chạy image AMD64 trên host ARM64, cần kiểm tra khả năng chạy/giả lập; build thành công không đồng nghĩa runtime native.
+You need a builder capable of building the requested platform (native execution, cross-compilation, or suitable emulation). Running an AMD64 image on an ARM64 host requires verifying execution/emulation support; a successful build does not imply native runtime support.
 
-Một pipeline thực tế có thể build đa nền tảng:
+A real pipeline may build multi-platform images:
 
 ```bash
-# Ví dụ cú pháp; KHÔNG chạy nếu chưa có registry và quyền push.
+# Syntax example; DO NOT run without a registry and push permissions.
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
   --target runtime \
@@ -659,16 +659,16 @@ docker buildx build \
   -t registry.example.com/team/app:1.0 .
 ```
 
-Lệnh `--push` **đưa image lên registry**, không phải chỉ lưu local. Tên registry trong ví dụ là giả định. Builder phải hỗ trợ các platform và repository phải cho phép push. Artifact multi-platform có thể được xuất dạng image index trỏ tới những manifest riêng cho từng platform.
+`--push` **uploads the image to a registry**, rather than just saving locally. The registry name in the example is hypothetical. The builder must support those platforms and the repository must allow pushes. Multi-platform artifacts can be exported as an image index pointing to per-platform manifests.
 
-`--load` thông thường phù hợp với output **một platform** của lab; build multi-platform vào local image store phụ thuộc khả năng driver/image store. Đừng tự coi `--load` và `--push` là hai cách hoàn toàn tương đương.
+`--load` normally fits **single-platform** lab outputs; loading multi-platform builds into a local image store depends on driver/image-store capabilities. Do not treat `--load` and `--push` as wholly interchangeable.
 
-### 9.1. Target không tự bảo đảm kiến trúc image cuối
+### 9.1. Target selection does not automatically guarantee final image architecture
 
-Một stage có thể dùng biến platform và cross-compilation:
+A stage can use platform variables and cross-compilation:
 
 ```dockerfile
-# Cấu trúc minh họa, cần toolchain và source tương ứng.
+# Illustrative structure; requires corresponding toolchain and source.
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
 ARG TARGETOS
 ARG TARGETARCH
@@ -682,38 +682,38 @@ COPY --from=build /out/server /server
 ENTRYPOINT ["/server"]
 ```
 
-`BUILDPLATFORM` xác định platform chạy builder stage; `TARGETOS`/`TARGETARCH` nhận giá trị target do BuildKit cung cấp khi được khai báo trong stage để dùng trong `RUN`. Mẫu này cần project Go thực, kiểm tra binary/toolchain và phụ thuộc runtime phù hợp. Chọn `--target runtime` không tự sửa lỗi cross-compilation hay đảm bảo image có thể chạy trên mọi platform.
+`BUILDPLATFORM` determines where the builder stage runs; `TARGETOS`/`TARGETARCH` receive target values supplied by BuildKit when declared in the stage for `RUN`. This pattern needs a real Go project, binary/toolchain verification, and appropriate runtime dependencies. Selecting `--target runtime` does not automatically fix cross-compilation errors or guarantee the image runs on every platform.
 
-## 10. Xác minh đúng artifact khi đưa target vào CI/CD
+## 10. Verifying the right artifact when bringing targets into CI/CD
 
-Một quy trình phát hành đáng tin cậy có thể gồm:
+A reliable release workflow may look like:
 
 ```mermaid
 flowchart LR
-    Src["Source commit"] --> Test["Build target test\nChạy test cần thiết"]
+    Src["Source commit"] --> Test["Build target test\nRun required checks"]
     Test --> Gate{"Pass?"}
-    Gate -->|Không| Fail["Ngừng pipeline"]
-    Gate -->|Có| Build["Build target runtime"]
+    Gate -->|No| Fail["Halt pipeline"]
+    Gate -->|Yes| Build["Build target runtime"]
     Build --> Scan["Scan / policy / smoke test"]
     Scan --> Publish["Push release image"]
-    Publish --> Pin["Lưu manifest/index digest"]
-    Pin --> Deploy["Triển khai theo digest"]
+    Publish --> Pin["Record manifest/index digest"]
+    Pin --> Deploy["Deploy by digest"]
 ```
 
-Để kiểm soát rủi ro “nhầm target”, pipeline nên lưu và xác minh:
+To prevent "wrong target" mistakes, pipelines should record and verify:
 
-| Thông tin cần ghi | Vì sao quan trọng? |
+| Information to record | Why is it important? |
 | --- | --- |
-| Source commit và Dockerfile path | Biết code và Dockerfile nào được build |
-| Target `test`/`runtime` được gọi | Biết gate kiểm thử và stage phát hành |
-| Builder/BuildKit version và platform | Hỗ trợ tái lập và phân tích khác biệt |
-| Kết quả test và scan | Không nhầm “build thành công” với “đã qua kiểm thử” |
-| Repository/tag và registry digest sau push | Gắn artifact cụ thể với release |
-| Thông tin cấu hình, thời điểm deploy và kết quả smoke test | Biết artifact thực sự vận hành ra sao |
+| Source commit and Dockerfile path | Identifies exact code and Dockerfile built |
+| Invoked `test`/`runtime` targets | Confirms test gate and release stage |
+| Builder/BuildKit version and platform | Aids reproducibility and diff analysis |
+| Test and scan results | Avoids confusing "build succeeded" with "tests passed" |
+| Repository/tag and post-push registry digest | Ties the specific artifact to the release |
+| Deployment config, timestamp, and smoke test results | Confirms how the artifact actually runs |
 
-**Đừng phát hành vì thấy tag `:prod` đã có** nếu chưa biết nó được tạo từ target nào. Tag là tham chiếu mutable; digest cho phép pin image đã xuất bản. Kết quả `docker image inspect` của image local cho thấy `Config.Cmd`, `Config.Entrypoint`, `Config.User`, `RootFS` và metadata hỗ trợ xác minh; nhưng không thay thế kiểm thử chương trình thật.
+**Never deploy just because a `:prod` tag exists** without knowing which target produced it. Tags are mutable references; digests pin the published artifact. Local `docker image inspect` output reveals `Config.Cmd`, `Config.Entrypoint`, `Config.User`, `RootFS`, and metadata to assist verification, though it does not replace testing the real program.
 
-### 10.1. Kiểm tra image local sau build
+### 10.1. Inspecting local images after building
 
 ```bash
 docker image inspect \
@@ -727,57 +727,57 @@ docker image inspect \
 docker image ls target-lab
 ```
 
-So sánh `CMD`, `USER` và filesystem/behavior. Không nhất thiết image debug/test lớn hơn nhiều trong lab vì mỗi stage chỉ có một file nhỏ; với ứng dụng thật, dependency/compiler/debugger tạo chênh lệch lớn hơn.
+Compare `CMD`, `USER`, and filesystem/behavior. In the lab, the debug/test images may not be much larger because each stage holds only one small file; in real apps, dependencies/compilers/debuggers create substantial size differences.
 
-Nếu cần so sánh image size, có thể dùng `docker image ls`, nhưng **dung lượng image không đủ chứng minh mức an toàn**. Phải xem user, exposed ports, các binary/package có mặt, secret có bị copy vào image hay không và kết quả scanner.
+If you need to compare image sizes, `docker image ls` works, yet **image size alone does not prove security**. Review the user, exposed ports, included binaries/packages, whether secrets were copied in, and scanner outputs.
 
-### 10.2. Khi một Dockerfile có nhiều mục đích dùng
+### 10.2. When one Dockerfile serves multiple purposes
 
-Những tên stage rõ nghĩa giúp CI thống nhất:
+Clear stage names keep CI consistent:
 
-- `deps`: tải/cài dependency với cache có chủ đích.
+- `deps`: download/install dependencies with intentional caching.
 - `builder`: compile/bundle.
-- `test`: chạy lint/unit test.
-- `debug`: hỗ trợ chẩn đoán.
-- `runtime` hoặc `release`: chỉ chứa artifact cần vận hành.
+- `test`: run lint/unit tests.
+- `debug`: support diagnostics.
+- `runtime` or `release`: contain only artifacts needed for operations.
 
-Đây là **quy ước gợi ý**, không phải danh sách stage bắt buộc của Docker. Đặt tên thống nhất với chính sách release của nhóm; trong pipeline nên gọi stage đích bằng tên thay vì dựa vào vị trí cuối cùng.
+These are **suggested conventions**, not a mandatory Docker list. Align names with your team's release policy; in pipelines, invoke the target stage by name rather than relying on last-stage placement.
 
-## 11. Lỗi thường gặp khi dùng `--target`
+## 11. Common errors when using `--target`
 
-| Triệu chứng hoặc giả định sai | Nguyên nhân có thể | Cách kiểm tra/sửa |
+| Symptom or false assumption | Possible cause | How to check/fix |
 | --- | --- | --- |
-| `target stage "..." could not be found` | Viết sai tên stage hoặc Dockerfile không có `AS ten-stage` | Kiểm tra lệnh `FROM ... AS ...` và Dockerfile `-f` thực sự dùng |
-| Build target `runtime` mà không thấy bước test | Runtime không phụ thuộc test | Tạo CI gate hoặc cạnh `COPY --from=test`/mount |
-| Chọn `--target test` nhưng không thấy output của `CMD` | `CMD` chỉ chạy khi container start | Viết test vào `RUN` hoặc chạy image test bằng `docker run` |
-| Chọn `--target builder` nhưng image quá lớn | Builder giữ toolchain/source và dependencies | Chỉ phát hành target runtime từ base gọn |
-| Không dùng `--target` và nhận image debug | Debug nằm ở stage cuối | Chỉ định `--target runtime` trong CI |
-| `COPY --from=builder` báo không tìm thấy file | Artifact chưa được tạo/đặt sai đường dẫn | Kiểm tra đường dẫn, logic `RUN` và output của stage nguồn |
-| `COPY --from=stage` cố pull image từ registry | Tên stage bị sai, bị diễn giải thành nguồn ngoài | Kiểm tra tên stage và named contexts, tránh typo |
-| Image build xong nhưng `docker run` không thấy trong local store | Buildx driver/output không load image | Dùng `--load` cho single-platform lab hoặc kiểm tra exporter |
-| `docker compose build` tạo image sai stage | `build.target` sai hoặc Compose file override khác | Chạy `docker compose config`, kiểm tra service và Dockerfile path |
-| Thay app.txt nhưng test target vẫn nhận output cũ | Cache, build context hoặc thao tác chưa như dự kiến | Kiểm tra đúng thư mục context, lệnh, `--progress=plain` và cache |
-| Test báo pass nhưng release vẫn thiếu artifact | Test không bao quát đường dẫn runtime hoặc sai platform | Smoke test image runtime, xác minh file/entrypoint |
-| Build multi-platform lỗi khi chọn runtime | Builder/target platform hoặc binary không tương thích | Kiểm tra `--platform`, toolchain, native/emulation và base image |
-| Stage test/scan chứa secret nhưng image release vẫn lộ | Có thể copy nhầm file, ENV/ARG vào image hoặc lưu cache/log | Tách stage, dùng BuildKit secrets, inspect và scan artifact cuối |
+| `target stage "..." could not be found` | Misspelled stage name or Dockerfile lacks `AS stage-name` | Check `FROM ... AS ...` and the `-f` Dockerfile actually used |
+| Built `runtime` target without seeing test steps | Runtime does not depend on test | Add a CI gate or `COPY --from=test`/mount edge |
+| Selected `--target test` yet see no `CMD` output | `CMD` runs only at container startup | Put checks in `RUN` or execute the test image via `docker run` |
+| Selected `--target builder` and image is huge | Builder retains toolchain/source and dependencies | Release only the runtime target built from a lean base |
+| Omitted `--target` and received debug image | Debug is the last stage | Specify `--target runtime` in CI |
+| `COPY --from=builder` reports file not found | Artifact not generated or put at wrong path | Check paths, `RUN` logic, and source stage output |
+| `COPY --from=stage` tries to pull image from registry | Misspelled stage name interpreted as external source | Check stage names and named contexts for typos |
+| Build finishes yet `docker run` cannot find local image | Buildx driver/output did not load image | Use `--load` for single-platform labs or inspect exporter |
+| `docker compose build` builds wrong stage | Wrong `build.target` or another Compose override file | Run `docker compose config`, check service and Dockerfile path |
+| Edited `app.txt` yet test target keeps old output | Cache, build context, or unexpected command behavior | Verify context folder, command, `--progress=plain`, and cache |
+| Tests pass yet release still misses artifacts | Tests did not cover runtime paths or wrong platform | Smoke test runtime image, verify files/entrypoint |
+| Multi-platform build fails on runtime | Incompatible builder/target platform or binary | Check `--platform`, toolchain, native/emulation, and base image |
+| Test/scan stage has secrets and release image still leaks | Mistakenly copied file, `ENV`/`ARG` baked in, or stored in cache/logs | Isolate stages, use BuildKit secrets, inspect and scan final artifact |
 
-### 11.1. Quy trình điều tra cụ thể
+### 11.1. Concrete investigation workflow
 
-1. **Đọc lệnh đang dùng:** `docker build` hay `docker buildx build`? Có `-f`, `--target`, `--platform`, `--load` không?
-2. **Xác định stage đúng:** mở đúng Dockerfile của project lab, tìm `FROM ... AS TEN` và xác định stage cuối.
-3. **Vẽ dependency:** đích `FROM` stage nào, `COPY --from` đâu và `RUN --mount` có đọc stage khác không?
-4. **Đọc log build:** `--progress=plain` giúp phân biệt step `CACHED`, step bị skip và step lỗi.
-5. **Kiểm tra output:** image đã được load/push chưa, `docker image inspect` có config dự kiến không?
-6. **Chạy image thử:** test CLI/HTTP, exit code, file, quyền hoặc healthcheck ở môi trường phù hợp.
-7. **Kiểm tra chính sách CI:** test có thật sự là gate; stage runtime đã được phê duyệt và pin digest chưa?
+1. **Read the exact command:** `docker build` or `docker buildx build`? Are `-f`, `--target`, `--platform`, `--load` set?
+2. **Identify the right stage:** open the lab project's exact Dockerfile, find `FROM ... AS NAME`, and identify the final stage.
+3. **Trace dependencies:** which stage does `FROM` target, where does `COPY --from` pull from, and do `RUN --mount`s read another stage?
+4. **Read build logs:** `--progress=plain` distinguishes `CACHED`, skipped, and failed steps.
+5. **Check output:** was the image loaded/pushed, and does `docker image inspect` show expected config?
+6. **Run the image:** test CLI/HTTP, exit code, files, permissions, or healthchecks in an appropriate environment.
+7. **Review CI policy:** is testing truly a gate; is the runtime stage approved and pinned by digest?
 
-Không cần xóa toàn bộ cache hay đổi nhiều cờ đồng thời để tìm nguyên nhân; cách đó vừa làm build chậm vừa khó xác định vấn đề gốc.
+Do not wipe the entire cache or toggle multiple flags at once to hunt down a bug; that both slows builds and obscures the root cause.
 
-## 12. Bài tập tình huống và tự kiểm tra
+## 12. Scenario exercises and self-check
 
-### 12.1. Tình huống A — Test nằm trước runtime
+### 12.1. Scenario A — Test sits before runtime
 
-Bạn có Dockerfile:
+You have this Dockerfile:
 
 ```dockerfile
 FROM alpine:3.21 AS build
@@ -791,26 +791,26 @@ COPY --from=build /out.txt /out.txt
 CMD ["cat", "/out.txt"]
 ```
 
-Câu hỏi: Khi chạy `docker buildx build --target runtime .`, stage `test` có bắt buộc chạy không? **Không**, vì runtime không có cạnh tới test. Đề xuất hai cách để CI đảm bảo test thành công trước release mà không vô tình mang toàn bộ environment test vào image cuối.
+Question: When running `docker buildx build --target runtime .`, is stage `test` required to run? **No**, because runtime has no edge to test. Propose two ways for CI to ensure tests pass before release without accidentally dragging the entire test environment into the final image.
 
-### 12.2. Tình huống B — Đưa debug xuống cuối Dockerfile
+### 12.2. Scenario B — Moving debug to the bottom of the Dockerfile
 
-Một đồng nghiệp thêm:
+A teammate appends:
 
 ```dockerfile
 FROM runtime AS debug
 RUN echo "debug mode enabled" > /debug.txt
 ```
 
-vào cuối Dockerfile. Pipeline trước đó chỉ chạy `docker build -t myapp:prod .`. Hỏi stage nào trở thành target mặc định? Làm sao dùng `--target runtime` để tránh phát hành nhầm stage debug? Vì sao chỉ đổi tag `:prod` không giải quyết vấn đề lựa chọn stage?
+to the end of the Dockerfile. Previously the pipeline only ran `docker build -t myapp:prod .`. Which stage becomes the default target? How can `--target runtime` prevent accidentally releasing the debug stage? Why doesn't merely changing the `:prod` tag solve stage selection?
 
-### 12.3. Tình huống C — Cache dùng chung giữa test và runtime
+### 12.3. Scenario C — Shared cache between test and runtime
 
-Một pipeline chạy `--target test` rồi `--target runtime`. Cả hai phụ thuộc `builder`. Tại sao BuildKit có thể reuse các bước builder, nhưng khi builder cache bị xóa hoặc code thay đổi, có thể phải build lại? Vì sao cache hit không đủ để chứng minh test command đã được chạy trên source commit vừa thay đổi nếu stage test không thuộc workflow thực sự?
+A pipeline runs `--target test` and then `--target runtime`. Both depend on `builder`. Why can BuildKit reuse `builder` steps, yet rebuild when builder cache is cleared or code changes? Why is a cache hit insufficient to prove test commands ran on the latest changed commit if the test stage is not wired into the actual workflow?
 
-### 12.4. Tình huống D — Compose có hai target
+### 12.4. Scenario D — Compose with two targets
 
-Trong `compose.yaml`, service `api` dùng `build.target: runtime`, service `diagnostics` dùng `build.target: debug`. Hãy giải thích sự khác biệt giữa:
+In `compose.yaml`, service `api` uses `build.target: runtime`, and service `diagnostics` uses `build.target: debug`. Explain the difference between:
 
 ```bash
 docker compose build api
@@ -818,27 +818,26 @@ docker compose --profile debug build diagnostics
 docker compose run --rm api
 ```
 
-Lệnh nào tạo image, lệnh nào chạy container, target được chọn ở đâu? Vì sao `docker compose restart api` không tự chuyển một container đang tồn tại từ image debug sang runtime?
+Which command creates images, which runs a container, and where is the target specified? Why does `docker compose restart api` not switch an existing container from a debug image to runtime?
 
-### 12.5. Câu hỏi tự kiểm tra
+### 12.5. Self-check questions
 
-1. `--target` chọn **stage** hay chọn **platform**?
-2. Khi không dùng `--target`, Dockerfile nhiều stage mặc định xuất stage nào?
-3. Tại sao đặt tên stage bằng `AS` giúp CI/CD an toàn hơn dùng thứ tự?
-4. `--target runtime` có cần build `builder` khi runtime dùng `COPY --from=builder` không?
-5. Stage test đứng trước runtime nhưng không được tham chiếu thì BuildKit có cần chạy nó không?
-6. Cạnh phụ thuộc do `FROM` và `COPY --from` khác nhau ở việc kế thừa filesystem/config như thế nào?
-7. `RUN --mount=type=bind,from=...` giúp tạo dependency mà không giữ file mount ra sao?
-8. Vì sao build target test có `RUN` pass nhưng không có nghĩa container test đã chạy `CMD`?
-9. Làm sao tạo gate kiểm thử ở pipeline trước khi build release?
-10. Vì sao `FROM test AS runtime` có thể khiến image cuối mang công cụ không cần thiết?
-11. `docker compose build api` và `build.target: runtime` mỗi cái chọn đối tượng nào?
-12. `--load` và `--push` khác gì trong Buildx? Khi nào không nên dùng `--push`?
-13. Vì sao một stage được cache khác với stage không reachable từ target?
-14. Chọn `--target runtime` có tự bảo đảm artifact an toàn và phù hợp production không?
-15. Khi muốn phát hành image cho AMD64 và ARM64, phải nghĩ thêm đến tham số nào ngoài `--target`?
+1. Does `--target` select a **stage** or a **platform**?
+2. When `--target` is omitted, which stage does a multi-stage Dockerfile output by default?
+3. Why does naming stages with `AS` make CI/CD safer than positional indices?
+4. Does `--target runtime` need to build `builder` when runtime uses `COPY --from=builder`?
+5. If a `test` stage sits before runtime yet is unreferenced, must BuildKit run it?
+6. How do dependency edges from `FROM` and `COPY --from` differ regarding filesystem/config inheritance?
+7. How does `RUN --mount=type=bind,from=...` create a dependency without keeping the mounted file?
+8. Why does building a `test` target whose `RUN` passes not imply a test container executed `CMD`?
+9. How do you establish a pipeline test gate before building a release?
+10. Why can `FROM test AS runtime` cause the final image to carry unnecessary tools?
+11. Which objects do `docker compose build api` and `build.target: runtime` select respectively?
+12. How do `--load` and `--push` differ in Buildx? When should `--push` not be used?
+13. Why does a cached stage differ from a stage unreachable from the target?
+14. Does selecting `--target runtime` automatically guarantee the artifact is secure and production-ready?
+15. When releasing an image for AMD64 and ARM64, what parameter besides `--target` must be considered?
 
-**Bài vận dụng:** Chọn một ứng dụng nhỏ (Java, Go hoặc Node.js) và thiết kế Dockerfile có tối thiểu `builder`, `test`, `runtime`, tùy chọn thêm `debug`. Viết lệnh Buildx cho từng target, dự đoán các dependency được giải, chọn cách buộc kiểm thử trước release và cách xác minh image runtime không chứa công cụ build/secret. Sau đó khai báo `build.target: runtime` trong Compose và mô tả quy trình xuất image theo digest để triển khai.
+**Applied exercise:** Pick a small app (Java, Go, or Node.js) and design a Dockerfile with at least `builder`, `test`, `runtime`, and optionally `debug`. Write Buildx commands for each target, predict resolved dependencies, choose how to enforce tests before release, and explain how to verify the runtime image holds no build tools or secrets. Then declare `build.target: runtime` in Compose and describe the workflow for exporting and deploying by digest.
 
-**Ghi nhớ:** `--target` chọn **kết quả stage cần xuất khi build image**. BuildKit vẫn giải các dependency `FROM`, `COPY --from` hoặc `RUN --mount=...from=...` mà target cần, nhưng có thể bỏ qua các stage không liên quan, kể cả khi chúng xuất hiện trước trong Dockerfile. Chọn target rõ ràng, đặt gate test có chủ đích, tận dụng cache và chỉ phát hành runtime artifact đã được kiểm chứng.
-
+**Key takeaway:** `--target` selects **which stage result to export during an image build**. BuildKit still solves `FROM`, `COPY --from`, or `RUN --mount=...from=...` dependencies needed by the target, yet can skip unrelated stages even when they appear earlier in the Dockerfile. Select targets explicitly, implement deliberate test gates, leverage caching, and release only verified runtime artifacts.

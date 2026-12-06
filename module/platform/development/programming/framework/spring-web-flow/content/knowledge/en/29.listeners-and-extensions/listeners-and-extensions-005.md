@@ -1,48 +1,48 @@
-# Ghi nhận kết quả hoàn thành, hủy và lỗi trong Spring Web Flow
+# Recording Completion, Cancellation, and Error Outcomes in Spring Web Flow
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một flow trong Spring Web Flow có thể kết thúc theo nhiều cách: người dùng hoàn tất đăng ký, chủ động hủy, nghiệp vụ từ chối yêu cầu hoặc một lỗi kỹ thuật xảy ra trong lúc xử lý. Ứng dụng thường cần ghi nhận những kết quả này để làm báo cáo, audit, điều hướng tới trang kết quả hoặc hỗ trợ xử lý sự cố.
+A flow in Spring Web Flow can end in several ways: the user completes registration, proactively cancels, business rules reject the request, or a technical error occurs during processing. Applications often need to record these outcomes for reporting, auditing, redirecting to a results page, or troubleshooting incidents.
 
-Chương **Listener và mở rộng** giới thiệu cách quan sát vòng đời flow bằng `FlowExecutionListener`, cách đọc outcome của `end-state`, và cách phân biệt một kết quả nghiệp vụ bình thường với exception. Sau bài học, bạn có thể:
+The **Listeners and Extensions** chapter introduces how to observe flow lifecycles with `FlowExecutionListener`, how to read `end-state` outcomes, and how to distinguish a normal business outcome from an exception. After this lesson, you will be able to:
 
-- Biểu diễn `completed`, `cancelled`, `rejected` thành các outcome có tên rõ ràng.
-- Chọn callback phù hợp trong `FlowExecutionListener` để ghi nhận event, state, kết thúc session và exception.
-- Phân biệt `sessionEnding`, `sessionEnded` và `exceptionThrown`.
-- Đăng ký listener trong `FlowExecutor` và giới hạn listener theo flow ID.
-- Dùng `FlowHandler` để xử lý outcome hoặc exception ở tầng Spring MVC.
-- Thiết kế audit an toàn khi flow có subflow, request được resume hoặc người dùng gửi event nhiều lần.
-- Kiểm thử đường hoàn thành, hủy, lỗi nghiệp vụ, exception kỹ thuật và kết thúc flow con.
+- Express `completed`, `cancelled`, and `rejected` as clearly named outcomes.
+- Choose the right callbacks in `FlowExecutionListener` to record events, states, session termination, and exceptions.
+- Distinguish `sessionEnding`, `sessionEnded`, and `exceptionThrown`.
+- Register a listener on `FlowExecutor` and scope it by flow ID.
+- Use `FlowHandler` to handle outcomes or exceptions at the Spring MVC layer.
+- Design safe auditing when flows use subflows, requests are resumed, or users submit events multiple times.
+- Test completion, cancellation, business rejection, technical exception, and child-flow termination paths.
 
-## 1. Vì sao cần ghi nhận vòng đời flow?
+## 1. Why Record the Flow Lifecycle?
 
-Hãy xét quy trình đặt chỗ:
+Consider a reservation workflow:
 
 ```text
-Chọn lịch → Nhập thông tin → Xem lại → Xác nhận
-                              ├── Hoàn tất
-                              ├── Hủy
-                              └── Bị từ chối / có xung đột
+Choose slot → Enter details → Review → Confirm
+                                      ├── Completed
+                                      ├── Cancelled
+                                      └── Rejected / conflict
 ```
 
-Chỉ nhìn vào trang cuối cùng chưa đủ để biết điều gì đã xảy ra. Hệ thống có thể cần trả lời:
+Looking only at the final page is not enough to know what happened. The system may need to answer:
 
-- Người dùng đã hoàn thành flow hay tự hủy?
-- Yêu cầu bị từ chối do hết chỗ hay do vi phạm chính sách?
-- Lỗi phát sinh ở state nào và đã được handler xử lý chưa?
-- Một subflow xác minh danh tính kết thúc có làm flow đặt chỗ kết thúc không?
-- Flow đã kết thúc và có outcome nào được trả về cho Spring MVC?
+- Did the user complete the flow or cancel on their own?
+- Was the request rejected due to lack of availability or a policy violation?
+- Which state did an error occur in, and was it handled by a handler?
+- Did an identity-verification subflow ending terminate the reservation flow?
+- Has the flow ended, and what outcome was returned to Spring MVC?
 
-Spring Web Flow cung cấp hai extension point liên quan nhưng có nhiệm vụ khác nhau:
+Spring Web Flow provides two related extension points with distinct responsibilities:
 
-1. **`FlowExecutionListener`** quan sát các mốc trong vòng đời flow execution/session: nhận event, chuyển state, render view, pause/resume, kết thúc và exception.
-2. **`FlowHandler`** xử lý kết quả hoặc exception khi một flow được gọi qua Spring MVC, ví dụ điều hướng người dùng tới trang biên nhận sau khi flow kết thúc.
+1. **`FlowExecutionListener`** observes milestones in the flow execution/session lifecycle: receiving events, changing states, rendering views, pausing/resuming, ending, and exceptions.
+2. **`FlowHandler`** handles outcomes or exceptions when a flow is invoked via Spring MVC—for example, redirecting the user to a receipt page after the flow ends.
 
 ```mermaid
 flowchart TD
     A["HTTP request / FlowExecutor"] --> B["Flow execution"]
     B --> C["State + transition + action"]
-    C --> D{"Kết quả"}
+    C --> D{"Outcome"}
     D -->|"completed"| E["end-state: completed"]
     D -->|"cancel"| F["end-state: cancelled"]
     D -->|"business rejected"| G["end-state: rejected"]
@@ -52,14 +52,14 @@ flowchart TD
     G --> I
     H --> J["FlowExecutionListener: exceptionThrown"]
     I --> K["FlowHandler: outcome → redirect"]
-    J --> L["FlowHandler / ExceptionResolver nếu chưa xử lý"]
+    J --> L["FlowHandler / ExceptionResolver if unhandled"]
 ```
 
-Listener giúp **quan sát và ghi nhận**. Nó không tự biến một exception thành một outcome thành công và cũng không thay thế logic transaction của service nghiệp vụ.
+A listener helps **observe and record**. It does not turn an exception into a success outcome on its own, nor does it replace the transaction logic of a business service.
 
-## 2. Kết quả flow được biểu diễn bằng `end-state`
+## 2. Flow Outcomes Are Represented by `end-state`
 
-Một flow thường có các `end-state` khác nhau để biểu diễn kết quả:
+A flow typically defines distinct `end-state` elements to represent outcomes:
 
 ```xml
 <end-state id="bookingConfirmed" />
@@ -67,16 +67,16 @@ Một flow thường có các `end-state` khác nhau để biểu diễn kết q
 <end-state id="rejected" />
 ```
 
-`id` của end-state là outcome của flow session kết thúc. Ví dụ:
+The `id` of the `end-state` becomes the outcome of the ending flow session. For example:
 
-| End-state ID | Ý nghĩa nghiệp vụ | Cách xử lý tiếp theo |
+| End-state ID | Business Meaning | Next Handling |
 | --- | --- | --- |
-| `bookingConfirmed` | Đặt chỗ đã được ghi thành công | Hiển thị biên nhận |
-| `cancelled` | Người dùng chủ động hủy | Trở về danh sách hoặc trang trước |
-| `rejected` | Yêu cầu bị từ chối theo quy tắc nghiệp vụ | Hiển thị lý do từ chối |
-| `slotUnavailable` | Không còn chỗ tại thời điểm xác nhận | Cho người dùng chọn lịch khác |
+| `bookingConfirmed` | Booking was persisted successfully | Display receipt |
+| `cancelled` | User actively cancelled | Return to list or previous page |
+| `rejected` | Request rejected under business rules | Display rejection reason |
+| `slotUnavailable` | No capacity left at confirmation time | Let the user choose another slot |
 
-Một ví dụ flow rút gọn:
+An abbreviated flow example:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -109,35 +109,35 @@ Một ví dụ flow rút gọn:
 </flow>
 ```
 
-Đây là ví dụ về đường đi; `bookingService`, `bookingDraft`, view và cách tạo `bookingId` là thành phần ứng dụng phải triển khai. Service chỉ nên trả outcome `saved` sau khi thao tác ghi đã commit thành công theo contract của nó. Nếu database báo lỗi, không được tự trả `saved` để flow kết thúc như thành công.
+This illustrates the routing; `bookingService`, `bookingDraft`, views, and how `bookingId` is generated are application components you must implement. The service should return `saved` only after the write operation commits successfully per its contract. If the database fails, never return `saved` and allow the flow to finish as if it succeeded.
 
-### Outcome khác với event đầu vào
+### Outcome Differs from Input Event
 
-Người dùng gửi event `confirm`, nhưng flow có thể kết thúc bằng outcome `bookingConfirmed`, `slotUnavailable` hoặc `rejected`. Event là **đầu vào điều khiển flow**; outcome là **kết quả mà flow trả về khi kết thúc**.
+The user submits the `confirm` event, yet the flow can finish with outcome `bookingConfirmed`, `slotUnavailable`, or `rejected`. An event is **control input to the flow**; an outcome is **the result returned by the flow upon termination**.
 
-Không nên đặt outcome theo tên nút bấm:
+Do not name outcomes after button labels:
 
 ```text
 Event:   confirm
 Outcome: bookingConfirmed
 ```
 
-Tên outcome nên diễn tả trạng thái nghiệp vụ đã đạt được, không chỉ diễn tả thao tác người dùng vừa thực hiện.
+Outcome names should describe the business state achieved, not merely the UI action the user just clicked.
 
-## 3. Phân biệt kết quả nghiệp vụ và exception
+## 3. Distinguishing Business Outcomes from Exceptions
 
-Không phải mọi tình huống thất bại đều là exception kỹ thuật.
+Not every failure situation is a technical exception.
 
-| Tình huống | Cách biểu diễn phù hợp | Ví dụ |
+| Situation | Appropriate Representation | Example |
 | --- | --- | --- |
-| Người dùng hủy trước khi lưu | Outcome bình thường | `cancelled` |
-| Hết chỗ khi xác nhận | Outcome nghiệp vụ | `slotUnavailable` |
-| Email đã đăng ký trước đó | Outcome nghiệp vụ | `duplicate` hoặc `rejected` |
-| Dữ liệu đã bị người khác sửa | Outcome nghiệp vụ nếu service nhận diện được | `conflict` |
-| Database timeout hoặc lỗi không mong đợi | Exception | `DataAccessException`, lỗi hạ tầng |
-| Flow definition hoặc state không hợp lệ | Exception của flow | `FlowExecutionException` |
+| User cancels before saving | Normal outcome | `cancelled` |
+| Out of capacity upon confirmation | Business outcome | `slotUnavailable` |
+| Email already registered | Business outcome | `duplicate` or `rejected` |
+| Data modified concurrently by someone else | Business outcome if detected by service | `conflict` |
+| Database timeout or unexpected failure | Exception | `DataAccessException`, infrastructure failure |
+| Invalid flow definition or state | Flow exception | `FlowExecutionException` |
 
-Một action có thể bắt **ngoại lệ nghiệp vụ đã dự kiến** rồi trả về một event có ý nghĩa:
+An action can catch **expected business exceptions** and return a meaningful event:
 
 ```java
 @Component("bookingAction")
@@ -162,9 +162,9 @@ public class BookingAction {
 }
 ```
 
-`BookingService`, `BookingDraft`, `SlotUnavailableException` và `BookingRejectedException` là các kiểu do ứng dụng định nghĩa. Service cần quản lý transaction và rollback đúng cách. Action chỉ chuyển những trường hợp nghiệp vụ đã biết thành outcome event; lỗi hạ tầng hoặc lỗi không mong đợi cần tiếp tục được xử lý theo exception policy.
+`BookingService`, `BookingDraft`, `SlotUnavailableException`, and `BookingRejectedException` are application-defined types. The service must manage transactions and rollbacks properly. The action only translates known business cases into outcome events; infrastructure or unexpected errors must continue through the exception policy.
 
-Flow XML tương ứng:
+Corresponding flow XML:
 
 ```xml
 <action-state id="saveBooking">
@@ -175,50 +175,50 @@ Flow XML tương ứng:
 </action-state>
 ```
 
-**Đừng bắt mọi `Exception` rồi trả `saved` hoặc `success`.** Làm như vậy khiến listener và các tầng điều hướng ghi nhận một kết quả sai, đồng thời che mất lỗi cần điều tra.
+**Do not catch every `Exception` and return `saved` or `success`.** Doing so causes listeners and navigation layers to record a false result while hiding bugs that need investigation.
 
-## 4. `FlowExecutionListener` quan sát những mốc nào?
+## 4. Which Milestones Does `FlowExecutionListener` Observe?
 
-`org.springframework.webflow.execution.FlowExecutionListener` là interface dành cho thành phần muốn phản hồi tại những điểm xác định trong vòng đời flow execution. Listener được gắn với execution khi execution được tạo hoặc được khôi phục từ repository; thông thường không đăng ký listener mới tùy tiện khi execution đã chạy.
+`org.springframework.webflow.execution.FlowExecutionListener` is the interface for components reacting at defined points in the flow execution lifecycle. Listeners are attached to an execution when it is created or restored from the repository; you do not normally attach new listeners dynamically while an execution is already running.
 
-Trong Spring Web Flow 3.x, các method của interface có implementation mặc định. Một listener chỉ cần override những callback mà ứng dụng quan tâm.
+In Spring Web Flow 3.x, the interface methods have default implementations. A listener only needs to override the callbacks the application cares about.
 
-### Các callback thường dùng
+### Commonly Used Callbacks
 
-| Callback | Thời điểm | Mục đích phù hợp |
+| Callback | Timing | Suitable Purpose |
 | --- | --- | --- |
-| `requestSubmitted(context)` | Request client gửi tới để thao tác flow, trước khi xử lý | Đếm request, correlation |
-| `requestProcessed(context)` | Request đã xử lý xong | Đo thời gian xử lý, kết thúc trace |
-| `sessionCreating(context, definition)` | Sắp tạo flow session mới | Kiểm tra điều kiện khởi tạo hoặc từ chối bắt đầu |
-| `sessionStarting(context, session, input)` | Session đã tạo nhưng chưa bắt đầu | Bổ sung input/attribute trước khi flow chạy |
-| `sessionStarted(context, session)` | Flow session đã bắt đầu | Ghi nhận khởi chạy |
-| `eventSignaled(context, event)` | Event được phát trong state hiện tại, trước transition | Theo dõi `confirm`, `cancel`, `back` |
-| `transitionExecuting(context, transition)` | Transition đã được match, trước khi thực hiện | Theo dõi transition được chọn |
-| `stateEntering(context, state)` | Đã chọn state đích, trước khi vào state | Kiểm tra/veto việc vào state |
-| `stateEntered(context, previousState, state)` | Sau khi chuyển vào state mới | Ghi lịch sử điều hướng |
-| `viewRendering(context, view, viewState)` | View sắp render, trước render actions | Đo hoặc theo dõi quá trình render |
-| `viewRendered(context, view, viewState)` | View đã render xong | Theo dõi kết quả render |
-| `paused(context)` | Execution tạm dừng, thường chờ người dùng | Ghi nhận trạng thái chờ |
-| `resuming(context)` | Execution được khôi phục thành công trước khi xử lý event mới | Theo dõi tiếp tục flow |
-| `sessionEnding(context, session, outcome, output)` | Session được yêu cầu kết thúc, trước khi kết thúc | Ghi nhận outcome sắp kết thúc |
-| `sessionEnded(context, session, outcome, output)` | Session đã kết thúc | Ghi nhận kết quả cuối của session |
-| `exceptionThrown(context, exception)` | Exception phát sinh trong execution, trước exception handler của flow | Ghi log/correlation và chẩn đoán |
+| `requestSubmitted(context)` | Client request arrives to operate on the flow, before processing | Request counting, correlation |
+| `requestProcessed(context)` | Request processing finishes | Duration measurement, ending trace |
+| `sessionCreating(context, definition)` | About to create a new flow session | Check preconditions or reject startup |
+| `sessionStarting(context, session, input)` | Session created but not yet started | Supplement input/attributes before the flow runs |
+| `sessionStarted(context, session)` | Flow session has started | Record launch |
+| `eventSignaled(context, event)` | Event signaled in the current state, before transition | Track `confirm`, `cancel`, `back` |
+| `transitionExecuting(context, transition)` | Transition matched, before executing | Track selected transition |
+| `stateEntering(context, state)` | Target state selected, before entering | Check/veto state entry |
+| `stateEntered(context, previousState, state)` | After transitioning into the new state | Record navigation history |
+| `viewRendering(context, view, viewState)` | View about to render, before render actions | Measure or monitor rendering |
+| `viewRendered(context, view, viewState)` | View rendering finished | Track render completion |
+| `paused(context)` | Execution paused, typically awaiting the user | Record waiting state |
+| `resuming(context)` | Execution restored successfully before processing a new event | Track flow continuation |
+| `sessionEnding(context, session, outcome, output)` | Session requested to end, before termination | Record impending outcome |
+| `sessionEnded(context, session, outcome, output)` | Session has ended | Record final session result |
+| `exceptionThrown(context, exception)` | Exception occurred in execution, before flow exception handlers | Logging/correlation and diagnostics |
 
-### Đừng nhầm `FlowSession` với HTTP session
+### Do Not Confuse `FlowSession` with HTTP Session
 
-`FlowSession` là session của **một flow definition đang chạy** trong execution. Một flow execution có thể có flow session gốc và các session con khi gọi subflow. Nó không phải `HttpSession` của Servlet.
+`FlowSession` is the session of **one running flow definition** inside an execution. One flow execution can have a root flow session plus child sessions when calling subflows. It is not the Servlet `HttpSession`.
 
-`sessionEnding` và `sessionEnded` được gọi theo vòng đời flow session. Nếu session vừa kết thúc là **root session**, toàn bộ flow execution cũng kết thúc. Nếu đó là session của subflow, flow cha có thể tiếp tục sau khi nhận outcome từ subflow.
+`sessionEnding` and `sessionEnded` are invoked per flow session lifecycle. If the ending session is the **root session**, the entire flow execution ends as well. If it is a subflow session, the parent flow can continue after receiving the subflow's outcome.
 
-Vì thế, listener phải cân nhắc `session.isRoot()` hoặc thông tin quan hệ parent/child trước khi ghi nhận một sự kiện như “toàn bộ quy trình đã kết thúc”.
+Therefore, listeners must consider `session.isRoot()` or parent/child relationships before recording an event as "the entire workflow has ended."
 
-## 5. Phân biệt `sessionEnding`, `sessionEnded` và `exceptionThrown`
+## 5. Distinguishing `sessionEnding`, `sessionEnded`, and `exceptionThrown`
 
-Ba callback này đặc biệt quan trọng khi ghi nhận hoàn thành, hủy và lỗi.
+These three callbacks are especially important when recording completion, cancellation, and errors.
 
-### 5.1. `sessionEnding`: biết outcome trước khi session kết thúc
+### 5.1. `sessionEnding`: Knowing the Outcome Before the Session Ends
 
-Chữ ký:
+Signature:
 
 ```java
 void sessionEnding(
@@ -228,16 +228,16 @@ void sessionEnding(
         MutableAttributeMap<?> output);
 ```
 
-Callback được gọi khi session đang hoạt động được yêu cầu kết thúc nhưng **trước khi kết thúc thực sự**.
+This callback is called when an active session is ending, **before termination actually completes**.
 
-Tham số:
+Parameters:
 
-- `context`: ngữ cảnh request đang xử lý flow.
-- `session`: flow session sắp kết thúc.
-- `outcome`: ID của end-state, thường là ID của end-state đã đạt được.
-- `output`: dữ liệu output của session; đây là map có thể sửa, nên listener có thể tác động đến output trả về.
+- `context`: the request context processing the flow.
+- `session`: the flow session about to end.
+- `outcome`: ID of the end-state, typically the ID of the `end-state` reached.
+- `output`: session output data; this is a mutable map, so a listener can affect the returned output.
 
-Ví dụ:
+Example:
 
 ```java
 @Override
@@ -246,7 +246,7 @@ public void sessionEnding(RequestContext context,
                           String outcome,
                           MutableAttributeMap<?> output) {
     if (!session.isRoot()) {
-        return; // Subflow kết thúc, flow cha vẫn có thể chạy.
+        return; // Subflow ended; parent flow may still continue.
     }
 
     if ("bookingConfirmed".equals(outcome)) {
@@ -257,11 +257,11 @@ public void sessionEnding(RequestContext context,
 }
 ```
 
-`audit` là collaborator do ứng dụng cung cấp. Ví dụ chỉ minh họa cách phân biệt outcome; trong triển khai thật cần lấy correlation ID, actor và dữ liệu nghiệp vụ theo nguồn đáng tin cậy. Không nên lưu toàn bộ `output` hoặc dữ liệu form nhạy cảm vào audit.
+`audit` is an application-provided collaborator. The example only illustrates distinguishing outcomes; in a real implementation, fetch correlation IDs, actors, and business data from reliable sources. Do not store the entire `output` or sensitive form data in audit logs.
 
-### 5.2. `sessionEnded`: xác nhận session đã kết thúc
+### 5.2. `sessionEnded`: Confirming the Session Has Ended
 
-Chữ ký:
+Signature:
 
 ```java
 void sessionEnded(
@@ -271,40 +271,40 @@ void sessionEnded(
         AttributeMap<?> output);
 ```
 
-Callback này chạy **sau khi session kết thúc**. `output` ở đây là `AttributeMap<?>`, không còn là map mutable để thay đổi kết quả.
+This callback runs **after the session has ended**. Here `output` is an `AttributeMap<?>`, no longer a mutable map for altering results.
 
-Khác biệt thực tế:
+Practical difference:
 
-| Callback | Thời điểm | Có thể sửa output? | Dùng khi |
+| Callback | Timing | Can Modify Output? | When to Use |
 | --- | --- | --- | --- |
-| `sessionEnding` | Trước khi kết thúc | Có, theo API | Cần quan sát hoặc bổ sung output trước khi trả |
-| `sessionEnded` | Sau khi kết thúc | Không | Ghi nhận rằng session đã thực sự kết thúc |
+| `sessionEnding` | Before ending | Yes, per API | When observing or supplementing output before returning |
+| `sessionEnded` | After ending | No | Recording that the session has truly ended |
 
-Nếu chỉ cần ghi nhận audit, `sessionEnded` thể hiện mốc sau kết thúc rõ ràng. Nếu cần can thiệp output, API cho phép ở `sessionEnding`, nhưng chỉ nên làm khi có lý do cụ thể và hiểu tác động với flow cha/handler.
+If you only need to record an audit event, `sessionEnded` clearly marks post-termination. If you need to adjust output, the API permits it in `sessionEnding`, though only do so with a specific reason and a clear understanding of the impact on parent flows/handlers.
 
-### 5.3. `exceptionThrown`: exception phát sinh trước khi handler xử lý
+### 5.3. `exceptionThrown`: Exception Raised Before Handlers Run
 
-Chữ ký:
+Signature:
 
 ```java
 void exceptionThrown(RequestContext context,
                      FlowExecutionException exception);
 ```
 
-Callback này được gọi khi exception phát sinh trong quá trình flow execution, **trước khi exception được chuyển tới handler đã đăng ký**.
+This callback is invoked when an exception occurs during flow execution, **before the exception is dispatched to registered handlers**.
 
-Điều đó có nghĩa:
+This means:
 
-- Exception có thể được handler xử lý sau callback.
-- Flow có thể được phục hồi và tiếp tục, tùy handler.
-- Một callback `exceptionThrown` không đồng nghĩa flow chắc chắn kết thúc với outcome `failed`.
-- Nếu exception không được xử lý trong flow, nó có thể tiếp tục lên tầng tích hợp Spring MVC.
+- The exception may still be handled by a handler after the callback.
+- The flow may recover and continue, depending on the handler.
+- A single `exceptionThrown` callback does not automatically mean the flow ended with a `failed` outcome.
+- If the exception is not handled inside the flow, it may propagate up to the Spring MVC integration layer.
 
-Listener nên ghi nhận exception một cách có kiểm soát, không được tự ý nuốt exception để flow tiếp tục như không có lỗi. Nếu exception là lỗi nghiệp vụ đã dự kiến, hãy chuyển thành event/outcome tại action/service; nếu là lỗi kỹ thuật, để cơ chế exception handling xử lý.
+Listeners should record exceptions in a controlled manner and never swallow exceptions to let the flow continue as if nothing went wrong. If the exception represents an expected business error, convert it to an event/outcome in the action/service; if it is a technical error, let the exception handling mechanism deal with it.
 
-## 6. Viết listener ghi nhận hoàn thành, hủy và lỗi
+## 6. Writing a Listener That Records Completion, Cancellation, and Errors
 
-Ví dụ dưới đây dùng trực tiếp `FlowExecutionListener`:
+The example below implements `FlowExecutionListener` directly:
 
 ```java
 import org.slf4j.Logger;
@@ -377,23 +377,23 @@ public class LifecycleAuditListener implements FlowExecutionListener {
 }
 ```
 
-`FlowDefinition`, `StateDefinition`, `Event`, `FlowExecutionException`, `FlowSession` và `RequestContext` thuộc API Spring Web Flow. Ví dụ dùng SLF4J và Spring component scanning; ứng dụng phải có các dependency và cấu hình tương ứng.
+`FlowDefinition`, `StateDefinition`, `Event`, `FlowExecutionException`, `FlowSession`, and `RequestContext` belong to the Spring Web Flow API. The example uses SLF4J and Spring component scanning; the application must have the corresponding dependencies and configuration.
 
-Listener trên minh họa các callback quan sát. Trong ứng dụng thực tế:
+The listener above demonstrates observation callbacks. In a real application:
 
-- Dùng correlation ID riêng để liên kết nhiều request của cùng execution.
-- Lấy actor từ ngữ cảnh xác thực phía server nếu cần audit người thực hiện.
-- Không ghi nguyên flow execution key, token, mật khẩu, dữ liệu thanh toán hoặc toàn bộ output map.
-- Không gọi một service ghi nghiệp vụ không idempotent từ `eventSignaled` hoặc `stateEntered`, vì các callback có thể chạy ở nhiều request.
-- Cân nhắc lưu audit bền vững qua cơ chế outbox/event nếu yêu cầu audit không được phép mất khi ứng dụng gặp sự cố.
+- Use a dedicated correlation ID to link multiple requests belonging to the same execution.
+- Obtain the actor from the server-side authentication context when auditing who performed the action.
+- Never log full flow execution keys, tokens, passwords, payment data, or the entire output map.
+- Never call non-idempotent business write services from `eventSignaled` or `stateEntered`, as callbacks can run across multiple requests.
+- Consider durable audit storage via an outbox/event mechanism if audit requirements forbid data loss during application failures.
 
-### Vì sao listener không ghi “đơn hàng đã tạo” chỉ dựa vào `bookingConfirmed`?
+### Why Doesn't the Listener Record "Order Created" Solely From `bookingConfirmed`?
 
-Outcome `bookingConfirmed` là kết quả flow. Để chứng minh đơn hàng thực sự tồn tại, dữ liệu cần được ghi bởi service và transaction nghiệp vụ. Listener có thể ghi **sự kiện flow đã kết thúc với outcome bookingConfirmed**, nhưng nếu audit phải khớp với commit database tuyệt đối, nên tạo audit/outbox trong cùng transaction với bản ghi nghiệp vụ rồi dùng listener cho quan sát điều hướng.
+The `bookingConfirmed` outcome is a flow result. To prove a booking truly exists, the data must be written by the service and business transaction. A listener can record **the event that the flow ended with outcome bookingConfirmed**, but if auditing must strictly match database commits, create the audit/outbox record inside the same transaction as the business write, and use the listener for navigation observation.
 
-## 7. Đăng ký listener trong `FlowExecutor`
+## 7. Registering the Listener in `FlowExecutor`
 
-Listener phải được cấu hình để `FlowExecutor` sử dụng. Với XML namespace:
+The listener must be configured so `FlowExecutor` uses it. With the XML namespace:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -407,11 +407,11 @@ Listener phải được cấu hình để `FlowExecutor` sử dụng. Với XML
       class="com.example.flow.LifecycleAuditListener" />
 ```
 
-Đoạn này nằm trong Spring application context có khai báo namespace Web Flow và bean `flowRegistry`. Nếu listener dùng `@Component`, cần component scan đúng package; không đồng thời khai báo bean thủ công theo cách gây trùng bean ID.
+This snippet goes in the Spring application context declaring the Web Flow namespace and `flowRegistry` bean. If the listener uses `@Component`, configure component scanning on the right package; do not simultaneously declare a manual `<bean>` with a conflicting bean ID.
 
-### Chỉ áp dụng listener cho một số flow
+### Applying the Listener Only to Specific Flows
 
-Có thể giới hạn phạm vi bằng `criteria`:
+You can restrict scope using `criteria`:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -423,11 +423,11 @@ Có thể giới hạn phạm vi bằng `criteria`:
 </webflow:flow-executor>
 ```
 
-Ví dụ này chỉ gắn listener cho flow có ID `registration` và `booking`. Cách giới hạn giúp giảm log không cần thiết và tránh áp dụng logic audit đặc thù cho flow không liên quan.
+This example attaches the listener only to flows with IDs `registration` and `booking`. Restricting scope reduces unnecessary logging and avoids applying specialized audit logic to unrelated flows.
 
-### Cấu hình bằng Java
+### Java Configuration
 
-Trong ứng dụng dùng Java configuration, có thể thêm listener vào builder:
+In an application using Java configuration, you can add the listener to the builder:
 
 ```java
 @Bean
@@ -439,18 +439,18 @@ public FlowExecutor flowExecutor() {
 }
 ```
 
-Đoạn code giả định class cấu hình kế thừa cấu hình Web Flow phù hợp, đã có `flowRegistry()` và bean `lifecycleAuditListener()`. API builder nhận criteria để giới hạn các flow cần theo dõi.
+The snippet assumes the configuration class extends the appropriate Web Flow configuration class and already defines `flowRegistry()` and the `lifecycleAuditListener()` bean. The builder API accepts criteria to restrict which flows are observed.
 
-## 8. `FlowHandler`: xử lý outcome khi flow kết thúc trong Spring MVC
+## 8. `FlowHandler`: Handling Outcomes When a Flow Ends in Spring MVC
 
-`FlowExecutionListener` chạy bên trong vòng đời execution. Khi flow được gọi qua Spring MVC, **`FlowHandler`** là extension point để:
+`FlowExecutionListener` runs inside the execution lifecycle. When a flow is invoked via Spring MVC, **`FlowHandler`** is the extension point for:
 
-- Xác định flow ID cần gọi.
-- Tạo input cho execution mới.
-- Xử lý outcome khi flow kết thúc.
-- Xử lý exception được đưa ra khỏi flow.
+- Determining which flow ID to invoke.
+- Creating input for a new execution.
+- Handling the outcome when the flow ends.
+- Handling exceptions thrown out of the flow.
 
-Một handler có thể chuyển người dùng tới trang khác dựa trên outcome:
+A handler can redirect the user to different pages based on the outcome:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -493,70 +493,70 @@ public class BookingFlowHandler extends AbstractFlowHandler {
 }
 ```
 
-`jakarta.servlet` được dùng trong ví dụ cho môi trường Servlet hiện đại; nếu ứng dụng đang dùng nền tảng cũ với `javax.servlet`, hãy sử dụng namespace tương ứng với phiên bản Spring/Servlet của dự án. `bookingId` phải là output đã được flow khai báo và được service tạo sau khi ghi thành công.
+`jakarta.servlet` is used in the example for modern Servlet environments; if the application runs on an older stack with `javax.servlet`, use the namespace matching your Spring/Servlet version. `bookingId` must be an output declared by the flow and generated by the service after a successful write.
 
-Đăng ký handler thành bean có **tên trùng với flow ID**:
+Register the handler as a bean whose **name matches the flow ID**:
 
 ```xml
 <bean name="booking"
       class="com.example.flow.BookingFlowHandler" />
 ```
 
-Ví dụ giả định flow ID là `booking`. Khi flow kết thúc, handler chọn URL redirect phù hợp với outcome.
+This example assumes the flow ID is `booking`. When the flow finishes, the handler picks the redirect URL matching the outcome.
 
-### Default behavior và custom behavior
+### Default Behavior vs. Custom Behavior
 
-Nếu không override `handleExecutionOutcome`, hành vi mặc định của `AbstractFlowHandler` sẽ redirect tới URL của flow đã kết thúc để bắt đầu một execution mới. Nếu không override `handleException`, các exception chưa xử lý được chuyển tiếp theo cơ chế mặc định của Spring MVC; lỗi truy cập execution đã hết hạn/kết thúc có thể được phục hồi bằng cách khởi chạy lại flow theo cấu hình mặc định.
+If you do not override `handleExecutionOutcome`, `AbstractFlowHandler`'s default behavior redirects to the URL of the ended flow to start a new execution. If you do not override `handleException`, unhandled exceptions propagate according to Spring MVC's default handling; errors accessing an expired/ended execution can recover by restarting the flow under default configuration.
 
-Khi ứng dụng cần phân biệt `bookingConfirmed`, `cancelled` và `rejected`, hãy override `handleExecutionOutcome`. Khi cần ánh xạ exception chưa xử lý sang trang lỗi phù hợp, hãy override `handleException` hoặc dùng Spring MVC `HandlerExceptionResolver` theo kiến trúc của ứng dụng.
+When the application needs to distinguish `bookingConfirmed`, `cancelled`, and `rejected`, override `handleExecutionOutcome`. When you need to map unhandled exceptions to an appropriate error page, override `handleException` or use a Spring MVC `HandlerExceptionResolver` per your application's architecture.
 
-## 9. Xử lý lỗi: listener quan sát, handler quyết định
+## 9. Error Handling: Listeners Observe, Handlers Decide
 
-Có nhiều tầng xử lý lỗi, mỗi tầng có vai trò riêng:
+There are multiple error-handling layers, each with its own role:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Action/service | Phân biệt kết quả nghiệp vụ dự kiến và lỗi kỹ thuật | `slotUnavailable` là outcome; database timeout là exception |
-| `exceptionThrown` listener | Quan sát exception trước handler | Ghi flow ID, state ID và loại exception |
-| `FlowExecutionExceptionHandler` | Xử lý exception bên trong flow/state theo cấu hình | Chuyển một lỗi dự kiến sang state phục hồi |
-| `FlowHandler.handleException` | Xử lý exception đi ra tầng Spring MVC | Redirect tới trang lỗi |
-| Spring MVC `HandlerExceptionResolver` | Xử lý exception được DispatcherServlet tiếp nhận | Render trang lỗi chung hoặc response API |
+| Action/service | Distinguish expected business outcomes from technical errors | `slotUnavailable` is an outcome; database timeout is an exception |
+| `exceptionThrown` listener | Observe exceptions before handlers run | Log flow ID, state ID, and exception type |
+| `FlowExecutionExceptionHandler` | Handle exceptions inside a flow/state per configuration | Route an expected error to a recovery state |
+| `FlowHandler.handleException` | Handle exceptions escaping to Spring MVC | Redirect to an error page |
+| Spring MVC `HandlerExceptionResolver` | Handle exceptions received by `DispatcherServlet` | Render a general error page or API response |
 
-### 9.1. Lỗi nghiệp vụ dự kiến nên trở thành outcome
+### 9.1. Expected Business Failures Should Become Outcomes
 
-Ví dụ:
+Example:
 
 ```text
-Service kiểm tra sức chứa
-  ├── còn chỗ       → "reserved"
-  ├── hết chỗ       → "unavailable"
-  └── không đủ quyền → "forbidden"
+Service checks capacity
+  ├── available      → "reserved"
+  ├── full           → "unavailable"
+  └── unauthorized   → "forbidden"
 ```
 
-Flow có thể ánh xạ các event này tới `confirmed`, `slotUnavailable` hoặc `accessDenied`. Người dùng có thể hiểu được và có đường đi tiếp theo.
+The flow can map these events to `confirmed`, `slotUnavailable`, or `accessDenied`. Users understand them and have a clear path forward.
 
-### 9.2. Exception kỹ thuật cần được xử lý đúng
+### 9.2. Technical Exceptions Must Be Handled Properly
 
-Một lỗi như mất kết nối database không nên được đổi thành `unavailable` nếu điều đó khiến người dùng tưởng rằng slot đã hết. Hãy để exception đi qua cơ chế exception handling phù hợp, ghi nhận bằng listener và trả thông báo hệ thống chính xác.
+An error such as a lost database connection should not be turned into `unavailable` if that misleads the user into thinking the slot is full. Let the exception pass through the proper exception-handling mechanism, record it with a listener, and return an accurate system message.
 
-### 9.3. Listener không nên nuốt exception
+### 9.3. Listeners Must Not Swallow Exceptions
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 @Override
 public void exceptionThrown(RequestContext context,
                             FlowExecutionException exception) {
     log.error("Flow failed", exception);
-    // Không throw lại, không có cơ chế xử lý rõ ràng.
+    // Not rethrowing, and no explicit handling mechanism.
 }
 ```
 
-Callback có nhiệm vụ quan sát. Việc không ném lại ở đây không phải cách “xử lý xong” exception cho flow. Hãy để exception handler của Web Flow hoặc tầng MVC xử lý theo thiết kế. Nếu listener cần ngăn một state được vào, hãy dùng callback có khả năng veto như `stateEntering` với `EnterStateVetoException`, không lạm dụng `exceptionThrown`.
+The callback's job is observation. Not rethrowing here does not "handle" the exception for the flow. Let Web Flow's exception handler or the MVC layer handle it by design. If a listener needs to block entering a state, use a veto-capable callback such as `stateEntering` with `EnterStateVetoException`, rather than misusing `exceptionThrown`.
 
-## 10. Flow cha, subflow và ý nghĩa của callback kết thúc
+## 10. Parent Flows, Subflows, and the Meaning of Termination Callbacks
 
-Một flow execution có thể chứa nhiều flow session khi gọi subflow:
+A flow execution can contain multiple flow sessions when calling subflows:
 
 ```xml
 <subflow-state id="verifyIdentity" subflow="identityVerification">
@@ -565,63 +565,63 @@ Một flow execution có thể chứa nhiều flow session khi gọi subflow:
 </subflow-state>
 ```
 
-Flow `identityVerification` có thể kết thúc với outcome `verified` hoặc `verificationCancelled`. Khi session con kết thúc:
+The `identityVerification` flow can end with outcome `verified` or `verificationCancelled`. When the child session ends:
 
-- `sessionEnding` và `sessionEnded` được gọi cho **flow session con**.
-- Flow cha nhận outcome từ subflow và có thể tiếp tục hoặc kết thúc.
-- Nếu flow cha đi tới `end-state`, callback kết thúc được gọi cho **root session** và toàn bộ execution kết thúc.
+- `sessionEnding` and `sessionEnded` are invoked for the **child flow session**.
+- The parent flow receives the outcome from the subflow and can continue or end.
+- If the parent flow reaches an `end-state`, termination callbacks run for the **root session** and the entire execution ends.
 
-Ví dụ:
+Example:
 
 ```text
 Root flow: booking
   └── Subflow: identityVerification
-        ├── verified → trả outcome về booking
-        └── verificationCancelled → trả outcome về booking
+        ├── verified → returns outcome to booking
+        └── verificationCancelled → returns outcome to booking
 
 Booking:
   ├── verified → reviewBooking → bookingConfirmed
   └── verificationCancelled → cancelled
 ```
 
-Nếu listener ghi “toàn bộ booking flow đã hoàn tất” mỗi khi bất kỳ session nào kết thúc, một subflow bình thường có thể tạo audit giả. Hãy phân biệt root với subflow:
+If the listener logs "entire booking flow completed" whenever any session ends, a normal subflow can generate false audit entries. Distinguish root sessions from subflows:
 
 ```java
 if (session.isRoot()) {
-    // Đây là session gốc; kết thúc nó đồng nghĩa execution kết thúc.
+    // This is the root session; ending it ends the execution.
 } else {
-    // Đây là subflow session; flow cha có thể còn hoạt động.
+    // This is a subflow session; the parent flow may still be active.
 }
 ```
 
-## 11. Thiết kế audit không làm sai nghiệp vụ
+## 11. Designing Auditing Without Corrupting Business Logic
 
-Listener là nơi thuận tiện để quan sát các mốc điều hướng, nhưng audit nghiệp vụ cần dữ liệu đáng tin cậy và chính sách lưu trữ rõ ràng.
+Listeners are a convenient place to observe navigation milestones, but business auditing requires reliable data and clear storage policies.
 
-### Phân biệt flow audit và business audit
+### Distinguishing Flow Audit from Business Audit
 
-| Loại ghi nhận | Nguồn phù hợp | Nội dung |
+| Record Type | Appropriate Source | Contents |
 | --- | --- | --- |
-| **Flow audit** | `FlowExecutionListener` | Flow ID, state, event, outcome, thời điểm |
-| **Business audit** | Service nghiệp vụ/transaction | Booking ID, actor, trạng thái trước/sau, quyết định nghiệp vụ |
-| **Technical error log** | Listener + exception infrastructure | State lỗi, loại exception, correlation ID |
-| **HTTP navigation** | `FlowHandler` hoặc controller | URL redirect theo outcome |
+| **Flow audit** | `FlowExecutionListener` | Flow ID, state, event, outcome, timestamp |
+| **Business audit** | Business service / transaction | Booking ID, actor, before/after state, business decision |
+| **Technical error log** | Listener + exception infrastructure | Failing state, exception type, correlation ID |
+| **HTTP navigation** | `FlowHandler` or controller | Redirect URL based on outcome |
 
-Ví dụ, một listener ghi `bookingConfirmed` cho biết flow đã kết thúc với outcome đó. Nếu cần chứng minh một booking được commit, business audit nên được ghi cùng transaction với booking hoặc qua outbox có tính bền vững.
+For example, a listener logging `bookingConfirmed` shows the flow ended with that outcome. If you need proof that a booking committed, write the business audit in the same transaction as the booking or through a durable outbox.
 
-### Các nguyên tắc quan trọng
+### Core Principles
 
-1. **Không ghi toàn bộ dữ liệu form.** Chỉ ghi field cần thiết và đã được phép.
-2. **Không log flow execution key đầy đủ.** Key có thể cho phép tiếp tục một execution còn hoạt động; hãy che hoặc không log.
-3. **Không coi listener callback là exactly-once.** Request có thể được retry, execution có thể được khôi phục và cùng một hành động có thể được phát lại.
-4. **Không thực hiện side effect lớn trong callback.** Gọi API bên ngoài hoặc gửi email đồng bộ có thể kéo dài request và làm callback trở thành điểm lỗi mới.
-5. **Không thay thế transaction service bằng listener.** Listener không nên là nơi tạo booking, trừ tồn kho hoặc thu tiền.
-6. **Đặt correlation ID ổn định.** Có thể liên kết flow, HTTP request và business operation mà không dựa vào key nhạy cảm.
-7. **Thiết kế idempotency ở tầng ghi dữ liệu.** Một event `confirm` gửi lại không được tạo hai bản ghi nghiệp vụ.
+1. **Do not log entire form data.** Record only necessary, permitted fields.
+2. **Do not log full flow execution keys.** A key can allow resuming an active execution; mask or omit it.
+3. **Do not treat listener callbacks as exactly-once.** Requests can be retried, executions restored, and actions replayed.
+4. **Do not perform heavy side effects inside callbacks.** Calling external APIs or sending emails synchronously can prolong requests and introduce a new failure point.
+5. **Do not replace transactional services with listeners.** A listener should never be where bookings are created, inventory deducted, or payments captured.
+6. **Set a stable correlation ID.** Link flows, HTTP requests, and business operations without relying on sensitive keys.
+7. **Design idempotency at the write layer.** A resent `confirm` event must never create two business records.
 
-### Audit qua outbox khi cần độ tin cậy cao
+### Auditing via Outbox When High Reliability Is Required
 
-Nếu nghiệp vụ yêu cầu bản ghi audit phải nhất quán với dữ liệu chính, một pattern là ghi booking và một outbox event trong cùng database transaction:
+If business requirements demand audit records stay strictly consistent with primary data, one pattern writes the booking and an outbox event in the same database transaction:
 
 ```text
 @Transactional confirmBooking(...)
@@ -630,33 +630,33 @@ Nếu nghiệp vụ yêu cầu bản ghi audit phải nhất quán với dữ li
   └── COMMIT
 
 Outbox publisher
-  └── gửi event tới hệ thống audit/message broker
+  └── sends event to audit system / message broker
 ```
 
-Listener vẫn có thể ghi nhận `sessionEnded` để theo dõi flow, nhưng outbox là nguồn đáng tin cậy cho việc đồng bộ sự kiện nghiệp vụ đã commit. Đây là pattern kiến trúc bổ sung, không phải chức năng tự động của `FlowExecutionListener`.
+The listener can still record `sessionEnded` to track the flow, while the outbox serves as the reliable source for syncing committed business events. This is a complementary architectural pattern, not an automatic feature of `FlowExecutionListener`.
 
-## 12. Kiểm thử hoàn thành, hủy và lỗi
+## 12. Testing Completion, Cancellation, and Errors
 
-Kiểm thử nên bao phủ cả **outcome của flow**, **callback listener** và **hành vi điều hướng của FlowHandler**.
+Testing should cover **flow outcomes**, **listener callbacks**, and **`FlowHandler` navigation behavior**.
 
-| Kịch bản | Đường đi | Điều cần xác nhận |
+| Scenario | Path | What to Verify |
 | --- | --- | --- |
-| Hoàn thành | `review` → `confirm` → `bookingConfirmed` | Listener ghi outcome hoàn thành; output booking ID đúng |
-| Người dùng hủy | `edit` hoặc `review` → `cancelled` | Listener ghi hủy; service ghi booking không bị gọi |
-| Hết chỗ | `confirm` → service trả `unavailable` → `slotUnavailable` | Đây là outcome nghiệp vụ, không phải exception kỹ thuật |
-| Bị từ chối | `confirm` → `rejected` | Outcome bị từ chối được ghi đúng |
-| Exception trong action | Action ném exception | `exceptionThrown` chạy trước handler; không ghi thành công |
-| Exception được handler xử lý | Handler phục hồi hoặc chuyển state | Listener đã thấy exception nhưng flow có thể tiếp tục |
-| Subflow hoàn tất | Flow con trả `verified` | Listener nhận kết thúc session con, không đánh dấu root flow kết thúc |
-| Root flow kết thúc | Root đi tới end-state | `sessionEnded` của root được nhận diện |
-| Redirect sau outcome | Flow kết thúc `bookingConfirmed` | `FlowHandler` điều hướng tới receipt |
-| Redirect khi hủy | Flow kết thúc `cancelled` | `FlowHandler` điều hướng về trang phù hợp |
-| Exception chưa xử lý | Exception đi lên MVC | `handleException` hoặc `HandlerExceptionResolver` xử lý theo cấu hình |
-| Gửi Confirm lặp | Client retry event | Không tạo hai booking; listener log không kích hoạt ghi trùng |
+| Completion | `review` → `confirm` → `bookingConfirmed` | Listener records completion outcome; output booking ID is correct |
+| User cancellation | `edit` or `review` → `cancelled` | Listener records cancellation; booking write service is never called |
+| Out of capacity | `confirm` → service returns `unavailable` → `slotUnavailable` | Treated as a business outcome, not a technical exception |
+| Rejected | `confirm` → `rejected` | Rejection outcome recorded accurately |
+| Exception in action | Action throws exception | `exceptionThrown` runs before handler; success is not recorded |
+| Exception handled by handler | Handler recovers or transitions state | Listener saw the exception yet the flow can continue |
+| Subflow completes | Child flow returns `verified` | Listener observes child session end without marking root flow ended |
+| Root flow ends | Root reaches `end-state` | Root `sessionEnded` is recognized |
+| Redirect after outcome | Flow ends at `bookingConfirmed` | `FlowHandler` redirects to receipt |
+| Redirect on cancel | Flow ends at `cancelled` | `FlowHandler` redirects to the appropriate page |
+| Unhandled exception | Exception propagates to MVC | `handleException` or `HandlerExceptionResolver` handles per configuration |
+| Repeated Confirm | Client retries event | Does not create two bookings; listener logs do not trigger duplicate writes |
 
-### 12.1. Kiểm thử listener độc lập
+### 12.1. Unit-Testing the Listener Independently
 
-Có thể dùng Mockito để gọi callback với fixture/mock:
+You can use Mockito to invoke callbacks with fixtures/mocks:
 
 ```java
 @Test
@@ -671,72 +671,72 @@ void recordsRootCancellation() {
 
     listener.sessionEnded(context, session, "cancelled", null);
 
-    // Xác nhận audit collaborator ghi nhận flow=booking, outcome=cancelled.
+    // Verify audit collaborator recorded flow=booking, outcome=cancelled.
 }
 ```
 
-Đây là phác thảo unit test; `listener` và audit collaborator là fixture của ứng dụng. Nếu kiểm thử listener có ghi audit, hãy assert vào collaborator hoặc output log appender thay vì chỉ xác nhận method không ném exception.
+This is a unit test sketch; `listener` and the audit collaborator are application fixtures. When testing that a listener records audit entries, assert on the collaborator or a log appender instead of merely checking that the method does not throw.
 
-### 12.2. Kiểm thử tích hợp flow
+### 12.2. Flow Integration Testing
 
-Với công cụ test flow của Spring Web Flow, kiểm tra:
+Using Spring Web Flow's flow testing utilities, verify:
 
-1. Khởi chạy flow và xác nhận state ban đầu.
-2. Gửi event `confirm` với dữ liệu hợp lệ.
-3. Xác nhận flow kết thúc và `FlowExecutionOutcome.getId()` là `bookingConfirmed`.
-4. Xác nhận output chứa `bookingId`.
-5. Chạy execution khác với event `cancel`, kiểm tra outcome `cancelled`.
-6. Cho service ném một exception, kiểm tra listener nhận `exceptionThrown` và handler được thực thi.
-7. Gọi subflow rồi xác nhận session con kết thúc không bị hiểu nhầm là root flow kết thúc.
+1. Start the flow and assert the initial state.
+2. Send the `confirm` event with valid data.
+3. Assert the flow ended and `FlowExecutionOutcome.getId()` is `bookingConfirmed`.
+4. Assert the output contains `bookingId`.
+5. Run another execution with the `cancel` event and verify outcome `cancelled`.
+6. Have the service throw an exception and verify the listener receives `exceptionThrown` and the handler runs.
+7. Invoke a subflow and confirm that child session termination is not mistaken for root flow termination.
 
-`FlowExecutionOutcome` cung cấp `getId()` và `getOutput()`. `FlowExecutionResult` có thể cho biết request đã làm flow **ended** hay **paused**, và outcome chỉ có ý nghĩa khi flow ended. Đây là cách phân biệt một request kết thúc với một request chỉ tạm dừng chờ người dùng.
+`FlowExecutionOutcome` provides `getId()` and `getOutput()`. `FlowExecutionResult` indicates whether the request caused the flow to be **ended** or **paused**, and the outcome is only meaningful when the flow has ended. That is how you distinguish a terminating request from one that merely pauses waiting for the user.
 
-### 12.3. Kiểm thử Spring MVC handler
+### 12.3. Testing the Spring MVC Handler
 
-Ngoài test flow, cần kiểm tra handler:
+In addition to flow tests, verify the handler:
 
-- Bean handler có tên khớp flow ID.
-- `handleExecutionOutcome` nhận đúng outcome và output.
-- URL redirect không nhận dữ liệu chưa được kiểm tra.
-- `handleException` chỉ xử lý exception theo chính sách; không chuyển lỗi kỹ thuật thành trang xác nhận thành công.
+- Handler bean name matches the flow ID.
+- `handleExecutionOutcome` receives the expected outcome and output.
+- Redirect URLs do not accept unvalidated data.
+- `handleException` handles exceptions according to policy and never turns technical errors into a success confirmation page.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-### 13.1. Ghi nhận hủy trong `eventSignaled` rồi nghĩ flow đã hủy
+### 13.1. Recording Cancellation in `eventSignaled` and Assuming the Flow Cancelled
 
-`eventSignaled` chạy khi event được phát **trước transition**. Event `cancel` có thể không khớp transition hoặc transition có thể thất bại. Nếu cần ghi nhận flow session thực sự kết thúc với outcome `cancelled`, hãy quan sát `sessionEnding`/`sessionEnded`.
+`eventSignaled` runs when the event is signaled **before transitions**. A `cancel` event may fail to match a transition or the transition may fail. If you need to record that a flow session actually ended with outcome `cancelled`, observe `sessionEnding`/`sessionEnded`.
 
-### 13.2. Coi `exceptionThrown` là outcome `failed`
+### 13.2. Treating `exceptionThrown` as a `failed` Outcome
 
-Exception có thể được handler xử lý. Nếu flow phục hồi và tiếp tục, không có end-state `failed` nào được đạt. Ghi exception và ghi outcome kết thúc là hai loại sự kiện khác nhau.
+An exception may be handled by a handler. If the flow recovers and continues, no `failed` end-state was reached. Recording exceptions and recording final outcomes are two different kinds of events.
 
-### 13.3. Coi subflow kết thúc là root execution kết thúc
+### 13.3. Treating Subflow Termination as Root Execution Termination
 
-Mỗi flow session có vòng đời riêng. Kiểm tra `session.isRoot()` hoặc quan hệ parent trước khi ghi sự kiện “toàn bộ flow đã kết thúc”.
+Every flow session has its own lifecycle. Check `session.isRoot()` or parent relationships before recording an event saying "the entire flow has ended."
 
-### 13.4. Đăng ký listener nhưng không thấy callback
+### 13.4. Registering a Listener Yet Seeing No Callbacks
 
-Kiểm tra listener đã được gắn vào `FlowExecutor` chưa, criteria có khớp flow ID không, và flow đang dùng đúng executor/registry không. Một bean tồn tại trong Spring context không có nghĩa nó tự động được gọi.
+Check whether the listener is attached to `FlowExecutor`, whether `criteria` matches the flow ID, and whether the flow uses the right executor/registry. Having a bean exist in the Spring context does not mean it is invoked automatically.
 
-### 13.5. Dùng `FlowExecutionListenerAdapter` theo ví dụ cũ
+### 13.5. Using `FlowExecutionListenerAdapter` From Old Examples
 
-Trong Spring Web Flow 3.x, các method của `FlowExecutionListener` có default implementation. `FlowExecutionListenerAdapter` được đánh dấu deprecated trong API; với code mới, có thể implement interface trực tiếp và override callback cần dùng.
+In Spring Web Flow 3.x, `FlowExecutionListener` methods have default implementations. `FlowExecutionListenerAdapter` is marked deprecated in the API; in new code, implement the interface directly and override only the needed callbacks.
 
-### 13.6. Ghi output map hoặc exception message nguyên văn
+### 13.6. Logging Output Maps or Exception Messages Verbatim
 
-Output có thể chứa dữ liệu cá nhân hoặc token. Exception message có thể lộ SQL, đường dẫn hoặc dữ liệu đầu vào. Hãy ghi metadata cần thiết, che dữ liệu nhạy cảm và giữ stack trace trong hệ thống log được kiểm soát.
+Outputs can contain personal data or tokens. Exception messages can expose SQL, file paths, or input values. Log only necessary metadata, mask sensitive data, and keep stack traces in access-controlled logging systems.
 
-### 13.7. Listener làm hỏng flow khi audit service lỗi
+### 13.7. Letting Listener Audit Failures Break the Flow
 
-Nếu listener gọi hệ thống audit ngoài và thao tác đó ném exception, nó có thể ảnh hưởng request flow. Cần xác định audit có phải điều kiện bắt buộc để tiếp tục hay không. Với audit quan trọng, dùng transaction/outbox; với telemetry không thiết yếu, tránh để sự cố telemetry làm hỏng hành trình người dùng.
+If a listener calls an external audit system and that call throws an exception, it can disrupt the flow request. Decide whether auditing is mandatory to proceed. For critical audits, use transactions/outboxes; for non-essential telemetry, prevent telemetry outages from breaking the user journey.
 
-### 13.8. Cho rằng `FlowHandler` và listener thay thế nhau
+### 13.8. Thinking `FlowHandler` and Listeners Replace Each Other
 
-Listener quan sát lifecycle trong engine. `FlowHandler` quyết định HTTP response/redirect khi flow kết thúc hoặc exception đi ra tầng MVC. Một ứng dụng có thể cần cả hai, nhưng không cần đặt cùng logic audit ở cả hai nơi nếu không có lý do.
+Listeners observe lifecycles inside the engine. `FlowHandler` decides the HTTP response/redirect when a flow ends or an exception exits to MVC. An application can need both, without duplicating the same audit logic in both places unless there is a clear reason.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Thiết kế flow đăng ký sự kiện với các outcome:
+Design an event registration flow with the outcomes:
 
 ```text
 registered
@@ -745,39 +745,39 @@ duplicate
 registrationClosed
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Form cho phép nhập thông tin và xem lại.
-2. `confirm` gọi service; service có thể trả `created`, `duplicate` hoặc `closed`.
-3. Người dùng có thể hủy trước khi ghi.
-4. Listener ghi nhận event, state change, root session kết thúc và exception.
-5. `FlowHandler` redirect `registered` tới trang biên nhận, `cancelled` về danh sách sự kiện và các outcome khác tới trang thông báo.
+1. A form lets users enter details and review them.
+2. `confirm` calls a service; the service can return `created`, `duplicate`, or `closed`.
+3. Users can cancel before saving.
+4. A listener records events, state changes, root session termination, and exceptions.
+5. `FlowHandler` redirects `registered` to a receipt page, `cancelled` back to the event list, and other outcomes to an informational page.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-- Viết các `end-state` phù hợp.
-- Viết class implement `FlowExecutionListener`, override ít nhất `eventSignaled`, `sessionEnded`, `exceptionThrown`.
-- Đăng ký listener trong `flow-execution-listeners`.
-- Viết `FlowHandler` xử lý `FlowExecutionOutcome`.
-- Kiểm thử một đường hoàn thành, một đường hủy, một đường duplicate và một exception kỹ thuật.
-- Giải thích vì sao không được tạo bản ghi audit “đã đăng ký” chỉ từ event `confirm`.
+- Write the appropriate `end-state` definitions.
+- Write a class implementing `FlowExecutionListener`, overriding at least `eventSignaled`, `sessionEnded`, and `exceptionThrown`.
+- Register the listener in `flow-execution-listeners`.
+- Write a `FlowHandler` handling `FlowExecutionOutcome`.
+- Test one completion path, one cancellation path, one duplicate path, and one technical exception.
+- Explain why a "registered" audit record must not be created solely from the `confirm` event.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- **`end-state` ID là outcome** của flow session khi kết thúc; nên dùng tên diễn tả kết quả như `bookingConfirmed`, `cancelled`, `rejected`.
-- **`eventSignaled`** chạy trước transition; nó ghi nhận ý định/event, không chứng minh transition đã thành công.
-- **`sessionEnding`** chạy trước khi session kết thúc và nhận outcome cùng output có thể sửa.
-- **`sessionEnded`** chạy sau khi session kết thúc; nếu session là root thì toàn bộ flow execution kết thúc.
-- **`exceptionThrown`** chạy trước exception handler; exception có thể được xử lý và flow vẫn tiếp tục.
-- **`FlowExecutionListener`** là observer cho lifecycle, phải đăng ký trong `FlowExecutor` và có thể giới hạn bằng criteria.
-- **`FlowHandler`** xử lý outcome/exception ở tầng Spring MVC và có thể redirect tới trang phù hợp.
-- Listener nên ghi metadata có kiểm soát, không lưu dữ liệu nhạy cảm hoặc thực hiện side effect nghiệp vụ không idempotent.
-- Transaction, audit nghiệp vụ và tính idempotent phải được thiết kế tại service/database; callback listener không thay thế chúng.
+- **The `end-state` ID is the outcome** of an ending flow session; use result-describing names such as `bookingConfirmed`, `cancelled`, and `rejected`.
+- **`eventSignaled`** runs before transitions; it records intent/events, not proof that a transition succeeded.
+- **`sessionEnding`** runs before the session ends and receives the outcome plus a mutable output map.
+- **`sessionEnded`** runs after the session ends; if the session is root, the entire flow execution ends.
+- **`exceptionThrown`** runs before exception handlers; the exception can still be handled and the flow may continue.
+- **`FlowExecutionListener`** is a lifecycle observer, must be registered on `FlowExecutor`, and can be scoped with `criteria`.
+- **`FlowHandler`** handles outcomes/exceptions at the Spring MVC layer and can redirect to the appropriate page.
+- Listeners should log controlled metadata without storing sensitive data or executing non-idempotent business side effects.
+- Transactions, business auditing, and idempotency must be designed at the service/database layer; listener callbacks do not replace them.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 3.0.0 API — `FlowExecutionListener`](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/FlowExecutionListener.html): callback của request, event, state, session, view và exception.
-- [Spring Web Flow 3.0.1 API — `FlowExecutionOutcome`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowExecutionOutcome.html): outcome ID và output của flow khi kết thúc.
-- [Spring Web Flow 3.0.1 API — `FlowSession`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowSession.html): flow session, root/subflow và state hiện tại.
-- [Spring Web Flow Reference Guide 3.0.0 — Attaching Flow Execution Listeners](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#attaching-flow-execution-listeners): đăng ký listener trong `FlowExecutor` và criteria.
-- [Spring Web Flow Reference Guide 3.0.0 — Implementing Custom Flow Handlers](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#implementing-custom-flow-handlers): xử lý outcome và exception trong Spring MVC.
+- [Spring Web Flow 3.0.0 API — `FlowExecutionListener`](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/FlowExecutionListener.html): callbacks for requests, events, states, sessions, views, and exceptions.
+- [Spring Web Flow 3.0.1 API — `FlowExecutionOutcome`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowExecutionOutcome.html): outcome ID and flow output upon completion.
+- [Spring Web Flow 3.0.1 API — `FlowSession`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowSession.html): flow session, root/subflow, and current state.
+- [Spring Web Flow Reference Guide 3.0.0 — Attaching Flow Execution Listeners](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#attaching-flow-execution-listeners): registering listeners in `FlowExecutor` and criteria.
+- [Spring Web Flow Reference Guide 3.0.0 — Implementing Custom Flow Handlers](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#implementing-custom-flow-handlers): handling outcomes and exceptions in Spring MVC.

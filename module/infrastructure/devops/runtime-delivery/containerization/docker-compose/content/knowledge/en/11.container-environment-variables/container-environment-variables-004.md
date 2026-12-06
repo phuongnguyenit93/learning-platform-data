@@ -1,28 +1,28 @@
-# Kết hợp nhiều `env_file` và kiểm tra thứ tự ghi đè
+# Combining Multiple `env_file` Entries and Checking Override Order
 
-## Mục tiêu và tình huống sử dụng
+## Goals and Use Cases
 
-Trong chương **Biến môi trường container** của module **DEVOPS_DOCKER_COMPOSE**, một stack gồm nhiều service thường cần các nhóm cấu hình khác nhau: mặc định dùng chung, thay đổi theo môi trường dev/test, và điều chỉnh riêng trên từng máy. Nếu lặp lại toàn bộ biến ở từng service hoặc tạo một file khổng lồ, bạn dễ sửa sót, khó kiểm soát giá trị cuối cùng và khó tái tạo kết quả kiểm thử.
+In the **Container Environment Variables** chapter of the **DEVOPS_DOCKER_COMPOSE** module, a multi-service stack often needs different configuration groups: shared defaults, dev/test environment adjustments, and per-machine local tweaks. Repeating every variable in each service or creating a single giant file makes it easy to miss edits, lose track of final values, and struggle to reproduce test results.
 
-Docker Compose cho phép một service đọc **nhiều file biến môi trường** bằng `env_file:`. Các file được xử lý **theo thứ tự từ trên xuống dưới**; nếu một khóa xuất hiện nhiều lần, **giá trị từ file xuất hiện sau cùng thắng**. Sau đó, trường `environment:` của service vẫn có thể ghi đè giá trị đã đọc từ `env_file`.
+Docker Compose lets a service read **multiple environment files** with `env_file:`. Files are processed **in order from top to bottom**; if a key appears multiple times, **the value from the last file wins**. Afterward, the service's `environment:` field can still override values read from `env_file`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `env_file:` của **service** với `--env-file` trên CLI và file `.env` dùng cho **nội suy Compose**.
-- Xây dựng cấu hình nhiều tầng: `common.env` → `dev.env` → `local.env`.
-- Dự đoán giá trị cuối của biến khi **trùng khóa**, khi file sau đặt biến rỗng, hoặc khi `environment:` ghi đè.
-- Sử dụng `required: false` cho file tùy chọn, và biết khi nào cần `format: raw`.
-- Kiểm tra cấu hình bằng `docker compose config` rồi kiểm chứng môi trường thực tế bằng `docker compose exec` hoặc `run -e`.
-- Tránh lộ secrets qua file, log, đầu ra `config` và lệnh kiểm tra biến.
+- Distinguish a **service's** `env_file:` from `--env-file` on the CLI and the `.env` file used for **Compose interpolation**.
+- Build layered configuration: `common.env` → `dev.env` → `local.env`.
+- Predict a variable's final value when **keys collide**, when a later file sets an empty variable, or when `environment:` overrides it.
+- Use `required: false` for optional files, and know when `format: raw` is needed.
+- Inspect configuration with `docker compose config` and verify the actual environment using `docker compose exec` or `run -e`.
+- Avoid leaking secrets through files, logs, `config` output, and inspection commands.
 
-**Quy tắc cốt lõi:** Với các `env_file` của **cùng một service**, file nằm **sau** có ưu tiên cao hơn file trước. Nhưng `environment:` khai báo trực tiếp trên service **cao hơn toàn bộ danh sách `env_file`**, ngay cả khi giá trị ở `environment:` rỗng hoặc không được giải quyết.
+**Core rule:** Among the `env_file` entries of **the same service**, a **later** file takes higher precedence than an earlier one. However, `environment:` declared directly on the service **outranks the entire `env_file` list**, even if the value in `environment:` is empty or unresolved.
 
-## 1. Có ba cơ chế dễ bị nhầm
+## 1. Three Easily Confused Mechanisms
 
-Xét ba đoạn cấu hình khác nhau:
+Consider three different configuration snippets:
 
 ~~~yaml
-# Trong compose.yaml
+# In compose.yaml
 services:
   worker:
     image: python:3.12-alpine
@@ -34,47 +34,47 @@ services:
 ~~~
 
 ~~~bash
-# Tùy chọn CLI: cung cấp giá trị cho Compose nội suy
+# CLI option: supplies values for Compose interpolation
 docker compose --env-file .env.compose config
 ~~~
 
 ~~~dotenv
-# File .env.compose nằm ở phía host
+# .env.compose file on the host
 WEB_PORT=18093
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Cơ chế | Nơi khai báo | Tác dụng chính |
+| Mechanism | Where Declared | Primary Effect |
 | --- | --- | --- |
-| `services.worker.env_file:` | Trong `compose.yaml` | Đọc một hoặc nhiều file và đưa biến vào **môi trường container worker** |
-| `services.worker.environment:` | Trong `compose.yaml` | Gán/ghi đè các biến môi trường **trong container worker** |
-| `docker compose --env-file .env.compose` | Tùy chọn của lệnh Compose | Cung cấp biến để Compose **nội suy** biểu thức như `${WEB_PORT}` trong mô hình cấu hình |
-| File `.env` mặc định | Được Compose nạp theo quy tắc thư mục/ngữ cảnh nếu không chỉ định nguồn thay thế | Chủ yếu là nguồn cho **nội suy** và cấu hình CLI |
-| `docker compose run -e KEY=VALUE` | Tùy chọn lúc chạy container một lần | Ghi đè biến môi trường của **container chạy theo lệnh `run`** |
+| `services.worker.env_file:` | In `compose.yaml` | Reads one or more files and injects variables into **the `worker` container's environment** |
+| `services.worker.environment:` | In `compose.yaml` | Assigns/overrides environment variables **inside the `worker` container** |
+| `docker compose --env-file .env.compose` | Compose command option | Supplies variables for Compose to **interpolate** expressions such as `${WEB_PORT}` in the config model |
+| Default `.env` file | Loaded by Compose per directory/context rules when no alternative source is specified | Primarily serves as a source for **interpolation** and CLI configuration |
+| `docker compose run -e KEY=VALUE` | Option when running a one-off container | Overrides environment variables of **the container launched by the `run` command** |
 
-Một biến chỉ có trong file `.env` dùng cho nội suy **không tự động có mặt trong container**. Để đưa vào container, bạn phải dùng `env_file:`, `environment:` hoặc một cách truyền biến phù hợp.
+A variable that exists only in the `.env` file used for interpolation **does not automatically appear inside the container**. To pass it into the container, you must use `env_file:`, `environment:`, or another explicit variable-passing method.
 
-Ngược lại, `env_file:` của service **không phải** cách tổng quát để nạp tất cả biến cho những trường như `ports:`, `image:` và `name:` của Compose. Khi các trường đó có `${VAR}`, hãy cung cấp biến qua shell, `.env` hoặc `--env-file` trên CLI.
+Conversely, a service's `env_file:` is **not** a general mechanism for populating fields like `ports:`, `image:`, and `name:` in Compose. When those fields contain `${VAR}`, supply the variables through the shell, `.env`, or `--env-file` on the CLI.
 
-### Sơ đồ hai luồng
+### Two-Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Shell / .env / CLI --env-file"] --> B["Compose nội suy YAML"]
+    A["Shell / .env / CLI --env-file"] --> B["Compose interpolates YAML"]
     C["compose.yaml: image, ports, environment"] --> B
-    B --> D["Model Compose đã xử lý"]
-    E["Service env_file:<br/>common.env → dev.env → local.env"] --> F["Hợp nhất các biến của container"]
+    B --> D["Processed Compose model"]
+    E["Service env_file:<br/>common.env → dev.env → local.env"] --> F["Merge container variables"]
     D --> F
-    F --> G["Docker Engine tạo container<br/>với môi trường cuối"]
-    G --> H["Ứng dụng tự đọc biến cần thiết"]
+    F --> G["Docker Engine creates container<br/>with final environment"]
+    G --> H["Application reads needed variables"]
 ~~~
 
-Trong thực tế, Compose cũng có thể nội suy **giá trị bên trong file `env_file`** theo cú pháp của nó; vì vậy các nguồn biến này có tương tác. Dù vậy, cần luôn phân biệt: **nguồn biến phục vụ phân tích cấu hình** và **danh sách biến cuối được truyền vào container** là hai câu hỏi khác nhau.
+In practice, Compose can also interpolate **values inside an `env_file`** per its syntax rules, so these variable sources interact. Nevertheless, always keep separate two distinct questions: **what variable sources feed configuration parsing**, and **what final list of variables is passed into the container**.
 
-## 2. Cú pháp nhiều `env_file`: thứ tự từ trên xuống
+## 2. Multi-`env_file` Syntax: Top-to-Bottom Order
 
-Cấu hình tối giản:
+Minimal configuration:
 
 ~~~yaml
 services:
@@ -87,7 +87,7 @@ services:
       - ./env/local.env
 ~~~
 
-Compose đọc ba file theo thứ tự. Nếu cùng có khóa `LOG_LEVEL`:
+Compose reads the three files in order. If all three contain `LOG_LEVEL`:
 
 ~~~dotenv
 # env/common.env
@@ -107,21 +107,21 @@ RETRY_COUNT=5
 LOG_LEVEL=trace
 ~~~
 
-Giá trị cuối của container là:
+The final container values are:
 
-| Biến | `common.env` | `dev.env` | `local.env` | Giá trị cuối |
+| Variable | `common.env` | `dev.env` | `local.env` | Final Value |
 | --- | --- | --- | --- | --- |
 | `LOG_LEVEL` | `info` | `debug` | `trace` | **`trace`** |
-| `RETRY_COUNT` | `2` | `5` | Không khai báo | **`5`** |
-| `APP_MODE` | `base` | Không khai báo | Không khai báo | **`base`** |
+| `RETRY_COUNT` | `2` | `5` | Not declared | **`5`** |
+| `APP_MODE` | `base` | Not declared | Not declared | **`base`** |
 
-**Nguyên tắc “file sau thắng” áp dụng theo từng khóa**, không có nghĩa file sau thay thế toàn bộ nội dung của file trước. Những biến chỉ có trong `common.env` vẫn tồn tại nếu file sau không khai báo lại chúng.
+**The "later file wins" rule applies key by key**—it does not mean a later file wipes out the entire contents of earlier files. Variables present only in `common.env` persist if subsequent files do not redeclare them.
 
-Cũng cần tránh viết lặp chính một khóa **nhiều lần trong một file**, vì dễ gây nhầm và không phải cách cấu hình minh bạch. Hãy để mỗi file chứa một lần khai báo cho mỗi khóa; dùng **nhiều file có thứ tự rõ ràng** khi cần ghi đè có chủ đích.
+Also avoid repeating the exact same key **multiple times within a single file**, as that causes confusion and is not transparent configuration. Keep each key declared once per file, and use **multiple explicitly ordered files** when intentional overrides are needed.
 
-## 3. Trường `environment:` cao hơn `env_file:`
+## 3. `environment:` Outranks `env_file:`
 
-Giả sử file môi trường đã hợp nhất có `LOG_LEVEL=trace`, nhưng service khai báo:
+Suppose the merged environment files produce `LOG_LEVEL=trace`, yet the service declares:
 
 ~~~yaml
 services:
@@ -137,50 +137,50 @@ services:
       APP_ROLE: "worker"
 ~~~
 
-Kết quả cuối:
+Final result:
 
-- `LOG_LEVEL=warning` vì `environment:` **ghi đè** `LOG_LEVEL=trace` từ file cuối.
-- `APP_ROLE=worker` được bổ sung bởi `environment:`.
-- `RETRY_COUNT=5`, `APP_MODE=base` vẫn do các `env_file` cung cấp nếu không có ghi đè khác.
+- `LOG_LEVEL=warning` because `environment:` **overrides** `LOG_LEVEL=trace` from the last file.
+- `APP_ROLE=worker` is added by `environment:`.
+- `RETRY_COUNT=5` and `APP_MODE=base` are still supplied by the `env_file` entries since nothing overrides them.
 
-### Giá trị rỗng cũng là ghi đè
+### Empty Values Also Override
 
 ~~~yaml
 environment:
   LOG_LEVEL: ""
 ~~~
 
-Giá trị cuối là **chuỗi rỗng**, không quay về `LOG_LEVEL=trace` từ `local.env`. Điều này hữu ích khi bạn cố ý tắt một tùy chọn, nhưng cũng là nguyên nhân gây lỗi nếu ứng dụng thực sự yêu cầu giá trị không rỗng.
+The final value is an **empty string**—it does not fall back to `LOG_LEVEL=trace` from `local.env`. This is useful when intentionally disabling an option, but it can cause failures if the application actually requires a non-empty value.
 
-### Không ghi giá trị có thể làm biến bị unset
+### Omitting a Value Can Unset the Variable
 
 ~~~yaml
 environment:
   LOG_LEVEL:
 ~~~
 
-Trong dạng này, Compose cố tìm giá trị `LOG_LEVEL` ở nguồn thích hợp để giải quyết. Nếu không thể giải quyết, biến có thể bị **loại khỏi môi trường container**, ngay cả khi `env_file` có giá trị trước đó. Không xem `LOG_LEVEL:` tương đương với “không ghi đè”. Khi muốn giữ giá trị từ các file, hãy **bỏ hẳn khóa** `LOG_LEVEL` khỏi `environment:`.
+In this form, Compose attempts to look up `LOG_LEVEL` from an appropriate source to resolve it. If it cannot be resolved, the variable may be **omitted from the container environment**, even if `env_file` previously defined a value. Do not treat `LOG_LEVEL:` as meaning "do not override." To preserve the value from the files, **omit the `LOG_LEVEL` key completely** from `environment:`.
 
-Vì trường hợp này còn phụ thuộc môi trường shell/`.env`, hãy kiểm tra kết quả `docker compose config` và `docker compose exec worker ...` thay vì suy đoán.
+Because this case also depends on the shell/`.env` environment, check `docker compose config` and `docker compose exec worker ...` rather than guessing.
 
-## 4. Thứ tự ưu tiên đầy đủ trong môi trường container
+## 4. Full Precedence Order in the Container Environment
 
-Đối với các nguồn thường gặp trong Docker Compose, tài liệu Docker nêu thứ tự ưu tiên từ cao đến thấp:
+For common sources in Docker Compose, Docker documentation lists precedence from highest to lowest:
 
-1. `docker compose run -e KEY=VALUE`: ghi đè tạm thời trên **container một lần** do `run` tạo ra.
-2. Giá trị đưa vào `environment:` hoặc `env_file:` **thông qua nội suy** từ shell/`.env` hoặc `--env-file`.
-3. Giá trị được đặt trực tiếp ở `environment:` trong Compose file.
-4. Giá trị từ `env_file:` ở cấp service (hợp nhất **từ trên xuống dưới**).
-5. `ENV` được định nghĩa sẵn trong image (Dockerfile) khi không bị các nguồn trên ghi đè.
+1. `docker compose run -e KEY=VALUE`: temporary override on the **one-off container** created by `run`.
+2. Values supplied to `environment:` or `env_file:` **via interpolation** from the shell/`.env` or `--env-file`.
+3. Values set directly in `environment:` in the Compose file.
+4. Values from service-level `env_file:` (merged **top to bottom**).
+5. `ENV` predefined in the image (Dockerfile) when not overridden by the sources above.
 
-Để hiểu đúng bảng này:
+To interpret this list accurately:
 
-- **Trong cùng một service**, hãy bắt đầu từ quy tắc thực dụng: `env_file` sau thắng file trước; `environment` thắng `env_file`.
-- Vị trí thứ 2 mô tả **trường hợp giá trị được lấy bằng nội suy** từ một nguồn khác, không có nghĩa một biến chỉ tồn tại trong shell thì tự động lọt vào container.
-- `run -e` chỉ tác động đến **container do lệnh `run` tạo**, không tự thay môi trường của một container đã chạy từ `docker compose up -d`.
-- `ENV` trong image là nền mặc định; ghi đè bằng Compose không sửa nội dung image.
+- **Within a single service**, start with the practical rule: later `env_file` beats earlier file; `environment` beats `env_file`.
+- Position 2 describes **the case where a value is pulled via interpolation** from another source; it does not mean a variable that merely exists in the shell automatically enters the container.
+- `run -e` affects only **the container created by the `run` command**, and does not alter the environment of a container already running from `docker compose up -d`.
+- Image `ENV` acts as a default baseline; overriding it in Compose does not modify the image itself.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -194,13 +194,13 @@ services:
       LOG_LEVEL: "${LOG_LEVEL_OVERRIDE:-warning}"
 ~~~
 
-Nếu nguồn nội suy không có `LOG_LEVEL_OVERRIDE`, Compose dùng `warning`; nếu shell hoặc `--env-file` cấp `LOG_LEVEL_OVERRIDE=error`, container nhận `LOG_LEVEL=error`. Chú ý: `LOG_LEVEL_OVERRIDE` chỉ là **biến nguồn để nội suy**; container nhận `LOG_LEVEL` do `environment:` quyết định.
+If the interpolation source lacks `LOG_LEVEL_OVERRIDE`, Compose uses `warning`; if the shell or `--env-file` supplies `LOG_LEVEL_OVERRIDE=error`, the container receives `LOG_LEVEL=error`. Note: `LOG_LEVEL_OVERRIDE` is only an **interpolation source variable**; the container receives `LOG_LEVEL` as determined by `environment:`.
 
-## 5. File bắt buộc và file tùy chọn: `required`
+## 5. Required vs. Optional Files: `required`
 
-Theo mặc định, file được chỉ định trong `env_file` **phải tồn tại**. Nếu file thiếu, Compose báo lỗi; nó không tự dùng file trống.
+By default, every file specified in `env_file` **must exist**. If a file is missing, Compose reports an error rather than treating it as empty.
 
-Với Docker Compose **2.24.0 trở lên**, bạn có thể dùng cú pháp dài:
+Starting with Docker Compose **2.24.0**, you can use the long-form syntax:
 
 ~~~yaml
 services:
@@ -216,19 +216,19 @@ services:
         required: false
 ~~~
 
-Ở đây:
+Here:
 
-- `common.env` và `dev.env` là file **bắt buộc**, tương ứng hành vi mặc định `required: true`.
-- `local.env` là file **tùy chọn**; nếu không tồn tại, Compose **bỏ qua mục này** và tiếp tục.
-- Nếu `local.env` tồn tại, các biến trong đó được xử lý như một file ở **vị trí cuối danh sách**, nên có thể ghi đè khóa từ hai file trước.
+- `common.env` and `dev.env` are **required** files, matching the default `required: true` behavior.
+- `local.env` is an **optional** file; if it does not exist, Compose **skips this entry** and continues.
+- If `local.env` exists, its variables are processed as a file at **the end of the list**, so it can override keys from the first two files.
 
-Đây là cách làm phù hợp khi nhóm phát triển có cấu hình chung trong Git, còn mỗi người được phép tùy biến ở file local không commit. Nếu dùng Compose cũ hơn **2.24.0**, cần nâng cấp Compose hoặc tạm thời bỏ khai báo file tùy chọn trong mô hình; đừng mong `required: false` hoạt động trên mọi phiên bản.
+This works well when a development team commits shared config in Git while allowing each developer to customize an uncommitted local file. On Compose versions older than **2.24.0**, upgrade Compose or temporarily omit optional entries from the model; do not expect `required: false` to work on every version.
 
-**Đường dẫn tương đối** của `env_file:` được tính từ **thư mục chứa tệp Compose**, không nhất thiết là thư mục bạn đang đứng khi gọi lệnh. Nên tránh đường dẫn tuyệt đối phụ thuộc máy, vì Compose có thể cảnh báo và file khó mang sang CI/máy khác.
+**Relative paths** in `env_file:` are resolved from **the directory containing the Compose file**, not necessarily the working directory from which you invoke the command. Avoid machine-specific absolute paths, as Compose may warn and the file becomes unportable to CI or other machines.
 
-## 6. Định dạng file `env_file` và các trường hợp dễ nhầm
+## 6. `env_file` Format and Easy-to-Misunderstand Cases
 
-Một file môi trường cho service thường có mỗi dòng dạng `KEY=VALUE`:
+A service environment file typically has `KEY=VALUE` lines:
 
 ~~~dotenv
 APP_MODE=development
@@ -236,23 +236,23 @@ LOG_LEVEL=info
 RETRY_COUNT=3
 FEATURE_ENABLED=true
 OPTIONAL_MESSAGE=
-# Dòng bắt đầu bằng # là chú thích
+# Lines starting with # are comments
 ~~~
 
-Bảng dưới trình bày những dạng quan trọng:
+The table below shows key forms:
 
-| Dòng trong `env_file` | Ý nghĩa |
+| Line in `env_file` | Meaning |
 | --- | --- |
-| `KEY=value` | Đặt `KEY` thành chuỗi `value` |
-| `KEY=` | Đặt `KEY` thành **chuỗi rỗng** |
-| `KEY` | Biến được xem là **unset**, không tương đương `KEY=` |
-| `KEY="a b"` | Giá trị có khoảng trắng, dấu nháy được phân tích theo quy tắc Compose |
-| `KEY='literal $NAME'` | Dấu nháy đơn giúp giữ nguyên giá trị literal |
-| `KEY=${SOURCE:-fallback}` | Trong chế độ phân tích Compose mặc định, có thể **nội suy** từ nguồn biến thích hợp |
-| `KEY=value # ghi chú` | Phần sau dấu cách và `#` là chú thích |
-| `KEY=value#not-comment` | Dấu `#` liền giá trị là một phần của giá trị |
+| `KEY=value` | Sets `KEY` to string `value` |
+| `KEY=` | Sets `KEY` to an **empty string** |
+| `KEY` | Variable is treated as **unset**, not equivalent to `KEY=` |
+| `KEY="a b"` | Value with spaces; quotes are parsed per Compose rules |
+| `KEY='literal $NAME'` | Single quotes keep the value literal |
+| `KEY=${SOURCE:-fallback}` | In default Compose parsing mode, can **interpolate** from an appropriate variable source |
+| `KEY=value # note` | Everything after the space and `#` is a comment |
+| `KEY=value#not-comment` | A `#` directly attached to the value is part of the value |
 
-**Phân biệt rỗng và unset khi file sau ghi đè:**
+**Distinguishing empty and unset when a later file overrides:**
 
 ~~~dotenv
 # env/common.env
@@ -266,23 +266,23 @@ EMPTY_CASE=
 UNSET_CASE
 ~~~
 
-Sau khi xử lý file sau, `EMPTY_CASE` trở thành **chuỗi rỗng**, còn `UNSET_CASE` được coi là **không được đặt**. Không dùng dòng không có `=` khi bạn muốn chuỗi rỗng có thể quan sát bằng `printenv`; hãy viết `KEY=`.
+After processing the second file, `EMPTY_CASE` becomes an **empty string**, whereas `UNSET_CASE` is treated as **unset**. Do not use a line without `=` when you want an empty string observable via `printenv`; write `KEY=`.
 
-### Nội suy trong file có thể ảnh hưởng kết quả
+### Interpolation Inside Files Can Affect Results
 
-Giả sử `dev.env` có:
+Suppose `dev.env` has:
 
 ~~~dotenv
 LOG_LEVEL=${LOG_LEVEL_SOURCE:-debug}
 ~~~
 
-Giá trị không nhất thiết là chuỗi literal `${LOG_LEVEL_SOURCE:-debug}`: Compose có thể xử lý nội suy trước khi đưa biến vào container. Nếu `LOG_LEVEL_SOURCE=warning` ở nguồn có ưu tiên phù hợp, `LOG_LEVEL` có thể thành `warning`.
+The value is not necessarily the literal string `${LOG_LEVEL_SOURCE:-debug}`: Compose may perform interpolation before passing the variable to the container. If `LOG_LEVEL_SOURCE=warning` exists in a higher-precedence source, `LOG_LEVEL` can become `warning`.
 
-Khi muốn giữ nguyên những ký tự như `$`, `${...}`, hoặc dấu nháy, hãy phân biệt **dấu nháy đơn** trong file và tùy chọn `format: raw` (phần tiếp theo). Không xem `env_file` là một file văn bản được chuyển nguyên byte trong mọi trường hợp.
+When you want to preserve characters like `$`, `${...}`, or quotes verbatim, distinguish **single quotes** inside files from the `format: raw` option (next section). Do not assume `env_file` is always transferred byte-for-byte as plain text.
 
-## 7. `format: raw`: tránh xử lý giá trị theo quy tắc thông thường
+## 7. `format: raw`: Avoiding Standard Value Processing
 
-Từ Docker Compose **2.30.0**, cú pháp dài của `env_file` hỗ trợ thuộc tính `format: raw`:
+Since Docker Compose **2.30.0**, the long-form `env_file` syntax supports `format: raw`:
 
 ~~~yaml
 services:
@@ -294,36 +294,36 @@ services:
         format: raw
 ~~~
 
-Ở chế độ `raw`, Compose vẫn đọc các mục `KEY=VALUE`, nhưng không cố diễn giải **giá trị** theo cơ chế nội suy thông thường. Nó có thể chuyển các giá trị có dấu `$` và dấu nháy một cách nguyên dạng hơn, hữu ích khi giá trị được một chương trình khác diễn giải sau này.
+In `raw` mode, Compose still reads `KEY=VALUE` entries, but does not attempt to interpret **values** through standard interpolation. It passes values containing `$` and quotes more literally, which is useful when those values are interpreted later by another program.
 
-Ví dụ nội dung được chọn có chủ đích:
+Example of intentionally chosen content:
 
 ~~~dotenv
 TEMPLATE_TEXT=${UNRESOLVED_VAR}
 QUOTED_PAYLOAD="hello"
 ~~~
 
-Với `format: raw`, các ký tự trong phần giá trị được giữ nguyên theo chế độ raw (bao gồm ký hiệu `$` và dấu nháy), thay vì được Compose nội suy/tách dấu nháy như chế độ mặc định.
+With `format: raw`, characters in the value portion are preserved in raw mode (including `$` symbols and quotes), rather than being interpolated or stripped of quotes as in the default mode.
 
-**Cần lưu ý:**
+**Keep in mind:**
 
-- `format: raw` **không phải mã hóa**, và không phải cách quản lý secrets.
-- Nó áp dụng cho **file được khai báo**, không tự biến toàn bộ file Compose thành chế độ raw.
-- Máy sử dụng Compose cũ hơn **2.30.0** cần nâng cấp hoặc dùng cách biểu diễn tương thích.
-- Kiểm tra bằng `docker compose config` và môi trường trong container để bảo đảm ứng dụng nhận đúng giá trị literal mong muốn.
+- `format: raw` **is not encryption**, and it is not a way to manage secrets.
+- It applies only to **the declared file**, and does not switch the entire Compose file into raw mode.
+- Machines running Compose older than **2.30.0** must upgrade or use a compatible representation.
+- Verify with `docker compose config` and the container environment to ensure the application receives the exact literal values expected.
 
-## 8. Lab: theo dõi ghi đè từng tầng với Python worker và Redis
+## 8. Lab: Tracing Layered Overrides with a Python Worker and Redis
 
-Lab này sử dụng một Compose stack có:
+This lab uses a Compose stack with:
 
-- **`worker`** chạy Python, in ra **chỉ các biến mẫu không nhạy cảm** rồi giữ tiến trình hoạt động để quan sát bằng `exec`.
-- **`cache`** chạy Redis có healthcheck; `worker` được điều phối khởi động sau khi Redis healthy.
-- Ba file **`common.env` → `dev.env` → `local.env`** của service `worker`, trong đó `local.env` là tùy chọn.
-- Named volume Redis để giữ dữ liệu giữa các lần tạo lại container.
+- **`worker`** running Python, printing **only non-sensitive sample variables** and keeping the process alive for inspection via `exec`.
+- **`cache`** running Redis with a healthcheck; `worker` is orchestrated to start after Redis is healthy.
+- Three files **`common.env` → `dev.env` → `local.env`** for the `worker` service, with `local.env` being optional.
+- A Redis named volume to persist data across container recreations.
 
-**Điều kiện:** Docker Engine/Desktop đang chạy, `docker compose version` cho biết **Compose 2.24.0 trở lên** để dùng `required: false`, có thể tải image lần đầu. Tạo một thư mục lab riêng để không ảnh hưởng stack khác. Các file hướng dẫn dưới đây do bạn tự tạo trong thư mục lab, không chứa mật khẩu thật.
+**Prerequisites:** Docker Engine/Desktop running, `docker compose version` reporting **Compose 2.24.0 or newer** to support `required: false`, and ability to pull images on the first run. Create a dedicated lab directory so other stacks are unaffected. The guide files below are created by you in the lab directory and contain no real passwords.
 
-### Bước 1: Chuẩn bị cấu trúc file
+### Step 1: Prepare File Structure
 
 ~~~text
 env-layer-lab/
@@ -331,10 +331,10 @@ env-layer-lab/
 └── env/
     ├── common.env
     └── dev.env
-    # local.env chưa tồn tại ở giai đoạn đầu
+    # local.env does not exist in the initial stage
 ~~~
 
-Tạo file `env/common.env`:
+Create `env/common.env`:
 
 ~~~dotenv
 APP_MODE=development
@@ -345,7 +345,7 @@ EMPTY_CASE=from-common
 UNCHANGED_FROM_COMMON=yes
 ~~~
 
-Tạo file `env/dev.env`:
+Create `env/dev.env`:
 
 ~~~dotenv
 LOG_LEVEL=debug
@@ -354,9 +354,9 @@ EMPTY_CASE=
 NEW_KEY=from-dev
 ~~~
 
-**Chưa tạo** `env/local.env`. Mục đích là kiểm tra cách Compose xử lý `required: false` và thứ tự hai file đầu tiên.
+**Do not create** `env/local.env` yet. The goal is to test how Compose handles `required: false` and the order of the first two files.
 
-### Bước 2: Tạo `compose.yaml`
+### Step 2: Create `compose.yaml`
 
 ~~~yaml
 name: env-layer-lab
@@ -413,11 +413,11 @@ volumes:
   cache_data:
 ~~~
 
-`worker` chỉ **in và giữ tiến trình**, chưa kết nối Redis dù có `CACHE_HOST=cache`. `depends_on` và healthcheck chỉ minh họa điều phối khởi động. Đây là điểm khác nhau giữa **Compose cấp cấu hình** và **ứng dụng tự sử dụng cấu hình**.
+`worker` only **prints and stays alive**; it does not connect to Redis despite having `CACHE_HOST=cache`. `depends_on` and the healthcheck only illustrate startup orchestration. This is the difference between **Compose supplying configuration** and **an application actively using that configuration**.
 
-### Bước 3: Kiểm tra khi chỉ có `common.env` và `dev.env`
+### Step 3: Verify with Only `common.env` and `dev.env`
 
-Trong thư mục chứa `compose.yaml`, chạy:
+In the directory containing `compose.yaml`, run:
 
 ~~~bash
 docker compose config --quiet
@@ -425,30 +425,30 @@ docker compose config
 docker compose config --services
 ~~~
 
-`config --quiet` kiểm tra tính hợp lệ. `docker compose config` mặc định có thể **giải quyết các biến của service `env_file`** thành môi trường service cuối cùng. Nếu muốn xem mô hình mà chưa giải quyết `env_file` của service:
+`config --quiet` checks validity. `docker compose config` by default can **resolve service `env_file` variables** into the final service environment. If you want to inspect the model without resolving service `env_file` entries:
 
 ~~~bash
 docker compose config --no-env-resolution
 ~~~
 
-Kết quả dự kiến của `worker`:
+Expected results for `worker`:
 
-| Biến | Kết quả | Nguồn thắng |
+| Variable | Result | Winning Source |
 | --- | --- | --- |
 | `APP_MODE` | `development` | `common.env` |
-| `LOG_LEVEL` | `debug` | `dev.env` ghi đè `info` |
-| `RETRY_COUNT` | `5` | `dev.env` ghi đè `2` |
+| `LOG_LEVEL` | `debug` | `dev.env` overrides `info` |
+| `RETRY_COUNT` | `5` | `dev.env` overrides `2` |
 | `SHARED_FLAG` | `common` | `common.env` |
-| `EMPTY_CASE` | Chuỗi rỗng | `dev.env` ghi đè `from-common` bằng `KEY=` |
-| `UNCHANGED_FROM_COMMON` | `yes` | Chỉ có trong `common.env` |
-| `NEW_KEY` | `from-dev` | Chỉ có trong `dev.env` |
-| `ONLY_LOCAL` | Không được đặt | `local.env` chưa tồn tại |
+| `EMPTY_CASE` | Empty string | `dev.env` overrides `from-common` via `KEY=` |
+| `UNCHANGED_FROM_COMMON` | `yes` | Only in `common.env` |
+| `NEW_KEY` | `from-dev` | Only in `dev.env` |
+| `ONLY_LOCAL` | Unset | `local.env` does not exist yet |
 | `APP_ROLE` | `worker` | `environment:` |
 | `CACHE_HOST` | `cache` | `environment:` |
 
-Việc **không có `local.env`** không làm `config` lỗi vì mục này được khai báo `required: false`.
+The **absence of `local.env`** does not make `config` fail because that entry is declared `required: false`.
 
-### Bước 4: Khởi động và xác minh trong container
+### Step 4: Start Up and Verify Inside the Container
 
 ~~~bash
 docker compose up -d
@@ -459,18 +459,18 @@ docker compose exec worker python -c "import os; print(repr(os.getenv('EMPTY_CAS
 docker compose exec cache redis-cli PING
 ~~~
 
-Kết quả kỳ vọng:
+Expected results:
 
-- Log `worker` có `LOG_LEVEL='debug'`, `RETRY_COUNT='5'` và `EMPTY_CASE=''`.
-- `os.getenv('LOG_LEVEL')` cho `'debug'`.
-- `os.getenv('EMPTY_CASE')` cho `''` (chuỗi rỗng), **không phải `None`**.
-- Redis trả `PONG`.
+- `worker` logs show `LOG_LEVEL='debug'`, `RETRY_COUNT='5'`, and `EMPTY_CASE=''`.
+- `os.getenv('LOG_LEVEL')` returns `'debug'`.
+- `os.getenv('EMPTY_CASE')` returns `''` (empty string), **not `None`**.
+- Redis returns `PONG`.
 
-Việc in `repr` ở lab giúp nhận diện **chuỗi rỗng** rõ hơn so với `printenv`, vốn chỉ in một dòng trống. Chỉ dùng cách in giá trị khi đang kiểm thử những biến **không nhạy cảm**.
+Printing `repr` in the lab makes **empty strings** easier to spot than `printenv`, which only prints a blank line. Only print values like this when testing **non-sensitive** variables.
 
-### Bước 5: Thêm `local.env` để thay thứ tự ưu tiên
+### Step 5: Add `local.env` to Change the Precedence Order
 
-Tạo file `env/local.env`:
+Create `env/local.env`:
 
 ~~~dotenv
 LOG_LEVEL=trace
@@ -478,7 +478,7 @@ SHARED_FLAG=local
 ONLY_LOCAL=enabled
 ~~~
 
-Không sửa `compose.yaml`. Chạy:
+Do not edit `compose.yaml`. Run:
 
 ~~~bash
 docker compose config
@@ -487,18 +487,18 @@ docker compose logs --tail=30 worker
 docker compose exec worker python -c "import os; print(repr(os.getenv('LOG_LEVEL')))"
 ~~~
 
-Vì `local.env` đứng **cuối** danh sách:
+Because `local.env` sits at **the end** of the list:
 
-- `LOG_LEVEL` đổi từ `debug` thành `trace`.
-- `SHARED_FLAG` đổi từ `common` thành `local`.
-- `ONLY_LOCAL` mới xuất hiện với `enabled`.
-- `RETRY_COUNT` vẫn bằng `5`; file local không có khóa này.
+- `LOG_LEVEL` changes from `debug` to `trace`.
+- `SHARED_FLAG` changes from `common` to `local`.
+- `ONLY_LOCAL` newly appears with `enabled`.
+- `RETRY_COUNT` remains `5`; the local file does not contain that key.
 
-`--force-recreate worker` giúp chắc chắn container `worker` mới nhận bộ biến đã thay đổi. Chỉ sửa file env rồi chạy `docker compose restart` hoặc `start` **không phải cách đáng tin để cập nhật môi trường của container đã được tạo**: environment được thiết lập khi tạo container.
+`--force-recreate worker` ensures the new `worker` container picks up the updated variable set. Editing an env file and only running `docker compose restart` or `start` **is not a reliable way to update the environment of an already-created container**: the environment is set when the container is created.
 
-### Bước 6: Ghi đè bằng `environment:` ở cấp service
+### Step 6: Override with Service-Level `environment:`
 
-Giữ nguyên ba file env, sửa **chỉ** phần `environment:` của `worker` thành:
+Keep all three env files unchanged, and edit **only** `worker`'s `environment:` section to:
 
 ~~~yaml
 environment:
@@ -507,7 +507,7 @@ environment:
   LOG_LEVEL: "warning"
 ~~~
 
-Kiểm tra và tạo lại:
+Validate and recreate:
 
 ~~~bash
 docker compose config
@@ -515,81 +515,81 @@ docker compose up -d --force-recreate worker
 docker compose exec worker python -c "import os; print(repr(os.getenv('LOG_LEVEL')))"
 ~~~
 
-Giá trị dự kiến là `'warning'`, **không phải `'trace'`**. `environment:` của service có ưu tiên cao hơn `env_file` dù file local được đặt ở cuối.
+Expected value is `'warning'`, **not `'trace'`**. Service `environment:` outranks `env_file` even though the local file is placed last.
 
-Tiếp tục thử thay dòng `LOG_LEVEL: "warning"` thành `LOG_LEVEL: ""`, rồi `config` và `up -d --force-recreate worker`. Kết quả là **chuỗi rỗng**, không quay về `trace`. Khi xong phép thử, có thể trả lại `LOG_LEVEL: "warning"`.
+Next, test replacing `LOG_LEVEL: "warning"` with `LOG_LEVEL: ""`, then run `config` and `up -d --force-recreate worker`. The result is an **empty string**, not reverting to `trace`. Once done testing, you can restore `LOG_LEVEL: "warning"`.
 
-### Bước 7: `docker compose run -e` ghi đè cho một lần chạy
+### Step 7: `docker compose run -e` Overrides for One Execution
 
-Với phần `environment:` hiện đặt `LOG_LEVEL: "warning"`, chạy một container một lần:
+With `environment:` currently setting `LOG_LEVEL: "warning"`, run a one-off container:
 
 ~~~bash
 docker compose run --rm --no-deps -e LOG_LEVEL=cli worker python -c "import os; print(os.getenv('LOG_LEVEL'))"
 ~~~
 
-Kết quả dự kiến là `cli`. `--rm` xóa container một lần sau khi lệnh hoàn tất; `--no-deps` tránh khởi động thêm dependency cho phép thử này.
+Expected output is `cli`. `--rm` removes the one-off container after the command finishes; `--no-deps` avoids starting extra dependencies for this check.
 
-Kiểm tra **container `worker` đang chạy từ `up -d`**:
+Inspect **the `worker` container running from `up -d`**:
 
 ~~~bash
 docker compose exec worker python -c "import os; print(os.getenv('LOG_LEVEL'))"
 ~~~
 
-Giá trị vẫn là `warning` (hoặc `''` nếu bạn chưa khôi phục thử nghiệm rỗng). Lệnh `run -e` **không thay đổi environment của container hiện có**.
+The value is still `warning` (or `''` if you did not revert the empty-string test). `run -e` **does not alter the environment of an existing container**.
 
-### Bước 8: Kiểm tra dữ liệu volume và dọn lab
+### Step 8: Check Volume Data and Clean Up the Lab
 
-Có thể ghi một khóa Redis kiểm thử:
+You can write a test key to Redis:
 
 ~~~bash
 docker compose exec cache redis-cli SET lesson_env_file "layered"
 docker compose exec cache redis-cli GET lesson_env_file
 ~~~
 
-Cuối cùng:
+Finally:
 
 ~~~bash
 docker compose down
 ~~~
 
-`down` gỡ container và network của project nhưng **giữ named volume** `cache_data` theo mặc định. Nếu đây thực sự là môi trường lab, xác nhận không còn cần dữ liệu rồi mới chạy:
+`down` removes the project's containers and networks but **preserves the named volume** `cache_data` by default. If this truly is a lab environment, confirm the data is no longer needed before running:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-`-v` có thể xóa named volume và dữ liệu trong đó. **Thứ tự `env_file` không thay đổi quy tắc bảo toàn volume**; đó là hai phần độc lập của Compose.
+`-v` can delete named volumes and the data inside them. **The order of `env_file` entries does not change volume-retention rules**; those are two independent parts of Compose.
 
-## 9. Kiểm tra theo đúng tầng: tránh đọc sai đầu ra
+## 9. Inspecting at the Right Layer: Avoiding Misread Output
 
-Khi cần giải thích vì sao một biến nhận giá trị bất ngờ, hãy xác định mình đang kiểm tra tầng nào:
+When explaining why a variable received an unexpected value, identify which layer you are inspecting:
 
-| Lệnh | Kiểm tra điều gì? | Không chứng minh điều gì? |
+| Command | What Does It Check? | What Does It Not Prove? |
 | --- | --- | --- |
-| `docker compose config` | Cấu hình sau xử lý Compose, gồm các giá trị env file được giải quyết theo mặc định | Không chứng minh container hiện tại đã được tạo lại |
-| `docker compose config --no-env-resolution` | Mô hình trước khi giải quyết các `env_file` của service | Không cho thấy toàn bộ môi trường cuối cùng |
-| `docker compose config --environment` | Các biến Compose dùng cho **nội suy cấu hình** | Không phải danh sách đầy đủ các biến bên trong container |
-| `docker compose ps` | Trạng thái, container và dịch vụ của project | Không hiển thị đầy đủ các giá trị biến môi trường |
-| `docker compose logs worker` | Log chương trình, nếu chương trình có ghi thông tin cần kiểm tra | Không chứng minh mọi biến đều đã được ứng dụng sử dụng |
-| `docker compose exec worker printenv LOG_LEVEL` | Giá trị trong **container đang chạy** | Không chứng minh ứng dụng tự đọc hoặc áp dụng biến đó |
-| `docker compose run --rm -e ...` | Môi trường của **container dùng một lần**, có override riêng | Không thay đổi container đã chạy trước đó |
-| `docker inspect` | Cấu hình runtime của container; có thể chứa env | Không phải nơi an toàn để xuất/chia sẻ secrets |
+| `docker compose config` | Processed Compose configuration, including resolved env file values by default | Does not prove the current container was recreated |
+| `docker compose config --no-env-resolution` | Model before resolving service `env_file` entries | Does not show the complete final environment |
+| `docker compose config --environment` | Variables Compose uses for **config interpolation** | Not the full list of variables inside the container |
+| `docker compose ps` | Status, containers, and services of the project | Does not show full environment variable values |
+| `docker compose logs worker` | Program logs, if the program prints the details being checked | Does not prove every variable was used by the app |
+| `docker compose exec worker printenv LOG_LEVEL` | Value inside the **running container** | Does not prove the application itself read or applied that variable |
+| `docker compose run --rm -e ...` | Environment of a **one-off container** with its own overrides | Does not alter previously running containers |
+| `docker inspect` | Container runtime config; may include env | Not a safe place to export/share secrets |
 
-**Cảnh báo:** `config`, `inspect`, `printenv` và log có thể làm lộ nội dung biến. Khi xử lý dữ liệu thật, chỉ kiểm tra **tên khóa**, trạng thái có/không hoặc giá trị đã che; tránh chia sẻ output thô.
+**Warning:** `config`, `inspect`, `printenv`, and logs can expose variable contents. When handling real data, check only **key names**, presence/absence status, or masked values; avoid sharing raw output.
 
-## 10. Thực tiễn cho dev, CI và kiểm thử tích hợp
+## 10. Practices for Dev, CI, and Integration Testing
 
-Một quy ước dễ quản lý:
+A manageable convention:
 
 ~~~text
 env/
-  common.env      # Cấu hình không nhạy cảm dùng chung
-  development.env # Ghi đè theo môi trường
-  test.env        # Ghi đè cho kiểm thử tích hợp
-  local.env       # Cá nhân, tùy chọn và không commit nếu có thông tin nội bộ
+  common.env      # Shared non-sensitive config
+  development.env # Per-environment overrides
+  test.env        # Overrides for integration testing
+  local.env       # Personal, optional, and uncommitted if containing internal details
 ~~~
 
-Mẫu service:
+Service pattern:
 
 ~~~yaml
 services:
@@ -605,77 +605,77 @@ services:
       APP_ROLE: worker
 ~~~
 
-Áp dụng các nguyên tắc:
+Apply these principles:
 
-1. **Tạo một thứ tự cố định và có lý do:** `common` → môi trường cụ thể → điều chỉnh local. Không đặt file ưu tiên thấp ở cuối.
-2. **Mỗi khóa có chủ sở hữu rõ ràng:** ví dụ `LOG_LEVEL` có thể ghi đè theo môi trường, còn `DATABASE_HOST` có thể phải được kiểm soát cẩn thận.
-3. **Tránh ghi lặp trong file:** giữ một khai báo cho mỗi khóa trong từng file.
-4. **Fail fast khi file cần thiết bị thiếu:** dùng mặc định `required: true`; chỉ đánh dấu `required: false` cho file thực sự tùy chọn.
-5. **Kiểm tra trên CI:** chạy `docker compose config --quiet` và xác minh một tập biến **không nhạy cảm** đã nhận đúng giá trị trước khi kiểm thử.
-6. **Tạo lại container khi thay env:** `docker compose up -d` để áp dụng cấu hình mới; có thể dùng `--force-recreate` nếu cần chắc chắn tạo mới. `restart` không cập nhật env của container đã tạo.
-7. **Không dùng `env_file` làm secret store:** biến môi trường có thể xuất hiện trong inspect, log, crash report. Dùng Compose `secrets` và quản lý credential thích hợp khi có mật khẩu hoặc token thật.
-8. **Tài liệu hóa cách khởi động:** ghi rõ `-p`, `-f`, profile, file env dùng cho nội suy và các file `env_file` của từng service; không dựa vào trạng thái shell ngoài dự kiến.
+1. **Establish a fixed, logical order:** `common` → specific environment → local adjustments. Do not put a low-priority file at the end.
+2. **Assign clear ownership per key:** e.g., `LOG_LEVEL` can be overridden per environment, whereas `DATABASE_HOST` may need tighter control.
+3. **Avoid duplicate keys within a file:** keep one declaration per key in each file.
+4. **Fail fast when required files are missing:** rely on the default `required: true`; mark `required: false` only for truly optional files.
+5. **Validate in CI:** run `docker compose config --quiet` and verify a set of **non-sensitive** variables received expected values before testing.
+6. **Recreate containers when env changes:** `docker compose up -d` applies new configuration; use `--force-recreate` when you must be certain of fresh creation. `restart` does not update an already-created container's env.
+7. **Do not use `env_file` as a secret store:** environment variables can appear in inspect output, logs, and crash reports. Use Compose `secrets` and proper credential management for real passwords or tokens.
+8. **Document startup invocation:** specify `-p`, `-f`, profiles, env files used for interpolation, and each service's `env_file` entries; do not rely on accidental shell state.
 
-**Quan trọng với dữ liệu bền vững:** việc thay biến môi trường có thể làm ứng dụng **đổi nơi kết nối database hoặc ghi dữ liệu**. Dù Compose không xóa volume, ứng dụng có thể khởi tạo dữ liệu mới hoặc truy cập sai backend nếu một biến như `DB_HOST` hay `DATA_DIR` bị ghi đè. Vì vậy nên kiểm thử cả hành vi ứng dụng, healthcheck và dữ liệu sau khi đổi file env.
+**Important for persistent data:** changing environment variables can cause an application to **switch which database it connects to or where it writes data**. Even though Compose does not delete volumes, the application might initialize fresh data or hit the wrong backend if a variable like `DB_HOST` or `DATA_DIR` gets overridden. Therefore, test application behavior, healthchecks, and data integrity after changing env files.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Biến trong container không giống `common.env` | Có file `env_file` phía sau ghi đè | Đọc từ trên xuống; tra cùng khóa ở mọi file |
-| Có `LOG_LEVEL=trace` trong local nhưng container là `warning` | `environment:` ghi đè giá trị file | Kiểm tra cả `environment:` và `env_file:` |
-| File local thiếu làm `config` lỗi | Không khai báo `required: false` hoặc Compose quá cũ | Nâng Compose 2.24+ hoặc bỏ mục tùy chọn |
-| `env_file` trỏ `./env/dev.env` nhưng báo không thấy | Nhầm đường dẫn tương đối với thư mục chạy CLI | Xác định đường dẫn từ **thư mục chứa Compose file** |
-| Biến trong `.env` CLI không thấy ở container | `.env` được dùng để nội suy, chưa được cấp vào container | Thêm service `env_file` hoặc `environment` |
-| `docker compose config --environment` không liệt kê biến từ service env file | Đang xem nguồn nội suy Compose, không phải tất cả env container | Dùng `config` và `exec` để đối chiếu |
-| File sau viết `KEY=` và ứng dụng nhận chuỗi rỗng | File sau ghi đè bằng rỗng | Xem lại ý định; bỏ khóa khỏi file sau nếu muốn giữ giá trị trước |
-| File sau viết `KEY` không có `=`, biến mất | Dòng không có giá trị được hiểu là unset | Dùng `KEY=` nếu cần giữ biến với chuỗi rỗng |
-| Thay file env nhưng `exec` vẫn thấy giá trị cũ | Container hiện tại chưa được tạo lại | Dùng `up -d --force-recreate worker` khi muốn xác minh chắc chắn |
-| Có dấu `$` trong giá trị nhưng bị thay | Compose nội suy giá trị file theo chế độ thường | Dùng dấu nháy đơn phù hợp hoặc `format: raw` (Compose 2.30+) |
-| Có dấu nháy trong payload và ứng dụng nhận khác | Quy tắc parse file bỏ/giải nghĩa dấu nháy | Kiểm tra cách quote; cân nhắc `format: raw` |
-| `run -e` in giá trị mới nhưng `exec` vẫn in giá trị cũ | `run` tạo container một lần độc lập | Hiểu đúng phạm vi; sửa service config và tạo lại để đổi container chính |
-| Bản dev dùng đúng biến nhưng CI dùng giá trị khác | File/biến shell hoặc tổ hợp `-f` khác nhau | Ghi nhận đầu vào của từng job; kiểm tra `config` trong CI |
-| Giá trị token xuất hiện trong log hoặc `inspect` | Dùng env variable cho secret và in thẳng output | Thu hồi token nếu đã lộ; chuyển sang cơ chế secrets và giới hạn quyền xem |
+| Container variable differs from `common.env` | A later `env_file` overrides it | Read top to bottom; search for the same key across all files |
+| `local.env` has `LOG_LEVEL=trace` but container gets `warning` | `environment:` overrides file values | Check both `environment:` and `env_file:` |
+| Missing local file causes `config` error | `required: false` not declared or Compose too old | Upgrade to Compose 2.24+ or remove the optional entry |
+| `env_file` points to `./env/dev.env` but reports not found | Confused relative path with CLI working directory | Resolve paths from **the directory containing the Compose file** |
+| Variable in CLI `.env` is missing inside the container | `.env` is used for interpolation, not yet passed to container | Add service `env_file` or `environment` |
+| `docker compose config --environment` does not list variables from service env files | Viewing Compose interpolation sources, not all container env vars | Use `config` and `exec` to cross-check |
+| Later file has `KEY=` and app receives empty string | Later file overrides with empty | Check intent; remove the key from the later file to keep earlier value |
+| Later file writes `KEY` without `=` and variable disappears | Valueless line is treated as unset | Use `KEY=` if you need to keep the variable as an empty string |
+| Edited env file but `exec` still sees old value | Existing container was not recreated | Use `up -d --force-recreate worker` when you want to verify cleanly |
+| `$` character in value gets substituted | Compose interpolates file values in standard mode | Use appropriate single quotes or `format: raw` (Compose 2.30+) |
+| Quotes in payload look different to the app | File parser strips/interprets quotes | Check quoting syntax; consider `format: raw` |
+| `run -e` prints new value while `exec` still prints old value | `run` launches an independent one-off container | Keep scopes straight; update service config and recreate to change the main container |
+| Dev works with right vars while CI gets different values | Different files/shell vars or `-f` combinations | Record inputs per job; inspect `config` in CI |
+| Token value appears in logs or `inspect` | Environment variables used for secrets and printed raw | Revoke the token if exposed; switch to a secrets mechanism and restrict read access |
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Self-Check
 
-**Câu 1.** File `base.env` có `TIMEOUT=10`, file `test.env` ở dưới có `TIMEOUT=30`. Nếu không có override khác, container nhận bao nhiêu?  
-**Đáp án:** `30`, vì file xuất hiện sau thắng với khóa trùng.
+**Question 1.** `base.env` has `TIMEOUT=10`, and `test.env` below it has `TIMEOUT=30`. With no other overrides, what does the container receive?  
+**Answer:** `30`, because the file appearing later wins on duplicate keys.
 
-**Câu 2.** File `local.env` ở cuối chỉ có `LOG_LEVEL=trace`. Nó có làm mất `TIMEOUT=30` từ file trước không?  
-**Đáp án:** Không. Các khóa không khai báo lại được giữ nguyên.
+**Question 2.** `local.env` at the end contains only `LOG_LEVEL=trace`. Does it erase `TIMEOUT=30` from earlier files?  
+**Answer:** No. Keys not redeclared are preserved.
 
-**Câu 3.** `env_file` cuối cho `LOG_LEVEL=trace`, nhưng `environment: {LOG_LEVEL: "warning"}`. Giá trị cuối là gì?  
-**Đáp án:** `warning`, vì `environment:` cao hơn mọi `env_file`.
+**Question 3.** The last `env_file` sets `LOG_LEVEL=trace`, but `environment: {LOG_LEVEL: "warning"}`. What is the final value?  
+**Answer:** `warning`, because `environment:` outranks all `env_file` entries.
 
-**Câu 4.** Nếu `environment:` đặt `LOG_LEVEL: ""`, giá trị có tự quay về `trace` không?  
-**Đáp án:** Không, nó trở thành chuỗi rỗng.
+**Question 4.** If `environment:` sets `LOG_LEVEL: ""`, does the value revert to `trace`?  
+**Answer:** No, it becomes an empty string.
 
-**Câu 5.** `OPTIONAL_FLAG=` và `OPTIONAL_FLAG` khác nhau như thế nào trong file env?  
-**Đáp án:** Dạng có `=` đặt chuỗi rỗng, dạng không có `=` khiến biến unset.
+**Question 5.** How do `OPTIONAL_FLAG=` and `OPTIONAL_FLAG` differ inside an env file?  
+**Answer:** The form with `=` sets an empty string; the form without `=` leaves the variable unset.
 
-**Câu 6.** File `.env.compose` cấp `WEB_PORT=18093` qua `docker compose --env-file .env.compose`. Biến đó có tự xuất hiện trong `worker` không?  
-**Đáp án:** Không. Nó là nguồn cho nội suy Compose; cần service `environment` hoặc `env_file` để đưa vào container.
+**Question 6.** `.env.compose` provides `WEB_PORT=18093` via `docker compose --env-file .env.compose`. Does that variable automatically appear in `worker`?  
+**Answer:** No. It is a source for Compose interpolation; service `environment` or `env_file` is required to pass it into the container.
 
-**Câu 7.** `required: false` giải quyết vấn đề gì và cần phiên bản Compose nào?  
-**Đáp án:** Bỏ qua file `env_file` tùy chọn không tồn tại; cần Docker Compose 2.24.0 trở lên.
+**Question 7.** What problem does `required: false` solve and which Compose version does it need?  
+**Answer:** Skips optional `env_file` entries that do not exist; requires Docker Compose 2.24.0 or newer.
 
-**Câu 8.** Vì sao sửa `dev.env` rồi chỉ chạy `docker compose restart worker` có thể không cập nhật biến?  
-**Đáp án:** Môi trường của container được thiết lập khi tạo container. Cần `up` để tạo lại hoặc `up --force-recreate` khi muốn chắc chắn.
+**Question 8.** Why might editing `dev.env` and running only `docker compose restart worker` fail to update variables?  
+**Answer:** A container's environment is set at container creation time. You need `up` to recreate it, or `up --force-recreate` to be certain.
 
-**Câu 9.** Dùng `format: raw` giúp gì? Nó có mã hóa giá trị không?  
-**Đáp án:** Giúp giữ giá trị file dưới dạng raw, tránh Compose nội suy/phân tích các ký tự như `$` và dấu nháy; **không mã hóa**, không thay thế secrets.
+**Question 9.** What does `format: raw` do? Does it encrypt values?  
+**Answer:** It keeps file values raw, preventing Compose from interpolating/parsing characters like `$` and quotes; **it does not encrypt** and does not replace secrets.
 
-**Câu 10.** Lệnh nào chứng minh giá trị đã vào **container đang chạy**, thay vì chỉ được Compose giải quyết trên giấy?  
-**Đáp án:** `docker compose exec worker printenv TEN_BIEN` hoặc lệnh kiểm tra môi trường an toàn tương tự. Để phân biệt chuỗi rỗng với unset, có thể dùng Python `os.environ` và `repr` với biến không nhạy cảm.
+**Question 10.** Which command proves a value reached **a running container**, rather than only being resolved on paper by Compose?  
+**Answer:** `docker compose exec worker printenv VAR_NAME` or a similar safe environment check. To distinguish an empty string from unset, you can use Python `os.environ` with `repr` for non-sensitive variables.
 
-**Kết luận:** Khi có nhiều `env_file`, hãy kiểm tra theo trình tự **file trên → file dưới → `environment` → override tạm thời của `run -e`**. Dùng `docker compose config` để kiểm tra mô hình và `exec` để xác minh môi trường của container thực tế; đừng đồng nhất hai tầng này.
+**Conclusion:** When using multiple `env_file` entries, trace them in the order **top file → bottom file → `environment` → temporary `run -e` override**. Use `docker compose config` to inspect the model and `exec` to verify the actual container environment; do not conflate the two layers.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [Compose container specification: `env_file` và `environment`](https://docs.docker.com/reference/compose-file/container-spec/): thứ tự ghi đè, đường dẫn tương đối, giá trị rỗng/unset, `required` và `format: raw`.
-- Docker Docs — [Set environment variables within your container](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/): nhiều `env_file`, ưu tiên `environment:`, `run -e` và giới hạn bảo mật.
-- Docker Docs — [Environment variables precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/): thứ tự các nguồn biến trong môi trường container.
-- Docker Docs — [Variable interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/): `.env`, `--env-file`, cú pháp nội suy và nguồn giá trị.
-- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): `--environment`, `--no-env-resolution`, kiểm tra mô hình sau xử lý.
-- Docker Docs — [Use secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/): phương thức quản lý bí mật thay vì đưa credential trực tiếp vào env file.
+- Docker Docs — [Compose container specification: `env_file` and `environment`](https://docs.docker.com/reference/compose-file/container-spec/): override order, relative paths, empty/unset values, `required`, and `format: raw`.
+- Docker Docs — [Set environment variables within your container](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/): multiple `env_file` entries, `environment:` precedence, `run -e`, and security limits.
+- Docker Docs — [Environment variables precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/): order of variable sources in the container environment.
+- Docker Docs — [Variable interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/): `.env`, `--env-file`, interpolation syntax, and value sources.
+- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): `--environment`, `--no-env-resolution`, inspecting the processed model.
+- Docker Docs — [Use secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/): managing secrets rather than placing credentials directly in env files.

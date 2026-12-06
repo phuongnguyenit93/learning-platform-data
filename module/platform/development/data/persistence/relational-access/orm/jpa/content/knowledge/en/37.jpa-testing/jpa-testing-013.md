@@ -1,167 +1,167 @@
-# Đánh giá khác biệt cơ sở dữ liệu nhúng và môi trường mục tiêu
+# Evaluating Differences Between Embedded Databases and Target Environments
 
 > **Module:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Kiểm thử JPA  
-> **Bài học:** Đánh giá khác biệt cơ sở dữ liệu nhúng và môi trường mục tiêu
+> **Chapter:** JPA Testing  
+> **Lesson:** Evaluating Differences Between Embedded Databases and Target Environments
 
-Một dự án Jakarta Persistence (JPA) thường dùng H2 hoặc HSQLDB để chạy repository tests nhanh. Database nhúng khởi động trong JVM, không cần cài PostgreSQL hay MySQL và có thể tạo lại schema mỗi lần test. Nhờ đó, vòng phản hồi của lập trình viên ngắn hơn.
+Jakarta Persistence (JPA) projects often use H2 or HSQLDB to run fast repository tests. An embedded database starts inside the JVM without installing PostgreSQL or MySQL and can recreate the schema on every test run. As a result, developer feedback loops stay short.
 
-Nhưng **một bài kiểm thử JPA chạy xanh trên database nhúng không tự chứng minh cùng ánh xạ, câu SQL, dữ liệu và transaction sẽ hoạt động giống hệt trên database production**. Cùng một entity `PaymentRecord` có thể lưu thành công trên H2 nhưng thất bại với PostgreSQL vì schema migration chưa cập nhật, khác kiểu `NUMERIC`, lỗi tên cột, dialect-specific SQL, constraint, sequence hoặc transaction isolation. Ngược lại, cũng có trường hợp H2 từ chối cú pháp mà PostgreSQL hỗ trợ; lỗi test khi ấy không nhất thiết chỉ ra lỗi của ứng dụng trên hệ thống mục tiêu.
+However, **a JPA test passing on an embedded database does not automatically prove the same mappings, SQL statements, data, and transactions will behave identically on the production database**. The exact same `PaymentRecord` entity may save cleanly on H2 yet fail on PostgreSQL due to stale schema migrations, differing `NUMERIC` types, column naming mismatches, dialect-specific SQL, missing constraints, sequences, or transaction isolation. Conversely, H2 may reject syntax that PostgreSQL supports; a failing test in that situation does not necessarily indicate a bug in the target production system.
 
-Bài này hướng dẫn đánh giá **khoảng cách giữa môi trường kiểm thử bằng DB nhúng và DBMS triển khai thật**, cách nhận diện rủi ro, thiết kế test matrix và kiểm tra bằng Testcontainers/migrations mà vẫn giữ lợi ích của các tests nhanh.
+This lesson explains how to evaluate the **gap between embedded-DB test environments and real deployment DBMSs**, recognize risks, design a test matrix, and verify against Testcontainers and migrations while retaining the speed benefits of fast tests.
 
-**Ý chính:** Database nhúng rất có giá trị khi câu hỏi là **“mapping và repository logic cơ bản có hoạt động không?”**; database mục tiêu cần thiết khi câu hỏi là **“SQL dialect, dữ liệu, constraints, giao dịch, locking và schema thật có hoạt động đúng trên hệ thống sẽ triển khai không?”**. Đừng bắt mọi test sử dụng database nặng, nhưng cũng đừng lấy H2 làm bằng chứng cho tất cả đặc tính PostgreSQL/MySQL/Oracle/SQL Server.
-
----
-
-## 1. Mục tiêu học tập
-
-Sau bài này, bạn có thể:
-
-1. Phân biệt **embedded database**, **in-memory database**, **database server** và **database container**.
-2. Giải thích vì sao H2/HSQLDB/Derby có giá trị trong JPA test nhưng không giống database mục tiêu.
-3. Biết SQLite có đặc điểm embedded riêng và không mặc nhiên có JPA dialect/support giống H2.
-4. Phân biệt **khác biệt dialect** và **khác biệt runtime/transaction engine**.
-5. Nhận diện rủi ro từ `@GeneratedValue`, sequence, identity, kiểu dữ liệu và naming rules.
-6. Hiểu precision/scale của `BigDecimal` có thể được kiểm khác nhau trên các DBMS.
-7. Hiểu thời gian, múi giờ, `Instant`, `OffsetDateTime` và timestamp mappings cần test ở hệ mục tiêu.
-8. Nhận biết khác biệt collation, case sensitivity, Unicode và unique constraints.
-9. Hiểu null semantics, boolean/enum và native SQL không phải lúc nào cũng portable.
-10. Đánh giá JSON, arrays, UUID, CLOB/BLOB và vendor-specific SQL.
-11. Phân biệt `hibernate.hbm2ddl.auto=create-drop` và versioned schema migrations.
-12. Hiểu vì sao H2 compatibility mode không biến H2 thành PostgreSQL/MySQL thật.
-13. Viết mapping smoke tests nhanh và tests chạy trên PostgreSQL Testcontainers.
-14. Kiểm chứng dữ liệu bằng `persist → flush → clear → find`.
-15. Kiểm thử database constraints bằng negative test trên DBMS mục tiêu.
-16. Thiết kế test thực sự xác minh optimistic locking/transaction isolation với nhiều contexts.
-17. Hiểu lock behavior, deadlocks và concurrency không được mô phỏng đầy đủ trong embedded tests.
-18. Kiểm thử SQL native queries, DDL và migration syntax theo dialect thật.
-19. Phân biệt correctness tests với performance/plan tests.
-20. Không dùng benchmark H2 để dự đoán index/query performance trên production.
-21. Tổ chức CI theo các tầng unit, embedded JPA, target-DB integration và migration/upgrade.
-22. Chọn bộ fixture dữ liệu đại diện cho các khác biệt quan trọng.
-23. Hiểu rủi ro `@DataJpaTest` tự thay datasource bằng embedded database.
-24. Dùng `@AutoConfigureTestDatabase(replace = NONE)` hoặc cơ chế tương đương khi cần target DB.
-25. Xây risk-based test matrix và báo cáo rõ điều H2 đã chứng minh/chưa chứng minh.
-26. Thiết kế cách chạy tests độc lập, ổn định và không đụng dữ liệu production.
-27. Xác định khi nào cần kiểm tra trên staging/production-like topology ngoài containers.
-28. Trình bày được chiến lược kiểm thử JPA đáng tin cậy cho một dự án thực tế.
+**Key takeaway:** An embedded database is valuable when asking **“do basic mappings and repository logic work?”**; the target database is necessary when asking **“do SQL dialects, data types, constraints, transactions, locking, and the real schema behave properly on the system we deploy?”** Do not force every test onto a heavy database, yet never treat H2 as proof of PostgreSQL, MySQL, Oracle, or SQL Server semantics.
 
 ---
 
-## 2. Đừng đồng nhất “embedded” và “in-memory”
+## 1. Learning Objectives
 
-Các thuật ngữ thường bị dùng như nhau dù không đồng nghĩa.
+After this lesson, you will be able to:
 
-| Thuật ngữ | Đặc điểm | Ví dụ |
+1. Distinguish **embedded database**, **in-memory database**, **database server**, and **database container**.
+2. Explain why H2/HSQLDB/Derby are useful in JPA testing yet differ from the target database.
+3. Understand SQLite's distinct embedded characteristics and why it does not automatically share JPA dialect/support parity with H2.
+4. Separate **dialect differences** from **runtime/transaction engine differences**.
+5. Spot risks involving `@GeneratedValue`, sequences, identity columns, data types, and naming rules.
+6. Understand how `BigDecimal` precision/scale can be checked differently across DBMSs.
+7. Recognize why dates, time zones, `Instant`, `OffsetDateTime`, and timestamp mappings require testing on the target system.
+8. Identify differences in collation, case sensitivity, Unicode handling, and unique constraints.
+9. Understand why null semantics, booleans/enums, and native SQL are not universally portable.
+10. Evaluate JSON, arrays, UUIDs, CLOB/BLOBs, and vendor-specific SQL.
+11. Distinguish `hibernate.hbm2ddl.auto=create-drop` from versioned schema migrations.
+12. Explain why H2 compatibility mode does not turn H2 into real PostgreSQL or MySQL.
+13. Write fast mapping smoke tests alongside PostgreSQL Testcontainers integration tests.
+14. Verify persisted data via `persist → flush → clear → find`.
+15. Test database constraints via negative tests against the target DBMS.
+16. Design tests that genuinely verify optimistic locking and transaction isolation across multiple contexts.
+17. Understand why lock behavior, deadlocks, and concurrency are not fully simulated in embedded tests.
+18. Validate native SQL queries, DDL, and migration syntax against the target dialect.
+19. Separate correctness tests from query-plan and performance tests.
+20. Avoid using H2 benchmarks to predict index usage or query latency in production.
+21. Organize CI across unit, embedded JPA, target-DB integration, and migration/upgrade tiers.
+22. Assemble fixture datasets targeting key engine differences.
+23. Recognize the risk of `@DataJpaTest` silently replacing the datasource with an embedded DB.
+24. Use `@AutoConfigureTestDatabase(replace = NONE)` or equivalent mechanisms when testing the target DB.
+25. Build a risk-based test matrix clearly documenting what H2 proved and left unproven.
+26. Structure tests to run independently, deterministically, and isolated from production data.
+27. Know when staging or production-like topologies beyond containers are required.
+28. Articulate a trustworthy JPA testing strategy for a real-world project.
+
+---
+
+## 2. Do Not Equate “Embedded” With “In-Memory”
+
+These terms are frequently used interchangeably despite having distinct meanings.
+
+| Term | Characteristics | Examples |
 |---|---|---|
-| Embedded database | Engine được nhúng vào tiến trình ứng dụng/test, có thể không cần một server riêng | H2 embedded, HSQLDB embedded, SQLite |
-| In-memory database | Dữ liệu chính nằm trong bộ nhớ trong một chế độ vận hành | H2 `jdbc:h2:mem:...`, HSQLDB mem |
-| File-backed embedded DB | Engine vẫn nhúng nhưng dữ liệu có thể tồn tại trong file | H2 file mode, SQLite file |
-| Server DBMS | Engine chạy ở tiến trình/server độc lập, nhiều clients kết nối mạng | PostgreSQL, MySQL, Oracle, SQL Server |
-| Containerized server DB | Server DBMS thật chạy trong container dùng cho test | PostgreSQL Testcontainers |
-| Production-like database | Cùng engine/version/config/schema tương đối sát môi trường đích | Postgres container hoặc staging Postgres |
-| Mock/Fake repository | Mô phỏng giao diện lưu trữ, không chạy DB engine | In-memory Map fake |
+| Embedded database | Engine runs in-process inside the application/test JVM without a separate server | H2 embedded, HSQLDB embedded, SQLite |
+| In-memory database | Primary data resides in memory in an operational mode | H2 `jdbc:h2:mem:...`, HSQLDB mem |
+| File-backed embedded DB | Engine remains in-process while data persists in a local file | H2 file mode, SQLite file |
+| Server DBMS | Engine runs in an independent server process; clients connect over network | PostgreSQL, MySQL, Oracle, SQL Server |
+| Containerized server DB | Real server DBMS running inside a test container | PostgreSQL Testcontainers |
+| Production-like database | Matching engine, version, config, and schema close to target deployment | Postgres container or staging Postgres |
+| Mock / Fake repository | Simulates storage API without running any DB engine | In-memory Map fake |
 
-### 2.1. Ví dụ H2 in-memory
+### 2.1. H2 In-Memory Example
 
 ```properties
 spring.datasource.url=jdbc:h2:mem:jpa_test
 ```
 
-Database tồn tại trong phạm vi lifecycle/connection semantics của H2 và cấu hình tương ứng. Cần lưu ý những options như `DB_CLOSE_DELAY` khi có nhiều connections/context trong test.
+Database lifetime follows H2 connection/lifecycle semantics and options such as `DB_CLOSE_DELAY` when multiple connections or contexts participate in a test.
 
-### 2.2. H2 file-backed vẫn là H2
+### 2.2. File-Backed H2 Is Still H2
 
 ```properties
 spring.datasource.url=jdbc:h2:file:./build/testdb
 ```
 
-Một file database có thể tồn tại qua lần chạy, nhưng SQL dialect, constraint engine và transaction behavior vẫn là H2, **không biến thành PostgreSQL**.
+A file-backed database survives across runs, yet its SQL dialect, constraint engine, and transaction semantics remain H2—**it does not become PostgreSQL**.
 
-### 2.3. PostgreSQL trong container không phải database nhúng
+### 2.3. Containerized PostgreSQL Is Not an Embedded Database
 
-`PostgreSQLContainer<?>` khởi động một **PostgreSQL server thật** trong container, nối bằng JDBC qua network/port mapping. Nó khác H2 in-memory về architecture lẫn SQL behavior. Container hỗ trợ kiểm thực hơn nhưng tốn startup/resources hơn.
+`PostgreSQLContainer<?>` boots a **real PostgreSQL server** inside a container, accessed via JDBC over mapped networking/ports. It differs from in-memory H2 in both architecture and SQL semantics. Containers increase fidelity at the cost of startup time and runtime resources.
 
-### 2.4. SQLite không phải H2
+### 2.4. SQLite Is Not H2
 
-SQLite embedded thường lưu một file, có typing/locking/DDL semantics riêng. Việc dùng SQLite với Hibernate/JPA cần JDBC driver và Hibernate dialect/provider support phù hợp phiên bản, không nên giả định nó là test substitute portable cho mọi ứng dụng JPA.
-
----
-
-## 3. Hai mục tiêu kiểm thử khác nhau
-
-### 3.1. Khi dùng database nhúng
-
-Một bộ test H2 có thể rất hữu ích để nhanh chóng phát hiện:
-
-- Entity không được scan/đăng ký.
-- Thiếu `@Id` hoặc mapping không hợp lệ.
-- JPQL attribute name sai.
-- Repository methods phát query không như dự kiến.
-- Cascading persist cơ bản bị cấu hình nhầm.
-- `@Embedded` round-trip với các types thông thường.
-- Bất biến Java và data access logic cơ bản.
-- Phân trang/sorting/filtering ở mức logic đơn giản.
-
-### 3.2. Khi cần database mục tiêu
-
-Các nhu cầu phải được kiểm ở DBMS mục tiêu hoặc môi trường thật tương ứng:
-
-- Native SQL/PostgreSQL `ON CONFLICT`, JSONB, arrays, functions.
-- MySQL `AUTO_INCREMENT`/collation/implicit DDL commits.
-- PostgreSQL sequences và enum/check constraints.
-- Oracle identity/sequence/string/null semantics.
-- SQL Server IDENTITY, rowversion, datetime handling.
-- Transaction isolation/row locks/deadlocks.
-- Index creation/online DDL và plans.
-- Schema migrations từ version đã triển khai.
-- Precision, timezone, Unicode/collation quan trọng.
-- Database-specific error codes/concurrency behavior.
-
-### 3.3. Không phải “càng thật càng tốt” cho mọi test
-
-Nếu test `Money.plus` thuần Java, khởi động một Postgres container chỉ tăng độ trễ và yếu tố có thể fail không liên quan. Mỗi test nên dùng môi trường **nhẹ nhất vẫn chứng minh được điều nó hứa kiểm tra**.
+Embedded SQLite commonly uses a single file and enforces distinctive typing, locking, and DDL rules. Using SQLite with Hibernate/JPA requires compatible JDBC drivers and Hibernate dialect/provider support; never assume it is a portable drop-in test substitute for all JPA applications.
 
 ---
 
-## 4. Sơ đồ ranh giới của một test
+## 3. Two Different Testing Goals
+
+### 3.1. When an Embedded Database Fits
+
+An H2 test suite quickly catches:
+
+- Entities omitted from scanning or registration.
+- Missing `@Id` or invalid JPA mappings.
+- Wrong JPQL attribute names.
+- Repository methods generating unexpected queries.
+- Misconfigured basic cascading persists.
+- `@Embedded` roundtrips with standard types.
+- Basic Java invariants and data access logic.
+- Simple logical pagination, sorting, and filtering.
+
+### 3.2. When the Target Database Is Required
+
+Requirements demanding verification on the target DBMS or matching environment:
+
+- Native SQL, PostgreSQL `ON CONFLICT`, `JSONB`, arrays, and vendor functions.
+- MySQL `AUTO_INCREMENT`, collations, and implicit DDL commits.
+- PostgreSQL sequences, native enums, and check constraints.
+- Oracle identity/sequence semantics and string/null handling.
+- SQL Server `IDENTITY`, `rowversion`, and datetime handling.
+- Transaction isolation, row locks, and deadlocks.
+- Index creation, online DDL, and execution plans.
+- Schema migrations upgrading deployed versions.
+- Critical decimal precision, time zones, Unicode, and collations.
+- Database-specific error codes and concurrency behavior.
+
+### 3.3. “More Realistic” Is Not Automatically Better for Every Test
+
+For a pure Java `Money.plus` test, booting a Postgres container adds latency and unrelated failure modes. Every test should use the **lightest environment capable of proving what it claims to test**.
+
+---
+
+## 4. Test Boundary Diagram
 
 ```text
-                     MÃ ỨNG DỤNG
-               domain model / service
-                          |
-                          v
-                     JPA PROVIDER
-              entity mapping + JPQL
-                          |
-                 JDBC + dialect SQL
-                          |
-           +--------------+-------------+
-           |                            |
-           v                            v
+                    APPLICATION CODE
+                  domain model / service
+                           |
+                           v
+                      JPA PROVIDER
+               entity mapping + JPQL
+                           |
+                  JDBC + dialect SQL
+                           |
+           +---------------+--------------+
+           |                              |
+           v                              v
       H2 IN MEMORY                POSTGRESQL SERVER
       quick feedback               actual DB engine
-           |                            |
-           v                            v
-   Cùng mã JPA có thể             SQL, constraints,
-   chạy hợp lệ ở H2               locks, schema riêng
-           |                            |
-           +--------------+-------------+
-                          |
-                          v
-             SO SÁNH HỢP ĐỒNG TEST
-       Điều gì đã được kiểm chứng?
-       Điều gì chỉ được giả định?
+           |                              |
+           v                              v
+    Same JPA code may             Distinct SQL, constraints,
+    run cleanly on H2             locks, and schema
+           |                              |
+           +---------------+--------------+
+                           |
+                           v
+               COMPARE TEST CONTRACTS
+         What was actually proven?
+         What was merely assumed?
 ```
 
-Điểm sai thường gặp là **test trên H2 nhưng gọi kết quả là “đã kiểm thử PostgreSQL”**. Hãy ghi rõ engine, version, schema source và các ranh giới chưa được kiểm tra.
+A common mistake is **testing on H2 and labeling the result “PostgreSQL verified.”** Explicitly document the engine, version, schema source, and remaining untested boundaries.
 
 ---
 
-## 5. SQL dialect: cùng JPQL, SQL sinh ra có thể khác
+## 5. SQL Dialects: Identical JPQL Can Generate Different SQL
 
-JPA cho phép viết:
+JPA lets you write:
 
 ```jpql
 SELECT p
@@ -170,101 +170,101 @@ WHERE p.status = :status
 ORDER BY p.createdAt DESC, p.id DESC
 ```
 
-Provider chuyển query thành SQL theo dialect đã cấu hình.
+The provider translates the query according to the configured dialect.
 
-### 5.1. Khác biệt cú pháp
+### 5.1. Syntax Differences
 
-Một số DBMS dùng `LIMIT/OFFSET`, số khác dùng `FETCH FIRST`/`OFFSET FETCH` hoặc kỹ thuật khác tùy version. Hibernate Dialect chọn SQL tương ứng.
+Some DBMSs use `LIMIT/OFFSET`, while others use `FETCH FIRST`/`OFFSET FETCH` or other constructs depending on version. The Hibernate Dialect generates the matching SQL.
 
-### 5.2. Khác biệt DDL
+### 5.2. DDL Differences
 
-Identity column có thể dùng:
+An identity column may map to:
 
 ```sql
 -- PostgreSQL:
 id BIGINT GENERATED BY DEFAULT AS IDENTITY
 ```
 
-hoặc:
+or:
 
 ```sql
 -- MySQL:
 id BIGINT AUTO_INCREMENT
 ```
 
-Một mapping Java dùng `@GeneratedValue(strategy=IDENTITY)` không tự xác nhận DDL của mọi target DBMS chính xác chỉ vì nó chạy trên H2.
+A Java entity annotated with `@GeneratedValue(strategy=IDENTITY)` does not automatically guarantee DDL compatibility across every target DBMS just because it runs on H2.
 
-### 5.3. Khi nào JPQL portable?
+### 5.3. When Is JPQL Portable?
 
-JPQL tránh nhiều chi tiết SQL dialect và thường tăng khả năng di chuyển. Tuy nhiên:
+JPQL abstracts away many SQL dialect quirks and improves portability. Still:
 
-- Function support có thể phụ thuộc provider/DB.
-- Column types/constraints vẫn khác.
-- Generated SQL có thể khác đáng kể.
-- Query planner khác.
-- Isolation và locking ngoài ngôn ngữ JPQL.
+- Built-in function support varies across providers and DBs.
+- Physical column types and constraints still differ.
+- Generated SQL can differ substantially.
+- Query planners differ.
+- Isolation and locking sit outside JPQL syntax.
 
-**Cùng JPQL syntax hợp lệ** không chứng minh cùng hiệu năng hay transaction semantics.
+**Valid portable JPQL** does not prove identical performance or transaction semantics.
 
 ---
 
-## 6. H2 compatibility mode: hữu ích nhưng có giới hạn
+## 6. H2 Compatibility Mode: Useful Yet Limited
 
-H2 có chế độ tương thích cú pháp như:
+H2 provides syntax compatibility modes such as:
 
 ```properties
 spring.datasource.url=jdbc:h2:mem:testdb;MODE=PostgreSQL
 ```
 
-Nó có thể giúp H2 chấp nhận hoặc xử lý một số cú pháp/semantics gần PostgreSQL hơn trong phạm vi mà H2 hỗ trợ.
+This helps H2 accept or emulate certain PostgreSQL syntax and semantics within H2's supported subset.
 
-### 6.1. Nó *không* làm gì?
+### 6.1. What It Does *Not* Do
 
-Nó không biến H2 thành PostgreSQL engine với cùng:
+It does not turn H2 into a PostgreSQL engine sharing the same:
 
-- MVCC implementation và row locks.
-- Server-side cursors/JDBC PostgreSQL driver.
-- Catalog, extensions, roles, grants.
-- JSONB internals và operators toàn diện.
-- WAL, replication hoặc vacuum behavior.
-- Index/DDL locking/online DDL.
-- Query optimizer và statistics.
-- Collation/ICU configuration.
+- MVCC engine and row-level locking.
+- Server-side cursors or PostgreSQL JDBC driver behavior.
+- Catalogs, extensions, roles, and grants.
+- Full `JSONB` internals and operators.
+- WAL, replication, or vacuum mechanics.
+- Index/DDL locking and online DDL rules.
+- Query optimizer and cost statistics.
+- Collation and ICU configurations.
 - Transaction isolation corner cases.
 
-### 6.2. Một test pass có thể che lỗi thật
+### 6.2. Passing Tests Can Hide Real Bugs
 
-Ví dụ một native SQL query vô tình dùng feature mà H2 mode cho phép nhưng production schema/collation/extension khác. Kết quả functional nhỏ đúng không chứng minh deployment đúng.
+For instance, a native SQL query might happen to pass under H2 mode while differing on production schemas, collations, or extensions. Passing a small functional check does not guarantee deployment works.
 
-### 6.3. Một test fail cũng có thể là false negative
+### 6.3. Failing Tests Can Also Be False Negatives
 
-PostgreSQL chấp nhận cú pháp native `CREATE INDEX CONCURRENTLY` hoặc `ON CONFLICT` phù hợp, nhưng H2 không mô phỏng chính xác hoặc từ chối. Đừng viết lại SQL PostgreSQL đúng thành cú pháp sai chỉ để mọi test H2 xanh.
+PostgreSQL supports syntax like `CREATE INDEX CONCURRENTLY` or tailored `ON CONFLICT` clauses that H2 rejects or mis-emulates. Never rewrite valid production PostgreSQL SQL into broken workarounds just to make H2 tests green.
 
-### 6.4. Quy tắc sử dụng mode
+### 6.4. Rule for Using Compatibility Mode
 
-Dùng compatibility mode để thuận tiện cho tests ít phụ thuộc vendor. Khi test một feature đặc thù PostgreSQL, chạy trên PostgreSQL thật.
-
----
-
-## 7. H2 version ảnh hưởng kết quả test
-
-Không nên chỉ nói “H2” mà bỏ qua version. Các phiên bản H2 có thay đổi đáng kể về SQL parsing, typing và compatibility behavior.
-
-### 7.1. Cảnh báo test dependency upgrade
-
-Một project nâng H2 nhưng không nâng Hibernate dialect hoặc test scripts có thể gặp lỗi trước đây chưa có. Đây không nhất thiết là lỗi production DB.
-
-### 7.2. Pin dependency versions trong CI
-
-Dùng dependency management/lockfiles phù hợp để test reproducible. Ghi H2 version trong bug report.
-
-### 7.3. Không lấy “trước đây H2 cho phép” làm chuẩn correctness
-
-H2 permissive behavior ở một phiên bản cũ có thể đã che một vấn đề schema hoặc JPQL từ lâu. Hãy đối chiếu với contract của DBMS mục tiêu.
+Use compatibility mode for convenience in mostly vendor-neutral tests. When testing PostgreSQL-specific features, execute against real PostgreSQL.
 
 ---
 
-## 8. Identity, sequence và generated identifiers
+## 7. H2 Version Affects Test Outcomes
+
+Never say simply “H2” without noting its version. H2 releases introduce major shifts in SQL parsing, type coercion, and compatibility modes.
+
+### 7.1. Watch Out for Test Dependency Upgrades
+
+Upgrading H2 without updating the Hibernate dialect or test scripts can trigger failures that never existed before—which do not necessarily reflect production DB failures.
+
+### 7.2. Pin Dependency Versions in CI
+
+Use dependency management/lockfiles so tests stay reproducible, and record the H2 version in bug reports.
+
+### 7.3. Never Treat “Earlier H2 Allowed It” as Correctness
+
+Permissive behavior in an older H2 release can mask schema or JPQL bugs for years. Compare against the target DBMS's actual contract.
+
+---
+
+## 8. Identity, Sequences, and Generated Identifiers
 
 Entity:
 
@@ -274,33 +274,33 @@ Entity:
 private Long id;
 ```
 
-### 8.1. Tác động đến SQL
+### 8.1. SQL Impact
 
-H2, PostgreSQL, MySQL và SQL Server có cú pháp/hành vi IDENTITY khác nhau. Với `GenerationType.SEQUENCE`, database cần sequence phù hợp hoặc provider-managed generator.
+H2, PostgreSQL, MySQL, and SQL Server implement `IDENTITY` syntax and behaviors differently. With `GenerationType.SEQUENCE`, the database must supply a matching sequence or provider-managed generator.
 
-### 8.2. AUTO không có nghĩa mọi DB dùng cùng strategy
+### 8.2. `AUTO` Does Not Imply Every DB Picks the Same Strategy
 
-`GenerationType.AUTO` cho provider lựa chọn strategy dựa trên môi trường/dialect, có thể khác giữa embedded và target database.
+`GenerationType.AUTO` lets the provider choose a strategy per environment and dialect, which can diverge between embedded and target DBs.
 
-### 8.3. Batch INSERT behavior cũng có thể khác
+### 8.3. JDBC Batch INSERT Behavior Varies Too
 
-IDENTITY thường yêu cầu sinh ID qua INSERT; sequence cho phép provider có một số cơ hội cấp ID trước khi INSERT và batching khác. Test trên H2 không cho phép kết luận JDBC batch performance trên PostgreSQL/MySQL.
+`IDENTITY` typically forces immediate single-row inserts to retrieve IDs, whereas `SEQUENCE` allows pre-allocating IDs and batching inserts. H2 results never predict PostgreSQL/MySQL JDBC batch throughput.
 
-### 8.4. Các tình huống cần test
+### 8.4. Scenarios to Test
 
-- Persist entity và nhận non-null ID.
-- `persist → flush → clear → find` theo generated ID.
-- Không hard-code ID=1.
-- Sequence allocation giữa nhiều sessions nếu quan trọng.
-- Constraint violation tại thời điểm persist/flush/commit.
-- Bulk insert/parent-child cascade với strategy đã chọn.
-- Schema migrations thực sự tạo sequence/identity columns.
+- Persisting an entity yields a non-null ID.
+- `persist → flush → clear → find` by generated ID.
+- Never hardcoding `ID = 1`.
+- Multi-session sequence allocation if relevant.
+- Constraint violations surfacing at `persist`, `flush`, or `commit`.
+- Bulk inserts and parent-child cascades under the chosen ID strategy.
+- Schema migrations physically creating the sequences or identity columns.
 
 ---
 
-## 9. BigDecimal, NUMERIC, DECIMAL và precision
+## 9. `BigDecimal`, `NUMERIC`, `DECIMAL`, and Precision
 
-Trong JPA:
+In JPA:
 
 ```java
 @Column(
@@ -311,58 +311,58 @@ Trong JPA:
 private BigDecimal amount;
 ```
 
-### 9.1. Những gì annotation mô tả
+### 9.1. What the Annotation Describes
 
-Nó gợi ý/khai báo metadata SQL numeric precision và scale cho provider/schema generation. Việc database thực thi giới hạn, round/truncate/error ra sao phụ thuộc column DDL thật và DBMS.
+It conveys numeric precision and scale metadata to the provider and schema generator. How the database enforces bounds, rounds, truncates, or errors depends on physical DDL and DBMS rules.
 
-### 9.2. H2 và PostgreSQL không đồng nhất hoàn toàn
+### 9.2. H2 and PostgreSQL Are Not Identical
 
-Một số corner cases về scale, overflow, numeric casts hoặc parameter binding có thể khác. Một test lưu `12.50` trên H2 chưa chứng minh production xử lý đúng các giá trị sát giới hạn hoặc scale vượt mức.
+Corner cases around scale handling, overflow, numeric casts, and parameter binding can differ. Saving `12.50` on H2 does not prove production handles near-overflow or excess-scale inputs properly.
 
-### 9.3. Giá trị cần thử
+### 9.3. Boundary Values to Exercise
 
-| Ca test | Điều cần xác minh |
+| Test Case | What to Verify |
 |---|---|
-| 0.00 | Zero representation |
-| 12.50 | Giá trị và scale sau round-trip |
-| 99999999999999999.99 (nếu quá giới hạn) | DB từ chối/behavior theo precision |
-| 12.345 | Quy tắc làm tròn hoặc từ chối |
-| Giá trị âm | Domain và CHECK constraint nếu yêu cầu |
-| NULL | Nullability |
-| Arithmetic/query filters | Comparison/binding semantics |
+| `0.00` | Zero representation |
+| `12.50` | Value and scale after roundtrip |
+| `99999999999999999.99` (or overflow above limit) | DB rejection / precision behavior |
+| `12.345` | Rounding vs. rejection policy |
+| Negative values | Domain guard and `CHECK` constraint if required |
+| `NULL` | Nullability |
+| Arithmetic / query filters | Comparison and binding semantics |
 
-Với NUMERIC(19,2), precision gồm **tổng 19 chữ số**, scale 2; vì vậy giá trị quá 17 chữ số ở phần nguyên có thể vượt giới hạn. Chọn số biên hợp lệ/không hợp lệ dựa trên quy tắc ấy.
+With `NUMERIC(19,2)`, total precision is **19 digits** with scale 2, leaving at most 17 integer digits. Choose valid and invalid boundary numbers accordingly.
 
-### 9.4. BigDecimal equals vs compareTo
+### 9.4. `BigDecimal.equals` vs. `compareTo`
 
-`new BigDecimal("12.50").equals(new BigDecimal("12.5"))` là false vì scale khác, trong khi `compareTo` coi bằng nhau về trị số. Test phải quyết định contract đòi scale cố định hay chỉ giá trị bằng nhau, không vô tình làm test phụ thuộc driver scale khi không cần.
+`new BigDecimal("12.50").equals(new BigDecimal("12.5"))` returns `false` because scales differ, whereas `compareTo` returns `0` for numerical equality. Decide whether tests enforce fixed scale or numerical equality rather than accidentally coupling assertions to driver scale choices.
 
 ---
 
-## 10. Timestamp, Instant và timezone
+## 10. Timestamps, `Instant`, and Time Zones
 
-Các kiểu Java thường gặp:
+Common Java temporal types:
 
 - `LocalDate`.
 - `LocalDateTime`.
 - `Instant`.
 - `OffsetDateTime`.
-- `ZonedDateTime` (yêu cầu mapping cụ thể).
+- `ZonedDateTime` (requires specific mapping).
 
-### 10.1. Rủi ro mapping
+### 10.1. Mapping Risks
 
-- PostgreSQL `timestamp with time zone` và `timestamp without time zone` có semantics khác.
-- MySQL `TIMESTAMP` và `DATETIME` có hành vi timezone/conversion khác.
-- JDBC driver có thể chuyển theo JVM/session timezone.
-- Precision của fractional seconds có thể khác.
-- Một số DBMS không giữ original offset, chỉ lưu/chuẩn hóa instant.
-- Session settings và daylight saving transitions tạo corner cases.
+- PostgreSQL `timestamp with time zone` vs. `timestamp without time zone` carry distinct semantics.
+- MySQL `TIMESTAMP` and `DATETIME` differ in timezone conversion and range.
+- JDBC drivers may convert using JVM or session timezones.
+- Fractional-second precision differs across engines.
+- Some DBMSs normalize instants without preserving original offsets.
+- Session settings and DST transitions introduce edge cases.
 
-### 10.2. Unit test không đủ
+### 10.2. Unit Tests Are Not Enough
 
-`Instant.parse(...)` trong Java là domain/JDK behavior. Muốn chứng minh DB lưu đúng, phải persist/flush/clear/find trên target DB.
+`Instant.parse(...)` tests Java/JDK behavior. Proving DB persistence requires `persist → flush → clear → find` on the target DB.
 
-### 10.3. Fixture biên
+### 10.3. Boundary Fixtures
 
 ```java
 Instant winter = Instant.parse(
@@ -372,17 +372,17 @@ Instant nearMidnight = Instant.parse(
     "2026-11-15T23:59:59.123456Z");
 ```
 
-Test nên so theo precision được contract cho phép, tránh assert nanoseconds khi cột database lưu microseconds.
+Compare at the precision guaranteed by contract rather than asserting nanosecond equality on a microsecond-precision column.
 
-### 10.4. Không suy từ H2 timestamp behavior
+### 10.4. Do Not Infer Timestamp Behavior From H2
 
-H2 có thể pass khi chạy trên laptop timezone +07 nhưng PostgreSQL production session ở UTC có semantics khác. Kiểm target DB cùng driver/session timezone/config.
+A test may pass on H2 under a developer laptop's `+07` timezone while failing under production PostgreSQL UTC sessions. Test the target DB with matching driver, session timezone, and configuration.
 
 ---
 
-## 11. EnumType.STRING và native enum
+## 11. `EnumType.STRING` and Native Enums
 
-Mapping portable:
+Portable mapping:
 
 ```java
 @Enumerated(EnumType.STRING)
@@ -390,143 +390,143 @@ Mapping portable:
 private PaymentStatus status;
 ```
 
-### 11.1. H2 thường lưu chuỗi dễ dàng
+### 11.1. H2 Stores Strings Easily
 
-Một mapping smoke test có thể chứng minh Java enum round-trip.
+A smoke test verifies basic Java enum roundtrip.
 
-### 11.2. Target DB có thể có ràng buộc thêm
+### 11.2. Target DBs Often Enforce Extra Constraints
 
-- PostgreSQL CHECK hoặc native enum type.
-- MySQL ENUM column.
-- Database migration đã định nghĩa allowed values.
-- Collation/case-sensitivity của cột.
+- PostgreSQL `CHECK` constraints or native enum types.
+- MySQL `ENUM` columns.
+- Database migrations restricting allowed values.
+- Column collation and case sensitivity.
 
-### 11.3. Đổi enum cần test dữ liệu cũ
+### 11.3. Renaming Enums Requires Testing Legacy Data
 
-Nếu enum Java `SETTLED` đổi thành `COMPLETED` nhưng database còn `SETTLED`, app mới có thể fail đọc rows cũ. Embedded create-drop test không chứa legacy values nên không phát hiện. Cần migration upgrade test.
+If Java renames `SETTLED` to `COMPLETED` while legacy DB rows still contain `SETTLED`, the new app crashes reading old rows. Embedded `create-drop` tests lack legacy data and miss this completely—add migration upgrade tests.
 
-### 11.4. ORDINAL rất nhạy với reorder
+### 11.4. `ORDINAL` Is Sensitive to Reordering
 
-Thêm/reorder Java enum constants có thể đổi semantic values của database nếu dùng ORDINAL. Nếu contract lưu trạng thái rõ ràng, STRING thường dễ kiểm soát hơn, nhưng vẫn cần migration khi rename values.
+Inserting or reordering enum constants silently shifts numeric meanings in `ORDINAL` columns. `STRING` is easier to audit, though renaming constants still requires careful data migrations.
 
 ---
 
-## 12. UUID, JSON, arrays và custom types
+## 12. UUIDs, JSON, Arrays, and Custom Types
 
-Không phải mọi SQL type đều có cùng representation.
+Not every SQL type shares a single cross-vendor representation.
 
 ### 12.1. UUID
 
-PostgreSQL có native `uuid`; H2 có UUID support nhưng drivers/DDL/dialect choices vẫn có thể khác. MySQL thường biểu diễn UUID bằng CHAR/BINARY theo thiết kế. Test round-trip và schema ở target khi UUID là primary/foreign key quan trọng.
+PostgreSQL has a native `uuid` type; H2 supports UUIDs, yet drivers, DDL, and dialect handling still vary. MySQL often stores UUIDs as `CHAR` or `BINARY`. Test roundtrips and physical schemas on the target DB whenever UUIDs serve as primary or foreign keys.
 
 ### 12.2. JSON
 
-PostgreSQL `jsonb` có operators/indexes đặc thù. Một test H2 lưu JSON string có thể kiểm JSON serialization logic nhưng không xác minh:
+PostgreSQL `jsonb` provides specialized operators and indexes. Storing JSON strings in H2 tests Java JSON serialization, yet cannot verify:
 
-- Query JSON paths.
+- JSON path queries.
 - `jsonb` containment operators.
 - GIN indexes.
-- JSON constraint/functions.
-- Database-level sort/comparison.
+- JSON constraints and functions.
+- Database-level sorting and comparison.
 
 ### 12.3. Arrays
 
-PostgreSQL arrays và JDBC array binding khác nhiều DBMS. H2 có thể hỗ trợ array theo cách riêng nhưng không bảo đảm entity converter/native queries portable.
+PostgreSQL arrays and JDBC array bindings differ widely across DBMSs. H2 array support does not guarantee entity converters or native array queries will work in production.
 
-### 12.4. LOB/CLOB/BLOB
+### 12.4. LOB / CLOB / BLOB
 
-Row width, streaming, driver buffering, encoding và transaction lifetime khác nhau giữa DBMS. Với file/LOB lớn, test target DB/driver quan trọng hơn mapping smoke trên H2.
+Inline thresholds, streaming, driver buffering, character encoding, and transaction lifetime constraints vary by DBMS. For large files or LOBs, target-DB/driver tests matter far more than H2 smoke checks.
 
-### 12.5. Custom types/converters
+### 12.5. Custom Types / Converters
 
-`AttributeConverter` thuần Java có thể được unit test cho convert-to/from-database-column; nhưng provider có thực sự áp converter và lưu đúng SQL type/column thì phải test JPA integration.
+Pure Java `AttributeConverter` unit tests check in-memory conversion; JPA integration tests verify the provider actually invokes the converter and stores the right SQL column type.
 
 ---
 
-## 13. Identifiers: chữ hoa/thường, quoting và reserved words
+## 13. Identifiers: Case Sensitivity, Quoting, and Reserved Words
 
-Giả sử:
+Consider:
 
 ```java
 @Table(name = "Order")
 @Column(name = "User")
 ```
 
-Tùy dialect, `ORDER`/`USER` có thể là reserved words, hoặc identifier folding/quoting khác nhau.
+Depending on dialect, `ORDER` and `USER` can be reserved keywords, and unquoted identifier case-folding differs.
 
-### 13.1. Database object naming có thể khác
+### 13.1. Database Object Naming Differs
 
-- PostgreSQL thường fold unquoted identifiers về lowercase.
-- Các DBMS khác có rules về case, catalog/schema, quoted names và filesystem settings khác.
-- Hibernate physical naming strategies có thể biến `createdAt` thành `created_at`.
+- PostgreSQL folds unquoted identifiers to lowercase.
+- Other DBMSs differ on case sensitivity, catalog/schema rules, quoted identifiers, and OS filesystem case rules.
+- Hibernate physical naming strategies can convert `createdAt` into `created_at`.
 
-### 13.2. H2 có thể che/làm lộ lỗi riêng
+### 13.2. H2 Can Mask or Expose Different Naming Errors
 
-`MODE=PostgreSQL` hoặc `DATABASE_TO_LOWER` có thể thay behavior của H2, nhưng không bảo đảm hoàn toàn giống PostgreSQL catalog/case rules.
+`MODE=PostgreSQL` or `DATABASE_TO_LOWER` alters H2 behavior without guaranteeing full parity with PostgreSQL catalog case rules.
 
-### 13.3. Quy tắc thực hành
+### 13.3. Practical Rules
 
-- Dùng tên bảng/cột rõ, tránh reserved words.
-- Có naming strategy thống nhất.
-- Schema migrations và mappings phải dùng cùng physical names.
-- Test startup với `ddl-auto=validate` trên target DB.
-- Với native SQL, test trực tiếp trên target.
+- Use clear table and column names avoiding reserved SQL keywords.
+- Standardize one naming strategy.
+- Keep schema migrations and entity mappings aligned on physical names.
+- Test startup with `ddl-auto=validate` on the target DB.
+- Test native SQL directly on the target DB.
 
 ---
 
-## 14. Collation, case sensitivity và UNIQUE
+## 14. Collation, Case Sensitivity, and `UNIQUE`
 
-Ví dụ emails:
+Example emails:
 
 ```text
 Alice@example.com
 alice@example.com
 ```
 
-Hai chuỗi có được coi là trùng trong database UNIQUE không? Câu trả lời phụ thuộc column collation/type/index/expression và DBMS.
+Does a database `UNIQUE` constraint reject the second one? That depends on column collation, type, functional indexes, and the DBMS.
 
 ### 14.1. PostgreSQL
 
-Một cột `VARCHAR` thông thường với unique index có semantics khác với collation không phân biệt hoa/thường hoặc `citext` extension. Nếu muốn case-insensitive uniqueness, phải thiết kế explicit.
+A standard `VARCHAR` column with a regular unique index behaves differently from a case-insensitive collation or `citext` extension. Case-insensitive uniqueness must be explicitly designed.
 
 ### 14.2. MySQL
 
-Collation mặc định thường có thể case-insensitive tùy cài đặt/schema/column. Hai giá trị có thể bị coi là duplicate mà H2 test không tái hiện giống.
+Default collations are frequently case-insensitive depending on installation/schema/column settings. Two values may collide in MySQL even when an H2 test accepts both.
 
-### 14.3. Unicode và normalization
+### 14.3. Unicode and Normalization
 
-Vietnamese diacritics, normalization forms, Turkish dotted/dotless I và accents có thể cho kết quả khác giữa collations. `LOWER(...)` không nhất thiết là chuẩn normalization hoàn chỉnh cho mọi ngôn ngữ.
+Vietnamese diacritics, Unicode normalization forms, and Turkish dotted/dotless `I` sort and compare differently across collations. `LOWER(...)` alone is not universal Unicode normalization across all languages.
 
-### 14.4. Test trên target DB
+### 14.4. Target-DB Tests
 
-- Insert hai giá trị chỉ khác case.
-- Thử accents/Unicode.
-- Kiểm unique violation đúng.
-- Thử LIKE/ILIKE/LOWER theo query.
-- Ghi collation/index configuration.
-- Không giả định Java `String.equalsIgnoreCase` tương đương SQL collation.
+- Insert two values differing only in case.
+- Test diacritics and Unicode characters.
+- Verify the expected unique violation fires.
+- Test `LIKE`/`ILIKE`/`LOWER` queries.
+- Record collation and index settings.
+- Never equate Java `String.equalsIgnoreCase` with SQL collation rules.
 
 ---
 
-## 15. NULL semantics và sort order
+## 15. `NULL` Semantics and Sort Ordering
 
-SQL có logic ba trị: TRUE, FALSE, UNKNOWN. `NULL = NULL` không cho TRUE; phải dùng `IS NULL` khi kiểm null.
+SQL uses three-valued logic: `TRUE`, `FALSE`, `UNKNOWN`. `NULL = NULL` does not yield `TRUE`; always check nulls with `IS NULL`.
 
-Nhưng DBMS có khác biệt trong:
+Additionally, DBMSs differ on:
 
-- Default ordering của NULL khi `ORDER BY ASC/DESC`.
-- `NULLS FIRST/LAST` syntax/support.
-- Unique constraints với NULL values.
-- Empty string vs NULL ở một số engines.
+- Default placement of `NULL` in `ORDER BY ASC/DESC`.
+- Syntax/support for `NULLS FIRST` / `NULLS LAST`.
+- `UNIQUE` constraint behavior on multiple `NULL`s.
+- Empty string `""` vs. `NULL` semantics.
 - Indexing nullable columns.
 
-### 15.1. Một test sorting trên H2 có thể xanh nhưng production khác
+### 15.1. Sorting Passes on H2 Yet Differs in Production
 
-Nếu trang dữ liệu sort `ORDER BY shipped_at` và nhiều rows chưa shipped (NULL), thứ tự mặc định có thể khác theo DBMS.
+When paging `ORDER BY shipped_at` with many unshipped (`NULL`) rows, default NULL placement can flip across DBMSs.
 
-### 15.2. Cần hợp đồng sort rõ
+### 15.2. Explicit Sort Contracts
 
-Nếu UX yêu cầu null last:
+If UX requires nulls last:
 
 ```jpql
 ORDER BY
@@ -535,30 +535,30 @@ ORDER BY
   p.id ASC
 ```
 
-Đây là ví dụ JPQL ý tưởng cho entity có `shippedAt` mapped; DB SQL có thể có `NULLS LAST` nhưng muốn portable phải cân nhắc provider/query support và test trên target.
+This conceptual JPQL assumes `shippedAt` is mapped; native SQL offers `NULLS LAST`, though portable code should check provider/query support and verify on the target DB.
 
-### 15.3. Empty string khác NULL
+### 15.3. Empty Strings vs. `NULL`
 
-Một số DBMS có semantics đặc biệt với chuỗi rỗng; Oracle là ví dụ quen thuộc nơi empty character strings thường được xử lý như NULL trong nhiều trường hợp. Không suy quy tắc này từ H2/MySQL/PostgreSQL.
+Some DBMSs treat empty strings specially—Oracle notably treats empty character strings as `NULL` in many contexts. Never extrapolate this behavior from H2, MySQL, or PostgreSQL.
 
 ---
 
-## 16. Boolean types và binding
+## 16. Boolean Types and Parameter Binding
 
-Trong Java:
+In Java:
 
 ```java
 @Column(name = "active", nullable = false)
 private boolean active;
 ```
 
-Database có thể dùng:
+Databases may store this as:
 
 - PostgreSQL `boolean`.
-- MySQL `BOOLEAN` alias/representation theo engine/version.
-- Một số systems dùng `BIT`/`NUMBER`/`CHAR` mapping.
+- MySQL `BOOLEAN` aliases/tinyint representations depending on engine/version.
+- `BIT`, `NUMBER`, or `CHAR` mappings in other stacks.
 
-### 16.1. JPQL tăng tính portable
+### 16.1. JPQL Improves Portability
 
 ```jpql
 SELECT p
@@ -566,53 +566,53 @@ FROM PaymentRecord p
 WHERE p.active = true
 ```
 
-Provider sẽ dịch literal/binding theo dialect. Nhưng native SQL `WHERE active = TRUE` có thể không portable nguyên xi.
+The provider translates literals/bindings per dialect. In contrast, native SQL `WHERE active = TRUE` may not port cleanly everywhere.
 
-### 16.2. Test mapping và native queries riêng
+### 16.2. Test Mappings and Native Queries Separately
 
-Một JPQL mapping test pass trên H2 chưa chứng minh native SQL query của ứng dụng dùng boolean syntax đúng trên target.
+A JPQL test passing on H2 does not verify native SQL boolean syntax on the target DB.
 
-### 16.3. NULLability matters
+### 16.3. Nullability Matters
 
-Primitive `boolean` không chứa null trong Java, nhưng database column nullable có thể chứa NULL do legacy writes. Nếu mapping vào primitive, data semantics có thể gây vấn đề khi đọc. Migration/data tests nên kiểm null legacy.
+Primitive `boolean` cannot hold `null` in Java, whereas nullable DB columns from legacy schemas can contain `NULL`. Migration and data tests should check for legacy nulls.
 
 ---
 
-## 17. Database constraints: nơi H2 thường không đủ bằng chứng
+## 17. Database Constraints: Where H2 Is Rarely Enough Proof
 
-Một ứng dụng thực tế cần:
+Production applications rely on:
 
-- PRIMARY KEY.
-- FOREIGN KEY.
-- UNIQUE.
-- NOT NULL.
-- CHECK.
-- DEFAULT.
+- `PRIMARY KEY`.
+- `FOREIGN KEY`.
+- `UNIQUE`.
+- `NOT NULL`.
+- `CHECK`.
+- `DEFAULT`.
 - Generated columns.
 - Partial/expression indexes.
-- Deferrable constraints khi DB hỗ trợ.
+- Deferrable constraints where supported.
 
-### 17.1. Kiểm thử JPA round-trip không phải constraint test
+### 17.1. JPA Roundtrip Tests Are Not Constraint Tests
 
-Nếu insert một PaymentRecord hợp lệ rồi đọc lại, bạn chưa chứng minh DB từ chối amount âm hoặc external_ref trùng.
+Inserting a valid `PaymentRecord` and reading it back proves nothing about whether the DB rejects negative amounts or duplicate `external_ref` values.
 
-### 17.2. Negative DB tests
+### 17.2. Negative DB Tests
 
-Thử trực tiếp dữ liệu vi phạm và kiểm đúng constraint/root cause trên target DB.
+Directly submit invalid rows and assert the exact constraint/root cause on the target DB.
 
-### 17.3. Các DBMS không cùng hỗ trợ mọi constraint
+### 17.3. DBMS Constraint Enforcement Varies
 
-Ví dụ CHECK constraints ở các phiên bản MySQL cũ không luôn được enforce như các phiên bản mới; H2 có thể enforce theo cách khác. Chọn engine/version sát production.
+Older MySQL versions historically parsed yet ignored `CHECK` constraints, whereas newer versions enforce them; H2 enforces differently again. Match your test engine and version to production.
 
-### 17.4. FK có thể bị tắt ở một số môi trường
+### 17.4. FKs Can Be Disabled in Some Setups
 
-Đừng suy database engine hiện tại luôn enforce FK nếu schema/test configuration cho phép disable. SQLite cần chú ý cấu hình enforcement của foreign keys; các engine khác có flags/options riêng.
+Never assume every engine enforces foreign keys by default without checking config—SQLite notably requires explicit foreign-key pragma enforcement, and other engines have configuration flags too.
 
 ---
 
-## 18. Transaction isolation: môi trường nhúng dễ bỏ sót race
+## 18. Transaction Isolation: Embedded DBs Easily Miss Races
 
-Một nghiệp vụ:
+A business flow:
 
 ```text
 Thread A: SELECT balance = 100
@@ -621,87 +621,87 @@ Thread A: UPDATE balance = 70
 Thread B: UPDATE balance = 40
 ```
 
-Kết quả phụ thuộc locking, isolation, update predicates và optimistic versioning.
+Outcome depends on locking, isolation, update predicates, and optimistic versioning.
 
-### 18.1. H2 và PostgreSQL có engines khác nhau
+### 18.1. H2 and PostgreSQL Have Different Engines
 
-Ngay cả khi cả hai hỗ trợ READ COMMITTED, internal MVCC, lock acquisition, timeout và snapshot behavior có thể khác.
+Even when both advertise `READ COMMITTED`, MVCC internals, lock acquisition, timeouts, and snapshot behavior differ.
 
-### 18.2. MySQL InnoDB thường khác PostgreSQL
+### 18.2. MySQL InnoDB Differs From PostgreSQL
 
-Default isolation, gap locks/next-key locks, deadlock detection và phantom/locking reads khác theo DBMS/config. Không kết luận concurrency correctness từ một H2 test tuần tự.
+Default isolation levels, gap/next-key locks, deadlock detection, and phantom/locking reads differ by DBMS and config. Never infer concurrency correctness from sequential H2 tests.
 
-### 18.3. Test hai sessions/transactions
+### 18.3. Two-Session / Two-Transaction Testing
 
-Để kiểm optimistic locking/lost update hoặc locking:
+To test optimistic locking, lost updates, or row locks:
 
-1. Seed và commit data.
-2. Tạo EntityManagers/transactions độc lập.
-3. Load cùng data.
-4. Điều khiển thứ tự operations và commits.
-5. Assert conflict/state cuối.
-6. Rollback cleanup.
-7. Lặp với target DBMS/version.
+1. Seed and commit data.
+2. Open two independent `EntityManager`s and transactions.
+3. Load the same row.
+4. Coordinate operation and commit ordering.
+5. Assert the conflict and final committed state.
+6. Clean up via rollback/reset.
+7. Verify on the target DBMS and version.
 
-### 18.4. Unit tests vẫn cần nhưng không đủ
+### 18.4. Domain Unit Tests Are Necessary Yet Insufficient
 
-Domain unit test có thể chứng minh `withdraw(30)` không cho balance âm. Nhưng không thể chứng minh database isolation không để hai transactions vượt hạn mức.
+Unit tests prove `withdraw(30)` forbids negative balances, yet cannot prove DB isolation stops two concurrent transactions from overdrawing the account.
 
 ---
 
-## 19. @Version và optimistic locking
+## 19. `@Version` and Optimistic Locking
 
 ```java
 @Version
 private long version;
 ```
 
-### 19.1. Functional mapping test
+### 19.1. Functional Mapping Check
 
-Persist/modify entity, flush và kiểm version state như một phần của mapping. Thời điểm increment có thể phụ thuộc provider/flush.
+Persist, mutate, flush, and inspect version increments as a basic mapping test. Exact increment timing depends on provider and flush behavior.
 
-### 19.2. Concurrency test
+### 19.2. Concurrency Test
 
-Hai persistence contexts cùng load version V0, một transaction commit update, transaction còn lại cố update dữ liệu stale — kỳ vọng optimistic conflict.
+Two persistence contexts load version `V0`; one commits an update, and the second tries to commit stale data—expecting an optimistic conflict.
 
-### 19.3. Không dùng một EntityManager
+### 19.3. Never Use One `EntityManager`
 
-Persistence context duy trì identity map, nên hai `find` trong cùng context có thể trả cùng object. Không tạo hai phiên bản stale độc lập.
+A single persistence context maintains an identity map, so two `find` calls return the exact same Java object rather than two independent stale snapshots.
 
-### 19.4. DB target quan trọng
+### 19.4. Target DB Matters
 
-Row locks, transaction visibility và exception wrapping có thể khác. Test trên H2 có thể chứng minh basic provider semantics nhưng không đủ cho production concurrency policy.
+Row locks, visibility rules, and exception wrapping vary across DBs. H2 checks basic provider mechanics without verifying production concurrency behavior.
 
 ---
 
-## 20. Pessimistic locks và SKIP LOCKED
+## 20. Pessimistic Locks and `SKIP LOCKED`
 
-JPA hỗ trợ một số lock modes như `PESSIMISTIC_WRITE`. SQL sinh ra, lock timeout và supported features khác nhau giữa DBMS.
+JPA supports lock modes like `PESSIMISTIC_WRITE`. Generated SQL, lock timeouts, and supported features vary by DBMS.
 
-### 20.1. Test trên H2 không chứng minh production lock behavior
+### 20.1. H2 Tests Do Not Prove Production Lock Behavior
 
-H2 có thể chấp nhận syntax hoặc behavior riêng nhưng không tái hiện PostgreSQL row-level locks/skip-locked semantics hoặc MySQL next-key locks giống hệt.
+H2 may accept syntax or serialize accesses differently without matching PostgreSQL row locks/`SKIP LOCKED` or MySQL next-key locks.
 
-### 20.2. Các ca cần target DB
+### 20.2. Cases Requiring the Target DB
 
-- Two writers cố update cùng row.
-- Lock timeout.
-- Deadlock/rollback.
+- Two writers updating the same row concurrently.
+- Lock timeouts.
+- Deadlocks and victim rollbacks.
 - Pessimistic lock modes.
-- `SELECT ... FOR UPDATE` native query.
-- `SKIP LOCKED` consumer queues.
-- Phạm vi lock của JOINs.
+- Native `SELECT ... FOR UPDATE`.
+- `SKIP LOCKED` worker queues.
+- Lock scope across `JOIN`s.
 - Transaction cancellation.
 
-### 20.3. Không kiểm concurrency chỉ với test tuần tự
+### 20.3. Do Not Test Concurrency Purely Sequentially
 
-Concurrency test nên đồng bộ bằng barriers/latches và có timeout tránh suite treo. Nhưng cần xác định cách các transactions bắt đầu/commit độc lập và không dùng chung một EntityManager giữa threads.
+Coordinate concurrency tests with barriers/latches and bounded timeouts to avoid hangs, while ensuring each thread opens its own independent transaction and `EntityManager`.
 
 ---
 
-## 21. Transactional DDL và migration engine
+## 21. Transactional DDL and Migration Engines
 
-Một migration:
+A migration:
 
 ```sql
 ALTER TABLE payment_records ADD COLUMN source VARCHAR(20);
@@ -709,29 +709,29 @@ UPDATE payment_records SET source = 'WEB' WHERE source IS NULL;
 ALTER TABLE payment_records ALTER COLUMN source SET NOT NULL;
 ```
 
-Cú pháp ví dụ trên thiên về PostgreSQL, không portable nguyên vẹn.
+This syntax leans toward PostgreSQL and is not strictly portable across all DBMSs.
 
 ### 21.1. PostgreSQL
 
-Nhiều DDL statements có transactional semantics, nhưng có ngoại lệ như `CREATE INDEX CONCURRENTLY` không chạy trong transaction block thông thường.
+Most DDL statements are transactional, with notable exceptions such as `CREATE INDEX CONCURRENTLY`, which cannot run inside a regular transaction block.
 
 ### 21.2. MySQL
 
-Nhiều DDL operations có implicit commit/atomic DDL behavior riêng theo version; không mặc định một migration nhiều statements rollback giống PostgreSQL.
+Many DDL operations trigger implicit commits or follow version-specific atomic DDL rules; do not assume a multi-statement migration rolls back like PostgreSQL.
 
 ### 21.3. H2
 
-H2 có cách xử lý transaction/schema DDL riêng, không thể chứng minh rollback/partial migration state trên PostgreSQL/MySQL bằng cách chạy H2.
+H2 handles DDL transactions differently, so running migrations on H2 cannot prove rollback or partial-failure recovery on PostgreSQL or MySQL.
 
-### 21.4. Cần kiểm trên target DB
+### 21.4. Test on the Target DB
 
-Migration engine, schema history, schema state sau failure và khả năng khôi phục phải được kiểm tra theo DBMS/version production.
+Verify the migration tool, schema history, failed-migration state, and recovery paths against the production DBMS and version.
 
 ---
 
-## 22. Hibernate create-drop không thay migrations
+## 22. Hibernate `create-drop` Does Not Replace Migrations
 
-Một test H2 thường dùng:
+A typical H2 test config:
 
 ```yaml
 spring:
@@ -742,9 +742,9 @@ spring:
       ddl-auto: create-drop
 ```
 
-Nó tạo schema từ mappings hiện tại, thích hợp disposable test DB.
+This generates a schema from current entity mappings—great for disposable smoke DBs.
 
-Nhưng production có thể dùng:
+Production, however, deploys versioned scripts:
 
 ```text
 db/migration/
@@ -753,11 +753,11 @@ db/migration/
   V3__create_payment_indexes.sql
 ```
 
-### 22.1. Lỗi phổ biến
+### 22.1. Common Bug
 
-Developer thêm field mới `source` vào entity; H2 create-drop tự tạo cột, integration test xanh. Nhưng Flyway migration chưa thêm cột vào PostgreSQL production, ứng dụng mới fail.
+A developer adds field `source` to an entity; H2 `create-drop` automatically creates the column and integration tests pass. Production PostgreSQL lacks the column in Flyway migrations, so deployment breaks.
 
-### 22.2. Migration-aligned test
+### 22.2. Migration-Aligned Tests
 
 ```yaml
 spring:
@@ -768,17 +768,17 @@ spring:
     enabled: true
 ```
 
-Schema do migrations tạo; Hibernate validate một phần mapping/schema compatibility. Đừng cho Hibernate `update` tự sửa cột trong test nhằm chứng minh migrations.
+Migrations own schema creation; Hibernate validates partial mapping/schema compatibility. Never enable `ddl-auto: update` in tests claiming to verify migrations.
 
-### 22.3. Fresh-install khác upgrade-path
+### 22.3. Fresh Install vs. Upgrade Path
 
-Fresh install: áp tất cả migrations từ database rỗng. Upgrade: bắt đầu từ schema version cũ có data rồi áp pending migrations. Cả hai cần được kiểm riêng khi production đã có dữ liệu.
+Fresh install applies all migrations to an empty DB. Upgrade starts from an older schema populated with rows and applies pending migrations. Both paths need explicit tests once production holds data.
 
 ---
 
-## 23. Native SQL: rủi ro phụ thuộc vendor cao
+## 23. Native SQL: High Vendor Coupling Risk
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 INSERT INTO payment_records (
@@ -790,25 +790,25 @@ ON CONFLICT (external_ref)
 DO UPDATE SET status = EXCLUDED.status;
 ```
 
-### 23.1. H2 MODE=PostgreSQL chưa đủ
+### 23.1. H2 `MODE=PostgreSQL` Is Insufficient
 
-Nó có thể mô phỏng vài cú pháp nhưng không chứng minh constraint target, locking conflicts và atomic behavior giống PostgreSQL thật.
+It emulates select syntax without verifying exact conflict targets, locking contention, and atomicity like real PostgreSQL.
 
-### 23.2. MySQL dùng chiến lược upsert khác
+### 23.2. MySQL Uses a Different Upsert Strategy
 
-`INSERT ... ON DUPLICATE KEY UPDATE` có cú pháp và behavior riêng. Không nên viết một native query rồi chạy H2 mà tuyên bố nó portable.
+`INSERT ... ON DUPLICATE KEY UPDATE` differs in syntax and edge cases. Never test a native query on H2 and claim cross-DB portability.
 
-### 23.3. Test native SQL ở nơi nó sẽ chạy
+### 23.3. Test Native SQL Where It Will Actually Run
 
-Dùng target DB integration tests với cả trường hợp insert mới và conflict, nhiều transactions nếu atomicity quan trọng, kiểm state cuối và error behavior.
+Use target-DB integration tests covering both fresh inserts and conflicts, multiple concurrent transactions where atomicity matters, final DB state, and error handling.
 
-### 23.4. Khi có thể, dùng JPQL/Criteria
+### 23.4. Prefer JPQL/Criteria When Appropriate
 
-JPA giúp giảm phụ thuộc SQL dialect cho nhiều truy vấn. Tuy nhiên không ép mọi vendor-specific feature vào JPQL nếu semantics hoặc hiệu năng không phù hợp; chỉ cần tách đúng provider-specific integration suite.
+JPA abstracts SQL dialects for many standard queries. Still, do not twist vendor-specific features into awkward JPQL if semantics or performance suffer—isolate them in a target-DB integration suite instead.
 
 ---
 
-## 24. JSON, partial indexes và views
+## 24. JSON, Partial Indexes, and Views
 
 PostgreSQL:
 
@@ -818,7 +818,7 @@ ON payment_records
 USING GIN (metadata);
 ```
 
-hoặc:
+or:
 
 ```sql
 CREATE UNIQUE INDEX uq_active_ref
@@ -826,21 +826,21 @@ ON payment_records (external_ref)
 WHERE archived_at IS NULL;
 ```
 
-Đây là những đặc tính engine/index nâng cao; migration và native SQL tests phải chạy trên PostgreSQL. H2 không tái hiện đầy đủ GiST/GIN, JSONB và partial index behavior.
+These are advanced engine/index features; migrations and native queries must run on PostgreSQL. H2 does not faithfully reproduce GiST/GIN, JSONB, and partial indexes.
 
-### 24.1. DDL phát sinh từ annotation chưa đủ
+### 24.1. Annotation-Generated DDL Is Insufficient
 
-`@Index` JPA chỉ mô tả một số indexes thông thường. Một database-specific index cần migration SQL hoặc tooling chuyên biệt.
+JPA's `@Index` covers only basic standard indexes. Specialized database indexes belong in migration SQL or dedicated tooling.
 
-### 24.2. View/function/trigger
+### 24.2. Views, Functions, and Triggers
 
-Nếu query qua view hoặc dựa vào database function/trigger, test phải bao gồm definitions trong migration. Hibernate schema validation không bảo đảm phát hiện mọi thiếu sót/khác biệt ở đây.
+If queries hit views or rely on DB functions/triggers, tests must execute the migrations defining them. Hibernate schema validation does not catch all gaps here.
 
 ---
 
-## 25. SQL query planner khác nhau
+## 25. SQL Query Planners Differ
 
-Cùng JPQL:
+Identical JPQL:
 
 ```jpql
 SELECT p
@@ -849,27 +849,27 @@ WHERE p.status = :status
 ORDER BY p.createdAt DESC
 ```
 
-có thể dịch ra SQL tương đương về kết quả, nhưng DBMS chọn execution plan khác:
+can produce equivalent SQL while each DBMS picks a different execution plan:
 
 - Sequential scan.
 - Index scan.
 - Bitmap scan.
-- Nested loop/hash/merge join.
-- Sort/hash aggregate.
+- Nested loop / hash / merge join.
+- Sort / hash aggregate.
 - Parallel plan.
-- Temporary disk spilling.
+- Temporary disk spill.
 
-### 25.1. H2 benchmark không dự báo PostgreSQL performance
+### 25.1. H2 Benchmarks Never Predict PostgreSQL Performance
 
-H2 chạy in-process, ít data, cache khác, không có network overhead giống server DBMS. Một câu SELECT nhanh trên H2 không chứng minh Postgres dùng index tốt.
+H2 runs in-process with tiny data, different caching, and zero network overhead. Fast H2 SELECTs never prove Postgres uses indexes effectively.
 
-### 25.2. Performance test phải có dữ liệu đại diện
+### 25.2. Performance Tests Need Representative Data
 
-Một query với 10 rows không phản ánh plan cho 10 triệu rows. Cần đủ cardinality, skew/distribution, indexes, statistics, concurrency và row width phù hợp.
+A 10-row query tells you nothing about a 10-million-row plan. Supply realistic cardinality, skew, indexes, updated statistics, concurrency, and row widths.
 
-### 25.3. EXPLAIN trên target DB
+### 25.3. `EXPLAIN` on the Target DB
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -879,85 +879,85 @@ WHERE status = 'SETTLED'
 ORDER BY created_at DESC;
 ```
 
-`EXPLAIN ANALYZE` thực thi câu truy vấn; chỉ chạy ở môi trường/khối lượng được phép. Với DBMS khác, dùng công cụ/SQL EXPLAIN tương ứng.
+`EXPLAIN ANALYZE` executes the query—run it only in authorized environments and volumes. On other DBMSs, use their native EXPLAIN tools.
 
-### 25.4. Đo cả DB và application
+### 25.4. Measure Both DB and Application Layers
 
-SQL count, rows, network bytes, latency p95/p99, entity hydration, heap/GC, connection pool và lock waits đều có thể ảnh hưởng request.
+Statement count, rows returned, network payload, p95/p99 latency, entity hydration, heap/GC pressure, pool wait, and row locks all shape request latency.
 
 ---
 
-## 26. Connection pools và môi trường thực thi
+## 26. Connection Pools and Runtime Environments
 
-H2 in-memory thường tránh network round-trip, server authentication và TCP failures.
+In-memory H2 bypasses network hops, server auth, and TCP drops.
 
-Target DBMS có thể có:
+The target DBMS environment introduces:
 
 - Connection pool limits.
 - TLS/SSL authentication.
-- Proxy/load balancer.
-- Connection acquisition timeout.
+- Proxies / load balancers.
+- Connection acquisition timeouts.
 - Database failover.
 - Server-side prepared statements.
 - Socket timeouts.
-- Replication lag/read replicas.
+- Replication lag / read replicas.
 - Transaction session settings.
 
-### 26.1. Mapping test không phải operational test
+### 26.1. Mapping Tests Are Not Operational Tests
 
-Một repository query pass trên H2 không chứng minh retry/failover behavior hoặc pool exhaustion của production.
+Passing a repository query on H2 proves nothing about production retry, failover, or pool exhaustion behavior.
 
-### 26.2. Container tests giúp được gì?
+### 26.2. How Container Tests Help
 
-Chúng có networked DBMS và JDBC driver thật, nên phát hiện nhiều vấn đề connection/dialect hơn. Nhưng topology vẫn có thể khác production, ví dụ không có PgBouncer/replicas/TLS policies.
+They exercise a real networked DBMS and real JDBC driver, surfacing connection and dialect issues early. Topology still differs from production—lacking PgBouncer, replicas, or managed TLS policies.
 
-### 26.3. Staging hoặc specialized tests
+### 26.3. Staging or Specialized Environments
 
-Để đánh giá failover, pool, read/write routing, replicas và TLS, cần môi trường/công cụ gần production hơn một container đơn lẻ.
+Validating failover, pooling, read/write routing, replicas, and TLS requires staging or specialized topologies beyond a single test container.
 
 ---
 
-## 27. Hình thức test thay đổi theo câu hỏi
+## 27. Matching Test Form to the Question
 
-| Mục tiêu | H2/HSQLDB nhanh | Target DB container | Staging/prod-like |
+| Goal | Fast H2/HSQLDB | Target DB Container | Staging / Prod-Like |
 |---|---|---|---|
-| Domain arithmetic | Không cần DB | Không cần | Không cần |
-| Entity boot + simple CRUD | Tốt | Tốt | Không cần thường xuyên |
-| JPQL attribute names | Tốt | Tốt | Ít cần |
-| Cascade/orphan baseline | Có ích | Nên có representative tests | Không thường xuyên |
-| Native PostgreSQL query | Không đủ | **Cần** | Tùy mức rủi ro |
-| JSONB/GIN/partial index | Không đủ | **Cần** | Nên rehearsal lớn |
-| DB timezone/precision | Một phần | **Cần** | Khi sản phẩm nhạy cảm |
-| Unique/collation | Không đủ nếu khác DB | **Cần** | Nếu production ICU/collation đặc biệt |
-| @Version conflict | Một phần | **Cần** | Nếu concurrency cao |
-| Deadlock/locking | Không đủ | **Cần** | Nếu load/topology quan trọng |
-| Flyway fresh install | Có thể smoke | **Cần** | Deployment rehearsal |
-| Migration với dữ liệu cũ | Chưa đủ | **Cần** | Large-data rehearsal |
-| Query plan/latency | Không đại diện | Có ích | **Cần** nếu tối ưu production |
-| Backup/failover | Không phù hợp | Hạn chế | **Cần** |
+| Domain arithmetic | No DB needed | Not needed | Not needed |
+| Entity boot + basic CRUD | Good | Good | Not needed routinely |
+| JPQL attribute validation | Good | Good | Rarely needed |
+| Cascade / orphan baseline | Helpful | Recommended for high risk | Rarely needed |
+| Native PostgreSQL SQL | Insufficient | **Required** | Based on risk |
+| JSONB / GIN / partial index | Insufficient | **Required** | Rehearse at scale |
+| DB timezone / precision | Partial | **Required** | When domain-critical |
+| Unique / collation rules | Insufficient if DB differs | **Required** | If custom ICU/collation |
+| `@Version` conflicts | Partial | **Required** | Under high concurrency |
+| Deadlocks / pessimistic locks | Insufficient | **Required** | When load/topology matters |
+| Flyway fresh install | Smoke only | **Required** | Deployment rehearsal |
+| Upgrade migration w/ legacy data | Insufficient | **Required** | Large-data rehearsal |
+| Query plans / latency | Unrepresentative | Helpful | **Required** for prod tuning |
+| Backups / failover | Unsuitable | Limited | **Required** |
 
 ---
 
-## 28. Đừng để @DataJpaTest âm thầm thay datasource
+## 28. Prevent `@DataJpaTest` From Silently Swapping the DataSource
 
-Spring Boot `@DataJpaTest` tối ưu cho JPA slice. Tùy Spring Boot version và auto-configuration, test datasource có thể được thay bằng embedded DB nếu có dependency phù hợp.
+Spring Boot `@DataJpaTest` optimizes for JPA slices. Depending on version and auto-configuration, it may replace your configured datasource with an embedded DB if an embedded driver is present on the classpath.
 
-### 28.1. Vấn đề
+### 28.1. The Trap
 
-Bạn viết test với PostgreSQLContainer nhưng không kiểm Spring datasource cuối cùng; framework có thể dùng H2 thay thế ở một số cấu hình. Kết quả test xanh nhưng **không hề chạy trên PostgreSQL**.
+You wire up `PostgreSQLContainer` without checking the final Spring `DataSource`; the framework swaps in H2 anyway, tests pass, yet **zero tests actually touched PostgreSQL**.
 
-### 28.2. Bảo vệ cấu hình
+### 28.2. Guard Configuration
 
-Một cách phổ biến:
+Common safeguard:
 
 ```java
 @AutoConfigureTestDatabase(
     replace = AutoConfigureTestDatabase.Replace.NONE)
 ```
 
-### 28.3. Test phải báo rõ target
+### 28.3. Explicitly Assert the Runtime Target
 
-Có thể dùng JDBC metadata:
+Check JDBC metadata:
 
 ```java
 String productName =
@@ -966,20 +966,20 @@ String productName =
 assertEquals("PostgreSQL", productName);
 ```
 
-Code này đặt ở integration test có `DataSource` và resource cleanup phù hợp. Nó giúp xác minh thực sự nối vào PostgreSQL, không phải đoán từ cấu hình.
+Run this inside integration tests with `DataSource` and proper resource cleanup to confirm PostgreSQL is actually connected rather than guessing from properties.
 
-### 28.4. Kiểm version
+### 28.4. Log Product Version
 
 ```java
 String version =
     connection.getMetaData().getDatabaseProductVersion();
 ```
 
-Ghi version và driver metadata trong test diagnostics khi behavior nhạy với phiên bản.
+Include engine and driver metadata in diagnostics whenever behavior is version-sensitive.
 
 ---
 
-## 29. Entity mẫu cho case study PaymentRecord
+## 29. Sample Entity for `PaymentRecord` Case Study
 
 ```java
 package demo.payments;
@@ -1098,20 +1098,20 @@ public enum PaymentStatus {
 }
 ```
 
-### 29.1. Hai lớp trách nhiệm
+### 29.1. Two Layers of Responsibility
 
-- Constructor/`settle`: domain rules, có thể unit test không database.
-- Annotations: identity, unique column, NUMERIC precision, enum string, timestamp và optimistic lock; phải test provider/schema.
+- Constructor / `settle`: pure domain rules, unit-testable without a DB.
+- Annotations: identity, unique column, `NUMERIC` precision, string enum, timestamp, and optimistic version—must be tested against provider and schema.
 
-### 29.2. Bài này dùng PostgreSQL làm môi trường mục tiêu minh họa
+### 29.2. PostgreSQL Is Used Here as the Target Example
 
-Thay bằng MySQL/Oracle/SQL Server thì migration SQL, JDBC driver, test container và query/constraint cases phải thay tương ứng. Không copy PostgreSQL DDL làm SQL portable cho mọi DBMS.
+If deploying to MySQL, Oracle, or SQL Server, adapt the migration SQL, JDBC driver, container type, and query/constraint tests accordingly. Never copy PostgreSQL DDL blindly as universal SQL.
 
 ---
 
-## 30. PostgreSQL migration cho PaymentRecord
+## 30. PostgreSQL Migration for `PaymentRecord`
 
-Ví dụ `V1__create_payment_records.sql`:
+Example `V1__create_payment_records.sql`:
 
 ```sql
 CREATE TABLE payment_records (
@@ -1137,25 +1137,25 @@ CREATE INDEX idx_payment_records_status_created
     ON payment_records(status, created_at, id);
 ```
 
-### 30.1. Vì sao explicit schema migrations?
+### 30.1. Why Explicit Schema Migrations?
 
-Nó quản lý những đặc tính mà domain Java không tự kiểm soát: SQL types, CHECK constraints, indexes và schema history.
+They control properties Java domains cannot guarantee alone: physical SQL types, `CHECK` constraints, indexes, and schema history.
 
-### 30.2. Hibernate validate còn giới hạn
+### 30.2. Hibernate `validate` Has Limits
 
-`spring.jpa.hibernate.ddl-auto=validate` là guardrail hữu ích, nhưng không thay negative tests cho CHECK/UNIQUE hay kiểm index/collation.
+`spring.jpa.hibernate.ddl-auto=validate` is a useful guardrail, yet cannot replace negative tests for `CHECK`/`UNIQUE` or checks on indexes and collations.
 
-### 30.3. Rủi ro timestamp mapping
+### 30.3. Timestamp Mapping Risks
 
-Target dialect/provider có thể ánh xạ `Instant` thành một biến thể timestamp. SQL migration ở đây là minh họa dự kiến; muốn khẳng định mapping hoàn toàn tương thích phải chạy provider thực tế với DDL tương ứng và xử lý các type mismatches nếu xuất hiện.
+Target dialects/providers may map `Instant` to a specific timestamp variant. This migration SQL is illustrative; confirm full compatibility by booting the real provider against the migrated DDL and fixing any type mismatches.
 
-### 30.4. Không dùng CHECK demo làm quy tắc chung mọi payment domain
+### 30.4. Do Not Treat the Demo `CHECK` as Universal for All Payment Domains
 
-Thực tế có thể cần refunds/negative adjustments và statuses khác. Constraints phải phản ánh business rules cụ thể, không sao chép máy móc.
+Real systems may allow refunds, negative adjustments, or additional statuses. Write constraints matching concrete business rules rather than copying blindly.
 
 ---
 
-## 31. Test mapping trên H2: giá trị và giới hạn
+## 31. Testing Mapping on H2: Value and Limits
 
 ```java
 @DataJpaTest(properties = {
@@ -1197,36 +1197,36 @@ class PaymentRecordH2Test {
 }
 ```
 
-### 31.1. Điều kiện
+### 31.1. Prerequisites
 
-Test này cần Spring Data JPA, test dependencies, H2 JDBC trên test classpath, entity scanning phù hợp. Đoạn code minh họa bỏ qua imports và project-specific config.
+Requires Spring Data JPA, test dependencies, H2 JDBC driver on the test classpath, and proper entity scanning. Imports and project config are omitted here for brevity.
 
-### 31.2. H2 test đã chứng minh gì?
+### 31.2. What Did the H2 Test Prove?
 
-- Hibernate boot mapping.
-- Entity persist và find được trên H2.
-- Basic fields round-trip.
-- Provider phát SQL hợp lệ cho H2.
-- L1 context không che kết quả sau clear ở mức cơ bản.
+- Hibernate bootstrapped the mapping.
+- Entity persisted and reloaded on H2.
+- Basic scalar fields round-tripped.
+- Provider emitted valid SQL for H2.
+- L1 cache didn't mask basic reload after `clear()`.
 
-### 31.3. Chưa chứng minh gì?
+### 31.3. What Remains Unproven?
 
-- Flyway PostgreSQL migration đầy đủ.
-- NUMERIC/timestamp edge behavior trên PostgreSQL.
-- Case-sensitive uniqueness/collation trên PostgreSQL.
-- PostgreSQL CHECK/partial index.
-- Production lock/isolation/deadlock behavior.
-- Native SQL PostgreSQL.
-- Query plans trên production.
-- JDBC network/connection pool behavior.
+- Full PostgreSQL Flyway migrations.
+- Edge-case `NUMERIC` and timestamp behavior on PostgreSQL.
+- PostgreSQL case sensitivity, uniqueness, and collations.
+- PostgreSQL `CHECK` and partial indexes.
+- Production locking, isolation, and deadlock mechanics.
+- Native PostgreSQL SQL.
+- Production query plans.
+- Networked JDBC and connection pool behavior.
 
-Nhãn test nên thể hiện **H2 smoke**, không gọi nó là “PostgreSQL integration proof”.
+Label this suite **H2 smoke**, never “PostgreSQL integration proof.”
 
 ---
 
-## 32. PostgreSQL Testcontainers với Spring Data JPA
+## 32. PostgreSQL Testcontainers With Spring Data JPA
 
-Một test slice trên DBMS mục tiêu:
+Test slice targeting the real DBMS:
 
 ```java
 package demo.payments;
@@ -1317,25 +1317,25 @@ class PaymentRecordPostgresTest {
 
 ### 32.1. Dependencies
 
-Cần Spring Data JPA, test starter, PostgreSQL JDBC driver, Testcontainers JUnit5/PostgreSQL, Flyway và PostgreSQL database support module tương ứng version nếu Flyway version yêu cầu.
+Requires Spring Data JPA, test starter, PostgreSQL JDBC driver, Testcontainers JUnit5/PostgreSQL, Flyway, and the Flyway PostgreSQL database module if required by your Flyway version.
 
-### 32.2. Vì sao validate?
+### 32.2. Why `validate`?
 
-Provider không tự sửa schema. Nếu entity yêu cầu column chưa có trong migrations, startup validation có cơ hội phát hiện mismatch.
+The provider will not alter the schema; if an entity expects a column missing from migrations, startup validation catches the drift immediately.
 
-### 32.3. Vì sao không create-drop?
+### 32.3. Why Not `create-drop`?
 
-Vì mục tiêu là **kiểm thử PostgreSQL schema được sinh bởi migrations**, không phải xem Hibernate có thể tự dựng schema giống metadata.
+Because the goal is **testing the PostgreSQL schema produced by migrations**, not letting Hibernate invent its own schema matching Java metadata.
 
-### 32.4. Cần chọn container version phù hợp production
+### 32.4. Match the Container Version to Production
 
-`postgres:16` chỉ là ví dụ. Nếu production là phiên bản PostgreSQL khác, pin version tương ứng; cập nhật image theo policy và kiểm lại migrations.
+`postgres:16` is illustrative. Pin the exact version family running in production, and re-run migrations whenever upgrading images.
 
 ---
 
-## 33. Xác minh test thực sự chạy PostgreSQL
+## 33. Confirming the Test Actually Hits PostgreSQL
 
-Cấu hình có thể bị ghi đè bởi test profiles/auto-configuration; hãy đo chính datasource.
+Configurations can be overridden by profiles or auto-configuration—verify the live `DataSource` directly.
 
 ```java
 @Autowired
@@ -1367,23 +1367,23 @@ import java.sql.SQLException;
 import org.springframework.beans.factory.annotation.Autowired;
 ```
 
-### 33.1. Vì sao cần?
+### 33.1. Why Is This Necessary?
 
-Nếu test lỡ dùng H2, một functional assertion vẫn có thể pass nhưng mục tiêu đánh giá khác biệt đã thất bại.
+If a test accidentally falls back to H2, basic assertions can stay green while failing the entire purpose of target-DB verification.
 
-### 33.2. Không đọc connection URL làm bằng chứng duy nhất
+### 33.2. Do Not Rely on Connection URL Strings Alone
 
-Driver metadata/schema/database product name giúp xác nhận runtime target. Với môi trường phức tạp, có thể ghi cả database version/schema name/config liên quan.
+Driver metadata, active schema, and database product name confirm the actual runtime engine. Log DB version, schema, and key settings in complex environments.
 
-### 33.3. Không trộn javax.sql với javax.persistence
+### 33.3. Do Not Confuse `javax.sql` With `javax.persistence`
 
-`javax.sql.DataSource` là Java SE JDBC API, vẫn dùng trong ứng dụng Jakarta Persistence. Entity annotations ở Java mới nằm trong `jakarta.persistence.*`; hai namespace không có cùng quy tắc chuyển đổi.
+`javax.sql.DataSource` is standard Java SE JDBC API still used alongside Jakarta Persistence. Modern entity annotations live under `jakarta.persistence.*`; those two packages do not follow the same migration rules.
 
 ---
 
-## 34. @ServiceConnection là lựa chọn khác, không bắt buộc
+## 34. `@ServiceConnection` Is Optional, Not Mandatory
 
-Một số phiên bản Spring Boot hỗ trợ `@ServiceConnection` tích hợp Testcontainers:
+Supporting Spring Boot versions offer `@ServiceConnection` for Testcontainers:
 
 ```java
 @Container
@@ -1392,23 +1392,23 @@ static PostgreSQLContainer<?> postgres =
     new PostgreSQLContainer<>("postgres:16");
 ```
 
-### 34.1. Không trộn hai kiểu wiring thiếu chủ đích
+### 34.1. Do Not Mix Wiring Styles Unintentionally
 
-Có thể dùng `@DynamicPropertySource` hoặc `@ServiceConnection` theo version/stack. Không tự đặt cả hai để rồi khó xác định property precedence.
+Pick either `@DynamicPropertySource` or `@ServiceConnection` fitting your Spring Boot version. Defining both obscures property precedence.
 
-### 34.2. Version-dependent
+### 34.2. Version-Dependent
 
-`@ServiceConnection` không có ở mọi Spring Boot version; cần đúng module/test classpath và auto-configuration. Nếu project đang ở version cũ, `@DynamicPropertySource` thường là lựa chọn dễ minh họa.
+`@ServiceConnection` is not present in older Spring Boot releases and requires matching modules and auto-configuration. On older stacks, `@DynamicPropertySource` works cleanly.
 
-### 34.3. Không cần đổi toàn bộ project chỉ vì một annotation
+### 34.3. No Need to Rewrite Whole Projects Just for One Annotation
 
-Mục tiêu là **target DB thực sự được sử dụng**, không phải chọn cách đẹp nhất theo cú pháp.
+What matters is **actually running against the target DB**, not syntactic novelty.
 
 ---
 
-## 35. Test constraint thực tế, không chỉ ORM round-trip
+## 35. Test Physical Constraints, Not Only ORM Roundtrips
 
-Ví dụ PostgreSQL CHECK amount:
+PostgreSQL amount `CHECK` example:
 
 ```sql
 INSERT INTO payment_records (
@@ -1422,57 +1422,57 @@ INSERT INTO payment_records (
 );
 ```
 
-Database phải từ chối do `ck_payment_records_amount`.
+The database must reject it via `ck_payment_records_amount`.
 
-### 35.1. Vì sao không tạo qua entity constructor?
+### 35.1. Why Not Construct It Through the Entity?
 
-Constructor PaymentRecord đã chặn amount âm. Nếu mục tiêu là **database constraint**, dùng JDBC/native SQL từ test DB để bypass domain validation.
+`PaymentRecord`'s constructor already rejects negative amounts. To verify the **database constraint**, bypass domain checks using JDBC or native SQL in the test DB.
 
-### 35.2. Negative tests cần kiểm đúng lỗi
+### 35.2. Negative Tests Must Assert the Right Cause
 
-Không chỉ assert bất kỳ `RuntimeException`, vì lỗi có thể do thiếu cột/connection/permission. Dựa vào SQLState, constraint name hoặc exception root cause của JDBC/provider theo stack.
+Never assert bare `RuntimeException`, which passes on missing tables or connection drops. Inspect SQLState, constraint names, or provider/JDBC root causes.
 
-### 35.3. PostgreSQL transaction sau lỗi
+### 35.3. PostgreSQL Transactions After Errors
 
-Một transaction có SQL error thường phải rollback trước khi dùng tiếp. Tổ chức negative tests trong transactions riêng; đừng tiếp tục chạy nhiều assertions trên cùng failed transaction.
+A PostgreSQL transaction hitting a SQL error enters an aborted state and must roll back. Run each negative test in its own transaction rather than executing further assertions in the failed transaction.
 
-### 35.4. UNIQUE và case sensitivity
+### 35.4. `UNIQUE` and Case Sensitivity
 
-Thử hai external references khác nhau ở case:
+Test two references differing only by case:
 
 ```text
 Pay-ABC
 pay-abc
 ```
 
-Kỳ vọng cần phụ thuộc schema business design: case-sensitive hay case-insensitive uniqueness. Không viết test chung với expected result không dựa vào collation/index thực tế.
+Expectations follow schema business rules: case-sensitive or case-insensitive uniqueness. Align expectations with real DB collations and indexes.
 
 ---
 
-## 36. Generated IDs và transaction test
+## 36. Generated IDs and Transaction Tests
 
-Với `GenerationType.IDENTITY`:
+With `GenerationType.IDENTITY`:
 
-1. Persist payment.
-2. Flush nếu cần.
-3. Assert ID non-null.
-4. Không assert ID=1.
+1. Persist the payment.
+2. Flush if necessary.
+3. Assert ID is non-null.
+4. Never hardcode `assertEquals(1L, id)`.
 5. Clear persistence context.
-6. Find theo ID.
-7. Tạo transaction khác để kiểm commit visibility nếu đó là contract.
-8. Test multiple inserts/unique conflict theo DBMS.
+6. Find by ID.
+7. Open another transaction to verify commit visibility when contracted.
+8. Test multi-insert and unique-conflict behavior per DBMS.
 
-### 36.1. Sequence behavior không tự so từ H2
+### 36.1. Do Not Extrapolate Sequence Behavior From H2
 
-Nếu project dùng SEQUENCE, PostgreSQL sequence advance không rollback giống dữ liệu transaction; không kỳ vọng IDs luôn liên tục. H2 cũng có riêng semantics; kiểm application contract (unique generated ID, referential integrity) thay vì implementation detail không cần.
+Under `SEQUENCE`, PostgreSQL sequence increments do not roll back with aborted transactions; never expect gapless IDs. H2 has its own sequence semantics too—verify the application contract (unique IDs, FK integrity) rather than internal sequence continuity.
 
-### 36.2. JDBC batching tùy strategy
+### 36.2. JDBC Batching Depends on ID Strategy
 
-Nếu dự án cần bulk throughput, benchmark target DB với identity/sequence strategy và Hibernate batching settings thật. H2 microbenchmark có thể dẫn tới kết luận sai.
+If bulk throughput matters, benchmark the target DB using production identity/sequence strategies and Hibernate batching settings. H2 microbenchmarks mislead badly.
 
 ---
 
-## 37. Thử precision và timestamp boundaries trên PostgreSQL
+## 37. Testing Precision and Timestamp Boundaries on PostgreSQL
 
 ### 37.1. Precision
 
@@ -1481,35 +1481,35 @@ Seed:
 ```text
 amount = 0.00
 amount = 12.50
-amount = 99999999999999999.99 (giá trị sát giới hạn NUMERIC(19,2))
+amount = 99999999999999999.99 (edge of NUMERIC(19,2))
 ```
 
-Lưu ý giá trị có 17 chữ số phần nguyên và 2 chữ số thập phân là biên theo precision 19/scale 2; nếu vượt số chữ số phần nguyên, database phải có behavior theo constraint type. Test rounding/overflow chỉ sau khi domain constructor cho phép fixture liên quan hoặc dùng SQL trực tiếp.
+Notice 17 integer digits and 2 decimal digits hit precision 19 / scale 2; exceeding 17 integer digits must trigger DB rejection/error handling. Test rounding/overflow either via domain-allowed inputs or direct SQL.
 
-### 37.2. Timestamp
+### 37.2. Timestamps
 
-Test Instant quanh giờ UTC/ngày:
+Test `Instant` values crossing UTC midnight/dates:
 
 ```java
 Instant t = Instant.parse(
     "2026-11-15T23:59:59.123456Z");
 ```
 
-So sánh sau persist/clear/find theo microsecond precision của cột; đừng assert nanoseconds nếu DB không lưu tương ứng.
+Verify after `persist/clear/find` at the column's microsecond precision rather than asserting nanoseconds the DB truncates.
 
-### 37.3. Session/JVM timezone
+### 37.3. Session / JVM Timezones
 
-Chạy test với timezone config đã biết; khi timezone là domain contract, thử các JVM/session timezone hoặc offsets đại diện. Ghi rõ expected Instant semantics.
+Run with explicit timezone configuration; where timezones belong to the domain contract, exercise representative JVM/session zones or offsets and state expected `Instant` semantics clearly.
 
-### 37.4. Đừng để H2 quyết định production type
+### 37.4. Never Let H2 Dictate Production Column Types
 
-DDL target là nguồn thật khi production dùng migrations; Hibernate generated H2 DDL có thể khác.
+When production deploys migrations, those DDL scripts are the source of truth—Hibernate's auto-generated H2 DDL can differ subtly.
 
 ---
 
-## 38. Kiểm thử migrations trên target DB
+## 38. Testing Migrations on the Target DB
 
-Tối thiểu nên có:
+At minimum, maintain both paths:
 
 **Fresh install:**
 
@@ -1547,23 +1547,23 @@ JPA validate new mapping
 Read/update old and new rows
 ```
 
-### 38.1. Test H2 create-drop không thay hai paths này
+### 38.1. H2 `create-drop` Replaces Neither Path
 
-Nó tạo ngay schema mới, không có legacy rows hoặc lịch sử DDL.
+It builds a brand-new schema without legacy rows or historical DDL transitions.
 
-### 38.2. Không chỉnh versioned migration đã chạy production
+### 38.2. Never Edit Already-Applied Versioned Migrations
 
-Nếu migration V2 có sai cần sửa, thường tạo V3/V4 tiếp theo thay vì sửa V2 đã áp dụng trong môi trường chia sẻ, để history/checksum nhất quán.
+If migration V2 has a bug after deployment, append V3/V4 rather than mutating V2 across shared environments so migration history and checksums stay intact.
 
-### 38.3. Đánh giá data migration bằng assertions
+### 38.3. Verify Data Migrations With Explicit Assertions
 
-Chẳng hạn thêm `source NOT NULL` cho payment cũ: cần backfill trước, kiểm không mất records, kiểm app old/new compatibility. Không thể suy từ entity annotation `nullable=false`.
+For instance, adding `source NOT NULL` to historical payments requires backfilling first, checking zero rows were lost, and testing compatibility. You cannot infer safe backfill from `@Column(nullable = false)`.
 
 ---
 
-## 39. Tạo chiến lược test theo mức rủi ro
+## 39. Building a Risk-Based Test Strategy
 
-Một bộ test nhiều tầng:
+A layered pyramid:
 
 ```text
                    CODE CHANGE
@@ -1592,44 +1592,44 @@ Một bộ test nhiều tầng:
          real row volumes, topology
 ```
 
-### 39.1. Không nhất thiết mọi PR chạy toàn bộ staging
+### 39.1. Every PR Does Not Need Full Staging Runs
 
-Fast suites có thể chạy mọi commit; target DB integration run trong CI; heavy data/migration/performance suites theo merge/release hoặc rủi ro. Nhưng critical target DB tests nên được chạy trước deploy.
+Fast suites run on every commit; target-DB integration suites run in CI; heavy migration/data/load suites run on merge, release, or targeted risk triggers. Critical target-DB checks should always gate deployment.
 
-### 39.2. Đừng bỏ target DB vì container startup chậm
+### 39.2. Do Not Skip Target-DB Tests Because Containers Feel Slow
 
-Có thể tái sử dụng container trong test suite, chia schema, dùng cached images/CI workers; vẫn phải giữ isolation và tránh state leakage.
+Reuse containers cleanly per class/suite, isolate schemas, and use cached images on CI workers while strictly preventing cross-test data leakage.
 
-### 39.3. Đừng chạy production database làm test data
+### 39.3. Never Test Against the Production Database
 
-Dùng disposable DB/container, isolated schemas hoặc staging datasets đã ẩn danh/an toàn. Negative constraint tests và schema drops không được tác động production.
+Use disposable DBs/containers, isolated schemas, or properly anonymized staging datasets. Negative constraint tests and `create-drop` runs must never touch production.
 
 ---
 
-## 40. Phân lớp ca kiểm thử
+## 40. Classifying Test Cases
 
-| Loại ca | H2 | PostgreSQL container | Ghi chú |
+| Case Type | H2 | PostgreSQL Container | Notes |
 |---|---|---|---|
-| Simple persist/find | Có | Có representative | Chạy nhanh trên H2 |
-| Named JPQL query | Có | Có nếu quan trọng | Validate dialect/SQL |
-| DTO projection | Có | Có representative | Constructor/types |
-| Cascade + orphan | Có | Có rủi ro cao | Real FK/DDL |
-| Numeric precision | Có smoke | **Bắt buộc nếu nghiệp vụ nhạy** | Boundary values |
-| Timestamp + timezone | Có smoke | **Bắt buộc khi nhạy** | Driver/DB semantics |
-| Enum STRING | Có | Có với migrations | Legacy enum values |
-| Unique/collation | Hạn chế | **Bắt buộc** | Case/Unicode |
-| JSONB native query | Không đáng tin | **Bắt buộc** | Vendor-specific |
-| @Version concurrency | Có basic | **Bắt buộc theo policy** | Two transactions |
-| Pessimistic lock | Hạn chế | **Bắt buộc** | Lock levels |
-| Flyway migrations | Không đủ | **Bắt buộc** | SQL dialect thật |
-| Query plan/performance | Không đại diện | Có ích | Staging large data |
-| Failover/replication | Không | Container riêng chưa đủ | Dedicated environment |
+| Simple persist/find | Yes | Representative cases | Runs fast on H2 |
+| Named JPQL queries | Yes | When critical | Validates dialect/SQL |
+| DTO projections | Yes | Representative cases | Constructors and types |
+| Cascade + orphan removal | Yes | High-risk cases | Real FKs and DDL |
+| Numeric precision | Smoke | **Mandatory if sensitive** | Boundary values |
+| Timestamp + timezone | Smoke | **Mandatory if sensitive** | Driver and DB semantics |
+| Enum `STRING` | Yes | Yes, with migrations | Legacy enum rows |
+| `UNIQUE` / collation | Limited | **Mandatory** | Case sensitivity and Unicode |
+| JSONB native SQL | Unreliable | **Mandatory** | Vendor-specific |
+| `@Version` concurrency | Basic | **Mandatory per policy** | Two independent transactions |
+| Pessimistic locking | Limited | **Mandatory** | Lock modes and waits |
+| Flyway migrations | Insufficient | **Mandatory** | Real dialect SQL |
+| Query plans / performance | Unrepresentative | Helpful | Staging with large data |
+| Failover / replication | No | Single container insufficient | Dedicated environment |
 
 ---
 
-## 41. Viết test report chính xác
+## 41. Writing Accurate Test Reports
 
-Một test run record nên ghi:
+A complete test report captures:
 
 ```text
 Test suite: PaymentRecordPostgresTest
@@ -1648,140 +1648,140 @@ Known gaps:
   - No production-specific collation rehearsal
 ```
 
-### 41.1. Không diễn giải quá mức
+### 41.1. Never Overstate Claims
 
-“100 H2 repository tests passed” là một kết quả có giá trị. Nhưng “100 H2 tests chứng minh Postgres production sẵn sàng” là tuyên bố vượt bằng chứng.
+“100 H2 repository tests passed” is meaningful. “100 H2 tests prove PostgreSQL production readiness” overreaches the evidence.
 
-### 41.2. Ghi cấu hình quan trọng
+### 41.2. Record Key Configuration
 
-Hibernate version, dialect, JDBC driver, SQL migrations, timezone, collation, isolation, container image tag và feature flags là những yếu tố có thể làm test thay đổi.
-
----
-
-## 42. Khi nào một H2 test tạo false positive?
-
-Ví dụ:
-
-1. Mapping mới dùng column `payment_source`.
-2. Test H2 cấu hình `ddl-auto=create-drop`.
-3. Hibernate tạo column mới từ metadata.
-4. Entity persist/read lại thành công.
-5. Migration production chưa thêm `payment_source`.
-6. PostgreSQL `ddl-auto=validate` fail hoặc SQL INSERT báo column missing.
-
-H2 test xanh vì nó chỉ kiểm **schema do ORM hiện tại tự sinh**. Thiếu migration vẫn là bug.
-
-Trường hợp khác:
-
-1. H2 collation cho phép hai emails khác case.
-2. Production MySQL collation coi chúng duplicate.
-3. Một unit/integration test H2 giả định có thể insert cả hai.
-4. Production phát unique violation.
-
-**Giải pháp:** Test những khác biệt có rủi ro cao trên target DB và xác nhận schema source.
+Hibernate version, dialect, JDBC driver, SQL migrations, timezones, collations, isolation levels, container image tags, and feature flags all alter test outcomes.
 
 ---
 
-## 43. Khi nào một H2 test tạo false negative?
+## 42. When Does an H2 Test Create a False Positive?
 
-Ví dụ:
+Example:
 
-1. Ứng dụng dùng PostgreSQL-native JSONB operator.
-2. Native SQL query hoạt động trên PostgreSQL.
-3. H2 không parse hoặc mô phỏng đủ.
-4. H2 test fail.
-5. Developer nghĩ SQL production sai.
+1. A new mapping introduces column `payment_source`.
+2. H2 tests configure `ddl-auto=create-drop`.
+3. Hibernate generates the column from metadata.
+4. Entities persist and reload cleanly.
+5. Production migrations forgot `payment_source`.
+6. Production PostgreSQL `ddl-auto=validate` or `INSERT` fails with missing column.
 
-Trong trường hợp này, H2 là môi trường **không có khả năng chứng minh** feature cần test.
+H2 passed because it tested **schema generated by the current ORM**, leaving the missing migration hidden.
 
-### 43.1. Không sửa feature đúng để chiều H2
+Another example:
 
-Nếu SQL PostgreSQL cần GIN/jsonb operators, giữ integration test trên PostgreSQL. Domain unit/simple repository tests khác vẫn có thể dùng H2.
+1. H2 collation accepts two emails differing by case.
+2. Production MySQL collation treats them as duplicates.
+3. H2 unit/integration tests assume inserting both succeeds.
+4. Production throws a unique violation.
 
-### 43.2. Tách profiles/suites rõ ràng
-
-`PaymentH2SmokeTest` và `PaymentPostgresNativeSqlTest` có mục đích khác nhau. Không nhất thiết bắt một test chạy trên mọi engine nếu yêu cầu thật có chủ đích phụ thuộc vendor.
-
----
-
-## 44. Sai khác do test setup, không phải DB engine
-
-Không phải mọi failure giữa H2/Postgres đều do SQL dialect.
-
-Có thể là:
-
-- H2 test dùng `create-drop` nhưng PostgreSQL test dùng migrations.
-- Hai suites khác test fixtures.
-- `spring.jpa.hibernate.ddl-auto` khác.
-- Một nơi bật `show_sql` hay global naming strategy khác.
-- Timezone/JVM locale khác.
-- H2 test chạy single thread, Postgres chạy concurrent.
-- Test transaction rollback vs commit.
-- H2 test có caching enabled, Postgres test disabled.
-- PostgreSQL driver version khác production.
-
-### 44.1. So sánh công bằng
-
-Để đánh giá khác biệt DBMS, cố giữ cùng entity code, business rules, fixture values và assertions khi có thể. Ghi rõ các configs cố ý khác nhau vì mục đích test.
-
-### 44.2. Nhưng đừng ép configs sai để “công bằng”
-
-PostgreSQL migration SQL không nên chuyển sang H2-generated schema nếu mục tiêu là chứng minh production migration. Một số khác biệt là **chủ đích và cần thiết**.
+**Fix:** test high-risk differences on the target DBMS and lock schema creation to real migrations.
 
 ---
 
-## 45. Cách chọn test fixtures đại diện
+## 43. When Does an H2 Test Create a False Negative?
 
-Một data set chỉ có 1 payment với `amount=10.00` không phát hiện nhiều vấn đề. Bổ sung:
+Example:
 
-- Amount 0, số gần precision boundary, scale ngoài policy.
-- Long externalRef gần giới hạn 80 ký tự.
-- NULL/empty strings nếu legacy paths có.
-- Hai reference chỉ khác case.
-- Reference có dấu tiếng Việt/Unicode.
-- Timestamps trước/sau nửa đêm UTC, fractional seconds.
-- Enum values mới/cũ.
-- Duplicates cần UNIQUE constraint.
-- FK references hợp lệ/không hợp lệ.
-- Records cùng sort key để kiểm tie-breaker.
-- Nhiều transactions ghi cùng row.
-- Bảng lớn nếu performance cần kiểm.
+1. The app uses a PostgreSQL-native JSONB operator.
+2. The native SQL works cleanly on PostgreSQL.
+3. H2 cannot parse or emulate it accurately.
+4. The H2 test fails.
+5. A developer mistakenly believes production SQL is broken.
 
-### 45.1. Không chỉ dùng happy path
+Here H2 simply **lacks the capability** to evaluate the feature.
 
-Các ranh giới/giá trị sai giúp bộc lộ khác biệt engine hơn một bản ghi thông thường.
+### 43.1. Never Corrupt Valid Production Features to Appease H2
 
-### 45.2. Không đưa PII thật vào CI
+If PostgreSQL needs GIN/`jsonb` operators, run those integration tests on PostgreSQL while keeping H2 for vendor-neutral domain/smoke tests.
 
-Dữ liệu đại diện có thể được tạo/synthetic hoặc anonymized theo policy. Không copy production database chứa thông tin nhạy cảm vào developer laptop/test logs.
+### 43.2. Separate Profiles and Suites Clearly
+
+`PaymentH2SmokeTest` and `PaymentPostgresNativeSqlTest` answer different questions. Do not force vendor-specific SQL tests to execute on every engine.
 
 ---
 
-## 46. Test lifecycle và cleanup
+## 44. Mismatches Caused by Test Setup Rather Than the DB Engine
 
-### 46.1. H2 in-memory
+Not every discrepancy between H2 and PostgreSQL stems from SQL dialect.
 
-Database có thể biến mất khi connections đóng hoặc process dừng tùy cấu hình. Các đặc tính như `DB_CLOSE_DELAY` ảnh hưởng việc dữ liệu sống qua nhiều connections. Một suite vô tình dùng chung DB name có thể gây test contamination.
+Common config differences:
 
-### 46.2. PostgreSQLContainer
+- H2 uses `create-drop` while PostgreSQL runs migrations.
+- Suites seed different fixture rows.
+- Differing `spring.jpa.hibernate.ddl-auto` settings.
+- Differing naming strategies or SQL logging configs.
+- Differing JVM timezones or locales.
+- Single-threaded H2 vs. concurrent PostgreSQL runs.
+- Rollback-only tests vs. committed transactions.
+- Caching enabled on H2 yet disabled on Postgres.
+- Different PostgreSQL JDBC driver versions.
 
-Static container thường được share giữa test methods trong class; container có lifecycle theo JUnit/Testcontainers annotations. Spring test transaction rollback có thể giữ test data cô lập, nhưng committed fixtures/independent transactions cần cleanup rõ.
+### 44.1. Fair Comparison
 
-### 46.3. Chạy tests song song
+When isolating DBMS engine differences, hold entity code, business rules, fixture data, and assertions constant, documenting intentional test-specific overrides explicitly.
 
-Nếu nhiều classes dùng cùng container/schema và cùng business keys, có race. Phân isolation theo database/schema/test names hoặc transaction reset strategy; không assume rollback giải quyết mọi cross-transaction writes.
+### 44.2. Yet Never Force Wrong Configs Just for Symmetry
 
-### 46.4. Avoid destructive test outside disposable DB
-
-`ddl-auto=create-drop`, `TRUNCATE` và negative constraints phải chạy trên database được tạo riêng cho test. Có guardrails về credentials/environment.
+Never replace PostgreSQL migrations with H2 auto-DDL just to make two runs “identical”—some differences are **deliberate and essential**.
 
 ---
 
-## 47. Kiểm thử transaction rollback thực tế
+## 45. Choosing Representative Test Fixtures
 
-Một test đơn giản chỉ ghi entity và nhìn trạng thái trước khi commit không chứng minh rollback.
+A dataset holding one payment of `amount=10.00` catches very little. Include:
 
-Kịch bản:
+- `0.00`, near-precision boundaries, and out-of-policy decimal scales.
+- Long `externalRef` near the 80-character limit.
+- `NULL` and empty strings if legacy data paths exist.
+- Two references differing only in letter case.
+- Strings with Vietnamese diacritics and broader Unicode.
+- Timestamps straddling UTC midnight and carrying fractional seconds.
+- New and legacy enum constants.
+- Duplicate keys exercising `UNIQUE` constraints.
+- Both valid and broken FK targets.
+- Tied sort keys verifying tie-breakers.
+- Concurrent writers hitting the same row.
+- Large tables when query plans/performance are in scope.
+
+### 45.1. Move Beyond Happy Paths
+
+Boundary and invalid values expose cross-engine divergences far faster than ordinary records.
+
+### 45.2. Never Put Real PII Into CI
+
+Use synthetic or governed anonymized fixtures; never copy raw production dumps holding sensitive personal data onto developer laptops or CI logs.
+
+---
+
+## 46. Test Lifecycles and Cleanup
+
+### 46.1. H2 In-Memory
+
+Data disappears when connections close or the process stops depending on settings such as `DB_CLOSE_DELAY`. Reusing the same in-memory DB name unintentionally across suites leaks fixtures.
+
+### 46.2. `PostgreSQLContainer`
+
+A static container is shared across test methods in a class per JUnit/Testcontainers annotations. Spring's test rollback isolates single-transaction data, whereas committed fixtures and independent transactions require explicit cleanup.
+
+### 46.3. Running Tests in Parallel
+
+Multiple classes sharing one container/schema and identical business keys will race. Isolate by database, schema, distinct test prefixes, or explicit resets—never assume test rollback handles cross-transaction writes.
+
+### 46.4. Restrict Destructive Operations to Disposable DBs
+
+Run `ddl-auto=create-drop`, `TRUNCATE`, and destructive constraint tests strictly against dedicated disposable test databases protected by strict credential boundaries.
+
+---
+
+## 47. Testing Real Transaction Rollbacks
+
+Simply persisting an entity and inspecting it before commit does not prove rollback.
+
+Scenario:
 
 ```text
 Tx A:
@@ -1794,516 +1794,515 @@ Tx B:
   should return no committed payment from Tx A
 ```
 
-### 47.1. Spring @DataJpaTest mặc định rollback
+### 47.1. Spring `@DataJpaTest` Default Rollback
 
-Điều này có lợi nhưng cũng khiến một số scenarios không thực sự commit. Để kiểm visibility/rollback across transactions, dùng explicit transactions hoặc `TransactionTemplate`, `TestTransaction` theo setup.
+Convenient for isolation, yet stops tests from exercising real commits. To verify cross-transaction visibility and rollback, manage explicit transactions via `TransactionTemplate` or `TestTransaction` appropriately.
 
-### 47.2. Sau SQL failure, không dùng cùng transaction
+### 47.2. Never Reuse a Failed PostgreSQL Transaction
 
-Đặc biệt PostgreSQL transaction error state cần rollback. Kiểm result cuối ở context mới.
+Aborted PostgreSQL transactions reject subsequent SQL until rolled back. Verify final DB state from a fresh context.
 
-### 47.3. DB isolation khác test local sequential
+### 47.3. DB Isolation Differs From Sequential Local Tests
 
-Để đánh giá target semantics cần chạy concurrent transactions có kiểm soát, không chỉ gọi hai methods nối tiếp trong cùng thread/context.
+Evaluating target isolation requires controlled concurrent transactions rather than sequential calls on one thread/context.
 
 ---
 
-## 48. Kiểm thử migration từ legacy schema
+## 48. Testing Legacy-Schema Upgrade Migrations
 
-Giả sử V1 của PaymentRecord chưa có `source`. Release mới thêm `source NOT NULL`.
+Suppose `PaymentRecord` V1 lacked `source`, and a new release adds `source NOT NULL`.
 
-### 48.1. Fresh install
+### 48.1. Fresh Install
 
-Tạo database trống và áp tất cả migrations. Pass không nói gì về dữ liệu V1 cũ.
+Creates an empty DB and runs all migrations—proving nothing about existing V1 rows.
 
-### 48.2. Upgrade
+### 48.2. Upgrade Path
 
-1. Áp V1.
-2. Insert legacy payments với amount/status/timestamps đại diện.
-3. Áp V2 thêm cột `source` nullable/default theo chiến lược.
+1. Apply V1.
+2. Insert representative legacy payments with varied amounts, statuses, and timestamps.
+3. Apply V2 adding nullable/defaulted `source`.
 4. Backfill legacy rows.
-5. Verify no NULLs và business values đúng.
-6. Áp V3 constraint.
-7. Boot Hibernate mappings mới với validate.
-8. Read/update legacy rows.
-9. Kiểm schema history/checksums.
+5. Assert zero NULLs and accurate business values.
+6. Apply V3 enforcing `NOT NULL`.
+7. Boot new Hibernate mappings under `validate`.
+8. Read and update legacy rows.
+9. Verify schema history and checksums.
 
-### 48.3. H2 không thay migration engine mục tiêu
+### 48.3. H2 Does Not Replace Target Migration Engines
 
-Nếu SQL V2/V3 chứa PostgreSQL `ALTER TABLE` hoặc index operations, run upgrade trên PostgreSQL container. Nếu target là MySQL, dùng MySQL engine/version tương ứng.
-
----
-
-## 49. Kiểm thử lỗi runtime trên target driver
-
-Các lỗi có thể khác:
-
-- SQLState codes.
-- Constraint violation cause/constraint name.
-- Query timeout behavior.
-- Lock timeout/deadlock exceptions.
-- Connection interruption.
-- Generated key retrieval.
-- Batch statement error reporting.
-
-### 49.1. Tránh viết error mapping chỉ dựa H2
-
-Nếu ứng dụng ánh xạ PostgreSQL unique violation sang HTTP 409, unit test mapping exception có thể hữu ích; integration test trên PostgreSQL chứng minh actual driver exception được chuyển đúng.
-
-### 49.2. Không ép mọi provider exception giống nhau
-
-Spring `DataIntegrityViolationException` có thể wrap driver exceptions; JPA `PersistenceException` và Hibernate exceptions cũng khác. Test theo contract và root cause phù hợp, không khẳng định stack trace portable.
+When V2/V3 use PostgreSQL `ALTER TABLE` or index syntax, test upgrades on a PostgreSQL container (or MySQL when targeting MySQL).
 
 ---
 
-## 50. Kiểm thử dữ liệu và performance khác nhau
+## 49. Testing Runtime Errors on the Target Driver
 
-Functional test trả lời “kết quả có đúng không?”. Performance test trả lời “có đủ nhanh/tốn ít resources trên workload mục tiêu không?”.
+Error details vary across drivers and engines:
 
-### 50.1. Embedded test phù hợp functional basics
+- `SQLState` codes.
+- Constraint violation causes and constraint names.
+- Query timeout exceptions.
+- Lock timeout and deadlock exceptions.
+- Dropped connections.
+- Generated key retrieval errors.
+- Batch statement failure reporting.
 
-Một H2 test 100 rows có thể chứng minh JPQL filter trả đúng Orders.
+### 49.1. Do Not Build Error Mapping Solely Against H2
 
-### 50.2. Target DB performance cần khác
+If the API maps PostgreSQL unique violations to HTTP `409`, unit-test exception translation and write PostgreSQL integration tests proving the real driver exception translates accurately.
 
-- Dữ liệu đại diện.
-- Indexes thực tế.
-- Statistics đã cập nhật.
-- SQL plans.
+### 49.2. Do Not Expect Identical Provider Exception Classes
+
+Spring `DataIntegrityViolationException` wraps driver errors; JPA `PersistenceException` and Hibernate exceptions differ again. Assert contract semantics and root causes without assuming portable stack traces.
+
+---
+
+## 50. Separating Data Correctness From Performance Tests
+
+Functional tests ask “is the answer right?” Performance tests ask “is it fast enough within resource limits on target workloads?”
+
+### 50.1. Embedded Tests Suit Basic Functional Checks
+
+A 100-row H2 test verifies a JPQL filter selects the intended Orders.
+
+### 50.2. Target DB Performance Requires More
+
+- Representative data distributions.
+- Production indexes.
+- Updated table statistics.
+- Real execution plans.
 - Query timings.
-- Network overhead.
-- Concurrent queries.
-- Connection pool.
-- N+1/row multiplication.
-- Cache warm/cold.
+- Network round-trip overhead.
+- Concurrent query traffic.
+- Connection pool behavior.
+- N+1 / row multiplication checks.
+- Warm vs. cold cache regimes.
 
-### 50.3. Không assert latency tuyệt đối bằng unit test
+### 50.3. Never Assert Tight Wall-Clock Latency in Unit Tests
 
-Một test “query < 50ms” có thể flaky trên CI. Dùng profiling/performance regression suites có methodology, p95/p99 thresholds và môi trường đủ kiểm soát.
-
----
-
-## 51. Bài thực hành A — H2 smoke test
-
-1. Cấu hình H2 in-memory trong test profile.
-2. Cho Hibernate tạo schema disposable.
-3. Tạo PaymentRecord hợp lệ.
-4. Persist, flush, clear, find.
-5. Assert status/amount/ID.
-6. Chạy JPQL filter.
-7. Ghi database product/driver name.
-8. Liệt kê những gì bài test chưa chứng minh cho PostgreSQL.
+Asserting `query < 50ms` flakes constantly under CI jitter. Use dedicated performance suites with statistical methodology, p95/p99 thresholds, and controlled infrastructure.
 
 ---
 
-## 52. Bài thực hành B — Compatibility mode
+## 51. Practice Lab A — H2 Smoke Test
 
-1. Chạy H2 ở default mode.
-2. Chạy H2 `MODE=PostgreSQL`.
-3. Thử một số SQL syntax differences.
-4. Quan sát identifier case/column names.
-5. Thử JSON/cast/function usage nếu test environment hỗ trợ.
-6. Đánh dấu những feature không được mô phỏng.
-7. Chạy cùng native query trên PostgreSQL.
-8. So sánh semantics, không chỉ syntax.
-9. Kết luận mode có giá trị và giới hạn gì.
-
----
-
-## 53. Bài thực hành C — PostgreSQL Testcontainers
-
-1. Thêm Testcontainers PostgreSQL/JUnit.
-2. Khởi động `PostgreSQLContainer` cùng version family production.
-3. Gắn datasource qua `@DynamicPropertySource`.
-4. Tắt test datasource auto-replacement.
-5. Chạy Flyway migrations.
-6. Bật `ddl-auto=validate`.
-7. Persist/flush/clear/find.
-8. Assert DB product name là PostgreSQL.
-9. Ghi JDBC driver/DB version.
-10. So sánh với H2 test.
+1. Configure in-memory H2 in a test profile.
+2. Let Hibernate build a disposable schema.
+3. Instantiate a valid `PaymentRecord`.
+4. Run `persist`, `flush`, `clear`, `find`.
+5. Assert status, amount, and ID.
+6. Execute a JPQL filter query.
+7. Log database product and driver names.
+8. List what this test left unproven for PostgreSQL.
 
 ---
 
-## 54. Bài thực hành D — NUMERIC precision/scale
+## 52. Practice Lab B — Compatibility Mode
 
-1. Mapping amount BigDecimal NUMERIC(19,2).
-2. Test amount 12.50.
-3. Test amount có 17 chữ số phần nguyên và 2 decimal digits.
-4. Test amount vượt precision.
-5. Test amount với 3 decimal digits.
-6. So sánh Java BigDecimal.equals vs compareTo.
-7. Chạy trên H2 và PostgreSQL.
-8. Ghi nơi làm tròn, từ chối hoặc báo lỗi.
-9. Thống nhất business policy và DB constraint.
-
----
-
-## 55. Bài thực hành E — Timezone
-
-1. Mapping `Instant createdAt`.
-2. Seed timestamp có fractional seconds.
-3. Test với JVM timezone UTC.
-4. Thử timezone Asia/Ho_Chi_Minh.
-5. Persist/flush/clear/find.
-6. So sánh Instant đúng tới precision mong đợi.
-7. Đọc SQL column/DB session timezone.
-8. So sánh H2 và PostgreSQL.
-9. Ghi cách kiểm offset/normalization.
-10. Không bỏ qua daylight-saving corner cases khi sản phẩm liên quan.
+1. Run H2 in default mode.
+2. Run H2 with `MODE=PostgreSQL`.
+3. Experiment with SQL syntax differences.
+4. Observe identifier case and column names.
+5. Exercise JSON/cast/function calls supported by H2.
+6. Note unsupported or unemulated features.
+7. Run the same native query on real PostgreSQL.
+8. Compare semantics beyond syntax parsing.
+9. Summarize where compatibility mode helps and where it hits hard limits.
 
 ---
 
-## 56. Bài thực hành F — Collation và UNIQUE
+## 53. Practice Lab C — PostgreSQL Testcontainers
 
-1. Tạo UNIQUE external_ref trên PostgreSQL.
+1. Add Testcontainers PostgreSQL and JUnit dependencies.
+2. Boot `PostgreSQLContainer` matching production's version family.
+3. Wire the datasource via `@DynamicPropertySource`.
+4. Disable test datasource auto-replacement.
+5. Execute Flyway migrations.
+6. Enable `ddl-auto=validate`.
+7. Run `persist/flush/clear/find`.
+8. Assert DB product name equals `PostgreSQL`.
+9. Record JDBC driver and DB versions.
+10. Compare coverage against the H2 test.
+
+---
+
+## 54. Practice Lab D — `NUMERIC` Precision and Scale
+
+1. Map `amount` as `BigDecimal` to `NUMERIC(19,2)`.
+2. Test `12.50`.
+3. Test boundary value with 17 integer digits and 2 fractional digits.
+4. Test overflow past precision.
+5. Test inputs with 3 decimal digits.
+6. Contrast `BigDecimal.equals` vs. `compareTo`.
+7. Run across both H2 and PostgreSQL.
+8. Document where each engine rounds, rejects, or errors.
+9. Align business policy and DB constraint.
+
+---
+
+## 55. Practice Lab E — Timezones
+
+1. Map `Instant createdAt`.
+2. Seed timestamps carrying fractional seconds.
+3. Run under JVM timezone `UTC`.
+4. Test under `Asia/Ho_Chi_Minh`.
+5. Run `persist/flush/clear/find`.
+6. Compare `Instant` up to expected column precision.
+7. Inspect SQL column values and DB session timezone.
+8. Contrast H2 and PostgreSQL behavior.
+9. Document offset/normalization policy.
+10. Cover DST transition edge cases where applicable.
+
+---
+
+## 56. Practice Lab F — Collation and `UNIQUE`
+
+1. Create `UNIQUE(external_ref)` on PostgreSQL.
 2. Insert `Pay-ABC`.
 3. Insert `pay-abc`.
-4. Ghi behavior theo collation hiện tại.
-5. Thiết kế case-insensitive uniqueness nếu nghiệp vụ cần.
-6. Thử Unicode/accent variants.
-7. Chạy tests trên H2/MySQL nếu có.
-8. So sánh khác biệt.
-9. Kiểm root cause khi unique violation.
-10. Không suy Java casefold bằng SQL collation.
+4. Observe current collation behavior.
+5. Design case-insensitive uniqueness if business logic demands it.
+6. Test diacritics and Unicode variations.
+7. Run on H2/MySQL if available.
+8. Compare discrepancies.
+9. Inspect root cause on unique violations.
+10. Never assume Java case-folding matches SQL collations.
 
 ---
 
-## 57. Bài thực hành G — Enum và native types
+## 57. Practice Lab G — Enums and Native Types
 
-1. Persist enum `PaymentStatus.NEW` qua STRING mapping.
-2. Đọc raw SQL representation.
-3. Thử giá trị legacy không còn trong enum Java.
-4. Ghi behavior đọc.
-5. Thiết kế data migration/transitional code.
-6. Thử CHECK constraint chỉ cho allowed values.
-7. Nếu dùng PostgreSQL native enum, test dialect/migration khác.
-8. Không chỉ test H2 create-drop.
+1. Persist `PaymentStatus.NEW` via `STRING` mapping.
+2. Inspect raw SQL string stored.
+3. Seed a legacy value removed from the Java enum.
+4. Observe read behavior.
+5. Design data migration or transitional mapping code.
+6. Test a `CHECK` constraint restricting allowed values.
+7. If using PostgreSQL native enums, test dialect/migration differences explicitly.
+8. Never rely solely on H2 `create-drop`.
 
 ---
 
-## 58. Bài thực hành H — Concurrency và locking
+## 58. Practice Lab H — Concurrency and Locking
 
-1. Seed/commit PaymentRecord.
-2. Mở hai EntityManagers.
-3. Load cùng version.
-4. Transaction A update và commit.
-5. B update stale entity.
+1. Seed and commit a `PaymentRecord`.
+2. Open two independent `EntityManager`s.
+3. Load the same version.
+4. Commit an update in Transaction A.
+5. Update the stale entity in Transaction B.
 6. Assert optimistic conflict.
-7. Test PESSIMISTIC_WRITE nếu ứng dụng cần.
-8. Đo lock timeout/deadlock theo DBMS.
-9. So sánh H2 và PostgreSQL.
-10. Kiểm final committed state.
+7. Test `PESSIMISTIC_WRITE` if required by the app.
+8. Observe lock timeout/deadlock behavior per DBMS.
+9. Compare H2 vs. PostgreSQL.
+10. Assert final committed DB state.
 
 ---
 
-## 59. Bài thực hành I — Native SQL upsert
+## 59. Practice Lab I — Native SQL Upsert
 
-1. Viết PostgreSQL `ON CONFLICT`.
-2. Test insert mới.
-3. Test update khi conflict.
+1. Write PostgreSQL `ON CONFLICT` upsert SQL.
+2. Test fresh insert.
+3. Test update on conflict.
 4. Test transaction rollback.
-5. Thử concurrent upserts nếu rủi ro cao.
-6. Chạy trên PostgreSQL container.
-7. Thử H2 compatibility mode để thấy giới hạn.
-8. Không làm mất SQL production đúng chỉ để qua H2.
-9. Xác định API/repository boundary cho native query.
+5. Test concurrent upserts under high risk.
+6. Execute on PostgreSQL container.
+7. Try H2 compatibility mode to see its limitations.
+8. Never alter valid production SQL solely to pass H2.
+9. Define clean repository/API boundaries for native queries.
 
 ---
 
-## 60. Bài thực hành J — Migration gap
+## 60. Practice Lab J — Migration Drift
 
-1. Tạo H2 mapping test với create-drop.
-2. Thêm JPA field `source`.
-3. Quan sát test H2 vẫn xanh.
-4. Tạo PostgreSQL migration suite với validate.
-5. Cố tình không có migration thêm source.
-6. Quan sát suite fail.
-7. Bổ sung Flyway migration.
+1. Build an H2 mapping test with `create-drop`.
+2. Add JPA field `source`.
+3. Confirm the H2 test stays green.
+4. Run the PostgreSQL migration suite with `validate`.
+5. Deliberately omit adding `source` to migrations.
+6. Confirm the migration suite fails.
+7. Add the Flyway migration.
 8. Test fresh install.
-9. Test upgrade từ V1 có dữ liệu cũ.
-10. Ghi nguyên nhân false positive.
+9. Test upgrade from V1 with legacy data.
+10. Document why H2 gave a false positive.
 
 ---
 
-## 61. Bài thực hành K — Query plans
+## 61. Practice Lab K — Query Plans
 
-1. Tạo nhiều PaymentRecords trên PostgreSQL.
-2. Tạo index phù hợp status/created_at.
-3. Chạy EXPLAIN/EXPLAIN ANALYZE an toàn.
-4. Ghi rows, scan, sort và buffers.
-5. Thử query khi chưa có index trong database disposable.
-6. So sánh query latency.
-7. Chạy cùng logic trên H2.
-8. Giải thích vì sao không suy Postgres plan từ H2.
-9. Đo p95/p99 nếu có load test.
-
----
-
-## 62. Bài thực hành L — Test matrix theo rủi ro
-
-1. Liệt kê toàn bộ entity mappings.
-2. Đánh dấu basic fields, relationships, converters.
-3. Liệt kê native SQL/features vendor-specific.
-4. Liệt kê constraints, data migrations, concurrency requirements.
-5. Xếp rủi ro theo mức ảnh hưởng dữ liệu và khả năng lỗi.
-6. Chọn unit tests không DB.
-7. Chọn H2 fast tests.
-8. Chọn PostgreSQL container tests.
-9. Chọn upgrade/staging tests.
-10. Đặt CI gates phù hợp.
-11. Ghi known gaps và owner.
+1. Seed substantial `PaymentRecord` rows on PostgreSQL.
+2. Create an index on `(status, created_at)`.
+3. Run `EXPLAIN` / `EXPLAIN ANALYZE` safely.
+4. Record rows, scan operators, sorts, and buffers.
+5. Compare against the query without an index in a disposable DB.
+6. Compare query latencies.
+7. Run the same logic on H2.
+8. Explain why PostgreSQL query plans cannot be inferred from H2.
+9. Measure p95/p99 under load testing if available.
 
 ---
 
-## 63. Bảng xử lý sự cố
+## 62. Practice Lab L — Risk-Based Test Matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+1. Inventory all entity mappings.
+2. Annotate basic fields, associations, and converters.
+3. List all native SQL and vendor-specific features.
+4. List constraints, data migrations, and concurrency requirements.
+5. Rank risks by business impact and likelihood of DB drift.
+6. Assign DB-free unit tests.
+7. Assign fast H2 tests.
+8. Assign PostgreSQL container tests.
+9. Assign upgrade and staging tests.
+10. Configure CI gates.
+11. Document known gaps and owners.
+
+---
+
+## 63. Troubleshooting Table
+
+| Symptom | Likely Cause | Fix |
 |---|---|---|
-| H2 pass, PostgreSQL báo missing column | ORM create-drop che thiếu migration | Flyway + validate |
-| JPQL pass trên H2, native SQL fail Postgres | Dialect/schema khác | Test native trên target |
-| JSONB operator fail H2 | H2 không hỗ trợ hoàn toàn | PostgreSQL integration |
-| Unique violation khác giữa DBs | Collation/case behavior | Thiết kế constraint rõ |
-| BigDecimal scale khác | Numeric mapping/DB conversion | Boundary test trên target |
-| Timestamp lệch giờ | Timezone/session/JDBC mismatch | Chuẩn hóa/test Instant |
-| ID behavior khác | IDENTITY/SEQUENCE strategy | Test target ID generation |
-| Optimistic conflict không xuất hiện | Test dùng cùng EM/tx hoặc version mapping sai | Hai contexts/transactions |
-| Pessimistic lock test khác | Engine/isolation khác | Target concurrency suite |
-| H2 không hiểu DDL PostgreSQL | Vendor-specific syntax | Không ép migration chạy H2 |
-| Testcontainers chạy nhưng datasource vẫn H2 | @DataJpaTest replacement/config | NONE + metadata assert |
-| Hibernate validate pass nhưng CHECK thiếu | Validate giới hạn phạm vi | DB negative tests |
-| PostgreSQL negative test làm các SQL sau lỗi | Transaction aborted | Rollback/context mới |
-| CI test flaky bởi parallel DB usage | Shared schema/business keys | Isolation/fixtures |
-| H2 nhanh, production query chậm | Query plan/data volume/network khác | EXPLAIN + staging |
-| Test database biến mất giữa contexts | H2 in-memory lifecycle | DB_CLOSE_DELAY/config |
-| PostgreSQL container không start | Docker/image/env issue | CI/Testcontainers diagnostics |
-| Flyway checksum mismatch | Sửa migration đã áp | New version/reconcile history |
-| App startup fail sau deploy | Migration chưa chạy hoặc sai order | Deployment gate/validate |
-| SQL error code mapping sai | JDBC driver/vendor exceptions khác | Target error-path tests |
+| H2 passes; PostgreSQL fails with missing column | ORM `create-drop` hid missing migration | Use Flyway + `validate` |
+| JPQL passes on H2; native SQL fails Postgres | Dialect/schema discrepancy | Test native SQL on target |
+| JSONB operator fails on H2 | H2 lacks full support | Run PostgreSQL integration test |
+| Unique violation differs across DBs | Collation / case sensitivity differences | Design explicit constraint semantics |
+| `BigDecimal` scale differs | Numeric mapping / DB conversion | Test precision boundaries on target |
+| Timestamp shifts hours | Timezone / session / JDBC mismatch | Standardize and test `Instant` |
+| Generated IDs behave differently | `IDENTITY` vs. `SEQUENCE` differences | Test ID strategy on target DB |
+| Optimistic conflict never triggers | Test shares EM/tx or misconfigured `@Version` | Use two contexts/transactions |
+| Pessimistic lock test behaves oddly | Engine / isolation difference | Run target concurrency suite |
+| H2 rejects PostgreSQL DDL | Vendor-specific DDL syntax | Do not run prod DDL through H2 |
+| Testcontainers boots yet H2 runs | `@DataJpaTest` replaced datasource | Set `Replace.NONE` + assert metadata |
+| Hibernate `validate` passes yet `CHECK` missing | `validate` ignores `CHECK` rules | Write DB negative tests |
+| Post-failure SQL fails in PostgreSQL | Transaction in aborted state | Roll back and open fresh context |
+| CI tests flake under parallel DB use | Shared schema or business keys | Isolate schemas and fixtures |
+| Fast in H2, slow in production | Differing query plans, data volume, network | Use `EXPLAIN` + staging |
+| In-memory DB vanishes mid-test | H2 lifecycle settings | Configure `DB_CLOSE_DELAY` properly |
+| PostgreSQL container fails to boot | Docker / image / env issue | Inspect CI/Testcontainers diagnostics |
+| Flyway checksum mismatch | Edited already-applied migration | Add new version / reconcile history |
+| App crashes on deploy startup | Unapplied or misordered migration | Add deployment gate / `validate` |
+| SQL error translation fails | JDBC driver / vendor code differences | Test error paths on target driver |
 
 ---
 
-## 64. Checklist trước khi tuyên bố “đã kiểm thử JPA”
+## 64. Checklist Before Claiming “JPA Is Tested”
 
-| Câu hỏi | Cần trả lời rõ |
+| Question | Requires Clear Answer |
 |---|---|
-| Test dùng DBMS nào? | H2/PG/MySQL/... |
-| DBMS/driver version? | Có ghi |
-| Embedded hay in-memory? | Không đánh đồng |
-| Schema được tạo bằng cách nào? | create-drop hay migration |
-| Hibernate/JPA provider version? | Có ghi |
-| SQL dialect thực tế? | Có ghi |
-| Test DB có cùng engine target không? | Nếu claim target compatibility |
-| Datasource có bị Spring thay? | Đã xác minh |
-| Entity CRUD round-trip có flush/clear? | Có |
-| Generated IDs có kiểm? | Có |
-| Precision/scale biên đã kiểm? | Nếu liên quan |
-| Timestamp/timezone đã kiểm? | Nếu liên quan |
-| UUID/JSON/array/native types? | Target DB test |
-| Collation/Unicode/case handling? | Target DB test |
-| Nullable/UNIQUE/CHECK/FK? | Negative tests |
-| Migrations fresh-install? | Có |
-| Migrations upgrade từ legacy data? | Nếu production có data |
-| ORM không auto-fix schema trong migration suite? | Có |
-| Two-transaction locking/conflict tests? | Nếu concurrency quan trọng |
-| SQL query plans/performance đã đo? | Nếu có SLA |
-| Test data phân bố đại diện? | Có |
-| CI environment reproducible? | Version pin |
-| Test isolation/cleanup? | Có |
-| Không dùng production DB cho destructive tests? | Có |
-| Limitations/known gaps được ghi? | Có |
+| Which DBMS ran the tests? | H2 / PG / MySQL / ... |
+| Exact DBMS and JDBC driver versions? | Recorded |
+| Embedded or in-memory? | Never conflated |
+| How was the schema built? | `create-drop` vs. migrations |
+| Hibernate / JPA provider version? | Recorded |
+| Active SQL dialect? | Recorded |
+| Did tests use the production engine? | Required if claiming target compatibility |
+| Did Spring silently swap the datasource? | Verified via metadata |
+| Did CRUD roundtrips `flush` and `clear`? | Yes |
+| Were generated IDs tested? | Yes |
+| Were precision/scale boundaries tested? | Where applicable |
+| Were timestamps and timezones tested? | Where applicable |
+| Were UUID/JSON/array/native types checked? | Target DB test |
+| Were collation, Unicode, and case checked? | Target DB test |
+| Were nullable/`UNIQUE`/`CHECK`/`FK` checked? | Negative tests |
+| Were fresh-install migrations tested? | Yes |
+| Were legacy-data upgrade migrations tested? | Yes, if prod holds existing data |
+| Did migration tests avoid ORM auto-DDL? | Yes |
+| Were two-transaction locks/conflicts tested? | Where concurrency matters |
+| Were SQL query plans/latency checked? | Where SLAs apply |
+| Were fixture distributions representative? | Yes |
+| Is CI reproducible? | Versions pinned |
+| Are test data and cleanup isolated? | Yes |
+| Are destructive tests barred from prod DB? | Yes |
+| Are limitations and known gaps documented? | Yes |
 
 ---
 
-## 65. Các ngộ nhận cần tránh
+## 65. Misconceptions to Avoid
 
-### 65.1. “In-memory và embedded là một”
+### 65.1. “In-Memory and Embedded Mean the Same Thing”
 
-Không. Một DB nhúng có thể file-backed; một server DBMS cũng có caches/memory components. Đặc điểm triển khai và lưu trữ là hai trục khác nhau.
+False. An embedded DB can be file-backed; a server DBMS also maintains memory caches. Process deployment model and storage persistence are orthogonal axes.
 
-### 65.2. “H2 MODE=PostgreSQL tức là đang kiểm PostgreSQL”
+### 65.2. “H2 `MODE=PostgreSQL` Means We Are Testing PostgreSQL”
 
-Không. Chế độ tương thích cú pháp không cung cấp engine, JDBC driver, isolation, index và extension semantics của PostgreSQL.
+False. Syntax compatibility omits PostgreSQL's engine, JDBC driver, isolation, index types, and extension semantics.
 
-### 65.3. “Nếu JPQL portable thì kết quả luôn giống nhau trên mọi DB”
+### 65.3. “Portable JPQL Guarantees Identical Behavior on Every DB”
 
-Không tuyệt đối. Database data types, collation, NULL ordering, functions, constraints và transaction semantics vẫn có thể khác.
+Not completely. Column types, collations, NULL ordering, functions, constraints, and transaction semantics still diverge.
 
-### 65.4. “Mapping create-drop pass nghĩa migration đúng”
+### 65.4. “Passing `create-drop` Mapping Tests Means Migrations Are Valid”
 
-Không. ORM có thể tự tạo column mà Flyway migration production chưa có.
+False. The ORM can silently generate columns absent from production Flyway migrations.
 
-### 65.5. “Hibernate validate kiểm mọi constraint/index”
+### 65.5. “Hibernate `validate` Checks Every Constraint and Index”
 
-Không. Cần DB-specific constraints/index assertions.
+False. Dedicated DB constraint and index tests remain necessary.
 
-### 65.6. “Một integration test trên H2 chứng minh concurrency”
+### 65.6. “An H2 Integration Test Proves Concurrency Safety”
 
-Không. Transaction isolation và locking của H2 không đại diện tất cả DBMS.
+False. H2 transaction isolation and locking do not represent all DBMSs.
 
-### 65.7. “Testcontainers quá chậm nên không cần”
+### 65.7. “Testcontainers Is Too Slow, So Skip It”
 
-Không nhất thiết. Có thể giữ các unit/H2 tests nhanh, còn target tests có chọn lọc trong CI.
+Not necessarily. Keep fast unit/H2 suites separate while running targeted container suites in CI.
 
-### 65.8. “Đã dùng PostgreSQLContainer nên chắc chắn test kết nối PostgreSQL”
+### 65.8. “Declaring `PostgreSQLContainer` Guarantees Tests Use PostgreSQL”
 
-Không nếu datasource bị auto-replacement/misconfiguration. Kiểm runtime metadata.
+Not if datasource auto-replacement or misconfiguration swaps in H2. Verify runtime JDBC metadata.
 
-### 65.9. “Native SQL nên đổi thành H2-compatible để tests pass”
+### 65.9. “Rewrite Native SQL to Be H2-Compatible So Tests Pass”
 
-Không khi feature đúng là vendor-specific. Test SQL trên engine được thiết kế chạy.
+Never compromise valid vendor-specific features—run those tests on the intended engine instead.
 
-### 65.10. “Cứ tạo 10 rows thì đủ kiểm query performance”
+### 65.10. “10 Rows Are Enough to Benchmark Query Performance”
 
-Không. Cardinality/plan/locking có thể thay đổi mạnh theo dữ liệu.
+False. Cardinality, query plans, and locking change dramatically with scale.
 
-### 65.11. “Rollback mặc định của @DataJpaTest chứng minh actual commit behavior”
+### 65.11. “`@DataJpaTest` Default Rollback Proves Real Commit Behavior”
 
-Không. Một số lỗi chỉ xuất hiện tại commit hoặc transaction khác.
+False. Some defects surface only at commit or across separate transactions.
 
-### 65.12. “BigDecimal chạy ở Java nên SQL precision không quan trọng”
+### 65.12. “`BigDecimal` Works in Java, So SQL Precision Doesn't Matter”
 
-Không. NUMERIC precision/scale và JDBC mapping cần kiểm ở DB target.
+False. `NUMERIC` precision/scale and JDBC bindings must be verified on the target DB.
 
-### 65.13. “String unique trên H2 sẽ giống MySQL collations”
+### 65.13. “String Uniqueness on H2 Matches MySQL Collations”
 
-Không. Collation/case sensitivity có thể khác.
+False. Collations and case sensitivity differ significantly.
 
-### 65.14. “Timestamp UTC ở Java bảo đảm không lệch tại DB”
+### 65.14. “Using UTC `Instant` in Java Guarantees Zero DB Shift”
 
-Không. Column type, driver/session timezone và precision quan trọng.
+False. Column types, driver/session timezones, and precision still matter.
 
-### 65.15. “Có một DB target container là đã mô phỏng production hoàn toàn”
+### 65.15. “One Target-DB Container Perfectly Simulates Production”
 
-Không. Replicas, TLS, load, stats, data distribution, failover và network topology có thể khác.
+False. Replicas, TLS, load, optimizer statistics, data skew, failover, and network topology still differ.
 
-### 65.16. “Một H2 failure có nghĩa code production sai”
+### 65.16. “Any H2 Test Failure Means Production Code Is Broken”
 
-Không nhất thiết. H2 có thể không hiểu SQL/dialect feature target hỗ trợ.
-
----
-
-## 66. Câu hỏi ôn tập
-
-1. Embedded database khác in-memory database ở đâu?
-2. H2 file mode có trở thành PostgreSQL không?
-3. PostgreSQLContainer có thật sự chạy DB engine PostgreSQL không?
-4. Vì sao không dùng một loại DB cho tất cả tests?
-5. Domain unit test cần database trong trường hợp nào?
-6. JPA smoke test trên H2 chứng minh được gì?
-7. H2 test chưa chứng minh được điều gì cho production?
-8. H2 compatibility mode có giới hạn gì?
-9. Vì sao provider sinh SQL khác theo dialect?
-10. IDENTITY khác SEQUENCE ở điểm nào?
-11. Generated ID có nên assert bằng 1 không?
-12. NUMERIC(19,2) có bao nhiêu chữ số phần nguyên tối đa?
-13. BigDecimal.equals khác compareTo thế nào?
-14. Timestamp with time zone khác timestamp without time zone về mục đích?
-15. Vì sao cần test timezone và precision trên target DB?
-16. Java EnumType.STRING có tự tạo CHECK constraint hoàn chỉnh không?
-17. Rename enum value cần migration data khi nào?
-18. Vì sao H2 không đủ kiểm PostgreSQL JSONB?
-19. UUID/native arrays cần test mapping nào?
-20. Tên bảng/cột có thể khác nhau theo DBMS vì sao?
-21. Collation ảnh hưởng UNIQUE thế nào?
-22. Vì sao 'Alice' và 'alice' có thể khác kết quả ở H2 và MySQL?
-23. NULL ordering có mặc định giống nhau trên mọi DB không?
-24. SQL empty string có luôn tương đương NULL không?
-25. Boolean column mappings có portable ở native SQL không?
-26. Vì sao CHECK constraints cần negative DB test?
-27. Một Java constructor từ chối amount âm có chứng minh DB CHECK không?
-28. READ COMMITTED trên hai DBMS có nhất thiết hành xử như nhau không?
-29. Vì sao concurrency test cần hai EntityManagers?
-30. Pessimistic locking cần test trên engine nào?
-31. PostgreSQL CREATE INDEX CONCURRENTLY có transaction restriction gì?
-32. MySQL DDL rollback giống PostgreSQL không?
-33. Native UPSERT PostgreSQL nên test ở đâu?
-34. Vì sao query plan H2 không đoán được PostgreSQL plan?
-35. @DataJpaTest có thể thay datasource khi nào?
-36. Cách ngăn datasource replacement?
-37. Cách chứng minh runtime database product là PostgreSQL?
-38. Vì sao migrate + validate tốt hơn create-drop khi kiểm production schema?
-39. Fresh install và upgrade-path test khác nhau thế nào?
-40. Vì sao một H2 test có thể false positive?
-41. Vì sao một H2 test có thể false negative?
-42. Khi nào một PostgreSQL container vẫn chưa đủ?
-43. Phải ghi những version/config nào vào test report?
-44. Negative constraint test cần cleanup transaction thế nào?
-45. Vì sao không dùng production DB cho test schema/constraints?
-46. Làm sao giữ test suite nhanh nhưng vẫn kiểm dialect-specific behavior?
-47. Kiểm thử connection pool/failover thuộc lớp nào?
-48. SQL EXPLAIN ANALYZE cần lưu ý điều gì?
-49. Bảng risk-based test matrix có ích gì?
-50. Hãy thiết kế ba bộ test cho PaymentRecord: thuần Java, H2 mapping smoke và PostgreSQL migrations/concurrency, với danh sách assertions và known gaps.
+Not necessarily. H2 may simply lack support for valid target dialect syntax or features.
 
 ---
 
-## 67. Tổng kết
+## 66. Review Questions
 
-| Cần kiểm | Nguồn bằng chứng hợp lý |
+1. How does an embedded database differ from an in-memory database?
+2. Does H2 file mode become PostgreSQL?
+3. Does `PostgreSQLContainer` run the real PostgreSQL DB engine?
+4. Why not use a single database type for every test?
+5. When does a domain unit test need a database?
+6. What does an H2 JPA smoke test prove?
+7. What does an H2 test leave unproven for production?
+8. What are the limits of H2 compatibility mode?
+9. Why do providers generate different SQL per dialect?
+10. How does `IDENTITY` differ from `SEQUENCE`?
+11. Should tests assert generated IDs equal `1`?
+12. What is the maximum integer digit count for `NUMERIC(19,2)`?
+13. How does `BigDecimal.equals` differ from `compareTo`?
+14. How do `timestamp with time zone` and `timestamp without time zone` differ in intent?
+15. Why must timezones and precision be tested on the target DB?
+16. Does Java `EnumType.STRING` automatically build complete DB `CHECK` constraints?
+17. When does renaming an enum value require data migration?
+18. Why is H2 insufficient for testing PostgreSQL `JSONB`?
+19. What mapping tests do UUIDs and native arrays require?
+20. Why can table and column naming differ across DBMSs?
+21. How does collation affect `UNIQUE` constraints?
+22. Why can `'Alice'` and `'alice'` behave differently in H2 vs. MySQL?
+23. Is default `NULL` ordering identical across all DBs?
+24. Is an empty SQL string always equivalent to `NULL`?
+25. Are boolean column literals portable in native SQL?
+26. Why do `CHECK` constraints require negative DB tests?
+27. Does a Java constructor rejecting negative amounts prove a DB `CHECK` exists?
+28. Does `READ COMMITTED` behave identically across two DBMSs?
+29. Why do concurrency tests require two `EntityManager`s?
+30. Which engine must pessimistic locking tests target?
+31. What transaction restriction applies to PostgreSQL `CREATE INDEX CONCURRENTLY`?
+32. Does MySQL DDL rollback behave identically to PostgreSQL?
+33. Where should native PostgreSQL `UPSERT` queries be tested?
+34. Why can't H2 query plans predict PostgreSQL plans?
+35. When can `@DataJpaTest` swap out your datasource?
+36. How do you prevent datasource auto-replacement?
+37. How do you prove the runtime DB product is actually PostgreSQL?
+38. Why are migrations + `validate` better than `create-drop` for checking production schemas?
+39. How do fresh-install and upgrade-path migration tests differ?
+40. How can an H2 test produce a false positive?
+41. How can an H2 test produce a false negative?
+42. When is even a single PostgreSQL container insufficient?
+43. Which versions and configs belong in test reports?
+44. How must negative constraint tests handle transaction cleanup?
+45. Why never run destructive schema/constraint tests on production DBs?
+46. How do you keep suites fast while verifying dialect-specific behavior?
+47. Which test tier evaluates connection pools and failover?
+48. What precautions apply when running SQL `EXPLAIN ANALYZE`?
+49. How does a risk-based test matrix help teams?
+50. Design three suites for `PaymentRecord`: pure Java, H2 mapping smoke, and PostgreSQL migrations/concurrency, listing assertions and known gaps.
+
+---
+
+## 67. Summary
+
+| What Needs Verification | Appropriate Evidence Source |
 |---|---|
-| Domain logic/BigDecimal arithmetic | Unit Java, không DB |
-| Basic JPA bootstrap/repository CRUD | Embedded DB nhanh |
-| Provider mapping gần deployment | Target DB container |
-| PostgreSQL/MySQL/Oracle-specific SQL | Đúng DBMS mục tiêu |
-| NUMERIC/timezone/UUID/JSON behavior | Target driver + DB |
-| UNIQUE/FK/CHECK/collation | Negative DB integration |
-| Concurrency/locks/isolation | Multi-transaction target DB |
-| Production schema compatibility | Migrations + Hibernate validate |
-| Old-data upgrades | Upgrade-path integration |
-| Query plan/index performance | Target DB với dữ liệu đủ đại diện |
-| Failover/replication/topology | Staging/specialized environment |
+| Domain logic / `BigDecimal` math | Pure Java unit tests, no DB |
+| Basic JPA bootstrap / repository CRUD | Fast embedded DB |
+| Deployment-faithful provider mapping | Target DB container |
+| PostgreSQL/MySQL/Oracle-specific SQL | Matching target DBMS |
+| `NUMERIC`/timezone/UUID/JSON behavior | Target driver + DB |
+| `UNIQUE`/`FK`/`CHECK`/collation | Negative DB integration tests |
+| Concurrency / locks / isolation | Multi-transaction target DB |
+| Production schema compatibility | Real migrations + Hibernate `validate` |
+| Legacy data upgrades | Upgrade-path integration tests |
+| Query plans / index latency | Target DB with representative volumes |
+| Failover / replication / topology | Staging / specialized environment |
 
-### Sơ đồ quyết định cuối bài
+### Closing Decision Diagram
 
 ```text
-             CẦN KIỂM THỬ JPA / DATABASE
+             NEED TO TEST JPA / DATABASE
                             |
                             v
-                Chỉ kiểm Java domain rule?
-                     /               \
-                   CÓ                KHÔNG
-                    |                   |
-                    v                   v
-              UNIT TEST          Có phụ thuộc SQL/
-              KHÔNG DB          provider/relationship?
-                                  /         \
-                                KHÔNG       CÓ
-                                  |          |
-                                  v          v
-                             Fake/mock    BASIC CRUD?
-                             khi phù hợp    /       \
-                                          CÓ       KHÔNG
-                                           |         |
-                                           v         v
-                                       H2 smoke   TARGET DB
+                 Pure Java domain rule only?
+                      /               \
+                    YES                NO
+                     |                  |
+                     v                  v
+                UNIT TEST          Depends on SQL,
+                  NO DB         provider, or relations?
+                                   /         \
+                                 NO          YES
+                                  |           |
+                                  v           v
+                            Fake/mock     BASIC CRUD ONLY?
+                            if suitable     /        \
+                                          YES         NO
+                                           |           |
+                                           v           v
+                                      H2 smoke     TARGET DB
                                            |      integration
-                                           |         |
-                                           v         v
-                                 Có migration/native SQL,
-                                   locks/types/collation?
+                                           |           |
+                                           v           v
+                                 Involves migrations, native SQL,
+                                  locks, types, or collations?
                                            |
-                                          CÓ
-                                           |
-                                           v
-                                     PostgreSQL/
-                                     MySQL/... thật
-                                     trong container
+                                          YES
                                            |
                                            v
-                                 Có production-scale,
-                                failover/online DDL?
-                                    /           \
-                                  CÓ            KHÔNG
-                                   |              |
-                                   v              v
-                                Staging        CI đủ
-                                rehearsal     theo risk
+                                    Real PostgreSQL /
+                                     MySQL / ... in
+                                       container
                                            |
                                            v
-                                   Ghi known gaps,
-                                engine/version/config
+                                 Involves production scale,
+                                  failover, or online DDL?
+                                     /            \
+                                   YES             NO
+                                    |               |
+                                    v               v
+                                 Staging       CI covers
+                                rehearsal        per risk
+                                            |
+                                            v
+                                  Document known gaps,
+                                  engine/version/config
 ```
 
-**Nguyên tắc cuối bài:** DB nhúng như H2 giúp kiểm tra nhanh mapping và repository behavior trong nhiều tình huống, nhưng kết quả không được gán cho một DBMS khác mà chưa có bằng chứng. Khác biệt giữa embedded và target database có thể nằm ở **SQL dialect, data types, precision, timezone, collation, constraints, generated IDs, transaction isolation, locking, DDL và optimizer**. Thiết kế kiểm thử JPA tốt không chọn một database duy nhất cho mọi câu hỏi: dùng **unit tests không DB** cho domain rules, **embedded smoke tests** cho phản hồi nhanh, **Testcontainers với DBMS mục tiêu** cho mapping/SQL/migrations/concurrency và **staging/rehearsal** cho rủi ro quy mô lớn. Trước khi nói “test đã pass”, luôn hỏi thêm: **pass trên engine nào, schema được tạo bằng gì, phiên bản/cấu hình nào, và những điều gì vẫn chưa được chứng minh?**
-
+**Final principle:** Embedded DBs like H2 provide rapid verification of basic mappings and repository logic, yet their results must never be extrapolated to another DBMS without evidence. Differences between embedded and target databases span **SQL dialects, data types, numeric precision, timezones, collations, constraints, generated IDs, transaction isolation, locking, DDL, and query optimizers**. Sound JPA test design never forces one database to answer every question: use **DB-free unit tests** for domain rules, **embedded smoke tests** for quick feedback, **Testcontainers with the target DBMS** for mappings/SQL/migrations/concurrency, and **staging rehearsals** for large-scale operational risks. Before declaring “tests pass,” always ask: **which engine passed, how was the schema built, which versions and configs ran, and what remains unproven?**

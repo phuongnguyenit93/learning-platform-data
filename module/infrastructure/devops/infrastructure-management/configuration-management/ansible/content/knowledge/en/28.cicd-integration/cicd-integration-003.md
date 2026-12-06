@@ -1,44 +1,44 @@
-# Chuẩn bị dependency và inventory thử nghiệm tái lập được trong CI/CD
+# Preparing Reproducible Dependencies and Test Inventories in CI/CD
 
-## 1. Mục tiêu: cùng mã, cùng môi trường chạy, cùng tập host thử nghiệm
+## 1. Goal: Same Code, Same Execution Environment, Same Test Host Set
 
-Khi tích hợp Ansible vào CI/CD, một playbook chạy được trên máy của kỹ sư chưa đủ để chứng minh nó chạy được trên runner CI. Hai nơi có thể sử dụng phiên bản `ansible-core`, collection, Python, role và inventory khác nhau. Chỉ một sự khác biệt cũng có thể khiến cùng một tác vụ cho kết quả không giống nhau.
+When integrating Ansible into CI/CD, a playbook working on an engineer's workstation is not enough to prove it will work on a CI runner. The two environments may have different versions of `ansible-core`, collections, Python, roles, and inventories. Even a single discrepancy can cause the same task to produce different outcomes.
 
-Hãy xét hai lần chạy cùng một commit:
+Consider two runs of the same commit:
 
-- Trên máy lập trình viên, Ansible đã cài sẵn collection `ansible.posix` theo một phiên bản cũ và đọc inventory development từ thư mục cá nhân.
-- Trên CI runner mới, `ansible-galaxy` tải collection mới nhất, còn lệnh không truyền `-i` vô tình dùng inventory mặc định khác.
+- On the developer's laptop, Ansible already has an older `ansible.posix` collection installed and reads a development inventory from a personal directory.
+- On a fresh CI runner, `ansible-galaxy` pulls the latest collection, and a command omitting `-i` accidentally falls back to a different default inventory.
 
-Lỗi khi đó không nhất thiết nằm trong playbook. Nguyên nhân có thể là **môi trường thực thi chưa được kiểm soát** hoặc **tập máy đích không đúng**. Đối với tự động hóa cấu hình nhiều máy bằng Ansible, hai điều cần tái lập cùng nhau là:
+In that case, the failure does not necessarily lie in the playbook. The cause may be an **uncontrolled execution environment** or the **wrong target machine set**. For multi-host configuration automation with Ansible, the two things that must be reproduced together are:
 
-1. **Dependency:** phiên bản Ansible engine, Python, các thư viện cần thiết, collections, roles và các công cụ kiểm thử.
-2. **Inventory thử nghiệm:** tập host, nhóm, biến cấu hình, connection plugin và phạm vi secrets mà CI được phép sử dụng.
+1. **Dependencies:** Ansible engine version, Python, required libraries, collections, roles, and testing tools.
+2. **Test inventory:** host set, groups, configuration variables, connection plugins, and secret scope permitted for CI.
 
-Sau bài học, bạn có thể tạo một môi trường CI Ansible tương đối độc lập, cài dependencies theo manifest rõ ràng, thiết kế inventory `ci` chỉ chạy trên controller, kiểm tra các điều kiện đầu vào và phân biệt bài kiểm thử tĩnh với bài kiểm thử tích hợp trên thiết bị thật.
+After this lesson, you will be able to build a relatively self-contained Ansible CI environment, install dependencies from explicit manifests, design a `ci` inventory that runs strictly on the controller, validate input preconditions, and distinguish static tests from integration tests on real targets.
 
-> **Nguyên tắc:** Tái lập được nghĩa là có thể dựng lại *môi trường và dữ liệu đầu vào đã chọn* bằng quy trình đã kiểm soát. Nó không có nghĩa lần chạy trên các host thật luôn trả kết quả giống hệt nhau: trạng thái dịch vụ, mạng, thời gian và hệ điều hành vẫn có thể thay đổi.
+> **Principle:** Reproducible means being able to rebuild *the selected environment and input data* via a controlled process. It does not mean runs against real hosts will always return identical outcomes: service state, networks, time, and OS state can still vary.
 
-## 2. Xác định những lớp dependency cần quản lý
+## 2. Identifying Dependency Layers to Manage
 
-Nói 'đã pin Ansible' thường mới là bước đầu. Ansible có nhiều lớp phụ thuộc:
+Saying “we pinned Ansible” is usually only the first step. Ansible has multiple dependency layers:
 
-| Lớp | Ví dụ | Cách quản lý | Hệ quả nếu bỏ qua |
+| Layer | Examples | Management Approach | Consequence if Ignored |
 |---|---|---|---|
-| Runtime và Python | Python interpreter, `ansible-core` | Virtual environment, file pip có phiên bản cố định, image | Module hoặc cú pháp YAML/Jinja2 hoạt động khác nhau |
-| Công cụ kiểm tra | `yamllint`, `ansible-lint` | File dependencies CI, cấu hình lint trong Git | CI pass/fail khác máy cá nhân |
-| Collections | `ansible.posix`, `community.general`, `cisco.ios` | `requirements.yml` của Ansible Galaxy | FQCN không tìm thấy, thay đổi hành vi plugin/module |
-| Roles ngoài repository | Role từ Galaxy hoặc Git | Galaxy requirements pin phiên bản/commit | Thay đổi tasks, handlers, defaults mà không sửa playbook |
-| Python SDK | `boto3`, `pywinrm`, thư viện của plugin | Pip/Execution Environment; xem môi trường cần SDK | Module hoặc inventory plugin không chạy dù collection đã cài |
-| Hệ thống | SSH client, `git`, gói OS, CA certificates | Base image/Execution Environment, manifest system deps | Khác biệt TLS, kết nối, API hệ thống |
-| Inventory và secrets | Host, groups, vars, Vault ID, credential | Inventory CI tách biệt, quyền theo môi trường | Chạy nhầm máy, biến thiếu hoặc lộ dữ liệu |
+| Runtime and Python | Python interpreter, `ansible-core` | Virtual environment, pinned pip file, container image | Modules or YAML/Jinja2 syntax behave differently |
+| Testing tools | `yamllint`, `ansible-lint` | CI dependency file, lint config in Git | CI pass/fail differs from local workstation |
+| Collections | `ansible.posix`, `community.general`, `cisco.ios` | Ansible Galaxy `requirements.yml` | FQCN not found, plugin/module behavior changes |
+| External roles | Roles from Galaxy or Git | Galaxy requirements pinned by version/commit | Tasks, handlers, defaults change without playbook edits |
+| Python SDKs | `boto3`, `pywinrm`, plugin libraries | Pip/Execution Environment; verify which side needs SDK | Modules or inventory plugins fail despite installed collection |
+| System | SSH client, `git`, OS packages, CA certificates | Base image/Execution Environment, system deps manifest | TLS, connectivity, or system API discrepancies |
+| Inventory and secrets | Hosts, groups, vars, Vault ID, credentials | Isolated CI inventory, per-environment permissions | Wrong target hosts, missing vars, or data leaks |
 
-Một collection là **mã Ansible và metadata**, không tự bảo đảm mọi thư viện Python mà module cần đã có. Ngoài ra, một số module yêu cầu thư viện ở **managed node**, trong khi lookup và inventory plugin có thể cần thư viện trên **controller**. Phải đọc phần `Requirements` của module cụ thể để đặt dependency đúng nơi.
+A collection contains **Ansible code and metadata**, and does not automatically ensure every Python library required by its modules is present. Furthermore, some modules require libraries on the **managed node**, while lookup and inventory plugins often require libraries on the **controller**. Always read the specific module's `Requirements` section to install dependencies in the right place.
 
-Đối với hệ thống production, cần ghi lại cả **phiên bản được yêu cầu** và **phiên bản đã cài thực tế**. Ghim một dependency cấp cao chưa chắc ghim mọi dependency bắc cầu mà bộ giải gói đã chọn.
+For production systems, record both **requested versions** and **actually installed versions**. Pinning a top-level dependency does not necessarily pin all transitive dependencies selected by the package resolver.
 
-## 3. Mẫu repository có thể dựng lại từ một checkout sạch
+## 3. Repository Template Rebuildable from a Clean Checkout
 
-Ta xây dựng một ví dụ kiểm thử tối thiểu, chạy an toàn trên controller Linux. Các file dưới đây là **mẫu để người học tạo trong một repository thử nghiệm**; ví dụ không yêu cầu máy production hoặc mật khẩu thật.
+We construct a minimal test example that runs safely on a Linux controller. These files are a **template for learners to create in a test repository**; the example requires no production hosts or real passwords.
 
 ```text
 ansible-demo/
@@ -52,9 +52,9 @@ ansible-demo/
 │   │   └── group_vars/
 │   │       └── all.yml
 │   ├── staging/
-│   │   └── hosts.yml                 # inventory thật có quyền riêng
+│   │   └── hosts.yml                 # real inventory with separate permissions
 │   └── production/
-│       └── hosts.yml                 # không cấp quyền cho job CI thử nghiệm
+│       └── hosts.yml                 # not accessible to CI test jobs
 ├── playbooks/
 │   └── verify.yml
 ├── templates/
@@ -62,27 +62,27 @@ ansible-demo/
 └── .gitignore
 ```
 
-Mẫu này giữ những thứ sau trong Git: manifest dependency, cấu hình Ansible, inventory CI với dữ liệu giả, playbook kiểm tra và template dùng chung. **Không commit** virtual environment, collections đã tải vào thư mục cài đặt, output kiểm thử hoặc secrets đã giải mã.
+This template stores the following in Git: dependency manifests, Ansible config, CI inventory with dummy data, verification playbook, and shared templates. **Do not commit** virtual environments, downloaded collections inside installation directories, test outputs, or decrypted secrets.
 
-Khi triển khai thật, có thể bổ sung `roles/`, `group_vars` cho các môi trường khác và kiểm thử tích hợp trên máy lab được ủy quyền. Ta tập trung trước vào việc dựng dependency và chạy inventory CI xác định.
+In real deployments, you can add `roles/`, `group_vars` for other environments, and integration tests against authorized lab machines. Here, we focus first on building dependencies and running deterministic CI inventory checks.
 
-## 4. Ghim Python và `ansible-core` bằng manifest của controller
+## 4. Pinning Python and `ansible-core` via Controller Manifests
 
-Một file `requirements-ci.txt` có thể khai báo phiên bản công cụ cần cho job CI:
+A `requirements-ci.txt` file can declare the tool versions needed for the CI job:
 
 ```text
-# requirements-ci.txt — bộ phiên bản minh họa đã tồn tại trên PyPI
+# requirements-ci.txt — illustrative version set existing on PyPI
 ansible-core==2.18.8
 yamllint==1.35.1
 ansible-lint==25.2.1
 ```
 
-Các con số trên **chỉ minh họa cách pin**, không phải đề xuất dùng các bản cũ này trong production năm 2026. Với dự án thực, hãy chọn phiên bản còn được hỗ trợ, kiểm tra tính tương thích giữa Python, `ansible-core`, collection, linter và chính sách cập nhật bảo mật; sau đó commit các phiên bản đã kiểm thử.
+The numbers above **only illustrate pinning syntax** and are not a recommendation to use those specific older versions in production in 2026. For real projects, select supported versions, verify compatibility across Python, `ansible-core`, collections, linters, and security update policies, then commit the tested versions.
 
-Ví dụ khởi tạo virtual environment trên Linux/macOS bằng Python 3.11 trở lên (tương thích với `ansible-core` 2.18.8 trong ví dụ):
+Example initializing a virtual environment on Linux/macOS with Python 3.11+ (compatible with `ansible-core` 2.18.8 in the example):
 
 ```bash
-# Chạy tại gốc repository ansible-demo/
+# Run at the root of repository ansible-demo/
 python3 -m venv .venv
 . .venv/bin/activate
 
@@ -94,15 +94,15 @@ ansible-lint --version
 yamllint --version
 ```
 
-**Giới hạn của cách pin này:** chỉ các package được ghi trực tiếp là phiên bản cố định; thư viện phụ thuộc bắc cầu có thể được pip giải quyết khác vào lần cài khác. Nếu cần tái lập nghiêm ngặt, hãy sử dụng **lock file bao gồm dependency bắc cầu** được sinh/kiểm chứng bằng công cụ quản lý gói, có thể kèm checksum/hash của artifacts, hoặc dùng image bất biến đã được xây dựng và thử nghiệm.
+**Limitation of this pinning approach:** only directly listed packages have fixed versions; transitive libraries may be resolved differently by pip on another run. Where strict reproducibility is required, use a **lockfile covering transitive dependencies** generated/verified by a package manager, optionally with artifact checksums/hashes, or use a prebuilt and tested immutable image.
 
-Để so sánh kết quả giữa hai runner, lưu lại danh sách package sau khi cài bằng `python -m pip freeze` trong **artifact kiểm thử được kiểm soát**, hoặc thông tin SBOM của image. `pip freeze` phản ánh môi trường đã cài nhưng không tự thay thế quy trình quản lý lock hoặc bằng chứng nguồn gói đáng tin cậy.
+To compare environments between two runners, save the installed package list via `python -m pip freeze` in a **controlled test artifact**, or record the image SBOM. `pip freeze` reflects the installed environment, though it does not replace lock management or trusted package provenance evidence.
 
-Không nên dùng `pip install --upgrade ansible-core` tùy thời điểm trong job production: lần chạy sau có thể nhận bản khác. Việc nâng cấp nên diễn ra qua commit cập nhật manifest/lock, kiểm thử và review.
+Never run `pip install --upgrade ansible-core` opportunistically inside a production job: the next run might pull a different release. Upgrades should happen through manifest/lock update commits, testing, and review.
 
-## 5. Khai báo collection bằng `requirements.yml`
+## 5. Declaring Collections with `requirements.yml`
 
-Ansible Galaxy dùng manifest riêng với pip. Đặt tệp trong `collections/requirements.yml`:
+Ansible Galaxy uses a separate manifest from pip. Place the file at `collections/requirements.yml`:
 
 ```yaml
 # collections/requirements.yml
@@ -112,26 +112,26 @@ collections:
     version: '==2.1.0'
 ```
 
-Ở đây `ansible.posix` là collection minh họa cách ghim phiên bản. Playbook thử nghiệm trong bài chỉ dùng `ansible.builtin.*`, nên **không bắt buộc phải tải collection này để chạy các task demo**; thao tác cài nhằm học cách quản lý dependency của project có module ngoài core. Khi đưa vào sản phẩm, chỉ giữ những collections thật sự được dùng và chọn phiên bản đã xác nhận tương thích với `ansible-core`.
+Here `ansible.posix` illustrates version pinning. The test playbook in this lesson uses only `ansible.builtin.*`, so **installing this collection is not strictly required to run the demo tasks**; the install step demonstrates managing dependencies for projects with non-core modules. In production, retain only collections actually used and select versions confirmed compatible with `ansible-core`.
 
-Từ thư mục gốc repository, chạy:
+From the repository root, run:
 
 ```bash
-# Cài collection vào root RIÊNG của dự án
+# Install collections into a PROJECT-SPECIFIC root
 ansible-galaxy collection install \
   -r collections/requirements.yml \
   -p ./collections
 
-# Xem phiên bản thực sự đã cài ở root này
+# Inspect versions actually installed at this root
 ansible-galaxy collection list -p ./collections
 
-# Kiểm tra controller nhận biết module ở collection đã cài
+# Verify the controller recognizes a module in the installed collection
 ansible-doc -t module ansible.posix.sysctl
 ```
 
-Tham số `-p ./collections` là **đường dẫn gốc**. Galaxy tự tạo `./collections/ansible_collections/<namespace>/<collection>`. Đừng trỏ đường dẫn đến thư mục chứa mã của một collection đơn lẻ. Các thư mục cài đặt được tạo lại từ manifest, không nên xem là source code của repository.
+The `-p ./collections` argument is the **root path**. Galaxy automatically creates `./collections/ansible_collections/<namespace>/<collection>`. Do not point the path to an individual collection's source directory. Installed directories are regenerated from manifests and should not be treated as repository source code.
 
-Một cấu hình `ansible.cfg` để controller tìm collection tại cùng root:
+An `ansible.cfg` configuration so the controller locates collections in the same root:
 
 ```ini
 # ansible.cfg
@@ -141,7 +141,7 @@ roles_path = ./roles
 retry_files_enabled = False
 ```
 
-Giá trị tương đối của `collections_path` trong `ansible.cfg` được tính theo vị trí file cấu hình đang dùng. Nếu pipeline chạy từ thư mục khác hoặc bị biến `ANSIBLE_CONFIG` ghi đè, kết quả tìm collection có thể khác. Có thể ép rõ môi trường của job bằng:
+Relative values of `collections_path` in `ansible.cfg` are resolved relative to the active configuration file's location. If a pipeline runs from another directory or is overridden by `ANSIBLE_CONFIG`, collection resolution may differ. Explicitly enforce job environment settings with:
 
 ```bash
 export ANSIBLE_CONFIG="$PWD/ansible.cfg"
@@ -149,31 +149,31 @@ export ANSIBLE_COLLECTIONS_PATH="$PWD/collections"
 ansible-config dump --only-changed
 ```
 
-`ANSIBLE_COLLECTIONS_PATH` ghi đè thiết lập `collections_path` trong config, vì vậy dùng cùng root để tránh nhầm lẫn. Không tự động thêm `~/.ansible/collections` vào search path của CI nếu mục tiêu là phát hiện dependency thiếu thay vì âm thầm dùng bản cài chung.
+`ANSIBLE_COLLECTIONS_PATH` overrides `collections_path` in config, so use the same root to avoid confusion. Do not automatically include `~/.ansible/collections` in CI's search path if the goal is to catch missing dependencies rather than silently falling back to globally installed copies.
 
-### 5.1. Collections không phải là tất cả dependencies
+### 5.1. Collections Are Not the Only Dependencies
 
-Nếu dự án dùng role trên Galaxy, role có thể được quản lý bằng một manifest riêng:
+If the project uses Galaxy roles, roles can be managed with a separate manifest:
 
 ```yaml
-# roles/requirements.yml — ví dụ cú pháp; tạo khi dự án dùng role ngoài
+# roles/requirements.yml — syntax example; create when project uses external roles
 ---
 roles:
   - name: organization.sample_role
     version: '1.0.0'
 ```
 
-`organization.sample_role` là **tên minh họa**, cần thay bằng role có thật. Khi có role requirements, cài bằng `ansible-galaxy role install -r roles/requirements.yml -p ./roles`; role và collection có cú pháp manifest tương tự nhưng không nên giả định luôn có thể cài cả hai qua cùng một lệnh với mọi lựa chọn `-p`.
+`organization.sample_role` is an **illustrative name** and must be replaced with a real role. When role requirements exist, install via `ansible-galaxy role install -r roles/requirements.yml -p ./roles`; roles and collections share similar manifest syntax, but do not assume both can always be installed in one command across all `-p` options.
 
-Nếu collection/role được lấy từ Git, ghim một **tag được kiểm thử hoặc commit SHA** thay vì một branch di chuyển. Kiểm soát cả nguồn cung cấp (Galaxy/Automation Hub/repository nội bộ) và metadata xác thực gói theo chính sách tổ chức.
+If a collection/role is sourced from Git, pin a **tested tag or commit SHA** rather than a moving branch. Also govern provisioning sources (Galaxy/Automation Hub/internal repository) and package verification metadata per organizational policy.
 
-### 5.2. Tránh sai lệch khi cài vào thư mục có sẵn
+### 5.2. Avoiding Drift When Installing Into an Existing Directory
 
-Thay đổi `version` trong manifest **không chứng minh** thư mục cài cũ đã thay phiên bản tương ứng. Tùy trạng thái hiện tại và tùy chọn `--upgrade`/`--force`, `ansible-galaxy` có thể giữ lại gói đã cài. CI nên bắt đầu từ môi trường làm việc mới, cài vào root riêng sạch và luôn chạy `ansible-galaxy collection list -p ./collections` để đối chiếu kết quả. Nếu sử dụng cache, cache phải được khóa theo manifest, phiên bản tool và nền tảng, tránh dùng chung cache giữa hai dependency set khác nhau.
+Changing `version` in a manifest **does not prove** an existing installation directory has switched to the new version. Depending on current state and `--upgrade`/`--force` flags, `ansible-galaxy` may keep already installed packages. CI should start from a fresh workspace, install into a clean isolated root, and always run `ansible-galaxy collection list -p ./collections` to cross-check results. If caching is used, key caches on manifest contents, tool versions, and platform to avoid sharing caches across different dependency sets.
 
-## 6. Thiết kế inventory CI cô lập với staging/production
+## 6. Designing a CI Inventory Isolated from Staging/Production
 
-Mục tiêu của **inventory thử nghiệm** trong bài là kiểm tra playbook, biến và template bằng một host logic chạy trên chính controller, không cần SSH tới máy thật. Đây là loại test có tính quyết định cao và có thể chạy trong runner dùng một lần.
+The goal of the **test inventory** in this lesson is to validate playbooks, variables, and templates using a logical host executing on the controller itself, without SSHing to real machines. This yields a highly deterministic test suitable for single-use runners.
 
 ```yaml
 # inventories/ci/hosts.yml
@@ -186,9 +186,9 @@ all:
           ansible_connection: local
 ```
 
-`ci-app-01` là **alias trong inventory**. `ansible_connection: local` yêu cầu task chạy trên controller; nó không cần bản ghi DNS `ci-app-01`, không cần SSH key và không đụng tới một host production nào. **Không ghi `ansible_host` trỏ tới địa chỉ thật** trong inventory CI này.
+`ci-app-01` is an **inventory alias**. `ansible_connection: local` instructs tasks to run on the controller; it needs no DNS record for `ci-app-01`, no SSH key, and touches no production hosts. **Never set `ansible_host` pointing to a real address** in this CI inventory.
 
-Các biến cho tất cả host của inventory CI:
+Variables for all hosts in the CI inventory:
 
 ```yaml
 # inventories/ci/group_vars/all.yml
@@ -199,35 +199,35 @@ app_log_level: INFO
 app_feature_flag: true
 ```
 
-Những giá trị trên là **dữ liệu giả**, không chứa mật khẩu, URL nội bộ hoặc địa chỉ database thực. Nhóm `app` và các biến tên `app_*` mô phỏng giao diện của một playbook thật; khi chạy staging/production, chỉ thay inventory và nguồn biến được cấp phép tương ứng.
+These values are **dummy data**, containing no passwords, internal URLs, or real database addresses. The `app` group and `app_*` variables mirror a real playbook's interface; when running against staging/production, simply swap to the authorized inventory and variable sources.
 
-Đặc điểm của inventory CI có thể tái lập:
+Characteristics of a reproducible CI inventory:
 
-| Thành phần | Quy ước | Lý do |
+| Element | Convention | Reason |
 |---|---|---|
-| Host | Chỉ `ci-app-01` | Tập target nhỏ và xác định |
-| Connection | `local` | Không cần network/SSH tới thiết bị bên ngoài |
-| Group | `app` | Phản ánh nhóm mục tiêu mà playbook ứng dụng sử dụng |
-| Biến | Giá trị giả, có kiểu dữ liệu rõ | Cho phép kiểm tra template và điều kiện mà không cần secrets |
-| Quyền | Không dùng `become` | Không cần quyền root để kiểm tra cấu hình tại controller |
-| Output | Thư mục tạm, không commit | Không làm bẩn source và có thể xóa cùng workspace CI |
+| Host | Only `ci-app-01` | Small and deterministic target set |
+| Connection | `local` | No network/SSH needed to external devices |
+| Group | `app` | Mirrors the target group used by the application playbook |
+| Variables | Dummy values with explicit types | Enables testing templates and conditionals without secrets |
+| Privileges | No `become` | Root access unnecessary for validating configs on controller |
+| Output | Temporary directory, uncommitted | Keeps source clean and is discarded with the CI workspace |
 
-**Cẩn thận:** `ansible_connection: local` là một lựa chọn có chủ đích chỉ dành cho inventory CI. Đừng sao chép nguyên nó vào inventory production: nếu làm vậy, task của playbook production sẽ chạy trên controller thay vì máy đích.
+**Caution:** `ansible_connection: local` is an intentional choice strictly for the CI inventory. Never copy it verbatim into a production inventory: doing so causes production playbook tasks to execute on the controller instead of target machines.
 
-### 6.1. Vì sao không lấy inventory production rồi thêm `--check`?
+### 6.1. Why Not Use the Production Inventory with `--check`?
 
-`--check` dự đoán thay đổi trên hệ thống thật và **vẫn có thể mở kết nối** tới host đích; nhiều module không hỗ trợ check mode hoàn toàn. Job kiểm tra pull request không có lý do gì phải mang SSH key production hay quyền đọc secrets production. Hãy tách:
+`--check` predicts changes on real systems and **can still open connections** to target hosts; many modules do not fully support check mode. A pull request validation job has no reason to carry production SSH keys or read production secrets. Separate them as follows:
 
-- **CI nhanh:** inventory giả/local, dữ liệu giả, cú pháp và kiểm tra kết quả render.
-- **Integration test:** host/VM/container lab gần với môi trường thật, chỉ dùng credentials lab.
-- **Pre-production:** inventory staging riêng, kiểm tra kết nối, role, hành vi và quá trình rollout.
-- **Production:** job riêng có quyền, phê duyệt và cơ chế giám sát/rollback.
+- **Fast CI:** mock/local inventory, dummy data, syntax, and rendered output checks.
+- **Integration test:** lab hosts/VMs/containers close to real environments, using lab credentials only.
+- **Pre-production:** dedicated staging inventory testing connectivity, roles, behavior, and rollout steps.
+- **Production:** dedicated job with proper permissions, approvals, monitoring, and rollback mechanisms.
 
-Một bài kiểm thử localhost không thay thế kiểm thử service, filesystem hay network thật trên managed node. Nó chỉ xác minh **phần logic được thiết kế để có thể kiểm tra độc lập**.
+A localhost test does not replace service, filesystem, or network testing on real managed nodes. It only verifies **logic designed to be testable independently**.
 
-## 7. Viết template cấu hình Jinja2 dùng trong kiểm thử
+## 7. Writing a Jinja2 Configuration Template for Testing
 
-Ví dụ ứng dụng giả định đọc YAML có các giá trị môi trường. Template chỉ sử dụng biến, không nhúng bí mật:
+Suppose the application reads YAML containing environment values. The template uses variables only and embeds no secrets:
 
 ```jinja2
 # templates/app.yml.j2
@@ -238,18 +238,18 @@ application:
   feature_enabled: {{ (app_feature_flag | bool) | to_json }}
 ```
 
-`to_json` giúp chuỗi được trích dẫn và escape đúng khi đầu ra là YAML vì chuỗi JSON hợp lệ trong YAML; với boolean, filter tạo `true`/`false` rõ ràng. `app_port | int` bảo đảm cổng được render dạng số, còn tính hợp lệ của cổng sẽ được kiểm tra riêng trong playbook.
+`to_json` ensures strings are properly quoted and escaped when outputting YAML, since JSON strings are valid in YAML; for booleans, the filter yields explicit `true`/`false`. `app_port | int` ensures the port renders as a number, while port range validity is asserted separately in the playbook.
 
-Không đặt biến chứa mật khẩu vào template kiểm thử này. Trong môi trường thật, cấu hình có secret cần lấy từ Vault/secret manager, bật bảo vệ log khi render và giới hạn quyền truy cập tệp kết quả.
+Never place password variables into this test template. In real environments, configurations with secrets must pull from Vault/secret managers, enable log protection when rendering, and restrict permissions on the resulting files.
 
-## 8. Playbook kiểm thử khép kín: xác minh inventory, render và đối chiếu kết quả
+## 8. Self-Contained Test Playbook: Verifying Inventory, Rendering, and Output Comparison
 
-Ví dụ `playbooks/verify.yml` chỉ thực thi trên controller thông qua inventory CI. Nó kiểm tra tính xác định của tập host, render cấu hình vào thư mục `.ci-output/` và xác minh nội dung YAML đã tạo.
+Example `playbooks/verify.yml` executes strictly on the controller via the CI inventory. It asserts host-set determinism, renders the configuration into `.ci-output/`, and verifies the generated YAML contents.
 
 ```yaml
 # playbooks/verify.yml
 ---
-- name: Kiểm tra dependency và cấu hình ứng dụng trong CI
+- name: Verify dependencies and application config in CI
   hosts: app
   gather_facts: false
   become: false
@@ -258,7 +258,7 @@ Ví dụ `playbooks/verify.yml` chỉ thực thi trên controller thông qua inv
     test_output_dir: "{{ playbook_dir }}/../.ci-output"
 
   pre_tasks:
-    - name: Chỉ chấp nhận inventory CI và một host local đã định nghĩa
+    - name: Allow only CI inventory and one defined local host
       ansible.builtin.assert:
         that:
           - inventory_hostname == 'ci-app-01'
@@ -269,37 +269,37 @@ Ví dụ `playbooks/verify.yml` chỉ thực thi trên controller thông qua inv
           - app_port | int <= 65535
           - app_log_level is defined
           - app_feature_flag is defined
-        fail_msg: 'Inventory CI hoặc đầu vào kiểm thử không đúng'
+        fail_msg: 'Invalid CI inventory or test inputs'
 
   tasks:
-    - name: Tạo thư mục output chỉ tài khoản runner được truy cập
+    - name: Create output directory accessible only to runner account
       ansible.builtin.file:
         path: "{{ test_output_dir }}"
         state: directory
         mode: '0700'
 
-    - name: Sinh cấu hình ứng dụng thử nghiệm
+    - name: Render test application configuration
       ansible.builtin.template:
         src: ../templates/app.yml.j2
         dest: "{{ test_output_dir }}/{{ inventory_hostname }}.yml"
         mode: '0600'
 
-    - name: Đọc lại output không chứa bí mật
+    - name: Read back non-secret output
       ansible.builtin.slurp:
         src: "{{ test_output_dir }}/{{ inventory_hostname }}.yml"
       register: rendered_artifact
 
-    - name: Đối chiếu YAML được sinh ra với dữ liệu CI mong đợi
+    - name: Compare generated YAML against expected CI data
       ansible.builtin.assert:
         that:
           - (rendered_artifact.content | b64decode | from_yaml).application.environment == 'ci'
           - (rendered_artifact.content | b64decode | from_yaml).application.listen_port == 18080
           - (rendered_artifact.content | b64decode | from_yaml).application.log_level == 'INFO'
           - (rendered_artifact.content | b64decode | from_yaml).application.feature_enabled == true
-        success_msg: 'Render và kiểm tra schema cấu hình CI đạt yêu cầu'
+        success_msg: 'CI configuration rendering and schema check passed'
 ```
 
-Với dữ liệu đã khai báo, kết quả được render tương đương:
+With the declared inputs, the rendered output corresponds to:
 
 ```yaml
 application:
@@ -309,9 +309,9 @@ application:
   feature_enabled: true
 ```
 
-`from_yaml` phân tích cú pháp đầu ra rồi kiểm tra **giá trị và kiểu dữ liệu**, không chỉ so sánh chuỗi ký tự. Như vậy bài test có thể phát hiện việc template đổi `listen_port` thành chuỗi hoặc đổi sai giá trị môi trường. `slurp` chỉ đọc một tệp **không có secret**; không áp dụng kiểu đọc/đưa output tương tự cho file cấu hình chứa mật khẩu thật.
+`from_yaml` parses the output and checks **both values and data types**, rather than performing simple string matching. That allows the test to catch cases where a template accidentally turns `listen_port` into a string or outputs the wrong environment value. `slurp` only reads a **non-secret** file; never apply this pattern to read or log configuration files containing real passwords.
 
-Mẫu này giả định Ansible controller và workspace có quyền ghi `.ci-output`. File output chỉ tồn tại trong workspace của job và nên được bỏ qua trong Git:
+This pattern assumes the Ansible controller and workspace have write permission for `.ci-output`. Output files exist only inside the job workspace and should be ignored in Git:
 
 ```gitignore
 # .gitignore
@@ -321,128 +321,128 @@ Mẫu này giả định Ansible controller và workspace có quyền ghi `.ci-o
 collections/ansible_collections/
 ```
 
-Đây là danh sách minh họa cho cấu trúc hiện tại. Đừng bỏ qua `collections/requirements.yml`, vì đó là manifest cần commit. Cũng không nên bỏ qua toàn bộ `inventories/ci`: đây là dữ liệu test phải được review.
+This list illustrates the current layout. Do not ignore `collections/requirements.yml`, as it is a manifest that must be committed. Likewise, do not ignore all of `inventories/ci`: it is test data that must be reviewed.
 
-## 9. Chạy thử từ một checkout sạch
+## 9. Running a Test from a Clean Checkout
 
-Thứ tự kiểm tra được đề xuất cho job CI:
+Recommended check sequence for the CI job:
 
 ```bash
-# Bước 1: tạo Python environment riêng trong workspace mới
+# Step 1: create an isolated Python environment in a fresh workspace
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements-ci.txt
 
-# Bước 2: cố định nguồn Ansible config và collection root
+# Step 2: pin Ansible config source and collection root
 export ANSIBLE_CONFIG="$PWD/ansible.cfg"
 export ANSIBLE_COLLECTIONS_PATH="$PWD/collections"
 
-# Bước 3: cài collection theo manifest
+# Step 3: install collections from manifest
 ansible-galaxy collection install \
   -r collections/requirements.yml -p ./collections
 
-# Bước 4: xác minh phiên bản đã cài
+# Step 4: verify installed versions
 ansible --version
 ansible-galaxy collection list -p ./collections
 ansible-config dump --only-changed
 
-# Bước 5: xem tập host mà CI thực sự được phép kiểm tra
+# Step 5: inspect hosts CI is actually permitted to target
 ansible-inventory -i inventories/ci/hosts.yml --graph
 ansible-playbook -i inventories/ci/hosts.yml playbooks/verify.yml --list-hosts
 
-# Bước 6: syntax check và chạy bài kiểm thử local
+# Step 6: syntax check and run local verification playbook
 ansible-playbook -i inventories/ci/hosts.yml playbooks/verify.yml --syntax-check
 ansible-playbook -i inventories/ci/hosts.yml playbooks/verify.yml
 ```
 
-Trong phần `--graph`, bạn phải thấy nhóm `app` chứa **duy nhất alias `ci-app-01`**. Ở `--list-hosts`, playbook chỉ nhắm đến host này. Nếu host khác xuất hiện, dừng job để kiểm tra inventory và tham số đã truyền.
+In the `--graph` output, you must see the `app` group containing **only the `ci-app-01` alias**. Under `--list-hosts`, the playbook targets only this host. If any other host appears, halt the job to inspect inventories and passed arguments.
 
-Các task tạo thư mục, render và đọc file là hành động trên **controller CI**, nên không cần credential SSH hay `become`. Phần biến `ansible_connection: local` và guard ở `pre_tasks` tạo thêm một lớp kiểm tra, nhưng **quyền CI và loại inventory vẫn phải được bảo vệ bằng cấu hình runner**, vì người có quyền sửa pipeline/playbook có thể bỏ guard.
+The tasks creating directories, rendering, and reading files run on the **CI controller**, requiring neither SSH credentials nor `become`. The `ansible_connection: local` variable and `pre_tasks` guard add an extra layer of verification, though **CI privileges and inventory isolation must still be enforced by runner configuration**, since someone with permission to edit pipelines/playbooks could remove a guard.
 
-### 9.1. Kiểm tra chạy lặp lại và idempotency
+### 9.1. Testing Repeat Execution and Idempotency
 
-Sau khi lần chạy đầu đạt, chạy lại cùng lệnh mà không sửa input:
+After the first run passes, re-run the same command without modifying inputs:
 
 ```bash
 ansible-playbook -i inventories/ci/hosts.yml playbooks/verify.yml
 ```
 
-Trong điều kiện filesystem và đầu vào không thay đổi, task `file` và `template` thường trả `ok` thay vì `changed` ở lần chạy thứ hai. Đây là bài kiểm tra idempotency **trong phạm vi render file trên controller**. Nó không chứng minh các role cài gói, cấu hình service hoặc network modules trên host thật đều idempotent.
+With unchanged filesystem and inputs, `file` and `template` tasks typically report `ok` instead of `changed` on the second run. This tests idempotency **within the scope of file rendering on the controller**. It does not prove that roles installing packages, configuring services, or invoking network modules on real hosts are idempotent.
 
-Nếu đổi `app_log_level` từ `INFO` sang `DEBUG` trong inventory CI nhưng giữ assertion kỳ vọng `INFO`, bài kiểm thử phải thất bại. Nếu bạn chủ đích sửa yêu cầu thành `DEBUG`, cần cập nhật dữ liệu kiểm thử/assertion trong cùng commit và review thay đổi.
+If you change `app_log_level` from `INFO` to `DEBUG` in the CI inventory without updating the assertion expecting `INFO`, the test must fail. If you intentionally update the requirement to `DEBUG`, update both test data and assertions in the same commit and review the change.
 
-### 9.2. Phân biệt chạy bình thường với check mode
+### 9.2. Distinguishing Normal Runs from Check Mode
 
-Lần chạy đầu của ví dụ **cần tạo thư mục rồi mới render file**. Với một workspace sạch, chạy ngay bằng `--check` có thể khiến Ansible chỉ dự đoán task tạo thư mục, sau đó task template không tìm thấy thư mục đích và thất bại. Đây là giới hạn thực tế khi check mode được dùng cho luồng có nhiều phụ thuộc trạng thái.
+The first run in the example **must create the directory before rendering the file**. On a clean workspace, running immediately with `--check` causes Ansible only to simulate directory creation, so the subsequent template task cannot find the destination directory and fails. This is a practical limitation when check mode is applied to flows with state dependencies.
 
-Vì vậy, job CI local trong bài chạy thật **trên workspace tạm**, nơi chỉ tạo output vô hại; có thể chạy thêm `--check --diff` sau khi đã có output nếu muốn quan sát dự đoán của module. Không đưa `--check` thành cách duy nhất để kiểm thử mọi workflow.
+Accordingly, the local CI job here runs for real **against a temporary workspace** producing harmless outputs; you can optionally run `--check --diff` afterward once outputs exist to inspect module predictions. Do not treat `--check` as the sole way to test every workflow.
 
-## 10. Thế nào là tái lập được? Các mức bảo đảm
+## 10. What Does Reproducible Mean? Assurance Levels
 
-| Cấp độ | Những gì đã kiểm soát | Điều có thể vẫn khác |
+| Level | What Is Controlled | What May Still Differ |
 |---|---|---|
-| A. Manifest có phiên bản | `ansible-core==...`, `collection ==...`, inventory CI trong Git | Dependency bắc cầu, OS/Python, dữ liệu từ dịch vụ ngoài |
-| B. Lock và môi trường sạch | Toàn bộ Python graph được lock, Galaxy dependencies kiểm tra, clean workspace | Base image, kiến trúc CPU, hệ điều hành, nguồn artifact |
-| C. Execution Environment bất biến | Runtime, collections, Python và system packages đóng trong image được kiểm thử, pin bằng digest | Inventory động, secrets, endpoint bên ngoài, trạng thái managed nodes |
-| D. Test fixture xác định | Inventory/vars giả, host local hoặc lab được dựng/khởi tạo lại theo kịch bản | Chênh lệch kernel, network/timing, các yếu tố bên ngoài nếu test phụ thuộc vào chúng |
+| A. Versioned manifests | `ansible-core==...`, `collection ==...`, CI inventory in Git | Transitive dependencies, OS/Python, external service data |
+| B. Locks and clean environment | Entire Python dependency graph locked, Galaxy deps verified, clean workspace | Base image, CPU architecture, OS, artifact sources |
+| C. Immutable Execution Environment | Runtime, collections, Python, and system packages baked into a tested image, pinned by digest | Dynamic inventories, secrets, external endpoints, managed node state |
+| D. Deterministic test fixtures | Dummy inventory/vars, local host or lab rebuilt per scenario | Kernel differences, network/timing, external factors if tests depend on them |
 
-Đối với một bài kiểm thử syntax và template, cấp A hoặc B thường đủ hữu ích. Khi chạy integration test có network plugin, API cloud, thư viện hệ thống hoặc bộ role phức tạp, cấp C kết hợp fixture được kiểm soát giúp tái lập mạnh hơn.
+For syntax and template checks, level A or B is usually sufficient. When running integration tests with network plugins, cloud APIs, system libraries, or complex role suites, level C combined with controlled fixtures provides stronger reproducibility.
 
-**Cần phân biệt ba kết quả kiểm thử:**
+**Distinguish three test outcomes:**
 
-- **Pass syntax:** Ansible đọc và phân tích nội dung theo các dependency đã nạp được.
-- **Pass offline/local:** dữ liệu test và logic render/assert cho ra kết quả mong đợi trên controller.
-- **Pass integration:** module thực sự tạo trạng thái mong đợi trên máy/thiết bị thử nghiệm có quyền truy cập và hệ điều hành tương thích.
+- **Pass syntax:** Ansible reads and parses contents against loaded dependencies.
+- **Pass offline/local:** test data and render/assert logic yield expected output on the controller.
+- **Pass integration:** modules actually produce the expected state on test machines/devices with valid access and compatible OS.
 
-Không được suy luận từ kết quả thứ nhất hoặc thứ hai rằng playbook triển khai production đã an toàn.
+Never infer from the first or second outcome that a production deployment playbook is safe.
 
-## 11. Inventory của các môi trường thật và cách ngăn nhầm phạm vi
+## 11. Real Environment Inventories and Preventing Scope Mix-ups
 
-Trong dự án, `inventories/staging/hosts.yml` và `inventories/production/hosts.yml` có thể cùng dùng nhóm `app`, nhưng phải khác **nguồn host, quyền và credentials**. Ví dụ cấu trúc:
+In a project, `inventories/staging/hosts.yml` and `inventories/production/hosts.yml` may share the `app` group name, yet must differ in **host sources, permissions, and credentials**. Example structure:
 
 ```text
 inventories/
-├── ci/hosts.yml             # alias local, không chứa host thật
-├── staging/hosts.yml        # máy thử nghiệm tích hợp, credential staging
-└── production/hosts.yml     # máy production, credential được bảo vệ riêng
+├── ci/hosts.yml             # local alias, no real hosts
+├── staging/hosts.yml        # integration test hosts, staging credentials
+└── production/hosts.yml     # production hosts, separately protected credentials
 ```
 
-Nếu chạy:
+If you run:
 
 ```bash
 ansible-playbook -i inventories/production/hosts.yml \
   playbooks/site.yml --limit app --check
 ```
 
-thì **`--limit app` không chuyển môi trường sang CI**: nó chỉ lọc nhóm `app` của inventory đã chọn là production. Check mode vẫn có thể truy cập những host thật. Vì vậy, các bước lint hoặc test pull request không nên được cấp quyền sử dụng inventory production và phải truyền `-i inventories/ci/hosts.yml` rõ ràng.
+then **`--limit app` does not switch the environment to CI**: it merely filters the `app` group within the selected production inventory. Check mode can still reach real hosts. Therefore, pull request lint or test steps must never be granted access to the production inventory and must explicitly pass `-i inventories/ci/hosts.yml`.
 
-Trong pipeline có tham số `TARGET_ENV`, hãy kiểm tra giá trị đó bằng danh sách cho phép rồi xây dựng đường dẫn inventory từ một tập giá trị được kiểm soát. Không dùng trực tiếp một chuỗi đường dẫn tùy ý do người tạo pull request nhập vào. Ví dụ ngắn:
+In a pipeline parameterized by `TARGET_ENV`, validate the value against an allowlist and construct the inventory path from controlled options. Never directly interpolate an arbitrary path string supplied by a pull request author. Brief example:
 
 ```bash
-case "${TARGET_ENV:?TARGET_ENV bắt buộc}" in
-  ci)        INVENTORY='inventories/ci/hosts.yml' ;;
-  staging)   INVENTORY='inventories/staging/hosts.yml' ;;
+case "${TARGET_ENV:?TARGET_ENV is required}" in
+  ci)         INVENTORY='inventories/ci/hosts.yml' ;;
+  staging)    INVENTORY='inventories/staging/hosts.yml' ;;
   production) INVENTORY='inventories/production/hosts.yml' ;;
-  *) echo 'TARGET_ENV không hợp lệ' >&2; exit 2 ;;
+  *) echo 'Invalid TARGET_ENV' >&2; exit 2 ;;
 esac
 
 ansible-inventory -i "$INVENTORY" --graph
 ```
 
-Đây chỉ là ví dụ ánh xạ môi trường. Trong CI thật, **job dùng staging/production phải có chính sách phê duyệt và credential riêng**; một dòng `case` trong shell không phải cơ chế phân quyền.
+This is strictly an environment-mapping example. In real CI, **jobs using staging/production must have separate approval policies and credentials**; a shell `case` statement is not an authorization control.
 
-## 12. Tái lập inventory động và môi trường tích hợp
+## 12. Reproducing Dynamic Inventories and Integration Environments
 
-Môi trường dùng cloud inventory plugin (như AWS, Azure, vSphere) thay đổi liên tục khi VM được thêm hoặc xóa. Khi đó, cùng một tệp cấu hình inventory plugin không đồng nghĩa cùng danh sách host vào hai thời điểm khác nhau.
+Environments using cloud inventory plugins (such as AWS, Azure, or vSphere) change continuously as VMs are added or removed. Consequently, the same inventory plugin configuration file does not guarantee the same host list at two different times.
 
-Một chiến lược test phù hợp:
+An appropriate testing strategy:
 
-1. **CI unit/offline:** dùng `inventories/ci/hosts.yml` tĩnh và dữ liệu giả như mục 6.
-2. **Integration:** dựng VM/container/thiết bị lab theo một manifest đã version control; chờ trạng thái sẵn sàng rồi tạo inventory lab từ output thực tế của provisioning.
-3. **Đối chiếu trước chạy:** dùng `ansible-inventory --graph`/`--list` và `ansible-playbook --list-hosts` để xác nhận nhóm/tập host; lưu snapshot đã biên tập an toàn nếu cần debug.
-4. **Cleanup:** hủy resource tạm theo quy trình, thu hồi credential và xóa secret/output trong workspace theo chính sách CI.
+1. **CI unit/offline:** use static `inventories/ci/hosts.yml` and dummy data as in Section 6.
+2. **Integration:** provision lab VMs/containers/devices from a version-controlled manifest; wait for readiness, then generate the lab inventory from actual provisioning outputs.
+3. **Pre-run verification:** use `ansible-inventory --graph`/`--list` and `ansible-playbook --list-hosts` to confirm groups/host sets; store sanitized snapshots if needed for debugging.
+4. **Cleanup:** tear down temporary resources per procedure, revoke credentials, and purge workspace secrets/outputs per CI policy.
 
-Để kiểm tra dữ liệu từ inventory plugin mà không kích hoạt playbook, dùng:
+To inspect data from an inventory plugin without running a playbook, use:
 
 ```bash
 ansible-inventory -i inventories/staging/hosts.yml --graph
@@ -450,18 +450,18 @@ ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --list-hosts
 ```
 
-Những lệnh này là **đọc inventory**, nhưng inventory plugin vẫn có thể gọi API của nhà cung cấp và nạp thông tin nhạy cảm. Không chạy chúng bằng credential production trên pipeline pull request không đáng tin cậy. `ansible-inventory --list` có thể in host variables chứa secrets; cần bảo vệ log và tránh xuất raw inventory công khai.
+While these commands are **inventory reads**, inventory plugins can still call provider APIs and load sensitive data. Never run them with production credentials in untrusted pull request pipelines. `ansible-inventory --list` may print host variables containing secrets; protect logs and avoid exposing raw inventory outputs publicly.
 
-Để tăng độ tái lập với dynamic inventory, hãy đóng khung **thời điểm tạo fixture**, query/tag/account cho môi trường thử, cache lifecycle và cách tạo danh sách host. Tuy vậy, snapshot JSON từ dynamic inventory chỉ phù hợp khi dữ liệu đã được kiểm tra, làm sạch và bảo vệ; không commit snapshot có mật khẩu, token hoặc thông tin không được phép chia sẻ.
+To improve reproducibility with dynamic inventories, bound **fixture creation timing**, test-environment queries/tags/accounts, cache lifecycles, and host-list generation rules. Even then, JSON snapshots from dynamic inventories are only appropriate once data is vetted, sanitized, and protected; never commit snapshots containing passwords, tokens, or restricted information.
 
-## 13. Execution Environment: đóng gói dependency để CI giống runner triển khai
+## 13. Execution Environments: Packaging Dependencies So CI Matches Deployment Runners
 
-Với pipeline phức tạp, có thể đóng gói `ansible-core`, collections, Python SDK và system dependencies vào **Ansible Execution Environment (EE)**. `ansible-builder` hỗ trợ tệp định nghĩa môi trường và sinh container image.
+For complex pipelines, package `ansible-core`, collections, Python SDKs, and system dependencies into an **Ansible Execution Environment (EE)**. `ansible-builder` reads an environment definition file and builds a container image.
 
-Ví dụ cấu trúc mô tả phụ thuộc (mẫu, không phải bộ phiên bản production được đề xuất):
+Example dependency definition structure (illustrative sample, not recommended production versions):
 
 ```yaml
-# execution-environment.yml — ví dụ để nghiên cứu Ansible Builder
+# execution-environment.yml — example for studying Ansible Builder
 ---
 version: 3
 dependencies:
@@ -474,51 +474,51 @@ dependencies:
     - jmespath
 ```
 
-Tệp này cho thấy EE có thể mô tả cả Ansible engine, Ansible Runner, Galaxy collections và Python libraries. Đây mới là **bản khai**, chưa tự đảm bảo tái lập hoàn toàn: bản Ansible Runner trong ví dụ chưa được ghim, `jmespath` chưa được ghim, base image và system packages cũng cần quản lý. Với production, hãy thay tất cả bằng bộ phiên bản được duyệt, xây dựng trên image nguồn đáng tin cậy và pin image được triển khai bằng **digest** đã kiểm thử.
+This file shows that an EE can declare the Ansible engine, Ansible Runner, Galaxy collections, and Python libraries. It is only a **declaration** and does not automatically guarantee full reproducibility: `ansible-runner` and `jmespath` in the example are unpinned, and base images plus system packages must also be managed. For production, replace everything with approved versions, build on trusted base images, and pin deployed images by verified **digest**.
 
-Ví dụ workflow khái niệm:
+Conceptual workflow example:
 
 ```text
 Commit dependency manifest
     ↓
 Build Execution Environment image
     ↓
-Kiểm tra ansible --version và collection list trong image
+Verify ansible --version and collection list inside image
     ↓
-Chạy inventory CI + playbook kiểm thử bằng image vừa xây
+Run CI inventory + test playbook using the newly built image
     ↓
-Đánh dấu image digest được phê duyệt
+Mark approved image digest
     ↓
-Dùng cùng digest cho job kiểm thử tích hợp/triển khai thích hợp
+Use the exact same digest for appropriate integration/deployment jobs
 ```
 
-Nếu một job CI sử dụng image A nhưng production runner sử dụng image B, kết quả CI chỉ phản ánh A. Image digest mang đến định danh bất biến của image đã xây, nhưng vẫn cần pin và giám sát dependencies bên ngoài image như vault credentials, inventory và API endpoints.
+If a CI job uses image A while the production runner uses image B, CI results reflect only A. An image digest provides an immutable identifier for the built image, though external dependencies like vault credentials, inventories, and API endpoints still require pinning and monitoring.
 
-## 14. Mô hình pipeline khuyến nghị
+## 14. Recommended Pipeline Model
 
 ```mermaid
 flowchart TD
-  A[Checkout commit] --> B[Dựng controller hoặc EE đã ghim]
-  B --> C[Cài collection và role theo manifest]
-  C --> D[Đối chiếu versions và collection paths]
-  D --> E[Đọc inventory CI chỉ chứa local host]
-  E --> F[Lint và syntax check]
-  F --> G[Chạy verify playbook trên localhost]
-  G --> H{Kết quả assertion đạt?}
-  H -->|Không| I[Fail job và sửa source hoặc fixture]
-  H -->|Có| J[Cho phép integration test trên lab]
-  J --> K[Review và stage deploy theo quyền môi trường]
+  A[Checkout commit] --> B[Provision pinned controller or EE]
+  B --> C[Install collections and roles from manifest]
+  C --> D[Verify versions and collection paths]
+  D --> E[Load CI inventory containing local host only]
+  E --> F[Lint and syntax check]
+  F --> G[Run verify playbook on localhost]
+  G --> H{Assertions passed?}
+  H -->|No| I[Fail job and fix source or fixture]
+  H -->|Yes| J[Permit integration test in lab]
+  J --> K[Review and stage deployments per environment permissions]
 ```
 
-Tại mỗi bước, nếu dependency không có hoặc inventory không đúng, **fail sớm** trước khi có tác vụ thay đổi host thật. Không nên bật auto-upgrade dependency trong chính job kiểm thử: nâng cấp nên được thực hiện có chủ đích, tạo commit riêng và có thể rollback phiên bản.
+At every step, if dependencies are missing or the inventory is wrong, **fail early** before any task touches a real host. Avoid enabling auto-upgrades of dependencies inside test jobs: upgrades should occur intentionally in separate commits that can be reviewed and rolled back.
 
-Một shell script ví dụ thực hiện **phần kiểm thử local** ở môi trường Linux (repository phải có các file đã minh họa):
+An example shell script running **the local test portion** on Linux (assuming the repository contains the illustrated files):
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Job phải bắt đầu từ root của repository, trong workspace mới.
+# Job must start at repository root inside a clean workspace.
 export ANSIBLE_CONFIG="$PWD/ansible.cfg"
 export ANSIBLE_COLLECTIONS_PATH="$PWD/collections"
 
@@ -532,7 +532,7 @@ ansible-galaxy collection install \
 ansible --version
 ansible-galaxy collection list -p ./collections
 
-# Kiểm tra YAML của những file đã chọn (nếu dự án có cấu hình yamllint).
+# Check YAML on selected files (if the project configures yamllint).
 yamllint inventories/ci/hosts.yml inventories/ci/group_vars/all.yml playbooks/verify.yml
 
 ansible-inventory -i inventories/ci/hosts.yml --graph
@@ -541,83 +541,83 @@ ansible-playbook -i inventories/ci/hosts.yml playbooks/verify.yml --syntax-check
 ansible-playbook -i inventories/ci/hosts.yml playbooks/verify.yml
 ```
 
-Đây là **mẫu CI độc lập nhà cung cấp**; nó không có quyền gửi thông báo hay triển khai production. Trước khi dùng trực tiếp, cần kiểm tra sự tương thích của các phiên bản mẫu, tạo đầy đủ file và chuẩn bị runner Linux phù hợp. Trên dự án có `.ansible-lint`, có thể bổ sung một bước `ansible-lint -c .ansible-lint` cho playbook/roles; nếu chưa thiết lập, đừng giả định `ansible-lint` quét và hiểu toàn bộ loại YAML bằng một lệnh đơn lẻ.
+This is a **vendor-neutral CI sample**; it carries no notification logic or production deployment privileges. Before using directly, verify compatibility of sample versions, create all required files, and prepare a suitable Linux runner. On projects with `.ansible-lint`, add an `ansible-lint -c .ansible-lint` step for playbooks/roles; otherwise, do not assume `ansible-lint` scans and understands all YAML file types in a single command.
 
-### Ghi nhận bằng chứng tái lập
+### Recording Reproducibility Evidence
 
-Trong log hoặc artifact có quyền phù hợp, lưu các thông tin **không chứa secret**:
+In logs or access-controlled artifacts, store **non-secret** metadata:
 
-- Commit/revision đang kiểm thử và mã nhận diện image/digest (nếu dùng EE).
-- Python/Ansible/linter versions, cấu hình path hiệu lực và danh sách collection versions sau khi cài.
-- Inventory name, **số host và alias được phép** của môi trường test; không xuất hostvars chứa secrets.
-- Kết quả syntax check, assert, idempotency hoặc các integration checks được chọn.
+- Commit/revision under test and image ID/digest (if using an EE).
+- Python/Ansible/linter versions, effective path configuration, and installed collection versions.
+- Inventory name, **host count, and permitted aliases** of the test environment; never output hostvars containing secrets.
+- Results of syntax checks, assertions, idempotency runs, or selected integration checks.
 
-Nếu CI dùng cache virtual environment/collection, khóa cache theo nội dung manifest và phiên bản runtime. Cache là tối ưu tốc độ, không phải nguồn chân lý của dependency.
+If CI caches virtual environments or collections, key caches on manifest contents and runtime versions. Caches are a speed optimization, not the source of truth for dependencies.
 
-## 15. Lỗi thường gặp và cách chẩn đoán
+## 15. Common Errors and Diagnostics
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 |---|---|---|
-| Cùng commit nhưng CI chạy khác laptop | Phiên bản Ansible/collection/Python khác, config khác | Ghim dependencies, in versions và `ansible-config dump --only-changed` trong môi trường đã dựng sạch |
-| `couldn't resolve module/action` | Collection chưa cài, sai root hoặc FQCN | Kiểm tra `ansible-galaxy collection list -p`, `collections_path`, `ANSIBLE_COLLECTIONS_PATH`, `ansible-doc` |
-| Có `requirements.yml` nhưng module vẫn dùng bản cũ | Thư mục cài tồn tại trước đó hoặc search path trỏ vào root dùng chung | Dựng workspace sạch, dùng root riêng và đối chiếu versions thực tế |
-| `ansible-inventory` có host production trong CI | Dùng nhầm `-i`, ghép nhiều nguồn inventory, biến môi trường ghi đè | Chỉ truyền `inventories/ci/hosts.yml`, chạy `--graph`/`--list-hosts`, bỏ credential production khỏi job |
-| `ansible_connection: local` nhưng task chạy không như mong muốn | Playbook ghi đè connection, dùng alias sai, hoặc inventory bị thay | Kiểm tra source, guard tại `pre_tasks`, xem output Ansible; dùng runner không có quyền host thật |
-| Template báo undefined variable | Thiếu biến trong `group_vars/all.yml`, đường dẫn inventory sai | Kiểm tra cấu trúc `inventories/ci` và tên biến; không bù bằng biến production |
-| Syntax check pass, chạy test thì fail | Lỗi chỉ xuất hiện khi evaluate biến hoặc làm việc với filesystem | Thêm assertion và kiểm tra output thực tế; syntax check chỉ là lớp đầu |
-| Chạy `--check` ngay trên workspace mới bị lỗi | Thư mục output chưa được tạo thật | Với test local an toàn, chạy task tạo fixture thật trong workspace tạm; chỉ dùng check mode ở nơi phù hợp |
-| Chạy lại playbook vẫn báo `changed` | Template chứa timestamp/random, input khác hoặc file mode thay đổi | Loại giá trị không xác định, kiểm tra `changed` theo từng task và version môi trường |
-| Dynamic inventory CI có số host khác nhau mỗi lần | API cloud, tag, thời điểm hoặc cache thay đổi | Dựng fixture riêng, khóa nguồn query và kiểm tra snapshot/tập host trước chạy |
-| Test được trên local nhưng production thất bại | Local không đại diện network, service account, OS hoặc thiết bị thật | Bổ sung integration test trên môi trường tương đồng với production trước khi triển khai |
-| Dữ liệu bí mật lộ trong artifact | In `hostvars`, lưu kết quả render có secret, lạm dụng `--diff` | Dùng dữ liệu giả trong CI, Vault/secret manager cho môi trường thật, `no_log` và giới hạn quyền log |
+| Same commit runs differently in CI vs. laptop | Different Ansible/collection/Python versions or config | Pin dependencies, print versions and `ansible-config dump --only-changed` in a cleanly built environment |
+| `couldn't resolve module/action` | Collection missing, wrong root path, or wrong FQCN | Check `ansible-galaxy collection list -p`, `collections_path`, `ANSIBLE_COLLECTIONS_PATH`, and `ansible-doc` |
+| `requirements.yml` exists but module uses old version | Pre-existing install directory or search path pointing to shared root | Use a clean workspace, dedicated root, and verify actual installed versions |
+| `ansible-inventory` lists production hosts in CI | Wrong `-i`, merged inventory sources, overriding env var | Explicitly pass `inventories/ci/hosts.yml`, run `--graph`/`--list-hosts`, remove prod credentials from job |
+| `ansible_connection: local` yet tasks behave unexpectedly | Playbook overrides connection, wrong alias, or swapped inventory | Inspect source, add `pre_tasks` guards, review Ansible output; use runners without access to real hosts |
+| Template reports undefined variable | Missing variable in `group_vars/all.yml` or wrong inventory path | Check `inventories/ci` layout and variable names; never backfill with production vars |
+| Syntax check passes, test execution fails | Error surfaces only when evaluating variables or touching filesystem | Add assertions and inspect actual outputs; syntax check is only the first layer |
+| Running `--check` on a fresh workspace fails | Output directory was never created for real | For safe local tests, run directory creation for real in a temp workspace; use check mode selectively |
+| Re-running playbook still reports `changed` | Template contains timestamps/randomness, changing inputs, or mode drift | Remove nondeterministic values; inspect `changed` per task and environment versions |
+| Dynamic CI inventory returns different host counts | Cloud APIs, tags, timing, or caches changed | Build dedicated fixtures, pin query sources, and verify host snapshots before running |
+| Passes locally, fails in production | Local env does not represent real network, service accounts, OS, or devices | Add integration tests in production-like environments prior to rollout |
+| Sensitive data leaked in artifacts | Printing `hostvars`, saving rendered files with secrets, misusing `--diff` | Use dummy data in CI, Vault/secret managers for real envs, `no_log`, and restrict log access |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Dựng lại toàn bộ test từ đầu
+### Exercise 1 — Rebuild the Entire Test from Scratch
 
-Tạo repository theo cây thư mục ở mục 3. Thêm `requirements-ci.txt`, `collections/requirements.yml`, `ansible.cfg`, inventory và `playbooks/verify.yml` theo bài. Dựng virtual environment mới, cài packages/collection, chạy `--graph`, `--list-hosts`, syntax check và playbook. Ghi lại những phiên bản đã cài và xác nhận **chỉ `ci-app-01`** được chọn.
+Create the repository matching the directory tree in Section 3. Add `requirements-ci.txt`, `collections/requirements.yml`, `ansible.cfg`, inventories, and `playbooks/verify.yml` as shown. Create a new virtual environment, install packages/collections, and run `--graph`, `--list-hosts`, syntax check, and the playbook. Record installed versions and confirm **only `ci-app-01`** is targeted.
 
-### Bài 2 — Phát hiện sai lệch input
+### Exercise 2 — Catch Input Drift
 
-Thay `app_port: 18080` thành `19090` trong inventory CI nhưng chưa sửa assertion. Dự đoán kết quả kiểm thử. Chạy lại và giải thích vì sao assertion nên báo lỗi. Sau đó cập nhật cả expectation và tài liệu yêu cầu của cấu hình, kiểm tra lại để test đạt.
+Change `app_port: 18080` to `19090` in the CI inventory without updating the assertion. Predict the test outcome. Re-run and explain why the assertion should fail. Then update both the expectation and configuration specification, and re-run until the test passes.
 
-### Bài 3 — Kiểm tra idempotency
+### Exercise 3 — Verify Idempotency
 
-Chạy `playbooks/verify.yml` hai lần với cùng input và thư mục output còn nguyên. Ghi lại task nào báo `changed` ở lần thứ nhất và thứ hai. Nếu task `template` vẫn báo `changed`, hãy kiểm tra template, quyền file, nội dung và các biến chứa giá trị không xác định.
+Run `playbooks/verify.yml` twice with identical inputs and the output directory intact. Record which tasks report `changed` on the first vs. second run. If the `template` task still reports `changed`, inspect the template, file permissions, content, and any nondeterministic variables.
 
-### Bài 4 — Phân tích rủi ro thiếu dependency
+### Exercise 4 — Analyze Missing Dependency Risk
 
-Giả sử playbook dùng `ansible.posix.sysctl`, nhưng CI chỉ cài `ansible-core` mà không chạy `ansible-galaxy collection install`. Hãy giải thích vì sao syntax check có thể thất bại. Đề xuất manifest cần bổ sung, đường dẫn collection phù hợp và lệnh kiểm tra phiên bản cài thực tế.
+Suppose a playbook uses `ansible.posix.sysctl`, yet CI installs only `ansible-core` without running `ansible-galaxy collection install`. Explain why syntax check can fail. Propose the required manifest, appropriate collection path, and commands to verify installed versions.
 
-### Bài 5 — Thiết kế integration test thật
+### Exercise 5 — Design a Real Integration Test
 
-Thiết kế một job staging riêng cho role cấu hình ứng dụng Linux: dựng VM dùng một lần, tạo inventory staging chỉ chứa VM vừa tạo, cung cấp credential staging, chạy role, kiểm tra service, chạy lần hai để đánh giá idempotency và dọn môi trường sau test. Chỉ rõ những thành phần nào có thể dựng lại qua manifest và những thành phần nào vẫn phụ thuộc vào trạng thái của OS/network thực tế.
+Design a dedicated staging job for a Linux app configuration role: provision an ephemeral VM, generate a staging inventory containing only that VM, provide staging credentials, run the role, verify the service, run a second time to evaluate idempotency, and tear down the test environment. Identify which components can be reproduced via manifests and which still depend on actual OS/network state.
 
-**Câu hỏi tự kiểm tra:** Nếu cùng playbook có `hosts: app`, tại sao lệnh `--limit app` chưa đủ để đảm bảo CI không tác động production?
+**Self-check question:** If the same playbook specifies `hosts: app`, why is passing `--limit app` insufficient to guarantee CI does not touch production?
 
-**Đáp án:** `--limit` chỉ lọc host **trong inventory đã được chọn**. Nếu `-i` trỏ production thì `app` là nhóm app production. Muốn job CI an toàn, phải chọn inventory CI rõ ràng, bảo vệ pipeline và không cấp credential production cho job thử nghiệm.
+**Answer:** `--limit` only filters hosts **within the selected inventory**. If `-i` points to production, `app` refers to the production app group. To keep CI jobs safe, explicitly select the CI inventory, protect the pipeline, and withhold production credentials from test jobs.
 
-## 17. Checklist trước khi coi CI Ansible có thể tái lập
+## 17. Checklist Before Considering Ansible CI Reproducible
 
-- [ ] Đã chọn runtime Python/`ansible-core`/linter và quản lý phiên bản bằng manifest hoặc lock được review.
-- [ ] Collections/roles được khai báo, ghim phiên bản hoặc commit, kiểm tra tương thích và cài vào root riêng của project.
-- [ ] `ANSIBLE_CONFIG`, `collections_path` và đường dẫn Galaxy thực tế đã được kiểm tra nhất quán.
-- [ ] Job tạo workspace/virtual environment sạch hoặc dùng EE có image digest được kiểm thử.
-- [ ] CI dùng inventory riêng với host local hoặc lab giả lập; không trộn với staging/production.
-- [ ] Inventory test chứa dữ liệu giả có thể công khai trong nội bộ, không có thông tin xác thực production.
-- [ ] `ansible-inventory --graph` và `ansible-playbook --list-hosts` hiển thị đúng tập host trước khi test.
-- [ ] Có syntax check và một bài kiểm thử chạy thật, khẳng định giá trị biến và cấu hình render.
-- [ ] Đã nhận biết ranh giới giữa test local, integration test và triển khai production.
-- [ ] Secrets, output, credential và cache được quản lý bằng quyền phù hợp; không đưa bản mã giải mã vào log/artifact.
-- [ ] Có quy trình nâng cấp dependency qua commit, kiểm thử và rollback thay vì tự động lấy bản mới nhất.
+- [ ] Python/`ansible-core`/linter runtimes are chosen and version-managed via reviewed manifests or locks.
+- [ ] Collections/roles are declared, pinned by version or commit, compatibility-tested, and installed into a project-specific root.
+- [ ] `ANSIBLE_CONFIG`, `collections_path`, and active Galaxy paths are verified for consistency.
+- [ ] Jobs create clean workspaces/virtual environments or use EEs pinned by tested image digests.
+- [ ] CI uses a dedicated inventory with local or simulated lab hosts, never mixed with staging/production.
+- [ ] Test inventories contain internally shareable dummy data with no production credentials.
+- [ ] `ansible-inventory --graph` and `ansible-playbook --list-hosts` display the exact expected host set before testing.
+- [ ] Both syntax checks and an actual verification run validate variable values and rendered configs.
+- [ ] Boundaries between local tests, integration tests, and production deployment are well understood.
+- [ ] Secrets, outputs, credentials, and caches are managed with proper access controls; no decrypted secrets appear in logs/artifacts.
+- [ ] Dependency upgrades follow a commit, test, and rollback process instead of pulling latest automatically.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Ansible — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): cấu trúc `ansible_collections`, `-p`, requirements, phiên bản và source.
-- [Ansible — Inventory guide](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): nhóm, host, `group_vars`, nhiều nguồn inventory và precedence.
-- [Ansible — `ansible-inventory`](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html): đọc/kiểm tra inventory, `--graph`, `--list` và cảnh báo về dữ liệu hiển thị.
-- [Ansible — Inventory plugins](https://docs.ansible.com/projects/ansible/latest/plugins/inventory.html): cách tổ chức inventory động và nguồn dữ liệu theo plugin.
-- [Ansible — Configuration settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html): `collections_path` và độ ưu tiên của cấu hình.
-- [Ansible — Using check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): khả năng và giới hạn của mô phỏng thay đổi.
-- [Ansible Builder — Execution environment definition](https://docs.ansible.com/projects/builder/en/stable/definition/): cách khai báo `ansible_core`, collections, Python và dependencies hệ thống trong EE.
-- [Ansible — Template module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html): Jinja2 template, `mode`, check mode và idempotency.
+- [Ansible — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): `ansible_collections` structure, `-p`, requirements, versions, and sources.
+- [Ansible — Inventory guide](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): groups, hosts, `group_vars`, multiple inventory sources, and precedence.
+- [Ansible — `ansible-inventory`](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html): reading/inspecting inventories, `--graph`, `--list`, and warnings about displayed data.
+- [Ansible — Inventory plugins](https://docs.ansible.com/projects/ansible/latest/plugins/inventory.html): organizing dynamic inventories and plugin data sources.
+- [Ansible — Configuration settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html): `collections_path` and configuration precedence.
+- [Ansible — Using check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): capabilities and limitations of change simulation.
+- [Ansible Builder — Execution environment definition](https://docs.ansible.com/projects/builder/en/stable/definition/): declaring `ansible_core`, collections, Python, and system dependencies in an EE.
+- [Ansible — Template module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html): Jinja2 templates, `mode`, check mode, and idempotency.

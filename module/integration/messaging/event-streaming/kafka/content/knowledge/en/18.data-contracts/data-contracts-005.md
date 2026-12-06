@@ -1,14 +1,14 @@
-# Backward, forward, full compatibility và kiểm tra bắc cầu
+# Backward, Forward, Full Compatibility, and Transitive Checks
 
-Kafka lưu record dưới dạng byte; broker không hiểu cấu trúc Avro, Protobuf hay JSON Schema bên trong payload. Khi nhiều phiên bản producer và consumer cùng hoạt động, hệ thống cần quy tắc xác định schema mới có thể phối hợp với schema cũ hay không. Schema Registry thường cung cấp cơ chế lưu phiên bản schema và kiểm tra compatibility trước khi cho phép đăng ký schema mới.
+Kafka stores records as bytes; brokers do not understand the Avro, Protobuf, or JSON Schema structures inside payloads. When multiple producer and consumer versions operate concurrently, the system needs rules to determine whether a new schema can work with older schemas. Schema Registry typically provides mechanisms to store schema versions and check compatibility before allowing a new schema to be registered.
 
-Ba hướng compatibility thường gặp là **BACKWARD**, **FORWARD** và **FULL**. Từ khóa **TRANSITIVE** cho biết phép kiểm tra được thực hiện với tất cả phiên bản trước đó của subject thay vì chỉ phiên bản mới nhất.
+The three common compatibility directions are **BACKWARD**, **FORWARD**, and **FULL**. The **TRANSITIVE** keyword indicates that checks are performed against all previous versions of the subject rather than only the latest version.
 
-Hiểu đúng hướng reader/writer và phạm vi kiểm tra giúp triển khai schema mới an toàn, đặc biệt khi consumer cần replay dữ liệu lịch sử hoặc có nhiều phiên bản ứng dụng cùng chạy trong giai đoạn rollout.
+Understanding reader/writer directions and check scopes helps roll out new schemas safely, especially when consumers must replay historical data or when multiple application versions run simultaneously during a rollout.
 
-## 1. Vì sao cần schema compatibility?
+## 1. Why Is Schema Compatibility Needed?
 
-Giả sử producer phiên bản 1 ghi event vào topic orders với cấu trúc:
+Suppose producer version 1 writes an event to the `orders` topic with this structure:
 
 ~~~json
 {
@@ -17,7 +17,7 @@ Giả sử producer phiên bản 1 ghi event vào topic orders với cấu trúc
 }
 ~~~
 
-Sau đó producer phiên bản 2 bổ sung trường currency:
+Later, producer version 2 adds a `currency` field:
 
 ~~~json
 {
@@ -27,20 +27,20 @@ Sau đó producer phiên bản 2 bổ sung trường currency:
 }
 ~~~
 
-Consumer cũ có đọc được event mới không? Consumer mới có đọc được event cũ không? Câu trả lời phụ thuộc vào schema format và compatibility policy.
+Can old consumers read the new event? Can new consumers read the old event? The answer depends on the schema format and compatibility policy.
 
-Nếu không kiểm soát schema evolution, một thay đổi tưởng như nhỏ có thể làm consumer deserialize thất bại, bỏ qua dữ liệu hoặc diễn giải sai ý nghĩa field. Điều này đặc biệt nguy hiểm khi producer và consumer được deploy độc lập.
+Without controlled schema evolution, a seemingly minor change can cause consumers to fail deserialization, silently drop data, or misinterpret field meanings. This is especially dangerous when producers and consumers deploy independently.
 
-Schema compatibility giúp phát hiện sớm một số thay đổi cấu trúc không tương thích trước khi schema mới được sử dụng để ghi dữ liệu.
+Schema compatibility helps detect certain incompatible structural changes early before the new schema is used to write data.
 
-## 2. Reader schema và writer schema
+## 2. Reader Schema and Writer Schema
 
-Để hiểu các chế độ compatibility, cần phân biệt hai vai trò:
+To understand compatibility modes, distinguish two roles:
 
-- **Writer schema:** schema mà producer dùng để serialize record.
-- **Reader schema:** schema mà consumer dùng để deserialize record.
+- **Writer schema:** the schema a producer uses to serialize records.
+- **Reader schema:** the schema a consumer uses to deserialize records.
 
-Khi consumer đọc dữ liệu lịch sử, writer schema có thể là phiên bản cũ hơn reader schema. Khi consumer cũ đọc dữ liệu mới, writer schema mới hơn reader schema.
+When a consumer reads historical data, the writer schema may be older than the reader schema. When an old consumer reads new data, the writer schema is newer than the reader schema.
 
 ~~~mermaid
 flowchart LR
@@ -54,26 +54,26 @@ flowchart LR
     R <--> C2
 ~~~
 
-Với serializer tích hợp Schema Registry, record thường mang schema ID để consumer tìm writer schema tương ứng. Reader schema có thể được chọn bởi consumer hoặc framework. Compatibility được đánh giá bằng khả năng phân giải giữa writer schema và reader schema theo quy tắc của định dạng.
+With Schema Registry-integrated serializers, records usually carry a schema ID so consumers can look up the corresponding writer schema. The reader schema may be selected by the consumer or framework. Compatibility is evaluated by the ability to resolve between the writer schema and reader schema according to the format's rules.
 
-Cách ghi nhớ:
+Mnemonic:
 
-- Backward: reader mới đọc được dữ liệu cũ.
-- Forward: reader cũ đọc được dữ liệu mới.
-- Full: cả hai hướng đều đọc được.
+- Backward: new reader can read old data.
+- Forward: old reader can read new data.
+- Full: both directions can read.
 
-## 3. BACKWARD compatibility
+## 3. BACKWARD Compatibility
 
-**BACKWARD** yêu cầu schema mới có thể đọc dữ liệu được ghi bằng schema phiên bản trước gần nhất.
+**BACKWARD** requires that the new schema can read data written with the most recent prior schema version.
 
-Nói theo reader/writer:
+In reader/writer terms:
 
-- Writer: schema cũ.
-- Reader: schema mới.
+- Writer: old schema.
+- Reader: new schema.
 
-Ví dụ producer đã ghi record bằng schema v1. Consumer được nâng lên schema v2. Nếu schema v2 có thể đọc record cũ thì thay đổi backward-compatible.
+For example, a producer wrote records using schema v1. The consumer is upgraded to schema v2. If schema v2 can read the old records, the change is backward-compatible.
 
-### 3.1. Ví dụ Avro: thêm field có default
+### 3.1. Avro Example: Adding a Field with a Default
 
 Schema v1:
 
@@ -89,7 +89,7 @@ Schema v1:
 }
 ~~~
 
-Schema v2 thêm currency và khai báo default:
+Schema v2 adds `currency` and declares a default:
 
 ~~~json
 {
@@ -104,215 +104,215 @@ Schema v2 thêm currency và khai báo default:
 }
 ~~~
 
-Consumer dùng schema v2 có thể đọc record cũ không chứa currency; Avro reader lấy giá trị default VND. Vì vậy đây là thay đổi backward-compatible theo quy tắc Avro.
+A consumer using schema v2 can read old records without `currency`; the Avro reader supplies the default value `VND`. Therefore, this is a backward-compatible change under Avro rules.
 
-Nếu thêm field bắt buộc mà không có default, consumer mới có thể không đọc được record cũ vì writer schema cũ không cung cấp field đó.
+If a required field is added without a default, new consumers may fail to read old records because the old writer schema does not provide that field.
 
-### 3.2. Khi nào cần BACKWARD?
+### 3.2. When Is BACKWARD Needed?
 
-Backward phù hợp khi muốn triển khai consumer mới trước producer mới:
+Backward fits when you want to deploy new consumers before new producers:
 
-1. Deploy consumer mới có thể đọc cả dữ liệu cũ.
-2. Xác nhận consumer mới chạy ổn định.
-3. Deploy producer mới bắt đầu phát schema mới.
-4. Consumer mới tiếp tục đọc cả record cũ lẫn record mới.
+1. Deploy new consumers capable of reading old data.
+2. Verify new consumers run stably.
+3. Deploy new producers to begin emitting the new schema.
+4. New consumers continue reading both old and new records.
 
-Đây là trình tự thường dùng trong rollout không đồng thời.
+This sequence is common in non-simultaneous rollouts.
 
-## 4. FORWARD compatibility
+## 4. FORWARD Compatibility
 
-**FORWARD** yêu cầu schema phiên bản trước có thể đọc dữ liệu được ghi bằng schema mới.
+**FORWARD** requires that the previous schema version can read data written with the new schema.
 
-Nói theo reader/writer:
+In reader/writer terms:
 
-- Writer: schema mới.
-- Reader: schema cũ.
+- Writer: new schema.
+- Reader: old schema.
 
-Điều này hữu ích khi producer được nâng cấp trước, trong khi một số consumer cũ vẫn đang chạy.
+This is useful when producers are upgraded first while some old consumers are still running.
 
-### 4.1. Ví dụ Avro: thêm field
+### 4.1. Avro Example: Adding a Field
 
-Với ví dụ thêm currency ở schema v2, consumer cũ dùng schema v1 có thể bỏ qua field mới mà nó không biết. Vì vậy, thêm field thường tương thích theo hướng forward với Avro.
+In the example adding `currency` in schema v2, old consumers using schema v1 can ignore the new field they do not recognize. Thus, adding a field is typically forward-compatible in Avro.
 
-Tuy nhiên, không phải mọi thay đổi thêm field đều tương thích hai chiều. Nếu schema v2 thêm field không có default, schema v2 có thể không đọc được record v1, dù consumer v1 vẫn đọc được record v2.
+However, not every field addition is compatible in both directions. If schema v2 adds a field without a default, schema v2 cannot read v1 records even though v1 consumers can still read v2 records.
 
-### 4.2. Khi nào cần FORWARD?
+### 4.2. When Is FORWARD Needed?
 
-Forward phù hợp khi muốn triển khai producer mới trước consumer mới:
+Forward fits when you want to deploy new producers before new consumers:
 
-1. Xác nhận consumer cũ có thể đọc record theo schema mới.
-2. Deploy producer mới.
-3. Consumer cũ và mới có thể cùng hoạt động trong giai đoạn chuyển tiếp.
-4. Sau đó deploy consumer mới theo kế hoạch.
+1. Verify old consumers can read records formatted with the new schema.
+2. Deploy new producers.
+3. Old and new consumers can run together during the transition period.
+4. Deploy new consumers later per plan.
 
-Forward không bảo đảm consumer mới đọc được dữ liệu cũ. Nếu consumer mới cần replay lịch sử, cần kiểm tra thêm backward compatibility.
+Forward does not guarantee new consumers can read old data. If new consumers need to replay history, check backward compatibility as well.
 
-## 5. FULL compatibility
+## 5. FULL Compatibility
 
-**FULL** yêu cầu cả hai hướng:
+**FULL** requires both directions:
 
-- Schema mới đọc được dữ liệu cũ (backward).
-- Schema cũ đọc được dữ liệu mới (forward).
+- New schema can read old data (backward).
+- Old schema can read new data (forward).
 
-FULL là giao của BACKWARD và FORWARD đối với phiên bản được kiểm tra.
+`FULL` is the intersection of `BACKWARD` and `FORWARD` for the checked versions.
 
-Ví dụ thêm field currency với default trong schema v2 thường tương thích cả hai hướng theo quy tắc Avro:
+For example, adding `currency` with a default in schema v2 is typically compatible in both directions under Avro rules:
 
-- Reader v2 đọc record v1: dùng default cho currency.
-- Reader v1 đọc record v2: bỏ qua field currency chưa biết.
+- Reader v2 reads v1 record: uses the default for `currency`.
+- Reader v1 reads v2 record: ignores the unknown `currency` field.
 
-Vì vậy, thay đổi có thể hỗ trợ cả rollout consumer-first và producer-first.
+Therefore, the change supports both consumer-first and producer-first rollouts.
 
-FULL thường phù hợp khi nhiều phiên bản producer và consumer có thể cùng hoạt động, hoặc thứ tự deploy không thể kiểm soát chặt. Đổi lại, nó hạn chế nhiều kiểu thay đổi schema hơn so với chỉ BACKWARD hoặc FORWARD.
+`FULL` is often suitable when multiple producer and consumer versions can operate concurrently, or deployment order cannot be strictly controlled. In return, it restricts more types of schema changes compared to `BACKWARD` or `FORWARD` alone.
 
-## 6. Bảng so sánh BACKWARD, FORWARD và FULL
+## 6. Comparing BACKWARD, FORWARD, and FULL
 
-| Chế độ | Hướng kiểm tra | Kịch bản được hỗ trợ | Rollout thường dùng |
+| Mode | Check Direction | Supported Scenario | Typical Rollout |
 |---|---|---|---|
-| BACKWARD | Schema mới đọc dữ liệu từ schema cũ | Consumer mới đọc record lịch sử | Consumer trước, producer sau |
-| FORWARD | Schema cũ đọc dữ liệu từ schema mới | Consumer cũ đọc record mới | Producer trước, consumer sau |
-| FULL | Cả hai hướng | Consumer mới đọc dữ liệu cũ và consumer cũ đọc dữ liệu mới | Có thể triển khai hai phía theo nhiều thứ tự hơn |
+| BACKWARD | New schema reads data from old schema | New consumers read historical records | Consumers first, producers later |
+| FORWARD | Old schema reads data from new schema | Old consumers read new records | Producers first, consumers later |
+| FULL | Both directions | New consumers read old data and old consumers read new data | Can deploy either side in more flexible orders |
 
-Một số ví dụ thay đổi Avro điển hình:
+Some typical Avro change examples:
 
-| Thay đổi từ v1 sang v2 | BACKWARD | FORWARD | FULL |
+| Change from v1 to v2 | BACKWARD | FORWARD | FULL |
 |---|---|---|---|
-| Thêm field có default | Có | Có | Có |
-| Thêm field không có default | Không | Có | Không |
-| Xóa field không có default trong v1 | Có thể có | Không | Không |
-| Đổi int thành long | Có, nhờ promotion của Avro | Không | Không |
-| Đổi tên field không có alias phù hợp | Thường không | Thường không | Không |
+| Add field with default | Yes | Yes | Yes |
+| Add field without default | No | Yes | No |
+| Remove field without default in v1 | Possibly yes | No | No |
+| Change `int` to `long` | Yes, via Avro promotion | No | No |
+| Rename field without matching alias | Usually no | Usually no | No |
 
-Các kết quả trong bảng là ví dụ theo quy tắc resolution của Avro. Với thay đổi xóa field, kết quả forward còn phụ thuộc reader schema cũ có default cho field đó hay không. Các định dạng Protobuf và JSON Schema có quy tắc riêng; không áp dụng máy móc bảng Avro cho mọi format.
+The results in this table are examples following Avro resolution rules. When removing a field, forward results also depend on whether the old reader schema had a default for that field. Protobuf and JSON Schema have their own rules; do not apply the Avro table mechanically to every format.
 
-## 7. TRANSITIVE nghĩa là gì?
+## 7. What Does TRANSITIVE Mean?
 
-Các chế độ không có hậu tố TRANSITIVE thường kiểm tra schema mới với **phiên bản trước gần nhất** của cùng subject.
+Modes without the `TRANSITIVE` suffix typically check the new schema against the **most recent previous version** in the same subject.
 
-Ví dụ subject có lịch sử:
+For example, a subject has the history:
 
 ~~~text
 v1 -> v2 -> v3
 ~~~
 
-Khi đăng ký v3:
+When registering v3:
 
-- BACKWARD kiểm tra v3 với v2.
-- FORWARD kiểm tra v2 đọc dữ liệu do v3 ghi.
-- FULL kiểm tra cả hai hướng giữa v2 và v3.
+- `BACKWARD` checks v3 against v2.
+- `FORWARD` checks v2 reading data written by v3.
+- `FULL` checks both directions between v2 and v3.
 
-Nếu v3 tương thích với v2 nhưng không tương thích với v1, chế độ non-transitive vẫn có thể chấp nhận v3.
+If v3 is compatible with v2 but incompatible with v1, a non-transitive mode may still accept v3.
 
-Chế độ TRANSITIVE kiểm tra schema mới với **tất cả phiên bản trước đó** của subject:
+`TRANSITIVE` modes check the new schema against **all previous versions** in the subject:
 
-- BACKWARD_TRANSITIVE: schema mới đọc được dữ liệu từ mọi schema cũ.
-- FORWARD_TRANSITIVE: mọi schema cũ đọc được dữ liệu theo schema mới.
-- FULL_TRANSITIVE: cả hai hướng được bảo đảm với mọi phiên bản cũ.
+- `BACKWARD_TRANSITIVE`: new schema can read data from every old schema.
+- `FORWARD_TRANSITIVE`: every old schema can read data formatted with the new schema.
+- `FULL_TRANSITIVE`: both directions are guaranteed across all old versions.
 
-### 7.1. Ví dụ vì sao kiểm tra bắc cầu quan trọng
+### 7.1. Example of Why Transitive Checks Matter
 
-Giả sử:
+Suppose:
 
-- v1 có field legacyCode.
-- v2 bỏ field legacyCode.
-- v3 thay đổi thêm một số field khác.
+- v1 has field `legacyCode`.
+- v2 removes field `legacyCode`.
+- v3 changes additional fields.
 
-Nếu v2 có thể đọc v1, nhưng v3 không còn đọc được record v1, thì kiểm tra BACKWARD chỉ với v2 có thể vẫn thành công. Consumer v3 khi replay record lịch sử từ v1 lại thất bại.
+If v2 could read v1, yet v3 can no longer read v1 records, a `BACKWARD` check against v2 alone might still succeed. Yet a v3 consumer replaying historical records from v1 will fail.
 
-BACKWARD_TRANSITIVE kiểm tra v3 với cả v1 và v2, nên có thể phát hiện vấn đề này trước khi đăng ký.
+`BACKWARD_TRANSITIVE` checks v3 against both v1 and v2, catching this issue before registration.
 
 ~~~mermaid
 flowchart TD
     V1["Schema v1"] --> V2["Schema v2"]
     V2 --> V3["Schema v3"]
-    V3 --> L["Non-transitive:<br/>chỉ kiểm tra v2"]
-    V3 --> T["Transitive:<br/>kiểm tra v1 và v2"]
-    L --> P["Có thể bỏ sót<br/>không tương thích với v1"]
-    T --> Q["Phát hiện vấn đề<br/>với lịch sử cũ"]
+    V3 --> L["Non-transitive:<br/>only checks v2"]
+    V3 --> T["Transitive:<br/>checks v1 and v2"]
+    L --> P["May miss<br/>incompatibility with v1"]
+    T --> Q["Detects issues<br/>with older history"]
 ~~~
 
-### 7.2. Sáu chế độ compatibility có hậu tố transitive
+### 7.2. The Six Compatibility Modes Including Transitive Variants
 
-| Chế độ | Kiểm tra |
+| Mode | Checks |
 |---|---|
-| BACKWARD | New reader với writer schema của phiên bản trước gần nhất |
-| BACKWARD_TRANSITIVE | New reader với mọi writer schema trước đó |
-| FORWARD | Reader schema của phiên bản trước gần nhất với new writer |
-| FORWARD_TRANSITIVE | Mọi reader schema trước đó với new writer |
-| FULL | Backward và forward với phiên bản trước gần nhất |
-| FULL_TRANSITIVE | Backward và forward với tất cả phiên bản trước đó |
+| BACKWARD | New reader against the most recent prior writer schema |
+| BACKWARD_TRANSITIVE | New reader against every prior writer schema |
+| FORWARD | Most recent prior reader schema against new writer |
+| FORWARD_TRANSITIVE | Every prior reader schema against new writer |
+| FULL | Backward and forward against the most recent prior version |
+| FULL_TRANSITIVE | Backward and forward against all prior versions |
 
-TRANSITIVE không phải một hướng thứ tư. Nó mở rộng phạm vi phiên bản được kiểm tra cho BACKWARD, FORWARD hoặc FULL.
+`TRANSITIVE` is not a fourth direction. It expands the range of versions checked for `BACKWARD`, `FORWARD`, or `FULL`.
 
-## 8. Chọn non-transitive hay transitive?
+## 8. Choosing Non-Transitive vs. Transitive
 
-Chọn policy theo thời gian tồn tại của dữ liệu và khả năng consumer phải đọc lại lịch sử.
+Choose a policy based on data lifespan and whether consumers may need to replay history.
 
-| Điều kiện vận hành | Gợi ý |
+| Operational Condition | Recommendation |
 |---|---|
-| Consumer chỉ cần đọc dữ liệu tạo bởi phiên bản schema gần nhất | Non-transitive có thể đủ |
-| Consumer có thể replay toàn bộ retention | Ưu tiên kiểm tra transitive theo hướng reader cần hỗ trợ |
-| Có nhiều phiên bản consumer cùng tồn tại | FULL hoặc policy theo thứ tự rollout |
-| Producer mới cần được triển khai trước consumer cũ | Cần FORWARD theo phạm vi phiên bản phù hợp |
-| Consumer mới cần đọc toàn bộ lịch sử cũ | Cần BACKWARD_TRANSITIVE |
-| Cả producer cũ và consumer mới đều phải hoạt động với mọi dữ liệu lịch sử | Cân nhắc FULL_TRANSITIVE |
+| Consumers only read data created by the latest schema version | Non-transitive may suffice |
+| Consumers may replay the entire retention window | Prefer transitive checks in the reader direction that must be supported |
+| Multiple consumer versions coexist | `FULL` or policy matching rollout order |
+| New producers must deploy before old consumers | Require `FORWARD` across the relevant version span |
+| New consumers must read all old history | Require `BACKWARD_TRANSITIVE` |
+| Both old producers and new consumers must work across all historical data | Consider `FULL_TRANSITIVE` |
 
-Transitive thường chặt hơn và có thể từ chối một thay đổi mà non-transitive cho phép. Đây là chủ đích nếu hệ thống cần replay lâu dài hoặc có consumer cũ còn hoạt động.
+Transitive modes are stricter and can reject changes allowed by non-transitive modes. This is intentional if the system needs long-term replay or still has old active consumers.
 
-Không phải cứ FULL_TRANSITIVE là luôn tốt nhất. Policy quá chặt có thể làm việc tiến hóa schema khó khăn. Hãy xác định rõ consumer nào cần đọc dữ liệu cũ, producer nào còn phát schema cũ và retention/replay horizon của topic.
+`FULL_TRANSITIVE` is not always best. Overly strict policies can make schema evolution difficult. Clearly identify which consumers read old data, which producers emit old schemas, and the topic's retention/replay horizon.
 
-## 9. Compatibility được áp dụng theo subject
+## 9. Compatibility Is Applied Per Subject
 
-Schema Registry thường quản lý schema theo subject. Với Confluent Schema Registry, naming strategy quyết định subject nào được dùng để lưu version và kiểm tra compatibility.
+Schema Registry typically manages schemas by subject. With Confluent Schema Registry, the naming strategy determines which subject is used to store versions and check compatibility.
 
-Các chiến lược phổ biến:
+Common strategies:
 
-| Strategy | Cách đặt subject | Ý nghĩa |
+| Strategy | Subject Naming | Meaning |
 |---|---|---|
-| TopicNameStrategy | orders-key hoặc orders-value | Mỗi topic có subject riêng cho key và value; là mặc định phổ biến |
-| RecordNameStrategy | Tên đầy đủ của record/type | Các topic có thể chia sẻ subject theo record name |
-| TopicRecordNameStrategy | Kết hợp topic và record name | Cùng record name trên topic khác có subject riêng |
+| TopicNameStrategy | orders-key or orders-value | Each topic has separate subjects for key and value; common default |
+| RecordNameStrategy | Fully qualified record/type name | Topics can share a subject by record name |
+| TopicRecordNameStrategy | Combination of topic and record name | Same record name on different topics has separate subjects |
 
-Ví dụ topic orders có hai subject:
+For example, topic `orders` has two subjects:
 
-- orders-key
-- orders-value
+- `orders-key`
+- `orders-value`
 
-Compatibility của key và value có thể được cấu hình riêng. Một thay đổi value schema không nhất thiết ảnh hưởng key subject.
+Compatibility for key and value can be configured separately. A value schema change does not necessarily affect the key subject.
 
-### 9.1. Subject-level và global policy
+### 9.1. Subject-Level and Global Policies
 
-Schema Registry có thể có cấu hình compatibility mặc định toàn registry và cấu hình override theo subject. Khi điều tra một subject, cần kiểm tra cấu hình hiệu lực của chính subject đó thay vì chỉ xem global default.
+Schema Registry can have a registry-wide default compatibility setting and per-subject overrides. When investigating a subject, inspect the effective configuration of that specific subject rather than looking only at the global default.
 
-Một schema ID có thể được tái sử dụng khi cùng schema được đăng ký ở nhiều subject, nhưng subject version và compatibility policy vẫn là khái niệm riêng. Không nhầm schema ID với version number của subject.
+A schema ID can be reused when the same schema is registered across multiple subjects, but subject versions and compatibility policies remain distinct concepts. Do not confuse a schema ID with a subject's version number.
 
-## 10. Compatibility phụ thuộc định dạng schema
+## 10. Compatibility Depends on Schema Format
 
-Schema Registry hỗ trợ nhiều định dạng; mỗi định dạng có quy tắc tương thích riêng.
+Schema Registry supports multiple formats; each format has its own compatibility rules.
 
 ### 10.1. Avro
 
-Avro sử dụng writer/reader schema resolution. Một số quy tắc quan trọng:
+Avro uses writer/reader schema resolution. Key rules:
 
-- Thêm field vào reader schema thường cần default để đọc dữ liệu cũ không có field đó.
-- Reader có thể bỏ qua field có trong writer nhưng không có trong reader.
-- Avro hỗ trợ một số type promotion, ví dụ int lên long.
-- Alias có thể hỗ trợ một số thay đổi tên.
-- Enum và union có quy tắc resolution riêng.
+- Adding a field to the reader schema usually requires a default to read old data lacking that field.
+- Readers can ignore fields present in the writer but absent from the reader.
+- Avro supports certain type promotions, such as `int` to `long`.
+- Aliases can assist with certain renames.
+- Enums and unions have their own resolution rules.
 
-Ví dụ thêm field với default là thay đổi phổ biến để đạt backward compatibility.
+For example, adding a field with a default is a common way to achieve backward compatibility.
 
 ### 10.2. Protobuf
 
-Protobuf dùng field number trong wire format. Một số nguyên tắc quan trọng:
+Protobuf uses field numbers in its wire format. Key principles:
 
-- Không tái sử dụng field number đã xóa.
-- Khi bỏ field, nên đánh dấu field number và tên vào reserved.
-- Tránh thay đổi field number.
-- Tránh đổi sang wire type không tương thích.
-- Thêm field mới với số field mới thường an toàn hơn việc tái sử dụng field cũ.
+- Never reuse deleted field numbers.
+- When removing a field, mark its field number and name as `reserved`.
+- Avoid changing field numbers.
+- Avoid switching to an incompatible wire type.
+- Adding a new field with a new field number is usually safer than reusing an old field.
 
-Ví dụ:
+Example:
 
 ~~~protobuf
 message Order {
@@ -328,22 +328,22 @@ message Order {
 
 ### 10.3. JSON Schema
 
-JSON Schema compatibility phụ thuộc các keyword và cách validator áp dụng schema, chẳng hạn:
+JSON Schema compatibility depends on keywords and how validators apply schemas, such as:
 
-- required
-- properties
-- additionalProperties
-- type
-- enum
-- oneOf và anyOf
+- `required`
+- `properties`
+- `additionalProperties`
+- `type`
+- `enum`
+- `oneOf` and `anyOf`
 
-Ví dụ, thêm một property tùy chọn thường ít rủi ro hơn thêm property mới vào danh sách required. Tuy nhiên, additionalProperties: false có thể khiến việc thêm field ảnh hưởng consumer/validator cũ. Cần kiểm tra bằng đúng Schema Registry và phiên bản validator.
+For example, adding an optional property is generally less risky than adding a new property to the `required` list. However, `additionalProperties: false` can cause field additions to impact old consumers/validators. Verify with the actual Schema Registry and validator version.
 
-Không suy luận compatibility chỉ từ việc JSON vẫn parse được. JSON hợp lệ về cú pháp chưa chắc hợp lệ theo schema hoặc giữ đúng ý nghĩa nghiệp vụ.
+Do not infer compatibility merely from JSON still parsing. Syntactically valid JSON is not guaranteed to be schema-compatible or preserve business semantics.
 
-## 11. Cấu hình compatibility trong Schema Registry
+## 11. Configuring Compatibility in Schema Registry
 
-Có thể đặt policy cho một subject bằng REST API:
+You can set a policy for a subject via REST API:
 
 ~~~bash
 curl -X PUT \
@@ -352,27 +352,27 @@ curl -X PUT \
   http://localhost:8081/config/orders-value
 ~~~
 
-Đọc cấu hình của subject:
+Read a subject's configuration:
 
 ~~~bash
 curl -X GET \
   http://localhost:8081/config/orders-value
 ~~~
 
-Đọc cấu hình mặc định toàn registry:
+Read the registry-wide default configuration:
 
 ~~~bash
 curl -X GET \
   http://localhost:8081/config
 ~~~
 
-Endpoint và content type có thể thay đổi theo sản phẩm/phiên bản; kiểm tra tài liệu Schema Registry đang triển khai.
+Endpoints and content types may vary by product/version; consult the documentation for your deployed Schema Registry.
 
-Không đặt policy quá rộng cho toàn registry nếu các subject có yêu cầu khác nhau. Có thể đặt global default an toàn rồi override có chủ đích cho từng subject.
+Do not set an overly permissive policy globally if subjects have different requirements. You can set a safe global default and intentionally override per subject.
 
-## 12. Kiểm tra compatibility trước khi đăng ký schema mới
+## 12. Checking Compatibility Before Registering a New Schema
 
-Schema Registry cung cấp API kiểm tra compatibility của schema candidate với subject. Ví dụ endpoint kiểm tra với phiên bản latest:
+Schema Registry provides an API to check a candidate schema's compatibility with a subject. Example endpoint checking against the latest version:
 
 ~~~bash
 curl -X POST \
@@ -381,7 +381,7 @@ curl -X POST \
   http://localhost:8081/compatibility/subjects/orders-value/versions/latest
 ~~~
 
-File request có thể chứa schema candidate theo format API, ví dụ với Avro:
+The request file can hold the candidate schema in the API format, for example with Avro:
 
 ~~~json
 {
@@ -390,113 +390,113 @@ File request có thể chứa schema candidate theo format API, ví dụ với A
 }
 ~~~
 
-Kết quả thường có trường is_compatible và thông tin lỗi nếu không tương thích. Endpoint kiểm tra với latest không tự thay thế kiểm tra transitive nếu muốn xác minh toàn bộ lịch sử; hãy cấu hình policy transitive hoặc dùng endpoint/option tương ứng với phiên bản Registry để kiểm tra theo phạm vi cần thiết.
+The result typically includes an `is_compatible` field and error details if incompatible. Checking against `latest` alone does not automatically substitute for transitive checks when verifying the entire history; configure a transitive policy or use the corresponding endpoint/option for your Registry version to check across the required scope.
 
-Quy trình CI/CD nên:
+CI/CD workflows should:
 
-1. Lấy schema candidate từ source control.
-2. Xác định subject chính xác theo naming strategy.
-3. Đọc compatibility policy hiệu lực.
-4. Gọi API compatibility check.
-5. Chặn merge/release nếu schema không tương thích theo policy.
-6. Chỉ đăng ký schema sau khi kiểm tra thành công.
-7. Chạy contract test với fixture dữ liệu của các phiên bản trước.
+1. Pull the candidate schema from source control.
+2. Identify the exact subject per the naming strategy.
+3. Read the effective compatibility policy.
+4. Call the compatibility check API.
+5. Block merges/releases if the schema is incompatible under the policy.
+6. Register the schema only after checks succeed.
+7. Run contract tests with data fixtures from previous versions.
 
-Kiểm tra schema trước khi deploy producer giúp phát hiện lỗi sớm, nhưng vẫn cần test serializer/deserializer và ứng dụng thật.
+Checking schemas before deploying producers catches bugs early, though testing actual serializers/deserializers and applications remains necessary.
 
-## 13. Quy trình rollout producer và consumer
+## 13. Producer and Consumer Rollout Workflows
 
-Compatibility policy quyết định thứ tự rollout an toàn.
+The compatibility policy dictates the safe rollout order.
 
-### 13.1. Khi dùng BACKWARD
+### 13.1. When Using BACKWARD
 
-Vì consumer mới đọc được dữ liệu cũ:
+Because new consumers can read old data:
 
-1. Deploy consumer mới.
-2. Xác nhận consumer mới đọc dữ liệu đang tồn tại.
-3. Deploy producer mới phát schema mới.
-4. Theo dõi lỗi deserialize và lag.
+1. Deploy new consumers.
+2. Verify new consumers read existing data.
+3. Deploy new producers emitting the new schema.
+4. Monitor deserialization errors and lag.
 
-Đây là chiến lược consumer-first.
+This is the consumer-first strategy.
 
-### 13.2. Khi dùng FORWARD
+### 13.2. When Using FORWARD
 
-Vì consumer cũ đọc được dữ liệu mới:
+Because old consumers can read new data:
 
-1. Xác nhận consumer cũ đọc được record theo schema mới.
-2. Deploy producer mới.
-3. Theo dõi consumer cũ trong giai đoạn chuyển tiếp.
-4. Deploy consumer mới sau đó.
+1. Verify old consumers can read records formatted under the new schema.
+2. Deploy new producers.
+3. Monitor old consumers during the transition period.
+4. Deploy new consumers afterward.
 
-Đây là chiến lược producer-first.
+This is the producer-first strategy.
 
-### 13.3. Khi dùng FULL
+### 13.3. When Using FULL
 
-Cả consumer mới đọc dữ liệu cũ và consumer cũ đọc dữ liệu mới. Rollout linh hoạt hơn, nhưng vẫn cần kiểm tra logic nghiệp vụ và các phiên bản thực tế đang chạy.
+New consumers read old data and old consumers read new data. Rollouts are more flexible, though business logic and actually running versions must still be tested.
 
-### 13.4. Khi cần replay lịch sử
+### 13.4. When History Replay Is Needed
 
-Nếu consumer mới có thể replay record từ nhiều phiên bản schema, hãy đánh giá BACKWARD_TRANSITIVE. Nếu cần consumer cũ đọc dữ liệu mới từ producer mới qua nhiều thế hệ, hãy đánh giá FORWARD_TRANSITIVE.
+If new consumers may replay records across multiple schema versions, evaluate `BACKWARD_TRANSITIVE`. If old consumers need to read new data from new producers across multiple generations, evaluate `FORWARD_TRANSITIVE`.
 
-FULL_TRANSITIVE phù hợp khi cần cả hai hướng trên toàn bộ lịch sử, nhưng cũng giới hạn các thay đổi phá vỡ compatibility mạnh hơn.
+`FULL_TRANSITIVE` fits when both directions are required across the entire history, though it restricts breaking changes more tightly.
 
-## 14. Compatibility không bảo đảm đúng nghĩa nghiệp vụ
+## 14. Compatibility Does Not Guarantee Business Semantics
 
-Một schema có thể tương thích về cấu trúc nhưng thay đổi ý nghĩa field.
+A schema can be structurally compatible while altering field meanings.
 
-Ví dụ:
+For example:
 
-- amount trước đây là VND, nay lại được ghi bằng USD nhưng vẫn dùng kiểu double.
-- status="PAID" được diễn giải thành "đã yêu cầu thanh toán" thay vì "đã thanh toán thành công".
-- Timestamp trước đây là milliseconds, nay chuyển thành seconds nhưng vẫn dùng kiểu long.
-- customerId giữ nguyên kiểu string nhưng thay đổi namespace hoặc quy tắc định danh.
+- `amount` was previously VND and is now written in USD while still using `double`.
+- `status="PAID"` is reinterpreted as "payment requested" instead of "payment succeeded".
+- Timestamps were milliseconds and switch to seconds while still using `long`.
+- `customerId` keeps type `string` yet changes namespace or identifier rules.
 
-Schema compatibility có thể không phát hiện các thay đổi ngữ nghĩa này. Cần contract test, tài liệu event, semantic versioning hoặc event type/version mới khi ý nghĩa thay đổi không tương thích.
+Schema compatibility checks may not detect these semantic changes. Use contract tests, event documentation, semantic versioning, or new event types/versions when meanings change incompatibly.
 
-Không dùng compatibility check như bằng chứng duy nhất rằng release an toàn. Nó kiểm tra khả năng đọc theo quy tắc schema, không xác minh toàn bộ hành vi ứng dụng.
+Do not treat a passing compatibility check as sole proof that a release is safe. It checks readability under schema rules, not full application behavior.
 
-## 15. Khi cần breaking change
+## 15. When a Breaking Change Is Necessary
 
-Nếu thay đổi không thể giữ backward/forward compatibility, có thể dùng một kế hoạch migration có kiểm soát:
+If a change cannot preserve backward/forward compatibility, use a controlled migration plan:
 
-- Tạo event type hoặc subject mới cho hợp đồng mới.
-- Có thể tạo topic version mới nếu ranh giới hợp đồng cần tách rõ.
-- Triển khai consumer mới đọc cả dữ liệu cũ và mới hoặc chạy hai pipeline song song.
-- Nếu cần, dùng adapter/upcaster để chuyển schema cũ sang model nội bộ mới.
-- Chuyển producer sang hợp đồng mới sau khi consumer sẵn sàng.
-- Theo dõi và dừng luồng cũ sau khi hết retention/replay horizon và các consumer cũ đã được gỡ bỏ.
+- Create a new event type or subject for the new contract.
+- Optionally create a new topic version if contract boundaries need clear separation.
+- Deploy new consumers reading both old and new data, or run two pipelines in parallel.
+- If needed, use an adapter/upcaster to transform old schemas into the new internal model.
+- Switch producers to the new contract after consumers are ready.
+- Monitor and decommission the old stream once the retention/replay horizon has passed and old consumers are retired.
 
-Không chỉnh sửa lịch sử đã ghi để làm cho schema mới "trông tương thích". Event lịch sử phải được đọc theo writer schema đã dùng khi nó được tạo.
+Do not rewrite written history to make a new schema "look compatible". Historical events must be read using the writer schema that was used when they were created.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Schema mới bị từ chối | Không tương thích theo policy của subject | Xem lỗi Registry và kiểm tra reader/writer direction |
-| CI pass nhưng consumer replay lịch sử lỗi | Chỉ kiểm tra latest, trong khi cần transitive | Dùng BACKWARD_TRANSITIVE hoặc test mọi schema lịch sử |
-| Producer mới chạy được nhưng consumer cũ lỗi | Chọn BACKWARD nhưng rollout producer-first | Kiểm tra FORWARD hoặc đổi thứ tự rollout |
-| Consumer mới không đọc được record cũ | Chỉ kiểm tra FORWARD | Kiểm tra BACKWARD và writer schema lịch sử |
-| Subject có policy khác global | Subject-level override | Đọc cấu hình của đúng subject |
-| Key schema thay đổi nhưng value schema không đổi | Đang kiểm tra nhầm subject | Kiểm tra subject key và subject value tương ứng |
-| JSON parse được nhưng deserialize/schema validation thất bại | Cú pháp JSON không đồng nghĩa schema-compatible | Kiểm tra JSON Schema và validator |
-| Protobuf không tương thích sau khi xóa field | Field number được tái sử dụng hoặc wire type thay đổi | Reserve số và tên field đã xóa |
-| Schema tương thích nhưng nghiệp vụ sai | Ý nghĩa field thay đổi mà cấu trúc không đổi | Contract test và version event/semantics |
+| New schema rejected | Incompatible under the subject's policy | Check Registry error and inspect reader/writer direction |
+| CI passes yet consumer history replay fails | Only checked `latest` when transitive was needed | Use `BACKWARD_TRANSITIVE` or test every historical schema |
+| New producer works yet old consumer fails | Selected `BACKWARD` but rolled out producer-first | Check `FORWARD` or change rollout order |
+| New consumer cannot read old records | Only checked `FORWARD` | Check `BACKWARD` and historical writer schemas |
+| Subject has a different policy than global | Subject-level override | Read configuration of the specific subject |
+| Key schema changed yet value schema unchanged | Checking the wrong subject | Check the corresponding key subject and value subject |
+| JSON parses yet deserialization/schema validation fails | JSON syntax does not equal schema-compatible | Inspect JSON Schema and validator |
+| Protobuf incompatible after deleting field | Field number reused or wire type changed | Reserve number and name of deleted field |
+| Schema compatible yet business logic wrong | Field meaning changed without structural change | Contract tests and event/semantic versioning |
 
-## 17. Checklist chọn compatibility policy
+## 17. Checklist for Choosing a Compatibility Policy
 
-- [ ] Đã xác định writer schema và reader schema trong từng hướng.
-- [ ] Đã phân biệt BACKWARD, FORWARD và FULL.
-- [ ] Đã xác định kiểm tra latest hay tất cả phiên bản trước.
-- [ ] Policy transitive phù hợp với retention và replay horizon.
-- [ ] Đã kiểm tra đúng subject theo naming strategy.
-- [ ] Đã kiểm tra subject-level override và global default.
-- [ ] Thay đổi Avro có default/alias/type promotion phù hợp.
-- [ ] Protobuf không tái sử dụng field number và đã reserve field bị xóa.
-- [ ] JSON Schema được kiểm tra với required/properties/additionalProperties thực tế.
-- [ ] CI gọi compatibility API trước khi đăng ký hoặc phát schema mới.
-- [ ] Đã test consumer với fixture từ các phiên bản schema cũ.
-- [ ] Thứ tự rollout producer/consumer phù hợp hướng compatibility.
-- [ ] Đã kiểm tra semantic contract, không chỉ cấu trúc schema.
-- [ ] Breaking change có kế hoạch migration và replay riêng.
+- [ ] Identified writer schema and reader schema in each direction.
+- [ ] Distinguished `BACKWARD`, `FORWARD`, and `FULL`.
+- [ ] Determined whether checks target `latest` or all prior versions.
+- [ ] Transitive policy aligns with retention and replay horizon.
+- [ ] Verified the right subject per the naming strategy.
+- [ ] Checked subject-level overrides and global defaults.
+- [ ] Avro changes have appropriate defaults/aliases/type promotions.
+- [ ] Protobuf does not reuse field numbers and reserves deleted fields.
+- [ ] JSON Schema tested against actual `required`/`properties`/`additionalProperties`.
+- [ ] CI calls the compatibility API before registering or publishing new schemas.
+- [ ] Tested consumers with fixtures from older schema versions.
+- [ ] Producer/consumer rollout order aligns with compatibility direction.
+- [ ] Verified semantic contract, not just schema structure.
+- [ ] Breaking changes have dedicated migration and replay plans.
 
-BACKWARD, FORWARD và FULL mô tả hướng reader/writer mà các phiên bản schema hỗ trợ. TRANSITIVE mở rộng phép kiểm tra từ phiên bản gần nhất sang toàn bộ lịch sử của subject. Chọn đúng policy cần dựa trên thứ tự rollout, phiên bản consumer còn hoạt động và thời gian dữ liệu phải replay được. Schema Registry giúp chặn nhiều thay đổi cấu trúc không an toàn, nhưng contract test và kiểm tra ý nghĩa nghiệp vụ vẫn cần thiết để bảo đảm producer, consumer và dữ liệu lịch sử cùng hoạt động đúng.
+`BACKWARD`, `FORWARD`, and `FULL` describe the reader/writer directions supported across schema versions. `TRANSITIVE` extends the check from the most recent version to the entire subject history. Choosing the right policy depends on rollout order, active consumer versions, and how long data must remain replayable. Schema Registry helps block many unsafe structural changes, while contract tests and business semantics reviews remain essential to keep producers, consumers, and historical data working properly together.

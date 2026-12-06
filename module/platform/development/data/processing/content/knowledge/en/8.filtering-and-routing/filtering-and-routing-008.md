@@ -1,69 +1,69 @@
-# Lấy mẫu có thể lặp lại bằng hạt giống xác định
+# Reproducible Sampling with a Deterministic Seed
 
-> **Chương:** Lọc và định tuyến  
+> **Chapter:** Filtering and Routing  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Chọn một phần dữ liệu theo quy tắc có thể tái lập, biết rõ seed bảo đảm điều gì, và tránh để thứ tự nhận, số worker, bản ghi trùng hoặc thay đổi hợp đồng làm lệch mẫu.
+> **Focus:** Selecting a subset of data via reproducible rules, understanding exactly what a seed guarantees, and preventing ingestion order, worker count, duplicate records, or contract changes from skewing the sample.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **lấy mẫu (sampling)**, **hạt giống (seed)**, **bộ sinh số giả ngẫu nhiên (PRNG)** và sự khác biệt giữa **lặp lại được** với **ngẫu nhiên thật**.
-2. Phân biệt **lấy mẫu kích thước cố định**, **lấy mẫu Bernoulli theo xác suất**, **lấy mẫu dựa trên hàm băm ổn định** và **lấy mẫu theo tầng**.
-3. Chỉ ra vì sao cùng seed vẫn có thể cho mẫu khác khi thay đổi thứ tự dữ liệu, điều kiện lọc, khóa, cách phân vùng, thuật toán hoặc số lần gọi bộ sinh.
-4. Cài đặt ví dụ Java 17 bằng **Collections, Stream API, `Random`, `MessageDigest`**; kiểm tra bất biến loại trùng và tính lặp lại.
-5. Thiết kế hợp đồng lấy mẫu có thể kiểm chứng cho batch, streaming và xử lý phân tán, bao gồm state, cửa sổ thời gian, lỗi, backpressure, tài nguyên và tính đúng đắn kết quả.
+1. Explain **sampling**, **seeds**, **pseudorandom number generators (PRNGs)**, and the difference between **reproducible** and **truly random**.
+2. Distinguish **fixed-size sampling**, **probabilistic Bernoulli sampling**, **stable hash-based sampling**, and **stratified sampling**.
+3. Explain why the same seed can still yield different samples when data order, filter conditions, keys, partitioning, algorithms, or generator call counts change.
+4. Implement Java 17 examples using **Collections, the Stream API, `Random`, and `MessageDigest`**; verify deduplication and reproducibility invariants.
+5. Design verifiable sampling contracts for batch, streaming, and distributed processing, covering state, time windows, errors, backpressure, resources, and result correctness.
 
-## 1. Vì sao pipeline cần lấy mẫu?
+## 1. Why Do Pipelines Need Sampling?
 
-Một hệ thống có hàng triệu bản ghi bán hàng mỗi ngày có thể cần lấy một phần dữ liệu để:
+A system with millions of daily sales records may need a subset of data to:
 
-- Kiểm thử logic lọc, chuẩn hóa, biến đổi hoặc join trên tập nhỏ có thể chạy lại.
-- Kiểm tra chất lượng dữ liệu bằng một mẫu khảo sát có phương pháp.
-- Phân tích xu hướng sơ bộ khi ngân sách xử lý có hạn.
-- Chia đối tượng vào nhóm phân tích/thử nghiệm ổn định theo một khóa.
-- Ghi trace, log hoặc dữ liệu gỡ lỗi theo tỷ lệ đã định để kiểm soát chi phí.
+- Test filtering, normalization, transformation, or join logic on a small, re-runnable dataset.
+- Audit data quality via a methodical inspection sample.
+- Analyze preliminary trends when processing budget is limited.
+- Assign subjects stably into analysis/experimentation cohorts by a key.
+- Capture traces, logs, or debug payloads at a set rate to control cost.
 
-Nhưng **lấy mẫu không tự bảo đảm kết quả đại diện cho toàn bộ dữ liệu**. Một mẫu 10% chỉ cho phép thực hiện những suy luận thống kê phù hợp với cách chọn mẫu; không thể dùng tổng của 10% giao dịch rồi gọi đó là tổng doanh thu toàn hệ thống.
+However, **sampling does not automatically make results representative of the entire dataset**. A 10% sample only supports statistical inferences matching how the sample was drawn; you cannot sum 10% of transactions and call that total system revenue.
 
-Đặc biệt, trong **DATA_PROCESSING**, việc lấy mẫu chỉ là **một quyết định định tuyến/lọc có chủ đích** giữa các công đoạn **chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp**. Nó không được âm thầm thay thế dữ liệu bắt buộc cho đối soát tài chính, cập nhật tồn kho hoặc các pipeline cần xử lý đủ sự kiện.
+Specifically, in **DATA_PROCESSING**, sampling is **an intentional routing/filtering decision** among **normalization, filtering, transformation, grouping, join, and aggregation** stages. It must never silently replace required data for financial reconciliation, inventory updates, or pipelines requiring complete event processing.
 
-### 1.1. “Có thể lặp lại” có nghĩa gì?
+### 1.1. What Does "Reproducible" Mean?
 
-Một kết quả lấy mẫu được gọi là **tái lập được (reproducible)** khi ta có thể khôi phục cùng tập phần tử, với cùng các điều kiện đầu vào đã công bố:
+A sampling result is **reproducible** when the exact same set of elements can be reconstructed under the same published input conditions:
 
 \[
 \operatorname{Sample}(D, C, A, s)=S
 \]
 
-Trong đó:
+Where:
 
-- \(D\): tập dữ liệu cùng **phiên bản và nội dung**;
-- \(C\): hợp đồng tiền xử lý, quy tắc lọc, khóa và phạm vi lấy mẫu;
-- \(A\): thuật toán lấy mẫu, bao gồm cả thứ tự duyệt và cách kết hợp kết quả;
-- \(s\): seed cố định;
-- \(S\): mẫu kết quả.
+- \(D\): dataset with fixed **version and contents**;
+- \(C\): preprocessing contract, filter rules, keys, and sampling scope;
+- \(A\): sampling algorithm, including traversal order and result merging;
+- \(s\): fixed seed;
+- \(S\): resulting sample.
 
-Một cách nói chính xác là: **seed là một thành phần trong hợp đồng tái lập, không phải toàn bộ hợp đồng**.
+Accurately put: **a seed is one component of a reproducibility contract, not the entire contract**.
 
-## 2. Seed vận hành như thế nào?
+## 2. How Does a Seed Work?
 
-Phần lớn thư viện xử lý dữ liệu dùng bộ sinh số **giả ngẫu nhiên**: từ một trạng thái ban đầu, nó tạo ra dãy số có vẻ ngẫu nhiên nhưng tuân theo thuật toán xác định.
+Most data-processing libraries use **pseudorandom** number generators: from an initial state, they generate a seemingly random sequence that follows a deterministic algorithm.
 
 ~~~mermaid
 flowchart LR
-    A["Seed = 20261129"] --> B["PRNG xác định"]
-    B --> C["Lần gọi 1: r1"]
-    C --> D["Lần gọi 2: r2"]
-    D --> E["Lần gọi 3: r3"]
-    F["Dữ liệu theo thứ tự đã cố định"] --> G["Áp dụng dãy số vào bản ghi"]
+    A["Seed = 20261129"] --> B["Deterministic PRNG"]
+    B --> C["Draw 1: r1"]
+    C --> D["Draw 2: r2"]
+    D --> E["Draw 3: r3"]
+    F["Data in fixed order"] --> G["Apply sequence to records"]
     C --> G
     D --> G
     E --> G
-    G --> H["Mẫu có thể tái lập"]
+    G --> H["Reproducible sample"]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 long seed = 20261129L;
@@ -74,34 +74,34 @@ boolean sameFirstDraw =
     first.nextInt(1000) == second.nextInt(1000); // true
 ~~~
 
-Hai đối tượng `Random` mới, cùng seed, cùng **trình tự gọi phương thức** tạo ra cùng chuỗi giá trị theo thuật toán của `java.util.Random`.
+Two fresh `Random` instances with the same seed and the same **sequence of method calls** produce the exact same sequence of values under `java.util.Random`'s algorithm.
 
-Nhưng nếu một chương trình gọi `nextInt()` thêm một lần cho bản ghi bị lỗi, mọi phép rút thăm sau đó có thể nhận **phần tử khác trong dãy**. Tương tự, cùng chuỗi số gắn vào các bản ghi theo **thứ tự khác nhau** có thể cho tập bản ghi được chọn khác.
+However, if a program calls `nextInt()` one extra time for an invalid record, every subsequent draw may hit a **different element in the sequence**. Likewise, pairing the same number sequence with records in a **different order** can select a different set of records.
 
-**Không tạo `new Random()` không seed khi yêu cầu tái lập.** Và đừng tạo lại `new Random(seed)` bên trong predicate của từng bản ghi: việc đó có thể khiến mọi bản ghi nhận cùng lần rút thăm đầu tiên, tạo cách lấy mẫu sai mong muốn.
+**Never instantiate an unseeded `new Random()` when reproducibility is required.** And never instantiate `new Random(seed)` inside a per-record predicate: doing so gives every record the exact same first draw, producing broken sampling behavior.
 
-### 2.1. Seed không thay thế tiêu chí chọn mẫu
+### 2.1. A Seed Does Not Replace Selection Criteria
 
-| Quyết định | Ví dụ | Seed có quyết định thay không? |
+| Decision | Example | Does the Seed Decide This? |
 | --- | --- | --- |
-| **Đơn vị chọn** | Một bản ghi, một sự kiện duy nhất, một khách hàng hay một đơn hàng | **Không** |
-| **Tập đủ điều kiện** | Chỉ giao dịch hợp lệ và đã thanh toán | **Không** |
-| **Số lượng/tỷ lệ** | Chính xác 100 bản ghi hoặc kỳ vọng 10% | **Không** |
-| **Thuật toán** | Shuffle, Bernoulli, băm theo khóa, reservoir | **Không** |
-| **Thứ tự dữ liệu** | Sắp theo `eventId` trước khi shuffle | **Không** |
-| **Kết quả rút thăm** | Dãy số giả ngẫu nhiên dùng để chọn phần tử | **Có tác động trực tiếp** |
+| **Selection unit** | A row, a unique event, a customer, or an order | **No** |
+| **Eligible population** | Only valid and paid transactions | **No** |
+| **Count/rate** | Exactly 100 records or expected 10% | **No** |
+| **Algorithm** | Shuffle, Bernoulli, key hashing, reservoir | **No** |
+| **Data order** | Sort by `eventId` before shuffling | **No** |
+| **Draw outcomes** | Pseudorandom number sequence used to select items | **Directly affected** |
 
-## 3. Ba cách lấy mẫu thường gặp
+## 3. Three Common Sampling Approaches
 
-### 3.1. Lấy mẫu kích thước cố định không hoàn lại
+### 3.1. Fixed-Size Sampling Without Replacement
 
-Cho \(N\) phần tử đủ điều kiện, muốn chọn chính xác \(k\) phần tử khác nhau:
+Given \(N\) eligible items, select exactly \(k\) distinct items:
 
 \[
 0 \le k \le N,\qquad |S|=k
 \]
 
-Với một danh sách đã xác định thứ tự, có thể xáo trộn một **bản sao** bằng bộ sinh số có seed rồi lấy \(k\) phần tử đầu:
+For an ordered list, you can shuffle a **copy** with a seeded generator and take the first \(k\) items:
 
 ~~~java
 static <T> List<T> sampleFixedSize(
@@ -115,18 +115,18 @@ static <T> List<T> sampleFixedSize(
 }
 ~~~
 
-Với **cùng thứ tự danh sách, seed, thuật toán và phiên bản thực thi tương thích**, chương trình trên cho cùng mẫu.
+With the **same list order, seed, algorithm, and compatible runtime version**, this code produces the same sample.
 
-Tuy nhiên:
+However:
 
 ~~~text
-Lần 1: dữ liệu [A, B, C, D, E] → gắn dãy vị trí sau shuffle
-Lần 2: dữ liệu [E, D, C, B, A] → cùng seed, nhưng phần tử ở các vị trí khác
+Run 1: data [A, B, C, D, E] → maps post-shuffle positions
+Run 2: data [E, D, C, B, A] → same seed, yet elements sit at different positions
 ~~~
 
-**Cùng seed không bảo đảm cùng ID được chọn** nếu thứ tự đầu vào khác. Một cách khắc phục cho batch là **loại trùng theo khóa, chuẩn hóa và sắp thứ tự ổn định theo khóa trước khi shuffle**.
+**The same seed does not guarantee the same IDs are selected** if input order differs. One fix for batch is to **deduplicate by key, normalize, and sort stably by key before shuffling**.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Sale> canonical = new ArrayList<>(eligible);
@@ -135,11 +135,11 @@ Collections.shuffle(canonical, new Random(seed));
 List<Sale> sample = canonical.subList(0, k);
 ~~~
 
-Đây là đoạn mã minh họa; `Sale` phải có `eventId` được xác định duy nhất và chuẩn hóa theo hợp đồng. Thêm bản ghi mới hoặc thay đổi tập đủ điều kiện vẫn có thể làm **mẫu cố định \(k\)** thay đổi, kể cả khi seed không đổi.
+This is an illustrative snippet; `Sale` must have a uniquely defined and contract-normalized `eventId`. Adding new records or changing the eligible set can still change the **fixed-\(k\) sample**, even when the seed stays unchanged.
 
-### 3.2. Lấy mẫu Bernoulli: xác suất chọn độc lập
+### 3.2. Bernoulli Sampling: Independent Selection Probability
 
-Với xác suất \(p\) trong khoảng \([0,1]\), từng phần tử được chọn khi một lần rút thăm nhỏ hơn \(p\):
+Given probability \(p\) in \([0,1]\), each element is selected when a draw falls below \(p\):
 
 ~~~java
 Random rng = new Random(seed);
@@ -148,163 +148,163 @@ List<Sale> sampled = eligible.stream()
     .toList();
 ~~~
 
-Đoạn mã trên là cách minh họa **tuần tự trên một danh sách có thứ tự ổn định**. Tránh dùng bộ sinh chung có trạng thái thay đổi như vậy trong **parallel stream**: thứ tự gọi và ánh xạ số ngẫu nhiên vào phần tử có thể khác theo lịch chạy.
+This snippet illustrates **sequential execution over a stably ordered list**. Avoid using a shared mutable generator like this in a **parallel stream**: call order and which random number pairs with which element vary with thread scheduling.
 
-Nếu có \(N\) phần tử đủ điều kiện và mỗi phần tử được lấy độc lập với xác suất \(p\):
+With \(N\) eligible items each drawn independently with probability \(p\):
 
 \[
 E[|S|]=Np
 \]
 
-Kích thước mẫu **không được bảo đảm bằng \(Np\)**. Chẳng hạn 5 giao dịch với \(p=0{,}25\) có **kỳ vọng 1,25 giao dịch**, không có nghĩa mỗi lần chạy phải chọn một hoặc hai giao dịch.
+Sample size is **not guaranteed to equal \(Np\)**. For example, 5 transactions at \(p=0.25\) have an **expected count of 1.25 transactions**, which does not mean every run picks one or two transactions.
 
-Với một phiên bản Bernoulli độc lập lý tưởng, xác suất không chọn phần tử nào là:
+Under ideal independent Bernoulli trials, the probability of selecting zero items is:
 
 \[
 P(|S|=0)=(1-p)^N
 \]
 
-Ở \(N=5,p=0{,}25\), giá trị là \(0{,}75^5 \approx 23{,}73\%\). Đây là lý do không nên dùng lấy mẫu theo tỷ lệ khi nghiệp vụ **bắt buộc có đúng \(k\) bản ghi**.
+At \(N=5,p=0.25\), this is \(0.75^5 \approx 23.73\%\). That is why proportional sampling should not be used when the business **strictly requires exact \(k\) records**.
 
-### 3.3. Lấy mẫu theo khóa băm ổn định
+### 3.3. Stable Hash-Key Sampling
 
-Một cách khác là biến **seed + khóa ổn định của bản ghi** thành một giá trị băm xác định:
+Another approach turns **seed + stable record key** into a deterministic hash value:
 
 \[
 h(e)=H(\operatorname{encode}(s,e.key))
 \]
 
-Sau đó chọn nếu giá trị băm thuộc một miền có tỷ lệ \(p\) cố định. Nếu dùng 64 bit không dấu và \(p=25\%\):
+Then select if the hash falls in a range of proportion \(p\). Using unsigned 64-bit values and \(p=25\%\):
 
 \[
-\text{chọn}(e) \iff
+\text{select}(e) \iff
 \operatorname{unsigned64}(h(e)) < 2^{62}
 \]
 
-Khi dùng thuật toán băm ổn định có phân bố tốt và mã hóa đầu vào cố định:
+With a well-distributed stable hash algorithm and fixed input encoding:
 
-- Quyết định cho **một khóa** không phụ thuộc thứ tự nhận các khóa khác.
-- Cùng khóa, cùng seed, cùng quy tắc mã hóa luôn nhận **cùng quyết định**.
-- Chia lại các partition hoặc thêm worker không tự làm thay đổi quyết định chọn theo khóa.
-- Với xác suất 25%, số lượng được chọn **không bắt buộc bằng 25%** ở một tập dữ liệu nhỏ.
+- The decision for **one key** does not depend on the arrival order of other keys.
+- Same key, same seed, same encoding always yields the **same decision**.
+- Repartitioning or adding workers does not change per-key selection decisions.
+- At 25% probability, the selected count is **not guaranteed to equal 25%** on a small dataset.
 
-**SHA-256 ở đây dùng để tạo điểm số ổn định**, không phải để bảo mật dữ liệu hay ẩn danh hóa người dùng. Nếu người tham gia có thể chủ động lựa chọn khóa để thao túng việc được chọn, nên cân nhắc hàm băm có khóa như HMAC và quản trị khóa thích hợp.
+**SHA-256 here produces stable scores**, not data security or user anonymization. If participants can choose keys to game selection, consider keyed hashes like HMAC with proper key management.
 
 ~~~mermaid
 flowchart TD
-    A["Sự kiện đã validate + dedup"] --> B["Khóa nghiệp vụ ổn định"]
-    B --> C["Mã hóa (seed, chiều dài khóa, bytes khóa)"]
+    A["Validated + deduped event"] --> B["Stable business key"]
+    B --> C["Encode (seed, key length, key bytes)"]
     C --> D["SHA-256"]
-    D --> E["Lấy 64 bit đầu ở dạng unsigned"]
-    E --> F{"Điểm nhỏ hơn ngưỡng?"}
-    F -->|Có| G["SAMPLED"]
-    F -->|Không| H["NOT_SAMPLED"]
+    D --> E["Take first 64 bits as unsigned"]
+    E --> F{"Score below threshold?"}
+    F -->|Yes| G["SAMPLED"]
+    F -->|No| H["NOT_SAMPLED"]
 ~~~
 
-### 3.4. Cần đúng \(k\) bản ghi nhưng vẫn độc lập thứ tự?
+### 3.4. Need Exactly \(k\) Records Yet Still Order-Independent?
 
-Có thể gán điểm băm ổn định cho mỗi khóa rồi chọn **\(k\) khóa có điểm nhỏ nhất**, dùng khóa làm tiêu chí phụ để phá hòa:
+Assign a stable hash score to each key, then pick the **\(k\) keys with lowest scores**, using the key as a tie-breaker:
 
 ~~~text
 score = hash64(seed, canonicalKey)
-thứ tự = (unsignedScore tăng dần, canonicalKey tăng dần)
-chọn k phần tử đầu trong thứ tự
+order = (unsignedScore ascending, canonicalKey ascending)
+take first k elements in order
 ~~~
 
-Lúc này, cùng **tập dữ liệu đủ điều kiện**, cùng seed, thuật toán và khóa sẽ cho cùng **top-k** dù thứ tự đầu vào khác. Nhưng nếu **thêm bản ghi mới có điểm thấp hơn một phần tử đang được chọn**, thành viên mẫu có thể thay đổi.
+Now the same **eligible dataset**, seed, algorithm, and keys produce the exact same **top-k** regardless of input order. Still, if **a new record arrives with a lower score than a currently selected item**, sample membership can change.
 
-Với dữ liệu lớn hoặc phân tán, có thể giữ một **heap top-k có giới hạn** thay vì sort toàn bộ tập. Việc hợp nhất top-k cục bộ chỉ đúng khi các partition áp dụng **cùng quy tắc điểm và phá hòa**, và các khóa trùng đã được xử lý theo hợp đồng.
+For large or distributed datasets, maintain a **bounded top-k heap** instead of sorting the entire set. Merging local top-k sets is valid only when partitions apply the **exact same scoring and tie-breaking rules** and duplicate keys have already been handled per contract.
 
-## 4. Các quyết định nghiệp vụ phải chốt trước khi lấy mẫu
+## 4. Business Decisions to Lock Down Before Sampling
 
-### 4.1. Mẫu của cái gì: dòng, sự kiện, đơn hay khách hàng?
+### 4.1. Sample of What: Rows, Events, Orders, or Customers?
 
-Giả sử mỗi khách hàng có nhiều đơn, mỗi đơn lại có nhiều dòng sản phẩm:
+Suppose each customer has multiple orders, and each order has multiple line items:
 
-| Đơn vị lấy mẫu | Khóa ví dụ | Hệ quả |
+| Sampling Unit | Example Key | Consequence |
 | --- | --- | --- |
-| **Lần nhận (record/attempt)** | `sourcePosition` | Một sự kiện retry nhiều lần có thể tăng cơ hội xuất hiện |
-| **Sự kiện duy nhất** | `eventId` hoặc `(source,eventId)` | Phù hợp nếu muốn mỗi sự kiện có cùng cơ hội |
-| **Đơn hàng** | `orderId` | Tất cả dòng trong một đơn có cùng quyết định chọn |
-| **Khách hàng** | `customerId` | Các sự kiện cùng khách hàng nằm cùng nhóm mẫu |
-| **Cửa sổ/nhóm** | `(windowId, groupKey)` | Dùng khi chọn mẫu theo kỳ hoặc theo tầng |
+| **Delivery (record/attempt)** | `sourcePosition` | An event retried many times gets higher chance of appearing |
+| **Unique event** | `eventId` or `(source,eventId)` | Appropriate when every event needs equal chance |
+| **Order** | `orderId` | All line items in an order share the same selection decision |
+| **Customer** | `customerId` | Events from the same customer fall in the same sample group |
+| **Window/group** | `(windowId, groupKey)` | Used when sampling by period or stratum |
 
-**Không được lấy mẫu theo số lần nhận nếu mục tiêu là sự kiện duy nhất**, vì một sự kiện được retry 10 lần sẽ có trọng số khác một sự kiện chỉ nhận một lần. Với thử nghiệm trên khách hàng, chọn độc lập theo `eventId` có thể khiến một khách hàng ở nhiều nhóm thử nghiệm; cần chọn theo khóa khách hàng đã được xác nhận.
+**Do not sample by delivery count when the target is unique events**, because an event retried 10 times gets different weight from an event delivered once. For customer experiments, sampling independently by `eventId` can split one customer across multiple test groups; sample by a verified customer key instead.
 
-### 4.2. Sampling diễn ra trước hay sau validation/filter?
+### 4.2. Does Sampling Happen Before or After Validation/Filtering?
 
-Với một pipeline doanh thu, một trình tự phù hợp có thể là:
+For a revenue pipeline, a sensible sequence is:
 
 ~~~mermaid
 flowchart LR
     A["Input"] --> B["Decode + normalize"]
     B --> C{"Validate?"}
-    C -->|Sai| X["Quarantine + lý do"]
-    C -->|Đúng| D["Dedup theo eventId"]
+    C -->|Invalid| X["Quarantine + reason"]
+    C -->|Valid| D["Dedup by eventId"]
     D --> E["Business filter"]
-    E -->|Ngoài phạm vi| F["OUT_OF_SCOPE"]
-    E -->|Trong phạm vi| G["Sample theo khóa/seed"]
-    G --> H["SAMPLED: phân tích phụ trợ"]
-    G --> I["NOT_SAMPLED: đếm riêng"]
+    E -->|Out of scope| F["OUT_OF_SCOPE"]
+    E -->|In scope| G["Sample by key/seed"]
+    G --> H["SAMPLED: auxiliary analysis"]
+    G --> I["NOT_SAMPLED: count separately"]
 ~~~
 
-**Điều quan trọng:** Những công đoạn tính doanh thu bắt buộc có dữ liệu đầy đủ không được **tự động thay đầu vào bằng nhánh `SAMPLED`**. Có thể rẽ một nhánh phụ lấy mẫu để gỡ lỗi hoặc khảo sát, trong khi đường nghiệp vụ chính vẫn xử lý mọi sự kiện hợp lệ.
+**Important:** Stages computing official revenue requiring complete data must never **silently replace their input with the `SAMPLED` branch**. You can fork a sampled side branch for debugging or exploration while the main business path processes all valid events.
 
-Nếu đổi thứ tự từ *business filter → sample* thành *sample → business filter*, mẫu cuối có thể nhỏ hơn và phân bố khác, nhất là khi tỷ lệ đạt điều kiện khác nhau giữa nhóm. Hợp đồng cần nêu rõ **tập đủ điều kiện** và vị trí đặt công đoạn.
+Switching from *business filter → sample* to *sample → business filter* can shrink the final sample and alter its distribution, especially when eligibility rates differ across groups. The contract must specify the **eligible population** and stage placement.
 
-### 4.3. Seed không sửa được sai lệch do chọn mẫu
+### 4.3. Seeds Do Not Fix Sampling Bias
 
-Một mẫu nhất quán vẫn có thể thiên lệch nếu nguồn đã thiếu dữ liệu, chỉ nhận một số kênh hoặc khóa được phân bố không đồng đều. Cần làm rõ:
+A consistent sample can still be biased if the source already misses data, covers only certain channels, or has uneven key distribution. Clarify:
 
-- Mục tiêu là **kiểm thử có thể tái lập**, **thống kê đại diện**, **quan sát vận hành** hay **chia nhóm ổn định**?
-- Các nhóm quan trọng (kênh WEB/STORE, khu vực, loại giao dịch) có cần **mức lấy mẫu riêng**?
-- Có yêu cầu bắt buộc về kích thước mẫu tối thiểu mỗi nhóm không?
-- Sẽ ước lượng chỉ số tổng thể từ mẫu bằng phương pháp nào và với trọng số nào?
+- Is the goal **reproducible testing**, **representative statistics**, **operational observability**, or **stable cohort assignment**?
+- Do key subgroups (WEB/STORE channels, regions, transaction types) need **separate sampling rates**?
+- Is there a mandatory minimum sample size per group?
+- How will population metrics be estimated from the sample and with what weights?
 
-Khi dùng **lấy mẫu theo tầng (stratified sampling)**, có thể chia theo `channel`, sau đó lấy một số lượng hoặc tỷ lệ riêng cho mỗi tầng. Để tái lập, phải cố định **thứ tự tầng, seed hoặc seed dẫn xuất theo tầng, định nghĩa tầng và quy tắc hợp nhất**.
+When using **stratified sampling**, you can split by `channel` and take a separate count or rate per stratum. For reproducibility, pin **stratum order, per-stratum seeds or derived seeds, stratum definitions, and merge rules**.
 
-## 5. Java 17: ba chiến lược lấy mẫu tái lập
+## 5. Java 17: Three Reproducible Sampling Strategies
 
-Chương trình minh họa một batch giao dịch bán hàng. Ta **chuẩn hóa, kiểm tra hợp đồng, loại trùng và lọc nghiệp vụ** trước, rồi chạy ba phép lấy mẫu:
+This program demonstrates a batch of sales transactions. We **normalize, contract-validate, deduplicate, and business-filter** first, then run three sampling methods:
 
-1. **`seededFixedK`**: sắp theo `eventId`, xáo trộn bằng `Random(seed)`, chọn đúng 2.
-2. **`hashQuarter`**: lấy mẫu mỗi khóa với ngưỡng băm tương ứng 25%.
-3. **`hashTopK`**: chọn 2 khóa có điểm băm thấp nhất, không phụ thuộc thứ tự duyệt.
+1. **`seededFixedK`**: sort by `eventId`, shuffle with `Random(seed)`, pick exactly 2.
+2. **`hashQuarter`**: sample each key with a hash threshold corresponding to 25%.
+3. **`hashTopK`**: pick the 2 keys with lowest hash scores, independent of traversal order.
 
-### 5.1. Bộ dữ liệu
+### 5.1. Dataset
 
-| Bản ghi | Event ID | Channel | Amount (VND) | Kết quả tiền xử lý |
+| Record | Event ID | Channel | Amount (VND) | Preprocessing Outcome |
 | ---: | --- | --- | ---: | --- |
-| 1 | E-01 | WEB | 120.000 | Hợp lệ; đủ điều kiện |
-| 2 | E-02 | STORE | 240.000 | Hợp lệ; đủ điều kiện |
-| 3 | E-03 | WEB | 50.000 | Hợp lệ; ngoài phạm vi |
-| 4 | E-04 | STORE | 65.000 | Hợp lệ; ngoài phạm vi |
-| 5 | E-05 | WEB | 99.000 | Hợp lệ; ngoài phạm vi |
-| 6 | E-06 | STORE | 150.000 | Hợp lệ; đủ điều kiện |
-| 7 | E-07 | WEB | 130.000 | Hợp lệ; đủ điều kiện |
-| 8 | E-08 | STORE | 200.000 | Hợp lệ; đủ điều kiện |
-| 9 | E-02 | STORE | 240.000 | Duplicate của bản ghi 2 |
-| 10 | E-09 | WEB | -1 | Invalid: tiền âm |
-| 11 | E-06 | STORE | 175.000 | Invalid: xung đột ID |
-| 12 | E-10 | STORE | 80.000 | Hợp lệ; ngoài phạm vi |
+| 1 | E-01 | WEB | 120,000 | Valid; eligible |
+| 2 | E-02 | STORE | 240,000 | Valid; eligible |
+| 3 | E-03 | WEB | 50,000 | Valid; out of scope |
+| 4 | E-04 | STORE | 65,000 | Valid; out of scope |
+| 5 | E-05 | WEB | 99,000 | Valid; out of scope |
+| 6 | E-06 | STORE | 150,000 | Valid; eligible |
+| 7 | E-07 | WEB | 130,000 | Valid; eligible |
+| 8 | E-08 | STORE | 200,000 | Valid; eligible |
+| 9 | E-02 | STORE | 240,000 | Duplicate of record 2 |
+| 10 | E-09 | WEB | -1 | Invalid: negative amount |
+| 11 | E-06 | STORE | 175,000 | Invalid: ID conflict |
+| 12 | E-10 | STORE | 80,000 | Valid; out of scope |
 
-**Quy tắc của ví dụ:** `eventId` duy nhất trong phạm vi dữ liệu hai kênh; `amountVnd > 0`, `channel` thuộc `{WEB, STORE}`; chỉ lấy mẫu sự kiện hợp lệ, duy nhất, có `amountVnd >= 100_000`. Mẫu sử dụng **ID sự kiện** làm đơn vị. Không áp dụng cho doanh thu chính thức phải đầy đủ.
+**Example rules:** `eventId` is unique across the two-channel dataset; `amountVnd > 0`, `channel` in `{WEB, STORE}`; sample only valid, unique events with `amountVnd >= 100_000`. Sampling uses **event ID** as the unit. Not applied to official revenue requiring complete data.
 
-Đối soát:
+Reconciliation:
 
 \[
 12 = 9_{\text{uniqueValid}} + 1_{\text{duplicate}} + 2_{\text{invalid}}
 \]
 
-Trong 9 sự kiện hợp lệ duy nhất:
+Among the 9 unique valid events:
 
 \[
 9 = 5_{\text{eligible}} + 4_{\text{outOfScope}}
 \]
 
-### 5.2. Mã Java 17 hoàn chỉnh
+### 5.2. Complete Java 17 Code
 
-Lưu thành **DeterministicSamplingDemo.java**:
+Save as **DeterministicSamplingDemo.java**:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -335,7 +335,7 @@ public class DeterministicSamplingDemo {
             && e.amountVnd() > 0;
     }
 
-    // Co dinh k phan tu, order-input-independent nho sort truoc.
+    // Fixed k items, input-order-independent via sorting first.
     static List<Sale> seededFixedK(
             List<Sale> input, int k, long seed) {
         if (k < 0 || k > input.size()) {
@@ -347,8 +347,8 @@ public class DeterministicSamplingDemo {
         return List.copyOf(copy.subList(0, k));
     }
 
-    // Ma hoa seed + do dai key + bytes key theo big-endian va UTF-8.
-    // SHA-256: lay 64 bit dau, so sanh duoi dang unsigned.
+    // Encode seed + key length + key bytes in big-endian and UTF-8.
+    // SHA-256: take first 64 bits, compare as unsigned.
     static long stableScore(String key, long seed) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -367,13 +367,13 @@ public class DeterministicSamplingDemo {
         }
     }
 
-    // 25% mien 64 bit unsigned: score < 2^62.
+    // 25% of unsigned 64-bit space: score < 2^62.
     static boolean hashQuarter(Sale e, long seed) {
         return Long.compareUnsigned(
             stableScore(e.eventId(), seed), 1L << 62) < 0;
     }
 
-    // Chon dung k theo diem bam va tie-break eventId.
+    // Select exact k by hash score and tie-break by eventId.
     static List<Sale> hashTopK(
             List<Sale> input, int k, long seed) {
         if (k < 0 || k > input.size()) {
@@ -417,12 +417,12 @@ public class DeterministicSamplingDemo {
         int duplicate = 0;
         int invalid = 0;
 
-        // Normalize -> validate -> dedup theo khoa co y nghia.
+        // Normalize -> validate -> dedup by meaningful key.
         for (Sale raw : input) {
             Sale event = normalize(raw);
             if (!valid(event)) {
                 invalid++;
-                continue; // Thuc te: quarantine voi reason.
+                continue; // Production: quarantine with reason.
             }
             Sale first = uniqueById.putIfAbsent(
                 event.eventId(), event
@@ -487,14 +487,14 @@ public class DeterministicSamplingDemo {
 }
 ~~~
 
-Chạy trong môi trường Java 17 trở lên:
+Run in Java 17 or later:
 
 ~~~bash
 javac DeterministicSamplingDemo.java
 java DeterministicSamplingDemo
 ~~~
 
-Các dòng đối soát và kiểm chứng cố định theo dữ liệu:
+Fixed reconciliation and verification output lines for the dataset:
 
 ~~~text
 input=12 unique=9 duplicate=1 invalid=2
@@ -503,47 +503,47 @@ eligible=5 outOfScope=4
 repeatAndReorderChecks=PASS
 ~~~
 
-Ba dòng ở giữa in **ID thực sự được chọn**. Với cùng seed, bộ dữ liệu, mã Java, JDK/thuật toán tương thích và quy tắc đã mô tả, các danh sách đó tái lập. Chương trình **không khẳng định `hash25Ids` luôn có đúng 1 hoặc 2 bản ghi**; tỷ lệ 25% là ngưỡng chọn, không phải số lượng bắt buộc.
+The three lines in the middle print **the actually selected IDs**. Given the same seed, dataset, Java code, compatible JDK/algorithm, and rules described, those lists are reproducible. The program **does not claim `hash25Ids` always contains exactly 1 or 2 records**; 25% is a selection threshold, not a guaranteed count.
 
-### 5.3. Những kiểm chứng quan trọng
+### 5.3. Important Verifications
 
-| Kiểm chứng | Vì sao cần |
+| Check | Why Needed |
 | --- | --- |
-| Cùng seed, dữ liệu và thứ tự chuẩn hóa | `seededFixedK` phải cho cùng danh sách |
-| Đảo thứ tự dữ liệu nhưng vẫn sort theo ID trước shuffle | Tập mẫu cố định \(k\) phải giữ nguyên |
-| Đảo thứ tự trước khi chạy `hashQuarter` | Cùng **tập ID**, dù thứ tự duyệt khác |
-| Đảo thứ tự trước `hashTopK` | Cùng danh sách kết quả vì comparator quyết định toàn bộ thứ tự |
-| Gửi lại E-02 nguyên vẹn | Số sự kiện duy nhất không đổi |
-| Cùng E-06 nhưng số tiền khác | Đánh dấu conflict, không coi là lần rút thăm mới |
-| Tiền âm E-09 | Bản ghi ngoài hợp đồng, không nằm trong tập đủ điều kiện |
-| Thay đổi seed | Mẫu **có thể** thay đổi, không bảo đảm mọi phần tử sẽ khác |
+| Same seed, data, and canonical order | `seededFixedK` must yield the exact same list |
+| Reversed data order while still sorting by ID before shuffle | Fixed-\(k\) sample must stay identical |
+| Reversed order before `hashQuarter` | Same **ID set**, even if traversal order differs |
+| Reversed order before `hashTopK` | Exact same list because comparator determines total order |
+| Re-sending E-02 intact | Unique event count does not change |
+| Same E-06 with different amount | Marked conflict, not treated as a fresh draw |
+| Negative amount E-09 | Out-of-contract record, excluded from eligible set |
+| Changing seed | Sample **may** change, not guaranteed every element differs |
 
-Trong ví dụ `stableScore`, seed được ghi thành 8 byte big-endian, theo sau bởi 4 byte biểu diễn độ dài khóa và bytes UTF-8 của `eventId`. Việc mã hóa rõ ràng quan trọng: nếu một ngôn ngữ khác ghép chuỗi bằng cách khác, dù cùng seed và SHA-256 cũng có thể nhận điểm khác.
+In `stableScore`, the seed is written as 8 big-endian bytes, followed by 4 bytes for key length and the UTF-8 bytes of `eventId`. Explicit encoding matters: if another language concatenates strings differently, even with the same seed and SHA-256 it could receive different scores.
 
-**Giới hạn của ví dụ:** mã chỉ ghi nhận số lỗi, không triển khai vùng quarantine thực tế. `eventId` được giả định là khóa duy nhất trên toàn bộ hai nguồn, không null sau validation; `hashTopK()` sort tất cả phần tử trong bộ nhớ và **không tối ưu cho dữ liệu rất lớn**. Các kết quả minh họa chưa phải bằng chứng benchmark hiệu năng.
+**Example limitations:** code only counts errors without implementing real quarantine storage. `eventId` is assumed unique across both sources and non-null after validation; `hashTopK()` sorts all elements in memory and **is not optimal for very large datasets**. Illustrative outputs are not performance benchmarks.
 
-## 6. Các nguyên nhân khiến cùng seed vẫn cho kết quả khác
+## 6. Why the Same Seed Can Still Yield Different Results
 
-| Yếu tố thay đổi | Ảnh hưởng | Cách khắc phục |
+| Changing Factor | Impact | Fix |
 | --- | --- | --- |
-| **Thứ tự input** | Cùng chuỗi PRNG gắn vào bản ghi khác | Sort theo khóa ổn định hoặc dùng hash-by-key |
-| **Số lượng bản ghi đầu vào** | Shuffle và top-k có tập ứng viên khác | Cố định dataset snapshot/version |
-| **Bộ lọc nghiệp vụ** | Tập đủ điều kiện và thứ tự gọi RNG thay đổi | Version rule, chọn vị trí sampling rõ ràng |
-| **Quy tắc normalize** | Một ID có thể đổi hoặc gộp với ID khác | Version canonicalization |
-| **Khóa sampling** | Theo `eventId` khác theo `orderId` | Công bố đơn vị chọn và namespace |
-| **Thuật toán PRNG/hash** | Dãy rút thăm hoặc điểm băm đổi | Ghi tên thuật toán, encoding, cách so sánh |
-| **Parallel stream/thread scheduling** | Thứ tự gọi RNG chia sẻ có thể không xác định | Không chia sẻ RNG có trạng thái giữa worker |
-| **Số partition/worker** | Thứ tự đến và RNG cục bộ khác | Hash per-key, hoặc phân vùng ổn định + seed dẫn xuất |
-| **Trùng và replay** | Một sự kiện có nhiều lần được xét | Dedup trước sampling theo hợp đồng |
-| **Sửa dữ liệu sau khi đã lấy mẫu** | Cohort và mẫu top-k có thể thay đổi | Snapshot/version hoặc quy tắc re-evaluation |
-| **Timestamp và window** | Một bản ghi chuyển sang kỳ khác | Event-time/window/watermark cố định |
-| **Cách phá hòa điểm số** | Hai phần tử có cùng hash không có thứ tự rõ | Tie-break bằng khóa ổn định |
+| **Input order** | Same PRNG sequence pairs with different records | Sort by stable key or use hash-by-key |
+| **Input record count** | Shuffle and top-k face different candidate sets | Pin dataset snapshot/version |
+| **Business filters** | Eligible set and RNG call sequence change | Version rules, specify sampling position explicitly |
+| **Normalization rules** | One ID may change or merge with another ID | Version canonicalization |
+| **Sampling key** | By `eventId` differs from by `orderId` | Publish selection unit and namespace |
+| **PRNG/hash algorithm** | Draw sequence or hash scores change | Record algorithm name, encoding, comparison method |
+| **Parallel stream/thread scheduling** | Shared RNG call order can be non-deterministic | Never share stateful RNG across workers |
+| **Partition/worker count** | Arrival order and local RNG differ | Hash per-key, or stable partitioning + derived seeds |
+| **Duplicates and replays** | Same event evaluated multiple times | Dedup before sampling per contract |
+| **Post-sampling data edits** | Cohorts and top-k samples can shift | Snapshots/versions or re-evaluation rules |
+| **Timestamps and windows** | A record moves to a different period | Pin event-time/window/watermark |
+| **Score tie-breaking** | Two elements with equal hash lack deterministic order | Tie-break with a stable key |
 
-### 6.1. Vì sao không nên đặt `Random` dùng chung trong `parallelStream()`?
+### 6.1. Why Not Put a Shared `Random` Inside `parallelStream()`?
 
-Một bộ sinh có trạng thái được gọi đồng thời sẽ khiến **thứ tự bản ghi nhận từng giá trị ngẫu nhiên** phụ thuộc lịch chạy. Dù bộ sinh thread-safe, điều đó **không đồng nghĩa có ánh xạ ổn định từ từng ID tới kết quả**.
+A stateful generator called concurrently makes **which record receives which random value** depend on thread scheduling. Even if the generator is thread-safe, that **does not mean a stable mapping from each ID to an outcome**.
 
-Một cách xử lý tốt hơn khi cần quyết định độc lập từng bản ghi là:
+A better approach when needing independent per-record decisions is:
 
 ~~~java
 List<Sale> sample = eligible.parallelStream()
@@ -551,120 +551,120 @@ List<Sale> sample = eligible.parallelStream()
     .toList();
 ~~~
 
-Ở đây quyết định cho một phần tử chỉ dựa vào **seed và `eventId`**, không dựa vào việc worker nào xử lý nó trước. Khi dùng source có thứ tự như `List`, `toList()` giữ encounter order theo quy tắc của Stream; nếu nguồn không có thứ tự, hãy so sánh **tập ID** hoặc sort khi cần đầu ra theo thứ tự xác định.
+Here the decision for an item depends solely on **seed and `eventId`**, never on which worker processed it first. With ordered sources like `List`, `toList()` preserves encounter order per Stream rules; if the source is unordered, compare **ID sets** or sort when deterministic output order is required.
 
-### 6.2. Tại sao seed cố định không làm mẫu bất biến khi dữ liệu tăng?
+### 6.2. Why Doesn't a Fixed Seed Keep a Sample Invariant as Data Grows?
 
-- **Fixed-k bằng shuffle:** thêm bản ghi vào danh sách có thể thay đổi thứ tự shuffle và thành viên được chọn.
-- **Fixed-k bằng hash top-k:** bản ghi mới có điểm băm thấp hơn một bản ghi trong mẫu hiện tại có thể đẩy bản ghi đó ra.
-- **Hash-threshold:** quyết định chọn của **các khóa cũ không đổi**, miễn seed/khóa/thuật toán không đổi; bản ghi mới có thể được chọn và làm số lượng mẫu tăng.
+- **Fixed-k via shuffle:** adding records changes shuffle indices and selected members.
+- **Fixed-k via hash top-k:** a new record with a lower hash score than a current sample member can push that member out.
+- **Hash-threshold:** selection decisions for **existing keys stay unchanged** as long as seed/key/algorithm stay unchanged; new records may be selected and grow sample size.
 
-Vì vậy, khi cần **nhóm kiểm thử ổn định lâu dài**, hash-threshold theo một khóa ổn định thường có lợi hơn việc mỗi lần có dữ liệu lại lấy đúng \(k\) bản ghi.
+Thus, when needing **long-lived stable test cohorts**, hash-threshold on a stable key is usually preferable to picking exact \(k\) records every time new data arrives.
 
-## 7. Lấy mẫu theo tầng, trọng số và ý nghĩa thống kê
+## 7. Stratified Sampling, Weights, and Statistical Meaning
 
-### 7.1. Một mẫu tái lập vẫn có thể không đại diện
+### 7.1. A Reproducible Sample Can Still Be Unrepresentative
 
-Giả sử dữ liệu gồm 99% giao dịch WEB và 1% giao dịch STORE. Nếu lấy **đúng 100 giao dịch** ngẫu nhiên từ toàn bộ tập, số STORE trong mẫu có thể rất ít hoặc bằng 0. Seed cố định chỉ khiến hiện tượng đó **lặp lại được**, không tự khắc phục sai lệch.
+Suppose data is 99% WEB transactions and 1% STORE transactions. If you take **exactly 100** random transactions from the whole set, STORE count in the sample could be tiny or 0. A fixed seed only makes that **reproducible**—it does not fix sampling skew.
 
-Nếu muốn bảo đảm quan sát hai kênh, hãy định nghĩa **tầng (stratum)**:
+To guarantee observing both channels, define **strata**:
 
-| Tầng | Số phần tử nguồn | Số cần lấy (ví dụ) | Xác suất chọn trong tầng |
+| Stratum | Source Elements | Target Count (example) | Within-Stratum Selection Probability |
 | --- | ---: | ---: | ---: |
-| WEB | 9.900 | 90 | 90/9.900 |
+| WEB | 9,900 | 90 | 90/9,900 |
 | STORE | 100 | 10 | 10/100 |
 
-Lúc này STORE được chọn với xác suất cao hơn WEB. Nếu muốn ước lượng trung bình/tổng của toàn bộ dữ liệu, **không thể coi mỗi phần tử mẫu có cùng trọng số**. Cần dùng trọng số thiết kế hoặc phương pháp ước lượng phù hợp, được người phụ trách phân tích xác nhận.
+Here STORE is sampled at a higher probability than WEB. To estimate population averages or totals, **you cannot treat every sampled element as having equal weight**. Use design weights or appropriate estimators confirmed by the analytics owner.
 
-### 7.2. Lấy mẫu 10% không có nghĩa được chia doanh thu cho 10 rồi luôn đúng
+### 7.2. A 10% Sample Does Not Mean Multiplying Revenue by 10 Always Works
 
-Trong lấy mẫu Bernoulli đều với xác suất \(p\) trên các sự kiện độc lập theo đơn vị chọn, một ước lượng tổng có thể dựa trên trọng số \(1/p\) dưới những giả định thống kê phù hợp. Nhưng một **ước lượng** không phải **tổng doanh thu chính xác** và có sai số lấy mẫu. Nếu các nhóm có xác suất chọn khác nhau, phải dùng xác suất chọn của **từng nhóm/bản ghi**.
+In uniform Bernoulli sampling with probability \(p\) over independent events by selection unit, a total estimator can use weight \(1/p\) under suitable statistical assumptions. Yet an **estimate** is not an **exact revenue total** and carries sampling error. If groups have different selection probabilities, use each **group/record's** selection probability.
 
-Với mục tiêu báo cáo tài chính hoặc kiểm toán cần đối soát đủ, pipeline chính phải giữ dữ liệu đầy đủ; nhánh sampling chỉ nên phục vụ mục tiêu mà nghiệp vụ cho phép.
+For financial reporting or audits requiring full reconciliation, the main pipeline must retain complete data; sampling branches should serve only use cases approved by the business.
 
-### 7.3. Chọn mẫu cho thử nghiệm sản phẩm
+### 7.3. Sampling for Product Experiments
 
-Nếu thử nghiệm tác động đến **khách hàng**, nên chọn cohort theo khóa khách hàng có định danh ổn định, không phải ngẫu nhiên lại theo từng giao dịch. Tuy nhiên cần kiểm tra:
+When an experiment affects **customers**, assign cohorts by a stable customer identifier rather than re-randomizing per transaction. Still, check:
 
-- Mã khách hàng có thể thay đổi/ghép tài khoản không?
-- Một người có thể có nhiều ID không?
-- Có quan hệ phụ thuộc giữa các nhóm khiến giả định độc lập bị vi phạm không?
-- Có cần bảo vệ seed hoặc dùng HMAC để tránh người tham gia đoán/điều khiển cohort không?
+- Can customer IDs change or accounts merge?
+- Can one person hold multiple IDs?
+- Do dependencies across groups violate independence assumptions?
+- Must the seed be protected or HMAC used to keep participants from guessing or gaming cohort assignment?
 
-Đây là những câu hỏi thiết kế thử nghiệm và quyền riêng tư; **không thể chỉ dựa vào `Random(seed)` để giải quyết**.
+These are experimental-design and privacy questions; **`Random(seed)` alone cannot solve them**.
 
-## 8. Batch, streaming và xử lý phân tán
+## 8. Batch, Streaming, and Distributed Processing
 
-### 8.1. Batch hữu hạn
+### 8.1. Bounded Batch
 
-Với batch có phạm vi cố định:
+For a fixed-scope batch:
 
-1. Xác nhận schema, canonicalization và điều kiện dữ liệu hợp lệ.
-2. Dedup theo đơn vị chọn (có thể cần đối soát qua nhiều batch).
-3. Cố định `datasetVersion`, phạm vi thời gian và `ruleVersion`.
-4. Chọn chiến lược fixed-k, Bernoulli hay hash-top-k.
-5. Lưu sample manifest và danh sách khóa được chọn nếu yêu cầu kiểm chứng mạnh.
-6. Đối soát nguồn, hợp lệ, ngoài phạm vi, trùng, cách ly và mẫu.
+1. Confirm schema, canonicalization, and validity rules.
+2. Dedup by selection unit (may require cross-batch reconciliation).
+3. Pin `datasetVersion`, time bounds, and `ruleVersion`.
+4. Choose fixed-k, Bernoulli, or hash-top-k strategy.
+5. Persist sample manifest and selected key list if strong auditability is required.
+6. Reconcile source, valid, out-of-scope, duplicate, quarantined, and sampled counts.
 
-Nếu chỉ cần vài nghìn bản ghi trong hàng tỷ sự kiện, **sort toàn bộ dữ liệu trong RAM** không phù hợp. Có thể dùng reservoir sampling (kích thước bộ nhớ xấp xỉ \(O(k)\)) với một luồng có thứ tự xác định, hoặc dùng heap giữ \(k\) điểm hash thấp nhất (xấp xỉ \(O(k)\) bộ nhớ, \(O(N\log k)\) thời gian).
+When needing only a few thousand records out of billions of events, **sorting the entire dataset in RAM** does not fit. You can use reservoir sampling (roughly \(O(k)\) memory) over a deterministically ordered stream, or a heap keeping the \(k\) lowest hash scores (roughly \(O(k)\) memory, \(O(N\log k)\) time).
 
-**Reservoir sampling có seed** cũng không tự độc lập thứ tự: chuỗi quyết định tương ứng với vị trí đọc. Muốn tái lập chính xác cần cố định cả thứ tự luồng và các lần rút thăm.
+**Seeded reservoir sampling** is also not automatically order-independent: the decision sequence aligns with read position. Exact reproducibility requires pinning both stream order and draws.
 
-### 8.2. Streaming liên tục
+### 8.2. Continuous Streaming
 
-Với streaming:
+In streaming:
 
-- **Hash-threshold theo khóa** có thể quyết định ngay mỗi sự kiện, không cần đợi kết thúc toàn bộ nguồn.
-- **Top-k của tất cả sự kiện từ trước tới nay** cần giữ state và có thể liên tục thay đổi thành viên; cần quy tắc phiên bản kết quả.
-- **Top-k trong cửa sổ thời gian** cần xác định `eventTime`, cửa sổ, watermark, allowed lateness và cách sửa kết quả đã công bố.
-- **Dedup xuyên thời gian** phải có state/TTL phù hợp: retry sau thời hạn lưu có thể xuất hiện như sự kiện mới nếu không có idempotency khác.
-- **Backpressure** vẫn cần khi nhánh phân tích mẫu, quarantine hoặc sink chậm; việc chỉ lấy 25% không bảo đảm mọi nút thắt biến mất.
-- Độ mới dữ liệu mẫu cần có chính sách đo và báo khi nguồn không gửi sự kiện, không được hiểu “không có mẫu mới” là toàn bộ hệ thống đã ngừng hoạt động.
+- **Keyed hash-threshold** can decide immediately per event without waiting for the entire source to finish.
+- **All-time top-k across all events so far** requires holding state and can continuously change members; define result versioning rules.
+- **Windowed top-k** must specify `eventTime`, windows, watermarks, allowed lateness, and how published results are updated.
+- **Cross-time dedup** needs suitable state/TTL: retries after retention expires can appear as new events without other idempotency controls.
+- **Backpressure** is still needed when sample analytics, quarantine, or sinks slow down; sampling only 25% does not guarantee bottlenecks disappear.
+- Sample data freshness needs monitoring and reporting when the source emits nothing; do not mistake "no new samples" for the entire system having stopped.
 
-Một bộ lọc hash-threshold có thể cho quyết định **bất biến theo khóa**, nhưng kết quả tổng hợp cửa sổ vẫn có thể đổi vì sự kiện đến muộn hoặc dữ liệu được sửa. Hãy phân biệt **quyết định chọn mẫu** với **kết quả tính toán trên mẫu**.
+A hash-threshold filter can make **key-invariant** decisions, yet windowed aggregates can still change due to late events or data corrections. Distinguish the **sampling decision** from **calculations over the sample**.
 
-### 8.3. Xử lý phân tán
+### 8.3. Distributed Processing
 
-Khi nhiều worker cùng lấy mẫu:
+When multiple workers sample concurrently:
 
-| Vấn đề | Quy tắc cần giữ |
+| Issue | Rule to Maintain |
 | --- | --- |
-| **Khóa** | Cùng bản ghi phải được canonicalize như nhau ở mọi worker |
-| **Seed** | Phải dùng seed/namespace nhất quán hoặc seed dẫn xuất được định nghĩa |
-| **Thuật toán** | Mọi worker dùng cùng cách băm, byte order và so sánh unsigned |
-| **Phân vùng** | Không được lấy mỗi partition đúng 10 bản ghi rồi khẳng định đó là mẫu ngẫu nhiên 10 bản ghi toàn hệ thống |
-| **Top-k** | Hợp nhất điểm hash bằng comparator thống nhất; xử lý khóa trùng |
-| **Dedup** | Cùng sự kiện xuất hiện ở hai partition vẫn chỉ là một đơn vị chọn |
-| **Watermark** | Kết quả theo window phải có quy tắc khi partition chậm hoặc dữ liệu muộn |
-| **Khôi phục** | Retry/checkpoint/sink idempotent để không nhân đôi kết quả hay metric |
-| **Quan sát** | Đếm `eligible`, `sampled`, `invalid` theo cùng phạm vi và thời điểm |
+| **Keys** | Identical records must be canonicalized identically on every worker |
+| **Seeds** | Must use consistent seed/namespace or well-defined derived seeds |
+| **Algorithm** | Every worker uses the same hash, byte order, and unsigned comparison |
+| **Partitioning** | Never take 10 records per partition and claim it is a 10-record system-wide random sample |
+| **Top-k** | Merge hash scores with a unified comparator; handle duplicate keys |
+| **Dedup** | Same event appearing on two partitions is still one selection unit |
+| **Watermark** | Windowed results need rules for slow partitions or late data |
+| **Recovery** | Retries/checkpoints/idempotent sinks so samples or metrics are not duplicated |
+| **Observability** | Count `eligible`, `sampled`, `invalid` over the same scope and point in time |
 
-Nếu mỗi worker dùng **cùng PRNG seed** và đều bắt đầu từ lần rút thăm thứ nhất, các worker có thể tạo những chuỗi quyết định **tương quan nhau**. Cách đó không phải “tăng tính lặp lại” mà có thể gây sai lệch. Ưu tiên quyết định theo **khóa băm ổn định**, hoặc quy định rõ cách chia luồng PRNG độc lập theo partition khi đó thực sự là yêu cầu.
+If every worker uses **the exact same PRNG seed** and starts from draw 1, workers can generate **correlated** decision sequences. That does not "increase reproducibility"; it introduces bias. Prefer **stable hash-key** decisions, or explicitly specify how independent PRNG substreams are split per partition when truly needed.
 
-## 9. Hợp đồng tái lập mẫu cần ghi những gì?
+## 9. What Must a Sample Reproducibility Contract Record?
 
-Một mẫu đáng tin cậy cần có **manifest** để tái tạo và đối soát, thay vì chỉ ghi một con số seed:
+A trustworthy sample needs a **manifest** for reconstruction and reconciliation rather than just recording a single seed integer:
 
-| Trường hợp đồng | Ví dụ giá trị | Vì sao cần |
+| Contract Field | Example Value | Why Needed |
 | --- | --- | --- |
-| `sampleId` | `audit-sample-2026-11-01` | Phân biệt các lần lấy mẫu |
-| `datasetVersion` | `sales-snapshot-v3` | Bảo đảm cùng dữ liệu nguồn |
-| `contractVersion` | `SALE_V1` | Biết ý nghĩa trường, đơn vị và khóa |
-| `ruleVersion` | `paid-sales-100k-v2` | Biết phạm vi đủ điều kiện |
-| `sampleUnit` | `eventId` | Xác định một phần tử là gì |
-| `keyNamespace` | `global-sale-event` | Tránh trùng khóa giữa hệ nguồn |
-| `canonicalization` | `trim eventId, case-sensitive` | Giữ cách tạo khóa ổn định |
-| `algorithm` | `SHA-256 first64 unsigned threshold` | Tái lập điểm chọn |
-| `seed` | `20261129` | Tham số xác định |
-| `threshold` hoặc `k` | `2^62` hoặc `k=2` | Định nghĩa quy mô mẫu |
-| `orderRule` | `sort eventId before shuffle` | Cần cho thuật toán dùng PRNG theo thứ tự |
-| `timeScope` | `[2026-11-01,2026-11-02) UTC` | Không gộp nhầm kỳ dữ liệu |
-| `dedupPolicy` | `same eventId+payload => one event` | Tránh replay làm đổi mẫu |
-| `qualityPolicy` | `invalid/quarantine excluded, separately counted` | Mẫu chỉ phản ánh tập hợp lệ |
-| `runVersion` | Java/JDK, phiên bản mã triển khai | Hỗ trợ kiểm chứng khác môi trường |
-| `resultChecksum` | Hash của danh sách khóa mẫu đã sort | Phát hiện kết quả khác dự kiến |
+| `sampleId` | `audit-sample-2026-11-01` | Distinguish sampling runs |
+| `datasetVersion` | `sales-snapshot-v3` | Ensure identical source data |
+| `contractVersion` | `SALE_V1` | Know field semantics, units, and keys |
+| `ruleVersion` | `paid-sales-100k-v2` | Know eligible scope |
+| `sampleUnit` | `eventId` | Define what one item is |
+| `keyNamespace` | `global-sale-event` | Avoid key collisions across sources |
+| `canonicalization` | `trim eventId, case-sensitive` | Keep key construction stable |
+| `algorithm` | `SHA-256 first64 unsigned threshold` | Reproduce selection scores |
+| `seed` | `20261129` | Deterministic parameter |
+| `threshold` or `k` | `2^62` or `k=2` | Define sample scale |
+| `orderRule` | `sort eventId before shuffle` | Needed for order-dependent PRNG algorithms |
+| `timeScope` | `[2026-11-01,2026-11-02) UTC` | Avoid mixing data periods |
+| `dedupPolicy` | `same eventId+payload => one event` | Prevent replays from changing sample |
+| `qualityPolicy` | `invalid/quarantine excluded, separately counted` | Sample reflects valid population only |
+| `runVersion` | Java/JDK, implementation code version | Support cross-environment verification |
+| `resultChecksum` | Hash of sorted sampled key list | Detect unexpected result drift |
 
-Ví dụ tài liệu manifest ở dạng YAML (mang tính minh họa, không phải tệp cần sinh cho bài):
+Example manifest in YAML (illustrative, not a required file to generate for the lesson):
 
 ~~~yaml
 sampleId: example-paid-sales-v1
@@ -685,124 +685,124 @@ invalidHandling: quarantine-and-count
 status: proposed-example
 ~~~
 
-Manifest nên được **xác nhận và lưu cùng kết quả**, không thay đổi âm thầm khi chạy lại hoặc backfill. Khi phiên bản dataset hoặc rule thay đổi, một mẫu mới có thể đúng theo hợp đồng mới dù khác mẫu cũ; đây không nhất thiết là lỗi tái lập.
+The manifest should be **confirmed and persisted alongside results**, never silently mutated during re-runs or backfills. When dataset or rule versions change, a new sample can be right under the new contract even if it differs from the old sample; that is not necessarily a reproducibility bug.
 
-## 10. Kiểm thử và giám sát khả năng tái lập
+## 10. Testing and Monitoring Reproducibility
 
-### 10.1. Bộ kiểm thử nên có
+### 10.1. Test Suite to Have
 
-| Tình huống | Bất biến / kết quả mong đợi |
+| Scenario | Invariant / Expected Outcome |
 | --- | --- |
-| Chạy hai lần với cùng seed và snapshot | Mẫu và checksum giống nhau |
-| Đảo thứ tự source rồi sort theo khóa trước shuffle | Fixed-k sample giống nhau |
-| Đảo thứ tự source với hash-by-key | Quyết định mỗi ID giống nhau |
-| Gửi lại một sự kiện nhiều lần | Không làm đổi tập sự kiện duy nhất hoặc quyết định chọn |
-| Cùng ID nhưng payload xung đột | Cách ly, không chọn tùy ý bản ghi đến sau |
-| Bản ghi không hợp lệ | Không vào tập đủ điều kiện, nhưng có reason và số đếm |
-| Thay seed có chủ đích | Có sampleId/manifest mới, mẫu có thể khác |
-| Thay k hoặc threshold | Tập mẫu thay đổi theo quy tắc và được ghi nhận |
-| Thêm bản ghi mới | Hash-threshold không đổi quyết định của ID cũ |
-| Thay partition count | Hash-by-key không đổi quyết định theo khóa |
-| Hash có cùng điểm số | Dùng khóa làm tie-breaker cho top-k |
-| Dữ liệu đến muộn vào window đã công bố | Tuân thủ policy upsert/final/late |
-| Sink lỗi sau khi có thể đã ghi | Retry idempotent, không nhân đôi mẫu hay số liệu |
-| Tập đủ điều kiện rỗng | Kết quả rỗng hợp lệ; fixed-k chỉ cho k=0 |
+| Run twice with same seed and snapshot | Identical sample and checksum |
+| Shuffle source order then sort by key before shuffle | Identical fixed-k sample |
+| Shuffle source order with hash-by-key | Identical per-ID decision |
+| Re-send one event multiple times | Does not change unique events or selection decision |
+| Same ID with conflicting payload | Quarantine; do not arbitrarily keep later arrival |
+| Invalid record | Does not enter eligible set, yet has reason and count |
+| Intentional seed change | New `sampleId`/manifest; sample may differ |
+| Change k or threshold | Sample shifts per rule and is logged |
+| Add new records | Hash-threshold keeps decisions of old IDs unchanged |
+| Change partition count | Hash-by-key keeps per-key decisions unchanged |
+| Equal hash scores | Uses key as tie-breaker for top-k |
+| Late data entering published window | Follows upsert/final/late policy |
+| Sink failure after possible writes | Idempotent retries; no duplicate samples or metrics |
+| Empty eligible set | Valid empty result; fixed-k allows only k=0 |
 
-### 10.2. Đối soát đúng ngữ nghĩa lấy mẫu
+### 10.2. Reconciling Exact Sampling Semantics
 
-Ví dụ dữ liệu ở phần 5 có:
+Section 5's dataset has:
 
 \[
 12 = 9_{\mathrm{uniqueValid}} + 1_{\mathrm{duplicate}} + 2_{\mathrm{invalid}}
 \]
 
-Với 9 bản ghi hợp lệ duy nhất:
+For the 9 unique valid records:
 
 \[
 9 = 5_{\mathrm{eligible}} + 4_{\mathrm{outOfScope}}
 \]
 
-Với mẫu kích thước cố định \(k=2\) trên 5 bản ghi đủ điều kiện:
+With fixed-size sample \(k=2\) over 5 eligible records:
 
 \[
 5 = 2_{\mathrm{sampled}} + 3_{\mathrm{notSampled}}
 \]
 
-Với hash-threshold 25%, phải **đếm số được chọn thực tế**, không tự gán `sampled=1,25` hay làm tròn rồi coi đó là sự thật.
+With 25% hash-threshold, you must **count actually selected records**, never hardcode `sampled=1.25` or round and treat it as observed fact.
 
-### 10.3. Những chỉ số hữu ích
+### 10.3. Useful Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `input_count`, `unique_valid_count` | Tập nguồn và số sự kiện hợp lệ duy nhất |
-| `duplicate_count`, `invalid_count` | Replay và chất lượng dữ liệu |
-| `eligible_count`, `out_of_scope_count` | Mẫu đang đại diện cho phạm vi nào |
-| `sampled_count`, `not_sampled_count` | Số liệu thực tế của nhánh sampling |
-| `sample_rate_observed` | Tỷ lệ thực trên tập đủ điều kiện, có dao động |
-| `sample_count_by_channel` | Phát hiện nhóm quá ít mẫu |
-| `sample_checksum`, `sample_manifest_version` | Đối chiếu khả năng lặp lại |
-| `sampling_latency_p95`, `consumer_lag` | Tác động lên độ mới dữ liệu |
-| `cpu`, `heap`, `state_size`, `backpressure_events` | Chi phí vận hành của sampling |
+| `input_count`, `unique_valid_count` | Source set and count of unique valid events |
+| `duplicate_count`, `invalid_count` | Replays and data quality |
+| `eligible_count`, `out_of_scope_count` | Which population the sample represents |
+| `sampled_count`, `not_sampled_count` | Actual counts of the sampling branch |
+| `sample_rate_observed` | Observed ratio on eligible set, subject to variance |
+| `sample_count_by_channel` | Detect severely undersampled groups |
+| `sample_checksum`, `sample_manifest_version` | Verify reproducibility |
+| `sampling_latency_p95`, `consumer_lag` | Impact on data freshness |
+| `cpu`, `heap`, `state_size`, `backpressure_events` | Operational cost of sampling |
 
-**Không cần xem tỷ lệ thực tế 23% thay vì 25% là lỗi trong mọi batch**. Với hash-threshold hoặc Bernoulli, tỷ lệ thực có thể dao động; đánh giá sai lệch cần xét kích thước tập, giả định thống kê và giới hạn chấp nhận.
+**Do not treat an observed rate of 23% instead of 25% as an error in every batch**. With hash-threshold or Bernoulli, actual rates fluctuate; assessing deviation requires considering sample size, statistical assumptions, and acceptance bounds.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Cùng seed thì luôn có cùng mẫu.” | Còn phải giữ dataset, thuật toán, thứ tự, khóa và số lần gọi RNG. |
-| “`new Random(seed)` cho mỗi bản ghi giúp độc lập.” | Có thể lặp cùng giá trị đầu; hãy gắn quyết định với khóa hoặc quản lý luồng RNG đúng. |
-| “`parallelStream()` + một Random chung sẽ tái lập theo ID.” | Lịch thực thi có thể đổi cách gắn số rút thăm với ID. |
-| “25% nghĩa là 25 bản ghi trong mọi 100 bản ghi.” | Bernoulli/hash-threshold cho kích thước mẫu biến động. |
-| “Lấy đúng k bằng shuffle không phụ thuộc thứ tự.” | Phải cố định encounter order hoặc dùng hash top-k. |
-| “Đổi số worker không ảnh hưởng các mẫu dùng PRNG theo thứ tự.” | Partition và scheduling có thể làm thay đổi quyết định. |
-| “Sự kiện retry là một đơn vị chọn mới.” | Phải xác định chọn theo attempt hay event, thường cần dedup theo event. |
-| “Một mẫu tái lập chắc chắn đại diện toàn bộ dữ liệu.” | Cần đánh giá khung mẫu, phân bố, trọng số và sai số. |
-| “Đã lấy mẫu thì có thể bỏ 75% giao dịch khỏi pipeline kế toán.” | Chỉ được bỏ nếu nghiệp vụ cho phép; báo cáo chính xác cần dữ liệu đầy đủ. |
-| “SHA-256 với seed là cơ chế bảo mật/ẩn danh.” | Là hàm băm xác định; không tự bảo vệ dữ liệu hoặc ngăn thao túng nếu seed công khai. |
-| “Hash top-k giữ nguyên thành viên khi có sự kiện mới.” | Điểm thấp hơn có thể đẩy phần tử cũ khỏi top-k. |
-| “Java Stream API là engine streaming phân tán.” | Không tự có watermark, checkpoint, state hay backpressure. |
+| "Same seed always gives the same sample." | Must also preserve dataset, algorithm, order, keys, and RNG call count. |
+| "`new Random(seed)` per record gives independence." | Repeats the exact same first draw; bind decisions to keys or manage RNG streams properly. |
+| "`parallelStream()` + shared Random is reproducible by ID." | Scheduling alters which ID gets which draw. |
+| "25% means 25 records in every 100 records." | Bernoulli/hash-threshold yields variable sample sizes. |
+| "Fixed-k via shuffle is order-independent." | Must fix encounter order or use hash top-k. |
+| "Changing worker count does not affect order-based PRNG samples." | Partitions and scheduling can alter decisions. |
+| "A retried event is a fresh sampling unit." | Must decide per attempt vs. per event, usually requiring per-event dedup. |
+| "A reproducible sample is definitely representative of all data." | Must evaluate sampling frame, distribution, weights, and error. |
+| "Since we sample, we can drop 75% of transactions from accounting pipelines." | Drop only if business permits; exact reporting needs complete data. |
+| "SHA-256 with a seed is security/anonymization." | It is a deterministic hash; does not protect data or stop gaming if seed is public. |
+| "Hash top-k keeps fixed members when new events arrive." | Lower scores can displace older items from top-k. |
+| "Java Stream API is a distributed streaming engine." | It lacks built-in watermarks, checkpoints, state, or backpressure. |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Vì sao hai lần dùng `new Random(42)` vẫn có thể chọn **hai tập ID khác nhau** nếu thứ tự danh sách khác nhau?
-2. Một batch có 5 sự kiện đủ điều kiện, yêu cầu **chính xác 2** bản ghi. Nên chọn fixed-k, Bernoulli 40% hay hash-threshold 40%? Vì sao?
-3. Nếu dùng hash-threshold 25% cho 20 sự kiện, có được khẳng định chắc chắn chọn đúng 5 không?
-4. Cùng một sự kiện được gửi lại 10 lần. Nếu lấy mẫu theo lần nhận, kết quả có thể lệch thế nào so với mẫu theo sự kiện duy nhất?
-5. Khi số worker tăng từ 2 lên 8 và thứ tự message thay đổi, phương pháp nào giữ quyết định chọn ổn định cho một `eventId`?
-6. Phân biệt **hash-threshold** và **hash top-k** khi thêm một sự kiện mới vào tập nguồn.
-7. Vì sao một mẫu 10% giao dịch có thể không chứa đủ các giao dịch thuộc kênh hiếm?
-8. Nếu mỗi kênh được lấy với tỷ lệ khác nhau, có thể tính trung bình toàn hệ thống bằng cách lấy trung bình đơn giản trên toàn bộ bản ghi mẫu không?
-9. Pipeline lấy mẫu trước validation, sau đó báo “0% dữ liệu lỗi”. Kết luận ấy có đáng tin cho **toàn nguồn** không?
-10. Những thông tin tối thiểu nào phải được lưu để tái lập mẫu ngoài con số seed?
-11. Với 12 bản ghi nguồn gồm 9 unique valid, 1 duplicate, 2 invalid; trong 9 valid có 5 eligible. Nếu fixed-k chọn 2, hai phép đối soát tương ứng là gì?
-12. Tại sao không thể gọi SHA-256 của `seed + eventId` là “mã hóa an toàn” để công bố ID khách hàng?
+1. Why can two runs using `new Random(42)` select **two different sets of IDs** if list order differs?
+2. A batch has 5 eligible events and requires **exactly 2** records. Should you pick fixed-k, Bernoulli 40%, or hash-threshold 40%? Why?
+3. If using 25% hash-threshold on 20 events, can you assert exactly 5 will be selected?
+4. The same event is replayed 10 times. If sampling by delivery, how can the result skew compared to sampling by unique event?
+5. When worker count grows from 2 to 8 and message order shifts, which method keeps the selection decision stable for a given `eventId`?
+6. Distinguish **hash-threshold** and **hash top-k** when a new event is added to the source set.
+7. Why might a 10% transaction sample fail to include enough transactions from a rare channel?
+8. If each channel is sampled at a different rate, can you compute the system-wide mean by taking a simple average across all sampled records?
+9. A pipeline samples before validation and then reports "0% invalid data". Is that conclusion trustworthy for the **whole source**?
+10. Beyond the seed number, what minimal information must be persisted to reproduce a sample?
+11. Given 12 source records consisting of 9 unique valid, 1 duplicate, 2 invalid; among the 9 valid, 5 are eligible. If fixed-k picks 2, what are the corresponding reconciliation equations?
+12. Why can SHA-256 of `seed + eventId` not be called "secure encryption" for publishing customer IDs?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Cùng dãy số được dùng cho **những vị trí** khác nhau; vị trí ứng với ID khác khi danh sách đảo thứ tự.
-2. **Fixed-k** hoặc hash top-k vì chỉ hai cách đó bảo đảm đúng 2 phần tử; Bernoulli/hash-threshold chỉ bảo đảm tỷ lệ theo xác suất.
-3. **Không.** Kích thước mẫu ngẫu nhiên theo phân bố, 5 chỉ là kỳ vọng khi xác suất chọn 25%.
-4. Sự kiện retry nhiều lần có nhiều cơ hội được chọn và có thể được đếm như nhiều đơn vị; cần xác định khóa sự kiện và dedup.
-5. **Hash-by-key** với seed, thuật toán, encoding và canonical ID nhất quán; không dùng trạng thái RNG theo thứ tự message.
-6. Hash-threshold giữ quyết định của ID cũ, chỉ thêm quyết định cho ID mới; hash top-k có thể **thay thành viên mẫu** khi điểm ID mới đủ thấp.
-7. Nhóm hiếm có rất ít phần tử nguồn, nên một mẫu nhỏ có thể không chọn trúng; cần stratification nếu phải quan sát nhóm đó.
-8. **Không mặc nhiên.** Phải tính theo xác suất chọn/trọng số từng tầng và mục tiêu ước lượng.
-9. **Không.** Dữ liệu đã bị rút mẫu trước kiểm tra nên không thể kết luận chất lượng toàn nguồn từ việc không thấy lỗi trong mẫu.
-10. Cần **dataset snapshot/version, rule và contract version, đơn vị/khóa mẫu, normalize, thuật toán, thứ tự hoặc encoding, ngưỡng/k, phạm vi thời gian** và thông tin chạy nếu phụ thuộc phiên bản thực thi.
-11. `12 = 9 + 1 + 2`; `9 = 5 + 4`; riêng tập đủ điều kiện `5 = 2 sampled + 3 notSampled`.
-12. Hàm băm xác định không tự ẩn danh hóa một ID có thể đoán được, không phải mã hóa có khóa và có thể bị dò thử; cần đánh giá quyền riêng tư và cơ chế bảo mật riêng.
+1. The same number sequence pairs with **different positions**; positions map to different IDs when the list is reordered.
+2. **Fixed-k** or hash top-k, because only those two guarantee exactly 2 elements; Bernoulli/hash-threshold only guarantee probabilistic rates.
+3. **No.** Sample size is random according to a distribution; 5 is only the expected value at 25% probability.
+4. An event retried many times gets multiple chances to be selected and can be counted as multiple units; define event keys and deduplicate.
+5. **Hash-by-key** with consistent seed, algorithm, encoding, and canonical ID; do not use message-order-dependent RNG state.
+6. Hash-threshold preserves old ID decisions and only adds decisions for new IDs; hash top-k can **replace sample members** when a new ID's score is low enough.
+7. Rare groups have very few source items, so a small sample may miss them; use stratification when observing that group is mandatory.
+8. **Not by default.** Compute using per-stratum selection probabilities/weights and the target estimator.
+9. **No.** Data was already sampled before checking, so absence of errors in the sample cannot support claims about whole-source quality.
+10. Need **dataset snapshot/version, rule and contract versions, sampling unit/key, normalization, algorithm, order or encoding, threshold/k, time scope**, and runtime info if implementation-dependent.
+11. `12 = 9 + 1 + 2`; `9 = 5 + 4`; for the eligible set alone `5 = 2 sampled + 3 notSampled`.
+12. A deterministic hash does not automatically anonymize guessable IDs, is not keyed encryption, and is vulnerable to brute-force/guessing; dedicated privacy reviews and security mechanisms are needed.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Seed giúp bộ sinh giả ngẫu nhiên lặp lại chuỗi rút thăm**, nhưng chưa bảo đảm mẫu giống nhau nếu dữ liệu, thứ tự hay cách gọi RNG thay đổi.
-- **Fixed-k** chọn đúng số lượng mong muốn; **Bernoulli/hash-threshold** chọn theo xác suất với kích thước mẫu biến động.
-- **Hash theo khóa ổn định** giúp quyết định chọn từng đối tượng không phụ thuộc thứ tự xử lý và số worker, khi tất cả điều kiện đầu vào/thuật toán đồng nhất.
-- **Hash top-k** giữ đúng \(k\) phần tử và độc lập thứ tự duyệt trên cùng tập nguồn, nhưng thành viên có thể đổi khi tập nguồn đổi.
-- **Validate, dedup và business filter trước khi sampling** khi đơn vị cần lấy là sự kiện hợp lệ, duy nhất, thuộc phạm vi; mọi nhánh còn lại phải được đối soát theo hợp đồng.
-- **Tái lập được không đồng nghĩa đại diện thống kê hay an toàn bảo mật**; phải xem mục tiêu, xác suất chọn, nhóm hiếm, trọng số và dữ liệu nhạy cảm.
-- Khi chuyển sang **batch, streaming và xử lý phân tán**, phải ghi rõ state, time/window, phân vùng, backpressure, retry, checkpoint, manifest và cách kiểm chứng mẫu đầu cuối.
+- **A seed lets a PRNG repeat its draw sequence**, yet does not guarantee identical samples if data, ordering, or RNG calls change.
+- **Fixed-k** picks the exact desired count; **Bernoulli/hash-threshold** picks probabilistically with variable sample size.
+- **Stable key hashing** makes per-object selection decisions independent of processing order and worker count when inputs/algorithms match uniformly.
+- **Hash top-k** retains exact \(k\) items and is traversal-order-independent on a fixed source set, though members can change when the source set changes.
+- **Validate, dedup, and business-filter before sampling** when the unit to sample is valid, unique, in-scope events; reconcile all other branches per contract.
+- **Reproducible does not equal statistically representative or cryptographically secure**; examine goals, selection probabilities, rare strata, weights, and sensitive data.
+- When moving to **batch, streaming, and distributed processing**, specify state, time/windows, partitioning, backpressure, retries, checkpoints, manifests, and end-to-end sample verification.
 
-Đối với **DATA_PROCESSING**, lấy mẫu có thể lặp lại là một kỹ thuật **lọc và định tuyến có kiểm soát**. Hãy cố định **đơn vị chọn, tập đủ điều kiện, seed, thuật toán, khóa, phiên bản dữ liệu và cách xử lý trùng/lỗi** trước khi tối ưu bằng **Java Collections và Stream API** hoặc mở rộng sang xử lý streaming và phân tán.
+For **DATA_PROCESSING**, reproducible sampling is a **controlled filtering and routing** technique. Pin down **selection unit, eligible set, seed, algorithm, keys, data versions, and duplicate/error handling** before optimizing with **Java Collections and the Stream API** or scaling out to streaming and distributed processing.

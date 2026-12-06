@@ -1,70 +1,70 @@
-# Nhận diện orphan container khi cấu hình service thay đổi
+# Identifying orphan containers when service configurations change
 
-Trong chương **Project và định danh** của module **DEVOPS_DOCKER_COMPOSE**, ta đã dùng Docker Compose để khai báo và vận hành ứng dụng nhiều container. Khi chỉnh sửa một stack đang chạy, bạn có thể thấy thông báo **`Found orphan containers (...) for this project`**. Đây là dấu hiệu quan trọng: một hoặc nhiều container vẫn thuộc **project Compose hiện tại**, nhưng service đã tạo ra chúng không còn xuất hiện trong tập service đang được Compose sử dụng.
+In the **Projects and Identifiers** chapter of the **DEVOPS_DOCKER_COMPOSE** module, we have used Docker Compose to declare and run multi-container applications. When editing a running stack, you may encounter the message **`Found orphan containers (...) for this project`**. This is an important signal: one or more containers still belong to the **current Compose project**, yet the service that created them no longer appears in the set of services Compose is currently evaluating.
 
-Bài này hướng dẫn nhận diện orphan container, xác định nguyên nhân từ **định danh project và service**, kiểm tra tác động trước khi dọn dẹp và xử lý an toàn. Kỹ năng này đặc biệt hữu ích trong stack phát triển, kiểm thử tích hợp, khi sửa tên service, tách file Compose, bật/tắt profile hoặc thay đổi pipeline CI.
+This lesson explains how to identify orphan containers, trace their cause from **project and service identifiers**, assess impact before cleanup, and handle them safely. This skill is particularly valuable in development stacks, integration testing, when renaming services, splitting Compose files, toggling profiles, or modifying CI pipelines.
 
-## 1. Orphan container là gì?
+## 1. What is an orphan container?
 
-Trong ngữ cảnh Docker Compose, một **orphan container** là container do Compose tạo và gắn với **cùng một project** nhưng được gắn nhãn service **không thuộc cấu hình service đang được Compose xét ở lần chạy hiện tại**.
+In Docker Compose's context, an **orphan container** is a container created by Compose and associated with the **same project**, but carrying a service label that **is not part of the service configuration Compose is evaluating in the current run**.
 
-Hãy hình dung trạng thái sau:
+Picture the following state:
 
 ```mermaid
 flowchart LR
-    P["Project: orphan-lab"] --> W["web (còn trong compose.yaml)"]
-    P --> J["jobs (còn trong compose.yaml)"]
-    P -.-> O["worker (container cũ)"]
-    O -.->|"service worker không còn được khai báo"| X["ORPHAN"]
+    P["Project: orphan-lab"] --> W["web (still in compose.yaml)"]
+    P --> J["jobs (still in compose.yaml)"]
+    P -.-> O["worker (old container)"]
+    O -.->|"service worker is no longer declared"| X["ORPHAN"]
 ```
 
-Ví dụ, trước đây cấu hình có hai service `web` và `worker`. Sau khi bạn đổi tên `worker` thành `jobs`, Compose sẽ xem `jobs` là **service mới**. Container của `worker` có thể vẫn còn: đó chính là orphan. Nó có thể **đang chạy**, đang dừng, tiêu thụ tài nguyên hoặc giữ cổng, nên không nên bỏ qua chỉ vì stack mới vẫn hoạt động.
+For example, the configuration previously had two services: `web` and `worker`. After you rename `worker` to `jobs`, Compose treats `jobs` as a **new service**. The `worker` container may still remain: that is the orphan. It may be **running**, stopped, consuming resources, or holding ports, so it should not be ignored just because the new stack works.
 
-### Phân biệt các trường hợp dễ nhầm
+### Distinguishing commonly confused cases
 
-| Hiện tượng | Có phải orphan của project hiện tại? | Vì sao? |
+| Symptom | Is it an orphan of the current project? | Why? |
 |---|---|---|
-| Container service `worker` còn tồn tại sau khi đổi `worker` thành `jobs`, project giữ nguyên | **Có thể là orphan** | Nhãn project vẫn khớp, nhưng nhãn service `worker` không còn trong cấu hình hiện tại. |
-| Container `web` đã dừng nhưng service `web` vẫn khai báo | **Không** | Trạng thái stopped/exited khác với việc service không còn được khai báo. |
-| Container được tạo bằng `docker run`, không thuộc project Compose | **Không** | Không có quan hệ project Compose tương ứng. |
-| Container của project `site-a` trong khi đang chạy Compose cho `site-b` | **Không** | Hai project có phạm vi quản lý khác nhau. |
-| Image hoặc volume không còn được sử dụng | **Không phải khái niệm orphan container** | Image/volume có cơ chế xác định và dọn dẹp riêng. |
-| Nhiều replica của service vẫn có trong cấu hình | **Không chỉ vì có nhiều replica** | Số lượng container không quyết định trạng thái orphan. |
+| Container for service `worker` still exists after renaming `worker` to `jobs`, same project | **Likely an orphan** | Project label still matches, while service label `worker` is no longer in the current configuration. |
+| Container `web` is stopped while service `web` is still declared | **No** | Stopped/exited state is different from a service no longer being declared. |
+| Container created with `docker run`, outside any Compose project | **No** | Lacks a corresponding Compose project relationship. |
+| Container belonging to project `site-a` while running Compose for `site-b` | **No** | The two projects have separate management scopes. |
+| Unused images or volumes | **Not the orphan container concept** | Images/volumes have their own identification and cleanup mechanisms. |
+| Multiple replicas of a service still present in configuration | **Not just because there are multiple replicas** | Container count does not determine orphan status. |
 
-**Lưu ý:** “Orphan” mô tả **quan hệ giữa container, project và tập service đang khai báo**, không phải mức độ khỏe mạnh. Healthcheck của một orphan có thể vẫn báo `healthy` và tiến trình vẫn phục vụ traffic.
+**Note:** "Orphan" describes the **relationship between a container, a project, and the currently declared service set**, not container health. An orphan's healthcheck may still report `healthy` and its process may still serve traffic.
 
-## 2. Project và service được nhận diện bằng cách nào?
+## 2. How are projects and services identified?
 
-Compose dùng **project name** để tách các stack với nhau. Thứ tự ưu tiên phổ biến để xác định tên project là:
+Compose uses the **project name** to separate stacks. The common precedence order for determining the project name is:
 
-1. Tùy chọn `-p`/`--project-name` trên lệnh `docker compose`.
-2. Biến môi trường `COMPOSE_PROJECT_NAME`.
-3. Trường `name:` ở cấp cao nhất trong cấu hình Compose.
-4. Tên thư mục project hoặc thư mục hiện tại theo cách Compose xác định khi không có các mục trên.
+1. `-p`/`--project-name` option on the `docker compose` command.
+2. `COMPOSE_PROJECT_NAME` environment variable.
+3. Top-level `name:` field in the Compose configuration.
+4. Project directory or current directory name as resolved by Compose when none of the above are set.
 
-Compose gắn metadata, trong đó các nhãn đặc biệt hữu ích là:
+Compose attaches metadata, with two particularly useful labels:
 
-- `com.docker.compose.project`: container thuộc project nào.
-- `com.docker.compose.service`: container được tạo cho service nào.
+- `com.docker.compose.project`: which project the container belongs to.
+- `com.docker.compose.service`: which service the container was created for.
 
-Ví dụ với cấu hình `name: orphan-lab`, container của service `worker` thường mang nhãn:
+For instance, with `name: orphan-lab`, the container for service `worker` typically carries:
 
 ```text
 com.docker.compose.project=orphan-lab
 com.docker.compose.service=worker
 ```
 
-Tên container mặc định của Compose V2 thường có dạng `<project>-<service>-<index>`, chẳng hạn `orphan-lab-worker-1`. Tuy nhiên, **nên dựa vào nhãn** để nhận diện chính xác, vì tên hiển thị có thể khác khi dùng cấu hình đặt tên riêng hoặc phiên bản công cụ khác.
+Compose V2's default container name usually follows `<project>-<service>-<index>`, such as `orphan-lab-worker-1`. However, **rely on labels** for accurate identification, because displayed names can vary when custom naming configurations or different tool versions are used.
 
-Lệnh `docker compose config --services` liệt kê tên service **được xác định từ các file Compose, biến môi trường và profile của lần chạy đó**. Đặt kết quả này cạnh nhãn `com.docker.compose.service` của container giúp xác định orphan có căn cứ.
+`docker compose config --services` lists the service names **resolved from the Compose files, environment variables, and profiles of that invocation**. Comparing that list against each container's `com.docker.compose.service` label gives solid grounds for identifying orphans.
 
-## 3. Thực hành: tạo một orphan bằng cách đổi tên service
+## 3. Practice: creating an orphan by renaming a service
 
-Ta sẽ dùng ví dụ nhỏ gồm Nginx và một worker BusyBox. Các service đều không cần tài khoản hoặc secret để thực hành.
+We will use a small example with Nginx and a BusyBox worker. Neither service requires accounts or secrets to practice.
 
-### Bước 1. Tạo cấu hình ban đầu
+### Step 1. Create the initial configuration
 
-Tạo thư mục `orphan-lab` và file `compose.yaml`:
+Create directory `orphan-lab` and file `compose.yaml`:
 
 ```yaml
 name: orphan-lab
@@ -83,7 +83,7 @@ services:
       - "while true; do echo worker-running; sleep 30; done"
 ```
 
-Từ chính thư mục chứa file trên, chạy:
+From the directory containing that file, run:
 
 ```bash
 docker compose config --services
@@ -91,19 +91,19 @@ docker compose up -d
 docker compose ps --all
 ```
 
-Danh sách service ban đầu sẽ có `web` và `worker`. Mở `http://localhost:8099` để kiểm tra Nginx. Tùy cấu hình Docker trên máy, container thường có tên gần với `orphan-lab-web-1` và `orphan-lab-worker-1`.
+The initial service list will show `web` and `worker`. Open `http://localhost:8099` to verify Nginx. Depending on your local Docker setup, container names will likely look similar to `orphan-lab-web-1` and `orphan-lab-worker-1`.
 
-Kiểm tra toàn bộ container thuộc project bằng **nhãn**:
+Inspect all containers belonging to the project using **labels**:
 
 ```bash
 docker ps -a --filter "label=com.docker.compose.project=orphan-lab"
 ```
 
-Lệnh này cố ý dùng `docker ps -a` thay vì chỉ `docker ps` để không bỏ sót container đã dừng.
+This intentionally uses `docker ps -a` rather than `docker ps` alone so stopped containers are not missed.
 
-### Bước 2. Đổi tên service, giữ nguyên project
+### Step 2. Rename the service while keeping the project
 
-Trong `compose.yaml`, chỉ thay khóa `worker:` thành `jobs:`, giữ nguyên phần còn lại của service:
+In `compose.yaml`, change only the `worker:` key to `jobs:`, keeping the rest of the service unchanged:
 
 ```yaml
 name: orphan-lab
@@ -122,14 +122,14 @@ services:
       - "while true; do echo worker-running; sleep 30; done"
 ```
 
-Sau đó:
+Then:
 
 ```bash
 docker compose config --services
 docker compose up -d
 ```
 
-`docker compose config --services` lúc này hiển thị `web` và `jobs`. Khi chạy `up -d`, Compose có thể xuất hiện cảnh báo tương tự:
+`docker compose config --services` now shows `web` and `jobs`. When running `up -d`, Compose may output a warning similar to:
 
 ```text
 Found orphan containers ([orphan-lab-worker-1]) for this project.
@@ -137,19 +137,19 @@ If you removed or renamed this service in your compose file,
 you can run this command with the --remove-orphans flag to clean it up.
 ```
 
-Tên container và cách định dạng cảnh báo có thể khác tùy phiên bản Compose. Ý nghĩa không đổi: container của service `worker` cũ còn gắn với project `orphan-lab`, nhưng `worker` không còn thuộc tập service của cấu hình hiện tại.
+Container names and warning formatting may vary across Compose versions. The meaning is unchanged: the old `worker` service container is still attached to project `orphan-lab`, yet `worker` is no longer in the current configuration's service set.
 
-**Đổi tên khóa service không phải đổi tên container tại chỗ.** Compose có thể tạo container cho `jobs` và để lại container `worker`. Vì thế, “chỉ sửa một dòng YAML” vẫn có khả năng khiến thêm tiến trình tiếp tục chạy.
+**Renaming a service key does not rename the container in place.** Compose can create a container for `jobs` and leave the `worker` container behind. Thus, "changing just one YAML line" can still leave an extra process running.
 
-### Bước 3. Xác nhận bằng project label và service label
+### Step 3. Verify using project and service labels
 
-Xem các container của project:
+View the project's containers:
 
 ```bash
 docker ps -a --filter "label=com.docker.compose.project=orphan-lab"
 ```
 
-Lọc riêng container gắn với service cũ:
+Filter specifically for containers tagged with the old service:
 
 ```bash
 docker ps -a \
@@ -157,84 +157,84 @@ docker ps -a \
   --filter "label=com.docker.compose.service=worker"
 ```
 
-> Với **PowerShell trên Windows**, có thể viết lệnh lọc trên **một dòng**:
+> In **PowerShell on Windows**, you can write the filter command on **one line**:
 >
 > `docker ps -a --filter "label=com.docker.compose.project=orphan-lab" --filter "label=com.docker.compose.service=worker"`
 
-Bạn cũng có thể đọc tất cả nhãn của container cụ thể (thay tên sau đây bằng tên xuất hiện trong kết quả `docker ps -a`):
+You can also read all labels on a specific container (replace the name below with the name shown in `docker ps -a`):
 
 ```bash
 docker inspect orphan-lab-worker-1 --format '{{json .Config.Labels}}'
 ```
 
-Hãy so sánh:
+Compare:
 
-- Trong cấu hình Compose **hiện tại**: service `web` và `jobs`.
-- Trên container cũ: `com.docker.compose.project=orphan-lab` và `com.docker.compose.service=worker`.
-- Kết luận: container `worker` là **orphan của project `orphan-lab`** trong lần chạy này.
+- In the **current** Compose configuration: services `web` and `jobs`.
+- On the old container: `com.docker.compose.project=orphan-lab` and `com.docker.compose.service=worker`.
+- Conclusion: the `worker` container is an **orphan of project `orphan-lab`** in this invocation.
 
-Một số phiên bản Compose cũng có thể hiển thị orphan qua `docker compose ps --all`. Tuy vậy, lọc `docker ps -a` theo nhãn là phương pháp rõ ràng khi bạn cần phân biệt container cũ với các service vẫn có trong file.
+Some Compose versions can also display orphans via `docker compose ps --all`. Still, filtering `docker ps -a` by label is a clear method when you need to distinguish old containers from services still present in the file.
 
-## 4. Xử lý orphan an toàn
+## 4. Handling orphans safely
 
-### 4.1. Kiểm tra trước khi xóa
+### 4.1. Checks before deleting
 
-Trước khi dùng tùy chọn dọn dẹp, hãy xác nhận:
+Before using cleanup flags, confirm:
 
-1. **Project có đúng không?** Kiểm tra `name:`, `-p` và `COMPOSE_PROJECT_NAME`; tránh chạy nhầm vào stack khác.
-2. **Tập service có đầy đủ không?** Xem lại các file `-f`, cấu hình override và profile đang bật; có thể bạn chỉ đang sử dụng **một phần** cấu hình dự án.
-3. **Orphan còn đang phục vụ việc gì?** Xem `docker ps -a`, cổng host, log, dependency và kiểm tra service cũ có còn được ứng dụng/CI sử dụng không.
-4. **Có dữ liệu cần giữ không?** Phân biệt writable layer của container, bind mount và named volume; xem kế hoạch backup/migration trước khi xóa workload có trạng thái.
+1. **Is this the right project?** Check `name:`, `-p`, and `COMPOSE_PROJECT_NAME`; avoid accidentally running against another stack.
+2. **Is the service set complete?** Review `-f` files, override configs, and active profiles; you may be running only **part** of the project's configuration.
+3. **Is the orphan still serving anything?** Check `docker ps -a`, host ports, logs, dependencies, and verify whether the old service is still used by the app/CI.
+4. **Is there data to preserve?** Distinguish the container's writable layer, bind mounts, and named volumes; review backup/migration plans before removing stateful workloads.
 
-### 4.2. Dọn orphan khi chắc chắn không cần service cũ
+### 4.2. Clean up orphans when certain the old service is no longer needed
 
-Trong ví dụ này, sau khi xác định `worker` đã được thay thế bởi `jobs`, chạy:
+In this example, once you confirm `worker` was replaced by `jobs`, run:
 
 ```bash
 docker compose up -d --remove-orphans
 ```
 
-`--remove-orphans` yêu cầu Compose xóa các container thuộc project hiện tại mà service không còn được định nghĩa trong cấu hình đang xét. `web` và `jobs` vẫn là service đang khai báo; container `worker` cũ là đối tượng cần dọn.
+`--remove-orphans` instructs Compose to remove containers belonging to the current project whose services are no longer defined in the evaluated configuration. `web` and `jobs` remain declared services; the old `worker` container is the target to clean up.
 
-Xác nhận:
+Verify:
 
 ```bash
 docker ps -a --filter "label=com.docker.compose.project=orphan-lab"
 docker ps -a --filter "label=com.docker.compose.service=worker"
 ```
 
-Dòng thứ hai có thể hiển thị container `worker` của **project khác**, nếu máy có các project khác cùng tên service. Vì vậy, **để xác minh chính xác**, lọc đồng thời cả nhãn project và service như ở bước 3.
+The second line may show `worker` containers from **other projects** if the host runs other projects using the same service name. Therefore, **to verify accurately**, filter by both project and service labels together as in Step 3.
 
-### 4.3. Khi muốn dừng và xóa toàn bộ stack
+### 4.3. When you want to stop and remove the entire stack
 
-Để xóa container/network của các service hiện tại **và** orphan thuộc project, có thể chạy:
+To remove containers/networks of current services **and** orphans belonging to the project, you can run:
 
 ```bash
 docker compose down --remove-orphans
 ```
 
-Lệnh này gây gián đoạn **toàn bộ** stack, nên không phù hợp nếu bạn chỉ muốn dọn một orphan mà vẫn giữ dịch vụ đang hoạt động.
+This command disrupts the **entire** stack, so it is inappropriate if you only want to clean up an orphan while keeping active services running.
 
-So sánh các lệnh:
+Command comparison:
 
-| Lệnh | Ảnh hưởng chính |
+| Command | Primary effect |
 |---|---|
-| `docker compose up -d` | Khởi tạo/cập nhật service hiện tại; có thể **cảnh báo** về orphan còn tồn tại. |
-| `docker compose up -d --remove-orphans` | Khởi tạo/cập nhật service hiện tại và xóa container orphan thuộc project. |
-| `docker compose down` | Dừng/xóa container, network của các service hiện tại; không mặc nhiên xử lý mọi orphan. |
-| `docker compose down --remove-orphans` | Dừng/xóa stack hiện tại **và** orphan tương ứng. |
-| `docker compose down --remove-orphans --volumes` | Thêm việc xóa volume được Compose quản lý theo phạm vi lệnh; **có thể mất dữ liệu**. |
+| `docker compose up -d` | Creates/updates current services; may **warn** about remaining orphans. |
+| `docker compose up -d --remove-orphans` | Creates/updates current services and removes orphan containers belonging to the project. |
+| `docker compose down` | Stops/removes containers and networks of current services; does not automatically remove all orphans. |
+| `docker compose down --remove-orphans` | Stops/removes the current stack **and** corresponding orphans. |
+| `docker compose down --remove-orphans --volumes` | Also removes Compose-managed volumes in command scope; **risk of data loss**. |
 
-**Không thêm `--volumes` chỉ để giải quyết cảnh báo orphan.** Named volume là cơ chế giữ dữ liệu giữa các lần tái tạo container; xóa volume có thể làm mất database hoặc dữ liệu tích hợp quan trọng. Ngược lại, không có `--volumes` cũng không bảo đảm mọi dữ liệu an toàn: dữ liệu chỉ nằm trong writable layer của một container bị xóa vẫn mất theo container đó. Với ứng dụng có trạng thái, hãy kiểm tra đường dẫn mount và lưu trữ trước khi dọn dẹp.
+**Do not add `--volumes` just to resolve an orphan warning.** Named volumes preserve data across container recreations; deleting volumes can wipe out databases or important integration data. Conversely, omitting `--volumes` does not guarantee all data is safe: data residing only in a removed container's writable layer is still lost with that container. For stateful applications, inspect mount paths and storage before cleaning up.
 
-## 5. Vì sao orphan xuất hiện khi thay đổi project hoặc cấu hình?
+## 5. Why do orphans appear when projects or configurations change?
 
-### 5.1. Xóa hoặc đổi tên một service
+### 5.1. Removing or renaming a service
 
-Đây là nguyên nhân phổ biến nhất. Ví dụ:
+This is the most common cause. Example:
 
 ```yaml
-# Trước
+# Before
 services:
   api:
     image: my-api:1.0
@@ -243,7 +243,7 @@ services:
 ```
 
 ```yaml
-# Sau: worker bị bỏ hoặc thay bằng service tên jobs
+# After: worker removed or replaced by service named jobs
 services:
   api:
     image: my-api:1.0
@@ -251,76 +251,76 @@ services:
     image: my-worker:1.0
 ```
 
-Nếu container `worker` cũ còn tồn tại trong cùng project, Compose có thể phát hiện nó là orphan. Nhãn `com.docker.compose.service` giữ tên cũ ngay cả khi image của `jobs` giống image trước kia.
+If the old `worker` container remains in the same project, Compose can detect it as an orphan. The `com.docker.compose.service` label keeps the old name even if `jobs` uses the exact same image as before.
 
-### 5.2. Chạy thiếu file Compose hoặc override
+### 5.2. Running without an override or Compose file
 
-Giả sử ban đầu bạn chạy:
+Suppose you originally ran:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml up -d
 ```
 
-Nếu `compose.dev.yaml` khai báo thêm `debug-ui`, nhưng lần sau bạn chỉ chạy:
+If `compose.dev.yaml` adds `debug-ui`, and next time you only run:
 
 ```bash
 docker compose -f compose.yaml up -d
 ```
 
-thì tập service Compose xét đã thay đổi. Container `debug-ui` còn tồn tại có thể bị nhận diện là orphan **dù file của nó chưa bị xóa khỏi repository**. Trong trường hợp này, phải xác định tập file dự định dùng trước khi áp dụng `--remove-orphans`.
+then the service set Compose evaluates has changed. The remaining `debug-ui` container can be flagged as an orphan **even though its file was never deleted from the repository**. In this situation, confirm the intended set of files before applying `--remove-orphans`.
 
-### 5.3. Thay đổi profile đang bật
+### 5.3. Changing active profiles
 
-Profile giúp bật/tắt service tùy ngữ cảnh. Khi chạy với bộ profile khác với lần tạo container, tập service đang hoạt động có thể khác. Do đó hãy kiểm tra lệnh `--profile`, biến `COMPOSE_PROFILES` và output `docker compose config --services` trước khi quy kết orphan là service đã bị loại bỏ thật sự.
+Profiles enable/disable services depending on context. When running with a different set of profiles than when containers were created, the active service set can differ. Check `--profile`, `COMPOSE_PROFILES`, and `docker compose config --services` output before assuming an orphan represents a genuinely removed service.
 
-**Không nên dọn tất cả orphan chỉ vì profile hiện tại không dùng đến chúng** nếu chúng vẫn cần thiết cho kịch bản kiểm thử khác hoặc pipeline đang dùng chung project.
+**Do not remove all orphans merely because the current profile does not use them** if they are still needed by another test scenario or pipeline sharing the same project.
 
-### 5.4. Đổi tên project: không phải cùng một kiểu orphan
+### 5.4. Changing the project name: a different mechanism
 
-Xem hai lệnh:
+Compare two commands:
 
 ```bash
 docker compose -p dev-a up -d
 docker compose -p dev-b up -d
 ```
 
-Hai lệnh tạo hai **project khác nhau** dù cùng sử dụng một `compose.yaml`. Container của `dev-a` còn tồn tại không tự trở thành orphan **của `dev-b`**, vì nhãn project khác nhau. Chạy `--remove-orphans` dưới `dev-b` không phải cách dọn project `dev-a`.
+The two commands create **two different projects** even though they use the same `compose.yaml`. Remaining containers from `dev-a` do not become orphans **of `dev-b`**, because their project labels differ. Running `--remove-orphans` under `dev-b` is not a way to clean up project `dev-a`.
 
-Tương tự, sửa trường `name:` hoặc thay `COMPOSE_PROJECT_NAME` có thể khiến stack cũ vẫn chạy dưới project name cũ, còn stack mới được tạo dưới project name mới. Khi nhận thấy dịch vụ bị nhân đôi nhưng không có orphan warning, hãy kiểm tra **project name của cả hai nhóm container**.
+Similarly, editing `name:` or changing `COMPOSE_PROJECT_NAME` can leave the old stack running under the old project name while a new stack is created under the new project name. When you notice duplicated services with no orphan warning, check the **project names of both container groups**.
 
-## 6. Orphan có thể gây sự cố gì trong stack nhiều container?
+## 6. What issues can orphans cause in a multi-container stack?
 
-| Tác động | Kịch bản thực tế | Cách kiểm tra |
+| Impact | Real-world scenario | How to check |
 |---|---|---|
-| **Chiếm tài nguyên** | Worker cũ vẫn chạy background và tiêu thụ CPU/RAM. | `docker ps -a`, `docker stats`, log service cũ. |
-| **Xung đột cổng** | Service mới muốn publish cùng cổng mà container cũ đang giữ. | Xem cột PORTS của `docker ps` và cổng trong cấu hình. |
-| **Thực thi công việc hai lần** | Worker cũ và mới cùng nhận job từ queue. | Xem số consumer, log và tên service thực sự đang chạy. |
-| **Nhầm điểm kết nối** | Container cũ còn nối vào network của project, các endpoint/service DNS cũ vẫn có thể ảnh hưởng việc kiểm thử. | Kiểm tra network của container và cấu hình host/service name của ứng dụng. |
-| **Dữ liệu khó kiểm soát** | Container cũ tiếp tục ghi vào cùng database, bind mount hoặc volume. | Kiểm tra mount, log thao tác ghi và kế hoạch chuyển đổi workload. |
-| **CI thiếu tính tái tạo** | Những lần chạy cùng project name để lại container từ cấu hình trước. | Dùng project name riêng cho job khi thích hợp, xác minh và dọn tài nguyên đúng phạm vi. |
+| **Resource consumption** | Old worker keeps running in the background consuming CPU/RAM. | `docker ps -a`, `docker stats`, old service logs. |
+| **Port conflicts** | New service tries to publish the same port held by the old container. | Check the PORTS column in `docker ps` and ports in configuration. |
+| **Duplicate job execution** | Both old and new workers pull jobs from the queue. | Check consumer counts, logs, and actual running service names. |
+| **Wrong connection endpoints** | Old container stays attached to the project network; old DNS endpoints/services can still affect testing. | Inspect container networks and application host/service name configuration. |
+| **Uncontrolled data writes** | Old container continues writing to the same database, bind mount, or volume. | Check mounts, write logs, and workload cutover plans. |
+| **Non-reproducible CI** | Repeated runs with the same project name leave behind containers from earlier configurations. | Use per-job project names where appropriate, verify, and clean up within proper scope. |
 
-Orphan container có thể làm kết quả kiểm thử tích hợp thiếu tin cậy, nhất là khi nhiều service sử dụng chung network, biến môi trường hoặc dữ liệu bền vững. Một bản khai báo Compose “đúng” không đủ bảo đảm môi trường sạch nếu container từ service đã bỏ vẫn đang hoạt động.
+Orphan containers can make integration test results unreliable, especially when multiple services share networks, environment variables, or persistent data. A "correct" Compose file alone cannot guarantee a clean environment if containers from dropped services are still running.
 
-## 7. Quy trình chẩn đoán một cảnh báo orphan
+## 7. Workflow for diagnosing an orphan warning
 
-Khi gặp thông báo `Found orphan containers`, làm theo quy trình sau:
+When encountering `Found orphan containers`, follow this workflow:
 
 ```mermaid
 flowchart TD
-    A["Compose báo orphan"] --> B["Xác định project đang dùng"]
-    B --> C["Kiểm tra service hiện tại: config --services"]
-    C --> D["Liệt kê container theo nhãn project"]
-    D --> E{"Service label của container<br/>có trong cấu hình hiện tại?"}
-    E -->|Có| F["Không phải orphan do service bị loại khỏi tập khai báo"]
-    E -->|Không| G["Xác định vì sao service vắng mặt"]
-    G --> H{"Do đổi file/profile<br/>hoặc đang còn được dùng?"}
-    H -->|Có| I["Khôi phục đúng file/profile;<br/>không xóa vội"]
-    H -->|Không| J["Kiểm tra log, cổng,<br/>mount và dữ liệu"]
+    A["Compose reports orphan"] --> B["Identify active project"]
+    B --> C["Check current services: config --services"]
+    C --> D["List containers by project label"]
+    D --> E{"Is container's service label<br/>in current configuration?"}
+    E -->|Yes| F["Not an orphan from a removed service"]
+    E -->|No| G["Determine why service is absent"]
+    G --> H{"Due to changed files/profiles<br/>or still in use?"}
+    H -->|Yes| I["Restore right files/profiles;<br/>do not delete hastily"]
+    H -->|No| J["Inspect logs, ports,<br/>mounts, and data"]
     J --> K["up -d --remove-orphans"]
-    K --> L["Liệt kê container theo nhãn để xác minh"]
+    K --> L["List containers by label to verify"]
 ```
 
-Lệnh kiểm tra nhanh với project `orphan-lab`:
+Quick diagnostic commands for project `orphan-lab`:
 
 ```bash
 docker compose config --services
@@ -328,34 +328,34 @@ docker compose ps --all
 docker ps -a --filter "label=com.docker.compose.project=orphan-lab"
 ```
 
-Nếu tên project không phải `orphan-lab`, thay bằng tên project thực tế. Có thể kiểm tra cấu hình project hiện tại qua `docker compose config`, song cần tránh chia sẻ output nếu có biến môi trường chứa bí mật.
+If the project name is not `orphan-lab`, substitute the actual project name. You can inspect the current project configuration with `docker compose config`, though avoid sharing output if environment variables contain secrets.
 
-### Có nên dùng COMPOSE_IGNORE_ORPHANS?
+### Should you use COMPOSE_IGNORE_ORPHANS?
 
-Compose có biến môi trường `COMPOSE_IGNORE_ORPHANS` để bỏ qua việc phát hiện/cảnh báo orphan trong các trường hợp phù hợp. Tuy nhiên, **ẩn cảnh báo không dừng hoặc xóa container cũ**. Với môi trường phát triển và CI cần tái tạo, cách hữu ích hơn thường là tìm nguyên nhân thay đổi service/file/profile rồi chủ động quản lý vòng đời container. Chỉ dùng thiết lập bỏ qua khi bạn hiểu rõ giới hạn và có quy trình quản lý các container liên quan.
+Compose provides the `COMPOSE_IGNORE_ORPHANS` environment variable to ignore orphan detection/warnings in appropriate cases. However, **suppressing the warning does not stop or remove old containers**. For reproducible development and CI environments, it is usually better to identify why services/files/profiles changed and actively manage container lifecycles. Only use ignore settings when you clearly understand the trade-offs and have a process for managing those containers.
 
-## 8. Bài thực hành củng cố
+## 8. Reinforcement exercises
 
-**Bài 1 – Nhận diện theo nhãn:** Khởi động cấu hình `web + worker`, đổi `worker` thành `jobs` và chạy lại `docker compose up -d`. Liệt kê các container thuộc `orphan-lab`, chỉ ra container nào có nhãn service không còn trong output `docker compose config --services`.
+**Exercise 1 – Identify by labels:** Start the `web + worker` configuration, rename `worker` to `jobs`, and run `docker compose up -d` again. List the containers belonging to `orphan-lab`, and identify which container carries a service label no longer present in `docker compose config --services`.
 
-**Bài 2 – Dọn có kiểm soát:** Khi chắc chắn không cần worker cũ, chạy `docker compose up -d --remove-orphans`. Kiểm tra lại bằng bộ lọc nhãn **project + service** và xác nhận Nginx vẫn hoạt động tại `http://localhost:8099`.
+**Exercise 2 – Controlled cleanup:** Once certain the old worker is no longer needed, run `docker compose up -d --remove-orphans`. Verify again using both **project + service** label filters and confirm Nginx is still serving at `http://localhost:8099`.
 
-**Bài 3 – Đổi tên project:** Thử tạo hai project với `-p lab-a` và `-p lab-b` trên một stack *không* publish chung cổng host (hoặc dùng cổng khác nhau). Giải thích vì sao container của `lab-a` không được xem là orphan khi thao tác với `lab-b`. Dọn từng project bằng đúng `-p` tương ứng.
+**Exercise 3 – Changing project names:** Try creating two projects with `-p lab-a` and `-p lab-b` on a stack that does *not* publish a shared host port (or uses different ports). Explain why `lab-a` containers are not treated as orphans when operating on `lab-b`. Clean up each project using its exact `-p`.
 
-**Bài 4 – Quyết định trong tình huống thật:** Stack tích hợp có `api`, `db` và `worker`, trong đó `db` dùng named volume. Một lần chạy không có file override xuất hiện cảnh báo orphan `worker`. Bạn cần kiểm tra gì trước khi chạy `--remove-orphans`? **Đáp án định hướng:** xem tập file/profile, project label, service label, trạng thái worker và công việc đang xử lý; kiểm tra mount/dữ liệu và bảo đảm không có pipeline khác đang dùng chung project. Không dùng `down --volumes` để giải quyết cảnh báo này.
+**Exercise 4 – Real-world decision making:** An integration stack has `api`, `db`, and `worker`, where `db` uses a named volume. A run without an override file triggers an orphan warning for `worker`. What should you check before running `--remove-orphans`? **Suggested direction:** inspect the file/profile set, project label, service label, worker status, and active tasks; inspect mounts/data and ensure no other pipeline is sharing the project. Do not use `down --volumes` to fix this warning.
 
-Sau khi thực hành ví dụ, dọn stack đang sử dụng:
+After practicing the example, clean up the active stack:
 
 ```bash
 docker compose down --remove-orphans
 ```
 
-Nếu đã chạy thêm các project với `-p`, hãy chạy `down` riêng cho từng project đúng phạm vi; đừng giả định lệnh trên sẽ dọn toàn bộ project trên host.
+If you started additional projects with `-p`, run `down` separately for each project within its own scope; do not assume the command above cleans up every project on the host.
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- **Orphan** là container thuộc project Compose hiện tại nhưng service tạo ra nó không thuộc **tập service đang xét**. Nó không nhất thiết đã dừng hoặc lỗi.
-- **Nhãn `com.docker.compose.project` và `com.docker.compose.service`** giúp xác minh nguyên nhân đáng tin cậy hơn việc chỉ nhìn tên container.
-- Đổi tên/xóa service, chạy thiếu `-f` hoặc thay profile có thể làm xuất hiện cảnh báo; **đổi project name tạo namespace khác**, nên không cùng cơ chế orphan.
-- Dùng **`docker compose up -d --remove-orphans`** sau khi kiểm tra đầy đủ để dọn container cũ. **`docker compose down --remove-orphans`** dọn cả stack, có thể gây gián đoạn.
-- Bảo vệ dữ liệu bền vững: **không tự ý thêm `--volumes`**, kiểm tra volume, bind mount, secrets và các service còn dùng chung tài nguyên trước khi xóa.
+- An **orphan** is a container belonging to the current Compose project whose creating service is not in the **currently evaluated service set**. It is not necessarily stopped or unhealthy.
+- **Labels `com.docker.compose.project` and `com.docker.compose.service`** verify the cause far more reliably than looking at container names alone.
+- Renaming/removing a service, omitting `-f` files, or switching profiles can trigger the warning; **changing the project name creates a different namespace**, so it is not the same orphan mechanism.
+- Use **`docker compose up -d --remove-orphans`** after thorough verification to clean up old containers. **`docker compose down --remove-orphans`** tears down the entire stack and can be disruptive.
+- Protect persistent data: **never add `--volumes` casually**; inspect volumes, bind mounts, secrets, and services still sharing resources before deleting.

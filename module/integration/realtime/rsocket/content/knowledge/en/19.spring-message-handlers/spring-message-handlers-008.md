@@ -1,40 +1,40 @@
-# Tiếp nhận SETUP và METADATA_PUSH bằng @ConnectMapping
+# Receiving SETUP and METADATA_PUSH with @ConnectMapping
 
-Trong RSocket, một connection có vòng đời riêng bên cạnh các request và stream nghiệp vụ. Khi client mở connection, nó gửi frame SETUP để hai phía thống nhất các tham số ban đầu và có thể gửi kèm data hoặc metadata nhận diện client. Trong thời gian connection hoạt động, một phía còn có thể gửi METADATA_PUSH để thông báo metadata mới ở phạm vi toàn connection.
+In RSocket, a connection has its own lifecycle alongside business requests and streams. When a client opens a connection, it sends a SETUP frame so both sides agree on initial parameters, and may include data or metadata identifying the client. While the connection is active, either side can also send METADATA_PUSH to announce updated connection-wide metadata.
 
-Spring Framework cung cấp annotation <code>@ConnectMapping</code> để tiếp nhận cả hai loại thông điệp connection-level này. Handler có thể đăng ký client vừa kết nối, kiểm tra thông tin thiết lập, cập nhật ngữ cảnh tenant hoặc nhận thay đổi metadata trong lúc phiên đang hoạt động. Đây là cơ chế xử lý vòng đời connection, khác với <code>@MessageMapping</code> vốn xử lý các tương tác request trên từng stream.
+Spring Framework provides the <code>@ConnectMapping</code> annotation to receive both of these connection-level messages. A handler can register the newly connected client, inspect setup information, update tenant context, or receive metadata changes while the session is active. This is a connection-lifecycle handling mechanism, distinct from <code>@MessageMapping</code>, which handles request interactions on individual streams.
 
-## 1. SETUP và METADATA_PUSH khác nhau như thế nào?
+## 1. How Do SETUP and METADATA_PUSH Differ?
 
-SETUP là frame đầu tiên client gửi khi tạo một RSocket connection mới. Frame này mang thông tin thiết lập giao thức như phiên bản, keepalive interval, lifetime, data MIME type và metadata MIME type. Client có thể đính kèm data, metadata hoặc cả hai để cung cấp thông tin ban đầu cho server.
+SETUP is the first frame a client sends when creating a new RSocket connection. This frame carries protocol setup information such as version, keepalive interval, lifetime, data MIME type, and metadata MIME type. The client can attach data, metadata, or both to provide initial information to the server.
 
-METADATA_PUSH là frame connection-level có thể được gửi sau khi connection đã được thiết lập. Nó mang metadata mới mà không gắn với một request hoặc stream nghiệp vụ cụ thể. Hai phía có thể dùng nó để thông báo ngữ cảnh mới trong suốt vòng đời connection.
+METADATA_PUSH is a connection-level frame that can be sent after the connection has been established. It carries new metadata without being tied to a specific business request or stream. Either side can use it to announce updated context throughout the connection lifecycle.
 
-| Đặc điểm | SETUP | METADATA_PUSH |
+| Characteristic | SETUP | METADATA_PUSH |
 | --- | --- | --- |
-| Thời điểm | Khi bắt đầu connection | Sau khi connection đã được thiết lập |
-| Mục đích | Khởi tạo session và cung cấp thông tin ban đầu | Cập nhật hoặc thông báo metadata ở phạm vi connection |
-| Data | Có thể có data và metadata | Chỉ mang metadata |
-| Route | Có thể có route trong metadata thiết lập | Có thể có route trong metadata push để chọn handler |
-| Tần suất | Một lần cho mỗi connection mới | Có thể nhiều lần trong vòng đời connection |
-| Phạm vi | Toàn connection | Toàn connection |
-| Kiểu phản hồi | Không phải request-response nghiệp vụ | Không có response nghiệp vụ |
+| Timing | At the start of a connection | After the connection has been established |
+| Purpose | Initialize the session and supply initial info | Update or announce connection-wide metadata |
+| Data | Can include both data and metadata | Carries metadata only |
+| Route | Can include a route in setup metadata | Can include a route in metadata push to select a handler |
+| Frequency | Once per new connection | Can occur multiple times during the connection lifecycle |
+| Scope | Entire connection | Entire connection |
+| Response type | Not a business request-response | No business response |
 
-Một điểm quan trọng: SETUP không phải một request tới route thông thường. Nó thiết lập session trước khi các request nghiệp vụ bắt đầu. Tương tự, METADATA_PUSH không mở stream mới và không thay thế request-response.
+An important point: SETUP is not a regular route request. It establishes the session before business requests begin. Likewise, METADATA_PUSH does not open a new stream and does not replace request-response.
 
-## 2. @ConnectMapping xử lý những frame nào?
+## 2. Which Frames Does @ConnectMapping Handle?
 
-<code>@ConnectMapping</code> ánh xạ method tới frame SETUP ban đầu và các thông báo metadata push tiếp theo. Method hỗ trợ các kiểu tham số tương tự <code>@MessageMapping</code>, nhưng dữ liệu được lấy từ SETUP hoặc METADATA_PUSH.
+<code>@ConnectMapping</code> maps a method to the initial SETUP frame and subsequent metadata push notifications. The method supports parameter types similar to <code>@MessageMapping</code>, except the data comes from SETUP or METADATA_PUSH.
 
-Annotation có thể khai báo route pattern:
+The annotation can declare a route pattern:
 
-- <code>@ConnectMapping("client.connect")</code> chỉ nhận các connection setup hoặc metadata push có route khớp <code>client.connect</code>.
-- <code>@ConnectMapping("client.context")</code> nhận metadata push có route <code>client.context</code>.
-- <code>@ConnectMapping</code> không có pattern khớp với tất cả connection setup và metadata push.
+- <code>@ConnectMapping("client.connect")</code> only receives connection setups or metadata pushes whose route matches <code>client.connect</code>.
+- <code>@ConnectMapping("client.context")</code> receives metadata pushes with the route <code>client.context</code>.
+- <code>@ConnectMapping</code> without a pattern matches all connection setups and metadata pushes.
 
-Route được lấy từ routing metadata. Khi dùng Composite Metadata, route là một entry có MIME type <code>message/x.rsocket.routing.v0</code>; các entry metadata khác có thể mang tenant, client context hoặc tracing data.
+The route is extracted from routing metadata. When using Composite Metadata, the route is an entry with MIME type <code>message/x.rsocket.routing.v0</code>; other metadata entries can carry tenant, client context, or tracing data.
 
-Một controller có thể khai báo các handler riêng cho SETUP và METADATA_PUSH:
+A controller can declare separate handlers for SETUP and METADATA_PUSH:
 
 ~~~java
 @Controller
@@ -68,23 +68,23 @@ public class ConnectionLifecycleController {
 }
 ~~~
 
-Ví dụ minh họa hai route khác nhau. Handler đầu đọc payload thiết lập và metadata tenant; handler thứ hai nhận một metadata entry được gửi sau khi connection đã hoạt động. Các kiểu <code>ClientSetup</code>, <code>TenantMetadata</code>, <code>ClientContext</code> và <code>ClientRegistry</code> là kiểu miền do ứng dụng định nghĩa.
+The example illustrates two different routes. The first handler reads the setup payload and tenant metadata; the second handler receives a metadata entry sent after the connection is active. The types <code>ClientSetup</code>, <code>TenantMetadata</code>, <code>ClientContext</code>, and <code>ClientRegistry</code> are application-defined domain types.
 
-## 3. Gửi thông tin SETUP từ client
+## 3. Sending SETUP Information from the Client
 
-<code>RSocketRequester.Builder</code> cho phép tùy chỉnh frame SETUP trước khi mở connection:
+<code>RSocketRequester.Builder</code> allows customizing the SETUP frame before opening the connection:
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 | --- | --- |
-| <code>dataMimeType(MimeType)</code> | Chọn MIME type cho data trên connection |
-| <code>metadataMimeType(MimeType)</code> | Chọn MIME type cho metadata trên connection |
-| <code>setupData(Object)</code> | Đưa data ban đầu vào SETUP |
-| <code>setupRoute(String, Object...)</code> | Đưa route vào metadata của SETUP |
-| <code>setupMetadata(Object, MimeType)</code> | Thêm một metadata entry vào SETUP |
+| <code>dataMimeType(MimeType)</code> | Selects the data MIME type for the connection |
+| <code>metadataMimeType(MimeType)</code> | Selects the metadata MIME type for the connection |
+| <code>setupData(Object)</code> | Places initial data into SETUP |
+| <code>setupRoute(String, Object...)</code> | Places a route into SETUP metadata |
+| <code>setupMetadata(Object, MimeType)</code> | Adds a metadata entry into SETUP |
 
-Ví dụ client khai báo route và dữ liệu nhận diện:
+Example of a client declaring a route and identifying data:
 
-Giả sử <code>strategies</code> là instance <code>RSocketStrategies</code> đã đăng ký encoder/decoder cho các kiểu dữ liệu của ứng dụng như phần tiếp theo.
+Assume <code>strategies</code> is an <code>RSocketStrategies</code> instance that has registered encoders/decoders for the application's data types as shown in the next section.
 
 ~~~java
 MimeType tenantMimeType = TENANT_MIME;
@@ -100,19 +100,19 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ~~~
 
-Đoạn code tạo một <code>RSocketRequester</code> dùng TCP. Builder có thể chuẩn bị requester trước; kết nối được thiết lập khi requester bắt đầu thực hiện tương tác. Khi connection được mở, client gửi SETUP với route <code>client.connect</code>, data <code>ClientSetup</code> và metadata tenant. Server dùng <code>@ConnectMapping("client.connect")</code> để nhận thông tin đó.
+This snippet creates an <code>RSocketRequester</code> over TCP. The builder can prepare the requester ahead of time; the connection is established when the requester begins performing an interaction. When the connection opens, the client sends SETUP with route <code>client.connect</code>, data <code>ClientSetup</code>, and tenant metadata. The server uses <code>@ConnectMapping("client.connect")</code> to receive that information.
 
-Với WebSocket, có thể thay lời gọi <code>tcp</code> bằng <code>webSocket(URI.create("ws://localhost:8080/rsocket"))</code> nếu server cung cấp endpoint tương ứng. Cách gửi SETUP và cách xử lý bằng <code>@ConnectMapping</code> không thay đổi theo transport.
+For WebSocket, replace the <code>tcp</code> call with <code>webSocket(URI.create("ws://localhost:8080/rsocket"))</code> if the server exposes the corresponding endpoint. How SETUP is sent and how <code>@ConnectMapping</code> handles it do not change across transports.
 
-Data và metadata trong SETUP là tùy chọn. Nếu gửi object Java thay vì <code>String</code> hoặc <code>byte[]</code>, client và server cần cấu hình encoder/decoder tương thích thông qua <code>RSocketStrategies</code>. Data MIME type và metadata MIME type đã chọn ở cấp connection được áp dụng cho các message trên connection đó.
+Data and metadata in SETUP are optional. If sending Java objects instead of <code>String</code> or <code>byte[]</code>, client and server must configure compatible encoders/decoders through <code>RSocketStrategies</code>. The data MIME type and metadata MIME type chosen at the connection level apply to messages on that connection.
 
-## 4. Giải mã metadata thành header
+## 4. Decoding Metadata into Headers
 
-<code>@Header</code> không tự giải mã mọi metadata entry. Spring dùng <code>MetadataExtractor</code> để chuyển metadata đã serialize thành các cặp tên-giá trị có thể truy cập như header trong method handler.
+<code>@Header</code> does not automatically decode every metadata entry. Spring uses <code>MetadataExtractor</code> to convert serialized metadata into name-value pairs accessible as headers in handler methods.
 
-<code>DefaultMetadataExtractor</code> có hỗ trợ sẵn routing metadata và lưu route dưới key <code>route</code>. Với MIME type tùy chỉnh, ứng dụng cần có decoder phù hợp và đăng ký entry cần trích xuất.
+<code>DefaultMetadataExtractor</code> natively supports routing metadata and stores the route under the <code>route</code> key. For custom MIME types, the application needs an appropriate decoder and must register the entry to extract.
 
-Ví dụ đăng ký metadata tenant:
+Example of registering tenant metadata:
 
 ~~~java
 private static final MimeType TENANT_MIME =
@@ -141,21 +141,21 @@ RSocketStrategies rsocketStrategies() {
 }
 ~~~
 
-Ví dụ dùng Jackson JSON encoder/decoder và đăng ký metadata entry thành header <code>tenant</code>. Các class encoder/decoder cần có trong classpath; dự án phải chọn codec phù hợp với MIME type đã thống nhất giữa client và server. Nếu metadata được gửi dưới dạng JSON, cả hai phía phải dùng cùng schema và quy tắc serialize.
+The example uses Jackson JSON encoder/decoder and registers the metadata entry as the <code>tenant</code> header. The encoder/decoder classes must be on the classpath; the project must choose codecs matching the MIME types agreed upon between client and server. If metadata is sent as JSON, both sides must use the same schema and serialization rules.
 
-Sau khi cấu hình extractor, handler có thể nhận giá trị bằng <code>@Header("tenant")</code>. Nếu extractor chưa đăng ký MIME type tùy chỉnh hoặc không có decoder tương ứng, header có thể không xuất hiện hoặc không giải mã được. Khi đó cần kiểm tra cấu hình <code>RSocketStrategies</code>, MIME type và encoder/decoder của hai phía.
+After configuring the extractor, the handler can receive the value with <code>@Header("tenant")</code>. If the extractor has not registered the custom MIME type or lacks a corresponding decoder, the header may be missing or fail to decode. In that case, inspect the <code>RSocketStrategies</code> configuration, MIME types, and encoders/decoders on both sides.
 
-## 5. Nhận SETUP bằng @ConnectMapping
+## 5. Receiving SETUP with @ConnectMapping
 
-SETUP thường chứa thông tin cần thiết để xác định connection và khởi tạo ngữ cảnh ban đầu. Những thông tin thường gặp gồm:
+SETUP typically contains information needed to identify the connection and initialize initial context. Common items include:
 
-- Client ID hoặc loại client.
-- Tenant hoặc phạm vi dữ liệu được phép truy cập.
-- Phiên bản hợp đồng ứng dụng.
-- Metadata phục vụ xác thực hoặc tracing theo cơ chế đã thống nhất.
-- Thông tin cấu hình ban đầu như locale hoặc nhóm subscription.
+- Client ID or client type.
+- Tenant or permitted data scope.
+- Application contract version.
+- Metadata for authentication or tracing according to an agreed mechanism.
+- Initial configuration details such as locale or subscription groups.
 
-Ví dụ handler có thể đăng ký connection vào registry:
+For example, a handler can register the connection in a registry:
 
 ~~~java
 @ConnectMapping("client.connect")
@@ -179,15 +179,15 @@ Mono<Void> onConnect(
 }
 ~~~
 
-<code>RSocketRequester</code> là requester gắn với connection đó. Server có thể giữ requester để gửi request chủ động tới client sau này, ví dụ yêu cầu client đồng bộ trạng thái hoặc gửi thông báo. Cần quản lý requester theo vòng đời connection và loại bỏ khi connection đóng.
+<code>RSocketRequester</code> is the requester tied to that connection. The server can retain this requester to proactively send requests back to the client later, such as asking the client to sync state or delivering notifications. Manage the requester according to the connection lifecycle and remove it when the connection closes.
 
-Nếu xử lý SETUP trả về lỗi, connection mới có thể bị từ chối. Đây là điểm phù hợp để kiểm tra điều kiện thiết lập bắt buộc, nhưng không nên dùng handler như nơi thực hiện toàn bộ công việc khởi động tốn thời gian.
+If SETUP handling returns an error, the new connection can be rejected. This is a suitable place to check mandatory setup conditions, though the handler should not be used to perform all time-consuming startup work.
 
-## 6. Nhận METADATA_PUSH sau khi connection hoạt động
+## 6. Receiving METADATA_PUSH After the Connection Is Active
 
-Sau khi connection được thiết lập, client có thể gửi metadata mới bằng <code>sendMetadata()</code>. API này thực hiện một METADATA_PUSH và trả về <code>Mono&lt;Void&gt;</code>.
+Once the connection is established, the client can send updated metadata using <code>sendMetadata()</code>. This API performs a METADATA_PUSH and returns <code>Mono&lt;Void&gt;</code>.
 
-Ví dụ client cập nhật ngôn ngữ hiển thị và trạng thái ứng dụng:
+Example of a client updating display locale and application state:
 
 ~~~java
 MimeType contextMimeType = CONTEXT_MIME;
@@ -202,13 +202,13 @@ Mono<Void> updateContext = requester
 
 updateContext.subscribe(
     ignored -> {},
-    error -> log.error("Không gửi được client context", error)
+    error -> log.error("Failed to send client context", error)
 );
 ~~~
 
-<code>route("client.context")</code> đưa route vào metadata để chọn handler. <code>metadata(...)</code> thêm entry ngữ cảnh. <code>sendMetadata()</code> phát METADATA_PUSH thay vì một request-response thông thường.
+<code>route("client.context")</code> puts the route into metadata to select the handler. <code>metadata(...)</code> adds the context entry. <code>sendMetadata()</code> emits a METADATA_PUSH instead of a normal request-response.
 
-Ở server, handler nhận metadata push:
+On the server, the handler receives the metadata push:
 
 ~~~java
 @ConnectMapping("client.context")
@@ -219,13 +219,13 @@ Mono<Void> onClientContext(
 }
 ~~~
 
-<code>sendMetadata()</code> không tạo response nghiệp vụ từ server. Việc <code>Mono&lt;Void&gt;</code> hoàn tất cho biết thao tác gửi metadata đã hoàn tất theo API client; nó không phải xác nhận rằng server đã cập nhật context thành công. Nếu client cần xác nhận nghiệp vụ, hãy gửi một request-response riêng hoặc thiết kế một route acknowledgement.
+<code>sendMetadata()</code> does not produce a business response from the server. Completion of <code>Mono&lt;Void&gt;</code> indicates that the metadata send operation finished per the client API; it does not confirm that the server successfully updated the context. If the client needs business confirmation, send a separate request-response or design an acknowledgement route.
 
-METADATA_PUSH có phạm vi connection-level. Không dùng nó để thay thế metadata riêng của từng request, chẳng hạn correlation ID hoặc quyền truy cập của một thao tác cụ thể. Metadata của request nên được gắn vào chính request đó.
+METADATA_PUSH has connection-level scope. Do not use it to replace per-request metadata such as correlation ID or authorization for a specific operation. Per-request metadata should be attached to the request itself.
 
-## 7. @ConnectMapping không trả dữ liệu
+## 7. @ConnectMapping Does Not Return Data
 
-Method <code>@ConnectMapping</code> không phải handler request-response và không được trả về payload cho peer. Giá trị trả về phải là <code>void</code> hoặc <code>Mono&lt;Void&gt;</code>.
+A <code>@ConnectMapping</code> method is not a request-response handler and must not return a payload to the peer. The return type must be <code>void</code> or <code>Mono&lt;Void&gt;</code>.
 
 ~~~java
 @ConnectMapping("client.connect")
@@ -234,15 +234,15 @@ Mono<Void> register(ClientSetup setup) {
 }
 ~~~
 
-<code>Mono&lt;Void&gt;</code> cho phép thực hiện công việc bất đồng bộ trước khi hoàn tất xử lý connection setup. Khi xử lý một connection mới kết thúc bằng lỗi, connection có thể bị từ chối. Đối với metadata push trên một connection đã hoạt động, handler vẫn không tạo response payload; lỗi cần được ghi nhận và xử lý theo chính sách của ứng dụng.
+<code>Mono&lt;Void&gt;</code> allows performing asynchronous work before completing connection setup handling. When handling a new connection terminates with an error, the connection can be rejected. For a metadata push on an active connection, the handler still produces no response payload; errors should be logged and handled according to application policy.
 
-Không trả về <code>Mono&lt;ClientInfo&gt;</code>, <code>Flux&lt;Event&gt;</code> hoặc một object nghiệp vụ từ <code>@ConnectMapping</code>. Nếu cần phản hồi cho client, hãy dùng một route <code>@MessageMapping</code> riêng với request-response.
+Do not return <code>Mono&lt;ClientInfo&gt;</code>, <code>Flux&lt;Event&gt;</code>, or a business object from <code>@ConnectMapping</code>. If you need to send a response back to the client, use a dedicated <code>@MessageMapping</code> route with request-response.
 
-## 8. Không chặn SETUP handler bằng request ngược tới client
+## 8. Do Not Block the SETUP Handler with Reverse Requests to the Client
 
-Trong <code>@ConnectMapping</code>, server có thể nhận <code>RSocketRequester</code> để gửi request ngược tới client. Tuy nhiên, việc xử lý SETUP phải hoàn tất trước khi connection sẵn sàng cho các request thông thường. Nếu handler chờ một request ngược hoàn tất rồi mới trả <code>Mono&lt;Void&gt;</code>, hai phía có thể bị chờ lẫn nhau hoặc làm quá trình thiết lập bị trì hoãn.
+Inside <code>@ConnectMapping</code>, the server can receive an <code>RSocketRequester</code> to send reverse requests to the client. However, SETUP handling must complete before the connection becomes ready for regular requests. If the handler waits for a reverse request to complete before returning <code>Mono&lt;Void&gt;</code>, the two sides can deadlock waiting on each other or delay setup.
 
-Hãy tách request ngược thành tác vụ bất đồng bộ độc lập:
+Separate reverse requests into an independent asynchronous task:
 
 ~~~java
 @ConnectMapping("client.connect")
@@ -262,100 +262,100 @@ Mono<Void> onConnect(
 }
 ~~~
 
-Ví dụ minh họa việc khởi chạy request ngược mà không chờ nó trong luồng xử lý SETUP. Trong hệ thống thật, cần quản lý subscription, timeout và lỗi của tác vụ độc lập; tránh tạo tác vụ nền không có vòng đời hoặc không được giám sát.
+This example illustrates launching a reverse request without waiting for it inside the SETUP processing flow. In a real system, manage the subscription, timeout, and errors of the independent task; avoid creating unmanaged or unmonitored background work.
 
-Nếu client cần gửi xác nhận rằng khởi tạo đã xong, hãy thiết kế một route riêng như <code>client.initialize.ack</code> và xử lý nó bằng <code>@MessageMapping</code>.
+If the client needs to send confirmation that initialization is done, design a separate route such as <code>client.initialize.ack</code> and handle it with <code>@MessageMapping</code>.
 
-## 9. Dùng metadata push để cập nhật ngữ cảnh connection
+## 9. Using Metadata Push to Update Connection Context
 
-Metadata push hữu ích cho thông tin có phạm vi toàn connection và có thể thay đổi trong lúc session tồn tại:
+Metadata push is useful for information scoped to the entire connection that can change while the session exists:
 
-| Thông tin | Dùng METADATA_PUSH? | Lưu ý |
+| Information | Use METADATA_PUSH? | Notes |
 | --- | --- | --- |
-| Locale hoặc timezone của client | Có thể | Nếu áp dụng chung cho các tương tác tiếp theo trên connection. |
-| Trạng thái foreground/background | Có thể | Hữu ích cho chính sách gửi thông báo hoặc dữ liệu. |
-| Subscription preferences | Có thể | Cần đồng bộ với các stream đang hoạt động theo chính sách rõ ràng. |
-| Tenant ID | Cẩn trọng | Phải xác minh tenant với danh tính đã xác thực; không tin metadata do client tự khai báo. |
-| Access token hoặc thông tin xác thực mới | Có thể theo thiết kế bảo mật | Phải kiểm tra, xoay vòng và thu hồi quyền đúng cách. |
-| Correlation ID của một request | Không nên | Nên gửi trong metadata của request tương ứng. |
-| Payload nghiệp vụ lớn | Không phù hợp | Dùng request hoặc stream chuyên biệt. |
+| Client locale or timezone | Possible | When it applies broadly to subsequent interactions on the connection. |
+| Foreground/background state | Possible | Useful for notification or data delivery policies. |
+| Subscription preferences | Possible | Must synchronize with active streams under clear rules. |
+| Tenant ID | With caution | Must verify tenant against authenticated identity; do not trust client-declared metadata. |
+| New access token or credentials | Possible per security design | Must properly validate, rotate, and revoke permissions. |
+| Correlation ID of a single request | Not recommended | Should be sent in that request's metadata. |
+| Large business payload | Not suitable | Use a dedicated request or stream. |
 
-Metadata push chỉ là thông báo. Nếu server cập nhật context nội bộ, cần quyết định các request đang chạy có dùng context cũ hay mới. Với các stream dài hạn, có thể áp dụng context mới cho message tiếp theo, hủy và đăng ký lại stream hoặc yêu cầu client mở connection mới. Không nên để hành vi này phụ thuộc vào race condition không được định nghĩa.
+Metadata push is only a notification. If the server updates internal context, decide whether in-flight requests use the old or new context. For long-lived streams, you can apply the new context to subsequent messages, cancel and resubscribe the stream, or require the client to open a new connection. Do not leave this behavior dependent on undefined race conditions.
 
-## 10. Bảo mật thông tin connection
+## 10. Securing Connection Information
 
-SETUP và METADATA_PUSH đều mang thông tin ở phạm vi connection, vì vậy việc xử lý cần gắn với xác thực và quản lý vòng đời:
+Both SETUP and METADATA_PUSH carry connection-scoped information, so handling must be tied to authentication and lifecycle management:
 
-- Xác thực client bằng cơ chế phù hợp; không xem client ID hoặc tenant ID tự khai báo là bằng chứng danh tính.
-- Kiểm tra quyền truy cập trước khi đăng ký connection hoặc cho phép route.
-- Không ghi token, mật khẩu hoặc credential thô vào log.
-- Giới hạn kích thước metadata và xác thực cấu trúc trước khi lưu.
-- Ràng buộc metadata push với principal đã xác thực của connection.
-- Khi credential hết hạn hoặc quyền bị thu hồi, đóng hoặc hạn chế connection theo chính sách.
-- Không cho phép metadata push tùy ý thay đổi tenant hoặc nâng quyền.
+- Authenticate the client using a proper mechanism; do not treat self-declared client ID or tenant ID as proof of identity.
+- Check access permissions before registering a connection or permitting routes.
+- Do not write raw tokens, passwords, or credentials into logs.
+- Bound metadata size and validate structure before storing.
+- Bind metadata pushes to the connection's authenticated principal.
+- When credentials expire or permissions are revoked, close or restrict the connection per policy.
+- Do not allow metadata pushes to arbitrarily switch tenants or escalate privileges.
 
-Metadata có thể được bảo vệ bằng TLS trên transport. Tuy nhiên, mã hóa đường truyền không thay thế việc kiểm tra danh tính và quyền truy cập ở server.
+Metadata can be protected with TLS on the transport. However, transport encryption does not replace server-side identity verification and authorization checks.
 
-## 11. Quản lý vòng đời requester và connection
+## 11. Managing Requester and Connection Lifecycle
 
-Nếu server lưu <code>RSocketRequester</code> theo client ID, registry cần loại bỏ entry khi connection đóng. Nếu không, ứng dụng có thể giữ các requester đã chết và tiếp tục gửi dữ liệu vào session không còn hoạt động.
+If the server stores <code>RSocketRequester</code> by client ID, the registry must remove entries when the connection closes. Otherwise, the application can retain dead requesters and keep sending data into inactive sessions.
 
-Một mô hình quản lý thường gồm:
+A typical management pattern includes:
 
-1. Khi SETUP được chấp nhận, tạo entry gắn với connection ID và requester.
-2. Gắn xử lý <code>onClose()</code> để phát hiện connection kết thúc.
-3. Khi nhận METADATA_PUSH, cập nhật context của đúng connection.
-4. Khi connection đóng, xóa entry, dừng các stream liên quan và giải phóng tài nguyên.
-5. Nếu cùng client ID kết nối lại, dùng connection ID hoặc generation để tránh callback đóng của session cũ xóa entry mới.
+1. When SETUP is accepted, create an entry associated with the connection ID and requester.
+2. Attach an <code>onClose()</code> handler to detect when the connection ends.
+3. When METADATA_PUSH arrives, update the context of the corresponding connection.
+4. When the connection closes, remove the entry, stop related streams, and release resources.
+5. If the same client ID reconnects, use a connection ID or generation to prevent an old session's close callback from deleting the new entry.
 
-Handler có thể nhận <code>RSocketRequester</code> và chuyển nó cho một registry có vòng đời rõ ràng. Việc theo dõi đóng connection nên được tích hợp ở tầng quản lý connection hoặc lifecycle phù hợp với phiên bản Spring/RSocket đang dùng; không giả định mọi requester đều luôn cung cấp một RSocket nội bộ có thể truy cập trực tiếp.
+The handler can receive <code>RSocketRequester</code> and pass it to a lifecycle-aware registry. Connection-close tracking should be integrated at the connection management or lifecycle layer appropriate for the Spring/RSocket version in use; do not assume every requester always exposes an underlying RSocket directly.
 
-## 12. Kiểm thử SETUP và METADATA_PUSH
+## 12. Testing SETUP and METADATA_PUSH
 
-Nên kiểm thử hai loại frame riêng biệt vì chúng có thời điểm, dữ liệu và tác động khác nhau.
+Test both frame types separately since they differ in timing, data, and impact.
 
-| Ca kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test case | How to execute | Expected outcome |
 | --- | --- | --- |
-| SETUP có route | Client dùng <code>setupRoute("client.connect")</code> | Handler <code>@ConnectMapping("client.connect")</code> được gọi. |
-| SETUP có data | Client dùng <code>setupData(...)</code> | <code>@Payload</code> nhận đúng object sau decode. |
-| SETUP có metadata tùy chỉnh | Client dùng <code>setupMetadata(...)</code> | Extractor giải mã metadata và <code>@Header</code> nhận đúng giá trị. |
-| SETUP thiếu thông tin bắt buộc | Bỏ client ID hoặc tenant | Server từ chối connection theo chính sách. |
-| METADATA_PUSH hợp lệ | Client gọi <code>route(...).metadata(...).sendMetadata()</code> | Handler metadata push tương ứng được gọi. |
-| METADATA_PUSH nhiều lần | Gửi các context khác nhau | Server cập nhật đúng thứ tự xử lý theo contract. |
-| Route metadata push không khớp | Gửi route khác | Handler có pattern cụ thể không được gọi. |
-| Metadata sai MIME type | Dùng MIME type chưa đăng ký | Server xử lý lỗi giải mã hoặc bỏ metadata theo cấu hình; không nhận nhầm thành header hợp lệ. |
-| Connection đóng | Dispose requester hoặc ngắt transport | Registry loại bỏ requester và cleanup được chạy. |
+| SETUP with route | Client uses <code>setupRoute("client.connect")</code> | Handler <code>@ConnectMapping("client.connect")</code> is invoked. |
+| SETUP with data | Client uses <code>setupData(...)</code> | <code>@Payload</code> receives the decoded object. |
+| SETUP with custom metadata | Client uses <code>setupMetadata(...)</code> | Extractor decodes metadata and <code>@Header</code> receives the value. |
+| SETUP missing required info | Omit client ID or tenant | Server rejects the connection per policy. |
+| Valid METADATA_PUSH | Client calls <code>route(...).metadata(...).sendMetadata()</code> | Corresponding metadata push handler is invoked. |
+| Multiple METADATA_PUSH calls | Send different contexts | Server updates in processing order per contract. |
+| Unmatched metadata push route | Send a different route | Handler with a specific pattern is not called. |
+| Wrong metadata MIME type | Use an unregistered MIME type | Server handles decode error or ignores metadata per config; does not accept as valid header. |
+| Connection closed | Dispose requester or drop transport | Registry removes requester and runs cleanup. |
 
-Có thể dùng integration test với RSocket server và requester thật. Khi kiểm tra handler bất đồng bộ, dùng <code>StepVerifier</code> hoặc cơ chế chờ có timeout để xác nhận tác vụ đã hoàn tất. Không dùng sleep tùy tiện vì dễ tạo kiểm thử chập chờn.
+You can use integration tests with a real RSocket server and requester. When testing asynchronous handlers, use <code>StepVerifier</code> or a timeout-bounded wait mechanism to confirm task completion. Do not use arbitrary sleeps because they make tests flaky.
 
-## 13. Những lỗi thường gặp
+## 13. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| <code>@ConnectMapping</code> không được gọi | Client chưa gửi SETUP, route setup không khớp hoặc handler chưa được đăng ký. | Kiểm tra kết nối thực tế, <code>setupRoute</code> và controller discovery. |
-| Handler SETUP không nhận được payload | Client chưa gọi <code>setupData</code> hoặc codec không tương thích. | Kiểm tra data MIME type và encoder/decoder. |
-| <code>@Header</code> trả về thiếu metadata | Chưa đăng ký MIME type trong <code>MetadataExtractor</code>. | Cấu hình <code>RSocketStrategies</code> và decoder tương ứng. |
-| METADATA_PUSH không tới handler mong muốn | Client không gửi route metadata hoặc route pattern không khớp. | Kiểm tra <code>.route(...).sendMetadata()</code> và route mapping. |
-| Client tưởng server đã áp dụng metadata | Nhầm <code>Mono&lt;Void&gt;</code> của <code>sendMetadata()</code> là acknowledgement nghiệp vụ. | Dùng route request-response riêng nếu cần xác nhận. |
-| Connection setup bị trì hoãn | Handler chờ request ngược tới client hoàn tất. | Tách request ngược khỏi luồng xử lý SETUP. |
-| Registry còn requester đã đóng | Không cleanup theo lifecycle hoặc callback cũ xóa nhầm session mới. | Gắn generation/connection ID và cleanup có điều kiện. |
+| <code>@ConnectMapping</code> is not called | Client has not sent SETUP, setup route mismatches, or handler is not registered. | Check actual connection, <code>setupRoute</code>, and controller discovery. |
+| SETUP handler receives no payload | Client did not call <code>setupData</code> or codec is incompatible. | Check data MIME type and encoder/decoder. |
+| <code>@Header</code> returns missing metadata | MIME type was not registered in <code>MetadataExtractor</code>. | Configure <code>RSocketStrategies</code> and corresponding decoder. |
+| METADATA_PUSH does not reach desired handler | Client did not send route metadata or route pattern mismatches. | Check <code>.route(...).sendMetadata()</code> and route mapping. |
+| Client assumes server already applied metadata | Mistaking <code>Mono&lt;Void&gt;</code> from <code>sendMetadata()</code> for business acknowledgement. | Use a separate request-response route if confirmation is needed. |
+| Connection setup is delayed | Handler waits for a reverse request to the client to finish. | Decouple the reverse request from the SETUP flow. |
+| Registry retains closed requesters | Missing lifecycle cleanup or stale callback deletes new session. | Attach generation/connection ID and perform conditional cleanup. |
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- <code>@ConnectMapping</code> xử lý SETUP khi connection bắt đầu và METADATA_PUSH trong suốt vòng đời connection.
-- SETUP có thể mang data, metadata và route thiết lập; METADATA_PUSH chỉ mang metadata connection-level.
-- <code>RSocketRequester.Builder</code> dùng <code>setupRoute</code>, <code>setupData</code> và <code>setupMetadata</code> để chuẩn bị SETUP.
-- Client dùng <code>route(...).metadata(...).sendMetadata()</code> để gửi METADATA_PUSH.
-- <code>@ConnectMapping</code> hỗ trợ route pattern; nếu không khai báo pattern thì method có thể khớp mọi setup và metadata push.
-- Method chỉ trả <code>void</code> hoặc <code>Mono&lt;Void&gt;</code>; không trả payload nghiệp vụ.
-- <code>MetadataExtractor</code> và <code>RSocketStrategies</code> cần đăng ký decoder cho metadata tùy chỉnh trước khi đọc bằng <code>@Header</code>.
-- Lỗi khi xử lý SETUP mới có thể khiến connection bị từ chối; không chờ request ngược trong luồng xử lý SETUP.
-- METADATA_PUSH không có acknowledgement nghiệp vụ. Dùng request-response riêng khi cần xác nhận cập nhật.
-- Quản lý requester, metadata context và cleanup theo vòng đời connection để tránh rò rỉ tài nguyên.
+- <code>@ConnectMapping</code> handles SETUP when a connection starts and METADATA_PUSH throughout the connection lifecycle.
+- SETUP can carry data, metadata, and a setup route; METADATA_PUSH carries only connection-level metadata.
+- <code>RSocketRequester.Builder</code> uses <code>setupRoute</code>, <code>setupData</code>, and <code>setupMetadata</code> to prepare SETUP.
+- Clients use <code>route(...).metadata(...).sendMetadata()</code> to send METADATA_PUSH.
+- <code>@ConnectMapping</code> supports route patterns; if no pattern is declared, the method can match all setups and metadata pushes.
+- The method returns only <code>void</code> or <code>Mono&lt;Void&gt;</code>; do not return business payloads.
+- <code>MetadataExtractor</code> and <code>RSocketStrategies</code> must register decoders for custom metadata before reading with <code>@Header</code>.
+- An error while handling a new SETUP can cause the connection to be rejected; do not wait on reverse requests inside the SETUP flow.
+- METADATA_PUSH has no business acknowledgement. Use a separate request-response when confirmation of an update is required.
+- Manage requesters, metadata context, and cleanup along the connection lifecycle to prevent resource leaks.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework — RSocket Reference: RSocketRequester và @ConnectMapping](https://docs.spring.io/spring-framework/reference/rsocket.html)
+- [Spring Framework — RSocket Reference: RSocketRequester and @ConnectMapping](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework — ConnectMapping API](https://docs.spring.io/spring-framework/docs/6.1.6/javadoc-api/org/springframework/messaging/rsocket/annotation/ConnectMapping.html)
 - [Spring Framework — RSocketRequester.RequestSpec API](https://docs.spring.io/spring-framework/docs/6.2.14/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.RequestSpec.html)
 - [Spring Framework — RSocketStrategies.Builder API](https://docs.spring.io/spring-framework/docs/6.2.14/javadoc-api/org/springframework/messaging/rsocket/RSocketStrategies.Builder.html)

@@ -1,63 +1,63 @@
-# Phạm vi an toàn luồng của factory, phiên và Mapper
+# Thread-Safety Scope of Factories, Sessions, and Mappers
 
-Trong MyBatis, `SqlSessionFactory` thường được tạo một lần cho một cấu hình và dùng chung, còn `SqlSession` dùng trực tiếp phải có phạm vi của một đơn vị công việc và không được chia sẻ tùy tiện giữa các luồng. Mapper lấy từ một phiên trực tiếp cũng đi theo giới hạn của phiên đó.
+In MyBatis, a `SqlSessionFactory` is typically created once for a configuration and shared, whereas a directly used `SqlSession` must be scoped to a unit of work and must not be shared arbitrarily across threads. A Mapper obtained from a direct session also follows that session's boundaries.
 
-Khi tích hợp Spring, Mapper được container cung cấp thường đi qua `SqlSessionTemplate`, một thành phần được thiết kế để dùng chung và điều phối phiên phù hợp theo ngữ cảnh giao dịch. Vì vậy, hai biến cùng mang kiểu `ProductMapper` có thể có phạm vi an toàn luồng khác nhau tùy cách chúng được tạo.
+When integrated with Spring, a container-provided Mapper usually operates through `SqlSessionTemplate`, a component designed to be shared and to coordinate sessions appropriately according to the transaction context. Therefore, two variables of the same `ProductMapper` type can have different thread-safety scopes depending on how they were created.
 
-## 1. Bảng phạm vi cần nhớ
+## 1. Scope table to remember
 
-| Thành phần | Có thể dùng chung giữa các luồng? | Phạm vi phù hợp |
+| Component | Can it be shared across threads? | Appropriate scope |
 |---|---|---|
-| `SqlSessionFactory` chuẩn, đã cấu hình xong | Có, cho việc tạo phiên và sử dụng theo hợp đồng | Vòng đời hạ tầng ứng dụng hoặc cấu hình nguồn dữ liệu |
-| `SqlSession` trực tiếp, thường là `DefaultSqlSession` | Không | Một đơn vị công việc được điều phối rõ ràng |
-| Mapper từ `session.getMapper(...)` của phiên trực tiếp | Không độc lập với phiên | Cùng phạm vi với phiên đã tạo nó |
-| `SqlSessionTemplate` của MyBatis-Spring | Có, theo thiết kế sử dụng của nó | Bean dùng chung trong ứng dụng Spring |
-| Mapper proxy được Spring đăng ký qua hạ tầng MyBatis-Spring | Có thể inject dùng chung theo cơ chế tích hợp | Bean Mapper, dùng phiên do template điều phối |
-| Entity, DTO hoặc danh sách trả về | Không tự có bảo đảm | Theo hợp đồng mutability và cách chia sẻ của ứng dụng |
+| Standard, fully configured `SqlSessionFactory` | Yes, for creating sessions and using per contract | Application infrastructure or data source configuration lifecycle |
+| Direct `SqlSession`, typically `DefaultSqlSession` | No | A clearly coordinated unit of work |
+| Mapper from `session.getMapper(...)` of a direct session | Not independent of the session | Same scope as the session that created it |
+| MyBatis-Spring `SqlSessionTemplate` | Yes, by its usage design | Shared bean in a Spring application |
+| Mapper proxy registered by Spring via MyBatis-Spring infrastructure | Can be injected and shared per the integration mechanism | Mapper bean, using sessions coordinated by the template |
+| Returned entities, DTOs, or lists | No automatic guarantee | Per the application's mutability and sharing contract |
 
-Điểm cuối rất quan trọng: hạ tầng Mapper an toàn để gọi không có nghĩa mọi đối tượng dữ liệu nhận từ nó đều an toàn khi nhiều luồng cùng sửa.
+The last point is crucial: the fact that the Mapper infrastructure is safe to call does not mean every data object received from it is safe when mutated concurrently by multiple threads.
 
-## 2. Vì sao SqlSessionFactory thường được dùng chung?
+## 2. Why is SqlSessionFactory typically shared?
 
-Factory giữ cấu hình MyBatis và cung cấp cách tạo các phiên độc lập. Việc mỗi luồng gọi `openSession()` không có nghĩa các luồng sẽ cùng nhận một phiên trực tiếp duy nhất.
+The factory holds the MyBatis configuration and provides a way to create independent sessions. Having each thread call `openSession()` does not mean the threads will all receive a single shared direct session.
 
 ```text
-SqlSessionFactory dùng chung
-    +-- luồng A mở SqlSession A --> Executor A / local cache A
-    +-- luồng B mở SqlSession B --> Executor B / local cache B
-    +-- luồng C mở SqlSession C --> Executor C / local cache C
+Shared SqlSessionFactory
+    +-- Thread A opens SqlSession A --> Executor A / local cache A
+    +-- Thread B opens SqlSession B --> Executor B / local cache B
+    +-- Thread C opens SqlSession C --> Executor C / local cache C
 ```
 
-Một factory thường gắn với một cấu hình cùng nguồn dữ liệu hoặc môi trường tương ứng. Tạo lại factory cho từng request vừa tốn chi phí vừa làm phức tạp cấu hình, registry và cache.
+One factory is usually tied to one configuration along with its corresponding data source or environment. Recreating the factory per request is both costly and complicates configuration, registries, and caches.
 
-Tuy nhiên, “dùng chung factory” không có nghĩa tự do sửa cấu hình bên trong khi các truy vấn đang chạy. Hãy hoàn tất đăng ký Mapper, alias, handler và plugin trong giai đoạn khởi tạo, rồi sử dụng cấu hình ổn định.
+However, "sharing the factory" does not mean freely modifying its internal configuration while queries are running. Complete the registration of Mappers, aliases, handlers, and plugins during initialization, and then use a stable configuration.
 
-Một plugin, `TypeHandler` hoặc thành phần tùy chỉnh lưu trạng thái mutable không an toàn cũng có thể gây lỗi dù factory được sử dụng đúng phạm vi. Thành phần mở rộng dùng chung nên không giữ dữ liệu riêng của từng lời gọi trong field.
+A plugin, `TypeHandler`, or custom component that stores unsafe mutable state can also cause errors even when the factory is used in the right scope. Shared extension components should not keep per-invocation data in fields.
 
-## 3. SqlSession là trạng thái làm việc, không phải tiện ích không trạng thái
+## 3. SqlSession is working state, not a stateless utility
 
-Một phiên trực tiếp liên quan đến nhiều trạng thái:
+A direct session involves multiple pieces of state:
 
-- Executor đang sử dụng và các statement có thể được giữ lại.
-- Kết nối và trạng thái giao dịch.
-- Local cache cùng kết quả đã được đọc.
-- Batch đang chờ flush nếu dùng Executor BATCH.
-- Cursor và tài nguyên đọc đang mở.
+- The active Executor and statements that may be retained.
+- The connection and transaction state.
+- The local cache along with previously read results.
+- Pending batch statements awaiting flush if using a BATCH Executor.
+- Open cursors and reading resources.
 
-Hai luồng cùng dùng một phiên có thể tác động lên cùng những trạng thái đó. Một luồng cập nhật làm sạch cache, luồng khác đọc; một luồng commit hoặc đóng phiên trong khi luồng khác còn đang sử dụng.
+Two threads using the same session can affect all of those states simultaneously. One thread updates and clears the cache while another reads; one thread commits or closes the session while another is still using it.
 
-Ngay cả khi thử nghiệm nhỏ không báo lỗi, cách chia sẻ này vẫn không đáp ứng hợp đồng sử dụng của phiên. Không nên chờ đến khi xuất hiện exception mới coi đó là vấn đề.
+Even if small tests do not throw errors, this sharing pattern violates the session's usage contract. You should not wait until an exception appears to treat it as a problem.
 
 ```java
-// Không đặt một SqlSession trực tiếp làm tài nguyên dùng chung toàn ứng dụng.
+// Do not place a direct SqlSession as an application-wide shared resource.
 private static SqlSession sharedSession;
 ```
 
-Tương tự, inject một phiên trực tiếp vào một singleton tự viết không làm nó trở nên an toàn. Cần xem đối tượng thật phía sau là template quản lý phiên hay một `DefaultSqlSession` được giữ lâu dài.
+Similarly, injecting a direct session into a hand-written singleton does not make it safe. You need to verify whether the actual backing object is a session-managing template or a long-lived `DefaultSqlSession`.
 
-## 4. Mapper lấy từ phiên trực tiếp vẫn gắn với phiên đó
+## 4. A Mapper from a direct session remains tied to that session
 
-Ví dụ:
+Example:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -66,21 +66,21 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 }
 ```
 
-`mapper` là proxy thực thi thao tác thông qua phiên đã tạo nó. Mapper không tự mở một phiên mới độc lập cho mỗi lần gọi chỉ vì nó là một interface.
+`mapper` is a proxy that executes operations through the session that created it. A Mapper does not automatically open an independent new session per call simply because it is an interface.
 
-Vì thế, không giữ Mapper này vào một biến singleton để dùng cho các request về sau, không chuyển nó cho nhiều tác vụ đồng thời và không tiếp tục gọi sau khi phiên đã đóng.
+Therefore, do not store this Mapper in a singleton variable for subsequent requests, do not pass it to multiple concurrent tasks, and do not continue calling it after the session has closed.
 
 ```text
-Mapper trực tiếp
-    --> cùng SqlSession đã cấp Mapper
-            --> cùng giao dịch / Executor / local cache
+Direct Mapper
+    --> same SqlSession that issued the Mapper
+            --> same transaction / Executor / local cache
 ```
 
-Đặt proxy vào `ConcurrentHashMap` hoặc một collection an toàn luồng cũng không sửa được phạm vi của phiên phía sau. Collection có thể bảo vệ thao tác lưu/lấy phần tử, nhưng không thay đổi hợp đồng sử dụng đối tượng đã lưu.
+Putting the proxy into a `ConcurrentHashMap` or a thread-safe collection also does not fix the scope of the underlying session. The collection can protect storing and retrieving elements, but it does not change the usage contract of the stored object.
 
-## 5. Ví dụ chia sẻ Mapper không phù hợp
+## 5. Example of improper Mapper sharing
 
-Đoạn sau dùng cùng Mapper của một phiên cho hai tác vụ:
+The following snippet uses the same Mapper from one session for two tasks:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -96,15 +96,15 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 }
 ```
 
-Dù mã đã đợi hai tác vụ trước khi đóng phiên, chúng vẫn có thể truy cập phiên đồng thời. Việc chờ kết thúc chỉ tránh một vấn đề vòng đời; nó không làm phiên an toàn luồng.
+Even though the code waits for both tasks before closing the session, they can still access the session concurrently. Waiting for completion only avoids a lifecycle issue; it does not make the session thread-safe.
 
-Nếu bỏ cả bước đợi, còn có thêm nguy cơ đóng phiên trong khi tác vụ chưa chạy xong.
+If you omit the wait step as well, there is the added risk of closing the session while tasks have not finished running.
 
-Bao một vài lời gọi trong `synchronized` cũng dễ để lại việc chia sẻ giao dịch và vòng đời khó quản lý. Thiết kế thông thường nên cấp phiên theo đơn vị công việc, thay vì dùng một phiên chung rồi tự xây lớp điều phối phức tạp quanh nó.
+Wrapping a few calls in `synchronized` also easily leaves transaction sharing and lifecycle difficult to manage. The standard design should provision sessions per unit of work rather than sharing one session and building complex coordination around it.
 
-## 6. Dùng MyBatis trực tiếp: mỗi tác vụ quản lý phiên riêng
+## 6. Using MyBatis directly: each task manages its own session
 
-Giả sử Mapper trả model phẳng:
+Suppose the Mapper returns a flat model:
 
 ```java
 public interface ProductMapper {
@@ -120,7 +120,7 @@ public interface ProductMapper {
 </select>
 ```
 
-Namespace của XML phải khớp tên đầy đủ của interface; `ProductRow` có các thuộc tính và accessor phù hợp. Một hàm đọc có phạm vi tài nguyên rõ:
+The XML namespace must match the interface's fully qualified name; `ProductRow` has matching properties and accessors. A read helper with clear resource scope:
 
 ```java
 public static ProductRow loadProduct(SqlSessionFactory factory, long id) {
@@ -131,7 +131,7 @@ public static ProductRow loadProduct(SqlSessionFactory factory, long id) {
 }
 ```
 
-Mỗi tác vụ gọi hàm này có phiên riêng:
+Each task calling this method gets its own session:
 
 ```java
 ExecutorService pool = Executors.newFixedThreadPool(4);
@@ -151,28 +151,28 @@ try {
 }
 ```
 
-Các kiểu executor/future thuộc `java.util.concurrent`. Ví dụ tập trung vào phạm vi phiên của các tác vụ đọc; mã ứng dụng đầy đủ còn cần chính sách xử lý lỗi, ngắt và giới hạn khối lượng công việc được xếp hàng.
+The executor/future types belong to `java.util.concurrent`. The example focuses on session scoping for read tasks; complete application code also needs error handling, interruption policies, and bounds on queued workload.
 
-Kết quả trả về nên sử dụng được sau khi phiên đóng. Nếu model có lazy loading hoặc một tài nguyên cần phiên còn mở, không mặc định trả nó qua ranh giới này là phù hợp.
+Returned results should remain usable after the session closes. If a model relies on lazy loading or a resource requiring an open session, returning it across this boundary by default is inappropriate.
 
-Với tác vụ ghi dùng MyBatis trực tiếp, mỗi đơn vị công việc cũng phải quản lý commit/rollback của phiên riêng. Những giao dịch riêng này không tự hợp thành một giao dịch chung cho cả nhóm tác vụ.
+For write tasks using MyBatis directly, each unit of work must also manage commit/rollback of its own session. These separate transactions do not automatically combine into a single transaction for the entire group of tasks.
 
-## 7. MyBatis-Spring dùng SqlSessionTemplate như thế nào?
+## 7. How MyBatis-Spring uses SqlSessionTemplate
 
-Trong ứng dụng Spring, Mapper được đăng ký bằng `@MapperScan` hoặc cơ chế tương ứng thường thực thi qua `SqlSessionTemplate`.
+In a Spring application, a Mapper registered via `@MapperScan` or an equivalent mechanism typically executes through `SqlSessionTemplate`.
 
-Template có thể là một bean singleton dùng chung. Khi có giao dịch Spring phù hợp, nó lấy phiên được gắn với giao dịch và tài nguyên tương ứng; khi không có giao dịch bao ngoài, nó vẫn quản lý phiên cho lời gọi theo cơ chế của template.
+The template can be a shared singleton bean. When an appropriate Spring transaction is active, it retrieves the session bound to that transaction and corresponding resource; when there is no enclosing transaction, it still manages the session for the call according to the template's mechanism.
 
 ```text
-Mapper Spring dùng chung
-    --> SqlSessionTemplate dùng chung
-            +-- luồng A / giao dịch A --> phiên A
-            +-- luồng B / giao dịch B --> phiên B
+Shared Spring Mapper
+    --> shared SqlSessionTemplate
+            +-- Thread A / Transaction A --> session A
+            +-- Thread B / Transaction B --> session B
 ```
 
-Không phải tất cả luồng cùng dùng một phiên trực tiếp chỉ vì cùng inject một bean Mapper. Đây là khác biệt chủ yếu so với giữ Mapper được tạo từ `session.getMapper(...)`.
+Not all threads share one direct session merely because they inject the same Mapper bean. This is the main difference compared to holding onto a Mapper created from `session.getMapper(...)`.
 
-Service có thể dùng constructor injection thông thường:
+A service can use standard constructor injection:
 
 ```java
 @Service
@@ -190,13 +190,13 @@ public class ProductService {
 }
 ```
 
-Ví dụ giả định Mapper được Spring đăng ký đúng, factory và transaction manager dùng nguồn dữ liệu phù hợp. Service không tự giữ các dữ liệu của một request vào field mutable dùng chung.
+The example assumes the Mapper is properly registered by Spring, and the factory and transaction manager use the appropriate data source. The service does not keep per-request data in shared mutable fields.
 
-Không gọi `commit`, `rollback` hoặc `close` thủ công lên `SqlSessionTemplate`. Nó được dùng chung nhưng vòng đời phiên thực tế vẫn do hạ tầng tích hợp quản lý.
+Do not manually call `commit`, `rollback`, or `close` on `SqlSessionTemplate`. It is shared, while the actual session lifecycle remains managed by the integration infrastructure.
 
-## 8. Giao dịch Spring không tự đi theo tác vụ sang luồng khác
+## 8. Spring transactions do not automatically follow tasks to other threads
 
-Trong mô hình giao dịch JDBC đồng bộ thông thường, tài nguyên giao dịch được gắn với luồng thực thi. Một phương thức `@Transactional` tạo tác vụ trên executor không tự truyền giao dịch hiện tại sang các luồng đó.
+In the standard synchronous JDBC transaction model, transaction resources are bound to the executing thread. A `@Transactional` method submitting tasks to an executor does not automatically propagate the current transaction to those threads.
 
 ```java
 @Transactional
@@ -206,9 +206,9 @@ public void runWork() {
 }
 ```
 
-Việc cùng dùng một Mapper Spring không bảo đảm hai lệnh ghi trên cùng tham gia một giao dịch. Tác vụ có thể chạy vào thời điểm khác, trên phiên khác và có ranh giới hoàn tất khác.
+Using the same Spring Mapper does not guarantee that the two write commands participate in the same transaction. The submitted task may run at a different time, on a different session, and with a different completion boundary.
 
-Nếu muốn mỗi tác vụ có giao dịch riêng, để tác vụ gọi một phương thức của bean Spring khác có `@Transactional` qua proxy:
+If each task needs its own transaction, have the task call a `@Transactional` method on another Spring bean through its proxy:
 
 ```java
 pool.submit(() -> workerService.processOne(workId));
@@ -217,19 +217,19 @@ pool.submit(() -> workerService.processOne(workId));
 ```java
 @Transactional(transactionManager = "appTransactionManager")
 public void processOne(long workId) {
-    // Các Mapper của đơn vị công việc này tham gia giao dịch của tác vụ.
+    // Mappers in this unit of work participate in the task's transaction.
 }
 ```
 
-Điều này tạo phạm vi theo từng tác vụ khi cấu hình và cách gọi phù hợp. Nó không tạo bảo đảm “mọi tác vụ cùng rollback” nếu một tác vụ khác thất bại.
+This creates per-task scoping when configured and invoked properly. It does not provide an "all tasks roll back together" guarantee if another task fails.
 
-Không truyền một `SqlSession`, `Connection` hoặc Mapper gắn phiên trực tiếp sang các luồng để cố giữ cùng giao dịch. Cần thiết kế lại đơn vị công việc hoặc chiến lược phối hợp dữ liệu.
+Do not pass a `SqlSession`, `Connection`, or direct-session-bound Mapper across threads to try to keep the same transaction. You must redesign the unit of work or data coordination strategy.
 
-## 9. An toàn luồng của Mapper không thay thế xử lý đồng thời ở cơ sở dữ liệu
+## 9. Mapper thread safety does not replace database concurrency control
 
-Hai luồng có hai phiên riêng vẫn có thể đọc và cập nhật cùng một bản ghi. MyBatis không tự ngăn mọi lỗi lost update hoặc tự kiểm tra phiên bản entity.
+Two threads with separate sessions can still read and update the same record. MyBatis does not automatically prevent all lost update bugs or check entity versions on its own.
 
-Ví dụ thao tác giảm tồn kho cần một điều kiện SQL phù hợp:
+For example, a stock decrement operation needs an appropriate SQL condition:
 
 ```sql
 UPDATE stock
@@ -238,59 +238,59 @@ WHERE id = :id
   AND available >= :quantity;
 ```
 
-Trong Mapper, bind tham số bằng `#{...}` và kiểm tra số hàng tác động theo cơ chế thực thi đang dùng. Tùy nghiệp vụ, còn có thể cần optimistic locking, khóa bi quan hoặc ràng buộc cơ sở dữ liệu.
+In the Mapper, bind parameters with `#{...}` and check the affected row count according to the execution mechanism in use. Depending on business requirements, you may also need optimistic locking, pessimistic locking, or database constraints.
 
-Đây là hai câu hỏi độc lập:
+These are two independent questions:
 
-- Các luồng có đang sử dụng đúng phạm vi đối tượng Java/MyBatis không?
-- Các giao dịch đồng thời có bảo vệ đúng bất biến dữ liệu không?
+- Are threads using Java/MyBatis objects within their proper scope?
+- Do concurrent transactions properly protect data invariants?
 
-Giải quyết câu đầu chưa tự giải quyết câu sau. Ngược lại, một câu SQL khóa tốt cũng không khiến việc chia sẻ một `DefaultSqlSession` giữa các luồng trở thành cách dùng hợp lệ.
+Solving the first does not automatically solve the second. Conversely, a well-locked SQL statement does not make sharing a `DefaultSqlSession` across threads a valid practice.
 
-## 10. Kết quả trả về và trạng thái tự viết vẫn cần hợp đồng riêng
+## 10. Returned results and custom state still need their own contract
 
-Với local cache, cùng một phiên có thể trả cùng tham chiếu đối tượng cho truy vấn lặp. Nếu ứng dụng đưa tham chiếu đó sang luồng khác rồi cùng sửa, nguy cơ nằm ở đối tượng dữ liệu được chia sẻ.
+With local cache, the same session can return the same object reference for repeated queries. If the application passes that reference to another thread and mutates it concurrently, the risk lies in the shared data object.
 
-Một `List` thông thường cũng không tự an toàn khi một luồng duyệt còn luồng khác thêm/xóa. Hạ tầng MyBatis không tự sao chép toàn bộ kết quả để biến mọi luồng xử lý thành độc lập.
+A regular `List` is also not automatically safe when one thread iterates while another adds or removes elements. MyBatis infrastructure does not deep-copy every result to make all processing threads independent.
 
-Các lựa chọn thiết kế gồm giữ dữ liệu trong phạm vi tác vụ, dùng model bất biến phù hợp hoặc tạo bản sao theo nhu cầu. Sao chép vỏ danh sách không tự sao chép các phần tử mutable bên trong.
+Design options include keeping data scoped to the task, using appropriate immutable models, or creating copies as needed. Copying the outer list shell does not automatically copy mutable elements inside.
 
-Trong cache cấp hai chỉ đọc, nhiều người đọc còn có thể nhận cùng tham chiếu theo cấu hình. Cần giữ đúng hợp đồng không sửa dữ liệu dùng chung; không dựa vào việc mỗi luồng có một phiên để kết luận mọi đối tượng đều độc lập.
+In a read-only second-level cache, multiple readers may even receive the same reference depending on configuration. You must maintain the contract of not mutating shared data; do not rely on each thread having its own session to conclude that all objects are independent.
 
-## 11. Cursor và tài nguyên đọc không nên bị chuyển tùy tiện giữa luồng
+## 11. Cursors and read resources should not be passed arbitrarily between threads
 
-Một cursor đang duyệt gắn với phiên, statement, ResultSet và kết nối. Không trả cursor từ một tác vụ đã đóng phiên rồi mong luồng khác tiếp tục đọc an toàn.
+An iterating cursor is bound to a session, statement, ResultSet, and connection. Do not return a cursor from a task whose session has already closed and expect another thread to continue reading safely.
 
-Nếu cần xử lý song song dữ liệu đọc được, có thể đọc một lô model phẳng trong phạm vi hợp lệ, đóng tài nguyên đọc rồi phân phối các giá trị đã tải. Hàng đợi và số tác vụ phải có giới hạn để không biến xử lý song song thành tích lũy toàn bộ dữ liệu trong bộ nhớ.
+If read data needs parallel processing, you can read a batch of flat models within the valid scope, close the reading resource, and then distribute the loaded values. Queues and task counts must be bounded so parallel processing does not turn into accumulating the entire dataset in memory.
 
-Với một transaction của Spring, không giả định việc chuyển sang luồng khác vẫn giữ đúng ngữ cảnh nguồn dữ liệu định tuyến hoặc các thông tin thread-local khác. Những ngữ cảnh đó cần cơ chế truyền và dọn dẹp riêng nếu kiến trúc sử dụng chúng.
+With a Spring transaction, do not assume switching to another thread preserves routing data source context or other thread-local information. Those contexts require their own propagation and cleanup mechanism if the architecture relies on them.
 
-## 12. Giới hạn song song theo nguồn tài nguyên thật
+## 12. Bound parallelism according to actual resources
 
-Có thể mở phiên riêng cho mỗi tác vụ không có nghĩa nên mở số lượng tác vụ không giới hạn. Các phiên cùng lấy kết nối từ pool và tạo tải lên cùng cơ sở dữ liệu.
+Being able to open a separate session per task does not mean you should spawn an unbounded number of tasks. Sessions draw connections from the same pool and place load on the same database.
 
-Nếu số tác vụ lớn hơn nhiều so với khả năng phục vụ của pool hoặc cơ sở dữ liệu, kết quả có thể là chờ kết nối lâu hơn, tăng timeout và tăng xung đột khóa.
+If the number of tasks far exceeds the capacity of the pool or database, the result can be longer connection waits, increased timeouts, and higher lock contention.
 
-Cần chọn mức song song dựa trên loại công việc, kích thước pool, thời gian giữ kết nối và tải cơ sở dữ liệu. Đừng tạo factory riêng hoặc pool riêng cho mỗi tác vụ chỉ để tránh giới hạn hiện tại.
+Choose the degree of parallelism based on workload type, pool size, connection hold duration, and database load. Do not create a separate factory or separate pool per task just to bypass current limits.
 
-Với batch hoặc tác vụ có giao dịch dài, chú ý lượng dữ liệu và statement đang giữ trong từng phiên. Nhiều phiên độc lập vẫn có thể cùng tạo áp lực bộ nhớ nếu mỗi phiên giữ quá nhiều trạng thái.
+For batches or tasks with long transactions, watch the volume of data and statements held in each session. Multiple independent sessions can still create collective memory pressure if each session retains too much state.
 
-## 13. Cách kiểm chứng thiết kế
+## 13. How to verify the design
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Nhiều tác vụ dùng MyBatis trực tiếp | Mỗi tác vụ có phạm vi mở/đóng phiên riêng |
-| Nhiều request inject cùng Mapper Spring | Mapper đi qua template và phiên được điều phối đúng ngữ cảnh |
-| Một tác vụ thất bại | Tài nguyên của nó được đóng và giao dịch xử lý đúng chính sách |
-| Có tác vụ chạy trên executor | Ranh giới giao dịch được tạo ở nơi mong muốn, không suy đoán truyền từ luồng gọi |
-| Hai tác vụ cùng ghi một bản ghi | Bất biến dữ liệu được bảo vệ bởi SQL/giao dịch thích hợp |
-| Kết quả được chia sẻ cho nhiều luồng | Mutability và quyền sửa được kiểm soát |
-| Tải vượt số kết nối khả dụng | Hàng đợi, thời gian chờ và mức song song vẫn nằm trong thiết kế |
+| Multiple tasks using MyBatis directly | Each task has its own session open/close scope |
+| Multiple requests injecting the same Spring Mapper | Mapper goes through the template and sessions are coordinated per context |
+| One task fails | Its resources are closed and the transaction follows the configured policy |
+| Tasks run on an executor | Transaction boundaries are created where intended, without assuming propagation from the calling thread |
+| Two tasks write to the same record | Data invariants are protected by appropriate SQL/transactions |
+| Results are shared across multiple threads | Mutability and modification rights are controlled |
+| Load exceeds available connections | Queues, wait times, and concurrency limits remain within design bounds |
 
-Không viết một test chia sẻ phiên chạy được vài lần rồi kết luận phiên an toàn luồng. Thiết kế cần tuân theo hợp đồng của API; kiểm thử tải và tích hợp giúp xác nhận cách điều phối cùng hậu quả nghiệp vụ, không thay đổi hợp đồng đó.
+Do not write a session-sharing test that passes a few times and conclude that sessions are thread-safe. The design must adhere to the API contract; load and integration tests help verify coordination and business outcomes, not change that contract.
 
-## 14. Quy tắc áp dụng
+## 14. Rules to apply
 
-Dùng chung factory đã cấu hình ổn định, cấp phiên trực tiếp theo đơn vị công việc và giữ Mapper lấy từ phiên trong cùng phạm vi. Trong Spring, inject Mapper do MyBatis-Spring quản lý và để template chọn phiên theo giao dịch.
+Share a stably configured factory, provision direct sessions per unit of work, and keep Mappers obtained from a session within that same scope. In Spring, inject Mappers managed by MyBatis-Spring and let the template select the session according to the transaction.
 
-Khi chuyển sang xử lý song song, xác định riêng phạm vi phiên, phạm vi giao dịch và quyền sửa dữ liệu trả về. Ba phạm vi này cần phối hợp rõ ràng để ứng dụng vừa sử dụng MyBatis đúng cách vừa giữ được tính đúng đắn của dữ liệu đồng thời.
+When moving to parallel processing, separately define the session scope, transaction scope, and mutation rights for returned data. These three scopes must align clearly so the application both uses MyBatis properly and preserves concurrent data correctness.

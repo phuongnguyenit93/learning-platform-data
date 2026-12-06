@@ -1,78 +1,78 @@
-# Truy vấn theo khóa khác với quét toàn bộ dữ liệu
+# Key-Based Queries vs. Full Scans
 
-Trong cơ sở dữ liệu NoSQL, hai lời gọi cùng trả về một bản ghi có thể có chi phí rất khác nhau. Nếu ứng dụng biết **khóa để đến đúng dữ liệu**, hệ quản trị thường có thể giới hạn phạm vi đọc. Nếu ứng dụng chỉ đưa một điều kiện không được hỗ trợ bởi khóa hoặc chỉ mục, hệ thống có thể phải **quét một lượng lớn dữ liệu**, đôi khi trên nhiều nút. Tính đúng đắn của kết quả không tự nói lên hiệu quả của truy vấn.
+In NoSQL databases, two calls that return the exact same record can have vastly different costs. If the application knows **the key to reach the exact data**, the database management system can usually limit the read scope. If the application only provides a condition not supported by a key or index, the system may have to **scan a large amount of data**, sometimes across multiple nodes. Result correctness alone does not indicate query efficiency.
 
-Bài học thuộc chương **Truy vấn và chỉ mục** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Mục tiêu là giúp lập trình viên Java phân biệt truy vấn theo khóa, tra cứu bằng chỉ mục, đọc theo phạm vi và quét toàn bộ; vận dụng với **MongoDB** (document), **Redis** (key–value), **Cassandra** (wide-column) và **Neo4j** (graph). Việc hiểu đường truy cập này là nền tảng để chọn driver, thiết kế đọc/ghi, lựa chọn chỉ mục, mức nhất quán và cách mở rộng, đồng thời xử lý đúng timeout hoặc lỗi truy vấn.
+This lesson belongs to the **Queries and Indexes** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. The goal is to help Java developers distinguish between key-based queries, index lookups, range reads, and full scans; and apply these concepts with **MongoDB** (document), **Redis** (key–value), **Cassandra** (wide-column), and **Neo4j** (graph). Understanding this access path is the foundation for choosing drivers, designing reads/writes, selecting indexes, consistency levels, and scaling strategies, while also properly handling timeouts or query errors.
 
-## 1. Một kết quả, nhiều đường truy cập
+## 1. One Result, Many Access Paths
 
-Giả sử có **10 triệu sự kiện** và API cần trả về 20 sự kiện mới nhất của người dùng `u42` trong tháng `2026-11`. Có ít nhất ba cách tiếp cận:
+Suppose there are **10 million events** and an API needs to return the 20 most recent events for user `u42` in month `2026-11`. There are at least three approaches:
 
-1. **Biết khóa hoặc phân vùng**: dùng `(tenantId, userId, month)` để đến nhóm sự kiện cần thiết, đọc theo thứ tự thời gian và dừng sau 20 kết quả.
-2. **Dùng chỉ mục hỗ trợ bộ lọc/sắp xếp**: tra cứu chỉ mục phù hợp, lấy các bản ghi tương ứng và giới hạn kết quả.
-3. **Quét dữ liệu**: kiểm tra từng bản ghi hoặc một tập bản ghi rất lớn, lọc theo user rồi sắp xếp để tìm 20 kết quả mới nhất.
+1. **Know the key or partition**: use `(tenantId, userId, month)` to reach the required group of events, read in chronological order, and stop after 20 results.
+2. **Use an index supporting filtering/sorting**: look up the appropriate index, fetch the corresponding records, and limit the results.
+3. **Scan the data**: inspect each record or a very large set of records, filter by user, and then sort to find the 20 most recent results.
 
-Ba phương án có thể trả cùng 20 sự kiện trong điều kiện dữ liệu không thay đổi, nhưng tiêu thụ CPU, I/O, băng thông và số lần liên lạc giữa các nút khác nhau.
+All three approaches can return the same 20 events assuming the data does not change, yet they consume different amounts of CPU, I/O, bandwidth, and inter-node communication.
 
-| Đường truy cập | Tín hiệu đầu vào | Phạm vi hệ thống cần xem xét | Chi phí/rủi ro chính |
+| Access Path | Input Signal | System Scope to Inspect | Primary Cost/Risk |
 | --- | --- | --- | --- |
-| **Key lookup** | Khóa định danh chính xác như `_id`, Redis key hoặc node ID nghiệp vụ có index | Thường thu hẹp nhanh đến một đối tượng/khóa | Độ trễ mạng, topology, replica; khóa nóng hoặc tải cao vẫn có thể gây chậm |
-| **Partition lookup + range** | Biết partition key, có điều kiện cho clustering/range | Một phân vùng logic hoặc tập giới hạn phân vùng | Phân vùng quá lớn/nóng; phạm vi đọc rộng |
-| **Index lookup** | Có chỉ mục hỗ trợ điều kiện lọc, sort, projection | Các entry của index và có thể thêm tài liệu/hàng gốc | Độ chọn lọc kém, nhiều index entry, lookup ngược, index tốn ghi |
-| **Collection/table/label scan** | Điều kiện không có đường tra cứu hiệu quả hoặc chủ đích đọc mọi đối tượng | Nhiều bản ghi/partition/node, có thể nhiều máy | Độ trễ và tài nguyên tăng theo dữ liệu; ảnh hưởng các truy vấn khác |
+| **Key lookup** | Exact identifier key such as `_id`, Redis key, or indexed business node ID | Usually narrows down quickly to a single object/key | Network latency, topology, replicas; hot keys or high load can still cause slowdowns |
+| **Partition lookup + range** | Known partition key, with conditions on clustering/range | A single logical partition or a bounded set of partitions | Overly large/hot partitions; wide read ranges |
+| **Index lookup** | Index supporting filter conditions, sort, projection | Index entries and possibly additional source documents/rows | Poor selectivity, many index entries, reverse lookups, write overhead of indexes |
+| **Collection/table/label scan** | Condition lacks an efficient lookup path or intentionally reads every object | Many records/partitions/nodes, potentially across many machines | Latency and resource usage grow with data volume; impacts other queries |
 
-**Không nên kết luận:** “có index là O(1)”, “lệnh `LIMIT 20` sẽ chỉ đọc 20 bản ghi”, hoặc “không dùng primary key là quét toàn bộ”. Cơ chế thực thi phụ thuộc từng database, kiểu chỉ mục, điều kiện, số lượng kết quả và kế hoạch mà bộ tối ưu chọn.
+**Do not conclude:** "having an index means O(1)", "`LIMIT 20` will only read 20 records", or "not using the primary key means a full scan". Execution mechanics depend on each database, index type, conditions, result count, and the plan chosen by the optimizer.
 
-### 1.1. Quét toàn bộ không đồng nghĩa với truy vấn sai
+### 1.1. A Full Scan Does Not Mean a Wrong Query
 
-Quét có thể **hợp lý** cho bộ dữ liệu nhỏ, xuất dữ liệu nền, tính toán offline, kiểm kê hoặc một tác vụ cần đi qua mọi bản ghi. Vấn đề xảy ra khi một API độ trễ thấp vô tình quét dữ liệu ngày càng lớn trên đường request chính, nhất là lúc nhiều người dùng gọi đồng thời.
+Scanning can be **reasonable** for small datasets, background exports, offline computations, inventories, or tasks that must visit every record. The problem occurs when a low-latency API inadvertently scans an ever-growing dataset on the main request path, especially under high concurrency.
 
-Cần hỏi: **Có cần xem tất cả dữ liệu để trả kết quả không?** Nếu không, hãy tìm cách dùng khóa hoặc chỉ mục để thu hẹp phạm vi từ đầu.
+You need to ask: **Do we need to inspect all the data to return the result?** If not, find a way to use keys or indexes to narrow the scope from the start.
 
-## 2. Khóa, chỉ mục, phân vùng và điều kiện truy vấn
+## 2. Keys, Indexes, Partitions, and Query Predicates
 
-Bốn khái niệm thường đi cùng nhau nhưng không thay thế nhau:
+Four concepts often appear together but are not interchangeable:
 
-- **Khóa định danh** nhận diện bản ghi hoặc đối tượng: ví dụ `orders._id = "o1001"` trong MongoDB, `profile:u42` trong Redis, `User.id = "u42"` trong Neo4j.
-- **Khóa phân vùng / shard key** giúp hệ thống xác định nơi lưu hoặc node cần liên hệ. Biết ID định danh **không luôn đủ** để định tuyến vào một shard nếu ID không phải shard key hoặc không chứa điều kiện định tuyến cần thiết.
-- **Chỉ mục (index)** là cấu trúc phụ giúp tìm bản ghi phù hợp với một số biểu thức lọc/sắp xếp. Index có thể được xây trên trường ID hoặc trường nghiệp vụ khác.
-- **Điều kiện truy vấn (predicate)** là biểu thức yêu cầu dữ liệu nào được giữ lại, ví dụ `customerId = "u42"`, `createdAt >= ...` hoặc `city = "Huế"`.
+- **Identifier key** uniquely identifies a record or object: e.g., `orders._id = "o1001"` in MongoDB, `profile:u42` in Redis, `User.id = "u42"` in Neo4j.
+- **Partition key / shard key** helps the system determine where data is stored or which node to contact. Knowing an identifier ID is **not always enough** to route to a single shard if the ID is not the shard key or does not contain the necessary routing condition.
+- **Index** is an auxiliary structure that helps locate records matching certain filter/sort expressions. An index can be built on an ID field or another business field.
+- **Query predicate** is an expression specifying which data to retain, e.g., `customerId = "u42"`, `createdAt >= ...`, or `city = "Huế"`.
 
-Một truy vấn cần vượt qua hai câu hỏi độc lập:
+A query must answer two independent questions:
 
-1. **Định tuyến:** gửi truy vấn đến node, shard hoặc partition nào?
-2. **Tìm trong phạm vi đó:** dùng chỉ mục/khóa để tìm hàng thích hợp hay phải quét nhiều hàng?
+1. **Routing:** Which node, shard, or partition should the query be sent to?
+2. **Searching within that scope:** Use an index/key to locate matching rows or scan many rows?
 
-Ví dụ, MongoDB có index trên `customerId` nhưng một collection đã sharding theo trường khác có thể phải liên hệ nhiều shard nếu điều kiện không chứa shard key phù hợp. Tương tự, Cassandra có thể định tuyến đúng một partition nhưng vẫn đọc quá nhiều hàng trong partition đó nếu phạm vi clustering quá rộng.
+For example, MongoDB having an index on `customerId` on a collection sharded by another field may still have to contact multiple shards if the condition does not include the appropriate shard key. Similarly, Cassandra can route to the exact right partition yet still read too many rows within that partition if the clustering range is too broad.
 
 ```mermaid
 flowchart TD
-    A[API Java nhận tham số truy vấn] --> B{Biết khóa định tuyến phù hợp?}
-    B -->|Có| C[Thu hẹp partition hoặc shard]
-    B -->|Không| D[Có thể phải hỏi nhiều partition hoặc shard]
-    C --> E{Có index/thứ tự hỗ trợ lọc và sắp xếp?}
+    A[Java API receives query parameters] --> B{Knows appropriate routing key?}
+    B -->|Yes| C[Narrow down to partition or shard]
+    B -->|No| D[May have to query multiple partitions or shards]
+    C --> E{Index/ordering supports filter and sort?}
     D --> E
-    E -->|Có| F[Đọc tập ứng viên nhỏ hơn]
-    E -->|Không| G[Quét phạm vi dữ liệu lớn]
-    F --> H[Trả kết quả và số liệu truy vấn]
+    E -->|Yes| F[Read smaller candidate set]
+    E -->|No| G[Scan large data range]
+    F --> H[Return results and query metrics]
     G --> H
 ```
 
-Không phải mọi hệ đều có shard, index hay bộ tối ưu giống nhau. Sơ đồ là quy trình đặt câu hỏi khi thiết kế, không phải mô tả thuật toán cố định của bốn công nghệ.
+Not every system has the same sharding, indexing, or optimizer. This diagram represents a design questioning workflow, not a fixed algorithm description across all four technologies.
 
-## 3. MongoDB: tra cứu `_id`, quét collection và truy vấn dùng index
+## 3. MongoDB: `_id` Lookup, Collection Scans, and Indexed Queries
 
-MongoDB lưu BSON document trong collection. MongoDB tạo **chỉ mục duy nhất trên `_id`** theo mặc định; tra cứu một tài liệu theo `_id` vì vậy có đường truy cập được tối ưu. Với những trường khác, phải xét các index đang tồn tại, tính chọn lọc và cách sort.
+MongoDB stores BSON documents in collections. MongoDB creates a **unique index on `_id`** by default; looking up a single document by `_id` therefore has an optimized access path. For other fields, you must consider existing indexes, selectivity, and sorting.
 
-### 3.1. Tìm theo khóa định danh
+### 3.1. Looking Up by Identifier Key
 
 ```javascript
 db.orders.findOne({ _id: "o1001" });
 ```
 
-Truy vấn này có thể dùng index `_id` để đến tài liệu cụ thể, thay vì quét toàn bộ collection. Tuy nhiên, trong một collection đã **sharding**, truy vấn chỉ có `_id` vẫn có thể phải được gửi đến nhiều shard nếu `_id` không phải shard key và không cung cấp đủ điều kiện định tuyến. **Index tra cứu cục bộ** và **định tuyến giữa shard** là hai lớp tối ưu riêng.
+This query can use the `_id` index to reach the specific document instead of scanning the entire collection. However, in a **sharded** collection, a query specifying only `_id` may still have to be routed to multiple shards if `_id` is not the shard key and does not provide sufficient routing criteria. **Local index lookup** and **cross-shard routing** are two separate optimization layers.
 
-### 3.2. Một điều kiện lọc không bảo đảm có chỉ mục phù hợp
+### 3.2. A Filter Condition Does Not Guarantee a Suitable Index
 
 ```javascript
 db.orders.find({
@@ -81,9 +81,9 @@ db.orders.find({
 }).sort({ placedAt: -1 }).limit(20);
 ```
 
-Nếu collection lớn nhưng thiếu chỉ mục hỗ trợ, máy chủ có thể phải kiểm tra nhiều tài liệu, lọc và sắp xếp. Thêm `limit(20)` **không tự bảo đảm** chỉ 20 tài liệu được xem: để chọn 20 tài liệu mới nhất, hệ thống có thể vẫn cần duyệt lượng lớn dữ liệu và tính thứ tự.
+If the collection is large and lacks a supporting index, the server may have to examine many documents, filter, and sort. Adding `limit(20)` **does not automatically guarantee** only 20 documents are examined: to select the 20 most recent documents, the system may still need to traverse a large amount of data and compute the ordering.
 
-Một chỉ mục ghép được thiết kế theo mẫu đọc trên:
+A compound index designed for the read pattern above:
 
 ```javascript
 db.orders.createIndex({
@@ -102,11 +102,11 @@ db.orders.find({
 }).limit(20);
 ```
 
-Hai trường đầu được dùng cho bộ lọc bằng; `placedAt` cùng `_id` hỗ trợ sắp xếp có thứ tự ổn định. Đây là **một ứng viên index**, cần đo với dữ liệu và tần suất truy vấn thật. Không tự động thêm index cho mọi trường: index chiếm bộ nhớ/đĩa và làm tăng chi phí `insert`, `update`, `delete`.
+The first two fields serve equality filters; `placedAt` together with `_id` support stable ordering. This is **one index candidate** that needs to be measured against real data and query frequency. Do not automatically add indexes to every field: indexes consume memory/disk and increase the cost of `insert`, `update`, and `delete`.
 
-Nếu API đa tenant luôn lọc theo `tenantId`, cần xem xét cả `tenantId` trong bộ lọc/index; trường này còn có thể liên quan đến chính sách phân vùng và cách định tuyến.
+If a multi-tenant API always filters by `tenantId`, `tenantId` must also be considered in the filter/index; this field may also relate to partitioning policy and routing.
 
-### 3.3. Đọc kế hoạch thực thi bằng `explain`
+### 3.3. Reading the Execution Plan with `explain`
 
 ```javascript
 db.orders.find({
@@ -118,24 +118,24 @@ db.orders.find({
 }).limit(20).explain("executionStats");
 ```
 
-Các tín hiệu đáng đọc:
+Signals worth reading:
 
-| Tín hiệu trong `explain` | Ý nghĩa khi phân tích |
+| Signal in `explain` | Meaning during analysis |
 | --- | --- |
-| `winningPlan` | Các bước mà planner chọn, ví dụ truy cập index, đọc tài liệu, lọc hoặc sắp xếp |
-| `COLLSCAN` | Một nhánh thực thi đang quét collection |
-| `IXSCAN` hoặc biến thể truy cập index ở engine/phiên bản tương ứng | Có bước quét index; cần xét thêm số entry và bước đọc tài liệu |
-| `totalKeysExamined` | Số entry index được xem trong phần thống kê thực thi |
-| `totalDocsExamined` | Số tài liệu được đọc/kiểm tra |
-| `nReturned` | Số tài liệu trả về |
+| `winningPlan` | The steps chosen by the planner, e.g., index access, document fetch, filter, or sort |
+| `COLLSCAN` | An execution branch is scanning the collection |
+| `IXSCAN` or corresponding index access variant in the engine/version | There is an index scan step; further inspect the number of entries and document fetch step |
+| `totalKeysExamined` | Number of index entries examined in execution stats |
+| `totalDocsExamined` | Number of documents read/examined |
+| `nReturned` | Number of documents returned |
 
-Không phải lúc nào `IXSCAN` cũng tối ưu; nếu bộ lọc quá ít chọn lọc, đọc rất nhiều entry và sau đó rất nhiều tài liệu vẫn đắt. Đôi khi planner chọn `COLLSCAN` cho collection nhỏ là hợp lý. Ngoài ra, index có thể dùng để lọc nhưng vẫn còn bước sort tốn kém hoặc cần tìm tài liệu gốc.
+`IXSCAN` is not always optimal; if the filter has very low selectivity, reading a huge number of index entries and then a huge number of documents is still expensive. Sometimes the planner choosing `COLLSCAN` for a small collection is reasonable. Additionally, an index may be used for filtering while an expensive sort step or base document lookup is still required.
 
-**Chỉ số hữu ích** là tỷ lệ tài liệu được kiểm tra so với kết quả trả về, cùng latency và lượng dữ liệu I/O. Chẳng hạn một truy vấn trả 20 đơn nhưng kiểm tra 800.000 tài liệu cần được điều tra, dù về mặt chức năng nó vẫn trả kết quả đúng. Không dùng `explain("executionStats")` vô hạn trên truy vấn nặng trong môi trường đang quá tải; việc đo có chi phí.
+A **useful metric** is the ratio of documents examined to results returned, alongside latency and I/O volume. For instance, a query returning 20 orders while examining 800,000 documents needs investigation, even if functionally it returns the correct result. Do not run `explain("executionStats")` indiscriminately on heavy queries in an overloaded environment; measurement has a cost.
 
-### 3.4. Ví dụ truy cập từ MongoDB Java Sync Driver
+### 3.4. Access Example from MongoDB Java Sync Driver
 
-Giả sử `mongoDatabase` đã được cấu hình và tái sử dụng, `_id` là `String`:
+Assuming `mongoDatabase` is already configured and reused, and `_id` is a `String`:
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -146,10 +146,10 @@ import java.util.List;
 
 MongoCollection<Document> orders = mongoDatabase.getCollection("orders");
 
-// Truy vấn theo _id:
+// Query by _id:
 Document order = orders.find(Filters.eq("_id", "o1001")).first();
 
-// Truy vấn theo bộ lọc và thứ tự cần index ghép phù hợp:
+// Query by filter and sort requiring an appropriate compound index:
 List<Document> recentPaid = orders.find(
         Filters.and(
             Filters.eq("customerId", "u42"),
@@ -163,11 +163,11 @@ List<Document> recentPaid = orders.find(
     ).limit(20).into(new java.util.ArrayList<>());
 ```
 
-`find(...)` trong driver không tự quyết định giúp ứng dụng cấu trúc index hoặc shard key. Nếu số lượng kết quả có thể rất lớn, cần giới hạn `limit`, projection và cách phân trang. Với thao tác đọc nhạy cảm, chọn `readPreference`/`readConcern` theo tính nhất quán mong muốn, vì replica có thể mang dữ liệu trễ theo cấu hình.
+`find(...)` in the driver does not automatically decide the index structure or shard key for the application. If the result set could be very large, apply `limit`, projection, and pagination. For sensitive reads, choose `readPreference`/`readConcern` according to desired consistency, since replicas can serve stale data depending on configuration.
 
-## 4. Redis: tra khóa trực tiếp khác hoàn toàn với tìm khóa bằng `SCAN`
+## 4. Redis: Direct Key Lookup vs. Finding Keys with `SCAN`
 
-Trong Redis, phần lớn thao tác có một **key đã biết trước**. Tra cứu trực tiếp qua key là điểm mạnh của key–value model:
+In Redis, most operations start with a **known key**. Direct lookup by key is the strength of the key–value model:
 
 ```redis
 GET profile:u42
@@ -176,50 +176,50 @@ EXISTS session:u42:s19
 ZSCORE leaderboard:2026-11 u42
 ```
 
-Đây là các thao tác có tên key cụ thể. Nhiều lệnh tra cứu key/field của Redis có độ phức tạp trung bình rất nhỏ, nhưng độ trễ còn phụ thuộc mạng, kích thước giá trị, tải server và cấu trúc dữ liệu. Ví dụ lấy một toàn bộ hash/set rất lớn có thể phải truyền số phần tử lớn; không thể nói tất cả thao tác có key đều tốn O(1).
+These are operations with specific key names. Many Redis key/field lookup commands have very small average complexity, yet latency still depends on network, value size, server load, and data structure. For example, fetching an entire massive hash or set can transfer a large number of elements; you cannot claim every keyed operation costs O(1).
 
-### 4.1. Tại sao `KEYS` không phải công cụ tìm kiếm của API?
+### 4.1. Why `KEYS` Is Not an API Search Tool
 
 ```redis
 KEYS user:*
 ```
 
-Lệnh trên quét keyspace để tìm mọi key khớp mẫu. Với hàng triệu khóa, lệnh có thể làm server Redis bận xử lý và gây ảnh hưởng đến độ trễ của các request khác. **Không dùng `KEYS` làm đường truy vấn chính của API production** để “lọc danh sách người dùng”.
+The command above scans the keyspace to find every key matching the pattern. With millions of keys, it can keep the Redis server busy processing and negatively impact latency for other requests. **Do not use `KEYS` as the primary query path in a production API** to "filter a user list".
 
-Thay vào đó, `SCAN` giúp duyệt keyspace **từng đợt**:
+Instead, `SCAN` helps iterate through the keyspace **in batches**:
 
 ```redis
 SCAN 0 MATCH user:* COUNT 100
-# Giả sử trả về cursor 8123 và một nhóm key.
+# Suppose it returns cursor 8123 and a batch of keys.
 SCAN 8123 MATCH user:* COUNT 100
-# Lặp đến khi cursor trả về là 0.
+# Repeat until the returned cursor is 0.
 ```
 
-Cần hiểu chính xác:
+Understand accurately:
 
-- `SCAN` là **duyệt có cursor**, chứ **không phải index tìm kiếm theo prefix**. `MATCH user:*` lọc key được duyệt; nó không biến truy vấn thành lookup trực tiếp bằng tiền tố.
-- `COUNT 100` là **gợi ý lượng công việc**, không bảo đảm mỗi lượt trả đúng 100 khóa.
-- Một vòng `SCAN` hoàn chỉnh có thể trả **trùng key** và trong lúc keyspace thay đổi, một số key có thể xuất hiện hoặc biến mất tùy thời điểm; công việc cần chịu được trùng và thay đổi.
-- Trong **Redis Cluster**, để duyệt toàn bộ keyspace cần xem cách scan từng node phù hợp với client/topology; gọi một node đơn lẻ không tự tương đương quét toàn cluster.
-- `SCAN` phù hợp hơn cho tác vụ bảo trì/kiểm kê được giới hạn tốc độ; không nên là công cụ chính để lọc người dùng theo email, trạng thái hay thành phố.
+- `SCAN` is **cursor-based iteration**, **not a prefix search index**. `MATCH user:*` filters the keys being iterated over; it does not turn the query into a direct prefix lookup.
+- `COUNT 100` is a **work hint**, not a guarantee that each round returns exactly 100 keys.
+- A complete `SCAN` pass can return **duplicate keys**, and while the keyspace changes, some keys may appear or disappear depending on timing; jobs must tolerate duplicates and changes.
+- In **Redis Cluster**, iterating the entire keyspace requires scanning each node appropriately according to the client/topology; calling a single node does not equate to scanning the whole cluster.
+- `SCAN` is better suited for rate-limited maintenance/inventory tasks; it should not be the primary tool for filtering users by email, status, or city.
 
-### 4.2. Muốn tìm theo thuộc tính phải có một đường truy cập khác
+### 4.2. Searching by Attribute Requires Another Access Path
 
-Giả sử API hỏi “những user thuộc thành phố Huế”. Nếu hồ sơ được lưu tại `user:{id}`, Redis không tự có index tùy ý trên trường `city` của mỗi giá trị. Một lựa chọn là **secondary lookup structure do ứng dụng duy trì**:
+Suppose an API asks for "users in city Huế". If profiles are stored at `user:{id}`, Redis does not automatically maintain an arbitrary index on the `city` field of each value. One option is an **application-maintained secondary lookup structure**:
 
 ```redis
 SADD city:hue:users u42
 SADD city:hue:users u55
 SREM city:hanoi:users u42
 
-# Kiểm tra một user thuộc nhóm:
+# Check if a user belongs to the group:
 SISMEMBER city:hue:users u42
 
-# Duyệt set thành từng đợt khi set lớn:
+# Iterate a large set in batches:
 SSCAN city:hue:users 0 COUNT 100
 ```
 
-Đối với truy vấn theo điểm/xếp hạng, có thể dùng sorted set:
+For score/ranking queries, a sorted set can be used:
 
 ```redis
 ZADD scores:course17 920 u42
@@ -227,32 +227,32 @@ ZADD scores:course17 840 u55
 ZRANGE scores:course17 0 19 REV WITHSCORES
 ```
 
-Các cấu trúc phụ giúp đọc theo một mẫu cụ thể nhưng tạo nghĩa vụ **đồng bộ khi dữ liệu thay đổi**. Ví dụ đổi `city` phải cập nhật đúng set cũ/set mới; nếu hồ sơ cập nhật nhưng index thủ công thất bại, kết quả truy vấn có thể sai lệch. Có thể dùng transaction/script trong phạm vi được Redis hỗ trợ, hoặc xây cơ chế đồng bộ/đối soát. Nếu dùng tính năng search/index mở rộng của một bản phân phối Redis, phải xét đúng module, schema, chi phí ghi và khả năng triển khai tương ứng.
+Auxiliary structures enable reads for a specific pattern, but create an obligation to **synchronize when data changes**. For example, changing `city` must update the old and new sets accurately; if the profile updates but the manual index fails, query results can drift. You can use transactions/scripts within the scope supported by Redis, or build synchronization/reconciliation mechanisms. If using extended search/index features of a Redis distribution, you must evaluate the specific module, schema, write cost, and deployment capability.
 
-### 4.3. Từ Java với Lettuce: lấy theo key
+### 4.3. From Java with Lettuce: Fetching by Key
 
 ```java
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
 
-// connection được tạo và quản lý bởi tầng hạ tầng.
+// connection is created and managed by the infrastructure layer.
 RedisCommands<String, String> redis = connection.sync();
 
 String profileJson = redis.get("profile:u42");
 if (profileJson == null) {
-    // Cache miss/TTL/eviction: áp dụng fallback từ nguồn chuẩn.
+    // Cache miss/TTL/eviction: apply fallback from the source of truth.
 }
 ```
 
-`GET` không tự hỗ trợ yêu cầu “tìm mọi profile có city = Huế”. Nếu sản phẩm cần chức năng đó với lượng lớn dữ liệu, nên thiết kế index hoặc chọn datastore/truy vấn phù hợp thay vì duyệt `SCAN` rồi tải từng profile trong mỗi request.
+`GET` does not natively support "find all profiles with city = Huế". If the product needs that feature on large datasets, design an index or choose an appropriate datastore/query instead of running `SCAN` and fetching each profile on every request.
 
-## 5. Cassandra: biết partition key quyết định đường đọc chính
+## 5. Cassandra: Knowing the Partition Key Determines the Primary Read Path
 
-Cassandra tối ưu cho phân phối dữ liệu và đọc/ghi theo **partition key**. Trong một partition, **clustering columns** xác định thứ tự của các hàng. Thiết kế bảng cần đi từ các truy vấn cần phục vụ, không dựa vào việc có thể viết bất kỳ điều kiện `WHERE` nào như với SQL tổng quát.
+Cassandra is optimized for data distribution and reads/writes by **partition key**. Within a partition, **clustering columns** determine row order. Table design needs to start from the queries to serve, rather than assuming you can write arbitrary `WHERE` clauses as in general SQL.
 
-### 5.1. Bảng phục vụ truy vấn cụ thể
+### 5.1. A Table Serving a Specific Query
 
-API: “Lấy 20 hoạt động mới nhất của `u42` trong tháng 11, tenant `t1`”.
+API: "Get the 20 most recent activities of `u42` in November, tenant `t1`".
 
 ```sql
 CREATE TABLE activity_by_user_month (
@@ -269,7 +269,7 @@ CREATE TABLE activity_by_user_month (
     (occurred_at DESC, event_id ASC);
 ```
 
-`(tenant_id, user_id, event_month)` là **partition key tổng hợp** (được bao bởi hai lớp ngoặc tròn trong khai báo khóa chính); `occurred_at` và `event_id` là clustering columns. Để đọc nhanh một partition:
+`(tenant_id, user_id, event_month)` is a **composite partition key** (enclosed in double parentheses in the primary key declaration); `occurred_at` and `event_id` are clustering columns. To read one partition quickly:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -280,36 +280,36 @@ WHERE tenant_id = 't1'
 LIMIT 20;
 ```
 
-Đường truy cập này biết đủ thành phần partition key để định vị các replica chịu trách nhiệm, và dữ liệu nằm theo thứ tự clustering phù hợp cho 20 hàng đầu tiên. Nếu partition chứa quá nhiều dữ liệu, bucket theo tháng có thể phải đổi thành ngày/giờ hoặc một quy tắc phân vùng khác dựa trên lưu lượng thật.
+This access path specifies all partition key components to locate the responsible replicas, and data is laid out in clustering order suitable for the first 20 rows. If a partition grows too large, monthly bucketing may need to change to daily/hourly or another partitioning rule based on actual traffic.
 
-### 5.2. Vì sao thiếu partition key không phải phép quét tùy ý rẻ?
+### 5.2. Why Missing the Partition Key Is Not a Cheap Arbitrary Scan
 
-Giả sử muốn tìm mọi sự kiện có `event_type = 'LOGIN_FAILED'` trên toàn bộ tenant:
+Suppose you want to find all events with `event_type = 'LOGIN_FAILED'` across all tenants:
 
 ```sql
--- Không phải truy vấn được thiết kế cho bảng trên:
+-- Not a query designed for the table above:
 SELECT * FROM activity_by_user_month
 WHERE event_type = 'LOGIN_FAILED';
 ```
 
-Với schema trên, điều kiện này không có đường đọc chính bằng partition key. Cassandra có thể từ chối truy vấn hoặc yêu cầu phương án lọc/index phù hợp. Thêm `ALLOW FILTERING` không làm truy vấn trở thành lookup nhanh; nó cho phép những trường hợp lọc có thể phải đọc rất nhiều dữ liệu trước khi trả kết quả. Chi phí lớn và không dự đoán tốt khi số partition tăng.
+With the schema above, this condition has no primary read path via the partition key. Cassandra may reject the query or require an appropriate filtering/index approach. Adding `ALLOW FILTERING` does not turn the query into a fast lookup; it permits filtering cases that may have to read a vast amount of data before returning results. The cost is high and unpredictable as the number of partitions grows.
 
-Các cách giải quyết tùy nghiệp vụ:
+Solutions depending on business needs:
 
-1. Tạo **bảng khác theo mẫu truy vấn** (chẳng hạn `failed_logins_by_tenant_day` có khóa theo tenant/ngày và clustering theo thời gian), chấp nhận việc ghi/đồng bộ vào nhiều bảng theo quy tắc nghiệp vụ.
-2. Đánh giá **secondary index**, bao gồm Storage-Attached Index (SAI) ở phiên bản/triển khai Cassandra hỗ trợ, cùng giới hạn và chi phí của kiểu truy vấn cụ thể. Không coi index là phép thay thế cho thiết kế partition key.
-3. Chuyển tác vụ lọc rất rộng sang pipeline phân tích hoặc hệ thống tìm kiếm thích hợp nếu nhu cầu thật sự là truy vấn đa chiều trên dữ liệu lớn.
+1. Create **another query-driven table** (e.g., `failed_logins_by_tenant_day` keyed by tenant/day and clustered by time), accepting multi-table writes/synchronization per business rules.
+2. Evaluate a **secondary index**, including Storage-Attached Index (SAI) in supporting Cassandra versions/deployments, along with the limits and costs for the specific query pattern. Do not treat indexes as a substitute for partition key design.
+3. Offload broad filtering tasks to an analytics pipeline or an appropriate search system if the true requirement is multi-dimensional querying over large data.
 
-Không nên tạo partition theo mỗi giá trị rất phổ biến như `status = ACTIVE` rồi dồn hàng triệu user vào một partition. Hãy cân nhắc **phân bố dữ liệu, kích thước partition và số lần truy cập nóng**.
+Avoid partitioning by a very common value such as `status = ACTIVE` and crowding millions of users into a single partition. Consider **data distribution, partition size, and hot access frequency**.
 
-### 5.3. Đọc bằng Apache Cassandra Java Driver 4.x
+### 5.3. Reading with Apache Cassandra Java Driver 4.x
 
 ```java
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import com.datastax.oss.driver.api.core.cql.ResultSet;
 import com.datastax.oss.driver.api.core.cql.Row;
 
-// cqlSession được tái sử dụng và cấu hình local datacenter.
+// cqlSession is reused and configured with the local datacenter.
 PreparedStatement findRecent = cqlSession.prepare("""
     SELECT occurred_at, event_id, event_type
     FROM activity_by_user_month
@@ -324,22 +324,22 @@ ResultSet rows = cqlSession.execute(
 );
 for (Row row : rows) {
     String eventType = row.getString("event_type");
-    // Xử lý dữ liệu trả về.
+    // Process returned data.
 }
 ```
 
-Prepared statement giúp dùng tham số đúng kiểu và có thể cung cấp metadata để driver định tuyến khi phù hợp. Nó **không** sửa được truy vấn thiếu partition key. Cấu hình `consistency level`, các replica đang sẵn sàng và timeout ảnh hưởng việc có đọc được dữ liệu hay không; không nên lén giảm mức consistency chỉ để che lỗi truy vấn không phù hợp.
+A prepared statement provides typed parameter binding and can supply metadata for token-aware driver routing when applicable. It **does not** fix a query missing a partition key. The `consistency level`, available replicas, and timeouts affect whether data can be read; do not silently lower the consistency level just to mask an inappropriate query failure.
 
-Với danh sách lớn hơn, driver có paging nhưng **page size khác với thiết kế truy vấn có chọn lọc**. Phân trang một truy vấn phải chạm rất nhiều partition vẫn có thể đắt và khó dự đoán.
+For larger lists, the driver provides paging, but **page size is different from designing a selective query**. Paginating a query that must touch many partitions remains expensive and hard to predict.
 
-## 6. Neo4j: tìm node bắt đầu và duyệt đồ thị khác quét mọi node
+## 6. Neo4j: Finding Starting Nodes and Traversing the Graph vs. Scanning All Nodes
 
-Neo4j dùng node, relationship và property. Truy vấn đồ thị hiệu quả thường gồm hai chặng:
+Neo4j uses nodes, relationships, and properties. Efficient graph queries usually have two stages:
 
-1. **Tìm tập node bắt đầu nhỏ** bằng nhãn/property và index/constraint phù hợp.
-2. **Duyệt quan hệ** từ tập đầu vào đó theo hướng, loại cạnh và số bước cần thiết.
+1. **Find a small set of starting nodes** using appropriate labels/properties and indexes/constraints.
+2. **Traverse relationships** from that starting set by direction, edge type, and required hop count.
 
-Giả sử có node `User` với property `id`, và relationship `FOLLOWS`:
+Suppose there is a `User` node with property `id`, and a `FOLLOWS` relationship:
 
 ```cypher
 CREATE CONSTRAINT user_id_unique IF NOT EXISTS
@@ -351,18 +351,18 @@ ORDER BY followedId
 LIMIT $limit;
 ```
 
-Unique constraint cho `User.id` giúp giữ ID nghiệp vụ duy nhất và có backing index cho việc tìm node theo ID. Từ node `u`, Neo4j có thể duyệt các relationship `FOLLOWS` ra ngoài. **Đọc hàng xóm** là một mẫu truy cập khác với “lấy tất cả User, đọc property rồi tự tìm mối quan hệ trong Java”.
+A unique constraint on `User.id` keeps business IDs unique and provides a backing index to locate nodes by ID. From node `u`, Neo4j can traverse outgoing `FOLLOWS` relationships. **Reading neighbors** is a different access pattern from "fetching all Users, reading properties, and matching relationships in Java".
 
-### 6.1. Mẫu truy vấn khiến phạm vi lớn lên
+### 6.1. Query Patterns That Expand the Scope
 
 ```cypher
-// Không hạn chế điểm bắt đầu hoặc chiều sâu:
+// No restriction on starting point or bounded depth:
 MATCH (u:User)-[:FOLLOWS*1..5]->(candidate:User)
 RETURN candidate.id
 LIMIT 20;
 ```
 
-Truy vấn trên có thể phải xem nhiều node bắt đầu và rất nhiều đường đi. `LIMIT 20` không phải lời bảo đảm rằng planner chỉ duyệt 20 cạnh. Nếu nghiệp vụ chỉ cần gợi ý bậc hai cho `u42`, nên đặt ràng buộc điểm bắt đầu và độ sâu:
+The query above may have to examine many starting nodes and a vast number of paths. `LIMIT 20` is not a guarantee that the planner will only traverse 20 edges. If the business logic only needs second-degree recommendations for `u42`, constrain the starting point and depth:
 
 ```cypher
 MATCH (u:User {id: $userId})-[:FOLLOWS]->(m:User)
@@ -377,9 +377,9 @@ ORDER BY mutualCount DESC, candidateId ASC
 LIMIT $limit;
 ```
 
-Ngay cả khi điểm bắt đầu đã được tìm bằng index, **fan-out** (số cạnh từ các node trung gian) vẫn có thể rất lớn. Cần giới hạn sản phẩm, đo đồ thị có độ liên kết tương tự thực tế, và nếu cần, thiết kế cách lưu tính toán gợi ý trước.
+Even when the starting point is located via an index, **fan-out** (the number of edges from intermediate nodes) can still be massive. You need product limits, benchmarks on graphs with realistic connectivity, and if needed, precomputed recommendation storage.
 
-### 6.2. Đọc `EXPLAIN` và `PROFILE`
+### 6.2. Reading `EXPLAIN` and `PROFILE`
 
 ```cypher
 EXPLAIN
@@ -388,19 +388,19 @@ RETURN v.id
 LIMIT 20;
 ```
 
-Các plan operator thường gặp (tên có thể khác theo phiên bản):
+Common plan operators (names may vary by version):
 
-| Operator / tín hiệu | Ý nghĩa |
+| Operator / signal | Meaning |
 | --- | --- |
-| `NodeIndexSeek` / bước truy cập index tương ứng | Tìm điểm bắt đầu qua index |
-| `NodeByLabelScan` / label scan | Duyệt các node mang một nhãn để tìm ứng viên |
-| `Expand` / traversal operator | Duyệt relationship từ node đã có |
-| `DbHits` trong `PROFILE` | Chỉ báo lượng truy cập cơ sở dữ liệu của kế hoạch |
-| Số hàng giữa các bước | Có bị nhân lên nhiều lần do fan-out, pattern hoặc phép nối không? |
+| `NodeIndexSeek` / corresponding index access step | Locate starting nodes through an index |
+| `NodeByLabelScan` / label scan | Scan nodes carrying a label to find candidates |
+| `Expand` / traversal operator | Traverse relationships from existing nodes |
+| `DbHits` in `PROFILE` | Indicator of database storage accesses by the plan |
+| Row counts between steps | Whether rows multiply rapidly due to fan-out, pattern, or joins |
 
-`EXPLAIN` cho kế hoạch dự kiến mà không chạy truy vấn lấy dữ liệu; `PROFILE` thực thi và thu số liệu nên phải dùng thận trọng với truy vấn nặng. Không thể kết luận chỉ dựa trên sự hiện diện của index rằng mọi truy vấn graph đều tối ưu; điều kiện property, độ chọn lọc và số đường đi mới quyết định chi phí thực tế.
+`EXPLAIN` shows the estimated plan without executing the query to fetch data; `PROFILE` executes and collects metrics, so it must be used carefully on heavy queries. You cannot conclude solely from the presence of an index that every graph query is optimal; property predicates, selectivity, and path counts determine actual cost.
 
-### 6.3. Ví dụ Neo4j Java Driver
+### 6.3. Neo4j Java Driver Example
 
 ```java
 import org.neo4j.driver.Driver;
@@ -408,7 +408,7 @@ import org.neo4j.driver.Session;
 import java.util.List;
 import java.util.Map;
 
-// neo4jDriver được tạo dài hạn tại tầng hạ tầng.
+// neo4jDriver is long-lived in the infrastructure layer.
 try (Session session = neo4jDriver.session()) {
     List<String> following = session.executeRead(tx ->
         tx.run("""
@@ -422,30 +422,30 @@ try (Session session = neo4jDriver.session()) {
 }
 ```
 
-`executeRead` là managed read transaction; callback có thể được retry theo chính sách driver, nên không đặt side effect ngoài Neo4j trong callback. Session có vòng đời ngắn, còn `Driver` nên được tái sử dụng. Hãy trả DTO/domain data cho tầng ứng dụng, tránh trả trực tiếp record của driver cho API.
+`executeRead` is a managed read transaction; the callback may be retried per driver policy, so do not put external side effects inside the callback. Sessions are short-lived, whereas `Driver` should be reused. Return DTOs/domain data to the application layer instead of returning raw driver records directly to the API.
 
-## 7. So sánh trên cùng một bài toán nghiệp vụ
+## 7. Comparison on the Same Business Problem
 
-Xét hệ thống học tập có các yêu cầu: (A) lấy hồ sơ `u42`, (B) lấy 20 hoạt động mới nhất theo tháng, (C) tìm người học đang theo dõi `u42`, (D) xuất toàn bộ dữ liệu để kiểm tra offline.
+Consider a learning platform with requirements: (A) fetch `u42`'s profile, (B) fetch the 20 most recent activities by month, (C) find learners following `u42`, (D) export all data for offline auditing.
 
-| Datastore | A: Tra cứu cụ thể | B: Top 20 theo người/tháng | C: Quan hệ theo dõi | D: Đọc toàn bộ có kiểm soát |
+| Datastore | A: Point Lookup | B: Top 20 by User/Month | C: Follow Relationships | D: Controlled Full Read |
 | --- | --- | --- | --- | --- |
-| **MongoDB** | `find({_id: ...})` dùng index `_id` | Index ghép cho lọc và sort; xét shard key | Dùng tham chiếu/aggregation nếu mô hình dữ liệu phù hợp | Cursor/stream theo batch, giới hạn tải |
-| **Redis** | `GET profile:u42` hoặc `HGETALL user:u42` | Sorted set/bảng tra cứu được thiết kế cho mẫu này; tránh quét keyspace | Set/adjacency key do ứng dụng quản lý | `SCAN`/`SSCAN` theo cursor, giới hạn tốc độ, chịu trùng |
-| **Cassandra** | Bảng với primary/partition key phù hợp | Partition key `(tenant,user,month)`, clustering theo thời gian | Bảng theo truy vấn nếu thực sự phù hợp; không có join graph tổng quát | Quét token range hoặc công cụ bulk/export thích hợp; phân tán và điều phối |
-| **Neo4j** | `MATCH (:User {id: ...})` dùng index/constraint | Không phải mặc định tối ưu cho event feed thời gian lớn | Duyệt `FOLLOWS` từ node đã xác định | Truy vấn/batch xuất có kiểm soát; tránh traversal vô hạn |
+| **MongoDB** | `find({_id: ...})` using `_id` index | Compound index for filter and sort; consider shard key | Use references/aggregation if data model fits | Batched cursor/stream, load throttling |
+| **Redis** | `GET profile:u42` or `HGETALL user:u42` | Sorted set/lookup table designed for this pattern; avoid scanning keyspace | Application-managed sets/adjacency keys | Cursor-based `SCAN`/`SSCAN`, rate-limited, duplicate-tolerant |
+| **Cassandra** | Table with appropriate primary/partition key | Partition key `(tenant,user,month)`, clustering by time | Query-specific table if truly fitting; no general graph joins | Token range scan or appropriate bulk/export tool; distributed and coordinated |
+| **Neo4j** | `MATCH (:User {id: ...})` using index/constraint | Not optimal by default for large time-series event feeds | Traverse `FOLLOWS` from identified node | Controlled export query/batches; avoid unbounded traversals |
 
-Không nhất thiết dùng cả bốn kho dữ liệu trong một hệ thống thật. Bảng cho thấy **đường truy cập tự nhiên** của từng mô hình để quyết định dữ liệu ở đâu và API nào thực sự cần một datastore chuyên biệt.
+You do not necessarily use all four datastores in a real system. The table shows each model's **natural access path** to decide where data lives and which APIs truly need a specialized datastore.
 
-## 8. `LIMIT`, phân trang và chọn lọc: ba khái niệm riêng
+## 8. `LIMIT`, Pagination, and Selectivity: Three Separate Concepts
 
-Một API trả ít kết quả **không đảm bảo** database chỉ đọc ít dữ liệu. Cần phân biệt:
+An API returning few results **does not guarantee** the database only read a small amount of data. Distinguish between:
 
-- **Số bản ghi trả về:** do `LIMIT` hoặc page size giới hạn.
-- **Số bản ghi/entry ứng viên đã xem:** phụ thuộc khóa, index, điều kiện và sort.
-- **Số phân vùng/nút được liên hệ:** phụ thuộc shard/partition routing và topology.
+- **Rows returned:** capped by `LIMIT` or page size.
+- **Candidate records/entries examined:** depends on keys, indexes, predicates, and sorting.
+- **Partitions/nodes contacted:** depends on shard/partition routing and topology.
 
-Ví dụ phân trang đơn hàng MongoDB bằng `skip`:
+Example of paginating MongoDB orders with `skip`:
 
 ```javascript
 db.orders.find({ customerId: "u42" })
@@ -454,10 +454,10 @@ db.orders.find({ customerId: "u42" })
   .limit(20);
 ```
 
-Với offset rất lớn, hệ thống thường phải vượt qua lượng lớn kết quả trước khi tới trang mong muốn, ngay cả khi có index phù hợp. Khi có khóa sắp xếp ổn định, **keyset/cursor pagination** thường giúp tiếp tục từ vị trí trước:
+With a very large offset, the system typically must skip past a large number of results before reaching the desired page, even with a suitable index. When there is a stable sort key, **keyset/cursor pagination** usually lets you resume from the previous position:
 
 ```javascript
-// Trang tiếp theo sau cặp (lastPlacedAt, lastId).
+// Next page after pair (lastPlacedAt, lastId).
 db.orders.find({
   customerId: "u42",
   $or: [
@@ -467,115 +467,115 @@ db.orders.find({
 }).sort({ placedAt: -1, _id: -1 }).limit(20);
 ```
 
-Đây là một mẫu minh họa cần index phù hợp và phải truyền giá trị `lastPlacedAt`, `lastId` từ bản ghi cuối trang trước. Nếu dữ liệu có thêm/xóa trong lúc phân trang, cần định nghĩa tính nhất quán của các trang: keyset giúp ổn định hướng duyệt nhưng không tự cung cấp snapshot của toàn bộ dataset.
+This is an illustrative pattern requiring an appropriate index and passing `lastPlacedAt`, `lastId` from the last record of the previous page. If data is inserted/deleted during pagination, you must define page consistency: keyset stabilizes traversal direction, but does not automatically provide a snapshot of the whole dataset.
 
-Tương tự:
+Similarly:
 
-- Redis `SCAN` dùng cursor để duyệt, không phải phân trang tìm kiếm có thứ tự và không bảo đảm snapshot.
-- Cassandra paging state hỗ trợ đọc kết quả từng đợt, không biến truy vấn lọc rộng thành truy vấn theo partition key.
-- Neo4j `SKIP/LIMIT` trên tập traversal lớn không sửa được chi phí fan-out; cần giới hạn điểm bắt đầu, độ sâu và có thể phân trang theo thuộc tính phù hợp.
+- Redis `SCAN` uses a cursor to iterate, not ordered search pagination, and does not guarantee a snapshot.
+- Cassandra paging state supports reading results in chunks; it does not turn a broad filter query into a partition-key query.
+- Neo4j `SKIP/LIMIT` on a large traversal set does not fix fan-out cost; you must constrain starting points, depth, and possibly paginate on appropriate properties.
 
-## 9. Chỉ mục giúp đọc, nhưng có giá khi ghi và mở rộng
+## 9. Indexes Help Reads, but Carry Write and Scaling Costs
 
-Chỉ mục có lợi khi giảm được tập ứng viên cần đọc; đổi lại, duy trì index cũng là công việc mỗi khi dữ liệu được tạo, sửa hoặc xóa.
+Indexes pay off when they shrink the candidate set to read; in return, maintaining an index is work whenever data is created, updated, or deleted.
 
-| Quyết định | Lợi ích có thể đạt | Chi phí hoặc rủi ro |
+| Decision | Potential Benefit | Cost or Risk |
 | --- | --- | --- |
-| Index trên field tra cứu thường dùng | Giảm số bản ghi cần xem | Dung lượng lưu trữ, chi phí ghi/cập nhật |
-| Composite index theo lọc + sort | Có thể tránh bước sort lớn và phục vụ nhiều query có cùng prefix | Phải chọn thứ tự field hợp lý; query khác có thể không tận dụng được |
-| Bảng/lookup cấu trúc phụ riêng | Đường đọc nhanh cho access pattern quan trọng | Dữ liệu lặp, cập nhật nhiều nơi, cần xử lý sai lệch |
-| Partition key chi tiết/bucket thời gian | Phân tán dữ liệu, tránh partition quá lớn | Truy vấn nhiều bucket phải kết hợp kết quả |
-| Index trên thuộc tính đồ thị | Tìm node bắt đầu nhanh | Không giảm chi phí duyệt số cạnh khổng lồ sau node đó |
-| Redis secondary set/sorted set | Truy cập theo nhóm hoặc thứ tự phù hợp | Đồng bộ thủ công và nguy cơ hot key |
+| Index on frequently queried field | Reduces number of records to examine | Storage footprint, write/update overhead |
+| Composite index matching filter + sort | Can avoid large sort steps and serve multiple queries sharing a prefix | Must choose proper field order; other queries may not leverage it |
+| Separate lookup table/auxiliary structure | Fast read path for critical access patterns | Duplicated data, multi-place updates, handling drift |
+| Granular partition key / time buckets | Distributes data, avoids oversized partitions | Multi-bucket queries must merge results |
+| Index on graph properties | Finds starting nodes quickly | Does not reduce edge traversal cost past that node |
+| Redis secondary set/sorted set | Access by group or required order | Manual synchronization and hot key risk |
 
-### 9.1. Các bẫy ở hệ thống phân tán
+### 9.1. Distributed System Pitfalls
 
-**Scatter-gather:** Truy vấn không cung cấp khóa định tuyến có thể phải hỏi nhiều shard/partition rồi tổng hợp. Một index cục bộ trên mỗi shard không tự xóa chi phí liên lạc nhiều shard.
+**Scatter-gather:** A query without a routing key may have to ask multiple shards/partitions and aggregate. A local index on each shard does not eliminate cross-shard communication overhead.
 
-**Hot key/partition:** Một khóa được gọi hàng nghìn lần mỗi giây có thể quá tải dù lookup đúng và không hề full scan. Cần caching, phân bố/bucket hoặc thay đổi mô hình đọc/ghi khi phù hợp.
+**Hot key/partition:** A key hit thousands of times per second can overload even with exact lookups and zero full scans. Use caching, sharding/bucketing, or read/write model adjustments where appropriate.
 
-**Đọc từ replica:** Dù dùng index tốt, replica chưa theo kịp vẫn có thể trả trạng thái cũ theo cơ chế nhất quán đã cấu hình. Tốc độ truy vấn và **độ mới dữ liệu** là hai mục tiêu khác nhau.
+**Reading from replicas:** Even with a great index, a lagging replica can still return stale state depending on configured consistency. Query speed and **data freshness** are two different goals.
 
-**Quét dưới tải đồng thời:** Nhiều request mỗi request đều scan một tập lớn có thể làm giảm hiệu năng của cả datastore. Giới hạn đồng thời, timeout, quota và chuyển tác vụ offline ra đường xử lý nền khi cần.
+**Scans under concurrent load:** Many concurrent requests each scanning a large set can degrade the entire datastore's performance. Limit concurrency, apply timeouts and quotas, and move offline tasks to background pipelines when needed.
 
-**Index không thay bảo đảm nghiệp vụ:** Index thông thường có thể giúp tìm dữ liệu nhưng không tự cấp phép ghi có điều kiện, giao dịch nguyên tử hoặc uniqueness. Muốn định danh duy nhất hoặc CAS phải dùng ràng buộc/primitive phù hợp từng hệ.
+**Indexes do not replace business guarantees:** Regular indexes help find data, but do not automatically grant conditional writes, atomic transactions, or uniqueness. For unique identities or CAS, use the appropriate constraints/primitives of each system.
 
-## 10. Đo hiệu năng để chứng minh một truy vấn có phù hợp không
+## 10. Measuring Performance to Prove Whether a Query Fits
 
-Không dừng lại ở nhận xét “truy vấn này nhìn giống key lookup”. Hãy kiểm chứng bằng **mẫu dữ liệu và tải gần thực tế**, rồi ghi cả hiệu năng lẫn tính đúng đắn.
+Do not stop at "this query looks like a key lookup". Verify with **representative datasets and near-realistic load**, recording both performance and correctness.
 
-### 10.1. Quy trình kiểm tra
+### 10.1. Verification Workflow
 
-1. **Ghi mẫu truy vấn:** tham số lọc, sort, trường trả về, giới hạn, mức nhất quán, tần suất và deadline của API.
-2. **Đo đường truy cập trước tối ưu:** plan, chỉ số read/scan, lượng dữ liệu, latency `p50/p95/p99`, CPU/I/O và số nút liên hệ.
-3. **Đề xuất khóa/index:** dựa trên truy vấn thật, độ chọn lọc, kích thước partition và phân bố tenant/user.
-4. **Thử lại với dữ liệu đủ lớn:** kiểm tra cả user thường và user rất nhiều dữ liệu, cả trường hợp điều kiện không tìm thấy kết quả.
-5. **Đánh giá chi phí ghi:** dung lượng index, thời gian update/insert, khả năng tranh chấp, đồng bộ dữ liệu phụ và chi phí vận hành.
-6. **Xem cả lỗi và deadline:** mất kết nối, timeout, trang lớn, replica trễ, quá tải, và cách ứng dụng Java phản hồi.
+1. **Document query shape:** filter parameters, sort, projected fields, limits, consistency level, frequency, and API deadline.
+2. **Measure baseline access path:** plan, read/scan counts, data volume, `p50/p95/p99` latency, CPU/I/O, and contacted nodes.
+3. **Propose key/index:** based on real queries, selectivity, partition size, and tenant/user skew.
+4. **Re-test with sufficient scale:** test both typical users and heavy users with lots of data, plus cases where predicates match zero results.
+5. **Evaluate write cost:** index size, insert/update time, contention, auxiliary data sync, and operational cost.
+6. **Test failures and deadlines:** connection loss, timeouts, large pages, lagging replicas, overload, and how the Java application responds.
 
-### 10.2. Mỗi hệ nên quan sát điều gì?
+### 10.2. What to Observe per System
 
-| Hệ | Tín hiệu phân tích |
+| System | Diagnostic Signals |
 | --- | --- |
-| **MongoDB** | `explain`: plan, `totalKeysExamined`, `totalDocsExamined`, `nReturned`; sort, shard targeting, lượng I/O |
-| **Redis** | Latency, thao tác/giây, số key trả về, thời gian vòng `SCAN`, tải mạng, kích thước hash/set/sorted set, hot key |
-| **Cassandra** | Khả năng định tuyến bằng partition key, partition size, tombstone/row read metrics, timeout, consistency, độ trễ coordinator/replica |
-| **Neo4j** | `EXPLAIN/PROFILE`: index seek vs label scan, `DbHits`, số row trung gian, expansion fan-out, duration |
+| **MongoDB** | `explain`: plan, `totalKeysExamined`, `totalDocsExamined`, `nReturned`; sort, shard targeting, I/O volume |
+| **Redis** | Latency, ops/sec, keys returned, `SCAN` cycle duration, network load, hash/set/sorted set sizes, hot keys |
+| **Cassandra** | Partition key routing capability, partition size, tombstone/row read metrics, timeouts, consistency, coordinator/replica latency |
+| **Neo4j** | `EXPLAIN/PROFILE`: index seek vs. label scan, `DbHits`, intermediate row counts, expansion fan-out, duration |
 
-Không có một ngưỡng “`docsExamined` lớn hơn 100 là sai” áp dụng chung. Một báo cáo offline có thể chủ động đọc hàng triệu hàng; API đọc một hồ sơ lại phải cố gắng tránh scan từng ấy dữ liệu. Luôn so sánh số đo với **SLO và loại workload**.
+There is no universal threshold such as "`docsExamined` over 100 is wrong". An offline report might intentionally read millions of rows; a single-profile API should strive to avoid scanning that much data. Always compare measurements against **SLOs and workload type**.
 
-## 11. Ví dụ quyết định kiến trúc: dịch vụ học tập Java
+## 11. Architecture Decision Example: Java Learning Service
 
-Giả sử một nền tảng học tập cần các API:
+Suppose a learning platform needs the following APIs:
 
-| API | Khóa có sẵn từ request | Đường truy cập nên xét | Truy vấn dễ gây hại |
+| API | Keys Available from Request | Access Path to Consider | Harmful Query Pattern |
 | --- | --- | --- | --- |
-| `GET /users/u42` | `userId` | MongoDB `_id`/Redis key hoặc datastore nguồn chuẩn tương ứng | `SCAN` Redis mọi khóa rồi tìm tên/ID |
-| `GET /users/u42/events?month=2026-11` | `userId, month` và tenant từ xác thực | Cassandra partition theo tenant/user/month + clustering thời gian | Tìm theo `eventType` toàn cluster rồi lọc trong Java |
-| `GET /users/u42/following` | `userId` | Neo4j tìm node `User.id` rồi duyệt `FOLLOWS` có hướng | Lấy toàn bộ `User` và cạnh rồi nối trong Java |
-| `GET /courses/c17/leaderboard` | `courseId` | Redis sorted set theo course nếu cập nhật và nhất quán phù hợp | Quét profile mọi user rồi sort điểm trong từng HTTP request |
-| Báo cáo kiểm kê hàng đêm | Tập dữ liệu đầy đủ | Batch/stream scan có checkpoint, phân trang và giới hạn tải | Một request không timeout, giữ toàn bộ dữ liệu trong RAM |
+| `GET /users/u42` | `userId` | MongoDB `_id`/Redis key or corresponding authoritative store | Redis `SCAN` across all keys to match name/ID |
+| `GET /users/u42/events?month=2026-11` | `userId, month` and tenant from auth | Cassandra partition by tenant/user/month + time clustering | Querying `eventType` cluster-wide and filtering in Java |
+| `GET /users/u42/following` | `userId` | Neo4j lookup `User.id` node then traverse directed `FOLLOWS` | Fetching all `User` nodes and edges and joining in Java |
+| `GET /courses/c17/leaderboard` | `courseId` | Redis sorted set by course if updates and consistency fit | Scanning every user profile and sorting scores per HTTP request |
+| Nightly audit report | Full dataset | Checkpointed, paginated, rate-limited batch/stream scan | Single timeout-less request holding entire dataset in RAM |
 
-Giả sử API hoạt động gần đây chạy chậm. Trước khi tăng số node Cassandra, cần xem **truy vấn đã nêu đủ partition key chưa**, một partition có đang quá lớn không, có bao nhiêu replica đáp ứng mức consistency, và dữ liệu được phân trang/sắp xếp ra sao. Nếu API theo người dùng dùng MongoDB, cần xem **index hỗ trợ bộ lọc/sort** và truy vấn có nhắm tới shard phù hợp không. Mở rộng tài nguyên có thể cần thiết, nhưng không thay thế thiết kế đường đọc.
+Suppose the recent-activities API is running slow. Before adding Cassandra nodes, check **whether the query specifies the full partition key**, whether one partition is growing too large, how many replicas satisfy the consistency level, and how pagination/sorting work. If a user-facing API uses MongoDB, inspect **indexes supporting filter/sort** and whether queries target the right shard. Scaling out resources can be necessary, but does not replace read-path design.
 
-### 11.1. Khi bắt lỗi tại tầng Java
+### 11.1. Catching Errors in the Java Layer
 
-Một kết quả rỗng, một truy vấn scan bị timeout và một phụ thuộc không còn sẵn sàng là các tình huống khác nhau:
+An empty result, a timed-out scan query, and an unavailable dependency are distinct situations:
 
-- **Không có dữ liệu:** truy vấn đã chạy hợp lệ nhưng không có bản ghi khớp; trả `404` hoặc danh sách rỗng theo hợp đồng API.
-- **Truy vấn quá tốn kém:** request hết deadline, hoặc bị giới hạn vì tiêu thụ tài nguyên; cần tối ưu access pattern/index, giảm fan-out và giới hạn tải.
-- **Datastore không sẵn sàng:** lỗi kết nối, replica/cluster thiếu khả năng phục vụ; xử lý retry, circuit breaker, readiness/fallback theo yêu cầu.
-- **Kết quả thiếu độ mới:** có thể đọc từ replica hoặc read model đang trễ; cần chọn chính sách nhất quán đúng với nghiệp vụ, thay vì mặc định dữ liệu cũ là một “cache miss”.
+- **No data found:** query ran validly with no matching records; return `404` or empty list per API contract.
+- **Overly expensive query:** request hits deadline or gets throttled due to resource consumption; optimize access pattern/index, reduce fan-out, and enforce load limits.
+- **Datastore unavailable:** connection failures, insufficient available replicas/cluster capacity; apply retries, circuit breakers, readiness/fallbacks as required.
+- **Stale results:** likely reading from a lagging replica or read model; choose a consistency policy aligned with business requirements rather than assuming stale data is a "cache miss".
 
-Với truy vấn đọc thuần, retry có giới hạn đôi khi phù hợp khi có lỗi tạm thời; nó **không** sửa được truy vấn buộc phải scan khối dữ liệu lớn. Ngược lại, thay một lệnh scan bằng index có thể cải thiện hiệu năng nhưng không giải quyết được outage toàn cluster hoặc yêu cầu đọc nhất quán mạnh.
+For pure read queries, bounded retries can sometimes suit transient errors; they **do not** fix a query forced to scan huge data volumes. Conversely, replacing a scan with an index improves efficiency, but will not solve a cluster-wide outage or strong-consistency read requirements.
 
-## 12. Bài tập thực hành và lời giải định hướng
+## 12. Hands-On Exercise and Guided Solution
 
-**Bài toán:** Một ứng dụng Java có 8 triệu log hoạt động và 1 triệu hồ sơ học viên. Thiết kế ba API:
+**Problem:** A Java application has 8 million activity logs and 1 million learner profiles. Design three APIs:
 
-1. `GET /users/{id}`: lấy một hồ sơ trong nguồn chuẩn.
-2. `GET /users/{id}/events?month=2026-11&limit=20`: lấy 20 sự kiện gần nhất trong tháng.
-3. `GET /users?city=Hue&limit=20`: tìm 20 học viên theo thành phố, phân trang ổn định.
+1. `GET /users/{id}`: fetch one profile from the source of truth.
+2. `GET /users/{id}/events?month=2026-11&limit=20`: fetch the 20 latest events in the month.
+3. `GET /users?city=Hue&limit=20`: find 20 learners by city with stable pagination.
 
-Hãy trả lời:
+Answer the following:
 
-1. Khóa nào cần có trong mỗi request? Các API dùng key lookup, index lookup, partition range hay full scan?
-2. Trong MongoDB, nếu collection `users` có 1 triệu tài liệu và chỉ có index `_id`, câu `find({city: "Hue"}).limit(20)` có bảo đảm ít đọc không? Nên đo chỉ số nào?
-3. Nếu lưu mỗi hồ sơ là một key trong Redis, liệu `SCAN 0 MATCH user:*` có giúp API tìm theo `city` hiệu quả khi dữ liệu tăng không? Có thể tổ chức cấu trúc phụ nào?
-4. Nếu dùng Cassandra cho log, cần partition key và clustering columns ra sao để trả 20 sự kiện mới nhất theo tháng?
-5. Nếu dùng Neo4j để tìm quan hệ theo dõi, cần bắt đầu từ node nào, index nào, và vì sao truy vấn không giới hạn điểm bắt đầu có thể tốn kém?
-6. Sau khi tối ưu truy vấn, vì sao vẫn phải kiểm tra read consistency, timeout, sharding và trường hợp hot key?
+1. Which keys are required in each request? Do the APIs use key lookup, index lookup, partition range, or full scan?
+2. In MongoDB, if collection `users` has 1 million documents and only the `_id` index, does `find({city: "Hue"}).limit(20)` guarantee minimal reads? Which metrics should you measure?
+3. If each profile is stored as a key in Redis, does `SCAN 0 MATCH user:*` help the `city` search API scale efficiently as data grows? What auxiliary structure could you organize?
+4. If using Cassandra for logs, what partition key and clustering columns are needed to return the 20 latest events by month?
+5. If using Neo4j to find follow relationships, which node and index should you start from, and why can a query without a constrained starting point be expensive?
+6. After optimizing queries, why must you still verify read consistency, timeouts, sharding, and hot-key cases?
 
-**Gợi ý đối chiếu:**
+**Reference Hints:**
 
-- API 1 nên tìm theo khóa định danh ổn định. Với MongoDB, `_id` có index mặc định; nếu sharding, kiểm tra cả điều kiện định tuyến.
-- API 2 phù hợp partition key `(tenantId, userId, eventMonth)` và clustering columns `(occurredAt DESC, eventId)` trong Cassandra. Việc bucket theo tháng cần được điều chỉnh nếu partition quá lớn.
-- API 3 cần đường lọc/sort theo thành phố và khóa phá hòa ổn định. MongoDB có thể dùng chỉ mục như `{city: 1, _id: 1}` với truy vấn sắp xếp phù hợp; không mặc định `LIMIT 20` tự tối ưu. Redis cần index cấu trúc phụ được đồng bộ hoặc hệ thống tìm kiếm phù hợp, không dựa vào `SCAN` làm truy vấn trực tuyến.
-- Trong Neo4j, index/constraint `User.id` giúp tìm node bắt đầu, sau đó duyệt relationship có hướng và giới hạn bậc. Kết quả vẫn cần được đo khi các node có hàng nghìn cạnh.
-- Khi đo, so sánh số record/index entry đã xem, số partition/nút truy cập, latency `p95` và chi phí ghi trước và sau thay đổi.
+- API 1 should look up by a stable identifier key. In MongoDB, `_id` has a default index; if sharded, also verify routing criteria.
+- API 2 fits Cassandra partition key `(tenantId, userId, eventMonth)` and clustering columns `(occurredAt DESC, eventId)`. Monthly bucketing must be adjusted if partitions grow too large.
+- API 3 requires a city filter/sort path and a stable tie-breaking key. MongoDB can use an index like `{city: 1, _id: 1}` with a matching sort query; do not assume `LIMIT 20` self-optimizes. Redis needs a synchronized auxiliary index structure or an appropriate search system rather than relying on `SCAN` for online queries.
+- In Neo4j, a `User.id` index/constraint finds the starting node, then traverses directed relationships with bounded depth. Performance still must be measured when nodes have thousands of edges.
+- During measurement, compare records/index entries examined, partitions/nodes accessed, `p95` latency, and write cost before and after changes.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Truy vấn theo khóa** tận dụng thông tin định danh/định tuyến để thu hẹp phạm vi; **tra cứu bằng chỉ mục** dùng cấu trúc phụ cho điều kiện và thứ tự phù hợp; **quét** lần lượt xem một tập dữ liệu lớn hoặc toàn bộ tập đó. Chúng có thể cho kết quả giống nhau nhưng không có cùng khả năng mở rộng.
+**Key-based queries** leverage identifier/routing information to narrow scope; **index lookups** use auxiliary structures for matching predicates and ordering; **scans** sequentially examine a large subset or the entire dataset. They can produce identical results, but do not share the same scalability.
 
-Trước khi gọi driver Java, hãy mô tả **API cần dữ liệu nào, biết khóa gì và phải đọc bao nhiêu đối tượng để trả lời**. Với MongoDB, xem index, kế hoạch và shard targeting; với Redis, phân biệt `GET` theo key với `SCAN` keyspace; với Cassandra, nêu partition key và clustering key; với Neo4j, tìm node đầu vào rồi duyệt relationship có giới hạn. Chỉ khi kiểm chứng được đường truy cập, độ trễ, mức nhất quán và hành vi khi lỗi, thiết kế truy vấn mới đủ cơ sở để phục vụ dữ liệu ngày càng lớn.
+Before calling a Java driver, describe **what data the API needs, what keys are known, and how many objects must be read to answer**. For MongoDB, inspect indexes, plans, and shard targeting; for Redis, distinguish keyed `GET` from keyspace `SCAN`; for Cassandra, specify partition keys and clustering keys; for Neo4j, locate entry nodes and perform bounded relationship traversal. Only once access paths, latency, consistency levels, and failure behaviors are verified is a query design ready to serve growing data.

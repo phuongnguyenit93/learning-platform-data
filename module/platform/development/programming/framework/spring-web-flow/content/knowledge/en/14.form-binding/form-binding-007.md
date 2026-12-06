@@ -1,8 +1,8 @@
-# Giữ giá trị người dùng đã nhập khi chuyển kiểu thất bại
+# Preserving User Input When Type Conversion Fails
 
-## 1. Vấn đề: người dùng nhập đúng ý nhưng sai kiểu dữ liệu
+## 1. Problem: Right Intent, Wrong Data Type
 
-Một form đặt phòng có trường **Số khách**. Model Java khai báo thuộc tính là `Integer` vì service cần một số nguyên:
+A booking form has a **Guest Count** field. The Java model declares the property as `Integer` because the service expects a whole number:
 
 ```java
 public class BookingForm {
@@ -18,89 +18,89 @@ public class BookingForm {
 }
 ```
 
-Người dùng nhập `hai` thay vì `2` rồi bấm **Tiếp tục**. Trình duyệt gửi form value dưới dạng chuỗi:
+The user types `two` instead of `2` and clicks **Continue**. The browser submits the form value as a string:
 
 ```text
-guestCount=hai
+guestCount=two
 ```
 
-Spring Web Flow phải chuyển chuỗi `hai` thành `Integer` trước khi gán vào `BookingForm.guestCount`. Phép chuyển đổi thất bại. Nếu view chỉ đọc lại `bookingForm.guestCount`, người dùng có thể thấy ô nhập trống hoặc giá trị cũ thay vì chữ `hai` mà họ vừa nhập.
+Spring Web Flow must convert the string `two` into an `Integer` before assigning it to `BookingForm.guestCount`. Conversion fails. If the view only reads `bookingForm.guestCount`, the user may see a blank input or the previous value rather than the word `two` they just typed.
 
-Đây là trải nghiệm khó chịu: người dùng phải nhớ lại dữ liệu vừa gõ. Trong form nhiều trường, mất một giá trị sai kiểu có thể khiến họ phải nhập lại nhiều lần.
+That creates a frustrating experience: users have to recall what they entered. On multi-field forms, losing a mistyped value forces repeated re-entry.
 
-**Mục tiêu của bài:** hiểu cách Web Flow giữ lỗi binding, vì sao transition không được thực hiện khi chuyển kiểu thất bại, cách view hiển thị lại giá trị đã gửi và thông báo lỗi cạnh đúng trường. Sau bài học, bạn có thể xử lý trường số, ngày tháng, enum và kiểu dữ liệu tùy chỉnh.
+**Lesson goal:** understand how Web Flow preserves binding errors, why transitions do not execute when type conversion fails, and how views redisplay the submitted value alongside an error message next to the right field. After this lesson, you will be able to handle numeric, date, enum, and custom-type fields.
 
-## 2. Phân biệt giá trị model và giá trị người dùng vừa gửi
+## 2. Distinguishing the Model Value from the Submitted Value
 
-Trong quá trình binding, có hai giá trị cần phân biệt:
+During binding, distinguish two values:
 
-- **Giá trị trong model:** thuộc tính Java có kiểu đích, ví dụ `Integer guestCount`.
-- **Giá trị bị từ chối (rejected value):** chuỗi người dùng gửi lên nhưng không thể chuyển sang kiểu đích, ví dụ `"hai"`.
+- **Model value:** the typed Java property, e.g., `Integer guestCount`.
+- **Rejected value:** the string the user submitted that could not convert to the target type, e.g., `"two"`.
 
-Khi conversion thất bại, Spring không thể gán `"hai"` vào thuộc tính `Integer`. Giá trị model có thể vẫn là `null` hoặc giữ giá trị hợp lệ trước đó. Tuy vậy, binding error giữ thông tin về trường và giá trị bị từ chối để view có thể hiển thị lại.
+When conversion fails, Spring cannot assign `"two"` to an `Integer` property. The model value may remain `null` or retain its prior valid value. Even so, the binding error keeps information about the field and the rejected value so the view can redisplay it.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant V as View
     participant F as Spring Web Flow
     participant M as BookingForm
 
-    U->>V: Nhập guestCount = "hai"
+    U->>V: Enter guestCount = "two"
     V->>F: POST event continue
-    F->>F: Đọc request parameter dạng String
+    F->>F: Read request parameter as String
     F->>F: Convert String -> Integer
-    F-->>F: Conversion thất bại
-    F->>F: Ghi binding error + rejected value "hai"
-    Note over F: Không thực hiện transition thành công
-    F->>V: Render lại view-state hiện tại
-    V->>U: Hiển thị "hai" và lỗi kiểu dữ liệu
+    F-->>F: Conversion fails
+    F->>F: Record binding error + rejected value "two"
+    Note over F: Do not execute successful transition
+    F->>V: Re-render current view-state
+    V->>U: Display "two" and type error message
 ```
 
-Điểm quan trọng là **giá trị không chuyển đổi được không trở thành giá trị hợp lệ của model**. Web Flow giữ lỗi binding để người dùng sửa, còn view phải sử dụng cơ chế binding-aware để đọc rejected value khi render lại.
+The key point is that **an unconvertible value does not become a valid model value**. Web Flow preserves the binding error for the user to correct, while the view must use a binding-aware mechanism to read the rejected value on re-render.
 
-### 2.1. Vì sao không nên chỉ đọc thuộc tính Java?
+### 2.1. Why Not Read Only the Java Property?
 
-Giả sử model đang có `guestCount = 3`. Người dùng sửa thành `hai`.
+Suppose the model currently holds `guestCount = 3`. The user changes it to `two`.
 
-| Thành phần | Giá trị sau lần POST |
+| Component | Value after POST |
 | --- | --- |
-| Request parameter | Chuỗi `"hai"` |
-| Model property `guestCount` | Vẫn là `3` nếu giá trị cũ chưa bị thay đổi |
-| Binding error | `typeMismatch` cho trường `guestCount` |
-| Rejected value | Chuỗi `"hai"` |
-| Giá trị nên hiển thị lại trong ô nhập | `"hai"` |
+| Request parameter | String `"two"` |
+| Model property `guestCount` | Still `3` if old value was untouched |
+| Binding error | `typeMismatch` for field `guestCount` |
+| Rejected value | String `"two"` |
+| Value that should re-appear in the input box | `"two"` |
 
-Nếu view render trực tiếp `bookingForm.guestCount`, người dùng có thể thấy `3`, mặc dù họ vừa nhập `hai`. Giá trị trong model phản ánh dữ liệu có kiểu; rejected value phản ánh nội dung cần được sửa.
+If the view renders `bookingForm.guestCount` directly, the user sees `3` even though they just entered `two`. The model value reflects typed state; the rejected value reflects the text needing correction.
 
-### 2.2. Conversion error khác validation error
+### 2.2. Conversion Errors Differ from Validation Errors
 
-Hai lỗi này thường cùng khiến form được render lại, nhưng xảy ra ở các giai đoạn khác nhau:
+Both errors typically cause the form to re-render, yet they occur at different stages:
 
-| Tình huống | Conversion | Validation |
+| Scenario | Conversion | Validation |
 | --- | --- | --- |
-| Người dùng nhập | `hai` | `99` |
-| Kiểu đích | `Integer` | `Integer` |
-| Chuyển đổi | Thất bại | Thành công |
-| Model nhận giá trị | Không gán được giá trị mới | Gán được `99` |
-| Lỗi | `typeMismatch` | Ví dụ `Max` hoặc `guestCount.tooLarge` |
-| Giá trị hiển thị lại | Rejected value `"hai"` | Giá trị model `99` |
+| User enters | `two` | `99` |
+| Target type | `Integer` | `Integer` |
+| Conversion | Fails | Succeeds |
+| Model receives value | Cannot assign new value | Assigns `99` |
+| Error | `typeMismatch` | E.g., `Max` or `guestCount.tooLarge` |
+| Redisplayed value | Rejected value `"two"` | Model value `99` |
 
-Conversion kiểm tra chuỗi có thể biểu diễn thành kiểu đích hay không. Validation kiểm tra giá trị đã chuyển đổi có thỏa quy tắc nghiệp vụ hay không. Hãy xử lý hai trường hợp đúng giai đoạn.
+Conversion checks whether a string can represent the target type. Validation checks whether the converted value satisfies business rules. Handle each at its proper stage.
 
-## 3. Web Flow xử lý binding thất bại như thế nào?
+## 3. How Does Web Flow Handle Binding Failures?
 
-Khi một `view-state` khai báo `model`, Web Flow thực hiện view-to-model binding khi nhận postback:
+When a `view-state` declares `model`, Web Flow performs view-to-model binding upon receiving a postback:
 
-1. Đọc các request parameter được phép bind.
-2. Chuyển chuỗi sang kiểu của thuộc tính model.
-3. Gán các giá trị chuyển đổi thành công.
-4. Ghi nhận lỗi nếu có trường không chuyển đổi được.
-5. Chỉ tiếp tục validation và transition khi binding hoàn tất theo yêu cầu.
+1. Read request parameters allowed to bind.
+2. Convert strings to the model property types.
+3. Assign successfully converted values.
+4. Record errors for any fields that fail conversion.
+5. Proceed to validation and transitions only if binding completes as required.
 
-Nếu binding thất bại, Web Flow **không thực hiện transition sang state kế tiếp**. Nó render lại view-state hiện tại để người dùng sửa dữ liệu.
+If binding fails, Web Flow **does not transition to the next state**. It re-renders the current `view-state` so the user can fix the input.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="editBooking"
@@ -110,11 +110,11 @@ Ví dụ:
 </view-state>
 ```
 
-Nếu `guestCount=hai` không chuyển thành `Integer`, flow không đi tới `reviewBooking`. Người dùng ở lại `editBooking` và có thể nhập lại.
+If `guestCount=two` fails to convert to `Integer`, the flow does not advance to `reviewBooking`. The user stays on `editBooking` and can re-enter a value.
 
-### 3.1. Model của view-state có thể nằm trong scope nào?
+### 3.1. Which Scope Can Hold the `view-state` Model?
 
-Model được chỉ định bằng thuộc tính `model` có thể là đối tượng truy cập được từ flow, chẳng hạn trong `flowScope` hoặc `viewScope`. Ví dụ:
+The object named by `model` can live in a flow-accessible scope, such as `flowScope` or `viewScope`. Example:
 
 ```xml
 <var name="bookingForm"
@@ -127,23 +127,23 @@ Model được chỉ định bằng thuộc tính `model` có thể là đối t
 </view-state>
 ```
 
-`bookingForm` được tạo cho flow execution. Binding error gắn với lần xử lý view hiện tại để Web Flow có thể render lại đúng form. Không tạo mới hoặc thay model trong mỗi lần render lỗi, nếu không dữ liệu hợp lệ đã nhập ở các trường khác có thể bị mất.
+`bookingForm` is created for the flow execution. Binding errors attach to the current view processing so Web Flow can re-render the form properly. Never recreate or replace the model on every error render, or valid data already entered in other fields can be lost.
 
-### 3.2. Binding xảy ra trước validation
+### 3.2. Binding Occurs Before Validation
 
-Web Flow thực hiện binding trước khi gọi model validation. Khi một trường không chuyển đổi được, không có giá trị đúng kiểu để validator kiểm tra trường đó. Vì vậy, đừng viết validator để cố chuyển chuỗi `"hai"` thành số lần nữa nếu framework đã báo `typeMismatch`.
+Web Flow binds before invoking model validation. When a field fails conversion, there is no typed value for a validator to inspect for that field. Therefore, do not write a validator that tries to parse `"two"` into a number again when the framework already reported `typeMismatch`.
 
-Validation phù hợp với những quy tắc như:
+Validation is suited for rules like:
 
-- Số khách phải lớn hơn 0.
-- Số khách không vượt quá giới hạn phòng.
-- Ngày trả phòng phải sau ngày nhận phòng.
+- Guest count must be greater than 0.
+- Guest count must not exceed room capacity.
+- Check-out date must be after check-in date.
 
-Conversion phù hợp với việc chuyển `"2"` thành `Integer` hoặc `"2026-12-15"` thành `LocalDate` theo formatter đã đăng ký.
+Conversion is suited for turning `"2"` into `Integer` or `"2026-12-15"` into `LocalDate` per a registered formatter.
 
-## 4. Khai báo model và binder rõ ràng
+## 4. Declaring Model and Binder Explicitly
 
-Một form nên dùng DTO chuyên biệt thay vì bind trực tiếp entity Hibernate/JPA. DTO chỉ chứa các trường người dùng được phép nhập:
+A form should use a dedicated DTO rather than binding directly to a Hibernate/JPA entity. The DTO holds only fields the user is permitted to enter:
 
 ```java
 public class BookingForm {
@@ -214,31 +214,31 @@ Flow XML:
 </flow>
 ```
 
-Ở đây:
+Here:
 
-- `model="bookingForm"` bật binding và validation cho view-state.
-- `<binder>` giới hạn các thuộc tính được phép bind.
-- `required="true"` tạo lỗi nếu trường bắt buộc bị bỏ trống.
-- Event `continue` chỉ đi tới `reviewBooking` sau khi binding thành công.
-- Event `cancel` dùng `bind="false"` và `validate="false"` vì người dùng có thể muốn hủy mà không cần sửa dữ liệu đang lỗi.
+- `model="bookingForm"` enables binding and validation for the `view-state`.
+- `<binder>` restricts which properties may bind.
+- `required="true"` raises an error if a mandatory field is left blank.
+- The `continue` event advances to `reviewBooking` only after binding succeeds.
+- The `cancel` event uses `bind="false"` and `validate="false"` because the user may want to cancel without fixing invalid fields.
 
-Khi không khai báo `<binder>`, mặc định các public property của model có thể đủ điều kiện binding. Với form chứa dữ liệu nhạy cảm hoặc domain object, đây là rủi ro mass assignment. Hãy khai báo rõ các field được phép bind.
+Without `<binder>`, public model properties can become eligible for binding by default. For forms carrying sensitive data or domain objects, that creates a mass assignment risk. Declare bindable fields explicitly.
 
-## 5. Render lại rejected value trong JSP
+## 5. Re-rendering Rejected Values in JSP
 
-Với Spring MVC/JSP view integration, Spring cung cấp form tag library có khả năng liên kết với form-backing object và binding errors. Dùng `<form:input>` để render trường và `<form:errors>` để hiển thị lỗi tương ứng.
+With Spring MVC/JSP view integration, Spring provides a form tag library aware of the form-backing object and binding errors. Use `<form:input>` to render fields and `<form:errors>` to show matching errors.
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
-<h1>Thông tin đặt phòng</h1>
+<h1>Booking Details</h1>
 
 <form:form modelAttribute="bookingForm"
            method="post"
            action="${flowExecutionUrl}">
 
     <div class="field">
-        <form:label path="guestCount">Số khách</form:label>
+        <form:label path="guestCount">Number of Guests</form:label>
         <form:input path="guestCount"
                     id="guestCount"
                     type="text" />
@@ -247,7 +247,7 @@ Với Spring MVC/JSP view integration, Spring cung cấp form tag library có kh
     </div>
 
     <div class="field">
-        <form:label path="checkIn">Ngày nhận phòng</form:label>
+        <form:label path="checkIn">Check-in Date</form:label>
         <form:input path="checkIn"
                     id="checkIn"
                     type="text" />
@@ -258,22 +258,22 @@ Với Spring MVC/JSP view integration, Spring cung cấp form tag library có kh
     <button type="submit"
             name="_eventId_continue"
             value="continue">
-        Tiếp tục
+        Continue
     </button>
 
     <button type="submit"
             name="_eventId_cancel"
             value="cancel">
-        Hủy
+        Cancel
     </button>
 </form:form>
 ```
 
-Khi conversion của `guestCount` thất bại, binding-aware view phải ưu tiên rejected value của trường thay vì chỉ đọc thuộc tính `bookingForm.guestCount`. Nhờ vậy, chuỗi người dùng vừa nhập có thể xuất hiện lại trong ô và lỗi được hiển thị ngay bên dưới.
+When `guestCount` fails conversion, a binding-aware view prioritizes the field's rejected value instead of reading `bookingForm.guestCount` directly. As a result, the string the user just typed reappears in the box with the error right beneath it.
 
-### 5.1. Cách render dễ làm mất giá trị vừa nhập
+### 5.1. Rendering Patterns That Lose Entered Values
 
-Đoạn HTML tự dựng sau đây chỉ đọc giá trị trong model:
+Hand-written HTML like the snippet below reads only the model value:
 
 ```jsp
 <input type="text"
@@ -281,43 +281,43 @@ Khi conversion của `guestCount` thất bại, binding-aware view phải ưu ti
        value="${bookingForm.guestCount}" />
 ```
 
-Nếu model vẫn chứa `3` nhưng rejected value là `"hai"`, đoạn trên có thể render `3`. Người dùng không thấy chuỗi sai kiểu mà họ cần sửa.
+If the model still holds `3` while the rejected value is `"two"`, this renders `3`. The user never sees the mistyped string they need to fix.
 
-Đây chỉ là ví dụ về cách đọc trực tiếp model property, không phải mẫu render an toàn để dùng trong production. Nếu buộc phải tự dựng HTML, view integration phải cung cấp binding status/rejected value cho trường đó. Không tự lấy giá trị từ model rồi giả định nó luôn phản ánh nội dung cuối cùng của request. Cũng phải HTML-escape rejected value trước khi đưa vào thuộc tính `value`.
+This is only an illustration of reading the model property directly, not a safe production rendering pattern. If you must hand-write HTML, your view integration must expose the binding status/rejected value for that field. Do not read directly from the model assuming it always reflects the latest request input. You must also HTML-escape rejected values before placing them inside a `value` attribute.
 
-### 5.2. Không dùng lại dữ liệu nhạy cảm
+### 5.2. Do Not Echo Sensitive Values
 
-Không nên tự động đưa lại các giá trị như mật khẩu, mã xác thực một lần, token thanh toán hoặc dữ liệu bí mật vào form sau lỗi. Với những trường này, hãy render rỗng hoặc theo chính sách bảo mật riêng, dù các trường thông thường vẫn giữ rejected value.
+Do not automatically re-populate passwords, one-time verification codes, payment tokens, or secrets into forms after an error. Render those fields blank or per your security policy, even while ordinary fields preserve rejected values.
 
-## 6. Hiển thị thông báo conversion error
+## 6. Displaying Conversion Error Messages
 
-Spring Web Flow tự tạo message cho một số lỗi binding, trong đó có lỗi chuyển kiểu. Với trường `checkIn` của model `Booking`, error code phổ biến là `typeMismatch`.
+Spring Web Flow generates messages for certain binding failures, including type conversion errors. For field `checkIn` on model `Booking`, the standard error code is `typeMismatch`.
 
-Web Flow thử tìm message theo key cụ thể gồm:
+Web Flow resolves messages starting with specific keys such as:
 
 ```text
-<tên model viết thường>.<tên thuộc tính>.typeMismatch
+<lowercase model name>.<property name>.typeMismatch
 ```
 
-Ví dụ với model `Booking`:
+Example for model `Booking`:
 
 ```properties
-booking.checkinDate.typeMismatch=Ngày nhận phòng phải theo định dạng yyyy-MM-dd.
-typeMismatch=Trường {0} có định dạng không hợp lệ.
+booking.checkinDate.typeMismatch=Check-in date must follow yyyy-MM-dd format.
+typeMismatch=Field {0} has an invalid format.
 ```
 
-Với model `BookingForm` và thuộc tính `guestCount`, key cụ thể thường là:
+For model `BookingForm` and property `guestCount`, the specific key is typically:
 
 ```properties
-bookingForm.guestCount.typeMismatch=Hãy nhập số khách bằng chữ số, ví dụ 2.
-typeMismatch=Giá trị của trường {0} không đúng kiểu dữ liệu.
+bookingForm.guestCount.typeMismatch=Please enter the guest count as a number, e.g., 2.
+typeMismatch=Value for field {0} is not the expected data type.
 ```
 
-Nếu không tìm thấy key cụ thể, Web Flow thử key tổng quát `typeMismatch`. Field name được truyền làm message argument để thông báo tổng quát có thể chỉ rõ trường bị lỗi.
+If no specific key is found, Web Flow falls back to the generic `typeMismatch` key. The field name is passed as a message argument so the fallback message can identify which field failed.
 
-### 6.1. Message bundle theo flow
+### 6.1. Flow-Scoped Message Bundles
 
-Có thể đặt `messages.properties` cùng thư mục flow definition:
+You can place `messages.properties` in the same folder as your flow definition:
 
 ```text
 booking/
@@ -327,39 +327,39 @@ booking/
     └── edit.jsp
 ```
 
-Ví dụ `messages.properties`:
+Example `messages.properties`:
 
 ```properties
-bookingForm.guestCount.typeMismatch=Vui lòng nhập số khách bằng chữ số.
-bookingForm.checkIn.typeMismatch=Ngày nhận phòng không đúng định dạng yyyy-MM-dd.
-typeMismatch=Giá trị trường {0} không đúng định dạng.
+bookingForm.guestCount.typeMismatch=Please enter the guest count using digits.
+bookingForm.checkIn.typeMismatch=Check-in date does not match yyyy-MM-dd format.
+typeMismatch=Field {0} has an invalid format.
 ```
 
-Nếu ứng dụng hỗ trợ nhiều ngôn ngữ, tạo bundle theo locale, chẳng hạn `messages_vi.properties` và `messages_en.properties`. Đừng để lộ exception nội bộ hoặc tên class Java trong thông báo dành cho người dùng.
+If the application supports multiple languages, create locale bundles such as `messages_vi.properties` and `messages_en.properties`. Never expose internal exceptions or Java class names in user-facing messages.
 
-### 6.2. Phân biệt lỗi trường và lỗi toàn form
+### 6.2. Distinguishing Field Errors from Form-Wide Errors
 
-`typeMismatch` thường gắn với một thuộc tính. Hãy đặt `<form:errors path="guestCount"/>` cạnh input tương ứng. Có thể thêm vùng hiển thị lỗi tổng quát ở đầu form nếu muốn người dùng dễ nhận ra form cần sửa.
+`typeMismatch` usually attaches to a single property. Place `<form:errors path="guestCount"/>` next to the corresponding input. You may add a summary error area at the top of the form so users immediately notice the form needs correction.
 
-Không nên chỉ hiển thị một dòng “Dữ liệu không hợp lệ” ở đầu trang mà không đánh dấu trường nào cần sửa. Với form dài, người dùng cần biết chính xác vị trí lỗi.
+Avoid showing only a generic "Invalid data" banner at the top of the page without marking which fields need fixing. On long forms, users need to know the exact error location.
 
-## 7. Cấu hình Converter và Formatter nhất quán
+## 7. Configuring Converters and Formatters Consistently
 
-Web Flow dùng hệ thống type conversion và formatting của Spring cho hầu hết nhu cầu chuyển kiểu. Điều này cho phép ứng dụng dùng cùng quy tắc chuyển đổi giữa Spring MVC và Web Flow nếu hai bên được cấu hình dùng chung `FormattingConversionService`.
+Web Flow uses Spring's type conversion and formatting system for most conversion needs. This lets Spring MVC and Web Flow share identical conversion rules when both are wired to a common `FormattingConversionService`.
 
-### 7.1. Phân biệt Converter và Formatter
+### 7.1. Distinguishing `Converter` and `Formatter`
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| `Converter<S,T>` | Chuyển một kiểu đối tượng sang kiểu khác | `String` thành `Integer` |
-| `Formatter<T>` | Parse chuỗi theo locale và in đối tượng thành chuỗi | `LocalDate` thành chuỗi ngày hiển thị |
-| `ConversionService` | Đăng ký và thực thi converter/formatter | Dùng khi Web Flow bind request vào model |
+| `Converter<S,T>` | Converts one object type to another | `String` to `Integer` |
+| `Formatter<T>` | Parses locale-aware strings and prints objects as strings | `LocalDate` to display date string |
+| `ConversionService` | Registers and executes converters/formatters | Used when Web Flow binds requests to models |
 
-Với dữ liệu người dùng nhập, `Formatter` thường phù hợp nếu quy tắc phụ thuộc locale, ví dụ dấu thập phân hoặc cách viết ngày tháng.
+For user-entered text, `Formatter` is often a better fit when rules depend on locale, such as decimal separators or date formats.
 
-### 7.2. Ví dụ Formatter cho số khách
+### 7.2. Example Formatter for Guest Count
 
-Formatter nên từ chối dữ liệu không hợp lệ bằng exception chuyển đổi, thay vì âm thầm trả về `0` hoặc một giá trị mặc định:
+A formatter should reject invalid input by throwing a conversion exception rather than silently returning `0` or a default value:
 
 ```java
 public class GuestCountFormatter implements Formatter<Integer> {
@@ -386,15 +386,15 @@ public class GuestCountFormatter implements Formatter<Integer> {
 }
 ```
 
-Khi người dùng nhập `hai`, `parse` ném `ParseException`; Web Flow ghi nhận lỗi chuyển đổi và render lại view. Khi người dùng nhập `2`, formatter trả về `Integer.valueOf(2)`.
+When the user types `two`, `parse` throws `ParseException`; Web Flow records the conversion error and re-renders the view. When the user types `2`, the formatter returns `Integer.valueOf(2)`.
 
-Formatter được đăng ký dùng chung nên cần stateless hoặc thread-safe. Không giữ dữ liệu riêng của một request trong field của formatter.
+Shared formatters must be stateless or thread-safe. Never store per-request state in a formatter's fields.
 
-### 7.3. Dùng chung FormattingConversionService
+### 7.3. Sharing a `FormattingConversionService`
 
-Trong Spring MVC, `mvc:annotation-driven` có thể nhận `conversion-service` tùy chỉnh. Web Flow cũng cần được nối với cùng conversion service thông qua `flow-builder-services`.
+In Spring MVC, `mvc:annotation-driven` can accept a custom `conversion-service`. Web Flow should also connect to the same conversion service via `flow-builder-services`.
 
-Ví dụ cấu hình rút gọn:
+Abbreviated configuration example:
 
 ```xml
 <mvc:annotation-driven
@@ -415,11 +415,11 @@ Ví dụ cấu hình rút gọn:
 <webflow:flow-registry
     id="flowRegistry"
     flow-builder-services="flowBuilderServices">
-    <!-- Khai báo flow locations tại đây. -->
+    <!-- Declare flow locations here. -->
 </webflow:flow-registry>
 ```
 
-`ApplicationConversionServiceFactoryBean` có thể kế thừa `FormattingConversionServiceFactoryBean` và đăng ký formatter trong `installFormatters`:
+`ApplicationConversionServiceFactoryBean` can extend `FormattingConversionServiceFactoryBean` and register formatters inside `installFormatters`:
 
 ```java
 public class ApplicationConversionServiceFactoryBean
@@ -428,22 +428,22 @@ public class ApplicationConversionServiceFactoryBean
     @Override
     protected void installFormatters(FormatterRegistry registry) {
         registry.addFormatter(new GuestCountFormatter());
-        // Đăng ký các formatter dùng chung khác.
+        // Register other shared formatters.
     }
 }
 ```
 
-Tên class và cách cấu hình cụ thể cần khớp phiên bản Spring/Web Flow đang dùng. Ý tưởng quan trọng là **Spring MVC và Web Flow dùng chung quy tắc parse/print**, tránh một màn hình chấp nhận giá trị nhưng flow lại từ chối vì hai conversion service khác nhau.
+Exact class names and configuration must match your Spring/Web Flow version. The core idea is that **Spring MVC and Web Flow share parse/print rules**, avoiding situations where one screen accepts a format while the flow rejects it due to mismatched conversion services.
 
-### 7.4. Định dạng ngày tháng
+### 7.4. Date Formatting
 
-Không nên giả định mọi phiên bản Spring đều tự chọn cùng một định dạng ngày. Hãy đăng ký formatter phù hợp với định dạng giao diện, ví dụ `dd/MM/yyyy`, và dùng cùng formatter khi in lại giá trị.
+Never assume every Spring version picks the same date format by default. Register a formatter matching your UI format, such as `dd/MM/yyyy`, and use the same formatter when printing values back out.
 
-Nếu người dùng nhập ngày không đúng định dạng, giữ rejected value như `31/02/2026` để họ sửa. Đừng tự đổi thành ngày mặc định hoặc thay bằng ngày hiện tại vì điều đó che giấu lỗi nhập.
+If the user enters an invalid date, keep the rejected value like `31/02/2026` so they can fix it. Never silently replace it with a default or today's date, as that masks input errors.
 
-## 8. Khi nào nên giữ trường nhập dưới dạng String?
+## 8. When Should an Input Field Remain a `String`?
 
-Không phải lúc nào cũng cần chuyển request value sang kiểu số/ngày ngay lập tức. Nếu dữ liệu có quy tắc nhập phức tạp hoặc cần giữ nguyên cách viết để người dùng sửa, DTO có thể giữ trường dưới dạng `String`:
+You do not always have to convert a request parameter to a number/date immediately. If input has complex formatting rules or must preserve exact user phrasing for editing, the DTO can hold the field as a `String`:
 
 ```java
 public class PaymentForm {
@@ -460,21 +460,21 @@ public class PaymentForm {
 }
 ```
 
-Sau đó một validator hoặc service chuyên biệt parse `amountText` theo locale, kiểm tra định dạng và tạo giá trị tiền tệ có kiểu. Cách này hữu ích khi:
+A dedicated validator or service then parses `amountText` by locale, checks syntax, and produces a typed monetary value. This is helpful when:
 
-- Người dùng có thể nhập dấu phân cách hàng nghìn/thập phân theo locale.
-- Muốn giữ các ký tự trung gian trong form.
-- Cần báo lỗi theo quy tắc riêng thay vì lỗi `typeMismatch` mặc định.
+- Users enter locale-specific thousands/decimal separators.
+- You want to retain intermediate formatting characters on the form.
+- You need custom rule error messages instead of the default `typeMismatch`.
 
-Đổi lại, code phải kiểm tra và parse trước khi dùng giá trị. Không truyền chuỗi chưa được xác thực vào phép tính hoặc ghi database.
+In return, your code must validate and parse before using the value. Never pass unvalidated strings into calculations or database writes.
 
-Với trường số nguyên đơn giản như số khách, dùng `Integer` và conversion service thường dễ quản lý hơn. Chọn `String` khi định dạng nhập là một phần quan trọng của trải nghiệm và cần được xử lý có chủ đích.
+For simple integer fields like guest count, using `Integer` with a conversion service is usually easier to manage. Choose `String` when input formatting itself is an important part of UX and must be processed deliberately.
 
-## 9. Validation không nên xóa dấu vết conversion error
+## 9. Validation Should Not Erase Traces of Conversion Errors
 
-Web Flow cho phép tắt model validation trên một transition bằng `validate="false"`. Thuộc tính này **không tắt binding**. Nếu người dùng nhập `hai` vào trường `Integer`, conversion vẫn thất bại và flow vẫn không thể đi tiếp.
+Web Flow allows disabling model validation on a transition via `validate="false"`. That attribute **does not disable binding**. If a user enters `two` into an `Integer` field, conversion still fails and the flow still will not advance.
 
-Ví dụ:
+Example:
 
 ```xml
 <transition on="continue"
@@ -482,9 +482,9 @@ Ví dụ:
             validate="false" />
 ```
 
-Ở đây validation bị bỏ qua, nhưng view-to-model binding vẫn diễn ra. Đây không phải cách sửa lỗi conversion.
+Here validation is skipped, yet view-to-model binding still executes. This is not a fix for conversion errors.
 
-Nếu đặt `bind="false"`, Web Flow bỏ qua cả binding và validation cho event đó. Cách này phù hợp với Cancel hoặc Back khi không muốn xử lý các trường đang lỗi:
+Setting `bind="false"` skips both binding and validation for that event. This suits Cancel or Back when you do not want to process fields containing errors:
 
 ```xml
 <transition on="cancel"
@@ -493,69 +493,69 @@ Nếu đặt `bind="false"`, Web Flow bỏ qua cả binding và validation cho e
             validate="false" />
 ```
 
-Không đặt `bind="false"` lên nút Continue/Save nếu mục tiêu là nhận dữ liệu người dùng. Khi binding bị tắt, giá trị mới không được đưa vào model và binding error cũng không được tạo.
+Do not put `bind="false"` on Continue/Save buttons when the goal is to capture user input. When binding is disabled, new values are not applied to the model and binding errors are not raised.
 
-## 10. Những lỗi thiết kế khiến giá trị bị mất
+## 10. Design Mistakes That Cause Values to Vanish
 
-### 10.1. Tạo mới model trong mỗi lần render
+### 10.1. Recreating the Model on Every Render
 
-Không khởi tạo lại `BookingForm` trong `on-render` mỗi lần view xuất hiện. `on-render` chạy cả lần đầu và các lần render tiếp theo; nếu factory tạo object mới, dữ liệu hợp lệ đã nhập trước đó có thể bị ghi đè.
+Do not re-initialize `BookingForm` in `on-render` every time the view displays. `on-render` runs on the initial render and every re-render; if a factory creates a fresh object, valid data entered earlier can be overwritten.
 
-Hãy tạo form khi flow bắt đầu hoặc khi vào state lần đầu, sau đó giữ object trong scope phù hợp.
+Create the form when the flow starts or on first entry to the state, then keep the object in the right scope.
 
-### 10.2. Ghi giá trị mặc định khi conversion thất bại
+### 10.2. Returning a Default Value When Conversion Fails
 
-Một converter tự bắt lỗi rồi trả `0`, `null` hoặc một giá trị mặc định có thể khiến framework tưởng conversion thành công. Khi đó rejected value và lỗi `typeMismatch` không còn được giữ theo cách mong muốn.
+A converter that catches errors and returns `0`, `null`, or a fallback value tricks the framework into thinking conversion succeeded. Rejected values and `typeMismatch` errors are then lost.
 
-Hãy để conversion thất bại bằng exception phù hợp; xử lý thông báo ở message bundle hoặc validator theo đúng loại lỗi.
+Let conversion fail with the appropriate exception, and handle messages in message bundles or validators per error type.
 
-### 10.3. Render trực tiếp thuộc tính model
+### 10.3. Rendering Model Properties Directly
 
-HTML tự dựng lấy `bookingForm.guestCount` có thể hiển thị giá trị cũ. Dùng binding-aware component hoặc view integration cung cấp rejected value và error state.
+Hand-rolled HTML reading `bookingForm.guestCount` may show stale values. Use binding-aware components or view integrations that expose rejected values and error state.
 
-### 10.4. Chỉ hiển thị lỗi chung
+### 10.4. Displaying Only Generic Form-Level Errors
 
-Thông báo ở đầu trang không thay thế lỗi gắn với field. Dùng field-specific error để người dùng tìm đúng vị trí cần sửa.
+A top-of-page banner does not replace field-attached errors. Use field-specific errors so users find the exact input to fix.
 
-### 10.5. Converter khác nhau giữa MVC và Web Flow
+### 10.5. Mismatched Converters Between MVC and Web Flow
 
-Spring MVC chấp nhận định dạng `1.234,50` nhưng Web Flow chỉ chấp nhận `1234.50` nếu hai conversion service không dùng cùng formatter. Đăng ký chung quy tắc chuyển đổi hoặc kiểm thử riêng hai đường request.
+Spring MVC might accept `1.234,50` while Web Flow only accepts `1234.50` if the two conversion services do not share formatters. Register shared conversion rules or test both request paths separately.
 
-### 10.6. Bind trực tiếp domain entity
+### 10.6. Binding Directly to Domain Entities
 
-Nếu model là entity có nhiều thuộc tính, người dùng có thể gửi thêm field không nằm trên form. Khai báo `<binder>` giới hạn property được phép bind và ưu tiên DTO riêng cho form.
+If the model is an entity with many properties, users can submit extra fields absent from the form. Declare `<binder>` to restrict bindable properties and prefer dedicated form DTOs.
 
-## 11. Kiểm thử giá trị bị từ chối
+## 11. Testing Rejected Values
 
-Một test tốt cần xác minh cả ba điều:
+A solid test verifies all three facts:
 
-1. Flow không chuyển state khi conversion thất bại.
-2. Binding error được ghi đúng field và có thông báo phù hợp.
-3. View render lại đúng chuỗi người dùng đã gửi.
+1. The flow does not transition states when conversion fails.
+2. A binding error is recorded on the right field with an appropriate message.
+3. The view re-renders the exact string the user submitted.
 
-### 11.1. Ma trận kiểm thử
+### 11.1. Test Matrix
 
-| Input `guestCount` | Conversion | State sau POST | Giá trị hiển thị lại |
+| `guestCount` input | Conversion | State after POST | Redisplayed value |
 | --- | --- | --- | --- |
-| `2` | Thành công | `reviewBooking` | `2` |
-| `hai` | `typeMismatch` | `editBooking` | `hai` |
-| `2.5` | `typeMismatch` với Integer | `editBooking` | `2.5` |
-| Chuỗi rỗng | Required/binding error theo cấu hình | `editBooking` | Ô trống và lỗi phù hợp |
-| `99` | Thành công | Ở lại nếu validator giới hạn số khách | `99` và lỗi nghiệp vụ |
+| `2` | Succeeds | `reviewBooking` | `2` |
+| `two` | `typeMismatch` | `editBooking` | `two` |
+| `2.5` | `typeMismatch` for Integer | `editBooking` | `2.5` |
+| Empty string | Required/binding error per config | `editBooking` | Empty box and appropriate error |
+| `99` | Succeeds | Stays if validator caps guests | `99` and business error |
 
-### 11.2. Pseudocode kiểm thử flow
+### 11.2. Flow Test Pseudocode
 
 ```text
 launchFlow("booking")
 assertCurrentState("editBooking")
 
 submitEvent("continue", {
-    guestCount: "hai"
+    guestCount: "two"
 })
 
 assertCurrentState("editBooking")
 assertFieldError("guestCount", "typeMismatch")
-assertRenderedFieldValue("guestCount", "hai")
+assertRenderedFieldValue("guestCount", "two")
 assertNotInvoked(bookingService, "confirm")
 
 submitEvent("continue", {
@@ -566,137 +566,137 @@ assertCurrentState("reviewBooking")
 assertModelValue("bookingForm.guestCount", 2)
 ```
 
-Đây là pseudocode mô tả mục tiêu test, không phải API có thể chạy nguyên văn. Dùng flow test support phù hợp phiên bản SWF để phát event và kiểm tra active state/message; dùng HTTP integration test để kiểm tra HTML được render.
+This is pseudocode describing test goals, not runnable API calls verbatim. Use the flow test support matching your SWF version to signal events and inspect active states/messages; use HTTP integration tests to verify rendered HTML.
 
-### 11.3. Kiểm thử qua HTTP và trình duyệt
+### 11.3. Testing via HTTP and Browser
 
-Với MockMvc hoặc browser automation:
+With MockMvc or browser automation:
 
-- Giữ cùng HTTP session và continuation URL qua các request.
-- Gửi POST chứa `guestCount=hai`.
-- Xác nhận response render lại form thay vì redirect sang review.
-- Kiểm tra HTML input vẫn chứa `hai`.
-- Kiểm tra lỗi nằm cạnh trường `guestCount`.
-- Sửa thành `2`, submit lại và xác nhận flow chuyển tiếp.
+- Preserve the same HTTP session and continuation URL across requests.
+- Send a POST containing `guestCount=two`.
+- Confirm the response re-renders the form rather than redirecting to review.
+- Verify the HTML input still contains `two`.
+- Verify the error appears beside the `guestCount` field.
+- Fix it to `2`, resubmit, and confirm the flow advances.
 
-Không chỉ assert status 200. Một response 200 vẫn có thể render sai giá trị nếu view đọc model property thay vì rejected value.
+Do not assert only HTTP 200. A 200 response can still render the wrong value if the view reads the model property instead of the rejected value.
 
-### 11.4. Kiểm thử formatter theo locale
+### 11.4. Testing Locale-Aware Formatters
 
-Nếu có formatter theo locale, chạy test với từng locale được hỗ trợ:
+If using locale-aware formatters, run tests under every supported locale:
 
-| Locale | Chuỗi đầu vào | Kỳ vọng |
+| Locale | Input string | Expectation |
 | --- | --- | --- |
-| `vi-VN` | `2` | Parse thành 2 |
-| `en-US` | `2` | Parse thành 2 |
-| `vi-VN` | Chuỗi ngày theo `dd/MM/yyyy` | Parse theo định dạng đã đăng ký |
-| `en-US` | Chuỗi ngày theo `MM/dd/yyyy` | Parse theo định dạng đã đăng ký cho locale |
-| Locale bất kỳ | Chuỗi không hợp lệ | Rejected value được giữ và có lỗi |
+| `vi-VN` | `2` | Parses to 2 |
+| `en-US` | `2` | Parses to 2 |
+| `vi-VN` | Date string in `dd/MM/yyyy` | Parses per registered format |
+| `en-US` | Date string in `MM/dd/yyyy` | Parses per locale's registered format |
+| Any locale | Invalid string | Rejected value preserved and error raised |
 
-Đừng chỉ kiểm thử `parse`. Cần kiểm thử cả `print` vì view có thể dùng formatter để hiển thị lại giá trị model hợp lệ sau khi người dùng sửa.
+Do not test only `parse`. Also test `print`, because the view may use the formatter to redisplay valid model values after user edits.
 
-## 12. Bảo mật khi hiển thị lại dữ liệu
+## 12. Security When Redisplaying User Input
 
-Rejected value là dữ liệu không đáng tin vì đến từ request. Khi hiển thị lại:
+Rejected values are untrusted data because they originate from requests. When redisplaying them:
 
-- Dùng tag/component có HTML escaping.
-- Không chèn raw input vào HTML hoặc JavaScript.
-- Giới hạn độ dài input và số lượng phần tử collection.
-- Không echo password, OTP, token hoặc dữ liệu bí mật.
-- Giới hạn property được bind bằng `<binder>`.
-- Không coi việc conversion thành công là bằng chứng dữ liệu hợp lệ về nghiệp vụ.
+- Use tags/components that HTML-escape output.
+- Never interpolate raw input into HTML or JavaScript.
+- Limit input lengths and collection element counts.
+- Never echo passwords, OTPs, tokens, or secrets.
+- Restrict bindable properties using `<binder>`.
+- Never treat successful conversion as proof of business validity.
 
-Nếu người dùng nhập `<script>` vào một trường chuỗi, view phải hiển thị chuỗi đó dưới dạng text đã escape. Binding-aware không có nghĩa là tự động an toàn trong mọi ngữ cảnh; hãy kiểm tra cách view technology encode output.
+If a user types `<script>` into a string field, the view must display it as escaped text. Being binding-aware does not guarantee safety in every context; check how your view technology encodes output.
 
-## 13. Quy trình chẩn đoán khi giá trị biến mất
+## 13. Diagnostic Workflow When Values Disappear
 
-Khi người dùng báo “Tôi nhập rồi nhưng sau lỗi thì ô bị xóa”, kiểm tra theo thứ tự:
+When a user reports "I typed it in, but after the error the box was cleared," check in order:
 
-1. `view-state` có khai báo đúng `model` không?
-2. Thuộc tính trong `<binder>` có đúng tên và được phép bind không?
-3. Request có gửi đúng parameter name không?
-4. Conversion service có ghi nhận lỗi hay converter đã âm thầm trả giá trị mặc định?
-5. Flow có ở lại view-state sau lỗi binding không?
-6. Model có bị tạo mới hoặc ghi đè trong `on-render` không?
-7. View có dùng binding-aware field component để lấy rejected value không?
-8. Error message có được map đúng từ `typeMismatch` không?
-9. Có JavaScript nào reset input sau khi response được render không?
-10. Nếu là Ajax, client có thay fragment chứa input bằng HTML mới nhất không?
+1. Does `view-state` declare the right `model`?
+2. Is the property name in `<binder>` spelled right and permitted to bind?
+3. Did the request send the matching parameter name?
+4. Did the conversion service record an error, or did a converter silently return a default?
+5. Did the flow remain in the `view-state` after the binding error?
+6. Was the model recreated or overwritten inside `on-render`?
+7. Does the view use a binding-aware field component that reads rejected values?
+8. Is the error message mapped properly from `typeMismatch`?
+9. Is any JavaScript clearing inputs after the response renders?
+10. If using Ajax, did the client replace the fragment containing the input with the latest HTML?
 
-Log nên ghi field name, error code và correlation ID. Không ghi toàn bộ dữ liệu người dùng nhập nếu trường đó có thể chứa thông tin nhạy cảm.
+Log field names, error codes, and correlation IDs. Do not log full user-entered payloads if a field may contain sensitive info.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1 — Dự đoán giá trị được render
+### Exercise 1 — Predict the Rendered Value
 
-Model có `Integer guestCount = 3`. Người dùng nhập `hai` rồi submit. Binding thất bại.
+The model has `Integer guestCount = 3`. The user types `two` and submits. Binding fails.
 
-**Câu hỏi:** nếu view đọc trực tiếp `bookingForm.guestCount`, nó có thể hiển thị gì? Giá trị nào cần được ưu tiên để người dùng sửa?
+**Question:** if the view reads `bookingForm.guestCount` directly, what might it display? Which value should take priority so the user can fix it?
 
-**Đáp án:** model có thể vẫn là `3`; view cần hiển thị rejected value `hai` cùng lỗi `typeMismatch`.
+**Answer:** the model may still hold `3`; the view must display the rejected value `two` alongside the `typeMismatch` error.
 
-### Bài 2 — Phân biệt conversion và validation
+### Exercise 2 — Distinguish Conversion and Validation
 
-Người dùng nhập `99` vào trường `Integer`, nhưng quy tắc nghiệp vụ chỉ cho phép từ 1 đến 8.
+The user types `99` into an `Integer` field, while business rules only permit 1 through 8.
 
-**Đáp án:** conversion thành công, sau đó validation báo lỗi giới hạn. Model chứa `99`, nên view có thể render lại `99` từ model cùng thông báo validation.
+**Answer:** conversion succeeds, then validation raises a range error. Because the model now holds `99`, the view can re-render `99` from the model with the validation message.
 
-### Bài 3 — Message key
+### Exercise 3 — Message Keys
 
-Model có class `BookingForm`, thuộc tính `guestCount`, conversion error là `typeMismatch`.
+The model class is `BookingForm`, property is `guestCount`, and the conversion error is `typeMismatch`.
 
-**Gợi ý:** thêm key cụ thể:
+**Hint:** add the specific key:
 
 ```properties
-bookingForm.guestCount.typeMismatch=Hãy nhập số khách bằng chữ số.
+bookingForm.guestCount.typeMismatch=Please enter the guest count using digits.
 ```
 
-Có thể thêm key tổng quát `typeMismatch` làm fallback.
+You can also add the generic `typeMismatch` key as a fallback.
 
-### Bài 4 — Vì sao Cancel vẫn hoạt động khi form sai?
+### Exercise 4 — Why Does Cancel Still Work When the Form Is Invalid?
 
-Form có trường ngày bị sai định dạng. Người dùng muốn hủy thay vì sửa.
+The form has a badly formatted date field. The user wants to cancel instead of fixing it.
 
-**Gợi ý:** khai báo transition Cancel với `bind="false"` và `validate="false"` để không bắt buộc xử lý dữ liệu đang lỗi trước khi kết thúc nhánh hủy.
+**Hint:** declare the Cancel transition with `bind="false"` and `validate="false"` so invalid input does not block exiting down the cancellation branch.
 
-### Bài 5 — Chọn String hay Integer?
+### Exercise 5 — Choose `String` or `Integer`?
 
-Một trường tiền cho phép nhập `1.250,50` ở locale Việt Nam và `1,250.50` ở locale Hoa Kỳ.
+An amount field accepts `1.250,50` in the Vietnamese locale and `1,250.50` in the US locale.
 
-**Gợi ý:** có thể dùng `BigDecimal` cùng formatter theo locale; hoặc giữ chuỗi trong form DTO rồi parse có chủ đích. Không tự thay dấu phân cách bằng chuỗi thủ công mà không xác định locale.
+**Hint:** use `BigDecimal` with a locale-aware formatter, or keep a `String` in the form DTO and parse intentionally. Do not manually strip or swap separators with string operations without knowing the locale.
 
-### Bài 6 — Tìm nguyên nhân mất giá trị
+### Exercise 6 — Find the Cause of Lost Values
 
-Sau mỗi lần submit, `on-render` gọi factory tạo `BookingForm` mới và gán vào `flowScope.bookingForm`.
+After each submit, `on-render` invokes a factory creating a new `BookingForm` and assigns it to `flowScope.bookingForm`.
 
-**Đáp án:** model bị thay mới khi render lại, nên dữ liệu đã nhập và binding context có thể mất. Chỉ tạo form khi bắt đầu flow hoặc khi thực sự cần reset; không khởi tạo lại ở mỗi lần render lỗi.
+**Answer:** the model is replaced on re-render, so entered data and binding context can be lost. Create the form only at flow start or when intentionally resetting—never on every error render.
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion Criteria
 
-- [ ] Phân biệt model property với rejected value.
-- [ ] Giải thích được vì sao conversion thất bại khiến Web Flow ở lại view-state.
-- [ ] Dùng binding-aware input để render lại giá trị người dùng vừa nhập.
-- [ ] Hiển thị lỗi `typeMismatch` cạnh đúng field.
-- [ ] Cấu hình message bundle cụ thể và fallback.
-- [ ] Biết đăng ký Converter/Formatter phù hợp và chia sẻ conversion service.
-- [ ] Phân biệt conversion error với validation error.
-- [ ] Biết tác dụng của `bind="false"` và `validate="false"`.
-- [ ] Giới hạn property được bind và escape dữ liệu khi render.
-- [ ] Có test xác nhận state, error, rejected value và lần submit hợp lệ tiếp theo.
+- [ ] Distinguish model properties from rejected values.
+- [ ] Explain why conversion failures keep Web Flow in the `view-state`.
+- [ ] Use binding-aware inputs to re-render the value the user typed.
+- [ ] Display `typeMismatch` errors beside the right field.
+- [ ] Configure specific and fallback message bundles.
+- [ ] Know how to register matching Converters/Formatters and share a conversion service.
+- [ ] Distinguish conversion errors from validation errors.
+- [ ] Understand the effects of `bind="false"` and `validate="false"`.
+- [ ] Restrict bindable properties and escape output when rendering.
+- [ ] Write tests verifying state, errors, rejected values, and subsequent valid submission.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Request parameter là chuỗi; Web Flow phải chuyển chuỗi sang kiểu thuộc tính model trước khi gán.
-- Khi conversion thất bại, model property không nhận được chuỗi sai kiểu. Binding error giữ rejected value để view có thể hiển thị lại.
-- Nếu model binding thất bại, Web Flow không thực hiện transition; view-state hiện tại được render lại để người dùng sửa.
-- Dùng binding-aware field component; đọc trực tiếp model property có thể hiển thị giá trị cũ thay vì dữ liệu vừa nhập.
-- `typeMismatch` là error code phổ biến cho lỗi chuyển kiểu. Có thể tùy biến message theo `<model>.<field>.typeMismatch` và dùng `typeMismatch` làm fallback.
-- Spring Web Flow dùng Spring type conversion/formatting; chia sẻ formatter giữa Spring MVC và Web Flow giúp quy tắc nhập liệu nhất quán.
-- Conversion error xảy ra trước validation. Dùng validation cho giá trị đã chuyển đổi nhưng vi phạm quy tắc nghiệp vụ.
-- `validate="false"` tắt validation nhưng vẫn binding; `bind="false"` tắt cả binding và validation cho event như Cancel.
-- Dùng DTO và `<binder>` để giới hạn field; escape rejected value khi render và không echo dữ liệu bí mật.
+- Request parameters are strings; Web Flow must convert them to the model property's type before assignment.
+- When conversion fails, the model property does not receive the invalid string. Binding errors hold the rejected value so the view can redisplay it.
+- If model binding fails, Web Flow does not transition; the current `view-state` re-renders so the user can fix the input.
+- Use binding-aware field components; reading model properties directly can show old values instead of what the user just entered.
+- `typeMismatch` is the standard error code for type conversion failures. Customize messages via `<model>.<field>.typeMismatch` and keep `typeMismatch` as a fallback.
+- Spring Web Flow uses Spring type conversion/formatting; sharing formatters between Spring MVC and Web Flow keeps input rules consistent.
+- Conversion errors occur before validation. Use validation for converted values that violate business rules.
+- `validate="false"` skips validation while still binding; `bind="false"` skips both binding and validation for events like Cancel.
+- Use DTOs and `<binder>` to restrict fields; escape rejected values on render and never echo secret data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 3.0 Reference Guide — Binding to a Model](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/)
 - [Spring Web Flow 3.0 Reference Guide — Performing Type Conversion](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/)

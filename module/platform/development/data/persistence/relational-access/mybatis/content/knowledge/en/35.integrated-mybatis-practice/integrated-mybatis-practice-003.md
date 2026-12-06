@@ -1,39 +1,39 @@
-# Xây bộ lọc động có phân trang và kiểm soát thứ tự sắp xếp
+# Building Dynamic Filters with Pagination and Controlled Sort Order
 
-Bài thực hành này xây một chức năng tìm đơn hàng bằng MyBatis: lọc tùy chọn theo trạng thái, tên khách hàng, khoảng tiền và khoảng thời gian; phân trang tại database; cho phép sắp xếp trên một tập cột được kiểm soát.
+This hands-on exercise builds an order search feature using MyBatis: optional filtering by status, customer name, amount range, and time range; database-side pagination; and sorting restricted to a controlled set of columns.
 
-Mục tiêu không chỉ là tạo được SQL động. Mapper phải giữ đúng phạm vi tenant, truy vấn đếm phải dùng cùng bộ lọc với truy vấn dữ liệu, các trang phải có thứ tự xác định và dữ liệu người dùng không được trở thành một đoạn SQL tùy ý.
+The goal is not merely to generate dynamic SQL. The mapper must preserve tenant scope, the count query must apply the exact same filters as the data query, pages must have deterministic ordering, and user input must never become an arbitrary SQL fragment.
 
-Bài thuộc chương **Thực hành tổng hợp** của **MYBATIS**. Ví dụ dùng Java 17, MyBatis tích hợp Spring Boot và PostgreSQL. Các phần dùng `ILIKE`, `LIMIT`, `OFFSET` mang dialect PostgreSQL; khi đổi database, cần điều chỉnh SQL và kiểm thử với driver tương ứng.
+This exercise belongs to the **Integrated Practice** chapter of **MYBATIS**. The example uses Java 17, MyBatis integrated with Spring Boot, and PostgreSQL. Parts using `ILIKE`, `LIMIT`, and `OFFSET` are PostgreSQL-specific dialect; when switching databases, adjust the SQL and test with the corresponding driver.
 
-## 1. Hợp đồng của chức năng
+## 1. Feature Contract
 
-API tìm kiếm nhận:
+The search API accepts:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `status` | Trạng thái tùy chọn: `NEW`, `PAID`, `CANCELLED` |
-| `keyword` | Tìm chuỗi con trong tên khách hàng, không coi `%` và `_` của người dùng là wildcard |
-| `minTotal`, `maxTotal` | Khoảng tiền đóng ở hai đầu, nếu được cung cấp |
-| `createdFrom`, `createdTo` | Khoảng thời gian nửa mở: từ thời điểm bắt đầu, trước thời điểm kết thúc |
-| `page` | Số trang bắt đầu từ 0 |
-| `size` | Từ 1 đến 100 |
-| `sortBy` | Chỉ chấp nhận `createdAt` hoặc `totalAmount` |
-| `direction` | Chỉ chấp nhận `asc` hoặc `desc`, không phân biệt hoa thường |
+| `status` | Optional status: `NEW`, `PAID`, `CANCELLED` |
+| `keyword` | Substring search in customer name, not treating user `%` and `_` as wildcards |
+| `minTotal`, `maxTotal` | Closed amount range on both ends, if provided |
+| `createdFrom`, `createdTo` | Half-open time range: from start instant, before end instant |
+| `page` | Zero-based page number |
+| `size` | From 1 to 100 |
+| `sortBy` | Only accepts `createdAt` or `totalAmount` |
+| `direction` | Only accepts `asc` or `desc`, case-insensitive |
 
-Tenant được lấy từ ngữ cảnh mà ứng dụng đã xác thực, không lấy như một bộ lọc tùy chọn có thể bỏ qua.
+The tenant comes from the context authenticated by the application, not as an optional filter that could be omitted.
 
-Kết quả gồm danh sách, tổng số bản ghi phù hợp, số trang và kích thước trang. Ví dụ dùng một loại tiền thống nhất cho bảng mẫu, nên điều kiện khoảng tiền không trộn nhiều loại tiền.
+The result includes the item list, total matching records, page number, and page size. The example uses a single currency across the sample table, so amount-range predicates do not mix multiple currencies.
 
-Các quy tắc bổ sung:
+Additional rules:
 
-- Chuỗi bộ lọc rỗng sau khi trim được coi là không cung cấp.
-- Giá trị bộ lọc không hợp lệ bị từ chối, không bị âm thầm bỏ đi.
-- Mặc định sắp theo `createdAt desc`.
-- Luôn có `id` làm khóa sắp xếp phụ.
-- Giới hạn offset trong ví dụ là 100.000; đây là chính sách minh họa có thể thay theo sản phẩm.
+- Empty filter strings after trimming are treated as not provided.
+- Invalid filter values are rejected, never silently dropped.
+- Default sorting is `createdAt desc`.
+- `id` is always included as a tie-breaker sort key.
+- The offset limit in the example is 100,000; this is an illustrative policy that can be adjusted per product.
 
-## 2. Tạo schema mẫu
+## 2. Creating the Sample Schema
 
 ```sql
 CREATE TABLE sales_order (
@@ -51,13 +51,13 @@ CREATE INDEX ix_order_tenant_created_id
     ON sales_order (tenant_id, created_at DESC, id DESC);
 ```
 
-Ứng dụng cần thống nhất quy ước thời gian trước khi tạo input. Trong ví dụ, `LocalDateTime` và cột `TIMESTAMP` được sử dụng theo cùng một quy ước; không có chuyển đổi múi giờ ngầm được kỳ vọng từ bộ lọc.
+The application must agree on a time convention before constructing inputs. In the example, `LocalDateTime` and the `TIMESTAMP` column follow the same convention; no implicit timezone conversion is expected from the filter.
 
-Index trên là một điểm bắt đầu cho truy vấn theo tenant và thời gian. Nó không bảo đảm mọi cách lọc và sắp xếp đều có cùng hiệu năng, đặc biệt khi sắp theo tổng tiền hoặc tìm chuỗi con.
+The index above is a starting point for queries by tenant and timestamp. It does not guarantee equal performance across all filters and sort orders, especially when sorting by total amount or searching substrings.
 
-## 3. Tách input bên ngoài khỏi tham số mapper
+## 3. Separating External Input from Mapper Parameters
 
-Input chỉ biểu diễn dữ liệu từ API:
+The input only represents data from the API:
 
 ```java
 package example.order;
@@ -79,11 +79,11 @@ public record OrderSearchInput(
 }
 ```
 
-Đầu vào này không được đưa nguyên vẹn vào một `${sortBy}` trong XML. Service sẽ kiểm tra, chuẩn hóa và chuyển nó thành một đối tượng tham số có các lựa chọn đã được xác định.
+This input must not be passed raw into a `${sortBy}` in XML. The service validates, normalizes, and converts it into a parameter object with predetermined choices.
 
-### Đối tượng criteria dành cho mapper
+### Criteria Object for the Mapper
 
-Dùng JavaBean getter để XML đọc các thuộc tính rõ ràng:
+Use JavaBean getters so XML reads the properties clearly:
 
 ```java
 package example.order;
@@ -152,13 +152,13 @@ public final class OrderSearchCriteria {
 }
 ```
 
-XML không cần nhận tên cột tùy ý. Nó chỉ đọc `sortByTotal` và `ascending` để chọn giữa các đoạn SQL hằng đã viết sẵn.
+The XML does not need to receive arbitrary column names. It only reads `sortByTotal` and `ascending` to choose among prewritten constant SQL fragments.
 
-Các lời gọi mapper trong ứng dụng phải đi qua bước tạo criteria hợp lệ của service. Nếu có nhiều đường gọi, đặt bước chuẩn hóa vào một thành phần dùng chung thay vì để mỗi nơi tự diễn giải input.
+Mapper calls across the application must go through the service's criteria-building step. If there are multiple call paths, place the normalization step in a shared component instead of letting each caller interpret input independently.
 
-## 4. Tạo kiểu kết quả và mapper
+## 4. Creating Result Types and the Mapper
 
-DTO kết quả có các thuộc tính đúng với projection:
+The result DTO has properties matching the projection:
 
 ```java
 package example.order;
@@ -196,7 +196,7 @@ public class OrderRow {
 }
 ```
 
-Kết quả phân trang:
+Paginated result:
 
 ```java
 package example.order;
@@ -215,7 +215,7 @@ public record OrderPage(
 }
 ```
 
-Mapper dùng cùng tên tham số `q` cho cả hai statement:
+The mapper uses the same parameter name `q` for both statements:
 
 ```java
 package example.order;
@@ -233,11 +233,11 @@ public interface OrderSearchMapper {
 }
 ```
 
-Vì có `@Param("q")`, mọi đường dẫn trong XML bắt đầu từ `q`, chẳng hạn `q.status`, không phải trực tiếp `status`.
+Because of `@Param("q")`, every path in the XML starts from `q`, such as `q.status`, rather than `status` directly.
 
-## 5. Viết mapper XML với điều kiện dùng chung
+## 5. Writing Mapper XML with Shared Predicates
 
-Lưu XML theo cấu trúc tài nguyên của dự án, chẳng hạn `src/main/resources/mappers/OrderSearchMapper.xml`:
+Save the XML according to your project's resource layout, such as `src/main/resources/mappers/OrderSearchMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -329,27 +329,27 @@ Lưu XML theo cấu trúc tài nguyên của dự án, chẳng hạn `src/main/r
 </mapper>
 ```
 
-Cấu hình nạp tài nguyên nếu dự án dùng đường dẫn trên:
+Resource loading configuration if the project uses the path above:
 
 ```yaml
 mybatis:
   mapper-locations: classpath:/mappers/*.xml
 ```
 
-Ứng dụng Spring Boot cần quét được package có mapper và service. Annotation `@Mapper` ở ví dụ phù hợp với cơ chế đăng ký mapper của starter; nếu dự án dùng `@MapperScan`, giữ cấu hình quét nhất quán và tránh đăng ký trùng.
+The Spring Boot application must scan the package containing the mapper and service. `@Mapper` in the example matches the starter's mapper registration mechanism; if the project uses `@MapperScan`, keep scanning configuration consistent and avoid duplicate registration.
 
-### Những điểm thiết kế đáng chú ý
+### Notable Design Points
 
-- Điều kiện tenant luôn có mặt, không nằm trong `if`.
-- `count` và `findPage` dùng đúng cùng fragment `searchWhere` và cùng alias `o`.
-- Truy vấn đếm không mang theo `ORDER BY`, `LIMIT` hay `OFFSET`.
-- Projection chỉ chọn các cột của DTO danh sách.
-- `&lt;` và `&gt;=` là cách biểu diễn toán tử trong XML.
-- Cột sắp xếp và hướng sắp xếp đều là SQL hằng trong `choose`.
-- Không có `${...}` chứa dữ liệu người dùng.
-- `useCache=false` tránh sử dụng L2 cho hai statement của ví dụ; nó không tự tắt local cache của session.
+- The tenant condition is always present, never inside an `if`.
+- `count` and `findPage` use the exact same `searchWhere` fragment and the same alias `o`.
+- The count query does not carry `ORDER BY`, `LIMIT`, or `OFFSET`.
+- The projection selects only the columns needed by the list DTO.
+- `&lt;` and `&gt;=` are how operators are represented in XML.
+- Both sort columns and sort directions are constant SQL inside `choose`.
+- No `${...}` contains user input.
+- `useCache=false` avoids L2 cache for these two example statements; it does not turn off the session's local cache by itself.
 
-## 6. Chuẩn hóa và kiểm tra input tại service
+## 6. Normalizing and Validating Input in the Service
 
 ```java
 package example.order;
@@ -496,71 +496,71 @@ public class OrderSearchService {
 }
 ```
 
-Phép nhân được chuyển sang `long` trước khi tính offset, tránh tràn `int` trong `page * size`. Với kiểu input `int` và size đã giới hạn như ví dụ, phép nhân này nằm trong miền `long`.
+The multiplication casts to `long` before computing the offset, avoiding `int` overflow in `page * size`. With `int` inputs and the bounded size in the example, this multiplication stays within `long` range.
 
-Giới hạn offset không làm các trang sâu tự nhiên nhanh hơn; nó là một chính sách không cho đường đọc này vượt quá phạm vi đã chọn. Nếu sản phẩm cần duyệt sâu, cân nhắc keyset pagination thay vì chỉ tăng giới hạn.
+An offset cap does not inherently make deep pages faster; it is a policy preventing this read path from exceeding the chosen range. If the product requires deep browsing, consider keyset pagination instead of simply raising the cap.
 
-### Tại sao escape LIKE khi đã dùng #{}?
+### Why Escape LIKE When Already Using #{}?
 
-`#{...}` giữ giá trị người dùng trong tham số JDBC, không đưa nó thành cấu trúc SQL. Tuy nhiên, `%` và `_` vẫn có ý nghĩa wildcard của `LIKE` hoặc `ILIKE` bên trong giá trị.
+`#{...}` keeps user values in JDBC parameters rather than turning them into SQL structure. However, `%` and `_` still retain wildcard meaning for `LIKE` or `ILIKE` inside the value.
 
-Với hợp đồng tìm chuỗi con nguyên văn, input `A_100%` cần được chuyển thành pattern có escape phù hợp. Hàm trên tạo:
+Under a literal substring contract, the input `A_100%` must be converted into an appropriately escaped pattern. The function above produces:
 
 ```text
 %A!_100!%%
 ```
 
-Hai dấu `%` ngoài cùng do ứng dụng thêm để tìm chuỗi con; các ký tự `%` và `_` của người dùng đã được escape bằng `!`. Ký tự `!` tự nó cũng được escape trước.
+The two outer `%` signs are added by the application for substring matching; the user's `%` and `_` characters are escaped with `!`. The `!` character itself is escaped first.
 
-Nếu sản phẩm chủ đích cho phép wildcard, đó là một hợp đồng khác và không cần giả vờ tìm nguyên văn. Cả hai trường hợp vẫn cần bind giá trị qua `#{...}`.
+If the product intentionally permits wildcards, that is a different contract and should not pretend to do literal matching. Both cases still need to bind the value via `#{...}`.
 
-## 7. Vì sao không bind tên cột bằng #{}?
+## 7. Why Not Bind Column Names with #{}?
 
-SQL sau không chọn cột sắp xếp theo tên người dùng mong muốn:
+The following SQL does not select a sort column by the user's desired name:
 
 ```xml
 ORDER BY #{sortBy}
 ```
 
-Placeholder JDBC đại diện cho một giá trị, không phải tên định danh hoặc từ khóa SQL. Thay bằng `${sortBy}` với input trực tiếp lại cho phép dữ liệu điều khiển cấu trúc câu lệnh.
+A JDBC placeholder represents a value, not a SQL identifier or keyword. Replacing it with `${sortBy}` using raw input lets data control the statement structure.
 
-Bài thực hành giải quyết bằng hai lớp kiểm soát:
+This exercise solves it with two layers of control:
 
-1. Service chỉ nhận hai tên sắp xếp công khai và hai hướng hợp lệ.
-2. XML chỉ phát các tên cột và từ khóa đã viết sẵn.
+1. The service accepts only two public sort names and two valid directions.
+2. The XML emits only hardcoded column names and keywords.
 
-Ví dụ `sortBy="totalAmount DESC"` bị từ chối vì không phải tên công khai hợp lệ. Người dùng không được gửi một biểu thức SQL ghép cả cột và hướng.
+For example, `sortBy="totalAmount DESC"` is rejected because it is not a valid public name. Users cannot send a SQL expression combining both column and direction.
 
-Khóa phụ `id` dùng cùng hướng với cột chính. Vì `id` duy nhất và các cột sắp xếp ở schema mẫu không null, thứ tự là xác định khi các giá trị chính trùng nhau.
+The secondary key `id` uses the same direction as the primary column. Because `id` is unique and the sort columns in the sample schema are non-null, ordering is deterministic when primary values tie.
 
-## 8. Count và data có thể lệch nhau khi có cập nhật đồng thời
+## 8. Count and Data Can Diverge Under Concurrent Updates
 
-Dùng chung fragment bảo đảm hai câu lệnh có cùng logic lọc. Nó chưa tự bảo đảm hai câu nhìn cùng một phiên bản dữ liệu.
+Sharing a fragment guarantees both statements have the same filter logic. It does not by itself guarantee both statements observe the same version of the data.
 
-Ví dụ dưới mức cô lập cho phép mỗi statement thấy một snapshot mới:
+For example, under an isolation level that allows each statement to see a new snapshot:
 
 ```text
-COUNT thấy 20 dòng.
-Một transaction khác thêm hoặc xóa dòng rồi commit.
-SELECT trang nhìn thấy tập dữ liệu khác.
+COUNT sees 20 rows.
+Another transaction inserts or deletes a row and commits.
+The page SELECT sees a different dataset.
 ```
 
-Service mẫu yêu cầu `REPEATABLE_READ` để hai truy vấn đọc cùng snapshot trong PostgreSQL khi ranh giới transaction thực sự được tạo như mong muốn.
+The sample service requests `REPEATABLE_READ` so both queries read the same snapshot in PostgreSQL when the transaction boundary is actually created as intended.
 
-Cần kiểm tra các điều kiện tích hợp:
+Integration conditions must be checked:
 
-- Phương thức được gọi qua proxy transactional của Spring.
-- Mapper dùng đúng datasource và transaction manager.
-- Không vô tình tham gia một transaction bên ngoài có mức cô lập yếu hơn mà vẫn kỳ vọng annotation bên trong tự nâng mức cô lập.
-- Cache cấp hai không trả kết quả từ một ngữ cảnh khác với snapshot đang kiểm tra.
+- The method is invoked through a Spring transactional proxy.
+- The mapper uses the right datasource and transaction manager.
+- It does not accidentally join an outer transaction with a weaker isolation level while expecting the inner annotation to upgrade isolation.
+- Second-level cache does not return results from a context different from the snapshot under inspection.
 
-Nếu sản phẩm chấp nhận total và items có thể chênh nhẹ do cập nhật đồng thời, có thể chọn một chính sách khác và mô tả rõ. Nếu chỉ cần biết có trang tiếp theo, truy vấn `size + 1` dòng và trả `hasNext` có thể tránh truy vấn count, nhưng đó là một API khác.
+If the product accepts slight discrepancies between total and items caused by concurrent updates, a different policy can be chosen and documented clearly. If only knowing whether a next page exists is needed, querying `size + 1` rows and returning `hasNext` avoids the count query, though that is a different API.
 
-Không giữ transaction đọc mở xuyên nhiều lần người dùng chuyển trang để cố tạo một snapshot dài. Bài mẫu chỉ bảo đảm ngữ cảnh của hai statement trong một lời gọi service khi các điều kiện transaction đã nêu được đáp ứng.
+Do not hold a read transaction open across multiple user page turns to try creating a long-lived snapshot. The sample only ensures consistency across the two statements within a single service call when the stated transaction conditions are met.
 
-## 9. Chuẩn bị fixture có thể phát hiện lỗi
+## 9. Preparing Fixtures Capable of Catching Bugs
 
-Dữ liệu kiểm thử:
+Test data:
 
 ```sql
 INSERT INTO sales_order
@@ -573,26 +573,26 @@ VALUES
     (201, 8, 'Alice', 'PAID', 999.00, '2026-01-01 13:00:00');
 ```
 
-Fixture này có:
+This fixture includes:
 
-- Dữ liệu ngoài tenant đang tìm.
-- Trạng thái không phù hợp.
-- Hai dòng cùng thời điểm để kiểm tra khóa sắp xếp phụ.
-- Nhiều dòng hơn một trang size 2.
-- Tên chứa ký tự wildcard để kiểm tra tìm nguyên văn.
+- Data outside the target tenant.
+- Non-matching status.
+- Two rows with the same timestamp to test the secondary sort key.
+- More rows than one page of size 2.
+- A name containing wildcard characters to test literal matching.
 
-Với tenant 7, trạng thái PAID, sắp mặc định và size 2:
+For tenant 7, status PAID, default sorting, and size 2:
 
 ```text
-Trang 0: 103, 102. Total: 3.
-Trang 1: 101.      Total: 3.
+Page 0: 103, 102. Total: 3.
+Page 1: 101.      Total: 3.
 ```
 
-Tìm keyword `_` chỉ khớp ID 103 theo hợp đồng của bài, không khớp mọi tên có ít nhất một ký tự.
+Searching keyword `_` matches only ID 103 per the exercise contract, not every name with at least one character.
 
-## 10. Viết kiểm thử tích hợp qua mapper thật
+## 10. Writing Integration Tests Through the Real Mapper
 
-Lưu DDL và fixture phía trên thành tài nguyên kiểm thử của dự án, chẳng hạn `schema-order-search.sql` và `data-order-search.sql`. Ví dụ sau giả định một datasource PostgreSQL dành riêng cho kiểm thử đã được cấu hình.
+Save the DDL and fixture above as project test resources, such as `schema-order-search.sql` and `data-order-search.sql`. The following example assumes a dedicated test PostgreSQL datasource is configured.
 
 ```java
 package example.order;
@@ -672,49 +672,49 @@ class OrderSearchIntegrationTest {
 }
 ```
 
-Ví dụ có một phương thức test dùng schema sạch. Khi mở rộng thành nhiều test hoặc dùng migration chung, quản lý việc tạo và dọn schema theo cơ chế kiểm thử của dự án, tránh tạo lại bảng cùng tên một cách không kiểm soát.
+The example has one test method using a clean schema. When expanding to multiple tests or using shared migrations, manage schema creation and cleanup via the project's testing mechanism to avoid recreating the same table uncontrollably.
 
-Test slice thường đã mở transaction cho test. Với fixture tĩnh ở trên, điều đó không ảnh hưởng các assertion kết quả. Để kiểm thử riêng tính nhất quán count/data khi có writer đồng thời, cần thiết kế transaction của test và các luồng riêng, không mặc định annotation service sẽ thay đổi isolation của transaction test đang tồn tại.
+Test slices typically open a transaction for the test. With the static fixture above, that does not affect result assertions. To specifically test count/data consistency under a concurrent writer, design the test transaction and separate threads explicitly, rather than assuming the service annotation will alter the isolation level of an existing test transaction.
 
-Mock mapper không thể kiểm tra fragment XML, escape LIKE, thứ tự SQL hoặc giới hạn tại database. Kiểm thử này phải đi qua mapper thật và dialect phù hợp.
+Mocking the mapper cannot verify XML fragments, LIKE escaping, SQL ordering, or database-side limits. This test must go through the real mapper and matching dialect.
 
-### Các trường hợp cần bổ sung
+### Cases to Add
 
-| Nhóm | Trường hợp |
+| Group | Cases |
 |---|---|
-| Validation | Page âm, size 0, size vượt giới hạn, offset quá sâu |
-| Khoảng tiền | Hai đầu bằng nhau, chỉ một đầu, min lớn hơn max, số âm |
-| Thời gian | Chỉ from, chỉ to, hai đầu hợp lệ, dòng đúng tại to phải bị loại |
-| Chuỗi | Null, rỗng, khoảng trắng, ký tự `!`, `%`, `_`, Unicode |
-| Sắp xếp | Cả hai cột và hai hướng, giá trị chính trùng nhau |
-| Dữ liệu | Không có kết quả, trang vượt total, tenant khác |
-| Tích hợp | XML được đóng gói đúng, mapper gắn đúng factory |
-| Đồng thời | Count và data theo đúng chính sách snapshot đã chọn |
+| Validation | Negative page, size 0, size over limit, offset too deep |
+| Amount range | Equal bounds, single bound only, min greater than max, negative numbers |
+| Time range | From only, to only, valid both ends, row exactly at `to` must be excluded |
+| Strings | Null, empty, whitespace, `!`, `%`, `_`, Unicode |
+| Sorting | Both columns and both directions, tied primary values |
+| Data | No results, page beyond total, different tenant |
+| Integration | XML packaged properly, mapper bound to the right factory |
+| Concurrency | Count and data consistent with the chosen snapshot policy |
 
-## 11. Kiểm tra hiệu năng của các tổ hợp lọc
+## 11. Checking Performance of Filter Combinations
 
-Một bộ lọc đúng chưa chắc mọi tổ hợp đều nhanh như nhau.
+A correct filter does not mean every combination is equally fast.
 
-Cần xem execution plan cho các đường thường dùng:
+Inspect execution plans for common paths:
 
-- Tenant, sắp theo thời gian, trang đầu.
-- Tenant và status.
-- Khoảng thời gian chọn lọc.
-- Khoảng tổng tiền, sắp theo tổng tiền.
-- Tìm chuỗi con bằng `ILIKE '%...%'`.
-- Offset gần giới hạn cho phép.
+- Tenant, sorted by timestamp, first page.
+- Tenant and status.
+- Selective time range.
+- Total-amount range, sorted by total amount.
+- Substring search via `ILIKE '%...%'`.
+- Offset near the allowed limit.
 
-Index B-tree thông thường không nên được kỳ vọng xử lý mọi tìm kiếm chuỗi con có wildcard đầu một cách hiệu quả. Nếu đây là đường dùng nhiều, cần một chiến lược tìm kiếm và index phù hợp với PostgreSQL và workload.
+A standard B-tree index should not be expected to handle leading-wildcard substring searches efficiently. If this is a high-traffic path, adopt a search and indexing strategy suited to PostgreSQL and the workload.
 
-Không tạo index cho mọi tổ hợp bộ lọc theo cảm tính. Đo độ chọn lọc, tần suất, số hàng xử lý và chi phí ghi trước khi thêm.
+Do not add indexes for every filter combination by intuition. Measure selectivity, frequency, rows scanned, and write overhead before adding them.
 
-Truy vấn count có thể trở thành phần đắt hơn truy vấn trang, vì nó phải xác định tổng số phù hợp thay vì dừng sau một trang. Nếu total không thật sự cần, xem lại hợp đồng API thay vì tối ưu phần Java trong khi vẫn chạy count lớn mỗi lần.
+The count query can become more expensive than the page query because it must determine the total matching count instead of stopping after one page. If `total` is not genuinely needed, revisit the API contract rather than optimizing Java code while still running an expensive count every time.
 
-## 12. Mở rộng sang keyset pagination khi cần
+## 12. Extending to Keyset Pagination When Needed
 
-OFFSET trong bài dễ sử dụng cho số trang, nhưng database có thể phải đi qua nhiều dòng ở trang sâu. Nếu giao diện chủ yếu đi tiếp, một cursor dựa trên cột sắp xếp và `id` có thể phù hợp hơn.
+OFFSET in this exercise is easy to use for page numbers, but the database may have to scan past many rows on deep pages. If the UI mainly moves forward, a cursor based on the sort column and `id` may be more appropriate.
 
-Với `created_at DESC, id DESC`, điều kiện trang tiếp có dạng:
+With `created_at DESC, id DESC`, the next-page condition takes the form:
 
 ```sql
 AND (
@@ -725,23 +725,23 @@ ORDER BY created_at DESC, id DESC
 LIMIT ?;
 ```
 
-Nếu cho phép sắp theo tổng tiền, cursor cũng phải chứa giá trị tổng tiền và ID tương ứng. Không dùng một cursor chỉ có thời gian cho mọi chế độ sắp xếp.
+If sorting by total amount is allowed, the cursor must also include the total-amount value and corresponding ID. Do not reuse a timestamp-only cursor across all sort modes.
 
-Khi đổi filter hoặc sort, cursor cũ cần bị từ chối hoặc được kiểm tra theo hợp đồng mới. Đây là lý do thông tin về bộ lọc và lựa chọn sắp xếp là một phần của thiết kế phân trang, không chỉ là vài tham số SQL bổ sung.
+When filters or sort change, an old cursor must be rejected or validated against the new contract. That is why filter state and sort selection are part of pagination design, not just a few extra SQL parameters.
 
-## 13. Những lỗi cần tránh khi hoàn thiện bài
+## 13. Mistakes to Avoid When Completing the Exercise
 
-| Lỗi | Hệ quả | Cách giữ đúng hợp đồng |
+| Mistake | Consequence | How to uphold the contract |
 |---|---|---|
-| Tenant là một `if` tùy chọn | Có thể mở rộng phạm vi đọc | Luôn có điều kiện tenant từ ngữ cảnh đã xác định |
-| `${sortBy}` nhận input thẳng | Input trở thành cấu trúc SQL | Allowlist ở service và SQL hằng trong `choose` |
-| `ORDER BY #{sortBy}` | Bind giá trị thay vì chọn tên cột | Chọn định danh bằng cấu trúc SQL được kiểm soát |
-| Count viết bộ lọc riêng | Total và items khác điều kiện | Dùng fragment chung và kiểm thử cả hai |
-| Chỉ sort theo cột không duy nhất | Thứ tự ranh giới trang không xác định | Thêm `id` làm khóa phụ |
-| Lọc và cắt trang sau `selectList` lớn | Tải dữ liệu thừa | Đưa điều kiện và giới hạn vào SQL |
-| Không escape wildcard dù yêu cầu nguyên văn | Keyword có `%` hoặc `_` mang nghĩa khác | Escape theo ký tự đã chọn và khai báo `ESCAPE` |
-| Tính offset bằng `int` trước | Có thể tràn số | Chuyển kiểu trước phép nhân và giới hạn phạm vi |
-| Cho rằng shared fragment bảo đảm cùng snapshot | Có thể lệch total khi có writer | Xác định chính sách transaction và cache |
-| Chỉ kiểm thử trang đầu với ít dữ liệu | Bỏ sót lỗi tie, trang sau và tenant | Fixture có dữ liệu phân biệt các trường hợp |
+| Tenant in an optional `if` | Can widen the read scope | Always require the tenant condition from an established context |
+| `${sortBy}` taking raw input | Input becomes SQL structure | Service allowlist and constant SQL in `choose` |
+| `ORDER BY #{sortBy}` | Binds a value instead of selecting a column name | Choose identifiers through controlled SQL structure |
+| Count writes separate filters | Total and items use different conditions | Share a fragment and test both |
+| Sorting only by a non-unique column | Non-deterministic order at page boundaries | Add `id` as tie-breaker key |
+| Filtering/slicing after a large `selectList` | Loads excess data | Push conditions and limits into SQL |
+| Not escaping wildcards despite literal requirement | Keywords with `%` or `_` change meaning | Escape with chosen character and declare `ESCAPE` |
+| Computing offset as `int` first | Can overflow | Cast before multiplying and cap the range |
+| Assuming shared fragment guarantees same snapshot | Total can drift under concurrent writers | Define transaction and cache policy |
+| Testing only page 0 with tiny data | Misses ties, later pages, and tenant isolation | Fixture with rows distinguishing each case |
 
-Sau bài thực hành, kết quả cần đạt là một đường tìm kiếm có input được kiểm tra, SQL động tường minh, projection gọn, count và data cùng điều kiện, thứ tự xác định và kiểm thử qua MyBatis thật. Khi mở rộng bộ lọc, hãy bổ sung đồng thời quy tắc input, fragment SQL, trường hợp kiểm thử và phép đo của tổ hợp truy vấn mới.
+After this exercise, the expected outcome is a search path with validated inputs, explicit dynamic SQL, lean projection, matching count and data predicates, deterministic ordering, and tests through real MyBatis. When adding new filters, add input rules, SQL fragments, test cases, and measurements for the new query combination together.

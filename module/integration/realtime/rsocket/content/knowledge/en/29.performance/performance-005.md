@@ -1,30 +1,30 @@
-# Ảnh hưởng của prefetch, bộ đệm và mức xử lý đồng thời
+# Impact of Prefetch, Buffering, and Concurrency Levels
 
-Trong pipeline RSocket dùng Reactor, tốc độ dữ liệu đi qua hệ thống chịu ảnh hưởng của ba nhóm cấu hình: **prefetch** quyết định một operator chủ động yêu cầu trước bao nhiêu phần tử; **buffer** giữ dữ liệu khi producer và consumer lệch tốc độ hoặc khi cần gom lô; **concurrency** quyết định có bao nhiêu tác vụ hoặc publisher con được xử lý cùng lúc. Ba yếu tố này có thể tăng throughput, nhưng nếu đặt quá cao sẽ làm tăng bộ nhớ, độ trễ, số tác vụ đang chờ và áp lực lên database hoặc dịch vụ phụ thuộc.
+In an RSocket pipeline powered by Reactor, the rate of data flowing through the system is governed by three configuration groups: **prefetch** determines how many elements an operator proactively requests ahead of time; **buffer** holds data when producer and consumer speeds diverge or when batching is needed; **concurrency** determines how many tasks or inner publishers run simultaneously. These three levers can increase throughput, yet setting them too high increases memory usage, latency, pending tasks, and pressure on databases or dependent services.
 
-RSocket có flow control ở cấp stream, còn Reactor có các operator điều tiết demand và hàng đợi nội bộ. Khi kết hợp chúng, cần hiểu prefetch của Reactor không phải quota request và cũng không phải giới hạn số stream trên connection. Bài này phân tích cách các cơ chế tương tác, cách ước lượng bộ nhớ, chọn cấu hình theo workload và kiểm thử để tìm điểm cân bằng.
+RSocket has stream-level flow control, while Reactor has operators that regulate demand and internal queues. Combining them requires understanding that Reactor's prefetch is neither a request quota nor a connection-level stream limit. This lesson examines how these mechanisms interact, how to estimate memory, how to pick settings by workload, and how to test for balance.
 
-## 1. Ba khái niệm cần phân biệt
+## 1. Three Concepts to Distinguish
 
-| Khái niệm | Câu hỏi được trả lời | Phạm vi |
+| Concept | Question answered | Scope |
 | --- | --- | --- |
-| Prefetch | Operator sẽ yêu cầu trước bao nhiêu phần tử từ upstream? | Subscription và operator trong pipeline reactive. |
-| Buffer | Có thể giữ bao nhiêu phần tử đang chờ hoặc gom thành một lô? | Operator, stream, connection hoặc ứng dụng tùy nơi đặt. |
-| Concurrency | Có bao nhiêu publisher con/tác vụ được phép chạy cùng lúc? | Một pipeline hoặc limiter theo route, connection, tenant hay server. |
+| Prefetch | How many elements will an operator proactively request from upstream? | Subscriptions and operators inside a reactive pipeline. |
+| Buffer | How many waiting elements can be held or grouped into a batch? | Operator, stream, connection, or application depending on placement. |
+| Concurrency | How many inner publishers/tasks may run at once? | A pipeline, or a limiter per route, connection, tenant, or server. |
 
-Ví dụ, một server nhận telemetry từ RSocket:
+For example, a server receiving telemetry over RSocket:
 
-- Prefetch 32 khiến operator yêu cầu trước một nhóm phần tử để giảm thời gian chờ giữa các lần request.
-- Buffer 256 giữ tối đa 256 event khi downstream tạm thời xử lý chậm, tùy loại operator và chính sách overflow.
-- Concurrency 8 cho phép tối đa tám tác vụ ghi dữ liệu chạy đồng thời trong pipeline đó.
+- Prefetch 32 causes the operator to request a batch of items ahead of time to reduce wait time between requests.
+- Buffer 256 holds up to 256 events when downstream temporarily processes slowly, depending on operator type and overflow policy.
+- Concurrency 8 permits up to eight data-write tasks to execute simultaneously in that pipeline.
 
-Các con số này có quan hệ với nhau nhưng không thay thế nhau. Tăng prefetch không tự tăng số tác vụ xử lý đồng thời; tăng concurrency không bảo đảm upstream có đủ demand; tăng buffer chỉ kéo dài thời gian hệ thống chịu được chênh lệch tốc độ trước khi phải giảm tốc hoặc từ chối dữ liệu.
+These numbers are related yet not interchangeable. Increasing prefetch does not automatically increase concurrent processing tasks; increasing concurrency does not guarantee upstream has sufficient demand; increasing buffers only extends how long the system absorbs speed mismatches before slowing down or dropping data.
 
-## 2. RSocket demand và Reactor prefetch
+## 2. RSocket Demand and Reactor Prefetch
 
-RSocket hỗ trợ flow control theo stream. Với request-stream, requester gửi số payload response ban đầu mà nó sẵn sàng nhận trong frame request. Khi đã tiêu thụ một phần demand, requester có thể gửi frame **REQUEST_N** để yêu cầu thêm payload. Request-channel có flow control cho cả hai hướng dữ liệu.
+RSocket supports stream-level flow control. With request-stream, the requester sends the initial number of response payloads it is ready to receive in the request frame. Once it has consumed part of its demand, the requester can send **REQUEST_N** frames to request more payloads. Request-channel provides flow control in both directions.
 
-Reactor cũng dùng hợp đồng Reactive Streams: subscriber gọi request(n) trên subscription để yêu cầu n phần tử. Các operator có thể chia, trì hoãn hoặc gộp các yêu cầu đó. Prefetch là mức demand mà một operator chủ động yêu cầu upstream để có dữ liệu sẵn trong hàng đợi nội bộ.
+Reactor also follows the Reactive Streams contract: a subscriber calls `request(n)` on its subscription to ask for n elements. Operators can split, delay, or batch those requests. Prefetch is the level of demand an operator proactively requests upstream so data sits ready in its internal queue.
 
 ~~~mermaid
 sequenceDiagram
@@ -33,63 +33,63 @@ sequenceDiagram
     participant U as Upstream / RSocket source
     D->>O: request(10)
     O->>U: request(prefetch = 32)
-    U-->>O: Emit các phần tử theo demand
-    O-->>D: Phát tối đa 10 phần tử theo demand downstream
-    Note over O: Giữ phần tử đã prefetch trong queue nội bộ
-    D->>O: request(10) tiếp theo
-    O->>U: Replenish demand khi queue xuống ngưỡng
+    U-->>O: Emit items up to demand
+    O-->>D: Deliver at most 10 items per downstream demand
+    Note over O: Hold prefetched items in internal queue
+    D->>O: Next request(10)
+    O->>U: Replenish demand when queue drops below threshold
 ~~~
 
-Trong pipeline RSocket, demand từ Reactor cuối cùng có thể được ánh xạ thành các frame REQUEST_N trên stream. Tuy nhiên, số prefetch của một operator là chính sách cục bộ trong pipeline; nó không thay đổi giao thức RSocket thành một quota toàn connection.
+In an RSocket pipeline, Reactor demand ultimately maps to `REQUEST_N` frames on the stream. However, an operator's prefetch is a local policy inside the pipeline; it does not turn the RSocket protocol into a connection-wide quota.
 
-## 3. Prefetch hoạt động như thế nào?
+## 3. How Does Prefetch Work?
 
-Prefetch thường được dùng bởi operator có queue hoặc xử lý bất đồng bộ, ví dụ:
+Prefetch is commonly used by operators that maintain queues or perform asynchronous work, such as:
 
-- **publishOn(scheduler, prefetch):** chuyển xử lý downstream sang scheduler khác và dùng queue để giữ các phần tử đã yêu cầu từ upstream.
-- **flatMap(mapper, concurrency, prefetch):** giới hạn số publisher con đang hoạt động và mức prefetch cho mỗi publisher con.
-- **flatMapSequential(mapper, concurrency, prefetch):** cho phép xử lý publisher con đồng thời nhưng phát kết quả theo thứ tự nguồn.
-- **concatMap(mapper, prefetch):** chỉ xử lý một publisher con tại một thời điểm, nhưng vẫn có thể prefetch phần tử nguồn để giảm khoảng trống giữa các lần xử lý.
+- **`publishOn(scheduler, prefetch)`:** switches downstream processing to another scheduler and uses a queue to hold items requested from upstream.
+- **`flatMap(mapper, concurrency, prefetch)`:** caps active inner publishers and the prefetch per inner publisher.
+- **`flatMapSequential(mapper, concurrency, prefetch)`:** runs inner publishers concurrently while emitting results in source order.
+- **`concatMap(mapper, prefetch)`:** runs only one inner publisher at a time, yet can still prefetch source elements to reduce gaps between runs.
 
-Prefetch lớn có thể giảm thời gian chờ dữ liệu giữa các tác vụ và tăng throughput khi upstream có độ trễ. Đổi lại, operator có thể giữ nhiều phần tử hơn trong queue, làm tăng memory và thời gian dữ liệu nằm trong hệ thống.
+Large prefetch values can reduce idle time waiting for data between tasks and raise throughput when upstream has latency. In return, operators may retain more items in queues, increasing memory and residence time in the system.
 
-Prefetch nhỏ giảm lượng dữ liệu được giữ trước và có thể giảm latency của từng phần tử, nhưng upstream có thể thường xuyên phải chờ yêu cầu mới. Với nguồn có round-trip hoặc chi phí lấy dữ liệu cao, prefetch quá nhỏ làm throughput giảm.
+Small prefetch values limit how much data is pulled ahead and can lower per-item latency, though upstream may frequently pause waiting for new requests. For sources with high round-trip or fetch costs, overly small prefetch lowers throughput.
 
-Không có một giá trị tối ưu chung. Hãy đo theo kích thước payload, độ trễ upstream, tốc độ downstream và số stream đồng thời.
+There is no universal optimal value. Measure against payload size, upstream latency, downstream speed, and concurrent stream count.
 
-## 4. Prefetch không phải concurrency
+## 4. Prefetch Is Not Concurrency
 
-Trong flatMap, hai tham số thường được nhìn cùng nhau:
+In `flatMap`, two parameters often appear together:
 
 ~~~java
 Flux<StoredEvent> stored = incomingEvents.flatMap(
     event -> eventStore.append(event),
-    12,  // concurrency: tối đa 12 publisher con hoạt động
-    8    // prefetch: số phần tử yêu cầu trước cho mỗi inner publisher
+    12,  // concurrency: at most 12 active inner publishers
+    8    // prefetch: items requested ahead for each inner publisher
 );
 ~~~
 
-Concurrency giới hạn số publisher con đang được subscribe đồng thời. Prefetch kiểm soát lượng demand được yêu cầu trước ở các publisher con. Nếu mỗi inner publisher là một Mono ghi database, concurrency gần với số thao tác ghi đang chạy cùng lúc; prefetch vẫn là chính sách yêu cầu dữ liệu của operator.
+Concurrency limits how many inner publishers are subscribed to simultaneously. Prefetch controls how much demand is requested ahead on inner publishers. If each inner publisher is a `Mono` writing to a database, concurrency approximates the number of concurrent write operations; prefetch remains the operator's data-pull policy.
 
-Với nguồn có nhiều phần tử, tăng concurrency thường giúp che giấu latency I/O vì trong khi một thao tác chờ database, các thao tác khác có thể tiến triển. Nhưng nếu concurrency vượt xa connection pool, phần lớn tác vụ chỉ chờ lấy connection. Hàng đợi chuyển từ Reactor sang pool database mà không làm throughput thực tăng lên.
+For multi-element sources, raising concurrency often hides I/O latency because while one operation waits on the database, others progress. Yet if concurrency far exceeds the connection pool, most tasks just wait to acquire a connection. The queue shifts from Reactor into the database pool without improving true throughput.
 
-## 5. Buffer có nhiều vai trò khác nhau
+## 5. Buffers Serve Different Roles
 
-Không phải mọi buffer đều có cùng ngữ nghĩa:
+Not all buffers carry the same semantics:
 
-| Loại buffer | Mục đích | Hệ quả |
+| Buffer type | Purpose | Consequence |
 | --- | --- | --- |
-| Queue nội bộ của publishOn/flatMap | Tách producer và consumer, hỗ trợ prefetch/concurrency. | Giữ phần tử đang chờ xử lý hoặc phát xuống. |
-| onBackpressureBuffer | Đệm khi upstream phát nhanh hơn downstream trong phạm vi capacity. | Có thể làm upstream tiếp tục phát trong khi queue tăng. |
-| buffer(n) | Gom n phần tử thành một batch. | Giảm số lần gọi downstream nhưng chờ đủ batch hoặc tín hiệu flush. |
-| Buffer ở transport | Giữ byte/frame đang chờ đọc hoặc ghi. | Tốn direct memory và ảnh hưởng write latency. |
-| Buffer ở ứng dụng | Queue lệnh hoặc event để xử lý sau. | Cần capacity, overflow policy, expiry và metric riêng. |
+| Internal queue of `publishOn`/`flatMap` | Decouples producer and consumer, supports prefetch/concurrency. | Holds items waiting to be processed or emitted downstream. |
+| `onBackpressureBuffer` | Buffers when upstream emits faster than downstream within capacity. | Can allow upstream to keep emitting while the queue grows. |
+| `buffer(n)` | Groups n items into a batch. | Reduces downstream calls, yet waits for a full batch or flush signal. |
+| Transport buffer | Holds bytes/frames waiting to be read or written. | Consumes direct memory and affects write latency. |
+| Application buffer | Queues commands or events for deferred processing. | Needs capacity, overflow policy, expiry, and dedicated metrics. |
 
-Phải xác định buffer đang nằm ở lớp nào và ai chịu trách nhiệm giải phóng nó. Một queue trong operator, một buffer Netty và một queue nghiệp vụ có thể cùng tồn tại trên một payload; tổng memory có thể lớn hơn nhiều so với một con số buffer đơn lẻ.
+You must identify which layer owns a buffer and who releases it. An operator queue, a Netty buffer, and an application queue can all hold the same payload simultaneously; total memory can be much larger than any single buffer size suggests.
 
-## 6. Buffer batch khác buffer chống backpressure
+## 6. Batch Buffering Differs from Backpressure Buffering
 
-Operator buffer(n) gom phần tử thành danh sách:
+The `buffer(n)` operator collects items into lists:
 
 ~~~java
 import java.util.List;
@@ -98,9 +98,9 @@ import reactor.core.publisher.Flux;
 Flux<List<T>> batches = events.buffer(100);
 ~~~
 
-Downstream chỉ nhận một batch khi đủ 100 phần tử hoặc khi nguồn hoàn tất. Cách này hữu ích khi ghi database theo batch hoặc gửi một request bulk. Tuy nhiên, nếu lưu lượng thấp, batch có thể chờ lâu; nếu payload lớn, batch giữ nhiều object trong heap.
+Downstream receives a batch only once 100 items arrive or the source completes. This helps when batch-writing to a database or sending bulk requests. However, under light traffic, batches can wait a long time; with large payloads, batches retain many objects on the heap.
 
-Có thể đặt cả giới hạn số phần tử và thời gian:
+You can combine both count and time bounds:
 
 ~~~java
 import java.time.Duration;
@@ -111,11 +111,11 @@ Flux<List<TelemetryEvent>> batches =
     events.bufferTimeout(100, Duration.ofMillis(200));
 ~~~
 
-Batch được phát khi đủ 100 phần tử hoặc khi hết 200 ms. Giá trị cần cân bằng chi phí mỗi lần ghi với độ trễ chấp nhận được. Buffer batch làm thay đổi hình dạng dữ liệu từ T thành List<T>; nó không tương đương với queue giữ từng phần tử khi downstream thiếu demand.
+A batch is emitted once 100 items accumulate or 200 ms elapses. Values must balance per-write cost against acceptable latency. Batch buffering changes the data shape from `T` to `List<T>`; it is not equivalent to a queue holding individual items when downstream lacks demand.
 
-## 7. onBackpressureBuffer và chính sách overflow
+## 7. `onBackpressureBuffer` and Overflow Policies
 
-onBackpressureBuffer có thể giữ phần tử khi downstream tiêu thụ chậm. Nếu dùng overload có capacity, queue bị giới hạn và ứng dụng phải quyết định hành vi khi đầy:
+`onBackpressureBuffer` can retain elements when downstream consumes slowly. Using an overload with capacity bounds the queue, and the application must decide how to behave when full:
 
 ~~~java
 import reactor.core.publisher.BufferOverflowStrategy;
@@ -132,89 +132,89 @@ Flux<ProcessedEvent> processed = source
     .map(this::transform);
 ~~~
 
-Trong ví dụ, queue có giới hạn 256 phần tử. Khi đầy, pipeline báo overflow theo chiến lược ERROR; callback giúp ghi metric. Hành vi cụ thể phải phù hợp với loại dữ liệu:
+In this example, the queue is bounded to 256 elements. When full, the pipeline signals overflow using the `ERROR` strategy; the callback records a metric. Specific behavior must fit the nature of the data:
 
-- **ERROR:** overflow strategy của onBackpressureBuffer; phát lỗi khi buffer đầy.
-- **DROP_OLDEST:** bỏ phần tử cũ nhất trong queue để nhận phần tử mới.
-- **DROP_LATEST:** bỏ phần tử mới đến khi queue đã đầy.
-- **onBackpressureDrop():** operator riêng bỏ các phần tử được phát khi downstream chưa có demand.
-- **onBackpressureLatest():** operator riêng chỉ giữ phần tử mới nhất khi downstream chưa có demand.
+- **`ERROR`:** overflow strategy on `onBackpressureBuffer`; emits an error when the buffer is full.
+- **`DROP_OLDEST`:** drops the oldest element in the queue to accept the newest element.
+- **`DROP_LATEST`:** drops the newly arriving element when the queue is full.
+- **`onBackpressureDrop()`:** separate operator dropping elements emitted while downstream has no demand.
+- **`onBackpressureLatest()`:** separate operator keeping only the latest element while downstream has no demand.
 
-onBackpressureBuffer chủ động yêu cầu upstream không giới hạn (Long.MAX_VALUE), rồi đệm ở local khi downstream chưa có demand. Vì vậy, operator này làm suy yếu backpressure truyền ngược tới nguồn trong lúc buffer còn nhận dữ liệu. Không đặt buffer không giới hạn trên luồng realtime chỉ để tránh lỗi; khi consumer chậm kéo dài, memory vẫn tăng cho tới khi process gặp áp lực nghiêm trọng.
+`onBackpressureBuffer` proactively requests unbounded (`Long.MAX_VALUE`) from upstream and buffers locally while downstream lacks demand. Thus it weakens backpressure propagation back to the source while the buffer still accepts items. Never place an unbounded buffer on a realtime stream merely to avoid errors; during sustained consumer slowness, memory will grow until the process suffers severe pressure.
 
-Nếu dữ liệu quan trọng không được phép mất, cần một nguồn bền vững như broker hoặc log có replay, thay vì dựa vào queue trong heap.
+If critical data must not be lost, use a durable source such as a broker or log with replay rather than relying on in-heap queues.
 
-## 8. limitRate điều tiết demand theo lô
+## 8. `limitRate` Throttles Demand in Batches
 
-limitRate chia một request lớn từ downstream thành các request nhỏ hơn gửi upstream:
+`limitRate` splits a large downstream request into smaller requests sent upstream:
 
 ~~~java
 Flux<Event> controlled = source.limitRate(64);
 ~~~
 
-Với overload nhận high tide và low tide, có thể điều chỉnh ngưỡng bổ sung demand:
+With the overload accepting high tide and low tide, you can tune the replenishment threshold:
 
 ~~~java
 Flux<Event> controlled = source.limitRate(64, 48);
 ~~~
 
-High tide giới hạn lượng demand tối đa được gửi upstream trong một đợt. Low tide quyết định ngưỡng khi operator yêu cầu thêm phần tử để bổ sung lượng đã tiêu thụ; nếu không chỉ định, Reactor dùng ngưỡng mặc định theo phiên bản. Cơ chế này giúp điều tiết request theo lô và giảm số lần phát tín hiệu demand nhỏ.
+High tide caps the maximum demand sent upstream in one batch. Low tide sets the threshold at which the operator requests more elements to replenish consumed items; if unspecified, Reactor uses a version-dependent default threshold. This mechanism paces requests in batches and reduces small demand-signaling overhead.
 
-limitRate không phải rate limiter theo thời gian. Nó không có nghĩa là 64 event mỗi giây; nó giới hạn số phần tử được yêu cầu trong từng đợt. Nếu cần giới hạn request/giây hoặc event/giây, phải dùng rate limiter có clock/token bucket riêng.
+`limitRate` is not a time-based rate limiter. It does not mean 64 events per second; it limits the number of elements requested per batch. To limit requests/second or events/second, use a dedicated clock/token-bucket rate limiter.
 
-## 9. Ước lượng memory do prefetch và buffer
+## 9. Estimating Memory from Prefetch and Buffering
 
-Một ước lượng sơ bộ cho số phần tử đang được giữ có thể dựa trên:
+A rough estimate for retained element count can be based on:
 
 \[
 N_{queued} \approx N_{streams} \times
 (P_{publishOn} + C_{flatMap}\times P_{inner} + B_{explicit})
 \]
 
-Đây chỉ là mô hình gần đúng để nhận diện bậc độ lớn. Pipeline thực tế có thể có nhiều queue lồng nhau, queue theo subscriber, transport buffer, object overhead và payload đã giải mã. Không phải mọi operator đều giữ đúng một queue có capacity bằng tham số prefetch.
+This is only an approximate model to gauge order of magnitude. Real pipelines can have nested queues, per-subscriber queues, transport buffers, object overhead, and decoded payloads. Not every operator holds a queue whose exact capacity equals its prefetch parameter.
 
-Ước lượng bộ nhớ:
+Memory estimate:
 
 \[
 M_{queued} \approx N_{queued} \times S_{avg}
 \]
 
-Trong đó S_avg là kích thước trung bình của phần tử trong heap sau decode, gồm object graph và reference overhead, không chỉ số byte trên wire. Với payload chứa chuỗi, collection hoặc DTO lồng nhau, kích thước heap có thể lớn hơn payload serialized nhiều lần.
+Where `S_avg` is the average in-heap size of an element after decoding, including the object graph and reference overhead, not just wire bytes. For payloads with strings, collections, or nested DTOs, heap size can be several times larger than serialized payload size.
 
-Ví dụ minh họa: 500 stream, mỗi stream có khoảng 32 phần tử ở queue publishOn, 8 inner publisher với prefetch 8 và thêm buffer ứng dụng 64 phần tử:
+Illustrative example: 500 streams, each with roughly 32 items in a `publishOn` queue, 8 inner publishers with prefetch 8, plus an application buffer of 64 items:
 
 \[
 N_{queued} \approx 500 \times (32 + 8\times8 + 64)
 = 80{,}000
 \]
 
-Nếu mỗi phần tử chiếm trung bình 2 KiB trong heap, riêng các phần tử đang chờ có thể xấp xỉ 156 MiB, chưa tính queue object, transport buffer, connection state và dữ liệu đang xử lý. Con số này không phải dự đoán chính xác; dùng nó để thấy rằng cấu hình nhỏ trên một stream có thể trở thành lượng memory lớn khi nhân với hàng trăm hoặc hàng nghìn stream.
+If each item occupies an average of 2 KiB on the heap, queued items alone can approach 156 MiB, before counting queue objects, transport buffers, connection state, and in-flight processing data. This figure is not an exact prediction; use it to recognize how modest per-stream settings multiply into substantial memory across hundreds or thousands of streams.
 
-## 10. Tác động đến throughput và latency
+## 10. Impact on Throughput and Latency
 
-Prefetch và concurrency có thể tăng throughput khi nguồn hoặc dependency có latency: hệ thống giữ đủ công việc sẵn sàng để worker không phải chờ dữ liệu mới. Batch buffer có thể giảm round-trip và chi phí mỗi lần ghi.
+Prefetch and concurrency can boost throughput when sources or dependencies have latency: the system keeps enough ready work so workers do not stall waiting for fresh data. Batch buffers can cut round trips and per-write overhead.
 
-Nhưng khi queue tăng, latency đầu-cuối thường tăng vì một phần tử phải chờ lâu hơn trước khi được xử lý. Một pipeline có thể đạt throughput cao hơn trong ngắn hạn nhưng trả kết quả chậm hơn và có nhiều công việc đang nằm trong hệ thống.
+However, as queues grow, end-to-end latency tends to rise because an element waits longer before processing. A pipeline may achieve higher short-term throughput yet return results slower while holding more work in flight.
 
-Định luật Little mô tả quan hệ giữa số công việc trung bình trong hệ thống, throughput và thời gian lưu lại:
+Little's Law describes the relationship between average items in the system, throughput, and residence time:
 
 \[
 L = \lambda W
 \]
 
-L là số công việc trung bình đang ở trong hệ thống, λ là throughput trung bình và W là thời gian trung bình một công việc ở trong hệ thống. Nếu throughput không đổi mà queue L tăng, thời gian W cũng tăng. Vì vậy, không nên đánh giá cấu hình chỉ bằng số message/giây; cần đo latency p50/p95/p99 và queue depth cùng lúc.
+`L` is the average number of items in the system, `λ` is average throughput, and `W` is the average time an item spends in the system. If throughput stays constant while queue `L` grows, time `W` also increases. Therefore, never evaluate settings solely by messages/second; measure p50/p95/p99 latency and queue depth together.
 
-## 11. Chọn concurrency theo downstream capacity
+## 11. Sizing Concurrency to Downstream Capacity
 
-Concurrency nên được giới hạn theo tài nguyên thực sự xử lý công việc:
+Concurrency should be bounded by the resources actually performing the work:
 
-- Database connection pool và số query mà database chịu được.
-- HTTP connection pool và giới hạn rate của dịch vụ ngoài.
-- CPU core và thời gian xử lý thuần CPU.
+- Database connection pool and query capacity the database can sustain.
+- HTTP connection pool and external service rate limits.
+- CPU cores and pure CPU execution time.
 - Broker partition/consumer concurrency.
-- Bộ nhớ dành cho request đang hoạt động.
+- Memory budget for active requests.
 
-Ví dụ nếu một service có 20 database connection dành cho workload telemetry, bắt đầu với concurrency khoảng 16 hoặc 20 có thể hợp lý hơn 200. Sau đó đo throughput, thời gian chờ pool và latency database để điều chỉnh.
+For example, if a service allocates 20 database connections to the telemetry workload, starting with a concurrency around 16 or 20 makes more sense than 200. Then measure throughput, pool wait time, and database latency to adjust.
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -230,26 +230,26 @@ Flux<WriteResult> persist(Flux<TelemetryEvent> events) {
 }
 ~~~
 
-Ví dụ dùng tối đa 16 thao tác đồng thời. Vì mỗi inner publisher ở đây là Mono chỉ phát một kết quả, tham số prefetch của overload ba tham số không đem lại lợi ích đáng kể; tham số đó quan trọng hơn khi inner publisher là Flux có nhiều phần tử. Giá trị concurrency chỉ là điểm khởi đầu; cần căn chỉnh với pool và kiểm thử tải. Bounded elastic cô lập blocking thread nhưng không tạo thêm database connection.
+This example runs at most 16 concurrent operations. Because each inner publisher here is a `Mono` emitting a single result, the prefetch parameter of the three-argument overload brings no significant benefit; that parameter matters more when the inner publisher is a multi-element `Flux`. This concurrency value is only a starting point; align it with the pool and load-test it. `boundedElastic` isolates blocking threads, yet creates no additional database connections.
 
-## 12. Prefetch và concurrency trong các interaction RSocket
+## 12. Prefetch and Concurrency Across RSocket Interactions
 
-Các interaction RSocket có đặc tính khác nhau:
+RSocket interactions behave differently:
 
-| Interaction | Vai trò của demand/prefetch | Lưu ý cấu hình |
+| Interaction | Role of demand/prefetch | Configuration notes |
 | --- | --- | --- |
-| Request-response | Một response; prefetch ít có ý nghĩa với chính response đơn lẻ. | Tập trung concurrency của request và latency dependency. |
-| Fire-and-Forget | Không có response payload và không có flow-control demand từ responder cho request đó. | Client cần giới hạn tốc độ gửi; server cần admission/rate limit và queue hữu hạn. |
-| Request-stream | Requester điều tiết response bằng demand; Reactor operator có thể prefetch để giữ queue local. | Cân bằng prefetch, số stream và kích thước payload. |
-| Request-channel | Hai hướng dữ liệu có demand độc lập. | Theo dõi queue, prefetch và concurrency ở cả chiều gửi lẫn chiều nhận. |
+| Request-response | Single response; prefetch has little meaning for the lone response itself. | Focus on request concurrency and dependency latency. |
+| Fire-and-forget | No response payload and no responder flow-control demand for that request. | Client needs send-rate limiting; server needs admission/rate limits and bounded queues. |
+| Request-stream | Requester throttles responses via demand; Reactor operators may prefetch into local queues. | Balance prefetch, stream count, and payload size. |
+| Request-channel | Two data directions with independent demand. | Monitor queues, prefetch, and concurrency on both send and receive paths. |
 
-Prefetch của một operator phía server không đồng nghĩa client đã yêu cầu vô hạn response. Demand vẫn được truyền qua các ranh giới reactive, nhưng operator có thể yêu cầu trước một phần dữ liệu để giữ queue của chính nó. Cần đo cả số phần tử đang được giữ tại server và client.
+Server-side operator prefetch does not mean the client requested unbounded responses. Demand still flows across reactive boundaries, though an operator may pre-request a slice of data to fill its own queue. Measure buffered item counts on both server and client.
 
-## 13. Request-channel: hai hướng, hai điểm nghẽn
+## 13. Request-Channel: Two Directions, Two Bottlenecks
 
-Request-channel có thể nhận command từ requester và phát response từ responder đồng thời. Một bên xử lý command chậm có thể khiến queue đầu vào tăng; bên kia tiêu thụ response chậm có thể khiến queue đầu ra tăng.
+Request-channel can receive commands from the requester and emit responses from the responder simultaneously. One side processing commands slowly can grow the inbound queue; the other side consuming responses slowly can grow the outbound queue.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<CommandResult> handle(Flux<DeviceCommand> commands) {
@@ -263,61 +263,61 @@ Flux<CommandResult> handle(Flux<DeviceCommand> commands) {
 }
 ~~~
 
-Ở đây limitRate điều tiết demand upstream theo lô; flatMap cho phép tối đa tám command xử lý đồng thời và prefetch bốn phần tử cho mỗi inner publisher. Nếu cần giữ thứ tự command, thay flatMap bằng concatMap hoặc flatMapSequential tùy yêu cầu. Cần đánh giá riêng buffer của publisher command ở client và subscriber nhận CommandResult.
+Here `limitRate` batches upstream demand; `flatMap` allows up to eight concurrent commands and prefetches four elements per inner publisher. If command ordering is required, swap `flatMap` for `concatMap` or `flatMapSequential` as appropriate. Evaluate buffering separately for the client's command publisher and the subscriber receiving `CommandResult`.
 
-Không dùng một con số prefetch duy nhất để kết luận channel an toàn. Payload có kích thước khác nhau, hai chiều có tốc độ khác nhau và thời gian xử lý mỗi command có thể biến động.
+Do not rely on a single prefetch number to declare a channel safe. Payloads vary in size, the two directions run at different speeds, and processing time per command fluctuates.
 
-## 14. Chọn overflow policy theo ý nghĩa dữ liệu
+## 14. Choosing Overflow Policies by Data Semantics
 
-Khi buffer đầy, quyết định giữ hay bỏ dữ liệu phải dựa trên nghiệp vụ:
+When a buffer fills, deciding whether to keep or drop data must rest on business semantics:
 
-| Dữ liệu | Chính sách có thể phù hợp | Vì sao |
+| Data | Potentially suitable policy | Why |
 | --- | --- | --- |
-| Telemetry đo liên tục, chỉ cần trạng thái mới nhất | LATEST hoặc coalesce theo key | Mẫu cũ có thể bị thay thế bởi mẫu mới. |
-| Audit event hoặc giao dịch tài chính | ERROR/reject hoặc ghi vào durable broker | Không được âm thầm bỏ sự kiện. |
-| Dashboard metrics có thể mất một số mẫu | DROP có metric cảnh báo | Ưu tiên hệ thống ổn định hơn lưu mọi mẫu. |
-| Batch import có thể retry | Buffer hữu hạn và retry có giới hạn | Cần checkpoint để không mất hoặc nhân đôi batch. |
-| Lệnh điều khiển thiết bị | Reject có phản hồi hoặc durable queue | Client phải biết lệnh có được tiếp nhận hay không. |
+| Continuous telemetry needing only latest state | `LATEST` or key-based coalescing | Stale samples can be superseded by newer ones. |
+| Audit events or financial transactions | `ERROR`/reject or write to durable broker | Events must never be silently dropped. |
+| Dashboard metrics tolerating occasional loss | `DROP` with alert metric | System stability outweighs keeping every sample. |
+| Retryable batch imports | Bounded buffer and limited retries | Checkpoints needed to prevent losing or duplicating batches. |
+| Device control commands | Reject with feedback or durable queue | Client must know whether the command was accepted. |
 
-DROP hoặc LATEST không nên dùng cho command có side effect nếu client không nhận được thông tin lệnh đã bị bỏ. Với dữ liệu quan trọng, hãy dùng acknowledgement, event ID, idempotency và storage bền vững.
+`DROP` or `LATEST` should not be used for commands with side effects if the client receives no indication the command was dropped. For critical data, use acknowledgements, event IDs, idempotency, and durable storage.
 
-## 15. Pooled buffer và giải phóng tài nguyên
+## 15. Pooled Buffers and Resource Release
 
-RSocket trên Reactor Netty có thể sử dụng pooled byte buffer để giảm cấp phát. Nếu ứng dụng chuyển đổi hoặc giữ reference tới DataBuffer, ByteBuf hay kiểu payload có ownership thủ công, cần hiểu quy tắc retain/release của thư viện.
+RSocket on Reactor Netty may use pooled byte buffers to reduce allocations. If the application transforms or retains references to `DataBuffer`, `ByteBuf`, or manually owned payload types, understand the library's retain/release rules.
 
-Khi operator drop hoặc discard phần tử do overflow, cancellation hoặc filter, các pooled buffer có thể cần được giải phóng. Với kiểu dữ liệu hỗ trợ discard hook, có thể gắn doOnDiscard phù hợp để release tài nguyên. Không gọi release hai lần và không giữ reference sau khi buffer đã được trả về pool.
+When an operator drops or discards items due to overflow, cancellation, or filtering, pooled buffers may need to be released. For data types supporting discard hooks, attach an appropriate `doOnDiscard` to release resources. Never release twice and never retain references after a buffer returns to the pool.
 
-Nếu payload đã được decode thành DTO bất biến, vòng đời thường dễ quản lý hơn. Tuy nhiên, việc decode có thể làm tăng heap và giữ object graph lớn; cần cân bằng thời điểm decode với queue và concurrency.
+Once payloads are decoded into immutable DTOs, lifecycles are generally easier to manage. However, decoding can increase heap usage and hold large object graphs; balance decode timing against queues and concurrency.
 
-## 16. Cấu hình theo từng workload
+## 16. Tuning by Workload Type
 
-Không có một bộ thông số tối ưu cho tất cả route. Có thể bắt đầu từ các nguyên tắc:
+No single parameter set fits every route. Start from these principles:
 
 | Workload | Prefetch | Buffer | Concurrency |
 | --- | --- | --- | --- |
-| Request-response truy vấn nhanh | Thấp hoặc mặc định | Nhỏ | Theo database/HTTP pool và SLA. |
-| Telemetry stream liên tục | Vừa phải | Hữu hạn, có overflow policy | Theo tốc độ ingest và khả năng lưu trữ. |
-| Batch write | Prefetch vừa phải | Batch theo count/time | Theo giới hạn database. |
-| CPU-bound transform | Đủ để giữ worker bận | Queue hữu hạn | Gần số core hoặc theo benchmark. |
-| Long-lived request-channel | Thận trọng, riêng từng chiều | Nhỏ/hữu hạn | Theo số channel và tài nguyên mỗi channel. |
-| Event không được mất | Theo demand nguồn | Durable queue/broker thay vì heap buffer lớn | Theo khả năng consumer và replay. |
+| Fast-query request-response | Low or default | Small | Matched to database/HTTP pool and SLA. |
+| Continuous telemetry stream | Moderate | Bounded, with overflow policy | Matched to ingest rate and storage capacity. |
+| Batch writes | Moderate prefetch | Count/time batching | Matched to database limits. |
+| CPU-bound transforms | Enough to keep workers busy | Bounded queue | Near core count or per benchmark. |
+| Long-lived request-channel | Conservative, per direction | Small/bounded | Matched to channel count and per-channel resources. |
+| Zero-loss events | Match source demand | Durable queue/broker instead of large heap buffer | Matched to consumer and replay capability. |
 
-Hãy thay đổi từng tham số một trong benchmark để biết tác động của nó. Nếu cùng lúc tăng prefetch, buffer và concurrency, sẽ khó xác định yếu tố nào làm throughput tăng hoặc memory/latency xấu đi.
+Change one parameter at a time during benchmarks to isolate its effect. Increasing prefetch, buffer, and concurrency simultaneously makes it hard to tell what raised throughput or degraded memory/latency.
 
-## 17. Kiểm thử và benchmark
+## 17. Testing and Benchmarking
 
-Kiểm thử cần xác nhận cả demand, overflow, cancellation và giới hạn concurrency:
+Tests must verify demand, overflow, cancellation, and concurrency limits:
 
-- Dùng StepVerifier với initial request nhỏ để xác nhận publisher không phát vượt demand.
-- Kiểm tra limitRate chia request upstream thành các đợt như mong muốn.
-- Đặt buffer capacity nhỏ, làm chậm downstream và xác nhận overflow policy.
-- Đếm số inner publisher đồng thời để xác nhận flatMap không vượt concurrency.
-- Hủy subscriber khi queue còn phần tử và xác nhận tài nguyên được giải phóng.
-- Chạy nhiều RSocket stream đồng thời để đo tổng memory và số queue thực tế.
-- Mô phỏng downstream chậm hoặc database pool cạn để quan sát queue depth và latency.
-- Kiểm thử request-channel theo cả hai hướng, không chỉ response stream.
+- Use `StepVerifier` with a small initial request to verify publishers do not emit beyond demand.
+- Verify `limitRate` splits upstream requests into expected batches.
+- Set a small buffer capacity, slow down downstream, and verify the overflow policy.
+- Count concurrent inner publishers to verify `flatMap` stays within concurrency bounds.
+- Cancel subscribers while items remain queued and verify resources are released.
+- Run multiple concurrent RSocket streams to measure actual total memory and queue counts.
+- Simulate slow downstream or exhausted database pools to observe queue depth and latency.
+- Test request-channel in both directions, not only the response stream.
 
-Ví dụ kiểm tra demand:
+Example verifying demand:
 
 ~~~java
 import reactor.test.StepVerifier;
@@ -331,53 +331,53 @@ StepVerifier.create(source, 0)
     .verify();
 ~~~
 
-Ví dụ này bắt đầu với demand bằng 0, yêu cầu hai phần tử rồi yêu cầu thêm một phần tử. Có thể dùng publisher test có ghi nhận request(n) để xác minh các lô demand upstream. Benchmark tải nên đo throughput, p50/p95/p99 latency, heap/direct memory, GC, queue depth, overflow count và downstream pool wait.
+This example starts with zero demand, requests two items, then requests one more. You can use a test publisher recording `request(n)` to verify upstream demand batches. Load benchmarks should measure throughput, p50/p95/p99 latency, heap/direct memory, GC, queue depth, overflow count, and downstream pool waits.
 
-## 18. Quy trình tinh chỉnh có kiểm soát
+## 18. Controlled Tuning Workflow
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Đo baseline với cấu hình mặc định: throughput, latency, memory và số stream.
-2. Xác định dependency chậm nhất hoặc giới hạn tài nguyên đang bị chạm.
-3. Đặt concurrency theo capacity của dependency, bắt đầu thấp hơn giới hạn pool một khoảng an toàn.
-4. Điều chỉnh prefetch từng bước để giảm thời gian worker chờ dữ liệu mà không làm queue phình quá lớn.
-5. Đặt buffer hữu hạn và chọn overflow policy dựa trên ý nghĩa dữ liệu.
-6. Tăng số stream đồng thời trong khi quan sát memory và tail latency.
-7. Kiểm thử cancellation, lỗi và reconnect vì queue có thể giữ dữ liệu qua thời điểm tải thay đổi.
-8. Chọn cấu hình đáp ứng SLA ở tải bình thường và khi một dependency chậm, không chỉ ở peak throughput.
+1. Measure baseline with default configuration: throughput, latency, memory, and stream counts.
+2. Identify the slowest dependency or resource limit currently being hit.
+3. Set concurrency based on dependency capacity, starting safely below pool limits.
+4. Adjust prefetch incrementally to reduce worker idle time without ballooning queues.
+5. Configure bounded buffers and pick overflow policies based on data semantics.
+6. Increase concurrent streams while watching memory and tail latency.
+7. Test cancellation, errors, and reconnects because queues can retain data across load shifts.
+8. Select settings that meet SLAs under normal load and when a dependency slows down, not just at peak throughput.
 
-Nếu queue tăng liên tục dù throughput đã đạt giới hạn downstream, tăng prefetch hoặc buffer chỉ trì hoãn sự cố. Cần giảm đầu vào, tăng capacity downstream hoặc từ chối tải sớm.
+If queues keep growing once throughput hits downstream capacity, increasing prefetch or buffers only postpones failure. Reduce input rate, scale downstream capacity, or reject load early.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-**Nhầm prefetch với số stream đồng thời.** Prefetch là demand trước của operator; concurrency là số publisher con hoạt động. Cần điều chỉnh riêng.
+**Confusing prefetch with concurrent stream count.** Prefetch is operator-level lookahead demand; concurrency is active inner publishers. Tune them separately.
 
-**Tăng buffer không giới hạn để tránh overflow.** Queue lớn che giấu consumer chậm và có thể làm cạn heap/direct memory. Dùng capacity hữu hạn và overflow policy.
+**Increasing buffers without bounds to avoid overflow.** Large queues mask slow consumers and can exhaust heap/direct memory. Use bounded capacities and overflow policies.
 
-**Nhầm limitRate với rate limit theo giây.** limitRate chia demand thành lô; muốn giới hạn tốc độ theo thời gian cần rate limiter.
+**Confusing `limitRate` with per-second rate limiting.** `limitRate` batches demand; time-based rate limits require a rate limiter.
 
-**Đặt concurrency vượt database pool.** Nhiều tác vụ chỉ chờ connection, tăng queue và latency mà không tăng throughput.
+**Setting concurrency above database pool size.** Extra tasks just wait on connections, growing queues and latency without boosting throughput.
 
-**Quên nhân buffer theo số stream.** Queue 256 phần tử trên một stream có thể trở thành hàng trăm nghìn phần tử khi có nhiều stream.
+**Forgetting to multiply buffers by stream count.** A 256-item queue per stream becomes hundreds of thousands of items across many streams.
 
-**Dùng buffer batch cho dữ liệu cần phản hồi tức thời.** buffer(n) có thể giữ phần tử cho tới khi đủ batch hoặc hết thời gian flush.
+**Using batch buffering for data needing instant response.** `buffer(n)` can hold items until a full batch or flush timeout arrives.
 
-**Dùng DROP cho dữ liệu không được mất.** Command hoặc audit event cần acknowledgement/durable storage, không được âm thầm loại bỏ.
+**Using `DROP` for zero-loss data.** Commands or audit events need acknowledgements/durable storage, not silent drops.
 
-**Cho rằng RSocket demand và mọi queue Reactor là cùng một bộ đệm.** Demand là tín hiệu điều tiết; mỗi operator/transport có thể có queue riêng.
+**Assuming RSocket demand and all Reactor queues are one buffer.** Demand is a throttling signal; each operator/transport may maintain its own queue.
 
-**Không kiểm tra cancellation và discard.** Khi stream bị hủy, phần tử đang đệm hoặc pooled buffer cần được giải phóng đúng cách.
+**Failing to test cancellation and discard.** When a stream cancels, buffered items or pooled buffers must be released cleanly.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-- Prefetch là số phần tử operator yêu cầu trước; buffer là nơi giữ phần tử; concurrency là số tác vụ/publisher con hoạt động đồng thời.
-- RSocket REQUEST_N điều tiết demand ở stream; prefetch của Reactor là chính sách nội bộ có thể ảnh hưởng lượng demand truyền lên upstream.
-- publishOn, flatMap, flatMapSequential và concatMap có queue/prefetch với vai trò khác nhau.
-- onBackpressureBuffer cần capacity và overflow policy; queue không giới hạn có thể làm cạn bộ nhớ.
-- buffer(n) gom batch và có thể tăng latency; bufferTimeout giúp flush theo count hoặc thời gian.
-- limitRate chia demand thành lô, không phải giới hạn event mỗi giây.
-- Ước lượng memory phải nhân queue/prefetch với số stream và kích thước object trong heap.
-- Chọn concurrency theo database pool, HTTP pool, CPU và downstream capacity; không tăng chỉ để làm đầy worker.
-- Request-channel có hai hướng demand và queue riêng; phải quan sát cả hai chiều.
-- Chọn DROP/LATEST/ERROR/durable queue theo ý nghĩa nghiệp vụ của dữ liệu.
-- Kiểm thử demand, overflow, concurrency, cancellation và tail latency dưới tải thực tế.
+- Prefetch is how many items an operator requests ahead; buffer is where items wait; concurrency is how many tasks/inner publishers run simultaneously.
+- RSocket `REQUEST_N` regulates stream demand; Reactor prefetch is an internal policy that can influence how much demand propagates upstream.
+- `publishOn`, `flatMap`, `flatMapSequential`, and `concatMap` carry queues/prefetch with distinct roles.
+- `onBackpressureBuffer` requires a capacity and overflow policy; unbounded queues risk memory exhaustion.
+- `buffer(n)` forms batches and can raise latency; `bufferTimeout` flushes by count or time.
+- `limitRate` chunks demand into batches, not events per second.
+- Memory estimates must multiply queues/prefetch by stream count and in-heap object size.
+- Size concurrency to database pools, HTTP pools, CPU, and downstream capacity; do not raise it merely to keep workers busy.
+- Request-channel has two independent demand and queue directions; monitor both.
+- Choose `DROP`/`LATEST`/`ERROR`/durable queues based on business semantics.
+- Test demand, overflow, concurrency, cancellation, and tail latency under realistic load.

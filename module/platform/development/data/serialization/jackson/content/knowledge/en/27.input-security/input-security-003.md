@@ -1,22 +1,22 @@
-# Giới hạn độ dài chuỗi, tên thuộc tính và số
+# Limiting String, Property Name, and Number Lengths
 
-JSON đầu vào có thể chứa một chuỗi rất dài, một tên thuộc tính bất thường, một số có hàng triệu chữ số hoặc cấu trúc lồng nhau quá sâu. Dù JSON đúng cú pháp, những giá trị này vẫn có thể tiêu tốn nhiều bộ nhớ và CPU trong lúc parser giải mã token hoặc Databind tạo object Java.
+Input JSON can contain a very long string, an unusually long property name, a number with millions of digits, or an overly deep nested structure. Even when the JSON is syntactically valid, such values can consume significant memory and CPU while the parser decodes tokens or Databind instantiates Java objects.
 
-Jackson Core cung cấp **`StreamReadConstraints`** để giới hạn một số đặc điểm của dữ liệu ngay trong quá trình đọc token. Các giới hạn quan trọng gồm độ dài string value, độ dài property name, độ dài numeric token và độ sâu lồng nhau. Ứng dụng có thể cấu hình chúng trên `JsonFactory` được dùng bởi `ObjectMapper`.
+Jackson Core provides **`StreamReadConstraints`** to limit certain data characteristics right as tokens are read. Key limits include string value length, property name length, numeric token length, and nesting depth. Applications can configure them on the `JsonFactory` used by `ObjectMapper`.
 
-Các giới hạn parser là một lớp bảo vệ đầu vào. Chúng không thay thế giới hạn kích thước HTTP request, validation nghiệp vụ hay JSON Schema. Mỗi lớp kiểm soát một loại rủi ro khác nhau: parser giới hạn các cấu trúc tốn tài nguyên trong lúc đọc; transport giới hạn tổng dữ liệu nhận; schema và Bean Validation kiểm tra dữ liệu có ý nghĩa gì đối với ứng dụng.
+Parser limits are one layer of input protection. They do not replace HTTP request size limits, business validation, or JSON Schema. Each layer mitigates a different risk: the parser bounds resource-intensive structures during reading; transport bounds total received bytes; schemas and Bean Validation check what the data means to the application.
 
-## 1. Vì sao phải giới hạn đầu vào JSON?
+## 1. Why Must JSON Input Be Limited?
 
-Một request có thể nhỏ về số lượng property nhưng chứa một giá trị cực lớn:
+A request can have few properties yet contain an enormous value:
 
 ```json
 {
-  "comment": "...một chuỗi có hàng chục triệu ký tự..."
+  "comment": "...a string tens of millions of characters long..."
 }
 ```
 
-Hoặc chứa tên property dài bất thường:
+Or contain an unusually long property name:
 
 ```json
 {
@@ -24,7 +24,7 @@ Hoặc chứa tên property dài bất thường:
 }
 ```
 
-Hoặc một numeric token rất dài:
+Or a very long numeric token:
 
 ```json
 {
@@ -32,38 +32,38 @@ Hoặc một numeric token rất dài:
 }
 ```
 
-Những đầu vào này có thể làm parser cần buffer lớn, tăng chi phí giải mã và chuyển đổi kiểu, hoặc làm ứng dụng giữ nhiều dữ liệu hơn dự kiến. Kẻ gửi không cần tạo một JSON document sai cú pháp; chỉ cần một document hợp lệ nhưng chứa các token quá lớn cũng có thể gây áp lực tài nguyên.
+These inputs can force the parser to allocate large buffers, increase decoding and type-conversion overhead, or cause the application to retain more data than expected. A sender does not need to craft a syntactically invalid JSON document; a valid document containing oversized tokens can alone create resource pressure.
 
-Các rủi ro chính:
+Primary risks:
 
-- **Chuỗi dài:** parser cần buffer để giải mã nội dung; Databind có thể tạo thêm `String` và object phụ thuộc.
-- **Tên property dài:** tên field được giữ và so khớp với property metadata hoặc map key; tên quá lớn có thể làm tăng chi phí bộ nhớ và xử lý.
-- **Số dài:** parser phải nhận diện token số; `BigInteger`/`BigDecimal` có thể cần thêm tài nguyên để chuyển đổi giá trị.
-- **Cấu trúc lồng sâu:** parser và code xử lý có thể tiêu tốn stack/bộ nhớ khi đi qua nhiều object/array lồng nhau.
-- **Quá nhiều token:** document có thể chứa rất nhiều property hoặc phần tử nhỏ, dù mỗi token riêng lẻ đều ngắn.
+- **Long strings:** the parser needs buffers to decode content; Databind may allocate additional `String` instances and dependent objects.
+- **Long property names:** field names are retained and matched against property metadata or map keys; oversized names increase memory and processing overhead.
+- **Long numbers:** the parser must recognize the numeric token; `BigInteger`/`BigDecimal` may require additional resources to convert the value.
+- **Deep nesting:** the parser and downstream processing code can exhaust stack/memory when traversing many nested objects/arrays.
+- **Too many tokens:** a document may contain huge numbers of properties or small elements even if every individual token is short.
 
-Giới hạn hợp lý giúp parser từ chối input bất thường sớm hơn, trước khi toàn bộ dữ liệu được bind vào domain object.
+Reasonable limits help the parser reject abnormal inputs early, before all data is bound into domain objects.
 
-## 2. StreamReadConstraints là gì?
+## 2. What Is StreamReadConstraints?
 
-`StreamReadConstraints` thuộc Jackson Core. Đây là cấu hình giới hạn được gắn với `JsonFactory` (hoặc token stream factory tương ứng). Parser do factory tạo ra sử dụng các giới hạn này khi đọc dữ liệu.
+`StreamReadConstraints` belongs to Jackson Core. It is a limit configuration attached to a `JsonFactory` (or corresponding token stream factory). Parsers created by the factory enforce these limits while reading data.
 
-Các giới hạn liên quan trực tiếp đến bài học:
+Limits directly relevant to this lesson:
 
-| API | Đối tượng được giới hạn | Ý nghĩa |
+| API | Limited Target | Meaning |
 |---|---|---|
-| `maxStringLength(int)` | String value | Giới hạn độ dài của giá trị JSON dạng string |
-| `maxNameLength(int)` | Object property name | Giới hạn độ dài tên thuộc tính trong JSON object |
-| `maxNumberLength(int)` | Numeric token | Giới hạn độ dài biểu diễn của số nguyên/số thập phân trong JSON |
-| `maxNestingDepth(int)` | Object/array lồng nhau | Giới hạn độ sâu cấu trúc JSON |
-| `maxDocumentLength(long)` | Toàn bộ document | Giới hạn độ dài đầu vào cho một document, nếu phiên bản hỗ trợ |
-| `maxTokenCount(long)` | Tổng số token | Giới hạn số token được đọc, nếu phiên bản hỗ trợ |
+| `maxStringLength(int)` | String value | Limits the length of JSON string values |
+| `maxNameLength(int)` | Object property name | Limits the length of property names in JSON objects |
+| `maxNumberLength(int)` | Numeric token | Limits the representation length of integers/decimals in JSON |
+| `maxNestingDepth(int)` | Nested objects/arrays | Limits the structural depth of JSON |
+| `maxDocumentLength(long)` | Entire document | Limits input length for a single document, if supported by the version |
+| `maxTokenCount(long)` | Total token count | Limits the number of tokens read, if supported by the version |
 
-`StreamReadConstraints` được giới thiệu trong Jackson Core 2.15. `maxNameLength` và các giới hạn document length có từ dòng 2.16. `maxTokenCount` được bổ sung ở dòng 2.18. Khi dùng phiên bản cũ hơn, hãy kiểm tra API của đúng phiên bản thay vì sao chép toàn bộ builder options từ bản mới.
+`StreamReadConstraints` was introduced in Jackson Core 2.15. `maxNameLength` and document length limits were added in the 2.16 line. `maxTokenCount` was added in the 2.18 line. When using an older version, inspect the exact version's API rather than copying every builder option from newer releases.
 
-### 2.1. Cấu hình trên JsonFactory
+### 2.1. Configuring on JsonFactory
 
-Ví dụ với Jackson 2.16 trở lên:
+Example with Jackson 2.16 or later:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -81,13 +81,13 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Các con số trên chỉ là ví dụ để minh họa cách cấu hình. Giá trị phù hợp phụ thuộc kích thước request hợp lệ, kiểu dữ liệu, giới hạn hạ tầng và workload thực tế. Không nên sao chép chúng vào production mà không đo payload hợp lệ của ứng dụng.
+The numbers above are only examples to illustrate configuration syntax. Appropriate values depend on valid request sizes, data types, infrastructure limits, and real workloads. Do not copy them into production without measuring your application's valid payloads.
 
-`ObjectMapper` sử dụng factory đã cấu hình, do đó parser được tạo thông qua mapper sẽ nhận các giới hạn tương ứng. Nếu một phần khác của ứng dụng tạo `JsonFactory` độc lập hoặc dùng mapper khác, phần đó có thể có chính sách khác.
+`ObjectMapper` uses the configured factory, so parsers created via the mapper inherit those limits. If another part of the application creates an independent `JsonFactory` or uses a different mapper, that part may follow a different policy.
 
-### 2.2. Tạo mapper bằng JsonMapper builder
+### 2.2. Creating a Mapper with JsonMapper Builder
 
-Có thể dùng builder:
+You can use the builder:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -97,11 +97,11 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = JsonMapper.builder(factory).build();
 ```
 
-Hoặc với cấu hình đơn giản, `new ObjectMapper(factory)` là đủ. Điểm quan trọng là `StreamReadConstraints` phải được gắn vào factory thực sự dùng để tạo parser.
+Or for simple setups, `new ObjectMapper(factory)` suffices. The key point is that `StreamReadConstraints` must be attached to the factory actually used to create parsers.
 
-## 3. Giới hạn độ dài string value
+## 3. Limiting String Value Length
 
-`maxStringLength()` giới hạn độ dài của giá trị JSON dạng string. Ví dụ:
+`maxStringLength()` limits the length of JSON string values. For example:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -109,60 +109,60 @@ StreamReadConstraints constraints = StreamReadConstraints.builder()
     .build();
 ```
 
-Với cấu hình này, parser sẽ từ chối string value quá lớn theo giới hạn đã đặt. Ví dụ JSON:
+With this configuration, the parser rejects string values exceeding the set limit. Example JSON:
 
 ```json
 {
-  "description": "một nội dung văn bản rất dài..."
+  "description": "a very long text content..."
 }
 ```
 
-Nếu nội dung vượt ngưỡng, lỗi phát sinh trong quá trình parse token, trước khi Jackson hoàn tất việc bind DTO.
+If the content exceeds the threshold, an error is raised during token parsing, before Jackson finishes binding the DTO.
 
-### 3.1. Giới hạn này áp dụng cho từng string value
+### 3.1. This Limit Applies Per String Value
 
-`maxStringLength` giới hạn một string token. Nó không phải tổng dung lượng của tất cả string trong document và không phải giới hạn tổng request body.
+`maxStringLength` limits a single string token. It is not the total size of all strings in a document and does not cap the overall request body.
 
-Ví dụ, document có 10.000 string, mỗi string dài 100 ký tự, vẫn có thể vượt tổng dung lượng mong muốn dù không string nào vượt `maxStringLength`. Muốn giới hạn tổng dữ liệu, cần giới hạn document/request ở lớp phù hợp và cân nhắc giới hạn token count.
+For example, a document with 10,000 strings of 100 characters each can still exceed your desired total size even though no single string exceeds `maxStringLength`. To bound total data, enforce document/request limits at the appropriate layer and consider token count limits.
 
-### 3.2. String value khác property name
+### 3.2. String Values Differ from Property Names
 
-Trong JSON:
+In JSON:
 
 ```json
 {
-  "description": "nội dung mô tả"
+  "description": "description text"
 }
 ```
 
-- `description` là property name.
-- `nội dung mô tả` là string value.
+- `description` is a property name.
+- `description text` is a string value.
 
-`maxStringLength` áp dụng cho string value. Tên property có giới hạn riêng bằng `maxNameLength()` ở các phiên bản hỗ trợ.
+`maxStringLength` applies to string values. Property names have their own separate limit via `maxNameLength()` in supporting versions.
 
-Không nên giả định giảm `maxStringLength` sẽ tự động giới hạn tên field. Cần cấu hình cả hai khi ứng dụng cần kiểm soát riêng.
+Do not assume lowering `maxStringLength` automatically limits field names. Configure both when the application needs separate controls.
 
-### 3.3. Đơn vị và tính chính xác của giới hạn
+### 3.3. Units and Precision of Limits
 
-Jackson mô tả các giới hạn độ dài theo input unit của nguồn đọc, có thể là byte hoặc ký tự tùy parser/source. Với `InputStream`, parser đọc byte; với `Reader` hoặc `String`, parser đọc ký tự.
+Jackson expresses length limits in the input units of the read source, which may be bytes or characters depending on parser/source. With `InputStream`, the parser reads bytes; with `Reader` or `String`, the parser reads characters.
 
-Các giới hạn string/name được áp dụng khi parser cần mở rộng buffer nội bộ, vì vậy chúng là giới hạn bảo vệ thực tế chứ không phải phép đo chính xác tuyệt đối tại từng ký tự. Một giá trị hơi vượt ngưỡng có thể vẫn được chấp nhận tùy thời điểm buffer tăng; giá trị lớn hơn đáng kể sẽ bị từ chối. Không dùng chúng thay cho một bộ đếm byte chính xác ở tầng HTTP.
+String/name limits are enforced when the parser needs to expand internal buffers, so they act as practical protective bounds rather than exact single-character measurements. A value slightly over the threshold might still pass depending on buffer growth timing; significantly larger values will be rejected. Do not use them in place of an exact byte counter at the HTTP layer.
 
-### 3.4. Đừng đặt giới hạn string quá thấp
+### 3.4. Do Not Set String Limits Too Low
 
-Giới hạn phải phù hợp với dữ liệu hợp lệ. Ví dụ, nếu ứng dụng nhận mô tả sản phẩm, nội dung rich text hoặc một trường base64, giới hạn 1 KB có thể làm hỏng request hợp lệ.
+Limits must fit valid data. For example, if the application accepts product descriptions, rich text content, or a base64 field, a 1 KB limit can break legitimate requests.
 
-Hãy phân loại field:
+Classify your fields:
 
-- Tên, mã định danh, trạng thái: thường cần giới hạn ngắn.
-- Comment, mô tả, ghi chú: có thể cần giới hạn lớn hơn.
-- Nội dung nhúng/base64: có thể cần giới hạn riêng hoặc truyền qua endpoint/file flow chuyên biệt.
+- Names, identifiers, statuses: usually need short limits.
+- Comments, descriptions, notes: may need larger limits.
+- Embedded/base64 content: may need separate limits or delivery via a dedicated endpoint/file flow.
 
-Parser constraint áp dụng ở mức token và không biết field nào là `description` hay `avatar`. Nếu các field có giới hạn khác nhau, dùng JSON Schema hoặc Bean Validation bổ sung sau parser; nếu cần từ chối trước khi materialize một field cụ thể, cân nhắc custom streaming parser/endpoint chuyên biệt.
+Parser constraints apply at the token level and do not know which field is `description` versus `avatar`. If fields have different limits, add JSON Schema or Bean Validation after the parser; if you must reject before materializing a specific field, consider a custom streaming parser or dedicated endpoint.
 
-## 4. Giới hạn tên thuộc tính bằng maxNameLength
+## 4. Limiting Property Names with maxNameLength
 
-Tên property cũng là dữ liệu đầu vào. Một object JSON có thể chứa key rất dài:
+Property names are also input data. A JSON object can contain very long keys:
 
 ```json
 {
@@ -170,7 +170,7 @@ Tên property cũng là dữ liệu đầu vào. Một object JSON có thể ch�
 }
 ```
 
-`maxNameLength()` giới hạn độ dài tên property mà parser đọc:
+`maxNameLength()` limits the length of property names read by the parser:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -178,19 +178,19 @@ StreamReadConstraints constraints = StreamReadConstraints.builder()
     .build();
 ```
 
-Giới hạn này hữu ích cho DTO thông thường lẫn cấu trúc động như `Map<String, Object>` hoặc `@JsonAnySetter`, nơi tên key có thể không được giới hạn bởi danh sách property cố định.
+This limit is useful both for standard DTOs and dynamic structures like `Map<String, Object>` or `@JsonAnySetter`, where key names may not be restricted by a fixed property list.
 
-### 4.1. Phiên bản hỗ trợ
+### 4.1. Supported Versions
 
-`StreamReadConstraints` xuất hiện từ Jackson Core 2.15, nhưng `maxNameLength()` được bổ sung trong 2.16. Nếu project dùng Jackson 2.15, có thể cấu hình giới hạn string, number và nesting depth nhưng không có builder method `maxNameLength()`.
+`StreamReadConstraints` arrived in Jackson Core 2.15, while `maxNameLength()` was added in 2.16. If a project uses Jackson 2.15, you can configure string, number, and nesting depth limits, but the `maxNameLength()` builder method does not exist.
 
-Với 2.15, nếu cần giới hạn key cụ thể, cân nhắc nâng Jackson Core lên phiên bản tương thích có hỗ trợ `maxNameLength`, hoặc kiểm tra tên sau khi parser đọc field bằng một streaming layer riêng. Không nên gọi một API không tồn tại rồi giả định dependency management sẽ tự chọn version mới.
+With 2.15, if key lengths must be constrained specifically, consider upgrading Jackson Core to a compatible version supporting `maxNameLength`, or check name lengths after the parser reads fields in a dedicated streaming layer. Do not call an API that does not exist and assume dependency management will automatically pick a newer version.
 
-### 4.2. maxNameLength không giới hạn số lượng property
+### 4.2. maxNameLength Does Not Limit Property Count
 
-Giới hạn tên property chỉ kiểm soát độ dài từng key. Nó không đặt giới hạn số key trong object.
+The property name limit only controls the length of each key. It places no cap on how many keys appear in an object.
 
-Ví dụ một document có thể có hàng trăm nghìn key ngắn:
+For instance, a document can have hundreds of thousands of short keys:
 
 ```json
 {
@@ -200,27 +200,27 @@ Ví dụ một document có thể có hàng trăm nghìn key ngắn:
 }
 ```
 
-Mỗi key đều ngắn nhưng tổng số token và tổng kích thước document vẫn lớn. Để kiểm soát số lượng phần tử/property, cân nhắc:
+Each key is short, yet total tokens and total document size remain large. To control element/property counts, consider:
 
-- `maxTokenCount()` trong Jackson Core 2.18 trở lên.
-- `maxProperties` trong JSON Schema.
-- Giới hạn kích thước request/document ở transport hoặc parser.
-- Logic streaming đếm số field nếu cần chính sách riêng cho một object.
+- `maxTokenCount()` in Jackson Core 2.18 and later.
+- `maxProperties` in JSON Schema.
+- Request/document size limits at transport or the parser.
+- Streaming logic counting fields if a per-object policy is needed.
 
-### 4.3. Giới hạn tên không thay thế allowlist property
+### 4.3. Name Length Limits Do Not Replace Property Allowlists
 
-Một key dài 20 ký tự vẫn có thể là key không được phép như `adminOverride`. `maxNameLength` chỉ giới hạn kích thước, không xác định tên nào hợp lệ.
+A 20-character key can still be an unauthorized key such as `adminOverride`. `maxNameLength` only caps size; it does not determine which names are valid.
 
-Để kiểm soát tập field:
+To control the set of allowed fields:
 
-- Giữ `FAIL_ON_UNKNOWN_PROPERTIES` nếu DTO phải từ chối field lạ.
-- Dùng JSON Schema `additionalProperties: false` cho contract JSON.
-- Dùng allowlist trong custom `@JsonAnySetter` nếu chấp nhận một số key động.
-- Không bind trực tiếp request Map vào entity nhạy cảm mà thiếu kiểm soát field.
+- Keep `FAIL_ON_UNKNOWN_PROPERTIES` if the DTO must reject unknown fields.
+- Use JSON Schema `additionalProperties: false` for JSON contracts.
+- Use an allowlist inside a custom `@JsonAnySetter` if certain dynamic keys are permitted.
+- Never bind a request Map directly into a sensitive entity without field control.
 
-## 5. Giới hạn độ dài numeric token
+## 5. Limiting Numeric Token Length
 
-`maxNumberLength()` giới hạn độ dài biểu diễn của một numeric token JSON:
+`maxNumberLength()` limits the representation length of a JSON numeric token:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -228,9 +228,9 @@ StreamReadConstraints constraints = StreamReadConstraints.builder()
     .build();
 ```
 
-Ví dụ một số có hàng nghìn chữ số hoặc phần exponent rất dài có thể bị từ chối khi parser đọc token.
+For example, a number with thousands of digits or a very long exponent can be rejected while the parser reads the token.
 
-JSON number có thể dùng dạng nguyên hoặc thập phân/exponent:
+JSON numbers can use integer, decimal, or exponent forms:
 
 ```json
 {
@@ -240,20 +240,20 @@ JSON number có thể dùng dạng nguyên hoặc thập phân/exponent:
 }
 ```
 
-`maxNumberLength` giới hạn độ dài biểu diễn token, không phải giá trị số lớn nhất theo nghiệp vụ.
+`maxNumberLength` limits the token representation length, not the maximum business numeric value.
 
-### 5.1. Độ dài token khác numeric range
+### 5.1. Token Length Differs from Numeric Range
 
-Hai kiểm tra cần được tách riêng:
+Two checks must be separated:
 
-- **Token length:** số ký tự/byte tạo nên literal số trong JSON; parser constraint kiểm soát.
-- **Numeric range/precision:** giá trị sau khi parse có nằm trong giới hạn nghiệp vụ và kiểu đích hay không; schema, Bean Validation hoặc logic domain kiểm soát.
+- **Token length:** the number of characters/bytes making up the numeric literal in JSON; controlled by parser constraints.
+- **Numeric range/precision:** whether the parsed value falls within business bounds and fits the target type; controlled by schema, Bean Validation, or domain logic.
 
-Ví dụ `999999999999999999999999` có token tương đối ngắn nhưng có thể vượt giới hạn của một field `int`. Ngược lại, `1e100000` có biểu diễn ngắn nhưng magnitude rất lớn. Chỉ đặt `maxNumberLength` không bảo đảm số nằm trong khoảng nghiệp vụ.
+For example, `999999999999999999999999` is a relatively short token yet exceeds the bounds of an `int` field. Conversely, `1e100000` has a short representation yet huge magnitude. Setting `maxNumberLength` alone does not guarantee numbers lie within business bounds.
 
-### 5.2. Kiểm tra range sau khi deserialize
+### 5.2. Validating Ranges After Deserialization
 
-Với kiểu Java số nguyên:
+For integer Java types:
 
 ```java
 public class TransferRequest {
@@ -264,7 +264,7 @@ public class TransferRequest {
 }
 ```
 
-Với số thập phân:
+For decimal numbers:
 
 ```java
 public class PriceRequest {
@@ -276,23 +276,23 @@ public class PriceRequest {
 }
 ```
 
-Các constraint này kiểm tra giá trị Java sau khi deserialize. JSON Schema cũng có `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf` và các keyword tương ứng để kiểm tra document.
+These constraints check Java values after deserialization. JSON Schema also offers `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, and related keywords to validate documents.
 
-### 5.3. Cẩn thận với BigInteger và BigDecimal
+### 5.3. Be Careful with BigInteger and BigDecimal
 
-`BigInteger` và `BigDecimal` hỗ trợ giá trị lớn hơn các kiểu primitive, nhưng không nên xem khả năng biểu diễn lớn là lý do để chấp nhận mọi số đầu vào.
+`BigInteger` and `BigDecimal` support larger values than primitive types, but large representational capacity should not be a reason to accept arbitrary numeric input.
 
-- Giới hạn token length để tránh literal quá dài.
-- Giới hạn range/precision theo domain.
-- Xác định có chấp nhận exponent notation hay không.
-- Tránh chuyển sang `double` nếu cần độ chính xác thập phân tài chính.
-- Không dùng ordinal hoặc numeric coercion tùy tiện cho các field có contract chặt.
+- Limit token length to reject overly long literals.
+- Limit range/precision per domain rules.
+- Decide whether exponent notation is permitted.
+- Avoid converting to `double` when financial decimal precision is required.
+- Do not allow arbitrary ordinals or numeric coercion on fields with strict contracts.
 
-Nếu field chỉ nhận số nguyên nhỏ, dùng kiểu đích phù hợp và constraint range. Nếu field là tiền, thường dùng `BigDecimal` cùng precision/scale rõ ràng.
+If a field only accepts small integers, use an appropriate target type and range constraints. If a field represents money, typically use `BigDecimal` with explicit precision/scale.
 
-## 6. Giới hạn độ sâu lồng nhau
+## 6. Limiting Nesting Depth
 
-JSON có thể lồng object/array rất sâu:
+JSON can nest objects/arrays very deeply:
 
 ```json
 {
@@ -308,7 +308,7 @@ JSON có thể lồng object/array rất sâu:
 }
 ```
 
-`maxNestingDepth()` giới hạn số cấp cấu trúc lồng nhau:
+`maxNestingDepth()` limits the number of nested structural levels:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -316,17 +316,17 @@ StreamReadConstraints constraints = StreamReadConstraints.builder()
     .build();
 ```
 
-Giới hạn này bảo vệ parser và các bước xử lý downstream khỏi document có nesting bất thường. Giá trị phù hợp tùy schema thực tế; API request thông thường thường không cần hàng trăm hoặc hàng nghìn cấp lồng nhau.
+This limit protects the parser and downstream processing from documents with abnormal nesting. Appropriate values depend on the real schema; typical API requests rarely require hundreds or thousands of nested levels.
 
-Nesting depth không phải số lượng phần tử. Một array phẳng có thể chứa rất nhiều phần tử mà depth thấp; một object lồng sâu có thể có ít token nhưng depth lớn. Cần kiểm soát cả hai dạng nếu rủi ro yêu cầu.
+Nesting depth is not element count. A flat array can contain vast numbers of elements with low depth; a deeply nested object can have few tokens yet high depth. Control both patterns if risks warrant it.
 
-## 7. Giới hạn toàn document và token count
+## 7. Limiting the Whole Document and Token Count
 
-Các phiên bản Jackson Core mới hơn cung cấp thêm giới hạn toàn document và tổng số token.
+Newer Jackson Core versions provide additional limits on total document length and total token count.
 
 ### 7.1. maxDocumentLength
 
-Trong các phiên bản có API này (từ dòng 2.16), có thể giới hạn độ dài document:
+In versions providing this API (from the 2.16 line), you can cap document length:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -334,11 +334,11 @@ StreamReadConstraints constraints = StreamReadConstraints.builder()
     .build();
 ```
 
-Giới hạn document giúp ngăn một tài liệu có quá nhiều nội dung dù từng string, name và number đều nằm trong giới hạn riêng. Đơn vị phụ thuộc input source (byte hoặc ký tự). Kiểm tra tài liệu phiên bản Jackson đang dùng để hiểu chính xác semantics.
+Document limits help prevent a document from carrying excessive content even when every individual string, name, and number is within its own limit. Units depend on the input source (bytes or characters). Consult the documentation of the Jackson version you use for exact semantics.
 
 ### 7.2. maxTokenCount
 
-Từ Jackson Core 2.18, builder hỗ trợ giới hạn tổng số token:
+Starting in Jackson Core 2.18, the builder supports limiting total tokens:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -346,28 +346,28 @@ StreamReadConstraints constraints = StreamReadConstraints.builder()
     .build();
 ```
 
-Token là một đơn vị parser như object start/end, array start/end, field name, string, number, boolean hoặc null. Giới hạn token count có thể giúp kiểm soát document có quá nhiều property/phần tử nhỏ.
+A token is a parser unit such as object start/end, array start/end, field name, string, number, boolean, or null. Token count limits can help control documents with too many small properties or elements.
 
-Giá trị `0` hoặc số âm có nghĩa không giới hạn đối với API token count trong các phiên bản hỗ trợ. Chỉ dùng giới hạn này khi version của Jackson Core cung cấp method tương ứng.
+A value of `0` or negative means unlimited for the token count API in supporting versions. Use this limit only when your Jackson Core version provides the corresponding method.
 
-### 7.3. Không nhầm các giới hạn
+### 7.3. Do Not Confuse the Limits
 
-| Giới hạn | Bảo vệ trước | Không bảo vệ trực tiếp trước |
+| Limit | Protects Against | Does Not Directly Protect Against |
 |---|---|---|
-| `maxStringLength` | Một string value quá dài | Tổng body quá lớn hoặc quá nhiều string ngắn |
-| `maxNameLength` | Một property name quá dài | Quá nhiều property hoặc key không được phép |
-| `maxNumberLength` | Một numeric literal quá dài | Giá trị số vượt range dù token ngắn |
-| `maxNestingDepth` | Object/array lồng quá sâu | Array phẳng có quá nhiều phần tử |
-| `maxDocumentLength` | Document quá dài | Quy tắc nghiệp vụ của từng field |
-| `maxTokenCount` | Quá nhiều token nhỏ | Range/format của giá trị riêng lẻ |
+| `maxStringLength` | An overly long single string value | Excessively large total body or too many short strings |
+| `maxNameLength` | An overly long single property name | Too many properties or disallowed keys |
+| `maxNumberLength` | An overly long numeric literal | Numeric values outside range despite short tokens |
+| `maxNestingDepth` | Overly deeply nested objects/arrays | Flat arrays with too many elements |
+| `maxDocumentLength` | Overly long documents | Business rules of individual fields |
+| `maxTokenCount` | Too many small tokens | Range/format of individual values |
 
-Kết hợp nhiều giới hạn sẽ tạo lớp phòng vệ tốt hơn một giới hạn đơn lẻ.
+Combining multiple limits creates stronger defense than any single limit alone.
 
-## 8. Chọn giới hạn phù hợp với contract
+## 8. Choosing Limits Appropriate to the Contract
 
-Không có một bộ số dùng được cho mọi API. Cần chọn theo kích thước dữ liệu hợp lệ và cách client sử dụng endpoint.
+No single set of numbers fits every API. Choose limits based on valid data sizes and how clients use each endpoint.
 
-Ví dụ một endpoint tạo hồ sơ có thể dùng:
+For example, a profile-creation endpoint might use:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -379,32 +379,32 @@ StreamReadConstraints constraints = StreamReadConstraints.builder()
     .build();
 ```
 
-Đây chỉ là bộ giá trị minh họa. Một endpoint upload metadata có thể cần giới hạn khác với endpoint nhận comment dài hoặc batch records.
+These are only illustrative values. A metadata upload endpoint may need different limits from an endpoint accepting long comments or batch records.
 
-Quy trình lựa chọn:
+Selection workflow:
 
-1. Thu thập payload hợp lệ điển hình và payload lớn nhất được contract cho phép.
-2. Phân loại endpoint theo loại dữ liệu, chẳng hạn metadata, form, batch, rich text hoặc file metadata.
-3. Đặt ngưỡng có khoảng đệm hợp lý trên giá trị hợp lệ tối đa.
-4. Cấu hình giới hạn parser trên factory dùng cho endpoint.
-5. Bổ sung giới hạn tổng request và validation theo từng field.
-6. Theo dõi lỗi constraint và điều chỉnh dựa trên dữ liệu thực tế.
+1. Collect typical valid payloads and the largest payload permitted by the contract.
+2. Classify endpoints by data category, such as metadata, forms, batches, rich text, or file metadata.
+3. Set thresholds with a reasonable headroom above the maximum valid values.
+4. Configure parser limits on the factory used by the endpoint.
+5. Add overall request limits and per-field validation.
+6. Monitor constraint errors and adjust based on real data.
 
-Không đặt giới hạn sát đúng kích thước trung bình. Client có thể có Unicode, escape sequence, tên field mở rộng hoặc dữ liệu hợp lệ ở sát biên contract.
+Do not set limits tightly around the average size. Clients may send Unicode, escape sequences, extended field names, or valid data near contract boundaries.
 
-## 9. Kết hợp parser constraints với JSON Schema và Bean Validation
+## 9. Combining Parser Constraints with JSON Schema and Bean Validation
 
-Ba lớp thường phối hợp như sau:
+These layers typically cooperate as follows:
 
-| Lớp | Ví dụ | Thời điểm |
+| Layer | Examples | Timing |
 |---|---|---|
-| Transport/request limit | Giới hạn body 2 MB sau khi xử lý transfer/content encoding theo chính sách server | Khi nhận request |
-| Jackson `StreamReadConstraints` | String tối đa, property name tối đa, number token tối đa, nesting depth | Trong lúc parse token |
-| JSON Schema | `maxLength`, `maxProperties`, `maximum`, `maxItems`, `additionalProperties` | Sau khi tạo JSON representation cần validate |
-| Bean Validation | `@Size`, `@Digits`, `@DecimalMax`, custom constraint | Sau khi deserialize thành Java object |
-| Domain/service | Giá trị có hợp lệ theo tài khoản/trạng thái hay không | Trong xử lý nghiệp vụ |
+| Transport/request limit | 2 MB body limit after handling transfer/content encoding per server policy | When receiving the request |
+| Jackson `StreamReadConstraints` | Max string, max property name, max number token, nesting depth | While parsing tokens |
+| JSON Schema | `maxLength`, `maxProperties`, `maximum`, `maxItems`, `additionalProperties` | After creating a JSON representation to validate |
+| Bean Validation | `@Size`, `@Digits`, `@DecimalMax`, custom constraints | After deserializing into Java objects |
+| Domain/service | Whether values are valid for the account/state | During business processing |
 
-Ví dụ DTO:
+DTO example:
 
 ```java
 public class ProfileRequest {
@@ -423,44 +423,44 @@ public class ProfileRequest {
 }
 ```
 
-Parser constraint giới hạn string token lớn nhất và numeric token dài bất thường ở cấp toàn mapper/factory. Bean Validation giới hạn riêng `displayName`, `biography` và `monthlyBudget` theo contract của DTO.
+Parser constraints cap the largest string token and unusually long numeric tokens across the mapper/factory. Bean Validation constrains `displayName`, `biography`, and `monthlyBudget` individually according to the DTO contract.
 
-### 9.1. Vì sao @Size không thay thế maxStringLength?
+### 9.1. Why Does @Size Not Replace maxStringLength?
 
-`@Size(max = 500)` chỉ chạy sau khi Jackson đã đọc string và tạo giá trị Java. Nếu request gửi một string cực lớn, parser vẫn phải đọc và giải mã nó trước khi Bean Validation có cơ hội từ chối.
+`@Size(max = 500)` only executes after Jackson has read the string and constructed the Java value. If a request sends a massive string, the parser still has to read and decode it before Bean Validation gets a chance to reject it.
 
-Vì vậy:
+Therefore:
 
-- `maxStringLength` bảo vệ parser trước string token quá lớn.
-- `@Size` bảo vệ contract của một property cụ thể sau binding.
+- `maxStringLength` protects the parser against oversized string tokens.
+- `@Size` enforces the contract of a specific property after binding.
 
-Hai giới hạn có thể khác nhau. Ví dụ parser cho phép string tối đa 128 KB vì một field upload metadata có thể dài, nhưng `biography` chỉ được phép 500 ký tự.
+The two limits can differ. For instance, the parser might allow strings up to 128 KB because an upload metadata field can be long, while `biography` is only allowed 500 characters.
 
-### 9.2. Vì sao JSON Schema maxLength không thay thế parser constraint?
+### 9.2. Why Does JSON Schema maxLength Not Replace Parser Constraints?
 
-JSON Schema validator thường cần một `JsonNode` hoặc representation đã parse. Nếu string đã quá lớn, bộ nhớ đã được dùng để tạo node trước khi schema có thể áp dụng `maxLength`.
+A JSON Schema validator typically needs a `JsonNode` or parsed representation. If a string is already huge, memory has been allocated to build the node before the schema can enforce `maxLength`.
 
-Schema rất hữu ích để kiểm tra giới hạn riêng của field và contract dùng chung, nhưng không nên xem nó là lớp bảo vệ duy nhất trước token quá lớn. Dùng parser constraints và transport limit để kiểm soát tài nguyên sớm hơn.
+Schemas are very useful for checking per-field limits and shared contracts, but they should not be treated as the sole defense against oversized tokens. Use parser constraints and transport limits to control resources earlier.
 
-## 10. Giới hạn tổng request ở tầng HTTP
+## 10. Limiting Total Requests at the HTTP Layer
 
-`StreamReadConstraints` giới hạn token/document theo khả năng của parser. Nó không thay thế giới hạn body của HTTP server, reverse proxy, API gateway hoặc framework.
+`StreamReadConstraints` constrains tokens/documents at the parser level. It does not replace body limits on the HTTP server, reverse proxy, API gateway, or framework.
 
-Một request có thể chứa nhiều JSON document hoặc dữ liệu ngoài JSON tùy giao thức. Ngoài ra, `Content-Length` có thể không có trong request streaming/chunked. Vì vậy, cần giới hạn dữ liệu thực sự được đọc, không chỉ tin vào header.
+A request may contain multiple JSON documents or non-JSON data depending on protocol. In addition, `Content-Length` can be absent in streaming/chunked requests. Therefore, limit the actual data read rather than relying solely on headers.
 
-Các điểm cần cấu hình:
+Configuration points:
 
-- Reverse proxy/API gateway: giới hạn request body theo route.
-- HTTP server/framework: giới hạn số byte đọc từ request stream.
-- Nếu có gzip hoặc content encoding: cân nhắc giới hạn cả compressed bytes lẫn decompressed bytes để tránh decompression bomb.
-- Jackson: giới hạn document/token/string/name/number/depth.
-- Application: giới hạn số record, số field động và kích thước nội dung theo nghiệp vụ.
+- Reverse proxy/API gateway: limit request body per route.
+- HTTP server/framework: limit bytes read from the request stream.
+- If using gzip or content encoding: consider limiting both compressed bytes and decompressed bytes to prevent decompression bombs.
+- Jackson: limit document/token/string/name/number/depth.
+- Application: limit record counts, dynamic field counts, and business content sizes.
 
-Không nên đọc toàn bộ body vào `byte[]` hoặc `String` trước rồi mới kiểm tra kích thước nếu mục tiêu là bảo vệ bộ nhớ. Dùng stream có giới hạn byte hoặc cơ chế giới hạn body của framework.
+Do not read the entire body into `byte[]` or `String` first and check size afterward if the goal is memory protection. Use byte-limited streams or the framework's body-limiting mechanisms.
 
-## 11. Áp dụng constraints cho tất cả parser của ứng dụng
+## 11. Applying Constraints to Every Parser in the Application
 
-`StreamReadConstraints` gắn với `JsonFactory`. Nếu ứng dụng có nhiều mapper/factory, cần đảm bảo từng đường đọc đều dùng factory được cấu hình:
+`StreamReadConstraints` is bound to `JsonFactory`. If an application has multiple mappers/factories, verify that every reading path uses a configured factory:
 
 ```java
 JsonFactory apiFactory = JsonFactory.builder()
@@ -476,29 +476,29 @@ JsonFactory importFactory = JsonFactory.builder()
 ObjectMapper importMapper = new ObjectMapper(importFactory);
 ```
 
-Ví dụ này cho phép API và batch import dùng giới hạn khác nhau. API có thể nhận string nhỏ và body ngắn; import nội bộ có thể chấp nhận batch lớn hơn nhưng vẫn có giới hạn rõ.
+This example lets APIs and batch imports use different limits. APIs can accept small strings and short bodies; internal imports can accept larger batches while still enforcing clear limits.
 
-### 11.1. Không thay đổi cấu hình mapper dùng chung theo từng request
+### 11.1. Do Not Mutate Shared Mapper Configuration Per Request
 
-Hãy tạo factory/mapper với constraints cố định ở giai đoạn khởi tạo. Không đổi cấu hình của mapper singleton theo từng request vì nhiều request có thể dùng đồng thời và kết quả trở nên khó dự đoán.
+Create factories/mappers with fixed constraints at initialization time. Do not mutate the configuration of a singleton mapper on each request because concurrent requests may share it, yielding unpredictable behavior.
 
-Nếu endpoint cần chính sách riêng, tạo mapper/reader/factory được cấu hình trước và inject theo endpoint hoặc service. Chỉ tạo thêm mapper khi thực sự cần một bộ cấu hình parser khác; mapper nên được tái sử dụng, không tạo cho mỗi request.
+If an endpoint needs a distinct policy, create a pre-configured mapper/reader/factory and inject it per endpoint or service. Only create additional mappers when a genuinely different parser configuration is needed; mappers should be reused, not created per request.
 
-### 11.2. Các parser được tạo bên ngoài mapper
+### 11.2. Parsers Created Outside a Mapper
 
-Nếu code gọi trực tiếp:
+If code calls directly:
 
 ```java
 JsonParser parser = anotherFactory.createParser(input);
 ```
 
-parser sẽ dùng constraints của `anotherFactory`, không tự kế thừa cấu hình từ một `ObjectMapper` khác. Kiểm tra mọi đường đọc JSON: controller, message consumer, file import, scheduled job, test helper và integration adapter.
+the parser uses the constraints of `anotherFactory`, and does not inherit configuration from a different `ObjectMapper`. Inspect every JSON reading path: controllers, message consumers, file imports, scheduled jobs, test helpers, and integration adapters.
 
-## 12. Xử lý lỗi khi vượt giới hạn
+## 12. Handling Errors When Limits Are Exceeded
 
-Khi input vượt `StreamReadConstraints`, Jackson ném lỗi constraint trong quá trình đọc. Trong Jackson 2.x, có thể gặp `StreamConstraintsException` thuộc package `com.fasterxml.jackson.core.exc`.
+When input exceeds `StreamReadConstraints`, Jackson throws a constraint error while reading. In Jackson 2.x, you may encounter `StreamConstraintsException` in package `com.fasterxml.jackson.core.exc`.
 
-Ví dụ xử lý ở tầng nhận request:
+Example handling at the request-ingestion layer:
 
 ```java
 try {
@@ -514,23 +514,23 @@ try {
 }
 ```
 
-Exception cụ thể và package import có thể thay đổi theo major version. Jackson 3 chuyển Core sang package `tools.jackson.core...`; hãy dùng exception type tương ứng với dependency thực tế.
+Specific exception types and package imports may change across major versions. Jackson 3 moves Core to package `tools.jackson.core...`; use the exception types matching your actual dependencies.
 
-### 12.1. Không trả chi tiết nội bộ cho client
+### 12.1. Do Not Return Internal Details to Clients
 
-Thông điệp exception có thể chứa giá trị giới hạn, loại token hoặc vị trí parser. Có thể ghi nhận chi tiết ở log nội bộ có kiểm soát, nhưng response public nên dùng mã lỗi ổn định như `REQUEST_TOO_LARGE` hoặc `JSON_CONSTRAINT_EXCEEDED`.
+Exception messages can contain limit values, token types, or parser positions. Details may be recorded in controlled internal logs, while public responses should use stable error codes such as `REQUEST_TOO_LARGE` or `JSON_CONSTRAINT_EXCEEDED`.
 
-Không log toàn bộ string hoặc property name đã vượt giới hạn nếu dữ liệu có thể nhạy cảm hoặc quá lớn. Ghi nhận loại constraint, endpoint, kích thước gần đúng và correlation id thường hữu ích hơn.
+Do not log the entire string or property name that exceeded a limit if the data could be sensitive or huge. Logging the constraint type, endpoint, approximate size, and correlation id is generally more useful.
 
-### 12.2. Phân biệt constraint error và schema validation error
+### 12.2. Distinguish Constraint Errors from Schema Validation Errors
 
-Nếu parser từ chối một string quá lớn, JSON Schema validator chưa được chạy. Nếu parser chấp nhận nhưng `maxLength` của schema không đạt, đó là schema violation. Nếu schema hợp lệ nhưng `@Size` của DTO không đạt, đó là Bean Validation violation.
+If the parser rejects an oversized string, the JSON Schema validator never ran. If the parser accepts it but the schema's `maxLength` fails, that is a schema violation. If the schema passes but the DTO's `@Size` fails, that is a Bean Validation violation.
 
-Phân loại lỗi giúp vận hành biết lớp bảo vệ nào đã kích hoạt và tránh trả mọi lỗi dưới nhãn “JSON syntax error”.
+Categorizing errors helps operations know which defense layer triggered and avoids labeling every failure a "JSON syntax error."
 
-## 13. Kiểm thử các giới hạn parser
+## 13. Testing Parser Limits
 
-Nên tạo factory riêng với giới hạn nhỏ trong test để kiểm tra hành vi mà không cần tạo payload khổng lồ:
+Create a dedicated factory with small limits in tests to verify behavior without generating massive payloads:
 
 ```java
 class StreamReadConstraintsTest {
@@ -575,90 +575,90 @@ class StreamReadConstraintsTest {
 }
 ```
 
-Ví dụ trên dùng `maxNameLength()`, vì vậy cần Jackson Core 2.16 trở lên. Với test nesting depth, tạo JSON lồng nhiều hơn mức cho phép và xác nhận parser từ chối.
+The example above uses `maxNameLength()`, so it requires Jackson Core 2.16 or later. For nesting depth tests, construct JSON nested deeper than allowed and verify the parser rejects it.
 
-Giới hạn string/name được áp dụng theo buffer growth nên test nên dùng giá trị vượt ngưỡng một khoảng đủ lớn, không kiểm tra sát đúng một đơn vị. Không viết test giả định mọi trường hợp đúng tại ranh giới sẽ bị từ chối chính xác tuyệt đối.
+String/name limits are enforced upon buffer growth, so tests should use values sufficiently beyond the threshold rather than testing off by a single unit. Do not write tests assuming every single boundary value will be rejected with exact precision.
 
-### 13.1. Test cả đường đi thực tế
+### 13.1. Test the Actual Execution Path
 
-Test trực tiếp `ObjectMapper.readTree()` xác nhận factory có constraint. Nhưng ứng dụng production có thể dùng mapper khác trong framework. Hãy có integration test cho controller/message consumer đang dùng mapper được inject thật.
+Testing `ObjectMapper.readTree()` directly confirms the factory has constraints. However, production applications may use a different mapper in the framework. Write integration tests for controllers/message consumers using the truly injected mapper.
 
-Kiểm tra:
+Verify:
 
-- Request body vượt giới hạn transport.
-- String value quá dài.
-- Property name quá dài.
-- Numeric token quá dài.
-- JSON nesting quá sâu.
-- Document có quá nhiều property/token nếu có cấu hình tương ứng.
-- Request hợp lệ sát giới hạn vẫn được chấp nhận.
-- Error handler chuyển constraint exception thành response phù hợp.
+- Request bodies exceeding transport limits.
+- Overly long string values.
+- Overly long property names.
+- Overly long numeric tokens.
+- Overly deep JSON nesting.
+- Documents with too many properties/tokens if configured.
+- Valid requests near limits are still accepted.
+- Error handlers translate constraint exceptions into appropriate responses.
 
-## 14. Một số lưu ý về phiên bản Jackson
+## 14. Notes on Jackson Versions
 
-Các giới hạn được bổ sung theo từng phiên bản:
+Limits were added across versions:
 
-| Tính năng | Phiên bản Jackson Core |
+| Feature | Jackson Core Version |
 |---|---|
-| `StreamReadConstraints` và `maxStringLength`, `maxNumberLength`, `maxNestingDepth` | 2.15 trở lên |
-| `maxNameLength` | 2.16 trở lên |
-| `maxDocumentLength` | 2.16 trở lên |
-| `maxTokenCount` | 2.18 trở lên |
+| `StreamReadConstraints` and `maxStringLength`, `maxNumberLength`, `maxNestingDepth` | 2.15 and later |
+| `maxNameLength` | 2.16 and later |
+| `maxDocumentLength` | 2.16 and later |
+| `maxTokenCount` | 2.18 and later |
 
-Giá trị mặc định cũng thay đổi giữa các dòng release. Ví dụ, Jackson 2.15 ban đầu dùng giới hạn string mặc định thấp hơn; các bản 2.16/2.17 phổ biến có các giá trị mặc định như sau:
+Default values also changed across release lines. For example, Jackson 2.15 initially used a lower default string limit; common 2.16/2.17 releases have defaults such as:
 
-| Constraint | Default thường gặp trong Jackson Core 2.16/2.17 |
+| Constraint | Typical Default in Jackson Core 2.16/2.17 |
 |---|---:|
-| Maximum number token length | 1.000 |
-| Maximum string value length | 20.000.000 |
-| Maximum property name length | 50.000 |
-| Maximum nesting depth | 1.000 |
+| Maximum number token length | 1,000 |
+| Maximum string value length | 20,000,000 |
+| Maximum property name length | 50,000 |
+| Maximum nesting depth | 1,000 |
 
-Đây là giá trị mặc định của các version được nêu, không phải khuyến nghị cho mọi ứng dụng. Hãy xem Javadoc đúng version và cấu hình rõ ràng theo contract. Jackson 3.x có thay đổi một số default và package namespace; không sao chép bảng version 2.x sang major version 3.
+These are defaults of the stated versions, not recommendations for every application. Check the Javadoc for your exact version and configure explicitly per your contract. Jackson 3.x changes some defaults and package namespaces; do not copy the 2.x version table directly to major version 3.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common Misconceptions
 
-**`maxStringLength` giới hạn tổng body.** Không đúng. Nó giới hạn từng string value; tổng body cần giới hạn ở HTTP/parser document layer.
+**`maxStringLength` limits the total body.** Incorrect. It limits individual string values; total body size must be bounded at the HTTP/parser document layer.
 
-**`maxStringLength` cũng giới hạn property name.** Không đúng. Tên thuộc tính có `maxNameLength()` từ Jackson Core 2.16.
+**`maxStringLength` also limits property names.** Incorrect. Property names have `maxNameLength()` starting in Jackson Core 2.16.
 
-**`maxNameLength` giới hạn số lượng field.** Không đúng. Nó giới hạn độ dài từng tên; số field cần giới hạn bằng token count, JSON Schema `maxProperties` hoặc logic riêng.
+**`maxNameLength` limits the number of fields.** Incorrect. It limits the length of each name; field counts must be bounded via token count, JSON Schema `maxProperties`, or custom logic.
 
-**`maxNumberLength` bảo đảm số nằm trong range nghiệp vụ.** Không đúng. Nó giới hạn literal length, còn range/precision cần schema, Bean Validation hoặc domain logic.
+**`maxNumberLength` guarantees numbers stay in business range.** Incorrect. It limits literal length; range/precision requires schema, Bean Validation, or domain logic.
 
-**`@Size` bảo vệ parser trước string lớn.** Không đúng. Bean Validation chạy sau khi object đã được tạo. Dùng `maxStringLength` và giới hạn body để bảo vệ sớm.
+**`@Size` protects the parser against large strings.** Incorrect. Bean Validation runs after objects have been created. Use `maxStringLength` and body limits for early protection.
 
-**JSON Schema `maxLength` là đủ để chống payload string cực lớn.** Validator thường cần parse JSON trước; dùng parser constraint và transport limit làm lớp bảo vệ tài nguyên.
+**JSON Schema `maxLength` is enough to stop huge string payloads.** Validators usually must parse JSON first; use parser constraints and transport limits as an earlier resource shield.
 
-**Một giới hạn duy nhất giải quyết mọi DoS input.** Không đúng. Cần xem cả body size, token size, depth, token count, số record, timeout, decompression và logic xử lý.
+**A single limit solves every input DoS.** Incorrect. You must account for body size, token size, depth, token count, record count, timeouts, decompression, and processing logic.
 
-**Mặc định Jackson giống nhau ở mọi version.** Không đúng. Các giới hạn được thêm theo release và một số default thay đổi. Kiểm tra đúng `jackson-core` runtime.
+**Jackson defaults are identical across all versions.** Incorrect. Limits were added across releases and several defaults changed. Check your exact runtime `jackson-core`.
 
-**Cấu hình mapper có nghĩa mọi parser đều dùng cùng giới hạn.** Chỉ parser tạo từ factory đã cấu hình mới nhận các giới hạn đó. Kiểm tra mapper/factory độc lập trong ứng dụng.
+**Configuring a mapper means every parser shares the same limits.** Only parsers created from the configured factory receive those limits. Audit independent mappers/factories across the application.
 
-## 16. Quy trình harden JSON input
+## 16. Process for Hardening JSON Input
 
-1. Xác định kích thước tối đa hợp lệ của request theo endpoint.
-2. Đặt giới hạn body ở gateway, HTTP server hoặc framework; kiểm soát cả dữ liệu sau giải nén.
-3. Cấu hình `StreamReadConstraints` trên `JsonFactory` dùng bởi mapper thực tế.
-4. Đặt `maxStringLength` phù hợp với string value lớn nhất hợp lệ.
-5. Đặt `maxNameLength` nếu phiên bản Jackson Core hỗ trợ, đặc biệt với Map hoặc field động.
-6. Đặt `maxNumberLength` để từ chối numeric token bất thường.
-7. Đặt `maxNestingDepth` để giới hạn cấu trúc lồng sâu.
-8. Cân nhắc `maxDocumentLength` và `maxTokenCount` ở version hỗ trợ.
-9. Dùng JSON Schema/Bean Validation để kiểm tra giới hạn riêng của field, range số, số property và số phần tử.
-10. Kiểm soát unknown property và key động bằng allowlist hoặc `@JsonAnySetter` có giới hạn.
-11. Chuyển constraint exception thành response lỗi ổn định, không tiết lộ payload nhạy cảm.
-12. Kiểm thử cả payload hợp lệ lớn nhất và payload vượt ngưỡng trên đúng mapper production.
-13. Theo dõi lỗi bị từ chối và điều chỉnh ngưỡng khi contract thay đổi.
+1. Determine the valid maximum request size per endpoint.
+2. Set body limits at the gateway, HTTP server, or framework; also control decompressed data.
+3. Configure `StreamReadConstraints` on the `JsonFactory` used by the actual mapper.
+4. Set `maxStringLength` to match the largest valid string value.
+5. Set `maxNameLength` if supported by your Jackson Core version, especially with Maps or dynamic fields.
+6. Set `maxNumberLength` to reject abnormal numeric tokens.
+7. Set `maxNestingDepth` to bound deep nesting.
+8. Consider `maxDocumentLength` and `maxTokenCount` in supporting versions.
+9. Use JSON Schema/Bean Validation to check per-field limits, numeric ranges, property counts, and element counts.
+10. Control unknown properties and dynamic keys with allowlists or bounded `@JsonAnySetter`.
+11. Translate constraint exceptions into stable error responses without leaking sensitive payloads.
+12. Test both the largest valid payloads and out-of-bounds payloads on the real production mapper.
+13. Monitor rejection errors and adjust thresholds when contracts evolve.
 
-## Kết luận
+## Conclusion
 
-`StreamReadConstraints` cho phép Jackson Core giới hạn các token và cấu trúc đầu vào ngay trong lúc parse. `maxStringLength` giới hạn string value, `maxNameLength` giới hạn tên property (từ 2.16), `maxNumberLength` giới hạn độ dài numeric token và `maxNestingDepth` giới hạn cấu trúc lồng nhau. Các bản mới còn có giới hạn document length và token count. Những giới hạn này bảo vệ tài nguyên parser nhưng không thay thế request body limit, JSON Schema hay Bean Validation: parser kiểm soát kích thước token, schema kiểm tra contract JSON, Bean Validation kiểm tra object Java và service/domain layer kiểm tra quy tắc nghiệp vụ. Hãy cấu hình factory thực sự dùng trong ứng dụng, chọn ngưỡng theo dữ liệu hợp lệ và kiểm thử cả trường hợp sát giới hạn.
+`StreamReadConstraints` lets Jackson Core constrain input tokens and structures right during parsing. `maxStringLength` bounds string values, `maxNameLength` bounds property names (from 2.16), `maxNumberLength` bounds numeric token length, and `maxNestingDepth` bounds nested structures. Newer releases also add document length and token count limits. These limits protect parser resources but do not replace request body limits, JSON Schema, or Bean Validation: the parser controls token dimensions, schemas check the JSON contract, Bean Validation checks Java objects, and the service/domain layer checks business rules. Configure the factory actually used in the application, choose thresholds based on valid data, and test boundary cases.
 
-## Tài liệu tham khảo
+## References
 
-- [Jackson Core 2.16 StreamReadConstraints](https://javadoc.io/static/com.fasterxml.jackson.core/jackson-core/2.16.2/com/fasterxml/jackson/core/StreamReadConstraints.html) — các giới hạn và thời điểm hỗ trợ `maxNameLength`.
-- [Jackson Core 2.16 StreamReadConstraints.Builder](https://javadoc.io/static/com.fasterxml.jackson.core/jackson-core/2.16.2/com/fasterxml/jackson/core/StreamReadConstraints.Builder.html) — cấu hình `maxStringLength`, `maxNameLength`, `maxNumberLength`, document length.
-- [Jackson Core 2.17 StreamReadConstraints](https://javadoc.io/static/com.fasterxml.jackson.core/jackson-core/2.17.3/com/fasterxml/jackson/core/StreamReadConstraints.html) — default constraints của dòng 2.17.
-- [Jackson Core processing limits](https://github.com/FasterXML/jackson-core) — mục processing limits, đơn vị input và giới hạn áp dụng theo buffer growth.
+- [Jackson Core 2.16 StreamReadConstraints](https://javadoc.io/static/com.fasterxml.jackson.core/jackson-core/2.16.2/com/fasterxml/jackson/core/StreamReadConstraints.html) — limits and when `maxNameLength` is supported.
+- [Jackson Core 2.16 StreamReadConstraints.Builder](https://javadoc.io/static/com.fasterxml.jackson.core/jackson-core/2.16.2/com/fasterxml/jackson/core/StreamReadConstraints.Builder.html) — configuring `maxStringLength`, `maxNameLength`, `maxNumberLength`, and document length.
+- [Jackson Core 2.17 StreamReadConstraints](https://javadoc.io/static/com.fasterxml.jackson.core/jackson-core/2.17.3/com/fasterxml/jackson/core/StreamReadConstraints.html) — default constraints of the 2.17 line.
+- [Jackson Core processing limits](https://github.com/FasterXML/jackson-core) — processing limits section, input units, and buffer-growth limit enforcement.

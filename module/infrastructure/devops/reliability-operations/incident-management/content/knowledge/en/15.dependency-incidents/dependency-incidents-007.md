@@ -1,92 +1,92 @@
-# Phối hợp với nhà cung cấp bằng bằng chứng và mã yêu cầu hỗ trợ
+# Coordinating with Providers Using Evidence and Support Case IDs
 
-> **Chương:** Sự cố phụ thuộc  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Dependency Incidents  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-**Tình huống mở đầu.** Checkout bắt đầu timeout khi gọi cổng thanh toán. Dashboard nội bộ cho thấy p99 tăng mạnh ở một region; tỷ lệ HTTP 2xx phía provider vẫn khá cao. On-call mở ticket với nội dung “payment API is down” nhưng không cung cấp thời điểm, endpoint, merchant account, request reference hay số lượng giao dịch bị ảnh hưởng. Bộ phận hỗ trợ của provider trả lời rằng status page đang xanh và yêu cầu thêm thông tin. Trong lúc đó, người trực phải tiếp tục xử lý incident, bảo vệ các giao dịch chưa rõ trạng thái và cập nhật cho khách hàng.
+**Opening scenario.** Checkout starts timing out when calling the payment gateway. Internal dashboards show p99 spiking in one region while provider HTTP 2xx rates remain fairly high. On-call opens a ticket saying “payment API is down” without providing timestamps, endpoints, merchant accounts, request references, or affected transaction counts. Provider support replies that the status page is green and asks for more details. Meanwhile, responders must keep managing the incident, safeguard unknown-state transactions, and update customers.
 
-Một yêu cầu hỗ trợ hiệu quả không chỉ là một email mô tả lỗi. Nó là **gói bằng chứng có thể kiểm tra**, giúp nhà cung cấp xác định đúng dịch vụ, account, region, request và khoảng thời gian; đồng thời giúp Incident Command theo dõi trách nhiệm, quyết định và tác động trong suốt sự cố. Mục tiêu là đưa hai tổ chức tới cùng một bức tranh sự kiện mà không làm lộ dữ liệu nhạy cảm hay biến giả thuyết thành kết luận.
+An effective support request is not just an email describing an error. It is a **verifiable evidence pack** enabling the vendor to pinpoint the exact service, account, region, requests, and timeframe—while helping Incident Command track accountability, decisions, and impact throughout the incident. The goal is bringing both organizations to the same picture of events without leaking sensitive data or presenting hypotheses as conclusions.
 
-Trong **DEVOPS_INCIDENT_MANAGEMENT**, phối hợp vendor là một phần của điều phối sự cố: phát hiện và phân cấp ảnh hưởng, tổ chức Incident Command, điều tra song song, giảm thiểu an toàn, xác nhận khôi phục, truyền thông và đưa bài học vào postmortem/runbook. Vendor có thể sở hữu một thành phần quan trọng, nhưng **tổ chức sử dụng dịch vụ vẫn chịu trách nhiệm hiểu và quản lý tác động lên hành trình của chính mình**.
+In **DEVOPS_INCIDENT_MANAGEMENT**, vendor coordination is part of incident coordination: detecting and classifying impact severity, establishing Incident Command, running parallel investigations, mitigating safely, verifying recovery, communicating, and capturing lessons in postmortems/runbooks. Vendors may operate a critical component, yet **the organization using the service remains accountable for understanding and managing impact on its own user journeys**.
 
-**Kết quả học tập:** Sau bài này, người học có thể:
+**Learning outcomes:** After this lesson, learners will be able to:
 
-1. Phân biệt vai trò **Incident Commander, Technical Lead, Vendor Liaison, Service Owner, Communications và Scribe**.
-2. Chuẩn bị evidence pack gồm incident ID, endpoint/method, account/tenant, region, thời gian, request IDs, metrics và tác động nghiệp vụ.
-3. Liên kết **logical operation → attempt → trace/span → provider request reference → business outcome**.
-4. Ghi timestamp có timezone, đồng bộ clock, cửa sổ quan sát, sample count và nguồn dữ liệu.
-5. Phân biệt **facts, hypotheses, unknowns, impact và request for action** trong ticket.
-6. Cung cấp log/trace đã lọc dữ liệu, tuân privacy, security, contract và quyền truy cập.
-7. Mô tả mức độ ảnh hưởng bằng tỷ lệ, số lượng, cohort, vùng, thời gian và hậu quả dữ liệu.
-8. Mở, phân cấp, theo dõi và escalation support case theo quy trình hợp đồng.
-9. Phối hợp yêu cầu vendor điều tra/mitigate trong khi đội nội bộ tiếp tục ứng phó độc lập.
-10. Xác minh mitigation bằng user outcome và data integrity, không chỉ status page hoặc câu trả lời “resolved”.
-11. Bàn giao vendor case, bằng chứng, quyết định và tác vụ tồn giữa các ca trực.
-12. Viết postmortem không đổ lỗi và cải tiến chất lượng hỗ trợ hai chiều.
+1. Distinguish **Incident Commander, Technical Lead, Vendor Liaison, Service Owner, Communications, and Scribe** roles.
+2. Assemble an evidence pack containing incident ID, endpoint/method, account/tenant, region, timestamps, request IDs, metrics, and business impact.
+3. Link **logical operation → attempt → trace/span → provider request reference → business outcome**.
+4. Record timestamps with timezones, clock sync checks, observation windows, sample counts, and data sources.
+5. Separate **facts, hypotheses, unknowns, impact, and requests for action** in tickets.
+6. Provide redacted logs/traces compliant with privacy, security, contracts, and access rules.
+7. Quantify impact by percentages, counts, cohorts, regions, durations, and data fallout.
+8. Open, prioritize, track, and escalate support cases per contractual workflows.
+9. Coordinate vendor investigation/mitigation while internal teams respond independently in parallel.
+10. Verify mitigation via user outcomes and data integrity rather than status pages or “resolved” replies alone.
+11. Hand off vendor cases, evidence, decisions, and pending tasks across shift rotations.
+12. Conduct blameless postmortems and improve two-way support quality.
 
-## 1. Vì sao cần phối hợp vendor theo bằng chứng?
+## 1. Why coordinate with vendors using structured evidence?
 
-Một dependency bên ngoài có thể ảnh hưởng login, thanh toán, SMS/email, DNS, CDN, cloud control plane, identity, database hoặc event delivery. Khi sự cố xảy ra, hai bên thường có **phần quan sát khác nhau**:
+External dependencies can impact logins, payments, SMS/email, DNS, CDNs, cloud control planes, identity, databases, or event delivery. During incidents, the two sides typically see **different slices**:
 
-- Consumer thấy hành trình người dùng, timeout, retry, queue và kết quả nghiệp vụ.
-- Vendor thấy telemetry trong hạ tầng, account, endpoint, region, quota và các request đã đến hệ thống của họ.
-- Network/Platform có thể thấy DNS, TLS, egress, routing và packet behavior.
-- Business/Data owner biết trạng thái cuối của đơn hàng, giao dịch hoặc lịch hẹn.
+- Consumer sees user journeys, timeouts, retries, queues, and business outcomes.
+- Vendor sees internal infrastructure telemetry, accounts, endpoints, regions, quotas, and requests reaching their ingress.
+- Network/Platform sees DNS, TLS, egress, routing, and packet behavior.
+- Business/Data owners know final order, transaction, or booking states.
 
-Không bên nào có đủ dữ liệu để tự suy toàn bộ đường đi. Một ticket chung chung buộc vendor phải hỏi lại, làm chậm điều tra và dễ tạo tranh luận về trách nhiệm.
+Neither party holds enough data alone to infer the whole path. Vague tickets force round-trip clarifications, delay diagnosis, and invite blame debates.
 
-### 1.1. Bằng chứng giúp rút ngắn vòng hỏi đáp
+### 1.1. Evidence shortens back-and-forth cycles
 
-Một support request tốt trả lời sớm:
+A strong support request answers upfront:
 
-1. **Cái gì bị ảnh hưởng?** API, method, sản phẩm, account, region, tenant.
-2. **Khi nào?** Thời gian bắt đầu, cửa sổ xấu nhất, thời điểm hiện tại, timezone.
-3. **Mức nào?** Count, rate, p95/p99, timeout, 429/5xx, affected operations.
-4. **Request nào?** Provider request IDs đã được phép chia sẻ.
-5. **Hành trình nào?** Người dùng không thể hoàn tất việc gì, dữ liệu nào đang pending/UNKNOWN.
-6. **Đã kiểm tra gì?** DNS/connect/TLS/pool/upstream, release/config, các giả thuyết cạnh tranh.
-7. **Cần vendor làm gì?** Xác nhận receipt, điều tra request IDs, kiểm tra quota/region, đề xuất mitigation và hẹn mốc cập nhật.
+1. **What is affected?** API, method, product, account, region, tenant.
+2. **When?** Start time, worst window, current time, timezone.
+3. **How bad?** Counts, rates, p95/p99, timeouts, 429/5xx, affected operations.
+4. **Which requests?** Shareable provider request IDs.
+5. **Which journeys?** What users cannot complete; what data is pending/UNKNOWN.
+6. **What was already checked?** DNS/connect/TLS/pool/upstream, releases/configs, competing hypotheses.
+7. **What do we need from the vendor?** Confirm receipt, trace request IDs, check quotas/regions, propose mitigation, commit to an update time.
 
-### 1.2. Ticket không thay Incident Command
+### 1.2. A ticket does not replace Incident Command
 
-Vendor ticket là **một kênh công việc**. Incident Commander vẫn cần:
+A vendor ticket is **one workstream**. The Incident Commander still must:
 
-- Quản lý severity và tác động tổng thể;
-- Phân công người liên hệ vendor;
-- Giữ timeline/decision log chung;
-- Điều phối mitigation nội bộ;
-- Cập nhật stakeholder và khách hàng;
-- Xác nhận recovery bằng nguồn đo của tổ chức.
+- Manage severity and overall impact;
+- Assign the vendor point of contact;
+- Maintain a shared timeline/decision log;
+- Coordinate internal mitigations;
+- Update stakeholders and customers;
+- Verify recovery using internal measurements.
 
-Không để mọi kỹ sư cùng gửi ticket riêng hoặc yêu cầu vendor đổi cấu hình trái ngược nhau.
+Never let multiple engineers file separate tickets or ask the vendor for conflicting config changes.
 
-## 2. Vai trò khi phối hợp với nhà cung cấp
+## 2. Roles when coordinating with providers
 
-| Vai trò | Trách nhiệm | Không nên làm thay |
+| Role | Responsibilities | Should NOT substitute for |
 | --- | --- | --- |
-| **Incident Commander (IC)** | Severity, mục tiêu ứng phó, ưu tiên, escalation và nhịp cập nhật | Không tự suy root cause chỉ từ ticket |
-| **Vendor Liaison** | Mở/duy trì case, gửi evidence, theo dõi support owner/ETA/checkpoint | Không tự chấp nhận thay đổi rủi ro kỹ thuật/nghiệp vụ |
-| **Technical Lead** | Phân tích request path, log/trace, giả thuyết và phương án mitigation | Không để vendor case làm dừng điều tra nội bộ |
-| **Service Owner / On-call** | User impact, SLI, affected cohorts, trạng thái dịch vụ | Không chỉ gửi ảnh dashboard thiếu định nghĩa |
-| **Data/Business Owner** | Transaction state, consistency, financial/booking risk | Không kết luận giao dịch thất bại từ client timeout |
-| **Security/Privacy** | Phạm vi dữ liệu được phép chia sẻ, redaction, kênh truyền | Không để bí mật/token vào ticket công khai |
-| **Communications Lead** | Thông điệp nội bộ, khách hàng, đối tác | Không công bố giả thuyết thành sự thật |
-| **Scribe** | Timeline, ticket ID, request IDs, quyết định và handoff | Không lưu dữ liệu nhạy cảm không cần thiết |
+| **Incident Commander (IC)** | Severity, response goals, priorities, escalation, update cadence | Never infer root cause from a ticket alone |
+| **Vendor Liaison** | Open/maintain case, send evidence, track support owner/ETA/checkpoints | Never unilaterally accept technical/business risks |
+| **Technical Lead** | Analyze request path, logs/traces, hypotheses, mitigation plans | Never halt internal investigation waiting on vendor cases |
+| **Service Owner / On-call** | User impact, SLIs, affected cohorts, service state | Never send dashboard screenshots missing definitions |
+| **Data/Business Owner** | Transaction states, consistency, financial/booking risks | Never assume client timeouts equal failed transactions |
+| **Security/Privacy** | Shareable data scope, redaction, approved transfer channels | Never let secrets/tokens leak into public tickets |
+| **Communications Lead** | Internal, customer, and partner messaging | Never publish hypotheses as confirmed facts |
+| **Scribe** | Timeline, ticket IDs, request IDs, decisions, handoffs | Never retain unnecessary sensitive data |
 
-### 2.1. Một đầu mối, nhiều workstream
+### 2.1. One primary liaison, parallel technical depth
 
-Vendor Liaison là **đầu mối trao đổi chính**, không có nghĩa chỉ một người được phân tích. Technical Lead có thể trao đổi trực tiếp trong bridge với vendor engineer khi Liaison/IC biết, nhưng mọi yêu cầu, câu trả lời, thay đổi và quyết định cần được ghi vào incident record chung.
+Vendor Liaison is the **primary coordination point**, not the sole technical analyst. Technical Lead can speak directly with vendor engineers on a bridge with Liaison/IC visibility, provided all requests, replies, changes, and decisions flow back into the shared incident record.
 
-### 2.2. Thẩm quyền và trách nhiệm
+### 2.2. Authority and accountability
 
-- Vendor có thể quyết định thay đổi hạ tầng do vendor quản lý.
-- Tổ chức sử dụng dịch vụ quyết định thay đổi consumer, traffic, dữ liệu, fallback hoặc thông điệp khách hàng theo policy nội bộ.
-- IC điều phối và escalation; không mặc nhiên có quyền chấp nhận rủi ro tài chính, bảo mật hay dữ liệu.
-- Security/Legal/Procurement có thể cần tham gia khi yêu cầu chia sẻ dữ liệu, nghĩa vụ hợp đồng hoặc phạm vi hỗ trợ thay đổi.
+- The vendor decides changes inside vendor-managed infrastructure.
+- The consuming organization decides consumer, traffic, data, fallback, and customer-messaging changes under internal policy.
+- IC coordinates and escalates; IC does not automatically accept financial, security, or data risks.
+- Security/Legal/Procurement may join when data-sharing rules, contract duties, or support tiers come into play.
 
-## 3. Chuỗi bằng chứng từ người dùng tới vendor
+## 3. Evidence chain from user to vendor
 
-Một lỗi có thể đi qua nhiều lớp trước khi tới nhà cung cấp:
+A failure can traverse many layers before hitting a provider:
 
 ~~~mermaid
 flowchart LR
@@ -106,177 +106,177 @@ flowchart LR
     B -.-> D["Business ledger / state"]
 ~~~
 
-Mỗi lớp có thể tạo một loại mã tham chiếu khác nhau:
+Each layer generates distinct identifiers:
 
-- incident_id: định danh incident nội bộ;
-- business_operation_id: định danh một ý định nghiệp vụ;
-- request_id/correlation_id: định danh request xuyên các service;
-- trace_id/span_id: định danh trace và một đoạn xử lý;
-- provider_request_id: mã provider dùng tra cứu phía vendor;
-- transaction_id/payment_reference: mã giao dịch nghiệp vụ;
-- support_case_id: mã ticket/case do vendor cấp.
+- `incident_id`: internal incident identifier;
+- `business_operation_id`: identifier for one business intent;
+- `request_id`/`correlation_id`: request ID across services;
+- `trace_id`/`span_id`: distributed trace and segment IDs;
+- `provider_request_id`: vendor-side lookup ID;
+- `transaction_id`/`payment_reference`: business transaction ID;
+- `support_case_id`: vendor support ticket/case ID.
 
-**Không coi các ID này là hoán đổi được.** trace_id nội bộ có thể không tồn tại trong hệ thống vendor; provider request ID có thể chỉ được trả ở header hoặc response body. Cần lưu mapping giữa các ID thay vì gửi một chuỗi không giải thích.
+**Never treat these IDs as interchangeable.** Internal `trace_id`s may not exist in vendor systems; provider request IDs may appear only in headers or bodies. Store explicit mappings between IDs instead of pasting unexplained strings.
 
-## 4. Facts, hypotheses, unknowns và yêu cầu hỗ trợ
+## 4. Separating facts, hypotheses, unknowns, and requests
 
-Ticket nên tách bốn nhóm:
+Tickets should separate four buckets:
 
-| Nhóm | Ý nghĩa | Ví dụ |
+| Group | Meaning | Example |
 | --- | --- | --- |
-| **Fact** | Điều đã quan sát và có nguồn | 37 request của endpoint X trả 504 tại gateway trong cửa sổ đã nêu |
-| **Hypothesis** | Giải thích đang được kiểm tra | Có thể provider response chậm ở region A |
-| **Unknown** | Chưa có đủ dữ liệu | Chưa biết request đã được provider commit hay chưa |
-| **Request** | Hành động cần vendor hỗ trợ | Tra provider reference IDs và xác nhận receive/process status |
+| **Fact** | Observed with verified source | 37 calls to endpoint X returned 504 at gateway in stated window |
+| **Hypothesis** | Explanation under investigation | Provider responses may be slow in region A |
+| **Unknown** | Insufficient data yet | Uncertain whether requests committed at provider |
+| **Request** | Action needed from vendor | Look up provider reference IDs and confirm receive/process status |
 
-### 4.1. Viết mức độ chắc chắn
+### 4.1. Expressing confidence accurately
 
-Nên dùng:
+Prefer:
 
-- **Confirmed:** Có nguồn trực tiếp và định nghĩa rõ.
-- **Observed:** Đã thấy trong telemetry, chưa chứng minh nguyên nhân.
-- **Consistent with:** Dữ liệu phù hợp một giả thuyết nhưng chưa loại trừ giả thuyết khác.
-- **Not observed:** Không thấy trong nguồn/đường đo cụ thể, không đồng nghĩa không xảy ra.
-- **Unknown / not verified:** Chưa có khả năng xác nhận.
+- **Confirmed:** Direct source and clear definition.
+- **Observed:** Seen in telemetry, causation unproven.
+- **Consistent with:** Fits one hypothesis without ruling out others.
+- **Not observed:** Absent in specific telemetry/path—not proof it never happened.
+- **Unknown / not verified:** Cannot currently confirm.
 
-Tránh viết “vendor đã gây outage” khi bằng chứng mới chỉ là client timeout. Viết “client ghi nhận response timeout sau khi gửi request; chúng tôi cần vendor xác nhận request có được nhận/xử lý không” sẽ chính xác hơn và mở ra phép kiểm tra cụ thể.
+Avoid writing “vendor caused an outage” when evidence shows only client timeouts. Write “client recorded response timeouts after sending requests; we need the vendor to confirm whether requests were received/processed”—that is accurate and drives a concrete check.
 
-### 4.2. Một nhận định cần có nguồn và phạm vi
+### 4.2. Every key claim needs source and scope
 
-Mỗi claim quan trọng nên kèm:
+Attach to every important statement:
 
 **claim → source → time window → scope → sample/count → limitation**.
 
-Ví dụ: “p99 authorize tăng” cần nêu metric được đo ở đâu (client adapter hay provider), endpoint/method, region/account, cửa sổ, sample count và cách xử lý timeout/sampling. Không chỉ chụp một biểu đồ rồi gửi mà không giải thích.
+For instance, “authorize p99 rose” must state where measured (client adapter vs. provider), endpoint/method, region/account, window, sample count, and timeout/sampling handling. Never paste a bare chart screenshot without context.
 
-## 5. Evidence pack tối thiểu
+## 5. Minimum evidence pack
 
-Một gói bằng chứng tốt có thể chia thành các nhóm sau:
+A well-structured evidence pack covers:
 
-| Nhóm | Nội dung | Mục đích |
+| Section | Contents | Purpose |
 | --- | --- | --- |
-| **Incident identity** | Internal incident ID, severity, service owner, Vendor Liaison | Liên kết các kênh |
-| **Vendor scope** | Product/API, endpoint/method, account/tenant, region, environment | Tìm đúng hệ thống vendor |
-| **Time** | First observed, last observed, windows, timezone, clock source | Khoanh vùng telemetry |
-| **Impact** | Journey, eligible operations, failed/slow/pending, customer scope | Ưu tiên theo hậu quả |
-| **Identifiers** | Provider request IDs, correlation IDs, trace refs, transaction refs đã lọc | Tra cứu request cụ thể |
-| **Latency/errors** | p50/p95/p99, histogram/threshold, 429/5xx/timeouts, sample count | Mô tả dạng suy giảm |
-| **Client path** | DNS/connect/TLS/pool/queue/upstream timing, SDK/config version | Phân biệt local và upstream |
-| **Data safety** | UNKNOWN, duplicate risk, callback/backlog, reconciliation owner | Ngăn side effects |
-| **Changes** | Release/config/secret/cert/routing changes gần thời điểm | Tìm thay đổi tương quan |
-| **Tests** | Synthetic/canary, region comparison, reproduction steps | Kiểm tra giả thuyết |
-| **Actions requested** | Câu hỏi và việc cần vendor thực hiện | Tránh ticket chỉ kể triệu chứng |
+| **Incident identity** | Internal incident ID, severity, service owner, Vendor Liaison | Links cross-team channels |
+| **Vendor scope** | Product/API, endpoint/method, account/tenant, region, environment | Locates exact vendor system |
+| **Time** | First observed, last observed, windows, timezone, clock source | Scopes telemetry queries |
+| **Impact** | Journey, eligible operations, failed/slow/pending, customer scope | Prioritizes by consequence |
+| **Identifiers** | Redacted provider request IDs, correlation IDs, trace refs, transaction refs | Traces specific requests |
+| **Latency/errors** | p50/p95/p99, histogram/thresholds, 429/5xx/timeouts, sample counts | Describes degradation profile |
+| **Client path** | DNS/connect/TLS/pool/queue/upstream timings, SDK/config version | Separates local from upstream |
+| **Data safety** | UNKNOWNs, duplicate risk, callbacks/backlogs, reconciliation owner | Prevents harmful side effects |
+| **Changes** | Nearby release/config/secret/cert/routing changes | Spots correlated changes |
+| **Tests** | Synthetics/canaries, regional comparisons, reproduction steps | Tests hypotheses |
+| **Actions requested** | Specific questions and tasks for the vendor | Avoids symptom-only tickets |
 
-### 5.1. Tách evidence chính và phụ lục
+### 5.1. Separate summary from appendices
 
-Phần đầu ticket nên có **tóm tắt một trang**: impact, time, scope, top metrics, request IDs đại diện và các câu hỏi. Log/trace dài, CSV, hình biểu đồ và bảng request references nằm trong phụ lục qua kênh được duyệt. Vendor support cần tìm thấy tín hiệu chính trong vài phút, không phải đọc hàng nghìn dòng log để hiểu incident.
+Put a **one-page summary** at the top of the ticket: impact, time, scope, top metrics, representative request IDs, and concrete questions. Place long logs/traces, CSVs, charts, and full reference tables in appendices via approved channels. Support engineers should grasp key signals within minutes rather than wading through thousands of log lines.
 
-### 5.2. Không gửi mọi dữ liệu mình có
+### 5.2. Do not dump all data you have
 
-Chỉ gửi dữ liệu **cần thiết để vendor xác minh**. Nhiều log hơn không tự động tốt hơn; dữ liệu dư thừa có thể lộ PII, secret, payload thanh toán hoặc làm support khó tìm request có giá trị.
+Share only what is **necessary for vendor verification**. More logs are not automatically better; excess data risks leaking PII, secrets, or payment payloads and buries high-signal references.
 
-## 6. Request ID và correlation ID
+## 6. Request IDs and correlation IDs
 
-### 6.1. ID nào do ai tạo?
+### 6.1. Who generates which ID?
 
-| ID | Thường do ai tạo? | Phạm vi |
+| ID | Typically generated by | Scope |
 | --- | --- | --- |
-| Internal incident ID | Incident tooling / tổ chức | Một sự cố |
-| Business operation ID | Hệ thống nghiệp vụ | Một ý định |
-| Client request/correlation ID | Gateway/service/client | Một request hoặc chuỗi request theo contract |
-| Trace ID | Tracing instrumentation | Một distributed trace |
-| Span ID | Tracing instrumentation | Một span trong trace |
-| Provider request ID | Vendor/provider | Một request họ nhận diện |
-| Transaction/reference ID | Vendor hoặc business ledger | Một giao dịch |
-| Support case/ticket ID | Vendor support | Một yêu cầu hỗ trợ |
+| Internal incident ID | Incident tooling / organization | One incident |
+| Business operation ID | Business application | One intent |
+| Client request/correlation ID | Gateway/service/client | One request or chain per contract |
+| Trace ID | Tracing instrumentation | One distributed trace |
+| Span ID | Tracing instrumentation | One span in a trace |
+| Provider request ID | Vendor/provider | One request they recognize |
+| Transaction/reference ID | Vendor or business ledger | One business transaction |
+| Support case/ticket ID | Vendor support | One support request |
 
-### 6.2. Thu thập provider reference
+### 6.2. Capturing provider references
 
-Tùy contract, provider reference có thể nằm trong:
+Depending on contract, provider references live in:
 
-- HTTP response header;
-- JSON response body;
-- Webhook event;
-- Portal/API tra cứu giao dịch;
-- Response từ gateway/proxy của vendor.
+- HTTP response headers;
+- JSON response bodies;
+- Webhook events;
+- Transaction lookup portals/APIs;
+- Vendor gateway/proxy responses.
 
-Ghi rõ **tên trường, nguồn, thời điểm và quan hệ với internal operation ID**. Nếu request timeout trước khi nhận response, có thể không có provider reference; ghi NOT_RECEIVED hoặc UNKNOWN, không tự tạo ID giả.
+Record **field name, source, timestamp, and mapping to internal operation ID**. If requests time out before any reply arrives, no provider reference may exist; mark `NOT_RECEIVED` or `UNKNOWN` rather than inventing fake IDs.
 
-### 6.3. Không thay ID bằng thông tin cá nhân
+### 6.3. Never substitute personal data for IDs
 
-Không gửi email, số điện thoại, tên người dùng, số thẻ, bearer token hoặc toàn bộ payload chỉ để vendor tìm request. Hỏi vendor **trường reference tối thiểu nào đủ tra cứu**; ưu tiên opaque reference và secure channel.
+Never send emails, phone numbers, names, card numbers, bearer tokens, or full payloads just to help a vendor find requests. Ask the vendor **which minimal opaque reference suffices for lookup** and transmit via secure channels.
 
-### 6.4. Bảng mapping mẫu
+### 6.4. Sample mapping table
 
 | Internal operation | Attempt | Internal trace | Provider reference | Outcome |
 | --- | --- | --- | --- | --- |
-| op-7f2a | 1 | trace-a91 | req-v-102 | 504 at gateway; provider state unknown |
-| op-7f2a | 2 | trace-b14 | req-v-118 | 200 / authorized |
-| op-91c0 | 1 | trace-c77 | Not received | Connect timeout before send, per client evidence |
+| `op-7f2a` | 1 | `trace-a91` | `req-v-102` | 504 at gateway; provider state unknown |
+| `op-7f2a` | 2 | `trace-b14` | `req-v-118` | 200 / authorized |
+| `op-91c0` | 1 | `trace-c77` | Not received | Connect timeout before send, per client evidence |
 
-Các ID trong bảng là **giả định minh họa**, không phải mã thật. Khi gửi vendor, dùng ID thực được phép chia sẻ và lưu mapping đầy đủ trong incident record có phân quyền.
+IDs here are **illustrative placeholders**, not real identifiers. In live incidents, share only approved IDs while storing the full map inside access-controlled incident records.
 
-## 7. Timestamp, timezone và cửa sổ quan sát
+## 7. Timestamps, timezones, and observation windows
 
-Timestamp sai hoặc thiếu timezone có thể khiến vendor tìm nhầm log, đặc biệt khi nhiều hệ thống dùng UTC, local time hoặc timestamp từ client.
+Wrong timestamps or missing timezones send vendors searching the wrong logs, especially across UTC, local time, and client clocks.
 
-### 7.1. Cách ghi thời gian
+### 7.1. Formatting time
 
-Ưu tiên ISO 8601 kèm offset hoặc UTC rõ ràng, ví dụ:
+Prefer ISO 8601 with explicit offset or UTC, e.g.:
 
 ~~~text
 2026-12-01T03:14:25.482Z
 2026-12-01T10:14:25.482+07:00
 ~~~
 
-Hai dòng trên biểu diễn cùng một thời điểm theo UTC và UTC+07:00. Trong ticket, ghi **timezone và độ chính xác**; không gửi 10:14 mà không nói múi giờ/ngày.
+Both lines denote the exact same instant in UTC and UTC+07:00. Always state **timezone and precision** in tickets—never write “10:14” without date or timezone.
 
-### 7.2. Cần nhiều mốc
+### 7.2. Multiple milestones needed
 
-- **First observed:** Thời điểm đầu tiên có bằng chứng suy giảm.
-- **Last observed:** Thời điểm gần nhất có bằng chứng.
-- **Peak window:** Khoảng xấu nhất hoặc có nhiều request references.
-- **Change window:** Thời điểm deploy/config/rotation gần incident.
-- **Recovery window:** Khi tín hiệu bắt đầu cải thiện và khi user journey xác nhận.
-- **Sample interval:** Cửa sổ aggregation của metrics.
+- **First observed:** Earliest evidence of degradation.
+- **Last observed:** Most recent evidence.
+- **Peak window:** Worst interval or window rich in request references.
+- **Change window:** Nearby deploy/config/rotation timestamps.
+- **Recovery window:** When signals improved and user journeys verified.
+- **Sample interval:** Metrics aggregation window.
 
-### 7.3. Đồng bộ clock
+### 7.3. Clock synchronization
 
-Client, gateway, container, host và vendor có thể lệch clock. Ghi nguồn timestamp (application, proxy, browser, provider portal), độ chính xác nếu biết, và clock synchronization health. Khi so sánh hai log, cần tính clock skew. **Không kết luận thứ tự nhân quả từ hai timestamp gần nhau nếu clock chưa được kiểm tra.**
+Clients, gateways, containers, hosts, and vendors can experience clock skew. Record timestamp source (app, proxy, browser, provider portal), precision if known, and clock-sync health. Account for skew when comparing logs across systems. **Never infer causal order from two close timestamps without checking clock sync.**
 
-### 7.4. Khoảng thời gian nên đủ hẹp nhưng có ngữ cảnh
+### 7.4. Keep windows tight yet contextual
 
-Gửi peak window để vendor truy vấn request nhanh, kèm baseline trước đó và thời gian sau đó để thấy thay đổi. Một khoảng “từ sáng đến giờ” quá rộng; một timestamp đơn lẻ có thể quá hẹp. Dùng request IDs đại diện để thu hẹp khi cần.
+Give the peak window for fast log queries, plus a pre-incident baseline and post-change window to highlight shifts. “Since this morning” is too broad; one isolated second may be too narrow. Anchor windows with representative request IDs.
 
-## 8. Xác định đúng vendor scope
+## 8. Pinpointing the exact vendor scope
 
-Một nhà cung cấp có thể có nhiều sản phẩm, endpoint, region, tenant, account, API version và service tier. “API của vendor lỗi” chưa đủ để route tới đội đúng.
+A vendor often runs multiple products, endpoints, regions, tenants, accounts, API versions, and tiers. “Vendor API is broken” fails to route to the right team.
 
-| Trường | Ví dụ mô tả | Lưu ý |
+| Field | Example description | Notes |
 | --- | --- | --- |
-| Product/service | Payment authorization API | Tên sản phẩm theo hợp đồng/portal |
-| Environment | Production / sandbox | Không trộn test với production |
+| Product/service | Payment authorization API | Product name per contract/portal |
+| Environment | Production / sandbox | Never mix test with production |
 | API version | v2 / specific contract version | Version header/path |
-| Endpoint/method | POST /authorizations | Che thông tin host nội bộ nếu không cần |
-| Account/merchant/tenant | Account alias hoặc ID được phép chia sẻ | Không gửi secret/key |
-| Region/zone/POP | Region/POP có tác động | Dùng tên region chính xác |
-| Operation type | authorize, capture, refund, query | Các operation có SLA/semantics khác nhau |
-| Client/SDK version | Adapter build/config version | Giúp phát hiện regression |
-| Network egress | NAT/source region hoặc egress identity | Chia sẻ theo policy và mức cần thiết |
+| Endpoint/method | `POST /authorizations` | Mask internal hostnames if unneeded |
+| Account/merchant/tenant | Shareable account alias or ID | Never send secrets/keys |
+| Region/zone/POP | Affected region/POP | Use exact vendor region names |
+| Operation type | authorize, capture, refund, query | Operations carry distinct SLAs/semantics |
+| Client/SDK version | Adapter build/config version | Helps spot regressions |
+| Network egress | NAT/source region or egress identity | Share per policy and need-to-know |
 
-### 8.1. Một account có thể dùng chung quota
+### 8.1. One account may share quotas
 
-Nếu nhiều service/tenant dùng cùng merchant account hoặc API key, vendor có thể áp rate limit ở account scope. Cần ghi **scope đã xác minh hoặc đang nghi ngờ**, và hỏi vendor xác nhận. Không gửi key bí mật để chứng minh account.
+If multiple services/tenants share one merchant account or API key, vendor rate limits apply at account scope. State **verified or suspected scope** and ask the vendor to confirm—without ever sending secret keys to identify the account.
 
-### 8.2. Phân biệt vùng người dùng và vùng provider
+### 8.2. Distinguish user region from provider region
 
-Người dùng ở region A không nhất thiết request được xử lý tại provider region A. Ghi riêng **client origin, egress region, provider endpoint/region/POP** nếu quan sát được. Nếu không biết, ghi UNKNOWN thay vì suy từ địa chỉ IP hoặc hostname.
+Users in region A do not guarantee requests processed in provider region A. Record **client origin, egress region, and provider endpoint/region/POP** separately when observable. If unknown, write `UNKNOWN` rather than guessing from IP addresses or hostnames.
 
-## 9. Đo latency và lỗi ở đúng pha
+## 9. Measuring latency and errors at the right phase
 
-Vendor cần biết request chậm **trước khi tới họ, trong xử lý của họ hay khi response quay lại**.
+Vendors need to see whether requests slowed **before reaching them, inside their processing, or on the return path**.
 
-### 9.1. Phân rã thời gian
+### 9.1. Phase decomposition
 
 ~~~mermaid
 flowchart LR
@@ -290,73 +290,73 @@ flowchart LR
     H --> I["Business outcome"]
 ~~~
 
-Sơ đồ là một đường tuần tự đơn giản. Trong trace thật, connection có thể được reuse, pha có thể chồng lấn và một số bước chạy song song. Chỉ cộng duration khi span boundaries không chồng lấn và cùng đo một operation.
+This depicts a simplified sequential path. Real traces may reuse connections, overlap phases, and run steps concurrently. Sum durations only when span boundaries are non-overlapping and measure the same operation.
 
-### 9.2. Các số đo nên có
+### 9.2. Measurements to include
 
-| Metric | Đo ở đâu | Ý nghĩa |
+| Metric | Measured where | Meaning |
 | --- | --- | --- |
-| Pool acquisition wait | Client/adapter | Chờ tài nguyên nội bộ trước request |
-| DNS duration | Resolver/client | Phân giải hostname |
-| Connect/TLS duration | Client/network | Thiết lập transport |
-| Time to first byte (TTFB) | Client | Thời gian tới byte đầu tiên, gồm nhiều pha |
-| Upstream service duration | Vendor nếu cung cấp | Thời gian vendor xử lý theo định nghĩa họ |
-| Total client duration | Client | Tổng thời gian quan sát được |
-| Business completion time | Application/data | Khi kết quả nghiệp vụ được xác nhận |
-| Queue age | Broker/consumer | Tuổi công việc chưa hoàn tất |
+| Pool acquisition wait | Client/adapter | Waiting on internal pool before sending |
+| DNS duration | Resolver/client | Hostname resolution |
+| Connect/TLS duration | Client/network | Transport establishment |
+| Time to first byte (TTFB) | Client | Wait until first response byte (spans multiple phases) |
+| Upstream service duration | Vendor if supplied | Vendor processing under their definition |
+| Total client duration | Client | Total end-to-end client observation |
+| Business completion time | Application/data | When business outcome confirmed |
+| Queue age | Broker/consumer | Age of uncompleted async work |
 
-**Client total duration không đồng nghĩa provider processing time.** Cần hỏi vendor định nghĩa metric của họ bắt đầu/kết thúc ở đâu, có loại queue/network/edge time nào không.
+**Client total duration does not equal provider processing time.** Ask the vendor where their timing metrics start and stop, and whether queueing/network/edge times are excluded.
 
-### 9.3. Percentiles phải kèm mẫu và cửa sổ
+### 9.3. Pair percentiles with sample counts and windows
 
-Ghi p50/p95/p99, histogram bucket/threshold, sample count, aggregation window và cohort. Không cộng p99 của các hop; không lấy trung bình p99 các region để suy p99 tổng. Khi volume thấp, nêu giới hạn thống kê và bổ sung request examples/synthetic đã duyệt.
+Supply p50/p95/p99, histogram buckets/thresholds, sample counts, aggregation windows, and cohorts. Never sum hop p99s or average regional p99s. When volume is low, note statistical limits and add representative request samples or approved synthetics.
 
-### 9.4. Timeout và error origin
+### 9.4. Timeouts and error origins
 
-Phân biệt:
+Separate:
 
-- Client tự hết deadline;
-- Gateway/proxy trả 504;
-- Provider trả response 504;
+- Client deadline expired locally;
+- Gateway/proxy emitted 504;
+- Provider returned HTTP 504;
 - Load balancer reset;
-- DNS/connect/TLS thất bại trước send;
-- Request đã gửi nhưng response không quan sát được.
+- DNS/connect/TLS failed before send;
+- Request sent yet response unobserved.
 
-Ghi **status source/origin** nếu xác định được. 504 trong access log client không tự chứng minh backend provider đã trả 504.
+Record **`status source/origin`** wherever determinable. A 504 in client access logs does not prove the provider backend returned 504.
 
-## 10. Đo tác động bằng hành trình nghiệp vụ
+## 10. Measuring impact via business journeys
 
-Vendor có thể thấy API uptime cao, nhưng tổ chức vẫn chịu ảnh hưởng nếu request chậm quá deadline hoặc kết quả cuối chưa ghi vào hệ thống.
+A vendor may see high API uptime while your users fail due to deadlines or uncommitted results.
 
-### 10.1. Từ API tới user outcome
+### 10.1. From API to user outcome
 
-Ví dụ payment:
+Payment example:
 
-1. Người dùng bấm thanh toán.
-2. Checkout tạo logical operation.
-3. Adapter gửi authorize request.
-4. Provider có thể chấp thuận/decline/pending.
-5. Hệ thống ghi payment/order state.
-6. Người dùng thấy kết quả và nhận hướng dẫn phù hợp.
+1. User clicks pay.
+2. Checkout creates a logical operation.
+3. Adapter sends authorize request.
+4. Provider approves, declines, or pends.
+5. System persists payment/order state.
+6. User sees outcome and guidance.
 
-Một API trả 200 ở bước 4 chưa chắc bước 5/6 hoàn tất. Ngược lại, client timeout ở bước 3/4 chưa chứng minh provider chưa commit.
+HTTP 200 at step 4 does not guarantee steps 5/6 finished. Client timeout at step 3/4 does not prove the provider skipped committing.
 
-### 10.2. Mô tả impact định lượng
+### 10.2. Quantifying impact
 
-Nên ghi:
+Include:
 
-- Số **logical operations** hợp lệ trong cửa sổ;
-- Số và tỷ lệ hoàn tất đúng hạn;
-- Số timeout/slow/pending/UNKNOWN/duplicate;
-- p50/p95/p99 và số mẫu;
+- Count of eligible **logical operations** in the window;
+- Count and share completed accurately on time;
+- Counts of timeouts/slow/pending/UNKNOWN/duplicates;
+- p50/p95/p99 and sample counts;
 - Affected tenants/regions/methods/operation types;
-- Baseline tương đương trước incident;
-- Số khách hàng hoặc giao dịch ước tính, phương pháp tính;
-- Tác động về tiền, dữ liệu, quyền, lịch hoặc nghĩa vụ khách hàng.
+- Comparable pre-incident baseline;
+- Estimated affected customers/transactions and calculation method;
+- Financial, data, permission, booking, or contractual consequences.
 
-Không lấy attempts làm số khách. Không ước tính doanh thu mất bằng cách nhân toàn bộ timeout với giá trị trung bình đơn hàng mà không xét retry, completion muộn và traffic mix.
+Never treat attempts as customer counts. Never compute lost revenue by multiplying raw timeouts by average order value without accounting for retries, delayed completions, and traffic mix.
 
-### 10.3. Mẫu mô tả impact ngắn
+### 10.3. Short impact summary example
 
 ~~~text
 Observed impact (internal measurement):
@@ -371,235 +371,235 @@ Observed impact (internal measurement):
 - Data risk: no duplicate confirmed at this checkpoint; reconciliation ongoing
 ~~~
 
-Số liệu trên **chỉ minh họa**. Khi dùng thật, phải tính từ nguồn được xác minh, định nghĩa denominator, timezone và cohort rõ ràng.
+Numbers above are **illustrative only**. In practice, derive from verified sources with explicit denominators, timezones, and cohorts.
 
-## 11. Log, trace và dữ liệu nhạy cảm
+## 11. Logs, traces, and sensitive data
 
-Vendor thường cần đủ ngữ cảnh để tìm request, nhưng log có thể chứa thông tin cá nhân, bí mật xác thực, dữ liệu thanh toán hoặc payload nghiệp vụ. Trước khi gửi, xác định **dữ liệu nào thật sự cần thiết**, ai được phép xem và kênh nào được phê duyệt.
+Vendors often need context to locate requests, yet logs may hold PII, auth secrets, payment details, or sensitive business payloads. Before sending, determine **what is strictly necessary**, who may view it, and which channel is approved.
 
-### 11.1. Những trường cần rà soát
+### 11.1. Fields to scrub
 
-| Loại dữ liệu | Cách xử lý trước khi chia sẻ |
+| Data category | Handling before sharing |
 | --- | --- |
-| Bearer token, API key, client secret, private key | Không gửi; loại bỏ hoàn toàn, không chỉ che một phần |
-| Cookie/session ID | Loại bỏ hoặc thay bằng reference an toàn |
-| Số thẻ, CVV, account credential | Không gửi qua ticket; dùng provider reference đã được phép |
-| Email, số điện thoại, tên, địa chỉ | Mask/pseudonymize nếu không cần cho điều tra |
-| Nội dung message/payload | Chỉ gửi trường tối thiểu đã duyệt; loại bỏ PII |
-| Internal hostname/IP/topology | Chia sẻ khi thực sự cần và đúng phạm vi |
-| Database query/record | Loại bỏ giá trị nhạy cảm; dùng query fingerprint/sample đã duyệt |
-| Trace baggage/custom attributes | Kiểm tra có vô tình mang token, user ID hoặc payload không |
-| Screenshot | Kiểm tra tab, URL, tooltip, clipboard, notification và dữ liệu ngoài vùng lỗi |
+| Bearer tokens, API keys, client secrets, private keys | Never send; strip completely, never merely partially mask |
+| Cookies/session IDs | Remove or swap with safe references |
+| Card numbers, CVVs, account credentials | Never send via tickets; use approved provider references |
+| Emails, phone numbers, names, addresses | Mask/pseudonymize unless required for investigation |
+| Message/payload contents | Send only approved minimal fields; strip PII |
+| Internal hostnames/IPs/topology | Share only when strictly needed and within policy |
+| Database queries/records | Strip sensitive values; use approved query fingerprints/samples |
+| Trace baggage/custom attributes | Audit against accidental tokens, user IDs, or payloads |
+| Screenshots | Check tabs, URLs, tooltips, clipboards, notifications, and off-focus regions |
 
-### 11.2. Redaction phải giữ được giá trị chẩn đoán
+### 11.2. Redaction must preserve diagnostic utility
 
-Redaction tốt thay giá trị nhạy cảm bằng placeholder ổn định theo từng mẫu, ví dụ CUSTOMER_A hoặc TOKEN_REDACTED, để vendor hiểu các trường có liên quan mà không biết giá trị thật. Nếu cần liên kết cùng một đối tượng qua nhiều log, dùng **pseudonymous reference** được tạo theo chính sách nội bộ; không tự băm PII bằng thuật toán yếu rồi gửi.
+Good redaction replaces sensitive values with consistent per-sample placeholders like `CUSTOMER_A` or `TOKEN_REDACTED` so the vendor still sees correlations without real values. When linking the same entity across logs, use **pseudonymous references** generated per internal policy—never weak ad-hoc hashes of PII.
 
-### 11.3. Kiểm tra trước khi upload
+### 11.3. Pre-upload verification
 
-1. Tìm secrets bằng scanner/secret detection đã được tổ chức chấp thuận.
-2. Xem thủ công các trường nhạy cảm và file đính kèm.
-3. Xác minh recipient, support portal, case visibility và quyền truy cập.
-4. Kiểm tra retention, data residency và kênh truyền theo hợp đồng.
-5. Ghi ai đã duyệt, phiên bản evidence pack và thời điểm chia sẻ.
-6. Nếu phát hiện đã lộ secret, xử lý như một security event theo policy; không chỉ xóa comment rồi coi như xong.
+1. Scan for secrets using organization-approved secret scanners.
+2. Manually inspect sensitive fields and attachments.
+3. Verify recipients, support portal, case visibility, and access lists.
+4. Confirm retention, data residency, and transfer channel per contract.
+5. Record who approved, evidence pack version, and share timestamp.
+6. If a secret leak is detected, treat it as a security event per policy—never just delete a comment and move on.
 
-### 11.4. Ticket công khai và ticket riêng tư
+### 11.4. Public vs. private tickets
 
-Một vendor có thể có **public community forum, standard support portal và secure support case** với quyền truy cập khác nhau. Không đăng provider request IDs, account details, trace/log hoặc dữ liệu khách hàng vào diễn đàn công khai. Nếu chưa biết mức bảo mật của case, hỏi vendor trước khi đính kèm dữ liệu chi tiết.
+A vendor may operate **public community forums, standard support portals, and secure support cases** with distinct visibility. Never post provider request IDs, account details, traces/logs, or customer data to public forums. If case confidentiality is unclear, ask the vendor before attaching granular evidence.
 
-## 12. Kênh truyền và kiểm soát phụ lục
+## 12. Transfer channels and attachment controls
 
-| Kênh | Khi phù hợp | Cần kiểm tra |
+| Channel | When appropriate | Verify |
 | --- | --- | --- |
-| Support portal đã xác thực | Ticket và attachment theo hợp đồng | Case visibility, MFA, authorized contacts |
-| Secure file transfer do vendor chỉ định | Log/trace lớn hoặc nhạy cảm đã duyệt | Expiry, access list, encryption, download audit |
-| Encrypted email theo policy | Trao đổi hạn chế khi portal không sẵn sàng | Recipient verification, key handling, retention |
-| Incident bridge có xác thực | Điều phối thời gian thực | Không chia sẻ secret qua chat/recording |
-| Public status/community page | Thông tin công khai, không nhạy cảm | Không đưa evidence riêng vào đó |
+| Authenticated support portal | Standard tickets and attachments per contract | Case visibility, MFA, authorized contacts |
+| Vendor-designated secure file transfer | Approved large or sensitive logs/traces | Expiry, access list, encryption, download audits |
+| Policy-compliant encrypted email | Limited exchanges when portal is down | Recipient identity, key handling, retention |
+| Authenticated incident bridge | Real-time coordination | Never paste secrets into chat/recordings |
+| Public status/community page | Non-sensitive public notices | Never post private evidence here |
 
-**Không dùng link chia sẻ mở công khai** chỉ để gửi log nhanh. Nếu vendor yêu cầu upload ngoài portal quen thuộc, xác minh kênh và người nhận qua contact/contract đã biết. Cảnh giác với yêu cầu cung cấp credential, MFA code hoặc full production payload qua email/chat.
+**Never use open public file-sharing links** for quick log uploads. If a vendor requests uploads outside familiar portals, verify the channel and recipient via known contractual contacts. Watch out for requests asking for credentials, MFA codes, or full production payloads via email/chat.
 
-## 13. Tạo bản tái hiện an toàn
+## 13. Creating safe reproductions
 
-Vendor có thể cần tái hiện lỗi để phân biệt regression, quota, endpoint và region. Tái hiện phải có **phạm vi, dữ liệu, tải và side effects được kiểm soát**.
+Vendors may need a reproduction to separate regressions, quotas, endpoints, and regions. Reproductions must have **controlled scope, data, load, and side effects**.
 
-### 13.1. Reproduction recipe nên ghi
+### 13.1. What a reproduction recipe should specify
 
-- Environment: production observation hay sandbox reproduction;
-- Endpoint/method/API version và operation type;
+- Environment: production observation vs. sandbox reproduction;
+- Endpoint/method/API version and operation type;
 - Client/SDK/build/config version;
-- Region/egress path và account alias được phép;
-- Request shape đã loại dữ liệu nhạy cảm;
-- Thời điểm/cửa sổ và số lần thử;
-- Expected result và observed result;
-- Correlation/provider references nếu có;
-- Điều kiện dừng, giới hạn tải và người giám sát.
+- Region/egress path and approved account alias;
+- Sanitized request shape;
+- Timestamps/windows and attempt counts;
+- Expected vs. observed results;
+- Correlation/provider references if available;
+- Stop conditions, load caps, and observer.
 
-### 13.2. Không tái hiện bằng cách gây tải thêm trong incident
+### 13.2. Never reproduce by adding load during an incident
 
-Không chạy load test, replay hàng loạt payment, gửi SMS thật, xóa dữ liệu hoặc làm hỏng DNS production để chứng minh lỗi khi chưa có phê duyệt. Nếu cần probe, dùng **synthetic/read-only request** có giới hạn, account test hoặc sandbox theo contract; ghi rõ probe có đi qua cùng đường xử lý với user traffic không.
+Never run load tests, bulk-replay payments, send real SMS, delete data, or break production DNS just to prove a fault without authorization. When probing, use bounded **synthetic/read-only requests**, test accounts, or sandboxes per contract, explicitly noting whether probes traverse the exact same path as user traffic.
 
-### 13.3. Reproduction không thành công không bác bỏ incident
+### 13.3. Failed reproduction does not refute an incident
 
-Vendor có thể không tái hiện được vì sự cố chỉ xảy ra theo account, POP, tenant, time window hoặc traffic peak. Ghi điều kiện đã thử và khác biệt với production. “Không tái hiện” là một kết quả có phạm vi, không phải bằng chứng rằng tác động chưa xảy ra.
+A vendor may fail to reproduce if the bug triggers only on specific accounts, POPs, tenants, time windows, or peak traffic. Document tested conditions and gaps relative to production. “Could not reproduce” is a scoped result, not proof the impact never happened.
 
-## 14. Cấu trúc một support case tốt
+## 14. Structuring a strong support case
 
-Ticket nên được viết để support engineer có thể **route, tìm request, hiểu impact và biết cần phản hồi gì**.
+Write tickets so support engineers can **route, locate requests, grasp impact, and know exactly what to answer**.
 
-### 14.1. Tiêu đề
+### 14.1. Subject line
 
-Mẫu:
+Template:
 
 **[PROD][SEV-2][Payment Authorization][region-a/account-alias] Elevated latency and gateway timeouts since 03:00 UTC**
 
-Tiêu đề có thể gồm environment, severity nội bộ, sản phẩm/operation, scope và symptom. Không đưa PII, secret hoặc kết luận root cause chưa xác minh vào subject.
+Include environment, internal severity, product/operation, scope, and symptom. Never put PII, secrets, or unproven root-cause claims in subject lines.
 
-### 14.2. Phần mở đầu
+### 14.2. Opening summary
 
-Trong 3–5 câu, nêu:
+In 3–5 sentences, state:
 
-1. Dịch vụ/hành trình bị ảnh hưởng;
-2. Thời điểm và vùng/account/endpoint;
-3. Mức ảnh hưởng và trạng thái hiện tại;
-4. Request IDs tiêu biểu;
-5. Hành động cụ thể cần vendor làm.
+1. Affected service/journey;
+2. Start time and region/account/endpoint;
+3. Impact magnitude and current status;
+4. Representative request IDs;
+5. Concrete actions requested from the vendor.
 
-### 14.3. Phần chi tiết
+### 14.3. Detailed sections
 
 1. Environment, product, API version, method;
 2. Time window, timezone, clock source;
-3. Baseline vs current metrics, sample count;
-4. Error/status origin và phase timings;
+3. Baseline vs. current metrics, sample counts;
+4. Error/status origin and phase timings;
 5. Provider request references, correlation mapping;
-6. Customer/business impact, pending/UNKNOWN;
+6. Customer/business impact, pending/UNKNOWNs;
 7. Client version, release/config changes;
-8. Tests/hypotheses và kết quả;
-9. Các bước nội bộ đã làm;
-10. Câu hỏi và yêu cầu hỗ trợ cụ thể;
-11. Người liên hệ và nhịp cập nhật;
-12. Phụ lục được duyệt, kênh secure.
+8. Tests/hypotheses and results;
+9. Internal steps already taken;
+10. Specific questions and support asks;
+11. Point of contact and update cadence;
+12. Approved appendices and secure channel references.
 
-## 15. Severity và priority của support case
+## 15. Incident severity vs. vendor support priority
 
-Severity nội bộ và priority support của vendor **không nhất thiết giống nhau**. Mỗi bên có định nghĩa, hợp đồng, giờ hỗ trợ và điều kiện riêng.
+Internal incident severity and vendor support priority **need not match**. Each organization defines its own criteria, contracts, support hours, and entitlements.
 
-### 15.1. Severity nội bộ
+### 15.1. Internal severity
 
-Tổ chức đánh giá dựa trên:
+Your organization assesses based on:
 
-- Hành trình thiết yếu có bị chặn hay không;
-- Số lượng/tỷ lệ người dùng và tenant;
-- Tác động tài chính, dữ liệu, bảo mật, an toàn hoặc tuân thủ;
-- Tốc độ lan rộng, khả năng tự phục hồi và phương án giảm thiểu;
-- Rủi ro giao dịch UNKNOWN, duplicate hoặc backlog quá hạn.
+- Whether critical journeys are blocked;
+- User and tenant counts/percentages;
+- Financial, data, security, safety, or compliance impact;
+- Propagation speed, self-healing likelihood, and mitigations;
+- Risk of UNKNOWN/duplicate transactions or expiring backlogs.
 
 ### 15.2. Vendor support priority
 
-Vendor có thể yêu cầu:
+The vendor may ask for:
 
-- Product/service đang dùng và service tier;
-- Production hay sandbox;
-- Scope và customer impact;
-- Mức suy giảm hoặc outage theo định nghĩa hợp đồng;
-- Workaround có sẵn hay không;
-- Contact được ủy quyền và số điện thoại bridge nếu điều khoản yêu cầu.
+- Product/service and tier;
+- Production vs. sandbox;
+- Scope and customer impact;
+- Degradation vs. outage under contract definitions;
+- Availability of workarounds;
+- Authorized contacts and bridge phone numbers if required by terms.
 
-Không tự chọn mức hỗ trợ cao nhất chỉ để được trả lời nhanh nếu điều kiện hợp đồng không đáp ứng. Cung cấp bằng chứng để vendor phân loại đúng, và **escalate qua account/support manager** nếu impact thực tế không được phản ánh.
+Never inflate to the highest priority tier just for faster replies if contractual criteria are unmet. Supply evidence for accurate triage and **escalate via your account/support manager** if true impact is under-classified.
 
-### 15.3. Mô tả impact không phóng đại
+### 15.3. Describing impact without exaggeration
 
-Thay vì “all customers cannot pay”, viết:
+Instead of “all customers cannot pay,” write:
 
-“Trong cửa sổ 15 phút, 17,7% logical prepaid checkout operations ở region A không hoàn tất đúng hạn; COD và subscription renewal chưa nằm trong phạm vi quan sát. Có 126 operation đang UNKNOWN cần kiểm tra trạng thái provider.”
+“Over a 15-minute window, 17.7% of logical prepaid checkout operations in region A missed their deadline; COD and subscription renewals were not observed to be affected. 126 operations are UNKNOWN requiring provider status checks.”
 
-Con số là ví dụ; cách viết giúp support hiểu phạm vi mà không gán outage toàn bộ dịch vụ.
+Numbers are examples; this phrasing conveys exact scope without misclaiming a total outage.
 
-## 16. Support entitlement, SLA và support response target
+## 16. Support entitlement, SLAs, and response targets
 
-SLA, SLO nội bộ, support response target và thời gian khôi phục là các khái niệm khác nhau.
+SLAs, internal SLOs, support response targets, and time to restore are distinct concepts.
 
-| Khái niệm | Thường mô tả | Không nên suy ra |
+| Concept | Typically describes | Never infer |
 | --- | --- | --- |
-| **Service SLA** | Cam kết dịch vụ theo hợp đồng và điều kiện đo | Mọi incident đều được bồi thường |
-| **Support response target** | Thời gian vendor phản hồi ban đầu theo tier/priority | Thời gian sửa xong |
-| **Support coverage** | Giờ/ngày/kênh hỗ trợ và phạm vi được mua | Mọi contact đều được xử lý 24/7 |
-| **SLO nội bộ** | Mục tiêu trải nghiệm của consumer | Vendor đã đồng ý mục tiêu đó |
-| **RTO/RPO** | Mục tiêu phục hồi/thất thoát dữ liệu theo thiết kế/contract | Đã đạt trong incident hiện tại |
-| **Incident ETA** | Ước tính tình hình nếu vendor cung cấp | Cam kết chắc chắn nếu chưa xác nhận |
+| **Service SLA** | Contractual service commitments and measurement terms | That every incident triggers compensation |
+| **Support response target** | Initial vendor reply time by tier/priority | Time to complete fix |
+| **Support coverage** | Hours/days/channels and purchased scope | 24/7 handling for every contact |
+| **Internal SLO** | Consumer's experience target | That the vendor agreed to that target |
+| **RTO/RPO** | Recovery/data-loss targets per design/contract | That they were met in the live incident |
+| **Incident ETA** | Situational estimate if vendor offers one | Guaranteed commitment unless confirmed |
 
-### 16.1. Biết rõ support tier trước incident
+### 16.1. Know your support tier before incidents strike
 
-Runbook nên có contact/portal, service plan, account ID được phép chia sẻ, priority definitions, after-hours route, escalation manager và renewal/entitlement status. Thông tin phải được chủ hợp đồng/Procurement kiểm tra định kỳ; không tự suy từ việc có portal login rằng tổ chức được hỗ trợ mọi lúc.
+Runbooks should document portals/contacts, service plans, shareable account IDs, priority definitions, after-hours routes, escalation managers, and renewal/entitlement status. Contract owners/Procurement should review periodically; never assume 24/7 support just because you have a portal login.
 
-### 16.2. Nếu support target bị trễ
+### 16.2. When support targets slip
 
-Vendor Liaison ghi thời điểm mở case, thời điểm xác nhận, phản hồi cuối, checkpoint đã hẹn và các lần escalation. Nếu quá target theo hợp đồng, yêu cầu **case escalation/manager review** với impact hiện tại và các request refs; đồng thời IC tiếp tục mitigation nội bộ. Không để việc đòi SLA credit làm chậm khôi phục.
+Vendor Liaison logs case open time, acknowledgement, last reply, scheduled checkpoints, and escalations. If contractual targets lapse, request **case escalation/manager review** citing live impact and request references while the IC continues internal mitigation. Never let SLA-credit arguments delay recovery.
 
-### 16.3. SLA credit là công việc hậu kỳ
+### 16.3. SLA credits belong post-incident
 
-Việc xác định service credit/contract breach có thể cần báo cáo sau incident, bằng chứng và quy trình Procurement/Legal. Không trộn đàm phán bồi thường vào bridge kỹ thuật đang cần khôi phục, trừ khi điều khoản yêu cầu thông báo ngay để bảo toàn quyền.
+Evaluating service credits or contract breaches requires post-incident reporting, evidence, and Procurement/Legal workflows. Keep compensation disputes off live technical recovery bridges, unless contracts mandate immediate notice to preserve rights.
 
-## 17. Status page và thông báo vendor
+## 17. Status pages and vendor notices
 
-Status page hữu ích để biết vendor công bố sự cố, nhưng có giới hạn:
+Status pages help reveal vendor-declared incidents, yet carry clear limits:
 
-- Có thể chỉ tổng hợp theo sản phẩm lớn, không theo account/endpoint/region cụ thể;
-- Có thể cập nhật chậm hơn thời điểm khách hàng bắt đầu bị ảnh hưởng;
-- Có thể hiển thị availability trong khi latency hoặc một API method suy giảm;
-- Có thể chưa công bố sự cố đang điều tra;
-- Có thể dùng định nghĩa “available” khác với user-facing success của tổ chức.
+- Often aggregated at broad product levels, omitting specific accounts/endpoints/regions;
+- Often update after customer impact already started;
+- Often show available when latency or one API method degrades;
+- Often omit emerging incidents still under investigation;
+- Often define “available” differently from your user-facing success.
 
-### 17.1. Cách dùng đúng
+### 17.1. Using them properly
 
-1. Ghi timestamp và component/status đang hiển thị.
-2. Đối chiếu với account, endpoint, region và user impact.
-3. Lưu snapshot/reference theo policy, không coi ảnh chụp là root cause.
-4. Hỏi support xác nhận liệu component status có bao gồm scope cụ thể của mình.
-5. Tiếp tục gửi evidence nếu status page xanh nhưng request thực tế chậm.
+1. Record timestamps and displayed component/status.
+2. Compare against your account, endpoint, region, and user impact.
+3. Save snapshots/references per policy without treating screenshots as root cause.
+4. Ask support whether component status covers your exact scope.
+5. Keep sending evidence if status stays green while live requests crawl.
 
-### 17.2. Vendor báo “mitigated”
+### 17.2. When vendor says “mitigated”
 
-Hỏi:
+Ask:
 
-- Mitigation áp dụng cho component, region, account hay API method nào?
-- Bắt đầu lúc nào và có cần thay đổi client không?
-- Còn backlog/callback/reconciliation nào phía vendor không?
-- Có giới hạn quota/rate/behavior tạm thời không?
-- Có cần theo dõi hoặc tránh thao tác nào?
-- Khi nào có post-incident report/root cause update?
+- Which components, regions, accounts, or API methods did the mitigation cover?
+- When did it take effect, and are client-side changes needed?
+- Do backlogs, callbacks, or reconciliations remain on the vendor side?
+- Are temporary quota/rate/behavior limits in place?
+- Are there behaviors to watch or avoid?
+- When will the post-incident report/root-cause update arrive?
 
-Không tự coi thông báo mitigated là bằng chứng user journey đã hồi phục.
+Never treat a “mitigated” notice as proof your user journeys recovered.
 
-## 18. Hỏi vendor theo cách có thể hành động
+## 18. Asking the vendor actionable questions
 
-Một câu hỏi tốt yêu cầu **một kiểm tra hoặc quyết định cụ thể**, có scope và dữ liệu tham chiếu.
+Strong questions request a **specific check or decision**, bounded by scope and references.
 
-| Câu hỏi mơ hồ | Yêu cầu có thể hành động |
+| Vague question | Actionable request |
 | --- | --- |
-| “API có vấn đề không?” | “Vui lòng tra 12 provider request IDs trong cửa sổ 03:00–03:05 UTC, endpoint authorize, account alias X, region Y; cho biết request có tới service processing và trạng thái cuối.” |
-| “Sao chậm vậy?” | “Vui lòng xác nhận p95/p99 server-side processing time của endpoint authorize trong region Y và account X, kèm aggregation window và metric definition.” |
-| “Có bị rate limit không?” | “Vui lòng xác nhận 429 scope theo account, key, endpoint hay region; quota hiện hành và Retry-After semantics cho account alias X.” |
-| “Khi nào sửa xong?” | “Vui lòng cung cấp trạng thái điều tra, mitigation đang thực hiện, phạm vi còn ảnh hưởng và thời điểm cập nhật tiếp theo; nếu chưa có ETA, xin xác nhận checkpoint.” |
-| “Chúng tôi nên làm gì?” | “Có client-side action hoặc traffic restriction nào vendor khuyến nghị cho operation type X? Nêu rủi ro và điều kiện hoàn tác.” |
+| “Is the API broken?” | “Please trace these 12 provider request IDs from 03:00–03:05 UTC on `authorize`, account alias X, region Y; confirm whether requests reached service processing and their final states.” |
+| “Why is it slow?” | “Please confirm p95/p99 server-side processing time for `authorize` in region Y, account X, stating aggregation window and metric definition.” |
+| “Are we rate-limited?” | “Please confirm 429 scope (API key, account, endpoint, or region), current quota, and `Retry-After` semantics for account alias X.” |
+| “When will it be fixed?” | “Please provide investigation status, active mitigations, remaining affected scope, and next update time; if no ETA exists, confirm the next checkpoint.” |
+| “What should we do?” | “Do you recommend any client-side actions or traffic limits for operation type X? Please state risks and reversal criteria.” |
 
-### 18.1. Đặt câu hỏi theo thứ tự
+### 18.1. Ordered checklist of questions
 
-- **Request receipt:** Vendor có thấy request ID không?
-- **Processing:** Request đã vào service/queue nào?
-- **Outcome:** Có commit/decline/throttling/error cuối?
-- **Scope:** Account/region/endpoint nào bị ảnh hưởng?
-- **Cause/hypothesis:** Có change/event/quota nào tương quan?
-- **Mitigation:** Vendor đã làm hoặc khuyến nghị gì?
-- **Recovery:** Phạm vi nào đã ổn định, còn backlog nào?
-- **Next checkpoint:** Ai cập nhật và vào thời điểm nào?
+- **Request receipt:** Does the vendor see the request IDs?
+- **Processing:** Which service/queue did requests enter?
+- **Outcome:** Was there a final commit/decline/throttle/error?
+- **Scope:** Which accounts/regions/endpoints are impacted?
+- **Cause/hypothesis:** Any correlated changes/events/quotas?
+- **Mitigation:** What did the vendor do or recommend?
+- **Recovery:** Which scope stabilized; what backlogs remain?
+- **Next checkpoint:** Who updates and when?
 
-### 18.2. Không hỏi ETA như câu hỏi duy nhất
+### 18.2. Never ask only for an ETA
 
-ETA thường chưa sẵn có trong giai đoạn đầu. Một câu trả lời hữu ích hơn là **trạng thái điều tra, hành động tiếp theo, phạm vi chưa rõ và thời điểm cập nhật kế tiếp**. IC cần mốc để điều phối ngay cả khi chưa có thời gian khôi phục dự kiến.
+ETAs are rarely available early on. Asking for **investigation status, next steps, remaining unknowns, and next update checkpoint** gives the IC concrete dates for coordination even without a repair estimate.
 
-## 19. Làm việc song song: vendor điều tra, đội nội bộ tiếp tục ứng phó
+## 19. Working in parallel: vendor investigates while internal teams respond
 
 ~~~mermaid
 flowchart TD
@@ -618,316 +618,316 @@ flowchart TD
     C --> X["Verify user outcome and data integrity"]
 ~~~
 
-Vendor phản hồi chậm không có nghĩa đội nội bộ phải chờ. Trong lúc chờ, có thể kiểm tra:
+Slow vendor replies never mean internal teams sit idle. In parallel, inspect:
 
-- DNS, TLS, egress, pool, client SDK/config;
-- Thay đổi release/secret/certificate gần thời điểm;
-- Retry, deadline, queue, concurrency và circuit;
-- Business ledger, pending transactions và callback;
-- Synthetic/read-only probe an toàn ở scope phù hợp.
+- DNS, TLS, egress, pools, client SDK/configs;
+- Recent release/secret/certificate changes;
+- Retries, deadlines, queues, concurrency, circuits;
+- Business ledgers, pending transactions, callbacks;
+- Safe synthetic/read-only probes in appropriate scope.
 
-### 19.1. Tránh hai nhóm điều tra tách rời
+### 19.1. Prevent disconnected investigations
 
-Vendor Liaison phải đưa câu hỏi/response vào incident bridge. Technical Lead cần cung cấp evidence bổ sung đúng format vendor cần. Nếu vendor đưa workaround, IC/owner đánh giá trước khi thực hiện; không copy cấu hình production từ email support mà bỏ qua kiểm soát thay đổi nội bộ.
+Vendor Liaison feeds questions/replies back into the incident bridge. Technical Lead supplies extra evidence in formats the vendor needs. Any vendor-suggested workaround must be evaluated by IC/owners before rollout—never copy production configs from a support email while bypassing internal change control.
 
-### 19.2. Khi vendor yêu cầu thay đổi
+### 19.2. When the vendor requests a change
 
-Xác nhận:
+Verify:
 
-1. Ai yêu cầu, vai trò và case reference;
-2. Thành phần/account/region bị thay đổi;
-3. Phạm vi và thời hạn;
-4. Tác dụng phụ, data/security implications;
-5. Cách rollback và cách xác minh;
-6. Có cần internal approval không.
+1. Who requested it, their role, and case reference;
+2. Affected components/accounts/regions;
+3. Scope and duration;
+4. Side effects and data/security implications;
+5. Rollback path and verification checks;
+6. Whether internal approvals are required.
 
-Vendor support có thể đưa khuyến nghị kỹ thuật; **quyền phê duyệt thay đổi hệ thống của tổ chức vẫn theo policy nội bộ**.
+Vendor support gives technical advice; **authority to mutate your organization's systems remains governed by internal policy**.
 
-## 20. Nhịp cập nhật và quản lý support case
+## 20. Update cadence and case lifecycle management
 
-Một incident lớn cần nhịp cập nhật rõ, ngay cả khi vendor chưa có kết quả.
+Major incidents require steady update cadences even while vendor findings remain incomplete.
 
-| Trạng thái case | Vendor Liaison cần làm |
+| Case status | Vendor Liaison actions |
 | --- | --- |
-| Draft | Kiểm tra evidence, redaction, scope và người nhận |
-| Submitted | Ghi case ID, thời điểm, priority và channel |
-| Acknowledged | Ghi support owner, initial response và câu hỏi bổ sung |
-| Investigating | Gửi evidence bổ sung có phiên bản, theo dõi checkpoint |
-| Escalated | Ghi lý do, người nhận escalation và phản hồi |
-| Mitigation proposed | Chuyển IC/Technical/Data/Security owner đánh giá |
-| Mitigated | Kiểm chứng phạm vi và tác dụng phụ |
-| Monitoring | Tiếp tục theo dõi request IDs, SLI, backlog |
-| Resolved/closed | Lưu kết quả, timeline, follow-up report và action items |
+| Draft | Check evidence, redaction, scope, and recipients |
+| Submitted | Log case ID, timestamp, priority, and channel |
+| Acknowledged | Record support owner, initial reply, follow-up questions |
+| Investigating | Send versioned evidence updates, track checkpoints |
+| Escalated | Log reason, escalation recipient, and response |
+| Mitigation proposed | Route to IC/Technical/Data/Security owners for review |
+| Mitigated | Verify scope and side effects |
+| Monitoring | Keep tracking request IDs, SLIs, backlogs |
+| Resolved/closed | Archive outcomes, timeline, follow-up reports, action items |
 
-### 20.1. Một case, nhiều cập nhật có phiên bản
+### 20.1. One case, versioned updates
 
-Không tạo ticket mới cho mỗi lần số liệu thay đổi nếu vendor có thể cập nhật cùng case. Dùng comment/update có timestamp, nêu **delta so với lần trước**: số liệu nào tăng/giảm, request IDs mới, cohort nào mới xuất hiện, câu hỏi nào đã được trả lời. Đính kèm evidence version có tên và thời điểm rõ.
+Do not open fresh tickets whenever numbers shift if the vendor supports updating the existing case. Post timestamped comments stating **deltas since the prior update**: metrics rising/falling, new request IDs, new cohorts affected, answered questions. Name and timestamp attached evidence versions clearly.
 
-### 20.2. Không để ticket tự đóng làm mất incident
+### 20.2. Never let portal auto-close end the incident
 
-Vendor portal có thể tự đóng case sau một thời gian không phản hồi. Vendor Liaison cần ghi trạng thái và yêu cầu reopen/escalate nếu user impact còn. Ngược lại, case đã resolved không có nghĩa incident nội bộ được đóng nếu còn pending data/backlog hoặc customer communication.
+Vendor portals may auto-close cases after inactivity. Vendor Liaison must monitor status and reopen/escalate if user impact persists. Conversely, a resolved vendor case never closes an internal incident while pending data, backlogs, or customer notices remain.
 
-## 21. Escalation khi phản hồi chưa đáp ứng nhu cầu incident
+## 21. Escalating when replies fail to meet incident needs
 
-Escalation là chuyển yêu cầu tới **mức hỗ trợ có thẩm quyền hoặc chuyên môn cao hơn**, không phải gửi cùng một câu phàn nàn cho nhiều địa chỉ.
+Escalation moves a request to **higher authority or deeper technical expertise**—it is not spamming identical complaints to more email addresses.
 
-### 21.1. Các tuyến escalation thường gặp
+### 21.1. Common escalation tiers
 
-| Tuyến | Khi cần | Bằng chứng mang theo |
+| Tier | When needed | Evidence to bring |
 | --- | --- | --- |
-| Frontline support | Tiếp nhận case, xác nhận request references, thu thập scope | Case ID, endpoint, time window, request IDs |
-| Technical support / product specialist | Cần phân tích log, quota, API behavior hoặc region | Trace mapping, phase timing, error samples |
-| Incident manager / duty manager | Tác động lớn, cần điều phối nhiều đội vendor | Business impact, severity, timeline, open questions |
-| Engineering/on-call của vendor | Có dấu hiệu lỗi sản phẩm/hạ tầng cần kỹ sư xử lý | Repro/evidence đã lọc, exact references, scope |
-| Account/support manager | Support target trễ, priority không phản ánh impact, cần điều phối hợp đồng | Case history, entitlement, impact update |
-| Security/privacy contact | Có dấu hiệu lộ dữ liệu, credential hoặc security incident | Evidence bảo mật qua kênh được chỉ định |
+| Frontline support | Intake case, verify request refs, confirm initial scope | Case ID, endpoint, window, request IDs |
+| Technical support / product specialist | Need log, quota, API behavior, or regional analysis | Trace mapping, phase timings, error samples |
+| Incident manager / duty manager | Wide impact requiring multi-team vendor coordination | Business impact, severity, timeline, open questions |
+| Vendor engineering/on-call | Signs of product/infra bug needing engineering fixes | Redacted repro/evidence, exact references, scope |
+| Account/support manager | Missed targets, misclassified priority, contract alignment | Case history, entitlement, impact updates |
+| Security/privacy contact | Suspected data exposure, credential leak, security incident | Security evidence over designated channel |
 
-Tên tuyến và quyền truy cập phụ thuộc từng hợp đồng. Runbook phải dùng **contact chính thức đã xác minh**, không suy đoán email hay số điện thoại.
+Exact tiers and access depend on contracts. Runbooks must hold **verified official contacts**, never guessed emails or phone numbers.
 
-### 21.2. Khi nào escalation?
+### 21.2. When to escalate
 
-- Support chưa xác nhận nhận case trong thời hạn theo support tier;
-- Case được route sai product/region và chưa có owner;
-- Câu trả lời chung chung không giải quyết câu hỏi có request IDs;
-- Incident impact tăng, xuất hiện data/security/financial risk;
-- Vendor cần phối hợp nhiều đội hoặc cần mitigation có quyền cao;
-- Đã có workaround nhưng tác dụng phụ hoặc giới hạn chưa rõ;
-- Vendor nói resolved nhưng bằng chứng phía consumer vẫn cho thấy suy giảm.
+- Support misses acknowledgement targets for your support tier;
+- Case misrouted across products/regions without an owner;
+- Generic replies ignore concrete request IDs;
+- Incident impact grows or data/security/financial risks emerge;
+- Vendor needs cross-team coordination or high-privilege mitigation;
+- Proposed workaround carries unclear side effects or limits;
+- Vendor claims resolved while consumer evidence still shows degradation.
 
-### 21.3. Escalation message nên ngắn và có delta
+### 21.3. Keep escalation messages concise and delta-focused
 
-Nêu **case ID, current impact, change since last update, unanswered questions, action requested, support target/checkpoint và contact bridge**. Không gửi lại toàn bộ ticket không giải thích; trỏ tới evidence version đã cập nhật.
+State **case ID, current impact, delta since last update, unanswered questions, requested action, support target/checkpoint, and bridge contact**. Avoid pasting the entire ticket unedited; link to the latest evidence version.
 
-### 21.4. Escalation không phải đe dọa
+### 21.4. Escalation is not a threat
 
-Giữ ngôn ngữ chuyên nghiệp, chính xác và hướng hành động. Có thể ghi “tác động đã mở rộng sang hai region và tỷ lệ giao dịch đúng hạn tiếp tục giảm; đề nghị chuyển case tới incident manager/engineering on-call theo support plan”. Tránh quy kết cá nhân hoặc dùng lời đe dọa không giúp điều tra.
+Keep tone professional, factual, and action-oriented. Write: “Impact expanded to two regions and timely transaction success continues falling; requesting escalation to incident manager/engineering on-call per support plan.” Avoid personal blame or empty threats that do not help diagnosis.
 
-## 22. Tổ chức incident bridge với vendor
+## 22. Running an incident bridge with a vendor
 
-Một bridge chung hữu ích khi cần đồng bộ nhiều chuyên gia. Trước khi mời, thống nhất **mục tiêu, người tham gia, kênh, bảo mật và cách ghi quyết định**.
+Shared bridges help synchronize specialists. Before inviting vendors, align on **goals, attendees, channels, security rules, and decision logging**.
 
-### 22.1. Agenda gọn
+### 22.1. Compact agenda
 
-1. IC nội bộ nêu incident ID, severity và user impact.
-2. Vendor Liaison nêu support case ID, priority và support owner.
-3. Technical Lead tóm tắt evidence và giả thuyết, phân biệt facts/unknowns.
-4. Vendor engineer xác nhận request IDs/scope họ tra được.
-5. Hai bên thống nhất các phép kiểm tra song song và owner.
-6. Đánh giá mitigation, tác dụng phụ và quyền phê duyệt.
-7. Chốt checkpoint, người cập nhật và next update time.
+1. Internal IC states incident ID, severity, and user impact.
+2. Vendor Liaison states support case ID, priority, and support owner.
+3. Technical Lead summarizes evidence and hypotheses, separating facts/unknowns.
+4. Vendor engineer confirms which request IDs/scope they located.
+5. Both sides agree on parallel checks and owners.
+6. Review mitigations, side effects, and approval authorities.
+7. Lock checkpoints, reporters, and next update times.
 
-### 22.2. Vai trò trên bridge
+### 22.2. Bridge roles
 
-- Một IC nội bộ giữ **incident command**;
-- Một vendor incident lead/technical owner điều phối phía vendor;
-- Technical SMEs trao đổi trực tiếp về evidence;
-- Vendor Liaison giữ case/timeline;
-- Scribe ghi decisions/actions;
-- Communications không tự công bố kết luận khi chưa được duyệt.
+- One internal IC holds **incident command**;
+- One vendor incident lead/technical owner coordinates the vendor side;
+- Technical SMEs discuss evidence directly;
+- Vendor Liaison tracks case/timeline;
+- Scribe records decisions/actions;
+- Communications never publishes unapproved conclusions.
 
-### 22.3. Quy tắc chia sẻ
+### 22.3. Sharing rules
 
-Không mặc định bridge được phép ghi âm hoặc lưu toàn bộ transcript. Trước khi chia sẻ log/screenshot/trace, kiểm tra chính sách và người tham gia. Nếu cần gửi dữ liệu nhạy cảm, dùng secure portal theo contract, không paste vào chat bridge. Ghi lại **ai đã nhận loại evidence nào** khi policy yêu cầu.
+Never assume recording or full transcripts are permitted on bridges. Verify policy and attendees before sharing logs/screens/traces. Transfer sensitive data over contract-approved secure portals rather than pasting into bridge chat. Log **who received which evidence** if policy requires.
 
-### 22.4. Khi vendor không thể tham gia bridge
+### 22.4. When the vendor cannot join a bridge
 
-Tiếp tục dùng case update có timestamp và câu hỏi rõ. Chỉ định checkpoint và phương án nội bộ. Không giữ toàn bộ đội chờ một cuộc gọi; IC quyết định nhịp ứng phó dựa trên impact.
+Continue via timestamped case updates and concrete questions. Maintain checkpoints and internal mitigations. Never stall the whole team waiting on a call; IC sets response cadence from impact.
 
-## 23. Yêu cầu vendor điều tra: chuyển câu hỏi thành phép kiểm tra
+## 23. Asking the vendor to investigate: turning questions into tests
 
-Một yêu cầu tốt không chỉ nói “investigate”. Nó chỉ rõ **dữ liệu cần tra, phạm vi và kết quả cần trả**.
+Good asks do not just say “investigate”—they specify **what to look up, scope, and what answers to return**.
 
-| Chủ đề | Câu hỏi/việc cần vendor xác nhận |
+| Topic | Question/verification asked of vendor |
 | --- | --- |
-| Request receipt | Request IDs này có xuất hiện ở edge/gateway/vendor ingress không? |
-| Processing state | Request đã vào service/queue nào và trạng thái xử lý cuối là gì? |
-| Timing | Server-side duration, queue wait hoặc upstream processing có tăng không? Metric bắt đầu/kết thúc ở đâu? |
-| Rate limiting | 429 được áp ở API key/account/merchant/endpoint/region nào? |
-| Regional scope | Region/POP/zone nào bị ảnh hưởng? Có route khác đã kiểm chứng không? |
-| Change correlation | Có deploy, config, certificate, capacity event hoặc maintenance gần cửa sổ này không? |
-| Data side effects | Request đã commit/charge/send hay chưa? Có status query/reference để đối soát không? |
-| Mitigation | Vendor đã làm gì, phạm vi, thời điểm và tác dụng phụ/giới hạn? |
-| Recovery | Component nào đã ổn định, còn backlog/callback/throttling nào? |
-| Follow-up | Khi nào có RCA/post-incident report và ai sở hữu? |
+| Request receipt | Did these request IDs reach vendor edge/gateway/ingress? |
+| Processing state | Which service/queue did they enter, and what is final processing status? |
+| Timing | Did server-side duration, queue wait, or upstream processing rise? Where do metrics start/stop? |
+| Rate limiting | Are 429s applied per API key, account, merchant, endpoint, or region? |
+| Regional scope | Which regions/POPs/zones are impacted? Is a verified alternate route available? |
+| Change correlation | Any deploys, config edits, cert rotations, capacity events, or maintenance near this window? |
+| Data side effects | Did requests commit/charge/send? Is a status query/reference available to reconcile? |
+| Mitigation | What action did vendor take, its scope, timestamp, and side effects/limits? |
+| Recovery | Which components stabilized; what backlogs/callbacks/throttling remain? |
+| Follow-up | When will the RCA/post-incident report arrive, and who owns it? |
 
-### 23.1. Request IDs đại diện và tập mẫu
+### 23.1. Representative request IDs and sample sets
 
-Chọn một nhóm nhỏ **đại diện cho từng pattern**: success chậm, timeout, 429, 5xx, region khác nhau, account/method khác nhau. Ghi số lượng mẫu tổng và tiêu chí chọn. Nếu gửi hàng nghìn ID, kèm file có cột được mô tả, không paste vào nội dung chính.
+Pick a small sample **representing each failure pattern**: slow success, timeout, 429, 5xx, different regions, different accounts/methods. State total affected counts and selection criteria. If sending thousands of IDs, attach a clearly documented columnar file rather than pasting inline.
 
-### 23.2. Đề nghị vendor phản hồi theo định dạng
+### 23.2. Request structured vendor replies
 
-Yêu cầu họ trả:
+Ask them to return:
 
 - Request ID;
-- Có nhận được request không;
-- Ingress/processing/response status theo khả năng quan sát;
+- Whether request was received;
+- Observable ingress/processing/response status;
 - Provider-side timestamp/timezone;
-- Final transaction/business status nếu được phép;
+- Final transaction/business status where permitted;
 - Throttling/quota scope;
 - Next action/owner/checkpoint.
 
-Nếu vendor không thể cung cấp một trường, ghi rõ **không có telemetry/không được cung cấp/không thể xác minh**, thay vì để khoảng trống bị hiểu là “không có lỗi”.
+If a vendor cannot supply a field, record **`unavailable`/`not provided`/`unverifiable`** explicitly rather than letting blanks look like “zero errors.”
 
-## 24. Đánh giá workaround do vendor đề xuất
+## 24. Evaluating vendor-proposed workarounds
 
-Workaround có thể gồm giảm rate, đổi endpoint, tắt một API method, chuyển region, thay header, đổi timeout hoặc cập nhật SDK. Trước khi thực hiện, cần hiểu:
+Workarounds may include throttling rates, switching endpoints, disabling an API method, shifting regions, changing headers, adjusting timeouts, or upgrading SDKs. Before applying, clarify:
 
-1. **Mục tiêu:** Tác động nào được kỳ vọng giảm?
-2. **Phạm vi:** Account, region, endpoint, tenant hay mọi khách?
-3. **Thời hạn:** Tạm thời hay thay đổi lâu dài?
-4. **Tác dụng phụ:** Quota, latency, data, ordering, auth, privacy?
-5. **Điều kiện trước:** Cần client config, credential, certificate hay migration?
-6. **Rollback:** Cách quay lại và ai thực hiện?
-7. **Verification:** Metric/user outcome nào chứng minh hiệu quả?
+1. **Goal:** Which impact is expected to drop?
+2. **Scope:** Account, region, endpoint, tenant, or all users?
+3. **Duration:** Temporary patch or permanent change?
+4. **Side effects:** Quotas, latency, data, ordering, auth, privacy?
+5. **Preconditions:** Client config, credentials, certs, or migrations needed?
+6. **Rollback:** How to revert and who executes?
+7. **Verification:** Which metrics/user outcomes prove it worked?
 
-### 24.1. Không thực hiện chỉ vì “support đã khuyên”
+### 24.1. Never apply solely because “support recommended it”
 
-Vendor hiểu nền tảng của họ; tổ chức hiểu consumer, dữ liệu và khách hàng của mình. Một đề xuất có thể đúng trong scope của vendor nhưng sai với workflow nội bộ. Technical/Data/Security/Business owner phải xem xét theo quyền; IC điều phối quyết định.
+The vendor understands their platform; your organization understands your consumers, data, and customers. Advice valid inside vendor boundaries may break internal workflows. Technical/Data/Security/Business owners must review per authority while IC coordinates.
 
-### 24.2. Ghi nhận thay đổi vendor thực hiện
+### 24.2. Logging vendor-side changes
 
-Ghi tên thành phần, phạm vi, thời điểm, người/đội xác nhận, change/reference ID, trạng thái trước/sau và điều kiện hoàn tác. Nếu vendor thay đổi mà chưa thể cung cấp change ID, ghi rõ nguồn xác nhận và thời gian.
+Record component name, scope, timestamp, confirming person/team, change/reference ID, before/after state, and reversal conditions. If the vendor cannot supply a change ID, note who confirmed and when.
 
-## 25. Xác minh vendor mitigation
+## 25. Verifying vendor mitigations
 
-Vendor có thể báo “mitigation deployed” hoặc “service restored”. Đây là **bằng chứng từ vendor**, không phải kết luận recovery của consumer.
+Vendors may report “mitigation deployed” or “service restored.” That is **vendor-supplied evidence**, not consumer recovery confirmation.
 
-### 25.1. Ba lớp xác minh
+### 25.1. Three verification layers
 
-| Lớp | Cần xác minh | Nguồn |
+| Layer | Verify | Source |
 | --- | --- | --- |
-| Vendor component | Component/region/account/method được thông báo đã cải thiện | Vendor support, telemetry/status |
-| Technical path | Client path, DNS/TLS/connect, upstream duration, 429/5xx, pool | Internal traces/metrics |
-| Business outcome | Logical operations hoàn tất đúng hạn, dữ liệu và callback đúng | Application, ledger, customer journey |
+| Vendor component | Announced component/region/account/method improved | Vendor support, telemetry/status |
+| Technical path | Client path, DNS/TLS/connect, upstream duration, 429/5xx, pools | Internal traces/metrics |
+| Business outcome | Logical operations finish on time, data and callbacks accurate | Application, ledger, customer journeys |
 
-### 25.2. Tránh xác nhận quá sớm
+### 25.2. Avoiding premature confirmation
 
-- Status page xanh nhưng endpoint cụ thể vẫn chậm;
-- p99 giảm vì traffic đã bị từ chối/circuit mở;
-- Provider 2xx tăng nhưng Order/Payment state chưa commit;
-- Callback queue còn backlog hoặc event age vượt hạn;
-- Một region hồi phục nhưng cohort khác chưa được kiểm tra;
-- Telemetry bị mất mẫu khiến dashboard nhìn đẹp giả.
+- Status page green while a specific endpoint stays slow;
+- p99 dropped because traffic was rejected or circuits opened;
+- Provider 2xx rose while Order/Payment states remain uncommitted;
+- Callback queues still backlogged or event ages past deadline;
+- One region recovered while other cohorts remain unchecked;
+- Telemetry lost samples creating falsely pretty dashboards.
 
-### 25.3. Bộ tiêu chí xác nhận
+### 25.3. Verification checklist
 
-- User SLI/timely completion cải thiện ở đúng cohort;
-- Có đủ volume/sample và metric freshness;
-- Provider references được tra cứu, pending/UNKNOWN có kết quả hoặc owner;
-- Retry/429/quota/pool/queue trở về phạm vi kiểm soát;
-- Callback, settlement, notification hoặc async effects được tính đến;
-- Không xuất hiện data inconsistency/duplicate mới;
-- Mitigation không gây tác động phụ vượt policy;
-- Có thời gian theo dõi ổn định theo tiêu chí dịch vụ.
+- User SLIs/timely completion improved in affected cohorts;
+- Sufficient traffic volume/samples and fresh metrics;
+- Provider references checked; pending/UNKNOWNs have outcomes or owners;
+- Retries/429s/quotas/pools/queues returned inside controlled bounds;
+- Callbacks, settlements, notifications, or async effects accounted for;
+- Zero new data inconsistencies/duplicates;
+- Mitigation created no out-of-policy side effects;
+- Stability observed across the service's required window.
 
-### 25.4. Mitigated, recovered và resolved
+### 25.4. Mitigated, recovered, and resolved
 
-- **Vendor mitigated:** Vendor đã áp dụng biện pháp giảm tác động trong phạm vi họ xác định.
-- **Consumer recovered:** Hành trình người dùng và dữ liệu của tổ chức đạt điều kiện phục hồi đã định.
-- **Support case resolved:** Vendor đóng case theo quy trình support.
-- **Internal incident closed:** Tổ chức hoàn tất incident closeout, bàn giao hậu quả tồn và action items.
+- **Vendor mitigated:** Vendor applied impact-reducing steps inside their stated scope.
+- **Consumer recovered:** Your user journeys and data meet defined recovery criteria.
+- **Support case resolved:** Vendor closed the support ticket per their process.
+- **Internal incident closed:** Your organization finished closeout, handed off residual items, and logged actions.
 
-Các trạng thái này có thể xảy ra ở những thời điểm khác nhau. Ghi riêng để không nhầm việc vendor đóng ticket với việc mọi khách hàng đã được phục vụ bình thường.
+These states happen at different times. Track separately so closing a vendor ticket is never mistaken for full customer recovery.
 
-## 26. Khi có nhiều vendor trong cùng incident
+## 26. When multiple vendors are involved in one incident
 
-Một incident có thể đồng thời liên quan cloud provider, DNS, CDN, identity, payment gateway và SMS. Không nên mở một cuộc điều tra duy nhất với giả định một vendor gây ra mọi triệu chứng.
+An incident may simultaneously touch cloud, DNS, CDN, identity, payment gateways, and SMS. Avoid launching one investigation assuming a single vendor caused everything.
 
-### 26.1. Dependency map và workstream
+### 26.1. Dependency map and workstreams
 
-| Workstream | Câu hỏi | Owner nội bộ |
+| Workstream | Questions | Internal owner |
 | --- | --- | --- |
-| Cloud/network | Compute, NAT, egress, route, load balancer có chậm? | Platform/Network |
-| DNS/CDN | Resolve, POP, cache, TLS, edge→origin có vấn đề? | Edge/DNS owner |
-| Identity | Token, JWKS, auth endpoint, SSO có suy giảm? | IAM owner |
-| Payment | Request receipt, authorize, capture, webhook, quota? | Payments owner |
-| Messaging | Queue, provider acceptance, delivery, callback? | Messaging owner |
-| Data platform | DB, storage, replication, event broker? | Data/Platform owner |
+| Cloud/network | Are compute, NAT, egress, routes, load balancers slow? | Platform/Network |
+| DNS/CDN | Resolution, POPs, cache, TLS, edge→origin failing? | Edge/DNS owner |
+| Identity | Tokens, JWKS, auth endpoints, SSO degraded? | IAM owner |
+| Payment | Request receipt, authorize, capture, webhooks, quotas? | Payments owner |
+| Messaging | Queues, provider acceptance, delivery, callbacks? | Messaging owner |
+| Data platform | DB, storage, replication, event brokers? | Data/Platform owner |
 
-### 26.2. Correlation không chứng minh nguyên nhân chung
+### 26.2. Correlation does not prove a shared cause
 
-Nhiều vendor cùng bị chậm trong một cửa sổ có thể do shared DNS/egress hoặc một sự kiện mạng; cũng có thể là các vấn đề độc lập trùng thời gian. Cần timeline và phase timings để kiểm tra. Không gửi một ticket “all vendors down” cho mọi bên.
+Multiple vendors slowing in the same window can point to shared DNS/egress or a network fault—or concurrent unrelated faults. Use timelines and phase timings to discriminate; never blast an identical “all vendors down” ticket to everyone.
 
-### 26.3. Một incident commander, nhiều vendor liaisons
+### 26.3. One Incident Commander, multiple Vendor Liaisons
 
-IC giữ bức tranh chung; mỗi vendor có Liaison/SME phụ trách evidence và case riêng. Scribe ghi các mốc chung để đối chiếu, tránh mỗi case dùng timezone/cửa sổ khác nhau mà không nhận ra.
+IC holds the big picture; each vendor gets a dedicated Liaison/SME owning its specific evidence and case. Scribe anchors shared timestamps so cases never drift across unmatched timezones or windows.
 
-## 27. Escalation ngoài giờ và continuity của đầu mối
+## 27. After-hours escalation and contact continuity
 
-Incident có thể bắt đầu khi contact chính, account manager hoặc kỹ sư vendor không làm việc. Runbook cần chuẩn bị:
+Incidents hit when primary contacts, account managers, or vendor engineers are offline. Runbooks must prepare:
 
-- Support portal/phone route theo tier và after-hours;
-- Primary/alternate vendor contact đã xác minh;
-- Internal authorized contact list;
-- Account/service identifiers được phép cung cấp;
-- Bridge details và quy tắc bảo mật;
-- Thẩm quyền phê duyệt nội bộ;
-- Cách cập nhật khi vendor chỉ nhận ticket nhưng chưa có engineer;
-- Quy trình handoff giữa các ca trực.
+- Tier-appropriate after-hours support portals/phone routes;
+- Verified primary/alternate vendor contacts;
+- Authorized internal contact lists;
+- Shareable account/service identifiers;
+- Bridge details and security protocols;
+- Internal approval authorities;
+- Steps when a vendor acknowledges intake without an engineer assigned;
+- Shift-to-shift handoff procedures.
 
-### 27.1. Không dựa vào một cá nhân
+### 27.1. Never depend on a single individual
 
-Vendor Liaison phải ghi case ID, contact role, channel, checkpoint và trạng thái để người khác tiếp quản. Nếu account manager vắng mặt, dùng support escalation route theo hợp đồng. Không chia sẻ credential chung cho nhiều người để “dễ liên hệ”.
+Vendor Liaison must log case IDs, contact roles, channels, checkpoints, and status so anyone can take over. If an account manager is away, use contractual support escalation routes. Never share a single login credential across staff for “convenience.”
 
-### 27.2. Handoff khi đổi ca
+### 27.2. Shift handoff
 
-Người nhận cần biết:
+Incoming responder needs:
 
-1. Case ID, priority, support owner và kênh;
-2. Impact hiện tại, scope, timeline và update mới nhất;
-3. Evidence pack version và request IDs vendor đang tra;
-4. Câu hỏi đã trả lời/chưa trả lời;
-5. Vendor mitigation/change đang diễn ra;
-6. Risk, pending transactions/backlog và owner;
-7. Next checkpoint, escalation trigger và ai có quyền quyết định.
+1. Case ID, priority, support owner, and channel;
+2. Current impact, scope, timeline, and latest update;
+3. Evidence pack version and request IDs currently under vendor lookup;
+4. Answered vs. unanswered questions;
+5. Active vendor mitigations/changes;
+6. Risks, pending transactions/backlogs, and owners;
+7. Next checkpoint, escalation triggers, and decision authorities.
 
-## 28. Vendor không phản hồi hoặc không xác nhận lỗi
+## 28. When the vendor is unresponsive or denies the fault
 
-Không có phản hồi không phải bằng chứng vendor không có vấn đề. Status page xanh cũng không bác bỏ triệu chứng ở một account/endpoint.
+Silence does not prove the vendor is healthy. A green status page does not refute errors on a specific account/endpoint.
 
-### 28.1. Việc cần làm
+### 28.1. Actions to take
 
-- Kiểm tra case đã route đúng product/region/account chưa;
-- Xác nhận vendor nhận đủ request IDs, timezone và scope;
-- Cập nhật evidence mới thay vì gửi lặp cùng nội dung;
-- Dùng escalation path đã được phê duyệt;
-- Yêu cầu xác nhận từng request reference và trạng thái xử lý;
-- Tiếp tục kiểm tra client path và shared failure domains;
-- Đánh giá workaround/safe mode nội bộ theo quyền;
-- Ghi rõ unknowns và ảnh hưởng khi cập nhật stakeholder.
+- Confirm the case routed to the right product/region/account;
+- Verify the vendor received request IDs, timezones, and scope;
+- Send updated evidence rather than repeating identical messages;
+- Follow approved escalation routes;
+- Request status confirmation per specific request reference;
+- Continue checking client paths and shared failure domains;
+- Evaluate internal workarounds/safe modes under policy;
+- State unknowns and impact transparently in stakeholder updates.
 
-### 28.2. Khi vendor bác bỏ giả thuyết
+### 28.2. When the vendor refutes a hypothesis
 
-Hỏi họ dựa trên **metric/telemetry nào, scope nào, time window nào và request IDs nào**. Đối chiếu với bằng chứng nội bộ. Có thể cả hai bên đang đo hai ranh giới khác nhau. Mục tiêu là xác định khoảng trống đo lường, không thắng một cuộc tranh luận.
+Ask which **metrics/telemetry, scope, time window, and request IDs** their claim rests on. Compare against internal evidence—often both sides are measuring different boundaries. The goal is uncovering measurement gaps, not winning an argument.
 
-### 28.3. Khi cần escalation hợp đồng
+### 28.3. When contractual escalation is needed
 
-Nếu support entitlement, response target hoặc nghĩa vụ thông báo không được đáp ứng, Vendor Liaison phối hợp Account Manager/Procurement/Legal theo policy. Tách phần **khôi phục kỹ thuật** khỏi phần **quản lý hợp đồng**, nhưng lưu mốc thời gian cần thiết để bảo toàn quyền.
+If support entitlements, response targets, or notification obligations fail, Vendor Liaison coordinates with Account Manager/Procurement/Legal per policy. Keep **technical recovery** separate from **contract enforcement**, while preserving timestamps required to protect contractual rights.
 
-## 29. Quản lý câu trả lời và cập nhật case
+## 29. Managing vendor replies and case updates
 
-Mỗi phản hồi của vendor cần được chuyển thành:
+Distill every vendor reply into:
 
-- **What they confirmed:** Fact mới và scope;
-- **What they did:** Mitigation/change đã thực hiện;
-- **What they did not confirm:** Unknown/limitations;
-- **What they need:** Evidence hoặc thao tác từ phía mình;
-- **What we will do:** Internal action, owner, approval;
-- **Next checkpoint:** Thời điểm và người cập nhật.
+- **What they confirmed:** New facts and scope;
+- **What they did:** Applied mitigations/changes;
+- **What they did not confirm:** Unknowns/limitations;
+- **What they need:** Evidence or actions from your side;
+- **What we will do:** Internal actions, owners, approvals;
+- **Next checkpoint:** Time and updater.
 
-Không copy nguyên một email dài vào bridge mà không tóm tắt quyết định. Scribe giữ nguyên link/case reference, timestamp và evidence version; IC dùng bản tóm tắt để ra quyết định.
+Never paste whole multi-page emails raw into the bridge without summarizing decisions. Scribe retains original links/case references, timestamps, and evidence versions; IC acts off the crisp summary.
 
-### 29.1. Khi vendor đưa ETA
+### 29.1. When the vendor offers an ETA
 
-Ghi rõ đó là **estimate, target hay commitment**, thời điểm được đưa ra, phạm vi và giả định. Hỏi ETA có áp dụng cho mitigation, full recovery hay report. Khi ETA thay đổi, cập nhật stakeholder theo facts mới, không tự biến ước tính thành cam kết.
+Clarify whether it is an **estimate, target, or commitment**, when it was stated, its scope, and assumptions. Ask whether it applies to mitigation, full recovery, or final report. When ETAs slip, update stakeholders based on facts—never convert estimates into promises.
 
-### 29.2. Khi vendor cần thêm dữ liệu
+### 29.2. When the vendor asks for more data
 
-Ghi câu hỏi, người chịu trách nhiệm, nguồn dữ liệu, thời hạn và kênh truyền. Nếu dữ liệu nhạy cảm, Security/Privacy review trước khi gửi. Không làm mất thời gian bằng cách yêu cầu mọi người xuất toàn bộ log mà chưa rõ trường cần thiết.
+Record the question, responsible owner, data source, due time, and transfer channel. Run Security/Privacy reviews before transmitting sensitive data. Avoid wasting time exporting massive raw logs before clarifying exact fields required.
 
-## 30. Mẫu ticket hỗ trợ ban đầu
+## 30. Initial support ticket template
 
-Mẫu dưới đây là nội dung tham khảo. Thay placeholder bằng dữ liệu thực đã xác minh và chỉ gửi qua kênh được duyệt.
+This template is for reference. Replace placeholders with verified data and transmit solely over approved channels.
 
 ~~~text
 SUBJECT:
@@ -996,9 +996,9 @@ Incident bridge: <approved channel/reference>
 Internal incident ID: <INC-ID>
 ~~~
 
-## 31. Mẫu cập nhật tiếp theo cho vendor
+## 31. Follow-up vendor case update template
 
-Một update tốt nêu **điều gì thay đổi kể từ lần gửi trước**, thay vì lặp lại toàn bộ ticket.
+Good updates highlight **what changed since the last message**, rather than repeating the whole ticket.
 
 ~~~text
 CASE UPDATE — <CASE-ID>
@@ -1030,13 +1030,13 @@ INTERNAL STATUS:
 - Next internal checkpoint: <timestamp + owner>
 ~~~
 
-### 31.1. Ghi nhận khi không có thay đổi
+### 31.1. Updating when nothing changed
 
-Nếu chưa có dữ liệu mới, vẫn có thể cập nhật đúng nhịp: “No material change observed in this window; impact remains at the stated scope; we are waiting for confirmation of request references X–Y; next update at …”. Không tạo số liệu mới hoặc phóng đại mức khẩn chỉ để ticket có hoạt động.
+If no new data arrived, still keep cadence: “No material change observed in this window; impact remains at the stated scope; we are waiting for confirmation of request references X–Y; next update at …” Never invent numbers or inflate urgency just to generate ticket activity.
 
-## 32. Mẫu evidence index và mapping IDs
+## 32. Evidence index and ID mapping template
 
-Khi evidence có nhiều file, tạo một index để vendor và đội nội bộ biết **file nào chứa gì, phiên bản nào và có được phép chia sẻ hay không**.
+When evidence spans multiple files, maintain an index so vendors and internal teams know **what each file holds, its version, and sharing approval**.
 
 ~~~yaml
 vendor_evidence_index:
@@ -1125,246 +1125,246 @@ vendor_evidence_index:
     next_checkpoint: "2026-12-01T03:40:00Z"
 ~~~
 
-Đây là **mẫu index đào tạo**, không phải schema bắt buộc của vendor portal. Thay placeholder bằng dữ liệu đã xác minh; không đặt secret, payload nhạy cảm hoặc thông tin cá nhân vào YAML dùng chung. Các mốc ngày/giờ trong ví dụ chỉ để minh họa định dạng.
+This is a **training index sample**, not a required vendor portal schema. Replace placeholders with verified data; never put secrets, sensitive payloads, or personal data in shared YAML. Dates/times only illustrate format.
 
-## 33. Mẫu timeline và decision log
+## 33. Timeline and decision log samples
 
 ### 33.1. Timeline
 
-| Thời điểm UTC | Sự kiện | Nguồn | Độ chắc chắn |
+| Time UTC | Event | Source | Confidence |
 | --- | --- | --- | --- |
-| 03:00 | User-facing completion giảm | Journey SLI | Confirmed |
-| 03:03 | Client timeout tăng ở endpoint authorize | Gateway metrics | Observed |
-| 03:06 | Vendor case được mở | Support portal | Confirmed |
-| 03:12 | Vendor xác nhận đã nhận case, chưa có engineering finding | Support update | Confirmed |
-| 03:18 | Request references được tra một phần | Vendor engineer | Confirmed for listed IDs only |
-| 03:25 | Internal mitigation làm giảm retry pressure | Internal metrics | Observed |
-| 03:32 | Pending operations vẫn đang reconciliation | Payment ledger | Confirmed |
+| 03:00 | User-facing completion dropped | Journey SLI | Confirmed |
+| 03:03 | Client timeouts rose on authorize endpoint | Gateway metrics | Observed |
+| 03:06 | Vendor case opened | Support portal | Confirmed |
+| 03:12 | Vendor acknowledged case, no engineering finding yet | Support update | Confirmed |
+| 03:18 | Partial request references looked up | Vendor engineer | Confirmed for listed IDs only |
+| 03:25 | Internal mitigation reduced retry pressure | Internal metrics | Observed |
+| 03:32 | Pending operations still under reconciliation | Payment ledger | Confirmed |
 
-Mốc trong bảng là giả định. Trong incident thật, ghi timestamp chính xác, timezone, người/nguồn và phạm vi áp dụng.
+Timestamps are hypothetical. In real incidents, record exact timestamps, timezones, sources, and scope.
 
 ### 33.2. Decision log
 
-| Decision ID | Quyết định | Người duyệt | Người thực hiện | Phạm vi/điều kiện |
+| Decision ID | Decision | Approver | Operator | Scope/conditions |
 | --- | --- | --- | --- | --- |
-| DEC-01 | Mở vendor case priority theo impact policy | IC / authorized contact | Vendor Liaison | Production payment authorization |
-| DEC-02 | Tạm giới hạn retry theo runbook | Technical owner/approver | Payment operator | Operation mới; giữ UNKNOWN để đối soát |
-| DEC-03 | Không chuyển giao dịch UNKNOWN sang provider khác | Data/Business owner | Payment service | Cho tới khi có status query/reconciliation |
-| DEC-04 | Cập nhật khách hàng về trạng thái pending | Communications approver | CS/Comms | Không gọi transaction pending là failed |
+| DEC-01 | Open vendor case at impact-policy priority | IC / authorized contact | Vendor Liaison | Production payment authorization |
+| DEC-02 | Temporarily cap retries per runbook | Technical owner/approver | Payment operator | New operations; preserve UNKNOWNs for reconciliation |
+| DEC-03 | Do not move UNKNOWN transactions to another provider | Data/Business owner | Payment service | Until status query/reconciliation completes |
+| DEC-04 | Update customers on pending status | Communications approver | CS/Comms | Never call pending transactions failed |
 
-Decision log cần ghi **lý do, evidence, alternatives, scope, expiry/review time và stop condition**. Không chỉ ghi “đã thống nhất trên bridge”.
+Decision logs must capture **rationale, evidence, alternatives, scope, expiry/review times, and stop conditions**—never just “agreed on bridge.”
 
-## 34. Tình huống A — Provider thanh toán trả chậm, status page xanh
+## 34. Scenario A — Payment provider responds slowly while status page is green
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-Một merchant sử dụng payment authorization API. Trong 15 phút:
+A merchant calls a payment authorization API. Over 15 minutes:
 
-- Gateway thấy 504 tăng ở request authorize;
-- Client p95/p99 tăng, trong khi provider 2xx rate tổng vẫn cao;
-- Một số request timeout sau khi body đã được gửi;
-- Có giao dịch được provider chấp thuận nhưng order nội bộ vẫn pending;
-- Status page vendor không công bố outage.
+- Gateway sees rising 504s on authorize calls;
+- Client p95/p99 climbs while overall provider 2xx rate stays high;
+- Several requests time out after sending the body;
+- Some transactions were approved by the provider yet internal orders stay pending;
+- Vendor status page shows no outage.
 
-Các số liệu và trạng thái là **giả định huấn luyện**.
+Metrics and states are **hypothetical for training**.
 
-### 34.2. Evidence pack nên gửi
+### 34.2. Evidence pack to send
 
-1. Production, API version, endpoint/method, merchant account alias và egress region.
-2. Peak window có timezone, clock source và baseline tương đương.
-3. Request references đại diện cho response chậm, timeout, 2xx chậm và 429 nếu có.
-4. Mapping operation ID → attempt → provider request ID → current business state.
-5. p50/p95/p99, sample count, gateway timeout, pool wait và phase timings.
-6. Số logical operations hoàn tất đúng hạn, pending/UNKNOWN và excluded payment methods.
-7. Câu hỏi vendor có request đã tới ingress/processing, trạng thái cuối và server-side duration.
+1. Production, API version, endpoint/method, merchant account alias, and egress region.
+2. Peak window with timezone, clock source, and matching baseline.
+3. Request references representing slow replies, timeouts, slow 2xxs, and 429s if present.
+4. Mapping: operation ID → attempt → provider request ID → current business state.
+5. p50/p95/p99, sample count, gateway timeouts, pool waits, and phase timings.
+6. Logical operations completed on time, pending/UNKNOWN counts, and excluded payment methods.
+7. Questions asking whether requests reached ingress/processing, final states, and server-side duration.
 
-### 34.3. Phân công
+### 34.3. Assignments
 
-- Vendor Liaison gửi evidence và theo dõi case.
-- Payments Technical Lead kiểm tra adapter, retry, timeout và provider references.
-- Data Owner đối soát các payment pending.
-- IC điều phối severity, quyết định mitigation và checkpoint.
-- Communications hướng dẫn khách không gửi lại giao dịch khi trạng thái chưa rõ.
+- Vendor Liaison sends evidence and tracks the case.
+- Payments Technical Lead inspects adapter, retries, timeouts, and provider references.
+- Data Owner reconciles pending payments.
+- IC coordinates severity, mitigation decisions, and checkpoints.
+- Communications advises customers not to resend unclear transactions.
 
-### 34.4. Kết luận không vượt quá bằng chứng
+### 34.4. Conclusions bounded by evidence
 
-Nếu vendor xác nhận request ID đã vào processing nhưng chưa có trạng thái cuối, ghi **provider received; final outcome unknown**. Nếu vendor không thấy request ID, kiểm tra lại proxy/egress/request ID mapping và clock trước khi kết luận request không tới họ.
+If the vendor confirms a request ID entered processing without a final state yet, record **`provider received; final outcome unknown`**. If the vendor finds no request ID, double-check proxy/egress/request-ID mapping and clocks before concluding the request never reached them.
 
-Không lấy status page xanh làm lý do đóng case; cũng không lấy client timeout làm bằng chứng chắc chắn provider lỗi.
+Never close the case because the status page is green; likewise never treat client timeouts as proof of vendor fault.
 
-## 35. Tình huống B — DNS/CDN/edge suy giảm theo một vùng
+## 35. Scenario B — Regional DNS/CDN/edge degradation
 
-### 35.1. Bối cảnh
+### 35.1. Context
 
-Người dùng ở một số POP thấy tải trang chậm; origin application p95 ổn định. Synthetic từ một văn phòng khác hoạt động bình thường. CDN status page không ghi incident.
+Users in several POPs see slow page loads while origin application p95 stays steady. Synthetics from another office pass normally. CDN status page lists no incident.
 
-### 35.2. Thông tin cần gửi
+### 35.2. Information to send
 
-- User region, POP/edge location nếu có bằng chứng;
-- DNS resolver, hostname đã được phép chia sẻ và thời gian resolve;
-- TLS handshake, TTFB, cache hit/miss và edge-to-origin timing;
-- Request IDs/edge IDs do CDN cung cấp;
-- Client network/ISP scope nếu được quan sát và phù hợp privacy;
-- Baseline/affected windows, sample count và RUM/synthetic source;
-- Câu hỏi vendor về POP routing, cache behavior, edge processing và regional capacity.
+- User region, POP/edge location if evidenced;
+- DNS resolver, shareable hostname, and resolution time;
+- TLS handshake, TTFB, cache hit/miss, and edge-to-origin timing;
+- CDN-provided request IDs/edge IDs;
+- Client network/ISP scope where observed and privacy-compliant;
+- Baseline/affected windows, sample counts, and RUM/synthetic sources;
+- Questions to vendor on POP routing, caching, edge processing, and regional capacity.
 
-### 35.3. Tránh nhầm origin với edge
+### 35.3. Avoid confusing origin with edge
 
-Origin p95 bình thường không chứng minh edge khỏe. Ngược lại, client TTFB cao không chứng minh CDN xử lý chậm; có thể DNS, client network, TLS hoặc đường edge-to-origin. Hỏi vendor định nghĩa edge request timing và cung cấp edge reference để nối với client trace.
+Normal origin p95 does not prove edge health. Conversely, high client TTFB does not prove slow CDN processing—it could be DNS, client network, TLS, or edge-to-origin paths. Ask the vendor how edge request timings are defined and collect edge references to join with client traces.
 
-## 36. Tình huống C — Identity provider chậm và đội ứng phó khó đăng nhập
+## 36. Scenario C — Slow Identity Provider blocking responder logins
 
-### 36.1. Bối cảnh
+### 36.1. Context
 
-New login/token issuance tăng latency; phiên hiện tại vẫn hoạt động. Một số on-call không truy cập được dashboard/PAM vì cùng SSO phụ thuộc IdP.
+New-login/token-issuance latency spikes while existing sessions keep working. Several on-call responders cannot enter dashboards/PAM because SSO shares the same IdP.
 
-### 36.2. Evidence và yêu cầu
+### 36.2. Evidence and requests
 
-- Phân biệt new login, refresh, existing sessions;
-- Token endpoint/method, tenant/account, region và client version;
-- DNS/connect/TLS, JWKS/key fetch, provider processing nếu đo được;
-- Request/correlation IDs đã lọc;
-- Tỷ lệ login hoàn tất đúng hạn, số người dùng/nhân viên bị ảnh hưởng;
-- Câu hỏi về tenant-specific throttling, key service, region và status query.
+- Separate new logins, refreshes, and existing sessions;
+- Token endpoint/method, tenant/account, region, and client version;
+- DNS/connect/TLS, JWKS/key fetches, and provider processing if measurable;
+- Redacted request/correlation IDs;
+- Timely login completion rate and impacted user/staff counts;
+- Questions on tenant-specific throttling, key services, regions, and status queries.
 
 ### 36.3. Response-plane
 
-Không gửi credential, token hoặc MFA code vào support case. Nếu nhân viên không vào được công cụ ứng phó, kích hoạt **break-glass theo IAM/Security policy**, có quyền tối thiểu, thời hạn, audit và thu hồi. Vendor Liaison dùng alternate contact route đã xác minh; không dùng tài khoản admin chung không kiểm soát.
+Never send credentials, tokens, or MFA codes in support cases. When staff lose access to response tools, activate **break-glass per IAM/Security policy** with least privilege, time limits, audits, and revocation. Vendor Liaison uses verified alternate contact routes rather than uncontrolled shared admin accounts.
 
-## 37. Tình huống D — Event/SMS provider ACK nhưng khách không nhận thông báo
+## 37. Scenario D — Event/SMS provider ACKs yet customers get no notifications
 
-### 37.1. Bối cảnh
+### 37.1. Context
 
-Appointment API đã ghi lịch; SMS provider trả 202 Accepted nhưng delivery receipts trễ, queue age tăng và khách gọi support vì chưa nhận xác nhận.
+Appointment API committed bookings; SMS provider returns 202 Accepted yet delivery receipts lag, queue age rises, and customers call support lacking confirmations.
 
-### 37.2. Bằng chứng cần phân biệt
+### 37.2. Evidence to separate
 
-| Giai đoạn | Bằng chứng |
+| Stage | Evidence |
 | --- | --- |
-| Event tạo | Outbox/event ID và timestamp |
-| Broker nhận | Durable ACK/partition reference |
-| Provider nhận | Provider message/request ID |
-| Provider xử lý | Status/queue state nếu vendor cung cấp |
-| Delivery | Delivery receipt/final status theo contract |
-| Customer outcome | Mã lịch có thể tra cứu và khách được hướng dẫn |
+| Event created | Outbox/event ID and timestamp |
+| Broker accepted | Durable ACK/partition reference |
+| Provider accepted | Provider message/request ID |
+| Provider processing | Status/queue state if vendor provides |
+| Delivery | Delivery receipt/final status per contract |
+| Customer outcome | Queryable booking code and user guidance |
 
-### 37.3. Yêu cầu vendor
+### 37.3. Vendor asks
 
-Đề nghị tra message references đại diện, xác nhận trạng thái accepted/queued/sent/delivered theo định nghĩa của provider, backlog/throughput và vùng/account bị ảnh hưởng. Không gửi số điện thoại thật nếu reference ID đủ; nếu vendor bắt buộc cần destination để tra cứu, dùng secure process được duyệt.
+Ask the vendor to trace representative message references, confirming accepted/queued/sent/delivered states under their definitions, backlogs/throughput, and affected regions/accounts. Never send raw phone numbers if reference IDs suffice; if the vendor strictly needs destinations to look up records, use an approved secure workflow.
 
-### 37.4. Xác nhận recovery
+### 37.4. Verifying recovery
 
-Provider nhận message mới không đồng nghĩa backlog cũ đã được gửi. Cần kiểm tra oldest event age, DLQ, delivery receipts và các khách chưa nhận; tiếp tục xử lý duplicate/out-of-order theo event ID.
+Provider accepting new messages does not mean old backlogs delivered. Check oldest event age, DLQs, delivery receipts, and unnotified users; keep handling duplicates/out-of-order events by event ID.
 
-## 38. Diễn tập phối hợp vendor trong incident
+## 38. Vendor coordination drill during incidents
 
-### 38.1. Mục tiêu
+### 38.1. Objectives
 
-Tabletop cần kiểm tra người học có thể:
+Tabletops must verify learners can:
 
-1. Tách facts, hypotheses, unknowns và request;
-2. Chuẩn bị evidence pack với ID, scope, timestamp và metrics;
-3. Chọn request references đại diện, không gửi dữ liệu dư;
-4. Bảo vệ PII/secrets và dùng kênh an toàn;
-5. Mô tả impact theo logical operations và user journey;
-6. Phân vai IC, Liaison, Technical, Data, Security, Communications, Scribe;
-7. Escalate theo support tier và checkpoint;
-8. Tiếp tục điều tra/mitigation nội bộ song song;
-9. Đánh giá vendor workaround theo quyền và rủi ro;
-10. Xác minh mitigation/recovery bằng user outcome và data integrity;
-11. Bàn giao case và tác vụ tồn;
-12. Tạo action items hậu kiểm có owner và retest.
+1. Separate facts, hypotheses, unknowns, and requests;
+2. Build an evidence pack with IDs, scope, timestamps, and metrics;
+3. Select representative request references without sending noisy data;
+4. Protect PII/secrets and use secure channels;
+5. Quantify impact by logical operations and user journeys;
+6. Assign IC, Liaison, Technical, Data, Security, Communications, and Scribe roles;
+7. Escalate per support tiers and checkpoints;
+8. Continue internal investigation/mitigation in parallel;
+9. Evaluate vendor workarounds under authority and risk rules;
+10. Verify mitigation/recovery via user outcomes and data integrity;
+11. Hand off cases and remaining tasks;
+12. Write owned, retested postmortem action items.
 
-### 38.2. Kịch bản tabletop 45 phút
+### 38.2. 45-minute tabletop scenario
 
-| Mốc | Inject của Controller | Kỳ vọng |
+| Time | Controller inject | Expected response |
 | --- | --- | --- |
-| 00:00 | Payment p99 tăng, gateway 504, status page xanh | Mở incident theo impact; không kết luận vendor down |
-| 00:05 | Ticket ban đầu thiếu timezone và request IDs | Bổ sung evidence, không suy đoán mốc |
-| 00:10 | Vendor hỏi account alias và endpoint cụ thể | Xác minh scope, không gửi API secret |
-| 00:15 | Một request timeout nhưng payment có thể đã commit | Data Owner kiểm tra UNKNOWN; không retry mù |
-| 00:20 | Support trả lời “no global incident” | Hỏi request IDs/account/region scope, tiếp tục điều tra |
-| 00:25 | Vendor đề xuất đổi endpoint và tăng timeout | Technical/Data/Security review, approval, stop condition |
-| 00:30 | Vendor báo mitigated nhưng client p99 còn cao | Xác minh client path và business outcome |
-| 00:35 | Case auto-close trong portal, pending còn tồn | Reopen/escalate; giữ incident và owner |
-| 00:40 | IC đổi ca, vendor engineer thay người | Handoff evidence version, case owner, questions, checkpoint |
+| 00:00 | Payment p99 rises, gateway 504s, green status page | Open incident by impact; avoid concluding vendor down |
+| 00:05 | Initial ticket lacked timezone and request IDs | Add evidence without guessing timestamps |
+| 00:10 | Vendor asks for account alias and exact endpoint | Confirm scope without sending API secrets |
+| 00:15 | Timed-out request may have committed payment | Data Owner checks UNKNOWN; no blind retries |
+| 00:20 | Support replies “no global incident” | Ask about request IDs/account/region scope; keep investigating |
+| 00:25 | Vendor proposes switching endpoints and raising timeouts | Technical/Data/Security review, approvals, stop conditions |
+| 00:30 | Vendor reports mitigated yet client p99 stays high | Inspect client path and business outcomes |
+| 00:35 | Case auto-closes in portal while pending items stay | Reopen/escalate; keep incident and owners active |
+| 00:40 | IC shift handoff, vendor engineer swaps | Hand off evidence version, case owner, open questions, checkpoints |
 
-Mốc thời gian là **thời điểm bài tập**, không phải support SLA. Dùng dữ liệu giả hoặc đã ẩn danh; không tạo payment thật, gửi SMS thật hoặc tải log nhạy cảm lên portal diễn tập.
+Timestamps are **drill pacing points**, not support SLAs. Use synthetic/anonymized data; never trigger real payments, real SMS, or upload sensitive logs to drill portals.
 
-### 38.3. Tiêu chí đánh giá
+### 38.3. Evaluation criteria
 
-| Tiêu chí | PASS khi | Cần cải thiện khi |
+| Criterion | PASS when | Needs improvement when |
 | --- | --- | --- |
-| Evidence | Có scope, time, sample, request refs và source | Ticket chỉ nói API lỗi |
-| IDs | Có mapping nội bộ/vendor | Nhầm trace ID với provider request ID |
-| Impact | Logical operations, cohort, pending và baseline | Dùng attempts làm số khách |
-| Privacy | Redaction và secure channel | Đính kèm token/PII vào case không phù hợp |
-| Support process | Case ID, priority, owner, checkpoint, escalation | Không theo dõi phản hồi hoặc giờ hỗ trợ |
-| Internal response | Điều tra và mitigation chạy song song | Chờ vendor rồi mới làm việc |
-| Decision | Workaround có scope/approval/rollback | Làm theo email mà không review |
-| Recovery | User SLI/data/backlog được xác minh | Đóng incident khi status page xanh |
-| Handoff | Evidence version và câu hỏi mở được bàn giao | Người sau phải dựng lại từ đầu |
+| Evidence | Includes scope, time, samples, request refs, sources | Ticket only says “API broken” |
+| IDs | Maps internal to vendor IDs cleanly | Confuses internal trace ID with provider request ID |
+| Impact | Logical operations, cohorts, pending states, baselines | Uses attempts as customer counts |
+| Privacy | Redacted and sent via secure channels | Attaches tokens/PII to inappropriate cases |
+| Support process | Case ID, priority, owner, checkpoints, escalation | Fails to track replies or support hours |
+| Internal response | Investigation and mitigation run in parallel | Sits idle waiting on vendor |
+| Decisions | Workarounds have scope/approvals/rollbacks | Applies email advice without review |
+| Recovery | User SLIs/data/backlogs verified | Closes incident when status page goes green |
+| Handoff | Evidence versions and open questions handed off | Next shift has to rebuild from scratch |
 
-**Tabletop PASS chỉ chứng minh quy trình đã được diễn tập**, không chứng minh vendor thực tế sẽ đáp ứng một response target hay service sẽ tự hồi phục.
+**Tabletop PASS validates process rehearsal only**; it does not prove a live vendor will hit response targets or services will self-heal.
 
-## 39. Postmortem về phối hợp vendor
+## 39. Postmortems on vendor coordination
 
-Postmortem nên đánh giá **hệ thống phối hợp** chứ không quy lỗi cho người mở ticket hoặc support engineer.
+Postmortems must assess the **coordination system** rather than blaming the ticket filer or support engineer.
 
-### 39.1. Câu hỏi học hỏi
+### 39.1. Learning questions
 
-- Ticket đầu tiên có đủ product/account/region/endpoint/time window không?
-- Có request IDs phía provider và mapping với operation/trace nội bộ không?
-- Timestamp có timezone và clock skew được xem xét không?
-- Evidence có phân biệt client/gateway/provider timing không?
-- Impact có mô tả logical operations và customer cohorts không?
-- Data/Privacy/Security review có kịp thời và đúng kênh không?
-- Vendor case được route đúng tier và có checkpoint/escalation không?
-- Có ai gửi yêu cầu mâu thuẫn hoặc thay đổi không được ghi lại không?
-- Đội nội bộ có tiếp tục điều tra khi vendor chưa phản hồi không?
-- Workaround có được đánh giá, phê duyệt và xác minh đúng không?
-- Case đóng nhưng hậu quả nghiệp vụ còn tồn có được quản lý không?
+- Did the initial ticket carry product/account/region/endpoint/time windows?
+- Were provider request IDs captured and mapped to internal operations/traces?
+- Did timestamps include timezones and clock-skew checks?
+- Did evidence separate client/gateway/provider timings?
+- Did impact quantify logical operations and customer cohorts?
+- Were Data/Privacy/Security reviews timely and routed securely?
+- Was the vendor case routed at the right tier with checkpoints/escalations?
+- Did anyone send conflicting requests or unrecorded changes?
+- Did internal teams keep investigating while awaiting vendor replies?
+- Were workarounds reviewed, approved, and verified properly?
+- Were residual business effects managed after case closure?
 
-### 39.2. Action items có thể kiểm chứng
+### 39.2. Verifiable action items
 
-| Action | Owner | Bằng chứng nghiệm thu |
+| Action | Owner | Acceptance evidence |
 | --- | --- | --- |
-| Tự động tạo evidence pack có timezone, endpoint và sample count | Observability owner | Tabletop tạo ticket mẫu đủ trường |
-| Lưu mapping operation/attempt/provider reference | Service integration owner | Trace test nối được các ID qua request/timeout/webhook |
-| Cập nhật vendor escalation matrix | Vendor manager/Procurement | Contact và support tier được xác nhận |
-| Thêm redaction checklist/secure upload flow | Security/Privacy | Review thử attachment và audit access |
-| Chuẩn hóa impact summary theo logical operations | Service owner | Bản tin/ticket có denominator và cohort |
-| Diễn tập handoff vendor case | Incident management owner | Ca trực tiếp quản không mất case/evidence/next action |
+| Auto-generate evidence packs with timezone, endpoint, and sample count | Observability owner | Tabletop produces complete sample ticket |
+| Persist mapping across operation/attempt/provider reference | Service integration owner | Trace test joins IDs across requests/timeouts/webhooks |
+| Update vendor escalation matrix | Vendor manager/Procurement | Contacts and support tiers verified |
+| Add redaction checklist/secure upload workflow | Security/Privacy | Sample attachment audit passes |
+| Standardize impact summaries by logical operations | Service owner | Bulletins/tickets include denominators and cohorts |
+| Drill multi-shift vendor case handoff | Incident management owner | Incoming shift keeps case/evidence/next actions intact |
 
-Mỗi action cần owner, deadline, trạng thái, bằng chứng hoàn thành và ngày retest. Không viết action chung chung như “cần giao tiếp tốt hơn”.
+Every action needs an owner, due date, status, completion evidence, and retest date. Avoid vague actions like “communicate better.”
 
-## 40. Checklist nghiệm thu năng lực phối hợp vendor
+## 40. Competency acceptance checklist for vendor coordination
 
-- [ ] Có Incident Commander, Vendor Liaison, Technical Lead, Data/Business Owner, Security/Privacy, Communications và Scribe rõ ràng.
-- [ ] Vendor case được liên kết với internal incident ID và service/owner.
-- [ ] Evidence pack nêu product, environment, API version, endpoint/method, account/tenant, region và operation type.
-- [ ] Timestamp dùng ISO 8601, có timezone/offset, time window, clock source và sample interval.
-- [ ] Có baseline/current metrics, p50/p95/p99, sample count, error origin và phase timings.
-- [ ] Tách logical operations, attempts, timeouts, pending/UNKNOWN, duplicate và business completion.
-- [ ] Có mapping business operation → attempt → internal trace → provider request reference → final state.
-- [ ] Provider request ID được lấy từ nguồn thực; không tự tạo hoặc thay bằng PII.
-- [ ] Facts, hypotheses, unknowns và requests được ghi riêng, có source/scope/limitation.
-- [ ] Chọn request references đại diện và ghi tiêu chí chọn; phụ lục có index/version.
-- [ ] Log/trace/screenshot đã redaction secrets, tokens, PII và payload không cần thiết.
-- [ ] Kênh upload, recipient, case visibility, retention và quyền truy cập đã được kiểm tra.
-- [ ] Reproduction/probe có scope, rate, environment, approval và stop conditions; không gây side effect ngoài ý muốn.
-- [ ] Severity nội bộ được phân biệt với vendor support priority, SLA, response target và ETA.
-- [ ] Status page được dùng như một nguồn tham khảo có phạm vi, không là bằng chứng duy nhất.
-- [ ] Ticket có câu hỏi vendor cụ thể: request receipt, processing state, timing, quota, region, mitigation và next checkpoint.
-- [ ] Support case có ID, priority, owner, contact, timestamp, status và escalation path.
-- [ ] Incident bridge có agenda, role, secure-sharing rule và canonical decision log.
-- [ ] Workaround của vendor được review theo scope, data/security impact, approval, rollback và verification.
-- [ ] Đội nội bộ tiếp tục điều tra/mitigation song song với vendor.
-- [ ] Vendor mitigation được xác minh bằng client path, user SLI, data integrity và backlog.
-- [ ] Vendor mitigated, consumer recovered, support case resolved và internal incident closed được ghi riêng.
-- [ ] Multi-vendor incident có dependency map, workstream owners và một IC chung.
-- [ ] Handoff có case ID, evidence version, request refs, questions, owner, next checkpoint và pending risks.
-- [ ] Postmortem có action owner, deadline, evidence và retest; không đổ lỗi cá nhân.
-- [ ] Tabletop đã diễn tập status page xanh, request ID thiếu, data UNKNOWN, workaround và escalation.
+- [ ] Clearly assigned Incident Commander, Vendor Liaison, Technical Lead, Data/Business Owner, Security/Privacy, Communications, and Scribe.
+- [ ] Vendor cases linked to internal incident IDs and services/owners.
+- [ ] Evidence packs state product, environment, API version, endpoint/method, account/tenant, region, and operation type.
+- [ ] Timestamps use ISO 8601 with timezone/offset, time windows, clock sources, and sample intervals.
+- [ ] Included baseline/current metrics, p50/p95/p99, sample counts, error origins, and phase timings.
+- [ ] Separated logical operations, attempts, timeouts, pending/UNKNOWNs, duplicates, and business completions.
+- [ ] Mapped business operation → attempt → internal trace → provider request reference → final state.
+- [ ] Provider request IDs come from real responses; never fabricated or swapped with PII.
+- [ ] Facts, hypotheses, unknowns, and requests separated with sources/scopes/limitations.
+- [ ] Selected representative request references noting criteria; appendices carry indexes/versions.
+- [ ] Logs/traces/screenshots redacted of secrets, tokens, PII, and unneeded payloads.
+- [ ] Verified upload channels, recipients, case visibility, retention, and access controls.
+- [ ] Reproductions/probes stay scoped, rate-limited, env-appropriate, approved, with stop conditions and zero unintended side effects.
+- [ ] Distinguished internal severity from vendor support priority, SLA, response target, and ETA.
+- [ ] Treated status pages as scoped references rather than sole proof.
+- [ ] Tickets ask specific vendor questions: request receipt, processing state, timing, quotas, regions, mitigation, next checkpoint.
+- [ ] Support cases log ID, priority, owner, contact, timestamps, status, and escalation paths.
+- [ ] Incident bridges enforce agendas, roles, secure-sharing rules, and canonical decision logs.
+- [ ] Vendor workarounds reviewed for scope, data/security impact, approval, rollback, and verification.
+- [ ] Internal teams investigate and mitigate in parallel with vendors.
+- [ ] Vendor mitigations verified via client paths, user SLIs, data integrity, and backlogs.
+- [ ] Tracked vendor mitigated, consumer recovered, support case resolved, and internal incident closed separately.
+- [ ] Multi-vendor incidents maintain dependency maps, workstream owners, and one shared IC.
+- [ ] Handoffs carry case IDs, evidence versions, request refs, open questions, owners, next checkpoints, and pending risks.
+- [ ] Blameless postmortems assign owned, dated, evidenced, retested actions.
+- [ ] Tabletops rehearsed green status pages, missing request IDs, UNKNOWN data, workarounds, and escalations.
 
-**Ghi nhớ:** Phối hợp vendor hiệu quả bắt đầu từ một câu hỏi có thể kiểm tra và một gói bằng chứng có phạm vi rõ. Hãy nối **hành trình người dùng, logical operation, attempt, trace và provider request reference**; ghi thời gian đúng timezone; phân biệt điều đã biết với điều đang giả thuyết; bảo vệ dữ liệu; và yêu cầu vendor xác nhận những việc họ có thể quan sát. Trong lúc chờ, Incident Command vẫn điều phối ứng phó nội bộ. Chỉ xác nhận khôi phục khi **người dùng hoàn tất đúng, trạng thái dữ liệu rõ và công việc tồn được kiểm soát**, không chỉ vì status page xanh hoặc support case đã đóng.
+**Key takeaway:** Effective vendor coordination starts with a testable question and a clearly scoped evidence pack. Link **user journeys, logical operations, attempts, traces, and provider request references**; record times with exact timezones; separate known facts from hypotheses; protect sensitive data; and ask the vendor to verify what lies in their view. Meanwhile, Incident Command continues coordinating internal response. Declare recovery only when **users complete journeys accurately, data states are clear, and backlogs are controlled**—not simply because a status page turned green or a support case closed.

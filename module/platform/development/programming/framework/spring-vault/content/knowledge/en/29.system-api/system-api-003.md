@@ -1,27 +1,27 @@
-# Phân biệt active, standby và máy chủ chưa sẵn sàng trong Vault System API
+# Distinguishing Active, Standby, and Unready Servers in the Vault System API
 
-Một ứng dụng Java kết nối **HashiCorp Vault** qua **Spring Vault** và `VaultTemplate` có thể gặp các tình huống rất khác nhau: node Vault đang xử lý request bình thường, node đang ở chế độ dự phòng (*standby*), hoặc node chưa thể phục vụ vì chưa được khởi tạo, đang sealed hay mất kết nối với active. Nếu gộp tất cả phản hồi HTTP khác `200` thành “Vault đã chết”, hệ thống dễ tạo cảnh báo giả, loại nhầm node dự phòng khỏi kiến trúc HA hoặc xử lý sai một sự cố thật.
+A Java application connecting to **HashiCorp Vault** via **Spring Vault** and `VaultTemplate` can encounter very different situations: a Vault node handling requests normally, a node in standby (*standby*) mode, or a node unable to serve traffic because it is uninitialized, sealed, or disconnected from the active node. Collapsing all non-`200` HTTP responses into "Vault is dead" easily produces false alerts, mistakenly removes standby nodes from an HA architecture, or mishandles a genuine incident.
 
-Bài thuộc chương **API hệ thống** của module `SPRING_VAULT`, tập trung vào `GET/HEAD /v1/sys/health`, cách đọc trạng thái node, cấu hình health check cho load balancer/Kubernetes, cách quan sát trạng thái qua Spring Vault, và cách kiểm thử các tình huống chuyển đổi HA. Mục tiêu là **phân biệt vai trò của node với mức sẵn sàng phục vụ từng loại request**, thay vì chỉ đọc một mã HTTP.
+This lesson belongs to the **System API** chapter of the `SPRING_VAULT` module and focuses on `GET/HEAD /v1/sys/health`, how to read node status, how to configure health checks for load balancers/Kubernetes, how to observe status via Spring Vault, and how to test HA failover scenarios. The goal is **distinguishing a node's role from its readiness to serve each request type**, rather than just reading a single HTTP code.
 
-## 1. Active, standby và chưa sẵn sàng là ba nhóm trạng thái khác nhau
+## 1. Active, Standby, and Unready Are Three Different State Groups
 
-Trong cụm Vault chạy **High Availability (HA)**, một node giữ vai trò **active** và các node HA còn lại thường là **standby**. Khi active gặp sự cố, một standby đủ điều kiện có thể được bầu làm active mới. Hai vai trò này thuộc **cơ chế điều phối cụm**.
+In a Vault cluster running **High Availability (HA)**, one node holds the **active** role and the remaining HA nodes are typically **standby**. When the active node fails, an eligible standby can be elected as the new active node. These two roles belong to **cluster coordination**.
 
-Một node “chưa sẵn sàng” có thể gặp các tình huống độc lập với vai trò HA: chưa được initialize, đang sealed, mới khởi động, chưa kết nối được active, hoặc đã bị loại khỏi cụm. Những trạng thái này phải được điều tra theo nguyên nhân cụ thể.
+An "unready" node can experience conditions independent of its HA role: uninitialized, sealed, newly started, unable to reach the active node, or removed from the cluster. These states must be investigated according to their specific root cause.
 
-| Trạng thái | Ý nghĩa thực tế | Có nên coi là lỗi ngay? |
+| State | Practical Meaning | Should It Be Treated as an Immediate Failure? |
 | --- | --- | --- |
-| **Active** | Node đã khởi tạo, unsealed, đang giữ vai trò active trong cụm HA hoặc là node đơn đang hoạt động | Không; đây là đường đi chính cho thao tác đọc/ghi. |
-| **Standby thông thường** | Node đã khởi tạo, unsealed nhưng chưa giữ vai trò active | Không; là thành phần dự phòng bình thường nếu vẫn kết nối và forward/redirect được request. |
-| **Performance standby** | Node Enterprise có thể phục vụ một phần request chỉ đọc tại chỗ; các request cần ghi được chuyển tới active | Không; tùy thiết kế cụm và đường đi request. |
-| **DR secondary** | Cụm secondary trong Disaster Recovery replication, khác với active của cụm primary | Không mặc định là điểm phục vụ nghiệp vụ của primary. |
-| **Uninitialized** | Vault chưa được khởi tạo | Chưa sẵn sàng phục vụ workload; cần quy trình bootstrap của quản trị viên. |
-| **Sealed** | Vault không mở khóa dữ liệu để phục vụ request thông thường | Chưa sẵn sàng; cần kiểm tra cơ chế unseal/auto-unseal và nguyên nhân. |
-| **HA unhealthy** | Standby không liên lạc được với active | Có vấn đề về khả năng tham gia cụm; cần điều tra kết nối HA. |
-| **Removed from cluster** | Node đã bị loại khỏi HA cluster | Không nên nhận lưu lượng ứng dụng bình thường. |
+| **Active** | Node is initialized, unsealed, and holds the active role in an HA cluster or is a standalone operating node | No; this is the primary path for read/write operations. |
+| **Regular standby** | Node is initialized and unsealed, but does not hold the active role | No; a normal backup member as long as it remains connected and can forward/redirect requests. |
+| **Performance standby** | Enterprise node able to serve certain read-only requests locally; write requests are forwarded to active | No; depends on cluster design and request path. |
+| **DR secondary** | Secondary cluster in Disaster Recovery replication, distinct from the primary cluster's active node | Not by default a serving endpoint for primary business traffic. |
+| **Uninitialized** | Vault has not been initialized | Not ready to serve workloads; requires administrator bootstrap workflow. |
+| **Sealed** | Vault has not unlocked its data to serve regular requests | Not ready; check unseal/auto-unseal mechanism and root cause. |
+| **HA unhealthy** | Standby cannot communicate with active | Problem with cluster participation; investigate HA connectivity. |
+| **Removed from cluster** | Node has been removed from the HA cluster | Should not receive normal application traffic. |
 
-**Hai câu hỏi cần đặt riêng:** “Node đang đóng vai trò gì?” và “Node này có thể phục vụ luồng nghiệp vụ đang quan sát hay không?”. Một standby có thể đáp ứng request nhờ chuyển tiếp đến active, nhưng vẫn báo HTTP `429` trên endpoint health mặc định.
+**Two questions must be asked separately:** "What role is the node playing?" and "Can this node serve the business flow being observed?" A standby can satisfy a request by forwarding to the active node, yet still report HTTP `429` on the default health endpoint.
 
 ```mermaid
 flowchart TD
@@ -29,60 +29,60 @@ flowchart TD
     B -->|"false"| U["501: uninitialized"]
     B -->|"true"| C{"sealed?"}
     C -->|"true"| S["503: sealed"]
-    C -->|"false"| D{"Vai trò / tình trạng cụm?"}
+    C -->|"false"| D{"Cluster role / condition?"}
     D -->|"active"| E["200: active"]
     D -->|"HA standby"| F["429: standby"]
     D -->|"performance standby"| G["473: performance standby"]
     D -->|"DR secondary"| H["472: DR secondary"]
-    D -->|"standby mất kết nối active"| I["474: HA unhealthy"]
-    D -->|"đã bị loại"| J["530: removed"]
+    D -->|"standby lost link to active"| I["474: HA unhealthy"]
+    D -->|"removed"| J["530: removed"]
 ```
 
-Sơ đồ diễn đạt **cách đọc kết quả logic**, không mô tả chính xác thứ tự mọi nhánh xử lý nội bộ trong Vault. Các mã là giá trị mặc định; người vận hành có thể tùy chỉnh bằng query parameter.
+The diagram expresses **how to interpret the logical outcome**, not the exact internal branch order inside Vault. Codes shown are defaults; operators can customize them via query parameters.
 
-## 2. Endpoint chuẩn: `GET` và `HEAD /v1/sys/health`
+## 2. Standard Endpoint: `GET` and `HEAD /v1/sys/health`
 
-Vault System API cung cấp:
+The Vault System API provides:
 
 ```http
 GET /v1/sys/health HTTP/1.1
 Host: vault.example.internal:8200
 ```
 
-Và phiên bản chỉ cần mã trạng thái:
+And a status-code-only variant:
 
 ```http
 HEAD /v1/sys/health HTTP/1.1
 Host: vault.example.internal:8200
 ```
 
-- **`GET`** trả HTTP status và JSON chứa các cờ như `initialized`, `sealed`, `standby`, `performance_standby` cùng dữ liệu phụ thuộc phiên bản và chế độ triển khai.
-- **`HEAD`** có cùng mục đích phân loại HTTP status nhưng **không có response body**. Thích hợp cho probe chỉ cần kết quả trạng thái.
-- Đây là endpoint **health của từng Vault node**. Khi gửi qua load balancer, bạn đang quan sát node được load balancer chọn, chưa chắc là một node cố định.
-- Theo tài liệu Vault hiện hành, endpoint này được gọi từ **root namespace**. Với Vault Enterprise namespaces cần chú ý cấu hình namespace và đường đi request; không tự coi health của namespace con là health của cả cluster.
+- **`GET`** returns an HTTP status and JSON containing flags such as `initialized`, `sealed`, `standby`, `performance_standby`, along with version- and deployment-mode-dependent fields.
+- **`HEAD`** serves the same HTTP status classification purpose but **has no response body**. Ideal for probes that only need the status code.
+- This is a **per-Vault-node health** endpoint. When sent through a load balancer, you are observing whichever node the load balancer selected, not necessarily a fixed node.
+- According to current Vault documentation, this endpoint is called from the **root namespace**. With Vault Enterprise namespaces, pay attention to namespace configuration and request paths; do not treat a child namespace's health as the health of the entire cluster.
 
-Thông thường không cần gửi một Vault client token chỉ để đọc health. Không đưa root token hoặc workload token vào các probe mà không có nhu cầu. Đồng thời vẫn giới hạn khả năng truy cập endpoint giám sát theo chính sách mạng của tổ chức, vì metadata có thể cung cấp thông tin về cụm.
+Normally, you do not need to send a Vault client token just to read health. Do not embed root tokens or workload tokens in probes unnecessarily. At the same time, restrict access to monitoring endpoints under organizational network policy, as the metadata can disclose cluster details.
 
-### Các mã HTTP mặc định
+### Default HTTP Codes
 
-| HTTP status | Trạng thái Vault | Cách diễn giải trong giám sát |
+| HTTP status | Vault State | Interpretation in Monitoring |
 | --- | --- | --- |
-| `200` | **Initialized, unsealed, active** | Node đang active và có thể nhận request; chưa chứng minh mọi nghiệp vụ đều thành công. |
-| `429` | **Standby thông thường** | Trạng thái HA hợp lệ nếu node vẫn liên lạc active; không đồng nghĩa “server quá tải” tại endpoint này. |
-| `472` | **DR secondary** | Không tự coi là endpoint thay thế trực tiếp cho primary; áp dụng chính sách DR riêng. |
-| `473` | **Performance standby** | Node Enterprise có vai trò phục vụ một phần read locally; quyết định routing theo topology. |
-| `474` | **HA unhealthy** | Standby/performance standby không kết nối được active; cần cảnh báo nếu kéo dài. |
-| `501` | **Uninitialized** | Chưa initialize; phải hoàn tất bootstrap trước khi dùng secrets. |
-| `503` | **Sealed** | Node sealed, chưa phục vụ yêu cầu ứng dụng thông thường. |
-| `530` | **Removed** | Node đã bị loại khỏi HA cluster; không định tuyến workload đến node đó. |
+| `200` | **Initialized, unsealed, active** | Node is active and can receive requests; does not yet prove all business operations will succeed. |
+| `429` | **Regular standby** | Valid HA state if the node still communicates with active; does not mean "server overloaded" on this endpoint. |
+| `472` | **DR secondary** | Do not treat as a direct substitute endpoint for primary; apply separate DR policy. |
+| `473` | **Performance standby** | Enterprise node serving certain reads locally; decide routing based on topology. |
+| `474` | **HA unhealthy** | Standby/performance standby cannot reach active; alert if persistent. |
+| `501` | **Uninitialized** | Not initialized; bootstrap must complete before using secrets. |
+| `503` | **Sealed** | Node is sealed and not serving regular application requests. |
+| `530` | **Removed** | Node has been removed from the HA cluster; do not route workloads to it. |
 
-Các mã trên là **ngữ nghĩa riêng của `/sys/health`**. Trên **API nghiệp vụ khác**, `429` còn có thể là rate limiting/quota; `503` cũng có thể liên quan quá tải hoặc sự cố dịch vụ. Không xây dựng một hàm “mọi HTTP 429 của Vault đều là standby”.
+These codes carry **semantics specific to `/sys/health`**. On **other business APIs**, `429` can still mean rate limiting/quota; `503` can also relate to overload or service outage. Do not write a blanket rule that "every HTTP 429 from Vault means standby".
 
-Đặc biệt, trong những khoảng thời gian cụm bất ổn, Vault có thể tạm trả `429` cho node vốn thuộc vai trò DR secondary/performance standby. Cần kết hợp JSON, topology và lịch sử thay đổi trạng thái thay vì suy diễn vĩnh viễn từ một lần đo.
+In particular, during periods of cluster instability, Vault may temporarily return `429` for a node whose role is DR secondary/performance standby. Combine JSON, topology, and state-change history rather than drawing permanent conclusions from a single sample.
 
-## 3. Đọc trường JSON đúng thứ tự
+## 3. Reading JSON Fields in the Right Order
 
-Phản hồi minh họa từ active node:
+Illustrative response from an active node:
 
 ```json
 {
@@ -98,7 +98,7 @@ Phản hồi minh họa từ active node:
 }
 ```
 
-Phản hồi minh họa từ standby thông thường:
+Illustrative response from a regular standby:
 
 ```json
 {
@@ -110,26 +110,26 @@ Phản hồi minh họa từ standby thông thường:
 }
 ```
 
-Ví dụ trên chỉ chứa **những trường chọn lọc**; JSON thực tế và giá trị metadata phụ thuộc phiên bản Vault, chế độ HA/Enterprise và lúc node khởi động. Trường `server_time_utc` là timestamp mẫu, không có ý nghĩa trong việc khẳng định một node đang khỏe.
+These examples contain only **selected fields**; actual JSON and metadata values depend on Vault version, HA/Enterprise mode, and node startup state. The `server_time_utc` field is a sample timestamp and carries no meaning for asserting node health.
 
-Cách đọc đáng tin cậy:
+Reliable reading order:
 
-1. Nếu `initialized=false`, node **chưa được initialize**, không diễn giải tiếp thành active/standby khả dụng.
-2. Nếu `sealed=true`, node **không phục vụ workload thông thường**, dù metadata có thể tồn tại.
-3. Nếu `initialized=true` và `sealed=false`, mới phân biệt vai trò HA qua HTTP code và các cờ `standby`, `performance_standby`, replication mode.
-4. Nếu mã HTTP là `474` hoặc `530`, ưu tiên xử lý tình trạng cụm bất thường, dù một số cờ đơn lẻ trông như trạng thái standby bình thường.
-5. Nếu không có phản hồi vì timeout/TLS/DNS, trạng thái là **không xác định**, không gán cứng là `sealed` hay `standby`.
+1. If `initialized=false`, the node is **uninitialized**; do not interpret it further as an available active/standby.
+2. If `sealed=true`, the node **cannot serve normal workloads**, even though metadata may be present.
+3. Only when `initialized=true` and `sealed=false` should you distinguish HA role via the HTTP code and `standby`, `performance_standby`, and replication mode flags.
+4. If the HTTP code is `474` or `530`, prioritize handling the abnormal cluster state, even if individual flags look like a normal standby state.
+5. If there is no response due to timeout/TLS/DNS, the state is **unknown**; do not hardcode it as `sealed` or `standby`.
 
-Không chỉ dựa vào `standby=false` để kết luận “active của primary”: node ở cụm DR secondary hoặc trạng thái chuyển đổi có thể yêu cầu phân tích riêng.
+Do not rely solely on `standby=false` to conclude "primary active": a node in a DR secondary cluster or transitional state may require separate analysis.
 
-## 4. Kiểm tra bằng cURL và Vault CLI
+## 4. Checking with cURL and Vault CLI
 
-Giả sử `VAULT_ADDR` trỏ **đúng node cần kiểm tra**, ví dụ `https://vault-a.example.internal:8200`, và `VAULT_CACERT` trỏ đến CA đáng tin cậy nếu tổ chức dùng CA riêng.
+Assume `VAULT_ADDR` points to the **exact node to check**, such as `https://vault-a.example.internal:8200`, and `VAULT_CACERT` points to a trusted CA if the organization uses a private CA.
 
-### Chỉ lấy mã HTTP
+### Status Code Only
 
 ```bash
-# Không dùng --fail: 429/472/503 là kết quả kiểm tra cần quan sát.
+# Do not use --fail: 429/472/503 are expected check results to observe.
 curl --silent --show-error \
   --cacert "$VAULT_CACERT" \
   --output /dev/null \
@@ -137,9 +137,9 @@ curl --silent --show-error \
   "${VAULT_ADDR%/}/v1/sys/health"
 ```
 
-Nếu chứng chỉ do hệ thống tin cậy, có thể bỏ `--cacert`. **Không dùng `-k`/`--insecure` trong quy trình giám sát chính thức** vì sẽ bỏ qua kiểm tra TLS.
+If the certificate is trusted by the OS, `--cacert` can be omitted. **Do not use `-k`/`--insecure` in official monitoring workflows**, as it bypasses TLS verification.
 
-Để xem JSON và status trong một lần:
+To view both JSON and status in one call:
 
 ```bash
 curl --silent --show-error \
@@ -148,9 +148,9 @@ curl --silent --show-error \
   "${VAULT_ADDR%/}/v1/sys/health"
 ```
 
-Với node standby thông thường, kết quả có thể là `HTTP/1.1 429` cùng JSON `initialized=true`, `sealed=false`, `standby=true`. Đây là tình huống **standby hợp lệ**. Không nên dùng `curl --fail` làm bằng chứng rằng Vault không truy cập được: tùy chọn này coi HTTP 4xx/5xx là lỗi curl.
+For a regular standby node, the response may be `HTTP/1.1 429` with JSON `initialized=true`, `sealed=false`, `standby=true`. This is a **valid standby** condition. Do not use `curl --fail` as proof that Vault is unreachable: that option treats HTTP 4xx/5xx as curl failures.
 
-Với `HEAD`, chỉ có header mà không có JSON:
+With `HEAD`, only headers are returned without JSON:
 
 ```bash
 curl --silent --show-error --head \
@@ -158,10 +158,10 @@ curl --silent --show-error --head \
   "${VAULT_ADDR%/}/v1/sys/health"
 ```
 
-### Đọc với `jq` và phân loại một cách tường minh
+### Reading with `jq` and Classifying Explicitly
 
 ```bash
-# In ra các trường quan trọng; giữ nguyên HTTP status bên ngoài.
+# Print key fields while keeping the outer HTTP status intact.
 curl --silent --show-error \
   --cacert "$VAULT_CACERT" \
   "${VAULT_ADDR%/}/v1/sys/health" \
@@ -169,7 +169,7 @@ curl --silent --show-error \
          replication_dr_mode, replication_performance_mode}'
 ```
 
-Ví dụ script giám sát chỉ in **mã trạng thái và nhãn không nhạy cảm**:
+Example monitoring script printing only **non-sensitive status labels**:
 
 ```bash
 #!/usr/bin/env bash
@@ -197,50 +197,50 @@ case "$code" in
 esac
 ```
 
-Script này **chỉ là bộ phân loại mã mặc định**. Nếu health query đã tùy biến status code, nếu có proxy ở giữa hoặc nếu endpoint không phải `/sys/health`, không thể dùng bảng trên một cách máy móc. Trong môi trường thật phải có timeout, thu thập thời điểm đo, phân biệt node, retry có giới hạn và quản lý TLS đúng cách.
+This script is **only a default-code classifier**. If the health query customizes status codes, if an intermediary proxy exists, or if the endpoint is not `/sys/health`, you cannot apply this mapping mechanically. In real environments, include timeouts, measurement timestamps, node differentiation, bounded retries, and proper TLS handling.
 
-Lệnh `vault status` cũng hỗ trợ chẩn đoán thủ công (`Initialized`, `Sealed`, `HA Enabled`, `HA Mode`, địa chỉ active...). Nhưng đầu ra CLI có thể khác giữa phiên bản/triển khai; bộ cân bằng tải nên dùng API health có giao ước trạng thái rõ ràng.
+The `vault status` command also aids manual diagnostics (`Initialized`, `Sealed`, `HA Enabled`, `HA Mode`, active address, etc.). However, CLI output can vary across versions/deployments; load balancers should rely on the health API with its explicit status contract.
 
-## 5. Vì sao standby không mặc nhiên là lỗi
+## 5. Why Standby Is Not Automatically an Error
 
-Trong cụm Vault HA tiêu chuẩn, active xử lý nghiệp vụ, còn standby giữ vị trí dự phòng. Khi request gửi đến standby:
+In a standard Vault HA cluster, the active node handles operations while standby nodes stand ready as backups. When a request reaches a standby:
 
-- Nếu **request forwarding** khả dụng, standby có thể chuyển request đến active qua kênh giao tiếp cụm, nhận response rồi trả lại cho client.
-- Nếu request forwarding bị tắt hoặc thất bại, standby có thể trả **HTTP `307` redirect** đến `api_addr` của active. Client phải có khả năng đi đến địa chỉ đó và xử lý redirect đúng cách.
-- Nếu standby không kết nối được active, health có thể trả `474`; request forwarding hoặc redirection không còn đáng tin cậy.
+- If **request forwarding** is available, the standby can forward the request to the active node over the cluster channel, receive the response, and return it to the client.
+- If request forwarding is disabled or fails, the standby may return an **HTTP `307` redirect** to the active node's `api_addr`. The client must be able to reach that address and handle redirects properly.
+- If the standby cannot reach the active node, health may return `474`; request forwarding or redirection is no longer reliable.
 
-Do đó, **mã `429` ở `/sys/health` và kết quả gọi KV/Transit của ứng dụng là hai chuyện khác nhau**: standby có thể chuyển tiếp request thành công dù health mặc định không phải `200`.
+Therefore, **a `429` on `/sys/health` and the outcome of an application's KV/Transit call are two separate things**: a standby can forward requests successfully even though its default health status is not `200`.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Java"] --> LB["Load balancer / Vault endpoint"]
+    A["Java Application"] --> LB["Load balancer / Vault endpoint"]
     LB --> Active["Active Vault"]
     LB --> Standby["HA standby: /sys/health = 429"]
-    Standby -->|"Forward trên kênh cluster"| Active
+    Standby -->|"Forward over cluster channel"| Active
     Standby -.->|"Fallback HTTP 307"| A
     Active --> Store[("Vault storage / Raft")]
 ```
 
-Sơ đồ chỉ ra hai hình thức xử lý request, không có nghĩa một request luôn vừa forward vừa redirect. Trên thực tế lựa chọn phụ thuộc trạng thái cụm, cấu hình và khả năng kết nối.
+The diagram shows two request-handling mechanisms; it does not mean a single request always both forwards and redirects. In practice, the choice depends on cluster state, configuration, and connectivity.
 
-Với **performance standby** (Vault Enterprise), một số request không ghi storage có thể được xử lý tại node đó; request cần ghi được forward tới active. Nhưng ngay cả performance standby cũng không phải là quyền truy cập đọc/ghi không giới hạn: client vẫn cần token hợp lệ và Vault ACL đúng path.
+With **performance standby** (Vault Enterprise), certain non-storage-writing requests can be handled locally on that node; write requests are forwarded to active. Yet even a performance standby does not grant unrestricted read/write access: the client still needs a valid token and Vault ACLs for the exact path.
 
-Với **DR secondary**, các node thuộc topology replication khác. Không đưa cụm DR secondary vào cùng pool active của primary chỉ vì muốn thêm một máy dự phòng; quy trình promote/failover DR cần runbook riêng.
+With **DR secondary**, nodes belong to a separate replication topology. Do not place a DR secondary cluster into the primary's active pool just to add another backup machine; DR promotion/failover requires its own runbook.
 
-## 6. Health check cho load balancer: chọn đúng mục tiêu
+## 6. Load Balancer Health Checks: Pick the Right Target
 
-Bạn cần xác định load balancer dùng health check để **chọn active duy nhất** hay **cho phép request vào cả standby khỏe mạnh**.
+You must decide whether the load balancer uses the health check to **select only the active node** or **allow requests into healthy standbys as well**.
 
-| Mục tiêu | Endpoint probe đề xuất | Mã `200` nói lên điều gì |
+| Goal | Suggested Probe Endpoint | What `200` Indicates |
 | --- | --- | --- |
-| Chỉ định tuyến trực tiếp vào active | `/v1/sys/health` | Với mã mặc định, chỉ active healthy được xem là eligible. |
-| Chấp nhận standby thông thường có khả năng forward/redirect | `/v1/sys/health?standbyok=true` | Active và standby thường có thể trả active code; phải bảo đảm HA forwarding/redirect hoạt động. |
-| Chấp nhận performance standby | `/v1/sys/health?perfstandbyok=true` | Active và performance standby đủ điều kiện có thể trả active code; không tự bao gồm standby thường. |
-| Chấp nhận cả standby thường và performance standby | `/v1/sys/health?standbyok=true&perfstandbyok=true` | Ba vai trò trên có thể trả active code, nếu không vướng trạng thái bất thường khác. |
+| Route directly to active only | `/v1/sys/health` | With default codes, only a healthy active node is eligible. |
+| Accept regular standbys capable of forward/redirect | `/v1/sys/health?standbyok=true` | Active and regular standbys can return the active code; must ensure HA forwarding/redirect works. |
+| Accept performance standbys | `/v1/sys/health?perfstandbyok=true` | Active and eligible performance standbys can return the active code; does not automatically include regular standbys. |
+| Accept both regular and performance standbys | `/v1/sys/health?standbyok=true&perfstandbyok=true` | All three roles can return the active code, barring other abnormal conditions. |
 
-`standbyok=true` đổi mã health của standby thông thường về **mã active đã cấu hình** (mặc định là `200`); nó **không biến standby thành active** và không áp dụng cho performance standby. `perfstandbyok=true` dành cho performance standby; các loại DR secondary, sealed, uninitialized, unhealthy hoặc removed không nên được xem là primary sẵn sàng nhờ hai tùy chọn này.
+`standbyok=true` changes a regular standby's health code to the **configured active code** (default `200`); it **does not turn a standby into active** and does not apply to performance standbys. `perfstandbyok=true` applies to performance standbys; DR secondary, sealed, uninitialized, unhealthy, or removed nodes should not be treated as primary-ready via these two options.
 
-Có thể tùy chỉnh mã bằng các query parameter như `activecode`, `standbycode`, `performancestandbycode`, `drsecondarycode`, `haunhealthycode`, `sealedcode`, `uninitcode`, `removedcode`. Ví dụ:
+Codes can be customized using query parameters such as `activecode`, `standbycode`, `performancestandbycode`, `drsecondarycode`, `haunhealthycode`, `sealedcode`, `uninitcode`, and `removedcode`. For example:
 
 ```http
 GET /v1/sys/health?standbyok=true
@@ -248,23 +248,23 @@ GET /v1/sys/health?perfstandbyok=true
 GET /v1/sys/health?standbycode=204
 ```
 
-**Cẩn trọng:** nếu đặt `sealedcode=200` hoặc `uninitcode=200`, bộ giám sát chỉ dựa vào HTTP `200` có thể đánh dấu một node không thể trả secret là ready. Một số quy trình khởi tạo trên Kubernetes cố ý dùng cấu hình “chấp nhận sealed/uninitialized” cho probe phục vụ bootstrap, nhưng đó là **mục tiêu khác** với việc xác nhận Vault sẵn sàng phục vụ ứng dụng.
+**Caution:** if you set `sealedcode=200` or `uninitcode=200`, a monitor checking only HTTP `200` can mark a node unable to return secrets as ready. Some Kubernetes bootstrap workflows intentionally configure probes to "accept sealed/uninitialized" during initial setup, but that is a **different objective** from confirming Vault is ready to serve applications.
 
-Khi dùng load balancer, nên đo health trên **từng backend node**, lưu role theo node, không chỉ gọi một lần qua địa chỉ load balancer rồi kết luận toàn cụm đã active.
+When using a load balancer, measure health on **each backend node** and track roles per node, rather than calling the load balancer address once and concluding the whole cluster is active.
 
-## 7. Kubernetes: phân biệt startup, liveness và readiness
+## 7. Kubernetes: Distinguishing Startup, Liveness, and Readiness
 
-Trong Kubernetes, ba câu hỏi vận hành khác nhau:
+In Kubernetes, three operational questions are distinct:
 
-- **Startup:** tiến trình đã khởi động tới mức có thể tiếp tục kiểm tra chưa?
-- **Liveness:** tiến trình còn hoạt động hay đã bị treo, cần khởi động lại?
-- **Readiness:** có nên gửi request nghiệp vụ vào Pod này ngay lúc này?
+- **Startup:** has the process started far enough to begin ongoing checks?
+- **Liveness:** is the process still running or wedged and needing a restart?
+- **Readiness:** should business requests be routed to this Pod right now?
 
-Nếu sử dụng `/sys/health` cho readiness của các Vault Pod để load balancer cho phép standby nhận request, có thể cấu hình theo thiết kế cụm, ví dụ:
+If using `/sys/health` for Vault Pod readiness so a load balancer lets standbys accept requests, configure it to match your cluster design, for example:
 
 ```yaml
-# Đoạn trích cấu hình probe cho Pod/StatefulSet Vault;
-# chỉ áp dụng khi TLS và network của môi trường đã cấu hình tương ứng.
+# Excerpt of a probe configuration for a Vault Pod/StatefulSet;
+# apply only when environment TLS and networking are configured accordingly.
 readinessProbe:
   httpGet:
     path: /v1/sys/health?standbyok=true&perfstandbyok=true
@@ -275,15 +275,15 @@ readinessProbe:
   failureThreshold: 3
 ```
 
-**Không sao chép đoạn này như một cấu hình “phù hợp cho mọi hệ thống”.** Nếu bạn chỉ muốn active vào pool, giữ endpoint mặc định. Nếu bạn muốn standby trong pool, phải kiểm chứng request forwarding/redirect, `api_addr`, `cluster_addr`, TLS và connectivity giữa các node. Một số triển khai có probe riêng cho bootstrap/unseal hoặc sử dụng TCP check cho liveness, tránh vòng restart vì sealed trong giai đoạn khởi tạo.
+**Do not copy this snippet as a "universal configuration for every system".** If you only want the active node in the pool, keep the default endpoint. If you want standbys in the pool, verify request forwarding/redirects, `api_addr`, `cluster_addr`, TLS, and inter-node connectivity. Some deployments use a separate probe for bootstrap/unseal or a TCP check for liveness to avoid restart loops while sealed during startup.
 
-Đừng để readiness bắt một node sealed phải trả `200` chỉ để Pod hiện `Ready`, trừ khi mục tiêu rõ ràng là phục vụ một bước bootstrap thay vì phục vụ secret. Và **readiness của ứng dụng Spring Boot phụ thuộc Vault** là một kiểm tra khác readiness của Vault Pod: ứng dụng cần xác định nó có truy cập được đúng KV/Transit/PKI với token workload hay không.
+Do not force a sealed node's readiness probe to return `200` just so the Pod shows `Ready`, unless the explicit goal is to support a bootstrap step rather than serve secrets. And **the readiness of a Spring Boot application that depends on Vault** is a separate check from Vault Pod readiness: the app needs to verify it can access the required KV/Transit/PKI paths with its workload token.
 
-## 8. Phân loại qua Spring Vault trong ứng dụng Java
+## 8. Classifying via Spring Vault in a Java Application
 
-Spring Vault cung cấp `VaultOperations.opsForSys().health()` trả `VaultHealth`. Giao diện `VaultHealth` cho phép đọc các cờ `isInitialized()`, `isSealed()`, `isStandby()`, `isPerformanceStandby()` và `isRecoveryReplicationSecondary()`.
+Spring Vault provides `VaultOperations.opsForSys().health()`, which returns `VaultHealth`. The `VaultHealth` interface exposes `isInitialized()`, `isSealed()`, `isStandby()`, `isPerformanceStandby()`, and `isRecoveryReplicationSecondary()`.
 
-Ví dụ thành phần **phân loại trạng thái node**:
+Example of a **node state classification** component:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -328,15 +328,15 @@ public class VaultNodeStateReader {
 }
 ```
 
-Những điểm cần lưu ý khi triển khai:
+Key implementation considerations:
 
-1. Đây là **phân loại từ đối tượng `VaultHealth` khi đọc được response**; nếu Spring Vault ném exception do HTTP, TLS, mạng hoặc 4xx/5xx, phải xử lý riêng. Không được tự chuyển mọi exception thành `SEALED`.
-2. `VaultHealth` không cung cấp đủ mọi trạng thái chi tiết như `HA_UNHEALTHY=474` hay `REMOVED=530` qua các cờ trong ví dụ. Để giám sát đầy đủ, nên thu thập **raw HTTP status** từ `/sys/health` trên từng node.
-3. Nếu `VaultOperations` kết nối qua load balancer, hai lần gọi có thể rơi vào hai node khác nhau; kết quả đó mô tả **node đã trả lời**, không phải toàn bộ cụm.
-4. Đừng gọi health trên đường xử lý mỗi request nghiệp vụ nếu không cần. Dùng một thành phần giám sát có timeout, cache ngắn hoặc lịch kiểm tra phù hợp để tránh tự tạo tải cho Vault.
-5. `opsForSys().health()` **không** là giấy phép cho ứng dụng tự gọi `initialize`, `seal` hay `unseal`: các thao tác quản trị phải có quyền và quy trình vận hành riêng.
+1. This **classifies a `VaultHealth` object when a response is read**; if Spring Vault throws an exception due to HTTP, TLS, network, or 4xx/5xx, handle it separately. Never convert every exception into `SEALED`.
+2. `VaultHealth` does not expose every granular state such as `HA_UNHEALTHY=474` or `REMOVED=530` via the flags in this example. For complete monitoring, collect the **raw HTTP status** from `/sys/health` on each node.
+3. If `VaultOperations` connects via a load balancer, two consecutive calls may land on different nodes; the result describes **the node that answered**, not the entire cluster.
+4. Avoid calling health on every business request path unless necessary. Use a monitoring component with appropriate timeouts, short caching, or scheduled checks so you do not generate extra load on Vault.
+5. `opsForSys().health()` is **not** authorization for an application to call `initialize`, `seal`, or `unseal`: administrative actions require separate permissions and operational procedures.
 
-Bên dưới là ví dụ ranh giới xử lý lỗi của tầng gọi:
+Below is an example error-handling boundary at the caller layer:
 
 ```java
 import org.springframework.vault.VaultException;
@@ -348,8 +348,8 @@ public final class VaultHealthBoundary {
         try {
             return reader.readState();
         } catch (VaultException ex) {
-            // Lỗi truy cập health khác với sealed/standby đã xác nhận.
-            // Ghi nhận trạng thái UNKNOWN trong hệ thống giám sát.
+            // Failure to query health differs from a confirmed sealed/standby state.
+            // Record UNKNOWN status in the monitoring system.
             throw new IllegalStateException(
                     "Vault health cannot be determined", ex);
         }
@@ -357,73 +357,73 @@ public final class VaultHealthBoundary {
 }
 ```
 
-Trong ví dụ cuối, `UNKNOWN` là **nhãn giám sát đề xuất**, không phải một giá trị VaultHealth tự trả về. Khi ghi log exception, dùng lọc dữ liệu nhạy cảm để không lộ URI nội bộ, token hay payload từ request khác. Nếu muốn giám sát độc lập với lớp exception của Spring Vault, dùng HTTP client/probe riêng để nhận chính xác status code.
+In this final snippet, `UNKNOWN` is a **suggested monitoring label**, not a value returned by `VaultHealth` itself. When logging exceptions, scrub sensitive data so you do not leak internal URIs, tokens, or payloads from other requests. To monitor independently of Spring Vault's exception layer, use a dedicated HTTP client/probe to capture exact status codes.
 
-## 9. Trạng thái node không thay thế kiểm thử nghiệp vụ
+## 9. Node Status Does Not Replace Business Verification
 
-Ngay cả khi `/sys/health` trả `200`, một ứng dụng vẫn có thể thất bại do:
+Even when `/sys/health` returns `200`, an application can still fail due to:
 
-- Workload token hết hạn, không thể renewal hoặc policy không cho đọc KV.
-- Mount path sai, KV v1/v2 khác nhau, secret đã xóa hoặc không tồn tại.
-- Transit key bị chặn phiên bản, context sai hoặc PKI role không cho cấp certificate.
-- Đường đi giữa app và Vault load balancer có lỗi, dù node được đo trực tiếp vẫn healthy.
-- Storage/cluster vừa chuyển active, làm request nghiệp vụ không hoàn tất dù health đã chuyển trạng thái.
+- Expired workload token, failed renewal, or policy disallowing KV reads.
+- Wrong mount path, KV v1 vs. v2 mismatch, deleted secret, or non-existent secret.
+- Transit key minimum version restriction, wrong context, or PKI role disallowing certificate issuance.
+- Network path failure between the app and Vault load balancer, even while directly probed nodes are healthy.
+- Storage/cluster just switched active nodes, causing a business request to fail even though health has transitioned.
 
-Vì vậy nên có **hai tầng quan sát**:
+Therefore, maintain **two observation layers**:
 
-| Tầng | Kiểm tra | Trả lời câu hỏi |
+| Layer | Check | Question Answered |
 | --- | --- | --- |
-| Node/cluster | `/sys/health`, role, trạng thái HA, connectivity | Node có initialized/unsealed và đang ở vai trò nào? |
-| Workload transaction | Login, đọc một KV test theo policy, mã hóa/giải mã Transit test, thao tác PKI phù hợp nếu cần | Workload này có hoàn thành tác vụ thực tế với quyền của nó không? |
+| Node/cluster | `/sys/health`, role, HA status, connectivity | Is the node initialized/unsealed and what role does it hold? |
+| Workload transaction | Login, read a test KV per policy, encrypt/decrypt test Transit, appropriate PKI check if needed | Can this workload complete real tasks with its assigned permissions? |
 
-Transactional check nên dùng **quyền tối thiểu** và bí mật giả hoặc tài nguyên thử nghiệm có kiểm soát. Không chèn khóa thật, mật khẩu thật hoặc token vào log. Không cho health check sửa dữ liệu quan trọng hoặc cấp certificate không giới hạn chỉ vì muốn thăm dò tình trạng.
+Transactional checks should use **least privilege** and synthetic secrets or controlled test resources. Never log real keys, real passwords, or tokens. Never let a health check modify critical data or issue unrestricted certificates just to probe availability.
 
-## 10. Kịch bản chẩn đoán thường gặp
+## 10. Common Diagnostic Scenarios
 
-### Trường hợp A: Một node trả `429`, ứng dụng vẫn đọc secret được
+### Case A: A Node Returns `429`, Yet the Application Still Reads Secrets
 
-Đây thường là standby HA đang forward request sang active. Kiểm tra `initialized=true`, `sealed=false`, `standby=true`; kiểm tra `api_addr`/`cluster_addr` và quan sát khả năng forward. Chỉ báo `429` trên **health endpoint** không đủ để kết luận lỗi application.
+This is usually an HA standby forwarding requests to active. Check `initialized=true`, `sealed=false`, `standby=true`; verify `api_addr`/`cluster_addr` and observe forwarding behavior. A `429` on the **health endpoint** alone is insufficient to conclude an application failure.
 
-### Trường hợp B: Load balancer chỉ coi `200` là healthy, hai standby bị loại
+### Case B: Load Balancer Considers Only `200` Healthy; Two Standbys Are Dropped
 
-Nếu mục tiêu là **chỉ điều hướng tới active**, hành vi này có thể đúng. Nếu kiến trúc yêu cầu standby nhận request để forward, cân nhắc `standbyok=true` sau khi thử khả năng forwarding/redirect. Không sửa status code một cách mù quáng vì sẽ che mất các điều kiện bất thường.
+If the goal is to **route strictly to active**, this behavior may be intended. If the architecture requires standbys to receive requests for forwarding, consider `standbyok=true` after testing forwarding/redirects. Do not alter status codes blindly, as doing so masks abnormal conditions.
 
-### Trường hợp C: Node trả `503`, `sealed=true`
+### Case C: Node Returns `503`, `sealed=true`
 
-Tạm loại khỏi luồng nhận request nghiệp vụ. Kiểm tra auto-unseal, KMS/HSM, storage và sự kiện restart. Không tự gọi `unseal` bằng quyền root từ request Java thông thường.
+Temporarily remove from the business request flow. Inspect auto-unseal, KMS/HSM, storage, and restart events. Never automatically call `unseal` with root privileges from normal Java requests.
 
-### Trường hợp D: Node trả `501`, `initialized=false`
+### Case D: Node Returns `501`, `initialized=false`
 
-Cụm hoặc storage mới chưa được initialize, hoặc cấu hình backend trỏ tới không gian dữ liệu chưa có trạng thái Vault. Kiểm tra nguyên nhân và xác nhận topology trước khi chạy quy trình initialize. **Tuyệt đối không initialize lại một cluster đang vận hành chỉ vì một node trả `501`**.
+The cluster or new storage has not been initialized, or backend configuration points to a data space without Vault state. Investigate the cause and verify topology before running an initialization procedure. **Never re-initialize a live operating cluster just because one node returns `501`**.
 
-### Trường hợp E: Node trả `474` kéo dài
+### Case E: Node Returns `474` Persistently
 
-Đây là dấu hiệu HA standby không kết nối được active. Kiểm tra cluster port (thường `8201`), TLS giữa các node, routing nội bộ, `cluster_addr` và tình trạng leader election. Không xem là standby khỏe chỉ vì node đã unsealed.
+This indicates an HA standby cannot connect to the active node. Inspect cluster port (usually `8201`), inter-node TLS, internal routing, `cluster_addr`, and leader election status. Do not treat it as a healthy standby merely because the node is unsealed.
 
-### Trường hợp F: Sau failover, health dao động `200 ↔ 429`
+### Case F: After Failover, Health Oscillates `200 ↔ 429`
 
-Trong một đợt bầu active, việc các node chuyển vai trò là bình thường ở mức nhất thời. Theo dõi chuỗi kết quả theo **node ID/thời gian**, so với lease/leader election và độ dài khoảng mất dịch vụ. Chỉ mở cảnh báo hoặc thay đổi probe sau khi hiểu ý nghĩa của các dao động.
+During a leader election, transient role switches between nodes are normal. Track the time series by **node ID/timestamp**, comparing against lease/leader election duration and outage window. Only trigger alerts or change probes after understanding what the oscillations mean.
 
-## 11. Kế hoạch kiểm thử tích hợp
+## 11. Integration Testing Plan
 
-Một môi trường Vault dev một node thường chỉ có active, nên **không đủ để xác minh trạng thái standby và failover**. Đối với các ca HA thật, cần cụm test có ít nhất hai hoặc ba node và storage hỗ trợ HA; chỉ dùng các thao tác seal/unseal, dừng node hoặc bầu leader trên **môi trường thử nghiệm riêng**.
+A single-node dev Vault normally only has an active node, so it is **insufficient for verifying standby states and failover**. For realistic HA cases, you need a test cluster with at least two or three nodes and HA-capable storage; perform seal/unseal, node stops, or leader elections only on a **dedicated test environment**.
 
-| Test | Điều kiện/Thao tác | Kỳ vọng |
+| Test | Condition/Action | Expected Outcome |
 | --- | --- | --- |
-| H01 | Gọi GET health của node active | Mặc định `200`; `initialized=true`, `sealed=false`, vai trò active. |
-| H02 | Gọi GET health của standby khỏe | Mặc định `429`; standby không bị coi là cluster outage. |
-| H03 | Standby với `standbyok=true` | Trả active code theo cấu hình, nhưng cờ role không biến thành active. |
-| H04 | Performance standby Enterprise | Mặc định `473`; có thể nhận active code nếu `perfstandbyok=true`. |
-| H05 | Node Vault mới chưa initialize | Mặc định `501`; không được phục vụ workload. |
-| H06 | Node trong lab bị sealed | Mặc định `503`; không được phục vụ workload. |
-| H07 | Ngắt kết nối standby với active trong lab | Có thể thấy `474`; giám sát không gọi đó là standby khỏe. |
-| H08 | Thực hiện failover có kiểm soát | Node active mới xuất hiện; routing được cập nhật; không mất dữ liệu kiểm chứng. |
-| H09 | Tắt kết nối Vault của Java client | Nhận lỗi mạng/timeout, không đánh dấu `SEALED` khi chưa có HTTP response. |
-| H10 | Active healthy nhưng workload thiếu policy KV | Health vẫn có thể `200`; nghiệp vụ báo thiếu quyền và xử lý riêng. |
-| H11 | Load balancer có 1 active + 2 standby | Probe từng backend phân biệt node; request ứng dụng được chuyển/redirect đúng. |
-| H12 | Tùy chỉnh `standbycode=204` | Test biết mã đã tùy biến, không còn phân loại theo mã mặc định. |
+| H01 | Call GET health on active node | Default `200`; `initialized=true`, `sealed=false`, active role. |
+| H02 | Call GET health on healthy standby | Default `429`; standby is not treated as a cluster outage. |
+| H03 | Standby with `standbyok=true` | Returns configured active code, while role flags do not become active. |
+| H04 | Enterprise performance standby | Default `473`; can return active code if `perfstandbyok=true`. |
+| H05 | Fresh uninitialized Vault node | Default `501`; must not serve workloads. |
+| H06 | Node sealed in lab | Default `503`; must not serve workloads. |
+| H07 | Disconnect standby from active in lab | May return `474`; monitoring does not label it healthy standby. |
+| H08 | Perform controlled failover | New active node appears; routing updates; no verified data loss. |
+| H09 | Sever Java client's connection to Vault | Receives network/timeout error; does not mark `SEALED` without an HTTP response. |
+| H10 | Active healthy but workload lacks KV policy | Health may still be `200`; business logic reports permission denied and handles separately. |
+| H11 | Load balancer with 1 active + 2 standbys | Per-backend probes distinguish nodes; app requests are forwarded/redirected properly. |
+| H12 | Customize `standbycode=204` | Test recognizes the customized code rather than classifying by default codes. |
 
-### Một kiểm thử shell đơn giản cho active
+### A Simple Shell Check for Active
 
 ```bash
 code="$(curl --silent --show-error \
@@ -439,26 +439,26 @@ else
 fi
 ```
 
-Không coi các ca thử buộc `501`, `503`, `474` thành công chỉ vì cURL báo lỗi. Cần chứng minh đã gửi request đến **node/thành phần mình chủ đích thay đổi**, quan sát đúng mã/status, rồi phục hồi topology và test lại luồng nghiệp vụ.
+Do not consider forced `501`, `503`, or `474` test cases passing merely because cURL exits with an error. You must prove requests hit the **exact node/component you intentionally modified**, observe the exact code/status, then restore topology and retest the business flow.
 
-Đối với Java, unit test có thể mock `VaultHealth` để xác minh logic phân loại ở mục 8. Integration test nên dùng Vault thật để xác nhận việc parse health, forwarding, TLS và failover; mock không thay thế cho xác minh HA.
+For Java, unit tests can mock `VaultHealth` to verify the classification logic in Section 8. Integration tests should run against a real Vault to verify health parsing, forwarding, TLS, and failover; mocks do not substitute for HA verification.
 
-## 12. Checklist vận hành và bảo mật
+## 12. Operations and Security Checklist
 
-- **Ghi nhận theo node:** địa chỉ node, vai trò, timestamp, HTTP code, `initialized/sealed/standby`, loại replication và thời gian trả lời.
-- **Chọn đúng probe:** active-only hay standby-eligible là quyết định kiến trúc, không phải cấu hình mặc định cho mọi cụm.
-- **Tách nguyên nhân lỗi:** sealed/uninitialized/HA-unhealthy/removed khác với standby bình thường, timeout mạng, thiếu quyền hoặc rate limit trên API nghiệp vụ.
-- **Bảo vệ TLS:** dùng CA hợp lệ, timeout hợp lý, không tắt xác thực chứng chỉ để “sửa” health check.
-- **Giữ quyền tối thiểu:** health check không cần root token; các API quản trị initialize/unseal/seal cần quy trình được kiểm soát.
-- **Quan sát chuyển đổi HA:** có cảnh báo theo độ dài sự cố và khả năng xử lý request, tránh báo động trên mỗi lần role chuyển đổi ngắn.
-- **Test từ góc nhìn workload:** sau health check, xác minh truy cập KV/Transit/PKI bằng tài nguyên test với danh tính workload thực tế.
+- **Track per node:** node address, role, timestamp, HTTP code, `initialized/sealed/standby`, replication mode, and response latency.
+- **Choose the right probe:** active-only vs. standby-eligible is an architectural decision, not a universal default for every cluster.
+- **Separate failure causes:** sealed/uninitialized/HA-unhealthy/removed differ from healthy standby, network timeout, missing permissions, or business API rate limits.
+- **Protect TLS:** use a valid CA and sensible timeouts; never disable certificate verification to "fix" a health check.
+- **Enforce least privilege:** health checks do not need a root token; administrative initialize/unseal/seal APIs require controlled procedures.
+- **Observe HA transitions:** alert based on incident duration and request-serving impact, avoiding noise on every brief role change.
+- **Test from the workload's perspective:** after health checks, verify KV/Transit/PKI access using test resources and actual workload identities.
 
-**Điều cần nhớ:** `active` và `standby` là vai trò trong HA; `uninitialized`, `sealed`, mất liên kết HA và removed là những nguyên nhân không sẵn sàng khác nhau. `/sys/health` giúp phân loại node, còn “ứng dụng Java có sử dụng được secret hay không” cần thêm kiểm chứng luồng nghiệp vụ qua Spring Vault.
+**Key takeaway:** `active` and `standby` are HA roles; `uninitialized`, `sealed`, lost HA connectivity, and removed are distinct reasons for unavailability. `/sys/health` classifies the node, while answering "can the Java application use secrets?" requires additionally verifying business flows through Spring Vault.
 
-## Tài liệu tham khảo
+## References
 
-- HashiCorp Vault — [System health API](https://developer.hashicorp.com/vault/api-docs/system/health): toàn bộ mã phản hồi, tham số `standbyok`/`perfstandbyok` và cấu trúc JSON.
-- HashiCorp Vault — [High Availability](https://developer.hashicorp.com/vault/docs/concepts/ha): active/standby, forwarding, redirect và cấu hình HA.
-- HashiCorp Vault — [Performance standby](https://developer.hashicorp.com/vault/docs/enterprise/performance-standby): read-local và write-forward trên Vault Enterprise.
-- Spring Vault — [`VaultSysOperations`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultSysOperations.html) và [`VaultHealth`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultHealth.html).
-- HashiCorp Vault — [Monitoring and observability](https://developer.hashicorp.com/validated-designs/vault/administration-guide/monitoring-and-observability): cách giám sát node, cluster và giao dịch thử nghiệm.
+- HashiCorp Vault — [System health API](https://developer.hashicorp.com/vault/api-docs/system/health): full response codes, `standbyok`/`perfstandbyok` parameters, and JSON structure.
+- HashiCorp Vault — [High Availability](https://developer.hashicorp.com/vault/docs/concepts/ha): active/standby, forwarding, redirects, and HA configuration.
+- HashiCorp Vault — [Performance standby](https://developer.hashicorp.com/vault/docs/enterprise/performance-standby): local reads and write forwarding in Vault Enterprise.
+- Spring Vault — [`VaultSysOperations`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultSysOperations.html) and [`VaultHealth`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultHealth.html).
+- HashiCorp Vault — [Monitoring and observability](https://developer.hashicorp.com/validated-designs/vault/administration-guide/monitoring-and-observability): monitoring nodes, clusters, and synthetic transactions.

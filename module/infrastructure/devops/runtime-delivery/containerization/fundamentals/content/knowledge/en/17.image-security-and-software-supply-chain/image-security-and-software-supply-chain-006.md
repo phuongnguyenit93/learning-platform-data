@@ -1,186 +1,186 @@
-# Phân loại mức độ ảnh hưởng theo gói, phiên bản và khả năng khai thác thực tế
+# Triaging Impact by Package, Version, and Practical Exploitability
 
-Kết quả quét lỗ hổng image thường chứa nhiều finding với điểm CVSS, tên package và phiên bản bị ảnh hưởng. Nếu chỉ sắp xếp theo điểm CVSS hoặc số lượng finding, đội vận hành có thể bỏ sót lỗ hổng đang bị khai thác trên một dịch vụ công khai, đồng thời tốn thời gian xử lý một package không được đưa vào runtime hoặc đã được nhà phân phối backport bản vá. Muốn ưu tiên đúng, cần xác minh package và phiên bản, kiểm tra advisory của nguồn phát hành, đánh giá khả năng khai thác và đường tiếp cận trong ứng dụng, rồi cân nhắc mức độ quan trọng của workload cùng phương án khắc phục.
+Image vulnerability scan results often list numerous findings with CVSS scores, package names, and affected versions. If operations teams sort solely by CVSS score or finding count, they risk missing an actively exploited flaw on a public-facing service while wasting effort on a package absent from runtime or already patched via a distribution backport. Proper prioritization requires verifying the exact package and version, checking publisher advisories, evaluating exploitability and application reachability, and weighing workload criticality alongside remediation feasibility.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này tập trung vào cách đọc và phân loại finding bảo mật trong image theo package, phiên bản và khả năng khai thác thực tế để tạo thứ tự xử lý có căn cứ.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on interpreting and triaging security findings in images by package, version, and practical exploitability to establish an evidence-based remediation order.
 
-## 1. Vì sao không thể chỉ dựa vào điểm CVSS?
+## 1. Why Can't We Rely Solely on CVSS Scores?
 
-Scanner có thể báo hàng chục hoặc hàng trăm lỗ hổng trong một image. CVSS giúp mô tả mức độ nghiêm trọng kỹ thuật của một lỗ hổng theo các thuộc tính như vector tấn công, độ phức tạp, quyền cần có, tương tác người dùng và tác động đến tính bí mật, toàn vẹn, sẵn sàng.
+A scanner can report dozens or hundreds of vulnerabilities in a single image. CVSS describes the technical severity of a vulnerability across attributes such as attack vector, attack complexity, privileges required, user interaction, and impact on confidentiality, integrity, and availability.
 
-Tuy nhiên, CVSS Base Score không trả lời đầy đủ các câu hỏi vận hành:
+However, a CVSS Base Score does not fully answer operational questions:
 
-- Package bị ảnh hưởng có thực sự nằm trong image cuối cùng không?
-- Phiên bản đang chạy có nằm trong dải bị ảnh hưởng theo advisory của đúng nhà phân phối không?
-- Nhà phân phối đã backport bản vá nhưng vẫn giữ số phiên bản upstream cũ chưa?
-- Thành phần dễ bị tấn công có được ứng dụng gọi tới không?
-- Đường khai thác có thể được tiếp cận từ mạng hoặc từ dữ liệu không tin cậy không?
-- Image được triển khai ở production, test hay chỉ dùng trong build?
-- Container có quyền cao, host mount, secret hoặc dữ liệu quan trọng nào?
-- Đã có exploit công khai, bằng chứng khai thác thực tế hoặc bản vá khả dụng chưa?
+- Is the affected package actually present in the final image?
+- Does the running version fall within the affected range per the exact distribution's advisory?
+- Did the distribution backport the patch while retaining an older upstream version number?
+- Does the application actually invoke the vulnerable component?
+- Can the exploit path be reached from the network or untrusted input?
+- Is the image deployed in production, testing, or used only during builds?
+- Does the container hold elevated privileges, host mounts, secrets, or sensitive data?
+- Is there a public exploit, active exploitation evidence, or an available patch?
 
-Một finding CVSS 9.8 trong thư viện chỉ dùng ở bước build và không có trong image runtime có thể ít cấp bách hơn một lỗ hổng CVSS thấp hơn nhưng đang bị khai thác, nằm trong dịch vụ Internet-facing và có đường gọi tới chức năng dễ tổn thương.
+A CVSS 9.8 finding in a build-only library absent from the runtime image can be less urgent than a lower-CVSS vulnerability that is actively exploited, resides in an Internet-facing service, and has a reachable call path to the vulnerable function.
 
-CVSS vẫn là đầu vào quan trọng. Nó cần được kết hợp với dữ liệu khai thác, ngữ cảnh triển khai và khả năng sửa chữa.
+CVSS remains an important input. It must be combined with exploitation intelligence, deployment context, and remediation feasibility.
 
-## 2. Phân biệt các khái niệm dùng để đánh giá
+## 2. Distinguishing Concepts Used for Evaluation
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Vulnerability severity | Lỗ hổng có thể gây hậu quả nghiêm trọng đến đâu theo mô hình kỹ thuật? | CVSS 9.8 |
-| Exploit likelihood | Khả năng lỗ hổng bị khai thác ngoài thực tế cao đến đâu? | EPSS cao, exploit công khai |
-| Known exploitation | Có bằng chứng lỗ hổng đang bị khai thác trong thực tế không? | Có trong CISA KEV |
-| Applicability | Package và phiên bản trong image có thực sự bị ảnh hưởng không? | Phiên bản nằm trong dải vendor advisory |
-| Reachability | Dữ liệu hoặc luồng thực thi có thể đi tới đoạn mã dễ tổn thương không? | Endpoint công khai gọi tới hàm bị lỗi |
-| Exposure | Workload có thể bị tiếp cận từ đâu và qua những ranh giới nào? | API công khai, service nội bộ, job offline |
-| Business impact | Nếu bị khai thác, tài sản và hoạt động nào bị ảnh hưởng? | Dữ liệu khách hàng, thanh toán, production |
-| Remediation feasibility | Có bản vá hoặc biện pháp giảm thiểu khả thi không? | Bản image mới đã sửa package |
+| Vulnerability severity | How severe could the impact be under a technical model? | CVSS 9.8 |
+| Exploit likelihood | How likely is the flaw to be exploited in the wild? | High EPSS, public exploit |
+| Known exploitation | Is there evidence the flaw is actively exploited in the wild? | Listed in CISA KEV |
+| Applicability | Are the package and version in the image actually affected? | Version falls within vendor advisory range |
+| Reachability | Can data or execution flow reach the vulnerable code? | Public endpoint invokes flawed parser |
+| Exposure | Where and across which boundaries can the workload be accessed? | Public API, internal service, offline job |
+| Business impact | If exploited, which assets and operations are affected? | Customer data, payments, production |
+| Remediation feasibility | Is a patch or viable mitigation available? | New image build with fixed package |
 
-Không đồng nhất **severity** với **priority**. Severity mô tả mức nghiêm trọng của lỗ hổng; priority là thứ tự tổ chức cần xử lý dựa trên rủi ro đối với môi trường cụ thể.
+Do not equate **severity** with **priority**. Severity describes the technical gravity of a flaw; priority is the order an organization must address findings based on risk to a specific environment.
 
-## 3. Xác định đúng package trong image
+## 3. Identifying the Exact Package Inside an Image
 
-Trước khi đánh giá lỗ hổng, phải xác định chính xác thành phần mà scanner phát hiện. Tên package có thể khác nhau giữa các hệ sinh thái:
+Before evaluating a vulnerability, accurately identify the component detected by the scanner. Package naming varies across ecosystems:
 
-- Debian/Ubuntu dùng package .deb, tên package và revision của nhà phân phối.
-- Alpine dùng package apk, thường có hậu tố release riêng.
-- Fedora/RHEL và các hệ RPM dùng epoch, version, release và architecture.
-- Java dùng Maven coordinates hoặc Gradle module.
-- Node.js dùng package name, version trong lockfile và dependency tree.
-- Python dùng tên distribution và version theo metadata package.
-- Go có module path và version, đôi khi được build tĩnh vào binary.
+- Debian/Ubuntu use `.deb` packages, package names, and distributor revisions.
+- Alpine uses `apk` packages, typically with distinct release suffixes.
+- Fedora/RHEL and RPM systems use epoch, version, release, and architecture.
+- Java uses Maven coordinates or Gradle modules.
+- Node.js uses package names, lockfile versions, and dependency trees.
+- Python uses distribution names and versions from package metadata.
+- Go uses module paths and versions, sometimes statically compiled into binaries.
 
-Không chỉ ghi tên hiển thị như openssl hoặc libxml2. Một finding nên được gắn với danh tính package đủ rõ để đối chiếu advisory:
+Do not record only a display name like `openssl` or `libxml2`. Each finding should map to a package identity clear enough to cross-reference advisories:
 
-- Tên package.
-- Hệ sinh thái/package manager.
-- Phiên bản được phát hiện.
-- Phiên bản hoặc release của nhà phân phối.
-- Architecture nếu advisory phân biệt theo kiến trúc.
-- Nguồn package hoặc repository.
-- Layer/image digest chứa package.
-- PURL (Package URL) hoặc định danh tương đương nếu scanner cung cấp.
+- Package name.
+- Ecosystem/package manager.
+- Detected version.
+- Distribution version or release.
+- Architecture if advisories distinguish by architecture.
+- Package source or repository.
+- Layer/image digest containing the package.
+- PURL (Package URL) or equivalent identifier if supplied by the scanner.
 
-PURL giúp phân biệt các package cùng tên nhưng thuộc ecosystem khác nhau. Ví dụ package curl của hệ điều hành và package cùng tên trong registry ngôn ngữ không nhất thiết là cùng một thành phần.
+PURLs distinguish packages sharing the same name across different ecosystems. For instance, an OS `curl` package and a similarly named package in a language registry are not necessarily the same component.
 
-## 4. Đọc dải phiên bản bị ảnh hưởng
+## 4. Reading Affected Version Ranges
 
-Advisory thường mô tả phiên bản bị ảnh hưởng theo một hoặc nhiều điều kiện:
+Advisories typically specify affected versions using one or more conditions:
 
-- Các phiên bản nhỏ hơn một bản phát hành đã sửa.
-- Một dải phiên bản đóng/mở.
-- Các nhánh được bảo trì riêng.
-- Một phiên bản package của hệ điều hành cụ thể.
-- Một tập kiến trúc hoặc biến thể package nhất định.
+- Versions earlier than a fixed release.
+- An inclusive/exclusive version range.
+- Separately maintained branches.
+- A specific operating system package release.
+- A defined set of architectures or package variants.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-Thành phần: lib-example
-Upstream affected: 2.4.0 đến trước 2.4.7
+Component: lib-example
+Upstream affected: 2.4.0 up to before 2.4.7
 Upstream fixed: 2.4.7
 ~~~
 
-Nếu image có 2.4.5, phiên bản có thể nằm trong dải bị ảnh hưởng. Nếu image có 2.4.8, theo thông tin upstream này có thể đã được sửa. Nhưng kết luận cuối cùng vẫn cần kiểm tra advisory của nhà phân phối và cách họ đóng gói bản vá.
+If the image has `2.4.5`, that version likely falls in the affected range. If the image has `2.4.8`, according to this upstream info it may already be fixed. Still, final conclusions require checking the distributor's advisory and how patches were packaged.
 
-Không dùng phép so sánh chuỗi đơn giản để xác định phiên bản. So sánh phiên bản có thể có quy tắc riêng về epoch, prerelease, revision và release suffix. Hãy dùng package manager hoặc thư viện so sánh đúng hệ sinh thái.
+Never use simple string comparisons to compare versions. Version comparison has ecosystem-specific rules for epochs, prereleases, revisions, and release suffixes. Use the ecosystem's package manager or version-comparison library.
 
-## 5. Version upstream và version của nhà phân phối
+## 5. Upstream Version vs. Distributor Version
 
-Các bản phân phối Linux thường backport bản vá bảo mật vào nhánh package đang được duy trì mà không nhất thiết nâng lên phiên bản upstream mới nhất.
+Linux distributions often backport security patches into maintained package branches without bumping to the latest upstream version.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Upstream version: 1.2.3
 Vendor package:   1.2.3-4ubuntu0.5
-Advisory:         bản vá CVE được backport trong revision 4ubuntu0.5
+Advisory:         CVE patch backported in revision 4ubuntu0.5
 ~~~
 
-Scanner chỉ so sánh 1.2.3 với phiên bản upstream có thể báo lỗ hổng dù package của nhà phân phối đã có bản vá. Ngược lại, một số package có version trông mới nhưng vẫn mang patch set hoặc cấu hình bị ảnh hưởng.
+A scanner comparing only `1.2.3` against upstream releases may flag a vulnerability even though the vendor package already includes the patch. Conversely, some packages with newer-looking versions may still carry an affected patch set or configuration.
 
-Khi image dùng package của Debian, Ubuntu, Alpine, RHEL hoặc nhà phân phối khác:
+When an image uses packages from Debian, Ubuntu, Alpine, RHEL, or another distributor:
 
-1. Xác định đúng distribution và release.
-2. Lấy đầy đủ version, release và epoch của package.
-3. Đối chiếu security advisory chính thức của distribution.
-4. Kiểm tra package revision chứa bản vá.
-5. Ghi nhận nguồn xác minh và trạng thái finding.
+1. Identify the exact distribution and release.
+2. Retrieve the full package version, release, and epoch.
+3. Cross-check the distribution's official security advisory.
+4. Verify the package revision containing the fix.
+5. Record the verification source and finding status.
 
-Không tự đánh dấu false positive chỉ vì version upstream trông cũ. Cũng không kết luận package đã an toàn chỉ vì số version lớn hơn nếu advisory có ngoại lệ theo nhánh hoặc biến thể.
+Never mark a false positive merely because the upstream version looks old. Likewise, never assume a package is safe just because its version number looks higher if an advisory notes branch or variant exceptions.
 
-## 6. Kiểm tra package thực tế trong image
+## 6. Inspecting Actual Packages Inside an Image
 
-Có thể dùng package manager trong image hoặc công cụ phân tích image offline.
+You can use package managers inside an image or offline image analysis tools.
 
-Với Debian/Ubuntu:
+On Debian/Ubuntu:
 
 ~~~bash
 dpkg-query -W
 ~~~
 
-Với Alpine:
+On Alpine:
 
 ~~~bash
 apk info -v
 ~~~
 
-Với RPM:
+On RPM-based systems:
 
 ~~~bash
 rpm -qa --qf '%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n'
 ~~~
 
-Các lệnh cần chạy trong môi trường có package database tương ứng. Image distroless hoặc image tối giản có thể không chứa shell và package manager; khi đó dùng scanner/SBOM generator phân tích filesystem và metadata của image.
+These commands require an environment holding the corresponding package database. Distroless or minimal images may lack shells and package managers; in those cases, use scanners or SBOM generators that inspect image filesystems and metadata directly.
 
-Ví dụ tạo SBOM bằng Syft:
+Example generating an SBOM with Syft:
 
 ~~~bash
 syft example/api:1.0 -o cyclonedx-json > sbom.cdx.json
 ~~~
 
-Ví dụ quét vulnerability bằng Trivy:
+Example scanning vulnerabilities with Trivy:
 
 ~~~bash
 trivy image --scanners vuln example/api:1.0
 ~~~
 
-Hoặc dùng Grype:
+Or with Grype:
 
 ~~~bash
 grype example/api:1.0
 ~~~
 
-Tên trường, độ bao phủ ecosystem và cách phát hiện phụ thuộc phiên bản công cụ và nguồn dữ liệu vulnerability database. SBOM là danh mục thành phần được nhận diện; nó không tự chứng minh package an toàn hoặc bị khai thác.
+Field names, ecosystem coverage, and detection methods depend on tool versions and vulnerability database feeds. An SBOM inventories detected components; it does not prove a package is safe or exploitable.
 
-## 7. Đối chiếu scanner với advisory của nhà phát hành
+## 7. Cross-Checking Scanner Results Against Publisher Advisories
 
-Scanner kết hợp metadata package với cơ sở dữ liệu vulnerability. Kết quả có thể sai hoặc thiếu do:
+Scanners combine package metadata with vulnerability databases. Results can be inaccurate or incomplete due to:
 
-- Không nhận diện chính xác distribution/release.
-- Không hiểu revision hoặc backport.
-- SBOM thiếu package được nhúng trong binary.
-- Dependency được vendoring vào source hoặc binary.
-- Package bị strip metadata.
-- Database vulnerability chưa cập nhật hoặc advisory thay đổi.
-- CPE/PURL mapping không chính xác.
+- Misidentifying the distribution/release.
+- Misinterpreting revisions or backports.
+- SBOMs missing packages embedded inside binaries.
+- Dependencies vendored into source or binaries.
+- Stripped package metadata.
+- Stale vulnerability databases or updated advisories.
+- Inaccurate CPE/PURL mappings.
 
-Quy trình đối chiếu:
+Cross-checking workflow:
 
-1. Lưu finding gốc gồm CVE/GHSA, package, version, image digest và scanner.
-2. Mở advisory chính thức của upstream hoặc vendor.
-3. Xác nhận dải affected/fixed và điều kiện áp dụng.
-4. Kiểm tra bản vá có được backport hay không.
-5. So sánh với SBOM và package metadata trong đúng image digest.
-6. Ghi kết luận: affected, fixed, not affected, under investigation hoặc trạng thái tương đương của quy trình VEX.
+1. Record the original finding: CVE/GHSA, package, version, image digest, and scanner.
+2. Open the official upstream or vendor advisory.
+3. Confirm affected/fixed ranges and applicability conditions.
+4. Check whether the fix was backported.
+5. Verify against the SBOM and package metadata of the exact image digest.
+6. Record the conclusion: affected, fixed, not affected, under investigation, or equivalent VEX status.
 
-Nếu chưa có đủ bằng chứng, để trạng thái chưa xác định và tiếp tục điều tra. Không đóng finding chỉ vì scanner không tái hiện được trong một lần chạy.
+If evidence is insufficient, leave the status undetermined and continue investigating. Never close a finding simply because a scanner failed to reproduce it on one run.
 
-## 8. CVSS: mức nghiêm trọng kỹ thuật
+## 8. CVSS: Technical Severity
 
-CVSS (Common Vulnerability Scoring System) cung cấp điểm số và vector mô tả đặc tính của lỗ hổng. Trong các phiên bản CVSS phổ biến, điểm Base thường được chia thành các mức:
+CVSS (Common Vulnerability Scoring System) provides scores and vectors describing vulnerability characteristics. In common CVSS versions, Base scores typically map to severity tiers:
 
-| CVSS Base Score | Mức severity |
+| CVSS Base Score | Severity Level |
 |---:|---|
 | 0.0 | None |
 | 0.1–3.9 | Low |
@@ -188,203 +188,203 @@ CVSS (Common Vulnerability Scoring System) cung cấp điểm số và vector m�
 | 7.0–8.9 | High |
 | 9.0–10.0 | Critical |
 
-Luôn ghi rõ phiên bản CVSS và vector đi kèm. Không trộn điểm CVSS v3.1 và v4.0 như thể chúng có cùng phương pháp tính. CVSS v4 có các nhóm metric và cách diễn giải khác so với v3.1.
+Always record both the CVSS version and vector string. Never mix CVSS v3.1 and v4.0 scores as if computed under the same methodology. CVSS v4 uses different metric groups and scoring interpretation than v3.1.
 
-CVSS Base mô tả đặc tính chung của lỗ hổng, không biết hệ thống của tổ chức có bật tính năng dễ tổn thương hay dữ liệu nào bị phơi lộ. Environmental và Threat metrics có thể giúp điều chỉnh đánh giá theo ngữ cảnh nếu tổ chức có đủ dữ liệu.
+CVSS Base describes generic vulnerability attributes without knowing whether your system enables the vulnerable feature or exposes sensitive data. Environmental and Threat metrics can refine contextual assessment when sufficient data exists.
 
-## 9. EPSS: xác suất khai thác trong thực tế
+## 9. EPSS: Real-World Exploitation Probability
 
-EPSS (Exploit Prediction Scoring System) ước tính xác suất một CVE sẽ bị khai thác trong thực tế trong khoảng thời gian dự báo tiếp theo, thường được diễn giải theo cửa sổ 30 ngày. Điểm EPSS là xác suất, không phải mức độ thiệt hại.
+EPSS (Exploit Prediction Scoring System) estimates the probability that a CVE will be exploited in the wild over the next forecast window, usually interpreted over a 30-day period. An EPSS score is a probability, not an impact measure.
 
-Ví dụ:
+Example:
 
-| EPSS | Cách diễn giải |
+| EPSS | Interpretation |
 |---:|---|
-| 0.02 | Mô hình ước tính xác suất thấp hơn so với CVE có điểm cao |
-| 0.45 | Xác suất dự báo đáng chú ý, cần xem xét cùng exposure |
-| 0.90 | Xác suất dự báo rất cao, nên điều tra và ưu tiên nhanh |
+| 0.02 | Model estimates lower exploitation probability than high-scoring CVEs |
+| 0.45 | Notable predicted probability; evaluate alongside exposure |
+| 0.90 | Very high predicted probability; investigate and prioritize quickly |
 
-Các con số trên chỉ minh họa cách đọc xác suất, không phải ngưỡng xử lý phổ quát. Điểm EPSS thay đổi theo thời gian khi có thêm dữ liệu. Cần lưu ngày lấy điểm để có thể giải thích quyết định đã đưa ra.
+These numbers merely illustrate how to interpret probabilities, not universal action thresholds. EPSS scores evolve over time as new data arrives. Record the retrieval date so decisions remain explainable.
 
-EPSS cao không chứng minh workload cụ thể đang bị khai thác. EPSS thấp cũng không bảo đảm không có rủi ro, nhất là với lỗ hổng mới, ít dữ liệu hoặc exploit nhắm mục tiêu hẹp.
+A high EPSS does not prove a specific workload is under attack. A low EPSS does not guarantee zero risk, especially for brand-new flaws with sparse data or narrowly targeted exploits.
 
-## 10. KEV và bằng chứng khai thác đã biết
+## 10. KEV and Evidence of Known Exploitation
 
-CISA Known Exploited Vulnerabilities (KEV) catalog liệt kê các lỗ hổng có bằng chứng bị khai thác trong thực tế theo tiêu chí của CISA. Việc một CVE xuất hiện trong KEV là tín hiệu mạnh để tăng ưu tiên xử lý.
+The CISA Known Exploited Vulnerabilities (KEV) catalog lists vulnerabilities with evidence of active exploitation in the wild per CISA criteria. Appearance in KEV is a strong signal to escalate remediation priority.
 
-Khi kiểm tra KEV, ghi nhận:
+When checking KEV, note:
 
-- CVE có nằm trong catalog không.
-- Ngày được thêm vào.
-- Due date hoặc khuyến nghị xử lý nếu áp dụng cho tổ chức.
-- Ghi chú về hành vi khai thác và biện pháp giảm thiểu.
-- Hệ thống của tổ chức có package và điều kiện dễ tổn thương tương ứng không.
+- Whether the CVE is in the catalog.
+- Date added.
+- Due date or recommended actions if applicable to the organization.
+- Notes on exploitation behavior and mitigations.
+- Whether your systems hold the matching package and vulnerable conditions.
 
-KEV không có nghĩa mọi instance của package đều có thể bị khai thác. Vẫn phải xác minh applicability, version, cấu hình và exposure. Nhưng một CVE có bằng chứng khai thác thực tế thường cần được ưu tiên cao hơn finding chưa có tín hiệu khai thác tương tự.
+KEV does not mean every instance of a package is exploitable. Applicability, version, configuration, and exposure still require verification. Still, a CVE with real-world exploitation evidence generally warrants higher priority than findings lacking similar signals.
 
-## 11. Exploit công khai và mức trưởng thành của exploit
+## 11. Public Exploits and Exploit Maturity
 
-Ngoài EPSS và KEV, có thể đánh giá trạng thái exploit:
+Alongside EPSS and KEV, evaluate exploit status:
 
-- Chưa có exploit công khai được biết đến.
-- Có mô tả kỹ thuật hoặc proof of concept (PoC).
-- PoC có thể chạy trong điều kiện giới hạn.
-- Exploit đã được tích hợp vào công cụ phổ biến.
-- Có báo cáo khai thác ngoài thực tế hoặc chiến dịch tấn công.
-- Có dấu hiệu khai thác nhắm vào tổ chức/ngành cụ thể.
+- No known public exploit.
+- Technical write-up or proof of concept (PoC) exists.
+- PoC runs under restricted conditions.
+- Exploit is integrated into common tooling.
+- Reports exist of active exploitation or attack campaigns.
+- Signs exist of exploitation targeting your specific organization/sector.
 
-Không phải PoC nào cũng hoạt động trên mọi phiên bản, kiến trúc hoặc cấu hình. Một PoC có thể cần quyền local, điều kiện race hiếm gặp hoặc một module không được bật. Cần ghi rõ điều kiện exploit thay vì chỉ gắn nhãn exploit available.
+Not every PoC works across every version, architecture, or configuration. A PoC might require local privileges, a rare race condition, or a disabled module. Document exploit prerequisites rather than slapping on an "exploit available" label.
 
-Không tải và chạy exploit không tin cậy trực tiếp trên production để xác minh. Ưu tiên advisory, sandbox và môi trường kiểm thử được cô lập.
+Never download and run untrusted exploits directly against production to verify. Prefer advisories, sandboxes, and isolated test environments.
 
-## 12. Applicability: package có thực sự bị ảnh hưởng?
+## 12. Applicability: Is the Package Actually Affected?
 
-Một finding chỉ đáng xử lý như lỗ hổng đang tồn tại nếu thành phần trong artifact thực sự nằm trong điều kiện bị ảnh hưởng.
+A finding warrants treatment as an active vulnerability only when the component inside the artifact truly falls under affected conditions.
 
-Kiểm tra:
+Verify:
 
-1. Package có trong image digest đang triển khai không?
-2. Package có đúng ecosystem và nguồn phát hành không?
-3. Version/release có nằm trong affected range không?
-4. Advisory có áp dụng cho distribution và architecture đó không?
-5. Package có được vendor backport bản vá không?
-6. Lỗ hổng có phụ thuộc compile option, module hoặc feature flag không?
-7. Finding có thuộc build stage đã bị loại khỏi final image không?
+1. Is the package inside the deployed image digest?
+2. Does it match the right ecosystem and publisher?
+3. Does the version/release lie inside the affected range?
+4. Does the advisory apply to that distribution and architecture?
+5. Did the vendor backport a fix to the package?
+6. Does the flaw depend on compile options, modules, or feature flags?
+7. Does the finding belong only to a build stage stripped from the final image?
 
-Ví dụ, multi-stage build có thể dùng compiler và package build tools trong stage đầu nhưng chỉ copy binary sang runtime image. Finding trong stage build cần được phân loại theo artifact và policy của tổ chức; không nên trình bày như package đang chạy trong production nếu package đó không có trong final image.
+For example, a multi-stage build might use compilers and build tools in an initial stage while copying only the binary into the runtime image. Findings in the build stage must be categorized according to organizational artifact policy; do not present them as packages running in production if absent from the final image.
 
-Tuy vậy, build environment vẫn có rủi ro riêng: toolchain bị xâm nhập có thể tạo artifact độc hại. Phải phân biệt rủi ro runtime image với rủi ro build pipeline, không bỏ qua hoàn toàn stage build.
+Nevertheless, build environments carry their own risk: a compromised toolchain can output a malicious artifact. Separate runtime image risk from build pipeline risk rather than ignoring the build stage completely.
 
-## 13. Reachability: mã dễ tổn thương có thể được gọi không?
+## 13. Reachability: Can the Vulnerable Code Be Called?
 
-Reachability analysis tìm hiểu liệu ứng dụng có đường thực thi tới package, function hoặc đoạn mã dễ tổn thương hay không.
+Reachability analysis investigates whether an application has an execution path to the vulnerable package, function, or code block.
 
-Ví dụ:
+Examples:
 
-- Một thư viện parser có lỗ hổng nhưng ứng dụng không gọi parser đó.
-- Một dependency được cài nhưng chỉ dùng trong test.
-- Một module plugin được đóng gói nhưng không được kích hoạt.
-- Một endpoint công khai nhận file do người dùng tải lên và chuyển dữ liệu tới parser dễ tổn thương.
+- A parser library has a flaw, yet the application never calls that parser.
+- A dependency is installed, yet used exclusively in tests.
+- A plugin module is packaged, yet disabled.
+- A public endpoint accepts user-uploaded files and passes data directly to the vulnerable parser.
 
-Các trường hợp cuối có đường tiếp cận rõ hơn và thường cần ưu tiên cao.
+The last case exhibits a clear reachable path and generally demands high priority.
 
-Reachability có thể được đánh giá ở nhiều mức:
+Reachability can be evaluated at multiple levels:
 
-| Mức | Bằng chứng |
+| Level | Evidence |
 |---|---|
-| Package presence | Package xuất hiện trong SBOM hoặc filesystem |
-| Dependency path | Package nằm trong dependency tree của ứng dụng |
-| Code path | Hàm hoặc module dễ tổn thương có thể được gọi |
-| Input reachability | Dữ liệu không tin cậy có thể đi tới đoạn mã đó |
-| Runtime observation | Telemetry hoặc trace ghi nhận luồng thực thi liên quan |
+| Package presence | Package appears in SBOM or filesystem |
+| Dependency path | Package resides in the application's dependency tree |
+| Code path | Vulnerable function or module can be invoked |
+| Input reachability | Untrusted data can flow to that code segment |
+| Runtime observation | Telemetry or traces record the execution flow |
 
-Không có call path được phát hiện không đồng nghĩa chắc chắn không thể khai thác. Reflection, dynamic loading, plugin, native library, code generation và cấu hình runtime có thể khiến phân tích tĩnh bỏ sót đường gọi.
+Finding no call path does not guarantee exploitation is impossible. Reflection, dynamic loading, plugins, native libraries, code generation, and runtime configurations can hide call paths from static analysis.
 
-## 14. Exposure: kẻ tấn công có thể tiếp cận workload không?
+## 14. Exposure: Can Attackers Reach the Workload?
 
-Reachability trong code cần kết hợp với exposure của dịch vụ:
+Code reachability must be paired with service exposure:
 
-- Internet-facing: endpoint có thể được truy cập trực tiếp từ Internet.
-- Internal network: chỉ có thể tiếp cận từ mạng nội bộ hoặc service được phép.
-- Restricted management plane: chỉ quản trị viên hoặc hệ thống quản trị được truy cập.
-- Offline batch: không nhận request mạng trực tiếp nhưng có thể xử lý file hoặc message không tin cậy.
-- Build-only: thành phần chỉ xuất hiện trong build environment.
+- Internet-facing: endpoints directly reachable from the Internet.
+- Internal network: reachable only from internal networks or authorized services.
+- Restricted management plane: accessible only to administrators or control systems.
+- Offline batch: receives no direct network requests, yet may process untrusted files or messages.
+- Build-only: component exists strictly in the build environment.
 
-Một workload offline vẫn có thể có rủi ro nếu xử lý archive, file upload, artifact hoặc message từ nguồn không tin cậy. Không gắn nhãn không thể khai thác chỉ vì không mở port.
+An offline workload still carries risk if it processes archives, uploaded files, artifacts, or messages from untrusted sources. Never label something unexploitable simply because no network port is open.
 
-Kiểm tra:
+Check:
 
-- Port và interface được publish.
-- Ingress, gateway, reverse proxy và firewall.
-- Network policy hoặc segmentation.
-- Nguồn dữ liệu đầu vào.
+- Published ports and interfaces.
+- Ingress, gateways, reverse proxies, and firewalls.
+- Network policies or segmentation.
+- Input data sources.
 - Service-to-service authorization.
-- Quyền truy cập vào metadata service hoặc control plane.
+- Access to metadata services or control planes.
 
-## 15. Impact: nếu khai thác thành công thì điều gì xảy ra?
+## 15. Impact: What Happens If Exploited?
 
-Đánh giá tác động cần xem xét cả kỹ thuật lẫn nghiệp vụ:
+Impact evaluation must cover both technical and business dimensions:
 
-- **Confidentiality:** lộ secret, dữ liệu khách hàng, token hoặc thông tin nội bộ.
-- **Integrity:** sửa dữ liệu, artifact, cấu hình hoặc kết quả xử lý.
-- **Availability:** dừng service, làm cạn tài nguyên hoặc gây lỗi dây chuyền.
-- **Privilege escalation:** tăng quyền trong container, sang host hoặc sang workload khác.
-- **Lateral movement:** dùng service bị xâm nhập làm điểm pivot tới hệ thống khác.
-- **Supply-chain impact:** chèn mã độc vào image, dependency hoặc artifact phát hành.
+- **Confidentiality:** leaks of secrets, customer data, tokens, or internal info.
+- **Integrity:** tampering with data, artifacts, configurations, or processing outputs.
+- **Availability:** service outages, resource exhaustion, or cascading failures.
+- **Privilege escalation:** gaining higher rights inside the container, onto the host, or into other workloads.
+- **Lateral movement:** using a compromised service as a pivot to other systems.
+- **Supply-chain impact:** injecting malicious code into images, dependencies, or released artifacts.
 
-Mức tác động phụ thuộc quyền của container và tài nguyên được gắn:
+Impact severity depends on container privileges and attached resources:
 
-- Container chạy non-root, read-only và không có host mount có phạm vi tác động khác container privileged.
-- Container có Docker socket, host path ghi được hoặc secret production có thể mở rộng hậu quả.
-- Workload xử lý dữ liệu nhạy cảm có thể cần ưu tiên cao dù chỉ phục vụ nội bộ.
+- A container running non-root, read-only, with no host mounts has a different blast radius than a privileged container.
+- A container with the Docker socket, writable host paths, or production secrets can magnify consequences.
+- Workloads handling sensitive data may require high priority even if strictly internal.
 
-## 16. Context của image và container đang triển khai
+## 16. Context of the Deployed Image and Container
 
-Một finding cần gắn với đúng artifact:
+Each finding must bind to the exact artifact:
 
-- Image name và tag.
-- Image digest bất biến.
+- Image name and tag.
+- Immutable image digest.
 - Registry/repository.
-- Build timestamp và source revision.
-- Base image và digest của base image.
-- SBOM của đúng digest.
-- Environment triển khai và workload sử dụng image.
-- Số lượng instance/replica đang chạy.
+- Build timestamp and source revision.
+- Base image and base image digest.
+- SBOM for the exact digest.
+- Deployment environment and workloads using the image.
+- Number of running instances/replicas.
 
-Tag như latest hoặc 1.0 có thể được di chuyển sang digest khác. Kết quả scan theo tag hôm qua có thể không mô tả image đang chạy hôm nay. Dùng digest để đối chiếu artifact đã scan với artifact được deploy.
+Tags like `latest` or `1.0` can be moved to a different digest. Yesterday's scan of a tag may not describe today's running image. Use digests to match scanned artifacts with deployed artifacts.
 
-Nếu một image digest được triển khai ở nhiều môi trường, một bản vá có thể cần cập nhật nhiều workload. Ghi nhận tất cả deployment đang sử dụng digest đó trước khi đóng finding.
+If one image digest runs across multiple environments, patching it may require updating multiple workloads. Document every deployment using that digest before closing the finding.
 
-## 17. Kết hợp tín hiệu để xác định priority
+## 17. Combining Signals to Determine Priority
 
-Không có một công thức số duy nhất phù hợp với mọi tổ chức. Có thể dùng ma trận định tính:
+No single numeric formula fits every organization. A qualitative matrix can be used:
 
-| Tín hiệu | Tác động tới ưu tiên |
+| Signal | Effect on Priority |
 |---|---|
-| CVSS Critical/High | Tăng mức nghiêm trọng nền |
-| Có trong KEV hoặc bằng chứng khai thác thực tế | Tăng mạnh mức khẩn cấp |
-| EPSS cao hoặc exploit trưởng thành | Tăng khả năng bị khai thác |
-| Package/version được xác nhận affected | Xác nhận finding áp dụng |
-| Input không tin cậy tới code path dễ tổn thương | Tăng khả năng khai thác |
-| Service Internet-facing | Tăng exposure |
-| Container có privileged, host mount hoặc secret quan trọng | Tăng impact |
-| Workload production hoặc dữ liệu trọng yếu | Tăng business impact |
-| Không có bản vá và có biện pháp giảm thiểu | Có thể cần containment ngay |
-| Package đã được vendor backport hoặc không affected | Giảm/đóng finding nếu có bằng chứng |
-| Package chỉ có trong build stage không được đưa vào runtime | Điều chỉnh phạm vi và chủ sở hữu xử lý |
+| CVSS Critical/High | Increases baseline technical severity |
+| Listed in KEV or real-world exploitation evidence | Strongly increases urgency |
+| High EPSS or mature exploit | Increases likelihood of exploitation |
+| Package/version confirmed affected | Confirms finding applicability |
+| Untrusted input reaches vulnerable code path | Increases exploitability |
+| Internet-facing service | Increases exposure |
+| Privileged container, host mounts, or critical secrets | Increases impact |
+| Production workload or critical data | Increases business impact |
+| No patch available with viable mitigation | May require immediate containment |
+| Vendor-backported fix or confirmed not affected | Lowers/closes finding with evidence |
+| Package confined to build stage, absent from runtime | Adjusts scope and remediation owner |
 
-Thứ tự xử lý phải có lý do giải thích được. Một ví dụ rubric:
+Remediation ordering must be explainable. Example rubric:
 
-1. **Khẩn cấp:** lỗ hổng được xác nhận affected, đang bị khai thác hoặc có exploit đáng tin cậy, đường tiếp cận thực tế và tác động lớn.
-2. **Cao:** lỗ hổng nghiêm trọng, package affected, workload production có exposure hoặc dữ liệu quan trọng, dù chưa có bằng chứng khai thác thực tế.
-3. **Trung bình:** lỗ hổng có điều kiện khai thác hạn chế, exposure thấp hơn hoặc có kiểm soát bù trừ hiệu quả.
-4. **Thấp/theo dõi:** package không reachable theo bằng chứng hiện có, chỉ nằm trong build/test, hoặc tác động hạn chế; vẫn cần theo dõi thay đổi cấu hình và advisory.
-5. **Không áp dụng/đã khắc phục:** có bằng chứng package không affected, đã backport bản vá hoặc artifact được cập nhật; lưu căn cứ và thời điểm xác minh.
+1. **Critical / Immediate:** confirmed affected vulnerability, actively exploited or credible exploit, realistic reachable path, and high impact.
+2. **High:** severe vulnerability, affected package, production workload with exposure or critical data, even without active exploitation evidence yet.
+3. **Medium:** constrained exploitation conditions, lower exposure, or effective compensating controls.
+4. **Low / Monitor:** package unreachable per current evidence, limited to build/test, or minimal impact; still monitor config changes and advisories.
+5. **Not applicable / Remediated:** evidence confirms not affected, backport applied, or artifact updated; store rationale and verification timestamp.
 
-Rubric cần được điều chỉnh theo SLA, ngành, yêu cầu tuân thủ và khả năng chấp nhận rủi ro của tổ chức.
+Rubrics must be tuned to organizational SLAs, industry regulations, compliance mandates, and risk appetite.
 
-## 18. Ví dụ so sánh hai finding
+## 18. Example Comparing Two Findings
 
-Giả sử có hai finding:
+Suppose there are two findings:
 
-| Thuộc tính | Finding A | Finding B |
+| Attribute | Finding A | Finding B |
 |---|---|---|
 | CVSS | 9.8 Critical | 8.1 High |
 | EPSS | 0.03 | 0.82 |
-| KEV | Không | Có |
-| Package | Thư viện build tool | Parser của API runtime |
-| Version | Có thể affected, cần xác minh vendor | Đã xác nhận affected |
-| Reachability | Không thấy trong final runtime image | Endpoint nhận file gọi tới parser |
-| Exposure | Build environment hạn chế | API Internet-facing |
-| Tác động | Phụ thuộc khả năng xâm nhập build pipeline | Có thể đọc/ghi dữ liệu production |
+| KEV | No | Yes |
+| Package | Build-tool library | Runtime API parser |
+| Version | Possibly affected, needs vendor check | Confirmed affected |
+| Reachability | Absent from final runtime image | File-upload endpoint calls parser |
+| Exposure | Restricted build environment | Internet-facing API |
+| Impact | Depends on build pipeline compromise | Potential read/write of production data |
 
-Finding A có CVSS cao hơn nhưng có thể không nằm trong image runtime đang triển khai. Finding B có CVSS thấp hơn nhưng có bằng chứng khai thác, package affected, code path reachable và endpoint công khai. B thường cần xử lý trước.
+Finding A has a higher CVSS score yet may be absent from the deployed runtime image. Finding B has a lower CVSS score yet has active exploitation evidence, an affected package, a reachable code path, and a public endpoint. Finding B typically takes higher priority.
 
-Điều đó không có nghĩa bỏ qua Finding A. Nếu build pipeline có quyền ký và phát hành image, lỗ hổng build tool vẫn có thể gây ảnh hưởng chuỗi cung ứng. Cần phân loại riêng build và runtime.
+That does not mean ignoring Finding A. If a build pipeline holds signing and publishing rights, a build-tool vulnerability can still threaten the supply chain. Categorize build and runtime risks separately.
 
-## 19. Ví dụ backport và false positive
+## 19. Backport and False Positive Example
 
-Giả sử scanner báo:
+Suppose a scanner reports:
 
 ~~~text
 CVE-20XX-12345
@@ -393,164 +393,164 @@ Detected version: 2.1.4-3vendor2
 Scanner conclusion: affected
 ~~~
 
-Advisory của vendor cho biết bản vá đã được backport trong revision 2.1.4-3vendor2. Nếu image thực sự dùng đúng package build đó và advisory áp dụng cho distribution/release tương ứng, finding có thể được đánh dấu not affected hoặc fixed theo quy trình VEX nội bộ.
+The vendor's advisory states the fix was backported in revision `2.1.4-3vendor2`. If the image actually uses that exact packaged build and the advisory applies to the corresponding distribution/release, the finding can be marked `not affected` or `fixed` per internal VEX procedures.
 
-Các bước xác minh:
+Verification steps:
 
-1. Xác định distribution và release từ image.
-2. Xác nhận package name, architecture và version đầy đủ.
-3. Tra advisory chính thức.
-4. Xác nhận revision chứa bản vá.
-5. Kiểm tra SBOM hoặc package database của đúng image digest.
-6. Lưu liên kết advisory, ngày xác minh và người xác nhận.
+1. Identify distribution and release from the image.
+2. Confirm full package name, architecture, and version.
+3. Consult the official advisory.
+4. Confirm the revision includes the fix.
+5. Check the SBOM or package database of the exact image digest.
+6. Record the advisory link, verification date, and verifier.
 
-Không dùng kết quả xác minh của một distribution để đóng finding cho distribution khác chỉ vì cùng tên package và upstream version.
+Never use verification from one distribution to close a finding for another distribution simply because the package name and upstream version match.
 
-## 20. VEX và trạng thái ảnh hưởng
+## 20. VEX and Impact Status
 
-VEX (Vulnerability Exploitability eXchange) cung cấp cách diễn đạt có cấu trúc về trạng thái ảnh hưởng của một sản phẩm đối với vulnerability.
+VEX (Vulnerability Exploitability eXchange) provides a structured way to express a product's impact status for a vulnerability.
 
-Các trạng thái thường gặp:
+Common statuses:
 
-- **Affected:** sản phẩm/package bị ảnh hưởng.
-- **Not affected:** có bằng chứng sản phẩm không bị ảnh hưởng.
-- **Fixed:** sản phẩm đã có bản sửa.
-- **Under investigation:** chưa đủ dữ liệu để kết luận.
+- **Affected:** the product/package is affected.
+- **Not affected:** evidence confirms the product is not affected.
+- **Fixed:** the product contains the fix.
+- **Under investigation:** insufficient data to conclude.
 
-Lý do bổ sung có thể mô tả:
+Additional justifications can note:
 
-- Vulnerable code không được gọi.
-- Thành phần dễ tổn thương không được build hoặc không có trong artifact.
-- Cấu hình không bật chức năng bị ảnh hưởng.
-- Bản vá đã được backport.
-- Có biện pháp giảm thiểu làm đường khai thác không khả thi trong phạm vi đã xác định.
+- Vulnerable code is not invoked.
+- Vulnerable component is not built or absent from the artifact.
+- Configuration disables the affected feature.
+- Fix was backported.
+- Mitigations render the exploit path infeasible within the defined scope.
 
-VEX không nên được dùng như nhãn miễn trừ chung. Mỗi kết luận cần có phạm vi sản phẩm, version/digest, CVE, lý do, nguồn bằng chứng và thời điểm xem xét. Khi image hoặc cấu hình thay đổi, kết luận có thể cần đánh giá lại.
+VEX must not be used as a blanket waiver label. Each statement needs explicit product scope, version/digest, CVE, justification, evidence source, and review timestamp. When the image or configuration changes, conclusions may need re-evaluation.
 
-## 21. Đánh giá khả năng khắc phục
+## 21. Assessing Remediation Feasibility
 
-Priority không chỉ phụ thuộc mức rủi ro mà còn cần xác định hành động khả thi:
+Priority depends not only on risk, but also on actionable remediation paths:
 
-- Đã có package version đã sửa trong repository chưa?
-- Base image có bản vá mới không?
-- Có cần nâng major version hoặc thay thư viện?
-- Bản vá có thay đổi API/ABI hoặc hành vi ứng dụng không?
-- Có thể rebuild image ngay hay phụ thuộc release window?
-- Có thể vô hiệu hóa feature dễ tổn thương tạm thời không?
-- Có thể chặn endpoint, giới hạn input hoặc giảm quyền để containment không?
-- Có cần rollback nếu bản vá gây lỗi?
+- Is a fixed package version already in the repository?
+- Does the base image have a newly patched release?
+- Is a major version bump or library replacement required?
+- Does the patch alter APIs/ABIs or application behavior?
+- Can the image be rebuilt right away or must it wait for a release window?
+- Can the vulnerable feature be temporarily disabled?
+- Can endpoints be blocked, inputs restricted, or privileges tightened for containment?
+- Is a rollback plan needed in case the patch introduces regressions?
 
-Nếu chưa có bản vá, tạo biện pháp giảm thiểu có chủ sở hữu và thời hạn xem xét. Không coi workaround là trạng thái fixed. Khi vendor phát hành bản vá, cần cập nhật image, triển khai và xác minh digest mới.
+If no patch exists yet, establish mitigations with an owner and review deadline. Never treat a workaround as `fixed`. When the vendor releases a patch, update the image, deploy, and verify the new digest.
 
-## 22. Quy trình phân loại finding từ scanner
+## 22. Workflow for Triaging Scanner Findings
 
-Một quy trình có thể thực hiện như sau:
+A practical workflow:
 
-1. Quét đúng image digest đã build hoặc chuẩn bị deploy.
-2. Xuất SBOM và danh sách finding.
-3. Chuẩn hóa package identity, ecosystem, version, release và CVE.
-4. Loại trùng finding theo package/CVE/artifact nhưng giữ quan hệ tới các image đang dùng.
-5. Đối chiếu affected range và vendor advisory.
-6. Kiểm tra backport, patch status và điều kiện cấu hình.
-7. Tra CVSS, EPSS, KEV và trạng thái exploit.
-8. Đánh giá reachability, exposure, privilege và business impact.
-9. Xác định bản vá hoặc mitigation.
-10. Gán priority, owner, SLA và bằng chứng.
-11. Rebuild image, scan lại và kiểm tra digest mới.
-12. Theo dõi các deployment đã chuyển sang digest đã sửa.
+1. Scan the exact image digest built or staged for deployment.
+2. Export the SBOM and finding list.
+3. Normalize package identity, ecosystem, version, release, and CVE.
+4. Deduplicate findings by package/CVE/artifact while preserving links to affected images.
+5. Cross-check affected ranges and vendor advisories.
+6. Verify backports, patch status, and configuration conditions.
+7. Look up CVSS, EPSS, KEV, and exploit maturity.
+8. Evaluate reachability, exposure, privileges, and business impact.
+9. Identify patches or mitigations.
+10. Assign priority, owner, SLA, and evidence.
+11. Rebuild the image, rescan, and verify the new digest.
+12. Confirm all deployments have transitioned to the fixed digest.
 
-Không chỉ scan tag phát triển. Phải scan artifact đúng với image digest được đưa vào registry và triển khai.
+Never scan only development tags. Scan the artifact matching the exact image digest pushed to the registry and deployed.
 
-## 23. Ví dụ ghi nhận finding có thể kiểm toán
+## 23. Example Auditable Finding Record
 
-Một bản ghi hữu ích nên có:
+A useful record should include:
 
-| Trường | Giá trị ví dụ |
+| Field | Example Value |
 |---|---|
-| CVE | CVE-20XX-12345 |
-| Package | pkg:deb/debian/libfoo@2.1.4-3 |
-| Image | registry.example/app/api@sha256:... |
-| CVSS | 8.1 High, CVSS version và vector |
-| EPSS | Điểm cùng ngày lấy dữ liệu |
-| KEV | Có/không, ngày kiểm tra |
+| CVE | `CVE-20XX-12345` |
+| Package | `pkg:deb/debian/libfoo@2.1.4-3` |
+| Image | `registry.example/app/api@sha256:...` |
+| CVSS | `8.1 High`, CVSS version and vector |
+| EPSS | Score and retrieval date |
+| KEV | Yes/No, check date |
 | Applicability | Affected / fixed / not affected / under investigation |
-| Reachability | Endpoint hoặc call path liên quan |
+| Reachability | Relevant endpoint or call path |
 | Exposure | Public / internal / restricted / offline |
-| Impact | Dữ liệu, service và quyền có thể bị ảnh hưởng |
-| Remediation | Package version hoặc base image đã sửa |
-| Priority | Khẩn cấp / cao / trung bình / thấp |
-| Owner | Nhóm chịu trách nhiệm |
-| SLA | Hạn xử lý theo policy |
-| Evidence | Vendor advisory, SBOM, scan report, VEX và ngày xác minh |
+| Impact | Data, services, and privileges potentially affected |
+| Remediation | Fixed package version or base image |
+| Priority | Immediate / High / Medium / Low |
+| Owner | Accountable team |
+| SLA | Policy deadline |
+| Evidence | Vendor advisory, SBOM, scan report, VEX, and verification date |
 
-Không lưu dữ liệu giả định như kết quả xác minh thật. Ví dụ trên chỉ minh họa cấu trúc bản ghi; digest, CVE và điểm số cần lấy từ finding thực tế.
+Never store fabricated data as real verification evidence. The example above merely illustrates record structure; digests, CVEs, and scores must come from actual findings.
 
-## 24. Thiết lập SLA theo priority
+## 24. Setting Priority-Based SLAs
 
-SLA nên được tổ chức định nghĩa theo khả năng xử lý và mức chấp nhận rủi ro. Ví dụ minh họa:
+SLAs must be defined by the organization based on operational capacity and risk tolerance. Illustrative example:
 
-| Priority | Mốc phản hồi | Mục tiêu xử lý minh họa |
+| Priority | Response Target | Illustrative Resolution Target |
 |---|---:|---:|
-| Khẩn cấp | Trong vài giờ | Mitigate/patch trong 24–72 giờ |
-| Cao | Trong 1 ngày làm việc | Trong 7 ngày |
-| Trung bình | Trong 5 ngày làm việc | Trong 30 ngày |
-| Thấp | Theo lịch review | Trong 90 ngày hoặc chu kỳ bảo trì |
+| Immediate | Within hours | Mitigate/patch within 24–72 hours |
+| High | Within 1 business day | Within 7 days |
+| Medium | Within 5 business days | Within 30 days |
+| Low | Per review cycle | Within 90 days or maintenance cycle |
 
-Các mốc này không phải chuẩn bắt buộc chung. Tổ chức phải điều chỉnh theo yêu cầu pháp lý, SLA khách hàng, chính sách bảo mật, năng lực release và mức độ phơi lộ.
+These timelines are not universal mandatory standards. Organizations must tailor them to legal mandates, customer SLAs, security policies, release velocity, and exposure levels.
 
-Lỗ hổng có bằng chứng khai thác thực tế hoặc nằm trong KEV có thể cần thời hạn riêng, kể cả khi điểm CVSS không ở mức Critical.
+Vulnerabilities with active exploitation evidence or KEV inclusion may require dedicated expedited timelines, even when their CVSS score is below Critical.
 
-## 25. Từ finding tới bản image đã sửa
+## 25. From Finding to Patched Image
 
-Khi package cần nâng cấp:
+When a package needs upgrading:
 
-1. Sửa base image hoặc dependency manifest/lockfile.
-2. Rebuild image từ nguồn tin cậy.
-3. Tạo SBOM mới.
-4. Quét lại đúng digest mới.
-5. Xác nhận CVE đã hết hoặc trạng thái đã thay đổi có căn cứ.
-6. Kiểm thử chức năng và compatibility.
-7. Ký/attest artifact theo quy trình của tổ chức nếu có.
-8. Triển khai digest mới.
-9. Xác nhận workload production đã chạy digest đã sửa.
-10. Đóng finding với bằng chứng build, scan và deployment.
+1. Update the base image or dependency manifest/lockfile.
+2. Rebuild the image from trusted sources.
+3. Generate a new SBOM.
+4. Rescan the exact new digest.
+5. Confirm the CVE is gone or its status changed with valid evidence.
+6. Run functional and compatibility tests.
+7. Sign/attest the artifact per organizational process if applicable.
+8. Deploy the new digest.
+9. Confirm production workloads are running the fixed digest.
+10. Close the finding with build, scan, and deployment evidence.
 
-Không đóng finding chỉ vì một tag đã được cập nhật. Tag có thể trỏ tới image mới trong registry trong khi container đang chạy vẫn dùng digest cũ.
+Never close a finding solely because a tag was updated. A tag may point to a new image in the registry while running containers still execute the old digest.
 
-## 26. Lỗi thường gặp khi phân loại mức độ ảnh hưởng
+## 26. Common Mistakes in Impact Triage
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Sắp xếp chỉ theo CVSS | Bỏ qua khai thác thực tế và exposure | Kết hợp EPSS, KEV, reachability và impact |
-| So sánh version như chuỗi | Kết luận sai affected/fixed | Dùng version semantics của ecosystem/vendor |
-| Bỏ qua backport | Gắn nhãn vulnerable cho package đã sửa | Tra advisory của đúng distribution/release |
-| Tin tuyệt đối vào scanner | False positive hoặc false negative không được phát hiện | Đối chiếu SBOM, advisory và package metadata |
-| Coi package presence là reachable | Ưu tiên sai các dependency không được dùng | Phân tích dependency và call path |
-| Coi không reachable là an toàn tuyệt đối | Bỏ sót dynamic loading hoặc input path | Ghi giới hạn bằng chứng và đánh giá lại khi thay đổi |
-| Bỏ qua build stage | Không quản lý rủi ro toolchain/build pipeline | Phân loại riêng build và runtime artifact |
-| Quét tag thay vì digest | Scan report không khớp image đang chạy | Gắn finding với digest bất biến |
-| Đóng finding khi rebuild local | Production có thể vẫn chạy digest cũ | Theo dõi deployment và xác minh runtime digest |
-| Dùng mitigation như bản vá | Rủi ro bị hiểu nhầm là đã fixed | Ghi trạng thái mitigation riêng và ngày review |
+| Sorting strictly by CVSS | Ignores real exploitation and exposure | Combine EPSS, KEV, reachability, and impact |
+| Comparing versions as strings | Wrong affected/fixed conclusions | Use ecosystem/vendor version semantics |
+| Ignoring backports | Labels patched packages as vulnerable | Consult advisories for the exact distribution/release |
+| Blindly trusting scanners | Misses false positives or false negatives | Cross-check SBOMs, advisories, and package metadata |
+| Treating package presence as reachability | Misprioritizes unused dependencies | Analyze dependencies and call paths |
+| Treating "unreachable" as zero risk | Misses dynamic loading or hidden input paths | Document evidence limits and re-evaluate on changes |
+| Ignoring the build stage | Leaves toolchain/build pipeline risks unmanaged | Separate build and runtime artifact triage |
+| Scanning tags instead of digests | Scan report mismatches running image | Bind findings to immutable digests |
+| Closing findings on local rebuild | Production may still run old digest | Track deployments and verify runtime digests |
+| Treating mitigations as patches | Risk mistaken for fully fixed | Track mitigation status separately with review dates |
 
-## 27. Checklist phân loại và ưu tiên
+## 27. Triage and Prioritization Checklist
 
-Trước khi đóng hoặc gán priority cho finding, xác nhận:
+Before closing or assigning priority to a finding, verify:
 
-- Đã xác định image digest và môi trường triển khai.
-- Đã nhận diện package, ecosystem, version, release và architecture.
-- Đã đối chiếu affected range của advisory phù hợp.
-- Đã kiểm tra vendor backport và package revision.
-- Đã xác nhận package có trong final image hay chỉ có trong build stage.
-- Đã ghi CVSS version, score và vector.
-- Đã kiểm tra EPSS cùng ngày lấy dữ liệu.
-- Đã kiểm tra KEV và exploit availability.
-- Đã đánh giá code reachability và nguồn input không tin cậy.
-- Đã đánh giá exposure, privilege, secret và tài sản bị ảnh hưởng.
-- Đã xác định fixed version hoặc mitigation.
-- Đã gán owner, priority, SLA và bằng chứng.
-- Đã rebuild, scan lại và xác minh deployment dùng digest mới khi khắc phục.
-- Mọi kết luận not affected/false positive có lý do và nguồn xác minh.
+- Image digest and deployment environments are identified.
+- Package, ecosystem, version, release, and architecture are identified.
+- Affected range from the appropriate advisory is cross-checked.
+- Vendor backports and package revisions are checked.
+- Confirmed whether the package is in the final image or only the build stage.
+- CVSS version, score, and vector are recorded.
+- EPSS checked with retrieval date recorded.
+- KEV and exploit availability checked.
+- Code reachability and untrusted input paths evaluated.
+- Exposure, privileges, secrets, and affected assets evaluated.
+- Fixed version or mitigation identified.
+- Owner, priority, SLA, and evidence assigned.
+- When remediating, rebuilt, rescanned, and verified deployment uses the new digest.
+- Any `not affected`/false positive conclusion has justification and verification sources.
 
-## Kết luận
+## Conclusion
 
-Phân loại mức độ ảnh hưởng của lỗ hổng image cần bắt đầu từ danh tính package và phiên bản chính xác, sau đó đối chiếu advisory của đúng nhà phân phối để nhận biết affected range và backport. CVSS mô tả severity kỹ thuật; EPSS, KEV và trạng thái exploit cung cấp tín hiệu về khả năng khai thác; reachability, exposure, quyền container và business impact cho biết rủi ro trong môi trường đang chạy. Gắn finding với image digest, SBOM, bằng chứng, owner và SLA giúp đội vận hành ưu tiên có thể giải thích, sửa đúng artifact và xác nhận workload production đã dùng bản đã khắc phục.
+Impact triage for image vulnerabilities starts with accurate package and version identification, followed by cross-checking the exact distributor's advisory for affected ranges and backports. CVSS conveys technical severity; EPSS, KEV, and exploit status signal exploitation likelihood; reachability, exposure, container privileges, and business impact reveal risk in the live environment. Binding findings to image digests, SBOMs, evidence, owners, and SLAs enables operations teams to prioritize defensibly, patch the right artifacts, and verify production workloads run the fixed build.

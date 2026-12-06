@@ -1,71 +1,71 @@
-# Kiểm tra môi trường bằng docker version, docker info và hello-world
+# Verifying the Environment with docker version, docker info, and hello-world
 
-Sau khi cài Docker Engine hoặc Docker Desktop, cần xác nhận **ba điều khác nhau**: máy có Docker CLI phù hợp, CLI kết nối được tới Docker Engine (daemon) và Engine thực sự tạo/chạy được một container. Ba lệnh `docker version`, `docker info` và `docker run hello-world` lần lượt giúp kiểm tra những điều này.
+After installing Docker Engine or Docker Desktop, you must verify **three distinct things**: the machine has a suitable Docker CLI, the CLI can connect to Docker Engine (the daemon), and the Engine can actually create and run a container. The three commands `docker version`, `docker info`, and `docker run hello-world` progressively verify each of these layers.
 
-Bài học thuộc chương **Cài đặt và kết nối** của module Docker, là bước chuẩn bị trước khi thực hành Dockerfile, BuildKit, Compose, image, mạng, volume, giới hạn tài nguyên và bảo mật. Ví dụ hướng đến người dùng Docker trên Linux hoặc Docker Desktop chạy Linux container; một số lệnh quản lý dịch vụ chỉ dành cho Linux có systemd.
+This lesson belongs to the **Installation and Connectivity** chapter of the Docker module and serves as preparation before practicing Dockerfiles, BuildKit, Compose, images, networking, volumes, resource limits, and security. Examples target users running Docker on Linux or Docker Desktop with Linux containers; certain service-management commands apply only to Linux systems using systemd.
 
-## 1. Mục tiêu và sơ đồ kiểm tra
+## 1. Objectives and Verification Diagram
 
-Hoàn thành bài, người học có thể:
+Upon completing this lesson, learners will be able to:
 
-1. Giải thích sự khác biệt giữa **Docker CLI**, **Docker Engine API**, **daemon** và **container đang chạy**.
-2. Dùng `docker version` để nhận biết phiên bản Client/Server và phát hiện CLI không kết nối được daemon.
-3. Dùng `docker info` để xác nhận context, hệ điều hành/kiến trúc của Engine, runtime và một số thiết lập vận hành.
-4. Chạy `hello-world`, đọc thông báo thành công, mã thoát và xác định bước bị lỗi nếu chạy thất bại.
-5. Kiểm tra an toàn quyền truy cập Docker socket, Docker context và các hạn chế khi thử nghiệm môi trường.
+1. Explain the differences between the **Docker CLI**, **Docker Engine API**, **daemon**, and a **running container**.
+2. Use `docker version` to inspect Client/Server versions and detect when the CLI cannot connect to the daemon.
+3. Use `docker info` to confirm the active context, Engine OS/architecture, runtime, and key operational settings.
+4. Run `hello-world`, interpret the success message and exit code, and pinpoint the failing step if it does not succeed.
+5. Safely check Docker socket permissions, Docker contexts, and environment testing caveats.
 
 ```mermaid
 flowchart TD
-    A["docker --version: có CLI?"] --> B["docker version: có Client + Server?"]
-    B -->|Có| C["docker info: truy cập và đọc cấu hình Engine?"]
-    B -->|Không| E["Kiểm tra daemon, context, socket, quyền hoặc TLS"]
-    C -->|Có| D["docker run --rm hello-world: container chạy được?"]
-    C -->|Không| E
-    D -->|Có, in Hello from Docker!| F["Xác nhận đường chạy container cơ bản hoạt động"]
-    D -->|Không| G["Phân loại lỗi tải image / tạo task / runtime"]
+    A["docker --version: CLI present?"] --> B["docker version: Client + Server present?"]
+    B -->|Yes| C["docker info: reach and read Engine config?"]
+    B -->|No| E["Check daemon, context, socket, permissions, or TLS"]
+    C -->|Yes| D["docker run --rm hello-world: container runs?"]
+    C -->|No| E
+    D -->|Yes, prints Hello from Docker!| F["Basic container execution path verified"]
+    D -->|No| G["Triage image pull / task creation / runtime error"]
 ```
 
-**Quy tắc đọc kết quả:** một lệnh thành công chỉ xác nhận đúng phần nó kiểm tra. Việc `docker --version` chạy được chưa chứng minh daemon có mặt; `docker info` chạy được chưa chứng minh một image bất kỳ khởi động được; `hello-world` chạy được chưa chứng minh mạng ứng dụng, volume, BuildKit hay Compose đã cấu hình chính xác.
+**Rule for reading outputs:** one successful command verifies only the exact layer it checks. `docker --version` running does not prove a daemon is present; `docker info` succeeding does not prove any given image can start; `hello-world` running does not prove application networking, volumes, BuildKit, or Compose are configured properly.
 
-## 2. Hiểu Client, Engine và context trước khi kiểm tra
+## 2. Understanding Client, Engine, and Context Before Checking
 
-Docker thường sử dụng mô hình **client–server**:
+Docker typically follows a **client–server** model:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Examples |
 | --- | --- | --- |
-| Docker CLI | Chương trình `docker` mà bạn gõ trong terminal; gửi yêu cầu qua Docker Engine API | `docker version`, `docker ps` |
-| Docker daemon / Engine | Máy chủ xử lý yêu cầu về image, container, network, volume và runtime | `dockerd` trên Linux hoặc Engine bên trong Docker Desktop |
-| Docker context | Cấu hình đầu kết nối tới Engine; có thể trỏ đến máy local, VM hoặc máy từ xa | `default`, `desktop-linux`, context SSH |
-| Container runtime | Lớp phía sau Engine để thực thi tiến trình container, thường thông qua containerd và `runc` | Bắt đầu tiến trình của `hello-world` |
+| Docker CLI | The `docker` binary invoked in the terminal; sends requests via the Docker Engine API | `docker version`, `docker ps` |
+| Docker daemon / Engine | The server handling requests for images, containers, networks, volumes, and runtime execution | `dockerd` on Linux or Engine inside Docker Desktop |
+| Docker context | A named connection profile pointing to an Engine; can target local, VM, or remote machines | `default`, `desktop-linux`, SSH context |
+| Container runtime | The layer behind Engine that executes container processes, usually via containerd and `runc` | Launches the `hello-world` process |
 
-CLI và daemon **không bắt buộc ở cùng máy**. Chẳng hạn Docker Desktop trên Windows/macOS cung cấp Docker CLI trên máy chủ giao diện nhưng Linux Engine có thể chạy trong một máy ảo Linux. CLI trên laptop cũng có thể được cấu hình để điều khiển một Engine trên server. Vì thế, thông tin **Client OS/Arch** và **Server OS/Arch** có thể khác nhau mà không phải là lỗi.
+The CLI and daemon **do not have to reside on the same machine**. For instance, Docker Desktop on Windows/macOS provides the Docker CLI on the desktop host while the Linux Engine runs inside a Linux VM. A CLI on a laptop can also be configured to control an Engine on a server. Consequently, **Client OS/Arch** and **Server OS/Arch** can differ without indicating an error.
 
-Trước khi đi sâu hơn, xem context đang được CLI lựa chọn:
+Before proceeding further, inspect which context the CLI currently selects:
 
 ```bash
 docker context ls
 docker context show
 ```
 
-Trong `docker context ls`, dấu `*` chỉ context được chọn. Các biến môi trường như `DOCKER_HOST` và `DOCKER_CONTEXT`, hoặc các tùy chọn `--context` / `--host`, có thể ảnh hưởng tới endpoint mà lệnh thực sự sử dụng. Khi đang chẩn đoán, hãy kiểm tra cả biến môi trường và các tùy chọn dòng lệnh; đừng chỉ dựa vào tên context hiển thị.
+In `docker context ls`, `*` marks the selected context. Environment variables such as `DOCKER_HOST` and `DOCKER_CONTEXT`, or flags like `--context` / `--host`, can override the endpoint a command actually uses. When diagnosing issues, check both environment variables and command-line flags; do not rely solely on the displayed context name.
 
-## 3. Bước 1 — Kiểm tra CLI và kết nối bằng docker version
+## 3. Step 1 — Checking CLI and Connectivity with `docker version`
 
-Chạy lần lượt:
+Run sequentially:
 
 ```bash
 docker --version
 docker version
 ```
 
-Hai lệnh có mục đích khác nhau:
+These two commands answer different questions:
 
-| Lệnh | Câu hỏi được trả lời | Giới hạn |
+| Command | Question answered | Limitation |
 | --- | --- | --- |
-| `docker --version` | Terminal có tìm được Docker CLI và CLI có thể in phiên bản? | **Chỉ** kiểm tra CLI, không kết nối daemon |
-| `docker version` | CLI báo phiên bản gì, có liên lạc và lấy được phiên bản Engine không? | Chưa chạy thử container |
+| `docker --version` | Can the terminal locate the Docker CLI and can the CLI print its version? | Checks **only** the CLI; does not contact the daemon |
+| `docker version` | What version does the CLI report, and can it contact and retrieve the Engine version? | Does not test running a container |
 
-Đầu ra thành công của `docker version` thường chia hai phần, tương tự ví dụ giản lược sau. Các số chỉ để minh họa, không phải yêu cầu về phiên bản cần cài:
+Successful output from `docker version` typically splits into two sections, similar to the simplified example below. Placeholder strings illustrate structure, not required version numbers:
 
 ```text
 Client: Docker Engine - Community
@@ -85,27 +85,27 @@ Server: Docker Engine - Community
   Version:          <runc-version>
 ```
 
-Các trường cần quan sát:
+Fields to observe:
 
-- **Client / Version:** phiên bản Docker CLI bạn đang gọi.
-- **Server / Engine / Version:** phiên bản Docker Engine mà CLI đã kết nối.
-- **API version:** phiên bản giao thức Docker Engine API được hỗ trợ hoặc thương lượng; Client và Server không cần có cùng số phiên bản sản phẩm. Docker CLI thông thường thực hiện **API version negotiation** để chọn API tương thích.
-- **Context:** ngữ cảnh kết nối đang dùng; có thể là local, Docker Desktop hoặc Engine từ xa.
-- **OS/Arch:** hệ điều hành và kiến trúc tương ứng với Client hoặc Server.
-- **containerd/runc:** nếu được liệt kê, cho thấy phiên bản các thành phần thực thi liên quan; danh sách thực tế phụ thuộc kiểu cài đặt.
+- **Client / Version:** version of the Docker CLI you are invoking.
+- **Server / Engine / Version:** version of the Docker Engine the CLI connected to.
+- **API version:** supported or negotiated Docker Engine API protocol version; Client and Server do not need matching product version numbers. The Docker CLI normally performs **API version negotiation** to pick a compatible API.
+- **Context:** active connection context; may be local, Docker Desktop, or a remote Engine.
+- **OS/Arch:** operating system and architecture for the Client or Server respectively.
+- **containerd/runc:** if listed, shows versions of underlying execution components; exact entries depend on installation type.
 
-Để trích xuất một vài thông tin gọn phục vụ ghi chú vận hành:
+To extract concise fields for operational notes:
 
 ```bash
 docker version --format 'Client={{.Client.Version}} Server={{.Server.Version}}'
 docker version --format '{{.Server.Version}}'
 ```
 
-Các mẫu `--format` dùng **Go template**. Lệnh trích xuất thông tin Server đòi hỏi CLI kết nối được Engine.
+`--format` templates use **Go templates**. Commands extracting Server fields require the CLI to reach the Engine.
 
-### Nếu chỉ có Client hoặc xuất hiện lỗi kết nối
+### If Only Client Appears or a Connection Error Occurs
 
-Ví dụ thông báo có thể có phần:
+For example, the output may include:
 
 ```text
 Client:
@@ -114,19 +114,19 @@ Server:
  ERROR: Cannot connect to the Docker daemon ...
 ```
 
-Đây là dấu hiệu CLI đã được cài và chạy được, nhưng chưa truy cập thành công Engine theo endpoint đang chọn. Nguyên nhân có thể là Docker daemon chưa chạy, Docker Desktop chưa sẵn sàng, context trỏ sai, socket không có quyền truy cập hoặc kết nối TLS/SSH từ xa gặp lỗi. Lỗi này **chưa phải bằng chứng image hay ứng dụng bị hỏng**.
+This indicates the CLI is installed and runnable, yet failed to reach the Engine at the chosen endpoint. Causes include a stopped Docker daemon, Docker Desktop not ready yet, a mispointed context, missing socket permissions, or broken remote TLS/SSH connectivity. This error is **not evidence that images or applications are broken**.
 
-Trường hợp terminal báo `docker: command not found` hoặc `docker is not recognized` thì vấn đề xảy ra **trước khi** gọi tới Engine: Docker CLI chưa được cài, chưa có trên `PATH` hoặc terminal chưa nhận thay đổi môi trường.
+If the terminal prints `docker: command not found` or `docker is not recognized`, the problem occurs **before** calling the Engine: the Docker CLI is not installed, is missing from `PATH`, or the terminal has not reloaded updated environment variables.
 
-## 4. Bước 2 — Kiểm tra môi trường Engine bằng docker info
+## 4. Step 2 — Checking the Engine Environment with `docker info`
 
-Sau khi `docker version` đã hiện thông tin Server, chạy:
+Once `docker version` displays Server information, run:
 
 ```bash
 docker info
 ```
 
-`docker info` lấy thông tin cấu hình và trạng thái Engine. Tùy phiên bản, loại image store và hệ điều hành, danh sách trường có thể khác nhau. Ví dụ **minh họa**, không phải đầu ra chuẩn cho mọi máy:
+`docker info` retrieves Engine configuration and state. Depending on version, image store type, and OS, the fields can vary. **Illustrative example** (not canonical output for every machine):
 
 ```text
 Client:
@@ -152,45 +152,45 @@ Server:
  Docker Root Dir: /var/lib/docker
 ```
 
-Một số cài đặt hiện đại dùng **containerd image store**, có cách hiển thị storage/snapshotter khác ví dụ `overlay2` ở trên. Không nên xem tên storage driver hoặc đường dẫn dữ liệu minh họa là điều kiện bắt buộc.
+Some modern setups use the **containerd image store**, displaying storage/snapshotter details differently from the `overlay2` example above. Do not treat an illustrative storage driver name or data directory path as a mandatory requirement.
 
-### Cách đọc các nhóm thông tin quan trọng
+### Reading Key Information Groups
 
-| Nhóm | Các trường có thể gặp | Ý nghĩa khi kiểm tra |
+| Group | Fields you may see | What to verify |
 | --- | --- | --- |
-| Kết nối | `Client / Context`, `Server` | CLI đã đọc được thông tin Engine nào |
-| Phiên bản | `Server Version` | Phiên bản Engine thực tế; hữu ích khi so tài liệu và tính năng |
-| Hệ điều hành | `Operating System`, `OSType`, `Architecture`, `Kernel Version` | Engine đang chạy Linux hay Windows, kiến trúc của **Server** là gì |
-| Tồn kho | `Containers`, `Running`, `Paused`, `Stopped`, `Images` | Số lượng container và image hiện có; số này không đánh giá trực tiếp độ khỏe của Engine |
-| Lưu trữ | `Storage Driver` hoặc thông tin snapshotter, `Docker Root Dir` | Cơ chế lưu dữ liệu Docker và nơi lưu dữ liệu trong môi trường Engine |
-| Runtime | `Runtimes`, `Default Runtime` | Runtime được cấu hình và runtime mặc định |
-| Tài nguyên | `CPUs`, `Total Memory`, `Cgroup Driver`, `Cgroup Version` | Tài nguyên Engine nhìn thấy và cách quản lý giới hạn trên Linux |
-| Bảo mật / mạng | `Security Options`, `Registry Mirrors`, cấu hình proxy nếu có | Cơ chế bảo mật và các thành phần liên quan tới registry/network |
+| Connection | `Client / Context`, `Server` | Which Engine the CLI successfully queried |
+| Version | `Server Version` | Actual Engine version; helpful when matching docs and features |
+| Operating system | `Operating System`, `OSType`, `Architecture`, `Kernel Version` | Whether the Engine runs Linux or Windows and the **Server's** architecture |
+| Inventory | `Containers`, `Running`, `Paused`, `Stopped`, `Images` | Current container and image counts; counts alone do not measure Engine health |
+| Storage | `Storage Driver` or snapshotter info, `Docker Root Dir` | Docker storage backend and data directory inside the Engine's environment |
+| Runtime | `Runtimes`, `Default Runtime` | Configured runtimes and default runtime |
+| Resources | `CPUs`, `Total Memory`, `Cgroup Driver`, `Cgroup Version` | Resources visible to Engine and how limits are enforced on Linux |
+| Security / network | `Security Options`, `Registry Mirrors`, proxy settings if present | Active security mechanisms and registry/network settings |
 
-Đặc biệt với Docker Desktop, `Total Memory` và `CPUs` thường phản ánh phần tài nguyên được cấp cho **môi trường Linux của Docker Engine**, không nhất thiết là toàn bộ RAM/CPU của máy Windows/macOS.
+Specifically with Docker Desktop, `Total Memory` and `CPUs` reflect the resources allocated to the **Docker Engine's Linux environment**, not necessarily all physical RAM/CPU on the Windows/macOS host.
 
-Có thể in ra vài trường máy chủ để lưu checklist:
+You can print selected server fields for a checklist:
 
 ```bash
 docker info --format 'Engine={{.ServerVersion}} OS={{.OSType}} Arch={{.Architecture}}'
 docker info --format 'Runtime={{.DefaultRuntime}}'
 ```
 
-Chỉ cần thấy `docker info` hoàn thành thành công là biết CLI truy cập và đọc được thông tin Engine. Tuy nhiên, `docker info` **không thực hiện một lần khởi chạy container**; bước tiếp theo mới kiểm tra đường chạy thật.
+Seeing `docker info` complete without error confirms the CLI can reach and read Engine state. However, `docker info` **does not launch a container**; the next step tests the real execution path.
 
-> **Bảo mật thông tin:** Đầu ra `docker info` có thể chứa hostname, đường dẫn, cấu hình registry/proxy, registry mirrors, thông tin runtime và trạng thái môi trường. Khi gửi log vào issue hoặc trao đổi công khai, hãy rà soát và che dữ liệu nội bộ liên quan. Tránh công khai file cấu hình hoặc khóa truy cập Docker daemon.
+> **Information security:** `docker info` output may contain hostnames, file paths, registry/proxy settings, registry mirrors, runtime details, and environment state. Before posting logs to public issues or discussions, review and redact internal details. Avoid exposing daemon configuration files or access keys.
 
-## 5. Bước 3 — Chạy container kiểm thử hello-world
+## 5. Step 3 — Running the `hello-world` Test Container
 
-Lệnh kiểm thử cơ bản:
+Basic test command:
 
 ```bash
 docker run --rm hello-world
 ```
 
-`hello-world` là image kiểm thử nhỏ được Docker dùng trong tài liệu cài đặt. Nếu image chưa có tại local, Engine cần tải image thích hợp từ registry. Tùy mạng và cấu hình registry, lần chạy đầu có thể chậm hơn hoặc dừng ở bước tải.
+`hello-world` is a tiny test image used in Docker's installation docs. If the image is not cached locally, the Engine must pull the appropriate image from the registry. Depending on network speed and registry settings, the first run may take longer or fail at the pull step.
 
-Đường đi của yêu cầu:
+Request flow:
 
 ```mermaid
 sequenceDiagram
@@ -200,33 +200,33 @@ sequenceDiagram
     participant C as containerd / runtime
     participant P as hello-world process
     U->>E: docker run --rm hello-world
-    E->>E: Tìm image local
-    opt Chưa có image phù hợp
-        E->>R: Pull image và nội dung cần thiết
-        R-->>E: Trả image/layers
+    E->>E: Check local images
+    opt Matching image not present
+        E->>R: Pull image and required content
+        R-->>E: Return image/layers
     end
-    E->>C: Tạo và bắt đầu container
-    C->>P: Chạy tiến trình hello-world
-    P-->>U: In thông điệp xác nhận
-    P-->>C: Thoát thành công
-    C-->>E: Thông báo kết thúc
-    E->>E: Xóa container do có --rm
+    E->>C: Create and start container
+    C->>P: Execute hello-world process
+    P-->>U: Print confirmation message
+    P-->>C: Exit cleanly
+    C-->>E: Report completion
+    E->>E: Remove container due to --rm
 ```
 
-Nếu thành công, terminal thường nhận thông điệp bắt đầu bằng:
+If successful, the terminal prints a message beginning with:
 
 ```text
 Hello from Docker!
 This message shows that your installation appears to be working correctly.
 ```
 
-Thông điệp xác nhận **đúng đường chạy container cơ bản**: CLI gửi được lệnh, daemon nhận yêu cầu, image khả dụng, runtime tạo/chạy được tiến trình và stdout quay về terminal. Không cần ép container này chạy lâu: chương trình kiểm thử in thông điệp rồi **thoát ngay theo thiết kế**.
+This message confirms the **basic container execution pipeline**: the CLI sent the command, the daemon received it, the image was available, the runtime created and ran the process, and stdout returned to the terminal. Do not expect this container to stay running: the test program prints its message and **exits immediately by design**.
 
-Ở lệnh trên, `--rm` tự xóa **đối tượng container** sau khi hoàn tất. Nó không có nghĩa Docker phải xóa image `hello-world` vừa tải. Vì container đã thoát và bị xóa, `docker ps` có thể không hiển thị gì liên quan: đó là điều bình thường.
+In the command above, `--rm` automatically removes the **container object** once it finishes. It does not remove the newly pulled `hello-world` image. Because the container exited and was removed, `docker ps` shows nothing for it—this is normal behavior.
 
-### Quan sát vòng đời và mã thoát
+### Observing Lifecycle and Exit Code
 
-Muốn xem lại container đã chạy, thử cách **không dùng** `--rm`:
+To inspect the container after it runs, test **without** `--rm`:
 
 ```bash
 docker run --name docker-check-hello hello-world
@@ -236,53 +236,53 @@ docker logs docker-check-hello
 docker rm docker-check-hello
 ```
 
-Kết quả kỳ vọng sau lần chạy thành công:
+Expected observations after a successful run:
 
-- `docker ps -a` cho thấy container đã thoát, thường với trạng thái `Exited (0)`.
-- `docker inspect` báo `status=exited exit=0`: tiến trình chính đã kết thúc thành công.
-- `docker logs` in lại thông điệp của `hello-world`.
-- `docker rm` xóa container kiểm thử. Nếu dùng lại tên mà chưa xóa, Docker có thể báo **name conflict**.
+- `docker ps -a` shows the container exited, normally with status `Exited (0)`.
+- `docker inspect` reports `status=exited exit=0`: the main process exited cleanly.
+- `docker logs` reprints the output from `hello-world`.
+- `docker rm` removes the test container. Reusing the same name without removing it first causes a **name conflict** error.
 
-**Exit code 0** cho biết chương trình trong container kết thúc thành công. Nếu `docker run` thất bại **trước khi** tiến trình được khởi động (ví dụ không tải được image), bạn có thể không có container hợp lệ để xem `docker logs` hay `State.ExitCode`.
+**Exit code 0** indicates the container's program completed successfully. If `docker run` fails **before** the process starts (for instance, image pull fails), there may be no valid container to inspect `docker logs` or `State.ExitCode`.
 
-## 6. Chẩn đoán lỗi theo ba phép kiểm tra
+## 6. Diagnosing Failures Across the Three Checks
 
-### 6.1. Cây quyết định khi kiểm tra thất bại
+### 6.1. Decision Tree When Checks Fail
 
 ```mermaid
 flowchart TD
-    A["docker --version"] --> B{"Có phiên bản CLI?"}
-    B -->|Không| C["Kiểm tra cài Docker CLI và PATH"]
-    B -->|Có| D["docker version"]
-    D --> E{"Có phần Server?"}
-    E -->|Không| F["Kiểm tra context, daemon, socket, quyền, SSH/TLS"]
-    E -->|Có| G["docker info"]
-    G --> H{"Truy xuất thông tin Server thành công?"}
-    H -->|Không| F
-    H -->|Có| I["docker run --rm hello-world"]
-    I --> J{"In Hello from Docker!?"}
-    J -->|Có| K["Cơ bản: PASS"]
-    J -->|Không| L["Phân biệt pull image, quyền/cgroups/mount và lỗi runtime"]
+    A["docker --version"] --> B{"CLI version printed?"}
+    B -->|No| C["Check Docker CLI installation and PATH"]
+    B -->|Yes| D["docker version"]
+    D --> E{"Server section present?"}
+    E -->|No| F["Check context, daemon, socket, permissions, SSH/TLS"]
+    E -->|Yes| G["docker info"]
+    G --> H{"Server info retrieved?"}
+    H -->|No| F
+    H -->|Yes| I["docker run --rm hello-world"]
+    I --> J{"Prints Hello from Docker!?"}
+    J -->|Yes| K["Baseline: PASS"]
+    J -->|No| L["Distinguish image pull, permissions/cgroups/mount, and runtime errors"]
 ```
 
-| Triệu chứng | Điểm kiểm tra trước | Hướng xử lý có căn cứ |
+| Symptom | Where to check first | Evidence-based remediation |
 | --- | --- | --- |
-| `docker: command not found` / `docker is not recognized` | CLI cài đặt và `PATH` | Kiểm tra gói Docker CLI/Docker Desktop, mở terminal mới sau cài đặt |
-| `Cannot connect to the Docker daemon` | Engine, context, endpoint | Kiểm tra Docker Desktop đã chạy hoặc dịch vụ Docker trên Linux; xác nhận `docker context ls` |
-| `permission denied ... docker.sock` | Quyền truy cập Unix socket | Kiểm tra user, socket và mô hình quyền; chỉ dùng `sudo` để chẩn đoán khi phù hợp |
-| Lỗi kết nối `npipe` trên Windows | Docker Desktop / Windows Engine endpoint | Kiểm tra Docker Desktop đã khởi động, Docker Engine sẵn sàng và context phù hợp |
-| SSH/TLS handshake, certificate error | Endpoint của daemon từ xa | Kiểm tra context, DNS/SSH, CA/chứng chỉ TLS và thời gian hệ thống |
-| `pull access denied`, lỗi auth/rate-limit | Registry/image | Kiểm tra tên image, quyền pull, chính sách Docker Hub, thông tin đăng nhập |
-| Timeout, DNS, proxy, TLS khi pull image | Kết nối registry | Kiểm tra DNS, proxy, registry mirror, firewall, chứng chỉ tin cậy |
-| `no matching manifest for ...` | Nền tảng của image và Engine | So sánh `docker info` trường `OSType`/`Architecture` với các platform của image |
-| `OCI runtime create failed` / `failed to create task` | containerd, shim, OCI runtime, mount/cgroups | Đọc toàn bộ thông báo lỗi và log daemon; kiểm tra kernel, runtime và quyền |
-| Thấy `Exited (0)` và không thấy trong `docker ps` | Vòng đời `hello-world` | Đây là hành vi bình thường: tiến trình hoàn thành và thoát |
+| `docker: command not found` / `docker is not recognized` | CLI install and `PATH` | Check Docker CLI/Docker Desktop package; open a new terminal after installing |
+| `Cannot connect to the Docker daemon` | Engine, context, endpoint | Check Docker Desktop status or Linux Docker service; verify `docker context ls` |
+| `permission denied ... docker.sock` | Unix socket permissions | Inspect user, socket, and permission model; use `sudo` only for appropriate diagnostics |
+| `npipe` connection error on Windows | Docker Desktop / Windows Engine endpoint | Verify Docker Desktop started, Docker Engine is ready, and context matches |
+| SSH/TLS handshake, certificate error | Remote daemon endpoint | Check context, DNS/SSH, CA/TLS certificates, and system clock |
+| `pull access denied`, auth/rate-limit error | Registry/image | Check image name, pull permissions, Docker Hub policy, and login credentials |
+| Timeout, DNS, proxy, TLS during image pull | Registry connectivity | Check DNS, proxy, registry mirrors, firewall, and trusted certificates |
+| `no matching manifest for ...` | Image and Engine platform | Compare `docker info` `OSType`/`Architecture` against image platforms |
+| `OCI runtime create failed` / `failed to create task` | containerd, shim, OCI runtime, mounts/cgroups | Read the full error message and daemon logs; check kernel, runtime, and permissions |
+| Shows `Exited (0)` and missing from `docker ps` | `hello-world` lifecycle | Normal behavior: the process finished and exited |
 
-Không kết luận nguyên nhân chỉ từ một cụm như `OCI runtime create failed`. Nó chỉ giúp khoanh vùng giai đoạn. Thông báo nguyên nhân chi tiết (ví dụ mount không tồn tại, thiếu quyền, thiếu controller cgroups) mới là bằng chứng để sửa.
+Do not jump to a root-cause conclusion from a generic phrase like `OCI runtime create failed`. It only narrows down the phase. The detailed error suffix (e.g., missing mount path, missing permissions, missing cgroup controller) is the real evidence for fixing it.
 
-### 6.2. Đoạn lệnh chẩn đoán tối thiểu
+### 6.2. Minimal Diagnostic Snippet
 
-Dùng cho mọi hệ điều hành có Docker CLI:
+Works on any OS with the Docker CLI:
 
 ```bash
 docker --version
@@ -293,47 +293,47 @@ docker info
 docker run --rm hello-world
 ```
 
-Nếu daemon chưa sẵn sàng trên Linux **cài Docker Engine dạng dịch vụ systemd**, có thể kiểm tra:
+If the daemon is not ready on Linux **with Docker Engine installed as a systemd service**, inspect:
 
 ```bash
 sudo systemctl status docker
 sudo systemctl status containerd
 ```
 
-Khi xác định dịch vụ Docker đã cài nhưng chưa chạy, trên máy bạn được phép quản trị có thể khởi động:
+Once you confirm the Docker service is installed but stopped, on a machine you are authorized to administer you can start it:
 
 ```bash
 sudo systemctl start docker
 docker version
 ```
 
-Các lệnh `systemctl` trên không phù hợp với Docker Desktop, host không dùng systemd hoặc cách triển khai Docker rootless có dịch vụ thuộc user. Với Docker rootless, có thể cần `systemctl --user status docker` và socket riêng; hãy dùng hướng dẫn của kiểu cài đặt đó.
+These `systemctl` commands do not apply to Docker Desktop, non-systemd hosts, or rootless Docker setups running under user services. For rootless Docker, `systemctl --user status docker` and a user socket may apply; consult the guide for that installation mode.
 
-### 6.3. Một số tình huống cụ thể
+### 6.3. Specific Diagnostic Scenarios
 
-**Tình huống A — Có CLI nhưng thiếu Server.** `docker --version` in phiên bản, còn `docker version` báo không kết nối được. Hãy xem `docker context ls` và trạng thái daemon/Desktop. Nếu context đang trỏ tới máy từ xa, khởi động Docker Desktop local sẽ không giải quyết được lỗi của endpoint remote.
+**Scenario A — Client present, Server missing.** `docker --version` prints a version, while `docker version` fails to connect. Check `docker context ls` and daemon/Desktop status. If the context points to a remote host, starting local Docker Desktop will not fix the remote endpoint error.
 
-**Tình huống B — Đổi context rồi “mất” image cũ.** Lần trước `docker images` thấy `hello-world`, sau khi dùng context khác thì không thấy. Mỗi Engine có image store riêng; đổi context nghĩa là có thể đang xem một daemon khác. Xác nhận bằng `docker context show` và `docker info`.
+**Scenario B — Switched context and "lost" old images.** Previously `docker images` showed `hello-world`, but after switching contexts it vanished. Each Engine has its own image store; switching contexts means you may be querying a different daemon. Verify with `docker context show` and `docker info`.
 
-**Tình huống C — `docker info` thành công nhưng hello-world không pull được.** Đường CLI → Engine vẫn hoạt động; kiểm tra DNS, proxy, TLS, Docker Hub/registry và chính sách kết nối. Đừng vội gỡ/cài lại Docker.
+**Scenario C — `docker info` succeeds, but `hello-world` fails to pull.** The CLI → Engine path works; investigate DNS, proxy, TLS, Docker Hub/registry access, and network policies. Do not rush to uninstall/reinstall Docker.
 
-**Tình huống D — hello-world chạy xong, `docker ps` trống.** Lệnh `docker ps` mặc định chỉ hiển thị container đang chạy. Sử dụng `docker ps -a` khi chạy không có `--rm`, hoặc thêm `docker logs` để xem kết quả trước khi dọn dẹp.
+**Scenario D — `hello-world` finishes and `docker ps` is empty.** `docker ps` defaults to listing running containers only. Run `docker ps -a` after running without `--rm`, or check `docker logs` before cleaning up.
 
-**Tình huống E — Linux báo `permission denied` ở Docker socket.** Trước tiên kiểm tra quyền sở hữu socket và user chạy lệnh. Docker group thường có quyền điều khiển daemon ở mức rất cao (gần tương đương quyền root trên host có daemon chạy root). Không sửa socket thành quyền ghi cho tất cả user bằng `chmod 666`. Nếu cơ quan có chính sách phân quyền, hãy dùng phương án được quản trị viên chấp thuận hoặc cấu hình rootless phù hợp.
+**Scenario E — Linux reports `permission denied` on the Docker socket.** First inspect socket ownership and the active user. The `docker` group generally grants very broad daemon control (effectively equivalent to root on hosts running a rootful daemon). Do not make the socket world-writable via `chmod 666`. If your organization enforces access policies, use an admin-approved method or an appropriate rootless setup.
 
-## 7. Ghi nhận kết quả trong checklist môi trường
+## 7. Recording Results in an Environment Checklist
 
-Một checklist ngắn đủ để người khác xem lại môi trường trước khi làm bài:
+A concise checklist sufficient for others to review the environment before exercises:
 
-| Bước | Lệnh | Điều kiện đạt |
+| Step | Command | Pass criteria |
 | --- | --- | --- |
-| 1. CLI | `docker --version` | CLI in được phiên bản |
-| 2. Client ↔ Server | `docker version` | Có thông tin Client và Server, không lỗi kết nối |
-| 3. Chọn đúng Engine | `docker context show` | Context/endpoint phù hợp nơi dự kiến chạy container |
-| 4. Engine info | `docker info` | Đọc được Server, biết OS/Arch, runtime và cấu hình chính |
-| 5. Container thực tế | `docker run --rm hello-world` | In thông điệp `Hello from Docker!` và lệnh kết thúc thành công |
+| 1. CLI | `docker --version` | CLI prints its version |
+| 2. Client ↔ Server | `docker version` | Shows both Client and Server without connection errors |
+| 3. Right Engine selected | `docker context show` | Context/endpoint matches where containers are expected to run |
+| 4. Engine info | `docker info` | Reads Server details, OS/Arch, runtime, and core settings |
+| 5. Real container | `docker run --rm hello-world` | Prints `Hello from Docker!` and exits cleanly |
 
-Nếu muốn ghi đầu ra rút gọn cho báo cáo kiểm tra:
+To capture condensed output for an inspection report:
 
 ```bash
 docker context show
@@ -342,33 +342,33 @@ docker info --format 'OS={{.OSType}} Arch={{.Architecture}} Runtime={{.DefaultRu
 docker run --rm hello-world
 ```
 
-**Không chèn kết quả giả định vào báo cáo.** Các giá trị phiên bản, OS, architecture, runtime, context và trạng thái container phải lấy từ máy thực tế. Nếu kiểm tra trong CI, script nên dừng khi một bước thất bại và báo lại lệnh/exit code tương ứng; đừng xem mỗi việc có Docker CLI là đủ điều kiện triển khai.
+**Never fabricate or assume output in a report.** Versions, OS, architecture, runtime, context, and container state must come from the actual machine. In CI checks, scripts should fail fast when any step fails and report the failing command and exit code; never treat having only the Docker CLI as proof of deployment readiness.
 
-### Những điều hello-world chưa chứng minh
+### What `hello-world` Does Not Prove
 
-Ngay cả khi ba lệnh đều thành công, các phần sau vẫn cần bài kiểm tra riêng theo mục tiêu triển khai:
+Even when all three commands succeed, these areas still require dedicated tests matched to deployment goals:
 
-- **Build:** `docker build`/BuildKit có thể gặp lỗi Dockerfile, cache, thiếu tài nguyên hoặc registry.
-- **Compose:** `docker compose version` và một bài chạy nhiều service mới xác nhận plugin và cấu hình Compose.
-- **Network:** thử `-p`, DNS nội bộ, kết nối giữa container và kết nối từ ngoài; `hello-world` không mở cổng.
-- **Storage:** thử bind mount/volume với quyền đọc/ghi thích hợp; `hello-world` không kiểm tra tính bền vững dữ liệu.
-- **Resource/security:** kiểm tra giới hạn CPU/RAM/PID, rootless, quyền user, filesystem chỉ đọc và chính sách tổ chức cho từng workload.
+- **Build:** `docker build`/BuildKit can fail on Dockerfile syntax, caching, resource limits, or registry access.
+- **Compose:** `docker compose version` and a multi-service run are needed to verify the plugin and Compose config.
+- **Networking:** test `-p`, internal DNS, container-to-container, and external access; `hello-world` opens no ports.
+- **Storage:** test bind mounts and volumes with proper read/write permissions; `hello-world` does not verify data persistence.
+- **Resources/security:** test CPU/RAM/PID limits, rootless mode, user permissions, read-only filesystems, and organizational policies per workload.
 
-## 8. Câu hỏi tự đánh giá và bài tập
+## 8. Self-Check Questions and Exercise
 
-1. Vì sao `docker --version` chạy được nhưng `docker version` vẫn có thể thất bại? Bạn sẽ kiểm tra gì tiếp theo?
-2. Trong `docker version`, thông tin **Client OS/Arch** và **Server OS/Arch** khác nhau có nhất thiết là lỗi không? Nêu một ví dụ.
-3. `docker info` thành công nhưng `docker run hello-world` báo timeout khi pull. Nên kiểm tra daemon hay đường tới registry trước? Giải thích.
-4. Sau khi chạy `hello-world`, `docker ps` không liệt kê container. Làm sao chứng minh container đã chạy và thoát thành công?
-5. Vì sao không nên đặt quyền Docker socket thành `chmod 666` chỉ để khắc phục lỗi permission denied?
+1. Why can `docker --version` succeed while `docker version` still fails? What would you check next?
+2. In `docker version`, are differing **Client OS/Arch** and **Server OS/Arch** values necessarily an error? Give an example.
+3. `docker info` succeeds, yet `docker run hello-world` times out while pulling. Should you inspect the daemon or the path to the registry first? Explain.
+4. After running `hello-world`, `docker ps` lists no containers. How can you prove the container ran and exited cleanly?
+5. Why should you never set Docker socket permissions to `chmod 666` just to bypass a permission denied error?
 
-**Bài tập thực hành:** Chạy các bước checklist trên môi trường học tập được cấp quyền. Ghi lại tên context, phiên bản Client/Server, `OSType`, `Architecture`, `DefaultRuntime`, kết quả chạy `hello-world` và mã thoát (nếu dùng cách quan sát ở mục 5). Giải thích mỗi thông tin cho biết điều gì về đường chạy Docker và giới hạn xác nhận của nó.
+**Hands-on exercise:** Run the checklist steps in an authorized lab environment. Record the context name, Client/Server versions, `OSType`, `Architecture`, `DefaultRuntime`, `hello-world` output, and exit code (using the inspection approach in Section 5). Explain what each piece of evidence reveals about the Docker execution path and the limits of what it verifies.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker CLI — docker version](https://docs.docker.com/reference/cli/docker/version/): phần Client/Server, thương lượng phiên bản API, định dạng đầu ra.
-- [Docker CLI — docker system info](https://docs.docker.com/reference/cli/docker/system/info/): nội dung và các lựa chọn của `docker info`.
-- [Docker Engine — Quick install / Check the installation](https://docs.docker.com/get-docker/engine/): cách kiểm tra cài đặt bằng image `hello-world`.
-- [Docker Engine — Linux post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/): quyền Docker socket và thực hành dành cho Linux.
-- [Docker Engine — Protect the Docker daemon socket](https://docs.docker.com/engine/security/protect-access/): kết nối an toàn bằng SSH hoặc TLS tới daemon.
-- [Docker CLI — docker context](https://docs.docker.com/reference/cli/docker/context/): quản lý ngữ cảnh kết nối tới Engine.
+- [Docker CLI — docker version](https://docs.docker.com/reference/cli/docker/version/): Client/Server sections, API version negotiation, output formatting.
+- [Docker CLI — docker system info](https://docs.docker.com/reference/cli/docker/system/info/): `docker info` contents and options.
+- [Docker Engine — Quick install / Check the installation](https://docs.docker.com/get-docker/engine/): verifying installation with the `hello-world` image.
+- [Docker Engine — Linux post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/): Docker socket permissions and Linux practices.
+- [Docker Engine — Protect the Docker daemon socket](https://docs.docker.com/engine/security/protect-access/): secure daemon connections over SSH or TLS.
+- [Docker CLI — docker context](https://docs.docker.com/reference/cli/docker/context/): managing Engine connection contexts.

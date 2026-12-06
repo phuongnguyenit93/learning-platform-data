@@ -1,24 +1,24 @@
-# 404 Not Found, 405 Method Not Allowed và 410 Gone
+# 404 Not Found, 405 Method Not Allowed, and 410 Gone
 
-Trong HTTP request–response, ba mã lỗi **`404 Not Found`**, **`405 Method Not Allowed`** và **`410 Gone`** dễ bị nhầm vì đều có thể xuất hiện khi client “không sử dụng được URL đang gọi”. Tuy nhiên, chúng giải thích **ba vấn đề khác nhau**:
+In HTTP request–response, the three error codes **`404 Not Found`**, **`405 Method Not Allowed`**, and **`410 Gone`** are easily confused because all three can appear when a client "cannot use the URL it called." However, they explain **three different problems**:
 
-- **`404 Not Found`:** Server không tìm thấy biểu diễn hiện tại của tài nguyên đích, **hoặc không muốn tiết lộ tài nguyên có tồn tại hay không**.
-- **`405 Method Not Allowed`:** Server nhận ra HTTP method, nhưng **method đó không được hỗ trợ đối với tài nguyên đích**; response **bắt buộc có header `Allow`**.
-- **`410 Gone`:** Tài nguyên đích **không còn khả dụng**, và server **biết tình trạng này có khả năng là lâu dài**.
+- **`404 Not Found`:** The server cannot find a current representation for the target resource, **or does not wish to disclose whether the resource exists**.
+- **`405 Method Not Allowed`:** The server recognizes the HTTP method, yet **that method is not supported by the target resource**; the response **must include the `Allow` header**.
+- **`410 Gone`:** The target resource is **no longer available**, and the server **knows this condition is likely to be permanent**.
 
-Đây là bài chuyên sâu thuộc chương **Mã trạng thái** của mô-đun nền tảng HTTP request–response. Để xác định đúng mã, phải xem đầy đủ **URL, method, request headers, response headers, body, phiên bản HTTP và trạng thái kết nối**. Đặc biệt, các mã này ảnh hưởng tới hành vi client, cách triển khai REST API, bảo mật quyền truy cập và chính sách cache.
+This is an in-depth lesson in the **Status Codes** chapter of the HTTP request–response fundamentals module. To select the right code, examine the full **URL, method, request headers, response headers, body, HTTP version, and connection state**. Notably, these codes influence client behavior, REST API design, access security, and caching policies.
 
-> **Câu hỏi phân biệt nhanh:** “Không tìm thấy/không tiết lộ tài nguyên?” → cân nhắc **`404`**. “URL phù hợp nhưng **method không được hỗ trợ**?” → cân nhắc **`405`**. “Biết tài nguyên **đã bị loại bỏ lâu dài**?” → cân nhắc **`410`**.
+> **Quick distinguishing questions:** "Resource not found / not disclosed?" → consider **`404`**. "Valid URL, yet **method unsupported**?" → consider **`405`**. "Known that the resource **was permanently removed**?" → consider **`410`**.
 
-## 1. Đọc đúng ba mã trong nhóm `4xx`
+## 1. Reading the Three Codes Correctly Within `4xx`
 
-| Mã | Tên | Server đang nói điều gì? | Điều **không** được tự suy ra |
+| Code | Name | What Is the Server Saying? | What Must **Not** Be Assumed |
 |---|---|---|---|
-| **`404`** | Not Found | Không có biểu diễn hiện tại được tìm thấy hoặc server không muốn tiết lộ nó | Không kết luận tài nguyên **chưa từng tồn tại** hay **sẽ không bao giờ trở lại** |
-| **`405`** | Method Not Allowed | Method trong request không được hỗ trợ cho tài nguyên đích | Không kết luận caller đã có quyền hay tài nguyên có thể đọc được |
-| **`410`** | Gone | Tài nguyên đã không còn khả dụng và tình trạng **có khả năng lâu dài** | Không xem đây là một cam kết tài nguyên **không thể được khôi phục** trong mọi hoàn cảnh |
+| **`404`** | Not Found | No current representation found or server declines to disclose it | Do not conclude the resource **never existed** or **will never return** |
+| **`405`** | Method Not Allowed | The request's method is unsupported for the target resource | Do not conclude the caller has permission or that the resource is readable |
+| **`410`** | Gone | The resource is no longer available and the condition is **likely permanent** | Do not treat it as an absolute guarantee that the resource **can never be restored** under any circumstance |
 
-Ba mã này là **HTTP response statuses**, không phải tên của lỗi JavaScript/Java. Ví dụ HTTP/1.1:
+These three codes are **HTTP response statuses**, not JavaScript/Java exception names. HTTP/1.1 example:
 
 ```http
 GET /api/articles/999 HTTP/1.1
@@ -35,15 +35,15 @@ Cache-Control: no-store
 {"title":"Article not found","status":404}
 ```
 
-Trong HTTP/1.1, `HTTP/1.1 404 Not Found` là **status line**; phần sau dòng trống là response body nếu server gửi. Trong HTTP/2 và HTTP/3, mã được truyền bằng pseudo-header **`:status`** có giá trị `404`, `405` hoặc `410` thay vì status line văn bản. **Ngữ nghĩa không thay đổi** theo phiên bản giao thức.
+In HTTP/1.1, `HTTP/1.1 404 Not Found` is the **status line**; what follows the blank line is the response body if the server sends one. In HTTP/2 and HTTP/3, the code travels in the **`:status`** pseudo-header with value `404`, `405`, or `410` instead of a text status line. **Semantics do not change** across protocol versions.
 
-Đừng chỉ xét số status. Một request đến `/api/articles/42` bằng `GET` có thể trả `200`, trong khi cùng URL đó với `PATCH` có thể trả `405`. Một URI cũ từng trả `200` hôm qua có thể trả `410` hôm nay sau khi được thu hồi.
+Do not look only at the status number. A `GET` request to `/api/articles/42` might return `200`, while `PATCH` to that same URL returns `405`. An old URI that returned `200` yesterday might return `410` today after being retired.
 
-## 2. `404 Not Found`: không tìm thấy biểu diễn hiện tại
+## 2. `404 Not Found`: Current Representation Not Found
 
-Theo RFC 9110, `404` biểu thị origin server **không tìm thấy biểu diễn hiện tại của tài nguyên đích** **hoặc** **không sẵn sàng tiết lộ một biểu diễn hiện có**. `404` **không nói tình trạng này là tạm thời hay vĩnh viễn**; khi biết rõ tài nguyên đã biến mất và tình trạng có khả năng là lâu dài, `410` thường rõ nghĩa hơn.
+Under RFC 9110, `404` indicates that the origin server **did not find a current representation for the target resource** **or** **is not willing to disclose that one exists**. `404` **does not say whether this condition is temporary or permanent**; when the server knows the resource is gone and likely permanently so, `410` is usually clearer.
 
-### Ví dụ 1 — ID tài nguyên không tồn tại
+### Example 1 — Nonexistent Resource ID
 
 Client:
 
@@ -54,7 +54,7 @@ Accept: application/json
 
 ```
 
-Server không tìm thấy bài viết mang ID `999`:
+The server does not find article ID `999`:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -65,13 +65,13 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/article-not-found",
   "title": "Article not found",
   "status": 404,
-  "detail": "Không tìm thấy bài viết được yêu cầu."
+  "detail": "Requested article was not found."
 }
 ```
 
-Client cần kiểm tra **URI, ID, phiên bản API, môi trường và quyền**; không nên gửi lại cùng request vô hạn chỉ vì nhận `404`. Endpoint `/api/articles` có thể tồn tại bình thường dù bài viết `999` không có.
+The client should verify the **URI, ID, API version, environment, and permissions**; do not retry the exact same request endlessly just because `404` arrived. The `/api/articles` endpoint can exist normally even if article `999` does not.
 
-### Ví dụ 2 — Sai path hoặc phiên bản API
+### Example 2 — Wrong Path or API Version
 
 ```http
 GET /api/v9/customers HTTP/1.1
@@ -79,11 +79,11 @@ Host: api.example.test
 
 ```
 
-Nếu API không có route `/api/v9/customers`, server có thể trả `404`. Nhưng nếu route **có tồn tại và chỉ không hỗ trợ method `GET`**, `405` có thể chính xác hơn. Việc path trông “gần đúng” không tự xác định mã; cần biết server nhận diện tài nguyên đích ra sao.
+If the API has no `/api/v9/customers` route, the server can return `404`. However, if the route **does exist and simply does not support `GET`**, `405` may be more accurate. A path looking "almost right" does not determine the code on its own; you must know how the server resolves the target resource.
 
-### Ví dụ 3 — Server cố ý che giấu tài nguyên
+### Example 3 — Server Deliberately Concealing a Resource
 
-Giả sử `GET /api/tenants/alpha/documents/42` là tài liệu riêng tư của tổ chức Alpha. Client thuộc tổ chức Beta gửi request với credential hợp lệ nhưng không có quyền xem. Theo chính sách, server có thể trả:
+Suppose `GET /api/tenants/alpha/documents/42` is a private document of organization Alpha. A client in organization Beta sends a request with valid credentials but no view permission. By policy, the server may return:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -93,13 +93,13 @@ Cache-Control: no-store
 {"title":"Not Found","status":404}
 ```
 
-Đây **không nhất thiết là lời khẳng định tài liệu không tồn tại**. RFC 9110 cho phép origin server muốn che giấu sự tồn tại hiện tại của tài nguyên bị cấm trả `404` thay vì `403 Forbidden`. Điều này hữu ích để tránh người ngoài dùng khác biệt status để dò ID tài liệu.
+This is **not necessarily an assertion that the document does not exist**. RFC 9110 allows an origin server wishing to hide the current existence of a forbidden resource to return `404` instead of `403 Forbidden`. This helps prevent outsiders from using status differences to enumerate document IDs.
 
-Tuy nhiên, **`404` không phải biện pháp phân quyền**: server vẫn phải kiểm tra quyền phía server; không được trả nội dung nhạy cảm cho người không được phép. Các thông tin khác như thời gian phản hồi, body lỗi, kích thước và endpoint phụ cũng có thể làm lộ sự tồn tại nếu thiết kế thiếu nhất quán.
+However, **`404` is not an authorization control**: the server must still enforce permissions server-side and never return sensitive data to unauthorized callers. Other signals such as response timing, error bodies, payload sizes, and secondary endpoints can also leak existence if designed inconsistently.
 
-### `404` không đồng nghĩa dữ liệu trong danh sách rỗng
+### `404` Does Not Mean an Empty Query List
 
-Hai request:
+Two requests:
 
 ```http
 GET /api/articles?tag=unknown HTTP/1.1
@@ -115,35 +115,35 @@ Accept: application/json
 
 ```
 
-Request thứ nhất hỏi **danh sách các bài viết phù hợp điều kiện**, vì vậy một response thông dụng là **`200 OK` với body `[]`**: truy vấn thành công, có 0 kết quả. Request thứ hai hỏi **một tài nguyên cụ thể** không được tìm thấy, vì vậy `404` thường thích hợp. Không nên dùng `404` cho mọi truy vấn danh sách có số phần tử bằng 0 trừ khi hợp đồng API quy định rõ ngữ nghĩa khác.
+The first request asks for a **list of articles matching a condition**, so a common response is **`200 OK` with body `[]`**: query succeeded, zero matches. The second asks for **a specific resource** that was not found, so `404` usually fits. Do not return `404` for every zero-item list query unless the API contract explicitly specifies that convention.
 
-### Khi nào không nên trả `404`?
+### When Should `404` Not Be Returned?
 
-- Server **đang bảo trì hoặc quá tải tạm thời** và biết nguyên nhân là dịch vụ chưa sẵn sàng: `503 Service Unavailable` thường mô tả rõ hơn.
-- Client đang thiếu thông tin **xác thực hợp lệ**: `401 Unauthorized` cùng challenge `WWW-Authenticate` có thể phù hợp, trừ khi chính sách đặc biệt về che giấu tài nguyên áp dụng.
-- URL/tài nguyên được nhận diện, nhưng HTTP **method không được hỗ trợ**: cân nhắc `405 Method Not Allowed`.
-- Server biết tài nguyên **đã bị loại bỏ lâu dài**: cân nhắc `410 Gone`.
-- Server muốn **dẫn client đến địa chỉ mới**: xem các redirect `301`, `302`, `303`, `307` và `308` thay vì chỉ thông báo `404`.
+- The server is **under maintenance or temporarily overloaded** and knows the cause is service unavailability: `503 Service Unavailable` usually describes it better.
+- The client lacks valid **authentication credentials**: `401 Unauthorized` with a `WWW-Authenticate` challenge may fit, unless a special resource-hiding policy applies.
+- The URL/resource is recognized, yet the HTTP **method is unsupported**: consider `405 Method Not Allowed`.
+- The server knows the resource **was permanently removed**: consider `410 Gone`.
+- The server wants to **send the client to a new address**: use redirects `301`, `302`, `303`, `307`, or `308` rather than merely returning `404`.
 
-## 3. `405 Method Not Allowed`: sai method đối với tài nguyên đích
+## 3. `405 Method Not Allowed`: Wrong Method for the Target Resource
 
-`405` cho biết origin server **biết HTTP method được gửi**, nhưng tài nguyên đích **không hỗ trợ method đó**. Trọng tâm là **method + target resource**, không phải lỗi cú pháp body hay quyền truy cập đơn thuần.
+`405` indicates the origin server **knows the sent HTTP method**, yet the target resource **does not support that method**. The focus is **method + target resource**, not body syntax errors or plain access permissions.
 
-### Ví dụ: Tài nguyên chỉ hỗ trợ đọc và thay thế, không hỗ trợ `PATCH`
+### Example: Resource Supports Read and Replace, Not `PATCH`
 
-Giả sử `/api/articles/42` cho phép `GET`, `HEAD` và `PUT`, nhưng không triển khai cập nhật từng phần bằng `PATCH`.
+Suppose `/api/articles/42` allows `GET`, `HEAD`, and `PUT`, yet does not implement partial updates via `PATCH`.
 
-Client gửi:
+Client sends:
 
 ```http
 PATCH /api/articles/42 HTTP/1.1
 Host: api.example.test
 Content-Type: application/merge-patch+json
 
-{"title":"Đổi tiêu đề"}
+{"title":"Change title"}
 ```
 
-Server có thể trả:
+Server can return:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -154,52 +154,52 @@ Cache-Control: no-store
 {
   "title": "Method Not Allowed",
   "status": 405,
-  "detail": "Tài nguyên này không hỗ trợ PATCH."
+  "detail": "This resource does not support PATCH."
 }
 ```
 
-**`Allow` là yêu cầu bắt buộc:** khi phát `405`, origin server **MUST** tạo header `Allow` liệt kê các method **hiện đang được tài nguyên đích hỗ trợ**. Trong ví dụ, `GET, HEAD, PUT` chỉ là danh sách do endpoint giả định hỗ trợ; không được tự thêm `DELETE` hay `OPTIONS` nếu hệ thống không hỗ trợ chúng trên tài nguyên ấy.
+**`Allow` is mandatory:** when generating `405`, the origin server **MUST** generate an `Allow` header listing the methods **currently supported by the target resource**. In the example, `GET, HEAD, PUT` is just the assumed list supported by this endpoint; never arbitrarily add `DELETE` or `OPTIONS` if the system does not support them on that resource.
 
-### Phân biệt `Allow` với `Access-Control-Allow-Methods`
+### Distinguishing `Allow` from `Access-Control-Allow-Methods`
 
-| Header | Xuất hiện trong ngữ cảnh nào? | Ý nghĩa |
+| Header | Context Where It Appears | Meaning |
 |---|---|---|
-| **`Allow`** | Đặc biệt bắt buộc trong `405`; cũng có thể xuất hiện ở các response khác | Danh sách HTTP methods **hiện được tài nguyên đích hỗ trợ** |
-| **`Access-Control-Allow-Methods`** | Response của **CORS preflight** khi có cơ chế CORS | Các methods browser được phép dùng **trong ngữ cảnh CORS được khai báo** |
-| **`Access-Control-Allow-Headers`** | Response của CORS preflight | Những request headers được phép trong ngữ cảnh CORS |
+| **`Allow`** | Specifically required in `405`; may also appear on other responses | List of HTTP methods **currently supported by the target resource** |
+| **`Access-Control-Allow-Methods`** | **CORS preflight** response when CORS applies | Methods the browser is permitted to send **in the declared CORS context** |
+| **`Access-Control-Allow-Headers`** | CORS preflight response | Request headers allowed in the CORS context |
 
-`Allow` không tự cấp quyền cho người gọi; `Access-Control-Allow-Methods` cũng **không thay thế phân quyền phía server**. Với một API quản trị, việc `DELETE` có mặt trong `Allow` không có nghĩa tài khoản chỉ có quyền đọc được thực hiện `DELETE`. Nếu method có hỗ trợ nhưng người gọi không được phép, `403` (hoặc `404` để che giấu) có thể thích hợp hơn `405`.
+`Allow` does not itself grant permissions to callers; `Access-Control-Allow-Methods` also **does not replace server-side authorization**. In an admin API, `DELETE` appearing in `Allow` does not mean a read-only account may execute `DELETE`. If a method is supported yet the caller lacks permission, `403` (or `404` to conceal) fits better than `405`.
 
-### `405` khác `501 Not Implemented`
+### `405` vs. `501 Not Implemented`
 
 ```text
-Tài nguyên /api/articles/42:
-  GET        -> được hỗ trợ
-  PUT        -> được hỗ trợ
-  PATCH      -> server hiểu method, nhưng tài nguyên này không hỗ trợ -> 405
+Resource /api/articles/42:
+  GET         -> supported
+  PUT         -> supported
+  PATCH       -> server understands method, yet this resource does not support it -> 405
 
-Một HTTP method mà server không nhận diện/không hỗ trợ chức năng cần thiết:
-  METHOD_LA  -> server không hỗ trợ phương thức này ở mức triển khai -> 501
+An HTTP method the server does not recognize / lacks required implementation for:
+  WEIRD_METHOD -> server does not support this method at implementation level -> 501
 ```
 
-**`405`:** Method được origin server nhận diện nhưng **không hỗ trợ với tài nguyên đích**.  
-**`501 Not Implemented`:** Server không hỗ trợ chức năng cần thiết để thực hiện request, chẳng hạn khi **không nhận diện** HTTP method và không thể hỗ trợ nó trên bất kỳ tài nguyên nào.
+**`405`:** The method is recognized by the origin server yet **unsupported by the target resource**.  
+**`501 Not Implemented`:** The server does not support the functionality required to fulfill the request, such as when it **does not recognize** the HTTP method and cannot support it for any resource.
 
-Không dùng `501` để trả lời mỗi lần `PATCH` không được phép tại một route cụ thể nếu server đã biết method ấy và đang hỗ trợ ở những route khác.
+Do not use `501` every time `PATCH` is disallowed on a specific route if the server already knows `PATCH` and supports it on other routes.
 
-### Một tài nguyên có thể đổi tập method được hỗ trợ
+### A Resource's Supported Methods Can Change
 
-Header `Allow` mô tả **tập method hiện tại**, có thể thay đổi theo cấu hình và trạng thái tài nguyên. Ví dụ một bản ghi đã khóa có thể không cho thay thế, trong khi lúc mở thì cho phép `PUT`. Nếu vấn đề thực chất là **xung đột trạng thái hiện tại** thay vì method không hề được hỗ trợ, `409 Conflict` có thể mô tả rõ hơn, tùy ngữ nghĩa API.
+The `Allow` header describes the **current set of supported methods**, which can change with configuration and resource state. For example, a locked record may disallow replacement while an open one permits `PUT`. If the true problem is a **current state conflict** rather than an unsupported method, `409 Conflict` may describe it more clearly, depending on API semantics.
 
-Không được dùng `405` như cách thay thế mơ hồ cho **mọi lỗi quyền** hay **mọi trạng thái nghiệp vụ**. Chọn status dựa trên nguyên nhân từ chối mà server xác định.
+Never use `405` as a vague stand-in for **every permission error** or **every business state**. Pick the status based on the refusal reason determined by the server.
 
-## 4. `410 Gone`: tài nguyên không còn khả dụng và có khả năng lâu dài
+## 4. `410 Gone`: Resource No Longer Available and Likely Permanent
 
-`410` biểu thị rằng tài nguyên đích **không còn được cung cấp tại origin server** và tình trạng ấy **có khả năng là vĩnh viễn**. Nếu server không biết hoặc không có cơ chế xác định tình trạng là lâu dài, `404` thường thích hợp hơn.
+`410` indicates that the target resource is **no longer available at the origin server** and that this condition is **likely to be permanent**. If the server does not know or lacks a mechanism to confirm permanence, `404` is usually more appropriate.
 
-### Ví dụ: Tài liệu cũ đã được rút vĩnh viễn
+### Example: Old Documentation Permanently Withdrawn
 
-Giả sử `/docs/api-v0` từng chứa tài liệu của phiên bản API đã bị ngừng hỗ trợ, và quản trị viên **cố ý thu hồi tài liệu**, không có URL thay thế tương đương.
+Suppose `/docs/api-v0` used to host docs for a retired API version, and administrators **intentionally retired the docs** with no equivalent replacement URL.
 
 Client:
 
@@ -218,24 +218,24 @@ Content-Type: text/html; charset=utf-8
 Cache-Control: public, max-age=3600
 
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <body>
-    <h1>Tài liệu này không còn được cung cấp</h1>
-    <p>Phiên bản API v0 đã ngừng hỗ trợ.</p>
-    <a href="/docs">Xem danh mục tài liệu hiện hành</a>
+    <h1>This documentation is no longer available</h1>
+    <p>API version v0 has been retired.</p>
+    <a href="/docs">View current documentation index</a>
   </body>
 </html>
 ```
 
-Response `410` có thể có **body giải thích** và dẫn đến tài liệu hướng dẫn, nhưng **nó không tự thực hiện redirect**. Liên kết HTML trong body chỉ là gợi ý cho người đọc; client tự theo redirect HTTP khi nhận status `3xx` phù hợp với `Location`, không phải vì `410`.
+A `410` response may contain an **explanatory body** pointing to current documentation, yet **it does not perform an HTTP redirect**. HTML links in the body are merely guidance for human readers; clients follow HTTP redirects automatically only on appropriate `3xx` statuses with `Location`, not on `410`.
 
-### `410` có nghĩa “không bao giờ phục hồi” không?
+### Does `410` Mean "Never Recoverable"?
 
-Không phải cam kết tuyệt đối. HTTP mô tả đây là tình trạng **likely to be permanent** (có khả năng lâu dài), không bảo đảm URI sẽ không bao giờ được tái sử dụng. Tuy nhiên, vì client và cache có thể coi đó là thông báo rút bỏ lâu dài, nên **chỉ dùng `410` khi server có thông tin đáng tin cậy** rằng tài nguyên đã bị thu hồi theo chính sách.
+Not an absolute guarantee. HTTP describes it as **likely to be permanent**, without guaranteeing the URI can never be reused. However, because clients and caches can treat it as a long-term removal notice, **only return `410` when the server has reliable knowledge** that the resource was retired by policy.
 
-Một ứng dụng có thể lưu **tombstone** — bản ghi rằng một tài nguyên từng tồn tại nhưng đã bị xóa hoặc rút khỏi hệ thống. Tombstone là khái niệm triển khai ứng dụng, **không phải yêu cầu bắt buộc của HTTP**.
+An application may store a **tombstone** — a record noting that a resource previously existed and was deleted or retired. A tombstone is an application implementation concept, **not a mandatory HTTP requirement**.
 
-### Ví dụ tombstone trong API
+### Example Tombstone in an API
 
 ```http
 GET /api/reports/old-77 HTTP/1.1
@@ -253,70 +253,70 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/report-retired",
   "title": "Report no longer available",
   "status": 410,
-  "detail": "Báo cáo này đã bị thu hồi và không còn khả dụng."
+  "detail": "This report has been retired and is no longer available."
 }
 ```
 
-Phần `type` và `detail` là hợp đồng API minh họa, không phải các trường bắt buộc của `410`. Nếu thông tin “từng có báo cáo” là nhạy cảm, hãy **kiểm tra quyền trước khi công bố `410`**; nếu không, kẻ tấn công có thể dùng khác biệt `404`/`410` để dò lịch sử tài nguyên.
+The `type` and `detail` fields follow the illustrative API contract, not mandatory `410` fields. If the fact that "a report used to exist" is sensitive, **check permissions before exposing `410`**; otherwise, attackers could exploit `404`/`410` differences to probe resource history.
 
-### `410` khác `404` và `503`
+### `410` vs. `404` and `503`
 
-- **`404`:** Không tìm thấy biểu diễn hiện tại hoặc không muốn tiết lộ; **không nói chắc tình trạng kéo dài bao lâu**.
-- **`410`:** Server biết tài nguyên **không còn khả dụng và nhiều khả năng đã rút bỏ lâu dài**.
-- **`503 Service Unavailable`:** Dịch vụ chưa thể xử lý vì quá tải, bảo trì hoặc tình trạng tạm thời khác; **không phải thông báo tài nguyên đã được rút bỏ**.
+- **`404`:** Current representation not found or unwilling to disclose; **makes no claim about how long the condition lasts**.
+- **`410`:** Server knows the resource is **no longer available and likely permanently retired**.
+- **`503 Service Unavailable`:** Service cannot currently handle the request due to overload, maintenance, or another temporary condition; **not an announcement that the resource was retired**.
 
-Đừng dùng `410` khi hệ thống chỉ gặp lỗi kết nối database vài phút hoặc đang triển khai phiên bản mới.
+Do not use `410` simply because the system hit a database blip for a few minutes or is rolling out a deployment.
 
-## 5. Bảng quyết định: `404`, `405`, `410` và những mã gần nghĩa
+## 5. Decision Table: `404`, `405`, `410`, and Nearby Codes
 
-| Tình huống | Mã cần cân nhắc | Lý do |
+| Scenario | Code to Consider | Reason |
 |---|---|---|
-| `GET /articles/999`, không có bài nào với ID ấy | **`404 Not Found`** | Không tìm thấy biểu diễn hiện tại |
-| `PATCH /articles/42`, route có tài nguyên nhưng không hỗ trợ `PATCH` | **`405 Method Not Allowed`** | Method không được tài nguyên đích hỗ trợ; **gửi `Allow`** |
-| `GET /articles/old-77`, biết bài đã được rút bỏ lâu dài | **`410 Gone`** | Tài nguyên không còn khả dụng và tình trạng có khả năng lâu dài |
-| `GET /articles/42`, user không được phép nhưng server muốn che giấu tài nguyên | **`404`** có thể dùng | Tránh tiết lộ sự tồn tại của tài nguyên |
-| `DELETE /articles/42`, method có hỗ trợ nhưng user không có quyền | **`403 Forbidden`** hoặc `404` theo chính sách | Đây là **phân quyền**, không đơn thuần là method không hỗ trợ |
-| `GET /old-guide`, tài liệu đã chuyển đến URL mới | **`301` hoặc `308`** nếu chuyển lâu dài | Có địa chỉ mới để hướng client đến |
-| Request sử dụng method mà server không nhận diện/hỗ trợ ở mức triển khai | **`501 Not Implemented`** | Khác method đã biết nhưng route không hỗ trợ |
-| Endpoint đã tồn tại nhưng body JSON hỏng cú pháp | **`400 Bad Request`** | Request không hợp lệ, không phải không tìm thấy tài nguyên |
-| Endpoint có tài nguyên nhưng không đáp ứng được `Accept` theo chính sách | **`406 Not Acceptable`** có thể dùng | Lỗi đàm phán biểu diễn response |
-| Endpoint hỗ trợ method nhưng body có media type không hỗ trợ | **`415 Unsupported Media Type`** | Lỗi định dạng nội dung request |
-| Endpoint biết tài nguyên nhưng xung đột trạng thái hiện tại | **`409 Conflict`** có thể dùng | Phản ánh xung đột dữ liệu/trạng thái |
+| `GET /articles/999`, no article with that ID | **`404 Not Found`** | No current representation found |
+| `PATCH /articles/42`, route has resource yet does not support `PATCH` | **`405 Method Not Allowed`** | Method not supported by target resource; **send `Allow`** |
+| `GET /articles/old-77`, known to be permanently retired | **`410 Gone`** | Resource unavailable and condition likely permanent |
+| `GET /articles/42`, unauthorized user and server wants to conceal resource | **`404`** may be used | Avoid disclosing existence of the resource |
+| `DELETE /articles/42`, method supported yet user lacks permission | **`403 Forbidden`** or `404` per policy | This is **authorization**, not merely an unsupported method |
+| `GET /old-guide`, doc permanently moved to a new URL | **`301` or `308`** if permanent move | There is a new address to direct the client to |
+| Request uses a method unrecognized/unsupported at server implementation level | **`501 Not Implemented`** | Distinct from a known method unsupported on one route |
+| Endpoint exists yet JSON body has broken syntax | **`400 Bad Request`** | Malformed request, not a missing resource |
+| Endpoint has resource yet cannot satisfy `Accept` per policy | **`406 Not Acceptable`** may fit | Response representation negotiation error |
+| Endpoint supports method yet body has unsupported media type | **`415 Unsupported Media Type`** | Inbound content format error |
+| Endpoint recognizes resource yet conflicts with current state | **`409 Conflict`** may fit | Reflects data/state conflict |
 
-### Sơ đồ chọn mã ở mức khái niệm
+### Conceptual Selection Flowchart
 
 ```mermaid
 flowchart TD
-    A[Nhận HTTP request] --> B{Server có thể/được phép tiết lộ tài nguyên?}
-    B -->|Không muốn tiết lộ| C[404 Not Found theo chính sách]
-    B -->|Có| D{Tìm thấy biểu diễn hiện tại?}
-    D -->|Không| E{Biết đã rút bỏ lâu dài?}
-    E -->|Có| F[410 Gone]
-    E -->|Không| C
-    D -->|Có| G{Method có được hỗ trợ cho tài nguyên?}
-    G -->|Không| H[405 + Allow]
-    G -->|Có| I[Xét tiếp xác thực, quyền, điều kiện và nội dung]
+    A[Receive HTTP request] --> B{Can/may server disclose resource?}
+    B -->|Unwilling to disclose| C[404 Not Found per policy]
+    B -->|Yes| D{Current representation found?}
+    D -->|No| E{Known to be permanently retired?}
+    E -->|Yes| F[410 Gone]
+    E -->|No| C
+    D -->|Yes| G{Is method supported for this resource?}
+    G -->|No| H[405 + Allow]
+    G -->|Yes| I[Evaluate auth, permissions, preconditions, and content]
 ```
 
-Sơ đồ chỉ giúp **phân biệt ngữ nghĩa**, không quy định server bắt buộc phải xác thực, xác định tồn tại rồi kiểm tra method theo đúng thứ tự này. Một gateway có thể từ chối sớm, hoặc API có thể kiểm tra quyền trước khi xác nhận tài nguyên tồn tại để giảm nguy cơ rò rỉ thông tin.
+This diagram merely helps **distinguish semantics**, without prescribing that servers must evaluate authorization, existence, and methods in this exact order. A gateway can reject early, or an API can check permissions before confirming resource existence to reduce information leakage.
 
-## 6. Phân tích theo HTTP method: một URI, nhiều kết quả
+## 6. Analyzing by HTTP Method: One URI, Multiple Outcomes
 
-Giả sử ứng dụng quản lý bài viết có URI `/api/articles/42`:
+Suppose an article-management app exposes URI `/api/articles/42`:
 
-| Request | Tình trạng hệ thống | Kết quả minh họa |
+| Request | System State | Illustrative Outcome |
 |---|---|---|
-| `GET /api/articles/42` | Bài viết tồn tại và client được xem | **`200 OK`** cùng JSON |
-| `HEAD /api/articles/42` | Hỗ trợ lấy metadata; không gửi body | **`200 OK`** với headers, **không có body** |
-| `PATCH /api/articles/42` | Tài nguyên không hỗ trợ `PATCH` | **`405 Method Not Allowed`** cùng `Allow` |
-| `PUT /api/articles/42` | Method có hỗ trợ, client có quyền, cập nhật thành công | **`200`** hoặc **`204`** tùy body |
-| `DELETE /api/articles/42` | Xóa thành công, không cần response body | **`204 No Content`** |
-| `GET /api/articles/42` sau khi xóa | Tài nguyên không còn và server không biết/không muốn xác nhận tình trạng lâu dài | **`404 Not Found`** |
-| `GET /api/articles/42` sau khi xóa | Server biết tài nguyên đã bị xóa lâu dài và cho phép tiết lộ | **`410 Gone`** có thể phù hợp |
+| `GET /api/articles/42` | Article exists and client can view it | **`200 OK`** with JSON |
+| `HEAD /api/articles/42` | Metadata retrieval supported; no body sent | **`200 OK`** with headers, **no body** |
+| `PATCH /api/articles/42` | Resource does not support `PATCH` | **`405 Method Not Allowed`** with `Allow` |
+| `PUT /api/articles/42` | Method supported, client authorized, update succeeds | **`200`** or **`204`** depending on body |
+| `DELETE /api/articles/42` | Deletion succeeds, no response body needed | **`204 No Content`** |
+| `GET /api/articles/42` after deletion | Resource gone and server does not know/confirm permanence | **`404 Not Found`** |
+| `GET /api/articles/42` after deletion | Server knows resource was permanently deleted and may disclose it | **`410 Gone`** may fit |
 
-### DELETE thành công trước, GET 404/410 sau
+### Successful `DELETE` First, `GET` `404`/`410` Later
 
-Trong một API, chuỗi sau có thể hoàn toàn hợp lý:
+In an API, the following sequence can be completely valid:
 
 ```http
 DELETE /api/articles/42 HTTP/1.1
@@ -331,7 +331,7 @@ Cache-Control: no-store
 
 ```
 
-Sau đó:
+Afterward:
 
 ```http
 GET /api/articles/42 HTTP/1.1
@@ -347,22 +347,22 @@ Content-Length: 0
 
 ```
 
-Response `204` nói **thao tác xóa đã hoàn tất và không gửi body**; `410` của request `GET` sau đó nói **tài nguyên không còn khả dụng lâu dài**. Nếu server không duy trì tombstone, nó có thể trả `404`. Cả hai lựa chọn cần được diễn đạt rõ trong hợp đồng API.
+The `204` response says **deletion finished and sends no body**; the subsequent `GET`'s `410` says **the resource is permanently no longer available**. If the server does not keep tombstones, it can return `404`. Both choices should be clearly stated in the API contract.
 
-### DELETE lặp lại và tính idempotent
+### Repeated `DELETE` and Idempotency
 
-HTTP `DELETE` có ngữ nghĩa **idempotent** đối với hiệu ứng mong muốn khi áp dụng cùng request nhiều lần. Điều này **không** có nghĩa các response cho những lần `DELETE` liên tiếp phải có **cùng status code**:
+HTTP `DELETE` is **idempotent** regarding its intended effect when applying the same request multiple times. That does **not** mean responses to consecutive `DELETE` calls must have the **same status code**:
 
 ```text
-Lần 1: DELETE /api/articles/42  → 204 No Content
-Lần 2: DELETE /api/articles/42  → 404 Not Found hoặc 410 Gone
+Call 1: DELETE /api/articles/42  → 204 No Content
+Call 2: DELETE /api/articles/42  → 404 Not Found or 410 Gone
 ```
 
-Nếu cuối cùng tài nguyên vẫn không còn, hiệu ứng trạng thái mong muốn có thể giống nhau dù response khác nhau. API cũng có thể chọn trả `204` khi lặp thao tác xóa theo hợp đồng, nếu cách diễn đạt đó phù hợp. Không dùng `404` sau một `DELETE` lặp lại để tự khẳng định lần đầu chưa hề thành công.
+Because the end state remains "the resource is gone," the intended state effect is equivalent even though the status codes differ. An API can also choose to return `204` on repeated deletions per its contract if appropriate. Never use a `404` on a repeated `DELETE` to conclude the first call failed.
 
-### `HEAD` với mã lỗi
+### `HEAD` with Error Codes
 
-Method `HEAD` yêu cầu response **không có body**, dù status là `200`, `404`, `405` hoặc `410`. Ví dụ:
+`HEAD` requires a response with **no body**, even when status is `200`, `404`, `405`, or `410`. Example:
 
 ```http
 HEAD /api/articles/999 HTTP/1.1
@@ -376,11 +376,11 @@ Cache-Control: no-store
 
 ```
 
-Client kiểm tra status/headers chứ không parse JSON body ở `HEAD`. Đây là quy tắc của method, không phải vì `404` luôn không có body: **`GET` nhận `404` có thể có body giải thích**.
+The client checks status/headers without parsing a JSON body on `HEAD`. This is a rule of the method, not because `404` always lacks a body: **`GET` receiving `404` can have an explanatory body**.
 
-## 7. `405`, `OPTIONS` và CORS preflight: tránh nhầm hai tầng chính sách
+## 7. `405`, `OPTIONS`, and CORS Preflight: Avoiding Confusion Between Policy Layers
 
-Ứng dụng web thường gặp lỗi khi trình duyệt gửi **CORS preflight**:
+Web applications commonly hit errors when browsers send a **CORS preflight**:
 
 ```http
 OPTIONS /api/articles/42 HTTP/1.1
@@ -391,33 +391,33 @@ Access-Control-Request-Headers: content-type, authorization
 
 ```
 
-Preflight hỏi server **trình duyệt có thể gửi một request cross-origin với method/headers đó không**. Nếu server trả `405` cho `OPTIONS` hoặc thiếu CORS headers thích hợp, browser có thể **chặn request chính**. JavaScript thường chỉ thấy lỗi CORS thay vì một `Response` chứa status của request `PATCH` chưa được gửi.
+Preflight asks the server **whether the browser may send a cross-origin request with that method/headers**. If the server returns `405` to `OPTIONS` or omits proper CORS headers, the browser can **block the main request**. JavaScript will typically see only a CORS error rather than a `Response` carrying the status of the unsent `PATCH` request.
 
-Đừng nhầm:
+Do not confuse:
 
-- **`405 Method Not Allowed`**: HTTP method thực tế không được tài nguyên đích hỗ trợ. `Allow` liệt kê method hỗ trợ.
-- **CORS preflight thất bại**: Browser không được phép tiếp tục request cross-origin theo chính sách CORS; có thể vì server thiếu `Access-Control-Allow-Origin` hoặc `Access-Control-Allow-Methods`, chứ không nhất thiết vì ứng dụng không triển khai `PATCH`.
-- **`403 Forbidden`**: Server hiểu request nhưng từ chối do quyền/chính sách, có thể xảy ra ngay cả khi method có trong `Allow`.
+- **`405 Method Not Allowed`**: The actual HTTP method is unsupported by the target resource. `Allow` lists supported methods.
+- **CORS preflight failure**: The browser is disallowed from proceeding with the cross-origin request per CORS policy; possibly because the server lacks `Access-Control-Allow-Origin` or `Access-Control-Allow-Methods`, not necessarily because the app lacks `PATCH`.
+- **`403 Forbidden`**: Server understands the request yet refuses due to permissions/policy, which can happen even when the method appears in `Allow`.
 
-**CORS không cấp quyền nghiệp vụ.** Một server có thể cho phép browser gửi `DELETE` từ một origin trong `Access-Control-Allow-Methods` mà vẫn phải xác thực và phân quyền người dùng cho request `DELETE` thực tế.
+**CORS does not grant business permissions.** A server can allow browsers to send `DELETE` from an origin via `Access-Control-Allow-Methods` while still authenticating and authorizing the actual `DELETE` request.
 
-### `Allow` có thay thế mô tả API không?
+### Does `Allow` Replace API Documentation?
 
-Không. `Allow` đưa ra thông tin về tập methods mà tài nguyên đích hỗ trợ; client còn phải biết **request body/media type, quyền cần có, điều kiện nghiệp vụ và schema response**. Nếu `Allow: GET, HEAD, PUT` xuất hiện trong `405`, điều đó không nói `PUT` luôn thành công cho mọi user và mọi nội dung.
+No. `Allow` informs the client which methods the target resource supports; the client still needs to know **request body/media type, required permissions, business preconditions, and response schemas**. Seeing `Allow: GET, HEAD, PUT` in `405` does not mean `PUT` will succeed for every user and payload.
 
-## 8. `404` và `410` với redirect: xóa hay di chuyển?
+## 8. `404` and `410` vs. Redirects: Deleted or Moved?
 
-Một tài nguyên không còn ở URI cũ có thể là **đã bị rút bỏ** hoặc **đã di chuyển tới URI mới**. Hai tình huống cần truyền thông điệp khác nhau cho client:
+A resource missing from an old URI may have been **retired** or **moved to a new URI**. Those two situations convey different messages to clients:
 
-| Server biết điều gì? | Cách phản hồi nên cân nhắc |
+| What Does the Server Know? | Response to Consider |
 |---|---|
-| Không tìm thấy ở URL này, không biết tình trạng kéo dài bao lâu | **`404 Not Found`** |
-| Đã bị rút bỏ và không còn khả dụng trong thời gian dài | **`410 Gone`** |
-| Có địa chỉ mới cố định cho cùng tài nguyên | **`301 Moved Permanently`** hoặc **`308 Permanent Redirect`**, tùy yêu cầu giữ method |
-| Có địa chỉ mới tạm thời | **`302 Found`** hoặc **`307 Temporary Redirect`**, tùy yêu cầu giữ method |
-| Server muốn dẫn client đến một tài nguyên kết quả khác để xem | **`303 See Other`** trong ngữ cảnh phù hợp |
+| Not found at this URL, duration unknown | **`404 Not Found`** |
+| Retired and unavailable long-term | **`410 Gone`** |
+| Has a permanent new address for the same resource | **`301 Moved Permanently`** or **`308 Permanent Redirect`**, depending on method-preservation needs |
+| Has a temporary new address | **`302 Found`** or **`307 Temporary Redirect`**, depending on method-preservation needs |
+| Server wants to direct the client to another result resource to view | **`303 See Other`** in appropriate contexts |
 
-Ví dụ một hướng dẫn cũ `/guides/http-v1` đã chuyển sang `/guides/http`:
+Suppose an old guide `/guides/http-v1` moved to `/guides/http`:
 
 ```http
 HTTP/1.1 301 Moved Permanently
@@ -426,23 +426,23 @@ Content-Length: 0
 
 ```
 
-Server **không cần trả `410`** nếu vẫn có một tài nguyên thay thế hợp lý và muốn client chuyển đến đó. Ngược lại, không nên đưa redirect đến trang chủ chung nếu không thật sự có bản thay thế tương đương chỉ để tránh `404`/`410`; hành vi này khiến client khó hiểu tài nguyên ban đầu thực sự có tồn tại hay không.
+The server **does not need to return `410`** if a sensible replacement resource exists and it wants clients directed there. Conversely, avoid redirecting everything to the homepage merely to dodge `404`/`410` when no equivalent replacement exists; doing so confuses clients about whether the original resource actually exists.
 
-### `Location` không phải dấu hiệu duy nhất để quyết định
+### `Location` Is Not the Only Signal to Check
 
-Header `Location` thường đi với nhóm chuyển hướng `3xx`, nhưng cũng có thể xuất hiện ở `201 Created` để chỉ tài nguyên mới. **`404` và `410` có thể chứa liên kết hướng dẫn trong body**, nhưng client không tự đi theo chỉ vì body chứa URL.
+`Location` typically accompanies `3xx` redirects, though it also appears on `201 Created` to point to a new resource. **`404` and `410` can include helpful links inside their body**, yet clients will not automatically navigate just because a URL appears in the body.
 
-Nếu server gửi **`410` cùng `Location`**, đừng giả định mọi HTTP client sẽ tự redirect: `410` không có ngữ nghĩa tự chuyển hướng. Nếu cần client di chuyển đến URI khác, hãy chọn một mã `3xx` thích hợp.
+If a server emits **`410` with `Location`**, do not assume HTTP clients will automatically redirect: `410` carries no auto-redirect semantics. To move clients to another URI, pick an appropriate `3xx` code.
 
-## 9. Cache: vì sao `404`, `405`, `410` có thể được ghi nhớ?
+## 9. Caching: Why `404`, `405`, and `410` Can Be Remembered
 
-Một điểm thực hành quan trọng: **cả `404`, `405` và `410` đều thuộc nhóm các mã có thể được cache theo cơ chế *heuristic freshness* của HTTP**, nếu method, quy tắc cache và các chỉ dẫn áp dụng cho phép. Điều này có nghĩa một response “không tìm thấy” hoặc “không được hỗ trợ” **có thể tồn tại trong cache**, ngay cả khi bạn không chủ ý cung cấp `max-age`.
+An important practical point: **`404`, `405`, and `410` all belong to the set of codes cacheable via HTTP *heuristic freshness*** when the method, caching rules, and applicable directives permit. That means a "not found" or "not allowed" response **can reside in a cache**, even if you never explicitly configured `max-age`.
 
-Không được suy ra rằng **mọi `4xx` không bao giờ được cache**. Nhưng cũng không được suy ra **mọi response `404`/`405`/`410` chắc chắn được lưu**: việc lưu và dùng lại còn phụ thuộc request method, headers, xác thực, cache trung gian và chính sách triển khai.
+Do not assume that **no `4xx` response is ever cached**. Nor should you assume **every `404`/`405`/`410` response is always stored**: storage and reuse still depend on request method, headers, authentication, intermediary caches, and deployment policy.
 
-### Ví dụ: Tài nguyên mới tạo nhưng client vẫn thấy `404` cũ
+### Example: Newly Created Resource Yet Client Still Sees Stale `404`
 
-Giả sử lúc 10:00 có request:
+Suppose at 10:00 a client sends:
 
 ```http
 GET /api/articles/999 HTTP/1.1
@@ -450,24 +450,24 @@ Host: api.example.test
 
 ```
 
-Server trả `404`. Sau đó lúc 10:01, một tiến trình khác **tạo bài viết ID 999**. Nếu response `404` đã được cache và vẫn còn fresh theo chính sách, client có thể tiếp tục nhận “Not Found” **từ cache** mà không liên hệ origin.
+The server returns `404`. Then at 10:01, another process **creates article ID 999**. If the `404` response was cached and remains fresh per policy, the client may keep receiving "Not Found" **from cache** without reaching the origin.
 
-Giải pháp tùy hệ thống: dùng caching headers phù hợp, bảo đảm thao tác thay đổi tài nguyên làm vô hiệu các cache có liên quan khi quy tắc áp dụng, chủ động revalidate hoặc tránh cache các response có trạng thái thay đổi liên tục. Không dùng một `404` cũ để kết luận database hiện tại chắc chắn không có tài nguyên.
+System-level solutions: emit suitable caching headers, ensure write operations invalidate related caches per rules, proactively revalidate, or avoid caching volatile state responses. Never treat a cached `404` as proof that the database currently lacks the resource.
 
-### Gợi ý cấu hình theo mục đích
+### Configuration Guidance by Purpose
 
-| Loại response | Chỉ dẫn cache có thể cân nhắc | Lý do |
+| Response Type | Cache Directive to Consider | Reason |
 |---|---|---|
-| `404` của tài nguyên cá nhân hoặc ID có thể được tạo ngay sau đó | `Cache-Control: no-store` hoặc chính sách freshness ngắn thích hợp | Giảm rủi ro lưu trạng thái cũ hoặc rò rỉ thông tin |
-| `405` của API thay đổi method hỗ trợ thường xuyên | `Cache-Control: no-store` hoặc freshness có kiểm soát | Tránh giữ danh sách `Allow` đã lỗi thời |
-| `410` cho tài liệu công khai được rút bỏ dài hạn | Có thể dùng `Cache-Control: public, max-age=...` khi thích hợp | Giảm request lặp lại cho URI đã thu hồi |
-| Response phụ thuộc quyền/token | Cần xét `private`, `no-store` và các quy tắc shared-cache cho `Authorization` | Không để cache dùng response của người này cho người khác |
+| `404` for personal resources or IDs that might be created soon | `Cache-Control: no-store` or short explicit freshness | Reduces risk of stale errors or information leaks |
+| `405` on APIs whose supported methods change frequently | `Cache-Control: no-store` or controlled freshness | Prevents serving outdated `Allow` lists |
+| `410` for public docs permanently retired | `Cache-Control: public, max-age=...` when suitable | Reduces repeat traffic to retired URIs |
+| Permission/token-dependent responses | Evaluate `private`, `no-store`, and shared-cache rules for `Authorization` | Prevents serving one user's response to another |
 
-`Cache-Control: no-cache` **không giống** `no-store`: `no-cache` có thể cho phép lưu nhưng phải xác thực trước khi dùng lại, trong khi `no-store` hạn chế lưu theo quy tắc HTTP. `private` ngăn cache dùng chung lưu response nhưng có thể cho phép cache cá nhân. Luôn xem yêu cầu dữ liệu nhạy cảm và chính sách ứng dụng.
+`Cache-Control: no-cache` **is not the same as** `no-store`: `no-cache` allows storage yet requires validation before reuse, whereas `no-store` restricts storage per HTTP rules. `private` blocks shared caches from storing the response while permitting private caches. Always account for data sensitivity and application policy.
 
-### Vai trò của `Vary` và content negotiation
+### Role of `Vary` and Content Negotiation
 
-Nếu body lỗi `404` hoặc `410` có nhiều ngôn ngữ, server có thể gửi:
+If a `404` or `410` error body supports multiple languages, the server can send:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -479,13 +479,13 @@ Cache-Control: public, max-age=60
 <h1>Không tìm thấy nội dung</h1>
 ```
 
-Header `Vary` giúp cache phân biệt biểu diễn theo request headers như `Accept-Language`. Nó **không thay thế** phân quyền, và cũng không đảm bảo một error response chứa dữ liệu nhạy cảm có thể dùng ở shared cache.
+`Vary` helps caches distinguish representations by request headers such as `Accept-Language`. It **does not replace** authorization, nor does it make an error response containing sensitive data safe for shared caches.
 
-## 10. Body và Problem Details: trả lỗi rõ ràng mà không lộ dữ liệu
+## 10. Bodies and Problem Details: Clear Errors Without Data Leaks
 
-`404`, `405` và `410` **có thể có response body** giải thích. Một API có thể dùng **RFC 9457 Problem Details**, media type **`application/problem+json`**, để định nghĩa cấu trúc lỗi ổn định cho client.
+`404`, `405`, and `410` **can carry explanatory response bodies**. An API can use **RFC 9457 Problem Details**, media type **`application/problem+json`**, to provide a stable error shape for clients.
 
-### Ví dụ `404` với Problem Details
+### `404` Example with Problem Details
 
 ```http
 HTTP/1.1 404 Not Found
@@ -496,11 +496,11 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/resource-not-found",
   "title": "Resource not found",
   "status": 404,
-  "detail": "Không tìm thấy tài nguyên tại URI yêu cầu."
+  "detail": "Resource not found at the requested URI."
 }
 ```
 
-### Ví dụ `405` với `Allow` và Problem Details
+### `405` Example with `Allow` and Problem Details
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -512,11 +512,11 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/method-not-allowed",
   "title": "Method Not Allowed",
   "status": 405,
-  "detail": "Tài nguyên này chỉ hỗ trợ GET và HEAD."
+  "detail": "This resource only supports GET and HEAD."
 }
 ```
 
-### Ví dụ `410` với Problem Details
+### `410` Example with Problem Details
 
 ```http
 HTTP/1.1 410 Gone
@@ -527,24 +527,24 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/resource-retired",
   "title": "Resource retired",
   "status": 410,
-  "detail": "Tài nguyên đã bị thu hồi lâu dài."
+  "detail": "This resource has been permanently retired."
 }
 ```
 
-Các trường `type`, `title`, `status` và `detail` thể hiện cấu trúc Problem Details. URI `type` trong ví dụ có tính minh họa, không phải endpoint thật. **Không bắt buộc mọi API dùng định dạng này**; quan trọng là client và server có hợp đồng nhất quán.
+`type`, `title`, `status`, and `detail` illustrate the Problem Details layout. Example `type` URIs are illustrative, not live endpoints. **Not every API is required to use this format**; what matters is a consistent client–server contract.
 
-### Body lỗi nên nói bao nhiêu?
+### How Much Should Error Bodies Say?
 
-- Với `404` không nhạy cảm: có thể mô tả loại tài nguyên và cách kiểm tra path/ID.
-- Với `405`: nêu method không hỗ trợ; **`Allow` vẫn bắt buộc** ngay cả khi đã liệt kê method trong body.
-- Với `410`: có thể nêu lý do rút bỏ, ngày ngừng hỗ trợ hoặc đường dẫn tài liệu thay thế **nếu các thông tin này được phép công bố**.
-- Với tài nguyên riêng tư: tránh để body, headers hoặc timing tiết lộ ID chủ sở hữu, tình trạng tài nguyên hay đường dẫn nội bộ.
+- For non-sensitive `404`: may describe the resource kind and suggest checking path/ID.
+- For `405`: state the unsupported method; **`Allow` remains mandatory** even when methods are also listed in the body.
+- For `410`: may explain retirement reason, sunset date, or replacement docs **if safe to disclose**.
+- For private resources: avoid leaking owner IDs, resource states, or internal paths via bodies, headers, or timing.
 
-Đừng trả **`200 OK`** với body `{"error":"not found"}` khi request thực sự thất bại: HTTP clients, cache và monitoring có thể coi đó là thành công. Mã trạng thái đúng phải nằm trên **HTTP response**, không chỉ trong JSON.
+Never return **`200 OK`** with body `{"error":"not found"}` when the request actually failed: HTTP clients, caches, and monitoring treat `200` as success. The true status code must live on the **HTTP response**, not solely inside JSON.
 
-## 11. Quan sát `404`/`405`/`410` qua nhiều tầng hệ thống
+## 11. Observing `404`/`405`/`410` Across Multi-Tier Systems
 
-Một request thực tế có thể đi qua **trình duyệt → CDN → reverse proxy → API gateway → ứng dụng → database**. Mỗi tầng có thể ảnh hưởng đến response:
+A real request may traverse **browser → CDN → reverse proxy → API gateway → application → database**. Each tier can affect the response:
 
 ```mermaid
 sequenceDiagram
@@ -552,24 +552,24 @@ sequenceDiagram
     participant G as Gateway / CDN
     participant A as API
     C->>G: PATCH /api/articles/42
-    G->>A: Chuyển tiếp request
+    G->>A: Forward request
     A-->>G: 405 Method Not Allowed + Allow
     G-->>C: 405 Method Not Allowed + Allow
-    Note over C,G: Nếu proxy tự phát lỗi, request có thể không đến API
+    Note over C,G: If proxy emits an error itself, the request may not reach the API
 ```
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-1. **Reverse proxy không có route** cho URL: có thể trả `404` ngay, dù ứng dụng backend có endpoint khi gọi trực tiếp.
-2. **API gateway nhận route nhưng chặn method**: có thể trả `405`, và phải tuân thủ quy tắc `Allow` nếu là `405`.
-3. **Ứng dụng biết tài nguyên đã bị rút bỏ**: có thể trả `410`, nhưng cache/CDN phía trước vẫn có thể giữ status khác.
-4. **Tài nguyên hiện có nhưng người dùng không có quyền**: middleware bảo mật có thể cố tình trả `404` trước khi phần định tuyến/handler công bố thêm thông tin.
+1. **Reverse proxy lacks a route** for the URL: it may immediately return `404`, even if the backend app exposes that endpoint when called directly.
+2. **API gateway matches the route yet blocks the method**: it may return `405`, and must obey the `Allow` rule if emitting `405`.
+3. **Application knows the resource was retired**: it may return `410`, while an upstream cache/CDN might still hold another status.
+4. **Resource exists yet caller lacks permission**: security middleware may deliberately return `404` before routing/handlers disclose more information.
 
-Nếu các tầng khác nhau có cùng mã nhưng body khác nhau, hãy kiểm tra **correlation ID/request ID**, response headers, access log và routing. `404` không nhất thiết là lỗi database; `405` cũng không nhất thiết đến từ controller ứng dụng.
+If different tiers emit the same code with different bodies, inspect **correlation IDs/request IDs**, response headers, access logs, and routing rules. `404` is not automatically a database miss; `405` does not automatically come from an application controller.
 
-### URL, method và kết nối phải được đọc đúng
+### URL, Method, and Connection Must Be Read Correctly
 
-Trong HTTP/1.1:
+In HTTP/1.1:
 
 ```http
 PATCH /api/articles/42 HTTP/1.1
@@ -577,13 +577,13 @@ Host: api.example.test
 
 ```
 
-`PATCH` là method, `/api/articles/42` là request target, `Host` góp phần xác định origin. Trong HTTP/2/3, các thông tin này nằm ở pseudo-headers `:method`, `:scheme`, `:authority` và `:path`; status ở `:status`. Các dạng framing khác nhau, nhưng phân biệt `404`, `405` và `410` vẫn dựa trên HTTP Semantics.
+`PATCH` is the method, `/api/articles/42` is the request target, and `Host` helps identify the origin. In HTTP/2/3, those live in `:method`, `:scheme`, `:authority`, and `:path` pseudo-headers; status lives in `:status`. Wire framing differs, yet distinguishing `404`, `405`, and `410` still rests on HTTP Semantics.
 
-Nếu request bị lỗi DNS, TLS, timeout hoặc stream/connection reset **trước khi nhận response**, có thể **không có mã trạng thái HTTP nào**. Đừng tự gán lỗi đó thành `404`, `405` hoặc `410`. Nếu client theo redirect tự động, status cuối có thể là một trong ba mã này dù URL ban đầu từng trả `301`/`302`; cần xem toàn bộ request chain.
+If a request hits DNS, TLS, timeout, or stream/connection resets **before receiving a response**, there may be **no HTTP status code at all**. Never label those failures `404`, `405`, or `410`. If a client auto-follows redirects, the final status can be one of these three even if the initial URL returned `301`/`302`; inspect the entire request chain.
 
-## 12. Client JavaScript: phân biệt ba trường hợp trước khi xử lý body
+## 12. JavaScript Client: Separating the Three Cases Before Reading Body
 
-Trên trình duyệt, `fetch()` thường **không reject Promise chỉ vì server trả HTTP `4xx` hoặc `5xx`**. Client phải kiểm tra `response.status` hoặc `response.ok`.
+In browsers, `fetch()` normally **does not reject its Promise just because the server returns HTTP `4xx` or `5xx`**. Clients must check `response.status` or `response.ok`.
 
 ```js
 async function getArticle(articleId) {
@@ -597,8 +597,8 @@ async function getArticle(articleId) {
       cache: 'no-store'
     });
   } catch (error) {
-    // Có thể là lỗi mạng, TLS, CORS hoặc request bị hủy.
-    throw new Error('Không nhận được HTTP response: ' + error.message);
+    // May be a network, TLS, CORS, or aborted-request error.
+    throw new Error('Did not receive an HTTP response: ' + error.message);
   }
 
   if (response.status === 404) {
@@ -606,8 +606,8 @@ async function getArticle(articleId) {
   }
 
   if (response.status === 405) {
-    // Với GET thông thường ít gặp nếu endpoint hỗ trợ đọc.
-    // Đọc Allow nếu browser được phép truy cập header đó.
+    // Rare on standard GET if endpoint supports reading.
+    // Read Allow if browser grants access to that header.
     const allowedMethods = response.headers.get('Allow');
     return { kind: 'method_not_allowed', allowedMethods };
   }
@@ -622,28 +622,28 @@ async function getArticle(articleId) {
 
   const type = response.headers.get('Content-Type') || '';
   if (!type.includes('application/json')) {
-    throw new Error('Response thành công không có JSON như hợp đồng');
+    throw new Error('Successful response lacks expected JSON');
   }
 
   return { kind: 'success', article: await response.json() };
 }
 ```
 
-Các lưu ý khi dùng đoạn mã:
+Key notes on this snippet:
 
-- `404` có thể nghĩa là tài nguyên **không tìm thấy hoặc bị che giấu**, vì vậy tên `not_found_or_hidden` tránh suy đoán quá mức.
-- `405` chỉ ra method hiện tại không được hỗ trợ. **Không tự chuyển `POST` sang `GET`** chỉ vì `Allow` liệt kê `GET`: hai thao tác có ngữ nghĩa hoàn toàn khác.
-- `410` nói tài nguyên không còn khả dụng theo thông tin của server; ứng dụng có thể ẩn liên kết cũ, hiển thị thông báo ngừng hỗ trợ hoặc tra cứu tài nguyên thay thế qua hợp đồng riêng.
-- Với **cross-origin response**, JavaScript có thể cần server khai báo **`Access-Control-Expose-Headers: Allow`** để đọc được `Allow`; trình duyệt chỉ tự cho phép truy cập một tập headers nhất định.
-- Ví dụ cố ý không gọi `response.json()` vô điều kiện trên mọi lỗi vì body của `404`, `405` hay `410` **có thể rỗng hoặc không phải JSON**.
+- `404` can mean the resource was **not found or concealed**, so `not_found_or_hidden` avoids over-assuming.
+- `405` indicates the current method is unsupported. **Never automatically switch `POST` to `GET`** just because `Allow` lists `GET`: the two methods have completely different semantics.
+- `410` states the resource is permanently unavailable per the server; the app can hide old links, display a deprecation notice, or look up replacements via a separate contract.
+- For **cross-origin responses**, JavaScript may need the server to set **`Access-Control-Expose-Headers: Allow`** to read `Allow`; browsers expose only a restricted set of headers by default.
+- The snippet deliberately avoids calling `response.json()` unconditionally on errors because `404`, `405`, and `410` bodies **may be empty or non-JSON**.
 
-### Không thể suy ra từ một `fetch()` bị reject
+### Cannot Infer Status from a Rejected `fetch()`
 
-Một Promise bị reject có thể là lỗi mạng/CORS, không chứng minh server đã trả `404`. Nếu HTTP response hợp lệ nhưng CORS ngăn JavaScript đọc, Network tab có thể hiển thị status ở tầng mạng trong khi code chỉ nhận lỗi truy cập. Phải tách **HTTP status thực tế**, **response hiệu dụng** và **lỗi truyền tải/chính sách browser**.
+A rejected Promise may reflect network/CORS issues and does not prove the server returned `404`. If a valid HTTP response arrived yet CORS blocks JavaScript from reading it, the Network tab may show the wire status while code only sees an access error. Keep **actual HTTP status**, **effective response**, and **transport/browser policy errors** distinct.
 
-## 13. Ví dụ Java `HttpClient`: status và `Allow`
+## 13. Java `HttpClient` Example: Status and `Allow`
 
-Với Java 11+ `java.net.http.HttpClient`, có thể quan sát chính xác response `405` và lấy danh sách method được hỗ trợ:
+With Java 11+ `java.net.http.HttpClient`, you can accurately inspect `405` and read supported methods:
 
 ```java
 import java.net.URI;
@@ -659,7 +659,7 @@ public class MethodStatusExample {
             .uri(URI.create("https://api.example.test/api/articles/42"))
             .header("Content-Type", "application/merge-patch+json")
             .method("PATCH", HttpRequest.BodyPublishers.ofString(
-                "{\"title\":\"Đổi tiêu đề\"}"))
+                "{\"title\":\"Change title\"}"))
             .build();
 
         HttpResponse<String> response = client.send(
@@ -667,15 +667,15 @@ public class MethodStatusExample {
 
         switch (response.statusCode()) {
             case 404:
-                System.out.println("Không tìm thấy hoặc bị che giấu");
+                System.out.println("Not found or concealed");
                 break;
             case 405:
-                System.out.println("Method không được hỗ trợ");
+                System.out.println("Method not supported");
                 System.out.println("Allow: "
                     + response.headers().firstValue("Allow").orElse(""));
                 break;
             case 410:
-                System.out.println("Tài nguyên đã bị rút bỏ lâu dài");
+                System.out.println("Resource permanently retired");
                 break;
             default:
                 System.out.println("HTTP " + response.statusCode());
@@ -684,56 +684,56 @@ public class MethodStatusExample {
 }
 ```
 
-Đây là ví dụ **đọc trạng thái**, không tự đổi method rồi gửi lại. Khi dùng `HttpClient` trong ứng dụng thật, cần thêm **timeout, credential, chính sách redirect và kiểm soát dữ liệu nhạy cảm**. Nếu request gặp `IOException`/timeout trước khi nhận `HttpResponse`, đó không phải một response `404`/`405`/`410` có thể đọc như ở ví dụ.
+This example only **reads the status** without switching methods to retry. When using `HttpClient` in production, configure **timeouts, credentials, redirect policies, and sensitive-data protections**. If a request throws `IOException`/timeout before receiving an `HttpResponse`, that is not a readable `404`/`405`/`410` response like in this sample.
 
-## 14. Thực hành với `curl` và Developer Tools
+## 14. Practice with `curl` and Developer Tools
 
-Các URL `example.test` chỉ là **địa chỉ minh họa**. Cần dùng endpoint thử nghiệm được phép truy cập; response cụ thể phụ thuộc route, quyền và cấu hình server.
+`example.test` URLs are **illustrative addresses** only. Use permitted test endpoints; exact responses depend on routes, permissions, and server configuration.
 
 ```bash
-# Kiểm tra một bài viết không tồn tại.
+# Check a nonexistent article.
 curl -i -H 'Accept: application/problem+json' \
   https://api.example.test/api/articles/999
 
-# Thử một method mà tài nguyên chưa chắc hỗ trợ.
-# Kiểm tra cả status 405 và header Allow, nếu có.
+# Try a method the resource may not support.
+# Check both status 405 and the Allow header, if present.
 curl -i -X PATCH \
   -H 'Content-Type: application/merge-patch+json' \
-  --data '{"title":"Đổi tiêu đề"}' \
+  --data '{"title":"Change title"}' \
   https://api.example.test/api/articles/42
 
-# Xem tài liệu cũ có bị rút bỏ hay đã redirect.
+# Check whether an old doc is retired or redirected.
 curl -i https://docs.example.test/docs/api-v0
 
-# Xem chi tiết request/response và đường đi kết nối.
+# View full request/response details and connection path.
 curl -v https://api.example.test/api/articles/999
 
-# Chỉ xem response headers bằng HEAD: không có body.
+# View only response headers using HEAD: no body.
 curl -I https://api.example.test/api/articles/999
 ```
 
-Đối với `curl`:
+Regarding `curl`:
 
-- `-i` hiển thị status line, response headers và body.
-- `-v` hiển thị nhiều thông tin gửi/nhận hơn; **tránh công bố credential và cookie trong log**.
-- `-I` gửi `HEAD`, không phải `GET`: một status `404` lúc `HEAD` vẫn hợp lệ nhưng không có body.
-- Nếu dùng `-L`/`--location` để tự theo redirect, status cuối bạn thấy có thể là `404` hoặc `410` của **URL đích**, không phải URL ban đầu. Muốn hiểu lịch sử, hãy xem **toàn bộ chuỗi redirect**.
+- `-i` prints the status line, response headers, and body.
+- `-v` prints fuller send/receive details; **avoid exposing credentials and cookies in shared logs**.
+- `-I` sends `HEAD`, not `GET`: a `404` status on `HEAD` is valid yet carries no body.
+- If using `-L`/`--location` to auto-follow redirects, the final status you see may be `404` or `410` from the **target URL**, not the original URL. To understand the full history, inspect the **entire redirect chain**.
 
-Trong **Developer Tools → Network**, kiểm tra:
+In **Developer Tools → Network**, check:
 
-| Phần quan sát | Cần xác minh |
+| Observation | What to Verify |
 |---|---|
-| **Request URL** | Có sai base path, prefix API, version, ID, slash hoặc encoding không? |
-| **Request Method** | URL có hỗ trợ method hiện tại không? |
-| **Status** | `404`, `405` hay `410`? Có redirect trước đó không? |
-| **Response Headers** | `405` có `Allow` không? Có `Cache-Control` và `Vary` không? |
-| **Response Body** | Lỗi có cấu trúc không? Có tiết lộ dữ liệu nhạy cảm không? |
-| **Cache/Service Worker** | Status có được lấy từ cache, CDN hoặc service worker thay vì origin không? |
-| **CORS/Connection** | Có bị chặn ở preflight, TLS hoặc proxy trước khi ứng dụng xử lý không? |
+| **Request URL** | Is there a wrong base path, API prefix, version, ID, slash, or encoding? |
+| **Request Method** | Does the URL support the current method? |
+| **Status** | `404`, `405`, or `410`? Were there prior redirects? |
+| **Response Headers** | Does `405` include `Allow`? Are `Cache-Control` and `Vary` present? |
+| **Response Body** | Is the error structured? Does it leak sensitive data? |
+| **Cache/Service Worker** | Was the status served from cache, CDN, or a service worker rather than origin? |
+| **CORS/Connection** | Was it blocked at preflight, TLS, or a proxy before reaching the application? |
 
-### Trường hợp đặc biệt: SPA fallback trả `200` cho URL API sai
+### Special Case: SPA Fallback Returning `200` for Wrong API URLs
 
-Một số web server cấu hình **Single Page Application (SPA) fallback**, trả `index.html` cho mọi path không khớp. Nếu cấu hình này vô tình áp dụng cả `/api/...`, request `GET /api/articles/999` có thể nhận:
+Some web servers configure a **Single Page Application (SPA) fallback** that serves `index.html` for any unmatched path. If this rule accidentally covers `/api/...`, a request like `GET /api/articles/999` might receive:
 
 ```http
 HTTP/1.1 200 OK
@@ -742,99 +742,99 @@ Content-Type: text/html; charset=utf-8
 <!doctype html><html><body><div id="app"></div></body></html>
 ```
 
-Client API chờ JSON sẽ báo lỗi parse, dù HTTP status là `200`. Đây là vấn đề **routing/content-type**, không phải chứng cứ bài viết `999` tồn tại. Khi xây dựng hệ thống, nên **tách đường dẫn API khỏi SPA fallback** và để API trả mã lỗi có ngữ nghĩa đúng.
+An API client expecting JSON will throw a parse error, even though the HTTP status is `200`. This is a **routing/content-type bug**, not proof that article `999` exists. When building systems, **isolate API routes from SPA fallbacks** so APIs return semantically accurate error codes.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “`404` luôn có nghĩa tài nguyên chưa từng tồn tại.” | `404` không chỉ tình trạng tạm/thường; server có thể **che giấu** tài nguyên. |
-| “`404` nghĩa là mọi lần thử sau này đều thất bại.” | Tài nguyên có thể được tạo hoặc khôi phục; `404` không cam kết vĩnh viễn. |
-| “Danh sách `GET /items?tag=x` rỗng phải trả `404`.” | Thường hợp lý hơn là **`200 OK` cùng `[]`** nếu endpoint/truy vấn hoạt động. |
-| “`405` là bất kỳ request bị cấm nào.” | `405` nói **method không được tài nguyên hỗ trợ**; thiếu quyền thường là `403`. |
-| “`405` không cần `Allow` nếu body đã nêu method.” | `405` từ origin server **bắt buộc có header `Allow`**. |
-| “Có `Allow: DELETE` nghĩa là user này có quyền xóa.” | `Allow` nói method được **tài nguyên hỗ trợ**, không cấp quyền. |
-| “`405` và `501` giống nhau.” | `405` là method nhận diện được nhưng không áp dụng cho tài nguyên; `501` là server không hỗ trợ chức năng cần thiết. |
-| “`410` là lỗi server tạm thời.” | `410` nói tài nguyên không còn khả dụng và tình trạng **có khả năng lâu dài**. |
-| “`410` đảm bảo tuyệt đối tài nguyên không bao giờ quay lại.” | Chuẩn chỉ diễn đạt **likely permanent**, không phải lời hứa vĩnh viễn tuyệt đối. |
-| “`410` sẽ tự chuyển hướng qua URL mới.” | `410` **không phải redirect**; muốn chuyển URI dùng mã `3xx` phù hợp. |
-| “`DELETE` lần hai trả `404` nghĩa là DELETE không idempotent.” | Idempotency xét **hiệu ứng mong muốn**, không yêu cầu mọi response có cùng status. |
-| “`404`, `405` và `410` chắc chắn không được cache vì thuộc `4xx`.” | Ba mã này **có thể cache heuristically** khi điều kiện caching cho phép. |
-| “`fetch()` reject thì server chắc đã trả `404`.” | Lỗi DNS/TLS/CORS có thể khiến **không có HTTP response đọc được**. |
-| “Chỉ cần ẩn nút trên UI là không ai gọi được URL bị cấm.” | Phân quyền phải được **kiểm tra ở server cho từng request**. |
+| "`404` always means the resource never existed." | `404` does not state permanence/history; servers can also **conceal** resources. |
+| "`404` means all future attempts will fail." | Resources may be created or restored; `404` makes no permanent promise. |
+| "An empty `GET /items?tag=x` list must return `404`." | **`200 OK` with `[]`** is usually better if the endpoint/query works. |
+| "`405` means any forbidden request." | `405` says the **method is unsupported by the resource**; missing permission is usually `403`. |
+| "`405` doesn't need `Allow` if the body lists methods." | `405` from an origin server **must include the `Allow` header**. |
+| "Seeing `Allow: DELETE` means this user has permission to delete." | `Allow` says the method is **supported by the resource**, not authorized for the caller. |
+| "`405` and `501` are identical." | `405` is a recognized method inapplicable to the resource; `501` means the server lacks required functionality. |
+| "`410` is a temporary server error." | `410` states the resource is unavailable and the state is **likely permanent**. |
+| "`410` strictly guarantees the resource can never return." | The spec only says **likely permanent**, not an absolute eternal guarantee. |
+| "`410` automatically redirects to the new URL." | `410` is **not a redirect**; to move URIs, use an appropriate `3xx` code. |
+| "A second `DELETE` returning `404` means DELETE is not idempotent." | Idempotency examines **intended effect**, not whether repeated responses return identical statuses. |
+| "`404`, `405`, and `410` are never cached because they are `4xx`." | These three codes **can be cached heuristically** when caching conditions permit. |
+| "If `fetch()` rejects, the server must have returned `404`." | DNS/TLS/CORS failures can prevent **receiving a readable HTTP response**. |
+| "Just hiding a UI button stops anyone from calling a forbidden URL." | Authorization must be **enforced server-side for every request**. |
 
-## 16. Tình huống thực hành
+## 16. Practice Scenarios
 
-**Tình huống 1 — Không có bản ghi.** `GET /api/products/123456` được xử lý hợp lệ, nhưng database không có sản phẩm đó. Chọn `404`, `405` hay `410`?
+**Scenario 1 — Missing record.** `GET /api/products/123456` is validly routed, yet the database has no such product. Pick `404`, `405`, or `410`?
 
-**Giải thích:** Thường là **`404 Not Found`**. Không đủ dữ liệu để khẳng định sản phẩm đã bị thu hồi lâu dài; method `GET` không phải vấn đề.
+**Explanation:** Usually **`404 Not Found`**. There is insufficient evidence that the product was permanently retired; method `GET` is not the problem.
 
-**Tình huống 2 — Sai method.** Một endpoint `/api/products/42` hỗ trợ `GET` và `HEAD` nhưng không hỗ trợ `PUT`. Client gửi `PUT`. Chọn mã gì và thiếu header nào sẽ là lỗi tuân thủ?
+**Scenario 2 — Wrong method.** Endpoint `/api/products/42` supports `GET` and `HEAD` yet not `PUT`. The client sends `PUT`. Which code fits, and omitting which header would be non-compliant?
 
-**Giải thích:** **`405 Method Not Allowed`** cùng **`Allow: GET, HEAD`**. Thiếu `Allow` trong response `405` do origin phát là không tuân thủ quy tắc bắt buộc.
+**Explanation:** **`405 Method Not Allowed`** with **`Allow: GET, HEAD`**. Omitting `Allow` in an origin-generated `405` violates a mandatory requirement.
 
-**Tình huống 3 — Tài liệu bị thu hồi.** Một URL tài liệu từng hoạt động, nay quản trị viên biết nó đã rút bỏ lâu dài và không có bản thay thế. Chọn `404` hay `410`?
+**Scenario 3 — Retired document.** A documentation URL used to work, and admins know it was permanently retired with no replacement. Pick `404` or `410`?
 
-**Giải thích:** **`410 Gone`** truyền đạt rõ tình trạng nhiều khả năng lâu dài. `404` vẫn không khẳng định tài nguyên có bao giờ tồn tại.
+**Explanation:** **`410 Gone`** clearly communicates the likely permanent state. `404` avoids confirming whether the resource ever existed.
 
-**Tình huống 4 — Di chuyển URL.** `GET /docs/old` đã chuyển lâu dài đến `/docs/new`. Server muốn client truy cập địa chỉ mới. Nên chọn `410` hay `301`/`308`?
+**Scenario 4 — Relocated URL.** `GET /docs/old` permanently moved to `/docs/new`. The server wants clients to visit the new address. Choose `410` or `301`/`308`?
 
-**Giải thích:** Một **redirect lâu dài `301` hoặc `308`** phù hợp hơn khi có URI thay thế. Với request cần giữ method/body, `308` có ràng buộc rõ ràng hơn.
+**Explanation:** A **permanent redirect `301` or `308`** fits better when a replacement URI exists. When method/body must be preserved, `308` gives the stricter guarantee.
 
-**Tình huống 5 — User khác tổ chức.** Người dùng Beta gọi tài liệu riêng của Alpha. Server muốn không để lộ tài liệu có tồn tại hay không. `404` có được dùng dù tài liệu tồn tại?
+**Scenario 5 — Cross-tenant user.** A Beta user requests Alpha's private doc. The server wants to avoid disclosing whether the doc exists. Can `404` be used even though the doc exists?
 
-**Giải thích:** **Có.** HTTP cho phép che giấu tài nguyên bị cấm bằng `404`. Nhưng server vẫn cần kiểm tra quyền và không để rò rỉ qua body, headers hoặc các endpoint khác.
+**Explanation:** **Yes.** HTTP permits concealing forbidden resources with `404`. Yet the server must still enforce permissions and prevent leaks via body, headers, or other endpoints.
 
-**Tình huống 6 — DELETE lần hai.** Request đầu `DELETE /items/42` nhận `204`. Lần hai gửi cùng request nhận `404`. Có tự động vi phạm idempotency không?
+**Scenario 6 — Second `DELETE`.** The first `DELETE /items/42` returns `204`. The second identical request returns `404`. Does that violate idempotency?
 
-**Giải thích:** **Không.** Trạng thái cuối cùng vẫn là tài nguyên không còn. Idempotency không đòi các lần gửi lặp trả cùng status.
+**Explanation:** **No.** The resulting state remains that the resource is gone. Idempotency does not require identical status codes across retries.
 
-**Tình huống 7 — Cache trả lỗi cũ.** Client từng nhận `404` cho ID `700`, sau đó tài nguyên `700` đã được tạo. Vì sao client vẫn thấy `404`?
+**Scenario 7 — Cache returning stale error.** Client previously received `404` for ID `700`, and later resource `700` was created. Why might the client still see `404`?
 
-**Giải thích:** Response `404` có thể đã được **cache** và vẫn còn trong thời hạn sử dụng. Cần kiểm tra `Cache-Control`, cache/CDN và cơ chế invalidation/revalidation.
+**Explanation:** The `404` response may have been **cached** and remain within its freshness lifetime. Check `Cache-Control`, caches/CDNs, and invalidation/revalidation mechanisms.
 
-**Tình huống 8 — CORS preflight.** Trình duyệt gửi `OPTIONS` trước `PATCH` và nhận `405`. JavaScript có chắc nhận được `response.status === 405` của request `PATCH`?
+**Scenario 8 — CORS preflight.** Browser sends `OPTIONS` before `PATCH` and gets `405`. Will JavaScript definitely receive `response.status === 405` for the `PATCH` request?
 
-**Giải thích:** **Không.** Preflight có thể khiến browser **không gửi `PATCH`**. JavaScript có thể chỉ thấy lỗi CORS. Cần xác định request nào thực sự nhận `405`.
+**Explanation:** **No.** Preflight failure can prevent the browser from **sending `PATCH` at all**. JavaScript may see only a CORS error. Identify which request actually received `405`.
 
-**Tình huống 9 — Server không biết method.** Client gửi một HTTP method không được server nhận diện và server không hỗ trợ chức năng cần thiết. Chọn `405` hay `501`?
+**Scenario 9 — Server does not recognize method.** Client sends a method the server does not recognize and the server lacks the required functionality. Pick `405` or `501`?
 
-**Giải thích:** **`501 Not Implemented`** thường phù hợp với method server không nhận diện/không hỗ trợ ở mức chức năng; `405` dành cho method đã biết nhưng không được hỗ trợ ở tài nguyên đích.
+**Explanation:** **`501 Not Implemented`** generally fits methods unrecognized/unsupported functionally; `405` is for known methods unsupported on the target resource.
 
-**Tình huống 10 — GET có điều kiện trên tài nguyên bị thu hồi.** Client từng cache một trang và gửi `If-None-Match`. Server biết trang đã bị rút bỏ lâu dài. Có nên luôn trả `304 Not Modified`?
+**Scenario 10 — Conditional GET on a retired resource.** Client previously cached a page and sends `If-None-Match`. Server knows the page is permanently retired. Should it always return `304 Not Modified`?
 
-**Giải thích:** **Không.** `304` là kết quả xác thực một biểu diễn còn phù hợp theo điều kiện; nếu tài nguyên đã bị thu hồi và không có biểu diễn hiện tại để tái sử dụng theo điều kiện, `410` có thể là phản hồi đúng. Đừng dùng `304` để che việc tài nguyên đã bị rút bỏ.
+**Explanation:** **No.** `304` validates a still-eligible representation under conditions; if the resource was retired and has no current representation to reuse, `410` can be the right response. Do not use `304` to mask resource retirement.
 
-**Tình huống 11 — `405` với JSON sai.** Client gửi `PATCH` đến tài nguyên không hỗ trợ `PATCH`, đồng thời body JSON sai cú pháp. Server trả `405`. Điều này chứng minh JSON hợp lệ không?
+**Scenario 11 — `405` with invalid JSON.** Client sends `PATCH` to a resource not supporting `PATCH`, along with malformed JSON. Server returns `405`. Does that prove the JSON is valid?
 
-**Giải thích:** **Không.** Server có thể từ chối theo method trước khi parse body. Status phản ánh lý do request bị từ chối theo quy trình đang áp dụng.
+**Explanation:** **No.** The server can reject by method before parsing the body. The status reflects the reason the request was rejected under the server's pipeline.
 
-**Tình huống 12 — HTTP/2 stream reset.** Client gửi `GET`, kết nối bị reset trước khi có response headers. Có thể kết luận `404` không?
+**Scenario 12 — HTTP/2 stream reset.** Client sends `GET`, and the connection resets before response headers arrive. Can we conclude `404`?
 
-**Giải thích:** **Không.** Có thể không nhận được status HTTP nào; cần điều tra lỗi stream/connection, proxy và khả năng request đã được xử lý.
+**Explanation:** **No.** No HTTP status may have been received; investigate stream/connection failures, proxies, and whether the request was processed.
 
-## 17. Checklist gỡ lỗi `404`, `405`, `410`
+## 17. Checklist for Debugging `404`, `405`, `410`
 
-Khi thấy một trong ba mã, hãy đi từ **request → tài nguyên → response → cache/đường truyền**:
+When seeing one of these three codes, trace from **request → resource → response → cache/transport**:
 
-1. **Đúng URL chưa?** Kiểm tra scheme/host, base path, API version, ID, path parameter, query và redirect chain.
-2. **Đúng method chưa?** Đọc `GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`/`OPTIONS`, không tự suy ra từ URL.
-3. **Nếu là `405`, có `Allow` không?** Danh sách hiện tại có phù hợp với tài nguyên và cấu hình server không?
-4. **Nếu là `404`, có thể đang che giấu tài nguyên không?** Xem chính sách authentication/authorization, tenant và ownership; không khẳng định tài nguyên không tồn tại chỉ từ body lỗi.
-5. **Nếu là `410`, server có thật sự biết trạng thái lâu dài không?** Nếu chỉ tạm lỗi, cần mã phù hợp khác; nếu đã chuyển địa chỉ, cân nhắc redirect.
-6. **Cache có can thiệp không?** Kiểm tra `Cache-Control`, `Vary`, browser/CDN cache và bản response cũ.
-7. **Response từ tầng nào?** Ứng dụng, reverse proxy, CDN, service worker hay gateway?
-8. **Có body/metadata hữu ích không?** Đọc Problem Details và headers, tránh tiết lộ dữ liệu nhạy cảm.
-9. **Có thực sự nhận HTTP response không?** Phân biệt HTTP status với lỗi DNS, TLS, TCP hoặc CORS.
-10. **Client nên làm gì tiếp?** Với `404` sửa URI/quyền hoặc chờ tài nguyên xuất hiện theo hợp đồng; `405` dùng đúng method; `410` ngừng dùng URL cũ hoặc tìm tài nguyên thay thế có chính sách rõ ràng.
+1. **Right URL?** Check scheme/host, base path, API version, ID, path parameters, query, and redirect chain.
+2. **Right method?** Read `GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`/`OPTIONS`; do not guess from the URL.
+3. **If `405`, is `Allow` present?** Does the current list match the resource and server configuration?
+4. **If `404`, could it be hiding a resource?** Check authentication/authorization policies, tenant, and ownership; do not prove nonexistence from the error body alone.
+5. **If `410`, does the server truly know permanence?** If it is a temporary outage, pick a fitting code; if moved, consider a redirect.
+6. **Is a cache involved?** Check `Cache-Control`, `Vary`, browser/CDN caches, and stale stored responses.
+7. **Which tier emitted the response?** Application, reverse proxy, CDN, service worker, or gateway?
+8. **Are body/metadata helpful?** Check Problem Details and headers without exposing sensitive data.
+9. **Was a real HTTP response received?** Separate HTTP status from DNS, TLS, TCP, or CORS errors.
+10. **What should the client do next?** For `404`, fix URI/permissions or wait for creation per contract; for `405`, use a valid method; for `410`, drop the old URL or look up a replacement via clear policy.
 
-**Kết luận:** `404` nói **không tìm thấy/không tiết lộ biểu diễn hiện tại**; `405` nói **HTTP method không được hỗ trợ tại tài nguyên đích** và **bắt buộc có `Allow`**; `410` nói **tài nguyên không còn khả dụng, có khả năng lâu dài**. Hiểu đúng ba trạng thái này giúp giao tiếp client–server nhất quán, tránh đoán sai quyền truy cập, tránh retry vô ích và thiết kế cache/redirect phù hợp.
+**Conclusion:** `404` says **no current representation found/disclosed**; `405` says **HTTP method unsupported on target resource** and **must include `Allow`**; `410` says **resource unavailable, likely permanently**. Understanding these three statuses keeps client–server behavior consistent, prevents wrong permission guesses, avoids futile retries, and informs sound caching/redirect design.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — `404 Not Found](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.5): không tìm thấy biểu diễn hiện tại hoặc không muốn tiết lộ sự tồn tại; không chỉ rõ tình trạng tạm/vĩnh viễn.
-- [RFC 9110 — `405 Method Not Allowed](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.6) và [`Allow](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.1): method không hỗ trợ tại tài nguyên đích và header `Allow` bắt buộc.
-- [RFC 9110 — `410 Gone](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.11): tài nguyên không còn khả dụng và tình trạng có khả năng lâu dài.
-- [RFC 9110 — `403 Forbidden](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.4), [`501 Not Implemented](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.2) và [HTTP Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9): các ngữ nghĩa cần phân biệt.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): lưu, tái sử dụng, độ mới và xác thực cache đối với response, bao gồm lỗi HTTP.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): định dạng lỗi có cấu trúc `application/problem+json`.
+- [RFC 9110 — `404 Not Found`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.5): no current representation found or unwilling to disclose existence; makes no temporary/permanent claim.
+- [RFC 9110 — `405 Method Not Allowed`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.6) and [`Allow`](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.1): method unsupported on target resource and mandatory `Allow` header.
+- [RFC 9110 — `410 Gone`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.11): resource unavailable and condition likely permanent.
+- [RFC 9110 — `403 Forbidden`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.4), [`501 Not Implemented`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.2), and [HTTP Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9): semantics to distinguish.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): storage, reuse, freshness, and cache validation for responses, including HTTP errors.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): structured error format `application/problem+json`.

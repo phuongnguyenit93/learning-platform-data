@@ -1,74 +1,74 @@
-# springdoc-openapi và chọn phiên bản phù hợp Spring Boot
+# `springdoc-openapi` and Choosing a Version Compatible with Spring Boot
 
-## 1. Mục tiêu: tài liệu OpenAPI phải chạy cùng phiên bản ứng dụng
+## 1. Goal: OpenAPI Docs Must Run on a Compatible Application Version
 
-Hợp đồng REST cho frontend, đối tác và kiểm thử cần mô tả **URI, method, parameter, schema, status và xác thực**. Viết OpenAPI tay dễ lệch code; sinh tự động cũng có thể bỏ sót **điều kiện nghiệp vụ**.
+REST contracts for frontend teams, partners, and QA must describe **URIs, methods, parameters, schemas, statuses, and authentication**. Hand-writing OpenAPI easily drifts from code; auto-generating specs can miss **business conditions**.
 
-**springdoc-openapi** phân tích Spring MVC/WebFlux, controller, DTO, Bean Validation và annotation để sinh tài liệu **OpenAPI 3** (JSON/YAML), kèm Swagger UI nếu chọn UI starter. Đây là thư viện cộng đồng, **không thuộc Spring Boot core** và **không thay thế bảo mật hay kiểm thử hợp đồng**.
+**springdoc-openapi** inspects Spring MVC/WebFlux, controllers, DTOs, Bean Validation, and annotations to generate **OpenAPI 3** documents (JSON/YAML), along with Swagger UI if the UI starter is selected. It is a community library—**not part of Spring Boot core**—and **does not replace security or contract testing**.
 
-**springdoc 2.x không phải OpenAPI 2**: 2.x là phiên bản *thư viện*, tài liệu vẫn là **OpenAPI 3.x**. **Boot 3.x và 4.x dùng nhánh springdoc khác nhau**; chọn sai có thể gây lỗi startup, HTTP 500 hoặc UI không đọc được spec.
+**springdoc 2.x is not OpenAPI 2**: `2.x` is the *library* version, while the generated spec is still **OpenAPI 3.x**. **Boot 3.x and 4.x use different springdoc branches**; picking the wrong one can cause startup crashes, HTTP 500s, or UIs unable to load the spec.
 
-Bài thuộc chương **Hợp đồng OpenAPI** của module **INTEGRATION_API_REST**. Sau bài học, bạn sẽ:
+This lesson belongs to the **OpenAPI Contracts** chapter of the **INTEGRATION_API_REST** module. After this lesson, you will:
 
-1. Chọn **major/minor springdoc** theo Spring Boot và web stack bằng ma trận chính thức.
-2. Cài đúng starter Maven/Gradle và kiểm chứng endpoint `/v3/api-docs` cùng Swagger UI.
-3. Viết annotation OpenAPI và mô tả những điều **không thể suy ra tự động từ code**.
-4. Bảo vệ endpoint tài liệu, xử lý lỗi tương thích, test contract và quản lý nâng cấp.
+1. Select the **springdoc major/minor** matching your Spring Boot version and web stack using the official matrix.
+2. Install the right Maven/Gradle starter and verify `/v3/api-docs` and Swagger UI.
+3. Write OpenAPI annotations and document details that **cannot be inferred automatically from code**.
+4. Secure documentation endpoints, troubleshoot compatibility failures, test contracts, and manage upgrades.
 
-Ví dụ chính dùng **Spring Boot 3.5.x + springdoc 2.10.0 + Spring MVC**; các điểm khác của Boot 4 sẽ được nêu riêng. **Thông tin phiên bản được đối chiếu với tài liệu springdoc ngày 18/11/2026** và có thể thay đổi: khi cài thật luôn kiểm tra lại [compatibility matrix chính thức của nhánh v2](https://springdoc.org/v2/) và [FAQ nhánh hiện hành](https://springdoc.org/faq.html).
+Main examples use **Spring Boot 3.5.x + springdoc 2.10.0 + Spring MVC**; differences for Boot 4 are noted separately. **Version details were checked against springdoc docs on 18/11/2026** and may evolve: when installing for real, always re-verify the [official v2 compatibility matrix](https://springdoc.org/v2/) and [current FAQ](https://springdoc.org/faq.html).
 
-## 2. Chọn phiên bản: đừng đoán từ số major
+## 2. Picking a Version: Never Guess from Major Numbers
 
-### 2.1. Ma trận được công bố
+### 2.1. Published Compatibility Matrix
 
-| Spring Boot | Nhánh springdoc-openapi | Khoảng phiên bản được tài liệu chính thức liệt kê | Ghi chú |
+| Spring Boot | `springdoc-openapi` Branch | Officially Listed Version Range | Notes |
 |---|---|---|---|
-| **4.1.x** | **3.x** | **3.1.x – 3.2.x** | Tài liệu nhánh 3.x |
-| **4.0.x** | **3.x** | **3.0.x** | Ưu tiên đối chiếu patch/test cho Boot 4.0 cụ thể |
-| **3.5.x** | **2.x** | **2.8.x – 2.10.x** | Ví dụ bài chọn 2.10.0 |
-| **3.4.x** | **2.x** | **2.7.x – 2.8.x** | Không tự nâng major lên 3.x |
-| **3.3.x** | **2.x** | **2.6.x** | Kiểm tra patch/compatibility trước nâng |
-| **3.2.x** | **2.x** | **2.3.x – 2.5.x** | Có khác biệt parameter name discovery |
-| **3.1.x** | **2.x** | **2.2.x** | Không mặc định dùng starter mới nhất |
-| **3.0.x** | **2.x** | **2.0.x – 2.1.x** | Dòng Boot 3 đời đầu |
-| **2.x** | **1.x** | Nhánh legacy, không nên khởi tạo dự án mới | Lên kế hoạch nâng Boot và springdoc đồng thời |
+| **4.1.x** | **3.x** | **3.1.x – 3.2.x** | 3.x documentation branch |
+| **4.0.x** | **3.x** | **3.0.x** | Check patches/tests for exact Boot 4.0 |
+| **3.5.x** | **2.x** | **2.8.x – 2.10.x** | Lesson example uses 2.10.0 |
+| **3.4.x** | **2.x** | **2.7.x – 2.8.x** | Do not blindly bump major to 3.x |
+| **3.3.x** | **2.x** | **2.6.x** | Check patch/compatibility before upgrading |
+| **3.2.x** | **2.x** | **2.3.x – 2.5.x** | Parameter name discovery differences |
+| **3.1.x** | **2.x** | **2.2.x** | Do not default to the newest starter |
+| **3.0.x** | **2.x** | **2.0.x – 2.1.x** | Early Boot 3 line |
+| **2.x** | **1.x** | Legacy branch, avoid for new projects | Plan simultaneous Boot and springdoc upgrades |
 
-Theo tài liệu tại thời điểm biên soạn, bản ổn định mới được nhánh 2.x giới thiệu là **2.10.0**, nhánh 3.x là **3.2.0**. Đây **không** phải lời khuyên “luôn thay dependency bằng 3.2.0”: trước hết xác định **Boot major/minor**, sau đó chọn springdoc trong khoảng đã được xây dựng/kiểm thử tương ứng và chạy test ở chính môi trường của bạn.
+As documented at the time of writing, the stable releases highlighted are **2.10.0** for 2.x and **3.2.0** for 3.x. This is **not** advice to "always replace the dependency with 3.2.0": first identify your **Boot major/minor**, then choose springdoc within its tested compatibility range and run tests in your own environment.
 
-**Lưu ý về ma trận:** đây là những khoảng mà dự án springdoc công bố đã build/kiểm thử, **không phải một định lý rằng mọi phiên bản ngoài khoảng đều chắc chắn hỏng**. Với thay đổi patch hoặc backport, hãy căn cứ release notes, dependency tree và integration test thay vì phỏng đoán.
+**Note on the matrix:** these are the ranges the springdoc project publishes as built/tested, **not a theorem that every version outside the range is guaranteed to fail**. For patches or backports, rely on release notes, dependency trees, and integration tests instead of guessing.
 
-### 2.2. Ba con số dễ nhầm
+### 2.2. Three Easily Confused Numbers
 
 ~~~text
 Spring Boot 3.5.x  ->  springdoc-openapi 2.10.0  ->  OpenAPI 3.x
 Spring Boot 4.1.x  ->  springdoc-openapi 3.2.0   ->  OpenAPI 3.x
        ^                    ^                         ^
- runtime/framework    thư viện sinh docs       định dạng hợp đồng
+ runtime/framework     doc generation library      contract format
 ~~~
 
-Đường dẫn `/v3/api-docs` cũng **không có nghĩa** springdoc phải là phiên bản 3.x. `v3` ở URL này là convention của endpoint tài liệu OpenAPI 3.
+The `/v3/api-docs` path **does not mean** springdoc must be version 3.x either. `v3` in this URL is simply the OpenAPI 3 documentation endpoint convention.
 
-### 2.3. Quy trình chọn dependency
+### 2.3. Dependency Selection Workflow
 
-1. Xác định **Boot version đang được BOM/plugin quản lý**, stack **MVC/WebFlux** và nhu cầu **API-only/UI**.
-2. Tra đúng [springdoc v2](https://springdoc.org/v2/) cho Boot 3 hoặc [springdoc 3.x](https://springdoc.org/) cho Boot 4; chọn patch phù hợp, **pin version**.
-3. Kiểm tra dependency graph, khởi động, GET `/v3/api-docs` và test hợp đồng/security.
+1. Identify the **Boot version managed by BOM/plugin**, web stack (**MVC/WebFlux**), and need (**API-only/UI**).
+2. Look up [springdoc v2](https://springdoc.org/v2/) for Boot 3 or [springdoc 3.x](https://springdoc.org/) for Boot 4; pick a matching patch and **pin the version**.
+3. Inspect the dependency graph, boot the app, `GET /v3/api-docs`, and run contract/security tests.
 
-**Java:** Spring Boot 3 và 4 đều yêu cầu baseline Java phù hợp phiên bản Boot; nhiều cấu hình điển hình dùng Java 17+. Tuy nhiên hãy tuân thủ **yêu cầu Java của đúng Boot release đang chạy**, không lấy “Java 17+” làm bằng chứng mọi tổ hợp dependency đều tương thích.
+**Java:** Spring Boot 3 and 4 each require a matching Java baseline; many typical setups use Java 17+. Always follow the **exact Java requirement of the Boot release you run**, never treating "Java 17+" as proof that any dependency combination works.
 
-## 3. Chọn starter theo stack và nhu cầu
+## 3. Choosing the Starter by Stack and Need
 
-| Ứng dụng | Chỉ sinh `/v3/api-docs` | Cần cả Swagger UI |
+| Application | Only Generate `/v3/api-docs` | Also Need Swagger UI |
 |---|---|---|
 | **Spring MVC** | `springdoc-openapi-starter-webmvc-api` | `springdoc-openapi-starter-webmvc-ui` |
 | **Spring WebFlux** | `springdoc-openapi-starter-webflux-api` | `springdoc-openapi-starter-webflux-ui` |
 
-Các artifact trên thuộc group **`org.springdoc`**. UI starter thường kéo theo phần API cần thiết; **không thêm đồng thời cả `-api` và `-ui` khi không có lý do cụ thể**. Dùng **cùng version springdoc** cho các module bổ sung, tránh lắp hỗn hợp 2.x/3.x.
+These artifacts belong to group **`org.springdoc`**. The UI starter transitively brings in the API support; **do not add both `-api` and `-ui` simultaneously without a specific reason**. Use the **same springdoc version** across additional modules, avoiding mixed 2.x/3.x artifacts.
 
-### 3.1. Maven cho Spring Boot 3.5.x + Spring MVC
+### 3.1. Maven for Spring Boot 3.5.x + Spring MVC
 
 ~~~xml
-<!-- Trích đoạn pom.xml: Boot parent/BOM và starter-web đã được cấu hình -->
+<!-- pom.xml excerpt: Boot parent/BOM and starter-web already configured -->
 <dependency>
     <groupId>org.springdoc</groupId>
     <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
@@ -76,23 +76,23 @@ Các artifact trên thuộc group **`org.springdoc`**. UI starter thường kéo
 </dependency>
 ~~~
 
-Nếu chỉ muốn file OpenAPI mà không phục vụ UI, đổi artifact thành `springdoc-openapi-starter-webmvc-api`. Đây là ví dụ cho **Boot 3.5.x**: **không** copy 2.10.0 sang ứng dụng Boot 4.
+If you only want the OpenAPI spec without serving UI, switch the artifact to `springdoc-openapi-starter-webmvc-api`. This example targets **Boot 3.5.x**: do **not** copy 2.10.0 into a Boot 4 application.
 
-### 3.2. Gradle tương ứng
+### 3.2. Matching Gradle Setup
 
 ~~~groovy
-// build.gradle của dự án Boot 3.5.x / MVC
+// build.gradle for a Boot 3.5.x / MVC project
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-web'
     implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.10.0'
 }
 ~~~
 
-Nếu dự án dùng WebFlux thật, thay `webmvc-ui` bằng `webflux-ui` và xác nhận không vô tình kéo cả Web MVC/WebFlux làm thay đổi web application type. Phần dependency cho Spring Security, Validation, tests cần bổ sung tùy chức năng ứng dụng.
+If the project actually uses WebFlux, replace `webmvc-ui` with `webflux-ui` and verify you do not accidentally pull in both Web MVC and WebFlux, changing the web application type. Add Spring Security, Validation, and test dependencies according to app needs.
 
-### 3.3. Nếu dự án đã nâng sang Spring Boot 4
+### 3.3. If the Project Has Upgraded to Spring Boot 4
 
-Ví dụ cho **Boot 4.1.x** theo ma trận hiện hành:
+Example for **Boot 4.1.x** per current matrix:
 
 ~~~xml
 <dependency>
@@ -102,25 +102,25 @@ Ví dụ cho **Boot 4.1.x** theo ma trận hiện hành:
 </dependency>
 ~~~
 
-Tương tự, Boot 4.0.x cần xem khoảng 3.0.x được công bố và kiểm thử trước khi chọn patch. **Major của springdoc phải đi cùng major của Boot theo ma trận**, không nâng “để mới nhất” một cách độc lập. Khi đổi Boot 3 → 4, hãy nâng Spring/Security/Jackson/Jakarta dependencies theo hướng dẫn Boot, không chỉ sửa một dòng springdoc.
+Similarly, Boot 4.0.x should reference the published 3.0.x range and be tested before locking a patch. **Springdoc's major version must track Boot's major version per the matrix**—never bump it to "latest" independently. When upgrading Boot 3 → 4, upgrade Spring/Security/Jackson/Jakarta dependencies per Boot's guide rather than editing only the springdoc line.
 
-### 3.4. Tránh thư viện cũ và dependency trùng
+### 3.4. Avoiding Legacy Libraries and Duplicate Dependencies
 
-Tránh trộn `springdoc-openapi-ui`/`webmvc-core` nhánh cũ hoặc **Springfox** với starter mới: handler/converter có thể xung đột. Khi nâng v1 → v2, dùng starter thay module rời; import `GroupedOpenApi` đổi sang `org.springdoc.core.models.GroupedOpenApi`. Xem [migration guide](https://springdoc.org/v2/migrating-from-springdoc-v1.html).
+Avoid mixing legacy `springdoc-openapi-ui`/`webmvc-core` artifacts or **Springfox** with modern starters: handlers/converters can collide. When migrating v1 → v2, switch from standalone modules to starters; `GroupedOpenApi` import moves to `org.springdoc.core.models.GroupedOpenApi`. See the [migration guide](https://springdoc.org/v2/migrating-from-springdoc-v1.html).
 
-## 4. Khởi động và xác minh endpoint OpenAPI
+## 4. Booting and Verifying OpenAPI Endpoints
 
-Khi starter đã tương thích và ứng dụng khởi động bình thường, mặc định:
+Once a compatible starter is installed and the app boots cleanly, defaults are:
 
 ~~~text
-GET /v3/api-docs       -> tài liệu OpenAPI JSON
-GET /v3/api-docs.yaml  -> tài liệu OpenAPI YAML
-GET /swagger-ui.html   -> trang khởi đầu Swagger UI (khi dùng -ui)
+GET /v3/api-docs       -> OpenAPI JSON document
+GET /v3/api-docs.yaml  -> OpenAPI YAML document
+GET /swagger-ui.html   -> Swagger UI entry page (when using -ui)
 ~~~
 
-Swagger UI có thể chuyển hướng đến trang trong `/swagger-ui/`; **endpoint JSON mới là nguồn đặc tả**, không phải HTML của UI. Đường dẫn thực còn phụ thuộc `server.servlet.context-path`, servlet path, reverse proxy hoặc cấu hình springdoc.
+Swagger UI may redirect into `/swagger-ui/`; the **JSON endpoint is the specification source**, not the UI HTML. Actual paths also depend on `server.servlet.context-path`, servlet paths, reverse proxies, and springdoc configuration.
 
-Kiểm tra thủ công trên môi trường local:
+Manual local check:
 
 ~~~bash
 curl -i http://localhost:8080/v3/api-docs
@@ -128,7 +128,7 @@ curl -i http://localhost:8080/v3/api-docs.yaml
 curl -i http://localhost:8080/swagger-ui.html
 ~~~
 
-Response JSON hợp lệ có các phần:
+A valid JSON response includes sections like:
 
 ~~~json
 {
@@ -145,14 +145,14 @@ Response JSON hợp lệ có các phần:
 }
 ~~~
 
-Đây là **minh họa cấu trúc**, không phải body đầy đủ do springdoc sinh. Số OpenAPI có thể khác tùy phiên bản và thiết lập `springdoc.api-docs.version`; không kiểm tra bằng cách so chuỗi cố định `3.1.0` cho mọi môi trường.
+This is a **structural illustration**, not a complete springdoc output. The `openapi` version varies with library version and `springdoc.api-docs.version`; avoid hard-coding a strict `3.1.0` string assertion across all setups.
 
-### 4.1. Cấu hình cần thiết và cấu hình không cần thiết
+### 4.1. Necessary vs. Unnecessary Configuration
 
-Trong nhiều ứng dụng, thêm đúng starter là đã đủ để endpoint hoạt động. Chỉ tùy chỉnh khi có nhu cầu:
+In many apps, adding the right starter suffices for endpoints to work. Customize only when needed:
 
 ~~~yaml
-# application.yml; các giá trị path tương ứng mặc định phổ biến
+# application.yml; path values reflect common defaults
 springdoc:
   api-docs:
     path: /v3/api-docs
@@ -161,13 +161,13 @@ springdoc:
     path: /swagger-ui.html
 ~~~
 
-`springdoc.api-docs.version` chỉ chọn **phiên bản đặc tả**, không sửa lỗi sai nhánh springdoc/Boot hoặc `NoSuchMethodError`.
+`springdoc.api-docs.version` only selects the **specification version**; it does not fix a mismatched springdoc/Boot branch or `NoSuchMethodError`.
 
-Nếu UI báo **“Failed to load API definition”**, gọi thẳng `/v3/api-docs`: HTML 200 không chứng minh JSON schema đã sinh đúng.
+If the UI says **"Failed to load API definition"**, call `/v3/api-docs` directly: a 200 HTML page does not prove the JSON schema generated cleanly.
 
-### 4.2. Cấu hình package, đường dẫn và nhóm
+### 4.2. Configuring Packages, Paths, and Groups
 
-Với nhiều module REST, chỉ công bố những controller được phép:
+With multiple REST modules, expose only authorized controllers:
 
 ~~~yaml
 springdoc:
@@ -175,7 +175,7 @@ springdoc:
   paths-to-match: /v1/**
 ~~~
 
-Không xem filtering tài liệu như một lớp bảo mật: endpoint `/internal/**` bị ẩn khỏi spec **vẫn có thể được gọi** nếu Spring Security cho phép. Với nhiều hợp đồng/đối tác, có thể dùng `GroupedOpenApi`:
+Never treat doc filtering as a security boundary: an `/internal/**` endpoint hidden from the spec **is still callable** if Spring Security allows it. For multiple contracts or partners, use `GroupedOpenApi`:
 
 ~~~java
 @Configuration
@@ -190,13 +190,13 @@ class OpenApiGrouping {
 }
 ~~~
 
-Nhánh Spring Boot 3/springdoc 2.x dùng import `org.springdoc.core.models.GroupedOpenApi`. Có thể xem JSON theo group qua `/v3/api-docs/public-orders` khi cấu hình phù hợp. Không tạo hàng chục nhóm tùy tiện: mỗi nhóm cần có owner và test contract riêng.
+Spring Boot 3 / springdoc 2.x uses `org.springdoc.core.models.GroupedOpenApi`. Group JSON is exposed at `/v3/api-docs/public-orders` when configured properly. Avoid spawning dozens of ad-hoc groups: each group needs an owner and dedicated contract tests.
 
-## 5. Ví dụ Java/Spring: DTO, endpoint và chú thích hợp đồng
+## 5. Java/Spring Example: DTOs, Endpoints, and Contract Annotations
 
-`@PostMapping` cung cấp method/path nhưng springdoc **không tự biết** lý do 409, TTL idempotency, quyền tenant hoặc schema lỗi. Các chi tiết ấy cần tài liệu và test riêng.
+`@PostMapping` provides method/path, yet springdoc **cannot automatically deduce** 409 reasons, idempotency TTLs, tenant permissions, or error schemas. Those details need explicit docs and tests.
 
-### 5.1. OpenAPI metadata và Bearer security scheme
+### 5.1. OpenAPI Metadata and Bearer Security Scheme
 
 ~~~java
 import io.swagger.v3.oas.annotations.OpenAPIDefinition;
@@ -210,7 +210,7 @@ import org.springframework.context.annotation.Configuration;
     info = @Info(
         title = "Order Service API",
         version = "1.0.0",
-        description = "REST API quản lý đơn hàng"
+        description = "Order management REST API"
     )
 )
 @SecurityScheme(
@@ -222,23 +222,23 @@ import org.springframework.context.annotation.Configuration;
 class OpenApiConfig {}
 ~~~
 
-Security scheme **mô tả cách client gọi API** và giúp Swagger UI hiển thị `Authorize`. **Nó không tự xác minh JWT**; Spring Security vẫn cần cấu hình OAuth2 Resource Server hoặc bộ xác thực tương đương.
+Security schemes **describe how clients authenticate** and render the `Authorize` button in Swagger UI. **They do not verify JWTs automatically**; Spring Security still needs OAuth2 Resource Server or equivalent auth configuration.
 
-### 5.2. DTO có Bean Validation và Schema
+### 5.2. DTOs with Bean Validation and `@Schema`
 
 ~~~java
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 
-@Schema(description = "Yêu cầu tạo đơn")
+@Schema(description = "Create order request")
 public record CreateOrderRequest(
     @NotBlank
-    @Schema(description = "Mã sản phẩm", example = "SKU-120")
+    @Schema(description = "Product code", example = "SKU-120")
     String productCode,
 
     @Min(1)
-    @Schema(description = "Số lượng, ít nhất 1", example = "2")
+    @Schema(description = "Quantity, at least 1", example = "2")
     int quantity
 ) {}
 
@@ -249,9 +249,9 @@ public record OrderResponse(
 ) {}
 ~~~
 
-`@NotBlank`, `@Min` là **ràng buộc runtime** khi controller sử dụng `@Valid` và validation được cấu hình; `@Schema` giải thích hợp đồng và ví dụ. Java record với `int quantity` là primitive **không thể null**; nếu cần phân biệt “field vắng mặt” với “0”, dùng `Integer` kèm `@NotNull`. Tài liệu sinh ra phải phản ánh serialization thật; không giả định mọi annotation tạo ra cùng `required` trong mọi phiên bản.
+`@NotBlank` and `@Min` are **runtime constraints** when controllers use `@Valid` and validation is configured; `@Schema` explains contracts and examples. A Java record with primitive `int quantity` **cannot be null**; to distinguish "missing field" from "0", use `Integer` with `@NotNull`. Generated docs must match actual serialization; never assume every annotation produces identical `required` metadata across versions.
 
-### 5.3. Controller mô tả method, status, header và security
+### 5.3. Controller Documenting Method, Statuses, Headers, and Security
 
 ~~~java
 import io.swagger.v3.oas.annotations.Operation;
@@ -277,22 +277,22 @@ class OrderController {
     }
 
     @Operation(
-        summary = "Tạo đơn hàng",
-        description = "Cùng Idempotency-Key và payload chỉ tạo một ý định.",
+        summary = "Create an order",
+        description = "Same Idempotency-Key and payload create at most one intent.",
         security = @SecurityRequirement(name = "bearerAuth")
     )
     @ApiResponses({
-        @ApiResponse(responseCode = "201", description = "Đã tạo đơn",
+        @ApiResponse(responseCode = "201", description = "Order created",
             content = @Content(schema =
                 @Schema(implementation = OrderResponse.class))),
         @ApiResponse(responseCode = "400",
-            description = "Payload hoặc header không hợp lệ"),
+            description = "Invalid payload or header"),
         @ApiResponse(responseCode = "401",
-            description = "Chưa xác thực"),
+            description = "Unauthenticated"),
         @ApiResponse(responseCode = "403",
-            description = "Không đủ quyền tạo đơn"),
+            description = "Insufficient permission to create order"),
         @ApiResponse(responseCode = "409",
-            description = "Xung đột trạng thái hoặc request đang xử lý")
+            description = "State conflict or request in progress")
     })
     @PostMapping(
         consumes = MediaType.APPLICATION_JSON_VALUE,
@@ -301,13 +301,13 @@ class OrderController {
     ResponseEntity<OrderResponse> create(
         @Valid @RequestBody CreateOrderRequest input,
         @Parameter(
-            description = "Khóa chống trùng của cùng một ý định",
+            description = "Deduplication key for a single intent",
             required = true,
             in = ParameterIn.HEADER
         )
         @RequestHeader("Idempotency-Key") String idempotencyKey
     ) {
-        // Service phải lấy principal/tenant đã được xác thực.
+        // Service must extract authenticated principal/tenant.
         OrderResponse result = service.create(input, idempotencyKey);
         return ResponseEntity
             .created(URI.create("/v1/orders/" + result.id()))
@@ -316,32 +316,32 @@ class OrderController {
 }
 ~~~
 
-Ví dụ minh họa cách **document API**, không cung cấp implementation của `OrderService`, import `URI`, Spring Security hay handler lỗi. Khi dùng trong dự án thật, service phải lấy actor/tenant từ security context đã xác thực, có idempotency ledger, xử lý lỗi và phân quyền đúng; không để controller hoặc Swagger UI tự thay thế các kiểm tra đó.
+This illustrates how to **document an API** without supplying `OrderService`, `URI` import, Spring Security, or error handlers. In a real project, the service must pull actor/tenant from the verified security context, maintain an idempotency ledger, and handle errors and authorization properly—never let controllers or Swagger UI substitute for those checks.
 
-Hợp đồng nên nêu rõ `201` kèm `Location`, retry cùng key/payload, trường hợp key bị tái dùng cho payload khác (có thể là `422` nếu sản phẩm chọn), và response `application/problem+json`. Springdoc **không tự suy ra tất cả những nghiệp vụ này** từ method signature; cần annotation bổ sung hoặc customizer thích hợp.
+The contract should also spell out `201` with `Location`, retries with the same key/payload, reusing a key with a different payload (possibly `422` if chosen by the product), and `application/problem+json` responses. Springdoc **cannot infer all these rules** from method signatures; add annotations or appropriate customizers.
 
-### 5.4. Mã trạng thái và response không thành công
+### 5.4. Status Codes and Non-Success Responses
 
-Kiểm tra status **thực tế** như 201/202/204/409, không mặc định 200. `@ApiResponse` chỉ tạo tài liệu: nếu service ném exception không được map, runtime vẫn trả 500. Lỗi nên có schema `ProblemDetail`/`application/problem+json` theo hợp đồng, không chỉ mô tả “Bad Request”.
+Verify **actual** statuses like 201/202/204/409 instead of defaulting to 200. `@ApiResponse` only writes documentation: if a service throws an unmapped exception, runtime still returns 500. Errors should carry a `ProblemDetail`/`application/problem+json` schema per contract, not just a "Bad Request" label.
 
-## 6. Những phần springdoc sinh được và những phần phải kiểm tra thủ công
+## 6. What Springdoc Can Generate vs. What Requires Manual Review
 
-| Thành phần hợp đồng | Springdoc thường suy được từ | Phần vẫn cần tác giả API làm rõ |
+| Contract Element | Springdoc Commonly Infers From | What API Authors Must Still Clarify |
 |---|---|---|
-| URI và method | `@RequestMapping`, `@GetMapping`, `@PostMapping` | Resource modeling, lifecycle và business semantics |
-| Query/path/header parameters | Controller signature, `@RequestParam`, `@PathVariable` | Default thật, sort/filter whitelist, giới hạn, đặc tả lỗi |
-| JSON schema | DTO/record, Jackson, Bean Validation, `@Schema` | Nullability, polymorphism, kiểu tiền, định dạng thời gian, dữ liệu ẩn |
-| Response status | Return type, annotation `@ApiResponse`, `@ResponseStatus` | Điều kiện chính xác của 201/202/204/409/412/429, body lỗi |
-| Auth mechanism | `@SecurityScheme`, `@SecurityRequirement` | Runtime authentication/authorization, tenant/owner/role policy |
-| Pagination | Pageable/converter, các parameter tự định nghĩa | Stable sort, cursor opaque, replay/filter consistency |
-| Idempotency | Header được chú thích | Scope, fingerprint, TTL, retry, replay outcome |
-| Async jobs và file upload | Mapping/body/content type được khai báo | Polling, status state-machine, scan/approval, file limits |
+| URI and method | `@RequestMapping`, `@GetMapping`, `@PostMapping` | Resource modeling, lifecycle, business semantics |
+| Query/path/header parameters | Controller signature, `@RequestParam`, `@PathVariable` | Real defaults, sort/filter allowlists, bounds, error specs |
+| JSON schema | DTOs/records, Jackson, Bean Validation, `@Schema` | Nullability, polymorphism, money types, date formats, hidden data |
+| Response status | Return type, `@ApiResponse`, `@ResponseStatus` | Exact conditions for 201/202/204/409/412/429, error bodies |
+| Auth mechanism | `@SecurityScheme`, `@SecurityRequirement` | Runtime authn/authz, tenant/owner/role policies |
+| Pagination | `Pageable`/converters, custom parameters | Stable sort, opaque cursors, replay/filter consistency |
+| Idempotency | Annotated headers | Scope, fingerprint, TTL, retries, replay outcomes |
+| Async jobs and uploads | Declared mappings/bodies/content types | Polling, state machines, scanning/approval, file limits |
 
-Trong spec sinh ra, kiểm tra `paths./v1/orders.post` có `parameters` (Idempotency-Key), `requestBody` (CreateOrderRequest), `responses.201` và `security: [{bearerAuth: []}]`. **Security scheme** trong `components.securitySchemes` và **operation security requirement** là hai thành phần khác nhau; chỉ khai báo bearerAuth trong components **chưa khiến mọi operation yêu cầu token**.
+In the generated spec, verify `paths./v1/orders.post` has `parameters` (`Idempotency-Key`), `requestBody` (`CreateOrderRequest`), `responses.201`, and `security: [{bearerAuth: []}]`. **Security schemes** in `components.securitySchemes` and **operation security requirements** are separate constructs; declaring `bearerAuth` in components alone **does not make operations require tokens**.
 
-### 6.1. OpenAPI 3.0 và 3.1 không cùng schema semantics
+### 6.1. OpenAPI 3.0 and 3.1 Have Different Schema Semantics
 
-Đặc tả OpenAPI 3.1 đồng bộ hơn với JSON Schema hiện đại; ví dụ một field có thể mô tả null bằng:
+OpenAPI 3.1 aligns closer with modern JSON Schema; for instance, nullable strings are written:
 
 ~~~yaml
 type:
@@ -349,23 +349,23 @@ type:
   - "null"
 ~~~
 
-OpenAPI 3.0 thường dùng `nullable: true`. Không nên biến JSON Schema 3.1 thành 3.0 bằng cách thay mỗi dòng `openapi: 3.1.0` thành `openapi: 3.0.3`. Nếu đối tác hoặc công cụ codegen chưa hỗ trợ OpenAPI 3.1 đầy đủ, có thể chọn đầu ra 3.0 qua cấu hình **nếu phiên bản springdoc hỗ trợ**, nhưng phải **validate đặc tả được sinh và test client generator thực tế**.
+OpenAPI 3.0 commonly uses `nullable: true`. Never convert 3.1 JSON Schema into 3.0 merely by changing `openapi: 3.1.0` to `openapi: 3.0.3`. If partners or codegen tools lack full 3.1 support, configure 3.0 output **if supported by your springdoc version**, then **validate the generated spec and test the actual client generator**.
 
-### 6.2. Bean Validation không tự đại diện mọi quy tắc nghiệp vụ
+### 6.2. Bean Validation Does Not Express Every Business Rule
 
-`@NotBlank`/`@Min` mô tả ràng buộc đơn giản, không tự bảo vệ hạn mức tổ chức, quyền duyệt hay giỏ đã checkout. Các quy tắc nghiệp vụ cần response code, mô tả và test riêng.
+`@NotBlank`/`@Min` describe simple constraints and do not enforce org quotas, approval rights, or checked-out carts. Business rules require dedicated response codes, documentation, and tests.
 
-### 6.3. Không làm lộ model nội bộ qua tài liệu
+### 6.3. Never Expose Internal Models in Documentation
 
-Dùng **DTO công khai**, không xuất JPA entity có password hash hay field nội bộ. `@Schema(hidden = true)` chỉ ẩn field **trong tài liệu**, không chặn serialization; `@Hidden` chỉ ẩn operation khỏi spec, không chặn truy cập endpoint. Bảo mật ở runtime vẫn bắt buộc.
+Use **public DTOs**, never exposing JPA entities with password hashes or internal fields. `@Schema(hidden = true)` only hides fields **in documentation**, not during serialization; `@Hidden` only hides operations from the spec, not from HTTP access. Runtime security remains mandatory.
 
-## 7. Bảo mật Swagger UI và endpoint tài liệu
+## 7. Securing Swagger UI and Documentation Endpoints
 
-Tài liệu có thể tiết lộ cấu trúc API và field nội bộ. Phân loại rõ **public**, **partner** và **internal-only**.
+Documentation can reveal API structure and internal fields. Classify clearly into **public**, **partner**, and **internal-only**.
 
-### 7.1. Tách môi trường local khỏi production
+### 7.1. Separating Local Environments from Production
 
-Một lựa chọn phổ biến: cho truy cập tài liệu trên **local/dev**, không phát UI/spec qua public production:
+A common pattern allows doc access in **local/dev** while disabling UI/specs on public production:
 
 ~~~yaml
 # application-prod.yml
@@ -376,11 +376,11 @@ springdoc:
     enabled: false
 ~~~
 
-Hai switch **độc lập**: tắt UI không tắt `/v3/api-docs`. Nếu phải công bố tài liệu ở production, dùng gateway/portal có quyền riêng hoặc publish artifact đã kiểm tra.
+The two switches are **independent**: disabling UI does not disable `/v3/api-docs`. If docs must be published in production, serve them through an authenticated gateway/portal or publish verified static artifacts.
 
-### 7.2. Spring Security cho môi trường phát tài liệu
+### 7.2. Spring Security for Doc-Serving Environments
 
-Trong local/dev **đã được giới hạn mạng**, có thể cho phép truy cập các resource tài liệu và yêu cầu xác thực với endpoint nghiệp vụ:
+In a **network-restricted** local/dev setup, you can permit doc resources while requiring authentication on business endpoints:
 
 ~~~java
 @Configuration
@@ -404,39 +404,39 @@ class LocalSecurityConfig {
 }
 ~~~
 
-Đây là **cấu hình minh họa cho profile local**; cần import và cấu hình Resource Server/JWT đầy đủ, đồng thời có SecurityFilterChain phù hợp ở những profile khác. Không copy `permitAll` cho docs vào production nếu chính sách yêu cầu bảo vệ tài liệu. Với ứng dụng dùng session/cookie thay vì bearer stateless, cần thiết kế **CSRF và session security** đúng với loại client; springdoc không tự cấu hình các phần này.
+This is an **illustrative config for the `local` profile**; supply imports and full Resource Server/JWT config, plus appropriate `SecurityFilterChain` beans for other profiles. Never copy `permitAll` for docs into production if policy requires protecting docs. For session/cookie apps instead of stateless Bearer auth, design **CSRF and session security** suited to the client; springdoc does not configure those.
 
-Nút `Authorize` chỉ hỗ trợ `Try it out`; **không bảo vệ UI/spec**. Server/gateway phải kiểm soát quyền đọc tài liệu **và** quyền gọi API.
+The `Authorize` button only assists `Try it out`; **it does not protect UI/specs**. Servers/gateways must enforce both doc read permissions **and** API invocation permissions.
 
-### 7.3. Reverse proxy, context path và browser security
+### 7.3. Reverse Proxies, Context Paths, and Browser Security
 
-Với `server.servlet.context-path=/shop`, URL docs/UI thêm tiền tố `/shop`. Chỉ tin forwarded headers từ **proxy tin cậy**. Giới hạn CORS, không nhập token production vào Swagger UI không đáng tin và cẩn thận với `Try it out` trên POST có side effect.
+With `server.servlet.context-path=/shop`, doc/UI URLs gain the `/shop` prefix. Only trust forwarded headers from **trusted proxies**. Restrict CORS, never paste production tokens into untrusted Swagger UIs, and be cautious with `Try it out` on side-effecting POSTs.
 
-## 8. Chẩn đoán sự cố do sai phiên bản hoặc cấu hình
+## 8. Diagnosing Version and Configuration Failures
 
-| Triệu chứng | Nguyên nhân cần kiểm tra trước | Cách xác minh/sửa |
+| Symptom | Root Cause to Check First | Verification / Fix |
 |---|---|---|
-| Startup lỗi `NoSuchMethodError` / `NoClassDefFoundError` liên quan Spring hoặc swagger | Nhánh springdoc không hợp Boot, dependency transitives bị trộn | Đối chiếu ma trận, kiểm tra dependency tree, loại version ép tay không phù hợp |
-| Boot 3.x nhưng dùng springdoc 3.x | Nhầm major thư viện với OpenAPI 3 | Chuyển về springdoc **2.x** phù hợp Boot minor |
-| Boot 4.x nhưng dùng springdoc 2.x | Spring Framework/Boot API không cùng thế hệ | Dùng springdoc **3.x** phù hợp Boot minor |
-| `GET /v3/api-docs` trả 404 | Chưa có starter, docs bị tắt, context path/custom path | Kiểm tra dependency và property, request đúng base URL |
-| Docs trả 401/403 | Security filter/gateway chặn | Kiểm tra policy docs, không tắt authentication bừa |
-| Swagger UI hiển thị HTML nhưng “Failed to load API definition” | JSON docs trả lỗi, UI fetch sai URL/path, CORS hoặc proxy | Mở network tab và gọi trực tiếp `/v3/api-docs` |
-| JSON docs trả 500 | Converter, schema introspection, version mismatch hoặc cấu hình đặc thù | Đọc server stack trace, kiểm tra bản springdoc/Boot và converter |
-| Path parameter hiện không đúng tên | Java thiếu metadata tên parameter hoặc mapping chưa rõ | Compile với `-parameters`, kiểm tra `@PathVariable("id")` |
-| Endpoint không xuất hiện trong spec | `packages-to-scan` / `paths-to-match`, `@Hidden`, profile/conditional bean | Xem endpoint runtime và filter tài liệu |
-| UI mở sai scheme/host sau proxy | Context path và forwarding không nhất quán | Kiểm tra trusted proxy, `Forwarded` headers và UI config URL |
-| Spec chạy nhưng client generate sai nullable/type | Khác biệt OpenAPI 3.0/3.1, codegen chưa hỗ trợ | Validate schema và chạy codegen/contract test có kiểm soát |
+| Startup `NoSuchMethodError` / `NoClassDefFoundError` on Spring or Swagger | springdoc branch mismatches Boot, mixed transitive deps | Check compatibility matrix, inspect dependency tree, drop bad manual overrides |
+| Boot 3.x using springdoc 3.x | Confused library major with OpenAPI 3 | Switch to springdoc **2.x** matching Boot minor |
+| Boot 4.x using springdoc 2.x | Spring Framework/Boot APIs belong to different generation | Use springdoc **3.x** matching Boot minor |
+| `GET /v3/api-docs` returns 404 | Missing starter, docs disabled, context path/custom path | Check dependencies and properties, hit right base URL |
+| Docs return 401/403 | Security filter/gateway blocks access | Check docs policy; never blindly disable authentication |
+| Swagger UI loads HTML but "Failed to load API definition" | JSON docs errored, UI fetches wrong URL/path, CORS, or proxy | Open network tab and call `/v3/api-docs` directly |
+| JSON docs return 500 | Converters, schema introspection, version mismatch, custom config | Read server stack trace, check springdoc/Boot versions and converters |
+| Path parameter shows wrong name | Java lacks parameter-name metadata or ambiguous mapping | Compile with `-parameters`, check `@PathVariable("id")` |
+| Endpoint missing from spec | `packages-to-scan` / `paths-to-match`, `@Hidden`, profile/conditional beans | Check runtime endpoints and doc filters |
+| UI uses wrong scheme/host behind proxy | Inconsistent context path and forwarding | Check trusted proxy, `Forwarded` headers, UI config URL |
+| Spec runs but generated client gets nullable/type wrong | OpenAPI 3.0 vs. 3.1 differences, unsupported codegen | Validate schemas and run controlled codegen/contract tests |
 
-### 8.1. Đừng sửa lỗi bằng cách thêm nhiều jar vào classpath
+### 8.1. Do Not "Fix" Classpath Errors by Adding Random JARs
 
-Nếu `/v3/api-docs` trả 500, thêm `swagger-core` hoặc `swagger-annotations` bản bất kỳ để “đủ class” có thể tạo ra mâu thuẫn runtime mới. Hãy xác định **một ma trận version nhất quán**, kiểm tra dependencies do starter kéo về và tìm nơi nào **BOM hoặc dependency override** đang ép phiên bản khác.
+If `/v3/api-docs` returns 500, adding arbitrary versions of `swagger-core` or `swagger-annotations` just to "supply classes" often introduces new runtime conflicts. Establish **one consistent version matrix**, inspect dependencies pulled by the starter, and locate any **BOM or dependency override** forcing another version.
 
-Một trình tự chẩn đoán tốt là: xác định Boot version → xác định springdoc starter/version → in dependency tree → gọi JSON docs trực tiếp → đọc stack trace → tạo integration test tối thiểu. Chỉ khi biết nguyên nhân mới override một dependency, kèm test để tránh tái phát.
+A solid diagnostic sequence: identify Boot version → identify springdoc starter/version → print dependency tree → call JSON docs directly → read stack trace → build a minimal integration test. Override a dependency only after identifying the root cause, and keep a regression test.
 
-### 8.2. Parameter discovery trên Spring Boot 3.2+
+### 8.2. Parameter Discovery on Spring Boot 3.2+
 
-Tài liệu springdoc ghi nhận sự thay đổi trong **parameter name discovery** từ Spring Boot 3.2. Với Java, nên biên dịch có metadata `-parameters`. Ví dụ Maven:
+Springdoc documentation notes changes in **parameter name discovery** starting in Spring Boot 3.2. For Java, compile with `-parameters` metadata. Maven example:
 
 ~~~xml
 <plugin>
@@ -448,7 +448,7 @@ Tài liệu springdoc ghi nhận sự thay đổi trong **parameter name discove
 </plugin>
 ~~~
 
-Hoặc Gradle:
+Or Gradle:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -456,18 +456,18 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Đồng thời khai báo tên `@PathVariable("orderId")` / `@RequestParam("page")` tường minh khi giúp code dễ đọc. Nếu tài liệu thiếu parameter, đừng kết luận ngay rằng springdoc sai phiên bản: kiểm tra cả annotation, compiler metadata và filter paths.
+Also declare explicit names like `@PathVariable("orderId")` / `@RequestParam("page")` when it improves readability. If parameters vanish from docs, do not immediately blame the springdoc version—check annotations, compiler metadata, and path filters together.
 
-## 9. Kiểm thử hợp đồng và nâng cấp có kiểm soát
+## 9. Contract Testing and Controlled Upgrades
 
-Đừng dừng ở việc **Swagger UI mở được**. Một regression có thể âm thầm đổi `required`, media type, security requirement, field nullable hoặc response status khiến SDK đối tác hỏng dù Java build thành công.
+Do not stop at **Swagger UI opening cleanly**. A regression can quietly alter `required`, media types, security requirements, nullable fields, or response statuses, breaking partner SDKs while Java builds stay green.
 
-### 9.1. Kiểm thử spec thực sự do ứng dụng sinh
+### 9.1. Testing the Spec Actually Generated by the Application
 
 ~~~java
 @SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles("local") // Profile local bật API docs
+@ActiveProfiles("local") // Local profile enables API docs
 class OpenApiContractTest {
     @Autowired MockMvc mvc;
 
@@ -492,58 +492,58 @@ class OpenApiContractTest {
 }
 ~~~
 
-Đoạn code cần import JUnit/MockMvc/jsonPath và ứng dụng mẫu; `@ActiveProfiles("local")` giả định local security cho phép đọc docs. Nếu sản phẩm dùng một policy khác, test phải gửi credential thích hợp. Không ép giá trị `openapi` luôn là `3.1.0` nếu dự án cho phép cấu hình 3.0.
+This snippet needs JUnit/MockMvc/`jsonPath` imports and the sample application; `@ActiveProfiles("local")` assumes `local` security allows reading docs. If your product uses another policy, supply proper credentials in tests. Avoid asserting `openapi` must always equal `3.1.0` if the project allows 3.0 output configuration.
 
-**Bộ test tối thiểu khi đổi springdoc hoặc Boot:**
+**Minimum test suite when changing springdoc or Boot:**
 
-| Ca | Xác minh |
+| Case | Verification |
 |---|---|
-| V01 | Ứng dụng khởi động, `/v3/api-docs` trả JSON hợp lệ |
-| V02 | Mọi public operation quan trọng vẫn có path, method, request/response schema |
-| V03 | 201/202/204, 400/401/403/409 và Problem Details đúng hợp đồng |
-| V04 | Security scheme **và** security requirement xuất hiện đúng operation |
-| V05 | `required`, enum, nullable, `format`, constraints và content type không trôi ngoài dự kiến |
-| V06 | UI tải schema thành công qua context path/proxy, nếu được bật |
-| V07 | API runtime vẫn từ chối thiếu quyền, không phụ thuộc việc operation được ẩn trong spec |
-| V08 | Production không công bố UI/docs ngoài chính sách; không rò DTO nội bộ |
+| V01 | Application starts; `/v3/api-docs` returns valid JSON |
+| V02 | Every critical public operation keeps its path, method, request/response schemas |
+| V03 | 201/202/204, 400/401/403/409, and Problem Details match the contract |
+| V04 | Both security scheme **and** security requirements appear on the right operations |
+| V05 | `required`, enums, nullability, `format`, constraints, and content types do not drift |
+| V06 | UI loads schemas cleanly through context paths/proxies if enabled |
+| V07 | Runtime API still rejects unauthorized callers regardless of hidden operations in specs |
+| V08 | Production never exposes UI/docs outside policy; no internal DTOs leaked |
 
-Lưu một **bản spec đã được duyệt**, chạy OpenAPI validator/linter, rồi dùng **semantic diff** để phát hiện thay đổi breaking; đặc biệt hữu ích trước khi phát hành SDK. Test `/v3/api-docs` là **integration test**; unit test controller không thay thế được việc kiểm tra các converter, auto-configuration và classpath thật.
+Save an **approved baseline spec**, run an OpenAPI validator/linter, and use **semantic diffing** to catch breaking changes—especially valuable before releasing SDKs. Testing `/v3/api-docs` is an **integration test**; controller unit tests cannot verify converters, auto-configuration, and the real classpath.
 
-### 9.2. Quy trình nâng Spring Boot mà không làm lệch hợp đồng
+### 9.2. Upgrading Spring Boot Without Breaking Contracts
 
-Khi nâng Boot 3.5 → 4.1: xác nhận yêu cầu JDK/framework → đổi springdoc **2.x → 3.x** tương ứng → đối chiếu migration notes → kiểm tra dependency tree → chạy test OpenAPI/security → so sánh spec trước/sau → thử Swagger UI và client SDK. Nếu fail, **không chỉ quay lại bằng cách đổi springdoc version** mà bỏ qua các thay đổi Boot/Security/serialization đã được nâng cùng lúc.
+When upgrading Boot 3.5 → 4.1: verify JDK/framework requirements → switch springdoc **2.x → 3.x** accordingly → review migration notes → inspect dependency tree → run OpenAPI/security tests → diff specs before/after → verify Swagger UI and client SDKs. If something fails, **do not simply roll back the springdoc version alone** while ignoring Boot/Security/serialization upgrades made alongside it.
 
-## 10. Bài tập lựa chọn phiên bản và xử lý sự cố
+## 10. Version Selection and Troubleshooting Exercises
 
-**Tình huống A:** một dự án dùng **Spring Boot 3.5.x** với `springdoc-openapi-starter-webmvc-ui:3.2.0`. Khi truy cập `/v3/api-docs` nhận 500; người phát triển định đổi `springdoc.api-docs.version` từ OpenAPI 3.1 sang 3.0.
+**Scenario A:** a **Spring Boot 3.5.x** project uses `springdoc-openapi-starter-webmvc-ui:3.2.0`. Hitting `/v3/api-docs` returns 500; a developer plans to switch `springdoc.api-docs.version` from OpenAPI 3.1 to 3.0.
 
-**Trả lời:** phải sửa **nhánh springdoc 3.x → 2.x**, chọn phiên bản đã kiểm thử với Boot 3.5 như **2.10.0**. Đổi phiên bản đặc tả OpenAPI **không sửa** vấn đề tương thích framework. Sau đó kiểm tra dependency tree, startup và spec.
+**Answer:** fix the **springdoc branch from 3.x → 2.x**, selecting a version tested with Boot 3.5 such as **2.10.0**. Changing the OpenAPI specification version **does not fix** framework incompatibility. Then inspect the dependency tree, startup logs, and generated spec.
 
-**Tình huống B:** dự án **Spring Boot 4.1.x** muốn dùng Swagger UI và `/v3/api-docs`. Hãy chọn dependency.
+**Scenario B:** a **Spring Boot 4.1.x** project wants Swagger UI and `/v3/api-docs`. Choose the dependency.
 
-**Trả lời:** với Spring MVC dùng `org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0` theo ma trận đang được công bố; với WebFlux chọn artifact `-webflux-ui` cùng nhánh/phiên bản. Nếu chỉ cần JSON/YAML, chọn starter `-api`. Kiểm tra lại bản patch phù hợp lúc triển khai.
+**Answer:** for Spring MVC, use `org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0` per the published matrix; for WebFlux, pick `-webflux-ui` on the same branch/version. If only JSON/YAML is needed, choose the `-api` starter. Re-verify the right patch version at implementation time.
 
-**Tình huống C:** Swagger UI hiển thị nhưng không tải spec; request trong browser trả 403 cho `/v3/api-docs`.
+**Scenario C:** Swagger UI renders, yet fails to load the spec; browser requests to `/v3/api-docs` get 403.
 
-**Trả lời:** kiểm tra SecurityFilterChain/gateway, quyền đọc docs, context path và cookie/token. Đừng thêm `permitAll("/**")` để “sửa nhanh”; nó có thể mở cả các endpoint nghiệp vụ. Cấp quyền có chủ đích cho tài liệu hoặc tắt UI ở môi trường không cho phép.
+**Answer:** check `SecurityFilterChain`/gateway rules, doc read permissions, context path, and cookies/tokens. Never add `permitAll("/**")` as a "quick fix"; that can expose business endpoints. Grant deliberate permissions for docs or disable UI in restricted environments.
 
-**Tình huống D:** Springdoc sinh đủ path POST nhưng thiếu response 409 và không thể hiện tenant permission. Phải thay phiên bản springdoc?
+**Scenario D:** Springdoc generates the POST path cleanly, yet omits 409 responses and does not reflect tenant permissions. Should we change the springdoc version?
 
-**Trả lời:** chưa đủ cơ sở. Thêm `@ApiResponse(409)`, mô tả Problem Details và policy nghiệp vụ; test hành vi thật. Authorization theo tenant **phải được thực thi trong service**, không chỉ mô tả ở OpenAPI.
+**Answer:** Not enough reason to switch versions. Add `@ApiResponse(409)`, document Problem Details and business policies, and test real behavior. Tenant authorization **must be enforced in the service**, not merely documented in OpenAPI.
 
-## 11. Checklist phát hành
+## 11. Release Checklist
 
-- [ ] Đã xác định **Boot major/minor**, web stack MVC/WebFlux và JDK của ứng dụng.
-- [ ] Chọn đúng **springdoc 2.x cho Boot 3 / 3.x cho Boot 4**, đối chiếu matrix và patch hiện hành.
-- [ ] Dùng starter `-api` hoặc `-ui` đúng nhu cầu, không trộn jar cũ/v1/Springfox không cần thiết.
-- [ ] `/v3/api-docs` sinh JSON/YAML hợp lệ; Swagger UI tải được nếu bật.
-- [ ] Spec phản ánh URI, method, DTO, validation, media type và **HTTP status thực**.
-- [ ] Đã mô tả bearer/OAuth2 **trên operation**, không nhầm với runtime Spring Security.
-- [ ] Đã mô tả các quy tắc không suy được tự động: tenant ACL, cursor, idempotency, async workflow.
-- [ ] Docs/UI được kiểm soát theo môi trường; thông tin nội bộ không bị public do mặc định.
-- [ ] Kiểm tra context path/proxy, `-parameters` và các converter nếu tài liệu thiếu hoặc lỗi 500.
-- [ ] Có integration test spec, test runtime security và diff contract trước khi nâng phiên bản.
+- [ ] Identified **Boot major/minor**, MVC/WebFlux stack, and app JDK.
+- [ ] Selected **springdoc 2.x for Boot 3 / 3.x for Boot 4**, verified against the current matrix and patches.
+- [ ] Used `-api` or `-ui` starter as needed without mixing legacy/v1/Springfox JARs.
+- [ ] `/v3/api-docs` emits valid JSON/YAML; Swagger UI loads when enabled.
+- [ ] Spec reflects URIs, methods, DTOs, validation, media types, and **actual HTTP statuses**.
+- [ ] Documented bearer/OAuth2 **per operation** without confusing it with Spring Security runtime enforcement.
+- [ ] Documented rules that cannot be inferred automatically: tenant ACLs, cursors, idempotency, async workflows.
+- [ ] Docs/UI gated per environment; internal details never exposed by default.
+- [ ] Checked context path/proxies, `-parameters`, and converters if docs are missing fields or returning 500.
+- [ ] Spec integration tests, runtime security tests, and contract diffs run before version upgrades.
 
-**Tài liệu chính thức:** [springdoc v2 cho Boot 3](https://springdoc.org/v2/), [springdoc 3.x cho Boot 4](https://springdoc.org/), [Getting started v2](https://springdoc.org/v2/getting-started.html), [Migration v1 → v2](https://springdoc.org/v2/migrating-from-springdoc-v1.html), [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0), [Springdoc properties v2](https://springdoc.org/v2/properties.html).
+**Official references:** [springdoc v2 for Boot 3](https://springdoc.org/v2/), [springdoc 3.x for Boot 4](https://springdoc.org/), [Getting started v2](https://springdoc.org/v2/getting-started.html), [Migration v1 → v2](https://springdoc.org/v2/migrating-from-springdoc-v1.html), [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0), [Springdoc properties v2](https://springdoc.org/v2/properties.html).
 
-**Kết luận:** chọn springdoc theo **phiên bản Spring Boot và web stack trước**, rồi mới chọn UI/API starter và phiên bản OpenAPI được sinh. Một hợp đồng đáng tin cần **endpoint docs chạy được, schema đúng nghiệp vụ, bảo mật thực thi và kiểm thử phát hiện drift** — không chỉ một trang Swagger UI đẹp.
+**Conclusion:** choose springdoc based on **Spring Boot version and web stack first**, then select the UI/API starter and emitted OpenAPI version. A trustworthy contract requires **working doc endpoints, business-accurate schemas, enforced security, and drift-catching tests**—not merely a pretty Swagger UI page.

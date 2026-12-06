@@ -1,67 +1,67 @@
-# Điều tiết hai chiều trong request-channel
+# Bidirectional Flow Control in Request-Channel
 
-## Bối cảnh: cả hai phía đều có thể phát dữ liệu
+## Context: Both Sides Can Emit Data
 
-RSocket hỗ trợ request-channel để client và server trao đổi nhiều payload theo cả hai hướng trong cùng một interaction. Ví dụ, ứng dụng điều khiển robot gửi lệnh di chuyển liên tục trong khi server trả trạng thái vị trí; client gửi yêu cầu theo dõi thiết bị và server phát cảnh báo; hoặc một phiên cộng tác realtime trao đổi thao tác từ cả hai phía.
+RSocket supports request-channel so a client and server can exchange multiple payloads in both directions within a single interaction. For example, a robot control application sends continuous movement commands while the server returns position state; a client sends device monitoring requests while the server emits alerts; or a realtime collaboration session exchanges actions from both sides.
 
-Khi cả hai bên cùng phát dữ liệu, mỗi bên vừa là producer vừa là consumer. Client có thể gửi command nhanh hơn server xử lý; đồng thời server có thể phát event nhanh hơn client hiển thị hoặc lưu trữ. Nếu chỉ điều tiết một hướng, hướng còn lại vẫn có thể tích tụ dữ liệu và làm tăng độ trễ hoặc bộ nhớ.
+When both sides emit data, each side acts as both producer and consumer. The client may send commands faster than the server can process them; at the same time, the server may emit events faster than the client can render or store them. If only one direction is throttled, the other direction can still accumulate data and increase latency or memory usage.
 
-RSocket xử lý tình huống này bằng cách quản lý nhu cầu nhận dữ liệu độc lập ở từng hướng:
+RSocket handles this by managing receiving demand independently for each direction:
 
-- **Client cấp demand cho payload server gửi về** bằng initialN trong frame mở REQUEST_CHANNEL và các frame REQUEST_N tiếp theo.
-- **Server cấp demand cho payload client gửi tiếp** bằng cách gửi REQUEST_N theo chiều ngược lại.
-- Mỗi payload được gửi theo một hướng tiêu thụ một đơn vị credit đã được cấp cho hướng đó.
-- Khi một phía không còn gửi dữ liệu, phía đó có thể hoàn tất hướng gửi bằng flag COMPLETE; requester có thể hủy toàn bộ interaction bằng CANCEL.
+- **The client grants demand for payloads sent back by the server** via initialN in the opening REQUEST_CHANNEL frame and subsequent REQUEST_N frames.
+- **The server grants demand for subsequent payloads sent by the client** by sending REQUEST_N in the opposite direction.
+- Each payload sent in a given direction consumes one unit of credit granted for that direction.
+- When one side has no more data to send, it can complete its sending direction with the COMPLETE flag; the requester can cancel the entire interaction with CANCEL.
 
-Điều tiết hai chiều giúp phối hợp tốc độ phát và tốc độ tiêu thụ ở cả client lẫn server. Để sử dụng đúng, cần xác định rõ ai đang yêu cầu dữ liệu từ ai, credit thuộc hướng nào và khi nào một hướng hoặc toàn bộ channel kết thúc.
+Bidirectional throttling coordinates emission and consumption rates across both client and server. To use it properly, be clear on who is requesting data from whom, which direction a credit belongs to, and when a single direction or the entire channel terminates.
 
-## 1. Request-channel có hai luồng dữ liệu độc lập
+## 1. Request-Channel Has Two Independent Data Streams
 
-Trong request-channel, client mở interaction bằng frame REQUEST_CHANNEL. Frame này chứa payload request đầu tiên và initialN, tức số payload response mà client sẵn sàng nhận từ server ở thời điểm bắt đầu.
+In request-channel, the client opens the interaction with a REQUEST_CHANNEL frame. This frame carries the client's first request payload and initialN, the number of response payloads the client is initially ready to receive from the server.
 
-Sau khi channel được mở:
+Once the channel is open:
 
-- Client gửi các payload tiếp theo theo demand mà server cấp.
-- Server gửi các payload response theo demand mà client cấp.
-- Mỗi hướng có bộ đếm credit riêng.
-- Hai hướng có thể hoạt động đồng thời, hoặc một hướng tạm dừng trong khi hướng còn lại vẫn tiếp tục.
+- The client sends subsequent payloads according to the demand granted by the server.
+- The server sends response payloads according to the demand granted by the client.
+- Each direction has its own credit counter.
+- Both directions can operate concurrently, or one direction can pause while the other continues.
 
-Có thể mô hình hóa channel như hai luồng một chiều chạy song song:
+A channel can be modeled as two parallel unidirectional streams:
 
 ~~~mermaid
 flowchart TB
     subgraph Up["Client → Server"]
-        C1["Client producer<br/>Command / Input"] -->|PAYLOAD| S1["Server consumer<br/>REQUEST_N do Server cấp"]
+        C1["Client producer<br/>Command / Input"] -->|PAYLOAD| S1["Server consumer<br/>REQUEST_N granted by Server"]
     end
     subgraph Down["Server → Client"]
-        S2["Server producer<br/>Event / Result"] -->|PAYLOAD| C2["Client consumer<br/>initialN / REQUEST_N do Client cấp"]
+        S2["Server producer<br/>Event / Result"] -->|PAYLOAD| C2["Client consumer<br/>initialN / REQUEST_N granted by Client"]
     end
 ~~~
 
-Điểm cần nhớ là REQUEST_N luôn được gửi từ bên muốn nhận thêm payload tới bên đang phát payload. Không có một bộ credit chung cho cả channel.
+Remember that REQUEST_N is always sent from the side wanting to receive more payloads to the side emitting payloads. There is no shared credit pool for the whole channel.
 
-### Vai trò của initialN
+### Role of initialN
 
-initialN nằm trong frame REQUEST_CHANNEL do client khởi tạo. Nó cấp nhu cầu ban đầu cho hướng server → client. Ví dụ client đặt initialN = 5, server có thể phát tối đa năm payload response trước khi cần client cấp thêm demand.
+initialN resides in the client-initiated REQUEST_CHANNEL frame. It grants initial demand for the server → client direction. For instance, if the client sets initialN = 5, the server can emit up to five response payloads before needing additional demand from the client.
 
-Payload mở đầu của client được mang trực tiếp trong REQUEST_CHANNEL. Sau payload mở đầu, các payload client gửi tiếp phải tuân theo demand mà server cấp qua REQUEST_N.
+The client's opening payload is carried directly in REQUEST_CHANNEL. After that opening payload, subsequent payloads sent by the client must obey demand granted by the server via REQUEST_N.
 
-### Vai trò của REQUEST_N trong channel
+### Role of REQUEST_N in a Channel
 
-Sau khi channel mở, bên nhận có thể gửi REQUEST_N(N) để cấp thêm N payload cho peer gửi về. Trong request-channel, cả hai bên đều có thể gửi REQUEST_N, nhưng mỗi frame điều tiết hướng ngược lại với bên gửi frame:
+Once the channel is open, a receiver can send REQUEST_N(N) to grant N more payloads for the peer to send back. In request-channel, either side can send REQUEST_N, and each frame regulates the direction opposite to the frame's sender:
 
-| Frame được gửi bởi | Hướng payload được cấp thêm credit | Ý nghĩa |
+| Frame sent by | Direction granted credit | Meaning |
 |---|---|---|
-| Client gửi REQUEST_N(N) | Server → Client | Client muốn nhận thêm N response/event |
-| Server gửi REQUEST_N(N) | Client → Server | Server muốn nhận thêm N command/input |
+| Client sends REQUEST_N(N) | Server → Client | Client wants to receive N more responses/events |
+| Server sends REQUEST_N(N) | Client → Server | Server wants to receive N more commands/inputs |
 
-REQUEST_N cấp thêm nhu cầu, không đặt lại tổng credit. Nếu client đã cấp 4 credit, server đã gửi 3 payload, sau đó client gửi REQUEST_N(2), server có thể gửi thêm tối đa 3 payload nữa trước khi cần demand tiếp theo.
+REQUEST_N adds demand; it does not reset total credit. If the client granted 4 credits, the server sent 3 payloads, and then the client sends REQUEST_N(2), the server can send up to 3 more payloads before needing further demand.
 
-## 2. Luồng điều tiết hai chiều
+## 2. Bidirectional Throttling Flow
 
-Giả sử client điều khiển một thiết bị. Client gửi command MOVE, SET_SPEED, STOP; server trả các event POSITION_CHANGED, SPEED_UPDATED và COMMAND_REJECTED.
+Suppose a client controls a device. The client sends commands MOVE, SET_SPEED, and STOP; the server returns events POSITION_CHANGED, SPEED_UPDATED, and COMMAND_REJECTED.
 
-Client mở channel với initialN = 2, nghĩa là client ban đầu sẵn sàng nhận hai event. Payload đầu tiên là command MOVE. Server nhận command này, sau đó cấp thêm ba credit để nhận các command tiếp theo. Khi client xử lý xong hai event đầu tiên, nó cấp thêm hai credit cho server.
+The client opens the channel with initialN = 2, meaning the client is initially ready to receive two events. The first payload is the MOVE command. The server receives this command and then grants three credits to receive subsequent commands. When the client finishes processing the first two events, it grants two more credits to the server.
 
 ~~~mermaid
 sequenceDiagram
@@ -78,59 +78,59 @@ sequenceDiagram
     S-->>C: PAYLOAD STOPPED
 ~~~
 
-Đọc luồng theo hai hướng:
+Reading the flow in both directions:
 
-1. Client cấp hai credit ban đầu cho server qua initialN.
-2. Server gửi REQUEST_N(3) để client có thể gửi thêm ba command sau payload mở đầu.
-3. Server phát tối đa hai event theo demand ban đầu của client.
-4. Khi cần nhận thêm event, client gửi REQUEST_N(2).
-5. Server có thể gửi thêm hai event; đồng thời hai bên vẫn quản lý credit độc lập ở hướng còn lại.
+1. The client grants two initial credits to the server via initialN.
+2. The server sends REQUEST_N(3) so the client can send up to three more commands after the opening payload.
+3. The server emits up to two events under the client's initial demand.
+4. When ready to receive more events, the client sends REQUEST_N(2).
+5. The server can send two more events; meanwhile, both sides still manage credit independently in the other direction.
 
-Một phía hết credit không làm channel tự động dừng. Nó chỉ phải chờ bên nhận cấp thêm demand ở hướng đó. Hướng ngược lại vẫn có thể tiếp tục nếu còn credit.
+One side running out of credit does not automatically stop the channel. It simply must wait for the receiver to grant more demand in that direction. The opposite direction can still proceed if credit remains.
 
-### Theo dõi credit riêng cho từng hướng
+### Tracking Credit Separately for Each Direction
 
-Có thể dùng bảng trạng thái để theo dõi ví dụ trên:
+A state table can trace the example above:
 
-| Thời điểm | Credit Client → Server | Credit Server → Client |
+| Point in time | Client → Server credit | Server → Client credit |
 |---|---:|---:|
-| Mở channel | Payload mở đầu được gửi trong REQUEST_CHANNEL | 2 từ initialN |
-| Server cấp thêm nhu cầu | 3 cho các command tiếp theo | 2 |
-| Client gửi SET_SPEED | Còn 2 | 2 |
-| Client gửi STOP | Còn 1 | 2 |
-| Server gửi hai event | 1 | Còn 0 |
-| Client gửi REQUEST_N(2) | 1 | Tăng lên 2 |
+| Open channel | Opening payload sent in REQUEST_CHANNEL | 2 from initialN |
+| Server grants more demand | 3 for subsequent commands | 2 |
+| Client sends SET_SPEED | 2 remaining | 2 |
+| Client sends STOP | 1 remaining | 2 |
+| Server sends two events | 1 | 0 remaining |
+| Client sends REQUEST_N(2) | 1 | Increases to 2 |
 
-Các con số trong bảng chỉ minh họa một thời điểm trong luồng. Trong implementation thực tế, runtime quản lý demand và các frame; ứng dụng thường làm việc với Flux, Subscription và các toán tử Reactor thay vì tự duy trì bộ đếm.
+The numbers in the table illustrate one snapshot in the flow. In actual implementations, the runtime manages demand and frames; applications typically work with Flux, Subscription, and Reactor operators rather than maintaining counters by hand.
 
-## 3. Vì sao phải điều tiết độc lập hai hướng?
+## 3. Why Must Both Directions Be Throttled Independently?
 
-Tốc độ phát và khả năng tiêu thụ của client/server có thể khác nhau theo từng hướng. Ví dụ, một ứng dụng gửi lệnh với tốc độ 200 command/giây, trong khi server chỉ xử lý an toàn 50 command/giây. Server cần kiểm soát số command được gửi đến.
+Client/server production rates and consumption capacities can differ by direction. For example, an application sends commands at 200 commands/second, while the server can only safely process 50 commands/second. The server must control how many commands are sent to it.
 
-Ở chiều ngược lại, server có thể phát 1.000 event/giây trong khi client chỉ ghi được 300 event/giây. Client cần điều tiết số event server phát về.
+In the opposite direction, the server might emit 1,000 events/second while the client can only persist 300 events/second. The client must throttle how many events the server emits back.
 
-Nếu chỉ điều tiết chiều client → server, server vẫn có thể làm quá tải client bằng response. Nếu chỉ điều tiết chiều server → client, client vẫn có thể gửi quá nhiều command làm quá tải server.
+If only client → server is throttled, the server can still overwhelm the client with responses. If only server → client is throttled, the client can still send too many commands and overload the server.
 
-| Hướng | Producer | Consumer | Rủi ro khi không điều tiết | Bên cấp demand |
+| Direction | Producer | Consumer | Risk if unthrottled | Demand grantor |
 |---|---|---|---|---|
-| Client → Server | Client | Server | Server quá tải, command queue tăng | Server |
-| Server → Client | Server | Client | Client chậm, response buffer tăng | Client |
+| Client → Server | Client | Server | Server overload, growing command queue | Server |
+| Server → Client | Server | Client | Slow client, growing response buffer | Client |
 
-Flow control không có nghĩa hai phía phải phát cùng tốc độ. Nó giúp mỗi consumer thông báo khả năng tiếp nhận của mình, để producer điều chỉnh theo demand tương ứng.
+Flow control does not mean both sides must emit at the same speed. It lets each consumer communicate its capacity to receive, so the producer adjusts to the corresponding demand.
 
-### Backpressure không phải rate limit
+### Backpressure Is Not a Rate Limit
 
-REQUEST_N cấp số lượng payload mà peer được phép gửi theo nhu cầu. Nó không trực tiếp giới hạn số payload mỗi giây hoặc số byte mỗi giây.
+REQUEST_N grants the number of payloads a peer is allowed to send on demand. It does not directly limit payloads per second or bytes per second.
 
-Ví dụ, client cấp 100 credit. Server có thể gửi 100 payload rất nhanh nếu nguồn dữ liệu sẵn sàng. Nếu muốn giới hạn 100 command/giây, ứng dụng cần thêm rate limiter hoặc cơ chế điều tiết theo thời gian.
+For example, a client grants 100 credits. The server can send 100 payloads very rapidly if the data source is ready. To enforce a limit of 100 commands/second, the application needs an additional rate limiter or time-based throttling mechanism.
 
-Tương tự, một payload có thể rất lớn. Flow control theo số payload không thay thế giới hạn kích thước payload, dung lượng buffer hoặc băng thông.
+Similarly, a single payload can be very large. Payload-count flow control does not replace payload size limits, buffer capacities, or bandwidth limits.
 
-## 4. Điều gì xảy ra khi một hướng hết credit?
+## 4. What Happens When One Direction Runs Out of Credit?
 
-Giả sử server đã gửi hết số response mà client yêu cầu. Server phải dừng phát thêm payload theo hướng server → client cho đến khi nhận được REQUEST_N mới từ client.
+Suppose the server has sent all the responses requested by the client. The server must stop emitting payloads in the server → client direction until it receives a new REQUEST_N from the client.
 
-Trong lúc đó, client vẫn có thể gửi command nếu server đã cấp đủ credit ở hướng client → server. Hai hướng độc lập nên channel không bị khóa toàn bộ chỉ vì một phía đang chờ demand.
+Meanwhile, the client can still send commands if the server has granted sufficient credit in the client → server direction. Because the two directions are independent, the channel is not wholly deadlocked simply because one side is waiting for demand.
 
 ~~~mermaid
 sequenceDiagram
@@ -139,43 +139,43 @@ sequenceDiagram
     C->>S: REQUEST_CHANNEL(initialN=1, START)
     S->>C: REQUEST_N(N=2)
     S-->>C: PAYLOAD STATUS_1
-    Note over S,C: Server đã gửi hết credit response
+    Note over S,C: Server exhausted response credit
     C->>S: PAYLOAD COMMAND_1
     C->>S: PAYLOAD COMMAND_2
-    Note over C,S: Client vẫn gửi theo credit server đã cấp
+    Note over C,S: Client still sends under server-granted credit
     S-->>C: PAYLOAD STATUS_2
-    Note over S,C: Payload này cần credit mới từ client
+    Note over S,C: This payload requires fresh credit from client
     C->>S: REQUEST_N(N=1)
     S-->>C: PAYLOAD STATUS_3
 ~~~
 
-Khi không có credit, producer không được tự ý gửi thêm payload theo hướng đó. Nếu producer tiếp tục tạo dữ liệu từ nguồn nóng, ứng dụng cần đảm bảo dữ liệu không tích tụ trong một hàng đợi không giới hạn trước khi được phép gửi.
+When credit is zero, the producer must not send additional payloads in that direction. If the producer keeps generating data from a hot source, the application must ensure data does not accumulate in an unbounded queue before being allowed to send.
 
-### Không cấp thêm demand có thể là một quyết định có chủ đích
+### Withholding Demand Can Be Intentional
 
-Consumer có thể tạm thời không cấp thêm demand khi đang bận xử lý. Điều đó tạo một khoảng dừng tự nhiên ở hướng tương ứng.
+A consumer can temporarily refrain from granting additional demand while busy processing. That creates a natural pause in the corresponding direction.
 
-Tuy nhiên, không cấp demand khác với hủy channel:
+However, withholding demand differs from canceling the channel:
 
-- Không cấp demand: channel còn hoạt động; producer chờ.
-- Gửi REQUEST_N: cho phép producer gửi thêm payload.
-- Hoàn tất hướng gửi: phía gửi thông báo không còn payload tiếp theo.
-- Hủy interaction: requester kết thúc toàn bộ channel.
+- Withholding demand: the channel remains active; the producer waits.
+- Sending REQUEST_N: permits the producer to send more payloads.
+- Completing the sending direction: the sender signals no further payloads will follow.
+- Canceling the interaction: the requester terminates the entire channel.
 
-Nếu client không còn quan tâm đến phiên điều khiển, cần hủy interaction hoặc kết thúc theo hợp đồng; giữ channel mở nhưng không bao giờ cấp demand có thể giữ connection state và tài nguyên lâu hơn cần thiết.
+If the client is no longer interested in the control session, it should cancel the interaction or close per contract; keeping a channel open while never granting demand can hold connection state and resources longer than necessary.
 
-## 5. Half-close: kết thúc một hướng nhưng giữ hướng còn lại
+## 5. Half-Close: Closing One Direction While Keeping the Other
 
-Request-channel hỗ trợ hai hướng dữ liệu có vòng đời riêng. Một phía có thể kết thúc việc gửi payload của mình mà vẫn tiếp tục nhận dữ liệu từ peer. Đây thường được gọi là **half-close**.
+Request-channel supports two data directions with separate lifecycles. One side can finish sending its payloads while continuing to receive data from the peer. This is commonly called **half-close**.
 
-Trong RSocket, phía gửi dùng flag COMPLETE trên PAYLOAD để báo rằng nó không gửi thêm payload ở hướng đó. Nếu frame cuối vẫn mang dữ liệu, frame có thể mang cả NEXT và COMPLETE. COMPLETE là flag trên PAYLOAD, không phải một frame độc lập.
+In RSocket, the sending side uses the COMPLETE flag on PAYLOAD to signal it will send no more payloads in that direction. If the final frame still carries data, it can carry both NEXT and COMPLETE. COMPLETE is a flag on PAYLOAD, not a standalone frame.
 
-Ví dụ client đã gửi xong command nhưng vẫn muốn nhận các event xử lý còn lại:
+Example where the client finishes sending commands yet still wants to receive remaining processing events:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
-    participant S as Server
+    participant S as RSocket Server
     C->>S: REQUEST_CHANNEL(initialN=3, START)
     S->>C: REQUEST_N(N=2)
     C->>S: PAYLOAD SET_SPEED
@@ -184,44 +184,44 @@ sequenceDiagram
     S-->>C: PAYLOAD COMMAND_ACCEPTED
     S-->>C: PAYLOAD DEVICE_STOPPED
     S-->>C: PAYLOAD COMPLETE
-    Note over C,S: Cả hai hướng đã hoàn tất
+    Note over C,S: Both directions completed
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Client gửi COMPLETE để kết thúc hướng command.
-- Server vẫn có thể gửi các event còn lại theo demand client đã cấp.
-- Khi server gửi COMPLETE ở hướng response, cả hai hướng đã đóng và channel kết thúc bình thường.
+- The client sends COMPLETE to close the command direction.
+- The server can still send remaining events under client-granted demand.
+- When the server sends COMPLETE in the response direction, both directions are closed and the channel terminates normally.
 
-### Half-close khác CANCEL
+### Half-Close vs. CANCEL
 
-| Tín hiệu | Phạm vi | Kết quả |
+| Signal | Scope | Outcome |
 |---|---|---|
-| COMPLETE trên PAYLOAD | Hướng gửi của peer phát frame | Peer đó không gửi thêm payload; hướng nhận vẫn có thể hoạt động |
-| CANCEL | Toàn bộ interaction | Requester hủy channel, không tiếp tục trao đổi trên stream |
-| ERROR | Toàn bộ interaction | Interaction kết thúc do lỗi |
+| COMPLETE on PAYLOAD | Sending direction of the frame's peer | That peer sends no more payloads; the receiving direction can remain active |
+| CANCEL | Entire interaction | Requester cancels the channel; no further exchange on the stream |
+| ERROR | Entire interaction | Interaction terminates with an error |
 
-Nếu client chỉ gửi hết command nhưng vẫn cần nhận kết quả, hãy hoàn tất publisher đầu vào của client. Không hủy subscription nhận response vì thao tác đó có thể hủy toàn bộ channel.
+If the client has only finished sending commands but still needs to receive results, complete the client's input publisher. Do not cancel the response-receiving subscription, as that can cancel the entire channel.
 
-## 6. Ánh xạ flow control vào Reactor và Spring RSocket
+## 6. Mapping Flow Control to Reactor and Spring RSocket
 
-Trong ứng dụng Spring, developer thường không tự tạo frame REQUEST_N. RSocket runtime ánh xạ demand của Reactive Streams thành initialN hoặc REQUEST_N ở cấp giao thức.
+In Spring applications, developers typically do not construct REQUEST_N frames directly. The RSocket runtime maps Reactive Streams demand into protocol-level initialN or REQUEST_N.
 
-Ở phía client:
+On the client side:
 
-- Publisher commands cung cấp payload đi từ client tới server.
-- Subscriber của events thể hiện số response client sẵn sàng nhận.
-- Khi subscriber cần thêm phần tử, demand được truyền qua runtime về server.
-- Khi publisher command hoàn tất, client đóng hướng gửi command nhưng vẫn có thể nhận event.
+- The commands Publisher supplies payloads going from client to server.
+- The events Subscriber expresses how many responses the client is ready to receive.
+- When the subscriber needs more items, demand is propagated through the runtime to the server.
+- When the commands Publisher completes, the client closes the command-sending direction while still able to receive events.
 
-Ở phía server:
+On the server side:
 
-- Tham số Flux<DeviceCommand> nhận luồng command từ client.
-- Các toán tử downstream thể hiện demand đối với luồng command.
-- Publisher Flux<DeviceEvent> tạo response/event cho client.
-- Demand của client điều tiết số event server có thể phát.
+- The Flux<DeviceCommand> parameter receives the command stream from the client.
+- Downstream operators express demand on the command stream.
+- The returned Flux<DeviceEvent> Publisher produces responses/events for the client.
+- Client demand throttles how many events the server can emit.
 
-### Server xử lý tuần tự command
+### Server Processing Commands Sequentially
 
 ~~~java
 @Controller
@@ -242,7 +242,7 @@ class DeviceChannelController {
 }
 ~~~
 
-concatMap xử lý publisher con tuần tự theo thứ tự command nhận vào. Tham số prefetch bằng 1 hạn chế số phần tử được yêu cầu trước từ upstream, giúp demand bám sát khả năng xử lý tuần tự hơn. Nếu nghiệp vụ cho phép xử lý nhiều command đồng thời, có thể dùng flatMap với giới hạn concurrency:
+concatMap processes inner publishers sequentially in the order commands arrive. A prefetch parameter of 1 restricts how many items are pre-requested from upstream, keeping demand closely aligned with sequential processing capacity. If business logic permits processing multiple commands concurrently, flatMap with a concurrency limit can be used:
 
 ~~~java
 @MessageMapping("device.telemetry-control")
@@ -253,9 +253,9 @@ Flux<DeviceEvent> control(Flux<DeviceCommand> commands) {
 }
 ~~~
 
-Tham số 8 giới hạn số publisher con được xử lý đồng thời trong toán tử. Đây là giới hạn concurrency ở pipeline ứng dụng, không phải giá trị credit cố định của giao thức RSocket. Chọn concurrency theo giới hạn database, thiết bị, downstream và yêu cầu thứ tự.
+The parameter 8 caps how many inner publishers are processed concurrently inside the operator. This is a concurrency limit in the application pipeline, not a fixed RSocket protocol credit value. Choose concurrency according to database, device, downstream limits, and ordering requirements.
 
-### Client gửi command và nhận event
+### Client Sending Commands and Receiving Events
 
 ~~~java
 Flux<DeviceCommand> commands = commandSource();
@@ -272,71 +272,71 @@ Disposable subscription = events.subscribe(
 );
 ~~~
 
-Khi events được subscribe, client mở request-channel. commands là nguồn payload đi lên; events là luồng response đi xuống. Demand của subscriber điều tiết response từ server; demand mà server cấp cho inbound command điều tiết payload client gửi tiếp.
+When events is subscribed to, the client opens the request-channel. commands is the outbound payload source; events is the inbound response stream. Subscriber demand regulates responses from the server; demand granted by the server for inbound commands regulates subsequent payloads sent by the client.
 
-Nếu command source hoàn tất tự nhiên, client ngừng gửi command và vẫn có thể nhận các event server phát ra. Nếu người dùng muốn dừng toàn bộ phiên, hủy subscription response:
+If the command source completes naturally, the client stops sending commands and can still receive events emitted by the server. If the user wants to stop the entire session, dispose the response subscription:
 
 ~~~java
 subscription.dispose();
 ~~~
 
-Hủy subscription này phát tín hiệu cancellation upstream và runtime có thể gửi CANCEL để kết thúc interaction. Nó khác với việc chỉ hoàn tất commands.
+Disposing this subscription propagates a cancellation signal upstream and the runtime can send CANCEL to end the interaction. This differs from merely completing commands.
 
-## 7. Nguồn phát nóng và chính sách buffer
+## 7. Hot Sources and Buffer Policies
 
-Flow control hoạt động tốt nhất khi producer có thể phản ứng với demand. Một Flux từ database reactive hoặc một pipeline Reactor có thể truyền backpressure ngược về nguồn.
+Flow control works best when the producer can respond to demand. A Flux backed by a reactive database or Reactor pipeline can propagate backpressure back to the source.
 
-Nhưng một số nguồn phát nóng không thể giảm tốc, ví dụ callback từ SDK thiết bị, listener hệ điều hành hoặc một message source không hỗ trợ demand. Khi nguồn này phát nhanh hơn channel gửi được, ứng dụng phải quyết định cách xử lý phần dữ liệu dư.
+However, some hot sources cannot slow down—such as device SDK callbacks, OS listeners, or a message source that does not support demand. When such a source emits faster than the channel can send, the application must decide how to handle excess data.
 
-Một số chính sách thường gặp:
+Common policies:
 
-| Chính sách | Hành vi | Khi phù hợp |
+| Policy | Behavior | When Appropriate |
 |---|---|---|
-| Buffer có giới hạn | Giữ tối đa N payload, quá giới hạn phải xử lý overflow | Cần giữ thứ tự và có thể chịu một lượng burst nhỏ |
-| Drop | Bỏ payload không thể xử lý ngay | Dữ liệu telemetry trung gian có thể mất |
-| Latest | Chỉ giữ giá trị mới nhất | Dashboard cần trạng thái hiện tại |
-| Sample/window | Gộp hoặc lấy mẫu theo khoảng thời gian | Dữ liệu tốc độ cao dùng để hiển thị hoặc phân tích |
-| Persist | Ghi dữ liệu vào log/store để xử lý sau | Sự kiện cần độ bền và không được bỏ |
+| Bounded buffer | Hold at most N payloads; beyond limit handle overflow | Need to preserve order and can tolerate small bursts |
+| Drop | Discard payloads that cannot be processed immediately | Intermediate telemetry data that can be lost |
+| Latest | Retain only the latest value | Dashboards needing current state |
+| Sample/window | Aggregate or sample over a time interval | High-rate data for display or analytics |
+| Persist | Write data to log/store for later processing | Events requiring durability that must not be dropped |
 
-Ví dụ, dashboard nhiệt độ có thể chỉ cần giá trị mới nhất. Nhưng lệnh thanh toán hoặc command điều khiển có tác dụng một lần không nên bị drop tùy tiện.
+For example, a temperature dashboard may only need the latest value. However, payment instructions or one-shot control commands should not be arbitrarily dropped.
 
-Nếu dùng buffer, phải đặt giới hạn và định nghĩa hành vi khi buffer đầy. Buffer không giới hạn có thể làm bộ nhớ tăng liên tục dù RSocket đã có flow control trên đường truyền.
+If using a buffer, set a limit and define behavior when full. An unbounded buffer can cause memory to grow continuously despite RSocket flow control on the wire.
 
-### Flow control và rate limiting cần kết hợp
+### Flow Control and Rate Limiting Must Be Combined
 
-Một channel có thể có credit lớn và producer có thể phát nhanh trong thời gian ngắn. Nếu cần bảo vệ downstream theo số request mỗi giây, hãy thêm rate limiter ở tầng ứng dụng.
+A channel may hold large credit and a producer may emit rapidly in short bursts. If downstream needs protection by requests per second, add an application-layer rate limiter.
 
-Cần tách ba giới hạn:
+Keep three limits distinct:
 
-- **Demand/credit:** số payload consumer sẵn sàng nhận.
-- **Concurrency:** số thao tác xử lý đồng thời.
-- **Rate limit:** số thao tác trong một khoảng thời gian.
+- **Demand/credit:** how many payloads a consumer is ready to receive.
+- **Concurrency:** how many operations are processing concurrently.
+- **Rate limit:** how many operations occur within a time window.
 
-Ba cơ chế này bổ trợ nhau. Chỉ đặt concurrency không giới hạn số request theo thời gian; chỉ đặt rate limit không kiểm soát kích thước buffer; chỉ dùng credit không giới hạn byte hoặc chi phí xử lý của mỗi payload.
+These three mechanisms complement each other. Setting only concurrency does not cap requests over time; setting only a rate limit does not control buffer size; using only credit does not limit bytes or processing cost per payload.
 
-## 8. Lỗi, timeout và cancellation trong channel
+## 8. Errors, Timeouts, and Cancellation in a Channel
 
-Một channel có thể tồn tại lâu và mang dữ liệu hai chiều, vì vậy cần quy định rõ hành vi khi lỗi xảy ra ở từng phía.
+A channel can stay open for a long time and carry bidirectional data, so define clear behavior when errors occur on either side.
 
-### Lỗi xử lý command
+### Command Processing Errors
 
-Nếu server không xử lý được một command, có thể chọn:
+If the server fails to process a command, it can choose to:
 
-- Phát một DeviceEvent nghiệp vụ như COMMAND_REJECTED rồi tiếp tục channel.
-- Kết thúc toàn bộ interaction bằng lỗi nếu channel không thể tiếp tục an toàn.
-- Ghi nhận lỗi của riêng command, nếu hợp đồng cho phép xử lý độc lập từng command.
+- Emit a business DeviceEvent such as COMMAND_REJECTED and continue the channel.
+- Terminate the entire interaction with an error if the channel cannot safely continue.
+- Record an error per individual command, if the contract allows independent per-command handling.
 
-Không biến mọi lỗi command thành lỗi toàn channel nếu các command sau vẫn có thể xử lý an toàn. Ngược lại, không nuốt lỗi nghiêm trọng khiến client tưởng command đã thành công.
+Do not turn every command error into a channel-wide error if subsequent commands can still be handled safely. Conversely, do not swallow critical errors and leave the client thinking the command succeeded.
 
-### Timeout
+### Timeouts
 
-Timeout có thể được áp dụng cho từng command hoặc cho toàn bộ phiên. Timeout của một command không nhất thiết phải kết thúc channel nếu service có thể trả event lỗi cho command đó và tiếp tục nhận command tiếp theo.
+Timeouts can be applied per command or to the entire session. A single command timeout does not necessarily have to terminate the channel if the service can return an error event for that command and continue accepting subsequent commands.
 
-Một phiên điều khiển kéo dài cần có idle timeout hoặc session deadline để giải phóng tài nguyên khi client biến mất mà không đóng channel đúng cách.
+Long-lived control sessions need an idle timeout or session deadline to release resources when a client disappears without properly closing the channel.
 
 ### Cancellation
 
-Khi requester hủy channel, server cần truyền cancellation tới publisher command và các công việc upstream có liên quan. Những tác vụ đang thực hiện cần được thiết kế để dừng an toàn hoặc có cơ chế idempotency nếu chúng không thể dừng ngay.
+When the requester cancels a channel, the server must propagate cancellation to the command publisher and related upstream work. In-progress tasks should be designed to stop safely or use idempotency mechanisms if they cannot stop immediately.
 
 ~~~java
 @MessageMapping("device.control")
@@ -348,61 +348,61 @@ Flux<DeviceEvent> control(Flux<DeviceCommand> commands) {
 }
 ~~~
 
-doOnCancel giúp quan sát việc hủy; doFinally quan sát complete, error hoặc cancel. Nếu nguồn giữ tài nguyên như socket thiết bị, cursor hoặc subscription tới broker, hãy giải phóng chúng khi publisher kết thúc.
+doOnCancel helps observe cancellation; doFinally observes complete, error, or cancel. If the source holds resources such as device sockets, cursors, or broker subscriptions, release them when the publisher terminates.
 
-## 9. Bảo vệ channel khi một phía gửi quá nhanh
+## 9. Protecting the Channel When One Side Sends Too Fast
 
-Điều tiết luồng là một phần của bảo vệ tài nguyên. Với một channel nhiều command, server nên kết hợp demand với các giới hạn nghiệp vụ:
+Flow control is one part of resource protection. For a high-command channel, the server should combine demand with business limits:
 
-- Xác thực và phân quyền từng channel theo thiết bị hoặc tenant.
-- Giới hạn số channel đồng thời trên mỗi client.
-- Giới hạn kích thước payload và loại command được phép.
-- Giới hạn concurrency của handler.
-- Đặt giới hạn buffer và chính sách overflow.
-- Đặt timeout cho command và idle timeout cho channel.
-- Theo dõi số payload nhận/gửi, demand, độ trễ xử lý và cancellation.
-- Không cho client tự tăng tải bằng cách mở vô hạn channel mới.
+- Authenticate and authorize each channel per device or tenant.
+- Limit concurrent channels per client.
+- Restrict payload sizes and allowed command types.
+- Cap handler concurrency.
+- Set buffer limits and overflow policies.
+- Set per-command timeouts and channel idle timeouts.
+- Monitor payloads received/sent, demand, processing latency, and cancellations.
+- Prevent clients from amplifying load by opening unlimited new channels.
 
-Ở phía client cũng cần bảo vệ giao diện và bộ nhớ. Nếu server gửi event nhanh hơn khả năng hiển thị, client có thể gộp cập nhật hoặc chỉ hiển thị trạng thái mới nhất nếu nghiệp vụ cho phép.
+The client side must also protect its UI and memory. If the server emits events faster than rendering capacity, the client can coalesce updates or display only the latest state if business logic permits.
 
-### Quan sát demand và độ trễ
+### Observing Demand and Latency
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-| Metric | Điều cần phát hiện |
+| Metric | What to detect |
 |---|---|
-| Channel đang hoạt động | Số phiên hai chiều hiện tại |
-| Payload command nhận được | Tốc độ gửi từ client |
-| Payload event phát ra | Tốc độ gửi từ server |
-| Thời gian xử lý command | Handler hoặc dependency đang chậm |
-| Số publisher con đang chạy | Mức concurrency thực tế |
-| Buffer depth/overflow | Nguồn phát nhanh hơn consumer |
-| Số lần cancel/timeout | Client rời phiên hoặc kết nối không ổn định |
-| Payload bị drop | Mức mất dữ liệu theo chính sách |
+| Active channels | Current count of bidirectional sessions |
+| Command payloads received | Client sending rate |
+| Event payloads emitted | Server sending rate |
+| Command processing time | Slow handler or dependency |
+| Running inner publishers | Actual concurrency level |
+| Buffer depth/overflow | Source emitting faster than consumer |
+| Cancel/timeout counts | Clients leaving sessions or unstable connections |
+| Dropped payloads | Data loss level under policy |
 
-Không nên chỉ theo dõi tổng số frame. Cần phân biệt hướng gửi và route để biết bên nào đang chậm.
+Do not monitor only total frame counts. Separate direction and route to identify which side is slow.
 
-## 10. Kiểm thử điều tiết hai chiều
+## 10. Testing Bidirectional Flow Control
 
-Kiểm thử request-channel cần xác nhận cả hai hướng có thể tiến triển độc lập và không gửi vượt quá demand đã cấp.
+Request-channel tests must verify that both directions can progress independently and do not send beyond granted demand.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Client mở channel với initialN = 2 | Server chỉ phát tối đa hai response payload trước khi có demand thêm |
-| Server chưa cấp demand cho command tiếp theo | Client không gửi thêm payload vượt quá nhu cầu |
-| Client gửi REQUEST_N(3) | Server được phép gửi thêm tối đa ba payload response |
-| Server gửi REQUEST_N(4) | Client được phép gửi thêm tối đa bốn command sau payload mở đầu |
-| Hết credit ở hướng server → client | Server chờ; hướng client → server vẫn có thể hoạt động nếu còn credit |
-| Hết credit ở hướng client → server | Client chờ; server vẫn có thể gửi response nếu còn credit |
-| Client half-close command input | Server vẫn có thể gửi các response còn lại |
-| Client cancel channel | Cả interaction kết thúc và công việc liên quan nhận cancellation |
-| Nguồn nóng phát vượt khả năng gửi | Chính sách buffer/drop/latest hoạt động đúng giới hạn |
-| Handler xử lý tuần tự | Thứ tự command được bảo toàn |
-| Handler xử lý đồng thời | Concurrency không vượt giới hạn và thứ tự được kiểm tra theo hợp đồng |
+| Client opens channel with initialN = 2 | Server emits at most two response payloads before additional demand |
+| Server has not yet granted demand for next command | Client does not send payloads beyond demand |
+| Client sends REQUEST_N(3) | Server is allowed to send up to three more response payloads |
+| Server sends REQUEST_N(4) | Client is allowed to send up to four more commands after the opening payload |
+| Credit exhausted in server → client direction | Server waits; client → server direction can still proceed if credit remains |
+| Credit exhausted in client → server direction | Client waits; server can still send responses if credit remains |
+| Client half-closes command input | Server can still send remaining responses |
+| Client cancels channel | Entire interaction ends and related work receives cancellation |
+| Hot source emits beyond sending capacity | Buffer/drop/latest policy enforces bounds properly |
+| Handler processes sequentially | Command ordering is preserved |
+| Handler processes concurrently | Concurrency stays within limit and ordering matches contract |
 
-### Kiểm thử handler bằng StepVerifier
+### Testing Handlers with StepVerifier
 
-Có thể kiểm tra thứ tự xử lý command ở tầng service/controller:
+Command processing order can be tested at the service/controller layer:
 
 ~~~java
 @Test
@@ -423,43 +423,43 @@ void processesCommandsInOrder() {
 }
 ~~~
 
-Test này xác nhận pipeline phát event theo thứ tự khi service trả một publisher cho mỗi command. Nó chưa kiểm tra frame flow control thực tế.
+This test verifies the pipeline emits events in order when the service returns one publisher per command. It does not yet test actual wire flow-control frames.
 
-### Kiểm thử integration với RSocket
+### Integration Testing with RSocket
 
-Với RSocket integration test, nên dùng client/server thật trong test để kiểm tra:
+For RSocket integration tests, use a real client/server in tests to verify:
 
-1. Client mở request-channel và gửi payload đầu tiên.
-2. Server chỉ nhận payload tiếp theo sau khi có demand phù hợp.
-3. Client điều tiết số response server gửi bằng initialN và REQUEST_N.
-4. Server điều tiết số command client gửi bằng REQUEST_N.
-5. Một hướng hết credit không làm dừng hướng còn lại.
-6. Half-close một hướng vẫn cho phép nhận payload ở hướng còn lại.
-7. CANCEL kết thúc toàn bộ channel và giải phóng publisher.
-8. Buffer và giới hạn concurrency giữ đúng chính sách khi tải tăng.
+1. Client opens request-channel and sends the first payload.
+2. Server receives subsequent payloads only after appropriate demand is granted.
+3. Client regulates server response count via initialN and REQUEST_N.
+4. Server regulates client command count via REQUEST_N.
+5. One direction running out of credit does not stall the other direction.
+6. Half-closing one direction still allows receiving payloads in the remaining direction.
+7. CANCEL terminates the entire channel and disposes publishers.
+8. Buffers and concurrency limits enforce policies under rising load.
 
-Các test protocol-level có thể cần subscriber điều khiển demand thủ công để quan sát việc cấp thêm request(n). Với ứng dụng Spring thông thường, runtime quản lý frame; hãy kiểm tra hành vi qua subscription, số payload nhận được và cancellation thay vì tự tạo frame trong controller.
+Protocol-level tests may need a subscriber controlling demand manually to observe incremental request(n) grants. In standard Spring applications, the runtime manages frames; test behavior via subscriptions, received payload counts, and cancellation rather than manually crafting frames in controllers.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | Fix |
 |---|---|---|
-| Nghĩ initialN điều tiết cả hai hướng | Một hướng không được kiểm soát đúng | Nhớ initialN trong REQUEST_CHANNEL cấp response demand từ server về client |
-| Chỉ client gửi REQUEST_N | Server có thể nhận command vượt khả năng xử lý | Server cũng phải cấp demand cho client |
-| Dùng chung một credit counter | Hai hướng ảnh hưởng lẫn nhau | Theo dõi demand riêng cho từng hướng |
-| Gửi payload khi hết credit | Vi phạm flow control | Chờ REQUEST_N từ consumer |
-| Coi REQUEST_N là giới hạn payload theo byte | Payload lớn vẫn gây áp lực bộ nhớ | Giới hạn kích thước payload riêng |
-| Dùng flatMap không giới hạn cho command | Quá nhiều thao tác chạy đồng thời, khó giữ thứ tự | concatMap hoặc flatMap có concurrency |
-| Dùng buffer không giới hạn cho nguồn nóng | Bộ nhớ tăng liên tục khi consumer chậm | Buffer có giới hạn và chính sách overflow |
-| Dùng CANCEL khi chỉ muốn ngừng gửi command | Mất luôn response còn cần nhận | Hoàn tất publisher command để half-close |
-| Coi COMPLETE là hủy toàn channel | Mất khả năng nhận dữ liệu ở hướng còn lại | COMPLETE chỉ đóng hướng gửi của phía đó |
-| Không giải phóng tài nguyên khi cancel | Handler hoặc subscription tiếp tục chạy | Propagate cancellation và đóng tài nguyên |
-| Xem backpressure là rate limit | Burst traffic vẫn có thể gây tải lớn | Kết hợp credit, concurrency và rate limit |
+| Thinking initialN regulates both directions | One direction is improperly controlled | Remember initialN in REQUEST_CHANNEL grants server-to-client response demand |
+| Only the client sends REQUEST_N | Server may receive commands beyond processing capacity | Server must also grant demand to client |
+| Sharing a single credit counter | Both directions interfere with each other | Track demand independently per direction |
+| Sending payloads with zero credit | Violates flow control | Wait for REQUEST_N from consumer |
+| Treating REQUEST_N as a byte payload limit | Large payloads still cause memory pressure | Bound payload size separately |
+| Using unbounded flatMap for commands | Too many concurrent operations, hard to preserve order | concatMap or bounded-concurrency flatMap |
+| Using unbounded buffer for hot sources | Memory grows continuously when consumer is slow | Bounded buffer and overflow policy |
+| Using CANCEL when only wanting to stop sending commands | Loses responses still needed | Complete the command publisher to half-close |
+| Treating COMPLETE as canceling the entire channel | Loses ability to receive data in the other direction | COMPLETE closes only that side's sending direction |
+| Not releasing resources on cancel | Handlers or subscriptions keep running | Propagate cancellation and close resources |
+| Treating backpressure as a rate limit | Burst traffic can still cause heavy load | Combine credit, concurrency, and rate limits |
 
-## Kết luận
+## Conclusion
 
-Request-channel là interaction hai chiều, nên flow control phải được hiểu như hai cơ chế demand độc lập. Client dùng initialN và REQUEST_N để điều tiết payload server gửi về; server dùng REQUEST_N để điều tiết payload client gửi tiếp. Mỗi hướng tiêu thụ credit riêng và có thể tạm dừng mà không buộc hướng còn lại dừng theo.
+Request-channel is a bidirectional interaction, so flow control must be understood as two independent demand mechanisms. The client uses initialN and REQUEST_N to regulate payloads sent back by the server; the server uses REQUEST_N to regulate subsequent payloads sent by the client. Each direction consumes its own credit and can pause without forcing the other direction to stop.
 
-Khi triển khai bằng Spring và Reactor, demand của Subscription được RSocket runtime ánh xạ thành flow control ở cấp giao thức. Hãy chọn concatMap khi cần giữ thứ tự, giới hạn concurrency khi xử lý song song, đặt buffer có giới hạn cho nguồn nóng và phân biệt half-close bằng COMPLETE với hủy toàn interaction bằng CANCEL.
+When implementing with Spring and Reactor, Subscription demand is mapped by the RSocket runtime into protocol-level flow control. Choose concatMap when order must be preserved, bound concurrency when processing in parallel, place bounded buffers on hot sources, and distinguish half-closing via COMPLETE from canceling the whole interaction via CANCEL.
 
-Một channel realtime ổn định cần quản lý cả hai hướng: nhu cầu nhận, tốc độ phát, kích thước payload, concurrency, timeout, cancellation và quyền truy cập.
+A resilient realtime channel requires managing both directions: reception demand, emission rate, payload size, concurrency, timeouts, cancellation, and access control.

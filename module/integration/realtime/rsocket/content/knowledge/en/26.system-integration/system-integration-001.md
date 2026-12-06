@@ -1,22 +1,22 @@
-# Chọn ranh giới dùng RSocket trong kiến trúc nhiều dịch vụ
+# Choosing RSocket Boundaries in a Multi-Service Architecture
 
-Trong kiến trúc nhiều dịch vụ, RSocket phù hợp ở những ranh giới cần trao đổi realtime, tương tác hai chiều hoặc truyền dữ liệu theo luồng với backpressure. Tuy nhiên, không nên chọn RSocket chỉ vì hệ thống đang dùng Spring Boot hoặc vì một giao tiếp có tần suất cao. Ranh giới dịch vụ trước hết phải phản ánh quyền sở hữu nghiệp vụ và dữ liệu; sau đó mới chọn giao thức phù hợp với yêu cầu latency, streaming, độ bền thông điệp, khả năng phục hồi và vận hành.
+In a multi-service architecture, RSocket fits boundaries that require real-time communication, bidirectional interaction, or streaming data with backpressure. However, you should not choose RSocket simply because a system uses Spring Boot or because an interaction has high frequency. Service boundaries must first reflect business and data ownership; only then should you choose the protocol that matches requirements for latency, streaming, message durability, resilience, and operations.
 
-RSocket cung cấp request-response, fire-and-forget, request-stream và request-channel trên một kết nối có thể multiplex nhiều stream. Điều này hữu ích cho các tương tác realtime giữa service, nhưng RSocket không tự biến một request thành message bền vững, không cung cấp transaction xuyên nhiều service và không thay thế event broker khi cần lưu trữ, replay hoặc consumer độc lập. Thiết kế tốt thường phối hợp RSocket với HTTP/gRPC và message broker, mỗi công nghệ ở ranh giới mà nó giải quyết tốt.
+RSocket provides request-response, fire-and-forget, request-stream, and request-channel over a connection that can multiplex many streams. This is useful for real-time interactions between services, but RSocket does not automatically turn a request into a durable message, provide cross-service transactions, or replace an event broker when storage, replay, or independent consumers are needed. Good designs often combine RSocket with HTTP/gRPC and message brokers, placing each technology at the boundary where it works best.
 
-## 1. Bắt đầu từ ranh giới nghiệp vụ, không bắt đầu từ giao thức
+## 1. Start from Business Boundaries, Not the Protocol
 
-Một service nên sở hữu một năng lực nghiệp vụ rõ ràng, cùng dữ liệu và quy tắc mà nó có quyền quyết định. Service khác tương tác thông qua contract công khai thay vì truy cập trực tiếp database hoặc phụ thuộc vào class nội bộ.
+A service should own a clear business capability, along with the data and rules over which it has authority. Other services interact through a public contract instead of directly accessing the database or depending on internal classes.
 
-Ví dụ trong hệ thống quản lý thiết bị:
+For example, in a device management system:
 
-- **Device Service** sở hữu đăng ký thiết bị, trạng thái và lệnh điều khiển.
-- **Telemetry Service** sở hữu dữ liệu đo, cửa sổ thời gian và luồng telemetry.
-- **Alert Service** sở hữu quy tắc cảnh báo và trạng thái cảnh báo.
-- **Notification Service** sở hữu việc gửi email, push hoặc thông báo realtime.
-- **Identity Service** cấp danh tính và quyền truy cập.
+- **Device Service** owns device registration, state, and control commands.
+- **Telemetry Service** owns measurement data, time windows, and telemetry streams.
+- **Alert Service** owns alert rules and alert state.
+- **Notification Service** owns sending emails, push notifications, or real-time notifications.
+- **Identity Service** issues identity and access permissions.
 
-Device Service có thể cung cấp route đọc trạng thái và route điều khiển. Telemetry Service có thể cung cấp stream dữ liệu. Alert Service tiêu thụ sự kiện thiết bị để tính cảnh báo. Mỗi service vẫn giữ quyền sở hữu dữ liệu của mình; việc trao đổi qua RSocket không có nghĩa các service được dùng chung repository hoặc database schema.
+Device Service can expose status-read routes and control routes. Telemetry Service can provide data streams. Alert Service consumes device events to evaluate alerts. Each service retains ownership of its own data; communicating over RSocket does not mean services may share repositories or database schemas.
 
 ```mermaid
 flowchart LR
@@ -31,75 +31,75 @@ flowchart LR
     Identity -. identity and policy .-> Device
 ```
 
-Sơ đồ minh họa các ranh giới logic. Từng đường kết nối có thể dùng RSocket, HTTP/gRPC hoặc broker tùy semantics; không bắt buộc mọi mũi tên đều dùng cùng một giao thức.
+The diagram illustrates logical boundaries. Each connection path can use RSocket, HTTP/gRPC, or a broker depending on semantics; not every arrow has to use the same protocol.
 
-## 2. Những câu hỏi cần trả lời trước khi chọn RSocket
+## 2. Questions to Answer Before Choosing RSocket
 
-Hãy xác định yêu cầu của tương tác trước khi chọn công nghệ:
+Identify the interaction requirements before choosing a technology:
 
-| Câu hỏi | Ý nghĩa đối với thiết kế |
+| Question | Design Implication |
 |---|---|
-| Có cần phản hồi ngay trong cùng tương tác không? | Request-response hoặc giao thức RPC có thể phù hợp |
-| Dữ liệu có được phát liên tục không? | Request-stream có thể phù hợp |
-| Hai phía có cùng gửi dữ liệu trong một phiên không? | Request-channel có thể phù hợp |
-| Caller có cần gửi mà không chờ response không? | Fire-and-forget chỉ phù hợp khi không cần xác nhận kết quả đồng bộ |
-| Có cần lưu message khi consumer offline không? | Cần broker hoặc durable store; không dựa vào connection RSocket đơn lẻ |
-| Consumer có cần replay từ offset không? | Cần event log/checkpoint hoặc broker hỗ trợ retention/replay |
-| Có bao nhiêu caller và stream đồng thời? | Cần tính connection, multiplexing, quota, backpressure và buffer |
-| Có cần client bên ngoài mạng nội bộ truy cập không? | Cần xem xét WebSocket, gateway, TLS, auth và network policy |
-| Team có thể vận hành connection dài hạn không? | Cần readiness, reconnect, keepalive, metrics và graceful shutdown |
+| Is an immediate response needed within the same interaction? | Request-response or an RPC protocol may fit |
+| Is data emitted continuously? | Request-stream may fit |
+| Do both sides send data within one session? | Request-channel may fit |
+| Does the caller need to send without waiting for a response? | Fire-and-forget only fits when synchronous result confirmation is not required |
+| Must messages be stored when a consumer is offline? | A broker or durable store is required; do not rely on a single RSocket connection |
+| Does the consumer need to replay from an offset? | An event log/checkpoint or a broker supporting retention/replay is required |
+| How many concurrent callers and streams are expected? | Connection count, multiplexing, quotas, backpressure, and buffers must be sized |
+| Do clients outside the internal network need access? | WebSocket, gateway, TLS, auth, and network policies must be considered |
+| Can the team operate long-lived connections? | Readiness, reconnect, keepalive, metrics, and graceful shutdown are needed |
 
-Nếu chưa rõ message có cần được lưu và xử lý khi receiver offline hay không, hãy làm rõ yêu cầu độ bền trước. Đây thường là quyết định kiến trúc quan trọng hơn việc chọn TCP hay WebSocket.
+If it is unclear whether messages must be stored and processed while the receiver is offline, clarify the durability requirement first. This is usually a more important architectural decision than choosing between TCP and WebSocket.
 
-## 3. Khi nào RSocket là lựa chọn phù hợp?
+## 3. When Is RSocket the Right Choice?
 
-RSocket thường đáng cân nhắc khi có một hoặc nhiều đặc điểm sau:
+RSocket is usually worth considering when one or more of the following characteristics hold:
 
-- Service cần stream dữ liệu liên tục từ server tới client hoặc service khác.
-- Hai phía cần trao đổi nhiều payload trong cùng một interaction, ví dụ command và phản hồi liên tục.
-- Nhiều stream có thể dùng chung một connection và cần multiplexing.
-- Consumer cần backpressure để điều tiết số payload đang nhận.
-- Tương tác cần latency thấp và có thể giữ kết nối dài hạn.
-- Cả hai phía có thể triển khai cùng contract RSocket và quản lý lifecycle connection.
+- A service needs to continuously stream data to a client or another service.
+- Both sides need to exchange multiple payloads within the same interaction, such as commands and continuous responses.
+- Multiple streams can share a single connection and require multiplexing.
+- The consumer needs backpressure to regulate how many payloads it receives.
+- The interaction requires low latency and can maintain long-lived connections.
+- Both sides can implement the same RSocket contract and manage connection lifecycles.
 
-Ví dụ phù hợp là Telemetry Service phát dữ liệu cảm biến đến Realtime Gateway; Device Service gửi trạng thái tiến trình điều khiển theo stream; hoặc một phiên điều khiển thiết bị hai chiều cần nhận lệnh và gửi telemetry trong cùng một interaction.
+Suitable examples include Telemetry Service streaming sensor data to Realtime Gateway; Device Service streaming control progress updates; or a bidirectional device control session that needs to receive commands and send telemetry within the same interaction.
 
-RSocket không tự động nhanh hơn mọi giao thức khác. Hiệu năng thực tế phụ thuộc payload, codec, kích thước message, số stream, network, runtime, TLS, scheduler và cách triển khai. Hãy benchmark với workload thực tế thay vì chọn chỉ dựa trên nhãn “reactive” hoặc “low latency”.
+RSocket is not automatically faster than every other protocol. Actual performance depends on payload, codec, message size, stream count, network, runtime, TLS, schedulers, and implementation details. Benchmark with realistic workloads instead of choosing solely based on labels like “reactive” or “low latency”.
 
-## 4. So sánh RSocket với HTTP/gRPC và message broker
+## 4. Comparing RSocket with HTTP/gRPC and Message Brokers
 
-Các công nghệ này giải quyết các nhu cầu khác nhau và có thể cùng tồn tại:
+These technologies solve different needs and can coexist:
 
-| Tiêu chí | RSocket | HTTP/REST hoặc gRPC | Message broker |
+| Criterion | RSocket | HTTP/REST or gRPC | Message Broker |
 |---|---|---|---|
-| Request-response | Có | Có | Có thể mô phỏng qua request/reply, nhưng không phải lúc nào cũng cần |
-| Server stream | Request-stream | gRPC streaming; HTTP streaming tùy stack | Consumer nhận message liên tục |
-| Hai chiều trong một interaction | Request-channel | gRPC bidirectional streaming | Hai chiều thường là các channel/topic độc lập |
-| Fire-and-forget | Có interaction riêng | Có thể trả `202 Accepted` hoặc không chờ kết quả theo thiết kế | Publish message |
-| Flow control | Reactive Streams demand trong interaction | Phụ thuộc giao thức và client/server API | Prefetch, credit hoặc consumer flow control tùy broker |
-| Lưu trữ và replay message | Không tự cung cấp durable log | Không tự cung cấp durable log | Thường là chức năng cốt lõi |
-| Consumer offline | Cần application recovery hoặc nguồn dữ liệu khác | Caller phải retry/query lại | Có thể giữ message theo retention và subscription policy |
-| Kết nối | Thường dùng connection dài hạn, multiplexed | HTTP request/response; HTTP/2 có thể multiplex | Producer/consumer kết nối tới broker |
-| Phù hợp | Realtime interaction và stream có tương tác | API phổ biến, tích hợp rộng, RPC đồng bộ | Event/task cần độ bền, replay và tách producer-consumer |
+| Request-response | Yes | Yes | Can be simulated via request/reply, though not always necessary |
+| Server stream | Request-stream | gRPC streaming; HTTP streaming depending on stack | Consumer receives messages continuously |
+| Bidirectional in one interaction | Request-channel | gRPC bidirectional streaming | Bidirectional flows are usually independent channels/topics |
+| Fire-and-forget | Dedicated interaction | Can return `202 Accepted` or not wait for result by design | Publish message |
+| Flow control | Reactive Streams demand within an interaction | Depends on protocol and client/server API | Prefetch, credits, or consumer flow control depending on broker |
+| Message storage and replay | Does not provide a durable log by itself | Does not provide a durable log by itself | Often a core capability |
+| Offline consumer | Requires application recovery or another data source | Caller must retry/re-query | Can retain messages per retention and subscription policy |
+| Connection | Typically long-lived, multiplexed connections | HTTP request/response; HTTP/2 can multiplex | Producers/consumers connect to the broker |
+| Best fit | Real-time interactions and interactive streams | Ubiquitous APIs, broad integration, synchronous RPC | Events/tasks needing durability, replay, and producer-consumer decoupling |
 
-Không nên xem bảng là bảng xếp hạng. Ví dụ gRPC bidirectional streaming cũng phù hợp cho stream hai chiều; HTTP/2 có multiplexing; broker có thể hỗ trợ latency thấp. Chọn theo contract, hệ sinh thái client, yêu cầu vận hành và semantics cần bảo đảm.
+Do not treat this table as a ranking. For instance, gRPC bidirectional streaming also fits two-way streams; HTTP/2 has multiplexing; brokers can support low latency. Choose based on contract, client ecosystem, operational requirements, and required guarantees.
 
-## 5. Chọn interaction model theo ý nghĩa nghiệp vụ
+## 5. Choosing an Interaction Model by Business Semantics
 
-Một route RSocket cần có contract xác định rõ loại interaction. Không nên để cùng một route thay đổi semantics tùy ý mà caller không biết.
+An RSocket route must have a contract that clearly defines the interaction type. Do not let the same route arbitrarily change semantics without the caller knowing.
 
-| Interaction | Dùng khi | Ví dụ route |
+| Interaction | Use when | Example routes |
 |---|---|---|
-| Request-response | Một request cần tối đa một kết quả | `devices.status`, `orders.quote` |
-| Fire-and-forget | Caller gửi một thông điệp và không cần response payload | `telemetry.ingest` cho dữ liệu best-effort |
-| Request-stream | Một request mở luồng kết quả nhiều phần tử từ server | `telemetry.watch`, `orders.track` |
-| Request-channel | Hai phía cùng gửi/nhận nhiều payload trong một interaction | `devices.control-session`, `collaboration.sync` |
+| Request-response | One request needs at most one result | `devices.status`, `orders.quote` |
+| Fire-and-forget | The caller sends a message and needs no response payload | `telemetry.ingest` for best-effort data |
+| Request-stream | One request opens a multi-element result stream from the server | `telemetry.watch`, `orders.track` |
+| Request-channel | Both sides send/receive multiple payloads in one interaction | `devices.control-session`, `collaboration.sync` |
 
-Lựa chọn cần dựa vào ngữ nghĩa, không dựa vào số lượng byte đơn thuần. Một file lớn không nhất thiết nên gửi thành một request-stream có một payload; thường nên chia thành các chunk nghiệp vụ với sequence, checksum và transfer ID. Một command cần xác nhận đã commit không nên chuyển thành fire-and-forget chỉ để giảm latency.
+The choice should be based on semantics, not raw byte count alone. A large file should not necessarily be sent as a request-stream of arbitrary payloads; it is usually better split into business chunks with sequence numbers, checksums, and a transfer ID. A command requiring commit confirmation should not be turned into fire-and-forget just to reduce latency.
 
-## 6. Request-response cho truy vấn và command có kết quả
+## 6. Request-Response for Queries and Commands with Results
 
-Request-response phù hợp khi caller cần một kết quả rõ ràng cho một thao tác. Ví dụ Gateway hỏi Device Service trạng thái thiết bị:
+Request-response fits when the caller needs a clear result for an operation. For example, Gateway queries Device Service for device status:
 
 ```java
 Mono<DeviceStatus> status = requester
@@ -108,15 +108,15 @@ Mono<DeviceStatus> status = requester
     .retrieveMono(DeviceStatus.class);
 ```
 
-Service nhận request, kiểm tra quyền, đọc dữ liệu do mình sở hữu và trả DTO. Caller có thể áp dụng timeout và xử lý lỗi theo contract.
+The receiving service validates authorization, reads the data it owns, and returns a DTO. The caller can apply timeouts and handle errors according to the contract.
 
-Với command có tác dụng phụ, response cần phân biệt ít nhất việc command được chấp nhận, đã hoàn tất hoặc bị từ chối. Nếu tác vụ dài, trả `operationId` để caller truy vấn trạng thái thay vì giữ request mở quá lâu.
+For commands with side effects, the response should at least distinguish whether the command was accepted, completed, or rejected. For long-running work, return an `operationId` so the caller can query status rather than keeping the request open too long.
 
-Timeout không chứng minh command chưa được thực hiện. Nếu server commit rồi response bị mất, retry có thể lặp tác dụng phụ. Hãy dùng idempotency key ổn định và operation state để caller retry hoặc tra cứu an toàn.
+A timeout does not prove the command was not executed. If the server commits and the response is lost, a retry may duplicate side effects. Use a stable idempotency key and operation state so the caller can safely retry or look up status.
 
-## 7. Request-stream cho dữ liệu realtime
+## 7. Request-Stream for Real-Time Data
 
-Request-stream phù hợp khi caller mở một subscription và server phát nhiều payload:
+Request-stream fits when the caller opens a subscription and the server emits multiple payloads:
 
 ```java
 Flux<TelemetryPoint> telemetry = requester
@@ -125,22 +125,22 @@ Flux<TelemetryPoint> telemetry = requester
     .retrieveFlux(TelemetryPoint.class);
 ```
 
-Server có thể phát dữ liệu mới theo thời gian. Demand từ consumer giúp điều tiết số payload được phát; khi client xử lý chậm, pipeline có thể giảm tốc độ hoặc ngừng yêu cầu thêm dữ liệu.
+The server can emit new data over time. Demand from the consumer regulates how many payloads are emitted; when the client processes slowly, the pipeline can slow down or stop requesting more items.
 
-Hãy định nghĩa rõ:
+Clearly define:
 
-- Subscription có thời hạn bao lâu và ai có quyền mở nó.
-- Có giới hạn số stream trên mỗi caller/tenant hay không.
-- Event bị bỏ lỡ trong lúc disconnect được replay hay chỉ gửi dữ liệu mới nhất.
-- Cursor/checkpoint nào được dùng nếu cần business resume.
-- Khi dữ liệu đến nhanh hơn consumer, hệ thống buffer, drop, coalesce hay từ chối theo chính sách nào.
-- Cách client cancel và server giải phóng tài nguyên.
+- How long the subscription lasts and who is authorized to open it.
+- Whether there is a limit on streams per caller/tenant.
+- Whether events missed during disconnect are replayed or only latest data is sent.
+- Which cursor/checkpoint is used if business resume is required.
+- When data arrives faster than the consumer, whether the system buffers, drops, coalesces, or rejects by policy.
+- How the client cancels and how the server releases resources.
 
-Nếu dữ liệu cần được lưu để consumer offline có thể nhận lại, hãy dùng event log/broker hoặc lưu trữ nghiệp vụ làm nguồn replay. Một `Flux` sống trên connection không tự biến thành durable subscription.
+If data must be stored so offline consumers can receive it later, use an event log/broker or business storage as the replay source. A `Flux` living on a connection does not automatically become a durable subscription.
 
-## 8. Request-channel cho tương tác hai chiều
+## 8. Request-Channel for Bidirectional Interaction
 
-Request-channel phù hợp khi client và server đều cần gửi chuỗi payload trong cùng interaction. Ví dụ một phiên điều khiển thiết bị: client gửi command hoặc thay đổi cấu hình, server gửi telemetry và acknowledgement.
+Request-channel fits when both client and server need to send sequences of payloads in the same interaction. For example, a device control session: the client sends commands or configuration changes, and the server sends telemetry and acknowledgements.
 
 ```java
 Flux<ControlReply> replies = requester
@@ -149,13 +149,13 @@ Flux<ControlReply> replies = requester
     .retrieveFlux(ControlReply.class);
 ```
 
-Ở phía server, handler có thể nhận `Flux<ControlCommand>` và trả `Flux<ControlReply>`. Cần định nghĩa sequence, command ID, acknowledgement, quyền từng loại command và hành vi khi một phía complete/cancel.
+On the server side, the handler can accept `Flux<ControlCommand>` and return `Flux<ControlReply>`. You need to define sequence numbers, command IDs, acknowledgements, per-command permissions, and behavior when either side completes or cancels.
 
-Request-channel không tự cung cấp độ bền cho message đã gửi. Nếu client cần khôi phục các command chưa được xác nhận sau khi session mất, hãy lưu chúng trong outbox bền vững và gửi lại bằng cùng command ID/idempotency key khi tạo channel mới. Server cần deduplicate và trả lại kết quả đã lưu.
+Request-channel does not automatically provide durability for sent messages. If the client needs to recover unacknowledged commands after a session loss, store them in a durable outbox and resend them with the same command ID/idempotency key when creating a new channel. The server should deduplicate and return the stored result.
 
-## 9. Fire-and-forget chỉ dành cho thông điệp không cần xác nhận
+## 9. Fire-and-Forget Only for Messages Requiring No Confirmation
 
-Fire-and-forget hữu ích khi caller không cần response payload cho từng message, ví dụ telemetry best-effort hoặc tín hiệu cập nhật không quan trọng. Nhưng tên gọi này không có nghĩa message được ghi bền vững hoặc chắc chắn được xử lý sau khi connection mất.
+Fire-and-forget is useful when the caller does not need a response payload per message, such as best-effort telemetry or non-critical update signals. However, the name does not mean the message is durably recorded or guaranteed to be processed after connection loss.
 
 ```java
 Mono<Void> sent = requester
@@ -164,45 +164,45 @@ Mono<Void> sent = requester
     .send();
 ```
 
-Publisher hoàn tất theo semantics gửi của requester; nó không phải bằng chứng rằng dữ liệu đã được commit vào database hoặc consumer downstream đã hoàn thành công việc. Nếu caller cần xác nhận server đã tiếp nhận, hãy dùng request-response và trả `Accepted`/`operationId`. Nếu cần đảm bảo message tồn tại khi receiver offline, dùng broker hoặc durable inbox/outbox.
+The publisher completes according to the requester's send semantics; it is not proof that the data was committed to a database or that downstream consumers finished processing it. If the caller needs confirmation that the server accepted it, use request-response and return `Accepted`/`operationId`. If the message must survive receiver downtime, use a broker or durable inbox/outbox.
 
-Không dùng fire-and-forget cho thanh toán, tạo đơn, cập nhật quyền hoặc command thiết bị an toàn nếu không có durable acceptance và cơ chế đối soát riêng.
+Do not use fire-and-forget for payments, order creation, permission updates, or safety-critical device commands without separate durable acceptance and reconciliation.
 
-## 10. Chọn transport TCP hay WebSocket
+## 10. Choosing TCP or WebSocket Transport
 
-RSocket có thể chạy trên TCP hoặc WebSocket. Transport không thay đổi ý nghĩa nghiệp vụ của route, nhưng ảnh hưởng cách service được expose và vận hành.
+RSocket can run over TCP or WebSocket. Transport does not change the business meaning of a route, but it affects how the service is exposed and operated.
 
-| Tiêu chí | TCP | WebSocket |
+| Criterion | TCP | WebSocket |
 |---|---|---|
-| Môi trường | Giao tiếp service-to-service trong mạng có thể mở cổng TCP | Trình duyệt, mạng chỉ cho phép HTTP(S), gateway/proxy hỗ trợ WebSocket |
-| Client | Java/service hoặc client có RSocket TCP | Browser và client hỗ trợ WebSocket |
-| Network path | Cần firewall, load balancer và service discovery hỗ trợ TCP | Cần proxy/load balancer hỗ trợ WebSocket upgrade và timeout phù hợp |
-| TLS | Có thể dùng transport bảo mật/TLS theo implementation | Thường dùng `wss://` khi qua mạng không tin cậy |
-| Vận hành | Theo dõi connection TCP và idle timeout | Theo dõi upgrade, proxy idle timeout, sticky/session routing nếu cần |
+| Environment | Service-to-service communication in networks allowing TCP ports | Browsers, networks allowing only HTTP(S), gateways/proxies supporting WebSocket |
+| Client | Java/services or clients with RSocket TCP | Browsers and clients supporting WebSocket |
+| Network path | Requires firewalls, load balancers, and service discovery supporting TCP | Requires proxies/load balancers supporting WebSocket upgrade and appropriate timeouts |
+| TLS | Secure transport/TLS can be used per implementation | Usually uses `wss://` over untrusted networks |
+| Operations | Monitor TCP connections and idle timeouts | Monitor upgrades, proxy idle timeouts, and sticky/session routing if needed |
 
-Nếu chỉ service nội bộ giao tiếp với nhau và nền tảng mạng hỗ trợ TCP, TCP thường là lựa chọn đơn giản. Nếu browser cần kết nối trực tiếp hoặc hệ thống chỉ expose HTTP(S), WebSocket có thể phù hợp hơn. Gateway vẫn có thể terminate WebSocket rồi gọi RSocket TCP nội bộ.
+If only internal services communicate with each other and the network platform supports TCP, TCP is usually the simpler choice. If browsers need to connect directly or the system only exposes HTTP(S), WebSocket may fit better. A gateway can still terminate WebSocket and call internal RSocket TCP.
 
-## 11. Một service hay một connection cho mỗi service?
+## 11. One Service or One Connection per Service?
 
-RSocket hỗ trợ multiplex nhiều stream trên một connection. Với các service gọi đi, thường nên quản lý một connection pool nhỏ hoặc một connection lifecycle owner theo remote service/identity/configuration, rồi tái sử dụng cho nhiều request.
+RSocket supports multiplexing multiple streams over one connection. For outbound service calls, it is usually best to manage a small connection pool or a connection lifecycle owner per remote service/identity/configuration, and reuse it across multiple requests.
 
-Không tạo một connection mới cho từng request nếu không có yêu cầu isolation cụ thể. Điều đó làm tăng handshake, socket, event loop registration và tải server. Ngược lại, không nên dùng một connection duy nhất cho mọi downstream nếu các service có yêu cầu identity, timeout, security hoặc failure isolation khác nhau.
+Do not open a new connection for every request unless there is a specific isolation requirement. Doing so increases handshakes, sockets, event loop registrations, and server load. Conversely, do not use a single connection for all downstream calls if services have different identity, timeout, security, or failure isolation requirements.
 
-Khi quyết định phạm vi connection, cân nhắc:
+When deciding connection scope, consider:
 
-- Remote service và endpoint/cluster đích.
-- Principal/service identity dùng trong setup.
-- Credential và chu kỳ rotation.
-- Timeout, keepalive và resume policy.
-- Giới hạn số stream và mức tải của caller.
-- Failure domain: một connection bị lỗi có nên ảnh hưởng mọi chức năng không?
-- Lifecycle khi deploy, drain và shutdown.
+- Remote service and target endpoint/cluster.
+- Principal/service identity used in setup.
+- Credentials and rotation schedule.
+- Timeout, keepalive, and resume policies.
+- Stream count limits and caller load level.
+- Failure domain: should a single failed connection affect every feature?
+- Lifecycle during deployment, draining, and shutdown.
 
-Một connection multiplexed giảm overhead nhưng tạo một số tài nguyên dùng chung. Cần quota theo route/tenant và bulkhead để một stream chậm hoặc caller quá tải không chiếm hết capacity của connection.
+A multiplexed connection reduces overhead but introduces shared resources. Per-route/per-tenant quotas and bulkheads are needed so a slow stream or overloaded caller does not exhaust the connection's capacity.
 
-## 12. Fan-out đến nhiều service
+## 12. Fan-Out to Multiple Services
 
-Gateway có thể cần tổng hợp dữ liệu từ nhiều service, ví dụ màn hình thiết bị cần trạng thái, telemetry gần nhất và cảnh báo hiện tại. Có thể gọi song song các service rồi tổng hợp:
+A gateway may need to aggregate data from multiple services—for instance, a device screen needing current status, latest telemetry, and active alerts. Services can be called in parallel and aggregated:
 
 ```java
 Mono<DeviceOverview> overview(String deviceId) {
@@ -217,21 +217,21 @@ Mono<DeviceOverview> overview(String deviceId) {
 }
 ```
 
-`Mono.zip` chờ các nguồn hoàn tất. Nếu một dependency lỗi, kết quả tổng hợp cũng có thể lỗi; nếu một nguồn complete rỗng, cần xác định cách biểu diễn dữ liệu thiếu. Trong thực tế hãy đặt timeout riêng, giới hạn concurrency và quyết định nguồn nào bắt buộc, nguồn nào có thể degraded.
+`Mono.zip` waits for all sources to complete. If one dependency errors, the combined result may also error; if one source completes empty, you must define how missing data is represented. In practice, set individual timeouts, limit concurrency, and decide which sources are required and which can degrade gracefully.
 
-Không dùng fan-out không giới hạn cho hàng trăm service hoặc hàng nghìn resource. Nếu phải gọi nhiều phần tử, dùng `flatMap` có giới hạn concurrency và đặt deadline tổng thể. Với dữ liệu không cần tức thời, cân nhắc projection/read model được cập nhật bất đồng bộ để tránh fan-out trên mỗi request.
+Do not perform unbounded fan-out to hundreds of services or thousands of resources. If calling across many items, use `flatMap` with bounded concurrency and set an overall deadline. For data that does not need to be instantaneous, consider an asynchronously updated projection/read model to avoid per-request fan-out.
 
-## 13. Đồng bộ request và bất đồng bộ event
+## 13. Synchronous Requests and Asynchronous Events
 
-Không phải mọi giao tiếp giữa service đều cần một kết nối realtime. Có thể phân chia:
+Not every service-to-service interaction needs a real-time connection. You can separate them as follows:
 
-- **Synchronous query:** caller cần kết quả ngay, có thể dùng RSocket request-response, HTTP hoặc gRPC.
-- **Realtime subscription:** caller cần dữ liệu liên tục, có thể dùng RSocket request-stream hoặc broker subscription tùy yêu cầu durability.
-- **Command cần kết quả:** request-response trả acceptance/operation ID hoặc kết quả cuối.
-- **Command bền vững:** ghi command vào broker/outbox để xử lý ngay cả khi consumer tạm offline.
-- **Domain event:** publish vào broker để nhiều consumer độc lập xử lý theo lifecycle riêng.
+- **Synchronous query:** the caller needs an immediate result; RSocket request-response, HTTP, or gRPC can be used.
+- **Real-time subscription:** the caller needs continuous data; RSocket request-stream or a broker subscription can be used depending on durability requirements.
+- **Command requiring a result:** request-response returns acceptance/operation ID or the final result.
+- **Durable command:** write the command to a broker/outbox so it is processed even if the consumer is temporarily offline.
+- **Domain event:** publish to a broker so multiple independent consumers process it under their own lifecycles.
 
-RSocket và broker có thể bổ sung nhau: service dùng RSocket để tương tác trực tiếp với gateway; khi nghiệp vụ commit, service ghi outbox event và broker phân phối event đến Alert/Notification/Analytics. Điều này tách luồng realtime request khỏi luồng event bền vững.
+RSocket and a broker complement each other: a service uses RSocket for direct interaction with the gateway; when business state commits, the service writes an outbox event and the broker distributes it to Alert/Notification/Analytics. This separates the real-time request path from the durable event path.
 
 ```mermaid
 flowchart TD
@@ -245,152 +245,152 @@ flowchart TD
     B --> X[Analytics Service]
 ```
 
-Outbox publisher có thể phát lại event sau lỗi, vì vậy consumer vẫn cần idempotency/deduplication. Việc dùng RSocket cho request không thay thế transaction và outbox của nghiệp vụ.
+The outbox publisher may replay events after failures, so consumers still need idempotency/deduplication. Using RSocket for requests does not replace business transactions and the outbox.
 
-## 14. Tránh transaction phân tán qua nhiều service
+## 14. Avoiding Distributed Transactions Across Services
 
-Một request RSocket có thể gọi nhiều service nhưng không tạo transaction ACID xuyên tất cả service. Nếu Device Service đã commit lệnh, rồi Notification Service thất bại, caller không thể rollback database của Device Service chỉ bằng cách đóng stream.
+An RSocket request can call multiple services, yet it does not create an ACID transaction across all of them. If Device Service has committed a command and Notification Service then fails, the caller cannot roll back Device Service's database merely by closing the stream.
 
-Với quy trình nhiều bước, hãy thiết kế saga hoặc workflow:
+For multi-step workflows, design a saga or workflow:
 
-1. Mỗi service commit thay đổi trong database do mình sở hữu.
-2. Service phát domain event hoặc trả operation state.
-3. Orchestrator/participant theo dõi tiến độ và gửi bước tiếp theo.
-4. Nếu bước sau thất bại, dùng compensating action khi nghiệp vụ cho phép.
-5. Lưu operation state để có thể tiếp tục sau restart.
+1. Each service commits changes in the database it owns.
+2. The service emits a domain event or returns operation state.
+3. The orchestrator/participant tracks progress and triggers the next step.
+4. If a later step fails, run compensating actions where business rules permit.
+5. Persist operation state so execution can resume after restarts.
 
-RSocket có thể vận chuyển command, response hoặc tiến độ realtime của saga. Broker/outbox phù hợp cho event cần lưu và phát lại. Không giả định giữ một request-response mở trong suốt quy trình dài sẽ tạo độ tin cậy cao hơn.
+RSocket can transport commands, responses, or real-time saga progress. A broker/outbox fits events that must be stored and replayed. Do not assume that keeping a request-response open throughout a long workflow provides higher reliability.
 
-## 15. Quản lý lỗi và failure isolation
+## 15. Error Management and Failure Isolation
 
-Khi một service downstream chậm hoặc mất kết nối, caller cần giới hạn tác động:
+When a downstream service is slow or disconnected, the caller must limit the blast radius:
 
-- Timeout kết nối và request theo từng route.
-- Retry chỉ với lỗi tạm thời và thao tác an toàn/idempotent.
-- Dùng idempotency key cho command có side effect.
-- Circuit breaker để tránh tiếp tục gọi dependency đang lỗi.
-- Bulkhead hoặc quota để giới hạn stream/request đồng thời.
-- Fallback chỉ khi có ý nghĩa nghiệp vụ; không trả dữ liệu giả mà caller tưởng là dữ liệu thật.
-- Hủy subscription và giải phóng tài nguyên khi caller rời đi.
-- Phân biệt lỗi một stream với lỗi toàn connection.
+- Per-route connection and request timeouts.
+- Retries only for transient errors and safe/idempotent operations.
+- Idempotency keys for commands with side effects.
+- Circuit breakers to avoid repeatedly calling a failing dependency.
+- Bulkheads or quotas to cap concurrent streams/requests.
+- Fallbacks only when meaningful to the business; do not return fake data that the caller mistakes for real data.
+- Cancel subscriptions and release resources when the caller leaves.
+- Distinguish a single-stream error from a connection-wide failure.
 
-Với request-stream dài hạn, cần quy tắc reconnect và business resume nếu mất event trong thời gian offline. Với request-channel, cần lưu outbox/inbox nếu hai phía phải phục hồi message chưa xác nhận. Với fire-and-forget, cần quan sát server-side acceptance và không giả định caller sẽ biết message bị từ chối.
+For long-lived request-streams, define reconnect and business resume rules in case events are missed while offline. For request-channel, persist outbox/inbox records if both sides must recover unacknowledged messages. For fire-and-forget, monitor server-side acceptance and do not assume the caller will know if a message was rejected.
 
-## 16. Security và trust boundary
+## 16. Security and Trust Boundaries
 
-Trong hệ thống nhiều service, không phải service nào cũng được phép gọi mọi route. Thiết kế quyền theo service identity, user identity và loại interaction:
+In a multi-service system, not every service is permitted to call every route. Design permissions by service identity, user identity, and interaction type:
 
-- Xác thực service ở connection setup khi phù hợp.
-- Truyền user context theo request nếu gateway đại diện cho nhiều người dùng.
-- Phân quyền theo route và interaction type.
-- Kiểm tra tenant/resource ownership trong service sở hữu dữ liệu.
-- Dùng TLS trên network không tin cậy và bảo vệ credential/metadata.
-- Giới hạn kích thước payload, metadata, stream và request rate.
-- Không tin tenant ID hoặc role chỉ vì client gửi trong metadata.
+- Authenticate services at connection setup where appropriate.
+- Propagate user context per request if a gateway acts on behalf of many users.
+- Authorize by route and interaction type.
+- Enforce tenant/resource ownership checks inside the service that owns the data.
+- Use TLS on untrusted networks and protect credentials/metadata.
+- Enforce limits on payload size, metadata size, stream count, and request rate.
+- Do not trust a tenant ID or role simply because the client sent it in metadata.
 
-Gateway không nên trở thành nơi duy nhất quyết định quyền trên mọi resource. Service sở hữu resource phải thực hiện authorization ở domain boundary để bảo vệ dữ liệu kể cả khi có một caller khác bỏ qua gateway.
+The gateway should not be the sole authorization decision point for every resource. The resource-owning service must enforce authorization at its domain boundary to protect data even if another caller bypasses the gateway.
 
-## 17. Service discovery, load balancing và connection lifecycle
+## 17. Service Discovery, Load Balancing, and Connection Lifecycle
 
-Connection dài hạn làm thay đổi cách nhìn load balancing. Load balancer thường chọn backend lúc mở connection; các stream trên connection đó tiếp tục đi đến backend đã chọn. Điều này có thể tạo phân bố tải không đều nếu một số client giữ connection lâu hoặc mở nhiều stream hơn client khác.
+Long-lived connections change how load balancing behaves. A load balancer typically selects a backend when the connection opens; subsequent streams on that connection continue going to the chosen backend. This can cause uneven load distribution if some clients hold connections longer or open more streams than others.
 
-Hãy cân nhắc:
+Consider:
 
-- Dùng DNS/service discovery ổn định thay vì IP pod cố định.
-- Kiểm tra load balancer hỗ trợ TCP hoặc WebSocket đúng cách.
-- Đặt idle timeout lớn hơn keepalive interval và đặc tính stream.
-- Dùng readiness để ngừng nhận connection mới trước khi shutdown.
-- Drain request/stream đang hoạt động trong thời gian giới hạn.
-- Reconnect có jitter và backoff để tránh thundering herd khi nhiều client cùng mất kết nối.
-- Nếu cần session resumption qua nhiều replica, bảo đảm node có session state/buffer phù hợp hoặc sticky routing theo implementation.
-- Business resume bằng cursor khi protocol session không còn khả dụng.
+- Using stable DNS/service discovery rather than hardcoded pod IPs.
+- Verifying that the load balancer properly supports TCP or WebSocket.
+- Setting idle timeouts larger than the keepalive interval and stream characteristics.
+- Using readiness probes to stop accepting new connections before shutdown.
+- Draining active requests/streams within a bounded grace period.
+- Reconnecting with jitter and backoff to prevent a thundering herd when many clients disconnect together.
+- If session resumption across replicas is needed, ensuring nodes have appropriate session state/buffers or sticky routing per implementation.
+- Business resume via cursors when the protocol session is no longer available.
 
-Không nên giả định DNS thay đổi sẽ chuyển một TCP connection đang mở sang pod mới. Client cần phát hiện connection đóng và tạo connection mới theo lifecycle policy.
+Do not assume a DNS change will migrate an already-open TCP connection to a new pod. Clients must detect closed connections and establish new ones according to lifecycle policy.
 
-## 18. Contract, versioning và compatibility
+## 18. Contracts, Versioning, and Compatibility
 
-Route, DTO, MIME type và metadata là contract giữa service. Hãy quản lý chúng như API:
+Routes, DTOs, MIME types, and metadata form the contract between services. Manage them like APIs:
 
-- Đặt route theo capability và hành động rõ ràng.
-- Dùng DTO request/response riêng, không chia sẻ entity database.
-- Thêm field tùy chọn theo cách tương thích; xác định default và đơn vị.
-- Không đổi ý nghĩa field hiện có khi chưa version hóa.
-- Version hóa route hoặc MIME type khi thay đổi schema không tương thích.
-- Xác định semantics của empty, not-found, denied, accepted và failed.
-- Giới hạn payload/metadata và kiểm tra version khi setup nếu cần.
-- Có contract test giữa client/server và kiểm thử rolling deployment.
+- Name routes clearly after capabilities and actions.
+- Use dedicated request/response DTOs; do not share database entities.
+- Add optional fields in a backward-compatible way; define defaults and units.
+- Do not change the meaning of an existing field without versioning.
+- Version routes or MIME types on breaking schema changes.
+- Define semantics for empty, not-found, denied, accepted, and failed.
+- Cap payload/metadata sizes and check version during setup if needed.
+- Maintain contract tests between client/server and test rolling deployments.
 
-Không để service consumer phụ thuộc trực tiếp vào package Java nội bộ của producer. Chia sẻ một artifact DTO có thể tiện nhưng dễ tạo coupling phiên bản; ưu tiên contract độc lập và kiểm tra tương thích trên wire.
+Do not let consumer services depend directly on the producer's internal Java packages. Sharing a DTO artifact can be convenient but easily creates version coupling; prefer independent contracts and wire-compatibility checks.
 
-## 19. Observability xuyên service
+## 19. Cross-Service Observability
 
-Một request realtime có thể đi qua Gateway, Device Service và Telemetry Service. Cần liên kết trace qua nhiều connection và stream:
+A real-time request may traverse Gateway, Device Service, and Telemetry Service. Traces must be linked across connections and streams:
 
-- Trace ID/correlation ID đi qua metadata theo contract.
-- Ghi route, interaction type, service đích và kết quả.
-- Đo connection count, stream count, request rate và latency p50/p95/p99.
-- Theo dõi backpressure, payload size, buffer, queue và cancellation.
-- Theo dõi reconnect, resume success/failure và business replay.
-- Theo dõi lỗi auth, timeout, circuit breaker và downstream saturation.
-- Không ghi access token, secret hoặc payload nhạy cảm.
+- Propagate trace ID/correlation ID via metadata according to contract.
+- Log route, interaction type, target service, and outcome.
+- Measure connection count, stream count, request rate, and p50/p95/p99 latency.
+- Monitor backpressure, payload size, buffers, queues, and cancellations.
+- Track reconnects, resume successes/failures, and business replays.
+- Monitor auth failures, timeouts, circuit breakers, and downstream saturation.
+- Never log access tokens, secrets, or sensitive payloads.
 
-Với stream dài hạn, không tạo một span khổng lồ sống hàng giờ nếu hệ thống tracing không phù hợp. Có thể dùng span cho thời điểm mở stream, metric cho lifetime/throughput và span/event theo batch hoặc message quan trọng.
+For long-lived streams, avoid creating one giant span lasting hours if the tracing backend is ill-suited for it. Use a span for stream establishment, metrics for lifetime/throughput, and spans/events per batch or significant message.
 
-## 20. Ma trận quyết định cho ranh giới service
+## 20. Decision Matrix for Service Boundaries
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do và lưu ý |
+| Scenario | Typical Fit | Rationale and Notes |
 |---|---|---|
-| Gateway cần trạng thái hiện tại từ một service | RSocket request-response hoặc HTTP/gRPC | Chọn theo hệ sinh thái, latency, contract và vận hành |
-| Gateway cần telemetry liên tục | RSocket request-stream hoặc broker subscription | RSocket cho tương tác realtime; broker nếu cần durable replay/consumer độc lập |
-| Thiết bị và server trao đổi liên tục hai chiều | RSocket request-channel | Cần sequence, auth, backpressure và business recovery |
-| Gửi event nghiệp vụ cần lưu khi consumer offline | Durable broker + outbox | Không dựa vào fire-and-forget qua connection |
-| Gọi API phổ biến từ đối tác bên ngoài | HTTP/REST hoặc gRPC tùy đối tác | Hệ sinh thái và khả năng tích hợp thường quan trọng hơn multiplexing |
-| Gửi telemetry best-effort, không cần response | RSocket fire-and-forget hoặc UDP/collector theo yêu cầu | Cần chấp nhận mất dữ liệu và có metric; không dùng cho command quan trọng |
-| Fan-out đọc nhiều service | Gateway aggregation hoặc read model | Giới hạn concurrency/deadline; cân nhắc projection nếu dữ liệu không cần tức thời |
-| Quy trình nhiều bước có compensation | Saga/workflow + broker; RSocket cho tiến độ realtime | Không có transaction phân tán chỉ vì dùng một request |
+| Gateway needs current state from a service | RSocket request-response or HTTP/gRPC | Choose by ecosystem, latency, contract, and operations |
+| Gateway needs continuous telemetry | RSocket request-stream or broker subscription | RSocket for real-time interaction; broker if durable replay/independent consumers are needed |
+| Device and server exchange continuously in both directions | RSocket request-channel | Requires sequencing, auth, backpressure, and business recovery |
+| Sending business events that must be stored while consumer is offline | Durable broker + outbox | Do not rely on fire-and-forget over a connection |
+| Calling public APIs from external partners | HTTP/REST or gRPC depending on partner | Ecosystem and interoperability usually outweigh multiplexing |
+| Sending best-effort telemetry with no response needed | RSocket fire-and-forget or UDP/collector as required | Must tolerate data loss and emit metrics; never use for critical commands |
+| Fan-out reads across multiple services | Gateway aggregation or read model | Bound concurrency/deadlines; consider projections if data need not be instantaneous |
+| Multi-step workflow with compensation | Saga/workflow + broker; RSocket for real-time progress | No distributed transaction exists merely by using a single request |
 
-Ma trận là điểm khởi đầu. Cần xác nhận semantics giao nhận, bảo mật, client support, năng lực vận hành và tải thực tế trước khi chốt.
+The matrix is a starting point. Confirm delivery semantics, security, client support, operational capacity, and actual load before finalizing.
 
-## 21. Các anti-pattern cần tránh
+## 21. Anti-Patterns to Avoid
 
-- Dùng RSocket cho mọi giao tiếp chỉ để thống nhất một giao thức.
-- Chia service quá nhỏ rồi tạo chuỗi request đồng bộ dài qua nhiều hop.
-- Gọi trực tiếp database của service khác.
-- Dùng fire-and-forget cho command cần xác nhận hoặc cần được lưu bền vững.
-- Dùng một stream RSocket thay cho event log khi cần replay sau nhiều giờ/ngày.
-- Mở connection mới cho mỗi request và không quản lý lifecycle.
-- Dùng một connection dùng chung cho mọi identity dù security context khác nhau.
-- Fan-out không giới hạn hoặc giữ stream vô hạn mà không quota.
-- Coi `REQUEST_N` là giới hạn byte hoặc acknowledgment nghiệp vụ.
-- Retry command có side effect mà không có idempotency.
-- Giữ request mở cho saga dài thay vì lưu operation state.
-- Cho Gateway quyết định toàn bộ quyền resource và bỏ qua authorization tại service sở hữu dữ liệu.
-- Không có contract versioning hoặc không kiểm thử rolling upgrade.
+- Using RSocket for every interaction just to standardize on one protocol.
+- Splitting services too finely and creating long synchronous request chains across many hops.
+- Querying another service's database directly.
+- Using fire-and-forget for commands that require confirmation or durable storage.
+- Using an RSocket stream instead of an event log when replay is needed hours or days later.
+- Opening a new connection per request without managing lifecycles.
+- Sharing a single connection across all identities despite differing security contexts.
+- Unbounded fan-out or keeping infinite streams without quotas.
+- Treating `REQUEST_N` as a byte limit or business acknowledgement.
+- Retrying commands with side effects without idempotency.
+- Holding a request open for a long saga instead of persisting operation state.
+- Letting Gateway make all resource permission decisions and skipping authorization in the data-owning service.
+- Lacking contract versioning or skipping rolling upgrade tests.
 
-## 22. Quy trình chọn và triển khai ranh giới
+## 22. Process for Selecting and Implementing Boundaries
 
-1. Xác định capability và dữ liệu do service nào sở hữu.
-2. Viết contract: route, request/response DTO, metadata và lỗi.
-3. Xác định semantics: cần response, stream, channel hay durable event.
-4. Chọn RSocket, HTTP/gRPC hoặc broker theo yêu cầu client, latency, flow control và durability.
-5. Chọn TCP/WebSocket theo network path và client platform.
-6. Xác định authentication, authority, tenant/resource ownership và TLS.
-7. Đặt timeout, quota, backpressure, payload limit, retry và idempotency.
-8. Thiết kế discovery, connection lifecycle, readiness, drain và reconnect.
-9. Thêm trace/metric/log an toàn xuyên service.
-10. Benchmark và kiểm thử lỗi mạng, downstream chậm, consumer offline, replay và rolling deployment.
+1. Identify which service owns which capabilities and data.
+2. Define the contract: routes, request/response DTOs, metadata, and errors.
+3. Determine semantics: whether a response, stream, channel, or durable event is needed.
+4. Choose RSocket, HTTP/gRPC, or a broker based on client requirements, latency, flow control, and durability.
+5. Choose TCP/WebSocket based on network path and client platform.
+6. Define authentication, authority, tenant/resource ownership, and TLS.
+7. Set timeouts, quotas, backpressure, payload limits, retries, and idempotency.
+8. Design discovery, connection lifecycle, readiness, draining, and reconnect.
+9. Add safe cross-service traces, metrics, and logs.
+10. Benchmark and test network failures, slow downstreams, offline consumers, replay, and rolling deployments.
 
-## 23. Quy tắc thiết kế
+## 23. Design Rules
 
-1. Chọn ranh giới theo capability và quyền sở hữu dữ liệu, sau đó mới chọn giao thức.
-2. Dùng RSocket cho tương tác realtime, stream hoặc channel khi hai phía kiểm soát được contract và lifecycle.
-3. Dùng HTTP/gRPC khi cần API RPC phổ biến hoặc client ecosystem rộng.
-4. Dùng broker/outbox cho event/command cần durable acceptance, retention, replay hoặc consumer độc lập.
-5. Chọn interaction model theo ý nghĩa nghiệp vụ; không dùng fire-and-forget cho command cần xác nhận.
-6. Không coi RSocket connection, stream hay backpressure là durable message queue hoặc transaction.
-7. Quản lý connection theo remote service/identity và tái sử dụng có giới hạn.
-8. Thiết kế idempotency, checkpoint và business resume cho command/stream cần phục hồi.
-9. Bảo vệ từng route và resource tại service sở hữu dữ liệu.
-10. Vận hành với timeout, quota, observability, reconnect, drain và contract compatibility.
+1. Choose boundaries by capability and data ownership, then choose the protocol.
+2. Use RSocket for real-time interactions, streams, or channels when both sides control the contract and lifecycle.
+3. Use HTTP/gRPC when ubiquitous RPC APIs or a broad client ecosystem are needed.
+4. Use a broker/outbox for events/commands requiring durable acceptance, retention, replay, or independent consumers.
+5. Choose the interaction model by business semantics; do not use fire-and-forget for commands requiring confirmation.
+6. Do not treat an RSocket connection, stream, or backpressure as a durable message queue or transaction.
+7. Manage connections per remote service/identity and reuse them with bounds.
+8. Design idempotency, checkpoints, and business resume for commands/streams that need recovery.
+9. Protect every route and resource at the service that owns the data.
+10. Operate with timeouts, quotas, observability, reconnects, draining, and contract compatibility.
 
-RSocket tạo giá trị rõ nhất khi ranh giới service cần trao đổi realtime có tương tác, đặc biệt là stream và channel hai chiều. Kiến trúc vẫn cần broker cho sự kiện bền vững, HTTP/gRPC cho những API phù hợp và các cơ chế nghiệp vụ như idempotency, checkpoint, saga cùng authorization. Chọn đúng ranh giới và semantics trước sẽ giúp hệ thống tránh phụ thuộc giao thức quá mức, đồng thời giữ được khả năng phục hồi và mở rộng khi số service tăng lên.
+RSocket delivers the clearest value where a service boundary needs interactive real-time exchange, especially streams and bidirectional channels. Architectures still need brokers for durable events, HTTP/gRPC for appropriate APIs, and business mechanisms such as idempotency, checkpoints, sagas, and authorization. Choosing the right boundaries and semantics first keeps systems from over-coupling to a protocol while preserving resilience and scalability as the number of services grows.

@@ -1,14 +1,14 @@
-# Nhận diện đệ quy vô hạn khi tuần tự hóa quan hệ hai chiều
+# Detecting Infinite Recursion When Serializing Bidirectional Relationships
 
-Trong Java, một object có thể tham chiếu đến object khác, và object đó lại tham chiếu ngược về object ban đầu. Quan hệ này rất phổ biến trong mô hình cha-con, danh mục-sản phẩm, phòng-ban-nhân viên hoặc entity quan hệ trong JPA. Nhưng JSON là một cấu trúc lồng nhau gồm object, array và giá trị; nó không tự biểu diễn được một vòng tham chiếu object theo cách Java heap đang giữ.
+In Java, an object can reference another object, and that object can reference back to the original object. This relationship is very common in parent-child models, category-product models, department-employee models, or JPA entity relationships. However, JSON is a nested structure of objects, arrays, and values; it cannot inherently represent a circular object reference in the way the Java heap holds it.
 
-Khi Jackson serialize một object graph có chu trình mà không có cơ chế xử lý tham chiếu, thư viện có thể đi theo các getter lặp lại vô hạn: A chứa B, B lại chứa A, rồi A lại chứa B. Kết quả thường là lỗi đệ quy, chẳng hạn `JsonMappingException` có thông báo về infinite recursion hoặc `StackOverflowError` với stack trace lặp lại các frame serializer.
+When Jackson serializes a cyclic object graph without a reference-handling mechanism, the library may follow getters in an infinite loop: A contains B, B contains A, and A contains B again. The result is typically a recursion error, such as `JsonMappingException` with an infinite recursion message or `StackOverflowError` with a stack trace repeating serializer frames.
 
-Để xử lý đúng, trước hết cần nhận diện object graph có chu trình và xác định API thực sự muốn biểu diễn mối quan hệ đó như thế nào. Jackson cung cấp `@JsonManagedReference`/`@JsonBackReference` và `@JsonIdentityInfo`; có thể bỏ một hướng tham chiếu bằng `@JsonIgnore`. Với API công khai, DTO được thiết kế theo nhu cầu response thường là cách kiểm soát hợp đồng rõ ràng nhất.
+To handle this properly, you must first identify cyclic object graphs and determine how the API actually intends to represent that relationship. Jackson provides `@JsonManagedReference`/`@JsonBackReference` and `@JsonIdentityInfo`; you can also omit one reference direction using `@JsonIgnore`. For public APIs, DTOs designed around response requirements are usually the clearest way to control the contract.
 
-## 1. Vì sao quan hệ hai chiều tạo ra đệ quy?
+## 1. Why do bidirectional relationships cause recursion?
 
-Giả sử một danh mục có nhiều sản phẩm. Mỗi sản phẩm cũng giữ tham chiếu đến danh mục chứa nó:
+Suppose a category has many products. Each product also holds a reference to the category containing it:
 
 ```java
 public class Category {
@@ -24,7 +24,7 @@ public class Product {
 }
 ```
 
-Quan hệ trong bộ nhớ:
+Relationship in memory:
 
 ```text
 Category
@@ -37,9 +37,9 @@ Category
    +-------------------------+
 ```
 
-Khi serialize `Category`, Jackson đọc `products` và serialize từng `Product`. Đến `Product.category`, Jackson gặp lại chính `Category` ban đầu. Jackson lại đọc `Category.products`, sau đó lại đến `Product.category`, cứ thế tiếp tục.
+When serializing `Category`, Jackson reads `products` and serializes each `Product`. Upon reaching `Product.category`, Jackson encounters the original `Category` again. Jackson reads `Category.products` again, then `Product.category`, and so on.
 
-Luồng gọi có thể lặp như sau:
+The call flow can loop as follows:
 
 ```text
 serialize(Category)
@@ -51,31 +51,31 @@ serialize(Category)
                       -> ...
 ```
 
-Đây không phải lỗi cú pháp JSON ở dữ liệu đầu vào. Đây là vấn đề khi chuyển một object graph có chu trình thành một biểu diễn JSON lồng nhau mà không có quy tắc tham chiếu.
+This is not a JSON syntax error in input data. It is an issue arising when converting a cyclic object graph into a nested JSON representation without reference rules.
 
-## 2. Phân biệt chu trình thật và tham chiếu dùng chung
+## 2. Distinguishing true cycles from shared references
 
-Không phải mọi object được tham chiếu từ nhiều nơi đều tạo ra đệ quy vô hạn.
+Not every object referenced from multiple places creates infinite recursion.
 
-### 2.1. Chu trình (cycle)
+### 2.1. Cycle
 
-Một chu trình xuất hiện khi có thể đi theo các reference và quay lại object đã gặp:
+A cycle occurs when following references leads back to an already-visited object:
 
 ```text
 A -> B -> A
 ```
 
-Hoặc dài hơn:
+Or longer:
 
 ```text
 Order -> Customer -> Account -> Order
 ```
 
-Khi serializer tiếp tục đi theo mọi reference, nó có thể không bao giờ thoát khỏi chu trình.
+When the serializer continues following every reference, it may never exit the cycle.
 
-### 2.2. Tham chiếu dùng chung nhưng không có chu trình
+### 2.2. Shared reference without a cycle
 
-Ví dụ hai đơn hàng cùng tham chiếu một khách hàng, nhưng khách hàng không tham chiếu ngược về đơn hàng:
+For example, two orders reference the same customer, but the customer does not reference back to the orders:
 
 ```text
 Order A ----+
@@ -83,32 +83,32 @@ Order A ----+
 Order B ----+
 ```
 
-Đây là một object được chia sẻ (shared reference), nhưng không có đường đi quay lại `Order A` hoặc `Order B`. Serializer mặc định có thể ghi nội dung khách hàng hai lần ở hai nhánh. Điều đó có thể làm JSON lớn hơn, nhưng không nhất thiết gây đệ quy vô hạn.
+This is a shared object (shared reference), but there is no path back to `Order A` or `Order B`. The default serializer may write the customer content twice across both branches. That can enlarge the JSON, but it does not necessarily cause infinite recursion.
 
-### 2.3. Tự tham chiếu trực tiếp
+### 2.3. Direct self-reference
 
-Một object có thể tham chiếu chính nó:
+An object can reference itself:
 
 ```java
 Node node = new Node();
 node.setNext(node);
 ```
 
-Đây là chu trình có độ dài một. Nó cũng cần được xử lý, nhưng một số cấu hình Jackson có feature riêng cho direct self-reference. Không nên nhầm việc phát hiện tự tham chiếu trực tiếp với khả năng xử lý mọi chu trình nhiều object.
+This is a cycle of length one. It also needs to be handled, though some Jackson configurations have a dedicated feature for direct self-references. Do not confuse direct self-reference detection with the ability to handle arbitrary multi-object cycles.
 
-## 3. Nhận diện lỗi trong stack trace
+## 3. Identifying errors in stack traces
 
-Khi endpoint trả về lỗi trong lúc serialize, hãy tìm nguyên nhân ở quá trình ghi response, không chỉ ở controller hoặc repository.
+When an endpoint throws an error during serialization, look for the cause in the response-writing phase, not just in the controller or repository.
 
-Các dấu hiệu thường gặp:
+Common symptoms:
 
-- Thông báo `Infinite recursion (StackOverflowError)` trong `JsonMappingException`.
-- `StackOverflowError` với nhiều frame lặp lại giữa serializer của hai kiểu liên quan.
-- Reference path trong exception lặp theo chuỗi property, ví dụ `Category["products"] -> Product["category"] -> Category["products"]`.
-- Lỗi chỉ xuất hiện khi serialize một entity có quan hệ hai chiều; DTO đơn giản hoặc object không có quan hệ ngược vẫn hoạt động.
-- Lỗi xuất hiện khi thêm một getter hoặc thay đổi fetch graph, dù controller không thay đổi nhiều.
+- `Infinite recursion (StackOverflowError)` message inside `JsonMappingException`.
+- `StackOverflowError` with many repeating frames between serializers of the two related types.
+- A reference path in the exception repeating a property chain, for example `Category["products"] -> Product["category"] -> Category["products"]`.
+- The error only appears when serializing an entity with bidirectional relationships; simple DTOs or objects without back references work normally.
+- The error appears after adding a getter or changing a fetch graph, even if the controller barely changed.
 
-Một reference path minh họa:
+An illustrative reference path:
 
 ```text
 Category["products"]
@@ -118,11 +118,11 @@ Category["products"]
               -> ...
 ```
 
-Tên class và property trong stack trace giúp xác định cặp tham chiếu. Hãy kiểm tra field, getter, record accessor hoặc annotation mà Jackson đang nhận diện. Một quan hệ có thể không hiển thị rõ trong field nếu getter trả về object cha hoặc collection con.
+Class and property names in the stack trace help pinpoint the reference pair. Check fields, getters, record accessors, or annotations that Jackson inspects. A relationship might not be obvious from fields if a getter returns a parent object or child collection.
 
-Không nên chỉ tăng stack size của JVM hoặc bắt `StackOverflowError` rồi trả JSON rỗng. Điều đó không giải quyết chu trình trong mô hình và có thể làm response không nhất quán.
+Do not simply increase the JVM stack size or catch `StackOverflowError` and return empty JSON. That does not resolve the cycle in the model and can make responses inconsistent.
 
-## 4. Ví dụ tối giản tái hiện vấn đề
+## 4. Minimal example reproducing the issue
 
 ```java
 public class Department {
@@ -164,7 +164,7 @@ public class Employee {
 }
 ```
 
-Tạo graph hai chiều:
+Create a bidirectional graph:
 
 ```java
 Department department = new Department();
@@ -177,25 +177,25 @@ employee.setDepartment(department);
 department.getEmployees().add(employee);
 ```
 
-Thử serialize:
+Attempt to serialize:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 String json = mapper.writeValueAsString(department);
 ```
 
-Jackson bắt đầu ở `department`, đi xuống `employees`, rồi từ `employee` quay lại `department`. Nếu không có annotation hoặc cơ chế identity phù hợp, việc duyệt graph sẽ lặp.
+Jackson starts at `department`, goes down into `employees`, and from `employee` returns to `department`. Without appropriate annotations or an identity mechanism, graph traversal will loop.
 
-Lưu ý: `toString()` của Lombok `@Data` hoặc IDE-generated method cũng có thể đệ quy khi log object graph. Đó là một vấn đề riêng với việc gọi `toString()`, không phải serialization của Jackson, dù cùng xuất phát từ quan hệ hai chiều. Nếu stack trace nằm trong `toString`, hãy kiểm tra Lombok `@ToString.Exclude` hoặc tự thiết kế `toString()` ngắn gọn; không coi đó là lỗi `ObjectMapper`.
+Note: `toString()` generated by Lombok `@Data` or IDE-generated methods can also recurse when logging an object graph. That is a separate issue with calling `toString()`, not Jackson serialization, even though both stem from bidirectional relationships. If the stack trace is inside `toString`, check Lombok `@ToString.Exclude` or design a concise `toString()` manually; do not treat it as an `ObjectMapper` bug.
 
-## 5. Cách 1: Dùng @JsonManagedReference và @JsonBackReference
+## 5. Approach 1: Using @JsonManagedReference and @JsonBackReference
 
-Jackson cung cấp cặp annotation để mô tả hai phía của một quan hệ cha-con:
+Jackson provides a pair of annotations to describe the two sides of a parent-child relationship:
 
-- `@JsonManagedReference`: đánh dấu phía chính được serialize bình thường, thường là collection con trong object cha.
-- `@JsonBackReference`: đánh dấu phía ngược; phía này bị bỏ qua khi serialize để tránh quay lại object cha.
+- `@JsonManagedReference`: marks the primary side that is serialized normally, typically the child collection in the parent object.
+- `@JsonBackReference`: marks the reverse side; this side is omitted during serialization to avoid returning to the parent object.
 
-Ví dụ:
+Example:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonBackReference;
@@ -246,7 +246,7 @@ public class Employee {
 }
 ```
 
-Serialize `Department` sẽ tạo JSON dạng:
+Serializing `Department` produces JSON like:
 
 ```json
 {
@@ -259,13 +259,13 @@ Serialize `Department` sẽ tạo JSON dạng:
 }
 ```
 
-`Employee.department` không được ghi trong JSON nên serializer không quay lại `Department`.
+`Employee.department` is not written to JSON, so the serializer does not loop back to `Department`.
 
-### 5.1. Vai trò khi deserialize
+### 5.1. Role during deserialization
 
-Hai annotation này còn hỗ trợ khôi phục quan hệ ngược khi đọc JSON. Khi Jackson deserialize `Department` cùng danh sách `employees`, phía managed được đọc; Jackson có thể gán lại reference cha vào property được đánh dấu back reference của từng employee.
+These two annotations also support restoring the reverse relationship when reading JSON. When Jackson deserializes `Department` along with its `employees` list, the managed side is read; Jackson can assign the parent reference back into each employee's back-reference-annotated property.
 
-Ví dụ:
+Example:
 
 ```java
 Department restored = mapper.readValue(json, Department.class);
@@ -274,11 +274,11 @@ Employee first = restored.getEmployees().get(0);
 assertSame(restored, first.getDepartment());
 ```
 
-Quan hệ cha-con trong bộ nhớ được khôi phục dù JSON không chứa trường `department` bên trong mỗi employee.
+The parent-child relationship in memory is restored even though the JSON contains no `department` field inside each employee.
 
-### 5.2. Đặt tên cho nhiều cặp quan hệ
+### 5.2. Naming multiple relationship pairs
 
-Mặc định, cả hai annotation dùng tên tham chiếu `defaultReference`. Nếu một class có nhiều quan hệ hai chiều, hãy đặt tên riêng cho từng cặp:
+By default, both annotations use the reference name `defaultReference`. If a class has multiple bidirectional relationships, give each pair a distinct name:
 
 ```java
 public class School {
@@ -300,24 +300,24 @@ public class SchoolEvent {
 }
 ```
 
-Tên trên `@JsonManagedReference` phải khớp với tên trên `@JsonBackReference` tương ứng. Việc đặt tên giúp Jackson biết reference nào cần khôi phục cho property nào.
+The name on `@JsonManagedReference` must match the name on the corresponding `@JsonBackReference`. Naming lets Jackson know which reference to restore for which property.
 
-### 5.3. Hạn chế của managed/back references
+### 5.3. Limitations of managed/back references
 
-- Cách này phù hợp với quan hệ có một hướng chính và một hướng ngược rõ ràng.
-- Property back reference phải là một tham chiếu đơn tới object cha; không dùng collection, map hoặc array làm back reference.
-- JSON không thể hiện liên kết ngược ở phía con khi serialize.
-- Nếu consumer cần duyệt ngược từ con sang cha trong JSON, cách này không giữ đầy đủ graph topology.
-- Với nhiều cặp quan hệ, phải đặt reference name riêng và khớp chính xác.
-- Lớp bất biến, constructor phức tạp hoặc mô hình không có setter có thể cần thiết kế deserialize riêng; không nên giả định mọi kiểu object đều khôi phục back reference tự động như JavaBean đơn giản.
+- This approach fits relationships with one clear primary direction and one reverse direction.
+- The back-reference property must be a single reference to the parent object; do not use a collection, map, or array as a back reference.
+- JSON does not show the reverse link on the child side when serialized.
+- If consumers need to traverse from child to parent in JSON, this approach does not preserve full graph topology.
+- With multiple relationship pairs, you must assign distinct reference names and match them accurately.
+- Immutable classes, complex constructors, or models without setters may require custom deserialization design; do not assume every object type automatically restores back references like a simple JavaBean.
 
-Chọn cách này khi hợp đồng JSON tự nhiên là cây cha chứa danh sách con, còn reference ngược chỉ cần tồn tại trong object graph Java sau khi deserialize.
+Choose this approach when the JSON contract is naturally a parent tree containing a list of children, while the back reference only needs to exist in the Java object graph after deserialization.
 
-## 6. Cách 2: Dùng @JsonIdentityInfo để biểu diễn object bằng ID
+## 6. Approach 2: Using @JsonIdentityInfo to represent objects by ID
 
-Nếu JSON cần giữ mối liên hệ giữa các object, có thể dùng object identity thay vì loại bỏ reference ngược. `@JsonIdentityInfo` cho Jackson biết cách gán một ID cho mỗi object và tham chiếu lại object bằng ID khi gặp lần sau.
+If JSON needs to preserve links between objects, you can use object identity instead of removing the back reference. `@JsonIdentityInfo` tells Jackson how to assign an ID to each object and refer back to it by ID when encountered again.
 
-Ví dụ dùng thuộc tính `id` làm object ID:
+Example using the `id` property as the object ID:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIdentityInfo;
@@ -332,7 +332,7 @@ public class Department {
     private String name;
     private List<Employee> employees = new ArrayList<>();
 
-    // Getter và setter.
+    // Getters and setters.
 }
 
 @JsonIdentityInfo(
@@ -344,13 +344,13 @@ public class Employee {
     private String name;
     private Department department;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ```
 
-Khi serialize một object lần đầu, Jackson ghi object đầy đủ cùng ID. Khi gặp lại chính object đó qua một reference khác, Jackson có thể ghi ID thay cho việc serialize toàn bộ object lần nữa.
+When serializing an object for the first time, Jackson writes the full object along with its ID. When encountering the exact same object again through another reference, Jackson can write the ID instead of serializing the entire object again.
 
-JSON minh họa có thể giống:
+Illustrative JSON might look like:
 
 ```json
 {
@@ -366,15 +366,15 @@ JSON minh họa có thể giống:
 }
 ```
 
-Ở đây `department: 10` là tham chiếu tới object `Department` đã được ghi trước đó, thay vì mở rộng department thêm lần nữa.
+Here, `department: 10` is a reference to the previously written `Department` object rather than expanding the department again.
 
-### 6.1. Yêu cầu đối với object ID
+### 6.1. Requirements for object IDs
 
-Khi dùng `PropertyGenerator`, property được chọn làm ID phải tồn tại và có giá trị phù hợp khi serialize. ID cần duy nhất trong phạm vi identity scope của kiểu object. Nếu nhiều object cùng kiểu có ID null hoặc trùng nhau, việc tham chiếu có thể không đúng hoặc Jackson không thể tạo identity như mong muốn.
+When using `PropertyGenerator`, the property chosen as the ID must exist and have a valid value during serialization. The ID must be unique within the object type's identity scope. If multiple objects of the same type have null or duplicate IDs, referencing may be incorrect or Jackson may fail to establish identity as intended.
 
-Ví dụ, nếu mỗi loại object có `id` riêng, có thể dùng class scope mặc định để phân biệt loại. Nếu ID có phạm vi đặc biệt, cần hiểu các tùy chọn `scope` và resolver của Jackson.
+For example, if each object type has its own `id`, you can use the default or class scope to distinguish types. If IDs have special scoping, you need to understand Jackson's `scope` and resolver options.
 
-Nếu object chưa có property ID, có thể dùng generator tuần tự:
+If an object does not yet have an ID property, you can use a sequential generator:
 
 ```java
 @JsonIdentityInfo(
@@ -385,37 +385,37 @@ public class GraphNode {
     private String name;
     private GraphNode next;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ```
 
-Generator tuần tự phù hợp khi identity chỉ cần trong tài liệu serialize hiện tại. Nếu JSON được lưu lâu dài hoặc gửi cho client để tham chiếu sau, ID nghiệp vụ ổn định thường dễ hiểu và dễ xử lý hơn ID sinh theo lần serialize.
+A sequential generator is suitable when identity is only needed within the current serialized document. If JSON is stored long-term or sent to clients for later reference, a stable business ID is usually easier to understand and handle than an ID generated per serialization pass.
 
-### 6.2. Luôn ghi reference bằng ID
+### 6.2. Always writing references as IDs
 
-`@JsonIdentityReference(alwaysAsId = true)` có thể yêu cầu một property được biểu diễn bằng ID thay vì object đầy đủ:
+`@JsonIdentityReference(alwaysAsId = true)` can require a property to be represented by an ID instead of the full object:
 
 ```java
 @JsonIdentityReference(alwaysAsId = true)
 private Department department;
 ```
 
-Điều này có thể tạo JSON gọn hơn, nhưng consumer cần biết cách tra cứu ID và xử lý tham chiếu. Nếu ID được phát ra trước khi object đầy đủ xuất hiện, hoặc object không có trong tài liệu, quá trình deserialize có thể cần xử lý unresolved reference. Hãy kiểm thử thứ tự và phạm vi ID theo hợp đồng.
+This can produce more compact JSON, but consumers need to know how to look up the ID and resolve the reference. If an ID is emitted before the full object appears, or the object is absent from the document, deserialization may need to handle unresolved references. Test ID ordering and scope against your contract.
 
-### 6.3. Khi nào nên dùng object identity?
+### 6.3. When should you use object identity?
 
-Phù hợp khi:
+Suitable when:
 
-- Consumer cần giữ quan hệ giữa các object và không muốn loại bỏ reference ngược.
-- JSON đại diện cho một graph có nhiều shared references.
-- Các object có ID ổn định, duy nhất và có thể được tham chiếu.
-- Consumer hiểu định dạng reference bằng ID và có thể khôi phục graph.
+- Consumers need to preserve relationships between objects and do not want to drop the back reference.
+- JSON represents a graph with multiple shared references.
+- Objects have stable, unique IDs that can be referenced.
+- Consumers understand ID-based reference formatting and can reconstruct the graph.
 
-Không nên chọn chỉ vì muốn tránh lỗi stack overflow mà không xem xét hợp đồng. JSON chứa ID reference không còn là một cây object tự mô tả hoàn toàn; consumer cần hiểu identity semantics.
+Do not choose it merely to avoid stack overflow errors without considering the contract. JSON containing ID references is no longer a completely self-describing object tree; consumers must understand identity semantics.
 
-## 7. Cách 3: Dùng @JsonIgnore để bỏ một phía tham chiếu
+## 7. Approach 3: Using @JsonIgnore to omit one side of a reference
 
-Nếu API chỉ cần một hướng quan hệ, có thể bỏ property ngược:
+If the API only needs one direction of a relationship, you can omit the reverse property:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -426,15 +426,15 @@ public class Employee {
     @JsonIgnore
     private Department department;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ```
 
-Khi serialize `Department`, employee được ghi nhưng `department` bị bỏ qua. Đây là cách đơn giản khi không cần reference ngược trong JSON.
+When serializing `Department`, the employee is written while `department` is ignored. This is a simple approach when back references are not needed in JSON.
 
-Tuy nhiên, `@JsonIgnore` thường loại property khỏi cả quá trình serialize và deserialize. Nếu muốn bỏ property khỏi JSON đầu ra nhưng vẫn cho phép nhận giá trị khi đọc JSON, có thể dùng access mode hoặc `@JsonIgnoreProperties` với `allowSetters` tùy hợp đồng.
+However, `@JsonIgnore` typically excludes the property from both serialization and deserialization. If you want to omit the property from output JSON while still allowing it to accept values when reading JSON, you can use an access mode or `@JsonIgnoreProperties` with `allowSetters` depending on the contract.
 
-Ví dụ:
+Example:
 
 ```java
 @JsonIgnoreProperties(value = "department", allowSetters = true)
@@ -444,15 +444,15 @@ public class Employee {
 }
 ```
 
-`allowSetters = true` cho phép setter được dùng trong quá trình deserialize đối với property bị ignore trong serialization. Cần kiểm thử với cấu hình accessor thực tế, nhất là khi có annotation khác trên field/getter.
+`allowSetters = true` allows the setter to be used during deserialization for a property ignored during serialization. Test with your actual accessor configuration, especially when other annotations exist on fields/getters.
 
-`@JsonIgnore` là lựa chọn nhanh nhưng có thể làm mất thông tin khi round-trip. Nếu cần khôi phục quan hệ cha-con trong object graph sau deserialize, `@JsonManagedReference`/`@JsonBackReference` thường diễn đạt mục đích tốt hơn.
+`@JsonIgnore` is a quick option, though it can lose information on round-trips. If you need to restore the parent-child relationship in the object graph after deserialization, `@JsonManagedReference`/`@JsonBackReference` usually express the intent better.
 
-## 8. Cách 4: Dùng DTO để định hình response không có chu trình
+## 8. Approach 4: Using DTOs to shape cycle-free responses
 
-Với API công khai, thường không nên serialize trực tiếp entity có quan hệ hai chiều. Thay vào đó, tạo DTO thể hiện đúng dữ liệu mà endpoint cần trả.
+For public APIs, you should generally avoid serializing entities with bidirectional relationships directly. Instead, create DTOs representing the exact data the endpoint needs to return.
 
-Ví dụ response cho một danh mục:
+Example response for a category:
 
 ```java
 public record CategoryResponse(
@@ -469,7 +469,7 @@ public record ProductSummary(
 }
 ```
 
-Mapper chuyển entity sang DTO:
+Mapper converting entity to DTO:
 
 ```java
 public CategoryResponse toResponse(Category category) {
@@ -488,7 +488,7 @@ public CategoryResponse toResponse(Category category) {
 }
 ```
 
-JSON đầu ra:
+Output JSON:
 
 ```json
 {
@@ -501,36 +501,36 @@ JSON đầu ra:
 }
 ```
 
-`ProductSummary` không chứa `Category` nên không thể quay lại parent. Response là một cây có cấu trúc hữu hạn và đúng nhu cầu endpoint.
+`ProductSummary` does not contain `Category`, so it cannot loop back to the parent. The response is a finite tree matching the endpoint's exact needs.
 
-Nếu endpoint cần lấy chi tiết một sản phẩm, có thể định nghĩa `ProductResponse` với `categoryId` hoặc `CategorySummary` thay vì nhúng toàn bộ `Category` cùng danh sách sản phẩm. Cách này tránh việc response phình ra theo quan hệ lồng nhau.
+If an endpoint needs details of a single product, you can define `ProductResponse` with `categoryId` or `CategorySummary` instead of embedding the entire `Category` along with its product list. This prevents responses from bloating through nested relationships.
 
-### 8.1. DTO giúp kiểm soát nhiều hơn việc tránh vòng lặp
+### 8.1. DTOs give more control beyond avoiding loops
 
-- Chỉ đưa field được phép công khai vào response.
-- Không vô tình trả password hash, token, trạng thái nội bộ hoặc audit metadata.
-- Không làm JSON phụ thuộc trực tiếp vào schema database.
-- Có thể giới hạn độ sâu và số lượng phần tử trong collection.
-- Dễ versioning và kiểm thử hợp đồng API.
-- Có thể chọn projection khác nhau cho list, detail, admin và public endpoint.
+- Include only fields permitted to be public in the response.
+- Avoid accidentally returning password hashes, tokens, internal state, or audit metadata.
+- Prevent JSON from coupling directly to the database schema.
+- Limit depth and element counts in collections.
+- Simplify API versioning and contract testing.
+- Choose different projections for list, detail, admin, and public endpoints.
 
-Vì vậy, DTO thường là lựa chọn tốt nhất khi response là hợp đồng API chứ không phải bản sao toàn bộ object graph.
+Therefore, DTOs are usually the best choice when the response is an API contract rather than a mirror of the entire object graph.
 
-## 9. So sánh các cách xử lý
+## 9. Comparing the approaches
 
-| Cách | Hình thức JSON | Có giữ reference ngược? | Phù hợp khi |
+| Approach | JSON shape | Keeps back reference? | Suitable when |
 |---|---|---|---|
-| `@JsonManagedReference` / `@JsonBackReference` | Chỉ serialize phía managed; phía back bị bỏ qua | Có thể khôi phục khi deserialize | Quan hệ cha-con có một hướng chính |
-| `@JsonIdentityInfo` | Object đầu tiên đầy đủ, lần tham chiếu sau dùng ID | Có, theo identity | Consumer cần giữ graph/shared references |
-| `@JsonIgnore` | Bỏ property được đánh dấu | Thường không qua property bị ignore | Không cần phía tham chiếu đó |
-| DTO riêng | Chỉ gồm các field được thiết kế | Chỉ giữ những liên kết được mô hình hóa rõ | API công khai, response ổn định và an toàn |
-| Custom serializer | Do ứng dụng tự định nghĩa | Tùy logic serializer | Cấu trúc đặc biệt không thể diễn đạt gọn bằng annotation |
+| `@JsonManagedReference` / `@JsonBackReference` | Serializes managed side only; back side is ignored | Can restore on deserialization | Parent-child relationship with one primary direction |
+| `@JsonIdentityInfo` | Full object first time, ID on subsequent references | Yes, by identity | Consumers need to preserve graph/shared references |
+| `@JsonIgnore` | Omits annotated property | Usually not via the ignored property | That side of the reference is unnecessary |
+| Dedicated DTO | Includes only designed fields | Preserves only explicitly modeled links | Public APIs, stable and safe responses |
+| Custom serializer | Application-defined | Depends on serializer logic | Special structures hard to express cleanly with annotations |
 
-Không có annotation nào tự quyết định cấu trúc API đúng. Hãy chọn theo cách consumer cần đọc dữ liệu và cách ứng dụng cần khôi phục object graph.
+No annotation automatically determines the right API structure. Choose based on how consumers need to read data and how the application needs to reconstruct the object graph.
 
-## 10. Quan hệ hai chiều trong JPA/Hibernate
+## 10. Bidirectional relationships in JPA/Hibernate
 
-Quan hệ hai chiều rất phổ biến trong entity JPA:
+Bidirectional relationships are very common in JPA entities:
 
 ```java
 @Entity
@@ -552,16 +552,16 @@ public class Product {
 }
 ```
 
-Trong quan hệ này:
+In this relationship:
 
-- `Category.products` là phía inverse của quan hệ `OneToMany`.
-- `Product.category` là phía owning side thường chứa foreign key.
-- Hai phía trong Java cần được đồng bộ khi thêm/xóa phần tử.
-- Jackson có thể nhìn thấy cả hai phía khi serialize và đi vào chu trình.
+- `Category.products` is the inverse side of the `OneToMany` relationship.
+- `Product.category` is the owning side typically holding the foreign key.
+- Both sides in Java must be kept synchronized when adding/removing elements.
+- Jackson can see both sides when serializing and enter a cycle.
 
-### 10.1. Đồng bộ hai phía trong domain model
+### 10.1. Synchronizing both sides in the domain model
 
-Có thể tạo helper để giữ quan hệ nhất quán:
+You can create helpers to keep the relationship consistent:
 
 ```java
 public void addProduct(Product product) {
@@ -575,23 +575,23 @@ public void removeProduct(Product product) {
 }
 ```
 
-Đây là quy tắc nhất quán của object graph và persistence relationship. Nó không tự giải quyết serialization; Jackson vẫn cần một chính sách biểu diễn graph.
+This is a consistency rule for object graphs and persistence relationships. It does not solve serialization by itself; Jackson still needs a graph representation policy.
 
-### 10.2. Lazy loading và truy vấn phát sinh khi serialize
+### 10.2. Lazy loading and extra queries during serialization
 
-Khi Jackson gọi getter của collection hoặc association lazy, Hibernate có thể tải dữ liệu từ database. Việc serialize entity vì thế có thể:
+When Jackson calls a getter on a lazy collection or association, Hibernate may load data from the database. Serializing entities can therefore:
 
-- Kích hoạt truy vấn bổ sung ngoài dự kiến.
-- Gây N+1 queries khi serialize danh sách entity.
-- Ném `LazyInitializationException` nếu session đã đóng.
-- Kéo theo graph lớn hơn nhiều so với response cần.
-- Đi vào chu trình giữa các entity.
+- Trigger unexpected additional queries.
+- Cause N+1 queries when serializing a list of entities.
+- Throw `LazyInitializationException` if the session is closed.
+- Pull in a much larger graph than the response needs.
+- Enter cycles between entities.
 
-Module Jackson dành cho Hibernate có thể hỗ trợ cách xử lý proxy/lazy association theo cấu hình của phiên bản tương ứng. Nhưng module đó không thay thế thiết kế response và không tự giải quyết mọi chu trình hai chiều. Hãy kiểm soát fetch plan và chuyển entity thành DTO trong transaction/use case phù hợp.
+A Jackson module for Hibernate can help handle proxies/lazy associations according to the corresponding version's configuration. However, that module does not replace response design and does not automatically resolve all bidirectional cycles. Control your fetch plan and convert entities to DTOs within the appropriate transaction/use case.
 
-## 11. Cẩn thận với Lombok và getter tự tạo
+## 11. Be careful with Lombok and custom getters
 
-Jackson thường introspect getter, setter và field theo cấu hình. Một getter có thể trả về reference ngược dù field không được serialize trực tiếp:
+Jackson typically introspects getters, setters, and fields based on configuration. A getter can return a back reference even if the field is not directly serialized:
 
 ```java
 public Department getDepartment() {
@@ -599,9 +599,9 @@ public Department getDepartment() {
 }
 ```
 
-Do đó, kiểm tra stack trace theo property mà Jackson đọc, không chỉ kiểm tra field annotation.
+Thus, inspect the stack trace by the properties Jackson reads, not just field annotations.
 
-Lombok `@Data` tạo getter/setter và `equals`, `hashCode`, `toString`. Với entity có quan hệ hai chiều, `toString()` hoặc `equals()` được sinh tự động cũng có thể đệ quy hoặc kích hoạt lazy loading. Nên giới hạn các field tham gia `toString`, `equals` và `hashCode`:
+Lombok `@Data` generates getters/setters as well as `equals`, `hashCode`, and `toString`. On entities with bidirectional relationships, auto-generated `toString()` or `equals()` can also recurse or trigger lazy loading. Restrict which fields participate in `toString`, `equals`, and `hashCode`:
 
 ```java
 @ToString.Exclude
@@ -609,40 +609,40 @@ Lombok `@Data` tạo getter/setter và `equals`, `hashCode`, `toString`. Với e
 private Category category;
 ```
 
-Các annotation Lombok này xử lý phương thức do Lombok sinh, không phải annotation của Jackson. Nếu lỗi xảy ra trong serializer, cần dùng annotation hoặc DTO phù hợp với Jackson; nếu lỗi xảy ra trong logging/`toString`, xử lý riêng phần Lombok.
+These Lombok annotations govern Lombok-generated methods, not Jackson annotations. If the error occurs in the serializer, use appropriate Jackson annotations or DTOs; if it occurs in logging/`toString`, handle the Lombok side separately.
 
-## 12. Direct self-reference và FAIL_ON_SELF_REFERENCES
+## 12. Direct self-reference and FAIL_ON_SELF_REFERENCES
 
-Jackson có feature `SerializationFeature.FAIL_ON_SELF_REFERENCES` dành cho trường hợp một bean tham chiếu trực tiếp tới chính nó mà không có object identity handling. Feature này mặc định được bật trong cấu hình Jackson Databind thông dụng.
+Jackson has the feature `SerializationFeature.FAIL_ON_SELF_REFERENCES` for cases where a bean directly references itself without object identity handling. This feature is enabled by default in standard Jackson Databind configurations.
 
-Ví dụ:
+Example:
 
 ```java
 Node node = new Node();
 node.setNext(node);
 ```
 
-Feature này có thể khiến Jackson báo lỗi rõ ràng cho direct self-reference. Tuy nhiên, không nên coi nó là cơ chế phát hiện đầy đủ mọi chu trình nhiều object như `Department -> Employee -> Department`. Chu trình gián tiếp vẫn cần được mô hình hóa bằng managed/back reference, object identity, ignore hoặc DTO.
+This feature causes Jackson to report a clear error for direct self-references. However, do not treat it as a complete detector for all multi-object cycles like `Department -> Employee -> Department`. Indirect cycles still need to be modeled with managed/back references, object identity, ignore rules, or DTOs.
 
-Một số phiên bản Jackson có thêm feature liên quan đến việc ghi direct self-reference thành null. Không nên bật cách xử lý đó như giải pháp chung vì nó có thể âm thầm làm mất liên kết và không giải quyết các chu trình gián tiếp. Hãy kiểm tra tài liệu phiên bản Jackson đang dùng nếu cần điều chỉnh hành vi self-reference.
+Some Jackson versions include additional features related to writing direct self-references as null. Do not enable that behavior as a general fix because it can silently lose links and does not solve indirect cycles. Check the documentation for your Jackson version if you need to adjust self-reference behavior.
 
-## 13. Không nên sửa chu trình bằng cách tăng stack hoặc bắt lỗi
+## 13. Do not fix cycles by increasing stack size or catching errors
 
-Các cách sau không giải quyết nguyên nhân:
+The following approaches do not solve the root cause:
 
 ```text
--Xss tăng kích thước stack
+-Xss increase stack size
 ```
 
-Tăng stack có thể trì hoãn thời điểm lỗi nhưng serializer vẫn đi theo chu trình. Bắt `StackOverflowError` cũng không bảo đảm JVM và request pipeline còn ở trạng thái phù hợp để tiếp tục.
+Increasing the stack size only delays failure while the serializer continues following the cycle. Catching `StackOverflowError` also does not guarantee that the JVM and request pipeline remain in a healthy state to continue.
 
-Tương tự, tắt `FAIL_ON_SELF_REFERENCES` không làm cho graph hai chiều tự chuyển thành JSON hữu hạn. Cần chọn chính sách biểu diễn rõ ràng trước khi serialize.
+Similarly, disabling `FAIL_ON_SELF_REFERENCES` does not automatically turn a bidirectional graph into finite JSON. You must choose an explicit representation policy before serializing.
 
-## 14. Kiểm thử quan hệ hai chiều
+## 14. Testing bidirectional relationships
 
-Khi sửa lỗi, cần kiểm thử cả JSON đầu ra và object graph sau deserialize nếu hợp đồng yêu cầu khôi phục liên kết.
+When fixing the issue, test both the output JSON and the deserialized object graph if the contract requires link restoration.
 
-### 14.1. Test managed/back reference
+### 14.1. Testing managed/back references
 
 ```java
 class DepartmentJsonTest {
@@ -689,51 +689,51 @@ class DepartmentJsonTest {
 }
 ```
 
-Test này xác nhận JSON không chứa reference ngược và Jackson khôi phục quan hệ trong object graph khi đọc lại.
+This test confirms that JSON contains no reverse reference and that Jackson restores the relationship in the object graph when read back.
 
-### 14.2. Test object identity
+### 14.2. Testing object identity
 
-Với `@JsonIdentityInfo`, nên kiểm tra:
+With `@JsonIdentityInfo`, check that:
 
-- Object lần đầu được serialize với ID và nội dung theo hợp đồng.
-- Reference tiếp theo dùng ID thay vì lặp toàn bộ object.
-- ID là duy nhất trong phạm vi cần thiết.
-- Deserialize khôi phục các reference về cùng object instance khi dữ liệu có đủ identity.
-- Hành vi với object được tham chiếu nhưng chưa xuất hiện hoặc ID không tồn tại.
+- The first occurrence of an object is serialized with its ID and content per the contract.
+- Subsequent references use the ID instead of repeating the whole object.
+- IDs are unique within the required scope.
+- Deserialization restores references to the same object instance when data provides sufficient identity.
+- Behavior with objects referenced before appearing or nonexistent IDs matches expectations.
 
-### 14.3. Test DTO response
+### 14.3. Testing DTO responses
 
-Với DTO, kiểm tra field được phép xuất hiện và field không được phép xuất hiện. Không chỉ test rằng request không còn ném `StackOverflowError`; response phải đúng hợp đồng và không lộ dữ liệu ngoài dự kiến.
+With DTOs, verify allowed fields appear and disallowed fields do not. Do not just test that the request no longer throws `StackOverflowError`; the response must conform to the contract and not leak unintended data.
 
-## 15. Quy trình điều tra lỗi infinite recursion
+## 15. Workflow for investigating infinite recursion errors
 
-Khi Jackson báo lỗi đệ quy khi serialize:
+When Jackson reports a recursion error during serialization:
 
-1. Xác định lỗi xảy ra trong serialize response, log `toString()` hay một bước khác.
-2. Đọc reference path trong exception để tìm cặp property lặp lại.
-3. Kiểm tra các getter, field, collection và association hai chiều liên quan.
-4. Vẽ object graph nhỏ với các reference đi và quay lại.
-5. Xác định JSON cần giữ quan hệ ngược, chỉ cần một hướng hay chỉ cần summary.
-6. Chọn `@JsonManagedReference`/`@JsonBackReference`, `@JsonIdentityInfo`, `@JsonIgnore` hoặc DTO.
-7. Với JPA, kiểm tra lazy loading, fetch plan và persistence context.
-8. Viết test cho serialize; nếu cần, test deserialize và identity/reference restoration.
-9. Kiểm tra response thực tế không có field nhạy cảm hoặc graph lớn ngoài dự kiến.
-10. Không dựa vào tăng stack size hoặc bắt `StackOverflowError` để che chu trình.
+1. Determine whether the error occurred during response serialization, `toString()` logging, or another step.
+2. Read the reference path in the exception to find the repeating property pair.
+3. Inspect the related getters, fields, collections, and bidirectional associations.
+4. Sketch a small object graph showing outgoing and returning references.
+5. Decide whether JSON needs to retain the back reference, needs only one direction, or only needs a summary.
+6. Choose `@JsonManagedReference`/`@JsonBackReference`, `@JsonIdentityInfo`, `@JsonIgnore`, or a DTO.
+7. With JPA, inspect lazy loading, fetch plans, and persistence context.
+8. Write tests for serialization; if needed, test deserialization and identity/reference restoration.
+9. Verify the actual response has no sensitive fields or unexpectedly large graphs.
+10. Do not rely on increasing stack size or catching `StackOverflowError` to mask cycles.
 
-## 16. Chọn chiến lược theo mục tiêu API
+## 16. Choosing a strategy by API goal
 
-| Mục tiêu | Gợi ý |
+| Goal | Suggestion |
 |---|---|
-| JSON là cây cha chứa danh sách con; không cần parent trong mỗi child | `@JsonManagedReference` + `@JsonBackReference` |
-| JSON cần giữ graph và nhiều reference dùng chung | `@JsonIdentityInfo` |
-| Không cần property ngược ở cả hai chiều | `@JsonIgnore` |
-| Chỉ muốn bỏ property khi serialize nhưng vẫn nhận khi deserialize | `@JsonIgnoreProperties(..., allowSetters = true)` hoặc access rule phù hợp |
-| API công khai cần response gọn, ổn định, an toàn | DTO/projection riêng |
-| Cấu trúc đặc biệt cần kiểm soát thủ công | Custom serializer/deserializer |
-| Entity JPA có lazy association và nhiều quan hệ | Fetch có chủ đích, chuyển sang DTO trước khi serialize |
+| JSON is a parent tree containing a list of children; parent not needed in each child | `@JsonManagedReference` + `@JsonBackReference` |
+| JSON needs to preserve graph and multiple shared references | `@JsonIdentityInfo` |
+| Reverse property not needed in either direction | `@JsonIgnore` |
+| Only omit property when serializing, still accept when deserializing | `@JsonIgnoreProperties(..., allowSetters = true)` or appropriate access rule |
+| Public API needing compact, stable, safe responses | Dedicated DTO/projection |
+| Special structures needing manual control | Custom serializer/deserializer |
+| JPA entity with lazy associations and many relationships | Intentional fetching, convert to DTO before serialization |
 
-## 17. Kết luận
+## 17. Conclusion
 
-Đệ quy vô hạn xuất hiện khi Jackson đi theo một object reference rồi quay lại object đã gặp, thường do quan hệ hai chiều như cha-con hoặc entity JPA. Hãy tìm cặp property lặp trong reference path của exception và phân biệt chu trình thật với một object chỉ được dùng chung ở nhiều nhánh.
+Infinite recursion occurs when Jackson follows an object reference and returns to an already-visited object, commonly caused by bidirectional relationships like parent-child or JPA entities. Find the repeating property pair in the exception's reference path and distinguish true cycles from an object merely shared across branches.
 
-Nếu JSON chỉ cần một hướng cha-con, `@JsonManagedReference` và `@JsonBackReference` thường phù hợp. Nếu cần giữ graph bằng ID, dùng `@JsonIdentityInfo` với ID duy nhất và hợp đồng mà consumer hiểu được. Nếu không cần reference ngược, có thể bỏ nó bằng `@JsonIgnore`. Với API công khai, DTO thường cho phép kiểm soát cấu trúc, dữ liệu nhạy cảm, độ sâu và kích thước tốt nhất. Đối với JPA/Hibernate, hãy kiểm soát cả fetch plan và lazy loading; tránh để serializer tự duyệt toàn bộ entity graph.
+If JSON only needs a single parent-to-child direction, `@JsonManagedReference` and `@JsonBackReference` are usually suitable. If you need to preserve the graph using IDs, use `@JsonIdentityInfo` with unique IDs and a contract consumers understand. If the back reference is unneeded, omit it with `@JsonIgnore`. For public APIs, DTOs typically provide the best control over structure, sensitive data, depth, and size. For JPA/Hibernate, control both fetch plans and lazy loading; avoid letting the serializer traverse the entire entity graph on its own.

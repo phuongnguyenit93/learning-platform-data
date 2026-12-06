@@ -1,8 +1,8 @@
-# Phản hồi tiếp nhận, xử lý chậm và việc gửi lại thông báo
+# Acceptance Responses, Slow Processing, and Notification Retries
 
-## 1. Bài toán: yêu cầu đã được tiếp nhận nhưng công việc chưa hoàn tất
+## 1. The Problem: Request Accepted, Yet Work Is Incomplete
 
-Hệ thống bán hàng A yêu cầu hệ thống B xuất báo cáo đơn hàng. B phải đọc nhiều dữ liệu, tổng hợp, tạo file và lưu kết quả. Nếu giữ kết nối HTTP mở trong vài phút, client, gateway hoặc proxy có thể timeout trước khi báo cáo hoàn thành. Vì vậy B thiết kế API bất đồng bộ:
+Sales System A asks System B to export an order report. B must read large datasets, aggregate them, generate a file, and save the result. Holding an HTTP connection open for several minutes risks timeouts at the client, gateway, or proxies before completion. Therefore, B designs an asynchronous API:
 
 ~~~http
 POST /v1/reports/exports HTTP/1.1
@@ -18,7 +18,7 @@ Accept: application/json
 }
 ~~~
 
-B trả response tiếp nhận:
+B returns an acceptance response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -33,37 +33,37 @@ Cache-Control: no-store
 }
 ~~~
 
-Sau khi worker hoàn thành, B gửi một **webhook** đến A. Nhưng A có thể đang bảo trì, mạng có thể đứt, hoặc response xác nhận từ A bị mất. B sẽ cần **gửi lại thông báo**, khiến A có thể nhận cùng sự kiện nhiều lần.
+After the worker finishes, B sends a **webhook** to A. However, A might be under maintenance, the network might drop, or A's acknowledgment response might be lost. B will need to **retry the notification**, meaning A can receive the same event multiple times.
 
-Ba câu hỏi cốt lõi:
+Three core questions:
 
-1. **`202 Accepted` có chứng minh báo cáo đã tạo xong không?**
-2. **Làm sao theo dõi một công việc chạy lâu sau khi kết nối HTTP ban đầu đã đóng?**
-3. **Thông báo được gửi lại thế nào để không mất kết quả, không xử lý trùng và không làm quá tải bên nhận?**
+1. **Does `202 Accepted` prove the report has already finished generating?**
+2. **How do you track a long-running job after the initial HTTP connection closes?**
+3. **How are notifications retried without losing results, double-processing, or overloading the receiver?**
 
-Trong chương **“Tác vụ dài, bất đồng bộ và webhook”** của **INTEGRATION_API_FUNDAMENTALS**, API được hiểu là **hợp đồng giao tiếp giữa các hệ thống**: request, response, trạng thái HTTP, dữ liệu, lỗi, bảo mật, độ tin cậy, hiệu năng và tương thích phải được định nghĩa đủ để hai bên tích hợp an toàn.
+Within the chapter **"Long-Running Tasks, Asynchronous Processing, and Webhooks"** of **INTEGRATION_API_FUNDAMENTALS**, an API is understood as a **communication contract between systems**: requests, responses, HTTP statuses, data, errors, security, reliability, performance, and compatibility must all be defined clearly enough for safe two-sided integration.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **đã tiếp nhận**, **đã hoàn thành**, **đã gửi thông báo** và **đã xử lý thông báo**.
-- Thiết kế `202 Accepted` kèm `operationId` và endpoint tra cứu.
-- Phân biệt **polling** và **webhook**, cũng như trách nhiệm từng bên.
-- Chọn đúng **HTTP 2xx acknowledgement** của webhook.
-- Thiết kế retry theo **backoff, jitter, số attempts và retry horizon**.
-- Xử lý event **lặp, đến trễ, mất, sai thứ tự** với inbox, outbox và đối soát.
-- Bảo vệ webhook bằng signature, timestamp, secret rotation và authorization.
-- Kiểm thử tích hợp với timeout, crash, queue redelivery và business side effects.
+- Distinguish **accepted**, **completed**, **notification sent**, and **notification processed**.
+- Design `202 Accepted` alongside `operationId` and lookup endpoints.
+- Contrast **polling** and **webhooks**, plus each side's responsibilities.
+- Choose appropriate webhook **HTTP 2xx acknowledgments**.
+- Design retries using **backoff, jitter, attempt limits, and retry horizons**.
+- Handle **duplicate, late, lost, and out-of-order** events with inboxes, outboxes, and reconciliation.
+- Protect webhooks using signatures, timestamps, secret rotation, and authorization.
+- Test integrations across timeouts, crashes, queue redeliveries, and business side effects.
 
-## 2. Bốn thời điểm không được đánh đồng
+## 2. Four Milestones That Must Never Be Equated
 
-| Mốc | Đã biết | Chưa biết |
+| Milestone | What Is Known | What Remains Unknown |
 | --- | --- | --- |
-| **Request received** | Server/proxy nhận request, có thể chỉ một phần | Input đã hợp lệ, job đã được ghi nhận chưa |
-| **Operation accepted** | API nhận việc xử lý tiếp, thường trả 202 | Worker đã hoàn thành hay chưa |
-| **Operation completed** | Worker xác định trạng thái cuối | Đối tác đã nhận thông báo chưa |
-| **Notification acknowledged** | Receiver trả response theo quy tắc giao webhook | Business workflow tại receiver đã thực thi xong chưa |
+| **Request received** | Server/proxy received request bytes, possibly partially | Whether input is valid or job was persisted |
+| **Operation accepted** | API accepted work for further processing, often returning 202 | Whether the worker has finished |
+| **Operation completed** | Worker determined terminal state | Whether the partner received notification |
+| **Notification acknowledged** | Receiver returned a response per webhook delivery rules | Whether business workflow on receiver finished |
 
 ~~~mermaid
 sequenceDiagram
@@ -73,45 +73,45 @@ sequenceDiagram
     participant R as Webhook Receiver A
     A->>API: POST /exports
     API-->>A: 202 + operationId
-    API->>W: Ghi nhận job bền vững
-    W->>W: Xử lý báo cáo
-    W-->>API: Ghi SUCCEEDED
+    API->>W: Durably persist job
+    W->>W: Generate report
+    W-->>API: Write SUCCEEDED
     API->>R: POST event report.ready
     R-->>API: 204 No Content
-    R->>R: Xử lý business event ở nền
+    R->>R: Process business event asynchronously
 ~~~
 
-Sơ đồ minh họa **thứ tự logic**, không biểu thị mọi giao tiếp luôn trực tiếp như vậy. Trong triển khai đáng tin, cần bảo đảm **operation được ghi nhận bền vững trước khi server cam kết đã nhận** theo hợp đồng; tránh trả 202 rồi chỉ khởi tạo thread không có khả năng phục hồi sau crash.
+This diagram shows **logical sequence**, not that every interaction is direct. Reliable implementations ensure the **operation is durably persisted before the server commits acceptance** per contract, avoiding returning 202 and spawning an in-memory thread incapable of surviving crashes.
 
-### 2.1. Thành công của HTTP khác thành công của nghiệp vụ
+### 2.1. HTTP Success Differs From Business Success
 
-- POST tạo job nhận **202**: request đã được chấp nhận, job có thể thất bại sau đó.
-- GET status nhận **200** với `status=FAILED`: GET đã thành công, **job đã thất bại**.
-- Webhook nhận **204**: delivery được xác nhận theo contract, **nghiệp vụ ở receiver chưa chắc hoàn thành**.
+- Job-creation POST receives **202**: request accepted; the job can still fail later.
+- Status GET receives **200** with `status=FAILED`: GET succeeded, **the job failed**.
+- Webhook receives **204**: delivery acknowledged per contract; **business work at receiver may still be pending**.
 
-Điều này rất quan trọng với đơn hàng, vận chuyển, thanh toán và các báo cáo phục vụ đối soát.
+This matters enormously for orders, shipping, payments, and reconciliation reports.
 
-## 3. Khi nào dùng đồng bộ, khi nào dùng bất đồng bộ?
+## 3. When Synchronous vs. Asynchronous?
 
-| Tiêu chí | Request–response đồng bộ | Job bất đồng bộ |
+| Criterion | Synchronous Request–Response | Asynchronous Job |
 | --- | --- | --- |
-| Xử lý | Ngắn, dự đoán được | Dài hoặc biến động |
-| Response | Kết quả cuối hoặc lỗi ngay | ID/địa chỉ tra cứu, kết quả có sau |
-| Timeout | Dễ phát sinh nếu công việc dài | Kết nối tiếp nhận đóng sớm |
-| Tiến độ | Thường không cần | Status/polling, có thể webhook |
-| Sự cố sau khi trả response | Ít nếu đã hoàn thành | Cần trạng thái FAILED và error code |
-| Tài nguyên | Chiếm HTTP worker/kết nối | Chiếm queue/worker/storage riêng |
-| Độ phức tạp | Đơn giản với thao tác nhỏ | Cần state machine, retry, retention |
+| Processing | Short, predictable | Long or variable |
+| Response | Immediate final result or error | Tracking ID/URI; result arrives later |
+| Timeouts | Likely if work takes long | Intake connection closes early |
+| Progress | Usually unneeded | Status/polling, optional webhook |
+| Post-response failures | Rare once complete | Requires `FAILED` state and error codes |
+| Resources | Ties up HTTP workers/connections | Uses dedicated queues/workers/storage |
+| Complexity | Simple for small operations | Requires state machine, retries, retention |
 
-Không có ngưỡng thời gian chung do HTTP quy định. Một công việc ba giây có thể dùng sync trong hệ thống này nhưng cần async ở hệ thống có deadline ngắn hơn.
+HTTP defines no universal time threshold. A 3-second task might stay synchronous in one system yet require async in another with tighter deadlines.
 
-**Đưa vào queue không tự chữa truy vấn chậm.** Nếu server nhận vô hạn job không có quota, hệ thống chỉ chuyển quá tải từ HTTP handler sang queue.
+**Queuing does not fix slow queries.** Accepting unlimited jobs without quotas merely moves overload from HTTP handlers into the queue.
 
-### 3.1. Khi một endpoint có hai chế độ
+### 3.1. When One Endpoint Has Two Modes
 
-Một số API cho phép kết quả nhanh trả 200/201 và việc chậm trả 202. Đây là thiết kế có thể hợp lệ nhưng **client phải được chuẩn bị cho cả hai response**. Thay đổi từ “luôn 201” sang “đôi khi 202” có thể phá client cũ dù schema JSON trông gần giống.
+Some APIs return 200/201 for fast completions and 202 for slow work. That design can be valid if **clients handle both responses**. Switching from "always 201" to "sometimes 202" breaks old clients even if JSON schemas look similar.
 
-## 4. Ý nghĩa chính xác của 202 Accepted
+## 4. Exact Meaning of `202 Accepted`
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -124,32 +124,32 @@ Cache-Control: no-store
   "operationId": "op-701",
   "status": "QUEUED",
   "statusUrl": "/v1/operations/op-701",
-  "message": "Yêu cầu đã được nhận để xử lý."
+  "message": "Request has been accepted for processing."
 }
 ~~~
 
-**202 Accepted** có nghĩa request được chấp nhận để xử lý, **không cam kết kết quả cuối cùng thành công**. Khi response 202 đã kết thúc, HTTP không có cơ chế mặc định để thay response đó bằng một status code cuối của cùng exchange.
+**`202 Accepted`** means the request was accepted for processing, **not committing that the final outcome will succeed**. Once a `202` response ends, HTTP has no built-in way to replace that response with a terminal status code for the same exchange.
 
-`Location`, `statusUrl`, `operationId` và nội dung response ở trên là **lựa chọn hợp đồng**. `Retry-After` có thể hướng dẫn tần suất polling theo ngữ cảnh; **không phải mọi response 202 bắt buộc có header này** và nó không hứa job sẽ xong sau đúng khoảng thời gian đã nêu.
+`Location`, `statusUrl`, `operationId`, and body fields above are **contract choices**. `Retry-After` can advise polling frequency in context; **not every `202` response requires this header**, nor does it promise the job finishes in exactly that duration.
 
-| Status | Ngữ nghĩa thường gặp | Điều không nên suy ra |
+| Status | Common Semantics | What Must Not Be Inferred |
 | --- | --- | --- |
-| **201 Created** | Tài nguyên đã được tạo theo yêu cầu | Mọi downstream side effect đã xong nếu contract không nói |
-| **200 OK** | HTTP request thành công | Business job cũng thành công |
-| **202 Accepted** | Đã nhận để xử lý sau | Operation đã SUCCEEDED |
-| **204 No Content** | Thành công nhưng không có body | Không thể có dữ liệu khác trong response body |
+| **201 Created** | Resource created per request | All downstream side effects finished unless contract says so |
+| **200 OK** | HTTP request succeeded | Background business job also succeeded |
+| **202 Accepted** | Accepted for later processing | Operation already `SUCCEEDED` |
+| **204 No Content** | Succeeded with no body | Impossible for another endpoint/format to return body |
 
-### 4.1. Ghi nhận bền vững trước khi trả 202
+### 4.1. Durable Persistence Before Returning 202
 
-Nếu B trả 202 nhưng chỉ lưu job ở bộ nhớ process, một lần restart có thể làm mất job. Hợp đồng muốn hỗ trợ đối soát đáng tin cần **database/queue bền vững hoặc cơ chế tương đương** và định nghĩa cụ thể điều gì được bảo đảm tại thời điểm trả 202.
+If B returns 202 while keeping the job only in process memory, a restart loses the job. Contracts supporting reliable reconciliation need a **durable database/queue or equivalent** and must specify exactly what is guaranteed when returning 202.
 
-### 4.2. Khi nào từ chối trước khi tiếp nhận?
+### 4.2. When to Reject Before Accepting
 
-Nếu request sai schema, không đủ quyền, vượt quota, hoặc server không có capacity để ghi nhận job, API nên trả **4xx/429/503** phù hợp thay vì 202 giả. Các bước validation có thể còn tiếp diễn khi worker chạy, nhưng hợp đồng phải phân biệt rõ **lỗi ngay lúc tiếp nhận** và **lỗi job phát sinh sau tiếp nhận**.
+If the request fails schema validation, lacks permissions, exceeds quotas, or the server lacks capacity to persist the job, return the appropriate **4xx/429/503** instead of a fake 202. Further validation can happen in workers, yet contracts must separate **immediate admission errors** from **post-acceptance job errors**.
 
-## 5. Operation resource: nguồn sự thật về tác vụ
+## 5. Operation Resource: Source of Truth for the Task
 
-Client đọc trạng thái:
+Client queries status:
 
 ~~~http
 GET /v1/operations/op-701 HTTP/1.1
@@ -158,7 +158,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Khi chạy:
+While running:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -176,7 +176,7 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Khi thành công:
+When succeeded:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -193,7 +193,7 @@ Content-Type: application/json
 }
 ~~~
 
-Khi thất bại:
+When failed:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -204,14 +204,14 @@ Content-Type: application/json
   "status": "FAILED",
   "error": {
     "code": "REPORT_SOURCE_UNAVAILABLE",
-    "message": "Nguồn dữ liệu báo cáo không sẵn sàng."
+    "message": "Report data source is unavailable."
   }
 }
 ~~~
 
-Ở ví dụ này, status HTTP **200** nghĩa là **GET operation thành công**, còn `status=FAILED` là kết quả của công việc. Các field `progressPercent`, `nextPollAfterSeconds` là phần mở rộng do API quy định.
+Here, HTTP status **200** means **the operation GET succeeded**, while `status=FAILED` is the job's outcome. Fields like `progressPercent` and `nextPollAfterSeconds` are API-defined extensions.
 
-### 5.1. State machine gợi ý
+### 5.1. Suggested State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -229,82 +229,82 @@ stateDiagram-v2
     CANCELLED --> [*]
 ~~~
 
-**CANCEL_REQUESTED không đồng nghĩa CANCELLED.** Nếu hủy đến muộn sau điểm commit, job có thể vẫn SUCCEEDED. Phải công bố trạng thái terminal và không tùy tiện quay từ terminal về RUNNING vì message cũ được xử lý lại.
+**`CANCEL_REQUESTED` does not mean `CANCELLED`.** If cancellation arrives after the commit point, the job can still become `SUCCEEDED`. Publish terminal states and never arbitrarily revert a terminal state back to `RUNNING` when an old message is reprocessed.
 
-### 5.2. Không có progress chính xác thì đừng bịa phần trăm
+### 5.2. Without Accurate Progress, Do Not Fabricate Percentages
 
-Một export có thể nhanh ở bước đọc DB nhưng chậm khi upload file; `progressPercent=90` kéo dài 20 phút có thể khiến client hiểu nhầm. Nếu không đo được, trả `status=RUNNING`, thời gian cập nhật và tín hiệu health phù hợp còn tốt hơn phần trăm giả.
+An export may read the DB quickly yet upload slowly; staying at `progressPercent=90` for 20 minutes misleads clients. When unmeasurable, returning `status=RUNNING`, update timestamps, and health signals beats fake percentages.
 
-## 6. Xử lý chậm cần nhiều ngân sách thời gian
+## 6. Slow Processing Needs Multiple Time Budgets
 
-| Ngân sách | Ví dụ minh họa | Tác dụng |
+| Budget | Illustrative Example | Purpose |
 | --- | --- | --- |
-| Acceptance timeout | 5 giây | Thời gian tối đa client đợi phản hồi nhận job |
-| Queue waiting deadline | 15 phút | Job có thể chờ worker bao lâu |
-| Execution deadline | 30 phút | Giới hạn xử lý trong worker |
-| Poll interval | 5–30 giây | Tránh status API bị gọi quá dày |
-| Retry horizon | 24 giờ | Khoảng thời gian sender cố giao webhook |
-| Status retention | 7 ngày | Thời gian còn tra cứu được job |
-| Business result retention | Theo nghiệp vụ | Báo cáo, đơn hàng hoặc bằng chứng giao dịch |
+| Acceptance timeout | 5 seconds | Max time client waits for job acceptance response |
+| Queue waiting deadline | 15 minutes | How long job may wait for a worker |
+| Execution deadline | 30 minutes | Processing cap inside worker |
+| Poll interval | 5–30 seconds | Prevents hammering status API |
+| Retry horizon | 24 hours | Window during which sender attempts webhook delivery |
+| Status retention | 7 days | How long job status remains queryable |
+| Business result retention | Per business rules | Reports, orders, or transaction evidence |
 
-Các số không phải tiêu chuẩn chung. Trong hệ thống thật phải đo workload, timeout giữa các tầng, capacity và nhu cầu đối soát.
+Numbers are not universal standards. Real systems measure workloads, cross-layer timeouts, capacity, and reconciliation requirements.
 
-### 6.1. Đóng HTTP connection không hủy job nền
+### 6.1. Closing the HTTP Connection Does Not Cancel Background Jobs
 
-Một job đã được tiếp nhận và sở hữu bởi queue/worker **không nên bị hủy chỉ vì client đóng tab** trừ khi hợp đồng cố ý định nghĩa như vậy. Vòng đời job cần độc lập với vòng đời request ban đầu.
+Once accepted and owned by a queue/worker, a job **should not cancel just because the client closed the tab** unless explicitly contracted. Job lifecycles must stay independent of the initial request connection.
 
-### 6.2. Deadline của job không phải deadline của webhook
+### 6.2. Job Deadline Is Not Webhook Deadline
 
-Một job có thể hoàn thành sau 20 phút rồi webhook tiếp tục retry trong 24 giờ. Thời gian hoàn tất nghiệp vụ và thời gian giao notification là **hai đồng hồ khác nhau**.
+A job may complete in 20 minutes and then its webhook may retry over 24 hours. Business completion time and notification delivery time are **two separate clocks**.
 
-### 6.3. Hạn mức và ưu tiên
+### 6.3. Quotas and Priorities
 
-Một tenant tạo quá nhiều báo cáo không được chiếm hết worker/queue dành cho mọi tenant. Áp dụng quota, concurrency cap, deadline, backpressure và fairness. Nếu không thể tiếp nhận, từ chối rõ thay vì tạo queue vô hạn.
+One tenant generating massive reports must not starve workers/queues for every tenant. Apply quotas, concurrency caps, deadlines, backpressure, and fairness. Reject explicitly when unable to accept rather than growing queues endlessly.
 
-## 7. Polling và webhook cùng phục vụ theo dõi kết quả
+## 7. Polling and Webhooks Together Track Outcomes
 
-**Polling:** A chủ động hỏi B.
+**Polling:** A proactively asks B.
 
 ~~~text
 A -> GET /v1/operations/op-701
 B -> RUNNING
 
-A đợi theo nextPollAfterSeconds
+A waits per nextPollAfterSeconds
 
 A -> GET /v1/operations/op-701
 B -> SUCCEEDED
 ~~~
 
-**Webhook:** B gửi POST tới endpoint do A cấu hình khi có sự kiện quan trọng.
+**Webhook:** B sends POST to A's configured endpoint when major events occur.
 
 ~~~text
 B -> POST https://partner.example.org/webhooks/operations
 A -> 204 No Content
-A -> worker xử lý notification
+A -> worker processes notification
 ~~~
 
-| Đặc điểm | Polling | Webhook |
+| Characteristic | Polling | Webhook |
 | --- | --- | --- |
-| Ai khởi tạo request? | Client A | Provider B |
-| A cần endpoint nhận từ bên ngoài? | Không nhất thiết | Thường cần URL HTTPS B gọi được |
-| Phát hiện nhanh? | Phụ thuộc poll interval | Có thể nhanh, nhưng vẫn có trễ queue/mạng |
-| Chi phí | Nhiều GET khi poll dày | POST theo event, có retries |
-| Khi mất thông báo | GET lại | Retry/replay hoặc reconciliation |
-| An toàn | Token/authorization khi GET | Signature/nguồn đáng tin khi POST |
-| Thứ tự | Trạng thái mới tại thời điểm GET | Event có thể đến sai thứ tự |
-| Nguồn sự thật | Resource status | Thường là tín hiệu để cập nhật/tra cứu status |
+| Who initiates requests? | Client A | Provider B |
+| Does A need an external endpoint? | Not necessarily | Usually needs a B-reachable HTTPS URL |
+| Detection speed? | Depends on poll interval | Can be fast, still subject to queue/network lag |
+| Cost | Many GETs if polling frequently | POSTs per event, plus retries |
+| When notifications drop | GET again | Retry/replay or reconciliation |
+| Security | Token/authorization on GET | Signatures/trusted origin on POST |
+| Ordering | Latest state at GET time | Events may arrive out of order |
+| Source of truth | Resource status | Usually a signal to update/query status |
 
-### 7.1. Webhook không thay hoàn toàn status endpoint
+### 7.1. Webhooks Do Not Fully Replace Status Endpoints
 
-Receiver có thể offline lâu hơn retry horizon. Webhook có thể trễ hoặc đến sai thứ tự. Vì thế **GET operation/business resource** hoặc API replay/list events vẫn cần để đối soát.
+Receivers may be offline past the retry horizon. Webhooks may lag or arrive out of order. Thus **GET operation/business resource** or replay/event-listing APIs are still needed for reconciliation.
 
-### 7.2. Polling cũng phải chịu giới hạn
+### 7.2. Polling Must Also Be Rate-Limited
 
-Nếu hàng nghìn client poll mỗi 100 ms, status endpoint có thể quá tải dù worker không xong nhanh hơn. Có thể công bố `Retry-After` hoặc `nextPollAfterSeconds`, quy tắc backoff + jitter và rate limit.
+Thousands of clients polling every 100 ms can overload the status endpoint without speeding up workers. Publish `Retry-After` or `nextPollAfterSeconds`, backoff + jitter rules, and rate limits.
 
-## 8. Webhook là HTTP request riêng, không phải response thứ hai cho 202
+## 8. A Webhook Is a Separate HTTP Request, Not a Second Response to 202
 
-Khi B hoàn thành, B gọi endpoint của A:
+When B finishes, B calls A's endpoint:
 
 ~~~http
 POST /webhooks/operations HTTP/1.1
@@ -328,136 +328,136 @@ X-Webhook-Signature: v1=<signature-placeholder>
 }
 ~~~
 
-Đây là **định dạng minh họa do API định nghĩa**, không phải cấu trúc bắt buộc cho mọi webhook. Nếu chọn CloudEvents, phải tuân theo CloudEvents specification đầy đủ thay vì chỉ đặt tên field tương tự.
+This is an **illustrative API-defined format**, not mandatory for all webhooks. If adopting CloudEvents, conform fully to the CloudEvents specification rather than merely borrowing field names.
 
-### 8.1. Event ID khác delivery attempt ID
+### 8.1. Event ID Differs From Delivery Attempt ID
 
-| Định danh | Mô tả | Khi retry cùng event |
+| Identifier | Description | Across Retries of Same Event |
 | --- | --- | --- |
-| `operationId` | Công việc bất đồng bộ | Không đổi |
-| `eventId` | Một sự kiện logic | **Không đổi** |
-| `deliveryAttemptId` | Một lần thử gửi HTTP | Thường đổi |
-| `requestId` | Một HTTP request | Thường đổi |
-| `idempotencyKey` | Một ý định tạo job | Không đổi khi retry cùng intent |
-| `businessId` | Thực thể nghiệp vụ | Ổn định theo entity |
+| `operationId` | Asynchronous task | Unchanged |
+| `eventId` | One logical event | **Unchanged** |
+| `deliveryAttemptId` | One HTTP send try | Usually changes |
+| `requestId` | One HTTP request | Usually changes |
+| `idempotencyKey` | One job-creation intent | Unchanged when retrying same intent |
+| `businessId` | Business entity | Stable per entity |
 
-**Không tạo event ID mới cho mỗi lần gửi lại cùng notification**. Nếu `eventId` đổi theo attempt, receiver không thể dedup sự kiện logic bằng ID đó.
+**Never mint a new event ID for each retry of the same notification.** If `eventId` changes per attempt, receivers cannot deduplicate the logical event using that ID.
 
-### 8.2. Thin event hay fat event?
+### 8.2. Thin Events vs. Fat Events
 
-- **Thin event:** ID, type, operationId, version/status. Receiver GET chi tiết qua API được phân quyền.
-- **Fat event:** chứa snapshot kết quả, giảm GET nhưng tăng coupling, payload lớn và nguy cơ lộ dữ liệu.
+- **Thin event:** ID, type, operationId, version/status. Receiver GETs details via authorized APIs.
+- **Fat event:** carries result snapshot, saving a GET while increasing coupling, payload size, and exposure risk.
 
-Chọn theo mục đích. Đối với dữ liệu nhạy cảm, thin event thường dễ bảo vệ hơn; nếu yêu cầu khôi phục offline cao, cần mô tả payload/retention và schema version rõ.
+Choose by use case. For sensitive data, thin events are easier to protect; for high offline resilience, document payloads, retention, and schema versions clearly.
 
-## 9. Webhook acknowledgement: 2xx có ý nghĩa gì?
+## 9. Webhook Acknowledgment: What Does 2xx Mean?
 
-A nhận webhook và trả:
+A receives the webhook and returns:
 
 ~~~http
 HTTP/1.1 204 No Content
 ~~~
 
-Theo **hợp đồng webhook ví dụ**, B xem đây là delivery thành công và dừng tự động retry event này. Tuy nhiên, A có thể **chưa xử lý xong nghiệp vụ**: còn phải tải báo cáo, kiểm tra dữ liệu, cập nhật database hoặc gửi thông báo cho người dùng.
+Under the **example webhook contract**, B treats this as delivery success and stops auto-retrying the event. However, A may **not have finished business work yet**: it may still need to download the report, validate data, update databases, or notify users.
 
-### 9.1. Ack nhanh sau khi ghi nhận bền vững
+### 9.1. ACK Quickly After Durable Persistence
 
-Luồng receiver khuyến nghị:
+Recommended receiver flow:
 
-1. Đọc raw body có giới hạn kích thước.
-2. Xác minh signature, timestamp và provider đáng tin.
-3. Parse và validate schema/event version; xác minh tenant.
-4. **Insert vào durable inbox** có unique event ID hoặc queue bền vững.
-5. Trả 200/202/204 theo đúng contract để ack nhanh.
-6. Worker riêng xử lý business effect có idempotency.
+1. Read raw body with size limits.
+2. Verify signature, timestamp, and trusted provider.
+3. Parse and validate schema/event version; verify tenant.
+4. **Insert into durable inbox** with unique event ID or durable queue.
+5. Return 200/202/204 per contract for fast ACK.
+6. Separate worker processes business effects idempotently.
 
 ~~~mermaid
 flowchart TD
-    A["POST webhook"] --> B["Giới hạn size, kiểm chứng chữ ký/timestamp"]
-    B --> C{"Event hợp lệ và có quyền?"}
-    C -->|"Không"| X["4xx theo policy"]
-    C -->|"Có"| D{"Đã nhận eventId?"}
-    D -->|"Có và nhất quán"| E["Trả 2xx, không nhân tác dụng phụ"]
-    D -->|"Chưa"| F["Ghi durable inbox + unique key"]
-    F --> G{"Ghi thành công?"}
-    G -->|"Không"| H["5xx/503, có thể retry"]
-    G -->|"Có"| I["2xx ack nhanh"]
-    I --> J["Worker xử lý nghiệp vụ"]
+    A["POST webhook"] --> B["Bound size, verify signature/timestamp"]
+    B --> C{"Valid and authorized event?"}
+    C -->|"No"| X["4xx per policy"]
+    C -->|"Yes"| D{"eventId already seen?"}
+    D -->|"Yes and consistent"| E["Return 2xx, no duplicate side effects"]
+    D -->|"No"| F["Write durable inbox + unique key"]
+    F --> G{"Write succeeded?"}
+    G -->|"No"| H["5xx/503, retryable"]
+    G -->|"Yes"| I["Fast 2xx ack"]
+    I --> J["Worker executes business logic"]
 ~~~
 
-Nếu A trả 200 **trước khi** ghi vào storage bền vững rồi process crash, B có thể dừng retry trong khi A không còn event để xử lý. Trái lại, nếu A xử lý toàn bộ nghiệp vụ trước khi trả 200 và mất nhiều phút, B có thể timeout rồi gửi lại **cùng event**.
+If A returns 200 **before** durably persisting and crashes, B stops retrying while A loses the event permanently. Conversely, if A finishes all business work before returning 200 and takes minutes, B times out and resends **the same event**.
 
-### 9.2. HTTP 202 của receiver
+### 9.2. Receiver Returning HTTP 202
 
-Receiver có thể trả `202 Accepted` sau khi persist và sẽ xử lý tiếp. B có xem 202 là delivery thành công hay không phụ thuộc **provider contract**. Nhiều hệ thống chấp nhận mọi 2xx, nhưng không thể tự suy ra mọi provider đều giống nhau.
+Receivers can return `202 Accepted` after persisting for later work. Whether B treats 202 as delivery success depends on **the provider contract**. Many systems accept any 2xx, yet never assume all providers behave identically.
 
-### 9.3. Acknowledgement không phải business commit
+### 9.3. Acknowledgment Is Not Business Commit
 
-Hai tầng trạng thái:
+Two status layers:
 
 ~~~text
 Delivery at A:  ACCEPTED
 Business at A:  PENDING -> PROCESSING -> PROCESSED/FAILED
 ~~~
 
-B chỉ cần biết giao nhận đến endpoint đã được ack theo hợp đồng; A chịu trách nhiệm retry xử lý nội bộ hoặc đối soát nếu bước nghiệp vụ thất bại.
+B only needs to know endpoint delivery was acknowledged per contract; A owns internal processing retries or reconciliation if business steps fail.
 
-## 10. HTTP status của webhook receiver và chính sách gửi lại
+## 10. Receiver HTTP Statuses and Retry Policies
 
-| HTTP response của receiver | Ngữ nghĩa thường gặp | Hành động của sender |
+| Receiver HTTP Response | Common Semantics | Sender Action |
 | --- | --- | --- |
-| **200 OK** | HTTP request thành công | Thường ack thành công |
-| **202 Accepted** | Đã nhận để xử lý sau | Thành công nếu contract quy định |
-| **204 No Content** | Thành công, không body | Thường ack thành công |
-| **400 Bad Request** | Payload sai cú pháp | Có thể permanent, cần xem retry contract |
-| **401 Unauthorized** | Xác thực thiếu/sai | Cần xử lý secret/config, không retry vô hạn |
-| **403 Forbidden** | Không có quyền | Cần kiểm tra provider/tenant |
-| **404 Not Found** | Endpoint không thấy hoặc không tiết lộ | Kiểm tra URL, registration |
-| **409 Conflict** | Xung đột ứng dụng | Không mặc định yêu cầu gửi lại |
-| **429 Too Many Requests** | Receiver quá hạn mức | Backoff, có thể xét Retry-After |
-| **500/502/503/504** | Lỗi server/gateway | Thường thử lại có giới hạn |
-| **Timeout/connection reset** | Sender không có ack chắc chắn | Có thể đã được nhận, retry tạo duplicate |
+| **200 OK** | HTTP request succeeded | Usually delivery ACK |
+| **202 Accepted** | Accepted for later processing | Success if contract allows |
+| **204 No Content** | Succeeded, no body | Usually delivery ACK |
+| **400 Bad Request** | Malformed payload syntax | Potentially permanent; check retry contract |
+| **401 Unauthorized** | Missing/invalid auth | Fix secret/config; do not retry forever |
+| **403 Forbidden** | Unauthorized | Inspect provider/tenant config |
+| **404 Not Found** | Endpoint missing or undisclosed | Verify URL and registration |
+| **409 Conflict** | Application conflict | Do not blindly assume retry requested |
+| **429 Too Many Requests** | Receiver rate-limiting | Backoff; check `Retry-After` |
+| **500/502/503/504** | Server/gateway error | Usually bounded retries |
+| **Timeout / connection reset** | Sender lacks clear ACK | May have been received; retry creates duplicates |
 
-**Không có quy tắc webhook chung buộc mọi provider chỉ retry 5xx hoặc luôn retry mọi non-2xx.** Có nơi retry tất cả non-2xx, có nơi phân biệt lỗi permanent/transient, có nơi không dùng `Retry-After`. Sender và receiver **phải công bố và kiểm thử quy tắc chính xác**.
+**No universal webhook rule forces every provider to retry only 5xx or always retry every non-2xx.** Some retry all non-2xx, some separate permanent/transient errors, and some ignore `Retry-After`. Senders and receivers **must publish and test exact rules**.
 
-### 10.1. Signature sai không nên được coi là thành công
+### 10.1. Bad Signatures Must Not Count as Success
 
-A có thể trả 400/401/403 cho request thiếu/chữ ký sai theo contract. Nếu gửi lại cùng payload sai mãi thì không khắc phục được; cần alert vận hành và sửa cấu hình secret.
+A can return 400/401/403 for missing/bad signatures per contract. Resending the same bad payload forever fixes nothing; alert operations and fix secret configs.
 
-### 10.2. Storage của receiver bị lỗi
+### 10.2. Receiver Storage Outages
 
-Nếu A không thể ghi inbox, **không ack 2xx như đã nhận bền vững**. Có thể trả 503 để sender tiếp tục theo retry policy, đồng thời giới hạn tải.
+If A cannot write to its inbox, **do not fake a 2xx durable-receipt ACK**. Return 503 so the sender retries per policy while shedding load.
 
-### 10.3. Duplicate được chấp nhận
+### 10.3. Consistent Duplicates Are Accepted
 
-Nếu cùng eventId đã được persist và nội dung nhất quán, A nên **trả 2xx** theo hợp đồng thay vì 409 gây sender retry liên tục.
+If the same `eventId` is already persisted with matching content, A should **return 2xx** per contract instead of 409 causing continuous sender retries.
 
-## 11. Tại sao cùng một webhook có thể được gửi nhiều lần?
+## 11. Why Can the Same Webhook Be Sent Multiple Times?
 
 ~~~mermaid
 sequenceDiagram
     participant B as Sender B
     participant A as Receiver A
     participant DB as Durable inbox
-    B->>A: POST evt-901 lần 1
+    B->>A: POST evt-901 attempt 1
     A->>DB: INSERT evt-901
-    DB-->>A: Commit thành công
-    A--xB: Response 204 bị mất trên mạng
-    Note over B: B không biết A đã lưu
-    B->>A: POST evt-901 lần 2
-    A->>DB: Duplicate event ID đã tồn tại
+    DB-->>A: Commit succeeded
+    A--xB: 204 response lost on network
+    Note over B: B unsure whether A persisted
+    B->>A: POST evt-901 attempt 2
+    A->>DB: Duplicate event ID already exists
     A-->>B: 204 No Content
 ~~~
 
-B retry đúng vì không có acknowledgement đáng tin; A xử lý đúng nếu **không nhân bản nghiệp vụ**.
+B retries properly lacking reliable acknowledgment; A handles properly by **not duplicating business effects**.
 
-### 11.1. At-least-once delivery
+### 11.1. At-Least-Once Delivery
 
-**At-least-once** cho phép nhiều delivery attempts cho cùng event. Trong giới hạn khả năng của provider và retry horizon, hệ thống cố gắng giao cho tới khi có ack. Điều này **không tự bảo đảm receiver sẽ online lại trước khi hết thời gian thử**, hoặc exactly-once business effect xuyên các hệ thống.
+**At-least-once** permits multiple delivery attempts for the same event. Within provider capacity and retry horizons, the system tries delivering until ACKed. This **does not guarantee the receiver comes back online before expiration**, nor end-to-end exactly-once business effects across systems.
 
-### 11.2. Delivery ID và event ID phải khác nhau
+### 11.2. Delivery ID and Event ID Must Stay Separate
 
-Log một attempt có thể có:
+Attempt logs might contain:
 
 ~~~json
 {
@@ -469,22 +469,22 @@ Log một attempt có thể có:
 }
 ~~~
 
-Nếu retry cùng event, **eventId không đổi**, nhưng attempt ID, thời gian gửi và chữ ký theo thời điểm có thể thay đổi theo contract.
+Across retries of the same event, **`eventId` stays unchanged**, while attempt ID, send time, and time-bound signatures may change per contract.
 
-## 12. Retry schedule, exponential backoff, jitter và Retry-After
+## 12. Retry Schedules, Exponential Backoff, Jitter, and Retry-After
 
-Một lịch retry minh họa:
+An illustrative retry schedule:
 
 ~~~text
-Attempt 1: gửi ngay
-Attempt 2: sau khoảng 5 giây
-Attempt 3: sau khoảng 15 giây
-Attempt 4: sau khoảng 45 giây
+Attempt 1: send immediately
+Attempt 2: after ~5 seconds
+Attempt 3: after ~15 seconds
+Attempt 4: after ~45 seconds
 ...
-Dừng: khi ack thành công hoặc đạt số lần/thời hạn tối đa
+Stop: upon ACK success or max attempts / horizon reached
 ~~~
 
-Các ngưỡng **chỉ để học tập**. Mỗi provider phải công bố số attempts, giới hạn thời gian và điều kiện retry cụ thể.
+These thresholds are **for learning only**. Providers must publish exact max attempts, horizons, and retry triggers.
 
 ### 12.1. Backoff
 
@@ -496,21 +496,21 @@ attempt = 1, 2, 3, ...
 rawDelay = min(maxDelay, baseDelay * 2^(attempt - 1))
 ~~~
 
-Nếu nhiều sender cùng lỗi và cùng retry đúng nhịp, tải có thể tăng đột biến.
+If many senders fail and retry on identical schedules, traffic spikes sharply.
 
 ### 12.2. Jitter
 
-Một cách giảm đồng bộ hóa attempts là **full jitter**:
+One way to desynchronize attempts is **full jitter**:
 
 ~~~text
 sleepSeconds = random(0, rawDelay)
 ~~~
 
-Có nhiều biến thể jitter; đây không phải một thuật toán bắt buộc cho mọi API.
+Many jitter variants exist; none is mandatory for all APIs.
 
 ### 12.3. Retry-After
 
-Receiver có thể trả:
+Receivers can return:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -519,57 +519,57 @@ Content-Type: application/problem+json
 
 {
   "type": "https://partner.example.org/problems/rate-limited",
-  "title": "Receiver đang giới hạn lưu lượng",
+  "title": "Receiver is rate limiting traffic",
   "status": 429
 }
 ~~~
 
-`Retry-After: 120` là **120 giây**, không phải milliseconds. Header có thể là một HTTP-date. Sender có thể tôn trọng nếu contract hỗ trợ, nhưng vẫn phải áp dụng retry horizon, quota và overall deadline.
+`Retry-After: 120` is **120 seconds**, not milliseconds. The header may also be an HTTP-date. Senders can honor it if contracted, while enforcing retry horizons, quotas, and overall deadlines.
 
-### 12.4. Ngăn retry storm
+### 12.4. Preventing Retry Storms
 
-Cần concurrency cap theo endpoint/tenant, circuit breaker hoặc load shedding khi phù hợp, hạn mức attempts, đo tỉ lệ 429/5xx. **Không để webhook delivery lấy hết worker dành cho API quan trọng khác**.
+Enforce per-endpoint/tenant concurrency caps, circuit breakers or load shedding when needed, attempt caps, and monitor 429/5xx rates. **Never let webhook delivery consume all workers needed by critical APIs.**
 
-### 12.5. Không retry delivery chỉ vì business xử lý chậm
+### 12.5. Do Not Retry Delivery Merely Because Business Processing Is Slow
 
-Nếu A đã **durably ack 2xx** thì B không gửi lại event chỉ vì A chưa tải báo cáo xong. Từ đây, việc xử lý business là trách nhiệm và retry nội bộ của A.
+Once A **durably ACKs 2xx**, B does not resend the event just because A has not finished downloading the report. From then on, business processing belongs to A's internal retries.
 
-## 13. Retry horizon, DLQ, replay và đối soát
+## 13. Retry Horizons, DLQs, Replay, and Reconciliation
 
-Hợp đồng delivery phải mô tả điều gì xảy ra khi hết attempts hoặc thời hạn:
+Delivery contracts must describe what happens when attempts or horizons run out:
 
 ~~~text
 PENDING_DELIVERY
     -> RETRY_SCHEDULED
     -> DELIVERED
-    -> hoặc DEAD_LETTERED / DELIVERY_FAILED
+    -> or DEAD_LETTERED / DELIVERY_FAILED
 ~~~
 
-Sender nên có metadata:
+Senders should record metadata:
 
-- `eventId`, endpoint identity, timestamps và attempt count.
-- Kết quả HTTP / nhóm lỗi ở mức an toàn.
-- Thời hạn giữ event, lịch retry và trạng thái cuối của delivery.
-- Cảnh báo khi receiver offline lâu hoặc delivery thất bại kéo dài.
-- **Dead-letter queue (DLQ)** / quarantine và quy trình vận hành rõ.
-- **Manual replay** hoặc endpoint tra cứu event nếu có hợp đồng.
-- Quyền truy cập, retention và redaction với dữ liệu sự kiện.
+- `eventId`, endpoint identity, timestamps, and attempt count.
+- Safe HTTP status / error category.
+- Event retention horizon, retry schedule, and terminal delivery state.
+- Alerts when receivers stay offline long or fail persistently.
+- **Dead-letter queue (DLQ)** / quarantine and explicit operational runbooks.
+- **Manual replay** or event lookup endpoints if contracted.
+- Access controls, retention, and redaction for event data.
 
-### 13.1. Replay cùng event giữ nguyên event ID
+### 13.1. Replaying the Same Event Keeps the Same Event ID
 
-Nếu manual replay nhằm khôi phục **cùng sự kiện**, eventId nên giữ ổn định cho dedup. Nếu nghiệp vụ thật sự phát sinh một chuyển đổi trạng thái **mới**, cần một event mới với ID mới. Không tùy tiện tạo event mới chỉ vì delivery attempt cũ thất bại.
+When manual replay recovers the **same event**, keep `eventId` stable for deduplication. If business logic genuinely produced a **new** state transition, emit a new event with a new ID. Never mint a new event ID merely because a past delivery attempt failed.
 
-### 13.2. Đẩy vào DLQ không phải đã giải quyết
+### 13.2. Moving to DLQ Does Not Solve the Problem
 
-Nếu không có operator hoặc worker giám sát và re-drive, DLQ chỉ là nơi tích lũy dữ liệu chưa xử lý. Quy trình phải có SLA nội bộ, cách sửa cấu hình, cơ chế replay và đối soát khi event đã hết hạn.
+Without operators or workers monitoring and redriving, a DLQ simply piles up unhandled data. Operations need internal SLAs, config-fix steps, replay tools, and reconciliation when events expire.
 
-### 13.3. Nếu webhook hoàn toàn mất?
+### 13.3. What If Webhooks Are Completely Lost?
 
-A cần có **reconciliation path**: GET operation status, list events theo cursor/watermark hoặc tải báo cáo đối soát. Nếu chỉ dựa vào webhook và không có nguồn tra cứu, khó phát hiện sự kiện không bao giờ đến.
+A needs a **reconciliation path**: GET operation status, list events by cursor/watermark, or download reconciliation reports. Relying purely on webhooks with no query path makes detecting lost events nearly impossible.
 
-## 14. Chống trùng: durable inbox và business idempotency
+## 14. Deduplication: Durable Inboxes and Business Idempotency
 
-Một receiver có thể ghi inbox theo **provider identity + eventId**:
+Receivers can store inboxes keyed by **provider identity + `eventId`**:
 
 ~~~sql
 CREATE TABLE webhook_inbox (
@@ -584,7 +584,7 @@ CREATE TABLE webhook_inbox (
 );
 ~~~
 
-DDL minh họa, cần điều chỉnh scope khóa theo provider/account/tenant và DBMS.
+Illustrative DDL; adjust key scoping per provider/account/tenant and DBMS.
 
 Pseudocode:
 
@@ -609,11 +609,11 @@ receiveWebhook(rawBody, headers):
     return contractDefinedError()
 ~~~
 
-### 14.1. Vì sao unique constraint quan trọng?
+### 14.1. Why Are Unique Constraints Critical?
 
-Hai attempts có thể đến **đồng thời**. Logic “SELECT chưa có rồi INSERT” tách rời có race condition. Unique constraint/atomic insert bảo vệ duplicate ngay cả khi nhiều server instance nhận cùng event.
+Two attempts can arrive **concurrently**. Separate "SELECT absent then INSERT" logic has race conditions. Unique constraints / atomic inserts block duplicates even across multiple server instances receiving the same event.
 
-### 14.2. Xử lý nghiệp vụ cũng phải có tính lũy đẳng
+### 14.2. Business Logic Must Also Be Idempotent
 
 ~~~text
 beginTransaction()
@@ -629,19 +629,19 @@ beginTransaction()
 commitTransaction()
 ~~~
 
-Nếu side effect và `PROCESSED` nằm **cùng transaction DB**, có thể đạt tính nhất quán trong phạm vi đó. Nhưng gọi external payment/shipping service vẫn cần **idempotency và đối soát bên ngoài**; inbox đơn lẻ không đủ.
+When side effects and `PROCESSED` share **the same DB transaction**, local consistency holds within that scope. Yet calling external payment/shipping services still needs **external idempotency and reconciliation**; an inbox alone is insufficient.
 
-### 14.3. Retention chống trùng phải bao phủ thời gian replay
+### 14.3. Dedup Retention Must Cover Replay Windows
 
-Nếu xóa inbox eventId trước khi sender hết retry horizon hoặc operator re-drive, event cũ có thể bị xử lý lần thứ hai. Cần định nghĩa dedup retention tương ứng với lịch tự động retry, manual replay và mức độ rủi ro nghiệp vụ.
+Purging inbox `eventId`s before the sender's retry horizon or operator redrives finish lets old events execute twice. Align dedup retention with automatic retries, manual replays, and business risk.
 
-### 14.4. Cùng event ID nhưng payload không nhất quán
+### 14.4. Same Event ID Yet Inconsistent Payloads
 
-Đây có thể là lỗi contract, provider key reuse hoặc sự cố bảo mật. Không im lặng coi là event mới. Cần phát cảnh báo, tránh lộ dữ liệu trong log và dùng policy xử lý rõ.
+This indicates a contract bug, provider key misuse, or security incident. Never silently treat it as a new event. Alert, avoid leaking sensitive payloads in logs, and follow clear quarantine rules.
 
-## 15. Outbox tại sender và inbox tại receiver
+## 15. Outbox on Sender and Inbox on Receiver
 
-**Transactional outbox** giúp sender không mất event khi business commit thành công rồi process crash trước lúc gửi webhook.
+**Transactional outboxes** prevent senders from losing events if business commits succeed and processes crash right before sending webhooks.
 
 ~~~text
 BEGIN TRANSACTION
@@ -650,47 +650,47 @@ BEGIN TRANSACTION
 COMMIT
 
 Delivery worker:
-  đọc outbox còn PENDING
-  POST webhook + retry có giới hạn
-  cập nhật delivery state
+  reads PENDING outbox items
+  POSTs webhook + bounded retries
+  updates delivery state
 ~~~
 
-Nếu delivery worker gửi thành công rồi crash trước khi đánh dấu DELIVERED, event có thể được gửi lần nữa. **Đó là lý do receiver cần inbox/dedup**.
+If a delivery worker sends successfully yet crashes before marking DELIVERED, the event can be resent. **That is why receivers still need inboxes/dedup.**
 
-| Khía cạnh | Sender outbox | Receiver inbox |
+| Aspect | Sender Outbox | Receiver Inbox |
 | --- | --- | --- |
-| Business commit cùng ghi event | Có thể cùng transaction | Không giải quyết phần sender |
-| Bảo đảm event còn để gửi lại sau crash | Có | Không |
-| Ghi nhận bền vững trước HTTP ack | Không | Có |
-| Chống xử lý trùng event | Không đủ | Có với unique key và business logic |
-| Đồng bộ với external side effect | Cần bổ sung | Cần bổ sung |
-| Đối soát khi mất response | Delivery state + event | Inbound state + worker state |
+| Commits event alongside business change | Can share local transaction | Does not solve sender side |
+| Preserves event for resend after crash | Yes | No |
+| Persists durably before HTTP ACK | No | Yes |
+| Prevents duplicate event processing | Insufficient alone | Yes with unique keys and business guards |
+| Syncing with external side effects | Needs extra guards | Needs extra guards |
+| Reconciling lost responses | Delivery state + event | Inbound state + worker state |
 
-**Outbox + inbox không phải phép màu exactly-once xuyên mọi dịch vụ**. Chúng hỗ trợ **at-least-once delivery và idempotent processing** khi được triển khai đúng, kết hợp với transaction và đối soát.
+**Outbox + inbox is not distributed exactly-once magic across all services.** Together they support **at-least-once delivery and idempotent processing** when combined with transactions and reconciliation.
 
-## 16. Thông báo đến trễ, sai thứ tự và nhiều phiên bản dữ liệu
+## 16. Delayed, Out-of-Order Notifications and Data Versions
 
-At-least-once delivery **không phải in-order delivery**. Khi hai event được phát gần nhau, event sau có thể đến trước vì retry, queue partition, nhiều worker hoặc đường mạng khác nhau.
+At-least-once delivery **is not in-order delivery**. When two events fire close together, the later one can arrive first due to retries, queue partitions, multiple workers, or network paths.
 
-Ví dụ hệ thống B phát:
+Suppose B emits:
 
 ~~~text
 evt-100: order.updated, version = 8, status = READY
 evt-101: order.cancelled, version = 9, status = CANCELLED
 ~~~
 
-A có thể nhận:
+A may receive:
 
 ~~~text
 10:00:10 -> evt-101 (version 9)
-10:00:20 -> evt-100 (version 8), do retry bị chậm
+10:00:20 -> evt-100 (version 8), delayed by retry
 ~~~
 
-Nếu A chỉ gán local state theo thứ tự arrival, đơn có thể **bị đổi ngược từ CANCELLED thành READY**.
+If A simply assigns local state by arrival order, the order **reverts from CANCELLED to READY**.
 
-### 16.1. Dùng version/sequence theo phạm vi rõ ràng
+### 16.1. Use Versions/Sequences With Clear Scopes
 
-Một event có thể chứa:
+An event can carry:
 
 ~~~json
 {
@@ -705,17 +705,17 @@ Một event có thể chứa:
 }
 ~~~
 
-Receiver có thể giữ `lastAppliedVersion` cho từng **aggregate/resource** và không áp dụng một snapshot version cũ hơn. Nhưng phải phân biệt:
+Receivers can track `lastAppliedVersion` per **aggregate/resource** and skip applying older snapshot versions. Distinguish carefully:
 
-- Version thường có ý nghĩa trong **một resource hoặc một partition**, không mặc định là tổng thứ tự toàn hệ thống.
-- **Cùng version, event khác loại** có thể hợp lệ theo mô hình phát sự kiện; cần hợp đồng cụ thể.
-- Nếu cần các bản thay đổi trung gian, không thể bỏ qua version 8 chỉ vì đã nhận version 9; có thể phải fetch/replay từ nguồn sự thật.
-- Một số event là **delta/increment**, không phải full snapshot; áp dụng sai thứ tự có thể làm sai số liệu.
-- Không dùng timestamp do client tự tạo như số thứ tự đáng tin tuyệt đối.
+- Versions usually apply within **one resource or partition**, not system-wide total order.
+- **Same version, different event types** may be valid under some models; clarify in contracts.
+- When intermediate changes matter, do not skip version 8 just because version 9 arrived; fetch/replay from the source of truth.
+- Some events are **deltas/increments**, not full snapshots; applying out of order corrupts totals.
+- Never treat client-generated timestamps as absolute sequence numbers.
 
-### 16.2. Khi nhận event thiếu chuỗi
+### 16.2. When Receiving Events With Sequence Gaps
 
-Nếu A đang ở version 5 nhưng nhận version 8 và policy yêu cầu xử lý tuần tự:
+If A is at version 5 and receives version 8 while policy requires sequential application:
 
 ~~~text
 if receivedVersion > currentVersion + 1:
@@ -724,15 +724,15 @@ if receivedVersion > currentVersion + 1:
     doNotBlindlyApplyUnsafeDelta()
 ~~~
 
-Nếu event chỉ mang **state mới nhất** (snapshot) và hợp đồng cho phép, A có thể lấy state từ GET rồi đồng bộ thẳng đến version 8. **Cách xử lý khác nhau tùy snapshot vs delta**, không có một quy tắc chung cho mọi webhook.
+If events carry **latest state** (snapshots) and the contract permits, A can GET current state or sync straight to version 8. **Handling differs between snapshots and deltas**; no single rule fits all webhooks.
 
-### 16.3. Dùng nguồn sự thật khi có mâu thuẫn
+### 16.3. Use the Source of Truth When Events Conflict
 
-Khi event cũ và mới mâu thuẫn, GET resource/operation từ B với authentication và authorization phù hợp thường là đường đối soát an toàn hơn việc tự suy đoán từ thứ tự nhận webhook.
+When old and new events conflict, an authenticated and authorized GET against B's resource/operation endpoint is usually safer than guessing from webhook arrival order.
 
-## 17. Xác thực webhook bằng chữ ký: không tin chỉ vì HTTP request đến được
+## 17. Authenticating Webhooks With Signatures: Never Trust Just Because an HTTP Request Arrives
 
-Webhook receiver thường có URL mà bên ngoài có thể gọi. Kẻ tấn công có thể thử gửi một POST giả:
+Webhook receivers usually expose externally reachable URLs. Attackers can try sending forged POSTs:
 
 ~~~http
 POST /webhooks/operations HTTP/1.1
@@ -746,11 +746,11 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu A chỉ parse JSON rồi cập nhật database, bất kỳ ai gọi được URL có thể **giả mạo trạng thái nghiệp vụ**. Cần xác thực nguồn và tính toàn vẹn thông báo.
+If A blindly parses JSON and updates its database, anyone reaching the URL can **spoof business state**. Verify message origin and integrity.
 
-### 17.1. HMAC signature là một lựa chọn phổ biến
+### 17.1. HMAC Signatures Are a Common Choice
 
-Một contract riêng có thể quy định:
+A custom contract may specify:
 
 ~~~text
 signedBytes = ASCII(timestamp) + "." + RAW_HTTP_BODY_BYTES
@@ -758,18 +758,18 @@ mac = HMAC-SHA256(secret, signedBytes)
 signatureHeader = "v1=" + HEX(mac)
 ~~~
 
-- **secret** do provider và subscriber thống nhất qua kênh an toàn, lưu ở secret manager.
-- **timestamp** là thời điểm **delivery attempt** được ký, tính theo giây Unix nếu contract chọn.
-- **RAW_HTTP_BODY_BYTES** là body gốc, chưa parse và re-serialize JSON.
-- Header signature phải có cách biểu diễn và thứ tự byte rõ ràng.
-- So sánh MAC bằng **constant-time comparison** từ thư viện chuẩn.
-- Có thể có `keyId`/version để hỗ trợ rotate keys.
+- **secret** is agreed upon by provider and subscriber over a secure channel and stored in a secret manager.
+- **timestamp** is when the **delivery attempt** was signed, in Unix seconds if chosen by contract.
+- **RAW_HTTP_BODY_BYTES** is the original body before JSON parsing and re-serialization.
+- Signature headers must specify representation and byte ordering unambiguously.
+- Compare MACs using **constant-time comparison** from standard libraries.
+- `keyId`/version can support rotating keys.
 
-Đây là **một thiết kế minh họa**, không phải chuẩn chữ ký webhook chung. Một provider có thể dùng HMAC trên format khác, chữ ký bất đối xứng hoặc HTTP Message Signatures; receiver phải dùng **đúng scheme của provider đã tin cậy**.
+This is **one illustrative design**, not a universal webhook signature standard. Providers may use different HMAC formats, asymmetric signatures, or HTTP Message Signatures; receivers must follow **the exact scheme of the trusted provider**.
 
-### 17.2. Vì sao phải ký raw body?
+### 17.2. Why Sign Raw Bodies?
 
-Hai JSON sau có ý nghĩa dữ liệu gần giống nhưng chuỗi byte khác nhau:
+Two JSON bodies share nearly identical meaning yet differ in bytes:
 
 ~~~json
 {"status":"SUCCEEDED","operationId":"op-701"}
@@ -782,27 +782,27 @@ Hai JSON sau có ý nghĩa dữ liệu gần giống nhưng chuỗi byte khác n
 }
 ~~~
 
-Nếu B ký **byte payload gốc** nhưng A parse rồi serialize lại với thứ tự field/whitespace khác, chữ ký sẽ không khớp. Receiver nên lấy raw bytes trước khi JSON parser, compression middleware hoặc normalization biến đổi nội dung, theo contract ký.
+If B signs **original payload bytes** while A parses and re-serializes with altered key order/whitespace, signatures mismatch. Receivers must capture raw bytes before JSON parsers, decompression middleware, or normalization alter content, per the signing contract.
 
-### 17.3. Không dùng các dấu hiệu yếu làm bằng chứng chính
+### 17.3. Do Not Rely on Weak Signals as Primary Proof
 
-Những điều sau **không đủ** để xác thực webhook:
+The following are **insufficient** to authenticate webhooks:
 
-- Caller biết URL nhận webhook “khó đoán”.
-- Body có `source=https://provider...`.
-- Request có header tự khai `X-Provider: trusted`.
-- Event ID có dạng UUID.
-- IP nằm trong danh sách mạng thường dùng của provider nhưng không có xác thực phù hợp.
+- Caller knows an "unguessable" webhook URL.
+- Body claims `source=https://provider...`.
+- Request includes self-declared `X-Provider: trusted`.
+- Event ID looks like a UUID.
+- Source IP sits in a typical provider range without proper verification.
 
-IP allowlist, mTLS hoặc proxy rules có thể là **lớp bổ sung**, không thay validation signature khi contract yêu cầu. Không tùy tiện tin `X-Forwarded-For` do client không đáng tin cung cấp.
+IP allowlists, mTLS, or proxy rules can act as **supplemental layers**, not substitutes for signature validation when required by contract. Never blindly trust `X-Forwarded-For` from untrusted clients.
 
-## 18. Replay protection, timestamp và rotation secret
+## 18. Replay Protection, Timestamps, and Secret Rotation
 
-Chữ ký hợp lệ chứng minh người gửi có thể tạo MAC cho body, nhưng **một request đã được ký có thể bị phát lại** nếu ai đó lấy được bản sao. Vì vậy cần kết hợp **timestamp window** và **idempotent event processing**.
+Valid signatures prove the sender can compute the MAC, yet **a signed request can be replayed** if intercepted. Combine **timestamp windows** and **idempotent event processing**.
 
-### 18.1. Giới hạn cửa sổ thời gian ký
+### 18.1. Bounding the Signing Timestamp Window
 
-Giả sử hợp đồng yêu cầu thời gian giữa timestamp đã ký và đồng hồ server không vượt quá 5 phút:
+Suppose the contract requires signed timestamps within 5 minutes of the server clock:
 
 ~~~text
 allowedSkewSeconds = 300
@@ -810,41 +810,41 @@ if abs(nowUnixSeconds - signedTimestamp) > allowedSkewSeconds:
     rejectWebhook()
 ~~~
 
-Ngưỡng 300 giây chỉ là ví dụ; phải cân nhắc clock skew, delay hợp lệ và chính sách retry. **Sender retry sau nhiều giờ có thể tạo timestamp/chữ ký mới cho delivery attempt**, nhưng **giữ nguyên event ID** để receiver dedup.
+300 seconds is illustrative; account for clock skew, valid delays, and retry policies. **Senders retrying hours later can generate fresh timestamps/signatures per attempt** while **keeping `eventId` constant** for receiver deduplication.
 
-### 18.2. Kiểm tra timestamp không thay event ID
+### 18.2. Timestamp Checks Do Not Replace Event IDs
 
-Nếu attacker replay ngay trong 5 phút, timestamp vẫn có thể hợp lệ. Receiver cần **dedup theo eventId** và, với tác vụ nguy cơ cao, có thể thêm nonce/delivery ID replay cache hoặc lookup event từ provider.
+If an attacker replays within 5 minutes, the timestamp stays valid. Receivers need **deduplication by `eventId`** and, for high-risk actions, nonce/delivery replay caches or provider lookups.
 
-### 18.3. Secret rotation có giai đoạn chuyển tiếp
+### 18.3. Secret Rotation With Overlap Windows
 
-Một quy trình rotation có thể là:
+A rotation workflow:
 
-1. Tạo secret mới trong secret manager.
-2. Cho receiver chấp nhận cả khóa cũ và mới trong **cửa sổ chuyển tiếp có giới hạn**.
-3. Sender chuyển sang ký bằng khóa mới, công bố key version nếu contract hỗ trợ.
-4. Kiểm tra metrics của lỗi signature.
-5. Thu hồi secret cũ và xóa bản sao không còn cần thiết.
+1. Create a new secret in the secret manager.
+2. Allow the receiver to accept both old and new keys during a **bounded overlap window**.
+3. Sender switches to signing with the new key, publishing key version if supported.
+4. Monitor signature-error metrics.
+5. Revoke the old secret and remove obsolete copies.
 
-Không log raw signature/secret/token để debug. Không có lý do hợp lệ để lưu secret trong URL callback, query, source control hoặc response lỗi.
+Never log raw signatures, secrets, or tokens to debug. Never store secrets in callback URLs, query parameters, source control, or error responses.
 
-### 18.4. Chống replay không đồng nghĩa chống mọi event giả về nghiệp vụ
+### 18.4. Anti-Replay Does Not Prevent Business-Invalid Events
 
-Một event được ký hợp lệ có thể là sự kiện không đúng tenant hoặc không phù hợp state hiện tại. Receiver phải kiểm tra **provider identity, subscription, tenant, event type, resource ownership và transition nghiệp vụ** trước khi áp dụng.
+A validly signed event may target the wrong tenant or conflict with current state. Receivers must verify **provider identity, subscription, tenant, event type, resource ownership, and business transitions** before applying changes.
 
-## 19. Đăng ký webhook endpoint: tránh SSRF và lộ dữ liệu
+## 19. Registering Webhook Endpoints: Preventing SSRF and Data Exposure
 
-Khi cho một đối tác cấu hình URL để server B gửi webhook, B đang cho phép input bên ngoài điều khiển một **outbound HTTP request**. Nếu không giới hạn, attacker có thể thử đăng ký URL trỏ tới:
+When letting partners configure a URL for server B to call, B lets external input control an **outbound HTTP request**. Unchecked, attackers can try registering URLs pointing to:
 
-- `localhost` hoặc địa chỉ loopback của server.
-- Private network, link-local hoặc cloud metadata service.
-- Endpoint nội bộ không công khai.
-- Một URL redirect tiếp sang mạng nội bộ.
-- DNS name đổi địa chỉ sau khi được kiểm tra ban đầu (**DNS rebinding**).
+- `localhost` or server loopback addresses.
+- Private networks, link-local, or cloud metadata services.
+- Undisclosed internal endpoints.
+- URLs redirecting into internal networks.
+- DNS names flipping addresses post-validation (**DNS rebinding**).
 
-Đây là bề mặt **Server-Side Request Forgery (SSRF)**.
+This is a **Server-Side Request Forgery (SSRF)** surface.
 
-### 19.1. Thiết kế an toàn cho subscription
+### 19.1. Safe Subscription Design
 
 ~~~json
 {
@@ -855,35 +855,35 @@ Khi cho một đối tác cấu hình URL để server B gửi webhook, B đang 
 }
 ~~~
 
-Server B nên:
+Server B should:
 
-1. Yêu cầu **HTTPS** và xác minh URL theo policy; không chấp nhận scheme tùy ý như file/gopher.
-2. Kiểm soát IP/hostname sau DNS resolution, cả IPv4 và IPv6, tại **thời điểm kết nối**.
-3. Xử lý redirect một cách chặt chẽ, thường không tự follow redirect đến hostname khác hoặc mạng cấm.
-4. Không gửi credential dùng nội bộ của B sang callback URL.
-5. Kiểm tra quyền tenant/subscription khi tạo, sửa, xóa callback.
-6. Xác minh quyền sở hữu/kiểm soát endpoint khi phù hợp (challenge/handshake theo contract).
-7. Giới hạn kích thước response, timeout, số redirects, concurrency và tốc độ.
-8. Có egress controls ở hạ tầng, không chỉ regex URL trong application.
+1. Require **HTTPS** and validate URLs per policy; reject arbitrary schemes like `file`/`gopher`.
+2. Validate IP/hostnames post-DNS resolution across both IPv4 and IPv6 at **connection time**.
+3. Handle redirects strictly—typically never auto-following redirects to other hosts or restricted networks.
+4. Never send B's internal credentials to callback URLs.
+5. Verify tenant/subscription permissions when creating, updating, or deleting callbacks.
+6. Verify endpoint ownership/control where appropriate (challenge/handshake per contract).
+7. Cap response sizes, timeouts, redirects, concurrency, and rates.
+8. Enforce infrastructure egress controls rather than relying solely on application URL regexes.
 
-### 19.2. Không dùng URL callback làm nơi chứa secret
+### 19.2. Never Put Secrets Inside Callback URLs
 
 ~~~text
-# Tránh
+# Avoid
 https://partner.example.org/webhooks?apiKey=<long-lived-secret>
 ~~~
 
-URL có thể xuất hiện trong gateway logs, traces hoặc dashboard. Dùng chữ ký/header hoặc cơ chế xác thực phù hợp; quản lý secret riêng với callback address.
+URLs show up in gateway logs, traces, and dashboards. Use headers/signatures or proper authentication mechanisms; manage secrets separately from callback addresses.
 
-### 19.3. Khi đối tác đổi endpoint
+### 19.3. When Partners Change Endpoints
 
-Cần version/subscription ID, xác minh quyền, quản lý secret rotation và chính sách event đang chờ. Nếu tự chuyển mọi event tồn đọng sang URL mới, có nguy cơ giao dữ liệu cho người nhận không phù hợp; contract phải xác định cách xử lý queue khi callback thay đổi.
+Enforce versioning/subscription IDs, permission checks, secret rotation, and policies for queued events. Blindly redirecting all pending events to a new URL risks sending data to an unintended party; contracts must define queue handling on callback changes.
 
-## 20. Schema và versioning của webhook payload
+## 20. Webhook Payload Schemas and Versioning
 
-Webhook là một API **đảo chiều**: bên phát triển sender đang gửi request đến receiver do đối tác vận hành. **Payload vẫn phải có hợp đồng rõ ràng**, không phải một JSON không version.
+Webhooks are **reverse APIs**: the sender dispatches requests to a partner-operated receiver. **Payloads still require an explicit contract**, not unversioned JSON.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -902,70 +902,70 @@ Ví dụ:
 }
 ~~~
 
-### 20.1. Các thành phần cần thỏa thuận
+### 20.1. Elements to Agree Upon
 
-| Thành phần | Cần mô tả |
+| Element | Must Describe |
 | --- | --- |
-| `eventId` | Định danh duy nhất trong phạm vi nào, ổn định qua retry không |
-| `type` | Danh sách event types và ý nghĩa nghiệp vụ |
-| `schemaVersion` | Quy tắc thêm/đổi/xóa field |
-| `time` | Thời điểm nghiệp vụ, không nhầm với lúc delivery |
-| `subject` | Resource/operation nào phát sinh event |
-| `data` | Snapshot hay delta, quyền và dữ liệu tối thiểu |
-| `aggregateVersion` | Phiên bản theo phạm vi resource để xử lý ordering |
-| Signature headers | Thuật toán, ký bytes nào, timestamp, key rotation |
-| Retry policy | Ack success criteria, attempts, backoff và horizon |
-| Retention | Event, attempts, status lookup và replay window |
+| `eventId` | Uniqueness scope and stability across retries |
+| `type` | Catalog of event types and business meanings |
+| `schemaVersion` | Rules for adding, changing, or removing fields |
+| `time` | Business timestamp, distinct from delivery time |
+| `subject` | Which resource/operation produced the event |
+| `data` | Snapshot vs. delta, permissions, and data minimization |
+| `aggregateVersion` | Resource-scoped version for ordering |
+| Signature headers | Algorithm, signed bytes, timestamp, key rotation |
+| Retry policy | ACK criteria, attempts, backoff, and horizon |
+| Retention | Events, attempts, status lookups, and replay windows |
 
-### 20.2. Tương thích khi thêm field
+### 20.2. Compatibility When Adding Fields
 
-Một receiver có thể **bỏ qua field không hiểu** theo policy đã định để cho phép sender thêm metadata không phá vỡ client; nhưng phải **từ chối schemaVersion không được hỗ trợ** nếu nội dung/ý nghĩa không còn an toàn để xử lý.
+Receivers may **ignore unrecognized fields** per policy so senders can add metadata non-breakingly, while **rejecting unsupported `schemaVersion` values** when payload meaning is unsafe to interpret.
 
-Không tự coi mọi thay đổi event type là tương thích. Chẳng hạn đổi `report.ready` từ nghĩa “file có thể tải” sang “file mới bắt đầu upload” là thay đổi **ngữ nghĩa** dù JSON không đổi.
+Never assume every event change is compatible. Redefining `report.ready` from "file ready to download" to "file started uploading" is a **semantic** breaking change even if the JSON structure stays identical.
 
-### 20.3. Tài liệu sự kiện không thay hợp đồng nguồn sự thật
+### 20.3. Event Docs Do Not Replace Source-of-Truth Contracts
 
-Nếu event tới trước khi GET operation thấy SUCCEEDED do read replica lag, client cần biết **consistency model**: đọc primary, retry lookup trong hạn mức, hoặc dùng event payload được ký theo cam kết. Không tự kết luận event giả hoặc gọi tạo job lại ngay vì một lần GET không thấy.
+If an event arrives before a status GET reflects `SUCCEEDED` due to read-replica lag, clients need the **consistency model**: read primary, perform bounded lookup retries, or rely on signed event payloads per commitments. Never immediately assume the event is forged or recreate the job just because one GET did not show it yet.
 
-## 21. Retry của sender khác retry xử lý ở receiver
+## 21. Sender Retries Differ From Receiver Processing Retries
 
-Có hai vòng retry độc lập:
+There are two independent retry loops:
 
 ~~~text
 B: Delivery retries
   POST evt-901 -> 503
-  chờ + jitter -> POST evt-901 -> 204
-  kết thúc delivery
+  wait + jitter -> POST evt-901 -> 204
+  delivery ends
 
 A: Business processing retries
   inbox evt-901 -> fetch report timeout
-  chờ + jitter -> fetch report thành công
+  wait + jitter -> fetch report succeeds
   mark PROCESSED
 ~~~
 
-**Vòng thứ nhất** giải quyết “thông báo có đến nơi và được ghi nhận không?”. **Vòng thứ hai** giải quyết “receiver thực hiện nghiệp vụ do thông báo kích hoạt thành công chưa?”.
+The **first loop** answers "did the notification arrive and get recorded?" The **second loop** answers "did the receiver complete the triggered business work?"
 
-### 21.1. Đừng yêu cầu sender gửi lại event sau khi đã ack chỉ vì downstream của A lỗi
+### 21.1. Never Ask the Sender to Resend After ACK Just Because A's Downstream Failed
 
-Sau 204, A chịu trách nhiệm xử lý lại inbox event theo deadline. Có thể yêu cầu manual replay như một công cụ phục hồi khi cần, nhưng không nên biến nó thành cơ chế thay cho internal retry.
+After 204, A owns retrying its inbox event within deadlines. Manual replay remains a recovery tool when necessary, not a substitute for internal retries.
 
-### 21.2. Bảo vệ side effect khi retry nội bộ
+### 21.2. Protecting Side Effects During Internal Retries
 
-Nếu A nhận `payment.succeeded`, update database và gửi email, worker có thể crash giữa hai bước. Khi chạy lại, nó không được gửi email nhiều lần nếu hợp đồng chỉ muốn một email. Cần:
+If A receives `payment.succeeded`, updates its database, and sends an email, the worker might crash between steps. Upon retrying, it must not send duplicate emails if the contract specifies one email. Use:
 
 - Business idempotency keys.
-- Outbox cho email/notification.
-- State transition có điều kiện.
+- Outboxes for emails/notifications.
+- Conditional state transitions.
 - Per-event processing checkpoints.
-- Đối soát với downstream nếu kết quả gọi chưa chắc chắn.
+- Downstream reconciliation when call outcomes are uncertain.
 
-### 21.3. Xử lý lâu không nên giữ webhook connection mở
+### 21.3. Long Processing Should Not Hold Webhook Connections Open
 
-Một receiver chạy báo cáo/đồng bộ ngay trong handler có nguy cơ timeout, khiến sender retry trong khi handler vẫn chạy. **Durable inbox rồi 2xx** tách vòng đời các việc và giúp giới hạn concurrency ở từng lớp.
+A receiver running reports or syncs directly inside the callback handler risks timing out, causing sender retries while the handler is still active. **Durable inbox then 2xx** decouples lifecycles and bounds concurrency per layer.
 
-## 22. Hủy tác vụ và webhook về trạng thái cuối
+## 22. Canceling Tasks and Terminal-State Webhooks
 
-Một operation có thể được yêu cầu hủy:
+An operation can receive a cancellation request:
 
 ~~~http
 POST /v1/operations/op-701/cancellation HTTP/1.1
@@ -975,7 +975,7 @@ Content-Type: application/json
 { "reasonCode": "USER_REQUESTED" }
 ~~~
 
-Response tiếp nhận hủy:
+Cancellation acceptance response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -987,37 +987,37 @@ Content-Type: application/json
 }
 ~~~
 
-**202 của cancel không chứng minh đã CANCELLED**. Worker có thể đã commit và sau đó báo `SUCCEEDED`, hoặc thực sự dừng rồi báo `CANCELLED`. Webhook phải phản ánh **trạng thái thực tế theo state machine**, không biến ý định hủy thành kết quả hủy.
+**A `202` on cancel does not prove `CANCELLED`.** Workers may have committed and later report `SUCCEEDED`, or actually stop and report `CANCELLED`. Webhooks must reflect **real state-machine status**, never conflating cancel intent with cancel completion.
 
-### 22.1. Hai trạng thái cạnh tranh
+### 22.1. Two Competing Outcomes
 
 ~~~text
 CANCEL_REQUESTED -> CANCELLED
-CANCEL_REQUESTED -> SUCCEEDED (nếu đã không thể hủy)
+CANCEL_REQUESTED -> SUCCEEDED (if past point of cancellation)
 ~~~
 
-Nếu event `operation.cancel_requested` và `operation.succeeded` đến sai thứ tự, receiver không được tự đảo terminal state theo arrival order. Dùng aggregateVersion hoặc GET operation để đối soát.
+If `operation.cancel_requested` and `operation.succeeded` arrive out of order, receivers must not flip terminal state by arrival order. Use `aggregateVersion` or GET operation to reconcile.
 
-### 22.2. Không tạo tác vụ mới chỉ vì mất thông báo cancel
+### 22.2. Never Create a New Task Merely Because a Cancel Response Was Lost
 
-Nếu A đã gửi cancellation nhưng không nhận response, cần tra cứu operation trước khi POST thêm một business intent. Các cancel request nên có tính lũy đẳng theo operation ID/intent, không tạo nhiều refund hay reverse shipment.
+If A sent cancellation and lost the response, inspect the operation before issuing new business intents. Cancel requests should be idempotent per operation ID/intent without spawning duplicate refunds or reverse shipments.
 
-## 23. Mã lỗi và Problem Details ở hai phía
+## 23. Error Codes and Problem Details on Both Sides
 
-### 23.1. Khi tạo operation
+### 23.1. When Initiating Operations
 
-| Tình huống | Status gợi ý | Hành động |
+| Scenario | Suggested Status | Action |
 | --- | --- | --- |
-| Đã nhận job xử lý sau | **202** | Theo dõi status |
-| Tạo tài nguyên hoàn tất ngay | **201** | Dùng tài nguyên vừa tạo |
-| Input không hợp lệ | **400/422** | Sửa request |
-| Không có quyền | **401/403** | Xử lý xác thực/phân quyền |
-| Cùng idempotency key nhưng payload khác | **409** theo contract | Sửa intent/key |
-| Quá giới hạn job/rate | **429** | Chờ theo policy |
-| Service không thể tiếp nhận tạm thời | **503** | Retry có giới hạn và idempotency |
-| Timeout sau khi gửi POST | **Không đủ bằng chứng về kết quả** | Tra cứu theo key/business ID |
+| Job accepted for later processing | **202** | Track status |
+| Resource created immediately | **201** | Use created resource |
+| Invalid input | **400/422** | Fix request |
+| Unauthorized | **401/403** | Handle authn/authz |
+| Same idempotency key, different payload | **409** per contract | Fix intent/key |
+| Job/rate quota exceeded | **429** | Wait per policy |
+| Service temporarily unable to accept | **503** | Bounded retry with idempotency |
+| Timeout after sending POST | **Insufficient proof of outcome** | Reconcile by key/business ID |
 
-### 23.2. Khi delivery webhook thất bại
+### 23.2. When Webhook Delivery Fails
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -1027,29 +1027,29 @@ Cache-Control: no-store
 
 {
   "type": "https://partner.example.org/problems/webhook-inbox-unavailable",
-  "title": "Chưa thể ghi nhận thông báo",
+  "title": "Unable to persist notification",
   "status": 503,
   "code": "WEBHOOK_INBOX_UNAVAILABLE"
 }
 ~~~
 
-`code` là extension do receiver định nghĩa; không phải member bắt buộc của RFC 9457. Sender không nên parse `detail` để quyết định retry mà phải dùng **status + contract và các tín hiệu được định nghĩa**.
+`code` is a receiver-defined extension, not a required RFC 9457 member. Senders should not parse `detail` to make retry decisions; rely on **status + contract and defined signals**.
 
-### 23.3. Khi nội dung event có vấn đề
+### 23.3. When Event Content Has Issues
 
-- **Sai signature:** không xử lý body, báo lỗi xác thực theo policy.
-- **Unsupported event type:** contract phải nói có ack bỏ qua, 4xx hay quarantine. Tránh retry vô hạn với event mà receiver sẽ không bao giờ hiểu.
-- **Schema không hợp lệ:** thường là lỗi permanent; cần xử lý compatibility và alert.
-- **Event đã nhận và nhất quán:** ack 2xx, không làm lại business effect.
-- **Job receiver xử lý thất bại sau ack:** xử lý bằng inbox worker retry/DLQ, không bắt sender chịu trách nhiệm thay.
+- **Bad signature:** do not process body; return authentication error per policy.
+- **Unsupported event type:** contract must state whether to ACK-and-ignore, 4xx, or quarantine. Avoid infinite retries for events the receiver will never understand.
+- **Invalid schema:** usually permanent; handle compatibility and alert.
+- **Already-received consistent event:** ACK 2xx without repeating business effects.
+- **Receiver job fails post-ACK:** handle via inbox worker retries/DLQ without blaming the sender.
 
-### 23.4. Không lộ dữ liệu trong lỗi
+### 23.4. Do Not Leak Data in Errors
 
-Không trả request raw, access token, chữ ký, secret, stack trace hoặc nội dung thuộc tenant khác trong Problem Details. Dùng request ID, eventId (nếu an toàn) và mã lỗi ổn định để điều tra.
+Never return raw requests, access tokens, signatures, secrets, stack traces, or cross-tenant data inside Problem Details. Use request IDs, `eventId` (if safe), and stable error codes for investigation.
 
-## 24. OpenAPI 3.1: mô tả operation và webhook
+## 24. OpenAPI 3.1: Documenting Operations and Webhooks
 
-OpenAPI 3.1 có thể mô tả **endpoint tạo job**, **GET status** và **webhooks** bên phát gửi ra ngoài. Ví dụ rút gọn:
+OpenAPI 3.1 can describe **job-creation endpoints**, **GET status**, and **outbound webhooks**. Condensed example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -1059,7 +1059,7 @@ info:
 paths:
   /v1/reports/exports:
     post:
-      summary: Tiếp nhận yêu cầu xuất báo cáo
+      summary: Accept a report export request
       security:
         - apiOAuth: [reports:export]
       parameters:
@@ -1087,7 +1087,7 @@ paths:
                   pattern: '^[0-9]{4}-[0-9]{2}$'
       responses:
         "202":
-          description: Job được tiếp nhận, chưa hoàn tất
+          description: Job accepted, not yet finished
           headers:
             Location:
               schema:
@@ -1102,12 +1102,12 @@ paths:
         "409":
           description: Idempotency intent conflict
         "422":
-          description: Input không hợp lệ
+          description: Invalid input
         "429":
-          description: Vượt hạn mức
+          description: Rate limit exceeded
   /v1/operations/{operationId}:
     get:
-      summary: Đọc trạng thái operation
+      summary: Read operation status
       security:
         - apiOAuth: [operations:read]
       parameters:
@@ -1118,22 +1118,22 @@ paths:
             type: string
       responses:
         "200":
-          description: State hiện tại, kể cả FAILED
+          description: Current state, including FAILED
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Operation'
         "404":
-          description: Không tìm thấy hoặc không được tiết lộ
+          description: Not found or undisclosed
 webhooks:
   reportFinished:
     post:
-      summary: Provider gửi sự kiện khi report kết thúc
+      summary: Provider sends event when report finishes
       description: >
-        Callback URL được subscriber đăng ký riêng.
-        Sender retry theo chính sách đã công bố. Receiver phải
-        xác minh chữ ký trên raw bytes, dedup theo event ID
-        và chỉ trả 2xx sau khi ghi nhận bền vững.
+        Callback URL is registered separately by the subscriber.
+        Sender retries per published policy. Receiver must verify
+        signature over raw bytes, deduplicate by event ID, and
+        return 2xx only after durable persistence.
       security:
         - webhookSignature: []
       parameters:
@@ -1155,13 +1155,13 @@ webhooks:
               $ref: '#/components/schemas/ReportEvent'
       responses:
         "204":
-          description: Event được nhận và ghi bền vững
+          description: Event received and durably persisted
         "400":
-          description: Event không hợp lệ
+          description: Invalid event
         "401":
-          description: Signature không hợp lệ
+          description: Invalid signature
         "503":
-          description: Inbox chưa thể ghi event
+          description: Inbox unable to persist event yet
 components:
   securitySchemes:
     apiOAuth:
@@ -1170,15 +1170,15 @@ components:
         clientCredentials:
           tokenUrl: https://login.example.net/token
           scopes:
-            reports:export: Tạo báo cáo
-            operations:read: Đọc trạng thái
+            reports:export: Create reports
+            operations:read: Read statuses
     webhookSignature:
       type: apiKey
       in: header
       name: X-Webhook-Signature
       description: >
-        Ký bằng HMAC trên timestamp + raw body theo hợp đồng
-        riêng; phải xác minh MAC, timestamp và replay.
+        Signed with HMAC over timestamp + raw body per custom contract;
+        must verify MAC, timestamp, and replay.
   schemas:
     Operation:
       type: object
@@ -1220,41 +1220,41 @@ components:
               type: string
 ~~~
 
-Đây là **OpenAPI minh họa, chưa phải đặc tả production hoàn chỉnh**: cần mô tả cụ thể Problem Details, secret rotation, retry schedule, cancellation, quyền tenant, callback registration và retention. Security scheme `apiKey` trong ví dụ chỉ **mô tả sự hiện diện của signature header**; OpenAPI **không tự thực thi HMAC, chống replay hoặc kiểm tra raw body**.
+This is an **illustrative OpenAPI snippet, not a complete production specification**: specify Problem Details, secret rotation, retry schedules, cancellation, tenant permissions, callback registration, and retention. The `apiKey` security scheme only **documents the presence of the signature header**; OpenAPI **does not automatically enforce HMAC, anti-replay, or raw-body checking**.
 
-### 24.1. Callback URL không phải một path cố định của provider
+### 24.1. Callback URL Is Not a Fixed Provider Path
 
-Phần `webhooks` trong OpenAPI 3.1 mô tả request **do provider chủ động gửi** tới endpoint của subscriber đã cấu hình, không có nghĩa provider sẽ tự tạo endpoint này cho receiver.
+The `webhooks` section in OpenAPI 3.1 describes requests **proactively sent by the provider** to the subscriber's configured endpoint; it does not mean the provider hosts or creates that endpoint for the receiver.
 
-### 24.2. Contract thay đổi có thể phá client
+### 24.2. Contract Changes Can Break Clients
 
-Nếu một phiên bản mới thay quy tắc `202`, event type, retry horizon, signature scheme hoặc trường trạng thái, receiver/SDK cũ có thể xử lý sai. Cần versioning, thông báo và thử nghiệm tương thích hai chiều.
+If a new release changes `202` semantics, event types, retry horizons, signature schemes, or status fields, old receivers/SDKs may misbehave. Enforce versioning, advance notice, and two-way compatibility tests.
 
-## 25. Tình huống tích hợp: xuất báo cáo, mất ack và nhận lại cùng event
+## 25. Integration Scenario: Export Report, Lost ACK, and Redelivered Event
 
-Giả sử A tạo báo cáo tháng ở B rồi muốn gửi email cho người phụ trách khi file sẵn sàng.
+Suppose A creates a monthly report at B and wants to email the owner once the file is ready.
 
-### 25.1. Hợp đồng minh họa
+### 25.1. Illustrative Contract
 
-| Mối quan tâm | Quy tắc |
+| Concern | Rule |
 | --- | --- |
-| Tạo báo cáo | POST có idempotency key theo business intent |
-| Tiếp nhận | 202 + operationId + statusUrl |
-| Status | QUEUED → RUNNING → SUCCEEDED/FAILED |
-| Notification | report.ready hoặc report.failed |
-| Event identity | Giữ nguyên eventId khi gửi lại |
-| Webhook ack | 2xx sau durable inbox |
-| Retry | Backoff+jitter trong retry horizon có giới hạn |
-| Dedup | Unique(providerId, eventId), worker idempotent |
+| Create report | POST with `Idempotency-Key` per business intent |
+| Acceptance | `202` + `operationId` + `statusUrl` |
+| Status | `QUEUED` → `RUNNING` → `SUCCEEDED`/`FAILED` |
+| Notification | `report.ready` or `report.failed` |
+| Event identity | Keep `eventId` constant on redelivery |
+| Webhook ACK | `2xx` after durable inbox |
+| Retry | Backoff + jitter within bounded retry horizon |
+| Dedup | `Unique(providerId, eventId)`, idempotent worker |
 | Security | HTTPS + HMAC + timestamp + tenant authorization |
-| Recovery | GET operation, replay/list events nếu hỗ trợ |
-| Business effect ở A | Ghi report ready và gửi email tối đa theo intent |
+| Recovery | GET operation, replay/list events if supported |
+| Business effect at A | Mark report ready and send at most one email per intent |
 
-Các giá trị như timeout, TTL, retry schedule phải được hai bên ký kết cụ thể.
+Exact timeouts, TTLs, and retry schedules must be formally agreed upon by both sides.
 
-### 25.2. Lần gửi đầu
+### 25.2. Initial Delivery
 
-B có operation `op-701` trạng thái SUCCEEDED, outbox chứa `evt-901`. B gửi:
+B has operation `op-701` in `SUCCEEDED` with `evt-901` in its outbox. B sends:
 
 ~~~http
 POST /webhooks/operations HTTP/1.1
@@ -1276,29 +1276,29 @@ X-Webhook-Signature: v1=<mac>
 }
 ~~~
 
-A xác minh chữ ký, ghi inbox thành công, chuẩn bị trả 204 nhưng **mạng mất response**.
+A verifies the signature, writes to the inbox successfully, and tries returning `204`, yet **the network drops the response**.
 
-### 25.3. B retry lần hai
+### 25.3. B Retries Second Time
 
-B không biết A đã ghi event, nên theo lịch backoff gửi lại `evt-901`. A thấy unique key đã tồn tại và payload phù hợp, trả 204 nhanh mà **không phát lại một email thứ hai**.
+B does not know A saved the event, so on its backoff schedule it resends `evt-901`. A detects the existing unique key with matching payload and replies `204` fast without **sending a second email**.
 
-### 25.4. Worker của A gặp lỗi tải file
+### 25.4. A's Worker Fails Downloading the File
 
-A đã ack delivery, nhưng GET report file ở B gặp 503. A giữ inbox status PENDING/RETRY_SCHEDULED và thử lại **nội bộ** với hạn mức. Sau khi tải/checksum thành công, A chuyển PROCESSED và phát notification email qua một outbox riêng.
+A already ACKed delivery, yet GET report file from B returns `503`. A keeps the inbox status `PENDING`/`RETRY_SCHEDULED` and performs bounded **internal** retries. After downloading and verifying checksums, A transitions to `PROCESSED` and triggers the notification email via its own outbox.
 
-### 25.5. Một event báo lỗi đến muộn
+### 25.5. A Stale Event Arrives Late
 
-Nếu A sau đó nhận một event cũ `report.running` hoặc một event version thấp hơn, nó không được đổi UI từ SUCCEEDED trở lại RUNNING. A so version hoặc GET operation để xác nhận sự thật.
+If A subsequently receives an old `report.running` event or a lower-version event, it must not revert the UI from `SUCCEEDED` back to `RUNNING`. A compares versions or calls GET operation to verify truth.
 
-### 25.6. Không có webhook trong 24 giờ
+### 25.6. No Webhook After 24 Hours
 
-Nếu B đã hết retry horizon và event chuyển DLQ, A vẫn có thể dùng GET operation để biết `op-701` thành công. B có thể hỗ trợ manual replay; A cần chống trùng cả sau replay.
+If B exhausts its retry horizon and moves the event to DLQ, A can still use GET operation to see `op-701` succeeded. B might support manual replay; A must stay idempotent after replay too.
 
-**Bài học:** trạng thái job, delivery status và business processing status là **ba dữ liệu khác nhau nhưng cần liên kết được bằng operationId/eventId/businessId**.
+**Lesson:** job status, delivery status, and business processing status are **three separate datasets that must link via `operationId`/`eventId`/`businessId`**.
 
-## 26. Pseudocode sender và receiver với giới hạn rõ ràng
+## 26. Sender and Receiver Pseudocode With Explicit Bounds
 
-### 26.1. Sender delivery worker
+### 26.1. Sender Delivery Worker
 
 ~~~text
 deliver(event, subscription):
@@ -1342,9 +1342,9 @@ deliver(event, subscription):
     deadLetter(event)
 ~~~
 
-Cần bảo đảm **state delivery và retry schedule** được ghi bền vững, đồng thời tránh hai worker gửi cùng attempt không kiểm soát. Hai attempts song song vẫn có thể xảy ra trong hệ thống phân tán; receiver phải chống trùng.
+Persist **delivery state and retry schedules** durably, and prevent two workers from dispatching the same attempt uncontrolledly. Concurrent attempts can still occur in distributed systems; receivers must deduplicate.
 
-### 26.2. Receiver HTTP handler
+### 26.2. Receiver HTTP Handler
 
 ~~~text
 onWebhook(request):
@@ -1380,7 +1380,7 @@ onWebhook(request):
     return HTTP 204
 ~~~
 
-### 26.3. Receiver inbox worker
+### 26.3. Receiver Inbox Worker
 
 ~~~text
 processInbox(eventId):
@@ -1405,174 +1405,173 @@ processInbox(eventId):
     markProcessedAtomicallyWherePossible(eventId)
 ~~~
 
-Pseudocode chỉ giải thích kiến trúc. Những thao tác với external service phải được thiết kế idempotency/compensation riêng, không suy ra có một transaction phân tán tự động.
+This pseudocode only explains architecture. Operations against external services need dedicated idempotency/compensation rather than assuming automatic distributed transactions.
 
-## 27. Ma trận kiểm thử chấp nhận
+## 27. Acceptance Test Matrix
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| POST export đúng, công việc cần chạy nền | 202 + operationId và statusUrl |
-| Tạo job rồi server crash trước khi persist | Không trả cam kết nhận bền vững sai |
-| Client timeout sau POST đã được chấp nhận | Tra cứu theo key/businessId, không tạo intent mới |
-| GET status khi RUNNING | 200 + status RUNNING |
-| GET status khi FAILED | 200 + status FAILED và error code an toàn |
-| Job không có progress đo được | Không bịa `progressPercent` |
-| Queue quá đầy | 429/503 theo contract, không nhận vô hạn |
-| Poll mỗi 100 ms | 429 hoặc giới hạn theo policy |
-| Job SUCCEEDED nhưng webhook chưa gửi | Outbox còn event để giao |
-| Sender gửi webhook lần đầu | Receiver xác minh rồi persist inbox |
-| Receiver ack 204 trước khi persist và crash | Test phát hiện nguy cơ mất event |
-| Receiver persist rồi 204 bị mất | Sender retry, receiver nhận diện duplicate |
-| Hai attempts cùng event đến đồng thời | Unique constraint ngăn xử lý trùng |
-| Cùng eventId nhưng payload không khớp | Phát hiện collision, không ghi đè dữ liệu |
-| Sender retry cùng event | Event ID giữ nguyên |
-| Delivery timestamp ký mới khi retry | Signature verify theo raw bytes và timestamp mới |
-| Signature sai | Không xử lý event, trả lỗi theo policy |
-| Thay key signing khi rotation | Hỗ trợ cửa sổ chuyển tiếp có giới hạn |
-| Replay signed request trong cửa sổ hợp lệ | Dedup, không nhân side effect |
-| Replay signed request quá cũ | Từ chối theo timestamp policy |
-| Receiver inbox storage bị lỗi | Không ack 2xx giả, có cơ hội retry |
-| Receiver 429 và Retry-After | Sender áp dụng theo contract + retry horizon |
-| Receiver 400 permanent | Không retry vô hạn nếu contract phân loại permanent |
-| Receiver 503 | Backoff+jitter với số attempts giới hạn |
-| Hết retry horizon | DLQ/quarantine + alert/replay path |
-| Manual replay event cũ | Không nhân business effect |
-| Event version 9 đến trước version 8 | Không quay state về version 8 |
-| Phát hiện thiếu version trong chuỗi delta | Reconcile/replay trước khi apply unsafe delta |
-| Subscription trỏ localhost/private IP | Bị chặn SSRF |
-| DNS/redirect chuyển sang mạng nội bộ | Bị chặn theo policy kết nối |
-| Webhook thuộc tenant khác | Không xem hoặc áp dụng trái quyền |
-| Thin event tới trước khi GET replica cập nhật | Retry lookup/đọc nguồn sự thật theo consistency |
-| Event nhận đã ack, worker A gặp 503 | Retry xử lý nội bộ, không cần B gửi event mới |
-| Worker A crash sau gửi email | Side effect được chống trùng |
-| Cancel request được nhận nhưng job vẫn SUCCEEDED | Trạng thái cuối đúng contract, không báo hủy giả |
-| HTTP error response | Không echo secret, raw body hoặc dữ liệu tenant khác |
-| Schema/event type thay đổi | Kiểm thử tương thích theo version và policy |
-| Xóa inbox ID trước replay window | Test phát hiện rủi ro xử lý lại |
+| Valid export POST, background work needed | `202` + `operationId` and `statusUrl` |
+| Server crashes after accepting job before persisting | Does not falsely return durable acceptance |
+| Client times out after accepted POST | Reconcile by key/businessId, no duplicate intent created |
+| GET status while `RUNNING` | `200` + `status=RUNNING` |
+| GET status when `FAILED` | `200` + `status=FAILED` and safe error code |
+| Job lacks measurable progress | Does not fabricate `progressPercent` |
+| Queue overfilled | `429`/`503` per contract, no unbounded intake |
+| Poll every 100 ms | `429` or throttled per policy |
+| Job `SUCCEEDED` yet webhook not sent yet | Outbox retains event for delivery |
+| Sender sends webhook first time | Receiver verifies and persists inbox |
+| Receiver ACKs 204 before persisting and crashes | Test catches event-loss hazard |
+| Receiver persists then 204 drops | Sender retries, receiver detects duplicate |
+| Two attempts for same event arrive concurrently | Unique constraint stops duplicate processing |
+| Same `eventId` yet mismatched payload | Collision detected, data not overwritten |
+| Sender retries same event | Event ID unchanged |
+| Fresh timestamp signed on retry | Signature verifies against raw bytes and new timestamp |
+| Bad signature | Event ignored, error returned per policy |
+| Signing key rotated | Supports bounded overlap window |
+| Signed request replayed inside valid window | Deduplicated, no duplicate side effects |
+| Signed request replayed too late | Rejected per timestamp policy |
+| Receiver inbox storage fails | No fake `2xx` ACK, retries possible |
+| Receiver returns 429 and `Retry-After` | Sender honors per contract + retry horizon |
+| Receiver returns permanent 400 | Stops retrying infinitely if classified permanent |
+| Receiver returns 503 | Bounded backoff+jitter retries |
+| Retry horizon exhausted | DLQ/quarantine + alerts/replay path |
+| Manual replay of old event | Does not duplicate business effects |
+| Event version 9 arrives before version 8 | Does not regress state to version 8 |
+| Gap detected in delta sequence | Reconciles/replays before unsafe delta apply |
+| Subscription points to localhost/private IP | Blocked by SSRF protection |
+| DNS/redirect resolves to internal network | Blocked per connection policy |
+| Cross-tenant webhook | Never viewed or applied outside permissions |
+| Thin event arrives before GET replica updates | Retries lookup / reads consistent source |
+| Event ACKed, A's worker gets 503 | Retries internally without asking B for new event |
+| Worker A crashes after sending email | Side effect protected from duplication |
+| Cancel requested yet job still `SUCCEEDED` | Final state honors contract, no false cancellation |
+| HTTP error responses | Never echo secrets, raw bodies, or cross-tenant data |
+| Schema/event-type changes | Compatibility tested per version and policy |
+| Inbox ID deleted before replay window | Test catches reprocessing hazard |
 
-**Kiểm thử phải cố tình tạo mất response và crash**, không chỉ gọi API theo đường thành công. Đặc biệt cần đo kết quả nghiệp vụ cuối cùng, không chỉ số HTTP 2xx.
+**Tests must deliberately drop responses and inject crashes**, not merely walk happy paths. Measure final business outcomes, not just HTTP 2xx counts.
 
-## 28. Ngộ nhận phổ biến
+## 28. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “202 nghĩa công việc đã xong.” | 202 chỉ tiếp nhận để xử lý về sau |
-| “Response 202 sẽ tự biến thành 200 khi worker xong.” | Cần GET status hoặc notification riêng |
-| “GET status trả 200 thì job thành công.” | Có thể 200 + status FAILED |
-| “Webhook luôn được nhận đúng một lần.” | Retry có thể gây duplicate |
-| “Webhook luôn đến theo thứ tự phát.” | Queue, retry và mạng có thể đảo thứ tự |
-| “A trả 204 nghĩa đã xử lý nghiệp vụ.” | Có thể mới persist durable inbox |
-| “Ack trước khi ghi DB giúp nhanh và an toàn.” | Process crash có thể làm mất event vĩnh viễn |
-| “Nếu receiver đã 204, sender sẽ không bao giờ gửi lại.” | Ack có thể mất, sender không biết |
-| “Retry lại event thì phải tạo event ID mới.” | Cùng event giữ eventId để dedup |
-| “Chỉ cần kiểm tra body JSON là đủ xác thực.” | Cần signature/nguồn/tenant checks |
-| “HTTPS chứng minh caller là provider.” | HTTPS không mặc nhiên xác thực bên gửi tới receiver |
-| “Base64 hoặc URL bí mật tương đương chữ ký.” | Không bảo đảm tính toàn vẹn và nguồn |
-| “Ký JSON sau parse cũng như ký raw body.” | Byte khác có thể làm MAC khác |
-| “Timestamp chống được mọi replay.” | Trong time window vẫn cần event dedup |
-| “HMAC hợp lệ thì event chắc chắn thuộc đúng tenant.” | Vẫn phải kiểm tra subscription/tenant/resource |
-| “Mọi 4xx không retry, mọi 5xx retry.” | Tùy provider contract, không có chuẩn webhook chung |
-| “Retry-After bắt buộc mọi webhook sender phải tuân.” | Phụ thuộc hợp đồng delivery |
-| “Backoff đủ, không cần giới hạn.” | Phải có max attempts/horizon và DLQ |
-| “Dead-letter nghĩa đã xử lý xong lỗi.” | Cần monitoring, replay và đối soát |
-| “Webhook thay thế được mọi status lookup.” | Khi mất/trễ event vẫn cần nguồn sự thật |
-| “Transactional outbox đảm bảo receiver xử lý exactly-once.” | Còn cần inbox và idempotent business operations |
-| “Polling càng nhanh thì job càng xong sớm.” | Chỉ tăng tải |
-| “Đã CANCEL_REQUESTED thì chắc chắn CANCELLED.” | Cancel có thể thua commit |
-| “Một URL callback là input vô hại.” | Có nguy cơ SSRF và lộ dữ liệu |
-| “Thêm trường JSON luôn là thay đổi tương thích.” | Còn tùy schema, decoder và ngữ nghĩa |
-| “Event ID, request ID, operation ID giống nhau.” | Chúng định danh các đối tượng/vòng đời khác nhau |
+| "202 means the work is done." | 202 only accepts for later processing |
+| "202 response turns into 200 when worker finishes." | Requires separate status GET or notification |
+| "GET status returning 200 means job succeeded." | May be `200` + `status=FAILED` |
+| "Webhooks always arrive exactly once." | Retries can cause duplicates |
+| "Webhooks always arrive in emit order." | Queues, retries, and networks reorder events |
+| "A returning 204 means business logic finished." | May have only persisted durable inbox |
+| "ACKing before DB write is faster and safe." | Crashes permanently drop events |
+| "If receiver sent 204, sender never resends." | ACKs can drop; sender remains unsure |
+| "Retrying an event needs a fresh event ID." | Keep `eventId` same for dedup |
+| "Validating JSON body alone authenticates." | Need signature/source/tenant checks |
+| "HTTPS proves the caller is the provider." | HTTPS does not authenticate inbound webhook senders by default |
+| "Base64 or secret URLs equal signatures." | Provide neither integrity nor origin proof |
+| "Signing parsed JSON equals signing raw body." | Byte changes alter the MAC |
+| "Timestamps stop all replays." | Within the time window, event dedup is still needed |
+| "Valid HMAC means event belongs to right tenant." | Still verify subscription/tenant/resource |
+| "All 4xx never retry, all 5xx always retry." | Depends on provider contract; no universal webhook rule |
+| "`Retry-After` forces every sender to obey." | Depends on delivery contract |
+| "Backoff is enough without caps." | Need max attempts/horizon and DLQ |
+| "Dead-letter means the error is handled." | Requires monitoring, replay, and reconciliation |
+| "Webhooks replace all status lookups." | Missed/delayed events still need an authoritative source |
+| "Transactional outbox guarantees receiver exactly-once." | Still requires inbox and idempotent business ops |
+| "Polling faster makes the job finish sooner." | Only increases load |
+| "`CANCEL_REQUESTED` guarantees `CANCELLED`." | Cancel may lose to commit |
+| "A callback URL is harmless input." | Poses SSRF and data-leak risks |
+| "Adding JSON fields is always compatible." | Depends on schemas, decoders, and semantics |
+| "Event ID, request ID, and operation ID are identical." | They identify different entities and lifecycles |
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-**Câu 1.** API trả 202 cho yêu cầu xuất báo cáo. Client có được ghi “báo cáo đã hoàn tất” không?
+**Question 1.** An API returns 202 for a report export request. May the client display "Report completed"?
 
-**Trả lời:** Không. 202 chỉ cho biết job đã được nhận để xử lý, cần theo dõi status hoặc thông báo kết quả cuối.
+**Answer:** No. 202 only indicates the job was accepted for processing; track status or wait for terminal notification.
 
-**Câu 2.** B gửi webhook, A ghi inbox rồi response 204 bị thất lạc. Vì sao B lại gửi cùng event?
+**Question 2.** B sends a webhook, A saves to its inbox, and the 204 response is lost. Why does B resend the same event?
 
-**Trả lời:** B không nhận được ack nên không biết delivery đã thành công. Retry là hợp lý; A phải dedup theo eventId.
+**Answer:** B received no ACK and cannot tell whether delivery succeeded. Retrying is expected; A must deduplicate by `eventId`.
 
-**Câu 3.** A trả 204 ngay trước khi ghi inbox rồi process crash. Rủi ro là gì?
+**Question 3.** A returns 204 right before writing its inbox and crashes. What is the risk?
 
-**Trả lời:** B dừng retry còn A mất event, dẫn đến bỏ sót nghiệp vụ. Cần durable acceptance trước ack.
+**Answer:** B stops retrying while A loses the event, missing business updates. Persist durably before ACKing.
 
-**Câu 4.** B retry cùng event thì có nên sinh eventId mới?
+**Question 4.** When B retries the same event, should it generate a new `eventId`?
 
-**Trả lời:** Không. Giữ cùng eventId cho cùng event logic; delivery attempt ID có thể mới.
+**Answer:** No. Keep `eventId` unchanged for the same logical event; delivery attempt IDs may change.
 
-**Câu 5.** Một event version 8 đến sau version 9. Có thể áp dụng lại version 8 không?
+**Question 5.** Event version 8 arrives after version 9. May it overwrite version 9?
 
-**Trả lời:** Không mặc định. Kiểm tra version/ordering và nguồn sự thật; bỏ hoặc reconcile theo snapshot/delta contract.
+**Answer:** Not by default. Check versions/ordering and the source of truth; discard or reconcile per snapshot/delta contract.
 
-**Câu 6.** Tại sao kiểm tra MAC sau khi parse JSON rồi serialize lại có thể sai?
+**Question 6.** Why can verifying MACs after parsing and re-serializing JSON fail?
 
-**Trả lời:** Byte khác nhau do whitespace, thứ tự key hoặc encoding. Nếu contract ký raw bytes, phải verify raw body gốc.
+**Answer:** Whitespace, key order, and encoding change bytes. Under raw-byte contracts, verify original raw body bytes.
 
-**Câu 7.** Timestamp ±5 phút đã đủ chống mọi replay chưa?
+**Question 7.** Is a ±5-minute timestamp window enough to stop all replays?
 
-**Trả lời:** Chưa. Replay trong cửa sổ còn khả thi; cần event dedup và business idempotency.
+**Answer:** No. In-window replays still succeed; combine with event deduplication and business idempotency.
 
-**Câu 8.** Receiver trả 429 kèm Retry-After. Có thể retry mãi cho đến khi thành công không?
+**Question 8.** Receiver returns 429 with `Retry-After`. Should the sender retry forever until it succeeds?
 
-**Trả lời:** Không. Dùng retry budget/horizon và backoff/jitter theo provider contract; sau đó DLQ/đối soát.
+**Answer:** No. Enforce retry budgets/horizons and backoff/jitter per provider contract; route to DLQ/reconciliation afterward.
 
-**Câu 9.** Vì sao cần cả outbox ở B và inbox ở A?
+**Question 9.** Why are both an outbox on B and an inbox on A needed?
 
-**Trả lời:** Outbox giảm mất event khi B commit rồi crash trước delivery; inbox ghi bền vững và chống trùng khi A nhận/retry.
+**Answer:** Outboxes prevent B from losing events if it crashes after commit; inboxes durably persist and deduplicate on A across retries.
 
-**Câu 10.** Provider cho đối tác nhập callback URL tùy ý. Rủi ro nào đáng chú ý?
+**Question 10.** A provider lets partners enter arbitrary callback URLs. What major risk arises?
 
-**Trả lời:** SSRF, redirect/DNS rebinding tới mạng nội bộ/metadata endpoint. Phải validate HTTPS, host/IP và hạn chế egress.
+**Answer:** SSRF, redirects, or DNS rebinding to internal networks/metadata endpoints. Enforce HTTPS, host/IP validation, and egress controls.
 
-**Câu 11.** Receiver đã ack 204 nhưng tải báo cáo bị lỗi 503. Ai cần retry?
+**Question 11.** Receiver ACKs 204, yet downloading the report hits 503. Who must retry?
 
-**Trả lời:** Receiver xử lý lại inbox worker theo policy; sender không cần tạo event mới chỉ vì business downstream chậm.
+**Answer:** The receiver retries via its inbox worker per policy; the sender need not emit a new event merely because downstream processing lagged.
 
-**Câu 12.** Nếu không nhận webhook cho đến hết retry horizon, có thể xác định kết quả job thế nào?
+**Question 12.** If no webhook arrives by the end of the retry horizon, how can the job outcome be determined?
 
-**Trả lời:** GET operation/business state hoặc dùng replay/list events/reconciliation path đã được công bố. Không mặc định job thất bại.
+**Answer:** Call GET operation/business state or use published replay/event-list/reconciliation paths. Never assume the job failed.
 
-## 30. Checklist thiết kế API bất đồng bộ và webhook
+## 30. Checklist for Designing Asynchronous and Webhook APIs
 
-- [ ] 202 được diễn giải là **đã tiếp nhận**, không phải job SUCCEEDED.
-- [ ] Server có **operationId, statusUrl và state machine** được công bố.
-- [ ] Việc tiếp nhận có ghi nhận bền vững theo cam kết trước khi trả 202.
-- [ ] Client phân biệt HTTP success của GET status với **business status** của job.
-- [ ] Job có queue budget, execution deadline, quota, concurrency limit và retention.
-- [ ] Có polling interval/Retry-After/backoff+jitter để không làm quá tải status endpoint.
-- [ ] Webhook là HTTP request độc lập, với URL subscription đã xác minh.
-- [ ] Sender công bố **event types, schema version, eventId, timestamps và tenant scope**.
-- [ ] Event ID giữ nguyên qua retries cùng sự kiện; attempt ID được tách riêng.
-- [ ] Receiver xác minh **signature theo raw body**, timestamp, provider và tenant.
-- [ ] Secret được lưu an toàn, có rotation và giai đoạn chồng lấn hữu hạn.
-- [ ] Có giới hạn kích thước body, timeout, TLS, chống replay và rate limit.
-- [ ] Subscription callback chống SSRF, redirect nội bộ, private/link-local IP và DNS rebinding.
-- [ ] Receiver **persist inbox bền vững trước 2xx**.
-- [ ] Duplicate event đã nhận được ack idempotent, không nhân business effect.
-- [ ] Unique constraint/atomic insert hoạt động dưới nhiều server instance.
-- [ ] Business processing có transaction/side-effect idempotency phù hợp.
-- [ ] Sender dùng outbox hoặc cơ chế tương đương để giảm rủi ro commit xong mất event.
-- [ ] Retry policy định nghĩa rõ các response nào retry, max attempts và retry horizon.
-- [ ] Retry có exponential backoff+jitter, giới hạn đồng thời và chống retry storm.
-- [ ] Có dead-letter, monitoring, manual replay và reconciliation khi hết retry.
-- [ ] Inbox dedup retention phù hợp retry horizon và replay window.
-- [ ] Xử lý event đến trễ/sai thứ tự theo version, snapshot/delta và business invariant.
-- [ ] Nguồn sự thật có GET operation/business resource và consistency policy rõ ràng.
-- [ ] Webhook chỉ mang dữ liệu cần thiết, không lộ token/PII trong log.
-- [ ] 400/401/403/409/429/503 và timeout được xử lý theo contract, không đoán.
-- [ ] OpenAPI 3.1 mô tả request tạo job, status endpoint và outbound webhooks.
-- [ ] Kiểm thử mất ack, crash, duplicate, out-of-order, retry expiry, signature và SSRF.
-- [ ] Có alert về queue age, webhook delivery failures, inbox backlog, DLQ và business lag.
-- [ ] Thay đổi event schema, retry schedule hoặc 202 semantics được xem xét **tương thích API**.
+- [ ] `202` is interpreted as **accepted**, never `SUCCEEDED`.
+- [ ] Server publishes `operationId`, `statusUrl`, and state machine.
+- [ ] Acceptance persists durably per commitment before returning `202`.
+- [ ] Clients separate GET status HTTP success from the job's **business status**.
+- [ ] Jobs define queue budgets, execution deadlines, quotas, concurrency limits, and retention.
+- [ ] Polling intervals / `Retry-After` / backoff+jitter protect status endpoints from overload.
+- [ ] Webhooks are independent HTTP requests to verified subscription URLs.
+- [ ] Senders publish **event types, schema versions, `eventId`, timestamps, and tenant scopes**.
+- [ ] Event ID stays constant across retries; attempt IDs are separate.
+- [ ] Receivers verify **raw-body signatures**, timestamps, providers, and tenants.
+- [ ] Secrets are securely stored, rotated, and overlapped for finite windows.
+- [ ] Body size limits, timeouts, TLS, anti-replay, and rate limits are enforced.
+- [ ] Subscription callbacks guard against SSRF, internal redirects, private/link-local IPs, and DNS rebinding.
+- [ ] Receivers **persist inbox durably before returning 2xx**.
+- [ ] Duplicate accepted events receive idempotent ACKs without repeating business effects.
+- [ ] Unique constraints / atomic inserts hold across multiple server instances.
+- [ ] Business processing uses transactions and side-effect idempotency.
+- [ ] Senders use outboxes or equivalent to reduce post-commit event loss.
+- [ ] Retry policies explicitly define retryable statuses, max attempts, and retry horizons.
+- [ ] Retries apply exponential backoff+jitter, concurrency caps, and storm protection.
+- [ ] Dead-letter queues, monitoring, manual replay, and reconciliation handle exhausted retries.
+- [ ] Inbox dedup retention covers retry horizons and replay windows.
+- [ ] Late/out-of-order events are handled per versions, snapshot/delta rules, and business invariants.
+- [ ] Authoritative GET endpoints exist with clear consistency policies.
+- [ ] Webhooks carry minimal data without leaking tokens/PII in logs.
+- [ ] `400`/`401`/`403`/`409`/`429`/`503` and timeouts follow contracts rather than guesswork.
+- [ ] OpenAPI 3.1 documents job creation, status endpoints, and outbound webhooks.
+- [ ] Tests cover lost ACKs, crashes, duplicates, out-of-order arrivals, retry expiration, signatures, and SSRF.
+- [ ] Alerts watch queue age, webhook failures, inbox backlogs, DLQs, and business lag.
+- [ ] Changes to event schemas, retry schedules, or 202 semantics undergo **API compatibility** review.
 
-## 31. Kết luận và tham khảo
+## 31. Conclusion and References
 
-**Phản hồi tiếp nhận, công việc chạy chậm và gửi thông báo lại là ba phần của một hợp đồng.** `202 Accepted` cho biết request được chấp nhận để xử lý về sau, không bảo đảm tác vụ thành công. Operation resource giúp client tra cứu trạng thái; webhook báo những thay đổi quan trọng nhưng có thể trễ, mất, lặp hoặc sai thứ tự.
+**Acceptance responses, slow background work, and notification retries are three parts of a single contract.** `202 Accepted` says the request was accepted for later processing without guaranteeing success. Operation resources let clients look up state; webhooks announce major changes yet may lag, drop, repeat, or reorder.
 
-Một tích hợp đáng tin cần **ghi nhận job bền vững**, **webhook acknowledgement sau durable inbox**, **retry có giới hạn với backoff+jitter**, **eventId ổn định để dedup**, **outbox/inbox và business idempotency**, **chữ ký/timestamp để xác minh nguồn** và **đường đối soát bằng nguồn sự thật**. Các cơ chế này hỗ trợ nhau, không thể thay thế bằng một status HTTP duy nhất.
+Reliable integrations require **durable job persistence**, **webhook ACKs after durable inbox writes**, **bounded retries with backoff+jitter**, **stable `eventId`s for deduplication**, **outboxes/inboxes and business idempotency**, **signatures/timestamps for source verification**, and **reconciliation paths against the source of truth**. These mechanisms reinforce one another and cannot be replaced by any single HTTP status code.
 
-Khi xây hợp đồng API, hãy nêu rõ **trạng thái, ngữ nghĩa 202/2xx, quy tắc retry, retry horizon, schema/version, bảo mật, tenant isolation, retention và tương thích**. Khi hai bên cùng hiểu những điều ấy, xử lý chậm và gửi lại thông báo trở thành tình huống có thể dự đoán, kiểm thử và phục hồi an toàn.
+When authoring API contracts, explicitly document **states, 202/2xx semantics, retry rules, retry horizons, schemas/versions, security, tenant isolation, retention, and compatibility**. Only when both parties share that understanding do slow work and notification retries become predictable, testable, and safely recoverable.
 
-**Tài liệu tham khảo định hướng:** RFC 9110 (*HTTP Semantics*, đặc biệt 202, status codes và `Retry-After`); RFC 9457 (*Problem Details for HTTP APIs*); RFC 9111 (*HTTP Caching*); RFC 2104 (*HMAC*); OpenAPI Specification 3.1 (đặc biệt top-level `webhooks`); CloudEvents Specification 1.0 (nếu sử dụng event envelope chuẩn); OWASP *Server-Side Request Forgery Prevention Cheat Sheet*. Các URI, event type, payload, retry schedule, chữ ký và thời hạn trong bài chỉ là ví dụ học tập; phải xác nhận theo hợp đồng và hệ thống thực tế trước khi triển khai.
-
+**Guiding references:** RFC 9110 (*HTTP Semantics*, especially `202`, status codes, and `Retry-After`); RFC 9457 (*Problem Details for HTTP APIs*); RFC 9111 (*HTTP Caching*); RFC 2104 (*HMAC*); OpenAPI Specification 3.1 (especially top-level `webhooks`); CloudEvents Specification 1.0 (when using standard event envelopes); OWASP *Server-Side Request Forgery Prevention Cheat Sheet*. URIs, event types, payloads, retry schedules, signatures, and timeframes in this lesson are educational examples; confirm actual contracts and systems before implementation.

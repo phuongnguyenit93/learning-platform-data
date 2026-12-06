@@ -1,39 +1,39 @@
-# Ẩn dữ liệu nhạy cảm theo chính sách rõ ràng
+# Hiding Sensitive Data Under an Explicit Policy
 
-Khi Jackson chuyển object Java thành JSON, mọi property mà serializer nhận diện được đều có khả năng xuất hiện trong output nếu không có cấu hình giới hạn. Điều này đặc biệt quan trọng với dữ liệu nhạy cảm như mật khẩu, token, khóa API, số giấy tờ, thông tin thanh toán, dữ liệu cá nhân hoặc thuộc tính nội bộ chỉ phục vụ xử lý phía server.
+When Jackson converts a Java object into JSON, any property that the serializer can detect can potentially appear in the output unless restricted by configuration. This is especially important for sensitive data such as passwords, tokens, API keys, document numbers, payment details, personal data, or internal attributes meant only for server-side processing.
 
-Ẩn dữ liệu nhạy cảm không nên là một thao tác tùy hứng tại nơi gọi `writeValueAsString()`. Ứng dụng cần có chính sách rõ ràng: dữ liệu nào được phép xuất hiện trong từng loại output, dữ liệu nào chỉ được nhận ở input, dữ liệu nào phải bị loại bỏ hoàn toàn và dữ liệu nào chỉ được hiển thị dưới dạng đã che một phần.
+Hiding sensitive data should not be an ad-hoc step wherever `writeValueAsString()` is called. An application needs an explicit policy: which data is permitted in each output type, which data is accepted on input only, which data must be removed completely, and which data may only be shown in a partially masked form.
 
-Jackson cung cấp nhiều cơ chế để thực hiện chính sách đó: `@JsonIgnore`, `@JsonProperty(access = ...)`, `@JsonIgnoreProperties`, JSON Views, property filters và custom serializers. Với API công khai, cách an toàn và dễ kiểm soát thường là tạo DTO output chỉ chứa các field được phép công bố. Annotation và filter là công cụ bổ trợ cho các trường hợp có phạm vi rõ ràng.
+Jackson offers multiple mechanisms to enforce that policy: `@JsonIgnore`, `@JsonProperty(access = ...)`, `@JsonIgnoreProperties`, JSON Views, property filters, and custom serializers. For public APIs, the safest and easiest-to-control approach is usually creating output DTOs that contain only fields permitted for publication. Annotations and filters are complementary tools for well-scoped cases.
 
-Các ví dụ trong bài sử dụng Jackson 2.x với package `com.fasterxml.jackson`. Hãy áp dụng chính sách ở đúng ranh giới output và kiểm thử cả chiều serialize lẫn deserialize.
+The examples in this guide use Jackson 2.x with package `com.fasterxml.jackson`. Apply policies at the right output boundaries and test both serialization and deserialization.
 
-## 1. Xác định chính sách trước khi cấu hình Jackson
+## 1. Defining the Policy Before Configuring Jackson
 
-Trước khi chọn annotation hoặc filter, cần phân loại property theo mục đích sử dụng:
+Before selecting annotations or filters, classify properties by intended use:
 
-| Nhóm dữ liệu | Ví dụ | Chính sách thường phù hợp |
+| Data Category | Examples | Typically Appropriate Policy |
 |---|---|---|
-| Bí mật tuyệt đối | Password, password hash, private key, refresh token | Không đưa vào response; tránh log; giới hạn quyền truy cập ở mọi tầng |
-| Chỉ nhận từ client | Password mới, mã xác minh, thông tin đăng nhập | Cho phép deserialize khi cần, không serialize trở lại |
-| Server quản lý | ID được cấp, trạng thái đã duyệt, quyền hạn do server quyết định | Có thể serialize ra output; bỏ qua hoặc từ chối giá trị client gửi vào |
-| Dữ liệu cá nhân cần giới hạn | Email, số điện thoại, địa chỉ, ngày sinh | Chỉ trả về theo quyền và mục đích; có thể dùng DTO hoặc masking |
-| Dữ liệu nội bộ | Ghi chú vận hành, cờ debug, thông tin kiểm toán nội bộ | Loại khỏi public output; chỉ đưa vào output nội bộ được cấp quyền |
-| Dữ liệu công khai | Tên hiển thị, mã sản phẩm công khai, trạng thái hiển thị | Có thể đưa vào response theo hợp đồng API |
+| Strictly secret | Password, password hash, private key, refresh token | Do not include in responses; avoid logging; restrict access at all layers |
+| Client-input only | New password, verification code, login credentials | Allow deserialization when needed; never serialize back out |
+| Server-managed | Assigned ID, approval status, server-determined permissions | Can be serialized to output; ignore or reject client-supplied values on input |
+| Restricted personal data | Email, phone number, address, date of birth | Return only per permissions and purpose; consider DTOs or masking |
+| Internal data | Operational notes, debug flags, internal audit info | Exclude from public output; include only in authorized internal output |
+| Public data | Display name, public product code, display status | Can be included in responses per API contract |
 
-Một chính sách tốt trả lời được các câu hỏi:
+A good policy answers these questions:
 
-1. Field có được nhận từ client không?
-2. Field có được gửi lại cho client không?
-3. Field có được xuất hiện trong log, file export, message queue hoặc cache không?
-4. Có cần che một phần giá trị hay phải loại bỏ hoàn toàn?
-5. Ai được phép nhận dữ liệu đầy đủ và quyết định quyền đó nằm ở tầng nào?
+1. Can the field be accepted from clients?
+2. Can the field be sent back to clients?
+3. Can the field appear in logs, export files, message queues, or caches?
+4. Should the value be partially masked or removed completely?
+5. Who is permitted to receive the full data and at which layer is that permission decided?
 
-Không có một annotation nào tự thay thế được việc phân quyền. Jackson quyết định cách biểu diễn dữ liệu; authorization phải được thực hiện trước khi ứng dụng chọn dữ liệu để trả về.
+No single annotation replaces authorization. Jackson determines how data is represented; authorization must be enforced before the application selects data to return.
 
-## 2. Vì sao không nên serialize trực tiếp entity chứa bí mật?
+## 2. Why You Should Not Directly Serialize Entities Containing Secrets
 
-Giả sử một entity lưu thông tin tài khoản:
+Suppose an entity stores account information:
 
 ```java
 public class UserAccount {
@@ -44,25 +44,25 @@ public class UserAccount {
     private String email;
     private boolean admin;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Nếu gọi:
+If you call:
 
 ```java
 String json = mapper.writeValueAsString(userAccount);
 ```
 
-Jackson có thể ghi tất cả property mà nó phát hiện được. `passwordHash`, `refreshToken` hoặc `admin` có thể bị lộ dù API chỉ định trả về thông tin cơ bản.
+Jackson can write every property it detects. `passwordHash`, `refreshToken`, or `admin` can be exposed even when the API only intended to return basic information.
 
-Vấn đề còn lớn hơn khi entity thay đổi theo thời gian. Một developer thêm `recoveryCode` hoặc `internalNotes`; nếu controller vẫn serialize trực tiếp entity, field mới có thể tự động xuất hiện trong response mà không có quyết định công bố rõ ràng.
+The problem grows worse as the entity evolves over time. A developer adds `recoveryCode` or `internalNotes`; if the controller still serializes the entity directly, the new field can automatically appear in responses without an explicit publication decision.
 
-Với dữ liệu nhạy cảm, nên dùng nguyên tắc allowlist: chỉ những field được chọn rõ ràng mới được đưa vào output. DTO riêng giúp biến nguyên tắc đó thành cấu trúc code dễ đọc và dễ review.
+For sensitive data, follow the allowlist principle: only explicitly chosen fields are placed into output. Dedicated DTOs turn that principle into readable and reviewable code structure.
 
-## 3. Cách ưu tiên: tạo DTO output chỉ chứa field được phép
+## 3. Preferred Approach: Creating Output DTOs with Only Permitted Fields
 
-Thay vì trả entity trực tiếp, tạo response DTO:
+Instead of returning an entity directly, create a response DTO:
 
 ```java
 public record UserProfileResponse(
@@ -73,7 +73,7 @@ public record UserProfileResponse(
 }
 ```
 
-Application service hoặc mapper chuyển entity sang DTO sau khi xác định quyền truy cập:
+The application service or mapper converts the entity to the DTO after verifying access permissions:
 
 ```java
 public UserProfileResponse toPublicResponse(UserAccount account) {
@@ -86,17 +86,17 @@ public UserProfileResponse toPublicResponse(UserAccount account) {
 }
 ```
 
-Serialize DTO:
+Serialize the DTO:
 
 ```java
 String json = mapper.writeValueAsString(toPublicResponse(account));
 ```
 
-Vì DTO không có `passwordHash`, `refreshToken` hoặc `admin`, các field đó không thể vô tình xuất hiện qua serialization mặc định của DTO.
+Because the DTO lacks `passwordHash`, `refreshToken`, or `admin`, those fields cannot accidentally appear through default serialization of the DTO.
 
-### 3.1. Tách DTO theo từng mục đích output
+### 3.1. Separating DTOs by Output Purpose
 
-Một hệ thống có thể cần nhiều hình thức trả dữ liệu:
+A system may need multiple output formats:
 
 ```java
 public record PublicUserResponse(
@@ -113,21 +113,21 @@ public record AdminUserResponse(
 }
 ```
 
-Service chỉ tạo `AdminUserResponse` sau khi kiểm tra người gọi có quyền quản trị. Không nên chọn DTO dựa vào một query parameter tùy ý mà không kiểm tra quyền.
+The service creates `AdminUserResponse` only after verifying the caller has administrative permissions. Never choose a DTO based on an arbitrary query parameter without checking permissions.
 
-DTO allowlist đặc biệt hữu ích cho:
+Allowlist DTOs are especially useful for:
 
-- Public REST response.
-- Message gửi sang hệ thống đối tác.
-- File export cho người dùng.
-- Event công bố qua message broker.
-- Log hoặc audit record đã được giới hạn field.
+- Public REST responses.
+- Messages sent to partner systems.
+- Export files for users.
+- Events published over a message broker.
+- Logs or audit records with restricted fields.
 
-Nếu cùng một entity phục vụ nhiều nhóm người nhận, các DTO khác nhau giúp thể hiện rõ hợp đồng dữ liệu cho từng nhóm.
+If the same entity serves multiple recipient groups, separate DTOs make the data contract clear for each group.
 
-## 4. Ẩn hoàn toàn property bằng `@JsonIgnore`
+## 4. Hiding a Property Completely with `@JsonIgnore`
 
-`@JsonIgnore` đánh dấu property không tham gia quá trình JSON binding thông thường. Annotation này thường loại property khỏi cả serialization và deserialization.
+`@JsonIgnore` marks a property as excluded from standard JSON binding. This annotation typically removes the property from both serialization and deserialization.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -139,19 +139,19 @@ public class UserAccount {
     @JsonIgnore
     private String passwordHash;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Khi serialize, `passwordHash` không xuất hiện. Khi deserialize, Jackson cũng bỏ qua property đó theo cấu hình annotation thông thường.
+When serializing, `passwordHash` does not appear. When deserializing, Jackson also ignores that property under standard annotation rules.
 
-`@JsonIgnore` phù hợp với dữ liệu không được phép đi qua JSON ở cả hai chiều, ví dụ password hash lưu nội bộ hoặc khóa bí mật. Tuy nhiên, nếu cùng một lớp cần nhận password mới từ request nhưng tuyệt đối không trả password đó trong response, `@JsonIgnore` có thể quá mạnh; hãy dùng access direction hoặc DTO riêng.
+`@JsonIgnore` fits data that must never cross JSON in either direction, such as an internally stored password hash or secret key. However, if the same class needs to accept a new password from a request while strictly never returning that password in a response, `@JsonIgnore` may be too strong; use access direction or a dedicated DTO instead.
 
-### 4.1. Đặt annotation trên field, getter hoặc setter
+### 4.1. Placing Annotations on Fields, Getters, or Setters
 
-Jackson tổng hợp property từ field, getter, setter và constructor parameter theo quy tắc introspection. Annotation có thể được đặt trên một trong các thành phần này, nhưng cần giữ metadata nhất quán.
+Jackson aggregates properties from fields, getters, setters, and constructor parameters according to introspection rules. Annotations can be placed on one of these members, but keep metadata consistent.
 
-Ví dụ:
+Example:
 
 ```java
 public class InternalProfile {
@@ -168,22 +168,22 @@ public class InternalProfile {
 }
 ```
 
-Với property có nhiều accessor, hãy kiểm tra metadata cuối cùng mà Jackson phát hiện được. Tránh đặt annotation mâu thuẫn trên field và getter/setter vì việc hợp nhất property có thể khó hiểu đối với người đọc code.
+For properties with multiple accessors, check the final metadata Jackson discovers. Avoid placing conflicting annotations on fields and getters/setters because property merging can be confusing to code readers.
 
-## 5. Điều khiển riêng chiều đọc và chiều ghi bằng `@JsonProperty(access = ...)`
+## 5. Controlling Read and Write Directions Separately with `@JsonProperty(access = ...)`
 
-Không phải property nào cũng cần bị ẩn ở cả hai chiều. Jackson cho phép khai báo hướng truy cập của property bằng `JsonProperty.Access`.
+Not every property needs to be hidden in both directions. Jackson lets you declare a property's access direction using `JsonProperty.Access`.
 
-| Access | Deserialize JSON vào Java | Serialize Java ra JSON |
+| Access | Deserialize JSON to Java | Serialize Java to JSON |
 |---|---|---|
-| `AUTO` | Theo quy tắc mặc định | Theo quy tắc mặc định |
-| `READ_ONLY` | Không nhận giá trị từ JSON | Có thể xuất hiện trong JSON |
-| `WRITE_ONLY` | Có thể nhận giá trị từ JSON | Không xuất hiện trong JSON |
-| `READ_WRITE` | Đọc/ghi theo quy tắc thông thường | Đọc/ghi theo quy tắc thông thường |
+| `AUTO` | Follows default rules | Follows default rules |
+| `READ_ONLY` | Does not accept value from JSON | Can appear in JSON |
+| `WRITE_ONLY` | Can accept value from JSON | Does not appear in JSON |
+| `READ_WRITE` | Reads/writes per standard rules | Reads/writes per standard rules |
 
-Tên `READ_ONLY` và `WRITE_ONLY` được hiểu theo hướng nhìn từ phía Java property trong quá trình data binding: `READ_ONLY` có thể được Jackson đọc từ object để serialize; `WRITE_ONLY` có thể được ghi vào object khi deserialize.
+The names `READ_ONLY` and `WRITE_ONLY` are understood from the perspective of the Java property during data binding: `READ_ONLY` can be read by Jackson from the object to serialize; `WRITE_ONLY` can be written into the object during deserialization.
 
-### 5.1. Password chỉ nhận từ request, không trả về response
+### 5.1. Password Accepted Only in Requests, Never Returned in Responses
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -212,7 +212,7 @@ public class RegistrationRequest {
 }
 ```
 
-Khi deserialize:
+When deserializing:
 
 ```json
 {
@@ -221,11 +221,11 @@ Khi deserialize:
 }
 ```
 
-Jackson có thể gán password vào object để service xử lý. Khi serialize lại object đó, field `password` bị loại khỏi output.
+Jackson can assign the password into the object for the service to process. When serializing that object back, the `password` field is excluded from output.
 
-Đây là một cách hữu ích cho request model đơn giản, nhưng DTO request và response riêng vẫn thường rõ ràng hơn. Đặc biệt, không nên giữ plaintext password lâu hơn thời gian cần thiết hoặc log object request chỉ vì password được đánh dấu `WRITE_ONLY`.
+This is useful for simple request models, though separate request and response DTOs are still usually clearer. In particular, do not keep plaintext passwords longer than necessary or log request objects just because the password is marked `WRITE_ONLY`.
 
-### 5.2. ID do server cấp: trả ra nhưng không nhận giá trị client
+### 5.2. Server-Assigned ID: Returned Outward, Ignored on Client Input
 
 ```java
 public class CreatedUserResponse {
@@ -252,15 +252,15 @@ public class CreatedUserResponse {
 }
 ```
 
-Khi serialize, `id` có thể được trả về. Khi deserialize, giá trị `id` do client gửi không được dùng để gán property này. Điều đó giúp tránh một số tình huống mass assignment, nhưng authorization và quy trình tạo entity vẫn phải được bảo vệ ở service/database.
+When serializing, `id` can be returned. When deserializing, an `id` value sent by the client is not used to set this property. This helps prevent certain mass assignment scenarios, though authorization and entity creation flows must still be protected in the service/database.
 
-### 5.3. Không dùng `WRITE_ONLY` như cơ chế phân quyền
+### 5.3. Do Not Use `WRITE_ONLY` as an Authorization Mechanism
 
-`WRITE_ONLY` chỉ quyết định field có xuất hiện trong JSON output hay không. Nó không kiểm tra ai được phép gửi giá trị đó, không xác minh password và không bảo vệ dữ liệu trong bộ nhớ, database hoặc log. Nếu một field chỉ được phép cập nhật bởi quản trị viên, service vẫn phải kiểm tra quyền trước khi áp dụng giá trị.
+`WRITE_ONLY` only decides whether a field appears in JSON output. It does not check who is allowed to send that value, does not validate passwords, and does not protect data in memory, databases, or logs. If a field may only be updated by an administrator, the service must still verify permissions before applying the value.
 
-## 6. Bỏ qua một nhóm property bằng `@JsonIgnoreProperties`
+## 6. Ignoring a Group of Properties with `@JsonIgnoreProperties`
 
-`@JsonIgnoreProperties` có thể bỏ qua một hoặc nhiều tên property ở cấp lớp:
+`@JsonIgnoreProperties` can ignore one or more property names at the class level:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -273,20 +273,20 @@ public class UserAccount {
     private String refreshToken;
     private String internalNotes;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Các property được liệt kê bị bỏ qua theo mặc định trong cả serialization và deserialization.
+The listed properties are ignored by default in both serialization and deserialization.
 
-### 6.1. `allowGetters` và `allowSetters`
+### 6.1. `allowGetters` and `allowSetters`
 
-Hai thuộc tính này điều chỉnh ngoại lệ theo hướng truy cập:
+These two attributes adjust exceptions by access direction:
 
-- `allowGetters = true`: property được liệt kê không bị bỏ qua khi serialize qua getter, nhưng vẫn bị bỏ qua khi deserialize.
-- `allowSetters = true`: property được liệt kê không bị bỏ qua khi deserialize qua setter, nhưng vẫn bị bỏ qua khi serialize.
+- `allowGetters = true`: listed properties are not ignored when serializing via getters, while still ignored during deserialization.
+- `allowSetters = true`: listed properties are not ignored when deserializing via setters, while still ignored during serialization.
 
-Ví dụ ID do server quản lý, muốn serialize nhưng bỏ qua input client:
+Example for a server-managed ID that should be serialized but ignore client input:
 
 ```java
 @JsonIgnoreProperties(value = {"id"}, allowGetters = true)
@@ -294,15 +294,15 @@ public class UserRecord {
     private Long id;
     private String username;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Trong trường hợp này, getter vẫn có thể đưa `id` vào output; setter không được dùng để nhận `id` từ JSON. Với một property đơn lẻ, `@JsonProperty(access = READ_ONLY)` thường diễn đạt ý định trực tiếp hơn.
+In this case, the getter can still put `id` in output; the setter is not used to read `id` from JSON. For a single property, `@JsonProperty(access = READ_ONLY)` usually expresses intent more directly.
 
-### 6.2. `ignoreUnknown` không phải là ẩn dữ liệu
+### 6.2. `ignoreUnknown` Is Not Data Hiding
 
-Ví dụ:
+Example:
 
 ```java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -311,13 +311,13 @@ public class PartnerRequest {
 }
 ```
 
-`ignoreUnknown = true` cho phép bỏ qua property lạ khi deserialize. Nó không phải cơ chế che field nhạy cảm khi serialize. Đừng nhầm tính năng tương thích input này với chính sách output.
+`ignoreUnknown = true` ignores unrecognized properties during deserialization. It is not a mechanism for hiding sensitive fields during serialization. Do not confuse this input compatibility feature with an output policy.
 
-## 7. Dùng JSON Views cho nhiều mức hiển thị
+## 7. Using JSON Views for Multiple Visibility Tiers
 
-JSON Views cho phép đánh dấu property thuộc một hoặc nhiều nhóm hiển thị. Khi serialize, ứng dụng chọn view phù hợp với mục đích output.
+JSON Views let you mark properties as belonging to one or more visibility tiers. When serializing, the application chooses the view matching the output purpose.
 
-Khai báo view:
+Declaring views:
 
 ```java
 public class UserViews {
@@ -326,7 +326,7 @@ public class UserViews {
 }
 ```
 
-Đánh dấu property:
+Marking properties:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonView;
@@ -344,31 +344,31 @@ public class UserProfile {
     @JsonView(UserViews.Internal.class)
     private String internalNote;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Ghi public view:
+Writing the public view:
 
 ```java
 String publicJson = mapper.writerWithView(UserViews.Public.class)
         .writeValueAsString(profile);
 ```
 
-Ghi internal view:
+Writing the internal view:
 
 ```java
 String internalJson = mapper.writerWithView(UserViews.Internal.class)
         .writeValueAsString(profile);
 ```
 
-Do `Internal` kế thừa `Public`, view nội bộ có thể bao gồm các property thuộc view public cùng những property được đánh dấu `Internal`.
+Because `Internal` extends `Public`, the internal view can include properties belonging to the public view along with properties marked `Internal`.
 
-### 7.1. Kiểm soát property không có `@JsonView`
+### 7.1. Controlling Properties Without `@JsonView`
 
-Trong Jackson 2.x, `MapperFeature.DEFAULT_VIEW_INCLUSION` mặc định thường bật: property không gắn `@JsonView` vẫn có thể được đưa vào view đang chọn. Điều này có thể làm view không chặt như dự định.
+In Jackson 2.x, `MapperFeature.DEFAULT_VIEW_INCLUSION` is typically enabled by default: properties without `@JsonView` can still be included in the selected view. This can make views less strict than intended.
 
-Nếu muốn chỉ các property được đánh dấu mới xuất hiện trong view, cấu hình:
+If only explicitly marked properties should appear in views, configure:
 
 ```java
 import com.fasterxml.jackson.databind.MapperFeature;
@@ -377,17 +377,17 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.disable(MapperFeature.DEFAULT_VIEW_INCLUSION);
 ```
 
-Hãy kiểm tra output sau khi đổi feature, vì nó có thể làm các field cũ biến mất khỏi response. Cấu hình này cũng cần được xem xét cho cả các view khác của cùng mapper.
+Verify output after changing this feature, as it can cause existing fields to disappear from responses. This setting must also be reviewed for other views using the same mapper.
 
-### 7.2. View không tự kiểm tra quyền
+### 7.2. Views Do Not Check Permissions Automatically
 
-`writerWithView(Public.class)` là lựa chọn kỹ thuật của code server. Không để client tự chọn class view hoặc tên view rồi serialize dữ liệu nhạy cảm mà không có kiểm tra quyền. Service phải xác định người nhận và quyền của họ trước khi chọn view.
+`writerWithView(Public.class)` is a technical choice in server code. Do not let clients pick view classes or view names and serialize sensitive data without permission checks. The service must verify the recipient and their permissions before selecting a view.
 
-Với public/admin response, hai DTO riêng thường dễ review hơn một DTO có nhiều view phức tạp. JSON Views hữu ích khi nhiều nhóm output thực sự chia sẻ cùng model và quy tắc hiển thị tương đối ổn định.
+For public/admin responses, two separate DTOs are usually easier to review than a single DTO with complex views. JSON Views are helpful when multiple output groups genuinely share the same model and relatively stable visibility rules.
 
-## 8. Dùng property filter khi cần chọn field theo từng lần ghi
+## 8. Using Property Filters When Selecting Fields per Write
 
-Jackson có cơ chế filter cho phép chọn property khi serialize. Đánh dấu lớp bằng `@JsonFilter`:
+Jackson provides a filter mechanism for choosing properties at serialization time. Mark the class with `@JsonFilter`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonFilter;
@@ -400,11 +400,11 @@ public class UserProfile {
     private String phone;
     private String internalNote;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Tạo filter chỉ cho phép field được công bố:
+Create a filter allowing only published fields:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -423,11 +423,11 @@ FilterProvider filters = new SimpleFilterProvider()
 String json = mapper.writer(filters).writeValueAsString(profile);
 ```
 
-`filterOutAllExcept()` dùng allowlist: chỉ các property được liệt kê mới xuất hiện. Đây thường là lựa chọn an toàn hơn `serializeAllExcept()` khi dữ liệu nhạy cảm có thể được thêm vào model trong tương lai.
+`filterOutAllExcept()` uses an allowlist: only listed properties appear. This is generally safer than `serializeAllExcept()` when sensitive data may be added to the model in the future.
 
-### 8.1. Filter theo từng ngữ cảnh
+### 8.1. Filtering per Context
 
-Có thể tạo các `ObjectWriter` khác nhau từ cùng mapper:
+Different `ObjectWriter` instances can be created from the same mapper:
 
 ```java
 FilterProvider publicFilter = new SimpleFilterProvider()
@@ -443,25 +443,25 @@ ObjectWriter publicWriter = mapper.writer(publicFilter);
 ObjectWriter supportWriter = mapper.writer(supportFilter);
 ```
 
-Chỉ chọn `supportWriter` sau khi kiểm tra quyền của nhân viên hỗ trợ. `ObjectWriter` là đối tượng cấu hình bất biến, phù hợp để tạo và tái sử dụng cho một kiểu output.
+Select `supportWriter` only after checking support staff permissions. `ObjectWriter` is an immutable configuration object, suitable for creation and reuse per output type.
 
-### 8.2. Không mặc định filter áp dụng cho mọi loại JSON
+### 8.2. Do Not Assume Filters Apply to Every Kind of JSON
 
-`SimpleBeanPropertyFilter` lọc property của bean được đánh dấu bằng `@JsonFilter`. Nó không tự động áp dụng chính sách tương tự cho mọi `Map`, `JsonNode`, raw JSON hoặc chuỗi JSON đã được tạo sẵn.
+`SimpleBeanPropertyFilter` filters properties of beans annotated with `@JsonFilter`. It does not automatically apply the same policy to every `Map`, `JsonNode`, raw JSON, or pre-built JSON string.
 
-Nếu output có `Map<String, Object>` hoặc cây `JsonNode`, hãy lọc key/node bằng logic allowlist riêng trước khi serialize. Không giả định filter trên POJO sẽ bảo vệ mọi đường đi của dữ liệu.
+If output contains `Map<String, Object>` or a `JsonNode` tree, filter keys/nodes using dedicated allowlist logic before serializing. Never assume a POJO filter protects every data path.
 
-## 9. Masking: chỉ che một phần giá trị khi nghiệp vụ cho phép
+## 9. Masking: Partially Obscuring Values When Permitted by Business Rules
 
-Có trường hợp người nhận cần nhận diện dữ liệu nhưng không cần biết toàn bộ giá trị, ví dụ hiển thị email hoặc số điện thoại đã che. Masking tạo một biểu diễn đã biến đổi, khác với việc loại bỏ property.
+Sometimes the recipient needs to recognize data without knowing the full value, such as displaying a masked email or phone number. Masking produces a transformed representation, which is different from omitting a property.
 
-Ví dụ email:
+Email example:
 
 ```text
 an.nguyen@example.com  ->  a***@example.com
 ```
 
-Nên tạo giá trị masked trong DTO output:
+Generate the masked value in the output DTO:
 
 ```java
 public record ContactResponse(
@@ -479,11 +479,11 @@ public ContactResponse toResponse(UserAccount account) {
 }
 ```
 
-Cách này làm rõ rằng response chỉ chứa chuỗi đã che; entity gốc vẫn giữ giá trị đầy đủ cho các nghiệp vụ được cấp quyền.
+This makes it explicit that the response contains only the masked string; the original entity retains the full value for authorized operations.
 
-### 9.1. Custom serializer cho masking
+### 9.1. Custom Serializer for Masking
 
-Nếu nhiều DTO dùng cùng quy tắc hiển thị, có thể viết custom serializer và gắn vào property:
+If multiple DTOs share the same display rule, you can write a custom serializer and attach it to the property:
 
 ```java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -521,7 +521,7 @@ public class MaskedEmailSerializer extends StdScalarSerializer<String> {
 }
 ```
 
-Gắn serializer:
+Attach the serializer:
 
 ```java
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
@@ -530,21 +530,21 @@ public class ContactResponse {
     @JsonSerialize(using = MaskedEmailSerializer.class)
     private String email;
 
-    // getter và setter
+    // getter and setter
 }
 ```
 
-Đây là quy tắc minh họa; masking thực tế cần được định nghĩa theo loại dữ liệu và yêu cầu bảo mật. Không dùng cùng một serializer cho email, số thẻ và số điện thoại nếu quy tắc che khác nhau.
+This is an illustrative rule; real masking must be defined according to data type and security requirements. Do not reuse the same serializer for emails, card numbers, and phone numbers if their masking rules differ.
 
-### 9.2. Masking không thay thế việc loại bỏ secret
+### 9.2. Masking Does Not Replace Removing Secrets
 
-Không nên trả password, password hash, private key hoặc bearer token dưới dạng một chuỗi đã che. Với những bí mật đó, output nên loại bỏ hoàn toàn. Masking chỉ phù hợp khi người nhận có lý do nghiệp vụ để thấy một phần dữ liệu và việc tiết lộ phần đó đã được cho phép.
+Do not return passwords, password hashes, private keys, or bearer tokens as masked strings. For such secrets, output should remove them completely. Masking is only appropriate when recipients have a business reason to see part of the data and disclosing that part is authorized.
 
-Masking trong serializer cũng chỉ ảnh hưởng tới đường serialization được cấu hình. Nó không sửa giá trị trong object, không che dữ liệu trong log được tạo bằng `toString()` và không ngăn một service khác đọc field gốc.
+Masking in a serializer also affects only the configured serialization path. It does not modify values in the object, does not obscure data in logs produced via `toString()`, and does not stop another service from reading the original field.
 
-## 10. Lọc cây JSON động trước khi trả về
+## 10. Filtering Dynamic JSON Trees Before Returning
 
-Khi dữ liệu đã ở dạng `JsonNode` hoặc đến từ nguồn JSON động, có thể tạo một object mới chỉ chứa các field được cho phép:
+When data is already a `JsonNode` or comes from a dynamic JSON source, create a new object containing only allowed fields:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -570,15 +570,15 @@ private void copyIfPresent(ObjectNode source,
 }
 ```
 
-Kết quả chỉ chứa các field được nêu trong allowlist. Việc dùng `deepCopy()` giúp output projection có cây con độc lập nếu sau đó còn chỉnh sửa.
+The result contains only fields listed in the allowlist. Using `deepCopy()` gives the output projection an independent subtree if modified later.
 
-Với object lồng nhau, cần áp dụng allowlist đệ quy theo từng loại node. Không copy toàn bộ object con nếu bên trong nó có field bí mật. Ví dụ, nếu `profile` chứa `displayName`, `email`, `internalNote`, chỉ tạo projection của `profile` với những field được phép.
+For nested objects, apply allowlists recursively per node type. Never copy an entire child object if it contains secret fields. For instance, if `profile` contains `displayName`, `email`, and `internalNote`, build a projection of `profile` with only the allowed fields.
 
-## 11. Dùng Mix-in khi không thể sửa class nguồn
+## 11. Using Mix-Ins When Source Classes Cannot Be Modified
 
-Khi class đến từ thư viện bên ngoài hoặc generated code, có thể dùng Jackson Mix-in để bổ sung annotation mà không sửa class gốc.
+When classes come from external libraries or generated code, Jackson Mix-ins can add annotations without modifying the original class.
 
-Class bên thứ ba:
+Third-party class:
 
 ```java
 public class ExternalAccount {
@@ -598,18 +598,18 @@ abstract class ExternalAccountMixin {
 }
 ```
 
-Đăng ký:
+Registration:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.addMixIn(ExternalAccount.class, ExternalAccountMixin.class);
 ```
 
-Mix-in phù hợp khi cần điều khiển JSON mapping của kiểu không thuộc quyền sở hữu source code. Cần kiểm thử mapping sau khi đăng ký vì annotation trong mix-in được hợp nhất với metadata của lớp gốc theo quy tắc Jackson.
+Mix-ins are appropriate when you need to control JSON mapping for types whose source code you do not own. Test the mapping after registering because annotations in mix-ins are merged with metadata on the original class according to Jackson rules.
 
-## 12. `@JsonInclude` không phải cơ chế bảo mật
+## 12. `@JsonInclude` Is Not a Security Mechanism
 
-`@JsonInclude` điều khiển khi nào property được đưa vào output dựa trên giá trị hoặc trạng thái, ví dụ bỏ qua null:
+`@JsonInclude` controls when a property is included in output based on value or state, such as omitting null:
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -619,47 +619,47 @@ public class UserResponse {
 }
 ```
 
-Nếu `email` khác null, nó vẫn được serialize. Vì vậy, `NON_NULL` không có nghĩa “ẩn dữ liệu nhạy cảm”. Tương tự, `NON_EMPTY` chỉ bỏ các giá trị rỗng theo quy tắc inclusion; nó không phân loại bí mật.
+If `email` is non-null, it is still serialized. Thus, `NON_NULL` does not mean "hide sensitive data". Similarly, `NON_EMPTY` only omits empty values according to inclusion rules; it does not classify secrets.
 
-Không nên đặt password hoặc token thành null rồi dựa vào `NON_NULL` để che. Field vẫn tồn tại trong model, có thể bị log, được serialize qua mapper khác hoặc xuất hiện khi cấu hình inclusion thay đổi. Hãy loại bỏ field bằng DTO, access policy hoặc ignore rule rõ ràng.
+Do not set a password or token to null and rely on `NON_NULL` to hide it. The field still exists in the model, can be logged, serialized by another mapper, or appear if inclusion settings change. Remove fields with DTOs, access policies, or explicit ignore rules.
 
-## 13. Không dựa vào `transient`, tên field hoặc visibility mặc định
+## 13. Do Not Rely on `transient`, Field Names, or Default Visibility
 
-Các cách sau không phải một chính sách output rõ ràng:
+The following are not explicit output policies:
 
-- Đặt tên field bắt đầu bằng `_` hoặc `internal` rồi mong Jackson tự bỏ qua.
-- Giả định field private sẽ không được serialize trong mọi cấu hình.
-- Dùng `transient` mà không kiểm tra `MapperFeature.PROPAGATE_TRANSIENT_MARKER` và cấu hình visibility thực tế.
-- Ẩn getter nhưng vẫn để một field khác cùng property được phát hiện.
-- Cho rằng property không xuất hiện trong một test đơn giản thì mọi mapper/framework đều bỏ qua nó.
+- Naming fields starting with `_` or `internal` and expecting Jackson to skip them automatically.
+- Assuming private fields will not be serialized under every configuration.
+- Using `transient` without checking `MapperFeature.PROPAGATE_TRANSIENT_MARKER` and actual visibility settings.
+- Hiding a getter while leaving another field of the same property detectable.
+- Assuming that because a property did not appear in a simple test, every mapper/framework skips it.
 
-Jackson có thể được cấu hình để nhìn vào field, getter, setter hoặc creator theo visibility rules. Framework cũng có thể cung cấp mapper với cấu hình khác mapper tự tạo trong unit test. Với dữ liệu nhạy cảm, dùng annotation hoặc DTO rõ ràng và kiểm thử trên mapper thực sự được ứng dụng sử dụng.
+Jackson can be configured to inspect fields, getters, setters, or creators according to visibility rules. Frameworks can also supply mappers configured differently from mappers created in unit tests. For sensitive data, use explicit annotations or DTOs and test on the mapper actually used by the application.
 
-## 14. Chính sách output không bảo vệ log và các đường dữ liệu khác
+## 14. Output Policies Do Not Protect Logs and Other Data Paths
 
-Một property bị `@JsonIgnore` khỏi JSON response vẫn có thể bị lộ qua:
+A property excluded by `@JsonIgnore` from JSON responses can still be leaked through:
 
-- `toString()` do Lombok hoặc IDE sinh ra.
-- Log toàn bộ request/response body ở HTTP filter.
-- Exception message chứa input gốc.
-- Audit event hoặc message queue dùng một DTO khác.
-- Cache/debug snapshot hoặc file export.
-- SQL log, tracing span hoặc telemetry attribute.
+- `toString()` generated by Lombok or an IDE.
+- Full request/response body logging in HTTP filters.
+- Exception messages containing raw input.
+- Audit events or message queues using a different DTO.
+- Cache/debug snapshots or export files.
+- SQL logs, tracing spans, or telemetry attributes.
 
-Vì vậy, cần có chính sách riêng cho log và observability:
+Therefore, maintain dedicated policies for logs and observability:
 
-1. Không log password, access token, refresh token, private key hoặc secret header.
-2. Ưu tiên log mã định danh, loại thao tác, trạng thái và correlation id thay cho payload đầy đủ.
-3. Nếu cần log một phần dữ liệu cá nhân, dùng masking đã được phê duyệt.
-4. Tránh đưa raw request body vào exception hoặc metric label.
-5. Làm sạch ký tự điều khiển khi log dữ liệu do người dùng cung cấp để tránh log injection.
-6. Giới hạn quyền truy cập và thời gian lưu log chứa dữ liệu nhạy cảm.
+1. Never log passwords, access tokens, refresh tokens, private keys, or secret headers.
+2. Prefer logging identifiers, action types, statuses, and correlation IDs instead of full payloads.
+3. If part of personal data must be logged, use approved masking.
+4. Avoid putting raw request bodies into exceptions or metric labels.
+5. Sanitize control characters when logging user-supplied data to prevent log injection.
+6. Restrict access permissions and retention periods for logs containing sensitive data.
 
-Annotation của Jackson chỉ kiểm soát một đường data binding cụ thể. Không coi nó là giải pháp bảo vệ toàn bộ vòng đời dữ liệu.
+Jackson annotations control only one specific data-binding path. Do not treat them as protection across the entire data lifecycle.
 
-## 15. Một ví dụ tổng hợp: request và response có chính sách khác nhau
+## 15. Comprehensive Example: Request and Response with Different Policies
 
-Giả sử đăng ký tài khoản cần nhận password, nhưng response chỉ trả thông tin công khai.
+Suppose account registration needs to accept a password, while the response returns only public info.
 
 Request DTO:
 
@@ -700,13 +700,13 @@ public RegisterUserResponse register(RegisterUserRequest request) {
 }
 ```
 
-Jackson đọc request vào `RegisterUserRequest`; service xử lý password và chỉ lưu hash. Response được tạo bằng `RegisterUserResponse`, không chứa password hoặc hash. Đây là allowlist ở mức kiểu dữ liệu, dễ review hơn việc serialize entity rồi cố gắng loại từng field.
+Jackson reads the request into `RegisterUserRequest`; the service processes the password and stores only the hash. The response is built using `RegisterUserResponse`, containing neither the password nor the hash. This is a type-level allowlist, easier to review than serializing an entity and trying to strip individual fields.
 
-Trong thực tế, `validate()` cần kiểm tra chính sách password, username và các quy tắc đăng ký. Không lưu plaintext password vào entity hoặc log sau khi đã xử lý.
+In practice, `validate()` should verify password policies, usernames, and registration rules. Never store plaintext passwords in entities or logs after processing.
 
-## 16. Kiểm thử chính sách ẩn dữ liệu
+## 16. Testing Data Hiding Policies
 
-Mỗi chính sách cần test bằng JSON output thực tế. Ví dụ với `WRITE_ONLY`:
+Every policy needs tests against actual JSON output. Example with `WRITE_ONLY`:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -738,7 +738,7 @@ class RegistrationRequestJsonTest {
 }
 ```
 
-Với DTO output, test cả việc field được phép có mặt lẫn field cấm không xuất hiện:
+For output DTOs, test both that allowed fields are present and forbidden fields do not appear:
 
 ```java
 String json = mapper.writeValueAsString(publicResponse);
@@ -749,46 +749,46 @@ assertFalse(node.has("passwordHash"));
 assertFalse(node.has("refreshToken"));
 ```
 
-Các nhóm test nên có:
+Test suites should cover:
 
-- Serialize public output và xác nhận không có secret.
-- Deserialize request và xác nhận field chỉ nhận được xử lý đúng.
-- Gửi thử field server-managed trong input và xác nhận nó không ghi đè trạng thái server.
-- Kiểm tra object lồng nhau, collection và map có chứa field nhạy cảm.
-- Kiểm tra từng JSON View hoặc filter được sử dụng.
-- Kiểm tra null/empty để bảo đảm `@JsonInclude` không làm lộ field ngoài dự kiến.
-- Kiểm tra log/error path không chứa secret.
+- Serializing public output and verifying no secrets appear.
+- Deserializing requests and verifying input-only fields are handled properly.
+- Sending server-managed fields in input and confirming they do not overwrite server state.
+- Checking nested objects, collections, and maps containing sensitive fields.
+- Checking each JSON View or filter in use.
+- Checking null/empty values to ensure `@JsonInclude` does not expose unexpected fields.
+- Checking log/error paths do not contain secrets.
 
-Đừng chỉ test một object đơn giản. Dữ liệu nhạy cảm có thể nằm sâu trong object lồng nhau hoặc phần tử array.
+Do not test only a simple flat object. Sensitive data can sit deep inside nested objects or array elements.
 
-## 17. Chọn cơ chế nào?
+## 17. Which Mechanism to Choose?
 
-| Nhu cầu | Cơ chế nên cân nhắc | Ghi chú |
+| Need | Mechanism to Consider | Notes |
 |---|---|---|
-| Không bao giờ đọc/ghi property qua JSON | `@JsonIgnore` | Phù hợp với secret nội bộ |
-| Chỉ nhận từ input, không trả output | `@JsonProperty(access = WRITE_ONLY)` | Ví dụ password request; vẫn phải tránh log |
-| Chỉ trả output, không nhận từ input | `@JsonProperty(access = READ_ONLY)` | Ví dụ ID/trạng thái do server quản lý |
-| Bỏ một nhóm property theo tên | `@JsonIgnoreProperties` | Có thể điều chỉnh bằng `allowGetters`/`allowSetters` |
-| Nhiều mức hiển thị trên một model | `@JsonView` | Cần kiểm soát default view inclusion và quyền chọn view |
-| Chọn field theo từng lần serialize | `@JsonFilter` + allowlist filter | Phù hợp với output động; filter không tự áp dụng cho mọi Map/JsonNode |
-| Che một phần dữ liệu | DTO masking hoặc custom serializer | Không dùng cho bí mật phải loại bỏ hoàn toàn |
-| Không sở hữu class nguồn | Mix-in | Kiểm tra metadata hợp nhất |
-| Dữ liệu public/admin có hợp đồng khác nhau | DTO riêng | Thường rõ ràng và an toàn nhất |
+| Never read/write property via JSON | `@JsonIgnore` | Good for internal secrets |
+| Accept only on input, never return in output | `@JsonProperty(access = WRITE_ONLY)` | e.g., request passwords; still avoid logging |
+| Return only in output, never accept on input | `@JsonProperty(access = READ_ONLY)` | e.g., server-managed IDs/statuses |
+| Ignore a group of properties by name | `@JsonIgnoreProperties` | Can be tuned with `allowGetters`/`allowSetters` |
+| Multiple visibility tiers on one model | `@JsonView` | Control default view inclusion and view selection permissions |
+| Select fields per serialization call | `@JsonFilter` + allowlist filter | Good for dynamic output; filters do not automatically apply to all Maps/JsonNodes |
+| Partially obscure data | DTO masking or custom serializer | Do not use for secrets that must be removed completely |
+| Do not own source class | Mix-in | Verify merged metadata |
+| Public/admin data with different contracts | Separate DTOs | Usually clearest and safest |
 
-## 18. Nguyên tắc bảo vệ dữ liệu khi dùng Jackson
+## 18. Data Protection Principles When Using Jackson
 
-- Thiết kế output theo allowlist: chỉ xuất những field mà người nhận cần và được phép nhận.
-- Tách request DTO, response DTO và domain entity khi mục đích hoặc quyền truy cập khác nhau.
-- Dùng `WRITE_ONLY` cho dữ liệu chỉ nhận vào; `READ_ONLY` cho dữ liệu server trả ra; `@JsonIgnore` cho property không đi qua JSON.
-- Chỉ dùng masking khi người nhận có lý do nghiệp vụ để thấy một phần giá trị.
-- Chọn `@JsonView` hoặc filter theo từng ngữ cảnh, và xác định view/filter ở phía server sau khi kiểm tra quyền.
-- Không nhầm `@JsonInclude(NON_NULL)` hoặc `ignoreUnknown` với bảo vệ dữ liệu.
-- Kiểm tra cả object lồng nhau, map, tree, log và export; annotation trên một POJO không tự bảo vệ các đường dữ liệu khác.
-- Không serialize entity trực tiếp ra public API nếu entity có field nội bộ hoặc bí mật.
-- Kiểm thử output để xác nhận field cho phép có mặt và field cấm không xuất hiện.
+- Design output using allowlists: publish only fields the recipient needs and is permitted to receive.
+- Separate request DTOs, response DTOs, and domain entities when purposes or access permissions differ.
+- Use `WRITE_ONLY` for input-only data; `READ_ONLY` for server-returned data; `@JsonIgnore` for properties that never cross JSON.
+- Only use masking when recipients have a business reason to see part of a value.
+- Select `@JsonView` or filters per context, and determine the view/filter server-side after checking permissions.
+- Do not confuse `@JsonInclude(NON_NULL)` or `ignoreUnknown` with data protection.
+- Inspect nested objects, maps, trees, logs, and exports; annotations on one POJO do not automatically protect other data paths.
+- Do not serialize entities directly to public APIs if the entity contains internal or secret fields.
+- Test output to confirm allowed fields appear and forbidden fields do not.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Ẩn dữ liệu nhạy cảm trong Jackson cần một chính sách output rõ ràng. `@JsonIgnore` loại property khỏi JSON; `@JsonProperty(access = WRITE_ONLY/READ_ONLY)` điều khiển riêng chiều nhận và chiều trả; `@JsonIgnoreProperties` bỏ qua nhóm field; JSON Views và property filters phục vụ nhiều mức hiển thị; custom serializer có thể masking khi nghiệp vụ cho phép. Với API công khai hoặc các ranh giới tin cậy khác nhau, DTO output theo allowlist thường là lựa chọn dễ kiểm soát nhất.
+Hiding sensitive data in Jackson requires an explicit output policy. `@JsonIgnore` removes properties from JSON; `@JsonProperty(access = WRITE_ONLY/READ_ONLY)` controls input and output directions separately; `@JsonIgnoreProperties` ignores groups of fields; JSON Views and property filters serve multiple visibility levels; custom serializers can mask data when permitted by business rules. For public APIs or across trust boundaries, allowlist output DTOs are usually the easiest option to control.
 
-Đừng xem annotation serialization là cơ chế phân quyền hoặc bảo vệ toàn bộ vòng đời dữ liệu. Service vẫn phải kiểm tra quyền, log phải có chính sách riêng và test phải xác nhận các field nhạy cảm không xuất hiện ở bất kỳ output nào ngoài dự kiến.
+Never treat serialization annotations as authorization mechanisms or protection for the entire data lifecycle. Services must still enforce permissions, logs must have their own policies, and tests must verify that sensitive fields do not appear in any unintended output.

@@ -1,19 +1,19 @@
-# Stream task, stream thread và phân bố công việc
+# Stream Tasks, Stream Threads, and Workload Distribution
 
-Kafka Streams chia một topology thành các **task** gắn với partition đầu vào, rồi phân phối task lên các **stream thread** trong những tiến trình ứng dụng có cùng application ID. Task là đơn vị xử lý logic và quản lý state theo partition; thread là đơn vị thực thi song song trong một application instance. Khi cần scale, có thể tăng số thread hoặc thêm instance, nhưng mức song song tối đa vẫn bị giới hạn bởi số task mà topology tạo ra.
+Kafka Streams divides a topology into **tasks** tied to input partitions, then distributes tasks across **stream threads** inside application processes sharing the same application ID. A task is the logical unit of processing and state management per partition; a thread is the unit of parallel execution within an application instance. When scaling, you can increase threads or add instances, yet maximum parallelism remains bounded by the number of tasks the topology creates.
 
-Hiểu đúng quan hệ giữa application instance, stream thread và task giúp trả lời các câu hỏi vận hành quan trọng: một topic có 12 partition thì tạo được bao nhiêu task, thêm thread có làm tăng parallelism không, vì sao một số thread bị idle, và standby task giúp phục hồi state sau rebalance như thế nào.
+Understanding the relationship between application instances, stream threads, and tasks answers key operational questions: how many tasks does a 12-partition topic produce, does adding threads increase parallelism, why do some threads sit idle, and how do standby tasks speed up state recovery after a rebalance?
 
-## 1. Ba cấp thực thi: application instance, stream thread và task
+## 1. Three Execution Levels: Application Instance, Stream Thread, and Task
 
-Một Kafka Streams application có thể chạy trên một hoặc nhiều JVM/container. Mỗi tiến trình chạy ứng dụng được xem là một **application instance**. Trong mỗi instance, Kafka Streams tạo một hoặc nhiều **StreamThread** theo cấu hình num.stream.threads. Mỗi thread được giao một hoặc nhiều **StreamTask** để xử lý.
+A Kafka Streams application can run across one or more JVMs/containers. Each running process is an **application instance**. Inside each instance, Kafka Streams creates one or more **StreamThread** instances based on the num.stream.threads setting. Each thread is assigned one or more **StreamTask** units to execute.
 
-| Thành phần | Vai trò | Phạm vi |
+| Component | Role | Scope |
 |---|---|---|
-| Application instance | Một tiến trình/JVM/container chạy cùng topology và application.id | Một máy hoặc container |
-| Stream thread | Thread sở hữu consumer/producer và thực thi các task được phân công | Bên trong một instance |
-| Stream task | Đơn vị xử lý gắn với subtopology và partition đầu vào; quản lý processor context và state store tương ứng | Được phân công cho một stream thread tại một thời điểm |
-| Standby task | Bản sao state của một stateful task để giảm thời gian phục hồi | Thường đặt trên instance khác với active task |
+| Application instance | A process/JVM/container running the same topology and application.id | One host or container |
+| Stream thread | Thread owning consumers/producers and executing assigned tasks | Inside one instance |
+| Stream task | Processing unit bound to a subtopology and input partitions; manages processor context and matching state stores | Assigned to one stream thread at a time |
+| Standby task | State replica for a stateful task to cut recovery time | Typically placed on a different instance than the active task |
 
 ~~~mermaid
 flowchart TB
@@ -31,21 +31,21 @@ flowchart TB
     end
 ~~~
 
-Sơ đồ minh họa một cách phân công có thể xảy ra; số task, vị trí active/standby và số thread thực tế phụ thuộc topology, partition, cấu hình và assignor. Không có quy tắc cố định rằng mỗi thread chỉ xử lý một task.
+The diagram illustrates one possible assignment; actual task counts, active/standby placement, and thread counts depend on the topology, partitions, configuration, and assignor. There is no fixed rule that each thread executes only one task.
 
-Một thread có thể xử lý nhiều task theo lượt. Trong một thread, việc xử lý task diễn ra tuần tự; hai task được giao cho cùng thread không chạy đồng thời trên hai CPU. Các thread khác nhau có thể xử lý task song song. Vì vậy:
+A thread can execute multiple tasks in turn. Within one thread, task execution is sequential; two tasks assigned to the same thread do not run concurrently across two CPUs. Different threads can execute tasks in parallel. Consequently:
 
-- Tăng num.stream.threads có thể tận dụng thêm CPU trong cùng instance nếu còn task chưa được xử lý song song.
-- Thêm application instance có thể cung cấp thêm thread và tài nguyên, sau đó task được rebalance giữa các instance.
-- Tăng thread/instance không tự tạo thêm task nếu số partition đầu vào vẫn giữ nguyên.
+- Increasing num.stream.threads can utilize more CPUs within the same instance if tasks are not yet running in parallel.
+- Adding application instances provides more threads and resources, after which tasks rebalance across instances.
+- Increasing threads or instances does not create more tasks if input partition counts remain unchanged.
 
-## 2. Task được tạo từ subtopology và partition đầu vào
+## 2. Tasks Are Created from Subtopologies and Input Partitions
 
-Kafka Streams không tạo task theo số thread. Nó phân tích topology thành các **subtopology**. Một subtopology là phần đồ thị xử lý có thể chạy độc lập theo các partition đầu vào; các ranh giới repartition thường chia topology thành nhiều subtopology.
+Kafka Streams does not create tasks based on thread count. It decomposes the topology into **subtopologies**. A subtopology is a section of the processing graph that can execute independently by input partitions; repartition boundaries typically split a topology into multiple subtopologies.
 
-Task ID thường có dạng subtopology-partition, ví dụ 0_0, 0_1, 1_0. Phần đầu xác định subtopology, phần sau xác định partition index của task. Task ID là định danh logic của đơn vị xử lý; stream thread và instance đang chạy task có thể thay đổi sau rebalance.
+Task IDs generally take the form subtopology-partition, such as 0_0, 0_1, 1_0. The first number identifies the subtopology, and the second identifies the task's partition index. A task ID is the logical identifier of a processing unit; the stream thread and instance running it can change after a rebalance.
 
-Với một subtopology đọc một topic có 6 partition, Kafka Streams thường tạo 6 task cho subtopology đó:
+For a subtopology reading one topic with 6 partitions, Kafka Streams typically creates 6 tasks for that subtopology:
 
 ~~~text
 Topic orders (6 partitions)
@@ -61,24 +61,24 @@ Subtopology 0
         +-- Task 0_5 -> partition 5
 ~~~
 
-Nếu một subtopology có nhiều source topic, các partition tương ứng theo index được phối hợp trong task; số task không đơn giản bằng tổng partition của tất cả topic. Số task của subtopology thường được quyết định bởi số partition lớn nhất trong các source topic của subtopology đó. Với các phép join cần co-partitioning, các topic đầu vào phải có partitioning tương thích: cùng số partition và cách phân phối key tương thích theo yêu cầu của phép join. Cấu hình không phù hợp có thể khiến topology không khởi động hoặc phải repartition dữ liệu.
+If a subtopology has multiple source topics, corresponding partitions by index are paired inside a task; task count is not simply the sum of partitions across all topics. A subtopology's task count is normally determined by the largest partition count among its source topics. For joins requiring co-partitioning, input topics must have compatible partitioning: identical partition counts and compatible key distribution per join requirements. Incompatible configurations can prevent the topology from starting or force data repartitioning.
 
-Ví dụ hai topic:
+Example with two topics:
 
-| Topic | Số partition | Ý nghĩa |
+| Topic | Partition Count | Meaning |
 |---|---:|---|
-| orders | 6 | Event đơn hàng |
-| payments | 6 | Event thanh toán |
+| orders | 6 | Order events |
+| payments | 6 | Payment events |
 
-Một task có thể xử lý partition 2 của orders cùng partition 2 của payments, phục vụ join theo key. Nếu orders có 6 partition còn payments có 3, task count của subtopology có thể được quyết định bởi 6 partition của orders, nhưng hai topic không co-partitioned cho phép join đó. Cần thiết kế lại partition count hoặc tạo repartition topic phù hợp.
+One task can process partition 2 of orders alongside partition 2 of payments for key-based joining. If orders had 6 partitions while payments had 3, the subtopology's task count might be driven by the 6 partitions of orders, yet the two topics are not co-partitioned for that join. You would need to redesign partition counts or introduce an appropriate repartition topic.
 
-Task là đơn vị logic của processing và state. Một task có thể chứa nhiều processor node, state store và input partition liên quan; nó không đồng nghĩa một record, một processor node hoặc một thread.
+A task is the logical unit of processing and state. One task can contain multiple processor nodes, state stores, and related input partitions; it is not synonymous with one record, one processor node, or one thread.
 
-## 3. Subtopology và repartition topic
+## 3. Subtopologies and Repartition Topics
 
-Các thao tác thay đổi key hoặc yêu cầu phân phối lại dữ liệu có thể tạo ranh giới repartition. Kafka Streams ghi dữ liệu trung gian vào internal repartition topic; một subtopology upstream ghi topic đó và subtopology downstream đọc lại topic đó.
+Operations that alter keys or require data redistribution can create repartition boundaries. Kafka Streams writes intermediate data to an internal repartition topic; an upstream subtopology writes to that topic and a downstream subtopology reads from it.
 
-Ví dụ:
+Example:
 
 ~~~java
 KStream<String, String> orders = builder.stream(
@@ -99,7 +99,7 @@ orders
                 Produced.with(Serdes.String(), Serdes.Long()));
 ~~~
 
-selectKey() thay key của record. repartition() buộc dữ liệu được ghi và đọc lại theo key mới, tạo một ranh giới phân phối công việc. Subtopology phía sau có thể có tập task dựa trên partition của repartition topic.
+selectKey() changes the record key. repartition() forces data to be written and read back under the new key, establishing a work-distribution boundary. The downstream subtopology can then have tasks based on the repartition topic's partitions.
 
 ~~~mermaid
 flowchart LR
@@ -109,15 +109,15 @@ flowchart LR
     C --> O["customer-order-counts"]
 ~~~
 
-Repartition có chi phí serialize, produce, consume, disk và network. Không gọi repartition tùy tiện; chỉ dùng khi cần thay đổi partitioning/key hoặc cần bảo đảm co-partitioning. Khi dùng DSL operation như groupBy() hoặc join theo key mới, Kafka Streams có thể tạo repartition nội bộ theo yêu cầu của topology; hãy xem Topology.describe() để xác nhận.
+Repartitioning incurs serialization, produce, consume, disk, and network costs. Do not call repartition unnecessarily; use it only when changing partitioning/keys or ensuring co-partitioning. When using DSL operations like groupBy() or joins on a new key, Kafka Streams may automatically insert internal repartitioning per topology requirements; check Topology.describe() to verify.
 
-Một topology có nhiều subtopology có thể có số task khác nhau ở từng subtopology. Vì vậy, không chỉ nhìn số partition của topic đầu vào đầu tiên để suy ra toàn bộ task count.
+A topology with multiple subtopologies can have different task counts in each subtopology. Therefore, do not look solely at the first input topic's partition count to deduce total task count.
 
-## 4. StreamThread thực thi các task như thế nào?
+## 4. How StreamThread Executes Tasks
 
-Mỗi StreamThread là một luồng thực thi độc lập trong application instance. Thread quản lý các thành phần cần cho processing như consumer, producer, task manager và lịch xử lý record. Nó poll input, chuyển record tới task tương ứng, thực thi processor topology, commit tiến độ và xử lý các sự kiện rebalance.
+Each StreamThread is an independent execution thread inside an application instance. The thread manages processing components such as consumer, producer, task manager, and record scheduling. It polls inputs, routes records to matching tasks, executes the processor topology, commits progress, and handles rebalance events.
 
-Một thread có thể được giao nhiều task:
+One thread can be assigned multiple tasks:
 
 ~~~text
 StreamThread-1
@@ -125,30 +125,30 @@ StreamThread-1
     -> Task 0_0: process batch
     -> Task 0_2: process batch
     -> Task 1_0: process batch
-  poll tiếp
+  next poll
     -> Task 0_0
     -> Task 0_2
     -> Task 1_0
 ~~~
 
-Đây là mô tả khái niệm, không phải lịch scheduling cố định. Kafka Streams điều phối task và record theo consumer poll, task state và topology. Một task không được xử lý đồng thời bởi hai stream thread; khi task được chuyển sang thread khác, quyền sở hữu được thay đổi qua cơ chế assignment/rebalance.
+This is a conceptual view, not a fixed scheduling order. Kafka Streams schedules tasks and records based on consumer polls, task state, and topology. One task is never processed concurrently by two stream threads; when a task moves to another thread, ownership transfers through the assignment/rebalance mechanism.
 
-Nếu một thread xử lý nhiều task stateful, mỗi task có state store và tiến độ riêng. Một task bị lỗi hoặc cần restore có thể ảnh hưởng tới throughput của thread đang chứa nó; phân phối task hợp lý giúp tránh một thread quá tải trong khi thread khác rảnh.
+If a thread runs multiple stateful tasks, each task has its own state store and progress. One failing or restoring task can affect throughput of the thread hosting it; balanced task assignment helps avoid overloading one thread while others sit idle.
 
 ### num.stream.threads
 
-num.stream.threads xác định số StreamThread trong một application instance. Ví dụ đặt giá trị 3 nghĩa là mỗi instance tạo ba stream thread; nó không có nghĩa topology chỉ có ba task hoặc sẽ tạo ba task.
+num.stream.threads determines the number of StreamThreads in one application instance. Setting it to 3 means each instance creates three stream threads; it does not mean the topology has only three tasks or will create three tasks.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Nếu instance có 2 task nhưng cấu hình 6 thread, tối đa chỉ 2 thread có task active trong subtopology đó; thread còn lại có thể idle.
-- Nếu instance được giao 12 task và có 3 thread, mỗi thread có thể xử lý nhiều task theo lượt.
-- Nếu một task là bottleneck do logic nặng hoặc state lớn, thêm thread không chia nhỏ task đó.
-- Tổng thread trong ứng dụng nhiều instance bằng tổng thread của các instance đang hoạt động, nhưng số active task vẫn bị giới hạn bởi topology.
+- If an instance holds 2 tasks while configured with 6 threads, at most 2 threads will hold active tasks in that subtopology; remaining threads can stay idle.
+- If an instance is assigned 12 tasks and has 3 threads, each thread can process multiple tasks in turn.
+- If a single task is a bottleneck due to heavy logic or large state, adding threads does not split that task.
+- Total threads across a multi-instance application equal the sum of threads across active instances, yet active task count remains bounded by the topology.
 
-## 5. Phân phối task giữa nhiều instance
+## 5. Distributing Tasks Across Multiple Instances
 
-Các instance của cùng một Kafka Streams application phải dùng cùng application.id. Giá trị này được dùng làm consumer group ID và thường là prefix cho internal topics của ứng dụng. Kafka Streams sử dụng group membership và StreamsPartitionAssignor để phân phối task cho các stream thread trên các instance.
+Instances of the same Kafka Streams application must share the same application.id. This value serves as the consumer group ID and typically the prefix for the application's internal topics. Kafka Streams uses group membership and StreamsPartitionAssignor to distribute tasks to stream threads across instances.
 
 ~~~mermaid
 flowchart TB
@@ -164,34 +164,34 @@ flowchart TB
     T3 --> A
 ~~~
 
-Ví dụ một topology có 12 active tasks, ba instance và mỗi instance có hai stream thread:
+Example of a topology with 12 active tasks, three instances, and two stream threads per instance:
 
-| Thành phần | Số lượng |
+| Component | Count |
 |---|---:|
-| Application instance | 3 |
-| Stream thread mỗi instance | 2 |
-| Tổng stream thread | 6 |
-| Active task của topology | 12 |
-| Task trung bình mỗi thread | 2 |
+| Application instances | 3 |
+| Stream threads per instance | 2 |
+| Total stream threads | 6 |
+| Topology active tasks | 12 |
+| Average tasks per thread | 2 |
 
-Trong ví dụ này, mỗi thread xử lý trung bình hai task. Assignment thực tế có thể khác để cân bằng tải và tuân theo các ràng buộc state/standby; không nên dựa vào phép chia trung bình để giả định task cụ thể nằm trên thread nào.
+In this example, each thread processes an average of two tasks. Actual assignment may vary to balance load and respect state/standby constraints; do not rely on averages to assume which thread owns a specific task.
 
-Nếu chỉ có 4 task nhưng tổng cộng 9 stream thread, nhiều thread không có active task. Nếu có 20 task nhưng chỉ 4 thread, mỗi thread phải xử lý nhiều task hơn. Hãy scale dựa trên task count, CPU, processing latency, state restore và throughput thay vì chỉ tăng số thread.
+If there are only 4 tasks across 9 total stream threads, many threads have no active task. If there are 20 tasks and only 4 threads, each thread must handle more tasks. Scale based on task count, CPU, processing latency, state restoration, and throughput rather than blindly raising thread counts.
 
-### Vai trò của application.id
+### Role of application.id
 
-- Tất cả instance của cùng một logical Streams application dùng cùng application.id.
-- Hai ứng dụng độc lập không được dùng chung application.id, vì chúng có thể tranh cùng consumer group và internal topics.
-- Môi trường dev, staging và production nên có ID riêng để không chia sẻ state hoặc assignment.
-- Đổi application.id tạo một logical application khác, thường kéo theo internal topics và state riêng; không phải cách scale một ứng dụng đang chạy.
+- All instances of the same logical Streams application share the same application.id.
+- Two independent applications must not share an application.id, as they would contend for the same consumer group and internal topics.
+- Dev, staging, and production environments should have distinct IDs to avoid sharing state or assignments.
+- Changing application.id creates a different logical application, usually bringing separate internal topics and state; it is not how you scale a running application.
 
-state.dir là thư mục local lưu state store và dữ liệu local của instance. Mỗi instance/process cần vùng lưu trữ riêng và đủ dung lượng. Không cấu hình nhiều process cùng dùng một thư mục state local.
+state.dir is the local directory storing an instance's state stores and local metadata. Each instance/process needs its own storage space with sufficient capacity. Never configure multiple processes to share one local state directory.
 
-## 6. Active task và standby task
+## 6. Active Tasks and Standby Tasks
 
-**Active task** nhận input partition và thực thi processor topology. **Standby task** duy trì bản sao state store cho một active task khác, thường trên instance khác, bằng cách đọc changelog topic. Standby không xử lý input business record như active task; mục tiêu chính là giữ state gần đồng bộ để giảm thời gian restore khi active task phải chuyển nơi chạy.
+An **active task** reads input partitions and executes the processor topology. A **standby task** maintains a state store copy for another active task—typically on another instance—by reading the changelog topic. Standbys do not process input business records like active tasks; their primary purpose is keeping state near-current to reduce restoration time when an active task moves.
 
-num.standby.replicas cấu hình số standby replica mong muốn cho mỗi stateful task. Giá trị 0 nghĩa là không tạo standby task. Nếu đặt 1, Kafka Streams cố gắng duy trì một bản sao standby theo khả năng assignment và số instance hiện có.
+num.standby.replicas configures the desired number of standby replicas per stateful task. A value of 0 means no standby tasks are created. Setting 1 instructs Kafka Streams to attempt maintaining one standby copy subject to assignment capacity and available instances.
 
 ~~~mermaid
 flowchart LR
@@ -202,73 +202,73 @@ flowchart LR
     ST --> SS[("Standby state store")]
 ~~~
 
-State store có thể được khôi phục từ changelog topic. Standby task đọc changelog để duy trì state; khi active instance gặp sự cố, standby có thể được promote thành active nếu assignment và điều kiện phục hồi cho phép. Nếu không có standby, task mới phải restore state từ changelog trước khi xử lý đầy đủ.
+State stores can be restored from changelog topics. Standby tasks read the changelog to maintain state; when an active instance fails, a standby can be promoted to active if assignment and recovery conditions permit. Without standbys, a new task must restore state from the changelog before fully resuming processing.
 
-Lợi ích và chi phí:
+Benefits and costs:
 
-| Cấu hình | Lợi ích | Chi phí |
+| Setting | Benefit | Cost |
 |---|---|---|
-| num.standby.replicas=0 | Ít tài nguyên và traffic changelog hơn | Failover có thể phải restore state lâu |
-| num.standby.replicas=1 | Có một bản sao state dự phòng cho task stateful | Tốn thêm disk, network, broker I/O và processing |
-| Nhiều standby replicas | Có thể tăng khả năng phục hồi khi nhiều instance lỗi | Tăng đáng kể tài nguyên và không phải lúc nào cũng có đủ instance để phân bố |
+| num.standby.replicas=0 | Lower resource and changelog traffic | Failover may face lengthy state restoration |
+| num.standby.replicas=1 | One backup state copy for stateful tasks | Extra disk, network, broker I/O, and processing |
+| Multiple standby replicas | Can improve resilience during multiple instance failures | Significantly higher resource use and requires enough instances for placement |
 
-Standby task hữu ích với topology stateful như aggregate, join hoặc windowed operation. Topology stateless không có state store cần phục hồi theo cách này. Standby không thay thế replication factor của Kafka topic; changelog topic vẫn cần replication phù hợp để state có thể khôi phục.
+Standby tasks help stateful topologies such as aggregations, joins, or windowed operations. Stateless topologies have no state stores needing this type of recovery. Standbys do not replace Kafka topic replication factors; changelog topics still require proper replication so state remains recoverable.
 
-Không đặt standby replica lớn hơn số instance có thể phân bố một cách hữu ích. Với một instance duy nhất, standby trên cùng process không đem lại khả năng chịu lỗi khi process/máy mất; cần nhiều instance độc lập để tăng tính sẵn sàng.
+Do not set standby replicas higher than the number of instances able to distribute them usefully. With a single instance, a standby in the same process provides no fault tolerance if the process or host fails; multiple independent instances are needed to improve availability.
 
-## 7. GlobalKTable và GlobalStreamThread khác task thông thường
+## 7. GlobalKTable and GlobalStreamThread Differ from Regular Tasks
 
-GlobalKTable được sao chép toàn bộ dữ liệu tới mỗi application instance, thay vì chia partition state như KTable thông thường. Kafka Streams sử dụng GlobalStreamThread để duy trì global state trên instance. Vì vậy, không tính GlobalKTable như một tập active/standby task giống các source partition task.
+GlobalKTable replicates all data to every application instance instead of partitioning state like a standard KTable. Kafka Streams uses a GlobalStreamThread to maintain global state on each instance. Therefore, GlobalKTable is not counted as active/standby tasks like regular source-partition tasks.
 
-| Cấu trúc | Cách phân phối state |
+| Construct | State Distribution |
 |---|---|
-| KTable thông thường | Chia theo partition/task; mỗi task giữ phần state tương ứng |
-| GlobalKTable | Mỗi instance giữ bản sao toàn bộ dữ liệu |
-| GlobalStreamThread | Thread riêng duy trì global store, tách khỏi các StreamThread xử lý task thông thường |
+| Regular KTable | Split by partition/task; each task holds its portion of state |
+| GlobalKTable | Each instance holds a full copy of the data |
+| GlobalStreamThread | Dedicated thread maintaining global stores, separate from StreamThreads executing regular tasks |
 
-GlobalKTable thuận tiện khi bảng tham chiếu nhỏ và cần join mà không repartition luồng chính theo key của bảng. Nhưng nếu bảng global lớn, mọi instance đều phải tải và lưu toàn bộ dữ liệu; tăng số instance cũng nhân dung lượng state và traffic restore.
+GlobalKTable is convenient when reference tables are small and need joining without repartitioning the main stream by the table key. However, if the global table is large, every instance must load and store all data; adding instances also multiplies state storage and restore traffic.
 
-## 8. Tính parallelism và chọn số partition
+## 8. Calculating Parallelism and Choosing Partition Counts
 
-Để ước lượng khả năng song song, hãy tính task cho từng subtopology rồi so với tổng stream thread:
+To estimate parallelism, count tasks per subtopology and compare against total stream threads:
 
 ~~~text
-active parallelism tối đa của một subtopology
-    ~= số task được tạo từ partition đầu vào của subtopology
+max active parallelism of a subtopology
+    ~= number of tasks created from input partitions of the subtopology
 
-tổng stream thread
-    = số application instance x num.stream.threads mỗi instance
+total stream threads
+    = number of application instances x num.stream.threads per instance
 ~~~
 
-Ví dụ:
+Examples:
 
-| Kịch bản | Task | Tổng thread | Nhận xét |
+| Scenario | Tasks | Total Threads | Notes |
 |---|---:|---:|---|
-| 1 topic, 4 partition | 4 | 2 | Hai thread có thể xử lý khoảng hai task mỗi thread |
-| 1 topic, 4 partition | 4 | 8 | Tối đa bốn thread có task active; thread dư có thể idle |
-| 1 topic, 12 partition | 12 | 6 | Có thể phân bố khoảng hai task mỗi thread |
-| 1 topic, 12 partition | 12 | 12 | Có thể có một task trên mỗi thread nếu assignment/capacity phù hợp |
-| 1 topic, 1 partition | 1 | 16 | Một task không thể được chia thành 16 task bằng cách tăng thread |
+| 1 topic, 4 partitions | 4 | 2 | Two threads can handle roughly two tasks each |
+| 1 topic, 4 partitions | 4 | 8 | At most four threads have active tasks; extra threads may idle |
+| 1 topic, 12 partitions | 12 | 6 | Can distribute roughly two tasks per thread |
+| 1 topic, 12 partitions | 12 | 12 | Can achieve one task per thread if assignment/capacity fits |
+| 1 topic, 1 partition | 1 | 16 | One task cannot be split into 16 tasks by adding threads |
 
-Đây là giới hạn song song logic; throughput thực tế còn phụ thuộc record rate, xử lý CPU, state store, RocksDB, disk, network, broker, producer batching, consumer poll và external calls.
+This is the logical parallelism limit; actual throughput also depends on record rates, CPU work, state stores, RocksDB, disk, network, brokers, producer batching, consumer polls, and external calls.
 
-### Khi nào cần tăng partition?
+### When Should Partitions Be Increased?
 
-Nếu một subtopology chỉ có 4 task nhưng cần nhiều hơn bốn luồng xử lý độc lập, tăng số stream thread không đủ. Có thể cần tăng partition của source topic hoặc thiết kế lại topology để có nhiều task.
+If a subtopology has only 4 tasks yet needs more than four independent processing streams, increasing stream threads is not enough. You may need to increase source topic partitions or redesign the topology to yield more tasks.
 
-Tuy nhiên, tăng partition của topic đã có dữ liệu có thể làm thay đổi kết quả hash partitioning cho key mới. Event của cùng một key có thể trước đây vào partition cũ, sau thay đổi lại vào partition khác, ảnh hưởng ordering theo key và state migration. Cần đánh giá:
+However, adding partitions to a topic that already holds data can alter hash partitioning for new keys. Events for the same key might previously have landed on an old partition and afterward route to a different partition, affecting key ordering and state migration. Evaluate:
 
-- Ordering theo key có phải invariant nghiệp vụ không.
-- Topic có compacted hay không.
-- Consumer/state store có cần rebuild hoặc migrate không.
-- Các topic join có cùng partition count/partitioner không.
-- Có cần tạo topic mới và chuyển luồng thay vì tăng partition tại chỗ không.
+- Whether per-key ordering is a business invariant.
+- Whether the topic is compacted.
+- Whether consumers/state stores need rebuilding or migration.
+- Whether joined topics share the same partition count/partitioner.
+- Whether creating a new topic and migrating traffic is safer than expanding partitions in place.
 
-Chọn partition count từ đầu dựa trên throughput mục tiêu, số consumer/task dự kiến, key cardinality, retention, kích thước state và khả năng broker. Không chỉ chọn partition bằng số CPU.
+Choose initial partition counts based on target throughput, expected consumer/task counts, key cardinality, retention, state size, and broker capacity. Do not choose partition count solely by CPU count.
 
-## 9. Ví dụ cấu hình và khởi chạy nhiều thread
+## 9. Example Configuration and Running Multiple Threads
 
-Ví dụ topology đơn giản đọc orders, chuẩn hóa value rồi ghi orders-normalized:
+Simple topology example reading orders, normalizing values, and writing orders-normalized:
 
 ~~~java
 import java.util.Properties;
@@ -316,23 +316,23 @@ public class OrdersNormalizer {
 }
 ~~~
 
-Ví dụ dùng API Kafka Streams hiện đại; import và API chi tiết cần khớp phiên bản dependency của dự án. Nếu chạy nhiều process trên cùng host, mỗi process cần state.dir riêng. Trong container, nên mount volume local phù hợp nếu cần giữ state qua restart; Kafka changelog vẫn là nguồn phục hồi bền vững cho state store được cấu hình logging.
+This example uses modern Kafka Streams APIs; exact imports and signatures must match your project's dependency version. When running multiple processes on the same host, each process needs its own state.dir. In containers, mount a local volume if state should persist across restarts; Kafka changelogs remain the durable recovery source for logged state stores.
 
-Nếu topic orders có 9 partition và một instance đặt num.stream.threads=3, topology đơn giản này tạo khoảng 9 task trong subtopology nguồn; mỗi thread có thể được giao khoảng 3 task. Chạy thêm instance với cùng application.id sẽ chia các task active giữa các instance, không tạo thêm task nếu partition count không đổi.
+If the orders topic has 9 partitions and one instance sets num.stream.threads=3, this simple topology creates roughly 9 tasks in the source subtopology; each thread can receive roughly 3 tasks. Running another instance with the same application.id splits active tasks across instances without creating more tasks if partition counts stay unchanged.
 
-topology.describe() mô tả processor graph và subtopology, không phải báo cáo task đang nằm trên thread/instance nào. Để quan sát assignment runtime, dùng Kafka Streams metadata APIs, JMX metrics và log lifecycle theo phiên bản đang triển khai.
+topology.describe() describes the processor graph and subtopologies, not a report of which thread/instance currently owns each task. To observe runtime assignment, use Kafka Streams metadata APIs, JMX metrics, and lifecycle logs matching your deployed version.
 
-## 10. Rebalance và di chuyển task
+## 10. Rebalancing and Task Migration
 
-Kafka Streams rebalance khi membership hoặc điều kiện assignment thay đổi, ví dụ:
+Kafka Streams rebalances when membership or assignment conditions change, such as:
 
-- Application instance khởi động hoặc dừng.
-- Stream thread bị lỗi hoặc được thêm/bớt do thay đổi cấu hình/restart.
-- Input topic partition hoặc subscription thay đổi.
-- Instance mất heartbeat hoặc không đáp ứng group protocol.
-- Topology/internal topic thay đổi làm task set thay đổi.
+- An application instance starts or stops.
+- A stream thread fails or is added/removed via configuration/restarts.
+- Input topic partitions or subscriptions change.
+- An instance misses heartbeats or fails to respond to the group protocol.
+- Topology/internal topic changes alter the task set.
 
-Trong quá trình rebalance, task có thể bị revoke khỏi thread cũ và assign cho thread/instance mới. Với stateful task, instance mới phải khôi phục state từ local state còn hợp lệ, standby hoặc changelog topic trước khi xử lý bình thường.
+During a rebalance, tasks can be revoked from old threads and assigned to new threads/instances. For stateful tasks, the new instance must restore state from valid local state, standbys, or changelog topics before normal processing resumes.
 
 ~~~mermaid
 sequenceDiagram
@@ -349,86 +349,86 @@ sequenceDiagram
     B->>B: Promote task to active and resume processing
 ~~~
 
-Thời gian phục hồi phụ thuộc kích thước state, tốc độ đọc changelog, disk, network, cache và standby lag. Có standby gần đồng bộ có thể giảm thời gian restore, nhưng không loại bỏ hoàn toàn rebalance hoặc mọi lỗi.
+Recovery time depends on state size, changelog read speed, disk, network, cache, and standby lag. Having nearly synced standbys cuts restore duration, though it does not eliminate rebalances or all failure modes.
 
-Không nên restart toàn bộ instance cùng lúc khi có state lớn nếu không cần thiết. Rolling restart, graceful close và quan sát task migration giúp giảm số task phải restore đồng thời.
+Avoid restarting all instances simultaneously when state is large unless necessary. Rolling restarts, graceful closes, and monitoring task migration reduce how many tasks must restore at once.
 
-## 11. State store, changelog và task ownership
+## 11. State Stores, Changelogs, and Task Ownership
 
-State store được gắn với task/partition để mỗi task duy trì phần state tương ứng. Ví dụ aggregate số đơn theo customer sẽ lưu state phân vùng theo key partition. Kafka Streams có thể tạo changelog topic để ghi các thay đổi state store, giúp phục hồi state khi local disk mất hoặc task được chuyển instance.
+State stores are tied to tasks/partitions so each task maintains its corresponding slice of state. For example, aggregating order counts per customer stores state partitioned by key partition. Kafka Streams can create changelog topics to record state store updates, enabling state recovery if local disk is lost or tasks move instances.
 
-Các thành phần:
+Components:
 
-- Local state store: bản state trên disk của instance, thường dùng RocksDB cho store persistent mặc định.
-- Changelog topic: log Kafka lưu cập nhật state store để restore.
-- Active task: xử lý input và cập nhật state store.
-- Standby task: đọc changelog để giữ bản sao state gần nhất.
-- Restore consumer: đọc changelog khi task cần khôi phục state.
+- Local state store: on-disk state on the instance, typically using RocksDB for default persistent stores.
+- Changelog topic: Kafka log storing state store updates for restoration.
+- Active task: processes inputs and updates the state store.
+- Standby task: reads the changelog to keep a near-latest state copy.
+- Restore consumer: reads the changelog when a task needs to restore state.
 
-Changelog partitioning gắn với task/state store. Không xóa changelog topic hoặc đổi cấu hình cleanup/retention tùy tiện; nếu mất changelog và local state không còn, task có thể không khôi phục được state mong muốn.
+Changelog partitioning aligns with tasks/state stores. Do not delete changelog topics or alter cleanup/retention arbitrarily; losing changelogs when local state is gone can prevent tasks from restoring intended state.
 
-num.standby.replicas chỉ là một phần của availability. Cần replication factor và ISR phù hợp cho internal topics, disk bền vững, rack/zone placement, monitoring restore lag và runbook phục hồi.
+num.standby.replicas is only one part of availability. You still need suitable replication factors and ISR for internal topics, durable disks, rack/zone placement, restore lag monitoring, and recovery runbooks.
 
-## 12. Quan sát task và thread trong production
+## 12. Observing Tasks and Threads in Production
 
-Theo dõi cả cấp thread, task và ứng dụng:
+Monitor at thread, task, and application levels:
 
-| Nhóm | Chỉ số/trạng thái cần theo dõi | Ý nghĩa |
+| Group | Metrics/States to Track | Meaning |
 |---|---|---|
-| Application | RUNNING, REBALANCING, ERROR, NOT_RUNNING | Ứng dụng có hoạt động ổn định không |
-| Stream thread | Số thread sống, thread state, uncaught exception | Phát hiện thread chết hoặc dừng xử lý |
-| Task | Active/standby count, task created/closed, task migration | Kiểm tra assignment và phân bố công việc |
-| Processing | Records processed, process latency, punctuate latency | Phát hiện processor chậm |
-| Consumer | Records consumed, poll latency, commit latency, lag | Phát hiện input không theo kịp |
-| State | Restore rate, restore latency, standby lag, state size | Ước lượng khả năng phục hồi |
-| Rebalance | Số lần và thời gian rebalance | Phát hiện group churn |
-| Internal topics | Changelog/repartition throughput, under-replicated partitions | Phát hiện bottleneck hoặc rủi ro state |
+| Application | RUNNING, REBALANCING, ERROR, NOT_RUNNING | Whether the app is operating steadily |
+| Stream thread | Alive thread count, thread state, uncaught exceptions | Detects dead threads or halted processing |
+| Task | Active/standby count, tasks created/closed, task migrations | Checks assignment and workload balance |
+| Processing | Records processed, process latency, punctuate latency | Identifies slow processors |
+| Consumer | Records consumed, poll latency, commit latency, lag | Detects input falling behind |
+| State | Restore rate, restore latency, standby lag, state size | Estimates recovery readiness |
+| Rebalance | Rebalance count and duration | Detects group churn |
+| Internal topics | Changelog/repartition throughput, under-replicated partitions | Detects bottlenecks or state risks |
 
-Tên metric và tag cụ thể có thể thay đổi theo Kafka Streams version và metrics reporter. Dùng JMX hoặc metrics integration của ứng dụng, nhưng tránh hard-code dashboard theo tên metric chưa xác nhận ở phiên bản đang chạy.
+Exact metric names and tags can vary across Kafka Streams versions and metrics reporters. Use JMX or your application's metrics integration, and avoid hardcoding dashboards against unverified metric names for your running version.
 
-Log nên có application.id, client.id, thread name, task ID, topic/partition và event ID nếu có. Không log payload nhạy cảm. Khi task migration xảy ra, các trường này giúp liên hệ lỗi processor với instance/thread cụ thể.
+Logs should include application.id, client.id, thread name, task ID, topic/partition, and event ID if available. Do not log sensitive payloads. When task migration happens, these fields link processor errors to specific instances/threads.
 
-## 13. Troubleshooting phân bố công việc
+## 13. Troubleshooting Workload Distribution
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible Cause | Check / Resolution |
 |---|---|---|
-| Một số thread idle | Số task ít hơn số thread hoặc assignment không có task cho thread đó | Xem task count từng subtopology và partition đầu vào |
-| Một thread có quá nhiều task | Tổng thread ít, partition/task nhiều hoặc assignment/capacity không cân bằng | Theo dõi process latency, CPU và task assignment; tăng thread/instance nếu còn parallelism |
-| Thêm instance nhưng throughput không tăng | Task count đã là giới hạn hoặc bottleneck nằm ở processor/state/broker | Kiểm tra task parallelism và thời gian xử lý từng task |
-| Một task xử lý chậm | Key skew, partition nóng, state lớn hoặc logic nặng | Kiểm tra phân bố key, record rate và processor latency |
-| Rebalance liên tục | Instance restart, thread chết, poll/processing chậm hoặc hạ tầng chập chờn | Xem state transition, uncaught exception, heartbeat và thời gian xử lý |
-| Restore state lâu | Changelog lớn, standby lag, disk/network chậm | Theo dõi restore rate, state size và changelog throughput |
-| Join không chạy/không khởi động | Input topics không co-partitioned hoặc key serde/partitioner không phù hợp | Kiểm tra partition count, key và repartition topology |
-| Task chuyển instance nhưng output trùng | Xử lý lại trong cửa sổ commit/rebalance hoặc side effect ngoài Kafka không idempotent | Kiểm tra processing guarantee và idempotency của side effect |
+| Some threads idle | Fewer tasks than threads or assignment left no tasks for those threads | Check task counts per subtopology and input partitions |
+| One thread has too many tasks | Too few total threads, many partitions/tasks, or imbalanced assignment/capacity | Monitor process latency, CPU, and task assignment; increase threads/instances if parallelism remains |
+| Adding instances does not boost throughput | Task count is already saturated or bottleneck is in processors/state/brokers | Inspect task parallelism and per-task processing time |
+| One task processes slowly | Key skew, hot partition, large state, or heavy logic | Check key distribution, record rate, and processor latency |
+| Frequent rebalances | Instance restarts, thread deaths, slow polls/processing, or unstable infra | Inspect state transitions, uncaught exceptions, heartbeats, and processing time |
+| Slow state restoration | Large changelog, standby lag, slow disk/network | Monitor restore rate, state size, and changelog throughput |
+| Join fails to run/start | Input topics not co-partitioned or incompatible key serde/partitioner | Inspect partition counts, keys, and repartition topology |
+| Task moves instance and produces duplicates | Reprocessing within commit/rebalance window or non-idempotent external side effects | Review processing guarantees and side-effect idempotency |
 
-Khi chẩn đoán, bắt đầu từ Topology.describe() để biết topology có bao nhiêu subtopology và ranh giới repartition. Sau đó so sánh partition count của source/repartition topics với số task runtime, số thread và assignment trên từng instance.
+When diagnosing, start from Topology.describe() to see how many subtopologies and repartition boundaries exist. Then compare source/repartition topic partition counts against runtime task counts, thread counts, and per-instance assignments.
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common Misconceptions
 
-- **“Một stream thread tương đương một task.”** Một thread có thể xử lý nhiều task; task mới là đơn vị logic gắn với partition.
-- **“num.stream.threads tăng thì task count tăng.”** Thread chỉ tăng năng lực thực thi; task count phụ thuộc topology và partition.
-- **“Mỗi topic luôn tạo đúng một task.”** Một topic nhiều partition tạo nhiều task cho subtopology; nhiều topic có thể được phối hợp theo partition index.
-- **“Thêm instance luôn tăng throughput.”** Nếu task count không đủ hoặc bottleneck nằm ở nơi khác, instance mới có thể idle.
-- **“Task ID là thread ID.”** Task ID định danh subtopology/partition; thread có thể thay đổi sau rebalance.
-- **“Standby task xử lý business record song song với active.”** Standby chủ yếu duy trì state từ changelog để hỗ trợ failover.
-- **“GlobalKTable được chia partition như KTable.”** GlobalKTable được sao chép toàn bộ trên mỗi instance qua GlobalStreamThread.
-- **“Tăng partition không ảnh hưởng key ordering.”** Hash mapping có thể thay đổi; event cùng key có thể đi sang partition khác sau thay đổi.
-- **“Topology.describe() cho biết runtime assignment.”** Nó mô tả graph/subtopology, không phải task placement đang chạy.
+- **"One stream thread equals one task."** One thread can run multiple tasks; tasks are the logical units tied to partitions.
+- **"Increasing num.stream.threads increases task count."** Threads only add execution capacity; task count depends on topology and partitions.
+- **"Every topic always produces one task."** A multi-partition topic creates multiple tasks for a subtopology; multiple topics can be paired by partition index.
+- **"Adding instances always increases throughput."** If task count is exhausted or the bottleneck lies elsewhere, new instances may sit idle.
+- **"Task ID is the thread ID."** Task IDs identify subtopology/partition; threads can change after rebalances.
+- **"Standby tasks process business records alongside active tasks."** Standbys primarily maintain state from changelogs to assist failover.
+- **"GlobalKTable is partitioned like KTable."** GlobalKTable is replicated completely on every instance via GlobalStreamThread.
+- **"Increasing partitions does not affect key ordering."** Hash mappings can change; events with the same key may land on different partitions afterward.
+- **"Topology.describe() shows runtime assignment."** It describes the graph/subtopologies, not live task placement.
 
-## 15. Checklist thiết kế và vận hành
+## 15. Design and Operations Checklist
 
-- [ ] Xác định source topic, partition count và task count cho từng subtopology.
-- [ ] Phân biệt application instance, StreamThread, StreamTask và GlobalStreamThread.
-- [ ] Dùng cùng application.id cho các instance của một logical application; tách ID giữa môi trường/ứng dụng độc lập.
-- [ ] Chọn num.stream.threads theo CPU và số task có thể chạy song song.
-- [ ] Không tăng thread vượt xa task count nếu không có lý do rõ ràng.
-- [ ] Kiểm tra co-partitioning cho join và dùng repartition khi cần đổi key/partitioning.
-- [ ] Đánh giá tác động ordering/key/state trước khi tăng partition.
-- [ ] Chọn num.standby.replicas theo RTO, state size và số instance độc lập.
-- [ ] Bảo vệ changelog/repartition topics bằng replication, ACL và cleanup policy phù hợp.
-- [ ] Dùng state.dir riêng, đủ dung lượng cho mỗi instance.
-- [ ] Theo dõi task assignment, thread state, rebalance, consumer lag và state restore.
-- [ ] Kiểm thử restart instance, mất thread, rebalance và restore state.
-- [ ] Giữ side effect ngoài Kafka idempotent nếu task có thể được xử lý lại.
+- [ ] Identify source topics, partition counts, and task counts per subtopology.
+- [ ] Distinguish application instance, StreamThread, StreamTask, and GlobalStreamThread.
+- [ ] Share application.id across instances of one logical application; isolate IDs between environments/independent apps.
+- [ ] Size num.stream.threads based on CPU and concurrently runnable tasks.
+- [ ] Avoid setting threads far above task count without clear justification.
+- [ ] Check co-partitioning for joins and repartition when key/partitioning changes are needed.
+- [ ] Evaluate ordering/key/state impacts before expanding partitions.
+- [ ] Choose num.standby.replicas based on RTO, state size, and independent instance count.
+- [ ] Protect changelog/repartition topics with proper replication, ACLs, and cleanup policies.
+- [ ] Provide separate, sufficiently sized state.dir paths per instance.
+- [ ] Monitor task assignment, thread states, rebalances, consumer lag, and state restoration.
+- [ ] Test instance restarts, thread failures, rebalances, and state restoration.
+- [ ] Keep external side effects idempotent if tasks can reprocess records.
 
-Kafka Streams dùng task để chia topology theo partition và dùng stream thread để thực thi các task trên từng application instance. Số task quyết định giới hạn parallelism logic; số thread và số instance quyết định tài nguyên có thể dùng để xử lý các task đó. Active/standby task cùng changelog topic giúp duy trì và phục hồi state khi rebalance. Khi thiết kế, hãy tính task theo từng subtopology, bảo đảm co-partitioning cho join và scale dựa trên số task thực tế thay vì chỉ tăng thread hoặc container.
+Kafka Streams uses tasks to partition a topology and stream threads to run those tasks on each application instance. Task count defines the logical parallelism ceiling; thread and instance counts determine execution resources available for those tasks. Active/standby tasks together with changelog topics maintain and restore state across rebalances. When designing, calculate tasks per subtopology, ensure co-partitioning for joins, and scale based on actual task count rather than merely adding threads or containers.

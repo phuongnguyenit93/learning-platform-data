@@ -1,20 +1,20 @@
-# Phân biệt dừng có kiểm soát với kết thúc cưỡng bức
+# Graceful Shutdown vs. Hard Termination
 
-Trong chương **Quan sát và vận hành** của module **DATA_PROCESSING**, một pipeline dữ liệu có thể liên tục đọc, chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections, Stream API, `ExecutorService` hoặc một nền tảng batch, streaming, phân tán. Bài toán không chỉ là **khởi động và xử lý nhanh**, mà còn là **dừng thế nào để không mất dữ liệu, không ghi trùng và không để tài nguyên bị treo**.
+In the **Operations and Observability** chapter of the **DATA_PROCESSING** module, a data pipeline can continuously read, normalize, filter, transform, join, group, and aggregate using Java Collections, the Stream API, `ExecutorService`, or batch, streaming, and distributed platforms. The challenge is not only **starting up and processing fast**, but also **how to shut down without losing data, double-writing, or leaving resources hung**.
 
-Ví dụ, một dịch vụ có 8 worker đang xử lý giao dịch. Khi triển khai phiên bản mới, hệ thống yêu cầu dừng phiên bản cũ. Nếu tiến trình biến mất khi vừa nhận một sự kiện nhưng chưa ghi kết quả, sự kiện có thể bị mất nếu offset đã được xác nhận trước đó. Nếu kết quả đã ghi nhưng offset chưa được xác nhận, sự kiện có thể bị xử lý lại và ghi trùng. Cách dừng và ranh giới checkpoint/commit vì vậy ảnh hưởng trực tiếp đến **tính đúng của dữ liệu**.
+For example, a service has 8 workers processing transactions. During a new release, the platform asks the old version to stop. If a process vanishes right after receiving an event before writing output, the event can be lost if its offset was already acknowledged. If output was written yet the offset was not acknowledged, the event can be reprocessed and double-written. Shutdown behavior and checkpoint/commit boundaries therefore directly determine **data correctness**.
 
-Bài học phân biệt:
+This lesson distinguishes:
 
-- **Dừng có kiểm soát (graceful shutdown):** ngừng nhận việc mới, cho việc đã nhận hoàn tất hoặc bàn giao an toàn, chốt trạng thái, đóng tài nguyên có thứ tự.
-- **Dừng cưỡng bức theo hướng hợp tác (forceful shutdown request):** yêu cầu hủy nhanh các tác vụ, ví dụ `ExecutorService.shutdownNow()` gửi interrupt; tác vụ có thể hoặc không đáp ứng.
-- **Kết thúc cưỡng bức ở mức tiến trình (hard termination):** hệ điều hành chấm dứt tiến trình, ví dụ `SIGKILL`. Khi đó không thể trông chờ `finally`, JVM shutdown hook, việc flush hoặc checkpoint được chạy.
+- **Graceful shutdown:** stop accepting new work, let accepted work finish or hand off safely, finalize state, and close resources in order.
+- **Cooperative forceful shutdown request:** request rapid task cancellation, e.g., `ExecutorService.shutdownNow()` sends interrupts; tasks may or may not respond.
+- **Process-level hard termination:** the OS terminates the process immediately, e.g., `SIGKILL`. You cannot rely on `finally`, JVM shutdown hooks, flushing, or checkpointing running.
 
-Sau bài này, bạn sẽ biết cách thiết kế quy trình dừng theo deadline, phân biệt hành vi các API Java 17, đo tiến độ drain hàng đợi, quản lý DB/API và xây phép kiểm chứng dữ liệu khi restart.
+After this lesson, you will know how to design deadline-bounded shutdown workflows, distinguish Java 17 API behaviors, measure queue drain progress, manage DB/API calls, and build data verification checks across restarts.
 
-## 1. Vì sao dừng pipeline là một phần của thiết kế xử lý dữ liệu?
+## 1. Why Is Pipeline Shutdown Part of Data Processing Design?
 
-Một pipeline có thể gồm nhiều giai đoạn:
+A pipeline may span multiple stages:
 
 ```mermaid
 flowchart LR
@@ -26,67 +26,67 @@ flowchart LR
     F --> G["Checkpoint / ack"]
 ```
 
-Khi nhận lệnh dừng, không thể chỉ hỏi **“đã gọi `shutdown()` chưa?”**. Cần biết:
+Upon receiving a stop command, you cannot merely ask **"was `shutdown()` called?"** You must know:
 
-1. Có còn dữ liệu mới đi vào reader không?
-2. Bao nhiêu item hoặc chunk đã nhận nhưng còn nằm trong queue?
-3. Worker đang xử lý item nào, có gọi DB/API hoặc giữ khóa/connection không?
-4. Những thay đổi nào **đã commit bền vững**, những thay đổi nào còn ở bộ nhớ?
-5. Nguồn có thể phát lại item chưa hoàn tất không? Checkpoint/offset đã tiến đến đâu?
-6. Writer có flush, close, commit hoặc rollback thành công không?
-7. Tiến trình có được phép chờ bao lâu trước khi hệ điều hành buộc kết thúc?
+1. Is new data still entering the reader?
+2. How many items or chunks were accepted yet remain in queues?
+3. Which items are workers currently processing, and do they hold DB/API calls, locks, or connections?
+4. Which changes are **durably committed**, and which reside only in memory?
+5. Can the source replay unfinished items? How far have checkpoints/offsets advanced?
+6. Did writers flush, close, commit, or roll back cleanly?
+7. How long is the process allowed to wait before the OS forcefully kills it?
 
-**Ranh giới quan trọng là trạng thái dữ liệu đã được xác nhận bền vững, không phải chỉ trạng thái luồng.** Một worker kết thúc không chứng minh output đã commit; ngược lại, một worker bị interrupt có thể đã ghi thành công một phần trước khi dừng.
+**The critical boundary is durable confirmed data state, not thread state alone.** A finished worker does not prove output committed; conversely, an interrupted worker may have already persisted partial writes before stopping.
 
-## 2. So sánh ba kiểu kết thúc
+## 2. Comparing the Three Termination Modes
 
-| Khía cạnh | Dừng có kiểm soát | Yêu cầu dừng nhanh bằng interrupt | Kết thúc tiến trình cưỡng bức |
+| Dimension | Graceful shutdown | Fast-stop request via interrupt | Hard process termination |
 | --- | --- | --- | --- |
-| Ví dụ | Đóng intake, `ExecutorService.shutdown()`, đợi drain | `shutdownNow()`, `Future.cancel(true)` | `SIGKILL`, tiến trình bị terminate ngay |
-| Nhận thêm công việc | Ngừng nhận mới | Ngừng nhận mới | Không còn tiến trình để nhận |
-| Công việc đang chạy | Thường được phép hoàn tất theo deadline | Được **yêu cầu** dừng qua interrupt | Dừng theo cơ chế OS, không hợp tác |
-| Công việc đang xếp hàng | Có thể tiếp tục được xử lý trước khi đóng | `shutdownNow()` trả các task chưa bắt đầu từ queue executor | Mất khỏi bộ nhớ tiến trình; phải dựa vào nguồn bền vững để phục hồi |
-| `finally`/shutdown hook | Có cơ hội chạy nếu thời gian đủ | `finally` của task có thể chạy nếu task thực sự thoát | Không được bảo đảm chạy |
-| Commit/checkpoint | Có thể chốt theo trình tự | Chỉ phần đã hoàn tất an toàn được xác nhận | Không thể hoàn tất bước mới sau khi bị kill |
-| Rủi ro chính | Dừng quá lâu, mắc kẹt vì I/O không có timeout | Task không đáp ứng interrupt, side effect dang dở | Mất state trong RAM, dữ liệu cần replay |
-| Cách kiểm chứng | Queue drain, in-flight = 0, output commit và offset hợp lệ | Task đã dừng, phần chưa xong được ghi nhận để replay | So lại nguồn bền vững, checkpoint và sink sau restart |
+| Example | Close intake, `ExecutorService.shutdown()`, wait to drain | `shutdownNow()`, `Future.cancel(true)` | `SIGKILL`, process terminated immediately |
+| New work | Stops accepting new work | Stops accepting new work | Process no longer exists |
+| Running tasks | Typically allowed to finish within deadline | **Requested** to stop via interrupt | Stopped by OS, non-cooperatively |
+| Queued tasks | Can continue processing before closing | `shutdownNow()` returns unstarted tasks from executor queue | Lost from process memory; must recover from durable source |
+| `finally`/shutdown hooks | Have a chance to run if time allows | Task `finally` may run if task actually exits | Not guaranteed to run |
+| Commit/checkpoint | Can finalize in order | Only safely completed portions are confirmed | Cannot finish new steps after kill |
+| Main risk | Takes too long, hangs on untimed I/O | Tasks ignore interrupts, unfinished side effects | In-RAM state lost, data requires replay |
+| Verification | Queue drained, in-flight = 0, output committed and offset valid | Tasks stopped, unfinished work recorded for replay | Reconcile durable source, checkpoints, and sink after restart |
 
-**Không nên gọi `shutdownNow()` là “giết thread ngay lập tức”.** API này cố ngăn task đang chờ và **thử** ngắt task đang chạy. Nếu một task bỏ qua interrupt, mắc kẹt ở I/O không thể hủy, hoặc chạy vòng lặp không kiểm tra trạng thái interrupt, nó có thể tiếp tục chạy. Java không cung cấp cách an toàn, tổng quát để ép dừng mọi đoạn mã đang chạy trong một thread.
+**Never call `shutdownNow()` "instant thread killing."** This API attempts to prevent queued tasks from starting and **tries** to interrupt running tasks. If a task swallows interrupts, blocks in non-interruptible I/O, or loops without checking interrupt flags, it may keep running. Java provides no safe, general mechanism to forcefully kill arbitrary code inside a thread.
 
-Ngược lại, `SIGTERM` thường là tín hiệu yêu cầu tiến trình chấm dứt có thể được xử lý để dọn dẹp; `SIGKILL` không thể bị bắt hoặc trì hoãn để chạy dọn dẹp trong tiến trình. Ngoài ra, mất điện, kernel crash hoặc lỗi phần cứng có thể không có bất kỳ cảnh báo nào.
+By contrast, `SIGTERM` is typically a termination request signal that can be caught for cleanup; `SIGKILL` cannot be caught or delayed to run in-process cleanup. Power loss, kernel crashes, or hardware faults can also occur with zero warning.
 
-## 3. Vòng đời dừng có kiểm soát
+## 3. Graceful Shutdown Lifecycle
 
-Một quy trình dễ vận hành là **stop intake → drain → persist/checkpoint → close**, có thời hạn và hướng xử lý khi quá thời hạn.
+An operable workflow is **stop intake → drain → persist/checkpoint → close**, bounded by deadlines and an escalation path when deadlines expire.
 
 ```mermaid
 flowchart TD
-    A["RUNNING: đọc và nhận việc"] --> B["Nhận yêu cầu dừng"]
-    B --> C["STOP_ACCEPTING: đóng ingress / stop polling"]
-    C --> D["DRAINING: chờ worker và queue hoàn tất"]
-    D --> E{"Hoàn tất trong deadline?"}
-    E -->|Có| F["Chốt commit/checkpoint, flush output"]
-    F --> G["Đóng DB / HTTP / consumer / producer"]
-    G --> H["TERMINATED: dừng có kiểm soát"]
-    E -->|Không| I["Yêu cầu hủy tác vụ chưa hoàn tất"]
-    I --> J["Chờ ngắn và ghi nhận trạng thái cần replay"]
-    J --> K["Deadline hệ thống: có thể bị hard kill"]
+    A["RUNNING: reading and accepting work"] --> B["Receive stop request"]
+    B --> C["STOP_ACCEPTING: close ingress / stop polling"]
+    C --> D["DRAINING: wait for workers and queues to finish"]
+    D --> E{"Finished within deadline?"}
+    E -->|Yes| F["Finalize commit/checkpoint, flush output"]
+    F --> G["Close DB / HTTP / consumer / producer"]
+    G --> H["TERMINATED: graceful stop"]
+    E -->|No| I["Request cancellation of unfinished tasks"]
+    I --> J["Short wait and record state needing replay"]
+    J --> K["System deadline: may be hard-killed"]
 ```
 
-### Bước 1 — Ngừng nhận công việc mới
+### Step 1 — Stop Accepting New Work
 
-Nguồn công việc có thể là HTTP request, hàng đợi nội bộ, lịch chạy batch hoặc broker:
+Work sources can be HTTP requests, internal queues, batch triggers, or brokers:
 
-- Chuyển instance sang trạng thái **không sẵn sàng nhận tải mới** và dừng tạo thêm batch mới.
-- Ngừng `submit/execute` công việc mới vào executor; một yêu cầu gửi trễ phải bị từ chối hoặc được hệ thống đầu vào giữ lại có kiểm soát.
-- Với Kafka/streaming consumer, dùng cơ chế pause/stop polling/drain phù hợp thư viện và mô hình consumer group; không dừng tùy ý làm vi phạm quy tắc heartbeat, rebalance và commit offset.
-- Với pipeline nhiều stage, dừng **producer của stage kế tiếp** theo thứ tự, không đóng writer khi còn worker đang chuẩn bị gửi kết quả.
+- Transition the instance to **not ready for new load** and stop spawning new batches.
+- Stop calling `submit/execute` for new tasks on the executor; late arrivals must be rejected or held cleanly by the upstream intake.
+- For Kafka/streaming consumers, use the library's pause/stop-polling/drain mechanisms consistent with consumer-group rules; never pause arbitrarily in ways that violate heartbeat, rebalance, and offset commit protocols.
+- For multi-stage pipelines, stop **upstream producers before downstream writers**, never closing a writer while workers are still preparing to flush outputs.
 
-Một cờ `accepting=false` giúp điều phối nhưng không đủ để loại bỏ race giữa kiểm tra cờ và `submit()`. Executor phải thực sự được shutdown hoặc cổng intake phải đóng theo một cơ chế đồng bộ phù hợp; code gọi `submit()` phải xử lý `RejectedExecutionException`.
+An `accepting=false` flag helps coordinate, yet cannot eliminate races between checking the flag and calling `submit()`. The executor itself must be shut down or the intake gate properly synchronized; callers invoking `submit()` must handle `RejectedExecutionException`.
 
-### Bước 2 — Drain hàng đợi và tác vụ đang chạy
+### Step 2 — Drain Queues and Running Tasks
 
-**Drain** là cho công việc đã chấp nhận được hoàn tất hoặc bàn giao an toàn trước khi đóng tài nguyên. Chỉ số cần theo dõi:
+**Draining** means allowing accepted work to finish or hand off safely before closing resources. Signals to monitor:
 
 ```text
 accepted_tasks
@@ -98,50 +98,50 @@ uncommitted_items
 last_durable_checkpoint
 ```
 
-Hàng đợi trong executor giảm về 0 là dấu hiệu tốt nhưng **chưa đủ**: vẫn có worker đang chạy hoặc writer chưa commit. Nên kiểm tra đồng thời queue, active workers, pending DB writes, trạng thái giao dịch và số item chưa xác nhận.
+The executor queue dropping to 0 is encouraging yet **insufficient**: workers may still be running or writers may not have committed. Monitor queues, active workers, pending DB writes, transaction states, and unacknowledged items together.
 
-### Bước 3 — Hoàn tất ghi bền vững và checkpoint
+### Step 3 — Finalize Durable Writes and Checkpoints
 
-Với một item chỉ được coi là hoàn thành sau khi kết quả ghi thành công, trình tự an toàn thông thường là:
+When an item counts as complete only after output writes succeed, the safe sequence is typically:
 
 ```text
-Đọc item
-  → chuẩn hóa / validate / join / aggregate
-  → ghi output thành công, commit
-  → xác nhận / checkpoint vị trí đầu vào đã hoàn tất
+Read item
+  → normalize / validate / join / aggregate
+  → write output successfully, commit
+  → acknowledge / checkpoint completed input position
 ```
 
-Nếu **ack/checkpoint trước khi commit output**, tiến trình chết có thể làm mất item vĩnh viễn. Nếu **commit output rồi chết trước khi ack**, item có thể được phát lại: sink phải idempotent, có unique key hoặc giao dịch phù hợp để tránh ghi trùng.
+If you **ack/checkpoint before committing output**, crashing can lose the item permanently. If you **commit output then crash before ack**, the item can replay: the sink must be idempotent, using unique keys or proper transactions to avoid double writes.
 
-Khi output và checkpoint nằm ở hai hệ thống khác nhau, không mặc nhiên có một transaction nguyên tử bao trùm cả hai. Cần thiết kế cho replay, idempotency, outbox hoặc các cơ chế giao dịch/checkpoint thực sự được nền tảng hỗ trợ.
+When output and checkpoint live in separate systems, you do not automatically get an atomic transaction spanning both. Design for replay, idempotency, transactional outbox, or actual transactional/checkpoint protocols supported by your platform.
 
-### Bước 4 — Đóng tài nguyên theo thứ tự
+### Step 4 — Close Resources in Order
 
-Sau khi không còn công việc cần xử lý, hãy flush writer, đóng connection/file/HTTP client, hoàn tất consumer/producers và giải phóng tài nguyên. `try-with-resources`, `finally` và shutdown hook có thể giúp dọn dẹp, nhưng việc đóng từng tài nguyên phải **có deadline** và xử lý lỗi. Đừng giữ một connection mở trong nhiều phút chỉ để chờ hàng đợi drain nếu có thể thiết kế lại phạm vi transaction.
+Once no active work remains, flush writers, close connections/files/HTTP clients, close consumers/producers, and release resources. `try-with-resources`, `finally`, and shutdown hooks assist cleanup, yet closing each resource must have a **deadline** and error handling. Do not hold a database connection open for minutes waiting on queue drain if transaction scopes can be tightened.
 
-## 4. Các API Java 17 phải phân biệt
+## 4. Java 17 APIs You Must Distinguish
 
-| API | Ý nghĩa | Điều **không** bảo đảm |
+| API | Meaning | What it does **not** guarantee |
 | --- | --- | --- |
-| `executor.shutdown()` | Bắt đầu shutdown có trật tự; không nhận task mới, tiếp tục xử lý task đã gửi | Không chờ đến khi task hoàn tất |
-| `executor.awaitTermination(timeout, unit)` | Chờ executor kết thúc hoặc timeout/interrupt | Không tự gửi lệnh dừng và không tự hủy task |
-| `executor.shutdownNow()` | Cố ngăn task chờ, thử ngắt task đang chạy, trả list task chưa bắt đầu | Không bảo đảm task đang chạy dừng ngay; không tự phục hồi task trả về |
-| `future.cancel(false)` | Thử hủy task chưa chạy; nếu đang chạy không ngắt thread | Không làm đảo ngược side effect đã phát sinh |
-| `future.cancel(true)` | Thử hủy, được phép interrupt task đang chạy | Không bảo đảm hủy network I/O hoặc rollback DB |
-| `Thread.currentThread().interrupt()` | Đặt lại cờ interrupt cho luồng hiện tại | Không tự ném ngoại lệ hay dừng tất cả tính toán |
-| `Thread.interrupted()` | Đọc **và xóa** cờ interrupt của luồng hiện tại | Không giống `isInterrupted()` vốn chỉ đọc trạng thái |
-| `Runtime.addShutdownHook(...)` | Đăng ký công việc cần chạy khi JVM bắt đầu shutdown bình thường | Không chạy khi bị `SIGKILL` hoặc `Runtime.halt()`; không có thời gian chạy vô hạn |
+| `executor.shutdown()` | Initiates orderly shutdown; rejects new tasks, continues running submitted ones | Does not wait for tasks to finish |
+| `executor.awaitTermination(timeout, unit)` | Waits for executor termination or timeout/interrupt | Does not send stop signals or cancel tasks itself |
+| `executor.shutdownNow()` | Attempts to stop waiting tasks, interrupts active tasks, returns unstarted task list | Does not guarantee active tasks stop immediately; does not recover returned tasks automatically |
+| `future.cancel(false)` | Attempts to cancel unstarted task; does not interrupt if already running | Does not undo already-executed side effects |
+| `future.cancel(true)` | Attempts cancel, permits interrupting running task | Does not guarantee closing network I/O or rolling back DB |
+| `Thread.currentThread().interrupt()` | Re-sets the current thread's interrupt flag | Does not itself throw exceptions or halt all computation |
+| `Thread.interrupted()` | Reads **and clears** the current thread's interrupt flag | Differs from `isInterrupted()`, which only reads status |
+| `Runtime.addShutdownHook(...)` | Registers work to run on normal JVM shutdown | Does not run on `SIGKILL` or `Runtime.halt()`; does not get unlimited execution time |
 
-**Thứ tự chuẩn khi chủ động dừng một executor** thường có dạng:
+**Standard sequence for shutting down an executor** typically looks like:
 
 ```java
 executor.shutdown();
 try {
     if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
         List<Runnable> neverStarted = executor.shutdownNow();
-        // Đưa danh tính công việc chưa chạy vào cơ chế replay nếu cần.
+        // Route unstarted work identities to replay mechanism if needed.
         if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
-            // Cảnh báo: còn task không chịu dừng.
+            // Alert: tasks still refusing to stop.
         }
     }
 } catch (InterruptedException e) {
@@ -150,15 +150,15 @@ try {
 }
 ```
 
-Đoạn này chỉ là **khung xử lý vòng đời**; `neverStarted` là các đối tượng `Runnable` chưa chạy từ queue của executor, không tự có mã dữ liệu, checkpoint hay khả năng lưu lại để replay. Pipeline thật cần gắn `taskId`/`batchId` và giữ nguồn đầu vào bền vững.
+This snippet is only a **lifecycle skeleton**; `neverStarted` holds unstarted `Runnable` instances from the executor queue, which do not inherently carry data IDs, checkpoints, or replay persistence. Real pipelines must attach `taskId`/`batchId` and retain durable input sources.
 
-Đặc biệt, `shutdown()` **không tương đương** `awaitTermination()`; `shutdownNow()` **không tương đương** `SIGKILL`.
+Notably, `shutdown()` **is not equivalent to** `awaitTermination()`, and `shutdownNow()` **is not equivalent to** `SIGKILL`.
 
-## 5. Ví dụ Java 17 hoàn chỉnh: cùng một pipeline, hai chế độ dừng
+## 5. Complete Java 17 Example: One Pipeline, Two Stop Modes
 
-Ví dụ mô phỏng 15 sự kiện, executor 3 worker và một queue hữu hạn. Mỗi worker chờ 200 ms trước khi “ghi” dữ liệu vào một `ConcurrentHashMap`. `putIfAbsent` mô phỏng một thao tác chống ghi trùng theo `eventId`.
+This example simulates 15 events, a 3-worker executor, and a bounded queue. Each worker sleeps 200 ms before "writing" data into a `ConcurrentHashMap`. `putIfAbsent` simulates deduplicating writes by `eventId`.
 
-Lệnh chạy ví dụ khi lưu nội dung thành `PipelineStopDemo.java`:
+Commands to run after saving as `PipelineStopDemo.java`:
 
 ```text
 javac PipelineStopDemo.java
@@ -166,7 +166,7 @@ java PipelineStopDemo graceful
 java PipelineStopDemo force
 ```
 
-Đây là **mã minh họa có thể tự chạy với JDK 17**; không yêu cầu database hay framework. Các số đếm trong chế độ `force` có thể thay đổi giữa các lần chạy theo lịch thread.
+This is **self-contained illustrative Java 17 code** requiring no database or framework. Counts in `force` mode vary across runs depending on thread scheduling.
 
 ```java
 import java.util.List;
@@ -191,7 +191,7 @@ public class PipelineStopDemo {
                 new ThreadPoolExecutor.AbortPolicy()
             );
 
-        // Demo sink trong RAM: KHÔNG bền vững khi tiến trình chết!
+        // In-RAM demo sink: NOT durable across process crashes!
         private final Map<String, Long> output =
             new ConcurrentHashMap<>();
         private final AtomicBoolean accepting =
@@ -206,7 +206,7 @@ public class PipelineStopDemo {
         void submit(Event event) {
             if (!accepting.get()) {
                 throw new RejectedExecutionException(
-                    "Pipeline không nhận thêm việc"
+                    "Pipeline no longer accepting work"
                 );
             }
             try {
@@ -221,17 +221,17 @@ public class PipelineStopDemo {
         private void process(Event event) {
             started.incrementAndGet();
             try {
-                // Mô phỏng I/O có đáp ứng interrupt.
+                // Simulate interruptible I/O.
                 TimeUnit.MILLISECONDS.sleep(200);
 
-                // "Commit" mô phỏng chỉ xảy ra sau khi xử lý xong.
+                // Simulated "commit" occurs only after processing completes.
                 Long previous =
                     output.putIfAbsent(event.id(), event.amountVnd());
                 if (previous == null) {
                     newWrites.incrementAndGet();
                 } else if (previous.longValue() != event.amountVnd()) {
                     throw new IllegalStateException(
-                        "Cùng eventId nhưng giá trị khác nhau"
+                        "Same eventId with differing value"
                     );
                 }
             } catch (InterruptedException e) {
@@ -244,20 +244,20 @@ public class PipelineStopDemo {
 
         void stopGracefully() throws InterruptedException {
             accepting.set(false);
-            executor.shutdown(); // Không nhận task mới, xử lý queue cũ.
+            executor.shutdown(); // Reject new tasks, drain existing queue.
 
             if (!executor.awaitTermination(4, TimeUnit.SECONDS)) {
-                System.out.println("Hết hạn drain: chuyển sang hủy");
+                System.out.println("Drain deadline expired: escalating to cancel");
                 List<Runnable> neverStarted = executor.shutdownNow();
                 System.out.println(
-                    "Task chưa bắt đầu khi escalation: "
+                    "Tasks never started at escalation: "
                         + neverStarted.size()
                 );
                 boolean stopped =
                     executor.awaitTermination(2, TimeUnit.SECONDS);
                 if (!stopped) {
                     System.err.println(
-                        "Cảnh báo: còn worker không chịu dừng"
+                        "Warning: workers still refusing to stop"
                     );
                 }
             }
@@ -267,13 +267,13 @@ public class PipelineStopDemo {
             accepting.set(false);
             List<Runnable> neverStarted = executor.shutdownNow();
             System.out.println(
-                "Task chưa bắt đầu, lấy khỏi queue: "
+                "Tasks never started, removed from queue: "
                     + neverStarted.size()
             );
             boolean stopped =
                 executor.awaitTermination(2, TimeUnit.SECONDS);
             if (!stopped) {
-                System.err.println("Task còn chạy sau shutdownNow");
+                System.err.println("Tasks still running after shutdownNow");
             }
         }
 
@@ -307,7 +307,7 @@ public class PipelineStopDemo {
         String mode = args.length == 0 ? "graceful" : args[0];
         if (!mode.equals("graceful") && !mode.equals("force")) {
             throw new IllegalArgumentException(
-                "Chọn 'graceful' hoặc 'force'"
+                "Choose 'graceful' or 'force'"
             );
         }
 
@@ -319,7 +319,7 @@ public class PipelineStopDemo {
                 );
             }
 
-            // Cho một số worker bắt đầu; force có thể ngắt chúng.
+            // Let some workers begin; force may interrupt them.
             TimeUnit.MILLISECONDS.sleep(100);
             if (mode.equals("graceful")) {
                 pipeline.stopGracefully();
@@ -328,16 +328,16 @@ public class PipelineStopDemo {
             }
             pipeline.report();
         } finally {
-            // Phòng trường hợp main bị lỗi/ngắt trước khi dừng.
+            // In case main fails/is interrupted before stopping.
             pipeline.ensureShutdown();
         }
     }
 }
 ```
 
-### Đọc kết quả
+### Reading the Output
 
-Trong chế độ `graceful`, với thời gian mô phỏng và deadline 4 giây, một lượt chạy bình thường sẽ cho:
+In `graceful` mode, given the simulated sleep and 4-second deadline, a normal run outputs:
 
 ```text
 accepted=15 rejected=0 started=15 finished=15
@@ -345,34 +345,34 @@ newWrites=15 interrupted=0 persistedInMemory=15
 queue=0 active=0 terminated=true
 ```
 
-Đây là **kết quả minh họa trong điều kiện bình thường**, không phải khẳng định mọi máy đều đúng chính xác thời gian hay mọi lời gọi `awaitTermination` đều thành công. Nếu máy chậm hoặc task thực tế vượt deadline, nhánh escalation có thể chạy.
+This is **illustrative output under normal conditions**, not a guarantee that every machine matches exact timings or that every `awaitTermination` call succeeds. On slow machines or if real tasks exceed the deadline, the escalation branch can run.
 
-Trong chế độ `force`, thường có task chưa bắt đầu bị trả khỏi queue và task đang `sleep` nhận interrupt:
+In `force` mode, unstarted tasks are typically drained from the queue and sleeping tasks receive interrupts:
 
 ```text
-Task chưa bắt đầu, lấy khỏi queue: <số thay đổi theo lịch>
+Tasks never started, removed from queue: <varies by schedule>
 accepted=15 rejected=0 started=<n> finished=<m>
 newWrites=<k> interrupted=<i> persistedInMemory=<k>
 queue=0 active=0 terminated=true
 ```
 
-`<n>`, `<m>`, `<k>`, `<i>` trong ví dụ trên là ký hiệu mô tả, **không phải output cố định**. Nếu executor chưa thực sự kết thúc trong deadline, `active` và `finished` còn có thể thay đổi sau lúc in báo cáo.
+`<n>`, `<m>`, `<k>`, `<i>` above are placeholders, **not fixed output**. If the executor did not terminate within the deadline, `active` and `finished` can even change after printing the report.
 
-Các điểm quan trọng:
+Key takeaways:
 
-1. `executor.shutdown()` giữ các việc đã được chấp nhận để thực thi; `shutdownNow()` không làm điều đó.
-2. `sleep()` có thể ném `InterruptedException`, giúp worker dừng theo hướng hợp tác. `Thread.currentThread().interrupt()` khôi phục cờ ngắt cho đoạn điều phối cao hơn.
-3. `finally` tăng `finished` kể cả khi task dừng do interrupt, vì “kết thúc thực thi” **khác** “commit thành công”.
-4. `newWrites` là số khóa mới được đặt trong `ConcurrentHashMap`, không phải số bản ghi đã commit vào database.
-5. `putIfAbsent` chỉ minh họa idempotency trong một tiến trình. Nếu JVM chết, map và số đếm biến mất; replay phải dựa vào broker/file/DB bền vững và sink idempotent thật.
-6. `accepted` đếm task executor đã nhận; không suy ra mọi task được nhận đều đã chạy hoặc đã ghi thành công khi có `shutdownNow()`.
-7. Cờ `accepting` giúp ngăn producer có ý thức, còn `executor.shutdown()`/`shutdownNow()` là ranh giới cuối khi có race submit. Trong dịch vụ thật, cần tính cả nhiều producer và đường xử lý rejection.
+1. `executor.shutdown()` keeps already-accepted work running; `shutdownNow()` does not.
+2. `sleep()` can throw `InterruptedException`, letting workers stop cooperatively. `Thread.currentThread().interrupt()` restores the interrupt flag for higher-level coordination.
+3. `finally` increments `finished` even when a task stops on interrupt, because "finished executing" **differs from** "committed successfully."
+4. `newWrites` counts new keys put into `ConcurrentHashMap`, not records committed to a database.
+5. `putIfAbsent` illustrates in-process idempotency only. If the JVM dies, the map and counts vanish; replay must rely on durable brokers/files/DBs and true idempotent sinks.
+6. `accepted` counts tasks accepted by the executor; never infer all accepted tasks ran or wrote successfully when `shutdownNow()` occurs.
+7. The `accepting` flag politely holds producers back, while `executor.shutdown()`/`shutdownNow()` is the hard gate against submit races. Real services must also handle multiple producers and rejection paths.
 
-**Vì sao ví dụ không tự xác nhận offset?** Vì mô phỏng chưa có nguồn bền vững. Với broker thật, offset chỉ được xác nhận theo chính sách sau khi output được commit; một task bị ngắt hoặc vẫn nằm trong queue cần được phát lại hoặc chuyển sang trạng thái có thể retry.
+**Why doesn't the example auto-acknowledge offsets?** Because the simulation has no durable source. With a real broker, offsets are acknowledged per policy only after output commits; interrupted or queued tasks must be replayed or transitioned to a retryable state.
 
-## 6. Thế nào là một worker xử lý interrupt đúng?
+## 6. What Makes a Worker Handle Interrupts Properly?
 
-Interrupt là **tín hiệu hợp tác**. Với API blocking có hỗ trợ interrupt, ví dụ `Thread.sleep` hoặc `BlockingQueue.take`, luồng có thể nhận `InterruptedException`. Một vòng xử lý dài nên kiểm tra trạng thái khi phù hợp và dừng tại điểm nhất quán.
+Interrupts are **cooperative signals**. With interrupt-aware blocking APIs like `Thread.sleep` or `BlockingQueue.take`, the thread can receive `InterruptedException`. Long processing loops should check status appropriately and exit at a consistent boundary.
 
 ```java
 void processBatch(List<Record> records)
@@ -380,62 +380,62 @@ void processBatch(List<Record> records)
     for (Record record : records) {
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedException(
-                "Dừng trước item kế tiếp"
+                "Stopping before next item"
             );
         }
-        // Xử lý một đơn vị có thể hoàn tất hoặc rollback an toàn.
+        // Process one unit that can complete or roll back safely.
         processOne(record);
     }
 }
 ```
 
-Đây là đoạn minh họa có `Record` và `processOne` do ứng dụng định nghĩa. Phương thức gọi chịu trách nhiệm rollback hoặc bảo đảm item chưa commit sẽ được replay.
+This illustrative snippet assumes `Record` and `processOne` are defined by the application. The caller is responsible for rollback or ensuring uncommitted items are replayed.
 
-**Không nuốt interrupt rồi tiếp tục vô hạn:**
+**Never swallow interrupts and keep looping indefinitely:**
 
 ```java
 try {
     TimeUnit.SECONDS.sleep(1);
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    // Thoát/ủy quyền cho caller xử lý thay vì cứ tiếp tục công việc.
+    // Exit/delegate to caller instead of blindly continuing work.
     return;
 }
 ```
 
-Ngược lại, không tùy tiện interrupt ngay giữa thao tác cập nhật không thể khôi phục. Hãy tổ chức công việc thành đơn vị có checkpoint và transaction rõ ràng để worker có thể dừng **trước** hoặc **sau** một ranh giới an toàn.
+Conversely, do not arbitrarily interrupt midway through an unrecoverable update. Organize work into units with clear checkpoints and transactions so workers can stop **before** or **after** a safe boundary.
 
-Không phải mọi I/O đều đáp ứng interrupt theo cùng cách. Lời gọi JDBC, HTTP, native library hoặc tác vụ giữ lock có thể cần **query timeout**, **request timeout**, **connection timeout** và phương thức hủy riêng của thư viện. `Future.cancel(true)` không tự đóng mọi socket hay rollback transaction.
+Not all I/O responds identically to interrupts. JDBC calls, HTTP requests, native libraries, or lock acquisitions may require **query timeouts**, **request timeouts**, **connection timeouts**, and library-specific cancel methods. `Future.cancel(true)` does not automatically close sockets or roll back DB transactions.
 
-### Dừng một `CompletableFuture`
+### Stopping a `CompletableFuture`
 
-`CompletableFuture.cancel(true)` đưa future vào trạng thái bị hủy nếu thành công, nhưng **không nên mặc định rằng nó sẽ interrupt thread đang thực hiện tác vụ** như một `FutureTask` từ executor: đối với `CompletableFuture`, tham số `mayInterruptIfRunning` không điều khiển trực tiếp cơ chế interrupt tác vụ đã chạy.
+`CompletableFuture.cancel(true)` transitions the future into cancelled state if successful, yet **do not assume it interrupts the thread running the task** like an executor's `FutureTask`: for `CompletableFuture`, the `mayInterruptIfRunning` parameter does not directly interrupt the running task.
 
-Vì vậy một pipeline dùng `supplyAsync`/`thenCompose` cần cơ chế hủy/timeout ở client I/O và ở các stage, kèm token hoặc trạng thái cancellation phù hợp. Hủy future quan sát được ở caller **không đủ để bảo đảm** request bên ngoài đã ngừng hoặc phép ghi chưa xảy ra.
+Therefore pipelines using `supplyAsync`/`thenCompose` need timeouts/cancellation at I/O clients and stages, backed by appropriate cancellation tokens or flags. Observing a cancelled future at the caller **is not sufficient guarantee** that external requests stopped or writes did not happen.
 
-## 7. Dừng an toàn với transaction, checkpoint và idempotency
+## 7. Safe Shutdown with Transactions, Checkpoints, and Idempotency
 
-### Ba điểm có thể dừng một item
+### Three Points Where an Item Can Stop
 
-Giả sử một event `E-101` được đọc từ broker và ghi vào DB:
+Suppose event `E-101` is read from a broker and written to a DB:
 
-| Thời điểm xảy ra dừng | Output ở DB | Offset/ack | Điều phải xảy ra khi restart |
+| Moment stop occurs | DB output | Offset/ack | What must happen on restart |
 | --- | --- | --- | --- |
-| Trước khi ghi | Chưa có | Chưa xác nhận | Đọc lại và xử lý bình thường |
-| Sau commit nhưng trước ack | Đã có | Chưa xác nhận | Có thể đọc lại; sink phải nhận diện idempotency |
-| Sau commit và ack hợp lệ | Đã có | Đã xác nhận | Không cần replay event đó trong luồng thông thường |
+| Before write | Absent | Unacknowledged | Re-read and process normally |
+| After commit yet before ack | Present | Unacknowledged | May be re-read; sink must enforce idempotency |
+| After valid commit and ack | Present | Acknowledged | No need to replay that event in normal flow |
 
-Trường hợp nguy hiểm:
+Dangerous case:
 
 ```text
-ACK nguồn → tiến trình chết → chưa ghi DB
+Source ACK → process dies → DB not written yet
 ```
 
-Nếu nguồn tin rằng item đã xử lý xong và không phát lại, output bị **mất**. Đừng cố sửa bằng cách gọi `shutdown()`; lỗi thuộc **thứ tự ghi/ack** của thiết kế.
+If the source thinks the item is done and never redelivers it, output is **lost**. Do not try to fix this by calling `shutdown()`; the bug lies in the **write/ack ordering** of the design.
 
-### Ví dụ sink có unique key
+### Example Sink with a Unique Key
 
-Trong PostgreSQL, có thể tạo bảng lưu sự kiện đã xử lý:
+In PostgreSQL, you can create a table recording processed events:
 
 ```sql
 CREATE TABLE processed_events (
@@ -451,67 +451,67 @@ VALUES (:tenant_id, :event_id, :amount_vnd)
 ON CONFLICT (tenant_id, event_id) DO NOTHING;
 ```
 
-`:tenant_id` là placeholder theo cơ chế named parameter của thư viện tương ứng, không phải cú pháp của `PreparedStatement` thuần. Khóa `(tenant_id, event_id)` ngăn lưu trùng một sự kiện **theo phạm vi tenant**. Trong ứng dụng thật cần kiểm tra nếu event ID cũ có nội dung khác, không âm thầm chấp nhận xung đột dữ liệu; đồng thời phải phân quyền tenant đúng trước khi ghi.
+`:tenant_id` is a named-parameter placeholder of a corresponding library, not plain `PreparedStatement` syntax. Key `(tenant_id, event_id)` prevents duplicate storage **within tenant scope**. Real applications must also check whether an existing event ID arrived with conflicting content rather than silently accepting data conflicts, and enforce proper tenant authorization before writing.
 
-**Lưu ý:** Unique key chỉ bảo vệ bảng này. Nếu cùng event còn cập nhật một bảng tổng hợp doanh thu, việc ghi `processed_events` và cập nhật aggregate phải được phối hợp trong transaction thích hợp, nếu không có thể đánh dấu đã xử lý nhưng số tổng chưa được cập nhật. Một sink sang HTTP API hoặc hệ thống khác còn cần idempotency do bên nhận hỗ trợ.
+**Note:** A unique key protects only this table. If the same event also updates a revenue summary table, writing `processed_events` and updating the aggregate must be coordinated in an appropriate transaction; otherwise an event can be marked processed while the total remains un-updated. An HTTP API or external sink additionally requires receiver-side idempotency.
 
-### Chunk và checkpoint trong batch
+### Chunks and Checkpoints in Batch
 
-Với pipeline chunk-oriented:
+In chunk-oriented pipelines:
 
-1. Reader lấy một chunk hữu hạn.
-2. Processor chuẩn hóa/lọc/join theo quy tắc.
-3. Writer ghi và commit phần output của chunk.
-4. Trạng thái restart/checkpoint được cập nhật nhất quán với tiến độ đã commit theo năng lực framework.
+1. Reader fetches a finite chunk.
+2. Processor normalizes/filters/joins per rules.
+3. Writer writes and commits the chunk's output.
+4. Restart/checkpoint state updates consistently with committed progress per framework capabilities.
 
-Nếu `shutdownNow()` làm worker dừng giữa chunk, cần xác định **chunk đó đã commit chưa**. Không đánh dấu toàn chunk thành công chỉ vì một số item đã đi qua `ItemProcessor`. Với nguồn không transactional (file/API) phải phân biệt con trỏ đọc trong RAM và checkpoint đã lưu bền vững.
+If `shutdownNow()` stops a worker mid-chunk, determine **whether that chunk committed**. Never mark an entire chunk succeeded merely because some items passed `ItemProcessor`. With non-transactional sources (files/APIs), distinguish in-RAM read cursors from durably persisted checkpoints.
 
-## 8. Dừng trong hệ thống streaming và phân tán
+## 8. Stopping in Streaming and Distributed Systems
 
-### Streaming consumer
+### Streaming Consumers
 
-Một consumer có thể giữ nhiều message đã poll nhưng chưa ghi sink. Trình tự dừng cần chú ý:
+A consumer can hold many polled messages not yet written to the sink. Safe shutdown sequence:
 
-- Ngừng nhận thêm lô mới, dừng/suspend producer tạo công việc mới vào worker.
-- Cho các message đã nhận hoàn tất hoặc xác định rõ phần cần replay.
-- Chỉ commit offset/checkpoint tương ứng **các message đã hoàn tất an toàn**; với xử lý song song, phải theo dõi khoảng offset liên tục, không lấy offset lớn nhất vừa hoàn tất rồi bỏ qua offset nhỏ hơn còn dang dở.
-- Đóng consumer/producer theo API của thư viện và quy định thread ownership; tránh dùng cùng consumer từ nhiều thread nếu thư viện không cho phép.
+- Stop polling new batches and pause/suspend producers feeding worker queues.
+- Let already-received messages finish or explicitly identify the portion needing replay.
+- Commit offsets/checkpoints **only for safely completed messages**; with parallel processing, track contiguous completed offsets rather than taking the highest finished offset and skipping unfinished earlier ones.
+- Close consumers/producers per library API and thread-ownership rules; never share a single-threaded consumer across threads if disallowed by the library.
 
-Ví dụ: partition có offset 10, 11, 12. Offset 12 hoàn tất trước, nhưng 11 còn chạy. Nếu chỉ xác nhận tiến độ đến 12 theo ngữ nghĩa “đã xử lý hết trước mốc đó”, restart có thể bỏ qua 11. Cần theo dõi **contiguous completed prefix** hoặc giao việc/commit theo cơ chế được framework cung cấp.
+Example: a partition has offsets 10, 11, 12. Offset 12 finishes first while 11 is still running. Confirming progress up to 12 under "everything before 12 is done" semantics would cause restart to skip 11. Track the **contiguous completed prefix** or rely on framework-managed partition/offset assignment and commits.
 
-Kafka có các khái niệm offset, group rebalance và commit riêng; một số nền tảng stream còn checkpoint state và sink giao dịch theo cơ chế tích hợp. **Không đánh đồng “đã đọc message” với “đã xử lý và commit đúng”.**
+Kafka has its own concepts of offsets, group rebalances, and commits; some streaming platforms integrate state checkpointing and transactional sinks natively. **Never equate "message read" with "processed and properly committed."**
 
-### Stateful window và event time
+### Stateful Windows and Event Time
 
-Trong pipeline cửa sổ thời gian, một window có thể đang mở khi lệnh dừng đến:
+In time-windowed pipelines, windows may be open when a stop arrives:
 
-- Checkpoint state của các window chưa hoàn tất theo khả năng engine.
-- Bảo toàn watermark/timestamp và thông tin về late event nếu cần phục hồi.
-- Không tự xuất bản một aggregate thiếu dữ liệu rồi đánh dấu “final” chỉ để dừng nhanh.
-- Khi restart, các event chưa được xác nhận có thể bị replay; cần dedup và sink upsert/retraction phù hợp.
+- Checkpoint incomplete window state per engine capabilities.
+- Preserve watermarks/timestamps and late-event metadata needed for recovery.
+- Never force-emit an incomplete aggregate marked "final" just to stop fast.
+- On restart, unacknowledged events may replay; design deduplication and sink upserts/retractions accordingly.
 
-### Phân tán nhiều worker
+### Distributed Multi-Worker Systems
 
-Mỗi worker có queue và in-flight riêng. Dừng có kiểm soát phải được điều phối ở cấp cụm: ngừng phân công mới, drain theo partition, ghi checkpoint và xử lý việc bàn giao ownership. Một worker đã dừng không có nghĩa **toàn bộ job** đã hoàn tất.
+Each worker has its own queues and in-flight work. Graceful shutdown must be coordinated cluster-wide: stop assigning new work, drain by partition, persist checkpoints, and hand off ownership. One worker stopping does not mean **the whole job** finished.
 
-Trong retry/rescale, cùng partition có thể được chạy lại trên node khác; output cần khóa idempotency, version hoặc transaction phù hợp. Hãy đo `active_partitions`, `uncommitted_events` và số checkpoint còn chưa được xác nhận theo từng worker để phát hiện nơi mắc kẹt.
+During retries/rescales, the same partition can rerun on another node; outputs need appropriate idempotency keys, versions, or transactions. Measure `active_partitions`, `uncommitted_events`, and unconfirmed checkpoints per worker to spot where shutdown hangs.
 
-## 9. OS signals, JVM shutdown hook và môi trường container
+## 9. OS Signals, JVM Shutdown Hooks, and Containers
 
-### Phân biệt `SIGTERM` và `SIGKILL`
+### Distinguishing `SIGTERM` and `SIGKILL`
 
-Trên môi trường kiểu Unix:
+On Unix-like environments:
 
-- `SIGTERM` thường được dùng để yêu cầu tiến trình chấm dứt. JVM trong cấu hình thông thường sẽ bắt đầu shutdown và chạy các shutdown hook đã đăng ký, nhưng cơ chế thực tế có thể phụ thuộc môi trường, launcher và signal handler.
-- `SIGINT` thường xuất hiện khi người dùng dừng tiến trình tương tác bằng `Ctrl+C` và có thể khởi phát shutdown.
-- `SIGKILL` chấm dứt tiến trình mà không cho ứng dụng bắt tín hiệu, hoàn tất transaction còn mở hoặc chạy shutdown hook.
-- `System.exit(...)` khởi phát quy trình shutdown của JVM; `Runtime.halt(...)` kết thúc mạnh hơn, bỏ qua quy trình shutdown thông thường.
+- `SIGTERM` is normally used to ask a process to terminate. Under standard configurations, the JVM initiates shutdown and runs registered shutdown hooks, though exact behavior depends on environment, launch scripts, and signal handlers.
+- `SIGINT` typically occurs on interactive `Ctrl+C` and can trigger shutdown.
+- `SIGKILL` terminates the process immediately without letting the app catch signals, finish open transactions, or run shutdown hooks.
+- `System.exit(...)` initiates JVM shutdown; `Runtime.halt(...)` terminates abruptly, bypassing normal shutdown sequences.
 
-Không xây tính đúng dữ liệu dựa vào giả định rằng shutdown hook luôn được chạy. Nó **không** thay thế checkpoint và nguồn có thể phát lại.
+Never build data correctness on the assumption that shutdown hooks always run. They **do not** replace checkpoints and replayable sources.
 
-### Shutdown hook nên làm việc gì?
+### What Should a Shutdown Hook Do?
 
-Đoạn sau minh họa đăng ký một hook để yêu cầu service dừng theo thời hạn:
+The snippet below illustrates registering a hook requesting a deadline-bounded service stop:
 
 ```java
 Runtime.getRuntime().addShutdownHook(
@@ -531,17 +531,17 @@ Runtime.getRuntime().addShutdownHook(
 );
 ```
 
-Đây là **mã khái niệm**, giả định `pipeline` cung cấp ba phương thức điều phối dừng; không phải class được định nghĩa ở ví dụ `PipelineStopDemo`. Trong production, hook nên **idempotent**, có deadline, tránh block vô hạn và chỉ dựa vào những thành phần vẫn còn hoạt động. Nếu nhiều hook cùng chạy, JVM không bảo đảm thứ tự thực thi giữa chúng.
+This is **conceptual code**, assuming `pipeline` exposes three stop-coordination methods; it is not the class defined in `PipelineStopDemo`. In production, hooks should be **idempotent**, deadline-bounded, avoid infinite blocks, and depend only on still-active components. If multiple hooks run, the JVM guarantees no execution order among them.
 
-### Trong container/Kubernetes
+### In Containers / Kubernetes
 
-Khi một container được yêu cầu dừng trong môi trường orchestration:
+When an orchestrator requests a container to stop:
 
-1. Hệ thống điều phối ngừng hoặc giảm chuyển hướng tải tới instance; ứng dụng cũng cần đóng intake theo cách đáng tin cậy, không chỉ dựa vào việc mọi request dừng ngay lập tức.
-2. Tiến trình thường có một khoảng **termination grace period** để xử lý yêu cầu kết thúc.
-3. Nếu vượt thời hạn, hệ thống có thể buộc kết thúc tiến trình.
+1. The orchestrator stops or drains traffic routed to the instance; the application must still close intake reliably rather than assuming requests vanish instantaneously.
+2. The process usually receives a **termination grace period** to handle the stop request.
+3. Once expired, the platform forcefully kills the process.
 
-Ví dụ manifest minh họa:
+Illustrative manifest snippet:
 
 ```yaml
 spec:
@@ -558,13 +558,13 @@ spec:
         periodSeconds: 5
 ```
 
-Ví dụ cấu hình trên **không tự triển khai graceful shutdown**. Ứng dụng cần thay đổi readiness/intake, quản lý in-flight, có deadline đóng và xử lý timeout. Ngoài ra, thời gian chạy hook của nền tảng, thời gian endpoint được gỡ khỏi load balancer và độ trễ lan truyền route có thể tiêu tốn một phần ngân sách dừng. Hãy đo thời gian dừng thực tế dưới tải.
+This configuration **does not implement graceful shutdown by itself**. The application must flip readiness/intake, manage in-flight work, enforce closing deadlines, and handle timeouts. Furthermore, platform hook latency, load-balancer endpoint removal, and route propagation delays consume part of the stop budget. Measure real shutdown times under load.
 
-Đảm bảo tiến trình ứng dụng nhận được tín hiệu kết thúc (ví dụ cách khởi chạy entrypoint và PID 1 phù hợp); cấu hình grace period phải tương thích với thời gian drain cần thiết, không tăng vô hạn để né lỗi retry/checkpoint.
+Verify the application process actually receives termination signals (e.g., proper entrypoint and PID 1 handling); size the grace period to match drain needs rather than raising it indefinitely to mask broken retry/checkpoint logic.
 
-## 10. Theo dõi trạng thái dừng: metric, log và trace
+## 10. Observing Shutdown State: Metrics, Logs, and Traces
 
-Một pipeline có trạng thái rõ ràng giúp phân biệt trường hợp “đang drain” với “bị treo”:
+Clear shutdown states distinguish "draining" from "hung":
 
 ```text
 RUNNING
@@ -573,27 +573,27 @@ RUNNING
   → FLUSHING_AND_CHECKPOINTING
   → TERMINATED
 
-nhánh vượt deadline:
+deadline-exceeded branch:
   → CANCELLATION_REQUESTED
-  → TERMINATED hoặc STOP_TIMEOUT
+  → TERMINATED or STOP_TIMEOUT
 ```
 
-| Metric hoặc log | Ý nghĩa khi dừng | Cảnh báo cần quan sát |
+| Metric or log | Meaning during stop | Alert to watch |
 | --- | --- | --- |
-| `shutdown_started_at` / `shutdown_duration_seconds` | Khi nào bắt đầu, dừng mất bao lâu | Vượt ngân sách dừng |
-| `pipeline_shutdown_state` | Trạng thái đã vào giai đoạn nào | Kẹt mãi ở `DRAINING` |
-| `ingress_accepting` | Còn nhận item mới không | Sau yêu cầu dừng vẫn nhận mới |
-| `executor_queue_depth` | Còn bao nhiêu task chờ | Queue không giảm |
-| `in_flight_items` / `active_workers` | Còn bao nhiêu công việc đang chạy | Tác vụ bị treo |
-| `writer_pending_batches` | Còn output chưa flush/commit | Kẹt writer hoặc DB |
-| `last_committed_checkpoint` | Tiến độ bền vững mới nhất | Offset tiến trước output |
-| `items_committed_total` | Số item commit thành công | Không tăng dù worker đang chạy |
-| `items_replayed_total` | Số item được xử lý lại sau restart | Retry tăng bất thường |
-| `shutdown_escalations_total` | Số lần phải gọi hủy thay vì drain hoàn toàn | Grace period hoặc downstream không phù hợp |
+| `shutdown_started_at` / `shutdown_duration_seconds` | When stop started, how long it took | Exceeded stop budget |
+| `pipeline_shutdown_state` | Which stop phase was reached | Stuck indefinitely in `DRAINING` |
+| `ingress_accepting` | Still accepting new items? | Still accepting after stop requested |
+| `executor_queue_depth` | How many tasks remain queued | Queue not draining |
+| `in_flight_items` / `active_workers` | How much work is actively running | Hung tasks |
+| `writer_pending_batches` | Output not yet flushed/committed | Hung writer or DB |
+| `last_committed_checkpoint` | Latest durable progress | Offset advanced ahead of output |
+| `items_committed_total` | Items committed successfully | Not advancing while workers active |
+| `items_replayed_total` | Items reprocessed after restart | Abnormal retry spike |
+| `shutdown_escalations_total` | Stops requiring forced cancel instead of clean drain | Inadequate grace period or slow downstream |
 
-Các metric này là **tên minh họa**, không mặc định có trong thư viện Java. Với Prometheus/Micrometer, chọn tên và đơn vị nhất quán, dùng histogram cho thời gian. Không gắn ID từng item làm metric label có cardinality cao; dùng structured log/trace cho `runId`, `batchId` và khóa nghiệp vụ đã được bảo vệ.
+These metric names are **illustrative**, not built into Java libraries. With Prometheus/Micrometer, standardize names and units and use histograms for durations. Never attach per-item IDs as high-cardinality metric labels; use structured logs/traces for `runId`, `batchId`, and protected business keys.
 
-Ví dụ log trạng thái:
+Example state logs:
 
 ```text
 INFO state=STOP_ACCEPTING runId=B-2026-11-29 reason=deployment
@@ -602,54 +602,54 @@ INFO state=FLUSHING queued=0 inFlight=0 pendingWrites=1
 INFO state=TERMINATED committed=1200 checkpoint=offset-1200
 ```
 
-Không dựa vào một dòng log “shutdown requested” để xác nhận job đã kết thúc. Điều cần kiểm tra là **dòng kết thúc + trạng thái sink/checkpoint nhất quán** và không còn tác vụ cần phục hồi ngoài những task đã được đưa vào nguồn retry bền vững.
+Never rely on a single "shutdown requested" log line as proof a job finished. Verify **terminal log + consistent sink/checkpoint state**, with zero unrecovered work outside durable retry queues.
 
-## 11. Thiết kế deadline và kịch bản escalation
+## 11. Designing Deadlines and Escalation Scenarios
 
-Hãy xem khoảng thời gian dừng như một **ngân sách hữu hạn**, không phải `awaitTermination(Long.MAX_VALUE, ...)`. Ví dụ service chỉ có tối đa 30 giây trước khi nền tảng có thể buộc kết thúc:
+Treat shutdown duration as a **finite budget**, not `awaitTermination(Long.MAX_VALUE, ...)`. Suppose a service has at most 30 seconds before forced termination:
 
-| Giai đoạn | Ngân sách minh họa |
+| Phase | Illustrative budget |
 | --- | ---: |
-| Ngừng nhận mới, dừng poll/route | 3 giây |
-| Drain task và chunk đang chạy | 18 giây |
-| Flush, checkpoint, đóng tài nguyên | 5 giây |
-| Dự phòng escalation/interrupt và log | 4 giây |
-| **Tổng** | **30 giây** |
+| Stop intake, stop polling/routing | 3 seconds |
+| Drain running tasks and chunks | 18 seconds |
+| Flush, checkpoint, close resources | 5 seconds |
+| Buffer for escalation/interrupt and logs | 4 seconds |
+| **Total** | **30 seconds** |
 
-Con số trên chỉ là ví dụ; ngân sách thật phải tính theo môi trường, kích thước batch, I/O timeout và cách đóng consumer. Một request API có timeout 120 giây sẽ khó drain trong ngân sách 18 giây nếu không có cơ chế hủy phù hợp.
+These numbers are examples; real budgets depend on environment, batch sizes, I/O timeouts, and consumer closing behavior. An API request with a 120-second timeout will struggle to drain within an 18-second budget without proper cancellation support.
 
-Chính sách escalation:
+Escalation policy:
 
-1. **Quá hạn drain:** không nhận việc mới, ghi lại số item chưa hoàn tất và yêu cầu hủy tác vụ có thể hủy.
-2. **Quá hạn hủy:** báo tình trạng stuck; không xác nhận checkpoint cho item chưa commit.
-3. **Bị hard kill:** chấp nhận rằng RAM/log chưa flush có thể mất, khôi phục từ dữ liệu bền vững.
-4. **Restart:** phát lại phần chưa xác nhận; đối soát count/sum/ID, xử lý idempotency và chặn xuất bản nếu bất biến sai.
+1. **Drain deadline exceeded:** keep intake closed, record unfinished item counts, and cancel cancellable tasks.
+2. **Cancel deadline exceeded:** report stuck state; never commit checkpoints for uncommitted items.
+3. **Hard-killed:** accept that unflushed RAM/logs may be lost, recover from durable state.
+4. **Restart:** replay unacknowledged work; reconcile counts/sums/IDs, enforce idempotency, and block publication if invariants fail.
 
-**Không được báo “graceful shutdown thành công” chỉ vì process đã thoát với mã 0**, nếu output còn item chưa được xác nhận hoặc bị bỏ khỏi queue mà không có đường replay. Ngược lại, một process thoát bất ngờ vẫn có thể không mất dữ liệu nếu thiết kế source/sink/ack an toàn.
+**Never report "graceful shutdown succeeded" merely because a process exited with code 0**, if outputs remain unacknowledged or queued tasks were dropped without a replay path. Conversely, a process exiting abruptly can still lose zero data if source/sink/ack protocols are designed safely.
 
-## 12. Cách kiểm thử hai chế độ dừng
+## 12. How to Test Both Shutdown Modes
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Dừng lúc chưa có item | Không treo, tài nguyên được đóng |
-| Dừng khi queue có nhiều task | Không nhận thêm, drain trong hạn hoặc ghi nhận task chưa làm |
-| Dừng khi worker đang gọi DB | Có timeout/cancellation/rollback phù hợp |
-| Dừng khi chunk ghi được một phần | Phần chưa commit được retry; không xuất bản tổng sai |
-| Dừng ngay sau commit nhưng trước ack | Replay không tạo output trùng |
-| Dừng sau ack đúng thứ tự | Không mất event đã xác nhận |
-| Gọi shutdown hai lần | Quy trình idempotent, không đóng tài nguyên trùng gây lỗi |
-| `shutdownNow()` trong lúc `sleep` | Task bị interrupt và báo trạng thái phù hợp |
-| Worker cố tình bỏ qua interrupt | `awaitTermination` hết hạn; cảnh báo đúng |
-| `SIGKILL` hoặc crash | Không tin hook/`finally`; restart từ state bền vững |
-| Có nhiều partition song song | Checkpoint không bỏ qua offset chưa xong |
-| Có retry API/DB | Giao dịch không bị nhân đôi tại sink |
-| Deploy rolling update | Instance cũ drain; instance mới xử lý đúng partition/ownership |
+| Stop when idle | Does not hang, resources close cleanly |
+| Stop with full queue | Rejects new items, drains within deadline or records unfinished tasks |
+| Stop while worker queries DB | Proper timeout/cancellation/rollback applied |
+| Stop mid-chunk partial write | Uncommitted work retried; incorrect totals not published |
+| Stop right after commit before ack | Replay produces no duplicate output |
+| Stop after ordered ack | No acknowledged event is lost |
+| Call shutdown twice | Idempotent flow, no double-close resource errors |
+| `shutdownNow()` during `sleep` | Task interrupted and reports proper state |
+| Worker intentionally ignores interrupt | `awaitTermination` times out; proper alert fires |
+| `SIGKILL` or crash | Does not trust hooks/`finally`; restarts from durable state |
+| Multiple parallel partitions | Checkpoints do not skip unfinished offsets |
+| API/DB retries active | Sink writes are not duplicated |
+| Rolling update deployment | Old instance drains; new instance takes partition/ownership cleanly |
 
-### Kiểm thử có thể tái hiện
+### Reproducible Tests
 
-Khi thử shutdown trong Java, dùng `CountDownLatch` hoặc công cụ đồng bộ có kiểm soát để giữ task tại điểm xác định thay vì chỉ `Thread.sleep(10)` rồi hy vọng task đang chạy. Ví dụ:
+When testing shutdown in Java, use `CountDownLatch` or controlled synchronization to hold a task at a deterministic point rather than calling `Thread.sleep(10)` and hoping it is running. Example:
 
 ```java
 CountDownLatch entered = new CountDownLatch(1);
@@ -659,92 +659,92 @@ executor.execute(() -> {
     entered.countDown();
     try {
         release.await();
-        // Ghi kết quả sau khi được cho phép tiếp tục.
+        // Write output after being allowed to continue.
     } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
     }
 });
 
 if (!entered.await(2, TimeUnit.SECONDS)) {
-    throw new AssertionError("Worker chưa bắt đầu");
+    throw new AssertionError("Worker did not start");
 }
-// Tại đây task đang chờ release; có thể kiểm thử shutdown/shutdownNow.
+// Task is now paused at release; test shutdown/shutdownNow here.
 ```
 
-Đoạn này là mã minh họa đặt trong phương thức có `executor` và import `CountDownLatch`, `TimeUnit`. Đừng quên gọi `release.countDown()` trong nhánh kiểm thử graceful để tránh tạo test treo vô hạn. Với `shutdownNow()`, `await()` nhận interrupt và task thoát nếu code xử lý đúng.
+This snippet is illustrative inside a method having `executor` and importing `CountDownLatch` and `TimeUnit`. Remember to call `release.countDown()` in the graceful-test branch to prevent tests from hanging indefinitely. With `shutdownNow()`, `await()` receives an interrupt and the task exits if coded properly.
 
-Sau khi shutdown, phải kiểm chứng thêm **DB hoặc output thật**, không chỉ counter trong RAM. Nên chạy các trường hợp:
+After shutdown, verify **real DB or sink output**, not just in-RAM counters. Test these cases:
 
-- Snapshot nguồn cố định gồm N item; chỉ chấp nhận N item commit duy nhất hoặc một tập item chưa commit có thể replay.
-- Gây crash tại nhiều điểm: trước ghi, giữa giao dịch, sau commit, trước ack, sau ack.
-- Restart cùng `runId`/job instance khi có hỗ trợ; kiểm tra không mất/nhân đôi ID.
-- Đối soát số item đã đọc, đã lọc, bị lỗi, đã commit và phần còn pending theo từng partition.
-- Với tổng tiền, dùng số nguyên/`BigDecimal` và so count/sum theo khóa, không chỉ so tổng toàn cụm.
+- Fixed source snapshot of N items: accept only N uniquely committed items or an explicit uncommitted replayable subset.
+- Inject crashes at multiple points: before write, mid-transaction, after commit, before ack, after ack.
+- Restart with the same `runId`/job instance where supported; confirm zero lost or duplicated IDs.
+- Reconcile read, filtered, errored, committed, and pending counts per partition.
+- For monetary totals, use integers/`BigDecimal` and compare per-key counts/sums, not just cluster-wide grand totals.
 
-### Không dùng một công thức đơn giản cho mọi pipeline
+### No Single Formula Fits Every Pipeline
 
-Ví dụ `accepted = committed + failed + queued` chỉ đúng nếu các tập là rời nhau, mỗi task có đúng một output và mọi trạng thái đã ổn định. Khi một task chứa nhiều item, một phần được filter, một phần commit, hoặc retry làm một item được thử nhiều lần, cần phân biệt:
+For instance, `accepted = committed + failed + queued` holds only if sets are disjoint, each task produces one output, and all states have stabilized. When a task handles multiple items, filters some, commits some, or retries items multiple times, distinguish:
 
-- **Task attempt**: số lần chạy, có thể tăng vì retry.
-- **Business item**: đơn vị đầu vào duy nhất, thường theo `eventId` hoặc `orderId`.
-- **Committed output**: dữ liệu đã ghi bền vững vào sink theo chính sách.
-- **Checkpoint/ack**: xác nhận với nguồn rằng đã xử lý xong tới phạm vi nào.
+- **Task attempts:** execution counts, which rise on retries.
+- **Business items:** unique input units, typically by `eventId` or `orderId`.
+- **Committed output:** data durably persisted to the sink per policy.
+- **Checkpoint/ack:** confirmation to the source indicating completed range.
 
-Đối soát đúng grain và theo `runId`/partition mới giúp kiểm chứng được cả graceful shutdown và crash recovery.
+Reconciling at the right grain and by `runId`/partition proves both graceful shutdown and crash recovery.
 
-## 13. Vận hành theo từng loại pipeline
+## 13. Operations by Pipeline Type
 
-| Hệ thống | Dừng có kiểm soát cần làm | Khi buộc dừng cần gì để phục hồi? |
+| System | What graceful shutdown requires | What hard termination needs to recover |
 | --- | --- | --- |
-| Java `ExecutorService` | Đóng intake → `shutdown()` → `awaitTermination()` → đóng sink | Task ID bền vững, sink idempotent, replay task chưa commit |
-| Spring Batch chunk | Yêu cầu stop job theo cơ chế framework; hoàn tất/rollback chunk và lưu trạng thái | JobRepository/ExecutionContext hợp lệ, writer idempotent, cùng job parameters phù hợp |
-| JDBC/DB writer | Ngừng gửi query mới; commit/rollback giao dịch còn mở, đóng connection | Transaction DB và kiểm tra trạng thái commit; upsert hoặc unique key |
-| HTTP API làm giàu | Ngừng yêu cầu mới; timeout và cho request đang hoạt động hoàn tất | Retry có deadline, idempotency phía dịch vụ nhận |
-| Kafka/stream consumer | Ngừng poll hợp lý, xử lý batch đã nhận, commit offset theo kết quả an toàn | Broker giữ event chưa commit, tracking offset liên tục, sink chống duplicate |
-| Stateful streaming engine | Chốt checkpoint/state theo quy tắc engine, đóng operator/sink | Phục hồi từ checkpoint và replay nguồn; xử lý late event |
-| Hệ thống phân tán | Dừng phân công mới, drain và bàn giao partition/worker | Durable checkpoint, ownership/version, retry chống trùng |
+| Java `ExecutorService` | Close intake → `shutdown()` → `awaitTermination()` → close sink | Durable task IDs, idempotent sink, replay uncommitted tasks |
+| Spring Batch chunks | Request job stop via framework; finish/roll back active chunk and save state | Valid `JobRepository`/`ExecutionContext`, idempotent writer, matching job parameters |
+| JDBC/DB writers | Stop sending new queries; commit/roll back open transactions, close connections | DB transactions and commit verification; upsert or unique keys |
+| HTTP API enrichment | Stop issuing new calls; enforce timeouts and drain active requests | Deadline-bounded retries, receiver-side idempotency |
+| Kafka/stream consumers | Stop polling cleanly, finish polled batch, commit offsets safely | Broker retains uncommitted events, contiguous offset tracking, dedup sink |
+| Stateful streaming engines | Finalize checkpoints/state per engine rules, close operators/sinks | Restore from checkpoints and replay source; handle late events |
+| Distributed systems | Stop assigning new work, drain and hand off partitions/workers | Durable checkpoints, ownership/versions, idempotent retries |
 
-Với **Spring Batch**, “yêu cầu dừng” được điều phối theo cơ chế job/step và thường có tính hợp tác; không giả định mọi reader hay writer sẽ dừng ngay lập tức. Trạng thái job bị dừng, thất bại hoặc bỏ qua vĩnh viễn có ý nghĩa vận hành khác nhau. Đừng tùy tiện đánh dấu job hoàn tất hoặc bỏ qua khi dữ liệu chưa được đối soát.
+In **Spring Batch**, a "stop request" is coordinated at job/step boundaries and is usually cooperative; never assume readers or writers halt instantaneously. Stopped, failed, and abandoned statuses carry distinct operational meanings. Never casually mark a job completed or abandoned before data is reconciled.
 
-Với **streaming**, một tiến trình bị kill không có khả năng “drain hoàn toàn” các sự kiện vô hạn; mục tiêu thực tế là **dừng nhận việc mới, chốt checkpoint nhất quán và để worker khác tiếp quản**, không phải xử lý đến “hết nguồn”.
+In **streaming**, a killed process cannot "fully drain" an unbounded stream; the practical goal is **stop accepting new work, finalize consistent checkpoints, and hand off to another worker**, not processing until "source exhaustion."
 
-## 14. Những lỗi triển khai thường gặp
+## 14. Common Implementation Mistakes
 
-1. **Gọi `shutdown()` rồi lập tức đóng DB pool:** Worker cũ vẫn chạy và không còn connection để ghi.
-2. **Tin `shutdownNow()` giết thread tức thì:** Task không hợp tác vẫn có thể tiếp tục, khiến quy trình dừng quá hạn.
-3. **Ack offset trước khi writer commit:** Crash có thể làm mất dữ liệu mà nguồn không phát lại.
-4. **Không chống ghi trùng khi replay:** Crash sau commit trước ack làm dữ liệu nhân đôi.
-5. **Chỉ xét executor queue:** Bỏ quên tác vụ đang chạy và buffer chưa flush trong writer hoặc broker.
-6. **Bỏ qua timeout DB/API:** Dừng có kiểm soát có thể chờ vô hạn một lời gọi bị treo.
-7. **Chỉ lưu checkpoint trong RAM:** Hard kill làm mất tiến độ hoặc không thể biết phần nào đã hoàn tất.
-8. **Cho shutdown hook làm mọi việc nặng:** Hook không luôn chạy, có thể bị cắt bởi deadline hoặc chờ tài nguyên đã đóng.
-9. **Không kiểm tra container signal/entrypoint:** Ứng dụng không nhận đúng yêu cầu dừng.
-10. **Tự chuyển task chưa chạy sang “thành công”:** Danh sách `shutdownNow()` trả lại chưa được xử lý, phải được tái lập lịch nếu nghiệp vụ yêu cầu.
-11. **Dùng `CompletableFuture.cancel(true)` như bảo đảm ngắt I/O:** Hủy trạng thái future không đồng nghĩa hủy tác vụ/side effect.
-12. **Commit offset lớn nhất đã xong trong xử lý song song:** Có thể bỏ qua offset nhỏ hơn còn chưa hoàn tất.
-13. **Không tính tính đúng khi đổi cấu hình dừng:** Tăng grace period có thể giảm lỗi nhưng không sửa được logic commit/ack sai.
-14. **Chỉ nhìn process exit code:** Không đối soát số item, phiên bản output và trạng thái sink sau restart.
+1. **Calling `shutdown()` then immediately closing the DB pool:** Running workers lose connections mid-write.
+2. **Believing `shutdownNow()` kills threads immediately:** Uncooperative tasks continue, blowing past shutdown deadlines.
+3. **Acking offsets before writer commit:** Crashes lose data with no broker redelivery.
+4. **Skipping sink deduplication on replay:** Crashing between commit and ack doubles data.
+5. **Checking only the executor queue:** Overlooks running tasks and unflushed writer/broker buffers.
+6. **Omitting DB/API timeouts:** Graceful shutdown can hang forever on a stalled call.
+7. **Keeping checkpoints only in RAM:** Hard kills wipe progress or obscure what already finished.
+8. **Putting heavy work in shutdown hooks:** Hooks aren't guaranteed to run, face deadlines, and may find resources already closed.
+9. **Ignoring container signals/entrypoints:** App never receives termination signals.
+10. **Falsely marking unstarted tasks "succeeded":** Tasks returned by `shutdownNow()` never ran and must be rescheduled if required.
+11. **Treating `CompletableFuture.cancel(true)` as an I/O abort guarantee:** Cancelling future state does not guarantee halting underlying tasks/side effects.
+12. **Committing the highest completed offset under parallel execution:** Skips lower unfinished offsets.
+13. **Tuning shutdown without checking correctness:** Raising grace periods reduces noise yet fixes no broken commit/ack logic.
+14. **Looking solely at process exit code:** Skipping reconciliation of item counts, output versions, and sink state after restart.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài 1 — Hai kiểu shutdown:** Chạy `PipelineStopDemo` với `graceful` và `force`. Ghi số accepted, started, finished, interrupted, newWrites và số task chưa bắt đầu. Thử thời gian xử lý 50 ms, 500 ms, 2 giây; giải thích thay đổi.
+**Exercise 1 — Two shutdown modes:** Run `PipelineStopDemo` with `graceful` and `force`. Record accepted, started, finished, interrupted, newWrites, and unstarted tasks. Test processing delays of 50 ms, 500 ms, and 2 seconds; explain how numbers change.
 
-**Bài 2 — Timeout và escalation:** Đổi deadline graceful thành 300 ms. Quan sát khi nào `shutdownNow()` được gọi và vì sao `terminated=true` không đồng nghĩa tất cả 15 item đã được ghi.
+**Exercise 2 — Timeouts and escalation:** Lower the graceful deadline to 300 ms. Observe when `shutdownNow()` triggers and why `terminated=true` does not mean all 15 items were written.
 
-**Bài 3 — Task không đáp ứng interrupt:** Viết một task CPU-bound không kiểm tra cờ interrupt để thấy `shutdownNow()` không ép dừng ngay. Chỉ chạy trong môi trường thực hành có giới hạn thời gian và bảo đảm có cách kết thúc an toàn; sửa task để kiểm tra interrupt định kỳ.
+**Exercise 3 — Uninterruptible task:** Write a CPU-bound task that ignores interrupt flags to see that `shutdownNow()` does not stop it immediately. Run only inside a time-bounded practice harness with safe exit guarantees; then fix the task to poll interrupt status periodically.
 
-**Bài 4 — Nguồn bền vững:** Thay map trong RAM bằng bảng DB có unique key `(tenant_id, event_id)`, kết hợp transaction và checkpoint của nguồn. Mô phỏng dừng tại ba thời điểm: trước commit, sau commit trước ack, sau ack. Đối soát không mất/ghi trùng dữ liệu.
+**Exercise 4 — Durable source:** Replace the in-RAM map with a DB table having unique key `(tenant_id, event_id)`, combining transactions and source checkpoints. Simulate stopping at three points: before commit, after commit before ack, and after ack. Reconcile zero data loss and zero duplicates.
 
-**Bài 5 — Spring Batch:** Thiết kế một job đọc CSV, chuẩn hóa và ghi JDBC theo chunk. Gửi yêu cầu stop khi đang xử lý chunk thứ ba; xác định checkpoint, phần commit và cách restart. Giải thích vì sao xóa job metadata hoặc đổi job parameters tùy tiện có thể làm mất khả năng khôi phục chính xác.
+**Exercise 5 — Spring Batch:** Design a chunked CSV-to-JDBC job. Issue a stop request during chunk 3; identify the checkpoint, committed scope, and restart behavior. Explain why deleting job metadata or arbitrarily altering job parameters breaks clean recovery.
 
-**Bài 6 — Consumer offset song song:** Xử lý ba event offset 10, 11, 12, cố tình để 12 hoàn tất trước 11. Đặt chính sách chỉ commit contiguous prefix và chỉ ra offset an toàn tại mỗi thời điểm.
+**Exercise 6 — Parallel consumer offsets:** Process offsets 10, 11, 12, intentionally finishing 12 before 11. Enforce a contiguous-prefix commit policy and identify the safe commit offset at every step.
 
-**Bài 7 — Dashboard dừng:** Tạo dashboard gồm `shutdown_state`, queue depth, in-flight, pending writes, checkpoint và escalation count. Mô phỏng writer bị treo và đề xuất ngưỡng cảnh báo trước thời điểm hard kill.
+**Exercise 7 — Shutdown dashboard:** Build a dashboard tracking `shutdown_state`, queue depth, in-flight work, pending writes, checkpoints, and escalation counts. Simulate a hung writer and propose alert thresholds ahead of the hard-kill deadline.
 
-**Bài 8 — Rolling deployment:** Thiết kế ngân sách dừng 30 giây, phân bổ thời gian ngừng intake, drain, flush và escalation. Thử nghiệm dưới tải có API chậm và đối soát dữ liệu ở instance mới sau khi instance cũ dừng.
+**Exercise 8 — Rolling deployment:** Design a 30-second shutdown budget allocating time for intake stop, drain, flush, and escalation. Load-test with a slow API and reconcile data on the new instance after the old instance stops.
 
-## Ghi nhớ
+## Takeaways
 
-**Dừng có kiểm soát** là một quy trình bảo toàn trạng thái: **không nhận thêm → xử lý hoặc bàn giao phần đã nhận → commit/checkpoint đúng thứ tự → đóng tài nguyên** trong thời gian cho phép. **`shutdownNow()` và `cancel(true)` chỉ yêu cầu hủy theo cơ chế của Java**, không phải kết thúc tiến trình tức thì; **hard kill** có thể xảy ra mà không chạy bất kỳ dọn dẹp nào.
+**Graceful shutdown** is a state-preserving workflow: **stop intake → finish or hand off accepted work → commit/checkpoint in order → close resources** within budget. **`shutdownNow()` and `cancel(true)` only request cooperative Java cancellation**, not instant process termination; **hard kills** can happen without running any cleanup.
 
-Với **DATA_PROCESSING**, mục tiêu vận hành không phải là “mọi thread đã chết”, mà là **mọi item đã được commit an toàn hoặc còn đường replay rõ ràng**, và kết quả sau restart vẫn khớp các bất biến của pipeline. Thiết kế idempotency, checkpoint bền vững, timeout, quan sát in-flight và đối soát dữ liệu ngay từ đầu mới giúp dừng, triển khai và khôi phục hệ thống đáng tin cậy.
+In **DATA_PROCESSING**, the operational objective is not "every thread died," but rather **"every item is safely committed or retains a clear replay path,"** and post-restart outputs still satisfy pipeline invariants. Designing idempotency, durable checkpoints, timeouts, in-flight observability, and data reconciliation from day one is what makes stopping, deploying, and recovering systems reliable.

@@ -1,77 +1,77 @@
-# Xác nhận trách nhiệm xử lý khi có nhiều nhà cung cấp liên quan
+# Confirming Ownership and Handling Responsibility When Multiple Providers Are Involved
 
-> **Chương:** Sự cố phụ thuộc  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Dependency Incidents  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-**Tình huống mở đầu.** Người dùng không thể hoàn tất thanh toán. Ứng dụng chạy trên cloud provider A, DNS do provider B quản lý, CDN/edge do provider C cung cấp, cổng thanh toán do provider D vận hành và một đối tác tích hợp đứng giữa tổ chức với D. Mỗi bên có dashboard riêng. A thấy compute bình thường; B không ghi nhận DNS outage; C thấy edge response tốt; D nói API Operational; đối tác tích hợp đang điều tra. Trong khi các bên trao đổi về ranh giới dịch vụ, Incident Commander cần quyết định giảm traffic, giữ giao dịch UNKNOWN, cập nhật khách hàng và tổ chức điều tra chung.
+**Opening scenario.** Users cannot complete payments. The app runs on cloud provider A, DNS is managed by provider B, CDN/edge is supplied by provider C, the payment gateway is operated by provider D, and an integration partner sits between your organization and D. Every party watches its own dashboard. A sees normal compute; B reports no DNS outage; C sees clean edge responses; D says the API is Operational; the integration partner is investigating. While teams debate service boundaries, the Incident Commander must decide on traffic throttling, preserving UNKNOWN transactions, updating customers, and organizing a joint investigation.
 
-Trong incident đa nhà cung cấp, câu hỏi “ai chịu trách nhiệm?” có thể mang nhiều nghĩa: **ai chỉ huy ứng phó, ai sở hữu thành phần, ai điều tra, ai phê duyệt thay đổi, ai chịu nghĩa vụ theo hợp đồng và ai chịu trách nhiệm về trải nghiệm cuối cùng của khách hàng**. Nếu không tách các nghĩa này, đội ứng phó dễ rơi vào tranh luận đổ lỗi, gửi yêu cầu trùng lặp hoặc chờ một vendor khác nhận lỗi mới hành động.
+In multi-provider incidents, “who is responsible?” carries several meanings: **who commands the response, who owns each component, who investigates, who approves changes, who bears contractual liability, and who accounts for the customer's end-to-end experience**. Failing to separate these meanings traps teams in blame cycles, duplicate requests, or waiting on another vendor to confess fault before acting.
 
-Nguyên tắc của DEVOPS_INCIDENT_MANAGEMENT là tổ chức sử dụng dịch vụ phải duy trì **quyền chỉ huy và trách nhiệm end-to-end đối với dịch vụ mình cung cấp**, đồng thời xác định rõ trách nhiệm kỹ thuật của từng nhà cung cấp theo bằng chứng và thỏa thuận hiện hành. Phân công công việc giúp phối hợp; nó không tự quyết định lỗi thuộc về ai hay nghĩa vụ pháp lý của bên nào.
+Under DEVOPS_INCIDENT_MANAGEMENT, the consuming organization must retain **incident command and end-to-end accountability for the service it provides**, while establishing each vendor's technical responsibilities from evidence and active agreements. Dividing tasks drives coordination; it never automatically decides fault or legal liability.
 
-**Kết quả học tập:** Sau bài này, người học có thể:
+**Learning outcomes:** After this lesson, learners will be able to:
 
-1. Phân biệt service accountability, component ownership, incident command, technical responsibility và contractual liability.
-2. Vẽ dependency graph có direct, transitive và shared dependencies.
-3. Xác định service owner, IC, technical lead, vendor liaison, workstream lead và approver.
-4. Lập RACI cho hoạt động ứng phó, khôi phục, dữ liệu, truyền thông và hậu kiểm.
-5. Phân biệt vendor trực tiếp, reseller, prime contractor, subprocessor và nhà cung cấp hạ tầng phía sau.
-6. Tổ chức nhiều workstream điều tra song song dưới một Incident Command.
-7. Nối timeline, request IDs, traces, change records và provider evidence giữa các tổ chức.
-8. Đánh giá giả thuyết theo mức độ tin cậy mà không kết luận vượt quá bằng chứng.
-9. Escalate đúng tuyến và yêu cầu từng bên thực hiện hành động có thể kiểm chứng.
-10. Quyết định mitigation theo blast radius, authority, data integrity và risk.
-11. Truyền thông cho khách hàng/stakeholder mà không chuyển trách nhiệm qua lại.
-12. Ghi nhận bài học và action items có owner, deadline, evidence và retest.
+1. Distinguish service accountability, component ownership, incident command, technical responsibility, and contractual liability.
+2. Draw dependency graphs showing direct, transitive, and shared dependencies.
+3. Identify service owners, ICs, technical leads, vendor liaisons, workstream leads, and approvers.
+4. Build RACI matrices across response, recovery, data, communications, and postmortems.
+5. Distinguish direct vendors, resellers, prime contractors, subprocessors, and underlying infrastructure providers.
+6. Run parallel investigation workstreams under one Incident Command.
+7. Join timelines, request IDs, traces, change records, and provider evidence across organizations.
+8. Evaluate hypotheses by confidence levels without concluding beyond evidence.
+9. Escalate via proper routes and ask each party for verifiable checks.
+10. Decide mitigations based on blast radius, authority, data integrity, and risk.
+11. Communicate with customers and stakeholders without shifting blame around.
+12. Capture lessons and owned, dated, evidenced, retested action items.
 
-## 1. “Trách nhiệm” có nhiều lớp
+## 1. “Responsibility” has multiple layers
 
-Trong một incident, cần trả lời riêng các câu hỏi sau:
+In an incident, answer each question separately:
 
-| Lớp trách nhiệm | Câu hỏi | Ví dụ |
+| Responsibility layer | Question | Example |
 | --- | --- | --- |
-| **Service accountability** | Ai chịu trách nhiệm đảm bảo dịch vụ cuối cùng phục vụ khách hàng? | Service Owner của nền tảng checkout |
-| **Incident command** | Ai điều phối ưu tiên, quyết định ứng phó và checkpoint? | Incident Commander nội bộ |
-| **Component ownership** | Ai vận hành thành phần cụ thể? | Cloud provider, DNS provider, PSP |
-| **Technical investigation** | Ai có dữ liệu/quyền để kiểm tra một giả thuyết? | Network lead, vendor engineer, integration team |
-| **Change authority** | Ai có quyền phê duyệt thay đổi ở môi trường nào? | Internal change approver hoặc vendor change owner |
-| **Business/data ownership** | Ai quyết định trạng thái nghiệp vụ, reconciliation và customer remedy? | Payments/Data/Business Owner |
-| **Contractual responsibility** | Nghĩa vụ nào được quy định trong hợp đồng/SLA/DPA? | Procurement/Legal và contract owner xác minh |
-| **Customer communication** | Ai phát hành thông tin chính thức tới khách hàng? | Communications Lead theo phê duyệt nội bộ |
+| **Service accountability** | Who is accountable for delivering the final service to customers? | Checkout platform Service Owner |
+| **Incident command** | Who coordinates priorities, response decisions, and checkpoints? | Internal Incident Commander |
+| **Component ownership** | Who operates the specific component? | Cloud provider, DNS provider, PSP |
+| **Technical investigation** | Who holds data/access to test a hypothesis? | Network lead, vendor engineer, integration team |
+| **Change authority** | Who approves changes in which environment? | Internal change approver or vendor change owner |
+| **Business/data ownership** | Who decides business states, reconciliation, and customer remedies? | Payments/Data/Business Owner |
+| **Contractual responsibility** | What obligations sit in contracts/SLAs/DPAs? | Verified by Procurement/Legal and contract owner |
+| **Customer communication** | Who issues official messages to customers? | Communications Lead under internal approval |
 
-Một người hoặc một tổ chức có thể giữ nhiều vai trò, nhưng không nên mặc định rằng một vai trò bao gồm tất cả các vai trò khác.
+One person or organization may hold several hats, yet never assume holding one role grants all others.
 
-### 1.1. Tổ chức giữ trách nhiệm end-to-end
+### 1.1. The organization retains end-to-end accountability
 
-Khách hàng sử dụng dịch vụ checkout của tổ chức; họ không cần tự điều phối cloud, DNS, CDN, PSP và đối tác tích hợp. Vì vậy tổ chức cần:
+Customers use your checkout service; they do not coordinate cloud, DNS, CDN, PSP, and integration partners themselves. Therefore your organization must:
 
-- Có một Service Owner accountable cho hành trình;
-- Có Incident Commander điều phối incident nội bộ;
-- Chỉ định owner cho từng dependency/workstream;
-- Duy trì phương án giảm thiểu và khôi phục;
-- Theo dõi business outcome, data integrity và truyền thông;
-- Làm việc với vendor theo hợp đồng và bằng chứng.
+- Keep an accountable Service Owner for the journey;
+- Have an Incident Commander coordinating internal response;
+- Assign owners per dependency/workstream;
+- Maintain mitigation and recovery plans;
+- Watch business outcomes, data integrity, and communications;
+- Work with vendors through contracts and evidence.
 
-Việc một thành phần do vendor vận hành không làm mất nhu cầu quản lý tác động end-to-end của tổ chức.
+Outsourcing operation of a component to a vendor never eliminates your need to manage end-to-end customer impact.
 
-### 1.2. Không nhầm accountability với việc nhận lỗi
+### 1.2. Never confuse accountability with blame
 
-Service Owner accountable cho chất lượng dịch vụ không có nghĩa họ gây ra lỗi kỹ thuật. Vendor sở hữu component không tự động có nghĩa họ là nguyên nhân. RACI chỉ định người làm và người quyết định công việc; **không phải kết luận root cause hoặc kết luận pháp lý**.
+A Service Owner accountable for service quality did not necessarily cause a technical bug. A vendor owning a component is not automatically the root cause. RACI assigns who executes and decides tasks; **it is neither a root-cause verdict nor a legal liability ruling**.
 
-## 2. Bốn câu hỏi cần giữ tách biệt
+## 2. Four questions to keep separate
 
-Khi nhiều bên liên quan, hãy ghi bốn câu hỏi trong incident record:
+When multiple parties are involved, record four distinct questions in the incident record:
 
-1. **Ai đang chỉ huy?** Một Incident Commander chịu trách nhiệm điều phối nội bộ.
-2. **Ai đang điều tra phần nào?** Mỗi workstream có technical owner và bằng chứng cần thu thập.
-3. **Ai có quyền thay đổi?** Người có thẩm quyền trong hệ thống/contract tương ứng phê duyệt.
-4. **Điều gì đã được xác nhận về nguyên nhân/nghĩa vụ?** Chỉ ghi theo evidence và quy trình contract/legal.
+1. **Who is commanding?** One Incident Commander leads internal coordination.
+2. **Who is investigating what?** Each workstream has a technical owner and target evidence.
+3. **Who holds change authority?** Authorized owners in each respective system/contract approve changes.
+4. **What is verified on cause/obligations?** Recorded strictly from evidence and contract/legal workflows.
 
-Không chờ câu 4 được giải quyết mới thực hiện câu 1–3.
+Never wait for question 4 to settle before executing questions 1–3.
 
-## 3. Bản đồ phụ thuộc: từ dịch vụ tới các nhà cung cấp
+## 3. Dependency map: from service to providers
 
-Một dependency graph cần thể hiện các thành phần trực tiếp và những nhà cung cấp nằm phía sau:
+A dependency graph must depict direct components alongside providers behind them:
 
 ~~~mermaid
 flowchart TD
@@ -89,93 +89,93 @@ flowchart TD
     EDGE -.-> SHARED
 ~~~
 
-Đây là sơ đồ khái niệm. Dependency thực tế phải được xác minh từ kiến trúc, hợp đồng, cấu hình và telemetry của tổ chức.
+This is a conceptual diagram. Real dependencies must be verified against your organization's architecture, contracts, configs, and telemetry.
 
-### 3.1. Direct dependency
+### 3.1. Direct dependencies
 
-Thành phần mà service gọi hoặc sử dụng trực tiếp, ví dụ checkout gọi integration API hoặc truy vấn DNS resolver.
+Components your service calls or uses directly, such as checkout calling an integration API or querying a DNS resolver.
 
-### 3.2. Transitive dependency
+### 3.2. Transitive dependencies
 
-Thành phần phía sau dependency trực tiếp, ví dụ PSP sử dụng cloud, DNS, identity hoặc acquiring network. Tổ chức có thể không có hợp đồng trực tiếp hoặc quyền truy cập telemetry của những bên này.
+Components behind direct dependencies—for instance, a PSP relying on cloud, DNS, identity, or acquiring networks. Your organization may lack direct contracts or telemetry access into these layers.
 
-### 3.3. Shared dependency
+### 3.3. Shared dependencies
 
-Một dịch vụ dùng chung cho nhiều vendor hoặc nhiều internal services: DNS, certificate authority, identity, cloud region, network egress, KMS, observability hoặc message broker. Shared dependency có thể tạo ra triệu chứng đồng thời ở nhiều nhánh.
+Services shared across multiple vendors or internal apps: DNS, certificate authorities, identity, cloud regions, network egress, KMS, observability, or message brokers. Shared dependencies can trigger concurrent symptoms across multiple branches.
 
-### 3.4. Dependency graph cần có owner và mức độ quan trọng
+### 3.4. Dependency graphs need owners and criticality
 
-Mỗi node nên có:
+Each node should capture:
 
-- Service/component name và environment;
-- Vendor/legal entity hoặc internal owner;
-- Technical contact và support route đã xác minh;
-- Contract/account/service tier reference;
-- Critical journeys và operation types phụ thuộc;
+- Service/component name and environment;
+- Vendor/legal entity or internal owner;
+- Verified technical contacts and support routes;
+- Contract/account/service tier references;
+- Dependent critical journeys and operation types;
 - Region/tenant/account scope;
-- Failure modes và fallback;
-- Data classification và quyền chia sẻ evidence;
-- RTO/RPO/SLO hoặc các cam kết liên quan nếu đã được xác nhận;
-- Last reviewed date và người chịu trách nhiệm cập nhật.
+- Failure modes and fallbacks;
+- Data classification and evidence-sharing rules;
+- Verified RTO/RPO/SLOs or related commitments if confirmed;
+- Last reviewed date and update owner.
 
-Không ghi secret, private key, token hoặc PII vào dependency map.
+Never store secrets, private keys, tokens, or PII inside dependency maps.
 
-## 4. Xác định loại quan hệ với nhà cung cấp
+## 4. Identifying the vendor relationship type
 
-Tên thương mại trong dashboard không phải lúc nào cũng là pháp nhân hoặc bên ký hợp đồng. Xác định đúng quan hệ giúp biết **ai nhận ticket, ai có quyền điều tra và ai có nghĩa vụ theo thỏa thuận**.
+Commercial brand names on dashboards do not always match legal entities or contracting parties. Knowing the exact relationship reveals **who receives tickets, who holds investigation access, and who owes contractual duties**.
 
-| Quan hệ | Vai trò thường gặp | Điều cần làm rõ |
+| Relationship | Common role | What to clarify |
 | --- | --- | --- |
-| **Direct vendor** | Tổ chức ký trực tiếp với nhà cung cấp | Product, account, SLA, support entitlement, data terms |
-| **Reseller** | Bên bán lại dịch vụ của nhà cung cấp khác | Ai vận hành, ai mở case upstream, escalation và nghĩa vụ phản hồi |
-| **Prime contractor / integrator** | Bên cung cấp giải pháp tổng thể và quản lý subcontractors | Single point of contact, subcontractor visibility, flow-down obligations |
-| **Subprocessor** | Bên xử lý dữ liệu thay mặt processor/controller theo thỏa thuận | DPA, notification, security/privacy escalation |
-| **Cloud marketplace service** | Dịch vụ mua qua marketplace nhưng vận hành bởi bên khác | Billing/support boundary và technical support ownership |
-| **Managed service provider** | Bên vận hành thay tổ chức | Ranh giới quyền truy cập, change authority, incident notification |
+| **Direct vendor** | Organization contracts straight with provider | Product, account, SLA, support entitlement, data terms |
+| **Reseller** | Resells another provider's service | Who operates, who opens upstream cases, escalation, response duties |
+| **Prime contractor / integrator** | Delivers integrated solution and manages subcontractors | Single point of contact, subcontractor visibility, flow-down duties |
+| **Subprocessor** | Processes data on behalf of processor/controller under agreement | DPA, notifications, security/privacy escalation |
+| **Cloud marketplace service** | Purchased via marketplace yet operated by a third party | Billing/support boundaries and technical support ownership |
+| **Managed service provider** | Operates systems on the organization's behalf | Access boundaries, change authority, incident notifications |
 
-### 4.1. Reseller không nhất thiết là operator
+### 4.1. Resellers are not necessarily operators
 
-Một reseller có thể là đầu mối hợp đồng nhưng không có quyền xem telemetry chi tiết của upstream provider. Cần hỏi:
+A reseller may handle commercial contracts while lacking deep telemetry access at the upstream provider. Ask:
 
-- Reseller chịu trách nhiệm điều phối case tới upstream hay chỉ chuyển tiếp?
-- Có một case ID xuyên hai hệ thống hay hai case liên kết?
-- Ai cập nhật priority, severity và next checkpoint?
-- Ai có quyền phê duyệt mitigation?
-- Thông tin kỹ thuật nào được phép chuyển qua reseller?
+- Does the reseller coordinate upstream cases or merely forward tickets?
+- Is there one shared case ID across both systems or two linked cases?
+- Who updates priority, severity, and next checkpoints?
+- Who holds authority to approve mitigations?
+- Which technical details may pass through the reseller?
 
-### 4.2. Prime contractor không xóa trách nhiệm của consumer
+### 4.2. Prime contractors do not erase consumer accountability
 
-Prime contractor có thể nhận nghĩa vụ tích hợp nhiều subcontractors, nhưng tổ chức sử dụng vẫn cần quản lý user impact, quyết định nghiệp vụ và thông tin khách hàng theo vai trò của mình. Xác định nghĩa vụ cụ thể bằng hợp đồng đã ký; không suy từ nhãn “prime”.
+A prime contractor may manage multiple subcontractors, yet your organization still owns user impact, business decisions, and customer communications. Determine exact duties from signed contracts—never guess from the label “prime.”
 
-### 4.3. Không tự kết luận liability
+### 4.3. Never self-determine legal liability
 
-Việc xác định vi phạm SLA, bồi thường, indemnity, data breach notification hoặc trách nhiệm pháp lý thuộc quy trình hợp đồng/pháp lý. Incident bridge tập trung facts, containment, recovery và bảo toàn evidence; Legal/Procurement đánh giá nghĩa vụ theo tài liệu có hiệu lực.
+Assessing SLA breaches, credits, indemnities, data-breach notifications, or legal liability belongs to contract/legal workflows. Incident bridges focus on facts, containment, recovery, and evidence preservation; Legal/Procurement interpret obligations under active contracts.
 
-## 5. Ownership map cho một dịch vụ đa vendor
+## 5. Ownership map for a multi-vendor service
 
-Trước incident, Service Owner nên duy trì bảng ownership:
+Ahead of incidents, Service Owners should maintain an ownership table:
 
-| Thành phần | Operator | Internal owner | Support route | Thay đổi do ai duyệt? |
+| Component | Operator | Internal owner | Support route | Who approves changes? |
 | --- | --- | --- | --- | --- |
-| Checkout application | Tổ chức | Checkout Service Owner | Internal on-call | Internal change authority |
-| Cloud compute/network | Vendor A hoặc managed provider | Platform Owner | Contract support route | Vendor và internal approver theo phạm vi |
-| DNS | Vendor B | Network/DNS Owner | DNS support | DNS owner/vendor theo quyền |
-| CDN/WAF | Vendor C | Edge Security Owner | Edge support | Security/Edge owner và vendor |
-| Payment integration | Partner | Payments Integration Owner | Partner support | Internal payments approver/partner theo contract |
-| PSP | Vendor D | Payments Vendor Owner | PSP support | PSP trong platform; internal owner cho client/routing |
-| Payment ledger | Tổ chức | Data/Payments Owner | Internal on-call | Internal data/change authority |
+| Checkout application | Organization | Checkout Service Owner | Internal on-call | Internal change authority |
+| Cloud compute/network | Vendor A or managed provider | Platform Owner | Contract support route | Vendor and internal approver per scope |
+| DNS | Vendor B | Network/DNS Owner | DNS support | DNS owner/vendor per rights |
+| CDN/WAF | Vendor C | Edge Security Owner | Edge support | Security/Edge owner and vendor |
+| Payment integration | Partner | Payments Integration Owner | Partner support | Internal payments approver/partner per contract |
+| PSP | Vendor D | Payments Vendor Owner | PSP support | PSP on platform; internal owner for client/routing |
+| Payment ledger | Organization | Data/Payments Owner | Internal on-call | Internal data/change authority |
 
-Bảng này là ví dụ; phải thay bằng ownership thực tế. **Operator** và **internal accountable owner** có thể khác nhau.
+This table is illustrative; populate with real ownership. **Operator** and **internal accountable owner** are frequently different.
 
-### 5.1. Mỗi node cần một primary và alternate
+### 5.1. Every node needs a primary and alternate
 
-Ghi primary owner, backup, after-hours route, support tier và người có quyền quyết định. Không để một vendor contact cá nhân là con đường duy nhất trong incident.
+Record primary owners, backups, after-hours routes, support tiers, and decision authorities. Never let one personal vendor contact act as a single point of failure during incidents.
 
-### 5.2. Ownership cần được kiểm chứng định kỳ
+### 5.2. Verify ownership periodically
 
-Contact, service tier, reseller relationship, account mapping và escalation route thay đổi theo thời gian. Service Owner hoặc Vendor Manager cần có lịch review và bằng chứng xác nhận; không dùng email cũ không rõ hiệu lực làm nguồn chính.
+Contacts, tiers, reseller agreements, account mappings, and escalation routes drift over time. Service Owners or Vendor Managers should schedule periodic reviews with confirmation records—never trust old unverified emails as primary routes.
 
-## 6. Incident Command khi nhiều vendor cùng tham gia
+## 6. Incident Command when multiple vendors participate
 
 ~~~mermaid
 flowchart TD
@@ -202,142 +202,142 @@ flowchart TD
     VD --> VL
 ~~~
 
-### 6.1. Một Incident Commander nội bộ
+### 6.1. One internal Incident Commander
 
-IC điều phối:
+The IC coordinates:
 
-- Severity và customer/business impact;
-- Mục tiêu ứng phó và recovery;
-- Thứ tự ưu tiên và nguồn lực;
-- Quyết định HOLD/ABORT/mitigation trong phạm vi thẩm quyền;
-- Nhịp cập nhật và escalation;
-- Handoff và incident closeout.
+- Severity and customer/business impact;
+- Response and recovery goals;
+- Priorities and resource allocation;
+- HOLD/ABORT/mitigation decisions within authority;
+- Update cadence and escalations;
+- Handoffs and incident closeout.
 
-Mỗi vendor có thể có incident manager riêng. Họ điều phối tổ chức của họ; IC nội bộ vẫn giữ command đối với incident của dịch vụ mình.
+Each vendor may run its own incident manager for their teams; your internal IC still commands your service's incident.
 
-### 6.2. Technical Lead điều phối giả thuyết kỹ thuật
+### 6.2. Technical Lead coordinates technical hypotheses
 
-Technical Lead xác định các workstream, bằng chứng cần thu, quan hệ giữa các dependency và thứ tự kiểm tra. Không để mỗi vendor tự đưa ra giả thuyết độc lập mà không nối vào timeline chung.
+Technical Lead defines workstreams, required evidence, cross-dependency links, and check sequences. Prevent vendors from pursuing disconnected hypotheses unlinked to the shared timeline.
 
-### 6.3. Vendor Liaison giữ một bức tranh support
+### 6.3. Vendor Liaison maintains one support picture
 
 Vendor Liaison:
 
-- Duy trì danh sách case IDs và priority;
-- Xác minh đúng support route và owner;
-- Gửi evidence đã được duyệt;
-- Theo dõi câu hỏi, action, ETA/checkpoint;
-- Tổng hợp vendor updates vào incident record;
-- Escalate theo contract/support tier.
+- Tracks case IDs and priorities;
+- Verifies support routes and owners;
+- Transmits approved evidence packs;
+- Tracks open questions, actions, ETAs/checkpoints;
+- Synthesizes vendor updates into the incident record;
+- Escalates per contracts/support tiers.
 
-### 6.4. Data/Business Lead bảo vệ trạng thái nghiệp vụ
+### 6.4. Data/Business Lead protects business states
 
-Đặc biệt với payment, booking, inventory và messaging, cần một owner theo dõi pending/UNKNOWN, duplicate, ordering, callback và reconciliation. Vendor technical recovery không tự giải quyết mọi business state.
+Especially for payments, bookings, inventory, and messaging, assign an owner tracking pending/UNKNOWNs, duplicates, ordering, callbacks, and reconciliation. Vendor technical recovery rarely resolves all business states on its own.
 
-## 7. RACI cho hoạt động đa vendor
+## 7. RACI for multi-vendor operations
 
-RACI giúp xác định ai **Responsible** (thực hiện), **Accountable** (chịu trách nhiệm cuối cho hoạt động), **Consulted** (được tham vấn) và **Informed** (được thông báo).
+RACI clarifies who is **Responsible** (executes), **Accountable** (holds final accountability), **Consulted**, and **Informed**.
 
-Quy tắc sử dụng:
+Usage rules:
 
-- Mỗi hoạt động nên có một Accountable nội bộ rõ ràng;
-- Có thể có nhiều Responsible nếu workstream chia việc;
-- Consulted phải được mời đúng lúc để tránh quyết định thiếu dữ liệu;
-- Informed nhận cập nhật theo cadence;
-- RACI là mô hình điều phối nội bộ, không sửa đổi hợp đồng vendor.
+- Each activity needs one clear internal Accountable;
+- Multiple parties can be Responsible across split workstreams;
+- Consulted parties join on time to prevent under-informed choices;
+- Informed parties receive updates on cadence;
+- RACI is an internal coordination model—it never alters vendor contracts.
 
-### 7.1. RACI mẫu
+### 7.1. Sample RACI
 
-| Hoạt động | IC | Technical Lead | Vendor Liaison | Service/Data Owner | Security/Legal | Vendor engineer |
+| Activity | IC | Technical Lead | Vendor Liaison | Service/Data Owner | Security/Legal | Vendor engineer |
 | --- | --- | --- | --- | --- | --- | --- |
-| Khai báo incident/severity nội bộ | A | R | I | C | I | I |
-| Vẽ dependency/workstream | A | R | C | C | I | C |
-| Thu thập internal evidence | I | A/R | C | R | C | I |
-| Gửi evidence cho vendor | I | C | A/R | C | C | I |
-| Điều tra component vendor | I | C | R phối hợp | I | I | A/R phía vendor |
-| Mitigation kỹ thuật nội bộ | A theo policy | R | C | C | C | I |
-| Quyết định trạng thái nghiệp vụ/dữ liệu | I | C | C | A/R | C | C nếu cần |
-| Thay đổi trên platform vendor | I | C | R phối hợp | I | I | A/R phía vendor |
-| Reconciliation nghiệp vụ | I | C | C | A/R | C | C nếu cần |
-| Phát hành thông tin khách hàng | A theo policy | C | C | C | C | I |
-| Đánh giá SLA/contract claim | I | C | C | C | A/R | C |
-| Postmortem nội bộ | A | R | R | R | C | C |
+| Declare internal incident/severity | A | R | I | C | I | I |
+| Map dependencies/workstreams | A | R | C | C | I | C |
+| Gather internal evidence | I | A/R | C | R | C | I |
+| Send evidence to vendor | I | C | A/R | C | C | I |
+| Investigate vendor component | I | C | R coordinating | I | I | A/R vendor-side |
+| Internal technical mitigation | A per policy | R | C | C | C | I |
+| Decide business/data state | I | C | C | A/R | C | C if needed |
+| Change on vendor platform | I | C | R coordinating | I | I | A/R vendor-side |
+| Business reconciliation | I | C | C | A/R | C | C if needed |
+| Publish customer communications | A per policy | C | C | C | C | I |
+| Assess SLA/contract claims | I | C | C | C | A/R | C |
+| Internal postmortem | A | R | R | R | C | C |
 
-Ký hiệu “A/R phía vendor” chỉ nói về hoạt động trong phạm vi vendor; nó không thay thế Accountable nội bộ cho customer outcome. Điều chỉnh bảng theo cơ cấu và thẩm quyền thật.
+“A/R vendor-side” covers work strictly within the vendor's boundary; it never replaces internal Accountability for customer outcomes. Tailor the table to real organizational structure and authorities.
 
-### 7.2. RACI không đủ cho mọi quyết định
+### 7.2. RACI is insufficient for every decision
 
-Các quyết định liên quan tiền, dữ liệu, bảo mật, pháp lý hoặc an toàn có thể cần approval matrix riêng. Không dùng RACI để trao quyền thay đổi production cho người không có quyền.
+Decisions touching money, data, security, legal, or safety may need separate approval matrices. Never use RACI to grant production change rights to unauthorized personnel.
 
-## 8. Chia workstream theo failure domain
+## 8. Splitting workstreams by failure domain
 
-Khi có nhiều vendor, chia workstream theo **ranh giới kỹ thuật và bằng chứng có thể thu**, không nhất thiết một workstream cho mỗi công ty.
+Across many vendors, split workstreams by **technical boundaries and gatherable evidence**, not automatically one workstream per company.
 
-| Workstream | Câu hỏi chính | Evidence | Lead nội bộ |
+| Workstream | Core questions | Evidence | Internal lead |
 | --- | --- | --- | --- |
-| Client/application | Request có được tạo đúng, deadline/retry thế nào? | App logs, traces, release/config | Service team |
-| Cloud/network | Compute, NAT, egress, route, LB có lỗi? | Flow logs, connection metrics, cloud events | Platform/Network |
-| DNS | Resolver/record/cache có đúng? | Query logs, TTL, resolution timings | DNS owner |
-| CDN/WAF | Edge, POP, TLS, cache, WAF có ảnh hưởng? | Edge request IDs, POP metrics, policy events | Edge/Security |
-| Integration partner | Mapping, retry, queue, transformation có lỗi? | Partner case, correlation IDs, delivery logs | Integration owner |
-| PSP/payment | Request receipt, quota, processing/final state? | Provider request refs, portal, status lookup | Payments owner |
-| Data/ledger | Commit, duplicate, pending, reconciliation? | Ledger, DB logs, transaction state | Data owner |
-| Customer impact | Journey, cohort, support contacts? | SLI, RUM, CS cases | Service/Comms |
+| Client/application | Were requests formed properly; how do deadlines/retries behave? | App logs, traces, releases/configs | Service team |
+| Cloud/network | Are compute, NAT, egress, routes, or LBs failing? | Flow logs, socket metrics, cloud events | Platform/Network |
+| DNS | Are resolvers/records/caches right? | Query logs, TTLs, resolution timings | DNS owner |
+| CDN/WAF | Are edge, POPs, TLS, caches, or WAFs impacting flow? | Edge request IDs, POP metrics, policy events | Edge/Security |
+| Integration partner | Are mapping, retries, queues, or transforms broken? | Partner case, correlation IDs, delivery logs | Integration owner |
+| PSP/payment | Receipt, quotas, processing/final state? | Provider request refs, portal, status lookups | Payments owner |
+| Data/ledger | Commits, duplicates, pending states, reconciliation? | Ledger, DB logs, transaction states | Data owner |
+| Customer impact | Journeys, cohorts, support contacts? | SLIs, RUM, CS cases | Service/Comms |
 
-### 8.1. Workstream cần câu hỏi và output
+### 8.1. Workstreams need explicit questions and outputs
 
-Mỗi workstream phải nêu:
+Every workstream must state:
 
-- Hypothesis đang kiểm tra;
-- Evidence cần thu;
-- Nguồn và giới hạn;
+- Hypothesis under test;
+- Evidence to gather;
+- Sources and limitations;
 - Owner/backup;
-- Thời điểm checkpoint;
-- Kết quả: confirmed, ruled out trong phạm vi, consistent with hoặc unknown;
-- Action/decision cần IC.
+- Checkpoint time;
+- Finding: confirmed, ruled out within scope, consistent with, or unknown;
+- Action/decision requested from IC.
 
-### 8.2. Tránh chia cắt evidence
+### 8.2. Avoid fragmented evidence
 
-Mỗi team có thể dùng dashboard riêng nhưng Scribe cần giữ một canonical timeline và evidence index. Khi hai bên có timestamp khác nhau, ghi timezone, clock source và clock skew.
+Teams may inspect separate dashboards, yet the Scribe maintains one canonical timeline and evidence index. When parties use differing timestamps, log timezones, clock sources, and skew.
 
-## 9. Phân biệt triệu chứng, failure domain và nguyên nhân
+## 9. Separating symptoms, failure domains, and causes
 
-Một triệu chứng có thể xuất hiện ở nhiều lớp. Ví dụ HTTP 504 có thể do client deadline, gateway, CDN, integration partner, provider edge hoặc upstream processing. Không gán owner chỉ từ mã lỗi.
+One symptom can appear across many layers. HTTP 504 can come from client deadlines, gateways, CDNs, integration partners, provider edges, or upstream processing. Never assign ownership off an error code alone.
 
-### 9.1. Phân loại theo pha
+### 9.1. Classification by phase
 
-| Pha | Ví dụ triệu chứng | Nhóm có thể điều tra |
+| Phase | Symptom examples | Teams able to investigate |
 | --- | --- | --- |
-| User/client | Timeout, UI retry, request không được tạo | Product/client team |
-| DNS | NXDOMAIN, SERVFAIL, resolve chậm | DNS/network owner, resolver provider |
-| Connect/TLS | SYN timeout, reset, handshake/cert error | Network, edge, cloud, certificate owner |
-| Edge/WAF | 403/429/5xx, cache miss, POP latency | CDN/WAF vendor và internal security |
-| Gateway/integration | 502/504, transformation, retry, mapping | Platform/integration partner |
-| Provider ingress | Request không xuất hiện hoặc bị rate limit | Vendor/provider support |
-| Provider processing | Queue/processing delay, internal error | Vendor engineering |
-| Response path | Provider xử lý xong nhưng response mất/chậm | Network/edge/client/vendor |
-| Persistence/business | Provider success nhưng ledger/order pending | Internal data/service owner và provider status query |
-| Callback/event | Webhook không đến, duplicate, out-of-order | Provider, partner, broker, consumer |
+| User/client | Timeouts, UI retries, requests never issued | Product/client team |
+| DNS | NXDOMAIN, SERVFAIL, slow resolution | DNS/network owner, resolver provider |
+| Connect/TLS | SYN timeouts, resets, handshake/cert errors | Network, edge, cloud, certificate owner |
+| Edge/WAF | 403/429/5xx, cache misses, POP latency | CDN/WAF vendor and internal security |
+| Gateway/integration | 502/504, transforms, retries, mapping | Platform/integration partner |
+| Provider ingress | Requests missing or rate-limited | Vendor/provider support |
+| Provider processing | Queue/processing lag, internal errors | Vendor engineering |
+| Response path | Provider finished yet reply lost/slow | Network/edge/client/vendor |
+| Persistence/business | Provider succeeded while ledger/order stayed pending | Internal data/service owner and provider queries |
+| Callback/event | Missing, duplicate, out-of-order webhooks | Provider, partner, broker, consumer |
 
-### 9.2. Một lỗi có thể có nhiều contributing factors
+### 9.2. One failure often involves multiple contributing factors
 
-Ví dụ provider latency tăng là trigger; client có nested retries làm tải tăng; pool nhỏ làm pool wait; thiếu idempotency làm reconciliation khó; alert chỉ theo availability phát hiện muộn. Không nhất thiết có một nguyên nhân duy nhất.
+For example: rising provider latency triggers; nested client retries multiply load; small pools cause pool waits; missing idempotency complicates reconciliation; availability-only alerts detect late. There is rarely one isolated culprit.
 
-### 9.3. Dùng giả thuyết cạnh tranh
+### 9.3. Use competing hypotheses
 
-Đặt nhiều giả thuyết có thể kiểm tra:
+Formulate multiple testable hypotheses:
 
-- H1: DNS resolver trả endpoint cũ;
-- H2: CDN POP A làm reset kết nối;
-- H3: Integration partner retry khuếch đại;
-- H4: PSP throttling theo merchant account;
-- H5: Ledger DB chậm làm response deadline vượt hạn.
+- H1: DNS resolver returns stale endpoint;
+- H2: CDN POP A resets connections;
+- H3: Integration partner retries amplify traffic;
+- H4: PSP throttles by merchant account;
+- H5: Ledger DB slows, blowing response deadlines.
 
-Mỗi giả thuyết có evidence ủng hộ, evidence phản bác, confidence, owner và phép kiểm tra kế tiếp. Không chọn H4 chỉ vì PSP là vendor nổi tiếng nhất trong flow.
+Each hypothesis tracks supporting evidence, refuting evidence, confidence, owner, and next check. Never fixate on H4 simply because PSP is the most prominent vendor in the chain.
 
-## 10. Evidence liên tổ chức và correlation
+## 10. Cross-organization evidence and correlation
 
-Muốn các bên cùng điều tra, cần nối identifiers ở mỗi boundary:
+To investigate jointly, link identifiers across every boundary:
 
 ~~~mermaid
 sequenceDiagram
@@ -357,165 +357,165 @@ sequenceDiagram
     Note over S,L: Operation may remain UNKNOWN until reconciliation
 ~~~
 
-IDs trong sơ đồ chỉ là ví dụ. Trong hệ thống thật, một request có thể sinh nhiều attempts và mỗi tầng có ID riêng.
+IDs in this diagram are examples. Real systems may generate multiple attempts per request, each layer minting its own ID.
 
-### 10.1. Mapping tối thiểu
+### 10.1. Minimum mapping
 
 | Internal operation | Attempt | Trace/span | Edge reference | Partner reference | Provider reference | Business state |
 | --- | --- | --- | --- | --- | --- | --- |
-| op-123 | 1 | trace-1/span-4 | edge-77 | int-88 | psp-99 | UNKNOWN |
-| op-123 | 2 | trace-2/span-2 | edge-82 | int-91 | psp-105 | AUTHORIZED |
+| `op-123` | 1 | `trace-1/span-4` | `edge-77` | `int-88` | `psp-99` | UNKNOWN |
+| `op-123` | 2 | `trace-2/span-2` | `edge-82` | `int-91` | `psp-105` | AUTHORIZED |
 
-Giữ mapping trong incident evidence có phân quyền. Không dùng email, số thẻ, token hoặc payload đầy đủ làm correlation key nếu có thể dùng opaque ID.
+Keep mappings in access-controlled incident records. Never use emails, card numbers, tokens, or raw payloads as correlation keys when opaque IDs work.
 
-### 10.2. Timestamp thống nhất
+### 10.2. Unified timestamps
 
-Mỗi evidence record cần:
+Every evidence record needs:
 
 - Event timestamp;
 - Source timezone/offset;
 - Ingest/retrieval timestamp;
-- Clock source và độ chính xác nếu biết;
+- Clock source and precision if known;
 - Time window;
-- Sample count và aggregation method.
+- Sample count and aggregation method.
 
-Không so sánh timestamp của hai vendor như thứ tự nhân quả nếu chưa đánh giá clock skew và pipeline delay.
+Never compare two vendors' timestamps to infer causal order without checking clock skew and pipeline lag.
 
-### 10.3. Request không có provider reference
+### 10.3. Requests missing a provider reference
 
-Nếu client timeout trước khi nhận response, provider reference có thể không tồn tại ở consumer. Ghi NOT_RECEIVED hoặc UNKNOWN, lưu internal correlation/attempt ID và yêu cầu partner/vendor tra cứu bằng trường đã thỏa thuận. Không tự sinh ID giả.
+If the client timed out before any reply, the consumer holds no provider reference. Record `NOT_RECEIVED` or `UNKNOWN`, store internal correlation/attempt IDs, and ask the partner/vendor to trace via agreed fields. Never fabricate IDs.
 
-### 10.4. Evidence có thể chia sẻ
+### 10.4. Shareable evidence tiers
 
-Tách:
+Separate:
 
-- Evidence nội bộ đầy đủ, có quyền truy cập;
-- Evidence đã redaction cho vendor;
-- Evidence tổng hợp cho stakeholder;
-- Evidence giữ riêng cho Security/Legal khi cần.
+- Full internal evidence (restricted access);
+- Redacted evidence for vendors;
+- Aggregated evidence for stakeholders;
+- Restricted evidence held for Security/Legal if needed.
 
-Không forward toàn bộ ticket của vendor A cho vendor B nếu chứa account data, confidential information hoặc thông tin không được phép chia sẻ. Tạo bản evidence chung tối thiểu và duyệt theo policy.
+Never forward vendor A's raw ticket straight to vendor B if it contains account data, confidential terms, or unapproved info. Assemble a minimal shared pack approved per policy.
 
-## 11. Timeline chung và decision log
+## 11. Shared timeline and decision log
 
-Scribe duy trì một timeline duy nhất cho incident nội bộ, đồng thời giữ liên kết tới các vendor case IDs.
+Scribe maintains one unified internal timeline linked to every vendor case ID.
 
-### 11.1. Timeline mẫu
+### 11.1. Sample timeline
 
-| Thời điểm UTC | Sự kiện | Nguồn | Scope | Confidence |
+| Time UTC | Event | Source | Scope | Confidence |
 | --- | --- | --- | --- | --- |
-| 02:00 | Timely checkout completion giảm | Internal SLI | Region A / prepaid | Confirmed |
-| 02:03 | TLS reset tăng ở edge | Edge telemetry | POP A | Observed |
-| 02:05 | PSP latency p99 tăng | Payment adapter trace | Merchant M1 | Observed |
-| 02:08 | Vendor C mở incident notice | Status page | Edge component | Confirmed notice |
-| 02:11 | Partner mở upstream case với PSP | Partner support | Account M1 | Confirmed by partner |
-| 02:17 | Cloud A xác nhận egress telemetry bình thường | Vendor support | Cloud region A | Scope-limited |
-| 02:22 | Internal rate cap giảm retry pressure | Change log | Payment adapter | Confirmed |
+| 02:00 | Timely checkout completion fell | Internal SLI | Region A / prepaid | Confirmed |
+| 02:03 | TLS resets rose at edge | Edge telemetry | POP A | Observed |
+| 02:05 | PSP p99 latency climbed | Payment adapter traces | Merchant M1 | Observed |
+| 02:08 | Vendor C posted incident notice | Status page | Edge component | Confirmed notice |
+| 02:11 | Partner opened upstream case with PSP | Partner support | Account M1 | Confirmed by partner |
+| 02:17 | Cloud A confirmed normal egress metrics | Vendor support | Cloud region A | Scope-limited |
+| 02:22 | Internal rate cap curbed retry pressure | Change log | Payment adapter | Confirmed |
 
-Các mốc chỉ minh họa. Ghi rõ event time, retrieved time và timezone thật.
+Timings are illustrative. Record actual event times, retrieval times, and timezones.
 
 ### 11.2. Decision log
 
-| Decision ID | Quyết định | Accountable/approver | Operator | Stop condition |
+| Decision ID | Decision | Accountable/approver | Operator | Stop condition |
 | --- | --- | --- | --- | --- |
-| DEC-01 | Giới hạn traffic qua integration partner | IC/Payments approver theo policy | Payments on-call | Data integrity risk |
-| DEC-02 | Không failover operation UNKNOWN sang PSP khác | Data/Business Owner | Payment service | Chỉ đổi khi reconciliation xác nhận |
-| DEC-03 | Yêu cầu CDN vendor tra edge references | IC giao Vendor Liaison | Vendor Liaison | Escalate nếu không có owner |
-| DEC-04 | Cập nhật khách hàng về payment pending | Communications approver | CS/Comms | Cập nhật khi trạng thái đổi |
+| DEC-01 | Cap traffic through integration partner | IC/Payments approver per policy | Payments on-call | Data integrity risk |
+| DEC-02 | Do not fail over UNKNOWN ops to alternate PSP | Data/Business Owner | Payment service | Switch only after reconciliation |
+| DEC-03 | Ask CDN vendor to trace edge references | IC via Vendor Liaison | Vendor Liaison | Escalate if unowned |
+| DEC-04 | Update customers on pending payments | Communications approver | CS/Comms | Update when status changes |
 
-Ghi lý do, evidence, alternatives, scope, expiry/review time và liên kết change/case. Không chỉ ghi “đã thống nhất trên bridge”.
+Record rationale, evidence, alternatives, scope, expiry/review times, and linked change/case IDs—never merely “agreed on call.”
 
-## 12. Xử lý khi các vendor đổ lỗi cho nhau
+## 12. Handling vendor finger-pointing
 
-Đây là tình huống thường gặp khi boundary metrics không cùng định nghĩa.
+Finger-pointing happens often when boundary metrics use mismatched definitions.
 
-### 12.1. Ví dụ tranh luận
+### 12.1. Classic dispute example
 
-- CDN nói request đã được forward tới origin;
-- Integration partner nói không thấy request ở ingress;
-- PSP nói API Operational và không thấy global outage;
-- Cloud provider nói network metrics không có lỗi.
+- CDN says requests forwarded cleanly to origin;
+- Integration partner says zero requests arrived at ingress;
+- PSP says API is Operational with no global outage;
+- Cloud provider says network metrics show zero errors.
 
-Các phát biểu có thể cùng đúng nếu mỗi bên quan sát một đoạn khác nhau hoặc scope khác nhau.
+All four claims can be simultaneously true if each party measures a different hop or scope.
 
-### 12.2. Đưa tranh luận về một phép kiểm tra chung
+### 12.2. Turning disputes into a joint check
 
-1. Chọn 3–10 request references đại diện cho từng pattern;
-2. Đồng bộ time window và timezone;
-3. Ghi ID do từng boundary tạo;
-4. Xác định request được gửi/nhận ở đâu;
-5. So sánh status, bytes, timing và error origin;
-6. Xác minh account/region/endpoint;
-7. Ghi phần không quan sát được ở mỗi bên;
-8. Chốt owner kiểm tra tiếp theo và checkpoint.
+1. Pick 3–10 representative request references per failure pattern;
+2. Align time windows and timezones;
+3. List IDs minted at each boundary;
+4. Confirm where requests were sent vs. received;
+5. Compare statuses, bytes, timings, and error origins;
+6. Verify exact accounts/regions/endpoints;
+7. Explicitly note each side's blind spots;
+8. Lock next check owners and checkpoints.
 
-### 12.3. Không yêu cầu một bên “nhận lỗi” trong bridge
+### 12.3. Never demand confessions on a bridge
 
-Yêu cầu xác nhận điều họ quan sát được, log/request cụ thể, scope và hành động. Tránh ngôn ngữ buộc tội. Mục tiêu của bridge là khôi phục dịch vụ và bảo toàn bằng chứng; attribution/contract assessment được thực hiện theo quy trình sau đó.
+Ask what each party observes, exact logs/requests, scope, and actions. Avoid accusatory language. Bridges exist to restore service and preserve evidence; liability and contract enforcement run through post-incident workflows.
 
-### 12.4. Khi không thể nối telemetry
+### 12.4. When telemetry cannot be joined
 
-Có thể vendor không lưu request ID, retention đã hết hoặc không cung cấp dữ liệu vì privacy/contract. Ghi giới hạn này. Tìm nguồn thay thế như gateway logs, partner mapping, synthetic test hoặc business ledger; không biến “không có log” thành “request không xảy ra”.
+A vendor may not log request IDs, retention may have expired, or privacy/contracts may block raw log sharing. Document the limitation. Use alternate sources—gateway logs, partner mappings, synthetic tests, or business ledgers—and never equate “missing logs” with “requests never occurred.”
 
-## 13. Confidence và cách ghi nhận attribution
+## 13. Confidence levels and attribution wording
 
-Một mô hình đơn giản giúp phân biệt mức độ chắc chắn:
+A simple scale distinguishes levels of certainty:
 
-| Mức | Ý nghĩa | Ví dụ cách viết |
+| Level | Meaning | Example phrasing |
 | --- | --- | --- |
-| **Confirmed** | Có bằng chứng trực tiếp, scope và thời gian rõ | Provider reference P được vendor xác nhận đã nhận và trả 429 |
-| **High confidence** | Nhiều nguồn độc lập phù hợp, ít giả thuyết thay thế | Edge reset và request failure khớp ở cùng POP/window |
-| **Credible** | Có evidence phù hợp nhưng còn khoảng trống | Partner retry có thể khuếch đại provider latency |
-| **Investigating** | Chưa đủ evidence | Chưa xác định request mất ở edge hay partner |
-| **Ruled out within scope** | Một giả thuyết không phù hợp với phạm vi đã kiểm tra | DNS lookup đúng ở resolver A trong window X |
-| **Unknown** | Không đủ telemetry/quyền truy cập | Không có provider request reference |
+| **Confirmed** | Direct evidence with clear scope and time | Provider ref P confirmed received and returned 429 by vendor |
+| **High confidence** | Multiple independent sources align, few alternatives | Edge resets and request failures match exact POP/window |
+| **Credible** | Consistent evidence yet gaps remain | Partner retries likely amplified provider latency |
+| **Investigating** | Insufficient evidence yet | Unclear whether requests dropped at edge or partner |
+| **Ruled out within scope** | Disproved within tested bounds | DNS lookups succeeded on resolver A in window X |
+| **Unknown** | Insufficient telemetry/access | Missing provider request references |
 
-### 13.1. “Ruled out” luôn có phạm vi
+### 13.1. “Ruled out” is always scoped
 
-Viết “DNS không phải nguyên nhân” quá rộng. Viết “không thấy DNS resolution failure ở resolver A, region B, trong cửa sổ 02:00–02:15 UTC; resolver khác chưa kiểm tra” là có thể kiểm chứng.
+Saying “DNS is not the cause” is too broad. Saying “no DNS resolution failures seen on resolver A, region B, 02:00–02:15 UTC; other resolvers unchecked” is verifiable.
 
-### 13.2. Tách trigger, amplifier và recovery gap
+### 13.2. Separate triggers, amplifiers, and recovery gaps
 
-- **Trigger:** sự kiện khởi phát, ví dụ PSP latency tăng;
-- **Amplifier:** yếu tố khuếch đại, ví dụ nested retry, pool saturation;
-- **Latent weakness:** thiếu idempotency, dependency map hoặc observability;
-- **Recovery gap:** thiếu quyền escalation, runbook hoặc backlog ownership.
+- **Trigger:** initiating event, e.g., PSP latency spike;
+- **Amplifier:** magnifying factor, e.g., nested retries, pool saturation;
+- **Latent weakness:** missing idempotency, dependency maps, or observability;
+- **Recovery gap:** missing escalation authority, runbooks, or backlog owners.
 
-Một incident có thể có nhiều yếu tố ở nhiều tổ chức. Postmortem nên phân tích hệ thống và điều kiện, không gắn nhãn “vendor fault” cho toàn bộ câu chuyện nếu chưa đủ bằng chứng.
+One incident often spans contributing factors across multiple organizations. Postmortems must examine systems and conditions rather than slapping “vendor fault” across everything prematurely.
 
-## 14. Vai trò và hành động trong multi-vendor bridge
+## 14. Roles and actions in a multi-vendor bridge
 
 ### 14.1. Agenda
 
-1. IC nội bộ tóm tắt severity, customer impact và mục tiêu.
-2. Scribe nêu timeline và các mốc đã xác minh.
-3. Technical Lead trình bày dependency graph và giả thuyết cạnh tranh.
-4. Mỗi vendor xác nhận component/scope/request IDs mà họ quan sát được.
-5. Workstream leads báo evidence, unknowns và next test.
-6. Data/Business Owner nêu pending/UNKNOWN/duplicate risk.
-7. IC giao mitigation và escalation theo thẩm quyền.
-8. Chốt owner, decision, checkpoint và kênh cập nhật.
+1. Internal IC states severity, customer impact, and goals.
+2. Scribe reads timeline and confirmed milestones.
+3. Technical Lead presents dependency graph and competing hypotheses.
+4. Each vendor confirms observed components/scope/request IDs.
+5. Workstream leads report evidence, unknowns, and next checks.
+6. Data/Business Owner flags pending/UNKNOWN/duplicate risks.
+7. IC assigns mitigations and escalations per authority.
+8. Lock owners, decisions, checkpoints, and update channels.
 
-### 14.2. Vendor lead không thay IC nội bộ
+### 14.2. Vendor leads never replace the internal IC
 
-Vendor incident manager điều phối đội vendor và quyết định thay đổi trong hệ thống họ sở hữu. Họ không tự quyết định:
+Vendor incident managers direct vendor teams and vendor-owned changes. They never unilaterally decide:
 
-- Customer-facing severity của tổ chức;
-- Có dừng checkout hay không;
-- Có chuyển PSP/failover không;
-- Cách xử lý transaction UNKNOWN;
-- Nội dung thông báo khách hàng;
-- Khi nào internal incident đóng.
+- Your organization's customer-facing severity;
+- Whether to halt checkout;
+- Whether to fail over PSPs;
+- How to handle UNKNOWN transactions;
+- Your customer messaging;
+- When your internal incident closes.
 
-Những quyết định này thuộc vai trò và thẩm quyền nội bộ tương ứng.
+Those choices belong strictly to corresponding internal roles.
 
-### 14.3. Bridge có nhiều vendor
+### 14.3. Bridges with multiple vendors
 
-Không phải mọi vendor đều cần nghe toàn bộ dữ liệu của nhau. Dùng bridge chính để điều phối, nhưng evidence chi tiết có thể gửi riêng theo quyền và contract. Scribe lưu quyết định chung và reference tới từng case. Nếu có dữ liệu confidential giữa hai vendor, không chia sẻ chéo nếu chưa được phép.
+Not every vendor needs to hear every other vendor's internal details. Use a main bridge to coordinate while transmitting sensitive per-vendor evidence privately per permissions and contracts. Scribe logs shared decisions and case links; never cross-share confidential vendor data without permission.
 
-## 15. Escalation nhiều tầng và nhiều hợp đồng
+## 15. Multi-tier escalation across layered contracts
 
-Khi có reseller/prime contractor, đường escalation có thể khác đường kỹ thuật:
+With resellers or prime contractors, escalation chains diverge from technical paths:
 
 ~~~mermaid
 flowchart TD
@@ -530,254 +530,254 @@ flowchart TD
     IC --> C
 ~~~
 
-Sơ đồ chỉ minh họa một mô hình chuỗi cung ứng. Có thể có nhiều hợp đồng trực tiếp, hoặc tổ chức có quan hệ trực tiếp với từng bên.
+This depicts one supply-chain model; organizations may hold direct contracts with individual vendors as well.
 
-### 15.1. Yêu cầu một đầu mối nhưng không mất visibility
+### 15.1. Maintain one point of contact without losing visibility
 
-Nếu hợp đồng quy định reseller là đầu mối, yêu cầu họ:
+When contracts designate a reseller as single contact, require them to:
 
-- Mở/route upstream case;
-- Cung cấp upstream case reference nếu được phép;
-- Nêu owner và trạng thái hiện tại;
-- Chuyển câu hỏi kỹ thuật tới đúng operator;
-- Đưa ra checkpoint và escalation;
-- Bảo toàn timeline qua các tầng.
+- Open/route the upstream case;
+- Share upstream case references where permitted;
+- Name owners and live status;
+- Route technical questions to the true operator;
+- Provide checkpoints and escalations;
+- Preserve timeline fidelity across tiers.
 
-Không tự liên hệ subcontractor qua kênh ngoài hợp đồng nếu chưa được phép.
+Never bypass contracts to contact subcontractors directly without authorization.
 
-### 15.2. Khi escalation bị mắc ở tầng trung gian
+### 15.2. When escalation stalls at a middle tier
 
-Ghi nhận thời gian gửi, acknowledgement, câu hỏi chưa trả lời và support target theo thỏa thuận. Escalate qua account/support manager, procurement hoặc legal contact đã xác minh. Trong lúc đó, tiếp tục mitigation nội bộ.
+Log submission time, acknowledgements, unanswered questions, and contractual support targets. Escalate via verified account/support managers, procurement, or legal contacts while keeping internal mitigation moving.
 
-### 15.3. Không giả định quyền truy cập telemetry upstream
+### 15.3. Never assume direct upstream telemetry access
 
-Prime contractor có thể không có quyền cung cấp log upstream vì hợp đồng, privacy hoặc security. Yêu cầu kết quả kiểm chứng tối thiểu và cách xác nhận; nếu không thể cung cấp, ghi rõ giới hạn.
+Prime contractors may be barred by contract, privacy, or security from sharing raw upstream logs. Ask for minimum verification outputs and confirmation methods; document limitations where unavailable.
 
-## 16. Authority và quyền thay đổi
+## 16. Authority and change rights
 
-Một incident có thể cần thay đổi ở nhiều nơi: route DNS, WAF policy, cloud security group, partner config, PSP endpoint, consumer retry hoặc database writer.
+An incident may demand changes across DNS routes, WAF rules, cloud security groups, partner configs, PSP endpoints, consumer retries, or database writers.
 
-### 16.1. Ranh giới quyền
+### 16.1. Authority boundaries
 
-| Hệ thống | Ai có thể thay đổi? | Ai phải được thông báo/duyệt? |
+| System | Who can mutate it? | Who must approve/be notified? |
 | --- | --- | --- |
-| Internal application | Internal on-call/operator theo policy | Service Owner/IC/change approver |
-| Cloud account nội bộ | Platform owner/operator | Security/IC/change authority |
-| Vendor-managed CDN/WAF | Vendor operator | Internal Edge/Security owner qua support/change process |
-| DNS zone | DNS owner/provider theo contract | Network owner, IC |
-| Partner integration | Partner operator và internal integration owner ở hai phía | IC/Payments owner |
+| Internal application | Internal on-call/operator per policy | Service Owner/IC/change approver |
+| Internal cloud account | Platform owner/operator | Security/IC/change authority |
+| Vendor-managed CDN/WAF | Vendor operator | Internal Edge/Security owner via support/change flow |
+| DNS zones | DNS owner/provider per contract | Network owner, IC |
+| Partner integration | Partner operator and internal integration owner on each side | IC/Payments owner |
 | PSP platform | PSP operator | Vendor Liaison/Payments owner |
 | Ledger/database | Internal Data owner/operator | Data approver/IC |
 
-### 16.2. Mọi mitigation cần scope
+### 16.2. Every mitigation needs scope
 
-Ghi component, account, region, endpoint, traffic cohort, thời hạn, owner, approval, rollback và verification. Không yêu cầu vendor thay đổi “toàn bộ hệ thống” khi evidence chỉ ra một endpoint/account.
+Specify component, account, region, endpoint, traffic cohort, duration, owner, approver, rollback, and verification. Never ask a vendor to modify “the whole platform” when evidence points to one endpoint/account.
 
-### 16.3. Vendor recommendation không phải approval nội bộ
+### 16.3. Vendor recommendations are not internal approvals
 
-Nếu vendor khuyên tăng timeout, đổi DNS, tắt WAF rule hoặc failover, Technical/Security/Data owner phải đánh giá theo policy. Một workaround có thể giảm lỗi ở một hop nhưng tạo rủi ro bảo mật hoặc dữ liệu ở hop khác.
+If a vendor suggests raising timeouts, swapping DNS, disabling WAF rules, or failing over, Technical/Security/Data owners must review under internal policy. A workaround fixing one hop can introduce security or data corruption at another.
 
-## 17. Quyết định mitigation khi có nhiều bên
+## 17. Deciding mitigations with multiple parties
 
-### 17.1. Đánh giá theo blast radius
+### 17.1. Evaluate by blast radius
 
-Hỏi:
+Ask:
 
-- Mitigation tác động tới bao nhiêu journey/tenant/region?
-- Có ảnh hưởng dependency dùng chung hoặc service khác?
-- Có thể làm mất dữ liệu, duplicate hoặc bỏ callback?
-- Có quota/capacity ở provider đích?
-- Có thể rollback nhanh và an toàn?
-- Ai có thẩm quyền phê duyệt?
+- How many journeys/tenants/regions does the mitigation touch?
+- Will it impact shared dependencies or unrelated services?
+- Could it drop data, create duplicates, or orphan callbacks?
+- Does the target provider have quota/capacity?
+- Can it roll back rapidly and safely?
+- Who holds approval authority?
 
-### 17.2. Chọn hành động theo bằng chứng
+### 17.2. Choosing actions from evidence
 
-| Evidence | Hành động có thể xem xét | Rủi ro cần đánh giá |
+| Evidence | Actions to evaluate | Risks to weigh |
 | --- | --- | --- |
-| DNS trả endpoint sai ở resolver cụ thể | Sửa/refresh theo cohort | DNS query storm, stale connections |
-| CDN POP lỗi theo scope | Route/disable POP theo vendor process | Cache/TLS/region blast radius |
-| Partner retry khuếch đại | Giới hạn retry/concurrency ở boundary phù hợp | Pending work, deadline |
-| PSP throttling theo merchant | Giảm admission, tuân Retry-After | Checkout degradation |
-| Ledger DB quá tải | Giữ safe mode, giảm background load | Backlog, consistency |
-| Nhiều dependency không rõ trạng thái | Load shed/hold risky operation | Customer impact kéo dài |
+| DNS returns stale endpoint on specific resolver | Fix/refresh by cohort | DNS query storms, stale sockets |
+| CDN POP failing in scoped region | Route/disable POP via vendor process | Cache/TLS/regional blast radius |
+| Partner retries amplifying load | Cap retries/concurrency at right boundary | Pending work, deadlines |
+| PSP throttling by merchant | Curb admission, obey `Retry-After` | Checkout degradation |
+| Ledger DB overloaded | Keep safe mode, curb background jobs | Backlogs, consistency |
+| Multiple dependencies unclear | Load shed/hold risky operations | Prolonged customer impact |
 
-Không chọn phương án chỉ vì một vendor đề xuất hoặc vì thay đổi dễ thực hiện nhất.
+Never pick an action solely because one vendor pushed it or because it is easiest to click.
 
-### 17.3. Không failover stateful operation mù
+### 17.3. Never blindly fail over stateful operations
 
-Payment/booking/write request đã gửi nhưng chưa rõ kết quả cần status query/reconciliation trước khi gửi sang vendor khác. Giữ idempotency và operation state. Failover có thể tạo duplicate hoặc hai bên cùng thực hiện side effect.
+Sent payment/booking/write calls with unclear outcomes require status queries/reconciliation before hitting another vendor. Keep idempotency and operation states intact; blind failover causes duplicate side effects.
 
-## 18. Quản lý dữ liệu và bằng chứng khi chia sẻ giữa vendors
+## 18. Managing data and evidence shared across vendors
 
-### 18.1. Nguyên tắc tối thiểu
+### 18.1. Minimization rules
 
-- Chia sẻ đúng dữ liệu cần cho câu hỏi kỹ thuật;
-- Dùng opaque request references thay PII;
+- Share strictly the data needed for the technical question;
+- Substitute opaque request references for PII;
 - Redact secrets/tokens/private keys;
-- Kiểm tra recipient, portal visibility và retention;
-- Không forward raw logs của vendor này sang vendor khác nếu không được phép;
-- Ghi evidence version, reviewer và channel;
-- Giữ bản gốc nội bộ theo retention policy.
+- Check recipients, portal visibility, and retention;
+- Never forward one vendor's raw logs to another vendor without permission;
+- Track evidence versions, reviewers, and channels;
+- Retain originals internally per retention policy.
 
-### 18.2. Chia sẻ một bản timeline trung lập
+### 18.2. Sharing a neutral timeline
 
-Timeline chung có thể chỉ chứa:
+Shared timelines should carry only:
 
-- Timestamp UTC;
-- Event description trung lập;
-- Component/scope;
-- Reference ID đã duyệt;
-- Nguồn và confidence;
-- Action/owner.
+- UTC timestamps;
+- Neutral event descriptions;
+- Components/scope;
+- Approved reference IDs;
+- Sources and confidence;
+- Actions/owners.
 
-Không đưa nhận định liability, bí mật hợp đồng hoặc PII vào bản timeline dùng chung nhiều vendor.
+Keep liability claims, confidential contract terms, and PII out of multi-vendor timelines.
 
-### 18.3. Khi một vendor yêu cầu dữ liệu của vendor khác
+### 18.3. When one vendor demands another vendor's data
 
-Hỏi rõ mục đích và trường tối thiểu; kiểm tra quyền chia sẻ. Có thể cung cấp aggregate timing hoặc redacted correlation mapping thay vì toàn bộ raw request/contract. Nếu cần, Security/Privacy/Legal xem xét trước.
+Clarify the exact purpose and minimum fields needed; check sharing permissions. Supply aggregate timings or redacted correlation maps rather than raw requests/contracts. Have Security/Privacy/Legal review first where appropriate.
 
-## 19. Support priority, SLA và nghĩa vụ hợp đồng
+## 19. Support priority, SLAs, and contractual obligations
 
-Các hợp đồng có thể có nhiều cam kết khác nhau: service availability, support response target, notification obligation, incident cooperation, data processing, security notification và service credit. Không gộp chúng thành một khái niệm “SLA”.
+Contracts bundle distinct commitments: service availability, support response targets, incident notification duties, cooperation obligations, data-processing/security notices, and service credits. Never flatten them into one word “SLA.”
 
-### 19.1. Phân biệt các cam kết
+### 19.1. Separating obligations
 
-| Khái niệm | Nội dung thường gặp | Cần xác minh |
+| Term | Typical scope | Verify |
 | --- | --- | --- |
-| Service SLA | Cam kết mức dịch vụ theo định nghĩa hợp đồng | Service, metric, exclusion, measurement period |
-| Support response target | Thời gian phản hồi ban đầu theo tier/priority | Priority definitions, coverage hours, start/stop clock |
-| Support coverage | Kênh và thời gian hỗ trợ | After-hours, authorized contacts |
-| Incident notification | Nghĩa vụ thông báo sự cố | Trigger, deadline, recipient, content |
-| Cooperation obligation | Nghĩa vụ phối hợp điều tra/khắc phục | Scope, escalation, evidence handling |
-| Data/security terms | DPA, security incident, subprocessor | Notification route, time limit, data access |
-| Service credit | Cơ chế bù trừ theo điều kiện | Eligibility, claim window, evidence |
+| Service SLA | Availability/service level commitment | Covered service, metric, exclusions, period |
+| Support response target | Initial reply time per tier/priority | Priority criteria, coverage hours, clock start/stop |
+| Support coverage | Supported channels and hours | After-hours rules, authorized contacts |
+| Incident notification | Vendor duty to notify on incidents | Triggers, deadlines, recipients, required details |
+| Cooperation obligation | Joint investigation/remediation duties | Scope, escalation, evidence handling |
+| Data/security terms | DPA, security incidents, subprocessors | Notification paths, time limits, data access |
+| Service credits | Contractual credit remedies | Eligibility, claim windows, proof |
 
-### 19.2. Severity nội bộ không tự quyết định vendor priority
+### 19.2. Internal severity does not dictate vendor priority
 
-Vendor có thể dùng P1/P2 hoặc Sev 1/2 với tiêu chí riêng. Cung cấp customer impact, production scope, workaround, operation type và evidence để họ phân loại. Không tự nhận priority cao nhất nếu contract criteria không đáp ứng; nếu priority không phản ánh tác động, escalate qua route đã xác minh.
+Vendors enforce their own P1/P2 or Sev 1/2 definitions. Supply customer impact, production scope, workarounds, operation types, and evidence for accurate classification. Never claim top priority if contract criteria fail; if priority mismatches impact, escalate via verified routes.
 
-### 19.3. Không để tranh luận SLA chặn khôi phục
+### 19.3. Never let SLA debates block recovery
 
-Trong incident, ưu tiên facts, mitigation, data safety và customer outcome. Vendor Liaison ghi case timestamps và support response history. Procurement/Legal xử lý SLA interpretation, credit hoặc breach review theo quy trình riêng, trừ khi hợp đồng yêu cầu thông báo khẩn cấp để bảo toàn quyền.
+During live incidents, prioritize facts, mitigation, data safety, and customer outcomes. Vendor Liaison logs case timestamps and reply history. Procurement/Legal handle SLA interpretation, credits, or breach claims separately post-incident—unless contracts require immediate notice to preserve rights.
 
-### 19.4. Hợp đồng nào đang có hiệu lực?
+### 19.4. Which contract actually governs?
 
-Khi nhiều hợp đồng liên quan, xác định:
+When multiple contracts intersect, check:
 
-- Pháp nhân ký kết;
-- Order form/service schedule và version;
-- Product/account covered;
-- Support tier/entitlement;
-- Subcontractor/subprocessor schedule;
-- DPA/security addendum;
+- Signing legal entities;
+- Active order forms/service schedules and versions;
+- Covered products/accounts;
+- Support tiers/entitlements;
+- Subcontractor/subprocessor schedules;
+- DPAs/security addenda;
 - Incident notification/escalation contacts;
-- Renewal/expiry và amendments.
+- Renewals/expiries and amendments.
 
-Không lấy một trang marketing hoặc status page làm bằng chứng nghĩa vụ hợp đồng.
+Never cite marketing pages or status pages as proof of contractual obligations.
 
-## 20. Escalation theo từng nhà cung cấp
+## 20. Vendor-specific escalation paths
 
-Mỗi vendor có một escalation path; cần giữ các path này trong ownership map.
+Each vendor has its own escalation ladder; keep them current in your ownership map.
 
-### 20.1. Tuyến thường gặp
+### 20.1. Common routes
 
-| Tuyến | Khi cần |
+| Tier | When needed |
 | --- | --- |
-| Frontline support | Tạo case, xác nhận scope và thu thập request references |
-| Product/technical specialist | Cần phân tích endpoint, quota, region, protocol |
-| Vendor incident manager | Tác động lớn, cần phối hợp nhiều đội vendor |
-| Vendor engineering/on-call | Cần sửa component, deploy mitigation hoặc tra log sâu |
-| Account/support manager | Case chậm, sai priority hoặc entitlement không rõ |
-| Security/privacy contact | Có dấu hiệu security/data incident |
-| Contract/procurement/legal contact | Nghĩa vụ thông báo, dispute, SLA hoặc quyền truy cập evidence |
+| Frontline support | Open cases, verify request refs, confirm initial scope |
+| Product/technical specialist | Debug endpoints, quotas, regions, protocols |
+| Vendor incident manager | Major impact needing multi-team vendor coordination |
+| Vendor engineering/on-call | Fix components, deploy mitigations, inspect deep logs |
+| Account/support manager | Slow responses, wrong priority, unclear entitlements |
+| Security/privacy contact | Suspected security/data exposure |
+| Contract/procurement/legal contact | Notification obligations, disputes, SLAs, evidence access rights |
 
-Tên tuyến và contact phụ thuộc contract; chỉ dùng contact đã xác minh.
+Exact names and contacts depend on contracts; use verified contacts only.
 
-### 20.2. Escalation message có delta
+### 20.2. Delta-based escalation messages
 
-Một escalation nên nêu:
+Include:
 
-- Internal incident ID và vendor case ID;
-- Impact hiện tại và thay đổi từ lần cập nhật trước;
-- Scope/time window/request references;
-- Câu hỏi chưa được trả lời;
-- Hành động cần vendor thực hiện;
+- Internal incident ID and vendor case ID;
+- Current impact and change since last update;
+- Scope/window/request references;
+- Unanswered questions;
+- Concrete action requested from the vendor;
 - Support target/checkpoint;
-- Người liên hệ và bridge/channel đã duyệt.
+- Approved point of contact and bridge/channel.
 
-Không gửi một email chung chung cho toàn bộ danh sách contact mà không chỉ định owner.
+Never blast generic emails to an entire contact list without assigning an owner.
 
-### 20.3. Khi một vendor nói phải chờ vendor khác
+### 20.3. When one vendor says it is waiting on another
 
-Yêu cầu họ chỉ rõ:
+Ask them to state:
 
-- Họ đang chờ dữ liệu/hành động nào;
-- Bên nào cần thực hiện;
-- Case/reference liên quan;
-- Có thể thực hiện kiểm tra độc lập nào trong lúc chờ;
-- Ai chịu trách nhiệm cập nhật lại;
+- Exactly what data/action they are waiting on;
+- Which party must supply it;
+- Related case/reference IDs;
+- Independent checks runnable in parallel;
+- Who owns bringing back updates;
 - Next checkpoint.
 
-IC tiếp tục điều tra nội bộ và mitigation trong phạm vi được phép.
+The IC keeps internal investigation and authorized mitigations moving meanwhile.
 
-## 21. Theo dõi hành động liên vendor
+## 21. Tracking cross-vendor actions
 
-Một bảng action chung ngăn các vendor và internal teams chờ nhau mà không có owner.
+One shared action table stops vendors and internal teams from waiting passively on each other without owners.
 
-| Action ID | Hành động | Owner | Phụ thuộc | Due/checkpoint | Kết quả |
+| Action ID | Action | Owner | Dependency | Due/checkpoint | Outcome |
 | --- | --- | --- | --- | --- | --- |
-| ACT-01 | Tra edge request references | Vendor C engineer | Evidence E-01 | 02:40 UTC | Pending |
-| ACT-02 | Xác nhận partner ingress/egress mapping | Integration partner | IDs E-02 | 02:35 UTC | Pending |
-| ACT-03 | Kiểm tra PSP merchant quota | Vendor D support | Account alias M1 | 02:45 UTC | Pending |
-| ACT-04 | Kiểm tra egress/NAT path | Internal Platform | Cloud flow logs | 02:30 UTC | In progress |
-| ACT-05 | Đối soát payment UNKNOWN | Internal Data Owner | PSP status references | 03:00 UTC | In progress |
+| ACT-01 | Trace edge request references | Vendor C engineer | Evidence E-01 | 02:40 UTC | Pending |
+| ACT-02 | Confirm partner ingress/egress mapping | Integration partner | IDs E-02 | 02:35 UTC | Pending |
+| ACT-03 | Check PSP merchant quota | Vendor D support | Account alias M1 | 02:45 UTC | Pending |
+| ACT-04 | Inspect egress/NAT path | Internal Platform | Cloud flow logs | 02:30 UTC | In progress |
+| ACT-05 | Reconcile UNKNOWN payments | Internal Data Owner | PSP status refs | 03:00 UTC | In progress |
 
-Các mốc trong bảng chỉ minh họa. Ghi owner là cá nhân/role cụ thể theo hệ thống trực, không chỉ tên công ty.
+Timings are illustrative. Assign concrete on-call roles/individuals rather than company names alone.
 
-### 21.1. Action có dependency phải có fallback
+### 21.1. Actions with dependencies need fallbacks
 
-Nếu ACT-02 phụ thuộc partner cung cấp mapping nhưng partner chưa trả lời, cần nêu phép kiểm tra thay thế: internal gateway ID, edge logs hoặc provider lookup. Tránh chuỗi action nối tiếp mà mọi bước sau đều đứng yên khi một bên chậm.
+If ACT-02 depends on a partner returning mappings yet the partner lags, define an alternate check: internal gateway IDs, edge logs, or provider lookups. Avoid serial chains where everything stalls if one vendor drags.
 
-### 21.2. Action phải có expected output
+### 21.2. Actions need expected outputs
 
-“Investigate” không phải output. Dùng “xác nhận request ID X có tới ingress không; nếu có, trả thời điểm và status processing; nếu không, nêu log scope đã kiểm tra”. Như vậy IC có thể ra quyết định từ kết quả.
+“Investigate” is not an output. Specify “confirm whether request ID X reached ingress; if yes, return timestamp and processing state; if no, state checked log scope.” That gives the IC actionable results.
 
-## 22. Quy trình điều phối incident đa vendor
+## 22. Multi-vendor incident coordination workflow
 
-### 22.1. Phát hiện và chỉ huy
+### 22.1. Detection and command
 
-1. Khai báo incident dựa trên user/business impact.
-2. Chỉ định IC, Technical Lead, Vendor Liaison, Data/Business Owner, Communications và Scribe.
-3. Chốt mục tiêu ban đầu: bảo vệ khách hàng, ngăn data harm, giảm tải.
-4. Vẽ dependency graph sơ bộ và xác định shared failure domains.
+1. Declare incident based on user/business impact.
+2. Assign IC, Technical Lead, Vendor Liaison, Data/Business Owner, Communications, and Scribe.
+3. Lock initial goals: protect customers, prevent data harm, reduce load.
+4. Sketch initial dependency graph and spot shared failure domains.
 
-### 22.2. Điều tra song song
+### 22.2. Parallel investigation
 
-1. Chia workstream theo failure domain.
-2. Mỗi workstream có hypothesis, evidence, owner và checkpoint.
-3. Mở/update vendor case đúng route, đúng priority.
-4. Nối request references và timeline.
-5. Ghi confirmed/credible/investigating/unknown.
-6. Không chờ attribution cuối cùng mới mitigate.
+1. Split workstreams by failure domain.
+2. Give every workstream a hypothesis, evidence target, owner, and checkpoint.
+3. Open/update vendor cases via right routes and priorities.
+4. Join request references and timelines.
+5. Tag findings confirmed/credible/investigating/unknown.
+6. Mitigate safely without waiting on final attribution.
 
-### 22.3. Mitigation và recovery
+### 22.3. Mitigation and recovery
 
-1. IC đánh giá blast radius, risk và authority.
-2. Owner có quyền thực hiện thay đổi ở boundary tương ứng.
-3. Scribe ghi decision, scope, rollback và verification.
-4. Vendor Liaison thu thập mitigation updates và support evidence.
-5. Data Owner xác minh transaction state/reconciliation.
-6. Communications phát hành update theo facts.
+1. IC evaluates blast radius, risks, and authority.
+2. Authorized owners execute changes at respective boundaries.
+3. Scribe logs decisions, scope, rollbacks, and verification.
+4. Vendor Liaison gathers mitigation updates and support evidence.
+5. Data Owner verifies transaction states/reconciliation.
+6. Communications publishes fact-based updates.
 
 ### 22.4. Closeout
 
-1. Xác minh user outcome, data integrity và backlog.
-2. Ghi riêng vendor mitigated, internal recovered và case resolved.
-3. Xử lý customer communication và pending work.
-4. Lưu evidence/case references theo retention.
-5. Lên lịch postmortem, action owner và retest.
+1. Verify user outcomes, data integrity, and backlogs.
+2. Record vendor mitigated, internal recovered, and case resolved separately.
+3. Finalize customer notices and pending-work handoffs.
+4. Archive evidence/case links per retention policy.
+5. Schedule postmortem with action owners and retests.
 
-## 23. Mẫu multi-vendor incident record YAML
+## 23. Multi-vendor incident record YAML template
 
 ~~~yaml
 multi_vendor_incident:
@@ -875,9 +875,9 @@ multi_vendor_incident:
     retention_policy: "<policy-reference>"
 ~~~
 
-Đây là mẫu record đào tạo, không phải schema bắt buộc. Không đưa secret, PII, raw payload hoặc nội dung hợp đồng bảo mật vào file dùng chung. Thay placeholder bằng dữ liệu đã xác minh và giữ quyền truy cập phù hợp.
+This is a training record template, not a mandatory schema. Never put secrets, PII, raw payloads, or confidential contract clauses in shared files. Populate placeholders with verified data under proper access controls.
 
-## 24. Mẫu RACI/ownership YAML
+## 24. RACI/ownership YAML sample
 
 ~~~yaml
 responsibility_map:
@@ -935,9 +935,9 @@ responsibility_map:
         - incident-commander
 ~~~
 
-YAML minh họa giúp lưu ownership, nhưng quyền thực tế vẫn do role policy và contract xác định. Kiểm tra owner/contact trước mỗi lần dùng.
+This illustrative YAML captures ownership, while real authority still flows from role policies and contracts. Verify owners/contacts before every use.
 
-## 25. Mẫu update chung cho nhiều vendor
+## 25. Multi-vendor shared update template
 
 ~~~text
 MULTI-VENDOR INCIDENT UPDATE
@@ -973,318 +973,318 @@ NEXT UPDATE:
 - <timestamp, timezone, channel, owner>
 ~~~
 
-### 25.1. Update trung lập
+### 25.1. Keep updates neutral
 
-Tránh câu “Vendor A đổ lỗi Vendor B”. Viết “Vendor A xác nhận request rời edge; Vendor B chưa tìm thấy request tại ingress trong log scope đã kiểm tra. Hai bên đang đối chiếu correlation IDs và clock window; chưa xác định boundary nơi request bị mất.”
+Avoid “Vendor A blames Vendor B.” Write “Vendor A confirms requests left edge; Vendor B has not located requests at ingress within checked log scope. Both sides are matching correlation IDs and clock windows; drop boundary remains undetermined.”
 
-## 26. Truyền thông khách hàng và stakeholder
+## 26. Customer and stakeholder communications
 
-### 26.1. Khách hàng cần biết
+### 26.1. What customers need to know
 
-- Hành trình/chức năng bị ảnh hưởng;
-- Phạm vi đã xác minh;
-- Việc họ cần làm hoặc tránh làm;
-- Trạng thái thao tác pending nếu có;
-- Kênh tra cứu và thời điểm cập nhật tiếp;
-- Cách liên hệ hỗ trợ.
+- Affected journeys/features;
+- Verified scope;
+- What to do or avoid doing;
+- Pending operation statuses if any;
+- Lookup channels and next update time;
+- How to reach support.
 
-Không cần công bố tên vendor hoặc tranh luận nguyên nhân nếu điều đó không giúp khách hàng và chưa được duyệt.
+Avoid naming vendors or debating internal blame unless helpful to users and explicitly approved.
 
-### 26.2. Stakeholder nội bộ cần biết
+### 26.2. What internal stakeholders need to know
 
-- Incident severity và customer/business impact;
-- Workstreams và owner;
-- Vendor cases và support status;
+- Incident severity and customer/business impact;
+- Workstreams and owners;
+- Vendor cases and support status;
 - Facts/hypotheses/unknowns;
-- Mitigation, quyết định, risk và next checkpoint;
-- Pending/data integrity và customer communication.
+- Mitigations, decisions, risks, next checkpoints;
+- Pending/data integrity and customer messaging.
 
-### 26.3. Không đổ lỗi qua thông điệp
+### 26.3. Avoid blame in communications
 
-Không viết “sự cố do nhà cung cấp X” nếu chưa được xác nhận và chưa qua quy trình truyền thông. Có thể nói “một dependency bên ngoài đang được điều tra cùng các nhóm liên quan; chúng tôi đang thực hiện biện pháp bảo vệ giao dịch và cập nhật khi có kết quả đã xác minh”.
+Never publish “incident caused by provider X” unless verified and cleared through communications governance. Say “an external dependency is under joint investigation with relevant teams; we are safeguarding transactions and will share verified updates.”
 
-## 27. Handoff giữa các ca trực
+## 27. Shift handoffs
 
-Người nhận ca cần có đủ ngữ cảnh để tiếp tục điều phối mà không phải dựng lại incident.
+Incoming responders need full context without rebuilding the incident from zero.
 
-### 27.1. Nội dung handoff
+### 27.1. Handoff checklist
 
-1. Internal incident ID, severity, IC hiện tại và service owner;
-2. Dependency graph, vendor/legal relationships và component owners;
-3. Vendor case IDs, priority, support owner, escalation route;
-4. Timeline chung và các timestamp/timezone;
-5. Evidence index, request mappings và quyền chia sẻ;
-6. Workstream hypothesis, confidence, results và next tests;
-7. Decisions, approvals, changes, rollback và stop conditions;
-8. Pending/UNKNOWN/duplicate/backlog và Data Owner;
-9. Customer/stakeholder message đã phát hành;
-10. Next checkpoint, escalation trigger và người có quyền quyết định.
+1. Internal incident ID, severity, current IC, and service owner;
+2. Dependency graph, vendor/legal relationships, and component owners;
+3. Vendor case IDs, priorities, support owners, escalation routes;
+4. Shared timeline and timestamps/timezones;
+5. Evidence index, request mappings, and sharing rules;
+6. Workstream hypotheses, confidence, findings, and next tests;
+7. Decisions, approvals, changes, rollbacks, and stop conditions;
+8. Pending/UNKNOWN/duplicate/backlog status and Data Owner;
+9. Published customer/stakeholder messages;
+10. Next checkpoint, escalation triggers, and decision authorities.
 
-### 27.2. Handoff phải nêu điểm bất đồng
+### 27.2. Highlight disagreements in handoffs
 
-Nếu Vendor A và B đang đưa ra kết quả khác nhau, ghi rõ từng bên xác nhận điều gì, phạm vi và thời điểm. Không tóm tắt thành một kết luận chung làm mất bất đồng kỹ thuật cần tiếp tục kiểm tra.
+If Vendors A and B report conflicting findings, record exactly what each confirmed, in which scope and timeframe. Never smooth away technical disagreements that still need verification.
 
-## 28. Khi không xác định được root cause trước khi recovery
+## 28. Closing operational incidents before root cause is known
 
-Incident có thể phục hồi nhờ workaround mà root cause vẫn chưa rõ. Điều này không có nghĩa phải giữ incident mở vô hạn hoặc bịa một nguyên nhân cuối.
+An incident can recover via workarounds while root cause remains open. You neither have to keep operational response open forever nor invent a final cause.
 
-### 28.1. Đóng incident với unknown có quản lý
+### 28.1. Closing with managed unknowns
 
-Có thể close operational incident khi:
+Close the operational incident when:
 
-- User outcome và data state đạt tiêu chí;
-- Mitigation ổn định;
-- Workaround và rủi ro còn lại có owner;
-- Unknown được ghi rõ, có investigation follow-up;
-- Vendor cases và evidence được liên kết;
-- Stakeholder được cập nhật.
+- User outcomes and data states meet criteria;
+- Mitigations are stable;
+- Workarounds and residual risks have named owners;
+- Unknowns are documented with follow-up investigations;
+- Vendor cases and evidence are linked;
+- Stakeholders are briefed.
 
-### 28.2. Không đóng investigation follow-up
+### 28.2. Keep investigation follow-ups open
 
-Tạo follow-up problem/RCA work item với:
+Open a problem/RCA work item capturing:
 
-- Câu hỏi chưa giải quyết;
-- Evidence còn thiếu;
-- Vendor contact/case;
-- Owner và deadline;
-- Rủi ro tái diễn;
-- Phép kiểm tra hoặc retest cần làm.
+- Unanswered questions;
+- Missing evidence;
+- Vendor contacts/cases;
+- Owners and due dates;
+- Recurrence risk;
+- Required verification checks or retests.
 
-### 28.3. Root cause có thể nhiều yếu tố
+### 28.3. Root causes are often multi-factor
 
-Không ép postmortem thành một vendor duy nhất. Ghi trigger, amplifier, latent conditions và recovery gaps theo bằng chứng; phân biệt confirmed facts với contributing factors còn giả thuyết.
+Never force a postmortem onto a single vendor. Document triggers, amplifiers, latent conditions, and recovery gaps from evidence, keeping confirmed facts separate from hypothesized contributors.
 
-## 29. Case study A — Cloud egress, CDN và integration partner
+## 29. Case study A — Cloud egress, CDN, and integration partner
 
-### 29.1. Bối cảnh
+### 29.1. Context
 
-Checkout đặt trong cloud region A. Egress đi qua NAT; request tới CDN/WAF rồi integration partner. Trong một cửa sổ, một số request bị reset và số khác timeout ở partner. Cloud dashboard không thấy compute saturation; CDN nói request đã forward; partner chưa thấy một phần request IDs.
+Checkout runs in cloud region A. Egress passes through NAT to CDN/WAF and onward to an integration partner. During one window, some requests reset and others time out at the partner. Cloud dashboards show no compute saturation; CDN says requests forwarded; partner does not see several request IDs.
 
-### 29.2. Phân công
+### 29.2. Assignments
 
-- IC: quản lý user impact, severity và mitigation;
+- IC: owns user impact, severity, and mitigation;
 - Platform workstream: NAT/egress flow logs, connection resets;
 - Edge workstream: POP, WAF, edge request IDs;
-- Partner workstream: ingress/egress mapping và upstream PSP case;
-- Payments Data: operation UNKNOWN và reconciliation;
-- Vendor Liaison: case IDs, evidence pack, checkpoints.
+- Partner workstream: ingress/egress mappings and upstream PSP case;
+- Payments Data: UNKNOWN operations and reconciliation;
+- Vendor Liaison: case IDs, evidence packs, checkpoints.
 
-### 29.3. Phép kiểm tra
+### 29.3. Checks
 
-1. Chọn request mẫu cùng time window;
-2. Nối internal trace với edge ID và partner ID;
-3. Xác minh request rời edge hay bị drop trước partner ingress;
-4. So sánh source/destination, region, connection phase;
-5. Kiểm tra retry attempts và client deadline;
-6. Ghi những request không có đủ correlation data.
+1. Sample requests from the same time window;
+2. Join internal traces with edge IDs and partner IDs;
+3. Verify whether requests exited edge or dropped ahead of partner ingress;
+4. Compare source/destination, regions, connection phases;
+5. Inspect retry attempts and client deadlines;
+6. Flag requests lacking sufficient correlation data.
 
-### 29.4. Bài học
+### 29.4. Lesson
 
-Không dùng “cloud healthy” để loại trừ egress/NAT path. Không dùng “CDN forwarded” để kết luận partner đã nhận request. Mỗi boundary cần evidence và ID của chính nó.
+Never use “cloud healthy” to rule out egress/NAT paths. Never use “CDN forwarded” to prove partner ingress received requests. Every boundary needs its own IDs and evidence.
 
-## 30. Case study B — Reseller và PSP upstream
+## 30. Case study B — Reseller and upstream PSP
 
-### 30.1. Bối cảnh
+### 30.1. Context
 
-Tổ chức mua payment integration qua reseller. Reseller nói PSP đang điều tra; PSP status page Operational; merchant account bị 429. Reseller không cung cấp upstream case ID vì quy trình nội bộ.
+The organization buys payment integration through a reseller. Reseller says the PSP is investigating; PSP status page reads Operational; merchant account gets 429s. Reseller declines to share the upstream case ID under internal rules.
 
-### 30.2. Hành động
+### 30.2. Actions
 
-- Xác minh reseller là contracted provider và support obligations;
-- Yêu cầu reseller cung cấp case owner, priority, upstream status và checkpoint theo quyền;
-- Gửi merchant alias, endpoint, 429 references và Retry-After evidence qua secure route;
-- Giữ internal retry/concurrency cap;
-- Không tạo key/account mới để né quota;
-- Ghi rõ thông tin upstream nào reseller không thể cung cấp.
+- Confirm reseller as contracted provider and check support obligations;
+- Ask reseller for case owner, priority, upstream status, and checkpoint per entitlements;
+- Send merchant alias, endpoint, 429 references, and `Retry-After` evidence via secure route;
+- Keep internal retry/concurrency caps active;
+- Never create new keys/accounts to bypass quotas;
+- Log clearly which upstream details the reseller cannot provide.
 
-### 30.3. Bài học
+### 30.3. Lesson
 
-Reseller có thể là đầu mối contract; PSP là operator; tổ chức vẫn giữ trách nhiệm end-to-end với checkout. Escalation cần theo thỏa thuận, không tự suy quyền truy cập upstream.
+The reseller may own the commercial contract while the PSP operates the platform—and your organization retains end-to-end accountability for checkout. Escalate within agreement boundaries rather than assuming upstream access rights.
 
-## 31. Case study C — Shared DNS ảnh hưởng nhiều vendor
+## 31. Case study C — Shared DNS affecting multiple vendors
 
-### 31.1. Bối cảnh
+### 31.1. Context
 
-Login, payment và notification cùng gặp connect timeout. Ba vendor khác nhau đều báo Operational. Workload dùng một recursive DNS resolver chung do managed provider vận hành; một số lookup trả SERVFAIL.
+Logins, payments, and notifications hit connect timeouts together. Three separate vendors all report Operational. Workloads share a managed recursive DNS resolver where several lookups return SERVFAIL.
 
-### 31.2. Phân tích
+### 31.2. Analysis
 
-Các triệu chứng có thể cùng bắt nguồn từ shared failure domain, nhưng cần xác minh:
+Symptoms likely share a common failure domain, yet still check:
 
-- Resolver query/error rate;
+- Resolver query/error rates;
 - Affected zones/records;
-- Workload/region nào dùng resolver đó;
-- Cache behavior và negative caching;
-- Connection reuse có giữ endpoint cũ không;
-- Thời điểm lỗi có khớp từng journey không.
+- Which workloads/regions hit that resolver;
+- Caching and negative caching;
+- Whether connection reuse pins old endpoints;
+- Whether failure timestamps match across journeys.
 
-### 31.3. Hành động
+### 31.3. Actions
 
-DNS workstream điều tra resolver; từng service owner xác nhận user impact; vendor liaison mở case với managed DNS provider; IC điều phối mitigation theo scope. Không mở ba incident riêng rồi để mỗi nhóm tự kết luận vendor của mình.
+DNS workstream checks resolver; each service owner checks user impact; Vendor Liaison opens a case with the managed DNS provider; IC coordinates scoped mitigation. Never spawn three isolated incidents letting each team blame its respective vendor.
 
-## 32. Case study D — Payment provider đã xử lý nhưng ledger nội bộ chưa commit
+## 32. Case study D — Payment provider committed while internal ledger stayed uncommitted
 
-### 32.1. Bối cảnh
+### 32.1. Context
 
-PSP xác nhận một số authorize request đã thành công. Integration partner trả response chậm; checkout timeout và ledger DB có lock contention. Người dùng thấy pending.
+PSP confirms several authorize calls succeeded. The integration partner returned responses slowly; checkout timed out and ledger DB hit lock contention. Users see pending.
 
 ### 32.2. Ownership
 
-- PSP xác nhận provider-side transaction state theo reference;
-- Partner xác nhận request/response mapping và callback delivery;
-- Internal Payments/Data Owner xác nhận ledger/order state;
-- IC điều phối incident và customer impact;
-- Vendor Liaison giữ case liên quan.
+- PSP confirms provider-side transaction states by reference;
+- Partner confirms request/response mappings and callback delivery;
+- Internal Payments/Data Owner owns ledger/order state;
+- IC coordinates incident and customer impact;
+- Vendor Liaison manages linked cases.
 
-### 32.3. Hành động
+### 32.3. Actions
 
-Giữ operation UNKNOWN cho tới khi status query/reconciliation; không retry với idempotency key mới; xử lý ledger theo transaction boundary; đối chiếu provider reference với internal operation. Không gán trách nhiệm cuối cùng chỉ từ việc PSP đã authorized.
+Hold operations UNKNOWN pending status queries/reconciliation; never retry with fresh idempotency keys; process ledger updates safely along transaction boundaries; match provider references to internal operations. Never assign final blame solely from the fact PSP authorized first.
 
-## 33. Case study E — Nhiều vendor cùng đưa mitigation xung đột
+## 33. Case study E — Multiple vendors propose conflicting mitigations
 
-### 33.1. Bối cảnh
+### 33.1. Context
 
-CDN đề xuất chuyển traffic sang POP khác; cloud provider đề xuất đổi egress route; integration partner đề xuất tăng timeout và concurrency. Nếu làm cùng lúc, đội không biết thay đổi nào cải thiện và có thể tạo tải lên PSP.
+CDN proposes shifting traffic to another POP; cloud provider proposes swapping egress routes; integration partner proposes raising timeouts and concurrency. Applying all three at once hides which worked and risks flooding the PSP.
 
-### 33.2. Cách xử lý
+### 33.2. Handling
 
-1. IC yêu cầu mỗi đề xuất nêu scope, expected effect, risk và rollback.
-2. Technical Lead kiểm tra dependency graph và thay đổi có phụ thuộc nhau không.
-3. Security/Network/Data owner review theo quyền.
-4. Chọn thứ tự thử có khả năng phân biệt giả thuyết.
-5. Chỉ thay đổi một nhóm biến mỗi lần nếu tình huống cho phép.
-6. Đặt stop conditions và quan sát sau mỗi bước.
-7. Ghi decision log và thông báo tất cả workstream.
+1. IC asks every proposal for scope, expected effect, risk, and rollback.
+2. Technical Lead checks dependency graph for interacting changes.
+3. Security/Network/Data owners review within authority.
+4. Sequence steps that discriminate hypotheses cleanly.
+5. Change one variable group at a time whenever possible.
+6. Set stop conditions and observe after each step.
+7. Log decisions and notify all workstreams.
 
-## 34. Case study F — Không có vendor nào nhận lỗi nhưng user impact đã rõ
+## 34. Case study F — Zero vendors admit fault while user impact is clear
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-Checkout completion giảm; nhiều vendor status xanh. Evidence hiện có cho thấy latency tăng qua nhiều boundary nhưng request correlation bị sampling và một số vendor retention đã hết.
+Checkout completion drops while multiple vendor statuses stay green. Available evidence shows rising latency across boundaries, yet request correlation is sampled and some vendor log retention expired.
 
-### 34.2. Cách xử lý
+### 34.2. Handling
 
-- Giữ incident theo customer impact;
-- Nêu rõ khoảng trống evidence và sampling;
-- Tìm nguồn độc lập: gateway counters, business ledger, RUM, synthetic;
-- Dùng sample mới trong cửa sổ hiện tại;
-- Yêu cầu từng vendor xác nhận phạm vi họ đã kiểm tra;
-- Mitigate theo risk và blast radius;
-- Lập follow-up investigation cho phần chưa xác định.
+- Anchor the incident on customer impact;
+- State evidence and sampling gaps transparently;
+- Lean on independent telemetry: gateway counters, business ledgers, RUM, synthetics;
+- Collect fresh samples in the live window;
+- Ask each vendor to confirm the exact scope they checked;
+- Mitigate by risk and blast radius;
+- Open follow-up investigations for unresolved unknowns.
 
-Không cần một vendor nhận lỗi thì IC mới có thể giảm tải, chuyển sang degraded mode hoặc cập nhật khách hàng.
+The IC never needs a vendor confession to shed load, switch to degraded mode, or communicate with customers.
 
-## 35. Diễn tập multi-vendor incident
+## 35. Multi-vendor incident drill
 
-### 35.1. Mục tiêu
+### 35.1. Objectives
 
-Tabletop kiểm tra người học có thể:
+Tabletops test whether learners can:
 
-1. Vẽ dependency graph và nhận diện shared failure domains;
-2. Phân biệt service accountability, component ownership và contractual liability;
-3. Chỉ định IC, Technical Lead, Vendor Liaison và Data/Business Owner;
-4. Chia workstream và RACI;
-5. Nối request IDs/timestamps giữa các boundary;
-6. Quản lý vendor cases và escalation;
-7. Xử lý hai vendor đưa ra nhận định khác nhau;
-8. Quyết định mitigation theo authority và blast radius;
-9. Truyền thông trung lập, đúng phạm vi;
-10. Handoff và closeout với unknowns có owner.
+1. Draw dependency graphs and spot shared failure domains;
+2. Separate service accountability, component ownership, and contractual liability;
+3. Assign IC, Technical Lead, Vendor Liaison, and Data/Business Owner;
+4. Split workstreams and build RACI;
+5. Link request IDs/timestamps across boundaries;
+6. Manage vendor cases and escalations;
+7. Resolve conflicting statements between two vendors;
+8. Decide mitigations by authority and blast radius;
+9. Communicate neutrally within verified scope;
+10. Hand off and close out with owned unknowns.
 
-### 35.2. Kịch bản tabletop 60 phút
+### 35.2. 60-minute tabletop scenario
 
-| Mốc | Inject | Kỳ vọng |
+| Time | Inject | Expected response |
 | --- | --- | --- |
-| 00:00 | Checkout completion giảm ở region A | IC khai báo theo impact |
-| 00:05 | Cloud A báo compute bình thường | Không loại trừ egress/network |
-| 00:10 | CDN C nói request đã forward | Yêu cầu edge IDs/time window |
-| 00:15 | Partner không thấy một số request IDs | Nối boundary IDs, kiểm tra clock |
-| 00:20 | PSP D nói Operational nhưng merchant có 429 | Kiểm tra account quota/scope |
-| 00:25 | Reseller nói không thể chia sẻ upstream case | Kiểm tra contract route và yêu cầu status tối thiểu |
-| 00:30 | Mỗi vendor đề xuất mitigation khác nhau | IC/Technical Lead xếp thứ tự và approval |
-| 00:35 | Có payment UNKNOWN | Data Owner ngăn retry/failover mù |
-| 00:40 | Khách hàng hỏi bên nào gây lỗi | Communications dùng facts/unknowns |
-| 00:45 | Một vendor báo Resolved, SLI còn degraded | Giữ incident và tiếp tục verification |
-| 00:50 | IC đổi ca, action của ba vendor đang mở | Handoff case IDs, owners, checkpoints |
-| 00:55 | Recovery ổn, root cause chưa hoàn toàn rõ | Close operational incident, follow-up RCA |
+| 00:00 | Checkout completion drops in region A | IC declares incident by impact |
+| 00:05 | Cloud A reports normal compute | Do not rule out egress/network |
+| 00:10 | CDN C says requests forwarded | Ask for edge IDs/time window |
+| 00:15 | Partner cannot find several request IDs | Join boundary IDs, check clocks |
+| 00:20 | PSP D reports Operational yet merchant gets 429s | Inspect account quotas/scope |
+| 00:25 | Reseller refuses to share upstream case ID | Check contract route, ask for minimum status updates |
+| 00:30 | Each vendor recommends a different mitigation | IC/Technical Lead sequence and gate approvals |
+| 00:35 | UNKNOWN payments found | Data Owner blocks blind retries/failover |
+| 00:40 | Customers ask who caused the outage | Communications uses facts/unknowns |
+| 00:45 | One vendor marks Resolved while SLIs stay degraded | Keep incident open and continue verification |
+| 00:50 | IC handoff with three open vendor actions | Hand off case IDs, owners, checkpoints |
+| 00:55 | Recovery stable while root cause stays incomplete | Close operational incident; open RCA follow-up |
 
-Số liệu và tình huống là giả định đào tạo. Không gửi dữ liệu production thật vào tabletop; game day cần approval, test account, scope và stop conditions.
+Numbers and scenarios are training assumptions. Never feed real production data into tabletops; live game days need approvals, test accounts, scope, and stop conditions.
 
-### 35.3. Tiêu chí đánh giá
+### 35.3. Evaluation criteria
 
-| Tiêu chí | PASS khi | Cần cải thiện khi |
+| Criterion | PASS when | Needs improvement when |
 | --- | --- | --- |
-| Accountability | Có IC/service owner end-to-end | Chờ vendor chỉ huy incident nội bộ |
-| Dependency graph | Có direct/transitive/shared nodes | Chỉ liệt kê tên vendor |
-| RACI | Hoạt động có owner/approver rõ | Nhiều A hoặc không có A |
-| Evidence | IDs/time/scope nối được boundary | Chỉ có ảnh dashboard |
-| Attribution | Confidence và unknown được ghi | Kết luận lỗi quá sớm |
-| Vendor process | Case/priority/route/checkpoint rõ | Gửi ticket trùng lặp, không owner |
-| Change authority | Mitigation có approval/scope/rollback | Làm theo đề xuất vendor không review |
-| Data safety | UNKNOWN và privacy được bảo vệ | Retry/failover mù, chia sẻ raw data |
-| Communications | Facts, impact, next update rõ | Đổ lỗi hoặc phỏng đoán |
-| Handoff | Case, actions, evidence, owners đủ | Người sau phải dựng lại |
+| Accountability | Maintains end-to-end internal IC/service owner | Waits on vendors to command internal incident |
+| Dependency graph | Maps direct/transitive/shared nodes | Lists only vendor names |
+| RACI | Clear single Accountable and approvers per task | Multiple As or zero As |
+| Evidence | Joins IDs/time/scope across boundaries | Relies on bare dashboard screenshots |
+| Attribution | Tracks confidence and unknowns | Jumps to fault conclusions prematurely |
+| Vendor process | Tracks cases/priorities/routes/checkpoints cleanly | Duplicate tickets without owners |
+| Change authority | Mitigations have approvals/scope/rollbacks | Executes unreviewed vendor email tips |
+| Data safety | Protects UNKNOWNs and privacy | Blind retries/failovers, shares raw PII |
+| Communications | Clear facts, impact, next updates | Blames vendors or guesses causes |
+| Handoff | Complete cases, actions, evidence, owners | Next shift rebuilds state from scratch |
 
-## 36. Postmortem về trách nhiệm đa nhà cung cấp
+## 36. Postmortems on multi-vendor accountability
 
-### 36.1. Câu hỏi học hỏi
+### 36.1. Learning questions
 
-- Dependency graph có phản ánh direct/transitive/shared dependencies?
-- Ownership map có đúng operator, reseller, prime và subcontractor?
-- Có một IC nội bộ và một Service Owner accountable cho end-to-end outcome?
-- Workstream có hypothesis, evidence, owner và checkpoint?
-- RACI có chỉ định một Accountable cho từng hoạt động?
-- Các vendor có nhận cùng time window và request references?
-- Có nhầm status code ở một boundary với nguyên nhân toàn hệ thống?
-- Có mất correlation do sampling/retention/ID mapping?
-- Có vendor nào không có support route/after-hours contact?
-- Mitigation có được phê duyệt đúng authority và ghi rollback?
-- Customer communications có trung lập và đúng scope?
-- Contract/SLA review có tách khỏi bridge kỹ thuật?
-- Pending/UNKNOWN/backlog có owner sau khi vendor case đóng?
+- Did the dependency graph reflect direct/transitive/shared dependencies?
+- Did ownership maps list accurate operators, resellers, primes, and subcontractors?
+- Were one internal IC and one accountable Service Owner clearly active?
+- Did workstreams hold hypotheses, evidence, owners, and checkpoints?
+- Did RACI assign one clear Accountable per activity?
+- Did all vendors get matching time windows and request references?
+- Did anyone mistake a status code at one boundary for a whole-system cause?
+- Was correlation lost from sampling, short retention, or missing ID mappings?
+- Did any vendor lack verified support routes or after-hours contacts?
+- Were mitigations properly authorized with rollback plans?
+- Were customer communications neutral and accurately scoped?
+- Were contract/SLA reviews kept off technical recovery bridges?
+- Did pending/UNKNOWN/backlog tasks keep clear owners after vendor cases closed?
 
-### 36.2. Action items có thể kiểm chứng
+### 36.2. Verifiable action items
 
-| Action | Owner | Tiêu chí nghiệm thu |
+| Action | Owner | Acceptance criteria |
 | --- | --- | --- |
-| Cập nhật dependency graph và shared failure domains | Architecture/Service Owner | Tabletop tìm được đúng upstream path |
-| Tạo vendor ownership/escalation matrix | Vendor Manager | Primary/alternate route được xác minh |
-| Thêm cross-boundary request mapping | Observability/Integration Owner | Drill nối được operation tới provider reference |
-| Chuẩn hóa RACI và change authority | Incident Management Owner | Tabletop chỉ định đúng A/R/approver |
-| Tạo secure evidence-sharing process | Security/Privacy | Review pass trên mẫu evidence liên vendor |
-| Tập huấn bridge/handoff nhiều vendor | SRE/Incident Manager | Ca trực tiếp quản không mất action/owner |
-| Rà soát contract support obligations | Procurement/Legal | Service tier, notification và escalation được xác nhận |
+| Update dependency graphs and shared failure domains | Architecture/Service Owner | Tabletop traces upstream paths accurately |
+| Build vendor ownership/escalation matrix | Vendor Manager | Primary/alternate routes verified |
+| Add cross-boundary request ID mapping | Observability/Integration Owner | Drill joins operations to provider references |
+| Standardize RACI and change authority | Incident Management Owner | Tabletop assigns accurate A/R/approvers |
+| Establish secure evidence-sharing workflow | Security/Privacy | Cross-vendor sample pack audit passes |
+| Drill multi-vendor bridges and handoffs | SRE/Incident Manager | Incoming shift retains all actions/owners |
+| Review contractual support obligations | Procurement/Legal | Tiers, notifications, and escalations confirmed |
 
-Mỗi action cần owner, deadline, evidence hoàn thành và retest. Không ghi action chung chung như “các vendor cần phối hợp tốt hơn”.
+Actions need owners, due dates, completion evidence, and retests—never vague asks like “vendors should coordinate better.”
 
-## 37. Checklist nghiệm thu năng lực xác nhận trách nhiệm đa vendor
+## 37. Competency acceptance checklist for multi-vendor responsibility
 
-- [ ] Phân biệt service accountability, incident command, component ownership, technical responsibility và contractual liability.
-- [ ] Có một Service Owner accountable cho end-to-end customer outcome.
-- [ ] Có một Incident Commander nội bộ trong incident.
-- [ ] Dependency graph thể hiện direct, transitive và shared dependencies.
-- [ ] Ownership map ghi operator, internal owner, support route, contract relationship và change authority.
-- [ ] Phân biệt direct vendor, reseller, prime contractor, integrator và subprocessor.
-- [ ] Có primary/alternate contact và after-hours escalation đã xác minh.
-- [ ] Workstream chia theo failure domain, có lead, hypothesis, evidence và checkpoint.
-- [ ] RACI có một Accountable rõ cho mỗi hoạt động; không dùng RACI để kết luận liability.
-- [ ] Vendor Liaison duy trì case IDs, priority, support owner, update và escalation.
-- [ ] Evidence mapping nối logical operation, attempt, trace/span, edge/partner/provider references và business state.
-- [ ] Timestamp có timezone, source clock, time window và freshness.
-- [ ] Facts, hypotheses, unknowns, confidence và scope được ghi riêng.
-- [ ] “Ruled out” luôn nêu phạm vi đã kiểm tra.
-- [ ] Có canonical timeline và decision log.
-- [ ] Multi-vendor bridge có agenda, roles, action owner và checkpoint.
-- [ ] Vendor statements không tự thay thế internal telemetry/user impact.
-- [ ] Mitigation có authority, blast radius, scope, approval, rollback và verification.
-- [ ] Không failover/retry stateful operation UNKNOWN một cách mù.
-- [ ] Evidence chia sẻ được redaction và kiểm tra quyền/contract.
-- [ ] SLA/support target/notification obligations được phân biệt và xác minh theo hợp đồng.
-- [ ] Tranh luận vendor được chuyển thành phép kiểm tra chung, không yêu cầu nhận lỗi trong bridge.
-- [ ] Customer communications tập trung vào hành trình và tác động, không đổ lỗi.
-- [ ] Handoff có dependency graph, case IDs, actions, decisions, evidence, owners và next checkpoint.
-- [ ] Operational incident có thể đóng với unknown được ghi nhận và follow-up owner.
-- [ ] Postmortem có action items, deadline, evidence và retest.
-- [ ] Tabletop đã diễn tập reseller, upstream vendor, shared dependency và mitigation xung đột.
+- [ ] Distinguished service accountability, incident command, component ownership, technical responsibility, and contractual liability.
+- [ ] Maintained one accountable Service Owner for end-to-end customer outcomes.
+- [ ] Kept one internal Incident Commander throughout incidents.
+- [ ] Dependency graphs capture direct, transitive, and shared dependencies.
+- [ ] Ownership maps list operators, internal owners, support routes, contractual relationships, and change authorities.
+- [ ] Separated direct vendors, resellers, prime contractors, integrators, and subprocessors.
+- [ ] Verified primary/alternate contacts and after-hours escalations.
+- [ ] Divided workstreams by failure domain with leads, hypotheses, evidence, and checkpoints.
+- [ ] RACI gives one clear Accountable per task; never uses RACI to rule on legal liability.
+- [ ] Vendor Liaison maintains case IDs, priorities, support owners, updates, and escalations.
+- [ ] Evidence mappings join logical operations, attempts, traces/spans, edge/partner/provider refs, and business states.
+- [ ] Timestamps carry timezones, clock sources, windows, and freshness.
+- [ ] Separated facts, hypotheses, unknowns, confidence, and scope.
+- [ ] “Ruled out” always states verified bounds.
+- [ ] Maintained one canonical timeline and decision log.
+- [ ] Multi-vendor bridges enforce agendas, roles, action owners, and checkpoints.
+- [ ] Vendor claims never override internal telemetry or user impact.
+- [ ] Mitigations verify authority, blast radius, scope, approvals, rollbacks, and post-change checks.
+- [ ] Never blindly fail over or retry stateful UNKNOWN operations.
+- [ ] Shared evidence is redacted and cleared for permissions/contracts.
+- [ ] Separated and verified SLAs, support targets, and notification duties per contract.
+- [ ] Converted vendor disputes into joint checks rather than demanding bridge confessions.
+- [ ] Kept customer communications focused on journeys and impact without blame.
+- [ ] Handoffs include dependency graphs, case IDs, actions, decisions, evidence, owners, and next checkpoints.
+- [ ] Closed operational incidents cleanly while retaining tracked unknowns and follow-up owners.
+- [ ] Postmortems assign owned, dated, evidenced, retested actions.
+- [ ] Tabletops drilled resellers, upstream vendors, shared dependencies, and conflicting mitigations.
 
-**Ghi nhớ:** Trong incident đa nhà cung cấp, **một Incident Commander nội bộ giữ quyền điều phối dịch vụ; mỗi workstream điều tra một failure domain; mỗi vendor chịu trách nhiệm trong phạm vi thành phần và thỏa thuận của họ; Service Owner giữ trách nhiệm end-to-end với khách hàng**. Dùng dependency graph, RACI, timeline và request references để nối các bên. Phân biệt facts với giả thuyết, quyền thay đổi với nghĩa vụ hợp đồng, và recovery kỹ thuật với business outcome. Không cần chờ một vendor nhận lỗi mới có thể bảo vệ người dùng, giảm tải hoặc khôi phục dịch vụ.
+**Key takeaway:** In multi-provider incidents, **one internal Incident Commander directs service response; each workstream investigates a failure domain; each vendor owns its component and contractual scope; the Service Owner remains accountable end-to-end to customers**. Use dependency graphs, RACI, timelines, and request references to connect teams. Keep facts separate from hypotheses, change rights separate from legal liability, and technical recovery separate from business outcomes. You never need a vendor admission of fault before protecting users, shedding load, or restoring service.

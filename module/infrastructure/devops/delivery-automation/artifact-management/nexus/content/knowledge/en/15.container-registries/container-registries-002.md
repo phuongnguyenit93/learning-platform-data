@@ -1,55 +1,55 @@
-# Tạo kho container hosted, proxy và group phù hợp
+# Creating Appropriate Hosted, Proxy, and Group Container Repositories
 
-## 1. Mục tiêu và luồng sử dụng
+## 1. Objectives and Usage Flows
 
-Sonatype Nexus Repository có thể lưu trữ và phân phối container image theo Docker/OCI Registry. Trong CI/CD, thường cần ba luồng: **hosted** nhận image do tổ chức phát hành; **proxy** cache image từ upstream; **group** cung cấp một endpoint pull tổng hợp từ các member tương thích khi Nexus version và cách expose registry hỗ trợ.
+Sonatype Nexus Repository can store and distribute container images using Docker/OCI Registry protocols. In CI/CD, three flows are typically required: **hosted** receives images published by the organization; **proxy** caches images from upstream; **group** provides a consolidated pull endpoint across compatible members when supported by the Nexus version and exposure method.
 
-Bài học thuộc chương **Container** của module vận hành Nexus Repository. Mục tiêu là thiết kế topology phù hợp, cấu hình endpoint đúng, phân biệt đường push/pull và xác minh consumer nhận image từ nguồn dự kiến.
+This lesson belongs to the **Container** chapter of the Nexus Repository operations module. The objective is to design an appropriate topology, configure endpoints properly, distinguish push/pull paths, and verify consumers receive images from the intended source.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Docker hosted, proxy và group.
-2. Chọn cách expose registry bằng connector port hoặc reverse proxy/subdomain.
-3. Thiết kế image path, namespace, tag và registry host nhất quán.
-4. Cấu hình Docker client login, pull, tag và push.
-5. Hiểu proxy cache, upstream credentials, manifest và layer blobs.
-6. Kiểm tra quyền truy cập, TLS, storage, cleanup và backup.
-7. Chẩn đoán lỗi 401/403, 404, manifest unknown, blob upload, TLS và sai nguồn image.
+1. Distinguish Docker hosted, proxy, and group repositories.
+2. Choose how to expose the registry via connector port or reverse proxy/subdomain.
+3. Design consistent image paths, namespaces, tags, and registry hosts.
+4. Configure Docker client login, pull, tag, and push.
+5. Understand proxy caching, upstream credentials, manifests, and layer blobs.
+6. Verify access permissions, TLS, storage, cleanup, and backup.
+7. Diagnose 401/403, 404, manifest unknown, blob upload, TLS, and wrong image source errors.
 
-> **Nguyên tắc:** CI push image nội bộ vào Docker hosted. Developer và deployment pull qua group nếu topology hỗ trợ. Docker proxy cache image upstream. Không dùng proxy/group làm đích push mặc định.
+> **Principle:** CI pushes internal images to Docker hosted. Developers and deployments pull through group if the topology supports it. Docker proxy caches upstream images. Do not use proxy/group as the default push target.
 
-## 2. Phân biệt hosted, proxy và group
+## 2. Distinguishing Hosted, Proxy, and Group
 
-| Loại | Vai trò | Nguồn dữ liệu | Client thường dùng |
+| Type | Role | Data Source | Typical Clients |
 |---|---|---|---|
-| Docker hosted | Lưu image do tổ chức phát hành | CI/CD push | CI push; consumer pull nếu được cấp quyền |
-| Docker proxy | Cache image từ registry remote | Upstream theo nhu cầu | Consumer pull image bên ngoài qua Nexus |
-| Docker group | Hợp nhất các Docker repository member | Hosted/proxy theo group config | Developer, build runner, Kubernetes pull |
+| Docker hosted | Stores images published by the organization | CI/CD push | CI push; consumer pull if granted permission |
+| Docker proxy | Caches images from remote registries | Upstream on demand | Consumers pulling external images through Nexus |
+| Docker group | Consolidates Docker repository members | Hosted/proxy per group config | Developers, build runners, Kubernetes pull |
 
-### 2.1. Hosted: nơi phát hành image nội bộ
+### 2.1. Hosted: Where Internal Images Are Published
 
-Ví dụ Nexus có repository `docker-hosted`. CI push:
+Suppose Nexus has a repository `docker-hosted`. CI pushes:
 
 ~~~text
 registry.example.org:18443/team-a/billing:1.4.0
 registry.example.org:18443/team-a/billing:git-a1b2c3d
 ~~~
 
-`registry.example.org:18443` là host/connector minh họa; `team-a/billing` là image path; `1.4.0` và `git-a1b2c3d` là tag. Một hosted repository có thể chứa nhiều image path, vì vậy thường không cần tạo repository riêng cho từng microservice. Dùng namespace/path để phân nhóm và RBAC/content selector phù hợp để kiểm soát quyền khi format/version hỗ trợ.
+`registry.example.org:18443` is an illustrative host/connector; `team-a/billing` is the image path; `1.4.0` and `git-a1b2c3d` are tags. One hosted repository can hold many image paths, so a separate repository is usually unnecessary for each microservice. Use namespaces/paths to group images and appropriate RBAC/content selectors for access control when supported by the format/version.
 
-### 2.2. Proxy: cache image từ upstream
+### 2.2. Proxy: Caching Images from Upstream
 
-Ví dụ `dockerhub-proxy` trỏ tới Docker Hub hoặc registry ngoài được phê duyệt. Client pull qua Nexus:
+For example, `dockerhub-proxy` points to Docker Hub or an approved external registry. Clients pull through Nexus:
 
 ~~~text
 registry.example.org:18444/library/nginx:1.27
 ~~~
 
-Nexus kiểm tra cache; khi nội dung chưa có hoặc cần refresh, proxy mới truy cập upstream theo cấu hình. Proxy giúp kiểm soát đường truy cập, giảm tải tải lại và tạo điểm quan sát tập trung. Nó không biến image upstream thành image do tổ chức phát hành; provenance vẫn thuộc publisher gốc.
+Nexus checks its cache; only when content is missing or needs refreshing does the proxy reach out to the configured upstream. A proxy helps control access paths, reduce redundant downloads, and provide a central point of visibility. It does not turn upstream images into organization-published images; provenance remains with the original publisher.
 
-Với Docker Hub cần hiểu namespace mặc định. Image phổ biến có thể dùng path `library/nginx`, còn image do organization phát hành có namespace riêng. Kiểm tra remote URL và client image name với đúng registry upstream.
+With Docker Hub, understand the default namespace. Official images may use the `library/nginx` path, while organization-published images have their own namespace. Verify the remote URL and client image name against the exact upstream registry.
 
-### 2.3. Group: một endpoint pull cho nhiều member
+### 2.3. Group: One Pull Endpoint for Multiple Members
 
 ~~~text
 docker-all (group)
@@ -57,11 +57,11 @@ docker-all (group)
   2. dockerhub-proxy
 ~~~
 
-Group tạo URL pull tổng hợp, nhưng chỉ dùng khi recipe, connector và cách triển khai Nexus hỗ trợ. Member order ảnh hưởng nguồn được tìm trước. Nếu cùng path/tag tồn tại trong nhiều member, cần tránh nội dung khác nhau hoặc kiểm soát rõ thứ tự.
+A group creates a consolidated pull URL, but only use it when the recipe, connector, and Nexus deployment support it. Member order affects which source is searched first. If the same path/tag exists in multiple members, avoid differing contents or strictly control member order.
 
-**Group là đường đọc tổng hợp, không phải nơi publish mặc định.** Nếu phiên bản hoặc topology không hỗ trợ group Docker theo cách cần thiết, dùng endpoint pull trực tiếp của từng repository hoặc thiết kế proxy/hostnames riêng.
+**A group is a consolidated read path, not a default publish target.** If the version or topology does not support Docker groups in the needed way, use direct pull endpoints for each repository or design separate proxies/hostnames.
 
-## 3. Topology tham khảo
+## 3. Reference Topology
 
 ~~~mermaid
 flowchart LR
@@ -74,27 +74,27 @@ flowchart LR
   G -->|pull| K8S["Kubernetes nodes"]
 ~~~
 
-### 3.1. Khi nào cần repository mới?
+### 3.1. When Is a New Repository Needed?
 
-| Nhu cầu | Lựa chọn | Lý do |
+| Need | Choice | Reason |
 |---|---|---|
-| Nhiều team phát hành image cùng policy và quyền đọc | Một hosted, namespace/path riêng | Tránh một repo cho mỗi service |
-| Image nhạy cảm có ACL/retention/SLA độc lập | Hosted riêng | Có ranh giới quản trị |
-| Cache Docker Hub | Proxy riêng | Upstream/cache policy riêng |
-| Cache registry đối tác | Proxy riêng | Remote và credentials khác |
-| Consumer cần tập member chung | Group | URL pull ổn định |
-| Consumer cần nguồn/quyền khác | Group riêng | Tập member khác |
-| Môi trường dev/staging/prod chỉ khác tag | Thường dùng cùng repo/path và tag/digest | Môi trường không tự tạo ranh giới lưu trữ |
+| Multiple teams publishing images with shared policies and read permissions | One hosted, separate namespaces/paths | Avoids one repo per service |
+| Sensitive images with independent ACL/retention/SLA | Separate hosted | Provides administrative boundary |
+| Caching Docker Hub | Separate proxy | Distinct upstream/cache policy |
+| Caching partner registry | Separate proxy | Different remote and credentials |
+| Consumers needing a shared set of members | Group | Stable pull URL |
+| Consumers needing different sources/permissions | Separate group | Different member set |
+| Dev/staging/prod environments differing only by tag | Usually same repo/path and tags/digests | Environments do not inherently require storage boundaries |
 
-Không tạo repository chỉ vì có branch, pipeline, tag hoặc microservice mới. Tạo khi khác biệt về quyền, upstream, version policy, retention, phân loại dữ liệu hoặc SLA cần ranh giới riêng.
+Do not create a repository just because there is a new branch, pipeline, tag, or microservice. Create one when differences in permissions, upstreams, version policies, retention, data classification, or SLAs require an isolated boundary.
 
-## 4. Docker connector: port và reverse proxy
+## 4. Docker Connectors: Ports and Reverse Proxies
 
-Docker Registry API dùng endpoint dạng registry host; khác Maven URL có path `/repository/<name>/`. Nexus cần expose Docker repository qua connector hoặc reverse proxy theo cách được hỗ trợ.
+The Docker Registry API uses registry-host endpoints, unlike Maven URLs that have `/repository/<name>/` paths. Nexus needs to expose Docker repositories through a connector or reverse proxy in a supported manner.
 
-### 4.1. Port connector
+### 4.1. Port Connectors
 
-Ví dụ:
+Example:
 
 ~~~text
 docker-hosted       -> registry.example.org:18443
@@ -102,7 +102,7 @@ dockerhub-proxy     -> registry.example.org:18444
 docker-all          -> registry.example.org:18445
 ~~~
 
-Các port là minh họa. Kiểm tra port thật, HTTPS listener, firewall, load balancer và chứng chỉ TLS.
+The ports are illustrative. Verify actual ports, HTTPS listeners, firewalls, load balancers, and TLS certificates.
 
 ~~~bash
 docker login registry.example.org:18443
@@ -111,11 +111,11 @@ docker push registry.example.org:18443/team-a/billing:1.4.0
 docker pull registry.example.org:18445/team-a/billing:1.4.0
 ~~~
 
-Một connector endpoint phải được ánh xạ tới đúng Docker repository. Không tự ý dùng chung port cho nhiều registry độc lập nếu cấu hình Nexus/reverse proxy không định tuyến chính xác.
+A connector endpoint must be mapped to the exact Docker repository. Do not share ports arbitrarily across independent registries if the Nexus/reverse proxy configuration does not route accurately.
 
-### 4.2. Reverse proxy với subdomain
+### 4.2. Reverse Proxy with Subdomains
 
-Thay vì public nhiều port, tổ chức có thể dùng hostname riêng:
+Instead of exposing multiple ports, organizations can use dedicated hostnames:
 
 ~~~text
 docker-hosted.registry.example.org
@@ -123,9 +123,9 @@ docker-proxy.registry.example.org
 docker-all.registry.example.org
 ~~~
 
-Reverse proxy chuyển từng hostname tới connector tương ứng của Nexus. Cần cấu hình đúng DNS, TLS, Host/forwarded headers, đường dẫn Registry API, HTTP methods, giới hạn body size, timeout và không rewrite path làm hỏng API.
+The reverse proxy forwards each hostname to the corresponding Nexus connector. DNS, TLS, Host/forwarded headers, Registry API paths, HTTP methods, body size limits, and timeouts must be properly configured, without path rewrites that break the API.
 
-Client ví dụ:
+Example client usage:
 
 ~~~bash
 docker login docker-hosted.registry.example.org
@@ -133,95 +133,95 @@ docker tag billing:1.4.0 docker-hosted.registry.example.org/team-a/billing:1.4.0
 docker push docker-hosted.registry.example.org/team-a/billing:1.4.0
 ~~~
 
-Tên subdomain không tự được tạo bởi Nexus; đội hạ tầng cấu hình DNS, certificate và route.
+Subdomains are not created automatically by Nexus; the infrastructure team configures DNS, certificates, and routes.
 
-### 4.3. Chọn cách expose
+### 4.3. Choosing an Exposure Method
 
-| Tiêu chí | Connector port | Reverse proxy/subdomain |
+| Criterion | Connector port | Reverse proxy/subdomain |
 |---|---|---|
-| Phân biệt repository | Port | Hostname |
-| Hạ tầng | Mở các port | DNS và routing |
-| TLS | Certificate phù hợp endpoint | Có thể quản lý tập trung ở proxy |
+| Repository distinction | Port | Hostname |
+| Infrastructure | Open multiple ports | DNS and routing |
+| TLS | Certificate matching endpoint | Can be centrally managed at the proxy |
 | Client | Host:port | Hostname |
-| Rủi ro cấu hình | Sai port/mapping | Sai Host, forwarded headers, path, body limit |
+| Configuration risk | Wrong port/mapping | Wrong Host, forwarded headers, path, body limit |
 
-Chọn một chuẩn URL cho developer, CI và cluster. Ghi rõ endpoint push và pull trong tài liệu vận hành để tránh mỗi pipeline dùng một địa chỉ.
+Choose one URL standard for developers, CI, and clusters. Document push and pull endpoints clearly in operational runbooks so each pipeline does not use a different address.
 
-## 5. Tạo Docker hosted repository
+## 5. Creating a Docker Hosted Repository
 
-Trong Nexus UI (nhãn menu có thể khác tùy version):
+In the Nexus UI (menu labels may vary by version):
 
-1. Mở **Settings → Repositories → Create repository**.
-2. Chọn Docker **hosted** recipe.
-3. Đặt tên, ví dụ `docker-hosted`.
-4. Cấu hình connector port hoặc reverse proxy theo topology.
-5. Chọn deployment policy và tùy chọn liên quan theo phiên bản.
-6. Lưu repository, kiểm tra trạng thái và endpoint.
-7. Tạo publisher role, consumer role và xác nhận storage còn đủ dung lượng.
+1. Open **Settings → Repositories → Create repository**.
+2. Select the Docker **hosted** recipe.
+3. Set a name, e.g., `docker-hosted`.
+4. Configure the connector port or reverse proxy per topology.
+5. Select the deployment policy and related options per version.
+6. Save the repository, verify its status and endpoint.
+7. Create publisher and consumer roles, and confirm storage has sufficient capacity.
 
-### 5.1. Quy tắc phát hành
+### 5.1. Release Rules
 
-- Dùng image path nhất quán: `team-a/billing`, `team-b/catalog`.
-- Tag release thể hiện version; có thể thêm tag commit để truy vết.
-- Hạn chế quyền push/delete theo namespace khi privilege/format hỗ trợ.
-- Không dùng `latest` làm định danh triển khai bất biến.
-- Ghi manifest digest sau push; deployment ưu tiên digest đã được duyệt.
-- Quy định ai có thể ghi đè tag và xóa image.
+- Use consistent image paths: `team-a/billing`, `team-b/catalog`.
+- Release tags indicate versions; commit tags may be added for traceability.
+- Restrict push/delete permissions by namespace when supported by privileges/format.
+- Do not use `latest` as an immutable deployment identifier.
+- Record the manifest digest after pushing; deployments prefer approved digests.
+- Define who is permitted to overwrite tags and delete images.
 
-**Tag không phải digest.** Tag có thể được cập nhật để trỏ tới manifest khác; digest xác định nội dung manifest/index cụ thể. Tính bất biến phải được bảo vệ bởi quyền, policy và quy trình publish.
+**A tag is not a digest.** A tag can be updated to point to a different manifest; a digest identifies specific manifest/index content. Immutability must be protected by permissions, policies, and publish workflows.
 
-## 6. Tạo Docker proxy repository
+## 6. Creating a Docker Proxy Repository
 
-Proxy cache image từ remote. Ví dụ thiết kế:
+Proxy caches images from a remote. Example design:
 
 ~~~text
 Name: dockerhub-proxy
 Format: Docker
 Type: proxy
-Remote storage: upstream registry được phê duyệt
-Connector: endpoint riêng hoặc reverse proxy host
+Remote storage: approved upstream registry
+Connector: dedicated endpoint or reverse proxy host
 ~~~
 
-Trong UI, chọn Docker **proxy** recipe và nhập remote storage URL theo hướng dẫn Nexus version đang chạy. Với Docker Hub, xác minh remote URL được Sonatype khuyến nghị; không đoán URL từ trang web browser.
+In the UI, select the Docker **proxy** recipe and enter the remote storage URL per the running Nexus version's documentation. For Docker Hub, verify the Sonatype-recommended remote URL; do not guess URLs from a web browser.
 
-### 6.1. Upstream authentication và rate limit
+### 6.1. Upstream Authentication and Rate Limits
 
-Một số upstream yêu cầu xác thực hoặc giới hạn pull theo tài khoản/IP. Khi cấu hình:
+Some upstreams require authentication or limit pulls per account/IP. When configuring:
 
-- Dùng account/token riêng nếu upstream yêu cầu.
-- Cấp quyền chỉ đọc, scope thấp nhất.
-- Không ghi username/password trong README hoặc log.
-- Theo dõi rate-limit, 401/403 ở outbound log.
-- Tuân thủ điều khoản và chính sách sử dụng của upstream.
-- Có kế hoạch rotation và thử lại proxy sau rotation.
+- Use a dedicated account/token if required by the upstream.
+- Grant read-only, least-privilege scope.
+- Do not write usernames/passwords in READMEs or logs.
+- Monitor rate limits and 401/403 errors in outbound logs.
+- Comply with the upstream's terms and usage policies.
+- Maintain a rotation plan and re-test the proxy after rotation.
 
-Proxy có thể trả image đã cache khi upstream tạm thời không sẵn sàng. Nhưng cache không phải backup dài hạn hoặc bảo đảm mọi tag/digest đã từng được lưu.
+A proxy can serve cached images when the upstream is temporarily unavailable. However, a cache is not a long-term backup or a guarantee that every previously stored tag/digest remains available.
 
-### 6.2. Cache và làm mới nội dung
+### 6.2. Caching and Refreshing Content
 
-Proxy có thể cache manifest, metadata và layer. Hành vi phụ thuộc cấu hình, cache headers, media type và version:
+A proxy can cache manifests, metadata, and layers. Behavior depends on configuration, cache headers, media types, and version:
 
-- Client có thể tiếp tục nhận manifest cache còn hợp lệ.
-- Request tag/manifest khác request blob layer.
-- Layer đã cache có thể tái sử dụng theo digest.
-- Cache miss cần kết nối upstream; lỗi remote có thể làm request thất bại.
-- Invalidate Cache không sửa một image nội bộ đã publish sai.
+- Clients may continue receiving cached manifests while still valid.
+- Tag/manifest requests differ from blob layer requests.
+- Cached layers can be reused by digest.
+- Cache misses require upstream connectivity; remote errors can cause requests to fail.
+- Invalidating Cache does not fix a mis-published internal image.
 
-Không mặc định Maximum Metadata Age/Component Age hoạt động giống nhau với mọi Docker version. Kiểm tra cấu hình thực tế và request logs trước khi thay đổi.
+Do not assume Maximum Metadata Age/Component Age behave identically across all Docker versions. Inspect actual configurations and request logs before making changes.
 
-## 7. Tạo Docker group repository
+## 7. Creating a Docker Group Repository
 
-Group cung cấp endpoint pull chung khi nhiều nguồn cần được kết hợp. Nếu instance hỗ trợ Docker group:
+A group provides a shared pull endpoint when multiple sources need to be combined. If the instance supports Docker groups:
 
-1. Chọn Docker **group** recipe.
-2. Đặt tên, ví dụ `docker-all`.
-3. Chọn member repositories Docker tương thích.
-4. Sắp member order có chủ đích.
-5. Cấu hình connector/reverse proxy endpoint riêng.
-6. Cấp quyền đọc trên group cho consumer.
-7. Test image path từ từng member qua group.
+1. Select the Docker **group** recipe.
+2. Set a name, e.g., `docker-all`.
+3. Select compatible Docker member repositories.
+4. Order members intentionally.
+5. Configure a dedicated connector/reverse proxy endpoint.
+6. Grant read permissions on the group to consumers.
+7. Test image paths from each member through the group.
 
-Ví dụ:
+Example:
 
 ~~~text
 docker-all
@@ -229,19 +229,19 @@ docker-all
   2. dockerhub-proxy
 ~~~
 
-Hosted thường được đặt trước để ưu tiên image nội bộ. Không để cùng path/tag có bytes khác nhau trong nhiều member mà không có quy tắc rõ.
+Hosted is typically placed first to prioritize internal images. Avoid having the same path/tag with different bytes in multiple members without clear rules.
 
-**Kiểm chứng theo version/edition:** Docker group support, connector behavior và reverse proxy configuration có thể khác nhau theo Nexus Repository version/edition và deployment mode. Kiểm tra recipe có trong instance, đọc tài liệu đúng phiên bản, rồi thử login, manifest, config và layer download. Đừng suy rằng group có thể nhận push chỉ vì hosted member bên trong nhận push.
+**Verify by version/edition:** Docker group support, connector behavior, and reverse proxy configuration can vary by Nexus Repository version/edition and deployment mode. Check available recipes in the instance, read the exact version's documentation, then test login, manifest, config, and layer downloads. Do not assume a group can accept pushes just because a hosted member inside it accepts pushes.
 
-## 8. Docker client: login, tag, push và pull
+## 8. Docker Client: Login, Tag, Push, and Pull
 
-### 8.1. Login hosted
+### 8.1. Hosted Login
 
 ~~~bash
 docker login registry.example.org:18443
 ~~~
 
-Nhập username/token qua prompt hoặc secret của CI, tránh truyền password trực tiếp trên command line. Với pipeline:
+Enter username/token via prompt or CI secret, avoiding passing passwords directly on the command line. For pipelines:
 
 ~~~bash
 printf '%s' "$NEXUS_DOCKER_PASSWORD" |
@@ -249,9 +249,9 @@ printf '%s' "$NEXUS_DOCKER_PASSWORD" |
     --username "$NEXUS_DOCKER_USER" --password-stdin
 ~~~
 
-Bảo đảm shell không bật trace làm lộ biến; CI masking phải được cấu hình. Developer có thể dùng Docker credential helper.
+Ensure shell tracing is disabled so variables are not exposed; CI masking must be configured. Developers can use a Docker credential helper.
 
-### 8.2. Tag và push
+### 8.2. Tag and Push
 
 ~~~bash
 docker build -t billing:1.4.0 .
@@ -260,9 +260,9 @@ docker tag billing:1.4.0 \
 docker push registry.example.org:18443/team-a/billing:1.4.0
 ~~~
 
-Tên image đầy đủ gồm registry host/port, path và tag. Nếu thiếu registry host, Docker có thể hiểu đó là Docker Hub và push nhầm nơi.
+The full image name includes the registry host/port, path, and tag. If the registry host is omitted, Docker may interpret it as Docker Hub and push to the wrong place.
 
-### 8.3. Pull qua group/proxy
+### 8.3. Pulling via Group/Proxy
 
 ~~~bash
 docker login registry.example.org:18445
@@ -270,85 +270,85 @@ docker pull registry.example.org:18445/team-a/billing:1.4.0
 docker pull registry.example.org:18445/library/nginx:1.27
 ~~~
 
-Hai lệnh có thể được đáp ứng bởi hosted hoặc proxy tùy group configuration. Muốn khẳng định nguồn, kiểm tra member content/log và digest chứ không chỉ nhìn command.
+These two commands may be served by hosted or proxy depending on group configuration. To confirm the source, check member contents/logs and digests rather than just looking at the command.
 
-### 8.4. Kiểm tra image và manifest
+### 8.4. Inspecting Images and Manifests
 
 ~~~bash
 docker image inspect registry.example.org:18445/team-a/billing:1.4.0
 docker buildx imagetools inspect registry.example.org:18445/team-a/billing:1.4.0
 ~~~
 
-Các lệnh hiển thị image config hoặc manifest tùy tool version. Lưu **digest do registry trả về**, ghi rõ digest của manifest hay index. Local image ID không nhất thiết bằng registry manifest digest; đây là định danh ở các lớp khác nhau.
+These commands display image config or manifest depending on tool version. Record the **digest returned by the registry**, specifying whether it is a manifest or index digest. The local image ID does not necessarily equal the registry manifest digest; these are identifiers at different layers.
 
-## 9. Authentication, RBAC và TLS
+## 9. Authentication, RBAC, and TLS
 
-Docker Registry API thường dùng challenge/auth flow: client nhận `401` cùng `WWW-Authenticate`, sau đó lấy bearer token theo realm registry trả về. Vì vậy reverse proxy đổi hostname/HTTPS hoặc rewrite header có thể làm token flow lỗi dù login UI thành công.
+The Docker Registry API typically uses a challenge/auth flow: the client receives `401` with `WWW-Authenticate`, then obtains a bearer token from the realm returned by the registry. Therefore, a reverse proxy changing hostnames/HTTPS or rewriting headers can break the token flow even if UI login works.
 
-| Principal | Quyền mục tiêu | Không nên cấp mặc định |
+| Principal | Target Permissions | Should Not Grant by Default |
 |---|---|---|
-| Developer | Pull từ group/proxy được duyệt | Push/delete mọi image |
-| CI publisher | Push vào hosted/path được giao | Nexus admin |
-| Deployment node | Pull từ group/hosted | Push |
-| Security/audit | Read metadata/report theo scope | Edit/delete |
-| Nexus admin | Quản trị repo, role, connector, storage | Token admin trong workload |
+| Developer | Pull from approved group/proxy | Push/delete all images |
+| CI publisher | Push to assigned hosted/path | Nexus admin |
+| Deployment node | Pull from group/hosted | Push |
+| Security/audit | Read metadata/reports per scope | Edit/delete |
+| Nexus admin | Administer repos, roles, connectors, storage | Admin tokens inside workloads |
 
-RBAC, repository privileges và content selectors có thể giúp phân quyền; cần kiểm thử phạm vi Registry API bao gồm manifest, tag và blob. Quyền đọc group có thể cho phép đọc content qua group endpoint. Không đưa repository mật vào group công cộng.
+RBAC, repository privileges, and content selectors can help segregate permissions; test Registry API scope including manifests, tags, and blobs. Group read permission may allow reading content through the group endpoint. Do not put confidential repositories into public groups.
 
 TLS checklist:
 
-- HTTPS ở endpoint Docker mà client dùng.
-- Certificate chain có hostname/SAN phù hợp và được Docker host tin cậy.
-- Reverse proxy chuyển Host và forwarded headers theo tài liệu Sonatype.
-- Body limit và timeout đủ cho layer lớn.
-- Không dùng insecure registry để chữa lỗi certificate.
-- Kiểm soát TLS outbound tới upstream proxy.
+- HTTPS on the Docker endpoint used by clients.
+- Certificate chain has matching hostname/SAN and is trusted by Docker hosts.
+- Reverse proxy passes `Host` and forwarded headers per Sonatype documentation.
+- Body limits and timeouts sufficient for large layers.
+- Do not use insecure registry to work around certificate errors.
+- Control outbound TLS to proxy upstreams.
 
-Khi có lỗi x509, sửa CA chain, SAN và trust store; không tắt TLS verification.
+When x509 errors occur, fix the CA chain, SAN, and trust store; do not disable TLS verification.
 
-## 10. Storage, layers, cleanup và backup
+## 10. Storage, Layers, Cleanup, and Backup
 
-Docker image gồm manifest, config và layer blobs. Nhiều image có thể chia sẻ layer; dung lượng logic theo tag không bằng tổng bytes duy nhất trong blob store.
+A Docker image consists of manifests, configs, and layer blobs. Multiple images can share layers; logical size summed across tags does not equal total unique bytes in the blob store.
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Manifest | Liệt kê config và các layer |
+| Manifest | Lists config and layers |
 | Image config | Metadata, entrypoint, env, history |
-| Layer blob | Nội dung filesystem layer |
-| Tag | Tên có thể trỏ tới manifest |
-| Digest | Hash của manifest/index hoặc blob |
-| Blob store | Storage phía Nexus cho bytes |
+| Layer blob | Filesystem layer content |
+| Tag | Name that can point to a manifest |
+| Digest | Hash of a manifest/index or blob |
+| Blob store | Nexus-side storage for bytes |
 
-### 10.1. Retention và cleanup
+### 10.1. Retention and Cleanup
 
-Cleanup cần tính đến release đang chạy/rollback, tag tạm, multi-platform manifests, shared layers, proxy cache và khả năng upstream xóa hoặc đổi tag. Retention phải khớp SLA/backup/khôi phục.
+Cleanup must account for running/rollback releases, temporary tags, multi-platform manifests, shared layers, proxy caches, and the possibility of upstreams deleting or mutating tags. Retention must align with SLA/backup/recovery requirements.
 
-Nexus cleanup policy/task và cách thu hồi dung lượng phụ thuộc format/version/edition. Dùng cơ chế Sonatype hỗ trợ; không xóa blob/manifest trực tiếp bằng filesystem hoặc database. Trước cleanup production, xác định rollback window và kiểm thử restore.
+Nexus cleanup policies/tasks and space reclamation depend on format/version/edition. Use Sonatype-supported mechanisms; do not delete blobs/manifests directly via the filesystem or database. Before production cleanup, define the rollback window and test restores.
 
-### 10.2. Backup và restore
+### 10.2. Backup and Restore
 
-Backup Nexus cần tính nhất quán database, blob store và cấu hình theo phương pháp được hỗ trợ. Snapshot riêng một thư mục blob store không mặc nhiên đủ khôi phục registry. Thử restore trong môi trường cô lập và kiểm tra:
+Nexus backups require consistency across the database, blob store, and configuration per supported methods. Snapshotting a blob store directory alone is not inherently sufficient to restore a registry. Test restores in an isolated environment and verify:
 
-- Hosted manifest/config/layers truy cập được.
-- Tag/digest vẫn trỏ đúng nội dung.
-- Consumer pull với quyền thực tế.
-- Group members/connectors và proxy upstream đúng.
-- Pipeline resolve image mong đợi.
+- Hosted manifests/configs/layers are accessible.
+- Tags/digests still point to the right content.
+- Consumers can pull using real permissions.
+- Group members/connectors and proxy upstreams are accurate.
+- Pipelines resolve the expected images.
 
-## 11. Ma trận kiểm thử
+## 11. Testing Matrix
 
-| Kiểm thử | Hosted | Proxy | Group |
+| Test | Hosted | Proxy | Group |
 |---|---|---|---|
-| Login | Publisher/reader theo quyền | Reader theo policy | Reader |
-| Push image mới | Đúng publisher | Không dùng làm đích | Không dùng làm đích |
-| Pull image có sẵn | Có | Nếu cache/remote có | Từ member phù hợp |
-| Pull image upstream | Không phải mục đích | Có nếu upstream cho phép | Nếu proxy là member |
-| Kiểm tra digest | So với digest publish | So upstream/cache | So member và response |
-| Sai quyền | 401/403 theo auth/RBAC | 401/403 hoặc remote auth | Kiểm tra group/member |
+| Login | Publisher/reader per permission | Reader per policy | Reader |
+| Push new image | Valid publisher | Do not use as target | Do not use as target |
+| Pull existing image | Yes | If in cache/remote | From appropriate member |
+| Pull upstream image | Not the purpose | Yes if upstream permits | If proxy is a member |
+| Verify digest | Compare to published digest | Compare to upstream/cache | Compare to member and response |
+| Unauthorized | 401/403 per auth/RBAC | 401/403 or remote auth | Check group/member |
 
-### 11.1. Bài lab
+### 11.1. Lab Exercises
 
-Endpoint lab minh họa:
+Illustrative lab endpoints:
 
 ~~~text
 docker-hosted  -> registry.example.org:18443
@@ -356,123 +356,123 @@ docker-proxy   -> registry.example.org:18444
 docker-group   -> registry.example.org:18445
 ~~~
 
-**Bài A — Hosted**
+**Exercise A — Hosted**
 
-1. Tạo Docker hosted và connector lab.
-2. Tạo publisher account quyền tối thiểu.
-3. Login, build và push image path/tag riêng.
-4. Pull lại bằng consumer read-only.
-5. Ghi manifest digest.
+1. Create a Docker hosted repo and lab connector.
+2. Create a least-privilege publisher account.
+3. Log in, build, and push a dedicated image path/tag.
+4. Pull it back using a read-only consumer.
+5. Record the manifest digest.
 
-**Bài B — Proxy**
+**Exercise B — Proxy**
 
-1. Tạo Docker proxy trỏ tới upstream được phép.
-2. Cấu hình credentials nếu remote yêu cầu.
-3. Pull image/tag lần đầu, quan sát outbound request/cache.
-4. Pull lại để kiểm tra cache behavior.
-5. Đối chiếu digest và log.
+1. Create a Docker proxy pointing to an allowed upstream.
+2. Configure credentials if required by the remote.
+3. Pull an image/tag for the first time; observe outbound requests/cache.
+4. Pull again to verify cache behavior.
+5. Cross-check digests and logs.
 
-**Bài C — Group**
+**Exercise C — Group**
 
-1. Tạo group gồm hosted và proxy nếu instance hỗ trợ.
-2. Đặt member order có chủ đích.
-3. Expose group qua connector/reverse proxy.
-4. Pull một image hosted và một image upstream qua group.
-5. Đối chiếu member repository, request log và digest.
-6. Xác nhận account chỉ pull không thể push vào group.
+1. Create a group containing hosted and proxy if supported by the instance.
+2. Set member order intentionally.
+3. Expose the group via connector/reverse proxy.
+4. Pull a hosted image and an upstream image through the group.
+5. Cross-check the member repository, request logs, and digests.
+6. Confirm a pull-only account cannot push to the group.
 
-**Bài D — Reverse proxy/TLS**
+**Exercise D — Reverse Proxy/TLS**
 
-1. Cấu hình hostname lab riêng.
-2. Kiểm tra DNS/certificate từ máy Docker client.
-3. Login và pull/push theo mục tiêu.
-4. Khi lỗi, lưu WWW-Authenticate, HTTP status, Host/forwarded headers và reverse proxy log.
-5. Khôi phục cấu hình chuẩn và kiểm thử mà không dùng insecure registry.
+1. Configure a dedicated lab hostname.
+2. Check DNS/certificates from the Docker client machine.
+3. Log in and pull/push per target.
+4. On errors, capture `WWW-Authenticate`, HTTP status, `Host`/forwarded headers, and reverse proxy logs.
+5. Restore standard configuration and test without using insecure registry.
 
-### 11.2. Tiêu chí PASS
+### 11.2. Pass Criteria
 
-- Phân biệt đúng hosted, proxy và group.
-- Publisher chỉ push vào hosted được cấp quyền.
-- Consumer pull đúng image qua group/proxy.
-- Connector port hoặc reverse proxy route khớp URL client.
-- TLS và bearer-token challenge hoạt động.
-- Xác định đúng image path, tag và manifest digest.
-- Kiểm tra được cache/upstream behavior.
-- Cleanup/backup không làm mất image cần thiết.
-- Không có secret trong source, log hoặc image metadata.
+- Hosted, proxy, and group accurately distinguished.
+- Publishers only push to authorized hosted repositories.
+- Consumers pull the right images via group/proxy.
+- Connector port or reverse proxy route matches client URLs.
+- TLS and bearer-token challenge work.
+- Image paths, tags, and manifest digests accurately identified.
+- Cache/upstream behavior verified.
+- Cleanup/backup does not lose needed images.
+- No secrets in source, logs, or image metadata.
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra |
+| Symptom | Common Cause | Check |
 |---|---|---|
-| `unauthorized: authentication required` | Login sai host/port, token realm URL không tới được | Docker login, WWW-Authenticate, reverse proxy |
-| HTTP 401 liên tục | User/token sai, Host header hoặc auth flow lỗi | Auth challenge, TLS và Nexus log |
-| HTTP 403 khi push | User thiếu privilege upload | Nexus role/privilege, hosted target |
-| `denied: requested access to the resource is denied` | Namespace/path hoặc quyền push sai | Registry host, image path, account |
-| `manifest unknown` | Tag/manifest không tồn tại hoặc sai path | Kiểm tra manifest/tag ở member và remote |
-| `blob unknown` hoặc layer upload/download lỗi | Blob cache/storage hoặc upload bị cắt | Blob requests, logs, storage, proxy limits |
-| `manifest invalid` | Manifest/media type không hỗ trợ hoặc bị biến đổi | Client/build version và media type |
-| `x509: certificate signed by unknown authority` | Docker daemon không tin CA/certificate | CA store, SAN và TLS chain |
-| Login thành công nhưng push thất bại | Auth đạt nhưng thiếu quyền hoặc push nhầm group/proxy | Hosted endpoint và RBAC |
-| Pull qua group ra image không mong muốn | Member order, cùng path/tag tồn tại nhiều nguồn | Group order và digest từng member |
-| Upstream image mới nhưng proxy vẫn trả cũ | Cache/metadata age hoặc upstream đổi tag | Cache policy, invalidate cache, outbound log |
-| Upload image lớn bị 413/timeout | Reverse proxy body limit, timeout hoặc storage pressure | Proxy limits, ingress logs, blob store |
-| Nexus hết dung lượng | Blob store tăng, cleanup/compact chưa đủ | Storage metrics, cleanup task, capacity plan |
+| `unauthorized: authentication required` | Logged into wrong host/port, token realm URL unreachable | Docker login, `WWW-Authenticate`, reverse proxy |
+| Persistent HTTP 401 | Wrong user/token, `Host` header or auth flow error | Auth challenge, TLS, and Nexus logs |
+| HTTP 403 on push | User lacks upload privilege | Nexus role/privilege, hosted target |
+| `denied: requested access to the resource is denied` | Wrong namespace/path or push permission | Registry host, image path, account |
+| `manifest unknown` | Tag/manifest does not exist or wrong path | Check manifest/tag in members and remote |
+| `blob unknown` or layer upload/download error | Blob cache/storage issue or truncated upload | Blob requests, logs, storage, proxy limits |
+| `manifest invalid` | Unsupported or altered manifest/media type | Client/build version and media type |
+| `x509: certificate signed by unknown authority` | Docker daemon does not trust CA/certificate | CA store, SAN, and TLS chain |
+| Login succeeds but push fails | Auth succeeded but lacks permission or pushed to group/proxy by mistake | Hosted endpoint and RBAC |
+| Pull via group yields unexpected image | Member order, same path/tag exists in multiple sources | Group order and digest per member |
+| Upstream image updated but proxy serves old one | Cache/metadata age or upstream mutated tag | Cache policy, invalidate cache, outbound logs |
+| Large image upload gets 413/timeout | Reverse proxy body limit, timeout, or storage pressure | Proxy limits, ingress logs, blob store |
+| Nexus out of disk space | Blob store growing, insufficient cleanup/compact | Storage metrics, cleanup tasks, capacity plan |
 
-### 12.1. Quy trình điều tra
+### 12.1. Investigation Workflow
 
-1. Ghi endpoint host/port, image path/tag/digest, thời gian và client version.
-2. Xác định thao tác là login, push, pull, manifest hay blob.
-3. Đọc status, response body và WWW-Authenticate.
-4. Đối chiếu Nexus request log và reverse proxy log.
-5. Kiểm tra repository type, connector, group order, role và path.
-6. Với proxy, kiểm tra remote URL, outbound logs, cache và rate limit.
-7. Với image tải về, so manifest digest và platform; không chỉ so tag.
-8. Thử lại trên image lab sau khi sửa endpoint/policy/quyền.
-9. Không xóa blob/cache thủ công và không tắt TLS verification.
+1. Record endpoint host/port, image path/tag/digest, timestamp, and client version.
+2. Identify whether the operation is login, push, pull, manifest, or blob.
+3. Read the status, response body, and `WWW-Authenticate`.
+4. Cross-reference Nexus request logs and reverse proxy logs.
+5. Check repository type, connector, group order, roles, and path.
+6. For proxy, check remote URL, outbound logs, cache, and rate limits.
+7. For pulled images, compare manifest digests and platforms; do not compare tags alone.
+8. Retry on a lab image after fixing endpoint/policy/permissions.
+9. Do not delete blobs/caches manually and do not disable TLS verification.
 
-## 13. Checklist trước production
+## 13. Pre-Production Checklist
 
-| Hạng mục | Câu hỏi |
+| Item | Question |
 |---|---|
-| Topology | Image nào hosted, upstream nào proxy, consumer nào dùng group? |
-| Namespace | Có naming convention theo team/service? |
-| Endpoint | Connector port hay reverse proxy/subdomain; ai vận hành DNS/TLS? |
-| Authentication | Publisher, developer, cluster pull dùng account nào? |
-| RBAC | Ai push, pull, delete? Image nhạy cảm cách ly ra sao? |
-| Group order | Member nào được ưu tiên? Có trùng path/tag? |
-| Upstream | Remote URL, credential, rate limit và routing policy? |
-| Cache | Metadata/component/negative cache đã phù hợp? |
-| Storage | Blob capacity, growth, monitoring và alert? |
-| Cleanup | Giữ release/rollback bao lâu? |
-| Backup | Database/blob/config được backup và restore thử thế nào? |
-| Supply chain | Có digest pinning, SBOM, signature/attestation và scan? |
-| Operations | Có dashboard, logs, runbook và owner? |
+| Topology | Which images are hosted, which upstreams are proxied, which consumers use groups? |
+| Namespace | Is there a naming convention per team/service? |
+| Endpoint | Connector port or reverse proxy/subdomain; who manages DNS/TLS? |
+| Authentication | Which accounts do publishers, developers, and cluster pulls use? |
+| RBAC | Who pushes, pulls, deletes? How are sensitive images isolated? |
+| Group order | Which member takes precedence? Are there path/tag collisions? |
+| Upstream | Remote URL, credentials, rate limits, and routing rules? |
+| Cache | Are metadata/component/negative caches properly tuned? |
+| Storage | Blob capacity, growth, monitoring, and alerts? |
+| Cleanup | How long are releases/rollbacks retained? |
+| Backup | How are database/blob/config backed up and restore-tested? |
+| Supply chain | Are there digest pinning, SBOMs, signatures/attestations, and scans? |
+| Operations | Are dashboards, logs, runbooks, and owners in place? |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. **Docker hosted dùng để làm gì?** Nhận image do tổ chức build và publish.
-2. **Docker proxy dùng để làm gì?** Cache image từ upstream theo nhu cầu.
-3. **Docker group dùng để làm gì?** Endpoint pull tổng hợp từ member khi version/topology hỗ trợ.
-4. **Có push vào group/proxy không?** Publish vào hosted cụ thể.
-5. **Connector port và reverse proxy khác gì?** Một mô hình phân biệt registry bằng port, mô hình kia bằng hostname/route.
-6. **401 và 403 khác nhau thế nào?** 401 liên quan auth/challenge; 403 thường là identity đã biết nhưng không được phép thao tác, cần xem thêm reverse proxy.
-7. **Tag `1.4.0` có bảo đảm image bất biến?** Không; ghi digest và bảo vệ quyền push.
-8. **Một image gồm những gì?** Manifest/index, config và layer blobs.
-9. **Vì sao không xóa blob bằng filesystem?** Có thể làm hỏng metadata/index và layer sharing; dùng supported cleanup/restore.
-10. **Login thành công nhưng push 403 vì sao?** Account thiếu write privilege hoặc endpoint sai.
-11. **Group pull ra image sai nguồn cần kiểm tra gì?** Member order, nội dung member, path/tag và digest.
-12. **Proxy cache hit có cần gọi upstream mỗi lần?** Không, tùy cache validity/refresh policy.
+1. **What is Docker hosted used for?** Receiving images built and published by the organization.
+2. **What is Docker proxy used for?** Caching images from upstream on demand.
+3. **What is Docker group used for?** A consolidated pull endpoint across members when supported by version/topology.
+4. **Should you push to a group/proxy?** Publish to a specific hosted repository.
+5. **What is the difference between a connector port and a reverse proxy?** One model distinguishes registries by port, the other by hostname/route.
+6. **How do 401 and 403 differ?** 401 relates to auth/challenge; 403 usually means the identity is known but lacks permission for the operation, and reverse proxy rules should also be checked.
+7. **Does tag `1.4.0` guarantee an immutable image?** No; record the digest and protect push permissions.
+8. **What does an image consist of?** Manifest/index, config, and layer blobs.
+9. **Why not delete blobs via the filesystem?** It can corrupt metadata/indexes and layer sharing; use supported cleanup/restore mechanisms.
+10. **Why might login succeed but push return 403?** The account lacks write privilege or hit the wrong endpoint.
+11. **What should be checked if a group pull returns an image from the wrong source?** Member order, member contents, path/tag, and digest.
+12. **Does a proxy cache hit require calling upstream every time?** No, depending on cache validity/refresh policy.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Sonatype – Docker Repositories](https://help.sonatype.com/en/docker-repositories.html): Docker hosted/proxy/group và thuộc tính repository.
-- [Sonatype – Docker Registry Configuration](https://help.sonatype.com/en/docker-registry-configuration.html): connector, reverse proxy và Docker client endpoint.
-- [Sonatype – Repository Types](https://help.sonatype.com/en/repository-types.html): hosted, proxy và group.
-- [Sonatype – Routing Rules](https://help.sonatype.com/en/routing-rules.html): giới hạn remote path trên proxy.
-- [Sonatype – Repository Actions](https://help.sonatype.com/en/repository-actions.html): invalidate cache và repository actions.
+- [Sonatype – Docker Repositories](https://help.sonatype.com/en/docker-repositories.html): Docker hosted/proxy/group and repository properties.
+- [Sonatype – Docker Registry Configuration](https://help.sonatype.com/en/docker-registry-configuration.html): connectors, reverse proxies, and Docker client endpoints.
+- [Sonatype – Repository Types](https://help.sonatype.com/en/repository-types.html): hosted, proxy, and group.
+- [Sonatype – Routing Rules](https://help.sonatype.com/en/routing-rules.html): restricting remote paths on proxies.
+- [Sonatype – Repository Actions](https://help.sonatype.com/en/repository-actions.html): invalidate cache and repository actions.
 - [Docker – Registry authentication](https://docs.docker.com/reference/api/registry/auth/): bearer token challenge/auth flow.
-- [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec): registry API, manifest và blob.
-- [OCI Image Specification](https://github.com/opencontainers/image-spec): image manifest, config, layers và digest.
+- [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec): registry API, manifests, and blobs.
+- [OCI Image Specification](https://github.com/opencontainers/image-spec): image manifest, config, layers, and digests.
 
-*Tên repo, host, connector port, image path và tag là ví dụ. Khả năng Docker group, connector/reverse proxy và cache thay đổi theo Nexus version/edition. Trước khi áp dụng production, đối chiếu tài liệu đúng instance và kiểm thử pull/push bằng Docker client thực tế.*
+*Repository names, hosts, connector ports, image paths, and tags are examples. Docker group support, connector/reverse proxy behavior, and caching vary by Nexus version/edition. Before applying to production, consult the documentation for the exact instance and test pull/push with an actual Docker client.*

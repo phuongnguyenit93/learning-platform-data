@@ -1,8 +1,8 @@
-# JPQL truy vấn theo entity và thuộc tính thay vì tên bảng và cột
+# JPQL Queries by Entity and Attributes Instead of Table and Column Names
 
-Trong các ứng dụng Java dùng JPA, dữ liệu được lưu ở bảng và cột của cơ sở dữ liệu quan hệ, nhưng code thường thao tác với **entity class**, **thuộc tính Java** và **association**. JPQL (*Jakarta Persistence Query Language*, trước đây thường gọi *Java Persistence Query Language*) là ngôn ngữ truy vấn hướng đối tượng của JPA: nó cho phép mô tả yêu cầu đọc và thay đổi dữ liệu dựa trên **mô hình entity**, không phải viết trực tiếp SQL dựa trên tên bảng, tên cột hay khóa ngoại.
+In Java applications using JPA, data is stored in relational database tables and columns, but application code typically works with **entity classes**, **Java attributes**, and **associations**. JPQL (*Jakarta Persistence Query Language*, formerly commonly known as *Java Persistence Query Language*) is JPA's object-oriented query language: it allows you to describe data read and modification requests based on the **entity model**, rather than writing raw SQL based on table names, column names, or foreign keys.
 
-Ví dụ, nếu Java có entity `SalesOrder` với thuộc tính `orderNumber`, trong khi database có bảng `sales_order` và cột `order_no`, một câu JPQL đúng là:
+For example, if Java has a `SalesOrder` entity with an `orderNumber` attribute, while the database has a `sales_order` table and an `order_no` column, a valid JPQL query is:
 
 ```java
 String jpql = """
@@ -12,35 +12,35 @@ String jpql = """
     """;
 ```
 
-Không phải:
+Not:
 
 ```sql
--- Đây là SQL, không phải JPQL:
+-- This is SQL, not JPQL:
 SELECT *
 FROM sales_order
 WHERE order_no = ?;
 ```
 
-**Nguyên tắc cốt lõi:** Khi viết JPQL, hãy nghĩ “tôi đang truy vấn những **entity nào**, theo **thuộc tính nào**, đi qua **quan hệ nào**?” thay vì “tôi cần join bảng nào bằng cột FK nào?”.
+**Core principle:** When writing JPQL, think "which **entities** am I querying, by which **attributes**, and through which **associations**?" instead of "which tables do I need to join using which FK columns?".
 
-Bài học thuộc chương **JPQL cơ bản** của module *Data Persistence Relational Access ORM JPA*. Nội dung đi từ cách JPA ánh xạ entity sang bảng, cú pháp SELECT/FROM/WHERE, biến định danh, đường dẫn thuộc tính, JOIN theo association, parameter binding, projection, aggregate, sorting, pagination cho tới các lỗi thực tế khi vô tình viết SQL dưới danh nghĩa JPQL.
+This lesson belongs to the **JPQL Basics** chapter of the *Data Persistence Relational Access ORM JPA* module. The content progresses from how JPA maps entities to tables, SELECT/FROM/WHERE syntax, identification variables, property path expressions, association-based JOINs, parameter binding, projections, aggregates, sorting, and pagination to real-world pitfalls when accidentally writing SQL under the guise of JPQL.
 
-## 1. So sánh nhanh JPQL và SQL
+## 1. Quick Comparison Between JPQL and SQL
 
-| Đặc điểm | JPQL | SQL |
+| Feature | JPQL | SQL |
 |---|---|---|
-| Đối tượng được truy vấn | Entity, persistent attribute, association của mô hình JPA | Table, view, column, foreign key của database |
-| Tên trong `FROM` | Entity name, ví dụ `SalesOrder` | Tên bảng, ví dụ `sales_order` |
-| Thuộc tính trong `WHERE` | `o.orderNumber` | `order_no` |
-| Đi qua quan hệ | `o.customer.customerName` hoặc `join o.customer c` | `JOIN customer c ON o.customer_id = c.id` |
-| Kết quả phổ biến | Entity managed, scalar, tuple, DTO qua constructor expression | Hàng/cột quan hệ hoặc result set |
-| Chuyển thành SQL | JPA provider dịch theo mapping/dialect | SQL được gửi tới DB |
-| Tính độc lập DB | Tốt hơn trong phạm vi ngữ nghĩa JPQL chuẩn | Tùy cú pháp SQL dialect |
-| Dùng API | `EntityManager.createQuery(...)` | `EntityManager.createNativeQuery(...)` hoặc JDBC |
-| `SELECT *` | Không phải cú pháp dùng để chọn toàn bộ entity | Phổ biến, dù không luôn tối ưu |
-| Hạn chế | Chỉ truy vấn những gì mô hình JPA diễn đạt được theo JPQL | Có thể dùng tính năng SQL đặc thù DB |
+| Target queried | Entities, persistent attributes, and associations of the JPA model | Database tables, views, columns, and foreign keys |
+| Name in `FROM` | Entity name, e.g., `SalesOrder` | Table name, e.g., `sales_order` |
+| Attribute in `WHERE` | `o.orderNumber` | `order_no` |
+| Traversing relationships | `o.customer.customerName` or `join o.customer c` | `JOIN customer c ON o.customer_id = c.id` |
+| Common results | Managed entities, scalars, tuples, DTOs via constructor expressions | Relational rows/columns or result sets |
+| Translation to SQL | JPA provider translates according to mapping/dialect | SQL sent directly to the DB |
+| DB portability | Better within standard JPQL semantics | Depends on SQL dialect syntax |
+| API used | `EntityManager.createQuery(...)` | `EntityManager.createNativeQuery(...)` or JDBC |
+| `SELECT *` | Not valid syntax for selecting an entire entity | Common, though not always optimal |
+| Limitations | Can only query what the JPA model can express in JPQL | Can use DB-specific SQL features |
 
-Cùng một ý định truy vấn đơn hàng có mã `SO-001`:
+The same intent of querying the order with code `SO-001`:
 
 **JPQL:**
 
@@ -50,7 +50,7 @@ from SalesOrder o
 where o.orderNumber = :orderNumber
 ```
 
-**SQL minh họa mà provider có thể sinh:**
+**Illustrative SQL that a provider may generate:**
 
 ```sql
 SELECT
@@ -64,11 +64,11 @@ FROM sales_order o
 WHERE o.order_no = ?;
 ```
 
-JPQL không “bỏ qua database”. JPA provider vẫn dịch truy vấn thành SQL hoặc thao tác cơ sở dữ liệu tương đương; JPQL chỉ giúp code phụ thuộc vào **mô hình entity và mapping** thay vì tên vật lý trong schema.
+JPQL does not "bypass the database." The JPA provider still translates the query into SQL or equivalent database operations; JPQL simply makes your code depend on the **entity model and mapping** rather than physical names in the schema.
 
-## 2. Mô hình entity dùng xuyên suốt bài học
+## 2. Entity Model Used Throughout the Lesson
 
-Giả sử ứng dụng quản lý khách hàng và đơn hàng:
+Suppose an application manages customers and orders:
 
 ```text
 Java entity model                            Database schema
@@ -94,14 +94,14 @@ OrderLine                                    sales_order_line
   order         ---- @ManyToOne ---------->    order_id (FK)
 ```
 
-Quan hệ trong Java:
+Relationships in Java:
 
 ```text
 Customer (1) <---> (N) SalesOrder (1) <---> (N) OrderLine
           orders               customer     lines       order
 ```
 
-### 2.1. Entity Customer
+### 2.1. Customer Entity
 
 ```java
 package com.example.shop.persistence;
@@ -155,9 +155,9 @@ public class Customer {
 }
 ```
 
-Ở đây **entity name mặc định** là `Customer`. Tên database table là `crm_customer`, còn persistent attribute là `customerName`, không phải `display_name`.
+Here, the **default entity name** is `Customer`. The database table name is `crm_customer`, while the persistent attribute is `customerName`, not `display_name`.
 
-### 2.2. Entity SalesOrder với entity name tường minh
+### 2.2. SalesOrder Entity with Explicit Entity Name
 
 ```java
 package com.example.shop.persistence;
@@ -252,18 +252,18 @@ public enum OrderStatus {
 }
 ```
 
-Cần đặc biệt phân biệt:
+It is essential to distinguish:
 
-- `@Entity(name = "SalesOrder")` khai báo **tên entity được dùng trong JPQL**.
-- `@Table(name = "sales_order")` khai báo **tên bảng SQL**.
-- Field `orderNumber` là **persistent attribute của entity**.
-- `@Column(name = "order_no")` ánh xạ attribute đó sang **cột SQL**.
-- Field `customer` là **association tới Customer**.
-- `@JoinColumn(name = "customer_id")` chỉ định **cột khóa ngoại**; JPQL thường đi qua `o.customer`, không phải `o.customer_id`.
+- `@Entity(name = "SalesOrder")` declares the **entity name used in JPQL**.
+- `@Table(name = "sales_order")` declares the **SQL table name**.
+- Field `orderNumber` is a **persistent attribute of the entity**.
+- `@Column(name = "order_no")` maps that attribute to the **SQL column**.
+- Field `customer` is an **association to Customer**.
+- `@JoinColumn(name = "customer_id")` specifies the **foreign key column**; JPQL usually traverses `o.customer`, not `o.customer_id`.
 
-Khi không chỉ định tên trong `@Entity`, tên entity mặc định là tên lớp không bao gồm package, ví dụ `Customer` và `OrderLine`.
+When no name is specified in `@Entity`, the default entity name is the unqualified class name, such as `Customer` and `OrderLine`.
 
-### 2.3. Entity OrderLine
+### 2.3. OrderLine Entity
 
 ```java
 package com.example.shop.persistence;
@@ -321,9 +321,9 @@ public class OrderLine {
 }
 ```
 
-Một số ví dụ về đối chiếu:
+Some comparison examples:
 
-| Khái niệm Java/JPQL | Tương ứng SQL |
+| Java/JPQL Concept | SQL Equivalent |
 |---|---|
 | `Customer` | `crm_customer` |
 | `c.id` | `crm_customer.customer_id` |
@@ -331,25 +331,25 @@ Một số ví dụ về đối chiếu:
 | `SalesOrder` | `sales_order` |
 | `o.orderNumber` | `sales_order.order_no` |
 | `o.status` | `sales_order.order_status` |
-| `o.customer` | Association qua `sales_order.customer_id` |
-| `o.lines` | Collection liên quan tới `sales_order_line.order_id` |
+| `o.customer` | Association via `sales_order.customer_id` |
+| `o.lines` | Collection related to `sales_order_line.order_id` |
 | `i.productSku` | `sales_order_line.sku` |
 | `i.quantity` | `sales_order_line.qty` |
 
-Khi đã biết mapping, JPQL không cần biết chính xác tên vật lý của bảng và cột.
+Once the mapping is known, JPQL does not need to know the exact physical table and column names.
 
-## 3. Cú pháp JPQL SELECT cơ bản
+## 3. Basic JPQL SELECT Syntax
 
-Mẫu tổng quát:
+General template:
 
 ```jpql
-select <biểu thức cần lấy>
+select <expression to select>
 from <EntityName> <alias>
-where <điều kiện>
-order by <biểu thức sắp xếp>
+where <condition>
+order by <sort expression>
 ```
 
-Ví dụ:
+Example:
 
 ```jpql
 select o
@@ -358,30 +358,30 @@ where o.status = :status
 order by o.placedAt desc
 ```
 
-Phân tích:
+Breakdown:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `select o` | Trả về entity instance được định danh bởi `o` |
-| `from SalesOrder o` | Truy vấn entity `SalesOrder`, đặt **identification variable** `o` |
-| `where o.status = :status` | Lọc theo **thuộc tính Java `status`** |
-| `:status` | Named parameter được bind từ Java |
-| `order by o.placedAt desc` | Sắp xếp theo **thuộc tính `placedAt`**, không phải cột `placed_at` |
+| `select o` | Returns the entity instance identified by `o` |
+| `from SalesOrder o` | Queries the `SalesOrder` entity, declaring **identification variable** `o` |
+| `where o.status = :status` | Filters by the **Java attribute `status`** |
+| `:status` | Named parameter bound from Java |
+| `order by o.placedAt desc` | Sorts by the **`placedAt` attribute**, not the `placed_at` column |
 
-**Không viết `select *` như SQL.** Với JPQL, muốn trả entity hãy dùng `select o`, nơi `o` là alias của entity. Trong một số truy vấn đơn giản, `SELECT` có thể được lược bỏ tùy cú pháp JPQL/version, nhưng khai báo tường minh giúp người học và công cụ phân tích dễ đọc hơn.
+**Do not write `select *` like in SQL.** In JPQL, to return an entity, use `select o`, where `o` is the entity alias. In some simple queries, `SELECT` may be omitted depending on the JPQL syntax/version, but declaring it explicitly makes it easier for learners and analysis tools to read.
 
-### 3.1. Identification variable không phải tên cột
+### 3.1. An Identification Variable Is Not a Column Name
 
-Trong:
+In:
 
 ```jpql
 select o
 from SalesOrder o
 ```
 
-`o` là biến định danh đại diện cho một entity trong truy vấn. Nó **không phải** bí danh cột hoặc một bảng SQL thật do ứng dụng tự khai báo. Provider dùng alias này để phân tích những path như `o.orderNumber`, `o.customer` và dịch sang SQL tương ứng.
+`o` is an identification variable representing an entity in the query. It is **not** a column alias or an actual SQL table declared by the application itself. The provider uses this alias to resolve paths like `o.orderNumber`, `o.customer` and translate them into the corresponding SQL.
 
-Có thể đặt alias khác:
+You can choose a different alias:
 
 ```jpql
 select orderEntity
@@ -389,30 +389,30 @@ from SalesOrder orderEntity
 where orderEntity.status = :status
 ```
 
-Miễn cú pháp hợp lệ, ý nghĩa không thay đổi. Thực tế nên chọn alias ngắn nhưng dễ hiểu.
+As long as the syntax is valid, the semantics remain unchanged. In practice, choose short yet meaningful aliases.
 
-### 3.2. JPQL keywords khác tên entity/attribute
+### 3.2. JPQL Keywords vs. Entity/Attribute Names
 
-Các từ khóa như `SELECT`, `FROM`, `WHERE` thường có thể viết hoa/thường theo cú pháp JPQL. Nhưng **tên entity và tên persistent attribute phải khớp với mô hình Java và metadata mapping**.
+Keywords such as `SELECT`, `FROM`, and `WHERE` are case-insensitive in JPQL syntax. However, **entity names and persistent attribute names must match the Java model and mapping metadata**.
 
-Ví dụ:
+For example:
 
 ```jpql
 select o from SalesOrder o where o.orderNumber = :number
 ```
 
-khác ý nghĩa với:
+has a different meaning from:
 
 ```jpql
--- Sai nếu entity không có thuộc tính order_no:
+-- Invalid if the entity does not have an order_no attribute:
 select o from SalesOrder o where o.order_no = :number
 ```
 
-Vì Java dùng `orderNumber` chứ không có persistent attribute `order_no`, provider có thể báo lỗi truy vấn trước khi gửi SQL. Refactor tên field/property ở Java có thể đòi hỏi cập nhật JPQL, dù tên cột database vẫn giữ nguyên.
+Because Java uses `orderNumber` and does not have a persistent attribute `order_no`, the provider may report a query error before sending SQL. Refactoring field/property names in Java may require updating JPQL, even if database column names remain unchanged.
 
-## 4. Thực thi JPQL bằng EntityManager
+## 4. Executing JPQL with EntityManager
 
-JPA cung cấp `EntityManager.createQuery`:
+JPA provides `EntityManager.createQuery`:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -437,17 +437,17 @@ public List<SalesOrder> findOrdersByStatus(
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `createQuery` nhận **chuỗi JPQL**, không phải SQL table names.
-2. Đối số `SalesOrder.class` khai báo kiểu kết quả khi dùng `TypedQuery<SalesOrder>`.
-3. `setParameter("status", status)` bind một Java `OrderStatus`.
-4. `getResultList()` trả danh sách; nếu không có kết quả thì trả danh sách rỗng.
-5. Khi SELECT entity, các kết quả thường là **managed entity instances** thuộc persistence context của `em` đang hoạt động.
+1. `createQuery` accepts a **JPQL string**, not SQL table names.
+2. The `SalesOrder.class` argument declares the result type when using `TypedQuery<SalesOrder>`.
+3. `setParameter("status", status)` binds a Java `OrderStatus`.
+4. `getResultList()` returns a list; if there are no results, it returns an empty list.
+5. When selecting entities, the results are typically **managed entity instances** belonging to the active persistence context of `em`.
 
-Không truyền giá trị Java `status` bằng cách nối trực tiếp vào chuỗi query. Parameter binding giúp đúng kiểu dữ liệu và hạn chế nguy cơ injection.
+Do not pass the Java `status` value by concatenating it directly into the query string. Parameter binding ensures proper data typing and reduces the risk of injection.
 
-### 4.1. Với entity managed, thay đổi có thể được dirty-check
+### 4.1. With Managed Entities, Changes Can Be Dirty-Checked
 
 ```java
 List<SalesOrder> orders = em.createQuery(
@@ -457,24 +457,24 @@ List<SalesOrder> orders = em.createQuery(
 .setParameter("status", OrderStatus.NEW)
 .getResultList();
 
-// Các SalesOrder là entity được quản lý nếu context còn hoạt động.
-// Nếu cập nhật persistent state trong transaction ghi,
-// JPA có thể đồng bộ thay đổi qua dirty checking.
+// SalesOrder instances are managed entities if the context is active.
+// If persistent state is updated within a write transaction,
+// JPA can synchronize changes via dirty checking.
 ```
 
-Điều đó khác DTO projection; DTO không tự được managed. Đừng mặc định rằng mọi thứ trả từ query đều là object chỉ-đọc.
+This differs from DTO projections; DTOs are not automatically managed. Do not assume that everything returned by a query is a read-only object.
 
-### 4.2. Persistence context có thể giữ entity cũ
+### 4.2. The Persistence Context May Retain Old Entity State
 
-Nếu một SalesOrder đã managed trong context, một entity query mới trả về cùng identity sẽ dùng lại managed instance đó. JPQL có thể vẫn thực thi SQL để tìm result set, nhưng không tự đảm bảo mọi field đã managed sẽ được refresh từ database.
+If a `SalesOrder` is already managed in the context, a new entity query returning the same identity will reuse that managed instance. JPQL may still execute SQL to find the result set, but it does not automatically guarantee that all managed fields will be refreshed from the database.
 
-Nếu transaction khác cập nhật row trong khi context hiện tại còn sống, cần hiểu transaction isolation, `refresh` và concurrency. JPQL entity query không phải lệnh “bỏ cache cấp một và tải mọi thứ từ đầu” mặc định.
+If another transaction updates the row while the current context is still alive, you need to understand transaction isolation, `refresh`, and concurrency. A JPQL entity query is not by default a "bypass first-level cache and reload everything from scratch" command.
 
-## 5. WHERE: lọc theo thuộc tính entity
+## 5. WHERE: Filtering by Entity Attributes
 
-JPQL dùng toán tử và biểu thức gần với SQL, nhưng **đường dẫn dữ liệu là đường dẫn thuộc tính Java**.
+JPQL uses operators and expressions similar to SQL, but **data paths are Java property paths**.
 
-### 5.1. Bằng, khác, lớn hơn, nhỏ hơn
+### 5.1. Equal, Not Equal, Greater Than, Less Than
 
 ```jpql
 select o
@@ -494,9 +494,9 @@ from SalesOrder o
 where o.placedAt < :cutoff
 ```
 
-Mỗi tham số được bind kiểu Java tương thích, ví dụ `BigDecimal`, `OrderStatus` và `Instant`.
+Each parameter is bound with a compatible Java type, such as `BigDecimal`, `OrderStatus`, and `Instant`.
 
-### 5.2. AND, OR, NOT và dấu ngoặc
+### 5.2. AND, OR, NOT, and Parentheses
 
 ```jpql
 select o
@@ -506,7 +506,7 @@ where
     and o.totalAmount >= :minTotal
 ```
 
-Dấu ngoặc giúp diễn đạt ưu tiên logic rõ ràng. Nếu bỏ ngoặc khi kết hợp `AND`/`OR`, query có thể trả nhiều hoặc ít đơn hàng hơn mong đợi.
+Parentheses express logical precedence clearly. Omitting parentheses when combining `AND`/`OR` can cause the query to return more or fewer orders than expected.
 
 ### 5.3. BETWEEN
 
@@ -516,7 +516,7 @@ from SalesOrder o
 where o.placedAt between :fromTime and :toTime
 ```
 
-`BETWEEN` thường bao gồm hai biên theo ngữ nghĩa truy vấn. Với khoảng thời gian liên tục, nhiều hệ thống chọn biểu thức **nửa mở**:
+`BETWEEN` is inclusive of both boundaries according to query semantics. For continuous time ranges, many systems prefer **half-open** expressions:
 
 ```jpql
 select o
@@ -525,7 +525,7 @@ where o.placedAt >= :fromInclusive
   and o.placedAt < :toExclusive
 ```
 
-Cách nửa mở tránh khó xử lý mili/micro/nanosecond cuối ngày và hỗ trợ ghép các khoảng thời gian liền nhau mà không chồng lặp.
+The half-open approach avoids difficulties with end-of-day milli/micro/nanoseconds and supports chaining adjacent time intervals without overlap.
 
 ### 5.4. IN
 
@@ -552,7 +552,7 @@ List<SalesOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-Cần xử lý **collection rỗng** trước khi bind; cú pháp SQL sinh ra cho `IN ()` có thể không hợp lệ hoặc có hành vi provider-specific. Nếu tập lọc rỗng có nghĩa không có kết quả, service nên trả danh sách rỗng ngay hoặc dựng query phù hợp.
+You must handle **empty collections** before binding; the generated SQL syntax for `IN ()` may be invalid or have provider-specific behavior. If an empty filter set means no results, the service should return an empty list immediately or construct an appropriate query.
 
 ### 5.5. LIKE
 
@@ -578,11 +578,11 @@ List<Customer> results = em.createQuery(
 .getResultList();
 ```
 
-`LOWER` và `LIKE` có thể giúp so khớp không phân biệt hoa/thường theo cách thông dụng, nhưng collation, Unicode normalization và khả năng dùng index phụ thuộc database. Để tìm chuỗi có ký tự `%` hoặc `_` được hiểu **theo nghĩa literal**, phải thiết kế escape pattern theo cú pháp được hỗ trợ, không chỉ nối chuỗi tùy ý.
+`LOWER` and `LIKE` provide a common way to perform case-insensitive matching, but collation, Unicode normalization, and index usability depend on the database. To search for strings containing `%` or `_` interpreted **literally**, you must design pattern escaping using supported syntax rather than arbitrary string concatenation.
 
 ### 5.6. IS NULL
 
-Để tìm đơn hàng chưa có giá trị ở một thuộc tính nullable:
+To find orders that do not have a value in a nullable attribute:
 
 ```jpql
 select o
@@ -590,19 +590,19 @@ from SalesOrder o
 where o.placedAt is null
 ```
 
-Trong entity mẫu `placedAt` được khai báo non-null; ví dụ chỉ minh họa cú pháp. Trong thực tế, áp dụng với thuộc tính thật sự nullable, ví dụ `shippedAt`.
+In the sample entity, `placedAt` is declared non-null; the example only illustrates syntax. In practice, apply this to a genuinely nullable attribute, such as `shippedAt`.
 
-**Không viết**:
+**Do not write**:
 
 ```jpql
 where o.shippedAt = null
 ```
 
-SQL/JPQL có logic ba giá trị với `NULL`; dùng `IS NULL` hoặc `IS NOT NULL`.
+SQL/JPQL uses three-valued logic with `NULL`; use `IS NULL` or `IS NOT NULL`.
 
-### 5.7. COALESCE và CASE
+### 5.7. COALESCE and CASE
 
-JPQL hỗ trợ những biểu thức chuẩn hữu ích:
+JPQL supports useful standard expressions:
 
 ```jpql
 select coalesce(c.customerName, 'Unnamed')
@@ -618,13 +618,13 @@ select
 from SalesOrder o
 ```
 
-`COALESCE`, `CASE` và các biểu thức scalar tạo ra **giá trị kết quả**, không tự cập nhật entity.
+`COALESCE`, `CASE`, and scalar expressions produce **result values**; they do not automatically update entities.
 
-## 6. Path expression: o.customer.customerName nghĩa là gì?
+## 6. Path Expressions: What Does `o.customer.customerName` Mean?
 
-Đây là khác biệt lớn giữa JPQL và SQL.
+This is a major difference between JPQL and SQL.
 
-Giả sử SalesOrder có:
+Suppose `SalesOrder` has:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -632,14 +632,14 @@ Giả sử SalesOrder có:
 private Customer customer;
 ```
 
-và Customer có:
+and `Customer` has:
 
 ```java
 @Column(name = "display_name")
 private String customerName;
 ```
 
-Khi muốn tìm đơn hàng của một khách hàng theo tên:
+When you want to find orders for a customer by name:
 
 ```jpql
 select o
@@ -647,17 +647,17 @@ from SalesOrder o
 where o.customer.customerName = :customerName
 ```
 
-Ý nghĩa:
+Meaning:
 
 ```text
 o                         : SalesOrder
-o.customer                : association SalesOrder -> Customer
-o.customer.customerName   : thuộc tính Customer.customerName
+o.customer                : SalesOrder -> Customer association
+o.customer.customerName   : Customer.customerName attribute
 ```
 
-Provider biết từ mapping rằng association nối qua FK `sales_order.customer_id` tới `crm_customer.customer_id`. JPQL **không cần nhắc các cột FK**.
+The provider knows from the mapping that the association joins via FK `sales_order.customer_id` to `crm_customer.customer_id`. JPQL **does not need to mention FK columns**.
 
-SQL tương đương khái niệm:
+Conceptual SQL equivalent:
 
 ```sql
 SELECT o.*
@@ -667,19 +667,19 @@ JOIN crm_customer c
 WHERE c.display_name = ?;
 ```
 
-Đây thường là một **implicit join** do path expression qua association có giá trị đơn (single-valued association) tạo ra. Chi tiết SQL provider có thể tối ưu hoặc cấu trúc khác, nhưng ngữ nghĩa Java rõ ràng: đi từ entity `o` qua thuộc tính `customer` rồi tới `customerName`.
+This is typically an **implicit join** created by a path expression traversing a single-valued association. The SQL details generated by the provider may optimize or structure this differently, but the Java semantics are clear: traverse from entity `o` through attribute `customer` to `customerName`.
 
-### 6.1. Không chấm tiếp vào collection-valued association như một entity đơn
+### 6.1. Do Not Dereference a Collection-Valued Association Like a Single Entity
 
-`SalesOrder.lines` là `List<OrderLine>`. Viết:
+`SalesOrder.lines` is a `List<OrderLine>`. Writing:
 
 ```jpql
--- Sai kiểu path vì lines là collection:
+-- Invalid path type because lines is a collection:
 select o from SalesOrder o
 where o.lines.productSku = :sku
 ```
 
-không đúng cách điều hướng collection trong JPQL. Phải dùng **JOIN** để tạo biến đại diện cho từng phần tử:
+is not the right way to navigate a collection in JPQL. You must use **JOIN** to declare a variable representing each element:
 
 ```jpql
 select distinct o
@@ -688,17 +688,17 @@ join o.lines i
 where i.productSku = :sku
 ```
 
-Khi `join o.lines i`, biến `i` là **OrderLine entity** nên `i.productSku` hợp lệ.
+With `join o.lines i`, the variable `i` is an **OrderLine entity**, so `i.productSku` is valid.
 
-### 6.2. Path qua association nullable có thể lọc mất row
+### 6.2. Paths Across Nullable Associations Can Filter Out Rows
 
-Với association nullable, biểu thức:
+For a nullable association, the expression:
 
 ```jpql
 where o.customer.customerName = :name
 ```
 
-có ngữ nghĩa join tương ứng, thường loại các order không có customer. Nếu cần giữ cả những order không có quan hệ, phải thiết kế `LEFT JOIN` và điều kiện phù hợp:
+has corresponding join semantics that usually exclude orders without a customer. If you need to keep orders without a relationship, you must design a `LEFT JOIN` and an appropriate condition:
 
 ```jpql
 select o
@@ -707,11 +707,11 @@ left join o.customer c
 where c.customerName = :name or c is null
 ```
 
-Ở entity mẫu, `customer` có `optional = false` nên ví dụ nullable chỉ có ý nghĩa nếu thiết kế entity được thay đổi cho phép không có customer. Quan trọng là hiểu **kiểu join ảnh hưởng tập kết quả**, không chỉ ảnh hưởng hiệu năng.
+In the sample entity, `customer` has `optional = false`, so the nullable example only applies if the entity design is changed to allow missing customers. The key takeaway is understanding that **the join type affects the result set**, not just performance.
 
-## 7. JOIN theo tên association, không viết ON khóa ngoại thủ công
+## 7. JOIN by Association Name, Without Manual Foreign-Key ON Clauses
 
-SQL thường có:
+SQL typically has:
 
 ```sql
 SELECT o.*, c.*
@@ -720,7 +720,7 @@ JOIN crm_customer c
   ON o.customer_id = c.customer_id;
 ```
 
-JPQL tự nhiên hơn:
+JPQL is more natural:
 
 ```jpql
 select o
@@ -728,12 +728,12 @@ from SalesOrder o
 join o.customer c
 ```
 
-Ở đây:
+Here:
 
-- `o.customer` là **thuộc tính Java đại diện relationship**.
-- `c` là alias cho entity `Customer` qua association.
-- Không cần `ON o.customer_id = c.customer_id`.
-- `@JoinColumn` trong mapping đã mô tả cách nối FK.
+- `o.customer` is the **Java attribute representing the relationship**.
+- `c` is the alias for the `Customer` entity via the association.
+- No `ON o.customer_id = c.customer_id` is needed.
+- `@JoinColumn` in the mapping already describes how the FK is joined.
 
 ### 7.1. INNER JOIN
 
@@ -744,7 +744,7 @@ join o.customer c
 where c.email = :email
 ```
 
-Chỉ giữ những order có association thỏa join và điều kiện. Nếu `customer` bắt buộc thì inner join tương ứng logic mô hình.
+Keeps only orders whose association satisfies both the join and the condition. If `customer` is mandatory, an inner join aligns with the model logic.
 
 ### 7.2. LEFT JOIN
 
@@ -754,7 +754,7 @@ from Customer c
 left join c.orders o
 ```
 
-Giữ cả khách hàng **không có đơn hàng** ở mức joined rows. Nếu chỉ muốn khách hàng chưa từng có order, có thể viết:
+Retains customers **with no orders** at the joined-rows level. If you only want customers who have never placed an order, you can write:
 
 ```jpql
 select c
@@ -763,9 +763,9 @@ left join c.orders o
 where o.id is null
 ```
 
-Hoặc dùng `IS EMPTY`/`NOT EXISTS` tùy nhu cầu.
+Or use `IS EMPTY`/`NOT EXISTS` depending on your needs.
 
-### 7.3. JOIN với collection
+### 7.3. JOIN with Collections
 
 ```jpql
 select o, i
@@ -774,7 +774,7 @@ join o.lines i
 where i.quantity >= :minimumQty
 ```
 
-Kết quả `select o, i` có hai thành phần, thường được trả về qua `Object[]` hoặc `Tuple`. Nếu chỉ muốn entity OrderLine:
+The result of `select o, i` has two elements, typically returned via `Object[]` or `Tuple`. If you only want `OrderLine` entities:
 
 ```jpql
 select i
@@ -783,11 +783,11 @@ join o.lines i
 where o.orderNumber = :orderNumber
 ```
 
-Đây là query dựa trên graph association, không phụ thuộc tên `sales_order_line` hay `order_id` trong JPQL.
+This is a query based on the association graph, independent of the names `sales_order_line` or `order_id` in JPQL.
 
-### 7.4. JOIN ... ON dùng để bổ sung điều kiện join
+### 7.4. JOIN ... ON for Additional Join Conditions
 
-JPQL hiện đại hỗ trợ `ON` trong association join để đặt điều kiện tham gia join, khác với việc tự diễn đạt FK mapping:
+Modern JPQL supports `ON` in association joins to specify join participation conditions, which is different from manually expressing FK mappings:
 
 ```jpql
 select c, o
@@ -795,30 +795,30 @@ from Customer c
 left join c.orders o on o.status = :paidStatus
 ```
 
-Nếu muốn **giữ Customer không có order PAID**, đặt điều kiện `o.status` trong `ON` của left join thường khác với đặt nó ở `WHERE`.
+If you want to **keep Customers who have no PAID orders**, placing the `o.status` condition in the `ON` clause of a left join typically differs from placing it in `WHERE`.
 
-So sánh:
+Compare:
 
 ```jpql
--- Giữ mọi Customer và join các đơn PAID nếu có:
+-- Keep all Customers and join PAID orders if any:
 select c, o
 from Customer c
 left join c.orders o on o.status = :paidStatus
 ```
 
 ```jpql
--- WHERE có thể loại các Customer không có order PAID:
+-- WHERE may filter out Customers without PAID orders:
 select c, o
 from Customer c
 left join c.orders o
 where o.status = :paidStatus
 ```
 
-JPA provider vẫn tự quyết định FK join theo association metadata; `ON` ở đây bổ sung predicate cho join, không thay thế mapping.
+The JPA provider still determines the FK join from association metadata; `ON` here adds a join predicate rather than replacing the mapping.
 
-### 7.5. Nhiều collection join dễ nhân bản kết quả
+### 7.5. Multiple Collection Joins Easily Multiply Results
 
-Nếu Customer có nhiều SalesOrder và mỗi SalesOrder có nhiều OrderLine:
+If a `Customer` has multiple `SalesOrder` instances and each `SalesOrder` has multiple `OrderLine` instances:
 
 ```jpql
 select c
@@ -827,9 +827,9 @@ join c.orders o
 join o.lines i
 ```
 
-Một Customer có thể xuất hiện trong nhiều result rows tương ứng các cặp order-line. Đây là hậu quả của quan hệ một-nhiều trong kết quả truy vấn, không phải dữ liệu DB “tạo duplicate customer”.
+A single `Customer` may appear in multiple result rows corresponding to order-line pairs. This is a consequence of one-to-many relationships in the query result, not the database "creating duplicate customers."
 
-Nếu chỉ cần các Customer duy nhất:
+If you only need unique Customers:
 
 ```jpql
 select distinct c
@@ -839,11 +839,11 @@ join o.lines i
 where i.productSku = :sku
 ```
 
-`DISTINCT` nói tới tính duy nhất của kết quả truy vấn. Cách provider diễn giải hoặc đẩy xuống SQL và chi phí loại trùng phụ thuộc phiên bản và query shape.
+`DISTINCT` refers to uniqueness in the query results. How the provider interprets or pushes it down to SQL and the cost of deduplication depend on the version and query shape.
 
-## 8. Tại sao o.customerId có thể không tồn tại?
+## 8. Why `o.customerId` Might Not Exist
 
-Trong một số dự án entity có hai field:
+In some projects, an entity has:
 
 ```java
 @ManyToOne
@@ -851,21 +851,21 @@ Trong một số dự án entity có hai field:
 private Customer customer;
 ```
 
-Nhưng **không có**:
+But **does not have**:
 
 ```java
 private Long customerId;
 ```
 
-Vậy:
+Therefore:
 
 ```jpql
--- Sai nếu SalesOrder không có persistent attribute customerId:
+-- Invalid if SalesOrder has no persistent attribute customerId:
 select o from SalesOrder o
 where o.customerId = :id
 ```
 
-Trong JPQL dùng:
+In JPQL, use:
 
 ```jpql
 select o
@@ -873,7 +873,7 @@ from SalesOrder o
 where o.customer.id = :customerId
 ```
 
-Hoặc so sánh cả entity reference:
+Or compare the entity reference directly:
 
 ```jpql
 select o
@@ -900,13 +900,13 @@ List<SalesOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-`o.customer.id` có thể được provider tối ưu qua FK mà không nhất thiết join toàn bộ bảng Customer trong mọi trường hợp; đừng suy ra SQL chính xác nếu chưa xem log.
+`o.customer.id` may be optimized by the provider via the FK without necessarily joining the entire `Customer` table in all cases; do not assume the exact SQL without checking the logs.
 
-Nếu entity **thực sự** có field persistent `customerId` được ánh xạ phù hợp, JPQL có thể dùng `o.customerId`. Quy tắc là **thuộc tính đã ánh xạ tồn tại hay không**, không phải “trong database có cột customer_id thì JPQL tự tạo customerId”.
+If the entity **actually** has a suitably mapped persistent field `customerId`, JPQL can use `o.customerId`. The rule is **whether the mapped attribute exists**, not "because the database has a `customer_id` column, JPQL automatically creates `customerId`."
 
-## 9. Tên entity, tên class, tên bảng và tên property
+## 9. Entity Name, Class Name, Table Name, and Property Name
 
-Ba khái niệm có thể khác nhau:
+Three concepts can differ:
 
 ```java
 @Entity(name = "OrderEntity")
@@ -926,39 +926,39 @@ from OrderEntity o
 where o.orderNumber = :number
 ```
 
-Không phải:
+Not:
 
 ```jpql
--- Sai nếu entity name được khai báo OrderEntity:
+-- Invalid if the entity name is declared as OrderEntity:
 select o from SalesOrderRecord o
 ```
 
-và cũng không phải:
+and also not:
 
 ```jpql
--- Sai kiểu truy vấn JPQL vì dùng SQL table/column:
+-- Invalid for JPQL because it uses SQL table/column names:
 select o from legacy_tbl_order o
 where o.order_number_db = :number
 ```
 
-| Thành phần | Giá trị trong ví dụ | Được dùng ở đâu? |
+| Element | Value in Example | Where Is It Used? |
 |---|---|---|
-| Java class | `SalesOrderRecord` | Kiểu Java, compile-time, mapping |
-| Entity name | `OrderEntity` | `FROM` của JPQL |
+| Java class | `SalesOrderRecord` | Java types, compile-time, mapping |
+| Entity name | `OrderEntity` | `FROM` clause of JPQL |
 | Table name | `legacy_tbl_order` | SQL/schema |
-| Persistent attribute | `orderNumber` | `o.orderNumber` trong JPQL |
+| Persistent attribute | `orderNumber` | `o.orderNumber` in JPQL |
 | Column name | `order_number_db` | SQL/schema |
 
-### 9.1. Đổi tên cột database chưa chắc phải đổi JPQL
+### 9.1. Renaming a Database Column May Not Require Changing JPQL
 
-Giả sử migration đổi `order_no` thành `order_code`, còn Java field vẫn là `orderNumber`:
+Suppose a migration renames `order_no` to `order_code`, while the Java field remains `orderNumber`:
 
 ```java
 @Column(name = "order_code")
 private String orderNumber;
 ```
 
-Câu JPQL:
+The JPQL query:
 
 ```jpql
 select o
@@ -966,13 +966,13 @@ from SalesOrder o
 where o.orderNumber = :number
 ```
 
-vẫn có thể giữ nguyên. JPA mapping đóng vai trò “lớp dịch” giữa mô hình Java và schema vật lý. Ngược lại, refactor Java field `orderNumber` thành `number` có thể đòi hỏi cập nhật JPQL dù DB column không thay.
+can remain unchanged. The JPA mapping acts as a "translation layer" between the Java model and the physical schema. Conversely, refactoring the Java field `orderNumber` to `number` may require updating JPQL even when the DB column does not change.
 
-### 9.2. Field access và property access
+### 9.2. Field Access and Property Access
 
-JPA xác định persistent attributes theo access strategy.
+JPA determines persistent attributes according to the access strategy.
 
-**Field access**: `@Id` nằm trên field, tên persistent attribute thường là tên field:
+**Field access**: `@Id` is placed on a field; the persistent attribute name is generally the field name:
 
 ```java
 @Id
@@ -982,9 +982,9 @@ private Long id;
 private String customerName;
 ```
 
-JPQL dùng `c.customerName`.
+JPQL uses `c.customerName`.
 
-**Property access**: `@Id` đặt trên getter, tên persistent property theo JavaBeans:
+**Property access**: `@Id` is placed on the getter; the persistent property name follows JavaBeans conventions:
 
 ```java
 private Long id;
@@ -1001,21 +1001,21 @@ public String getCustomerName() {
 }
 ```
 
-JPQL vẫn dùng `c.customerName`, không dùng `c.getCustomerName()` hoặc `c.display_name`.
+JPQL still uses `c.customerName`, not `c.getCustomerName()` or `c.display_name`.
 
-Không gọi method Java tùy ý bên trong JPQL path:
+Do not invoke arbitrary Java methods inside a JPQL path:
 
 ```jpql
--- Không phải cú pháp JPQL gọi method object:
+-- Not valid JPQL syntax for calling object methods:
 select c from Customer c
 where c.getCustomerName() = :name
 ```
 
-Muốn một thuộc tính xuất hiện trong JPQL, nó phải là **persistent attribute** theo mapping/access strategy, không chỉ là một method tiện ích bất kỳ.
+For an attribute to appear in JPQL, it must be a **persistent attribute** according to the mapping/access strategy, not just an arbitrary utility method.
 
-## 10. Named parameters và positional parameters
+## 10. Named Parameters and Positional Parameters
 
-### 10.1. Named parameters: dễ đọc và bảo trì
+### 10.1. Named Parameters: Readable and Maintainable
 
 ```jpql
 select o
@@ -1040,15 +1040,15 @@ query.setParameter("status", OrderStatus.PAID);
 query.setParameter("fromTime", fromInstant);
 ```
 
-Ưu điểm:
+Advantages:
 
-- Dễ thấy mỗi giá trị ứng với điều kiện nào.
-- Không phụ thuộc thứ tự tham số trong chuỗi.
-- Giảm sai sót khi thêm điều kiện mới.
+- Easy to see which value corresponds to which condition.
+- Independent of parameter order in the string.
+- Reduces mistakes when adding new conditions.
 
-Lưu ý: trong `setParameter("status", ...)`, tên viết **không có dấu hai chấm**. Ký hiệu `:status` chỉ dùng trong chuỗi JPQL.
+Note: in `setParameter("status", ...)`, the name is written **without a colon**. The `:status` notation is only used inside the JPQL string.
 
-### 10.2. Positional parameters: đánh số từ 1
+### 10.2. Positional Parameters: 1-Based Indexing
 
 ```jpql
 select o
@@ -1073,24 +1073,24 @@ em.createQuery(
 .getResultList();
 ```
 
-Với JPQL chuẩn, positional parameters thường được biểu diễn bằng `?1`, `?2`…, không phải mặc định dùng dấu `?` không số như nhiều ví dụ JDBC.
+In standard JPQL, positional parameters are written as `?1`, `?2`..., rather than using unnumbered `?` placeholders as seen in many JDBC examples.
 
-### 10.3. Không bind tên entity hoặc tên thuộc tính như dữ liệu
+### 10.3. Do Not Bind Entity Names or Attribute Names as Data
 
-Parameter dành cho **giá trị**, không phải thay thế cấu trúc cú pháp:
+Parameters are for **values**, not for replacing syntactic structures:
 
 ```jpql
--- Không hợp lệ để chọn entity name động:
+-- Invalid for dynamically selecting an entity name:
 select o from :entityName o
 ```
 
 ```jpql
--- Không hợp lệ để truyền tên property làm path:
+-- Invalid for passing a property name as a path:
 select o from SalesOrder o
 order by :sortField
 ```
 
-Nếu client được chọn trường sắp xếp, hãy dùng **whitelist** tên persistent attributes được phép:
+If the client can choose the sort field, use a **whitelist** of allowed persistent attributes:
 
 ```java
 String orderBy = switch (sortKey) {
@@ -1098,7 +1098,7 @@ String orderBy = switch (sortKey) {
     case "total" -> "o.totalAmount";
     case "number" -> "o.orderNumber";
     default -> throw new IllegalArgumentException(
-        "Trường sắp xếp không hợp lệ"
+        "Invalid sort field"
     );
 };
 
@@ -1106,11 +1106,11 @@ String jpql =
     "select o from SalesOrder o order by " + orderBy;
 ```
 
-Code này **chỉ nối giá trị cố định từ whitelist**, không nối trực tiếp input tùy ý. Giá trị lọc như email, trạng thái, ngày vẫn phải qua parameter binding.
+This code **only concatenates fixed values from a whitelist**, never arbitrary user input directly. Filter values such as email, status, and date must still go through parameter binding.
 
-### 10.4. Tránh JPQL injection
+### 10.4. Avoiding JPQL Injection
 
-Không nên:
+Do not do:
 
 ```java
 String jpql =
@@ -1119,7 +1119,7 @@ String jpql =
     "'";
 ```
 
-Dùng:
+Use:
 
 ```java
 List<Customer> customers = em.createQuery(
@@ -1133,9 +1133,9 @@ List<Customer> customers = em.createQuery(
 .getResultList();
 ```
 
-Việc bind giúp provider xử lý escaping, typing và cấu trúc query hợp lý, đồng thời tránh giá trị người dùng thay đổi logic JPQL.
+Binding lets the provider handle escaping, typing, and proper query structure, while preventing user-supplied values from altering JPQL logic.
 
-## 11. Lấy một entity, nhiều entity và xử lý kết quả
+## 11. Fetching One Entity, Multiple Entities, and Handling Results
 
 ### 11.1. getResultList
 
@@ -1152,11 +1152,11 @@ List<SalesOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-Không có row phù hợp thì thường nhận **danh sách rỗng**, không phải `null`.
+When there are no matching rows, you typically get an **empty list**, not `null`.
 
 ### 11.2. getSingleResult
 
-Khi query dự kiến đúng một row:
+When the query is expected to return exactly one row:
 
 ```java
 Customer customer = em.createQuery(
@@ -1171,13 +1171,13 @@ Customer customer = em.createQuery(
 .getSingleResult();
 ```
 
-Cần hiểu:
+Keep in mind:
 
-- `NoResultException` nếu không có kết quả.
-- `NonUniqueResultException` nếu nhiều kết quả phù hợp.
-- Những exception trên cần được xử lý theo API contract và tình huống nghiệp vụ; không dùng `getSingleResult` cho danh sách nhiều row không xác định.
+- `NoResultException` if there is no result.
+- `NonUniqueResultException` if multiple results match.
+- These exceptions must be handled according to the API contract and business scenario; do not use `getSingleResult` for an indeterminate multi-row list.
 
-Một hướng không dựa vào exception cho tình huống không tồn tại:
+An approach that does not rely on exceptions for the "not found" case:
 
 ```java
 List<Customer> matches = em.createQuery(
@@ -1194,9 +1194,9 @@ List<Customer> matches = em.createQuery(
 Customer customer = matches.isEmpty() ? null : matches.get(0);
 ```
 
-Cách này không chứng minh email duy nhất. Dù query trả một result vì `setMaxResults(1)`, database vẫn cần unique constraint nếu nghiệp vụ bắt buộc email unique.
+This approach does not prove email uniqueness. Even though the query returns one result due to `setMaxResults(1)`, the database still needs a unique constraint if the business logic requires unique emails.
 
-### 11.3. Không lấy nhiều row rồi dùng getSingleResult
+### 11.3. Do Not Call `getSingleResult` on Multi-Row Queries
 
 ```jpql
 select o
@@ -1204,13 +1204,13 @@ from SalesOrder o
 where o.status = :status
 ```
 
-Có thể trả hàng trăm đơn. Dùng `getSingleResult()` sẽ không phù hợp. Nếu chỉ muốn đơn mới nhất, thêm `order by` và `setMaxResults(1)`.
+This may return hundreds of orders. Using `getSingleResult()` is inappropriate. If you only want the most recent order, add `order by` and `setMaxResults(1)`.
 
-## 12. Projection: SELECT entity, field, nhiều field và DTO
+## 12. Projections: Selecting Entities, Fields, Multiple Fields, and DTOs
 
-JPQL không bắt buộc chỉ trả entity.
+JPQL is not limited to returning only entities.
 
-### 12.1. Trả toàn bộ entity
+### 12.1. Returning the Entire Entity
 
 ```jpql
 select o from SalesOrder o
@@ -1225,9 +1225,9 @@ List<SalesOrder> orders = em.createQuery(
 ).getResultList();
 ```
 
-Khi query chọn entity, JPA quản lý các instance theo persistence context. Truy vấn entity có thể kéo theo fetch plan và association loading.
+When a query selects entities, JPA manages the instances in the persistence context. Entity queries may trigger fetch plans and association loading.
 
-### 12.2. Trả một thuộc tính đơn
+### 12.2. Returning a Single Attribute
 
 ```jpql
 select o.orderNumber
@@ -1250,9 +1250,9 @@ List<String> numbers = em.createQuery(
 .getResultList();
 ```
 
-`numbers` là các String, **không phải managed entity**.
+`numbers` are `String` values, **not managed entities**.
 
-### 12.3. Trả nhiều scalar columns
+### 12.3. Returning Multiple Scalar Columns
 
 ```jpql
 select o.id, o.orderNumber, o.totalAmount
@@ -1277,11 +1277,11 @@ for (Object[] row : rows) {
 }
 ```
 
-Cách này hoạt động nhưng có nhược điểm: phụ thuộc thứ tự và phải cast các giá trị. Nếu muốn kết quả có kiểu rõ ràng, dùng DTO projection hoặc `Tuple`.
+This works, but has drawbacks: it depends on positional order and requires casting values. If you want strongly typed results, use DTO projections or `Tuple`.
 
-### 12.4. DTO constructor expression
+### 12.4. DTO Constructor Expressions
 
-Định nghĩa DTO:
+Define a DTO:
 
 ```java
 package com.example.shop.readmodel;
@@ -1296,7 +1296,7 @@ public record OrderSummary(
 ) { }
 ```
 
-Truy vấn:
+Query:
 
 ```jpql
 select new com.example.shop.readmodel.OrderSummary(
@@ -1324,17 +1324,17 @@ List<OrderSummary> summaries = em.createQuery(
 ).getResultList();
 ```
 
-Lưu ý:
+Notes:
 
-- JPQL `new` phải dùng **tên class DTO đủ package** theo constructor expression thông thường.
-- Constructor (hoặc record canonical constructor) phải khớp số lượng và kiểu tham số.
-- `OrderSummary` không có `@Entity` và **không được dirty-check**.
-- Entity instances xuất hiện ở các biểu thức khác trong projection vẫn tuân thủ những quy tắc của chúng; đừng coi toàn bộ query DTO là cơ chế tự động khóa mọi entity khỏi context.
-- DTO projection thường phù hợp cho API cần một tập cột xác định, giảm nguy cơ lazy loading ngoài ranh giới transaction.
+- JPQL `new` must use the **fully qualified DTO class name** in standard constructor expressions.
+- The constructor (or record canonical constructor) must match the number and types of arguments.
+- `OrderSummary` does not have `@Entity` and **is not dirty-checked**.
+- Entity instances appearing in other expressions within a projection still follow their own rules; do not treat a DTO query as a mechanism that automatically locks every entity out of the context.
+- DTO projections are generally well-suited for APIs needing a specific set of columns, reducing the risk of lazy loading outside transaction boundaries.
 
 ### 12.5. Tuple
 
-Một số ứng dụng dùng `Tuple` để đọc theo alias:
+Some applications use `Tuple` to read values by alias:
 
 ```java
 List<Tuple> rows = em.createQuery(
@@ -1352,11 +1352,11 @@ for (Tuple row : rows) {
 }
 ```
 
-`Tuple` cho phép truy cập theo alias/kiểu, nhưng với hợp đồng API ổn định, DTO tường minh thường dễ bảo trì hơn.
+`Tuple` allows access by alias/type, though for stable API contracts, an explicit DTO is usually easier to maintain.
 
-## 13. Các hàm aggregate: COUNT, SUM, AVG, MIN, MAX
+## 13. Aggregate Functions: COUNT, SUM, AVG, MIN, MAX
 
-JPQL hỗ trợ tính toán dữ liệu tổng hợp theo persistent attributes.
+JPQL supports aggregate calculations over persistent attributes.
 
 ### 13.1. COUNT
 
@@ -1381,7 +1381,7 @@ Long count = em.createQuery(
 .getSingleResult();
 ```
 
-`COUNT` thường trả `Long` trong JPQL chuẩn.
+`COUNT` normally returns `Long` in standard JPQL.
 
 ### 13.2. SUM
 
@@ -1391,7 +1391,7 @@ from SalesOrder o
 where o.status = :status
 ```
 
-Với `totalAmount` là `BigDecimal`, kết quả `SUM` có kiểu tương ứng theo quy tắc JPQL, thường là `BigDecimal`. Khi không có dữ liệu phù hợp, `SUM` có thể trả `null`, khác `COUNT` trả 0.
+With `totalAmount` as `BigDecimal`, the `SUM` result has a corresponding type per JPQL rules, typically `BigDecimal`. When there is no matching data, `SUM` may return `null`, unlike `COUNT` which returns `0`.
 
 ```java
 BigDecimal sum = em.createQuery(
@@ -1411,7 +1411,7 @@ BigDecimal safeSum =
 
 ### 13.3. GROUP BY
 
-Đếm đơn hàng theo trạng thái:
+Counting orders by status:
 
 ```jpql
 select o.status, count(o)
@@ -1419,7 +1419,7 @@ from SalesOrder o
 group by o.status
 ```
 
-Đếm đơn của từng khách hàng, kể cả người chưa có đơn:
+Counting orders per customer, including those without orders:
 
 ```jpql
 select c.id, c.customerName, count(o)
@@ -1428,11 +1428,11 @@ left join c.orders o
 group by c.id, c.customerName
 ```
 
-Ở đây `c.orders` là association collection; JPQL dùng metadata relationship, không tự viết `sales_order.customer_id = crm_customer.customer_id`.
+Here `c.orders` is a collection association; JPQL uses relationship metadata instead of manually writing `sales_order.customer_id = crm_customer.customer_id`.
 
 ### 13.4. HAVING
 
-Chỉ lấy khách hàng có ít nhất ba đơn:
+Retrieving only customers with at least three orders:
 
 ```jpql
 select c.id, count(o)
@@ -1442,19 +1442,19 @@ group by c.id
 having count(o) >= :minimumOrders
 ```
 
-Với `JOIN`, người không có đơn sẽ không xuất hiện; trong trường hợp này điều kiện tối thiểu ba đơn nên inner join là hợp lý.
+With `JOIN`, customers without orders will not appear; in this case, the minimum of three orders makes an inner join appropriate.
 
-### 13.5. Phân biệt GROUP BY và DISTINCT
+### 13.5. Distinguishing GROUP BY and DISTINCT
 
-- `DISTINCT` loại trùng ở tập kết quả.
-- `GROUP BY` gom rows theo key để tính aggregate.
-- Một query có thể dùng cả hai trong tình huống phù hợp, nhưng không nên thêm theo thói quen nếu không cần.
+- `DISTINCT` removes duplicates from the result set.
+- `GROUP BY` groups rows by keys to compute aggregates.
+- A query may use both in appropriate scenarios, but you should not add them out of habit when unnecessary.
 
-## 14. EXISTS, MEMBER OF và collection expressions
+## 14. EXISTS, MEMBER OF, and Collection Expressions
 
-Các câu truy vấn dựa trên association có thể diễn đạt bằng nhiều cách.
+Queries based on associations can be expressed in multiple ways.
 
-### 14.1. EXISTS: khách hàng có đơn hàng PAID
+### 14.1. EXISTS: Customers with PAID Orders
 
 ```jpql
 select c
@@ -1467,9 +1467,9 @@ where exists (
 )
 ```
 
-Đây là **correlated subquery**: biến `c` ở query ngoài được dùng trong query con.
+This is a **correlated subquery**: the outer query variable `c` is referenced inside the subquery.
 
-### 14.2. IS EMPTY: collection không có phần tử
+### 14.2. IS EMPTY: Empty Collections
 
 ```jpql
 select c
@@ -1477,9 +1477,9 @@ from Customer c
 where c.orders is empty
 ```
 
-Truy vấn khách hàng chưa có order. Không cần nhớ tên cột FK trong JPQL.
+Queries customers who have no orders. There is no need to remember FK column names in JPQL.
 
-### 14.3. SIZE: kích thước collection
+### 14.3. SIZE: Collection Size
 
 ```jpql
 select c
@@ -1487,11 +1487,11 @@ from Customer c
 where size(c.orders) >= :minimumOrders
 ```
 
-Provider có thể dịch thành subquery hoặc join/aggregate phù hợp. Dùng hàm collection thuận tiện về ý nghĩa nhưng nên quan sát SQL khi chạy ở bảng lớn.
+The provider may translate this into a subquery or an appropriate join/aggregate. Using collection functions is semantically convenient, though you should observe the generated SQL on large tables.
 
 ### 14.4. MEMBER OF
 
-Với một entity OrderLine `:line`, có thể hỏi phần tử đó có thuộc collection `o.lines` không:
+Given an `OrderLine` entity `:line`, you can check whether that element belongs to the `o.lines` collection:
 
 ```jpql
 select o
@@ -1499,11 +1499,11 @@ from SalesOrder o
 where :line member of o.lines
 ```
 
-Ngữ nghĩa phụ thuộc mapping collection; bind tham số là entity `OrderLine` hợp lệ, không phải một giá trị ID tùy ý nếu mapping đòi hỏi entity reference.
+Semantics depend on the collection mapping; bind the parameter as a valid `OrderLine` entity, not an arbitrary ID value if the mapping requires an entity reference.
 
-### 14.5. JOIN hay EXISTS?
+### 14.5. JOIN or EXISTS?
 
-Với câu hỏi “có ít nhất một dòng hàng SKU X”, có hai cách:
+For the question "contains at least one order line with SKU X", there are two approaches:
 
 ```jpql
 select distinct o
@@ -1512,7 +1512,7 @@ join o.lines i
 where i.productSku = :sku
 ```
 
-và:
+and:
 
 ```jpql
 select o
@@ -1525,13 +1525,13 @@ where exists (
 )
 ```
 
-Chúng thể hiện cùng ý định trong trường hợp này nhưng có plan khác nhau tùy database/index. `EXISTS` thường tránh việc JOIN tạo nhiều result rows cho cùng order, trong khi `JOIN` hữu ích khi cần lấy hoặc lọc theo phần tử trực tiếp.
+They express the same intent in this case, but may have different execution plans depending on the database and indexes. `EXISTS` generally avoids having a `JOIN` produce multiple result rows for the same order, while `JOIN` is useful when you need to retrieve or filter directly on the joined elements.
 
-**Không có lựa chọn tối ưu tuyệt đối** nếu chưa đo SQL thật, chỉ mục và lượng dữ liệu.
+**There is no absolute best choice** without measuring actual SQL, indexes, and data volume.
 
-## 15. ORDER BY và pagination
+## 15. ORDER BY and Pagination
 
-### 15.1. ORDER BY dùng persistent attributes
+### 15.1. ORDER BY Uses Persistent Attributes
 
 ```jpql
 select o
@@ -1539,7 +1539,7 @@ from SalesOrder o
 order by o.placedAt desc, o.id desc
 ```
 
-Không viết `order by placed_at` nếu Java entity chỉ có `placedAt`. Có thể sắp xếp theo thuộc tính của association khi truy vấn join phù hợp:
+Do not write `order by placed_at` if the Java entity only has `placedAt`. You can sort by attributes of an association when the query joins appropriately:
 
 ```jpql
 select o
@@ -1548,11 +1548,11 @@ join o.customer c
 order by c.customerName asc, o.id asc
 ```
 
-Thêm tie-breaker như `o.id` giúp thứ tự ổn định hơn khi nhiều row có cùng `placedAt` hoặc cùng `customerName`.
+Adding a tie-breaker such as `o.id` makes ordering more deterministic when multiple rows share the same `placedAt` or `customerName`.
 
-### 15.2. setFirstResult và setMaxResults
+### 15.2. setFirstResult and setMaxResults
 
-JPQL không cần trực tiếp dùng `LIMIT`/`OFFSET` theo SQL dialect. JPA API có:
+JPQL does not require using SQL-dialect-specific `LIMIT`/`OFFSET` directly. The JPA API provides:
 
 ```java
 List<SalesOrder> page = em.createQuery(
@@ -1568,21 +1568,21 @@ List<SalesOrder> page = em.createQuery(
 .getResultList();
 ```
 
-Ví dụ lấy page gồm tối đa 10 row, bắt đầu từ offset 20 theo thứ tự đã quy định.
+This example fetches a page of up to 10 rows, starting from offset 20 in the specified order.
 
-`setFirstResult` và `setMaxResults` là API JPA; provider dịch thành SQL pagination phù hợp database/dialect.
+`setFirstResult` and `setMaxResults` are JPA APIs; the provider translates them into SQL pagination appropriate for the database/dialect.
 
-### 15.3. Tránh pagination không có ORDER BY
+### 15.3. Avoid Pagination Without ORDER BY
 
 ```jpql
 select o from SalesOrder o
 ```
 
-nếu kết hợp `setFirstResult`/`setMaxResults` mà không có thứ tự ổn định, thứ tự rows không được đảm bảo theo ý định nghiệp vụ; hai lần đọc có thể trả tập bản ghi khác nhau.
+If combined with `setFirstResult`/`setMaxResults` without deterministic ordering, row order is not guaranteed according to business intent; two consecutive reads may return different sets of records.
 
-### 15.4. Offset lớn có thể đắt
+### 15.4. Large Offsets Can Be Expensive
 
-Nếu cần phân trang sâu, offset tăng cao có thể khiến database phải bỏ qua nhiều rows. Có thể cân nhắc **keyset pagination** dùng tuple thuộc tính sắp xếp và ID:
+If deep pagination is needed, a large offset can force the database to skip over many rows. Consider **keyset pagination** using a tuple of the sort attribute and ID:
 
 ```jpql
 select o
@@ -1596,11 +1596,11 @@ where
 order by o.placedAt desc, o.id desc
 ```
 
-Sau đó `setMaxResults(pageSize)`. Mẫu này giả định `placedAt` và `id` không null và thứ tự đã chọn. Cần thiết kế index và cách xử lý dữ liệu chèn/xóa đồng thời theo use case.
+Followed by `setMaxResults(pageSize)`. This pattern assumes `placedAt` and `id` are non-null and follow the chosen sort order. Indexes and handling of concurrent inserts/deletes must be designed according to the use case.
 
-### 15.5. Collection JOIN FETCH và pagination
+### 15.5. Collection JOIN FETCH and Pagination
 
-Không nên mặc định:
+Do not assume:
 
 ```jpql
 select distinct o
@@ -1609,17 +1609,17 @@ left join fetch o.lines
 order by o.placedAt desc
 ```
 
-kết hợp pagination sẽ tương đương “lấy đúng 10 Order cùng toàn bộ lines” theo mọi provider. Join collection nhân bản SQL rows; provider có thể phải phân trang trong memory hoặc cảnh báo/không hỗ trợ pagination hiệu quả.
+combined with pagination will equate to "fetch exactly 10 Orders with all their lines" across all providers. Collection joins multiply SQL rows; the provider may have to paginate in memory or emit warnings/fail to paginate efficiently.
 
-Một cách phổ biến:
+A common approach:
 
-1. Phân trang ID SalesOrder theo query đơn giản.
-2. Query riêng lấy entity và collection liên quan theo nhóm ID.
-3. Giữ thứ tự kết quả theo danh sách ID trang ban đầu ở tầng ứng dụng nếu cần.
+1. Paginate `SalesOrder` IDs with a simple query.
+2. Run a separate query to fetch the entities and related collections for that batch of IDs.
+3. Preserve the original page ID order at the application layer if needed.
 
-## 16. JOIN FETCH: khác JOIN thông thường
+## 16. JOIN FETCH vs. Regular JOIN
 
-Hai câu này không có cùng ý nghĩa fetch:
+These two queries do not have the same fetch semantics:
 
 ```jpql
 select o
@@ -1635,11 +1635,11 @@ join fetch o.customer
 where o.orderNumber = :number
 ```
 
-**JOIN** dùng relationship trong phép lọc hoặc tạo biến liên kết; nó không bắt buộc phải khởi tạo association trong graph kết quả như fetch join.
+**JOIN** uses the relationship for filtering or declaring a joined variable; it does not require initializing the association in the returned object graph like a fetch join does.
 
-**JOIN FETCH** yêu cầu dữ liệu association được tải cùng với entity owner trong fetch plan của query. Với `SalesOrder.customer` là LAZY, fetch join có thể tránh một lần tải association sau này khi use case cần Customer.
+**JOIN FETCH** requests that the association data be loaded together with the owning entity as part of the query's fetch plan. When `SalesOrder.customer` is LAZY, fetch join can avoid a subsequent association load when the use case needs `Customer`.
 
-### 16.1. Fetch join cho collection
+### 16.1. Fetch Join for Collections
 
 ```jpql
 select distinct o
@@ -1648,19 +1648,19 @@ left join fetch o.lines
 where o.id = :orderId
 ```
 
-Một SalesOrder có nhiều OrderLine có thể tạo nhiều SQL rows. Provider phải dựng lại object graph và identity, trong khi chi phí dữ liệu có thể lớn.
+One `SalesOrder` with multiple `OrderLine` instances can produce multiple SQL rows. The provider must reconstruct the object graph and identity, while data transfer costs can be significant.
 
-Cần lưu ý:
+Keep in mind:
 
-- Không fetch join mọi association chỉ vì “muốn tránh LAZY”.
-- Với collection lớn, có thể gây row multiplication và tải dữ liệu thừa.
-- Fetch join nhiều collections có thể tạo tích Descartes trong SQL hoặc bị provider hạn chế.
-- Collection fetch join và pagination cần được xử lý cẩn trọng.
-- Không gán alias cho fetch join như một identification variable dùng trong filter theo cách không portable; nếu cần lọc collection, hãy tổ chức join truy vấn/fetch plan thích hợp.
+- Do not fetch join every association just to "avoid LAZY."
+- With large collections, this can cause row multiplication and load excessive data.
+- Fetch joining multiple collections can create a Cartesian product in SQL or be restricted by the provider.
+- Collection fetch joins combined with pagination must be handled carefully.
+- Do not assign an alias to a fetch join to use as an identification variable in filters in a non-portable manner; if you need to filter collections, structure query joins or fetch plans appropriately.
 
-### 16.2. JPQL không tránh N+1 một cách tự động
+### 16.2. JPQL Does Not Automatically Prevent N+1
 
-Ví dụ:
+Example:
 
 ```java
 List<SalesOrder> orders = em.createQuery(
@@ -1673,20 +1673,20 @@ for (SalesOrder o : orders) {
 }
 ```
 
-Nếu Customer LAZY chưa được tải và mỗi order trỏ tới Customer khác, các truy cập có thể dẫn tới nhiều SELECT bổ sung. Đây là hiện tượng **N+1**.
+If `Customer` is LAZY and not yet loaded, and each order points to a different `Customer`, accessing them may trigger multiple additional `SELECT` statements. This is the **N+1** problem.
 
-Các hướng xử lý:
+Ways to address it:
 
-- `JOIN FETCH` cho những association thực sự cần.
-- Entity graph để khai báo fetch plan.
-- DTO projection chỉ lấy `c.customerName` mà không cần materialize cả graph.
-- Batch fetching/subselect fetching khi provider hỗ trợ và phù hợp.
+- `JOIN FETCH` for associations that are actually needed.
+- Entity graphs to declare the fetch plan.
+- DTO projections selecting only `c.customerName` without materializing the entire graph.
+- Batch fetching or subselect fetching when supported by the provider and appropriate.
 
-Đổi JPQL thành SQL native không phải giải pháp tự động cho mọi N+1; cần thiết kế query theo dữ liệu thực sự cần.
+Switching JPQL to native SQL is not an automatic fix for every N+1 issue; queries must be designed around the data actually needed.
 
-## 17. UPDATE và DELETE trong JPQL vẫn dùng entity/attribute
+## 17. UPDATE and DELETE in JPQL Still Use Entities and Attributes
 
-JPQL không chỉ có SELECT. Nó còn có bulk UPDATE và DELETE theo entity mapping.
+JPQL is not limited to SELECT. It also supports bulk UPDATE and DELETE based on entity mappings.
 
 ### 17.1. Bulk UPDATE
 
@@ -1714,7 +1714,7 @@ int changed = em.createQuery(
 .executeUpdate();
 ```
 
-`executeUpdate()` trả số entity instances/rows bị tác động theo hợp đồng JPA, không phải các entity managed đã được cập nhật trong heap.
+`executeUpdate()` returns the number of affected entity instances/rows per the JPA contract, not managed entities updated on the heap.
 
 ### 17.2. Bulk DELETE
 
@@ -1724,33 +1724,33 @@ where o.status = :status
   and o.placedAt < :cutoff
 ```
 
-Không viết:
+Do not write:
 
 ```sql
 DELETE FROM sales_order
 WHERE order_status = ?;
 ```
 
-trong `createQuery`. SQL trên chỉ dùng ở `createNativeQuery`/JDBC.
+inside `createQuery`. That SQL is only for `createNativeQuery`/JDBC.
 
-### 17.3. Cảnh báo đặc biệt với bulk DML
+### 17.3. Special Warnings for Bulk DML
 
 Bulk UPDATE/DELETE:
 
-- Hoạt động trực tiếp qua SQL tương ứng, **không đi qua dirty checking thông thường của từng managed entity**.
-- Không tự đồng bộ những entity đã được load trong persistence context.
-- Không tự kích hoạt các entity lifecycle callbacks theo từng row như các thao tác entity-level thông thường.
-- Không tự cập nhật optimistic version theo mọi quy tắc giống update từng entity; cần kiểm soát `@Version`/concurrency rõ ràng.
-- Có giới hạn về association joins và ngữ nghĩa bulk DML; không giả định cú pháp SELECT JOIN áp dụng nguyên xi cho UPDATE/DELETE.
-- Có thể đụng FK và cascade DB; entity cascade JPA không được áp dụng như vòng lặp `em.remove(entity)`.
+- Operates directly via corresponding SQL, **bypassing normal dirty checking for individual managed entities**.
+- Does not automatically synchronize entities already loaded in the persistence context.
+- Does not trigger per-row entity lifecycle callbacks the way entity-level operations do.
+- Does not automatically update optimistic versions according to all rules of single-entity updates; you must manage `@Version`/concurrency explicitly.
+- Has restrictions regarding association joins and bulk DML semantics; do not assume SELECT JOIN syntax applies verbatim to UPDATE/DELETE.
+- Can hit DB foreign keys and cascades; JPA entity cascades are not applied like looping `em.remove(entity)`.
 
-Nếu context đang chứa các SalesOrder có status cũ, sau bulk update chúng có thể **stale**. Cân nhắc flush các thay đổi cần lưu trước bulk operation, rồi clear/refresh hoặc dùng transaction/context khác phù hợp. `clear` sẽ detach toàn bộ managed entities và có thể làm mất pending changes chưa flush.
+If the context already holds `SalesOrder` instances with the old status, they may become **stale** after a bulk update. Consider flushing pending changes before the bulk operation, then clearing/refreshing or using a separate transaction/context as appropriate. `clear()` detaches all managed entities and can discard pending unflushed changes.
 
-Bulk JPQL không phải cách đơn giản để “đổi tên cột SQL”; nó vẫn dùng entity/attribute và có hệ quả lifecycle riêng.
+Bulk JPQL is not a shortcut for "changing SQL column values directly"; it still uses entities/attributes and has distinct lifecycle implications.
 
-## 18. Named Query: đặt JPQL cạnh mô hình entity
+## 18. Named Queries: Placing JPQL Alongside the Entity Model
 
-JPA hỗ trợ định nghĩa named query:
+JPA supports defining named queries:
 
 ```java
 @Entity(name = "SalesOrder")
@@ -1765,11 +1765,11 @@ JPA hỗ trợ định nghĩa named query:
         """
 )
 public class SalesOrder {
-    // Các persistent attributes đã trình bày.
+    // Persistent attributes as presented earlier.
 }
 ```
 
-Dùng:
+Usage:
 
 ```java
 List<SalesOrder> orders = em.createNamedQuery(
@@ -1780,22 +1780,22 @@ List<SalesOrder> orders = em.createNamedQuery(
 .getResultList();
 ```
 
-Ưu điểm:
+Advantages:
 
-- Đặt tên truy vấn phục vụ use case.
-- Có thể được provider phân tích/kiểm tra sớm hơn tùy cấu hình.
-- Không phải lặp nhiều chuỗi query ở khắp code.
+- Names queries after their use cases.
+- Can be parsed/validated earlier by the provider depending on configuration.
+- Avoids duplicating query strings across the codebase.
 
-Nhược điểm:
+Disadvantages:
 
-- Chuỗi JPQL vẫn cần cập nhật khi refactor tên entity/attribute.
-- Query động nhiều bộ lọc có thể khó biểu diễn bằng một named query cố định.
+- JPQL strings still require updates when entity/attribute names are refactored.
+- Dynamic queries with many optional filters can be hard to express as a single fixed named query.
 
-Named query không phải SQL stored procedure và không thay đổi quy tắc **entity name/attribute**.
+A named query is not an SQL stored procedure and does not change the **entity name/attribute** rules.
 
-## 19. JPQL và Criteria API cùng dựa trên mô hình entity
+## 19. JPQL and Criteria API Both Rely on the Entity Model
 
-Khi truy vấn có nhiều điều kiện tùy chọn, chuỗi JPQL có thể dài. JPA có Criteria API:
+When a query has many optional conditions, JPQL strings can become long. JPA provides the Criteria API:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1812,31 +1812,31 @@ List<SalesOrder> results =
     em.createQuery(cq).getResultList();
 ```
 
-Ở đây `root.get("status")` cũng tham chiếu **persistent attribute** `status`, không phải SQL column `order_status`.
+Here `root.get("status")` also references the **persistent attribute** `status`, not the SQL column `order_status`.
 
-Có thể dùng static metamodel (nếu được generate) để giảm lỗi string khi refactor:
+You can use the static metamodel (if generated) to reduce string errors during refactoring:
 
 ```java
 root.get(SalesOrder_.status)
 ```
 
-`SalesOrder_` là metamodel class do công cụ build/annotation processing tạo ra theo cấu hình dự án, không phải class JPA tự xuất hiện nếu chưa bật generator.
+`SalesOrder_` is a metamodel class generated by build tools/annotation processing depending on project configuration; it is not automatically present in JPA unless the generator is enabled.
 
-Criteria API và JPQL khác cách diễn đạt, nhưng đều truy vấn **JPA entity model**. Không cần đổi sang native SQL chỉ vì muốn query động.
+The Criteria API and JPQL differ in how they are expressed, but both query the **JPA entity model**. There is no need to switch to native SQL just to build dynamic queries.
 
-## 20. Khi nào thật sự cần native SQL?
+## 20. When Is Native SQL Actually Needed?
 
-JPQL phù hợp với rất nhiều truy vấn CRUD, association, lọc/sắp xếp, aggregate và DTO. Nhưng đôi khi cần tính năng database-specific như:
+JPQL suits a wide range of CRUD queries, associations, filtering/sorting, aggregates, and DTOs. However, sometimes you need database-specific features such as:
 
-- Window functions đặc thù hoặc truy vấn analytic phức tạp chưa có JPQL portable tương ứng.
-- Recursive CTE/hierarchical query tùy DB và phiên bản Jakarta Persistence/provider.
-- Hint/chức năng tối ưu riêng của database.
-- Query qua bảng chưa ánh xạ thành entity, view hoặc cấu trúc đặc biệt.
-- Cú pháp upsert như `ON CONFLICT`/`MERGE` database-specific.
-- Một số JSON/array/spatial operations hoặc function đặc thù.
-- Bulk data transformation nằm ngoài khả năng JPQL chuẩn.
+- Specialized window functions or complex analytic queries without a portable JPQL equivalent.
+- Recursive CTEs/hierarchical queries depending on the DB and Jakarta Persistence/provider version.
+- Database-specific optimizer hints or features.
+- Querying unmapped tables, views, or special structures.
+- Database-specific upsert syntax like `ON CONFLICT`/`MERGE`.
+- Certain JSON/array/spatial operations or specialized functions.
+- Bulk data transformations beyond standard JPQL capabilities.
 
-Khi đó dùng `createNativeQuery`:
+In those cases, use `createNativeQuery`:
 
 ```java
 List<?> rows = em.createNativeQuery(
@@ -1850,9 +1850,9 @@ List<?> rows = em.createNativeQuery(
 .getResultList();
 ```
 
-Trong **native SQL** ở ví dụ này, tên bảng/cột vật lý là đúng vì không còn viết JPQL.
+In this **native SQL** example, physical table and column names are correct because you are no longer writing JPQL.
 
-Nếu muốn hydrate entity từ native SQL:
+If you want to hydrate entities from native SQL:
 
 ```java
 List<SalesOrder> orders = em.createNativeQuery(
@@ -1863,86 +1863,86 @@ List<SalesOrder> orders = em.createNativeQuery(
 .getResultList();
 ```
 
-Một số vấn đề cần chú ý:
+Things to watch out for:
 
-- Tên bảng/cột và SQL dialect có thể khiến truy vấn kém portable.
-- SQL trả về phải có columns đủ để hydrate mapping entity đúng theo yêu cầu provider.
-- Association, inheritance, embedded ID và alias phức tạp có thể cần `@SqlResultSetMapping` hoặc mapping chuyên biệt.
-- Không dùng parameter binding để thay tên bảng/cột SQL tùy ý.
-- Hợp đồng tham số trong native SQL và khả năng bind named parameters có thể có khác biệt portable giữa provider; dùng API phù hợp với môi trường đã chọn.
+- Physical table/column names and SQL dialects can make queries less portable.
+- Returned SQL columns must be sufficient to hydrate the entity mapping as required by the provider.
+- Complex associations, inheritance, embedded IDs, and aliases may require `@SqlResultSetMapping` or specialized mappings.
+- Do not use parameter binding to dynamically substitute SQL table/column names.
+- Parameter contracts in native SQL and support for named parameter binding may have portability differences across providers; use the API appropriate for your chosen environment.
 
-**Quy tắc:** Khi viết JPQL, dùng entity/attribute. Khi viết native SQL, dùng bảng/cột. Trộn hai mô hình là nguyên nhân của nhiều lỗi query.
+**Rule:** When writing JPQL, use entities/attributes. When writing native SQL, use tables/columns. Mixing the two models is the root cause of many query errors.
 
-## 21. Các lỗi thường gặp và cách đọc thông báo lỗi
+## 21. Common Mistakes and How to Read Error Messages
 
-### 21.1. Query bảng SQL trong JPQL
+### 21.1. Querying an SQL Table in JPQL
 
 ```jpql
--- Sai nếu sales_order chỉ là table name:
+-- Invalid if sales_order is only a table name:
 select o from sales_order o
 ```
 
-Sửa:
+Fix:
 
 ```jpql
 select o from SalesOrder o
 ```
 
-Lỗi có thể được provider diễn đạt như “unknown entity”, “not mapped” hoặc “could not resolve root entity”.
+The provider may phrase the error as "unknown entity", "not mapped", or "could not resolve root entity."
 
-### 21.2. Dùng tên cột thay Java attribute
+### 21.2. Using a Column Name Instead of a Java Attribute
 
 ```jpql
--- Sai nếu entity có field orderNumber:
+-- Invalid if the entity has field orderNumber:
 select o from SalesOrder o
 where o.order_no = :number
 ```
 
-Sửa:
+Fix:
 
 ```jpql
 select o from SalesOrder o
 where o.orderNumber = :number
 ```
 
-Thông báo thường liên quan “could not resolve attribute/path”.
+Messages usually relate to "could not resolve attribute/path."
 
-### 21.3. Quên alias hoặc dùng nhầm alias
+### 21.3. Forgetting or Mismatching an Alias
 
 ```jpql
--- Sai: x chưa được định nghĩa:
+-- Invalid: x is not defined:
 select x from SalesOrder o
 ```
 
-Sửa:
+Fix:
 
 ```jpql
 select o from SalesOrder o
 ```
 
-### 21.4. Dùng SQL SELECT *
+### 21.4. Using SQL `SELECT *`
 
 ```jpql
--- Không phải JPQL:
+-- Not JPQL:
 select * from SalesOrder o
 ```
 
-Sửa:
+Fix:
 
 ```jpql
 select o from SalesOrder o
 ```
 
-### 21.5. Join theo khóa ngoại SQL
+### 21.5. Joining by SQL Foreign Key
 
 ```jpql
--- Không phải cách diễn đạt association của JPQL:
+-- Not how JPQL expresses associations:
 select o
 from SalesOrder o
 join crm_customer c on o.customer_id = c.customer_id
 ```
 
-Sửa:
+Fix:
 
 ```jpql
 select o
@@ -1950,61 +1950,61 @@ from SalesOrder o
 join o.customer c
 ```
 
-### 21.6. Đi xuyên collection không join
+### 21.6. Traversing a Collection Without Joining
 
 ```jpql
--- Sai:
+-- Invalid:
 where o.lines.productSku = :sku
 ```
 
-Sửa:
+Fix:
 
 ```jpql
 join o.lines i
 where i.productSku = :sku
 ```
 
-### 21.7. So sánh với null bằng dấu bằng
+### 21.7. Comparing Against Null with `=`
 
 ```jpql
--- Sai ý nghĩa:
+-- Semantically wrong:
 where o.shippedAt = null
 ```
 
-Sửa:
+Fix:
 
 ```jpql
 where o.shippedAt is null
 ```
 
-### 21.8. Tên enum hoặc kiểu tham số không đúng
+### 21.8. Incorrect Enum Name or Parameter Type
 
 ```java
 query.setParameter("status", "PAID");
 ```
 
-Nếu persistent attribute `status` là `OrderStatus` enum, việc bind String có thể gây type mismatch hoặc hành vi provider-specific. Ưu tiên:
+If the persistent attribute `status` is an `OrderStatus` enum, binding a `String` may cause a type mismatch or provider-specific behavior. Prefer:
 
 ```java
 query.setParameter("status", OrderStatus.PAID);
 ```
 
-Không tự suy ra vì DB lưu enum thành VARCHAR mà JPQL parameter phải là String. **JPQL xử lý kiểu Java theo mapping**, không kiểu cột vật lý trực tiếp.
+Do not assume that because the DB stores the enum as `VARCHAR`, the JPQL parameter should be a `String`. **JPQL handles Java types according to the mapping**, not physical column types directly.
 
-### 21.9. Tên property sai chữ hoa/thường
+### 21.9. Incorrect Property Case or Naming
 
 ```jpql
--- Không đúng nếu field tên placedAt:
+-- Incorrect if the field is named placedAt:
 order by o.placed_at
 ```
 
-Sửa:
+Fix:
 
 ```jpql
 order by o.placedAt
 ```
 
-### 21.10. Lấy DTO nhưng khai báo result type là entity
+### 21.10. Fetching a Scalar/DTO While Declaring Entity as the Result Type
 
 ```java
 em.createQuery(
@@ -2013,55 +2013,55 @@ em.createQuery(
 );
 ```
 
-Result expression là `String`, không phải `SalesOrder`. Sửa kiểu query thành `String.class` hoặc sửa `select o` để trả entity.
+The result expression is `String`, not `SalesOrder`. Fix the query result type to `String.class` or change `select o` to return the entity.
 
-### 21.11. Quên tham số
+### 21.11. Missing Parameter Binding
 
 ```jpql
 where o.status = :status
 ```
 
-Nếu chưa `setParameter("status", ...)`, provider thường báo parameter chưa được bind. Kiểm tra tên parameter và tất cả nhánh dựng truy vấn động.
+If `setParameter("status", ...)` is not called, the provider will usually report an unbound parameter. Verify parameter names and all branches of dynamic query construction.
 
-### 21.12. Gặp N+1 dù đã dùng JPQL
+### 21.12. Hitting N+1 Even When Using JPQL
 
-`select o from SalesOrder o` chỉ nói muốn lấy entity order, không bảo đảm tải trước Customer hoặc lines. Chọn fetch plan theo use case, không thay mọi association thành EAGER.
+`select o from SalesOrder o` only specifies fetching order entities; it does not guarantee preloading `Customer` or `lines`. Choose the fetch plan based on the use case rather than switching every association to `EAGER`.
 
-### 21.13. Bulk update xong entity cũ không đổi trong memory
+### 21.13. Old In-Memory Entities Unchanged After Bulk Update
 
-Bulk JPQL cập nhật database mà không cập nhật instance managed đã có. Cần ranh giới context rõ và refresh/clear phù hợp.
+Bulk JPQL updates the database without updating already-managed instances. Maintain clear context boundaries and refresh/clear as appropriate.
 
-### 21.14. Query dùng ID cột mà không có persistent field
+### 21.14. Querying Using a Column ID Without a Persistent Field
 
-`o.customer_id` chỉ hợp lệ nếu thật sự có persistent attribute Java tên `customer_id` (rất ít khi mong muốn); thông thường dùng `o.customer.id` hoặc `o.customer = :customer`.
+`o.customer_id` is only valid if there really is a Java persistent attribute named `customer_id` (rarely desirable); normally use `o.customer.id` or `o.customer = :customer`.
 
-## 22. Một số lựa chọn thiết kế để JPQL dễ bảo trì
+## 22. Design Choices for Maintainable JPQL
 
-### 22.1. Đặt tên persistent attributes có ý nghĩa
+### 22.1. Name Persistent Attributes Meaningfully
 
-Thay vì dùng tên field gần với SQL schema:
+Instead of naming fields closely to the SQL schema:
 
 ```java
 private String order_no;
 ```
 
-nên ưu tiên Java convention:
+prefer Java conventions:
 
 ```java
 @Column(name = "order_no")
 private String orderNumber;
 ```
 
-Lợi ích:
+Benefits:
 
-- JPQL theo tên nghiệp vụ rõ ràng.
-- Code Java dễ đọc và refactor.
-- DB migration có thể độc lập hơn với tên Java.
-- Getter, DTO và service thể hiện ý nghĩa thay vì cấu trúc vật lý.
+- JPQL uses clear business-domain names.
+- Java code is readable and easy to refactor.
+- DB migrations can stay more independent of Java names.
+- Getters, DTOs, and services express domain meaning rather than physical structure.
 
-### 22.2. Ánh xạ association, đừng bắt mọi service nhớ FK
+### 22.2. Map Associations Instead of Forcing Every Service to Track FKs
 
-Nếu SalesOrder thực sự có quan hệ tới Customer, mapping:
+If `SalesOrder` genuinely has a relationship to `Customer`, mapping:
 
 ```java
 @ManyToOne
@@ -2069,15 +2069,15 @@ Nếu SalesOrder thực sự có quan hệ tới Customer, mapping:
 private Customer customer;
 ```
 
-cho phép query `o.customer.email`. Nếu chỉ lưu `Long customerId` và không mapping relationship, JPQL không thể tự đi `o.customer.email`; service phải dùng hai query hoặc join theo mô hình được hỗ trợ.
+allows querying `o.customer.email`. If you only store `Long customerId` without mapping the relationship, JPQL cannot navigate `o.customer.email`; services must issue two queries or join according to the supported model.
 
-Không phải mọi FK đều bắt buộc biến thành association. Nhưng nếu application cần thường xuyên điều hướng nghiệp vụ giữa entity, mapping association giúp JPQL biểu đạt đúng domain model.
+Not every FK must become an association. However, if the application frequently navigates between entities in business logic, mapping the association lets JPQL express the domain model directly.
 
-### 22.3. Không lạm dụng entity graph lớn
+### 22.3. Do Not Overuse Large Entity Graphs
 
-Dù JPQL giúp đi qua association, query fetch quá nhiều collection có thể gây Cartesian row explosion, memory pressure và pagination không ổn định.
+Although JPQL lets you traverse associations, fetching too many collections in a single query can cause Cartesian row explosion, memory pressure, and unstable pagination.
 
-Khi chỉ cần danh sách order gồm mã, tên khách và tổng tiền, DTO projection thường phù hợp hơn:
+When you only need a list of orders containing order number, customer name, and total amount, a DTO projection is usually a better fit:
 
 ```jpql
 select new com.example.shop.readmodel.OrderSummary(
@@ -2087,17 +2087,17 @@ from SalesOrder o
 join o.customer c
 ```
 
-### 22.4. Đặt query gần nơi sử dụng và kiểm thử
+### 22.4. Keep Queries Close to Where They Are Used and Test Them
 
-Nếu JPQL nằm trong repository/service, cần integration test thực sự với metadata JPA và schema tương ứng. Khi đổi tên persistent attribute, query string có thể không được trình biên dịch Java phát hiện lỗi. Named query, Criteria metamodel hoặc công cụ kiểm tra query có thể giảm rủi ro.
+If JPQL lives in repositories/services, write real integration tests against JPA metadata and the corresponding schema. When renaming a persistent attribute, the Java compiler may not catch errors in query strings. Named queries, Criteria metamodels, or query validation tools can reduce this risk.
 
-Không coi một chuỗi JPQL có compile Java thành công là chứng minh query hợp lệ.
+Do not treat successful Java compilation of a JPQL string as proof that the query is valid.
 
-### 22.5. Chú ý quyền truy cập dữ liệu
+### 22.5. Pay Attention to Data Access Permissions
 
-JPQL chỉ tìm entity theo điều kiện được viết. Nó **không tự thêm bộ lọc tenant, ownership hay authorization** trừ khi ứng dụng/provider có cơ chế rõ ràng.
+JPQL only finds entities matching the written conditions. It **does not automatically add tenant, ownership, or authorization filters** unless the application or provider has an explicit mechanism for them.
 
-Ví dụ chỉ lấy order của customer mà user có quyền:
+For example, fetching only orders of a customer the user is authorized to view:
 
 ```jpql
 select o
@@ -2106,11 +2106,11 @@ where o.customer.id = :authorizedCustomerId
   and o.id = :orderId
 ```
 
-Service phải xác định `authorizedCustomerId` từ authentication/authorization context tin cậy, không nhận tùy ý từ client. Multi-tenancy và soft delete cũng cần được thiết kế ở mapping/query hoặc policy theo yêu cầu.
+The service must obtain `authorizedCustomerId` from a trusted authentication/authorization context, never blindly from the client. Multi-tenancy and soft deletes must also be designed into mappings, queries, or policies as required.
 
-## 23. Minh họa chuyển từ SQL quen thuộc sang JPQL
+## 23. Illustrating Translations from Familiar SQL to JPQL
 
-### Trường hợp A: Lấy tất cả đơn hàng
+### Case A: Fetch All Orders
 
 SQL:
 
@@ -2124,7 +2124,7 @@ JPQL:
 select o from SalesOrder o
 ```
 
-### Trường hợp B: Đơn hàng theo mã
+### Case B: Order by Code
 
 SQL:
 
@@ -2139,7 +2139,7 @@ select o from SalesOrder o
 where o.orderNumber = :orderNumber
 ```
 
-### Trường hợp C: Lọc theo tên khách hàng
+### Case C: Filter by Customer Name
 
 SQL:
 
@@ -2159,7 +2159,7 @@ join o.customer c
 where c.customerName = :name
 ```
 
-Hoặc:
+Or:
 
 ```jpql
 select o
@@ -2167,7 +2167,7 @@ from SalesOrder o
 where o.customer.customerName = :name
 ```
 
-### Trường hợp D: Lấy đơn chứa SKU
+### Case D: Fetch Orders Containing a SKU
 
 SQL:
 
@@ -2187,7 +2187,7 @@ join o.lines i
 where i.productSku = :sku
 ```
 
-### Trường hợp E: Khách hàng chưa có đơn
+### Case E: Customers Without Orders
 
 SQL:
 
@@ -2209,7 +2209,7 @@ from Customer c
 where c.orders is empty
 ```
 
-### Trường hợp F: Đếm đơn theo khách
+### Case F: Count Orders per Customer
 
 SQL:
 
@@ -2230,7 +2230,7 @@ left join c.orders o
 group by c.id
 ```
 
-### Trường hợp G: Cập nhật trạng thái
+### Case G: Update Status
 
 SQL:
 
@@ -2248,13 +2248,13 @@ set o.status = :status
 where o.id = :id
 ```
 
-Nhớ rằng bulk JPQL không hoạt động như gọi setter trên entity managed; phải cân nhắc persistence context và version.
+Remember that bulk JPQL does not behave like calling a setter on a managed entity; you must consider the persistence context and versioning.
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-### Bài 1: Viết JPQL theo tên entity
+### Exercise 1: Write JPQL by Entity Name
 
-Có:
+Given:
 
 ```java
 @Entity(name = "InventoryItem")
@@ -2264,40 +2264,40 @@ class ProductItem {
 }
 ```
 
-**Yêu cầu:** Viết JPQL lấy tất cả entity.
+**Task:** Write JPQL to fetch all entities.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ```jpql
 select i from InventoryItem i
 ```
 
-Không dùng `inv_item` và cũng không tự động dùng `ProductItem` vì entity name đã được override.
+Do not use `inv_item`, and do not automatically use `ProductItem` since the entity name has been overridden.
 
-### Bài 2: Tên field khác tên cột
+### Exercise 2: Field Name Differs from Column Name
 
 ```java
 @Column(name = "product_sku")
 private String sku;
 ```
 
-**Yêu cầu:** Viết WHERE để lọc SKU.
+**Task:** Write a `WHERE` clause to filter by SKU.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ```jpql
 where i.sku = :sku
 ```
 
-Không viết `i.product_sku` nếu không có persistent attribute tên đó.
+Do not write `i.product_sku` unless there is a persistent attribute with that name.
 
-### Bài 3: Một association ManyToOne
+### Exercise 3: A ManyToOne Association
 
-SalesOrder có `Customer customer`, Customer có `String email`.
+`SalesOrder` has `Customer customer`, and `Customer` has `String email`.
 
-**Yêu cầu:** Lấy tất cả order của email đã biết.
+**Task:** Fetch all orders for a given email.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ```jpql
 select o
@@ -2306,15 +2306,15 @@ join o.customer c
 where c.email = :email
 ```
 
-Hoặc `where o.customer.email = :email` theo path expression.
+Or `where o.customer.email = :email` using a path expression.
 
-### Bài 4: Truy vấn collection-valued association
+### Exercise 4: Querying a Collection-Valued Association
 
-SalesOrder có `List<OrderLine> lines`, OrderLine có `String productSku`.
+`SalesOrder` has `List<OrderLine> lines`, and `OrderLine` has `String productSku`.
 
-**Yêu cầu:** Lấy order chứa `productSku` cho trước.
+**Task:** Fetch orders containing a given `productSku`.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ```jpql
 select distinct o
@@ -2323,15 +2323,15 @@ join o.lines i
 where i.productSku = :sku
 ```
 
-Không viết `o.lines.productSku`.
+Do not write `o.lines.productSku`.
 
-### Bài 5: Bind enum
+### Exercise 5: Binding an Enum
 
-`SalesOrder.status` là enum `OrderStatus`.
+`SalesOrder.status` is an `OrderStatus` enum.
 
-**Yêu cầu:** Query chỉ lấy order PAID.
+**Task:** Query only `PAID` orders.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ```java
 em.createQuery(
@@ -2345,13 +2345,13 @@ em.createQuery(
 .getResultList();
 ```
 
-Không cần biến enum thành String chỉ vì DB lưu nó bằng VARCHAR.
+Do not convert the enum to a `String` just because the DB stores it as `VARCHAR`.
 
-### Bài 6: Đếm số order
+### Exercise 6: Counting Orders
 
-**Yêu cầu:** Đếm đơn NEW.
+**Task:** Count `NEW` orders.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ```jpql
 select count(o)
@@ -2359,13 +2359,13 @@ from SalesOrder o
 where o.status = :status
 ```
 
-Trong Java nhận `Long` rồi bind `OrderStatus.NEW`.
+Receive `Long` in Java and bind `OrderStatus.NEW`.
 
-### Bài 7: DTO projection
+### Exercise 7: DTO Projection
 
-Cần lấy `orderNumber` và `totalAmount`, không cần entity SalesOrder managed.
+You need `orderNumber` and `totalAmount` without needing managed `SalesOrder` entities.
 
-**Gợi ý:** Tạo DTO/record có constructor tương ứng và dùng:
+**Hint:** Create a DTO/record with a matching constructor and use:
 
 ```jpql
 select new com.example.shop.readmodel.OrderAmount(
@@ -2374,13 +2374,13 @@ select new com.example.shop.readmodel.OrderAmount(
 from SalesOrder o
 ```
 
-DTO đó không tham gia dirty checking.
+That DTO does not participate in dirty checking.
 
-### Bài 8: Phân trang 20 đơn mới nhất
+### Exercise 8: Paginating the 20 Most Recent Orders
 
-**Yêu cầu:** Lấy 20 đơn đầu tiên theo `placedAt desc`; nếu cùng thời điểm thì ID giảm dần.
+**Task:** Fetch the first 20 orders ordered by `placedAt desc`; if timestamps tie, sort by ID descending.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ```java
 em.createQuery(
@@ -2395,151 +2395,151 @@ em.createQuery(
 .getResultList();
 ```
 
-Không dùng SQL `LIMIT 20` trực tiếp trong JPQL chuẩn.
+Do not use SQL `LIMIT 20` directly in standard JPQL.
 
-### Bài 9: Tìm khách không có order
+### Exercise 9: Finding Customers Without Orders
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ```jpql
 select c from Customer c
 where c.orders is empty
 ```
 
-Hoặc dùng `NOT EXISTS` tương ứng.
+Or use an equivalent `NOT EXISTS`.
 
-### Bài 10: Phân biệt JOIN và JOIN FETCH
+### Exercise 10: Distinguishing JOIN and JOIN FETCH
 
-**Câu hỏi:** `join o.customer c` có chắc khởi tạo Customer association trong graph trả về như `join fetch o.customer` không?
+**Question:** Does `join o.customer c` guarantee initializing the `Customer` association in the returned graph like `join fetch o.customer`?
 
-**Gợi ý:** Không. JOIN dùng để liên kết/filter; JOIN FETCH yêu cầu tải association cùng owner theo fetch plan, nhưng cần cân nhắc số row và pagination.
+**Hint:** No. `JOIN` is for linking/filtering; `JOIN FETCH` requests loading the association alongside the owner in the fetch plan, though row count and pagination must be considered.
 
-### Bài 11: getSingleResult
+### Exercise 11: getSingleResult
 
-Query theo `email` không có kết quả.
+A query by `email` returns no results.
 
-**Câu hỏi:** `getSingleResult()` có trả `null` không?
+**Question:** Does `getSingleResult()` return `null`?
 
-**Gợi ý:** Theo ngữ nghĩa JPA thông thường, nó ném `NoResultException`. Nếu nhiều kết quả, `NonUniqueResultException`. Có thể dùng `getResultList` và xử lý rỗng rõ ràng.
+**Hint:** Under standard JPA semantics, it throws `NoResultException`. If multiple results match, it throws `NonUniqueResultException`. You can use `getResultList` and handle empty results explicitly.
 
-### Bài 12: Lọc trường nullable
+### Exercise 12: Filtering Nullable Fields
 
-Entity có `shippedAt` nullable.
+An entity has a nullable `shippedAt` field.
 
-**Yêu cầu:** Lấy order chưa giao.
+**Task:** Fetch unshipped orders.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ```jpql
 select o from SalesOrder o
 where o.shippedAt is null
 ```
 
-Không dùng `= null`.
+Do not use `= null`.
 
-### Bài 13: Refactor Java attribute
+### Exercise 13: Refactoring a Java Attribute
 
-Đổi `orderNumber` thành `number` trong entity, vẫn ánh xạ cột `order_no`.
+Rename `orderNumber` to `number` in the entity while still mapping to column `order_no`.
 
-**Câu hỏi:** JPQL `o.orderNumber` còn hợp lệ không?
+**Question:** Is `o.orderNumber` still valid in JPQL?
 
-**Gợi ý:** Không, nếu thuộc tính đó không còn persistent. Sửa JPQL thành `o.number`; tên cột SQL không quyết định tên path JPQL.
+**Hint:** No, if that attribute is no longer persistent. Update JPQL to `o.number`; the SQL column name does not dictate the JPQL path name.
 
-### Bài 14: Bulk update và first-level cache
+### Exercise 14: Bulk Update and the First-Level Cache
 
-`Customer` đã load một SalesOrder trong EntityManager. Sau đó chạy bulk JPQL update đổi status.
+A `SalesOrder` has been loaded in the `EntityManager`. Then a bulk JPQL update changes its status.
 
-**Câu hỏi:** Đối tượng SalesOrder trong memory có tự đổi status không?
+**Question:** Does the `SalesOrder` object in memory automatically update its status?
 
-**Gợi ý:** Không được bảo đảm. Bulk DML không tự đồng bộ managed instances; cần refresh/clear hoặc context mới phù hợp.
+**Hint:** Not guaranteed. Bulk DML does not automatically synchronize managed instances; an appropriate refresh/clear or fresh context is required.
 
-### Bài 15: Native SQL hay JPQL?
+### Exercise 15: Native SQL or JPQL?
 
-Có truy vấn:
+Given the query:
 
 ```sql
 SELECT id, order_no FROM sales_order;
 ```
 
-**Câu hỏi:** Đưa nguyên chuỗi vào `em.createQuery(...)` được không?
+**Question:** Can you pass this string directly into `em.createQuery(...)`?
 
-**Gợi ý:** Không. `createQuery` nhận JPQL; muốn SQL này dùng `createNativeQuery`, hoặc viết JPQL `select o.id, o.orderNumber from SalesOrder o`.
+**Hint:** No. `createQuery` expects JPQL; to run this SQL use `createNativeQuery`, or write JPQL `select o.id, o.orderNumber from SalesOrder o`.
 
-### Bài 16: Rủi ro injection ở ORDER BY
+### Exercise 16: Injection Risk in ORDER BY
 
-Client gửi `sortBy="placedAt desc; delete ..."`, code nối thẳng vào query.
+A client sends `sortBy="placedAt desc; delete ..."`, and code concatenates it directly into the query.
 
-**Câu hỏi:** Có thể bind `:sortBy` để thay tên trường không?
+**Question:** Can you bind `:sortBy` to substitute a field name?
 
-**Gợi ý:** Parameter binding dành cho value, không phải identifier/expression syntax. Dùng whitelist các trường hợp cho phép và ghép từ chuỗi cố định đáng tin.
+**Hint:** Parameter binding is for values, not identifier/expression syntax. Whitelist allowed fields and concatenate from trusted fixed strings.
 
-### Bài 17: Kết quả duplicate do join
+### Exercise 17: Duplicate Results Due to Join
 
-Một order có 5 lines; query:
+An order has 5 lines; query:
 
 ```jpql
 select o from SalesOrder o join o.lines i
 ```
 
-**Câu hỏi:** Vì sao kết quả có thể có nhiều dòng cho cùng Order?
+**Question:** Why might the result contain multiple rows for the same `Order`?
 
-**Gợi ý:** Mỗi phần tử collection tạo một joined row; dùng `DISTINCT` khi chỉ cần order duy nhất hoặc `EXISTS` khi chỉ cần kiểm tra có ít nhất một line.
+**Hint:** Each collection element produces a joined row; use `DISTINCT` when only unique orders are needed, or `EXISTS` when only checking for at least one line.
 
-### Bài 18: Query không biết customerId field
+### Exercise 18: Querying Without a `customerId` Field
 
-SalesOrder có `Customer customer` nhưng không có `Long customerId`.
+`SalesOrder` has `Customer customer` but no `Long customerId`.
 
-**Yêu cầu:** Lọc theo Customer ID.
+**Task:** Filter by `Customer` ID.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ```jpql
 select o from SalesOrder o
 where o.customer.id = :customerId
 ```
 
-Hoặc bind Customer entity với `where o.customer = :customer`.
+Or bind a `Customer` entity with `where o.customer = :customer`.
 
-## 25. Bảng tra cứu nhanh JPQL cơ bản
+## 25. JPQL Basics Quick Reference Table
 
-| Nhu cầu | JPQL tiêu biểu |
+| Need | Typical JPQL |
 |---|---|
-| Lấy toàn bộ entity | `select o from SalesOrder o` |
-| Lọc thuộc tính | `where o.orderNumber = :number` |
-| Lọc enum | `where o.status = :status` |
-| Lọc thời gian | `where o.placedAt >= :fromTime` |
-| Lọc null | `where o.shippedAt is null` |
+| Fetch all entities | `select o from SalesOrder o` |
+| Filter attribute | `where o.orderNumber = :number` |
+| Filter enum | `where o.status = :status` |
+| Filter time | `where o.placedAt >= :fromTime` |
+| Filter null | `where o.shippedAt is null` |
 | LIKE | `where lower(c.customerName) like :pattern` |
-| Tìm nhiều giá trị | `where o.status in :statuses` |
-| Đi qua ManyToOne | `where o.customer.email = :email` |
+| Match multiple values | `where o.status in :statuses` |
+| Traverse ManyToOne | `where o.customer.email = :email` |
 | Join Customer | `join o.customer c` |
 | Join OrderLine | `join o.lines i` |
-| Join giữ cả phía không có phần tử | `left join c.orders o` |
-| Collection trống | `where c.orders is empty` |
-| Kiểm tra liên quan tồn tại | `where exists (select ... )` |
-| Trả kết quả duy nhất | `select distinct o ...` |
-| Đếm | `select count(o) from SalesOrder o` |
-| Nhóm | `group by o.status` |
-| Điều kiện trên nhóm | `having count(o) >= :min` |
-| Trả DTO | `select new com.example.dto.X(...) ...` |
-| Sắp xếp | `order by o.placedAt desc` |
-| Tải association | `join fetch o.customer` |
+| Join keeping left side with no elements | `left join c.orders o` |
+| Empty collection | `where c.orders is empty` |
+| Check related existence | `where exists (select ... )` |
+| Return unique results | `select distinct o ...` |
+| Count | `select count(o) from SalesOrder o` |
+| Group | `group by o.status` |
+| Condition on groups | `having count(o) >= :min` |
+| Return DTO | `select new com.example.dto.X(...) ...` |
+| Sort | `order by o.placedAt desc` |
+| Eager-load association | `join fetch o.customer` |
 | Bulk update | `update SalesOrder o set o.status = :status ...` |
 | Bulk delete | `delete from SalesOrder o where ...` |
 
-## 26. Ghi nhớ cốt lõi
+## 26. Core Takeaways
 
-1. **JPQL truy vấn entity và persistent attributes**, không trực tiếp dùng tên bảng/cột SQL.
-2. Trong `FROM`, dùng **entity name** của `@Entity` (mặc định là tên class không package nếu không override), ví dụ `SalesOrder`; không dùng `@Table(name = "sales_order")`.
-3. Trong `WHERE`, `SELECT` và `ORDER BY`, dùng **tên thuộc tính Java** như `o.orderNumber`; không dùng `order_no` chỉ vì `@Column` ánh xạ như vậy.
-4. **JPQL JOIN đi qua association** như `join o.customer c` hay `join o.lines i`; provider biết FK nhờ `@JoinColumn`/`mappedBy`.
-5. **Path expression** như `o.customer.customerName` diễn đạt điều hướng trong entity graph; với collection `o.lines`, hãy JOIN để lấy biến phần tử.
-6. **Parameter binding** (`:status`, `:id`) dành cho giá trị, giảm lỗi kiểu và injection; không dùng để thay tên field/table động.
-7. **SELECT entity** trả managed entities theo persistence context; **SELECT scalar/DTO** không biến các giá trị kết quả thành managed entity.
-8. **DISTINCT, GROUP BY, EXISTS, IS EMPTY** giúp diễn đạt yêu cầu theo association mà không phải viết lại FK trong JPQL.
-9. **ORDER BY, pagination và fetch plan** phải thiết kế theo lượng dữ liệu thực tế; JOIN FETCH collection có thể nhân bản SQL rows và gây khó với pagination.
-10. **Bulk UPDATE/DELETE** cũng dùng entity/attributes, nhưng bypass nhiều cơ chế entity-level thông thường và có thể khiến persistence context stale.
-11. Khi cần cú pháp bảng/cột hay tính năng SQL đặc thù DB, dùng **native SQL** một cách có chủ đích qua `createNativeQuery`, không trộn vào `createQuery`.
-12. Tên JPQL phụ thuộc metadata mapping và tên property trong Java; **refactor entity attributes cần rà soát query strings**, dù DB schema giữ nguyên.
+1. **JPQL queries entities and persistent attributes**, not SQL table and column names directly.
+2. In `FROM`, use the **entity name** from `@Entity` (defaulting to the unqualified class name if not overridden), e.g., `SalesOrder`; do not use `@Table(name = "sales_order")`.
+3. In `WHERE`, `SELECT`, and `ORDER BY`, use **Java attribute names** such as `o.orderNumber`; do not use `order_no` just because `@Column` maps it that way.
+4. **JPQL JOINs traverse associations** such as `join o.customer c` or `join o.lines i`; the provider knows the FK from `@JoinColumn`/`mappedBy`.
+5. **Path expressions** like `o.customer.customerName` express navigation through the entity graph; for collection `o.lines`, `JOIN` to get an element variable.
+6. **Parameter binding** (`:status`, `:id`) is for values, reducing type errors and injection risks; do not use it to dynamically replace field/table names.
+7. **Entity SELECT** returns managed entities in the persistence context; **scalar/DTO SELECT** does not turn result values into managed entities.
+8. **DISTINCT, GROUP BY, EXISTS, and IS EMPTY** let you express association-based requirements without rewriting FKs in JPQL.
+9. **ORDER BY, pagination, and fetch plans** must be designed around actual data volume; collection `JOIN FETCH` can multiply SQL rows and complicate pagination.
+10. **Bulk UPDATE/DELETE** also uses entities/attributes, but bypasses many normal entity-level mechanisms and can leave the persistence context stale.
+11. When you need physical table/column syntax or DB-specific SQL features, use **native SQL** intentionally via `createNativeQuery`, without mixing it into `createQuery`.
+12. JPQL names depend on mapping metadata and Java property names; **refactoring entity attributes requires reviewing query strings**, even if the DB schema stays the same.
 
-**Kết luận:** Sự khác biệt nền tảng của JPQL là **“truy vấn đối tượng theo mô hình JPA” thay vì “truy vấn bảng theo schema SQL”**. Một câu `select o from SalesOrder o where o.customer.email = :email` mô tả entity `SalesOrder`, association `customer` và thuộc tính `email`; provider sẽ tìm đúng bảng, cột và khóa ngoại đã được cấu hình trong mapping. Khi quen cách tư duy theo entity/attribute, bạn có thể viết JPQL rõ ràng, dễ bảo trì, tận dụng quan hệ JPA và giảm sự phụ thuộc trực tiếp vào cấu trúc vật lý của cơ sở dữ liệu.
+**Conclusion:** The fundamental difference of JPQL is **"querying objects according to the JPA model" instead of "querying tables according to the SQL schema."** A query like `select o from SalesOrder o where o.customer.email = :email` describes the `SalesOrder` entity, its `customer` association, and the `email` attribute; the provider resolves the exact tables, columns, and foreign keys configured in the mapping. Once you get used to thinking in terms of entities and attributes, you can write clear, maintainable JPQL that leverages JPA relationships and reduces direct coupling to the physical database structure.

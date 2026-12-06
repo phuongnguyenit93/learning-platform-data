@@ -1,31 +1,31 @@
-# Thiết lập securityContext ở cấp Pod và container
+# Configuring securityContext at the Pod and Container Levels
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một image có thể chạy thành công trên máy lập trình nhưng thất bại khi triển khai lên Kubernetes vì container cố chạy với UID không hợp lệ, không ghi được thư mục dữ liệu, cần Linux capability đã bị loại bỏ hoặc cố thay đổi quyền sau khi khởi động. Ngược lại, một Pod có thể ở trạng thái `Running` nhưng vẫn chạy với quyền root, filesystem có thể ghi và đặc quyền vượt mức cần thiết. Trong Kubernetes, **`securityContext` là một phần quan trọng để quy định danh tính hệ điều hành và giới hạn đặc quyền của tiến trình trong Pod/container**.
+An image can run successfully on a developer's machine but fail when deployed to Kubernetes because the container attempts to run with an invalid UID, cannot write to a data directory, requires a Linux capability that has been dropped, or attempts to change permissions after startup. Conversely, a Pod can be in the `Running` state while still running as root, with a writable filesystem and excessive privileges. In Kubernetes, **`securityContext` is a key mechanism for specifying the operating system identity and privilege boundaries of processes inside a Pod/container**.
 
-Đây là bài học của chương **Bảo mật workload**, thuộc module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**: từ cơ chế điều phối Pod/Deployment đến triển khai, cập nhật, giám sát và khắc phục sự cố workload theo trạng thái mong muốn. Bài tập trung vào cách **đặt cấu hình đúng cấp Pod hoặc container**, hiểu quy tắc kế thừa/ghi đè, kết hợp Pod Security Admission (PSA) và chứng minh hành vi qua lab an toàn. Không giả định rằng một securityContext có thể thay thế tất cả các lớp bảo mật của cluster.
+This lesson is part of the **Workload Security** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module: covering Pod/Deployment orchestration through deployment, updates, monitoring, and troubleshooting workloads according to desired state. It focuses on how to **configure security settings at the right Pod or container level**, understand inheritance and override rules, combine them with Pod Security Admission (PSA), and verify behavior through a safe lab. Do not assume that a `securityContext` alone can replace all cluster security layers.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích khác biệt giữa `Pod.spec.securityContext` và `Pod.spec.containers[].securityContext`, cũng như các trường **chỉ hợp lệ ở một cấp**.
-2. Thiết lập UID/GID bằng `runAsUser`, `runAsGroup`, `runAsNonRoot`; hiểu quan hệ với thuộc tính `USER` của image.
-3. Sử dụng `fsGroup`, `supplementalGroups` và `fsGroupChangePolicy` có điều kiện để hỗ trợ ứng dụng non-root truy cập persistent volume.
-4. Giới hạn đặc quyền qua `privileged: false`, `allowPrivilegeEscalation: false` và `capabilities.drop: ["ALL"]`; chỉ cấp thêm capability đã được chứng minh cần thiết.
-5. Cấu hình `readOnlyRootFilesystem: true` và chuẩn bị các writable volumes riêng, không nhầm root filesystem của image với PVC/`emptyDir`.
-6. Phân biệt `seccompProfile`, `appArmorProfile`, `seLinuxOptions` và `sysctls` theo nền tảng Linux, Node và runtime.
-7. Nhận biết Pod Security Standards **Privileged, Baseline, Restricted** và PSA `enforce`, `warn`, `audit`; hiểu rằng Restricted không phải một trường `securityContext` duy nhất.
-8. Đọc hiệu quả lỗi admission, `CreateContainerConfigError`, `RunAsNonRoot`, `permission denied`, `Read-only file system`, `Operation not permitted` mà không mở quyền bừa bãi.
-9. Thử một Pod **non-root, drop capabilities, seccomp RuntimeDefault, root filesystem read-only** trên kind riêng; xác minh UID/GID, thư mục writable riêng và một ca negative dry-run bị PSA từ chối.
-10. Xây dựng checklist review và kế hoạch chuyển dịch workload cũ sang mô hình **least privilege**, có bằng chứng và rollback.
+1. Explain the difference between `Pod.spec.securityContext` and `Pod.spec.containers[].securityContext`, as well as fields that are **valid at only one level**.
+2. Configure UID/GID using `runAsUser`, `runAsGroup`, and `runAsNonRoot`; understand their relationship with the image's `USER` instruction.
+3. Use `fsGroup`, `supplementalGroups`, and `fsGroupChangePolicy` conditionally to enable non-root applications to access persistent volumes.
+4. Restrict privileges via `privileged: false`, `allowPrivilegeEscalation: false`, and `capabilities.drop: ["ALL"]`; only add back capabilities that are proven necessary.
+5. Configure `readOnlyRootFilesystem: true` and provide separate writable volumes, without confusing the image's root filesystem with a PVC/`emptyDir`.
+6. Distinguish `seccompProfile`, `appArmorProfile`, `seLinuxOptions`, and `sysctls` by Linux platform, Node, and runtime support.
+7. Identify Pod Security Standards **Privileged, Baseline, Restricted** and PSA modes `enforce`, `warn`, and `audit`; understand that Restricted is not a single `securityContext` field.
+8. Effectively interpret admission errors, `CreateContainerConfigError`, `RunAsNonRoot`, `permission denied`, `Read-only file system`, and `Operation not permitted` without indiscriminately opening up permissions.
+9. Test a **non-root Pod with dropped capabilities, RuntimeDefault seccomp, and a read-only root filesystem** on a dedicated kind cluster; verify UID/GID, dedicated writable directories, and a negative dry-run case rejected by PSA.
+10. Build a review checklist and migration plan to transition legacy workloads to a **least privilege** model, with verification evidence and rollback.
 
-**Nguyên tắc an toàn:** Không dùng bài này để thực hiện `privileged: true`, mount `/var/run/containerd.sock`, `hostPath: /` hoặc thay đổi sysctls nguy hiểm trên cluster dùng chung. Các manifest lab tạo workload đơn giản trong namespace riêng, không chứa Secret hay dữ liệu sản xuất. Nếu phiên bản/OS/container runtime không hỗ trợ một trường, cần xác minh API và driver thực trước khi triển khai.
+**Safety Principles:** Do not use this lesson to apply `privileged: true`, mount `/var/run/containerd.sock`, use `hostPath: /`, or modify dangerous sysctls on shared clusters. The lab manifests create simple workloads in a dedicated namespace without Secrets or production data. If a Kubernetes version, OS, or container runtime does not support a field, verify the actual API and driver before deploying.
 
-## 1. SecurityContext là gì và nó nằm ở đâu?
+## 1. What Is securityContext and Where Does It Live?
 
-### 1.1. Một Pod có hai phạm vi cấu hình bảo mật
+### 1.1. A Pod Has Two Security Configuration Scopes
 
-Manifest Kubernetes có hai vị trí:
+A Kubernetes manifest has two locations:
 
 ```yaml
 apiVersion: v1
@@ -33,86 +33,86 @@ kind: Pod
 metadata:
   name: security-example
 spec:
-  securityContext:                 # CẤP POD
+  securityContext:                 # POD LEVEL
     runAsUser: 10001
     runAsGroup: 10001
     runAsNonRoot: true
   containers:
     - name: app
       image: busybox:1.36
-      securityContext:             # CẤP CONTAINER
+      securityContext:             # CONTAINER LEVEL
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
         capabilities:
           drop: ["ALL"]
 ```
 
-- `spec.securityContext` xác định các thuộc tính bảo mật **cấp Pod**: một số được áp cho tất cả container khi không có ghi đè, một số liên quan các volume/quyền nhóm ở cấp Pod.
-- `spec.containers[].securityContext` xác định thuộc tính **riêng từng container**. Với trường có ở cả hai cấp, giá trị ở container **có ưu tiên** so với Pod.
-- Không phải trường nào cũng tồn tại ở cả hai cấp. Ví dụ `fsGroup` thuộc Pod, còn `readOnlyRootFilesystem` và `capabilities` là cấu hình container.
-- Cấu hình ảnh hưởng runtime **khi tạo container/Pod**; sửa Deployment template thường tạo Pod revision mới, không tự sửa UID/GID của tiến trình đang chạy.
+- `spec.securityContext` defines **Pod-level** security attributes: some apply to all containers unless overridden, while others relate to volumes and group permissions at the Pod level.
+- `spec.containers[].securityContext` defines **per-container** attributes. For fields present at both levels, the container-level value **takes precedence** over the Pod-level value.
+- Not every field exists at both levels. For example, `fsGroup` belongs to the Pod, whereas `readOnlyRootFilesystem` and `capabilities` are container configurations.
+- Configuration takes effect at runtime **when creating the container/Pod**; editing a Deployment template typically creates a new Pod revision rather than dynamically changing the UID/GID of an already running process.
 
-Một Pod có hai containers có thể chia sẻ network namespace/volume nhưng **không buộc cùng UID/capabilities/root filesystem policy**. Vì vậy thiết lập cấp Pod nên phản ánh baseline chung; container chỉ override khi có lý do đã review.
+A Pod with two containers can share a network namespace and volumes, yet **does not have to share the same UID, capabilities, or root filesystem policy**. Therefore, Pod-level settings should reflect a common baseline, and containers should override only when there is a reviewed justification.
 
-### 1.2. Sơ đồ quan hệ
+### 1.2. Relationship Diagram
 
 ```mermaid
 flowchart TB
     A["Pod template"] --> P["spec.securityContext"]
     A --> C["spec.containers[]"]
-    P --> SH["Danh tính mặc định,<br/>fsGroup, groups, seccomp..."]
-    C --> C1["Container app<br/>securityContext riêng"]
-    C --> C2["Container sidecar<br/>securityContext riêng"]
+    P --> SH["Default identity,<br/>fsGroup, groups, seccomp..."]
+    C --> C1["Container app<br/>dedicated securityContext"]
+    C --> C2["Container sidecar<br/>dedicated securityContext"]
     SH --> C1
     SH --> C2
     C1 --> R1["Linux process UID/GID,<br/>caps, rootfs, LSM"]
     C2 --> R2["Linux process UID/GID,<br/>caps, rootfs, LSM"]
 ```
 
-**Sơ đồ logic:** Kết quả thực tế phụ thuộc hệ điều hành Node (Linux/Windows), CRI runtime, kubelet, image, Linux security modules và admission policies. Không phải mọi trường có hiệu lực trên mọi nền tảng.
+**Logical diagram:** Actual enforcement depends on the Node operating system (Linux/Windows), CRI runtime, kubelet, image, Linux security modules, and admission policies. Not all fields take effect across every platform.
 
-### 1.3. Bảng phân loại trường quan trọng
+### 1.3. Classification Table of Key Fields
 
-| Thuộc tính | Cấp Pod | Cấp container | Mục tiêu |
+| Attribute | Pod Level | Container Level | Purpose |
 |---|---|---|---|
-| `runAsUser` | Có | Có | UID của tiến trình |
-| `runAsGroup` | Có | Có | Primary GID của tiến trình |
-| `runAsNonRoot` | Có | Có | Yêu cầu không chạy với UID 0 |
-| `fsGroup` | Có | Không | Nhóm bổ sung cho các volume được hỗ trợ |
-| `supplementalGroups` | Có | Không | Nhóm bổ sung cho tiến trình |
-| `supplementalGroupsPolicy` | Có, khi API/node hỗ trợ | Không | Cách xử lý nhóm từ image |
-| `fsGroupChangePolicy` | Có | Không | Giới hạn lúc thay quyền filesystem |
-| `seccompProfile` | Có | Có | Lọc syscalls khi runtime hỗ trợ |
-| `appArmorProfile` | Có ở phiên bản hỗ trợ | Có ở phiên bản hỗ trợ | Giới hạn hành vi qua AppArmor |
-| `seLinuxOptions` | Có | Có | SELinux context/label |
-| `sysctls` | Có | Không | Namespace-scoped kernel parameters được cho phép |
-| `windowsOptions` | Có | Có | Các tùy chọn bảo mật Windows |
-| `privileged` | Không | Có | Đặc quyền container |
-| `allowPrivilegeEscalation` | Không | Có | Ngăn tăng đặc quyền qua exec khi có hiệu lực |
-| `capabilities.add/drop` | Không | Có | Thay đổi tập Linux capabilities |
-| `readOnlyRootFilesystem` | Không | Có | Cấm ghi vào root filesystem của container |
-| `procMount` | Không | Có | Chế độ mount /proc theo runtime/policy |
+| `runAsUser` | Yes | Yes | Process UID |
+| `runAsGroup` | Yes | Yes | Process primary GID |
+| `runAsNonRoot` | Yes | Yes | Require not running as UID 0 |
+| `fsGroup` | Yes | No | Supplemental group for supported volumes |
+| `supplementalGroups` | Yes | No | Supplemental groups for processes |
+| `supplementalGroupsPolicy` | Yes, when supported by API/node | No | How groups from the image are handled |
+| `fsGroupChangePolicy` | Yes | No | Controls when filesystem ownership is changed |
+| `seccompProfile` | Yes | Yes | Syscall filtering when supported by runtime |
+| `appArmorProfile` | Yes in supported versions | Yes in supported versions | Restrict behavior via AppArmor |
+| `seLinuxOptions` | Yes | Yes | SELinux context/label |
+| `sysctls` | Yes | No | Allowed namespace-scoped kernel parameters |
+| `windowsOptions` | Yes | Yes | Windows security options |
+| `privileged` | No | Yes | Privileged container mode |
+| `allowPrivilegeEscalation` | No | Yes | Prevent privilege escalation via exec when effective |
+| `capabilities.add/drop` | No | Yes | Modify the Linux capabilities set |
+| `readOnlyRootFilesystem` | No | Yes | Prohibit writing to the container's root filesystem |
+| `procMount` | No | Yes | `/proc` mount mode per runtime/policy |
 
-**Chú ý:** Tên resource có thể xuất hiện trong reference dưới kiểu API `PodSecurityContext` và `SecurityContext`. Bảng này phản ánh các trường được hỗ trợ phổ biến trên Linux ở những phiên bản Kubernetes hiện đại; **kiểm tra API version và feature support** trước khi sao chép các trường mới như `supplementalGroupsPolicy`.
+**Note:** Resource types may appear in API references as `PodSecurityContext` and `SecurityContext`. This table reflects commonly supported Linux fields in modern Kubernetes versions; **check API versions and feature support** before copying newer fields such as `supplementalGroupsPolicy`.
 
-### 1.4. Những thứ KHÔNG phải securityContext
+### 1.4. What Is NOT Part of securityContext
 
-Những lựa chọn cũng rất quan trọng cho bảo mật nhưng **nằm ở trường/API khác**:
+These choices are equally critical for security, but **live in other fields or APIs**:
 
-- `serviceAccountName` và `automountServiceAccountToken`: danh tính để gọi Kubernetes API và việc mount token.
-- `hostNetwork`, `hostPID`, `hostIPC`: lựa chọn namespaces của host.
-- `volumes` và `volumeMounts`, đặc biệt `hostPath`, `readOnly`, `mountPropagation`.
-- `image`, digest/signature verification, imagePullSecrets.
-- `resources.requests/limits`, `NetworkPolicy`, RBAC, Secret, node affinity.
-- Pod Security Admission, ValidatingAdmissionPolicy và các policy engines.
+- `serviceAccountName` and `automountServiceAccountToken`: identity for calling the Kubernetes API and token mounting behavior.
+- `hostNetwork`, `hostPID`, `hostIPC`: selection of host namespaces.
+- `volumes` and `volumeMounts`, especially `hostPath`, `readOnly`, and `mountPropagation`.
+- `image`, digest/signature verification, and `imagePullSecrets`.
+- `resources.requests/limits`, `NetworkPolicy`, RBAC, Secret, and node affinity.
+- Pod Security Admission, ValidatingAdmissionPolicy, and policy engines.
 
-Đặt `runAsNonRoot: true` **không tự cấm Pod truy cập Kubernetes API**, không cấm egress Internet và không kiểm tra image có lỗ hổng hay không. SecurityContext là **một lớp** của defense in depth.
+Setting `runAsNonRoot: true` **does not automatically block a Pod from accessing the Kubernetes API**, does not block Internet egress, and does not verify whether an image has vulnerabilities. `securityContext` is **one layer** of defense in depth.
 
-## 2. Quy tắc kế thừa và ghi đè giữa Pod và container
+## 2. Inheritance and Override Rules Between Pod and Container
 
-### 2.1. Container override trường tương ứng
+### 2.1. Container Overrides Corresponding Fields
 
-Ví dụ một Pod có hai container:
+Example of a Pod with two containers:
 
 ```yaml
 apiVersion: v1
@@ -146,23 +146,23 @@ spec:
           drop: ["ALL"]
 ```
 
-Giải thích:
+Explanation:
 
-- `api` dùng UID/GID 10001 do Pod-level quy định.
-- `metrics` override UID/GID sang 10002; nó vẫn kế thừa `runAsNonRoot: true` và seccomp RuntimeDefault khi không override.
-- Cả hai có thể nhận `fsGroup: 20001` như nhóm bổ sung theo cơ chế Pod/volume phù hợp.
-- `allowPrivilegeEscalation` và `capabilities` được khai báo **trong từng container**; cấu hình một container **không tự áp** cho container kia.
-- Image BusyBox chỉ là minh họa; production cần bảo đảm cả hai ứng dụng chạy tốt với các UID khác nhau và đường dẫn writable phù hợp.
+- `api` uses UID/GID 10001 defined at the Pod level.
+- `metrics` overrides UID/GID to 10002; it still inherits `runAsNonRoot: true` and the `RuntimeDefault` seccomp profile when not overridden.
+- Both can receive `fsGroup: 20001` as a supplemental group via the applicable Pod/volume mechanism.
+- `allowPrivilegeEscalation` and `capabilities` are declared **inside each container**; one container's settings **do not automatically apply** to the other.
+- The BusyBox image is purely illustrative; production workloads must verify that both applications run properly under their respective UIDs and writable paths.
 
-### 2.2. Ưu tiên không phải “container xóa toàn bộ securityContext của Pod”
+### 2.2. Precedence Does Not Mean "Container Clears the Entire Pod securityContext"
 
-Khi container đặt `runAsUser`, nó ghi đè **trường đó**, không tự xóa `fsGroup` hay `seccompProfile` cấp Pod. Tương tự, ghi `securityContext: {}` ở container **không có nghĩa tắt hoàn toàn Pod-level securityContext**.
+When a container sets `runAsUser`, it overrides **only that field**; it does not remove Pod-level `fsGroup` or `seccompProfile`. Similarly, writing `securityContext: {}` on a container **does not disable the Pod-level securityContext**.
 
-Tuy nhiên, thiết lập Pod-level `runAsNonRoot: true` không phải hàng rào bất biến nếu một container được phép override cấu hình liên quan. **PSA/admission** có thể cấm những override làm vi phạm Restricted; không coi khai báo Pod-level là đủ nếu bạn cho phép người triển khai cấu hình container tùy ý.
+However, Pod-level `runAsNonRoot: true` is not an immutable barrier if a container is permitted to override the related fields. **PSA/admission** can block overrides that violate Restricted; do not treat Pod-level declarations as sufficient if deployers are allowed arbitrary container overrides.
 
-### 2.3. Kubelet, runtime và admission đều tham gia
+### 2.3. Kubelet, Runtime, and Admission All Participate
 
-Một thay đổi Pod có thể thất bại ở các thời điểm khác nhau:
+A Pod change can fail at different stages:
 
 ```text
 kubectl apply
@@ -171,38 +171,38 @@ kubectl apply
 API schema + admission (PSA / policy engines)
     |
     v
-Scheduler chọn Node
+Scheduler selects a Node
     |
     v
-kubelet chuẩn bị volumes và tạo container spec
+kubelet prepares volumes and creates container spec
     |
     v
-CRI runtime / kernel áp UID, groups, caps, seccomp, LSM, mounts
+CRI runtime / kernel applies UID, groups, caps, seccomp, LSM, mounts
     |
     v
-Ứng dụng khởi động và xử lý I/O
+Application starts and performs I/O
 ```
 
-**Kết quả `kubectl apply` thành công không chứng minh container đã có quyền và chạy được.** Ngược lại, một Pod bị admission từ chối chưa hề đến giai đoạn kubelet tạo container.
+**A successful `kubectl apply` does not prove the container has the required permissions or will run properly.** Conversely, a Pod rejected by admission never reaches kubelet container creation.
 
-### 2.4. Những câu hỏi trước khi đặt trường ở cấp nào
+### 2.4. Questions to Ask Before Deciding Which Level to Configure
 
-- Mọi containers trong Pod có nên chạy non-root không? Thường **có**; đặt baseline Pod-level và xác minh từng container.
-- App và sidecar có UID/GID khác nhau không? Đặt override cụ thể cho container, nhưng giữ baseline không-root.
-- PVC cần nhóm chung để ghi? Dùng `fsGroup` **cấp Pod**, kết hợp volume ownership/driver hỗ trợ.
-- Mỗi container có filesystem writable khác nhau? Đặt `readOnlyRootFilesystem` **riêng từng container** và mount ephemeral/PVC đúng nơi.
-- Sidecar có cần capability bổ sung? Xem xét container đó riêng; **không thêm quyền lên mọi containers**.
-- Seccomp/AppArmor có baseline chung? Có thể dùng Pod-level ở phiên bản hỗ trợ, chỉ override ở container khi có review.
+- Should every container in the Pod run non-root? Usually **yes**; set a Pod-level baseline and verify each container.
+- Do the app and sidecar need different UID/GIDs? Set specific container-level overrides while keeping the non-root baseline.
+- Does a PVC need a shared group for writes? Use **Pod-level** `fsGroup`, combined with supported volume ownership/drivers.
+- Does each container have different writable filesystem paths? Set `readOnlyRootFilesystem` **per container** and mount ephemeral/PVC storage where needed.
+- Does a sidecar need an additional capability? Evaluate that container individually; **do not grant extra privileges across all containers**.
+- Is there a shared Seccomp/AppArmor baseline? Use Pod-level where supported by your Kubernetes version, and override at the container level only after review.
 
-**Ưu tiên quản trị:** dùng Pod-level cho các thuộc tính được chia sẻ và container-level cho quyền có thể giảm thiểu riêng từng container. Nếu có nhiều containers/sidecars/injected agents, review **toàn bộ** PodSpec cuối cùng sau admission/injection.
+**Governance preference:** use Pod-level for shared attributes and container-level for privileges that can be minimized per container. When multiple containers, sidecars, or injected agents are present, review the **entire** final PodSpec after admission and injection.
 
-## 3. Danh tính tiến trình: runAsUser, runAsGroup, runAsNonRoot
+## 3. Process Identity: runAsUser, runAsGroup, runAsNonRoot
 
-### 3.1. UID 0 và tài khoản non-root
+### 3.1. UID 0 and Non-Root Accounts
 
-Trên Linux, UID 0 là root trong không gian danh tính tương ứng; chạy tiến trình ứng dụng với root có thể tăng mức ảnh hưởng khi image/process bị xâm nhập. **Non-root** giúp giảm quyền thao tác file/process, nhưng không loại bỏ mọi nguy cơ nếu container có capability mạnh, volume host nhạy cảm hoặc quyền Kubernetes API rộng.
+On Linux, UID 0 is root in the corresponding identity namespace; running an application process as root can increase impact if the image or process is compromised. **Non-root** reduces file and process manipulation privileges, though it does not eliminate all risk if a container has powerful capabilities, sensitive host volumes, or broad Kubernetes API permissions.
 
-Ví dụ:
+Example:
 
 ```yaml
 securityContext:
@@ -211,17 +211,17 @@ securityContext:
   runAsNonRoot: true
 ```
 
-Giá trị:
+Values:
 
-- `runAsUser: 10001` yêu cầu tiến trình container dùng UID 10001 thay vì UID mặc định của image.
-- `runAsGroup: 10001` yêu cầu primary GID 10001.
-- `runAsNonRoot: true` yêu cầu tiến trình không chạy UID 0, được kubelet/runtime kiểm tra theo thông tin UID có thể xác định.
+- `runAsUser: 10001` instructs the container process to run as UID 10001 instead of the image's default UID.
+- `runAsGroup: 10001` sets the primary GID to 10001.
+- `runAsNonRoot: true` requires that the process not run as UID 0, checked by kubelet/runtime based on determinable UID information.
 
-**Cần cả kiểm tra lẫn danh tính rõ ràng:** `runAsNonRoot: true` không nhất thiết tự chọn một UID non-root giúp app chạy; nếu image ngầm dùng UID 0, Pod có thể bị từ chối tạo container. Chỉ đặt một UID tùy ý cũng chưa chứng minh filesystem/ứng dụng hỗ trợ UID đó.
+**Both the check and an explicit identity are needed:** `runAsNonRoot: true` does not automatically pick a non-root UID for the app; if the image implicitly uses UID 0, container creation may be rejected. Likewise, picking an arbitrary UID alone does not prove the filesystem or application supports that UID.
 
-### 3.2. Quan hệ với Dockerfile USER
+### 3.2. Relationship with Dockerfile USER
 
-Image có thể định nghĩa:
+An image can define:
 
 ```dockerfile
 FROM busybox:1.36
@@ -229,19 +229,19 @@ USER 10001:10001
 CMD ["sleep", "3600"]
 ```
 
-Dockerfile trên là minh họa của cách build image **đã chọn UID/GID ở image layer**. Nếu Pod không chỉ định `runAsUser`, runtime thường dùng danh tính mà image khai báo. Khi Pod/container chỉ định UID, cấu hình runtime có thể override image `USER`.
+This Dockerfile illustrates building an image that **selects UID/GID in the image layer**. If the Pod does not specify `runAsUser`, the runtime typically uses the identity declared by the image. When the Pod or container specifies a UID, the runtime configuration can override the image `USER`.
 
-**Không tự tin rằng image đã non-root nếu không kiểm chứng.** Các image có thể khai báo tên user thay vì UID số, làm kubelet không xác định được non-root trong một số trường hợp khi chỉ dùng `runAsNonRoot`; khi gặp lỗi, dùng UID số được image hỗ trợ theo tài liệu, không bỏ `runAsNonRoot` một cách mù quáng.
+**Do not assume an image is non-root without verification.** Images may declare a username string rather than a numeric UID, preventing kubelet from verifying non-root status in some cases when only `runAsNonRoot` is set; when this error occurs, use a numeric UID documented as supported by the image rather than blindly removing `runAsNonRoot`.
 
-### 3.3. Bẫy chỉ đặt runAsUser mà quên runAsGroup
+### 3.3. Pitfall: Setting runAsUser Without runAsGroup
 
-Một Pod đặt `runAsUser: 10001` nhưng không đặt `runAsGroup` có thể vẫn có **primary GID 0** tùy image/runtime. Điều đó có thể mở quyền ghi vào các file/thư mục có group=root mà bạn không chủ đích.
+A Pod that sets `runAsUser: 10001` without `runAsGroup` can still end up with **primary GID 0** depending on the image and runtime. That can unintentionally allow write access to files or directories owned by group `root`.
 
-Khi muốn ranh giới rõ, đặt **cả UID và GID non-zero**, xác minh bằng `id` trong container và kiểm tra volume ownership. Không coi `runAsNonRoot` là “mọi group đều non-root”.
+When you want clear boundaries, set **both a non-zero UID and non-zero GID**, verify with `id` inside the container, and inspect volume ownership. Do not treat `runAsNonRoot` as meaning "all groups are non-root."
 
-### 3.4. Kiểm tra thực tế trong Pod
+### 3.4. Verifying Inside a Running Pod
 
-Với Pod đang chạy và có quyền exec:
+For a running Pod where `exec` is permitted:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -251,66 +251,66 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   exec <POD_NAME> -c <CONTAINER_NAME> -- sh -c 'id -u; id -g; id -G'
 ```
 
-Kết quả là **quan sát danh tính của tiến trình `id` được exec**, thường cùng configured user với container; nó không chứng minh mọi process đã chạy trong container không tự thay UID sau đó. Để đánh giá toàn bộ process tree cần công cụ quan sát phù hợp và theo quyền.
+The output **observes the identity of the executed `id` process**, which typically shares the container's configured user; it does not prove that no process in the container later changed its UID. Evaluating the entire process tree requires appropriate observability tooling and authorization.
 
-Không exec vào container production chứa Secret chỉ để “xem có phải root” nếu đã có telemetry/admission reports tương đương và chính sách hạn chế exec.
+Do not `exec` into production containers holding Secrets solely to "check if it's root" when equivalent telemetry or admission reports exist and exec access is restricted by policy.
 
-### 3.5. Lỗi thường gặp với runAsNonRoot
+### 3.5. Common Errors with runAsNonRoot
 
-Thông báo có thể có dạng:
+Error messages may look like:
 
 ```text
 container has runAsNonRoot and image will run as root
 ```
 
-hoặc:
+or:
 
 ```text
 container has runAsNonRoot and image has non-numeric user
 ```
 
-Ý nghĩa: kubelet không thể xác nhận danh tính process phù hợp với yêu cầu, hoặc image xác định root.
+Meaning: kubelet cannot verify a process identity that satisfies the requirement, or the image specifies root.
 
-**Hướng xử lý:**
+**Remediation:**
 
-1. Xác định image `USER` và entrypoint theo source đáng tin.
-2. Chọn UID/GID non-root được ứng dụng hỗ trợ.
-3. Bảo đảm thư mục cần ghi và binary có quyền phù hợp.
-4. Chạy test trên lab/staging với `runAsUser`/`runAsGroup` rõ ràng.
-5. Giữ `runAsNonRoot: true`; không giải quyết bằng `privileged: true`.
+1. Determine the image `USER` and entrypoint from a trusted source.
+2. Select a non-root UID/GID supported by the application.
+3. Ensure writable directories and binaries have appropriate permissions.
+4. Test in lab/staging with explicit `runAsUser`/`runAsGroup`.
+5. Keep `runAsNonRoot: true`; do not solve this with `privileged: true`.
 
-### 3.6. Non-root không có nghĩa không cần review capability
+### 3.6. Non-Root Does Not Mean Capabilities Can Be Ignored
 
-Linux capabilities chia nhỏ các quyền từng tập trung ở root. Một tiến trình non-root có thể có capability được runtime cấp hoặc được bổ sung theo manifest. Do đó:
+Linux capabilities divide privileges that were historically concentrated in root. A non-root process can still hold capabilities granted by the runtime or added in the manifest. Therefore:
 
-- UID non-zero giảm một phần quyền nhưng **không tự loại bỏ capabilities**.
-- Container thiếu root vẫn có thể truy cập dữ liệu nhạy cảm nếu được mount và file permissions cho phép.
-- Seccomp/AppArmor/SELinux/PSA và NetworkPolicy cần được xem cùng nhau.
+- A non-zero UID reduces some privileges but **does not automatically drop capabilities**.
+- A non-root container can still access sensitive data if mounted and permitted by file permissions.
+- Seccomp, AppArmor, SELinux, PSA, and NetworkPolicy must be evaluated together.
 
-**Nguyên tắc:** danh tính tiến trình là một lớp, không phải toàn bộ mô hình security.
+**Principle:** process identity is one layer, not the complete security model.
 
-## 4. Nhóm Linux và quyền truy cập volume: fsGroup, supplementalGroups
+## 4. Linux Groups and Volume Access: fsGroup, supplementalGroups
 
-### 4.1. Vì sao non-root thường gặp Permission denied trên PVC?
+### 4.1. Why Do Non-Root Containers Often Hit Permission Denied on PVCs?
 
-Giả sử container chạy:
+Suppose a container runs with:
 
 ```text
 UID=10001, primary GID=10001
 PVC /data owner=root, group=root, mode=0750
 ```
 
-Ứng dụng tạo `/data/state.json` có thể nhận:
+An application creating `/data/state.json` may receive:
 
 ```text
 mkdir /data/cache: permission denied
 ```
 
-Không phải vì Kubernetes “không mount PVC”; có thể volume đã được gắn thành công nhưng **UID/GID của process không có quyền ghi ở filesystem**. Trước khi chỉnh configuration, phải xác định quyền thực tế của mount, image UID/GID và driver.
+This is not because Kubernetes "failed to mount the PVC"; the volume may be mounted successfully while **the process UID/GID lacks filesystem write permissions**. Before changing configuration, inspect the actual mount permissions, image UID/GID, and storage driver.
 
-### 4.2. fsGroup là gì?
+### 4.2. What Is fsGroup?
 
-Đặt cấp Pod:
+Configured at the Pod level:
 
 ```yaml
 spec:
@@ -321,34 +321,34 @@ spec:
     fsGroup: 20001
 ```
 
-Trong trường hợp được hỗ trợ, `fsGroup: 20001` giúp tiến trình có thêm nhóm 20001 và kubelet/CSI có thể thiết lập quyền group trên **một số loại volume** để container ghi dữ liệu theo nhóm đó.
+When supported, `fsGroup: 20001` adds group 20001 to the process's groups and allows kubelet/CSI to configure group permissions on **certain supported volume types** so the container can write data under that group.
 
-Khái niệm:
+Conceptually:
 
 ```text
-Trước:
+Before:
 /data  root:root   mode 0750
 process groups: 10001
 
-Sau khi chuẩn bị volume bằng fsGroup, nếu driver hỗ trợ:
-/data  root:20001  mode phù hợp quyền group
+After volume preparation with fsGroup, if supported by driver:
+/data  root:20001  mode granting group access
 process groups: 10001,20001
 ```
 
-Đây là sơ đồ, **không cam kết chown/chmod tương tự cho mọi CSI/backend**. Với NFS có root-squash, read-only filesystem, nhiều drivers và volume modes, cách áp dụng ownership có thể khác hoặc không hỗ trợ.
+This is a conceptual diagram and **does not guarantee identical chown/chmod behavior across every CSI/storage backend**. With root-squashed NFS, read-only filesystems, and various drivers or volume modes, ownership handling can differ or be unsupported.
 
-### 4.3. fsGroup khác runAsGroup
+### 4.3. fsGroup vs. runAsGroup
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `runAsUser` | User ID mà process chạy |
-| `runAsGroup` | Primary group ID của process |
-| `fsGroup` | Nhóm liên quan quyền truy cập volumes được hỗ trợ, thường là supplemental group |
-| `supplementalGroups` | Các supplemental GIDs bổ sung |
+| `runAsUser` | User ID under which the process runs |
+| `runAsGroup` | Primary group ID of the process |
+| `fsGroup` | Group associated with access to supported volumes, typically as a supplemental group |
+| `supplementalGroups` | Additional supplemental GIDs |
 
-Không coi `fsGroup` là cách “chạy app bằng GID đó” thay cho `runAsGroup`. Ví dụ một process có primary GID 10001 và supplemental group 20001 là hợp lệ, nhưng GID chính vẫn là 10001.
+Do not treat `fsGroup` as a way to "run the app with that GID" instead of `runAsGroup`. For instance, a process having primary GID 10001 and supplemental group 20001 is valid, and its primary GID remains 10001.
 
-### 4.4. supplementalGroups và danh sách nhóm trong image
+### 4.4. supplementalGroups and Groups Defined in the Image
 
 ```yaml
 spec:
@@ -361,9 +361,9 @@ spec:
       - 30002
 ```
 
-Kubernetes cũng có thể **gộp nhóm bổ sung được định nghĩa trong `/etc/group` của image** theo hành vi mặc định trong một số phiên bản, khiến process có nhóm không được thể hiện trực tiếp ở PodSpec. Điều này có thể gây khác biệt quyền đọc/ghi file khi image đổi.
+Kubernetes may also **merge supplemental groups defined in the image's `/etc/group`** by default in certain versions, giving the process groups not explicitly shown in the PodSpec. This can cause unexpected file read/write permission differences when an image changes.
 
-Nếu cluster hỗ trợ `supplementalGroupsPolicy`, có thể giới hạn cách merge:
+If your cluster supports `supplementalGroupsPolicy`, you can restrict how merging behaves:
 
 ```yaml
 spec:
@@ -374,11 +374,11 @@ spec:
     supplementalGroupsPolicy: Strict
 ```
 
-**Version-aware:** `supplementalGroupsPolicy` phụ thuộc Kubernetes version, feature availability và Node support. Trong các triển khai không hỗ trợ, trường có thể bị API từ chối, không thực thi hoặc Pod bị từ chối scheduling/startup tùy phiên bản. **Không copy mẫu này vào lab production trước khi xác minh**. Mặc định như `Merge` và hỗ trợ `Strict` phải được kiểm tra theo API/server thực.
+**Version-aware:** `supplementalGroupsPolicy` depends on Kubernetes version, feature availability, and Node support. On unsupported deployments, the field may be rejected by the API, ignored, or cause Pods to fail scheduling/startup depending on the version. **Do not copy this snippet into production before verifying.** Default behavior such as `Merge` and `Strict` support must be checked against the actual API server.
 
-### 4.5. fsGroupChangePolicy và chi phí startup
+### 4.5. fsGroupChangePolicy and Startup Overhead
 
-Khi volume chứa hàng trăm nghìn file, việc thay group/permissions đệ quy lúc mount có thể tốn rất nhiều thời gian. Trường cấp Pod:
+When a volume contains hundreds of thousands of files, recursively changing group ownership/permissions at mount time can take a very long time. Pod-level field:
 
 ```yaml
 spec:
@@ -387,56 +387,56 @@ spec:
     fsGroupChangePolicy: OnRootMismatch
 ```
 
-ý định là **chỉ thực hiện thay quyền khi ownership/mode ở root volume không phù hợp**, giảm overhead trong những trường hợp hỗ trợ. Giá trị `Always` có thể khiến kubelet kiểm tra/chỉnh quyền nhiều hơn.
+The intent is to **only apply permission changes when ownership/mode on the volume root directory does not match expectations**, reducing overhead in supported cases. `Always` can cause kubelet to inspect/update permissions more broadly.
 
-**Giới hạn:** Cách `fsGroupChangePolicy` hoạt động phụ thuộc volume type/CSI. Khi CSI driver tự quản lý việc mount với nhóm thông qua các volume capabilities tương ứng, kubelet **không nhất thiết** thực hiện chown đệ quy và field có thể không có tác dụng như mong đợi.
+**Limitation:** How `fsGroupChangePolicy` behaves depends on volume type and CSI driver. When a CSI driver delegates volume mount group management via the corresponding CSI capabilities, kubelet **does not necessarily** perform recursive chown, and the field may not behave as expected.
 
-### 4.6. CSI driver và các volume không cho chown như local disk
+### 4.6. CSI Drivers and Volumes That Cannot Be Chowned Like Local Disk
 
-Một NFS share, cloud file service hoặc CSI volume với ACL riêng có thể:
+An NFS share, cloud file service, or CSI volume with custom ACLs may:
 
-- Không cho UID trong container thay đổi owner do root-squash.
-- Chỉ cho truy cập qua server-side identity/ACL.
-- Cung cấp mount options/uid/gid riêng theo driver.
-- Bỏ qua hoặc từ chối một số thao tác ownership khi setup.
-- Chạy theo access mode/volume mode có giới hạn.
+- Prevent container UIDs from changing owners due to root-squash.
+- Allow access only via server-side identity/ACL.
+- Provide driver-specific mount options or uid/gid parameters.
+- Ignore or reject certain ownership operations during setup.
+- Operate under restricted access modes or volume modes.
 
-Vì vậy **không phải lỗi nào khi ghi PVC cũng giải quyết bằng `fsGroup`**. Kiểm tra `mountPath`, `volumeMounts.readOnly`, UID/GID trong process, filesystem permissions và CSI documentation.
+Therefore, **not every PVC write error can be solved with `fsGroup`**. Inspect `mountPath`, `volumeMounts.readOnly`, process UID/GID, filesystem permissions, and CSI documentation.
 
-### 4.7. Raw block không giống filesystem permissions
+### 4.7. Raw Block Is Not the Same as Filesystem Permissions
 
-Một PVC `volumeMode: Block` được expose qua `volumeDevices.devicePath` là **block device node**, không phải thư mục dữ liệu. Việc chỉ định `fsGroup` không phải giải pháp portable để cấp quyền đọc/ghi raw block: device permissions, runtime device policy và CSI implementation có thể chi phối.
+A PVC with `volumeMode: Block` exposed via `volumeDevices.devicePath` is a **block device node**, not a filesystem directory. Setting `fsGroup` is not a portable way to grant read/write access to raw block devices: device permissions, runtime device policy, and CSI implementation govern access.
 
-**Không bật `privileged: true`, không mount `hostPath: /dev` hay format device để “sửa” EACCES**. Khi sản phẩm thật cần raw Block, phối hợp đội storage/security và dùng driver/runtime được hỗ trợ.
+**Do not enable `privileged: true`, mount `hostPath: /dev`, or format devices to "fix" EACCES.** When production workloads genuinely require raw Block devices, coordinate with storage/security teams and use supported drivers and runtimes.
 
-### 4.8. Khắc phục quyền thư mục theo thứ tự an toàn
+### 4.8. Safe Troubleshooting Order for Directory Permissions
 
-1. Xác minh Pod đang mount **đúng PVC và path**.
-2. Đọc `runAsUser`, `runAsGroup`, `fsGroup`, `supplementalGroups` và process `id`.
-3. Kiểm tra path/mode bằng `stat` hoặc `ls -ld` **chỉ đọc** nếu có quyền.
-4. Xác minh volume có được mount read-only không.
-5. Kiểm tra CSI/fsGroup semantics/ACL/SELinux policies và mount events.
-6. Trên staging, thử chính sách UID/GID/volume provisioning được nhà cung cấp hỗ trợ.
-7. Chỉ thay quyền dữ liệu production sau review/backups; không mặc định dùng `chmod -R 777`.
+1. Verify the Pod mounts **the intended PVC and path**.
+2. Inspect `runAsUser`, `runAsGroup`, `fsGroup`, `supplementalGroups`, and process `id`.
+3. Inspect path/mode using **read-only** `stat` or `ls -ld` if permitted.
+4. Check whether the volume is mounted read-only.
+5. Check CSI/fsGroup semantics, ACLs, SELinux policies, and mount events.
+6. In staging, test provider-supported UID/GID and volume provisioning policies.
+7. Only modify production data permissions after review and backups; never default to `chmod -R 777`.
 
-**Kết luận:** Quyền runtime phải đi cùng **quyền dữ liệu**. Chạy non-root mà dữ liệu không thể ghi không phải lý do quay lại root; đó là tín hiệu cần sửa thiết kế ownership/volume một cách kiểm soát.
+**Conclusion:** Runtime permissions must align with **data permissions**. Running non-root when data is unwritable is not a reason to revert to root; it is a signal to fix ownership/volume design in a controlled manner.
 
-## 5. Linux capabilities: giảm đặc quyền thay vì chạy root đầy đủ
+## 5. Linux Capabilities: Reducing Privileges Instead of Full Root
 
-### 5.1. Capability là gì?
+### 5.1. What Is a Capability?
 
-Trên Linux, một số đặc quyền từng tập trung ở UID 0 được chia thành các **capabilities** như:
+On Linux, privileges traditionally bundled under UID 0 are divided into **capabilities**, such as:
 
-- `NET_BIND_SERVICE`: bind privileged network ports theo điều kiện kernel/runtime.
-- `NET_ADMIN`: quản lý một số cấu hình mạng.
-- `SYS_ADMIN`: nhiều thao tác hệ thống rất mạnh; đặc biệt nhạy cảm.
-- `CHOWN`, `FOWNER`, `DAC_OVERRIDE`, `SETUID`, `SETGID`: quyền liên quan user/file/identity.
+- `NET_BIND_SERVICE`: bind privileged network ports under kernel/runtime conditions.
+- `NET_ADMIN`: manage certain network configurations.
+- `SYS_ADMIN`: a very broad set of powerful system operations; especially sensitive.
+- `CHOWN`, `FOWNER`, `DAC_OVERRIDE`, `SETUID`, `SETGID`: permissions related to users, files, and identities.
 
-Container thường nhận một tập capabilities mặc định tùy CRI/runtime. Không nên dựa vào “image chạy non-root” để đoán process **không có bất kỳ capability nào**.
+Containers often receive a default set of capabilities depending on the CRI/runtime. Do not rely on "the image runs as non-root" to assume the process **has no capabilities**.
 
-### 5.2. Drop ALL là baseline nên cân nhắc
+### 5.2. Drop ALL Is a Baseline Worth Considering
 
-Ở cấp container:
+At the container level:
 
 ```yaml
 securityContext:
@@ -445,13 +445,13 @@ securityContext:
       - ALL
 ```
 
-Đây là yêu cầu loại bỏ các Linux capabilities mặc định có thể được cấp cho container. Nó giảm nhiều đường leo thang đặc quyền trong trường hợp ứng dụng bị tấn công.
+This requests removing default Linux capabilities that might otherwise be granted to the container, reducing privilege escalation paths if the application is compromised.
 
-Vẫn cần `runAsNonRoot` và các lớp khác; `drop: ["ALL"]` không khiến việc mount hostPath tự an toàn, không thu hồi quyền RBAC/token của Pod và không kiểm tra dữ liệu ứng dụng.
+You still need `runAsNonRoot` and other controls; `drop: ["ALL"]` does not make a `hostPath` mount safe, does not revoke the Pod's RBAC/token permissions, and does not validate application data.
 
-### 5.3. Chỉ add khi thật sự cần
+### 5.3. Add Back Only When Truly Necessary
 
-Nếu ứng dụng **thực sự** cần bind port dưới 1024 trên nền tảng có semantics này, một capability thường gặp là:
+If an application **truly** needs to bind a port below 1024 on a platform with these semantics, a common capability is:
 
 ```yaml
 securityContext:
@@ -462,16 +462,16 @@ securityContext:
       - NET_BIND_SERVICE
 ```
 
-Trước khi thêm:
+Before adding it:
 
-1. Xác minh ứng dụng có thể listen trên port **8080** hay port unprivileged khác.
-2. Dùng Service `port: 80` → `targetPort: 8080` để khách hàng vẫn gọi port 80.
-3. Kiểm tra kernel/runtime và network namespace có giới hạn privileged ports như kỳ vọng hay không.
-4. Chỉ thêm `NET_BIND_SERVICE` nếu còn nhu cầu thực sự và đã được review.
+1. Verify whether the application can listen on port **8080** or another unprivileged port.
+2. Use Service `port: 80` → `targetPort: 8080` so clients still call port 80.
+3. Check whether the kernel, runtime, and network namespace actually restrict privileged ports as expected.
+4. Add `NET_BIND_SERVICE` only if a real need remains and it has been reviewed.
 
-**Không thêm `SYS_ADMIN`, `NET_ADMIN` hoặc `DAC_OVERRIDE` để giải quyết mọi lỗi Permission denied.** Các capabilities này mở rộng bề mặt tấn công đáng kể.
+**Never add `SYS_ADMIN`, `NET_ADMIN`, or `DAC_OVERRIDE` to fix generic Permission denied errors.** These capabilities expand the attack surface significantly.
 
-### 5.4. Ví dụ chạy app trên port 8080
+### 5.4. Example: Running an App on Port 8080
 
 ```yaml
 apiVersion: v1
@@ -487,48 +487,48 @@ spec:
       targetPort: 8080
 ```
 
-Service này được minh họa với Pod lắng nghe 8080. **Service không tự khiến process có thể bind port 80**, và việc dùng `containerPort: 8080` chỉ là metadata khai báo port; app vẫn phải thực sự listen.
+This Service pairs with a Pod listening on 8080. **A Service does not enable a process to bind port 80**, and declaring `containerPort: 8080` is only metadata; the application itself must actually listen on 8080.
 
-### 5.5. Mức đặc quyền không chỉ là capability set
+### 5.5. Privilege Level Is More Than Just the Capability Set
 
-Một process có thể mang UID 0 nhưng drop capabilities, hoặc non-root nhưng được cấp một capability cụ thể. Rủi ro thực tế còn phụ thuộc:
+A process can have UID 0 with dropped capabilities, or be non-root with a specific capability granted. Actual risk also depends on:
 
-- User namespaces và UID mappings.
-- Mounts/hostPath và quyền trên filesystem.
-- seccomp/LSM constraints.
+- User namespaces and UID mappings.
+- Mounts/`hostPath` and filesystem permissions.
+- Seccomp and LSM constraints.
 - Kubernetes API credentials.
-- Đường truy cập network và container runtime/socket.
-- Kernel vulnerabilities và Node hardening.
+- Network reachability and container runtime/socket access.
+- Kernel vulnerabilities and Node hardening.
 
-**Không dùng một trường duy nhất làm “điểm an toàn” của Pod**. Review securityContext như một tập hạn chế liên kết.
+**Do not treat a single field as a Pod's "safety score."** Review `securityContext` as an interconnected set of restrictions.
 
-## 6. privileged và allowPrivilegeEscalation
+## 6. privileged and allowPrivilegeEscalation
 
-### 6.1. privileged: false không phải cấu hình an toàn duy nhất
+### 6.1. privileged: false Is Not the Only Safety Setting
 
-Ở cấp container:
+At the container level:
 
 ```yaml
 securityContext:
   privileged: false
 ```
 
-Đây là lựa chọn tránh cấp “privileged container” theo runtime. Container privileged thường có đặc quyền rất rộng, giảm các hàng rào isolation về kernel/thiết bị và có thể làm nhiều lớp hardening mất ý nghĩa.
+This avoids launching a "privileged container" in the runtime. Privileged containers typically receive very broad privileges, weakening kernel and device isolation boundaries and rendering many hardening layers ineffective.
 
-**Không viết `privileged: true` cho ứng dụng web/database thông thường**. Một số agent Node/CNI/CSI thực sự cần quyền mạnh nhưng phải nằm trong platform-specific namespace, qua policy và threat model riêng; không copy quyền của chúng sang workloads ứng dụng.
+**Do not set `privileged: true` for normal web or database applications.** Certain Node, CNI, or CSI agents genuinely require strong permissions, but they belong in platform-specific namespaces with dedicated policies and threat models; never copy their privileges into application workloads.
 
-### 6.2. allowPrivilegeEscalation: false và no_new_privs
+### 6.2. allowPrivilegeEscalation: false and no_new_privs
 
 ```yaml
 securityContext:
   allowPrivilegeEscalation: false
 ```
 
-Trên Linux với runtime hỗ trợ, cấu hình này gắn với cơ chế **no_new_privs**, hạn chế process thu thêm đặc quyền khi thực thi chương trình, ví dụ qua setuid file hoặc file capabilities. Nó **không có nghĩa** process mất mọi quyền đang có; cần kết hợp `capabilities.drop: ["ALL"]`, UID non-root và các hạn chế khác.
+On Linux with supporting runtimes, this setting ties into the **`no_new_privs`** mechanism, restricting processes from gaining additional privileges when executing binaries (for example via setuid files or file capabilities). It **does not** strip permissions the process already holds; combine it with `capabilities.drop: ["ALL"]`, a non-root UID, and other restrictions.
 
-**Ngoại lệ quan trọng:** Với container privileged hoặc có `CAP_SYS_ADMIN` trong trường hợp được Kubernetes mô tả, `allowPrivilegeEscalation` có thể luôn có hiệu lực như true. Không kỳ vọng đặt false sẽ vô hiệu hóa rủi ro của privileged/SYS_ADMIN.
+**Important exception:** For privileged containers or containers holding `CAP_SYS_ADMIN` under conditions documented by Kubernetes, `allowPrivilegeEscalation` effectively remains true. Do not expect setting it to `false` to neutralize the risks of `privileged` or `SYS_ADMIN`.
 
-### 6.3. Phân biệt ba cấu hình thường được ghép
+### 6.3. Comparing Three Commonly Paired Settings
 
 ```yaml
 securityContext:
@@ -538,54 +538,54 @@ securityContext:
     drop: ["ALL"]
 ```
 
-| Trường | Bảo vệ chủ yếu | Không bảo vệ thay |
+| Field | Primary Protection | Does Not Protect Against |
 |---|---|---|
-| `privileged: false` | Không chạy privileged mode | UID root, mọi mount/secret/role |
-| `allowPrivilegeEscalation: false` | Chặn tăng privilege qua exec theo no_new_privs | Thu hồi quyền đang có, network egress |
-| `capabilities.drop: ["ALL"]` | Bỏ tập Linux capabilities | Restrict syscalls, AppArmor, Kubernetes API |
+| `privileged: false` | Prevents running in privileged mode | Root UID, mounts, Secrets, RBAC roles |
+| `allowPrivilegeEscalation: false` | Blocks privilege gain via exec using `no_new_privs` | Existing privileges, network egress |
+| `capabilities.drop: ["ALL"]` | Drops Linux capabilities set | Unfiltered syscalls, AppArmor, Kubernetes API |
 
-Đây là baseline mạnh cho nhiều ứng dụng, nhưng **không phải phép đảm bảo tuyệt đối không có khả năng xâm nhập Node**; cần patch Node/kernel/CRI và bảo vệ secret/network.
+This is a strong baseline for many applications, yet **it is not an absolute guarantee against Node compromise**; Node/kernel/CRI patching, Secret protection, and network controls remain necessary.
 
-### 6.4. Cảnh báo về setuid và các helper tools
+### 6.4. Warning About setuid and Helper Tools
 
-Một ứng dụng cũ có thể phụ thuộc vào binary setuid hoặc gọi helper yêu cầu capability để thao tác file/network. Sau khi bật `allowPrivilegeEscalation: false` hoặc `drop ALL`, ứng dụng có thể lỗi:
+Legacy applications may rely on setuid binaries or helper tools requiring capabilities for file or network operations. After enabling `allowPrivilegeEscalation: false` or `drop ALL`, they may fail with:
 
 ```text
 Operation not permitted
 Permission denied
 ```
 
-Hãy xác định **syscall/operation cụ thể**, xem liệu chức năng có thể thực hiện bằng một dịch vụ riêng/quy trình bootstrap hoặc API được cấp quyền tối thiểu. **Đừng tắt cả ba trường** chỉ để làm log hết đỏ.
+Identify the **specific syscall or operation**, and determine whether the task can be handled by a separate service, a bootstrap workflow, or a least-privilege API. **Do not turn off all three fields** just to clear the logs.
 
-### 6.5. procMount và quyền truy cập thông tin process
+### 6.5. procMount and Process Information Access
 
-Trường `procMount` ở cấp container kiểm soát cách mount `/proc` theo tùy chọn/runtime. Chế độ không mặc định hoặc unrestricted có điều kiện đặc biệt và có thể bị PSA cấm. Đối với application workload bình thường, **giữ mặc định**; không cần expose `/proc` host hoặc đổi procMount để chạy web app.
+The container-level `procMount` field controls how `/proc` is mounted depending on options and runtime support. Non-default or unrestricted modes have special requirements and may be blocked by PSA. For normal application workloads, **keep the default**; web apps do not need host `/proc` exposure or altered `procMount`.
 
-Nếu một agent chuyên dụng yêu cầu quan sát host processes, đó là workload platform đặc quyền cần kiến trúc và admission riêng, không phải ngoại lệ tùy ý trong namespace Restricted.
+If a specialized agent needs to inspect host processes, it is a privileged platform workload requiring dedicated architecture and admission controls, not an ad-hoc exception in a Restricted namespace.
 
-## 7. readOnlyRootFilesystem: giới hạn nơi container có thể ghi
+## 7. readOnlyRootFilesystem: Restricting Where a Container Can Write
 
-### 7.1. Root filesystem của image khác volume dữ liệu
+### 7.1. Image Root Filesystem vs. Data Volumes
 
-Đặt ở **cấp container**:
+Set at the **container level**:
 
 ```yaml
 securityContext:
   readOnlyRootFilesystem: true
 ```
 
-Runtime được yêu cầu mount **root filesystem của container** ở chế độ không cho ghi. Điều này giúp hạn chế việc thay đổi binary/config trong lớp image/container khi ứng dụng bị xâm nhập.
+This instructs the runtime to mount the **container's root filesystem** read-only, preventing modifications to binaries or configs inside the container image layer if the application is compromised.
 
-Phân biệt:
+Distinguish clearly:
 
-- `readOnlyRootFilesystem: true` **không tự chuyển PVC, Secret hoặc `emptyDir` thành read-only**.
-- Volume riêng có thể writable theo mount mode và filesystem permissions.
-- Nó không tự hạn chế kết nối network, quyền RBAC/token hay mã độc đã có trong image.
-- `volumeMounts[].readOnly: true` kiểm soát **một mount cụ thể**, không phải toàn bộ root filesystem.
+- `readOnlyRootFilesystem: true` **does not automatically make PVCs, Secrets, or `emptyDir` volumes read-only**.
+- Separate volumes can still be writable according to their mount mode and filesystem permissions.
+- It does not restrict network connections, RBAC/token permissions, or malicious code already present in the image.
+- `volumeMounts[].readOnly: true` controls **one specific mount**, not the entire root filesystem.
 
-### 7.2. Chuẩn bị writable paths theo nhu cầu app
+### 7.2. Providing Writable Paths Based on App Needs
 
-Nhiều ứng dụng cần ghi vào `/tmp`, cache, PID/socket file, working directory hoặc data directory. Thay vì bật rootfs writable toàn phần, tạo volume cho đúng đường dẫn:
+Many applications need to write to `/tmp`, caches, PID/socket files, working directories, or data directories. Instead of making the entire rootfs writable, mount volumes for the exact paths needed:
 
 ```yaml
 apiVersion: v1
@@ -621,9 +621,9 @@ spec:
       emptyDir: {}
 ```
 
-Ở đây `/tmp` là volume riêng nên có thể ghi theo quyền áp dụng, còn những đường dẫn gốc khác vẫn read-only. **Cần inventory từng ứng dụng**: một image Java/Python/Node có thể cần writable directories ngoài `/tmp` hoặc có logic startup tạo file ở vị trí không phù hợp.
+Here `/tmp` is a separate volume and can be written to subject to applicable permissions, while other root paths remain read-only. **Inventory each application:** Java, Python, or Node images may require writable directories outside `/tmp` or have startup logic creating files in unexpected paths.
 
-### 7.3. Volume mount read-only vẫn là một lớp khác
+### 7.3. Read-Only Volume Mounts Remain a Distinct Layer
 
 ```yaml
 volumeMounts:
@@ -632,16 +632,16 @@ volumeMounts:
     readOnly: true
 ```
 
-Bạn có thể kết hợp:
+You can combine:
 
-- Root filesystem read-only.
-- ConfigMap, Secret/projected token volumes được mount read-only.
-- PVC dữ liệu mount read-write khi ứng dụng cần và quyền cho phép.
-- `emptyDir` chỉ cho cache/tmp có thể mất khi Pod bị thay.
+- Read-only root filesystem.
+- ConfigMap and Secret/projected token volumes mounted read-only.
+- Data PVCs mounted read-write when needed by the app and permitted.
+- `emptyDir` strictly for cache/tmp data that can be lost when the Pod is replaced.
 
-**Không coi emptyDir là persistent volume**. Nó bị xóa cùng Pod; `emptyDir.medium: Memory` có thể dùng memory accounting, vì vậy cần đo resource limits/capacity theo backend.
+**Do not treat `emptyDir` as a persistent volume.** It is deleted with the Pod; `emptyDir.medium: Memory` counts against memory accounting, so size resource limits and capacity appropriately for the backend.
 
-### 7.4. Kiểm tra an toàn trong Pod lab
+### 7.4. Safe Verification in a Lab Pod
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <LAB_NAMESPACE> \
@@ -651,19 +651,19 @@ kubectl --context <APPROVED_CONTEXT> -n <LAB_NAMESPACE> \
   exec <POD_NAME> -- sh -c 'touch /tmp/should-succeed && echo TMP_WRITABLE'
 ```
 
-**Chỉ chạy trên Pod lab bạn sở hữu.** Nếu `/etc` có mount riêng hoặc image thiếu `touch`, thông báo khác kỳ vọng; phân biệt lỗi UID/permission với read-only mount bằng PodSpec và mount layout. Không thử ghi vào hostPath/PVC production.
+**Run only in a lab Pod you own.** If `/etc` has a separate mount or the image lacks `touch`, the output may differ; distinguish UID/permission errors from read-only mounts using the PodSpec and mount layout. Never test writes against production `hostPath` or PVCs.
 
-### 7.5. Rootfs read-only không thay image supply-chain security
+### 7.5. Read-Only Rootfs Does Not Replace Image Supply-Chain Security
 
-Image digest pinning, signature/trust verification, vulnerability scanning, SBOM và runtime monitoring vẫn cần thiết. Kẻ tấn công có thể khai thác process hoặc ghi vào một mounted volume dù root filesystem read-only; cơ chế này là **giảm bề mặt ghi**, không phải một bảo đảm tuyệt đối.
+Image digest pinning, signature/trust verification, vulnerability scanning, SBOMs, and runtime monitoring remain essential. An attacker can still exploit a process or write to a mounted volume even when the root filesystem is read-only; this mechanism **reduces the writable surface**, not all risks.
 
-## 8. seccompProfile: kiểm soát system calls
+## 8. seccompProfile: Controlling System Calls
 
-### 8.1. Vai trò của seccomp
+### 8.1. Role of Seccomp
 
-Seccomp cho phép runtime/kernel Linux hạn chế các **syscalls** của tiến trình. Cơ chế này bổ sung cho UID, Linux capabilities và AppArmor/SELinux, không thay thế chúng.
+Seccomp allows the Linux runtime/kernel to restrict the **syscalls** a process can invoke. It complements UID, Linux capabilities, and AppArmor/SELinux rather than replacing them.
 
-Ví dụ ở Pod:
+Pod-level example:
 
 ```yaml
 spec:
@@ -672,17 +672,17 @@ spec:
       type: RuntimeDefault
 ```
 
-Với `RuntimeDefault`, runtime dùng profile mặc định mà nền tảng đó cung cấp. **Nội dung profile không cố định giống nhau giữa containerd, CRI-O, Docker và mọi version**.
+With `RuntimeDefault`, the runtime applies the default profile provided by that platform. **The exact contents of that profile are not identical across containerd, CRI-O, Docker, and all versions.**
 
-### 8.2. Ba loại seccomp profile thường gặp
+### 8.2. Three Common Seccomp Profile Types
 
-| `type` | Ý nghĩa | Lưu ý |
+| `type` | Meaning | Notes |
 |---|---|---|
-| `RuntimeDefault` | Profile mặc định của CRI runtime | Baseline hợp lý cho ứng dụng Linux |
-| `Localhost` | Profile tùy biến lưu trên Node | Cần cài và quản lý profile trên mọi Node có thể chạy Pod |
-| `Unconfined` | Không áp bộ lọc seccomp profile | Không đáp ứng baseline Restricted; cần exception được review |
+| `RuntimeDefault` | Default profile of the CRI runtime | Reasonable baseline for Linux applications |
+| `Localhost` | Custom profile stored on the Node | Must be installed and managed on every Node that may run the Pod |
+| `Unconfined` | No seccomp profile filter applied | Does not meet the Restricted baseline; requires a reviewed exception |
 
-Ví dụ Localhost:
+Localhost example:
 
 ```yaml
 spec:
@@ -692,40 +692,40 @@ spec:
       localhostProfile: profiles/my-app.json
 ```
 
-**Đây là trích minh họa, không phải manifest để áp dụng ngay**. `localhostProfile` trỏ tới vị trí tương đối theo thư mục seccomp profiles do kubelet dùng ở Node, không phải đường trong container. Nếu thiếu profile trên Node mà Pod được schedule tới, container có thể không khởi động.
+**This is an illustrative snippet, not a ready-to-apply manifest.** `localhostProfile` points to a path relative to the seccomp profiles directory used by kubelet on the Node, not a path inside the container. If the profile is missing on the Node where the Pod is scheduled, the container may fail to start.
 
-### 8.3. Kế thừa và override
+### 8.3. Inheritance and Overrides
 
-Đặt baseline `seccompProfile.type: RuntimeDefault` tại `spec.securityContext` cho Pod. Nếu một container cần profile riêng và được phê duyệt, nó có thể override bằng `containers[].securityContext.seccompProfile`.
+Set the `seccompProfile.type: RuntimeDefault` baseline under Pod `spec.securityContext`. If a specific container requires an approved custom profile, it can override it using `containers[].securityContext.seccompProfile`.
 
-**Không dùng container-level `Unconfined` để vô hiệu baseline một cách tùy tiện**; Pod Security Admission và policy engines có thể từ chối. Tương tự, `seccompProfile` trống không chứng minh đã được cấu hình RuntimeDefault: kubelet/runtime còn có cơ chế seccomp defaulting tùy Node/version.
+**Do not use container-level `Unconfined` to arbitrarily disable the baseline**; Pod Security Admission and policy engines may reject it. Likewise, leaving `seccompProfile` unset does not prove `RuntimeDefault` is applied: kubelet/runtime seccomp defaulting varies by Node and version.
 
-### 8.4. Lỗi seccomp và lỗi quyền có thể giống nhau
+### 8.4. Seccomp Errors and Permission Errors Can Look Identical
 
-Lệnh/app có thể báo:
+A command or app may report:
 
 ```text
 Operation not permitted
 Permission denied
 ```
 
-Nguyên nhân có thể là syscall bị seccomp từ chối, capability bị drop, Unix permissions, SELinux/AppArmor, device cgroup hoặc rootfs read-only. Vì vậy không được suy “EPERM = seccomp” chỉ từ message.
+The cause could be a syscall blocked by seccomp, a dropped capability, Unix permissions, SELinux/AppArmor, device cgroup restrictions, or a read-only rootfs. Therefore, never infer "EPERM = seccomp" from the message alone.
 
-Điều tra an toàn:
+Safe investigation:
 
-1. Tách lỗi **admission/startup** khỏi lỗi phát sinh **khi chạy syscall**.
-2. Đọc PodSpec Pod/container và Events.
-3. Kiểm tra audit/kernel/runtime logs qua đội platform nếu có quyền.
-4. Tái hiện trên staging dùng RuntimeDefault và công cụ quan sát hợp lệ.
-5. Nếu cần profile riêng, triển khai policy/version đồng bộ tới Node pools và canary.
+1. Separate **admission/startup** errors from **runtime syscall** errors.
+2. Inspect the Pod/container PodSpec and Events.
+3. Review audit/kernel/runtime logs via the platform team if authorized.
+4. Reproduce in staging using `RuntimeDefault` and approved observability tools.
+5. If a custom profile is needed, deploy versioned policies uniformly across Node pools and canary first.
 
-**Không đặt `Unconfined` ngay để làm biến mất lỗi**. Đó là nới lỏng security có thể không cần thiết.
+**Do not immediately switch to `Unconfined` just to make the error disappear.** That may unnecessarily weaken security.
 
-## 9. AppArmor và SELinux: security module ở Node
+## 9. AppArmor and SELinux: Node-Level Security Modules
 
-### 9.1. AppArmor giới hạn thao tác theo profile
+### 9.1. AppArmor Restricts Actions Using Profiles
 
-AppArmor là một Linux security module hỗ trợ Mandatory Access Control (MAC), dùng profile để hạn chế một số thao tác của process đối với file, network và hệ thống. Trong các phiên bản Kubernetes hỗ trợ trường có cấu trúc:
+AppArmor is a Linux security module supporting Mandatory Access Control (MAC), using profiles to restrict process operations on files, networks, and system resources. In Kubernetes versions supporting the structured field:
 
 ```yaml
 spec:
@@ -734,7 +734,7 @@ spec:
       type: RuntimeDefault
 ```
 
-Hoặc ở cấp container:
+Or at the container level:
 
 ```yaml
 containers:
@@ -744,9 +744,9 @@ containers:
         type: RuntimeDefault
 ```
 
-**Điều kiện:** API server, kernel/Node, AppArmor và CRI runtime phải hỗ trợ cấu hình này. Một số cluster cũ dùng annotations để chọn AppArmor profile; không copy cú pháp cũ/mới trộn lẫn mà chưa kiểm tra version.
+**Prerequisites:** The API server, kernel/Node, AppArmor, and CRI runtime must all support this setting. Older clusters may use annotations to select AppArmor profiles; do not mix legacy and structured syntax without checking your Kubernetes version.
 
-### 9.2. Localhost AppArmor profile không nằm trong image
+### 9.2. Localhost AppArmor Profiles Do Not Live Inside the Image
 
 ```yaml
 securityContext:
@@ -755,13 +755,13 @@ securityContext:
     localhostProfile: my-approved-profile
 ```
 
-Trích này chỉ minh họa đường cấu hình: profile phải được đội platform cài, nạp và giữ đồng bộ trên **mọi Node có thể nhận Pod**. Nếu scheduler đưa Pod tới Node thiếu profile, container có thể không khởi động.
+This snippet illustrates the configuration structure: the platform team must install, load, and synchronize the profile across **every Node eligible to run the Pod**. If the scheduler places the Pod on a Node missing the profile, the container may fail to start.
 
-**Đừng tắt AppArmor trên toàn Node** để khởi động một app bị policy chặn; điều đó làm suy yếu các workloads khác.
+**Never disable AppArmor across an entire Node** to start an app blocked by policy; doing so weakens protection for all other workloads.
 
-### 9.3. SELinux sử dụng nhãn và context
+### 9.3. SELinux Uses Labels and Contexts
 
-SELinux thực thi Mandatory Access Control dựa trên security contexts và chính sách của hệ thống. Một Pod hoặc container có thể có:
+SELinux enforces Mandatory Access Control based on security contexts and system policies. A Pod or container can specify:
 
 ```yaml
 spec:
@@ -770,31 +770,31 @@ spec:
       type: container_t
 ```
 
-Đây là cấu hình **phụ thuộc distro, chính sách SELinux và version**, không phải profile đúng cho mọi Node. Không tự chọn `user`, `role`, `type` hay `level` nếu đội platform không cung cấp guidance.
+This configuration **depends on the Linux distribution, SELinux policy, and version**, and is not universally valid across every Node. Never invent `user`, `role`, `type`, or `level` values without platform team guidance.
 
-Với volumes được SELinux quản lý, relabeling/mount options và CSI capabilities có thể ảnh hưởng thời gian startup và việc chia sẻ volume giữa Pods. **Không xem một lỗi SELinux AVC deny là vấn đề chmod thông thường**.
+For SELinux-managed volumes, relabeling/mount options and CSI capabilities can affect startup times and volume sharing across Pods. **Do not treat an SELinux AVC denial as an ordinary `chmod` issue.**
 
-### 9.4. So sánh cơ chế kiểm soát
+### 9.4. Comparing Control Mechanisms
 
-| Cơ chế | Tầng kiểm soát | Dấu hiệu có thể gặp |
+| Mechanism | Control Layer | Typical Symptoms |
 |---|---|---|
-| UID/GID + filesystem mode/ACL | Quyền file/process cơ bản (DAC) | Permission denied khi ghi /data |
-| Capabilities | Đặc quyền Linux riêng lẻ | Operation not permitted |
-| seccomp | Syscall filtering | Syscall bị từ chối/kết thúc theo profile |
-| AppArmor | MAC theo AppArmor profile | Từ chối file/system operation |
-| SELinux | MAC theo labels/context | SELinux AVC deny |
+| UID/GID + filesystem mode/ACL | Basic file/process permissions (DAC) | Permission denied when writing `/data` |
+| Capabilities | Individual Linux root privileges | Operation not permitted |
+| seccomp | Syscall filtering | Syscall denied/terminated by profile |
+| AppArmor | MAC via AppArmor profile | Denied file/system operation |
+| SELinux | MAC via labels/context | SELinux AVC deny |
 | readOnlyRootFilesystem | Container filesystem mount policy | Read-only file system |
-| PSA | Pod admission policy | API từ chối khi tạo Pod không tuân chuẩn |
+| PSA | Pod admission policy | API rejects non-compliant Pod creation |
 
-Một operation có thể bị nhiều lớp chặn đồng thời. Hướng điều tra tốt là xác định **lớp từ chối** bằng Events/runtime/audit logs, không nới mọi quyền một lần để che nguyên nhân.
+An operation can be blocked by multiple layers simultaneously. Good troubleshooting identifies the **exact denying layer** via Events, runtime, and audit logs, rather than relaxing every control at once to mask the root cause.
 
-### 9.5. Workload SecurityContext không cài kernel policy
+### 9.5. Workload SecurityContext Does Not Install Kernel Policies
 
-Manifest Pod yêu cầu dùng seccomp/AppArmor/SELinux profile **đã có hoặc được runtime cung cấp**. Nó không tự cấu hình kernel, nạp AppArmor policy hoặc định nghĩa SELinux rules cho Node. Khi cần profile riêng, platform team phải quản lý Node image/config, vận hành rollout và quan sát policy denials.
+A Pod manifest requests using seccomp/AppArmor/SELinux profiles that **already exist or are provided by the runtime**. It does not configure the kernel, load AppArmor policies, or define SELinux rules on the Node. When custom profiles are required, the platform team must manage Node images/configuration, rollouts, and denial observability.
 
-## 10. Sysctls và sự khác biệt Linux/Windows
+## 10. Sysctls and Linux/Windows Differences
 
-### 10.1. Sysctls có thể được khai báo ở cấp Pod
+### 10.1. Sysctls Can Be Declared at the Pod Level
 
 ```yaml
 spec:
@@ -804,20 +804,20 @@ spec:
         value: "10240 65535"
 ```
 
-**Không apply ví dụ này như lab bắt buộc.** Kubernetes phân biệt những sysctls **safe** được phép trong điều kiện nhất định và những thông số unsafe/không được namespace hóa đúng. Hỗ trợ phụ thuộc phiên bản Kubernetes/kernel và cấu hình kubelet; giá trị mặc định/danh sách safe sysctls có thể thay đổi.
+**Do not apply this example as a required lab.** Kubernetes distinguishes **safe** sysctls permitted under defined conditions from unsafe or insufficiently namespaced parameters. Support depends on the Kubernetes/kernel version and kubelet configuration; defaults and the safe sysctl list may vary.
 
-Không dùng container privileged hoặc sửa kubelet `allowedUnsafeSysctls` trên production để làm một ứng dụng chạy. Nếu business cần tuning sysctl, xem ảnh hưởng kernel, workload isolation, benchmarking, review platform và cách rollback.
+Do not use privileged containers or modify kubelet's `allowedUnsafeSysctls` in production just to make an app run. If a business need requires sysctl tuning, evaluate kernel impact, workload isolation, benchmarking, platform review, and rollback procedures.
 
-### 10.2. Những thứ có thể gây hiểu lầm
+### 10.2. Common Misconceptions
 
-- Cấu hình sysctl trong Pod không đồng nghĩa sửa mọi namespace/global setting của Node.
-- UID root trong container không tự cho quyền sửa sysctls không được allow.
-- Tăng `net.core.*` hoặc `net.ipv4.*` không tự tăng throughput nếu bottleneck ở backend, network policy hay resource requests.
-- Một sysctl được phép ở cluster A có thể bị policy/Node/version từ chối ở cluster B.
+- Configuring a Pod sysctl does not modify Node-wide or other namespaces' settings.
+- Root UID inside a container does not automatically grant permission to set disallowed sysctls.
+- Increasing `net.core.*` or `net.ipv4.*` will not improve throughput if the bottleneck is the backend, network policies, or resource requests.
+- A sysctl allowed on cluster A may be rejected by policy, Node, or version on cluster B.
 
-### 10.3. Windows containers dùng security model khác
+### 10.3. Windows Containers Use a Different Security Model
 
-Windows có `windowsOptions` ở Pod/container khi được hỗ trợ, ví dụ:
+Windows supports `windowsOptions` at the Pod/container level where available, for example:
 
 ```yaml
 apiVersion: v1
@@ -835,33 +835,33 @@ spec:
           runAsUserName: "ContainerUser"
 ```
 
-**Không apply mẫu này:** image là placeholder và Pod cần Windows Node/image phù hợp. Các trường Linux như capabilities, SELinux, seccomp, `fsGroup` hoặc `allowPrivilegeEscalation` **không mang cùng ý nghĩa trên Windows**. Pod Security Standards có các quy tắc phụ thuộc `spec.os.name` khi phiên bản hỗ trợ.
+**Do not apply this snippet:** the image is a placeholder, and the Pod requires compatible Windows Nodes and images. Linux fields such as capabilities, SELinux, seccomp, `fsGroup`, or `allowPrivilegeEscalation` **do not carry the same meaning on Windows**. Pod Security Standards include rules conditional on `spec.os.name` in supported versions.
 
-Một manifest bảo mật dùng trên Linux không nên được sao chép nguyên vẹn sang Windows và coi là đã kiểm chứng.
+A security manifest designed for Linux must not be copied verbatim to Windows and assumed verified.
 
-### 10.4. User namespaces/rootless là một trục khác
+### 10.4. User Namespaces / Rootless Are a Separate Dimension
 
-Trong một số môi trường, user namespaces ánh xạ UIDs giữa container và host để giảm quyền của root bên trong container đối với host. Hỗ trợ phụ thuộc Kubernetes, kernel, CRI và volume driver, nhất là với PVC/CSI.
+In certain environments, user namespaces map UIDs between the container and the host to reduce the privileges of container-side root on the host. Support depends on Kubernetes, kernel, CRI, and volume drivers, especially for PVCs/CSI.
 
-**Không coi user namespaces = `runAsNonRoot`**, và không mặc định mọi backend hỗ trợ UID mapping. Mỗi cơ chế cần được review theo threat model và compatibility matrix.
+**Do not equate user namespaces with `runAsNonRoot`**, and do not assume every backend supports UID mapping. Each mechanism must be reviewed against your threat model and compatibility matrix.
 
-## 11. Pod Security Standards và Admission: securityContext được kiểm ở đâu?
+## 11. Pod Security Standards and Admission: Where Is securityContext Checked?
 
-### 11.1. Ba mức Pod Security Standards
+### 11.1. Three Pod Security Standards Levels
 
-Kubernetes định nghĩa các cấp chính sách bảo mật Pod ở mức tiêu chuẩn:
+Kubernetes defines standard Pod security policy tiers:
 
-| Mức | Mục đích | Hệ quả tổng quát |
+| Level | Purpose | General Consequence |
 |---|---|---|
-| **Privileged** | Cho phép nhiều quyền/cấu hình cần cho workloads platform | Hạn chế thấp nhất; rủi ro cao nếu dùng rộng |
-| **Baseline** | Ngăn các quyền/cấu hình dễ dẫn tới privilege escalation rõ rệt | Mức bảo vệ cơ bản cho phần lớn Pod |
-| **Restricted** | Khuyến khích hardening/least privilege | Yêu cầu non-root/giới hạn privilege và nhiều điều kiện khác theo OS/version |
+| **Privileged** | Allows broad privileges/settings needed by platform workloads | Minimal restrictions; high risk if used broadly |
+| **Baseline** | Prevents obvious privilege escalation paths | Basic protection for most Pods |
+| **Restricted** | Encourages hardening and least privilege | Requires non-root, privilege restrictions, and additional OS/version-dependent rules |
 
-**Đừng đồng nhất “Restricted” với một YAML snippet có đủ mọi cấu hình bảo mật tốt.** Chuẩn này kiểm tra một danh sách trường/giá trị; một số hardening bổ sung như `readOnlyRootFilesystem: true` có thể được khuyến nghị nhưng **không phải một điều kiện bắt buộc của Restricted trong mọi phiên bản**.
+**Do not equate "Restricted" with a single YAML snippet containing every possible security control.** The standard checks a defined set of fields and values; additional hardening such as `readOnlyRootFilesystem: true` may be recommended, yet **is not a mandatory Restricted requirement across all versions**.
 
 ### 11.2. Pod Security Admission (PSA)
 
-PSA là cơ chế admission built-in có thể áp chuẩn ở phạm vi namespace qua labels:
+PSA is a built-in admission controller that applies standards at the namespace scope via labels:
 
 ```yaml
 apiVersion: v1
@@ -875,72 +875,72 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
 ```
 
-Ba mode:
+Three modes:
 
-- `enforce`: từ chối Pod creation/update không tuân chính sách tại admission, theo logic áp dụng.
-- `warn`: trả warning khi API request tạo/chỉnh Pod/workload có thể vi phạm chính sách.
-- `audit`: gắn thông tin audit phục vụ hệ thống audit nếu được cấu hình.
+- `enforce`: rejects non-compliant Pod creation/updates at admission according to enforcement logic.
+- `warn`: returns warnings on API requests creating or modifying Pods/workloads that would violate policy.
+- `audit`: attaches audit violation annotations for configured audit logging pipelines.
 
-**Warning/audit không tự chặn Pod**. Nếu chỉ có `warn`, bạn có thể vẫn tạo Pod không an toàn; không coi một cluster “có cảnh báo Restricted” là đã enforce.
+**Warning and audit do not block Pods.** With only `warn`, non-compliant Pods can still be created; never claim a cluster is enforcing policy merely because it emits Restricted warnings.
 
-### 11.3. Giới hạn của Namespace labels
+### 11.3. Limitations of Namespace Labels
 
-Các namespace được tạo bởi user và chứa workloads khác nhau có thể dùng chính sách khác nhau theo thiết kế bảo mật. Tuy nhiên:
+User-created namespaces containing different workloads may apply different policies by design. However:
 
-- Quyền sửa labels namespace cần được kiểm soát bằng RBAC/admission.
-- Policy có thể có exempted users/runtime classes/namespaces do admin định nghĩa.
-- PSA áp vào **Pod admission**, và những resource như Deployment có thể được kiểm tra để cảnh báo tùy admission handling; cuối cùng Pod mới bị từ chối nếu spec không đạt enforce.
-- PSA không thay runtime enforcement: một trường đã được admission chấp nhận vẫn có thể thất bại khi kubelet/runtime không hỗ trợ.
-- PSA không tự hạn chế kết nối mạng, RBAC của ServiceAccount, image provenance hoặc data exfiltration.
+- Permissions to modify namespace labels must be restricted via RBAC and admission controls.
+- Policies may include admin-configured exempted users, runtime classes, or namespaces.
+- PSA applies at **Pod admission**, while controllers like Deployments may trigger warnings on templates depending on admission handling; ultimately, new Pods are rejected if the spec violates `enforce`.
+- PSA does not replace runtime enforcement: a field accepted at admission can still fail if kubelet or the runtime lacks support.
+- PSA does not restrict network traffic, ServiceAccount RBAC, image provenance, or data exfiltration.
 
-**Không đổi label enforce sang privileged trên namespace dùng chung** chỉ để triển khai một Pod lỗi; đó là thay đổi security boundary ở quy mô namespace.
+**Do not change a shared namespace's `enforce` label to `privileged`** just to deploy a failing Pod; doing so weakens the security boundary for the entire namespace.
 
-### 11.4. Vì sao nên pin policy version?
+### 11.4. Why Pin Policy Versions?
 
-`pod-security.kubernetes.io/enforce-version: latest` dùng phiên bản policy cập nhật theo API server, phù hợp lab mới nhưng có thể tạo **thay đổi hành vi khi cluster upgrade**.
+`pod-security.kubernetes.io/enforce-version: latest` uses the newest policy version supported by the API server, which works well for fresh labs but can cause **behavior changes during cluster upgrades**.
 
-Trong production, đội platform có thể pin version như `v1.31` hoặc một release đã được review, sau đó nâng có kiểm soát. **Không cố định một version duy nhất cho mọi cluster**; chọn theo phiên bản Kubernetes đang chạy và release plan.
+In production, platform teams often pin a specific version such as `v1.31` or another reviewed release, then upgrade in a controlled manner. **Do not hardcode a single version for every cluster**; choose based on your Kubernetes version and release plan.
 
-### 11.5. Các trường thường được Restricted xem xét
+### 11.5. Fields Commonly Evaluated by Restricted
 
-Đối với Linux Pods trong các phiên bản hỗ trợ, nhiều điều kiện Restricted liên quan:
+For Linux Pods in supported versions, Restricted rules commonly check:
 
-- `runAsNonRoot: true` ở scope phù hợp và không chạy `runAsUser: 0`.
-- `allowPrivilegeEscalation: false` cho từng Linux container.
-- `capabilities.drop: ["ALL"]`; giới hạn capabilities có thể thêm (ví dụ NET_BIND_SERVICE theo chuẩn/version).
-- `seccompProfile.type` là RuntimeDefault/Localhost theo yêu cầu chính sách; không Unconfined.
-- Không `privileged: true`.
-- Không các loại host namespaces, hostPath hay quyền/procMount vượt mức cho phép.
-- Hạn chế AppArmor/SELinux options, sysctls, volumes và một số fields khác theo policy version.
+- `runAsNonRoot: true` at the appropriate scope, without `runAsUser: 0`.
+- `allowPrivilegeEscalation: false` for every Linux container.
+- `capabilities.drop: ["ALL"]`; restricting added capabilities (e.g., only `NET_BIND_SERVICE` per standard/version).
+- `seccompProfile.type` set to `RuntimeDefault` or `Localhost` as required; never `Unconfined`.
+- No `privileged: true`.
+- No host namespaces, `hostPath`, or disallowed `procMount` settings.
+- Restrictions on AppArmor/SELinux options, sysctls, volume types, and other fields per policy version.
 
-Danh sách thực tế là **quy tắc PSS của phiên bản cluster**, không chỉ các dòng trong ví dụ. Có thể có điều kiện riêng cho Linux/Windows và thay đổi qua releases.
+The authoritative specification is the **PSS rules for your cluster version**, not just examples in a guide. Rules can differ between Linux and Windows and evolve across releases.
 
-### 11.6. PSA không tự sửa Pod
+### 11.6. PSA Does Not Automatically Fix Pods
 
-PSA không tự:
+PSA does not automatically:
 
-- Đổi UID root thành UID 10001.
-- Thêm `capabilities.drop ALL`.
-- Tạo `emptyDir` cho app cần `/tmp`.
-- Chỉnh `fsGroup` hoặc ownership PVC.
-- Chọn một seccomp/AppArmor profile cho image chưa hỗ trợ.
+- Change root UID to UID 10001.
+- Add `capabilities.drop ALL`.
+- Create an `emptyDir` for an app needing `/tmp`.
+- Adjust `fsGroup` or PVC ownership.
+- Select a seccomp/AppArmor profile for an unsupported image.
 
-Nó **kiểm tra và chấp nhận/từ chối hoặc cảnh báo**. Người viết manifest hoặc một mutating admission policy (nếu platform đã cấu hình) mới sửa các giá trị. Không dựa vào “namespace Restricted sẽ tự harden mọi Pod”.
+It **evaluates and accepts, rejects, or warns**. Manifest authors or an approved mutating admission policy must supply the actual values. Never rely on "a Restricted namespace will automatically harden every Pod."
 
-### 11.7. Một số ngoại lệ cần platform quản lý
+### 11.7. Platform-Managed Exceptions
 
-Các workloads hạ tầng như CNI/CSI/Node logging agents có thể cần host namespaces, privileged hoặc mounts đặc biệt. Cách an toàn là:
+Infrastructure workloads such as CNI/CSI plugins or Node logging agents may require host namespaces, privileged mode, or special mounts. Safe management includes:
 
-- Tách namespace/ServiceAccounts với quyền giới hạn và ownership rõ.
-- Review threat model, lý do exception, image provenance và lifetime.
-- Dùng cơ chế exemption/admission được cấu hình bởi platform owners.
-- Không để ứng dụng thường nằm trong namespace có quyền privileged chỉ để “đỡ lỗi”.
+- Separating them into dedicated namespaces/ServiceAccounts with limited permissions and clear ownership.
+- Reviewing the threat model, exception rationale, image provenance, and expiration.
+- Using exemptions or admission controls configured by platform owners.
+- Avoiding placing regular applications in a privileged namespace just to "avoid errors."
 
-**PSA Restricted là mục tiêu tốt cho application workloads**, nhưng việc áp dụng nên theo **canary/staging**, không bật enforce trên namespace production có hàng trăm workloads chưa inventory.
+**PSA Restricted is a strong target for application workloads**, but adoption should proceed via **canary/staging** rather than enabling `enforce` on production namespaces with hundreds of uninventoried workloads.
 
-## 12. Bản mẫu Linux workload theo nguyên tắc least privilege
+## 12. Least-Privilege Linux Workload Template
 
-### 12.1. Mẫu Pod phù hợp nhiều ứng dụng
+### 12.1. Pod Template Suitable for Many Applications
 
 ```yaml
 apiVersion: v1
@@ -983,23 +983,23 @@ spec:
       emptyDir: {}
 ```
 
-**Đây là mẫu học thuật**. Namespace `app` phải có thật, image/runtime/volume policies cần phù hợp; không dùng manifest này như một cơ chế thay thế quy trình review production. Chọn UID/GID theo image ứng dụng chứ không mặc định mọi sản phẩm tương thích `10001`.
+**This is an instructional template.** The `app` namespace must exist, and image, runtime, and volume policies must align; do not treat this manifest as a substitute for production review. Select UID/GID according to the application image rather than assuming every product supports `10001`.
 
-### 12.2. Trường nào thực sự thuộc PSA Restricted?
+### 12.2. Which Fields Actually Belong to PSA Restricted?
 
-Điều quan trọng khi review:
+Key distinctions when reviewing:
 
-- Non-root, no privilege escalation, seccomp RuntimeDefault, drop capabilities và cấm privileged thường phục vụ PSS Restricted.
-- `readOnlyRootFilesystem: true` là **hardening bổ sung có giá trị**, nhưng đừng mô tả nó là luôn bắt buộc của PSA Restricted.
-- `fsGroup` giúp quyền dữ liệu khi driver hỗ trợ, **không phải một giá trị cụ thể phải đặt để đạt Restricted**.
-- `automountServiceAccountToken: false` giảm token exposure khi ứng dụng không cần gọi Kubernetes API, **nằm ngoài securityContext và không tự là một điều kiện Restricted bắt buộc**.
-- `resources.requests/limits` giúp quản lý tài nguyên; không phải tất cả chúng đều do PSS Restricted yêu cầu.
+- Non-root, no privilege escalation, `RuntimeDefault` seccomp, dropping capabilities, and forbidding `privileged` directly serve PSS Restricted.
+- `readOnlyRootFilesystem: true` is a **valuable additional hardening control**, but never claim it is universally required by PSA Restricted.
+- `fsGroup` aids data permissions when supported by drivers, **not a mandatory value required to pass Restricted**.
+- `automountServiceAccountToken: false` reduces token exposure when the app does not call the Kubernetes API; it **lives outside `securityContext` and is not a Restricted requirement**.
+- `resources.requests/limits` aid resource management; not all of them are mandated by PSS Restricted.
 
-Phân biệt **“đạt policy admission”** với **“đủ chặt cho threat model của ứng dụng”**. Một Pod có thể đạt Restricted nhưng ServiceAccount vẫn có RBAC quá rộng hoặc kết nối egress không bị giới hạn.
+Distinguish **"passes admission policy"** from **"sufficiently locked down for the app's threat model."** A Pod can pass Restricted while its ServiceAccount still holds overly broad RBAC or unrestricted network egress.
 
-### 12.3. SecurityContext trong Deployment template
+### 12.3. SecurityContext in a Deployment Template
 
-Khi dùng Deployment, securityContext cấp Pod nằm ở:
+In a Deployment, Pod-level `securityContext` sits at:
 
 ```yaml
 apiVersion: apps/v1
@@ -1040,30 +1040,30 @@ spec:
           emptyDir: {}
 ```
 
-**Để ý độ sâu YAML**: Pod securityContext nằm ở `spec.template.spec.securityContext`, còn container securityContext nằm ở `spec.template.spec.containers[].securityContext`. Đặt nhầm một cấp có thể bị schema validation từ chối hoặc làm mất hiệu lực mong muốn.
+**Watch YAML nesting carefully**: Pod `securityContext` sits at `spec.template.spec.securityContext`, whereas container `securityContext` sits at `spec.template.spec.containers[].securityContext`. Misplacing a field by one indentation level can trigger schema validation errors or silently fail to take effect.
 
-### 12.4. Trường hợp nhiều containers cần review thêm
+### 12.4. Multi-Container Pods Require Extra Review
 
-Một service mesh sidecar hoặc logging agent được inject vào Pod có thể:
+An injected service mesh sidecar or logging agent can:
 
-- Override UID/GID hoặc seccomp ở container riêng.
-- Cần writable volume hoặc capability đặc biệt.
-- Thay đổi network/iptables setup qua init container.
-- Tạo khác biệt giữa Pod template ban đầu và PodSpec đã được admission mutation.
+- Override UID/GID or seccomp in its own container.
+- Require writable volumes or special capabilities.
+- Modify network/iptables setup via an init container.
+- Create differences between the initial Pod template and the mutated PodSpec post-admission.
 
-Hãy kiểm tra **Pod cuối cùng thực sự được tạo**, kể cả `initContainers` và `ephemeralContainers` khi phù hợp. Không chỉ xem một container trong Deployment rồi kết luận cả Pod đạt least privilege.
+Always inspect the **actual final Pod created**, including `initContainers` and `ephemeralContainers` where applicable. Never review only one container in a Deployment and conclude the entire Pod meets least privilege.
 
-## 13. Lab kind: chạy Pod non-root và kiểm tra admission Restricted
+## 13. kind Lab: Running a Non-Root Pod and Testing Restricted Admission
 
-Lab này có **ba phép thử độc lập**:
+This lab includes **three independent checks**:
 
-1. **Positive test:** tạo một Pod BusyBox với UID/GID non-root, drop ALL, no privilege escalation, seccomp RuntimeDefault, rootfs read-only và `/tmp` là writable `emptyDir`.
-2. **Negative test:** gửi manifest **không tuân Restricted** ở chế độ `--dry-run=server`, quan sát PSA từ chối mà **không thực sự tạo Pod không an toàn**.
-3. **Readback/observability:** dùng `kubectl exec` và `kubectl get/describe` để so sánh PodSpec mong muốn với danh tính/quyền thực trong process.
+1. **Positive test:** create a BusyBox Pod with non-root UID/GID, drop ALL, no privilege escalation, `RuntimeDefault` seccomp, read-only rootfs, and `/tmp` as a writable `emptyDir`.
+2. **Negative test:** submit a manifest **violating Restricted** with `--dry-run=server`, observing PSA rejection **without actually creating an insecure Pod**.
+3. **Readback/observability:** use `kubectl exec` and `kubectl get/describe` to compare the desired PodSpec against the actual process identity and permissions.
 
-**Điều kiện quan trọng:** Chỉ thử trên cluster **kind riêng của bạn**; không dùng production. Bài không thực thi lệnh này hộ người học và không tuyên bố kết quả đã được kiểm nghiệm trên Node thực. Nếu cluster không hỗ trợ/không bật Pod Security Admission, negative test có thể không bị từ chối; lúc đó phải ghi đúng kết quả môi trường.
+**Important prerequisite:** Run this only on **your own kind cluster**; never on production. This lesson does not execute these commands for you and does not claim verified output on a live Node. If the cluster does not support or enable Pod Security Admission, the negative test may not be rejected; record the environment's actual behavior accurately.
 
-### 13.1. Mô hình lab và ranh giới
+### 13.1. Lab Model and Boundaries
 
 ```text
 kind cluster:          workload-security-lab
@@ -1076,22 +1076,22 @@ namespace PSA labels:
   audit: restricted
 
 Pod positive:          hardened-probe
-Pod negative:          insecure-probe  (chỉ server dry-run)
+Pod negative:          insecure-probe  (server dry-run only)
 Image:                 busybox:1.36
-Filesystem writable:   emptyDir mounted tại /tmp
-Node hostPath/PVC:     KHÔNG sử dụng
+Filesystem writable:   emptyDir mounted at /tmp
+Node hostPath/PVC:     NOT used
 ```
 
-Để tránh side effects, image chỉ chạy `id`, tạo một tệp thử tại `/tmp` và ngủ. Không cần Secret, ServiceAccount token, network egress hay quyền Node đặc biệt.
+To avoid side effects, the image only runs `id`, creates a test file in `/tmp`, and sleeps. No Secrets, ServiceAccount tokens, network egress, or special Node permissions are required.
 
-### 13.2. Preflight công cụ và cluster
+### 13.2. Tooling and Cluster Preflight
 
-Yêu cầu:
+Requirements:
 
-- `kubectl` và `kind` phù hợp.
-- Container engine đã được kind hỗ trợ, đủ tài nguyên cho cluster riêng.
-- Kéo được image `busybox:1.36`.
-- Có quyền tạo và xóa **cluster lab do chính bạn quản lý**, không chứa dữ liệu cần giữ.
+- Compatible `kubectl` and `kind`.
+- A container engine supported by `kind` with sufficient resources for a local cluster.
+- Ability to pull `busybox:1.36`.
+- Permission to create and delete a **lab cluster you manage yourself** with no data to preserve.
 
 ```bash
 kubectl version --client
@@ -1099,9 +1099,9 @@ kind version
 kind get clusters
 ```
 
-**Nếu tên `workload-security-lab` đã tồn tại, không xóa/ghi đè khi chưa chắc thuộc sở hữu bạn.** Chọn tên khác và cập nhật context ở tất cả các lệnh.
+**If `workload-security-lab` already exists, do not delete or overwrite it unless you are certain you own it.** Choose another name and update the context in all commands.
 
-Lưu file local của người học `kind-security-lab.yaml`:
+Save local file `kind-security-lab.yaml`:
 
 ```yaml
 kind: Cluster
@@ -1111,7 +1111,7 @@ nodes:
   - role: worker
 ```
 
-Với tên còn trống và chỉ trên máy của bạn:
+If the name is available and on your own machine:
 
 ```bash
 kind create cluster \
@@ -1127,27 +1127,27 @@ kubectl --context kind-workload-security-lab \
   get nodes -o wide
 ```
 
-**Không dùng context ngầm** khi thực hành. Mọi lệnh có khả năng thay đổi cluster được pin qua `--context kind-workload-security-lab`.
+**Never rely on an implicit context** during practice. Every cluster-mutating or verification command is pinned via `--context kind-workload-security-lab`.
 
-### 13.3. Tạo namespace riêng
+### 13.3. Create a Dedicated Namespace
 
-Kiểm tra:
+Check first:
 
 ```bash
 kubectl --context kind-workload-security-lab \
   get namespace workload-security-lab
 ```
 
-Chỉ tạo khi Namespace không tồn tại và cluster là của bạn:
+Create only if the Namespace does not exist and you own the cluster:
 
 ```bash
 kubectl --context kind-workload-security-lab \
   create namespace workload-security-lab
 ```
 
-**Nếu namespace đã có tài nguyên người khác**, chọn tên khác và sửa các manifest, không xóa namespace đó để lấy tên.
+**If the namespace already holds someone else's resources**, choose a different name and update your manifests rather than deleting that namespace.
 
-### 13.4. Bật PSA Restricted chỉ cho namespace lab
+### 13.4. Enable PSA Restricted Only for the Lab Namespace
 
 ```bash
 kubectl --context kind-workload-security-lab \
@@ -1161,20 +1161,20 @@ kubectl --context kind-workload-security-lab \
   get namespace workload-security-lab --show-labels
 ```
 
-Trên namespace lab mới, ba labels là cách mô tả chính sách. **Không áp lệnh label này vào namespace dùng chung** vì enforce có thể ngăn Pod mới của ứng dụng khác.
+On the new lab namespace, these labels declare the policy. **Never apply these labels to a shared namespace**, as `enforce` can block new Pods for other applications.
 
-Đọc thêm:
+Inspect further:
 
 ```bash
 kubectl --context kind-workload-security-lab \
   describe namespace workload-security-lab
 ```
 
-Nếu API server không dùng PSA plugin, không thể tuyên bố label đã enforce chỉ vì lệnh label thành công. Negative test và audit/admission configuration cần xác minh.
+If the API server does not enable the PSA plugin, you cannot claim the label is enforced merely because `kubectl label` succeeded. Negative tests and admission configuration must verify enforcement.
 
-### 13.5. Manifest positive: hardened-probe
+### 13.5. Positive Manifest: hardened-probe
 
-Lưu `hardened-pod.yaml`:
+Save `hardened-pod.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1228,26 +1228,26 @@ spec:
       emptyDir: {}
 ```
 
-Giải thích từng mục:
+Field-by-field breakdown:
 
-| Field | Giá trị | Ý định |
+| Field | Value | Intent |
 |---|---|---|
-| `runAsUser` | 10001 | Không chạy UID 0 |
-| `runAsGroup` | 10001 | Primary GID không phải 0 |
-| `runAsNonRoot` | true | Cấm cấu hình process root |
-| `fsGroup` | 20001 | Bổ sung nhóm volume khi được hỗ trợ |
-| `seccompProfile.type` | RuntimeDefault | Dùng seccomp profile runtime |
-| `privileged` | false | Không chạy privileged container |
-| `allowPrivilegeEscalation` | false | Hạn chế tăng privilege qua exec |
-| `capabilities.drop` | ALL | Bỏ Linux capabilities mặc định |
-| `readOnlyRootFilesystem` | true | Giảm ghi vào filesystem gốc |
-| `emptyDir → /tmp` | writable nếu quyền phù hợp | Chỉ cho app có không gian tạm |
-| `automountServiceAccountToken` | false | Không mount token Kubernetes API khi không cần |
-| `resources` | requests/limits nhỏ | Giữ thí nghiệm tiết kiệm tài nguyên |
+| `runAsUser` | 10001 | Avoid UID 0 |
+| `runAsGroup` | 10001 | Non-zero primary GID |
+| `runAsNonRoot` | true | Reject root process configuration |
+| `fsGroup` | 20001 | Supplemental volume group where supported |
+| `seccompProfile.type` | RuntimeDefault | Use runtime seccomp profile |
+| `privileged` | false | Do not run privileged container |
+| `allowPrivilegeEscalation` | false | Restrict privilege escalation via exec |
+| `capabilities.drop` | ALL | Drop default Linux capabilities |
+| `readOnlyRootFilesystem` | true | Prevent writes to the root filesystem |
+| `emptyDir → /tmp` | writable if permissions allow | Provide isolated temporary space for the app |
+| `automountServiceAccountToken` | false | Do not mount Kubernetes API token when unneeded |
+| `resources` | small requests/limits | Keep lab resource usage low |
 
-**Không có `privileged: true` hay hostPath**; không cần thao tác trên Node host. Nếu Pod bị admission/RuntimeDefault/volume permission từ chối, đọc Events để tìm lớp lỗi thay vì loại bỏ các control bảo mật.
+**No `privileged: true` or `hostPath` is used**; no Node host operations are needed. If the Pod is rejected by admission, RuntimeDefault, or volume permissions, inspect Events to identify the failing layer rather than removing security controls.
 
-### 13.6. Preflight manifests bằng API server
+### 13.6. Preflight Manifests Against the API Server
 
 ```bash
 kubectl --context kind-workload-security-lab \
@@ -1259,9 +1259,9 @@ kubectl --context kind-workload-security-lab \
   diff -f hardened-pod.yaml
 ```
 
-`kubectl diff` có thể trả exit code 1 vì có khác biệt, không phải mọi exit code 1 đều là lỗi YAML. `--dry-run=server` dùng API admission/schema và **không tạo Pod thật**, nên chưa xác minh runtime/UID/fsGroup/volumes.
+`kubectl diff` may return exit code 1 when differences exist; not every exit code 1 indicates a YAML error. `--dry-run=server` exercises API schema and admission **without creating a real Pod**, so it does not verify runtime, UID, `fsGroup`, or volumes.
 
-Khi API chấp nhận manifest và cluster/context đúng:
+Once the API accepts the manifest and the cluster/context is confirmed:
 
 ```bash
 kubectl --context kind-workload-security-lab \
@@ -1277,9 +1277,9 @@ kubectl --context kind-workload-security-lab \
   get pods -o wide
 ```
 
-Nếu Pod ở `Pending`, `ContainerCreating` hoặc `CreateContainerConfigError`, **dừng bước validation**; đọc `describe pod` và Events trước khi thay đổi spec.
+If the Pod stays in `Pending`, `ContainerCreating`, or `CreateContainerConfigError`, **stop validation**; inspect `describe pod` and Events before changing the spec.
 
-### 13.7. Quan sát UID/GID, groups và hoạt động ứng dụng
+### 13.7. Observe UID/GID, Groups, and Application Behavior
 
 ```bash
 kubectl --context kind-workload-security-lab \
@@ -1299,18 +1299,18 @@ kubectl --context kind-workload-security-lab \
   exec hardened-probe -c inspector -- cat /tmp/marker.txt
 ```
 
-Kỳ vọng:
+Expected results:
 
-- UID là 10001, primary GID 10001.
-- Process có thể mang group 20001 tùy volume/group handling tương ứng.
-- Tệp `/tmp/marker.txt` chứa `lab-ok`.
-- Không cần UID 0/privileged để ghi vào đúng thư mục volume tạm.
+- UID is 10001, primary GID is 10001.
+- The process may include group 20001 depending on volume/group handling.
+- `/tmp/marker.txt` contains `lab-ok`.
+- Neither UID 0 nor `privileged` is needed to write into the dedicated temporary volume.
 
-**Phần nhóm bổ sung có thể khác giữa images/runtime**; đừng dùng việc xuất hiện thêm group làm bằng chứng dữ liệu đã bị lộ, cần xem behavior merge group thực. Đối với bài tập này, chỉ xác minh các giá trị mà manifest đã yêu cầu và hiểu bất kỳ khác biệt nào.
+**Supplemental groups can differ across images and runtimes**; do not treat extra groups as evidence of a data leak—inspect actual group merge behavior. For this exercise, verify the values requested by the manifest and understand any differences.
 
-### 13.8. Kiểm tra NoNewPrivs, CapEff và seccomp bằng /proc
+### 13.8. Inspect NoNewPrivs, CapEff, and Seccomp via /proc
 
-Trên Linux và image có `grep`:
+On Linux with an image containing `grep`:
 
 ```bash
 kubectl --context kind-workload-security-lab \
@@ -1319,19 +1319,19 @@ kubectl --context kind-workload-security-lab \
   sh -c 'grep -E "^(Uid|Gid|Groups|NoNewPrivs|CapEff|Seccomp):" /proc/1/status'
 ```
 
-Các trường có thể quan sát:
+Fields to observe:
 
-- `Uid`/`Gid`: danh tính process.
-- `Groups`: group membership theo kernel.
-- `NoNewPrivs`: 1 khi cơ chế no_new_privs đang được áp.
-- `CapEff`: effective capability bitmask; với drop ALL thường mong muốn không có effective caps.
-- `Seccomp`: trạng thái seccomp mode; giá trị filter thường biểu diễn bằng 2.
+- `Uid`/`Gid`: process identity.
+- `Groups`: kernel group membership.
+- `NoNewPrivs`: 1 when `no_new_privs` is active.
+- `CapEff`: effective capability bitmask; with `drop ALL`, expect no effective capabilities.
+- `Seccomp`: seccomp mode status; filter mode is typically represented as 2.
 
-**Giới hạn bằng chứng:** `Seccomp=2` không tiết lộ tên/profile cụ thể của bộ lọc; `CapEff` là bitmask phải giải mã nếu đánh giá sâu, không khẳng định mọi capabilities đã bị drop chỉ vì một grep nếu runtime không như dự kiến. Nếu runtime/OS không expose các trường, đọc Node/CRI information thay vì coi mẫu sai.
+**Evidence limitations:** `Seccomp=2` does not reveal the exact filter rules or profile name; `CapEff` is a bitmask that must be decoded for deep review, and a single grep does not prove all capabilities are dropped if the runtime behaves unexpectedly. If the runtime/OS does not expose these fields, inspect Node/CRI details rather than assuming the template failed.
 
-### 13.9. Quan sát root filesystem read-only
+### 13.9. Observe the Read-Only Root Filesystem
 
-Chỉ trong Pod lab:
+Only inside the lab Pod:
 
 ```bash
 kubectl --context kind-workload-security-lab \
@@ -1345,11 +1345,11 @@ kubectl --context kind-workload-security-lab \
   sh -c 'touch /tmp/lab-should-succeed && echo TMP_WRITE_OK'
 ```
 
-Kỳ vọng: không tạo tệp ở `/etc`, tạo tệp ở `/tmp` được. Nhưng **lỗi `/etc` có thể xuất phát từ UID permission**, không đủ chứng minh rootfs read-only nếu chỉ nhìn exit code; phải đối chiếu PodSpec/CRI mount metadata.
+Expected behavior: creating a file in `/etc` fails, while creating a file in `/tmp` succeeds. However, **failure in `/etc` can also result from UID permissions**, so exit code alone does not prove a read-only rootfs; cross-check the PodSpec and CRI mount metadata.
 
-Không lặp phép thử trên một container dữ liệu production vì thư mục có thể được mount khác hoàn toàn.
+Do not repeat this test on a production data container, where directories may be mounted very differently.
 
-### 13.10. Kiểm tra securityContext từ API object
+### 13.10. Inspect securityContext from the API Object
 
 ```bash
 kubectl --context kind-workload-security-lab \
@@ -1367,13 +1367,13 @@ kubectl --context kind-workload-security-lab \
   describe pod hardened-probe
 ```
 
-Đọc cả **cấp Pod và container**, rồi đối chiếu với `/proc/1/status`, nhóm và writable mounts. Đó là bước phân biệt **desired state trong API** và **behavior trong container**.
+Inspect both **Pod and container levels**, then compare against `/proc/1/status`, groups, and writable mounts. This distinguishes **desired state in the API** from **runtime state inside the container**.
 
-### 13.11. Negative test: PSA từ chối một Pod dùng UID root
+### 13.11. Negative Test: PSA Rejects a Pod Running as Root UID
 
-Chúng ta **không cần chạy thật một container privileged** để chứng minh PSA Restricted. Chỉ cần một manifest không tuân non-root/no-escalation, được gửi dưới dạng **server dry-run**.
+We **do not need to run an actual privileged container** to verify PSA Restricted. Submitting a manifest violating non-root/no-escalation using **server dry-run** is sufficient.
 
-Lưu file local `insecure-pod-dryrun.yaml`:
+Save local file `insecure-pod-dryrun.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1393,9 +1393,9 @@ spec:
         allowPrivilegeEscalation: true
 ```
 
-Manifest này **cố ý thiếu** yêu cầu Restricted, không có seccomp RuntimeDefault hoặc drop ALL và cho chạy root. **Không dùng `kubectl apply` thường với manifest này.**
+This manifest **intentionally omits** Restricted requirements, lacks `RuntimeDefault` seccomp or `drop ALL`, and allows running as root. **Do not run a regular `kubectl apply` on this manifest.**
 
-Chỉ thực hiện:
+Run only:
 
 ```bash
 kubectl --context kind-workload-security-lab \
@@ -1404,11 +1404,11 @@ kubectl --context kind-workload-security-lab \
   -f insecure-pod-dryrun.yaml -o name
 ```
 
-Kết quả kỳ vọng khi PSA Restricted đang enforce: API trả lỗi từ chối, có thể liệt kê các điều kiện như must run as non-root, privilege escalation, capabilities, seccomp. **Lỗi exit code khác 0 là kỳ vọng của negative test**, không phải lỗi của positive manifest.
+Expected result when PSA Restricted is enforcing: the API rejects the request, listing violations such as must run as non-root, privilege escalation, capabilities, and seccomp. **A non-zero exit code is the expected outcome of the negative test**, not a defect in the positive manifest.
 
-Nếu API server chấp nhận dry-run dù namespace đã có label, hãy kiểm tra PSA đã được bật trong cluster chưa, label/namespace có đúng không, các exemptions của admin và cluster version. Không khẳng định đã kiểm soát chính sách khi chưa có bằng chứng admission thực.
+If the API server accepts the dry-run despite the namespace label, check whether PSA is enabled in the cluster, verify the label and namespace, check admin exemptions, and verify the cluster version. Never claim policy enforcement without real admission evidence.
 
-### 13.12. Kiểm tra negative test không tạo Pod
+### 13.12. Verify the Negative Test Did Not Create a Pod
 
 ```bash
 kubectl --context kind-workload-security-lab \
@@ -1416,11 +1416,11 @@ kubectl --context kind-workload-security-lab \
   get pod insecure-probe
 ```
 
-Nếu API báo NotFound, điều đó tương thích với phép thử **dry-run không tạo Pod**. Nhưng NotFound một mình không chứng minh PSA đã deny; nó cũng xảy ra khi dry-run được admission chấp nhận nhưng không persist. Cần **kết hợp output từ lệnh dry-run** để kết luận.
+Receiving `NotFound` aligns with **dry-run not creating a Pod**. However, `NotFound` alone does not prove PSA denied it; it also occurs when a dry-run is accepted by admission without being persisted. Combine this with the **output from the dry-run command** to draw a conclusion.
 
-### 13.13. Bài thử kế thừa/override không cần tạo Pod mới
+### 13.13. Inheritance/Override Exercise Without Creating a New Pod
 
-Mẫu YAML cần đọc:
+Review the following YAML snippet:
 
 ```yaml
 spec:
@@ -1440,34 +1440,34 @@ spec:
         allowPrivilegeEscalation: false
 ```
 
-Hãy tự giải:
+Work through it yourself:
 
-- `main` có UID/GID 10001.
-- `sidecar` có UID/GID 10002.
-- Cả hai dùng `runAsNonRoot: true` nếu không ghi đè.
-- `fsGroup: 20001` thuộc Pod.
-- Mỗi container cần khai báo riêng các trường chỉ có container scope như `capabilities` và `readOnlyRootFilesystem`; mẫu trích trên cố ý chưa đủ một Pod Restricted hoàn chỉnh.
+- `main` gets UID/GID 10001.
+- `sidecar` gets UID/GID 10002.
+- Both use `runAsNonRoot: true` unless overridden.
+- `fsGroup: 20001` belongs to the Pod.
+- Each container must explicitly declare container-scoped fields like `capabilities` and `readOnlyRootFilesystem`; the excerpt above intentionally omits them and is not a complete Restricted Pod.
 
-**Không cần dùng một container root để chứng minh precedence.** Hai non-root UIDs khác nhau đã đủ làm rõ quy tắc.
+**You do not need a root container to demonstrate precedence.** Two different non-root UIDs are enough to illustrate the rule.
 
-### 13.14. Bảng kết quả mong muốn
+### 13.14. Expected Results Summary
 
-| Bước | Thao tác | Bằng chứng cần có | Không được suy |
+| Step | Action | Required Evidence | Do Not Infer |
 |---|---|---|---|
-| Namespace | PSA labels Restricted | Labels xuất hiện trên namespace | PSA chắc chắn đang enforce nếu chưa test |
-| Positive dry-run | `hardened-pod.yaml` | API admission chấp nhận | Container sẽ startup thành công |
-| Positive Pod | Apply + wait Ready | Pod Ready trong cluster lab | Mọi image khác đều non-root-compatible |
-| Identity | `id` | UID 10001, GID 10001 | Mọi process đều bất biến UID |
-| Groups | `id -G`/`/proc/1/status` | Groups theo kernel | fsGroup luôn chown mọi CSI volume |
-| Privileges | CapEff, NoNewPrivs | Kernel indicators ở process | Không còn lỗ hổng kernel |
-| Seccomp | `Seccomp` field | Có filter nếu runtime áp | Filter chính xác giống nhau ở mọi Node |
-| Rootfs | Write fail ở /etc, /tmp success | Rootfs policy + writable volume | Filesystem bất kỳ đều read-only |
-| Negative dry-run | Manifest không tuân PSS | API deny khi PSA enforce | Manifest được chạy thật |
-| Cleanup | Delete đúng Pod/namespace/cluster lab | Không còn resource của bài | Không ảnh hưởng cluster khác |
+| Namespace | Restricted PSA labels | Labels appear on namespace | PSA is definitely enforcing without testing |
+| Positive dry-run | `hardened-pod.yaml` | API admission accepts | Container will definitely start cleanly |
+| Positive Pod | Apply + wait Ready | Pod Ready in lab cluster | Every other image is non-root-compatible |
+| Identity | `id` | UID 10001, GID 10001 | All processes have immutable UIDs |
+| Groups | `id -G`/`/proc/1/status` | Kernel groups observed | `fsGroup` always chowns every CSI volume |
+| Privileges | CapEff, NoNewPrivs | Process kernel indicators | Zero kernel vulnerabilities remain |
+| Seccomp | `Seccomp` field | Filter active if applied by runtime | Exact filter rules are identical across Nodes |
+| Rootfs | `/etc` write fail, `/tmp` success | Rootfs policy + writable volume | Arbitrary filesystems are read-only |
+| Negative dry-run | Non-PSS-compliant manifest | API denies when PSA enforces | Manifest was actually executed |
+| Cleanup | Delete lab Pod/namespace/cluster | No leftover lab resources | Other clusters are unaffected |
 
-### 13.15. Dọn dẹp theo phạm vi sở hữu
+### 13.15. Cleanup Scoped to Ownership
 
-Chỉ trên cluster kind **do bạn tạo riêng**:
+Only on the kind cluster **you created for yourself**:
 
 ```bash
 kubectl --context kind-workload-security-lab \
@@ -1482,120 +1482,120 @@ kubectl --context kind-workload-security-lab \
   delete -f hardened-pod.yaml
 ```
 
-Không xóa `insecure-pod-dryrun.yaml` khỏi cluster vì nó **chưa hề được tạo**. Nếu một tài nguyên trùng tên do người khác sở hữu, dừng cleanup và xác định owner.
+Do not attempt to delete `insecure-pod-dryrun.yaml` from the cluster because it **was never created**. If any resource with a matching name belongs to someone else, stop cleanup and verify ownership.
 
-Khi chắc chắn namespace không có tài nguyên ngoài bài và thuộc bạn:
+Once certain the namespace belongs to you and holds no external resources:
 
 ```bash
 kubectl --context kind-workload-security-lab \
   delete namespace workload-security-lab
 ```
 
-Nếu cluster kind hoàn toàn disposable do chính bạn tạo:
+If the kind cluster is entirely disposable and created by you:
 
 ```bash
 kind delete cluster --name workload-security-lab
 ```
 
-**Lệnh cuối xóa toàn bộ kind cluster**, không chỉ Pod. Không xóa nếu cluster chứa bài lab/dữ liệu người khác hoặc còn được dùng cho công việc khác. Không chạy thao tác dọn này trên production.
+**The final command deletes the entire kind cluster**, not just the Pod. Do not run it if the cluster contains other people's labs, data, or ongoing work. Never run these cleanup commands on production.
 
-### 13.16. Những điều lab chưa chứng minh
+### 13.16. What This Lab Does Not Prove
 
-Lab **không** kiểm thử:
+This lab **does not** test:
 
-- Tất cả hệ điều hành/architectures/CRI runtimes.
-- AppArmor Localhost/SELinux policy và Node kernel audit.
-- CSI/NFS/PVC ownership khi áp fsGroup.
-- User namespaces và supplementalGroupsPolicy Strict.
-- ServiceAccount RBAC, Secret access, egress firewall và image vulnerabilities.
-- Database app có chạy được non-root không.
-- Ảnh hưởng throughput/latency khi seccomp hoặc read-only filesystem.
-- Namespace Restricted của production có admission exemptions hay policy khác không.
+- All operating systems, architectures, or CRI runtimes.
+- AppArmor Localhost/SELinux policies and Node kernel auditing.
+- CSI/NFS/PVC ownership behavior when applying `fsGroup`.
+- User namespaces and `supplementalGroupsPolicy: Strict`.
+- ServiceAccount RBAC, Secret access, egress firewalls, or image vulnerabilities.
+- Whether database apps can run as non-root.
+- Throughput/latency impact from seccomp or read-only filesystems.
+- Whether production Restricted namespaces have admission exemptions or custom policies.
 
-Kết quả cần ghi là **một Pod lab phù hợp cấu hình đã chạy và một manifest không tuân policy bị deny ở API theo điều kiện kiểm chứng**, không suy rộng thành “cluster đã được bảo mật toàn diện”.
+Record the result as **a compliant lab Pod ran and a non-compliant manifest was denied at the API under the verified test conditions**, without extrapolating that "the cluster is fully secured."
 
-## 14. Tích hợp securityContext với ServiceAccount, RBAC và NetworkPolicy
+## 14. Integrating securityContext with ServiceAccount, RBAC, and NetworkPolicy
 
-### 14.1. Process non-root không thay danh tính Kubernetes API
+### 14.1. A Non-Root Process Does Not Change Kubernetes API Identity
 
-Một Pod chạy UID 10001 có thể vẫn có ServiceAccount token được mount và RBAC cho phép đọc Secrets hoặc sửa Deployments nếu role quá rộng. **UID Linux không phải Kubernetes API identity**.
+A Pod running as UID 10001 can still have a mounted ServiceAccount token and overly broad RBAC permissions to read Secrets or modify Deployments. **A Linux UID is not a Kubernetes API identity.**
 
-Nếu ứng dụng không cần gọi Kubernetes API:
+If the application does not need to call the Kubernetes API:
 
 ```yaml
 spec:
   automountServiceAccountToken: false
 ```
 
-Nếu ứng dụng cần gọi API, dùng **ServiceAccount riêng với RBAC tối thiểu**, token audience/expiration phù hợp và audit. Đừng chuyển sang `default` ServiceAccount có quyền cao chỉ để app hoạt động.
+If it does need API access, use a **dedicated ServiceAccount with least-privilege RBAC**, appropriate token audience/expiration, and auditing. Never switch to a high-privilege `default` ServiceAccount just to get an app working.
 
-### 14.2. Container được drop caps vẫn có thể gửi request ra mạng
+### 14.2. A Container with Dropped Capabilities Can Still Make Network Requests
 
-`capabilities.drop ALL` không tự chặn HTTP egress. Khi cần cô lập backend/internal service, dùng:
+`capabilities.drop ALL` does not block HTTP egress. To isolate backend or internal services, use:
 
-- NetworkPolicy ingress/egress với CNI có enforcement thật.
-- API Gateway/service mesh authorization/TLS/mTLS khi phù hợp.
-- Cloud firewall/security group/equivalent network layer.
-- Application authn/authz và rate limits.
+- Ingress/egress `NetworkPolicy` with a CNI that actually enforces it.
+- API Gateway or service mesh authorization and TLS/mTLS where appropriate.
+- Cloud firewalls, security groups, or equivalent network layers.
+- Application authentication, authorization, and rate limiting.
 
-**Không mô tả securityContext là firewall**. Container non-root vẫn có thể gửi outbound TCP thông thường nếu mạng cho phép.
+**Do not describe `securityContext` as a firewall.** A non-root container can still initiate normal outbound TCP connections if networking allows it.
 
-### 14.3. Một Pod với Secret mount có thể đọc được Secret
+### 14.3. A Pod with a Mounted Secret Can Still Read That Secret
 
-Nếu Pod được cấp Secret volume/environment, app với UID non-root vẫn có thể đọc nội dung nếu mount/file mode/permissions cho phép. Đặt read-only root filesystem không ngăn việc **đọc Secret**.
+If a Pod receives a Secret volume or environment variable, a non-root app can still read its contents if mount/file permissions permit. Setting a read-only root filesystem does not prevent **reading mounted Secrets**.
 
-Vì vậy:
+Therefore:
 
-- Chỉ mount Secret cần cho container cụ thể, tránh mount rộng sang sidecars.
-- Không ghi Secret ra logs/debug dump.
-- Kiểm soát ServiceAccount RBAC và Secret readers.
-- Rotate/expire credentials và dùng external secret management khi phù hợp.
-- Xem xét dữ liệu trong crash dump, writable tmp và backup.
+- Mount Secrets only in the specific containers that need them, avoiding broad exposure to sidecars.
+- Never log Secrets or include them in debug dumps.
+- Restrict ServiceAccount RBAC and Secret readers.
+- Rotate/expire credentials and use external secret management when appropriate.
+- Inspect crash dumps, writable tmp directories, and backups for leaked data.
 
-### 14.4. Privileged/hostPath là ngoại lệ ở lớp khác
+### 14.4. privileged and hostPath Belong to a Different Layer
 
-Một Pod `privileged: false` nhưng được phép mount hostPath nhạy cảm có thể vẫn đọc/ghi vào Node theo quyền được cấp. Ngược lại Pod không có hostPath nhưng chạy privileged có thể tiếp cận tài nguyên runtime/kernel rất rộng.
+A Pod with `privileged: false` that is allowed to mount a sensitive `hostPath` can still read or write to the Node within its granted permissions. Conversely, a Pod without `hostPath` running `privileged` can access extensive runtime and kernel resources.
 
-Thiết kế phòng vệ cần **cả hai**: tránh privileged/capabilities nguy hiểm **và** cấm hostPath/host namespaces không cần thiết qua PSA/ValidatingAdmissionPolicy.
+Defense in depth requires **both**: avoiding `privileged` and dangerous capabilities **and** blocking unnecessary `hostPath` and host namespaces via PSA or ValidatingAdmissionPolicy.
 
-### 14.5. Ưu tiên nguồn cấu hình và audit
+### 14.5. Configuration Precedence and Auditing
 
-SecurityContext của một workload có thể xuất hiện từ:
+A workload's `securityContext` can originate from:
 
-1. Manifest Helm/Kustomize/GitOps.
-2. Deployment/StatefulSet/Job Pod template.
-3. Mutating admission webhook hoặc sidecar injection.
-4. Runtime/kubelet defaulting khi trường không được khai báo.
+1. Helm/Kustomize/GitOps manifests.
+2. Deployment/StatefulSet/Job Pod templates.
+3. Mutating admission webhooks or sidecar injection.
+4. Runtime/kubelet defaults when fields are omitted.
 
-Khi kiểm tra drift:
+When checking for drift:
 
-- Xem source of truth.
-- Đọc Pod object thực tế sau admission.
-- Kiểm chứng runtime process/mounts khi được phép.
-- Xác định owner của defaults và exception.
+- Inspect the source of truth.
+- Read the actual Pod object after admission.
+- Verify runtime processes and mounts where permitted.
+- Identify the owner of defaults and exceptions.
 
-Nếu chỉnh tay Pod/Deployment mà GitOps controller điều hòa lại, thay đổi có thể bị đảo ngược. **Đưa hardening vào quy trình build/deploy** thay vì vá ngẫu hứng trong production.
+If you manually patch a Pod or Deployment while a GitOps controller reconciles it, your change may be reverted. **Build hardening into the build/deploy pipeline** rather than making ad-hoc edits in production.
 
-## 15. Troubleshooting: từ lỗi admission đến lỗi runtime
+## 15. Troubleshooting: From Admission Errors to Runtime Failures
 
-### 15.1. Xác định lớp thất bại trước khi sửa YAML
+### 15.1. Identify the Failing Layer Before Editing YAML
 
-Một Pod hardening lỗi có thể đến từ:
+A hardened Pod failure can occur at several points:
 
 ```mermaid
 flowchart TD
-    A["Workload không khởi động<br/>hoặc không truy cập được dữ liệu"] --> B{"API server đã chấp nhận<br/>Pod creation?"}
-    B -->|"Không"| C["PSA/validating admission,<br/>schema/API version, RBAC"]
-    B -->|"Có"| D{"Pod đã được schedule<br/>và container được tạo?"}
-    D -->|"Không"| E["Scheduler, image pull, volumes,<br/>RunAsNonRoot, seccomp/AppArmor availability"]
-    D -->|"Có"| F{"Container chạy nhưng<br/>app báo lỗi?"}
-    F -->|"Có"| G["UID/GID/volume permissions,<br/>rootfs read-only, caps, LSM, syscalls"]
-    F -->|"Không"| H["Kiểm tra security context thực,<br/>SLO và chính sách least privilege"]
+    A["Workload fails to start<br/>or cannot access data"] --> B{"Did API server accept<br/>Pod creation?"}
+    B -->|"No"| C["PSA/validating admission,<br/>schema/API version, RBAC"]
+    B -->|"Yes"| D{"Was Pod scheduled<br/>and container created?"}
+    D -->|"No"| E["Scheduler, image pull, volumes,<br/>RunAsNonRoot, seccomp/AppArmor availability"]
+    D -->|"Yes"| F{"Container runs, but<br/>app reports errors?"}
+    F -->|"Yes"| G["UID/GID/volume permissions,<br/>read-only rootfs, caps, LSM, syscalls"]
+    F -->|"No"| H["Verify actual security context,<br/>SLOs, and least-privilege policy"]
 ```
 
-**Thứ tự này quan trọng:** PSA từ chối Pod không thể được “sửa” bằng lệnh `chmod` bên trong container chưa tồn tại; mount PVC permission lỗi không thể được giải bằng cách thay `spec.containers[].securityContext.seccompProfile` nếu không có bằng chứng.
+**This order matters:** a Pod rejected by PSA cannot be "fixed" with `chmod` inside a container that does not exist; a PVC permission error cannot be solved by guessing changes to `spec.containers[].securityContext.seccompProfile` without evidence.
 
-### 15.2. Lệnh chẩn đoán cơ bản, chỉ đọc
+### 15.2. Basic Read-Only Diagnostic Commands
 
 ```bash
 kubectl config get-contexts
@@ -1613,11 +1613,11 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get pod <POD_NAME> -o yaml
 ```
 
-Lưu lại API error/admission message khi `apply` thất bại, vì khi đó Pod **có thể chưa tồn tại** nên `describe pod` sẽ báo NotFound. Không tự tạo Pod root/privileged trên production để “reproduce” vấn đề.
+Save the API error or admission message when `apply` fails, because the Pod **may not have been created yet**, causing `describe pod` to return `NotFound`. Never create a root/privileged Pod in production to "reproduce" an issue.
 
-### 15.3. Phân biệt PodSpec và effective runtime
+### 15.3. Distinguishing PodSpec from Effective Runtime State
 
-Khi đã Running:
+Once Running:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -1636,11 +1636,11 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   exec <POD_NAME> -c <CONTAINER_NAME> -- id
 ```
 
-Lệnh `kubectl exec` có thể không được phép bởi RBAC hoặc image không có shell/tools. Đừng bật quyền exec rộng trong namespace production chỉ để chạy `id`; có thể dùng startup logs hoặc metrics thông qua quy trình được phê duyệt.
+`kubectl exec` may be disallowed by RBAC, or the image may lack a shell/tools. Do not grant broad exec permissions in production namespaces solely to run `id`; rely on startup logs or metrics through approved workflows.
 
-### 15.4. API từ chối vì Pod Security Restricted
+### 15.4. API Rejection Due to Pod Security Restricted
 
-Thông báo có thể liệt kê:
+The message may list:
 
 ```text
 violates PodSecurity "restricted:latest":
@@ -1650,207 +1650,207 @@ violates PodSecurity "restricted:latest":
   seccompProfile
 ```
 
-Đây chỉ là **mẫu định hướng**, wording thay đổi theo policy version và spec cụ thể. Cách xử lý:
+This is an **illustrative example**; exact wording varies with policy version and spec. How to handle it:
 
-1. Xác minh namespace labels và policy version.
-2. Đọc exact violated fields trong API response.
-3. Kiểm tra **tất cả containers/initContainers/ephemeralContainers** và Pod defaults.
-4. Sửa manifest trong source control; không chỉ sửa Pod sống.
-5. Dùng `--dry-run=server` kiểm tra admission rồi rollout canary.
+1. Verify namespace labels and policy version.
+2. Read the exact violated fields in the API response.
+3. Inspect **all `containers`, `initContainers`, and `ephemeralContainers`**, plus Pod defaults.
+4. Fix the manifest in source control, not just on a live Pod.
+5. Re-validate using `--dry-run=server`, then roll out to canary.
 
-**Không đổi cả namespace sang `privileged`** để đưa một app vào chạy; đó là làm yếu hàng rào cho toàn bộ workloads trong namespace.
+**Never switch an entire namespace to `privileged`** to get one failing app running; doing so lowers the guardrail for every workload in that namespace.
 
-### 15.5. Admission từ chối do schema/field không được hỗ trợ
+### 15.5. Admission Rejection Due to Unsupported Schema/Field
 
-Ví dụ:
+Examples:
 
 ```text
 unknown field "supplementalGroupsPolicy"
 unknown field "appArmorProfile"
 ```
 
-hoặc trường bị policy cấm. Có thể API server chưa hỗ trợ feature đó hoặc strict validation phát hiện field sai cấp/không hợp lệ. Kiểm tra:
+or a field blocked by policy. The API server may not support that feature yet, or strict validation detected a misplaced or invalid field. Check:
 
-- Kubernetes API server version, Node versions.
-- Feature gate/support matrix nếu field mới.
-- Pod-level vs container-level field placement.
-- Cú pháp YAML/indentation.
-- Cluster admission policies ngoài PSA.
+- Kubernetes API server and Node versions.
+- Feature gate/support matrix for newer fields.
+- Pod-level vs. container-level field placement.
+- YAML syntax and indentation.
+- Cluster admission policies beyond PSA.
 
-**Không chuyển trường sang cấp khác theo phỏng đoán.** Nếu một field không có trong API của cluster, chọn bản manifest tương thích hoặc nâng nền tảng theo change plan được phê duyệt.
+**Do not move fields between levels by guessing.** If a field is absent in your cluster's API, use a compatible manifest or plan a platform upgrade via change management.
 
-### 15.6. Pod không tạo container vì image chạy root
+### 15.6. Pod Fails to Create Container Because Image Runs as Root
 
-Dấu hiệu thường gặp:
+Common symptoms:
 
 ```text
 CreateContainerConfigError
 container has runAsNonRoot and image will run as root
 ```
 
-Đọc `kubectl describe pod`, image USER và UID thực. Phương án:
+Check `kubectl describe pod`, image `USER`, and actual UID. Options:
 
-1. Chọn image/app version hỗ trợ non-root theo tài liệu.
-2. Dùng `runAsUser`/`runAsGroup` phù hợp; bảo đảm entrypoint và data dirs accessible.
-3. Build image chuyên dụng với non-root USER nếu cần.
-4. Chạy integration test và readiness.
+1. Select a documented non-root-capable image/app version.
+2. Set an appropriate `runAsUser`/`runAsGroup`, ensuring entrypoints and data directories are accessible.
+3. Build a dedicated image with a non-root `USER` if needed.
+4. Run integration and readiness tests.
 
-Không tự chuyển `runAsNonRoot: false` hoặc `runAsUser: 0` để đẩy production đi tiếp nếu đang áp Restricted.
+Do not flip `runAsNonRoot: false` or `runAsUser: 0` to push production forward when Restricted is enforced.
 
-### 15.7. Image có USER dạng tên, kubelet không xác minh được
+### 15.7. Image Has a Named USER That Kubelet Cannot Verify
 
-Một số image khai báo:
+Some images declare:
 
 ```dockerfile
 USER appuser
 ```
 
-Kubelet có thể không xác định được UID số từ metadata ở bước kiểm tra `runAsNonRoot` trong một số trường hợp. Lỗi không tự chứng minh `appuser` tương ứng root; có thể chỉ thiếu thông tin xác minh.
+Kubelet may be unable to resolve a numeric UID from image metadata during the `runAsNonRoot` check in some setups. This error does not prove `appuser` is root; it may simply lack numeric verification metadata.
 
-Phương án hợp lệ: xác định UID/GID của account trong image, set `runAsUser: <APP_UID>`/`runAsGroup: <APP_GID>` là số non-zero **được ứng dụng hỗ trợ**; không thay UID bừa gây lỗi filesystem.
+Valid fix: identify the account's numeric UID/GID in the trusted image and set `runAsUser: <APP_UID>` / `runAsGroup: <APP_GID>` to non-zero values **supported by the app**; avoid picking arbitrary UIDs that break filesystem access.
 
-### 15.8. Process non-root bị chặn ghi PVC
+### 15.8. Non-Root Process Blocked from Writing to PVC
 
-Quan sát:
+Observed error:
 
 ```text
 EACCES: permission denied, open '/data/file.db'
 ```
 
-Cần phân biệt:
+Determine:
 
-- `/data` có được mount từ đúng PVC không?
-- PVC/mount đang read-only?
-- App UID/GID/groups có phù hợp owner/mode/ACL trên data directory?
-- CSI có hỗ trợ fsGroup, mount options và ownership adjustment?
-- SELinux/AppArmor có deny?
-- Một Pod/Job khác đang giữ file hoặc volume bị mount lỗi?
+- Is `/data` mounted from the intended PVC?
+- Is the PVC or mount read-only?
+- Do the app's UID/GID/groups match the directory's owner/mode/ACLs?
+- Does the CSI driver support `fsGroup`, mount options, and ownership adjustment?
+- Are SELinux or AppArmor denying access?
+- Is another Pod/Job holding the file or did the volume fail to mount properly?
 
-**Không dùng `chmod -R 777 /data` hoặc `chown -R` trên production volume nếu chưa có backup/review**. Thao tác đệ quy có thể rất chậm hoặc gây mất kiểm soát quyền truy cập.
+**Never run `chmod -R 777 /data` or `chown -R` on a production volume without backups and review.** Recursive changes can be very slow and undermine access control.
 
-### 15.9. Root filesystem read-only làm ứng dụng không khởi động
+### 15.9. Read-Only Root Filesystem Prevents App Startup
 
-Ví dụ:
+Example:
 
 ```text
 mkdir /var/cache/app: read-only file system
 ```
 
-Đây có thể là lỗi **app cố ghi sai vị trí** sau khi bật `readOnlyRootFilesystem: true`. Giải pháp:
+This indicates **the app attempted to write to a disallowed location** after enabling `readOnlyRootFilesystem: true`. Fix:
 
-1. Xác định mọi đường writable bắt buộc qua logs/strace hợp lệ trên staging hoặc tài liệu vendor.
-2. Chuyển cache/tmp sang `emptyDir`/PVC đúng nhu cầu.
-3. Sửa app config chỉ vào path được phép.
-4. Xác định owner/UID/GID cho path mới.
-5. Test restart/rollout và không ghi dữ liệu quan trọng vào ephemeral volume.
+1. Identify all required writable paths via logs, approved staging `strace`, or vendor documentation.
+2. Move caches/temp files to an `emptyDir` or PVC as appropriate.
+3. Point app configuration solely to permitted paths.
+4. Confirm owner/UID/GID on the new paths.
+5. Test restarts/rollouts and never store critical data in ephemeral volumes.
 
-Không tắt rootfs read-only cho toàn bộ workload nếu chỉ thiếu một mount `/tmp`.
+Do not disable read-only rootfs for the entire workload simply because a `/tmp` mount is missing.
 
-### 15.10. “Operation not permitted” sau drop ALL
+### 15.10. "Operation not permitted" After Dropping ALL
 
-Một tool cũ gọi `chown`, `setuid` hoặc thay network config và thất bại. Cần:
+A legacy tool attempts `chown`, `setuid`, or network reconfiguration and fails. Steps:
 
-- Xác định syscall/thao tác cụ thể và capability thiếu.
-- Đánh giá có cần thay đổi ownership tại build/provisioning thay vì runtime không.
-- Đánh giá có thể dùng port 8080 thay vì NET_BIND_SERVICE không.
-- Chỉ add capability nhỏ nhất nếu được vendor và security review.
-- Không add SYS_ADMIN/NET_ADMIN theo thói quen.
+- Identify the exact syscall/operation and missing capability.
+- Evaluate whether ownership can be set during image build or provisioning instead of at runtime.
+- Evaluate using port 8080 instead of `NET_BIND_SERVICE`.
+- Add only the minimal capability if approved by vendor guidance and security review.
+- Never add `SYS_ADMIN` or `NET_ADMIN` out of habit.
 
-**Một số thao tác không được cho phép bởi cả seccomp/LSM**, nên add capability cũng chưa chắc giải quyết. Không tối ưu bằng cách nới tất cả policy cùng lúc.
+**Some operations are also blocked by seccomp or LSM**, so adding a capability may not even resolve the failure. Never relax all policies simultaneously.
 
-### 15.11. Seccomp/AppArmor/SELinux deny khi app khởi động
+### 15.11. Seccomp/AppArmor/SELinux Denials at App Startup
 
-Dấu hiệu:
+Symptoms:
 
-- Container không khởi động do thiếu Localhost profile trên Node.
-- Runtime từ chối một syscall.
-- App đọc file bị MAC policy cấm dù Unix mode cho phép.
+- Container fails to start because a `Localhost` profile is missing on the Node.
+- Runtime denies a syscall.
+- App reads a file blocked by MAC policy even though Unix permissions allow it.
 
-Hướng xử lý: kiểm tra Node/runtime support và logs của chính profile, xác minh Pod được schedule lên node pool nào, đối chiếu chính sách đang áp, thử canary trên staging. **Không tắt LSM/RuntimeDefault toàn cluster** để sửa một image.
+Remediation: inspect Node/runtime support and profile logs, verify which node pool the Pod is scheduled to, check the enforced policy, and test a canary in staging. **Never disable LSMs or `RuntimeDefault` cluster-wide** to fix one image.
 
-### 15.12. fsGroup làm Pod start chậm
+### 15.12. fsGroup Causes Slow Pod Startup
 
-Một PVC có nhiều triệu files, khi start Pod, kubelet/driver xử lý ownership quá lâu. Xem:
+When a PVC holds millions of files, kubelet/driver ownership updates on Pod start can take a long time. Check:
 
-- Volume type và CSI fsGroup support.
-- Có recursive ownership changes không?
-- Có thể dùng `fsGroupChangePolicy: OnRootMismatch` theo driver không?
-- Có thể chuẩn bị ownership ở volume provisioning time không?
-- Mỗi restart có thực sự cần chown không?
+- Volume type and CSI `fsGroup` support.
+- Whether recursive ownership changes are occurring.
+- Whether `fsGroupChangePolicy: OnRootMismatch` can be used with that driver.
+- Whether ownership can be set at volume provisioning time.
+- Whether chown is genuinely needed on every restart.
 
-Không chạy `chown -R` trong initContainer lặp lại mỗi restart nếu không có kế hoạch về thời gian/capacity; có thể làm downtime nặng hơn.
+Avoid running `chown -R` repeatedly in an `initContainer` on every restart without planning for time and capacity; this can worsen downtime.
 
-### 15.13. Pod Running nhưng vẫn có nhóm root
+### 15.13. Pod Running While Still Carrying Group Root
 
-Process:
+Process output:
 
 ```text
 uid=10001 gid=0 groups=0,20001
 ```
 
-Điều này có thể xảy ra khi chỉ set `runAsUser`, thiếu `runAsGroup` hoặc groups merge theo image/runtime. Cần:
+This occurs when `runAsUser` is set without `runAsGroup`, or groups are merged by the image/runtime. Actions:
 
-1. Set primary non-root GID phù hợp.
-2. Xem `supplementalGroups`/`fsGroup` và nhóm từ image.
-3. Nếu cần, đánh giá `supplementalGroupsPolicy: Strict` chỉ trên phiên bản/Node hỗ trợ.
-4. Kiểm tra quyền dữ liệu mà GID 0 đang cho phép.
+1. Set an appropriate non-root primary GID.
+2. Review `supplementalGroups`, `fsGroup`, and image-defined groups.
+3. If needed, evaluate `supplementalGroupsPolicy: Strict` only on supported versions/Nodes.
+4. Audit any data permissions granted by GID 0.
 
-Đừng tuyên bố “đã non-root hoàn toàn” chỉ vì `id -u` trả 10001 trong khi các nhóm/phần quyền khác chưa được xét.
+Never claim a container is "fully non-root" solely because `id -u` returns 10001 without checking groups and remaining privileges.
 
-### 15.14. Nhiều containers khiến chính sách không đồng nhất
+### 15.14. Multiple Containers Cause Inconsistent Policy Compliance
 
-Một Deployment có app chính hardened, nhưng sidecar còn:
+A Deployment has a hardened main app container, while a sidecar retains:
 
 ```yaml
 securityContext:
   privileged: true
 ```
 
-Điều này vẫn là rủi ro **của toàn Pod**. Trong namespace Restricted, Pod creation có thể bị admission từ chối. Nếu sidecar được inject sau template validation, kiểm tra admission behavior và final PodSpec. Không gỡ PSA để giữ một sidecar version cũ chưa tương thích; yêu cầu vendor/platform cập nhật sidecar hoặc cung cấp exception có giới hạn và review.
+This remains a risk for the **entire Pod**. In a Restricted namespace, Pod creation may be rejected by admission. If the sidecar is injected after template validation, check admission behavior and the final PodSpec. Never remove PSA just to keep an incompatible legacy sidecar; require the vendor/platform to update the sidecar or approve a scoped, reviewed exception.
 
-### 15.15. Bảng triage nhanh
+### 15.15. Quick Triage Table
 
-| Triệu chứng | Lớp thường liên quan | Bước đầu |
+| Symptom | Typically Involved Layer | First Step |
 |---|---|---|
-| `kubectl apply` bị Forbidden do Restricted | PSA/admission | Đọc violated fields/namespace labels |
-| Unknown field trong manifest | API version/schema | Xem field placement/version |
-| `CreateContainerConfigError` vì runAsNonRoot | Image user/kubelet | Xem image USER và UID số |
-| `id -u` là 0 dù Pod muốn non-root | Override/mismatch | Xem final PodSpec và runtime |
-| `id -g` là 0 | runAsGroup/image defaults | Chỉ định GID phù hợp |
-| `permission denied` tại /data | UID/GID/fsGroup/ACL/CSI | Kiểm tra mount, owner, driver |
-| `read-only file system` tại /var/cache | rootfs read-only | Mount writable path nhỏ |
-| `Operation not permitted` | capabilities/seccomp/LSM | Xác định operation/syscall |
-| AppArmor Localhost profile not found | Node/LSM | Kiểm tra profile distribution |
-| SELinux AVC denied | SELinux labels | Dùng audit/Node logs theo quyền |
-| CPU request thấp nhưng app không Ready | Không nhất thiết securityContext | Xem resources/liveness/logs |
-| Sidecar không vào Restricted namespace | Sidecar securityContext | Review cả Pod final |
-| Sau đổi fsGroup Pod start rất chậm | Ownership recursion/CSI | Kiểm tra fsGroupChangePolicy/driver |
-| `Seccomp=2` nhưng app vẫn bị khai thác | Filter không phải bảo vệ toàn diện | Patch/vuln/image/other controls |
-| Namespace có warn Restricted nhưng root Pod vẫn chạy | Chỉ warn, không enforce | Kiểm tra enforce mode/exceptions |
-| Non-root vẫn đọc Secrets | Secret mount/RBAC | Giảm cấp phát Secret/token |
+| `kubectl apply` Forbidden due to Restricted | PSA/admission | Read violated fields and namespace labels |
+| Unknown field in manifest | API version/schema | Check field placement and version |
+| `CreateContainerConfigError` for `runAsNonRoot` | Image user/kubelet | Inspect image `USER` and numeric UID |
+| `id -u` is 0 despite Pod wanting non-root | Override/mismatch | Inspect final PodSpec and runtime |
+| `id -g` is 0 | `runAsGroup`/image defaults | Specify an appropriate GID |
+| `permission denied` at `/data` | UID/GID/fsGroup/ACL/CSI | Check mount, owner, and driver |
+| `read-only file system` at `/var/cache` | Read-only rootfs | Mount a small writable path |
+| `Operation not permitted` | Capabilities/seccomp/LSM | Identify the exact operation/syscall |
+| AppArmor `Localhost` profile not found | Node/LSM | Check profile distribution |
+| SELinux AVC denied | SELinux labels | Check audit/Node logs if authorized |
+| Low CPU request and app not Ready | Not necessarily securityContext | Check resources, liveness, logs |
+| Sidecar blocked from Restricted namespace | Sidecar securityContext | Review the entire final Pod |
+| Very slow Pod start after changing `fsGroup` | Ownership recursion/CSI | Check `fsGroupChangePolicy`/driver |
+| `Seccomp=2` yet app still exploited | Filter is not total protection | Patch vulnerabilities/image/other controls |
+| Namespace has `warn` Restricted yet root Pods run | Warn only, not enforcing | Check `enforce` mode and exemptions |
+| Non-root still reads Secrets | Secret mount/RBAC | Minimize Secret/token distribution |
 
-## 16. Runbook đưa workload cũ lên least privilege
+## 16. Runbook for Migrating Legacy Workloads to Least Privilege
 
-### 16.1. Bước 0: kiểm kê runtime và nghiệp vụ
+### 16.1. Step 0: Inventory Runtime and Business Requirements
 
-Trước khi sửa SecurityContext, xác minh:
+Before editing `securityContext`, verify:
 
-1. Image/entrypoint đang chạy UID/GID nào; có file owner nào trong image?
-2. App cần viết chính xác những đường dẫn nào? Có PVC, cache, log, temp?
-3. App có cần bind port nhỏ hơn 1024 hoặc thực hiện thao tác privileged không?
-4. Có initContainers, sidecars, service mesh injection hoặc CSI volume startup đặc thù không?
-5. Node OS, kernel, CRI, seccomp/AppArmor/SELinux support matrix ra sao?
-6. Namespace PSA enforce/warn/audit và policy version nào?
-7. Pod serviceAccountName, RBAC, Secret access, NetworkPolicies ra sao?
-8. Readiness, startup time, SLO và rollback strategy có đủ không?
-9. Workload có PDB/StatefulSet/Jobs/volume retention khiến rollout nhạy cảm không?
-10. Ai là owner ứng dụng, image, platform security và storage?
+1. Which UID/GID the image/entrypoint currently runs as, and file ownership inside the image.
+2. Exact paths the app needs to write: PVCs, caches, logs, temp files.
+3. Whether the app needs to bind ports below 1024 or perform privileged operations.
+4. Whether `initContainers`, sidecars, service mesh injection, or special CSI volume startup steps exist.
+5. Node OS, kernel, CRI, and seccomp/AppArmor/SELinux support matrix.
+6. Namespace PSA `enforce`/`warn`/`audit` modes and policy version.
+7. Pod `serviceAccountName`, RBAC, Secret access, and NetworkPolicies.
+8. Readiness, startup time, SLOs, and rollback strategy.
+9. Whether PDBs, StatefulSets, Jobs, or volume retention make rollouts sensitive.
+10. Owners of the application, image, platform security, and storage.
 
-**Không triển khai đồng thời tất cả hardening flags vào một database production chưa được kiểm tra**. Một lỗi permission/volume có thể khiến nhiều replicas không Ready và chặn autoscaling/maintenance.
+**Do not enable every hardening flag simultaneously on an untested production database.** A single permission or volume error can prevent multiple replicas from becoming Ready and block autoscaling or maintenance.
 
-### 16.2. Bước 1: xác định baseline theo lớp
+### 16.2. Step 1: Define the Layered Baseline
 
-Mục tiêu thường dùng cho Linux application workload:
+Typical target for a Linux application workload:
 
 ```yaml
 spec:
@@ -1870,38 +1870,38 @@ spec:
         readOnlyRootFilesystem: true
 ```
 
-Đây là **trích template**, không phải manifest hoàn chỉnh. App có thể cần UID khác, fsGroup, volume mounts và exception đã review. Mỗi trường phải có rationale; không chọn UID 10001 chỉ vì một ví dụ hướng dẫn.
+This is a **template excerpt**, not a complete manifest. The app may require a different UID, `fsGroup`, volume mounts, and reviewed exceptions. Every setting must have a rationale; never pick UID 10001 blindly just because a guide used it.
 
-### 16.3. Bước 2: chuẩn bị image phù hợp
+### 16.3. Step 2: Prepare a Compatible Image
 
-Thay vì bù quyền root ở runtime, ưu tiên:
+Rather than compensating with root at runtime, prefer:
 
-- Build image có non-root user/group ổn định.
-- Đặt ownership của thư mục trong image ngay khi build.
-- Không phụ thuộc process setuid/privileged helpers ở startup.
-- Cho app ghi vào các volume/path được cấu hình, không ghi lung tung vào rootfs.
-- Listen trên port non-privileged như 8080; dùng Kubernetes Service để expose port 80.
-- Chạy image với minimal dependencies, cập nhật vulnerability patches.
-- Kết hợp digest pinning/signature policy khi tổ chức có quy trình.
+- Building images with a stable non-root user and group.
+- Setting directory ownership inside the image at build time.
+- Eliminating reliance on setuid processes or privileged helpers at startup.
+- Writing only to configured volumes/paths rather than arbitrary rootfs directories.
+- Listening on an unprivileged port like 8080 and using a Kubernetes Service to expose port 80.
+- Shipping minimal dependencies and up-to-date vulnerability patches.
+- Using digest pinning and signature policies when supported by your organization.
 
-**Không làm thay đổi image runtime dữ liệu stateful một cách tùy tiện**; cần test data directory ownership, migrations và recovery trước rollout.
+**Never arbitrarily change the runtime image of stateful data workloads**; test data directory ownership, migrations, and recovery before rolling out.
 
-### 16.4. Bước 3: đánh giá volume/file ownership
+### 16.4. Step 3: Evaluate Volume and File Ownership
 
-Với PVC:
+For PVCs:
 
 ```text
 Application UID/GID?
 Filesystem owner/mode/ACL?
-CSI hỗ trợ fsGroup/chown hay không?
-Volume có readOnly mount hay không?
-Filesystem có SELinux/AppArmor policy đặc thù?
-Thay quyền đệ quy tốn thời gian bao lâu?
+Does CSI support fsGroup/chown?
+Is the volume mounted readOnly?
+Does the filesystem have specific SELinux/AppArmor policies?
+How long will recursive ownership changes take?
 ```
 
-Chỉ sau khi hiểu các thông số này mới quyết định `fsGroup`, `fsGroupChangePolicy` hoặc quy trình provision volume. Với raw Block, không dùng fsGroup như một lời giải tự động.
+Only after understanding these parameters should you choose `fsGroup`, `fsGroupChangePolicy`, or volume provisioning workflows. For raw Block volumes, never rely on `fsGroup` as an automatic fix.
 
-### 16.5. Bước 4: kiểm tra admission trước rollout
+### 16.5. Step 4: Validate Admission Before Rollout
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -1911,106 +1911,106 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   diff -f approved-workload.yaml
 ```
 
-API dry-run kiểm tra schema và admission, nhưng **không chạy container**, không xác minh UID permissions/PVC hoặc Sidecar runtime. `kubectl diff` có thể trả code 1 nếu manifest có thay đổi.
+API dry-run checks schema and admission, yet **does not run containers** and does not verify UID permissions, PVCs, or sidecar runtime behavior. `kubectl diff` may exit with code 1 when changes exist.
 
-Nếu namespace chỉ bật warn/audit, có thể dùng cảnh báo để **đo mức không tuân thủ** trước khi bật enforce. Nhưng không coi warn là enforcement.
+If the namespace only uses `warn`/`audit`, use those warnings to **measure non-compliance** before enabling `enforce`. Never mistake `warn` for enforcement.
 
-### 16.6. Bước 5: rollout canary và integration tests
+### 16.6. Step 5: Canary Rollout and Integration Testing
 
-Một canary an toàn nên kiểm:
+A safe canary checks:
 
-- Pod được API chấp nhận và schedule đúng Node.
-- Process chạy UID/GID/groups kỳ vọng.
-- CapEff/NoNewPrivs/Seccomp và LSM profile được áp theo khả năng quan sát.
-- App khởi động, readiness/health checks đạt.
-- App đọc Secret/config đúng quyền, không làm lộ dữ liệu.
-- Filesystem root read-only nhưng đúng writable mounts hoạt động.
-- PVC/CSI mount, permission và fsGroup startup latency trong giới hạn.
-- HTTP/gRPC, database reads/writes và jobs không lỗi với non-root.
-- Error rate/latency và security admission metrics không xấu đi.
+- The Pod is accepted by the API and scheduled onto an eligible Node.
+- Processes run under the expected UID/GID/groups.
+- `CapEff`, `NoNewPrivs`, Seccomp, and LSM profiles are applied where observable.
+- The app starts and passes readiness/health checks.
+- The app reads Secrets/configs with proper permissions without leaking data.
+- The root filesystem is read-only while designated writable mounts succeed.
+- PVC/CSI mounts, permissions, and `fsGroup` startup latency are within limits.
+- HTTP/gRPC, database reads/writes, and jobs function cleanly under non-root.
+- Error rates, latency, and security admission metrics do not degrade.
 
-Nếu test thất bại, điều tra **lớp cụ thể**; không đổi hàng loạt flags sang cấu hình yếu hơn cho toàn namespace.
+If a test fails, investigate the **specific layer**; do not weaken flags across the entire namespace.
 
-### 16.7. Bước 6: rollout theo controller
+### 16.7. Step 6: Controller-Based Rollout
 
-Với Deployment:
+For Deployments:
 
-- Chỉnh `spec.template.spec.securityContext` và từng container template.
-- Xem rollingUpdate `maxSurge`/`maxUnavailable`, PDB, requests và khả năng quay về revision trước.
-- Giám sát `kubectl rollout status` và toàn Pod statuses.
-- Nếu Pod mới bị CrashLoopBackOff, rollout cần dừng/rollback theo change plan.
+- Update `spec.template.spec.securityContext` and each container template.
+- Check rollingUpdate `maxSurge`/`maxUnavailable`, PDBs, resource requests, and rollback revisions.
+- Monitor `kubectl rollout status` and all Pod statuses.
+- If new Pods enter `CrashLoopBackOff`, pause/roll back per your change plan.
 
-Với StatefulSet:
+For StatefulSets:
 
-- Xem quorum, storage attach, ownership, identity và update strategy.
-- Tránh đổi UID trên PVC chứa dữ liệu thật mà chưa test.
-- Có backup và recovery plan trước khi thay người ghi dữ liệu.
+- Check quorum, storage attach, ownership, identity, and update strategy.
+- Avoid changing UID on PVCs containing live data without prior testing.
+- Have backups and a recovery plan before changing who writes to data volumes.
 
-Với Job/CronJob:
+For Jobs/CronJobs:
 
-- Thử exit codes, retry/idempotency, quyền đọc/ghi output và securityContext ở Pod template.
-- Không sửa Job đã chạy rồi mong mọi execution cũ thay UID.
+- Test exit codes, retry/idempotency, output read/write permissions, and Pod template `securityContext`.
+- Do not edit a completed/running Job expecting past executions to change UID.
 
-### 16.8. Bước 7: quan sát sau triển khai
+### 16.8. Step 7: Post-Deployment Observation
 
-Theo dõi:
+Monitor:
 
-- Desired vs Ready/Available replicas và Pod restart reason.
-- Admission denied/warn/audit theo namespace/policy.
-- CreateContainerConfigError, CrashLoopBackOff và Permission denied logs.
-- Seccomp/AppArmor/SELinux denials (nếu telemetry của platform cung cấp).
-- PVC mount latency, file permission errors và application I/O.
-- Requests/latency/p95-p99 và background job failures.
-- Sidecar injection compatibility và ServiceAccount token usage.
+- Desired vs. Ready/Available replicas and Pod restart reasons.
+- Admission `denied`/`warn`/`audit` signals per namespace/policy.
+- `CreateContainerConfigError`, `CrashLoopBackOff`, and `Permission denied` logs.
+- Seccomp/AppArmor/SELinux denials (if exposed by platform telemetry).
+- PVC mount latency, file permission errors, and application I/O.
+- Request volume, p95/p99 latency, and background job failures.
+- Sidecar injection compatibility and ServiceAccount token usage.
 
-**Không giả định có sẵn metric chuẩn mang một tên cố định cho mọi runtime/policy engine**. Xác định nguồn observability trong cluster hiện tại.
+**Do not assume standardized metric names exist identically across all runtimes or policy engines.** Identify the actual observability sources in your cluster.
 
-### 16.9. Bước 8: rollback có kiểm soát
+### 16.9. Step 8: Controlled Rollback
 
-Nếu canary fail:
+If the canary fails:
 
-1. Dừng rollout và giữ thông tin Pods/Events/logs cần thiết.
-2. Tìm trường/phiên bản image gây lỗi.
-3. Rollback Pod template/image về bản đã được kiểm chứng **theo quy trình**.
-4. Không dùng rollback làm cớ để tắt PSA Restricted toàn namespace.
-5. Nếu thay UID đã tác động ownership PVC, khôi phục quyền dữ liệu theo vendor/backup, không chỉ undo Deployment.
-6. Kiểm tra application Ready/SLO, Secret access, file integrity và security posture sau rollback.
+1. Halt the rollout and preserve Pods, Events, and logs needed for diagnosis.
+2. Identify the offending field or image version.
+3. Roll back the Pod template/image to the last verified version **following change procedures**.
+4. Never use rollback as an excuse to disable PSA Restricted across the entire namespace.
+5. If a UID change altered PVC ownership, restore data permissions per vendor guidance or backups rather than merely undoing the Deployment.
+6. Verify app readiness/SLOs, Secret access, file integrity, and security posture after rollback.
 
-**Rollback Deployment manifest không tự hoàn nguyên owner của hàng triệu file đã bị chown**; đây là lý do cần canary và cân nhắc chi phí fsGroup/volume changes.
+**Rolling back a Deployment manifest does not revert ownership on millions of already-chowned files**; this is why canaries and measuring `fsGroup`/volume cost upfront are critical.
 
-### 16.10. Checklist Go/No-go
+### 16.10. Go/No-Go Checklist
 
-| Kiểm tra | Go khi | No-go khi |
+| Check | Go When | No-Go When |
 |---|---|---|
-| Image support | UID/GID non-root được vendor/test xác nhận | App chỉ chạy root nhưng chưa có migration |
-| Filesystem | Paths writable đã inventory/volumes chuẩn bị | App ghi ngẫu nhiên vào /etc,/var mà chưa sửa |
-| PVC/CSI | Ownership/fsGroup/ACL có test | Định chmod 777 production volume |
-| Capabilities | Drop ALL hoạt động, exception tối thiểu | Muốn SYS_ADMIN chỉ để fix EPERM |
-| Runtime | Seccomp/AppArmor/SELinux hỗ trợ | Localhost profile không có trên Node |
-| PSA | Dry-run và canary đạt chính sách | Cần tắt enforce toàn namespace để deploy |
-| ServiceAccount | Token/RBAC tối thiểu | UID non-root nhưng token có cluster-admin |
-| Controller | Rolling strategy/PDB và restore sẵn | DB quorum/backup chưa xác minh |
-| Observability | Có logs, Events, SLO alerts | Không biết vì sao Pod CrashLoop |
-| Rollback | Có owner và data permissions plan | Chỉ có `kubectl rollout undo` cho PVC thay owner |
+| Image support | Non-root UID/GID confirmed by vendor/tests | App requires root with no migration path |
+| Filesystem | Writable paths inventoried and volumes provisioned | App writes randomly to `/etc` or `/var` unfixed |
+| PVC/CSI | Ownership/`fsGroup`/ACLs tested | Planning `chmod 777` on a production volume |
+| Capabilities | `drop ALL` works, exceptions minimal | Planning `SYS_ADMIN` just to bypass `EPERM` |
+| Runtime | Seccomp/AppArmor/SELinux supported | `Localhost` profile missing on Nodes |
+| PSA | Dry-run and canary pass policy | Need to disable `enforce` namespace-wide to deploy |
+| ServiceAccount | Minimal token/RBAC | Non-root UID yet token holds `cluster-admin` |
+| Controller | Rolling strategy, PDB, and restore ready | DB quorum/backup unverified |
+| Observability | Logs, Events, SLO alerts active | No visibility into why Pods CrashLoop |
+| Rollback | Owner and data permissions plan ready | Relying solely on `kubectl rollout undo` for chowned PVCs |
 
-### 16.11. SecurityContext as code
+### 16.11. SecurityContext as Code
 
-Để duy trì trạng thái mong muốn:
+To preserve desired state:
 
-- Kiểm soát Pod templates trong Git/Helm/Kustomize.
-- Tạo các kiểm tra schema và policy cho required fields.
-- Lint manifest trước khi merge, nhất là `initContainers` và sidecars.
-- Có policy exceptions rõ owner, lý do, phạm vi và thời hạn.
-- Theo dõi drift giữa desired và live Pod specs, kể cả mutation/injection.
-- Định kỳ nâng security posture theo image/runtime và Pod Security Standards version.
+- Track Pod templates in Git/Helm/Kustomize.
+- Add schema and policy checks for required fields.
+- Lint manifests before merge, especially `initContainers` and sidecars.
+- Document policy exceptions with clear owners, rationale, scope, and expiration dates.
+- Monitor drift between desired and live Pod specs, including mutations/injections.
+- Periodically raise your security posture alongside image, runtime, and Pod Security Standards updates.
 
-**Bảo mật workload thành công là trạng thái có thể chứng minh**, không phải một lần thêm vài dòng YAML rồi không kiểm thử nữa.
+**Successful workload security is a provable state**, not adding a few lines of YAML once and never testing again.
 
-## 17. Tình huống thực tế: thiết lập sai và hậu quả vận hành
+## 17. Real-World Scenarios: Misconfigurations and Operational Consequences
 
-### 17.1. Tình huống A — securityContext đặt nhầm cấp
+### 17.1. Scenario A — securityContext Placed at the Wrong Level
 
-Developer muốn mọi container drop capabilities và viết:
+A developer wants all containers to drop capabilities and writes:
 
 ```yaml
 spec:
@@ -2019,9 +2019,9 @@ spec:
       drop: ["ALL"]
 ```
 
-**Sai cấp.** `capabilities` thuộc container SecurityContext, không phải PodSecurityContext. API server strict validation có thể từ chối; đừng nghĩ field bị Kubernetes “tự hiểu”.
+**Wrong level.** `capabilities` belongs in container `SecurityContext`, not `PodSecurityContext`. Strict API server validation may reject it; do not assume Kubernetes "figures it out automatically."
 
-Cách đúng:
+Correct approach:
 
 ```yaml
 spec:
@@ -2032,11 +2032,11 @@ spec:
           drop: ["ALL"]
 ```
 
-Phải áp cho **từng container** tương ứng, kể cả sidecar/init container theo policy.
+Apply this to **each relevant container**, including sidecars and init containers per policy.
 
-### 17.2. Tình huống B — runAsUser non-zero nhưng group root
+### 17.2. Scenario B — Non-Zero runAsUser Yet Root Group
 
-Ứng dụng:
+Application config:
 
 ```yaml
 spec:
@@ -2045,21 +2045,21 @@ spec:
     runAsNonRoot: true
 ```
 
-Khi exec thấy:
+Checking via `exec` shows:
 
 ```text
 uid=10001 gid=0(root)
 ```
 
-Nếu image/runtime cho GID 0 mặc định, UID đã non-root nhưng primary group vẫn root. GID 0 có thể làm app được đọc/ghi các file group-owned mà bạn không định cấp. **Sửa bằng `runAsGroup` non-zero phù hợp**, kiểm tra group membership và quyền volume, không chỉ nhìn `id -u`.
+Because the image/runtime defaulted to GID 0, the UID is non-root while the primary group remains root. GID 0 may grant read/write access to group-owned files unintentionally. **Fix by setting an appropriate non-zero `runAsGroup`**, checking group membership and volume permissions rather than stopping at `id -u`.
 
-### 17.3. Tình huống C — image USER là appuser
+### 17.3. Scenario C — Image USER Is appuser
 
-Image có `USER appuser`; Pod đặt `runAsNonRoot: true` nhưng kubelet báo không xác định được UID từ image. Không nên kết luận appuser chắc chắn root hay tắt non-root policy.
+An image sets `USER appuser`; the Pod specifies `runAsNonRoot: true`, yet kubelet reports it cannot verify the UID from the image. Do not jump to the conclusion that `appuser` is root or disable the non-root policy.
 
-**Giải pháp:** tra UID/GID số của user trong image được tin cậy và đặt `runAsUser/runAsGroup` phù hợp; kiểm tra image ownership. Các image được build với named USER không phải lúc nào cũng cung cấp đủ thông tin cho kubelet verification.
+**Solution:** look up the numeric UID/GID of the account in the trusted image and set `runAsUser`/`runAsGroup` accordingly; verify image file ownership. Images built with a named `USER` do not always provide enough metadata for kubelet verification.
 
-### 17.4. Tình huống D — Pod defaults bị sidecar override
+### 17.4. Scenario D — Pod Defaults Overridden by a Sidecar
 
 Pod-level:
 
@@ -2076,89 +2076,89 @@ securityContext:
   runAsUser: 10002
 ```
 
-**Kết luận:** sidecar chạy UID 10002; Pod-level không phải “ép mọi container đúng 10001”. Điều này có thể hợp lệ nếu cả hai UIDs non-zero và sidecar có quyền dữ liệu phù hợp.
+**Conclusion:** the sidecar runs as UID 10002; Pod-level settings do not "lock every container to 10001." This can be valid if both UIDs are non-zero and the sidecar has appropriate data permissions.
 
-Nhưng nếu sidecar cố override thành UID 0 hoặc bật privileged trong namespace Restricted, PSA/admission có thể chặn Pod. Cần xem **final PodSpec**, không chỉ templates.
+However, if a sidecar overrides `runAsUser: 0` or enables `privileged` in a Restricted namespace, PSA/admission may reject the Pod. Always review the **final PodSpec**, not just source templates.
 
-### 17.5. Tình huống E — Non-root app không ghi được PVC
+### 17.5. Scenario E — Non-Root App Cannot Write to PVC
 
-Ứng dụng chuyển từ root sang UID 10001, filesystem PVC vẫn root:root 0700. App báo:
+An app migrates from root to UID 10001, while the PVC filesystem remains `root:root 0700`. The app reports:
 
 ```text
 EACCES: permission denied, open /data/state.db
 ```
 
-**Không quay lại UID 0 ngay.** Xác minh volume owner/mode/ACL, CSI fsGroup support, `runAsGroup`/`fsGroup` và SELinux. Nếu cần migration owner, chạy trên bản sao hoặc trong maintenance window theo runbook và backup.
+**Do not revert immediately to UID 0.** Inspect volume owner/mode/ACLs, CSI `fsGroup` support, `runAsGroup`/`fsGroup`, and SELinux. If ownership migration is needed, run it on a copy or during a maintenance window with a runbook and backups.
 
-### 17.6. Tình huống F — Đặt fsGroup nhưng vẫn không ghi NFS
+### 17.6. Scenario F — fsGroup Configured Yet NFS Writes Still Fail
 
-Pod có `fsGroup: 20001`, NFS share dùng root-squash/server ACL; writable path vẫn bị EACCES.
+The Pod sets `fsGroup: 20001`, while the NFS share uses root-squash and server ACLs; the writable path still returns `EACCES`.
 
-**Giải thích:** fsGroup không có quyền điều khiển mọi backend. Có thể cần sửa ACL/UID mapping ở server, chọn CSI/mount policy phù hợp hoặc chuẩn bị volume ownership trước. **Không dùng initContainer privileged để chown đệ quy NFS** chỉ vì YAML ngắn hơn.
+**Explanation:** `fsGroup` cannot override every backend's behavior. You may need server-side ACL/UID mapping changes, appropriate CSI/mount policies, or pre-provisioned volume ownership. **Never use a privileged `initContainer` to recursively chown NFS** just for shorter YAML.
 
-### 17.7. Tình huống G — fsGroup làm startup kéo dài
+### 17.7. Scenario G — fsGroup Causes Long Startup Times
 
-PVC chứa hàng triệu files; sau bật fsGroup, mỗi Pod start mất nhiều phút vì ownership changes. Trong rollout, readiness suy giảm, PDB ngăn drain và HPA không đủ replicas.
+A PVC contains millions of files; after enabling `fsGroup`, each Pod start takes several minutes due to ownership updates. During rollouts, readiness drops, PDBs block drains, and HPA lacks sufficient replicas.
 
-**Đây là tác động vận hành của security change.** Xem `fsGroupChangePolicy: OnRootMismatch` nếu driver hỗ trợ, delegated fsGroup ở CSI và ownership strategy. Không chạy chown đệ quy vô hạn ở mỗi restart.
+**This is an operational impact of a security change.** Evaluate `fsGroupChangePolicy: OnRootMismatch` if supported by the driver, CSI-delegated `fsGroup`, and provisioning-time ownership strategies. Avoid infinite recursive chowns on every restart.
 
-### 17.8. Tình huống H — readOnlyRootFilesystem làm Java app CrashLoop
+### 17.8. Scenario H — readOnlyRootFilesystem Causes Java App CrashLoop
 
-Ứng dụng tạo thư mục `/var/tmp/app-cache` khi startup. Sau khi rootfs read-only, log báo:
+The app creates `/var/tmp/app-cache` at startup. After making the rootfs read-only, logs show:
 
 ```text
 Read-only file system
 ```
 
-**Hướng xử lý:** cấu hình app cache sang `/tmp` hoặc mount `emptyDir` riêng tại đúng đường cache. Không tắt read-only rootfs cho toàn workload chỉ để tạo được một thư mục.
+**Remediation:** configure the app cache under `/tmp` or mount a dedicated `emptyDir` at the exact cache path. Never disable read-only rootfs for the entire workload just to create one directory.
 
-**Đặc biệt:** nếu app ghi dữ liệu nghiệp vụ, dùng PVC/solution bền vững theo yêu cầu, không lưu nó trong emptyDir sẽ mất theo Pod.
+**Note:** if the app writes business data, use a PVC/persistent storage solution as required rather than storing it in an `emptyDir` that disappears with the Pod.
 
-### 17.9. Tình huống I — App cần bind port 80
+### 17.9. Scenario I — App Needs to Bind Port 80
 
-Image non-root cố listen trên port 80 và gặp lỗi trong môi trường yêu cầu capability tương ứng. Developer định add SYS_ADMIN.
+A non-root image attempts to listen on port 80 and fails in an environment requiring the corresponding capability. A developer plans to add `SYS_ADMIN`.
 
-**Sai nguyên nhân và quá rộng.** Lựa chọn nên ưu tiên: app listen 8080, Service port 80 → targetPort 8080. Chỉ khi thật cần bind 80, đánh giá `NET_BIND_SERVICE` theo kernel/runtime và admission policy, không cấp SYS_ADMIN.
+**Wrong cause and overly broad.** Prefer having the app listen on 8080 with Service `port: 80` → `targetPort: 8080`. Only if binding port 80 is genuinely required, evaluate `NET_BIND_SERVICE` against kernel/runtime behavior and admission policy—never grant `SYS_ADMIN`.
 
-### 17.10. Tình huống J — Drop ALL làm tool chown thất bại
+### 17.10. Scenario J — Drop ALL Breaks a chown Tool
 
-Init process của app cố `chown` tệp trên PVC mỗi start; sau `drop: ["ALL"]`, nó thất bại. Để phục hồi nhanh, operator muốn thêm `CHOWN`/`DAC_OVERRIDE`.
+An app's init process tries to `chown` files on a PVC on every start; after `drop: ["ALL"]`, it fails. For a quick recovery, an operator wants to add `CHOWN`/`DAC_OVERRIDE`.
 
-**Cần ưu tiên thiết kế quyền dữ liệu**: image build ownership, CSI fsGroup, provision directory. Thêm capability có thể không giải quyết NFS server ACL hoặc SELinux và làm tăng rủi ro.
+**Prioritize proper data permissions design:** image build ownership, CSI `fsGroup`, and directory provisioning. Adding capabilities may still fail against NFS server ACLs or SELinux while increasing risk.
 
-### 17.11. Tình huống K — no-new-privileges không thay drop caps
+### 17.11. Scenario K — no-new-privileges Does Not Replace Dropping Caps
 
-Pod có `allowPrivilegeEscalation: false` nhưng vẫn giữ tập Linux capabilities mặc định. Người review cho rằng “mọi quyền đã bị loại”.
+A Pod sets `allowPrivilegeEscalation: false` while retaining the default Linux capabilities set. A reviewer claims "all privileges have been removed."
 
-**Sai:** no_new_privs hạn chế tăng quyền khi exec; không tự thu hồi quyền đã cấp. Cần explicit `capabilities.drop: ["ALL"]` và đánh giá non-root/privileged/host namespaces.
+**Incorrect:** `no_new_privs` restricts gaining new privileges during exec; it does not revoke already-granted capabilities. Explicitly set `capabilities.drop: ["ALL"]` and evaluate non-root, privileged, and host namespaces.
 
-### 17.12. Tình huống L — privileged vô hiệu nhiều giới hạn
+### 17.12. Scenario L — privileged Weakens Other Controls
 
-Một container khai `privileged: true` đồng thời `allowPrivilegeEscalation: false` và `seccompProfile: RuntimeDefault`. Người viết tin hai dòng sau khiến container vẫn “gần như Restricted”.
+A container sets `privileged: true` alongside `allowPrivilegeEscalation: false` and `seccompProfile: RuntimeDefault`. The author assumes the latter two keep the container "almost Restricted."
 
-**Không đúng:** privileged là đặc quyền rất rộng, và `allowPrivilegeEscalation` có thể không mang ý nghĩa false như người dùng mong trong cấu hình này. Namespace Restricted có thể từ chối ngay. Cần giải pháp agent đặc thù/platform exception, không cho app thông thường dùng privileged.
+**Incorrect:** `privileged` grants very broad privileges, and `allowPrivilegeEscalation` may not behave as `false` in this configuration. A Restricted namespace will reject it immediately. Use a dedicated platform agent design and exception process rather than granting `privileged` to normal apps.
 
-### 17.13. Tình huống M — Seccomp RuntimeDefault từ chối một syscall hiếm
+### 17.13. Scenario M — RuntimeDefault Seccomp Denies a Rare Syscall
 
-Một CLI cũ gọi syscall không được runtime default profile cho phép. App báo EPERM, developer đề xuất `seccompProfile: Unconfined`.
+A legacy CLI invokes a syscall disallowed by the runtime's default profile. The app returns `EPERM`, and a developer proposes `seccompProfile: Unconfined`.
 
-**Hướng an toàn:** ghi rõ syscall, version runtime/Node, workload use case, kiểm tra image/vendor fix, thử profile Localhost hẹp nếu thật cần. Một môi trường staging có profile khác production có thể cho kết quả khác; không tắt seccomp trước khi có bằng chứng.
+**Safe approach:** document the syscall, runtime/Node version, and workload use case; check for image/vendor fixes; and test a narrow `Localhost` profile if truly required. Staging environments with different profiles from production can yield different results; never turn off seccomp before gathering evidence.
 
-### 17.14. Tình huống N — Localhost profile thiếu trên Node mới
+### 17.14. Scenario N — Localhost Profile Missing on New Nodes
 
-Ứng dụng chỉ chạy trên Node A vì Node A đã được cài seccomp/AppArmor Localhost profile. Khi autoscaler chuyển Pod sang Node B, Pod không khởi động.
+An app runs only on Node A because Node A had the custom `Localhost` seccomp/AppArmor profile installed. When the autoscaler schedules a Pod onto Node B, the container fails to start.
 
-**Bài học:** custom profile là **Node dependency**. Cần quản lý và kiểm chứng profile trên mọi eligible Node pool trước khi scale/rollout. Không sửa Pod affinity để pin mãi Node A như một giải pháp lâu dài nếu nền tảng cần autoscale.
+**Lesson:** custom profiles are a **Node dependency**. Manage and verify profile distribution across every eligible Node pool before scaling or rolling out. Do not pin the Pod permanently to Node A via node affinity if the platform relies on autoscaling.
 
-### 17.15. Tình huống O — SELinux chặn ghi mặc dù chmod 777
+### 17.15. Scenario O — SELinux Blocks Writes Despite chmod 777
 
-Thư mục đã mode 0777 nhưng app vẫn EACCES. Audit log có SELinux AVC deny do context không đúng.
+A directory is mode `0777`, yet the app still gets `EACCES`. Audit logs record an SELinux AVC denial due to a context mismatch.
 
-**Nguyên nhân:** MAC policy độc lập với Unix mode. Chạy `chmod 777` vừa không giải quyết đúng lớp vừa nới quyền không cần thiết. Cần đội platform/storage đánh giá SELinux labels, mount options và policy theo Node.
+**Cause:** MAC policy is independent of Unix mode bits. Running `chmod 777` neither fixes the denying layer nor preserves security. Work with platform/storage teams to verify SELinux labels, mount options, and Node policies.
 
-### 17.16. Tình huống P — PSA warn nhưng không enforce
+### 17.16. Scenario P — PSA warn Without enforce
 
-Namespace chỉ có:
+A namespace has only:
 
 ```yaml
 metadata:
@@ -2166,73 +2166,73 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
 ```
 
-Người vận hành thấy warning khi apply nhưng vẫn có Pod root chạy. **Điều này phù hợp với warn mode**. Muốn chặn Pod không tuân policy cần enforce mode và audit/exception plan. Không báo cáo namespace đã được bảo vệ chỉ vì có chữ “restricted” ở warning label.
+An operator sees warnings on `apply`, yet root Pods still run. **This matches `warn` mode behavior.** To block non-compliant Pods, you need `enforce` mode and an audit/exception plan. Never report a namespace as protected simply because "restricted" appears in a warning label.
 
-### 17.17. Tình huống Q — Restricted nhưng ServiceAccount quá mạnh
+### 17.17. Scenario Q — Restricted Pod with an Overly Powerful ServiceAccount
 
-Một Pod đạt Restricted, UID 10001, drop ALL, rootfs read-only; ServiceAccount token được auto-mount với quyền sửa Deployments/Secrets toàn namespace.
+A Pod passes Restricted with UID 10001, `drop ALL`, and read-only rootfs, yet auto-mounts a ServiceAccount token permitted to modify Deployments and Secrets across the namespace.
 
-**Vẫn có rủi ro lớn:** Nếu process bị xâm nhập, kẻ tấn công có thể sử dụng token theo RBAC. Cần ServiceAccount riêng với least privilege, giới hạn token exposure, audit và NetworkPolicy. SecurityContext không thay Kubernetes authorization.
+**High risk remains:** if the process is compromised, an attacker can abuse the token via RBAC. Use a dedicated least-privilege ServiceAccount, minimize token exposure, audit access, and enforce NetworkPolicy. `securityContext` does not replace Kubernetes authorization.
 
-### 17.18. Tình huống R — Sidecar injected khiến Deployment không tạo Pod
+### 17.18. Scenario R — Injected Sidecar Prevents Deployment from Creating Pods
 
-Helm template của app được kiểm tra Restricted và có vẻ hợp lệ. Mutating webhook inject sidecar cần `NET_ADMIN`/runAsUser 0. Pod cuối cùng bị admission từ chối.
+An app's Helm template passes Restricted checks and looks valid. A mutating webhook injects a sidecar requiring `NET_ADMIN` or `runAsUser: 0`. The resulting Pod is rejected by admission.
 
-**Hướng xử lý:** xem final PodSpec và admission ordering/events, cập nhật sidecar/mesh injection config hoặc dùng namespace policy exception đã được review. Không bỏ Restricted cho toàn bộ ứng dụng mà chưa biết nguyên nhân.
+**Remediation:** inspect the final PodSpec, admission ordering, and Events; update the sidecar/mesh injection configuration or apply a reviewed namespace policy exception. Never remove Restricted for the whole application without investigating.
 
-### 17.19. Tình huống S — Image digest thay nhưng quyền thư mục đổi
+### 17.19. Scenario S — Image Digest Changes USER While Directory Ownership Does Not
 
-Image mới đổi `USER` từ 10001 sang 10002, nhưng PVC data directory chỉ cho UID 10001. Pod mới có thể chạy non-root nhưng app không đọc dữ liệu.
+A new image changes `USER` from 10001 to 10002, while the PVC data directory only permits UID 10001. The new Pod runs non-root, yet the app cannot read data.
 
-**Bài học:** image upgrade có thể là **identity migration**. Nếu Pod-level runAsUser vẫn 10001, app startup/config có thể khác image expectations; nếu override sang 10002, volume ownership cần xử lý an toàn. Review image + Pod securityContext + data permissions cùng một thay đổi.
+**Lesson:** an image upgrade can be an **identity migration**. If Pod-level `runAsUser` stays 10001, app startup/config may conflict with image expectations; if overridden to 10002, volume ownership must be migrated safely. Review image, Pod `securityContext`, and data permissions together.
 
-### 17.20. Tình huống T — initContainer có quyền mạnh hơn app
+### 17.20. Scenario T — initContainer Has Stronger Privileges Than App
 
-App chính chạy UID non-root, nhưng initContainer bật privileged để chuẩn bị dữ liệu. Người review chỉ kiểm tra `containers[0]` và tuyên bố Pod an toàn.
+The main app runs as a non-root UID, while an `initContainer` enables `privileged` to prepare data. A reviewer inspects only `containers[0]` and declares the Pod secure.
 
-**Sai phạm vi:** initContainer cũng có thể tiếp cận volumes/secrets trước khi app chạy và bị PSS/PSA kiểm soát. Cần review từng initContainer, app container, sidecar và Pod-level fields; không có “miễn kiểm tra” vì container chỉ chạy một lần.
+**Wrong scope:** an `initContainer` can access volumes and Secrets before the app starts and is evaluated by PSS/PSA. Review every `initContainer`, app container, sidecar, and Pod-level field; containers are not exempt simply because they run once.
 
-### 17.21. Tình huống U — Chuyển vào namespace Restricted làm Deployment stuck
+### 17.21. Scenario U — Switching to a Restricted Namespace Stalls Deployment
 
-Team bật PSA enforce Restricted trên namespace production chưa inventory. Deployment mới không tạo được Pod vì image root và thiếu drop ALL. Pods cũ vẫn có thể đang chạy, nhưng rolling update bị mắc, capacity giảm.
+A team enables PSA `enforce: restricted` on an uninventoried production namespace. The new Deployment cannot create Pods due to root images and missing `drop ALL`. Old Pods keep running, while rolling updates stall and capacity drops.
 
-**Đây là lỗi rollout policy**. Cần đánh giá compatibility bằng warn/audit, kiểm tra admission theo workload, sửa images/manifests rồi bật enforce theo maintenance plan. Không giả định PSA tự sửa Pod hoặc chỉ ảnh hưởng Pod root.
+**This is a rollout policy mistake.** Evaluate compatibility with `warn`/`audit`, test admission per workload, remediate images/manifests, and enable `enforce` during a planned maintenance window. Never assume PSA fixes Pods or affects only root Pods.
 
-### 17.22. Tình huống V — Rootfs read-only nhưng app vẫn ghi được /data
+### 17.22. Scenario V — Read-Only Rootfs Yet App Still Writes to /data
 
-Pod có `readOnlyRootFilesystem: true`; app ghi thành công vào `/data` là PVC writable. Một kỹ sư cho rằng hardening không hoạt động.
+A Pod sets `readOnlyRootFilesystem: true`; the app successfully writes to `/data`, a writable PVC. An engineer assumes hardening failed.
 
-**Giải thích:** rootfs và volume mounts là các filesystem khác nhau. Ghi thành công vào **writable volume đã cho phép** là behavior chủ đích. Để chứng minh rootfs read-only cần xem mount layout và PodSpec, không thử xóa dữ liệu trên PVC thật.
+**Explanation:** the rootfs and volume mounts are distinct filesystems. Writing to an **explicitly permitted writable volume** is intended behavior. To verify read-only rootfs, inspect the mount layout and PodSpec—never test by deleting data on a real PVC.
 
-### 17.23. Tình huống W — Non-root vẫn truy cập được Internet
+### 17.23. Scenario W — Non-Root Still Reaches the Internet
 
-Pod đã `runAsNonRoot: true` và drop ALL nhưng gọi external API vẫn thành công. Điều đó **không mâu thuẫn**; outbound networking thông thường không bị securityContext chặn.
+A Pod has `runAsNonRoot: true` and `drop ALL`, yet external API calls succeed. There is **no contradiction**; normal outbound networking is not blocked by `securityContext`.
 
-Nếu kiến trúc yêu cầu deny egress, dùng NetworkPolicy với CNI enforcement và external firewall/equivalent. TLS/authn/authz vẫn cần riêng.
+If your architecture requires denying egress, implement `NetworkPolicy` with CNI enforcement and external firewalls or equivalents. TLS, authentication, and authorization remain separately required.
 
-### 17.24. Tình huống X — Linux manifest được copy sang Windows
+### 17.24. Scenario X — Linux Manifest Copied to Windows
 
-Team áp securityContext gồm `fsGroup`, Linux capabilities và seccomp cho một Windows Pod. API/runtime không hỗ trợ hoặc các trường không có tác dụng như dự kiến.
+A team applies a `securityContext` containing `fsGroup`, Linux capabilities, and seccomp to a Windows Pod. The API/runtime either rejects them or they have no effect.
 
-**Cần thiết kế theo OS**: dùng Windows securityOptions/Pod spec OS policy tương ứng, image/Node version phù hợp và test thật. Đừng coi một YAML “hardened Linux” là manifest có thể dùng nguyên cho mọi OS.
+**Design for the target OS:** use Windows `securityOptions`, appropriate Pod `os` fields, and compatible images/Nodes, and test thoroughly. Never treat a "hardened Linux" YAML as universally portable across operating systems.
 
-### 17.25. Tình huống Y — Phần mềm cần raw Block device
+### 17.25. Scenario Y — Software Requires a Raw Block Device
 
-Một storage engine chuyên dụng dùng `volumeDevices.devicePath` từ PVC `Block`; app non-root nhìn thấy block device nhưng báo EACCES.
+A specialized storage engine consumes `volumeDevices.devicePath` from a `Block` PVC; the non-root app sees the block device yet gets `EACCES`.
 
-Không mặc định `fsGroup` sẽ chown device; device cgroup/runtime/CSI/Node permission có thể khác. Phối hợp platform/storage để cấp quyền tối thiểu được hỗ trợ. **Không dùng hostPath /dev hoặc privileged Pod** để lách, đặc biệt với volume có dữ liệu thật.
+Do not assume `fsGroup` chowns raw devices; device cgroup, runtime, CSI, and Node permissions differ. Coordinate with platform/storage teams to grant supported least-privilege access. **Never use `hostPath: /dev` or `privileged` Pods** to bypass this, especially with live data volumes.
 
-### 17.26. Tình huống Z — Giảm quyền làm database failover lâu hơn
+### 17.26. Scenario Z — Reducing Privileges Slows Database Failover
 
-StatefulSet database sau nâng cấp SecurityContext phải chown volume lớn khi Pod thay Node. Pod mất 15 phút mới Ready, PDB hết budget, autoscaler/maintenance bị chặn.
+After a `SecurityContext` upgrade, a database StatefulSet must chown a large volume whenever a Pod moves Nodes. Pods take 15 minutes to become Ready, exhausting PDB budgets and blocking autoscaling or maintenance.
 
-Đó là rủi ro **vận hành + bảo mật + storage**; cần benchmark trên bản sao dữ liệu, xác minh CSI fsGroup behavior, cân nhắc nhóm quyền chuẩn ngay provisioning time và kế hoạch quorum/rollback. Không xóa PDB chỉ để Node nhanh “sạch”.
+This spans **operations, security, and storage**; benchmark on a data copy, verify CSI `fsGroup` behavior, establish standard group permissions at provisioning time, and plan quorum/rollback. Never delete a PDB just to drain Nodes faster.
 
-## 18. Bài tập và câu hỏi tự kiểm tra
+## 18. Exercises and Self-Check Questions
 
-### 18.1. Bài 1 — Điền đúng cấp YAML
+### 18.1. Exercise 1 — Place Fields at the Correct YAML Level
 
-Bạn có các trường:
+Given these fields:
 
 ```text
 runAsUser
@@ -2252,17 +2252,17 @@ seLinuxOptions
 sysctls
 ```
 
-Hãy phân loại trường nào:
+Classify which fields:
 
-1. Chỉ đặt được ở cấp Pod.
-2. Chỉ đặt được ở cấp container.
-3. Có thể đặt ở cả hai cấp (nếu API version hỗ trợ).
+1. Can only be set at the Pod level.
+2. Can only be set at the container level.
+3. Can be set at both levels (where supported by the API version).
 
-Sau đó tự viết sơ đồ `Pod.spec.securityContext` và `containers[].securityContext`. Vì sao `capabilities.drop` không có ý nghĩa ở `spec.securityContext`?
+Then sketch `Pod.spec.securityContext` and `containers[].securityContext`. Why does `capabilities.drop` have no meaning under `spec.securityContext`?
 
-### 18.2. Bài 2 — Tính UID/GID hiệu lực
+### 18.2. Exercise 2 — Calculate Effective UID/GID
 
-Xét trích:
+Examine this excerpt:
 
 ```yaml
 spec:
@@ -2282,31 +2282,31 @@ spec:
         allowPrivilegeEscalation: false
 ```
 
-Hãy điền:
+Fill in the table:
 
 | Container | UID | Primary GID | runAsNonRoot | fsGroup/supplemental GID |
 |---|---:|---:|---|---|
 | api | ? | ? | ? | ? |
 | sidecar | ? | ? | ? | ? |
 
-Vì sao đặt `runAsUser` trong sidecar không tự loại bỏ seccomp profile nếu Pod đã khai báo?
+Why does setting `runAsUser` on `sidecar` not automatically clear a Pod-level `seccompProfile`?
 
-### 18.3. Bài 3 — Non-root nhưng primary group vẫn root
+### 18.3. Exercise 3 — Non-Root Yet Primary Group Is Still Root
 
-Process có:
+A process reports:
 
 ```text
 uid=10001 gid=0(root) groups=0,20001
 ```
 
-Chỉ có `runAsUser: 10001` và `runAsNonRoot: true`. Hãy giải thích:
+Only `runAsUser: 10001` and `runAsNonRoot: true` were set. Explain:
 
-- Điều gì là non-root, điều gì chưa được giới hạn?
-- Có nên đặt `runAsGroup` không?
-- Nếu group 0 có quyền đọc một file nhạy cảm, rủi ro là gì?
-- Có thể cần xem nhóm bổ sung từ image ở bước nào?
+- What is non-root, and what remains unrestricted?
+- Should `runAsGroup` be set?
+- If group 0 has read access to a sensitive file, what is the risk?
+- At what stage should image-defined supplemental groups be checked?
 
-### 18.4. Bài 4 — Image USER dạng tên
+### 18.4. Exercise 4 — Named Image USER
 
 Dockerfile:
 
@@ -2316,11 +2316,11 @@ RUN adduser -D -u 10001 appuser
 USER appuser
 ```
 
-Trên một cluster, Pod với `runAsNonRoot: true` bị kubelet từ chối vì không xác định numeric UID từ image metadata.
+On a cluster, a Pod with `runAsNonRoot: true` is rejected by kubelet because it cannot determine a numeric UID from image metadata.
 
-Hãy đề xuất cách xác định UID và sửa Pod/image hợp lệ, **không tắt non-root policy**. Vì sao việc định nghĩa image USER bằng tên có thể khác với Pod `runAsUser: 10001` khi kubelet kiểm tra?
+Propose a valid way to identify the UID and fix the Pod/image **without disabling the non-root policy**. Why can defining an image `USER` by name differ from setting Pod `runAsUser: 10001` during kubelet checks?
 
-### 18.5. Bài 5 — Phát hiện field sai cấp
+### 18.5. Exercise 5 — Spot Misplaced Fields
 
 Manifest:
 
@@ -2333,20 +2333,20 @@ spec:
     fsGroup: 20001
 ```
 
-Hãy viết lại đúng cấp, đưa `capabilities` và `readOnlyRootFilesystem` vào từng container có liên quan. Giải thích vì sao `fsGroup` vẫn giữ ở Pod.
+Rewrite this at the proper levels, moving `capabilities` and `readOnlyRootFilesystem` into each relevant container. Explain why `fsGroup` stays at the Pod level.
 
-### 18.6. Bài 6 — Drop ALL và NET_BIND_SERVICE
+### 18.6. Exercise 6 — Drop ALL and NET_BIND_SERVICE
 
-Một Pod non-root cần phục vụ HTTP trên port 80. So sánh hai giải pháp:
+A non-root Pod needs to serve HTTP on port 80. Compare two approaches:
 
-1. App listen 8080, Service port 80/targetPort 8080, capabilities drop ALL.
-2. App listen 80, capabilities drop ALL rồi add NET_BIND_SERVICE khi Node/runtime thực sự cần.
+1. App listens on 8080, Service `port: 80`/`targetPort: 8080`, `capabilities.drop: ["ALL"]`.
+2. App listens on 80, `capabilities.drop: ["ALL"]` and `add: ["NET_BIND_SERVICE"]` when required by the Node/runtime.
 
-Giải pháp nào nên ưu tiên và vì sao? Khi nào một capability khác như SYS_ADMIN là quá rộng?
+Which approach should be preferred and why? When is another capability like `SYS_ADMIN` overly broad?
 
-### 18.7. Bài 7 — Đọc no-new-privileges
+### 18.7. Exercise 7 — Reading no-new-privileges
 
-Một container có:
+A container has:
 
 ```yaml
 allowPrivilegeEscalation: false
@@ -2354,16 +2354,16 @@ capabilities:
   drop: ["ALL"]
 ```
 
-Giải thích:
+Explain:
 
-- `NoNewPrivs` trong `/proc/1/status` biểu diễn điều gì?
-- `CapEff` có thể phản ánh gì?
-- Vì sao hai trường không thay nhau?
-- Vì sao không nên đồng thời bật `privileged: true`?
+- What does `NoNewPrivs` in `/proc/1/status` indicate?
+- What can `CapEff` reflect?
+- Why are these two fields not interchangeable?
+- Why should `privileged: true` never be enabled alongside them?
 
-### 18.8. Bài 8 — Root filesystem và writable cache
+### 18.8. Exercise 8 — Root Filesystem and Writable Cache
 
-App muốn ghi:
+An app wants to write:
 
 ```text
 /tmp/cache.tmp
@@ -2371,24 +2371,24 @@ App muốn ghi:
 /data/results.json
 ```
 
-Root filesystem được đặt read-only. Thiết kế:
+The root filesystem is set to read-only. Design:
 
-- `emptyDir` nào phục vụ cache tạm?
-- PVC nào phục vụ kết quả cần giữ qua Pod replacement?
-- Path nào cần mount read-write?
-- Có nên mount toàn root `/` writable để app chạy không?
-- Làm sao kiểm tra quyền của UID/GID app?
+- Which `emptyDir` serves temporary caches?
+- Which PVC stores results that must survive Pod replacement?
+- Which paths need read-write mounts?
+- Should `/` be mounted writable just to make the app run?
+- How do you verify permissions for the app's UID/GID?
 
-### 18.9. Bài 9 — Phân biệt read-only settings
+### 18.9. Exercise 9 — Comparing Read-Only Settings
 
-So sánh:
+Compare:
 
 ```yaml
 securityContext:
   readOnlyRootFilesystem: true
 ```
 
-với:
+with:
 
 ```yaml
 volumeMounts:
@@ -2397,9 +2397,9 @@ volumeMounts:
     readOnly: true
 ```
 
-Hãy giải thích phạm vi ảnh hưởng. Một Pod có thể có rootfs read-only nhưng PVC `/data` writable không? Ngược lại có thể rootfs writable nhưng một Secret volume read-only không?
+Explain their scope of effect. Can a Pod have a read-only rootfs while `/data` PVC is writable? Conversely, can it have a writable rootfs while a Secret volume is read-only?
 
-### 18.10. Bài 10 — fsGroup trên CSI
+### 18.10. Exercise 10 — fsGroup on CSI
 
 Pod:
 
@@ -2411,29 +2411,29 @@ securityContext:
   fsGroupChangePolicy: OnRootMismatch
 ```
 
-PVC trên NFS vẫn EACCES. Hãy liệt kê các nguyên nhân liên quan server ACL, root-squash, CSI capability, read-only mount, SELinux và UID/GID. Vì sao không chạy `chmod -R 777`?
+An NFS-backed PVC still returns `EACCES`. List possible causes involving server ACLs, root-squash, CSI capabilities, read-only mounts, SELinux, and UID/GID. Why must `chmod -R 777` not be used?
 
-### 18.11. Bài 11 — fsGroupChangePolicy và hiệu năng
+### 18.11. Exercise 11 — fsGroupChangePolicy and Performance
 
-PVC có một triệu file. Sau đổi fsGroup, Pod startup chậm 20 phút.
+A PVC contains one million files. After changing `fsGroup`, Pod startup takes 20 minutes.
 
-Hãy đề xuất kế hoạch test trên **bản sao dữ liệu** và xem:
+Propose a test plan on a **copy of the data** checking:
 
-- Recursive chown có thật sự xảy ra không?
-- CSI delegated ownership có khả dụng không?
-- `OnRootMismatch` phù hợp không?
-- Nếu root directory match nhưng file con có owner sai thì sao?
-- Có thể chuẩn bị quyền từ provisioning/image/build không?
+- Is recursive chown actually occurring?
+- Is CSI-delegated ownership available?
+- Is `OnRootMismatch` appropriate?
+- What happens if the root directory matches while subdirectories/files have wrong owners?
+- Can permissions be prepared at provisioning/image/build time?
 
-### 18.12. Bài 12 — supplementalGroupsPolicy
+### 18.12. Exercise 12 — supplementalGroupsPolicy
 
-Image có các group memberships trong `/etc/group`. Pod khai báo `supplementalGroups: [30001]`. Khi chạy, process có thêm một group không có trong PodSpec.
+An image defines group memberships in `/etc/group`. The Pod declares `supplementalGroups: [30001]`. At runtime, the process carries an extra group absent from the PodSpec.
 
-Giải thích mặc định merge groups có thể xảy ra thế nào. Nếu muốn giảm nhóm ngoài ý muốn, trường Strict có thể giúp gì và cần xác minh **phiên bản/Node support** ra sao?
+Explain how default group merging can cause this. If you want to eliminate unexpected groups, how can `Strict` help and what **version/Node support** must be verified?
 
-### 18.13. Bài 13 — Chọn seccomp profile
+### 18.13. Exercise 13 — Choosing a Seccomp Profile
 
-Hãy phân biệt:
+Distinguish between:
 
 ```yaml
 seccompProfile:
@@ -2451,29 +2451,29 @@ seccompProfile:
   type: Unconfined
 ```
 
-Trong namespace Restricted, kiểu nào có thể bị cấm? Khi dùng Localhost cần bảo đảm gì trước khi autoscaler tạo Node mới?
+In a Restricted namespace, which type can be blocked? When using `Localhost`, what must be ensured before an autoscaler provisions a new Node?
 
-### 18.14. Bài 14 — Lỗi EPERM có nhiều nguyên nhân
+### 18.14. Exercise 14 — EPERM Has Multiple Causes
 
-Sau khi bật securityContext, một app báo:
+After enabling `securityContext`, an app fails with:
 
 ```text
 Operation not permitted
 ```
 
-Hãy lập cây điều tra qua:
+Build a troubleshooting decision tree covering:
 
-- UID/GID/file DAC/ACL.
+- UID/GID/file DAC/ACLs.
 - Linux capabilities.
-- no_new_privs.
+- `no_new_privs`.
 - seccomp.
 - AppArmor/SELinux.
-- Device cgroup/volume type.
+- Device cgroups/volume types.
 - Read-only mounts.
 
-Vì sao **không** nên ngay lập tức đặt `privileged: true` hoặc `seccompProfile: Unconfined`?
+Why should you **not** immediately set `privileged: true` or `seccompProfile: Unconfined`?
 
-### 18.15. Bài 15 — Pod Security Admission labels
+### 18.15. Exercise 15 — Pod Security Admission Labels
 
 Namespace:
 
@@ -2485,11 +2485,11 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
 ```
 
-Hãy giải thích sự khác biệt giữa enforce, warn và audit. Khi chỉ có warn, Pod root có thể được tạo không? Vì sao label một mình chưa chứng minh PSA đã được cấu hình/enforce đúng?
+Explain the differences between `enforce`, `warn`, and `audit`. When only `warn` is set, can a root Pod still be created? Why do labels alone not prove PSA is properly configured and enforcing?
 
-### 18.16. Bài 16 — Restricted khác hardening nâng cao
+### 18.16. Exercise 16 — Restricted vs. Additional Hardening
 
-Phân loại các trường:
+Classify these fields:
 
 ```text
 runAsNonRoot: true
@@ -2501,47 +2501,47 @@ automountServiceAccountToken: false
 resources.requests.cpu: 10m
 ```
 
-Trường nào thường thuộc điều kiện PSS Restricted trên Linux? Trường nào là hardening/operational choice bổ sung và **không nên tuyên bố lúc nào cũng bắt buộc của Restricted**?
+Which fields are typically part of Linux PSS Restricted requirements? Which are additional hardening or operational choices that **must not be claimed as universally required by Restricted**?
 
-### 18.17. Bài 17 — Positive và negative admission tests
+### 18.17. Exercise 17 — Positive and Negative Admission Tests
 
-Trong lab §13:
+In lab §13:
 
-1. Vì sao kiểm tra `--dry-run=server` trước khi apply?
-2. Kết quả nào chứng minh positive Pod đã thực sự chạy?
-3. Vì sao negative dry-run phải trả non-zero khi PSA enforce Restricted?
-4. Vì sao `kubectl get pod insecure-probe` trả NotFound **không đủ** để chứng minh PSA deny?
-5. Vì sao không cần thực sự chạy một Pod privileged để test Restricted?
+1. Why run `--dry-run=server` before `apply`?
+2. Which result proves the positive Pod actually ran?
+3. Why must the negative dry-run return non-zero when PSA enforces Restricted?
+4. Why is `kubectl get pod insecure-probe` returning `NotFound` **insufficient** to prove PSA denied it?
+5. Why don't you need to actually run a privileged Pod to test Restricted?
 
-### 18.18. Bài 18 — Readback securityContext
+### 18.18. Exercise 18 — securityContext Readback
 
-Viết các lệnh `kubectl` xem:
+Write `kubectl` commands to inspect:
 
 - `Pod.spec.securityContext`.
 - `Pod.spec.containers[0].securityContext`.
 - Namespace PSA labels.
-- Events của Pod.
-- Process `id` và `/proc/1/status` khi được phép exec.
+- Pod Events.
+- Process `id` and `/proc/1/status` where `exec` is permitted.
 
-Giải thích sự khác nhau giữa **desired spec** và **effective runtime state**.
+Explain the difference between **desired spec** and **effective runtime state**.
 
-### 18.19. Bài 19 — ServiceAccount/RBAC
+### 18.19. Exercise 19 — ServiceAccount/RBAC
 
-Pod hoàn toàn non-root với no privilege escalation nhưng có ServiceAccount quyền đọc tất cả Secrets.
+A Pod is completely non-root with no privilege escalation, yet has a ServiceAccount authorized to read all Secrets.
 
-Điều gì vẫn có thể xảy ra nếu ứng dụng bị chiếm quyền? Bạn sẽ thay đổi:
+What can still happen if the app is compromised? How would you change:
 
-- `serviceAccountName` và RBAC?
+- `serviceAccountName` and RBAC?
 - `automountServiceAccountToken`?
 - Secret mounts?
 - NetworkPolicy egress?
-- Audit/token rotation?
+- Auditing/token rotation?
 
-Vì sao securityContext không thay các biện pháp trên?
+Why does `securityContext` not replace these measures?
 
-### 18.20. Bài 20 — Sidecar và initContainer
+### 18.20. Exercise 20 — Sidecars and initContainers
 
-Deployment template app chính đạt Restricted. Một webhook thêm initContainer:
+The main app Deployment template complies with Restricted. A webhook injects an `initContainer`:
 
 ```yaml
 initContainers:
@@ -2551,101 +2551,101 @@ initContainers:
       privileged: true
 ```
 
-Pod có thể bị PSA từ chối không? Vì sao chỉ review app container là không đủ? Đề xuất quy trình review image/sidecar vendor và exemption an toàn nếu có nhu cầu platform thực sự.
+Can the Pod be rejected by PSA? Why is reviewing only the app container insufficient? Propose a review workflow for vendor images/sidecars and a safe exception process if a genuine platform need exists.
 
-### 18.21. Bài 21 — Windows workload
+### 18.21. Exercise 21 — Windows Workloads
 
-Bạn nhận một manifest Linux hardened với fsGroup, seccomp RuntimeDefault, capabilities drop ALL và SELinux label. Ứng dụng thật chạy trên Windows Nodes.
+You receive a hardened Linux manifest with `fsGroup`, `RuntimeDefault` seccomp, `capabilities.drop: ALL`, and an SELinux label. The actual application runs on Windows Nodes.
 
-Hãy mô tả:
+Describe:
 
-- Vì sao không copy các fields đó nguyên xi?
-- `windowsOptions.runAsUserName` có vai trò gì?
-- Cần xem `spec.os.name`, image OS và Node compatibility nào?
-- Pod Security Standards/Admission có điều kiện theo OS ra sao?
+- Why those fields cannot be copied verbatim.
+- What role `windowsOptions.runAsUserName` plays.
+- What `spec.os.name`, image OS, and Node compatibility checks are needed.
+- How Pod Security Standards/Admission rules vary by OS.
 
-### 18.22. Bài 22 — Đổi UID trong rollout StatefulSet
+### 18.22. Exercise 22 — Changing UID During a StatefulSet Rollout
 
-StatefulSet database hiện UID 999, PVC owner UID 999. Nhóm thay image và Pod UID thành 10001 trong rolling update.
+A database StatefulSet currently uses UID 999, and PVC files are owned by UID 999. The team changes the image and Pod UID to 10001 in a rolling update.
 
-Hãy liệt kê nguy cơ:
+List the risks:
 
-- Permission denied với data directory.
-- Recursive ownership changes kéo dài.
-- Database failover/leader/quorum.
-- PDB availability bị ảnh hưởng.
-- Rollback Pod image không hoàn nguyên data permissions.
+- Permission denied on the data directory.
+- Prolonged recursive ownership changes.
+- Database failover/leader/quorum disruption.
+- Impacted PDB availability.
+- Rolling back the Pod image does not revert data permissions.
 
-Đề xuất canary/backup/runbook trước khi thay đổi.
+Propose a canary, backup, and runbook plan before making the change.
 
-### 18.23. Bài 23 — Dockerfile và Kubernetes phối hợp
+### 18.23. Exercise 23 — Coordinating Dockerfile and Kubernetes
 
-Một image Java được build với:
+A Java image is built with:
 
 ```dockerfile
 USER 10001:10001
 ```
 
-Nhưng app ghi logs vào `/var/log/myapp` vốn root:root 0755 trong image. Bạn muốn bật rootfs read-only.
+Yet the app writes logs to `/var/log/myapp`, which is `root:root 0755` in the image. You want to enable a read-only rootfs.
 
-Thiết kế cách sửa:
+Design the fix:
 
-- Chuyển logs tới stdout/stderr hoặc mount writable path nếu cần.
-- Cấu hình UID/GID/mount ownership đúng.
-- Không thêm NET_ADMIN/SYS_ADMIN.
-- Test canary để chắc app không còn ghi vào rootfs.
+- Redirect logs to stdout/stderr or mount a writable path if required.
+- Configure proper UID/GID/mount ownership.
+- Do not add `NET_ADMIN`/`SYS_ADMIN`.
+- Canary test to ensure the app no longer writes to the rootfs.
 
-### 18.24. Bài 24 — AppArmor Localhost và node autoscaling
+### 18.24. Exercise 24 — AppArmor Localhost and Node Autoscaling
 
-Node A có profile AppArmor riêng; Node B mới được autoscaler tạo không có profile. Pod chuyển tới B và ContainerCreating.
+Node A has a custom AppArmor profile; newly autoscaled Node B lacks the profile. A Pod is scheduled to B and gets stuck in `ContainerCreating`.
 
-Hãy giải thích vì sao đây không phải lỗi scheduler đơn thuần, cần kiểm tra Node profile distribution thế nào, và vì sao pin Pod mãi vào A không phải giải pháp tốt khi cần autoscale.
+Explain why this is not solely a scheduler bug, how Node profile distribution should be verified, and why pinning the Pod to A forever is a poor solution when autoscaling is required.
 
-### 18.25. Bài 25 — Phân biệt SELinux với Unix permissions
+### 18.25. Exercise 25 — Distinguishing SELinux from Unix Permissions
 
-Một file mode 0777 nhưng process vẫn bị `Permission denied`, audit có SELinux AVC. Giải thích:
+A file has mode `0777`, yet a process still receives `Permission denied`, and audit logs show an SELinux AVC denial. Explain:
 
-- MAC khác DAC thế nào?
-- Vì sao `chmod 777` không sửa đúng lỗi?
-- Ai nên kiểm tra SELinux context/mount labeling?
-- Có nên tự tắt SELinux trên Node production không?
+- How MAC differs from DAC.
+- Why `chmod 777` does not fix the underlying error.
+- Who should inspect SELinux contexts and mount labeling.
+- Whether SELinux should be disabled on a production Node.
 
-### 18.26. Bài 26 — Quy trình thay đổi không làm gián đoạn
+### 18.26. Exercise 26 — Non-Disruptive Change Workflow
 
-Một ứng dụng có 10 replicas cần chuyển từ root sang non-root và drop ALL. Thiết kế:
+An application with 10 replicas needs to migrate from root to non-root and `drop ALL`. Design:
 
-1. Image compatibility.
-2. Volume permissions.
-3. Dry-run admission.
-4. Canary 1 replica.
+1. Image compatibility verification.
+2. Volume permissions checks.
+3. Admission dry-run.
+4. 1-replica canary.
 5. Positive/negative tests.
-6. Gradual rollout theo maxUnavailable/PDB.
-7. Monitoring và rollback.
-8. Audit desired state.
+6. Gradual rollout honoring `maxUnavailable`/PDB.
+7. Monitoring and rollback.
+8. Desired state auditing.
 
-Chỉ rõ tiêu chí dừng nếu error rate tăng hoặc PVC mount lỗi.
+Specify stop criteria if error rates rise or PVC mounts fail.
 
-### 18.27. Bài 27 — Phân biệt PSA và NetworkPolicy
+### 18.27. Exercise 27 — Distinguishing PSA from NetworkPolicy
 
-Một Pod đạt Restricted nhưng truy cập database ở namespace khác được. Có phải PSA không hiệu lực? Giải thích lớp kiểm soát của PSS/PSA, CNI NetworkPolicy, database credentials và application authorization. Vì sao cả ba đều cần trong một hệ thống nhiều tenant?
+A Pod passes Restricted yet successfully connects to a database in another namespace. Is PSA broken? Explain the control layers of PSS/PSA, CNI NetworkPolicy, database credentials, and application authorization. Why are all of them needed in a multi-tenant system?
 
-### 18.28. Bài 28 — Mô hình đặc quyền tối thiểu cho Job
+### 18.28. Exercise 28 — Least-Privilege Model for a Job
 
-Một Job tạo báo cáo CSV và ghi ra PVC, không cần Kubernetes API. Viết trích Pod template có:
+A Job generates CSV reports and writes them to a PVC without needing the Kubernetes API. Write a Pod template excerpt including:
 
 - Non-root UID/GID.
 - `runAsNonRoot: true`.
-- fsGroup nếu filesystem/driver hỗ trợ.
-- Drop ALL và `allowPrivilegeEscalation: false`.
+- `fsGroup` if supported by the filesystem/driver.
+- `drop ALL` and `allowPrivilegeEscalation: false`.
 - `seccompProfile: RuntimeDefault`.
 - `automountServiceAccountToken: false`.
-- Writable mount cho output, rootfs read-only nếu app tương thích.
+- Writable mount for output, and read-only rootfs if app-compatible.
 
-Giải thích vì sao output PVC và retry/idempotency cũng cần review, dù chủ đề đang là securityContext.
+Explain why output PVC permissions and retry/idempotency must also be reviewed even though the lesson focuses on `securityContext`.
 
-### 18.29. Bài 29 — SecurityContext trên nhiều containers
+### 18.29. Exercise 29 — securityContext Across Multiple Containers
 
-Một Pod có:
+A Pod has:
 
 ```text
 app:      UID 10001, drop ALL
@@ -2653,159 +2653,159 @@ sidecar:  UID 0, NET_ADMIN
 init:     privileged=true
 ```
 
-Hãy đánh giá tổng thể Pod có nên được gọi là hardened không; những trường nào Pod-level có thể chia sẻ, những trường nào phải sửa riêng mỗi container; Restricted PSA có thể chặn những gì?
+Evaluate whether the Pod as a whole can be called hardened; which Pod-level fields can be shared and which must be fixed per container; and what Restricted PSA will block.
 
-### 18.30. Bài 30 — Điều tra outage sau bật Restricted
+### 18.30. Exercise 30 — Investigating an Outage After Enabling Restricted
 
-Namespace production bắt đầu enforce Restricted khi các Pods cũ còn chạy. Sau rollout image mới, nhiều Pods không tạo được vì thiếu seccomp/drop ALL, một số Pods tạo được nhưng CrashLoop vì read-only rootfs.
+A production namespace starts enforcing Restricted while older Pods remain running. After rolling out a new image, many Pods fail to be created due to missing seccomp/`drop ALL`, and some created Pods CrashLoop due to read-only rootfs.
 
-Hãy viết kế hoạch incident:
+Write an incident response plan:
 
-- Dừng rollout/gia tăng disruption.
-- Xem admission denied vs runtime CrashLoop là hai loại lỗi khác nhau.
-- Giữ bằng chứng Events/PSA warnings.
-- Sửa Pod templates và image/volumes theo từng lỗi.
-- Khôi phục availability qua revision đã được duyệt, không xóa policy bảo mật tùy tiện.
-- Xem PDB, HPA và Service endpoints.
-- Thực hiện canary lại trước khi mở rộng.
+- Halt the rollout and prevent further disruption.
+- Separate admission denials from runtime CrashLoops as distinct failure classes.
+- Preserve Events and PSA warning evidence.
+- Fix Pod templates and images/volumes per error type.
+- Restore availability via an approved revision without arbitrarily deleting security policies.
+- Inspect PDBs, HPA, and Service endpoints.
+- Re-validate via canary before expanding rollout.
 
-## 19. Những nhầm lẫn phổ biến
+## 19. Common Misconceptions
 
-**Sai:** “Chỉ cần đặt securityContext ở Pod là mọi trường bảo mật được áp cho mọi containers.”  
-**Đúng:** Một số trường chỉ hợp lệ ở cấp container; container có thể override trường trùng tên. Review app, init và sidecars.
+**Myth:** "Putting `securityContext` on the Pod applies every security setting to all containers."  
+**Fact:** Some fields are only valid at the container level, and containers can override matching fields. Review app, init, and sidecar containers.
 
-**Sai:** “`runAsNonRoot: true` tự chọn một user non-root cho image.”  
-**Đúng:** Nó là yêu cầu không chạy root; image/runAsUser phải cung cấp UID hợp lệ và app phải tương thích.
+**Myth:** "`runAsNonRoot: true` automatically picks a non-root user for the image."  
+**Fact:** It is a requirement not to run as root; the image or `runAsUser` must supply a valid UID and the app must be compatible.
 
-**Sai:** “UID khác 0 đồng nghĩa GID không phải 0.”  
-**Đúng:** Cần kiểm tra `runAsGroup` và các supplemental groups.
+**Myth:** "A non-zero UID guarantees the GID is also non-zero."  
+**Fact:** You must check `runAsGroup` and supplemental groups.
 
-**Sai:** “`fsGroup: 20001` làm mọi PVC chown được.”  
-**Đúng:** Volume/CSI ownership semantics và server ACL quyết định behavior.
+**Myth:** "`fsGroup: 20001` makes every PVC chownable."  
+**Fact:** Volume/CSI ownership semantics and server ACLs dictate behavior.
 
-**Sai:** “`capabilities.drop ALL` làm RBAC/token không còn tác dụng.”  
-**Đúng:** Linux capabilities và Kubernetes API authorization là hai lớp khác nhau.
+**Myth:** "`capabilities.drop ALL` renders RBAC/API tokens powerless."  
+**Fact:** Linux capabilities and Kubernetes API authorization are separate layers.
 
-**Sai:** “`allowPrivilegeEscalation: false` thu hồi mọi quyền đã cấp.”  
-**Đúng:** Nó liên quan no_new_privs, không thay non-root/drop capabilities.
+**Myth:** "`allowPrivilegeEscalation: false` revokes all existing privileges."  
+**Fact:** It ties into `no_new_privs` and does not replace non-root or dropping capabilities.
 
-**Sai:** “`privileged: true` vẫn an toàn nếu `allowPrivilegeEscalation: false`.”  
-**Đúng:** Privileged có đặc quyền rộng và ảnh hưởng semantics của những giới hạn khác.
+**Myth:** "`privileged: true` is still safe if `allowPrivilegeEscalation: false`."  
+**Fact:** `privileged` grants broad privileges and alters how other restrictions behave.
 
-**Sai:** “Rootfs read-only nghĩa container không được ghi vào PVC/emptyDir.”  
-**Đúng:** Writable mounted volumes được quản lý riêng.
+**Myth:** "A read-only rootfs means containers cannot write to PVCs or `emptyDir`."  
+**Fact:** Writable mounted volumes are managed separately.
 
-**Sai:** “Namespace Restricted tự tạo securityContext cho mọi Pod.”  
-**Đúng:** PSA kiểm tra admission; nó không sửa manifest cho app.
+**Myth:** "A Restricted namespace automatically generates `securityContext` for every Pod."  
+**Fact:** PSA validates at admission; it does not mutate manifests for apps.
 
-**Sai:** “PSA warn=restricted tức là Pod sẽ bị chặn.”  
-**Đúng:** Chỉ enforce mode mới từ chối theo policy; audit/warn có nhiệm vụ khác.
+**Myth:** "PSA `warn=restricted` means non-compliant Pods will be blocked."  
+**Fact:** Only `enforce` rejects Pods under policy; `audit` and `warn` serve observation and notification.
 
-**Sai:** “AppArmor/SELinux/seccomp đều là một loại quyền file.”  
-**Đúng:** Chúng hoạt động ở các tầng khác nhau và có runtime/Node dependencies.
+**Myth:** "AppArmor, SELinux, and seccomp are all the same kind of file permission."  
+**Fact:** They operate at different layers and carry distinct runtime/Node dependencies.
 
-**Sai:** “Một Pod Rootless/non-root là đủ để bảo mật cluster.”  
-**Đúng:** Vẫn cần image trust, RBAC, Secret lifecycle, NetworkPolicy, admission, Node security và logging.
+**Myth:** "One rootless/non-root Pod is enough to secure the cluster."  
+**Fact:** You still need image trust, RBAC, Secret lifecycle controls, NetworkPolicy, admission controls, Node security, and logging.
 
-**Sai:** “Server-side dry-run thành công nghĩa app sẽ không gặp permission errors.”  
-**Đúng:** Nó kiểm tra API/admission; runtime filesystem/CSI/process behavior cần thử thật trên lab/staging.
+**Myth:** "A passing server-side dry-run means the app will hit zero permission errors."  
+**Fact:** It only checks API/admission; runtime filesystem, CSI, and process behavior must be tested in lab/staging.
 
-**Sai:** “Rollback Deployment tự trả quyền sở hữu dữ liệu PVC về như cũ.”  
-**Đúng:** Thay đổi trên volume có thể tồn tại sau rollback image/template, cần data migration/ownership plan.
+**Myth:** "Rolling back a Deployment automatically restores PVC data ownership."  
+**Fact:** Volume ownership changes can persist after an image/template rollback, requiring a data migration/ownership plan.
 
-## 20. Checklist review securityContext trước khi đưa vào production
+## 20. Pre-Production securityContext Review Checklist
 
-Một securityContext được xem là phù hợp khi **ý định bảo mật rõ, Pod được admission chấp nhận, runtime áp được chính sách, ứng dụng hoạt động đúng và không phát sinh quyền vượt mức**.
+A `securityContext` is ready when **security intent is explicit, admission accepts the Pod, the runtime enforces the controls, the app operates properly, and no excessive privileges exist**.
 
-### 20.1. Checklist theo trường
+### 20.1. Field-by-Field Checklist
 
-| Hạng mục | Cần xác nhận | Bằng chứng |
+| Item | Must Confirm | Evidence |
 |---|---|---|
-| Cấp đặt field | Pod vs container đúng schema? | Server dry-run, PodSpec |
-| Non-root | Không chạy UID 0 | runAsNonRoot, runAsUser, `id -u` |
-| Primary GID | Không vô tình dùng GID 0 | runAsGroup, `id -g` |
-| Supplemental groups | Chỉ các nhóm cần thiết | `id -G`, image memberships, policy |
-| fsGroup | Volume/CSI hỗ trợ, UID truy cập dữ liệu hợp lệ | Mount/permission test trên staging |
-| fsGroupChangePolicy | Không gây startup chown quá lâu | Driver docs, mount timing |
-| Privileged | Không privileged với app thường | Container securityContext |
-| Capability | Drop ALL, chỉ add quyền cần thiết | Container spec, CapEff, test tính năng |
-| Privilege escalation | NoNewPrivs được áp | allowPrivilegeEscalation=false, proc status |
-| Root filesystem | Read-only khi app tương thích | readOnlyRootFilesystem, mount/test |
-| Writable paths | Chỉ mount volume tạm/bền vững cần thiết | App write inventory, volumeMounts |
-| Seccomp | RuntimeDefault/approved Localhost | Spec, runtime evidence |
-| AppArmor | Profile được hỗ trợ/nạp trên Node | Node/image policy, runtime Events |
-| SELinux | Labels/contexts hợp lệ | Platform audit/logs, mount verification |
-| Sysctls | Chỉ values an toàn/được cho phép | Admission, Node/kernel review |
-| ServiceAccount | Token chỉ khi cần, RBAC tối thiểu | PodSpec, ServiceAccount, RBAC review |
-| Secret mounts | Đúng container/path, không lộ | Volumes/mounts/rotation policy |
-| PSA | Namespace enforce/warn/audit/version đúng | Namespace labels, negative dry-run |
-| Sidecars/init | Tất cả container scopes đã được review | Final PodSpec |
-| Windows/Linux | Trường phù hợp với OS/node version | `spec.os.name`, support matrix |
-| Rollout | Có canary, readiness/SLO và rollback | Change plan, metrics |
-| Data integrity | PVC ownership/migration đã kiểm | Backup/restore/checksum, storage owner |
+| Field placement | Pod vs. container matches schema? | Server dry-run, PodSpec |
+| Non-root | Does not run as UID 0 | `runAsNonRoot`, `runAsUser`, `id -u` |
+| Primary GID | Does not accidentally use GID 0 | `runAsGroup`, `id -g` |
+| Supplemental groups | Only necessary groups included | `id -G`, image memberships, policy |
+| `fsGroup` | Volume/CSI supports it, UID accesses data cleanly | Staging mount/permission test |
+| `fsGroupChangePolicy` | Does not cause excessive startup chown delays | Driver docs, mount timing |
+| `privileged` | Not privileged for regular apps | Container `securityContext` |
+| Capabilities | `drop ALL`, add only necessary privileges | Container spec, `CapEff`, functional test |
+| Privilege escalation | `NoNewPrivs` applied | `allowPrivilegeEscalation=false`, proc status |
+| Root filesystem | Read-only when app supports it | `readOnlyRootFilesystem`, mount/test |
+| Writable paths | Mount only required temporary/persistent volumes | App write inventory, `volumeMounts` |
+| Seccomp | `RuntimeDefault` or approved `Localhost` | Spec, runtime evidence |
+| AppArmor | Profile supported and loaded on Nodes | Node/image policy, runtime Events |
+| SELinux | Valid labels/contexts | Platform audit/logs, mount verification |
+| Sysctls | Only safe/approved values | Admission, Node/kernel review |
+| ServiceAccount | Token mounted only if needed, least-privilege RBAC | PodSpec, ServiceAccount, RBAC review |
+| Secret mounts | Scoped to right container/path, no leaks | Volumes/mounts/rotation policy |
+| PSA | Namespace `enforce`/`warn`/`audit`/version accurate | Namespace labels, negative dry-run |
+| Sidecars/init | Every container scope reviewed | Final PodSpec |
+| Windows/Linux | Fields match OS/node version | `spec.os.name`, support matrix |
+| Rollout | Canary, readiness/SLOs, and rollback ready | Change plan, metrics |
+| Data integrity | PVC ownership/migration verified | Backup/restore/checksum, storage owner |
 
-### 20.2. Checklist Go/No-go dành cho release reviewer
+### 20.2. Release Reviewer Go/No-Go Checklist
 
-**Go** khi:
+**Go** when:
 
-1. App/image hỗ trợ numeric non-root UID/GID, không cần quyền root toàn phần.
-2. Capabilities được drop/giảm, exception có nguyên nhân và owner.
-3. Seccomp/LSM profile có thật trên Nodes có thể chạy workload.
-4. App ghi đúng writable paths, không ghi bừa vào rootfs image.
-5. PVC/CSI permissions và fsGroup behavior đã kiểm chứng theo backend thực.
-6. PSA admission và Pod runtime đều đạt canary.
-7. Sidecars/initContainers không mở rộng đặc quyền ngoài ý định.
-8. ServiceAccount/RBAC/Secret access/NetworkPolicy được review độc lập.
-9. Deployment/StatefulSet/Job rollout có health checks, logs và phương án rollback.
-10. Dữ liệu/backup/ownership có thể được khôi phục nếu thay user/group gây lỗi.
+1. The app/image supports numeric non-root UID/GID without requiring full root.
+2. Capabilities are dropped/minimized, with documented rationale and owners for exceptions.
+3. Seccomp/LSM profiles exist on all Nodes eligible to run the workload.
+4. The app writes only to designated writable paths, never arbitrarily to the image rootfs.
+5. PVC/CSI permissions and `fsGroup` behavior are verified against the real backend.
+6. Both PSA admission and Pod runtime behavior pass canary testing.
+7. Sidecars and `initContainers` do not expand privileges unintentionally.
+8. ServiceAccount, RBAC, Secret access, and NetworkPolicy are reviewed independently.
+9. Deployment/StatefulSet/Job rollouts include health checks, logs, and a rollback plan.
+10. Data, backups, and ownership can be restored if user/group changes cause issues.
 
-**No-go** khi:
+**No-Go** when:
 
-- Không rõ image startup identity hoặc ứng dụng chưa chạy được non-root.
-- Team định bật `privileged: true` hoặc `SYS_ADMIN` chỉ để sửa một lỗi file quyền chưa điều tra.
-- Localhost seccomp/AppArmor profile chỉ có ở một Node nhưng workload được autoscale qua nhiều Node.
-- PSA Restricted vừa mới enforce toàn production mà chưa inventory sidecar/legacy Pods.
-- StatefulSet volume chứa dữ liệu thật cần đổi ownership đệ quy mà chưa có backup và maintenance plan.
-- Không có cách quan sát/khôi phục khi app CrashLoop sau hardening.
+- Image startup identity is unknown or the app cannot run non-root yet.
+- The team plans to enable `privileged: true` or `SYS_ADMIN` to bypass an uninvestigated permission error.
+- A `Localhost` seccomp/AppArmor profile exists on only one Node while the workload autoscales across Nodes.
+- PSA Restricted is newly enforced across production without inventorying sidecars or legacy Pods.
+- A StatefulSet volume holding live data requires recursive ownership changes without backups or a maintenance plan.
+- There is no observability or recovery path if the app CrashLoops after hardening.
 
-Một điều kiện No-go không có nghĩa bỏ mục tiêu bảo mật; nó có nghĩa phải giải quyết **khả năng tương thích hoặc bảo vệ dữ liệu** trước khi triển khai.
+A No-Go condition does not mean abandoning security goals; it means resolving **compatibility or data safety** before deploying.
 
-### 20.3. Bốn câu hỏi chốt trước khi merge
+### 20.3. Four Final Questions Before Merging
 
-1. **Ai đang chạy?** UID/GID/groups có được xác định và chứng minh non-root không?
-2. **Được phép làm gì?** Capabilities, no_new_privs, rootfs/volumes, seccomp, AppArmor, SELinux có được giới hạn đúng mục tiêu không?
-3. **Ai kiểm soát?** PSA/admission, ServiceAccount/RBAC, namespace ownership, Node runtime policy có hoạt động thật không?
-4. **Có còn phục vụ được không?** App Ready/SLO, PVC dữ liệu, rollout/rollback có thể kiểm chứng trong môi trường giống production không?
+1. **Who is running?** Are UID/GID/groups defined and proven non-root?
+2. **What is it allowed to do?** Are capabilities, `no_new_privs`, rootfs/volumes, seccomp, AppArmor, and SELinux properly constrained?
+3. **Who enforces it?** Are PSA/admission, ServiceAccount/RBAC, namespace ownership, and Node runtime policies actually active?
+4. **Can it still serve traffic?** Are app readiness/SLOs, PVC data, and rollout/rollback verified in a production-like environment?
 
-Nếu không trả lời được một trong bốn câu, chưa nên khẳng định Pod đã “hardened hoàn chỉnh”.
+If any of these four questions cannot be answered, the Pod should not yet be declared "fully hardened."
 
-## 21. Bảng nhớ nhanh khi viết manifest
+## 21. Quick-Reference Manifest Table
 
-| Muốn làm gì? | Trường nên bắt đầu | Đặt ở cấp |
+| Goal | Starting Field | Placement Level |
 |---|---|---|
-| Chạy UID 10001 | `runAsUser: 10001` | Pod hoặc container |
-| Chạy primary GID 10001 | `runAsGroup: 10001` | Pod hoặc container |
-| Cấm process root | `runAsNonRoot: true` | Pod hoặc container |
-| Thêm group cho filesystem volume | `fsGroup: 20001` | Pod |
-| Thêm các groups cụ thể | `supplementalGroups` | Pod |
-| Hạn chế merge groups image | `supplementalGroupsPolicy: Strict` nếu hỗ trợ | Pod |
-| Giảm chown khi mount volume | `fsGroupChangePolicy: OnRootMismatch` nếu hỗ trợ | Pod |
-| Không chạy privileged | `privileged: false` | Container |
-| Cấm tăng đặc quyền qua exec | `allowPrivilegeEscalation: false` | Container |
-| Bỏ Linux capabilities | `capabilities.drop: ["ALL"]` | Container |
-| Add capability rất cụ thể | `capabilities.add`, ví dụ NET_BIND_SERVICE | Container |
-| Rootfs image chỉ đọc | `readOnlyRootFilesystem: true` | Container |
-| Chỉ /tmp được ghi | `emptyDir` + `volumeMounts.mountPath: /tmp` | Pod volumes + container mounts |
-| Filter syscalls | `seccompProfile.type: RuntimeDefault` | Pod hoặc container |
-| AppArmor mặc định | `appArmorProfile.type: RuntimeDefault` nếu hỗ trợ | Pod hoặc container |
-| SELinux labels | `seLinuxOptions` khi policy yêu cầu | Pod hoặc container |
-| Namespace-scoped kernel tuning | `sysctls` có điều kiện | Pod |
-| Ngăn auto-mount token | `automountServiceAccountToken: false` | Pod (không phải securityContext) |
-| Enforce PSS Restricted | Namespace PSA labels | Namespace (không phải securityContext) |
-| Chặn Pod egress | NetworkPolicy và CNI hỗ trợ | NetworkPolicy (không phải securityContext) |
-| Giảm quyền Kubernetes API | ServiceAccount + RBAC | API objects khác |
+| Run as UID 10001 | `runAsUser: 10001` | Pod or container |
+| Run with primary GID 10001 | `runAsGroup: 10001` | Pod or container |
+| Forbid root processes | `runAsNonRoot: true` | Pod or container |
+| Add group for filesystem volumes | `fsGroup: 20001` | Pod |
+| Add explicit groups | `supplementalGroups` | Pod |
+| Restrict merging image groups | `supplementalGroupsPolicy: Strict` if supported | Pod |
+| Reduce chown overhead on volume mounts | `fsGroupChangePolicy: OnRootMismatch` if supported | Pod |
+| Avoid privileged mode | `privileged: false` | Container |
+| Prevent privilege escalation via exec | `allowPrivilegeEscalation: false` | Container |
+| Drop Linux capabilities | `capabilities.drop: ["ALL"]` | Container |
+| Add one specific capability | `capabilities.add`, e.g., `NET_BIND_SERVICE` | Container |
+| Make image rootfs read-only | `readOnlyRootFilesystem: true` | Container |
+| Allow writes only to `/tmp` | `emptyDir` + `volumeMounts.mountPath: /tmp` | Pod volumes + container mounts |
+| Filter syscalls | `seccompProfile.type: RuntimeDefault` | Pod or container |
+| Default AppArmor | `appArmorProfile.type: RuntimeDefault` if supported | Pod or container |
+| SELinux labels | `seLinuxOptions` when required by policy | Pod or container |
+| Namespace-scoped kernel tuning | `sysctls` conditionally | Pod |
+| Prevent auto-mounting API token | `automountServiceAccountToken: false` | Pod (not `securityContext`) |
+| Enforce PSS Restricted | Namespace PSA labels | Namespace (not `securityContext`) |
+| Restrict Pod egress | NetworkPolicy with CNI support | NetworkPolicy (not `securityContext`) |
+| Reduce Kubernetes API permissions | ServiceAccount + RBAC | Separate API objects |
 
-### 21.1. Mẫu YAML đối chiếu ngắn
+### 21.1. Short Reference YAML
 
 ```yaml
 apiVersion: v1
@@ -2840,16 +2840,16 @@ spec:
       emptyDir: {}
 ```
 
-**Đọc bằng hai lớp:** Các trường `spec.securityContext` quy định baseline tiến trình/Pod volumes, còn `spec.containers[].securityContext` giới hạn đặc quyền/rootfs của **container cụ thể**. Mẫu này không có service để dùng mạng và không chứa dữ liệu thật. Không suy rằng mọi image sẽ chạy được với UID này nếu chưa test.
+**Read at two levels:** `spec.securityContext` sets the baseline for processes and Pod volumes, while `spec.containers[].securityContext` restricts the privileges and rootfs of **that specific container**. This template has no Service for network access and holds no real data. Never assume any arbitrary image works with this UID without testing.
 
-## 22. Tổng kết
+## 22. Summary
 
-**`securityContext` ở cấp Pod và cấp container bổ sung cho nhau nhưng không thay thế nhau.** Pod-level giúp định nghĩa baseline như `runAsUser`, `runAsGroup`, `runAsNonRoot`, `fsGroup`, supplemental groups và seccomp; container-level cho phép ghi đè các trường trùng tên, đồng thời quản lý những quyền riêng như `privileged`, `allowPrivilegeEscalation`, `capabilities` và `readOnlyRootFilesystem`. Vì vậy review phải đọc **cả Pod và từng container**, kể cả init/sidecar.
+**Pod-level and container-level `securityContext` settings complement each other without replacing one another.** Pod-level fields define baselines like `runAsUser`, `runAsGroup`, `runAsNonRoot`, `fsGroup`, supplemental groups, and seccomp; container-level fields can override shared settings while controlling container-specific privileges like `privileged`, `allowPrivilegeEscalation`, `capabilities`, and `readOnlyRootFilesystem`. Reviews must therefore examine **both the Pod and every container**, including init and sidecar containers.
 
-**Chạy non-root không có nghĩa tự động an toàn hoặc tự động ghi được dữ liệu**. UID/GID/groups cần phù hợp image và filesystem; fsGroup phụ thuộc loại volume/CSI; raw block có permissions khác; rootfs read-only cần mount writable volumes ở đúng path. Seccomp, AppArmor và SELinux bổ sung kiểm soát kernel nhưng phụ thuộc profile/runtime/Node. Khi một app lỗi EPERM/EACCES, cần điều tra đúng lớp chứ không nới toàn bộ securityContext.
+**Running non-root does not automatically make a workload secure or able to write data.** UID, GID, and groups must align with the image and filesystem; `fsGroup` depends on volume type and CSI support; raw block devices have different permission semantics; and read-only rootfs requires mounting writable volumes at the right paths. Seccomp, AppArmor, and SELinux add kernel-level enforcement dependent on profiles, runtimes, and Nodes. When an app hits `EPERM` or `EACCES`, diagnose the exact failing layer instead of relaxing the entire `securityContext`.
 
-**Pod Security Admission Restricted** giúp từ chối Pod không tuân chuẩn khi được bật enforce, nhưng không tự thêm UID, profile hoặc mounts để sửa app. Nó cũng không thay ServiceAccount RBAC, Secret lifecycle, NetworkPolicy hay image supply-chain security. Các bản Kubernetes/CRI/OS khác nhau có hỗ trợ và policy details khác nhau; dùng dry-run, canary và runtime verification trước production.
+**Pod Security Admission Restricted** rejects non-compliant Pods when `enforce` is enabled, but it does not automatically inject UIDs, profiles, or mounts to fix apps. Nor does it replace ServiceAccount RBAC, Secret lifecycle management, NetworkPolicy, or image supply-chain security. Support and policy details vary across Kubernetes, CRI, and OS versions; use dry-runs, canaries, and runtime verification before production rollout.
 
-Thực hành an toàn gồm **kiểm tra PodSpec → kiểm chứng UID/GID/CapEff/NoNewPrivs/seccomp → thử writable volume hợp lệ → negative server-side dry-run của PSA → theo dõi readiness/Events → cleanup đúng tài nguyên lab**. Trong production, triển khai theo GitOps/change review, có backup khi đụng PVC, canary và rollback phù hợp.
+Safe hands-on practice follows **inspect PodSpec → verify UID/GID/`CapEff`/`NoNewPrivs`/seccomp → test approved writable volumes → negative PSA server-side dry-run → monitor readiness/Events → clean up lab resources properly**. In production, deploy via GitOps and change review, take backups before touching PVCs, roll out via canary, and maintain clear rollback plans.
 
-**Kết luận:** Thiết lập securityContext đúng là biến nguyên tắc **đặc quyền tối thiểu** thành các thuộc tính runtime có thể xác minh, đồng thời giữ ứng dụng đáp ứng trạng thái mong muốn, quyền dữ liệu, tính sẵn sàng và khả năng vận hành an toàn trên Kubernetes.
+**Conclusion:** Configuring `securityContext` properly translates the principle of **least privilege** into verifiable runtime attributes while keeping applications aligned with desired state, data permissions, availability, and safe operations on Kubernetes.

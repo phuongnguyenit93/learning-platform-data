@@ -1,111 +1,111 @@
-# Mạng bridge mặc định và mạng bridge do người dùng tạo
+# Default Bridge vs. User-Defined Bridge Networks
 
-Khi chạy hai container trên cùng một máy Docker, bạn có thể muốn chúng liên lạc với nhau qua HTTP hoặc TCP mà không phải mở cổng ra Internet. Docker cung cấp **bridge network** để giải quyết nhu cầu này. Tuy nhiên, hai kiểu bridge dễ bị nhầm: **mạng `bridge` mặc định** mà Docker Engine tạo sẵn và **user-defined bridge network** do bạn chủ động tạo bằng `docker network create` hoặc được Docker Compose tạo cho project.
+When running two containers on the same Docker host, you often want them to communicate over HTTP or TCP without opening ports to the Internet. Docker provides **bridge networks** to address this need. However, two bridge types are frequently confused: the **default `bridge` network** pre-created by Docker Engine and a **user-defined bridge network** that you create explicitly with `docker network create` or that Docker Compose creates for a project.
 
-Hai loại đều có thể kết nối container trên **cùng một Docker Engine**, nhưng khác biệt lớn nằm ở **DNS tên container, phạm vi cô lập, cách quản lý thành viên và khả năng vận hành theo nhóm ứng dụng**. Ví dụ, container thuộc user-defined bridge có thể gọi `http://api:3000` bằng tên `api` nếu cùng mạng; với default bridge, tên container thường không tự được phân giải theo cách đó.
+Both types can connect containers on the **same Docker Engine**, yet the major differences lie in **container-name DNS, isolation scope, membership management, and operating services as application groups**. For instance, a container on a user-defined bridge can call `http://api:3000` by the name `api` on the same network; on the default bridge, container names do not automatically resolve that way.
 
-Bài học thuộc chương **Mạng container** trong module Docker: nắm kiến trúc Docker Engine, image/container, network, volume, Dockerfile, BuildKit, Compose, kiểm soát tài nguyên, bảo mật và xử lý lỗi triển khai. Mạng đúng giúp frontend, API và database kết nối được với nhau nhưng không vô tình công bố dịch vụ nội bộ ra host hoặc mạng bên ngoài.
+This lesson belongs to the **Container Networking** chapter in the Docker module: mastering Docker Engine architecture, images/containers, networking, volumes, Dockerfiles, BuildKit, Compose, resource controls, security, and deployment troubleshooting. Proper networking enables frontend, API, and database components to connect without accidentally exposing internal services to the host or external networks.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mạng `bridge` mặc định với user-defined bridge do `docker network create --driver bridge` tạo.
-- Giải thích network namespace, địa chỉ IP container, bridge, NAT, port publishing và DNS service discovery ở mức thực hành.
-- Chạy thí nghiệm chứng minh container thuộc default bridge thường **không** tự giải tên container, còn user-defined bridge có **embedded DNS**.
-- Dùng `--network`, `docker network connect`/`disconnect`, `docker network inspect` để quản lý kết nối.
-- Hiểu sự khác nhau giữa cổng ứng dụng lắng nghe, cổng nội bộ giữa container và cổng được publish ra host.
-- Thiết kế mạng Compose mặc định và nhiều mạng tách frontend/backend.
-- Chẩn đoán lỗi `connection refused`, `name not resolved`, `timeout`, IP thay đổi, kết nối tới `localhost` sai chỗ và host port trùng.
+- Distinguish the default `bridge` network from a user-defined bridge created with `docker network create --driver bridge`.
+- Explain network namespaces, container IP addresses, bridges, NAT, port publishing, and DNS service discovery practically.
+- Run experiments demonstrating that containers on the default bridge normally **do not** automatically resolve container names, whereas user-defined bridges provide **embedded DNS**.
+- Use `--network`, `docker network connect`/`disconnect`, and `docker network inspect` to manage connectivity.
+- Understand the differences among the port an application listens on, the internal container-to-container port, and a port published to the host.
+- Design default Compose networks and multi-network setups separating frontend and backend.
+- Diagnose `connection refused`, `name not resolved`, `timeout`, changed IP, misdirected `localhost`, and host port conflict errors.
 
-## 1. Docker bridge network là gì?
+## 1. What Is a Docker Bridge Network?
 
-Trên Linux Docker Engine thông dụng, Docker dùng **network namespaces** để tách giao diện mạng, địa chỉ IP, bảng định tuyến và socket của từng container. Với bridge driver, container có thể được nối vào một virtual bridge trên host bằng các cặp virtual Ethernet (veth), cho phép các container cùng bridge trao đổi gói tin.
+On a standard Linux Docker Engine, Docker uses **network namespaces** to separate each container's network interfaces, IP addresses, routing tables, and sockets. With the bridge driver, containers can connect to a virtual bridge on the host via virtual Ethernet (`veth`) pairs, allowing containers on the same bridge to exchange packets.
 
 ~~~mermaid
 flowchart TB
-    subgraph H["Một Docker Engine / Linux host"]
+    subgraph H["Single Docker Engine / Linux host"]
         B["Virtual bridge"]
-        C1["Container api\nIP mạng riêng"]
-        C2["Container database\nIP mạng riêng"]
+        C1["Container api\nPrivate network IP"]
+        C2["Container database\nPrivate network IP"]
         C1 --- B
         C2 --- B
         B --> F["Host network stack\nrouting / firewall / NAT"]
     end
-    F --> E["Mạng bên ngoài khi được phép"]
+    F --> E["External network when permitted"]
 ~~~
 
-Ở Docker Desktop trên Windows/macOS, bridge Linux thường nằm trong **VM/backend Linux**, không nhất thiết hiện thành interface `docker0` trên hệ điều hành host. Với rootless Docker hay các network drivers khác, chi tiết triển khai có thể khác. Người học nên dùng **Docker CLI** để quan sát mạng thay vì dựa vào tên interface trên laptop.
+In Docker Desktop on Windows/macOS, the Linux bridge typically lives inside the **Linux backend/VM**, and does not necessarily appear as a `docker0` interface on the host operating system. With rootless Docker or other network drivers, implementation details also vary. Learners should use the **Docker CLI** to observe networking rather than relying on interface names on a laptop.
 
-Bridge là cơ chế **một-host** theo cách dùng thông thường. Nếu hai container nằm trên hai Docker Engines khác nhau, user-defined bridge trên host A **không tự tạo** kết nối với bridge trên host B. Giao tiếp giữa nhiều host cần mạng/định tuyến/hệ thống điều phối hoặc overlay phù hợp.
+Bridge is a **single-host** mechanism in typical usage. If two containers reside on two different Docker Engines, a user-defined bridge on host A **does not automatically connect** to a bridge on host B. Cross-host communication requires appropriate networking, routing, orchestration, or an overlay network.
 
-### 1.1. Bridge, host và none là các chế độ khác nhau
+### 1.1. Bridge, Host, and None Are Different Modes
 
-| Driver/chế độ | Khái quát | Tình huống |
+| Driver/mode | Overview | Use case |
 | --- | --- | --- |
-| `bridge` | Mạng riêng cho container, có bridge trên Docker host/backend | Web, API, database cùng host |
-| `host` | Container dùng network namespace của host trong những môi trường hỗ trợ | Trường hợp cần host networking có kiểm soát |
-| `none` | Không gắn vào network driver phục vụ giao tiếp bên ngoài, chỉ còn các thành phần mạng cơ bản như loopback | Tác vụ cô lập mạng |
-| `overlay` | Mạng có thể trải qua nhiều Docker hosts khi hạ tầng được cấu hình thích hợp | Một số mô hình multi-host/orchestration |
+| `bridge` | Private network for containers with a bridge on the Docker host/backend | Web, API, database on the same host |
+| `host` | Container uses the host's network namespace in supported environments | Cases requiring controlled host networking |
+| `none` | Not attached to a network driver for external communication; only basic elements like loopback remain | Network-isolated tasks |
+| `overlay` | Network spanning multiple Docker hosts when infrastructure is properly configured | Some multi-host/orchestration models |
 
-Phần còn lại tập trung vào **driver `bridge`**. Không nhầm “user-defined bridge” với `network_mode: host` hay Docker Compose tự xây dựng overlay.
+The remainder of this lesson focuses on the **`bridge` driver**. Do not confuse a “user-defined bridge” with `network_mode: host` or assume Docker Compose automatically builds an overlay.
 
-### 1.2. Những gì container nhìn thấy
+### 1.2. What a Container Sees
 
-Một container có địa chỉ IP riêng trong subnet của bridge mà nó tham gia, cộng route và DNS phù hợp. Bên trong một container, `127.0.0.1` (`localhost`) chỉ chính **network namespace của container đó**, không phải máy host hoặc container khác.
+A container has its own IP address within the subnet of the bridge it joins, along with routes and DNS configuration. Inside a container, `127.0.0.1` (`localhost`) refers only to **that container's own network namespace**, not the host machine or another container.
 
-Ví dụ API ở container `api` lắng nghe `0.0.0.0:3000`:
+For example, if an API in container `api` listens on `0.0.0.0:3000`:
 
-- Container cùng user-defined bridge thường gọi `http://api:3000`.
-- Máy host có thể gọi `http://127.0.0.1:8080` nếu API đã được publish host port `8080` tương ứng.
-- Từ container `frontend`, gọi `http://127.0.0.1:3000` sẽ kết nối vào **chính frontend**, không phải `api`.
-- Nếu ứng dụng trong `api` chỉ lắng nghe `127.0.0.1:3000` của container đó, container khác thường **không thể** truy cập qua địa chỉ bridge IP của `api`.
+- A container on the same user-defined bridge typically calls `http://api:3000`.
+- The host can call `http://127.0.0.1:8080` if the API has published host port `8080` accordingly.
+- From container `frontend`, calling `http://127.0.0.1:3000` connects to **`frontend` itself**, not `api`.
+- If the app inside `api` listens only on `127.0.0.1:3000` of that container, other containers normally **cannot** reach it via `api`'s bridge IP.
 
-Lựa chọn địa chỉ ứng dụng bind và cách khai báo network là hai yêu cầu tách biệt.
+The address an app binds to and how its network is declared are two separate requirements.
 
-## 2. Default bridge và user-defined bridge khác nhau ra sao?
+## 2. How Do the Default Bridge and a User-Defined Bridge Differ?
 
-Docker Engine trên Linux thông thường có một network mang tên `bridge` được tạo sẵn. Khi bạn chạy container **mà không cung cấp `--network`**, Engine thường gắn container đó vào default `bridge`.
+Linux Docker Engine typically comes with a pre-created network named `bridge`. When you run a container **without passing `--network`**, the Engine usually attaches it to the default `bridge`.
 
-Bạn cũng có thể tạo một mạng cùng **bridge driver** nhưng do người dùng định nghĩa:
+You can also create a network using the same **bridge driver**, defined by the user:
 
 ~~~bash
 docker network create --driver bridge lesson-bridge
 ~~~
 
-Hai mạng dùng cùng driver nhưng **không có cùng trải nghiệm khám phá dịch vụ**.
+Both networks use the same driver, yet they **do not provide the same service discovery experience**.
 
-| Đặc điểm | Default `bridge` | User-defined bridge |
+| Characteristic | Default `bridge` | User-defined bridge |
 | --- | --- | --- |
-| Khởi tạo | Docker Engine tạo sẵn | Người dùng/Compose tạo |
-| Cách chọn lúc `docker run` | Thường là mặc định khi không đặt `--network` | Chọn bằng `--network lesson-bridge` |
-| Phân giải **tên container** tự động | **Không** theo cách sử dụng mặc định | **Có** qua DNS Docker cho container cùng mạng |
-| Khám phá dịch vụ theo tên | Bất tiện, dễ phải dùng IP hoặc legacy link | Thường dùng tên/alias service |
-| Cô lập giữa nhóm ứng dụng | Nhiều container không chỉ định network sẽ cùng bridge | Tạo mạng riêng cho từng nhóm/phạm vi |
-| Kết nối/ngắt mạng cho container đang chạy | Hạn chế hơn trong mô hình default; muốn đổi cấu hình thường dùng user-defined network | Hỗ trợ `docker network connect`/`disconnect` |
-| Cấu hình subnet, gateway, các driver options | Cấu hình mặc định thiên về daemon-level | Có thể đặt riêng cho network lúc tạo |
-| Liên lạc giữa container cùng mạng | Thường có thể dùng **IP**, tùy chính sách firewall | Dùng IP và tên DNS khi policy cho phép |
-| Port publishing lên host | Dùng `-p`/`--publish` | Cũng dùng `-p`/`--publish` |
-| Phạm vi cơ bản | Trong một Engine | Trong một Engine |
+| Creation | Pre-created by Docker Engine | Created by user/Compose |
+| Selection in `docker run` | Typically the default when `--network` is omitted | Selected via `--network lesson-bridge` |
+| Automatic **container-name** resolution | **No** in default usage | **Yes** via Docker DNS for containers on the same network |
+| Name-based service discovery | Inconvenient; tends to force IP usage or legacy links | Typically uses service names/aliases |
+| Isolation across app groups | Unspecified containers may all share the same bridge | Creates dedicated networks per group/scope |
+| Connect/disconnect running containers | More limited in the default model; user-defined networks are preferred for reconfiguring | Supports `docker network connect`/`disconnect` |
+| Subnet, gateway, driver options | Default configuration leans daemon-level | Can be configured per network at creation time |
+| Container-to-container on same network | Often possible via **IP**, subject to firewall policy | Uses IP and DNS names when policy permits |
+| Publishing ports to host | Uses `-p`/`--publish` | Also uses `-p`/`--publish` |
+| Basic scope | Within one Engine | Within one Engine |
 
-**Mặc định khuyến nghị:** ứng dụng gồm nhiều container nên dùng **user-defined bridge** hoặc network do Docker Compose tạo. Default `bridge` vẫn hữu ích để hiểu cơ chế và chạy thử nhanh, nhưng không thuận tiện cho định danh dịch vụ, chia nhóm ứng dụng hoặc vận hành lâu dài.
+**Recommended default:** multi-container applications should use a **user-defined bridge** or a network created by Docker Compose. The default `bridge` remains useful for understanding fundamentals and quick single-container tests, but it is inconvenient for service naming, grouping applications, or long-term operations.
 
-### 2.1. User-defined bridge có DNS nội bộ
+### 2.1. User-Defined Bridges Have Embedded DNS
 
-Docker cung cấp một **embedded DNS server** cho container trên user-defined networks. Thường bạn có thể quan sát địa chỉ resolver `127.0.0.11` trong `/etc/resolv.conf` của container Linux thuộc mạng loại này. DNS dùng tên container và network aliases trong phạm vi network phù hợp.
+Docker provides an **embedded DNS server** for containers on user-defined networks. Often you can observe the resolver address `127.0.0.11` in `/etc/resolv.conf` inside Linux containers on this type of network. DNS resolves container names and network aliases within the relevant network scope.
 
-Tên DNS/alias giúp tránh phải ghi cứng địa chỉ IP vì IP container có thể thay đổi sau recreate. Tuy nhiên:
+DNS names/aliases avoid hardcoding IP addresses, since container IPs can change after recreation. However:
 
-- DNS chỉ giúp **tìm địa chỉ**; ứng dụng vẫn phải lắng nghe đúng cổng và network interface.
-- Container phải thuộc **cùng network có thể phân giải**; tên của container ở network khác không tự xuất hiện.
-- DNS trả lời theo trạng thái hiện tại; ứng dụng nên kết nối lại, retry/backoff khi container dịch vụ được thay thế.
-- Không dùng DNS nội bộ như bằng chứng bảo mật tuyệt đối: container cùng mạng vẫn có thể tiếp cận các port nếu policy cho phép.
+- DNS only **finds the address**; the application must still listen on the right port and network interface.
+- Containers must belong to **a shared network that can resolve the name**; names from another network do not appear automatically.
+- DNS answers reflect current state; applications should reconnect and use retry/backoff when a service container is replaced.
+- Do not treat internal DNS as absolute security proof: containers on the same network can still reach open ports if policy allows.
 
-### 2.2. Default bridge không tự phân giải tên container
+### 2.2. The Default Bridge Does Not Automatically Resolve Container Names
 
-Với default `bridge`, một container thường không thể gõ `ping other-container` hoặc `wget http://other-container/` để tự tìm IP của container khác chỉ dựa vào tên Docker. Cách `--link` kiểu cũ từng thêm mapping/biến môi trường phục vụ một số trường hợp, nhưng **đã là cách làm cũ**; không nên thiết kế hệ thống mới dựa vào nó.
+On the default `bridge`, a container normally cannot run `ping other-container` or `wget http://other-container/` to automatically discover another container's IP solely by Docker name. Legacy `--link` used to inject mappings/environment variables for some cases, but it **is deprecated**; new systems should not rely on it.
 
-Default bridge vẫn có thể cho các container cùng mạng trao đổi qua **địa chỉ IP** nếu chính sách mạng cho phép, nên “không có name resolution” không đồng nghĩa “không kết nối được”.
+The default bridge can still let containers on the same network talk via **IP addresses** if network policy allows, so “no name resolution” does not mean “no network connectivity.”
 
-## 3. Mô hình lưu lượng: container với container và container với host
+## 3. Traffic Model: Container-to-Container and Container-to-Host
 
 ~~~mermaid
 flowchart LR
@@ -116,56 +116,56 @@ flowchart LR
         W <-->|"http://api:3000"| A
         A <-->|"database:5432"| DB
     end
-    H["Host browser"] -->|"127.0.0.1:8086 -> web:80\nkhi dùng -p"| W
-    O["External client"] -.->|"Không tự tới database chỉ vì cùng network"| DB
+    H["Host browser"] -->|"127.0.0.1:8086 -> web:80\nwhen using -p"| W
+    O["External client"] -.->|"Does not automatically reach database just via shared network"| DB
 ~~~
 
-Sơ đồ mang tính kiến trúc; để truy cập được dịch vụ, phải có ứng dụng thực sự lắng nghe cổng và các quy tắc kết nối/đăng nhập phù hợp.
+This diagram is architectural; for a service to be reachable, an application must actually listen on the port and pass matching connectivity/authentication rules.
 
-### 3.1. Cổng nội bộ không cần -p để container cùng mạng truy cập
+### 3.1. Internal Ports Do Not Need `-p` for Same-Network Access
 
-Giả sử web gọi API trên `api:3000` và database trên `database:5432`. Nếu các container cùng bridge và dịch vụ lắng nghe trên interface có thể truy cập, việc **publish port ra host không phải điều kiện** để chúng liên lạc.
+Suppose `web` calls the API at `api:3000` and `api` calls the database at `database:5432`. If the containers are on the same bridge and services listen on reachable interfaces, **publishing ports to the host is not required** for them to communicate.
 
-Thực tế, mở `-p 5432:5432` cho database chỉ để API truy cập là **không cần thiết và có thể tạo rủi ro**. API nên dùng tên DNS nội bộ và cổng container. Chỉ những dịch vụ cần nhận traffic từ host/mạng bên ngoài mới cần publish port phù hợp.
+In fact, exposing `-p 5432:5432` for the database just so the API can connect is **unnecessary and creates risk**. The API should use the internal DNS name and container port. Only services that need traffic from the host or external networks should publish ports appropriately.
 
-### 3.2. -p ánh xạ host port tới container port
+### 3.2. `-p` Maps a Host Port to a Container Port
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d --name bridge-lab-public --network lesson-bridge -p 127.0.0.1:8086:80 nginx:alpine
 ~~~
 
-Đây là ví dụ giải thích cú pháp; chỉ chạy **sau khi** đã tạo `lesson-bridge` ở phần 5. Nếu chạy trước, Docker sẽ báo network không tồn tại.
+This example explains syntax; run it **only after** creating `lesson-bridge` in Section 5. Running it beforehand will fail because the network does not exist yet.
 
-Ý nghĩa:
+Meaning:
 
-- `80`: cổng Nginx lắng nghe **trong container**.
-- `8086`: cổng người dùng truy cập **trên host**.
-- `127.0.0.1`: yêu cầu Docker publish ở loopback host, hạn chế truy cập trực tiếp từ mạng khác trong cấu hình thông thường.
-- `lesson-bridge`: mạng mà container tham gia để trao đổi với container khác.
+- `80`: port Nginx listens on **inside the container**.
+- `8086`: port users access **on the host**.
+- `127.0.0.1`: instructs Docker to publish on the host loopback, limiting direct access from other networks in standard setups.
+- `lesson-bridge`: network the container joins to exchange traffic with other containers.
 
-Sau khi chạy, truy cập `http://127.0.0.1:8086/` từ máy host phù hợp. Đó là **đường qua published port**, khác với `http://bridge-lab-public:80` từ container cùng network.
+Once running, access `http://127.0.0.1:8086/` from the appropriate host machine. That is the **published-port path**, different from `http://bridge-lab-public:80` from a container on the same network.
 
-Nếu viết `-p 8086:80` mà không nêu host IP, Docker thường publish trên **tất cả giao diện host** theo cấu hình daemon/network driver, có thể làm dịch vụ truy cập được từ mạng ngoài. Đừng dùng kiểu publish rộng cho database, admin UI hoặc nội dung nhạy cảm mà không thiết kế firewall và authentication.
+If you write `-p 8086:80` without specifying a host IP, Docker normally publishes on **all host interfaces** per daemon/network driver settings, potentially making the service reachable from external networks. Do not publish databases, admin UIs, or sensitive endpoints broadly without firewall and authentication designs.
 
-### 3.3. EXPOSE chỉ là metadata
+### 3.3. `EXPOSE` Is Only Metadata
 
-Dockerfile:
+A Dockerfile instruction:
 
 ~~~dockerfile
 EXPOSE 3000
 ~~~
 
-không tự publish port lên host. Chỉ thị này mô tả cổng ứng dụng dự kiến dùng. `docker run -p`, Compose `ports:` hoặc cấu hình mạng riêng mới quyết định cách host/mạng khác có thể truy cập.
+does not publish a port to the host. It documents the port the application expects to use. `docker run -p`, Compose `ports:`, or custom network settings determine how the host or other networks can connect.
 
-Ngược lại, dù Dockerfile không có `EXPOSE`, bạn vẫn có thể publish cổng container nếu ứng dụng thực sự lắng nghe ở cổng đó.
+Conversely, even if a Dockerfile has no `EXPOSE`, you can still publish a container port if the application actually listens on it.
 
-## 4. Quan sát mạng bridge mặc định
+## 4. Observing the Default Bridge Network
 
-Phần thực hành sử dụng `alpine:3.21` làm container client và `nginx:alpine` làm dịch vụ HTTP để không cần viết mã nguồn. Cần Docker Engine/CLI hoạt động và khả năng pull các image công khai. Chỉ dùng tên container có tiền tố `bridge-lab` để tránh đụng tài nguyên thật.
+The hands-on sections use `alpine:3.21` as a client container and `nginx:alpine` as an HTTP service so no source code is needed. An active Docker Engine/CLI and ability to pull public images are required. Use only container names prefixed with `bridge-lab` to avoid colliding with real resources.
 
-### 4.1. Liệt kê và inspect network có sẵn
+### 4.1. List and Inspect Pre-Existing Networks
 
 ~~~bash
 docker network ls
@@ -173,11 +173,11 @@ docker network inspect bridge
 docker network inspect --format '{{json .IPAM.Config}}' bridge
 ~~~
 
-Trong môi trường Docker Engine hỗ trợ bridge driver, danh sách có thể có `bridge`, `host` và `none`. Kết quả `inspect bridge` mô tả driver, subnet, gateway, options và các endpoint/container đang kết nối, tùy môi trường.
+In a Docker Engine supporting the bridge driver, the list typically includes `bridge`, `host`, and `none`. The `inspect bridge` output describes the driver, subnet, gateway, options, and connected endpoints/containers, depending on the environment.
 
-**Không ghi cứng** một subnet như `172.17.0.0/16` vào code để kết nối container. Đây là giá trị thường gặp trên Linux nhưng có thể khác theo daemon config, mạng đang dùng và hệ điều hành backend.
+**Do not hardcode** a subnet like `172.17.0.0/16` into code to reach containers. That value is common on Linux, but it can vary based on daemon configuration, active networks, and backend OS.
 
-### 4.2. Tạo một container web trên default bridge
+### 4.2. Run a Web Container on the Default Bridge
 
 ~~~bash
 docker run -d --name bridge-lab-default-web --network bridge nginx:alpine
@@ -185,46 +185,46 @@ docker ps --filter name=bridge-lab-default-web
 docker inspect --format '{{json .NetworkSettings.Networks}}' bridge-lab-default-web
 ~~~
 
-Lệnh `--network bridge` được viết tường minh để dễ học; trên Engine thông dụng, nếu bỏ lựa chọn network, container mới cũng thường được gắn vào default `bridge`. Lệnh không publish cổng Nginx ra host vì **không có `-p`**.
+`--network bridge` is written explicitly for clarity; on standard Engines, omitting the network flag also attaches new containers to the default `bridge`. This command does not publish Nginx's port to the host because **`-p` is omitted**.
 
-Lấy địa chỉ IP do Docker cấp:
+Retrieve the IP assigned by Docker:
 
 ~~~bash
 docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' bridge-lab-default-web
 ~~~
 
-Bạn có thể thấy một IP nội bộ như `172.17.0.2`, nhưng đây **chỉ là ví dụ**. IP có thể khác hoặc thay đổi sau recreate. Đừng sử dụng IP minh họa này nếu lệnh inspect trên máy bạn trả về giá trị khác.
+You may see an internal IP such as `172.17.0.2`, which is **only an example**. Your IP may differ or change after recreation. Do not use this illustrative IP if `inspect` on your machine returns a different value.
 
-### 4.3. Thử phân giải tên qua default bridge
+### 4.3. Test Name Resolution on the Default Bridge
 
 ~~~bash
-docker run --rm --network bridge alpine:3.21 sh -c 'nslookup bridge-lab-default-web || echo "Default bridge khong co DNS ten container"'
+docker run --rm --network bridge alpine:3.21 sh -c 'nslookup bridge-lab-default-web || echo "Default bridge has no container-name DNS"'
 ~~~
 
-Thông thường `nslookup bridge-lab-default-web` **không nhận được bản ghi DNS nội bộ do Docker tự tạo** ở default `bridge`. Kết quả có thể là lỗi phân giải tên hoặc phản hồi từ DNS ngoài không nhận diện tên này. Điều quan trọng là default bridge không tự cung cấp name discovery theo tên container giống user-defined bridge.
+Normally, `nslookup bridge-lab-default-web` **receives no automatic internal Docker DNS record** on the default `bridge`. The output may be a resolution failure or a response from external DNS that does not recognize the name. The key takeaway is that the default bridge does not provide container-name discovery like a user-defined bridge.
 
-Trong khi đó, nếu các container được phép giao tiếp cùng bridge, địa chỉ IP vừa inspect vẫn có thể dùng để gửi HTTP. Thay `IP_NGINX` dưới đây bằng **IP thực** của `bridge-lab-default-web`:
+Meanwhile, if containers are permitted to communicate on the same bridge, the inspected IP address still works for HTTP. Replace `IP_NGINX` below with the **actual IP** of `bridge-lab-default-web`:
 
 ~~~bash
 docker run --rm --network bridge alpine:3.21 wget -qO- http://IP_NGINX/
 ~~~
 
-Đây là lệnh có **placeholder** để người học thay thủ công; không chạy nguyên `IP_NGINX`. Khi hoạt động, Nginx trả về trang HTML mặc định. Bài học: vấn đề mặc định ở đây là **khám phá tên**, không phải mặc nhiên không có đường mạng.
+This command contains a **placeholder** to substitute manually; do not run `IP_NGINX` literally. When working, Nginx returns its default HTML page. The lesson: the default limitation here is **name discovery**, not a lack of network connectivity.
 
-Nếu IP truy cập không được, kiểm tra trạng thái Nginx, subnet, policy firewall/ICC và việc cả hai container có thực sự thuộc cùng `bridge`. Các chính sách mạng thay đổi có thể làm kết quả khác trường hợp mặc định.
+If IP access fails, verify Nginx's status, subnet, firewall/ICC policy, and that both containers truly belong to `bridge`. Altered network policies can make results differ from defaults.
 
-### 4.4. Dọn container của thí nghiệm default bridge
+### 4.4. Clean Up the Default Bridge Lab Container
 
 ~~~bash
 docker stop bridge-lab-default-web
 docker rm bridge-lab-default-web
 ~~~
 
-Không cần xóa network `bridge` mặc định của Engine. Đây là thành phần mạng do Docker quản lý; bài học không thay đổi hoặc dọn default bridge.
+Do not delete the Engine's default `bridge` network. It is a Docker-managed network component; this lesson does not alter or remove the default bridge.
 
-## 5. Thí nghiệm user-defined bridge: gọi container bằng tên
+## 5. User-Defined Bridge Lab: Calling Containers by Name
 
-Tạo mạng riêng cho lab:
+Create a dedicated network for the lab:
 
 ~~~bash
 docker network create --driver bridge lesson-bridge
@@ -232,30 +232,30 @@ docker network ls
 docker network inspect lesson-bridge
 ~~~
 
-Mạng `lesson-bridge` vẫn dùng **driver bridge**, nhưng Docker sẽ cấu hình DNS/service discovery riêng và cho phép quản lý các endpoint thuộc mạng này.
+The `lesson-bridge` network still uses the **bridge driver**, yet Docker configures dedicated DNS/service discovery and manages endpoints belonging to this network.
 
-### 5.1. Nối web và client vào cùng network
+### 5.1. Attach Web and Client to the Same Network
 
 ~~~bash
 docker run -d --name bridge-lab-web --network lesson-bridge nginx:alpine
 docker run --rm --network lesson-bridge alpine:3.21 sh -c 'nslookup bridge-lab-web; wget -qO- http://bridge-lab-web/ | head -c 120'
 ~~~
 
-Khi Nginx đã khởi động, `nslookup bridge-lab-web` thường phân giải tới IP của endpoint `bridge-lab-web` trên `lesson-bridge`. `wget` trả những byte đầu của trang Nginx. Không cần `docker run -p` để hai container **cùng mạng** giao tiếp.
+Once Nginx has started, `nslookup bridge-lab-web` normally resolves to the IP of `bridge-lab-web`'s endpoint on `lesson-bridge`. `wget` returns the first bytes of the Nginx page. No `docker run -p` is needed for two containers on the **same network** to communicate.
 
-Nếu thử quá nhanh sau khi start Nginx, request đầu có thể trả `connection refused`; hãy xem `docker logs bridge-lab-web` hoặc thử lại khi dịch vụ đã sẵn sàng. DNS phân giải được **không có nghĩa** HTTP server đã sẵn sàng nhận request.
+If run too quickly after starting Nginx, the first request might return `connection refused`; inspect `docker logs bridge-lab-web` or retry once the service is ready. DNS resolution succeeding **does not mean** the HTTP server is already accepting requests.
 
-### 5.2. Xem DNS bên trong container
+### 5.2. Inspect DNS Inside the Container
 
 ~~~bash
 docker run --rm --network lesson-bridge alpine:3.21 cat /etc/resolv.conf
 ~~~
 
-Trên nhiều môi trường, bạn thấy `nameserver 127.0.0.11`, địa chỉ của embedded DNS trong network namespace. Docker quản lý resolver này để phân giải tên/alias các container có thể truy cập trên user-defined networks, và chuyển tiếp các yêu cầu DNS ngoài theo cấu hình.
+In many environments, you will see `nameserver 127.0.0.11`, the address of the embedded DNS inside the network namespace. Docker manages this resolver to resolve names/aliases of reachable containers on user-defined networks and forward external DNS queries per configuration.
 
-Không nên cấu hình ứng dụng hard-code `127.0.0.11` như endpoint DNS cho mọi môi trường (Kubernetes, host networking, các runtime khác). Hãy dùng cơ chế DNS và tên service mà nền tảng điều phối cung cấp.
+Do not configure applications to hardcode `127.0.0.11` as a universal DNS endpoint across environments (Kubernetes, host networking, or other runtimes). Use the DNS mechanism and service names provided by the orchestration platform.
 
-### 5.3. Kiểm tra tên, IP và endpoint
+### 5.3. Inspect Names, IPs, and Endpoints
 
 ~~~bash
 docker network inspect --format '{{json .Containers}}' lesson-bridge
@@ -263,37 +263,37 @@ docker inspect --format '{{json .NetworkSettings.Networks}}' bridge-lab-web
 docker inspect --format '{{.HostConfig.NetworkMode}}' bridge-lab-web
 ~~~
 
-Giữa các container, hãy dùng `bridge-lab-web:80` theo tên và **cổng dịch vụ nội bộ**, không dùng một IP cố định lâu dài. Khi container bị recreate, Docker có thể cấp IP mới, trong khi tên/alias được đăng ký lại nếu cấu hình được duy trì.
+Between containers, use `bridge-lab-web:80` by name and **internal service port**, not a long-lived fixed IP. When a container is recreated, Docker may assign a new IP, whereas the name/alias is re-registered if the configuration is preserved.
 
-### 5.4. Kiểm tra cô lập hai mạng khác nhau
+### 5.4. Test Isolation Between Two Separate Networks
 
-Tạo một mạng khác:
+Create a second network:
 
 ~~~bash
 docker network create --driver bridge lesson-isolated
-docker run --rm --network lesson-isolated alpine:3.21 sh -c 'nslookup bridge-lab-web || echo "Khong tim thay ten tren mang rieng"'
+docker run --rm --network lesson-isolated alpine:3.21 sh -c 'nslookup bridge-lab-web || echo "Name not found on separate network"'
 ~~~
 
-Container chỉ thuộc `lesson-isolated` không được tự động đăng ký tên `bridge-lab-web` từ `lesson-bridge` trong DNS của mình. Các quy tắc cô lập thường cũng ngăn kết nối trực tiếp giữa các bridge networks khác nhau khi không có cấu hình routing/port publishing bổ sung.
+A container belonging only to `lesson-isolated` does not automatically receive `bridge-lab-web` from `lesson-bridge` in its DNS. Isolation rules also normally prevent direct connectivity between separate bridge networks without additional routing or port publishing.
 
-**Lưu ý:** không nên dùng lỗi DNS để chứng minh “không có bất kỳ đường mạng nào” trong mọi cấu hình. Host routing, published ports, container đa mạng, chính sách firewall và proxy ứng dụng có thể tạo thêm đường đi giữa những network vốn không chung DNS.
+**Note:** do not use a DNS error alone to claim “no network path exists whatsoever” in every setup. Host routing, published ports, multi-network containers, firewall policies, and application proxies can create paths between networks that do not share DNS.
 
-### 5.5. Network alias: nhiều tên cho cùng một endpoint
+### 5.5. Network Alias: Multiple Names for One Endpoint
 
-Khi tạo container, có thể đặt alias theo scope mạng:
+When creating a container, you can assign network-scoped aliases:
 
 ~~~bash
 docker run -d --name bridge-lab-backend --network lesson-bridge --network-alias api alpine:3.21 sleep 1200
 docker run --rm --network lesson-bridge alpine:3.21 nslookup api
 ~~~
 
-Trong mạng `lesson-bridge`, DNS có thể phân giải alias `api` tới endpoint `bridge-lab-backend`. Alias hữu ích khi tên container thay đổi hoặc khi áp dụng kiến trúc service.
+On `lesson-bridge`, DNS can resolve the alias `api` to the `bridge-lab-backend` endpoint. Aliases are useful when container names vary or when implementing service-oriented architectures.
 
-Tuy nhiên, không dùng cùng alias cho nhiều container nếu ứng dụng ngầm yêu cầu một IP cố định. Nếu nhiều endpoint chia sẻ một alias, DNS có thể trả nhiều địa chỉ và thứ tự/đích được chọn không phải bảo đảm sticky session. Hãy thiết kế health check, retry, load balancing và session handling phù hợp.
+However, do not share the same alias across multiple containers if the application implicitly assumes a single fixed IP. If multiple endpoints share one alias, DNS may return multiple addresses, and the selected order/target does not guarantee sticky sessions. Design proper health checks, retries, load balancing, and session handling.
 
-## 6. Gắn thêm mạng cho container đang chạy
+## 6. Attaching Another Network to a Running Container
 
-Một container có thể đồng thời kết nối nhiều user-defined networks. Ví dụ bạn có một công cụ chẩn đoán đang ở default `bridge` và cần kiểm tra web trên `lesson-bridge`:
+A container can connect to multiple user-defined networks simultaneously. For example, suppose you have a diagnostic container on the default `bridge` that needs to inspect `web` on `lesson-bridge`:
 
 ~~~bash
 docker run -d --name bridge-lab-client --network bridge alpine:3.21 sleep 1200
@@ -302,56 +302,56 @@ docker inspect --format '{{json .NetworkSettings.Networks}}' bridge-lab-client
 docker exec bridge-lab-client sh -c 'nslookup bridge-lab-web; wget -qO- http://bridge-lab-web/ | head -c 80'
 ~~~
 
-Sau khi được kết nối vào `lesson-bridge`, client có thêm endpoint trên mạng mới và có thể phân giải tên `bridge-lab-web` trong phạm vi mạng đó. Đây là thay đổi của **container đang chạy**, không cần rebuild image.
+Once connected to `lesson-bridge`, the client gains an endpoint on the new network and can resolve `bridge-lab-web` within that network's scope. This modifies a **running container** without rebuilding its image.
 
-Ngắt kết nối:
+Disconnect:
 
 ~~~bash
 docker network disconnect lesson-bridge bridge-lab-client
 docker inspect --format '{{json .NetworkSettings.Networks}}' bridge-lab-client
 ~~~
 
-Khi đã ngắt khỏi `lesson-bridge`, client không còn endpoint trên mạng ấy. Nếu đang có TCP connections qua endpoint bị ngắt, kết nối có thể bị gián đoạn; không thao tác tùy tiện trong production.
+Once disconnected from `lesson-bridge`, the client no longer has an endpoint on that network. Active TCP connections over the detached endpoint may break; do not do this casually in production.
 
-**Lưu ý quyền và trách nhiệm:** kết nối thêm một container vào network backend là **mở thêm đường truy cập**. Không thêm container debug/CI vào mạng database production chỉ để tiện sử dụng mà không kiểm tra quyền và nhu cầu.
+**Permissions and accountability note:** connecting an extra container to a backend network **opens a new access path**. Do not attach debug/CI containers to a production database network merely for convenience without verifying permissions and necessity.
 
-### 6.1. Container nhiều mạng không mặc nhiên là router
+### 6.1. A Multi-Network Container Is Not Automatically a Router
 
-Một container được nối vào `frontend` và `backend` có thể truy cập dịch vụ ở cả hai mạng, nhưng Docker không mặc định biến container này thành bộ định tuyến chuyển tiếp mọi gói giữa hai mạng. Tuy nhiên, **ứng dụng chạy bên trong có thể proxy traffic**, nên multi-homing vẫn là một quyết định an toàn thông tin quan trọng.
+A container connected to `frontend` and `backend` can reach services on both networks, but Docker does not by default turn that container into a packet-forwarding router between the two networks. However, **the application running inside can proxy traffic**, so multi-homing remains a critical security decision.
 
-Nếu một container proxy nằm trên cả mạng công khai lẫn mạng dữ liệu, phải kiểm soát service endpoints, authentication và nội dung nó được phép chuyển tiếp.
+If a proxy container sits on both a public network and a data network, control its service endpoints, authentication, and what content it is permitted to forward.
 
-### 6.2. Dọn tạm các container và network của lab
+### 6.2. Temporary Cleanup of Lab Containers and Networks
 
-Các lệnh sau chỉ nhắm vào tên tài nguyên đã tạo trong bài:
+The commands below target only the resources created in this lesson:
 
 ~~~bash
 docker stop bridge-lab-client bridge-lab-web bridge-lab-backend
 docker rm bridge-lab-client bridge-lab-web bridge-lab-backend
 ~~~
 
-Chỉ chạy với các container thật sự đã tạo; nếu không có tên tương ứng, Docker sẽ báo không tìm thấy và có thể bỏ qua lệnh dành cho tài nguyên đó.
+Run only for containers you actually created; if any name does not exist, Docker reports not found and you can skip that item.
 
-Nếu bạn đã thực hiện ví dụ publish port `bridge-lab-public` ở phần 3, container đó cũng phải được dừng/xóa **trước khi xóa mạng**:
+If you ran the `bridge-lab-public` port-publishing example in Section 3, that container must also be stopped/removed **before removing the network**:
 
 ~~~bash
 docker stop bridge-lab-public
 docker rm bridge-lab-public
 ~~~
 
-Sau khi đã dọn mọi endpoint thuộc lab:
+After cleaning up all lab endpoints:
 
 ~~~bash
 docker network rm lesson-bridge lesson-isolated
 ~~~
 
-Chỉ xóa mạng của bài học khi không còn container **khác** sử dụng. Nếu `docker network rm` báo network đang có active endpoints, hãy `docker network inspect` để xác định thành viên; không ép xóa tài nguyên của người khác.
+Delete the lab networks only when no **other** containers use them. If `docker network rm` reports active endpoints, run `docker network inspect` to identify members; do not force-delete others' resources.
 
-## 7. Docker Compose tạo user-defined bridge mặc định
+## 7. Docker Compose Creates a Default User-Defined Bridge
 
-Với Docker Compose chạy các service trên một Docker Engine, nếu không tự khai báo `networks:`, Compose thường tạo một **default network riêng cho project** và gắn các services vào đó. Đây về bản chất là một user-defined network do Compose quản lý, thường sử dụng bridge driver trên Engine thông dụng.
+With Docker Compose running services on a single Docker Engine, if `networks:` is not explicitly declared, Compose normally creates a **dedicated default network for the project** and attaches the services to it. This is essentially a Compose-managed user-defined network, typically using the bridge driver on standard Engines.
 
-Ví dụ một file `compose.yaml` tự chứa:
+Example self-contained `compose.yaml`:
 
 ~~~yaml
 services:
@@ -365,7 +365,7 @@ services:
     command: ["sleep", "3600"]
 ~~~
 
-Ở thư mục chứa file, chạy:
+In the directory containing the file, run:
 
 ~~~bash
 docker compose -p bridge-compose-lab config
@@ -374,55 +374,55 @@ docker compose -p bridge-compose-lab ps
 docker compose -p bridge-compose-lab exec client sh -c 'nslookup web; wget -qO- http://web/ | head -c 120'
 ~~~
 
-Trong project này, `client` có thể phân giải tên service `web` theo mạng Compose mặc định. **Không** cần `links:`, cũng không cần `ports:` ở service `web` chỉ để client gọi được `http://web:80`. Phần `ports:` ở ví dụ giúp **host** truy cập Nginx qua `http://127.0.0.1:8086/`.
+In this project, `client` resolves the `web` service name on the default Compose network. Neither `links:` nor `ports:` on `web` is required just for `client` to call `http://web:80`. The `ports:` block in the example lets the **host** reach Nginx at `http://127.0.0.1:8086/`.
 
-Xem tên network:
+View the network name:
 
 ~~~bash
 docker network ls
 docker network inspect bridge-compose-lab_default
 ~~~
 
-Compose thường đặt tên network dựa trên tên project và network key, ví dụ `bridge-compose-lab_default`. Tên thực tế có thể thay đổi theo cấu hình `name:`, `networks.<name>.name` hoặc cơ chế project naming; nếu không chắc hãy lấy từ `docker network ls` và labels.
+Compose normally names networks from the project name and network key, such as `bridge-compose-lab_default`. The actual name can vary based on `name:`, `networks.<name>.name`, or project naming settings; when unsure, verify with `docker network ls` and labels.
 
-Dọn project:
+Clean up the project:
 
 ~~~bash
 docker compose -p bridge-compose-lab down
 ~~~
 
-Compose thường gỡ container và mạng **do project quản lý**. Nó không tự xóa network external của project khác. Nếu một project có volume bền, `docker compose down` khác `docker compose down -v`; không dùng `-v` tùy tiện khi chỉ muốn dọn network/container.
+Compose typically removes containers and networks **managed by the project**. It does not delete external networks belonging to other projects. If a project has persistent volumes, `docker compose down` differs from `docker compose down -v`; do not pass `-v` casually when you only intend to clean up networks and containers.
 
-### 7.1. Đừng gọi localhost để kết nối service khác
+### 7.1. Do Not Call `localhost` to Reach Another Service
 
-Giả sử service `web` có HTTP client muốn gọi một `api` container khác. Trong Compose, dùng:
+Suppose service `web` has an HTTP client that needs to call an `api` container. In Compose, use:
 
 ~~~text
 http://api:3000
 ~~~
 
-không dùng:
+not:
 
 ~~~text
 http://localhost:3000
 ~~~
 
-vì `localhost` trong `web` là `web`. Đồng thời, không dùng host-published port `8086` để giao tiếp nội bộ nếu có thể gọi trực tiếp `web:80`. Dùng tên service giúp việc recreate/scale service linh hoạt hơn; IP có thể thay đổi nên ứng dụng phải xử lý reconnect khi endpoint được thay thế.
+because `localhost` inside `web` is `web` itself. Likewise, do not use host-published port `8086` for internal communication when you can call `web:80` directly. Using service names makes recreating and scaling services flexible; IPs can change, so apps must handle reconnects when endpoints are replaced.
 
-### 7.2. Service name, container name và alias
+### 7.2. Service Name, Container Name, and Alias
 
-Trong Compose, **service name** là định danh thông thường để các containers cùng network tìm nhau. Có thể khai báo network alias bổ sung khi cần, nhưng nên chọn tên ổn định, tránh trùng trên cùng network.
+In Compose, the **service name** is the standard identifier for containers on the same network to find each other. Additional network aliases can be declared if needed, using stable names and avoiding duplicates on the same network.
 
-Không cần đặt `container_name:` cho mọi service chỉ để DNS hoạt động. Việc cố định container name còn có thể hạn chế scale nhiều replica trong một số cách dùng Compose. Định danh service phù hợp hơn tên của từng container cụ thể.
+You do not need to set `container_name:` on every service just to make DNS work. Hardcoding container names can also prevent scaling multiple replicas in some Compose workflows. Service identity is more suitable than individual container names.
 
-## 8. Tách frontend và backend bằng nhiều user-defined bridges
+## 8. Separating Frontend and Backend with Multiple User-Defined Bridges
 
-Đối với ứng dụng gồm proxy, API và database trên cùng Engine, có thể chia thành hai mạng:
+For an application with a proxy, API, and database on the same Engine, you can split into two networks:
 
-- `frontend`: nơi proxy và API giao tiếp.
-- `backend`: nơi API và database giao tiếp.
+- `frontend`: where the proxy and API communicate.
+- `backend`: where the API and database communicate.
 
-Chỉ API tham gia **cả hai mạng** để nói chuyện với proxy và database. Proxy không tự có endpoint trực tiếp trên backend; database không tự thuộc frontend.
+Only the API joins **both networks** to talk to the proxy and database. The proxy has no direct endpoint on backend; the database does not belong to frontend.
 
 ~~~mermaid
 flowchart LR
@@ -436,11 +436,11 @@ flowchart LR
         D["db"]
         AB --- D
     end
-    AF --- A["Cùng container api"] --- AB
+    AF --- A["Same api container"] --- AB
     H["Host / browser"] -->|"Published web port"| W
 ~~~
 
-Ví dụ Compose **mô phỏng topology** bằng các container dễ kiểm tra:
+Compose example **simulating the topology** with easily testable containers:
 
 ~~~yaml
 services:
@@ -471,9 +471,9 @@ networks:
     driver: bridge
 ~~~
 
-Lưu trong một **thư mục Compose riêng** thay vì ghi đè ví dụ phần 7. Ví dụ này **không chạy database thật**: `db` chỉ là Alpine đang ngủ để thử DNS, `api` cũng chỉ là container kiểm tra. Nó dạy phân đoạn mạng, không giả vờ là bộ ứng dụng production hoàn chỉnh.
+Save this in a **separate Compose directory** rather than overwriting the Section 7 example. This example **does not run a real database**: `db` is simply an Alpine container sleeping to test DNS, and `api` is also just a test container. It teaches network segmentation, not a complete production stack.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker compose -p bridge-segment-lab up -d
@@ -481,37 +481,37 @@ docker compose -p bridge-segment-lab exec api nslookup db
 docker compose -p bridge-segment-lab exec api nslookup web
 ~~~
 
-Để kiểm tra từ `frontend` mà không phụ thuộc vào các tiện ích của image Nginx, dùng **container client Alpine tạm** trên network frontend; xác định tên network thực tế qua `docker network ls` nếu Compose đã tùy chỉnh cách đặt tên.
+To test from `frontend` without relying on utilities inside the Nginx image, run a **temporary Alpine client container** on the frontend network; confirm the actual network name via `docker network ls` if Compose customized naming.
 
-Ví dụ với BusyBox `nslookup`, chạy **trước khi dọn Compose project**:
+Example using BusyBox `nslookup`, run **before tearing down the Compose project**:
 
 ~~~bash
-docker run --rm --network bridge-segment-lab_frontend alpine:3.21 sh -c 'nslookup db || echo "db khong co trong DNS frontend"'
+docker run --rm --network bridge-segment-lab_frontend alpine:3.21 sh -c 'nslookup db || echo "db is not in frontend DNS"'
 docker compose -p bridge-segment-lab down
 ~~~
 
-Nếu service `db` chỉ thuộc `backend`, DNS của `frontend` không tự quảng bá `db`. Tuy nhiên, `api` có quyền truy cập cả hai networks và có thể chuyển tiếp lưu lượng ở cấp ứng dụng nếu nó được lập trình như vậy. Đây là **phân đoạn**, không phải chính sách bảo mật tuyệt đối.
+Since `db` belongs only to `backend`, `frontend` DNS does not advertise `db`. However, `api` has access to both networks and can forward traffic at the application layer if programmed to do so. This is **segmentation**, not an absolute security policy.
 
-### 8.1. Có cần publish database port không?
+### 8.1. Do You Need to Publish the Database Port?
 
-Nếu API và database cùng `backend`, API dùng:
+If the API and database share `backend`, the API uses:
 
 ~~~text
 db:5432
 ~~~
 
-với điều kiện thật sự có PostgreSQL lắng nghe tại cổng đó. Không cần:
+assuming PostgreSQL is actually listening on that port. You do not need:
 
 ~~~yaml
 ports:
   - "5432:5432"
 ~~~
 
-ở service database chỉ để API truy cập. Publish database port lên host mở thêm bề mặt tấn công; phải có lý do, giới hạn địa chỉ nguồn, authentication và chính sách mạng nếu cần dùng công cụ admin từ host.
+on the database service just for the API to reach it. Publishing the database port to the host expands the attack surface; require clear justification, source address restrictions, authentication, and network policies if host admin tools need access.
 
-### 8.2. internal: true có ý nghĩa gì?
+### 8.2. What Does `internal: true` Mean?
 
-Trong Compose, có thể cấu hình:
+In Compose, you can configure:
 
 ~~~yaml
 networks:
@@ -519,61 +519,61 @@ networks:
     internal: true
 ~~~
 
-để yêu cầu tạo một **externally isolated network** theo cơ chế của Docker. Ý nghĩa thực tế tùy driver và phiên bản; trong nhiều môi trường, `internal` ngăn đường egress thông thường từ network đó ra mạng ngoài. Tuy nhiên, nếu container cũng gắn **mạng khác**, nó có thể có đường ra ngoài qua mạng kia. Và `internal: true` không thay thế firewall, authentication hoặc quyền tối thiểu giữa các container cùng backend network.
+to request an **externally isolated network** per Docker's mechanism. Practical behavior depends on driver and version; in many setups, `internal` blocks standard egress from that network to external networks. However, if a container is also attached to **another network**, it can still reach outside through that other network. And `internal: true` does not replace firewalls, authentication, or least privilege among containers on the backend network.
 
-Không thêm `internal: true` một cách máy móc cho database hoặc API nếu ứng dụng cần gọi DNS, auth service hay các dịch vụ ngoài. Kiểm tra đường đi thực tế và những kết nối hợp lệ cần duy trì.
+Do not add `internal: true` mechanically to a database or API if the app needs DNS, an auth service, or external services. Check real paths and required valid connections.
 
-## 9. IPAM, subnet, gateway và tùy chọn bridge
+## 9. IPAM, Subnets, Gateways, and Bridge Options
 
-Docker có thể tự chọn subnet cho user-defined bridge. Trong một số môi trường, bạn cần quy hoạch subnet để tránh trùng với mạng VPN, VPC, mạng văn phòng hoặc mạng do một Docker Engine khác quản lý.
+Docker can choose subnets automatically for user-defined bridges. In some environments, you must plan subnets to avoid overlapping VPNs, VPCs, office networks, or networks managed by another Docker Engine.
 
-Ví dụ **chỉ minh họa**:
+**Illustrative example only**:
 
 ~~~bash
 docker network create --driver bridge --subnet 172.30.250.0/24 --gateway 172.30.250.1 lesson-custom-ipam
 docker network inspect --format '{{json .IPAM.Config}}' lesson-custom-ipam
 ~~~
 
-**Không chạy nguyên lệnh nếu chưa xác minh subnet không trùng với mạng thật.** Subnet `172.30.250.0/24` là ví dụ, có thể xung đột với VPN/host routing trong tổ chức của bạn. Khi trùng dải, container có thể mất đường tới dịch vụ host/VPN hoặc định tuyến gói không như mong đợi.
+**Do not run this verbatim without verifying the subnet does not collide with real networks.** `172.30.250.0/24` is an example and might conflict with your organization's VPN or host routing. On overlap, containers may lose connectivity to host/VPN services or route packets unexpectedly.
 
-Nếu cần IP tĩnh cho một container, network phải có IPAM/subnet phù hợp và ứng dụng phải quản lý xung đột; nhưng với giao tiếp giữa service, **DNS name** thường phù hợp hơn IP gắn cứng.
+If a container needs a static IP, the network must have matching IPAM/subnet settings and conflicts must be managed; however, for service-to-service communication, **DNS names** are usually preferable to hardcoded IPs.
 
-### 9.1. Host bridge device và Docker network không đồng nghĩa
+### 9.1. Host Bridge Devices and Docker Networks Are Not Synonymous
 
-Trên Linux, default `bridge` thường dùng thiết bị `docker0`, còn các user-defined bridges có thể tạo interface bridge riêng. Tên, cấu hình và khả năng nhìn thấy trên host phụ thuộc hệ thống.
+On Linux, the default `bridge` usually uses the `docker0` device, while user-defined bridges can create separate bridge interfaces. Names, configuration, and host visibility depend on the system.
 
-Docker bridge driver có các options nâng cao, ví dụ điều khiển inter-container connectivity, masquerade/NAT hoặc tên thiết bị bridge. Chỉ thay các tùy chọn này khi có mục tiêu rõ, hiểu ảnh hưởng firewall/routing và thử nghiệm ở môi trường tương đồng production. Tránh sửa thủ công iptables/nftables của Docker mà không hiểu cách Engine quản lý rules.
+The Docker bridge driver offers advanced options, such as controlling inter-container connectivity, masquerading/NAT, or the bridge device name. Modify these options only with a clear goal, understanding firewall/routing effects, and testing in a production-like environment. Avoid manually editing Docker's iptables/nftables rules without understanding how the Engine manages them.
 
-### 9.2. Cổng publish và NAT
+### 9.2. Published Ports and NAT
 
-Docker Engine thường cấu hình NAT/port forwarding để lưu lượng tới một **host port** được chuyển vào container port. Cơ chế cụ thể thay đổi theo môi trường, driver options và firewall backend.
+Docker Engine normally configures NAT/port forwarding so traffic arriving at a **host port** is forwarded to the container port. Specific mechanisms vary by environment, driver options, and firewall backend.
 
-Hệ quả vận hành:
+Operational consequences:
 
-- Host port được dùng bởi một process/container khác thì Docker có thể báo lỗi **port is already allocated** hoặc bind error.
-- Bind `127.0.0.1` chỉ cho truy cập loopback trong cấu hình thông thường, nhưng phải kiểm tra phiên bản/phương án network khi áp dụng chính sách bảo mật nghiêm ngặt.
-- Host `8086` và container `80` là hai cổng khác nhau; Nginx không cần thay cấu hình nghe sang 8086.
-- Thao tác port publishing không thêm bản ghi DNS container vào default `bridge` và không làm hai user-defined networks tự gộp thành một.
+- If another process/container already uses the host port, Docker may report **port is already allocated** or a bind error.
+- Binding `127.0.0.1` restricts access to loopback in standard setups, though Engine versions and network modes must be checked under strict security policies.
+- Host `8086` and container `80` are two different ports; Nginx does not need to change its listening config to 8086.
+- Port publishing neither adds container DNS records to the default `bridge` nor merges two user-defined networks into one.
 
-### 9.3. IPv6, MTU và mạng công ty
+### 9.3. IPv6, MTU, and Corporate Networks
 
-Docker có thể hỗ trợ IPv6 cho bridge theo cấu hình daemon/network, nhưng cách cấp subnet, host routing, NAT và policy phải được thiết kế riêng; **không** mặc định mọi user-defined bridge đều có IPv6 hoạt động.
+Docker supports IPv6 on bridges depending on daemon/network settings, though subnet allocation, host routing, NAT, and policies must be designed explicitly; do **not** assume every user-defined bridge has working IPv6.
 
-Một số vấn đề khó chẩn đoán còn do MTU trên VPN/tunnel khác host network, proxy được cấu hình cho daemon nhưng không cho container, hoặc firewall của hệ điều hành. Trước khi chỉnh MTU hoặc tắt firewall, thu thập bằng chứng đường truyền và phối hợp với người quản trị mạng.
+Hard-to-diagnose issues also stem from VPN/tunnel MTUs differing from the host network, proxies configured for the daemon but not containers, or OS firewalls. Before changing MTU or disabling firewalls, gather path evidence and coordinate with network administrators.
 
-## 10. Docker Desktop, rootless Docker và network của host
+## 10. Docker Desktop, Rootless Docker, and Host Networking
 
-Một số hướng dẫn Linux nói “xem `docker0` trên host”, “ping trực tiếp IP container” hoặc “chỉnh iptables trên host”. Những bước này **không áp dụng nguyên xi** cho mọi môi trường Docker.
+Some Linux guides say “inspect `docker0` on the host,” “ping the container IP directly,” or “edit iptables on the host.” These steps **do not apply verbatim** to every Docker environment.
 
-| Môi trường | Điều nên nhớ | Cách quan sát ưu tiên |
+| Environment | Key takeaway | Preferred observation method |
 | --- | --- | --- |
-| Docker Engine trên Linux | Bridge/veth, route và firewall thường nằm trên Linux host | `docker network inspect`, công cụ hệ thống theo quyền quản trị |
-| Docker Desktop trên Windows/macOS | Linux containers hoạt động qua backend/VM, host không nhất thiết thấy `docker0` hoặc route trực tiếp tới IP bridge | `docker network inspect`, `docker run -p` và thử từ host qua published port |
-| Docker Engine qua `docker context` từ xa | Container/network được tạo trên host của **daemon từ xa**, không phải laptop chạy CLI | `docker context ls`, `docker info`, inspect ở daemon đích |
-| Rootless Docker | Network và forwarding có thể dùng cơ chế user-space, khác host daemon root thông thường | Docker CLI và tài liệu rootless theo bản Engine |
-| CI runner hoặc builder Buildx riêng | Network trong bước `RUN` khi build không nhất thiết giống network của container runtime | Kiểm tra builder driver, Dockerfile build network và cấu hình CI |
+| Docker Engine on Linux | Bridge/veth, routes, and firewall normally live on the Linux host | `docker network inspect`, host tools with admin permissions |
+| Docker Desktop on Windows/macOS | Linux containers run inside a backend/VM; host does not necessarily see `docker0` or route directly to bridge IPs | `docker network inspect`, `docker run -p` and testing from host via published port |
+| Docker Engine via remote `docker context` | Containers/networks live on the **remote daemon's** host, not the laptop running CLI | `docker context ls`, `docker info`, inspect on target daemon |
+| Rootless Docker | Networking and forwarding may use user-space mechanisms, differing from standard root daemon | Docker CLI and rootless docs for your Engine version |
+| CI runners or separate Buildx builders | Network during `RUN` build steps is not necessarily the runtime container network | Check builder driver, Dockerfile build network, and CI config |
 
-Ví dụ kiểm tra context và daemon:
+Checking context and daemon:
 
 ~~~bash
 docker context ls
@@ -581,99 +581,99 @@ docker info --format '{{.Name}} {{.OSType}}/{{.Architecture}}'
 docker network ls
 ~~~
 
-### 10.1. Từ host tới container trên Docker Desktop
+### 10.1. Host to Container on Docker Desktop
 
-Thông thường, cách được Docker Desktop hỗ trợ rõ ràng để host truy cập ứng dụng trong Linux container là **publish port**:
+Normally, the clearly supported way on Docker Desktop for the host to reach an app in a Linux container is **port publishing**:
 
 ~~~bash
 docker run --rm -d --name bridge-lab-host-port -p 127.0.0.1:8090:80 nginx:alpine
 ~~~
 
-Sau đó từ host truy cập:
+Then access from the host:
 
 ~~~bash
 curl http://127.0.0.1:8090/
 ~~~
 
-Windows PowerShell cũ có thể dùng `curl` làm alias; chọn `curl.exe` nếu cần chính xác cú pháp curl. Sau khi thử:
+Older Windows PowerShell may alias `curl`; use `curl.exe` when exact curl syntax is required. After testing:
 
 ~~~bash
 docker stop bridge-lab-host-port
 ~~~
 
-Vì container được chạy với `--rm`, nó thường được xóa khi dừng. Không cần dựa vào IP bridge ảo để từ Windows/macOS truy cập trực tiếp; địa chỉ backend có thể không được định tuyến từ hệ điều hành host.
+Because the container ran with `--rm`, it is removed upon stopping. Do not rely on virtual bridge IPs to reach containers directly from Windows/macOS; backend addresses may not be routable from the host OS.
 
-### 10.2. Từ container tới dịch vụ trên host
+### 10.2. Container to a Service on the Host
 
-Từ container, `127.0.0.1` là loopback của container. Docker Desktop thường cung cấp tên `host.docker.internal` để truy cập host từ container khi cấu hình cho phép. Trên Docker Engine Linux, một số phiên bản/thiết lập có thể hỗ trợ `--add-host host.docker.internal:host-gateway` để ánh xạ đường tới host.
+From a container, `127.0.0.1` is the container's loopback. Docker Desktop typically provides `host.docker.internal` to reach the host from containers when configuration permits. On Linux Docker Engine, some versions/setups support `--add-host host.docker.internal:host-gateway` to map a path to the host.
 
-Tuy nhiên, đây là **tình huống khác** với việc hai container liên lạc qua bridge; không thay `http://api:3000` bằng `host.docker.internal` nếu API đã là service cùng network. Việc từ container gọi host còn phụ thuộc host service lắng nghe đúng interface, firewall và policy mạng.
+However, this is a **different scenario** from two containers communicating on a bridge; do not replace `http://api:3000` with `host.docker.internal` if `api` is already a service on the same network. Reaching the host from a container also depends on the host service listening on the right interface, firewall rules, and network policies.
 
-### 10.3. BuildKit networking khác runtime bridge
+### 10.3. BuildKit Networking Differs from Runtime Bridge
 
-Một lệnh Dockerfile:
+A Dockerfile instruction:
 
 ~~~dockerfile
 RUN curl -fsSL https://example.com/
 ~~~
 
-được thực thi trong **ngữ cảnh build** do BuildKit quản lý. Nó không đơn giản là một container đã được gắn `lesson-bridge`. Khi một bước build không truy cập được package registry, cần kiểm tra proxy, DNS, builder driver, network mode của build và chính sách CI; không mặc định kết nối `docker network connect lesson-bridge` sẽ sửa mạng cho BuildKit.
+executes in the **build context** managed by BuildKit. It is not simply a container attached to `lesson-bridge`. When a build step cannot reach a package registry, check proxies, DNS, builder driver, build network mode, and CI policies; do not assume `docker network connect lesson-bridge` fixes BuildKit networking.
 
-Không đưa password/token vào Dockerfile hoặc in chúng ra log để “debug mạng”; nếu bước build cần quyền tới repository, dùng BuildKit secret/SSH mount và policy tin cậy tương ứng.
+Never place passwords/tokens in a Dockerfile or print them to logs to “debug networking”; if build steps need repository credentials, use BuildKit secret/SSH mounts and trusted policies.
 
-## 11. Phân đoạn mạng là một phần của bảo mật, không phải toàn bộ
+## 11. Network Segmentation Is Part of Security, Not All of It
 
-Bridge network giúp tổ chức đường kết nối và giảm việc mọi container không liên quan cùng nằm ở default `bridge`. Nhưng **nằm trên user-defined bridge không tự bảo vệ một container khỏi container khác cùng mạng**.
+Bridge networks help organize connectivity paths and prevent unrelated containers from crowding onto the default `bridge`. However, **being on a user-defined bridge does not protect a container from other containers on the same network**.
 
-### 11.1. Kết nối nội bộ vẫn cần authentication
+### 11.1. Internal Connections Still Require Authentication
 
-Khi hai container được phép liên lạc trên cùng bridge, các cổng lắng nghe trên interface nội bộ có thể được truy cập trực tiếp mà **không cần `-p`**. Vì vậy không suy rằng “database không publish port nên không cần mật khẩu”. Một container bị chiếm quyền trong cùng network có thể thử kết nối tới các dịch vụ nội bộ.
+When two containers can communicate on the same bridge, ports listening on internal interfaces are directly reachable **without `-p`**. Never assume “the database doesn't publish a port, so it needs no password.” A compromised container on the same network can attempt to connect to internal services.
 
-Các nguyên tắc:
+Principles:
 
-1. Chỉ nối container vào networks thực sự cần.
-2. Không publish database, cache, message broker hay admin API ra host nếu không cần.
-3. Tại tầng ứng dụng, tiếp tục áp dụng authentication/authorization, TLS khi thích hợp và nguyên tắc quyền tối thiểu.
-4. Không trao Docker socket hoặc quyền điều khiển Engine cho container không tin cậy.
-5. Quản lý secrets qua cơ chế cấp phát an toàn, tránh bake vào image hoặc đặt trong URL/log.
-6. Kiểm tra egress và các network policies cần thiết; DNS nội bộ không phải cơ chế chặn truy cập ra ngoài.
+1. Attach containers only to the networks they genuinely need.
+2. Do not publish databases, caches, message brokers, or admin APIs to the host unnecessarily.
+3. At the application layer, enforce authentication/authorization, TLS where appropriate, and least privilege.
+4. Do not grant the Docker socket or Engine control permissions to untrusted containers.
+5. Manage secrets via secure injection, avoiding baking them into images or placing them in URLs/logs.
+6. Verify egress and required network policies; internal DNS is not an egress-blocking mechanism.
 
-### 11.2. Cùng bridge thường có thể truy cập mọi port đang lắng nghe
+### 11.2. Containers on the Same Bridge Can Usually Reach Any Listening Port
 
-Giả sử container `api` có cả HTTP port `3000` và debug port `9229` lắng nghe trên `0.0.0.0`. Nếu hai container cùng bridge có thể trao đổi tự do, container khác có thể tiếp cận **cả port debug**, ngay cả khi bạn chỉ `EXPOSE 3000` trong Dockerfile. `EXPOSE` không phải firewall.
+Suppose container `api` has both HTTP port `3000` and debug port `9229` listening on `0.0.0.0`. If two containers on the same bridge can talk freely, the other container can reach **the debug port as well**, even if the Dockerfile only had `EXPOSE 3000`. `EXPOSE` is not a firewall.
 
-Hãy cấu hình ứng dụng chỉ lắng nghe trên interface/port được phép, vô hiệu debug endpoints ở production và sử dụng kiểm soát mạng bổ sung khi yêu cầu isolation mạnh.
+Configure applications to listen only on authorized interfaces/ports, disable debug endpoints in production, and apply stronger network controls when strict isolation is required.
 
-### 11.3. Không dựa vào IP container làm danh tính bảo mật
+### 11.3. Do Not Use Container IP as a Security Identity
 
-IP có thể thay đổi sau khi recreate; nhiều service có thể dùng cùng tên DNS/alias ở những network khác nhau; network có thể bị mở rộng thêm thành viên. Không dùng địa chỉ IP bridge như bằng chứng duy nhất rằng request đến từ một service được ủy quyền. Ưu tiên danh tính dịch vụ/application credential hoặc cơ chế xác thực có thể kiểm tra.
+IPs can change upon recreation; different services can share DNS names/aliases across networks; networks can gain new members. Do not treat a bridge IP address as sole proof that a request came from an authorized service. Prefer service identity, application credentials, or verifiable authentication.
 
-### 11.4. Published port chịu ảnh hưởng firewall và daemon config
+### 11.4. Published Ports Are Affected by Firewalls and Daemon Configuration
 
-Docker cấu hình các quy tắc forwarding/NAT/firewall theo driver và môi trường. Một firewall đơn giản ở host không nhất thiết áp dụng cùng đường đi cho lưu lượng **published container port**. Khi cần chính sách chặn ngoài máy, phải hiểu cách Docker Engine tích hợp với iptables/nftables, DOCKER-USER chain hoặc firewall backend tương ứng và xác minh từ một nguồn mạng độc lập.
+Docker configures forwarding/NAT/firewall rules per driver and environment. A simple host firewall does not necessarily govern traffic to **published container ports** along the same path. When external blocking policies are required, understand how Docker Engine integrates with iptables/nftables, the `DOCKER-USER` chain, or your firewall backend, and test from an independent network source.
 
-Không chỉ chạy `curl localhost` rồi kết luận dịch vụ không bị truy cập từ LAN. Với hệ thống thật, kiểm thử đúng nguồn/đích và phối hợp đội network/security trước khi công khai port.
+Do not run `curl localhost` alone and conclude a service is unreachable from the LAN. In real systems, test from the actual source/destination and coordinate with network/security teams before exposing ports.
 
-## 12. Quy trình chẩn đoán lỗi kết nối container
+# 12. Container Connectivity Diagnostic Workflow
 
-Chẩn đoán nên đi từ **mạng nào** tới **tên nào** rồi mới kiểm tra **TCP port** và **ứng dụng**. Một lỗi `connection refused` khác hẳn lỗi `no such host`.
+Diagnostics should progress from **which network** to **which name**, and only then to **TCP port** and **application**. A `connection refused` error is completely different from `no such host`.
 
 ~~~mermaid
 flowchart TD
-    A["Container A không gọi được container B"] --> B["Xác minh A/B đang running"]
+    A["Container A cannot call Container B"] --> B["Verify A/B are running"]
     B --> C["Inspect Networks, Name, Aliases"]
-    C --> D{"Cùng user-defined network?"}
-    D -->|Không| E["Gắn đúng network / sửa Compose"]
-    D -->|Có| F["Thử phân giải tên B"]
-    F --> G{"DNS trả IP đúng?"}
-    G -->|Không| H["Kiểm tra service name, alias, DNS, trạng thái endpoint"]
-    G -->|Có| I["Thử TCP tới B:container-port"]
-    I --> J{"Kết nối TCP mở?"}
-    J -->|Không| K["Kiểm tra listener, bind address, port, firewall"]
-    J -->|Có| L["Kiểm tra HTTP/protocol, auth, TLS, readiness"]
+    C --> D{"Same user-defined network?"}
+    D -->|No| E["Attach proper network / fix Compose"]
+    D -->|Yes| F["Try resolving B's name"]
+    F --> G{"DNS returns right IP?"}
+    G -->|No| H["Check service name, alias, DNS, endpoint status"]
+    G -->|Yes| I["Try TCP to B:container-port"]
+    I --> J{"TCP connection opens?"}
+    J -->|No| K["Check listener, bind address, port, firewall"]
+    J -->|Yes| L["Check HTTP/protocol, auth, TLS, readiness"]
 ~~~
 
-### 12.1. Thu thập trạng thái và mạng đang kết nối
+### 12.1. Gather State and Connected Networks
 
 ~~~bash
 docker ps -a
@@ -683,185 +683,185 @@ docker network inspect lesson-bridge
 docker logs --tail 100 bridge-lab-web
 ~~~
 
-Các lệnh có tên `bridge-lab-web` và `lesson-bridge` chỉ chạy nếu tài nguyên lab còn tồn tại. Nếu đã dọn lab, thay bằng tên container/network thật và không tái tạo tài nguyên chỉ để “làm đẹp” log chẩn đoán.
+Commands referencing `bridge-lab-web` and `lesson-bridge` work only while those lab resources still exist. Once the lab has been cleaned up, substitute real container/network names and do not recreate resources just to “make diagnostic logs look clean.”
 
-Trong `docker inspect .NetworkSettings.Networks`, chú ý:
+In `docker inspect .NetworkSettings.Networks`, check:
 
-- **Tên network** mà container thực sự được gắn.
-- **IPAddress/Gateway** của từng endpoint.
-- **Aliases** được Docker hoặc Compose cấu hình.
-- Trường hợp container gắn **nhiều networks**, mỗi network có IP và aliases riêng.
+- The **network names** the container is actually attached to.
+- The **IPAddress/Gateway** of each endpoint.
+- The **Aliases** configured by Docker or Compose.
+- For containers attached to **multiple networks**, each network has its own IP and aliases.
 
-### 12.2. Kiểm tra DNS trong container
+### 12.2. Test DNS Inside a Container
 
-Khi có container Alpine tham gia user-defined bridge:
+With an Alpine container attached to a user-defined bridge:
 
 ~~~bash
 docker exec bridge-lab-client cat /etc/resolv.conf
 docker exec bridge-lab-client nslookup bridge-lab-web
 ~~~
 
-Container phải đang running và có công cụ `nslookup`. Với image tối giản như `scratch` hoặc distroless, có thể không có `sh`/`nslookup`. Nếu chính sách cho phép, dùng một **container debug tạm** trên cùng network:
+The container must be running and include `nslookup`. Minimal images like `scratch` or distroless may lack `sh`/`nslookup`. If policy permits, run a **temporary debug container** on the same network:
 
 ~~~bash
 docker run --rm --network lesson-bridge alpine:3.21 nslookup bridge-lab-web
 ~~~
 
-Không nhầm `nslookup` không tồn tại với lỗi DNS. Và nếu tên được phân giải, vẫn phải kiểm tra HTTP/TCP.
+Do not mistake a missing `nslookup` binary for a DNS error. And if the name resolves, still test HTTP/TCP.
 
-### 12.3. Kiểm tra dịch vụ đang lắng nghe cổng nào
+### 12.3. Check Which Port the Service Listens On
 
-Nếu có quyền và image chứa công cụ:
+If authorized and the image contains the tool:
 
 ~~~bash
-docker exec bridge-lab-web sh -c 'netstat -lnt 2>/dev/null || echo "netstat khong co trong image"'
+docker exec bridge-lab-web sh -c 'netstat -lnt 2>/dev/null || echo "netstat not in image"'
 ~~~
 
-Nhiều image không có `netstat` hay `ss`, nhất là image được tối giản để production. Có thể dựa vào log ứng dụng, cấu hình service và kiểm tra từ container client. Với Nginx lab, mặc định web server lắng nghe cổng `80` khi đã sẵn sàng.
+Many production-minimized images lack `netstat` or `ss`. Rely on application logs, service configuration, and testing from a client container. With the Nginx lab, the web server listens on port `80` by default once ready.
 
-Các biểu hiện:
+Symptoms:
 
-- **DNS lookup thất bại:** xem network, service name, alias, resolver.
-- **Connection refused:** thường đã tới IP đích nhưng port không có listener hoặc bị từ chối; kiểm tra app đang chạy và bind interface.
-- **Timeout:** có thể do định tuyến, firewall, policy, dịch vụ không phản hồi hoặc đường mạng bị mất; kiểm tra từng hop.
-- **HTTP 401/403:** TCP/HTTP đã hoạt động; cần xem authentication/authorization.
-- **TLS error:** TCP có thể đã tới service nhưng chứng chỉ/hostname/CA chain sai; sửa trust/config, không tắt TLS verify.
+- **DNS lookup fails:** check network, service name, alias, resolver.
+- **Connection refused:** usually reached the target IP, but no listener is on that port or it was actively rejected; verify the running app and bind interface.
+- **Timeout:** may be routing, firewall, policy, unresponsive service, or a dropped network path; inspect hop by hop.
+- **HTTP 401/403:** TCP/HTTP works; inspect authentication/authorization.
+- **TLS error:** TCP likely reached the service, but certificate/hostname/CA chain is wrong; fix trust/config rather than disabling TLS verification.
 
-### 12.4. Kiểm tra port mapping từ host
+### 12.4. Check Port Mappings from the Host
 
 ~~~bash
 docker port bridge-lab-public
 docker inspect --format '{{json .NetworkSettings.Ports}}' bridge-lab-public
 ~~~
 
-Kết quả cần phân biệt **container port** và **host binding**. Nếu không thấy mapping, kiểm tra khi tạo container có `-p` hay Compose `ports:` không; `EXPOSE` đơn lẻ không tạo mapping.
+Distinguish **container port** from **host binding**. If no mapping appears, verify whether `-p` or Compose `ports:` was used at container creation; `EXPOSE` alone creates no mapping.
 
-Nếu cần dịch vụ chỉ có thể truy cập từ host local, dùng ràng buộc địa chỉ như `127.0.0.1:8086:80` khi platform và chính sách đáp ứng, rồi kiểm tra từ cả loopback và một máy khác để xác minh độ phơi bày.
+To keep a service reachable only from the local host, use an address binding such as `127.0.0.1:8086:80` where platform and policy allow, then test from both loopback and another machine to verify exposure.
 
-### 12.5. Không đặt tên/địa chỉ sai vào cấu hình
+### 12.5. Do Not Put Wrong Names or Addresses in Configuration
 
-Một số lỗi cấu hình phổ biến:
+Common misconfigurations:
 
-| Gọi từ đâu | Địa chỉ sai dễ gặp | Địa chỉ thường đúng | Lý do |
+| Caller location | Common wrong address | Usually right address | Reason |
 | --- | --- | --- | --- |
-| Container `web` gọi service `api` cùng Compose network | `localhost:3000` | `api:3000` | Localhost thuộc web |
-| Container `api` gọi database `db` cùng backend | `127.0.0.1:5432` | `db:5432` | Database là container khác |
-| Host browser gọi Nginx có `-p 8086:80` | `nginx:80` | `127.0.0.1:8086` | Host không tự dùng Docker embedded DNS |
-| Container cùng bridge gọi Nginx | `127.0.0.1:8086` | `nginx:80` | Dùng DNS service và cổng nội bộ |
-| App trong container bind vào `127.0.0.1:3000` | Container khác gọi `api:3000` bị refused | App bind `0.0.0.0:3000` khi cần truy cập qua bridge | Loopback chỉ trong container |
-| CI/remote host truy cập published host port | `localhost:8086` trên máy CI | Hostname/IP của daemon host và port được cho phép | Localhost của CI không phải daemon |
+| Container `web` calling `api` on the same Compose network | `localhost:3000` | `api:3000` | `localhost` belongs to `web` |
+| Container `api` calling database `db` on the same backend | `127.0.0.1:5432` | `db:5432` | Database is a separate container |
+| Host browser calling Nginx with `-p 8086:80` | `nginx:80` | `127.0.0.1:8086` | Host does not automatically use Docker embedded DNS |
+| Container on same bridge calling Nginx | `127.0.0.1:8086` | `nginx:80` | Use service DNS and internal port |
+| App in container binds `127.0.0.1:3000` | Another container calling `api:3000` gets refused | App binds `0.0.0.0:3000` when bridge access is needed | Loopback is container-internal |
+| CI/remote host accessing a published host port | `localhost:8086` on CI machine | Daemon host's hostname/IP and permitted port | CI's localhost is not the daemon |
 
-Không phải mọi địa chỉ “thường đúng” đều hợp lệ trong mọi cấu hình. Điểm chung là phải xác định **tiến trình gửi request đang chạy ở network namespace nào** và dịch vụ đích được publish/định tuyến theo cơ chế gì.
+Not every “usually right” address works in every setup. The common rule is to identify **which network namespace the requesting process runs in** and how the target service is published or routed.
 
-## 13. Các ca vận hành điển hình
+## 13. Typical Operational Cases
 
-### Ca 1 — API không tìm được database theo tên
+### Case 1 — API Cannot Find the Database by Name
 
-**Tình huống:** hai container được tạo bằng lệnh `docker run` không chỉ định network. API được cấu hình với hostname `database` nhưng log báo `getaddrinfo ENOTFOUND database` hoặc `Name does not resolve`.
+**Scenario:** two containers were started with `docker run` without specifying a network. The API is configured with hostname `database`, yet logs report `getaddrinfo ENOTFOUND database` or `Name does not resolve`.
 
-**Phân tích:** cả hai có thể đã được gắn vào default `bridge`, nơi tên container không được tự phân giải. Trước khi thay credentials database, hãy kiểm tra:
+**Analysis:** both may have attached to the default `bridge`, where container names do not resolve automatically. Before changing database credentials, check:
 
 ~~~bash
 docker inspect --format '{{.HostConfig.NetworkMode}}' API_CONTAINER
 docker inspect --format '{{.HostConfig.NetworkMode}}' DATABASE_CONTAINER
 ~~~
 
-Hai chuỗi `API_CONTAINER` và `DATABASE_CONTAINER` cần thay bằng tên thật. Cách sửa bền vững: tạo user-defined bridge, gắn hai container vào cùng network, dùng tên hoặc alias database thích hợp và thử lại DNS/port. Nếu dùng Compose, khai báo hai service cùng network và gọi bằng service name.
+Replace `API_CONTAINER` and `DATABASE_CONTAINER` with actual names. Durable fix: create a user-defined bridge, attach both containers to the same network, use the proper database name or alias, and re-test DNS/port. With Compose, place both services on the same network and call by service name.
 
-**Không** sửa bằng cách nhập IP của database vào file cấu hình rồi bỏ qua DNS: địa chỉ container có thể thay đổi sau recreate.
+**Do not** fix this by copying the database's IP into a config file and ignoring DNS: container addresses can change on recreation.
 
-### Ca 2 — API gọi được database nhưng máy host không vào được web
+### Case 2 — API Calls the Database Fine, Yet the Host Cannot Reach Web
 
-**Tình huống:** `api` và `db` cùng network, nhưng trình duyệt trên host không vào được `http://127.0.0.1:3000`.
+**Scenario:** `api` and `db` share a network, but the browser on the host cannot open `http://127.0.0.1:3000`.
 
-**Phân tích:** bridge nội bộ hoạt động không có nghĩa ứng dụng đã được **publish host port**. Kiểm tra container web/API có khai báo `-p` hoặc Compose `ports:` hay chưa, và ứng dụng có thực sự lắng nghe cổng nội bộ cũng như interface phù hợp không.
+**Analysis:** a working internal bridge does not mean the application has a **published host port**. Verify whether the web/API container specifies `-p` or Compose `ports:`, and whether the app actually listens on the internal port and appropriate interface.
 
-Đối với môi trường development, một cấu hình host-local thường hợp lý là:
+For local development, a typical host-local setup is:
 
 ~~~bash
 docker run -d --name bridge-lab-webhost --network lesson-bridge -p 127.0.0.1:8086:80 nginx:alpine
 ~~~
 
-Chỉ chạy khi đã có `lesson-bridge` và host port `8086` chưa được dùng. Để từ host gọi container, dùng `http://127.0.0.1:8086/`; để từ container cùng bridge gọi dịch vụ, dùng `http://bridge-lab-webhost:80/`. Không cần publish database ra host chỉ để sửa lỗi browser không vào được web.
+Run only if `lesson-bridge` exists and host port `8086` is free. To reach the container from the host, use `http://127.0.0.1:8086/`; to reach it from a container on the same bridge, use `http://bridge-lab-webhost:80/`. Do not publish the database to the host just to fix a browser-to-web issue.
 
-### Ca 3 — Dịch vụ hoạt động hôm qua, hôm nay lỗi sau docker compose up
+### Case 3 — Service Worked Yesterday, Fails Today After `docker compose up`
 
-**Tình huống:** ứng dụng lưu cố định IP của `api`, rồi Compose recreate API sau khi thay image. Tên `api` vẫn có, nhưng IP có thể khác.
+**Scenario:** an app stored `api`'s fixed IP, then Compose recreated `api` after an image update. The name `api` still exists, but its IP changed.
 
-**Phân tích:** Docker/Compose thường duy trì DNS service name trên network, không cam kết duy trì IP endpoint của container được thay thế. Nếu kết nối TCP cũ bị đóng, client phải mở kết nối mới; nếu ứng dụng cache IP không đúng cách, có thể tiếp tục gọi địa chỉ cũ.
+**Analysis:** Docker/Compose preserves service-name DNS on the network, not the endpoint IP of replaced containers. If the old TCP connection closed, the client must open a new one; if the app caches IPs improperly, it may keep calling the old address.
 
-**Cách khắc phục:** dùng tên service thay IP cứng, cấu hình connection pooling/reconnect hợp lý, retry có backoff và kiểm tra readiness. DNS có thể trả IP mới nhưng không tự giải quyết mọi kết nối đã bị gián đoạn.
+**Fix:** use the service name instead of a hardcoded IP, configure proper connection pooling/reconnects, implement retry with backoff, and verify readiness. DNS can return the new IP, but it cannot automatically repair broken existing connections.
 
-### Ca 4 — Chỉ một máy dùng VPN không truy cập được mạng bên ngoài
+### Case 4 — Only VPN Users Cannot Reach External Networks
 
-**Tình huống:** Docker network được tạo với subnet trùng dải mạng doanh nghiệp, chẳng hạn hai đường đều cần route tới `172.20.0.0/16`.
+**Scenario:** a Docker network was created with a subnet overlapping the corporate network, e.g., both paths route to `172.20.0.0/16`.
 
-**Phân tích:** route trong network namespace hoặc host có thể đưa traffic vào bridge thay vì qua VPN, hoặc ngược lại. Đây không phải lỗi Docker DNS đơn thuần.
+**Analysis:** routes in the network namespace or host may send traffic into the bridge instead of the VPN, or vice versa. This is not simply a Docker DNS bug.
 
-**Cách khắc phục:** kiểm tra subnet/IPAM của các network bằng `docker network inspect`, route/VPN của host và kế hoạch cấp phát CIDR. Thay mạng có **dải không xung đột** theo quy hoạch; tránh xóa/recreate network đang được nhiều service dùng nếu chưa có kế hoạch downtime.
+**Fix:** inspect network subnets/IPAM with `docker network inspect`, check host/VPN routes and CIDR allocation plans. Move the network to a **non-conflicting range** per plan; avoid deleting/recreating networks used by live services without scheduling downtime.
 
-### Ca 5 — Đặt cùng bridge nhưng database bị truy cập ngoài ý muốn
+### Case 5 — Placed on the Same Bridge, Database Accessed Unintentionally
 
-**Tình huống:** database container nằm trên cùng bridge với nhiều ứng dụng khác không cần database, hoặc đã publish port `-p 0.0.0.0:5432:5432`.
+**Scenario:** a database container shares a bridge with unrelated apps that do not need it, or was published with `-p 0.0.0.0:5432:5432`.
 
-**Phân tích:** nằm trên user-defined bridge không tự chặn kết nối từ các thành viên cùng network; published port có thể đưa database ra interface host. Không thể dùng `EXPOSE` hoặc tên network như một access-control list.
+**Analysis:** being on a user-defined bridge does not block connections from other members of the same network; published ports can expose the database on host interfaces. Neither `EXPOSE` nor network names act as access-control lists.
 
-**Cách khắc phục:** tách backend network, bỏ port publishing không cần thiết, chỉ gắn ứng dụng có nhu cầu vào backend, kết hợp authentication, TLS, quyền dữ liệu và firewall policy đã kiểm chứng. Nếu nghi dữ liệu/credential đã lộ, cần xử lý theo quy trình ứng phó sự cố chứ không chỉ đổi tên network.
+**Fix:** separate a backend network, remove unnecessary port publishing, attach only apps that require backend access, and combine authentication, TLS, data permissions, and verified firewall policies. If data or credential exposure is suspected, follow incident-response procedures rather than merely renaming networks.
 
-## 14. Bài thực hành tổng hợp
+## 14. Comprehensive Hands-On Exercises
 
-### Bài A — Default bridge và tên container
+### Exercise A — Default Bridge and Container Names
 
-1. Dùng `docker network ls`/`docker network inspect bridge` xác định default bridge và subnet mà Engine cấp.
-2. Tạo `bridge-lab-default-web` trên mạng `bridge`, không publish host port.
-3. Từ container Alpine cũng thuộc default `bridge`, thử `nslookup bridge-lab-default-web` và ghi nhận kết quả.
-4. Dùng `docker inspect` lấy IP của Nginx, thử HTTP đến đúng **IP thực tế** từ container cùng bridge.
-5. Giải thích vì sao **thử bằng IP có thể thành công trong khi thử bằng tên không được**.
-6. Dừng/xóa container thử nghiệm nhưng không đụng vào network `bridge` mặc định.
+1. Use `docker network ls`/`docker network inspect bridge` to inspect the default bridge and its Engine-assigned subnet.
+2. Start `bridge-lab-default-web` on `bridge` with no published host port.
+3. From an Alpine container also on the default `bridge`, run `nslookup bridge-lab-default-web` and note the result.
+4. Use `docker inspect` to obtain Nginx's IP and make an HTTP request to that **actual IP** from a container on the same bridge.
+5. Explain why **testing by IP can succeed while testing by name fails**.
+6. Stop/remove the test containers without touching the default `bridge` network.
 
-### Bài B — Tạo user-defined bridge và gọi bằng DNS
+### Exercise B — Create a User-Defined Bridge and Call via DNS
 
-1. Tạo `lesson-bridge` bằng `docker network create --driver bridge`.
-2. Chạy `bridge-lab-web` trên `lesson-bridge`, thử `nslookup bridge-lab-web` và `wget http://bridge-lab-web/` từ container Alpine tạm.
-3. Kiểm tra `/etc/resolv.conf`, giải thích vai trò của embedded DNS.
-4. Tạo `lesson-isolated`, chứng minh container **chỉ** thuộc mạng này không được đăng ký tên Nginx từ mạng kia.
-5. Thêm một container vào `lesson-bridge` bằng `docker network connect`, kiểm tra mạng/IP đã thay đổi, rồi `disconnect`.
-6. Giải thích ý nghĩa của network aliases và sự khác nhau giữa service name với IP.
+1. Create `lesson-bridge` with `docker network create --driver bridge`.
+2. Run `bridge-lab-web` on `lesson-bridge`; test `nslookup bridge-lab-web` and `wget http://bridge-lab-web/` from a temporary Alpine container.
+3. Inspect `/etc/resolv.conf` and explain the role of embedded DNS.
+4. Create `lesson-isolated` and demonstrate that a container attached **only** to it does not get Nginx's name registered from the other network.
+5. Attach a container to `lesson-bridge` with `docker network connect`, observe network/IP changes, then `disconnect`.
+6. Explain network aliases and how service names differ from IPs.
 
-### Bài C — Phân biệt đường nội bộ và port publish
+### Exercise C — Distinguish Internal Paths and Port Publishing
 
-1. Tạo Nginx trên `lesson-bridge` với `-p 127.0.0.1:8086:80` khi host port còn trống.
-2. Từ **host**, gọi `http://127.0.0.1:8086/`; từ container cùng network, gọi `http://bridge-lab-public:80/`.
-3. Giải thích vì sao container khác không nên gọi `127.0.0.1:8086` để tới Nginx.
-4. Nếu bạn xóa `-p`, dự đoán host còn truy cập được qua 8086 hay không, và container cùng bridge còn truy cập cổng 80 được không.
-5. Nếu viết `-p 8086:80` không giới hạn host IP, đánh giá rủi ro với firewall/LAN và lý do phải xác minh đường truy cập từ máy khác.
+1. Start Nginx on `lesson-bridge` with `-p 127.0.0.1:8086:80` while the host port is free.
+2. From the **host**, call `http://127.0.0.1:8086/`; from a container on the same network, call `http://bridge-lab-public:80/`.
+3. Explain why other containers should not call `127.0.0.1:8086` to reach Nginx.
+4. If you remove `-p`, predict whether the host can still connect on 8086 and whether containers on the same bridge can still reach port 80.
+5. If `-p 8086:80` is used without restricting the host IP, evaluate firewall/LAN risks and why access must be tested from another machine.
 
-### Bài D — Docker Compose và phân đoạn mạng
+### Exercise D — Docker Compose and Network Segmentation
 
-1. Chạy Compose ví dụ `web`/`client`, xác minh cả hai nằm trên default network của project.
-2. Từ `client` gọi `web` bằng tên service mà không cần khai báo `links:`.
-3. Chạy ví dụ có `frontend`, `backend` và các service `web`, `api`, `db` trong thư mục/project riêng.
-4. Xác minh `api` nhìn thấy DNS name của cả `web` và `db`, còn container chỉ thuộc frontend không tự nhận DNS của `db`.
-5. Giải thích vì sao phân đoạn network không tự loại bỏ nhu cầu authentication/TLS ở API và database.
-6. Mô tả ảnh hưởng nếu muốn đặt `internal: true` trên backend và API vẫn cần gọi một dịch vụ bên ngoài.
+1. Run the `web`/`client` Compose example and verify both sit on the project's default network.
+2. From `client`, call `web` by service name without declaring `links:`.
+3. Run the example with `frontend`, `backend`, and `web`, `api`, `db` services in a separate directory/project.
+4. Verify `api` sees DNS names for both `web` and `db`, whereas a container on `frontend` only does not automatically resolve `db`.
+5. Explain why network segmentation does not eliminate the need for authentication/TLS on APIs and databases.
+6. Describe the impact of setting `internal: true` on `backend` if `api` still needs to call an external service.
 
-### Bài E — Chẩn đoán theo triệu chứng
+### Exercise E — Symptom-Based Diagnostics
 
-Với mỗi thông báo, nêu **bước kiểm tra đầu tiên** và cách khắc phục hợp lý:
+For each message, state the **first check** and a reasonable fix:
 
-| Triệu chứng | Câu hỏi người học phải trả lời |
+| Symptom | Question the learner must answer |
 | --- | --- |
-| `getaddrinfo ENOTFOUND api` | Hai container có chung user-defined network và tên service đúng không? |
-| `connect: connection refused` | IP/port đã tới đúng service chưa, app có lắng nghe trên interface phù hợp không? |
-| `connection timed out` | Route, firewall, network segmentation, readiness hoặc đường ra ngoài có vấn đề không? |
-| `port is already allocated` | Port host nào đang bị chiếm, cần đổi host port hay dừng process hợp lệ? |
-| `curl localhost` trong container thất bại | Localhost thuộc container nào và có phải đang gọi nhầm service? |
-| Web gọi được nhưng database lộ ra LAN | Có publish database host port hoặc gắn network quá rộng không? |
-| Docker Desktop không thấy `docker0` | Bridge có nằm trong backend Linux VM, cần inspect qua CLI không? |
+| `getaddrinfo ENOTFOUND api` | Do both containers share a user-defined network and use the right service name? |
+| `connect: connection refused` | Did the request reach the right IP/port, and is the app listening on the right interface? |
+| `connection timed out` | Is there a routing, firewall, network segmentation, readiness, or egress issue? |
+| `port is already allocated` | Which host port is taken; should you change the host port or stop an authorized process? |
+| `curl localhost` fails inside a container | Which container does `localhost` belong to, and is the call targeting the wrong service? |
+| Web works but database is exposed on LAN | Was a database host port published or attached to an overly broad network? |
+| Docker Desktop does not show `docker0` | Does the bridge live inside the Linux VM backend, requiring CLI inspection? |
 
-### Dọn tài nguyên sau bài thực hành
+### Clean Up Lab Resources
 
-Kiểm tra trước:
+Check first:
 
 ~~~bash
 docker ps -a --filter name=bridge-lab
@@ -870,7 +870,7 @@ docker compose -p bridge-compose-lab ps -a
 docker compose -p bridge-segment-lab ps -a
 ~~~
 
-Nếu đã tạo những tài nguyên lab tương ứng, dừng và dọn đúng tên:
+If you created those corresponding lab resources, stop and remove by exact name:
 
 ~~~bash
 docker stop bridge-lab-default-web bridge-lab-web bridge-lab-backend bridge-lab-client bridge-lab-public bridge-lab-webhost
@@ -880,11 +880,11 @@ docker compose -p bridge-compose-lab down
 docker compose -p bridge-segment-lab down
 ~~~
 
-**Không chạy nguyên cả khối** nếu bạn chỉ thực hiện một phần bài lab. Một số container/network có thể **không tồn tại** và Docker sẽ báo lỗi; hãy chọn đúng lệnh đối với tài nguyên đã tạo, kiểm tra `docker network inspect` khi network còn active endpoints. Không dùng `docker network prune` hay `docker system prune` trên Docker Engine dùng chung để dọn bài, và không xóa network `bridge` mặc định.
+**Do not run the entire block verbatim** if you completed only part of the lab. Some containers/networks may **not exist** and Docker will report errors; select only the commands for resources you created, and check `docker network inspect` if a network still has active endpoints. Never use `docker network prune` or `docker system prune` on a shared Docker Engine for lab cleanup, and never remove the default `bridge` network.
 
-**Tiêu chí hoàn thành:** bạn giải thích được default `bridge` và user-defined bridge khác nhau ở DNS và phạm vi quản lý; chứng minh truy cập nội bộ bằng tên service trên user-defined bridge; phân biệt port container với published host port; dùng `docker network inspect`/`connect`/`disconnect`; đọc được cấu hình Compose networks; và khoanh vùng lỗi DNS, TCP, firewall, listener hay ứng dụng bằng bằng chứng thay vì đoán.
+**Completion criteria:** you can explain how default `bridge` and user-defined bridges differ in DNS and management scope; demonstrate internal access by service name on a user-defined bridge; distinguish container ports from published host ports; use `docker network inspect`/`connect`/`disconnect`; read Compose network configurations; and isolate DNS, TCP, firewall, listener, or application issues with evidence rather than guesswork.
 
-### Tài liệu tham khảo
+### References
 
 - [Docker: Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/)
 - [Docker: Networking overview](https://docs.docker.com/engine/network/)
@@ -898,7 +898,3 @@ docker compose -p bridge-segment-lab down
 - [Docker: Packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
 - [Docker Desktop: Networking](https://docs.docker.com/desktop/features/networking/)
 - [Docker Engine: Rootless mode](https://docs.docker.com/engine/security/rootless/)
-
-
-
-

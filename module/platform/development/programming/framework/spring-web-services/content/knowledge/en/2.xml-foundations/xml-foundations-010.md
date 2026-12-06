@@ -1,13 +1,13 @@
-# So sánh XML theo ngữ nghĩa thay vì so sánh chuỗi prefix và khoảng trắng
+# Comparing XML Semantically Instead of Comparing Prefix Strings and Whitespace
 
-> **Chương:** Nền tảng XML  
-> **Ngữ cảnh:** Phát triển SOAP contract-first với **Spring Web Services (Spring-WS)**, thiết kế XSD/WSDL, ánh xạ JAXB, endpoint và SOAP client. Việc so sánh đúng thông điệp XML giúp kiểm thử tương thích giữa Spring-WS, JAX-WS, Apache CXF và các hệ thống doanh nghiệp.
+> **Chapter:** XML Foundations  
+> **Context:** Developing contract-first SOAP services with **Spring Web Services (Spring-WS)**, XSD/WSDL design, JAXB mapping, endpoints, and SOAP clients. Comparing XML messages properly enables compatibility testing across Spring-WS, JAX-WS, Apache CXF, and enterprise systems.
 
-## 1. Vì sao hai XML trông khác nhau vẫn có thể mang cùng một thông điệp?
+## 1. Why Can Two Visually Different XML Documents Carry the Same Message?
 
-Khi kiểm thử SOAP, ta thường có một XML *expected* và một XML *actual*. Nếu dùng `String.equals()`, so sánh snapshot dạng văn bản hoặc tìm và thay thế prefix bằng chuỗi, bài kiểm thử dễ thất bại vì khác cách trình bày, mặc dù hai endpoint trao đổi cùng dữ liệu theo contract.
+When testing SOAP services, you typically have an *expected* XML and an *actual* XML. If you rely on `String.equals()`, plain-text snapshot comparisons, or string-based prefix find-and-replace, tests easily break due to presentation differences even when both endpoints exchange identical contract data.
 
-Ví dụ, hai payload dưới đây thể hiện cùng một `GetOrderResponse` khi hợp đồng quy định nội dung chỉ gồm một phần tử `status` và hai thuộc tính `id`, `source`:
+For example, the two payloads below represent the exact same `GetOrderResponse` when the contract defines only a `status` element and two attributes `id` and `source`:
 
 ```xml
 <!-- XML A -->
@@ -23,83 +23,83 @@ Ví dụ, hai payload dưới đây thể hiện cùng một `GetOrderResponse` 
                     xmlns:r="urn:demo:orders:v1"><r:status>PAID</r:status></r:GetOrderResponse>
 ```
 
-Nhìn theo chuỗi, A khác B ở prefix `ord`/`r`, thứ tự thuộc tính, cách xuống dòng và thụt lề. Nhìn theo **tên XML có namespace**, nội dung thuộc tính và giá trị nghiệp vụ, chúng có thể tương đương. Cách so sánh phù hợp phải được quyết định bởi **XSD/WSDL và yêu cầu nghiệp vụ**, chứ không phải bởi định dạng khi in ra.
+Viewed as raw strings, A differs from B in the `ord`/`r` prefix, attribute order, line breaks, and indentation. Viewed by **namespaced XML names**, attribute contents, and business values, they can be equivalent. The proper comparison rules must be determined by **XSD/WSDL and business requirements**, not by pretty-printing formatting.
 
-**Mệnh đề cốt lõi:** *XML có nhiều biểu diễn văn bản cho cùng một cấu trúc; nhưng không phải mọi khác biệt về văn bản đều vô nghĩa.* Đặc biệt, khoảng trắng trong text, thứ tự phần tử, namespace URI và dữ liệu dùng để ký XML có thể mang ý nghĩa quan trọng.
+**Core principle:** *XML has multiple textual representations for the same structure; however, not every textual difference is meaningless.* Specifically, whitespace inside text, element order, namespace URIs, and data used for XML signatures can all carry critical meaning.
 
-## 2. Xác định “bằng nhau” ở tầng nào
+## 2. Decide Which Layer "Equality" Operates On
 
-Trước khi chọn thư viện hay viết assertion, cần nêu rõ mục đích của phép so sánh.
+Before picking a library or writing assertions, clarify the goal of your comparison.
 
-| Tầng so sánh | Cái gì được so? | Phù hợp cho | Giới hạn |
+| Comparison Layer | What Is Compared? | Best Suited For | Limitations |
 |---|---|---|---|
-| Byte/chuỗi | Chính xác ký tự hoặc byte, encoding, prefix, dòng trắng | So khớp artifact bất biến, kiểm tra serialized output thật sự | Báo khác dù XML có thể tương đương về cấu trúc |
-| Cấu trúc XML có namespace | Tên mở rộng của element/attribute, cây node, text, thuộc tính, thứ tự | Hầu hết assertion SOAP payload và XML integration test | Cần chính sách rõ cho whitespace, comment, PI, QName trong value |
-| Giá trị theo XSD | Dữ liệu đã kiểm tra kiểu, ví dụ số nguyên, boolean, ngày giờ | Kiểm tra contract và giá trị nghiệp vụ | Cần schema/type-aware binding; không thể suy từ text thuần |
-| Đối tượng nghiệp vụ | Trường Java/JAXB/domain sau khi giải mã | Xác nhận hành vi endpoint, mapping và business logic | Có thể bỏ sót XML lỗi/field không được ánh xạ nếu không validate |
-| XML Signature/canonical form | Bộ node và dạng canonical theo thuật toán chữ ký | Kiểm chứng toàn vẹn thông điệp đã ký | Quy tắc mật mã khác phép so sánh nghiệp vụ; không được sửa XML trước khi verify |
+| Byte/string | Exact characters or bytes, encoding, prefixes, blank lines | Matching immutable artifacts, checking exact serialized output | Reports differences even when XML is structurally equivalent |
+| Namespaced XML structure | Expanded names of elements/attributes, node tree, text, attributes, order | Most SOAP payload assertions and XML integration tests | Needs explicit policies for whitespace, comments, PIs, and QName-typed values |
+| XSD-typed values | Type-checked data, e.g., integers, booleans, date-times | Validating contracts and business values | Requires schema/type-aware binding; cannot be inferred from plain text |
+| Business objects | Java/JAXB/domain fields after unmarshalling | Verifying endpoint behavior, mappings, and business logic | May overlook invalid XML or unmapped fields if validation is skipped |
+| XML Signature/canonical form | Node-set and canonical form per signature algorithm | Verifying integrity of signed messages | Cryptographic rules differ from business comparison; never alter XML before verification |
 
-Một test tích hợp SOAP thường cần **cả hai nhóm assertion**: (1) XML hợp lệ và đúng contract, (2) giá trị nghiệp vụ đúng. Thêm so sánh raw bytes chỉ khi *chính byte serialization* là yêu cầu được xác định.
+A SOAP integration test usually needs **both assertion groups**: (1) XML is valid and conforms to the contract, and (2) business values match. Add raw-byte comparison only when *exact byte serialization* is an explicit requirement.
 
-## 3. Namespace: so sánh URI và local name, không so prefix
+## 3. Namespaces: Compare URI and Local Name, Not Prefix
 
-### 3.1 Expanded name mới là định danh của element
+### 3.1 Expanded Name Is the Element's True Identity
 
-Tên XML có namespace được nhận diện theo cặp:
+A namespaced XML name is identified by the pair:
 
 ```text
 expanded name = {namespace URI}local name
 ```
 
-Với:
+With:
 
 ```xml
 <a:GetOrderRequest xmlns:a="urn:demo:orders:v1"/>
 <b:GetOrderRequest xmlns:b="urn:demo:orders:v1"/>
 ```
 
-hai element có cùng expanded name `{urn:demo:orders:v1}GetOrderRequest`. Prefix `a` và `b` chỉ là **bí danh cục bộ** được khai báo qua `xmlns`. Tên đầy đủ của cả hai không đổi nên một SOAP endpoint định tuyến bằng `QName` sẽ xem chúng là cùng loại payload.
+both elements share the same expanded name `{urn:demo:orders:v1}GetOrderRequest`. Prefixes `a` and `b` are merely **local aliases** declared via `xmlns`. Their qualified names are identical, so a SOAP endpoint routing by `QName` treats them as the same payload type.
 
-Ngược lại:
+Conversely:
 
 ```xml
 <a:GetOrderRequest xmlns:a="urn:demo:orders:v1"/>
 <a:GetOrderRequest xmlns:a="urn:demo:orders:v2"/>
 ```
 
-không tương đương về tên: cùng chữ `GetOrderRequest`, cùng prefix `a`, nhưng **namespace URI khác**. Đây có thể là thay đổi phiên bản contract làm Spring-WS `@PayloadRoot` không match request hoặc client không parse được response.
+are not equivalent in name: same `GetOrderRequest` text, same `a` prefix, yet **different namespace URIs**. This can be a contract version change causing Spring-WS `@PayloadRoot` to miss the request or causing a client to fail parsing the response.
 
-Trong Java DOM, nên đọc:
+In Java DOM, read:
 
 ```java
 Element root = document.getDocumentElement();
 String namespaceUri = root.getNamespaceURI();
 String localName = root.getLocalName();
-// Ví dụ: "urn:demo:orders:v1" và "GetOrderRequest"
+// For example: "urn:demo:orders:v1" and "GetOrderRequest"
 ```
 
-`getNodeName()` hoặc `getTagName()` có thể chứa prefix dạng `a:GetOrderRequest`; không dùng các chuỗi này để kiểm tra danh tính element xuyên hệ thống khi alias namespace có thể thay đổi.
+`getNodeName()` or `getTagName()` can include prefixes like `a:GetOrderRequest`; do not use those strings to check element identity across systems where namespace aliases can vary.
 
-### 3.2 Default namespace không áp dụng cho attribute không prefix
+### 3.2 Default Namespaces Do Not Apply to Unprefixed Attributes
 
-Một bẫy khác:
+Another trap:
 
 ```xml
-<!-- Thuộc tính code không nằm trong namespace orders -->
+<!-- Attribute code is NOT in the orders namespace -->
 <item xmlns="urn:demo:orders:v1" code="A"/>
 
-<!-- Thuộc tính code thuộc namespace orders -->
+<!-- Attribute code IS in the orders namespace -->
 <item xmlns="urn:demo:orders:v1"
       xmlns:o="urn:demo:orders:v1" o:code="A"/>
 ```
 
-Hai XML trên **khác nhau**: element `item` có cùng namespace nhưng attribute `code` của chúng có expanded name lần lượt là `{}code` và `{urn:demo:orders:v1}code`. Trong DOM, `getAttribute("code")` và `getAttributeNS("urn:demo:orders:v1", "code")` truy cập hai thuộc tính khác nhau. Namespace mặc định áp dụng cho element không prefix, **không tự động áp dụng cho attribute không prefix**.
+The two XML snippets above **differ**: the `item` elements share the same namespace, yet their `code` attributes have expanded names `{}code` and `{urn:demo:orders:v1}code`, respectively. In DOM, `getAttribute("code")` and `getAttributeNS("urn:demo:orders:v1", "code")` access two distinct attributes. Default namespaces apply to unprefixed elements, **not automatically to unprefixed attributes**.
 
-Khi so sánh tập thuộc tính, hãy chuẩn hóa **khóa theo `(namespaceURI, localName)`**, không theo chuỗi tên có prefix; bỏ qua sự khác biệt đơn thuần của khai báo `xmlns` khi chúng không làm đổi danh tính hoặc ý nghĩa của dữ liệu. Các thuộc tính thật như `xml:lang`, `xml:space`, `xsi:nil`, `wsu:Id` thì vẫn phải được đánh giá theo contract.
+When comparing attribute sets, normalize **keys by `(namespaceURI, localName)`**, not prefixed name strings; ignore purely syntactic differences in `xmlns` declarations when they do not change identity or data meaning. Actual attributes such as `xml:lang`, `xml:space`, `xsi:nil`, and `wsu:Id` must still be evaluated according to the contract.
 
-### 3.3 Prefix có thể nằm trong *giá trị* chứ không chỉ tên tag
+### 3.3 Prefixes Can Appear Inside *Values*, Not Just Tag Names
 
-Đừng thay mọi `a:` thành `b:` bằng string replacement. Ví dụ:
+Do not replace every `a:` with `b:` via string replacement. For example:
 
 ```xml
 <value xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -107,25 +107,25 @@ Khi so sánh tập thuộc tính, hãy chuẩn hóa **khóa theo `(namespaceURI,
        xsi:type="p:PremiumOrder">...</value>
 ```
 
-Nếu đối tác đổi `p` thành `q` và đổi khai báo namespace tương ứng, **giá trị của `xsi:type`** có thể vẫn trỏ tới cùng kiểu XML Schema, dù chuỗi `p:PremiumOrder` và `q:PremiumOrder` khác nhau. Nhưng một text node thường chứa `"p:PremiumOrder"` mà schema xác định là `xs:string` thì lại là **hai chuỗi khác nhau**. Chỉ nên giải giá trị thành `QName` khi contract/kiểu dữ liệu quy định giá trị đó là QName; phép so sánh DOM thông thường không biết ngữ nghĩa bên trong tất cả text và attribute value.
+If a partner renames `p` to `q` and updates the corresponding namespace declaration, **the value of `xsi:type`** may still point to the exact same XML Schema type even though the strings `p:PremiumOrder` and `q:PremiumOrder` differ. On the other hand, a plain text node holding `"p:PremiumOrder"` defined by the schema as `xs:string` represents **two different strings**. Resolve values as `QName`s only when the contract/data type specifies QName semantics; generic DOM comparisons do not know the inner semantics of every text and attribute value.
 
-## 4. Khoảng trắng: khi nào bỏ qua, khi nào phải giữ?
+## 4. Whitespace: When to Ignore It and When to Preserve It
 
-XML không có quy tắc chung rằng “mọi khoảng trắng đều bỏ được”.
+XML has no universal rule that "all whitespace can be ignored".
 
-| Dạng khác biệt | Có thể xem tương đương? | Điều kiện |
+| Kind of Difference | Can Be Treated as Equivalent? | Conditions |
 |---|---|---|
-Xuống dòng/thụt lề giữa các *child element* | Thường có thể | Nội dung element-only theo XSD hoặc chính sách test đã xác nhận whitespace đó là định dạng |
-Khoảng trắng đầu/cuối trong text, ví dụ `<name> Lan </name>` | Không tự động | Có thể là một phần của `xs:string` hoặc dữ liệu ký |
-Khoảng trắng giữa từ: `A B` và `A  B` | Không mặc định | Chỉ có thể chuẩn hóa nếu kiểu XSD/quy tắc nghiệp vụ cho phép |
-Thứ tự các attribute | Có | Thứ tự thuộc tính không mang ý nghĩa trong mô hình XML |
-Thứ tự các child element | Thường không | `xs:sequence` và nhiều contract quy định thứ tự |
-CDATA so với text thường | Thường có | Nếu nội dung ký tự sau parsing giống nhau và không có yêu cầu lexical đặc biệt |
-Comment / processing instruction (PI) | Phụ thuộc mục đích | Test nghiệp vụ có thể bỏ comment; processing/canonical signature có thể cần quan tâm |
+Newlines/indentation between *child elements* | Usually yes | Element-only content under XSD or test policy confirming whitespace is formatting |
+Leading/trailing whitespace in text, e.g., `<name> Lan </name>` | Not automatically | May be part of `xs:string` or signed data |
+Whitespace between words: `A B` vs. `A  B` | Not by default | Can be normalized only if XSD type or business rules permit |
+Attribute order | Yes | Attribute order carries no meaning in the XML model |
+Child element order | Usually no | `xs:sequence` and many contracts enforce order |
+CDATA vs. plain text | Usually yes | When parsed character content matches and there are no special lexical requirements |
+Comments / processing instructions (PI) | Depends on purpose | Business tests may ignore comments; processing/canonical signatures may care |
 
-### 4.1 Element-only content khác mixed content
+### 4.1 Element-Only Content Differs from Mixed Content
 
-Ví dụ một phần tử chỉ chứa các child element:
+Example of an element containing only child elements:
 
 ```xml
 <o:Order xmlns:o="urn:demo:orders:v1">
@@ -134,19 +134,19 @@ Ví dụ một phần tử chỉ chứa các child element:
 </o:Order>
 ```
 
-Nếu XSD định nghĩa `Order` có **element-only content**, khoảng trắng để thụt lề giữa `id` và `status` thường không thuộc giá trị nghiệp vụ; test có thể chọn bỏ qua các whitespace-only text node ở đúng vị trí đó.
+If the XSD defines `Order` as **element-only content**, indentation whitespace between `id` and `status` is normally not business data; tests can safely ignore whitespace-only text nodes in those exact positions.
 
-Nhưng với **mixed content**:
+However, with **mixed content**:
 
 ```xml
-<p>Thanh toán <strong>đúng hạn</strong> nhé.</p>
+<p>Pay <strong>on time</strong> please.</p>
 ```
 
-chuỗi text trước và sau `strong` là thành phần nội dung. Việc `trim()`, xóa whitespace-only text node hoặc ghép từ không đúng cách có thể biến văn bản thành `Thanh toánđúng hạnnhé.`. Ngay cả `<value> </value>` cũng không luôn tương đương với `<value/>`: một bên chứa một ký tự khoảng trắng, bên kia rỗng.
+the text nodes before and after `strong` are content components. Calling `trim()`, stripping whitespace-only text nodes, or concatenating carelessly can collapse the sentence into `Payon timeplease.`. Even `<value> </value>` is not always equivalent to `<value/>`: one contains a space character, while the other is empty.
 
-Thuộc tính `xml:space="preserve"` là tín hiệu rằng ứng dụng cần bảo tồn khoảng trắng ở phạm vi đó; `xml:space="default"` không có nghĩa là được xóa toàn bộ whitespace. XSD còn có facet `whiteSpace` (`preserve`, `replace`, `collapse`) áp dụng tùy kiểu dữ liệu. Chỉ dùng `trim`/collapse khi **đã biết kiểu hoặc yêu cầu** cho phép.
+The `xml:space="preserve"` attribute signals that applications should preserve whitespace within that scope; `xml:space="default"` does not authorize stripping all whitespace. XSD also has the `whiteSpace` facet (`preserve`, `replace`, `collapse`) applied per data type. Only use `trim`/collapse when **the type or requirement is known** to allow it.
 
-### 4.2 Thứ tự node có thể là contract
+### 4.2 Node Order Can Be Part of the Contract
 
 ```xml
 <o:Payment xmlns:o="urn:demo:payments:v1">
@@ -155,59 +155,59 @@ Thuộc tính `xml:space="preserve"` là tín hiệu rằng ứng dụng cần b
 </o:Payment>
 ```
 
-không được mặc định tương đương với payload đảo vị trí `amount` và `account`. Với `xs:sequence`, tài liệu đảo thứ tự có thể không hợp lệ theo XSD. Ngay cả khi cả hai hợp lệ theo một schema linh hoạt, parser hoặc phía nhận vẫn có thể áp dụng chính sách xử lý thứ tự riêng. Nếu contract thật sự cho phép coi thứ tự là không quan trọng (ví dụ tập item không có thứ tự theo nghiệp vụ), hãy mô tả điều đó **cho đúng element**, thay vì sắp xếp mọi node trong tài liệu.
+must not be assumed equivalent to a payload swapping `amount` and `account`. Under `xs:sequence`, a reordered document may be invalid against the XSD. Even when both are valid under a permissive schema, parsers or receivers may apply order-sensitive logic. If a contract genuinely treats order as irrelevant (e.g., an unordered collection of items by business definition), express that rule **specifically for that element**, rather than sorting every node in the document.
 
-## 5. XML giống cấu trúc vẫn có thể khác ở cấp giá trị
+## 5. Structurally Identical XML Can Still Differ at the Value Level
 
-Giả sử XSD quy định `count` là `xs:int`, `enabled` là `xs:boolean`:
+Suppose the XSD defines `count` as `xs:int` and `enabled` as `xs:boolean`:
 
 ```xml
 <o:count xmlns:o="urn:demo:orders:v1">01</o:count>
 <o:count xmlns:o="urn:demo:orders:v1">1</o:count>
 ```
 
-`01` và `1` có **giá trị số nguyên giống nhau** sau khi kiểm tra/chuyển đổi đúng kiểu. Nhưng hai text node **không giống nhau về ký tự**. Tương tự, XSD `xs:boolean` chấp nhận biểu diễn `true` và `1` của cùng giá trị logic. Ngược lại, nếu `count` là `xs:string`, hai giá trị đó **khác nhau**.
+`01` and `1` have the **same integer value** after type-aware validation/conversion. Yet the two text nodes are **not character-identical**. Similarly, XSD `xs:boolean` accepts both `true` and `1` for the same logical value. Conversely, if `count` is `xs:string`, those two values are **different**.
 
-Một số khác biệt không nên tự động gộp:
+Certain differences should never be collapsed automatically:
 
-- **Vắng mặt vs rỗng vs nil:** `<a/>`, không có `a`, và `<a xsi:nil="true"/>` có thể mang ý nghĩa khác nhau; XSD `minOccurs`, `nillable` và nghiệp vụ quyết định.
-- **Mã định danh:** `00123` và `123` không tương đương khi đó là mã khách hàng kiểu chuỗi, dù nhìn giống số.
-- **Ngày giờ và múi giờ:** chỉ so sánh *instant* khi kiểu thời gian và yêu cầu nghiệp vụ cho phép; không tự động xóa timezone.
-- **Giá trị QName:** prefix khác có thể cùng kiểu định danh, nhưng phải phân giải theo namespace đang có hiệu lực.
-- **Unicode và chữ hoa/thường:** XML không mặc nhiên so sánh không phân biệt hoa thường hay thực hiện Unicode normalization cho dữ liệu nghiệp vụ.
+- **Absent vs. empty vs. nil:** `<a/>`, omitting `a`, and `<a xsi:nil="true"/>` can carry different meanings; XSD `minOccurs`, `nillable`, and business rules decide.
+- **Identifiers:** `00123` and `123` are not equivalent when representing a string customer code, even if they look numeric.
+- **Date-times and timezones:** compare by *instant* only when the temporal type and business requirements allow; never strip timezones automatically.
+- **QName values:** different prefixes can refer to the same qualified identifier, but must be resolved against in-scope namespaces.
+- **Unicode and letter case:** XML does not perform case-insensitive matching or Unicode normalization for business data by default.
 
-**Quy tắc thực hành:** muốn kiểm thử contract, trước tiên validate XML theo XSD; muốn so sánh giá trị đã chuẩn kiểu, dùng JAXB hoặc trình đọc dữ liệu có ý thức về kiểu XSD, rồi so sánh đúng trường nghiệp vụ. Nếu chỉ cần test payload phản hồi có `status=PAID`, không cần ép toàn bộ XML thành một chuỗi duy nhất rồi so bằng ký tự.
+**Practical rule:** to test a contract, validate XML against the XSD first; to compare typed values, use JAXB or a schema-type-aware reader and compare the target business fields. If you only need to assert that a response payload has `status=PAID`, do not force the whole XML into a single string for character-by-character matching.
 
-## 6. Thuật toán so sánh cấu trúc XML đáng tin cậy
+## 6. A Reliable Structural XML Comparison Algorithm
 
-Với hai XML cùng contract, thuật toán so sánh cấu trúc tối thiểu nên:
+For two XML documents sharing a contract, a minimal structural comparator should:
 
-1. **Parse XML an toàn và namespace-aware.** Không sử dụng regex để tự tách XML và không cho tải external entity/DTD tùy ý.
-2. **So expanded name** của mỗi element (`namespaceURI`, `localName`), không so prefix.
-3. **So các attribute như một tập khóa–giá trị** theo expanded name; không dựa vào thứ tự serialize hoặc thứ tự iteration của DOM `NamedNodeMap`. Phân biệt attribute vắng mặt, rỗng và thuộc namespace khác.
-4. **Duyệt child node theo thứ tự**, ghép adjacent text/CDATA thành luồng ký tự khi thích hợp; áp dụng chính sách whitespace theo từng loại nội dung XSD.
-5. **Áp dụng chính sách riêng cho comments, PI, QName-valued attributes, kiểu XSD, `xsi:nil`** nếu contract có sử dụng.
-6. **Báo khác biệt tại vị trí cụ thể**, ví dụ `/Envelope/Body/GetOrderResponse/status`, expected và actual expanded QName/value, để truy nguyên lỗi.
+1. **Parse XML safely and namespace-aware.** Never use regex to split XML, and forbid arbitrary external entities/DTD loading.
+2. **Compare expanded names** of each element (`namespaceURI`, `localName`), not prefixes.
+3. **Compare attributes as key–value maps** keyed by expanded name; never rely on serialization order or DOM `NamedNodeMap` iteration order. Distinguish absent, empty, and differently namespaced attributes.
+4. **Traverse child nodes in order**, merging adjacent text/CDATA into character data where appropriate; apply whitespace rules per XSD content type.
+5. **Apply explicit policies for comments, PIs, QName-valued attributes, XSD types, and `xsi:nil`** if used by the contract.
+6. **Report mismatches with exact paths**, such as `/Envelope/Body/GetOrderResponse/status`, showing expected vs. actual expanded QNames/values for rapid debugging.
 
-Sơ đồ tư duy:
+Mental model:
 
 ```mermaid
 flowchart TD
-    A["Hai tài liệu SOAP/XML"] --> B["Parse an toàn; namespace-aware"]
-    B --> C{"XSD và SOAP binding hợp lệ?"}
-    C -->|Không| E["Báo sai contract"]
-    C -->|Có| D["So tên URI + local name, thuộc tính và cấu trúc"]
-    D --> F{"Whitespace/text có ý nghĩa?"}
-    F -->|Theo XSD và chính sách so sánh| G["Giữ hoặc chuẩn hóa có kiểm soát"]
-    G --> H["So giá trị nghiệp vụ + fault/header cần thiết"]
-    H --> I["Kết luận tương đương trong phạm vi contract"]
+    A["Two SOAP/XML documents"] --> B["Safe, namespace-aware parse"]
+    B --> C{"Valid XSD and SOAP binding?"}
+    C -->|No| E["Report contract failure"]
+    C -->|Yes| D["Compare URI + local name, attributes, and structure"]
+    D --> F{"Is whitespace/text significant?"}
+    F -->|Per XSD and comparison policy| G["Preserve or normalize under control"]
+    G --> H["Compare business values + required faults/headers"]
+    H --> I["Conclude equivalence within contract scope"]
 ```
 
-Không có một chế độ “ignore all whitespace/prefix/order” an toàn cho mọi XML. Một comparator tốt là comparator có **chính sách rõ ràng**, được kiểm tra cả với trường hợp đúng lẫn trường hợp phải thất bại.
+There is no single safe "ignore all whitespace/prefixes/order" mode for all XML. A good comparator uses an **explicit policy** tested against both positive matches and cases that must fail.
 
-## 7. Ví dụ Java: assertion theo QName và giá trị nghiệp vụ
+## 7. Java Example: Assertions by QName and Business Values
 
-Ví dụ sau sử dụng **Java 17**, JUnit 5 và DOM tiêu chuẩn để so hai response trong một contract nhỏ. Mục tiêu là chỉ ra cách assertion **không phụ thuộc prefix, thứ tự attribute và thụt lề**. Nó đọc chính xác phần tử `status` là **con trực tiếp** của `GetOrderResponse`, tránh bắt nhầm một thẻ `status` ở sâu trong cây XML.
+The following example uses **Java 17**, JUnit 5, and standard DOM to compare two responses within a small contract. Its goal is to demonstrate assertions **independent of prefixes, attribute order, and indentation**. It reads specifically the `status` element that is a **direct child** of `GetOrderResponse`, avoiding accidentally matching a `status` tag deeper in the XML tree.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -262,8 +262,8 @@ class OrderXmlSemanticTest {
         assertTrue(root.hasAttribute("source"), "Missing source");
         Element status = requiredDirectChild(root, NS, "status");
 
-        // Không gọi trim(): khoảng trắng trong status chỉ được bỏ
-        // khi hợp đồng dữ liệu định nghĩa được phép bỏ.
+        // Do not call trim(): whitespace in status should only be removed
+        // when the data contract specifies it is allowed.
         return Map.of(
             "id", root.getAttribute("id"),
             "source", root.getAttribute("source"),
@@ -299,35 +299,35 @@ class OrderXmlSemanticTest {
 }
 ```
 
-Trong thực tế, code `orderView` là một **assertion theo mục tiêu nghiệp vụ**, **không phải comparator đầy đủ cho mọi XML**: nó chưa kiểm tra child/attribute lạ, thứ tự tất cả phần tử, namespace của mọi attribute hoặc các extension. Với SOAP contract-first, hãy **validate request/response theo XSD** và bổ sung assertion cho header, fault, security, cardinality cũng như các trường quan trọng khác. Khi định nghĩa object bằng JAXB, có thể so dữ liệu đã unmarshal, nhưng không vì thế mà bỏ qua XML validation: các trường lạ có thể không xuất hiện trong domain object.
+In practice, `orderView` is a **business-focused assertion**, **not a complete comparator for arbitrary XML**: it does not yet check unexpected child elements/attributes, full element order, attribute namespaces, or extensions. For contract-first SOAP, **validate requests/responses against the XSD** and add assertions for headers, faults, security, cardinality, and other key fields. When using JAXB objects, you can compare unmarshalled data, but never skip XML validation for that reason: unexpected fields might simply be absent from the domain object.
 
-**Nếu parser không hỗ trợ cờ an toàn bắt buộc**, ứng dụng cần xử lý lỗi cấu hình thay vì âm thầm bỏ bảo vệ. Với schema validation, phải cấu hình riêng `SchemaFactory`/validator và chính sách external schema access; đoạn mã trên chỉ minh họa **parse an toàn**, chưa tự validate XSD.
+**If the parser does not support required security flags**, the application must fail on configuration rather than silently dropping protections. For schema validation, configure `SchemaFactory`/validator and external schema access policies separately; the snippet above only demonstrates **safe parsing**, not XSD validation itself.
 
-## 8. Dùng thư viện so sánh XML và XML Canonicalization đúng cách
+## 8. Using XML Comparison Libraries and XML Canonicalization Properly
 
-Trong dự án Java, **XMLUnit 2** hỗ trợ so sánh XML có cấu trúc, cấu hình `DiffBuilder`, `NodeMatcher`, `ElementSelector` và `DifferenceEvaluator`. Một cấu hình thường bắt đầu từ phân biệt **identical** (giống ở mức chi tiết chặt chẽ) với **similar** (chấp nhận một số khác biệt không ảnh hưởng đến tiêu chí được định nghĩa). Tuy nhiên, hãy xem comparator đang so sánh **namespace URI hay prefix**, nó bỏ qua loại whitespace nào, có phân biệt comment/PI hay không và xử lý những child trùng tên ra sao.
+In Java projects, **XMLUnit 2** supports structural XML comparison via `DiffBuilder`, `NodeMatcher`, `ElementSelector`, and `DifferenceEvaluator`. Configurations often distinguish **identical** (matching down to strict details) from **similar** (allowing specific differences that do not violate defined criteria). Still, always verify whether the comparator compares **namespace URIs or prefixes**, which whitespace it ignores, whether it distinguishes comments/PIs, and how it handles repeated sibling elements.
 
-Khi dùng XMLUnit:
+When using XMLUnit:
 
-- Ghép cặp element theo **expanded QName** và cấu trúc/ngữ cảnh; không tự động ghép theo thứ tự khi collection có nhiều element cùng tên mà contract cho phép hoán đổi.
-- Dùng `ignoreWhitespace` hoặc `normalizeWhitespace` **chỉ trong những test đã xác định whitespace không quan trọng**; đừng bật toàn cục cho mixed content hoặc dữ liệu có chữ ký.
-- Giữ kiểm tra thứ tự và số lần xuất hiện khi XSD yêu cầu `xs:sequence`, `minOccurs`, `maxOccurs`.
-- Viết negative tests để chắc chắn thay namespace URI, thay giá trị nghiệp vụ hoặc làm thiếu một element quan trọng **phải gây lỗi**.
+- Match elements by **expanded QName** and structure/context; avoid matching strictly by position when a contract-permitted unordered collection contains multiple elements with the same name.
+- Use `ignoreWhitespace` or `normalizeWhitespace` **only in tests where whitespace is known to be insignificant**; never enable them globally on mixed content or signed data.
+- Keep order and occurrence checks active when XSD enforces `xs:sequence`, `minOccurs`, or `maxOccurs`.
+- Write negative tests to verify that changing a namespace URI, changing business values, or omitting a critical element **triggers a failure**.
 
-### 8.1 C14N không phải phép kiểm tra nghiệp vụ tổng quát
+### 8.1 C14N Is Not a General Business Comparison
 
-**XML Canonicalization (C14N)** quy định cách serialize XML về dạng canonical phục vụ các mục tiêu như **XML Digital Signature**: chuẩn hóa một số chi tiết biểu diễn như thứ tự thuộc tính, cách viết một số cú pháp và quy tắc namespace tùy thuật toán. Nhưng cần phân biệt:
+**XML Canonicalization (C14N)** specifies how to serialize XML into a canonical byte form for purposes such as **XML Digital Signatures**: normalizing certain representational details like attribute ordering, specific syntax forms, and namespace declarations depending on the algorithm. Keep these distinctions in mind:
 
-1. **C14N không tự động khiến mọi XML khác prefix trở thành cùng chuỗi byte.** Các thuật toán canonicalization thông dụng vẫn có thể giữ prefix trong tên element/attribute; XML A/B ở đầu bài chưa chắc cho kết quả byte-identical sau C14N.
-2. **C14N không phải XSD-aware value comparison.** `01` và `1` vẫn là những ký tự khác nhau ngay cả khi XSD coi cả hai là cùng giá trị số nguyên.
-3. **C14N không được hiểu là xóa toàn bộ whitespace.** Text node chứa khoảng trắng có thể được giữ; việc chuẩn hóa không cho phép tự tiện bỏ nội dung.
-4. **Chữ ký XML là ngữ cảnh mật mã.** Trước khi thay prefix, tái định dạng, gom node hoặc marshal lại một SOAP message đã ký, phải xét phạm vi signed references và thuật toán c14n của chữ ký. Thao tác trên XML có thể làm signature verification thất bại.
+1. **C14N does not automatically make XML with different prefixes produce identical bytes.** Standard canonicalization algorithms can preserve prefixes in element/attribute names; XML A and B at the start of this lesson are not guaranteed to be byte-identical after C14N.
+2. **C14N is not XSD-aware value comparison.** `01` and `1` remain distinct characters even if XSD treats both as the same integer value.
+3. **C14N must not be thought of as stripping all whitespace.** Text nodes containing whitespace can be preserved; canonicalization does not license dropping content arbitrarily.
+4. **XML Signature is a cryptographic context.** Before changing prefixes, reformatting, merging nodes, or re-marshalling a signed SOAP message, check the signed reference scope and the signature's c14n algorithm. Modifying the XML can break signature verification.
 
-Do đó, **kiểm thử payload nghiệp vụ** và **kiểm tra XML Signature/WS-Security** nên là hai hạng mục riêng với công cụ và tiêu chí chấp nhận tương ứng.
+Therefore, **business payload testing** and **XML Signature/WS-Security verification** should be separate test suites with their own tools and acceptance criteria.
 
-## 9. Áp dụng trong SOAP và Spring-WS contract-first
+## 9. Applying This in Contract-First SOAP and Spring-WS
 
-Spring-WS thường dispatch request bằng `@PayloadRoot(namespace = ..., localPart = ...)`. Hai SOAP client sử dụng prefix khác nhau vẫn đến **cùng endpoint** nếu QName của phần tử gốc trong SOAP Body là như nhau:
+Spring-WS typically dispatches requests using `@PayloadRoot(namespace = ..., localPart = ...)`. Two SOAP clients using different prefixes still reach **the same endpoint** if the QName of the root element inside the SOAP Body is identical:
 
 ```xml
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
@@ -338,77 +338,77 @@ Spring-WS thường dispatch request bằng `@PayloadRoot(namespace = ..., local
 </soap:Envelope>
 ```
 
-Đổi `soap` thành `s` và `o` thành `ord` trong toàn bộ tên XML cùng với khai báo namespace tương ứng không làm thay đổi QName của `Envelope`, `Body` hoặc `GetOrderRequest`. Nhưng đổi `urn:demo:orders:v1` thành `urn:demo:orders:v2` có thể làm request không match annotation.
+Renaming `soap` to `s` and `o` to `ord` across all XML names and corresponding namespace declarations does not change the QName of `Envelope`, `Body`, or `GetOrderRequest`. However, changing `urn:demo:orders:v1` to `urn:demo:orders:v2` can prevent the request from matching the annotation.
 
-Với module Spring Web Services, nên áp dụng tiêu chí sau:
+For the Spring Web Services module, apply the following criteria:
 
-| Vùng cần kiểm thử | Điều cần bảo toàn | Không nên dựa vào |
+| Area to Test | What Must Be Preserved | What Not to Rely On |
 |---|---|---|
-**SOAP Envelope/Body** | SOAP version, QName của payload, cấu trúc và nội dung | Prefix `soap`/`soapenv`, thứ tự attribute |
-**XSD/WSDL contract** | Namespace, element declaration, type, cardinality, sequence, binding và fault | Việc cùng render đẹp/đúng định dạng |
-**JAXB mapping** | Giá trị trường, nillable/optional, precision, kiểu được quy định | `toString()` của JAXB object hoặc text không có type |
-**SOAP Fault** | Fault code/reason, detail theo contract, quy tắc xử lý lỗi | Chuỗi serialized fault với prefix ngẫu nhiên |
-**SOAP Header** | Header bắt buộc, SOAP role/mustUnderstand, WS-Addressing nếu dùng | Thứ tự hay khoảng trắng khi contract không quy định |
-**WS-Security** | Chữ ký, timestamp, token, chứng chỉ, chính sách bảo mật | Kết luận “hợp lệ” chỉ từ so XML sau khi xóa header |
+**SOAP Envelope/Body** | SOAP version, payload QName, structure, and content | `soap`/`soapenv` prefix, attribute order |
+**XSD/WSDL contract** | Namespaces, element declarations, types, cardinality, sequences, bindings, and faults | Identical pretty-printing/formatting |
+**JAXB mapping** | Field values, nillable/optional states, precision, specified types | `toString()` of JAXB objects or untyped text |
+**SOAP Fault** | Fault code/reason, contract detail, error handling rules | Serialized fault string with arbitrary prefixes |
+**SOAP Header** | Required headers, SOAP role/mustUnderstand, WS-Addressing if used | Order or whitespace when not mandated by contract |
+**WS-Security** | Signatures, timestamps, tokens, certificates, security policies | Concluding "valid" merely from comparing XML after stripping headers |
 
-Một test `MockWebServiceClient` của Spring-WS nên kiểm tra được request có tới đúng endpoint, response phù hợp XSD và giá trị nghiệp vụ khớp. Có thể dùng **XMLUnit** cho assertion cấu trúc nhưng phải thiết kế chính sách so sánh phù hợp. Tương tự, một SOAP client JAX-WS/CXF gọi service Spring-WS cần kiểm tra **khả năng tương tác trên wire**, không kiểm tra xem hai bên dùng cùng tên lớp Java hoặc sinh đúng một dạng thụt lề.
+A Spring-WS `MockWebServiceClient` test should verify that the request reaches the right endpoint, the response conforms to the XSD, and business values match. You can use **XMLUnit** for structural assertions with an appropriate comparison policy. Likewise, a JAX-WS/CXF SOAP client calling a Spring-WS service should verify **wire-level interoperability**, not whether both sides use identical Java class names or produce identical indentation.
 
-### Khi có WS-Security, chữ ký và chứng chỉ
+### When WS-Security, Signatures, and Certificates Are Involved
 
-Với SOAP đã ký theo **WS-Security**, sự đúng đắn gồm ít nhất hai câu hỏi độc lập:
+With SOAP signed under **WS-Security**, correctness involves at least two independent questions:
 
-1. SOAP payload có đúng **ngữ nghĩa theo XSD/WSDL** không?
-2. Chữ ký XML, phần tham chiếu được ký, chính sách token/timestamp/chứng chỉ có **được xác thực bằng quy trình bảo mật chính thức** không?
+1. Is the SOAP payload **semantically valid under XSD/WSDL**?
+2. Are the XML signature, signed references, and token/timestamp/certificate policies **verified through the formal security pipeline**?
 
-Một chuỗi XML được “normalize” để test nghiệp vụ **không thể thay thế** kiểm chứng signature. Ngược lại, chữ ký hợp lệ không tự chứng minh nội dung đúng nghiệp vụ hay người gửi có đủ quyền gọi operation. Cần kiểm thử cả valid/invalid XML, SOAP Fault, replay/timestamp, cấu hình chứng chỉ và tương thích client trên các stack khác nhau.
+An XML string "normalized" for business tests **cannot replace** signature verification. Conversely, a valid signature does not prove business validity or caller authorization for the operation. Test valid/invalid XML, SOAP Faults, replay/timestamps, certificate configurations, and cross-stack client compatibility.
 
-## 10. Bộ test dương tính/âm tính nên có
+## 10. Recommended Positive and Negative Test Suite
 
-Đặt contract cho `GetOrderResponse`: namespace `urn:demo:orders:v1`, một `status` kiểu chuỗi, `id` bắt buộc, `source` bắt buộc. Mỗi trường hợp dưới đây cần được gắn với một **assertion có chủ đích**:
+Define the contract for `GetOrderResponse`: namespace `urn:demo:orders:v1`, a string `status`, required `id`, required `source`. Each case below should have an **intentional assertion**:
 
-| Trường hợp | Kỳ vọng | Lý do |
+| Case | Expectation | Reason |
 |---|---|---|
-Thay `ord` bằng `r`, giữ namespace URI | Tương đương | Expanded QName không đổi |
-Đảo thứ tự attribute `id`/`source` | Tương đương | Attribute không có thứ tự ngữ nghĩa |
-Thêm indentation giữa các element-only child | Có thể tương đương | Chỉ khi chính sách schema cho phép bỏ whitespace formatting |
-Thay URI `v1` thành `v2` | Khác | QName thay đổi |
-Thay `<status>PAID</status>` thành `<status> PAID </status>` | Khác nếu là `xs:string` preserve | Text có thêm dấu cách |
-Đảo `account`/`amount` trong `xs:sequence` | Lỗi contract | Sai thứ tự XSD |
-Thêm `<status>` thứ hai khi `maxOccurs=1` | Lỗi contract | Sai cardinality |
-Xóa phần tử bắt buộc | Lỗi contract | Sai `minOccurs` hoặc nghiệp vụ |
-Thay attribute không prefix bằng attribute có namespace | Khác | Expanded QName của attribute đổi |
-Thay `01` bằng `1` cho trường `xs:int` | Có thể tương đương ở cấp giá trị | Chỉ sau type-aware parsing/validation |
-Thay plain string `"001"` thành `"1"` cho mã định danh | Khác | Chuỗi nghiệp vụ khác nhau |
-Thay đổi prefix trong nội dung `xsi:type` có cùng binding | Có thể tương đương theo kiểu QName | Phải phân giải QName trong scope |
-Thay whitespace trong vùng SOAP Body đã ký | Có thể làm signature fail | Chữ ký được kiểm theo canonicalized signed content |
+Replace `ord` with `r`, keep namespace URI | Equivalent | Expanded QName unchanged |
+Swap attribute order of `id`/`source` | Equivalent | Attributes have no semantic order |
+Add indentation between element-only children | Possibly equivalent | Only when schema policy allows ignoring formatting whitespace |
+Change URI `v1` to `v2` | Different | QName changed |
+Change `<status>PAID</status>` to `<status> PAID </status>` | Different if `xs:string` preserves | Text gained extra spaces |
+Swap `account`/`amount` inside `xs:sequence` | Contract error | Violates XSD sequence |
+Add a second `<status>` when `maxOccurs=1` | Contract error | Cardinality violation |
+Remove a required element | Contract error | Violates `minOccurs` or business rule |
+Replace unprefixed attribute with a namespaced attribute | Different | Attribute expanded QName changed |
+Replace `01` with `1` for an `xs:int` field | Possibly equivalent at value level | Only after type-aware parsing/validation |
+Replace plain string `"001"` with `"1"` for an identifier | Different | Business strings differ |
+Change prefix inside `xsi:type` value with the same binding | Possibly equivalent as QName type | Must resolve QName in scope |
+Alter whitespace inside a signed SOAP Body region | May fail signature | Signature verifies against canonicalized signed content |
 
-Để đánh giá khác biệt thực tế, ngoài unit test còn nên chạy **cross-stack integration test**: một client được sinh từ WSDL bằng CXF/JAX-WS gửi tới Spring-WS, rồi kiểm tra cả positive response và SOAP Fault. Với contract version mới, đối chiếu QName, header, binding, fault detail, policy, TLS và chứng chỉ.
+To evaluate real-world differences, run **cross-stack integration tests** alongside unit tests: a client generated from the WSDL using CXF/JAX-WS calling Spring-WS, checking both positive responses and SOAP Faults. For new contract versions, verify QNames, headers, bindings, fault details, policies, TLS, and certificates.
 
-## 11. Checklist ra quyết định khi một XML assertion thất bại
+## 11. Decision Checklist When an XML Assertion Fails
 
-1. **Khác mỗi prefix?** Kiểm tra hai prefix có trỏ tới cùng namespace URI không; nếu không thì đó là lỗi contract.
-2. **Khác khoảng trắng?** Xác định đó là indent giữa element-only child hay text/mixed content có giá trị.
-3. **Khác thứ tự?** Phân biệt attribute (không thứ tự) với child element (thường có thứ tự).
-4. **Khác lexical value?** Kiểm tra kiểu XSD: string, int, decimal, boolean, dateTime hay QName.
-5. **Thiếu/thừa node?** Validate cardinality, nil/optional, cấu trúc SOAP Body, Header và Fault.
-6. **Có XML Signature?** Xác minh bằng công cụ WS-Security phù hợp; không sửa dữ liệu đã ký để làm test xanh.
-7. **Khác giữa Spring-WS và client CXF/JAX-WS?** So WSDL/XSD và SOAP thực tế trên wire, rồi mới xét JAXB/proxy/endpoint mapping.
+1. **Differs only in prefix?** Check whether both prefixes bind to the same namespace URI; if not, it is a contract error.
+2. **Differs in whitespace?** Determine whether it is indentation between element-only children or meaningful text/mixed content.
+3. **Differs in order?** Distinguish attributes (unordered) from child elements (usually ordered).
+4. **Differs in lexical value?** Check the XSD type: string, int, decimal, boolean, dateTime, or QName.
+5. **Missing or extra nodes?** Validate cardinality, nil/optional states, and SOAP Body, Header, and Fault structure.
+6. **XML Signature present?** Verify with a proper WS-Security tool; never mutate signed data to force a test green.
+7. **Mismatch between Spring-WS and CXF/JAX-WS client?** Compare the WSDL/XSD and actual SOAP on the wire before inspecting JAXB/proxy/endpoint mappings.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1.** Hai response dùng prefix `a` và `b`, cùng `{urn:demo:orders:v1}GetOrderResponse`. Có cần sửa code server Spring-WS không?  
-**Gợi ý:** Không vì prefix; `@PayloadRoot` định tuyến theo namespace và local part. Cần kiểm tra thêm nội dung và binding.
+**1.** Two responses use prefixes `a` and `b`, both with `{urn:demo:orders:v1}GetOrderResponse`. Does Spring-WS server code need changes?  
+**Hint:** Not because of prefixes; `@PayloadRoot` routes by namespace and local part. Still verify content and bindings.
 
-**2.** Vì sao `ignoreWhitespace()` không nên bật bừa cho mọi XML?  
-**Gợi ý:** Mixed content, `xs:string`, `xml:space`, và vùng đã ký có thể phụ thuộc vào khoảng trắng.
+**2.** Why shouldn't `ignoreWhitespace()` be enabled blindly for all XML?  
+**Hint:** Mixed content, `xs:string`, `xml:space`, and signed regions may depend on whitespace.
 
-**3.** C14N có thể thay thế so sánh giá trị `xs:int` hoặc chứng minh hai payload cùng nghĩa nghiệp vụ không?  
-**Gợi ý:** Không. C14N xử lý biểu diễn canonical phục vụ các mục đích như chữ ký; so sánh kiểu XSD và nghiệp vụ là vấn đề khác.
+**3.** Can C14N replace comparing `xs:int` values or prove two payloads share the same business meaning?  
+**Hint:** No. C14N produces canonical serialization for purposes like signatures; XSD type comparison and business validation are separate concerns.
 
-**4.** Hai message có `<o:item code="A"/>` và `<o:item o:code="A"/>` với `o` trỏ cùng URI có giống nhau không?  
-**Gợi ý:** Không. Attribute `code` không prefix không nhận default namespace.
+**4.** Are `<o:item code="A"/>` and `<o:item o:code="A"/>` identical when `o` binds to the same URI?  
+**Hint:** No. Unprefixed attribute `code` does not inherit the default namespace.
 
-**5.** Nếu JAXB unmarshal được một SOAP response thì đã đủ để khẳng định tương thích contract chưa?  
-**Gợi ý:** Chưa. Cần validation XSD, kiểm tra element bắt buộc, headers/fault và security policy liên quan.
+**5.** If JAXB successfully unmarshals a SOAP response, is that enough to guarantee contract compatibility?  
+**Hint:** Not yet. You also need XSD validation, checks for required elements, headers/faults, and applicable security policies.
 
-**Kết luận:** Trong **Spring Web Services**, hãy so sánh SOAP/XML ở cấp **expanded QName, cấu trúc hợp lệ theo XSD và giá trị mà contract định nghĩa**. Bỏ qua khác biệt về prefix, thứ tự attribute và định dạng khi chúng thực sự không ảnh hưởng nội dung; giữ nguyên những khác biệt có ý nghĩa như namespace URI, text, thứ tự element, nil và chữ ký. Cách làm này giúp endpoint, SOAP client, JAXB, interceptor, SOAP Fault và WS-Security hoạt động ổn định khi tích hợp các hệ thống khác stack.
+**Conclusion:** In **Spring Web Services**, compare SOAP/XML at the level of **expanded QNames, XSD-valid structure, and contract-defined values**. Ignore differences in prefixes, attribute order, and formatting when they genuinely do not affect content; preserve meaningful differences such as namespace URIs, text, element order, nil states, and signatures. Doing so keeps endpoints, SOAP clients, JAXB, interceptors, SOAP Faults, and WS-Security reliable when integrating across heterogeneous stacks.

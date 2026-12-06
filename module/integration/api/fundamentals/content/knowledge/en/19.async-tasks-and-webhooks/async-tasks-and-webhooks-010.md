@@ -1,72 +1,72 @@
-# Thông báo trùng, sai thứ tự và sự kiện đến muộn
+# Duplicate Notifications, Out-of-Order Deliveries, and Late Events
 
-Một API tích hợp có thể trả `202 Accepted` khi tiếp nhận công việc dài, sau đó gửi **webhook** để thông báo tiến độ hoặc kết quả. Cơ chế này giúp hệ thống nhận không phải giữ kết nối HTTP mở quá lâu, nhưng tạo ra một vấn đề mới: **các thông báo bất đồng bộ không nhất thiết đến đúng một lần, đúng thứ tự, hoặc ngay sau khi sự kiện phát sinh**.
+An integration API may return `202 Accepted` when accepting long-running work and then send **webhooks** to report progress or outcomes. This avoids forcing the caller to hold HTTP connections open for long periods, yet introduces a new problem: **asynchronous notifications are not guaranteed to arrive exactly once, in order, or immediately after an event occurs**.
 
-Ví dụ, cổng thanh toán phát các sự kiện `payment.authorized`, `payment.captured` và `payment.refunded`. Nếu callback `refunded` đến trước `captured`, hoặc `captured` được gửi lại sau khi đã hoàn tiền, một consumer cập nhật trạng thái bằng cách “nhận gì ghi nấy” có thể hiển thị giao dịch đã thu tiền trong khi thực tế đã hoàn. Tương tự, xử lý lặp một webhook có thể gửi hai email, cấp quyền hai lần hoặc cộng số dư hai lần.
+For example, a payment gateway emits `payment.authorized`, `payment.captured`, and `payment.refunded`. If the `refunded` callback arrives before `captured`, or `captured` is redelivered after the refund already completed, a consumer updating state via "write whatever arrives" could display the transaction as captured even though it was actually refunded. Similarly, processing a webhook twice could send two emails, grant permissions twice, or credit balances twice.
 
-Bài thuộc chương **Tác vụ dài, bất đồng bộ và webhook** của module **INTEGRATION_API_FUNDAMENTALS**. Trong tư duy thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, ta cần thống nhất ngữ nghĩa sự kiện, mã định danh, HTTP acknowledgement, retry, trạng thái nghiệp vụ và cách đối soát khi không chắc thông báo nào là mới nhất. Những quyết định này ảnh hưởng trực tiếp đến bảo mật, độ tin cậy, hiệu năng, khả năng quan sát và tính tương thích của hệ thống.
+This lesson belongs to the chapter **Long-Running Tasks, Asynchronous Processing, and Webhooks** of module **INTEGRATION_API_FUNDAMENTALS**. Under the mindset of designing APIs as **communication contracts between systems**, we must align on event semantics, identifiers, HTTP acknowledgments, retries, business states, and reconciliation when unsure which notification is newest. These decisions directly affect security, reliability, performance, observability, and system compatibility.
 
-Sau bài học, người học có thể giải thích vì sao webhook thường mang ngữ nghĩa giao lại *at least once*, thiết kế consumer chịu được sự kiện trùng và sai thứ tự, xử lý cập nhật đến muộn bằng phiên bản hoặc state machine, xây inbox/outbox an toàn, xác minh chữ ký webhook, và kiểm thử các cuộc đua dữ liệu trong thực tế.
+After this lesson, learners will be able to explain why webhooks typically carry *at least once* delivery semantics, design consumers resilient to duplicates and out-of-order arrivals, handle late updates using versions or state machines, build safe inboxes/outboxes, verify webhook signatures, and test real-world data races.
 
-## 1. Ba vấn đề khác nhau cần được giải quyết riêng
+## 1. Three Distinct Problems That Must Be Solved Separately
 
-Xét một payment `pay_810` phát sinh ba sự kiện theo thứ tự nghiệp vụ:
+Consider a payment `pay_810` producing three events in business order:
 
 ```text
-Provider phát:
+Provider emits:
   E101: payment.authorized    (version 1)
   E102: payment.captured      (version 2)
   E103: payment.refunded      (version 3)
 ```
 
-Tại phía consumer, thứ tự **nhận** có thể khác:
+At the consumer, the **arrival** order may differ:
 
 ```text
-Thời gian xử lý ở consumer →
+Processing timeline at consumer →
   E102      E101      E103      E102
     |         |         |         |
- captured  authorized refunded  captured (gửi lại)
+ captured  authorized refunded  captured (redelivered)
 ```
 
-| Hiện tượng | Định nghĩa | Sai sót thường gặp |
+| Phenomenon | Definition | Common Mistake |
 |---|---|---|
-| **Thông báo trùng** (*duplicate delivery*) | Cùng một sự kiện logic được giao nhiều lần | Tăng số dư, gửi email hoặc ghi sổ nhiều lần |
-| **Sai thứ tự** (*out-of-order delivery*) | Thứ tự xử lý khác thứ tự nghiệp vụ hoặc thứ tự tạo sự kiện | Trạng thái tiến rồi bị kéo lùi |
-| **Sự kiện đến muộn** (*late event*) | Sự kiện có hiệu lực/được tạo trước nhưng tới sau các cập nhật mới hơn | Ghi đè kết quả mới, kích hoạt hành động không còn phù hợp |
+| **Duplicate notification** (*duplicate delivery*) | The same logical event is delivered multiple times | Crediting balance, sending email, or posting ledger entries twice |
+| **Out-of-order delivery** | Processing order differs from business or creation order | State moves forward then gets pulled backward |
+| **Late event** | An event generated/effective earlier arrives after newer updates | Overwriting newer results or triggering stale actions |
 
-Một hệ thống có thể gặp cả ba trong cùng một giao dịch. **Khử trùng theo `eventId` chỉ xử lý một phần của vấn đề đầu tiên**, không tự giải quyết thứ tự hoặc độ trễ, và không thay thế kiểm tra tác dụng nghiệp vụ.
+A single system can experience all three on the same transaction. **Deduplicating by `eventId` only solves part of the first problem**—it does not fix ordering or lateness, nor replace business effect checks.
 
-### 1.1. Vì sao các hiện tượng này bình thường?
+### 1.1. Why Are These Phenomena Normal?
 
-Webhook thường được gửi qua HTTP; provider có thể retry khi không nhận được `2xx`, kết nối timeout hoặc nội bộ gặp lỗi. Message broker cũng có thể phát lại sau khi consumer crash trước khi xác nhận message.
+Webhooks travel over HTTP; providers retry when not receiving `2xx`, on connection timeouts, or on internal errors. Message brokers also redeliver if a consumer crashes before acknowledging a message.
 
-Trong một hệ thống phân tán:
+In a distributed system:
 
-- Nhiều worker xử lý cùng loại event song song.
-- Hai event từ cùng một tài nguyên đi qua các partition/queue khác nhau.
-- Một webhook bị lỗi và được retry sau khi webhook mới hơn đã thành công.
-- Provider có sự cố tạm thời rồi gửi bù thông báo cũ.
-- Đồng hồ, độ trễ mạng, batch và cơ chế backoff khác nhau làm thay đổi thứ tự quan sát.
-- Một consumer hoàn tất nghiệp vụ nhưng mất kết nối **trước khi trả HTTP acknowledgement**, khiến provider gửi lại.
+- Multiple workers process the same event types in parallel.
+- Two events from the same resource traverse different partitions or queues.
+- One webhook fails and retries after a newer webhook already succeeded.
+- A provider suffers a temporary outage and backfills older notifications.
+- Clock differences, network delays, batching, and backoff schedules alter observed order.
+- A consumer completes business logic yet drops the connection **before returning HTTP acknowledgment**, causing the provider to resend.
 
-Vì vậy consumer không nên coi “đã nhận được một lần” là “sẽ chỉ nhận một lần” nếu hợp đồng của provider không có bảo đảm cụ thể hơn.
+Therefore, consumers must never equate "received once so far" with "will arrive only once" unless the provider's contract offers stronger guarantees.
 
-## 2. Phân biệt event, lần giao và tác dụng nghiệp vụ
+## 2. Distinguishing Event, Delivery, and Business Effect
 
-Một webhook có thể có nhiều loại mã định danh:
+A webhook may carry several types of identifiers:
 
-| Định danh | Trả lời câu hỏi gì? | Ví dụ |
+| Identifier | Answers What Question? | Example |
 |---|---|---|
-| `eventId` | Đây là sự kiện logic nào? | `evt_102` |
-| `deliveryId` | Đây là lần giao HTTP nào? | `del_102_retry_2` |
-| `resourceId` / `aggregateId` | Sự kiện liên quan đối tượng nào? | `pay_810` |
-| `operationId` / `businessReference` | Đây là ý định/tác vụ nghiệp vụ nào? | `op_checkout_810` |
-| `eventVersion` / `sequence` | Vị trí cập nhật trong một luồng có thứ tự nào? | `2` đối với `pay_810` |
-| `requestId` | Một HTTP request/trace cụ thể nào? | `req_7ad` |
+| `eventId` | Which logical event is this? | `evt_102` |
+| `deliveryId` | Which HTTP delivery attempt is this? | `del_102_retry_2` |
+| `resourceId` / `aggregateId` | Which object does the event concern? | `pay_810` |
+| `operationId` / `businessReference` | Which business intent/task is this? | `op_checkout_810` |
+| `eventVersion` / `sequence` | What position in an ordered stream is this update? | `2` for `pay_810` |
+| `requestId` | Which specific HTTP request/trace is this? | `req_7ad` |
 
-**Không được dùng `deliveryId` thay cho `eventId`** khi khử trùng một sự kiện được provider giao lại với delivery ID mới. Cũng không thể coi mỗi `resourceId` là một sự kiện duy nhất: cùng payment có thể có nhiều sự kiện hợp lệ khác nhau.
+**Never use `deliveryId` in place of `eventId`** when deduplicating an event redelivered with a new delivery ID. Nor can you treat `resourceId` as unique per event: one payment can legitimately emit multiple distinct events.
 
-Một payload ví dụ do API tích hợp tự định nghĩa:
+An illustrative payload defined by an integration API:
 
 ```json
 {
@@ -85,11 +85,11 @@ Một payload ví dụ do API tích hợp tự định nghĩa:
 }
 ```
 
-Các trường trên chỉ mang tính **minh họa**. Không phải mọi nhà cung cấp webhook đều có version, operation ID, delivery ID hoặc schema như vậy. Người thiết kế consumer phải đọc **hợp đồng thật của provider** và không bịa ra một thứ tự toàn cục khi provider không cam kết.
+These fields are **illustrative** only. Not every webhook provider supplies versions, operation IDs, delivery IDs, or this schema. Consumer designers must read the **provider's real contract** rather than inventing global ordering when the provider does not guarantee it.
 
-### 2.1. Khóa khử trùng phải có phạm vi
+### 2.1. Deduplication Keys Must Be Scoped
 
-Một cách đặt khóa inbox thường gặp:
+A common inbox key:
 
 ```text
 deduplication_identity = (
@@ -99,19 +99,19 @@ deduplication_identity = (
 )
 ```
 
-Scope cần lấy từ cấu hình và thông tin webhook đã xác minh. Nếu event ID chỉ duy nhất trong phạm vi một merchant account, dùng `eventId` đơn lẻ làm khóa toàn hệ thống có thể làm hai khách hàng vô tình đè nhau.
+Derive scope from configuration and verified webhook metadata. If event IDs are unique only per merchant account, using a bare global `eventId` key can cause two customers to collide.
 
-Nếu provider không có ID ổn định cho **sự kiện logic**, có thể cần khóa nghiệp vụ gồm loại sự kiện, mã giao dịch và phiên bản hoặc định danh message do provider công bố. Không tự chọn hash của toàn body nếu metadata hoặc timestamp giao lại thay đổi khiến cùng một sự kiện có hash mới.
+If a provider lacks a stable ID for **logical events**, build a business key from event type, transaction ID, and version or a provider-published message ID. Never hash the entire body if delivery metadata or retry timestamps change across deliveries of the same event.
 
-### 2.2. Không phải event ID nào cũng đại diện cùng một tác dụng
+### 2.2. Different Event IDs Can Still Represent the Same Business Effect
 
-Provider có thể phát **hai event khác ID nhưng cùng nói về một giao dịch đã captured**, ví dụ một event mô tả thay đổi trạng thái, một event mô tả settlement. Khử trùng bằng event ID vẫn phải đi kèm ràng buộc nghiệp vụ như **mỗi charge reference chỉ được ghi sổ một lần**.
+A provider might emit **two differently ID'd events about the same captured transaction**, such as one event describing the status transition and another describing settlement. Event-ID deduplication must still pair with business constraints like **each charge reference is booked once**.
 
-Ngược lại, hai sự kiện khác nhau cho cùng một resource không được bỏ chỉ vì đã xử lý một event trước đó. Cần phân biệt **khử trùng thông điệp** với **đảm bảo tác dụng nghiệp vụ không bị áp nhiều lần**.
+Conversely, two distinct events for the same resource must not be dropped merely because an earlier event ran. Separate **message deduplication** from **preventing duplicate business effects**.
 
-## 3. At-least-once không có nghĩa exactly-once
+## 3. At-Least-Once Does Not Mean Exactly-Once
 
-Một cơ chế giao webhook phổ biến có ngữ nghĩa **at least once trong phạm vi retry/retention của provider**: provider có thể phát lại cùng event nếu chưa nhận được xác nhận. Đây không phải lời hứa mọi webhook luôn được giao thành công; webhook có thể bị loại sau giới hạn retry và phải được phát hiện qua đối soát.
+Common webhook delivery offers **at-least-once semantics within the provider's retry/retention window**: providers resend the same event until acknowledged. This is not a promise every webhook always succeeds; deliveries can expire after retry limits and must be detected via reconciliation.
 
 ```mermaid
 sequenceDiagram
@@ -119,68 +119,68 @@ sequenceDiagram
   participant A as Webhook API
   participant D as Database
   P->>A: POST event E102
-  A->>D: Ghi E102 và cập nhật trạng thái (COMMIT)
-  D-->>A: Thành công
-  Note over A,P: HTTP response bị mất trên mạng
-  A--xP: 204 không tới được provider
-  P->>A: Retry event E102 (cùng eventId)
-  A->>D: Kiểm tra event E102 đã tồn tại
-  D-->>A: Đã tiếp nhận/xử lý
+  A->>D: Write E102 and update state (COMMIT)
+  D-->>A: Succeeded
+  Note over A,P: HTTP response lost on network
+  A--xP: 204 fails to reach provider
+  P->>A: Retry event E102 (same eventId)
+  A->>D: Check E102 already exists
+  D-->>A: Already accepted/processed
   A-->>P: 204 No Content
 ```
 
-Tại đây, provider chỉ biết chưa nhận acknowledgement, không biết consumer đã commit hay chưa. Retry là hành vi hợp lý của provider, còn consumer phải có khả năng **nhận lại mà không tạo side effect trùng**.
+Here, the provider only knows it received no acknowledgment, not whether the consumer committed. Retrying is rational provider behavior, while the consumer must handle **receiving it again without duplicating side effects**.
 
-Nếu consumer lưu `eventId` **sau** khi phát email hoặc ghi sổ, một crash giữa hai bước có thể khiến lần retry phát email/ghi sổ thêm lần nữa. Do đó phải thiết kế **thứ tự ghi và tính nguyên tử** của các thao tác, không chỉ bổ sung một câu `if (seen(eventId)) return` trong bộ nhớ.
+If the consumer persists `eventId` **after** sending an email or posting a ledger entry, crashing in between causes the retry to send/book a second time. Design **write order and atomicity** carefully rather than adding an in-memory `if (seen(eventId)) return`.
 
-### 3.1. Hai chiều acknowledgement
+### 3.1. Two Sides of Acknowledgment
 
-Có thể có hai lớp xác nhận:
+There are two confirmation layers:
 
-1. **HTTP acknowledgement tới provider:** “Webhook đã được tiếp nhận bền vững hoặc đã xử lý theo chính sách”.
-2. **Business completion của consumer:** “Tác dụng nghiệp vụ liên quan đã xử lý xong”.
+1. **HTTP acknowledgment to the provider:** "Webhook durably accepted or processed per policy."
+2. **Consumer business completion:** "The associated business effect finished."
 
-Nếu webhook handler chỉ ghi event vào **durable inbox/queue** rồi trả `204`, điều đó hợp lệ khi **hợp đồng nội bộ bảo đảm có worker xử lý sau**. Nó không đồng nghĩa business completion đã thành công. Cần theo dõi backlog và có đường phục hồi khi worker lỗi.
+If a webhook handler writes the event to a **durable inbox/queue** and returns `204`, that is valid when **internal guarantees ensure a worker processes it later**. It does not mean business completion already happened. Monitor backlogs and build recovery when workers fail.
 
-Không nên trả `2xx` trước khi lưu bền vững hoặc xử lý an toàn nếu mất tiến trình ở thời điểm đó sẽ làm mất event vĩnh viễn.
+Never return `2xx` before durable persistence or safe processing if losing progress at that point drops the event permanently.
 
-## 4. Thiết kế pipeline tiếp nhận webhook
+## 4. Designing the Webhook Ingestion Pipeline
 
-Một pipeline có thể gồm:
+A pipeline can include:
 
 ```mermaid
 flowchart TD
-  A["POST webhook"] --> B["Kiểm tra TLS, kích thước, nguồn và chữ ký"]
-  B --> C{"Hợp lệ?"}
-  C -->|Không| X["Từ chối + log an toàn"]
-  C -->|Có| D["Parse schema và map account/tenant"]
-  D --> E["Lưu durable inbox theo unique event identity"]
-  E --> F{"Commit thành công?"}
-  F -->|Không| Y["Lỗi tạm thời; provider có thể giao lại"]
-  F -->|Có| G["2xx acknowledgement nhanh"]
-  E --> H["Worker xử lý event"]
-  H --> I["Kiểm tra version, state machine và business idempotency"]
-  I --> J["Transaction: cập nhật trạng thái + outbox"]
-  J --> K["Gửi thông báo/đồng bộ downstream"]
+  A["POST webhook"] --> B["Check TLS, size, origin, and signature"]
+  B --> C{"Valid?"}
+  C -->|No| X["Reject + safe log"]
+  C -->|Yes| D["Parse schema and map account/tenant"]
+  D --> E["Persist durable inbox by unique event identity"]
+  E --> F{"Commit succeeded?"}
+  F -->|No| Y["Temporary error; provider can redeliver"]
+  F -->|Yes| G["Fast 2xx acknowledgment"]
+  E --> H["Worker processes event"]
+  H --> I["Check version, state machine, and business idempotency"]
+  I --> J["Transaction: update state + outbox"]
+  J --> K["Send notification / sync downstream"]
 ```
 
-Hệ thống có thể xử lý nghiệp vụ ngay trong HTTP handler nếu rất ngắn, nhưng nên hiểu giới hạn timeout/retry của provider và tránh giữ kết nối lâu. Với workflow lớn, **durable inbox + xử lý bất đồng bộ** thường dễ kiểm soát quá tải hơn.
+A system can run business logic synchronously inside the HTTP handler if very brief, provided provider timeout/retry limits are respected and connections are not held open long. For heavier workflows, **durable inbox + async processing** usually controls overload better.
 
-Các trách nhiệm theo lớp:
+Responsibilities by layer:
 
-| Lớp | Cần thực hiện | Không nên làm |
+| Layer | Should Do | Should Not Do |
 |---|---|---|
-| Edge/gateway | TLS, giới hạn byte/header, rate limit phù hợp | Dùng whitelist IP như bằng chứng xác thực duy nhất |
-| Webhook handler | Xác minh chữ ký trên raw body, parse và định danh provider | Tin event JSON chưa xác thực |
-| Inbox | Unique key và ghi bền vững; nhận lại idempotent | Lưu vào bộ nhớ instance rồi ack |
-| Worker | Kiểm tra thứ tự, quyền, state transition và tác dụng | Mỗi lần nhận là tăng số dư không kiểm tra |
-| DB transaction | Ghi nhận event/business state/outbox nhất quán | Cập nhật nhiều bảng rời rạc rồi coi đã atomic |
-| Reconciliation | Tra cứu nguồn sự thật khi thiếu event hoặc trạng thái mâu thuẫn | Gửi lại side effect chỉ vì không thấy webhook |
-| Monitoring | Theo dõi trùng, lag, gap, retry, dead letter | Ghi raw secrets để debug |
+| Edge/gateway | TLS, byte/header caps, rate limiting | Rely on IP allowlists as sole authentication |
+| Webhook handler | Verify signature on raw body, parse, identify provider | Trust unverified event JSON |
+| Inbox | Unique keys and durable persistence; idempotent intake | Buffer in instance memory and ACK |
+| Worker | Check ordering, permissions, state transitions, and effects | Blindly increment balances on every delivery |
+| DB transaction | Persist event/business state/outbox consistently | Update disconnected tables and assume atomicity |
+| Reconciliation | Query source of truth on missing or conflicting states | Re-trigger side effects just because webhook didn't arrive |
+| Monitoring | Track duplicates, lag, gaps, retries, dead letters | Log raw secrets while debugging |
 
-## 5. Lưu sự kiện trùng bằng inbox và unique constraint
+## 5. Recording Duplicates via Inbox and Unique Constraints
 
-Một **inbox table** lưu event đã tiếp nhận để worker có thể khử trùng và phục hồi:
+An **inbox table** stores received events so workers can deduplicate and recover:
 
 ```sql
 CREATE TABLE webhook_inbox (
@@ -199,7 +199,7 @@ CREATE TABLE webhook_inbox (
 );
 ```
 
-Khi nhận webhook hợp lệ, thử ghi record bằng **INSERT có ràng buộc uniqueness** trong transaction:
+Upon receiving a valid webhook, attempt to insert using an **INSERT with a uniqueness constraint** inside a transaction:
 
 ```sql
 INSERT INTO webhook_inbox (
@@ -213,38 +213,38 @@ VALUES (
 ON CONFLICT DO NOTHING;
 ```
 
-Với cùng khóa, hai request đồng thời tranh insert; uniqueness ở database quyết định một record được ghi. Nếu đã tồn tại, cần kiểm tra nó có đúng là **cùng sự kiện logic** và trạng thái xử lý, không chỉ bỏ qua mọi thứ một cách mù quáng.
+For the same key, two concurrent requests race to insert; database uniqueness decides one winner. On conflict, verify it matches **the same logical event** and processing state rather than blindly ignoring everything.
 
-Một cách đơn giản để tiếp nhận:
+A clean intake sequence:
 
-1. Xác minh webhook, giới hạn kích thước và parse schema.
-2. Tính định danh dedup đáng tin.
-3. Ghi event vào durable inbox với unique constraint.
-4. Nếu conflict, xác minh metadata/các trường cốt lõi không mâu thuẫn; không tạo tác dụng mới.
-5. Chỉ sau khi transaction tiếp nhận thành công, trả `200` hoặc `204` theo contract.
-6. Worker xử lý record chưa chốt, bảo vệ tác dụng bằng transaction và business constraints.
+1. Verify webhook, enforce size caps, and parse schema.
+2. Compute trusted dedup identity.
+3. Insert event into durable inbox with unique constraint.
+4. On conflict, confirm metadata/core fields match without creating new effects.
+5. Only after the intake transaction commits, return `200` or `204` per contract.
+6. Workers process unsettled rows, guarding business effects with transactions and constraints.
 
-### 5.1. “Đã ghi inbox” không nhất thiết là “đã xử lý xong”
+### 5.1. "Saved to Inbox" Does Not Necessarily Mean "Processed"
 
-Giả sử event E102 đang có `state=RECEIVED`. Một delivery trùng đến và thấy E102 đã tồn tại: handler có thể `204` nếu record bền vững và worker có cơ chế tiếp tục. Nhưng hệ thống không được đánh dấu giao dịch `captured` chỉ vì thấy event đã được tiếp nhận.
+Suppose event E102 has `state=RECEIVED`. A duplicate arrives and sees E102 exists: the handler can return `204` if the record is durable and workers will resume it. Yet the system must not mark the payment `captured` merely because the event was accepted.
 
-Tương tự, nếu inbox tồn tại ở `FAILED_RETRYABLE`, lần webhook trùng **không nên tạo một event row mới**, nhưng worker phải còn đường xử lý lại row đã lưu. Đừng dùng câu `if exists then return` làm mất khả năng phục hồi.
+Similarly, if the inbox row is `FAILED_RETRYABLE`, a duplicate webhook **should not create a second event row**, while workers must still retry the existing row. Avoid naive `if exists then return` logic that breaks recovery.
 
-### 5.2. Hai người xử lý cùng row inbox
+### 5.2. Two Workers Processing the Same Inbox Row
 
-Nếu có nhiều worker, chỉ đọc `state=RECEIVED` ở hai tiến trình rồi cùng thực thi sẽ tạo một race khác. Cần:
+With multiple workers, having two processes read `state=RECEIVED` and execute concurrently introduces another race. You need:
 
-- Claim công việc bằng transaction, row lock hoặc compare-and-swap phù hợp.
-- Chọn một worker chủ trì và đặt timeout/lease khi tác vụ dài.
-- Lưu số lần thử và thời gian hẹn xử lý tiếp theo.
-- Khi lease hết hạn, xét worker cũ có thể vẫn gây side effect; cần fencing/idempotency downstream.
-- Không chuyển `PROCESSED` thành `RECEIVED` chỉ vì callback trùng.
+- Atomic job claims via transactions, row locks, or compare-and-swap.
+- Single-owner selection with timeouts/leases for longer work.
+- Attempt counters and next-retry scheduling.
+- Downstream fencing/idempotency in case an expired-lease worker still emits side effects.
+- Never revert `PROCESSED` back to `RECEIVED` on duplicate callbacks.
 
-Một queue có cơ chế delivery lock cũng có thể hỗ trợ, nhưng **khóa ở queue không tự bảo vệ DB và dịch vụ ngoài** khi handler crash trước acknowledgement.
+Queue delivery locks can assist, yet **queue locks alone do not protect DBs and external services** when handlers crash before acknowledging.
 
-## 6. Áp tác dụng nghiệp vụ nguyên tử với event processing
+## 6. Applying Business Effects Atomically With Event Processing
 
-Ví dụ E102 thể hiện một khoản thanh toán đã captured. Nếu handler làm:
+Suppose E102 indicates a captured payment. If the handler does:
 
 ```text
 UPDATE orders SET paid = true
@@ -253,34 +253,34 @@ INSERT webhook_inbox(event_id = E102)
 COMMIT
 ```
 
-Crash sau bước đầu khiến retry gặp event chưa lưu trong inbox. Nếu business action có tác dụng cộng/trừ, kết quả có thể bị áp lại.
+Crashing after step one leaves retries seeing no inbox record. If the action adds/subtracts values, it runs twice.
 
-Với **business state trong cùng một DB**, có thể thực hiện các thay đổi trong **một transaction**:
+When **business state shares the same DB**, run both inside **one transaction**:
 
 ```text
 BEGIN TRANSACTION
 
-  claim inbox row E102 bằng cơ chế khóa/điều kiện
-  kiểm tra E102 chưa PROCESSED
+  claim inbox row E102 with appropriate locking/condition
+  verify E102 is not PROCESSED
 
-  kiểm tra event_type và các điều kiện nghiệp vụ
-  kiểm tra payment reference chưa tạo tác dụng trùng
-  cập nhật payment/order state theo policy
-  ghi ledger/event ứng với unique business reference
-  ghi outbox notification cần phát
+  validate event_type and business preconditions
+  verify payment reference has not already produced duplicate effect
+  update payment/order state per policy
+  insert ledger/event with unique business reference
+  insert required outbox notifications
 
   UPDATE inbox SET state = PROCESSED, processed_at = now()
 
 COMMIT
 ```
 
-Ưu điểm: nếu transaction rollback, cả hiệu quả nghiệp vụ và trạng thái inbox rollback; lần sau có thể thử lại đúng row. Nếu commit thành công nhưng worker crash trước khi ack queue, lần xử lý lại thấy `PROCESSED` và không áp side effect một lần nữa.
+Advantage: on rollback, both business changes and inbox state roll back cleanly so retries work on the same row. If commit succeeds yet the worker crashes before queue ACK, reprocessing sees `PROCESSED` and skips side effects.
 
-**Giới hạn:** Transaction này chỉ bảo vệ những thao tác nằm trong **cùng phạm vi giao dịch DB**. Nếu cần gửi email hoặc gọi HTTP bên thứ ba, hãy dùng outbox/reference/idempotency tại dịch vụ đích, không gọi HTTP trong DB transaction rồi tuyên bố mọi tác dụng đã atomic.
+**Limitation:** This transaction covers only operations inside the **same DB boundary**. To send emails or call third-party HTTP APIs, use outboxes, references, and destination idempotency—never make HTTP calls inside DB transactions claiming everything is atomic.
 
-### 6.1. Unique business reference bổ sung cho event dedup
+### 6.1. Unique Business References Complement Event Deduplication
 
-Hai event ID khác nhau có thể cùng đại diện cho một khoản thu duy nhất. Nếu cập nhật ledger, dùng ràng buộc nghiệp vụ:
+Two distinct event IDs may represent one payment capture. When updating ledgers, enforce business constraints:
 
 ```sql
 CREATE TABLE captured_payments (
@@ -292,11 +292,11 @@ CREATE TABLE captured_payments (
 );
 ```
 
-Với cùng provider reference, hai event `captured` không được tạo hai bản ghi captured. Nhưng nếu provider cho phép nhiều lần capture cho một authorization, phải chọn **capture ID** hoặc khóa nghiệp vụ phù hợp; không gộp nhiều capture hợp lệ thành một. **Unique key phải phản ánh thực tế nghiệp vụ**, không thể dùng mã tài nguyên chung một cách máy móc.
+With the same provider reference, two `captured` events cannot create two capture records. If a provider permits multiple partial captures under one authorization, use **capture ID** or an accurate business key rather than collapsing valid captures. **Unique keys must reflect real business rules**, never mechanically borrowing coarse resource IDs.
 
-## 7. Sự kiện sai thứ tự: cần biết “thứ tự của cái gì?”
+## 7. Out-of-Order Events: Ask "Ordered by What?"
 
-Giả sử provider phát:
+Suppose the provider emits:
 
 ```text
 Version 1: payment.authorized
@@ -304,24 +304,24 @@ Version 2: payment.captured
 Version 3: payment.refunded
 ```
 
-Consumer có thể nhận version `3` trước version `2`. Nhưng để xử lý đúng, cần biết **version có phạm vi và ý nghĩa gì**.
+The consumer may receive version `3` before version `2`. To handle it right, you must know **what scope and meaning `version` carries**.
 
-Các khả năng khác nhau:
+Possible cases:
 
-| Metadata từ provider | Có thể suy ra | Không nên suy ra |
+| Provider Metadata | What Can Be Inferred | What Must Not Be Inferred |
 |---|---|---|
-| Monotonic `version` **theo payment** | Version 3 mới hơn 2 trên cùng payment | Version 3 mới hơn một event của payment khác |
-| Sequence **theo partition** | Thứ tự trong một partition cụ thể | Thứ tự toàn hệ thống giữa các partition |
-| `occurredAt` | Thời điểm publisher ghi nhận sự kiện | Thứ tự tuyệt đối của mọi event, không có tie/clock skew |
-| `deliveredAt` | Lúc provider/gateway gửi thông báo | Thứ tự thực hiện nghiệp vụ |
-| `receivedAt` | Lúc consumer quan sát callback | Thứ tự tạo sự kiện ở nguồn |
-| Không có sequence/version | Chỉ biết type, ID, payload và các thông tin đi kèm | Không được tự coi thứ tự nhận là thứ tự nghiệp vụ |
+| Monotonic `version` **per payment** | Version 3 is newer than 2 on that payment | Version 3 is newer than an event for another payment |
+| Sequence **per partition** | Order within that specific partition | Global order across different partitions |
+| `occurredAt` | When publisher recorded event | Absolute total order across events without ties/clock skew |
+| `deliveredAt` | When provider/gateway sent notification | Business execution order |
+| `receivedAt` | When consumer observed callback | Source creation order |
+| No sequence/version | Only type, ID, payload, and accompanying fields | Never assume arrival order equals business order |
 
-**Dùng timestamp thay cho version thường không đáng tin** nếu đồng hồ các thành phần khác nhau, thời gian có độ chính xác thấp, hoặc sự kiện được phát lại sau đó. `receivedAt` rất hữu ích đo độ trễ, nhưng không phải bằng chứng cập nhật nào là mới nhất.
+**Using timestamps instead of versions is usually unreliable** when clocks differ, precision is coarse, or events replay later. `receivedAt` is great for lag metrics, not for determining which update is newest.
 
-### 7.1. Cập nhật trạng thái kiểu snapshot có version
+### 7.1. Versioned Snapshot State Updates
 
-Nếu mỗi event mang **ảnh chụp trạng thái hiện tại** sau thay đổi và provider bảo đảm version tăng theo một resource, consumer có thể chỉ áp event có version **lớn hơn** version đã ghi:
+If each event carries a **current-state snapshot** post-change and the provider guarantees per-resource monotonic versions, consumers can apply only versions **greater than** stored:
 
 ```sql
 UPDATE payment_projections
@@ -332,112 +332,112 @@ WHERE payment_id = :payment_id
   AND source_version < :incoming_version;
 ```
 
-Đây là mẫu *monotonic version update*. Nó hữu ích khi:
+This is the *monotonic version update* pattern. It works when:
 
-- `source_version` tăng nghiêm ngặt theo payment.
-- Payload thực sự đủ để cập nhật projection tại version đó.
-- Phiên bản được phát từ **nguồn có thẩm quyền**.
-- Việc bỏ qua version cũ **không làm mất một tác dụng tăng dần bắt buộc**.
+- `source_version` strictly increases per payment.
+- The payload truly suffices to update the projection at that version.
+- Versions come from an **authoritative source**.
+- Skipping older versions **does not drop mandatory incremental side effects**.
 
-Nếu chưa có row, cần cơ chế insert/upsert nguyên tử theo version và tenant scope. Câu `UPDATE` trên chỉ minh họa cách **ngăn ghi lùi** khi row đã tồn tại.
+If no row exists yet, use atomic insert/upsert scoped by version and tenant. The `UPDATE` above illustrates **preventing regression** once the row exists.
 
-### 7.2. Không dùng version lớn hơn để bỏ qua mọi delta event
+### 7.2. Never Use Higher Versions to Skip Mandatory Delta Events
 
-Một sự kiện kiểu **delta** như `inventory.decremented(quantity=2)` hoặc `ledger.entry.created(amount=...)` không thể luôn áp “version cao nhất thắng”. Nếu nhận version 3 trước version 2 rồi bỏ version 2, hệ thống có thể thiếu một lần trừ tồn kho hoặc một bút toán.
+A **delta** event like `inventory.decremented(quantity=2)` or `ledger.entry.created(amount=...)` cannot safely use "highest version wins." Receiving version 3 before version 2 and discarding version 2 loses an inventory deduction or ledger posting.
 
-Cần phân biệt:
+Distinguish:
 
-- **State snapshot event:** chứa trạng thái đầy đủ tại version N; có thể lấy snapshot mới nhất khi hợp đồng cho phép.
-- **Delta event:** chứa thay đổi tăng dần; có thể phải xử lý mọi delta chính xác một lần theo thứ tự phù hợp.
-- **Fact/event không thể đảo:** như “payment đã captured”, cần ghi nhận sự kiện nghiệp vụ dù projection hiện tại đã chuyển sang refunded.
+- **State snapshot events:** carry full state at version N; can jump to newest snapshot when contracted.
+- **Delta events:** carry incremental changes; may require applying every delta once in order.
+- **Irreversible facts/events:** e.g., "payment captured" must still be recorded as a fact even if current projection already moved to refunded.
 
-Với delta, các lựa chọn gồm buffer các version đến sau, phát hiện gap và yêu cầu replay, hoặc **đọc snapshot/ledger authoritative** rồi rebuild projection. Không giải quyết thiếu event bằng cách im lặng lấy version cao nhất nếu không có bảo đảm dữ liệu đầy đủ.
+For deltas, buffer out-of-order versions, detect gaps and request replay, or **read the authoritative snapshot/ledger** and rebuild the projection. Never resolve missing events by silently taking the highest version unless data completeness is guaranteed.
 
-## 8. Xử lý thiếu version và khoảng trống trong luồng
+## 8. Handling Missing Versions and Stream Gaps
 
-Giả sử consumer đang ở version 5 và nhận version 8:
+Suppose a consumer is at version 5 and receives version 8:
 
 ```text
 Local projection: version 5
 Incoming event:   version 8
-Missing:          version 6, version 7 (chưa nhận hoặc đã mất)
+Missing:          version 6, version 7 (unreceived or lost)
 ```
 
-Quyết định phụ thuộc loại event:
+The decision depends on event type:
 
-| Loại stream | Có thể làm gì? |
+| Stream Kind | What Can Be Done? |
 |---|---|
-| Snapshot đầy đủ, version 8 chứa toàn trạng thái cần thiết | Có thể cập nhật thẳng 8, nhưng vẫn xét tác dụng phụ bắt buộc của các sự kiện bỏ qua |
-| Delta phải áp tuần tự | Đưa 8 vào pending, tìm/replay 6 và 7, hoặc rebuild từ snapshot đáng tin |
-| Event bất biến cần ledger | Ghi event vào event store, đối soát nguồn để phát hiện mọi fact bị thiếu |
-| Provider không có API replay | Tra cứu trạng thái resource hiện tại, kết hợp hồ sơ nghiệp vụ và manual review nếu không thể chứng minh đầy đủ |
+| Full snapshot where v8 holds all needed state | May jump straight to 8, while checking mandatory side effects of skipped events |
+| Sequential deltas | Hold 8 in pending, fetch/replay 6 and 7, or rebuild from trusted snapshot |
+| Immutable facts needing ledger entries | Record event in event store, reconcile source to catch missing facts |
+| Provider lacks replay API | Query current resource state, combine with business records and manual review if incomplete |
 
-Không phải hệ thống nào cũng có version liên tục. Provider có thể chỉ tăng version khi một loại trường nhất định thay đổi, hoặc có các phiên bản ẩn không phát webhook. **Gap detection chỉ có ý nghĩa khi hợp đồng bảo đảm ý nghĩa sequence và khả năng nhận đầy đủ các số trung gian**.
+Not all systems emit contiguous versions. Providers may increment versions only on specific field changes or have internal versions without webhooks. **Gap detection makes sense only when the contract guarantees sequence semantics and full intermediate visibility.**
 
-### 8.1. Chống ghi lùi khi hai worker chạy đồng thời
+### 8.1. Preventing Regression Under Concurrent Workers
 
-Ví dụ:
+Example:
 
 ```text
-Worker A: event version 7, đang xử lý chậm
-Worker B: event version 8, hoàn tất và ghi state=REFUNDED
-Worker A: ghi state=CAPTURED từ version 7
+Worker A: event version 7, running slowly
+Worker B: event version 8, finishes and writes state=REFUNDED
+Worker A: writes state=CAPTURED from version 7
 ```
 
-Nếu không có kiểm soát đồng thời, A ghi đè B. Ngoài filter version, có thể dùng:
+Without concurrency control, A overwrites B. Beyond version filtering, use:
 
-- Transaction và row lock với invariant nguồn.
-- Optimistic concurrency bằng `version` hiện tại.
-- Conditional update chỉ khi incoming version mới hơn.
-- State transition check phù hợp nghiệp vụ.
-- Phân vùng queue theo aggregate key để giảm race (nhưng vẫn không thay thế idempotency).
+- Transactions and row locks enforcing source invariants.
+- Optimistic concurrency checking current `version`.
+- Conditional updates succeeding only when incoming version is newer.
+- Business-valid state-transition guards.
+- Partitioning queues by aggregate key to reduce races (still not replacing idempotency).
 
-Việc xử lý sự kiện *theo thứ tự nhận* trên từng worker không đủ nếu có nhiều worker hoặc consumer có thể restart.
+Processing in *arrival order* on individual workers fails as soon as multiple workers run or consumers restart.
 
-## 9. Sự kiện đến muộn và state machine nghiệp vụ
+## 9. Late Events and Business State Machines
 
-**Sự kiện đến muộn** khác với “trùng event”. Một event đến muộn có thể chưa từng được consumer nhìn thấy; nó có `eventId` mới, nhưng phản ánh trạng thái trong quá khứ.
+A **late event** differs from a "duplicate event." A late event may never have been seen before—carrying a brand-new `eventId`, yet reflecting a past state.
 
-Ví dụ:
+Example:
 
 ```text
 09:00  Payment captured (E102)
 09:05  Payment refunded (E103)
-09:06  Consumer nhận E103
-09:10  Consumer mới nhận E102 do retry
+09:06  Consumer receives E103
+09:10  Consumer finally receives E102 via retry
 ```
 
-Nếu mọi callback đều thực thi `payment.status = event.status`, ở 09:10 hệ thống sẽ hiển thị `captured` dù khoản tiền đã hoàn. Một policy chỉ cho phép chuyển trạng thái hợp lệ sẽ chặn việc ghi lùi.
+If every callback simply runs `payment.status = event.status`, at 09:10 the system displays `captured` even though funds were refunded. A policy allowing only valid transitions blocks such regression.
 
-### 9.1. Ma trận chuyển trạng thái minh họa
+### 9.1. Illustrative State Transition Matrix
 
-| Trạng thái hiện tại | Event đến | Hành vi |
+| Current State | Incoming Event | Behavior |
 |---|---|---|
-| `PENDING` | `payment.authorized` | Chuyển `AUTHORIZED` nếu thông tin hợp lệ |
-| `AUTHORIZED` | `payment.captured` | Chuyển `CAPTURED`, ghi nhận capture một lần |
-| `CAPTURED` | `payment.refunded` | Chuyển `REFUNDED` khi refund đã xác minh |
-| `REFUNDED` | `payment.captured` cũ | Không ghi lùi; có thể lưu fact/history nếu chưa có |
-| `CAPTURED` | `payment.authorized` cũ | Không ghi lùi |
-| `FAILED_FINAL` | `payment.captured` | Không tự ghi đè; điều tra mâu thuẫn hoặc model trạng thái sai |
-| Bất kỳ trạng thái nào | Event chưa hiểu/schema không tương thích | Quarantine và cảnh báo, không cập nhật tùy tiện |
+| `PENDING` | `payment.authorized` | Move to `AUTHORIZED` if valid |
+| `AUTHORIZED` | `payment.captured` | Move to `CAPTURED`, record capture once |
+| `CAPTURED` | `payment.refunded` | Move to `REFUNDED` once refund verified |
+| `REFUNDED` | Stale `payment.captured` | Do not regress; optionally store fact/history if absent |
+| `CAPTURED` | Stale `payment.authorized` | Do not regress |
+| `FAILED_FINAL` | `payment.captured` | Never blindly overwrite; investigate contradiction or state model bug |
+| Any state | Unknown event / incompatible schema | Quarantine and alert; never update blindly |
 
-Đây là **mô hình rút gọn cho bài học**, không phải state machine chuẩn của mọi payment provider. Thực tế có partial capture, multiple refund, authorization reversal, chargeback, settlement và các chuyển tiếp phức tạp hơn. Với nhiều refund, trạng thái `REFUNDED` đơn giản có thể không đủ; nên mô hình hóa **từng refund transaction**.
+This is a **simplified lesson model**, not a standard state machine for all payment providers. Real systems handle partial captures, multiple refunds, authorization reversals, chargebacks, settlements, and richer transitions. With multiple refunds, a single `REFUNDED` status may be insufficient; model **each refund transaction**.
 
-### 9.2. Ghi nhận fact trước khi cập nhật projection
+### 9.2. Record Facts Before Updating Projections
 
-Một nguyên tắc tốt là phân biệt:
+A good rule separates:
 
-1. **Fact:** Provider xác nhận `capture_01` đã xảy ra.
-2. **Projection:** Trạng thái hiện tại của payment là `refunded`.
-3. **Action:** Có cần cấp quyền, ghi ledger, gửi thông báo hay hoàn tồn kho không?
+1. **Fact:** Provider confirmed `capture_01` occurred.
+2. **Projection:** Current payment status is `refunded`.
+3. **Action:** Should access be granted, ledgers posted, notifications sent, or inventory returned?
 
-Khi E102 `captured` đến muộn sau E103 `refunded`, consumer có thể lưu fact capture nếu chưa ghi nhưng **không tự chuyển projection về captured**, và không gửi email “thanh toán thành công” muộn nếu workflow đã xác nhận refund và chính sách không muốn thông báo đó.
+When E102 `captured` arrives late after E103 `refunded`, the consumer can record the capture fact if missing **without reverting the projection to captured**, and avoid sending a late "payment succeeded" email once the workflow already confirmed a refund and policy suppresses that notice.
 
-Trong nhiều nghiệp vụ, **lưu fact cũ** vẫn quan trọng cho audit/ledger, ngay cả khi không áp nó như một cập nhật trạng thái cuối. Vì thế “event cũ → bỏ hết” không phải quy tắc phổ quát.
+In many domains, **recording older facts** remains vital for audits and ledgers even when not applied as the latest projection update. Hence "stale event → discard everything" is not a universal rule.
 
-## 10. Event time, processing time và lateness window
+## 10. Event Time, Processing Time, and Lateness Windows
 
-Các thời điểm thường gặp:
+Common timestamps:
 
 ```json
 {
@@ -449,35 +449,35 @@ Các thời điểm thường gặp:
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `occurredAt`: thời điểm nghiệp vụ phát sinh tại nguồn, theo định nghĩa provider.
-- `publishedAt`: thời điểm publisher đưa event vào kênh phát.
-- `receivedAt`: thời điểm consumer nhận.
-- `processedAt`: thời điểm consumer áp hoặc bỏ qua event theo policy.
-- `effectiveAt` (nếu có): thời điểm một quy tắc/hiệu lực nghiệp vụ bắt đầu, có thể khác occurredAt.
+- `occurredAt`: when the business fact occurred at the source, per provider definition.
+- `publishedAt`: when the publisher placed the event onto the emission channel.
+- `receivedAt`: when the consumer received it.
+- `processedAt`: when the consumer applied or skipped the event per policy.
+- `effectiveAt` (if any): when a business rule/effect takes force, which can differ from `occurredAt`.
 
-Có thể đo **delivery lag** bằng `receivedAt - occurredAt` nếu đồng hồ và định nghĩa đủ đáng tin. Không dùng kết quả đó làm bằng chứng thứ tự tuyệt đối giữa các nguồn không đồng bộ đồng hồ.
+You can compute **delivery lag** via `receivedAt - occurredAt` if clocks and definitions are reliable. Never treat that delta as proof of absolute ordering across unsynchronized sources.
 
-### 10.1. Watermark và cửa sổ đến muộn
+### 10.1. Watermarks and Allowed Lateness Windows
 
-Trong xử lý stream hoặc analytics, một pipeline có thể dùng **watermark** và *allowed lateness* để quyết định khi nào đóng cửa sổ tổng hợp. Ví dụ báo cáo theo giờ chấp nhận event trễ tới 15 phút, rồi thực hiện cập nhật bù/đối soát nếu tới sau.
+In stream processing or analytics, pipelines can use **watermarks** and *allowed lateness* to decide when to close aggregation windows—for example, hourly reports accepting events up to 15 minutes late before running restatements or reconciliations.
 
-Nhưng **watermark phục vụ tính toán theo event time** không được tự áp dụng như chính sách xóa bỏ giao dịch tài chính đến muộn. Một callback thanh toán trễ nhiều giờ vẫn có thể là bằng chứng có giá trị. Tùy domain, cần cơ chế sửa kết quả lịch sử, phát bản cập nhật bù, hoặc đối soát thủ công.
+However, **event-time watermarks for analytics** must never be misapplied to drop late financial transactions. A payment callback arriving hours late remains valid evidence. Depending on the domain, correct historical reports, emit compensating updates, or run manual reconciliation.
 
-**Cửa sổ giữ dữ liệu** và **độ trễ chấp nhận** là hai chính sách khác nhau: event dedup có TTL, analytics có watermark, còn ledger có thời gian lưu/audit riêng.
+**Data retention windows** and **allowed lateness** are separate policies: event dedup has TTLs, analytics has watermarks, and ledgers have dedicated retention/audit requirements.
 
-## 11. Khi không có sequence hoặc version đáng tin
+## 11. When No Reliable Sequence or Version Exists
 
-Nhiều provider chỉ gửi `eventType`, `resourceId` và timestamp, không cam kết tăng version theo đối tượng. Trong trường hợp đó, **đừng giả định có thể sắp xếp đúng mọi event bằng `createdAt`**.
+Many providers send only `eventType`, `resourceId`, and timestamps without committing to per-object increasing versions. In that case, **never assume `createdAt` sorts every event accurately**.
 
-Một chiến lược an toàn hơn cho event kiểu “đối tượng đã thay đổi”:
+A safer strategy for "object changed" events:
 
-1. Xác minh và lưu event vào inbox.
-2. Dùng event để đánh dấu resource cần đồng bộ, không coi payload là trạng thái cuối.
-3. Gọi **GET resource/status** từ provider có thẩm quyền bằng reference đáng tin.
-4. Dựa trên kết quả truy vấn authoritative để cập nhật projection theo transaction/version nội bộ.
-5. Nếu provider vẫn trả trạng thái chưa nhất quán hoặc không sẵn sàng, để `RECONCILING` và thử lại có giới hạn.
+1. Verify and save the event to the inbox.
+2. Use the event to mark the resource as needing sync, rather than treating its payload as final state.
+3. Call **GET resource/status** from the authoritative provider using a trusted reference.
+4. Update the local projection from the authoritative response inside a local transaction/version.
+5. If the provider still returns inconsistent or unavailable status, mark `RECONCILING` and perform bounded retries.
 
 ```mermaid
 sequenceDiagram
@@ -485,26 +485,26 @@ sequenceDiagram
   participant W as Webhook receiver
   participant D as Inbox/DB
   participant R as Reconciler
-  P->>W: payment.updated (không có version)
-  W->>D: Lưu event id, resourceId
+  P->>W: payment.updated (no version)
+  W->>D: Save event id, resourceId
   W-->>P: 204
-  R->>D: Lấy resourceId cần đối soát
+  R->>D: Fetch resourceId needing reconciliation
   R->>P: GET /payments/{resourceId}
-  P-->>R: Trạng thái hiện tại có thẩm quyền
-  R->>D: Cập nhật projection theo state policy
+  P-->>R: Current authoritative status
+  R->>D: Update projection per state policy
 ```
 
-Chiến lược này phù hợp khi nguồn cung cấp **API đọc trạng thái đủ tin cậy**. Nếu GET trạng thái cũng có eventual consistency, cần hiểu cửa sổ quan sát, retry policy và không chốt thất bại chỉ vì thấy `404` tạm thời.
+This strategy works well when the source provides a **reliable status-read API**. If status GET itself has eventual consistency, understand observation windows, retry policies, and avoid marking failure on a transient `404`.
 
-### 11.1. Không phải provider nào cũng cho replay lịch sử
+### 11.1. Not Every Provider Offers Historical Replay
 
-Nếu provider không có sequence và không có endpoint liệt kê event đã phát, consumer có thể không chứng minh được tính **đầy đủ** chỉ bằng webhook. Muốn đồng bộ chính xác ledger cần đối soát theo transaction/reference/statement hoặc một kênh thay đổi có checkpoint.
+If a provider has neither sequences nor an event-listing endpoint, consumers cannot prove **completeness** from webhooks alone. Accurate ledger sync requires reconciling against transactions, references, statements, or a checkpointed change feed.
 
-Webhook hữu ích để cập nhật nhanh, nhưng không phải lúc nào cũng là nguồn sự thật cuối cùng của trạng thái nghiệp vụ.
+Webhooks deliver fast notifications, yet are not always the ultimate source of business truth.
 
-## 12. Mẫu xử lý inbox + projection theo phiên bản
+## 12. Pattern: Inbox + Versioned Projection Handling
 
-Một pseudocode cho event **snapshot**, có `eventVersion` tăng nghiêm ngặt theo resource:
+Pseudocode for **snapshot** events with strictly increasing per-resource `eventVersion`:
 
 ```javascript
 async function handlePersistedWebhook(inboxId) {
@@ -527,7 +527,7 @@ async function handlePersistedWebhook(inboxId) {
     }
 
     if (resource && event.eventVersion <= resource.sourceVersion) {
-      // Event cũ: giữ lịch sử nếu cần, không ghi lùi projection.
+      // Stale event: keep history if needed, never regress projection.
       await tx.markInboxProcessed(event.identity, {
         result: "STALE_PROJECTION_EVENT"
       });
@@ -560,38 +560,38 @@ async function handlePersistedWebhook(inboxId) {
 }
 ```
 
-Đây là **mã giả**, không phải thư viện chạy sẵn. Các giả định rất quan trọng:
+This is **pseudocode**, not a drop-in library. Critical assumptions apply:
 
-- Event đã qua xác minh chữ ký và thuộc provider account đáng tin.
-- `eventVersion` là version của **snapshot** cùng resource, không phải version ngẫu nhiên của một delivery.
-- Policy nghiệp vụ biết xử lý event đến muộn và những chuyển tiếp không hợp lệ.
-- `lockPaymentProjection`/`upsert` và các cập nhật thực hiện trong transaction đủ cô lập, tránh race khi row chưa tồn tại.
-- Outbox dùng **business key thật**; một event version không phải lúc nào cũng tương ứng chính xác với một email hoặc một bút toán tài chính.
-- Nếu event là delta hoặc fact cần xử lý đầy đủ, **không sử dụng thuật toán bỏ version cũ** này; cần per-event ledger/gap recovery.
+- The event already passed signature verification and belongs to a trusted provider account.
+- `eventVersion` is the **snapshot** version for that resource, not an arbitrary delivery number.
+- Business policies know how to handle late events and invalid transitions.
+- `lockPaymentProjection`/`upsert` run under sufficient transaction isolation to prevent races when rows do not exist yet.
+- Outbox uses a **real business key**; one event version does not always correspond one-to-one with one email or accounting posting.
+- If events are deltas or facts needing complete processing, **never use this skip-older-version algorithm**; use per-event ledgers and gap recovery.
 
-### 12.1. Đánh dấu `PROCESSED` phải phản ánh đúng mục tiêu
+### 12.1. Marking `PROCESSED` Must Reflect Actual Scope
 
-Một event bị coi là **cũ cho projection** có thể được đánh dấu processed cho luồng đồng bộ trạng thái, nhưng nếu nó mang fact chưa ghi vào ledger, xử lý cần tách thành:
+An event treated as **stale for projection** can be marked processed for state syncing, yet if it carries an unrecorded ledger fact, split handling into:
 
-- Ghi nhận fact nếu chưa tồn tại theo khóa nghiệp vụ.
-- Xác nhận tác dụng nghiệp vụ nào chưa được áp.
-- Chỉ sau đó quyết định có cập nhật projection hiện tại hay không.
+- Record the fact if absent by business key.
+- Verify which business effects remain unapplied.
+- Only then decide whether to update the current projection.
 
-Không dùng `PROCESSED` làm bằng chứng mọi consumer hoặc downstream đã hoàn tất nếu còn outbox chưa phát hoặc job vẫn đang chờ.
+Never treat `PROCESSED` as proving all downstream consumers finished if outbox items remain unsent or jobs are still pending.
 
-## 13. Outbox phía phát: giảm thất lạc thông báo
+## 13. Producer-Side Outbox: Reducing Lost Notifications
 
-Khả năng khử trùng ở phía nhận chưa đủ nếu phía phát bỏ mất event giữa khi commit dữ liệu nghiệp vụ và phát webhook.
+Receiver deduplication alone is insufficient if the producer loses events between committing business data and sending webhooks.
 
-Một anti-pattern:
+An anti-pattern:
 
 ```text
 UPDATE payments SET status='CAPTURED'
 COMMIT
-POST webhook tới subscriber
+POST webhook to subscriber
 ```
 
-Nếu process crash sau commit mà trước POST, subscriber có thể không bao giờ nhận sự kiện. **Transactional outbox** giúp ghi sự kiện cần phát cùng transaction thay đổi nghiệp vụ:
+If the process crashes after commit before POST, subscribers may never hear of the event. A **transactional outbox** records the event to emit inside the same transaction as the business mutation:
 
 ```text
 BEGIN TRANSACTION
@@ -602,68 +602,68 @@ BEGIN TRANSACTION
 COMMIT
 
 Publisher worker:
-  đọc PENDING
-  gửi HTTP webhook
-  nếu subscriber xác nhận theo contract -> ghi DELIVERED
-  nếu timeout/5xx -> lịch retry có backoff
+  reads PENDING
+  sends HTTP webhook
+  if subscriber acknowledges per contract -> marks DELIVERED
+  if timeout/5xx -> schedules retry with backoff
 ```
 
-Mô hình này đảm bảo **event được ghi bền vững cùng nghiệp vụ trong DB**, nhưng publisher vẫn có thể gửi một event nhiều lần nếu HTTP acknowledgement bị mất. Đó là lý do consumer cần inbox/dedup và business idempotency.
+This guarantees **events persist atomically with business state in the DB**, though publishers can still resend if HTTP acknowledgments drop. That is why consumers still need inboxes/dedup and business idempotency.
 
-Nếu provider đã tồn tại bên ngoài hệ thống của bạn, bạn không thể ép họ dùng outbox; bạn chỉ có thể hiểu delivery guarantee của họ và thiết kế consumer/đối soát tương ứng.
+For third-party external providers you do not control, you cannot force them to use outboxes; you must understand their delivery guarantees and build matching consumer and reconciliation logic.
 
-## 14. HTTP acknowledgement, retry và phản hồi lỗi webhook
+## 14. HTTP Acknowledgment, Retries, and Webhook Error Responses
 
-Một số sender quy định mọi `2xx` là thành công, một số có quy tắc riêng. API nhận webhook phải **tuân theo contract nhà cung cấp**, không áp một bảng retry chung không kiểm chứng.
+Some senders treat any `2xx` as success, while others follow specific rules. Webhook receivers must **follow the provider's contract** rather than applying an unverified generic retry table.
 
-Một chính sách tiêu biểu:
+A typical policy:
 
-| Tình huống tại receiver | Phản hồi có thể dùng | Điều kiện |
+| Condition at Receiver | Usable Response | Condition |
 |---|---|---|
-| Event hợp lệ, đã ghi inbox bền vững | `200 OK` hoặc `204 No Content` | Provider coi là acknowledgement thành công |
-| Event được giao lại, đã có inbox | `200`/`204` | Đã xác minh và không tạo tác dụng lặp |
-| Signature sai hoặc nguồn không hợp lệ | `401`/`403` theo chính sách | Không đưa payload vào luồng nghiệp vụ |
-| Payload sai định dạng không thể parse | `400 Bad Request` | Cảnh báo và lưu metadata sự cố an toàn |
-| DB/inbox không khả dụng, chưa ghi bền vững | `500`/`503` | Để provider retry nếu contract cho phép |
-| Receiver tạm quá tải | `429` hoặc `503` theo contract | Backpressure, giới hạn tài nguyên |
-| Loại event chưa hỗ trợ nhưng vẫn hợp lệ | Có thể ack rồi quarantine | Chọn policy rõ, tránh provider retry vô hạn sự kiện không hỗ trợ |
+| Valid event, durably persisted in inbox | `200 OK` or `204 No Content` | Provider treats as successful acknowledgment |
+| Redelivered event, already in inbox | `200`/`204` | Verified and produces no duplicate effects |
+| Invalid signature or invalid origin | `401`/`403` per policy | Never admit payload into business flow |
+| Unparseable malformed payload | `400 Bad Request` | Alert and safely log incident metadata |
+| DB/inbox unavailable, not durably persisted | `500`/`503` | Lets provider retry if contract allows |
+| Receiver temporarily overloaded | `429` or `503` per contract | Backpressure and resource limits |
+| Valid yet unsupported event type | Optionally ACK then quarantine | Explicit policy prevents infinite provider retries |
 
-**Không nên trả `500` chỉ vì một event đã được xử lý trước đó.** Nếu sender thấy 5xx, họ có thể tiếp tục giao lại và tạo vòng lặp không cần thiết. Trái lại, không trả `204` trước khi đảm bảo event không bị mất khi tiến trình chết.
+**Never return `500` merely because an event was already processed.** Seeing 5xx causes senders to keep redelivering in a loop. Conversely, never return `204` before ensuring the event will survive process crashes.
 
-### 14.1. Xử lý nhanh để tránh tự tạo duplicate
+### 14.1. Fast Processing Avoids Self-Inflicted Duplicates
 
-Nếu receiver thực hiện thanh toán, xuất báo cáo hoặc gửi email ngay trong callback HTTP, thời gian xử lý dài dễ vượt timeout của provider. Provider gửi lại cùng event trong lúc request đầu vẫn còn chạy.
+If a receiver processes payments, generates reports, or sends emails inline inside the webhook HTTP handler, slow work easily exceeds provider timeouts. The provider resends the same event while the first request is still running.
 
-**Mô hình tiếp nhận nhanh:** validate → durable inbox → `204` → worker async. Nó giảm thời gian giữ kết nối và giảm duplicate do timeout, nhưng không loại bỏ duplicate hoàn toàn; cần dedup bất kể thời gian phản hồi nhanh đến đâu.
+**Fast intake pattern:** validate → durable inbox → `204` → async worker. This shortens connection duration and reduces timeout-driven duplicates, though it does not eliminate duplicates completely; deduplicate regardless of response speed.
 
-### 14.2. Retry và dead-letter queue
+### 14.2. Retries and Dead-Letter Queues
 
-Với lỗi tạm thời khi xử lý nội bộ:
+For transient internal processing errors:
 
-- Retry **cùng record inbox** với backoff và jitter.
-- Ghi mã nguyên nhân, số lần thử và thời điểm thử tiếp theo.
-- Không loop nóng gây CPU/DB overload.
-- Khi vượt ngân sách tự động, chuyển sang **dead-letter/quarantine** nhưng giữ payload/bằng chứng có bảo vệ để có thể xem xét.
-- Cho phép redrive có phân quyền và kiểm tra đã xử lý trước đó.
-- Khi redrive, phải duy trì event identity/business key; **không phát side effect mới chỉ vì thao tác redrive dùng một job ID mới**.
+- Retry **the same inbox record** with backoff and jitter.
+- Record reason code, attempt count, and next attempt time.
+- Avoid tight loops that overload CPU/DB.
+- Once automatic budget runs out, move to **dead-letter/quarantine** while retaining protected payloads/evidence for inspection.
+- Support authorized redrive checking prior completion.
+- When redriving, preserve event identity/business keys; **never trigger new side effects merely because redrive assigned a new job ID**.
 
-Dead-letter là một **trạng thái cần xử lý**, không phải bằng chứng event vô hiệu hoặc tác dụng nghiệp vụ đã thất bại.
+Dead-letter is a **state needing attention**, not proof the event is void or business effects failed.
 
-## 15. Xác thực webhook trước khi tin dữ liệu
+## 15. Authenticating Webhooks Before Trusting Data
 
-Webhook endpoint thường nhận request từ internet. Người gửi có thể gửi JSON giống provider, hoặc phát lại payload cũ nếu biết URL.
+Webhook endpoints accept internet traffic. Attackers may send provider-looking JSON or replay captured payloads if they know the URL.
 
-Một phương án phổ biến là provider ký webhook bằng **HMAC** trên chuỗi byte gốc của request với secret chung. Receiver cần:
+A common defense has providers sign webhooks with **HMAC** over the raw request byte stream using a shared secret. Receivers must:
 
-1. Đọc **raw body bytes** theo giới hạn dung lượng, trước khi parse/serialize lại.
-2. Xác định provider/account từ endpoint hoặc metadata tin cậy.
-3. Xây chữ ký theo **đúng thuật toán và định dạng mà provider công bố** (có thể bao gồm timestamp).
-4. Tính HMAC bằng secret được quản lý an toàn, so sánh chữ ký bằng cách tránh lộ thông tin thời gian theo khả năng thư viện.
-5. Kiểm tra timestamp/cửa sổ hợp lệ khi có trong giao thức, cùng chính sách chống replay.
-6. Chỉ sau khi xác minh thành công mới tin các trường event và đưa vào inbox.
-7. Áp rate limit/size limit/TLS và rotation secret theo quy trình.
+1. Read **raw body bytes** within size limits before parsing/re-serializing.
+2. Identify the provider/account from the endpoint or trusted metadata.
+3. Reconstruct signing input per the **provider's exact algorithm and format** (often including timestamp).
+4. Compute HMAC using a securely managed secret and compare signatures using timing-safe functions.
+5. Check protocol timestamp/freshness windows and anti-replay policy.
+6. Only after verification passes, trust event fields and admit into the inbox.
+7. Enforce rate limits, size limits, TLS, and secret rotation procedures.
 
-Ví dụ signature trong header:
+Example signature headers:
 
 ```http
 POST /v1/webhooks/payment-provider HTTP/1.1
@@ -675,55 +675,55 @@ X-Webhook-Signature: sha256=<example-hmac>
 {"eventId":"evt_102","eventType":"payment.captured"}
 ```
 
-Header và thuật toán ở đây **chỉ là minh họa**. Provider thực tế có thể dùng signature header, cấu trúc chuỗi ký và canonicalization khác. Không tự áp `HMAC(timestamp + rawBody)` nếu provider yêu cầu một cấu trúc khác.
+Headers and algorithms here **are illustrative only**. Real providers use varying signature headers, signing strings, and canonicalization rules. Never blindly apply `HMAC(timestamp + rawBody)` if the provider specifies another structure.
 
-### 15.1. Vì sao phải xác minh raw body?
+### 15.1. Why Verify Raw Body Bytes?
 
-Nếu receiver parse JSON rồi serialize lại để tính chữ ký, thứ tự key, khoảng trắng hoặc định dạng số có thể thay đổi byte, làm chữ ký sai dù payload ban đầu hợp lệ. Provider ký một chuỗi byte cụ thể; receiver phải xác minh **đúng dữ liệu đã ký**.
+If a receiver parses JSON and re-serializes it to compute signatures, key order, whitespace, or number formatting can alter bytes, causing valid payloads to fail verification. Providers sign a specific byte sequence; receivers must verify **those exact signed bytes**.
 
-Sau khi xác minh, vẫn phải:
+Even after verification, still:
 
-- Validate schema, trường bắt buộc và giới hạn.
-- Kiểm tra provider account/merchant và resource mapping thuộc tenant cho phép.
-- Đối chiếu amount/currency/reference với dữ liệu nghiệp vụ khi cần.
-- Không tin một event `payment.captured` do webhook tự khai nếu chữ ký/quan hệ không hợp lệ.
+- Validate schemas, required fields, and bounds.
+- Verify provider account/merchant and resource mappings belong to authorized tenants.
+- Cross-check amount/currency/references against business records where needed.
+- Never trust a self-declared `payment.captured` webhook if signature or ownership checks fail.
 
-**IP allowlist** có thể tăng thêm lớp bảo vệ nếu provider cung cấp dải ổn định, nhưng không thay thế chữ ký/xác thực mạnh khi dữ liệu nhạy cảm. Không ghi raw signature, webhook secret hoặc thông tin tài chính nhạy cảm vào log.
+**IP allowlists** add defense-in-depth if the provider publishes stable ranges, yet never replace strong authentication/signatures for sensitive data. Never log raw signatures, webhook secrets, or sensitive financial data.
 
-## 16. Ngăn replay cũ mà không làm mất retry hợp lệ
+## 16. Blocking Stale Replays Without Dropping Legitimate Retries
 
-Một timestamp/signature window có thể chặn một HTTP request bị sao chép và gửi lại quá lâu sau đó. Tuy nhiên, provider hợp lệ cũng có thể gửi **event logic cũ** sau vài giờ với một **delivery mới** và signature/timestamp mới.
+A timestamp/signature window blocks copied HTTP requests replayed too long afterward. However, legitimate providers can also resend an **older logical event** hours later with a **new delivery** and fresh signature/timestamp.
 
-Cần tách:
+Separate:
 
-| Khái niệm | Cơ chế |
+| Concept | Mechanism |
 |---|---|
-| HTTP replay dùng lại chữ ký/timestamp cũ | Kiểm tra signature, timestamp window và nonce/delivery policy của provider |
-| Provider retry event logic cũ bằng delivery hợp lệ mới | Tiếp nhận có xác thực, khử trùng theo event ID và bảo vệ business side effect |
-| Event cũ nhưng chưa từng được xử lý | Dùng state machine/version/reconciliation, không loại chỉ vì `occurredAt` xa |
-| Duplicate vượt TTL inbox | Cần business reference/unique constraint và retention policy đủ dài |
+| HTTP replay reusing old signature/timestamp | Verify signature, timestamp window, and provider nonce/delivery rules |
+| Provider retry of old logical event via new valid delivery | Authenticate, deduplicate by `eventId`, and protect business side effects |
+| Old yet never-processed event | Handle via state machine/version/reconciliation; never discard solely due to old `occurredAt` |
+| Duplicate past inbox TTL | Rely on durable business references/unique constraints and sufficient retention |
 
-Một lỗi nguy hiểm là **lọc mọi event có `occurredAt` cũ hơn 10 phút** để “chống replay”. Điều đó có thể làm mất các event được provider giao lại hợp lệ sau sự cố. Chính sách timestamp chỉ nên được áp theo **giao thức ký request thực tế**, còn tính cũ/mới nghiệp vụ được quyết định riêng.
+A dangerous bug is **dropping every event whose `occurredAt` is over 10 minutes old** as "anti-replay." That drops valid provider redeliveries after outages. Freshness policies apply to **request signing timestamps**, while business staleness is handled separately.
 
-### 16.1. Vòng đời dữ liệu dedup
+### 16.1. Dedup Data Lifecycle
 
-Nếu inbox giữ event ID 7 ngày nhưng provider có thể retry sau 30 ngày, một delivery quá hạn có thể bị coi là mới. Cần:
+If the inbox retains event IDs for 7 days while the provider can retry over 30 days, a late redelivery may look brand new. You need to:
 
-- So khớp retention với bảo đảm delivery/replay thật của provider.
-- Duy trì business uniqueness lâu hơn khi tác dụng nhạy cảm như ledger/credit/fulfillment.
-- Có chính sách dọn record đã hoàn tất và record lỗi chưa xử lý khác nhau.
-- Không xóa bằng chứng của operation chưa rõ chỉ vì TTL hết.
-- Cân nhắc quyền riêng tư, mã hóa và thời hạn lưu tối thiểu cần thiết.
+- Match retention to the provider's real delivery/replay guarantees.
+- Keep business uniqueness longer for sensitive effects like ledgers, credits, and fulfillment.
+- Differentiate cleanup policies for completed records vs. unresolved error records.
+- Never purge evidence of ambiguous operations merely because TTL elapsed.
+- Factor in privacy, encryption, and minimum necessary retention.
 
-## 17. Late event có thể đến sau trạng thái cuối: giữ lịch sử, không ghi lùi
+## 17. Late Events May Arrive After Terminal States: Keep History, Never Regress
 
-Giả sử payment hiện `REFUNDED` nhưng nhận webhook `CAPTURED` đến muộn. Có ba câu hỏi độc lập:
+Suppose a payment is currently `REFUNDED` when a late `CAPTURED` webhook arrives. Ask three independent questions:
 
-1. **Event thật không?** Xác minh chữ ký và tham chiếu.
-2. **Fact đã được ghi chưa?** Nếu chưa, có thể cần bổ sung lịch sử capture hoặc ledger record theo business key.
-3. **Projection hiện tại có cần chuyển về CAPTURED không?** Thường **không**, nếu provider xác nhận refund đã hoàn tất và captured là sự kiện cũ.
+1. **Is the event genuine?** Verify signature and references.
+2. **Was the fact recorded?** If missing, add capture history or a ledger record by business key.
+3. **Should the current projection revert to `CAPTURED`?** Usually **no**, if the provider confirmed the refund completed and captured is older.
 
-Với nghiệp vụ phức tạp, một state machine duy nhất có thể không biểu diễn đủ lịch sử:
+In complex workflows, one state machine may fail to represent full history:
 
 ```text
 payment.captureStatus = CAPTURED
@@ -732,22 +732,22 @@ payment.currentBalanceMinor = 0
 payment.history = [authorized, captured, refunded]
 ```
 
-Tách các fact và trạng thái giúp tránh những cập nhật tưởng mâu thuẫn nhưng thật ra mô tả **hai phần khác nhau của giao dịch**. Không gộp partial refunds, chargebacks, voids và settlement vào một cờ boolean.
+Separating facts from projections prevents seemingly contradictory updates that actually describe **different dimensions of a transaction**. Never collapse partial refunds, chargebacks, voids, and settlements into one boolean flag.
 
-### 17.1. Sự kiện đến muộn từ một workflow đã hủy
+### 17.1. Late Events From Cancelled Workflows
 
-Ví dụ job tạo báo cáo đã được người dùng hủy, nhưng worker cũ gửi `report.completed` sau đó. Consumer phải xét:
+For instance, a user cancelled a report job, yet an old worker later emits `report.completed`. The consumer must consider:
 
-- Hủy là yêu cầu “dừng nếu chưa bắt đầu” hay bảo đảm cứng “không bao giờ công bố kết quả”?
-- Worker có được quyền ghi kết quả sau mốc hủy không?
-- Kết quả có cần giữ nội bộ nhưng không thông báo cho người dùng?
-- Có cần bù trừ/cleanup file đã sinh không?
+- Was cancel "stop if unstarted" or a strict guarantee "never publish results"?
+- Was the worker still authorized to write results past cancellation?
+- Should results remain internal without notifying users?
+- Are compensating/cleanup steps needed for generated files?
 
-Không có quy tắc chung “hễ completed thì thắng cancelled” hoặc ngược lại. Cần **state transition contract** xác định điều kiện chuyển trạng thái và race giữa cancel/complete, có version hoặc fencing khi cần.
+There is no universal rule that "completed beats cancelled" or vice versa. Define a **state transition contract** specifying valid transitions and cancel/complete races, using versions or fencing where needed.
 
-## 18. Ví dụ end-to-end: webhook hoàn tiền đến trước capture
+## 18. End-to-End Example: Refund Webhook Arrives Before Capture
 
-Xét payment `pay_810`, provider phát:
+Consider payment `pay_810`; the provider emits:
 
 ```json
 [
@@ -768,43 +768,43 @@ Xét payment `pay_810`, provider phát:
 ]
 ```
 
-Thực tế receiver nhận:
+In practice the receiver observes:
 
 ```text
-T0: E103 version 3 đến trước
-T1: E103 được xác minh và ghi inbox
-T2: Worker thấy thiếu capture context cần cho refund
-T3: Reconciliation query provider theo payment reference
-T4: Provider trả current=refunded; capture/refund transaction IDs
-T5: Consumer ghi fact capture/refund theo unique business IDs
-T6: Consumer chốt projection REFUNDED, sourceVersion=3
-T7: E102 version 2 đến muộn và được lưu inbox
-T8: Worker xác minh E102 thuộc fact đã có, không hạ REFUNDED thành CAPTURED
-T9: E102 bị giao lại; inbox nhận trùng và ack không có tác dụng phụ mới
+T0: E103 version 3 arrives first
+T1: E103 is verified and written to inbox
+T2: Worker notices missing capture context required for refund
+T3: Reconciliation queries provider by payment reference
+T4: Provider returns current=refunded plus capture/refund transaction IDs
+T5: Consumer records capture/refund facts by unique business IDs
+T6: Consumer sets projection REFUNDED, sourceVersion=3
+T7: E102 version 2 arrives late and is written to inbox
+T8: Worker verifies E102 belongs to already-recorded fact, does not downgrade REFUNDED to CAPTURED
+T9: E102 is redelivered; inbox detects duplicate and ACKs with no new side effects
 ```
 
-Đây là **một chiến lược** khi provider có API tra cứu trạng thái và các transaction ID đủ tin cậy. Nếu provider không có lookup, receiver có thể giữ E103 ở `PENDING_DEPENDENCY` cho đến khi E102 đến, hoặc chuyển sang đối soát thủ công sau deadline. Không nên tự tạo capture record giả chỉ vì thấy refunded mà không có bảo đảm từ nguồn.
+This is **one strategy** when the provider exposes reliable status lookup APIs and transaction IDs. Without lookup APIs, the receiver can park E103 in `PENDING_DEPENDENCY` until E102 arrives, or escalate to manual reconciliation after a deadline. Never fabricate synthetic capture records merely upon seeing refunded without source confirmation.
 
-### 18.1. Kết quả cần kiểm chứng
+### 18.1. Invariants to Verify
 
-| Bất biến | Kỳ vọng |
+| Invariant | Expectation |
 |---|---|
-| Trạng thái cuối của payment | `REFUNDED` |
-| Capture fact | Ghi chính xác một lần theo capture reference |
-| Refund fact | Ghi chính xác một lần theo refund reference |
-| Event E102/E103 | Mỗi event ID có một record dedup theo scope |
-| Email/thông báo | Không gửi trùng hoặc gửi thông điệp mâu thuẫn ngoài chính sách |
-| Outbox | Mỗi business event cần phát có định danh idempotency |
-| Webhook retry | Nhận lại không đổi trạng thái đúng |
-| Audit | Có thể giải thích vì sao E102 đến sau E103 |
+| Payment final status | `REFUNDED` |
+| Capture fact | Recorded exactly once by capture reference |
+| Refund fact | Recorded exactly once by refund reference |
+| Events E102/E103 | Each event ID has one dedup record per scope |
+| Emails/notifications | No duplicate sends or contradictory user messages outside policy |
+| Outbox | Each outbound business event has an idempotency identity |
+| Webhook retry | Redelivery leaves final state intact |
+| Audit | Can explain why E102 arrived after E103 |
 
-**Quan trọng:** Nếu consumer chỉ so sánh version và bỏ qua toàn bộ E102 vì `2 < 3`, payment projection có thể vẫn đúng nhưng **fact capture bị thiếu**. Đây là lý do cần phân biệt mô hình projection với ledger/fact.
+**Important:** If the consumer merely compared versions and discarded all of E102 because `2 < 3`, the payment projection might look right while the **capture fact would be missing**. That is why projections must be separated from ledgers/facts.
 
-## 19. Webhook và polling/status endpoint bổ sung cho nhau
+## 19. Webhooks and Polling/Status Endpoints Complement Each Other
 
-Webhook giúp giảm độ trễ thông báo, nhưng hệ thống vẫn nên có đường **đối soát bằng truy vấn** khi cần.
+Webhooks cut notification latency, yet systems still need **query-based reconciliation** when required.
 
-Ví dụ một job export:
+Example export job:
 
 ```http
 POST /v1/exports HTTP/1.1
@@ -815,7 +815,7 @@ Content-Type: application/json
 {"reportType":"sales","month":"2026-11"}
 ```
 
-Server trả:
+Server returns:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -828,182 +828,180 @@ Content-Type: application/json
 }
 ```
 
-Khi hoàn tất, service có thể phát `export.completed` tới endpoint webhook của subscriber. Nếu webhook bị trễ, client vẫn gọi `GET /v1/exports/jobs/job_810` để biết trạng thái. Nếu nhận `export.completed` hai lần, client không tạo hai mục download hay gửi hai email dựa trên event ID trùng.
+When finished, the service can emit `export.completed` to the subscriber's webhook endpoint. If the webhook lags, the client still calls `GET /v1/exports/jobs/job_810` for status. If `export.completed` arrives twice, the client does not add two download entries or send two emails for the same event ID.
 
-Một thiết kế vững thường gồm:
+A solid design typically combines:
 
-- **Status endpoint** để lấy trạng thái hiện tại có thẩm quyền.
-- **Webhook** để cập nhật nhanh mà không polling liên tục.
-- **Inbox/dedup** để chịu được giao lại.
-- **Reconciliation job** để phát hiện sự kiện bị mất hoặc trạng thái chậm.
-- **Lifecycle/retention contract** cho job, event và link download.
+- **Status endpoint** for authoritative current state.
+- **Webhooks** for fast updates without continuous polling.
+- **Inbox/dedup** to tolerate redeliveries.
+- **Reconciliation jobs** to catch missed events or stale states.
+- **Lifecycle/retention contracts** for jobs, events, and download links.
 
-Không nên coi việc “đã được webhook báo completed” là lý do bỏ kiểm tra quyền khi người dùng tải báo cáo. Download URL/authorization vẫn phải được bảo vệ.
+Never treat "webhook already reported completed" as an excuse to skip authorization when users download reports. Protect download URLs and permissions independently.
 
-## 20. Bảo mật và quyền riêng tư của webhook
+## 20. Webhook Security and Privacy
 
-Webhook có thể chứa order ID, payment ID, email, tên khách hàng hoặc thông tin nghiệp vụ nhạy cảm. Tùy mục đích tích hợp:
+Webhooks can carry order IDs, payment IDs, emails, customer names, or sensitive business details. Depending on integration goals:
 
-- Chỉ đưa **tập dữ liệu tối thiểu** cần để subscriber biết có thay đổi; cho phép GET chi tiết qua API có phân quyền khi phù hợp.
-- Mã hóa qua HTTPS/TLS được xác minh, không hạ cấp giao thức khi retry hoặc redirect.
-- Xác minh chữ ký trước khi tin payload; bảo vệ webhook secret trong secret manager, có rotation.
-- Map webhook vào account/tenant đáng tin, không chỉ dựa vào `tenantId` trong JSON.
-- Không dùng event ID làm bearer token truy cập resource.
-- Giới hạn payload, request rate, queue depth, memory và lưu trữ để chống lạm dụng.
-- Log `eventId`/resource ID/correlation ID sau khi xem xét chính sách riêng tư; không ghi raw body/chữ ký/token không cần thiết.
-- Ngăn callback request giả tạo ra hành động chuyển tiền, cấp quyền hoặc hủy tài nguyên.
-- Nếu provider có nhiều endpoint/secret, không vô tình kiểm tra signature bằng secret của tenant khác.
+- Send only the **minimum data subset** needed to signal a change; let authorized API GETs fetch details where appropriate.
+- Encrypt in transit via verified HTTPS/TLS; never downgrade protocols on retries or redirects.
+- Verify signatures before trusting payloads; store webhook secrets in secret managers with rotation.
+- Map webhooks to trusted accounts/tenants rather than relying solely on `tenantId` in JSON.
+- Never use event IDs as bearer tokens for accessing resources.
+- Bound payload sizes, request rates, queue depths, memory, and storage to prevent abuse.
+- Log `eventId`/resource ID/correlation ID subject to privacy policies; omit unnecessary raw bodies, signatures, and tokens.
+- Block forged callbacks from triggering payouts, privilege grants, or resource cancellations.
+- With multi-account receivers, take special care **selecting the right secret before trusting data**: never use an unverified tenant ID in the body to choose authorization routing. Map via verified endpoints/credentials, check signatures against configured secrets, and then verify inner fields match the authenticated account.
 
-Với receiver có nhiều merchant account, cần đặc biệt cẩn thận **xác định secret trước khi tin dữ liệu**: không dùng tenant ID chưa xác thực trong body làm bằng chứng định tuyến quyền. Có thể dựa vào endpoint/credential mapping và xác thực chữ ký theo cấu hình được kiểm soát, rồi kiểm tra các trường bên trong khớp tài khoản đã xác minh.
+## 21. Compatibility of Event Contracts
 
-## 21. Khả năng tương thích của hợp đồng event
+Webhook events are an **API contract**. When providers add fields or new event types, consumers must not blindly execute them as privileged actions.
 
-Sự kiện webhook là một **API contract**. Khi provider thêm field hoặc loại event mới, consumer không nên tự động hiểu chúng như hành động có quyền thực thi.
+Good rules:
 
-Các quy tắc tốt:
-
-| Thay đổi | Điều cần kiểm tra |
+| Change | What to Verify |
 |---|---|
-| Thêm field tùy chọn | Consumer có bỏ qua field không cần mà vẫn validate trường bắt buộc? |
-| Đổi kiểu hoặc ngữ nghĩa field | Có phá parser, fingerprint hoặc business logic? |
-| Thêm event type | Có policy ignore/quarantine an toàn? |
-| Đổi ý nghĩa version | Bộ xử lý order có còn đúng? |
-| Bổ sung nhiều refund cho một payment | Business unique key có đang gộp nhầm những refund khác nhau? |
-| Đổi signature header/algorithm | Receiver có hỗ trợ rotation và thử nghiệm tương thích? |
-| Đổi retry window | Retention inbox và đối soát có còn phù hợp? |
-| Đổi callback timeout | Handler có kịp commit durable inbox và ack? |
-| Đổi field `occurredAt` | Cách tính lag và xử lý late event có còn đúng? |
+| Add optional field | Does the consumer ignore unknown fields while still validating required ones? |
+| Change field type or semantics | Does it break parsers, fingerprints, or business logic? |
+| Add event type | Is there a safe ignore/quarantine policy? |
+| Change version semantics | Does ordering logic still hold? |
+| Support multiple refunds per payment | Do business unique keys accidentally merge distinct refunds? |
+| Change signature header/algorithm | Do receivers support rotation and compatibility testing? |
+| Change retry window | Do inbox retention and reconciliation still align? |
+| Change callback timeout | Can handlers still commit durable inboxes and ACK in time? |
+| Change `occurredAt` semantics | Do lag calculations and late-event handling still work? |
 
-Nên có `eventType`, `schemaVersion` hoặc cơ chế công bố phiên bản tương đương nếu tích hợp yêu cầu; version **của schema** khác với version **của trạng thái resource**. Không dùng `schemaVersion=2` để kết luận payment đã ở event sequence 2.
+Use `eventType`, `schemaVersion`, or equivalent version disclosures where integrations need them; **schema version** differs from **resource state version**. Never read `schemaVersion=2` as meaning the payment is at event sequence 2.
 
-### 21.1. Unknown event type nên xử lý thế nào?
+### 21.1. How Should Unknown Event Types Be Handled?
 
-Tùy contract provider:
+Depending on provider contract:
 
-- Nếu event thuộc danh mục chưa cần xử lý, có thể **lưu metadata rồi ack** mà không áp nghiệp vụ.
-- Nếu event liên quan tài chính nhưng consumer không hiểu, có thể đưa vào **quarantine/dead-letter**, báo cảnh báo và đối soát.
-- Nếu event sai schema hoặc chữ ký, từ chối theo chính sách và không cập nhật business state.
+- If outside needed scope, optionally **log metadata and ACK** without running business logic.
+- If financially relevant yet unrecognized, route to **quarantine/dead-letter**, alert, and reconcile.
+- If violating schema or signature, reject per policy without mutating business state.
 
-Không retry vô hạn một event hợp lệ nhưng **consumer chưa có code xử lý**, vì nó chỉ làm tăng tải mà không tạo ra tính đúng đắn. Cũng không im lặng bỏ các event có thể ảnh hưởng ledger.
+Never infinitely retry a valid event that **the consumer has no handler for**, as it only creates load without producing correctness. Nor silently drop events that can impact ledgers.
 
-## 22. Quan sát và xử lý sự cố
+## 22. Observability and Incident Handling
 
-Một luồng webhook có thể “trông khỏe” vì đa số HTTP handler trả `204`, trong khi hàng trăm event đang mắc trong queue. Cần đo **cả tiếp nhận và hoàn tất nghiệp vụ**.
+A webhook flow can "look healthy" because most HTTP handlers return `204`, while hundreds of events pile up in queues. Measure **both intake and business completion**.
 
-| Chỉ số | Mục tiêu |
+| Metric | Purpose |
 |---|---|
-| Số request webhook nhận theo provider/event type | Nắm khối lượng vào |
-| Tỷ lệ xác minh chữ ký thất bại | Phát hiện cấu hình sai hoặc tấn công |
-| Tỷ lệ event trùng theo `eventId` | Đo delivery retry và idempotency |
-| Số inbox `RECEIVED/PROCESSING/PENDING_DEPENDENCY` | Phát hiện backlog |
-| Tuổi event cũ nhất chưa xử lý | Đo nguy cơ chậm nghiệp vụ |
-| Delivery lag và processing lag | Phân biệt chậm gửi với chậm xử lý |
-| Tỷ lệ event out-of-order và gap | Phát hiện thiếu/thứ tự sai |
-| Số cập nhật bị từ chối vì stale version | Kiểm chứng cơ chế chống ghi lùi |
-| Số event vào dead-letter/quarantine | Phát hiện lỗi schema/logic |
-| Số lần reconcile và thời gian giải quyết | Đánh giá khả năng hồi phục |
-| Số side effect trùng trong DB/downstream | Phát hiện thất bại nghiệp vụ thật |
-| Event signature/schema version mismatch | Cảnh báo thay đổi hợp đồng |
+| Webhook requests received by provider/event type | Understand inbound volume |
+| Signature verification failure rate | Spot misconfigurations or attacks |
+| Duplicate event rate by `eventId` | Measure delivery retries and idempotency |
+| Inbox counts in `RECEIVED`/`PROCESSING`/`PENDING_DEPENDENCY` | Spot backlogs |
+| Age of oldest unprocessed event | Measure business delay risk |
+| Delivery lag and processing lag | Separate send delays from processing delays |
+| Out-of-order and gap event rates | Detect missing or reordered events |
+| Updates rejected due to stale version | Confirm anti-regression guards |
+| Events routed to dead-letter/quarantine | Spot schema or logic failures |
+| Reconciliation runs and resolution times | Assess recovery capability |
+| Duplicate side effects in DB/downstream | Catch real business failures |
+| Event signature/schema version mismatches | Warn on contract drift |
 
-**Không dùng một số đếm duplicate cao làm bằng chứng hệ thống sai**: provider retry là bình thường. Quan trọng là consumer **không tạo tác dụng trùng** và có thể xử lý event bị giao lại, sai thứ tự hoặc quá hạn.
+**Never treat high duplicate counts alone as proving your system is broken**: provider retries are normal. What matters is that consumers **create zero duplicate effects** and handle redelivered, out-of-order, and late events cleanly.
 
-### 22.1. Quy trình ứng phó một event muộn bất thường
+### 22.1. Procedure for Handling an Unusual Late Event
 
-Khi một payment đã refunded nhưng có callback captured tới sau nhiều giờ:
+When a payment is already refunded yet a captured callback arrives hours later:
 
-1. Xác minh authenticity, scope và reference.
-2. Kiểm tra event đã thấy trước chưa; đối chiếu fact với ledger.
-3. Đọc trạng thái hiện tại từ nguồn có thẩm quyền nếu cần.
-4. Xác định event là thông báo cũ, sự kiện mới thực sự hay dấu hiệu mâu thuẫn.
-5. Không hạ projection thành captured chỉ dựa callback đến sau.
-6. Nếu có bằng chứng mâu thuẫn, chuyển manual review với audit.
-7. Kiểm tra retention/retry window và event gap trước khi kết luận lỗi provider.
+1. Verify authenticity, scope, and references.
+2. Check if the event was seen before; reconcile facts against ledgers.
+3. Read current status from the authoritative source if needed.
+4. Determine whether the event is stale notification, a genuinely new event, or a contradiction.
+5. Never downgrade the projection to captured solely because of the late callback.
+6. If contradictory evidence exists, route to audited manual review.
+7. Check retention/retry windows and event gaps before blaming the provider.
 
-## 23. Bộ kiểm thử tối thiểu cho trùng, sai thứ tự và đến muộn
+## 23. Minimum Test Suite for Duplicates, Out-of-Order, and Lateness
 
-Bộ kiểm thử nên sử dụng fixture có **event ID**, **business ID**, **version** và trạng thái DB quan sát được; test cần kiểm tra side effect thật, không chỉ mã HTTP.
+Test suites should use fixtures with **event IDs**, **business IDs**, **versions**, and observable DB state; assert real side effects, not merely HTTP codes.
 
-| Ca kiểm thử | Cách tạo tình huống | Kỳ vọng |
+| Test Case | Setup | Expectation |
 |---|---|---|
-| Delivery trùng tuần tự | Gửi E102 hai lần cùng event ID | Một tác dụng; lần sau ack an toàn |
-| Delivery trùng đồng thời | Hai request E102 tới hai instance | Unique inbox/claim ngăn xử lý trùng |
-| Mất HTTP ack | Commit inbox rồi cắt response | Retry E102 không tạo record/side effect mới |
-| Crash trước commit inbox | Dừng handler ngay trước commit | Provider retry, event được tiếp nhận sau |
-| Crash sau commit inbox | Dừng trước `204` | Event còn bền vững và xử lý được |
-| Crash worker trước business commit | Rollback transaction | Retry cùng inbox row không tạo trạng thái nửa vời |
-| Crash worker sau business commit | Không ack job/queue | Đọc `PROCESSED`, không áp tác dụng hai lần |
-| Hai worker claim một row | Cùng đọc event pending | Chỉ một owner xử lý hoặc business update có CAS |
-| Captured trước authorized | Nhận version 2 rồi 1 | Không hạ trạng thái từ captured về authorized |
-| Refunded trước captured | Nhận version 3 rồi 2 | Projection đúng, facts/ledger đủ |
-| Gửi lại captured sau refunded | E102 xuất hiện lại | Không đổi refunded thành captured |
-| Sequence gap | Nhận version 8 khi đang ở 5 | Detect gap khi hợp đồng cho phép; reconcile/buffer |
-| Snapshot đến muộn | Event version cũ tới sau version mới | Không ghi lùi projection |
-| Delta đến muộn | Một lần trừ tồn kho đến sau | Không bỏ mất delta bắt buộc |
-| Không có version | Provider chỉ gửi `payment.updated` | Query authoritative state hoặc xử lý theo policy |
-| Webhook giả | Signature sai | Từ chối, không đưa vào inbox nghiệp vụ |
-| Signature đúng nhưng sai account | Reference/merchant không khớp | Không cập nhật tenant khác |
-| Timestamp HTTP replay cũ | Gửi lại request signature/timestamp đã quá hạn | Từ chối theo giao thức ký |
-| Event logic cũ giao lại hợp lệ | Delivery mới ký hợp lệ, occurredAt cũ | Dedup và xử lý theo trạng thái, không bỏ chỉ vì cũ |
-| Event ID trùng nhưng payload mâu thuẫn | Cùng key với dữ liệu cốt lõi khác | Quarantine/alert, không âm thầm áp mới |
-| Event type chưa hỗ trợ | Sender thêm loại event | Theo ignore/quarantine policy, không chạy lệnh tùy ý |
-| Webhook tới trước khi DB tạo resource | Event reference chưa tìm thấy cục bộ | Pending/reconcile; không tự phát business record sai |
-| Webhook sai thứ tự do partition | Hai queue/worker có lag khác nhau | Policy version/CAS vẫn đúng |
-| Outbox gửi lại sau mất ack | Subscriber đã commit, sender retry | Không tạo email/ledger trùng |
-| Side effect ngoài DB | Worker đã gửi email rồi crash | Message ID/idempotency downstream bảo vệ |
-| Retention inbox đã hết | Retry một event cũ | Business reference/ledger vẫn chống trùng khi cần |
-| Event muộn sau cancel job | Worker complete sau khi user cancel | Theo state transition, không công bố kết quả trái policy |
-| Poll và webhook chạy đua | Poll thấy pending, webhook ghi completed | Poll không ghi lùi completed |
-| Provider 429/503 khi đối soát | Lookup bị quá tải | Backoff/jitter và retry budget |
-| Batch redrive | Admin redrive 100 event trong DLQ | Không nhân side effect; audit người thực hiện |
-| Privacy | Caller khác tenant thử xem trạng thái event | Không lộ resource hoặc dữ liệu nhạy cảm |
+| Sequential duplicate delivery | Send E102 twice with same event ID | Single effect; second ACKed safely |
+| Concurrent duplicate delivery | Two E102 requests hit two instances | Unique inbox/claim stops duplicate execution |
+| Lost HTTP ACK | Commit inbox then drop response | Retry E102 creates no new record/side effect |
+| Crash before inbox commit | Stop handler right before commit | Provider retries, event accepted next time |
+| Crash after inbox commit | Stop before `204` | Event persists durably and still processes |
+| Worker crash before business commit | Roll back transaction | Retrying same inbox row avoids partial state |
+| Worker crash after business commit | Skip queue ACK | Sees `PROCESSED`, never applies effects twice |
+| Two workers claim one row | Read same pending event concurrently | Single owner or CAS guards business update |
+| Captured before authorized | Deliver version 2 then 1 | Status never drops from captured to authorized |
+| Refunded before captured | Deliver version 3 then 2 | Projection accurate, facts/ledgers complete |
+| Redelivered captured after refunded | E102 arrives again | Does not flip refunded back to captured |
+| Sequence gap | Receive version 8 while at 5 | Gap detected if contracted; reconciles/buffers |
+| Late snapshot | Older version arrives after newer version | Projection does not regress |
+| Late delta | Inventory decrement arrives late | Mandatory delta is not dropped |
+| Versionless events | Provider sends only `payment.updated` | Queries authoritative state or follows policy |
+| Forged webhook | Invalid signature | Rejected, excluded from business inbox |
+| Valid signature, wrong account | Reference/merchant mismatch | Never mutates another tenant |
+| Stale HTTP replay timestamp | Replay expired signature/timestamp | Rejected per signing protocol |
+| Legitimate redelivery of old logical event | Fresh validly signed delivery, old `occurredAt` | Deduplicated and handled by state, not dropped just for age |
+| Duplicate event ID, conflicting payload | Same key with differing core data | Quarantined/alerted, never silently overwritten |
+| Unsupported event type | Sender adds new event type | Ignored/quarantined per policy, no arbitrary execution |
+| Webhook arrives before local DB resource exists | Reference not yet found locally | Pending/reconcile; never fabricates bad business record |
+| Reordering across partitions | Two queues/workers have different lag | Version/CAS policy remains correct |
+| Outbox resend after lost ACK | Subscriber committed, sender retries | No duplicate emails/ledgers |
+| External side effects | Worker sends email then crashes | Downstream message ID/idempotency protects |
+| Expired inbox retention | Retry very old event | Business references/ledgers still guard when needed |
+| Late event after job cancel | Worker completes after user cancels | Follows state transition contract without breaking policy |
+| Poll and webhook race | Poll sees pending, webhook marks completed | Poll does not overwrite completed backward |
+| Provider `429`/`503` during reconciliation | Lookup overloaded | Bounded backoff/jitter and retry budget |
+| Batch redrive | Admin redrives 100 DLQ events | No duplicate side effects; actor audited |
+| Privacy | Different tenant probes event status | No resource or sensitive data leaked |
 
-### 23.1. Không chỉ assert một response 2xx
+### 23.1. Never Assert Only a 2xx Response
 
-Sau bài test, xác minh các bất biến:
+After tests, verify invariants:
 
-- Số payment captured/refund thực sự tại nguồn và ledger nội bộ.
-- Không có hai bản ghi cùng business reference trong hệ thống yêu cầu uniqueness.
-- State projection cuối phù hợp nguồn sự thật.
-- Inbox lưu được đủ bằng chứng event trùng, event cũ, event đang chờ.
-- Event đòi xử lý lại có đường retry/reconcile/manual review.
-- Outbox/notification không phát các tác dụng lặp trái nghiệp vụ.
-- Metrics và audit có thể giải thích vì sao event bị bỏ qua hoặc đưa vào review.
+- Actual captured/refunded counts at the source and internal ledger.
+- Zero duplicate records sharing a unique business reference.
+- Final state projection matches the source of truth.
+- Inbox holds accurate evidence of duplicates, stale events, and pending items.
+- Failed events have retry/reconcile/manual review paths.
+- Outbox/notifications emit no illegal duplicate effects.
+- Metrics and audits explain why events were skipped or routed to review.
 
-Một consumer có thể luôn trả `204` nhưng **vẫn hỏng dữ liệu**. Do đó cần kiểm tra trạng thái cuối và hệ thống phụ thuộc, không dừng ở HTTP response.
+A consumer can return `204` every time and **still corrupt data**. Always verify terminal state and downstream systems rather than stopping at HTTP responses.
 
-## 24. Các anti-pattern phổ biến
+## 24. Common Anti-Patterns
 
-**“Webhook đã gửi tới một lần thì sẽ không tới nữa.”** Timeout hoặc mất acknowledgement khiến provider giao lại là bình thường.
+**"The webhook arrived once, so it won't come again."** Timeouts and lost ACKs routinely cause provider redeliveries.
 
-**“Nhận event nào thì cập nhật status event đó.”** Sự kiện đến muộn có thể ghi lùi projection.
+**"Update status to whatever event just arrived."** Late events can regress projections.
 
-**“Chỉ cần nhớ event ID trong một biến `Set`.”** Nhiều instance và restart không chia sẻ bộ nhớ; cần trạng thái bền vững.
+**"Just track seen event IDs in an in-memory `Set`."** Multiple instances and restarts lose in-memory state; persist durably.
 
-**“Đã ghi event ID nghĩa là mọi side effect đã thành công.”** Inbox tiếp nhận và business completion là hai trạng thái khác nhau.
+**"Saving the event ID means all side effects succeeded."** Inbox acceptance and business completion are separate states.
 
-**“Chỉ cần dùng receivedAt để sắp thứ tự.”** Thứ tự nhận phản ánh mạng/worker, không phải thứ tự nghiệp vụ.
+**"Just order by `receivedAt`."** Arrival time reflects networks and workers, not business order.
 
-**“Version cao nhất luôn thắng.”** Chỉ phù hợp với snapshot có bảo đảm; delta/fact có thể phải áp đủ.
+**"Highest version always wins."** Works only for guaranteed full snapshots; deltas and facts may all need applying.
 
-**“Mọi event đến muộn đều phải bị bỏ.”** Sự kiện cũ có thể chứa một fact ledger chưa ghi hoặc cần đối soát.
+**"Discard all late events."** Stale-arriving events may hold unrecorded ledger facts or trigger needed reconciliation.
 
-**“Webhook đến từ IP provider là đủ tin.”** Cần signature/account mapping/validation theo contract.
+**"Trusting webhooks from provider IPs is enough."** Enforce signatures, account mappings, and validation per contract.
 
-**“Trả 2xx sớm nhất có thể kể cả chưa lưu.”** Có thể làm mất event vĩnh viễn sau crash.
+**"Return 2xx as early as possible even before saving."** Crashes permanently drop events.
 
-**“Trả 500 cho duplicate để yêu cầu sender dừng.”** Thường khiến sender retry nhiều hơn.
+**"Return 500 on duplicates to tell the sender to stop."** Usually makes senders retry even more.
 
-**“Gửi email trực tiếp trong DB transaction để đạt exactly-once.”** HTTP call bên ngoài không rollback cùng DB; dùng outbox và ID nghiệp vụ.
+**"Send emails inside DB transactions for exactly-once."** External HTTP calls do not roll back with DBs; use outboxes and business IDs.
 
-**“Inbox giữ 1 ngày là đủ cho mọi provider.”** Phải xét retry window, sự kiện đến muộn và business retention.
+**"Keeping inbox records for 1 day works for every provider."** Align with retry windows, late arrivals, and business retention.
 
-**“Unknown event type có thể bỏ qua không cần theo dõi.”** Có thể bỏ lỡ sự kiện tài chính quan trọng khi contract tiến hóa.
+**"Ignore unknown event types without tracking."** Can silently miss critical financial events as contracts evolve.
 
-**“Đã có webhook nên không cần GET status.”** Hệ thống vẫn cần đối soát khi callback thất lạc, chậm hoặc mâu thuẫn.
+**"We have webhooks, so we don't need status GET."** Reconciliation remains vital when callbacks go missing, lag, or conflict.
 
-## 25. Bài tập thực hành
+## 25. Practice Exercise
 
-Một dịch vụ nhận webhook của công việc xuất báo cáo. Provider phát:
+A service receives report-export webhooks. The provider emits:
 
 ```json
 [
@@ -1022,66 +1020,66 @@ Một dịch vụ nhận webhook của công việc xuất báo cáo. Provider p
 ]
 ```
 
-Thứ tự nhận:
+Arrival order:
 
 ```text
-T0: Nhận evt_202 (completed), commit và ack
-T1: Nhận evt_201 (started) đến muộn
-T2: Provider giao lại evt_202 do mất HTTP ack
-T3: Client GET trạng thái job_81
+T0: Receives evt_202 (completed), commits and ACKs
+T1: Receives delayed evt_201 (started)
+T2: Provider redelivers evt_202 due to lost HTTP ACK
+T3: Client GETs status of job_81
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Tại T0 consumer có nên chờ `started` mới xử lý `completed`?
-2. Tại T1 có nên chuyển job trở về `running`?
-3. Tại T2 phản hồi webhook nên thế nào?
-4. Tại T3 client nên nhận trạng thái gì?
-5. Nếu sự kiện completed chứa download URL hết hạn, API có nên trả link cũ chỉ vì đó là event mới nhất không?
+1. At T0, must the consumer wait for `started` before handling `completed`?
+2. At T1, should the job revert to `running`?
+3. At T2, how should the webhook respond?
+4. At T3, what status should the client receive?
+5. If the completed event contains an expired download URL, should the API keep returning that stale link just because it was the newest event?
 
-**Hướng trả lời:**
+**Guided Answers:**
 
-1. Phụ thuộc contract. Với event snapshot chứa trạng thái hoàn tất và version 2 đáng tin, có thể cập nhật completed; với delta bắt buộc áp theo thứ tự, cần xử lý thiếu version 1 hoặc reconcile.
-2. Không nếu version 1 cũ và state machine không cho completed → running.
-3. Sau khi xác minh signature và thấy same event identity đã durable, ack `2xx` mà không phát lại tác dụng phụ.
-4. GET trả trạng thái hiện tại có thẩm quyền, thường là `completed`, không phải `started` vì callback cũ.
-5. Không tự trả một URL hết hạn; theo hợp đồng có thể tạo link tải mới đã phân quyền hoặc yêu cầu client lấy qua status/download endpoint an toàn.
+1. Depends on contract. For snapshot events carrying completed state and reliable version 2, it can mark completed; for sequential deltas, handle missing version 1 or reconcile.
+2. No, since version 1 is older and the state machine forbids `completed → running`.
+3. After verifying the signature and seeing the same durable event identity, return `2xx` ACK without repeating side effects.
+4. GET returns the authoritative current state—`completed`, not `started` from the stale callback.
+5. Never blindly return expired URLs; issue a fresh authorized download link per contract or direct clients to the secure status/download endpoint.
 
-Bài tập cho thấy **thứ tự phát event, thứ tự nhận và trạng thái cuối** không phải lúc nào cũng trùng nhau.
+This exercise illustrates how **emission order, arrival order, and final state** do not always align.
 
-## 26. Checklist thiết kế consumer webhook
+## 26. Webhook Consumer Design Checklist
 
-- [ ] Đã nắm rõ delivery guarantee, timeout, retry policy và event retention của provider.
-- [ ] Phân biệt event ID, delivery ID, resource ID, business reference và request ID.
-- [ ] Khóa dedup có scope provider/account/tenant đáng tin, dùng unique constraint bền vững.
-- [ ] Tiếp nhận có xác minh chữ ký, raw body, TLS, kích thước và schema trước khi tin payload.
-- [ ] Chỉ ack `2xx` sau khi xử lý hoặc lưu durable inbox theo contract.
-- [ ] Duplicate không tạo record nghiệp vụ hoặc side effect trùng; HTTP ack không gây retry vô hạn.
-- [ ] Worker có claim/CAS/transaction; crash trước/sau commit đều phục hồi được.
-- [ ] Business unique key ngăn trùng tác dụng ngay cả khi hai event ID khác nhau.
-- [ ] Phân biệt snapshot event, delta event và fact event trước khi chọn quy tắc bỏ version cũ.
-- [ ] Ordering được xác định theo aggregate/partition và đúng bảo đảm provider.
-- [ ] Không dựa vào receivedAt/occurredAt đơn thuần để kết luận thứ tự tuyệt đối.
-- [ ] Có cơ chế gap detection/buffer/replay/reconcile nếu contract hỗ trợ hoặc nghiệp vụ yêu cầu.
-- [ ] State machine ngăn chuyển trạng thái lùi và xử lý late events theo domain.
-- [ ] Fact ledger và projection hiện tại được bảo vệ riêng; không bỏ fact chỉ vì event đến muộn.
-- [ ] Outbox bảo vệ việc phát sự kiện cùng business transaction; downstream idempotency bảo vệ tác dụng ngoài DB.
-- [ ] Có đường xử lý unknown event type, payload mâu thuẫn và schema version mới.
-- [ ] Retry nội bộ có backoff/jitter/attempt budget, dead-letter và redrive an toàn.
-- [ ] Retention dedup phù hợp retry window; unresolved records và business ledger không bị xóa thiếu căn cứ.
-- [ ] Có status GET/reconciliation để phục hồi khi webhook thất lạc hoặc không đủ bằng chứng.
-- [ ] Cache, log, metrics, audit, webhook payload và download link tuân thủ quyền riêng tư.
-- [ ] Có kiểm thử duplicate đồng thời, reorder, late callback, crash, webhook giả và polling race.
-- [ ] Tài liệu API mô tả hợp đồng sự kiện, ordering, idempotency, acknowledgement và thời điểm chốt kết quả.
+- [ ] Understood the provider's delivery guarantees, timeouts, retry policy, and event retention.
+- [ ] Separated event ID, delivery ID, resource ID, business reference, and request ID.
+- [ ] Dedup key is scoped by trusted provider/account/tenant with durable unique constraints.
+- [ ] Intake verifies signatures, raw bodies, TLS, size limits, and schemas before trusting payloads.
+- [ ] Returns `2xx` ACK only after processing or durable inbox persistence per contract.
+- [ ] Duplicates create no duplicate business records or side effects, and ACKs avoid endless retries.
+- [ ] Workers use claims/CAS/transactions; crashes before or after commit recover cleanly.
+- [ ] Business unique keys block duplicate effects even when two distinct event IDs arrive.
+- [ ] Distinguished snapshot events, delta events, and fact events before discarding older versions.
+- [ ] Ordering is scoped by aggregate/partition matching provider guarantees.
+- [ ] Never relies solely on `receivedAt`/`occurredAt` for total causal ordering.
+- [ ] Supports gap detection, buffering, replay, or reconciliation when contracted or required.
+- [ ] State machine blocks backward transitions and handles late events per domain rules.
+- [ ] Fact ledgers and current projections are guarded separately; never drop needed facts just for lateness.
+- [ ] Outboxes protect event emission alongside business transactions; downstream idempotency guards external effects.
+- [ ] Handles unknown event types, conflicting payloads, and new schema versions cleanly.
+- [ ] Internal retries use backoff/jitter/attempt budgets, DLQs, and safe redrives.
+- [ ] Dedup retention matches retry windows; unresolved records and business ledgers are never prematurely purged.
+- [ ] Status GET / reconciliation recovers from missed or conflicting webhooks.
+- [ ] Caches, logs, metrics, audits, webhook payloads, and download links respect privacy.
+- [ ] Tests cover concurrent duplicates, reordering, late callbacks, crashes, spoofed webhooks, and polling races.
+- [ ] API docs explain event contracts, ordering, idempotency, acknowledgments, and completion criteria.
 
-**Kết luận:** Webhook và sự kiện bất đồng bộ là cơ chế **thông báo thay đổi**, không mặc nhiên là luồng thông điệp exactly-once và đúng thứ tự. Một consumer đáng tin cần **định danh sự kiện, lưu bền vững, khử trùng nguyên tử, bảo vệ tác dụng nghiệp vụ, so sánh phiên bản đúng ngữ nghĩa, kiểm soát chuyển trạng thái và đối soát với nguồn sự thật**. Khi những lớp này phối hợp, việc callback bị gửi lại, đổi thứ tự hoặc đến muộn sẽ không làm hệ thống nhân đôi tác dụng hoặc ghi lùi dữ liệu.
+**Conclusion:** Webhooks and asynchronous events are **change-notification mechanisms**, not inherently exactly-once or ordered message streams. Reliable consumers require **event identity, durable persistence, atomic deduplication, business effect guards, semantically accurate version comparisons, state-transition controls, and source-of-truth reconciliation**. When these layers work together, redelivered, reordered, or late callbacks will neither duplicate business effects nor regress data.
 
-### Tài liệu tham khảo
+### References
 
-- **RFC 9110 — HTTP Semantics**: ngữ nghĩa response, `2xx`, `4xx`, `5xx` và an toàn phương thức HTTP. https://www.rfc-editor.org/rfc/rfc9110
-- **RFC 9457 — Problem Details for HTTP APIs**: phản hồi lỗi có cấu trúc nếu webhook/API trạng thái dùng Problem Details. https://www.rfc-editor.org/rfc/rfc9457
-- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication**: nền tảng xác thực thông điệp HMAC. https://www.rfc-editor.org/rfc/rfc2104
-- **OWASP REST Security Cheat Sheet**: các nguyên tắc bảo vệ REST API được áp dụng cùng với chính sách xác minh webhook chuyên biệt của provider. https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html
-- **OWASP API Security Top 10 (2023)**: giới hạn tài nguyên, authorization và an toàn tích hợp. https://owasp.org/API-Security/editions/2023/en/0x00-header/
-- **PostgreSQL — INSERT / ON CONFLICT**: uniqueness và xử lý conflict khi lưu inbox/outbox. https://www.postgresql.org/docs/current/sql-insert.html
-- **CloudEvents Specification**: cách mô tả metadata sự kiện có cấu trúc, tách ID/type/source/time và data. https://github.com/cloudevents/spec/blob/main/cloudevents/spec.md
+- **RFC 9110 — HTTP Semantics**: response semantics, `2xx`, `4xx`, `5xx`, and HTTP method safety. https://www.rfc-editor.org/rfc/rfc9110
+- **RFC 9457 — Problem Details for HTTP APIs**: structured error responses when webhooks or status APIs use Problem Details. https://www.rfc-editor.org/rfc/rfc9457
+- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication**: foundation of HMAC message authentication. https://www.rfc-editor.org/rfc/rfc2104
+- **OWASP REST Security Cheat Sheet**: REST API security controls applied alongside provider-specific webhook verification policies. https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html
+- **OWASP API Security Top 10 (2023)**: resource limits, authorization, and integration risks. https://owasp.org/API-Security/editions/2023/en/0x00-header/
+- **PostgreSQL — INSERT / ON CONFLICT**: uniqueness and conflict handling when persisting inboxes/outboxes. https://www.postgresql.org/docs/current/sql-insert.html
+- **CloudEvents Specification**: structured event metadata separating ID/type/source/time from data. https://github.com/cloudevents/spec/blob/main/cloudevents/spec.md

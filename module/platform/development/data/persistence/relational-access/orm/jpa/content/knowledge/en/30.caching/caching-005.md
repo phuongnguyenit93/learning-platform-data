@@ -1,8 +1,8 @@
-# Chọn chế độ cache bằng CacheRetrieveMode và CacheStoreMode trong JPA
+# Selecting Cache Modes with CacheRetrieveMode and CacheStoreMode in JPA
 
-Trong một ứng dụng dùng **Jakarta Persistence (JPA)**, hai lần truy cập cùng một entity không nhất thiết dẫn tới hai câu SQL giống nhau. Entity có thể đã nằm trong **persistence context (first-level cache)** của `EntityManager` hiện tại, hoặc một bản sao của state entity có thể được lưu trong **shared cache (second-level cache)** dùng chung giữa nhiều persistence contexts. Cơ chế này giúp giảm số lần đọc cơ sở dữ liệu, nhưng cần được quản lý cẩn thận khi dữ liệu được cập nhật bởi nhiều giao dịch, nhiều node ứng dụng hoặc hệ thống bên ngoài JPA.
+In an application using **Jakarta Persistence (JPA)**, accessing the same entity twice does not necessarily produce two identical SQL statements. The entity may already reside in the **persistence context (first-level cache)** of the current `EntityManager`, or a copy of the entity state may be stored in a **shared cache (second-level cache)** shared across multiple persistence contexts. This mechanism helps reduce database reads, yet requires careful management when data is updated by multiple transactions, multiple application nodes, or systems outside JPA.
 
-JPA định nghĩa hai enum tiêu chuẩn để điều khiển cách một thao tác đọc tương tác với **shared entity cache**:
+JPA defines two standard enums to control how a read operation interacts with the **shared entity cache**:
 
 ~~~java
 import jakarta.persistence.CacheRetrieveMode;
@@ -16,12 +16,12 @@ CacheStoreMode.BYPASS;
 CacheStoreMode.REFRESH;
 ~~~
 
-Hai hướng điều khiển độc lập:
+Two independent control axes:
 
-- **`CacheRetrieveMode`:** có **đọc state entity từ shared cache** khi cần tìm entity không?
-- **`CacheStoreMode`:** có **đưa state entity đọc được vào shared cache**, bỏ qua việc lưu, hay **buộc làm mới cache từ database** không?
+- **`CacheRetrieveMode`:** should **entity state be read from the shared cache** when finding an entity?
+- **`CacheStoreMode`:** should **retrieved entity state be placed into the shared cache**, skip storing, or **force refreshing the cache from the database**?
 
-Ví dụ:
+Example:
 
 ~~~java
 Product product = em.find(
@@ -36,20 +36,20 @@ Product product = em.find(
 );
 ~~~
 
-Ví dụ này minh họa việc muốn nạp state từ database và làm mới shared cache của Product. Tuy nhiên, còn một giới hạn quan trọng: **nếu Product đã được quản lý trong chính persistence context của `em`, JPA có thể dùng managed instance hiện có thay vì tạo một lần đọc DB mới.** Các cache mode trên không phải lệnh xóa first-level cache hoặc “luôn SELECT lại bất chấp mọi trạng thái”.
+This example illustrates wanting to load state from the database and refresh Product's shared cache. However, there is an important limitation: **if Product is already managed in `em`'s persistence context, JPA may return the existing managed instance instead of issuing a fresh DB read.** These cache modes are not commands to clear the first-level cache or "always re-SELECT regardless of state."
 
-Bài học tập trung vào cách chọn đúng từng mode, thiết lập chúng cho `find()` và query, phối hợp `@Cacheable`, shared-cache-mode, `refresh()`/`evict()`, transaction và phiên bản entity, tránh nhầm lẫn giữa cache hit và dữ liệu mới nhất, và kiểm thử trên provider thực.
+This lesson focuses on choosing each mode properly, setting them on `find()` and queries, coordinating `@Cacheable`, shared-cache-mode, `refresh()`/`evict()`, transactions and entity versions, avoiding confusion between cache hits and latest data, and testing on a real provider.
 
-## 1. Vì sao phải chọn chế độ cache?
+## 1. Why Must We Choose a Cache Mode?
 
-Giả sử bảng `products`:
+Suppose we have a `products` table:
 
 ~~~text
 id | sku        | name          | price  | version
 10 | JAVA-BOOK  | Java Handbook | 100000 | 7
 ~~~
 
-Một service thường đọc thông tin Product để hiển thị danh mục. Nếu hàng nghìn requests cùng đọc cùng một Product ít thay đổi, shared cache có thể giúp giảm truy vấn:
+A service frequently reads Product information to display a catalog. If thousands of requests repeatedly read the same rarely changing Product, the shared cache can reduce queries:
 
 ~~~text
 Request A / EntityManager A  ──┐
@@ -62,44 +62,44 @@ Request C / EntityManager C  ──┘
                           Database
 ~~~
 
-Nhưng khi nhân viên quản trị vừa cập nhật giá bằng SQL ngoài ứng dụng:
+However, when an administrator updates the price via SQL outside the application:
 
 ~~~text
 Database: Product#10.price = 120000
 Shared cache: Product#10.price = 100000
 ~~~
 
-một request mới có thể nhận state cũ nếu cache không được invalidated/updated theo đúng giao thức.
+a new request may receive stale state if the cache was not invalidated/updated under the proper protocol.
 
-Ứng dụng cần chọn:
+The application must choose:
 
-- Với màn hình danh mục cho phép dữ liệu có độ trễ nhỏ: **ưu tiên cache để giảm tải**.
-- Với một thao tác cần đọc state mới hơn do thay đổi ngoài JPA: **bỏ qua lượt đọc shared cache**, có thể làm mới cached state.
-- Với một tác vụ đọc không muốn làm nóng shared cache bằng hàng loạt entities ít được truy cập lại: **bỏ qua ghi state mới vào cache**.
-- Với dữ liệu cực kỳ nhạy cảm về nhất quán: không chỉ chọn hint, mà còn cần transaction, validation, locking và database constraints.
+- For catalog screens tolerating slight data lag: **prefer cache to reduce load**.
+- For an operation needing fresher state due to changes outside JPA: **bypass reading the shared cache**, optionally refreshing cached state.
+- For a read task that should not warm the shared cache with lots of rarely re-accessed entities: **bypass storing new state into the cache**.
+- For data highly sensitive to consistency: do not rely only on hints—also use transactions, validation, locking, and database constraints.
 
-**Cache mode là công cụ điều khiển hiệu năng/độ mới của quá trình load entity, không phải cơ chế thay thế transaction isolation.**
+**Cache mode is a tool for controlling performance/freshness during entity loading, not a replacement for transaction isolation.**
 
-## 2. Phân biệt ba lớp “cache” thường bị trộn lẫn
+## 2. Distinguishing Three Often-Conflated "Cache" Layers
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ~~~text
-Ứng dụng gọi em.find(Product.class, 10L)
+Application calls em.find(Product.class, 10L)
               |
               v
     ┌───────────────────────┐
     │ Persistence context   │
     │ First-level cache     │
-    │ (mỗi EntityManager)   │
+    │ (per EntityManager)   │
     └───────────────────────┘
               |
-              | chưa có managed Product#10
+              | managed Product#10 absent
               v
     ┌───────────────────────┐
     │ Shared entity cache   │
     │ Second-level cache    │
-    │ (tùy cấu hình)        │
+    │ (configuration-dep.)  │
     └───────────────────────┘
               |
               | miss/bypass/refresh
@@ -110,9 +110,9 @@ Sơ đồ khái quát:
     └───────────────────────┘
 ~~~
 
-### First-level cache: persistence context
+### First-Level Cache: Persistence Context
 
-Trong một persistence context:
+Within one persistence context:
 
 ~~~java
 Product first = em.find(Product.class, 10L);
@@ -121,67 +121,67 @@ Product second = em.find(Product.class, 10L);
 System.out.println(first == second); // true
 ~~~
 
-JPA quản lý **một instance** theo entity identity trong context. Điều này phục vụ identity map, dirty checking và transaction semantics. Nó **không phải shared cache** mà `CacheRetrieveMode`/`CacheStoreMode` chủ yếu điều khiển.
+JPA manages **one instance** per entity identity in the context. This serves the identity map, dirty checking, and transaction semantics. It **is not the shared cache** that `CacheRetrieveMode`/`CacheStoreMode` primarily govern.
 
-### Second-level cache: shared entity cache
+### Second-Level Cache: Shared Entity Cache
 
-Nếu provider bật cơ chế shared cache và Product đủ điều kiện được cache, state của Product có thể được giữ lại để EntityManager khác dùng:
+If the provider enables shared caching and Product is cache-eligible, Product state can be retained for other EntityManagers to reuse:
 
 ~~~text
-EntityManager A tải Product#10 -> L2 có thể được điền.
-EntityManager A đóng.
-EntityManager B mới tìm Product#10 -> L2 có thể được dùng.
+EntityManager A loads Product#10 -> L2 may be populated.
+EntityManager A closes.
+New EntityManager B finds Product#10 -> L2 may be used.
 ~~~
 
-Không phải mọi provider/ứng dụng mặc định bật L2 cache theo cùng cách. Shared cache cần được hỗ trợ, cấu hình và kiểm chứng.
+Not every provider/application enables L2 cache the same way by default. Shared cache must be supported, configured, and verified.
 
-### Query cache: không phải API cache chuẩn của hai enum
+### Query Cache: Not the Standard Cache API of These Two Enums
 
-Một số provider, ví dụ Hibernate, có **query result cache**: lưu danh sách IDs hoặc kết quả truy vấn theo query/parameters. JPA chuẩn không định nghĩa một API portable thống nhất để bật mọi loại query-result cache.
+Some providers, such as Hibernate, have a **query result cache**: storing lists of IDs or query results by query/parameters. Standard JPA does not define a single portable API to enable all kinds of query-result caching.
 
-**Đừng nhầm cache state entity với cache kết quả JPQL.** Hai enum ở bài này diễn đạt shared entity state cache; một provider-specific query cache có thể có cấu hình riêng.
+**Do not confuse caching entity state with caching JPQL query results.** The two enums in this lesson express shared entity state caching; a provider-specific query cache may have its own configuration.
 
-## 3. Hai chiều điều khiển: retrieve và store
+## 3. Two Control Axes: Retrieve and Store
 
-Hãy hình dung một lần cần load Product#10:
+Picture a single need to load Product#10:
 
 ~~~text
-                      CẦN LOAD ENTITY
+                      NEED TO LOAD ENTITY
                             |
                             v
                  CacheRetrieveMode ?
                       /         \
                    USE         BYPASS
                     |             |
-              Có thể tra L2     Không dùng L2
-                    |         làm nguồn state
+            Can check L2      Do not use L2
+                    |         as state source
                     +------┬------+
                            |
                            v
-                 Product state được lấy
+                 Product state obtained
                            |
                            v
                    CacheStoreMode ?
                  /         |         \
                USE       BYPASS      REFRESH
                 |          |            |
-          Cho phép store   Không       Buộc refresh
-          state phù hợp    store       từ DB và cập
-                           state       nhật cache theo
-                                       ngữ nghĩa mode
+          Allow storing   Do not      Force refresh
+          eligible state  store       from DB and update
+                          state       cache per mode
+                                      semantics
 ~~~
 
-Sơ đồ là **mô hình giải thích**, không phải thứ tự SQL/call stack bắt buộc của JPA provider. Đặc biệt, `CacheStoreMode.REFRESH` có semantics làm mới từ database và có thể làm cho lựa chọn retrieve không còn ý nghĩa thông thường.
+This diagram is an **explanatory model**, not a mandated SQL/call-stack order of any JPA provider. In particular, `CacheStoreMode.REFRESH` has database-refresh semantics that can render the retrieve choice irrelevant in the usual sense.
 
-### Câu hỏi chọn mode
+### Mode-Selection Questions
 
-| Câu hỏi của use case | Hướng lựa chọn |
+| Use-Case Question | Direction of Choice |
 | --- | --- |
-| Có chấp nhận shared cache làm nguồn state không? | `CacheRetrieveMode.USE` hoặc `BYPASS` |
-| Có muốn đưa state load được vào shared cache không? | `CacheStoreMode.USE` hoặc `BYPASS` |
-| Có cần ép làm mới state cache từ database ở lần load không? | `CacheStoreMode.REFRESH` |
+| Is the shared cache acceptable as a state source? | `CacheRetrieveMode.USE` or `BYPASS` |
+| Should loaded state be placed into the shared cache? | `CacheStoreMode.USE` or `BYPASS` |
+| Must cached state be forcefully refreshed from the DB on load? | `CacheStoreMode.REFRESH` |
 
-Hai chiều này chỉ hữu ích khi hiểu được **first-level cache ưu tiên managed identity** và shared cache có thật sự được bật cho loại entity đó.
+These two axes are only useful once you understand that **first-level cache prioritizes managed identity** and whether shared caching is actually enabled for that entity type.
 
 ## 4. CacheRetrieveMode.USE
 
@@ -189,9 +189,9 @@ Hai chiều này chỉ hữu ích khi hiểu được **first-level cache ưu ti
 CacheRetrieveMode.USE
 ~~~
 
-Ý nghĩa: **cho phép** provider dùng shared cache khi cần lấy state entity.
+Meaning: **permits** the provider to use the shared cache when fetching entity state.
 
-Ví dụ:
+Example:
 
 ~~~java
 Product p = em.find(
@@ -204,24 +204,24 @@ Product p = em.find(
 );
 ~~~
 
-Nếu Product chưa managed trong `em` nhưng state phù hợp đã có trong shared cache, provider **có thể** lấy nó từ cache thay vì SELECT lại database.
+If Product is not yet managed in `em` yet suitable state already exists in the shared cache, the provider **may** read it from cache instead of re-SELECTing the database.
 
-### USE không có nghĩa chắc chắn cache hit
+### USE Does Not Guarantee a Cache Hit
 
-L2 có thể:
+L2 might:
 
-- Chưa được cấu hình/bật.
-- Không cache entity Product do `@Cacheable`/shared-cache-mode.
-- Chưa có Product#10.
-- Đã evict/expire Product#10.
-- Bị invalidation vì cập nhật.
-- Không thể phục vụ vì version/transaction strategy của provider.
+- Not be configured/enabled.
+- Not cache Product due to `@Cacheable`/shared-cache-mode.
+- Not hold Product#10 yet.
+- Have evicted/expired Product#10.
+- Have been invalidated due to an update.
+- Be unable to serve due to the provider's version/transaction strategy.
 
-Vì thế `USE` nghĩa **được phép sử dụng** cache, không phải “bắt buộc không có SQL”.
+Thus `USE` means **allowed to use** cache, not "guaranteed zero SQL."
 
-### Khi nào phù hợp?
+### When Is It Appropriate?
 
-Danh mục sản phẩm, thông tin tham khảo hoặc entity có tần suất đọc cao, cập nhật ít và cache consistency được cấu hình phù hợp.
+Product catalogs, reference information, or entities with high read frequency, infrequent updates, and properly configured cache consistency.
 
 ## 5. CacheRetrieveMode.BYPASS
 
@@ -229,9 +229,9 @@ Danh mục sản phẩm, thông tin tham khảo hoặc entity có tần suất �
 CacheRetrieveMode.BYPASS
 ~~~
 
-Ý nghĩa: **không dùng shared cache làm nguồn lấy state entity** cho operation được áp dụng.
+Meaning: **do not use the shared cache as the source of entity state** for the applied operation.
 
-Ví dụ:
+Example:
 
 ~~~java
 Product p = em.find(
@@ -244,16 +244,16 @@ Product p = em.find(
 );
 ~~~
 
-Nếu Product chưa managed trong context hiện tại, provider sẽ không dùng bản shared entity state đã cache làm nguồn load theo mode này.
+If Product is not yet managed in the current context, the provider will not use cached shared entity state as the load source under this mode.
 
-### BYPASS không đồng nghĩa “luôn query database”
+### BYPASS Does Not Mean "Always Query Database"
 
-Đây là lỗi dễ mắc nhất.
+This is the easiest mistake to make.
 
 ~~~java
 Product a = em.find(Product.class, 10L);
 
-// Giả sử transaction khác cập nhật Product#10.
+// Suppose another transaction updates Product#10.
 
 Product b = em.find(
     Product.class,
@@ -265,17 +265,17 @@ Product b = em.find(
 );
 ~~~
 
-Nếu Product#10 **đã managed** trong `em`, `b` có thể chính là `a` và state vẫn cũ. Shared cache BYPASS **không xóa identity map first-level**.
+If Product#10 **is already managed** in `em`, `b` can be the exact same object `a` with the old state. Shared cache BYPASS **does not clear the first-level identity map**.
 
-Để kiểm soát việc đọc lại một managed entity, dùng `em.refresh(entity)` theo semantics phù hợp, hoặc kết thúc context hiện tại rồi tải ở context mới. Phần sau giải thích chi tiết.
+To control re-reading a managed entity, use `em.refresh(entity)` under appropriate semantics, or end the current context and load in a fresh context. Later sections explain this in detail.
 
-### Khi nào phù hợp?
+### When Is It Appropriate?
 
-- Lượt load muốn không dựa trên một shared cache có khả năng stale.
-- Một nghiệp vụ kiểm tra state sau khi hệ thống ngoài vừa update database.
-- Chẩn đoán: so sánh hành vi khi lấy từ shared cache và khi bỏ qua shared cache.
+- A load that prefers not to rely on a potentially stale shared cache.
+- Business logic checking state right after an external system updated the database.
+- Diagnostics: comparing behavior when reading from shared cache versus bypassing shared cache.
 
-**Không coi BYPASS là một lời hứa consistency tuyệt đối** trước replica lag, database isolation, concurrent commits hoặc first-level cached state.
+**Do not treat BYPASS as an absolute consistency promise** against replica lag, database isolation, concurrent commits, or first-level cached state.
 
 ## 6. CacheStoreMode.USE
 
@@ -283,9 +283,9 @@ Nếu Product#10 **đã managed** trong `em`, `b` có thể chính là `a` và s
 CacheStoreMode.USE
 ~~~
 
-Ý nghĩa: cho phép đưa dữ liệu entity đọc từ database vào shared cache theo cơ chế provider, và quản lý cached state khi entity được cập nhật/commit theo các rules liên quan.
+Meaning: allows placing entity data read from the database into the shared cache via the provider's mechanism, and managing cached state when the entity is updated/committed per relevant rules.
 
-Ví dụ:
+Example:
 
 ~~~java
 Product product = em.find(
@@ -298,9 +298,9 @@ Product product = em.find(
 );
 ~~~
 
-### Tại sao có store mode riêng?
+### Why Have a Separate Store Mode?
 
-Một request có thể **không muốn đọc dữ liệu cũ từ cache**, nhưng sau khi đọc database lại **muốn đưa state mới vào cache** để các request tiếp theo được hưởng lợi:
+A request may **not want to read stale data from the cache**, yet after reading the database **want to put the fresh state into the cache** so subsequent requests benefit:
 
 ~~~java
 Map<String, Object> hints = Map.of(
@@ -317,11 +317,11 @@ Product product = em.find(
 );
 ~~~
 
-Về ý định, đây là **bỏ qua shared cache khi đọc, nhưng cho phép cập nhật/điền cache từ state mới load**. Nó hữu ích khi muốn làm nóng cache có kiểm soát nhưng không tin state cached cũ.
+By intent, this means **bypass shared cache on read, yet allow updating/populating cache from newly loaded state**. It is useful when warming cache in a controlled way without trusting stale cached state.
 
-### USE không có nghĩa luôn cache mọi entity
+### USE Does Not Mean Always Caching Every Entity
 
-Các điều kiện `@Cacheable`, shared-cache-mode, cache provider, eviction, capacity và transaction strategy vẫn có hiệu lực. Với entity không cacheable, lựa chọn USE không biến nó thành cacheable bất chấp cấu hình.
+`@Cacheable`, shared-cache-mode, cache provider, eviction, capacity, and transaction strategy rules still apply. For a non-cacheable entity, choosing USE does not force it to be cached against configuration.
 
 ## 7. CacheStoreMode.BYPASS
 
@@ -329,7 +329,7 @@ Các điều kiện `@Cacheable`, shared-cache-mode, cache provider, eviction, c
 CacheStoreMode.BYPASS
 ~~~
 
-Ý nghĩa: **không lưu state entity được load bằng operation đó vào shared cache** theo store-mode semantics.
+Meaning: **do not store entity state loaded by that operation into the shared cache** per store-mode semantics.
 
 ~~~java
 Product product = em.find(
@@ -342,11 +342,11 @@ Product product = em.find(
 );
 ~~~
 
-### Khi nào dùng?
+### When to Use It?
 
-Ví dụ một tác vụ phân tích đọc 100.000 Product chỉ một lần. Nếu mọi entity đi vào một L2 cache có dung lượng hữu hạn, chúng có thể đẩy những entity “nóng” ra khỏi cache, làm giảm hiệu quả ở những request quan trọng.
+For example, an analytics task reading 100,000 Products once. If every entity enters a bounded-capacity L2 cache, they can evict "hot" entities out of the cache, hurting performance for critical requests.
 
-Một query:
+A query:
 
 ~~~java
 List<Product> products = em.createQuery(
@@ -362,13 +362,13 @@ List<Product> products = em.createQuery(
     .getResultList();
 ~~~
 
-Điều này bày tỏ ý định **không làm nóng L2 với state load được**. Nhưng `StoreMode.BYPASS` không tự biến query thành streaming, không giới hạn first-level cache, và không giảm số hàng nếu query thiếu phân trang.
+This expresses the intent **not to warm L2 with loaded state**. However, `StoreMode.BYPASS` does not turn the query into streaming, does not bound the first-level cache, and does not reduce row count if the query lacks pagination.
 
-### BYPASS không có nghĩa xóa entries cũ
+### BYPASS Does Not Mean Deleting Old Entries
 
-Nếu shared cache đã có một Product#10, `CacheStoreMode.BYPASS` không phải lệnh `evict(Product.class, 10L)`. Nó nói về **việc store dữ liệu mới** theo operation, không phải API xóa state cache đang có.
+If the shared cache already holds a Product#10, `CacheStoreMode.BYPASS` is not an `evict(Product.class, 10L)` command. It governs **storing new data** for the operation, not an API for deleting existing cached state.
 
-Nếu cần loại bỏ entry cũ, dùng JPA `Cache.evict(...)` hoặc cơ chế provider cụ thể, đồng thời xử lý consistency của writers.
+To remove stale entries, use JPA `Cache.evict(...)` or a provider-specific mechanism while handling writer consistency.
 
 ## 8. CacheStoreMode.REFRESH
 
@@ -376,9 +376,9 @@ Nếu cần loại bỏ entry cũ, dùng JPA `Cache.evict(...)` hoặc cơ chế
 CacheStoreMode.REFRESH
 ~~~
 
-Ý nghĩa: **buộc làm mới state entity dùng cho cache từ database** theo semantics của chế độ REFRESH, thay vì tin vào state cached hiện có khi thực hiện load phù hợp.
+Meaning: **force refreshing the entity state used for caching from the database** under REFRESH mode semantics, rather than trusting existing cached state when executing an eligible load.
 
-Ví dụ:
+Example:
 
 ~~~java
 Product product = em.find(
@@ -391,106 +391,106 @@ Product product = em.find(
 );
 ~~~
 
-Một operation trên entity **chưa managed trong context** có thể dùng mode này để chủ động lấy state mới từ DB và cập nhật shared entity cache.
+An operation on an entity **not yet managed in the context** can use this mode to proactively fetch fresh state from the DB and update the shared entity cache.
 
-### REFRESH có ghi DB không?
+### Does REFRESH Write to the DB?
 
-`CacheStoreMode.REFRESH` được dùng cho hành vi **đọc/làm mới cache**, không phải một thao tác business UPDATE Product. Tất nhiên, provider có thể cần đồng bộ pending changes theo flush semantics của một query/operation, nhưng mode REFRESH tự nó không có nghĩa “ghi giá mới vào Product”.
+`CacheStoreMode.REFRESH` is for **reading/refreshing the cache**, not a business UPDATE Product operation. Of course, the provider may need to synchronize pending changes per query/operation flush semantics, yet REFRESH mode itself does not mean "write a new price to Product."
 
-### REFRESH không đồng nghĩa EntityManager.refresh()
+### REFRESH Is Not Synonymous with EntityManager.refresh()
 
-Hai API này khác nhau:
+These two APIs differ:
 
 ~~~java
 CacheStoreMode.REFRESH
 ~~~
 
-là **chế độ cache cho operation**.
+is a **cache mode for an operation**.
 
 ~~~java
 em.refresh(managedProduct);
 ~~~
 
-là **một thao tác trực tiếp yêu cầu nạp lại state của managed entity từ database** theo JPA semantics.
+is a **direct operation requesting reloading a managed entity's state from the database** per JPA semantics.
 
-Khi entity đã managed, mode REFRESH không phải công cụ portable để thay thế hoàn toàn `em.refresh(entity)`. Phân biệt rõ first-level và shared cache sẽ giúp tránh tự tin sai rằng mode REFRESH đã đổi state trong object Java hiện có.
+When an entity is already managed, REFRESH mode is not a portable tool to completely replace `em.refresh(entity)`. Clearly distinguishing first-level and shared caches prevents false confidence that REFRESH mode altered state in an existing Java object.
 
-## 9. Bảng tổng hợp các enum
+## 9. Summary Table of Enum Values
 
-| Enum | Giá trị | Hành vi hướng đến | Không bảo đảm |
+| Enum | Value | Intended Behavior | Not Guaranteed |
 | --- | --- | --- | --- |
-| `CacheRetrieveMode` | `USE` | Có thể đọc entity state từ shared cache | Chắc chắn cache hit |
-| `CacheRetrieveMode` | `BYPASS` | Không dùng shared cache để lấy state | Bỏ qua managed entity trong L1 |
-| `CacheStoreMode` | `USE` | Có thể đưa state phù hợp vào shared cache | Mọi entity luôn có entry |
-| `CacheStoreMode` | `BYPASS` | Không store state load được vào shared cache | Tự xóa các entry đã cache |
-| `CacheStoreMode` | `REFRESH` | Yêu cầu refresh state cache từ DB | Đảm bảo object managed cũ tự được refresh theo mọi tình huống |
+| `CacheRetrieveMode` | `USE` | May read entity state from shared cache | Guaranteed cache hit |
+| `CacheRetrieveMode` | `BYPASS` | Do not use shared cache to fetch state | Bypassing managed entity in L1 |
+| `CacheStoreMode` | `USE` | May place eligible state into shared cache | Every entity always has an entry |
+| `CacheStoreMode` | `BYPASS` | Do not store loaded state into shared cache | Auto-deleting already cached entries |
+| `CacheStoreMode` | `REFRESH` | Requests refreshing cached state from DB | Old managed object auto-refreshes in all cases |
 
-### Nguyên tắc
+### Principle
 
-Khi phân tích một lời gọi JPA, hãy hỏi theo thứ tự:
+When analyzing a JPA call, ask in order:
 
-1. Entity đã **managed trong persistence context hiện tại** chưa?
-2. Shared cache có được bật/áp dụng cho loại entity này không?
-3. Operation có retrieve mode gì?
-4. Operation có store mode gì?
-5. Database/transaction đang có snapshot hoặc version nào?
+1. Is the entity already **managed in the current persistence context**?
+2. Is the shared cache enabled/applicable for this entity type?
+3. What retrieve mode does the operation have?
+4. What store mode does the operation have?
+5. What snapshot or version does the database/transaction hold?
 
-Không đánh giá chỉ bằng tên `BYPASS` hoặc `REFRESH`.
+Do not judge solely by the name `BYPASS` or `REFRESH`.
 
-## 10. Các tổ hợp retrieve/store phổ biến
+## 10. Common Retrieve/Store Combinations
 
-| Retrieve | Store | Mục đích thường gặp |
+| Retrieve | Store | Common Purpose |
 | --- | --- | --- |
-| `USE` | `USE` | Chế độ cho phép sử dụng và bổ sung shared cache bình thường |
-| `BYPASS` | `USE` | Không lấy từ L2; cho phép store state vừa load từ DB |
-| `USE` | `BYPASS` | Có thể dùng L2 sẵn có nhưng hạn chế store state mới |
-| `BYPASS` | `BYPASS` | Bỏ qua cả đọc và ghi shared cache cho load phù hợp |
-| `USE` | `REFRESH` | Làm mới cached state từ DB; retrieve USE không phải là lời hứa sẽ dùng cached state cũ |
-| `BYPASS` | `REFRESH` | Thể hiện rõ chủ đích load từ DB và refresh shared cache; BYPASS có thể dư về mặt lựa chọn nguồn |
+| `USE` | `USE` | Mode allowing normal use and population of shared cache |
+| `BYPASS` | `USE` | Do not fetch from L2; allow storing newly DB-loaded state |
+| `USE` | `BYPASS` | May use existing L2 yet avoid storing new state |
+| `BYPASS` | `BYPASS` | Bypass both reading and writing shared cache for applicable load |
+| `USE` | `REFRESH` | Refresh cached state from DB; retrieve USE does not promise using stale cached state |
+| `BYPASS` | `REFRESH` | Explicitly express loading from DB and refreshing shared cache; BYPASS may be redundant for source selection |
 
-### Vì sao hai mode không phải mọi tổ hợp đều độc lập hoàn toàn?
+### Why Are Not All Combinations Completely Independent?
 
-Khi store mode là `REFRESH`, mục tiêu của operation là **làm mới state từ DB**, không đơn thuần tra một entry cũ. Bởi vậy không nên diễn giải `USE + REFRESH` là “cứ dùng state cũ nếu cache có, rồi gọi đó là refresh”.
+When store mode is `REFRESH`, the operation's goal is **refreshing state from the DB**, not simply consulting a stale entry. Therefore, do not interpret `USE + REFRESH` as "use stale state if the cache has it, and call that a refresh."
 
-### Không có tổ hợp nào là “strong consistency mode”
+### No Combination Is a "Strong Consistency Mode"
 
-Ngay cả `BYPASS + REFRESH` cũng không tự:
+Even `BYPASS + REFRESH` does not automatically:
 
-- Tạo snapshot mới nếu entity đã managed trong context cũ.
-- Bỏ qua database isolation/MVCC.
-- Đọc primary thay vì replica nếu hạ tầng định tuyến sai.
-- Khóa row khỏi concurrent update.
-- Đồng bộ tất cả các cache ứng dụng/HTTP/CDN khác.
+- Create a new snapshot if the entity is already managed in an old context.
+- Bypass database isolation/MVCC.
+- Read primary instead of replica if infrastructure routes elsewhere.
+- Lock rows against concurrent updates.
+- Synchronize all other application/HTTP/CDN caches.
 
-Cache modes là một phần trong thiết kế nhất quán, không phải một transaction protocol toàn diện.
+Cache modes are one part of a consistency design, not a complete transaction protocol.
 
-## 11. Default modes và cấu hình
+## 11. Default Modes and Configuration
 
-Với shared cache được sử dụng theo cách thông thường, các chế độ phổ biến mặc định là:
+With shared caching used normally, the common default modes are:
 
 ~~~java
 CacheRetrieveMode.USE
 CacheStoreMode.USE
 ~~~
 
-Nhưng giá trị **hiệu lực** trên một operation còn chịu:
+However, the **effective** values on an operation are also governed by:
 
-- Cấu hình persistence unit/provider.
-- Properties ở EntityManager.
-- Map hints của `find()`/`refresh()`.
-- Query hints được chỉ định tường minh.
-- Sự tồn tại và policy của shared cache.
-- Entity có cacheable không.
+- Persistence unit/provider configuration.
+- Properties on EntityManager.
+- Hint maps on `find()`/`refresh()`.
+- Explicitly specified query hints.
+- Existence and policy of the shared cache.
+- Whether the entity is cacheable.
 
-### Cấu hình mặc định không nghĩa cache thực sự bật
+### Default Configuration Does Not Mean Caching Is Actually Active
 
-Nếu persistence unit đặt shared cache mode là NONE hoặc provider chưa cấu hình second-level cache, dù property báo USE, việc nạp entity vẫn có thể phải đọc database.
+If the persistence unit sets shared cache mode to NONE or the provider has not configured a second-level cache, even if properties report USE, entity loading will still read the database.
 
-**USE là một quyền lựa chọn, không phải lệnh buộc provider tạo cache.**
+**USE is a permission, not a command forcing the provider to create a cache.**
 
-## 12. @Cacheable và shared-cache-mode quyết định entity có thể được cache
+## 12. @Cacheable and shared-cache-mode Determine Whether an Entity Can Be Cached
 
-Ví dụ:
+Example:
 
 ~~~java
 import jakarta.persistence.Cacheable;
@@ -506,19 +506,19 @@ public class Product {
 }
 ~~~
 
-`@Cacheable` chỉ định điều kiện về việc entity state được tham gia shared cache trong các shared-cache modes liên quan.
+`@Cacheable` specifies eligibility for entity state to participate in the shared cache under relevant shared-cache modes.
 
-### Các chế độ SharedCacheMode
+### SharedCacheMode Modes
 
-| Chế độ | Chính sách khái quát |
+| Mode | High-Level Policy |
 | --- | --- |
-| `ALL` | Cho phép cache tất cả entities thuộc persistence unit |
-| `NONE` | Không dùng shared entity cache |
-| `ENABLE_SELECTIVE` | Chỉ cache entities được đánh dấu `@Cacheable(true)` |
-| `DISABLE_SELECTIVE` | Cache entities trừ những loại đánh dấu `@Cacheable(false)` |
-| `UNSPECIFIED` | Nhà cung cấp persistence quyết định hành vi mặc định |
+| `ALL` | Allows caching all entities in the persistence unit |
+| `NONE` | Do not use shared entity cache |
+| `ENABLE_SELECTIVE` | Cache only entities marked `@Cacheable(true)` |
+| `DISABLE_SELECTIVE` | Cache entities except those marked `@Cacheable(false)` |
+| `UNSPECIFIED` | Persistence provider decides default behavior |
 
-### XML cấu hình ví dụ
+### Example XML Configuration
 
 ~~~xml
 <persistence
@@ -529,40 +529,40 @@ public class Product {
     <provider>org.hibernate.jpa.HibernatePersistenceProvider</provider>
     <shared-cache-mode>ENABLE_SELECTIVE</shared-cache-mode>
     <properties>
-      <!-- Cấu hình L2 cache provider/region factory riêng
-           còn phụ thuộc Hibernate version và cache provider. -->
+      <!-- Specific L2 cache provider/region factory config
+           depends on Hibernate version and cache provider. -->
     </properties>
   </persistence-unit>
 </persistence>
 ~~~
 
-Đây là đoạn cấu hình minh họa, **không phải bộ `persistence.xml` hoàn chỉnh chạy sẵn ở mọi môi trường**. Với Hibernate cần cấu hình cache region factory, cache provider và dependencies phù hợp phiên bản nếu muốn L2 thực sự hoạt động.
+This is an illustrative config snippet, **not a complete `persistence.xml` ready to run in every environment**. With Hibernate, you must configure a cache region factory, cache provider, and version-matched dependencies if L2 is to actually function.
 
-### Hiểu đúng thứ tự quyết định
+### Understanding the Right Decision Order
 
 ~~~text
 Persistence unit shared-cache-mode
          |
          v
-Entity có đủ điều kiện cache?  --- Không ---> không dùng L2 cho entity đó
+Is entity cache-eligible?  --- No ---> do not use L2 for that entity
          |
-        Có
+        Yes
          |
          v
-Provider/cache backend được bật và cấu hình?
+Is provider/cache backend enabled and configured?
          |
          v
 Operation CacheRetrieveMode / CacheStoreMode
          |
          v
-Lấy hoặc lưu entity state theo mode
+Retrieve or store entity state per mode
 ~~~
 
-Không dùng `CacheRetrieveMode.USE` để cố ép một entity `@Cacheable(false)` vào shared cache khi cấu hình không cho phép.
+Do not use `CacheRetrieveMode.USE` trying to force a `@Cacheable(false)` entity into the shared cache when configuration forbids it.
 
-## 13. Mô hình entity Product xuyên suốt
+## 13. End-to-End Product Entity Model
 
-Ví dụ một Product có giá và version:
+Example of a Product with price and version:
 
 ~~~java
 package com.example.shop.domain;
@@ -632,21 +632,21 @@ public class Product {
     public void changePrice(BigDecimal newPrice) {
         if (newPrice == null || newPrice.signum() < 0) {
             throw new IllegalArgumentException(
-                "Giá phải không âm");
+                "Price must be non-negative");
         }
         price = newPrice;
     }
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `@Entity` và `@Id` định danh persistent entity.
-- `@Cacheable(true)` cho phép Product tham gia shared cache khi shared-cache-mode thích hợp.
-- `@Version` phục vụ optimistic locking khi update theo đường ghi JPA managed entity.
-- `tenantId` là phạm vi quyền truy cập dữ liệu, **không phải biến thể cache mode**.
+- `@Entity` and `@Id` identify the persistent entity.
+- `@Cacheable(true)` allows Product to participate in shared caching under an appropriate shared-cache mode.
+- `@Version` supports optimistic locking when updating via JPA managed entities.
+- `tenantId` is a data-access scope, **not a cache mode variant**.
 
-### DDL tương ứng
+### Corresponding DDL
 
 ~~~sql
 CREATE TABLE products (
@@ -663,11 +663,11 @@ CREATE TABLE products (
 );
 ~~~
 
-DDL có thể cần điều chỉnh cú pháp identity theo DBMS. Khi thiết kế multi-tenant, nên quyết định unique key và entity identity phù hợp; ở ví dụ này ID là khóa chính global, còn tenant scope được service kiểm tra riêng.
+DDL may need identity syntax adjustments per DBMS. In multi-tenant designs, decide on appropriate unique keys and entity identity; in this example ID is a global primary key, while tenant scope is checked separately by the service.
 
-## 14. Entity không nên cache: ví dụ StockSnapshot
+## 14. Entity That Should Not Be Cached: StockSnapshot Example
 
-Tồn kho thường thay đổi nhanh. Một số nghiệp vụ không nên dựa vào L2 entity state như nguồn quyết định cuối cùng.
+Inventory changes rapidly. Some operations should not rely on L2 entity state as the final source of truth.
 
 ~~~java
 @Entity
@@ -693,29 +693,29 @@ public class Inventory {
 }
 ~~~
 
-Khai báo `@Cacheable(false)` có hiệu lực phụ thuộc `SharedCacheMode`; ví dụ ở chế độ DISABLE_SELECTIVE hoặc ENABLE_SELECTIVE, cách chọn entity không cache được thể hiện rõ.
+The effect of `@Cacheable(false)` depends on `SharedCacheMode`; for example, under DISABLE_SELECTIVE or ENABLE_SELECTIVE, excluding an entity from caching is clearly expressed.
 
-### Vì sao không chỉ dùng BYPASS mỗi lần đọc Inventory?
+### Why Not Simply Use BYPASS on Every Read of Inventory?
 
-Nếu **mọi** operation luôn bypass L2, thì cấu hình entity không tham gia shared cache có thể đơn giản hơn, giảm nguy cơ một đường code quên hint. Tuy nhiên:
+If **every** operation always bypasses L2, configuring the entity not to participate in shared caching is simpler and avoids a code path forgetting the hint. However:
 
-- Bỏ L2 không tự xử lý lost update.
-- Transaction isolation và first-level cache vẫn có tác động.
-- Hai transaction vẫn có thể cùng đọc một số lượng tồn kho.
-- Quyết định trừ kho cần atomic SQL/lock/version/constraint phù hợp.
+- Dropping L2 does not solve lost updates by itself.
+- Transaction isolation and first-level cache still apply.
+- Two transactions can still read the same stock quantity concurrently.
+- Stock deduction decisions require appropriate atomic SQL/locks/versions/constraints.
 
-**Dữ liệu thay đổi nhanh và có invariant nghiêm ngặt phải được bảo vệ ở database transaction**, không chỉ bằng việc tắt cache.
+**Fast-changing data with strict invariants must be protected in database transactions**, not merely by turning off caching.
 
-## 15. Các key chuẩn dùng trong Map hints
+## 15. Standard Keys Used in Hint Maps
 
-Jakarta Persistence dùng các property names:
+Jakarta Persistence uses the property names:
 
 ~~~text
 jakarta.persistence.cache.retrieveMode
 jakarta.persistence.cache.storeMode
 ~~~
 
-Gán giá trị enum:
+Assigning enum values:
 
 ~~~java
 Map<String, Object> hints = new HashMap<>();
@@ -727,9 +727,9 @@ hints.put(
     CacheStoreMode.USE);
 ~~~
 
-### Tên key có phân biệt chữ hoa/thường không?
+### Are Key Names Case-Sensitive?
 
-Có. Property name là literal string; dùng **đúng** tên được chuẩn định nghĩa. Các dạng như:
+Yes. Property names are literal strings; use **exact** standard-defined names. Variants like:
 
 ~~~text
 jakarta.persistence.cache.retrievemode
@@ -737,22 +737,22 @@ jakarta.persistence.cache.storemode
 jakarta.persistence.cache.retrieve_mode
 ~~~
 
-không phải cùng tên chuẩn.
+are not the same standard names.
 
-### javax.persistence cho dự án JPA cũ
+### javax.persistence for Legacy JPA Projects
 
-Trong các dự án JPA 2.x dùng namespace Java EE cũ, key bắt đầu bằng:
+In JPA 2.x projects using the old Java EE namespace, keys start with:
 
 ~~~text
 javax.persistence.cache.retrieveMode
 javax.persistence.cache.storeMode
 ~~~
 
-Với Jakarta Persistence 3.x, dùng `jakarta.persistence.*`. Không trộn hai namespace một cách tùy tiện; kiểm tra phiên bản API/provider đang chạy.
+For Jakarta Persistence 3.x, use `jakarta.persistence.*`. Do not mix the two namespaces carelessly; check the running API/provider version.
 
-## 16. find() với retrieve USE và store USE
+## 16. find() with Retrieve USE and Store USE
 
-Đây là trường hợp ứng dụng **cho phép cache hoạt động bình thường**.
+This is the case where the application **allows caching to operate normally**.
 
 ~~~java
 import jakarta.persistence.CacheRetrieveMode;
@@ -772,27 +772,27 @@ Product product = em.find(
 );
 ~~~
 
-Khi Product chưa managed:
+When Product is not yet managed:
 
 ~~~text
-L2 có Product#10?
+Does L2 have Product#10?
    |
-   +-- Có -> provider có thể lấy cached state
+   +-- Yes -> provider can take cached state
    |
-   +-- Không -> database SELECT
-               -> state có thể được đưa vào L2
+   +-- No -> database SELECT
+               -> state can be placed into L2
 ~~~
 
-### Trường hợp phù hợp
+### Suitable Cases
 
-- Product catalog được truy cập thường xuyên.
-- Dữ liệu ổn định hoặc update chủ yếu qua cùng JPA provider/cache protocol.
-- Cache eviction/expiration và cache topology được giám sát.
-- Có thể chấp nhận consistency guarantees mà hệ thống hiện tại cung cấp.
+- Frequently accessed product catalogs.
+- Stable data or updates mostly going through the same JPA provider/cache protocol.
+- Cache eviction/expiration and cache topology are monitored.
+- Consistency guarantees provided by the current setup are acceptable.
 
-Không mặc định mọi Product SELECT sẽ biến mất; JPQL listing, filter/search và association loading vẫn có chi phí riêng.
+Do not assume every Product SELECT disappears; JPQL listings, filtering/searching, and association loading still carry their own costs.
 
-## 17. find() với retrieve BYPASS, store USE
+## 17. find() with Retrieve BYPASS, Store USE
 
 ~~~java
 Product product = em.find(
@@ -807,23 +807,23 @@ Product product = em.find(
 );
 ~~~
 
-Ý định:
+Intent:
 
-1. Không dùng state shared cache cũ làm nguồn khi load.
-2. Lấy Product từ database nếu không có managed instance.
-3. Cho phép lưu state load được vào shared cache.
+1. Do not use old shared cache state as the source on load.
+2. Fetch Product from the database if no managed instance exists.
+3. Allow storing the loaded state into the shared cache.
 
-### Một use case
+### A Use Case
 
-Sau một sự kiện quản trị hoặc batch ngoài JPA cập nhật dữ liệu tham khảo, một service muốn đọc state mới hơn từ DB rồi để cache được điền lại.
+After an admin event or batch outside JPA updates reference data, a service wants to read fresher state from the DB and allow the cache to be repopulated.
 
-### Giới hạn
+### Limitations
 
-- Nếu Product đã managed trong cùng `em`, mode không bảo đảm đọc mới.
-- Nếu database read đi tới replica chậm, state được nạp vẫn có thể cũ so với primary.
-- Nếu concurrent writer commit ngay sau SELECT, cache vừa điền lại đã có thể không phải dữ liệu mới nhất tuyệt đối; cần protocol invalidation/versioning phù hợp.
+- If Product is already managed in the same `em`, the mode does not guarantee a fresh read.
+- If the database read goes to a lagging replica, loaded state may still lag behind primary.
+- If a concurrent writer commits right after SELECT, the newly populated cache may already not reflect the absolute latest data; a suitable invalidation/versioning protocol is needed.
 
-## 18. find() với retrieve USE, store BYPASS
+## 18. find() with Retrieve USE, Store BYPASS
 
 ~~~java
 Product product = em.find(
@@ -838,20 +838,20 @@ Product product = em.find(
 );
 ~~~
 
-Đây là lựa chọn ít được chú ý:
+This is a less noticed option:
 
-- Có thể dùng một cached entity state đã có.
-- Nếu phải lấy từ DB, operation không yêu cầu đưa state ấy vào L2.
+- Can use existing cached entity state.
+- If forced to fetch from DB, the operation requests not putting that state into L2.
 
-### Khi nào dùng?
+### When to Use It?
 
-Một request đọc tham khảo một số Product rất ít được dùng lại, nhưng không có lý do phải cấm dùng cache nếu có entry sẵn. Ứng dụng muốn tránh L2 cache pollution.
+A request reads a reference to some rarely reused Products, yet has no reason to forbid using cache if an entry happens to exist. The application wants to avoid L2 cache pollution.
 
-### Không dùng khi cần loại bỏ dữ liệu stale
+### Do Not Use When Stale Data Must Be Avoided
 
-Vì retrieve vẫn USE, nếu L2 có Product stale, operation vẫn có thể đọc cached state đó. Store BYPASS không bảo đảm freshness.
+Because retrieve is still USE, if L2 holds a stale Product, the operation can still read that cached state. Store BYPASS does not guarantee freshness.
 
-## 19. find() với retrieve BYPASS, store BYPASS
+## 19. find() with Retrieve BYPASS, Store BYPASS
 
 ~~~java
 Product product = em.find(
@@ -866,27 +866,27 @@ Product product = em.find(
 );
 ~~~
 
-Ý định là **bỏ qua shared cache cho cả retrieve và store** của load này.
+The intent is **bypassing the shared cache for both retrieve and store** on this load.
 
-### Dùng cho dữ liệu không muốn làm nóng cache
+### Use for Data That Should Not Warm the Cache
 
-Ví dụ một job đối soát cần đọc Product nhưng không muốn giữ state của nhiều items hiếm gặp trong L2.
+For example, a reconciliation job reading Products that should not keep state for many uncommon items in L2.
 
-### Có tương đương cache NONE không?
+### Is It Equivalent to Cache NONE?
 
-Không hoàn toàn:
+Not quite:
 
-- Hai mode ở đây áp dụng cho operation đã chọn.
-- `SharedCacheMode.NONE` là chính sách rộng hơn của persistence unit.
-- `@Cacheable(false)` là lựa chọn entity-level theo shared-cache mode.
-- First-level cache trong EntityManager vẫn hoạt động.
-- Những operations khác vẫn có thể sử dụng/cache Product.
+- The two modes here apply to the chosen operation.
+- `SharedCacheMode.NONE` is a broader persistence-unit policy.
+- `@Cacheable(false)` is an entity-level choice under shared-cache mode.
+- The first-level cache inside EntityManager still works.
+- Other operations can still use/cache Product.
 
-### Nếu cả USE và BYPASS đều vẫn phát SELECT thì sao?
+### What If Both USE and BYPASS Still Emit SELECTs?
 
-Có thể do L2 chưa bật, entry cache miss, Product không cacheable hoặc query trả DTO/scalar không dùng shared entity state. Chỉ nhìn SQL không đủ để suy ra hint bị bỏ qua; xem cache statistics và cấu hình.
+It may be because L2 is off, cache entries missed, Product is not cacheable, or the query returns DTOs/scalars without using shared entity state. Watching SQL alone is insufficient to infer a hint was ignored; check cache statistics and configuration.
 
-## 20. find() với CacheStoreMode.REFRESH
+## 20. find() with CacheStoreMode.REFRESH
 
 ~~~java
 Product product = em.find(
@@ -899,9 +899,9 @@ Product product = em.find(
 );
 ~~~
 
-Mục đích: làm mới cached Product state từ DB khi operation thực hiện một load phù hợp.
+Purpose: refresh cached Product state from the DB when the operation performs an eligible load.
 
-### Ví dụ trước và sau
+### Before and After Example
 
 ~~~text
 L2 cached Product#10:
@@ -910,22 +910,22 @@ L2 cached Product#10:
 Database Product#10:
   price = 120000, version=8
 
-Find ở context mới với storeMode=REFRESH:
-  - yêu cầu state được lấy lại từ database;
-  - cập nhật shared cache theo mode nếu entity/cache áp dụng.
+Find in a fresh context with storeMode=REFRESH:
+  - requests re-fetching state from the database;
+  - updates shared cache per mode if entity/cache applies.
 ~~~
 
-### REFRESH có thay thế việc evictAll không?
+### Does REFRESH Replace evictAll?
 
-Không. REFRESH nhắm vào **entity state liên quan operation**, không có nghĩa “xóa hoặc làm mới mọi entry toàn persistence unit”.
+No. REFRESH targets **entity state related to the operation**; it does not mean "clear or refresh every entry across the persistence unit."
 
-### REFRESH có bảo đảm tất cả associations được fresh?
+### Does REFRESH Guarantee All Associations Are Fresh?
 
-Không mặc định. EAGER/LAZY fetch plan, collection state, entities trong relationship, first-level managed objects và khả năng provider cache các association đều có semantics riêng. Nếu cần refresh một object graph cụ thể, phải xác định rõ những entity/association cần xử lý và đo provider behavior.
+Not by default. EAGER/LAZY fetch plans, collection state, related entities, first-level managed objects, and whether the provider caches associations all have separate semantics. To refresh a specific object graph, identify which entities/associations need handling and verify provider behavior.
 
-## 21. Case study: cách dùng mode khi Product đã managed
+## 21. Case Study: Mode Behavior When Product Is Already Managed
 
-Đây là một thí nghiệm tư duy rất quan trọng.
+This is a very important thought experiment.
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -933,7 +933,7 @@ EntityManager em = emf.createEntityManager();
 Product first = em.find(Product.class, productId);
 BigDecimal priceBefore = first.getPrice();
 
-// Giả sử một transaction khác đã cập nhật giá trong DB.
+// Suppose another transaction updated the price in the DB.
 
 Product again = em.find(
     Product.class,
@@ -947,29 +947,29 @@ Product again = em.find(
 );
 ~~~
 
-Trong một context, JPA identity map thường giữ:
+Within one context, the JPA identity map typically maintains:
 
 ~~~java
-first == again // true khi cùng managed identity
+first == again // true when same managed identity
 ~~~
 
-Do đó không được khẳng định:
+Therefore, you cannot assert:
 
 ~~~text
-again.getPrice() chắc chắn là giá vừa cập nhật.
+again.getPrice() is guaranteed to be the newly updated price.
 ~~~
 
-### Hướng đọc lại state của managed entity
+### How to Re-Read State for a Managed Entity
 
-Nếu muốn **explicitly reload state vào managed entity**, dùng:
+If you want to **explicitly reload state into a managed entity**, use:
 
 ~~~java
 em.refresh(first);
 ~~~
 
-trong một lifecycle/transaction hợp lệ, chú ý rằng refresh có thể **ghi đè pending changes trên first** và chịu database isolation.
+within a valid lifecycle/transaction, noting that refresh can **overwrite pending changes on first** and is subject to database isolation.
 
-Nếu muốn không tái sử dụng first-level context:
+If you want not to reuse the first-level context:
 
 ~~~java
 em.close();
@@ -992,9 +992,9 @@ try {
 }
 ~~~
 
-Trong thực tế phải áp transaction boundaries phù hợp với `RESOURCE_LOCAL`/JTA và data access requirements; ví dụ mới chỉ thể hiện ý định tách persistence contexts.
+In production, apply proper transaction boundaries for `RESOURCE_LOCAL`/JTA and data-access requirements; the snippet above only illustrates separating persistence contexts.
 
-## 22. em.refresh() làm gì khác với CacheStoreMode.REFRESH?
+## 22. How Does em.refresh() Differ from CacheStoreMode.REFRESH?
 
 ### EntityManager.refresh(entity)
 
@@ -1003,7 +1003,7 @@ Product p = em.find(Product.class, productId);
 em.refresh(p);
 ~~~
 
-`refresh()` yêu cầu cập nhật lại **persistent state của managed instance** từ database theo quy tắc JPA. Nó có thể hữu ích khi JPA entity state trong RAM đã stale.
+`refresh()` requests updating **the persistent state of a managed instance** from the database per JPA rules. It can be useful when JPA entity state in RAM has gone stale.
 
 ### CacheStoreMode.REFRESH
 
@@ -1014,11 +1014,11 @@ Map.of(
 )
 ~~~
 
-Đây là một hint điều khiển **cách operation tương tác với shared cache**. Nó không phải một lời gọi trực tiếp vào một managed instance nhất định như `em.refresh(p)`.
+This is a hint controlling **how the operation interacts with the shared cache**. It is not a direct call on a specific managed instance like `em.refresh(p)`.
 
-### Có thể kết hợp
+### They Can Be Combined
 
-JPA có các overload `refresh()` nhận Map properties/hints trong API phù hợp, ví dụ:
+JPA provides `refresh()` overloads accepting a Map of properties/hints in the appropriate API, for instance:
 
 ~~~java
 em.refresh(
@@ -1030,28 +1030,28 @@ em.refresh(
 );
 ~~~
 
-Điều này minh họa một **explicit refresh** trên managed entity cùng một định hướng store mode cho shared cache. Provider/DBMS quyết định SQL và cache coordination chi tiết.
+This illustrates an **explicit refresh** on a managed entity paired with a store-mode directive for the shared cache. The provider/DBMS decides detailed SQL and cache coordination.
 
-### Cảnh báo quan trọng
+### Important Warning
 
-Nếu `p` đã được thay đổi trong Java nhưng chưa flush:
+If `p` was modified in Java and not yet flushed:
 
 ~~~java
 p.changePrice(new BigDecimal("150000.00"));
 em.refresh(p);
 ~~~
 
-thao tác refresh có thể **mất pending change** và thay bằng state DB. Không dùng refresh như một thao tác “đọc thêm” an toàn vô điều kiện.
+the refresh operation can **discard pending changes** and replace them with DB state. Do not treat refresh as an unconditionally safe "read extra" operation.
 
-## 23. em.clear() có giải quyết shared cache không?
+## 23. Does em.clear() Resolve a Stale Shared Cache?
 
 ~~~java
 em.clear();
 ~~~
 
-`clear()` làm rỗng **first-level persistence context** bằng cách detach các managed entities. Nó **không phải lệnh evict toàn shared cache**.
+`clear()` empties the **first-level persistence context** by detaching managed entities. It **is not a command to evict the entire shared cache**.
 
-Ví dụ:
+Example:
 
 ~~~text
 L1: Product#10 price=100000
@@ -1059,23 +1059,23 @@ L2: Product#10 price=100000
 DB: Product#10 price=120000
 ~~~
 
-Sau:
+After:
 
 ~~~java
 em.clear();
 ~~~
 
-có thể:
+we can have:
 
 ~~~text
-L1: không còn managed Product#10
-L2: vẫn có Product#10 price=100000
+L1: no managed Product#10 left
+L2: still holds Product#10 price=100000
 DB: price=120000
 ~~~
 
-Nếu `em.find(Product.class, 10L)` dùng `CacheRetrieveMode.USE`, state từ L2 vẫn có thể được dùng.
+If `em.find(Product.class, 10L)` uses `CacheRetrieveMode.USE`, state from L2 can still be reused.
 
-### Cách kết hợp
+### Combining Them
 
 ~~~java
 em.clear();
@@ -1090,13 +1090,13 @@ Product fresh = em.find(
 );
 ~~~
 
-Điều này diễn đạt rõ việc bỏ qua L1 **bằng clear** và bỏ qua L2 **bằng retrieve BYPASS**.
+This explicitly skips L1 **via clear** and bypasses L2 **via retrieve BYPASS**.
 
-**Nhưng:** `clear()` detach toàn bộ managed entities và có thể làm mất pending changes chưa flush. Nó không phải lựa chọn phù hợp trong mọi transaction đang sửa nhiều entities. Có thể chọn context mới thay vì clear context làm việc hiện tại.
+**However:** `clear()` detaches all managed entities and can drop unflushed pending changes. It is unsuitable inside a transaction actively editing multiple entities. Choosing a fresh context can be preferable to clearing the active working context.
 
-## 24. JPA Cache API: kiểm tra và evict shared cache
+## 24. JPA Cache API: Inspecting and Evicting Shared Cache
 
-JPA chuẩn có:
+Standard JPA provides:
 
 ~~~java
 import jakarta.persistence.Cache;
@@ -1104,7 +1104,7 @@ import jakarta.persistence.Cache;
 Cache cache = emf.getCache();
 ~~~
 
-Một số thao tác:
+Some operations:
 
 ~~~java
 boolean present =
@@ -1117,66 +1117,66 @@ cache.evict(Product.class);
 cache.evictAll();
 ~~~
 
-### Ý nghĩa
+### Meanings
 
-| API | Mục đích |
+| API | Purpose |
 | --- | --- |
-| `contains(Product.class,id)` | Kiểm tra entity có mặt trong shared cache theo contract |
-| `evict(Product.class,id)` | Yêu cầu loại entry của entity identity cụ thể |
-| `evict(Product.class)` | Yêu cầu loại cached state của entity class |
-| `evictAll()` | Yêu cầu loại toàn bộ shared entity cache |
+| `contains(Product.class,id)` | Checks whether the entity is present in the shared cache per contract |
+| `evict(Product.class,id)` | Requests removing the entry for a specific entity identity |
+| `evict(Product.class)` | Requests removing cached state for the entity class |
+| `evictAll()` | Requests removing the entire shared entity cache |
 
-### Tại sao evict không giống BYPASS?
+### Why Is Evict Different from BYPASS?
 
-- BYPASS quyết định một **operation** có đọc/ghi shared cache theo mode hay không.
-- Evict chủ động **loại bỏ cached state hiện có**.
+- BYPASS decides whether one **operation** reads/writes the shared cache per mode.
+- Evict proactively **removes existing cached state**.
 
-Sau `cache.evict(Product.class,id)`, những EntityManager **đang giữ managed Product#10** vẫn có thể tiếp tục dùng state cũ từ first-level cache. Evict L2 **không đồng bộ ngược mọi object Java đang tồn tại**.
+After `cache.evict(Product.class,id)`, EntityManagers **already holding managed Product#10** can still keep using stale state from their first-level cache. Evicting L2 **does not retroactively sync all existing Java objects**.
 
-### Có nên gọi evictAll() cho mọi cập nhật?
+### Should evictAll() Be Called on Every Update?
 
-Không. Đây là thao tác rộng, có thể làm cache hit rate tụt mạnh và khiến nhiều queries đồng loạt quay lại DB. Nếu cần invalidation do một Product bị cập nhật ngoài JPA, evict **đúng entity identity** hoặc thiết kế invalidation protocol theo sự kiện.
+No. It is a broad operation that can crash cache hit rates and push many concurrent queries back to the DB. When invalidating because one Product changed outside JPA, evict **that exact entity identity** or design an event-driven invalidation protocol.
 
-## 25. Hai lớp cache trong một ví dụ cụ thể
+## 25. Two Cache Layers in One Concrete Walkthrough
 
-Ban đầu:
+Initially:
 
 ~~~text
 DB Product#10: price=100000, version=7
-L2: chưa có
-L1-A: chưa có
-L1-B: chưa có
+L2: empty
+L1-A: empty
+L1-B: empty
 ~~~
 
-### Bước 1: EntityManager A load mặc định
+### Step 1: EntityManager A Loads with Default
 
 ~~~java
 Product a = emA.find(Product.class, 10L);
 ~~~
 
-Một provider có L2 bật có thể:
+A provider with L2 enabled may do:
 
 ~~~text
 DB SELECT -> price 100000
 L1-A -> Product#10 100000
-L2 -> Product#10 100000 (nếu store allowed)
+L2 -> Product#10 100000 (if store allowed)
 ~~~
 
-### Bước 2: EntityManager B load từ L2
+### Step 2: EntityManager B Loads from L2
 
 ~~~java
 Product b = emB.find(Product.class, 10L);
 ~~~
 
-Có thể:
+Possibly:
 
 ~~~text
 L2 HIT -> price 100000
 L1-B -> Product#10 100000
-Không cần SQL SELECT entity này
+No SQL SELECT needed for this entity
 ~~~
 
-### Bước 3: Một job JDBC cập nhật DB ngoài cache protocol
+### Step 3: A JDBC Job Updates the DB Outside the Cache Protocol
 
 ~~~sql
 UPDATE products
@@ -1184,9 +1184,9 @@ SET price=120000, version=8
 WHERE id=10;
 ~~~
 
-L2 có thể vẫn chứa giá cũ nếu external writer không invalidates cache.
+L2 can still hold the old price if the external writer did not invalidate the cache.
 
-### Bước 4: B gọi find BYPASS trong cùng emB
+### Step 4: B Calls find with BYPASS Inside the Same emB
 
 ~~~java
 Product bAgain = emB.find(
@@ -1199,9 +1199,9 @@ Product bAgain = emB.find(
 );
 ~~~
 
-Không được hứa sẽ ra 120000, vì **L1-B vẫn đang có Product#10**.
+Cannot promise 120000, because **L1-B still holds Product#10**.
 
-### Bước 5: New EntityManager C + BYPASS
+### Step 5: New EntityManager C + BYPASS
 
 ~~~java
 Product c = emC.find(
@@ -1216,13 +1216,13 @@ Product c = emC.find(
 );
 ~~~
 
-Nếu DB read nhất quán với update ở bước 3 và không có snapshot cũ/replica lag, C có thể thấy price=120000 và shared cache được refresh theo mode.
+If the DB read is consistent with the update in step 3 and there is no stale snapshot/replica lag, C can observe price=120000 and the shared cache is refreshed per mode.
 
-**Kết luận:** Điều quan trọng không chỉ là chọn hai enum, mà còn là **context nào đang đọc, transaction nào đã commit và đường ghi nào đã tham gia cache invalidation protocol**.
+**Conclusion:** What matters is not only choosing the two enums, but also **which context is reading, which transaction committed, and which write path participates in the cache invalidation protocol**.
 
-## 26. Setting hint trên JPQL TypedQuery
+## 26. Setting Hints on a JPQL TypedQuery
 
-Một cách phổ biến:
+A common pattern:
 
 ~~~java
 import jakarta.persistence.CacheRetrieveMode;
@@ -1248,17 +1248,17 @@ List<Product> products = query
     .getResultList();
 ~~~
 
-### Hint tác động lên điều gì?
+### What Does the Hint Affect?
 
-Nó biểu diễn chính sách shared entity cache áp dụng cho entity state được load trong query theo contract/provider.
+It expresses the shared entity cache policy applied to entity state loaded during the query per contract/provider.
 
-**Nó không tự biến JPQL query thành “không dùng query-result cache của mọi provider”**. Nếu Hibernate query cache được bật cho một query bằng extension vendor-specific, phải xem thêm cách cấu hình bypass/refresh query result cache của chính Hibernate.
+**It does not turn a JPQL query into "disable every provider's query-result cache."** If the Hibernate query cache is enabled for a query via vendor-specific extensions, check how Hibernate itself configures bypassing/refreshing the query result cache.
 
-### Không nhất thiết giảm số câu SELECT
+### Does Not Necessarily Reduce SELECT Count
 
-Nhiều JPQL queries phải chạy SQL để xác định **những entity IDs nào thỏa WHERE/ORDER BY**, ngay cả khi entity state của từng ID có mặt trong L2. Không có bảo đảm “Query trả 100 Product ở L2 thì chỉ gọi getResultList là không có SELECT”.
+Many JPQL queries must run SQL to identify **which entity IDs satisfy WHERE/ORDER BY**, even when each ID's entity state is present in L2. There is no guarantee that "if the query returns 100 Products in L2, calling getResultList issues zero SELECTs."
 
-## 27. Query trả DTO không có managed entity
+## 27. Queries Returning DTOs Without Managed Entities
 
 DTO:
 
@@ -1293,21 +1293,21 @@ List<ProductRow> rows = em.createQuery(
     .getResultList();
 ~~~
 
-### Có được kết luận DTO bypass DB vì L2 cache hit không?
+### Can We Conclude the DTO Bypasses the DB on an L2 Cache Hit?
 
-Không. Query projection trả scalar fields/constructor DTO, không phải load một managed Product entity state theo kiểu `em.find`. Database thường phải thực hiện JPQL query và trả các cột được chọn.
+No. A projection query returns scalar fields/constructor DTOs, not loading a managed Product entity state like `em.find`. The database typically must execute the JPQL query and return the selected columns.
 
-### Hai enum có còn hữu ích không?
+### Are the Two Enums Still Useful?
 
-Chúng có ý nghĩa trong phạm vi cache entity mà query/provider có thể sử dụng; nhưng đối với **pure scalar/DTO projection**, đừng mong hai hint điều khiển một thứ tương đương với cache DTO kết quả. Nếu cần query-result caching, đó là một thiết kế/cơ chế khác.
+They remain meaningful within the entity-cache scope a query/provider might touch; however, for **pure scalar/DTO projections**, do not expect the two hints to govern something equivalent to caching DTO results. If query-result caching is needed, that is a separate design/mechanism.
 
-### API danh sách
+### Listing APIs
 
-Một endpoint chỉ đọc id/sku/name/price thường nên dùng DTO projection để giảm tải persistent entity state và serialization graph, thay vì kỳ vọng L2 cache xử lý mọi bài toán hiệu năng.
+An endpoint reading only id/sku/name/price should generally use a DTO projection to cut persistent entity state and serialization graph overhead, rather than expecting L2 cache to solve all performance problems.
 
-## 28. Query result cache của Hibernate khác gì?
+## 28. How Does Hibernate's Query Result Cache Differ?
 
-Ở Hibernate, những khái niệm dễ gặp:
+In Hibernate, common concepts include:
 
 ~~~text
 Persistence context / first-level cache
@@ -1316,35 +1316,35 @@ Second-level collection cache (provider-specific)
 Query result cache (provider-specific)
 ~~~
 
-Ví dụ một Hibernate query-result cache có thể lưu danh sách IDs hoặc các giá trị liên quan query, nhưng invalidation của nó cần được điều phối với entity/table changes.
+For instance, a Hibernate query-result cache can store ID lists or query-related values, yet its invalidation must be coordinated with entity/table changes.
 
-### Không nhầm API
+### Do Not Confuse APIs
 
-- `CacheRetrieveMode`/`CacheStoreMode` thuộc JPA/Jakarta Persistence.
-- Các Hibernate cache hints, `CacheMode`, query cache regions, `@org.hibernate.annotations.Cache` và cache concurrency strategies là **provider-specific**.
+- `CacheRetrieveMode`/`CacheStoreMode` belong to JPA/Jakarta Persistence.
+- Hibernate cache hints, `CacheMode`, query cache regions, `@org.hibernate.annotations.Cache`, and cache concurrency strategies are **provider-specific**.
 
-Một số dự án còn dùng Spring Cache `@Cacheable`:
+Some projects also use Spring Cache `@Cacheable`:
 
 ~~~java
 @org.springframework.cache.annotation.Cacheable("products")
 public ProductDto getProduct(long id) { ... }
 ~~~
 
-Nó không phải `jakarta.persistence.Cacheable`. Một cái cache kết quả lời gọi method theo Spring Cache; cái còn lại điều chỉnh khả năng một JPA entity tham gia shared persistence cache.
+That is not `jakarta.persistence.Cacheable`. One caches method call results under Spring Cache; the other controls a JPA entity's eligibility for shared persistence caching.
 
-### Ba loại “Cacheable”
+### Three Types of "Cacheable"
 
-| Annotation | Thuộc về | Cache gì? |
+| Annotation | Belongs To | What Does It Cache? |
 | --- | --- | --- |
-| `jakarta.persistence.Cacheable` | JPA | Entity state trong shared persistence cache theo mode |
-| `org.hibernate.annotations.Cache` | Hibernate | Region/concurrency strategy cache entity/collection tùy provider |
-| `org.springframework.cache.annotation.Cacheable` | Spring Cache | Kết quả method theo key/TTL/cache manager |
+| `jakarta.persistence.Cacheable` | JPA | Entity state in shared persistence cache per mode |
+| `org.hibernate.annotations.Cache` | Hibernate | Provider-specific region/concurrency strategy for entity/collection cache |
+| `org.springframework.cache.annotation.Cacheable` | Spring Cache | Method results by key/TTL/cache manager |
 
-**Không dùng các annotations như thể chúng thay thế lẫn nhau.**
+**Do not use these annotations as if they were interchangeable.**
 
-## 29. Hibernate-specific cache modes không giống enum JPA
+## 29. Hibernate-Specific Cache Modes Differ from JPA Enums
 
-Một số tutorial dùng:
+Some tutorials use:
 
 ~~~java
 org.hibernate.CacheMode.NORMAL
@@ -1354,44 +1354,44 @@ org.hibernate.CacheMode.REFRESH
 org.hibernate.CacheMode.IGNORE
 ~~~
 
-Đây là **API Hibernate**, không phải `jakarta.persistence.CacheRetrieveMode` hoặc `CacheStoreMode`.
+This is a **Hibernate API**, not `jakarta.persistence.CacheRetrieveMode` or `CacheStoreMode`.
 
-Hibernate có thể map các lựa chọn retrieve/store của JPA sang cache mode nội bộ tương ứng, nhưng chi tiết triển khai/giá trị phụ thuộc phiên bản.
+Hibernate can map JPA's retrieve/store choices onto its internal cache mode, though implementation details/values depend on the version.
 
-### Khi nào nên dùng JPA enums?
+### When to Use JPA Enums?
 
-Nếu ứng dụng muốn giữ tính portable giữa providers và chỉ cần các chiến lược cơ bản USE/BYPASS/REFRESH, dùng JPA enum và chuẩn hints.
+If the application wants to stay portable across providers and only needs basic USE/BYPASS/REFRESH strategies, use the JPA enums and standard hints.
 
-### Khi nào cần Hibernate API?
+### When Is the Hibernate API Needed?
 
-Khi use case cần những tính năng provider-specific như cache regions, query cache strategies hoặc statistics mà JPA không chuẩn hóa. Cần ghi rõ code phụ thuộc Hibernate.
+When a use case needs provider-specific features such as cache regions, query cache strategies, or statistics that JPA does not standardize. Clearly document that the code depends on Hibernate.
 
-## 30. Query hint có thể bị bỏ qua trong những tình huống nào?
+## 30. When Can Query Hints Be Ignored?
 
-JPA providers có thể không hỗ trợ tất cả **vendor-specific hints** và có khác biệt trong việc thực hiện một số hành vi/cache backend. Một số hints không được hỗ trợ có thể bị bỏ qua thay vì làm query lỗi ngay.
+JPA providers might not support every **vendor-specific hint** and differ in how certain behaviors/cache backends are implemented. Unsupported hints may be ignored silently rather than failing the query right away.
 
-Với **tên chuẩn** `jakarta.persistence.cache.retrieveMode` và `jakarta.persistence.cache.storeMode`, ý nghĩa được đặc tả; nhưng thực tế chỉ quan sát được hiệu ứng nếu entity/shared cache phù hợp và operation đi qua đường cache đó.
+For the **standard names** `jakarta.persistence.cache.retrieveMode` and `jakarta.persistence.cache.storeMode`, semantics are specified; however, observable effects appear only if the entity/shared cache is applicable and the operation passes through that cache path.
 
-### Những nguyên nhân thường gặp
+### Common Causes
 
-1. Persistence unit không bật shared cache.
-2. Entity không cacheable.
-3. Entity đã managed trong L1.
-4. Query trả scalar/DTO, không phải entity state từ L2.
-5. Một association/fetch plan khác phát SQL.
-6. Cache entry đã bị evicted hoặc chưa warm up.
-7. Provider-specific cache configuration chưa hoàn chỉnh.
-8. L2 cluster invalidation/provider semantics thay đổi hành vi quan sát được.
+1. Persistence unit does not enable shared caching.
+2. Entity is not cacheable.
+3. Entity is already managed in L1.
+4. Query returns scalars/DTOs rather than entity state from L2.
+5. Another association/fetch plan issues SQL.
+6. Cache entry was evicted or not warmed up yet.
+7. Provider-specific cache config is incomplete.
+8. L2 cluster invalidation/provider semantics alter observable behavior.
 
-### Cách chẩn đoán
+### How to Diagnose
 
-Đừng chỉ nói “hint không có tác dụng” vì vẫn thấy một SELECT. Hãy quan sát **SQL + cache hit/miss/put metrics + context lifetime + entity cache eligibility**.
+Do not just say "the hint didn't work" because you still see a SELECT. Observe **SQL + cache hit/miss/put metrics + context lifetime + entity cache eligibility**.
 
-## 31. Các mode ở EntityManager scope và per-operation
+## 31. Modes at EntityManager Scope vs. Per-Operation
 
-JPA có cơ chế properties/hints gắn với operation như `find` và `Query.setHint`. Một số properties có thể được thiết lập ở EntityManager factory/EntityManager level theo contract và mức hỗ trợ provider.
+JPA provides mechanisms for properties/hints attached to operations like `find` and `Query.setHint`. Some properties can be set at the EntityManagerFactory/EntityManager level per contract and provider support.
 
-Ví dụ dùng:
+Example usage:
 
 ~~~java
 em.setProperty(
@@ -1400,11 +1400,11 @@ em.setProperty(
 );
 ~~~
 
-Đây là cách đặt property cho EntityManager trong phạm vi provider/JPA-supported operation; nhưng không nên giả định nó ảnh hưởng ngay tới mọi cached object hiện có.
+This sets the property on EntityManager within provider/JPA-supported operations; however, do not assume it immediately affects all existing cached objects.
 
-### Ưu tiên override cụ thể
+### Prefer Specific Overrides
 
-Nếu một service chỉ có **một query** cần BYPASS:
+If a service has **just one query** needing BYPASS:
 
 ~~~java
 query.setHint(
@@ -1413,109 +1413,109 @@ query.setHint(
 );
 ~~~
 
-thường rõ mục đích hơn việc thay đổi property global làm ảnh hưởng các queries khác trong context.
+is usually clearer in intent than changing a global property affecting other queries in the context.
 
-### Không dùng một EntityManager dùng chung qua nhiều threads
+### Do Not Share One EntityManager Across Multiple Threads
 
-EntityManager không phải resource thread-safe thông thường. Nếu thay cache properties qua nhiều requests trên cùng EntityManager, ngoài race còn có thể làm sai scope của operation.
+EntityManager is not a normal thread-safe resource. Mutating cache properties across concurrent requests on the same EntityManager causes race conditions and corrupts operation scopes.
 
-Mỗi request/transaction cần persistence context theo lifecycle được framework quản lý.
+Each request/transaction needs a persistence context managed by the framework's lifecycle.
 
-## 32. Shared cache và @Version
+## 32. Shared Cache and @Version
 
-Entity versioned:
+Versioned entity:
 
 ~~~java
 @Version
 private Long version;
 ~~~
 
-Version có thể giúp JPA provider kiểm tra các cập nhật cạnh tranh và phối hợp cache concurrency strategies, nhưng **không phải lời hứa mọi cached state luôn mới tuyệt đối**.
+Version helps the JPA provider verify competing updates and coordinate cache concurrency strategies, yet **is not a promise that all cached state is strictly up to date**.
 
-### Kịch bản JPA writer
+### JPA Writer Scenario
 
 ~~~text
-Product#10 ở DB và L2: price=100000, v=7
-TX_A đọc và sửa Product qua JPA managed entity
-TX_A commit: DB price=120000, v=8
-Provider quản lý cache update/invalidate theo chiến lược đã cấu hình
+Product#10 in DB and L2: price=100000, v=7
+TX_A reads and edits Product via JPA managed entity
+TX_A commits: DB price=120000, v=8
+Provider manages cache update/invalidation per configured strategy
 ~~~
 
-Một L2 cache concurrency strategy phù hợp có thể giảm nguy cơ reader lấy cached state không hợp lệ khi transaction commit.
+An appropriate L2 cache concurrency strategy can reduce the chance of readers picking up invalid cached state upon transaction commit.
 
-### Kịch bản external writer
+### External Writer Scenario
 
 ~~~text
-Job JDBC trực tiếp:
+Direct JDBC job:
 UPDATE products SET price=130000, version=9 WHERE id=10
 COMMIT
 ~~~
 
-JPA provider đang chạy ở process khác có thể **không nhận được thông báo invalidation** nếu không có cơ chế chia sẻ sự kiện/cache cluster.
+A JPA provider running in another process may **not receive an invalidation notice** without a shared event/cache cluster mechanism.
 
-### Kết luận
+### Conclusion
 
-Version, cache invalidation và transaction isolation giải quyết những lớp khác nhau. Một Product có version=9 ở DB không tự khiến tất cả cache entries trên mọi node bị xóa nếu chúng không tham gia giao thức đồng bộ.
+Versioning, cache invalidation, and transaction isolation solve different layers. A Product having version=9 in the DB does not automatically wipe cache entries on every node unless they participate in a synchronization protocol.
 
-## 33. Shared cache và transaction isolation
+## 33. Shared Cache and Transaction Isolation
 
-Giả sử hai transaction:
+Suppose two transactions:
 
 ~~~text
 Transaction A:
-  Lấy Product#10
-  Có thể sử dụng L2
+  Fetches Product#10
+  May use L2
 
 Transaction B:
   UPDATE Product#10
   COMMIT
 
 Transaction A:
-  Dùng Product#10 đã managed
+  Uses already-managed Product#10
 ~~~
 
-Ngay cả nếu L2 được làm mới ngay sau B commit, **L1 của A có thể vẫn giữ managed Product cũ**. Cách transaction A được phép nhìn thay đổi từ B còn liên quan DB isolation và persistence context semantics.
+Even if L2 is refreshed right after B commits, **A's L1 may still hold the old managed Product**. Whether transaction A is permitted to see B's changes also involves DB isolation and persistence context semantics.
 
-### Cache BYPASS không nâng isolation
+### Cache BYPASS Does Not Raise Isolation
 
 ~~~java
 CacheRetrieveMode.BYPASS
 ~~~
 
-không tương đương:
+is not equivalent to:
 
 ~~~text
 SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
 ~~~
 
-Và:
+And:
 
 ~~~java
 CacheStoreMode.REFRESH
 ~~~
 
-không tương đương:
+is not equivalent to:
 
 ~~~sql
 SELECT ... FOR UPDATE;
 ~~~
 
-### Dữ liệu tài chính hoặc tồn kho
+### Financial or Inventory Data
 
-Nếu quyết định nghiệp vụ yêu cầu bảo vệ invariant trong tình huống concurrent writers, hãy dùng transaction locking, conditional UPDATE, `@Version` hoặc database constraints phù hợp. Cache BYPASS chỉ giảm một nguồn stale data; nó không tự ngăn lost update.
+If business logic must protect invariants under concurrent writers, use transactional locking, conditional UPDATEs, `@Version`, or database constraints. Cache BYPASS only eliminates one source of stale data; it does not prevent lost updates.
 
-## 34. Khi nào nên tránh cache dữ liệu nhạy cảm về nhất quán?
+## 34. When Should We Avoid Caching Consistency-Sensitive Data?
 
-Một số dữ liệu như:
+Data such as:
 
-- Số lượng tồn kho có thể đặt ngay.
-- Hạn mức thanh toán còn lại.
-- Trạng thái chống trùng giao dịch.
-- Phiên bản tài liệu quan trọng trong workflow phê duyệt.
+- Immediately reservable inventory quantities.
+- Remaining payment limits.
+- Transaction deduplication states.
+- Critical document versions in approval workflows.
 
-thường phải được quyết định bằng transaction/read-write protocol đáng tin.
+usually must be decided via reliable transaction/read-write protocols.
 
-### Một ví dụ sai
+### A Wrong Example
 
 ~~~java
 Inventory inv = em.find(
@@ -1528,14 +1528,14 @@ Inventory inv = em.find(
 );
 
 if (inv.getAvailableQuantity() >= quantity) {
-    // Sau read, transaction khác vẫn có thể thay đổi stock.
+    // After the read, another transaction can still alter stock.
     createOrder();
 }
 ~~~
 
-Chỉ bypass L2 không khóa row hoặc bảo vệ invariant giữa check và update.
+Merely bypassing L2 does not lock the row or protect the invariant between check and update.
 
-### Một phương án đáng cân nhắc
+### An Approach Worth Considering
 
 ~~~sql
 UPDATE inventory
@@ -1545,13 +1545,13 @@ WHERE product_id = :productId
   AND available_quantity >= :q;
 ~~~
 
-Kết hợp booking/order writes trong **cùng database transaction**. Nếu UPDATE ảnh hưởng 0 rows, xử lý hết hàng/conflict theo policy thay vì tạo order như thể còn hàng.
+Combine with booking/order writes inside **the same database transaction**. If UPDATE affects 0 rows, handle out-of-stock/conflict per policy instead of creating the order as if stock remained.
 
-**Dùng mode cache đúng không thay thế thiết kế ghi an toàn.**
+**Using the right cache mode does not replace safe write design.**
 
-## 35. Đọc một Product trong một transaction có thay đổi chưa flush
+## 35. Reading a Product Inside a Transaction with Unflushed Changes
 
-Giả sử:
+Suppose:
 
 ~~~java
 Product p = em.find(Product.class, id);
@@ -1567,68 +1567,68 @@ Product again = em.find(
 );
 ~~~
 
-Trong context hiện tại, `again` là cùng managed instance. Nó có thể trả `130000` là **giá trong Java RAM chưa commit**, không phải giá vừa được SELECT database vì BYPASS.
+In the current context, `again` is the same managed instance. It can return `130000`, which is **the uncommitted value in Java RAM**, not a value freshly SELECTed from the database because of BYPASS.
 
-### Không suy ra DB đã commit
+### Do Not Infer DB Has Committed
 
-Trước commit:
+Before commit:
 
 ~~~text
 Java managed Product.price = 130000
 DB committed Product.price = 100000
 ~~~
 
-Một BYPASS hint trên find không làm thay đổi cơ chế dirty checking và transaction. Để biết một write đã commit chưa, cần kết quả transaction boundary, không phải gọi find thêm.
+A BYPASS hint on `find` does not alter dirty checking and transaction mechanics. To know whether a write committed, rely on the transaction boundary outcome, not another `find` call.
 
-### Nếu gọi refresh?
+### What If refresh Is Called?
 
-`em.refresh(p)` có thể ghi đè thay đổi `130000` trong RAM bằng state DB, vì vậy không dùng refresh để “xác minh commit” khi transaction đang dirty.
+`em.refresh(p)` can overwrite the `130000` change in RAM with DB state, so do not use refresh to "verify a commit" while the transaction is dirty.
 
-## 36. Refresh từ database có thể vẫn thấy dữ liệu cũ
+## 36. Refreshing from the Database Can Still See Old Data
 
-Hãy xét:
+Consider:
 
 ~~~text
-T1: Transaction A bắt đầu dưới isolation snapshot-like.
-T2: Transaction A đọc Product#10 version=7.
-T3: Transaction B cập nhật Product#10 version=8 và COMMIT.
-T4: Transaction A yêu cầu refresh hoặc BYPASS.
+T1: Transaction A begins under snapshot-like isolation.
+T2: Transaction A reads Product#10 version=7.
+T3: Transaction B updates Product#10 version=8 and COMMITs.
+T4: Transaction A requests refresh or BYPASS.
 ~~~
 
-Giá trị A nhận còn phụ thuộc:
+The value A receives also depends on:
 
-- DBMS sử dụng snapshot nào cho SELECT tại T4.
-- Isolation level và locking semantics.
-- Entity đã managed hay được detach.
-- Routing tới primary/replica.
-- Cách provider xử lý refresh và cache.
+- Which snapshot the DBMS uses for the SELECT at T4.
+- Isolation level and locking semantics.
+- Whether the entity is managed or detached.
+- Routing to primary vs. replica.
+- How the provider handles refresh and caching.
 
-Do đó **đọc lại từ database không có nghĩa thấy commit mới nhất ở mọi isolation**.
+Therefore, **re-reading from the database does not mean seeing the latest commit under all isolation levels**.
 
-### Hướng thực hành khi cần state mới
+### Practical Approach When Fresh State Is Required
 
-Thường cần:
+Usually needed:
 
-1. Kết thúc transaction/context cũ phù hợp.
-2. Bắt đầu một transaction/read boundary mới với visibility phù hợp.
-3. Bypass/refresh shared cache nếu có nguy cơ stale.
-4. Đọc trên nguồn dữ liệu đáp ứng consistency policy.
-5. Kiểm tra version hoặc business precondition trước khi ghi.
+1. End the old transaction/context appropriately.
+2. Start a new transaction/read boundary with proper visibility.
+3. Bypass/refresh shared cache if stale risk exists.
+4. Read from a data source meeting the consistency policy.
+5. Verify version or business preconditions before writing.
 
-Đừng dùng cache hint như một cách lách semantics của isolation.
+Do not use cache hints as a workaround for isolation semantics.
 
-## 37. Cache không thay authorization và tenant isolation
+## 37. Caching Does Not Replace Authorization and Tenant Isolation
 
-Nếu hệ thống multi-tenant:
+In a multi-tenant system:
 
 ~~~text
 Tenant A: Product#10
 Tenant B: Product#10
 ~~~
 
-thì mô hình entity identity và cách cache key được cấu hình phải đảm bảo không trộn state giữa tenants.
+the entity identity model and cache key configuration must ensure state is never mixed across tenants.
 
-### Không tin rằng cache mode tự lọc tenant
+### Do Not Trust Cache Modes to Filter Tenants
 
 ~~~java
 Product p = em.find(
@@ -1641,15 +1641,15 @@ Product p = em.find(
 );
 ~~~
 
-Không có đoạn nào trong CacheRetrieveMode định nghĩa:
+Nothing in CacheRetrieveMode defines:
 
 ~~~text
-Chỉ trả Product thuộc currentTenant.
+Return only Product belonging to currentTenant.
 ~~~
 
-Authorization phải được enforce độc lập: truy vấn theo tenant/ACL, validate owner, Row Level Security nếu dùng và isolation của cache theo multi-tenant provider configuration.
+Authorization must be enforced independently: query by tenant/ACL, validate ownership, Row Level Security if used, and cache isolation per multi-tenant provider configuration.
 
-### Một service đọc rõ tenant scope
+### A Service Querying with Explicit Tenant Scope
 
 ~~~java
 List<Product> found = em.createQuery(
@@ -1665,11 +1665,11 @@ List<Product> found = em.createQuery(
     .getResultList();
 ~~~
 
-Query này kiểm tra tenant ở WHERE. Tuy nhiên nếu Product đã managed/second-level cache có tương tác phức tạp, cần kiểm thử behavior theo provider và tenant strategy cụ thể; cache mode chỉ là một phần.
+This query checks tenant in WHERE. Still, if managed Products/second-level caching have complex interactions, test behavior per provider and tenant strategy; cache mode is only one piece.
 
-## 38. Phân trang và cache pollution
+## 38. Pagination and Cache Pollution
 
-Một job lấy 100.000 Product:
+A job fetching 100,000 Products:
 
 ~~~java
 for (int page = 0; page < 1000; page++) {
@@ -1681,9 +1681,9 @@ for (int page = 0; page < 1000; page++) {
 }
 ~~~
 
-Nếu store mode là USE và Product cacheable, việc đọc rất nhiều Product hiếm gặp có thể làm shared cache bị thay thế các hot entries.
+If store mode is USE and Product is cacheable, reading lots of rarely accessed Products can evict hot entries from the shared cache.
 
-### Một lựa chọn
+### An Option
 
 ~~~java
 query.setHint(
@@ -1691,131 +1691,131 @@ query.setHint(
     CacheStoreMode.BYPASS);
 ~~~
 
-### Nhưng vẫn cần quản lý L1
+### Yet L1 Still Must Be Managed
 
-Một EntityManager sống qua toàn bộ vòng lặp có thể tích lũy managed Product objects trong first-level cache. `CacheStoreMode.BYPASS` **không giải phóng managed objects ở L1**.
+An EntityManager surviving across the entire loop can accumulate managed Product objects in the first-level cache. `CacheStoreMode.BYPASS` **does not free managed objects in L1**.
 
-Với batch read-only, có thể:
+For read-only batches, you can:
 
-- Dùng DTO projection thay vì entities.
-- Tạo persistence context mới theo từng batch.
-- Dùng streaming/cursor của provider khi phù hợp.
-- Flush/clear có chủ đích nếu batch còn ghi.
+- Use DTO projections instead of entities.
+- Create a fresh persistence context per batch.
+- Use provider streaming/cursors when appropriate.
+- Flush/clear intentionally if the batch also writes.
 
-### Đừng dùng offset pagination trên tập đang được cập nhật mà quên drift
+### Do Not Use Offset Pagination on Mutating Sets Without Accounting for Drift
 
-Nếu `process(batch)` đổi điều kiện WHERE, các phần tử trang sau có thể bị bỏ sót do offset shift. Đây là lỗi batch pagination, không phải lỗi cache. Keyset/cursor hoặc stable IDs thường phù hợp hơn.
+If `process(batch)` modifies the WHERE condition, later pages may skip elements due to offset shifting. That is a batch pagination bug, not a cache bug. Keyset/cursor pagination or stable IDs are usually more suitable.
 
-## 39. Khi nào nên store BYPASS?
+## 39. When Should We Use Store BYPASS?
 
-Những tình huống có thể hợp lý:
+Reasonable situations:
 
-1. Export lớn, đọc mỗi entity một lần.
-2. Data migration/backfill đọc hàng loạt đối tượng ít được truy cập lại.
-3. Một truy vấn kiểm tra ngắn hạn không muốn làm nóng shared cache.
-4. Job phân tích có access pattern khác với workload API hàng ngày.
+1. Large exports reading each entity once.
+2. Data migrations/backfills reading huge sets of rarely re-accessed objects.
+3. Short-lived inspection queries that should not warm the shared cache.
+4. Analytics jobs whose access pattern differs from daily API workloads.
 
-### Khi nào không nên?
+### When Should We Not?
 
-Nếu entity thường được dùng lại ngay sau lần load đầu và hệ thống có L2 cache đúng, store BYPASS sẽ làm mất cơ hội cache warm-up, tăng SELECT về lâu dài.
+If entities are routinely reused right after initial load and the system has a sound L2 cache, store BYPASS sacrifices cache warm-up, increasing SELECTs over time.
 
-### Điều cần đo
+### What to Measure
 
-- Cache hit ratio trước/sau job.
-- Evictions trên hot regions.
+- Cache hit ratio before/after the job.
+- Evictions on hot regions.
 - DB SELECT count.
-- Time to first response và steady-state latency.
+- Time to first response and steady-state latency.
 - Memory/GC/cache backend bandwidth.
 
-Không quyết định chỉ dựa trên cảm giác “không nên cache dữ liệu nhiều”.
+Do not decide purely on intuition like "we shouldn't cache large datasets."
 
-## 40. Khi nào nên retrieve BYPASS?
+## 40. When Should We Use Retrieve BYPASS?
 
-Những tình huống:
+Situations:
 
-- Dữ liệu có khả năng được cập nhật ngoài JPA cache protocol.
-- Một thao tác kiểm tra yêu cầu không sử dụng entry shared cache cũ.
-- Đối chiếu giá trị từ DB với giá trị đang được cache để chẩn đoán.
-- Một bước cache warm-up muốn ưu tiên DB làm nguồn rồi store lại.
+- Data might be updated outside the JPA cache protocol.
+- An audit operation requires not relying on potentially stale shared cache entries.
+- Comparing DB values against cached values for diagnostics.
+- A cache warm-up step prioritizing the DB as source before re-storing.
 
-### Không nên dùng BYPASS ở mọi query chỉ vì sợ stale
+### Do Not Use BYPASS on Every Query Out of Fear of Staleness
 
-Nếu L2 cache được cấu hình đồng bộ đúng và workload đọc rất lớn, bypass tất cả có thể:
+If the L2 cache is properly synchronized and read traffic is heavy, bypassing everything can:
 
-- Giảm hit ratio thực tế.
-- Tăng tải DB.
-- Tăng latency và contention.
-- Bỏ lợi ích cache mà không cải thiện invariant consistency.
+- Lower actual hit ratios.
+- Increase DB load.
+- Increase latency and contention.
+- Give up cache gains without improving invariant consistency.
 
-Nếu vấn đề gốc là external writer không invalidates cache, nên sửa **cache invalidation protocol** hoặc tắt cache cho entity đó, thay vì rải rác BYPASS hints ở một vài service mà không có chính sách chung.
+If the root problem is an external writer failing to invalidate the cache, fix **the cache invalidation protocol** or disable caching for that entity, rather than scattering BYPASS hints across a few services without a unified policy.
 
-## 41. Khi nào nên REFRESH?
+## 41. When Should We Use REFRESH?
 
-`CacheStoreMode.REFRESH` có thể hữu ích khi:
+`CacheStoreMode.REFRESH` can be useful when:
 
-- Muốn chủ động làm mới cached state của một entity.
-- Đang kiểm tra hoặc phục hồi cache sau các writes ngoài JPA.
-- Một service cần load Product mới và cho các readers tiếp theo dùng state mới.
+- Proactively refreshing cached state of an entity.
+- Testing or recovering cache state after writes outside JPA.
+- A service needs to load a fresh Product and let subsequent readers use that fresh state.
 
-### Hạn chế
+### Limitations
 
-- Không refresh toàn persistence unit.
-- Không tự giải quyết object managed cũ trong contexts khác.
-- Không bảo đảm transaction thấy mọi concurrent commit.
-- Có thể tạo thêm database traffic đáng kể.
-- Nếu dùng trên nhiều truy vấn lớn, có thể đánh mất lợi ích L2.
+- Does not refresh the whole persistence unit.
+- Does not fix stale managed objects sitting in other contexts.
+- Does not guarantee transactions see all concurrent commits.
+- Can generate significant extra database traffic.
+- Overusing it on large queries can negate L2 benefits.
 
-### Một chính sách tốt hơn cho thay đổi ngoài JPA
+### A Better Policy for Changes Outside JPA
 
-Khi một batch/import cập nhật Product#10:
+When a batch/import updates Product#10:
 
-1. Đảm bảo write và version update đúng database.
-2. Sau commit, phát sự kiện invalidation có idempotency và thứ tự phù hợp.
-3. Evict/update đúng Product cache entry hoặc region liên quan.
-4. Khi cần, reader dùng BYPASS/REFRESH để nạp lại.
-5. Đo cache consistency dưới tải concurrent và nhiều nodes.
+1. Ensure the write and version update reach the database properly.
+2. After commit, emit an idempotent, properly ordered invalidation event.
+3. Evict/update the exact Product cache entry or affected region.
+4. Where needed, readers use BYPASS/REFRESH to reload.
+5. Measure cache consistency under concurrent load and multiple nodes.
 
-REFRESH chỉ là **một công cụ** trong policy ấy.
+REFRESH is only **one tool** within that policy.
 
-## 42. Tính tương thích với optimistic locking
+## 42. Compatibility with Optimistic Locking
 
-Một Product cached với:
+A cached Product with:
 
 ~~~text
 price = 100000
 version = 7
 ~~~
 
-Trong khi DB:
+While the DB has:
 
 ~~~text
 price = 120000
 version = 8
 ~~~
 
-Nếu code lấy object stale và cố update qua managed JPA entity versioned, provider có thể phát hiện version conflict ở flush/commit.
+If code gets the stale object and tries to update via a versioned JPA managed entity, the provider can detect the version conflict on flush/commit.
 
-### Không dùng conflict như một công cụ refresh cache
+### Do Not Use Conflicts as a Cache Refresh Tool
 
-Sai:
+Incorrect:
 
 ~~~text
-Đọc cached state cũ.
-Cố UPDATE.
-Nếu OptimisticLockException -> cứ retry trong same context.
+Read stale cached state.
+Attempt UPDATE.
+If OptimisticLockException -> keep retrying in the same context.
 ~~~
 
-Sau conflict, transaction có thể rollback-only và entity managed còn stale. Nếu nghiệp vụ cho phép retry, **transaction/context mới**, đọc lại state và revalidate invariants. Cache retrieve BYPASS/REFRESH có thể giúp tránh L2 stale trong attempt mới, nhưng không thay thế retry protocol.
+After a conflict, the transaction may be marked rollback-only and managed entities remain stale. If business rules allow retrying, use a **new transaction/context**, re-read state, and revalidate invariants. Cache retrieve BYPASS/REFRESH can help avoid stale L2 on the retry attempt, but does not replace a proper retry protocol.
 
-### Kiểm tra expectedVersion từ client
+### Verify expectedVersion from the Client
 
-Ngay cả khi server dùng BYPASS và đọc Product version=8, nếu client gửi form đã xem version=7, server phải kiểm tra expectedVersion/If-Match để không âm thầm ghi đè lựa chọn của người khác.
+Even if the server uses BYPASS and reads Product version=8, if the client submitted a form viewed at version=7, the server must check expectedVersion/If-Match so it does not silently overwrite someone else's edit.
 
-Cache mode không tự biết client đã chỉnh sửa dựa trên phiên bản nào.
+Cache mode has no idea which version the client edited against.
 
-## 43. Database writes qua JPA và cache invalidation
+## 43. Database Writes via JPA and Cache Invalidation
 
-Với JPA managed entity:
+With a JPA managed entity:
 
 ~~~java
 em.getTransaction().begin();
@@ -1826,89 +1826,89 @@ p.changePrice(new BigDecimal("120000.00"));
 em.getTransaction().commit();
 ~~~
 
-Provider có trách nhiệm phối hợp database state và shared cache theo JPA/cache configuration và transaction semantics tương ứng.
+The provider is responsible for coordinating database state and shared cache per the applicable JPA/cache configuration and transaction semantics.
 
-### Điều không nên kết luận
+### What Not to Conclude
 
-Không thể chỉ từ `@Version` hoặc `CacheStoreMode.USE` kết luận:
+From `@Version` or `CacheStoreMode.USE` alone, you cannot conclude:
 
-- Mọi node trong cluster đều invalidate ngay lập tức.
-- Không thể có stale reads trong bất cứ khoảng thời gian nào.
-- Native SQL/bulk UPDATE ở nơi khác được nhận biết tự động.
-- Mọi collection associations được cập nhật cùng lúc và nhất quán như một cache transaction hoàn toàn atomic trên mọi backend.
+- Every node in the cluster invalidates instantaneously.
+- Stale reads are impossible in any time window.
+- Native SQL/bulk UPDATEs elsewhere are recognized automatically.
+- All collection associations update together consistently as a fully atomic cache transaction on every backend.
 
-### Khi có external writes
+### When External Writes Exist
 
-Một hệ thống dùng:
+A system using:
 
 ~~~text
 Application A: JPA
 Application B: JDBC
 Data migration: SQL script
-Stored procedure: trực tiếp UPDATE products
+Stored procedure: directly UPDATEs products
 ~~~
 
-phải có **chính sách invalidation đồng nhất**. Đừng coi JPA annotations trong Application A là cách tự động kiểm soát những writes của B.
+must have a **unified invalidation policy**. Do not treat JPA annotations in Application A as automatic control over Application B's writes.
 
-## 44. Cache eviction và transaction commit boundary
+## 44. Cache Eviction and Transaction Commit Boundaries
 
-Một kỹ thuật thường dùng khi external write cập nhật Product:
+A common technique when an external write updates Product:
 
 ~~~java
 cache.evict(Product.class, productId);
 ~~~
 
-Nhưng **thời điểm evict** quan trọng.
+However, **eviction timing** matters.
 
-### Evict quá sớm
-
-~~~text
-TX_A: UPDATE Product nhưng chưa commit.
-Application evict Product khỏi L2.
-TX_B: đọc DB vẫn thấy state cũ, có thể điền lại L2.
-TX_A: COMMIT.
-L2 có nguy cơ giữ state cũ nếu không có invalidation sau commit.
-~~~
-
-### Evict sau commit
-
-Khi write thực sự commit, invalidation theo event sau commit thường tránh tình huống cache bị làm nóng lại bằng state cũ trong cửa sổ trước commit.
-
-### Cũng cần nghĩ về race
-
-Ngay cả invalidation sau commit vẫn có những race giữa readers/writers phân tán. Hệ thống cần version comparison, cache concurrency strategy hoặc event ordering phù hợp nếu yêu cầu consistency cao.
-
-**Không có một dòng `evict()` đơn lẻ bảo đảm cluster-wide strong consistency trong mọi kiến trúc.**
-
-## 45. Cẩn trọng với cache cache-penetration/stampede
-
-Khi nhiều requests cùng thấy miss sau eviction:
+### Evicting Too Early
 
 ~~~text
-Product#10 bị evict.
-1.000 requests đến trong thời gian ngắn.
-Tất cả muốn tải Product#10 từ DB.
+TX_A: UPDATEs Product but has not committed yet.
+Application evicts Product from L2.
+TX_B: reads DB, still sees old state, and can repopulate L2.
+TX_A: COMMITs.
+L2 risks holding stale state if no post-commit invalidation follows.
 ~~~
 
-Một số cache providers có chiến lược đồng bộ/cấp cache entry, nhưng không thể mặc định rằng JPA L2 tự giới hạn lượng request concurrent theo một cách chung.
+### Evicting After Commit
 
-### Các biện pháp giảm rủi ro
+Once the write actually commits, invalidation triggered by a post-commit event generally avoids repopulating the cache with stale state during the pre-commit window.
 
-- Điều chỉnh cache TTL/capacity theo workload.
-- Warm up những hot entities có chọn lọc.
-- Dùng cache provider có chiến lược chống stampede phù hợp.
-- Không gọi `evictAll()` quá thường xuyên.
-- Đo cache miss peaks và DB load sau deploy/batch updates.
+### Also Consider Races
 
-### Không giải quyết bằng REFRESH mọi request
+Even post-commit invalidation has races between distributed readers/writers. Systems need version comparisons, cache concurrency strategies, or event ordering if consistency requirements are strict.
 
-Nếu mọi request đều dùng `CacheStoreMode.REFRESH` để bảo đảm mới, hệ thống có thể chuyển hầu hết tải đọc về DB, làm mất lợi ích shared cache.
+**No single `evict()` call guarantees cluster-wide strong consistency in every architecture.**
 
-## 46. Hibernate statistics để quan sát cache
+## 45. Guarding Against Cache Penetration/Stampedes
 
-JPA chuẩn có `Cache.contains()` và `evict()`, nhưng **không định nghĩa bộ metrics hit/miss/put chi tiết giống nhau trên mọi provider**.
+When many requests simultaneously hit misses after eviction:
 
-Ví dụ Hibernate có thể cung cấp statistics của `SessionFactory`:
+~~~text
+Product#10 is evicted.
+1,000 requests arrive in a short span.
+All want to load Product#10 from the DB.
+~~~
+
+Some cache providers have synchronization/entry-loading strategies, yet do not assume JPA L2 automatically throttles concurrent requests in a uniform way.
+
+### Mitigation Measures
+
+- Tune cache TTL/capacity to the workload.
+- Selectively warm hot entities.
+- Use a cache provider with appropriate anti-stampede strategies.
+- Avoid calling `evictAll()` too frequently.
+- Measure cache miss peaks and DB load after deploys/batch updates.
+
+### Do Not Solve It by Using REFRESH on Every Request
+
+If every request uses `CacheStoreMode.REFRESH` to ensure freshness, the system shifts most read load back to the DB, forfeiting shared cache benefits.
+
+## 46. Hibernate Statistics for Observing Cache Behavior
+
+Standard JPA provides `Cache.contains()` and `evict()`, yet **does not define an identical detailed hit/miss/put metrics suite across all providers**.
+
+For example, Hibernate can expose `SessionFactory` statistics:
 
 ~~~java
 SessionFactory sf =
@@ -1921,30 +1921,30 @@ long misses = stats.getSecondLevelCacheMissCount();
 long puts = stats.getSecondLevelCachePutCount();
 ~~~
 
-Đây là Hibernate-specific API, cần:
+This is a Hibernate-specific API requiring:
 
 ~~~java
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
 ~~~
 
-và cấu hình statistics phù hợp, ví dụ bật thống kê trong môi trường test. Tên/lifecycle của API phụ thuộc Hibernate version.
+and appropriate statistics configuration, such as enabling statistics in a test environment. API names/lifecycles depend on the Hibernate version.
 
-### Đọc metrics đúng cách
+### Interpreting Metrics Properly
 
-- **Hit:** provider thực sự tìm được state phù hợp trong L2.
-- **Miss:** có tra nhưng không có state phù hợp.
-- **Put:** có đưa state vào L2.
+- **Hit:** provider actually found suitable state in L2.
+- **Miss:** checked L2, but no suitable state existed.
+- **Put:** placed state into L2.
 
-Những metrics không đồng nghĩa hoàn toàn với số SQL: một query có thể gây SELECT để xác định IDs, trong khi entity state được lấy từ L2; ngược lại một query DTO không tạo L2 hit.
+These metrics do not correspond 1:1 with SQL counts: a query might run a SELECT to find IDs while entity state comes from L2; conversely, a DTO query generates no L2 hits.
 
-### Không đo chỉ một request rồi kết luận
+### Do Not Measure Just One Request and Conclude
 
-Cache cần warm-up và eviction policies; test phải kiểm soát state ban đầu và tạo **EntityManager mới** giữa các lượt để first-level cache không che lấp L2 behavior.
+Caches need warm-up and eviction policies; tests must control initial state and create **fresh EntityManagers** between steps so the first-level cache does not obscure L2 behavior.
 
-## 47. Kiểm thử cơ bản: USE → BYPASS → REFRESH
+## 47. Basic Testing: USE → BYPASS → REFRESH
 
-Thiết lập fixture:
+Set up fixture:
 
 ~~~text
 Product#10:
@@ -1952,7 +1952,7 @@ Product#10:
   version=7
 ~~~
 
-### Giai đoạn A: warm shared cache
+### Phase A: Warm the Shared Cache
 
 ~~~java
 EntityManager emA = emf.createEntityManager();
@@ -1973,9 +1973,9 @@ try {
 }
 ~~~
 
-### Giai đoạn B: tạo shared cache stale một cách có kiểm soát
+### Phase B: Create a Controlled Stale Shared Cache
 
-Trong một integration test chuyên biệt, một connection/JDBC operation ngoài JPA cache protocol update Product và commit:
+In a dedicated integration test, a connection/JDBC operation outside the JPA cache protocol updates Product and commits:
 
 ~~~sql
 UPDATE products
@@ -1983,23 +1983,23 @@ SET price=120000, version=8
 WHERE id=10;
 ~~~
 
-Chú ý nếu test dùng cùng transaction chưa commit hoặc cache provider có external invalidation, kết quả cần điều chỉnh; mục tiêu là kiểm tra một fixture stale L2 thực.
+Note that if the test shares an uncommitted transaction or the cache provider has external invalidation, results must be adjusted; the goal is testing a real stale L2 fixture.
 
-### Giai đoạn C: EntityManager mới với retrieve USE
+### Phase C: Fresh EntityManager with Retrieve USE
 
 ~~~java
 EntityManager emB = emf.createEntityManager();
 try {
     Product p = emB.find(Product.class, productId);
 
-    // Có thể thấy cached state cũ nếu L2 vẫn còn.
-    // Đừng khẳng định mọi provider chắc chắn trả 100000.
+    // May observe old cached state if L2 still holds it.
+    // Do not assert every provider definitely returns 100000.
 } finally {
     emB.close();
 }
 ~~~
 
-### Giai đoạn D: EntityManager mới với retrieve BYPASS
+### Phase D: Fresh EntityManager with Retrieve BYPASS
 
 ~~~java
 EntityManager emC = emf.createEntityManager();
@@ -2015,7 +2015,7 @@ try {
         )
     );
 
-    // Nếu đọc được committed state mới từ DB:
+    // If new committed state was read from DB:
     assertEquals(
         new BigDecimal("120000.00"),
         p.getPrice());
@@ -2024,19 +2024,19 @@ try {
 }
 ~~~
 
-### Vì sao mỗi giai đoạn tạo EntityManager mới?
+### Why Create a Fresh EntityManager at Each Phase?
 
-Để không lấy ngay Product từ first-level identity map. Nếu dùng một EntityManager xuyên suốt test, kết quả có thể bị chi phối bởi state managed, không còn đo đúng retrieve/store mode của shared cache.
+To avoid pulling Product straight out of the first-level identity map. Reusing one EntityManager throughout the test causes managed state to dominate results, no longer measuring shared-cache retrieve/store modes accurately.
 
-## 48. Kiểm thử store BYPASS không làm nóng cache
+## 48. Testing That Store BYPASS Does Not Warm the Cache
 
-Một bài test khác:
+Another test:
 
-1. Evict Product#10 khỏi L2.
-2. Tạo EntityManager mới, load Product#10 với `retrieve=BYPASS` và `store=BYPASS`.
-3. Đóng EntityManager.
-4. Kiểm tra cache statistics/contains nếu provider/cache backend hỗ trợ đáng tin.
-5. Load Product#10 với `retrieve=USE` và quan sát hit/miss.
+1. Evict Product#10 from L2.
+2. Create a fresh EntityManager, load Product#10 with `retrieve=BYPASS` and `store=BYPASS`.
+3. Close the EntityManager.
+4. Check cache statistics/`contains` if reliably supported by the provider/cache backend.
+5. Load Product#10 with `retrieve=USE` and observe hits/misses.
 
 ### Pseudocode
 
@@ -2064,65 +2064,65 @@ boolean cached =
     cache.contains(Product.class, productId);
 ~~~
 
-Với một cache provider hoạt động theo mode đúng và fixture đã được cô lập, kết quả mong muốn là operation này không chủ động đưa Product vào L2. Nhưng test concurrent/shared cache có thể bị tác động bởi requests khác và cache implementation; kết hợp metrics cụ thể, không coi `contains()` là công cụ đo mọi chi tiết nội bộ.
+With a cache provider honoring the mode and an isolated fixture, the expected outcome is that this operation does not actively populate Product into L2. However, concurrent/shared cache tests can be affected by other requests and cache implementations; combine specific metrics rather than treating `contains()` as an all-purpose internal probe.
 
-## 49. Kiểm thử REFRESH khi L1 đã chứa entity
+## 49. Testing REFRESH When L1 Already Contains the Entity
 
-Một test cần phân biệt:
+A test must distinguish:
 
 ~~~text
 Case 1:
-  EntityManager mới, Product chưa managed.
+  Fresh EntityManager, Product not yet managed.
   find(... CacheStoreMode.REFRESH).
 
 Case 2:
-  EntityManager đã managed Product.
+  EntityManager already manages Product.
   find(... CacheStoreMode.REFRESH).
 
 Case 3:
-  EntityManager đã managed Product.
+  EntityManager already manages Product.
   em.refresh(product).
 ~~~
 
-### Những gì test cần quan sát
+### What the Test Must Observe
 
-- Có SQL SELECT mới hay không?
-- Product Java object có cùng identity không?
-- Version/price trả về là bao nhiêu?
-- Cache hit/miss/put thay đổi thế nào?
-- Có transaction/database snapshot đang che committed update không?
+- Does a new SQL SELECT execute?
+- Does the Product Java object keep the same identity?
+- What version/price is returned?
+- How do cache hits/misses/puts change?
+- Is a transaction/database snapshot hiding the committed update?
 
-**Không đánh đồng Case 1 với Case 2**. Đó là cách rất nhanh phát hiện một giả định sai rằng `CacheStoreMode.REFRESH` buộc mọi `find()` SELECT lại ngay cả khi entity đã managed.
+**Do not equate Case 1 with Case 2.** That is the fastest way to catch the false assumption that `CacheStoreMode.REFRESH` forces every `find()` to re-SELECT even when the entity is already managed.
 
-## 50. Kiểm thử phối hợp với @Version
+## 50. Testing Coordination with @Version
 
-Một scenario:
+A scenario:
 
 ~~~text
 TX_A:
-  Load Product#10 version=7
+  Loads Product#10 version=7
 
 TX_B:
-  Update Product#10 version=8
-  COMMIT
+  Updates Product#10 version=8
+  COMMITs
 
 TX_A:
-  Cố sửa Product#10 và FLUSH
+  Attempts to edit Product#10 and FLUSH
 ~~~
 
-Nếu cả hai writes theo optimistic version protocol, TX_A cần phát hiện conflict hoặc database từ chối transaction theo isolation, **dù cache mode của TX_A ban đầu là USE**.
+If both writes follow the optimistic version protocol, TX_A must detect the conflict or the database must reject the transaction per isolation, **even if TX_A's initial cache mode was USE**.
 
-### Điều cần phân biệt
+### What to Distinguish
 
-- **Cache hit/miss:** state ban đầu được lấy từ đâu.
-- **Optimistic conflict:** provider có phát hiện version cũ khi ghi không.
-- **Transaction isolation:** DBMS cho phép/không cho phép lịch sử concurrent nào.
+- **Cache hit/miss:** where the initial state came from.
+- **Optimistic conflict:** whether the provider detects the stale version on write.
+- **Transaction isolation:** which concurrent histories the DBMS allows/forbids.
 
-Không coi cache hit là bằng chứng UPDATE sẽ bị ghi đè; cũng không coi `@Version` là cơ chế làm cache luôn fresh.
+Do not treat a cache hit as proof an UPDATE will silently overwrite; nor treat `@Version` as a mechanism keeping caches permanently fresh.
 
-## 51. Bẫy khi benchmarking cache modes
+## 51. Pitfalls When Benchmarking Cache Modes
 
-Một benchmark:
+A benchmark:
 
 ~~~java
 for (int i = 0; i < 1000; i++) {
@@ -2130,31 +2130,31 @@ for (int i = 0; i < 1000; i++) {
 }
 ~~~
 
-chủ yếu có thể đo **L1 identity map**, không đo L2. Sau lần đầu, 999 lần còn lại trả cùng managed instance.
+primarily measures the **L1 identity map**, not L2. After the first iteration, the remaining 999 calls return the exact same managed instance.
 
-### Benchmark L2 đúng hơn
+### A Sounder L2 Benchmark
 
 ~~~text
-1. Khởi tạo EntityManagerFactory và cache provider.
-2. Warm L2 nếu muốn đo hit scenario.
-3. Tạo EntityManager mới cho mỗi thử nghiệm.
-4. find Product theo mode cần đo.
-5. Đóng EntityManager.
-6. Thu SQL metrics + L2 hit/miss/put + latency.
-7. Lặp trên nhiều entity keys và phân phối truy cập đại diện.
+1. Initialize EntityManagerFactory and cache provider.
+2. Warm L2 if measuring a hit scenario.
+3. Create a fresh EntityManager per trial.
+4. find Product under the mode being measured.
+5. Close EntityManager.
+6. Collect SQL metrics + L2 hits/misses/puts + latency.
+7. Repeat across multiple entity keys and a representative access distribution.
 ~~~
 
-### Phân tách ba kịch bản
+### Separating Three Scenarios
 
-| Kịch bản | Mục đích |
+| Scenario | Purpose |
 | --- | --- |
-| Cold cache | Đo SELECT từ DB và store overhead |
-| Warm cache + USE | Đo lợi ích L2 hit |
-| Warm cache + BYPASS | Đo chi phí khi không dùng L2 |
+| Cold cache | Measure DB SELECT and store overhead |
+| Warm cache + USE | Measure L2 hit benefit |
+| Warm cache + BYPASS | Measure cost when L2 is not used |
 
-Đừng tính cache hit ratio từ một service có nhiều loại queries rồi quy toàn bộ latency cho CacheRetrieveMode. Network, DB, serialization, transaction và association fetching vẫn ảnh hưởng.
+Do not compute a cache hit ratio across a service running mixed query types and attribute all latency to CacheRetrieveMode. Network, DB, serialization, transactions, and association fetching all contribute.
 
-## 52. Cache và fetch plan là hai trục riêng
+## 52. Caching and Fetch Plans Are Two Separate Axes
 
 Entity:
 
@@ -2163,30 +2163,30 @@ Entity:
 private Category category;
 ~~~
 
-và:
+and:
 
 ~~~java
 @OneToMany(mappedBy = "product", fetch = FetchType.LAZY)
 private List<ProductReview> reviews;
 ~~~
 
-`FetchType.LAZY/EAGER` quyết định **khi nào association cần được nạp** theo semantics JPA/provider.
+`FetchType.LAZY/EAGER` decides **when an association must be loaded** per JPA/provider semantics.
 
-`CacheRetrieveMode`/`CacheStoreMode` quyết định **cách thao tác nạp entity state tương tác với shared cache**.
+`CacheRetrieveMode`/`CacheStoreMode` decides **how entity-state loading interacts with the shared cache**.
 
-### Hai trục không thay thế nhau
+### Two Axes Do Not Replace Each Other
 
-Một Product với `FetchType.LAZY` category có thể được tải từ L2, nhưng truy cập category sau đó vẫn có thể phát SQL hoặc cache lookup riêng khi category chưa managed.
+A Product with a `FetchType.LAZY` category can load from L2, yet accessing `category` afterward can still trigger SQL or a separate cache lookup if `category` is not yet managed.
 
-Ngược lại, `CacheRetrieveMode.BYPASS` không có nghĩa provider phải fetch mọi LAZY association ngay lập tức.
+Conversely, `CacheRetrieveMode.BYPASS` does not force the provider to fetch every LAZY association immediately.
 
-### Khi cần detail view
+### When a Detail View Is Needed
 
-Với API Product detail cần Category name và Reviews, query-level fetch plan như `JOIN FETCH`, `EntityGraph` hoặc DTO projection vẫn quan trọng. Cache mode không giải quyết N+1 queries chỉ bằng một enum.
+For a Product detail API needing Category name and Reviews, query-level fetch plans such as `JOIN FETCH`, `EntityGraph`, or DTO projection remain essential. Cache mode does not solve N+1 queries with a single enum.
 
-## 53. Tác động của refresh đối với relationship/collection
+## 53. Impact of Refresh on Relationships/Collections
 
-Một entity root và các associations có thể dùng nhiều loại state:
+A root entity and its associations can involve several kinds of state:
 
 ~~~text
 Product#10
@@ -2196,44 +2196,44 @@ Product#10
   reviews  -> Collection<ProductReview>
 ~~~
 
-REFRESH Product không có nghĩa:
+REFRESHing Product does not mean:
 
-- Mọi Category trong hệ thống được refresh.
-- Mọi ProductReview trong cache được evict.
-- Mọi EntityManager đang quản lý Category#2 thấy state mới ngay.
+- Every Category in the system is refreshed.
+- Every ProductReview in the cache is evicted.
+- Every EntityManager managing Category#2 immediately sees new state.
 
-JPA có rules về cascade refresh và provider-managed relationship state, nhưng phạm vi cụ thể phải được hiểu theo mapping, cascade type, fetch plan và cache provider.
+JPA defines rules for cascade refresh and provider-managed relationship state, yet exact scope must be understood from mappings, cascade types, fetch plans, and the cache provider.
 
-### CascadeType.REFRESH khác CacheStoreMode.REFRESH
+### CascadeType.REFRESH vs. CacheStoreMode.REFRESH
 
 ~~~java
 @ManyToOne(cascade = CascadeType.REFRESH)
 private Category category;
 ~~~
 
-`CascadeType.REFRESH` lan truyền một **entity lifecycle refresh operation** theo mapping.
+`CascadeType.REFRESH` propagates an **entity lifecycle refresh operation** per the mapping.
 
 ~~~java
 CacheStoreMode.REFRESH
 ~~~
 
-là **shared cache store mode**.
+is a **shared cache store mode**.
 
-Tên “REFRESH” giống nhau nhưng chức năng khác. Không thêm cascade REFRESH khắp graph chỉ để cố cập nhật cache.
+Both share the word "REFRESH" but serve different functions. Do not sprinkle cascade REFRESH across the entire graph trying to update caches.
 
-## 54. Evict association/entity khác nhau
+## 54. Evicting Associations vs. Entities
 
-Khi Category#2 thay tên:
+When Category#2 changes its name:
 
 ~~~java
 cache.evict(Category.class, categoryId);
 ~~~
 
-điều này nhắm vào cached state của **Category#2**. Nó không có nghĩa tự xóa mọi Product#10..#N hay mọi cached query result có chứa tên Category, tùy provider cache structure.
+this targets the cached state of **Category#2**. Depending on the provider's cache structure, it does not necessarily delete every Product#10..#N or every cached query result containing the Category name.
 
-Nếu Product DTO chứa `categoryName` được cache riêng ở Spring Cache/Redis, việc evict Category L2 **không tự invalidates DTO cache đó**.
+If a Product DTO containing `categoryName` is cached separately in Spring Cache/Redis, evicting Category from L2 **does not automatically invalidate that DTO cache**.
 
-### Cần xác định dependency graph
+### Mapping the Dependency Graph
 
 ~~~text
 Database Category
@@ -2247,306 +2247,306 @@ Database Category
     +-- CDN/HTTP response cache
 ~~~
 
-Mỗi lớp có cơ chế invalidation riêng. CacheRetrieveMode/CacheStoreMode chỉ đề cập một lớp cụ thể của JPA.
+Each layer has its own invalidation mechanism. CacheRetrieveMode/CacheStoreMode address only one specific JPA layer.
 
-## 55. Security và dữ liệu nhạy cảm trong cache
+## 55. Security and Sensitive Data in Caches
 
-Một shared cache có thể làm entity state sống lâu hơn request/transaction của một người dùng. Do đó:
+A shared cache can cause entity state to outlive a single user's request/transaction. Therefore:
 
-- Không cache thông tin chỉ được phép xem trong phạm vi cụ thể nếu tenant/auth isolation chưa bảo đảm.
-- Không đưa credentials, secrets hoặc token vào entity cache nếu không có lý do và chính sách bảo mật rõ ràng.
-- Kiểm tra cache key, cache region và serialization/encryption của provider.
-- Quản lý data retention/eviction phù hợp.
-- Không log cache content hoặc SQL bind params chứa dữ liệu nhạy cảm bừa bãi.
+- Do not cache information restricted to specific scopes unless tenant/auth isolation is guaranteed.
+- Do not place credentials, secrets, or tokens in entity caches without a clear justification and security policy.
+- Inspect the provider's cache keys, cache regions, and serialization/encryption.
+- Manage data retention/eviction appropriately.
+- Never carelessly log cache contents or SQL bind params containing sensitive data.
 
-### Bypass không phải security boundary
+### Bypass Is Not a Security Boundary
 
-`CacheRetrieveMode.BYPASS` không kiểm tra user roles. Một entity được load từ DB nhưng sai tenant vẫn là rò rỉ dữ liệu.
+`CacheRetrieveMode.BYPASS` does not check user roles. An entity loaded straight from the DB for the wrong tenant is still a data leak.
 
-**Security phải được enforce bởi authorization, query filters, tenancy model và database controls**, không phải cache hint.
+**Security must be enforced by authorization, query filters, tenancy models, and database controls**, not cache hints.
 
-## 56. Những lỗi thường gặp
+## 56. Common Errors
 
-| Hiện tượng hoặc hiểu nhầm | Nguyên nhân | Hướng xử lý |
+| Symptom or Misconception | Cause | Resolution |
 | --- | --- | --- |
-| Đặt BYPASS nhưng không thấy SELECT mới | Entity đã managed trong L1 | Dùng context mới/refresh có chủ đích |
-| USE nhưng không có cache hit | L2 chưa bật/không cacheable/cache miss | Kiểm tra SharedCacheMode, provider metrics |
-| USE nghĩa “không SQL” | Query/associations vẫn có thể truy vấn | Đo toàn use case |
-| Store BYPASS nghĩa “evict entry cũ” | BYPASS là chính sách store operation | Dùng `Cache.evict` |
-| REFRESH làm mọi entity cache được fresh | Chỉ những state liên quan operation | Evict/refresh đúng scope |
-| Refresh mode giống em.refresh() | Hai API khác mục tiêu | Tách L1 refresh và L2 store mode |
-| em.clear() xóa L2 | Clear chỉ tác động persistence context | Dùng Cache API riêng |
-| em.refresh() luôn an toàn khi entity dirty | Pending changes có thể bị ghi đè | Flush/rollback/thiết kế boundary |
-| Store BYPASS tiết kiệm mọi bộ nhớ | Entity vẫn vào L1 | Quản lý EntityManager lifecycle/DTO |
-| Cache BYPASS tránh lost update | Vẫn có concurrent writers | @Version/lock/atomic SQL |
-| @Version tự invalidates mọi cache node | External writers/cluster cần protocol | Cache backend/invalidation design |
-| Query DTO được phục vụ từ L2 entity cache | Projection không phải managed entity load | Xem query execution/cache riêng |
-| Hibernate query cache là JPA L2 entity cache | Hai lớp cache khác | Cấu hình/đo riêng |
-| Spring Cache @Cacheable giống JPA @Cacheable | Khác API và cache keys | Đặt đúng annotation |
-| @Cacheable(true) tự bật toàn bộ cache | Cần SharedCacheMode/provider backend | Cấu hình và kiểm thử |
-| REFRESH mọi GET để luôn mới | DB load tăng, không giải quyết race | Thiết kế consistency policy |
-| External JDBC UPDATE nhưng cache vẫn stale | Không có invalidation | Evict/event/version protocol |
-| Evict trước commit rồi hết stale | Reader có thể repopulate bằng state cũ | Invalidation after commit/ordering |
-| @Cacheable(false) bảo vệ auth | Không liên quan quyền truy cập | ACL/tenant checks |
-| Test dùng cùng EntityManager A cho mọi lượt | L1 che hiệu ứng L2 | Tạo nhiều contexts |
-| Chỉ dựa số SELECT để kết luận cache | Query filtering/cross associations | SQL + cache metrics |
-| Đổi cache mode nhưng không reset transaction | Snapshot cũ vẫn có thể chi phối | Transaction visibility phù hợp |
-| Query hint khác tên chuẩn do viết hoa sai | Property không được nhận | Dùng đúng literal Jakarta |
-| Dùng javax hint với Jakarta provider mà không kiểm chứng | Namespace khác thế hệ | Dùng jakarta.* cho JPA 3.x |
-| EvictAll mỗi lần sửa Product | Cache hit rate sụt mạnh | Evict đúng entity/region |
-| Bypass tất cả thay vì sửa cache protocol | Tải DB tăng, lỗi consistency còn | Sửa invalidation hoặc disable L2 có chọn lọc |
-| Bulk update bypass version/cache rules | Managed state và cache có thể stale | Protocol write/clear/evict phù hợp |
+| Set BYPASS yet no new SELECT observed | Entity already managed in L1 | Use fresh context / intentional refresh |
+| USE yet no cache hits | L2 disabled/not cacheable/cache miss | Check SharedCacheMode, provider metrics |
+| USE means "zero SQL" | Queries/associations can still query DB | Measure full use case |
+| Store BYPASS means "evict old entry" | BYPASS is an operation store policy | Use `Cache.evict` |
+| REFRESH refreshes the entire entity cache | Only state tied to the operation | Evict/refresh the proper scope |
+| Refresh mode equals `em.refresh()` | Two APIs with different targets | Separate L1 refresh and L2 store mode |
+| `em.clear()` clears L2 | Clear only affects persistence context | Use Cache API separately |
+| `em.refresh()` is always safe when entity is dirty | Pending changes can be overwritten | Flush/rollback/design boundaries |
+| Store BYPASS saves all memory | Entities still enter L1 | Manage EntityManager lifecycle/DTOs |
+| Cache BYPASS prevents lost updates | Concurrent writers still exist | @Version/locks/atomic SQL |
+| @Version auto-invalidates every cache node | External writers/clusters need protocol | Cache backend/invalidation design |
+| DTO query is served from L2 entity cache | Projections are not managed entity loads | Inspect query execution/separate cache |
+| Hibernate query cache is JPA L2 entity cache | Two distinct cache layers | Configure/measure separately |
+| Spring Cache `@Cacheable` equals JPA `@Cacheable` | Different APIs and cache keys | Place the right annotation |
+| `@Cacheable(true)` turns on all caching | Needs SharedCacheMode/provider backend | Configure and test |
+| REFRESH every GET to stay fresh | DB load spikes, does not solve races | Design a consistency policy |
+| External JDBC UPDATE yet cache stays stale | No invalidation | Evict/event/version protocol |
+| Evict before commit eliminates staleness | Readers may repopulate with old state | Post-commit invalidation/ordering |
+| `@Cacheable(false)` protects auth | Unrelated to access permissions | ACL/tenant checks |
+| Test reuses EntityManager A for every step | L1 masks L2 behavior | Create multiple contexts |
+| Judging cache solely by SELECT count | Query filtering/cross associations | SQL + cache metrics |
+| Switched cache mode without resetting transaction | Old snapshot may still dominate | Proper transaction visibility |
+| Query hint differs from standard due to casing | Property ignored | Use exact Jakarta literal |
+| Using javax hints with Jakarta provider unverified | Namespace from older generation | Use `jakarta.*` for JPA 3.x |
+| Calling `evictAll` on every Product edit | Cache hit rate plunges | Evict targeted entity/region |
+| Bypassing everything instead of fixing cache protocol | DB load increases, consistency bugs persist | Fix invalidation or selectively disable L2 |
+| Bulk update bypasses version/cache rules | Managed state and cache can go stale | Proper write/clear/evict protocol |
 
-## 57. Quy trình chọn mode theo use case
+## 57. Workflow for Choosing Modes by Use Case
 
-Khi thiết kế một read operation, có thể đi theo quy trình:
+When designing a read operation, follow this sequence:
 
-1. **Xác định entity và data freshness requirement.** Dữ liệu ít thay đổi hay cập nhật hàng giây?
-2. **Xác định các đường ghi.** Chỉ JPA cùng provider hay còn JDBC/procedure/migration?
-3. **Kiểm tra SharedCacheMode và @Cacheable.** Entity có thật sự tham gia L2?
-4. **Xác định persistence context scope.** Entity đã managed chưa?
-5. **Chọn retrieve mode.** Có tin L2 làm nguồn state không?
-6. **Chọn store mode.** Muốn điền L2, bỏ lưu, hay refresh?
-7. **Xác định transaction isolation và DB routing.** Đọc primary/replica và snapshot ra sao?
-8. **Xem fetch plan.** Query trả entity, DTO, association hay aggregate?
-9. **Thiết kế invalidation.** External write có làm cache stale không?
-10. **Đo lường.** Cache hit/miss/put, SQL, latency, DB load.
-11. **Kiểm thử concurrency.** Hai EntityManagers, external writer, multiple nodes nếu có.
-12. **Ghi tài liệu quyết định** để các service khác không dùng một mode trái ngược trên cùng entity mà không hiểu tác động.
+1. **Identify the entity and data freshness requirement.** Does data rarely change or update every second?
+2. **Identify all write paths.** Only JPA with the same provider, or also JDBC/procedures/migrations?
+3. **Check SharedCacheMode and @Cacheable.** Does the entity truly participate in L2?
+4. **Determine persistence context scope.** Is the entity already managed?
+5. **Choose retrieve mode.** Do you trust L2 as a state source?
+6. **Choose store mode.** Want to populate L2, skip storing, or refresh?
+7. **Determine transaction isolation and DB routing.** How are primary/replica reads and snapshots handled?
+8. **Review the fetch plan.** Does the query return entities, DTOs, associations, or aggregates?
+9. **Design invalidation.** Can external writes leave the cache stale?
+10. **Measure.** Cache hits/misses/puts, SQL, latency, DB load.
+11. **Test concurrency.** Two EntityManagers, external writers, multiple nodes if applicable.
+12. **Document the decision** so other services do not apply conflicting modes to the same entity without understanding the impact.
 
-### Bảng lựa chọn thực dụng
+### Practical Selection Table
 
-| Use case | Retrieve | Store | Nhận xét |
+| Use Case | Retrieve | Store | Notes |
 | --- | --- | --- | --- |
-| Danh mục Product ổn định, cache chuẩn | USE | USE | Cho phép tái sử dụng cache |
-| Kiểm tra dữ liệu mới từ DB, muốn warm cache | BYPASS | USE hoặc REFRESH | Cân nhắc stale entry/refresh semantics |
-| Export entities dùng một lần | BYPASS | BYPASS | Tránh L2 pollution; vẫn quản lý L1 |
-| Đọc entity hiếm gặp, chấp nhận cached entry sẵn | USE | BYPASS | Không chủ động store thêm |
-| Tái tải shared cached state có nguy cơ stale | BYPASS/USE | REFRESH | Dùng context phù hợp, không nhầm với em.refresh |
-| Tồn kho cần bảo vệ giao dịch | Bypass cache nếu hợp lý | BYPASS nếu không muốn store | Vẫn cần atomic UPDATE/lock/constraint |
-| API read-only DTO | Tùy | Tùy | Query projection thường không nhờ L2 entity state |
+| Stable Product catalog, standard caching | USE | USE | Enables cache reuse |
+| Check fresh DB data, want to warm cache | BYPASS | USE or REFRESH | Weigh stale entry/refresh semantics |
+| One-time entity export | BYPASS | BYPASS | Avoids L2 pollution; still manage L1 |
+| Read rare entity, accept existing cached entry | USE | BYPASS | Avoids proactively storing more |
+| Reload potentially stale shared cached state | BYPASS/USE | REFRESH | Use appropriate context; do not confuse with `em.refresh` |
+| Inventory requiring transaction protection | Bypass cache if sensible | BYPASS if not storing | Still need atomic UPDATE/locks/constraints |
+| Read-only DTO API | Depends | Depends | Query projections generally do not rely on L2 entity state |
 
-**Không dùng bảng như một lệnh cứng:** mỗi cache provider, workload và consistency requirement phải được xác minh bằng integration tests.
+**Do not treat this table as a rigid mandate:** every cache provider, workload, and consistency requirement must be verified with integration tests.
 
-## 58. Bài tập thực hành
+## 58. Practice Exercises
 
-### Bài 1 — Hai enum
+### Exercise 1 — Two Enums
 
-`CacheRetrieveMode` và `CacheStoreMode` khác nhau ở đâu?
+How do `CacheRetrieveMode` and `CacheStoreMode` differ?
 
-**Gợi ý:** retrieve kiểm soát đọc từ shared cache; store kiểm soát việc lưu/làm mới entity state trong shared cache.
+**Hint:** retrieve controls reading from the shared cache; store controls storing/refreshing entity state in the shared cache.
 
-### Bài 2 — Giá trị hợp lệ
+### Exercise 2 — Valid Values
 
-CacheRetrieveMode có bao nhiêu giá trị chuẩn? CacheStoreMode có bao nhiêu?
+How many standard values does CacheRetrieveMode have? How many does CacheStoreMode have?
 
-**Gợi ý:** retrieve `USE`, `BYPASS`; store `USE`, `BYPASS`, `REFRESH`.
+**Hint:** retrieve `USE`, `BYPASS`; store `USE`, `BYPASS`, `REFRESH`.
 
-### Bài 3 — First-level cache
+### Exercise 3 — First-Level Cache
 
-Trong cùng EntityManager, đã nạp Product#10 rồi, gọi `find(... retrieve BYPASS)` có chắc SELECT lại DB không?
+Within the same EntityManager, after loading Product#10, does calling `find(... retrieve BYPASS)` guarantee re-SELECTing the DB?
 
-**Gợi ý:** không; managed instance có thể được tái sử dụng từ persistence context.
+**Hint:** no; the managed instance can be reused from the persistence context.
 
-### Bài 4 — CacheStoreMode.BYPASS
+### Exercise 4 — CacheStoreMode.BYPASS
 
-Một Product có sẵn trong L2. Chỉ gọi `find(... store BYPASS)` có đảm bảo entry cũ bị xóa không?
+A Product already exists in L2. Simply calling `find(... store BYPASS)`—does that guarantee the old entry is deleted?
 
-**Gợi ý:** không; BYPASS store không phải evict.
+**Hint:** no; store BYPASS is not evict.
 
-### Bài 5 — Evict một entry
+### Exercise 5 — Evicting One Entry
 
-Bạn muốn loại Product#10 khỏi shared cache. API chuẩn nào phù hợp?
+You want to remove Product#10 from the shared cache. Which standard API fits?
 
-**Gợi ý:** `emf.getCache().evict(Product.class, 10L)` với ID đúng kiểu.
+**Hint:** `emf.getCache().evict(Product.class, 10L)` with the matching ID type.
 
-### Bài 6 — Evict L1
+### Exercise 6 — Evict and L1
 
-`Cache.evict(Product.class,10L)` có làm một EntityManager đang giữ managed Product#10 đổi giá ngay không?
+Does `Cache.evict(Product.class,10L)` immediately update the price on an EntityManager already holding managed Product#10?
 
-**Gợi ý:** không; L1 không được refresh tự động chỉ vì L2 evict.
+**Hint:** no; L1 is not auto-refreshed just because L2 was evicted.
 
-### Bài 7 — CacheStoreMode.REFRESH
+### Exercise 7 — CacheStoreMode.REFRESH
 
-Khi nào mode REFRESH được dùng? Có đồng nghĩa mọi entity trong persistence unit đều làm mới không?
+When is REFRESH mode used? Does it mean every entity in the persistence unit refreshes?
 
-**Gợi ý:** ép refresh cached state của load phù hợp từ DB; không phải evictAll.
+**Hint:** forces refreshing cached state of an eligible load from the DB; not `evictAll`.
 
-### Bài 8 — em.refresh
+### Exercise 8 — em.refresh
 
-`em.refresh(product)` có thể gây mất thay đổi gì?
+What changes can `em.refresh(product)` lose?
 
-**Gợi ý:** pending changes trên managed Product chưa flush có thể bị thay bằng state DB.
+**Hint:** unflushed pending changes on managed Product can be overwritten with DB state.
 
-### Bài 9 — @Cacheable
+### Exercise 9 — @Cacheable
 
-`@Cacheable(true)` trên Product có tự bật L2 cache ở mọi provider không?
+Does `@Cacheable(true)` on Product turn on L2 caching automatically across all providers?
 
-**Gợi ý:** không; còn shared-cache-mode/cache backend configuration.
+**Hint:** no; shared-cache-mode/cache backend configuration also applies.
 
-### Bài 10 — SharedCacheMode
+### Exercise 10 — SharedCacheMode
 
-Khác biệt giữa ENABLE_SELECTIVE và DISABLE_SELECTIVE là gì?
+What is the difference between ENABLE_SELECTIVE and DISABLE_SELECTIVE?
 
-**Gợi ý:** ENABLE_SELECTIVE chỉ cache entities được chọn true; DISABLE_SELECTIVE cache trừ loại bị false.
+**Hint:** ENABLE_SELECTIVE caches only entities opted in as true; DISABLE_SELECTIVE caches all except those marked false.
 
-### Bài 11 — USE/BYPASS
+### Exercise 11 — USE/BYPASS
 
-Bạn muốn bỏ qua shared cached Product nhưng cho phép lưu state mới đọc từ DB. Chọn tổ hợp nào?
+You want to bypass a shared cached Product yet allow storing newly DB-read state. Which combination do you pick?
 
-**Gợi ý:** `CacheRetrieveMode.BYPASS` + `CacheStoreMode.USE`.
+**Hint:** `CacheRetrieveMode.BYPASS` + `CacheStoreMode.USE`.
 
-### Bài 12 — BYPASS/BYPASS
+### Exercise 12 — BYPASS/BYPASS
 
-Bạn muốn một batch chỉ đọc nhiều entities nhưng không tra và không làm nóng L2. Chọn mode nào?
+You want a read-only batch over many entities that neither consults nor warms L2. Which modes do you pick?
 
-**Gợi ý:** retrieve BYPASS, store BYPASS.
+**Hint:** retrieve BYPASS, store BYPASS.
 
-### Bài 13 — USE/BYPASS
+### Exercise 13 — USE/BYPASS
 
-Tại sao retrieve USE + store BYPASS vẫn có khả năng trả cached state cũ?
+Why can retrieve USE + store BYPASS still return stale cached state?
 
-**Gợi ý:** retrieve USE cho phép dùng L2 entry đã có; store BYPASS không loại bỏ nó.
+**Hint:** retrieve USE permits using an existing L2 entry; store BYPASS does not remove it.
 
-### Bài 14 — @Version
+### Exercise 14 — @Version
 
-Product có `@Version`. Một native SQL update ngoài JPA không invalidates L2. Version có đảm bảo mọi readers nhận state mới không?
+Product has `@Version`. A native SQL update outside JPA does not invalidate L2. Does version guarantee all readers get fresh state?
 
-**Gợi ý:** không; version là một phần concurrency protocol, cache invalidation vẫn cần được quản lý.
+**Hint:** no; version is part of the concurrency protocol; cache invalidation must still be managed.
 
-### Bài 15 — First-level state
+### Exercise 15 — First-Level State
 
-Trong một transaction, Product đã được sửa giá trong Java nhưng chưa commit. Gọi find BYPASS có chứng minh giá đó đã commit không?
+Within a transaction, Product's price was changed in Java but not committed. Does calling `find` with BYPASS prove that price has committed?
 
-**Gợi ý:** không; object có thể vẫn là managed instance chứa state chưa commit.
+**Hint:** no; the object can still be the managed instance holding uncommitted state.
 
-### Bài 16 — Database isolation
+### Exercise 16 — Database Isolation
 
-Một transaction đang ở snapshot cũ. Dùng retrieve BYPASS và store REFRESH có chắc đọc được commit mới của transaction khác không?
+A transaction sits in an old snapshot. Does using retrieve BYPASS and store REFRESH guarantee reading another transaction's new commit?
 
-**Gợi ý:** không; DB isolation/snapshot và managed state vẫn quyết định visibility.
+**Hint:** no; DB isolation/snapshots and managed state still dictate visibility.
 
-### Bài 17 — Query DTO
+### Exercise 17 — Query DTO
 
-Một constructor projection trả ProductRow gồm id/sku/price. Có bắt buộc sử dụng L2 entity cache để phục vụ DTO query không?
+A constructor projection returns ProductRow with id/sku/price. Is L2 entity cache guaranteed to serve the DTO query?
 
-**Gợi ý:** không; scalar/DTO projection khác entity state load.
+**Hint:** no; scalar/DTO projection differs from entity state loading.
 
-### Bài 18 — Query cache
+### Exercise 18 — Query Cache
 
-Hibernate query cache có phải cùng API với JPA CacheRetrieveMode không?
+Is Hibernate's query cache the same API as JPA CacheRetrieveMode?
 
-**Gợi ý:** không; query result cache là provider-specific.
+**Hint:** no; query result caching is provider-specific.
 
-### Bài 19 — Spring Cache
+### Exercise 19 — Spring Cache
 
-`org.springframework.cache.annotation.Cacheable` có giống `jakarta.persistence.Cacheable` không?
+Is `org.springframework.cache.annotation.Cacheable` the same as `jakarta.persistence.Cacheable`?
 
-**Gợi ý:** không; cache method results khác shared JPA entity cache.
+**Hint:** no; caching method results differs from shared JPA entity caching.
 
-### Bài 20 — L1 memory
+### Exercise 20 — L1 Memory
 
-Batch export dùng store BYPASS nhưng cùng EntityManager load 100.000 Products. Vì sao vẫn có thể dùng nhiều RAM?
+A batch export uses store BYPASS, yet the same EntityManager loads 100,000 Products. Why might it still consume lots of RAM?
 
-**Gợi ý:** first-level persistence context vẫn quản lý entities; dùng DTO/new EM/batch lifecycle phù hợp.
+**Hint:** the first-level persistence context still manages entities; use DTOs/fresh EMs/appropriate batch lifecycles.
 
-### Bài 21 — Cache warm-up
+### Exercise 21 — Cache Warm-Up
 
-Bạn vừa evict Product cache do import dữ liệu mới. Vì sao việc tất cả request cùng dùng REFRESH có thể gây quá tải DB?
+You just evicted the Product cache due to a new data import. Why can having every request use REFRESH overload the DB?
 
-**Gợi ý:** mọi request ép lấy state từ DB, gây stampede; cần warm-up/throttling/cache strategy.
+**Hint:** every request forces fetching state from the DB, causing a stampede; warm-up/throttling/cache strategy is needed.
 
-### Bài 22 — Multi-tenant
+### Exercise 22 — Multi-Tenant
 
-Một find BYPASS trả Product thuộc tenant khác. Đây có phải bug của CacheRetrieveMode không?
+A `find` with BYPASS returns a Product belonging to another tenant. Is this a bug in CacheRetrieveMode?
 
-**Gợi ý:** không; thiếu authorization/tenant isolation.
+**Hint:** no; missing authorization/tenant isolation.
 
-### Bài 23 — Evict timing
+### Exercise 23 — Evict Timing
 
-Tại sao evict shared cache trước khi transaction UPDATE commit có thể dẫn tới entry stale được làm nóng trở lại?
+Why can evicting the shared cache before an UPDATE transaction commits lead to stale entries being warmed back up?
 
-**Gợi ý:** reader đọc DB committed state cũ rồi store lại L2 trước khi writer commit.
+**Hint:** a reader reads the old committed DB state and stores it back into L2 before the writer commits.
 
-### Bài 24 — Statistics
+### Exercise 24 — Statistics
 
-Một benchmark gọi `em.find(Product.class,10L)` 1.000 lần trên **cùng EntityManager**. Vì sao không đo được L2 hit đúng?
+A benchmark calls `em.find(Product.class,10L)` 1,000 times on **the same EntityManager**. Why does it fail to measure L2 hits properly?
 
-**Gợi ý:** sau lần đầu, L1 identity map thường phục vụ các lần còn lại.
+**Hint:** after the first call, the L1 identity map typically serves the remaining calls.
 
-### Bài 25 — Real test
+### Exercise 25 — Real Test
 
-Thiết kế test so sánh USE, BYPASS và REFRESH bằng EntityManagers mới và update JDBC ngoài cache protocol.
+Design a test comparing USE, BYPASS, and REFRESH using fresh EntityManagers and a JDBC update outside the cache protocol.
 
-**Gợi ý:** warm L2, commit external update, tạo từng EM mới để load theo mode, quan sát SQL/L2 stats và state.
+**Hint:** warm L2, commit external update, open fresh EMs for each mode load, observe SQL/L2 stats and state.
 
-### Bài 26 — Cache invalidation
+### Exercise 26 — Cache Invalidation
 
-Hệ thống có JPA, JDBC, stored procedures và Spring Cache. Vì sao chỉ đặt `@Cacheable(true)` chưa đủ?
+A system has JPA, JDBC, stored procedures, and Spring Cache. Why is `@Cacheable(true)` alone insufficient?
 
-**Gợi ý:** nhiều đường ghi/cache layers cần invalidation/consistency protocol riêng.
+**Hint:** multiple write paths and cache layers require dedicated invalidation/consistency protocols.
 
-### Bài 27 — Transaction
+### Exercise 27 — Transaction
 
-Trong checkout, bạn bypass L2 trước khi kiểm tra tồn kho nhưng không lấy lock/conditional UPDATE. Có còn nguy cơ oversell không?
+During checkout, you bypass L2 before checking stock without acquiring a lock or conditional UPDATE. Is overselling still possible?
 
-**Gợi ý:** có; cache mode không làm check-then-act thành atomic.
+**Hint:** yes; cache mode does not make check-then-act atomic.
 
-### Bài 28 — REFRESH và cascade
+### Exercise 28 — REFRESH and Cascade
 
-`CacheStoreMode.REFRESH` có giống `CascadeType.REFRESH` không?
+Is `CacheStoreMode.REFRESH` the same as `CascadeType.REFRESH`?
 
-**Gợi ý:** không; một cái là cache mode, một cái là lifecycle cascade.
+**Hint:** no; one is a cache mode, the other is a lifecycle cascade.
 
-### Bài 29 — Tên hint
+### Exercise 29 — Hint Names
 
-Viết chính xác hai property names Jakarta Persistence dùng cho retrieve/store.
+Write the exact two Jakarta Persistence property names used for retrieve/store.
 
-**Gợi ý:** `jakarta.persistence.cache.retrieveMode` và `jakarta.persistence.cache.storeMode`.
+**Hint:** `jakarta.persistence.cache.retrieveMode` and `jakarta.persistence.cache.storeMode`.
 
-### Bài 30 — Phân tích use case
+### Exercise 30 — Use-Case Analysis
 
-Một API public catalog có read traffic lớn, update qua JPA thống nhất, L2 hoạt động tốt. Có nên mặc định mọi request dùng BYPASS/BYPASS không?
+A public catalog API has heavy read traffic, unified updates through JPA, and healthy L2 caching. Should every request default to BYPASS/BYPASS?
 
-**Gợi ý:** thường không; USE/USE có thể hiệu quả hơn. Đo và xác định freshness requirement.
+**Hint:** usually no; USE/USE can be far more effective. Measure and define freshness requirements.
 
-## 59. Bảng ghi nhớ nhanh
+## 59. Quick Reference Table
 
-| Cần nhớ | Câu trả lời |
+| To Remember | Answer |
 | --- | --- |
-| CacheRetrieveMode có giá trị nào? | `USE`, `BYPASS` |
-| CacheStoreMode có giá trị nào? | `USE`, `BYPASS`, `REFRESH` |
-| Retrieve USE | Cho phép đọc shared entity cache |
-| Retrieve BYPASS | Không dùng L2 để lấy state trong load phù hợp |
-| Store USE | Cho phép store entity state vào L2 |
-| Store BYPASS | Không store state của load, không tự evict |
-| Store REFRESH | Làm mới cached state từ database khi load phù hợp |
-| First-level cache? | Persistence context của EntityManager |
-| Second-level cache? | Shared entity cache được provider hỗ trợ/cấu hình |
-| BYPASS L2 có bỏ L1 không? | Không |
-| REFRESH mode có thay em.refresh? | Không mặc định |
-| em.clear() có evict L2 không? | Không |
-| em.refresh(entity) có thể mất pending changes? | Có |
-| Cache API chuẩn | `emf.getCache().contains()/evict()/evictAll()` |
-| Entity nào cache được? | Tùy SharedCacheMode, @Cacheable và provider |
-| Query cache có portable qua hai enum không? | Không phải cùng API JPA chuẩn |
-| Có thể dùng cache với @Version? | Có, nhưng phải quản lý coherence đúng |
-| Cache bypass thay database locking được không? | Không |
-| External SQL có tự invalidate L2? | Không được mặc định |
-| Khi nào dùng BYPASS/USE? | Muốn load từ DB, cho phép store cache |
-| Khi nào dùng BYPASS/BYPASS? | Không tra/không làm nóng L2 cho load |
-| Khi nào dùng REFRESH? | Muốn làm mới cached entity state từ DB |
-| Query DTO có chắc dùng entity L2? | Không |
-| Multi-tenant do cache mode bảo vệ? | Không |
-| Test L2 đúng? | Context mới, cache warm-up, SQL + stats |
-| Cách chọn mode | Theo workload, data freshness, invalidation và transaction |
+| Which values does CacheRetrieveMode have? | `USE`, `BYPASS` |
+| Which values does CacheStoreMode have? | `USE`, `BYPASS`, `REFRESH` |
+| Retrieve USE | Permits reading shared entity cache |
+| Retrieve BYPASS | Do not use L2 to retrieve state in applicable load |
+| Store USE | Permits storing entity state into L2 |
+| Store BYPASS | Do not store load's state; does not auto-evict |
+| Store REFRESH | Refreshes cached state from database on applicable load |
+| First-level cache? | Persistence context of EntityManager |
+| Second-level cache? | Shared entity cache supported/configured by provider |
+| Does bypassing L2 bypass L1? | No |
+| Does REFRESH mode replace `em.refresh`? | Not by default |
+| Does `em.clear()` evict L2? | No |
+| Can `em.refresh(entity)` lose pending changes? | Yes |
+| Standard Cache API | `emf.getCache().contains()/evict()/evictAll()` |
+| Which entities can be cached? | Depends on SharedCacheMode, `@Cacheable`, and provider |
+| Is query cache portable via these two enums? | Not the same standard JPA API |
+| Can caching be used with `@Version`? | Yes, with proper coherence management |
+| Can cache bypass replace database locking? | No |
+| Does external SQL auto-invalidate L2? | Not assumed by default |
+| When to use BYPASS/USE? | Want to load from DB, allow storing to cache |
+| When to use BYPASS/BYPASS? | Neither consult nor warm L2 for this load |
+| When to use REFRESH? | Want to refresh cached entity state from DB |
+| Does a DTO query definitely use entity L2? | No |
+| Does cache mode protect multi-tenancy? | No |
+| How to test L2 properly? | Fresh contexts, cache warm-up, SQL + stats |
+| How to choose modes | By workload, data freshness, invalidation, and transactions |
 
-## Kết luận
+## Conclusion
 
-**`CacheRetrieveMode` và `CacheStoreMode` là hai công cụ chuẩn của Jakarta Persistence giúp biểu đạt cách một thao tác nạp entity tương tác với shared entity cache.** `CacheRetrieveMode.USE` cho phép sử dụng cached state, còn `BYPASS` bỏ qua shared cache khi lấy state; `CacheStoreMode.USE` cho phép lưu, `BYPASS` không lưu, và `REFRESH` yêu cầu làm mới cached state từ database. Có thể đặt các mode qua hai property hints `jakarta.persistence.cache.retrieveMode` và `jakarta.persistence.cache.storeMode` trên `EntityManager.find()` hoặc `Query.setHint()` theo phạm vi operation.
+**`CacheRetrieveMode` and `CacheStoreMode` are two standard Jakarta Persistence tools for expressing how an entity-loading operation interacts with the shared entity cache.** `CacheRetrieveMode.USE` allows using cached state, while `BYPASS` skips the shared cache when retrieving state; `CacheStoreMode.USE` allows storing, `BYPASS` skips storing, and `REFRESH` requests refreshing cached state from the database. Modes can be set via the two property hints `jakarta.persistence.cache.retrieveMode` and `jakarta.persistence.cache.storeMode` on `EntityManager.find()` or `Query.setHint()` per operation scope.
 
-Tuy nhiên, **shared cache không phải persistence context**. Nếu một entity đã managed trong EntityManager hiện tại, BYPASS/REFRESH mode không phải lời hứa rằng JPA bỏ qua identity map và SELECT lại. `em.refresh(entity)`, `em.clear()` và `EntityManagerFactory.getCache().evict(...)` giải quyết những việc khác nhau; không dùng chúng thay thế cho nhau một cách máy móc. Các annotation `@Cacheable`, SharedCacheMode và cache backend cũng quyết định việc shared cache có thật sự hoạt động không.
+However, **the shared cache is not the persistence context**. If an entity is already managed in the current EntityManager, BYPASS/REFRESH modes do not promise that JPA ignores the identity map and re-SELECTs. `em.refresh(entity)`, `em.clear()`, and `EntityManagerFactory.getCache().evict(...)` solve different problems; do not substitute them mechanically. `@Cacheable`, SharedCacheMode, and the cache backend also determine whether shared caching actually operates.
 
-Trong ứng dụng thực, hãy chọn mode theo **mức độ mới cần thiết của dữ liệu, tần suất đọc/ghi, các đường cập nhật ngoài JPA, transaction isolation, multi-tenancy và hiệu năng**. Khi dữ liệu có invariant quan trọng như tồn kho hoặc thanh toán, bypass cache không thể thay optimistic locking, pessimistic locking, atomic conditional UPDATE hay constraints. Khi có nhiều cache layers hoặc nhiều writers, cần một chính sách invalidation nhất quán và integration tests dùng **nhiều EntityManager, state đã commit và cache metrics thật**.
+In real applications, choose modes according to **required data freshness, read/write frequency, write paths outside JPA, transaction isolation, multi-tenancy, and performance**. When data carries critical invariants like inventory or payments, bypassing cache cannot replace optimistic locking, pessimistic locking, atomic conditional UPDATEs, or constraints. When multiple cache layers or multiple writers exist, maintain a consistent invalidation policy and integration tests using **multiple EntityManagers, committed state, and real cache metrics**.
 
-Nguyên tắc cuối cùng là **tách bạch nguồn dữ liệu, nơi lưu bản sao, vòng đời persistence context và ranh giới transaction**. Chỉ khi hiểu rõ bốn yếu tố đó, việc chọn USE, BYPASS hay REFRESH mới mang lại hiệu năng và độ mới dữ liệu mong muốn thay vì tạo cảm giác an toàn sai.
+The final principle is to **separate the source of truth, where copies are stored, persistence context lifecycle, and transaction boundaries**. Only by clearly understanding those four factors will choosing USE, BYPASS, or REFRESH deliver the intended performance and freshness rather than a false sense of safety.

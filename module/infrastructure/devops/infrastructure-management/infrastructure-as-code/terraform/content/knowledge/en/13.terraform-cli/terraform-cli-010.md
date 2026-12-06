@@ -1,39 +1,39 @@
-# Hiểu mục đích và giới hạn của -target trong xử lý tình huống đặc biệt
+# Understanding the Purpose and Limitations of -target for Special Situations
 
-## 1. Vì sao Terraform có tùy chọn -target?
+## 1. Why Does Terraform Have the -target Option?
 
-Terraform thường lập kế hoạch cho toàn bộ root module. Khi chạy `terraform plan`, Terraform đọc cấu hình, state và thông tin từ provider, sau đó xác định các thay đổi cần thiết trên toàn bộ phạm vi được quản lý. Cách làm này giúp người vận hành nhìn thấy tác động tổng thể trước khi áp dụng.
+Terraform normally plans for the entire root module. When you run `terraform plan`, Terraform reads configuration, state, and provider data, then determines necessary changes across the entire managed scope. This approach helps operators see the overall impact before applying.
 
-Tuy nhiên, đôi khi một tình huống đặc biệt yêu cầu tập trung vào một phần hạ tầng. Ví dụ:
+However, special situations occasionally require focusing on one part of the infrastructure. For example:
 
-- Một resource cần được tạo trước để cung cấp ID cho phần cấu hình còn lại.
-- Một thao tác khôi phục cần xử lý một đối tượng cụ thể sau khi có sự cố.
-- Một thay đổi tạm thời cần được thực hiện để xử lý giới hạn hoặc lỗi trong quy trình triển khai.
-- Một resource cần được đưa vào state hoặc cập nhật trước khi tiếp tục quy trình thông thường.
+- One resource must be created first to provide an ID for the rest of the configuration.
+- A recovery operation needs to fix a specific object after an incident.
+- A temporary change must be performed to work around a limit or error in the deployment process.
+- One resource needs to be brought into state or updated before resuming the regular workflow.
 
-Terraform cung cấp tùy chọn dòng lệnh `-target` để yêu cầu plan hoặc apply tập trung vào một địa chỉ resource hay module cụ thể cùng các dependency cần thiết của nó.
+Terraform provides the `-target` command-line option to instruct plan or apply to focus on a specific resource or module address along with its required dependencies.
 
-`-target` là công cụ hỗ trợ xử lý tình huống đặc biệt. Nó giúp giới hạn phạm vi một lần lập kế hoạch, nhưng không thay thế quy trình quản lý hạ tầng bình thường. Dùng target thường xuyên có thể khiến nhóm bỏ sót những thay đổi khác trong cấu hình, làm trạng thái triển khai khó theo dõi và che khuất vấn đề cần được xử lý ở cấp thiết kế.
+`-target` is a tool for handling special situations. It narrows the scope of a single planning run, but it does not replace normal infrastructure management workflows. Using targeting routinely can cause teams to overlook other configuration changes, make deployment state hard to track, and mask issues that should be solved at the design level.
 
-## 2. Cú pháp cơ bản
+## 2. Basic Syntax
 
-Tùy chọn `-target` nhận một resource address hoặc module address:
+The `-target` option accepts a resource address or module address:
 
 ```bash
 terraform plan -target=aws_instance.app
 ```
 
-Lệnh trên yêu cầu Terraform lập kế hoạch cho resource `aws_instance.app` và các dependency cần thiết để xử lý resource đó.
+This command tells Terraform to plan for `aws_instance.app` and the dependencies required to handle that resource.
 
-Có thể dùng target khi apply:
+You can use targeting with apply:
 
 ```bash
 terraform apply -target=aws_instance.app
 ```
 
-Terraform sẽ lập kế hoạch và thực hiện phạm vi được chọn cùng các dependency cần thiết. Trong quy trình an toàn, nên chạy plan có target trước, xem xét kết quả rồi mới quyết định apply.
+Terraform will plan and execute the selected scope along with its necessary dependencies. In a safe workflow, run a targeted plan first, review the output, and only then decide to apply.
 
-Có thể chỉ định nhiều target bằng cách lặp lại tùy chọn:
+You can specify multiple targets by repeating the flag:
 
 ```bash
 terraform plan \
@@ -41,13 +41,13 @@ terraform plan \
   -target=aws_subnet.app
 ```
 
-Mỗi target bổ sung một địa chỉ vào phạm vi được chọn. Terraform vẫn phân tích dependency graph để đưa vào những đối tượng cần thiết cho các target đó.
+Each target adds an address to the selected scope. Terraform still analyzes the dependency graph to include objects needed by those targets.
 
-### Target không phải tên argument trong HCL
+### Target Is Not an Argument in HCL
 
-`-target` là tùy chọn của Terraform CLI, được truyền khi chạy lệnh. Không khai báo nó trong block `terraform`, `resource` hoặc `module`.
+`-target` is a Terraform CLI flag passed at command invocation. Never declare it inside `terraform`, `resource`, or `module` blocks.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -58,23 +58,23 @@ resource "aws_instance" "app" {
 }
 ```
 
-Muốn dùng target, hãy truyền địa chỉ qua dòng lệnh:
+To use targeting, pass the address via the command line:
 
 ```bash
 terraform plan -target=aws_instance.app
 ```
 
-Cấu hình HCL vẫn mô tả trạng thái mong muốn. Target chỉ điều chỉnh phạm vi của một lần chạy CLI; nó không thay đổi định nghĩa resource hoặc biến cấu hình.
+HCL configuration continues to describe the desired state. Target only adjusts the scope of one CLI run; it does not alter resource definitions or configuration variables.
 
-## 3. Resource address dùng với -target
+## 3. Resource Addresses Used with -target
 
-Để chọn đúng đối tượng, cần hiểu cách viết resource address. Địa chỉ của một resource thường có dạng:
+To pick the right object, understand how resource addresses are written. A resource address typically has the form:
 
 ```text
 <resource_type>.<resource_name>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 aws_vpc.main
@@ -82,54 +82,54 @@ aws_subnet.private
 aws_instance.app
 ```
 
-Nếu resource dùng `count`, có thể chỉ định instance bằng chỉ số:
+If a resource uses `count`, specify an instance by index:
 
 ```text
 aws_instance.worker[0]
 ```
 
-Nếu resource dùng `for_each`, có thể chỉ định instance bằng khóa:
+If a resource uses `for_each`, specify an instance by key:
 
 ```text
 aws_instance.service["api"]
 ```
 
-Ví dụ lệnh:
+Example command:
 
 ```bash
 terraform plan -target='aws_instance.service["api"]'
 ```
 
-Khi làm việc trong PowerShell hoặc shell khác, cần đặt dấu nháy phù hợp để shell truyền nguyên địa chỉ có dấu ngoặc vuông và dấu ngoặc kép đến Terraform. Nếu địa chỉ bị shell diễn giải sai, Terraform có thể báo lỗi cú pháp hoặc không tìm thấy đối tượng.
+When working in PowerShell or other shells, use appropriate quoting so the shell passes the address with square brackets and double quotes intact to Terraform. If the shell misinterprets the address, Terraform may report a syntax error or fail to find the object.
 
-### Target module
+### Targeting a Module
 
-Có thể target một module để chọn các resource thuộc module đó:
+You can target a module to select resources belonging to that module:
 
 ```bash
 terraform plan -target=module.network
 ```
 
-Nếu module được gọi lồng nhau, địa chỉ có thể bao gồm nhiều thành phần module:
+For nested modules, the address may contain multiple module segments:
 
 ```text
 module.platform.module.network
 ```
 
-Nếu module dùng `for_each` hoặc `count`, địa chỉ module instance có thể có khóa hoặc chỉ số, ví dụ:
+If a module uses `for_each` or `count`, the module instance address can include a key or index, such as:
 
 ```text
 module.application["api"]
 module.worker[0]
 ```
 
-Khi target module, Terraform xem các resource trong phạm vi module được chọn và các dependency cần thiết của chúng. Hãy kiểm tra plan để xác nhận phạm vi thực tế, nhất là khi module có nhiều resource hoặc module con.
+When targeting a module, Terraform considers resources inside the selected module scope and their necessary dependencies. Check the plan to verify the actual scope, especially when modules contain many resources or child modules.
 
-## 4. Terraform đưa những gì vào targeted plan?
+## 4. What Does Terraform Include in a Targeted Plan?
 
-Khi chọn một resource làm target, Terraform không chỉ chạy riêng resource đó trong cô lập. Terraform cần đưa vào kế hoạch các dependency mà target tham chiếu hoặc cần để có thể thực hiện thao tác.
+When selecting a resource as a target, Terraform does not run that resource in complete isolation. Terraform must include dependencies that the target references or requires in order to execute the operation.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -148,13 +148,13 @@ resource "aws_instance" "app" {
 }
 ```
 
-Nếu target máy ảo:
+If targeting the VM:
 
 ```bash
 terraform plan -target=aws_instance.app
 ```
 
-Terraform cần VPC và subnet để tạo máy ảo, nên các dependency này có thể được đưa vào targeted plan. Quan hệ dữ liệu là:
+Terraform needs the VPC and subnet to create the VM, so those dependencies can be included in the targeted plan. The data relationship is:
 
 ```mermaid
 flowchart TD
@@ -162,88 +162,88 @@ flowchart TD
     SUBNET --> EC2["aws_instance.app (target)"]
 ```
 
-Target không có nghĩa là chỉ một resource duy nhất sẽ thay đổi. Những dependency cần thiết có thể cũng được tạo hoặc cập nhật để target có thể được xử lý đúng.
+Targeting does not mean only a single resource will change. Necessary dependencies may also be created or updated so the target can be processed properly.
 
-Ngược lại, các resource độc lập hoặc các resource chỉ phụ thuộc vào target thường không tự động được đưa vào chỉ vì chúng nằm trong cùng root module. Vì vậy, targeted plan có thể không thể hiện đầy đủ mọi thay đổi đang chờ trong cấu hình.
+Conversely, independent resources or resources that merely depend on the target are typically not included automatically just because they sit in the same root module. Therefore, a targeted plan may omit other pending changes in the configuration.
 
-## 5. Dependency graph vẫn có hiệu lực
+## 5. The Dependency Graph Remains Active
 
-Tùy chọn `-target` không tắt dependency graph. Terraform vẫn phân tích quan hệ giữa các đối tượng và tuân thủ thứ tự cần thiết trong phạm vi được chọn.
+The `-target` option does not disable the dependency graph. Terraform still evaluates relationships between objects and respects required ordering within the selected scope.
 
-Ví dụ, nếu một resource cần VPC ID, Terraform vẫn phải xử lý VPC trước resource đó. Nếu dependency chưa có trong state và cần tạo mới, dependency có thể được đưa vào targeted plan.
+For instance, if a resource requires a VPC ID, Terraform still processes the VPC before that resource. If the dependency is not yet in state and needs to be created, the dependency can be pulled into the targeted plan.
 
-Điều này giúp target không phải một cách bỏ qua các điều kiện dữ liệu của resource. Nó chọn điểm tập trung, còn Terraform tiếp tục sử dụng graph để xác định các thành phần cần thiết.
+Thus, targeting is not a way to bypass resource data prerequisites. It picks a focal point while Terraform continues using the graph to determine required components.
 
-Tuy nhiên, target không tự động bao gồm toàn bộ hệ thống liên quan về mặt nghiệp vụ. Một ứng dụng có thể cần database, DNS, secrets hoặc policy để hoạt động, nhưng nếu những quan hệ này không được biểu diễn bằng tham chiếu hay dependency trong cấu hình, Terraform không thể suy ra tất cả chỉ từ việc target resource ứng dụng.
+However, targeting does not automatically include an entire system that is related at the application level. An application may need a database, DNS, secrets, or policies to function, but if those relationships are not expressed via references or dependencies in configuration, Terraform cannot infer all of them merely by targeting the application resource.
 
-Do đó:
+Therefore:
 
-- Dùng tham chiếu thuộc tính để thể hiện dependency thực sự.
-- Dùng `depends_on` cho quan hệ ẩn không thể biểu diễn bằng dữ liệu.
-- Không xem targeted plan là kiểm tra readiness của ứng dụng.
-- Review các thành phần ngoài phạm vi target có thể cần thay đổi tiếp theo.
+- Use attribute references to express real dependencies.
+- Use `depends_on` for hidden relationships that cannot be expressed via data references.
+- Do not treat a targeted plan as an application readiness check.
+- Review components outside the target scope that may need follow-up changes.
 
-## 6. Khi nào nên dùng -target?
+## 6. When Should You Use -target?
 
-Terraform khuyến nghị dùng `-target` trong các tình huống đặc biệt, không phải quy trình triển khai thường ngày. Một số trường hợp có thể cân nhắc:
+Terraform recommends using `-target` only in exceptional circumstances, not in day-to-day deployment workflows. Situations where it may be considered include:
 
-### Khôi phục sau sự cố
+### Incident Recovery
 
-Một resource quan trọng có thể cần được xử lý trước để khôi phục một phần hạ tầng. Target giúp tập trung kế hoạch vào đối tượng đó và dependency của nó.
+A critical resource may need to be handled first to recover part of the infrastructure. Targeting helps focus the plan on that object and its dependencies.
 
-Ví dụ, nhóm cần tạo lại một VPC trước khi tiếp tục xử lý các resource phụ thuộc. Có thể dùng target để tập trung vào VPC, nhưng phải xem xét kỹ những resource nào bị ảnh hưởng và chạy full plan sau khi xử lý.
+For example, a team needs to recreate a VPC before proceeding with dependent resources. You can use targeting to focus on the VPC, but carefully inspect which resources are affected and run a full plan afterward.
 
-### Xử lý giới hạn tạm thời của quy trình triển khai
+### Handling Temporary Deployment Process Limitations
 
-Một thay đổi có thể bị chặn bởi một giới hạn tạm thời trong quy trình hoặc công cụ tự động hóa. Target có thể giúp thực hiện một phần thay đổi có kiểm soát trong lúc nhóm chuẩn bị sửa quy trình tổng thể.
+A change may be blocked by a temporary constraint in a process or automation tool. Targeting can help apply a partial change in a controlled way while the team prepares a broader workflow fix.
 
-Cách xử lý này nên có lý do, người chịu trách nhiệm và bước kết thúc rõ ràng. Nếu cùng một loại target được sử dụng lặp đi lặp lại, đó có thể là dấu hiệu cấu hình hoặc quy trình module cần được thiết kế lại.
+This workaround should have a documented reason, an owner, and a clear completion step. If the same type of targeting is used repeatedly, that is a sign the configuration or module structure needs redesigning.
 
-### Thực hiện một bước chuẩn bị đặc biệt
+### Performing a Special Preparation Step
 
-Trong một số tình huống, một resource nền tảng cần được tạo trước để các phần cấu hình còn lại có thể tiếp tục. Target có thể hỗ trợ bước chuẩn bị đó nếu dependency graph và cấu hình hiện tại đã được hiểu rõ.
+In some scenarios, a foundational resource must be created first so the remaining configuration can proceed. Targeting can support that preparation step if the dependency graph and current configuration are well understood.
 
-Ví dụ, một nhóm cần tạo một resource nền tảng rồi dùng output của nó trong bước triển khai tiếp theo. Hãy kiểm tra rằng bước tiếp theo sẽ chạy full plan để phát hiện mọi thay đổi còn lại.
+For example, a team needs to create a foundational resource and then use its output in a subsequent deployment step. Ensure the next step runs a full plan to catch all remaining changes.
 
-### Xử lý trạng thái không đồng bộ
+### Resolving Out-of-Sync State
 
-Sau một sự cố hoặc thao tác thủ công, state và hạ tầng thực tế có thể cần được kiểm tra hoặc điều chỉnh. Target có thể hỗ trợ tập trung vào resource liên quan, nhưng không thay thế quy trình import, state management hoặc refresh khi các quy trình đó mới là cách xử lý đúng.
+After an incident or manual intervention, state and actual infrastructure may need inspection or adjustment. Targeting can help focus on relevant resources, though it does not replace import, state management, or refresh workflows when those are the proper remedies.
 
-Không nên dùng target để che giấu một state bị sai hoặc để tránh điều tra nguyên nhân gốc.
+Never use targeting to hide broken state or avoid investigating root causes.
 
-## 7. Những giới hạn và rủi ro của -target
+## 7. Limitations and Risks of -target
 
-Targeted plan chỉ bao phủ một phần dependency graph. Vì vậy, nó có thể không thể hiện đầy đủ tác động của toàn bộ cấu hình.
+A targeted plan covers only part of the dependency graph. Consequently, it may fail to reflect the full impact of the entire configuration.
 
-### Có thể bỏ sót thay đổi khác
+### Missing Other Pending Changes
 
-Giả sử cấu hình có ba resource độc lập: VPC, database và bucket. Nếu chỉ target VPC, các thay đổi đang chờ ở database hoặc bucket có thể không xuất hiện trong targeted plan.
+Suppose a configuration has three independent resources: a VPC, a database, and a bucket. If you only target the VPC, pending changes on the database or bucket may not appear in the targeted plan.
 
-Nếu nhóm apply targeted plan rồi kết luận toàn bộ cấu hình đã đồng bộ, những thay đổi bị bỏ qua có thể tồn tại mà không được xử lý.
+If the team applies the targeted plan and assumes the whole configuration is now in sync, those skipped changes remain unaddressed.
 
-### Có thể tạo trạng thái trung gian
+### Creating Intermediate States
 
-Một lần apply có target có thể đưa một phần hạ tầng đến trạng thái mới trong khi các phần khác vẫn ở trạng thái cũ. Trạng thái này có thể chỉ là bước chuyển tiếp, nhưng cần biết rõ và có kế hoạch hoàn tất.
+A targeted apply can move part of the infrastructure to a new state while other parts remain in an old state. This intermediate state may be acceptable as a transitional step, provided it is clearly understood with a plan to finish.
 
-Ví dụ, một resource mới được tạo nhưng DNS hoặc policy liên quan chưa được cập nhật. Hạ tầng có thể tồn tại nhưng ứng dụng chưa hoạt động như mong muốn.
+For instance, a new resource is created while related DNS or policies are not yet updated. The infrastructure may exist, yet the application does not function as expected.
 
-### Có thể che khuất vấn đề thiết kế
+### Masking Design Problems
 
-Nếu thường xuyên phải target từng resource để triển khai, cấu hình có thể thiếu dependency, module có giao diện chưa rõ hoặc quy trình triển khai không được thiết kế tốt.
+If you frequently have to target individual resources to deploy, the configuration may be missing dependencies, modules may have unclear interfaces, or the deployment workflow may be poorly designed.
 
-Target không giải quyết nguyên nhân đó. Cần xem lại cấu hình, dependency graph và cách chia module để quy trình thông thường có thể lập kế hoạch đầy đủ.
+Targeting does not fix the underlying cause. Revisit the configuration, dependency graph, and module boundaries so the normal workflow can plan everything cleanly.
 
-### Không thay thế kiểm tra plan
+### Not a Substitute for Plan Review
 
-Một targeted plan vẫn cần được review. Nó có thể chứa thao tác tạo, cập nhật, thay thế hoặc xóa resource trong phạm vi được chọn và các dependency. Không được giả định rằng target luôn chỉ tạo một resource hoặc luôn an toàn.
+A targeted plan still requires review. It can contain create, update, replace, or delete operations across the selected scope and its dependencies. Never assume targeting only creates one resource or is inherently safe.
 
-### Có thể làm nhóm hiểu sai trạng thái tổng thể
+### Misleading View of Overall Status
 
-Nếu một pipeline chỉ lưu targeted plan, báo cáo triển khai có thể không phản ánh những thay đổi còn lại trong root module. Nhóm cần ghi rõ đây là một thao tác targeted, lý do sử dụng và kết quả của full plan tiếp theo.
+If a pipeline saves only a targeted plan, deployment reports may omit remaining changes in the root module. Teams should clearly document that it was a targeted operation, why it was used, and the outcome of the subsequent full plan.
 
-## 8. Ví dụ: targeted plan và full plan khác nhau
+## 8. Example: How Targeted Plans Differ from Full Plans
 
-Giả sử cấu hình có ba nhóm resource:
+Suppose a configuration has three resource groups:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -266,50 +266,50 @@ resource "aws_subnet" "app" {
 }
 ```
 
-Nếu chỉ chạy:
+If you only run:
 
 ```bash
 terraform plan -target=aws_instance.app
 ```
 
-Terraform tập trung vào máy ảo và dependency cần thiết như subnet, VPC. Thay đổi độc lập ở bucket log có thể không xuất hiện trong kế hoạch này.
+Terraform focuses on the VM and required dependencies such as the subnet and VPC. Independent changes to the logs bucket may not appear in this plan.
 
-Khi chạy full plan:
+When running a full plan:
 
 ```bash
 terraform plan
 ```
 
-Terraform đánh giá toàn bộ cấu hình trong root module và có thể phát hiện thêm thay đổi của bucket log hoặc các resource độc lập khác.
+Terraform evaluates the entire configuration in the root module and can surface additional changes for the logs bucket or other independent resources.
 
-Sơ đồ phạm vi khái niệm:
+Conceptual scope diagram:
 
 ```mermaid
 flowchart TD
     VPC["VPC"] --> SUBNET["Subnet"]
     SUBNET --> APP["Instance (target)"]
-    LOGS["Logs bucket (độc lập)"]
+    LOGS["Logs bucket (independent)"]
 
     style APP stroke-width:3px
 ```
 
-Targeted plan tập trung vào nhánh cần thiết cho instance; full plan xem xét cả bucket log. Vì vậy, targeted plan không thể được dùng thay cho full plan cuối cùng.
+The targeted plan focuses on the branch needed for the instance; the full plan evaluates the logs bucket as well. Therefore, a targeted plan cannot substitute for a final full plan.
 
-## 9. Quy trình sử dụng target có kiểm soát
+## 9. Controlled Workflow for Using Target
 
-Khi thật sự cần target, hãy sử dụng một quy trình có điểm bắt đầu, lý do và bước kết thúc rõ ràng.
+When targeting is genuinely needed, follow a workflow with a clear start, rationale, and completion step.
 
-1. **Xác định sự cố hoặc mục tiêu đặc biệt.** Ghi rõ vì sao full plan/apply thông thường chưa phù hợp.
-2. **Xác định địa chỉ chính xác.** Dùng resource address hoặc module address; kiểm tra khóa `for_each` và chỉ số `count` nếu có.
-3. **Kiểm tra workspace và backend.** Bảo đảm đang thao tác đúng môi trường và state.
-4. **Chạy targeted plan.** Dùng `terraform plan -target=...` và lưu plan nếu quy trình yêu cầu.
-5. **Review toàn bộ targeted plan.** Kiểm tra dependency được đưa vào, các thao tác create/update/delete/replace và giá trị unknown.
-6. **Apply theo kế hoạch đã review.** Chỉ thực hiện khi phạm vi và tác động được chấp thuận.
-7. **Chạy full plan ngay sau đó.** Dùng `terraform plan` không có `-target` để phát hiện những thay đổi còn lại.
-8. **Hoàn tất các thay đổi còn lại.** Review và apply theo quy trình triển khai bình thường.
-9. **Ghi lại lý do và kết quả.** Nêu rõ vì sao target được dùng, resource nào đã được chọn và full plan sau đó còn gì.
+1. **Identify the incident or special objective.** Document why a normal full plan/apply is not suitable yet.
+2. **Determine the exact address.** Use the resource address or module address; check `for_each` keys and `count` indices if present.
+3. **Verify workspace and backend.** Ensure you are operating on the right environment and state.
+4. **Run a targeted plan.** Use `terraform plan -target=...` and save the plan if required by workflow.
+5. **Review the entire targeted plan.** Inspect pulled-in dependencies, create/update/delete/replace operations, and unknown values.
+6. **Apply the reviewed plan.** Execute only when scope and impact are approved.
+7. **Run a full plan immediately afterward.** Run `terraform plan` without `-target` to surface remaining changes.
+8. **Finish remaining changes.** Review and apply following the normal deployment workflow.
+9. **Record rationale and outcome.** Note why targeting was used, which resources were targeted, and what remained in the subsequent full plan.
 
-Nếu đã lưu targeted plan vào tệp:
+If saving a targeted plan to a file:
 
 ```bash
 terraform plan \
@@ -317,103 +317,103 @@ terraform plan \
   -out=targeted.tfplan
 ```
 
-Sau khi review, có thể áp dụng đúng kế hoạch đã lưu:
+After review, you can apply that exact saved plan:
 
 ```bash
 terraform apply targeted.tfplan
 ```
 
-Khi apply một saved plan, Terraform thực hiện kế hoạch đã lưu; không cần truyền lại `-target`. Bảo vệ file plan vì nó có thể chứa dữ liệu nhạy cảm và thông tin hạ tầng.
+When applying a saved plan, Terraform executes the stored plan; you do not pass `-target` again. Protect the plan file because it can contain sensitive data and infrastructure details.
 
-Sau khi targeted apply hoàn tất, chạy:
+Once the targeted apply completes, run:
 
 ```bash
 terraform plan
 ```
 
-Full plan này là bước quan trọng để xem những thay đổi nào vẫn còn ngoài lần targeted apply. Nếu còn thay đổi, hãy phân tích và xử lý theo quy trình thông thường.
+This full plan is a vital step to see what changes remain outside the targeted apply. If changes remain, analyze and handle them through the normal workflow.
 
-## 10. Lưu ý với module, count và for_each
+## 10. Notes for Modules, count, and for_each
 
-Target phải dùng địa chỉ phù hợp với cấu trúc cấu hình hiện tại. Với resource đơn lẻ:
+Targets must use addresses matching the current configuration structure. For a single resource:
 
 ```bash
 terraform plan -target=aws_instance.app
 ```
 
-Với resource có `count`:
+For a resource using `count`:
 
 ```bash
 terraform plan -target='aws_instance.worker[0]'
 ```
 
-Với resource có `for_each`:
+For a resource using `for_each`:
 
 ```bash
 terraform plan -target='aws_instance.service["api"]'
 ```
 
-Với module:
+For a module:
 
 ```bash
 terraform plan -target=module.network
 ```
 
-Với resource bên trong module:
+For a resource inside a module:
 
 ```bash
 terraform plan -target=module.network.aws_vpc.main
 ```
 
-Với module lồng nhau, địa chỉ có thể chứa nhiều phần `module.<name>`. Nếu module hoặc resource dùng `for_each`, địa chỉ có thể cần khóa instance tương ứng.
+For nested modules, addresses can contain multiple `module.<name>` segments. If a module or resource uses `for_each`, the address may need the corresponding instance key.
 
-Khi target một instance cụ thể, hãy chắc chắn khóa hoặc chỉ số vẫn đúng với cấu hình và state hiện tại. Nếu địa chỉ sai, Terraform có thể báo không tìm thấy target hoặc phạm vi kế hoạch không như dự định.
+When targeting a specific instance, verify that keys or indices still match the current configuration and state. If an address is wrong, Terraform may report that the target was not found or produce a plan scope different from intended.
 
-## 11. -target không thay thế các lệnh và quy trình khác
+## 11. -target Does Not Replace Other Commands and Workflows
 
-Một số vấn đề không nên xử lý bằng target:
+Certain problems should not be solved with targeting:
 
-| Nhu cầu | Cách xử lý phù hợp |
+| Need | Appropriate Approach |
 |---|---|
-| Kiểm tra toàn bộ thay đổi dự kiến | `terraform plan` không có target |
-| Đưa resource hiện có vào state | Quy trình `terraform import` hoặc import block phù hợp |
-| Di chuyển địa chỉ resource trong state | `moved` block hoặc `terraform state mv` có kiểm soát |
-| Sửa cấu hình thiếu dependency | Bổ sung tham chiếu thuộc tính hoặc `depends_on` đúng phạm vi |
-| Kiểm tra sai lệch ngoài cấu hình | Refresh/plan và quy trình xử lý drift |
-| Khôi phục state | Quy trình backup và phục hồi backend/state |
-| Triển khai định kỳ | Quy trình plan/apply toàn bộ cấu hình |
+| Inspect all planned changes | `terraform plan` without targeting |
+| Bring an existing resource into state | `terraform import` or an appropriate import block workflow |
+| Move a resource address in state | `moved` block or controlled `terraform state mv` |
+| Fix missing dependencies in config | Add attribute references or properly scoped `depends_on` |
+| Check out-of-band discrepancies | Refresh/plan and drift remediation workflow |
+| Recover state | Backend/state backup and recovery procedures |
+| Routine deployments | Full-configuration plan/apply workflow |
 
-Target không phải bộ lọc để thay thế module design, không phải công cụ sửa state và không phải phương thức triển khai mặc định cho CI/CD.
+Target is not a filter to replace module design, not a state repair tool, and not a default CI/CD deployment mode.
 
-Nếu một resource không được quản lý đúng, cần xác định đó là vấn đề cấu hình, dependency, state hay provider. Chọn công cụ đúng nguyên nhân sẽ giúp tránh tạo thêm trạng thái trung gian khó giải thích.
+If a resource is not being managed properly, identify whether the issue is configuration, dependencies, state, or provider behavior. Choosing the tool matched to the root cause avoids creating hard-to-explain intermediate states.
 
-## 12. Tương tác với state locking và saved plan
+## 12. Interaction with State Locking and Saved Plans
 
-Target không làm mất yêu cầu quản lý state an toàn. Khi Terraform thực hiện plan/apply với backend hỗ trợ locking, vẫn cần tuân thủ cơ chế khóa state để tránh các thao tác đồng thời gây xung đột.
+Targeting does not remove the need for safe state management. When Terraform runs plan/apply with a locking backend, state locking rules still apply to prevent conflicting concurrent operations.
 
-Một targeted apply vẫn cập nhật state của các resource đã được xử lý. Vì vậy:
+A targeted apply still updates state for the resources processed. Therefore:
 
-- Không chạy nhiều thao tác thay đổi state đồng thời trên cùng workspace.
-- Xác minh đúng backend và workspace trước khi chạy.
-- Giữ file saved plan an toàn nếu có lưu.
-- Không sửa trực tiếp state chỉ vì targeted plan không bao phủ resource mong muốn.
-- Sau thao tác, chạy full plan để đánh giá trạng thái tổng thể.
+- Do not run multiple state-modifying operations concurrently on the same workspace.
+- Verify the correct backend and workspace before running.
+- Keep saved plan files secure if generated.
+- Do not edit state directly just because a targeted plan omitted desired resources.
+- After the operation, run a full plan to assess overall state.
 
-Saved plan thể hiện kế hoạch được tạo tại một thời điểm. Nếu state hoặc cấu hình thay đổi sau đó, kế hoạch có thể không còn áp dụng được; Terraform có thể yêu cầu lập kế hoạch lại. Không nên tái sử dụng một file plan cũ trong môi trường đã thay đổi mà chưa kiểm tra tính hợp lệ.
+A saved plan represents a plan created at a point in time. If state or configuration changes afterward, the plan may no longer be applicable; Terraform may require re-planning. Never reuse an old plan file in a changed environment without verifying validity.
 
-## 13. Những hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-- **“-target chỉ thay đổi đúng một resource.”** Không đúng. Terraform có thể đưa các dependency cần thiết vào kế hoạch.
-- **“Target một resource sẽ tự bao gồm tất cả resource phụ thuộc vào nó.”** Không đúng. Target chủ yếu kéo theo dependency cần thiết của đối tượng được chọn; các đối tượng độc lập hoặc downstream không tự động được bao gồm chỉ vì chúng liên quan về nghiệp vụ.
-- **“Targeted plan đã kiểm tra toàn bộ module.”** Không đúng. Các thay đổi ngoài phạm vi được chọn có thể không xuất hiện.
-- **“Có thể dùng -target cho mọi lần deploy để giảm thời gian.”** Không nên. Dùng thường xuyên làm giảm khả năng nhìn thấy tác động toàn cục và có thể che khuất vấn đề thiết kế.
-- **“Target thay thế được depends_on.”** Không đúng. `depends_on` mô tả quan hệ thực thi trong cấu hình; `-target` chọn phạm vi cho một lần chạy CLI.
-- **“Target sửa được state sai.”** Không đúng. Cần dùng quy trình import, state migration, refresh hoặc phục hồi phù hợp.
-- **“Apply targeted plan xong là cấu hình đã đồng bộ.”** Không đúng. Cần chạy full plan sau đó để phát hiện thay đổi còn lại.
-- **“Target bảo đảm ứng dụng hoạt động.”** Không đúng. Nó điều khiển phạm vi thao tác Terraform, không kiểm tra readiness hoặc chức năng ứng dụng.
+- **"`-target` only changes one single resource."** False. Terraform may pull required dependencies into the plan.
+- **"Targeting a resource automatically includes all resources that depend on it."** False. Targeting mainly pulls in upstream dependencies required by the selected object; independent or downstream objects are not automatically included merely because they are related in business logic.
+- **"A targeted plan checked the whole module."** False. Changes outside the selected scope may be omitted.
+- **"We can use `-target` on every deploy to save time."** Not recommended. Routine use reduces visibility into global impact and can mask design issues.
+- **"Target replaces `depends_on`."** False. `depends_on` expresses execution dependencies in configuration; `-target` scopes a single CLI run.
+- **"Target fixes broken state."** False. Use import, state migration, refresh, or recovery workflows as appropriate.
+- **"Applying a targeted plan means the configuration is fully in sync."** False. Always run a full plan afterward to detect remaining changes.
+- **"Target guarantees the application works."** False. It controls Terraform operation scope, not application readiness or functionality.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-`-target` cho phép Terraform tập trung plan hoặc apply vào một resource hay module cùng các dependency cần thiết. Nó hữu ích trong xử lý sự cố, khôi phục hoặc một số bước đặc biệt có phạm vi rõ ràng. Dependency graph vẫn được áp dụng, nhưng các thay đổi ngoài phạm vi target có thể không xuất hiện trong targeted plan.
+`-target` lets Terraform focus a plan or apply on a resource or module along with its required dependencies. It is helpful for incident troubleshooting, recovery, or clearly scoped special steps. The dependency graph remains active, but changes outside the target scope may not show up in a targeted plan.
 
-Không dùng target như quy trình triển khai thường ngày hoặc cách né các vấn đề cấu hình và state. Khi cần dùng, hãy xác định địa chỉ chính xác, kiểm tra backend/workspace, review targeted plan, apply có kiểm soát và chạy full plan ngay sau đó. Chỉ khi đã xem xét toàn bộ thay đổi còn lại, nhóm mới có thể kết luận cấu hình đã được đồng bộ theo trạng thái mong muốn.
+Do not use targeting as a routine deployment workflow or a way to dodge configuration and state issues. When needed, determine the exact address, verify backend/workspace, review the targeted plan, apply in a controlled manner, and immediately run a full plan afterward. Only after reviewing all remaining changes can a team conclude that the configuration is reconciled with the desired state.

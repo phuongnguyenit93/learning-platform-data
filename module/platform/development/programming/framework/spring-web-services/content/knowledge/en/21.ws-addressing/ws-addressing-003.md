@@ -1,71 +1,71 @@
-# Phân biệt WS-Addressing Action với SOAPAction của transport
+# Distinguishing WS-Addressing Action from Transport SOAPAction
 
-## 1. Bài toán: hai giá trị “Action” nhưng không nằm cùng một lớp giao thức
+## 1. The Problem: Two “Action” Values That Do Not Live in the Same Protocol Layer
 
-Một ứng dụng Spring Boot dùng **Spring Web Services (Spring-WS)** gọi dịch vụ SOAP `GetOrder` của đối tác ERP. Tài liệu WSDL cho biết:
+A Spring Boot application using **Spring Web Services (Spring-WS)** calls a partner ERP's `GetOrder` SOAP service. The WSDL states:
 
-- Request có global element `{urn:example:orders:v1}GetOrderRequest`.
-- Binding HTTP/SOAP 1.1 có `soapAction="urn:example:orders:v1:GetOrderRequest"`.
-- Chính sách tích hợp còn yêu cầu **WS-Addressing 1.0**: SOAP Header phải có `wsa:Action`, `wsa:To` và `wsa:MessageID`.
-- Response dùng một `wsa:Action` khác để phân biệt **thông điệp trả lời** với request, kèm `wsa:RelatesTo` liên kết response với request.
+- The request has global element `{urn:example:orders:v1}GetOrderRequest`.
+- The HTTP/SOAP 1.1 binding has `soapAction="urn:example:orders:v1:GetOrderRequest"`.
+- The integration policy also requires **WS-Addressing 1.0**: the SOAP Header must contain `wsa:Action`, `wsa:To`, and `wsa:MessageID`.
+- The response uses a different `wsa:Action` to distinguish the **reply message** from the request, along with `wsa:RelatesTo` linking the response to the request.
 
-Lập trình viên thêm:
+A developer adds:
 
 ```java
 new SoapActionCallback("urn:example:orders:v1:GetOrderRequest")
 ```
 
-nhưng đối tác vẫn báo thiếu `wsa:Action`. Vì sao? **`SoapActionCallback` đặt action ở lớp SOAP-over-HTTP; nó không tương đương với việc xây dựng đầy đủ WS-Addressing message addressing properties trong SOAP Header.**
+yet the partner still reports a missing `wsa:Action`. Why? **`SoapActionCallback` sets the action at the SOAP-over-HTTP layer; it is not equivalent to building full WS-Addressing message addressing properties in the SOAP Header.**
 
-Trong một dự án khác, lập trình viên chỉ thêm `wsa:Action` vào SOAP Header, rồi gateway báo **HTTP `SOAPAction` không đúng WSDL**. Đây là chiều nhầm lẫn ngược lại.
+In another project, a developer adds only `wsa:Action` to the SOAP Header, and the gateway reports **HTTP `SOAPAction` does not match WSDL**. That is the opposite direction of the same confusion.
 
-**Bài học này xử lý đúng sự khác biệt đó.** Nó thuộc chương **WS-Addressing** của module **SPRING_WEB_SERVICES**, nằm trong lộ trình phát triển SOAP contract-first với XSD/WSDL, JAXB, Spring-WS endpoint và client, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích cho tích hợp doanh nghiệp.
+**This lesson addresses that exact distinction.** It belongs to the **WS-Addressing** chapter of the **SPRING_WEB_SERVICES** module, within the contract-first SOAP development path covering XSD/WSDL, JAXB, Spring-WS endpoints and clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and enterprise interoperability testing.
 
-**Kết quả cần đạt:**
+**Expected outcomes:**
 
-1. Định vị đúng `wsa:Action`, HTTP `SOAPAction` và `action` của media type SOAP 1.2.
-2. Hiểu chúng liên quan tới WSDL, QName payload và operation như thế nào.
-3. Biết cách cấu hình `ActionCallback` và `SoapActionCallback` trong Spring-WS mà không coi hai callback là một.
-4. Nhận diện lỗi routing, ActionMismatch, mustUnderstand và thiếu/không hợp lệ WS-Addressing headers.
-5. Tương quan request–response bằng `MessageID`/`RelatesTo`, không nhầm với correlation hay idempotency của nghiệp vụ.
-6. Kiểm thử HTTP headers, SOAP headers và nội dung XSD/WSDL đồng thời; áp dụng đúng chính sách WS-Security.
+1. Correctly locate `wsa:Action`, HTTP `SOAPAction`, and the SOAP 1.2 media-type `action` parameter.
+2. Understand how they relate to WSDL, payload QNames, and operations.
+3. Know how to configure `ActionCallback` and `SoapActionCallback` in Spring-WS without treating the two callbacks as one.
+4. Identify routing errors, `ActionMismatch`, `mustUnderstand` failures, and missing/invalid WS-Addressing headers.
+5. Correlate request–response pairs using `MessageID`/`RelatesTo` without confusing them with business correlation or idempotency.
+6. Test HTTP headers, SOAP headers, and XSD/WSDL compliance together; apply WS-Security policies properly.
 
-## 2. Mô hình ba lớp: business payload, WS-Addressing và HTTP transport
+## 2. Three-Layer Model: Business Payload, WS-Addressing, and HTTP Transport
 
-Hãy tách ba lớp ngay từ đầu:
+Separate the three layers right from the start:
 
 ```mermaid
 flowchart TD
-    A["Hợp đồng nghiệp vụ / XSD"] --> B["SOAP Body: GetOrderRequest QName"]
+    A["Business contract / XSD"] --> B["SOAP Body: GetOrderRequest QName"]
     C["WS-Addressing 1.0"] --> D["SOAP Header: wsa:Action, To, MessageID, ReplyTo"]
-    E["SOAP over HTTP binding"] --> F["HTTP SOAPAction (SOAP 1.1) hoặc Content-Type action (SOAP 1.2)"]
-    B --> G["Một SOAP Envelope"]
+    E["SOAP over HTTP binding"] --> F["HTTP SOAPAction (SOAP 1.1) or Content-Type action (SOAP 1.2)"]
+    B --> G["Single SOAP Envelope"]
     D --> G
     G --> H["HTTP(S) request"]
     F --> H
 ```
 
-### 2.1. So sánh ngắn gọn
+### 2.1. Brief Comparison
 
-| Khái niệm | Nằm ở đâu? | Ý nghĩa chính | Xuất phát từ đâu? |
+| Concept | Where does it live? | Primary meaning | Where does it come from? |
 |---|---|---|---|
-| **Payload QName** | Phần tử đầu tiên của SOAP Body | Dạng tài liệu nghiệp vụ, ví dụ `GetOrderRequest` | XSD và WSDL message/element |
-| **`wsa:Action`** | **SOAP Header**, namespace WS-Addressing | Ý nghĩa hành động của **thông điệp WS-A**, có thể là request/response/fault | WS-Addressing metadata/policy và quy ước service |
-| **HTTP `SOAPAction`** | **HTTP request header** của SOAP 1.1 | Action hint tại SOAP-over-HTTP binding; thường được gateway/dispatcher dùng để route | WSDL 1.1 `soap:operation/@soapAction` và chính sách endpoint |
-| **`action` của `application/soap+xml`** | **Tham số HTTP Content-Type** trong SOAP 1.2 | Action hint ở binding SOAP 1.2 qua HTTP | Binding/policy SOAP 1.2 |
-| **Java method name** | Mã nguồn client/server | Cách tổ chức code; không tự là giá trị trên dây | Cấu trúc ứng dụng |
+| **Payload QName** | First child element of SOAP Body | Business document type, e.g., `GetOrderRequest` | XSD and WSDL message/element |
+| **`wsa:Action`** | **SOAP Header**, WS-Addressing namespace | Action semantics of the **WS-A message**, whether request, response, or fault | WS-Addressing metadata/policy and service convention |
+| **HTTP `SOAPAction`** | **HTTP request header** of SOAP 1.1 | Action hint at SOAP-over-HTTP binding; often used by gateways/dispatchers to route | WSDL 1.1 `soap:operation/@soapAction` and endpoint policy |
+| **`action` of `application/soap+xml`** | **HTTP Content-Type parameter** in SOAP 1.2 | Action hint in the SOAP 1.2-over-HTTP binding | SOAP 1.2 binding/policy |
+| **Java method name** | Client/server source code | Code organization; does not automatically become a wire value | Application structure |
 
-Chỉ vì cả hai giá trị `wsa:Action` và `SOAPAction` đều thường chứa URI tương tự `urn:example:orders:v1:GetOrderRequest`, chúng **không phải một field** và **không thay thế nhau về vị trí xuất hiện**.
+Even though `wsa:Action` and `SOAPAction` often hold a similar URI such as `urn:example:orders:v1:GetOrderRequest`, they are **not the same field** and **cannot substitute for each other's wire position**.
 
-### 2.2. Quy tắc ghi nhớ
+### 2.2. Rule to Remember
 
-> **`wsa:Action` mô tả mục đích của SOAP message theo WS-Addressing. `SOAPAction`/media-type action là thông tin của SOAP-over-HTTP binding. QName payload xác định cấu trúc XML của Body.**
+> **`wsa:Action` describes the purpose of the SOAP message under WS-Addressing. `SOAPAction`/media-type action is SOAP-over-HTTP binding information. The payload QName defines the XML structure of the Body.**
 
-Hệ thống có thể yêu cầu các action này **trùng giá trị theo profile/binding**. Tuy nhiên, dù giá trị trùng nhau, bạn vẫn phải kiểm tra xem từng trường xuất hiện ở đúng chỗ chưa. **Không tự suy ra “trùng về nghĩa” đồng nghĩa “framework sẽ tự sinh tất cả”.**
+A system may require these action values to **match according to a profile/binding**. However, even when values match, you must still verify each field appears in its proper place. **Never assume “same meaning” implies “the framework generates all of them automatically.”**
 
-## 3. SOAP 1.1: HTTP `SOAPAction` thật sự nằm ở đâu?
+## 3. SOAP 1.1: Where Does HTTP `SOAPAction` Actually Live?
 
-SOAP 1.1 qua HTTP định nghĩa một HTTP request header có tên `SOAPAction`. Ví dụ gửi operation `GetOrder`:
+SOAP 1.1 over HTTP defines an HTTP request header named `SOAPAction`. Example invoking `GetOrder`:
 
 ```http
 POST /soap/orders HTTP/1.1
@@ -83,17 +83,17 @@ SOAPAction: "urn:example:orders:v1:GetOrderRequest"
 </soap:Envelope>
 ```
 
-Phân tích:
+Analysis:
 
-1. `SOAPAction` là **HTTP header** bên ngoài XML Envelope.
-2. `Content-Type: text/xml` thường xuất hiện trong SOAP 1.1 HTTP binding.
-3. QName của `GetOrderRequest` do **XSD** xác định, không do chuỗi `SOAPAction` tạo ra.
-4. Một gateway có thể route dựa trên `SOAPAction`, trong khi Spring-WS endpoint mapping có thể được cấu hình dựa trên payload QName; hai cơ chế cần đồng thuận theo WSDL.
-5. Giá trị action là URI trong hợp đồng; **không tự dựng từ tên Java method** hoặc endpoint URL.
+1. `SOAPAction` is an **HTTP header** outside the XML Envelope.
+2. `Content-Type: text/xml` is standard in the SOAP 1.1 HTTP binding.
+3. The `GetOrderRequest` QName is defined by **XSD**, not produced by the `SOAPAction` string.
+4. A gateway may route by `SOAPAction`, while Spring-WS endpoint mapping may be configured by payload QName; both mechanisms must align with the WSDL.
+5. The action value is a contractual URI; **do not invent it from a Java method name** or endpoint URL.
 
-### 3.1. Giá trị rỗng, vắng mặt và dấu ngoặc kép
+### 3.1. Empty Value, Absent Header, and Quotes
 
-SOAP 1.1 phân biệt các dạng như:
+SOAP 1.1 distinguishes forms such as:
 
 ```http
 SOAPAction: "urn:example:orders:v1:GetOrderRequest"
@@ -101,40 +101,40 @@ SOAPAction: ""
 SOAPAction:
 ```
 
-Đây **không nhất thiết là ba trường hợp tương đương**, và một số gateway/đối tác xử lý khác nhau. Header có giá trị rỗng trong ngoặc kép không phải là hành động `GetOrder`. Trường hợp không có header và trường hợp header được gửi nhưng không có value cũng có thể được phân biệt ở tầng binding.
+These **are not necessarily equivalent**, and some gateways/partners handle them differently. A quoted empty string is not the `GetOrder` action. Absence of the header versus sending an empty header without a value can also be distinguished at the binding layer.
 
-**Không xóa dấu quote, tự điền một URI tùy ý hoặc bỏ header chỉ để vượt một test.** Đọc `soapAction` từ WSDL, xem policy của đối tác và kiểm tra HTTP request trên dây bằng test.
+**Do not strip quotes, invent an arbitrary URI, or drop the header just to pass a test.** Read `soapAction` from the WSDL, check partner policy, and verify the actual HTTP request on the wire in tests.
 
-### 3.2. HTTP `SOAPAction` khác SOAP Header
+### 3.2. HTTP `SOAPAction` Differs from a SOAP Header
 
-Đây **không phải** cách viết WS-Addressing:
+This is **not** how WS-Addressing is written:
 
 ```xml
-<!-- Sai nếu tưởng đây là HTTP SOAPAction -->
+<!-- Wrong if mistaken for HTTP SOAPAction -->
 <soap:Header xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
   <SOAPAction>urn:example:orders:v1:GetOrderRequest</SOAPAction>
 </soap:Header>
 ```
 
-Một phần tử tùy ý có tên `SOAPAction` trong SOAP Header không thể thay cho HTTP header `SOAPAction`. Ngược lại, gửi HTTP `SOAPAction` cũng không tự tạo phần tử `wsa:Action` trong SOAP Envelope.
+An arbitrary `<SOAPAction>` element inside the SOAP Header cannot replace the HTTP `SOAPAction` header. Conversely, sending HTTP `SOAPAction` does not automatically create a `wsa:Action` element inside the SOAP Envelope.
 
-## 4. WS-Addressing 1.0: `wsa:Action` là SOAP Header
+## 4. WS-Addressing 1.0: `wsa:Action` Is a SOAP Header
 
-**WS-Addressing (WS-A)** định nghĩa một tập *message addressing properties* độc lập hơn với transport, giúp mô tả:
+**WS-Addressing (WS-A)** defines a set of more transport-independent *message addressing properties* describing:
 
-- Thông điệp được gửi **đến đâu** (`To`).
-- Thông điệp biểu thị **hành động gì** (`Action`).
-- Bên nhận nên **trả lời về đâu** (`ReplyTo`) và gửi Fault về đâu (`FaultTo`) nếu policy hỗ trợ.
-- Thông điệp có **định danh nào** (`MessageID`).
-- Response/Fault **liên hệ đến request nào** (`RelatesTo`).
+- **Where** the message is addressed (`To`).
+- **What action** the message represents (`Action`).
+- **Where** the receiver should reply (`ReplyTo`) and send Faults (`FaultTo`) if supported by policy.
+- **Which identifier** the message carries (`MessageID`).
+- **Which request** a response/Fault relates to (`RelatesTo`).
 
-Trong WS-Addressing 1.0, namespace phổ biến là:
+In WS-Addressing 1.0, the standard namespace is:
 
 ```text
 http://www.w3.org/2005/08/addressing
 ```
 
-Một request WS-A có thể là:
+A WS-A request can look like:
 
 ```xml
 <soap:Envelope
@@ -165,26 +165,26 @@ Một request WS-A có thể là:
 </soap:Envelope>
 ```
 
-Giá trị `wsa:Action` ở đây là một **IRI/URI định danh semantics của thông điệp**. Nó không phải địa chỉ mạng để HTTP client kết nối; `wsa:To` mới mô tả địa chỉ đích trong WS-A, còn URL thật của transport được cấu hình cho sender. Các giá trị này có liên hệ nhưng không thể thay thế nhau.
+The `wsa:Action` value here is an **IRI/URI identifying message semantics**. It is not a network address for an HTTP client to connect to; `wsa:To` describes the destination address in WS-A, while the real transport URL is configured on the sender. These values are related, yet not interchangeable.
 
-**Chú ý định dạng ví dụ:** XML được thụt lề để dễ đọc. Khi đối chiếu `wsa:Action`, `wsa:To` và `wsa:MessageID` với giá trị hợp đồng, phải tránh vô ý đưa whitespace không mong muốn vào giá trị IRI trên dây. Ứng dụng thật nên tạo header bằng API của thư viện, không copy nguyên đoạn XML có xuống dòng trong text node rồi so chuỗi.
+**Example formatting note:** The XML is indented for readability. When matching `wsa:Action`, `wsa:To`, and `wsa:MessageID` against contractual values, avoid accidentally introducing unwanted whitespace into IRI text on the wire. Real applications should emit headers via library APIs rather than pasting multiline XML text nodes and comparing strings.
 
-### 4.1. Những header WS-A cần phân biệt
+### 4.1. WS-A Headers to Distinguish
 
-| Header | Ý nghĩa | Thường dùng trong |
+| Header | Meaning | Commonly used for |
 |---|---|---|
-| `wsa:Action` | Định danh ý nghĩa của message | Routing, metadata operation, validation |
-| `wsa:To` | Destination endpoint reference address | Kiểm tra đích nhận, addressing policy |
-| `wsa:ReplyTo` | Endpoint reference cho response | Anonymous reply hoặc callback/out-of-band reply |
-| `wsa:FaultTo` | Endpoint reference cho Fault | Routing fault theo policy |
-| `wsa:MessageID` | Định danh một message | Tương quan, xử lý response |
-| `wsa:RelatesTo` | Liên kết tới message trước | Response/fault correlation |
+| `wsa:Action` | Identifies message meaning | Routing, operation metadata, validation |
+| `wsa:To` | Destination endpoint reference address | Recipient validation, addressing policy |
+| `wsa:ReplyTo` | Endpoint reference for responses | Anonymous reply or callback/out-of-band reply |
+| `wsa:FaultTo` | Endpoint reference for Faults | Routing faults per policy |
+| `wsa:MessageID` | Identifies a single message | Correlation, response matching |
+| `wsa:RelatesTo` | Links to a prior message | Response/fault correlation |
 
-Không phải một SOAP service đều bắt buộc bạn tự viết đủ mọi Header; **required/optional và cách xử lý phải dựa trên WS-A version, WSDL/policy và binding của đối tác**. `Action` là thuộc tính trọng tâm, còn `ReplyTo`, `FaultTo` hoặc `MessageID` có thể có yêu cầu riêng tùy interaction pattern.
+Not every SOAP service requires you to author every Header manually; **required/optional rules and handling depend on the WS-A version, WSDL/policy, and partner binding**. `Action` is central, while `ReplyTo`, `FaultTo`, or `MessageID` may carry specific requirements depending on the interaction pattern.
 
-### 4.2. `mustUnderstand` là ràng buộc xử lý, không phải dấu trang trí
+### 4.2. `mustUnderstand` Is a Processing Constraint, Not Decoration
 
-Ví dụ SOAP 1.1:
+SOAP 1.1 example:
 
 ```xml
 <wsa:Action xmlns:wsa="http://www.w3.org/2005/08/addressing"
@@ -194,13 +194,13 @@ Ví dụ SOAP 1.1:
 </wsa:Action>
 ```
 
-Nếu một SOAP node được nhắm đến bằng header có `mustUnderstand` nhưng không thể xử lý theo vai trò được yêu cầu, nó phải xử lý theo SOAP mustUnderstand semantics; không được mặc định bỏ qua rồi tiếp tục nghiệp vụ.
+If a SOAP node targeted by a header marked `mustUnderstand` cannot process it under the required role, it must follow SOAP mustUnderstand fault semantics rather than silently ignoring the header and continuing business processing.
 
-SOAP 1.2 có quy tắc namespace, role và biểu diễn boolean khác SOAP 1.1. Đừng copy `soap:mustUnderstand` của SOAP 1.1 sang SOAP 1.2 mà chưa kiểm tra binding.
+SOAP 1.2 has different namespace, role, and boolean attribute rules than SOAP 1.1. Do not copy `soap:mustUnderstand` from SOAP 1.1 into SOAP 1.2 without checking the binding.
 
-### 4.3. `wsa:Action` khác `wsa:To`
+### 4.3. `wsa:Action` Differs from `wsa:To`
 
-So sánh:
+Compare:
 
 ```text
 wsa:Action = urn:example:orders:v1:GetOrderRequest
@@ -208,11 +208,11 @@ wsa:To     = https://erp.example.org/soap/orders
 HTTP URL   = https://erp.example.org/soap/orders
 ```
 
-`Action` nói **thông điệp muốn thực hiện điều gì**. `To` nói **thông điệp được gửi tới đâu**. `HTTP URL` là địa chỉ thực để transport kết nối. Hai giá trị To và HTTP URL thường tương thích nhau theo policy, nhưng reverse proxy/gateway có thể làm địa chỉ public và internal khác nhau; cần kiểm tra endpoint reference, dispatch, policy và public WSDL.
+`Action` says **what the message intends to do**. `To` says **where the message is addressed**. `HTTP URL` is the physical address the transport connects to. `To` and HTTP URL are often aligned by policy, though a reverse proxy/gateway can make public and internal addresses differ; verify endpoint references, dispatch, policies, and the published WSDL.
 
-## 5. SOAP 1.1 có thể mang đồng thời cả hai Action
+## 5. SOAP 1.1 Can Carry Both Actions Simultaneously
 
-Khi đối tác yêu cầu **SOAP 1.1 + WS-Addressing**, cùng một request có thể mang cả:
+When a partner requires **SOAP 1.1 + WS-Addressing**, a single request may carry both:
 
 ```http
 POST /soap/orders HTTP/1.1
@@ -221,7 +221,7 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:example:orders:v1:GetOrderRequest"
 ```
 
-và trong SOAP Envelope:
+and inside the SOAP Envelope:
 
 ```xml
 <soap:Envelope
@@ -240,25 +240,25 @@ và trong SOAP Envelope:
 </soap:Envelope>
 ```
 
-Ở ví dụ này, hai action **cùng giá trị** vì đó là quy ước nhất quán mà hợp đồng mẫu yêu cầu. Tuy nhiên:
+In this example, the two actions **have the same value** because the sample contract requires consistency. Nevertheless:
 
-- HTTP header và SOAP Header là **hai vị trí khác nhau** trên dây.
-- Một client có thể vô tình chỉ gửi một trong hai.
-- Gateway có thể dùng HTTP action, còn backend kiểm tra WS-A action.
-- Một profile/binding có thể yêu cầu hai giá trị nhất quán. Không tự quyết định được phép khác nhau nếu chưa đọc metadata/policy liên quan.
-- Nếu thông điệp được chuyển sang một transport khác HTTP, `wsa:Action` có vai trò WS-A độc lập transport; HTTP `SOAPAction` không đi theo như một SOAP Header.
+- The HTTP header and SOAP Header are **two distinct wire locations**.
+- A client may accidentally send only one of the two.
+- A gateway may inspect the HTTP action while the backend checks the WS-A action.
+- A profile/binding may require both values to be consistent. Never decide they can differ without reading the relevant metadata/policy.
+- If the message moves to a non-HTTP transport, `wsa:Action` keeps its transport-independent WS-A role; HTTP `SOAPAction` does not travel along as a SOAP Header.
 
-**Nguyên tắc triển khai:** hãy xem hai action là **hai thuộc tính cần cấu hình và kiểm thử riêng**, rồi áp dụng ràng buộc tương thích theo contract. Đừng giả định framework tự suy ra trường này từ trường kia.
+**Implementation principle:** treat the two actions as **two properties configured and tested separately**, then enforce compatibility constraints per contract. Never assume the framework derives one from the other automatically.
 
-## 6. SOAP 1.2: không dùng HTTP `SOAPAction` theo cùng cách SOAP 1.1
+## 6. SOAP 1.2: Does Not Use HTTP `SOAPAction` in the Same Way as SOAP 1.1
 
-SOAP 1.2 có:
+SOAP 1.2 uses:
 
 - SOAP Envelope namespace: `http://www.w3.org/2003/05/soap-envelope`.
 - HTTP media type: `application/soap+xml`.
-- Một **tham số `action`** trong media type có thể được dùng theo binding/policy.
+- An **`action` parameter** on the media type, used according to binding/policy.
 
-Ví dụ:
+Example:
 
 ```http
 POST /soap/orders HTTP/1.1
@@ -266,7 +266,7 @@ Host: erp.example.org
 Content-Type: application/soap+xml; charset=utf-8; action="urn:example:orders:v1:GetOrderRequest"
 ```
 
-Trong body vẫn có thể có WS-A Header:
+The message can still carry WS-A Headers:
 
 ```xml
 <soap12:Envelope
@@ -285,35 +285,35 @@ Trong body vẫn có thể có WS-A Header:
 </soap12:Envelope>
 ```
 
-So sánh chính xác:
+Exact comparison:
 
-| Yếu tố | SOAP 1.1 over HTTP | SOAP 1.2 over HTTP |
+| Aspect | SOAP 1.1 over HTTP | SOAP 1.2 over HTTP |
 |---|---|---|
 | Envelope namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
-| Media type thường gặp | `text/xml` | `application/soap+xml` |
-| Transport action | HTTP `SOAPAction` header | Tham số `action` của `application/soap+xml` nếu binding sử dụng |
-| `wsa:Action` | SOAP Header khi WS-A được dùng | SOAP Header khi WS-A được dùng |
+| Typical media type | `text/xml` | `application/soap+xml` |
+| Transport action | HTTP `SOAPAction` header | `action` parameter of `application/soap+xml` if used by binding |
+| `wsa:Action` | SOAP Header when WS-A is used | SOAP Header when WS-A is used |
 | SOAP Fault | `faultcode`, `faultstring`, `detail` | `Code`, `Reason`, `Detail` |
-| WS-A reply/relates-to | Theo WS-A policy | Theo WS-A policy |
+| WS-A reply/relates-to | Per WS-A policy | Per WS-A policy |
 
-**Không nên hardcode HTTP `SOAPAction` cho một SOAP 1.2 client chỉ vì đã thấy nó trên hệ thống SOAP 1.1.** Việc Spring-WS message factory/callback biểu diễn action ở transport phải được kiểm chứng theo WSDL binding và phiên bản framework.
+**Do not hardcode an HTTP `SOAPAction` header on a SOAP 1.2 client just because you saw it in SOAP 1.1.** Verify how Spring-WS's message factory and callbacks emit transport actions against the WSDL binding and framework version.
 
-### 6.1. MTOM và Content-Type
+### 6.1. MTOM and Content-Type
 
-Khi dùng MTOM/XOP, outer HTTP media type có thể là `multipart/related`. Vì thế việc tìm trực tiếp chuỗi `application/soap+xml; action=...` trên outer HTTP Content-Type chưa đủ. Phải xem MIME root part, SOAP binding và action policy của đối tác.
+When using MTOM/XOP, the outer HTTP media type may be `multipart/related`. Therefore, searching for `application/soap+xml; action=...` directly on the outer HTTP `Content-Type` header is not sufficient. Inspect the MIME root part, SOAP binding, and partner action policy.
 
-`wsa:Action` vẫn là SOAP Header của message, không bị biến thành một HTTP MIME part chỉ vì payload chứa attachment.
+`wsa:Action` remains a SOAP Header in the message; it does not turn into an HTTP MIME part just because the payload includes attachments.
 
-## 7. WSDL công bố những thông tin nào?
+## 7. What Information Does the WSDL Publish?
 
-Trong SOAP contract-first, XSD thường mô tả **phần tử và kiểu dữ liệu**. WSDL mô tả **operation, input/output messages, binding, transport action và endpoint**. WS-Addressing metadata có thể cung cấp **message action** cho từng input/output/fault.
+In contract-first SOAP, XSD typically describes **elements and data types**. WSDL describes **operations, input/output messages, bindings, transport actions, and endpoints**. WS-Addressing metadata can supply **message actions** for each input, output, and fault.
 
-### 7.1. HTTP SOAPAction ở WSDL 1.1 binding
+### 7.1. HTTP SOAPAction in a WSDL 1.1 Binding
 
-Ví dụ trích từ WSDL:
+Excerpt from WSDL:
 
 ```xml
-<!-- Đoạn minh họa: namespaces được khai báo ở wsdl:definitions. -->
+<!-- Illustrative snippet: namespaces are declared on wsdl:definitions. -->
 <wsdl:binding name="OrdersSoap11Binding" type="tns:OrdersPortType">
   <soap:binding style="document"
                 transport="http://schemas.xmlsoap.org/soap/http"/>
@@ -330,14 +330,14 @@ Ví dụ trích từ WSDL:
 </wsdl:binding>
 ```
 
-Namespace tiền tố `soap` ở đây là **`http://schemas.xmlsoap.org/wsdl/soap/`** — không phải namespace SOAP Envelope. Giá trị `soapAction` quy định transport action ở binding operation.
+The `soap` prefix namespace here is **`http://schemas.xmlsoap.org/wsdl/soap/`** — not the SOAP Envelope namespace. The `soapAction` value defines the transport action on the binding operation.
 
-### 7.2. WS-Addressing Action metadata cho từng message
+### 7.2. WS-Addressing Action Metadata per Message
 
-Ví dụ khác trong cùng WSDL 1.1:
+Another excerpt from the same WSDL 1.1:
 
 ```xml
-<!-- Trích đoạn minh họa, không phải WSDL hoàn chỉnh. -->
+<!-- Illustrative excerpt, not a complete WSDL. -->
 <wsdl:portType name="OrdersPortType">
   <wsdl:operation name="GetOrder">
     <wsdl:input
@@ -350,43 +350,43 @@ Ví dụ khác trong cùng WSDL 1.1:
 </wsdl:portType>
 ```
 
-`wsam` trong ví dụ thuộc **`http://www.w3.org/2007/05/addressing/metadata`**. Một số tài liệu/công cụ khác sử dụng cách biểu diễn metadata hoặc namespace WS-Addressing WSDL extension của thế hệ trước; **không trộn các phiên bản tùy ý**.
+`wsam` in this example belongs to **`http://www.w3.org/2007/05/addressing/metadata`**. Some older documents/tools use earlier metadata representations or WS-Addressing WSDL extension namespaces; **do not mix versions arbitrarily**.
 
-Điểm mấu chốt:
+Key takeaway:
 
-- **Input** có WS-A action `...GetOrderRequest`.
-- **Output** có WS-A action **khác**: `...GetOrderResponse`.
-- SOAP 1.1 binding operation thường có một `soapAction` tương ứng request operation.
-- Không giả định output `wsa:Action` chính là HTTP `SOAPAction` của request.
+- **Input** has WS-A action `...GetOrderRequest`.
+- **Output** has a **different** WS-A action: `...GetOrderResponse`.
+- A SOAP 1.1 binding operation normally has one `soapAction` corresponding to the request operation.
+- Do not assume the output `wsa:Action` equals the request's HTTP `SOAPAction`.
 
-### 7.3. Tách rõ bốn giá trị
+### 7.3. Separating Four Values Clearly
 
-| Thuộc tính | Giá trị mẫu | Nằm ở đâu trong contract/on-wire? |
+| Property | Sample value | Where it lives in contract / on-wire |
 |---|---|---|
 | Operation name | `GetOrder` | `wsdl:operation/@name` |
-| Request payload QName | `{urn:example:orders:v1}GetOrderRequest` | XSD global element và SOAP Body |
+| Request payload QName | `{urn:example:orders:v1}GetOrderRequest` | XSD global element and SOAP Body |
 | HTTP SOAPAction request | `urn:example:orders:v1:GetOrderRequest` | `soap:operation/@soapAction`, HTTP request header |
-| WS-A request action | `urn:example:orders:v1:GetOrderRequest` | `wsam:Action` trên input, `wsa:Action` SOAP Header |
-| WS-A response action | `urn:example:orders:v1:GetOrderResponse` | `wsam:Action` trên output, `wsa:Action` response Header |
+| WS-A request action | `urn:example:orders:v1:GetOrderRequest` | `wsam:Action` on input, `wsa:Action` SOAP Header |
+| WS-A response action | `urn:example:orders:v1:GetOrderResponse` | `wsam:Action` on output, `wsa:Action` response Header |
 
-Ví dụ tình cờ dùng local names tương tự cho dễ học. **Không có quy tắc chung bắt buộc URI action phải được ghép bằng namespace + local name XSD**. Hãy đọc contract/policy đúng thay vì tự sinh action trong code.
+This example happens to use similar local names for clarity. **There is no universal rule requiring action URIs to be formed from XSD namespace + local name.** Always read the contract/policy rather than synthesizing action strings in code.
 
-### 7.4. WSDL và policy có thể yêu cầu WS-Addressing
+### 7.4. WSDL and Policy Can Mandate WS-Addressing
 
-Khi WSDL/WS-Policy công bố WS-Addressing support hoặc yêu cầu addressing, một SOAP client phải gửi các message addressing properties phù hợp. Chỉ đọc `soap:operation/@soapAction` có thể là **chưa đủ** để biết phía server đòi `wsa:Action` hay `wsa:MessageID`.
+When WSDL/WS-Policy advertises WS-Addressing support or requires addressing, a SOAP client must send the appropriate message addressing properties. Reading `soap:operation/@soapAction` alone can be **insufficient** to tell whether the server requires `wsa:Action` or `wsa:MessageID`.
 
-Cần kiểm tra:
+Check:
 
-1. WS-Addressing version và namespace được yêu cầu.
-2. WS-A Action cho input, output và fault.
-3. `ReplyTo`, `FaultTo`, `MessageID` có bắt buộc và được phép giá trị nào.
-4. SOAP 1.1/1.2 binding; HTTP action tương ứng.
-5. WS-Security policy: những Header nào phải được ký và timestamp/replay handling.
-6. Điều kiện về `mustUnderstand` và SOAP processing roles.
+1. Required WS-Addressing version and namespace.
+2. WS-A Action for input, output, and fault.
+3. Whether `ReplyTo`, `FaultTo`, and `MessageID` are mandatory and which values are allowed.
+4. SOAP 1.1/1.2 binding and corresponding HTTP action.
+5. WS-Security policy: which Headers must be signed plus timestamp/replay handling.
+6. Requirements for `mustUnderstand` and SOAP processing roles.
 
-## 8. WS-A 1.0 và WS-A phiên bản cũ: khác namespace là khác contract
+## 8. WS-A 1.0 vs. Legacy WS-A: Different Namespace Means Different Contract
 
-Những hệ thống SOAP cũ có thể dùng namespace WS-Addressing đời trước, ví dụ bản submission 2004:
+Older SOAP systems may use an earlier WS-Addressing namespace, such as the 2004 submission:
 
 ```text
 WS-Addressing 1.0:
@@ -396,7 +396,7 @@ WS-Addressing submission 2004/08:
   http://schemas.xmlsoap.org/ws/2004/08/addressing
 ```
 
-Chúng **không có cùng QName**:
+They **do not have the same QName**:
 
 ```xml
 <wsa:Action
@@ -405,7 +405,7 @@ Chúng **không có cùng QName**:
 </wsa:Action>
 ```
 
-khác với:
+differs from:
 
 ```xml
 <old:Action
@@ -414,13 +414,13 @@ khác với:
 </old:Action>
 ```
 
-Một server yêu cầu WS-A 1.0 không nhất thiết hiểu Header của bản 2004; nếu Header được đánh dấu `mustUnderstand`, lỗi có thể xuất hiện trước khi endpoint nghiệp vụ chạy.
+A server requiring WS-A 1.0 will not necessarily understand 2004 Headers; if a Header is marked `mustUnderstand`, an error can occur before the business endpoint ever runs.
 
-**Không sửa lỗi bằng cách đổi prefix `old` thành `wsa`** nếu namespace URI vẫn là bản cũ. Cần cấu hình addressing version thực sự theo stack Spring-WS/partner. Cũng đừng nhầm namespace WS-A SOAP headers với các namespace WS-A metadata trong WSDL.
+**Do not try to fix the error by renaming prefix `old` to `wsa`** if the namespace URI remains the old one. Configure the real addressing version matching the Spring-WS/partner stack. Also do not confuse WS-A SOAP header namespaces with WS-A metadata namespaces in WSDL.
 
-## 9. Response WS-Addressing: `Action` riêng và `RelatesTo`
+## 9. WS-Addressing Response: Separate `Action` and `RelatesTo`
 
-Trong trao đổi request–response đồng bộ, người gọi thường nhận response trên cùng HTTP exchange. Tuy vậy, WS-Addressing vẫn có khả năng mô tả **response message** độc lập:
+In a synchronous request–response exchange, the caller usually receives the response on the same HTTP exchange. Even so, WS-Addressing still models an independent **response message**:
 
 ```xml
 <soap:Envelope
@@ -444,48 +444,48 @@ Trong trao đổi request–response đồng bộ, người gọi thường nh�
 </soap:Envelope>
 ```
 
-Ở đây:
+Here:
 
-- Request `wsa:MessageID` là `urn:uuid:2f82...`.
-- Response `wsa:RelatesTo` tham chiếu **đúng ID của request**.
-- Response `wsa:Action` là action **của thông điệp trả lời**, không dùng lại action request nếu metadata đã chỉ định giá trị riêng.
-- XSD global element `GetOrderResponse` chỉ quyết định payload; không tự sinh WS-A headers.
+- Request `wsa:MessageID` was `urn:uuid:2f82...`.
+- Response `wsa:RelatesTo` references **that exact request ID**.
+- Response `wsa:Action` is the **reply message's** action, not reusing the request action when metadata defines a separate one.
+- The XSD global element `GetOrderResponse` governs only the payload; it does not generate WS-A headers automatically.
 
-### 9.1. `RelatesTo`, correlation ID và idempotency key
+### 9.1. `RelatesTo`, Correlation ID, and Idempotency Key
 
-| Định danh | Semantics | Thường do ai tạo? |
+| Identifier | Semantics | Who typically creates it? |
 |---|---|---|
-| `wsa:MessageID` | Định danh message WS-A | Sender hoặc WS-A infrastructure theo policy |
-| `wsa:RelatesTo` | Liên hệ response/fault với request message ID | Receiver tạo reply |
-| `correlationId` | Nhóm logs/traces liên hệ qua nhiều service | Client, gateway hoặc tracing system |
-| `clientRequestId` | Nhận diện **command nghiệp vụ** qua retry | Consumer/business contract |
-| `orderId` | Định danh entity nghiệp vụ | Hệ thống sở hữu đơn hàng |
+| `wsa:MessageID` | Identifies a WS-A message | Sender or WS-A infrastructure per policy |
+| `wsa:RelatesTo` | Links response/fault to request message ID | Receiver creating the reply |
+| `correlationId` | Groups related logs/traces across services | Client, gateway, or tracing system |
+| `clientRequestId` | Identifies a **business command** across retries | Consumer/business contract |
+| `orderId` | Business entity identifier | Order-owning system |
 
-Nếu một request timeout và client retry, WS-A `MessageID` của lần gửi lại thường phải là **ID mới cho message mới**, nhưng **idempotency key nghiệp vụ** có thể phải giữ nguyên để server không tạo đơn trùng. Đừng mặc định dùng `MessageID` làm idempotency key; phải có thỏa thuận rõ và chính sách replay/deduplication phù hợp.
+If a request times out and the client retries, the WS-A `MessageID` of the retry usually needs to be a **new ID for a new message**, whereas the **business idempotency key** may need to stay constant so the server does not create a duplicate order. Do not blindly use `MessageID` as an idempotency key; establish an explicit agreement and proper replay/deduplication policies.
 
-### 9.2. `ReplyTo` anonymous không biến client thành bất đồng bộ
+### 9.2. Anonymous `ReplyTo` Does Not Make a Client Asynchronous
 
-Với WS-A 1.0:
+In WS-A 1.0:
 
 ```text
 http://www.w3.org/2005/08/addressing/anonymous
 ```
 
-được dùng cho một endpoint reference cho phép trả lời qua kênh phù hợp, thường là cùng HTTP connection trong request–response truyền thống.
+is used for an endpoint reference allowing replies over the appropriate channel—typically the same HTTP connection in traditional request–response.
 
-Nếu `ReplyTo` trỏ tới một URL callback không anonymous, đó là một yêu cầu routing response **khác kiến trúc**. `WebServiceTemplate.marshalSendAndReceive(...)` là API đồng bộ; chỉ thêm `ReplyTo` callback URL **không tự tạo HTTP listener, correlation store hay background receiver** để nhận response sau.
+If `ReplyTo` points to a non-anonymous callback URL, that is an **architecturally different** response-routing requirement. `WebServiceTemplate.marshalSendAndReceive(...)` is a synchronous API; merely setting a callback URL in `ReplyTo` **does not create an HTTP listener, correlation store, or background receiver** to accept a later response.
 
-Một triển khai callback cần thêm endpoint nhận response, xác thực các message trả về, kiểm tra `RelatesTo`, xử lý timeout/replay, persistence và trạng thái giao dịch nghiệp vụ.
+A callback implementation also needs a response-receiving endpoint, incoming message authentication, `RelatesTo` verification, timeout/replay handling, persistence, and business transaction state tracking.
 
-## 10. Spring-WS client: `SoapActionCallback` dùng cho transport action
+## 10. Spring-WS Client: `SoapActionCallback` for Transport Action
 
-Spring-WS cung cấp:
+Spring-WS provides:
 
 ```java
 import org.springframework.ws.soap.client.core.SoapActionCallback;
 ```
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.orders.integration.soap;
@@ -511,42 +511,42 @@ public final class OrdersSoap11TransportClient {
 }
 ```
 
-Điều kiện để ví dụ chạy thật:
+Requirements for the example to run properly:
 
-- `template` phải có JAXB marshaller/unmarshaller, message factory và URI/sender đúng WSDL.
-- `jaxbRequest` phải là root JAXB element hoặc `JAXBElement<?>` phù hợp generated binding.
-- Với SOAP 1.1, callback thiết lập SOAP action để transport dùng theo SOAP binding.
-- Với SOAP 1.2, cách biểu diễn action trên HTTP khác; hãy kiểm thử Content-Type trên dây.
+- `template` must have a JAXB marshaller/unmarshaller, message factory, and URI/sender matching the WSDL.
+- `jaxbRequest` must be a root JAXB element or `JAXBElement<?>` matching the generated binding.
+- With SOAP 1.1, the callback sets the SOAP action for the transport per the SOAP binding.
+- With SOAP 1.2, HTTP action representation differs; verify `Content-Type` on the wire.
 
-**Quan trọng:** `SoapActionCallback` **không phải chứng nhận client đã triển khai WS-Addressing**. Nếu WSDL/policy yêu cầu `wsa:Action`, cần thêm phần xử lý WS-A tương ứng.
+**Important:** `SoapActionCallback` **does not mean the client implements WS-Addressing**. If the WSDL/policy requires `wsa:Action`, add the corresponding WS-A handling.
 
-### 10.1. Trường hợp chỉ cần SOAPAction
+### 10.1. When Only SOAPAction Is Required
 
-Một SOAP 1.1 endpoint **không bật WS-A** có thể chỉ cần:
+A SOAP 1.1 endpoint **without WS-A enabled** may require only:
 
 ```text
 HTTP SOAPAction: urn:example:orders:v1:GetOrderRequest
 SOAP Body:      {urn:example:orders:v1}GetOrderRequest
-SOAP Header:    Không cần wsa:Action nếu policy không yêu cầu WS-A
+SOAP Header:    No wsa:Action needed if policy does not require WS-A
 ```
 
-Không nên thêm `wsa:Action` và `mustUnderstand` vào một đối tác không hỗ trợ WS-A; điều đó có thể gây MustUnderstand Fault.
+Do not send `wsa:Action` and `mustUnderstand` to a partner that does not support WS-A; doing so can trigger a MustUnderstand Fault.
 
-### 10.2. Một callback là per-call configuration, không phải sửa WSDL
+### 10.2. A Callback Is Per-Call Configuration, Not a WSDL Edit
 
-`new SoapActionCallback(...)` chỉ thay cách chuẩn bị **một request message**. Nó không sửa WSDL server, không thay XSD, không thay QName payload và không tự kiểm tra WS-Security signature.
+`new SoapActionCallback(...)` only changes how **one request message** is prepared. It does not alter the server's WSDL, XSD, payload QName, or verify WS-Security signatures.
 
-Nếu action URI thay đổi giữa các operation, lấy giá trị đúng từ **contract operation**; không ghi một hằng action của `GetOrder` rồi dùng lại cho `CancelOrder`.
+If action URIs differ across operations, take the exact value from the **contract operation**; never hardcode `GetOrder`'s action constant and reuse it for `CancelOrder`.
 
-## 11. Spring-WS client: `ActionCallback` dùng cho WS-Addressing
+## 11. Spring-WS Client: `ActionCallback` for WS-Addressing
 
-Đối với WS-Addressing, Spring-WS có callback riêng:
+For WS-Addressing, Spring-WS provides a separate callback:
 
 ```java
 import org.springframework.ws.soap.addressing.client.ActionCallback;
 ```
 
-Ví dụ sử dụng trong một client đã cấu hình `WebServiceTemplate`:
+Example usage in a client with a configured `WebServiceTemplate`:
 
 ```java
 package com.example.orders.integration.soap;
@@ -573,25 +573,25 @@ public final class OrdersAddressingClient {
 }
 ```
 
-**Phân biệt:**
+**Distinction:**
 
-- `org.springframework.ws.soap.client.core.SoapActionCallback` xử lý **SOAP transport action** thông qua abstraction của Spring-WS.
-- `org.springframework.ws.soap.addressing.client.ActionCallback` xử lý **WS-Addressing message action** và các đặc tính addressing liên quan theo implementation/version.
+- `org.springframework.ws.soap.client.core.SoapActionCallback` handles the **SOAP transport action** through Spring-WS's abstraction.
+- `org.springframework.ws.soap.addressing.client.ActionCallback` handles the **WS-Addressing message action** and related addressing properties per implementation/version.
 
-Tên lớp đều chứa chữ *Action*, nhưng **package khác nhau và semantics khác nhau**. Đó là một trong những lỗi import phổ biến nhất khi dùng Spring-WS SOAP client.
+Both class names include *Action*, yet **their packages and semantics differ**. Confusing these imports is one of the most common mistakes with Spring-WS SOAP clients.
 
-### 11.1. Một bảng so sánh cách gọi
+### 11.1. Comparison Table of Call Approaches
 
-| Nhu cầu | API Spring-WS | Bạn phải kiểm tra trên dây |
+| Need | Spring-WS API | What you must verify on the wire |
 |---|---|---|
-| SOAP 1.1 có HTTP SOAPAction | `SoapActionCallback` | HTTP `SOAPAction` |
-| WS-Addressing có `wsa:Action` | `ActionCallback` thuộc `soap.addressing.client` | SOAP Header `wsa:Action` đúng namespace và giá trị |
-| SOAP 1.2 có action theo binding | Message factory SOAP 1.2 + action callback phù hợp | `Content-Type: application/soap+xml; action="..."` |
-| Đối tác yêu cầu WS-A và transport action cùng lúc | Cấu hình kết hợp theo API/version/policy | **Cả HTTP metadata lẫn SOAP Header**, không chỉ một bên |
+| SOAP 1.1 with HTTP SOAPAction | `SoapActionCallback` | HTTP `SOAPAction` |
+| WS-Addressing with `wsa:Action` | `ActionCallback` in `soap.addressing.client` | SOAP Header `wsa:Action` with right namespace and value |
+| SOAP 1.2 with binding action | SOAP 1.2 message factory + matching action callback | `Content-Type: application/soap+xml; action="..."` |
+| Partner requires both WS-A and transport action | Combined config per API/version/policy | **Both HTTP metadata and SOAP Header**, not just one side |
 
-### 11.2. Khi cần cả WS-A Action và transport action
+### 11.2. When Both WS-A Action and Transport Action Are Needed
 
-Có thể kết hợp các request callbacks nếu API/version hỗ trợ. Ví dụ khung:
+Request callbacks can be combined if supported by the API/version. Conceptual snippet:
 
 ```java
 import java.net.URI;
@@ -605,41 +605,41 @@ final URI addressingAction =
         URI.create("urn:example:orders:v1:GetOrderRequest");
 
 WebServiceMessageCallback combined = message -> {
-    // Tạo WS-Addressing SOAP headers theo callback WS-A.
+    // Populate WS-Addressing SOAP headers via the WS-A callback.
     new ActionCallback(addressingAction).doWithMessage(message);
 
-    // Thiết lập action của SOAP transport theo WSDL binding.
+    // Set the SOAP transport action per WSDL binding.
     new SoapActionCallback(soapAction).doWithMessage(message);
 };
 
 Object result = template.marshalSendAndReceive(request, combined);
 ```
 
-Đây là **đoạn minh họa trong method** có sẵn `template` và `request`, không phải một class Java độc lập. Giá trị action bằng nhau do **hợp đồng ví dụ** chọn như vậy, không vì hai loại header là cùng một thứ.
+This is an **illustrative snippet inside a method** that already has `template` and `request`, not a standalone Java class. The two action values match because the **example contract** chose them so, not because the two header types are identical.
 
-**Điểm cần xác minh trước khi dùng thực tế:** hành vi của `ActionCallback` đối với các thuộc tính WS-A bổ sung và SOAP transport action có thể chịu ảnh hưởng phiên bản Spring-WS, addressing version và message factory. Nếu callback WS-A cũng điều chỉnh transport action, **thứ tự callback sẽ có tác dụng**. Hãy kiểm tra API của bản dependency đã khóa và capture thông điệp HTTP thật, không chỉ tin đoạn code.
+**Point to verify before production use:** how `ActionCallback` behaves with extra WS-A properties and the SOAP transport action can vary by Spring-WS version, addressing version, and message factory. If the WS-A callback also adjusts the transport action, **callback ordering matters**. Check your pinned dependency's API and capture the real HTTP request instead of trusting code alone.
 
-### 11.3. `ActionCallback` không tự tạo mọi kiến trúc WS-A
+### 11.3. `ActionCallback` Does Not Build the Entire WS-A Architecture
 
-Một callback có thể giúp xây WS-Addressing headers, nhưng nó **không tự**:
+A callback helps populate WS-Addressing headers, but it **does not automatically**:
 
-- Công bố hoặc sửa WSDL `wsam:Action`.
-- Bảo đảm phía server hỗ trợ cùng WS-A namespace/version.
-- Mở một listener nhận callback bất đồng bộ khi `ReplyTo` là địa chỉ ngoài.
-- Xác thực WS-Security XML Signature hoặc trust của server certificate.
-- Cấp quyền nghiệp vụ hoặc chống tạo trùng đơn khi retry.
-- Chứng minh `wsa:Action` và HTTP action trên wire tuân chính sách nếu chưa test.
+- Publish or update WSDL `wsam:Action`.
+- Guarantee the server supports the same WS-A namespace/version.
+- Open an asynchronous callback listener when `ReplyTo` is an external address.
+- Verify WS-Security XML Signatures or server certificate trust.
+- Authorize business access or prevent duplicate orders on retry.
+- Prove `wsa:Action` and HTTP action on the wire comply with policy without testing.
 
-**Contract-first:** action URI và addressing policy xuất phát từ WSDL/WS-Policy đã thống nhất, không tự phát sinh từ một `ObjectFactory` JAXB.
+**Contract-first:** action URIs and addressing policies come from the agreed WSDL/WS-Policy, not from a JAXB `ObjectFactory`.
 
-## 12. Spring-WS server: WS-A Action mapping khác PayloadRoot mapping
+## 12. Spring-WS Server: WS-A Action Mapping vs. PayloadRoot Mapping
 
-Ở phía server, Spring-WS có thể chọn method endpoint theo nhiều cách. Hai ví dụ quan trọng là:
+On the server side, Spring-WS can select an endpoint method in multiple ways. Two important options are:
 
-1. **Payload root mapping:** dùng QName phần tử request trong SOAP Body, ví dụ annotation `@PayloadRoot`.
-2. **WS-Addressing action mapping:** dùng `wsa:Action` của message khi cấu hình mapping hỗ trợ WS-Addressing, có thể khai báo bằng annotation `@Action` trong stack tương ứng.
+1. **Payload root mapping:** uses the request element QName in the SOAP Body, e.g., `@PayloadRoot`.
+2. **WS-Addressing action mapping:** uses the message's `wsa:Action` when a WS-Addressing-aware mapping is configured, declarable via `@Action` in the corresponding stack.
 
-### 12.1. Endpoint dựa trên payload QName
+### 12.1. Endpoint Based on Payload QName
 
 ```java
 package com.example.orders.soap.endpoint;
@@ -673,11 +673,11 @@ public final class OrdersPayloadEndpoint {
 }
 ```
 
-`OrderQueryService` và `OrderContractMapper` là các interface/bean do dự án cung cấp. Bài chỉ minh họa **mapping bằng XML QName**, không phải implementation nghiệp vụ hoàn chỉnh.
+`OrderQueryService` and `OrderContractMapper` are project-supplied interfaces/beans. This snippet illustrates **mapping by XML QName**, not a complete business implementation.
 
-### 12.2. Endpoint dựa trên WS-Addressing Action
+### 12.2. Endpoint Based on WS-Addressing Action
 
-Ở stack Spring-WS có `@Action`/annotation action endpoint mapping:
+In a Spring-WS stack with `@Action`/annotation action endpoint mapping:
 
 ```java
 import org.springframework.ws.soap.addressing.server.annotation.Action;
@@ -706,13 +706,13 @@ public final class OrdersAddressingEndpoint {
 }
 ```
 
-Các kiểu `GetOrderRequest`/`GetOrderResponse` và mapper/service là giống ví dụ payload ở trên; cần import generated classes đúng package trong file Java thực.
+`GetOrderRequest`/`GetOrderResponse` and the mapper/service match the payload example above; import the generated classes from the right package in a real Java file.
 
-**Điểm cần kiểm tra khi triển khai:** annotation `@Action` cần một endpoint mapping hiểu WS-Addressing Action trong application context. `@EnableWs` và auto-configuration của từng Spring-WS/Boot version có thể quyết định mapping nào có mặt và thứ tự ưu tiên. **Không suy ra rằng gắn đồng thời `@PayloadRoot` và `@Action` sẽ tự buộc framework phải kiểm tra cả hai**. Hai kiểu endpoint mapping có thể là hai chiến lược chọn method riêng biệt.
+**Deployment verification point:** `@Action` requires an endpoint mapping in the application context that understands WS-Addressing Action. `@EnableWs` and Spring-WS/Boot auto-configuration determine which mappings are present and their precedence. **Do not assume placing both `@PayloadRoot` and `@Action` forces the framework to verify both.** The two endpoint mappings can act as two independent method-selection strategies.
 
-### 12.3. Nguy cơ khi server chấp nhận Action không nhất quán
+### 12.3. Risk When a Server Accepts Inconsistent Actions
 
-Giả sử SOAP Body có:
+Suppose the SOAP Body contains:
 
 ```xml
 <o:CancelOrderRequest xmlns:o="urn:example:orders:v1">
@@ -720,7 +720,7 @@ Giả sử SOAP Body có:
 </o:CancelOrderRequest>
 ```
 
-nhưng WS-A Header nói:
+while the WS-A Header says:
 
 ```xml
 <wsa:Action xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -728,18 +728,18 @@ nhưng WS-A Header nói:
 </wsa:Action>
 ```
 
-Nếu một mapping chọn endpoint theo `wsa:Action` trong khi JAXB payload lại là `CancelOrderRequest`, hệ thống có thể:
+If a mapping selects the endpoint by `wsa:Action` while the JAXB payload is `CancelOrderRequest`, the system might:
 
-- Không unmarshal được request do QName sai.
-- Gọi sai handler nếu tham số quá tổng quát.
-- Tạo lỗi routing khó quan sát ở gateway.
-- Nghiêm trọng hơn: vượt qua giả định authorization nếu layer bảo mật/route dựa trên action khác layer nghiệp vụ.
+- Fail to unmarshal the request due to QName mismatch.
+- Invoke the wrong handler if the parameter type is overly generic.
+- Cause hard-to-trace routing errors at the gateway.
+- Worse: bypass authorization assumptions if security/routing layers inspect a different action than the business layer.
 
-Hãy thiết kế **validation nhất quán giữa WS-A Action, Body QName và WSDL operation** theo policy, không để hai tầng độc lập tin hai mục tiêu khác nhau.
+Design **consistent validation across WS-A Action, Body QName, and WSDL operation** per policy rather than letting two independent layers believe different targets.
 
-## 13. Khi hai Action không khớp: các tầng có thể phản ứng khác nhau
+## 13. When Two Actions Mismatch: Layers React Differently
 
-Giả sử đối tác đòi:
+Suppose the partner expects:
 
 ```text
 HTTP SOAPAction: urn:example:orders:v1:GetOrderRequest
@@ -747,7 +747,7 @@ wsa:Action:      urn:example:orders:v1:GetOrderRequest
 Payload QName:   {urn:example:orders:v1}GetOrderRequest
 ```
 
-Nhưng client gửi:
+But the client sends:
 
 ```text
 HTTP SOAPAction: urn:example:orders:v1:CancelOrderRequest
@@ -755,101 +755,101 @@ wsa:Action:      urn:example:orders:v1:GetOrderRequest
 Payload QName:   {urn:example:orders:v1}GetOrderRequest
 ```
 
-Có thể xảy ra nhiều tình huống:
+Several outcomes are possible:
 
-| Thành phần | Có thể dựa vào | Rủi ro |
+| Component | May rely on | Risk |
 |---|---|---|
-| HTTP gateway/reverse proxy | HTTP `SOAPAction` | Route request vào nhánh CancelOrder |
-| WS-A-aware gateway | `wsa:Action` | Từ chối do action mismatch |
-| Spring-WS `PayloadRoot` mapping | QName payload | Chọn GetOrder dù gateway đã route khác |
-| Spring-WS WS-A action mapping | `wsa:Action` | Chọn handler GetOrder |
-| JAXB/schema validator | XML payload QName/type | Không phát hiện HTTP action sai nếu không có policy check |
-| WS-Security interceptor | Những node/headers được ký theo policy | Không tự biết HTTP SOAPAction có khớp metadata nghiệp vụ hay không |
+| HTTP gateway/reverse proxy | HTTP `SOAPAction` | Routes request to the CancelOrder branch |
+| WS-A-aware gateway | `wsa:Action` | Rejects due to action mismatch |
+| Spring-WS `PayloadRoot` mapping | Payload QName | Selects GetOrder even if gateway routed differently |
+| Spring-WS WS-A action mapping | `wsa:Action` | Selects GetOrder handler |
+| JAXB/schema validator | XML payload QName/type | Misses wrong HTTP action without a policy check |
+| WS-Security interceptor | Nodes/headers signed per policy | Does not automatically know if HTTP SOAPAction matches business metadata |
 
-**Không có một mô tả “lỗi chắc chắn” đúng cho mọi stack.** Kết quả phụ thuộc profile WS-A, WSDL, SOAP binding, endpoint mapping, version framework và gateway. Có hệ thống trả SOAP Fault, có hệ thống từ chối ở HTTP layer trước khi tạo SOAP message.
+**There is no single “guaranteed error” true across every stack.** Behavior depends on the WS-A profile, WSDL, SOAP binding, endpoint mapping, framework version, and gateway. Some systems return a SOAP Fault; others reject at the HTTP layer before constructing a SOAP message.
 
-### 13.1. Các quy tắc xác minh quan trọng
+### 13.1. Crucial Verification Rules
 
-- Nếu contract/profile quy định quan hệ giữa HTTP action và `wsa:Action`, validate rõ ràng.
-- Nếu metadata WSDL chỉ ra input WS-A Action, đối chiếu giá trị với `wsa:Action` inbound.
-- Nếu operation dựa trên QName, validate Body/XSD chứ không chỉ “action trông đúng”.
-- Nếu hệ thống dùng cả nhiều mapping, xác định thứ tự và tránh routing có hai cách diễn giải.
-- Khi proxy sửa rewrite path, kiểm tra lại `wsa:To` và chính sách endpoint reference.
-- Khi security policy yêu cầu ký WS-A headers, bảo đảm những Header đó thực sự được bảo vệ.
+- If the contract/profile defines a relationship between HTTP action and `wsa:Action`, validate it explicitly.
+- If WSDL metadata specifies an input WS-A Action, match inbound `wsa:Action` against it.
+- If operations are QName-based, validate Body/XSD rather than only checking that “the action looks right.”
+- If the system uses multiple mappings, define precedence and avoid ambiguous routing.
+- When a proxy rewrites paths, re-verify `wsa:To` and endpoint reference policies.
+- When security policies require signing WS-A headers, verify those Headers are actually protected.
 
-### 13.2. Không sửa mismatch bằng cách hardcode toàn bộ action bằng một URI
+### 13.2. Do Not Fix Mismatches by Hardcoding One URI for All Actions
 
-Một shortcut nguy hiểm:
+A dangerous shortcut:
 
 ```java
-// ANTI-PATTERN: mọi operation dùng chung một action.
+// ANTI-PATTERN: all operations share one action.
 private static final String ACTION = "urn:example:orders:v1:GetOrderRequest";
 ```
 
-Trong cùng client còn có `CreateOrder`/`CancelOrder`, cách làm trên khiến những operation khác gửi request metadata sai. Hãy định nghĩa action theo **từng input message** như WSDL và kiểm thử mỗi operation riêng.
+In a client that also calls `CreateOrder`/`CancelOrder`, this causes other operations to send wrong request metadata. Define actions **per input message** as specified in the WSDL and test each operation individually.
 
-## 14. WS-Security: Action và To không tự đáng tin vì nằm trong SOAP Header
+## 14. WS-Security: Action and To Are Not Trustworthy Just Because They Are in the SOAP Header
 
-Những thông tin routing như `wsa:Action` và `wsa:To` có thể ảnh hưởng tới việc chọn endpoint hoặc xử lý security policy. Vì vậy, chúng cần được đánh giá trong **mô hình tin cậy**.
+Routing values like `wsa:Action` and `wsa:To` can affect endpoint selection or security policy enforcement. Therefore, evaluate them within your **trust model**.
 
-### 14.1. HTTP action và WS-A Action khác nhau về vùng chữ ký
+### 14.1. HTTP Action and WS-A Action Differ in Signature Coverage
 
-WS-Security XML Signature bảo vệ **các node XML được tham chiếu bởi chữ ký**; HTTP `SOAPAction` ở ngoài SOAP Envelope nên **không trở thành một XML element được WS-Security ký chỉ vì SOAP Body có chữ ký**.
+WS-Security XML Signature protects **XML nodes referenced by the signature**; HTTP `SOAPAction` sits outside the SOAP Envelope, so **it does not become an XML element signed by WS-Security just because the SOAP Body is signed**.
 
-Nếu security policy yêu cầu integrity của `wsa:Action`/`wsa:To`, hãy cấu hình ký các SOAP headers thích hợp và kiểm tra chữ ký. Không tin `wsa:Action` chỉ vì:
+If security policy requires integrity of `wsa:Action`/`wsa:To`, configure signing for the appropriate SOAP headers and verify signatures. Never trust `wsa:Action` merely because:
 
-- Header có đúng prefix `wsa`.
-- Body được ký nhưng Header Action không nằm trong phạm vi chữ ký.
-- Có HTTPS nhưng proxy/gateway hoặc system giữa các hop áp dụng policy khác.
-- WS-A `MessageID` trông giống UUID hợp lệ.
+- The Header uses the `wsa` prefix.
+- The Body is signed, while the Action Header is outside the signature scope.
+- HTTPS is enabled, when intermediate proxies/gateways apply different policies across hops.
+- WS-A `MessageID` looks like a valid UUID.
 
-TLS bảo vệ kênh theo trust chain của mỗi connection. WS-Security bảo vệ thông điệp/những phần được ký theo policy. Hai lớp không thay thế authorization nghiệp vụ.
+TLS protects each connection's channel and trust chain. WS-Security protects the message/signed parts per policy. Neither replaces business authorization.
 
-### 14.2. Một request có Body được ký nhưng Action bị thay đổi
+### 14.2. A Request with a Signed Body but Tampered Action
 
-Tình huống:
+Scenario:
 
 ```text
 Signed body:   GetOrderRequest(orderId=ORD-1001)
-Unsigned wsa:Action:  CancelOrderRequest  <- có thể bị sửa
+Unsigned wsa:Action:  CancelOrderRequest  <- can be altered
 HTTP SOAPAction:       GetOrderRequest
 ```
 
-Nếu backend route bằng WS-A Action mà không đối chiếu Body/QName và phần được ký, có nguy cơ gọi nhầm operation hoặc ít nhất tạo lỗi xử lý. Cách phòng vệ:
+If the backend routes by WS-A Action without checking Body/QName and signed parts, it risks invoking the wrong handler or at least failing unpredictably. Defenses:
 
-1. Ký/verify các addressing headers cần bảo vệ theo WS-SecurityPolicy.
-2. Kiểm tra `wsa:Action`/`wsa:To`/Body QName nhất quán với hợp đồng.
-3. Không cho application business dựa trên một header chưa xác minh.
-4. Áp dụng authorization theo verified identity và resource, không theo action string tự khai.
-5. Test request bị thay `wsa:Action` sau khi ký phải bị từ chối nếu policy yêu cầu integrity.
+1. Sign/verify required addressing headers per WS-SecurityPolicy.
+2. Validate consistency across `wsa:Action`, `wsa:To`, and Body QName against the contract.
+3. Never let business logic rely on an unverified header.
+4. Authorize based on verified identity and resource, not a self-declared action string.
+5. Test that requests whose `wsa:Action` is altered after signing are rejected when policy requires integrity.
 
-### 14.3. Replay và timestamp
+### 14.3. Replay and Timestamps
 
-`wsa:MessageID` giúp định danh thông điệp nhưng **không tự bảo đảm chống replay**. Khi cần replay defense, kết hợp authentication, WS-Security timestamp, cache nonce/message IDs (theo thời gian policy), kiểm tra freshness và cơ chế idempotency cho command.
+`wsa:MessageID` helps identify a message, yet **does not automatically prevent replay**. When replay defense is needed, combine authentication, WS-Security timestamps, nonce/message-ID caches (bounded by policy window), freshness checks, and command idempotency.
 
-Ngay cả khi hai SOAP messages có cùng `MessageID`, quy tắc server xử lý duplicate phải được định nghĩa: đó có thể là lỗi addressing/security, nhưng **không tự đồng nghĩa** với việc thực hiện idempotency nghiệp vụ thành công.
+Even when two SOAP messages share the same `MessageID`, server duplicate handling must be explicitly defined: it may be an addressing/security error, which **does not automatically equal** successful business idempotency.
 
-### 14.4. Chứng chỉ và endpoint routing
+### 14.4. Certificates and Endpoint Routing
 
-Nếu kết nối HTTPS hoặc mTLS, client phải xác minh server certificate, hostname và chain tin cậy. Một `wsa:To` đúng không chứng minh HTTPS target đang được tin cậy; nó là một giá trị trong message, không thay SSL handshake.
+Over HTTPS or mTLS, the client must verify the server certificate, hostname, and trust chain. A matching `wsa:To` does not prove the HTTPS target is trusted; it is just a value inside the message, not a substitute for the TLS handshake.
 
-Ngược lại, TLS thành công chưa chứng minh SOAP Header Action và To có semantics đúng. **Transport trust và message-level trust** là hai phần được kiểm chứng riêng.
+Conversely, successful TLS does not prove SOAP Header Action and To have valid semantics. **Transport trust and message-level trust** must be verified independently.
 
-## 15. SOAP Fault khi WS-Addressing có vấn đề
+## 15. SOAP Faults When WS-Addressing Fails
 
-WS-Addressing/SOAP binding định nghĩa các dạng lỗi khi thông tin addressing thiếu hoặc sai. Một số tên thường gặp trong trao đổi WS-A:
+The WS-Addressing/SOAP binding defines fault conditions when addressing data is missing or invalid. Common names seen in WS-A exchanges include:
 
-- `MessageAddressingHeaderRequired`: thiếu addressing header bắt buộc trong điều kiện thích hợp.
-- `InvalidAddressingHeader`: addressing header không hợp lệ.
-- `ActionNotSupported`: receiver không hỗ trợ action được yêu cầu.
-- `ActionMismatch`: action ở các vị trí phải nhất quán theo binding/profile nhưng không khớp.
-- `DestinationUnreachable`: đích nhận không thể đến được theo semantics WS-A.
+- `MessageAddressingHeaderRequired`: a mandatory addressing header is missing where required.
+- `InvalidAddressingHeader`: an addressing header is invalid.
+- `ActionNotSupported`: the receiver does not support the requested action.
+- `ActionMismatch`: actions in places required to be consistent by binding/profile do not match.
+- `DestinationUnreachable`: the target destination cannot be reached per WS-A semantics.
 
-**Không có nghĩa mọi trường hợp đều trả đúng một fault code như nhau.** Tên, vị trí code/subcode, SOAP 1.1/1.2 envelope và fault detail phụ thuộc chuẩn WS-A được sử dụng, WSDL/WS-Policy và implementation thực tế.
+**This does not mean every case returns the exact same fault code.** Code/subcode names, placement, SOAP 1.1/1.2 envelope structure, and fault details depend on the WS-A version, WSDL/WS-Policy, and concrete implementation.
 
-### 15.1. SOAP 1.1 Fault và SOAP 1.2 Fault khác cấu trúc
+### 15.1. SOAP 1.1 Faults and SOAP 1.2 Faults Differ in Structure
 
-SOAP 1.1 có:
+SOAP 1.1 has:
 
 ```xml
 <soap:Fault xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
@@ -858,108 +858,108 @@ SOAP 1.1 có:
 </soap:Fault>
 ```
 
-Đây chỉ là **mẫu Fault minh họa**, không biểu diễn đủ mọi WS-A fault detail. SOAP 1.2 dùng `Code`, `Reason`, có thể có `Subcode` và `Detail`.
+This is only an **illustrative Fault sample**, not showing all WS-A fault details. SOAP 1.2 uses `Code`, `Reason`, and optionally `Subcode` and `Detail`.
 
-Nếu service công bố SOAP Fault detail theo schema, Spring-WS client phải parse fault đúng contract; không chỉ bắt `Exception` rồi đọc chuỗi `faultstring` làm mã lỗi nghiệp vụ.
+If a service publishes schema-typed SOAP Fault details, the Spring-WS client must parse faults per contract rather than merely catching `Exception` and inspecting `faultstring` text as a business error code.
 
-### 15.2. Response/Fault WS-A cũng có Action
+### 15.2. WS-A Responses and Faults Also Have Actions
 
-Với WS-Addressing:
+With WS-Addressing:
 
-- Normal response có `wsa:Action` được công bố cho **output message**.
-- Fault có thể dùng fault action từ metadata hợp đồng hoặc action mặc định chuẩn/policy.
-- `wsa:RelatesTo` có thể tham chiếu `MessageID` của request để tương quan.
+- A normal response carries the `wsa:Action` published for the **output message**.
+- A Fault may use a fault action from contract metadata or a standard/policy default action.
+- `wsa:RelatesTo` can reference the request's `MessageID` for correlation.
 
-Không dùng request action cho mọi normal response và Fault. Nếu client kiểm tra WS-A response action, một server trả payload JAXB đúng nhưng `wsa:Action` sai vẫn có thể bị coi không tương thích.
+Do not reuse the request action for every normal response and Fault. If a client validates WS-A response actions, a server returning a valid JAXB payload with the wrong `wsa:Action` will still be considered incompatible.
 
-### 15.3. HTTP 500 không tự cho biết là WS-A Fault
+### 15.3. HTTP 500 Alone Does Not Prove a WS-A Fault
 
-Một HTTP 500 có thể chứa:
+An HTTP 500 may contain:
 
-1. SOAP Fault do WS-Addressing thiếu/sai.
-2. SOAP Fault do business operation.
-3. HTTP error HTML/text từ proxy.
-4. Lỗi SOAP version hoặc security từ server.
+1. A SOAP Fault caused by missing/invalid WS-Addressing.
+2. A SOAP Fault from a business operation.
+3. An HTML/text HTTP error from a proxy.
+4. A SOAP version or security failure from the server.
 
-Quy trình debug phải đọc **HTTP status, Content-Type, SOAP Envelope, Fault code/subcode/detail và WS-A headers**. Không suy lỗi WS-A chỉ từ status code.
+Debugging must inspect **HTTP status, Content-Type, SOAP Envelope, Fault code/subcode/detail, and WS-A headers**. Never diagnose a WS-A error from HTTP status alone.
 
-## 16. Proxy/gateway: `wsa:To` và endpoint URL có thể khác nhau
+## 16. Proxies and Gateways: `wsa:To` and Endpoint URL May Differ
 
-Một hệ thống doanh nghiệp thường có:
+Enterprise setups commonly look like:
 
 ```text
 Public WSDL endpoint:
   https://api.partner.example/erp/orders
 
-Reverse proxy forward tới:
+Reverse proxy forwards to:
   http://erp-backend.internal/ws
 
-WS-A To mà client gửi:
+WS-A To sent by client:
   https://api.partner.example/erp/orders
 
 SOAPAction:
   urn:example:orders:v1:GetOrderRequest
 ```
 
-Ở đây `wsa:To` phản ánh **địa chỉ công khai của endpoint reference**, còn backend nhận HTTP request tại đường nội bộ. Nếu một validator ở backend so `wsa:To` bằng chuỗi với `http://erp-backend.internal/ws`, request hợp lệ từ client có thể bị từ chối.
+Here `wsa:To` reflects the **public endpoint reference address**, while the backend receives the HTTP request at an internal path. If a backend validator compares `wsa:To` strictly as a string against `http://erp-backend.internal/ws`, valid client requests may be rejected.
 
-### 16.1. Cần quyết định rõ trust boundary
+### 16.1. Define Clear Trust Boundaries
 
-- Public WSDL/WS-A EPR phải chỉ rõ địa chỉ mà client được phép dùng.
-- Reverse proxy phải giữ hoặc ánh xạ addressing metadata theo chính sách thống nhất; nếu rewrite `wsa:To`, phải xét tới XML Signature.
-- Không được sửa một SOAP Header đã được ký rồi kỳ vọng chữ ký vẫn đúng.
-- Không nhận endpoint URL tùy ý từ caller để mở kết nối server-side (rủi ro SSRF).
-- Xác thực identity đối tác ở TLS/WS-Security, không dựa trên việc `wsa:To` trỏ đúng hostname.
-- Audit request routing bằng operation, action, endpoint alias và correlation, không log secrets.
+- Public WSDL/WS-A EPRs must declare the exact address clients are permitted to use.
+- Reverse proxies must preserve or map addressing metadata under a consistent policy; if rewriting `wsa:To`, account for XML Signatures.
+- Never modify a signed SOAP Header and expect its signature to remain valid.
+- Never accept arbitrary endpoint URLs from callers to open server-side connections (SSRF risk).
+- Authenticate partner identity via TLS/WS-Security rather than trusting `wsa:To` pointing to a hostname.
+- Audit request routing by operation, action, endpoint alias, and correlation without logging secrets.
 
-### 16.2. Gateway sử dụng HTTP SOAPAction nhưng backend dùng WS-A Action
+### 16.2. Gateway Routes by HTTP SOAPAction While Backend Uses WS-A Action
 
-Một gateway SOAP 1.1 có thể route HTTP:
+A SOAP 1.1 gateway might route HTTP as:
 
 ```text
 SOAPAction = urn:example:orders:v1:CancelOrderRequest -> backend /cancel
 ```
 
-Sau đó backend đọc:
+Then the backend reads:
 
 ```text
 wsa:Action = urn:example:orders:v1:GetOrderRequest
 ```
 
-Nếu không có một chính sách kiểm tra tính nhất quán, hai lớp có thể xử lý request với những giả định khác nhau. Tốt nhất là **kiểm tra theo contract tại ingress** và xác định chính xác layer nào quyết định dispatch. Gateway không nên tự ý route theo action chưa được kiểm tra khi có tác vụ nhạy cảm.
+Without a consistency policy, two layers can process the request under conflicting assumptions. The safest approach is **contract validation at ingress** and clarity on which layer owns dispatch. A gateway should not blindly route sensitive operations on an unverified action.
 
-### 16.3. Tại sao “đổi SOAPAction để sửa routing” có thể nguy hiểm?
+### 16.3. Why “Changing SOAPAction to Fix Routing” Is Dangerous
 
-Khi một request định dạng `GetOrderRequest` bị từ chối, thay HTTP SOAPAction thành `CancelOrderRequest` chỉ vì gateway nhận URI đó không giải quyết XSD/WSDL mismatch. Nó tạo request có **operation metadata và XML semantics bất nhất**, dẫn đến lỗi hoặc rủi ro bảo mật.
+When a `GetOrderRequest` fails, changing HTTP `SOAPAction` to `CancelOrderRequest` just because a gateway accepts that URI does not fix the underlying XSD/WSDL mismatch. It produces a request with **contradictory operation metadata and XML semantics**, leading to bugs or security risks.
 
-Điểm sửa đúng là **đọc WSDL, xác định action URI của operation thật, bảo đảm payload QName đúng và kiểm tra WS-A policy**.
+The proper fix is to **read the WSDL, verify the real operation's action URI, ensure the payload QName is right, and check WS-A policy**.
 
-## 17. Kiểm thử: phải xem cả HTTP và SOAP Header, không chỉ Body
+## 17. Testing: Inspect Both HTTP and SOAP Headers, Not Just Body
 
-Một unit test chỉ assert JAXB `GetOrderRequest` được marshal đúng chưa chứng minh WS-A Action hoặc SOAPAction transport đúng.
+A unit test asserting only that JAXB marshals `GetOrderRequest` does not prove WS-A Action or transport `SOAPAction` is correct.
 
-### 17.1. Ma trận test tối thiểu
+### 17.1. Minimum Test Matrix
 
-| Kiểm thử | Điều cần quan sát |
+| Test | What to observe |
 |---|---|
-| SOAP 1.1 client chỉ cần HTTP action | `SOAPAction` HTTP header đúng WSDL, không thêm WS-A ngoài policy |
-| WS-A client | SOAP Header `wsa:Action` đúng namespace/version và URI |
-| Kết hợp SOAP 1.1 + WS-A | **Cả hai** xuất hiện đúng vị trí và khớp quy tắc binding |
-| SOAP 1.2 + WS-A | `application/soap+xml; action=...` nếu yêu cầu, và `wsa:Action` |
-| Payload QName | `{urn:example:orders:v1}GetOrderRequest` theo XSD |
-| Response | `wsa:Action` là output action, `RelatesTo` trỏ đúng request MessageID |
-| Fault | Fault action/detail đúng policy, code/subcode tương thích SOAP version |
-| Không gửi WS-A khi đối tác không hỗ trợ | Không tạo MustUnderstand Fault do Header tự thêm |
-| WS-A 2004/08 vs 2005/08 | Không chấp nhận nhầm namespace |
-| Mismatch HTTP action/WS-A action | Bị phát hiện theo chính sách, không route tùy ý |
-| Mismatch WS-A action/Body QName | Từ chối hoặc xử lý có kiểm tra đúng hợp đồng |
-| Header đã ký bị sửa | WS-Security signature verification thất bại |
-| HTTPS/mTLS | Server certificate/hostname/client identity đúng |
-| Proxy rewrite | `wsa:To` và routing được xử lý theo public endpoint policy |
+| SOAP 1.1 client needing only HTTP action | HTTP `SOAPAction` header matches WSDL; no unsolicited WS-A headers |
+| WS-A client | SOAP Header `wsa:Action` has right namespace/version and URI |
+| Combined SOAP 1.1 + WS-A | **Both** appear in their proper places and obey binding rules |
+| SOAP 1.2 + WS-A | `application/soap+xml; action=...` if required, plus `wsa:Action` |
+| Payload QName | `{urn:example:orders:v1}GetOrderRequest` per XSD |
+| Response | `wsa:Action` is output action; `RelatesTo` points to request MessageID |
+| Fault | Fault action/detail per policy; code/subcode compatible with SOAP version |
+| Omit WS-A when partner lacks support | No MustUnderstand Fault from unwanted headers |
+| WS-A 2004/08 vs. 2005/08 | Wrong namespace is not accepted by mistake |
+| HTTP action / WS-A action mismatch | Detected per policy, not routed arbitrarily |
+| WS-A action / Body QName mismatch | Rejected or handled with proper contract checks |
+| Signed header tampered | WS-Security signature verification fails |
+| HTTPS/mTLS | Server certificate/hostname/client identity verified |
+| Proxy rewrite | `wsa:To` and routing handled per public endpoint policy |
 
-### 17.2. `MockWebServiceServer`: tốt cho JAXB và client callback
+### 17.2. `MockWebServiceServer`: Useful for JAXB and Client Callbacks
 
-Với Spring-WS outbound client, có thể dùng `MockWebServiceServer` để kiểm tra request payload và response JAXB mà không gửi network thật:
+For an outbound Spring-WS client, `MockWebServiceServer` can verify request payloads and JAXB responses without real network traffic:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -970,7 +970,7 @@ import org.springframework.ws.client.core.WebServiceTemplate;
 import org.springframework.ws.test.client.MockWebServiceServer;
 import org.springframework.xml.transform.StringSource;
 
-// Đoạn nằm trong một JUnit test method có template JAXB đã cấu hình.
+// Snippet inside a JUnit test method with a configured JAXB template.
 MockWebServiceServer server =
         MockWebServiceServer.createServer(template);
 
@@ -995,19 +995,19 @@ Object result = template.marshalSendAndReceive(
 server.verify();
 ```
 
-Ở đây `request` phải là JAXB object được chuẩn bị ở fixture; import `SoapActionCallback` theo phần 10. Đoạn test này **chỉ xác minh payload**; nó không có assertion WS-A Header/HTTP action nếu chưa thêm matcher tương ứng.
+Here `request` must be a prepared JAXB fixture object; import `SoapActionCallback` as in Section 10. This test **verifies only the payload**; it adds no assertions for WS-A Headers or HTTP action unless matching matchers are added.
 
-Nếu phiên bản `spring-ws-test` hỗ trợ matcher như `soapAction(...)` hoặc matcher cho SOAP Header, có thể dùng chúng để kiểm tra request message. Nhưng không nhầm:
+If your `spring-ws-test` version provides matchers such as `soapAction(...)` or SOAP Header matchers, use them to verify the request message. Still, do not confuse them:
 
-- **Payload matcher** không chứng minh SOAP Header tồn tại.
-- **Message-level SOAPAction matcher** không nhất thiết chứng minh HTTP header trên dây được proxy truyền đúng.
-- **Mock server** không thực hiện network round-trip tới endpoint HTTP thật.
+- A **payload matcher** does not prove SOAP Headers exist.
+- A **message-level SOAPAction matcher** does not necessarily prove an HTTP proxy preserves the wire header.
+- A **mock server** performs no real network round-trip to an HTTP endpoint.
 
-Vì vậy, muốn kiểm tra đồng thời HTTP SOAPAction và WS-A Header **trên dây**, cần một test với local HTTP/HTTPS server.
+Therefore, to test both HTTP `SOAPAction` and WS-A Headers **on the wire**, run a test with a local HTTP/HTTPS server.
 
-### 17.3. HTTP integration test: ghi nhận header và body thật
+### 17.3. HTTP Integration Test: Capturing Real Headers and Body
 
-Ví dụ dưới đây sử dụng `com.sun.net.httpserver.HttpServer` của JDK để nhận một SOAP 1.1 request và ghi nhận transport metadata. Đây là khung **trích trong một JUnit test method**, nhằm kiểm tra integration path thay vì chỉ gọi client callback thủ công:
+The example below uses JDK's `com.sun.net.httpserver.HttpServer` to receive a SOAP 1.1 request and capture transport metadata. This is a skeleton **inside a JUnit test method**, exercising the integration path rather than manually invoking a client callback:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -1081,7 +1081,7 @@ try {
                     "urn:example:orders:v1:GetOrderRequest"),
             reply);
 
-    // Kiểm tra transport action của SOAP 1.1:
+    // Verify SOAP 1.1 transport action:
     org.junit.jupiter.api.Assertions.assertTrue(
             actionHeader.get().contains(
                     "urn:example:orders:v1:GetOrderRequest"));
@@ -1092,23 +1092,23 @@ try {
 }
 ```
 
-Test này dùng Java 17+ và API `sendSourceAndReceiveToResult` có overload URI/request Source/callback/Result trong các stack Spring-WS thông dụng. Các biến method là local; trong test thật cần dùng `@Test`, khai báo imports đầy đủ và kiểm tra overload trong phiên bản dependency của dự án. Nếu dùng Java module-path, module JDK `jdk.httpserver` có thể cần được thêm vào cấu hình test.
+This test uses Java 17+ and the `sendSourceAndReceiveToResult` overload taking URI, request `Source`, callback, and `Result` found in standard Spring-WS stacks. Variables are local to a method; in a real test add `@Test`, full imports, and verify the exact overload in your dependency version. If using the Java module-path, the JDK `jdk.httpserver` module may need to be added to test configuration.
 
-**Đây mới là bước đầu:** example trên chỉ gửi `SoapActionCallback` nên chưa kỳ vọng `wsa:Action`. Để kiểm tra **cả hai Action**:
+**This is only a starting point:** the example sends `SoapActionCallback`, so `wsa:Action` is not expected yet. To verify **both Actions**:
 
-1. Thay callback bằng cấu hình có `ActionCallback` WS-A và SOAP transport action theo policy như phần 11.
-2. Phân tích `envelope.get()` bằng XML parser **namespace-aware** được cấu hình an toàn.
-3. Assert SOAP Header có phần tử QName `{http://www.w3.org/2005/08/addressing}Action`.
-4. Assert text value của `wsa:Action` bằng expected URI.
-5. Assert HTTP header `SOAPAction`/SOAP 1.2 media-type action riêng theo binding.
-6. Kiểm tra cả `wsa:To` và `wsa:MessageID` nếu policy yêu cầu.
-7. Với response, trả WS-A metadata tương thích; kiểm tra `wsa:Action` output và `wsa:RelatesTo`.
+1. Replace the callback with a combined WS-A `ActionCallback` and SOAP transport action setup per policy as in Section 11.
+2. Parse `envelope.get()` with a securely configured **namespace-aware** XML parser.
+3. Assert the SOAP Header contains an element with QName `{http://www.w3.org/2005/08/addressing}Action`.
+4. Assert the text value of `wsa:Action` equals the expected URI.
+5. Assert the HTTP `SOAPAction` header / SOAP 1.2 media-type action separately per binding.
+6. Also check `wsa:To` and `wsa:MessageID` if required by policy.
+7. On the response, return compatible WS-A metadata and verify output `wsa:Action` and `wsa:RelatesTo`.
 
-**Không dùng so chuỗi XML thô làm kiểm thử chính cho QName.** Prefix `wsa` có thể được serialization đổi thành `ns3` mà QName vẫn giống nhau. Đồng thời, XML parser dùng trong test cũng phải chặn DTD/external entities để không tự tạo một điểm XXE mới.
+**Do not rely on raw XML string matching as the primary check for QNames.** A serializer can rename prefix `wsa` to `ns3` while preserving the exact same QName. Also configure your test XML parser to block DTDs/external entities so tests do not introduce an XXE vulnerability.
 
-### 17.4. Một mẫu test đối chiếu theo ba nguồn
+### 17.4. Three-Source Cross-Check Test Pattern
 
-Một bộ assertion tốt đối chiếu:
+A strong assertion suite checks across three sources:
 
 ```text
 Contract (WSDL/XSD):
@@ -1128,154 +1128,154 @@ Captured SOAP request:
   Body QName    = {urn:example:orders:v1}GetOrderRequest
 ```
 
-Nếu một trong ba lớp lệch, test phải báo chính xác **transport action, WS-A action hay payload QName** thay vì một thông báo chung “SOAP không đúng”.
+If any layer diverges, the test should report precisely whether **transport action, WS-A action, or payload QName** failed instead of a generic “invalid SOAP” error.
 
-## 18. Chẩn đoán sự cố: bảng lỗi và nguyên nhân
+## 18. Troubleshooting: Failure and Cause Reference
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra và sửa |
+| Symptom | Possible cause | Check and fix |
 |---|---|---|
-| HTTP gateway báo action không hợp lệ | HTTP `SOAPAction` sai/thiếu | WSDL `soap:operation/@soapAction` và captured HTTP |
-| Server báo thiếu `wsa:Action` | Chỉ dùng `SoapActionCallback` | Thêm WS-A `ActionCallback`, xác minh SOAP Header |
-| SOAPAction đã đúng nhưng `ActionNotSupported` | `wsa:Action` sai URI/version | Đọc WSDL input action, WS-A namespace, gateway policy |
-| `wsa:Action` đúng nhưng route nhầm ở proxy | Gateway route theo HTTP SOAPAction khác | So cả hai action, áp dụng consistency check |
-| QName payload đúng nhưng endpoint không gọi | Mapping dựa trên WS-A Action hoặc WSDL policy | Kiểm tra `@Action`/endpoint mapping thứ tự |
-| `@Action` không được dùng | Thiếu/mapping không hoạt động trong Spring context | Xem endpoint mapping configuration bản thực tế |
-| Header WS-A bị MustUnderstand Fault | Receiver không hiểu WS-A version/role | Đối chiếu WS-A version/policy, không tự thêm header |
-| SOAP 1.2 trả 415 | Sai SOAP version hoặc media type | Kiểm tra `SaajSoapMessageFactory`/`application/soap+xml` |
-| SOAP 1.2 có HTTP `SOAPAction` nhưng thiếu media type action | Dùng cách của SOAP 1.1 cho binding 1.2 | Kiểm tra Content-Type và API version |
-| Client không khớp response `wsa:Action` | Server dùng request action hoặc URI output sai | Đối chiếu WSDL output/fault action |
-| `RelatesTo` không đúng request | Dùng lại MessageID hoặc reply sai message | Kiểm tra ID và response correlation |
-| `wsa:To` không khớp backend URL | Reverse proxy/public address khác | Thống nhất public endpoint reference/route policy |
-| Chữ ký XML bị hỏng sau khi sửa Header | Thay node đã ký sau WS-Security signature | Ghi WS-A Header trước ký; verify đúng |
-| WS-A Action không được bảo vệ | Policy chỉ ký Body, không ký Action | Cấu hình chữ ký cho addressing headers cần thiết |
-| Client WS-A 2004 gửi tới server WS-A 1.0 | Sai namespace WS-A | Đổi addressing version thật, không chỉ prefix |
-| Retry tạo trùng nghiệp vụ | Nhầm MessageID với idempotency key | Dùng key nghiệp vụ ổn định, reconciliation |
-| Mock JAXB test pass nhưng production lỗi | Mock không kiểm tra HTTP/header/policy | Test HTTP/TLS thật và client interop |
+| HTTP gateway rejects invalid action | Wrong/missing HTTP `SOAPAction` | Check WSDL `soap:operation/@soapAction` and captured HTTP |
+| Server reports missing `wsa:Action` | Used only `SoapActionCallback` | Add WS-A `ActionCallback` and inspect SOAP Header |
+| `SOAPAction` matches, yet `ActionNotSupported` | Wrong `wsa:Action` URI/version | Check WSDL input action, WS-A namespace, gateway policy |
+| `wsa:Action` is right, yet proxy misroutes | Gateway routes by a different HTTP `SOAPAction` | Compare both actions; enforce consistency check |
+| Payload QName matches, yet endpoint not invoked | Mapping uses WS-A Action or WSDL policy | Check `@Action` and endpoint mapping precedence |
+| `@Action` is never triggered | Mapping missing/inactive in Spring context | Verify endpoint mapping config in actual version |
+| WS-A Header triggers `MustUnderstand` Fault | Receiver does not support WS-A version/role | Verify WS-A version/policy; do not send unsolicited headers |
+| SOAP 1.2 returns 415 | Wrong SOAP version or media type | Check `SaajSoapMessageFactory` / `application/soap+xml` |
+| SOAP 1.2 has HTTP `SOAPAction` without media-type action | Applying SOAP 1.1 pattern to 1.2 binding | Check `Content-Type` and API version |
+| Client rejects response `wsa:Action` | Server echoed request action or wrong output URI | Compare against WSDL output/fault action |
+| `RelatesTo` mismatches request | Reused MessageID or replied to wrong message | Check ID generation and response correlation |
+| `wsa:To` mismatches backend URL | Reverse proxy / public address difference | Align public endpoint reference / route policy |
+| XML Signature breaks after Header edit | Modified signed node post-WS-Security signing | Write WS-A Headers before signing; verify cleanly |
+| WS-A Action unprotected | Policy signs Body only, not Action | Configure signing for required addressing headers |
+| WS-A 2004 client hits WS-A 1.0 server | Wrong WS-A namespace | Switch actual addressing version, not just prefix |
+| Retry creates duplicate business action | Confusing MessageID with idempotency key | Use stable business key and reconciliation |
+| Mock JAXB tests pass, production fails | Mocks skip HTTP/headers/policy | Run real HTTP/TLS and client interop tests |
 
-### 18.1. Quy trình debug sáu bước
+### 18.1. Six-Step Debugging Workflow
 
-1. **Đọc WSDL**: operation, input/output WS-A action, SOAP binding action, request/response QName.
-2. **Đọc transport capture**: HTTP status, SOAPAction hoặc SOAP 1.2 Content-Type/action.
-3. **Đọc SOAP Envelope**: version và SOAP Header `wsa:Action`/`To`/`MessageID`.
-4. **Kiểm tra routing**: gateway dùng HTTP action, WS-A action hay QName? Có kiểm tra tính nhất quán?
-5. **Kiểm tra bảo mật**: WS-A Header có bị yêu cầu ký? Chữ ký có hợp lệ sau proxy transform?
-6. **Kiểm tra response/Fault**: output/fault action, RelatesTo và schema của payload/fault detail.
+1. **Read the WSDL**: operation, input/output WS-A actions, SOAP binding action, request/response QNames.
+2. **Inspect transport capture**: HTTP status, `SOAPAction` or SOAP 1.2 `Content-Type`/action.
+3. **Inspect SOAP Envelope**: version and SOAP Headers `wsa:Action`/`To`/`MessageID`.
+4. **Check routing**: does the gateway route by HTTP action, WS-A action, or QName? Is consistency checked?
+5. **Check security**: are WS-A Headers required to be signed? Are signatures valid after proxy transforms?
+6. **Check response/Fault**: output/fault actions, `RelatesTo`, and payload/fault-detail schemas.
 
-Đừng bắt đầu bằng cách “thử các chuỗi SOAPAction ngẫu nhiên” vì mỗi lần sửa có thể route request vào một operation khác. Làm việc từ contract và dữ liệu capture đáng tin cậy.
+Do not start by “trying random `SOAPAction` strings” because each guess might route into another operation. Work from the contract and reliable wire captures.
 
-## 19. Vận hành: log, metrics, concurrency và dữ liệu nhạy cảm
+## 19. Operations: Logging, Metrics, Concurrency, and Sensitive Data
 
-Một hệ thống tích hợp doanh nghiệp nên quan sát từng action mà không lưu toàn bộ message:
+An enterprise integration system should observe every action without storing full raw messages:
 
-| Metadata nên quan sát | Cách ghi an toàn |
+| Observable metadata | Safe recording approach |
 |---|---|
-| Operation alias | `orders.get` / `orders.cancel` do hệ thống định nghĩa |
+| Operation alias | System-defined `orders.get` / `orders.cancel` |
 | SOAP version | `1.1` / `1.2` |
-| Transport action | Giá trị đã được sanitize/allowlist hoặc alias |
-| WS-A action | Giá trị URI hợp đồng đã biết hoặc alias |
-| WS-A MessageID/RelatesTo | ID hợp lệ, giới hạn độ dài, không làm khóa bảo mật |
-| Endpoint alias | `erp-primary` thay vì ghi hostname nhạy cảm nếu policy hạn chế |
+| Transport action | Sanitized/allowlisted value or alias |
+| WS-A action | Known contractual URI or alias |
+| WS-A MessageID/RelatesTo | Validated, length-bounded ID, never used as a security key |
+| Endpoint alias | `erp-primary` instead of sensitive internal hostnames when restricted |
 | Status/Fault | Transport 4xx/5xx, SOAP Fault category |
-| Latency | p50/p95/p99 cho SOAP client/endpoints |
-| WS-Security result | Verified/rejected và lý do an toàn không lộ token |
+| Latency | p50/p95/p99 for SOAP clients/endpoints |
+| WS-Security result | Verified/rejected and safe reason without leaking tokens |
 
-Tránh ghi:
+Avoid logging:
 
-- Raw SOAP Header chứa `wsse:UsernameToken`, password, bearer token.
-- Private key, nội dung keystore hoặc chứng chỉ khách hàng có dữ liệu nhạy cảm.
-- Toàn bộ payload chứa PII, thông tin đơn hàng hoặc dữ liệu tài chính.
-- Giá trị HTTP Authorization và các header có secrets.
+- Raw SOAP Headers containing `wsse:UsernameToken`, passwords, or bearer tokens.
+- Private keys, keystore contents, or sensitive client certificates.
+- Full payloads containing PII, order details, or financial data.
+- HTTP `Authorization` values and headers holding secrets.
 
-### 19.1. Không lưu “current action” vào singleton bean
+### 19.1. Do Not Store “Current Action” in a Singleton Bean
 
-Ví dụ sai:
+Bad example:
 
 ```java
 @Component
 class UnsafeActionContext {
-    private String currentAction; // SAI: request-specific mutable state
+    private String currentAction; // WRONG: request-specific mutable state
 }
 ```
 
-Một Spring-WS client/endpoint có thể xử lý nhiều request đồng thời. Nếu singleton giữ `currentAction`, request `GetOrder` và `CancelOrder` có thể ghi đè nhau. Dùng:
+A Spring-WS client/endpoint can handle concurrent requests. If a singleton holds `currentAction`, `GetOrder` and `CancelOrder` requests can overwrite each other. Use:
 
-- Action URI được chọn từ contract của **mỗi operation**.
-- Callback mới theo mỗi invocation.
-- Metadata như `MessageContext` property nếu cần qua nhiều interceptor.
-- Immutable command/request context truyền tường minh.
+- Action URIs selected from each **operation's** contract.
+- A fresh callback per invocation.
+- `MessageContext` properties if metadata must cross multiple interceptors.
+- Explicitly passed immutable command/request contexts.
 
-Tương tự, không thay `setDefaultUri`/`setInterceptors` của một `WebServiceTemplate` dùng chung trong mỗi request để chuyển đối tác hay operation. Cấu hình ổn định rồi dùng overload per-call an toàn theo API hoặc client riêng.
+Similarly, never mutate `setDefaultUri`/`setInterceptors` on a shared `WebServiceTemplate` per request to switch partners or operations. Keep configuration stable and use safe per-call overloads or dedicated clients.
 
-### 19.2. Action không phải quyền truy cập
+### 19.2. Action Is Not Authorization
 
-Một request có:
+A request carrying:
 
 ```text
 wsa:Action = urn:example:orders:v1:CancelOrderRequest
 ```
 
-không chứng minh người gửi có quyền hủy đơn. Server vẫn phải:
+does not prove the sender is authorized to cancel the order. The server must still:
 
-1. Xác thực caller qua TLS/mTLS hoặc WS-Security theo policy.
-2. Kiểm tra integrity của message và addressing headers khi cần.
-3. Ánh xạ caller thành partner/tenant identity đáng tin.
-4. Kiểm tra quyền trên `orderId` và trạng thái domain.
-5. Áp dụng idempotency, transaction, audit và business validation.
+1. Authenticate the caller via TLS/mTLS or WS-Security per policy.
+2. Verify message and addressing-header integrity where required.
+3. Map the caller to a trusted partner/tenant identity.
+4. Check authorization on `orderId` and domain state.
+5. Enforce idempotency, transactions, auditing, and business validation.
 
-**Routing metadata không phải authentication/authorization metadata.** Đây là khác biệt quan trọng với những operation nhạy cảm như thanh toán hoặc thay đổi trạng thái đơn hàng.
+**Routing metadata is not authentication/authorization metadata.** This distinction is vital for sensitive operations like payments or order state changes.
 
-## 20. Sơ đồ quyết định: khi nào cần gửi giá trị nào?
+## 20. Decision Flow: What Needs to Be Sent When?
 
 ```mermaid
 flowchart TD
-    A["Nhận WSDL/XSD/policy của SOAP service"] --> B{"SOAP binding version?"}
-    B -->|SOAP 1.1| C["Xác định HTTP soapAction từ WSDL binding"]
-    B -->|SOAP 1.2| D["Xác định application/soap+xml action theo binding"]
-    C --> E{"WS-Addressing có được yêu cầu?"}
+    A["Inspect SOAP service WSDL/XSD/policy"] --> B{"SOAP binding version?"}
+    B -->|SOAP 1.1| C["Identify HTTP soapAction from WSDL binding"]
+    B -->|SOAP 1.2| D["Identify application/soap+xml action per binding"]
+    C --> E{"Is WS-Addressing required?"}
     D --> E
-    E -->|Không| F["Cấu hình transport action phù hợp, JAXB payload đúng XSD"]
-    E -->|Có| G["Xác định WS-A version + input/output/fault Action"]
-    G --> H["Thêm wsa:Action, To, MessageID và ReplyTo theo policy"]
-    H --> I["Kiểm tra quy tắc nhất quán với transport action"]
-    I --> J["Cấu hình security header signing/verification"]
-    J --> K["Kiểm thử HTTP + SOAP Header + Body + response/Fault"]
+    E -->|No| F["Configure matching transport action, XSD-valid JAXB payload"]
+    E -->|Yes| G["Determine WS-A version + input/output/fault Actions"]
+    G --> H["Add wsa:Action, To, MessageID, and ReplyTo per policy"]
+    H --> I["Check consistency rules with transport action"]
+    I --> J["Configure security header signing/verification"]
+    J --> K["Test HTTP + SOAP Header + Body + response/Fault"]
     F --> K
 ```
 
-Một quy trình ngắn để triển khai:
+A concise implementation workflow:
 
-1. **Đọc XSD/WSDL**: lấy request QName, SOAP binding, input/output action, Fault metadata.
-2. **Chốt WS-A version**: 2005/08, legacy submission hay extension khác; tuyệt đối không đoán prefix.
-3. **Cấu hình client**: `WebServiceTemplate` + JAXB + message factory + HTTP sender + URI.
-4. **Thiết lập transport action**: SOAP 1.1 `SOAPAction` hoặc SOAP 1.2 media-type action khi binding yêu cầu.
-5. **Thiết lập WS-A**: `ActionCallback` và addressing metadata phù hợp; khi cần cả hai, phối hợp theo version/policy.
-6. **Xác minh request–response**: input/output actions khác nhau, `MessageID`/`RelatesTo` đúng.
-7. **Cấu hình security**: TLS/mTLS và chữ ký WS-Security cho các SOAP headers được yêu cầu.
-8. **Kiểm tra routing và lỗi**: MustUnderstand, ActionNotSupported, ActionMismatch, HTTP 415 và SOAP Fault.
-9. **Chạy contract tests/interop**: mock SOAP, local HTTP capture và client/server độc lập khác công nghệ.
-10. **Giám sát và thay đổi có kiểm soát**: URI/action theo từng contract version, không mutate shared runtime state.
+1. **Read XSD/WSDL**: obtain request QName, SOAP binding, input/output actions, and Fault metadata.
+2. **Confirm WS-A version**: 2005/08, legacy submission, or another extension; never guess from prefixes.
+3. **Configure client**: `WebServiceTemplate` + JAXB + message factory + HTTP sender + URI.
+4. **Set transport action**: SOAP 1.1 `SOAPAction` or SOAP 1.2 media-type action when required by binding.
+5. **Set WS-A**: `ActionCallback` and matching addressing metadata; when both are needed, coordinate per version/policy.
+6. **Verify request–response**: distinct input/output actions, valid `MessageID`/`RelatesTo`.
+7. **Configure security**: TLS/mTLS and WS-Security signatures for required SOAP headers.
+8. **Test routing and faults**: `MustUnderstand`, `ActionNotSupported`, `ActionMismatch`, HTTP 415, and SOAP Faults.
+9. **Run contract/interop tests**: SOAP mocks, local HTTP capture, and independent cross-stack clients/servers.
+10. **Monitor and evolve safely**: versioned URIs/actions per contract, with no mutable shared runtime state.
 
-### Checklist trước khi đưa vào production
+### Production Readiness Checklist
 
-- [ ] Đã biết SOAP 1.1 hay SOAP 1.2 theo WSDL binding.
-- [ ] HTTP `SOAPAction` hoặc `Content-Type` action đúng transport binding.
-- [ ] `wsa:Action` được đặt trong SOAP Header **chỉ khi policy yêu cầu/cho phép WS-A**.
-- [ ] WS-A namespace/version đúng, không nhầm prefix và namespace.
-- [ ] Input, output và Fault action được xác định **riêng**.
-- [ ] Payload QName đúng XSD, được validate theo contract.
-- [ ] `wsa:To` phù hợp public endpoint reference và proxy/gateway policy.
-- [ ] `MessageID`/`RelatesTo` xử lý theo WS-A interaction pattern.
-- [ ] `mustUnderstand`/role/actor phù hợp SOAP version và recipient.
-- [ ] WS-Security ký/verify headers cần bảo vệ, TLS/mTLS xác thực peer.
-- [ ] Hệ thống phát hiện/giải thích action mismatch theo policy, không route mơ hồ.
-- [ ] Application thực thi authorization/idempotency độc lập action string.
-- [ ] Test HTTP wire, WS-A Header, response/Fault, timeout và concurrency đều đạt.
+- [ ] Confirmed SOAP 1.1 or SOAP 1.2 from WSDL binding.
+- [ ] HTTP `SOAPAction` or `Content-Type` action matches transport binding.
+- [ ] `wsa:Action` is included in the SOAP Header **only when policy requires/permits WS-A**.
+- [ ] WS-A namespace/version is accurate, without confusing prefixes and namespaces.
+- [ ] Input, output, and Fault actions are defined **separately**.
+- [ ] Payload QName matches XSD and is validated per contract.
+- [ ] `wsa:To` aligns with public endpoint references and proxy/gateway policy.
+- [ ] `MessageID`/`RelatesTo` follow the WS-A interaction pattern.
+- [ ] `mustUnderstand`/role/actor match SOAP version and recipient.
+- [ ] WS-Security signs/verifies protected headers; TLS/mTLS authenticates peers.
+- [ ] Action mismatches are detected and reported per policy rather than routed ambiguously.
+- [ ] Application enforces authorization/idempotency independently of the action string.
+- [ ] HTTP wire, WS-A Header, response/Fault, timeout, and concurrency tests all pass.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài tập 1 — Chỉ ra đúng vị trí của ba loại action
+### Exercise 1 — Pinpointing the Three Action Types
 
-Cho request SOAP 1.1 có:
+Given a SOAP 1.1 request with:
 
 ```text
 HTTP SOAPAction: "urn:example:orders:v1:GetOrderRequest"
@@ -1283,38 +1283,38 @@ SOAP Header wsa:Action: urn:example:orders:v1:GetOrderRequest
 SOAP Body root: {urn:example:orders:v1}GetOrderRequest
 ```
 
-Trả lời:
+Answer:
 
-1. Dòng nào thuộc HTTP transport?
-2. Dòng nào thuộc SOAP Header WS-Addressing?
-3. Dòng nào thuộc schema nghiệp vụ?
-4. Tại sao `SoapActionCallback` không đủ để chứng minh có WS-A?
-5. Nếu server chỉ dùng `@PayloadRoot`, liệu HTTP action có tự quyết định endpoint method không?
+1. Which line belongs to HTTP transport?
+2. Which line belongs to the WS-Addressing SOAP Header?
+3. Which line belongs to the business schema?
+4. Why is `SoapActionCallback` insufficient to prove WS-A compliance?
+5. If the server uses only `@PayloadRoot`, does the HTTP action determine the endpoint method on its own?
 
-### Bài tập 2 — Viết client Spring-WS theo hai policy
+### Exercise 2 — Writing a Spring-WS Client Under Two Policies
 
-Thiết kế một `WebServiceTemplate` dùng JAXB và SOAP 1.1:
+Design a `WebServiceTemplate` using JAXB and SOAP 1.1:
 
-- **Policy A:** đối tác chỉ cần HTTP `SOAPAction`; dùng `SoapActionCallback`.
-- **Policy B:** đối tác cần WS-Addressing Action/To/MessageID và HTTP `SOAPAction` nhất quán; dùng `ActionCallback` và cấu hình kết hợp phù hợp.
+- **Policy A:** partner requires only HTTP `SOAPAction`; use `SoapActionCallback`.
+- **Policy B:** partner requires consistent WS-Addressing Action/To/MessageID and HTTP `SOAPAction`; use `ActionCallback` with a matching combined configuration.
 
-Đối chiếu captured HTTP request/Soap Header, không chỉ xem code. Thử bỏ riêng HTTP action rồi bỏ riêng WS-A Action; mô tả kết quả kỳ vọng theo từng policy.
+Inspect captured HTTP requests/SOAP Headers rather than just code. Remove the HTTP action alone, then remove the WS-A Action alone; describe expected outcomes under each policy.
 
-### Bài tập 3 — SOAP 1.2 và media-type action
+### Exercise 3 — SOAP 1.2 and Media-Type Action
 
-Giả sử cùng operation được công bố bằng SOAP 1.2:
+Suppose the same operation is published using SOAP 1.2:
 
-1. Đổi message factory sang SOAP 1.2 theo WSDL.
-2. Kiểm tra Envelope namespace.
-3. Kiểm tra `application/soap+xml` và tham số `action` nếu binding dùng.
-4. Nếu WS-A có mặt, kiểm tra `wsa:Action` vẫn ở SOAP Header.
-5. Kiểm tra Fault chuyển sang cấu trúc SOAP 1.2.
+1. Switch the message factory to SOAP 1.2 per WSDL.
+2. Verify the Envelope namespace.
+3. Verify `application/soap+xml` and its `action` parameter if used by the binding.
+4. If WS-A is present, verify `wsa:Action` remains in the SOAP Header.
+5. Verify Faults switch to SOAP 1.2 structure.
 
-Giải thích vì sao **không được** coi HTTP `SOAPAction` của SOAP 1.1 và media-type `action` của SOAP 1.2 là cùng một header.
+Explain why SOAP 1.1's HTTP `SOAPAction` and SOAP 1.2's media-type `action` **must not** be treated as the same header.
 
-### Bài tập 4 — Response correlation và retry
+### Exercise 4 — Response Correlation and Retry
 
-Client gửi request:
+A client sends a request:
 
 ```text
 wsa:MessageID = urn:uuid:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
@@ -1322,28 +1322,28 @@ wsa:Action    = urn:example:orders:v1:CreateOrderRequest
 clientRequestId = CREATE-2026-001
 ```
 
-Server đã xử lý thành công nhưng response bị timeout. Client gửi retry:
+The server processes it successfully, but the response times out. The client sends a retry:
 
 ```text
 wsa:MessageID = urn:uuid:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
 clientRequestId = CREATE-2026-001
 ```
 
-Hãy giải thích vì sao `MessageID` mới có thể đúng cho message mới, trong khi `clientRequestId` phải giữ nguyên để đảm bảo idempotency nếu contract quy định. Thiết kế response có `RelatesTo` tương ứng với request thực mà server trả lời.
+Explain why a new `MessageID` is appropriate for the new message while `clientRequestId` must remain unchanged to preserve idempotency if specified by contract. Design a response carrying `RelatesTo` matching the specific request the server answers.
 
-### Bài tập 5 — Mismatch giữa gateway và backend
+### Exercise 5 — Mismatch Between Gateway and Backend
 
-Một HTTP gateway route theo `SOAPAction=CancelOrderRequest`, nhưng backend Spring-WS đọc `wsa:Action=GetOrderRequest` và SOAP Body có `GetOrderRequest`. Hãy:
+An HTTP gateway routes on `SOAPAction=CancelOrderRequest`, while the Spring-WS backend reads `wsa:Action=GetOrderRequest` and the SOAP Body contains `GetOrderRequest`. Do the following:
 
-1. Vẽ đường đi qua gateway, SOAP endpoint mapping và application service.
-2. Chỉ ra mọi vị trí có thể phát hiện mismatch.
-3. Đề xuất policy từ chối request trước business side effect.
-4. Xác định WS-Security phải ký những headers nào theo threat model.
-5. Viết negative test không chỉ assert HTTP status mà kiểm tra routing và SOAP Fault an toàn.
+1. Trace the path across the gateway, SOAP endpoint mapping, and application service.
+2. Identify every place where the mismatch can be detected.
+3. Propose a policy to reject the request before any business side effect.
+4. Identify which headers WS-Security must sign under your threat model.
+5. Write a negative test that asserts not only HTTP status, but also routing and a safe SOAP Fault.
 
-### Bài tập 6 — WSDL input/output action và Fault
+### Exercise 6 — WSDL Input/Output Action and Fault
 
-Tạo WSDL 1.1 minh họa có:
+Create an illustrative WSDL 1.1 containing:
 
 ```text
 Operation: GetOrder
@@ -1353,36 +1353,36 @@ wsam:Action output: urn:example:orders:v1:GetOrderResponse
 wsam:Action fault:  urn:example:orders:v1:GetOrderFault
 ```
 
-Sau đó kiểm tra ba thông điệp request, response và fault có WS-A headers tương ứng. Không sử dụng input action của request cho response/Fault chỉ vì code dùng một constant duy nhất.
+Then verify that the request, response, and fault messages carry their respective WS-A headers. Do not reuse the request's input action for the response/Fault simply because code shares a single constant.
 
-### Bài tập 7 — WS-Addressing version và `mustUnderstand`
+### Exercise 7 — WS-Addressing Version and `mustUnderstand`
 
-Tạo hai request khác nhau về namespace:
+Create two requests differing by namespace:
 
 ```text
 http://schemas.xmlsoap.org/ws/2004/08/addressing
 http://www.w3.org/2005/08/addressing
 ```
 
-Đối tác chỉ chấp nhận WS-A 1.0. Thử gửi request phiên bản legacy với `mustUnderstand`. Giải thích vì sao đổi prefix không giải quyết lỗi, và phân biệt MustUnderstand Fault với lỗi WSDL action URI không được hỗ trợ.
+The partner accepts only WS-A 1.0. Try sending the legacy-version request with `mustUnderstand`. Explain why renaming the prefix does not fix the failure, and distinguish a `MustUnderstand` Fault from an unsupported WSDL action URI error.
 
-### Bài tập 8 — Kiểm thử liên thông với client độc lập
+### Exercise 8 — Interoperability Testing with Independent Clients
 
-Dùng một client Java Spring-WS và một client khác công nghệ (ví dụ .NET) sinh từ cùng WSDL:
+Use a Java Spring-WS client and a client from another stack (e.g., .NET) generated from the same WSDL:
 
-- So HTTP `SOAPAction` hoặc SOAP 1.2 media-type `action`.
-- So QName `wsa:Action` và giá trị.
-- So `MessageID`, `RelatesTo` và response action.
-- Kiểm tra `To` qua reverse proxy.
-- Kiểm tra signed addressing headers/WS-Security.
-- Kiểm tra business response và typed SOAP Fault.
+- Compare HTTP `SOAPAction` or SOAP 1.2 media-type `action`.
+- Compare `wsa:Action` QName and value.
+- Compare `MessageID`, `RelatesTo`, and response action.
+- Test `To` through a reverse proxy.
+- Test signed addressing headers/WS-Security.
+- Test business responses and typed SOAP Faults.
 
-Ghi nhận các điểm khác nhau về XML prefix/serialization nhưng cùng QName/semantics; không yêu cầu hai message có byte giống hệt nhau.
+Note differences in XML prefixes/serialization that still share identical QNames/semantics; do not require byte-for-byte identical messages.
 
-## 22. Tổng kết
+## 22. Summary
 
-**`wsa:Action` và `SOAPAction` có thể mang cùng URI nhưng không phải cùng một thành phần giao thức.** `wsa:Action` là **SOAP Header** thuộc WS-Addressing, có thể xuất hiện trong request, response và Fault; `SOAPAction` là **HTTP request header** của SOAP 1.1 binding; SOAP 1.2 thường biểu diễn transport action bằng tham số **`action` của `application/soap+xml`**. Ngoài ra, **QName của phần tử trong SOAP Body** vẫn là dữ liệu hợp đồng XML độc lập.
+**`wsa:Action` and `SOAPAction` can carry the same URI without being the same protocol component.** `wsa:Action` is a **SOAP Header** defined by WS-Addressing and can appear on requests, responses, and Faults; `SOAPAction` is an **HTTP request header** in the SOAP 1.1 binding; SOAP 1.2 typically expresses the transport action via the **`action` parameter of `application/soap+xml`**. Meanwhile, the **QName of the SOAP Body element** remains independent XML contract data.
 
-Trong Spring-WS, cần phân biệt **`SoapActionCallback`** với **`ActionCallback` thuộc `soap.addressing.client`**, hiểu endpoint mapping theo `@PayloadRoot` hoặc WS-A `@Action` và kiểm tra behavior của phiên bản framework đang dùng. **XSD/WSDL/WS-Addressing metadata** định nghĩa URI hợp đồng; **JAXB** dựng payload; **WebServiceTemplate và HTTP sender** chuyển request; **SOAP Fault, interceptor, TLS/mTLS và WS-Security** thực thi chính sách xử lý và bảo mật.
+In Spring-WS, distinguish **`SoapActionCallback`** from **`ActionCallback` in `soap.addressing.client`**, understand endpoint mapping by `@PayloadRoot` versus WS-A `@Action`, and verify the behavior of your framework version. **XSD/WSDL/WS-Addressing metadata** define contractual URIs; **JAXB** constructs payloads; **`WebServiceTemplate` and HTTP senders** transmit requests; **SOAP Faults, interceptors, TLS/mTLS, and WS-Security** enforce processing and security policies.
 
-Khi triển khai cho doanh nghiệp, **đọc hợp đồng, gửi đúng cả lớp HTTP và SOAP Header khi cần, đối chiếu routing/security và kiểm thử liên thông trên dây**. Làm được điều này giúp tránh những lỗi “SOAP Body đúng mà request vẫn bị từ chối” và bảo đảm hệ thống không diễn giải sai action trong các operation có tác động nghiệp vụ.
+In enterprise deployments, **read the contract, populate both the HTTP layer and SOAP Headers when required, align routing and security, and run wire-level interoperability tests**. Doing so prevents “valid SOAP Body yet rejected request” failures and ensures the system never misinterprets actions in side-effecting operations.

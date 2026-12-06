@@ -1,47 +1,47 @@
-# RequestMatcher, RequestMatchers và kiểm tra thông điệp được gửi
+# RequestMatcher, RequestMatchers, and Verifying Outbound Messages
 
-## 1. Vì sao phải kiểm tra SOAP request ở phía client?
+## 1. Why Verify Outbound SOAP Requests on the Client Side?
 
-Trong module **SPRING_WEB_SERVICES**, dịch vụ SOAP được phát triển theo hướng **contract-first**: XSD định nghĩa cấu trúc payload, WSDL mô tả operation và binding, JAXB/OXM ánh xạ object với XML, còn `WebServiceTemplate` tạo và gửi SOAP message tới đối tác. Một client có thể vẫn nhận được response hợp lệ dù request gửi đi đã sai hợp đồng: sai endpoint URI, QName, namespace, SOAP Header, action hoặc field nghiệp vụ.
+In the **SPRING_WEB_SERVICES** module, SOAP services are developed **contract-first**: XSD defines the payload structure, WSDL describes operations and bindings, JAXB/OXM maps objects to XML, and `WebServiceTemplate` builds and sends SOAP messages to the partner. A client can still receive a valid response even when the outbound request violates the contract: wrong endpoint URI, QName, namespace, SOAP Header, action, or business field.
 
-Nếu chỉ kiểm tra object trả về, test có thể bỏ sót lỗi trong phần serialization hoặc cấu hình transport. Ví dụ, JAXB có thể marshal sai namespace; interceptor có thể không thêm WS-Security Header; client có thể gọi nhầm URL; hoặc payload có cấu trúc hợp lệ với Java object nhưng không hợp XSD đối tác yêu cầu.
+If you only assert on the returned object, tests can miss bugs in serialization or transport configuration. For example, JAXB might marshal the wrong namespace; an interceptor might fail to add a WS-Security Header; the client might call the wrong URL; or a payload might be valid for the Java object yet violate the partner's XSD.
 
-Spring-WS cung cấp **`MockWebServiceServer`** để kiểm tra chính request mà `WebServiceTemplate` gửi ra. Các expectation dùng:
+Spring-WS provides **`MockWebServiceServer`** to inspect the exact request that `WebServiceTemplate` sends out. Expectations use:
 
-- **`RequestMatcher`**: strategy nhận URI đích và `WebServiceMessage` request, rồi xác minh request có thỏa điều kiện hay không.
-- **`RequestMatchers`**: factory cung cấp matcher dựng sẵn như `anything`, `connectionTo`, `payload`, `validPayload`, `xpath`, `soapHeader` và `soapEnvelope`.
-- **`ResponseCreator` / `ResponseCreators`**: tạo response giả sau khi request khớp expectation.
-- **`verify()`**: xác nhận các expectation đã khai báo đều được thỏa mãn.
+- **`RequestMatcher`**: a strategy that receives the target URI and the request `WebServiceMessage`, and verifies whether the request meets the condition.
+- **`RequestMatchers`**: a factory providing built-in matchers such as `anything`, `connectionTo`, `payload`, `validPayload`, `xpath`, `soapHeader`, and `soapEnvelope`.
+- **`ResponseCreator` / `ResponseCreators`**: creates a mock response after the request matches the expectation.
+- **`verify()`**: confirms that all declared expectations were fulfilled.
 
-Mục tiêu của bài là kiểm thử **thông điệp client thực sự gửi** ở ranh giới `WebServiceTemplate`, chứ không chỉ kiểm tra method Java đã được gọi.
+The goal of this lesson is to test **the actual message sent by the client** at the `WebServiceTemplate` boundary, rather than merely checking that a Java method was invoked.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài thuộc chương **Kiểm thử máy khách**, bạn có thể:
+After this lesson in the **Client Testing** chapter, you will be able to:
 
-1. Giải thích vai trò `MockWebServiceServer`, `RequestMatcher`, `RequestMatchers`, `ResponseCreator` và `ResponseActions`.
-2. Tạo mock server bằng `WebServiceTemplate`, `WebServiceGatewaySupport` hoặc `ApplicationContext`.
-3. Viết expectation theo URI, XML payload, XSD, XPath, SOAP Header và SOAP Envelope.
-4. Kết hợp nhiều matcher cho cùng một request bằng `andExpect(...)`.
-5. Dựng response thành công, SOAP Fault hoặc transport error bằng `ResponseCreators`.
-6. Hiểu vì sao cần gọi `verify()` và cách kiểm tra thiếu/thừa request.
-7. Tự viết matcher khi điều kiện cần kiểm tra vượt ngoài matcher có sẵn.
-8. Phân biệt `RequestMatcher` phía client với `ResponseMatcher` phía server.
-9. Nhận biết giới hạn của mock transport so với kiểm thử HTTP/TLS/proxy và SOAP endpoint thật.
+1. Explain the roles of `MockWebServiceServer`, `RequestMatcher`, `RequestMatchers`, `ResponseCreator`, and `ResponseActions`.
+2. Create a mock server using `WebServiceTemplate`, `WebServiceGatewaySupport`, or `ApplicationContext`.
+3. Write expectations by URI, XML payload, XSD, XPath, SOAP Header, and SOAP Envelope.
+4. Combine multiple matchers for the same request using `andExpect(...)`.
+5. Build success responses, SOAP Faults, or transport errors using `ResponseCreators`.
+6. Understand why calling `verify()` is necessary and how to detect missing or extra requests.
+7. Write a custom matcher when verification requirements go beyond built-in matchers.
+8. Distinguish client-side `RequestMatcher` from server-side `ResponseMatcher`.
+9. Recognize the limitations of a mock transport compared to real HTTP/TLS/proxy and real SOAP endpoint testing.
 
-## 2. Kiến trúc kiểm thử client với MockWebServiceServer
+## 2. Client Testing Architecture with MockWebServiceServer
 
-### 2.1. Mock server thay thế WebServiceMessageSender
+### 2.1. The Mock Server Replaces WebServiceMessageSender
 
-Thông thường `WebServiceTemplate` sử dụng `WebServiceMessageSender` để mở kết nối tới SOAP endpoint. Trong test, `MockWebServiceServer` gắn một mock message sender vào template. Khi client gọi template:
+Normally `WebServiceTemplate` uses a `WebServiceMessageSender` to open a connection to the SOAP endpoint. In tests, `MockWebServiceServer` attaches a mock message sender to the template. When the client calls the template:
 
-1. Template marshal Java object thành SOAP request message.
-2. Template gọi mock sender thay cho sender network thật.
-3. Mock server lấy URI và `WebServiceMessage` được gửi ra.
-4. `RequestMatcher` xác minh request theo expectation.
-5. Nếu expectation đạt, `ResponseCreator` dựng response giả.
-6. `WebServiceTemplate` nhận response và tiếp tục unmarshal/trả kết quả cho client.
-7. Test gọi `verify()` để đảm bảo các expectation đã được sử dụng.
+1. The template marshals the Java object into a SOAP request message.
+2. The template invokes the mock sender instead of the real network sender.
+3. The mock server captures the URI and the outbound `WebServiceMessage`.
+4. `RequestMatcher` verifies the request against the expectation.
+5. If the expectation passes, `ResponseCreator` builds a mock response.
+6. `WebServiceTemplate` receives the response and proceeds to unmarshal/return the result to the client.
+7. The test calls `verify()` to ensure all expectations were consumed.
 
 ~~~mermaid
 sequenceDiagram
@@ -53,42 +53,42 @@ sequenceDiagram
     participant RC as ResponseCreator
     T->>M: createServer(template)
     T->>M: expect(matcher).andRespond(creator)
-    T->>C: Gọi operation trên client
+    T->>C: Call operation on client
     C->>W: marshalSendAndReceive(request)
-    W->>M: Gửi URI + SOAP WebServiceMessage
+    W->>M: Send URI + SOAP WebServiceMessage
     M->>RM: match(uri, request)
-    RM-->>M: Expectation đạt
+    RM-->>M: Expectation passed
     M->>RC: createResponse(...)
-    RC-->>M: SOAP response giả
-    M-->>W: Trả WebServiceMessage response
+    RC-->>M: Mock SOAP response
+    M-->>W: Return response WebServiceMessage
     W-->>C: Unmarshal response
-    C-->>T: Kết quả Java
+    C-->>T: Java result
     T->>M: verify()
-    M-->>T: Xác nhận expectation
+    M-->>T: Confirm expectation
 ~~~
 
-Mock server chặn kết nối ở lớp Spring-WS `WebServiceMessageSender`. Vì vậy test có thể xác nhận **URI mà template yêu cầu** và **SOAP message trước khi gửi ra ngoài**, đồng thời mô phỏng response mà không cần server đối tác.
+The mock server intercepts the connection at Spring-WS's `WebServiceMessageSender` layer. Therefore, tests can verify **the URI requested by the template** and **the SOAP message before it goes out**, while simulating responses without needing the partner server.
 
-### 2.2. Ba khái niệm không được nhầm
+### 2.2. Three Concepts Not to Confuse
 
-| Thành phần | Hướng dữ liệu | Chức năng |
+| Component | Data Direction | Purpose |
 | --- | --- | --- |
-| `RequestMatcher` | URI + request từ client | Kiểm tra request outbound. |
-| `ResponseCreator` | Request đã khớp | Tạo response giả cho client. |
-| `ResponseMatcher` | Request + response ở server test | Kiểm tra response mà endpoint trả về. |
+| `RequestMatcher` | URI + request from client | Verifies outbound requests. |
+| `ResponseCreator` | Matched request | Creates a mock response for the client. |
+| `ResponseMatcher` | Request + response in server tests | Verifies the response returned by an endpoint. |
 
-`RequestMatcher` và `ResponseMatcher` cùng có chữ “Matcher” nhưng thuộc hai luồng test khác nhau:
+`RequestMatcher` and `ResponseMatcher` both contain "Matcher" in their names, but they belong to two different test flows:
 
-- Client test dùng package `org.springframework.ws.test.client`.
-- Server test dùng package `org.springframework.ws.test.server`.
+- Client tests use the `org.springframework.ws.test.client` package.
+- Server tests use the `org.springframework.ws.test.server` package.
 
-Đừng dùng `ResponseMatchers` để xác minh request outbound của `WebServiceTemplate`; hãy dùng `RequestMatchers`.
+Do not use `ResponseMatchers` to verify outbound requests of `WebServiceTemplate`; use `RequestMatchers`.
 
-## 3. Contract của RequestMatcher
+## 3. The RequestMatcher Contract
 
-### 3.1. Interface nhận URI và WebServiceMessage
+### 3.1. Interface Receiving URI and WebServiceMessage
 
-Spring-WS định nghĩa strategy interface theo dạng:
+Spring-WS defines the strategy interface as follows:
 
 ~~~java
 public interface RequestMatcher {
@@ -97,46 +97,46 @@ public interface RequestMatcher {
 }
 ~~~
 
-Hai tham số mang ý nghĩa riêng:
+The two parameters carry distinct meanings:
 
-- `uri`: destination mà `WebServiceTemplate` đang kết nối tới. Matcher có thể xác minh endpoint URI, scheme, path hoặc host theo expectation.
-- `request`: SOAP message đã được client tạo. Matcher có thể kiểm tra payload, SOAP Header, Envelope hoặc các dữ liệu XML liên quan.
+- `uri`: the destination that `WebServiceTemplate` is connecting to. The matcher can verify the endpoint URI, scheme, path, or host against the expectation.
+- `request`: the SOAP message created by the client. The matcher can inspect the payload, SOAP Header, Envelope, or related XML data.
 
-Matcher không trả về boolean. Nếu request đạt expectation, method kết thúc bình thường. Nếu không đạt, matcher ném `AssertionError`; lỗi đọc dữ liệu có thể biểu diễn bằng `IOException`.
+The matcher does not return a boolean. If the request satisfies the expectation, the method returns normally. If it does not, the matcher throws `AssertionError`; errors reading data can be represented as `IOException`.
 
-Vì interface là một strategy, có thể viết matcher tùy chỉnh. Tuy nhiên, với phần lớn test contract, `RequestMatchers` dựng sẵn đã đủ.
+Because the interface is a strategy, you can write custom matchers. However, for most contract tests, the built-in `RequestMatchers` are sufficient.
 
-### 3.2. RequestMatchers là factory
+### 3.2. RequestMatchers Is a Factory
 
-Các factory method nằm trong `org.springframework.ws.test.client.RequestMatchers`. Import tĩnh giúp test ngắn và dễ đọc:
+The factory methods live in `org.springframework.ws.test.client.RequestMatchers`. Static imports keep tests concise and readable:
 
 ~~~java
 import static org.springframework.ws.test.client.RequestMatchers.*;
 ~~~
 
-Một số matcher tiêu biểu:
+Typical matchers include:
 
-| Matcher | Kiểm tra |
+| Matcher | Verifies |
 | --- | --- |
-| `anything()` | Chấp nhận bất kỳ request nào. |
-| `connectionTo(String)` | Request kết nối tới URI được chỉ định. |
-| `connectionTo(URI)` | Tương tự nhưng dùng `URI` object. |
-| `payload(Source)` | Payload XML của request khớp `Source`. |
-| `payload(Resource)` | Payload XML khớp resource. |
-| `validPayload(Resource, Resource...)` | Payload hợp lệ với các XSD schema được cung cấp. |
-| `xpath(String)` | XPath tồn tại/không tồn tại hoặc có giá trị kỳ vọng. |
-| `xpath(String, Map<String,String>)` | XPath với namespace mapping tường minh. |
-| `soapHeader(QName)` | Request có SOAP Header block với QName đó. |
-| `soapEnvelope(Source)` | Toàn bộ SOAP Envelope khớp XML nguồn. |
-| `soapEnvelope(Resource)` | Toàn bộ SOAP Envelope khớp resource. |
+| `anything()` | Accepts any request. |
+| `connectionTo(String)` | Request connects to the specified URI. |
+| `connectionTo(URI)` | Same, using a `URI` object. |
+| `payload(Source)` | Request XML payload matches `Source`. |
+| `payload(Resource)` | XML payload matches resource. |
+| `validPayload(Resource, Resource...)` | Payload is valid against the provided XSD schemas. |
+| `xpath(String)` | XPath exists/does not exist or evaluates to the expected value. |
+| `xpath(String, Map<String,String>)` | XPath with explicit namespace mapping. |
+| `soapHeader(QName)` | Request contains a SOAP Header block with that QName. |
+| `soapEnvelope(Source)` | Full SOAP Envelope matches the XML source. |
+| `soapEnvelope(Resource)` | Full SOAP Envelope matches the resource. |
 
-`RequestMatchers` là lớp factory; không cần tự khởi tạo instance của lớp này. Các test thường gọi trực tiếp `payload(...)`, `connectionTo(...)`, `xpath(...)` qua static imports.
+`RequestMatchers` is a factory class; you do not need to instantiate it. Tests typically call `payload(...)`, `connectionTo(...)`, `xpath(...)` directly via static imports.
 
-## 4. Khởi tạo MockWebServiceServer
+## 4. Initializing MockWebServiceServer
 
-### 4.1. Gắn vào WebServiceTemplate
+### 4.1. Binding to WebServiceTemplate
 
-Đây là cách thường dùng nhất khi test một client có `WebServiceTemplate` cụ thể:
+This is the most common approach when testing a client with a specific `WebServiceTemplate`:
 
 ~~~java
 import org.junit.jupiter.api.BeforeEach;
@@ -159,78 +159,78 @@ class OrderClientTest {
 }
 ~~~
 
-`createWebServiceTemplate()` là helper của test, có trách nhiệm cấu hình SOAP message factory, marshaller/unmarshaller và URI mặc định hoặc URI được truyền lúc gọi. `OrderClient` là class ứng dụng minh họa.
+`createWebServiceTemplate()` is a test helper responsible for configuring the SOAP message factory, marshaller/unmarshaller, and default URI or URI passed at call time. `OrderClient` is an illustrative application class.
 
-Khi gọi `createServer(webServiceTemplate)`, Spring-WS thay thế message sender của template bằng mock sender cho test. Hãy tạo mock server **sau khi template đã được cấu hình** và trước khi client gửi request.
+When `createServer(webServiceTemplate)` is called, Spring-WS replaces the template's message sender with a mock sender for testing. Create the mock server **after the template has been configured** and before the client sends requests.
 
-### 4.2. Gắn vào WebServiceGatewaySupport
+### 4.2. Binding to WebServiceGatewaySupport
 
-Nếu client kế thừa `WebServiceGatewaySupport`, có thể gắn mock server vào gateway:
+If the client extends `WebServiceGatewaySupport`, you can bind the mock server to the gateway:
 
 ~~~java
 MockWebServiceServer mockServer =
     MockWebServiceServer.createServer(orderClient);
 ~~~
 
-Spring-WS lấy `WebServiceTemplate` đã được cấu hình bên trong gateway. Cách này phù hợp khi client đóng gói template trong một lớp chuyên trách.
+Spring-WS retrieves the configured `WebServiceTemplate` inside the gateway. This works well when the client encapsulates the template in a dedicated gateway class.
 
-### 4.3. Tạo từ ApplicationContext
+### 4.3. Creating from ApplicationContext
 
-Có thể tạo mock server từ context Spring:
+You can create the mock server from a Spring context:
 
 ~~~java
 MockWebServiceServer mockServer =
     MockWebServiceServer.createServer(applicationContext);
 ~~~
 
-Factory method tìm `WebServiceTemplate` hoặc `WebServiceGatewaySupport` đã cấu hình trong context. Nếu không tìm thấy, nó ném `IllegalArgumentException`. Vì vậy, context test cần chứa đúng bean client/template mà bài kiểm thử muốn thay sender.
+The factory method looks up the configured `WebServiceTemplate` or `WebServiceGatewaySupport` in the context. If none is found, it throws `IllegalArgumentException`. Therefore, the test context must contain the exact client/template bean whose sender the test intends to replace.
 
-### 4.4. Không tạo hai mock server cho cùng một template một cách tùy tiện
+### 4.4. Do Not Arbitrarily Create Two Mock Servers for the Same Template
 
-Mock server gắn mock sender vào template. Nếu nhiều setup cùng sửa một template, expectation có thể thuộc sai instance hoặc sender bị thay thế. Mỗi test fixture nên có lifecycle rõ: tạo template/client cho test; tạo một mock server; đăng ký expectation; gọi client; `verify()`; reset hoặc tạo fixture mới ở test tiếp theo.
+The mock server attaches a mock sender to the template. If multiple setups modify the same template, expectations may belong to the wrong instance or the sender may be overwritten. Each test fixture should have a clear lifecycle: create template/client for the test; create one mock server; register expectations; call the client; `verify()`; reset or create a fresh fixture for the next test.
 
-Nếu test chạy song song, không chia sẻ một mutable `WebServiceTemplate`/`MockWebServiceServer` giữa các test execution mà không có isolation.
+If tests run in parallel, do not share a mutable `WebServiceTemplate`/`MockWebServiceServer` across test executions without isolation.
 
-## 5. RequestCreators và ResponseCreators trong một test client
+## 5. RequestCreators and ResponseCreators in a Client Test
 
-### 5.1. RequestCreator phía server khác RequestMatcher phía client
+### 5.1. Server-Side RequestCreator Differs from Client-Side RequestMatcher
 
-`RequestCreator` của server test tạo message để gửi vào endpoint. `RequestMatcher` của client test xác minh message được client tạo ra. Với client test, không cần tự tạo `RequestCreator`.
+A server test's `RequestCreator` builds a message to send into an endpoint. A client test's `RequestMatcher` verifies a message created by the client. In client tests, you do not need to create a `RequestCreator`.
 
-### 5.2. ResponseCreator tạo response giả
+### 5.2. ResponseCreator Builds a Mock Response
 
-Sau khi request khớp, `MockWebServiceServer` cần một response để trả về cho `WebServiceTemplate`. `ResponseCreators` có các factory phổ biến:
+Once a request matches, `MockWebServiceServer` needs a response to return to `WebServiceTemplate`. `ResponseCreators` provides common factories:
 
 | Factory | Behavior |
 | --- | --- |
-| `withPayload(Source)` | Trả response payload XML. |
-| `withPayload(Resource)` | Trả payload từ resource. |
-| `withSoapEnvelope(Source)` | Trả SOAP Envelope hoàn chỉnh. |
-| `withSoapEnvelope(Resource)` | Trả Envelope từ resource. |
-| `withClientOrSenderFault(String, Locale)` | Tạo Client/Sender Fault. |
-| `withServerOrReceiverFault(String, Locale)` | Tạo Server/Receiver Fault. |
-| `withMustUnderstandFault(String, Locale)` | Tạo MustUnderstand Fault. |
-| `withVersionMismatchFault(String, Locale)` | Tạo VersionMismatch Fault. |
-| `withException(IOException)` | Làm connection mô phỏng ném IOException. |
-| `withException(RuntimeException)` | Làm connection mô phỏng ném runtime exception. |
-| `withError(String)` | Đặt trạng thái connection error/message. |
+| `withPayload(Source)` | Returns an XML payload response. |
+| `withPayload(Resource)` | Returns a payload from a resource. |
+| `withSoapEnvelope(Source)` | Returns a complete SOAP Envelope. |
+| `withSoapEnvelope(Resource)` | Returns an Envelope from a resource. |
+| `withClientOrSenderFault(String, Locale)` | Creates a Client/Sender Fault. |
+| `withServerOrReceiverFault(String, Locale)` | Creates a Server/Receiver Fault. |
+| `withMustUnderstandFault(String, Locale)` | Creates a MustUnderstand Fault. |
+| `withVersionMismatchFault(String, Locale)` | Creates a VersionMismatch Fault. |
+| `withException(IOException)` | Causes the mock connection to throw an `IOException`. |
+| `withException(RuntimeException)` | Causes the mock connection to throw a runtime exception. |
+| `withError(String)` | Sets connection error status/message. |
 
-Test client cần response phù hợp với SOAP version và cách client đang parse Fault. Nếu ứng dụng mong muốn exception, hãy test exception mapping/unmarshal behavior đúng với cấu hình `WebServiceTemplate`.
+Client tests need responses matching the SOAP version and how the client parses Faults. If the application expects an exception, test exception mapping/unmarshalling behavior matching your `WebServiceTemplate` configuration.
 
-### 5.3. Một request expectation hoàn chỉnh
+### 5.3. A Complete Request Expectation
 
 ~~~java
 mockServer.expect(payload(expectedRequest))
     .andRespond(withPayload(responsePayload));
 ~~~
 
-`expect(...)` nhận `RequestMatcher`. `andRespond(...)` nhận `ResponseCreator`. Cùng một đoạn chain nhưng hai thành phần có nhiệm vụ khác nhau: **đầu tiên xác minh request, sau đó dựng response**.
+`expect(...)` accepts a `RequestMatcher`. `andRespond(...)` accepts a `ResponseCreator`. In the same chain, the two components have distinct duties: **first verify the request, then build the response**.
 
-## 6. connectionTo(): xác minh destination URI
+## 6. connectionTo(): Verifying the Destination URI
 
-### 6.1. Endpoint URI là một phần của integration contract
+### 6.1. The Endpoint URI Is Part of the Integration Contract
 
-Client có thể marshal XML chính xác nhưng gọi nhầm URL do cấu hình environment, typo hoặc nhầm endpoint WSDL. `connectionTo(...)` kiểm tra URI mà `WebServiceTemplate` sử dụng.
+A client may marshal valid XML yet call the wrong URL due to environment configuration, a typo, or the wrong WSDL endpoint. `connectionTo(...)` verifies the URI used by `WebServiceTemplate`.
 
 ~~~java
 import static org.springframework.ws.test.client.RequestMatchers.connectionTo;
@@ -240,7 +240,7 @@ mockServer.expect(connectionTo(
     .andRespond(withPayload(responsePayload));
 ~~~
 
-Có overload nhận `URI`:
+There is also an overload accepting `URI`:
 
 ~~~java
 URI endpoint = URI.create(
@@ -250,16 +250,16 @@ mockServer.expect(connectionTo(endpoint))
     .andRespond(withPayload(responsePayload));
 ~~~
 
-### 6.2. Khi dùng defaultUri và khi truyền URI lúc gọi
+### 6.2. With defaultUri vs. Passing URI at Call Time
 
-Nếu template được cấu hình `defaultUri`, test có thể xác minh destination mặc định:
+If the template is configured with `defaultUri`, tests can verify the default destination:
 
 ~~~java
 template.setDefaultUri(
     "https://partner.example.com/services/orders");
 ~~~
 
-Hoặc client có thể truyền URI động:
+Or the client may pass a URI dynamically:
 
 ~~~java
 template.marshalSendAndReceive(
@@ -267,21 +267,21 @@ template.marshalSendAndReceive(
     request);
 ~~~
 
-`connectionTo(...)` kiểm tra URI mà template thật sự yêu cầu, vì vậy nó bắt được trường hợp client chọn nhầm endpoint dù defaultUri nhìn có vẻ đúng.
+`connectionTo(...)` checks the URI actually requested by the template, so it catches cases where the client selects the wrong endpoint even if `defaultUri` looks right.
 
-### 6.3. Không hard-code môi trường vào logic client
+### 6.3. Do Not Hard-Code Environments into Client Logic
 
-Production endpoint, staging endpoint và local test endpoint thường khác nhau. Nên cấp URI qua configuration/property; test cung cấp URI kỳ vọng cho môi trường test.
+Production, staging, and local test endpoints typically differ. Provide the URI via configuration/properties; tests supply the expected URI for the test environment.
 
-Không viết test chỉ pass khi trùng một URL production cố định nếu client được thiết kế để cấu hình theo môi trường. Thay vào đó, test có thể xác minh scheme/host/path cụ thể của test configuration hoặc inject một URI đã biết.
+Do not write tests that only pass when matching a fixed production URL if the client is designed to be environment-configurable. Instead, tests can verify the specific scheme/host/path of the test configuration or inject a known URI.
 
-Matcher `connectionTo(...)` kiểm tra URI được dùng bởi Spring-WS mock connection. Nó không xác minh DNS resolution, TLS certificate, reverse proxy hoặc firewall của URI đó.
+The `connectionTo(...)` matcher checks the URI used by the Spring-WS mock connection. It does not verify DNS resolution, TLS certificates, reverse proxies, or firewalls for that URI.
 
-## 7. payload(): kiểm tra SOAP Body được gửi
+## 7. payload(): Verifying the Outbound SOAP Body
 
-### 7.1. Kiểm tra XML sau khi JAXB marshal
+### 7.1. Checking XML After JAXB Marshalling
 
-`payload(...)` là matcher thường dùng nhất. Nó kiểm tra payload XML của request đã được client tạo từ object Java:
+`payload(...)` is the most commonly used matcher. It verifies the XML payload generated by the client from a Java object:
 
 ~~~java
 import org.springframework.xml.transform.StringSource;
@@ -298,11 +298,11 @@ mockServer.expect(payload(expectedRequest))
     .andRespond(withPayload(responsePayload));
 ~~~
 
-Điều này kiểm tra output XML của marshalling/client pipeline. Nếu JAXB annotation sai namespace, element name hoặc cấu trúc, expectation sẽ thất bại.
+This checks the XML output of the marshalling/client pipeline. If a JAXB annotation has the wrong namespace, element name, or structure, the expectation fails.
 
-### 7.2. payload(Source) và payload(Resource)
+### 7.2. payload(Source) and payload(Resource)
 
-Dùng `Source` khi fixture ngắn hoặc được tạo ngay trong test:
+Use `Source` when the fixture is short or constructed inline in the test:
 
 ~~~java
 var expected = new StringSource("""
@@ -317,7 +317,7 @@ mockServer.expect(payload(expected))
     .andRespond(withPayload(cancelResponse));
 ~~~
 
-Dùng `Resource` khi fixture được quản lý thành file XML:
+Use `Resource` when fixtures are managed as XML files:
 
 ~~~java
 import org.springframework.core.io.ClassPathResource;
@@ -328,31 +328,31 @@ mockServer.expect(payload(
         new ClassPathResource("soap/responses/cancel-order.xml")));
 ~~~
 
-Resource phù hợp khi XML fixture dài, được tái sử dụng hoặc muốn review độc lập với code Java. Hãy giữ fixture đồng bộ với contract version.
+`Resource` is ideal when XML fixtures are long, reused, or reviewed independently from Java code. Keep fixtures synchronized with the contract version.
 
-### 7.3. XML comparison và XMLUnit Placeholders
+### 7.3. XML Comparison and XMLUnit Placeholders
 
-`payload(...)` hỗ trợ XMLUnit Placeholders. Chúng hữu ích khi một vài giá trị được sinh động trong lúc chạy, chẳng hạn request ID hoặc timestamp. Chỉ đánh dấu những node biến động; không bỏ qua toàn bộ vùng payload quan trọng.
+`payload(...)` supports XMLUnit Placeholders. They are useful when a few values are generated dynamically at runtime, such as a request ID or timestamp. Only mark volatile nodes; do not ignore entire critical payload sections.
 
-Nếu request ID được tạo tự động, test có thể dùng XPath xác minh ID không rỗng và đúng format; dùng fixture placeholder nếu cấu hình XMLUnit hỗ trợ; hoặc viết custom matcher để kiểm tra regex/business invariant.
+If a request ID is auto-generated, tests can use XPath to verify the ID is non-empty and matches the expected format; use fixture placeholders if your XMLUnit setup supports them; or write a custom matcher to verify regex/business invariants.
 
-Không thay kiểm tra request ID bằng một placeholder rộng làm test không còn xác minh correlation semantics.
+Do not replace a request ID check with a broad placeholder that prevents the test from verifying correlation semantics.
 
-### 7.4. Namespace là một phần của hợp đồng
+### 7.4. Namespaces Are Part of the Contract
 
-Hai prefix khác nhau nhưng cùng namespace URI và local name có thể biểu diễn cùng QName. Tuy nhiên, namespace URI sai là lỗi contract. Không nên chuyển fixture sang `local-name()` để matcher bỏ qua namespace một cách vô điều kiện.
+Two different prefixes with the same namespace URI and local name can represent the same QName. However, a wrong namespace URI is a contract violation. Do not rewrite fixtures with `local-name()` so that the matcher unconditionally ignores namespaces.
 
-`payload(...)` so sánh XML theo cơ chế XML comparison của Spring-WS/XMLUnit; không hiểu nó là `String.equals(...)` trên raw SOAP bytes. Prefix/format whitespace không phải lúc nào cũng có ý nghĩa như QName, element hierarchy và text values.
+`payload(...)` compares XML using Spring-WS/XMLUnit's XML comparison mechanism; do not treat it as `String.equals(...)` on raw SOAP bytes. Prefixes/whitespace formatting do not carry the same semantic weight as QNames, element hierarchy, and text values.
 
-## 8. validPayload(): xác minh request tuân XSD
+## 8. validPayload(): Verifying XSD Compliance
 
-### 8.1. Vì sao cần schema assertion?
+### 8.1. Why Do We Need Schema Assertions?
 
-Một request có thể trông hợp lý nhưng vi phạm XSD: thiếu element bắt buộc; thứ tự element sai với `xs:sequence`; sai kiểu dữ liệu/pattern; giá trị không nằm trong enumeration; vi phạm `minOccurs`/`maxOccurs`; QName/namespace không đúng contract; hoặc attribute bắt buộc không có.
+A request can look plausible yet violate XSD: missing required elements; wrong element order against `xs:sequence`; wrong data type/pattern; value outside an enumeration; violating `minOccurs`/`maxOccurs`; wrong QName/namespace for the contract; or missing required attributes.
 
-`validPayload(...)` kiểm tra SOAP payload outbound có hợp lệ với schema được cung cấp.
+`validPayload(...)` verifies that the outbound SOAP payload is valid against the provided schemas.
 
-### 8.2. Ví dụ
+### 8.2. Example
 
 ~~~java
 import org.springframework.core.io.ClassPathResource;
@@ -363,7 +363,7 @@ mockServer.expect(validPayload(
     .andRespond(withPayload(responsePayload));
 ~~~
 
-Nếu schema có import/include các schema khác, truyền resources bổ sung:
+If the schema imports or includes other schemas, pass the additional resources:
 
 ~~~java
 mockServer.expect(validPayload(
@@ -372,22 +372,22 @@ mockServer.expect(validPayload(
     .andRespond(withPayload(responsePayload));
 ~~~
 
-Factory signature nhận schema đầu tiên và varargs `furtherSchemas`. Nó có thể ném `IOException` khi tải resource. Hãy dùng đúng các XSD version được WSDL công bố, không dùng schema cũ chỉ vì nó làm test pass.
+The factory signature takes the first schema and varargs `furtherSchemas`. It can throw `IOException` when loading resources. Use the exact XSD versions published by the WSDL, not an older schema just to make tests pass.
 
-### 8.3. payload và validPayload trả lời hai câu hỏi khác nhau
+### 8.3. payload and validPayload Answer Two Different Questions
 
-| Matcher | Câu hỏi |
+| Matcher | Question |
 | --- | --- |
-| `payload(expected)` | Request có đúng XML content được mong đợi không? |
-| `validPayload(schema)` | Request có tuân XSD schema không? |
+| `payload(expected)` | Does the request have the exact expected XML content? |
+| `validPayload(schema)` | Does the request comply with the XSD schema? |
 
-Một payload có thể hợp lệ theo XSD nhưng gửi sai `orderId` hoặc sai giá trị business; vì vậy schema validation không thay thế assertion nội dung. Ngược lại fixture có thể đúng một vài field nhưng thiếu field bắt buộc; payload assertion và schema validation bổ sung cho nhau.
+A payload can be valid against the XSD yet send the wrong `orderId` or business value; thus schema validation does not replace content assertions. Conversely, a fixture might match a few fields while omitting required elements; payload assertions and schema validation complement each other.
 
-## 9. xpath(): xác minh dữ liệu theo namespace
+## 9. xpath(): Verifying Namespace-Aware Data
 
-### 9.1. XPath có namespace mapping
+### 9.1. XPath with Namespace Mapping
 
-Với XML namespace, hãy dùng overload nhận map:
+For namespaced XML, use the overload accepting a map:
 
 ~~~java
 import java.util.Map;
@@ -402,20 +402,20 @@ mockServer.expect(xpath(
     .andRespond(withPayload(cancelResponse));
 ~~~
 
-Prefix `ord` là prefix do test đặt và ánh xạ tới namespace URI. Prefix này không nhất thiết phải giống prefix mà marshaller serialize trong request.
+The prefix `ord` is chosen by the test and mapped to the namespace URI. This prefix does not need to match the prefix the marshaller serializes in the request.
 
-### 9.2. Các kiểu expectation
+### 9.2. Expectation Types
 
-`RequestMatchers.xpath(...)` trả về `RequestXPathExpectations`, cho phép xây matcher cụ thể:
+`RequestMatchers.xpath(...)` returns `RequestXPathExpectations`, allowing you to build specific matchers:
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `exists()` | XPath chọn được node/nội dung. |
-| `doesNotExist()` | XPath không chọn được nội dung. |
-| `evaluatesTo(String)` | Kết quả XPath dạng chuỗi đúng kỳ vọng. |
-| `evaluatesTo(int)` | Kết quả XPath dạng số nguyên đúng kỳ vọng. |
-| `evaluatesTo(double)` | Kết quả XPath dạng số thực đúng kỳ vọng. |
-| `evaluatesTo(boolean)` | Kết quả XPath boolean đúng kỳ vọng. |
+| `exists()` | XPath selects a node/content. |
+| `doesNotExist()` | XPath selects no content. |
+| `evaluatesTo(String)` | String XPath result matches expected value. |
+| `evaluatesTo(int)` | Integer XPath result matches expected value. |
+| `evaluatesTo(double)` | Double XPath result matches expected value. |
+| `evaluatesTo(boolean)` | Boolean XPath result matches expected value. |
 
 ~~~java
 mockServer.expect(xpath(
@@ -430,21 +430,21 @@ mockServer.expect(xpath(
     .andRespond(withPayload(responsePayload));
 ~~~
 
-`andExpect(...)` ở đây vẫn nối **các RequestMatcher** cho cùng một request. XPath chỉ là một cách xây matcher.
+Here `andExpect(...)` still chains **RequestMatchers** for the same request. XPath is just one way to build a matcher.
 
-### 9.3. XPath không namespace có thể tạo false positive
+### 9.3. Namespace-Unaware XPath Can Cause False Positives
 
-Không nên dùng XPath chung chung như:
+Avoid overly generic XPath expressions such as:
 
 ~~~java
 xpath("//*[local-name()='orderId']").evaluatesTo("ORD-1001");
 ~~~
 
-Nó có thể chọn một `orderId` ở namespace/nhánh không mong đợi. Hãy ưu tiên absolute XPath và namespace mapping. Nếu payload chứa nhiều node có local name giống nhau, expression phải chỉ rõ đường dẫn đầy đủ.
+It can select an `orderId` in an unexpected namespace or branch. Prefer absolute XPath with namespace mappings. If the payload contains multiple nodes with the same local name, the expression must specify the full path.
 
-### 9.4. Kiểm tra dữ liệu không được gửi
+### 9.4. Verifying Data Is Not Sent
 
-Client cũng cần bảo đảm không gửi field nội bộ tới đối tác:
+The client must also ensure internal fields are not sent to partners:
 
 ~~~java
 mockServer.expect(xpath(
@@ -453,15 +453,15 @@ mockServer.expect(xpath(
     .andRespond(withPayload(responsePayload));
 ~~~
 
-Đây là regression assertion hữu ích khi request model có field nội bộ hoặc có nguy cơ lộ dữ liệu. Nó bổ sung cho review data minimization, không thay thế security review.
+This is a useful regression assertion when a request model contains internal fields or carries data-exposure risks. It complements data-minimization reviews, not replaces security reviews.
 
-## 10. soapHeader(): kiểm tra SOAP Header outbound
+## 10. soapHeader(): Verifying Outbound SOAP Headers
 
-### 10.1. Header thường chứa metadata giao thức
+### 10.1. Headers Usually Carry Protocol Metadata
 
-SOAP Header có thể chứa WS-Addressing `Action`, `To`, `MessageID`, `ReplyTo`; WS-Security `Security`, UsernameToken, Timestamp, Signature; Correlation ID hoặc Header nghiệp vụ theo contract.
+SOAP Headers can contain WS-Addressing `Action`, `To`, `MessageID`, `ReplyTo`; WS-Security `Security`, UsernameToken, Timestamp, Signature; Correlation IDs; or contract-defined business headers.
 
-`soapHeader(QName)` xác minh request có một Header block với qualified name mong đợi:
+`soapHeader(QName)` verifies that the request contains a Header block with the expected qualified name:
 
 ~~~java
 import javax.xml.namespace.QName;
@@ -475,26 +475,26 @@ mockServer.expect(soapHeader(securityQName))
     .andRespond(withPayload(responsePayload));
 ~~~
 
-`QName` là `javax.xml.namespace.QName` thuộc Java SE; namespace URI và local part xác định Header block, không phải prefix tình cờ.
+`QName` is `javax.xml.namespace.QName` from Java SE; namespace URI and local part identify the Header block, not an incidental prefix.
 
-### 10.2. Có Header không có nghĩa nội dung Header đúng
+### 10.2. Having a Header Does Not Mean Its Content Is Correct
 
-`soapHeader(QName)` chỉ xác minh sự tồn tại của Header block. Nó không tự xác minh:
+`soapHeader(QName)` only verifies the presence of the Header block. It does not automatically verify:
 
-- UsernameToken có Username/Password type đúng;
-- Nonce/Created hợp lệ;
-- XML Signature đúng và bao phủ SOAP Body;
-- WS-Addressing Action/To/MessageID có giá trị mong đợi;
-- `mustUnderstand`, role/actor hoặc thứ tự Header;
-- Header không bị lặp ngoài ý muốn.
+- UsernameToken has the right Username/Password type;
+- Nonce/Created are valid;
+- XML Signature is valid and covers the SOAP Body;
+- WS-Addressing Action/To/MessageID have expected values;
+- `mustUnderstand`, role/actor, or Header order;
+- Headers are not unexpectedly duplicated.
 
-Nếu phải kiểm tra giá trị, kết hợp XPath hoặc custom matcher. Đặc biệt với WS-Security, sự hiện diện của `wsse:Security` không chứng minh chữ ký/token được cấu hình đúng.
+If you need to inspect values, combine with XPath or a custom matcher. Especially with WS-Security, the presence of `wsse:Security` does not prove that the signature or token is configured properly.
 
-## 11. soapEnvelope(): kiểm tra toàn bộ SOAP message
+## 11. soapEnvelope(): Verifying the Entire SOAP Message
 
-### 11.1. Khi cần kiểm tra cả Header và Body
+### 11.1. When Both Header and Body Must Be Verified
 
-`soapEnvelope(...)` kiểm tra toàn bộ SOAP Envelope request thay vì chỉ payload. Dùng khi contract yêu cầu chính xác cả SOAP Header và cấu trúc Body:
+`soapEnvelope(...)` verifies the full SOAP Envelope of the request rather than only the payload. Use it when the contract requires exact structure for both SOAP Header and Body:
 
 ~~~java
 import org.springframework.xml.transform.StringSource;
@@ -520,32 +520,32 @@ mockServer.expect(soapEnvelope(expectedEnvelope))
     .andRespond(withPayload(responsePayload));
 ~~~
 
-Ví dụ giả định client thực sự tạo WS-Addressing Action. Nếu action không thuộc contract thì không đưa vào fixture chỉ để test qua.
+The example assumes the client actually generates the WS-Addressing Action. If the action is not part of the contract, do not put it in the fixture just to make the test pass.
 
-### 11.2. Khi full-envelope matcher quá chặt
+### 11.2. When a Full-Envelope Matcher Is Too Brittle
 
-Một SOAP Envelope có thể chứa dữ liệu biến động như WS-Security Timestamp, Nonce, SignatureValue, WS-Addressing MessageID hoặc Correlation ID.
+A SOAP Envelope may contain dynamic data such as WS-Security Timestamp, Nonce, SignatureValue, WS-Addressing MessageID, or Correlation ID.
 
-Nếu test không có mục tiêu xác minh toàn bộ các dữ liệu này, `soapEnvelope(...)` có thể làm test dễ vỡ khi implementation hợp lệ thay đổi metadata. Dùng `payload(...)` kết hợp `soapHeader(...)` hoặc XPath cho phần thực sự thuộc contract.
+If the test does not aim to verify all of those values, `soapEnvelope(...)` can make tests fragile when a valid implementation changes metadata. Use `payload(...)` combined with `soapHeader(...)` or XPath for the parts that actually belong to the contract.
 
-## 12. anything(): khi nào chấp nhận bất kỳ request nào?
+## 12. anything(): When to Accept Any Request?
 
-`anything()` tạo matcher chấp nhận bất kỳ request message nào:
+`anything()` creates a matcher that accepts any request message:
 
 ~~~java
 mockServer.expect(anything())
     .andRespond(withPayload(responsePayload));
 ~~~
 
-Nó có thể hữu ích khi test chỉ quan tâm đến response parsing của client và không muốn lặp payload assertions trong một test nhỏ. Tuy nhiên, nó không chứng minh client gửi đúng endpoint, operation, payload hoặc security headers.
+It can be helpful when a test only cares about the client's response parsing and does not want to repeat payload assertions in a small test. However, it does not prove that the client sent the right endpoint, operation, payload, or security headers.
 
-Không dùng `anything()` làm expectation duy nhất trong test contract/interoperability. Nếu client vô tình bỏ payload, gọi sai URI hoặc bỏ WS-Security Header, test vẫn có thể pass miễn code nhận được response giả.
+Do not use `anything()` as the sole expectation in contract/interoperability tests. If the client accidentally drops the payload, calls the wrong URI, or omits WS-Security Headers, the test can still pass as long as the code receives the mock response.
 
-## 13. Kết hợp nhiều RequestMatcher cho một request
+## 13. Combining Multiple RequestMatchers for One Request
 
-### 13.1. andExpect() thêm expectation
+### 13.1. andExpect() Adds Expectations
 
-`MockWebServiceServer.expect(RequestMatcher)` trả về `ResponseActions`. `ResponseActions.andExpect(RequestMatcher)` cho phép thêm matcher cho **cùng request expectation**; `andRespond(ResponseCreator)` định nghĩa response sau khi các matcher thỏa mãn.
+`MockWebServiceServer.expect(RequestMatcher)` returns `ResponseActions`. `ResponseActions.andExpect(RequestMatcher)` lets you add matchers for **the same request expectation**; `andRespond(ResponseCreator)` defines the response once the matchers pass.
 
 ~~~java
 Map<String, String> ns = Map.of(
@@ -562,27 +562,27 @@ mockServer.expect(connectionTo(
     .andRespond(withPayload(responsePayload));
 ~~~
 
-Đoạn test diễn đạt một request phải thỏa đồng thời các điều kiện: gửi tới đúng URI; payload khớp fixture; payload hợp XSD; `orderId` đúng; có SOAP Header Action; sau đó mới nhận response giả.
+This test expresses that one request must simultaneously satisfy all conditions: sent to the right URI; payload matches fixture; payload is valid against the XSD; `orderId` is correct; SOAP Header Action is present; and only then receives the mock response.
 
-Mỗi matcher bổ sung một góc kiểm tra. Nếu `payload(...)` đã xác minh toàn bộ phần dữ liệu và XPath không thêm thông tin rõ ràng, có thể lược bớt XPath để tránh assertion trùng lặp.
+Each matcher adds a verification angle. If `payload(...)` already verifies all data content and XPath adds no distinct value, you can omit redundant XPath assertions.
 
-### 13.2. Đừng dùng matcher tổng quát thay assertion cụ thể
+### 13.2. Do Not Substitute Generic Matchers for Specific Assertions
 
-Một test chỉ có `anything()` rồi trả response thành công là test mô phỏng response parsing, không phải test request contract. Một test chỉ dùng `soapHeader(Security)` cũng không chứng minh UsernameToken đúng.
+A test with only `anything()` returning a success response only tests response parsing, not the request contract. A test using only `soapHeader(Security)` does not prove that the UsernameToken is correct.
 
-| Mục tiêu test | Matcher gợi ý |
+| Test Goal | Suggested Matcher |
 | --- | --- |
-| Chọn đúng endpoint | `connectionTo(...)` |
-| JAXB marshal đúng payload | `payload(...)` |
-| Tuân thủ XSD | `validPayload(...)` |
-| Giá trị field quan trọng | `xpath(...)` |
-| Header block bắt buộc có mặt | `soapHeader(...)` |
+| Selecting the right endpoint | `connectionTo(...)` |
+| JAXB marshals the right payload | `payload(...)` |
+| XSD compliance | `validPayload(...)` |
+| Critical field values | `xpath(...)` |
+| Required Header block present | `soapHeader(...)` |
 | Full SOAP wire shape | `soapEnvelope(...)` |
-| Chỉ test response handling | Có thể dùng `anything()` với phạm vi hẹp |
+| Testing response handling only | May use `anything()` with narrow scope |
 
-## 14. Luồng request order và verify()
+## 14. Request Ordering and verify()
 
-### 14.1. Đăng ký expectation trước khi gọi client
+### 14.1. Register Expectations Before Calling the Client
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -602,23 +602,23 @@ void getOrderUsesExpectedSoapRequest() {
 }
 ~~~
 
-Expectation phải được đăng ký trước khi gọi operation tạo outbound request. Nếu client chạy trước khi mock server được gắn/expectation được cài đặt, nó có thể dùng sender khác hoặc bị báo không có expectation.
+Expectations must be registered before calling the operation that sends the outbound request. If the client runs before the mock server is attached or expectations are set, it may use a different sender or fail with no expectations found.
 
-### 14.2. verify() xác nhận expectation đã được thực hiện
+### 14.2. verify() Confirms Expectations Were Met
 
-`verify()` là bước quan trọng. Nếu test gọi client không hề phát request, assertion object ở một nhánh khác có thể vẫn pass; `verify()` phát hiện expectation chưa được đáp ứng.
+`verify()` is a critical step. If a test calls a client that never sends a request, assertions on another branch might still pass; `verify()` catches unfulfilled expectations.
 
-Các lỗi `verify()` có thể phát hiện:
+Failures `verify()` can detect:
 
-- Client không gọi `WebServiceTemplate`;
-- Code return sớm trước khi gửi SOAP request;
-- Nhánh điều kiện không gọi operation dự kiến;
-- Request gửi không khớp matcher;
-- Số lần gửi không thỏa expectation.
+- Client never called `WebServiceTemplate`;
+- Code returned early before sending the SOAP request;
+- A conditional branch skipped the expected operation;
+- Sent request did not match the matcher;
+- Number of invocations did not satisfy expectations.
 
-### 14.3. Nhiều request trong một test
+### 14.3. Multiple Requests in One Test
 
-Khi client thực hiện nhiều SOAP calls, đăng ký từng expectation và response tương ứng:
+When a client makes multiple SOAP calls, register each expectation and corresponding response:
 
 ~~~java
 mockServer.expect(connectionTo(customerEndpoint))
@@ -635,24 +635,24 @@ CustomerDashboard result =
 mockServer.verify();
 ~~~
 
-Đặt mỗi expectation sát với request/response tương ứng trong test setup để dễ nhìn. Mặc định hãy thiết kế flow xác định và dùng thứ tự expectation rõ ràng; nếu client gửi requests song song hoặc không xác định thứ tự, cần kiểm tra khả năng mock server/expectation trong version đang dùng và tách test hoặc dùng chiến lược matcher phù hợp. Không giả định mọi mock expectations đều thread-safe trong mọi pattern.
+Place each expectation close to its corresponding request/response in the test setup for readability. By default, design deterministic flows and use explicit expectation ordering; if the client sends requests in parallel or non-deterministic order, check your Spring-WS version's mock server/expectation capabilities and split tests or use an appropriate matcher strategy. Do not assume all mock expectations are thread-safe across arbitrary patterns.
 
-## 15. ResponseCreators dùng để mô phỏng phản hồi client
+## 15. ResponseCreators for Simulating Client Responses
 
-### 15.1. Success response
+### 15.1. Success Response
 
-Thông dụng nhất là `withPayload(...)`:
+Most common is `withPayload(...)`:
 
 ~~~java
 mockServer.expect(payload(expectedRequest))
     .andRespond(withPayload(expectedResponse));
 ~~~
 
-Sau đó client thực hiện unmarshal response như khi gọi server thật.
+The client then unmarshals the response just as when calling a real server.
 
-### 15.2. Trả SOAP Fault
+### 15.2. Returning a SOAP Fault
 
-Có thể mô phỏng Client/Sender Fault:
+You can simulate a Client/Sender Fault:
 
 ~~~java
 import java.util.Locale;
@@ -673,9 +673,9 @@ mockServer.expect(payload(request))
         Locale.ENGLISH));
 ~~~
 
-### 15.3. Transport exception
+### 15.3. Transport Exception
 
-Khi muốn kiểm tra retry/error mapping phía client:
+When testing client-side retry/error mapping:
 
 ~~~java
 import java.io.IOException;
@@ -686,17 +686,17 @@ mockServer.expect(payload(request))
         new IOException("Simulated connection failure")));
 ~~~
 
-`withException(...)` mô phỏng exception từ mock connection. Nó hữu ích để kiểm tra client chuyển lỗi network thành application exception, ghi nhận retryable/non-retryable error hoặc không làm mất correlation context. Không dùng exception fixture chứa credentials hoặc dữ liệu nhạy cảm.
+`withException(...)` simulates an exception from the mock connection. It is useful to check that the client translates network errors into application exceptions, classifies retryable vs. non-retryable errors, or preserves correlation context. Do not use exception fixtures containing credentials or sensitive data.
 
-### 15.4. withError() khác withException()
+### 15.4. withError() vs. withException()
 
-`withError(String)` đánh dấu connection có error message theo cơ chế `WebServiceConnection.hasError()` / `getErrorMessage()`. `withException(...)` ném exception trong luồng connection. Hai tình huống có thể dẫn đến error handling khác nhau trong client transport; test đúng loại lỗi mà client cần xử lý.
+`withError(String)` marks the connection as having an error message via `WebServiceConnection.hasError()` / `getErrorMessage()`. `withException(...)` throws an exception during the connection flow. The two cases can trigger different error-handling paths in client transport; test the exact error type your client must handle.
 
-## 16. Tự viết RequestMatcher
+## 16. Writing a Custom RequestMatcher
 
-### 16.1. Khi matcher dựng sẵn không đủ
+### 16.1. When Built-In Matchers Are Not Enough
 
-Custom matcher hữu ích khi cần kiểm tra điều kiện đặc thù như Header có giá trị correlation đúng định dạng; HTTP destination path thuộc tenant cụ thể; SOAP Body field có metadata custom; giá trị dynamic phải thỏa regex/range; hoặc Header và payload có quan hệ nhất quán.
+A custom matcher is useful when you need specific checks such as: a Header containing a properly formatted correlation value; an HTTP destination path belonging to a specific tenant; a SOAP Body field with custom metadata; a dynamic value satisfying a regex/range; or consistency between Header and payload.
 
 ~~~java
 import java.io.IOException;
@@ -709,70 +709,70 @@ public final class CorrelationHeaderMatcher
     @Override
     public void match(URI uri, WebServiceMessage request)
             throws IOException {
-        // Đọc SOAP message/header bằng API phù hợp.
-        // Nếu expectation không đạt, ném AssertionError.
+        // Read SOAP message/header using the appropriate API.
+        // If expectation is not met, throw AssertionError.
     }
 }
 ~~~
 
-Đây là skeleton; cần triển khai phần đọc Header bằng SOAP API tương ứng message type/SOAP version. Không đọc raw transport bytes hoặc parse XML bằng string matching nếu SOAP API đã cung cấp accessor.
+This is a skeleton; implement the Header reading using the SOAP API corresponding to your message type and SOAP version. Do not read raw transport bytes or parse XML with string matching when the SOAP API already provides accessors.
 
-### 16.2. Viết matcher có failure message tốt
+### 16.2. Writing Matchers with Clear Failure Messages
 
-Một custom matcher nên kiểm tra URI/message type null hoặc không đúng loại rõ ràng; dùng QName/namespace-aware APIs; chỉ đọc dữ liệu thuộc contract; ném `AssertionError` cụ thể với giá trị thực ở mức an toàn; không ghi credentials/WS-Security token/PII; không mutate request; và không tiêu thụ stream theo cách khiến bước khác không đọc được.
+A custom matcher should: clearly check for null or unexpected URI/message types; use QName/namespace-aware APIs; read only data belonging to the contract; throw a specific `AssertionError` showing safe actual values; avoid logging credentials/WS-Security tokens/PII; avoid mutating the request; and avoid consuming streams in a way that prevents subsequent steps from reading them.
 
-Đừng tạo matcher tùy chỉnh để viết lại `payload` hoặc `xpath` chỉ vì muốn tên method khác. Dùng API dựng sẵn khi nó diễn đạt đúng requirement.
+Do not write custom matchers just to reimplement `payload` or `xpath` for a different method name. Use built-in APIs whenever they express the requirement cleanly.
 
-## 17. RequestMatcher khác ResponseMatcher và RequestCreator thế nào?
+## 17. How RequestMatcher Differs from ResponseMatcher and RequestCreator
 
-| Interface | Package | Thời điểm | Nhiệm vụ |
+| Interface | Package | Timing | Responsibility |
 | --- | --- | --- | --- |
-| `RequestCreator` | `org.springframework.ws.test.server` | Trước khi server test dispatch | Tạo request message cho server. |
-| `RequestMatcher` | `org.springframework.ws.test.client` | Khi `WebServiceTemplate` gửi request trong client test | Xác minh URI và outbound request message. |
-| `ResponseMatcher` | `org.springframework.ws.test.server` | Sau khi endpoint trả response trong server test | Xác minh response message. |
+| `RequestCreator` | `org.springframework.ws.test.server` | Before server test dispatches | Creates a request message for the server. |
+| `RequestMatcher` | `org.springframework.ws.test.client` | When `WebServiceTemplate` sends a request in client tests | Verifies the URI and outbound request message. |
+| `ResponseMatcher` | `org.springframework.ws.test.server` | After the endpoint returns a response in server tests | Verifies the response message. |
 
 Client-side flow:
 
 ~~~text
 WebServiceTemplate
-    → RequestMatcher xác minh request
-    → ResponseCreator dựng response
-    → WebServiceTemplate nhận response
+    → RequestMatcher verifies request
+    → ResponseCreator builds response
+    → WebServiceTemplate receives response
 ~~~
 
 Server-side flow:
 
 ~~~text
 MockWebServiceClient
-    → RequestCreator tạo request
-    → MessageDispatcher/Endpoint xử lý
-    → ResponseMatcher xác minh response
+    → RequestCreator creates request
+    → MessageDispatcher/Endpoint processes
+    → ResponseMatcher verifies response
 ~~~
 
-Tên gần giống nhưng vị trí hoàn toàn khác. Hãy xác định test đang kiểm tra **client gửi ra** hay **server trả về** trước khi chọn API.
+The names look similar, but their positions are completely different. Identify whether the test verifies **outbound client requests** or **inbound/outbound server responses** before picking an API.
 
-## 18. Những lỗi thường gặp khi viết RequestMatchers
+## 18. Common Mistakes When Writing RequestMatchers
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không có request expectation được đáp ứng | Client không gọi template, flow return sớm hoặc gọi template khác. | Kiểm tra bean/template được mock và gọi `verify()`. |
-| `connectionTo(...)` fail | URI runtime khác cấu hình test, path/context/query khác. | Kiểm tra config và destination thật. |
-| `payload(...)` fail | JAXB namespace, QName, element order hoặc value sai. | Kiểm tra XML fixture và marshaller context. |
-| `validPayload(...)` fail | XSD sai version hoặc payload vi phạm schema. | Dùng XSD contract thật và các schema dependencies. |
-| XPath không tìm node | Thiếu namespace map hoặc sai absolute path. | Dùng overload `xpath(expression, namespaces)`. |
-| XPath chọn sai node | Dùng local-name() quá rộng hoặc expression thiếu scope. | Dùng QName/namespace và absolute XPath. |
-| `soapHeader(...)` fail | Interceptor không thêm Header hoặc QName sai. | Kiểm tra interceptor, SOAP version và QName. |
-| `soapEnvelope(...)` fail | Fixture cố định metadata động như timestamp/MessageID. | Chuyển sang payload/Header/XPath matcher cụ thể. |
-| Test pass với request sai | Chỉ dùng `anything()` hoặc matcher quá lỏng. | Thêm assertion đúng contract, XSD và URI. |
-| Client không unmarshal response giả | Response payload namespace/QName không đúng JAXB model. | Sửa response fixture theo response XSD. |
-| Fault test không ném exception dự kiến | Fault type/SOAP version hoặc client fault resolver khác assumption. | Kiểm tra response Fault và template exception mapping. |
-| `verify()` báo thiếu request | Operation chưa được gọi hoặc expectation chưa match. | Xác minh branch, URI, request count và test setup. |
-| Matcher custom làm hỏng assertion khác | Đọc/tiêu thụ stream hoặc mutate message. | Dùng API accessor/copy có chủ ý và không sửa message. |
-| Mock test pass nhưng production gửi sai TLS/HTTP headers | Mock server không mở kết nối network thật. | Bổ sung integration test transport/HTTP riêng. |
+| No request expectation matched | Client did not call template, flow returned early, or called a different template. | Check which bean/template is mocked and call `verify()`. |
+| `connectionTo(...)` fails | Runtime URI differs from test config, path/context/query mismatch. | Verify config and actual destination. |
+| `payload(...)` fails | Wrong JAXB namespace, QName, element order, or value. | Check XML fixture and marshaller context. |
+| `validPayload(...)` fails | Wrong XSD version or payload violates schema. | Use the real contract XSD and schema dependencies. |
+| XPath finds no nodes | Missing namespace map or wrong absolute path. | Use the `xpath(expression, namespaces)` overload. |
+| XPath selects wrong node | Overly broad `local-name()` or unscoped expression. | Use QName/namespaces and absolute XPath. |
+| `soapHeader(...)` fails | Interceptor did not add Header or wrong QName. | Check interceptor, SOAP version, and QName. |
+| `soapEnvelope(...)` fails | Fixture hard-codes dynamic metadata like timestamp/MessageID. | Switch to specific payload/Header/XPath matchers. |
+| Test passes with wrong request | Only using `anything()` or overly loose matchers. | Add assertions matching contract, XSD, and URI. |
+| Client fails to unmarshal mock response | Response payload namespace/QName does not match JAXB model. | Fix response fixture per response XSD. |
+| Fault test doesn't throw expected exception | Fault type/SOAP version or client fault resolver differs from assumption. | Verify Fault response and template exception mapping. |
+| `verify()` reports missing request | Operation was not called or expectation didn't match. | Check branches, URI, request count, and test setup. |
+| Custom matcher breaks other assertions | Consumed stream or mutated message. | Use API accessors/deliberate copies and do not mutate the message. |
+| Mock tests pass but prod sends wrong TLS/HTTP headers | Mock server does not open real network connections. | Add separate HTTP/transport integration tests. |
 
-### 18.1. Prefix không phải QName
+### 18.1. A Prefix Is Not a QName
 
-Hai XML fragment có thể biểu diễn cùng QName:
+Two XML fragments can represent the same QName:
 
 ~~~xml
 <ord:orderId xmlns:ord="https://example.com/orders/v1">ORD-1001</ord:orderId>
@@ -782,44 +782,44 @@ Hai XML fragment có thể biểu diễn cùng QName:
 <o:orderId xmlns:o="https://example.com/orders/v1">ORD-1001</o:orderId>
 ~~~
 
-Prefix khác, namespace URI và local part giống nhau. Test nên kiểm tra namespace URI, không gắn cứng prefix nếu prefix không phải lexical requirement của đối tác.
+The prefix differs, while the namespace URI and local part are identical. Tests should verify the namespace URI, not hard-code prefixes unless the prefix is a lexical requirement of the partner.
 
-### 18.2. Không dùng payload fixture sai contract để làm test pass
+### 18.2. Do Not Use Contract-Violating Payload Fixtures Just to Pass Tests
 
-Nếu fixture XML được viết theo implementation hiện tại nhưng sai WSDL/XSD, test có thể đóng băng bug. Fixture cần đối chiếu contract được version hóa, nhất là QName, sequence, optional elements, SOAP version và Fault types.
+If an XML fixture is written to match the current buggy implementation rather than the WSDL/XSD, tests can freeze the bug in place. Fixtures must be checked against the versioned contract—especially QNames, sequence, optional elements, SOAP version, and Fault types.
 
-### 18.3. Không log raw request khi test thất bại trong môi trường có secrets thật
+### 18.3. Do Not Log Raw Requests on Test Failure in Environments with Real Secrets
 
-Request có thể chứa WS-Security UsernameToken, signature, PII hoặc payload kinh doanh. Dùng synthetic credentials/data trong fixture, redaction khi logging và tránh để assertion dump toàn bộ payload nhạy cảm.
+Requests may contain WS-Security UsernameTokens, signatures, PII, or business payloads. Use synthetic credentials/data in fixtures, redact when logging, and avoid assertions that dump entire sensitive payloads.
 
-## 19. MockWebServiceServer kiểm tra được gì và không kiểm tra được gì?
+## 19. What MockWebServiceServer Can and Cannot Verify
 
-### Có thể kiểm tra
+### Can Verify
 
-- URI mà `WebServiceTemplate` yêu cầu;
-- XML payload sau khi marshal;
-- XSD validity của request;
-- XPath/field value;
-- SOAP Header block;
+- The URI requested by `WebServiceTemplate`;
+- XML payload after marshalling;
+- XSD validity of the request;
+- XPath/field values;
+- SOAP Header blocks;
 - SOAP Envelope;
-- Request flow theo expectation;
-- Cách client xử lý SOAP response/Fault hoặc exception được mô phỏng.
+- Request flow against expectations;
+- How the client handles simulated SOAP responses/Faults or exceptions.
 
-### Không tự kiểm tra
+### Cannot Verify by Itself
 
-- DNS, routing, firewall hoặc endpoint server đối tác;
-- TLS handshake, certificate chain, hostname verification, mTLS;
-- Reverse proxy, gateway auth, HTTP status/headers ngoài behavior mock connection;
-- Network timeouts và connection pool thật;
-- SMTP/IMAP, XMPP, JMS hoặc message broker delivery;
-- SOAP server thực đã nhận và xử lý request;
-- Tải/concurrency trên network thật.
+- DNS, routing, firewalls, or partner server endpoints;
+- TLS handshakes, certificate chains, hostname verification, mTLS;
+- Reverse proxies, gateway auth, HTTP status/headers outside mock connection behavior;
+- Real network timeouts and connection pools;
+- SMTP/IMAP, XMPP, JMS, or message broker delivery;
+- Whether the real SOAP server actually received and processed the request;
+- Load/concurrency over a real network.
 
-`MockWebServiceServer` thay thế message sender trong test. Vì vậy nó kiểm tra request tại ranh giới Spring-WS, không phải test wire-level của transport. Nếu yêu cầu có TLS, HTTP headers, proxy, timeout hoặc interoperability với server đối tác, cần thêm integration test qua embedded server/staging hoặc một test transport phù hợp.
+`MockWebServiceServer` replaces the message sender in tests. Thus it verifies requests at the Spring-WS boundary, not wire-level transport behavior. If requirements include TLS, HTTP headers, proxies, timeouts, or partner server interoperability, add integration tests via an embedded server, staging, or an appropriate test transport.
 
-## 20. Ví dụ đầy đủ: OrderClient với request validation
+## 20. Full Example: OrderClient with Request Validation
 
-### 20.1. Client minh họa
+### 20.1. Illustrative Client
 
 ~~~java
 import org.springframework.ws.client.core.WebServiceTemplate;
@@ -839,9 +839,9 @@ public class OrderClient {
 }
 ~~~
 
-Các lớp `GetOrderRequest`/`OrderResponse` là model sinh từ XSD. Template cần có defaultUri và marshaller/unmarshaller trong cấu hình test.
+`GetOrderRequest`/`OrderResponse` are XSD-generated model classes. The template needs a `defaultUri` and marshaller/unmarshaller in the test configuration.
 
-### 20.2. Test client
+### 20.2. Client Test
 
 ~~~java
 import java.util.Map;
@@ -899,9 +899,9 @@ class OrderClientTest {
 }
 ~~~
 
-Ví dụ giả định `createConfiguredTemplate()` trả template có default URI khớp expectation, JAXB marshaller đã biết các model, và XSD resource tồn tại. `OrderResponse` là class JAXB sinh từ response XSD. Ví dụ tập trung vào pattern test, không thay thế cấu hình dependency/bean của từng project.
+This example assumes `createConfiguredTemplate()` returns a template whose default URI matches the expectation, whose JAXB marshaller knows the model classes, and whose XSD resource exists. `OrderResponse` is a JAXB class generated from the response XSD. The example focuses on the test pattern and does not replace per-project dependency/bean configuration.
 
-### 20.3. Test Fault handling
+### 20.3. Testing Fault Handling
 
 ~~~java
 import java.util.Locale;
@@ -912,122 +912,122 @@ mockServer.expect(payload(expectedRequest))
         "Temporary partner failure",
         Locale.ENGLISH));
 
-// Gọi client và assert exception theo Fault resolver/client behavior.
-// Gọi verify() sau khi request đã được gửi.
+// Call the client and assert the exception per the Fault resolver/client behavior.
+// Call verify() after the request has been sent.
 ~~~
 
-Fault response giả cho phép kiểm tra client exception mapping. Không mặc định mọi Fault đều được ném cùng một Java exception trong mọi cấu hình; xác minh behavior thực của `WebServiceTemplate`, `SoapFaultMessageResolver` và exception handling ứng dụng.
+Mock Fault responses allow you to test client exception mapping. Do not assume every Fault throws the exact same Java exception across all configurations; verify the actual behavior of `WebServiceTemplate`, `SoapFaultMessageResolver`, and application exception handling.
 
-## 21. Checklist kiểm thử client SOAP
+## 21. SOAP Client Testing Checklist
 
 ### Setup
 
-- [ ] MockWebServiceServer được gắn vào đúng WebServiceTemplate/client.
-- [ ] Template có message factory và JAXB marshaller/unmarshaller phù hợp.
-- [ ] Expectation được khai báo trước khi gọi client.
-- [ ] Có verify() sau khi client hoàn thành.
+- [ ] `MockWebServiceServer` is bound to the exact `WebServiceTemplate`/client.
+- [ ] Template has the right message factory and JAXB marshaller/unmarshaller.
+- [ ] Expectations are declared before calling the client.
+- [ ] `verify()` is called after the client finishes.
 
-### Request contract
+### Request Contract
 
-- [ ] connectionTo(...) kiểm tra URI khi destination là một phần requirement.
-- [ ] payload(...) xác minh QName, namespace và field quan trọng.
-- [ ] validPayload(...) dùng đúng XSD version và schema imports.
-- [ ] XPath có namespace map rõ và absolute path phù hợp.
-- [ ] soapHeader(...) xác minh Header block cần thiết.
-- [ ] soapEnvelope(...) chỉ dùng khi toàn bộ Envelope là requirement.
-- [ ] Custom matcher có failure message rõ và không mutate message.
+- [ ] `connectionTo(...)` verifies the URI when the destination is part of the requirement.
+- [ ] `payload(...)` verifies QName, namespace, and critical fields.
+- [ ] `validPayload(...)` uses the right XSD version and schema imports.
+- [ ] XPath uses explicit namespace maps and appropriate absolute paths.
+- [ ] `soapHeader(...)` verifies required Header blocks.
+- [ ] `soapEnvelope(...)` is used only when the entire Envelope is a requirement.
+- [ ] Custom matchers have clear failure messages and do not mutate messages.
 
-### Response simulation và reliability
+### Response Simulation and Reliability
 
-- [ ] withPayload(...) mô phỏng success response đúng XSD.
-- [ ] Fault response dùng đúng SOAP version/category.
-- [ ] withException(...)/withError(...) dùng khi cần test transport error mapping.
-- [ ] Có tests cho retry, timeout và duplicate khi operation có side effect.
-- [ ] Không dùng anything() làm expectation duy nhất cho test contract.
+- [ ] `withPayload(...)` simulates XSD-compliant success responses.
+- [ ] Fault responses use the right SOAP version/category.
+- [ ] `withException(...)`/`withError(...)` are used when testing transport error mapping.
+- [ ] Tests exist for retries, timeouts, and duplicates when operations have side effects.
+- [ ] `anything()` is not used as the sole expectation for contract tests.
 
-### Giới hạn
+### Limitations
 
-- [ ] Có integration tests riêng cho TLS/certificate/proxy/HTTP headers nếu cần.
-- [ ] Không coi mock pass là bằng chứng partner server thực nhận được request.
-- [ ] Không log raw secrets/WS-Security token hoặc dữ liệu nhạy cảm.
+- [ ] Separate integration tests exist for TLS/certificates/proxies/HTTP headers if required.
+- [ ] Passing mocks are not treated as proof that the partner server received the request.
+- [ ] Raw secrets/WS-Security tokens or sensitive data are not logged.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. RequestMatcher.match(...) nhận những tham số nào?
-2. Vì sao matcher cần nhận cả URI và WebServiceMessage?
-3. RequestMatchers khác RequestCreators như thế nào?
-4. Khi nào dùng MockWebServiceServer.createServer(WebServiceTemplate)?
-5. Factory createServer(ApplicationContext) cần tìm thấy bean nào?
-6. connectionTo(...) xác minh điều gì và không xác minh điều gì?
-7. payload(...) khác validPayload(...) ở mục đích nào?
-8. Vì sao XPath cần namespace mapping?
-9. soapHeader(QName) chứng minh được gì và không chứng minh được gì?
-10. Khi nào soapEnvelope(...) hữu ích, khi nào quá chặt?
-11. anything() có thể làm test contract yếu đi như thế nào?
-12. andExpect(...) thêm điều kiện cho một request ra sao?
-13. andRespond(...) nhận interface nào?
-14. Tại sao test cần verify() sau khi gọi client?
-15. withException(...) và withError(...) mô phỏng lỗi khác nhau thế nào?
-16. Khi nào cần custom RequestMatcher?
-17. RequestMatcher và ResponseMatcher thuộc package nào?
-18. Vì sao mock sender không kiểm tra TLS handshake hoặc reverse proxy?
-19. Cách kiểm tra WS-Security Header có mặt khác gì xác minh chữ ký hợp lệ?
-20. Làm sao tránh prefix namespace tình cờ làm test fail hoặc pass sai?
+1. What parameters does `RequestMatcher.match(...)` receive?
+2. Why does a matcher need both the URI and the `WebServiceMessage`?
+3. How does `RequestMatchers` differ from `RequestCreators`?
+4. When do you use `MockWebServiceServer.createServer(WebServiceTemplate)`?
+5. What beans must the `createServer(ApplicationContext)` factory find?
+6. What does `connectionTo(...)` verify and what does it not verify?
+7. How do `payload(...)` and `validPayload(...)` differ in purpose?
+8. Why does XPath require namespace mapping?
+9. What does `soapHeader(QName)` prove and what does it not prove?
+10. When is `soapEnvelope(...)` useful, and when is it too strict?
+11. How can `anything()` weaken a contract test?
+12. How does `andExpect(...)` add conditions to a request?
+13. Which interface does `andRespond(...)` accept?
+14. Why do tests need `verify()` after calling the client?
+15. How do `withException(...)` and `withError(...)` simulate errors differently?
+16. When is a custom `RequestMatcher` needed?
+17. Which packages do `RequestMatcher` and `ResponseMatcher` belong to?
+18. Why can't a mock sender test TLS handshakes or reverse proxies?
+19. How does checking the presence of a WS-Security Header differ from verifying a valid signature?
+20. How do you prevent incidental namespace prefixes from causing false test failures or false passes?
 
-## 23. Bài tập thực hành
+## 23. Hands-On Exercise
 
-**Bối cảnh:** Bạn xây `OrderClient` gọi SOAP partner với operation `GetOrder` và `CancelOrder`. WSDL công bố SOAP 1.1, payload namespace `https://example.com/orders/v1`, và XSD có import `common-types.xsd`. Client phải gửi WS-Addressing Action và WS-Security Header.
+**Scenario:** You are building `OrderClient` to call a SOAP partner with `GetOrder` and `CancelOrder` operations. The WSDL specifies SOAP 1.1, payload namespace `https://example.com/orders/v1`, and the XSD imports `common-types.xsd`. The client must send a WS-Addressing Action and a WS-Security Header.
 
-### Phần A — Setup mock server
+### Part A — Mock Server Setup
 
-1. Tạo `WebServiceTemplate` với SOAP 1.1 message factory, JAXB marshaller/unmarshaller và default URI.
-2. Tạo `MockWebServiceServer` từ template.
-3. Tạo fixture XML request/response theo XSD/WSDL contract.
+1. Create a `WebServiceTemplate` with a SOAP 1.1 message factory, JAXB marshaller/unmarshaller, and default URI.
+2. Create a `MockWebServiceServer` from the template.
+3. Create request/response XML fixtures matching the XSD/WSDL contract.
 
-### Phần B — Kiểm tra request
+### Part B — Request Verification
 
-4. Dùng `connectionTo(...)` xác minh URI partner.
-5. Dùng `payload(...)` xác minh `GetOrderRequest` đúng QName/namespace/orderId.
-6. Dùng `validPayload(...)` với request XSD và common-types XSD.
-7. Dùng XPath kiểm tra `orderId` không rỗng và đúng định dạng.
-8. Dùng `soapHeader(QName)` kiểm tra WS-Addressing Action và WS-Security Header có mặt.
-9. Viết custom matcher khi cần so sánh MessageID/RelatesTo hoặc metadata động.
-10. Có một test `CancelOrder` và xác minh field `reason` được marshal đúng.
+4. Use `connectionTo(...)` to verify the partner URI.
+5. Use `payload(...)` to verify `GetOrderRequest` has the right QName/namespace/orderId.
+6. Use `validPayload(...)` with the request XSD and common-types XSD.
+7. Use XPath to verify `orderId` is non-empty and properly formatted.
+8. Use `soapHeader(QName)` to verify the WS-Addressing Action and WS-Security Header are present.
+9. Write a custom matcher when you need to compare `MessageID`/`RelatesTo` or dynamic metadata.
+10. Add a `CancelOrder` test and verify the `reason` field is marshalled correctly.
 
-### Phần C — Mô phỏng response/error
+### Part C — Simulating Responses/Errors
 
-11. Dùng `withPayload(...)` trả success response.
-12. Dùng `withClientOrSenderFault(...)` để mô phỏng request bị đối tác từ chối.
-13. Dùng `withServerOrReceiverFault(...)` mô phỏng partner failure.
-14. Dùng `withException(...)` để kiểm tra network error mapping và retry policy.
-15. Gọi `verify()` và tạo test âm cố ý không gọi client để thấy expectation chưa được đáp ứng.
+11. Use `withPayload(...)` to return a success response.
+12. Use `withClientOrSenderFault(...)` to simulate a partner-rejected request.
+13. Use `withServerOrReceiverFault(...)` to simulate a partner failure.
+14. Use `withException(...)` to test network error mapping and retry policy.
+15. Call `verify()` and create a negative test that intentionally skips calling the client to see the unfulfilled expectation failure.
 
-### Phần D — Robustness
+### Part D — Robustness
 
-16. Làm sai namespace trong fixture và xác minh matcher phát hiện.
-17. Bỏ một field bắt buộc trong request và xác minh `validPayload(...)` fail.
-18. Đổi destination URI và xác minh `connectionTo(...)` fail.
-19. Bỏ WS-Security Header để xác minh matcher Header fail; kiểm tra chữ ký thật ở một test riêng phù hợp.
-20. Bổ sung HTTP integration test cho TLS/headers nếu các thuộc tính transport đó là yêu cầu sản phẩm.
+16. Break the namespace in a fixture and verify the matcher catches it.
+17. Omit a required field in the request and verify `validPayload(...)` fails.
+18. Change the destination URI and verify `connectionTo(...)` fails.
+19. Omit the WS-Security Header to verify the Header matcher fails; test real signing in a separate dedicated test.
+20. Add an HTTP integration test for TLS/headers if those transport properties are production requirements.
 
-**Tiêu chí đạt:** client test chứng minh đúng URI, đúng SOAP payload, hợp XSD, đúng XPath/Header contract, xử lý response/Fault/error theo kỳ vọng và `verify()` xác nhận request đã được gửi. Các giới hạn TLS/network/partner interoperability được kiểm thử riêng ở đúng môi trường.
+**Acceptance criteria:** client tests prove the right URI, right SOAP payload, XSD compliance, right XPath/Header contract, expected response/Fault/error handling, and `verify()` confirms the request was sent. TLS/network/partner interoperability limits are tested separately in appropriate environments.
 
-## 24. Tài liệu tham khảo chính thức
+## 24. Official References
 
-- [Spring Web Services Reference 4.1.4 — Client-side Testing](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): kiến trúc MockWebServiceServer, RequestMatcher, RequestMatchers, ResponseCreator.
-- [MockWebServiceServer API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/client/MockWebServiceServer.html): createServer, expect, verify, reset.
-- [RequestMatcher API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/client/RequestMatcher.html): contract match(URI, WebServiceMessage).
-- [RequestMatchers API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/client/RequestMatchers.html): anything, connectionTo, payload, validPayload, xpath, soapHeader, soapEnvelope.
-- [RequestXPathExpectations API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/client/RequestXPathExpectations.html): exists, doesNotExist, evaluatesTo.
-- [ResponseActions API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/client/ResponseActions.html): andExpect và andRespond.
-- [ResponseCreators API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/client/ResponseCreators.html): dựng payload, SOAP Envelope, SOAP Fault và transport errors.
+- [Spring Web Services Reference 4.1.4 — Client-side Testing](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): `MockWebServiceServer`, `RequestMatcher`, `RequestMatchers`, and `ResponseCreator` architecture.
+- [MockWebServiceServer API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/client/MockWebServiceServer.html): `createServer`, `expect`, `verify`, `reset`.
+- [RequestMatcher API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/client/RequestMatcher.html): `match(URI, WebServiceMessage)` contract.
+- [RequestMatchers API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/client/RequestMatchers.html): `anything`, `connectionTo`, `payload`, `validPayload`, `xpath`, `soapHeader`, `soapEnvelope`.
+- [RequestXPathExpectations API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/client/RequestXPathExpectations.html): `exists`, `doesNotExist`, `evaluatesTo`.
+- [ResponseActions API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/client/ResponseActions.html): `andExpect` and `andRespond`.
+- [ResponseCreators API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/client/ResponseCreators.html): building payloads, SOAP Envelopes, SOAP Faults, and transport errors.
 
-Các liên kết Javadoc trên tham chiếu Spring-WS **4.1.4**. Nếu dự án dùng release khác, hãy đối chiếu đúng dependency/API, SOAP version và XMLUnit integration trước khi sao chép ví dụ.
+These Javadoc links reference Spring-WS **4.1.4**. If your project uses another release, check the corresponding dependencies/APIs, SOAP version, and XMLUnit integration before copying examples.
 
-## 25. Tổng kết
+## 25. Summary
 
-**RequestMatcher là strategy xác minh URI và SOAP request outbound; RequestMatchers cung cấp các matcher dựng sẵn; MockWebServiceServer gắn mock sender vào WebServiceTemplate, kiểm tra request rồi tạo response thông qua ResponseCreator.** `andExpect(...)` ghép nhiều điều kiện cho cùng request, còn `verify()` xác nhận expectation đã được đáp ứng.
+**`RequestMatcher` is the strategy that verifies the URI and outbound SOAP request; `RequestMatchers` provides built-in matchers; `MockWebServiceServer` attaches a mock sender to `WebServiceTemplate`, checks requests, and creates responses through `ResponseCreator`.** `andExpect(...)` chains multiple conditions for the same request, while `verify()` confirms expectations were met.
 
-Trong dịch vụ SOAP contract-first, hãy kiểm tra đúng những gì đối tác phụ thuộc: destination URI, payload QName/namespace, XSD validity, các giá trị bằng XPath và SOAP Header/Envelope khi cần. Sử dụng `anything()` có giới hạn, custom matcher cho invariant đặc thù và response creators để kiểm tra cách client xử lý success, Fault lẫn transport errors.
+In contract-first SOAP services, verify exactly what partners depend on: destination URI, payload QName/namespace, XSD validity, field values via XPath, and SOAP Headers/Envelope when needed. Use `anything()` sparingly, custom matchers for specialized invariants, and response creators to verify how the client handles successes, Faults, and transport errors.
 
-**Ghi nhớ:** một `MockWebServiceServer` test pass chứng minh request mà `WebServiceTemplate` tạo ra thỏa expectation trong mock boundary. Nó không tự chứng minh DNS, TLS, proxy hoặc SOAP server của đối tác hoạt động. Một bộ client tests tốt kết hợp RequestMatchers chính xác với integration tests ở những ranh giới transport thực tế.
+**Remember:** a passing `MockWebServiceServer` test proves that the request generated by `WebServiceTemplate` satisfies expectations within the mock boundary. It does not by itself prove DNS, TLS, proxies, or the partner's SOAP server work. A solid client test suite combines accurate `RequestMatchers` with integration tests at real transport boundaries.

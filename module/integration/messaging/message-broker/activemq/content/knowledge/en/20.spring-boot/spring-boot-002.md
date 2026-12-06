@@ -1,113 +1,113 @@
-# Quản lý phiên bản phụ thuộc và tránh trộn javax.jms với jakarta.jms
+# Managing Dependency Versions and Avoiding Mixing javax.jms with jakarta.jms
 
-> **Chương:** Spring Boot  
-> **Bối cảnh:** Tích hợp Apache ActiveMQ Classic hoặc ActiveMQ Artemis bằng Spring JMS trong ứng dụng Java. Bài chỉ tập trung vào **tương thích API, starter, client library và quản lý dependency**, không lặp lại kiến thức queue/topic, ACK, DLQ hay hướng dẫn cài broker. Ví dụ có mốc cụ thể **Spring Boot 2.7.18** và **3.3.5** để phân tích; chúng **không được mặc định là phiên bản mới nhất, còn hỗ trợ hoặc an toàn cho production tại thời điểm đọc**.
+> **Chapter:** Spring Boot  
+> **Context:** Integrating Apache ActiveMQ Classic or ActiveMQ Artemis with Spring JMS in Java applications. This article focuses solely on **API compatibility, starters, client libraries, and dependency management**, without repeating queue/topic fundamentals, ACK, DLQ, or broker installation guides. Examples reference **Spring Boot 2.7.18** and **3.3.5** for analysis; they are **not assumed to be the latest, still supported, or production-safe versions at the time of reading**.
 
-## 1. Lỗi điển hình: ứng dụng build được nhưng không tạo nổi JMS consumer
+## 1. Typical failure: the application builds, yet fails to create a JMS consumer
 
-Một đội nâng ứng dụng từ Spring Boot 2 lên Spring Boot 3. Họ giữ nguyên một thư viện chứa `javax.jms.ConnectionFactory` và thêm dependency `spring-boot-starter-activemq` mới. Build có thể thất bại ngay khi biên dịch, hoặc ứng dụng có thể gặp lỗi lúc khởi tạo bean JMS vì Spring Framework 6 đang tìm `jakarta.jms.ConnectionFactory`.
+A team upgrades an application from Spring Boot 2 to Spring Boot 3. They keep a library containing `javax.jms.ConnectionFactory` and add the new `spring-boot-starter-activemq` dependency. The build may fail at compile time, or the application may fail when initializing JMS beans because Spring Framework 6 looks for `jakarta.jms.ConnectionFactory`.
 
-Hai kiểu `ConnectionFactory` **không phải cùng một kiểu Java**:
+The two `ConnectionFactory` types are **not the same Java type**:
 
 ```text
 javax.jms.ConnectionFactory
 jakarta.jms.ConnectionFactory
 
-Tên đơn giản giống nhau: ConnectionFactory.
-Fully-qualified class name khác nhau: javax.jms.* != jakarta.jms.*.
-JVM không thể tự ép kiểu hay coi chúng là một interface.
+Simple class name is identical: ConnectionFactory.
+Fully-qualified class name differs: javax.jms.* != jakarta.jms.*.
+The JVM cannot auto-cast or treat them as the same interface.
 ```
 
-Nếu hai API JAR cùng có mặt trong classpath, chúng **có thể cùng tồn tại dưới hai package khác nhau** mà không nhất thiết làm Java báo duplicate class. Vấn đề là **provider object, Spring JMS và mã ứng dụng có dùng cùng một namespace hay không**. Một object triển khai interface `javax.jms.ConnectionFactory` không tự triển khai `jakarta.jms.ConnectionFactory`.
+If both API JARs are present on the classpath, they **can coexist under two distinct packages** without necessarily causing Java duplicate-class errors. The problem is **whether the provider object, Spring JMS, and application code use the same namespace**. An object implementing `javax.jms.ConnectionFactory` does not automatically implement `jakarta.jms.ConnectionFactory`.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this article, you will be able to:
 
-- Chọn đúng **dòng API JMS** cho Spring Boot/Spring Framework được dùng.
-- Quản lý version bằng **Spring Boot dependency management/BOM**, tránh ghép các phiên bản starter, Spring JMS và ActiveMQ client bằng tay.
-- Phân biệt dependency **ActiveMQ Classic** với **Artemis**, và phân biệt **client Java API** với giao thức kết nối broker.
-- Kiểm tra cây phụ thuộc Maven/Gradle, phân tích class thực tế trong JAR và nhận diện lỗi `javax`/`jakarta`.
-- Chuyển code Boot 2 sang Boot 3 một cách có kiểm chứng bằng compile test và integration test trên broker thật.
+- Select the right **JMS API line** for the Spring Boot/Spring Framework version in use.
+- Manage versions with **Spring Boot dependency management/BOM**, avoiding manual mixing of starter, Spring JMS, and ActiveMQ client versions.
+- Distinguish **ActiveMQ Classic** dependencies from **Artemis**, and distinguish the **Java client API** from the broker wire protocol.
+- Inspect Maven/Gradle dependency trees, examine actual classes inside JARs, and identify `javax`/`jakarta` mismatches.
+- Migrate Boot 2 code to Boot 3 in a verified manner using compile tests and integration tests against a real broker.
 
-## 2. Ma trận quyết định phiên bản: framework trước, client sau
+## 2. Version decision matrix: framework first, client second
 
-| Dòng ứng dụng | Spring Framework | Namespace JMS mà Spring JMS sử dụng | Java tối thiểu về mặt nền tảng | Client phải chọn |
+| Application line | Spring Framework | JMS namespace used by Spring JMS | Minimum platform Java | Client to choose |
 |---|---|---|---|---|
-| **Spring Boot 2.7.x** | Spring Framework 5.3.x | **`javax.jms.*`** | Java 8 cho dòng Boot 2.7, tùy giới hạn các dependency đi kèm | JMS provider/class triển khai **`javax.jms`** |
-| **Spring Boot 3.x** | Spring Framework 6.x | **`jakarta.jms.*`** | **Java 17** | JMS provider/class triển khai **`jakarta.jms`** |
-| **Spring Boot 4.x và các nhánh mới hơn** | Thay đổi theo release cụ thể | Theo Spring JMS/BOM của release đang dùng; không suy từ ví dụ 3.x | Kiểm tra release notes | Dùng starter/client được BOM và nhà cung cấp xác nhận tương thích |
+| **Spring Boot 2.7.x** | Spring Framework 5.3.x | **`javax.jms.*`** | Java 8 for Boot 2.7 line, subject to accompanying dependency constraints | JMS provider/classes implementing **`javax.jms`** |
+| **Spring Boot 3.x** | Spring Framework 6.x | **`jakarta.jms.*`** | **Java 17** | JMS provider/classes implementing **`jakarta.jms`** |
+| **Spring Boot 4.x and newer branches** | Varies by specific release | Follows the Spring JMS/BOM of the active release; do not infer from 3.x examples | Check release notes | Use starter/client confirmed compatible by the BOM and vendor |
 
-**Thứ tự quyết định đúng:** chọn phiên bản Spring Boot được tổ chức hỗ trợ → xác nhận Spring Framework/JMS API tương ứng → chọn **starter** Classic hoặc Artemis → để BOM quản lý phiên bản của các thành phần transitive → kiểm tra client kết nối được với phiên bản broker đang vận hành.
+**Proper decision order:** pick an organization-supported Spring Boot version → confirm the corresponding Spring Framework/JMS API → choose the Classic or Artemis **starter** → let the BOM manage transitive component versions → verify the client connects to the running broker version.
 
-Đừng bắt đầu bằng câu hỏi “broker Classic của chúng ta là 5.x, vậy dùng `javax.jms`”. **Broker process** và **JMS namespace trong JVM ứng dụng** nằm ở hai tầng khác nhau.
+Do not start with the question "our Classic broker is 5.x, so use `javax.jms`." The **broker process** and the **JMS namespace inside the application JVM** sit at two separate layers.
 
-### 2.1 Vì sao chuyển `javax` sang `jakarta` là thay đổi lớn?
+### 2.1 Why moving from `javax` to `jakarta` is a major change
 
-Spring Boot 2 dùng Spring Framework 5, trong đó Spring JMS tương tác với Java EE/JMS namespace cũ. Spring Boot 3 dùng Spring Framework 6 và **Jakarta Messaging** namespace. Những method quen thuộc như `createConnection()`, `createSession()`, `send()`, `receive()` có thể trông tương tự, nhưng chữ ký bytecode của chúng tham chiếu tới **những class khác nhau**.
+Spring Boot 2 uses Spring Framework 5, where Spring JMS interacts with the legacy Java EE/JMS namespace. Spring Boot 3 uses Spring Framework 6 and the **Jakarta Messaging** namespace. Familiar methods like `createConnection()`, `createSession()`, `send()`, and `receive()` may look identical, yet their bytecode signatures reference **different classes**.
 
-Ví dụ:
+Example:
 
 ```java
-// Dùng với Spring Boot 2 / Spring JMS 5:
+// For Spring Boot 2 / Spring JMS 5:
 import javax.jms.ConnectionFactory;
 import javax.jms.Message;
 import javax.jms.TextMessage;
 
-// Dùng với Spring Boot 3 / Spring JMS 6:
+// For Spring Boot 3 / Spring JMS 6:
 import jakarta.jms.ConnectionFactory;
 import jakarta.jms.Message;
 import jakarta.jms.TextMessage;
 ```
 
-Đây không chỉ là một lỗi import ở IDE. Một thư viện bên thứ ba **đã được compile** với `javax.jms` không tự thay đổi binary signature khi bạn sửa import trong ứng dụng chính.
+This is not merely an IDE import issue. A third-party library **already compiled** against `javax.jms` does not change its binary signature when you edit imports in the main application.
 
-### 2.2 Bẫy tên Maven artifact: groupId `jakarta.jms` chưa chắc là package `jakarta.jms`
+### 2.2 Maven artifact naming trap: groupId `jakarta.jms` does not guarantee package `jakarta.jms`
 
-Tên Maven coordinate và package thực tế trong class file **không đồng nghĩa**. Trong giai đoạn chuyển tiếp Jakarta EE 8:
+The Maven coordinate name and the actual package inside class files **are not synonymous**. During the Jakarta EE 8 transition:
 
-| API artifact (minh họa) | Package class trong JAR | Phù hợp ở đâu? |
+| API artifact (illustrative) | Class package in JAR | Where does it fit? |
 |---|---|---|
-| `javax.jms:javax.jms-api:2.0.1` | `javax/jms/...` | Dòng JMS cũ |
-| `jakarta.jms:jakarta.jms-api:2.0.x` | **`javax/jms/...`** | Jakarta Messaging 2.0 thuộc giai đoạn vẫn dùng namespace `javax` |
-| `jakarta.jms:jakarta.jms-api:3.x` | **`jakarta/jms/...`** | Spring JMS 6 / Boot 3 và client Jakarta tương ứng |
+| `javax.jms:javax.jms-api:2.0.1` | `javax/jms/...` | Legacy JMS line |
+| `jakarta.jms:jakarta.jms-api:2.0.x` | **`javax/jms/...`** | Jakarta Messaging 2.0 from the transition era still using the `javax` namespace |
+| `jakarta.jms:jakarta.jms-api:3.x` | **`jakarta/jms/...`** | Spring JMS 6 / Boot 3 and matching Jakarta clients |
 
-Do đó, **không được kết luận “thấy `jakarta.jms-api` trong `mvn dependency:tree` là đã chuyển sang Jakarta namespace”**. Phải xem **version và package thực tế**. Ngược lại, không nên viết rule cấm mọi artifact có groupId `jakarta.jms` trong dự án Boot 2, vì một bản 2.0.x có thể chính là API `javax.jms` mà dependency management cũ chọn.
+Therefore, **do not conclude "seeing `jakarta.jms-api` in `mvn dependency:tree` means we are already on the Jakarta namespace."** Check the **version and actual packages**. Conversely, do not write a rule banning every artifact with groupId `jakarta.jms` in a Boot 2 project, because a 2.0.x release may be the very `javax.jms` API selected by legacy dependency management.
 
-## 3. Hai sản phẩm ActiveMQ, bốn nhóm dependency dễ lẫn
+## 3. Two ActiveMQ products, four easily confused dependency groups
 
-**ActiveMQ Classic** và **ActiveMQ Artemis** đều có broker, client và API liên quan, nhưng không dùng lẫn starter/client chỉ vì tên sản phẩm đều có chữ ActiveMQ.
+**ActiveMQ Classic** and **ActiveMQ Artemis** both have brokers, clients, and related APIs, but starters/clients are not interchangeable just because both product names contain "ActiveMQ."
 
-| Broker / client mục tiêu | Spring Boot 2.7.x, JMS `javax` | Spring Boot 3.x, JMS `jakarta` |
+| Target broker / client | Spring Boot 2.7.x, JMS `javax` | Spring Boot 3.x, JMS `jakarta` |
 |---|---|---|
-| **ActiveMQ Classic** | `spring-boot-starter-activemq` với Classic JMS client **`activemq-client`** do dependency management tương ứng chọn | `spring-boot-starter-activemq` với Classic client biến thể **`activemq-client-jakarta`** khi Spring Boot release hỗ trợ |
-| **ActiveMQ Artemis** | `spring-boot-starter-artemis` với client JMS kiểu **`artemis-jms-client`** | `spring-boot-starter-artemis` với client Jakarta JMS, thường là **`artemis-jakarta-client`** |
+| **ActiveMQ Classic** | `spring-boot-starter-activemq` with Classic JMS client **`activemq-client`** selected by corresponding dependency management | `spring-boot-starter-activemq` with Classic client variant **`activemq-client-jakarta`** when supported by the Spring Boot release |
+| **ActiveMQ Artemis** | `spring-boot-starter-artemis` with JMS client like **`artemis-jms-client`** | `spring-boot-starter-artemis` with Jakarta JMS client, typically **`artemis-jakarta-client`** |
 
-Đây là **quan hệ khái niệm để nhận diện client**, không phải yêu cầu tự thêm tất cả các artifact kể trên vào `pom.xml`. Trong một ứng dụng bình thường nên chọn **một starter broker** và để starter/BOM kéo client đúng. Nếu có use case nối nhiều broker cùng lúc, cần thiết kế **nhiều `ConnectionFactory` có tên rõ ràng**, mapping `JmsTemplate`/`JmsListenerContainerFactory` riêng và kiểm chứng routing; đó không phải cấu hình auto-configuration mặc định.
+This is a **conceptual relationship for identifying clients**, not an instruction to add all of the above artifacts to `pom.xml`. In a normal application, pick **one broker starter** and let the starter/BOM pull in the right client. If you have a use case connecting to multiple brokers simultaneously, you need **explicitly named `ConnectionFactory` beans**, separate `JmsTemplate`/`JmsListenerContainerFactory` mappings, and verified routing; that is not the default auto-configuration.
 
-### 3.1 API compatibility không đồng nghĩa wire compatibility
+### 3.1 API compatibility does not mean wire compatibility
 
 ```mermaid
 flowchart LR
     A["Spring Boot 3<br/>Spring JMS 6<br/>jakarta.jms API"] --> C["Classic Jakarta JMS client"]
     C -->|"OpenWire"| B[("ActiveMQ Classic broker")]
     A --> D["Artemis Jakarta JMS client"]
-    D -->|"Artemis Core hoặc protocol hỗ trợ"| E[("Artemis broker")]
+    D -->|"Artemis Core or supported protocol"| E[("Artemis broker")]
 ```
 
-- **`javax.jms` vs `jakarta.jms`**: hợp đồng **class/interface trong JVM ứng dụng**.
-- **OpenWire, Artemis Core, AMQP…**: hợp đồng **trên đường truyền**, phụ thuộc client và broker.
-- **Phiên bản broker**: quyết định các tính năng, store, transport và khả năng tương thích thực tế.
+- **`javax.jms` vs. `jakarta.jms`**: the **class/interface contract inside the application JVM**.
+- **OpenWire, Artemis Core, AMQP…**: the **wire contract**, depending on client and broker.
+- **Broker version**: determines features, stores, transports, and actual compatibility.
 
-Một Classic broker có thể giao tiếp với một Classic Jakarta client qua OpenWire nếu **hai bản cụ thể** tương thích. Không bắt buộc thay broker chỉ vì Spring app đổi namespace; nhưng cũng **không thể** dùng client Artemis Jakarta để kết nối một OpenWire-only endpoint của Classic chỉ vì cả hai triển khai `jakarta.jms.ConnectionFactory`.
+A Classic broker can talk to a Classic Jakarta client over OpenWire if **both specific versions** are compatible. You do not have to replace the broker solely because the Spring app changed namespaces; however, you **cannot** use the Artemis Jakarta client to connect to an OpenWire-only Classic endpoint just because both implement `jakarta.jms.ConnectionFactory`.
 
-**Đừng nhầm** artifact `activemq-client-jakarta` của Classic với `artemis-jakarta-client` của Artemis: namespace API trùng nhau **không** làm protocol/connection URL và broker semantics tự tương thích.
+**Do not confuse** Classic's `activemq-client-jakarta` artifact with Artemis's `artemis-jakarta-client`: sharing the same API namespace **does not** make protocol/connection URLs or broker semantics compatible.
 
-## 4. Maven: để Spring Boot quản lý một bộ phiên bản nhất quán
+## 4. Maven: let Spring Boot manage one consistent set of versions
 
-### 4.1 Dự án Spring Boot 3 + ActiveMQ Classic
+### 4.1 Spring Boot 3 + ActiveMQ Classic project
 
-Ví dụ Maven **minh họa** dùng Boot **3.3.5** và Java **17**. Đây là mốc có API Jakarta rõ ràng, **không phải khuyến nghị dùng nguyên version cũ này cho production**.
+**Illustrative** Maven example using Boot **3.3.5** and Java **17**. This provides a clear Jakarta API baseline and is **not a recommendation to use this exact older version as-is in production**.
 
 `pom.xml`:
 
@@ -133,7 +133,7 @@ Ví dụ Maven **minh họa** dùng Boot **3.3.5** và Java **17**. Đây là m�
     </properties>
 
     <dependencies>
-        <!-- Spring JMS + ActiveMQ Classic client do Boot quản lý. -->
+        <!-- Spring JMS + ActiveMQ Classic client managed by Boot. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-activemq</artifactId>
@@ -157,9 +157,9 @@ Ví dụ Maven **minh họa** dùng Boot **3.3.5** và Java **17**. Đây là m�
 </project>
 ```
 
-**Vì sao không có version riêng cho `spring-jms`, `jakarta.jms-api` hay Classic client?** `spring-boot-starter-parent` đã dùng dependency management của Spring Boot để đưa các thành phần vào một bộ phiên bản được kiểm soát. Khi cần nâng cấp vì lỗ hổng bảo mật, ưu tiên **nâng cả Spring Boot release/BOM phù hợp** rồi chạy regression test, thay vì ghi đè tùy tiện một client đang bị transitive dependencies ràng buộc.
+**Why are there no explicit versions on `spring-jms`, `jakarta.jms-api`, or the Classic client?** `spring-boot-starter-parent` uses Spring Boot dependency management to bring these components into a verified version set. When upgrading for security vulnerabilities, prefer **upgrading the whole appropriate Spring Boot release/BOM** and running regression tests, rather than arbitrarily overriding a single client constrained by transitive dependencies.
 
-Nếu doanh nghiệp **không kế thừa** `spring-boot-starter-parent` vì có parent nội bộ, có thể import `spring-boot-dependencies` như một BOM:
+If your organization **does not inherit** from `spring-boot-starter-parent` because of an internal parent POM, import `spring-boot-dependencies` as a BOM:
 
 ```xml
 <dependencyManagement>
@@ -175,29 +175,29 @@ Nếu doanh nghiệp **không kế thừa** `spring-boot-starter-parent` vì có
 </dependencyManagement>
 ```
 
-**Không đồng thời thêm cả parent và BOM chỉ để “chắc chắn hơn”**. Hai cách là lựa chọn quản lý phiên bản tùy cấu trúc build. Khi dùng BOM import, vẫn phải cấu hình Maven plugins (compiler, packaging, tests…) thích hợp vì BOM **không tự cấp mọi plugin management của Boot parent**.
+**Do not add both the parent and the BOM simultaneously just "to be safer."** They are two alternative version management options depending on build structure. When using a BOM import, you must still configure appropriate Maven plugins (compiler, packaging, tests…) because the BOM **does not automatically provide all plugin management from the Boot parent**.
 
-### 4.2 Nếu dùng Artemis thay vì Classic
+### 4.2 Using Artemis instead of Classic
 
-Trong `dependencies` ở ví dụ Boot 3, thay **một** starter:
+In `<dependencies>` of the Boot 3 example, swap **one** starter:
 
 ```xml
-<!-- THAY thế starter-activemq, không thêm song song. -->
+<!-- REPLACE starter-activemq; do not add both in parallel. -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-artemis</artifactId>
 </dependency>
 ```
 
-Starter Artemis và client Jakarta sẽ đi cùng cấu hình `spring.artemis.*`, **không phải** `spring.activemq.*`. Dùng endpoint Core/acceptor Artemis phù hợp. Nếu broker từ chối kết nối, đừng chữa bằng cách thêm `activemq-client` hoặc thêm cả hai starter; kiểm tra protocol, listener, auth và cây dependency trước.
+The Artemis starter and Jakarta client pair with `spring.artemis.*` configuration, **not** `spring.activemq.*`. Use an appropriate Artemis Core/acceptor endpoint. If the broker rejects the connection, do not fix it by adding `activemq-client` or both starters; inspect protocol, listener, auth, and the dependency tree first.
 
-### 4.3 Dự án Boot 2.7.x không dùng cùng client binary
+### 4.3 Boot 2.7.x projects do not use the same client binary
 
-Một ứng dụng còn ở Boot 2.7.18 cũng có thể khai báo `spring-boot-starter-activemq` **không version riêng**, nhưng dependency management và mã nguồn của nó dùng Spring JMS 5.3.x với **`javax.jms`**:
+An application still on Boot 2.7.18 can also declare `spring-boot-starter-activemq` **without an explicit version**, yet its dependency management and source code use Spring JMS 5.3.x with **`javax.jms`**:
 
 ```xml
-<!-- Đây là phần thay đổi trong một POM Boot 2.7.18,
-     KHÔNG chép vào POM Boot 3. -->
+<!-- This is the changing section in a Boot 2.7.18 POM;
+     DO NOT copy into a Boot 3 POM. -->
 <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
@@ -206,11 +206,11 @@ Một ứng dụng còn ở Boot 2.7.18 cũng có thể khai báo `spring-boot-s
 </parent>
 ```
 
-Ở dòng này, **`javax.jms.ConnectionFactory` là đúng**. Việc tự ép `jakarta.jms-api:3.x` hoặc `activemq-client-jakarta` vào Boot 2 **không tự nâng Spring JMS 5 lên Jakarta**; nó tạo hai thế giới type không khớp. Boot 2.7 là dòng cũ; khi vận hành thật phải cân nhắc trạng thái hỗ trợ và bảo mật của toàn bộ stack, không giữ nguyên lâu dài chỉ vì ứng dụng còn chạy.
+On this line, **`javax.jms.ConnectionFactory` is correct**. Forcing `jakarta.jms-api:3.x` or `activemq-client-jakarta` into Boot 2 **does not upgrade Spring JMS 5 to Jakarta**; it creates two mismatched type worlds. Boot 2.7 is an older line; in real operations, consider the support and security status of the entire stack rather than leaving it untouched indefinitely just because it still runs.
 
-## 5. Gradle: cùng nguyên tắc với dependency management
+## 5. Gradle: the same dependency management principles
 
-Ví dụ `build.gradle` cho **Boot 3.3.5 + Classic**:
+Example `build.gradle` for **Boot 3.3.5 + Classic**:
 
 ```groovy
 plugins {
@@ -242,21 +242,21 @@ tasks.named('test') {
 }
 ```
 
-Gradle có nhiều cách dùng BOM (dependency-management plugin hoặc native `platform`); ví dụ trên sử dụng **một cách nhất quán**. Nếu dự án đã dùng dependency management của Spring Boot, đừng thêm một BOM khác phiên bản và override các module JMS rời rạc mà không kiểm chứng bằng dependency graph.
+Gradle offers multiple ways to consume a BOM (the dependency-management plugin or native `platform`); the example above uses **one consistent approach**. If a project already uses Spring Boot dependency management, do not add another BOM at a different version and override individual JMS modules without verifying via the dependency graph.
 
-Để dùng Artemis trong chính ví dụ này, **thay** dependency:
+To use Artemis in this same example, **replace** the dependency:
 
 ```groovy
 implementation 'org.springframework.boot:spring-boot-starter-artemis'
 ```
 
-Không pin riêng `org.apache.activemq:activemq-client-jakarta`, `artemis-jakarta-client` hay `jakarta.jms-api` trừ khi có lý do tương thích/bảo mật cụ thể, một phiên bản được xác nhận và integration tests. Bản vá một library có thể cần **override có kiểm soát**, nhưng không nên làm thay đổi ngầm namespace hoặc đưa hai provider cùng implement class trùng tên vào runtime.
+Do not separately pin `org.apache.activemq:activemq-client-jakarta`, `artemis-jakarta-client`, or `jakarta.jms-api` unless there is a specific compatibility/security reason, a verified version, and integration tests. Patching a single library may require a **controlled override**, but it must never silently shift the namespace or introduce two providers implementing identically named classes at runtime.
 
-## 6. Lab Spring Boot 3: chứng minh type Jakarta và gửi/nhận thật
+## 6. Spring Boot 3 Lab: proving Jakarta types and real send/receive
 
-Lab dùng **Maven POM Boot 3.3.5 + Classic** ở `4.1`, Java 17 và broker **ActiveMQ Classic** lắng nghe OpenWire tại `tcp://127.0.0.1:61616`. Không dùng embedded broker để tránh làm rối bài học bằng dependency broker/server. Tên queue test `lab.boot.namespace.queue`; bảo đảm tài khoản có quyền send/consume.
+The lab uses the **Boot 3.3.5 + Classic Maven POM** from section `4.1`, Java 17, and an **ActiveMQ Classic** broker listening for OpenWire on `tcp://127.0.0.1:61616`. Do not use an embedded broker so the lesson is not cluttered with broker/server dependencies. Test queue name: `lab.boot.namespace.queue`; ensure the account has send/consume permissions.
 
-### 6.1 Cấu hình `application.yml`
+### 6.1 `application.yml` configuration
 
 `src/main/resources/application.yml`:
 
@@ -268,9 +268,9 @@ spring:
     pub-sub-domain: false
 ```
 
-Đây là cấu hình **Classic**, không dùng cho Artemis. Nếu broker yêu cầu login, thêm `spring.activemq.user` và `spring.activemq.password` qua **cấu hình bí mật/biến môi trường phù hợp**, không commit password thật vào source control. Broker hoạt động ở Docker/container khác phải dùng hostname/port theo đúng network topology.
+This is a **Classic** configuration, not for Artemis. If the broker requires login, supply `spring.activemq.user` and `spring.activemq.password` via **appropriate secret/environment variable configuration**; never commit real passwords to source control. A broker running in another Docker/container must use the hostname/port matching your network topology.
 
-### 6.2 Java code đầy đủ
+### 6.2 Complete Java code
 
 `src/main/java/lab/bootcompat/BootJmsCompatibilityApp.java`:
 
@@ -317,18 +317,18 @@ class DemoQueueConsumer {
 }
 ```
 
-`JmsTemplate` và `@JmsListener` vẫn nằm trong package `org.springframework.jms`; **chỉ các import JMS API chuyển namespace**. Việc tham số `ConnectionFactory` của bean method được khai báo là `jakarta.jms.ConnectionFactory` là một phép kiểm tra kiểu ngay **lúc compile và wiring**, không chỉ là lời in log.
+`JmsTemplate` and `@JmsListener` remain in package `org.springframework.jms`; **only the JMS API imports switch namespaces**. Declaring the bean method's `ConnectionFactory` parameter as `jakarta.jms.ConnectionFactory` is a type check right at **compile and wiring time**, not just a log printout.
 
-`@EnableJms` bật cơ chế phát hiện method `@JmsListener`. Với `spring.jms.pub-sub-domain=false`, consumer mặc định làm việc với **queue**; không suy diễn nó là durable topic subscriber. Thực hành chỉ gửi chuỗi văn bản, không dùng `ObjectMessage` hoặc transaction database; hai chủ đề đó nằm ngoài phạm vi minh họa namespace.
+`@EnableJms` enables `@JmsListener` method detection. With `spring.jms.pub-sub-domain=false`, the consumer works with a **queue** by default; do not assume it is a durable topic subscriber. The lab sends only plain strings without `ObjectMessage` or database transactions; those two topics are outside the scope of demonstrating namespaces.
 
-Chạy bằng:
+Run using:
 
 ```bash
 mvn clean package
 mvn spring-boot:run
 ```
 
-Kết quả kỳ vọng trên môi trường đúng dependency và broker hoạt động:
+Expected output in an environment with matching dependencies and a running broker:
 
 ```text
 Expected JMS API: jakarta.jms
@@ -336,11 +336,11 @@ Provider implementation: ...
 JMS RECEIVED: message-from-boot-3
 ```
 
-Tên provider class chính xác có thể là implementation/pool/wrapper khác nhau; **đừng assert vào một chuỗi class name duy nhất**. Giá trị cần chứng minh là application compile với `jakarta.jms.ConnectionFactory` và listener nhận message từ broker. Nếu broker ngắt kết nối hoặc không có quyền, lỗi lúc chạy là **transport/auth**, không tự chứng minh namespace sai.
+The exact provider class name may vary across implementations/pools/wrappers; **do not assert against a single hardcoded class name**. What matters is proving that the application compiles against `jakarta.jms.ConnectionFactory` and the listener receives the message from the broker. If the broker disconnects or lacks permissions, the runtime error is **transport/auth**, which does not mean the namespace is wrong.
 
-### 6.3 Đổi lab sang Artemis một cách có kiểm soát
+### 6.3 Switching the lab to Artemis in a controlled way
 
-Giữ **toàn bộ Java code**, vì code dùng API Jakarta chung, nhưng thay starter Maven thành `spring-boot-starter-artemis` (`4.2`) và đổi `application.yml`:
+Keep **all Java code**, since it uses the shared Jakarta API, but change the Maven starter to `spring-boot-starter-artemis` (`4.2`) and update `application.yml`:
 
 ```yaml
 spring:
@@ -351,26 +351,26 @@ spring:
     pub-sub-domain: false
 ```
 
-Cần Artemis broker có **Core acceptor** tại endpoint này, security phù hợp và queue/address routing được hỗ trợ hoặc cấu hình sẵn. `mode: native` nghĩa là dùng **broker ngoài ứng dụng**, không phải embedded Artemis. Dùng cùng port số 61616 **không chứng minh** broker Classic và Artemis nói cùng protocol: client/artifact và broker đích phải khớp.
+You need an Artemis broker with a **Core acceptor** at this endpoint, appropriate security, and supported or preconfigured queue/address routing. `mode: native` means using an **external broker**, not embedded Artemis. Using the same port number 61616 **does not prove** Classic and Artemis speak the same protocol: the client/artifact and target broker must match.
 
-**Không đưa hai cấu hình `spring.activemq.*` và `spring.artemis.*` vào cùng ứng dụng rồi kỳ vọng Spring tự chọn đúng broker theo URL.** Auto-configuration phụ thuộc classpath/starter/bean conditions; nếu cần nhiều broker, tạo cấu hình tường minh.
+**Do not put both `spring.activemq.*` and `spring.artemis.*` configurations in the same application and expect Spring to automatically pick the right broker from the URL.** Auto-configuration depends on classpath/starter/bean conditions; if multiple brokers are needed, create explicit configurations.
 
-## 7. Checklist nâng cấp Boot 2 → Boot 3 không trộn hai API
+## 7. Checklist for upgrading Boot 2 → Boot 3 without mixing the two APIs
 
-### 7.1 Trình tự migration
+### 7.1 Migration sequence
 
-1. **Chốt baseline:** ghi lại phiên bản Boot, Spring Framework, Java, starter, Classic/Artemis client, broker và kết quả smoke test trước nâng cấp.
-2. **Nâng JDK phù hợp:** Boot 3 cần **Java 17+**; kiểm tra plugin compiler và CI/container runtime.
-3. **Đổi parent/BOM đồng bộ:** chuyển toàn ứng dụng sang Boot 3.x được duyệt; không chỉ tăng version của `spring-jms` riêng lẻ trên Boot 2.
-4. **Giữ một starter đúng broker:** Classic → `spring-boot-starter-activemq`, Artemis → `spring-boot-starter-artemis`.
-5. **Đổi import JMS:** `javax.jms.*` → `jakarta.jms.*` ở code, DTO JMS adapter, factory config, tests và extension points.
-6. **Nâng thư viện tích hợp JMS bên thứ ba:** bất kỳ library/plugin/container factory tự viết nào đã compile với `javax` cần bản **Jakarta-compatible**; nếu không có, thay/đóng gói adapter cách ly.
-7. **Rà dependency graph runtime:** loại client/API trùng namespace, kiểm tra actual class trong JAR, không chỉ suy từ artifact name.
-8. **Kiểm chứng runtime:** khởi động context, inject Jakarta ConnectionFactory, tạo producer và listener, kiểm tra transaction/selector/durable consumer nếu ứng dụng dùng.
-9. **Chạy regression về nghiệp vụ:** redelivery/DLQ, auth, throughput, SSL, reconnect và schema message — dù cú pháp JMS gần giống nhau.
-10. **Triển khai có rollback:** theo dõi lỗi `ClassNotFoundException`, `NoSuchBeanDefinitionException`, redelivery, backlog và tốc độ consume sau nâng cấp.
+1. **Lock the baseline:** record Boot, Spring Framework, Java, starter, Classic/Artemis client, and broker versions along with pre-upgrade smoke test results.
+2. **Upgrade the JDK appropriately:** Boot 3 requires **Java 17+**; verify compiler plugins and CI/container runtimes.
+3. **Update parent/BOM together:** move the entire application to an approved Boot 3.x release; do not bump `spring-jms` alone on Boot 2.
+4. **Keep one broker-appropriate starter:** Classic → `spring-boot-starter-activemq`, Artemis → `spring-boot-starter-artemis`.
+5. **Update JMS imports:** `javax.jms.*` → `jakarta.jms.*` across application code, JMS DTO adapters, factory configs, tests, and extension points.
+6. **Upgrade third-party JMS integration libraries:** any custom library/plugin/container factory compiled against `javax` needs a **Jakarta-compatible** release; if unavailable, replace it or wrap an isolated adapter.
+7. **Audit the runtime dependency graph:** remove duplicate-namespace clients/APIs, inspecting actual classes inside JARs rather than inferring from artifact names alone.
+8. **Verify at runtime:** start the context, inject the Jakarta ConnectionFactory, create producer and listener, and test transactions/selectors/durable consumers if the app uses them.
+9. **Run business regression tests:** redelivery/DLQ, auth, throughput, SSL, reconnect, and message schemas—even though JMS syntax looks nearly identical.
+10. **Deploy with rollback:** monitor for `ClassNotFoundException`, `NoSuchBeanDefinitionException`, redelivery, backlog, and consumption rates after the upgrade.
 
-### 7.2 Diff import quan trọng
+### 7.2 Key import diff
 
 ```diff
 -import javax.jms.ConnectionFactory;
@@ -386,26 +386,26 @@ Cần Artemis broker có **Core acceptor** tại endpoint này, security phù h�
  import org.springframework.jms.annotation.JmsListener;
 ```
 
-**Không đổi** `org.springframework.jms.*` thành `jakarta.springframework.jms.*`: không có cách chuyển namespace như vậy. Các import Javax khác (Servlet, Persistence, Validation, Transaction API…) có kế hoạch migration tương ứng nhưng **không được tự động search-replace mọi chuỗi `javax.`**; mỗi library và namespace phải có mapping chính xác.
+**Do not rename** `org.springframework.jms.*` to `jakarta.springframework.jms.*`: no such namespace shift exists. Other Javax imports (Servlet, Persistence, Validation, Transaction API…) have their own migration plans, yet you must **not blindly search-and-replace every `javax.` string**; each library and namespace must be mapped accurately.
 
-### 7.3 Thư viện dùng `javax.jms` không thể chỉ “exclude API JAR”
+### 7.3 A library using `javax.jms` cannot be fixed by just "excluding the API JAR"
 
-Giả sử một thư viện legacy công bố:
+Suppose a legacy library exposes:
 
 ```java
-// Binary signature do thư viện đã compile:
+// Binary signature already compiled into the library:
 public void register(javax.jms.ConnectionFactory factory);
 ```
 
-Bạn thêm dependency `jakarta.jms-api:3.1.0` và loại `javax.jms-api` khỏi runtime. Phương thức trong thư viện vẫn yêu cầu **class `javax.jms.ConnectionFactory`** theo bytecode; Java không tự thay đổi signature. Hậu quả có thể là `NoClassDefFoundError`, `ClassNotFoundException`, `NoSuchMethodError` hoặc wiring không tìm thấy bean tương thích.
+You add `jakarta.jms-api:3.1.0` and exclude `javax.jms-api` from runtime. The library's method still requires **class `javax.jms.ConnectionFactory`** in its bytecode; Java does not rewrite signatures automatically. Consequences may include `NoClassDefFoundError`, `ClassNotFoundException`, `NoSuchMethodError`, or wiring failing to find a compatible bean.
 
-Giải pháp đúng là **nâng thư viện lên phiên bản Jakarta**, thay thư viện hoặc thiết kế một **cầu nối ở boundary khác** (ví dụ gửi DTO qua AMQP/HTTP/message broker, không cast interface JMS khác namespace). Một “cast” Java, một exclusion ngẫu nhiên hoặc chỉ sửa import ở module application không phải migration binary.
+The proper solution is to **upgrade the library to a Jakarta version**, replace it, or design a **bridge at another boundary** (such as passing DTOs over AMQP/HTTP/message broker rather than casting JMS interfaces across namespaces). A Java cast, a random exclusion, or editing imports only in the application module is not a binary migration.
 
-## 8. Kiểm tra cây phụ thuộc trước khi khởi chạy
+## 8. Inspecting the dependency tree before startup
 
 ### 8.1 Maven
 
-Chạy trong dự án ứng dụng (các lệnh dưới đây là hướng dẫn cho người học, không phải kết quả đã được thực thi trong bài):
+Run inside the application project (the commands below are instructions for the learner, not results executed during authoring):
 
 ```bash
 mvn dependency:tree
@@ -413,7 +413,7 @@ mvn dependency:tree -Dverbose
 mvn help:effective-pom
 ```
 
-Tìm các artifact liên quan:
+Look for relevant artifacts:
 
 ```text
 org.springframework:spring-jms
@@ -427,16 +427,16 @@ javax.jms:javax.jms-api
 jakarta.jms:jakarta.jms-api
 ```
 
-**Kỳ vọng Boot 3 + Classic:** `spring-jms` thuộc thế hệ Spring 6, provider Classic biến thể Jakarta và Jakarta Messaging API 3.x phù hợp. **Kỳ vọng Boot 3 + Artemis:** thế hệ Spring 6 và Artemis Jakarta client phù hợp. Sự hiện diện của một JAR cũ phải được điều tra theo **đường dependency mang nó vào** và nội dung class thực, không chỉ xóa mọi artifact có chữ “javax”.
+**Expected for Boot 3 + Classic:** Spring 6 generation `spring-jms`, the Jakarta variant of the Classic provider, and matching Jakarta Messaging API 3.x. **Expected for Boot 3 + Artemis:** Spring 6 generation and matching Artemis Jakarta client. The presence of an older JAR must be investigated via **the dependency path bringing it in** and its actual class contents, not by blindly deleting every artifact with "javax" in its name.
 
-Để xem một API JAR có class nào, dùng lệnh `jar tf` trên **đường dẫn JAR đã xác định**:
+To inspect which classes an API JAR contains, run `jar tf` on the **identified JAR path**:
 
 ```bash
-# Thay đường dẫn ví dụ bằng vị trí JAR thực trong Maven/Gradle cache.
+# Replace the example path with the real JAR location in the Maven/Gradle cache.
 jar tf "/path/to/api.jar"
 ```
 
-Tìm `javax/jms/ConnectionFactory.class` **hoặc** `jakarta/jms/ConnectionFactory.class`. Cách này giải quyết bẫy `jakarta.jms-api:2.0.x` có coordinate Jakarta nhưng package javax.
+Look for `javax/jms/ConnectionFactory.class` **or** `jakarta/jms/ConnectionFactory.class`. This resolves the `jakarta.jms-api:2.0.x` trap where the coordinates say Jakarta but the package is javax.
 
 ### 8.2 Gradle
 
@@ -447,18 +447,18 @@ Tìm `javax/jms/ConnectionFactory.class` **hoặc** `jakarta/jms/ConnectionFacto
 ./gradlew dependencyInsight --dependency jakarta.jms-api --configuration runtimeClasspath
 ```
 
-Trên Windows thay `./gradlew` bằng `.\gradlew.bat`. `dependencyInsight` cho biết vì sao một module và version được chọn, nhất là khi có transitive dependencies, constraints hoặc dependency management. Kiểm tra **compileClasspath và runtimeClasspath** nếu lỗi chỉ xuất hiện lúc chạy mà không xuất hiện lúc compile.
+On Windows, replace `./gradlew` with `.\gradlew.bat`. `dependencyInsight` shows why a module and version were chosen, especially with transitive dependencies, constraints, or dependency management. Check both **compileClasspath and runtimeClasspath** if errors appear only at runtime and not at compile time.
 
-### 8.3 Một cây dependency hợp lý và một cây đáng ngờ
+### 8.3 A healthy dependency tree vs. a suspicious one
 
 ```text
-# Minh họa quan hệ mong muốn, không phải output Maven chính xác.
+# Illustrates desired relationships, not exact Maven output.
 Boot 3.x
  └─ spring-boot-starter-activemq
       ├─ spring-jms 6.x  → jakarta.jms API
-      └─ Classic client Jakarta-compatible
+      └─ Jakarta-compatible Classic client
 
-# Cần điều tra khi có cả hai thế giới:
+# Needs investigation when both worlds are present:
 Boot 3.x
  ├─ spring-jms 6.x                  (jakarta.jms)
  ├─ activemq-client-jakarta        (Jakarta client)
@@ -466,43 +466,43 @@ Boot 3.x
       └─ activemq-client (javax JMS implementation)
 ```
 
-Cây thứ hai không chứng minh chắc chắn crash ngay, nhưng có nguy cơ **class trùng tên provider**, wiring nhầm và một library chỉ hiểu `javax.jms`. Dùng dependency tree để loại đúng **nguồn** kéo nhầm dependency, không thêm exclusion rộng trên toàn dự án rồi bỏ qua regression test.
+The second tree does not guarantee an immediate crash, but risks **duplicate provider class names**, miswiring, and a library that only understands `javax.jms`. Use the dependency tree to remove the exact **source** pulling in the wrong dependency rather than adding broad project-wide exclusions and skipping regression tests.
 
-## 9. Lỗi thường gặp và cách khoanh vùng
+## 9. Common errors and how to isolate them
 
-| Dấu hiệu | Nguyên nhân đáng kiểm tra | Cách xác minh |
+| Symptom | Likely cause to check | How to verify |
 |---|---|---|
-| `package javax.jms does not exist` khi build Boot 3 | Code vẫn import namespace cũ trong khi chỉ có Jakarta API | Đổi import và library tương thích; kiểm compileClasspath |
-| `package jakarta.jms does not exist` trong Boot 2 | Đã dùng import mới nhưng starter/client vẫn theo Spring JMS 5 | Giữ javax khi ở Boot 2 hoặc nâng toàn bộ stack |
-| `No qualifying bean of type jakarta.jms.ConnectionFactory` | Provider được tạo cho javax API, starter thiếu/sai hoặc bean condition không match | Kiểm type thật của factory, BOM, starter và auto-config conditions |
-| `NoClassDefFoundError: javax/jms/...` trên Boot 3 | Legacy binary còn tham chiếu javax class | Tìm dependency kéo thư viện legacy, nâng thay vì chỉ exclude |
-| `ClassCastException` khi ép provider | Object không triển khai interface của namespace được cast | Kiểm `implements` của class, namespace và client version |
-| `NoSuchMethodError` sau thay JAR trực tiếp | Binary API hoặc transitive dependency mismatch | Xem resolved versions, loại override thiếu kiểm soát |
-| Compile thành công, kết nối broker thất bại | Wrong protocol/port/auth, broker version không tương thích | Xác nhận Classic OpenWire vs Artemis Core, listener và log broker |
-| Context có hai `ConnectionFactory` | Hai starter/client/configurations hoặc provider tự tạo bean | Chọn một starter hoặc cấu hình multiple factories và qualifier rõ |
-| Listener không nhận dù send đã thành công | Sai destination, queue/topic mode, `@EnableJms`, ACL hoặc transaction | Kiểm message ở broker, factory listener và cấu hình JMS |
-| Boot 2→3 chạy nhưng runtime lỗi ở module khác | Third-party starter chưa chuyển Java EE/Jakarta hoặc dependency shadowing | Nâng toàn bộ starter version và kiểm integration regression |
+| `package javax.jms does not exist` when building Boot 3 | Code still imports legacy namespace while only Jakarta API is present | Update imports and compatible libraries; check compileClasspath |
+| `package jakarta.jms does not exist` in Boot 2 | New imports used while starter/client remain on Spring JMS 5 | Keep javax on Boot 2 or upgrade the entire stack |
+| `No qualifying bean of type jakarta.jms.ConnectionFactory` | Provider created for javax API, missing/wrong starter, or bean condition mismatch | Check actual factory type, BOM, starter, and auto-config conditions |
+| `NoClassDefFoundError: javax/jms/...` on Boot 3 | Legacy binary still references javax classes | Find which dependency pulls the legacy library; upgrade rather than just excluding |
+| `ClassCastException` when casting provider | Object does not implement the target namespace's interface | Check `implements` on the class, namespace, and client version |
+| `NoSuchMethodError` after swapping a JAR directly | Binary API or transitive dependency mismatch | Inspect resolved versions, remove uncontrolled overrides |
+| Compiles successfully, broker connection fails | Wrong protocol/port/auth, incompatible broker version | Confirm Classic OpenWire vs. Artemis Core, listener, and broker logs |
+| Context contains two `ConnectionFactory` beans | Two starters/clients/configurations or manually created provider bean | Choose one starter or configure multiple factories with clear qualifiers |
+| Listener does not receive even though send succeeded | Wrong destination, queue/topic mode, `@EnableJms`, ACL, or transaction | Check messages on broker, listener factory, and JMS config |
+| Boot 2→3 runs but fails at runtime in another module | Third-party starter not migrated to Java EE/Jakarta or dependency shadowing | Upgrade all starter versions and run integration regressions |
 
-### 9.1 Bốn câu hỏi phải trả lời trước khi thử sửa dependency
+### 9.1 Four questions to answer before trying to fix dependencies
 
-1. **Spring JMS đang thuộc phiên bản nào?** Mỗi line Boot/Spring định nghĩa namespace JMS phù hợp.
-2. **`ConnectionFactory` runtime triển khai interface nào?** Không suy từ tên bean hay broker.
-3. **Ai kéo client/API JAR sai vào classpath?** Dùng `dependency:tree` hoặc `dependencyInsight`.
-4. **Kết nối nào thất bại: Java type, Spring wiring hay network?** Ba loại lỗi cần ba cách sửa khác nhau.
+1. **Which version is Spring JMS on?** Each Boot/Spring line defines the corresponding JMS namespace.
+2. **Which interface does the runtime `ConnectionFactory` implement?** Do not infer from bean or broker names.
+3. **Who is pulling the wrong client/API JAR onto the classpath?** Use `dependency:tree` or `dependencyInsight`.
+4. **Which layer is failing: Java types, Spring wiring, or network?** The three failure types require three different fixes.
 
-## 10. Quản lý version có kỷ luật trong dự án nhiều module
+## 10. Disciplined version management in multi-module projects
 
-Một ứng dụng gồm `api`, `messaging-adapter`, `worker` và `shared-domain` dễ bị lệch version khi từng module tự định nghĩa Spring/ActiveMQ client. Quy tắc:
+An application consisting of `api`, `messaging-adapter`, `worker`, and `shared-domain` can easily drift in versions when individual modules declare Spring/ActiveMQ clients on their own. Rules:
 
-- **Một nguồn quản lý version:** parent/BOM chung cho ứng dụng, có lịch nâng và compatibility test. Các module thư viện không tự pin Spring JMS/client khác major.
-- **Ranh giới module rõ:** `shared-domain` chỉ chứa DTO thuần Java, không xuất kiểu `javax.jms.Message` hoặc `jakarta.jms.Message` qua public API nếu muốn tái sử dụng giữa nhiều thế hệ ứng dụng.
-- **Một client provider đúng môi trường:** Classic và Artemis không hoán đổi library ở runtime chỉ dựa trên tên JMS interface.
-- **Khóa dependency có kiểm soát:** dependency locking hoặc công cụ quản lý artifact dùng để tái lập build; muốn cập nhật phải thay đổi tập version có review và test.
-- **Không ép version bằng exclusion tùy tiện:** exclusion chỉ đúng khi đã biết dependency nào không cần và có regression test chứng minh.
+- **Single source of version management:** a shared parent/BOM for the application, with an upgrade schedule and compatibility tests. Library modules must not pin Spring JMS/clients to a different major version.
+- **Clear module boundaries:** `shared-domain` holds plain Java DTOs only and does not expose `javax.jms.Message` or `jakarta.jms.Message` in its public API if reused across application generations.
+- **One environment-appropriate client provider:** Classic and Artemis libraries are not interchangeable at runtime based solely on JMS interface names.
+- **Controlled dependency locking:** dependency locking or artifact management ensures reproducible builds; updates must go through a reviewed and tested version-set change.
+- **No arbitrary exclusions to force versions:** exclusions are only valid when you know why a dependency is unneeded and have regression tests proving it.
 
-### 10.1 Enforcement trong CI: chặn nhầm Classic client cũ ở Boot 3
+### 10.1 CI enforcement: blocking accidental legacy Classic clients in Boot 3
 
-Với ứng dụng **chỉ dùng Boot 3 + Classic JMS**, có thể cấu hình một quy tắc Maven Enforcer **dành riêng cho hệ này** để phát hiện một client cũ vô tình được kéo vào. Ví dụ:
+For applications **using only Boot 3 + Classic JMS**, you can configure a Maven Enforcer rule **tailored specifically to this system** to catch an older client pulled in accidentally. Example:
 
 ```xml
 <plugin>
@@ -530,59 +530,59 @@ Với ứng dụng **chỉ dùng Boot 3 + Classic JMS**, có thể cấu hình m
 </plugin>
 ```
 
-Đặt snippet vào `<build><plugins>…</plugins></build>` của POM **sau khi xác minh** ứng dụng không cần các artifact đó cho chức năng khác. Với ứng dụng Boot 2, quy tắc **phải đảo theo stack cụ thể**, không sao chép nguyên. Enforcer chỉ là **hàng rào build**, không thay thế kiểm tra binary compatibility hoặc integration test; một thư viện javax có thể nằm ở artifact tên khác.
+Place this snippet under `<build><plugins>…</plugins></build>` in the POM **after verifying** the application does not need those artifacts for other functionality. For Boot 2 applications, the rule **must be inverted for that specific stack** rather than copied verbatim. Enforcer is only a **build guardrail**, not a substitute for binary compatibility checks or integration tests; a javax library may live under a different artifact name.
 
-### 10.2 Quy trình review khi có yêu cầu cập nhật bảo mật
+### 10.2 Review workflow for security update requests
 
-1. Xác nhận advisory áp dụng cho **client**, **broker**, **Spring Framework** hay thư viện transitive cụ thể; không nhầm CVE của broker với version Java API.
-2. Tìm bản Spring Boot patch/BOM được tổ chức hỗ trợ và xem các thay đổi dependency management.
-3. Nếu bắt buộc override tạm thời, đặt version ở **một nơi**, ghi lý do, hạn xóa và chạy test compile/startup/integration trên **đúng broker**.
-4. Xem cây phụ thuộc đã resolved và kiểm tra không xuất hiện client cũ khác namespace.
-5. Đánh giá cả TLS/auth, failover, listener transaction và redelivery vì thay client có thể đổi behavior dù code Java vẫn compile.
+1. Confirm whether the advisory applies to the **client**, **broker**, **Spring Framework**, or a specific transitive library; do not confuse a broker CVE with the Java API version.
+2. Identify the organization-supported Spring Boot patch/BOM release and review its dependency management changes.
+3. If a temporary override is unavoidable, place the version in **one place**, document the reason and removal deadline, and run compile/startup/integration tests against the **actual broker**.
+4. Inspect the resolved dependency tree and verify no legacy cross-namespace client appeared.
+5. Re-evaluate TLS/auth, failover, listener transactions, and redelivery because changing clients can alter runtime behavior even when Java code still compiles.
 
-Không dùng `+`, `LATEST` hoặc version range không kiểm soát trong build production để tự động lấy thư viện mới nhất: điều đó làm build không tái lập và có thể âm thầm thay đổi cả provider.
+Never use `+`, `LATEST`, or unconstrained version ranges in production builds to pull the latest library automatically: it makes builds non-reproducible and can silently switch providers.
 
-## 11. Ma trận kiểm chứng trước khi phát hành
+## 11. Pre-release verification matrix
 
-| Kiểm thử | Spring Boot 2 + javax JMS | Spring Boot 3 + Jakarta JMS |
+| Test | Spring Boot 2 + javax JMS | Spring Boot 3 + Jakarta JMS |
 |---|---|---|
-| **T1 — API compile** | `javax.jms.ConnectionFactory` compile | `jakarta.jms.ConnectionFactory` compile |
-| **T2 — Dependency graph** | Spring JMS 5.x + client `javax`, không ép API Jakarta 3.x | Spring JMS 6.x + client `jakarta`, không kéo javax client legacy |
-| **T3 — Spring context** | `JmsTemplate` và listener factory inject được provider type cũ | `JmsTemplate` và listener factory inject được provider type Jakarta |
-| **T4 — Send/receive smoke** | Gửi/nhận với đúng broker và destination lab | Gửi/nhận với đúng broker và destination lab |
-| **T5 — Broker compatibility** | Classic/Artemis protocol và client được xác nhận | Classic Jakarta/Artemis Jakarta client tương thích broker thực |
-| **T6 — Existing JMS features** | Queue/topic/selector/transaction behavior baseline | Regression tương ứng sau migration |
-| **T7 — Startup with extra libraries** | Không bị một thư viện Jakarta mới làm lệch factory | Không bị legacy `javax.jms` làm lệch provider |
-| **T8 — Reproducible build** | BOM được khóa, không override rải rác | BOM được khóa, dependencyInsight/tree có giải thích |
-| **T9 — Runtime diagnostics** | Log/metrics xác định ConnectionFactory và broker endpoint | Log/metrics xác định ConnectionFactory và broker endpoint |
-| **T10 — Failure path** | Broker off, credential sai, reconnect được xử lý | Lỗi network/auth tách biệt khỏi lỗi namespace |
+| **T1 — API compile** | `javax.jms.ConnectionFactory` compiles | `jakarta.jms.ConnectionFactory` compiles |
+| **T2 — Dependency graph** | Spring JMS 5.x + `javax` client, no forced Jakarta 3.x API | Spring JMS 6.x + `jakarta` client, no legacy javax client |
+| **T3 — Spring context** | `JmsTemplate` and listener factory inject legacy provider type | `JmsTemplate` and listener factory inject Jakarta provider type |
+| **T4 — Send/receive smoke** | Send/receive on matching lab broker and destination | Send/receive on matching lab broker and destination |
+| **T5 — Broker compatibility** | Classic/Artemis protocol and client verified | Classic Jakarta/Artemis Jakarta client compatible with real broker |
+| **T6 — Existing JMS features** | Baseline queue/topic/selector/transaction behavior | Corresponding post-migration regression |
+| **T7 — Startup with extra libraries** | Not skewed by a new Jakarta library altering the factory | Not skewed by legacy `javax.jms` altering the provider |
+| **T8 — Reproducible build** | Locked BOM, no scattered overrides | Locked BOM, dependencyInsight/tree accounted for |
+| **T9 — Runtime diagnostics** | Logs/metrics identify ConnectionFactory and broker endpoint | Logs/metrics identify ConnectionFactory and broker endpoint |
+| **T10 — Failure path** | Broker off, bad credentials, reconnect handled | Network/auth errors isolated from namespace errors |
 
-**Phép thử quan trọng nhất:** tạo application context với `ConnectionFactory` **đúng namespace**, gửi một `TextMessage` đến queue test và nhận qua `@JmsListener`. Thành công trên broker Classic không thay cho việc test Artemis; mỗi provider và transport có dependency graph riêng.
+**Most important test:** start an application context with a `ConnectionFactory` in the **right namespace**, send a `TextMessage` to a test queue, and receive it via `@JmsListener`. Passing on a Classic broker does not substitute for testing Artemis; each provider and transport has its own dependency graph.
 
-## 12. Câu hỏi và tình huống tự đánh giá
+## 12. Self-assessment questions and scenarios
 
-1. Vì sao cùng tên `ConnectionFactory` nhưng Spring JMS 6 không thể inject một object chỉ implement `javax.jms.ConnectionFactory`?
-2. Một dự án Boot 2.7 có `jakarta.jms:jakarta.jms-api:2.0.x`. Có nên kết luận nó đã dùng `jakarta.jms` và thay tất cả import không? Nêu cách kiểm chứng chính xác.
-3. Tại sao thêm `jakarta.jms-api:3.1.x` vào ứng dụng Boot 2 không đủ để nâng cấp Spring JMS?
-4. Phân biệt `activemq-client-jakarta` và `artemis-jakarta-client` về broker/protocol dù chúng cùng dùng Jakarta JMS API.
-5. Khi chuyển Boot 2 sang Boot 3, những import nào trong code `JmsTemplate`/`@JmsListener` giữ nguyên, những import nào đổi?
-6. Vì sao bản build không lỗi nhưng có `NoClassDefFoundError: javax/jms/Message` khi tải một thư viện legacy?
-7. Bạn phát hiện `spring-boot-starter-activemq` và `spring-boot-starter-artemis` cùng nằm trong runtimeClasspath. Cần điều tra điều gì trước khi gỡ?
-8. Vì sao thay một module Spring JMS/client bằng version riêng để vá lỗi có thể tạo `NoSuchMethodError`? Quy trình version review nào an toàn hơn?
-9. Có thể nâng Spring Boot trước nhưng tạm giữ Classic broker cũ không? Điều kiện về client, protocol, features và integration test là gì?
-10. CI nên kiểm tra những gì để ngăn dependency JMS cũ quay lại qua transitive dependency một tháng sau migration?
+1. Why do both interfaces share the name `ConnectionFactory`, yet Spring JMS 6 cannot inject an object implementing only `javax.jms.ConnectionFactory`?
+2. A Boot 2.7 project has `jakarta.jms:jakarta.jms-api:2.0.x`. Should you conclude it already uses `jakarta.jms` and switch all imports? Describe how to verify accurately.
+3. Why is adding `jakarta.jms-api:3.1.x` to a Boot 2 application insufficient to upgrade Spring JMS?
+4. Distinguish `activemq-client-jakarta` from `artemis-jakarta-client` in terms of broker/protocol even though both use the Jakarta JMS API.
+5. When moving from Boot 2 to Boot 3, which imports in `JmsTemplate`/`@JmsListener` code stay the same, and which change?
+6. Why can a build succeed without errors yet throw `NoClassDefFoundError: javax/jms/Message` when loading a legacy library?
+7. You discover both `spring-boot-starter-activemq` and `spring-boot-starter-artemis` on `runtimeClasspath`. What must you investigate before removing one?
+8. Why can overriding a single Spring JMS/client module version to patch a bug trigger `NoSuchMethodError`? What version review process is safer?
+9. Can you upgrade Spring Boot first while temporarily keeping an older Classic broker? What are the conditions for client, protocol, features, and integration tests?
+10. What should CI check to prevent legacy JMS dependencies from sneaking back in via transitive dependencies a month after migration?
 
-### Checklist ngắn cho code review
+### Short code-review checklist
 
-- [ ] Đã định danh Spring Boot/Spring Framework và **namespace JMS đúng** của chúng.
-- [ ] Dùng **một starter broker phù hợp** (Classic hoặc Artemis) cho auto-config đơn giản.
-- [ ] Version Spring/JMS/provider được quản lý qua **Boot parent/BOM**, không ghép thủ công hai major không tương thích.
-- [ ] Không nhầm Maven coordinate `jakarta.jms-api:2.0.x` với package `jakarta.jms`.
-- [ ] Code public API và các library JMS của ứng dụng dùng **cùng namespace**.
-- [ ] Đã kiểm tra Maven dependency tree hoặc Gradle runtimeClasspath/dependencyInsight.
-- [ ] `ConnectionFactory` inject đúng type; code `@JmsListener` và `JmsTemplate` chạy được trên broker thực.
-- [ ] Kiểm tra Classic OpenWire/Artemis Core protocol đúng client và listener.
-- [ ] Các thư viện cũ chưa có Jakarta version được nâng/thay hoặc cô lập, không “chữa” bằng cast/exclude mù.
-- [ ] Có regression test và kế hoạch rollback cho nâng cấp Boot, client và broker.
+- [ ] Identified Spring Boot/Spring Framework versions and their **correct JMS namespace**.
+- [ ] Used **one matching broker starter** (Classic or Artemis) for straightforward auto-config.
+- [ ] Spring/JMS/provider versions managed via **Boot parent/BOM**, without manually mixing incompatible majors.
+- [ ] Did not mistake Maven coordinate `jakarta.jms-api:2.0.x` for the `jakarta.jms` package.
+- [ ] Application public API code and JMS libraries share the **same namespace**.
+- [ ] Inspected Maven dependency tree or Gradle `runtimeClasspath`/`dependencyInsight`.
+- [ ] `ConnectionFactory` injects the right type; `@JmsListener` and `JmsTemplate` code runs against a real broker.
+- [ ] Verified Classic OpenWire/Artemis Core protocol with matching client and listener.
+- [ ] Legacy libraries lacking Jakarta versions were upgraded/replaced or isolated, not "fixed" via blind casts or exclusions.
+- [ ] Regression tests and rollback plan exist for Boot, client, and broker upgrades.
 
-**Kết luận:** Khi tích hợp ActiveMQ trong Spring Boot, vấn đề `javax.jms` và `jakarta.jms` là **đường ranh binary API**, không phải chỉ là đổi tên import hay nâng broker. **Spring Boot 2/Spring JMS 5 dùng namespace javax; Spring Boot 3/Spring JMS 6 dùng namespace jakarta**. Hãy chọn đúng starter Classic/Artemis, để BOM quản lý bộ dependency nhất quán, kiểm tra **package thực trong JAR** thay vì chỉ nhìn groupId, và chứng minh bằng compile + startup + send/receive trên broker thật. Đó là cách tránh lỗi classpath khó phát hiện và nâng cấp tích hợp JMS có kiểm soát.
+**Conclusion:** When integrating ActiveMQ in Spring Boot, the `javax.jms` vs. `jakarta.jms` question is a **binary API boundary**, not just renaming imports or upgrading the broker. **Spring Boot 2/Spring JMS 5 use the javax namespace; Spring Boot 3/Spring JMS 6 use the jakarta namespace.** Choose the right Classic/Artemis starter, let the BOM manage a consistent dependency set, inspect **actual packages inside JARs** instead of trusting groupIds alone, and prove everything through compile + startup + send/receive against a real broker. That prevents elusive classpath bugs and keeps JMS integration upgrades under control.

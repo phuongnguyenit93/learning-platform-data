@@ -1,26 +1,26 @@
-# Giảm phụ thuộc bằng mô hình dữ liệu trao đổi độc lập với schema lưu trữ
+# Reducing Coupling with a Storage-Independent Exchange Data Model
 
-Một hệ thống bán hàng có API `GET /v1/orders/{orderId}` dành cho ứng dụng di động, đối tác vận chuyển và dịch vụ chăm sóc khách hàng. Ban đầu toàn bộ đơn hàng được lưu trong một bảng `orders`, gồm các cột `id`, `customer_id`, `state_code`, `total_minor` và `created_at`. Sau một năm, doanh nghiệp tách thanh toán sang Billing Service, chuyển trạng thái đơn hàng sang workflow engine và thay khóa chính của database.
+An order management system has an API `GET /v1/orders/{orderId}` for a mobile app, shipping partners, and customer support services. Initially, all orders are stored in a single `orders` table with columns `id`, `customer_id`, `state_code`, `total_minor`, and `created_at`. After one year, the company extracts payments into a Billing Service, moves order status to a workflow engine, and changes the database primary key.
 
-Nếu response API được sinh trực tiếp từ hàng dữ liệu hoặc entity ORM, thay đổi nội bộ có thể buộc tất cả client sửa parser, đổi field, đổi cách hiểu trạng thái và thậm chí đổi ID. Đây là **phụ thuộc không cần thiết**: đối tác muốn biết một đơn hàng gồm gì và đang ở trạng thái nào, không cần biết doanh nghiệp lưu dữ liệu trong bảng nào.
+If the API response is generated directly from a database row or an ORM entity, internal changes can force all clients to fix their parsers, rename fields, change how they interpret statuses, and even change IDs. This is **unnecessary coupling**: partners want to know what an order contains and what state it is in, not which database table the business uses to store the data.
 
-Giải pháp là thiết kế **mô hình dữ liệu trao đổi** (*exchange model*, *API representation*, *DTO*) như một hợp đồng ổn định tại ranh giới hệ thống. Lớp ánh xạ chuyển đổi giữa dữ liệu nội bộ và mô hình công khai. Nhờ vậy, schema lưu trữ, quan hệ bảng, ORM và cấu trúc dịch vụ có thể tiến hóa mà không tự động trở thành thay đổi phá vỡ hợp đồng API.
+The solution is to design an **exchange data model** (*exchange model*, *API representation*, *DTO*) as a stable contract at the system boundary. A mapping layer transforms between internal data and the public model. Consequently, storage schemas, table relationships, ORMs, and service structures can evolve without automatically becoming breaking changes to the API contract.
 
-Bài thuộc chương **Thiết kế API tại ranh giới nhiều hệ thống** của module **INTEGRATION_API_FUNDAMENTALS**. Theo mục tiêu xây nền tảng thiết kế API như hợp đồng giao tiếp giữa các hệ thống, bài học tập trung vào mô hình request-response, kiểu dữ liệu và HTTP, đồng thời cân nhắc bảo mật, độ tin cậy, hiệu năng và khả năng tương thích khi nhiều hệ thống cùng trao đổi dữ liệu.
+This lesson belongs to the **Designing APIs at Multi-System Boundaries** chapter of the **INTEGRATION_API_FUNDAMENTALS** module. Following the goal of building a foundation for designing APIs as communication contracts between systems, the lesson focuses on the request-response model, data types, and HTTP, while considering security, reliability, performance, and compatibility when multiple systems exchange data together.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **schema lưu trữ**, **mô hình nghiệp vụ nội bộ** và **mô hình trao đổi qua API**.
-- Thiết kế representation không lộ các ràng buộc ngẫu nhiên của bảng, ORM và hệ thống nguồn.
-- Chọn ID, status, đơn vị tiền, timestamp, nullable và danh sách liên kết có ngữ nghĩa ổn định.
-- Xây lớp chuyển đổi có kiểm tra quyền, nguồn sự thật và tính nhất quán.
-- Tiến hóa database/ERP/CRM mà vẫn giữ contract của client cũ.
-- Nhận diện rủi ro mass assignment, rò rỉ PII, N+1 queries, cache không đúng và dữ liệu tổng hợp chậm.
-- Kiểm thử schema, mapping, hành vi, versioning và migration ở ranh giới tích hợp.
+- Distinguish between a **storage schema**, an **internal business model**, and an **API exchange model**.
+- Design representations that do not leak accidental constraints of tables, ORMs, and source systems.
+- Choose IDs, statuses, currency units, timestamps, nullables, and linked lists with stable semantics.
+- Build a transformation layer with authorization checks, source-of-truth rules, and consistency guarantees.
+- Evolve databases/ERPs/CRMs while preserving existing client contracts.
+- Identify risks of mass assignment, PII leakage, N+1 queries, improper caching, and slow aggregated data.
+- Test schemas, mappings, behavior, versioning, and migrations at the integration boundary.
 
-## 1. Vấn đề thật sự: client bị kéo vào quyết định lưu trữ
+## 1. The Real Problem: Clients Get Pulled into Storage Decisions
 
-Xét một API phản hồi thẳng theo cấu trúc bảng:
+Consider an API that responds directly using the table structure:
 
 ```json
 {
@@ -34,18 +34,18 @@ Xét một API phản hồi thẳng theo cấu trúc bảng:
 }
 ```
 
-Payload này hé lộ nhiều chi tiết nội bộ:
+This payload reveals many internal details:
 
-- `id` là khóa chính số của database, có thể không ổn định khi hợp nhất/di chuyển dữ liệu.
-- `cust_fk` là foreign key, không nhất thiết là customer identifier công khai.
-- `state_cd: "P3"` là mã trạng thái riêng của storage, buộc client hiểu bảng mã nội bộ.
-- `gross_minor_vnd` gắn tên field với đơn vị và chính sách lưu trữ riêng.
-- `created_ts` thiếu timezone, dễ gây lỗi khi hệ thống phân bố nhiều vùng.
-- `deleted_flag` và `row_version` là metadata lưu trữ, không nhất thiết dành cho người tiêu dùng API.
+- `id` is a numeric database primary key, which may not be stable during data merges/migrations.
+- `cust_fk` is a foreign key, not necessarily a public customer identifier.
+- `state_cd: "P3"` is a storage-specific status code, forcing clients to understand an internal code table.
+- `gross_minor_vnd` ties the field name to a specific unit and storage policy.
+- `created_ts` lacks a timezone, easily causing bugs when systems are distributed across multiple regions.
+- `deleted_flag` and `row_version` are storage metadata, not necessarily intended for API consumers.
 
-Giả sử nhóm database đổi cột `gross_minor_vnd` thành `amount_minor` và đưa status sang bảng `order_state_history`. Nếu API serialize trực tiếp entity, client có thể phải cập nhật mặc dù **nghiệp vụ “đọc đơn hàng” không hề thay đổi**.
+Suppose the database team renames the `gross_minor_vnd` column to `amount_minor` and moves status to an `order_state_history` table. If the API serializes the entity directly, clients may have to update even though the **"read order" business operation has not changed at all**.
 
-Một mô hình trao đổi ổn định hơn:
+A more stable exchange model:
 
 ```json
 {
@@ -59,27 +59,27 @@ Một mô hình trao đổi ổn định hơn:
 }
 ```
 
-Client được hứa một ý nghĩa rõ ràng:
+Clients are promised clear meanings:
 
-- `orderId` là định danh tài nguyên công khai và ổn định.
-- `status` thuộc tập giá trị nghiệp vụ được tài liệu hóa.
-- `total` mang số tiền cùng đơn vị/currency rõ ràng.
-- `createdAt` là một thời điểm có múi giờ xác định.
-- Metadata lưu trữ không bị lộ chỉ vì entity có các cột đó.
+- `orderId` is a public and stable resource identifier.
+- `status` belongs to a documented set of business values.
+- `total` carries the amount along with an explicit unit/currency.
+- `createdAt` is an instant with a defined timezone.
+- Storage metadata is not leaked just because the entity has those columns.
 
-**Điểm cốt lõi:** Mô hình trao đổi được quyết định từ nhu cầu của consumer và ngữ nghĩa nghiệp vụ; schema lưu trữ được quyết định từ nhu cầu ghi, truy vấn, ràng buộc và tối ưu nội bộ. Hai mô hình có thể giống nhau ở một vài trường nhưng **không nên bị ràng buộc phải giống nhau**.
+**Key point:** The exchange model is determined by consumer needs and business semantics; the storage schema is determined by write needs, query patterns, constraints, and internal optimizations. The two models may share a few fields, but **should not be forced to be identical**.
 
-## 2. Ba mô hình khác nhau trong cùng một ứng dụng
+## 2. Three Different Models Within the Same Application
 
-| Mô hình | Trách nhiệm | Ai sở hữu? | Ví dụ |
+| Model | Responsibility | Who owns it? | Examples |
 |---|---|---|---|
-| **Persistence model** | Lưu trữ, index, FK, transaction, ORM mapping | DB/data-owning service | `orders.state_cd`, `payment_records` |
-| **Domain/application model** | Quy tắc, value object, invariants, workflows | Domain/service | `Order`, `Money`, `PaymentStatus` |
-| **Exchange/API model** | Dữ liệu và ngữ nghĩa mà hệ thống khác được phép dựa vào | Chủ sở hữu API contract | `OrderResponse`, `CreateOrderRequest` |
+| **Persistence model** | Storage, indexes, FKs, transactions, ORM mapping | DB/data-owning service | `orders.state_cd`, `payment_records` |
+| **Domain/application model** | Rules, value objects, invariants, workflows | Domain/service | `Order`, `Money`, `PaymentStatus` |
+| **Exchange/API model** | Data and semantics that other systems are allowed to rely on | API contract owner | `OrderResponse`, `CreateOrderRequest` |
 
-Một số ứng dụng nhỏ không cần ba tập class vật lý riêng biệt, nhưng ba **trách nhiệm** vẫn khác nhau. Càng nhiều consumer độc lập, càng nhiều nguồn dữ liệu hoặc chu kỳ triển khai khác nhau, việc tách ranh giới càng có giá trị.
+Some small applications do not need three separate physical sets of classes, yet the three **responsibilities** remain distinct. The more independent consumers, data sources, or differing deployment cycles there are, the more valuable separating these boundaries becomes.
 
-### 2.1. Luồng đọc và ghi
+### 2.1. Read and Write Flows
 
 ```mermaid
 flowchart LR
@@ -92,77 +92,77 @@ flowchart LR
     M --> H
 ```
 
-**Luồng vào**: request DTO → xác thực và validation → command/domain operation → persistence hoặc upstream calls.
+**Inbound flow**: request DTO → authentication and validation → command/domain operation → persistence or upstream calls.
 
-**Luồng ra**: domain/read model → field selection và kiểm tra quyền → response DTO → JSON/HTTP.
+**Outbound flow**: domain/read model → field selection and permission checks → response DTO → JSON/HTTP.
 
-Trong code thực tế, không nên tin rằng mapper tự làm tất cả công việc bảo mật. Authorization thường cần được thực hiện từ khi chọn nguồn dữ liệu, tiếp tục áp dụng field-level policy trước khi dựng response.
+In real code, do not assume the mapper handles all security work on its own. Authorization often needs to be enforced from the moment data sources are selected, and field-level policies must continue to apply before constructing the response.
 
-### 2.2. Ranh giới này là hợp đồng, không chỉ một thư viện mapping
+### 2.2. This Boundary Is a Contract, Not Just a Mapping Library
 
-Tách một class `OrderEntity` thành `OrderDto` rồi copy toàn bộ field với cùng tên **không tự tạo độc lập**. Nếu mọi lần thêm cột DB lại tự động thêm field DTO, hoặc response public chứa trực tiếp enum nội bộ, coupling vẫn còn.
+Splitting an `OrderEntity` class into an `OrderDto` and copying every field with the same name **does not automatically create independence**. If every time a DB column is added a DTO field is automatically added, or if the public response directly contains an internal enum, coupling remains.
 
-Cần quyết định có chủ đích:
+Intentional decisions must be made:
 
-- Field nào consumer thật sự cần?
-- Định danh nào được cam kết ổn định?
-- Value semantics nào phù hợp xuyên hệ thống?
-- Dữ liệu được phép tiết lộ cho vai trò nào?
-- Khi schema DB đổi, mapping có giữ nguyên API representation được không?
-- Khi có nhiều nguồn sự thật, ai chịu trách nhiệm hợp nhất?
+- Which fields do consumers actually need?
+- Which identifiers are guaranteed to remain stable?
+- Which value semantics are appropriate across systems?
+- Which data is allowed to be disclosed to which roles?
+- When the DB schema changes, can the mapping preserve the API representation?
+- When there are multiple sources of truth, who is responsible for consolidating them?
 
-## 3. Các dạng coupling khi expose schema lưu trữ
+## 3. Forms of Coupling When Exposing the Storage Schema
 
-| Loại phụ thuộc | Dấu hiệu | Hậu quả |
+| Coupling Type | Symptom | Consequence |
 |---|---|---|
-| **Cấu trúc** | Field public trùng tên cột DB | Rename/split/merge bảng gây breaking change |
-| **Kiểu dữ liệu** | Public dùng DB-specific type hoặc FK numeric | Chuyển DB/ORM làm đổi wire type |
-| **Mã trạng thái** | Client biết `P3`/`S7` của storage | Đổi workflow engine phá client |
-| **Quan hệ** | Client phải đi qua nhiều bảng hoặc endpoint tương tự JOIN | N+1 calls, phụ thuộc cấu trúc nội bộ |
-| **Thứ tự/khóa** | Pagination dùng row ID không có ý nghĩa ổn định | Data migration gây đảo thứ tự/duplicate |
-| **Bảo mật** | Entity serializer tự phơi tất cả cột | Lộ internal flags, PII, dữ liệu chỉ dành cho admin |
-| **Hiệu năng** | Response luôn tải toàn bộ entity graph | Payload lớn, N+1, DB overfetch |
-| **Triển khai** | Client phải nâng khi schema migration chạy | Không thể deploy độc lập |
-| **Ngữ nghĩa** | Cùng field nhưng đơn vị, timezone, status mang nghĩa của một DB | Consumer hiểu sai thông tin nghiệp vụ |
+| **Structural** | Public fields share exact DB column names | Renaming/splitting/merging tables causes breaking changes |
+| **Data type** | Public API uses DB-specific types or numeric FKs | Switching DB/ORM changes wire types |
+| **Status code** | Clients know storage codes like `P3`/`S7` | Changing the workflow engine breaks clients |
+| **Relationships** | Clients must traverse multiple tables or JOIN-like endpoints | N+1 calls, dependence on internal structure |
+| **Ordering/keys** | Pagination uses row IDs with no stable meaning | Data migrations cause reordering/duplicates |
+| **Security** | Entity serializer exposes all columns automatically | Leaks internal flags, PII, admin-only data |
+| **Performance** | Response always loads the entire entity graph | Large payloads, N+1 queries, DB overfetch |
+| **Deployment** | Clients must upgrade when schema migrations run | Impossible to deploy independently |
+| **Semantics** | Same field, but unit, timezone, or status carries one DB's meaning | Consumers misinterpret business information |
 
-API phụ thuộc schema lưu trữ khiến **quyết định tối ưu nội bộ trở thành nghĩa vụ tích hợp công khai**. Chi phí lớn nhất thường xuất hiện về sau, khi client của nhiều đối tác đã được triển khai và không thể cập nhật cùng một ngày.
+An API coupled to the storage schema turns **internal optimization decisions into public integration obligations**. The highest costs usually appear later, once many partner clients are deployed and cannot all update on the same day.
 
-## 4. Thiết kế exchange model từ use case, không từ danh sách cột
+## 4. Designing the Exchange Model from Use Cases, Not Column Lists
 
-Trước khi viết DTO, hỏi:
+Before writing a DTO, ask:
 
-1. Consumer là ai: web, mobile, đối tác vận chuyển, kế toán, dashboard hay hệ thống khác?
-2. Consumer cần **thực hiện quyết định gì** dựa trên response?
-3. Dữ liệu nào là bắt buộc để hoàn thành quyết định đó?
-4. Field nào có nguồn sự thật và ý nghĩa rõ ràng?
-5. Dữ liệu nào nhạy cảm hoặc không được phép tiết lộ?
-6. Những thuộc tính nào có thể thay đổi nhanh và cần freshness/consistency riêng?
-7. Những field nào dự kiến có khả năng mở rộng trong tương lai?
+1. Who is the consumer: web, mobile, shipping partner, accounting, dashboard, or another system?
+2. What **decision does the consumer need to make** based on the response?
+3. What data is mandatory to complete that decision?
+4. Which fields have a clear source of truth and meaning?
+5. What data is sensitive or prohibited from disclosure?
+6. Which attributes can change rapidly and require dedicated freshness/consistency?
+7. Which fields are expected to be extensible in the future?
 
-Ví dụ tài nguyên đơn hàng có thể phục vụ ba nhu cầu:
+For example, an order resource may serve multiple needs:
 
-| Consumer | Cần biết | Không nên buộc họ biết |
+| Consumer | Needs to know | Should not be forced to know |
 |---|---|---|
-| Ứng dụng mua hàng | ID, items, total, status, timeline công khai | DB FK, fraud score, lock version |
-| Đối tác vận chuyển | Mã giao hàng, địa chỉ được phép nhận, trạng thái bàn giao | Chi tiết thanh toán, giá vốn, toàn bộ profile |
-| Hệ thống kế toán | Mã tham chiếu, khoản tiền, thuế, currency, chứng từ | Cấu trúc session và trạng thái giỏ hàng |
-| Chăm sóc khách hàng | Summary, trạng thái, những action được phép | Credentials, thông tin risk nội bộ |
+| Shopping app | ID, items, total, status, public timeline | DB FKs, fraud score, lock version |
+| Shipping partner | Delivery ID, authorized receiving address, handover status | Payment details, cost price, full profile |
+| Accounting system | Reference ID, monetary amounts, taxes, currency, vouchers | Session structure and cart state |
+| Customer support | Summary, status, permitted actions | Credentials, internal risk information |
 
-Không phải cứ **một entity** là có **một DTO cho mọi consumer**. Có thể có resource representations riêng theo operation, vai trò hoặc mục đích — với các schema/hợp đồng rõ để tránh over-fetching và lộ dữ liệu.
+**One entity** does not always equal **one DTO for every consumer**. There can be distinct resource representations by operation, role, or purpose—with clear schemas/contracts to avoid over-fetching and data leakage.
 
-### 4.1. Tránh cả hai cực đoan
+### 4.1. Avoiding Both Extremes
 
-**Cực đoan A — expose ORM trực tiếp:** nhanh ở thời điểm đầu nhưng khó thay DB/schema, dễ lộ dữ liệu.
+**Extreme A — exposing ORM directly:** fast initially, but hard to change DB/schema and prone to data leaks.
 
-**Cực đoan B — tạo hàng chục lớp mapping phức tạp không mang giá trị:** tăng chi phí bảo trì, lỗi chuyển đổi và độ trễ không cần thiết.
+**Extreme B — creating dozens of complex mapping layers that add no value:** increases maintenance cost, conversion bugs, and unnecessary latency.
 
-Nên dùng **độ tách phù hợp**: DTO rõ ở ranh giới public, mapping có test, nội bộ tự do chọn cách tổ chức. Với CRUD nội bộ rất đơn giản và chỉ có một consumer cùng vòng deploy, mô hình có thể gần nhau; quyết định là **có chủ đích**, không phải ghép cứng mặc định.
+Use **appropriate separation**: clear DTOs at the public boundary, tested mappings, and internal freedom to organize implementation. For very simple internal CRUD with a single consumer on the same deployment cycle, models may stay close; the decision should be **intentional**, not rigid coupling by default.
 
-## 5. Ví dụ SQL nội bộ và API representation độc lập
+## 5. Example of Internal SQL vs. an Independent API Representation
 
-### 5.1. Schema lưu trữ phiên bản A
+### 5.1. Storage Schema Version A
 
-Giả sử một database có:
+Suppose a database has:
 
 ```sql
 CREATE TABLE orders (
@@ -176,9 +176,9 @@ CREATE TABLE orders (
 );
 ```
 
-Đây là **schema giả định minh họa**, không phải khuyến nghị portable cho mọi DB. Quy ước timezone/timestamp thực tế phụ thuộc database driver và cách lưu. Có hệ quản trị hỗ trợ timestamp-with-timezone và có hệ không.
+This is a **hypothetical illustrative schema**, not a recommendation portable across every DB. Actual timezone/timestamp conventions depend on the database driver and storage mechanism. Some database engines support timestamp-with-timezone and others do not.
 
-API cần trả:
+The API needs to return:
 
 ```json
 {
@@ -192,20 +192,20 @@ API cần trả:
 }
 ```
 
-Mapping tường minh:
+Explicit mapping:
 
-| Storage A | Domain/API | Quy tắc |
+| Storage A | Domain/API | Rule |
 |---|---|---|
-| `orders.public_id` | `orderId` | Public ID opaque, không dùng primary key DB |
-| `orders.state_cd = P3` | `status = paid` | Ánh xạ theo business semantics |
-| `orders.total_minor` | `total.amountMinor` | Đơn vị minor của currency, không tự đổi |
+| `orders.public_id` | `orderId` | Opaque public ID, do not use DB primary key |
+| `orders.state_cd = P3` | `status = paid` | Mapped according to business semantics |
+| `orders.total_minor` | `total.amountMinor` | Minor unit of the currency, do not convert implicitly |
 | `orders.currency_cd` | `total.currency` | ISO currency code, validate |
-| `orders.created_utc` | `createdAt` | Serialize thành instant RFC 3339/ISO 8601 có offset |
-| `orders.customer_id` | Không trả | Chỉ dùng nội bộ kiểm tra phạm vi/quyền |
+| `orders.created_utc` | `createdAt` | Serialize as an RFC 3339/ISO 8601 instant with offset |
+| `orders.customer_id` | Not returned | Used internally only for scope/permission checks |
 
-### 5.2. Schema lưu trữ phiên bản B
+### 5.2. Storage Schema Version B
 
-Sau khi tách hệ thống, dữ liệu được tổ chức lại:
+After splitting the system, the data is reorganized:
 
 ```sql
 CREATE TABLE order_headers (
@@ -225,7 +225,7 @@ CREATE TABLE order_amount_snapshots (
 );
 ```
 
-Billing và fulfillment còn có service/DB riêng. **Public response có thể giữ nguyên** nếu lớp projection biết ghép snapshot và chuyển `lifecycle_state` sang giá trị được cam kết.
+Billing and fulfillment also have their own services/DBs. **The public response can remain unchanged** if the projection layer knows how to join snapshots and translate `lifecycle_state` into the committed values.
 
 ```mermaid
 flowchart LR
@@ -236,25 +236,25 @@ flowchart LR
     MAP --> S["Billing / Fulfillment services"]
 ```
 
-Các nhánh A/B thể hiện **lựa chọn kiến trúc hoặc giai đoạn migration**, không hàm ý một request luôn cần đọc cả A và B. Trong rollout, phải có cơ chế định tuyến và nguồn sự thật tránh ghép dữ liệu sai revision.
+Branches A/B represent **architectural options or migration phases**, not an implication that a single request always needs to read both A and B. During rollout, there must be routing and source-of-truth mechanisms to avoid joining mismatched revisions.
 
-### 5.3. Điều gì được phép thay mà không đổi contract?
+### 5.3. What Can Change Without Changing the Contract?
 
-Có thể đổi tên cột, split table, normalize dữ liệu, tối ưu index, chuyển từ một DB sang service khác hoặc thay ORM **khi**:
+You can rename columns, split tables, normalize data, optimize indexes, move from one DB to another service, or replace an ORM **when**:
 
-- Các field public vẫn có cùng ý nghĩa và kiểu.
-- Public ID vẫn ổn định.
-- Trạng thái trả ra đúng quy tắc nghiệp vụ cũ.
-- Authorization, visibility và dữ liệu private không bị đổi ngoài ý muốn.
-- Freshness/consistency bảo đảm ít nhất như hợp đồng đã cam kết.
-- Status/header/error/retry semantics không bị thay ngầm.
-- Performance và SLO không giảm ngoài mức chấp nhận.
+- Public fields retain the same meaning and types.
+- Public IDs remain stable.
+- Returned statuses follow the old business rules.
+- Authorization, visibility, and private data are not altered unintentionally.
+- Freshness/consistency meets at least the committed contract guarantees.
+- Statuses/headers/errors/retry semantics are not silently altered.
+- Performance and SLOs do not degrade beyond acceptable thresholds.
 
-**Độc lập schema không có nghĩa thay đổi nội bộ luôn vô hại**. Mapping có thể che thay đổi storage, nhưng không thể “ảo thuật” khôi phục một ngữ nghĩa mà hệ thống mới không còn cung cấp.
+**Schema independence does not mean internal changes are always harmless.** Mapping can hide storage changes, but it cannot "magically" restore semantics that the new system no longer provides.
 
-## 6. Tách DTO đọc và DTO ghi
+## 6. Separating Read DTOs and Write DTOs
 
-Một lỗi phổ biến là dùng một model cho database, response và body cập nhật:
+A common mistake is using a single model for the database, responses, and update request bodies:
 
 ```json
 {
@@ -267,16 +267,16 @@ Một lỗi phổ biến là dùng một model cho database, response và body c
 }
 ```
 
-Nếu client có thể gửi nguyên object vào `POST`/`PATCH`, các field như `isApproved`, `totalMinor` hoặc `customerId` có thể bị sửa trái phép (*mass assignment/overposting*).
+If clients can submit the entire object to `POST`/`PATCH`, fields like `isApproved`, `totalMinor`, or `customerId` can be modified unlawfully (*mass assignment/overposting*).
 
-Nên có các hợp đồng theo mục đích:
+Use purpose-specific contracts:
 
-- **CreateOrderRequest**: những field caller được phép cung cấp, ví dụ items và delivery preference.
-- **UpdateOrderRequest** hoặc **OrderPatch**: tập field cập nhật được phép, ngữ nghĩa absent/null rõ.
-- **OrderResponse**: public ID, state và các giá trị server đã chốt.
-- **OrderAdminResponse** nếu có: field chỉ dành cho quyền phù hợp, không reuse bừa DTO public.
+- **CreateOrderRequest**: fields the caller is allowed to supply, such as items and delivery preference.
+- **UpdateOrderRequest** or **OrderPatch**: allowed updatable fields, with clear absent/null semantics.
+- **OrderResponse**: public ID, state, and server-confirmed values.
+- **OrderAdminResponse** (if applicable): fields restricted to appropriate roles, never carelessly reusing the public DTO.
 
-### 6.1. Request tạo đơn chỉ nhận ý định
+### 6.1. Order Creation Requests Only Accept Intent
 
 ```json
 {
@@ -289,9 +289,9 @@ Nên có các hợp đồng theo mục đích:
 }
 ```
 
-Client **không** được tự gửi `status: paid`, `totalMinor` hoặc `internalPaymentId` như nguồn sự thật. Server tính tiền, kiểm tra địa chỉ thuộc quyền caller và chọn transition hợp lệ.
+Clients must **not** submit `status: paid`, `totalMinor`, or `internalPaymentId` as the source of truth. The server calculates totals, verifies that the address belongs to the caller, and selects valid transitions.
 
-### 6.2. Response là kết quả đã được server diễn giải
+### 6.2. Responses Are Server-Interpreted Outcomes
 
 ```json
 {
@@ -312,11 +312,11 @@ Client **không** được tự gửi `status: paid`, `totalMinor` hoặc `inter
 }
 ```
 
-Đây là **hợp đồng response**, không phải ảnh chụp nguyên một hàng storage. Ngay cả khi backend dùng cùng tên cho một số field, quyền sửa và nguồn tính của chúng là khác nhau.
+This is a **response contract**, not a raw snapshot of a storage row. Even when the backend uses the same names for some fields, their mutability and calculation sources are different.
 
-## 7. Định nghĩa hợp đồng máy đọc được bằng OpenAPI/JSON Schema
+## 7. Defining Machine-Readable Contracts with OpenAPI/JSON Schema
 
-OpenAPI 3.1 cho phép định nghĩa schema response độc lập với entity/database. Ví dụ rút gọn:
+OpenAPI 3.1 allows defining response schemas independently of entities/databases. Abbreviated example:
 
 ```yaml
 openapi: 3.1.0
@@ -335,17 +335,17 @@ paths:
             type: string
       responses:
         '200':
-          description: Biểu diễn đơn hàng được phép xem
+          description: Authorized order representation
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/OrderResponse'
         '401':
-          description: Thiếu credential hợp lệ
+          description: Missing valid credentials
         '403':
-          description: Không có quyền
+          description: Forbidden
         '404':
-          description: Không tìm thấy hoặc không được tiết lộ
+          description: Not found or not disclosed
 components:
   schemas:
     Money:
@@ -361,14 +361,14 @@ components:
           type: string
           minLength: 3
           maxLength: 3
-          description: Mã tiền tệ theo hợp đồng
+          description: Currency code per contract
     OrderResponse:
       type: object
       required: [orderId, status, total, createdAt]
       properties:
         orderId:
           type: string
-          description: Định danh công khai ổn định; không phụ thuộc DB PK.
+          description: Stable public identifier; independent of DB PK.
         status:
           type: string
           enum: [reserved, payment_pending, paid, shipping, cancelled]
@@ -377,49 +377,49 @@ components:
         createdAt:
           type: string
           format: date-time
-          description: Thời điểm UTC khi đơn được tạo
+          description: UTC instant when the order was created
 ```
 
-Mô tả này tách *wire shape* khỏi schema storage, nhưng chưa định nghĩa hết hành vi, ví dụ status transition, nguyên tắc tính tiền, timezone, cập nhật quyền hoặc endpoint ghi. Những phần đó cần tài liệu nghiệp vụ và kiểm thử riêng.
+This specification separates the *wire shape* from the storage schema, though it does not yet define all behaviors—such as status transitions, pricing calculation rules, timezones, permission updates, or write endpoints. Those parts require separate business documentation and testing.
 
-### 7.1. Dùng schema độc lập không có nghĩa tự động tương thích
+### 7.1. Using an Independent Schema Does Not Guarantee Automatic Compatibility
 
-Nếu server đổi `amountMinor` từ số nguyên sang chuỗi mà không version, client SDK cũ vẫn có thể lỗi. Nếu mở rộng enum `status`, SDK có decoder đóng có thể crash.
+If the server changes `amountMinor` from an integer to a string without versioning, older client SDKs can still break. If the `status` enum is expanded, SDKs with closed decoders may crash.
 
-Độc lập với database **cho phép chủ động quyết định lúc nào thay API**; nó không miễn trách nhiệm quản lý version và tương thích ngược.
+Independence from the database **allows you to intentionally decide when to change the API**; it does not exempt you from version management and backward compatibility responsibilities.
 
-## 8. ID công khai và khóa nội bộ: hai vòng đời khác nhau
+## 8. Public IDs and Internal Keys: Two Different Lifecycles
 
-Một khóa chính trong database thường tối ưu truy cập hoặc liên kết bảng. Một public ID là **định danh mà consumer được phép lưu lại, dùng trong URI, audit và tích hợp lâu dài**.
+A database primary key typically optimizes access or table joins. A public ID is an **identifier that consumers are permitted to store and use in URIs, audits, and long-lived integrations**.
 
-### 8.1. Các quy tắc nên cân nhắc
+### 8.1. Rules to Consider
 
-- Public ID ổn định qua backup/restore/migration và chuyển storage provider.
-- Không dùng giá trị chứa bí mật hoặc lộ trực tiếp thông tin nhạy cảm.
-- Tránh dựa vào tính liên tiếp của auto-increment để phân quyền hoặc làm con trỏ pagination.
-- Nếu có nhiều hệ thống nguồn, định nghĩa phạm vi unique và quy tắc ánh xạ.
-- Không recycle public ID cho đối tượng nghiệp vụ khác sau xóa/merge.
-- Khi record được hợp nhất, phải công bố alias/redirect/lookup semantics phù hợp.
-- Mọi endpoint nhận public ID vẫn phải kiểm tra **object-level authorization**.
+- Public IDs remain stable across backups/restores/migrations and storage provider switches.
+- Do not use values containing secrets or directly leaking sensitive information.
+- Avoid relying on sequential auto-increment values for authorization or pagination cursors.
+- If multiple source systems exist, define uniqueness scopes and mapping rules.
+- Do not recycle public IDs for different business objects after deletion/merging.
+- When records are merged, publish appropriate alias/redirect/lookup semantics.
+- Every endpoint accepting a public ID must still enforce **object-level authorization**.
 
-Ví dụ:
+Example:
 
 ```text
 Public API ID:          ord_7H2K9
-Order DB internal UUID: 1d5b... (ví dụ nội bộ)
+Order DB internal UUID: 1d5b... (internal example)
 Billing external ref:   bil_74Q
 ERP order reference:    ER-2026-10987
 ```
 
-Một *identity mapping* nội bộ có thể nối các giá trị này. Client không cần biết bản ghi đã chuyển từ internal UUID sang một internal ID khác.
+An internal *identity mapping* can link these values. Clients do not need to know when a record has moved from one internal UUID to another internal ID.
 
-### 8.2. Không coi ID khó đoán là authorization
+### 8.2. Do Not Treat Unpredictable IDs as Authorization
 
-Kể cả public ID dùng chuỗi ngẫu nhiên/opaque, client biết ID của người khác cũng **không được** đọc hoặc cập nhật trái quyền. Một endpoint đúng phải kiểm tra quyền của principal với resource/tenant trong mỗi request.
+Even when public IDs use random/opaque strings, a client that knows another user's ID must **not** be allowed to read or update it without authorization. A proper endpoint must verify the principal's permissions against the resource/tenant on every request.
 
-## 9. Chuẩn hóa tên và giá trị trạng thái ở biên
+## 9. Standardizing Status Names and Values at the Boundary
 
-Nội bộ ERP có thể lưu:
+An internal ERP might store:
 
 ```text
 0  = NEW
@@ -430,41 +430,41 @@ Nội bộ ERP có thể lưu:
 90 = CANCELLED
 ```
 
-Hệ CRM lại dùng `OPEN`, `IN_PROGRESS`, `CLOSED`. Không nên gửi nguyên cả hai bảng mã và yêu cầu consumer tự hợp nhất.
+Meanwhile, a CRM uses `OPEN`, `IN_PROGRESS`, `CLOSED`. Do not pass both raw code tables and expect consumers to reconcile them themselves.
 
-Một contract công khai có thể định nghĩa:
+A public contract can define:
 
-| API status | Nghĩa công khai | Các trạng thái nguồn có thể map |
+| API status | Public meaning | Source statuses that may map |
 |---|---|---|
-| `reserved` | Đơn đã được chấp nhận và giữ tài nguyên theo policy | ERP 15 |
-| `payment_pending` | Kết quả thanh toán chưa hoàn tất | ERP 20 |
-| `paid` | Đơn được xác nhận thanh toán theo nguồn có thẩm quyền | ERP 30 |
-| `shipping` | Đơn đã vào workflow fulfillment | ERP 40 |
-| `cancelled` | Đơn được hủy theo chính sách | ERP 90 |
+| `reserved` | Order accepted and resources held per policy | ERP 15 |
+| `payment_pending` | Payment outcome not yet finalized | ERP 20 |
+| `paid` | Order confirmed paid according to authoritative source | ERP 30 |
+| `shipping` | Order has entered the fulfillment workflow | ERP 40 |
+| `cancelled` | Order cancelled per policy | ERP 90 |
 
-**Bảng này chỉ mang tính minh họa.** Trong hệ thống thật, một trạng thái ERP không nhất thiết map trực tiếp thành API status nếu nguồn thanh toán chưa xác minh. Mapping phải dựa trên invariants, không chỉ so một chuỗi.
+**This table is illustrative only.** In a real system, an ERP status does not necessarily map directly to an API status if the payment source has not been verified. Mapping must be based on invariants, not merely string matching.
 
-### 9.1. Có trạng thái mới trong storage thì sao?
+### 9.1. What If a New Status Appears in Storage?
 
-Nếu ERP thêm `ON_HOLD_RISK`:
+If the ERP adds `ON_HOLD_RISK`:
 
-- **Không** mặc định map thành `paid` để client “đỡ bị lỗi”.
-- Cân nhắc ánh xạ thành một trạng thái công khai đã có **nếu đúng ngữ nghĩa**.
-- Nếu không có trạng thái tương đương, cần nâng hợp đồng có kiểm soát hoặc dùng trạng thái tổng quát đã được công bố từ đầu.
-- Quan sát lỗi mapping và chuyển workflow sang trạng thái an toàn; không âm thầm bỏ trạng thái.
-- Với dữ liệu tài chính/quyền, unknown phải **fail-safe**, không tự xác nhận thành công.
+- Do **not** default-map it to `paid` just so clients "don't error out."
+- Consider mapping it to an existing public status **only if semantically accurate**.
+- If no equivalent status exists, evolve the contract in a controlled way or use a general status published from the start.
+- Monitor mapping errors and route the workflow to a safe state; do not silently drop the status.
+- For financial/authorization data, unknown values must **fail safe**, never auto-confirm success.
 
-Một lớp mapping tách biệt giúp phát hiện sự khác biệt của source model sớm, thay vì để SDK client gặp giá trị nội bộ không được giải thích.
+A separate mapping layer helps detect source model divergence early, rather than letting client SDKs encounter unexplained internal values.
 
-### 9.2. Phân biệt public enum với internal enum
+### 9.2. Distinguish Public Enums from Internal Enums
 
-Dù tên giá trị giống nhau ở một giai đoạn, nên tránh import một enum internal vào package chứa public API schema và ngược lại. Nếu hai enum dùng cùng file và được generator tự động expose, việc thêm case nội bộ có thể tạo breaking change không chủ đích.
+Even when value names match at some point in time, avoid importing an internal enum into a package containing public API schemas and vice versa. If both enums share the same file and are auto-exposed by a generator, adding an internal case can create an unintended breaking change.
 
-## 10. Đơn vị tiền, thời gian và dữ liệu có ngữ nghĩa dài hạn
+## 10. Currency Units, Time, and Long-Lived Semantic Data
 
-### 10.1. Tiền tệ
+### 10.1. Currency
 
-Một DB cũ có thể lưu `amount_decimal` dưới kiểu `DECIMAL(18,2)`, một billing engine mới lưu minor units và currency. Public API nên chọn một biểu diễn nhất quán, ví dụ:
+A legacy DB may store `amount_decimal` as `DECIMAL(18,2)`, while a new billing engine stores minor units and currency. The public API should choose one consistent representation, for example:
 
 ```json
 {
@@ -473,69 +473,69 @@ Một DB cũ có thể lưu `amount_decimal` dưới kiểu `DECIMAL(18,2)`, m�
 }
 ```
 
-Mô tả rõ:
+Document clearly:
 
-- `amountMinor` tính theo **minor unit của mã tiền tệ**, không luôn bằng “cents”.
-- Với VND, đơn vị nhỏ nhất theo quy ước tiền tệ không giống một đồng tiền có hai chữ số thập phân.
-- Có chấp nhận số âm cho hoàn tiền/số dư không? Không dùng cùng schema với amount phải không âm nếu nghiệp vụ cho phép âm.
-- Giá trị có vượt phạm vi biểu diễn chính xác của JavaScript `number` không? Nếu cần, cân nhắc string decimal hoặc cơ chế riêng **từ đầu**, không tự đổi type về sau.
-- Rounding, thuế/phí và chính sách chốt giá phải được mô tả bằng rule rõ ràng.
+- `amountMinor` is measured in the **minor unit of the currency code**, not always "cents."
+- For VND, the smallest unit by currency convention differs from a currency with two decimal places.
+- Are negative numbers accepted for refunds/balances? Do not reuse a non-negative amount schema if business logic allows negatives.
+- Can values exceed the exact representation range of JavaScript `number`? If needed, consider decimal strings or a dedicated mechanism **from the start**, rather than changing types later.
+- Rounding, taxes/fees, and price-locking policies must be described with explicit rules.
 
-Nếu hệ nội bộ đổi `DECIMAL` sang integer minor, mapper vẫn có thể giữ API `amountMinor`, miễn phép chuyển có quy tắc rounding và kiểm thử không mất dữ liệu.
+If the internal system switches from `DECIMAL` to integer minor units, the mapper can still preserve `amountMinor` in the API, provided the conversion has rounding rules and tests confirming no data loss.
 
-### 10.2. Thời gian
+### 10.2. Time
 
-Không expose một cột `created_at` theo local server timezone mà không có offset:
+Do not expose a `created_at` column in local server timezone without an offset:
 
 ```json
 {"createdAt":"2026-11-27 09:45:00"}
 ```
 
-Ưu tiên một instant có offset rõ:
+Prefer an instant with an explicit offset:
 
 ```json
 {"createdAt":"2026-11-27T02:45:00Z"}
 ```
 
-Nếu nghiệp vụ cần “ngày kinh doanh” theo timezone địa phương, đó là **một giá trị khác** với instant; ví dụ có thể dùng `businessDate` và mô tả timezone/cutoff. Không thay instant bằng local date một cách âm thầm.
+If the business requires a "business date" in a local timezone, that is **a different value** from an instant; for example, use `businessDate` and document the timezone/cutoff. Never silently replace an instant with a local date.
 
-### 10.3. Null, missing và giá trị suy ra
+### 10.3. Null, Missing, and Derived Values
 
-- Field **vắng mặt**: chưa được cung cấp hoặc không xuất hiện trong representation.
-- Field **null**: có ý nghĩa riêng nếu contract cho phép, ví dụ “chưa biết”.
-- Field **zero/empty string**: giá trị thực, không được tùy ý đồng nhất với null.
-- Field **suy ra**: do server tính, ví dụ `total` hoặc `availableActions`, không nhất thiết có cột DB.
+- **Missing** field: not supplied or absent from the representation.
+- **Null** field: has a specific meaning if the contract allows it, e.g., "not yet known."
+- **Zero/empty string** field: an actual value, never arbitrarily equated with null.
+- **Derived** field: computed by the server, such as `total` or `availableActions`, not necessarily backed by a DB column.
 
-Khi chuyển storage, mapper phải giữ đúng sự phân biệt này. Nếu trước đây `estimatedDeliveryAt` có thể null, mà schema mới bỏ luôn field, client dùng generated SDK có thể phản ứng khác.
+When switching storage, the mapper must preserve this distinction. If `estimatedDeliveryAt` was previously nullable and the new schema omits the field altogether, clients using generated SDKs may behave differently.
 
-## 11. Mô hình trao đổi nên chứa hành vi quan sát được, không lộ implementation detail
+## 11. Exchange Models Should Capture Observable Behavior, Not Implementation Details
 
-Một response tốt trả về:
+A good response returns:
 
-- Tài nguyên **là gì**, có trạng thái nào, được phép làm gì.
-- Giá trị đã được server xác nhận và nguồn ngữ nghĩa.
-- Các liên kết hoặc ID công khai cần cho workflow.
-- Metadata có giá trị hợp đồng: `ETag`, `createdAt`, `expiresAt` khi phù hợp.
+- **What** the resource is, what state it is in, and what actions are permitted.
+- Server-verified values and semantic sources.
+- Public links or IDs needed for the workflow.
+- Contract-valuable metadata: `ETag`, `createdAt`, `expiresAt` where appropriate.
 
-Một response không nên tự động tiết lộ:
+A response should not automatically disclose:
 
-- Tên bảng, schema, shard, partition hoặc internal sequence.
-- ORM lazy-loading proxy và internal FK chain.
-- Database credentials, access tokens hoặc secret metadata.
-- Fraud score/feature flags nội bộ không được phép công bố.
-- Raw exception, stack trace, SQL query text.
-- Internal event payload chỉ phục vụ replication.
-- Dữ liệu user/tenant khác vì join sai.
+- Table names, schemas, shards, partitions, or internal sequences.
+- ORM lazy-loading proxies and internal FK chains.
+- Database credentials, access tokens, or secret metadata.
+- Internal fraud scores/feature flags not authorized for disclosure.
+- Raw exceptions, stack traces, or SQL query text.
+- Internal event payloads meant solely for replication.
+- Other users'/tenants' data due to flawed joins.
 
-**Hợp đồng công khai được thiết kế cho consumer**, không phải một endpoint “dump trạng thái mọi cột”.
+**A public contract is designed for consumers**, not as an endpoint to "dump the state of every column."
 
-## 12. Ánh xạ inbound: DTO thành command, không gán thẳng vào ORM
+## 12. Inbound Mapping: DTOs to Commands, Never Assigned Directly to ORMs
 
-Request từ client là **dữ liệu không tin cậy**. Một luồng ghi lành mạnh:
+Client requests are **untrusted data**. A healthy write flow:
 
 ```mermaid
 flowchart TD
-  A["HTTP request JSON"] --> B["Parse + giới hạn kích thước"]
+  A["HTTP request JSON"] --> B["Parse + size limits"]
   B --> C["Schema validation"]
   C --> D["Authentication + tenant/object authorization"]
   D --> E["Allowlist field mapping -> command"]
@@ -545,19 +545,19 @@ flowchart TD
   H --> I["HTTP status + headers + JSON"]
 ```
 
-Thứ tự cụ thể các bước (đặc biệt auth và parsing) có thể điều chỉnh để bảo vệ hệ thống và tránh rò rỉ thông tin; **bất biến** là không cho request vượt qua kiểm tra cần thiết và không gán mọi trường JSON trực tiếp vào entity.
+The exact order of steps (especially auth and parsing) can be adjusted to protect the system and prevent information leakage; the **invariant** is never bypassing required checks and never assigning arbitrary JSON fields directly onto entities.
 
-### 12.1. Anti-pattern: mass assignment
+### 12.1. Anti-pattern: Mass Assignment
 
 ```javascript
-// Không nên làm: copy tùy ý mọi field từ client vào entity.
+// Anti-pattern: arbitrarily copying all client fields onto the entity.
 Object.assign(orderEntity, requestBody);
 await repository.save(orderEntity);
 ```
 
-Nếu request có `{"status":"paid","tenantId":"tenant-other"}`, code có thể vô tình cho phép caller sửa trạng thái thanh toán hoặc chiếm resource khác.
+If the request contains `{"status":"paid","tenantId":"tenant-other"}`, the code may inadvertently allow the caller to alter payment status or hijack another resource.
 
-### 12.2. Mapping allowlist có validation
+### 12.2. Allowlist Mapping with Validation
 
 ```typescript
 type CreateOrderRequest = {
@@ -580,10 +580,10 @@ function toCommand(
   dto: CreateOrderRequest,
   principal: { tenantId: string; actorId: string }
 ): CreateOrderCommand {
-  // Giả định dto đã qua parser/schema validation.
+  // Assumes dto has already passed parser/schema validation.
   return {
-    tenantId: principal.tenantId,  // Không lấy từ request body.
-    actorId: principal.actorId,    // Không lấy từ request body.
+    tenantId: principal.tenantId,  // Never taken from request body.
+    actorId: principal.actorId,    // Never taken from request body.
     clientOrderRef: dto.clientOrderRef,
     items: dto.items.map(x => ({
       sku: x.sku,
@@ -595,19 +595,19 @@ function toCommand(
 }
 ```
 
-Đoạn code là **mã minh họa**, không phải production validator. Schema validation chưa đủ bảo đảm `shippingAddressId` thuộc caller, SKU còn bán, quantity total hợp lệ hay một client chưa từng tạo order với `clientOrderRef` đó. Các rule nghiệp vụ và transaction cần xử lý riêng.
+This snippet is **illustrative code**, not a production validator. Schema validation alone does not guarantee that `shippingAddressId` belongs to the caller, the SKU is still for sale, total quantity is valid, or the client has not already created an order with that `clientOrderRef`. Business rules and transactions must handle those separately.
 
-### 12.3. PUT/PATCH cần hợp đồng khác create
+### 12.3. PUT/PATCH Require Different Contracts from Create
 
-- `PUT` theo ngữ nghĩa thay thế trạng thái mục tiêu được công bố; không mặc nhiên cho phép client ghi mọi field trong response.
-- `PATCH` cần media type, semantics của absent/null và tập path/field được phép.
-- Với `application/merge-patch+json`, null thường có ngữ nghĩa xóa thuộc tính; DTO không được serialize mọi optional field chưa nhập thành null nếu có thể xóa dữ liệu.
-- Field chỉ đọc và field suy ra phải được ngăn sửa bất kể request đúng JSON schema tổng quát.
-- Khi cần chống lost update, dùng version/`ETag` và `If-Match` theo hợp đồng.
+- `PUT` follows target state replacement semantics as documented; do not default to allowing clients to write every field present in a response.
+- `PATCH` requires a media type, absent/null semantics, and a set of permitted paths/fields.
+- With `application/merge-patch+json`, null usually means deleting a property; DTOs must not serialize unset optional fields as null if doing so could erase data.
+- Read-only and derived fields must be protected from modification even if the request satisfies a generic JSON schema.
+- When preventing lost updates is required, use versions/`ETag` and `If-Match` per contract.
 
-## 13. Ánh xạ outbound: domain/read model thành response có kiểm soát
+## 13. Outbound Mapping: Domain/Read Models to Controlled Responses
 
-Một outbound mapper có thể tạo response một cách tường minh:
+An outbound mapper can construct a response explicitly:
 
 ```typescript
 type DomainOrderView = {
@@ -655,20 +655,20 @@ function mapOrderResponse(view: DomainOrderView): OrderResponse {
 }
 ```
 
-**Chú ý giới hạn số nguyên:** OpenAPI phía trên dùng `amountMinor` là `integer/int64`, còn JavaScript `number` chỉ biểu diễn an toàn tất cả các số nguyên trong khoảng `-(2^53 - 1)` tới `2^53 - 1`. Mapper này kiểm tra phạm vi trước khi chuyển từ `bigint` sang `number`; không được âm thầm làm tròn dữ liệu tài chính. Một API production cần chọn hợp đồng phù hợp toàn bộ miền giá trị hợp lệ và các SDK hỗ trợ:
+**Note on integer limits:** The OpenAPI specification above defines `amountMinor` as `integer/int64`, whereas JavaScript `number` only safely represents all integers in the range `-(2^53 - 1)` to `2^53 - 1`. This mapper checks the range before converting from `bigint` to `number`; financial data must never be silently rounded. A production API must choose a contract suitable for its entire valid value domain and supported SDKs:
 
-- Giữ JSON integer nếu client/serializer xử lý chính xác toàn bộ miền giá trị đã công bố, hoặc business contract giới hạn an toàn trong phạm vi JavaScript.
-- Nếu cần decimal string để giữ precision xuyên ngôn ngữ, định nghĩa `type: string` cùng pattern/giới hạn ngay từ đầu, hoặc đưa vào field/API version mới có migration.
+- Keep JSON integer if clients/serializers accurately handle the entire published value range, or if the business contract safely bounds values within JavaScript's safe range.
+- If decimal strings are needed to preserve cross-language precision, define `type: string` with patterns/constraints from the start, or introduce it in a new field/API version with a migration path.
 
-Không tự đổi `integer` sang `string` chỉ vì storage chuyển kiểu: **đó là breaking wire change**. Trong ví dụ, nếu gặp giá trị vượt phạm vi biểu diễn an toàn, ứng dụng phải xử lý theo error/failure policy thay vì gửi `200` với amount sai.
+Do not switch `integer` to `string` merely because storage changed types: **that is a breaking wire change**. In this example, if an out-of-range value is encountered, the application must handle it according to an error/failure policy rather than returning `200` with an inaccurate amount.
 
-### 13.1. Tránh rò rỉ internal exception từ mapper
+### 13.1. Avoiding Leaking Internal Exceptions from Mappers
 
-Nếu gặp internal state lạ, nên ghi metric/log có correlation ID và xử lý lỗi an toàn. Không serialize enum lạ một cách mù quáng hay trả stack trace công khai. Nếu lỗi mapping làm không thể tạo representation đúng, phải coi đó là một sự cố cần điều tra; tránh phản hồi `200` với dữ liệu sai.
+If an unknown internal state is encountered, record a metric/log with a correlation ID and handle the error safely. Do not blindly serialize unknown enums or return public stack traces. If a mapping failure prevents building a valid representation, treat it as an incident requiring investigation; avoid returning `200` with incorrect data.
 
-## 14. Từ một schema lưu trữ sang nhiều representation
+## 14. From One Storage Schema to Multiple Representations
 
-Một API có thể tách theo nhiệm vụ:
+An API can split representations by purpose:
 
 ```json
 {
@@ -678,7 +678,7 @@ Một API có thể tách theo nhiệm vụ:
 }
 ```
 
-Đó là `OrderSummary`. Với GET chi tiết:
+That is `OrderSummary`. For a detailed GET:
 
 ```json
 {
@@ -692,23 +692,23 @@ Một API có thể tách theo nhiệm vụ:
 }
 ```
 
-Không cần serialize toàn bộ entity graph chỉ để trả list summary. Có thể dùng **read projection tối ưu cho endpoint** ngay từ DB hoặc read model, miễn giữ schema và quyền truy cập.
+There is no need to serialize the entire entity graph just to return a list summary. An **endpoint-optimized read projection** can be built straight from the DB or read model, as long as schemas and access controls are preserved.
 
-### 14.1. Có nên cho client chọn fields?
+### 14.1. Should Clients Be Allowed to Choose Fields?
 
-Các endpoint có thể hỗ trợ sparse fieldsets như `fields=orderId,status` hoặc include liên kết. Nhưng khi đó:
+Endpoints can support sparse fieldsets like `fields=orderId,status` or relationship includes. However, when doing so:
 
-- Cache key, ETag và validation phải xét projection.
-- Quyền field-level vẫn được thực thi.
-- Field mandatory/optional trong schema phải được mô tả phù hợp.
-- Giới hạn include-depth và số join để tránh lạm dụng tài nguyên.
-- Không biến API thành cơ chế query tùy ý vượt quyền.
+- Cache keys, ETags, and validation must account for the projection.
+- Field-level authorization must still be enforced.
+- Mandatory/optional fields in the schema must be documented accurately.
+- Limit include-depth and join counts to prevent resource abuse.
+- Do not turn the API into an arbitrary query mechanism that bypasses permissions.
 
-Nếu nhu cầu đơn giản, nhiều response DTO có mục đích rõ đôi khi dễ vận hành hơn một hệ query tùy biến lớn.
+For simple needs, multiple purpose-built response DTOs are often easier to operate than a large customizable query engine.
 
-## 15. Từ nhiều hệ thống nguồn sang một hợp đồng trao đổi
+## 15. From Multiple Source Systems to One Exchange Contract
 
-Khi dữ liệu nằm ở Orders, Billing, Inventory và Shipping, một API gateway hoặc Backend-for-Frontend có thể cần tổng hợp.
+When data lives in Orders, Billing, Inventory, and Shipping, an API gateway or Backend-for-Frontend may need to aggregate it.
 
 ```mermaid
 flowchart LR
@@ -722,12 +722,12 @@ flowchart LR
   M --> C
 ```
 
-Có hai câu hỏi độc lập:
+There are two independent questions:
 
-1. **Schema contract:** Client nhận những field gì với ngữ nghĩa nào?
-2. **Consistency contract:** Những field đó có thuộc cùng một thời điểm/snapshot nghiệp vụ không?
+1. **Schema contract:** Which fields does the client receive and with what semantics?
+2. **Consistency contract:** Do those fields belong to the same business point-in-time/snapshot?
 
-Một response tổng hợp có thể trông hợp lệ nhưng ghép:
+An aggregated response might look valid yet combine:
 
 ```json
 {
@@ -738,38 +738,38 @@ Một response tổng hợp có thể trông hợp lệ nhưng ghép:
 }
 ```
 
-Đó có thể là **trạng thái eventual consistency hợp lệ** nếu đơn vừa được thanh toán và projection chưa bắt kịp, hoặc là lỗi mapping nghiêm trọng nếu `status: paid` được cam kết chỉ xuất hiện sau khi payment ledger xác nhận.
+This could be a **valid eventual consistency state** if the order was just paid and projections haven't caught up yet, or a serious mapping bug if `status: paid` is promised to appear only after the payment ledger confirms it.
 
-### 15.1. Bảng nguồn sự thật cho từng field
+### 15.1. Source-of-Truth Table per Field
 
-| Trường public | Nguồn sự thật | Freshness/consistency | Hành vi khi nguồn lỗi |
+| Public field | Source of truth | Freshness/consistency | Behavior when source fails |
 |---|---|---|---|
-| `orderId` | Orders service | Ổn định | Không tạo ID giả |
-| `status` | Order workflow + quy tắc thanh toán | Theo state machine đã chốt | Dùng trạng thái có căn cứ hoặc lỗi |
-| `total` | Pricing/ledger snapshot | Gắn với quote/order revision | Không tự tính lại từ item current price |
-| `payment.status` | Billing ledger | Có thể cập nhật bất đồng bộ | `pending/unknown` nếu hợp đồng cho phép |
-| `shipment.status` | Shipping service | Eventual consistency có giới hạn | Partial response hoặc error theo contract |
-| `createdAt` | Orders service | Không thay đổi | Không thay bằng thời gian request |
+| `orderId` | Orders service | Stable | Do not fabricate IDs |
+| `status` | Order workflow + payment rules | Per finalized state machine | Use grounded state or error |
+| `total` | Pricing/ledger snapshot | Bound to quote/order revision | Do not recalculate from current item prices |
+| `payment.status` | Billing ledger | May update asynchronously | `pending/unknown` if contract allows |
+| `shipment.status` | Shipping service | Bounded eventual consistency | Partial response or error per contract |
+| `createdAt` | Orders service | Immutable | Never replace with request timestamp |
 
-**Nguồn sự thật phải rõ.** Nếu hai dịch vụ đồng thời “sở hữu” trường `total` nhưng tính khác nhau, mapper chỉ che được khác biệt bề mặt, không giải quyết được mâu thuẫn nghiệp vụ.
+**The source of truth must be explicit.** If two services simultaneously "own" the `total` field yet calculate it differently, a mapper only hides surface differences without resolving the business conflict.
 
-### 15.2. Khi dependency không khả dụng
+### 15.2. When a Dependency Is Unavailable
 
-Lựa chọn phải theo business contract:
+Choices must follow the business contract:
 
-- Trả lỗi 503 nếu thiếu trường bắt buộc và không thể bảo đảm correctness.
-- Trả một representation một phần **chỉ nếu schema đã định nghĩa rõ** trạng thái unavailable/unknown và quyền.
-- Dùng cached snapshot nếu chính sách freshness và privacy cho phép; nêu thời điểm cập nhật khi cần.
-- Tách endpoint riêng cho dữ liệu ít liên quan hoặc thay đổi tốc độ khác nhau.
-- Dùng materialized read model nếu tổng hợp synchronous fan-out có độ trễ không chấp nhận được.
+- Return 503 if a mandatory field is missing and correctness cannot be guaranteed.
+- Return a partial representation **only if the schema explicitly defines** unavailable/unknown states and permissions.
+- Use a cached snapshot if freshness and privacy policies permit; state the last-updated timestamp when needed.
+- Split out separate endpoints for loosely coupled data or data changing at different rates.
+- Use a materialized read model if synchronous fan-out aggregation incurs unacceptable latency.
 
-Không tự trả `200` với `payment.status: "paid"` chỉ để che downtime Billing Service khi thực tế không có bằng chứng thanh toán.
+Never return `200` with `payment.status: "paid"` just to mask Billing Service downtime when there is actually no proof of payment.
 
-## 16. Anti-Corruption Layer tại biên hệ thống
+## 16. Anti-Corruption Layer at the System Boundary
 
-**Anti-Corruption Layer (ACL)** là lớp chuyển đổi giúp miền nghiệp vụ của hệ thống này không bị những khái niệm hoặc model nội bộ của hệ thống khác chi phối.
+An **Anti-Corruption Layer (ACL)** is a translation layer that prevents one system's domain from being dominated by the concepts or internal models of another system.
 
-Ví dụ công ty dùng ERP cũ:
+For example, a company uses a legacy ERP:
 
 ```json
 {
@@ -781,79 +781,79 @@ Ví dụ công ty dùng ERP cũ:
 }
 ```
 
-API bên ngoài không nhất thiết phải trả nguyên field/enum ERP. Một adapter có thể:
+The external API does not need to return raw ERP fields or enums. An adapter can:
 
-1. Nhận/gửi định dạng ERP theo interface được phép.
-2. Validate và chuyển đổi mã khách hàng, trạng thái, money.
-3. Map sang domain concepts và public resource ID.
-4. Xử lý lỗi ERP theo error contract chung.
-5. Giữ ổn định API khi ERP được thay thế.
+1. Receive/send the ERP format via authorized interfaces.
+2. Validate and convert customer codes, statuses, and money.
+3. Map to domain concepts and public resource IDs.
+4. Handle ERP errors according to a unified error contract.
+5. Keep the API stable when the ERP is replaced.
 
-### 16.1. ACL không phải “cứ thêm một lớp proxy”
+### 16.1. An ACL Is Not "Just Adding a Proxy Layer"
 
-Một proxy chỉ đổi `DOC_ST` thành `status` nhưng vẫn yêu cầu client biết ý nghĩa `L2` chưa tạo ranh giới ngữ nghĩa thực sự.
+A proxy that merely renames `DOC_ST` to `status` while still requiring clients to know what `L2` means has not established a real semantic boundary.
 
-ACL tốt cần có:
+A good ACL needs:
 
-- Bảng ánh xạ với **ý nghĩa nghiệp vụ**, không chỉ tên trường.
-- Kiểm tra được các invariant quan trọng.
-- Quy tắc xử lý giá trị/kiểu không biết.
-- Error translation phù hợp, không lộ raw internal error.
-- Test theo những phiên bản upstream đang được hỗ trợ.
-- Quan sát mapping failures và nguồn dữ liệu lỗi.
-- Owner rõ khi adapter cần cập nhật vì hệ thống nguồn đổi.
+- Mapping tables grounded in **business meaning**, not just field names.
+- Verification of important invariants.
+- Rules for handling unknown values/types.
+- Proper error translation without leaking raw internal errors.
+- Tests against supported upstream versions.
+- Observability for mapping failures and faulty data sources.
+- Clear ownership when the adapter must be updated due to source system changes.
 
-Không bắt buộc ACL cho mọi lời gọi nội bộ. Nó đặc biệt có giá trị khi **miền khác nhau, hệ thống legacy hoặc các phía có chu kỳ tiến hóa độc lập**.
+An ACL is not mandatory for every internal call. It is especially valuable when **domains differ, legacy systems are involved, or parties have independent evolution cycles**.
 
-## 17. Thiết kế mapping có nguyên tắc thay vì “copy field”
+## 17. Principled Mapping Design Instead of "Copy Field"
 
-Một mapping có thể là:
+A mapping can be:
 
 - **1 → 1:** `public_id` → `orderId`.
-- **N → 1:** nhiều internal states → một status công khai phù hợp ngữ nghĩa.
-- **1 → N:** một amount object → amount + currency trong mô hình lưu trữ.
-- **Computed:** total = snapshot có quy tắc tính, không nhất thiết là một cột.
-- **Enrichment:** bổ sung metadata shipping/billing từ hệ khác.
-- **Redaction:** bỏ PII hoặc field chỉ dành cho quyền khác.
-- **Normalization:** đổi timestamp có timezone, mã quốc gia, đơn vị số.
-- **Lookup:** map public ID ↔ internal ID qua bảng tham chiếu.
+- **N → 1:** multiple internal states → one semantically accurate public status.
+- **1 → N:** one amount object → amount + currency in the storage model.
+- **Computed:** total = a snapshot with calculation rules, not necessarily a single column.
+- **Enrichment:** adding shipping/billing metadata from other systems.
+- **Redaction:** removing PII or fields restricted to other permissions.
+- **Normalization:** converting timestamps with timezones, country codes, numeric units.
+- **Lookup:** mapping public ID ↔ internal ID via a reference table.
 
-### 17.1. Một mapping specification có thể review
+### 17.1. A Reviewable Mapping Specification
 
-| API field | Source | Transform | Điều kiện và lỗi |
+| API field | Source | Transform | Conditions and errors |
 |---|---|---|---|
-| `orderId` | `orders.public_id` | Copy opaque ID | Không được null |
-| `status` | Workflow state + payment proof | Mapping theo bảng state | Unknown → an toàn, ghi sự cố |
-| `total.amountMinor` | Order pricing snapshot | Copy/convert chính xác | Không dùng current catalog price |
-| `total.currency` | Order currency snapshot | Normalize ISO code | Currency sai → lỗi dữ liệu nguồn |
-| `createdAt` | Created instant | Serialize RFC 3339 | Không dùng local clock không rõ TZ |
-| `customerEmail` | PII profile | Chỉ khi caller có quyền field | Không có quyền → không serialize |
-| `availableActions` | Domain policy | Derive từ trạng thái + quyền | Không coi là authorization cuối |
+| `orderId` | `orders.public_id` | Copy opaque ID | Must not be null |
+| `status` | Workflow state + payment proof | Map via state table | Unknown → fail safe, log incident |
+| `total.amountMinor` | Order pricing snapshot | Exact copy/conversion | Never use current catalog price |
+| `total.currency` | Order currency snapshot | Normalize ISO code | Invalid currency → source data error |
+| `createdAt` | Created instant | Serialize RFC 3339 | Never use local clock with ambiguous TZ |
+| `customerEmail` | PII profile | Only if caller has field permission | Unauthorized → omit from serialization |
+| `availableActions` | Domain policy | Derive from state + permissions | Never treat as final authorization |
 
-Bảng mapping giúp review giữa API design, domain, data, security và đối tác. Nó cũng là nguồn viết unit tests có chủ đích.
+A mapping table enables review across API design, domain, data, security, and partners. It also serves as the blueprint for targeted unit tests.
 
-### 17.2. Mapping không được xóa dấu vết của dữ liệu không hợp lệ
+### 17.2. Mappings Must Not Erase Traces of Invalid Data
 
-Nếu nội bộ có trạng thái `UNKNOWN_17` không được công bố, âm thầm gán `cancelled` có thể làm sai nghiệp vụ. Một lựa chọn an toàn là chặn projection, báo metric mapping failure và trả lỗi đúng contract; nếu API có public state `unknown` được thiết kế từ trước, có thể dùng nó theo invariant cho phép.
+If the internal system has an unpublished state `UNKNOWN_17`, silently assigning `cancelled` can corrupt business logic. A safe option is blocking the projection, incrementing a mapping failure metric, and returning an error per contract; if the API has a pre-designed public `unknown` state, it may be used where invariants allow.
 
-## 18. Tối ưu hiệu năng mà không leak schema DB
+## 18. Optimizing Performance Without Leaking DB Schemas
 
-Khi có thêm lớp mapping, người triển khai thường lo “thêm DTO làm API chậm”. Trong nhiều hệ thống, **chi phí cấp phát/map vài field nhỏ hơn nhiều so với mạng, DB và upstream**, nhưng đây là nhận định cần đo, không phải định luật.
+When adding a mapping layer, implementers often worry that "adding DTOs makes the API slow." In many systems, **the cost of allocating/mapping a few fields is far smaller than network, DB, and upstream costs**, though this is an assumption to measure, not a law.
 
-Rủi ro hiệu năng thường đến từ cách truy vấn:
+Performance risks usually stem from query patterns:
 
-- N+1 queries do ORM lazy-loading.
-- Select all columns dù response chỉ cần 5 field.
-- Join quá nhiều bảng cho một list endpoint.
-- Fan-out synchronous tới nhiều service không có deadline.
-- Mỗi item trong trang tự gọi Billing/Shipping.
-- Serialize entity graph có vòng tham chiếu, dữ liệu lớn.
-- Mapping tính toán đắt lặp lại nhiều lần.
-- Cache key không xét variant/tenant khiến miss hoặc rò rỉ.
+- N+1 queries caused by ORM lazy-loading.
+- Selecting all columns when the response only needs 5 fields.
+- Joining too many tables for a list endpoint.
+- Synchronous fan-out to multiple services without deadlines.
+- Each item in a page individually calling Billing/Shipping.
+- Serializing entity graphs with circular references and large payloads.
+- Repeating expensive computed mappings multiple times.
+- Cache keys ignoring variants/tenants, causing misses or leaks.
 
-### 18.1. Từ entity graph sang projection query
+### 18.1. From Entity Graphs to Projection Queries
 
-Thay vì:
+Instead of:
 
 ```text
 GET 100 orders
@@ -862,10 +862,10 @@ GET 100 orders
     SELECT * FROM order_items WHERE order_id = ...
     SELECT * FROM payments WHERE order_id = ...
     SELECT * FROM customers WHERE customer_id = ...
-→ Hàng trăm truy vấn
+→ Hundreds of queries
 ```
 
-Một endpoint summary có thể chọn dữ liệu tối thiểu:
+A summary endpoint can select minimal data:
 
 ```sql
 SELECT
@@ -880,33 +880,33 @@ ORDER BY o.created_utc DESC, o.id DESC
 LIMIT :page_size;
 ```
 
-Query trả dữ liệu đủ cho mapping. Điều kiện `trusted_tenant_id` phải lấy từ authentication/authorization context đáng tin, không chỉ từ query string do client tự khai.
+The query returns sufficient data for mapping. The `trusted_tenant_id` filter must come from a trusted authentication/authorization context, never just a client-supplied query string.
 
-Nếu cần dữ liệu nhiều bảng, cân nhắc batch retrieval, join có kiểm soát, precomputed read models hoặc async composition. **Đừng bỏ qua kiểm tra quyền khi chuyển từ ORM entity sang query projection nhanh hơn.**
+When multi-table data is needed, consider batch retrieval, controlled joins, precomputed read models, or asynchronous composition. **Do not skip permission checks when switching from ORM entities to faster projection queries.**
 
-### 18.2. Các chỉ số cần theo dõi
+### 18.2. Metrics to Monitor
 
-| Chỉ số | Gợi ý |
+| Metric | Indication |
 |---|---|
-| API p95/p99 latency | Tác động tới client |
-| DB queries/request | Phát hiện N+1 |
-| Rows read/rows returned | Overfetch |
-| Response bytes | DTO nhỏ hay quá nhiều field |
-| Mapping CPU/allocations | Chi phí chuyển đổi |
-| Dependency fan-out count | Số upstream calls |
-| Cache hit/miss | Giá trị của read model/cache |
-| Timeout/partial response ratio | Độ tin cậy tổng hợp nhiều nguồn |
-| Mapping failures | Sai khác giữa source và contract |
+| API p95/p99 latency | Client impact |
+| DB queries/request | Detecting N+1 |
+| Rows read/rows returned | Overfetching |
+| Response bytes | Lean DTO vs bloated fields |
+| Mapping CPU/allocations | Transformation cost |
+| Dependency fan-out count | Number of upstream calls |
+| Cache hit/miss | Value of read models/caches |
+| Timeout/partial response ratio | Multi-source aggregation reliability |
+| Mapping failures | Divergence between source and contract |
 
-Không tối ưu bằng cách cho client trực tiếp truy cập database chỉ vì tránh vài microsecond mapping; cần so toàn bộ chi phí, tính ổn định và quyền truy cập.
+Do not optimize by letting clients query the database directly just to save a few microseconds of mapping; weigh total cost, stability, and access control.
 
-## 19. Tách read model khỏi write model khi nhu cầu khác nhau
+## 19. Separating Read Models from Write Models When Needs Differ
 
-Một ứng dụng có thể dùng:
+An application can use:
 
-- Write model phục vụ transaction và invariants.
-- Read projection phục vụ query, search, list hoặc dashboard.
-- Public DTO là representation được lựa chọn cho consumer.
+- A write model serving transactions and invariants.
+- A read projection serving queries, search, lists, or dashboards.
+- Public DTOs as the chosen consumer representation.
 
 ```mermaid
 flowchart LR
@@ -919,55 +919,55 @@ flowchart LR
   READ --> API
 ```
 
-Ở kiến trúc dạng CQRS/read model, **độ mới dữ liệu** có thể khác DB giao dịch. Public contract cần nói rõ nếu GET trả snapshot eventual consistent, nhất là khi client vừa POST rồi lập tức GET.
+In CQRS/read-model architectures, **data freshness** can differ from the transactional DB. The public contract must state clearly if GET returns an eventually consistent snapshot, especially when a client immediately executes a GET right after a POST.
 
-### 19.1. Read-your-writes không tự có
+### 19.1. Read-Your-Writes Is Not Automatic
 
-Nếu POST thành công commit DB chính nhưng projection updater chưa chạy:
+If POST commits to the primary DB successfully but the projection updater has not run yet:
 
 ```text
 T0 POST /orders → 201 Created, orderId=ord_7H2K9
-T1 GET /orders/ord_7H2K9 → read projection chưa cập nhật
-T2 Projection nhận event
-T3 GET /orders/ord_7H2K9 → 200 có order
+T1 GET /orders/ord_7H2K9 → read projection not yet updated
+T2 Projection receives event
+T3 GET /orders/ord_7H2K9 → 200 with order
 ```
 
-Nếu hợp đồng hứa read-after-write ngay, cách triển khai trên cần giải pháp như đọc từ nguồn có thẩm quyền, đợi projection theo bounded timeout hoặc dùng consistency token/cơ chế khác. Nếu chấp nhận eventual consistency, tài liệu phải mô tả trạng thái tạm thời, retry/backoff và thời gian/đảm bảo khi phù hợp.
+If the contract promises immediate read-after-write, this implementation requires solutions such as reading from the authoritative source, waiting for the projection within a bounded timeout, or using consistency tokens/other mechanisms. If eventual consistency is acceptable, documentation must describe temporary states, retry/backoff, and timelines/guarantees where appropriate.
 
-**Mô hình trao đổi độc lập không thay thế consistency contract.** API có thể che storage layout nhưng không nên che sai đặc tính đồng bộ của dữ liệu.
+**An independent exchange model does not replace a consistency contract.** An API can hide storage layout, but it should not misrepresent data synchronization characteristics.
 
-## 20. Mapping và tính nhất quán khi nhiều field từ nhiều nguồn
+## 20. Mapping and Consistency Across Multi-Source Fields
 
-Giả sử một `OrderResponse` có:
+Suppose an `OrderResponse` contains:
 
-- `status` lấy từ Orders Service revision 18.
-- `total` lấy từ Billing revision 16.
-- `shipment` lấy từ Fulfillment revision 19.
+- `status` from Orders Service revision 18.
+- `total` from Billing revision 16.
+- `shipment` from Fulfillment revision 19.
 
-Nếu client cần hiển thị thông tin tham khảo, eventual consistency có thể chấp nhận. Nhưng nếu phải phê duyệt giao hàng dựa trên **“paid” và “address verified” tại cùng một điểm nhất quán**, read tổng hợp tự ghép ba revision rời rạc có thể nguy hiểm.
+If the client needs to display reference information, eventual consistency may be acceptable. However, if shipment approval depends on **"paid" and "address verified" at the exact same consistency point**, an aggregated read combining three disjoint revisions can be dangerous.
 
-Cần định nghĩa:
+You must define:
 
-1. Một field nào cần snapshot cùng transaction?
-2. Dịch vụ nào quyết định điều kiện nghiệp vụ cuối?
-3. Có operation-level version hoặc event sequence không?
-4. Dữ liệu chậm bao lâu được chấp nhận?
-5. Nếu source chưa đồng bộ, API trả `pending/unknown` hay error?
-6. Có cần tách endpoint command và query để không dùng read projection làm quyết định ghi?
+1. Which fields require a snapshot from the same transaction?
+2. Which service decides final business conditions?
+3. Is there an operation-level version or event sequence?
+4. How much data lag is acceptable?
+5. If sources are out of sync, does the API return `pending/unknown` or an error?
+6. Should command and query endpoints be separated so read projections aren't used for write decisions?
 
-Không để lớp HTTP composition tự “chốt thanh toán” chỉ vì hai response tình cờ có giá trị tương thích.
+Never let an HTTP composition layer "finalize payment" just because two responses happen to have compatible values.
 
-## 21. API error contract cũng phải độc lập với lỗi storage
+## 21. API Error Contracts Must Also Be Independent of Storage Errors
 
-Một database có thể trả:
+A database might return:
 
 ```text
 duplicate key value violates unique constraint orders_public_id_key
 ```
 
-Hoặc ERP trả `E_DUP_REF`. Không nên chuyển nguyên thông báo đó ra public HTTP API.
+Or an ERP returns `E_DUP_REF`. Do not pass raw messages straight out to the public HTTP API.
 
-Một response theo RFC 9457 minh họa:
+An illustrative RFC 9457 response:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -976,47 +976,47 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.test/problems/order-reference-conflict",
-  "title": "Mã tham chiếu đơn hàng đã được sử dụng",
+  "title": "Order reference is already in use",
   "status": 409,
   "code": "ORDER_REFERENCE_CONFLICT",
-  "detail": "Hãy dùng một tham chiếu khác hoặc tra cứu đơn đã tạo."
+  "detail": "Use a different reference or look up the existing order."
 }
 ```
 
-Public error code là hợp đồng ổn định nếu được client sử dụng; **không cần trùng tên constraint**. Một lỗi storage cùng loại ở hai DB khác nhau có thể được map về cùng mã public theo ý nghĩa.
+Public error codes are stable contracts when relied upon by clients; **they do not need to match constraint names**. The same type of storage error across two different DBs can map to the same public code based on meaning.
 
-### 21.1. Không map mọi lỗi DB thành 409
+### 21.1. Do Not Map Every DB Error to 409
 
-| Lỗi nguồn | Ý nghĩa public hợp lý | Lưu ý |
+| Source error | Reasonable public meaning | Note |
 |---|---|---|
-| Unique business reference conflict | `409 Conflict` nếu xung đột trạng thái hiện tại | Có thể cần tra cứu ý định cũ |
-| Timeout DB trước khi kết quả rõ | `503/504/500` tùy tầng và contract | Không khẳng định rollback nếu chưa biết |
-| Unknown internal state | 5xx hoặc trạng thái unknown được định nghĩa | Không tự biến thành 200 |
-| Record không tồn tại/không được thấy | `404` theo visibility | Cẩn thận tenant enumeration |
-| Stale conditional update | `412 Precondition Failed` khi `If-Match` không thỏa | Không ghi đè |
-| Validation/syntax | `400/422` tùy contract | Không chuyển nguyên SQL error |
-| Business stock conflict | `409` kèm mã miền | Không lộ cấu trúc inventory ledger |
+| Unique business reference conflict | `409 Conflict` if conflicting with current state | May require looking up prior intent |
+| DB timeout before outcome is clear | `503/504/500` depending on layer and contract | Do not claim rollback if unknown |
+| Unknown internal state | 5xx or a defined unknown status | Never silently turn into 200 |
+| Record not found/not visible | `404` per visibility policy | Beware tenant enumeration |
+| Stale conditional update | `412 Precondition Failed` when `If-Match` fails | Do not overwrite |
+| Validation/syntax | `400/422` per contract | Never forward raw SQL errors |
+| Business stock conflict | `409` with domain code | Do not expose inventory ledger structure |
 
-Một lỗi có thông điệp giống duplicate key vẫn cần xác định **constraint nào** bị vi phạm và quyền/ý nghĩa nghiệp vụ; không tự trả `ORDER_REFERENCE_CONFLICT` cho mọi unique constraint.
+Even an error with a duplicate-key message must identify **which constraint** was violated and its permissions/business meaning; do not blindly return `ORDER_REFERENCE_CONFLICT` for every unique constraint.
 
-### 21.2. Timeout sau commit và idempotency
+### 21.2. Timeout After Commit and Idempotency
 
-Nếu POST đã ghi thành công nhưng response bị mất, retry phải theo idempotency contract. Database migration không được làm mất cơ chế dedup hoặc thay đổi fingerprint theo cách khiến **cùng ý định** bị nhận làm ý định khác.
+If a POST write succeeds but the response is lost, retries must follow the idempotency contract. Database migrations must not break deduplication mechanisms or alter request fingerprints in a way that causes **the same intent** to be mistaken for a different intent.
 
-Đây là ví dụ một chi tiết storage cần được giấu khỏi client nhưng **bảo đảm idempotency xuyên migration** vẫn phải được giữ.
+This is an example of a storage detail that should remain hidden from clients while **idempotency guarantees across migrations** must still hold.
 
-## 22. Không expose bảng DB như API đa năng
+## 22. Do Not Expose DB Tables as a Generic API
 
-Một kiểu API thường thấy:
+A common pattern seen in the wild:
 
 ```text
 GET /database/orders?select=*&join=customers&where=...
 PATCH /database/orders/184752
 ```
 
-Nếu cung cấp trực tiếp khả năng query/ghi theo schema lưu trữ, client trở nên phụ thuộc vào cột, table, FK, schema normalization và các giới hạn runtime. Đồng thời nguy cơ truy vấn đắt, injection và thiếu kiểm soát field/quyền tăng.
+Directly offering query/write capabilities tied to the storage schema makes clients dependent on columns, tables, FKs, normalization, and runtime limits. It also increases risks of expensive queries, injection, and poor field/permission controls.
 
-Một API tích hợp nên mô tả **tài nguyên và thao tác theo nghiệp vụ**, ví dụ:
+An integration API should model **business-oriented resources and operations**, for example:
 
 ```text
 GET  /v1/orders
@@ -1025,13 +1025,13 @@ POST /v1/orders
 POST /v1/orders/{orderId}/cancellation-requests
 ```
 
-Có thể hỗ trợ filter/sort/pagination theo allowlist và giới hạn tài nguyên. Không cần mở toàn bộ ngôn ngữ SQL hay expose mọi entity relationship.
+You can support allowlisted filters/sorting/pagination and resource limits without exposing full SQL semantics or every entity relationship.
 
-**Ranh giới API không nhằm cấm query mạnh**, mà nhằm giữ quyền quyết định về contract, tính bảo mật và hiệu năng ở đúng phía sở hữu dịch vụ.
+**API boundaries are not meant to forbid powerful queries**, but to keep decision-making over contracts, security, and performance with the service owner.
 
-## 23. Dữ liệu trao đổi cho event/webhook cũng cần độc lập
+## 23. Exchange Data for Events/Webhooks Must Also Be Independent
 
-Một hệ thống có thể phát event khi đơn được thanh toán:
+A system might emit an event when an order is paid:
 
 ```json
 {
@@ -1047,7 +1047,7 @@ Một hệ thống có thể phát event khi đơn được thanh toán:
 }
 ```
 
-Event này **không nên** là dump hàng CDC nội bộ:
+This event should **not** be a raw internal CDC row dump:
 
 ```json
 {
@@ -1059,207 +1059,207 @@ Event này **không nên** là dump hàng CDC nội bộ:
 }
 ```
 
-CDC có vai trò hợp lệ trong đồng bộ dữ liệu nội bộ, analytics hoặc materialization, nhưng **database change event không tự đồng nghĩa business event**. Một thay đổi cột có thể không mang ý nghĩa nghiệp vụ, và một business event có thể phát sinh từ nhiều bảng.
+CDC has valid roles in internal data synchronization, analytics, or materialization, but **a database change event does not automatically equal a business event**. A column update might carry no business meaning, and a single business event might originate from multiple tables.
 
-Với webhook/event dành cho đối tác:
+For partner-facing webhooks/events:
 
-- Dùng event type và schema có version/compatibility policy.
-- Dùng **public resource ID** và identifiers ổn định.
-- Công bố ordering, duplicate delivery, retry và idempotency expectations.
-- Chỉ chứa field cần thiết; không phát raw DB row/PII.
-- Phân biệt event xảy ra và current state khi event đến muộn.
-- Nếu payload theo snapshot, xác định version/nguồn của snapshot.
-- Cung cấp cách GET tài nguyên hiện tại hoặc reconciliation khi cần.
+- Use event types and schemas with versioning/compatibility policies.
+- Use **public resource IDs** and stable identifiers.
+- Publish ordering, duplicate delivery, retry, and idempotency expectations.
+- Include only necessary fields; do not emit raw DB rows/PII.
+- Distinguish between when an event occurred and current state when events arrive late.
+- If the payload is a snapshot, identify the snapshot's version/source.
+- Provide a way to GET the current resource or reconcile when needed.
 
-Tách event exchange model khỏi CDC schema làm giảm rủi ro một migration DB phá hàng trăm consumer.
+Separating the event exchange model from the CDC schema reduces the risk of a DB migration breaking hundreds of consumers.
 
-## 24. ETag, caching và version của representation
+## 24. ETag, Caching, and Representation Versioning
 
-Nếu API dùng `ETag`, validator phải phản ánh **selected representation**, không chỉ version của một bảng.
+If an API uses `ETag`, the validator must reflect the **selected representation**, not just a single table's version.
 
-Ví dụ `GET /v1/orders/ord_7H2K9` trả cả status Orders và amount từ Billing. Nếu ETag chỉ lấy `orders.row_version`, Billing có thể đổi amount mà ETag vẫn giữ nguyên, khiến server trả `304 Not Modified` sai.
+For example, `GET /v1/orders/ord_7H2K9` returns both Orders status and the amount from Billing. If ETag only uses `orders.row_version`, Billing could update the amount while the ETag stays identical, causing the server to return an incorrect `304 Not Modified`.
 
-Một cách thiết kế:
+Design approaches:
 
-- Tạo representation snapshot/version có bảo đảm cho các nguồn liên quan.
-- Dùng content hash của bytes serialized response khi chi phí chấp nhận được.
-- Dùng aggregate revision được cập nhật khi bất kỳ field public nào đổi.
-- Với dữ liệu eventual consistent, gắn validator với snapshot đang phục vụ và mô tả freshness.
-- Xem xét `Vary`, tenant, quyền field và cache policy trước khi chia sẻ.
+- Generate a representation snapshot/version guaranteed across relevant sources.
+- Use a content hash of serialized response bytes when overhead is acceptable.
+- Use an aggregate revision updated whenever any public field changes.
+- For eventually consistent data, bind the validator to the served snapshot and document freshness.
+- Review `Vary`, tenant, field permissions, and cache policies before sharing.
 
-**Không lấy DB row version làm public ETag một cách máy móc**. Nó có thể đúng với một record đơn giản nếu mọi thay đổi ảnh hưởng representation đều đổi version; nhưng không luôn đúng khi projection phụ thuộc nhiều nguồn.
+**Do not mechanically use a DB row version as a public ETag.** It may work for a single simple record if every change affecting the representation increments the version, but it does not always hold when projections depend on multiple sources.
 
-### 24.1. Cache theo identity và quyền
+### 24.1. Identity- and Permission-Aware Caching
 
-Nếu response public bị ảnh hưởng bởi quyền/tenant, caching cần:
+If a public response depends on permissions/tenants, caching requires:
 
-- Auth và object-level authorization trước khi trả response/304.
-- Không chia sẻ body giữa các identity trái phép.
-- Cache key có scope đáng tin nếu ứng dụng tự cache.
-- `Cache-Control: private/no-store` khi phù hợp chính sách.
-- ETag không chứa bí mật và không tái sử dụng trái representation scope.
-- Invalidation khi quyền hoặc field projection đổi.
+- Authentication and object-level authorization before returning a response or 304.
+- Never sharing bodies across unauthorized identities.
+- Scoped, trusted cache keys if the application caches internally.
+- `Cache-Control: private/no-store` where policy dictates.
+- ETags containing no secrets and never reused outside their representation scope.
+- Invalidation when permissions or field projections change.
 
-Tách storage schema không giúp gì nếu một shared cache trả nhầm data của tenant khác.
+Separating storage schemas achieves nothing if a shared cache returns another tenant's data by mistake.
 
-## 25. Thay database mà giữ API contract: expand → migrate → contract
+## 25. Replacing a Database While Preserving the API Contract: Expand → Migrate → Contract
 
-Giả sử hệ thống phải chuyển từ bảng `orders` sang `order_headers + order_amount_snapshots`.
+Suppose the system must migrate from table `orders` to `order_headers + order_amount_snapshots`.
 
-### 25.1. Expand: chuẩn bị schema và compatibility layer
+### 25.1. Expand: Prepare the New Schema and Compatibility Layer
 
-1. Thêm bảng/field mới, giữ đường đọc/ghi cũ hoạt động.
-2. Viết mapper/projection có thể lấy dữ liệu từ schema mới.
-3. Xác định source of truth ở từng giai đoạn.
-4. Chọn CDC/outbox, backfill hoặc dual write **có kiểm soát**.
-5. Thêm metrics kiểm tra đối soát theo public ID và business values.
-6. Chạy test với API contract đang phục vụ client cũ.
+1. Add new tables/fields while keeping existing read/write paths working.
+2. Write mappers/projections capable of reading from the new schema.
+3. Define the source of truth for each phase.
+4. Choose CDC/outbox, backfill, or **controlled** dual writes.
+5. Add reconciliation metrics keyed by public ID and business values.
+6. Run tests against the API contract serving existing clients.
 
-Đừng bật dual write đơn giản mà không có phương án khi một nhánh ghi thành công và nhánh kia thất bại. Outbox/eventual projection và reconciliation thường dễ vận hành hơn nếu bảo đảm transaction xuyên DB không có.
+Do not enable naive dual writes without handling the case where one write branch succeeds and the other fails. Outbox/eventual projections and reconciliation are often easier to operate if cross-DB transactions are unavailable.
 
-### 25.2. Migrate: di chuyển dữ liệu và chuyển đọc có quan sát
+### 25.2. Migrate: Move Data and Switch Reads Observably
 
-- Backfill dữ liệu lịch sử theo batch và kiểm tra số lượng/checksum/semantics.
-- Shadow-read cả đường cũ và mới, so **public projection** thay vì so raw rows.
-- Dùng canary theo cohort/region khi chuyển source đọc.
-- Giữ public ID, status, tiền, timezone và field-level rights nhất quán.
-- Kiểm tra performance/latency, timeouts, error codes, cache validators.
-- Kiểm thử với SDK/client đang hỗ trợ; không đòi họ nâng chỉ vì storage đổi.
-- Đối soát những operation đang in-flight hoặc trạng thái bất đồng bộ.
+- Backfill historical data in batches and verify counts/checksums/semantics.
+- Shadow-read both old and new paths, comparing **public projections** rather than raw rows.
+- Use cohort/region canaries when switching read sources.
+- Keep public IDs, statuses, money, timezones, and field-level rights consistent.
+- Verify performance/latency, timeouts, error codes, and cache validators.
+- Test with supported SDKs/clients; do not force upgrades simply because storage changed.
+- Reconcile in-flight operations or asynchronous states.
 
-### 25.3. Contract: ngừng schema cũ sau khi đủ bằng chứng
+### 25.3. Contract: Retire the Old Schema Once Evidence Is Sufficient
 
-- Chỉ gỡ đường cũ khi dữ liệu và read projections đã được đối soát.
-- Có điều kiện dừng/cancel migration nếu mapping failure tăng.
-- Giữ rollback plan cho code và **dữ liệu đã phát sinh ở schema mới**.
-- Kiểm tra các batch, offline clients và tác vụ chạy hiếm.
-- Xóa field/bảng nội bộ không còn dùng mà không đổi hợp đồng public.
+- Remove old paths only after data and read projections are reconciled.
+- Maintain stop/cancel migration triggers if mapping failures spike.
+- Keep a rollback plan for both code and **new data written to the new schema**.
+- Verify batch jobs, offline clients, and infrequently executed tasks.
+- Delete unused internal fields/tables without changing the public contract.
 
-Một schema migration tốt thường **không yêu cầu đổi major API version** nếu contract thực sự giữ nguyên. Nếu phải đổi ý nghĩa field hoặc hành vi, đó là quyết định tiến hóa API riêng, cần thông báo và lộ trình tương thích.
+A well-executed schema migration typically **does not require a major API version bump** if the contract truly stays the same. If field meanings or behaviors must change, that is a separate API evolution decision requiring announcements and a compatibility roadmap.
 
 ```mermaid
 flowchart LR
-  A["Expand: schema mới + mapping"] --> B["Backfill + compare projections"]
-  B --> C["Canary reads từ nguồn mới"]
-  C --> D{"Public contract và SLO đạt?"}
-  D -->|Chưa| E["Dừng/chuyển lại nguồn cũ, điều tra"]
+  A["Expand: new schema + mapping"] --> B["Backfill + compare projections"]
+  B --> C["Canary reads from new source"]
+  C --> D{"Public contract and SLO met?"}
+  D -->|No| E["Stop/revert to old source, investigate"]
   E --> B
-  D -->|Đạt| F["Chuyển nguồn đọc/ghi có kiểm soát"]
-  F --> G["Contract: gỡ storage cũ theo kế hoạch"]
+  D -->|Yes| F["Controlled read/write cutover"]
+  F --> G["Contract: remove old storage per plan"]
 ```
 
-## 26. Tương thích ngược của exchange model cũng cần chủ động
+## 26. Backward Compatibility of the Exchange Model Must Also Be Proactive
 
-Một DTO không bị ảnh hưởng bởi schema storage **có thể vẫn cần tiến hóa** để đáp ứng use case mới. Cần phân biệt:
+A DTO insulated from storage schemas **may still need to evolve** to serve new use cases. Distinguish between:
 
-| Thay đổi API DTO | Tác động phổ biến | Cách giảm rủi ro |
+| API DTO Change | Common Impact | Risk Mitigation |
 |---|---|---|
-| Thêm optional response field | Có thể fail ở strict parser | Contract test với SDK cũ |
-| Thêm enum status mới | Client có exhaustiveness assumption | Fallback/unknown handling hoặc version mới |
-| Xóa/đổi tên field | Client cũ cần field sẽ hỏng | Alias/deprecation/major version |
-| Đổi number → string | Wire/type breaking | Field mới hoặc versioning |
-| Đổi field required → optional | Null/missing assumptions thay đổi | Test deserialization và semantics |
-| Đổi đơn vị tiền | Semantic breaking dù type không đổi | Field/contract version mới |
-| Đổi default sort/pagination | Client có thể thiếu/trùng item | Công bố/kiểm thử cursor semantics |
-| Thay `200` bằng `202` | Kết quả nghiệp vụ chuyển sang async | Migration workflow/SDK |
-| Đổi quyền field | Projection thay đổi và cache rủi ro | Auth test, policy, version notes |
-| Thay storage schema nhưng giữ DTO | Lý tưởng là transparent | Contract/behavior/performance tests |
+| Add optional response field | May fail strict parsers | Contract tests with older SDKs |
+| Add new status enum | Clients with exhaustiveness checks | Fallback/unknown handling or new version |
+| Remove/rename field | Older clients needing it break | Aliases/deprecation/major version |
+| Change number → string | Wire/type breaking | New field or versioning |
+| Change required → optional field | Null/missing assumptions shift | Test deserialization and semantics |
+| Change currency unit | Semantic breaking despite unchanged type | New field/contract version |
+| Change default sort/pagination | Clients may miss/duplicate items | Document/test cursor semantics |
+| Change `200` to `202` | Business outcome shifts to async | Migration workflow/SDK |
+| Change field permissions | Projection changes and cache risks | Auth tests, policy, version notes |
+| Change storage schema while keeping DTO | Ideally transparent | Contract/behavior/performance tests |
 
-**Public API contract là một ranh giới ổn định có quản trị**, không phải một snapshot bất biến vĩnh viễn. Khi cần thay đổi, đánh giá ảnh hưởng tới client được triển khai lâu ngày và sử dụng chính sách version/deprecation phù hợp.
+**A public API contract is a governed stable boundary**, not an eternally immutable snapshot. When changes are needed, assess impact on long-deployed clients and apply appropriate versioning/deprecation policies.
 
-## 27. Kiểm thử tách contract và storage
+## 27. Testing Contract and Storage Separation
 
-Cần kiểm thử ít nhất ba lớp.
+Test across at least three layers.
 
-### 27.1. Unit tests của mapper
+### 27.1. Mapper Unit Tests
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Internal status P3 | Public `paid` theo invariant |
-| Internal status không biết | Không âm thầm map thành `paid` |
-| Timestamp có timezone nội bộ | Public instant UTC đúng |
-| Amount lớn | Không overflow/mất precision |
-| Thiếu field bắt buộc ở source | Không trả 200 thiếu field trái schema |
-| Field PII và caller thiếu quyền | Không xuất hiện trong response |
-| Public ID được ánh xạ qua migration | Giữ nguyên |
-| DB A và DB B cùng business snapshot | Public DTO tương đương |
-| Source null vs missing | Theo contract, không tự tạo false value |
-| Request chứa field internal-only | Không gán vào domain/entity |
+| Internal status P3 | Public `paid` per invariant |
+| Unknown internal status | Never silently maps to `paid` |
+| Timestamp with internal timezone | Accurate public UTC instant |
+| Large amount | No overflow/precision loss |
+| Missing mandatory source field | Never returns 200 violating schema |
+| PII field with unauthorized caller | Omitted from response |
+| Public ID mapped across migration | Unchanged |
+| DB A and DB B with same business snapshot | Equivalent public DTO |
+| Source null vs missing | Follows contract, no fabricated false values |
+| Request containing internal-only field | Not assigned to domain/entity |
 
-### 27.2. Contract tests qua HTTP/SDK
+### 27.2. HTTP/SDK Contract Tests
 
-- Response đúng OpenAPI schema, status, header và error code.
-- SDK cũ deserialize representation qua server mới.
-- GET/HEAD/ETag theo đúng selected representation.
-- Auth/tenant/object/field-level authorization không bị bypass.
-- POST/PATCH dùng allowlist và không nhận mass assignment.
-- Không đổi public ID khi chạy migration.
-- Pagination/filter/sort/URL giữ behavior như contract.
-- Caching không làm lộ data chéo tenant hoặc reuse stale version.
-- Retry/idempotency qua schema migration không tạo side effect trùng.
+- Responses match OpenAPI schema, statuses, headers, and error codes.
+- Older SDKs deserialize representations served by the new server.
+- GET/HEAD/ETag reflect the selected representation accurately.
+- Auth/tenant/object/field-level authorization cannot be bypassed.
+- POST/PATCH enforce allowlists and block mass assignment.
+- Public IDs do not change during migrations.
+- Pagination/filtering/sorting/URLs preserve contract behavior.
+- Caching neither leaks cross-tenant data nor reuses stale versions.
+- Retries/idempotency across schema migrations do not duplicate side effects.
 
-### 27.3. Migration/integration tests
+### 27.3. Migration/Integration Tests
 
-- Backfill đúng số bản ghi, snapshot và references.
-- Shadow read A/B ra cùng public DTO cho cùng dữ liệu chuẩn.
-- Các source khác nhau chậm đồng bộ được báo đúng freshness.
-- Query count và p95/p99 latency trong giới hạn.
-- Rollback khi schema B đã ghi dữ liệu mới không phá invariant.
-- CDC/outbox event không bị lặp/mất; consumer vẫn nhận schema công khai.
-- Database outage chỉ ảnh hưởng endpoint theo failure policy, không trả success giả.
+- Backfill matches record counts, snapshots, and references.
+- Shadow reads from A/B yield identical public DTOs for identical canonical data.
+- Out-of-sync sources report freshness accurately.
+- Query counts and p95/p99 latency stay within bounds.
+- Rolling back after writing new data to schema B does not break invariants.
+- CDC/outbox events are neither duplicated nor lost; consumers still receive the public schema.
+- Database outages affect endpoints per failure policy without returning fake successes.
 
-**So sánh raw row A/B chưa đủ.** Hai schema có thể khác nhau hoàn toàn về cấu trúc nhưng vẫn biểu diễn cùng một đơn hàng; tiêu chí quan trọng là **public behavior và business invariants**.
+**Comparing raw rows between A and B is not enough.** Two schemas may differ completely in structure while representing the same order; the crucial criterion is **public behavior and business invariants**.
 
-## 28. Ma trận kiểm thử tổng hợp
+## 28. Comprehensive Test Matrix
 
-| ID | Tình huống | Điều cần xác minh |
+| ID | Scenario | What to Verify |
 |---|---|---|
-| `XM-001` | GET một order ở storage A | DTO đúng schema |
-| `XM-002` | GET cùng order ở storage B | DTO công khai tương đương |
-| `XM-003` | Đổi DB PK từ number sang UUID | Public ID giữ nguyên |
-| `XM-004` | Rename cột state | Public status giữ ý nghĩa |
-| `XM-005` | Internal status mới không map được | Fail-safe và metric mapping failure |
-| `XM-006` | Join thêm Billing Service | Không trả amount sai revision |
-| `XM-007` | Billing timeout | Theo failure policy, không giả paid |
-| `XM-008` | Currency VND minor units | Đúng unit/precision |
-| `XM-009` | Timestamp từ hệ có offset khác | Chuẩn hóa instant đúng |
-| `XM-010` | Field null/absent | Không biến “unknown” thành zero/empty |
-| `XM-011` | Request gửi `isApproved` | Không sửa field server-only |
-| `XM-012` | Request gửi tenantId khác principal | Không bypass tenant scope |
-| `XM-013` | Caller biết public ID tenant khác | Không xem/sửa được |
-| `XM-014` | Field PII chỉ admin được xem | Không lộ với user khác |
-| `XM-015` | List 100 orders | Không tạo N+1 nặng |
-| `XM-016` | Pagination qua migration | Stable ordering/cursor semantics |
-| `XM-017` | Source B trả dữ liệu eventual consistent | Có freshness/state policy rõ |
-| `XM-018` | POST rồi GET ngay | Đúng read-after-write policy |
-| `XM-019` | ETag chỉ có row version cũ | Không false 304 khi Billing đổi |
-| `XM-020` | CDN cache nhiều tenant | Không cross-tenant leak |
-| `XM-021` | Duplicate request sau timeout | Idempotency giữ xuyên migration |
-| `XM-022` | Payment result unknown | Không tự khẳng định paid |
-| `XM-023` | ERP trả error nội bộ | Public Problem Details không lộ SQL/ERP secrets |
-| `XM-024` | Webhook được phát qua DB migration | Schema public event không đổi bất ngờ |
-| `XM-025` | CDC event lặp | Consumer event dedup theo contract |
-| `XM-026` | SDK cũ gọi server mới | Compatibility trong cửa sổ hỗ trợ |
-| `XM-027` | Shadow read DTO từ A và B | Phát hiện sai khác field/semantics |
-| `XM-028` | Canaries đọc source B | Metrics/alerts theo source/version |
-| `XM-029` | Rollback sau ghi schema B | Dữ liệu không bị mất/đổi nghĩa |
-| `XM-030` | Response thêm một field tùy chọn | Kiểm thử strict old decoder |
-| `XM-031` | Aggregate gồm Orders + Shipping | Không ghép sai trạng thái terminal |
-| `XM-032` | Unknown enum từ ERP | Không map tới trạng thái nguy hiểm |
-| `XM-033` | Cache hit cho response private | Không trả sai identity |
-| `XM-034` | Gateway/proxy rewrite response | Header/body/Content-Type đúng |
-| `XM-035` | Source schema đổi tên cột lần nữa | Không buộc client sửa serializer |
-| `XM-036` | P95 sau chuyển read model | Giữ SLO performance |
-| `XM-037` | User bị thu hồi field permission | DTO/ETag/cache không hợp thức hóa field cũ |
-| `XM-038` | Bulk import từ đối tác | Input validation và mapping errors theo item |
-| `XM-039` | Backfill thiếu một record | Không trả dữ liệu giả, có reconciliation |
-| `XM-040` | Một source không khả dụng giữa fan-out | Deadline/fallback theo contract, không treo toàn hệ |
+| `XM-001` | GET an order on storage A | DTO matches schema |
+| `XM-002` | GET the same order on storage B | Equivalent public DTO |
+| `XM-003` | Change DB PK from number to UUID | Public ID unchanged |
+| `XM-004` | Rename state column | Public status preserves meaning |
+| `XM-005` | New unmapped internal status | Fail-safe and mapping failure metric |
+| `XM-006` | Join Billing Service | Never returns mismatched revision amount |
+| `XM-007` | Billing timeout | Follows failure policy, no fake paid |
+| `XM-008` | VND currency minor units | Correct unit/precision |
+| `XM-009` | Timestamp from system with different offset | Normalized accurately to instant |
+| `XM-010` | Null/absent fields | Do not turn "unknown" into zero/empty |
+| `XM-011` | Request sends `isApproved` | Server-only field cannot be modified |
+| `XM-012` | Request sends different tenantId than principal | Cannot bypass tenant scope |
+| `XM-013` | Caller knows another tenant's public ID | Cannot view/modify |
+| `XM-014` | PII field visible only to admins | Not leaked to other users |
+| `XM-015` | List 100 orders | No severe N+1 queries |
+| `XM-016` | Pagination across migration | Stable ordering/cursor semantics |
+| `XM-017` | Source B returns eventually consistent data | Clear freshness/state policy |
+| `XM-018` | POST then immediate GET | Matches read-after-write policy |
+| `XM-019` | ETag using only old row version | No false 304 when Billing changes |
+| `XM-020` | Multi-tenant CDN cache | No cross-tenant leak |
+| `XM-021` | Duplicate request after timeout | Idempotency preserved across migration |
+| `XM-022` | Payment result unknown | Never assumes paid |
+| `XM-023` | ERP returns internal error | Public Problem Details leak no SQL/ERP secrets |
+| `XM-024` | Webhook emitted across DB migration | Public event schema unchanged unexpectedly |
+| `XM-025` | Duplicate CDC event | Consumer event dedup per contract |
+| `XM-026` | Old SDK calls new server | Compatibility within support window |
+| `XM-027` | Shadow read DTO from A and B | Detects field/semantic discrepancies |
+| `XM-028` | Canaries read source B | Metrics/alerts segmented by source/version |
+| `XM-029` | Rollback after writing to schema B | Data neither lost nor semantically altered |
+| `XM-030` | Response adds optional field | Tested against strict old decoders |
+| `XM-031` | Aggregate combining Orders + Shipping | No mismatched terminal statuses |
+| `XM-032` | Unknown enum from ERP | Never mapped to dangerous state |
+| `XM-033` | Cache hit for private response | Never returned to wrong identity |
+| `XM-034` | Gateway/proxy rewrites response | Accurate headers/body/Content-Type |
+| `XM-035` | Source schema renames columns again | Clients not forced to edit serializers |
+| `XM-036` | P95 after switching read model | Meets performance SLO |
+| `XM-037` | User loses field permission | DTO/ETag/cache do not validate stale fields |
+| `XM-038` | Partner bulk import | Per-item input validation and mapping errors |
+| `XM-039` | Backfill misses one record | No fabricated data, reconciliation exists |
+| `XM-040` | One source unavailable mid fan-out | Deadline/fallback per contract, system does not hang |
 
-Không phải mọi API đều cần chạy đủ 40 ca; chọn theo risk, use case và hạ tầng. Tuy nhiên, **auth/tenant, kiểu dữ liệu, consistency, mapping unknown và migration** là các vùng không nên bỏ qua khi tách schema giữa nhiều hệ thống.
+Not every API needs to run all 40 cases; select based on risk, use case, and infrastructure. However, **auth/tenant, data types, consistency, unknown mappings, and migrations** are areas that should never be skipped when decoupling schemas across multiple systems.
 
-## 29. Tình huống thực hành: thay ERP nhưng không đổi app đối tác
+## 29. Practical Scenario: Replacing an ERP Without Changing Partner Apps
 
-Một nhà bán lẻ có API:
+A retailer has an API:
 
 ```http
 GET /v1/orders/ord_7H2K9 HTTP/1.1
@@ -1267,7 +1267,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Hợp đồng đã công bố:
+Published contract:
 
 ```json
 {
@@ -1278,107 +1278,107 @@ Hợp đồng đã công bố:
 }
 ```
 
-ERP cũ có một bảng orders; ERP mới dùng ba thực thể OrderHeader, PaymentLedger, CurrencyAmount. Đồng thời, hệ mới đưa trạng thái `PAYMENT_REVIEW` mà ERP cũ không có. Đối tác vận chuyển đang dùng SDK Java được cập nhật mỗi sáu tháng.
+The old ERP had one `orders` table; the new ERP uses three entities: `OrderHeader`, `PaymentLedger`, and `CurrencyAmount`. Additionally, the new system introduces a `PAYMENT_REVIEW` state that the old ERP lacked. The shipping partner uses a Java SDK updated once every six months.
 
-**Hãy giải quyết:**
+**Solve the following:**
 
-1. Field public nào cần giữ ổn định xuyên migration?
-2. Có nên gửi ngay `PAYMENT_REVIEW` cho SDK Java cũ không?
-3. Nguồn sự thật nào quyết định `status: paid`?
-4. Có thể cho ERP mới làm tròn `amountMinor` theo một đơn vị khác không?
-5. Nếu tách PaymentLedger làm GET chậm thêm 2 giây, nên tối ưu ở đâu?
-6. Khi `If-None-Match` khớp version OrderHeader nhưng PaymentLedger đổi, được trả 304 không?
-7. Nếu POST đã commit trong ERP mới nhưng HTTP timeout, client phải làm gì?
-8. Cần những phép thử nào trước khi tắt ERP cũ?
+1. Which public fields must stay stable across the migration?
+2. Should `PAYMENT_REVIEW` be sent immediately to the old Java SDK?
+3. Which source of truth determines `status: paid`?
+4. Can the new ERP be allowed to round `amountMinor` to a different unit?
+5. If splitting out `PaymentLedger` slows GET down by 2 seconds, where should optimization happen?
+6. When `If-None-Match` matches the `OrderHeader` version but `PaymentLedger` changed, may 304 be returned?
+7. If POST commits in the new ERP but HTTP times out, what must the client do?
+8. What tests are required before shutting down the old ERP?
 
-**Gợi ý hướng giải:**
+**Suggested solution approach:**
 
-- Giữ `orderId`, kiểu/đơn vị của `total`, ý nghĩa `status`, format `createdAt`, lỗi, auth và cache contract.
-- Chỉ map `PAYMENT_REVIEW` về status public khi đúng ngữ nghĩa; nếu chưa có giá trị tương đương, cần cơ chế version/compatibility hoặc safe state đã được công bố.
-- Chỉ trả `paid` khi nguồn có thẩm quyền xác nhận điều kiện nghiệp vụ tương ứng.
-- Không đổi currency/precision/rounding lặng lẽ; mapper dùng conversion chính xác hoặc phiên bản public mới nếu cần.
-- Tối ưu query/projection/read model, cache đúng quyền, tránh synchronous fan-out không cần thiết; đo p95/p99 và failure.
-- Không trả 304 khi selected representation đã thay đổi; ETag phải phản ánh cả những dependency liên quan.
-- Giữ idempotency key và tra cứu operation/resource theo contract; không tạo ý định mới vì timeout.
-- Test A/B public projections, tenant/field permissions, canary, contract SDK cũ, migration backlog, rollback và đối soát data.
+- Keep `orderId`, `total` type/units, `status` semantics, `createdAt` format, errors, auth, and cache contracts stable.
+- Map `PAYMENT_REVIEW` to a public status only if semantically accurate; if no equivalent exists, use versioning/compatibility mechanisms or a previously published safe state.
+- Return `paid` only when the authoritative source confirms the corresponding business conditions.
+- Never silently change currency/precision/rounding; use exact conversions in the mapper or a new public version if needed.
+- Optimize queries/projections/read models, cache with proper authorization, avoid unnecessary synchronous fan-out; measure p95/p99 and failures.
+- Never return 304 when the selected representation has changed; ETag must reflect all relevant dependencies.
+- Keep the idempotency key and look up the operation/resource per contract; do not create a new intent due to timeout.
+- Test A/B public projections, tenant/field permissions, canaries, old SDK contracts, migration backlogs, rollbacks, and data reconciliation.
 
-**Tiêu chí chấm:** Người học phải phân biệt **đổi schema lưu trữ** với **đổi hợp đồng công khai**, chỉ ra mapping/nguồn sự thật và giải thích tác động tới consumer. Một đáp án chỉ nói “dùng DTO để ẩn database” là chưa đủ nếu không giải quyết trạng thái mới, consistency, authorization và rollback.
+**Grading criteria:** Learners must distinguish **changing storage schemas** from **changing public contracts**, identify mappings/sources of truth, and explain consumer impacts. An answer that merely says "use a DTO to hide the database" is insufficient if it fails to address new states, consistency, authorization, and rollback.
 
-## 30. Những anti-pattern cần tránh
+## 30. Anti-Patterns to Avoid
 
-**“API response cứ serialize entity ORM là nhanh nhất.”** Có thể làm lộ field, phụ thuộc DB/ORM, lazy loading và vòng tham chiếu.
+**"Just serializing the ORM entity for API responses is fastest."** Can leak fields, couple to DB/ORM, trigger lazy loading, and cause circular references.
 
-**“Có DTO class là đã độc lập.”** Nếu DTO được tự sinh 1:1 từ table và tự đổi theo migration, coupling vẫn nguyên.
+**"Having a DTO class means we're decoupled."** If the DTO is auto-generated 1:1 from tables and changes with every migration, coupling remains intact.
 
-**“Một entity luôn có một DTO.”** Các consumer/use case khác nhau có quyền và nhu cầu biểu diễn khác nhau.
+**"One entity always equals one DTO."** Different consumers/use cases have different permissions and representation needs.
 
-**“Tên cột và tên public field nên giống để khỏi mapping.”** Có thể giống khi hữu ích, nhưng không nên biến đó thành nghĩa vụ tương thích.
+**"Column names and public field names should match to skip mapping."** They can match when helpful, but do not turn that into a compatibility obligation.
 
-**“Mã trạng thái nội bộ có thể gửi thẳng; client tự hiểu.”** Buộc client vào nguồn ERP/workflow cụ thể.
+**"Internal status codes can be sent directly; clients will figure them out."** Ties clients to a specific ERP/workflow source.
 
-**“Public ID cứ dùng DB auto-increment; không cần kế hoạch migration.”** Nếu thay nguồn dữ liệu/merge, có thể mất ổn định và phát sinh rủi ro enumeration.
+**"Just use DB auto-increment for public IDs; no migration plan needed."** Changing data sources/merging causes instability and enumeration risks.
 
-**“ID opaque nghĩa là không cần authorization.”** Sai: object-level/tenant-level rights vẫn bắt buộc.
+**"Opaque IDs mean no authorization is needed."** False: object-level/tenant-level rights are still mandatory.
 
-**“Cùng JSON shape là cùng semantic.”** Khác đơn vị tiền, timezone, state transition hoặc rounding có thể phá nghiệp vụ.
+**"Same JSON shape means same semantics."** Differences in currency units, timezones, state transitions, or rounding can break business logic.
 
-**“Nếu source dữ liệu trả unknown thì map thành paid cho đơn giản.”** Nguy hiểm, đặc biệt với thanh toán.
+**"If the data source returns unknown, map it to paid for simplicity."** Dangerous, especially with payments.
 
-**“Nếu có mapper thì không cần API versioning.”** Public contract vẫn có thể thay đổi theo use case.
+**"With a mapper, API versioning is unnecessary."** Public contracts can still evolve with use cases.
 
-**“Read model trả 200 nghĩa là dữ liệu luôn mới nhất.”** Cần công bố consistency/freshness nếu projection bất đồng bộ.
+**"A read model returning 200 means the data is always up-to-date."** Consistency/freshness must be documented if projections are asynchronous.
 
-**“Một ETag từ DB row là đủ cho response tổng hợp.”** Sai khi representation còn phụ thuộc dịch vụ/bảng khác.
+**"One ETag from a DB row suffices for an aggregated response."** Wrong when the representation depends on other services/tables.
 
-**“Mapping gây overhead nên cho đối tác query DB trực tiếp.”** Có thể tăng coupling, rò rỉ và nguy cơ hiệu năng/bảo mật lớn hơn.
+**"Mapping adds overhead, so let partners query the DB directly."** Increases coupling, leakage, and severe performance/security risks.
 
-**“Schema migration xong là có thể xóa storage cũ ngay.”** Cần backfill, shadow reads, in-flight, rollback và consumers hiếm khi online.
+**"Once schema migration finishes, delete old storage immediately."** Need backfills, shadow reads, in-flight handling, rollbacks, and rarely online consumers.
 
-**“Có CDC là có business event chuẩn.”** CDC row changes và business event có mục đích/semantics khác nhau.
+**"Having CDC means having standard business events."** CDC row changes and business events have different purposes and semantics.
 
-**“Client phải update mỗi khi ERP đổi.”** Đó là dấu hiệu cần xem lại lớp chống phụ thuộc ở ranh giới API.
+**"Clients must update whenever the ERP changes."** That is a sign to revisit the anti-coupling layer at the API boundary.
 
-## 31. Checklist thiết kế exchange model độc lập
+## 31. Checklist for Designing an Independent Exchange Model
 
-- [ ] Có phân biệt rõ persistence, domain/application và API exchange responsibilities.
-- [ ] Public DTO được thiết kế từ use case/consumer, không tự copy toàn bộ DB columns.
-- [ ] Mọi field public có định nghĩa nghĩa vụ hợp đồng, nguồn sự thật và owner.
-- [ ] Public IDs ổn định qua split/merge/migration và không thay thế authorization.
-- [ ] API status không leak internal state codes; unknown được xử lý an toàn.
-- [ ] Money có currency, đơn vị, range, precision và rounding rõ.
-- [ ] Timestamps có timezone/instant semantics; local business date được tách khi cần.
-- [ ] Phân biệt missing/null/zero và field tính toán.
-- [ ] Create/update request models tách khỏi response; có allowlist field mapping.
-- [ ] Không có mass assignment, BOLA/BOPLA hay lộ PII vì serializer.
-- [ ] Field-level và tenant permissions được áp trước khi dựng representation/cache.
-- [ ] OpenAPI/JSON Schema phản ánh đúng JSON runtime, không phụ thuộc tên entity.
-- [ ] Mapper có unit tests cho mọi business state, conversion và tình huống lỗi.
-- [ ] Có kế hoạch anti-corruption mapping khi tích hợp ERP/CRM/legacy.
-- [ ] Một field tổng hợp có nguồn có thẩm quyền và freshness/consistency rõ.
-- [ ] Khi dependency lỗi, không trả 200 với dữ liệu nghiệp vụ đoán mò.
-- [ ] Read model eventual consistency có read-after-write policy hoặc hướng dẫn client.
-- [ ] Projection/query giới hạn overfetch/N+1/fan-out, có latency budget.
-- [ ] API errors dùng business/HTTP contract, không trả raw DB/ERP errors.
-- [ ] ETag/cache validator đúng selected representation gồm các nguồn liên quan.
-- [ ] Public event/webhook schema không là dump CDC table không kiểm soát.
-- [ ] Database migration có expand, backfill, shadow read, canary, reconciliation.
-- [ ] Rollback được thiết kế cho **dữ liệu mới**, không chỉ source code.
-- [ ] SDK/client cũ được kiểm thử trong cửa sổ hỗ trợ; không có breaking change vô tình.
-- [ ] Có metric mapping failures, dependency latency, p95/p99, data mismatch và error rates.
-- [ ] Tài liệu công bố rõ status, field semantics, error/retry và deprecation.
-- [ ] Đã xác định khi nào không cần thêm một lớp mapping phức tạp quá mức.
+- [ ] Clearly distinguish persistence, domain/application, and API exchange responsibilities.
+- [ ] Public DTOs are designed from use cases/consumers, not copied verbatim from all DB columns.
+- [ ] Every public field has defined contract semantics, source of truth, and owner.
+- [ ] Public IDs remain stable across splits/merges/migrations and never replace authorization.
+- [ ] API statuses do not leak internal state codes; unknowns are handled safely.
+- [ ] Money includes explicit currency, units, range, precision, and rounding.
+- [ ] Timestamps carry timezone/instant semantics; local business dates are separated when needed.
+- [ ] Missing, null, zero, and computed fields are distinguished.
+- [ ] Create/update request models are separated from responses; allowlist field mapping is used.
+- [ ] No mass assignment, BOLA/BOPLA, or PII leaks via serializers.
+- [ ] Field-level and tenant permissions are enforced before building representations/caches.
+- [ ] OpenAPI/JSON Schema matches runtime JSON accurately without depending on entity names.
+- [ ] Mappers have unit tests covering all business states, conversions, and error cases.
+- [ ] Anti-corruption mapping plans exist when integrating ERPs/CRMs/legacy systems.
+- [ ] Aggregated fields have explicit authoritative sources and freshness/consistency semantics.
+- [ ] When dependencies fail, never return 200 with guessed business data.
+- [ ] Eventually consistent read models have a read-after-write policy or client guidance.
+- [ ] Projections/queries limit overfetch/N+1/fan-out with a latency budget.
+- [ ] API errors follow business/HTTP contracts, never returning raw DB/ERP errors.
+- [ ] ETag/cache validators cover the selected representation across relevant sources.
+- [ ] Public event/webhook schemas are not uncontrolled CDC table dumps.
+- [ ] Database migrations include expand, backfill, shadow read, canary, and reconciliation.
+- [ ] Rollbacks are designed for **new data**, not just source code.
+- [ ] Older SDKs/clients are tested within the support window; no accidental breaking changes.
+- [ ] Metrics exist for mapping failures, dependency latency, p95/p99, data mismatches, and error rates.
+- [ ] Documentation clearly publishes statuses, field semantics, errors/retries, and deprecation.
+- [ ] Clear criteria exist for when overly complex mapping layers are unnecessary.
 
-**Kết luận:** Một API có thể trở thành ranh giới tích hợp lâu bền khi **dữ liệu trao đổi là một hợp đồng nghiệp vụ ổn định**, còn schema lưu trữ chỉ là lựa chọn triển khai của hệ thống sở hữu dữ liệu. Lớp mapping/anti-corruption giúp chuyển đổi ID, trạng thái, tiền, thời gian và dữ liệu từ nhiều nguồn mà không đẩy mọi thay đổi database sang client. Tuy nhiên, để thực sự giảm phụ thuộc, cần đi kèm **nguồn sự thật, phân quyền, ngữ nghĩa nhất quán, kiểm thử hợp đồng, đo lường hiệu năng và migration có kiểm soát**. Tách DTO khỏi ORM mới chỉ là bước đầu; mục tiêu cuối là cho các hệ thống tiến hóa **độc lập nhưng vẫn giao tiếp đúng điều đã cam kết**.
+**Conclusion:** An API becomes a durable integration boundary when **exchange data is a stable business contract**, while storage schemas remain an implementation choice of the data-owning system. A mapping/anti-corruption layer transforms IDs, statuses, money, time, and multi-source data without pushing every database change onto clients. However, truly reducing coupling also requires **sources of truth, authorization, consistent semantics, contract testing, performance measurement, and controlled migrations**. Separating DTOs from ORMs is only the first step; the ultimate goal is allowing systems to evolve **independently while still communicating exactly what was promised**.
 
-### Tài liệu tham khảo
+### References
 
-- **OpenAPI Specification 3.1** — request/response models, schemas, security và versioned contracts: https://spec.openapis.org/oas/v3.1.1.html
-- **JSON Schema Draft 2020-12** — type, required, null, enum, constraints và contract validation: https://json-schema.org/draft/2020-12
-- **RFC 9110 — HTTP Semantics** — methods, status, representation metadata, validators và conditional requests: https://www.rfc-editor.org/rfc/rfc9110
-- **RFC 9457 — Problem Details for HTTP APIs** — lỗi public tách khỏi internal exceptions: https://www.rfc-editor.org/rfc/rfc9457
-- **RFC 7396 — JSON Merge Patch** — missing/null semantics khi cập nhật: https://www.rfc-editor.org/rfc/rfc7396
-- **OWASP API Security Top 10 (2023)** — object/field authorization và rủi ro bảo mật API: https://owasp.org/API-Security/editions/2023/en/0x00-header/
-- **Martin Fowler — Anti-Corruption Layer** — giảm sự xâm nhập của foreign domain model vào model nội bộ: https://martinfowler.com/bliki/AntiCorruptionLayer.html
-- **Microsoft Azure Architecture Center — Anti-Corruption Layer pattern** — adapter bảo vệ domain model khi tích hợp hệ thống khác: https://learn.microsoft.com/en-us/azure/architecture/patterns/anti-corruption-layer
-- **Martin Fowler — CQRS** — phân biệt read/write models khi nhu cầu khác nhau: https://martinfowler.com/bliki/CQRS.html
-- **Pact — Consumer-driven contract testing** — xác minh những tương tác mà consumer thực sự dựa vào: https://docs.pact.io/
+- **OpenAPI Specification 3.1** — request/response models, schemas, security, and versioned contracts: https://spec.openapis.org/oas/v3.1.1.html
+- **JSON Schema Draft 2020-12** — types, required, null, enums, constraints, and contract validation: https://json-schema.org/draft/2020-12
+- **RFC 9110 — HTTP Semantics** — methods, statuses, representation metadata, validators, and conditional requests: https://www.rfc-editor.org/rfc/rfc9110
+- **RFC 9457 — Problem Details for HTTP APIs** — public errors decoupled from internal exceptions: https://www.rfc-editor.org/rfc/rfc9457
+- **RFC 7396 — JSON Merge Patch** — missing/null semantics during updates: https://www.rfc-editor.org/rfc/rfc7396
+- **OWASP API Security Top 10 (2023)** — object/field authorization and API security risks: https://owasp.org/API-Security/editions/2023/en/0x00-header/
+- **Martin Fowler — Anti-Corruption Layer** — reducing intrusion of foreign domain models into internal models: https://martinfowler.com/bliki/AntiCorruptionLayer.html
+- **Microsoft Azure Architecture Center — Anti-Corruption Layer pattern** — adapters protecting domain models when integrating external systems: https://learn.microsoft.com/en-us/azure/architecture/patterns/anti-corruption-layer
+- **Martin Fowler — CQRS** — separating read/write models when needs diverge: https://martinfowler.com/bliki/CQRS.html
+- **Pact — Consumer-driven contract testing** — verifying interactions that consumers actually rely on: https://docs.pact.io/

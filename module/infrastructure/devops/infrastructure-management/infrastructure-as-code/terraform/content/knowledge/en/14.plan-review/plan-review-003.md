@@ -1,16 +1,16 @@
-# Hiểu giá trị known after apply và giới hạn suy luận trước khi thực thi
+# Understanding `known after apply` Values and Inference Limits Before Execution
 
-## Vì sao plan có những giá trị chưa thể xác định?
+## Why Does a Plan Have Values That Cannot Be Determined Yet?
 
-Khi chạy `terraform plan`, Terraform đọc cấu hình HCL, nạp các biến đầu vào, đối chiếu state và thường làm mới thông tin tài nguyên qua provider. Từ những dữ liệu đó, Terraform tính toán các hành động dự kiến và hiển thị khác biệt để người vận hành review trước khi thay đổi hạ tầng.
+When running `terraform plan`, Terraform reads the HCL configuration, loads input variables, checks state, and typically refreshes resource information through the provider. From that data, Terraform computes planned actions and displays differences for operators to review before modifying infrastructure.
 
-Tuy nhiên, không phải mọi thuộc tính đều có thể biết trước khi thực thi. Một số giá trị chỉ được nền tảng cấp khi tạo hoặc cập nhật tài nguyên, chẳng hạn ID, địa chỉ IP động, hostname hoặc ARN do API trả về. Trong plan, các giá trị đó thường hiển thị là **`(known after apply)`**. Terraform biết vị trí và kiểu dữ liệu dự kiến của giá trị nhưng chưa biết nội dung cụ thể tại thời điểm lập kế hoạch.
+However, not every attribute can be known prior to execution. Some values are only assigned by the platform when creating or updating a resource, such as IDs, dynamic IP addresses, hostnames, or ARNs returned by an API. In the plan, those values typically appear as **`(known after apply)`**. Terraform knows the position and expected data type of the value, but does not yet know its specific content at planning time.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, hiểu trạng thái known và unknown là kỹ năng quan trọng khi đọc plan, thiết kế resource phụ thuộc, kiểm tra `count`/`for_each` và đánh giá rủi ro trước `apply`. Plan là dự đoán có cơ sở từ cấu hình, state và phản hồi provider; nó không thể biết chắc mọi kết quả của API, môi trường chạy hoặc ứng dụng sau khi triển khai.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, understanding known and unknown states is an essential skill when reading plans, designing dependent resources, checking `count`/`for_each`, and assessing risk before `apply`. A plan is an informed prediction based on configuration, state, and provider responses; it cannot know with certainty every outcome of the API, runtime environment, or application after deployment.
 
-## Known value và unknown value
+## Known Values vs. Unknown Values
 
-**Known value** là giá trị Terraform có thể xác định tại giai đoạn đánh giá hiện tại. Ví dụ, chuỗi khai báo trực tiếp, biến đầu vào đã được cung cấp và biểu thức chỉ phụ thuộc vào các giá trị đã biết thường có thể tính trong plan:
+A **known value** is a value Terraform can determine during the current evaluation phase. For example, literal strings, provided input variables, and expressions depending only on known values can usually be evaluated during plan:
 
 ```hcl
 variable "environment" {
@@ -23,11 +23,11 @@ locals {
 }
 ```
 
-Nếu đầu vào `environment` là `staging`, Terraform có thể tính `local.service_name` thành `orders-staging` ngay khi lập kế hoạch.
+If the `environment` input is `staging`, Terraform can compute `local.service_name` as `orders-staging` during planning.
 
-**Unknown value** là giá trị chưa thể xác định ở giai đoạn hiện tại. Terraform vẫn biết giá trị đó nằm ở đâu trong biểu thức và thường biết kiểu dữ liệu của nó, nhưng nội dung cụ thể chỉ có sau một thao tác hoặc truy vấn tiếp theo.
+An **unknown value** is a value that cannot be determined at the current stage. Terraform still knows where the value sits in an expression and usually knows its data type, but its specific content only becomes available after a subsequent operation or query.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -39,21 +39,21 @@ output "vpc_id" {
 }
 ```
 
-Khi VPC chưa tồn tại, AWS chưa cấp ID. Trong plan, output có thể hiển thị:
+When the VPC does not exist yet, AWS has not assigned an ID. In the plan, the output may show:
 
 ```text
 vpc_id = (known after apply)
 ```
 
-Đây là trạng thái bình thường. Khi `apply` tạo VPC và provider nhận được ID, Terraform có thể xác định giá trị output và lưu nó trong state.
+This is a normal state. When `apply` creates the VPC and the provider receives the ID, Terraform can determine the output value and store it in state.
 
-`(known after apply)` là cách hiển thị trong giao diện plan, không phải literal HCL để người viết gõ vào cấu hình. Unknown cũng không đồng nghĩa với lỗi: nó chỉ cho biết Terraform chưa thể suy ra giá trị tại thời điểm đó.
+`(known after apply)` is a display representation in the plan interface, not an HCL literal to type into configuration. Unknown also does not mean error: it simply indicates Terraform cannot derive the value at that point in time.
 
-## Những nguồn thường tạo ra unknown value
+## Common Sources of Unknown Values
 
-### Thuộc tính do provider cấp khi tạo resource
+### Attributes Assigned by the Provider Upon Resource Creation
 
-Các thuộc tính như `id`, `arn`, `public_ip`, `private_dns` hoặc endpoint thường do provider đọc từ API sau khi tạo tài nguyên. Trước khi tạo, những thuộc tính này chưa có giá trị cụ thể.
+Attributes such as `id`, `arn`, `public_ip`, `private_dns`, or endpoints are typically read by the provider from the API after creating a resource. Before creation, these attributes have no concrete values.
 
 ```hcl
 resource "aws_instance" "web" {
@@ -67,11 +67,11 @@ output "web_public_ip" {
 }
 ```
 
-Nếu instance mới được tạo, `aws_instance.web.public_ip` có thể unknown trong plan. Terraform vẫn có thể lập kế hoạch tạo instance vì các đầu vào bắt buộc như AMI, loại máy và subnet đã xác định.
+If a new instance is being created, `aws_instance.web.public_ip` may be unknown during plan. Terraform can still plan instance creation because required inputs such as AMI, instance type, and subnet are already known.
 
-### Thuộc tính phụ thuộc vào resource khác
+### Attributes Depending on Other Resources
 
-Unknown có thể lan truyền qua các tham chiếu. Nếu subnet cần VPC ID chưa được cấp, thuộc tính `vpc_id` của subnet cũng chưa biết trong plan:
+Unknownness can propagate through references. If a subnet needs a VPC ID that has not been assigned yet, the subnet's `vpc_id` attribute is also unknown during plan:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -84,11 +84,11 @@ resource "aws_subnet" "app" {
 }
 ```
 
-Terraform biết `aws_subnet.app` phụ thuộc vào `aws_vpc.main` nhờ tham chiếu thuộc tính. Đồ thị phụ thuộc cho phép Terraform tạo VPC trước, lấy ID từ provider rồi dùng ID đó để tạo subnet. Unknown ở đây không ngăn việc xác định thứ tự thực thi.
+Terraform knows `aws_subnet.app` depends on `aws_vpc.main` through the attribute reference. The dependency graph allows Terraform to create the VPC first, obtain the ID from the provider, and then use that ID to create the subnet. Unknownness here does not prevent determining execution order.
 
-### Data source bị trì hoãn đến apply
+### Data Sources Deferred Until Apply
 
-Data source thường được đọc trong plan nếu các đối số truy vấn đã biết và không có phụ thuộc cần chờ. Nếu một đối số phụ thuộc vào resource đang được tạo hoặc thay đổi, Terraform có thể trì hoãn việc đọc data source đến apply. Khi đó, các thuộc tính của data source cũng có thể unknown trong plan.
+Data sources are normally read during plan if query arguments are known and there are no dependencies to wait on. If an argument depends on a resource being created or modified, Terraform may defer reading the data source until apply. When that happens, the data source's attributes may also be unknown in the plan.
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -107,13 +107,13 @@ output "subnet_ids" {
 }
 ```
 
-Nếu VPC mới chưa có ID trong plan, Terraform chưa thể gửi truy vấn với bộ lọc `vpc-id` hoàn chỉnh. Nó có thể hoãn việc đọc data source đến khi VPC được tạo. Output `subnet_ids` vì vậy cũng chưa biết cho đến sau apply.
+If the new VPC does not have an ID during plan, Terraform cannot yet send the query with a complete `vpc-id` filter. It may defer reading the data source until the VPC is created. Output `subnet_ids` is therefore also unknown until after apply.
 
-Một `depends_on` tường minh trên data source cũng có thể khiến Terraform trì hoãn việc đọc nếu đối tượng phụ thuộc có thay đổi trong cùng kế hoạch. Chỉ thêm `depends_on` khi có quan hệ thực tế không thể thể hiện bằng tham chiếu dữ liệu; việc thêm không cần thiết có thể làm nhiều data source bị đọc muộn hơn và khiến plan có thêm unknown values.
+An explicit `depends_on` on a data source can also cause Terraform to defer reading if the dependency target changes in the same plan. Only add `depends_on` when there is an actual dependency that cannot be expressed via data references; unnecessary additions can delay more data source reads and introduce extra unknown values into the plan.
 
-### Giá trị sinh ra từ biểu thức phụ thuộc
+### Values Derived from Dependent Expressions
 
-Unknown có thể truyền qua phép nội suy chuỗi, phép toán số học, điều kiện và các hàm HCL. Nếu một biểu thức cần thuộc tính chưa biết, kết quả của biểu thức cũng có thể unknown.
+Unknownness can propagate through string interpolation, arithmetic operations, conditionals, and HCL functions. If an expression requires an unknown attribute, the expression's result can also be unknown.
 
 ```hcl
 locals {
@@ -126,32 +126,32 @@ output "api_url" {
 }
 ```
 
-Nếu load balancer hoặc instance mới chưa được tạo, `dns_name` hoặc `public_ip` có thể unknown. Terraform chưa thể tính chuỗi URL hoặc kết quả so sánh cho đến khi có giá trị từ provider.
+If the load balancer or instance is newly created, `dns_name` or `public_ip` may be unknown. Terraform cannot evaluate the URL string or comparison result until it gets the values from the provider.
 
-## Unknown không đồng nghĩa với null hoặc sensitive
+## Unknown Does Not Mean Null or Sensitive
 
-Ba khái niệm này có ý nghĩa khác nhau:
+These three concepts have distinct meanings:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Known value | Giá trị cụ thể đã xác định | `"staging"`, `3`, `false` |
-| Unknown value | Chưa xác định được nội dung ở giai đoạn hiện tại | `(known after apply)` |
-| `null` | Biểu thị sự vắng mặt của giá trị trong ngữ cảnh đó | `description = null` |
-| Sensitive value | Giá trị được đánh dấu nhạy cảm và được che trong một số đầu ra | Token đã biết nhưng được redacted |
+| Known value | Concrete, determined value | `"staging"`, `3`, `false` |
+| Unknown value | Content cannot be determined at the current stage | `(known after apply)` |
+| `null` | Represents the absence of a value in that context | `description = null` |
+| Sensitive value | Value marked sensitive and redacted in certain outputs | Known token that is redacted |
 
-`null` là một giá trị mà Terraform biết rõ: giá trị hiện tại là không có. Unknown là trường hợp Terraform chưa biết giá trị cuối cùng có thể là chuỗi, số, ID hoặc thậm chí `null` hay không. Vì vậy, không được coi unknown như null.
+`null` is a value that Terraform knows clearly: the current value is absent. Unknown means Terraform does not yet know whether the final value will be a string, number, ID, or even `null`. Therefore, unknown must not be treated as null.
 
-Sensitive cũng độc lập với knownness. Một mật khẩu có thể đã biết khi lập plan nhưng Terraform che nội dung vì được đánh dấu `sensitive`. Ngược lại, một ID tài nguyên chưa được tạo có thể unknown dù nó không nhạy cảm. Đánh dấu sensitive không làm giá trị trở thành unknown và cũng không loại bỏ giá trị khỏi state hoặc plan file.
+Sensitivity is also independent of knownness. A password may already be known at plan time, yet Terraform hides its content because it is marked `sensitive`. Conversely, a resource ID not yet created may be unknown even though it is not sensitive. Marking a value sensitive does not make it unknown, nor does it remove the value from state or plan files.
 
-## Terraform vẫn có thể lập kế hoạch khi thuộc tính còn unknown
+## Terraform Can Still Plan When Attributes Are Unknown
 
-Một điểm quan trọng khi review plan là phân biệt **giá trị thuộc tính chưa biết** với **cấu trúc instance chưa xác định**. Terraform có thể giữ unknown ở một đối số resource nhưng vẫn biết cần tạo instance nào. Ngược lại, một số biểu thức quyết định số lượng hoặc danh tính instance phải được biết trước để Terraform xây dựng địa chỉ và đồ thị.
+An important distinction when reviewing plans is **unknown attribute values** versus **undetermined instance structure**. Terraform can keep an unknown value in a resource argument and still know which instances need to be created. Conversely, certain expressions determining instance count or identity must be known beforehand so Terraform can construct addresses and the dependency graph.
 
-### count cần số lượng đã biết
+### `count` Requires a Known Number
 
-`count` xác định số instance sẽ được tạo. Vì vậy, giá trị `count` phải là một số nguyên có thể biết khi lập kế hoạch.
+`count` determines how many instances will be created. Therefore, the `count` value must be an integer known at planning time.
 
-Ví dụ không phù hợp nếu số subnet chỉ được biết sau khi tạo VPC:
+Unsuitable example if the number of subnets is only known after creating a VPC:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -162,9 +162,9 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Nếu Terraform chưa biết số lượng phần tử của collection, nó không thể xác định cần tạo bao nhiêu địa chỉ như `aws_instance.worker[0]`, `[1]` hoặc `[2]`. Khi đó plan có thể thất bại vì `count` chưa xác định.
+If Terraform does not yet know the number of elements in the collection, it cannot determine how many addresses to create such as `aws_instance.worker[0]`, `[1]`, or `[2]`. The plan may then fail because `count` is undetermined.
 
-Nếu số lượng là đầu vào đã biết, có thể dùng biến:
+If the count is a known input, use a variable:
 
 ```hcl
 variable "worker_count" {
@@ -179,11 +179,11 @@ resource "aws_instance" "worker" {
 }
 ```
 
-### for_each cần khóa đã biết
+### `for_each` Requires Known Keys
 
-Với `for_each` dạng map, Terraform phải biết các khóa để xác định địa chỉ từng instance. Giá trị của map có thể unknown nếu khóa đã biết. Với `for_each` dạng set, từng phần tử đồng thời là khóa nên các phần tử phải biết trước.
+For a map `for_each`, Terraform must know the keys to determine each instance's address. Map values can be unknown as long as the keys are known. For a set `for_each`, each element is itself a key, so elements must be known beforehand.
 
-Ví dụ hợp lệ về cấu trúc khóa đã biết nhưng giá trị có thể unknown:
+Valid example with known key structure where values can be unknown:
 
 ```hcl
 resource "aws_vpc" "this" {
@@ -207,12 +207,12 @@ resource "aws_subnet" "this" {
 }
 ```
 
-Map `local.vpc_ids` có khóa `app` và `data` đã biết trước, dù giá trị ID tương ứng có thể unknown. Terraform xác định được hai instance subnet và địa chỉ của chúng; giá trị `vpc_id` sẽ được điền sau khi VPC được tạo.
+The `local.vpc_ids` map has keys `app` and `data` known beforehand, even though the corresponding ID values may be unknown. Terraform can identify the two subnet instances and their addresses; the `vpc_id` values will be populated after the VPCs are created.
 
-Ngược lại, nếu dùng ID VPC chưa được cấp làm khóa `for_each`, Terraform không thể xác định danh tính instance:
+Conversely, if unallocated VPC IDs are used as `for_each` keys, Terraform cannot determine instance identities:
 
 ```hcl
-# Không phù hợp nếu các VPC đang được tạo trong cùng plan
+# Unsuitable if the VPCs are being created in the same plan
 resource "aws_subnet" "this" {
   for_each = toset([
     aws_vpc.this["app"].id,
@@ -224,13 +224,13 @@ resource "aws_subnet" "this" {
 }
 ```
 
-Trong trường hợp này, các phần tử của set chính là khóa instance và đang unknown. Hãy dùng khóa logic đã biết từ đầu vào, còn ID do provider cấp chỉ nên nằm trong giá trị thuộc tính.
+In this case, the set elements are the instance keys and are unknown. Use logical keys known from inputs, and keep provider-assigned IDs in attribute values.
 
-## Điều kiện và validation có thể được đánh giá ở thời điểm khác nhau
+## Conditions and Validations May Be Evaluated at Different Times
 
-Terraform có thể đánh giá một số điều kiện ngay trong plan nếu các đầu vào đã biết. Nếu điều kiện phụ thuộc vào giá trị chỉ có sau apply, việc đánh giá có thể được trì hoãn.
+Terraform can evaluate certain conditions directly during plan if inputs are known. If a condition depends on a value only available after apply, evaluation may be deferred.
 
-Ví dụ, precondition kiểm tra đầu vào đã biết:
+For example, a precondition checking a known input:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -240,15 +240,15 @@ resource "aws_instance" "app" {
   lifecycle {
     precondition {
       condition     = var.instance_type != ""
-      error_message = "instance_type không được để trống."
+      error_message = "instance_type cannot be empty."
     }
   }
 }
 ```
 
-Nếu `instance_type` là chuỗi rỗng, Terraform có thể phát hiện điều kiện sai ngay trong plan. Nếu một precondition phụ thuộc vào thuộc tính unknown, Terraform chưa thể kết luận và có thể đợi đến apply để đánh giá.
+If `instance_type` is an empty string, Terraform can detect the failed condition right during plan. If a precondition depends on an unknown attribute, Terraform cannot conclude yet and may wait until apply to evaluate it.
 
-Postcondition thường kiểm tra kết quả sau khi resource hoặc data source được đọc/tạo. Nếu điều kiện cần thuộc tính do provider cấp sau apply, kết quả chỉ có thể được xác định sau khi thao tác hoàn tất:
+A postcondition typically checks results after a resource or data source is read or created. If the condition needs an attribute assigned by the provider after apply, the outcome can only be determined once the operation completes:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -258,59 +258,59 @@ resource "aws_instance" "app" {
   lifecycle {
     postcondition {
       condition     = self.id != ""
-      error_message = "Provider phải trả về instance ID hợp lệ."
+      error_message = "Provider must return a valid instance ID."
     }
   }
 }
 ```
 
-Điều kiện kiểm tra không làm unknown biến thành known trước khi provider trả kết quả. Nó chỉ đặt ra một điều kiện mà Terraform phải kiểm tra ở giai đoạn có đủ dữ liệu.
+Validation checks do not turn an unknown value into a known value before the provider returns a result. They only establish a condition Terraform must verify at the stage when sufficient data is available.
 
-## Giới hạn suy luận của terraform plan
+## Inference Limits of `terraform plan`
 
-Plan rất hữu ích để xem trước tác động, nhưng chỉ có thể suy luận dựa trên thông tin Terraform nhận được trong lần lập kế hoạch. Có một số giới hạn cần nhớ:
+A plan is very useful for previewing impact, but it can only infer based on information Terraform receives during that planning run. Keep several limits in mind:
 
-### Plan không biết trước mọi kết quả của API
+### A Plan Cannot Foresee Every API Outcome
 
-Provider có thể xác định hành động dựa trên schema và logic lập kế hoạch, nhưng ID, địa chỉ hoặc kết quả cuối cùng thường chỉ có sau khi gọi API. API có thể trả lỗi, từ chối thao tác hoặc trả dữ liệu khác với dự kiến do điều kiện nền tảng thay đổi.
+The provider can determine actions based on schemas and planning logic, but IDs, addresses, or final results usually appear only after calling the API. The API may return errors, reject operations, or return unexpected data due to changing platform conditions.
 
-### Dữ liệu bên ngoài có thể thay đổi sau plan
+### External Data May Change After the Plan
 
-Data source được đọc trong plan có thể trả về một AMI, phiên bản hoặc cấu hình hiện có tại thời điểm truy vấn. Hệ thống bên ngoài có thể thay đổi sau đó. Plan đã lưu phản ánh dữ liệu tại thời điểm lập kế hoạch; không bảo đảm mọi hệ thống liên quan vẫn giữ nguyên đến khi apply.
+A data source read during plan may return an AMI, version, or configuration existing at query time. The external system may change afterward. A saved plan reflects data at planning time; there is no guarantee related systems will remain unchanged until apply.
 
-### Plan không chứng minh ứng dụng sẽ khỏe
+### A Plan Does Not Prove the Application Will Be Healthy
 
-Terraform có thể tạo máy ảo, network hoặc load balancer thành công nhưng không chứng minh ứng dụng bên trong máy khởi động đúng, kết nối database thành công hoặc đáp ứng tải. Các kiểm tra health check, integration test và quan sát sau triển khai thuộc quy trình vận hành và CI/CD.
+Terraform can successfully create virtual machines, networks, or load balancers, yet this does not prove the application inside starts properly, connects to the database, or handles load. Health checks, integration tests, and post-deployment observability belong to operational and CI/CD workflows.
 
-### Plan không biết mọi thay đổi xảy ra sau thời điểm refresh
+### A Plan Does Not Know Changes Occurring After Refresh
 
-Terraform thường refresh resource trong quá trình plan. Nếu có người hoặc hệ thống khác thay đổi tài nguyên sau lần refresh, trạng thái thực tế có thể lệch khỏi thông tin đã dùng để lập kế hoạch. Khi apply, thao tác có thể thất bại hoặc dẫn đến kết quả khác dự kiến. Tránh nhiều hệ thống cùng sửa một tài nguyên mà không có quy trình phối hợp.
+Terraform typically refreshes resources during plan. If another person or system modifies a resource after that refresh, actual state may diverge from the information used to plan. During apply, the operation may fail or yield unexpected results. Avoid having multiple systems modify the same resource without a coordination process.
 
-### Plan có thể không bao gồm toàn bộ bối cảnh nếu chủ động tắt refresh
+### A Plan May Lack Full Context If Refresh Is Explicitly Disabled
 
-Tùy chọn `-refresh=false` bỏ qua bước refresh state từ các đối tượng từ xa trong quá trình plan. Điều này có thể làm kế hoạch dựa trên state cũ và bỏ sót drift. Chỉ dùng khi đã hiểu rõ tác động và có lý do vận hành cụ thể; không coi kết quả đó là mô tả đầy đủ trạng thái thực tế.
+The `-refresh=false` option skips refreshing state from remote objects during planning. This can base the plan on stale state and miss drift. Use it only when you understand the impact and have a specific operational reason; do not treat the result as a complete description of actual state.
 
-### Apply vẫn có thể thất bại
+### Apply Can Still Fail
 
-Plan thành công có nghĩa Terraform đã tạo được một kế hoạch hợp lệ theo thông tin hiện có, không phải bảo đảm các thao tác sẽ thành công. Quota, quyền truy cập, giới hạn tên, eventual consistency, sự cố dịch vụ hoặc thay đổi ngoài luồng có thể khiến provider trả lỗi khi apply.
+A successful plan means Terraform produced a valid plan based on available information, not a guarantee that operations will succeed. Quotas, permissions, naming limits, eventual consistency, service outages, or out-of-band changes can cause the provider to return errors during apply.
 
-## Đọc known after apply trong plan review
+## Reading `known after apply` in Plan Review
 
-Khi thấy `(known after apply)`, không nên tự động xem đó là lỗi hoặc phê duyệt mà không xem xét. Hãy xác định nguồn gốc và tác động của unknown:
+When you see `(known after apply)`, neither automatically treat it as an error nor approve it without inspection. Identify the origin and impact of the unknown:
 
-1. **Tìm thuộc tính gốc:** đó là ID, ARN, IP, endpoint hay kết quả data source nào?
-2. **Xác định nguyên nhân:** resource mới được tạo, provider chỉ trả giá trị sau apply hay data source bị trì hoãn?
-3. **Theo dõi lan truyền:** unknown có ảnh hưởng đến local, output, thuộc tính resource hoặc điều kiện khác không?
-4. **Kiểm tra địa chỉ instance:** `count` và khóa `for_each` có biết trước không? Nếu không, Terraform có thể không lập được kế hoạch.
-5. **Đánh giá tác động:** unknown chỉ nằm ở thuộc tính được provider điền sau apply hay có thể làm thay đổi số lượng/định danh resource?
-6. **Xem xét rủi ro bên ngoài:** có quota, quyền, dữ liệu động hoặc phụ thuộc runtime nào chưa thể kiểm chứng bằng plan không?
-7. **Quyết định có kiểm soát:** nếu plan đáp ứng mục tiêu và rủi ro đã được hiểu, lưu kế hoạch để review/phê duyệt; nếu không, bổ sung đầu vào hoặc tách giai đoạn triển khai.
+1. **Find the source attribute:** is it an ID, ARN, IP, endpoint, or data source result?
+2. **Determine the cause:** is a new resource being created, does the provider only return the value after apply, or is a data source deferred?
+3. **Trace propagation:** does the unknown affect locals, outputs, other resource attributes, or conditions?
+4. **Verify instance addresses:** are `count` and `for_each` keys known beforehand? If not, Terraform may fail to plan.
+5. **Assess impact:** is the unknown confined to attributes populated by the provider after apply, or could it alter resource counts/identities?
+6. **Review external risks:** are there quotas, permissions, dynamic data, or runtime dependencies that cannot be verified by the plan?
+7. **Make a controlled decision:** if the plan meets the goal and risks are understood, save the plan for review/approval; otherwise, supply additional inputs or split deployment stages.
 
-Ví dụ, một output `instance_id` là unknown nhưng resource instance đã được xác định và plan chỉ tạo một máy ảo theo yêu cầu. Đây thường là tình huống bình thường. Ngược lại, nếu Terraform không biết khóa `for_each` vì khóa lấy từ ID resource chưa được tạo, đó là vấn đề cấu trúc kế hoạch cần sửa trước khi apply.
+For example, an `instance_id` output is unknown, yet the resource instance is determined and the plan only creates one requested VM. This is usually normal. Conversely, if Terraform does not know `for_each` keys because keys are taken from IDs of resources not yet created, that is a structural plan issue to fix before apply.
 
-## Saved plan và quy trình apply
+## Saved Plans and the Apply Workflow
 
-Trong CI/CD hoặc môi trường có phê duyệt, có thể tạo saved plan:
+In CI/CD or approval-gated environments, you can generate a saved plan:
 
 ```bash
 terraform init
@@ -318,55 +318,55 @@ terraform validate
 terraform plan -out=tfplan
 ```
 
-Người review kiểm tra hành động create, update, replace, destroy, các giá trị unknown và những giới hạn không thể xác nhận trước khi thực thi. Sau khi phê duyệt, pipeline áp dụng chính plan đó:
+Reviewers inspect create, update, replace, and destroy actions, unknown values, and limits that cannot be verified before execution. After approval, the pipeline applies that exact plan:
 
 ```bash
 terraform apply tfplan
 ```
 
-Saved plan giữ lại các quyết định và giá trị đã biết/chưa biết tại thời điểm plan. Khi apply thành công, Terraform thực hiện các thao tác theo đồ thị, nhận dữ liệu từ provider và hoàn thiện những giá trị unknown. Nếu state đã thay đổi hoặc plan không còn hợp lệ, Terraform có thể từ chối áp dụng; cần tạo và review lại plan mới.
+A saved plan preserves decisions and known/unknown values at plan time. When apply succeeds, Terraform executes operations along the graph, receives data from the provider, and resolves unknown values. If state has changed or the plan is no longer valid, Terraform may reject applying it; generate and re-review a new plan.
 
-Plan file có thể chứa thông tin nhạy cảm, kể cả những giá trị bị che trong đầu ra terminal. Hãy bảo vệ file như state: giới hạn quyền truy cập, không commit vào Git, không gửi qua kênh công khai và đặt thời hạn lưu trữ phù hợp.
+Plan files can contain sensitive information, including values redacted in terminal output. Protect the file like state: restrict access permissions, do not commit it to Git, do not send it over public channels, and set appropriate retention limits.
 
-Sau apply, cần xác minh kết quả ở nhiều lớp:
+After apply, verify outcomes across multiple layers:
 
-- Đọc output và state để xác nhận các giá trị provider đã được ghi nhận.
-- Kiểm tra tài nguyên trên nền tảng bằng công cụ hoặc API tương ứng.
-- Chạy health check và integration test cho ứng dụng.
-- Kiểm tra log, metric và cảnh báo để phát hiện lỗi runtime.
-- Theo dõi drift trong những lần plan tiếp theo và điều tra thay đổi ngoài luồng.
+- Read outputs and state to confirm provider values were recorded.
+- Inspect resources on the platform using appropriate tools or APIs.
+- Run application health checks and integration tests.
+- Check logs, metrics, and alerts to detect runtime errors.
+- Monitor drift in subsequent plans and investigate out-of-band changes.
 
-## Bảng quyết định nhanh
+## Quick Decision Table
 
-| Tình huống | Terraform có thể biết trước trong plan? | Cách xử lý khi review |
+| Scenario | Can Terraform Know in Advance During Plan? | How to Handle During Review |
 |---|---|---|
-| Biến đầu vào đã được cung cấp | Thường có | Kiểm tra giá trị và nguồn cấp biến |
-| ID resource mới | Thường unknown | Xác nhận resource và phụ thuộc được xác định đúng |
-| Thuộc tính output của resource mới | Thường unknown | Chờ apply; kiểm tra nơi output được sử dụng |
-| Data source có đầu vào đã biết và không cần chờ | Thường đọc được trong plan | Kiểm tra dữ liệu trả về và độ ổn định của truy vấn |
-| Data source phụ thuộc resource đang thay đổi | Có thể unknown đến apply | Xác nhận phụ thuộc có chủ đích và tác động downstream |
-| `count` dựa trên số lượng unknown | Không thể xác định instance | Chuyển số lượng thành đầu vào đã biết hoặc tách giai đoạn |
-| `for_each` map có khóa biết trước, value unknown | Có thể xác định instance | Giữ khóa ổn định; unknown chỉ nằm trong thuộc tính |
-| `for_each` set có phần tử unknown | Không thể xác định khóa | Dùng khóa logic đã biết trước |
-| Sensitive value đã có | Giá trị có thể known nhưng bị che | Bảo vệ state/plan; không nhầm redaction với unknown |
-| Ứng dụng có khỏe sau triển khai không | Plan không chứng minh được | Chạy health check và test sau apply |
+| Input variable already supplied | Usually yes | Verify value and variable source |
+| New resource ID | Usually unknown | Confirm resource and dependencies are properly defined |
+| Output attribute of a new resource | Usually unknown | Wait for apply; check where the output is consumed |
+| Data source with known inputs and no pending wait | Usually readable during plan | Check returned data and query stability |
+| Data source depending on changing resource | May be unknown until apply | Confirm dependency is intentional and check downstream impact |
+| `count` based on an unknown count | Cannot determine instances | Convert count to a known input or split stages |
+| `for_each` map with known keys, unknown values | Can determine instances | Keep keys stable; unknowns stay inside attributes |
+| `for_each` set with unknown elements | Cannot determine keys | Use logical keys known beforehand |
+| Existing sensitive value | Value may be known but redacted | Protect state/plan; do not confuse redaction with unknown |
+| Whether the app will be healthy after deployment | Plan cannot prove this | Run health checks and post-apply tests |
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-**Coi mọi `(known after apply)` là lỗi.** Unknown là trạng thái hợp lệ khi provider chỉ trả giá trị sau thao tác. Cần kiểm tra unknown có nằm ở thuộc tính thông thường hay ở vị trí quyết định số lượng/địa chỉ instance.
+**Treating every `(known after apply)` as an error.** Unknown is a valid state when a provider only returns values after an operation. Check whether the unknown is in a regular attribute or in a position determining instance count/addresses.
 
-**Coi unknown như null.** Unknown có thể trở thành một giá trị cụ thể sau apply; `null` biểu thị sự vắng mặt đã biết. Hai trạng thái có hành vi khác nhau trong biểu thức và đối số resource.
+**Treating unknown like null.** Unknown may become a concrete value after apply; `null` represents a known absence. The two states behave differently in expressions and resource arguments.
 
-**Cho rằng sensitive là unknown.** Sensitive chỉ che giá trị trong một số đầu ra. Giá trị có thể đã biết nhưng vẫn được redacted.
+**Assuming sensitive means unknown.** Sensitive only masks values in certain outputs. A value may already be known while still being redacted.
 
-**Dùng ID chưa biết làm khóa for_each.** Terraform cần khóa để xác định địa chỉ instance trước apply. Hãy dùng khóa logic từ input đã biết và giữ ID do provider cấp ở phần value.
+**Using unknown IDs as `for_each` keys.** Terraform needs keys to determine instance addresses before apply. Use logical keys from known inputs and keep provider-assigned IDs in values.
 
-**Cho rằng plan thành công bảo đảm apply thành công.** Plan không thể đảm bảo quota, quyền, trạng thái API hoặc dịch vụ bên ngoài sẽ không thay đổi. Theo dõi kết quả apply và xác minh runtime.
+**Assuming a successful plan guarantees a successful apply.** A plan cannot guarantee quotas, permissions, API state, or external services will not change. Monitor apply outcomes and verify runtime behavior.
 
-**Cho rằng output phải có giá trị cụ thể ngay trong plan.** Output tham chiếu resource mới có thể unknown cho đến apply. Điều này không có nghĩa output khai báo sai.
+**Assuming outputs must have concrete values during plan.** Outputs referencing new resources may remain unknown until apply. This does not mean the output is misconfigured.
 
-**Bỏ qua tác động của data source bị trì hoãn.** Khi data source chỉ được đọc sau apply, các resource và output phụ thuộc cũng có thể unknown. Hãy xác nhận đó là phụ thuộc cần thiết, tránh `depends_on` quá rộng.
+**Ignoring the impact of deferred data sources.** When a data source is only read after apply, dependent resources and outputs may also become unknown. Confirm the dependency is necessary and avoid overly broad `depends_on`.
 
-## Kết luận
+## Conclusion
 
-`(known after apply)` cho biết Terraform chưa thể xác định một giá trị trong giai đoạn plan, thường vì provider chỉ trả kết quả sau khi tạo hoặc cập nhật tài nguyên, hoặc data source phải chờ phụ thuộc. Terraform vẫn có thể lập kế hoạch khi các thuộc tính unknown nếu nó đã biết cấu trúc và địa chỉ instance. Ngược lại, `count` cần số lượng biết trước và `for_each` cần khóa biết trước; unknown ở những vị trí này có thể khiến plan không thể xây dựng. Khi review, hãy lần theo nguồn unknown, phân biệt nó với `null` và sensitive, đánh giá giới hạn của dữ liệu bên ngoài, rồi áp dụng saved plan đã được phê duyệt và kiểm tra runtime sau triển khai. Plan giúp dự đoán thay đổi từ thông tin hiện có, nhưng không phải bảo đảm tuyệt đối cho kết quả thực thi.
+`(known after apply)` indicates that Terraform cannot yet determine a value during the plan phase, usually because the provider only returns the result after creating or updating a resource, or a data source must wait on a dependency. Terraform can still plan when attributes are unknown as long as it knows the instance structure and addresses. Conversely, `count` needs a known count and `for_each` needs known keys; unknowns in those positions can prevent the plan from being built. During review, trace the source of unknowns, distinguish them from `null` and sensitive values, evaluate external data limits, then apply the approved saved plan and verify runtime post-deployment. A plan helps predict changes from current information, though it is not an absolute guarantee of execution outcomes.

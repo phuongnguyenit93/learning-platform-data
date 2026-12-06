@@ -1,18 +1,18 @@
-# Điều chỉnh thứ tự thuộc tính và thứ tự khóa khi cần ổn định
+# Adjusting Property Order and Key Order When Stability Is Needed
 
-JSON object được định nghĩa là tập hợp các cặp tên và giá trị. Theo ngữ nghĩa JSON, thứ tự các thuộc tính trong object không làm thay đổi ý nghĩa dữ liệu. Tuy nhiên, khi serialize bằng Jackson, thứ tự field vẫn có thể ảnh hưởng đến cách con người đọc file, kết quả diff trong Git, snapshot test, cache key hoặc byte sequence được gửi sang một hệ thống khác.
+A JSON object is defined as a collection of name/value pairs. According to JSON semantics, the order of properties in an object does not change the meaning of the data. However, when serializing with Jackson, field order can still affect human readability of files, Git diffs, snapshot tests, cache keys, or byte sequences sent to another system.
 
-Cần phân biệt ba loại thứ tự:
+Three types of ordering must be distinguished:
 
-- **Thứ tự thuộc tính của POJO/record**: thứ tự các property Java được ghi thành field của JSON object.
-- **Thứ tự khóa của Map**: thứ tự các entry trong một Map được ghi thành các thuộc tính JSON.
-- **Thứ tự thuộc tính của ObjectNode**: thứ tự field trong một object thuộc Jackson tree model.
+- **POJO/record property order**: the order in which Java properties are written as JSON object fields.
+- **Map key order**: the order in which entries in a Map are written as JSON properties.
+- **ObjectNode property order**: the order of fields in an object belonging to Jackson's tree model.
 
-Jackson có cấu hình riêng cho từng trường hợp. Có thể chỉ định thứ tự bằng annotation, bật sắp xếp toàn cục, dùng collection có thứ tự hoặc tạo tree theo một trình tự xác định. Nhưng việc làm output ổn định theo một cấu hình không đồng nghĩa với việc tạo ra JSON canonical để ký số hoặc hash.
+Jackson has separate configurations for each case. You can specify order via annotations, enable global sorting, use ordered collections, or build trees in a deterministic sequence. However, stabilizing output via configuration is not the same as producing canonical JSON for digital signatures or hashing.
 
-## 1. Vì sao cần quan tâm đến thứ tự khi serialize?
+## 1. Why Care About Ordering When Serializing?
 
-Xét hai JSON object:
+Consider two JSON objects:
 
 ~~~json
 {
@@ -30,31 +30,31 @@ Xét hai JSON object:
 }
 ~~~
 
-Hai object có cùng tập thuộc tính và giá trị. Một consumer JSON đúng chuẩn phải hiểu chúng tương đương về mặt dữ liệu, dù chuỗi byte khác nhau.
+Both objects have the same set of properties and values. A standards-compliant JSON consumer must treat them as equivalent data, even though the byte sequences differ.
 
-Trong thực tế, thứ tự ổn định vẫn có ích:
+In practice, stable ordering is still useful:
 
-- JSON dễ đọc hơn nếu các field quan trọng xuất hiện trước.
-- Git diff ít nhiễu khi chỉ có dữ liệu thay đổi.
-- Snapshot test ít thất bại do thứ tự không ổn định.
-- Log và file export dễ đối chiếu giữa các lần chạy.
-- Một số hệ thống cũ có thể dựa vào thứ tự dù hợp đồng JSON không nên yêu cầu điều đó.
-- Cache hoặc hệ thống kiểm tra checksum dựa trên byte cần một quy tắc serialize nhất quán.
+- JSON is easier to read if important fields appear first.
+- Git diffs are less noisy when only data changes.
+- Snapshot tests fail less often due to unstable ordering.
+- Logs and export files are easier to compare across runs.
+- Some legacy systems may rely on ordering even though a JSON contract should not require it.
+- Caches or byte-based checksum systems need a consistent serialization rule.
 
-Trước khi sắp xếp, hãy xác định mục tiêu. Nếu chỉ muốn output dễ đọc, thứ tự khai báo DTO có thể đủ. Nếu muốn mọi Map có thứ tự khóa xác định, cần cấu hình Map riêng. Nếu cần byte sequence canonical cho chữ ký, các feature sắp xếp thông thường chưa đủ.
+Before sorting, define the goal. If you only want readable output, DTO declaration order may suffice. If every Map needs deterministic key ordering, Map-specific configuration is needed. If a canonical byte sequence is needed for signatures, standard sorting features are not enough.
 
-## 2. Phân biệt POJO property, Map key và ObjectNode property
+## 2. Distinguishing POJO Properties, Map Keys, and ObjectNode Properties
 
-Ba nguồn dữ liệu này có thể cùng xuất hiện trong một JSON object nhưng Jackson xử lý chúng bằng các cơ chế khác nhau.
+These three data sources can appear together in a single JSON object, yet Jackson handles them with different mechanisms.
 
-| Nguồn Java | Cơ chế điều khiển thứ tự thường dùng |
+| Java Source | Common Ordering Mechanism |
 |---|---|
-| Class hoặc record | @JsonPropertyOrder hoặc MapperFeature.SORT_PROPERTIES_ALPHABETICALLY |
-| Map | SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS hoặc Map implementation có thứ tự |
-| ObjectNode | Thứ tự field được thêm vào; ở các phiên bản hỗ trợ có thể dùng JsonNodeFeature.WRITE_PROPERTIES_SORTED |
-| Array/List | Thứ tự phần tử của collection; không phải thứ tự khóa object |
+| Class or record | @JsonPropertyOrder or MapperFeature.SORT_PROPERTIES_ALPHABETICALLY |
+| Map | SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS or an ordered Map implementation |
+| ObjectNode | Insertion order of fields added; on supported versions, JsonNodeFeature.WRITE_PROPERTIES_SORTED can be used |
+| Array/List | Collection element order; not object key order |
 
-Ví dụ một DTO có cả property cố định và Map động:
+Example DTO containing both fixed properties and a dynamic Map:
 
 ~~~java
 public record UserResponse(
@@ -64,13 +64,13 @@ public record UserResponse(
 ) {}
 ~~~
 
-Thứ tự id, displayName là thứ tự property của record. Thứ tự các entry bên trong attributes là thứ tự Map. Sắp xếp POJO property không tự động sắp xếp Map lồng bên trong, và ngược lại.
+The order of id and displayName is the record's property order. The order of entries inside attributes is the Map's order. Sorting POJO properties does not automatically sort a nested Map, and vice versa.
 
-Tương tự, nếu attributes được lưu dưới dạng ObjectNode, cần xem quy tắc của tree model. Không nên bật một feature cho Map rồi mặc định rằng nó cũng sắp xếp mọi ObjectNode.
+Similarly, if attributes is stored as an ObjectNode, check tree model rules. Do not enable a Map feature and assume it also sorts every ObjectNode.
 
-## 3. Chỉ định thứ tự POJO bằng @JsonPropertyOrder
+## 3. Specifying POJO Order with @JsonPropertyOrder
 
-@JsonPropertyOrder cho phép định nghĩa thứ tự property trên một class cụ thể.
+@JsonPropertyOrder lets you define property order on a specific class.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
@@ -89,16 +89,16 @@ public record UserResponse(
 ) {}
 ~~~
 
-Khi serialize, các property được liệt kê sẽ xuất hiện theo thứ tự đã chỉ định. Tên trong annotation là tên property Jackson nhìn thấy sau quá trình introspection và áp dụng tên JSON tương ứng.
+When serialized, the listed properties appear in the specified order. The names in the annotation are the property names Jackson sees after introspection and applying the corresponding JSON names.
 
-Annotation này phù hợp khi:
+This annotation is suitable when:
 
-- Một response type có thứ tự trình bày được quy định rõ.
-- Các field nhận diện hoặc field quan trọng nên xuất hiện trước.
-- Muốn thứ tự của một DTO không phụ thuộc vào thứ tự khai báo getter hoặc quy tắc khám phá property.
-- Muốn tránh thay đổi thứ tự output khi refactor nội bộ class.
+- A response type has a well-defined presentation order.
+- Identifying or key fields should appear first.
+- You want a DTO's order to be independent of getter declaration order or property discovery rules.
+- You want to avoid output order changes during internal class refactoring.
 
-Nếu class có property bổ sung không được liệt kê trong danh sách, Jackson vẫn cần quyết định vị trí của chúng. Có thể kết hợp thuộc tính alphabetic:
+If the class has additional properties not listed, Jackson still has to decide their placement. You can combine the alphabetic attribute:
 
 ~~~java
 @JsonPropertyOrder(
@@ -113,7 +113,7 @@ public record UserResponse(
 ) {}
 ~~~
 
-Trong ví dụ này, id và displayName được đưa lên trước theo thứ tự đã nêu; các property còn lại có thể được sắp xếp alphabetically. Nếu muốn tất cả property theo alphabet, có thể dùng:
+In this example, id and displayName are placed first in the specified order; remaining properties can be sorted alphabetically. To sort all properties alphabetically, you can use:
 
 ~~~java
 @JsonPropertyOrder(alphabetic = true)
@@ -125,11 +125,11 @@ public record UserResponse(
 ) {}
 ~~~
 
-@JsonPropertyOrder là cấu hình theo kiểu. Nó không thay đổi thứ tự của mọi DTO khác và không điều khiển thứ tự key của một Map nằm trong DTO.
+@JsonPropertyOrder is a per-type configuration. It does not change the order of other DTOs and does not control the key order of a Map inside the DTO.
 
-## 4. Sắp xếp property của POJO trên toàn mapper
+## 4. Sorting POJO Properties Across the Entire Mapper
 
-Nếu ứng dụng muốn mọi bean property được sắp xếp theo tên, có thể bật MapperFeature.SORT_PROPERTIES_ALPHABETICALLY.
+If the application wants all bean properties sorted by name, enable MapperFeature.SORT_PROPERTIES_ALPHABETICALLY.
 
 ~~~java
 import com.fasterxml.jackson.databind.MapperFeature;
@@ -140,23 +140,23 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Đây là cấu hình ở cấp mapper. Nó hữu ích khi muốn thứ tự nhất quán cho nhiều DTO mà không cần lặp annotation trên từng class.
+This is a mapper-level configuration. It is useful when you want consistent ordering across many DTOs without repeating annotations on every class.
 
-Cần lưu ý:
+Keep in mind:
 
-- Feature này điều khiển thứ tự property của POJO/bean.
-- Nó không thay thế ORDER_MAP_ENTRIES_BY_KEYS cho Map.
-- Nó không làm array được sắp xếp.
-- Một @JsonPropertyOrder cụ thể vẫn có thể quy định thứ tự riêng cho class.
-- Việc sắp xếp property không thay đổi tên field hoặc giá trị được serialize.
+- This feature controls POJO/bean property order.
+- It does not replace ORDER_MAP_ENTRIES_BY_KEYS for Maps.
+- It does not sort arrays.
+- A specific @JsonPropertyOrder can still specify custom order for a class.
+- Property sorting does not change field names or serialized values.
 
-Không nên bật sắp xếp toàn cục chỉ để giải quyết một response type nếu phần lớn API cần thứ tự trình bày riêng. Với một vài DTO công khai, @JsonPropertyOrder thường thể hiện ý định rõ hơn. Với chính sách đồng nhất trên toàn ứng dụng, MapperFeature có thể phù hợp hơn.
+Do not enable global sorting just to solve one response type if most APIs need custom presentation order. For a few public DTOs, @JsonPropertyOrder usually expresses intent more clearly. For an application-wide uniform policy, MapperFeature may be more suitable.
 
-Cấu hình mapper nên được hoàn tất trước khi mapper được sử dụng đồng thời. Sau khi ứng dụng bắt đầu serialize, không nên thay đổi feature tùy tiện trong từng request.
+Mapper configuration should be completed before the mapper is used concurrently. Once the application starts serializing, do not toggle features arbitrarily per request.
 
-## 5. Sắp xếp khóa của Map bằng ORDER_MAP_ENTRIES_BY_KEYS
+## 5. Sorting Map Keys with ORDER_MAP_ENTRIES_BY_KEYS
 
-Map thường được dùng cho dữ liệu động:
+Maps are often used for dynamic data:
 
 ~~~java
 Map<String, Object> attributes = new HashMap<>();
@@ -165,9 +165,9 @@ attributes.put("language", "vi");
 attributes.put("theme", "dark");
 ~~~
 
-HashMap không cam kết thứ tự iteration ổn định. Nếu serialize trực tiếp, thứ tự key không nên được xem là hợp đồng ổn định.
+HashMap does not guarantee a stable iteration order. If serialized directly, key order should not be treated as a stable contract.
 
-Jackson có SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS để sắp xếp entry của Map theo khóa khi serialize:
+Jackson has SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS to sort Map entries by key during serialization:
 
 ~~~java
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -180,7 +180,7 @@ ObjectMapper mapper = JsonMapper.builder()
 String json = mapper.writeValueAsString(attributes);
 ~~~
 
-Với Map có khóa String, các entry được ghi theo thứ tự khóa tự nhiên. Ví dụ kết quả sẽ có các key theo thứ tự alphabet:
+For a Map with String keys, entries are written in natural key order. For example, the result will have keys in alphabetical order:
 
 ~~~json
 {
@@ -190,7 +190,7 @@ Với Map có khóa String, các entry được ghi theo thứ tự khóa tự n
 }
 ~~~
 
-Nếu chỉ cần áp dụng cho một lần ghi, có thể tạo ObjectWriter riêng:
+If you only need to apply it for a single write, create a dedicated ObjectWriter:
 
 ~~~java
 ObjectWriter sortedMapWriter = mapper.writer()
@@ -199,15 +199,15 @@ ObjectWriter sortedMapWriter = mapper.writer()
 String json = sortedMapWriter.writeValueAsString(attributes);
 ~~~
 
-Writer này mang cấu hình serialize riêng; mapper và các writer khác không bị đổi cấu hình.
+This writer carries its own serialization settings; the mapper and other writers are not modified.
 
-Feature sắp xếp Map áp dụng cho các Map được serialize trong cấu trúc, kể cả Map lồng nhau. Nó không có nghĩa mọi object JSON trong output đều được sắp xếp theo key.
+The Map sorting feature applies to Maps serialized within the structure, including nested Maps. It does not mean every JSON object in the output is sorted by key.
 
-## 6. LinkedHashMap và TreeMap có vai trò gì?
+## 6. What Role Do LinkedHashMap and TreeMap Play?
 
-Có thể chọn Map implementation dựa trên quy tắc thứ tự mong muốn.
+You can choose a Map implementation based on the desired ordering rule.
 
-### LinkedHashMap: giữ thứ tự chèn
+### LinkedHashMap: Preserves Insertion Order
 
 ~~~java
 Map<String, Object> attributes = new LinkedHashMap<>();
@@ -216,13 +216,13 @@ attributes.put("language", "vi");
 attributes.put("theme", "dark");
 ~~~
 
-LinkedHashMap giữ thứ tự chèn. Khi serialize, thứ tự entry thường theo trình tự đã thêm vào.
+LinkedHashMap preserves insertion order. When serialized, entry order usually follows the sequence in which entries were added.
 
-Dùng LinkedHashMap khi thứ tự được xác định bởi logic tạo dữ liệu, chẳng hạn một file cấu hình hoặc báo cáo có thứ tự trình bày mong muốn.
+Use LinkedHashMap when the order is determined by data-building logic, such as a configuration file or report with an intended presentation order.
 
-Lưu ý: LinkedHashMap chỉ ổn định nếu thứ tự chèn đầu vào cũng ổn định. Nếu dữ liệu được nạp từ một HashMap khác, việc chuyển sang LinkedHashMap không thể khôi phục một thứ tự có ý nghĩa đã không được xác định trước.
+Note: LinkedHashMap is only stable if input insertion order is also stable. If data is loaded from another HashMap, converting to LinkedHashMap cannot recover a meaningful order that was never defined.
 
-### TreeMap: giữ thứ tự theo comparator
+### TreeMap: Keeps Order by Comparator
 
 ~~~java
 Map<String, Object> attributes = new TreeMap<>();
@@ -231,32 +231,32 @@ attributes.put("language", "vi");
 attributes.put("theme", "dark");
 ~~~
 
-TreeMap sắp xếp key theo natural ordering hoặc Comparator được cung cấp. Vì vậy, thứ tự iteration được xác định bởi quy tắc đó.
+TreeMap sorts keys by natural ordering or a provided Comparator. Thus, iteration order is determined by that rule.
 
-Có thể dùng comparator riêng:
+You can use a custom comparator:
 
 ~~~java
 Map<String, Object> attributes =
     new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 ~~~
 
-Tuy nhiên, comparator không phân biệt chữ hoa/thường có thể xem hai key khác nhau theo equals() là tương đương về thứ tự. TreeMap có thể không lưu được cả hai key đó như hai entry riêng biệt. Chỉ dùng comparator như vậy khi quy tắc nghiệp vụ cho phép.
+However, a case-insensitive comparator can treat two keys that differ under equals() as equivalent in order. TreeMap might not store both keys as separate entries. Only use such a comparator when business rules allow it.
 
-### Chọn implementation hay bật Jackson feature?
+### Choosing an Implementation or Enabling a Jackson Feature?
 
-| Cách làm | Phù hợp khi |
+| Approach | Appropriate When |
 |---|---|
-| LinkedHashMap | Thứ tự chèn là thứ tự mong muốn. |
-| TreeMap | Muốn Map luôn được lưu và duyệt theo một comparator. |
-| ORDER_MAP_ENTRIES_BY_KEYS | Muốn giữ Map hiện tại nhưng yêu cầu Jackson sắp xếp khi serialize. |
+| LinkedHashMap | Insertion order is the desired order. |
+| TreeMap | You want the Map to always be stored and traversed by a comparator. |
+| ORDER_MAP_ENTRIES_BY_KEYS | You want to keep the existing Map but ask Jackson to sort during serialization. |
 
-Nếu chỉ cần thứ tự khi xuất JSON, ORDER_MAP_ENTRIES_BY_KEYS giúp tránh thay đổi cấu trúc Map nội bộ. Nếu toàn bộ logic ứng dụng cần duyệt Map theo thứ tự khóa, TreeMap có thể hợp lý hơn.
+If ordering is only needed when outputting JSON, ORDER_MAP_ENTRIES_BY_KEYS avoids changing internal Map structures. If application logic throughout needs to iterate the Map in key order, TreeMap may make more sense.
 
-## 7. Những trường hợp Map cần chú ý
+## 7. Map Cases Requiring Attention
 
-JSON object có tên thuộc tính dạng string. Trong Java, Map có thể dùng khóa không phải String, và Jackson có thể cần key serializer để chuyển chúng thành tên JSON.
+JSON objects have string property names. In Java, a Map can use non-String keys, and Jackson may need a key serializer to convert them into JSON names.
 
-Ví dụ:
+Example:
 
 ~~~java
 Map<Integer, String> codes = new HashMap<>();
@@ -264,20 +264,20 @@ codes.put(20, "twenty");
 codes.put(3, "three");
 ~~~
 
-Khi serialize, các key số được chuyển thành tên field JSON dạng chuỗi. Thứ tự sắp xếp Map dựa trên khóa Java và cơ chế so sánh của Jackson; không nên giả định thứ tự đó luôn giống thứ tự từ điển của chuỗi sau khi key serializer chuyển đổi.
+When serialized, numeric keys are converted into string JSON field names. Map sorting order relies on Java keys and Jackson's comparison mechanism; do not assume that order always matches the lexicographical order of strings after key serializer conversion.
 
-Với Map dùng key tùy chỉnh:
+For Maps using custom keys:
 
-- Xác định rõ cách key được serialize thành tên JSON.
-- Xác định comparator có thể so sánh mọi key hay không.
-- Kiểm tra khả năng hai key khác nhau trong Java trở thành cùng tên JSON.
-- Viết test trên JSON thực tế, không chỉ test thứ tự iteration của Map.
+- Clearly define how keys are serialized into JSON names.
+- Determine whether the comparator can compare all keys.
+- Check the possibility of two distinct Java keys becoming the same JSON name.
+- Write tests against actual JSON, not just Map iteration order.
 
-Đối với hợp đồng JSON ổn định, Map<String, T> thường dễ dự đoán hơn Map có key là object hoặc kiểu tùy chỉnh.
+For stable JSON contracts, Map<String, T> is usually more predictable than a Map with object or custom keys.
 
-## 8. Điều khiển thứ tự field của ObjectNode
+## 8. Controlling ObjectNode Field Order
 
-ObjectNode là một object trong tree model. Khi tạo node và thêm field theo một trình tự xác định, cách sử dụng thông thường giữ thứ tự field được thêm vào:
+ObjectNode is an object in the tree model. When creating a node and adding fields in a specific sequence, typical usage preserves the order in which fields are added:
 
 ~~~java
 ObjectNode user = mapper.createObjectNode();
@@ -287,9 +287,9 @@ user.put("displayName", "Linh");
 user.put("active", true);
 ~~~
 
-Output sẽ giữ thứ tự thêm field theo cấu trúc ObjectNode mặc định. Nếu cần một thứ tự trình bày cụ thể, hãy thêm field theo thứ tự đó ngay từ lúc tạo cây.
+The output preserves field insertion order under default ObjectNode structure. If a specific presentation order is needed, add fields in that order when constructing the tree.
 
-Khi copy hoặc biến đổi ObjectNode, hãy chú ý các thao tác có thể giữ lại thứ tự hiện tại hoặc thêm field mới vào cuối. Nếu cần xây dựng một output có thứ tự khác, tạo ObjectNode mới và chép các field theo trình tự mong muốn:
+When copying or transforming an ObjectNode, note that operations may preserve existing order or append new fields at the end. If you need to build output with a different order, create a new ObjectNode and copy fields in the desired sequence:
 
 ~~~java
 ObjectNode ordered = mapper.createObjectNode();
@@ -299,7 +299,7 @@ ordered.set("displayName", source.get("displayName"));
 ordered.set("active", source.get("active"));
 ~~~
 
-Nếu một field có thể bị thiếu, hãy kiểm tra trước khi set để tránh đưa Java null vào API node:
+If a field might be missing, check before setting to avoid passing Java null into the node API:
 
 ~~~java
 ObjectNode ordered = mapper.createObjectNode();
@@ -313,7 +313,7 @@ for (String name : List.of("id", "displayName", "active")) {
 }
 ~~~
 
-Trong các phiên bản Jackson Databind có hỗ trợ JsonNodeFeature.WRITE_PROPERTIES_SORTED, có thể bật feature này để yêu cầu ObjectNode được ghi theo thứ tự tên property:
+In Jackson Databind versions supporting JsonNodeFeature.WRITE_PROPERTIES_SORTED, you can enable this feature to write ObjectNodes sorted by property name:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -321,13 +321,13 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Feature này thuộc nhóm cấu hình tree node và có từ các phiên bản Jackson mới; hãy kiểm tra API của đúng phiên bản dự án trước khi dùng. Nó dành cho ObjectNode, không thay thế cấu hình sắp xếp POJO property hoặc Map key.
+This feature belongs to tree node configuration and exists in newer Jackson versions; check the API of your exact project version before using it. It is for ObjectNode, and does not replace sorting configurations for POJO properties or Map keys.
 
-Nếu phiên bản dự án chưa có feature này, tạo ObjectNode theo thứ tự cần xuất hoặc chuyển subtree thành một Map có thứ tự trước khi serialize.
+If your project version does not yet have this feature, build the ObjectNode in the required output order or convert the subtree into an ordered Map before serializing.
 
-## 9. Sắp xếp POJO và Map trong cùng một mapper
+## 9. Sorting POJOs and Maps in the Same Mapper
 
-Một API có thể chứa cả DTO và Map. Có thể bật cả hai feature:
+An API can contain both DTOs and Maps. Both features can be enabled:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -336,7 +336,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 public record AuditResponse(
@@ -356,15 +356,15 @@ AuditResponse response =
 String json = mapper.writeValueAsString(response);
 ~~~
 
-Mapper sắp xếp property của AuditResponse theo tên và sắp xếp các entry của metadata theo key. Hai chính sách hoạt động độc lập nhưng có thể cùng được áp dụng trong một lần serialize.
+The mapper sorts properties of AuditResponse by name and sorts entries of metadata by key. The two policies operate independently but can be applied together in one serialization pass.
 
-Nếu một DTO cần thứ tự riêng, có thể dùng @JsonPropertyOrder trên DTO đó. Nếu một Map cần giữ thứ tự chèn thay vì sort alphabet, hãy cân nhắc không bật ORDER_MAP_ENTRIES_BY_KEYS toàn cục hoặc dùng writer riêng cho đường xuất cần sort.
+If a DTO needs custom order, use @JsonPropertyOrder on that DTO. If a Map needs to preserve insertion order instead of alphabetical sorting, consider not enabling ORDER_MAP_ENTRIES_BY_KEYS globally or using a separate writer for the path that needs sorting.
 
-## 10. Thứ tự array là một vấn đề khác
+## 10. Array Order Is a Different Matter
 
-Không được nhầm thứ tự key của object với thứ tự phần tử của array.
+Do not confuse object key order with array element order.
 
-JSON array là một dãy có thứ tự. Hai array sau không tương đương:
+A JSON array is an ordered sequence. The following two arrays are not equivalent:
 
 ~~~json
 ["created", "updated", "deleted"]
@@ -374,11 +374,11 @@ JSON array là một dãy có thứ tự. Hai array sau không tương đương:
 ["deleted", "updated", "created"]
 ~~~
 
-Nếu array đại diện cho lịch sử sự kiện, thứ tự thời gian có ý nghĩa. Nếu array đại diện cho một tập nhãn mà thứ tự không quan trọng, ứng dụng có thể chọn sort trước khi serialize, nhưng đó là quy tắc nghiệp vụ của dữ liệu.
+If an array represents event history, chronological order carries meaning. If an array represents a set of labels where order does not matter, the application may choose to sort before serializing, but that is a business rule of the data.
 
-Jackson không tự sắp xếp List hoặc ArrayNode chỉ vì bật ORDER_MAP_ENTRIES_BY_KEYS hay SORT_PROPERTIES_ALPHABETICALLY.
+Jackson does not automatically sort Lists or ArrayNodes just because ORDER_MAP_ENTRIES_BY_KEYS or SORT_PROPERTIES_ALPHABETICALLY is enabled.
 
-Ví dụ, muốn sắp xếp danh sách mã trước khi ghi:
+For example, to sort a list of codes before writing:
 
 ~~~java
 List<String> sortedTags = tags.stream()
@@ -386,13 +386,13 @@ List<String> sortedTags = tags.stream()
     .toList();
 ~~~
 
-Chỉ làm vậy nếu hợp đồng cho phép thay đổi thứ tự. Với danh sách có ý nghĩa vị trí, hãy giữ nguyên thứ tự nguồn.
+Only do this if the contract allows changing order. For lists with positional meaning, preserve the source order.
 
-## 11. Thứ tự ổn định không đồng nghĩa JSON canonical
+## 11. Stable Ordering Does Not Mean Canonical JSON
 
-Đây là điểm đặc biệt quan trọng khi output dùng cho chữ ký số, hash, checksum hoặc định danh nội dung.
+This is especially important when output is used for digital signatures, hashes, checksums, or content identifiers.
 
-Bật các feature sau:
+Enabling these features:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -401,39 +401,39 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-có thể làm một số phần output ổn định hơn. Nhưng điều đó không tự tạo ra canonical JSON theo một chuẩn thống nhất.
+can make parts of the output more stable. However, that does not automatically produce canonical JSON according to a standardized specification.
 
-Byte output còn có thể khác do:
+Output bytes can still differ due to:
 
-- Cách biểu diễn số, đặc biệt BigDecimal, exponent và số 0 ở cuối.
-- Cách escape ký tự trong string.
-- Encoding và quy tắc Unicode.
-- Null inclusion và property filter.
-- Định dạng ngày giờ, timezone và locale.
-- Custom serializer hoặc key serializer.
-- Pretty printing và khoảng trắng.
-- Thứ tự các phần tử array.
-- ObjectNode được tạo từ nguồn có thứ tự khác nhau.
-- Phiên bản Jackson hoặc cấu hình thay đổi.
+- Number representation, especially BigDecimal, exponents, and trailing zeros.
+- Character escaping rules in strings.
+- Encoding and Unicode rules.
+- Null inclusion and property filters.
+- Date/time formatting, timezone, and locale.
+- Custom serializers or key serializers.
+- Pretty printing and whitespace.
+- Array element order.
+- ObjectNodes built from sources with different insertion orders.
+- Jackson version or configuration changes.
 
-Nếu dùng JSON làm đầu vào cho chữ ký số hoặc hash, hai hệ thống phải tạo ra chính xác cùng byte sequence. Chỉ sort key chưa đủ.
+If JSON is used as input for a digital signature or hash, both systems must produce the exact same byte sequence. Key sorting alone is not enough.
 
-Có thể dùng một chuẩn canonicalization như JSON Canonicalization Scheme (JCS, RFC 8785). Chuẩn này quy định cách chuẩn hóa property name, number serialization và các chi tiết biểu diễn khác để các bên tạo cùng canonical bytes từ cùng dữ liệu JSON phù hợp.
+You can use a canonicalization standard such as JSON Canonicalization Scheme (JCS, RFC 8785). This standard specifies how to normalize property names, number serialization, and other representation details so that parties generate the same canonical bytes from the same compliant JSON data.
 
-Jackson là thư viện parse và serialize JSON; các feature sắp xếp thông thường không đồng nghĩa với việc Jackson tự thực hiện toàn bộ RFC 8785. Nếu chữ ký hoặc hash phụ thuộc canonical JSON, hãy dùng thư viện canonicalization tương thích với chuẩn đã chọn và kiểm tra bằng test vector của chuẩn đó.
+Jackson is a JSON parsing and serialization library; standard sorting features do not mean Jackson implements full RFC 8785 automatically. If signatures or hashes depend on canonical JSON, use a canonicalization library compliant with the chosen standard and verify against that standard's test vectors.
 
-Không nên tự viết một hàm sort key rồi gọi output là canonical. Các khác biệt về số, escape, Unicode và dữ liệu không hợp lệ có thể làm chữ ký giữa các hệ thống không khớp.
+Do not write your own key-sorting function and call the output canonical. Differences in numbers, escaping, Unicode, and invalid data can cause signatures between systems to mismatch.
 
-## 12. Pretty printing không quyết định thứ tự property
+## 12. Pretty Printing Does Not Determine Property Order
 
-Pretty printing chỉ thêm khoảng trắng và xuống dòng để JSON dễ đọc:
+Pretty printing only adds whitespace and newlines to make JSON readable:
 
 ~~~java
 ObjectWriter prettyWriter = mapper.writerWithDefaultPrettyPrinter();
 String json = prettyWriter.writeValueAsString(response);
 ~~~
 
-Nó không tự sắp xếp field. Nếu cần vừa sort vừa pretty, cấu hình thứ tự trên mapper hoặc writer trước, sau đó dùng pretty printer:
+It does not sort fields automatically. If you need both sorting and pretty printing, configure ordering on the mapper or writer first, then apply the pretty printer:
 
 ~~~java
 ObjectWriter readableWriter = mapper.writer()
@@ -441,15 +441,15 @@ ObjectWriter readableWriter = mapper.writer()
     .with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
 ~~~
 
-Đối với POJO, thứ tự alphabet toàn cục hoặc @JsonPropertyOrder vẫn cần được cấu hình riêng. Với ObjectNode, cần dùng thứ tự chèn hoặc feature dành cho JsonNode nếu phiên bản hỗ trợ.
+For POJOs, global alphabetical order or @JsonPropertyOrder still needs separate configuration. For ObjectNode, use insertion order or the JsonNode feature if supported by the version.
 
-Pretty output và compact output thường biểu diễn cùng cấu trúc JSON nhưng byte sequence khác nhau. Vì vậy, không nên ký hoặc hash chuỗi pretty output nếu hệ thống bên kia canonicalize theo một quy tắc khác.
+Pretty output and compact output usually represent the same JSON structure but have different byte sequences. Therefore, do not sign or hash pretty output if the other system canonicalizes under a different rule.
 
-## 13. Kiểm tra output ổn định bằng test
+## 13. Verifying Stable Output with Tests
 
-Một test nên xác nhận thứ tự thực tế trong chuỗi JSON, không chỉ kiểm tra hai cây JSON có cùng dữ liệu. Khi so sánh tree, thứ tự field của object thường không phải trọng tâm; khi kiểm tra chính sách output, cần kiểm tra chuỗi hoặc vị trí field.
+A test should verify the actual order in the JSON string, not only check that two JSON trees contain the same data. When comparing trees, object field order is usually not the focus; when testing an output policy, check the string or field positions.
 
-Ví dụ kiểm tra POJO và Map:
+Example testing POJOs and Maps:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -491,49 +491,48 @@ class JsonPropertyOrderingTest {
 }
 ~~~
 
-Ví dụ trên giả định các import Map và HashMap đã được thêm. Nó kiểm tra thứ tự property của bean và thứ tự key bên trong Map riêng biệt.
+The example above assumes Map and HashMap imports are added. It verifies bean property order and key order inside the Map separately.
 
-Nếu dùng @JsonPropertyOrder, hãy tạo test cho đúng class đó để tránh refactor làm thay đổi thứ tự output. Nếu dùng ObjectNode, hãy test thứ tự field trong JSON string hoặc feature tree-node tương ứng.
+If using @JsonPropertyOrder, write a test for that specific class to prevent refactoring from changing output order. If using ObjectNode, test field order in the JSON string or the corresponding tree-node feature.
 
-Không nên dùng snapshot test quá nhạy với khoảng trắng nếu mục tiêu chỉ là thứ tự key. Có thể parse output và kiểm tra thứ tự field bằng parser hoặc so sánh các vị trí chuỗi; đồng thời giữ một test riêng cho cấu trúc dữ liệu.
+Do not use snapshot tests overly sensitive to whitespace if the only goal is key ordering. You can parse the output and check field order via a parser or compare string positions, while keeping a separate test for data structure.
 
-## 14. Các lỗi cấu hình thường gặp
+## 14. Common Configuration Mistakes
 
-| Nhầm lẫn | Hệ quả | Cách hiểu đúng |
+| Misconception | Consequence | Correct Understanding |
 |---|---|---|
-| Bật SORT_PROPERTIES_ALPHABETICALLY rồi mong Map cũng sort | Map vẫn theo thứ tự của Map/serializer. | Bật ORDER_MAP_ENTRIES_BY_KEYS hoặc dùng Map có thứ tự. |
-| Bật ORDER_MAP_ENTRIES_BY_KEYS rồi mong POJO đổi thứ tự | Property bean không bị điều khiển bởi feature Map. | Dùng @JsonPropertyOrder hoặc MapperFeature. |
-| Cho rằng HashMap có thứ tự ổn định | Output có thể thay đổi theo cách tạo và runtime. | Dùng LinkedHashMap, TreeMap hoặc sort khi serialize. |
-| Cho rằng ObjectNode tự alphabet | Thứ tự có thể theo thứ tự field được thêm vào. | Tạo node theo thứ tự xác định hoặc dùng JsonNodeFeature nếu có. |
-| Sort mọi List để output đẹp | Có thể làm thay đổi ý nghĩa thứ tự nghiệp vụ. | Chỉ sort array khi hợp đồng coi nó là tập không thứ tự. |
-| Dùng sort key để ký JSON | Byte output vẫn có thể khác vì number, escaping, Unicode hoặc whitespace. | Dùng chuẩn canonicalization như JCS. |
-| Thay đổi mapper sau khi ứng dụng đã chạy | Các request có thể quan sát cấu hình không nhất quán. | Cấu hình trước khi dùng và tạo writer riêng cho nhu cầu cục bộ. |
+| Enabling SORT_PROPERTIES_ALPHABETICALLY and expecting Maps to sort too | Maps still follow Map/serializer order. | Enable ORDER_MAP_ENTRIES_BY_KEYS or use an ordered Map. |
+| Enabling ORDER_MAP_ENTRIES_BY_KEYS and expecting POJOs to reorder | Bean properties are not controlled by the Map feature. | Use @JsonPropertyOrder or MapperFeature. |
+| Assuming HashMap has a stable order | Output can change depending on construction and runtime. | Use LinkedHashMap, TreeMap, or sort on serialization. |
+| Assuming ObjectNode sorts alphabetically automatically | Order may follow field insertion order. | Build nodes in a deterministic order or use JsonNodeFeature if available. |
+| Sorting every List for prettier output | May alter business ordering semantics. | Only sort arrays when the contract treats them as unordered sets. |
+| Using key sorting to sign JSON | Byte output can still differ due to numbers, escaping, Unicode, or whitespace. | Use a canonicalization standard like JCS. |
+| Mutating the mapper after the application is running | Requests may observe inconsistent configurations. | Configure before use and create separate writers for local needs. |
 
-## 15. Quy trình chọn chính sách thứ tự
+## 15. Process for Choosing an Ordering Policy
 
-Khi thiết kế response hoặc file export, hãy xác định:
+When designing a response or export file, determine:
 
-1. Những field POJO nào cần thứ tự trình bày cố định?
-2. Map có cần sort key hay giữ thứ tự chèn?
-3. ObjectNode được tạo từ dữ liệu động có cần thứ tự cố định?
-4. Array có mang ý nghĩa thứ tự không?
-5. Output chỉ cần dễ đọc/dễ diff hay phải tạo byte sequence canonical?
-6. Chính sách có áp dụng toàn ứng dụng hay chỉ một DTO/endpoint?
-7. Có test chứng minh thứ tự thực tế của output không?
+1. Which POJO fields require a fixed presentation order?
+2. Do Maps need key sorting or insertion order preserved?
+3. Do ObjectNodes built from dynamic data need a fixed order?
+4. Do arrays carry positional ordering meaning?
+5. Does the output only need readability/clean diffs, or must it produce canonical byte sequences?
+6. Does the policy apply application-wide or only to a single DTO/endpoint?
+7. Are there tests proving the actual output order?
 
-Một lựa chọn thực tế:
+A practical set of choices:
 
-- Dùng @JsonPropertyOrder khi một DTO công khai có thứ tự field riêng.
-- Dùng MapperFeature.SORT_PROPERTIES_ALPHABETICALLY khi muốn chính sách alphabet cho POJO trên mapper.
-- Dùng SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS khi Map cần sort theo key lúc serialize.
-- Dùng LinkedHashMap khi thứ tự chèn đã được xác định và cần được giữ.
-- Dùng TreeMap khi toàn bộ logic cần Map luôn theo comparator.
-- Tạo ObjectNode theo thứ tự mong muốn hoặc dùng JsonNodeFeature phù hợp với phiên bản.
-- Dùng canonicalization chuẩn khi byte sequence là một phần của chữ ký hoặc hash.
+- Use @JsonPropertyOrder when a public DTO has a specific field order.
+- Use MapperFeature.SORT_PROPERTIES_ALPHABETICALLY when you want an alphabetical POJO policy on the mapper.
+- Use SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS when Maps need sorting by key on serialization.
+- Use LinkedHashMap when insertion order is already determined and must be preserved.
+- Use TreeMap when all logic needs the Map ordered by a comparator.
+- Build ObjectNode in the desired order or use JsonNodeFeature appropriate for your version.
+- Use standard canonicalization when the byte sequence is part of a signature or hash.
 
-## Kết luận
+## Conclusion
 
-Jackson có nhiều cơ chế để kiểm soát thứ tự đầu ra, nhưng mỗi cơ chế áp dụng cho một loại dữ liệu. @JsonPropertyOrder và MapperFeature.SORT_PROPERTIES_ALPHABETICALLY điều khiển property của POJO; SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS điều khiển key của Map; ObjectNode thường theo thứ tự field được thêm hoặc feature tree-node tương ứng nếu phiên bản hỗ trợ.
+Jackson has multiple mechanisms to control output order, each applying to a specific data category. @JsonPropertyOrder and MapperFeature.SORT_PROPERTIES_ALPHABETICALLY control POJO properties; SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS controls Map keys; ObjectNode typically follows field insertion order or the corresponding tree-node feature if supported by the version.
 
-Hãy chọn chính sách theo mục đích: thứ tự dễ đọc, output ổn định cho diff/test hay canonical bytes cho chữ ký/hash. Sắp xếp field và key giúp giảm khác biệt không cần thiết, nhưng không thay thế chuẩn canonical JSON. Kiểm tra riêng POJO, Map, ObjectNode và array để bảo đảm mỗi loại dữ liệu giữ đúng thứ tự mà hợp đồng yêu cầu.
-
+Choose policies based on the goal: readable ordering, stable output for diffs/tests, or canonical bytes for signatures/hashes. Sorting fields and keys reduces unnecessary differences, but does not replace canonical JSON standards. Test POJOs, Maps, ObjectNodes, and arrays separately to ensure each data type preserves the exact order required by the contract.

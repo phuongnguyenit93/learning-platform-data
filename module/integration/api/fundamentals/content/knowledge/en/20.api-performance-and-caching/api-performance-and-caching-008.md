@@ -1,47 +1,47 @@
-# ETag, Last-Modified và request có điều kiện khi đọc dữ liệu
+# ETag, Last-Modified, and Conditional Requests When Reading Data
 
-Giả sử một ứng dụng đối tác đồng bộ danh mục sản phẩm bằng cách gọi `GET /v1/products` mỗi phút. Phần lớn thời gian danh mục không đổi, nhưng API vẫn gửi lại hàng trăm kilobyte JSON. Client tiếp tục tải, parse và ghi đè dữ liệu giống hệt lần trước. Nếu có hàng nghìn client, những lần đọc không cần thiết này làm tăng băng thông, độ trễ, CPU và tải lên hệ thống.
+Suppose a partner app syncs a product catalog by calling `GET /v1/products` every minute. Most of the time the catalog hasn't changed, yet the API keeps sending hundreds of kilobytes of JSON. The client repeatedly downloads, parses, and overwrites identical data. Across thousands of clients, these redundant reads drive up bandwidth, latency, CPU, and backend load.
 
-**HTTP conditional request** cho phép client hỏi: **“Biểu diễn tài nguyên tôi đang giữ có còn hợp lệ không?”**. Server có thể gắn một dấu kiểm tra phiên bản, thường là **`ETag`** hoặc **`Last-Modified`**, vào phản hồi `200 OK`. Khi cần kiểm tra lại, client gửi **`If-None-Match`** hoặc **`If-Modified-Since`**. Nếu selected representation chưa thay đổi theo điều kiện được áp dụng, server trả **`304 Not Modified`**, không gửi lại body; client/cache tái sử dụng biểu diễn đã lưu.
+An **HTTP conditional request** lets a client ask: **"Is the resource representation I already hold still valid?"** The server can attach a version validator—typically **`ETag`** or **`Last-Modified`**—to a `200 OK` response. When rechecking, the client sends **`If-None-Match`** or **`If-Modified-Since`**. If the selected representation has not changed under the applied condition, the server returns **`304 Not Modified`** without resending the body; the client/cache reuses its stored representation.
 
-Bài thuộc chương **Hiệu năng, bộ nhớ đệm và sử dụng tài nguyên** của module **INTEGRATION_API_FUNDAMENTALS**. Trong mục tiêu xây nền tảng thiết kế API như hợp đồng giao tiếp giữa các hệ thống, bài học kết nối request-response, HTTP, lỗi, khả năng tương thích, quyền truy cập và các cân nhắc bảo mật, độ tin cậy, hiệu năng.
+This lesson belongs to the **Performance, Caching, and Resource Utilization** chapter of **INTEGRATION_API_FUNDAMENTALS**. Building on the goal of designing APIs as communication contracts between systems, it connects request-response, HTTP, errors, compatibility, authorization, and security, reliability, and performance considerations.
 
-Sau bài học, người học có thể giải thích vòng đời conditional GET/HEAD; phân biệt ETag mạnh/yếu; hiểu ưu tiên giữa `If-None-Match` và `If-Modified-Since`; chọn cache policy an toàn; tạo validator không gây 304 sai; và kiểm thử các trường hợp CDN, phân trang, biến thể representation và dữ liệu riêng tư.
+After this lesson, learners can explain the conditional GET/HEAD lifecycle; distinguish strong and weak ETags; apply precedence between `If-None-Match` and `If-Modified-Since`; choose safe cache policies; construct validators without false `304`s; and test CDNs, pagination, representation variants, and private data.
 
-## 1. Lợi ích thực sự: giảm truyền tải, không phải phép màu giảm mọi chi phí
+## 1. Real Benefit: Saves Transfer Bytes, Not a Magic Bullet for All Costs
 
-Một API trả body 400 KiB cho 2.000 request mỗi phút. Nếu giả định chưa nén và bỏ qua overhead, lượng body là:
+An API serves a 400 KiB body to 2,000 requests per minute. Ignoring compression and overhead, body traffic is:
 
 \[
-400\ \mathrm{KiB}\times 2{,}000=800{,}000\ \mathrm{KiB/phút}.
+400\ \mathrm{KiB}\times 2,000=800,000\ \mathrm{KiB/minute}.
 \]
 
-Nếu 90% lần kiểm tra lại có thể dùng bản cũ, số byte body phải gửi giảm mạnh. Tuy nhiên, **server vẫn nhận các request revalidation** và cần quyết định xem biểu diễn hiện tại có khớp validator hay không.
+If 90% of rechecks can reuse cached copies, wire body bytes drop sharply. However, **the server still receives revalidation requests** and must decide whether the current representation matches the validator.
 
-| Loại chi phí | GET luôn trả 200 | Conditional GET trả 304 |
+| Cost Category | GET Always Returning `200` | Conditional GET Returning `304` |
 |---|---|---|
-| Body truyền qua mạng | Toàn bộ biểu diễn | Không truyền body |
-| Client parse JSON mới | Thường có | Dùng lại body đã có |
-| Header, TLS, mạng | Có | Vẫn có |
-| Authentication/authorization | Vẫn cần | **Vẫn cần** |
-| Truy vấn DB và serialization | Tùy thiết kế | Có thể giảm **nếu validator được xác định rẻ** |
-| Request origin khi cache còn fresh | Có thể không có tùy cache | Không cần revalidate khi cache được phép dùng bản fresh |
+| Body bytes over network | Full representation | Zero body bytes |
+| Client parses fresh JSON | Usually yes | Reuses existing body |
+| Headers, TLS, network round trip | Yes | Still yes |
+| Authentication/authorization | Still needed | **Still needed** |
+| DB query & serialization | Depends on design | Can drop **if validator is cheap to verify** |
+| Origin calls while cache fresh | Possibly none depending on cache | No revalidation needed while cache allowed fresh |
 
-Điều quan trọng là **304 tiết kiệm body, nhưng không tự giảm số request đến origin**. Nếu muốn giảm cả request, cần kết hợp freshness từ `Cache-Control` và các cache trung gian đúng chính sách.
+Critically, **`304` saves body bytes yet does not automatically cut request counts hitting origin**. To reduce requests as well, combine freshness via `Cache-Control` with properly configured intermediate caches.
 
-## 2. Resource, representation và validator không đồng nghĩa
+## 2. Resource, Representation, and Validator Are Not Synonyms
 
-Một resource có URI như `/v1/products/sku_101`. Nhưng những người gọi khác nhau có thể nhận nhiều *selected representations*:
+A resource has a URI such as `/v1/products/sku_101`. Yet different callers can receive different *selected representations*:
 
-- JSON tiếng Việt và JSON tiếng Anh theo `Accept-Language`.
-- Biểu diễn nén gzip và không nén theo `Accept-Encoding`.
-- Response có tập field khác nhau theo quyền/role.
-- Endpoint danh sách khác nhau theo filter, sort, page và limit.
-- Response theo trạng thái nguồn dữ liệu ở thời điểm đọc.
+- Vietnamese JSON vs. English JSON by `Accept-Language`.
+- Gzip-compressed vs. uncompressed representation by `Accept-Encoding`.
+- Responses with different field sets by role/permissions.
+- List endpoints varying by filter, sort, page, and limit.
+- Responses reflecting data state at read time.
 
-**Validator là dấu nhận diện một selected representation**, không nhất thiết là version của một hàng DB hoặc của toàn bộ resource bất kể cách biểu diễn.
+**A validator identifies a selected representation**, not necessarily the version of a single DB row or of the entire resource regardless of formatting.
 
-Ví dụ:
+Example:
 
 ```text
 GET /v1/products/sku_101
@@ -53,23 +53,23 @@ Accept-Language: en
 → {"id":"sku_101","name":"Jacket"}
 ```
 
-Cả hai cùng resource nhưng khác representation. Khi tạo ETag/cache key, phải xét các chiều chọn biểu diễn.
+Both target the same resource yet produce different representations. When generating ETags and cache keys, account for every representation-selection axis.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Resource | URI định danh đối tượng gì? | `/v1/products/sku_101` |
-| Selected representation | Server chọn dữ liệu/định dạng nào cho request này? | JSON tiếng Việt |
-| Validator | Biểu diễn đang giữ còn phù hợp không? | `ETag: "sku-101-vi-v7"` |
-| Freshness lifetime | Cache được dùng bản đã lưu không cần hỏi lại trong bao lâu? | `Cache-Control: max-age=60` |
-| Revalidation | Khi cần hỏi origin, client xác nhận ra sao? | `If-None-Match: "sku-101-vi-v7"` |
+| Resource | What object does the URI identify? | `/v1/products/sku_101` |
+| Selected representation | Which data/format did the server pick for this request? | Vietnamese JSON |
+| Validator | Is the held representation still current? | `ETag: "sku-101-vi-v7"` |
+| Freshness lifetime | How long may caches reuse stored copies without asking? | `Cache-Control: max-age=60` |
+| Revalidation | When asking origin, how does the client validate? | `If-None-Match: "sku-101-vi-v7"` |
 
-Một validator đúng chưa có nghĩa cache được phép chia sẻ cho mọi người; đó là quyết định khác của **cache policy và quyền truy cập**.
+A valid validator does not automatically make a response shareable across users; that depends separately on **cache policy and access permissions**.
 
-## 3. Chu trình hoàn chỉnh: 200 → 304 → 200
+## 3. Complete Lifecycle: `200` → `304` → `200`
 
-Hãy xét một API danh mục **công khai** trả JSON tiếng Việt.
+Consider a **public** catalog API returning Vietnamese JSON.
 
-### 3.1. Lượt đầu tiên: GET bình thường
+### 3.1. First Call: Normal GET
 
 ```http
 GET /v1/products?category=apparel HTTP/1.1
@@ -78,7 +78,7 @@ Accept: application/json
 Accept-Language: vi
 ```
 
-Server gửi:
+Server responds:
 
 ```http
 HTTP/1.1 200 OK
@@ -97,11 +97,11 @@ Last-Modified: Thu, 26 Nov 2026 08:10:00 GMT
 }
 ```
 
-Client/cache lưu body cùng metadata cần thiết: URI có query, các yếu tố chọn biến thể, ETag, Last-Modified, Cache-Control và thời điểm cache response. Header `Vary: Accept-Language` chỉ rõ ngôn ngữ request ảnh hưởng tới selected representation.
+The client/cache stores the body and metadata: URI with query, variant selectors, `ETag`, `Last-Modified`, `Cache-Control`, and response timestamp. `Vary: Accept-Language` signals that request language affects the selected representation.
 
-### 3.2. Bản cũ hết freshness: gửi If-None-Match
+### 3.2. Stored Entry Expires: Sending `If-None-Match`
 
-Sau 60 giây, một cache thường cần revalidate trước khi dùng lại bản stale, trừ khi chính sách khác cho phép. Request:
+After 60 seconds, a cache generally must revalidate before reusing stale data unless policy says otherwise. Request:
 
 ```http
 GET /v1/products?category=apparel HTTP/1.1
@@ -111,7 +111,7 @@ Accept-Language: vi
 If-None-Match: "catalog-vi-v42"
 ```
 
-Nếu ETag hiện tại vẫn khớp, server trả:
+If the current ETag still matches, the server returns:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -122,11 +122,11 @@ Cache-Control: public, max-age=60
 Vary: Accept-Language
 ```
 
-**304 không chứa response body**. Client/cache dùng lại body đã lưu từ lần `200` trước đó, đồng thời cập nhật metadata cache theo quy tắc HTTP. Không được diễn giải 304 như JSON rỗng, danh sách sản phẩm trống hoặc thao tác thất bại.
+**`304` carries no response body**. The client/cache reuses the body saved from the earlier `200` while updating cache metadata per HTTP rules. Never treat `304` as empty JSON, an empty product list, or an error.
 
-### 3.3. Danh mục thay đổi: trả 200 mới
+### 3.3. Catalog Changes: Returning a New `200`
 
-Giá sản phẩm thay đổi và ETag trở thành `"catalog-vi-v43"`. Client vẫn gửi tag cũ sẽ nhận:
+A price updates and the ETag becomes `"catalog-vi-v43"`. A client sending the old tag receives:
 
 ```http
 HTTP/1.1 200 OK
@@ -145,7 +145,7 @@ Last-Modified: Fri, 27 Nov 2026 10:02:30 GMT
 }
 ```
 
-Khi nhận 200, client thay body và validator cũ bằng dữ liệu mới. Đó là logic cơ bản của conditional GET.
+On `200`, the client replaces its cached body and validator with the new ones. That is the core flow of conditional GET.
 
 ```mermaid
 sequenceDiagram
@@ -153,88 +153,88 @@ sequenceDiagram
   participant A as Origin API
   C->>A: GET /products
   A-->>C: 200 + JSON + ETag v42
-  Note over C: Lưu body + metadata
+  Note over C: Store body + metadata
   C->>A: GET + If-None-Match v42
-  A-->>C: 304, không body
-  Note over C: Tái dùng JSON đã lưu
-  Note over A: Dữ liệu thay đổi thành v43
+  A-->>C: 304, no body
+  Note over C: Reuse stored JSON
+  Note over A: Data updates to v43
   C->>A: GET + If-None-Match v42
-  A-->>C: 200 + JSON mới + ETag v43
+  A-->>C: 200 + new JSON + ETag v43
 ```
 
-## 4. ETag: cú pháp, strong và weak validator
+## 4. `ETag`: Syntax, Strong Validators, and Weak Validators
 
-**ETag** (*entity tag*) là giá trị opaque có cú pháp theo HTTP. Ví dụ:
+An **ETag** (*entity tag*) is an opaque value formatted per HTTP syntax. Example:
 
 ```http
 ETag: "product-rev-17"
 ```
 
-Dạng yếu:
+Weak form:
 
 ```http
 ETag: W/"product-rev-17"
 ```
 
-Dấu nháy kép là một phần cú pháp entity-tag. Tiền tố `W/` chỉ **weak validator**. Server có thể chọn chuỗi giá trị bên trong; client không được mặc định đó là timestamp, hash, version số hay dữ liệu có ý nghĩa nghiệp vụ.
+Double quotes are part of entity-tag syntax. The `W/` prefix marks a **weak validator**. Servers choose the inner string; clients must not assume it encodes a timestamp, hash, numeric version, or business data.
 
 ### 4.1. Strong ETag
 
-Strong ETag đáp ứng mức so sánh chặt cho representation data. Khi cùng strong ETag, hai representation phải tương đương ở mức cần thiết cho strong comparison, không chỉ “cùng ý nghĩa tổng quát”.
+A strong ETag satisfies strict equivalence for representation data. Sharing the same strong ETag requires two representations to match at the level needed for strong comparison—not merely "roughly the same meaning."
 
-Ví dụ:
+Example:
 
 ```http
 ETag: "sha256-6ab41..."
 ```
 
-Một strong tag có thể là hash bytes của representation hoặc revision nội bộ **nếu cách sinh revision bảo đảm không tái sử dụng cùng strong tag cho representation data khác nhau**.
+A strong tag can be a byte hash of the representation or an internal revision **provided revision generation never reuses the same strong tag across different representation bytes**.
 
-Nếu nội dung đã đổi mà strong ETag không đổi, server có thể trả **304 sai**. Đây là vấn đề tính đúng đắn chứ không chỉ cache miss. Nếu strong ETag đổi dù bytes không đổi, cache có thể tải lại body không cần thiết nhưng ít nhất không dùng nhầm body mới/cũ do validator không hợp lệ.
+If content changes without updating its strong ETag, the server can emit a **false `304`**—a correctness bug, not just a cache miss. Changing a strong ETag when bytes haven't changed causes extra downloads, yet at least never tricks clients into reusing mismatched bodies.
 
 ### 4.2. Weak ETag
 
-Weak ETag chấp nhận một quan hệ tương đương yếu hơn. Hai phiên bản JSON có thể khác khoảng trắng hoặc thứ tự field nhưng được server coi là tương đương ngữ nghĩa cho mục đích revalidation.
+A weak ETag permits a looser equivalence relation. Two JSON outputs differing in whitespace or field ordering might be deemed semantically equivalent for revalidation.
 
 ```http
 ETag: W/"summary-rev-18"
 ```
 
-Weak ETag hữu ích khi API không muốn hoặc không thể bảo đảm byte-identical representation nhưng vẫn muốn xác nhận dữ liệu không thay đổi theo mức cần thiết.
+Weak ETags help when an API cannot or chooses not to guarantee byte-identical output yet wants to confirm data hasn't changed meaningfully.
 
-**Weak không có nghĩa kém an toàn hay không được dùng với conditional GET.** `If-None-Match` dùng **weak comparison** và có thể nhận weak ETag. Tuy nhiên, strong comparison trong `If-Match` yêu cầu **cả hai tag mạnh**.
+**Weak does not mean unsafe or unusable for conditional GETs.** `If-None-Match` uses **weak comparison** and matches weak ETags. However, strong comparison in `If-Match` requires **both tags to be strong**.
 
-### 4.3. So sánh weak và strong
+### 4.3. Comparing Weak and Strong
 
-| ETag client | ETag hiện tại | Weak comparison | Strong comparison |
+| Client ETag | Current ETag | Weak Comparison | Strong Comparison |
 |---|---|---|---|
-| `"v7"` | `"v7"` | Khớp | Khớp |
-| `W/"v7"` | `"v7"` | Khớp | Không |
-| `"v7"` | `W/"v7"` | Khớp | Không |
-| `W/"v7"` | `W/"v7"` | Khớp | Không |
-| `"v7"` | `"v8"` | Không | Không |
+| `"v7"` | `"v7"` | Match | Match |
+| `W/"v7"` | `"v7"` | Match | No |
+| `"v7"` | `W/"v7"` | Match | No |
+| `W/"v7"` | `W/"v7"` | Match | No |
+| `"v7"` | `"v8"` | No | No |
 
-Vì vậy:
+Therefore:
 
-- `If-None-Match: W/"v7"` có thể khớp selected representation với strong ETag `"v7"`.
-- `If-Match: W/"v7"` không thỏa strong comparison với strong ETag `"v7"`.
-- Không nên tự xóa tiền tố `W/` trước khi thực hiện mọi phép kiểm tra; loại điều kiện quyết định cách so sánh.
+- `If-None-Match: W/"v7"` matches a selected representation having strong ETag `"v7"`.
+- `If-Match: W/"v7"` fails strong comparison against strong ETag `"v7"`.
+- Never strip `W/` before running comparisons; the header type dictates which comparison applies.
 
-## 5. If-None-Match: request có điều kiện theo ETag
+## 5. `If-None-Match`: Conditional Requests by ETag
 
-Một request có thể gửi một tag:
+A request may send one tag:
 
 ```http
 If-None-Match: "v7"
 ```
 
-Hoặc danh sách:
+Or a list:
 
 ```http
 If-None-Match: "v6", W/"v7", "other-version"
 ```
 
-Với `GET` hoặc `HEAD`, khi một tag được so sánh yếu và **khớp** selected representation hiện tại, server thường trả **304** nếu request khác điều kiện lẽ ra thành công. Nếu không có tag nào khớp, server trả representation hiện hành, thường là **200**.
+On `GET` or `HEAD`, when any tag matches the current selected representation under weak comparison, the server typically returns **`304`** if the request would otherwise succeed. If none match, it returns the current representation, typically **`200`**.
 
 ### 5.1. Wildcard
 
@@ -242,34 +242,34 @@ Với `GET` hoặc `HEAD`, khi một tag được so sánh yếu và **khớp** 
 If-None-Match: *
 ```
 
-Ký tự `*` kiểm tra **có representation hiện tại** của resource đích hay không, không phải tìm một ETag có giá trị dấu sao. Trên GET/HEAD với representation tồn tại, điều kiện không thỏa nên có thể dẫn đến 304.
+The `*` checks **whether any current representation exists** for the target resource—not for a literal asterisk ETag. On `GET`/`HEAD` when a representation exists, the condition evaluates to **`304`**.
 
-Trên phương thức có ý định ghi, ví dụ tạo tài nguyên **chỉ nếu chưa tồn tại**, `If-None-Match: *` giúp tránh ghi đè; nếu đã tồn tại, điều kiện không thỏa thường dẫn tới **412 Precondition Failed**. Không áp quy tắc “If-None-Match trùng = 304” cho mọi method.
+On write methods—e.g., creating a resource **only if it doesn't exist yet**—`If-None-Match: *` prevents overwrites; if it already exists, the failed precondition yields **`412 Precondition Failed`**. Never apply "matching `If-None-Match` = `304`" blindly across non-read methods.
 
-### 5.2. Đừng tự viết parser ETag bằng so chuỗi đơn giản
+### 5.2. Never Write a Naive String-Equality ETag Parser
 
-Ví dụ sau không đầy đủ:
+This is insufficient for real HTTP:
 
 ```javascript
-// Không đủ cho HTTP thực tế.
+// Insufficient for real HTTP.
 if (request.headers["if-none-match"] === currentEtag) {
   return response304();
 }
 ```
 
-Nó không xử lý danh sách nhiều tag, weak comparison, wildcard, nhiều điều kiện HTTP hoặc header không hợp lệ.
+It fails on multi-tag lists, weak comparison, wildcards, multiple HTTP preconditions, and malformed headers.
 
-Nên dùng parser HTTP/conditional request đã được kiểm thử. Nếu framework không có sẵn, cần tuân RFC và có bộ test bao phủ danh sách tag, weak/strong, ký tự opaque, wildcard và precedence.
+Use a well-tested HTTP conditional-request evaluator. If building one yourself, follow the RFC and test tag lists, weak/strong matching, opaque quoting, wildcards, and precedence.
 
-## 6. Last-Modified và If-Modified-Since
+## 6. `Last-Modified` and `If-Modified-Since`
 
-**Last-Modified** là một validator dựa trên thời điểm server xác định selected representation được sửa gần nhất:
+**`Last-Modified`** is a validator recording when the server last modified the selected representation:
 
 ```http
 Last-Modified: Thu, 26 Nov 2026 08:10:00 GMT
 ```
 
-Một client có thể hỏi:
+A client can ask:
 
 ```http
 GET /v1/products/sku_1 HTTP/1.1
@@ -277,7 +277,7 @@ Host: api.example.test
 If-Modified-Since: Thu, 26 Nov 2026 08:10:00 GMT
 ```
 
-Nếu selected representation chưa được sửa **sau** thời điểm này theo validator đáng tin, server có thể trả:
+If the selected representation has not changed **after** that timestamp per a reliable validator, the server can respond:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -286,36 +286,36 @@ Last-Modified: Thu, 26 Nov 2026 08:10:00 GMT
 Cache-Control: public, max-age=60
 ```
 
-Nếu biểu diễn đã thay đổi sau thời điểm gửi, hoặc không thể xác định điều kiện một cách đáng tin, server thường trả 200 với body mới khi request được phép.
+If changed afterward, or if reliability cannot be confirmed, return `200` with the new body when authorized.
 
-### 6.1. HTTP-date và độ phân giải
+### 6.1. HTTP-Date and Resolution Limits
 
-Last-Modified dùng **HTTP-date**, thường biểu diễn tới **giây**. Đó là một giới hạn quan trọng:
+`Last-Modified` uses **HTTP-date**, typically at **one-second** precision. That creates an important constraint:
 
 ```text
-10:00:00.120  Price đổi từ 100 thành 120
-10:00:00.840  Price đổi từ 120 thành 150
+10:00:00.120  Price changes from 100 to 120
+10:00:00.840  Price changes from 120 to 150
 
-Cả hai có thể được biểu diễn ở HTTP-date: 10:00:00 GMT.
+Both map to HTTP-date: 10:00:00 GMT.
 ```
 
-Nếu chỉ dùng mốc này mà không có bảo đảm thích hợp, server có thể không phân biệt hai lần cập nhật trong cùng một giây và trả 304 sai. ETag theo revision đủ tin cậy phù hợp hơn với dữ liệu thay đổi nhanh.
+Without stronger guarantees, the server cannot tell two same-second edits apart and can emit a false `304`. Reliable revision-based ETags handle rapid mutations far better.
 
-Các lưu ý:
+Additional notes:
 
-- Nguồn timestamp phải đại diện cho selected representation, không phải chỉ cho một bảng.
-- Định dạng theo HTTP-date và GMT, không đưa ISO 8601 tùy ý vào header.
-- Đồng hồ giữa nhiều server có thể lệch; tránh dùng thời gian local của từng instance như một revision.
-- Nếu không có mốc sửa đáng tin, **không bắt buộc** công bố Last-Modified.
-- Thay đổi quyền truy cập hoặc dữ liệu join từ dịch vụ khác có thể làm representation thay đổi dù `updatedAt` của resource chính giữ nguyên.
+- The timestamp source must cover the whole selected representation, not just one base table.
+- Format as standard GMT HTTP-date, not arbitrary ISO 8601 strings.
+- Multi-server clocks can skew; avoid local server clock timestamps as revisions.
+- If no reliable modification timestamp exists, **you do not have to emit `Last-Modified`**.
+- Permission changes or joined service data can alter the representation even if the primary row's `updatedAt` did not move.
 
-### 6.2. Last-Modified khác freshness
+### 6.2. `Last-Modified` Differs from Freshness
 
-`Last-Modified` nói về **thời điểm sửa**, không phải **thời điểm cache hết hạn**. Một tài nguyên sửa từ tháng trước vẫn có thể trả `Cache-Control: no-cache` để buộc revalidation trước mỗi lần dùng. Tài nguyên vừa sửa vẫn có thể có `max-age=60` nếu nghiệp vụ cho phép cache dùng bản fresh trong 60 giây.
+`Last-Modified` reports **when content last changed**, not **when caches expire**. A resource untouched since last month can still emit `Cache-Control: no-cache` forcing revalidation on every read. A freshly updated resource can still emit `max-age=60` if business rules allow 60s caching.
 
-## 7. Ưu tiên If-None-Match so với If-Modified-Since
+## 7. Precedence of `If-None-Match` Over `If-Modified-Since`
 
-Client/cache có thể gửi cả hai:
+Clients/caches may send both:
 
 ```http
 GET /v1/products?category=apparel HTTP/1.1
@@ -324,51 +324,51 @@ If-None-Match: "catalog-vi-v42"
 If-Modified-Since: Thu, 26 Nov 2026 08:10:00 GMT
 ```
 
-**Quy tắc chuẩn:** Nếu `If-None-Match` xuất hiện, server phải **bỏ qua `If-Modified-Since`** khi đánh giá precondition này.
+**Standard rule:** When `If-None-Match` is present, the server **must ignore `If-Modified-Since`** when evaluating this precondition.
 
-Giả sử selected representation có:
+Suppose the selected representation has:
 
 ```text
-Current ETag         = "catalog-vi-v43"
-Current Last-Modified= Thu, 26 Nov 2026 08:10:00 GMT
+Current ETag          = "catalog-vi-v43"
+Current Last-Modified = Thu, 26 Nov 2026 08:10:00 GMT
 
-Client If-None-Match = "catalog-vi-v42"
+Client If-None-Match     = "catalog-vi-v42"
 Client If-Modified-Since = Thu, 26 Nov 2026 08:10:00 GMT
 ```
 
-ETag **khác**. Dù Last-Modified trùng, server không dùng mốc thời gian để kết luận “không thay đổi”; request GET thành công phải nhận 200 cùng representation mới. Quy tắc này giúp tránh một số trường hợp timestamp không đủ phân giải.
+The ETag **differs**. Even though `Last-Modified` matches, the server must not treat the timestamp as "unchanged"; a successful GET must return `200` with the new representation. This rule prevents sub-second timestamp collisions from causing stale `304`s.
 
-### 7.1. Bảng quyết định GET/HEAD
+### 7.1. GET/HEAD Decision Table
 
-| Request | Validator hiện tại | Kết quả thường phù hợp |
+| Request | Current Validator | Typical Appropriate Result |
 |---|---|---|
-| Không có precondition | — | `200`, GET có body |
-| `If-None-Match: "v7"` | `"v7"` | `304`, không body |
-| `If-None-Match: "v7"` | `"v8"` | `200`, body mới |
+| No precondition | — | `200`, GET carries body |
+| `If-None-Match: "v7"` | `"v7"` | `304`, no body |
+| `If-None-Match: "v7"` | `"v8"` | `200`, new body |
 | `If-None-Match: W/"v7"` | `"v7"` | `304`, weak match |
-| Danh sách nhiều tag | Một tag weak match | `304` |
-| `If-None-Match: *` | Representation tồn tại | `304` với GET/HEAD |
-| `If-Modified-Since: T`, không có If-None-Match | Chưa thay đổi sau T | `304` nếu đủ căn cứ |
-| `If-Modified-Since: T`, không có If-None-Match | Đã thay đổi sau T | `200` |
-| Có cả hai header | ETag khác, date trùng | `200`; bỏ qua date |
-| Có cả hai header | ETag khớp, date khác | `304`; bỏ qua date |
-| Header điều kiện không hợp lệ | Không thể đánh giá hợp lệ | Theo RFC/framework; không tạo 304 thiếu căn cứ |
+| List of multiple tags | One tag weak-matches | `304` |
+| `If-None-Match: *` | Representation exists | `304` on GET/HEAD |
+| `If-Modified-Since: T`, no `If-None-Match` | Unchanged after T | `304` if reliably verified |
+| `If-Modified-Since: T`, no `If-None-Match` | Changed after T | `200` |
+| Both headers present | Different ETag, matching date | `200`; date ignored |
+| Both headers present | Matching ETag, different date | `304`; date ignored |
+| Malformed conditional header | Cannot evaluate validly | Per RFC/framework; never emit ungrounded `304` |
 
-Bảng giả định resource tồn tại, caller được phép đọc, và request **nếu bỏ điều kiện** sẽ có response thành công. Nếu thiếu quyền hoặc không có tài nguyên, không được trả 304 để che lỗi `401`/`403`/`404`.
+This table assumes the resource exists, the caller is authorized, and an **unconditional** request would succeed. When unauthorized or missing, never return `304` to mask `401`/`403`/`404`.
 
-## 8. Status 304: không body, cập nhật cache metadata
+## 8. Status `304`: No Body, Updates Cache Metadata
 
-**`304 Not Modified`** là phản hồi của một conditional GET/HEAD cho phép client/cache dùng bản đã lưu. Nó **không** phải một JSON response mới, không phải HTTP error và không phải cách server báo “không có sản phẩm”.
+**`304 Not Modified`** answers a conditional GET/HEAD, telling the client/cache its stored copy remains valid. It is **not** a new JSON payload, not an HTTP error, and not a signal meaning "no products."
 
-Một số quy tắc thực tế:
+Practical rules:
 
-- Không gửi JSON body, kể cả `{}` hay `[]`.
-- Client phải có body cache thích hợp để tái sử dụng; nếu không có, cần lấy lại representation đầy đủ.
-- Cache cập nhật metadata trên response đã lưu theo quy tắc HTTP.
-- 304 khác `204 No Content`: 204 báo kết quả thành công không có content, 304 xác thực lại representation.
-- Conditional HEAD cũng có thể nhận 304, dù HEAD vốn đã không có body.
+- Never send a JSON body, not even `{}` or `[]`.
+- Clients must already hold a usable cached body; if missing, re-request unconditionally.
+- Caches update metadata on the stored response per HTTP rules.
+- `304` differs from `204 No Content`: `204` reports a bodyless successful action, whereas `304` revalidates a representation.
+- Conditional `HEAD` can also return `304`, though `HEAD` already omits bodies.
 
-Server tạo 304 cần gửi các header metadata có liên quan mà nó sẽ gửi ở 200, theo HTTP Semantics, ví dụ `Cache-Control`, `Content-Location`, `Date`, `ETag`, `Expires` và `Vary` khi áp dụng.
+Servers generating `304` should emit the relevant metadata headers they would include on `200` per HTTP Semantics—such as `Cache-Control`, `Content-Location`, `Date`, `ETag`, `Expires`, and `Vary` where applicable.
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -378,21 +378,21 @@ Cache-Control: public, max-age=60
 Vary: Accept-Language
 ```
 
-Không tự xem `Content-Length: 0` là bắt buộc cho 304. Quy định HTTP đối với `Content-Length` của 304 khác với response mang body thông thường; nên để framework/proxy tuân chuẩn xử lý.
+Do not blindly assume `Content-Length: 0` is required on `304`. HTTP rules around `Content-Length` on `304` differ from body-bearing responses; let compliant frameworks/proxies handle framing.
 
-### 8.1. Client không nên parse JSON trên 304
+### 8.1. Clients Must Not Parse JSON on `304`
 
-Một anti-pattern:
+Anti-pattern:
 
 ```javascript
-// Sai: 304 không có JSON body.
+// Wrong: 304 has no JSON body.
 const res = await http.get(url, {
   headers: { "If-None-Match": cachedEtag }
 });
 const data = await res.json();
 ```
 
-Một luồng xử lý minh họa:
+Illustrative handling flow:
 
 ```javascript
 async function loadCatalog(url, cacheEntry) {
@@ -409,7 +409,7 @@ async function loadCatalog(url, cacheEntry) {
       updateCacheMetadata(cacheEntry, response.headers);
       return cacheEntry.body;
     }
-    // Không có representation để dùng với 304.
+    // No representation available to reuse with 304.
     return getFullRepresentationWithoutConditions(url);
   }
 
@@ -423,64 +423,64 @@ async function loadCatalog(url, cacheEntry) {
 }
 ```
 
-Mã giả chưa bao gồm đầy đủ cache key theo `Vary`, nhận diện tài khoản, concurrency, freshness, response không lưu được và lỗi mạng. Một browser/HTTP library có cache tuân chuẩn có thể tự hợp nhất 304 với representation đã lưu; ứng dụng không cần tự quản lý nếu stack đã làm đúng.
+This pseudocode omits full `Vary`-aware cache keys, account scoping, concurrency, freshness, non-storable responses, and network errors. Browsers or compliant HTTP caching libraries handle merging `304` metadata with stored representations automatically when stacks work properly.
 
-## 9. Freshness, stale và revalidation
+## 9. Freshness, Stale, and Revalidation
 
-Có hai cơ chế khác nhau:
+Two distinct mechanisms:
 
-1. **Freshness:** Trong một khoảng phù hợp theo `Cache-Control`, cache có thể đáp ứng từ bản lưu mà **không hỏi origin**.
-2. **Revalidation:** Khi không còn fresh hoặc policy yêu cầu xác nhận, cache gửi request có điều kiện; origin trả 304 hoặc 200.
+1. **Freshness:** Within a permitted `Cache-Control` window, caches respond from storage **without contacting origin**.
+2. **Revalidation:** Once no longer fresh or when policy mandates validation, caches send conditional requests; origin responds `304` or `200`.
 
 ```mermaid
 flowchart TD
-  A["Client cần GET"] --> B{"Cache có bản được phép dùng?"}
-  B -->|Không| C["GET bình thường tới origin"]
+  A["Client needs GET"] --> B{"Cache holds permitted copy?"}
+  B -->|No| C["Normal GET to origin"]
   C --> D["200 + body + validator"]
-  B -->|Có| E{"Đang fresh theo chính sách?"}
-  E -->|Có| F["Dùng body cache, không gọi origin"]
-  E -->|Không| G["Conditional GET tới origin"]
+  B -->|Yes| E{"Fresh under policy?"}
+  E -->|Yes| F["Serve cached body, skip origin"]
+  E -->|No| G["Conditional GET to origin"]
   G --> H{"HTTP status?"}
-  H -->|304| I["Dùng body cũ, cập nhật metadata"]
-  H -->|200| J["Dùng body mới, thay cache entry"]
-  H -->|Lỗi| K["Xử lý lỗi hoặc stale policy cụ thể"]
+  H -->|304| I["Reuse old body, update metadata"]
+  H -->|200| J["Use new body, replace cache entry"]
+  H -->|Error| K["Handle error or specific stale policy"]
 ```
 
-### 9.1. Cache-Control thường dùng
+### 9.1. Common `Cache-Control` Directives
 
-| Chỉ thị | Ý nghĩa chính | Quan hệ với validator |
+| Directive | Primary Meaning | Relationship to Validators |
 |---|---|---|
-| `public` | Response có thể được shared cache lưu khi các điều kiện khác cho phép | Phù hợp tài nguyên thật sự công khai |
-| `private` | Response chỉ dành cho private cache, không cho shared cache dùng chung | Thích hợp một số dữ liệu cá nhân |
-| `max-age=60` | Freshness lifetime 60 giây | Hết fresh thường cần revalidation |
-| `no-cache` | Cache phải xác thực lại thành công trước khi tái sử dụng | Vẫn có thể lưu body và dùng ETag |
-| `no-store` | Cache không được lưu response theo quy định | Không còn body để revalidate theo cách cache thông thường |
-| `must-revalidate` | Ràng buộc việc dùng stale response | Không thay thế ETag |
-| `stale-while-revalidate` | Có thể phục vụ stale trong khoảng được phép và xác thực lại nền | Cần đánh giá sai số dữ liệu, hạ tầng và policy |
+| `public` | Shared caches may store when other conditions allow | Suits genuinely public resources |
+| `private` | Private caches only; shared caches must not share | Suits certain personal data |
+| `max-age=60` | 60-second freshness lifetime | Typically triggers revalidation once expired |
+| `no-cache` | Caches must revalidate successfully before reuse | Still allows storing body and using ETag |
+| `no-store` | Caches must not store the response | No stored body for standard cache revalidation |
+| `must-revalidate` | Constrains serving stale responses | Does not replace ETag |
+| `stale-while-revalidate` | May serve stale within allowed window while revalidating in background | Evaluate data staleness, infra support, and policy |
 
-**`no-cache` không nghĩa là “không được lưu”**. Một response có `Cache-Control: no-cache` cùng ETag có thể được lưu và kiểm tra lại trước khi tái sử dụng. Nếu dữ liệu rất nhạy cảm và chính sách yêu cầu không lưu, `no-store` phù hợp hơn.
+**`no-cache` does not mean "cannot be stored."** A `Cache-Control: no-cache` response with an ETag can be stored and revalidated before reuse. For sensitive data where storage is forbidden, use `no-store`.
 
-### 9.2. Tài nguyên có max-age vẫn có thể thay đổi ở origin
+### 9.2. Resources with `max-age` Can Still Mutate at Origin
 
-Nếu response `max-age=300` và origin thay đổi sau 10 giây, một cache đang giữ bản fresh **có thể tiếp tục phục vụ bản cũ** trong freshness lifetime theo chính sách. Đó là trade-off freshness/hiệu năng, không phải lỗi ETag. Nếu nghiệp vụ yêu cầu xác nhận mỗi lần, dùng policy phù hợp hơn như revalidation bắt buộc.
+With `max-age=300`, if origin changes at second 10, caches holding a fresh entry **can continue serving the old copy** for the remaining freshness lifetime. That is the freshness/performance trade-off, not an ETag bug. If business rules demand checking every read, mandate revalidation or avoid caching.
 
-## 10. Nguồn tạo ETag: hash hay revision?
+## 10. Generating ETags: Content Hash or Revision?
 
-Các cách sinh validator thường gặp:
+Common validator sources:
 
-| Cách tạo ETag | Ưu điểm | Rủi ro |
+| ETag Source | Pros | Risks |
 |---|---|---|
-| Hash của bytes serialized response | Gắn với dữ liệu được truyền thực tế | Vẫn phải tính/serialize body trước khi biết có thể 304 |
-| Version/revision của DB row | Rẻ, dễ đọc metadata | Có thể thiếu thay đổi ở bảng liên quan |
-| Revision của collection/materialized view | Có thể kiểm tra nhanh danh sách lớn | Phải tăng revision khi membership/sort thay đổi |
-| Hash được tính/lưu trước theo nội dung | Tiết kiệm tính lại mỗi GET | Quy trình cập nhật hash cần nguyên tử, đúng |
-| Last-Modified từ timestamp nguồn | Dễ triển khai nếu timestamp đã có | Độ phân giải và vấn đề đồng hồ |
+| Hash of serialized response bytes | Bound directly to actual transmitted bytes | Still must query/serialize body before knowing whether `304` applies |
+| DB row version/revision | Cheap, easy metadata read | May miss changes in joined tables |
+| Collection / materialized view revision | Fast checks on large lists | Must bump revision whenever membership or sort order shifts |
+| Precomputed content hash | Saves hashing on every GET | Hash update workflow must stay atomic and accurate |
+| `Last-Modified` from source timestamp | Easy if timestamps exist | Second-level granularity and clock skew |
 
-ETag không bắt buộc là hash. Nếu một version tăng mỗi khi dữ liệu hiển thị thay đổi và server bảo đảm strong equivalence, có thể dùng revision làm thành phần tag.
+ETags do not have to be hashes. If a version increments on every visible change and the server preserves strong equivalence, revisions make clean ETag components.
 
-### 10.1. Mọi trường hiển thị phải tham gia revision
+### 10.1. Every Displayed Field Must Participate in Revisioning
 
-Giả sử response:
+Suppose a response returns:
 
 ```json
 {
@@ -491,72 +491,72 @@ Giả sử response:
 }
 ```
 
-`name` và `priceMinor` đến từ product DB, nhưng `availability` đến từ inventory service. Nếu ETag chỉ dựa trên `products.version`, thay đổi tồn kho có thể không làm đổi tag mặc dù body khác.
+`name` and `priceMinor` come from the product DB, while `availability` comes from the inventory service. If the ETag uses only `products.version`, stock updates won't change the ETag even though the response body changed.
 
-Cách giải quyết:
+Solutions:
 
-1. Tách endpoint hoặc data freshness theo nghiệp vụ.
-2. Tạo revision tổng hợp từ các dependency nếu có thể nhất quán.
-3. Materialize representation/aggregate version rồi cache.
-4. Tính ETag từ body thực tế khi hiệu năng chấp nhận được.
-5. Không công bố validator thiếu độ tin cậy chỉ để có tỷ lệ 304 cao.
+1. Separate endpoints or freshness boundaries by business domain.
+2. Compute a composite revision across dependencies where consistency allows.
+3. Materialize representations/aggregate versions and cache them.
+4. Hash the built body when compute cost is acceptable.
+5. Never publish unreliable validators merely to inflate `304` rates.
 
-**Không trả 304 khi không biết chắc selected representation còn tương ứng với validator.**
+**Never return `304` unless certain the selected representation still matches the validator.**
 
-### 10.2. Collection, filter và phân trang
+### 10.2. Collections, Filters, and Pagination
 
-Với `GET /v1/products?category=apparel&sort=price&offset=50&limit=25`, body có thể đổi khi:
+For `GET /v1/products?category=apparel&sort=price&offset=50&limit=25`, the body changes when:
 
-- Một sản phẩm mới được thêm trước vị trí offset 50.
-- Một sản phẩm bị xóa hoặc đổi category.
-- Giá một item khiến thứ tự sort đổi.
-- Quyền xem item thay đổi.
-- Field response từ một service khác thay đổi.
+- A new product inserts before offset 50.
+- A product is deleted or switches categories.
+- A price update shifts sort order.
+- Item read permissions change.
+- A field joined from another service changes.
 
-Không thể chỉ dựa vào `MAX(updatedAt)` của 25 item hiện đang ở trang để khẳng định toàn bộ representation không thay đổi. Membership và vị trí của các item cũng quan trọng.
+You cannot rely solely on `MAX(updatedAt)` of the 25 items currently on the page to claim nothing changed. Membership and item positions matter too.
 
-Cần revision bao phủ **tập kết quả được chọn và thứ tự**, hoặc tính validator từ snapshot kết quả thực tế. Và nhớ rằng **ETag không biến quét offset nhiều trang thành một snapshot nhất quán**: mỗi request có thể quan sát dữ liệu ở thời điểm khác.
+You need a revision covering **the selected result set and ordering**, or compute validators from the actual result snapshot. Remember also that **ETags do not turn multi-page offset scans into an atomic snapshot**: separate page requests still observe different points in time.
 
-### 10.3. ETag ổn định qua nhiều instance
+### 10.3. Consistent ETags Across Load-Balanced Instances
 
-Một hệ thống load-balanced không nên sinh ETag từ random number mỗi request hoặc từ tên instance. Nếu API A trả `"A-v42"`, API B trả `"B-v42"` cho cùng representation, client sẽ nhận 200 dư thừa.
+Load-balanced instances must never generate random per-request ETags or embed instance names. If API A returns `"A-v42"` and API B returns `"B-v42"` for identical representations, clients suffer needless `200` reloads.
 
-Nguy hiểm hơn, nếu hai instance trả cùng strong ETag dù serialize body khác nhau, client có thể dùng cache sai. Cần thống nhất version, serialization/representation variation và cách sinh validator giữa các instance.
+Worse, if two instances emit the same strong ETag while serializing differing bodies, caches reuse wrong copies. Standardize versioning, variant normalization, and validator generation across instances.
 
-## 11. Race condition giữa lấy validator và tạo body
+## 11. Race Conditions Between Reading Validators and Building Bodies
 
-Một race tinh vi:
+A subtle race:
 
 ```text
-T0: Handler đọc revision = 42.
-T1: Transaction khác cập nhật product sang revision = 43.
-T2: Handler xây body từ dữ liệu mới của revision 43.
-T3: Handler trả body revision 43 cùng ETag "v42".
+T0: Handler reads revision = 42.
+T1: Concurrent transaction updates product to revision = 43.
+T2: Handler builds body from new revision 43 data.
+T3: Handler returns revision 43 body with ETag "v42".
 ```
 
-Client lưu representation mới với validator cũ, làm lần revalidation tiếp theo sai hoặc khó dự đoán. Để tránh:
+The client stores the new representation under the old validator, corrupting future revalidations. Prevent this by:
 
-- Dùng DB snapshot/transaction có tính nhất quán đủ cho cả metadata và body.
-- Tính tag từ đúng bytes sau serialization.
-- Dùng bản materialized immutable theo revision.
-- Nếu phát hiện version thay đổi giữa hai bước, đọc lại theo retry budget phù hợp.
-- Với aggregator nhiều service, định nghĩa rõ điểm nhất quán có thể bảo đảm.
+- Reading both metadata and body inside a single consistent DB snapshot/transaction.
+- Hashing the exact serialized bytes.
+- Serving immutable materialized snapshots per revision.
+- Re-reading within retry bounds if version drift is detected mid-assembly.
+- Defining explicit consistency points for multi-service aggregators.
 
-Cũng cần tránh race ngược: trả 304 dựa trên version cũ ngay trước khi một cập nhật commit. Câu hỏi là **selected representation được xem là hiện hành tại điểm đánh giá nào** và có hợp đồng nhất quán phù hợp hay không. Không thể đòi toàn bộ thế giới đứng yên sau khi server đã đưa ra response, nhưng phải tránh ghép body/validator từ các snapshot khác nhau.
+Also avoid the reverse race: returning `304` from stale metadata right after an update commits. Clarify **the exact evaluation instant for the selected representation** and ensure body and validator never mix snapshots.
 
-## 12. Vary, Content-Encoding và ngôn ngữ
+## 12. `Vary`, `Content-Encoding`, and Localization
 
-Cache cần phân biệt representation theo các header mà server dùng để lựa chọn.
+Caches must distinguish representations along every selection header used by the server.
 
 ```http
 Vary: Accept-Language, Accept-Encoding
 ```
 
-Nếu server trả JSON tiếng Việt hoặc tiếng Anh, cần tách các variant. Với content encoding, strong validator phải phù hợp representation data.
+If returning Vietnamese or English JSON, keep variants separate. For content coding, strong validators must match encoded representation data.
 
-### 12.1. Strong ETag và gzip
+### 12.1. Strong ETags and Gzip
 
-Hai response có cùng nội dung logic nhưng khác bytes do content coding:
+Two responses with identical logical content yet different wire bytes due to content coding:
 
 ```http
 HTTP/1.1 200 OK
@@ -566,7 +566,7 @@ Vary: Accept-Encoding
 ETag: "product-v15-gzip"
 ```
 
-Và:
+And:
 
 ```http
 HTTP/1.1 200 OK
@@ -575,17 +575,17 @@ Vary: Accept-Encoding
 ETag: "product-v15-identity"
 ```
 
-Suffix trong tag chỉ là ví dụ; không bắt buộc theo chuẩn. Điều cần đảm bảo là **strong tag không được gán giống nhau cho representation data khác nhau**. Weak tag có thể được dùng chung cho các biến thể tương đương ngữ nghĩa theo quy tắc weak validator.
+Tag suffixes are illustrative, not mandated by standards. What matters is **never assigning identical strong tags to differing representation bytes**. Weak tags may be shared across semantically equivalent variants per weak validator rules.
 
-### 12.2. Query, tenant và authorization
+### 12.2. Queries, Tenants, and Authorization
 
-Path/query là một phần của URI được cache phân biệt, nhưng **quyền caller** có thể phụ thuộc server-side principal chứ không hiện thành một header dễ thêm vào `Vary`.
+Paths/queries are part of URI keying, yet **caller permissions** depend on server-side principals rather than a clean `Vary` header.
 
-Ví dụ `GET /v1/me/profile` luôn là cùng URL nhưng trả dữ liệu khác theo account đang đăng nhập. Không thể chia sẻ cùng cache entry giữa hai người chỉ vì ETag giống nhau hoặc đều có `Authorization`. Cần policy `private`/`no-store`, hoặc tự xây cache theo identity/tenant/scope với invalidation đáng tin nếu thật sự cần.
+For example, `GET /v1/me/profile` shares one URI across users while returning completely different data per logged-in account. Never share cache entries across users merely because ETags match or `Authorization` is present. Use `private`/`no-store`, or build identity/tenant/scope-partitioned caches with reliable invalidation if truly justified.
 
-**`Vary: Authorization` không phải giải pháp phân quyền tự động.** Vary chỉ là cơ chế chọn cache response theo header; người dùng mất quyền vẫn cần bị chặn, và shared cache không được vô tình phục vụ dữ liệu riêng tư.
+**`Vary: Authorization` is not an automatic authorization solution.** `Vary` only selects cache variants by header; revoked users must still be blocked, and shared caches must never expose private data.
 
-## 13. Phân quyền phải được kiểm tra trước khi trả 304
+## 13. Authorization Must Run Before Returning `304`
 
 Request:
 
@@ -596,56 +596,56 @@ Authorization: Bearer <access-token>
 If-None-Match: "acc-204-v7"
 ```
 
-Nếu token sai, hết hạn hoặc người gọi không có quyền xem `acc_204`, server phải trả `401`/`403`/`404` theo chính sách, **không trả 304 chỉ vì tag khớp**.
+If the token is invalid, expired, or lacks read permission on `acc_204`, return `401`/`403`/`404` per policy—**never return `304` just because the tag matches**.
 
-Lý do:
+Reasons:
 
-1. 304 có thể làm lộ thông tin “bản ghi tồn tại và có cùng version”.
-2. Client có thể dùng lại body chứa dữ liệu không còn được phép đọc.
-3. Quyền ở cấp trường có thể thay đổi representation dù dữ liệu nghiệp vụ không thay đổi.
-4. Cache key theo tenant/role có thể bị sai nếu dựa vào header do client tự khai.
+1. `304` leaks "the record exists and still has this version."
+2. Clients could keep reusing cached bodies containing data they are no longer permitted to read.
+3. Field-level permissions can alter representations even while underlying business data stays untouched.
+4. Client-supplied headers used carelessly for tenant/role keying can be spoofed.
 
-### 13.1. Cache cho dữ liệu riêng tư
+### 13.1. Caching Private Data
 
-| Dữ liệu | Hướng thiết kế |
+| Data | Design Direction |
 |---|---|
-| Danh mục công khai | `public` và freshness/ETag hợp lý |
-| Profile riêng tư nhưng cho phép client lưu | `private, no-cache` hoặc chính sách tương đương nếu revalidate mỗi lần |
-| Giao dịch/tài chính nhạy cảm | `no-store` nếu chính sách không cho phép lưu cache |
-| Tài nguyên theo tenant và role | Kiểm tra scope ở mỗi request; tránh shared cache sai key |
-| Endpoint hỗ trợ có quyền tạm thời | Chú ý thu hồi quyền, cache invalidation và stale representation |
+| Public catalog | `public` with suitable freshness and ETag |
+| Private profile permitted in client cache | `private, no-cache` or equivalent if revalidating every read |
+| Sensitive financial/transactional data | `no-store` if policy disallows cache storage |
+| Tenant- and role-scoped resources | Enforce scope on every request; avoid miskeyed shared caches |
+| Endpoints with temporary grants | Handle revocation, invalidation, and stale representations carefully |
 
-`private` ngăn shared cache sử dụng theo ngữ nghĩa HTTP, nhưng không tự đảm bảo ứng dụng đã tách đúng session khi một thiết bị/browser thay tài khoản. Với dữ liệu nhạy cảm, cần đánh giá lifecycle và quyền riêng tư chứ không tối ưu chỉ theo tỷ lệ 304.
+`private` blocks shared caches per HTTP semantics yet does not isolate accounts on a shared browser/device when switching users. For sensitive data, evaluate full lifecycle and privacy rather than optimizing purely for `304` hits.
 
-## 14. Luồng server xử lý conditional GET
+## 14. Server Flow for Conditional GETs
 
-Một luồng cơ bản:
+A basic flow:
 
 ```mermaid
 flowchart TD
-  A["GET hoặc HEAD"] --> B["Authentication và authorization"]
-  B --> C{"Có quyền và resource tồn tại?"}
-  C -->|Không| X["401/403/404 theo policy"]
-  C -->|Có| D["Chọn representation/variant"]
-  D --> E["Lấy validator hiện hành đáng tin"]
-  E --> F{"Có If-None-Match?"}
-  F -->|Có| G{"Weak comparison khớp?"}
-  G -->|Có| H["304, không body, trả metadata"]
-  G -->|Không| I["200, representation mới"]
-  F -->|Không| J{"Có If-Modified-Since hợp lệ?"}
-  J -->|Có| K{"Chưa sửa sau thời điểm đó?"}
-  K -->|Có| H
-  K -->|Không| I
-  J -->|Không| I
+  A["GET or HEAD"] --> B["Authentication & authorization"]
+  B --> C{"Authorized & resource exists?"}
+  C -->|No| X["401/403/404 per policy"]
+  C -->|Yes| D["Select representation/variant"]
+  D --> E["Fetch reliable current validators"]
+  E --> F{"If-None-Match present?"}
+  F -->|Yes| G{"Weak comparison matches?"}
+  G -->|Yes| H["304, no body, return metadata"]
+  G -->|No| I["200, fresh representation"]
+  F -->|No| J{"Valid If-Modified-Since?"}
+  J -->|Yes| K{"Unmodified since timestamp?"}
+  K -->|Yes| H
+  K -->|No| I
+  J -->|No| I
 ```
 
-Đây là sơ đồ **rút gọn** cho GET/HEAD khi không có các precondition khác. HTTP còn có `If-Match`, `If-Unmodified-Since` và `If-Range` với thứ tự xử lý riêng. Không dùng sơ đồ rút gọn để thay thế toàn bộ conditional request evaluator trong framework.
+This diagram is **abbreviated** for GET/HEAD without other preconditions. HTTP also defines `If-Match`, `If-Unmodified-Since`, and `If-Range` with distinct evaluation orders. Never replace your framework's complete conditional-request evaluator with this simplified chart.
 
-### 14.1. Mã giả backend
+### 14.1. Backend Pseudocode
 
 ```javascript
 async function getProduct(request, principal) {
-  // Authentication được thực thi ở middleware.
+  // Authentication is enforced in upstream middleware.
   const product = await repository.findVisible({
     id: request.params.id,
     tenantId: principal.tenantId
@@ -656,7 +656,7 @@ async function getProduct(request, principal) {
   const selection = selectRepresentation(request, principal, product);
   const validators = await getValidatorsForSelection(selection);
 
-  // Helper phải parse đúng If-None-Match list, wildcard, weak comparison.
+  // Helper must parse If-None-Match lists, wildcards, and weak comparison.
   if (hasHeader(request, "If-None-Match")) {
     if (matchesIfNoneMatch(request, validators.etag)) {
       return notModifiedWithMetadata(selection, validators);
@@ -668,7 +668,7 @@ async function getProduct(request, principal) {
     return notModifiedWithMetadata(selection, validators);
   }
 
-  // Dựng body và validator phải nhất quán với cùng snapshot.
+  // Body construction and validator must come from the same snapshot.
   const body = await buildPermittedBody(selection, product);
 
   return json200(body, {
@@ -680,11 +680,11 @@ async function getProduct(request, principal) {
 }
 ```
 
-**Giới hạn:** Đây là pseudocode. Production code phải xử lý đầy đủ thứ tự preconditions, response header đúng chuẩn, HEAD, các status khác, concurrency và representation variants. `matchesIfNoneMatch` phải thực hiện weak comparison. Ngoài ra **phải đảm bảo validator và body thuộc cùng bản dữ liệu**; nếu dữ liệu đổi trong lúc xây body, cần snapshot/recheck hoặc tạo tag từ body thực tế.
+**Limitations:** This is pseudocode. Production code must enforce full precondition evaluation order, compliant response headers, `HEAD`, non-200 statuses, concurrency, and representation variants. `matchesIfNoneMatch` must perform weak comparison. Additionally, **body and validators must match the exact same data snapshot**; if data changes mid-build, recheck snapshots or derive the tag directly from the serialized body.
 
-### 14.2. Có thể giảm truy vấn DB không?
+### 14.2. Can DB Queries Be Reduced?
 
-Nếu DB có `representation_version` đáng tin, server có thể đọc metadata nhỏ:
+With a reliable `representation_version`, the server can query lightweight metadata first:
 
 ```sql
 SELECT representation_version, last_modified
@@ -693,13 +693,13 @@ WHERE product_id = :product_id
   AND locale = :locale;
 ```
 
-Nếu tag khớp và điều kiện cho phép, backend trả 304 mà không truy vấn toàn bộ body. Tuy nhiên query vẫn phải nằm trong phạm vi quyền và version phải cập nhật khi **mọi field hiển thị** thay đổi.
+On a match, return `304` without loading the full body. The query must still enforce permissions, and the version must bump whenever **any displayed field** changes.
 
-Hash trực tiếp toàn body đơn giản hơn về correctness cho nhiều tài nguyên nhỏ, nhưng có thể không giảm CPU/serialization. Tối ưu cần được đánh giá bằng metric thực tế.
+Hashing the full serialized body is simpler for correctness on small resources, though it still builds the body; measure empirically before optimizing.
 
-## 15. HEAD và request có điều kiện
+## 15. `HEAD` and Conditional Requests
 
-`HEAD` yêu cầu metadata giống GET cho resource tương ứng nhưng **không có response body**.
+`HEAD` requests the same metadata as `GET` for a resource **without a response body**.
 
 ```http
 HEAD /v1/reports/report_812 HTTP/1.1
@@ -715,23 +715,23 @@ Last-Modified: Thu, 26 Nov 2026 08:10:00 GMT
 Cache-Control: private, max-age=60
 ```
 
-Client có thể gửi `If-None-Match` trong HEAD. Nếu tag khớp, server có thể trả `304` theo HTTP conditional semantics. Vì HEAD vốn không có body, lợi ích chủ yếu là **xác nhận metadata và trạng thái biểu diễn**, không phải tiết kiệm body mà HEAD sẽ truyền.
+Clients can include `If-None-Match` on `HEAD` and receive `304` when matched per HTTP conditional semantics. Since `HEAD` already omits bodies, the value lies in **confirming metadata and representation status**, not saving a body transfer.
 
-HEAD vẫn phải kiểm tra authentication/authorization. Thậm chí ETag, timestamp và kích thước file có thể là metadata nhạy cảm.
+`HEAD` must still check authentication and authorization—ETags, timestamps, and file sizes can all be sensitive metadata.
 
-## 16. Phân biệt kiểm tra khi đọc với precondition khi ghi
+## 16. Distinguishing Read Checks from Write Preconditions
 
-Các header conditional thường bị nhầm:
+Conditional headers are frequently confused:
 
-| Header | Ngữ nghĩa sử dụng | Kết quả khi điều kiện không thỏa |
+| Header | Usage Semantics | Result When Unmet |
 |---|---|---|
-| `If-None-Match` trên GET/HEAD | Tránh tải lại representation không đổi | `304` |
-| `If-Modified-Since` trên GET/HEAD | Chỉ tải lại khi sửa sau mốc thời gian | `304` |
-| `If-Match` trên PUT/PATCH/DELETE | Chỉ ghi nếu representation còn khớp validator mạnh | Thường `412 Precondition Failed` |
-| `If-Unmodified-Since` trên thao tác ghi | Chỉ thực hiện nếu chưa đổi sau mốc đã biết | Thường `412` |
-| `If-None-Match: *` khi tạo mới | Chỉ ghi nếu representation chưa tồn tại | Thường `412` nếu đã tồn tại |
+| `If-None-Match` on GET/HEAD | Avoid redownloading unchanged representations | `304` |
+| `If-Modified-Since` on GET/HEAD | Only redownload if modified after timestamp | `304` |
+| `If-Match` on PUT/PATCH/DELETE | Write only if current representation matches strong validator | Usually `412 Precondition Failed` |
+| `If-Unmodified-Since` on writes | Proceed only if unmodified since known timestamp | Usually `412` |
+| `If-None-Match: *` on creation | Proceed only if no representation exists yet | Usually `412` if already exists |
 
-Ví dụ optimistic concurrency:
+Optimistic concurrency example:
 
 ```http
 PATCH /v1/products/sku_1 HTTP/1.1
@@ -742,7 +742,7 @@ If-Match: "prod-v42"
 {"name":"Áo khoác mới"}
 ```
 
-Nếu current strong ETag không khớp:
+If the current strong ETag mismatches:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -750,17 +750,17 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.test/problems/precondition-failed",
-  "title": "Dữ liệu đã thay đổi",
+  "title": "Data has changed",
   "status": 412,
-  "detail": "Hãy đọc lại phiên bản hiện tại trước khi cập nhật."
+  "detail": "Read the current version before updating."
 }
 ```
 
-ETag phục vụ so khớp version representation. Nó **không phải idempotency key**: idempotency key nhận diện một ý định nghiệp vụ qua các lần retry; If-Match bảo vệ dữ liệu khỏi lost update khi các ý định khác nhau cùng sửa.
+ETags compare representation versions. They are **not idempotency keys**: idempotency keys identify one business intent across retries; `If-Match` prevents lost updates when concurrent intents modify the same resource.
 
-## 17. CDN, gateway, proxy và content transformation
+## 17. CDNs, Gateways, Proxies, and Content Transformation
 
-Một tuyến production có thể gồm:
+A production path may span:
 
 ```text
 Client
@@ -771,151 +771,151 @@ API Gateway / Reverse Proxy
   ↓
 Origin API
   ↓
-Database và services
+Database and services
 ```
 
-CDN có thể trả bản fresh không qua origin, hoặc gửi conditional GET khi stale. Gateway có thể nén JSON, bỏ/thêm header hoặc chuyển đổi body. Nếu gateway làm thay đổi bytes của representation mà không giữ nhất quán strong ETag, client có thể nhận validator không còn đúng.
+CDNs serve fresh hits directly or issue conditional GETs when stale. Gateways may compress JSON, strip/add headers, or transform bodies. If a gateway alters representation bytes without keeping strong ETags aligned, clients receive broken validators.
 
-Cần xác định:
+Clarify:
 
-- Tầng nào tạo ETag và gắn cache policy?
-- Tầng nào nén/transform representation?
-- ETag có khác cho gzip và identity không?
-- `Vary: Accept-Encoding`, `Accept-Language` có được chuyển đúng qua tất cả hop không?
-- Proxy có xử lý `304` và metadata cache đúng không?
-- CDN có được phép cache response mang `Authorization` không, theo policy hiện hành?
-- Có nguy cơ tráo cache entry giữa các tenant hoặc người dùng không?
+- Which tier generates ETags and attaches cache policies?
+- Which tier compresses or transforms representations?
+- Do ETags differ between gzip and identity?
+- Are `Vary: Accept-Encoding` and `Vary: Accept-Language` preserved across every hop?
+- Do proxies handle `304` and cache metadata cleanly?
+- Is the CDN permitted to cache responses carrying `Authorization` under policy?
+- Is there any risk of mixing cache entries across tenants or users?
 
-Không chỉ unit test ở origin. Kiểm tra qua **toàn tuyến** với cấu hình gần production mới phát hiện được những lỗi cache-key và content coding.
+Never stop at origin unit tests. Test **end-to-end** in a production-like topology to catch cache-key and content-coding bugs.
 
-## 18. API danh sách, tổng hợp và dữ liệu thay đổi nhanh
+## 18. Lists, Aggregates, and Fast-Changing Data
 
-Không phải endpoint nào cũng nên dùng cùng một chính sách.
+Not every endpoint suits the same strategy.
 
-| Endpoint | Đặc điểm | Lựa chọn có thể cân nhắc |
+| Endpoint | Characteristics | Options to Consider |
 |---|---|---|
-| `GET /v1/countries` | Dữ liệu ít đổi | Freshness tương đối dài, ETag/Last-Modified |
-| `GET /v1/products/{id}` | Tài nguyên thay đổi vừa phải | ETag theo representation revision |
-| `GET /v1/products?filter=...` | Membership và sort thay đổi | Validator collection/revision đúng hoặc hash kết quả |
-| `GET /v1/stock/{sku}` | Tồn kho thay đổi nhanh | Cache ngắn hoặc không cache theo yêu cầu |
-| `GET /v1/payment-jobs/{id}` | Job trạng thái tiến triển | ETag theo version job, polling có quota |
-| `GET /v1/me/profile` | Dữ liệu riêng tư | Private/no-store, kiểm tra quyền trước 304 |
-| `GET /v1/reports/{id}/download` | File immutable sau khi chốt | Strong ETag phù hợp, policy tải file theo quyền |
-| `GET /v1/analytics/summary` | Tổng hợp nhiều nguồn | Snapshot revision/materialized view hoặc freshness rõ |
+| `GET /v1/countries` | Rarely changes | Longer freshness, ETag/`Last-Modified` |
+| `GET /v1/products/{id}` | Moderate change rate | ETag from representation revision |
+| `GET /v1/products?filter=...` | Membership and sort mutate | Collection/revision validator or result hash |
+| `GET /v1/stock/{sku}` | Fast-changing stock | Short caching or uncached per consistency needs |
+| `GET /v1/payment-jobs/{id}` | Progressing job status | ETag by job version, quota-bounded polling |
+| `GET /v1/me/profile` | Private data | `private`/`no-store`; authorize before `304` |
+| `GET /v1/reports/{id}/download` | Immutable once finalized | Strong ETag, authorized file download policy |
+| `GET /v1/analytics/summary` | Multi-source aggregate | Snapshot revision/materialized view or explicit freshness |
 
-Một endpoint `GET /v1/payment-jobs/{id}` có thể trả 304 trong lúc job vẫn processing; điều đó chỉ nói **status representation chưa đổi kể từ lần trước**. Nó không chứng minh công việc đã hoàn tất, không tự hủy job và không thay thế cơ chế xác định trạng thái terminal.
+`GET /v1/payment-jobs/{id}` returning `304` while a job is processing only says **the status representation hasn't changed since last check**—it does not mean the job finished, canceled, or reached a terminal state.
 
-### 18.1. Caching không tạo tính nhất quán xuyên nhiều request
+### 18.1. Caching Does Not Provide Consistency Across Multi-Page Reads
 
-Một client đọc 10 trang danh sách bằng offset có thể thấy tập dữ liệu thay đổi giữa các request. Dù mỗi trang có ETag/Last-Modified đúng, nó vẫn có thể bỏ sót hoặc gặp trùng item khi một item được thêm/xóa trước trang đang đọc. Nếu yêu cầu snapshot đầy đủ, cần cơ chế snapshot/cursor có hợp đồng riêng.
+A client reading 10 pages via offsets can encounter mutations mid-scan. Even with accurate per-page ETags/`Last-Modified`, items inserted or deleted earlier shift pages, causing duplicates or skips. If a full consistent snapshot is required, use a snapshot/cursor protocol designed for it.
 
-## 19. Đo hiệu năng trước và sau
+## 19. Measuring Before and After
 
-Tỷ lệ 304 cao chưa chắc đồng nghĩa tối ưu có giá trị nếu mỗi lượt revalidation vẫn phải query DB nặng và serialize JSON để tính hash.
+A high `304` ratio is not a guaranteed win if each revalidation still executes heavy DB queries and JSON serialization just to hash the body.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ `304` trên conditional requests | Mức độ reuse body |
-| Fresh cache hit tại CDN/client | Số lần không cần đến origin |
-| Byte response và egress bandwidth | Mức tiết kiệm truyền tải |
-| p50/p95/p99 latency | Người dùng/client có nhận response nhanh hơn không? |
-| CPU serialize/hash body | Có tốn chi phí để tạo validator? |
-| DB query count/cost | ETag có giúp tránh truy vấn nặng không? |
-| Origin revalidation RPS | Có nhiều client cùng hỏi origin một lúc không? |
-| False cache miss | ETag đổi dù body thực chất tương đương |
-| Stale/incorrect cache incidence | Có dữ liệu sai vì revision hoặc key không đúng không? |
-| 304 theo tenant/role | Có sai phạm vi quyền hay rò rỉ metadata không? |
+| `304` ratio on conditional requests | Body reuse efficiency |
+| Fresh cache hits at CDN/client | Requests avoiding origin entirely |
+| Response bytes and egress bandwidth | Wire savings |
+| p50/p95/p99 latency | Whether callers actually receive faster responses |
+| Serialization/hashing CPU | Cost incurred to compute validators |
+| DB query count/cost | Whether ETags eliminate heavy queries |
+| Origin revalidation RPS | Concurrent revalidation load hitting origin |
+| False cache misses | ETags changing even when representations stayed equivalent |
+| Stale/incorrect cache incidents | Wrong data due to flawed revisions or keys |
+| Per-tenant/role `304`s | Scope errors or metadata leaks |
 
-### 19.1. Revalidation stampede
+### 19.1. Revalidation Stampede
 
-Nếu hàng nghìn cache cùng hết hạn lúc 10:00:00, chúng có thể cùng gửi `If-None-Match` tới origin. Dù nhiều request nhận 304, origin vẫn có thể bị dồn tải.
+If thousands of caches expire together at 10:00:00, they can simultaneously flood origin with `If-None-Match`. Even if most receive `304`, origin still faces a spike.
 
-Các biện pháp bổ trợ tùy stack:
+Mitigations depending on stack:
 
-- Cache freshness lifetime phù hợp.
-- Coalescing/single-flight revalidation ở cache hoặc gateway.
-- Background refresh của materialized data.
-- Giới hạn concurrency, quota, backpressure.
-- Stale policy có kiểm soát nếu nghiệp vụ chấp nhận.
-- Giám sát origin RPS thay vì chỉ byte response.
+- Well-chosen freshness lifetimes.
+- Single-flight/coalesced revalidation at caches or gateways.
+- Background refreshes for materialized views.
+- Concurrency limits, quotas, and backpressure.
+- Controlled stale policies where business permits.
+- Monitoring origin RPS alongside wire bytes.
 
-Không kéo dài cache lifetime của dữ liệu tài chính, tồn kho hoặc quyền riêng tư vượt sai số chấp nhận được chỉ để tăng hit rate.
+Never stretch cache lifetimes on financial, inventory, or private permissioned data beyond acceptable staleness just to boost hit rates.
 
-## 20. Bộ kiểm thử HTTP và bảo mật
+## 20. HTTP and Security Test Suite
 
-| Ca kiểm thử | Tình huống | Kỳ vọng |
+| Test Case | Scenario | Expectation |
 |---|---|---|
-| GET lần đầu | Không validator | `200`, body, ETag hợp lệ |
-| ETag khớp | If-None-Match current tag | `304`, **không body** |
-| ETag khác | If-None-Match old tag | `200`, body mới |
-| Weak match | Client W/"v7", server "v7" | `304` với If-None-Match |
-| Nhiều ETag | Một tag trong danh sách khớp | `304` |
-| Wildcard | If-None-Match *, resource hiện có | `304` trên GET/HEAD |
-| Last-Modified khớp | IMS bằng mốc cuối đáng tin | `304` nếu không đổi sau mốc |
-| Last-Modified cũ | IMS trước lần cập nhật | `200` |
-| Hai header điều kiện | ETag khác, timestamp trùng | `200` vì ETag ưu tiên |
-| Hai header điều kiện | ETag khớp, timestamp khác | `304` vì ETag ưu tiên |
-| Client mất body cache | Nhận 304 nhưng không có representation | Không parse JSON rỗng; lấy lại full body |
-| HEAD bình thường | Request HEAD | Metadata, không body |
-| HEAD có điều kiện | ETag khớp | `304`, không body |
-| Không có quyền | Token hết hạn, thiếu quyền | `401/403/404` theo policy, **không 304** |
-| Khác tenant | ETag của A dùng với B | Không match/trả dữ liệu chéo |
-| Thu hồi quyền field | Caller mất quyền đọc email | Không hợp thức hóa body cũ chứa email |
-| Dữ liệu private | Cache/CDN nhiều người dùng | Không phục vụ nhầm representation |
-| Hai locale | VI và EN cùng URI | `Vary`/variant đúng |
-| Compression | Gzip và identity | Strong ETag khác nếu bytes khác |
-| Thêm item collection | Item mới làm thay page membership | Validator trang liên quan cập nhật |
-| DB join thay đổi | Inventory đổi, product row giữ nguyên | Không trả 304 sai |
-| Race body/version | DB đổi giữa hai query | Body và ETag cùng snapshot |
-| Gateway compression | HTTP end-to-end | ETag/Vary đúng qua proxy |
-| 304 metadata | Date, Cache-Control, ETag, Vary | Header đúng, body vắng mặt |
-| Request không điều kiện | GET không validator | Không tự trả 304 |
-| Lỗi nội bộ | DB không sẵn sàng | Không dùng ETag cũ để che 5xx thiếu căn cứ |
-| If-Match weak | Weak tag trên PATCH | Không qua strong comparison |
-| If-Match stale | Version bị đổi | `412`, không ghi |
-| Nhiều update trong một giây | Last-Modified trùng giây | Tránh false 304 qua version/ETag |
-| Đổi tài khoản tại browser | /me/profile cùng URL | Không dùng body của identity trước |
+| Initial GET | No validator | `200`, body, valid ETag |
+| Matching ETag | `If-None-Match` current tag | `304`, **no body** |
+| Mismatched ETag | `If-None-Match` old tag | `200`, new body |
+| Weak match | Client `W/"v7"`, server `"v7"` | `304` on `If-None-Match` |
+| Multiple ETags | One tag in list matches | `304` |
+| Wildcard | `If-None-Match: *`, resource exists | `304` on GET/HEAD |
+| Matching `Last-Modified` | IMS equals reliable last change | `304` if unmodified since |
+| Stale `Last-Modified` | IMS before last edit | `200` |
+| Both conditional headers | ETag differs, timestamp matches | `200` because ETag takes precedence |
+| Both conditional headers | ETag matches, timestamp differs | `304` because ETag takes precedence |
+| Client lost cached body | Receives `304` with no stored copy | Does not parse empty JSON; re-fetches full body |
+| Normal `HEAD` | `HEAD` request | Metadata only, no body |
+| Conditional `HEAD` | Matching ETag | `304`, no body |
+| Unauthorized | Expired token, lacking permission | `401/403/404` per policy, **never `304`** |
+| Cross-tenant | A's ETag sent by B | Never matches or leaks cross-tenant data |
+| Field permission revoked | Caller lost email access | Never validates old body containing email |
+| Private data | Multi-user cache/CDN | Never serves wrong representation |
+| Two locales | VI and EN sharing URI | Proper `Vary`/variants |
+| Compression | Gzip vs. identity | Distinct strong ETags when bytes differ |
+| Collection item added | New item alters page membership | Affected page validator updates |
+| Joined DB data changes | Inventory changes while product row unchanged | Never emits false `304` |
+| Body/version race | DB mutates between queries | Body and ETag come from same snapshot |
+| Gateway compression | End-to-end HTTP | ETag/`Vary` accurate across proxies |
+| `304` metadata | `Date`, `Cache-Control`, `ETag`, `Vary` | Accurate headers, absent body |
+| Unconditional request | GET without validators | Never returns `304` unprompted |
+| Internal failure | DB unavailable | Never masks `5xx` with stale `304` |
+| `If-Match` weak | Weak tag on `PATCH` | Rejected by strong comparison |
+| `If-Match` stale | Version changed | `412`, no write |
+| Same-second updates | `Last-Modified` shares second | Version/ETag prevents false `304` |
+| Browser account switch | Same `/me/profile` URL | Never reuses previous identity's body |
 
-Sau test, xác minh **body cache và representation thật**, không chỉ mã HTTP. Một hệ thống có thể trả 304 đúng cú pháp nhưng sai variant/tenant, khiến client dùng dữ liệu lỗi thời hoặc trái quyền.
+After tests run, verify **actual cache bodies and representations**, not just HTTP codes. A system can return syntactically valid `304`s for the wrong variant or tenant, leaving clients on stale or unauthorized data.
 
-## 21. Những anti-pattern thường gặp
+## 21. Common Anti-Patterns
 
-**“304 là API trả danh sách rỗng.”** Sai. 304 không có representation body; client dùng lại bản đã lưu.
+**"304 means the API returned an empty list."** False. `304` carries no representation body; clients reuse stored copies.
 
-**“ETag giống nhau vì updatedAt của một row giống nhau.”** Không đủ nếu body còn phụ thuộc bảng/nguồn khác.
+**"ETag matches because the main row's `updatedAt` didn't change."** Insufficient when the body joins other tables or services.
 
-**“Cứ có If-Modified-Since thì chỉ cần so timestamp.”** Sai khi If-None-Match cùng tồn tại; ETag ưu tiên.
+**"When `If-Modified-Since` is present, just compare timestamps."** Wrong when `If-None-Match` is also present; ETag takes precedence.
 
-**“Weak ETag không dùng được để GET.”** Sai; If-None-Match dùng weak comparison.
+**"Weak ETags can't be used for GET."** False; `If-None-Match` uses weak comparison.
 
-**“Weak ETag an toàn cho If-Match.”** Sai; If-Match yêu cầu strong comparison.
+**"Weak ETags are safe for `If-Match`."** False; `If-Match` requires strong comparison.
 
-**“max-age=300 chứng minh origin không thay đổi trong 300 giây.”** Không; đó là chính sách freshness của cache, không khóa dữ liệu.
+**"`max-age=300` proves origin won't change for 300 seconds."** No; it is a cache freshness policy, not a data lock.
 
-**“no-cache = no-store.”** Sai; no-cache cho phép lưu nhưng yêu cầu revalidate trước khi tái dùng.
+**"`no-cache` = `no-store`."** False; `no-cache` allows storage yet requires revalidation before reuse.
 
-**“Có Vary thì CDN tự phân quyền được.”** Vary phân biệt request headers, không kiểm tra identity/tenant.
+**"Adding `Vary` makes the CDN handle authorization automatically."** `Vary` differentiates request headers, not identities/tenants.
 
-**“Khớp ETag thì bỏ qua authorization.”** Sai; 304 có thể làm lộ metadata và hợp thức hóa representation trái quyền.
+**"Skip authorization when ETag matches."** False; `304` leaks metadata and validates unauthorized representations.
 
-**“Mỗi instance tự tạo random ETag cũng được.”** Làm mất cache hit và có thể gây bất nhất.
+**"Instances can generate random per-instance ETags."** Destroys cache hits and causes inconsistency.
 
-**“Strong ETag của gzip và identity có thể dùng chung bất kể bytes.”** Không đúng strong representation equivalence.
+**"Gzip and identity can share one strong ETag regardless of bytes."** Violates strong representation equivalence.
 
-**“Hash toàn body luôn giảm CPU.”** Có thể vẫn phải xây toàn bộ body để tính hash; lợi ích chủ yếu là network.
+**"Hashing the whole body always cuts CPU."** Still requires building the full body to hash; savings are mainly network bandwidth.
 
-**“ETag giải quyết snapshot phân trang.”** Không; mỗi request vẫn thấy một thời điểm dữ liệu khác.
+**"ETags guarantee consistent multi-page pagination snapshots."** No; separate requests can still observe different points in time.
 
-## 22. Tình huống thực hành
+## 22. Practice Scenario
 
-Nhóm phát triển cần tối ưu hai endpoint:
+A team needs to optimize two endpoints:
 
-1. `GET /v1/catalog/products?locale=vi`, danh mục công khai cập nhật vài lần/ngày.
-2. `GET /v1/me/billing-summary`, tài khoản thanh toán có dữ liệu nhạy cảm theo người gọi.
+1. `GET /v1/catalog/products?locale=vi`, public catalog updated a few times daily.
+2. `GET /v1/me/billing-summary`, private payment summary containing sensitive caller data.
 
-### Danh mục công khai
+### Public Catalog
 
-Hợp đồng minh họa:
+Illustrative contract:
 
 ```http
 HTTP/1.1 200 OK
@@ -925,18 +925,18 @@ ETag: "catalog-vi-rev-85"
 Last-Modified: Thu, 26 Nov 2026 08:10:00 GMT
 ```
 
-Client cache body 300 giây theo quy tắc. Khi cần revalidate:
+Clients cache bodies for 300 seconds per policy. When revalidating:
 
 ```http
 GET /v1/catalog/products?locale=vi HTTP/1.1
 If-None-Match: "catalog-vi-rev-85"
 ```
 
-Server trả 304 nếu revision thực sự bao phủ **toàn selected representation**, kể cả sản phẩm thêm/xóa và thứ tự sort. Khi nội dung đổi, trả 200 mới.
+The server returns `304` if the revision genuinely covers **the entire selected representation**, including additions, deletions, and sort order. When changed, return a fresh `200`.
 
-### Billing summary riêng tư
+### Private Billing Summary
 
-Hợp đồng thận trọng:
+Conservative contract:
 
 ```http
 HTTP/1.1 200 OK
@@ -944,49 +944,49 @@ Content-Type: application/json
 Cache-Control: no-store
 ```
 
-Không bắt buộc có ETag nếu dữ liệu và policy không phù hợp cho lưu cache. Nếu sản phẩm thực sự cần private revalidation, phải giải quyết thêm: cache tách identity/session, quyền field, validator theo representation được phép, thu hồi quyền, và không phục vụ body cũ cho một tài khoản khác.
+ETags are unnecessary when data/policy forbid cache storage. If private revalidation is genuinely needed, also solve: identity/session-partitioned caching, field permissions, representation-accurate validators, revocation handling, and never serving one account's body to another.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Tại sao client không thể chỉ parse JSON khi nhận `304`?
-2. Server có ETag `"v8"` nhưng client gửi `If-None-Match: "v7"` và `If-Modified-Since` khớp ngày sửa. Cần ưu tiên điều kiện nào?
-3. Weak ETag dùng được với If-None-Match không? Với If-Match không?
-4. ETag dựa vào version sản phẩm có thể sai thế nào nếu tồn kho nằm ở service khác?
-5. Vì sao `private` không tự bảo vệ khỏi lỗi đổi account tại client?
-6. Vì sao tỷ lệ 304 cao nhưng CPU của origin vẫn có thể cao?
+1. Why can't a client blindly parse JSON when receiving `304`?
+2. Server holds ETag `"v8"`, while client sends `If-None-Match: "v7"` and a matching `If-Modified-Since`. Which condition wins?
+3. Do weak ETags work with `If-None-Match`? With `If-Match`?
+4. How can an ETag tied only to product version go wrong when inventory lives in another service?
+5. Why doesn't `private` prevent client-side cross-account leaks when switching accounts?
+6. Why can origin CPU remain high even with a high `304` rate?
 
-**Gợi ý đáp án:** (1) 304 không có body; (2) If-None-Match, thường trả 200 mới; (3) có với weak comparison, không thỏa strong comparison; (4) body đổi nhưng version không đổi; (5) ứng dụng phải quản lý scope/session của cache; (6) backend có thể vẫn query và serialize toàn bộ body để tính ETag.
+**Answer hints:** (1) `304` has no body; (2) `If-None-Match`, returning fresh `200`; (3) yes under weak comparison, no under strong comparison; (4) body changes without version changing; (5) apps must partition/clear local caches per session; (6) backend may still query and serialize the full body just to compute the ETag.
 
-## 23. Checklist áp dụng ETag và Last-Modified
+## 23. Checklist for Applying `ETag` and `Last-Modified`
 
-- [ ] Đã định nghĩa URI, query, headers và selected representation của endpoint.
-- [ ] ETag có cú pháp đúng, opaque, ổn định và không chứa bí mật.
-- [ ] Phân biệt strong/weak ETag và so sánh đúng loại.
-- [ ] Không dùng cùng strong ETag cho content coding có representation bytes khác nhau.
-- [ ] Last-Modified có mốc thời gian đáng tin, tính cả độ phân giải giây và clock.
-- [ ] Nếu có If-None-Match thì bỏ qua If-Modified-Since.
-- [ ] Conditional GET/HEAD trả 304 đúng điều kiện và không có body.
-- [ ] 304 mang metadata cache cần thiết, không được dùng như một lỗi nghiệp vụ.
-- [ ] 200 trả body và validators thuộc cùng snapshot của selected representation.
-- [ ] Authentication, tenant/object/field authorization chạy trước khi trả 304.
-- [ ] Cache-Control chọn public/private/no-cache/no-store theo policy.
-- [ ] Vary bao phủ header chọn variant, không coi Vary là bảo mật thay auth.
-- [ ] CDN/gateway xử lý compression/ETag/cache key nhất quán.
-- [ ] Revision bao phủ joins, collection membership, sort, page và các field được trả.
-- [ ] Client/cache giữ và tái sử dụng đúng body khi nhận 304, không parse JSON rỗng.
-- [ ] HEAD, If-Match và các precondition khác tuân HTTP semantics.
-- [ ] Có test update cùng giây, body/version race, multi-instance và proxy biến đổi body.
-- [ ] Đã đo byte egress, origin RPS, serialization CPU, DB cost và latency.
-- [ ] Dữ liệu nhạy cảm không bị chia sẻ hoặc xác nhận trái quyền chỉ để tăng cache hit.
-- [ ] SDK/OpenAPI mô tả validator, Cache-Control và response 200/304 thích hợp.
+- [ ] Defined endpoint URIs, queries, headers, and selected representations.
+- [ ] ETags follow valid syntax, stay opaque and stable, and contain no secrets.
+- [ ] Strong vs. weak ETags separated and compared properly.
+- [ ] Never share the same strong ETag across content codings with differing representation bytes.
+- [ ] `Last-Modified` relies on trustworthy timestamps accounting for one-second precision and clock skew.
+- [ ] `If-Modified-Since` ignored when `If-None-Match` is present.
+- [ ] Conditional GET/HEAD returns `304` accurately with zero body.
+- [ ] `304` carries required cache metadata and is never treated as a business error.
+- [ ] `200` bodies and validators belong to the exact same snapshot of the selected representation.
+- [ ] Authentication and tenant/object/field authorization execute before returning `304`.
+- [ ] `Cache-Control` picks `public`/`private`/`no-cache`/`no-store` per policy.
+- [ ] `Vary` covers variant-selection headers without replacing authentication/authorization.
+- [ ] CDNs/gateways keep compression, ETags, and cache keys aligned.
+- [ ] Revisions cover joins, collection membership, sorting, paging, and returned fields.
+- [ ] Clients/caches keep and reuse valid bodies on `304` rather than parsing empty JSON.
+- [ ] `HEAD`, `If-Match`, and other preconditions follow HTTP semantics.
+- [ ] Tests cover same-second updates, body/version races, multi-instance consistency, and proxy transforms.
+- [ ] Measured egress bytes, origin RPS, serialization CPU, DB cost, and latency.
+- [ ] Sensitive data never shared or revalidated past permissions just to boost cache hits.
+- [ ] SDKs/OpenAPI document validators, `Cache-Control`, and `200`/`304` responses cleanly.
 
-**Kết luận:** ETag và Last-Modified giúp HTTP xác minh **biểu diễn đã lưu có còn phù hợp hay không**. Conditional GET/HEAD có thể giảm lớn băng thông khi dữ liệu không đổi, nhưng chỉ an toàn nếu validator đại diện đúng selected representation, 304 không có body, cache policy và `Vary` đúng, và phân quyền luôn được kiểm tra. Đây là cách nâng hiệu năng bằng **hợp đồng HTTP chính xác**, không phải mẹo bỏ qua truy vấn hoặc bảo mật.
+**Conclusion:** `ETag` and `Last-Modified` let HTTP verify **whether a stored representation remains valid**. Conditional GET/HEAD can slash bandwidth on unchanged data, yet stays safe only when validators accurately reflect selected representations, `304` omits bodies, cache policies and `Vary` align, and authorization always runs. This improves performance through **accurate HTTP contracts**, not shortcuts skipping queries or security.
 
-### Tài liệu chuẩn để đối chiếu
+### Reference Specifications
 
-- **RFC 9110 — HTTP Semantics**: Conditional Requests, ETag, Last-Modified, If-None-Match, If-Modified-Since, If-Match và 304. https://www.rfc-editor.org/rfc/rfc9110
-- **RFC 9111 — HTTP Caching**: freshness, revalidation, Cache-Control và Vary. https://www.rfc-editor.org/rfc/rfc9111
-- **RFC 5861 — HTTP Cache-Control Extensions**: stale-while-revalidate và stale-if-error. https://www.rfc-editor.org/rfc/rfc5861
-- **RFC 9457 — Problem Details for HTTP APIs**: cấu trúc lỗi precondition theo hợp đồng. https://www.rfc-editor.org/rfc/rfc9457
-- **OpenAPI Specification 3.1**: mô tả headers và responses 200/304/412. https://spec.openapis.org/oas/v3.1.1.html
-- **MDN — HTTP conditional requests**: ví dụ và tham khảo thực hành. https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Conditional_requests
+- **RFC 9110 — HTTP Semantics**: Conditional Requests, ETag, Last-Modified, `If-None-Match`, `If-Modified-Since`, `If-Match`, and `304`. https://www.rfc-editor.org/rfc/rfc9110
+- **RFC 9111 — HTTP Caching**: freshness, revalidation, `Cache-Control`, and `Vary`. https://www.rfc-editor.org/rfc/rfc9111
+- **RFC 5861 — HTTP Cache-Control Extensions**: `stale-while-revalidate` and `stale-if-error`. https://www.rfc-editor.org/rfc/rfc5861
+- **RFC 9457 — Problem Details for HTTP APIs**: contractual structured errors for preconditions. https://www.rfc-editor.org/rfc/rfc9457
+- **OpenAPI Specification 3.1**: describing headers and `200`/`304`/`412` responses. https://spec.openapis.org/oas/v3.1.1.html
+- **MDN — HTTP conditional requests**: practical examples and guides. https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Conditional_requests

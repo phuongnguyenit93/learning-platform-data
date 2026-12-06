@@ -1,31 +1,31 @@
-# Thiết lập Accept, Content-Type, Authorization và metadata trong Java HTTP client
+# Setting Accept, Content-Type, Authorization, and Metadata in Java HTTP Clients
 
-## 1. Vì sao cấu hình header là một phần của hợp đồng API?
+## 1. Why is header configuration part of the API contract?
 
-Một Java service gọi **POST /orders** qua HTTPS. Payload JSON hoàn toàn đúng, nhưng server trả **415 Unsupported Media Type** vì client quên **Content-Type**. Một ứng dụng khác gửi **Accept: application/xml** dù API chỉ hỗ trợ JSON nên nhận **406 Not Acceptable**. Trường hợp nghiêm trọng hơn: HTTP client tự động chuyển hướng sang host bên ngoài và tiếp tục đính kèm **Authorization: Bearer ...**, làm lộ credential.
+A Java service calls **POST /orders** over HTTPS. The JSON payload is completely valid, yet the server returns **415 Unsupported Media Type** because the client forgot **Content-Type**. Another application sends **Accept: application/xml** even though the API only supports JSON, receiving **406 Not Acceptable**. Worse still: an HTTP client automatically follows a redirect to an external host and keeps attaching **Authorization: Bearer ...**, leaking credentials.
 
-Client REST phải gửi đúng headers, đọc response status/metadata và bảo vệ credential; serialize DTO thôi chưa đủ.
+A REST client must send the right headers, read response status/metadata, and protect credentials; serializing a DTO alone is not enough.
 
-Bài thuộc chương **Client Java**, module **INTEGRATION_API_REST**, liên hệ resource/URI, HTTP methods/status, dữ liệu, phân trang, cache, idempotency, OpenAPI, security và kiểm thử Java/Spring. Trọng tâm là **header và metadata ở HTTP client**.
+This lesson belongs to the **Java Clients** chapter of the **INTEGRATION_API_REST** module, connecting resources/URIs, HTTP methods/statuses, data, pagination, caching, idempotency, OpenAPI, security, and Java/Spring testing. The focus is **headers and metadata in the HTTP client**.
 
-**Mục tiêu:** phân biệt ba header cốt lõi, đọc response metadata, triển khai với JDK HttpClient/RestClient/WebClient và kiểm thử lỗi, redirect, credential và retry.
+**Objectives:** distinguish the three core headers, read response metadata, implement them with JDK HttpClient/RestClient/WebClient, and test errors, redirects, credentials, and retries.
 
-## 2. Ba header nền tảng, ba câu hỏi khác nhau
+## 2. Three foundational headers, three different questions
 
-| Header | Ai gửi? | Câu hỏi được trả lời | Ví dụ |
+| Header | Who sends it? | Question answered | Example |
 | --- | --- | --- | --- |
-| **Accept** | Chủ yếu request | *Client muốn nhận những representation nào?* | **Accept: application/json** |
-| **Content-Type** | Request **và** response có nội dung | *Body của chính thông điệp này có định dạng gì?* | **Content-Type: application/json** |
-| **Authorization** | Request | *Client gửi credential nào để server xác thực/quyết định quyền?* | **Authorization: Bearer token-value** |
+| **Accept** | Primarily request | *Which representations does the client want to receive?* | **Accept: application/json** |
+| **Content-Type** | Request **and** response with content | *What format is the body of this specific message?* | **Content-Type: application/json** |
+| **Authorization** | Request | *Which credential does the client send for authentication/authorization?* | **Authorization: Bearer token-value** |
 
-Không có quy tắc “mọi request REST đều phải đặt cả ba header”:
+There is no rule that "every REST request must set all three headers":
 
-- **GET** không body thông thường **không cần Content-Type**; nhưng có thể gửi **Accept** và Authorization.
-- **POST/PUT/PATCH** có JSON body thường cần **Content-Type: application/json** và **Accept** cho loại phản hồi muốn nhận.
-- Một tài nguyên công khai có thể không yêu cầu **Authorization**. Một resource riêng dù GET không body vẫn cần credential hợp lệ.
-- **Response** tự có **Content-Type** nếu server gửi representation. Client phải kiểm tra media type **thực tế được trả**, không tin rằng Accept đã bảo đảm JSON.
+- A typical bodyless **GET** **does not need Content-Type**; it can still send **Accept** and Authorization.
+- **POST/PUT/PATCH** with a JSON body usually require **Content-Type: application/json** and **Accept** for the desired response type.
+- A public resource may not require **Authorization**. A private resource still needs valid credentials even on a bodyless GET.
+- A **response** carries its own **Content-Type** if the server sends a representation. The client must inspect the **actual media type returned**, never assuming Accept guarantees JSON.
 
-### 2.1. Trao đổi HTTP minh họa
+### 2.1. Illustrative HTTP exchange
 
 ~~~http
 POST /orders HTTP/1.1
@@ -54,11 +54,11 @@ X-Request-ID: 8b982e08-9211-4699-9dc2-c9f945a4a34b
 }
 ~~~
 
-Đây là **hai thông điệp HTTP đặt liên tiếp để đọc dễ hơn**, không phải một request chứa response bên trong. **Idempotency-Key** và **X-Request-ID** là hai loại metadata khác nhau: key chống trùng theo **hợp đồng ứng dụng**, request ID giúp đối chiếu log; request ID **không** chống double submit.
+These are **two HTTP messages placed consecutively for readability**, not one request containing a response. **Idempotency-Key** and **X-Request-ID** are distinct kinds of metadata: the key prevents duplicates per **application contract**, while the request ID helps correlate logs; a request ID **does not** prevent double submission.
 
-## 3. Accept: thương lượng dạng biểu diễn muốn nhận
+## 3. Accept: negotiating the desired representation
 
-Header **Accept** nói client có thể xử lý những media type nào:
+The **Accept** header tells the server which media types the client can process:
 
 ~~~http
 GET /orders/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -66,35 +66,35 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ~~~
 
-Nếu cần xử lý lỗi theo **RFC 9457 Problem Details**, hợp đồng có thể dùng:
+When handling errors per **RFC 9457 Problem Details**, the contract may use:
 
 ~~~http
 Accept: application/json, application/problem+json
 ~~~
 
-Điều này cho biết client hiểu JSON nghiệp vụ **và** Problem Details. Server vẫn phải kiểm tra các representation được hỗ trợ và quy tắc content negotiation; không phải cứ gửi Accept là server chắc chắn trả đúng kiểu ưu tiên.
+This signals that the client understands business JSON **and** Problem Details. The server still checks supported representations and content negotiation rules; sending Accept alone does not guarantee the server returns the preferred type.
 
-### 3.1. Nhiều media type và hệ số q
+### 3.1. Multiple media types and quality factor q
 
 ~~~http
 Accept: application/json;q=1.0, application/xml;q=0.5
 ~~~
 
-**q** là *relative quality weight*, miền **0 đến 1**; giá trị cao hơn biểu thị ưu tiên khi có nhiều lựa chọn phù hợp. Không nên hiểu q là xác suất hoặc số phiên bản API. Khi API chỉ hỗ trợ JSON, nên khai báo chính xác JSON thay vì dùng wildcard không có chủ đích.
+**q** is a *relative quality weight* in the range **0 to 1**; higher values indicate preference when multiple options match. Do not interpret q as a probability or API version number. When an API only supports JSON, declare JSON explicitly rather than using an unintended wildcard.
 
-**application/xml** khi server chỉ có JSON có thể gây **406 Not Acceptable**. Wildcard hoặc không gửi Accept cho phép server chọn linh hoạt hơn; vẫn phải đọc Content-Type phản hồi. **406 nói về response representation**, không phải JSON request sai; một số server có thể chọn dạng mặc định.
+Sending **application/xml** when the server only supports JSON can trigger **406 Not Acceptable**. Wildcards or omitting Accept allow greater server flexibility; you must still read the response Content-Type. **406 refers to the response representation**, not malformed request JSON; some servers may fall back to a default format.
 
-### 3.2. Accept khác Accept-Encoding và Accept-Language
+### 3.2. Accept differs from Accept-Encoding and Accept-Language
 
-- **Accept**: media type như application/json, text/csv.
-- **Accept-Encoding**: content coding như gzip, br, identity; làm thay đổi chuỗi byte truyền, quan trọng khi tải file theo Range.
-- **Accept-Language**: ngôn ngữ ưu tiên như vi-VN, en-US; không tự thay định dạng JSON hay status.
+- **Accept**: media types such as application/json, text/csv.
+- **Accept-Encoding**: content codings such as gzip, br, identity; alters transmitted bytes, critical when downloading files with Range.
+- **Accept-Language**: preferred languages such as vi-VN, en-US; does not alter JSON structure or status on its own.
 
-Chỉ dùng khi API và client có contract tương ứng. Nếu response phụ thuộc ngôn ngữ/encoding, server có thể gửi **Vary**; cache phải tôn trọng biến thể. Không ghép byte gzip và identity từ hai phản hồi khác nhau.
+Use them only when both API and client share a corresponding contract. If a response varies by language/encoding, the server may send **Vary**; caches must respect variants. Never concatenate gzip and identity bytes from two different responses.
 
-## 4. Content-Type: mô tả body đang gửi hoặc nhận
+## 4. Content-Type: describing the body being sent or received
 
-Với POST JSON:
+For a JSON POST:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -104,39 +104,39 @@ Accept: application/json
 {"customerId":"22222222-2222-4222-8222-222222222222","totalMinorUnit":125000}
 ~~~
 
-Nếu body là JSON nhưng header nói **text/plain**, server có thể trả **415 Unsupported Media Type**. Nếu header đúng nhưng JSON **bị lỗi cú pháp**, thường gặp **400 Bad Request**. Nếu JSON parse được nhưng vi phạm quy tắc, server có thể trả **400 hoặc 422** theo hợp đồng.
+If the body is JSON but the header says **text/plain**, the server may return **415 Unsupported Media Type**. If the header is right but the JSON **has syntax errors**, you typically get **400 Bad Request**. If the JSON parses cleanly but violates rules, the server may return **400 or 422** per contract.
 
-**Phân loại:** 415 cho media type request không hỗ trợ, 400 cho JSON hỏng, 400/422 cho input sai quy tắc, 406 cho response không thương lượng được; 401/403 thuộc xác thực/phân quyền, không phải định dạng JSON.
+**Classification:** 415 for unsupported request media type, 400 for malformed JSON, 400/422 for rule-violating input, 406 for non-negotiable response; 401/403 relate to authentication/authorization, not JSON formatting.
 
-**Content-Type của request không buộc response cùng Content-Type.** POST JSON có thể trả 201 JSON, 202 với body job metadata, 204 không body, hoặc lỗi **application/problem+json**. Client đọc status và Content-Type phản hồi trước khi chọn decoder.
+**Request Content-Type does not force the response to share the same Content-Type.** A JSON POST can return 201 JSON, 202 with a job metadata body, 204 with no body, or an **application/problem+json** error. The client reads response status and Content-Type before choosing a decoder.
 
-### 4.1. Charset và body thực tế
+### 4.1. Charset and the actual body
 
-Khi encode JSON, dùng **UTF-8** và serializer JSON phù hợp. Media type đăng ký **application/json** không định nghĩa tham số charset chuẩn hóa như text/plain; nên ưu tiên **Content-Type: application/json**, gửi byte UTF-8, không tự thêm charset tùy ý.
+When encoding JSON, use **UTF-8** and an appropriate JSON serializer. The registered media type **application/json** does not define a standardized charset parameter like text/plain; prefer **Content-Type: application/json**, send UTF-8 bytes, and do not append arbitrary charset parameters.
 
-Nếu dùng **multipart/form-data** để upload, phải có **boundary** đúng với body; để HTTP library sinh Content-Type cùng boundary, không ép header trần rồi gửi body khác. Với **application/octet-stream**, media type chỉ phản ánh dữ liệu nhị phân, không tự nói filename an toàn.
+When using **multipart/form-data** for uploads, include a **boundary** matching the body; let the HTTP library generate Content-Type with the boundary rather than forcing a bare header and sending a mismatched body. With **application/octet-stream**, the media type only indicates binary data and does not imply a safe filename.
 
-**GET không body không cần Content-Type**; thêm mặc định trên mọi GET có thể làm mơ hồ contract và gây hành vi proxy/CORS không mong muốn.
+**Bodyless GETs do not need Content-Type**; setting one by default on all GETs muddies the contract and can cause unexpected proxy/CORS behavior.
 
-## 5. Authorization: Bearer token và ranh giới an toàn
+## 5. Authorization: Bearer tokens and security boundaries
 
-Với OAuth2 access token, client thường gửi:
+With an OAuth2 access token, the client usually sends:
 
 ~~~http
 Authorization: Bearer eyJ...<redacted>
 ~~~
 
-**Bearer** nghĩa là ai nắm token có thể sử dụng trong phạm vi quyền còn hiệu lực. **Không** gắn token vào query string, log, URL chuyển hướng, exception message hoặc telemetry. Luôn dùng **HTTPS với TLS validation hoạt động**, không tắt kiểm tra certificate/hostname.
+**Bearer** means whoever holds the token can use it within its valid permissions. **Never** put tokens in query strings, logs, redirect URLs, exception messages, or telemetry. Always use **HTTPS with active TLS validation**, and never disable certificate/hostname verification.
 
-Một số nguyên tắc:
+Key rules:
 
-1. Lấy access token từ **credential provider** hoặc OAuth client thích hợp; không hard-code token vào source hay Git.
-2. Dùng token đúng **audience, issuer, scope** của API đích. Token cho service A không tự dùng được với service B.
-3. Đặt Authorization **theo request hoặc theo client đã scope một origin/identity rõ ràng**; đừng dùng default token tenant A cho tenant B.
-4. Khi server trả **401** kèm **WWW-Authenticate**, client có thể xử lý challenge, refresh token theo OAuth flow được phép và thử lại **có giới hạn**. Không refresh vô hạn, không retry 403 thiếu scope như lỗi hết token.
-5. Với Basic authentication nếu legacy API yêu cầu, chỉ dùng trên TLS, tránh lưu password trong log; ưu tiên OAuth2/OIDC hoặc cơ chế chính thức nếu có.
+1. Obtain access tokens from a **credential provider** or proper OAuth client; never hard-code tokens in source code or Git.
+2. Use tokens matching the target API's **audience, issuer, and scope**. A token for service A does not automatically work for service B.
+3. Set Authorization **per request or per client scoped to a single explicit origin/identity**; never reuse tenant A's default token for tenant B.
+4. When the server returns **401** with **WWW-Authenticate**, the client can inspect the challenge, refresh the token via an allowed OAuth flow, and retry **with bounds**. Never refresh infinitely, and never retry a 403 missing-scope error as an expired token.
+5. For Basic authentication if required by a legacy API, use it only over TLS and avoid logging passwords; prefer OAuth2/OIDC or official mechanisms where available.
 
-### 5.1. 401 và 403 khác nhau
+### 5.1. 401 and 403 are different
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -144,36 +144,36 @@ WWW-Authenticate: Bearer realm="orders", error="invalid_token"
 Content-Type: application/problem+json
 ~~~
 
-**401** cho biết chưa xác thực hợp lệ; WWW-Authenticate mô tả challenge. **403** cho biết request bị từ chối dù danh tính đã được nhận diện, như thiếu scope orders.write hoặc không có quyền với order. Client không nên mặc định “đăng nhập lại sẽ giải quyết 403”.
+**401** indicates missing/invalid authentication; WWW-Authenticate describes the challenge. **403** means the request is denied even though the identity is recognized—such as lacking the orders.write scope or lacking access to the order. Clients must not assume "logging in again will solve 403".
 
-**HTTP client chỉ gửi credential**, không cấp quyền nghiệp vụ. Server phải kiểm tra quyền theo tenant/resource trên mỗi request.
+**The HTTP client only sends credentials**; it does not grant business permissions. The server must check tenant/resource permissions on every request.
 
-### 5.2. Cẩn trọng redirect và forwarding credential
+### 5.2. Careful with redirects and credential forwarding
 
-Không giả định thư viện Java xử lý redirect giống trình duyệt. Nếu theo **Location**, phải kiểm tra **scheme, host, port, method, body và Authorization policy**; tránh chuyển bearer token sang host lạ hoặc hạ cấp HTTP.
+Do not assume Java libraries handle redirects like browsers. If following **Location**, check **scheme, host, port, method, body, and Authorization policy**; avoid sending bearer tokens to unfamiliar hosts or downgrading to HTTP.
 
-Với credential, mặc định an toàn là **không tự theo redirect**, hoặc chỉ theo đích đã xác minh trong allowlist cùng trust boundary. **303** thường chuyển POST sang GET; **307/308** giữ method/body và có thể phát lại POST nguy hiểm. Redirect không thay idempotency hay phân quyền.
+With credentials, the safe default is **do not auto-follow redirects**, or follow only destinations verified on an allowlist within the same trust boundary. **303** normally switches POST to GET; **307/308** preserve method/body and can dangerously replay a POST. Redirects do not replace idempotency or authorization.
 
-## 6. Metadata request và response có chủ đích
+## 6. Intentional request and response metadata
 
-Metadata là **thông tin giao thức giúp thực hiện contract**, không phải nơi cất bí mật.
+Metadata is **protocol information that executes the contract**, not a place to hide secrets.
 
-| Metadata | Bên gửi phổ biến | Client cần làm gì? |
+| Metadata | Common sender | What must the client do? |
 | --- | --- | --- |
-| **X-Request-ID / traceparent** | Request, đôi khi response | Gắn correlation/trace đúng chuẩn, giới hạn và redaction. |
-| **Idempotency-Key** | Request tạo/cập nhật có side effect | Retry cùng key/payload theo contract; server lưu key nguyên tử. |
-| **If-Match / If-None-Match** | Conditional request | Chống lost update, cache revalidation; hiểu 412/304. |
-| **Location** | Response 201/3xx và một số 202 | URI mới, redirect hoặc monitor; đọc **theo status**. |
-| **ETag / Last-Modified** | Response | Lưu validator theo representation, phân biệt strong/weak. |
-| **Retry-After** | Response 429/503 và một số trường hợp | Chờ đúng định dạng và chỉ retry khi an toàn. |
-| **Cache-Control / Vary** | Response | Không cache private data trái chính sách; tôn trọng biến thể. |
-| **WWW-Authenticate** | Response 401 | Hiểu challenge, không log credential. |
-| **Link** | Response | Có thể chứa next page, docs, deprecation; chỉ follow quan hệ được tin. |
-| **Content-Disposition** | Response file | Sanitize filename khi lưu. |
+| **X-Request-ID / traceparent** | Request, sometimes response | Attach standard correlation/trace headers, bound length, and redact. |
+| **Idempotency-Key** | Mutating requests with side effects | Retry with same key/payload per contract; server stores key atomically. |
+| **If-Match / If-None-Match** | Conditional requests | Prevent lost updates, cache revalidation; handle 412/304. |
+| **Location** | 201/3xx and some 202 responses | New URI, redirect, or monitor; read **according to status**. |
+| **ETag / Last-Modified** | Response | Store validator per representation, distinguish strong/weak. |
+| **Retry-After** | 429/503 responses and some cases | Wait using proper format and retry only when safe. |
+| **Cache-Control / Vary** | Response | Never cache private data against policy; respect variants. |
+| **WWW-Authenticate** | 401 response | Understand challenge, never log credentials. |
+| **Link** | Response | May hold next page, docs, deprecation; follow only trusted relations. |
+| **Content-Disposition** | File response | Sanitize filename when saving. |
 
-**Lưu ý:** traceparent có chuẩn W3C; Idempotency-Key cần scope/retention; X-Request-ID không bảo đảm exactly-once hoặc quyền.
+**Note:** traceparent follows the W3C standard; Idempotency-Key needs scope/retention; X-Request-ID does not guarantee exactly-once execution or authorization.
 
-### 6.1. Conditional GET và ETag
+### 6.1. Conditional GET and ETag
 
 ~~~http
 GET /orders/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -188,7 +188,7 @@ Cache-Control: private, no-cache
 {"id":"11111111-1111-4111-8111-111111111111","status":"CREATED"}
 ~~~
 
-Lần sau:
+Next time:
 
 ~~~http
 GET /orders/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -200,9 +200,9 @@ ETag: "order-v7"
 Cache-Control: private, no-cache
 ~~~
 
-**304 không có JSON body**. Chỉ tận dụng khi có cache hợp lệ. PATCH/PUT chống ghi đè dùng strong **If-Match**, không khớp thường **412**.
+**304 has no JSON body.** Use it only when a valid cache exists. PATCH/PUT preventing overwrites uses strong **If-Match**, typically returning **412** on mismatch.
 
-### 6.2. Rate limit và Retry-After
+### 6.2. Rate limits and Retry-After
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -216,17 +216,17 @@ Content-Type: application/problem+json
 }
 ~~~
 
-**Retry-After** có thể là số giây hoặc HTTP-date; không hiểu số **5** là timestamp. Client cần deadline, backoff, jitter và giới hạn thử lại. Không retry POST gây side effect chỉ vì gặp 429/503 nếu không có idempotency phù hợp.
+**Retry-After** can be a number of seconds or an HTTP-date; never interpret **5** as a timestamp. Clients need deadlines, backoff, jitter, and retry limits. Do not retry side-effecting POSTs solely upon seeing 429/503 without proper idempotency.
 
-### 6.3. Không tin tuyệt đối metadata nhận được
+### 6.3. Never blindly trust received metadata
 
-**Location, Link, Content-Disposition, filename, correlation header** có thể đến từ thành phần bên ngoài hoặc bị điều khiển. Validate scheme/host/port, sanitize filename, giới hạn log và không để redirect dẫn tới SSRF hay rò bearer token.
+**Location, Link, Content-Disposition, filename, and correlation headers** may come from external components or be attacker-controlled. Validate scheme/host/port, sanitize filenames, bound logs, and prevent redirects from leading to SSRF or bearer token leaks.
 
-## 7. JDK HttpClient: header theo từng request
+## 7. JDK HttpClient: per-request headers
 
-**java.net.http.HttpClient** (JDK 11+) hỗ trợ HTTPS, HTTP/1.1 hoặc HTTP/2, redirect policy, timeout, đồng bộ và bất đồng bộ. Nó **không tự serialize JSON object Java**; bạn cần serializer (Jackson hoặc tương đương) và BodyPublisher phù hợp.
+**java.net.http.HttpClient** (JDK 11+) supports HTTPS, HTTP/1.1 or HTTP/2, redirect policies, timeouts, sync and async execution. It **does not automatically serialize Java JSON objects**; you need a serializer (Jackson or equivalent) and an appropriate BodyPublisher.
 
-### 7.1. Một client đọc và tạo Order
+### 7.1. A client reading and creating Orders
 
 ~~~java
 import java.io.IOException;
@@ -285,11 +285,11 @@ public final class OrdersJdkClient {
 }
 ~~~
 
-**Giới hạn:** token/key do provider tin cậy cấp; base URI cố định HTTPS, ID là UUID. **jsonBody do serializer tạo**, không nối raw user input. BodyHandlers.ofString **đọc toàn body vào RAM**, chỉ dùng cho JSON nhỏ; file lớn dùng ofFile/ofInputStream có quota và cleanup.
+**Constraints:** tokens/keys are supplied by trusted providers; base URI is fixed HTTPS, and ID is a UUID. **jsonBody is produced by a serializer**, never raw user string concatenation. `BodyHandlers.ofString` **reads the entire body into RAM**, suitable only for small JSON; large files must use `ofFile/ofInputStream` with quotas and cleanup.
 
-**Redirect.NEVER** để client tự xét Location; HTTP_2 có thể fallback HTTP/1.1. **Không tắt TLS validation**.
+**Redirect.NEVER** lets the client inspect Location itself; HTTP_2 can fall back to HTTP/1.1. **Never disable TLS validation.**
 
-### 7.2. Đọc status và media type trước khi parse
+### 7.2. Reading status and media type before parsing
 
 ~~~java
 import java.net.http.HttpResponse;
@@ -310,37 +310,37 @@ static void inspect(HttpResponse<String> response) {
             response.headers().firstValue("X-Request-ID");
 
     if (status == 204 || status == 304) {
-        // Không parse JSON body.
+        // Do not parse JSON body.
         return;
     }
     if (status >= 200 && status < 300
             && type.equals("application/json")) {
-        // Dùng ObjectMapper/Jackson parse Order DTO,
-        // kiểm tra schema và giới hạn dung lượng.
+        // Use ObjectMapper/Jackson to parse Order DTO,
+        // validate schema, and enforce size limits.
         return;
     }
     if (status >= 400
             && type.equals("application/problem+json")) {
-        // Parse Problem Details theo HTTP status và problem type.
+        // Parse Problem Details per HTTP status and problem type.
         return;
     }
     if (status >= 300 && status < 400) {
-        // Đọc Location, xác minh đích trước khi follow.
+        // Read Location, verify target before following.
         return;
     }
-    // Status hoặc media type bất ngờ: báo lỗi giao thức.
+    // Unexpected status or media type: report protocol error.
 }
 ~~~
 
-Đây là logic minh họa, chưa phải error handler đầy đủ. **401/403** có thể có body trống hoặc khác media type; client vẫn phải xử lý theo **status** và challenge. Không log nguyên response body chứa dữ liệu riêng. HTTP header names **không phân biệt chữ hoa/thường**.
+This is illustrative logic, not a complete error handler. **401/403** may have an empty body or another media type; the client must still react based on **status** and challenge. Never log full response bodies containing private data. HTTP header names are **case-insensitive**.
 
-**Gọi bất đồng bộ:** HttpClient.sendAsync(request, bodyHandler) trả CompletableFuture, nhưng hủy future không đồng nghĩa rollback tác dụng phụ server. connectTimeout khác timeout từng request; cần retry budget và giới hạn đồng thời.
+**Async calls:** `HttpClient.sendAsync(request, bodyHandler)` returns `CompletableFuture`, but canceling the future does not roll back server side effects. `connectTimeout` differs from per-request timeout; enforce a retry budget and concurrency limit.
 
-## 8. Spring RestClient: fluent API với headers rõ ràng
+## 8. Spring RestClient: fluent API with explicit headers
 
-**RestClient** (Spring Framework 6.1+, ví dụ Spring Boot 3.2+) là HTTP client đồng bộ. Nó dùng **HttpMessageConverter** để serialize/deserialize DTO khi có converter JSON tương ứng.
+**RestClient** (Spring Framework 6.1+, e.g., Spring Boot 3.2+) is a synchronous HTTP client. It uses **HttpMessageConverter** to serialize/deserialize DTOs when an appropriate JSON converter is present.
 
-### 8.1. POST JSON, Bearer token, Location
+### 8.1. JSON POST, Bearer token, Location
 
 ~~~java
 import java.util.UUID;
@@ -379,13 +379,13 @@ class OrdersRestClient {
 }
 ~~~
 
-**toEntity** giữ status, headers và DTO; kiểm 201/Location, không xem 202/204/3xx là Order mới.
+**toEntity** retains status, headers, and DTO; check for 201/Location and never treat 202/204/3xx as a newly created Order.
 
-**retrieve()** mặc định ném exception trên 4xx/5xx. Dùng **onStatus** hoặc RestClientResponseException để đọc status/headers/Problem Details, không retry mù.
+**retrieve()** throws an exception by default on 4xx/5xx. Use **onStatus** or RestClientResponseException to read status/headers/Problem Details; do not retry blindly.
 
-### 8.2. Header nào nên đặt mặc định?
+### 8.2. Which headers should be set as defaults?
 
-RestClient.Builder có thể cấu hình defaults, nhưng **không gắn Bearer token cụ thể cho một client chia sẻ nhiều tenant**:
+`RestClient.Builder` can configure defaults, but **never bind a specific Bearer token on a client shared across tenants**:
 
 ~~~java
 import org.springframework.http.HttpHeaders;
@@ -397,13 +397,13 @@ RestClient client = RestClient.builder()
         .build();
 ~~~
 
-**Accept mặc định** phù hợp nếu mọi endpoint trả JSON; **Content-Type mặc định trên GET/file upload** có thể sai hợp đồng. **Authorization nên đặt theo request**, lấy đúng identity và audience. Builder dùng chung không giữ credential tenant A khi gọi thay tenant B.
+**Default Accept** makes sense if every endpoint returns JSON; **default Content-Type on GET/file uploads** can violate contracts. **Authorization should be set per request**, using the right identity and audience. A shared builder must not hold tenant A's credentials when calling on behalf of tenant B.
 
-**RestTemplate** là client đồng bộ legacy; RestClient cũng đồng bộ nhưng dùng fluent API. Dùng WebClient nếu cần non-blocking I/O.
+**RestTemplate** is the legacy synchronous client; RestClient is also synchronous but uses a fluent API. Use WebClient if non-blocking I/O is required.
 
-## 9. Spring WebClient: headers trong reactive pipeline
+## 9. Spring WebClient: headers in a reactive pipeline
 
-**WebClient** phù hợp cho WebFlux hoặc luồng non-blocking. Nó vẫn tuân cùng contract:
+**WebClient** suits WebFlux or non-blocking flows. It follows the exact same contract:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -428,30 +428,30 @@ Mono<ResponseEntity<OrderView>> created = webClient.post()
         .toEntity(OrderView.class);
 ~~~
 
-Ví dụ giả định có **dto**, **accessToken**, **key** và **OrderView**. **Không gọi block()/subscribe() thủ công trong WebFlux handler**; trả Mono để framework quản lý. retrieve() phát error signal trên 4xx/5xx mặc định. Dùng **onStatus** hoặc **exchangeToMono** khi cần phân loại lỗi/status và đọc metadata; bảo đảm body được tiêu thụ/giải phóng đúng. ResponseEntity giữ Location/ETag ở response thành công.
+The example assumes **dto**, **accessToken**, **key**, and **OrderView** are defined. **Never call block()/subscribe() manually in a WebFlux handler**; return the Mono so the framework manages it. `retrieve()` emits an error signal on 4xx/5xx by default. Use **onStatus** or **exchangeToMono** when classifying errors/statuses and reading metadata; ensure the body is properly consumed/released. `ResponseEntity` preserves Location/ETag on successful responses.
 
-### 9.1. Filter và metadata đa tenant
+### 9.1. Filters and multi-tenant metadata
 
-- **JDK HttpClient:** tạo HttpRequest theo lần, token provider theo audience.
-- **RestClient:** request interceptors cho tracing/timeout; token theo identity và đích.
-- **WebClient:** ExchangeFilterFunction có thể gắn trace/request ID từ context; không gửi token của request hiện tại tới mọi upstream.
+- **JDK HttpClient:** construct HttpRequest per call, token provider per audience.
+- **RestClient:** request interceptors for tracing/timeouts; tokens scoped by identity and target.
+- **WebClient:** ExchangeFilterFunction can attach trace/request IDs from context; never send the current request's token to every upstream.
 
-Không log token qua wiretap, proxy diagnostics hay tracing attributes. **Reactor Context không tự biến thành ThreadLocal/MDC**. Chính sách redirect của từng underlying client có thể khác: phải kiểm thử thực tế thay vì sao chép giả định giữa thư viện.
+Never log tokens via wiretap, proxy diagnostics, or tracing attributes. **Reactor Context does not automatically become ThreadLocal/MDC.** Redirect policies of underlying clients may vary: test actual behavior rather than copying assumptions across libraries.
 
-## 10. Xử lý lỗi và retry theo status, không theo “có JSON”
+## 10. Error handling and retrying by status, not "if JSON exists"
 
-| Status | Chiến lược |
+| Status | Strategy |
 | --- | --- |
-| **200/201/202** | Kiểm tra media type, Location; 202 chưa hoàn tất công việc. |
-| **204/304** | Không parse body; 304 cần cache validator hợp lệ. |
-| **3xx** | Kiểm tra Location, origin, method và token policy trước khi follow. |
-| **400/406/415/422** | Sửa request/media type/data; retry y nguyên thường vô ích. |
-| **401/403** | 401 xét challenge/refresh giới hạn; 403 thường là quyền/scope. |
-| **404/410/409/412** | Không có/hết vòng đời/xung đột/precondition; xử lý theo contract. |
-| **429/503** | Tôn trọng Retry-After và retry budget. |
-| **5xx/network timeout** | Retry đọc có giới hạn; ghi chỉ khi chống trùng. |
+| **200/201/202** | Check media type, Location; 202 means work is not yet complete. |
+| **204/304** | Do not parse body; 304 requires a valid cache validator. |
+| **3xx** | Check Location, origin, method, and token policy before following. |
+| **400/406/415/422** | Fix request/media type/data; retrying identically is usually pointless. |
+| **401/403** | On 401 evaluate challenge/bounded refresh; 403 is usually permissions/scope. |
+| **404/410/409/412** | Missing/gone/conflict/precondition; handle per contract. |
+| **429/503** | Respect Retry-After and retry budget. |
+| **5xx/network timeout** | Retry reads with bounds; writes only with duplicate protection. |
 
-### 10.1. Problem Details khác JSON dữ liệu
+### 10.1. Problem Details is not business data JSON
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -466,21 +466,21 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Parse **application/problem+json** vào lỗi riêng với type/status/detail/code (extension nếu có), dùng HTTP status thực làm nền tảng, không tin mù trường status trong body. Hạn chế hiển thị detail raw nếu nó chứa dữ liệu nhạy cảm hoặc ngôn ngữ không phù hợp.
+Parse **application/problem+json** into a dedicated error type with type/status/detail/code (and extensions if present), using the actual HTTP status as the ground truth rather than blindly trusting a `status` field inside the body. Limit exposing raw `detail` if it may contain sensitive data or inappropriate phrasing.
 
-### 10.2. Retry và idempotency
+### 10.2. Retry and idempotency
 
-POST có thể đã commit dù client timeout trước khi nhận response. Gửi lại **không có idempotency** có thể tạo hai đơn. Với Idempotency-Key được hỗ trợ, server phải ràng buộc cùng key + payload + actor/operation theo contract và tránh ghi trùng bằng lưu trạng thái nguyên tử.
+A POST may have committed even if the client times out before receiving the response. Resending **without idempotency** can create two orders. When `Idempotency-Key` is supported, the server must bind key + payload + actor/operation per contract and prevent duplicate writes via atomic state storage.
 
-Retry cần **max attempts, total deadline, exponential backoff, jitter và cancellation**. Đừng retry chỉ vì gặp Retry-After nếu thao tác gây side effect không an toàn. Client thường **không biết chắc** server đã commit hay chưa khi mất kết nối.
+Retries need **max attempts, total deadline, exponential backoff, jitter, and cancellation**. Never retry solely because Retry-After is present if the operation has unsafe side effects. Clients normally **cannot know for certain** whether the server committed when a connection drops.
 
-## 11. Kiểm thử headers và response bằng Java/Spring
+## 11. Testing headers and responses with Java/Spring
 
-**Test cần kiểm tra request ở HTTP boundary**, không chỉ Java DTO hoặc log nội bộ.
+**Tests must inspect requests at the HTTP boundary**, not merely Java DTOs or internal logs.
 
-### 11.1. MockRestServiceServer kiểm tra RestClient
+### 11.1. MockRestServiceServer testing RestClient
 
-Ví dụ Spring Test, dùng **RestClient.Builder** và mock server gắn vào builder **trước khi build**:
+Spring Test example using **RestClient.Builder** with a mock server bound to the builder **before building**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -542,41 +542,41 @@ class OrdersRestClientTest {
 }
 ~~~
 
-Đoạn test dùng **record CreateOrder/OrderView ở phần 8** và Spring Test/JUnit/Jackson đã cấu hình. Token chỉ là **test-token giả**; không dùng access token thật trong fixture. Test này kiểm tra request/response contract của client, **không** chứng minh TLS, redirect, scope hoặc server authorization. Test wire-level qua HTTP test server và gateway thật để kiểm chứng những phần đó.
+This snippet uses **records CreateOrder/OrderView from section 8** and configured Spring Test/JUnit/Jackson. The token is a **synthetic test-token**; never put real access tokens in fixtures. This test verifies the client's request/response contract, **not** TLS, redirects, scopes, or server authorization. Run wire-level tests through an HTTP test server and real gateway to verify those.
 
-### 11.2. Ma trận test bắt buộc
+### 11.2. Required test matrix
 
-| ID | Trường hợp | Kỳ vọng |
+| ID | Case | Expectation |
 | --- | --- | --- |
-| H01 | GET JSON | **Accept** đúng; không ép Content-Type khi không có body. |
-| H02 | POST JSON | Content-Type, body UTF-8, Bearer, Idempotency-Key đúng. |
-| H03 | API trả 201 | Đọc được **Location** và DTO. |
-| H04 | API trả 204/304 | Không cố deserialize JSON rỗng; validator/cache xử lý đúng. |
-| H05 | 406/415 | Báo negotiation/representation error rõ ràng, không retry mù. |
-| H06 | 401/403 | Refresh tối đa theo policy; 403 không biến thành vòng lặp token. |
-| H07 | 429 với Retry-After hoặc timeout sau POST | Backoff có deadline; key không sinh job/order trùng. |
-| H08 | 302/303/307 tới host lạ | Không phát lại bearer token hoặc POST body sang đích không tin. |
-| H09 | Problem Details, Content-Type lạ, JSON sai | Parse theo status/media type, lỗi có kiểm soát. |
-| H10 | Header do người dùng kiểm soát chứa CR/LF/URL | Không header injection, không SSRF, không log secrets. |
+| H01 | GET JSON | Correct **Accept**; no forced Content-Type without a body. |
+| H02 | POST JSON | Correct Content-Type, UTF-8 body, Bearer, Idempotency-Key. |
+| H03 | API returns 201 | Reads **Location** and DTO. |
+| H04 | API returns 204/304 | Does not attempt to deserialize empty JSON; handles validator/cache properly. |
+| H05 | 406/415 | Reports negotiation/representation error clearly, no blind retry. |
+| H06 | 401/403 | Bounded refresh per policy; 403 does not trigger a token loop. |
+| H07 | 429 with Retry-After or POST timeout | Bounded backoff with deadline; key prevents duplicate job/order. |
+| H08 | 302/303/307 to foreign host | Does not replay bearer token or POST body to untrusted target. |
+| H09 | Problem Details, unexpected Content-Type, invalid JSON | Parsed by status/media type, controlled failure. |
+| H10 | User-controlled header containing CR/LF/URL | No header injection, no SSRF, no secret logging. |
 
-## 12. Bài tập: Java client gọi dịch vụ xuất báo cáo
+## 12. Exercise: Java client calling a report export service
 
-Một API có **POST /exports** nhận JSON và trả **202 Location: /jobs/{id}**, **GET /jobs/{id}** trả JSON trạng thái; khi xong có thể trả **303 Location: /reports/{id}**. GET report trả CSV. API dùng OAuth2 Bearer, có ETag cho trạng thái và có thể trả 429.
+An API has **POST /exports** accepting JSON and returning **202 Location: /jobs/{id}**, **GET /jobs/{id}** returning status JSON; when done it may return **303 Location: /reports/{id}**. GET report returns CSV. The API uses OAuth2 Bearer, supports ETag on status, and may return 429.
 
-Hãy xác định: (1) Accept/Content-Type/Authorization cho POST và GET job; (2) header nào chỉ đặt trên POST; (3) cách phân biệt Location của **202** và **303**; (4) cách tải CSV mà không gửi token sang origin lạ; (5) xử lý 304, 401, 429 và timeout sau POST; (6) các test cần viết cho header và redirect.
+Determine: (1) Accept/Content-Type/Authorization for POST and GET job; (2) which header goes only on POST; (3) how to distinguish **202** and **303** Location headers; (4) how to download CSV without sending the token to a foreign origin; (5) handling 304, 401, 429, and POST timeout; (6) tests needed for headers and redirects.
 
-**Hướng giải:** POST có Accept JSON/Problem, Content-Type JSON, Bearer và Idempotency-Key. GET job có Accept JSON, Bearer, **không cần Content-Type**; có thể gửi If-None-Match khi có cached representation. **202 Location** là monitor URL theo contract, không bắt client tự redirect; **303 Location** là chỉ dẫn truy xuất kết quả bằng GET, nhưng cần xác minh đích và credential policy. CSV nên có Accept: text/csv, tải streaming với giới hạn kích thước. 304 dùng cache hợp lệ; 401 xử lý challenge/refresh có giới hạn; 429 theo Retry-After/backoff. Nếu POST timeout, retry chỉ bằng chính sách idempotency đã được server hỗ trợ.
+**Solution guide:** POST carries Accept JSON/Problem, Content-Type JSON, Bearer, and Idempotency-Key. GET job carries Accept JSON, Bearer, **no Content-Type needed**; it can send `If-None-Match` when a cached representation exists. **202 Location** is a monitor URL per contract, not forcing automatic redirect; **303 Location** instructs retrieving the result via GET, subject to target and credential policy checks. CSV needs `Accept: text/csv` and bounded streaming download. 304 uses a valid cache; 401 handles challenge/bounded refresh; 429 respects Retry-After/backoff. If POST times out, retry only with server-supported idempotency policy.
 
-## 13. Checklist trước khi phát hành Java HTTP client
+## 13. Pre-release checklist for Java HTTP clients
 
-- [ ] **Accept** mô tả response muốn nhận; **Content-Type** mô tả body gửi, không gắn mặc định vô lý vào GET.
-- [ ] Đọc **response Content-Type và status** trước khi deserialize; tách JSON nghiệp vụ khỏi Problem Details.
-- [ ] Authorization lấy từ credential provider, đúng audience/scope, dùng TLS có kiểm chứng; không log token.
-- [ ] Client chia sẻ nhiều tenant không có bearer token mặc định của một tenant.
-- [ ] Redirect kiểm scheme/host/port/method và không chuyển token/body tới nguồn không tin cậy.
-- [ ] Location, ETag, Retry-After, WWW-Authenticate, Cache-Control và metadata khác được hiểu theo status/contract.
-- [ ] GET 304/204 không parse body; POST 201 kiểm Location, POST 202 theo monitor.
-- [ ] Retry có budget/backoff và idempotency khi cần; request ID không thay Idempotency-Key.
-- [ ] Test cả happy path lẫn 401/403/406/415/429, redirect cross-origin, input header lạ và timeout.
+- [ ] **Accept** states the desired response representation; **Content-Type** describes the sent body and is not blindly attached to GET.
+- [ ] Read **response Content-Type and status** before deserializing; separate business JSON from Problem Details.
+- [ ] Obtain Authorization from a credential provider with matching audience/scope, using verified TLS; never log tokens.
+- [ ] Clients shared across tenants do not carry a default bearer token of a single tenant.
+- [ ] Redirects check scheme/host/port/method and never leak tokens/bodies to untrusted sources.
+- [ ] Location, ETag, Retry-After, WWW-Authenticate, Cache-Control, and other metadata are interpreted per status/contract.
+- [ ] GET 304/204 never parse a body; POST 201 checks Location, POST 202 follows the monitor.
+- [ ] Retries have budgets/backoff and idempotency where needed; request ID does not replace Idempotency-Key.
+- [ ] Test both happy paths and 401/403/406/415/429, cross-origin redirects, malformed header inputs, and timeouts.
 
-**Kết luận:** một Java HTTP client đúng REST contract không chỉ biết gọi method và parse JSON. Nó phải **nói rõ representation muốn nhận (Accept), mô tả body gửi (Content-Type), gửi credential an toàn (Authorization), đọc metadata theo status và kiểm thử các nhánh lỗi/redirect/retry**. Giữ các quyết định này nhất quán giữa JDK HttpClient, Spring RestClient và WebClient giúp tích hợp dự đoán được, tránh rò thông tin và giảm lỗi khó tái hiện ở production.
+**Conclusion:** A REST-compliant Java HTTP client does more than call a method and parse JSON. It must **explicitly declare the expected representation (Accept), describe the outgoing body (Content-Type), transmit credentials safely (Authorization), interpret metadata per status, and test error/redirect/retry paths**. Keeping these decisions consistent across JDK HttpClient, Spring RestClient, and WebClient makes integrations predictable, prevents leaks, and eliminates hard-to-reproduce production bugs.

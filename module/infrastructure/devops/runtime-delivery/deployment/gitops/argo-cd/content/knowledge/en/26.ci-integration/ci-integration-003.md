@@ -1,25 +1,25 @@
-# Kiểm tra manifest được render trong pull request
+# Validating Rendered Manifests in Pull Requests
 
-Một pull request GitOps có thể chỉ đổi một dòng trong `values.yaml` hoặc một patch Kustomize nhưng làm thay đổi hàng chục tài nguyên ở nhiều môi trường. Review dòng Git cho biết tác giả sửa gì; review manifest sau render cho biết cấu hình Kubernetes nào sẽ được tạo ra từ thay đổi đó.
+A GitOps pull request may change only one line in `values.yaml` or a Kustomize patch yet alter dozens of resources across multiple environments. Reviewing the Git line diff shows what the author edited; reviewing the rendered manifests shows what Kubernetes configuration will actually be produced from that change.
 
-Trong mô hình dùng Argo CD, CI nên tạo bằng chứng để quyết định có đưa cấu hình vào nhánh được triển khai hay không. Sau khi thay đổi được chấp nhận vào nguồn Git mà Application theo dõi, Argo CD mới thực hiện đối soát và đồng bộ theo chính sách của ứng dụng. Kiểm tra PR không cần đồng nghĩa với việc cấp cho job quyền triển khai. Cách phân chia này phù hợp với luồng cập nhật cấu hình trong Git mà [tài liệu CI của Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/) mô tả.
+In an Argo CD-based model, CI should generate evidence to decide whether configuration enters the deployed branch. Only after the change is accepted into the Git source tracked by the Application does Argo CD reconcile and sync per the application's policy. PR validation does not require granting the job deployment privileges. This separation aligns with the Git config update workflow described in [Argo CD CI Automation](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/).
 
-Bài học xây dựng quy trình kiểm tra hai trạng thái Git, render những đích chịu ảnh hưởng, xác thực đầu ra và cung cấp diff đủ rõ để người review đánh giá tác động. Ví dụ chính dùng Kustomize; các nguyên tắc cũng áp dụng cho Helm và các nguồn mà Argo CD hỗ trợ.
+This lesson builds a workflow to inspect two Git states, render affected targets, validate the outputs, and present a clear diff so reviewers can assess impact. The primary examples use Kustomize; the principles also apply to Helm and other sources supported by Argo CD.
 
-## 1. Kết quả cần có từ một lần kiểm tra PR
+## 1. Required Outputs from a PR Validation Run
 
-Một báo cáo hữu ích phải trả lời được các câu hỏi sau:
+A useful report must answer the following questions:
 
-- Base và candidate là những commit nào? Candidate là đầu nhánh PR hay kết quả merge thử?
-- Những Application, cluster, namespace và render root nào đã được kiểm tra?
-- CI dùng renderer, phiên bản, tham số và dependency nào?
-- Candidate sinh thêm, đổi hoặc loại bỏ những tài nguyên nào?
-- Kiểm tra schema và policy nào đã chạy, kiểm tra nào thất bại hoặc chưa được thực hiện?
-- Có thay đổi vượt phạm vi dự kiến, chẳng hạn sửa production trong PR chỉ dành cho development, hay không?
+- Which commits are the base and candidate? Is the candidate the PR branch head or a trial merge result?
+- Which Applications, clusters, namespaces, and render roots were checked?
+- Which renderer, version, parameters, and dependencies did CI use?
+- Which resources does the candidate add, modify, or remove?
+- Which schema and policy checks ran, and which failed or were not executed?
+- Are there changes outside the expected scope, such as modifying production in a development-only PR?
 
-Một dòng “YAML valid” không chứa đủ thông tin này. Ngược lại, một diff rất dài nhưng không có định danh target cũng khiến người review không biết thay đổi sẽ áp dụng ở đâu.
+A single line saying "YAML valid" lacks this information. Conversely, a massive diff lacking target identifiers also leaves reviewers unable to tell where changes will apply.
 
-Giả sử repository có cấu trúc:
+Suppose a repository has this structure:
 
 ~~~text
 apps/
@@ -34,53 +34,53 @@ apps/
         kustomization.yaml
 ~~~
 
-Nếu PR sửa `base/settings.yaml`, cả overlay dev và prod đều có thể đổi. Một pipeline chỉ tìm thư mục có tên `prod` trong danh sách file thay đổi sẽ bỏ sót tác động này.
+If a PR edits `base/settings.yaml`, both the dev and prod overlays can change. A pipeline that simply checks for `prod` in the list of modified filenames will miss this impact.
 
-Bằng chứng cần review là:
+The evidence needed for review is:
 
 ~~~text
-base Git + cấu hình render  → desired manifests trước PR
-candidate Git + cấu hình render → desired manifests sau PR
-                               ↓
-                schema, policy, phạm vi, diff
+base Git + render config      → desired manifests before PR
+candidate Git + render config → desired manifests after PR
+                                       ↓
+                        schema, policy, scope, diff
 ~~~
 
-Đây là so sánh hai trạng thái mong muốn. Nó khác với so sánh desired state với live state trong cluster. Một PR có thể không thay đổi cấu hình đang xét nhưng cluster vẫn có drift; cũng có thể PR làm thay đổi cấu hình trong khi cluster hiện tại hoàn toàn đồng bộ với Git cũ.
+This is a comparison of two desired states. It differs from comparing desired state against live state in a cluster. A PR might make no change to the configuration under review while the cluster still has drift; or a PR might change configuration while the current cluster is completely synced with old Git.
 
-## 2. Phân biệt các lớp kiểm tra
+## 2. Distinguishing Validation Layers
 
-Không nên gộp mọi kết quả thành một nhãn “deploy được”.
+Do not collapse all outcomes into a single "deployable" label.
 
-| Lớp | Câu hỏi được trả lời | Ví dụ lỗi | Giới hạn |
+| Layer | Question Answered | Example Failure | Limitation |
 |---|---|---|---|
-| Cú pháp nguồn | File có đọc được theo định dạng không? | YAML sai thụt lề | Chưa áp dụng template hoặc patch |
-| Render | Renderer có tạo được tập manifest không? | Patch không tìm thấy đối tượng, thiếu values | Có thể tạo ra cấu hình không phù hợp |
-| Cấu trúc đầu ra | Có đối tượng và định danh hợp lệ không? | Rỗng ngoài dự kiến, trùng tài nguyên | Chưa chứng minh API server chấp nhận |
-| Schema | Field và kiểu dữ liệu có khớp schema đã chọn không? | `replicas` là chuỗi | Schema có thể khác cluster thực |
-| Policy | Cấu hình có tuân thủ quy ước của tổ chức không? | Namespace sai, image không được phép | Chỉ kiểm được quy tắc đã viết |
-| Server dry-run | API server kiểm tra request ra sao trong môi trường xác định? | Admission từ chối, CRD chưa có | Không chạy workload |
-| Sau triển khai | Controller và ứng dụng có đạt yêu cầu vận hành không? | ImagePullBackOff, lỗi kết nối DB | Xảy ra ở giai đoạn triển khai và quan sát runtime |
+| Source syntax | Are files readable in their format? | Bad YAML indentation | Templates or patches not yet applied |
+| Render | Can the renderer generate a manifest set? | Patch target not found, missing values | May still generate unsuitable config |
+| Output structure | Are objects and identifiers valid? | Unexpectedly empty, duplicate resources | Does not prove API server acceptance |
+| Schema | Do fields and types match the chosen schema? | `replicas` is a string | Schema may differ from actual cluster |
+| Policy | Does config obey organizational rules? | Wrong namespace, disallowed image | Checks only rules that were written |
+| Server dry-run | How does the API server validate requests in a specific env? | Admission rejected, CRD missing | Does not run workloads |
+| Post-deployment | Do controller and app meet operational requirements? | ImagePullBackOff, DB connection error | Occurs during deployment and runtime observation |
 
-Ví dụ một Deployment dùng image không tồn tại vẫn có thể render và qua schema. Một Service có selector không khớp Pod cũng có thể là một đối tượng hợp lệ về cấu trúc. Những lỗi này cần kiểm tra bổ sung, không thể suy ra chỉ từ exit code của renderer.
+For example, a Deployment referencing a nonexistent image can still render and pass schema validation. A Service whose selector matches no Pods can still be structurally valid. These issues require additional checks and cannot be inferred merely from a renderer's exit code.
 
-Theo [tài liệu Helm template](https://helm.sh/docs/helm/helm_template/), render cục bộ không thực hiện đầy đủ kiểm tra phía server, chẳng hạn xác minh API có được cluster hỗ trợ. Vì vậy, `helm template` trả về thành công là bằng chứng về bước render, chưa phải bằng chứng về triển khai.
+According to [Helm template documentation](https://helm.sh/docs/helm/helm_template/), local rendering does not perform full server-side validation, such as verifying whether an API is supported by the cluster. Thus, `helm template` returning success is evidence for the render step, not evidence for deployment.
 
-## 3. Chốt định danh base và candidate trước khi render
+## 3. Locking Base and Candidate Identifiers Before Rendering
 
-### 3.1. Chọn loại so sánh có chủ đích
+### 3.1. Choosing the Comparison Type Deliberately
 
-Có hai cách thường gặp:
+There are two common approaches:
 
-| Cách chọn | Ý nghĩa | Điều cần lưu ý |
+| Approach | Meaning | Considerations |
 |---|---|---|
-| Base commit so với PR head commit | Xem nội dung mà nhánh PR đề xuất so với một mốc xác định | Có thể chưa bao gồm thay đổi mới của nhánh đích |
-| Base commit so với merge candidate | Kiểm tra kết quả giả định khi tích hợp PR vào nhánh đích | Phải tạo lại khi base hoặc head thay đổi |
+| Base commit vs. PR head commit | Shows what the PR branch proposes against a fixed point | May exclude recent changes on the target branch |
+| Base commit vs. merge candidate | Tests the hypothetical result of integrating the PR into the target branch | Must be regenerated when base or head changes |
 
-Đối với gate trước merge, merge candidate thường hữu ích vì phát hiện tương tác với thay đổi vừa có trên nhánh đích. Nếu hệ thống chọn PR head để kiểm tra, báo cáo phải nói rõ điều đó; không gọi nó là kiểm tra kết quả merge.
+For a pre-merge gate, a merge candidate is generally useful because it catches interactions with recent target-branch changes. If a system chooses to check the PR head instead, the report must explicitly state so; do not call it a merge-result check.
 
-Trong GitHub Actions, với sự kiện `pull_request` của PR mở có thể merge, checkout mặc định thường lấy nhánh merge thử và `GITHUB_SHA` là SHA của merge commit đó. SHA của đầu nhánh PR nằm ở `github.event.pull_request.head.sha`. Không dùng hai giá trị này thay thế nhau trong báo cáo. Xem [mô tả sự kiện pull_request của GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
+In GitHub Actions, on a `pull_request` event for a mergeable open PR, default checkout usually fetches the trial merge ref and `GITHUB_SHA` is that merge commit's SHA. The PR head SHA lives in `github.event.pull_request.head.sha`. Do not interchange these two values in reports. See [GitHub pull_request event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
 
-Một record tối thiểu có thể là:
+A minimal record might look like:
 
 ~~~text
 pull_request: 184
@@ -93,97 +93,97 @@ checked_targets:
   - catalog-prod
 ~~~
 
-Các chuỗi trong ngoặc nhọn là chỗ phải thay bằng giá trị thực, không phải SHA hợp lệ.
+Bracketed strings are placeholders to be replaced with real values, not valid SHAs.
 
-### 3.2. Gắn kết quả vào đúng revision
+### 3.2. Tying Results to Exact Revisions
 
-Đừng bắt đầu job với `main` rồi đến cuối job lại đọc `main` để ghi báo cáo. Nhánh có thể đã dịch chuyển trong lúc job chạy. Resolve commit một lần, checkout vào thư mục riêng và dùng cùng snapshot cho toàn bộ các bước.
+Do not start a job from `main` and then re-read `main` at the end of the job to write the report. The branch could advance while the job runs. Resolve commits once, check them out into separate directories, and use the exact same snapshots across all steps.
 
-Khi head PR, base, dependency dùng chung hoặc cấu hình render thay đổi, bằng chứng cũ cần được đánh giá lại. Một approval trên diff của candidate A không tự động chứng minh candidate B có cùng tác động.
+Whenever the PR head, base, shared dependencies, or render configurations change, prior evidence must be re-evaluated. Approval on candidate A's diff does not automatically prove candidate B has the same impact.
 
-Với hàng đợi merge, kiểm tra kết quả tích hợp mà hàng đợi thực sự dự định đưa vào nhánh đích. Cấu hình sự kiện CI phải phù hợp với cơ chế hàng đợi của nền tảng; không giả định job trên PR head đã bao phủ mọi tổ hợp merge sau đó.
+With merge queues, validate the actual integration result the queue intends to land on the target branch. CI event triggers must align with your platform's queue mechanism; do not assume checks on the PR head cover every later merge combination.
 
-### 3.3. Tạo hai checkout, không đổi qua lại một thư mục
+### 3.3. Use Two Checkouts, Do Not Switch Back and Forth in One Directory
 
-CI có thể dùng hai checkout sạch hoặc hai Git worktree đã checkout tại commit cụ thể:
+CI can use two clean checkouts or two Git worktrees checked out at specific commits:
 
 ~~~text
 workspace/
-  base/          # một snapshot Git cố định
-  candidate/     # một snapshot Git cố định khác
-  trusted-ci/    # chương trình kiểm tra đã được tin cậy
-  artifacts/     # đầu ra của lần chạy
+  base/          # one fixed Git snapshot
+  candidate/     # another fixed Git snapshot
+  trusted-ci/    # trusted validation programs
+  artifacts/     # run outputs
 ~~~
 
-Đặt công cụ kiểm tra và artifact ngoài cây nguồn đang được so sánh giúp tránh vô tình dùng đầu ra cũ làm đầu vào. Không đặt artifact vào thư mục đang được Kustomize đọc qua một cấu hình thu thập file rộng.
+Placing validation tools and artifacts outside the source trees being compared prevents accidentally feeding old outputs back in as inputs. Do not put artifacts inside a directory read by Kustomize via broad file collection patterns.
 
-Các job song song nên có thư mục đầu ra riêng. File `prod.yaml` do job trước để lại không được coi là output của job hiện tại.
+Parallel jobs should use separate output directories. A `prod.yaml` file left behind by an earlier job must never be treated as the current job's output.
 
-## 4. Xác định đầy đủ các render root chịu ảnh hưởng
+## 4. Identifying All Affected Render Roots
 
-### 4.1. Render root là điểm vào của renderer
+### 4.1. A Render Root Is the Renderer's Entry Point
 
-Với Kustomize, render root thường là một overlay có `kustomization.yaml`. Với Helm, một root cần thêm chart, release name và bộ values của một target. Một thư mục Git không phải lúc nào cũng tương ứng với một target triển khai.
+For Kustomize, a render root is typically an overlay containing `kustomization.yaml`. For Helm, a root also needs a chart, release name, and target values set. A Git directory does not always map one-to-one with a deployment target.
 
-Định nghĩa inventory rõ ràng, chẳng hạn:
+Define an explicit inventory, for example:
 
-| Target | Application dự kiến | Cluster logic | Namespace | Root |
+| Target | Expected Application | Logical Cluster | Namespace | Root |
 |---|---|---|---|---|
 | `catalog-dev` | `catalog-dev` | `lab-west` | `catalog-dev` | `apps/catalog/overlays/dev` |
 | `catalog-prod` | `catalog-prod` | `prod-west` | `catalog-prod` | `apps/catalog/overlays/prod` |
 
-Cluster logic là khóa trong inventory, không cần đưa credential của cluster đó vào job render.
+The logical cluster is an inventory key; credentials for that cluster do not need to be given to the render job.
 
-Một root có thể triển khai tới nhiều cluster với capability khác nhau. Khi đó cần nhiều cấu hình target dù đường dẫn Git giống nhau.
+A single root might deploy to multiple clusters with differing capabilities. That requires multiple target configs even when the Git path is identical.
 
-### 4.2. Danh sách file đổi chỉ là đầu vào của tính toán ảnh hưởng
+### 4.2. Changed File Lists Are Only Inputs to Impact Calculation
 
-Quy tắc phạm vi nên xét ít nhất:
+Scope rules should consider at least:
 
-- Overlay thay đổi: kiểm tra target sử dụng overlay đó.
-- Base hoặc component dùng chung thay đổi: kiểm tra mọi root phụ thuộc vào nó.
-- Chart dependency hoặc values dùng chung thay đổi: kiểm tra mọi bộ render liên quan.
-- Application, ApplicationSet, inventory hoặc cấu hình toolchain thay đổi: xét lại cách chọn target và cách render.
-- Policy, schema snapshot hoặc chương trình kiểm tra thay đổi: không được âm thầm bỏ gate bằng chính thay đổi đó.
+- Overlay changed: check targets using that overlay.
+- Shared base or component changed: check every root depending on it.
+- Chart dependency or shared values changed: check every related render set.
+- Application, ApplicationSet, inventory, or toolchain config changed: re-evaluate target selection and rendering.
+- Policies, schema snapshots, or validation scripts changed: never let that change silently bypass its own gate.
 
-Với repository nhỏ, render toàn bộ inventory thường dễ kiểm soát hơn một bộ lọc thông minh nhưng bỏ sót dependency. Khi repository lớn, có thể dùng đồ thị phụ thuộc; một dependency chưa phân loại nên dẫn tới phạm vi rộng hơn hoặc lỗi cần xử lý, không tự chuyển thành “không ảnh hưởng”.
+For small repositories, rendering the entire inventory is often easier to control than a clever filter that misses dependencies. For large repositories, a dependency graph can be used; an unclassified dependency should widen scope or trigger an actionable error rather than defaulting to "no impact."
 
-Inventory cũng cần được review. Nếu PR xóa target `catalog-prod` khỏi inventory rồi pipeline chỉ đọc inventory của candidate, việc mất kiểm tra production có thể bị che giấu. Một cách thiết kế là xét hợp của target ở base và candidate, đồng thời báo riêng target thêm hoặc bị loại bỏ.
+The inventory itself needs review. If a PR deletes the `catalog-prod` target from the inventory and the pipeline reads only the candidate's inventory, dropping production checks could be hidden. One design pattern is to evaluate the union of targets in base and candidate while explicitly reporting added or removed targets.
 
-### 4.3. ApplicationSet cần thêm một tầng kiểm tra
+### 4.3. ApplicationSets Require an Additional Validation Layer
 
-Render ra một ApplicationSet CR chỉ chứng minh manifest của ApplicationSet đã được tạo. Nó chưa chứng minh danh sách Application mà generator sẽ sinh, càng chưa chứng minh workload của từng Application.
+Rendering an ApplicationSet CR only proves the ApplicationSet manifest itself was generated. It does not prove what list of Applications the generators will produce, nor each Application's workloads.
 
-Nếu generator phụ thuộc Git, danh sách cluster đăng ký hoặc API của nhà cung cấp, báo cáo phải phân biệt đầu vào nào đã có snapshot và đầu vào nào chưa được mô phỏng. Không đánh dấu “toàn bộ ứng dụng hợp lệ” khi job mới chỉ kiểm tra schema của ApplicationSet.
+If generators depend on Git, registered cluster lists, or provider APIs, reports must distinguish which inputs were snapshotted versus which were not simulated. Never mark "all apps valid" when a job only checked the ApplicationSet schema.
 
-Một thay đổi template có thể ảnh hưởng nhiều Application. Review cần đánh giá cả thay đổi số lượng/đích Application và manifest của các workload đại diện hoặc toàn bộ tập target phù hợp với quy mô hệ thống.
+A template change can affect many Applications. Review must evaluate both changes to Application count/destinations and manifests of representative workloads or the full target set suited to system scale.
 
-## 5. Làm cho môi trường render gần với Argo CD
+## 5. Matching the Render Environment Closely to Argo CD
 
-Cùng một commit không bảo đảm cùng một output nếu renderer hoặc dependency khác nhau.
+The same commit does not guarantee the same output if renderers or dependencies differ.
 
 ### 5.1. Kustomize
 
-Đối chiếu phiên bản Kustomize và các tùy chọn build mà Argo CD thực sự dùng. Argo CD có cấu hình build options và có thể đăng ký nhiều phiên bản Kustomize; Application còn có thể chọn phiên bản cụ thể. Các khả năng này được mô tả trong [tài liệu Kustomize của Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
+Verify the Kustomize version and build options Argo CD actually uses. Argo CD supports configurable build options and can register multiple Kustomize versions; an Application can also pick a specific version. These capabilities are described in [Argo CD Kustomize documentation](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
 
-Ngoài source trong Git, chú ý các biến đổi do `spec.source.kustomize` của Application cung cấp, chẳng hạn image override, namespace, prefix, suffix hoặc patch. Chạy `kustomize build` trực tiếp trên overlay nhưng bỏ qua các override đang tồn tại sẽ tạo một phép kiểm tra khác với phép render của Argo CD.
+Beyond Git sources, account for transformations supplied by `spec.source.kustomize` on the Application, such as image overrides, namespace, prefix, suffix, or patches. Running `kustomize build` directly on an overlay while ignoring existing overrides produces a different check than Argo CD's render.
 
-Không mặc định thêm `--enable-alpha-plugins`, plugin thực thi hoặc nới load restriction chỉ để PR qua được. Nếu tổ chức cần những khả năng đó, chúng trở thành một phần của hợp đồng render và cần một môi trường thực thi được kiểm soát.
+Do not add `--enable-alpha-plugins`, executable plugins, or relaxed load restrictions by default just to get a PR through. If the organization requires those features, they become part of the render contract and require a controlled execution environment.
 
 ### 5.2. Helm
 
-Ghi rõ:
+Specify explicitly:
 
-- Chart và phiên bản hoặc gói chart đã resolve.
-- Phiên bản Helm.
-- Release name và namespace.
-- Thứ tự values files, values inline, `valuesObject` và parameters.
-- Các capability như Kubernetes version và API versions.
-- Cách xử lý CRD, test manifest và các tùy chọn bổ sung đang dùng.
+- The chart and resolved version or chart package.
+- The Helm version.
+- Release name and namespace.
+- Ordering of values files, inline values, `valuesObject`, and parameters.
+- Capabilities such as Kubernetes version and API versions.
+- Handling of CRDs, test manifests, and any extra flags in use.
 
-Trong Argo CD, thứ tự ưu tiên values từ thấp lên cao là values mặc định của chart, `valueFiles`, `values`, `valuesObject`, rồi `parameters`. Khi có nhiều values files, file đứng sau có thể ghi đè file trước. Vì vậy chỉ kiểm tra một file production mà quên parameters ở Application có thể đưa ra kết luận sai. Xem [Helm values trong Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence).
+In Argo CD, value precedence from lowest to highest is chart defaults, `valueFiles`, `values`, `valuesObject`, and then `parameters`. With multiple values files, later files can override earlier ones. Hence checking only a production values file while ignoring Application parameters can lead to false conclusions. See [Helm values in Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence).
 
-Ví dụ lệnh render cho một cấu hình đã được xác định:
+Example render command for a defined configuration:
 
 ~~~bash
 helm template catalog ./charts/catalog \
@@ -195,27 +195,27 @@ helm template catalog ./charts/catalog \
   > catalog-prod.yaml
 ~~~
 
-`1.34.0` ở đây là giá trị minh họa cho một target giả định, không phải chỉ dẫn dùng phiên bản đó cho mọi cluster. API version cần đưa vào danh sách phải phù hợp với môi trường đích và cách chart dùng `Capabilities`.
+`1.34.0` here is an illustrative value for a hypothetical target, not an instruction to use that version for every cluster. The API versions listed must match the target environment and how the chart uses `Capabilities`.
 
-Lệnh này cũng chưa mô phỏng mọi cấu hình Argo CD. Nếu Application có thêm values hoặc tham số, phải đưa chúng vào hợp đồng render tương ứng. Với nhiều source, phải resolve đúng các revision của chart và repository values trong cùng một lần kiểm tra.
+This command also does not simulate every Argo CD setting. If an Application adds extra values or parameters, include them in the corresponding render contract. With multiple sources, resolve the exact revisions of both chart and values repositories in the same validation pass.
 
-### 5.3. Dependency và tính ổn định
+### 5.3. Dependencies and Determinism
 
-Pinning cần bao phủ cả đầu vào gián tiếp: remote Kustomize base, chart dependency, plugin, công cụ và dữ liệu được tải khi render. Pin source gốc vào commit nhưng để remote base theo một nhánh có thể thay đổi vẫn cho phép output đổi mà PR không đổi.
+Pinning must cover indirect inputs: remote Kustomize bases, chart dependencies, plugins, tools, and data fetched during rendering. Pinning the root source to a commit while leaving a remote base on a mutable branch still allows outputs to change without PR changes.
 
-Không thực hiện “update lên dependency mới nhất” trong bước kiểm tra vốn được hiểu là tái tạo cấu hình của một commit. Nếu phải tải dependency, kiểm tra đúng version/nguồn và tính toàn vẹn theo cơ chế đã chọn; phân biệt thao tác khôi phục dependency với thao tác chủ động nâng cấp dependency.
+Do not perform "update to latest dependency" during a validation step meant to reproduce a commit's configuration. If dependencies must be fetched, verify the exact version/source and integrity per your chosen mechanism; distinguish restoring dependencies from intentionally upgrading them.
 
-Có thể render cùng candidate hai lần trong môi trường sạch rồi so sánh để phát hiện tính không ổn định. Đây là bằng chứng cho các đầu vào và điều kiện vừa kiểm tra, không phải chứng minh toán học rằng renderer luôn tất định.
+You can render the same candidate twice in a clean environment and compare outputs to spot non-determinism. This serves as evidence for the checked inputs and conditions, not a mathematical proof that a renderer is always deterministic.
 
-Các hàm sinh ngẫu nhiên trong Helm là một nguồn output biến động. [Tài liệu Argo CD về random data](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#random-data) giải thích rằng giá trị sinh lại khi render có thể tạo chênh lệch lặp lại. Với CI, cần nhận diện và xử lý nguồn biến động thay vì che diff của toàn bộ Secret hay toàn bộ tài nguyên.
+Random-generation functions in Helm are one source of fluctuating output. [Argo CD documentation on random data](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#random-data) explains that values regenerated on each render can create recurring diffs. For CI, identify and handle volatile sources rather than masking diffs across entire Secrets or resources.
 
-## 6. Ví dụ thực hành: một base ảnh hưởng dev và prod
+## 6. Hands-on Example: One Base Affecting Dev and Prod
 
-Ví dụ dưới đây chỉ dùng ConfigMap không chứa bí mật. Nó giúp kiểm tra phạm vi và output mà không cần credential Kubernetes.
+The example below uses only ConfigMaps containing no secrets. It demonstrates scope and output checks without needing Kubernetes credentials.
 
-Chuẩn bị Git, Bash và một phiên bản Kustomize đã được chọn phù hợp với môi trường học. Khi đưa vào CI thật, cài công cụ từ một nguồn được kiểm soát và cố định phiên bản; không tải bản “latest” mỗi lần chạy.
+Prepare Git, Bash, and a Kustomize version selected to match your learning environment. In real CI, install tools from a controlled source and pin versions; do not pull "latest" on every run.
 
-Trong một repository thực hành mới, tạo các file sau.
+In a new practice repository, create the following files.
 
 ### 6.1. Base
 
@@ -240,7 +240,7 @@ data:
   CACHE_TTL: "30"
 ~~~
 
-### 6.2. Hai overlay
+### 6.2. Two Overlays
 
 `apps/catalog/overlays/dev/kustomization.yaml`:
 
@@ -262,26 +262,26 @@ resources:
   - ../../base
 ~~~
 
-Kustomize kết hợp tài nguyên và các biến đổi của kustomization tại điểm vào. Có thể xem thêm cách khai báo base, patch và namespace trong [hướng dẫn Kustomize của Kubernetes](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
+Kustomize combines resources and kustomization transformations starting from the entry point. See [Kubernetes Kustomize guide](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/) for declaring bases, patches, and namespaces.
 
-Render kiểm tra bằng tay trước khi tạo PR:
+Test rendering manually before creating a PR:
 
 ~~~bash
 kustomize build apps/catalog/overlays/dev
 kustomize build apps/catalog/overlays/prod
 ~~~
 
-Mỗi lần render phải tạo một ConfigMap tên `catalog-settings`, lần lượt trong namespace `catalog-dev` và `catalog-prod`. Đây là kỳ vọng cụ thể của bài thực hành; không dùng “có vài dòng YAML” làm điều kiện đạt.
+Each render must produce one `catalog-settings` ConfigMap, in namespaces `catalog-dev` and `catalog-prod` respectively. This is the concrete lab expectation; do not use "some YAML appeared" as the pass criterion.
 
-Commit bộ file ban đầu để có base. Tạo nhánh PR và đổi `LOG_LEVEL: info` thành `LOG_LEVEL: debug` trong `base/settings.yaml`. Candidate phải làm đổi cả hai đầu ra, dù danh sách file sửa không chứa tên overlay nào.
+Commit the initial files to establish base. Create a PR branch and change `LOG_LEVEL: info` to `LOG_LEVEL: debug` in `base/settings.yaml`. The candidate must alter both outputs even though the modified file list names neither overlay.
 
-Chuẩn bị hai checkout đã được cố định tại base và candidate. Các lệnh ở phần kế tiếp nhận đường dẫn hai checkout này; không tự checkout hay push nhánh, không gọi Argo CD sync.
+Prepare two checkouts pinned at base and candidate. The commands in the next section accept paths to these two checkouts; they do not perform checkouts, push branches, or call Argo CD sync.
 
-## 7. Script render hai snapshot và giữ nguyên lỗi
+## 7. Script to Render Two Snapshots and Preserve Errors
 
-Script dưới đây là bộ thu thập output cho hai target cố định của bài thực hành. Nó phải được lấy từ một nguồn CI đã được tin cậy. Không chạy một bản script do PR không tin cậy tự thay đổi rồi coi kết quả của nó là gate độc lập.
+The script below collects outputs for the two fixed lab targets. It must come from a trusted CI source. Never run a script modified by an untrusted PR and treat its result as an independent gate.
 
-Lưu script trong hệ thống CI hoặc thư mục công cụ phù hợp với repository của bạn:
+Store the script in your CI system or a tools directory appropriate to your setup:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -363,7 +363,7 @@ done
 echo "Collected render output: $OUTPUT_DIR"
 ~~~
 
-Cách gọi:
+Invocation:
 
 ~~~bash
 bash /trusted-ci/render-pair.sh \
@@ -372,44 +372,44 @@ bash /trusted-ci/render-pair.sh \
   /workspace/artifacts
 ~~~
 
-Thay các đường dẫn bằng thư mục thực tế trong runner. `OUTPUT_PARENT` phải tồn tại; script tạo một thư mục con mới để tránh ghi đè output của lần chạy khác.
+Replace the paths with actual directories on your runner. `OUTPUT_PARENT` must exist; the script creates a new subdirectory to avoid overwriting outputs from other runs.
 
-Một vài điểm đáng chú ý:
+Several points to note:
 
-1. Renderer ghi vào file tạm. Chỉ sau khi lệnh thành công và file không rỗng mới chuyển thành manifest chính thức.
-2. Lỗi render làm job dừng. Không dùng `|| true` để biến lỗi thành bộ manifest trống.
-3. Script phân biệt “có khác biệt” của `diff` với lỗi chạy `diff`. Khác biệt là dữ liệu cần review, không mặc nhiên là lỗi.
-4. Stderr và raw diff được giữ để chẩn đoán, nhưng không tự động in toàn bộ vào log công khai.
-5. Hai target đều được kiểm tra, nên thay đổi base dùng chung không bị bỏ sót.
+1. The renderer writes to a temporary file. Only after the command succeeds and the file is non-empty is it promoted to the official manifest.
+2. Render errors halt the job. Never use `|| true` to turn an error into an empty manifest set.
+3. The script distinguishes `diff` finding differences from `diff` failing. A difference is data for review, not automatically an error.
+4. Stderr and raw diffs are saved for diagnostics rather than dumped wholesale to public logs.
+5. Both targets are checked, so changes to the shared base are not missed.
 
-Script chưa phải một pipeline xác nhận manifest hoàn chỉnh. Điều kiện `-s` chỉ phát hiện file không có byte; bước phân tích YAML tiếp theo vẫn phải xác nhận số đối tượng thực, định danh và nội dung. Với renderer khác, output chỉ chứa comment hoặc tài liệu null cũng phải được coi là rỗng về mặt tài nguyên.
+This script is not yet a complete manifest validation pipeline. The `-s` check detects only zero-byte files; the subsequent YAML parsing step must still confirm actual object counts, identifiers, and content. With other renderers, outputs containing only comments or null documents must also be treated as resource-empty.
 
-Script cũng cố ý từ chối việc mất một root cố định. Nếu PR thực sự ngừng triển khai một target, hãy dùng quy trình review thay đổi inventory và vòng đời tài nguyên; không sửa script để bỏ qua mọi root thiếu.
+The script also intentionally rejects missing fixed roots. If a PR genuinely decommissions a target, follow an inventory and resource-lifecycle review process; do not edit the script to ignore all missing roots.
 
-## 8. Kiểm tra cấu trúc và schema sau render
+## 8. Checking Structure and Schema After Rendering
 
-### 8.1. Phân tích toàn bộ stream YAML
+### 8.1. Parsing the Entire YAML Stream
 
-Manifest Kubernetes thường là stream nhiều tài liệu, phân cách bằng `---`. Công cụ phân tích phải đọc hết stream, không chỉ đối tượng đầu tiên.
+Kubernetes manifests are typically multi-document streams separated by `---`. Parsers must read the full stream, not just the first object.
 
-Một bước kiểm tra cấu trúc cần:
+A structural check should:
 
-- Bỏ qua tài liệu null có chủ đích nhưng không bỏ qua lỗi parse.
-- Xác nhận mỗi đối tượng có `apiVersion`, `kind` và định danh phù hợp.
-- Đếm đối tượng thực và áp dụng kỳ vọng của target.
-- Xử lý hoặc cấm cấu trúc `List` theo hợp đồng của pipeline.
-- Phát hiện tài nguyên trùng khóa trong cùng target.
-- Báo rõ đối tượng dùng `generateName` thay vì tên cố định nếu loại tài nguyên đó được cho phép.
+- Skip intentional null documents without ignoring parse errors.
+- Confirm each object has `apiVersion`, `kind`, and valid identifiers.
+- Count actual objects and enforce target expectations.
+- Handle or forbid `List` constructs per pipeline contract.
+- Detect duplicate resource keys within the same target.
+- Explicitly flag objects using `generateName` instead of fixed names if such resource types are allowed.
 
-Với bài thực hành, mỗi target phải có đúng một đối tượng `v1/ConfigMap` tên `catalog-settings` và đúng namespace. Số lượng này là assertion theo thiết kế của lab. Với ứng dụng thực, chọn assertion dựa trên inventory và loại workload, không ấn định “mọi ứng dụng phải có đúng một tài nguyên”.
+For this lab, each target must contain exactly one `v1/ConfigMap` named `catalog-settings` in the expected namespace. This count is a lab-specific assertion. For real applications, base assertions on the inventory and workload type rather than hardcoding "every app must have exactly one resource."
 
-Kết quả render rỗng là một thay đổi có ý nghĩa vận hành. Nó có thể là lỗi template, input generator không như dự kiến hoặc hành động chủ động loại bỏ tài nguyên. Pipeline cần một quy tắc rõ ràng cho trường hợp này; không coi rỗng là mặc định an toàn.
+An empty render output is an operationally meaningful change. It could indicate a template bug, unexpected generator input, or intentional resource removal. Pipelines need an explicit rule for empty outputs; never treat empty as safe by default.
 
-### 8.2. Ví dụ với kubeconform
+### 8.2. Example with kubeconform
 
-Một lựa chọn cho bước schema là kubeconform. Theo [tài liệu của dự án](https://github.com/yannh/kubeconform), có thể chọn Kubernetes version, bật chế độ strict và chỉ định vị trí schema. Schema của custom resource cần được cung cấp phù hợp; schema mặc định không tự bao phủ mọi CR.
+One option for the schema step is kubeconform. Per [the project's documentation](https://github.com/yannh/kubeconform), you can pick a Kubernetes version, enable strict mode, and specify schema locations. Custom resource schemas must be provided appropriately; default schemas do not automatically cover all CRs.
 
-Ví dụ:
+Example:
 
 ~~~bash
 kubeconform \
@@ -420,21 +420,21 @@ kubeconform \
   /workspace/artifacts/render.RUN_ID/candidate/prod.yaml
 ~~~
 
-Thay `render.RUN_ID` bằng thư mục mà script thực sự tạo. Chọn version tương ứng với target, không giữ nguyên số minh họa khi môi trường khác.
+Replace `render.RUN_ID` with the directory created by the script. Pick the version matching the target rather than keeping an illustrative number for different environments.
 
-Lệnh trên dùng cơ chế schema mặc định của công cụ. Với gate cần tái tạo ổn định, nên chuẩn bị một snapshot schema đã được xác định và cấu hình `-schema-location` trỏ vào snapshot đó. Schema lấy qua mạng cũng là dependency của lần chạy.
+The command above uses the tool's default schema mechanism. For reproducible gates, prepare a pinned schema snapshot and point `-schema-location` to that snapshot. Schemas fetched over the network are also a run dependency.
 
-Không bật `-ignore-missing-schemas` cho toàn bộ repository rồi báo “mọi tài nguyên đã được validate”. Nếu cần ngoại lệ cho một loại CR chưa có schema, ghi rõ loại nào chưa được kiểm tra, lý do và cách bù đắp. Thiếu schema khác với tài nguyên hợp lệ.
+Do not enable `-ignore-missing-schemas` repository-wide and then report "all resources validated." If an exception is needed for a CR type lacking a schema, document which type was skipped, why, and the compensating control. A missing schema is not the same as a valid resource.
 
-Schema cũng không thay thế việc xác định API có đang được phục vụ trong cluster đích. Một CR có thể đúng schema nhưng cluster chưa cài CRD tương ứng. Một trường có thể đúng kiểu nhưng vi phạm quy tắc nghiệp vụ mà schema không thể hiện.
+Schema validation also does not replace checking whether an API is served in the target cluster. A CR may pass schema validation while the cluster lacks the corresponding CRD. A field may have the right type yet violate business rules that schemas cannot express.
 
-### 8.3. Base hỏng thì xử lý riêng
+### 8.3. Handling a Broken Base Separately
 
-Nếu base cũng render lỗi, vẫn cần biết candidate có hợp lệ hay không. Có thể tách job “candidate validation” khỏi job “base/candidate diff”, để báo hai trạng thái khác nhau.
+If the base also fails to render, you still need to know whether the candidate is valid. You can separate the "candidate validation" job from the "base/candidate diff" job to report the two statuses independently.
 
-Không âm thầm bỏ lỗi base rồi so sánh candidate với một file trống: điều đó làm mọi tài nguyên trông như mới được thêm. Cũng không dùng lỗi tồn tại trước đó làm lý do cho phép candidate tiếp tục tạo manifest sai.
+Never silently discard a base error and diff the candidate against an empty file: that makes every resource appear newly added. Nor should pre-existing errors justify letting a candidate continue producing broken manifests.
 
-Một báo cáo rõ ràng có thể ghi:
+A clear report might record:
 
 ~~~text
 candidate_render: PASS
@@ -444,15 +444,15 @@ desired_diff: UNAVAILABLE
 merge_gate: NEEDS_RESOLUTION
 ~~~
 
-Chính sách ngoại lệ cho base hỏng phải do nhóm quy định và review; nó không phải một tùy chọn bỏ qua lỗi chung cho mọi PR.
+Exception policies for broken bases must be defined and reviewed by the team; they are not a blanket error-ignore flag for every PR.
 
-## 9. Kiểm tra policy trên output thực tế
+## 9. Checking Policies Against Rendered Output
 
-Schema kiểm tra hình dạng; policy kiểm tra điều tổ chức muốn cho phép. Một policy trên source Helm có thể không nhìn thấy trường đã được template tạo ra. Vì vậy các quy tắc về tài nguyên Kubernetes thường nên chạy trên manifest sau render.
+Schema validates shape; policy validates what the organization permits. A policy run against Helm source might miss fields produced by templates. Thus Kubernetes resource rules should generally run on rendered manifests.
 
-Ví dụ dùng Conftest với cú pháp Rego hiện hành. [Tài liệu Conftest](https://www.conftest.dev/) mô tả cách đặt policy và chạy các luật `deny` trên dữ liệu cấu hình.
+Example using Conftest with current Rego syntax. [Conftest documentation](https://www.conftest.dev/) explains how to organize policies and run `deny` rules on configuration data.
 
-Tạo `policy/catalog.rego` trong bộ policy được kiểm soát:
+Create `policy/catalog.rego` in your controlled policy set:
 
 ~~~rego
 package main
@@ -473,7 +473,7 @@ deny contains msg if {
 }
 ~~~
 
-Chạy riêng trên từng output:
+Run separately against each output:
 
 ~~~bash
 conftest test \
@@ -485,108 +485,108 @@ conftest test \
   --policy /trusted-policy
 ~~~
 
-Trong bài thực hành, thay đổi base sang `debug` phải làm prod thất bại ở policy, dù cả dev và prod đều render được và ConfigMap vẫn đúng schema.
+In this lab, changing the base to `debug` must fail the prod policy check even though both dev and prod render cleanly and the ConfigMap passes schema validation.
 
-Hai luật này chỉ phục vụ mục tiêu lab. Chúng không phải bộ bảo vệ đầy đủ: chưa kiểm tra mọi kind, chưa phát hiện mọi namespace sai và chưa xử lý định danh trùng. Báo cáo “policy PASS” phải đi cùng bộ policy và phiên bản đã dùng.
+These two rules serve only the lab's goals. They are not a comprehensive guardrail: they do not check all kinds, catch every wrong namespace, or handle duplicate identifiers. A "policy PASS" report must accompany the policy set and version used.
 
-Một bộ policy thực tế có thể kiểm tra:
+A production policy suite might check:
 
-| Nhóm | Ví dụ |
+| Category | Example |
 |---|---|
-| Phạm vi | Namespace và cluster phải thuộc target được khai báo |
-| Workload | Cấm quyền đặc biệt ngoài ngoại lệ đã duyệt |
-| Chuỗi cung ứng | Image thuộc registry được phép, dùng định danh artifact theo quy ước |
-| Mạng | Kiểu Service hoặc Ingress cần được phép ở môi trường đó |
-| Quyền | Phát hiện ClusterRole, ClusterRoleBinding hoặc quyền quá rộng |
-| GitOps | Cảnh báo thay đổi project, destination, sync policy và finalizer |
-| Vòng đời | Báo tài nguyên bị loại bỏ, rename hoặc thay đổi trường có thể gây tạo lại |
+| Scope | Namespace and cluster must belong to the declared target |
+| Workload | Forbid privileged rights outside approved exceptions |
+| Supply chain | Images from allowed registries, using required artifact identifiers |
+| Network | Service or Ingress types permitted in that environment |
+| Permissions | Detect ClusterRole, ClusterRoleBinding, or overly broad rights |
+| GitOps | Alert on changes to project, destination, sync policy, and finalizers |
+| Lifecycle | Flag removed resources, renames, or field changes causing recreation |
 
-Bộ policy mà gate dùng cũng là một thành phần tin cậy. PR sửa `policy/` không nên tự làm yếu ngay chính gate kiểm tra PR đó mà không có một cơ chế review bảo vệ phần policy. Có thể kiểm tra ứng dụng bằng policy đã được duyệt và kiểm tra thay đổi policy bằng một luồng riêng có các ví dụ cho phép/từ chối.
+The policy suite used by the gate is also a trusted component. A PR modifying `policy/` should not weaken the very gate validating that PR without a review mechanism protecting policies. You can validate application changes with approved policies and validate policy changes via a separate flow with allow/deny test fixtures.
 
-## 10. So sánh theo tài nguyên để review đúng tác động
+## 10. Resource-Based Comparison for Accurate Impact Review
 
-### 10.1. Text diff là bước khởi đầu
+### 10.1. Text Diff Is a Starting Point
 
-Trong lab, diff văn bản đủ cho thấy `LOG_LEVEL` đổi ở cả hai namespace. Trong repository lớn, thứ tự field hoặc thứ tự tài liệu thay đổi có thể tạo nhiều nhiễu.
+In the lab, a text diff suffices to show `LOG_LEVEL` changing in both namespaces. In large repositories, changes in field ordering or document order create substantial noise.
 
-Bổ sung một biểu diễn đã phân tích:
+Supplement with a parsed representation:
 
 ~~~text
 target → resource identity → resource body
 ~~~
 
-Khóa định danh nên bao gồm:
+The identity key should include:
 
 ~~~text
-cluster logic / API group / kind / namespace / name
+logical cluster / API group / kind / namespace / name
 ~~~
 
-`apiVersion` vẫn phải được giữ và kiểm tra; thay đổi version API không nên bị che khi nhận diện cùng một tài nguyên logic. Việc ánh xạ các version của một API hoặc xử lý tài nguyên đặc biệt cần quy tắc rõ ràng của công cụ so sánh.
+`apiVersion` must still be retained and checked; API version changes must not be masked when identifying the same logical resource. Mapping versions of an API or handling special resources requires explicit rules in the diff tool.
 
-Với tài nguyên cluster scoped, namespace không được xử lý như tài nguyên namespaced. Với tài nguyên namespaced chưa ghi namespace, cần áp dụng đúng quy tắc target và renderer. Không gán namespace mặc định cho mọi kind một cách mù quáng.
+Cluster-scoped resources must not have namespaces handled like namespaced resources. Namespaced resources omitting a namespace must apply target and renderer rules properly rather than blindly assigning a default namespace to every kind.
 
-Tên file không phải khóa tài nguyên. Đổi từ `deployment.yaml` sang `workload.yaml` có thể không đổi tài nguyên nào; đổi `metadata.name` trong cùng file có thể là một tài nguyên biến mất và một tài nguyên mới xuất hiện.
+Filename is not a resource key. Renaming `deployment.yaml` to `workload.yaml` might change no resources at all; changing `metadata.name` inside the same file represents one resource disappearing and a new resource appearing.
 
-### 10.2. Phân loại thay đổi
+### 10.2. Categorizing Changes
 
-Báo cáo nên có các nhóm:
+Reports should group changes into:
 
-- Added: định danh chỉ có ở candidate.
-- Modified: cùng định danh nhưng nội dung thay đổi.
-- Removed: định danh chỉ có ở base.
-- Unchanged: giữ nguyên theo quy tắc so sánh.
-- Special handling: hook dùng `generateName`, dữ liệu nhạy cảm hoặc trường hợp không thể ghép cặp chắc chắn.
+- Added: identity present only in candidate.
+- Modified: same identity with changed contents.
+- Removed: identity present only in base.
+- Unchanged: identical under comparison rules.
+- Special handling: hooks using `generateName`, sensitive data, or pairs that cannot be matched with certainty.
 
-“Removed” trong desired diff chưa khẳng định tài nguyên đã bị xóa khỏi cluster. Điều đó còn phụ thuộc lịch sử quản lý, prune, chính sách đồng bộ và trạng thái thực tế. Tuy vậy, đây là dấu hiệu cần review tác động xóa.
+"Removed" in a desired diff does not yet confirm a resource was deleted from the cluster. That depends on management history, prune settings, sync policies, and live state. Still, it signals a deletion impact requiring review.
 
-Giữ nguyên ý nghĩa của các mảng khi chuẩn hóa. Không sắp xếp mọi mảng theo bảng chữ cái: một số danh sách có thứ tự ảnh hưởng tới ngữ nghĩa. Chỉ bỏ các khác biệt đã được xác định là nhiễu và ghi lại quy tắc bỏ qua.
+Preserve array semantics during normalization. Do not alphabetically sort every array: some lists carry order-dependent meaning. Strip only differences explicitly identified as noise and document those exclusions.
 
-Không loại bỏ mọi annotation, mọi label hoặc mọi phần `spec` để diff ngắn hơn. Những trường đó có thể thay đổi tracking, policy, routing hoặc hành vi workload.
+Do not strip all annotations, all labels, or arbitrary parts of `spec` just to shorten diffs. Those fields can alter tracking, policy, routing, or workload behavior.
 
-### 10.3. Phát hiện xung đột giữa nhiều target
+### 10.3. Detecting Conflicts Across Targets
 
-Trong cùng một cluster, hai Application có thể render cùng định danh tài nguyên. Mỗi output riêng lẻ hợp lệ nhưng hợp lại vẫn có xung đột quyền sở hữu hoặc cấu hình.
+Within a single cluster, two Applications can render the same resource identity. Each output is individually valid, yet combined they still conflict in ownership or configuration.
 
-Khi inventory cho phép, bổ sung kiểm tra định danh giữa các Application có cùng đích. Tránh báo xung đột giả giữa hai cluster khác nhau chỉ vì chúng có cùng tên namespace và resource.
+When inventory permits, add identity collision checks across Applications sharing a destination. Avoid reporting false conflicts between two distinct clusters merely because they share a namespace and resource name.
 
-Một báo cáo “không trùng” chỉ có giá trị trong tập inventory đã xét. Nó không chứng minh không có một Application ngoài inventory hoặc một công cụ khác cũng đang quản lý tài nguyên đó.
+A "no duplicates" report applies only within the evaluated inventory. It does not prove no out-of-inventory Application or external tool also manages that resource.
 
-## 11. Bảo vệ dữ liệu và quyền của job PR
+## 11. Protecting Data and Privileges of PR Jobs
 
-PR là đầu vào cần được xử lý theo mức tin cậy thực tế. Một lệnh render có thể đọc file, tải dependency hoặc sử dụng plugin. Không vì job có tên “validation” mà cấp cho nó credential triển khai production.
+A PR is an input that must be handled according to its real trust level. A render command can read files, fetch dependencies, or invoke plugins. Do not grant production deployment credentials to a job simply because it is named "validation."
 
-Thiết kế đề xuất cho job render của PR:
+Recommended design for PR render jobs:
 
-- Chạy trên runner tạm thời với quyền tối thiểu.
-- Chỉ cung cấp quyền đọc repository cần thiết; tránh token có quyền ghi.
-- Không đưa kubeconfig production hoặc token Argo CD có quyền sync vào job render thông thường.
-- Dùng renderer và wrapper đã được duyệt, cố định phiên bản.
-- Kiểm soát dependency từ mạng và khả năng thực thi plugin.
-- Tránh để cache từ PR không tin cậy trở thành dữ liệu thực thi cho job đặc quyền sau này.
+- Run on ephemeral runners with least privilege.
+- Grant only necessary repository read permissions; avoid write-capable tokens.
+- Do not inject production kubeconfigs or sync-capable Argo CD tokens into routine render jobs.
+- Use approved, version-pinned renderers and wrappers.
+- Control network dependencies and plugin execution capabilities.
+- Prevent caches from untrusted PRs from becoming executable inputs to later privileged jobs.
 
-Với GitHub Actions, cần thận trọng khi dùng `pull_request_target` hoặc `workflow_run` cùng nội dung không tin cậy. GitHub cảnh báo về checkout code không tin cậy trong các ngữ cảnh đặc quyền và khuyến nghị token có quyền tối thiểu. Tham khảo [hướng dẫn sử dụng Actions an toàn](https://docs.github.com/en/actions/reference/security/secure-use).
+With GitHub Actions, be cautious when combining `pull_request_target` or `workflow_run` with untrusted content. GitHub warns against checking out untrusted code in privileged contexts and recommends least-privilege tokens. See [Secure use of Actions](https://docs.github.com/en/actions/reference/security/secure-use).
 
-Các biện pháp trên là đề xuất kiến trúc cho pipeline của bài học; quyền cụ thể phải khớp với runner, nền tảng Git và nguồn dependency mà tổ chức dùng. Ví dụ này không yêu cầu tạo token hay gửi comment vào PR.
+These measures are architectural recommendations for the lesson's pipeline; exact permissions must match your organization's runners, Git platform, and dependency sources. This example does not require creating tokens or posting PR comments.
 
-### 11.1. Manifest có thể chứa bí mật
+### 11.1. Manifests Can Contain Secrets
 
-Một Secret Kubernetes thường chứa dữ liệu base64; base64 không làm dữ liệu trở thành an toàn để công khai. Helm còn có thể tạo password hoặc đặt dữ liệu nhạy cảm trong annotation, ConfigMap hay field của custom resource.
+A Kubernetes Secret typically holds base64 data; base64 does not make data safe to publish. Helm can also generate passwords or place sensitive data in annotations, ConfigMaps, or custom resource fields.
 
-Vì vậy:
+Therefore:
 
-- Không tự động in toàn bộ manifest và raw diff vào log hoặc comment PR.
-- Không coi artifact CI là an toàn chỉ vì nó không xuất hiện trong log.
-- Hạn chế người đọc, thời gian giữ và phạm vi tải xuống của artifact chẩn đoán.
-- Trình bày diff nhạy cảm bằng định danh tài nguyên và thông tin trường thay đổi đã được kiểm soát.
-- Không dùng một cơ chế che chuỗi đơn giản như bảo đảm duy nhất cho mọi dạng dữ liệu nhạy cảm.
+- Do not automatically print full manifests and raw diffs to logs or PR comments.
+- Do not assume a CI artifact is safe just because it is absent from logs.
+- Restrict readers, retention periods, and download scope of diagnostic artifacts.
+- Present sensitive diffs using resource identities and controlled field-change summaries.
+- Do not rely on simple string masking as the sole safeguard for all sensitive data formats.
 
-Với Secret, một báo cáo thường chỉ cần cho biết key nào được thêm, bỏ hoặc đổi mà không lộ giá trị. Nếu cần lưu hash để đối chiếu, đánh giá cả nguy cơ đoán giá trị có entropy thấp; hash không tự động giải quyết bài toán bảo mật.
+For Secrets, a report usually needs only to show which keys were added, removed, or changed without exposing values. If storing hashes for comparison, evaluate low-entropy guessing risks; hashing does not automatically solve secrecy.
 
-Trong lab ConfigMap, `LOG_LEVEL` và `CACHE_TTL` là dữ liệu không nhạy cảm nên có thể xem diff trực tiếp. Điều kiện đó không được suy rộng sang manifest production.
+In the ConfigMap lab, `LOG_LEVEL` and `CACHE_TTL` are non-sensitive data so diffs can be inspected directly. That condition must not be generalized to production manifests.
 
-## 12. Khi nào bổ sung server-side dry-run
+## 12. When to Add Server-Side Dry-Run
 
-Một giai đoạn riêng có thể dùng cluster kiểm tra để xác thực gần với API server hơn:
+A separate stage can use a test cluster to validate closer to an API server:
 
 ~~~bash
 kubectl --context validation-cluster \
@@ -597,54 +597,54 @@ kubectl --context validation-cluster \
   --output=name
 ~~~
 
-Đây là lệnh minh họa cho môi trường kiểm tra đã được chuẩn bị và cho phép. Nó không thuộc job render không có credential ở các phần trước. Không thay `validation-cluster` bằng context production chỉ để làm PR check “giống thật” hơn.
+This command illustrates a prepared and authorized validation environment. It does not belong in the unprivileged render job described earlier. Never swap `validation-cluster` for a production context just to make a PR check "more realistic."
 
-[Tài liệu kubectl apply](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/) phân biệt dry-run phía client và server: chế độ server gửi request tới server nhưng không lưu tài nguyên. Request dry-run vẫn cần được cấp quyền tương ứng; nó không phải quyền “chỉ đọc”. [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run) mô tả việc chạy admission, defaulting, validation và các yêu cầu về side effects của webhook.
+[kubectl apply documentation](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/) distinguishes client-side and server-side dry-run: server mode sends requests to the API server without persisting objects. Dry-run requests still require appropriate write/admission permissions; they are not a "read-only" permission. [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run) describes how admission, defaulting, validation, and webhook side-effect constraints apply.
 
-Cần hiểu giới hạn:
+Understand its limits:
 
-- Cluster kiểm tra phải có các CRD, admission và cấu hình liên quan thích hợp.
-- CRD và CR cùng có trong stream không có nghĩa dry-run sẽ cài CRD để request CR tiếp theo nhận ra nó.
-- Namespace cần thiết phải có sẵn nếu request dựa vào namespace đó; dry-run tạo Namespace không làm Namespace tồn tại cho request tiếp theo.
-- Dry-run không kéo image, lên lịch Pod, mount volume hay kiểm tra ứng dụng kết nối cơ sở dữ liệu.
-- Kết quả có thể phụ thuộc các đối tượng đang có trong cluster kiểm tra.
-- Lệnh apply minh họa không tái tạo toàn bộ sync strategy, hook và thứ tự thao tác của Argo CD.
+- The validation cluster must have relevant CRDs, admission webhooks, and configurations installed.
+- Having both a CRD and a CR in the same stream does not mean dry-run installs the CRD so the next CR request recognizes it.
+- Required namespaces must already exist if requests rely on them; dry-running Namespace creation does not create it for subsequent requests.
+- Dry-run does not pull images, schedule Pods, mount volumes, or test database connectivity.
+- Results may depend on objects already present in the validation cluster.
+- This illustrative apply command does not reproduce all of Argo CD's sync strategies, hooks, and ordering.
 
-Nếu dry-run bị từ chối do thiếu quyền hoặc webhook không hỗ trợ đúng, báo đúng loại lỗi. Không đổi sang context đặc quyền hoặc tắt kiểm tra để tạo kết quả xanh mà không review nguyên nhân.
+If dry-run is rejected due to missing permissions or unsupported webhooks, report that error type accurately. Do not switch to a privileged context or disable the check to force a green status without reviewing the root cause.
 
-## 13. Liên hệ với Argo CD và giới hạn của kiểm tra cục bộ
+## 13. Relationship to Argo CD and Limits of Local Checks
 
-Mục tiêu là kiểm tra cấu hình mà Argo CD sẽ tạo, nên cần giữ hợp đồng giữa hai bên:
+The goal is to validate the configuration Argo CD will produce, so the contract between both sides must align:
 
-| Thành phần | Điều cần đối chiếu |
+| Component | What to Reconcile |
 |---|---|
-| Application source | Repo, revision, path hoặc chart |
-| Renderer | Phiên bản và tùy chọn |
-| Tham số | Values, patches, images, namespace, release name |
-| Capability | Kubernetes version và API versions mà render dựa vào |
-| Dependency | Các source khác, chart dependency, remote base |
-| Destination | Cluster logic và namespace dự kiến |
-| Nguồn quyền kiểm soát | Application được khai báo trực tiếp, App of Apps hay ApplicationSet |
+| Application source | Repo, revision, path, or chart |
+| Renderer | Version and options |
+| Parameters | Values, patches, images, namespace, release name |
+| Capabilities | Kubernetes version and API versions relied on during render |
+| Dependencies | Additional sources, chart dependencies, remote bases |
+| Destination | Logical cluster and target namespace |
+| Source of control | Direct Application declaration, App of Apps, or ApplicationSet |
 
-Nếu PR chỉ render ứng dụng ở `overlays/prod` nhưng Application thực tế trỏ vào `overlays/prod-west`, check xanh không có giá trị cho đích đang triển khai.
+If a PR renders `overlays/prod` while the actual Application points to `overlays/prod-west`, a green check provides no assurance for the deployed target.
 
-Với Config Management Plugin, việc gọi Kustomize hay Helm trực tiếp có thể bỏ qua bước generate của plugin. Cần một phương thức kiểm tra tương ứng với plugin và mức tin cậy của code được chạy. Nếu chưa mô phỏng được, ghi rõ giới hạn thay vì gắn nhãn tương đương Argo CD.
+With Config Management Plugins, invoking Kustomize or Helm directly can bypass the plugin's generation step. You need a validation method matching the plugin and the trust level of the executed code. If it cannot be simulated, document that gap rather than labeling it equivalent to Argo CD.
 
-Một job có quyền đọc Argo CD trong môi trường tin cậy có thể lấy thông tin bổ sung để đối chiếu cấu hình Application hoặc desired state. Tuy nhiên đó là một nguồn bằng chứng khác với phép so sánh hai snapshot Git; output của một Application đang theo dõi nhánh hiện tại không tự động là output của candidate PR.
+A job with read access to Argo CD in a trusted environment can pull extra metadata to reconcile Application specs or desired states. However, that is a different source of evidence from comparing two Git snapshots; the output of an Application tracking the current branch is not automatically the PR candidate's output.
 
-PR check cũng không chứng minh rằng:
+PR checks also do not prove that:
 
-- Git đã được Argo CD fetch thành công.
-- Application đã sync hoặc Healthy.
-- Prune đã hoàn tất.
-- Pod đang chạy đúng image mong muốn.
-- Runtime đáp ứng SLO.
+- Argo CD successfully fetched Git.
+- The Application synced or became Healthy.
+- Pruning completed.
+- Pods are running the desired image.
+- Runtime meets SLOs.
 
-Những kết luận đó cần dữ liệu vận hành sau merge và sau triển khai. Không đặt tên check “deployment successful” cho một job mới hoàn thành offline render.
+Those conclusions require post-merge and post-deployment operational data. Never name a job "deployment successful" when it has only finished offline rendering.
 
-## 14. Báo cáo đủ để review và quyết định
+## 14. Reports Sufficient for Review and Decision-Making
 
-Ví dụ báo cáo cho PR đổi `LOG_LEVEL` trong base:
+Example report for a PR changing `LOG_LEVEL` in base:
 
 ~~~text
 Comparison:
@@ -681,37 +681,37 @@ Overall:
   FAIL: production policy violation
 ~~~
 
-Không cần đưa toàn bộ manifest vào phần mô tả để báo cáo có giá trị. Có thể lưu bản chi tiết trong artifact có quyền truy cập thích hợp và cung cấp tóm tắt theo resource identity.
+You do not need to paste full manifests into descriptions for a report to be useful. Store detailed outputs in properly access-controlled artifacts and provide a summary keyed by resource identity.
 
-Tên trạng thái nên chính xác:
+Status names should be precise:
 
-- `PASS`: kiểm tra đã chạy và đạt trong phạm vi đã khai báo.
-- `FAIL`: điều kiện kiểm tra không đạt.
-- `ERROR`: công cụ hoặc hạ tầng kiểm tra không thực hiện được.
-- `NOT_RUN`: chưa chạy; không trình bày như đạt.
-- `EXCEPTION`: ngoại lệ có lý do, người chịu trách nhiệm và phạm vi cụ thể.
+- `PASS`: check ran and succeeded within the declared scope.
+- `FAIL`: check conditions were not met.
+- `ERROR`: validation tool or infrastructure failed to execute.
+- `NOT_RUN`: did not run; never present as passing.
+- `EXCEPTION`: documented exception with justification, accountable owner, and specific scope.
 
-Đối với gate bắt buộc, lỗi hạ tầng hoặc không xác định được phạm vi không nên tự động trở thành PASS. Tách tên check ổn định cho render, schema và policy sẽ giúp người review thấy chính xác nguyên nhân bị chặn.
+For required gates, infrastructure errors or undetermined scope must not silently turn into PASS. Separate, stable check names for render, schema, and policy help reviewers pinpoint exact blocking reasons.
 
-Nếu dùng bộ lọc đường dẫn trong cấu hình workflow, bảo đảm một thay đổi có thể ảnh hưởng triển khai không làm toàn bộ required check biến mất. Cách xử lý trạng thái skipped/pending tùy nền tảng; cần kiểm chứng cấu hình gate bằng chính các tình huống thay đổi đại diện.
+If using path filters in workflow triggers, ensure a change capable of affecting deployments never causes all required checks to vanish. How skipped/pending states behave depends on the platform; verify gate configurations with representative change scenarios.
 
-## 15. Các tình huống thực hành và kết quả mong đợi
+## 15. Practice Scenarios and Expected Outcomes
 
-Thực hiện từng thay đổi độc lập trên một nhánh hoặc commit riêng. Sau mỗi lần, đọc báo cáo theo target, không chỉ nhìn trạng thái tổng.
+Test each change independently on a separate branch or commit. After each run, inspect the per-target report rather than looking only at the overall status.
 
-| Tình huống | Thao tác | Kết quả cần quan sát |
+| Scenario | Action | Outcome to Observe |
 |---|---|---|
-| Base dùng chung | Đổi `LOG_LEVEL` sang `debug` trong base | Cả dev và prod đổi; policy prod thất bại |
-| Chỉ dev | Giữ base `info`, thêm patch dev đổi log level | Dev đổi; prod giữ nguyên |
-| Patch hỏng | Tham chiếu file patch không tồn tại | Render lỗi; không có diff giả từ file rỗng |
-| Output rỗng | Làm root không còn sinh tài nguyên trong tình huống thử có kiểm soát | Bị chặn theo kỳ vọng target |
-| Rename | Đổi tên ConfigMap | Báo một định danh bị loại bỏ và một định danh mới |
-| Namespace sai | Đổi namespace overlay prod sang một namespace khác | Kiểm tra phạm vi target phải phát hiện |
-| Root bị xóa | Bỏ overlay prod khỏi candidate | Không âm thầm bỏ target; yêu cầu review vòng đời/inventory |
-| Gate bị sửa | PR sửa chương trình kiểm tra để luôn exit 0 | Không được tự vô hiệu hóa gate tin cậy |
-| Base dịch chuyển | Cập nhật nhánh đích khi PR đang chờ | Bằng chứng cho candidate cũ phải được xem xét lại |
+| Shared base | Change `LOG_LEVEL` to `debug` in base | Both dev and prod change; prod policy fails |
+| Dev only | Keep base `info`, add dev patch changing log level | Dev changes; prod stays unchanged |
+| Broken patch | Reference a nonexistent patch file | Render fails; no bogus diff against empty file |
+| Empty output | Make a root emit zero resources in a controlled test | Blocked per target expectations |
+| Rename | Rename the ConfigMap | Reports one identity removed and one new identity added |
+| Wrong namespace | Change prod overlay namespace to another namespace | Target scope check must catch it |
+| Deleted root | Remove prod overlay from candidate | Must not silently drop target; requires lifecycle/inventory review |
+| Tampered gate | PR modifies check script to always exit 0 | Must not disable trusted gate |
+| Base moves | Update target branch while PR is open | Evidence for old candidate must be re-evaluated |
 
-Ví dụ patch chỉ dành cho dev:
+Example dev-only patch:
 
 ~~~yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -730,49 +730,49 @@ patches:
         value: debug
 ~~~
 
-Thay nội dung kustomization của overlay dev bằng ví dụ này, trong khi base giữ `LOG_LEVEL: info`. Candidate dev phải có `debug`; candidate prod vẫn `info`. Đây là một cách sửa phạm vi tác động rõ ràng hơn so với việc bỏ kiểm tra production.
+Replace the dev overlay's kustomization with this example while keeping `LOG_LEVEL: info` in base. The dev candidate must have `debug`; the prod candidate remains `info`. This is a much clearer fix for impact scope than disabling production checks.
 
-Nếu kiểm tra namespace chưa được triển khai mà tình huống namespace sai vẫn xanh, ghi nhận đó là khoảng trống của bộ gate. Không tuyên bố hai luật policy lab đã bao phủ kiểm soát target hoàn chỉnh.
+If namespace checks are not yet implemented and the wrong-namespace scenario passes green, record that as a gap in your gate. Do not claim the two lab policy rules provide complete target control.
 
-## 16. Chẩn đoán những kết quả dễ gây hiểu nhầm
+## 16. Diagnosing Misleading Outcomes
 
-### Render thành công nhưng không có resource
+### Render Succeeds with Zero Resources
 
-Kiểm tra root đã chọn, điều kiện template, danh sách resources và bộ values. Đếm tài liệu YAML thực sau parse. Đừng để công cụ schema với số tài nguyên kiểm tra bằng 0 trở thành bằng chứng “tất cả đều hợp lệ”.
+Check the chosen root, template conditionals, resource lists, and values sets. Count actual parsed YAML documents. Never let a schema tool reporting zero checked resources pass as evidence that "everything is valid."
 
-### CI và Argo CD tạo output khác nhau
+### CI and Argo CD Produce Different Outputs
 
-Đối chiếu commit, tool version, tham số ở Application, thứ tự values, capability, plugin và dependency. So sánh từng đầu vào đã resolve trước khi chỉnh bộ lọc diff.
+Compare commits, tool versions, Application parameters, values ordering, capabilities, plugins, and dependencies. Reconcile each resolved input before tweaking diff filters.
 
-Nếu thông tin render ở CI chưa mô phỏng đủ override của Application, sửa hợp đồng render. Bỏ qua trường khác biệt chỉ làm mất dấu nguyên nhân.
+If CI render metadata fails to replicate Application overrides, fix the render contract. Ignoring differing fields only hides the root cause.
 
-### Mỗi lần render có diff dù PR không đổi
+### Every Render Diffs Even When the PR Is Unchanged
 
-Xem xét random data, thời gian, dữ liệu ngoài Git, dependency theo nhánh/tag mutable và phiên bản công cụ. Có thể render hai lần trong một môi trường sạch để thu hẹp nguồn biến động. Không dùng whitelist bỏ qua mọi thay đổi của cùng resource chỉ để báo cáo ngắn lại.
+Look for random data, timestamps, external-to-Git data, dependencies on mutable branches/tags, and tool versions. Render twice in a clean environment to isolate sources of volatility. Do not use a blanket whitelist ignoring all changes to a resource just to shorten reports.
 
-### Rất nhiều tài nguyên trông như được thêm mới
+### Many Resources Appear Newly Added
 
-Kiểm tra base có checkout đúng không, base render có thất bại không, namespace hoặc tên có đổi không. Một file base rỗng do lỗi shell có thể tạo một diff đánh lừa người review.
+Check whether base checked out properly, whether base rendering failed, or whether namespaces/names changed. An empty base file caused by a shell error can produce a diff that misleads reviewers.
 
-### Schema báo thiếu định nghĩa custom resource
+### Schema Reports Missing Custom Resource Definition
 
-Xác định CRD và version tương ứng, chuẩn bị schema đúng nguồn rồi chạy lại. Nếu chọn ngoại lệ tạm thời, thể hiện rõ tài nguyên nào chưa được kiểm tra và ai chịu trách nhiệm. Không lẫn lỗi tải schema qua mạng với lỗi nội dung manifest.
+Identify the CRD and version, supply schemas from the proper source, and re-run. If granting a temporary exception, clearly state which resources went unchecked and who owns the risk. Do not conflate network schema-download failures with manifest content errors.
 
-### Candidate hợp lệ nhưng vẫn không triển khai được
+### Candidate Is Valid Yet Fails to Deploy
 
-Kiểm tra sự khác biệt giữa offline gate và môi trường đích: API phục vụ thực tế, admission, quota, quyền, image, network và dependency runtime. Kết quả này không nhất thiết làm bước render sai; nó cho biết cần bằng chứng ở lớp sau.
+Check gaps between offline gates and the target environment: actual served APIs, admission, quotas, permissions, images, networking, and runtime dependencies. This does not necessarily mean rendering was wrong; it indicates evidence is needed from later stages.
 
-## 17. Tiêu chí hoàn thành cho một pipeline thực tế
+## 17. Completion Criteria for a Production-Ready Pipeline
 
-Một quy trình có thể được xem là đạt mục tiêu bài học khi đội ngũ chứng minh được rằng:
+A workflow meets this lesson's goals when the team can demonstrate that:
 
-1. Mỗi kết quả gắn với base, candidate và cấu hình render cụ thể.
-2. Render root chịu ảnh hưởng được xác định đầy đủ, kể cả dependency dùng chung.
-3. Lỗi renderer, output rỗng ngoài dự kiến và lỗi công cụ không bị chuyển thành thành công.
-4. Output được parse đầy đủ; định danh, số lượng, trùng lặp, schema và policy được kiểm tra theo phạm vi đã công bố.
-5. Diff cho thấy các tài nguyên thêm, sửa, loại bỏ và các thay đổi nhạy cảm.
-6. Job PR dùng quyền phù hợp, không làm lộ dữ liệu trong log, comment hoặc artifact.
-7. Người review biết phần nào đã kiểm tra offline, phần nào cần môi trường có API server và phần nào chỉ có thể xác nhận sau triển khai.
-8. Thay đổi mới làm mất hiệu lực bằng chứng cũ sẽ kích hoạt việc kiểm tra lại theo cơ chế tích hợp của repository.
+1. Every result is tied to specific base, candidate, and render configurations.
+2. All affected render roots are identified, including shared dependencies.
+3. Renderer errors, unexpected empty outputs, and tool failures are never converted into passes.
+4. Outputs are fully parsed; identifiers, counts, duplicates, schemas, and policies are checked within the declared scope.
+5. Diffs highlight added, modified, removed, and sensitive resource changes.
+6. PR jobs operate with appropriate privileges and do not leak data in logs, comments, or artifacts.
+7. Reviewers know what was verified offline, what requires an API-server environment, and what can only be confirmed post-deployment.
+8. New changes invalidating prior evidence trigger re-validation via the repository's integration rules.
 
-Kết quả mong muốn là một quyết định merge có căn cứ: người review nhìn thấy manifest mà candidate tạo ra, hiểu nó sẽ tác động tới các target nào và biết giới hạn của bằng chứng đang có. Sau merge, Argo CD và các bước quan sát vận hành tiếp tục xác nhận việc đưa desired state đó vào cluster.
+The desired outcome is an informed merge decision: reviewers see the manifests the candidate produces, understand which targets it impacts, and recognize the limits of available evidence. After merge, Argo CD and operational observation confirm delivery of that desired state into the cluster.

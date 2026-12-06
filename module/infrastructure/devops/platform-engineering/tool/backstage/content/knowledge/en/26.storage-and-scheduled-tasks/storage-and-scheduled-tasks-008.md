@@ -1,119 +1,119 @@
-# Phân biệt dữ liệu bền vững, cache và dữ liệu có thể tái tạo
+# Distinguishing Durable Data, Cache, and Rebuildable Data
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Lưu trữ và lịch tác vụ  
-> **Mục tiêu:** Chọn đúng cách lưu dữ liệu cho backend plugin Backstage bằng cách phân biệt dữ liệu có giá trị nghiệp vụ cần giữ lâu dài, dữ liệu cache có thể bỏ và dữ liệu dẫn xuất có thể dựng lại từ nguồn. Bài học áp dụng cho database theo plugin, Cache Service, Scheduler Service, projection, backup, migration và vận hành nhiều backend replica.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** Storage and Scheduled Tasks  
+> **Goal:** Choose the right storage strategy for Backstage backend plugins by distinguishing business-critical data requiring long-term retention, disposable cache data, and derived data that can be rebuilt from sources. This lesson applies to per-plugin databases, Cache Service, Scheduler Service, projections, backups, migrations, and multi-replica backend operations.
 
-## 1. Vì sao cần phân loại dữ liệu trước khi chọn storage?
+## 1. Why Classify Data Before Choosing Storage?
 
-Một backend plugin có thể lưu yêu cầu triển khai, trạng thái đồng bộ Catalog, kết quả gọi GitHub, số liệu dashboard, chỉ mục tìm kiếm hoặc bản tổng hợp ownership. Các dữ liệu này có vòng đời và mức độ quan trọng khác nhau.
+A backend plugin might store deployment requests, Catalog sync state, GitHub API responses, dashboard metrics, search indexes, or ownership summaries. These datasets have different lifecycles and criticality levels.
 
-Nếu lưu tất cả vào database, hệ thống sẽ tốn chi phí backup, migration và dọn dẹp cho cả dữ liệu có thể tạo lại. Nếu lưu mọi thứ vào cache, một lần restart, eviction hoặc hết TTL có thể làm mất yêu cầu triển khai hoặc trạng thái nghiệp vụ. Nếu lưu projection mà không ghi rõ nguồn và cách dựng lại, đội vận hành sẽ không biết dữ liệu nào cần phục hồi sau sự cố.
+If you store everything in the database, the system incurs backup, migration, and cleanup overhead even for data that can be regenerated. If you put everything in a cache, a restart, eviction, or TTL expiration can wipe out deployment requests or business state. If you persist projections without documenting their source and rebuild procedure, operations teams will not know what needs restoring after an incident.
 
-Trước khi chọn nơi lưu, hãy trả lời ba câu hỏi:
+Before choosing where to store data, answer three questions:
 
-1. **Ai là nguồn có thẩm quyền?** Dữ liệu này là bản ghi gốc của plugin, hay bản sao từ Git, Catalog, CI/CD, IdP hoặc cloud API?
-2. **Mất dữ liệu có ảnh hưởng gì?** Có làm mất yêu cầu, phê duyệt, audit hoặc tiến trình nghiệp vụ không?
-3. **Có thể dựng lại từ đâu?** Có nguồn gốc, quy trình, phiên bản và checkpoint đủ để tái tạo dữ liệu hay không?
+1. **Who is the authoritative source?** Is this data the plugin's original record, or a copy from Git, Catalog, CI/CD, IdP, or cloud APIs?
+2. **What is the impact of data loss?** Does it lose requests, approvals, audit trails, or business progress?
+3. **Where can it be rebuilt from?** Do a source of truth, workflow, version, and checkpoints exist to reconstruct the data?
 
-Đây là quyết định về semantics dữ liệu trước khi là quyết định về công nghệ lưu trữ.
+This is a decision about data semantics before it is a decision about storage technology.
 
-## 2. Phân biệt ba khái niệm: bền vững, cache và có thể tái tạo
+## 2. Distinguishing Three Concepts: Durable, Cache, and Rebuildable
 
-Ba khái niệm này không hoàn toàn nằm trên cùng một trục:
+These three concepts do not sit strictly along a single axis:
 
-- **Bền vững (durable):** dữ liệu được giữ qua restart, deploy và sự cố trong giới hạn backup/retention đã thiết kế.
-- **Cache:** bản sao phục vụ tăng tốc hoặc giảm tải. Hệ thống phải hoạt động đúng khi cache trống, hết hạn hoặc bị xóa.
-- **Có thể tái tạo (rebuildable):** dữ liệu được tính ra từ một hoặc nhiều nguồn khác và có quy trình dựng lại xác định.
+- **Durable:** data preserved across restarts, deployments, and failures within designed backup/retention limits.
+- **Cache:** a copy used to speed up reads or reduce load. The system must behave properly when the cache is empty, expired, or cleared.
+- **Rebuildable:** data computed from one or more other sources with a deterministic reconstruction process.
 
-Một projection có thể được lưu bền vững trong PostgreSQL nhưng vẫn là dữ liệu có thể tái tạo. Ngược lại, Redis có thể được cấu hình persistence ở tầng hạ tầng nhưng dữ liệu trong Cache Service vẫn mang semantics cache, không tự trở thành nguồn có thẩm quyền.
+A projection can be stored durably in PostgreSQL yet still be rebuildable data. Conversely, Redis can be configured with infrastructure-level persistence, yet data in Cache Service retains cache semantics and does not become an authoritative source of truth.
 
-| Nhóm | Vai trò | Khi mất dữ liệu | Nơi lưu thường phù hợp |
+| Category | Role | On Data Loss | Typical Suitable Storage |
 | --- | --- | --- | --- |
-| Dữ liệu nghiệp vụ bền vững | Giữ trạng thái gốc, lịch sử và quyết định | Phải phục hồi từ backup hoặc quy trình nghiệp vụ | Database bền vững |
-| Cache | Giảm độ trễ và tải upstream | Tải lại từ nguồn, tính lại hoặc trả kết quả không cache | Backstage Cache Service |
-| Projection có thể tái tạo | Phục vụ truy vấn nhanh, báo cáo hoặc index | Chạy lại pipeline dựng projection | Database/index/object storage tùy kích thước |
-| Artifact có thể tái tạo | Lưu kết quả build/publish để phân phối | Build lại từ source và pipeline | Object storage hoặc artifact store |
-| Trạng thái tiến trình cần khôi phục | Theo dõi checkpoint, cursor và lần xử lý | Tiếp tục từ checkpoint bền vững | Database; cache chỉ dùng phụ trợ |
+| Durable business data | Preserves original state, history, and decisions | Must restore from backup or business process | Persistent database |
+| Cache | Reduces latency and upstream load | Reload from source, recompute, or return uncached result | Backstage Cache Service |
+| Rebuildable projection | Serves fast queries, reports, or indexes | Re-run projection build pipeline | Database/index/object storage depending on size |
+| Rebuildable artifact | Stores build/publish outputs for distribution | Rebuild from source and pipeline | Object storage or artifact store |
+| Recoverable progress state | Tracks checkpoints, cursors, and processed runs | Resume from durable checkpoint | Database; cache only auxiliary |
 
-Đừng dùng từ “persistent” để suy ra dữ liệu là nguồn có thẩm quyền. Hãy ghi riêng source of truth, retention, rebuild procedure và owner cho từng loại dữ liệu.
+Do not infer from the word "persistent" that data is an authoritative source. Explicitly document the source of truth, retention, rebuild procedure, and owner for each data category.
 
-## 3. Cây quyết định chọn nơi lưu
+## 3. Storage Selection Decision Tree
 
 ~~~mermaid
 flowchart TD
-  Data["Dữ liệu cần lưu"]
-  Truth{"Có phải bản ghi gốc hoặc trạng thái nghiệp vụ cần giữ?"}
-  Rebuild{"Có thể dựng lại đầy đủ từ nguồn có thẩm quyền?"}
-  Hot{"Chỉ cần giữ để tăng tốc và có thể bỏ bất kỳ lúc nào?"}
-  DB["Database bền vững<br/>backup + migration"]
-  Projection["Projection / index / artifact<br/>pipeline rebuild"]
+  Data["Data to store"]
+  Truth{"Is it an original record or business state that must be kept?"}
+  Rebuild{"Can it be fully rebuilt from an authoritative source?"}
+  Hot{"Only needed for speed and disposable anytime?"}
+  DB["Persistent database<br/>backup + migration"]
+  Projection["Projection / index / artifact<br/>rebuild pipeline"]
   Cache["Cache<br/>TTL + miss handling"]
-  Design["Thiết kế nguồn, checkpoint và quy trình phục hồi"]
+  Design["Design source, checkpoints, and recovery workflow"]
   Data --> Truth
-  Truth -->|Có| DB
-  Truth -->|Không| Rebuild
-  Rebuild -->|Có| Projection
-  Rebuild -->|Chưa rõ| Design
-  Rebuild -->|Không| DB
+  Truth -->|Yes| DB
+  Truth -->|No| Rebuild
+  Rebuild -->|Yes| Projection
+  Rebuild -->|Unclear| Design
+  Rebuild -->|No| DB
   Projection --> Hot
-  Hot -->|Có| Cache
-  Hot -->|Không| Projection
+  Hot -->|Yes| Cache
+  Hot -->|No| Projection
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- Nếu mất dữ liệu làm mất yêu cầu, phê duyệt, lịch sử hoặc tiến trình nghiệp vụ, hãy lưu bền vững.
-- Nếu dữ liệu chỉ là bản sao dùng để đọc nhanh, hãy dùng cache và có đường xử lý cache miss.
-- Nếu dữ liệu được suy ra từ nguồn khác, xác định pipeline rebuild. Nếu cần truy vấn nhanh, có thể lưu projection bền vững.
-- Nếu chưa biết nguồn nào có thể khôi phục dữ liệu, chưa nên gọi dữ liệu đó là rebuildable.
+- If losing data loses requests, approvals, history, or business progress, store it durably.
+- If data is merely a copy for fast reads, use cache with a cache-miss path.
+- If data is derived from other sources, define a rebuild pipeline. If fast querying is needed, persist the projection durably.
+- If it is unclear which source can restore the data, do not classify that data as rebuildable yet.
 
-## 4. Ví dụ trong developer portal
+## 4. Examples in a Developer Portal
 
-| Dữ liệu | Phân loại | Lý do |
+| Data | Classification | Rationale |
 | --- | --- | --- |
-| Yêu cầu deploy do người dùng gửi | Durable source of truth | Phải giữ request, người tạo và trạng thái xử lý |
-| Lịch sử phê duyệt production | Durable source of truth | Có giá trị audit và không thể suy ra chính xác từ trạng thái hiện tại |
-| Token/secret tích hợp | Secret/configuration management | Không nên lưu trong cache hoặc bảng nghiệp vụ dạng plaintext |
-| Kết quả đọc GitHub repository | Cache hoặc snapshot dẫn xuất | Có thể đọc lại từ GitHub; cần giới hạn TTL và theo dõi freshness |
-| Danh sách Component phục vụ trang tổng quan | Cache hoặc projection | Có thể truy vấn lại Catalog |
-| Chỉ mục tìm kiếm | Projection có thể tái tạo | Có thể dựng từ Catalog, TechDocs và các collator |
-| Trang TechDocs đã build | Artifact có thể tái tạo | Có thể build lại từ tài liệu nguồn và cấu hình |
-| Báo cáo số deployment theo team | Projection có thể tái tạo | Tính từ deployment records và Catalog ownership |
-| Cursor đồng bộ từ CI/CD | Durable checkpoint nếu cần tiếp tục an toàn | Mất cursor có thể khiến xử lý lặp hoặc bỏ sót event |
-| Kết quả tính dashboard trong vài phút | Cache | Có thể tính lại khi cache miss |
+| User-submitted deploy requests | Durable source of truth | Must retain request, requester, and processing state |
+| Production approval history | Durable source of truth | Holds audit value and cannot be accurately inferred from current state |
+| Integration tokens/secrets | Secret/configuration management | Should not be stored plaintext in caches or business tables |
+| GitHub repository fetch results | Cache or derived snapshot | Can be re-fetched from GitHub; needs bounded TTL and freshness tracking |
+| Component list for an overview page | Cache or projection | Can be re-queried from Catalog |
+| Search index | Rebuildable projection | Can be built from Catalog, TechDocs, and collators |
+| Built TechDocs site | Rebuildable artifact | Can be rebuilt from source docs and configuration |
+| Deployment count report by team | Rebuildable projection | Derived from deployment records and Catalog ownership |
+| Sync cursor from CI/CD | Durable checkpoint if safe resumption is needed | Losing the cursor can cause duplicate processing or missed events |
+| Dashboard computation cached for a few minutes | Cache | Can be recomputed on a cache miss |
 
-Một dữ liệu có thể có hai lớp: deployment request là bản ghi gốc; dashboard tổng hợp deployment là projection; số liệu hiển thị gần nhất của dashboard có thể được cache. Mỗi lớp cần key, retention và quy trình phục hồi riêng.
+One domain item may span two layers: the deployment request is an original record; the aggregated deployment dashboard is a projection; the latest rendered dashboard metrics can be cached. Each layer needs its own keys, retention, and recovery workflow.
 
-## 5. Dữ liệu bền vững: giữ điều gì và vì sao?
+## 5. Durable Data: What to Keep and Why
 
-Dữ liệu bền vững là dữ liệu mà plugin phải bảo toàn theo yêu cầu nghiệp vụ. Các ví dụ thường gặp:
+Durable data is data the plugin must preserve per business requirements. Common examples:
 
-- Request do người dùng tạo và thông tin người tạo.
-- Quyết định phê duyệt/từ chối và lý do.
-- Audit record cho thao tác nhạy cảm.
-- Trạng thái workflow không thể suy ra hoàn toàn từ hệ thống ngoài.
-- Idempotency key đã xử lý để tránh thực hiện một thao tác hai lần.
-- Checkpoint cần thiết để tiếp tục đồng bộ sau restart.
-- Cấu hình nghiệp vụ được quản trị trong plugin nếu không có nguồn có thẩm quyền khác.
+- User-created requests and requester identity.
+- Approval/rejection decisions and rationales.
+- Audit records for sensitive operations.
+- Workflow state that cannot be fully derived from external systems.
+- Processed idempotency keys to avoid executing an action twice.
+- Checkpoints needed to resume syncing after restarts.
+- Business configuration administered inside the plugin when no other authoritative source exists.
 
-Với dữ liệu này, cần xác định:
+For this data, define:
 
-- Khóa chính ổn định.
-- Ràng buộc duy nhất và quan hệ giữa bản ghi.
-- Trạng thái và chuyển trạng thái hợp lệ.
-- Thời điểm tạo/cập nhật và actor thực hiện.
-- Retention, backup và restore.
-- Migration schema giữa các phiên bản plugin.
-- Cách xử lý transaction khi ghi nhiều bảng.
+- Stable primary keys.
+- Unique constraints and record relationships.
+- Valid states and state transitions.
+- Creation/update timestamps and acting actors.
+- Retention, backup, and restore.
+- Schema migrations across plugin versions.
+- Transaction handling across multi-table writes.
 
-Không ghi một quyết định phê duyệt duy nhất vào cache rồi xem cache như audit log. Cache có thể hết hạn, bị eviction hoặc bị xóa trong quá trình vận hành.
+Never write the sole record of an approval decision into a cache and treat that cache as an audit log. Caches can expire, evict, or be flushed during operations.
 
-## 6. Dùng Database Service của Backstage
+## 6. Using Backstage's Database Service
 
-New Backend System cung cấp coreServices.database. Plugin nhận một Knex client thông qua service này. Database được scope theo plugin để các plugin có logical database riêng và tránh xung đột tên bảng.
+The New Backend System provides `coreServices.database`. Plugins obtain a Knex client through this service. Databases are scoped per plugin so plugins have isolated logical databases and avoid table name collisions.
 
-Ví dụ inject database service:
+Example injecting the database service:
 
 ~~~typescript
 import {
@@ -140,13 +140,13 @@ export const deploymentPlugin = createBackendPlugin({
 });
 ~~~
 
-Có một chi tiết quan trọng: nếu không cấu hình backend.database, Database Service mặc định có thể cấp SQLite in-memory cho plugin. Nội dung của database này mất khi backend restart. Điều đó phù hợp cho một số môi trường phát triển/test, nhưng không đáp ứng yêu cầu durable production data.
+An important detail: if `backend.database` is not configured, Database Service may default to providing in-memory SQLite to plugins. Contents of that database are lost when the backend restarts. That fits certain development/test setups, but does not meet durable production data requirements.
 
-Backstage khuyến nghị PostgreSQL cho production. Mỗi plugin có logical database riêng; các plugin không nên truy cập trực tiếp bảng của nhau. Nếu plugin cần dữ liệu từ plugin khác, dùng API/service contract được công bố.
+Backstage recommends PostgreSQL for production. Each plugin gets its own logical database; plugins should not query each other's tables directly. When one plugin needs data from another plugin, use published APIs/service contracts.
 
-## 7. Cấu hình database production và database riêng theo plugin
+## 7. Production Database Configuration and Per-Plugin Databases
 
-Ví dụ cấu hình PostgreSQL:
+Example PostgreSQL configuration:
 
 ~~~yaml
 backend:
@@ -165,9 +165,9 @@ backend:
         idleTimeoutMillis: 30000
 ~~~
 
-Các thông tin kết nối nên lấy từ secret manager hoặc environment. Không commit password vào repository.
+Connection details should come from a secret manager or environment variables. Do not commit passwords to the repository.
 
-Có thể override cấu hình cho một plugin:
+You can override configuration for a specific plugin:
 
 ~~~yaml
 backend:
@@ -188,13 +188,13 @@ backend:
           database: deployment
 ~~~
 
-Cấu hình thực tế cần theo schema của Backstage version và quyền database của môi trường. Nếu nhiều Backstage deployment dùng chung một cluster, cân nhắc database name prefix hoặc cấu hình riêng để tránh đụng tên logical database.
+Actual configuration must match your Backstage version's schema and environment database privileges. If multiple Backstage deployments share a cluster, consider a database name prefix or separate configuration to prevent logical database name collisions.
 
-## 8. Migration là một phần của dữ liệu bền vững
+## 8. Migrations Are Part of Durable Data
 
-Khi plugin có bảng nghiệp vụ, cần quản lý schema bằng migration. Database Service cung cấp Knex client; plugin chịu trách nhiệm chạy migration và quản lý thứ tự tương thích.
+When a plugin owns business tables, manage the schema via migrations. Database Service supplies the Knex client; the plugin is responsible for running migrations and maintaining compatibility order.
 
-Ví dụ:
+Example:
 
 ~~~typescript
 import {
@@ -230,23 +230,23 @@ export const deploymentPlugin = createBackendPlugin({
 });
 ~~~
 
-Tên migration bookkeeping table nên có prefix của plugin/package để tránh xung đột với bảng migration của thành phần khác dùng chung logical database. Khi một module mở rộng database của plugin khác, càng cần chọn prefix bảng riêng vì module và plugin dùng chung database instance.
+Migration bookkeeping table names should carry a plugin/package prefix to avoid colliding with migration tables of other components sharing a logical database. When a module extends another plugin's database, choosing a distinct table prefix is even more critical because the module and plugin share the same database instance.
 
-Quy tắc migration:
+Migration rules:
 
-- Viết migration theo hướng tiến hóa, tránh phá vỡ phiên bản backend đang chạy song song.
-- Triển khai schema mới trước khi code mới phụ thuộc vào nó.
-- Dùng giai đoạn expand/contract khi đổi tên hoặc xóa cột.
-- Không chỉnh sửa migration đã chạy ở môi trường production.
-- Kiểm tra backup trước migration rủi ro cao.
-- Có kế hoạch rollback hoặc forward-fix đã được kiểm thử.
-- Không giả định Backstage tự chạy migration cho mọi bảng của plugin.
+- Write evolutionary migrations that avoid breaking concurrently running backend versions.
+- Deploy new schemas before new code depends on them.
+- Use expand/contract phases when renaming or dropping columns.
+- Never edit migrations that have already run in production.
+- Verify backups before high-risk migrations.
+- Have a tested rollback or forward-fix plan.
+- Do not assume Backstage runs migrations automatically for every plugin table.
 
-## 9. Ví dụ lưu deployment request bền vững
+## 9. Example: Storing Deployment Requests Durably
 
-Yêu cầu triển khai là dữ liệu nghiệp vụ. Nếu người dùng gửi request rồi backend restart, request vẫn phải tồn tại và có thể tiếp tục xử lý.
+Deployment requests are business data. If a user submits a request and the backend restarts, the request must persist and remain resumable.
 
-Ví dụ migration tạo bảng:
+Example migration creating the table:
 
 ~~~typescript
 import type { Knex } from 'knex';
@@ -269,7 +269,7 @@ export async function down(knex: Knex): Promise<void> {
 }
 ~~~
 
-Ví dụ ghi request:
+Example saving a request:
 
 ~~~typescript
 import type { Knex } from 'knex';
@@ -301,36 +301,36 @@ export async function saveDeploymentRequest(
 }
 ~~~
 
-Trong ví dụ production, cần bổ sung transaction, unique/idempotency key, constraint cho status và cơ chế xử lý duplicate request. Request gốc và audit event nên được ghi bền vững trước khi gửi tác vụ tới hệ thống deploy.
+In a production implementation, add transactions, unique/idempotency keys, status constraints, and duplicate-request handling. The original request and audit events should be durably persisted before dispatching jobs to deployment systems.
 
-Nếu trạng thái deploy cuối cùng do Argo CD, GitHub Actions hoặc Kubernetes quản lý, hệ thống ngoài là nguồn có thẩm quyền cho trạng thái runtime. Bảng Backstage có thể lưu request và snapshot gần nhất; hãy đánh dấu snapshot đó là dữ liệu đồng bộ, không phải trạng thái gốc.
+If final deployment status is managed by Argo CD, GitHub Actions, or Kubernetes, that external system is the authoritative source for runtime status. Backstage tables can store the request and latest snapshot; clearly mark that snapshot as synced data rather than authoritative state.
 
-## 10. Cache: bản sao có thời hạn để tăng tốc
+## 10. Cache: Time-Bounded Copies for Acceleration
 
-Cache giữ dữ liệu có thể bỏ và nạp lại. Ví dụ:
+Caches hold data that can be discarded and reloaded. Examples:
 
-- Kết quả đọc Catalog entity để render dashboard.
-- Metadata repository lấy từ GitHub.
-- Kết quả truy vấn thống kê tốn kém.
-- Token trao đổi ngắn hạn nếu thiết kế cache và bảo mật cho phép.
-- Dữ liệu cấu hình đã parse từ nguồn có thẩm quyền.
+- Catalog entity reads for rendering dashboards.
+- Repository metadata fetched from GitHub.
+- Expensive statistical query results.
+- Short-lived exchanged tokens when cache design and security allow.
+- Parsed configuration data from authoritative sources.
 
-Một cache entry cần có:
+A cache entry needs:
 
-- Key ổn định, chứa đủ định danh và phiên bản dữ liệu.
-- TTL phù hợp với mức độ thay đổi của nguồn.
-- Cách xử lý cache miss.
-- Cách xử lý dữ liệu lỗi thời hoặc upstream unavailable.
-- Giới hạn kích thước và cardinality của key.
-- Quy tắc tránh lưu secret hoặc payload nhạy cảm không cần thiết.
+- A stable key containing sufficient identifiers and data version.
+- A TTL matching how frequently the source changes.
+- Cache miss handling.
+- Handling for stale data or unavailable upstreams.
+- Bounded key size and cardinality.
+- Rules preventing unnecessary storage of secrets or sensitive payloads.
 
-Nếu cache bị xóa, plugin phải có thể đọc lại nguồn hoặc tính lại giá trị. Nếu không thể làm vậy, dữ liệu đó không phù hợp để chỉ lưu trong cache.
+If the cache is flushed, the plugin must be able to re-read the source or recompute the value. If it cannot, that data is unsuitable for cache-only storage.
 
-## 11. Dùng Cache Service của Backstage
+## 11. Using Backstage's Cache Service
 
-New Backend System cung cấp coreServices.cache. Cache Service được scope theo plugin; mỗi plugin làm việc trong namespace riêng. get trả undefined khi không có giá trị, còn set hỗ trợ TTL.
+The New Backend System provides `coreServices.cache`. Cache Service is scoped per plugin; each plugin operates in its own namespace. `get` returns `undefined` on a miss, and `set` supports TTL.
 
-Ví dụ cache-aside:
+Cache-aside example:
 
 ~~~typescript
 import {
@@ -386,15 +386,15 @@ export const scmSummaryPlugin = createBackendPlugin({
 });
 ~~~
 
-TTL 60_000 là 60 giây. Chọn TTL theo độ mới cần thiết, rate limit của upstream và chi phí truy vấn. Không dùng một TTL chung cho mọi loại dữ liệu.
+A TTL of `60_000` is 60 seconds. Choose TTL based on required freshness, upstream rate limits, and query cost. Do not apply one blanket TTL across all data types.
 
-Cache Service là nơi lưu bản sao phục vụ tăng tốc. Khi get trả undefined, code phải gọi nguồn và tái tạo entry. Nếu nguồn tạm lỗi, quyết định trả lỗi hay trả stale value phải được thiết kế tường minh; đừng coi stale value là dữ liệu mới.
+Cache Service holds copies for performance. When `get` returns `undefined`, code must fetch the source and repopulate the entry. If the upstream temporarily fails, deciding whether to return an error or a stale value must be explicit; never treat stale values as fresh data.
 
-## 12. Cấu hình cache dùng chung giữa các backend replica
+## 12. Configuring Shared Cache Across Backend Replicas
 
-Cache Service mặc định có thể dùng in-memory store. Khi chạy nhiều backend replica, cache trong bộ nhớ của mỗi tiến trình không tự đồng bộ với nhau. Nếu cần cache chia sẻ, cấu hình một store bên ngoài như Redis hoặc Valkey theo khả năng của Backstage version đang dùng.
+Cache Service may default to an in-memory store. When running multiple backend replicas, each process's in-memory cache does not sync automatically with other replicas. When a shared cache is needed, configure an external store such as Redis or Valkey according to your Backstage version's capabilities.
 
-Ví dụ Redis:
+Redis example:
 
 ~~~yaml
 backend:
@@ -407,89 +407,89 @@ backend:
         keyPrefixSeparator: ':'
 ~~~
 
-Với Redis/Valkey, namespace có thể giúp phân tách môi trường hoặc instance. Cache Service cũng có thể được cấu hình với Memcache và Infinispan tùy phiên bản và dependency.
+With Redis/Valkey, namespaces help isolate environments or instances. Cache Service can also be configured with Memcache and Infinispan depending on version and dependencies.
 
-Dù cache backend có khả năng persistence ở tầng hạ tầng, ứng dụng vẫn phải xử lý cache miss và eviction. Không dùng Redis cache làm kho duy nhất cho deployment request, approval hoặc audit.
+Even if the cache backend offers infrastructure-level persistence, the application must still handle cache misses and evictions. Never use a Redis cache as the sole store for deployment requests, approvals, or audits.
 
-## 13. Cache invalidation và dữ liệu lỗi thời
+## 13. Cache Invalidation and Stale Data
 
-TTL là cách đơn giản để giới hạn tuổi dữ liệu, nhưng không phải lúc nào cũng đủ. Khi nguồn thay đổi, cache có thể giữ bản cũ cho tới hết TTL.
+TTL is a simple way to bound data age, though not always sufficient. When the source changes, caches can serve outdated copies until TTL expires.
 
-Một số chiến lược:
+Common strategies:
 
-| Chiến lược | Khi phù hợp | Đánh đổi |
+| Strategy | When Appropriate | Trade-off |
 | --- | --- | --- |
-| TTL ngắn | Dữ liệu thay đổi thường xuyên | Tăng request tới nguồn |
-| TTL dài | Dữ liệu ít thay đổi, nguồn đắt | Kết quả có thể cũ lâu hơn |
-| Versioned key | Dữ liệu có version/ETag rõ ràng | Cần quản lý key cũ |
-| Event invalidation | Nguồn phát event đáng tin cậy | Cần xử lý event mất/lặp |
-| Stale-while-revalidate | Chấp nhận hiển thị dữ liệu gần nhất trong lúc refresh | Phải hiển thị freshness và xử lý refresh lỗi |
-| Cache-aside | Read-heavy, nguồn có thể truy vấn lại | Cần bảo vệ trước cache stampede |
+| Short TTL | Data changes frequently | Increases requests to source |
+| Long TTL | Data rarely changes, expensive source | Results may stay stale longer |
+| Versioned keys | Data has explicit version/ETag | Requires managing old keys |
+| Event invalidation | Source emits reliable events | Must handle missed/duplicate events |
+| Stale-while-revalidate | Acceptable to show recent data while refreshing | Must indicate freshness and handle refresh errors |
+| Cache-aside | Read-heavy, source can be re-queried | Must protect against cache stampede |
 
-Khi nhiều request đồng thời gặp cache miss cho cùng key, chúng có thể cùng gọi upstream. Dùng single-flight/lock có phạm vi phù hợp hoặc giới hạn concurrency để tránh cache stampede. Nếu backend chạy nhiều replica, lock in-memory chỉ phối hợp trong một process; dùng cơ chế phân tán nếu cần phối hợp toàn cụm.
+When many concurrent requests miss the same cache key, they can all hit the upstream together. Use single-flight/scoped locks or concurrency limits to prevent cache stampedes. If the backend runs multiple replicas, in-memory locks coordinate only within one process; use a distributed mechanism if cluster-wide coordination is required.
 
-## 14. Dữ liệu có thể tái tạo: projection, index và artifact
+## 14. Rebuildable Data: Projections, Indexes, and Artifacts
 
-Dữ liệu rebuildable được tính từ nguồn khác. Nó có thể được lưu bền vững để truy vấn nhanh, nhưng cần có quy trình dựng lại và kiểm tra kết quả.
+Rebuildable data is derived from other sources. It can be persisted durably for fast querying, provided there is a documented rebuild and verification procedure.
 
-Ví dụ:
+Examples:
 
-- Search index được dựng từ Catalog, TechDocs và các collator.
-- Bảng tổng hợp số lượng Component theo owner.
-- Bảng snapshot deployment status lấy từ CI/CD hoặc Kubernetes.
-- Báo cáo chất lượng metadata được tính từ entity hiện hành.
-- TechDocs output được build từ Markdown, mkdocs configuration và pipeline.
-- Bản đồ dependency hoặc graph materialized để phục vụ truy vấn nhanh.
+- Search indexes built from Catalog, TechDocs, and collators.
+- Summary tables of Component counts by owner.
+- Snapshot tables of deployment statuses pulled from CI/CD or Kubernetes.
+- Metadata quality reports computed from current entities.
+- TechDocs outputs built from Markdown, `mkdocs` configuration, and pipelines.
+- Materialized dependency maps or graphs for fast queries.
 
-Projection nên lưu metadata về nguồn:
+Projections should store source metadata:
 
-- source_system: hệ thống có thẩm quyền.
-- source_version hoặc watermark: mốc dữ liệu nguồn đã xử lý.
-- generated_at: thời điểm tạo projection.
-- schema_version: phiên bản cấu trúc projection.
-- build_id: định danh lần dựng.
-- last_successful_build_at: lần rebuild thành công gần nhất.
+- `source_system`: authoritative system.
+- `source_version` or `watermark`: processed source checkpoint.
+- `generated_at`: timestamp when the projection was created.
+- `schema_version`: projection structure version.
+- `build_id`: build run identifier.
+- `last_successful_build_at`: timestamp of the latest successful rebuild.
 
-Khi projection sai hoặc mất, operator phải biết cách chạy lại từ nguồn. Không để projection trở thành nguồn dữ liệu duy nhất chỉ vì nó đang được lưu trong PostgreSQL.
+When a projection is wrong or lost, operators must know how to re-run it from source. Never let a projection turn into the sole source of truth simply because it sits in PostgreSQL.
 
-## 15. Rebuild projection an toàn, không làm mất bản đang phục vụ
+## 15. Rebuilding Projections Safely Without Dropping Live Data
 
-Một cách triển khai an toàn là dựng snapshot mới riêng, kiểm tra xong mới chuyển sang snapshot đang phục vụ:
+A safe implementation builds a fresh snapshot separately, validates it, and only then swaps it into active service:
 
 ~~~mermaid
 flowchart TD
-  Source["Nguồn có thẩm quyền"]
-  Fetch["Fetch toàn bộ pages / events"]
-  Validate["Validate và chuẩn hóa"]
-  Stage["Ghi staging projection"]
-  Check{"Snapshot đủ và hợp lệ?"}
-  Swap["Swap version / cập nhật active pointer"]
-  Keep["Giữ projection đang hoạt động"]
-  Monitor["Ghi build metadata và metrics"]
+  Source["Authoritative source"]
+  Fetch["Fetch all pages / events"]
+  Validate["Validate and normalize"]
+  Stage["Write staging projection"]
+  Check{"Snapshot complete and valid?"}
+  Swap["Swap version / update active pointer"]
+  Keep["Keep currently active projection"]
+  Monitor["Record build metadata and metrics"]
 
   Source --> Fetch --> Validate --> Stage --> Check
-  Check -->|Có| Swap --> Monitor
-  Check -->|Không| Keep
+  Check -->|Yes| Swap --> Monitor
+  Check -->|No| Keep
 ~~~
 
-Quy trình gợi ý:
+Recommended workflow:
 
-1. Đọc snapshot từ nguồn có thẩm quyền.
-2. Theo hết pagination hoặc event checkpoint.
-3. Kiểm tra số lượng, schema, uniqueness và timestamp.
-4. Ghi vào staging table hoặc namespace version mới.
-5. Chạy kiểm tra tổng số, checksum và các invariant nghiệp vụ.
-6. Chỉ khi snapshot hợp lệ mới chuyển active pointer hoặc swap bảng trong transaction.
-7. Giữ phiên bản cũ trong thời gian rollback nếu dung lượng cho phép.
-8. Ghi last_successful_build_at sau khi commit thành công.
+1. Read snapshot from the authoritative source.
+2. Follow pagination or event checkpoints to completion.
+3. Validate counts, schema, uniqueness, and timestamps.
+4. Write into a staging table or new versioned namespace.
+5. Run total-count, checksum, and business invariant checks.
+6. Switch the active pointer or swap tables within a transaction only if the snapshot passes validation.
+7. Retain the prior version during a rollback window if storage allows.
+8. Record `last_successful_build_at` after successful commit.
 
-Không truncate bảng đang phục vụ trước khi tải xong snapshot. Nếu upstream trả danh sách rỗng do lỗi quyền hoặc timeout, đừng coi đó là snapshot rỗng hợp lệ để thay dữ liệu đang hoạt động.
+Never truncate the live serving table before finishing the snapshot fetch. If the upstream returns an empty list due to a permission error or timeout, do not treat that as a valid empty snapshot replacing live data.
 
-## 16. Scheduled task dùng để refresh và rebuild
+## 16. Scheduled Tasks for Refreshing and Rebuilding
 
-Backstage Scheduler Service cho phép plugin chạy tác vụ theo lịch trên các backend instance. Scheduler là cơ chế điều phối công việc; dữ liệu nghiệp vụ, checkpoint và kết quả rebuild cần được lưu ở storage phù hợp.
+Backstage Scheduler Service lets plugins run scheduled jobs across backend instances. The Scheduler is the work coordination mechanism; business data, checkpoints, and rebuild outputs belong in appropriate storage.
 
-Ví dụ đăng ký task refresh projection:
+Example registering a projection refresh task:
 
 ~~~typescript
 import {
@@ -530,65 +530,65 @@ export const deploymentPlugin = createBackendPlugin({
 });
 ~~~
 
-Trong ví dụ, task gọi service dựng lại projection. Bảng projection là dữ liệu dẫn xuất; deployment request và approval records vẫn được giữ trong các bảng nghiệp vụ riêng.
+In this example, the task calls a service to rebuild the projection. The projection table holds derived data; deployment requests and approval records remain in separate business tables.
 
-Không dùng setInterval trong plugin để thay Scheduler Service cho công việc production cần phối hợp nhiều replica. Scheduler được thiết kế cho task phân tán và có thể quan sát trạng thái chạy.
+Do not use `setInterval` inside a plugin to replace Scheduler Service for production tasks requiring multi-replica coordination. The Scheduler is built for distributed tasks with observable run states.
 
-## 17. Phân biệt task local và global khi chạy nhiều replica
+## 17. Distinguishing `local` and `global` Tasks in Multi-Replica Setups
 
-Scheduler báo scope của task trong trạng thái tác vụ:
+The Scheduler reports task `scope` in task status:
 
-| Scope | Hành vi | Trường hợp sử dụng |
+| Scope | Behavior | Use Case |
 | --- | --- | --- |
-| local | Mỗi worker node có thể chạy task; có khả năng overlap | Công việc thật sự riêng theo node hoặc được thiết kế chịu chạy lặp |
-| global | Một worker node chạy tại một thời điểm, không chạy đồng thời trên nhiều node | Rebuild một projection dùng chung, đồng bộ toàn bộ inventory |
+| `local` | Every worker node can run the task; overlap possible | Work strictly specific to a node or designed for repeated execution |
+| `global` | One worker node runs at a time; no simultaneous execution across nodes | Rebuilding a shared projection, syncing full inventory |
 
-Khi task cập nhật chung một bảng hoặc gọi API upstream có rate limit, hãy xác định rõ scope. Nếu dùng local, cùng một task có thể chạy trên nhiều replica và tạo cập nhật lặp. Dù dùng global, handler vẫn nên idempotent vì timeout, retry, restart hoặc lỗi mạng có thể khiến cùng một phần công việc được thử lại.
+When a task updates a shared table or calls a rate-limited upstream API, explicitly specify `scope`. With `local`, the same task can run on multiple replicas and generate duplicate updates. Even with `global`, handlers should remain idempotent because timeouts, retries, restarts, or network errors can cause parts of the work to rerun.
 
-Task timeout không phải transaction rollback cho mọi side effect. Hãy thiết kế commit/checkpoint để một lần chạy dở dang có thể được tiếp tục hoặc chạy lại an toàn.
+A task timeout is not a transaction rollback for all side effects. Design commits/checkpoints so an interrupted run can safely resume or rerun.
 
-## 18. Checkpoint và idempotency cho tác vụ dài
+## 18. Checkpoints and Idempotency for Long Tasks
 
-Với nguồn lớn, task có thể cần nhiều trang hoặc hàng nghìn event. Không giữ toàn bộ tiến trình trong memory nếu task cần tiếp tục sau restart.
+For large sources, a task may span many pages or thousands of events. Do not hold all progress solely in memory if the task must resume after a restart.
 
-Một bảng checkpoint có thể chứa:
+A checkpoint table might include:
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| job_name | Tên tác vụ ổn định |
-| source_cursor | Cursor/page token tiếp theo |
-| source_watermark | Mốc event/time đã xử lý |
-| run_id | Định danh lần chạy |
-| status | running, succeeded, failed |
-| started_at | Thời điểm bắt đầu |
-| completed_at | Thời điểm hoàn tất |
-| last_error | Thông tin lỗi đã làm sạch |
+| `job_name` | Stable task name |
+| `source_cursor` | Next cursor/page token |
+| `source_watermark` | Processed event/time boundary |
+| `run_id` | Run identifier |
+| `status` | `running`, `succeeded`, `failed` |
+| `started_at` | Start timestamp |
+| `completed_at` | Completion timestamp |
+| `last_error` | Sanitized error details |
 
-Quy tắc:
+Rules:
 
-- Ghi checkpoint sau khi dữ liệu của page/event đã được commit.
-- Upsert theo khóa nguồn ổn định để chạy lại không tạo duplicate.
-- Chỉ advance cursor sau khi commit thành công.
-- Xử lý event theo at-least-once semantics nếu nguồn có thể gửi lại.
-- Có idempotency key cho thao tác tạo resource bên ngoài.
-- Phân biệt lần chạy thất bại với snapshot đã được publish.
-- Không lưu cursor hoặc trạng thái nghiệp vụ duy nhất trong cache.
+- Save checkpoints after page/event data has committed.
+- Upsert by stable source key so reruns do not create duplicates.
+- Advance the cursor only after a successful commit.
+- Process events with at-least-once semantics if the source can redeliver them.
+- Use idempotency keys for external resource creation.
+- Distinguish failed runs from the currently published snapshot.
+- Never store the sole cursor or business state inside a cache.
 
-Nếu nguồn không hỗ trợ cursor bền vững, cân nhắc watermark theo timestamp cộng unique ID, đồng thời xử lý event đến trễ và event trùng.
+If the source lacks durable cursors, consider a watermark combining timestamp plus unique ID, while handling late-arriving and duplicate events.
 
-## 19. Quan sát freshness và trạng thái rebuild
+## 19. Observing Freshness and Rebuild Status
 
-Một projection chỉ hữu ích khi người vận hành biết nó có mới hay không. Hãy lưu và hiển thị tối thiểu:
+A projection is useful only when operators know whether it is fresh. Record and expose at a minimum:
 
-- Lần rebuild thành công gần nhất.
-- Thời điểm nguồn thay đổi gần nhất nếu upstream cung cấp.
-- Projection đang phục vụ có build ID nào.
-- Thời gian chạy và số record đọc/ghi.
-- Số record bị bỏ qua hoặc lỗi validation.
-- Lỗi gần nhất và số lần retry.
-- Tuổi của projection so với freshness SLO.
+- Last successful rebuild timestamp.
+- Latest source change timestamp if provided by upstream.
+- Which `build_id` the active projection serves.
+- Runtime duration and records read/written.
+- Skipped records or validation errors.
+- Latest error and retry count.
+- Projection age relative to its freshness SLO.
 
-Các metric dưới đây là tên minh họa do tổ chức instrument, không phải metric mặc định của Backstage:
+The metric names below are illustrative custom metrics instrumented by an organization, not built-in Backstage metrics:
 
 ~~~text
 projection_last_success_timestamp
@@ -602,177 +602,177 @@ cache_miss_total
 cache_load_duration_seconds
 ~~~
 
-Đặt alert khi projection vượt freshness SLO, rebuild thất bại liên tục, snapshot giảm bất thường hoặc cache miss tăng đột ngột. Cache hit rate thấp có thể báo hiệu TTL quá ngắn, key cardinality cao hoặc invalidation quá thường xuyên.
+Set alerts when projections breach freshness SLOs, rebuilds fail repeatedly, snapshot counts drop anomalously, or cache misses spike. Low cache hit rates may signal overly short TTLs, high key cardinality, or overly frequent invalidations.
 
-## 20. Backup, restore và disaster recovery
+## 20. Backup, Restore, and Disaster Recovery
 
-Backup chỉ có ý nghĩa khi đã xác định dữ liệu nào cần phục hồi và thời gian phục hồi chấp nhận được.
+Backups are meaningful only once you define which data needs recovery and acceptable recovery times.
 
-| Loại dữ liệu | Backup? | Phục hồi |
+| Data Type | Back Up? | Recovery |
 | --- | --- | --- |
-| Durable business records | Có | Restore database và kiểm tra tính toàn vẹn |
-| Approval/audit history | Có, theo retention policy | Restore và đối chiếu audit |
-| Cache | Thường không cần backup | Để cache miss và nạp lại |
-| Rebuildable projection | Tùy thời gian rebuild và chi phí | Rebuild từ nguồn; backup snapshot có thể rút ngắn RTO |
-| Search index | Thường có thể tái tạo | Reindex từ Catalog/TechDocs/collators |
-| Generated artifact | Theo retention và chi phí build | Rebuild hoặc lấy từ artifact store |
-| Checkpoint | Có nếu cần tiếp tục an toàn | Restore checkpoint rồi tiếp tục; nếu mất, chạy full reconciliation |
+| Durable business records | Yes | Restore database and verify integrity |
+| Approval/audit history | Yes, per retention policy | Restore and reconcile audit trail |
+| Cache | Usually unnecessary | Allow cache misses and reload |
+| Rebuildable projection | Depends on rebuild time and cost | Rebuild from source; backup snapshots can shorten RTO |
+| Search index | Usually rebuildable | Reindex from Catalog/TechDocs/collators |
+| Generated artifacts | Per retention and build cost | Rebuild or fetch from artifact store |
+| Checkpoints | Yes if safe resumption is required | Restore checkpoint and resume; if lost, run full reconciliation |
 
-Với database bền vững:
+For durable databases:
 
-- Chọn RPO/RTO cho từng nhóm dữ liệu.
-- Có backup tự động và retention phù hợp.
-- Kiểm tra backup có thể restore được, không chỉ kiểm tra job backup báo thành công.
-- Kiểm thử phục hồi ở môi trường riêng.
-- Kiểm tra migration compatibility sau restore.
-- Ghi rõ thứ tự khởi động plugin phụ thuộc dữ liệu.
-- Có kế hoạch phục hồi secret/connection config từ secret manager.
+- Define RPO/RTO per data group.
+- Maintain automated backups with proper retention.
+- Verify backups are restorable, not merely that backup jobs reported success.
+- Test recovery in an isolated environment.
+- Verify migration compatibility post-restore.
+- Document startup ordering for plugins depending on data.
+- Plan secret/connection config recovery from the secret manager.
 
-Nếu projection có thể dựng lại trong vài phút, backup projection có thể không cần thiết. Nếu rebuild mất nhiều giờ và upstream có rate limit nghiêm ngặt, giữ snapshot backup có thể giảm thời gian phục hồi.
+If a projection rebuilds in minutes, backing it up may be unnecessary. If rebuilding takes hours and upstreams have strict rate limits, keeping backup snapshots can shrink recovery time.
 
-## 21. Retention, xóa dữ liệu và bảo vệ thông tin nhạy cảm
+## 21. Retention, Deletion, and Protecting Sensitive Information
 
-Dữ liệu bền vững không có nghĩa phải giữ mãi. Mỗi bảng cần retention policy theo mục đích và yêu cầu audit.
+Durable data does not mean keeping everything forever. Each table needs a retention policy aligned with purpose and audit requirements.
 
-Ví dụ:
+Examples:
 
-- Deployment request: giữ theo thời hạn audit của tổ chức.
-- Audit event: giữ theo policy compliance và quyền truy cập.
-- Checkpoint đã hoàn tất: giữ một khoảng thời gian để điều tra, sau đó dọn.
-- Cache: TTL ngắn, tự hết hạn.
-- Projection: giữ phiên bản active và có thể giữ thêm một số phiên bản trước để rollback.
-- Generated artifact: retention theo nhu cầu vận hành và chi phí storage.
+- Deployment requests: retain per organizational audit period.
+- Audit events: retain per compliance policy and access controls.
+- Completed checkpoints: retain briefly for investigation, then prune.
+- Cache: short TTL, expires automatically.
+- Projections: retain active version and optionally a few prior versions for rollback.
+- Generated artifacts: retain based on operational need and storage cost.
 
-Không lưu secret, token hoặc private key trong cache/projection chỉ vì thuận tiện. Không log payload chứa PII hoặc credential khi rebuild thất bại. Khi xóa record nguồn, xác định các projection/cache liên quan cần invalidate hoặc rebuild; nếu không, dữ liệu đã xóa có thể vẫn xuất hiện trên dashboard.
+Never store secrets, tokens, or private keys in caches/projections purely for convenience. Never log payloads containing PII or credentials when rebuilds fail. When source records are deleted, identify related projections/caches requiring invalidation or rebuild; otherwise deleted data may linger on dashboards.
 
-## 22. Các lỗi thiết kế thường gặp
+## 22. Common Design Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Mất request sau restart | Lưu state nghiệp vụ trong memory hoặc in-memory SQLite | Chuyển sang database bền vững và kiểm tra backend.database |
-| Cache mất sau deploy | Dùng in-memory cache hoặc TTL đã hết | Chấp nhận cache miss và nạp lại; dùng Redis/Valkey nếu cần chia sẻ giữa replica |
-| Hai replica trả dữ liệu khác nhau | Mỗi process giữ cache riêng | Dùng shared cache hoặc chấp nhận eventual consistency với TTL |
-| Dashboard hiển thị số liệu cũ | Projection không rebuild hoặc không có freshness metadata | Theo dõi last successful build và đặt SLO |
-| Bảng projection trống sau job lỗi | Xóa bảng đang phục vụ trước khi fetch xong | Dựng staging snapshot rồi swap khi validation thành công |
-| Tác vụ chạy hai lần | Task local trên nhiều replica hoặc retry | Dùng global khi phù hợp và thiết kế idempotent |
-| Mất tiến trình sau restart | Cursor/checkpoint chỉ nằm trong memory | Ghi checkpoint bền vững sau từng commit |
-| Migration xung đột | Dùng chung migration table name trong logical DB | Đặt table name có prefix package/plugin |
-| Dữ liệu plugin bị truy cập trực tiếp từ plugin khác | Vi phạm ranh giới plugin | Dùng HTTP API hoặc service contract được công bố |
-| Restore DB xong plugin không chạy | Schema/code version không tương thích | Kiểm thử migration, rollout và restore theo phiên bản |
-| Cache stampede | Nhiều request cùng miss một key | Single-flight, concurrency limit hoặc lock phân tán |
-| Xóa dữ liệu nhưng dashboard vẫn hiển thị | Cache/projection chưa invalidated hoặc rebuild | Invalidate key và chạy reconciliation |
+| Requests lost after restart | Storing business state in memory or in-memory SQLite | Switch to a persistent database and check `backend.database` |
+| Cache lost after deploy | Using in-memory cache or expired TTL | Accept cache misses and reload; use Redis/Valkey if sharing across replicas |
+| Two replicas return different data | Each process holds its own cache | Use shared cache or accept eventual consistency via TTL |
+| Dashboard shows stale numbers | Projection fails to rebuild or lacks freshness metadata | Track last successful build and enforce an SLO |
+| Projection table empty after failed job | Truncating active table before fetch completes | Build a staging snapshot and swap only after validation passes |
+| Task runs twice | `local` task on multiple replicas or retry | Use `global` where appropriate and design idempotently |
+| Progress lost after restart | Cursor/checkpoint kept only in memory | Persist checkpoints after each commit |
+| Migration collisions | Sharing migration table name inside logical DB | Prefix table name with package/plugin |
+| Plugin data accessed directly by another plugin | Violating plugin boundaries | Use published HTTP APIs or service contracts |
+| Plugin fails to start after DB restore | Incompatible schema/code versions | Test migrations, rollouts, and restores by version |
+| Cache stampede | Concurrent requests missing the same key | Single-flight, concurrency limits, or distributed locks |
+| Deleted data still visible on dashboard | Cache/projection not invalidated or rebuilt | Invalidate keys and run reconciliation |
 
-## 23. Bài thực hành: thiết kế storage cho Deployment Dashboard
+## 23. Practice Lab: Designing Storage for a Deployment Dashboard
 
-### Tình huống
+### Scenario
 
-DEVOPS_BACKSTAGE cần một trang tổng quan hiển thị deployment mới nhất theo Component, môi trường và team owner. Người dùng có thể gửi yêu cầu deploy; CI/CD cung cấp trạng thái runtime; dashboard cần tải nhanh nhưng vẫn phục hồi được khi backend restart.
+DEVOPS_BACKSTAGE needs an overview page displaying latest deployments by Component, environment, and owning team. Users can submit deploy requests; CI/CD provides runtime statuses; the dashboard must load quickly yet recover cleanly on backend restarts.
 
-### Bước 1 — Phân loại dữ liệu
+### Step 1 — Classify Data
 
-| Dữ liệu | Lựa chọn | Nguồn |
+| Data | Choice | Source |
 | --- | --- | --- |
-| Deployment request | Durable table | Người dùng Backstage |
+| Deployment request | Durable table | Backstage users |
 | Approval decision | Durable table/audit | Permission/approval workflow |
 | CI/CD run status snapshot | Projection | GitHub Actions/Argo CD |
-| Component owner/team map | Projection hoặc cache | Software Catalog |
+| Component owner/team map | Projection or cache | Software Catalog |
 | Dashboard query result | Cache | Projection + Catalog |
-| Rebuild cursor | Durable checkpoint | API CI/CD |
+| Rebuild cursor | Durable checkpoint | CI/CD API |
 | Dashboard UI artifact | Frontend build artifact | Source repository |
 
-### Bước 2 — Thiết kế bảng
+### Step 2 — Design Tables
 
-Tạo các bảng riêng:
+Create separate tables:
 
-- deployment_requests: request gốc và người tạo.
-- deployment_approvals: quyết định, actor, thời điểm và lý do.
-- deployment_status_projection: snapshot từ CI/CD.
-- deployment_projection_runs: build ID, source watermark và trạng thái rebuild.
-- deployment_sync_checkpoints: cursor/watermark của upstream.
+- `deployment_requests`: original request and requester.
+- `deployment_approvals`: decision, actor, timestamp, and reason.
+- `deployment_status_projection`: snapshot from CI/CD.
+- `deployment_projection_runs`: `build_id`, source watermark, and rebuild status.
+- `deployment_sync_checkpoints`: upstream cursor/watermark.
 
-Không gộp approval audit vào projection vì projection có thể bị xóa và dựng lại.
+Do not merge approval audits into the projection, because projections can be wiped and rebuilt.
 
-### Bước 3 — Thiết kế cache
+### Step 3 — Design Cache
 
-- Cache component owner map theo entity ref.
-- TTL ngắn cho trạng thái deployment mới nhất.
-- Cache key chứa environment và Component ref.
-- Cache miss gọi projection/database hoặc Catalog API.
-- Khi CI/CD event được xử lý thành công, invalidate key tương ứng hoặc đợi TTL theo freshness SLO.
+- Cache the component owner map keyed by entity ref.
+- Use a short TTL for the latest deployment status.
+- Include environment and Component ref in cache keys.
+- Cache misses query the projection/database or Catalog API.
+- When a CI/CD event is processed successfully, invalidate matching keys or wait for TTL per freshness SLO.
 
-### Bước 4 — Thiết kế rebuild task
+### Step 4 — Design the Rebuild Task
 
-- Scheduler chạy refresh projection theo lịch.
-- Task đọc hết pages/events từ CI/CD.
-- Mỗi page được validate và upsert theo source run ID.
-- Cursor chỉ được advance sau transaction thành công.
-- Snapshot được kiểm tra trước khi chuyển active version.
-- Task log số record và thời gian xử lý.
-- Nếu upstream lỗi, giữ projection active trước đó và đánh dấu stale.
+- Scheduler runs projection refreshes on a schedule.
+- Task reads all pages/events from CI/CD.
+- Each page is validated and upserted by source run ID.
+- Cursor advances only after transaction commit.
+- Snapshot is validated before switching the active version.
+- Task logs record counts and processing duration.
+- On upstream failure, retain the previous active projection and mark it stale.
 
-### Bước 5 — Kiểm thử sự cố
+### Step 5 — Failure Testing
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Backend restart | Deployment request và approval còn nguyên |
-| Cache bị xóa | Dashboard nạp lại từ projection/database |
-| Redis unavailable | Request nghiệp vụ vẫn dùng durable database; cache fallback theo policy |
-| CI/CD API trả 429/5xx | Rebuild thất bại có retry/back-off; projection active không bị xóa |
-| Task chạy lại cùng cursor | Upsert idempotent, không tạo duplicate |
-| Hai backend replica | Task scope phù hợp; không tạo hai snapshot cạnh tranh |
-| Migration mới thất bại | Không đánh dấu schema/version thành công; có phương án phục hồi |
-| Projection rebuild thành công | Active version và freshness timestamp được cập nhật |
-| Entity owner thay đổi | Projection được cập nhật sau Catalog sync |
-| Audit record bị yêu cầu xóa theo policy | Thực hiện quy trình retention/approval có kiểm soát |
+| Backend restart | Deployment requests and approvals remain intact |
+| Cache cleared | Dashboard reloads from projection/database |
+| Redis unavailable | Business requests still use durable database; cache falls back per policy |
+| CI/CD API returns 429/5xx | Rebuild fails with retry/back-off; active projection is not wiped |
+| Task reruns same cursor | Idempotent upsert creates no duplicates |
+| Two backend replicas | Appropriate task scope; no competing snapshots created |
+| New migration fails | Schema/version not marked successful; recovery path exists |
+| Projection rebuild succeeds | Active version and freshness timestamp update |
+| Entity owner changes | Projection updates after Catalog sync |
+| Audit record deletion requested per policy | Executed via controlled retention/approval workflow |
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Request và approval là durable records.
-- CI/CD status và dashboard summary được đánh dấu là projection.
-- Cache có TTL, cache miss path và invalidation strategy.
-- Database production không dùng in-memory SQLite.
-- Migration có prefix và được kiểm tra.
-- Scheduled task có ID ổn định, timeout và cách theo dõi trạng thái.
-- Rebuild idempotent và có checkpoint.
-- Snapshot mới chỉ được publish sau validation.
-- Có backup/restore plan cho durable data.
-- Có freshness SLO và alert cho projection stale.
+- Requests and approvals are durable records.
+- CI/CD status and dashboard summaries are marked as projections.
+- Caches define TTL, cache-miss path, and invalidation strategy.
+- Production database does not use in-memory SQLite.
+- Migrations carry a prefix and are tested.
+- Scheduled tasks have stable IDs, timeouts, and status visibility.
+- Rebuilds are idempotent and checkpointed.
+- New snapshots publish only after validation.
+- Backup/restore plans exist for durable data.
+- Freshness SLOs and alerts exist for stale projections.
 
-## 24. Checklist trước khi đưa storage vào production
+## 24. Pre-Production Storage Checklist
 
-- [ ] Phân loại source of truth, durable state, cache và projection.
-- [ ] Mỗi dữ liệu có owner và retention policy.
-- [ ] Không lưu state nghiệp vụ duy nhất trong memory/cache.
-- [ ] backend.database được cấu hình cho môi trường production.
-- [ ] Kiểm tra không dùng in-memory SQLite cho durable records.
-- [ ] Dùng coreServices.database và plugin-scoped logical database.
-- [ ] Plugin không đọc trực tiếp bảng của plugin khác.
-- [ ] Migration có version, prefix và kiểm thử.
-- [ ] Backup có retention và restore drill.
-- [ ] Cache miss không làm hỏng nghiệp vụ.
-- [ ] TTL được chọn theo freshness và tải upstream.
-- [ ] Cache key có namespace và cardinality hợp lý.
-- [ ] Nhiều replica dùng shared cache nếu cần consistency liên replica.
-- [ ] Projection có source, watermark, build ID và schema version.
-- [ ] Rebuild không xóa snapshot đang phục vụ trước khi snapshot mới hợp lệ.
-- [ ] Checkpoint được commit cùng dữ liệu đã xử lý.
-- [ ] Scheduled task có ID ổn định và timeout.
-- [ ] Chọn local/global scope theo hành vi nhiều replica.
-- [ ] Task handler idempotent và có thể chạy lại.
-- [ ] Task xử lý cancellation/timeout theo khả năng của implementation.
-- [ ] Có metric freshness, duration, failure và record count.
-- [ ] Có kế hoạch invalidation khi nguồn thay đổi hoặc dữ liệu bị xóa.
-- [ ] Secret và PII không xuất hiện trong cache key, log hoặc projection không cần thiết.
-- [ ] Có bài kiểm thử restart, cache loss, upstream failure và rebuild recovery.
+- [ ] Classified source of truth, durable state, cache, and projections.
+- [ ] Every dataset has an owner and retention policy.
+- [ ] Business state is not stored solely in memory/cache.
+- [ ] `backend.database` is configured for production.
+- [ ] Verified in-memory SQLite is not used for durable records.
+- [ ] Uses `coreServices.database` and plugin-scoped logical databases.
+- [ ] Plugins do not read another plugin's tables directly.
+- [ ] Migrations are versioned, prefixed, and tested.
+- [ ] Backups have retention policies and restore drills.
+- [ ] Cache misses do not break business workflows.
+- [ ] TTLs match freshness goals and upstream load.
+- [ ] Cache keys use namespaces and bounded cardinality.
+- [ ] Multi-replica setups use shared cache if cross-replica consistency is needed.
+- [ ] Projections track source, watermark, build ID, and schema version.
+- [ ] Rebuilds never delete the live snapshot before the new snapshot validates.
+- [ ] Checkpoints commit alongside processed data.
+- [ ] Scheduled tasks have stable IDs and timeouts.
+- [ ] `local`/`global` scope aligns with multi-replica behavior.
+- [ ] Task handlers are idempotent and safe to rerun.
+- [ ] Tasks handle cancellation/timeouts within implementation limits.
+- [ ] Metrics cover freshness, duration, failures, and record counts.
+- [ ] Invalidation plan covers source updates and deleted records.
+- [ ] Secrets and PII are excluded from cache keys, logs, and unnecessary projections.
+- [ ] Tests cover restarts, cache loss, upstream failures, and rebuild recovery.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Database Service](https://backstage.io/docs/backend-system/core-services/database/): coreServices.database, Knex client, plugin scope và migrations.
-- [Backstage — Cache Service](https://backstage.io/docs/next/backend-system/core-services/cache/): cache namespace, memory/Redis/Valkey/Memcache/Infinispan và TTL.
-- [Backstage — Scheduler Service](https://backstage.io/docs/backend-system/core-services/scheduler/): scheduled tasks, scope local/global, trạng thái task, trigger/cancel và test.
-- [Backstage — Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/): plugin isolation, horizontal scalability và database state.
-- [Backstage — Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/): database connection theo plugin và cấu hình production.
-- [Backstage — Backend Services](https://backstage.io/docs/backend-system/architecture/services/): service scope và kiến trúc core services.
-- [Backstage — Building Backend Plugins and Modules](https://backstage.io/docs/next/backend-system/building-plugins-and-modules/): backend plugin, module và truy cập database.
+- [Backstage — Database Service](https://backstage.io/docs/backend-system/core-services/database/): `coreServices.database`, Knex client, plugin scope, and migrations.
+- [Backstage — Cache Service](https://backstage.io/docs/next/backend-system/core-services/cache/): cache namespaces, memory/Redis/Valkey/Memcache/Infinispan, and TTL.
+- [Backstage — Scheduler Service](https://backstage.io/docs/backend-system/core-services/scheduler/): scheduled tasks, `local`/`global` scopes, task state, trigger/cancel, and testing.
+- [Backstage — Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/): plugin isolation, horizontal scalability, and database state.
+- [Backstage — Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/): per-plugin database connections and production setup.
+- [Backstage — Backend Services](https://backstage.io/docs/backend-system/architecture/services/): service scopes and core services architecture.
+- [Backstage — Building Backend Plugins and Modules](https://backstage.io/docs/next/backend-system/building-plugins-and-modules/): backend plugins, modules, and database access.
 
-> **Lưu ý phiên bản:** Ví dụ sử dụng New Backend System, coreServices.database, coreServices.cache và coreServices.scheduler. Cache backend và cấu hình database có thể khác theo Backstage release. Đối chiếu schema cấu hình và API package trong lockfile trước khi áp dụng vào portal production.
+> **Version note:** Examples use the New Backend System, `coreServices.database`, `coreServices.cache`, and `coreServices.scheduler`. Supported cache backends and database options may vary by Backstage release. Cross-check config schemas and package APIs in your lockfile before applying to a production portal.

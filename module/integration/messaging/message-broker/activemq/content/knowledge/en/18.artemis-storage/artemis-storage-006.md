@@ -1,100 +1,100 @@
-# Large message và xử lý body theo luồng trong ActiveMQ Artemis
+# Large messages and streaming body handling in ActiveMQ Artemis
 
-> **Chương:** Lưu trữ Artemis  
-> **Trọng tâm:** Artemis quản lý **large message** như thế nào, body được truyền và ghi ra đĩa theo luồng ra sao, ứng dụng Java cần dùng API nào để tránh giữ cả file trong heap, và cách kiểm chứng tính toàn vẹn, transaction, ACK, tài nguyên đĩa. Các ví dụ Core API dùng client `artemis-core-client`; phần JMS giải thích rõ giới hạn của `BytesMessage`/`TextMessage`. Không áp dụng nguyên xi cho ActiveMQ Classic.
+> **Chapter:** Artemis Storage  
+> **Focus:** How Artemis manages **large messages**, how bodies are streamed and written to disk, which APIs Java applications must use to avoid holding an entire file in heap, and how to verify integrity, transactions, ACKs, and disk resources. Core API examples use the `artemis-core-client` client; the JMS section clearly explains the limits of `BytesMessage`/`TextMessage`. Do not apply verbatim to ActiveMQ Classic.
 
-## 1. Bài toán: file 2 GiB không nên trở thành một đối tượng Java 2 GiB
+## 1. Problem: a 2 GiB file should not become a 2 GiB Java object
 
-Một dịch vụ nhận ảnh y tế hoặc file báo cáo, sau đó gửi nội dung tới queue `files.in` để một worker lưu trữ và kiểm tra checksum. Giả sử file nặng 2 GiB, trong khi JVM của producer và consumer đều chỉ có heap 512 MiB.
+A service receives medical images or report files and sends their contents to queue `files.in` for a worker to archive and verify checksums. Suppose the file is 2 GiB while both producer and consumer JVMs only have a 512 MiB heap.
 
-Cách làm nguy hiểm:
+The dangerous approach:
 
 ~~~java
-// Ví dụ SAI với file lớn: đọc toàn bộ body vào một byte[].
+// WRONG example for large files: reading the entire body into one byte[].
 byte[] entireFile = java.nio.file.Files.readAllBytes(inputPath);
 javax.jms.BytesMessage m = session.createBytesMessage();
 m.writeBytes(entireFile);
 producer.send(m);
 ~~~
 
-Đoạn trên có thể vấp `OutOfMemoryError` ngay trước khi JMS provider bắt đầu truyền dữ liệu. Nếu producer dựng một `String` khổng lồ rồi gọi `TextMessage.setText(text)`, vấn đề tương tự có thể xuất hiện ở phía ứng dụng.
+That snippet can hit `OutOfMemoryError` before the JMS provider even begins transmitting data. If the producer builds a giant `String` and calls `TextMessage.setText(text)`, the same problem occurs on the application side.
 
-Artemis hỗ trợ **large messages** để tránh buộc broker/client giữ toàn bộ body trong heap. Tuy nhiên cần phân biệt rõ:
+Artemis supports **large messages** to avoid forcing brokers/clients to keep the entire body in heap. Still, distinguish carefully:
 
-1. **Cơ chế lưu trữ lớn của broker:** body được chuyển thành các phần và lưu dưới dạng dữ liệu large-message, thay vì nằm trọn trong vùng đệm message thông thường.
-2. **Cách Java tạo/đọc body:** code phải dùng API streaming để tránh tự tạo `byte[]` hoặc `String` chứa toàn bộ body trước khi gửi.
-3. **Tính bền vững và giao dịch:** stream thành công chưa tương đương send transaction đã commit, và file do consumer ghi ra chưa nằm trong cùng transaction với JMS ACK.
+1. **Broker large-message storage:** the body is broken into chunks and persisted as large-message data instead of residing whole inside regular message buffers.
+2. **How Java creates/reads the body:** application code must use streaming APIs to avoid constructing a `byte[]` or `String` holding the full body prior to sending.
+3. **Durability and transactions:** streaming successfully does not equal a committed send transaction, and the file written by a consumer does not participate in the same transaction as the JMS ACK.
 
-**Mục tiêu:** gửi/nhận file kích thước lớn với bộ nhớ ứng dụng xấp xỉ theo kích thước buffer, không theo kích thước cả file; vẫn kiểm chứng checksum và xử lý redelivery an toàn.
+**Goal:** send/receive large files with application memory roughly proportional to buffer size rather than total file size, while still verifying checksums and handling redeliveries safely.
 
-## 2. Artemis large message là gì?
+## 2. What is an Artemis large message?
 
-Ở mức khái niệm, Artemis phân biệt message thông thường với **large message** dựa trên cơ chế client/protocol và một ngưỡng kích thước cấu hình. Với **Artemis Core client**, tùy chọn `minLargeMessageSize` quyết định ngưỡng mà client bắt đầu gửi một message theo cơ chế large-message; giá trị mặc định phổ biến của Artemis Core là **100 KiB (102.400 byte)**, nhưng phải kiểm tra phiên bản/client/protocol thực tế.
+Conceptually, Artemis separates regular messages from **large messages** based on client/protocol mechanisms and a configurable size threshold. With the **Artemis Core client**, the `minLargeMessageSize` option determines the threshold at which the client sends a message using the large-message mechanism; the common default in Artemis Core is **100 KiB (102,400 bytes)**, though you must check your actual version/client/protocol.
 
-Khi gửi bằng streaming:
+When sending via streaming:
 
 ~~~mermaid
 flowchart LR
-    F["File nguồn"] --> I["InputStream"]
-    I --> C["Artemis Core client: gửi các phần body"]
+    F["Source file"] --> I["InputStream"]
+    I --> C["Artemis Core client: sends body chunks"]
     C --> N["Network / broker acceptor"]
     N --> L[("Large-message body files")]
     N --> J[("Journal: metadata / references")]
     J --> Q["Queue reference"]
     Q --> O["Consumer OutputStream"]
     L --> O
-    O --> D["File đích"]
+    O --> D["Destination file"]
 ~~~
 
-Mô hình logic:
+Logical model:
 
-- **Metadata/định tuyến/queue references** được broker quản lý thông qua journal, bindings và các cấu trúc liên quan.
-- **Nội dung lớn (body)** được Artemis quản lý ngoài đường lưu body nhỏ thông thường, sử dụng thư mục large messages trên broker.
-- Truyền/nhận body có thể diễn ra theo từng khối; producer/consumer không bắt buộc chứa toàn bộ body trong RAM.
-- Một body có thể còn được tham chiếu bởi nhiều queue/subscription. Việc dọn file phụ thuộc vòng đời **tất cả references**, không chỉ một consumer đã ACK.
+- **Metadata/routing/queue references** are managed by the broker through the journal, bindings, and related structures.
+- **Large content (the body)** is managed by Artemis outside the regular small-message body path, using the broker's large-messages directory.
+- Sending/receiving the body can happen chunk by chunk; neither producer nor consumer is forced to hold the full body in RAM.
+- One body may still be referenced by multiple queues/subscriptions. File cleanup depends on the lifecycle of **all references**, not just one consumer ACKing.
 
-**Không suy diễn rằng mỗi message luôn tạo đúng một file có tên dự đoán được.** Cách tổ chức file, chunk, reference count và thời điểm dọn dẹp là chi tiết nội bộ có thể thay đổi theo phiên bản.
+**Do not assume every message always creates exactly one file with a predictable name.** File layout, chunking, reference counting, and cleanup timing are internal details that can vary across versions.
 
-### 2.1. Large message và paging không phải một thứ
+### 2.1. Large messages and paging are not the same thing
 
-| Khía cạnh | Large message | Paging |
+| Aspect | Large message | Paging |
 |---|---|---|
-| Vấn đề chính | **Một message có body lớn** | **Tổng lượng dữ liệu của address/backlog** vượt ngưỡng quản lý bộ nhớ |
-| Điều kiện điển hình | Kích thước message/stream vượt ngưỡng client/protocol | Address đầy theo `max-size-bytes` và `address-full-policy=PAGE` |
-| Phạm vi | Body của message lớn | Tình trạng backlog của một address |
-| Nơi lưu | Dữ liệu body do large-message subsystem quản lý | Paging store/page files theo address |
-| Có phụ thuộc nhau không? | Message lớn vẫn có thể góp vào áp lực backlog/paging | Paging có thể xảy ra cả khi từng message nhỏ |
+| Primary issue | **One message with a large body** | **Total data volume of an address/backlog** exceeds memory management threshold |
+| Typical trigger | Message/stream size exceeds client/protocol threshold | Address fills up per `max-size-bytes` and `address-full-policy=PAGE` |
+| Scope | Body of a large message | Backlog state of an address |
+| Where stored | Body data managed by large-message subsystem | Paging store/page files per address |
+| Independent or related? | Large messages can still contribute to backlog/paging pressure | Paging can occur even when every individual message is small |
 
-**Không chỉnh `max-size-bytes` rồi cho rằng đã thay ngưỡng `minLargeMessageSize`.** Hai con số giải quyết hai bài toán khác nhau.
+**Do not tune `max-size-bytes` thinking you changed `minLargeMessageSize`.** Those two numbers solve two different problems.
 
-### 2.2. Large message không phải kiểu routing thứ ba
+### 2.2. A large message is not a third routing type
 
-Một large message vẫn được gửi vào một **address**, route đến queue theo **anycast/multicast**, có header, property, delivery mode, TTL và transaction như message khác. Cơ chế large message không tự tạo queue riêng, không thay selector hay thay đổi quyền gửi/nhận.
+A large message is still sent to an **address**, routed to queues via **anycast/multicast**, and carries headers, properties, delivery mode, TTL, and transactions like any other message. The large-message mechanism does not create separate queues, change selectors, or alter send/receive permissions.
 
-Nếu address multicast có nhiều queue bền, broker phải giữ body khi còn references chưa hoàn tất. Đừng giả định một consumer đã ACK thì large-message file được xóa ngay.
+If a multicast address has multiple durable queues, the broker must retain the body while unfinished references exist. Never assume a large-message file is deleted immediately once one consumer ACKs.
 
-## 3. Những bộ nhớ nào thật sự cần quan tâm?
+## 3. Which memory allocations actually matter?
 
-Đối với luồng gửi/nhận một file `N` byte, bộ nhớ ứng dụng có thể đến từ:
+When sending/receiving an `N`-byte file, application memory can come from:
 
 ~~~text
-N: dung lượng file/body
-B: kích thước byte[] của vòng đọc/ghi (ví dụ 64 KiB)
-P: số message cùng xử lý đồng thời
-K: client transport buffer, protocol buffer, metadata, compression state...
+N: file/body size
+B: byte[] size of the read/write loop (e.g., 64 KiB)
+P: number of concurrent messages in flight
+K: client transport buffers, protocol buffers, metadata, compression state...
 
-Mô hình streaming tốt:
-  ứng dụng giữ O(P × B + K), không bắt buộc O(P × N).
+Good streaming model:
+  application holds O(P × B + K), not O(P × N).
 
-Mô hình readAllBytes()/setText(giantString):
-  ứng dụng có thể giữ O(P × N), thậm chí thêm bản sao khi encode/copy.
+readAllBytes()/setText(giantString) model:
+  application may hold O(P × N), plus extra copies during encoding/copying.
 ~~~
 
-Đây là **mô hình độ phức tạp bộ nhớ**, không phải công thức đo heap chính xác; còn buffer của Artemis và JVM. Quan trọng là không tạo một đối tượng Java chứa toàn bộ body.
+This is an **asymptotic memory complexity model**, not an exact heap sizing formula; Artemis and JVM buffers also consume memory. What matters is never allocating a single Java object holding the entire body.
 
-### 3.1. Đừng nhầm `readBytes(chunk)` với streaming end-to-end
+### 3.1. Do not confuse `readBytes(chunk)` with end-to-end streaming
 
-Một consumer có thể đọc từ `BytesMessage` theo từng khối:
+A consumer can read a `BytesMessage` in chunks:
 
 ~~~java
 byte[] buffer = new byte[64 * 1024];
@@ -104,13 +104,13 @@ while ((n = bytesMessage.readBytes(buffer)) != -1) {
 }
 ~~~
 
-Đoạn này tránh cấp phát một `byte[]` cực lớn trong **vòng đọc application**, nhưng **không tự chứng minh** provider đã stream từ network/disk mà không materialize body trong client trước đó. Tương tự, nhiều lần `BytesMessage.writeBytes(buffer,0,n)` có thể vẫn xây một body message trong buffer phía client.
+This avoids allocating one massive `byte[]` inside the **application read loop**, but **does not by itself prove** the provider streamed from network/disk without materializing the body on the client beforehand. Similarly, repeated `BytesMessage.writeBytes(buffer, 0, n)` calls may still build the message body inside a client-side buffer.
 
-Muốn streaming ở **toàn bộ đường gửi/nhận** với Artemis Core, dùng API `ClientMessage.setBodyInputStream(InputStream)` và `ClientMessage.saveToOutputStream(OutputStream)` như phần thực hành.
+For streaming across **the entire send/receive path** with Artemis Core, use `ClientMessage.setBodyInputStream(InputStream)` and `ClientMessage.saveToOutputStream(OutputStream)` as shown in the hands-on section.
 
-### 3.2. `TextMessage` có thể kích hoạt large-message storage nhưng Java vẫn giữ `String`
+### 3.2. `TextMessage` can trigger large-message storage while Java still holds the `String`
 
-Nếu app gọi:
+If the app calls:
 
 ~~~java
 String hugeText = loadHugeTextIntoMemory();
@@ -118,17 +118,17 @@ TextMessage m = session.createTextMessage(hugeText);
 producer.send(m);
 ~~~
 
-Artemis có thể xử lý body lớn ở tầng transport/store, **nhưng `hugeText` đã có trong heap của producer**. Nhận bằng `getText()` cũng có thể làm xuất hiện String rất lớn.
+Artemis may handle the large body at the transport/store layer, **yet `hugeText` is already sitting in the producer's heap**. Receiving via `getText()` can likewise materialize a massive `String`.
 
-Với binary/file khổng lồ, nên dùng stream; với dữ liệu văn bản cần schema, có thể mã hóa thành UTF-8 dưới dạng bytes streaming và ghi rõ `contentType`, `schemaVersion` cùng checksum. Không đánh đồng nó với JMS `TextMessage` nếu consumer mong đúng loại body theo API.
+For huge binary payloads/files, use streams; for text data needing a schema, you can UTF-8 encode as streaming bytes and specify `contentType`, `schemaVersion`, and checksum. Do not treat that as equivalent to a JMS `TextMessage` if consumers expect the `TextMessage` API type.
 
-## 4. Cấu hình broker: bảo vệ large-messages directory
+## 4. Broker configuration: protecting the large-messages directory
 
-Trong `etc/broker.xml` của **Artemis**, bên trong phần `<core>`, cần quan tâm những đường dẫn dữ liệu sau:
+In Artemis's `etc/broker.xml`, inside `<core>`, pay attention to these data paths:
 
 ~~~xml
-<!-- Fragment: đặt các phần tử ở vị trí/thứ tự hợp lệ
-     theo schema của bản Artemis đang chạy. -->
+<!-- Fragment: place elements in valid position/order
+     per the schema of your running Artemis version. -->
 <persistence-enabled>true</persistence-enabled>
 <bindings-directory>data/bindings</bindings-directory>
 <journal-directory>data/journal</journal-directory>
@@ -136,9 +136,9 @@ Trong `etc/broker.xml` của **Artemis**, bên trong phần `<core>`, cần quan
 <large-messages-directory>data/large-messages</large-messages-directory>
 ~~~
 
-Khi chạy trong container, **tất cả các thư mục dữ liệu cần thiết** phải nằm trên storage bền hoặc được quản lý theo chiến lược lưu trữ của môi trường. Không đặt `data/large-messages` trên một volume tạm trong khi journal bền trên volume khác rồi mong message persistent sống qua restart.
+When running in containers, **all required data directories** must reside on durable storage or be managed under the environment's persistence strategy. Never put `data/large-messages` on an ephemeral volume while keeping a durable journal on another volume and expect persistent messages to survive restarts.
 
-Một address và queue anycast dành cho lab:
+An anycast address and queue for the lab:
 
 ~~~xml
 <addresses>
@@ -150,23 +150,23 @@ Một address và queue anycast dành cho lab:
 </addresses>
 ~~~
 
-Đây là cấu hình **đặt trước** queue; consumer Core đọc theo tên queue `files.in`, producer gửi vào address `files.in`. Cần cấp quyền phù hợp cho user test.
+This configuration **pre-declares** the queue; Core consumers read from queue `files.in`, and producers send to address `files.in`. Grant appropriate permissions to the test user.
 
-### 4.1. Bảo vệ disk
+### 4.1. Protecting disk space
 
-Large-message body sẽ tạo I/O và tiêu thụ dung lượng thực trên disk. Khi thiết kế:
+Large-message bodies generate I/O and consume real disk space. When designing:
 
-- Giám sát tổng dung lượng thư mục large messages và tốc độ tăng/giảm.
-- Giữ headroom cho journal, paging, log, transaction và hoạt động recovery.
-- Bật cảnh báo disk free và giới hạn số luồng upload đồng thời.
-- Xác định retention/TTL, DLQ và người có quyền xóa/replay message.
-- Bảo vệ dữ liệu nhạy cảm bằng ACL, encryption-at-rest và backup policy phù hợp.
+- Monitor total usage of the large-messages directory and its growth/shrink rate.
+- Keep headroom for journal, paging, logs, transactions, and recovery operations.
+- Enable free-disk alerts and cap concurrent uploads.
+- Define retention/TTL, DLQ policies, and who is authorized to delete/replay messages.
+- Protect sensitive payloads with ACLs, encryption at rest, and appropriate backup policies.
 
-**Không xóa trực tiếp file trong large-messages directory để giảm dung lượng.** Broker đang giữ reference trong journal/queue; xóa tay có thể làm message không còn body hoặc gây lỗi recovery. Hãy tìm root cause: backlog, unacked subscriptions, DLQ, expiry hay orphan và dùng quy trình quản trị được phiên bản hỗ trợ.
+**Never delete files directly inside `large-messages-directory` to reclaim space.** The broker holds references in the journal/queues; manual deletion can strip bodies from messages or break recovery. Identify the root cause—backlog, un-ACKed subscriptions, DLQ, expiry, or orphans—and use version-supported administrative procedures.
 
-### 4.2. Address paging là cấu hình độc lập
+### 4.2. Address paging is configured independently
 
-Ví dụ address chịu nhiều file chờ:
+Example address holding many pending files:
 
 ~~~xml
 <address-settings>
@@ -178,50 +178,50 @@ Ví dụ address chịu nhiều file chờ:
 </address-settings>
 ~~~
 
-`max-size-bytes=268435456` (256 MiB) là một ngưỡng **quản lý kích thước address theo semantics Artemis**, **không phải** giới hạn file upload bằng 256 MiB, không phải kích thước cho phép tối đa của một message và cũng không phải ngưỡng chuyển sang large-message mode.
+`max-size-bytes=268435456` (256 MiB) is an **address size-management threshold per Artemis semantics**, **not** a 256 MiB file upload cap, not the maximum allowed single message size, and not the threshold to enter large-message mode.
 
-Đoạn trên giả định `DLQ` đã được tạo/routing hợp lệ nếu dùng dead-letter. Không sao chép fragment mà thiếu address DLQ trong cấu hình thật.
+The snippet above assumes `DLQ` already exists with valid routing if dead-lettering is used. Do not copy the fragment without a `DLQ` address in a real configuration.
 
-## 5. Ngưỡng `minLargeMessageSize` là quyết định phía client/protocol
+## 5. `minLargeMessageSize` threshold is a client/protocol decision
 
-Với Artemis Core client, có thể cấu hình `ServerLocator`:
+With the Artemis Core client, you can configure `ServerLocator`:
 
 ~~~java
-// Fragment: gọi trước khi tạo ClientSessionFactory/session.
+// Fragment: call before creating ClientSessionFactory/session.
 ServerLocator locator = ActiveMQClient.createServerLocatorWithoutHA(
         transportConfiguration);
 locator.setMinLargeMessageSize(128 * 1024); // 128 KiB
 ~~~
 
-Những điều cần hiểu:
+Points to understand:
 
-1. Đây là **ngưỡng** định tuyến message sang cơ chế large-message của client, không phải giới hạn chặn các message lớn hơn ngưỡng.
-2. Giá trị mặc định điển hình là **100 KiB**, nhưng kiểm tra Artemis version, client factory và giao thức trước khi kết luận.
-3. Các giao thức khác như AMQP có bộ mã hóa, cách stream/large-message và cấu hình riêng; `setMinLargeMessageSize` trên Core client **không tự cấu hình mọi client AMQP/OpenWire/MQTT**.
-4. Giảm threshold làm nhiều message trở thành large-message: có thể bớt áp lực heap nhưng thêm overhead metadata/file/I/O.
-5. Tăng threshold có thể khiến body lớn vừa phải nằm trong buffer thông thường lâu hơn. Không tune chỉ theo cảm giác.
+1. This is the **threshold** routing a message to the client's large-message path, not a cap blocking messages above the threshold.
+2. Typical default is **100 KiB**, but verify your Artemis version, client factory, and protocol before assuming.
+3. Other protocols like AMQP have their own encodings, streaming/large-message mechanisms, and settings; `setMinLargeMessageSize` on Core client **does not automatically configure AMQP/OpenWire/MQTT clients**.
+4. Lowering the threshold turns more messages into large messages: this can ease heap pressure at the cost of extra metadata/file/I/O overhead.
+5. Raising the threshold keeps moderately large bodies in regular buffers longer. Never tune by guesswork.
 
-### 5.1. Stream API và threshold liên quan nhưng không đồng nhất
+### 5.1. Stream API and threshold are related but not identical
 
-Khi gọi `setBodyInputStream(InputStream)`, bạn đang khai báo nguồn body theo luồng cho Core client. Đây là API phục vụ gửi large messages mà không materialize body toàn bộ. Còn threshold mô tả quyết định của client khi message body được tạo theo API thông thường.
+Calling `setBodyInputStream(InputStream)` declares a streamed body source to the Core client. It is the API for sending large messages without materializing the entire body. Meanwhile, the threshold governs the client's decision when message bodies are built via standard APIs.
 
-**Không giả định đặt threshold là đủ để `Files.readAllBytes()` biến thành streaming.** Bộ nhớ đã bị sử dụng trước lời gọi `send()` thì broker không thể sửa được.
+**Do not assume setting a threshold turns `Files.readAllBytes()` into streaming.** Memory already allocated before `send()` cannot be undone by the broker.
 
-## 6. Core API: gửi file theo luồng từ `InputStream`
+## 6. Core API: streaming a file from `InputStream`
 
-Phần thực hành dùng thư viện Maven **`org.apache.activemq:artemis-core-client`** với phiên bản đồng bộ theo Artemis broker/BOM; chọn JDK tương thích. Các chương trình Java sau là ví dụ cho **Artemis Core protocol**, không phải JMS API chuẩn.
+This hands-on uses the Maven dependency **`org.apache.activemq:artemis-core-client`** matched to your Artemis broker/BOM version and a compatible JDK. The Java programs below use the **Artemis Core protocol**, not the standard JMS API.
 
-Lab cần:
+Lab prerequisites:
 
-- Broker Artemis trên `127.0.0.1:61616`, acceptor cho Core protocol.
-- User `app` với password lab `lab-secret` và quyền send/consume.
-- Address/queue `files.in` bền như mục 4.
-- File nguồn bất kỳ; nên thử từ 20 KiB rồi 20 MiB và trên 1 GiB nếu đủ disk.
-- Data volume broker bền và các metric broker/disk được bật để quan sát.
+- Artemis broker at `127.0.0.1:61616` with a Core protocol acceptor.
+- User `app` with lab password `lab-secret` and send/consume permissions.
+- Durable address/queue `files.in` as in section 4.
+- Any source file; test from 20 KiB, then 20 MiB, and over 1 GiB if disk allows.
+- Persistent broker data volume and broker/disk metrics enabled for observation.
 
-### 6.1. Tạo kết nối Core có transaction
+### 6.1. Creating a transacted Core connection
 
-Trong ví dụ sau, cấu trúc tạo connection sử dụng:
+In the following example, connection creation uses:
 
 ~~~java
 Map<String, Object> params = new HashMap<>();
@@ -246,11 +246,11 @@ ClientSession session = sessionFactory.createSession(
         false, false, false, false, 0);
 ~~~
 
-Với `autoCommitSends=false`, sender phải gọi `session.commit()`. Với `autoCommitAcks=false`, consumer phải gọi `message.acknowledge()` và `session.commit()`. Tên tham số và overload được chọn tương ứng Artemis Core API; nếu dự án dùng phiên bản cũ/mới khác, kiểm tra API và BOM trước khi biên dịch.
+With `autoCommitSends=false`, the sender must call `session.commit()`. With `autoCommitAcks=false`, the consumer must call `message.acknowledge()` and `session.commit()`. Parameter names and overloads match the Artemis Core API; if your project uses an older or newer version, check the API and BOM before compiling.
 
-### 6.2. Chương trình gửi đầy đủ: `ArtemisLargeSender.java`
+### 6.2. Complete sender program: `ArtemisLargeSender.java`
 
-Chương trình tính SHA-256 của file bằng **một lượt đọc theo buffer**, sau đó mở `InputStream` thứ hai để truyền body. Cách này đọc file hai lượt nhưng **không giữ toàn bộ file trong heap**.
+The program computes the file's SHA-256 in **one buffered pass**, then opens a second `InputStream` to stream the body. This reads the file twice but **never holds the entire file in heap**.
 
 ~~~java
 import java.io.InputStream;
@@ -311,11 +311,11 @@ public final class ArtemisLargeSender {
             message.putLongProperty("blobSize", size);
             message.putStringProperty("blobSha256", digest);
 
-            // Không gọi readAllBytes(): body chỉ được đọc theo luồng.
+            // Never call readAllBytes(): body is read solely via stream.
             try (InputStream input = Files.newInputStream(source)) {
                 message.setBodyInputStream(input);
                 producer.send(message);
-                session.commit(); // Chỉ xác nhận publish sau commit thành công.
+                session.commit(); // Confirm publish only after commit succeeds.
             }
 
             System.out.println("COMMIT_CONFIRMED blobId=" + blobId
@@ -342,33 +342,33 @@ public final class ArtemisLargeSender {
 }
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- `session.createMessage(true)` tạo message **durable** của Core API. Kết hợp queue durable, broker persistence và `commit()` để kiểm tra lưu bền theo failure model phù hợp.
-- `setBodyInputStream(input)` là điểm phân biệt với cách nạp cả file vào `byte[]`.
-- `producer.send(message)` chuyển nội dung theo cơ chế Core large-message; `session.commit()` kết thúc local transaction gửi.
-- `blobId` là **định danh nghiệp vụ cố định**. Một lần retry gửi cùng file phải giữ nguyên `blobId` và checksum; không dùng message ID do broker sinh để deduplication.
-- Nếu `send/commit` timeout hoặc mất phản hồi, producer không thể khẳng định broker chưa nhận. Retry phải giữ blob ID; consumer phải xử lý trùng an toàn.
-- Code không chứa retry/failover hay queue provisioning để không làm lẫn trọng tâm streaming. Production cần error classification, timeout, outbox và vận hành phù hợp.
-- Không hard-code credential thật; secret ở đây chỉ phục vụ lab.
+- `session.createMessage(true)` creates a **durable** Core API message. Pair it with a durable queue, broker persistence, and `commit()` to test durability under the appropriate failure model.
+- `setBodyInputStream(input)` is what distinguishes this from loading the whole file into a `byte[]`.
+- `producer.send(message)` transmits content via the Core large-message path; `session.commit()` completes the local send transaction.
+- `blobId` is a **stable business identifier**. Retrying the same file must reuse the exact same `blobId` and checksum; never rely on broker-generated message IDs for deduplication.
+- If `send/commit` times out or loses reply, the producer cannot be sure the broker did not receive it. Retries must keep the blob ID, and consumers must handle duplicates safely.
+- This code omits retries, failover, and queue provisioning to keep focus on streaming. Production requires error classification, timeouts, outbox, and proper operations.
+- Never hard-code real credentials; the secret here is strictly for the lab.
 
-**Lưu ý về lỗi file thay đổi trong lúc gửi:** checksum và body được đọc ở hai lượt. Nếu file nguồn bị sửa giữa hai lượt, checksum có thể không còn tương ứng. Production nên gửi từ file snapshot/bất biến hoặc lock/version file trước khi tính hash và upload.
+**Note on file mutation during send:** checksum and body are read in two passes. If the source file changes between passes, the checksum may no longer match. Production should send from an immutable/snapshot file or lock/version the file before hashing and uploading.
 
-## 7. Core API: nhận body qua `OutputStream` và chỉ ACK sau khi lưu
+## 7. Core API: receiving via `OutputStream` and ACKing only after saving
 
-Artemis Core hỗ trợ `ClientMessage.saveToOutputStream(OutputStream)` để **chép body vào stream đầu ra**. Đây là lời gọi đồng bộ phù hợp cho lab; một số API output-stream bất đồng bộ khác của Artemis cần chờ hoàn tất trước khi ACK.
+Artemis Core provides `ClientMessage.saveToOutputStream(OutputStream)` to **write the body into an output stream**. This is a synchronous call suitable for the lab; some other Artemis async output-stream APIs require waiting for completion before ACKing.
 
-Mục tiêu của receiver:
+Receiver goals:
 
-1. Nhận message bằng queue `files.in`.
-2. Đọc `blobId`, kích thước và SHA-256 từ properties.
-3. Ghi body vào file tạm, **không tạo byte[] bằng kích thước file**.
-4. Xác minh độ dài và checksum.
-5. Đưa file sang tên đích bằng move nguyên tử khi filesystem hỗ trợ.
-6. Sau khi file đã sẵn sàng, gọi `acknowledge()` và `session.commit()`.
-7. Nếu message được giao lại, kiểm tra file đích đã có đúng hash để **không ghi/áp dụng tác động lần hai**.
+1. Receive the message from queue `files.in`.
+2. Read `blobId`, size, and SHA-256 from properties.
+3. Stream the body into a temporary file, **never allocating a `byte[]` sized to the file**.
+4. Verify length and checksum.
+5. Move the file to its final name atomically where supported by the filesystem.
+6. Once the file is ready, call `acknowledge()` and `session.commit()`.
+7. If the message is redelivered, verify whether the final file already exists with the matching hash so **no second write/side effect occurs**.
 
-### 7.1. Chương trình nhận đầy đủ: `ArtemisLargeReceiver.java`
+### 7.1. Complete receiver program: `ArtemisLargeReceiver.java`
 
 ~~~java
 import java.io.InputStream;
@@ -430,10 +430,10 @@ public final class ArtemisLargeReceiver {
             try {
                 processLargeBody(message, outputDir);
                 message.acknowledge();
-                session.commit(); // ACK được xác nhận trong Core transaction.
+                session.commit(); // ACK confirmed inside Core transaction.
             } catch (Exception problem) {
                 try {
-                    session.rollback(); // Cho phép broker redeliver theo policy.
+                    session.rollback(); // Allow broker to redeliver per policy.
                 } catch (Exception rollbackFailure) {
                     problem.addSuppressed(rollbackFailure);
                 }
@@ -460,7 +460,7 @@ public final class ArtemisLargeReceiver {
 
         Path target = directory.resolve(blobId + ".bin");
 
-        // Redelivery sau khi file đích đã tạo, nhưng ACK trước đó bị mất.
+        // Redelivery after target file was created, when prior ACK was lost.
         if (Files.exists(target)) {
             if (Files.size(target) != expectedSize
                     || !sha256Base64(target).equals(expectedHash)) {
@@ -478,7 +478,7 @@ public final class ArtemisLargeReceiver {
 
             try (OutputStream out = new DigestOutputStream(
                     Files.newOutputStream(temp), md)) {
-                // Stream tới file, không materialize toàn bộ body.
+                // Stream to file without materializing the entire body.
                 message.saveToOutputStream(out);
             }
 
@@ -491,7 +491,7 @@ public final class ArtemisLargeReceiver {
                         "Size or checksum mismatch for " + blobId);
             }
 
-            // Lab yêu cầu cùng filesystem có atomic move.
+            // Lab requires same filesystem supporting atomic move.
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
 
             System.out.println("SAVED blobId=" + blobId
@@ -515,69 +515,69 @@ public final class ArtemisLargeReceiver {
 }
 ~~~
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Đây là một receiver đơn luồng cho lab. Trong production có nhiều receiver cùng ghi một `blobId`, cần **conditional create/unique constraint/lock phân tán**; không chỉ kiểm tra `Files.exists()` trước khi move.
-- `ATOMIC_MOVE` có thể không được hỗ trợ ở filesystem hoặc object storage đang dùng; nếu thất bại, ví dụ báo lỗi thay vì âm thầm dùng move không nguyên tử. Production cần quy trình ghi tạm và publish file phù hợp storage.
-- Close/output stream và move nguyên tử **không mặc nhiên bảo đảm chống mất điện ở filesystem**; nếu đòi durability của file đích, cần cơ chế fsync/đảm bảo lưu bền tương ứng và kiểm tra với thiết bị thật.
-- Nếu app crash sau move nhưng trước `session.commit()`, broker có thể giao lại message; nhánh `ALREADY_SAVED` dùng cùng `blobId` + SHA-256 để ACK mà không ghi lại.
-- Nếu `session.commit()` ném lỗi do mất phản hồi, gọi rollback phía client **không thể chứng minh ACK/commit chưa có hiệu lực trên broker**.
-- File `.part` có thể còn sau crash đột ngột (bỏ qua `finally`); cần job cleanup file tạm đủ tuổi và quan sát retry, không tự xóa file đích đã xác minh.
-- Nếu metadata sai/corrupt liên tục, cần redelivery limit và DLQ; không retry nóng mãi.
-- SHA-256 trong ví dụ là kiểm tra **toàn vẹn dữ liệu**, không phải xác thực người gửi. Dùng TLS/auth/authorization và cơ chế chữ ký nếu có yêu cầu tin cậy nguồn.
+- This is a single-threaded receiver for the lab. In production with multiple receivers possibly writing the same `blobId`, you need **conditional create / unique constraints / distributed locks**—not just checking `Files.exists()` before moving.
+- `ATOMIC_MOVE` may not be supported on your filesystem or object storage; if unsupported, the example fails loudly rather than silently falling back to a non-atomic move. Production needs staging-write and publish semantics appropriate for its storage.
+- Closing the output stream and performing an atomic move **do not automatically guarantee power-loss durability on the filesystem**; if target file durability is required, add appropriate fsync/persistence guarantees and test on real hardware.
+- If the app crashes after move but before `session.commit()`, the broker can redeliver the message; the `ALREADY_SAVED` branch uses the same `blobId` + SHA-256 to ACK without rewriting.
+- If `session.commit()` throws due to a lost reply, calling `rollback` on the client **cannot prove the ACK/commit did not already take effect on the broker**.
+- `.part` files can remain after sudden crashes (bypassing `finally`); run an age-based temp-file cleanup job while watching active retries, never deleting verified final files.
+- If metadata is repeatedly malformed/corrupt, enforce redelivery limits and DLQ; never hot-loop retries forever.
+- SHA-256 in the example verifies **data integrity**, not sender authenticity. Use TLS/auth/authorization and signatures if origin trust is required.
 
-## 8. Chạy lab: xác minh có stream thật và message còn sau restart
+## 8. Running the lab: verifying real streaming and persistence across restart
 
-Sau khi project có dependency Core client đúng phiên bản và classpath đầy đủ:
+Once your project has the matching Core client dependency and full classpath:
 
 ~~~text
 ArtemisLargeSender <sourceFile> blob-001
 ArtemisLargeReceiver <outputDirectory>
 ~~~
 
-Đây là **đối số chương trình**, không phải lệnh shell có sẵn. Có thể chạy qua IDE, Maven Exec hoặc `java -cp ... ArtemisLargeSender` sau khi biên dịch.
+These are **program arguments**, not built-in shell commands. Run via your IDE, Maven Exec, or `java -cp ... ArtemisLargeSender` after compiling.
 
-Lượt thử đề xuất:
+Recommended test sequence:
 
-1. Tạo file test **trên 128 KiB** với nội dung có thể kiểm checksum; ghi kích thước và SHA-256 ở producer.
-2. Khởi động broker Artemis lab có `files.in` và large-messages directory hợp lệ.
-3. Chạy sender; đợi dòng `COMMIT_CONFIRMED`.
-4. Quan sát queue có message pending và disk usage của large-messages directory.
-5. **Chưa chạy receiver**; restart broker dùng lại toàn bộ data directory (journal, bindings, paging, large messages), không reset volume.
-6. Chạy receiver; đối chiếu kích thước và SHA-256, kiểm tra file đích `blob-001.bin`.
-7. Chạy receiver lần nữa khi queue đã ACK; có thể thấy `NO_MESSAGE_WITHIN_TIMEOUT`, trừ khi có message khác.
-8. Ghi tốc độ upload/download, heap, disk, queue pending/delivering và sự thay đổi file storage.
+1. Create a test file **over 128 KiB** with verifiable contents; record its size and SHA-256 on the producer side.
+2. Start the lab Artemis broker with `files.in` and a valid large-messages directory.
+3. Run the sender; wait for `COMMIT_CONFIRMED`.
+4. Observe the pending message in the queue and disk usage of `large-messages-directory`.
+5. **Do not run the receiver yet**; restart the broker reusing the entire data directory (journal, bindings, paging, large messages), without resetting volumes.
+6. Run the receiver; compare size and SHA-256, and check target file `blob-001.bin`.
+7. Run the receiver again once the queue is ACKed; expect `NO_MESSAGE_WITHIN_TIMEOUT` unless other messages exist.
+8. Record upload/download speed, heap, disk, queue pending/delivering, and storage file changes.
 
-**Kết luận hợp lệ:** File lớn đã được stream và nhận nguyên vẹn qua restart trong failure model thử. **Không kết luận:** Hệ thống đã có HA, không thể mất file khi disk hỏng, hay tất cả broker/protocol đều hỗ trợ cùng API.
+**Valid conclusion:** Large files were streamed and received intact across a restart under the tested failure model. **Invalid conclusion:** The system already has HA, cannot lose files on disk failure, or all brokers/protocols support the same API.
 
-### 8.1. Test heap để bác bỏ thiết kế `readAllBytes()`
+### 8.1. Heap test to refute the `readAllBytes()` design
 
-Giữ JVM heap đủ nhỏ so với file test (ví dụ 256 MiB heap và file 1 GiB, nếu máy thử có đủ disk). So sánh:
+Keep the JVM heap well below the test file size (e.g., 256 MiB heap with a 1 GiB file, if the test machine has enough disk). Compare:
 
-- Thiết kế `readAllBytes()`: dễ OOM ở producer.
-- Thiết kế Core `setBodyInputStream()`: kỳ vọng có thể upload mà không tạo mảng byte 1 GiB.
-- Thiết kế Core `saveToOutputStream()`: kỳ vọng ghi file theo stream, không tạo mảng 1 GiB ở receiver.
+- `readAllBytes()` design: prone to OOM on the producer.
+- Core `setBodyInputStream()` design: expected to upload without allocating a 1 GiB byte array.
+- Core `saveToOutputStream()` design: expected to write by stream without allocating a 1 GiB array on the receiver.
 
-Đừng tuyên bố heap **không tăng**: client vẫn có buffer, metadata, compression và thread state. Đo `heap used`, GC pause và memory peak thực tế bằng các công cụ theo JDK của dự án.
+Do not claim heap **never increases**: the client still allocates buffers, metadata, compression, and thread state. Measure actual `heap used`, GC pauses, and peak memory with your JDK's profiling tools.
 
-## 9. So sánh JMS BytesMessage với Artemis Core streaming
+## 9. Comparing JMS `BytesMessage` vs. Artemis Core streaming
 
-| Cách viết | Bộ nhớ ứng dụng | Hợp đồng/giới hạn |
+| Approach | Application memory | Contract / limitations |
 |---|---|---|
-| `TextMessage.setText(giantString)` | Có String lớn trong heap | Không phải streaming từ file dù broker xử lý large message |
-| `BytesMessage.writeBytes(entireByteArray)` | Cần `byte[]` toàn file | Dễ OOM với file rất lớn |
-| Lặp `BytesMessage.writeBytes(buffer)` | App chỉ dùng buffer nhỏ ở vòng đọc file | Provider có thể giữ/tích lũy toàn bộ message body; **không bảo đảm end-to-end streaming** |
-| `BytesMessage.readBytes(buffer)` | App đọc thành khối | Có lợi ở code xử lý, nhưng phải xác minh client có materialize body trước đó không |
-| **Core `setBodyInputStream()`** | Nguồn body qua stream | API chuyên dụng cho large-message streaming phía gửi Artemis |
-| **Core `saveToOutputStream()`** | Body được ghi vào stream đích | API chuyên dụng phía nhận, phù hợp file lớn |
+| `TextMessage.setText(giantString)` | Large `String` in heap | Not streaming from file even if broker handles large message |
+| `BytesMessage.writeBytes(entireByteArray)` | Needs full-file `byte[]` | Easily OOMs on very large files |
+| Looping `BytesMessage.writeBytes(buffer)` | App uses small buffer in file-read loop | Provider may accumulate the entire body; **no guarantee of end-to-end streaming** |
+| `BytesMessage.readBytes(buffer)` | App reads in chunks | Helps consumer processing code, but verify whether client materialized the body beforehand |
+| **Core `setBodyInputStream()`** | Body sourced from stream | Dedicated API for Artemis sender-side large-message streaming |
+| **Core `saveToOutputStream()`** | Body written to target stream | Dedicated receiver-side API suited for large files |
 
-JMS là API chuẩn cho interoperability, còn Core API là API riêng Artemis. Nếu bắt buộc tiếp tục dùng JMS, hãy kiểm tra **streaming extension của đúng Artemis JMS client/version** hoặc thiết kế đưa **URI + checksum + metadata** vào JMS message, còn file thật nằm ở object storage chuyên dụng.
+JMS is the standard API for interoperability, whereas Core API is Artemis-specific. If you must stay on JMS, verify the **streaming extensions of your exact Artemis JMS client/version** or design the JMS message to carry **URI + checksum + metadata** while the actual file lives in dedicated object storage.
 
-**Không trộn `javax.jms` và `jakarta.jms` một cách ngẫu nhiên.** Bản Artemis/client và framework có thể dùng namespace khác nhau, trong khi Core API ở ví dụ này không dùng JMS message interfaces.
+**Do not mix `javax.jms` and `jakarta.jms` haphazardly.** Different Artemis/client versions and frameworks use different namespaces, while the Core API in these examples does not use JMS message interfaces.
 
-### 9.1. Vì sao “message chứa URI đến object storage” cũng là lựa chọn hợp lý?
+### 9.1. Why is "message contains URI to object storage" also a solid option?
 
-Với file hàng GiB, nghiệp vụ có thể chọn:
+For multi-GiB files, the architecture can opt for:
 
 ~~~json
 {
@@ -589,265 +589,265 @@ Với file hàng GiB, nghiệp vụ có thể chọn:
 }
 ~~~
 
-Ở đây event JMS chỉ mang metadata nhỏ; worker tải file trực tiếp từ object store theo quyền của mình. Cách này giảm áp lực disk/replication của broker, nhưng mang yêu cầu **retention, xác thực URL, tính bất biến file, checksum, xóa rác và consistency giữa object store với message**. URI không nên chứa token truy cập vĩnh viễn.
+Here the JMS event carries only small metadata; workers fetch the file directly from object storage using their credentials. This relieves disk/replication pressure on the broker, while introducing requirements for **retention, URL authorization, object immutability, checksums, garbage collection, and consistency between object storage and messages**. URIs should not embed permanent access tokens.
 
-Đây là **lựa chọn kiến trúc**, không có nghĩa Artemis large messages không phù hợp: nếu muốn broker quản lý cả body và vòng đời queue/ACK, Core large-message streaming là một giải pháp hợp lệ.
+This is an **architectural choice**, not a sign that Artemis large messages are unsuitable: if you want the broker to manage both the body and queue/ACK lifecycles together, Core large-message streaming is a valid solution.
 
-## 10. Vòng đời large-message file và thời điểm dọn dẹp
+## 10. Large-message file lifecycle and cleanup timing
 
-Một message lớn trải qua các giai đoạn:
+A large message passes through stages:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Uploading: Producer truyền body
-    Uploading --> Queued: send/commit hợp lệ
-    Uploading --> Aborted: upload/transaction thất bại
-    Queued --> Delivering: Consumer nhận
+    [*] --> Uploading: Producer streams body
+    Uploading --> Queued: valid send/commit
+    Uploading --> Aborted: upload/transaction failed
+    Queued --> Delivering: Consumer receives
     Delivering --> Queued: rollback/reconnect
     Delivering --> Completed: ACK/commit
-    Queued --> Expired: TTL hết hạn
-    Queued --> DeadLettered: chính sách DLQ
-    Completed --> CleanupEligible: Không còn reference
-    Expired --> CleanupEligible: Nếu không được giữ ở expiry queue
-    DeadLettered --> CleanupEligible: Sau khi DLQ không còn giữ reference
-    CleanupEligible --> [*]: Broker dọn dữ liệu body
-    Aborted --> [*]: Broker xử lý dữ liệu upload bỏ dở
+    Queued --> Expired: TTL expired
+    Queued --> DeadLettered: DLQ policy
+    Completed --> CleanupEligible: No remaining references
+    Expired --> CleanupEligible: If not retained in expiry queue
+    DeadLettered --> CleanupEligible: After DLQ holds no remaining reference
+    CleanupEligible --> [*]: Broker cleans body data
+    Aborted --> [*]: Broker cleans aborted upload data
 ~~~
 
-Đây là **mô hình khái niệm**, không phải tên state nội bộ Artemis hoặc cam kết về thời điểm garbage collection.
+This is a **conceptual model**, not internal Artemis state names or a guarantee of garbage-collection timing.
 
-Các sự kiện ảnh hưởng việc giữ body:
+Events affecting body retention:
 
-- Message vẫn còn pending ở một queue.
-- Message đã dispatch nhưng chưa ACK.
-- Transaction nhận chưa commit, có thể rollback.
-- Multicast tạo nhiều queue references.
-- Message được chuyển đến DLQ/expiry queue theo policy.
-- Snapshot/backup đang cần dữ liệu nhất quán.
-- Broker cleanup diễn ra không đồng bộ với thao tác ứng dụng.
+- The message is still pending in a queue.
+- The message was dispatched but not yet ACKed.
+- Receive transaction has not committed and may roll back.
+- Multicast created multiple queue references.
+- The message moved to a DLQ or expiry queue per policy.
+- A snapshot/backup needs consistent data.
+- Broker cleanup runs asynchronously relative to application calls.
 
-**Không lấy số file còn trong thư mục large messages ngay sau ACK làm bằng chứng memory leak.** Quan sát đủ thời gian, số queue references và metric broker trước khi kết luận. Ngược lại, file tăng mãi cùng backlog tăng là dấu hiệu capacity cần xử lý.
+**Do not use remaining files in the large-messages directory right after an ACK as proof of a memory leak.** Observe over sufficient time alongside queue reference counts and broker metrics before concluding. Conversely, unbounded file growth alongside growing backlogs signals a capacity issue to address.
 
-## 11. Transaction, ACK và redelivery với body lớn
+## 11. Transactions, ACKs, and redelivery with large bodies
 
-Large message **không có một mô hình transaction hoàn toàn mới**: send/receive vẫn theo ranh giới Core/JMS của provider.
+Large messages **do not introduce a completely new transaction model**: send/receive still follow the provider's Core/JMS boundaries.
 
-### 11.1. Producer commit không có nghĩa consumer đã lưu file
+### 11.1. Producer commit does not mean the consumer has saved the file
 
 ~~~text
 SENDER:
   InputStream -> producer.send()
   -> session.commit()
-  -> message được broker xác nhận
+  -> message confirmed by broker
 
 RECEIVER:
   receive()
   -> saveToOutputStream(temp)
   -> checksum/size PASS
-  -> publish file đích bền theo storage contract
+  -> durably publish final file per storage contract
   -> message.acknowledge()
   -> session.commit()
 ~~~
 
-Nếu producer mất response `commit()` nhưng broker đã ghi nhận, lần gửi lại có thể tạo hai large messages cùng `blobId`. Với Artemis, duplicate detection ID như `_AMQ_DUPL_ID` có thể hỗ trợ lọc trùng trong phạm vi cache, **nhưng consumer vẫn cần idempotency**.
+If the producer loses the `commit()` response after the broker persisted it, a retry may create two large messages with the same `blobId`. In Artemis, duplicate detection IDs like `_AMQ_DUPL_ID` can filter duplicates within cache bounds, **but consumers still need idempotency**.
 
-### 11.2. Crash sau ghi file trước ACK
+### 11.2. Crash after writing the file, before ACK
 
 ~~~text
-Receiver nhận blob-001
--> file blob-001.bin đã tạo và checksum đúng
--> process crash trước ACK/commit
--> broker redeliver cùng message
--> receiver thấy blob-001.bin và checksum khớp
--> ACK/commit mà không ghi lại file
+Receiver gets blob-001
+-> file blob-001.bin created with valid checksum
+-> process crashes before ACK/commit
+-> broker redelivers same message
+-> receiver finds blob-001.bin and matching checksum
+-> ACKs/commits without rewriting the file
 ~~~
 
-Đây là lý do receiver dùng `blobId` + checksum và kiểm tra file đích khi redelivery. Nếu chỉ dùng `JMSMessageID`/Core message ID, một producer retry bằng message mới có thể làm idempotency thất bại.
+This is why the receiver uses `blobId` + checksum and checks the target file upon redelivery. Relying only on `JMSMessageID` or Core message ID could break idempotency if a producer retries by sending a new message.
 
-### 11.3. Crash trong lúc ghi file
+### 11.3. Crash while writing the file
 
-Nếu receiver chết giữa `saveToOutputStream()`:
+If the receiver dies mid-`saveToOutputStream()`:
 
-- File `.part` có thể chứa body chưa hoàn chỉnh.
-- Message chưa ACK nên broker có thể redeliver theo policy.
-- Receiver lần sau tạo một file tạm mới, kiểm checksum trước khi publish.
-- Job cleanup chỉ xóa **file tạm** đủ tuổi sau khi xác định không còn lượt ghi hoạt động.
+- The `.part` file may contain an incomplete body.
+- Because the message was not ACKed, the broker can redeliver per policy.
+- On the next attempt, the receiver creates a fresh temp file and verifies checksum before publishing.
+- Cleanup jobs delete only sufficiently aged **temp files** after confirming no active writer remains.
 
-**Không ACK trước khi stream hoàn tất và dữ liệu đầu ra được ghi thành công.** Với một API output-stream **bất đồng bộ**, phải chờ tín hiệu hoàn tất được provider hỗ trợ; nếu không, ACK có thể tới broker trong khi file đích chưa có body đầy đủ.
+**Never ACK before the stream finishes and the output data has been successfully written.** With an **asynchronous** output-stream API, wait for the provider's completion signal; otherwise, the ACK may reach the broker before the target file has the complete body.
 
-### 11.4. Nguồn dữ liệu ngoài transaction
+### 11.4. External data sinks are outside broker transactions
 
-Việc `session.commit()` ở broker không tự gom transaction của local filesystem/S3/SQL. Nếu yêu cầu bảo đảm “một blob được publish đúng một lần”, phải thiết kế contract ở layer storage và business: temporary object, checksum, atomic publish/conditional PUT, inbox/unique key và retry cùng ID.
+Broker `session.commit()` does not wrap local filesystem/S3/SQL operations into a single transaction. To achieve "a blob is published once," design contracts at the storage and business layers: temporary objects, checksums, atomic publish/conditional PUT, inbox/unique keys, and retries with the same ID.
 
-## 12. Hiệu năng, backpressure và giới hạn tài nguyên
+## 12. Performance, backpressure, and resource limits
 
-Streaming giảm áp lực **heap theo kích thước message**, nhưng không biến body lớn thành “miễn phí”:
+Streaming reduces **per-message-size heap pressure**, but does not make large bodies "free":
 
-| Tài nguyên | Vấn đề khi truyền large message | Cách kiểm soát |
+| Resource | Issue when transferring large messages | How to control |
 |---|---|---|
-| Disk broker | Body files lớn; queue backlog giữ reference | Capacity/headroom, retention/TTL phù hợp, xử lý backlog |
-| Network | Upload/download lâu, cạnh tranh băng thông | Rate limit, giới hạn concurrent transfers, timeout có ngân sách |
-| CPU | Compression, checksum, mã hóa TLS | Đo CPU, hạn chế số luồng nếu CPU bão hòa |
-| Heap client | Buffers, số transfer cùng lúc | Streaming API, giới hạn concurrency, không materialize body |
-| Journal/paging | Metadata, queue references, backlog | Theo dõi journal/paging, không nhầm paging với threshold |
-| Consumer latency | Một file lớn chiếm worker lâu | Pool phù hợp, tách luồng file lớn/nhỏ nếu cần |
-| Retry | Upload lại tốn băng thông, có thể tạo duplicate | event/blob ID ổn định, backoff, idempotency |
-| Storage recovery | Backup thiếu large-message body | Snapshot nhất quán, restore drill, đối soát checksum |
+| Broker disk | Large body files; queue backlogs retain references | Capacity/headroom, proper retention/TTL, drain backlogs |
+| Network | Long uploads/downloads, bandwidth contention | Rate limits, concurrent transfer caps, budgeted timeouts |
+| CPU | Compression, checksums, TLS encryption | Measure CPU, cap concurrency if CPU saturates |
+| Client heap | Buffers, concurrent transfers | Streaming APIs, concurrency limits, never materialize bodies |
+| Journal/paging | Metadata, queue references, backlogs | Monitor journal/paging, never confuse paging with threshold |
+| Consumer latency | One large file ties up a worker for a long time | Appropriately sized pools, separate large/small queues if needed |
+| Retries | Re-uploading consumes bandwidth and can create duplicates | Stable event/blob IDs, backoff, idempotency |
+| Storage recovery | Backups missing large-message bodies | Consistent snapshots, restore drills, checksum verification |
 
-### 12.1. Ước lượng capacity đơn giản
+### 12.1. Simple capacity estimation
 
-Giả sử mỗi message body trung bình **500 MiB**, có 300 message pending; chỉ tính raw body:
+Suppose the average message body is **500 MiB** with 300 pending messages; raw bodies alone require:
 
 \[
 300 \times 500\ \mathrm{MiB} = 150{,}000\ \mathrm{MiB} \approx 146.5\ \mathrm{GiB}.
 \]
 
-Đây **chưa** bao gồm journal, paging, metadata, replication, bản sao backup, file tạm, DLQ hay overhead của filesystem. Khi thiết kế, dự trữ dung lượng thêm và đo dung lượng thực tế.
+This **excludes** journal, paging, metadata, replication, backup copies, temp files, DLQs, and filesystem overhead. In design, reserve extra headroom and measure actual usage.
 
-Nếu throughput đầu vào lớn hơn khả năng consumer giải phóng references, disk usage có thể tăng liên tục dù heap broker ổn. Đừng coi việc “không OOM” là dấu hiệu hệ thống đã chịu tải bền vững.
+If ingress throughput exceeds consumers' ability to release references, disk usage can climb continuously even while broker heap stays flat. Never treat "no OOM" as proof the system is sustaining load.
 
-### 12.2. Tuning threshold và compression
+### 12.2. Tuning thresholds and compression
 
-Một quy trình tuning:
+A tuning workflow:
 
-1. Lấy histogram kích thước message (p50/p95/p99, max).
-2. Đo heap/GC của producer/consumer với kích thước body lớn nhất thực.
-3. Chọn ngưỡng large message hợp lý theo client và giao thức.
-4. Kiểm tra overhead file/I/O khi hạ ngưỡng.
-5. Nếu bật compression large messages trên client/provider hỗ trợ, đo CPU, network và thời gian end-to-end; không giả định compression luôn có lợi với JPEG/ZIP hoặc dữ liệu đã nén.
-6. Đo disk free, paging, journal và latency khi tăng đồng thời số upload.
-7. Thử lỗi broker/client trong lúc stream, không chỉ đo khi không có sự cố.
+1. Collect a message size histogram (p50/p95/p99, max).
+2. Measure producer/consumer heap and GC with the largest real body sizes.
+3. Choose an appropriate large-message threshold for your client and protocol.
+4. Measure file/I/O overhead if lowering the threshold.
+5. If enabling large-message compression on supported clients/providers, measure CPU, network, and end-to-end time; do not assume compression helps JPEG/ZIP or already-compressed data.
+6. Measure free disk, paging, journal, and latency as concurrent uploads increase.
+7. Inject broker/client faults mid-stream rather than measuring only happy paths.
 
-**Một con số threshold đúng cho file 20 MiB chưa chắc đúng cho hàng triệu message 150 KiB mỗi giây.** Cần cân bằng số file/metadata với áp lực heap và đường truyền.
+**A threshold suited for 20 MiB files may not suit millions of 150 KiB messages per second.** Balance file/metadata overhead against heap and network pressure.
 
-## 13. Fault injection và bài kiểm chứng
+## 13. Fault injection and verification tests
 
-### Thử A — File lớn hơn heap
+### Test A — File larger than heap
 
-- Dùng file 1 GiB, heap producer nhỏ hơn file (ví dụ 256 MiB) trong môi trường lab đủ disk.
-- Sender dùng `setBodyInputStream()`; receiver dùng `saveToOutputStream()`.
-- Ghi heap peak, GC, duration, SHA-256.
-- Không khẳng định “không có allocation”, chỉ kiểm chứng **không cần 1 GiB byte[]**.
+- Use a 1 GiB file with producer heap smaller than the file (e.g., 256 MiB) in a lab with sufficient disk.
+- Sender uses `setBodyInputStream()`; receiver uses `saveToOutputStream()`.
+- Record peak heap, GC, duration, and SHA-256.
+- Do not claim "zero allocations"; verify **no 1 GiB `byte[]` is needed**.
 
-### Thử B — Kill producer giữa upload
+### Test B — Kill producer mid-upload
 
-- Cho upload large message qua mạng chậm trong môi trường test.
-- Kill producer trước commit.
-- Kiểm tra broker **không deliver một body thiếu byte như message hợp lệ**.
-- Quan sát file tạm/orphan và hành vi cleanup; không tự xóa file nội bộ.
-- Retry cùng `blobId` sau khi broker/client ổn định.
+- Upload a large message over a throttled network in a test environment.
+- Kill the producer before commit.
+- Verify the broker **does not deliver an incomplete body as a valid message**.
+- Observe temp/orphan files and cleanup behavior; never manually delete internal files.
+- Retry with the same `blobId` once broker/client stabilize.
 
-### Thử C — Restart broker sau commit trước consume
+### Test C — Restart broker after commit before consume
 
-- Gửi và nhận dòng `COMMIT_CONFIRMED`.
-- Không cho consumer ACK.
-- Restart broker dùng **cùng journal, bindings và large-messages directory**.
-- Receive, xác minh kích thước và checksum.
+- Send and confirm `COMMIT_CONFIRMED`.
+- Do not let the consumer ACK.
+- Restart the broker using the **exact same journal, bindings, and large-messages directory**.
+- Receive and verify size and checksum.
 
-Thử này chứng minh tính bền theo kịch bản process restart, **không** chứng minh disk failure hoặc HA.
+This test proves durability under process restart, **not** disk failure or HA.
 
-### Thử D — Kill receiver lúc đang stream ra file
+### Test D — Kill receiver while streaming to disk
 
-- Dùng file đủ lớn để nhận mất vài giây.
-- Kill receiver, kiểm tra `.part` có thể tồn tại và message chưa ACK.
-- Khởi động receiver mới; xác minh file hoàn chỉnh rồi ACK.
-- Đối soát không có file đích hỏng được coi là thành công.
+- Use a file large enough that receiving takes several seconds.
+- Kill the receiver; observe that `.part` may remain and the message is not ACKed.
+- Start a new receiver; verify complete output file and ACK.
+- Verify no corrupted target file exists as success criteria.
 
-### Thử E — Kill receiver sau publish file trước commit JMS
+### Test E — Kill receiver after publishing file before JMS commit
 
-- Chèn điểm fault injection sau `Files.move`, trước `session.commit()`.
-- Broker có thể giao lại.
-- Lần nhận sau nhận ra `blobId`/checksum đã lưu, không ghi body hoặc tác động nghiệp vụ lần hai, và ACK.
+- Inject a fault right after `Files.move`, before `session.commit()`.
+- The broker can redeliver.
+- On retry, the receiver sees `blobId`/checksum already saved, skips rewriting or repeating business side effects, and ACKs.
 
-### Thử F — Hai queue cùng tham chiếu large message
+### Test F — Two queues referencing the same large message
 
-- Gửi large message qua một address multicast có hai queue durable.
-- Consumer A ACK, consumer B chưa ACK.
-- Không kết luận body phải biến mất ngay khỏi large-messages directory; **B vẫn cần dữ liệu**.
-- Sau khi B hoàn tất, theo dõi reference và cleanup theo broker version.
+- Send a large message to a multicast address with two durable queues.
+- Consumer A ACKs; consumer B does not ACK.
+- Do not conclude the body must vanish immediately from `large-messages-directory`; **B still needs the data**.
+- After B finishes, observe references and cleanup per broker version.
 
-### Thử G — Disk broker gần đầy
+### Test G — Broker disk nearing full
 
-- Chỉ thử trong broker lab; giới hạn dung lượng volume test, bật monitoring.
-- Upload đủ để gây backpressure/I/O warnings.
-- Đo producer latency, errors, queue backlog, disk free, paging và khả năng recover.
-- Không để full disk ở production hoặc can thiệp bằng cách xóa file large-message thủ công.
+- Test only on a lab broker; cap test volume size and enable monitoring.
+- Upload enough to trigger backpressure/I/O warnings.
+- Measure producer latency, errors, queue backlog, free disk, paging, and recoverability.
+- Never let production disks fill up or intervene by manually deleting large-message files.
 
-## 14. Những hiểu lầm và cách sửa
+## 14. Misconceptions and corrections
 
-| Hiểu lầm | Phân tích chính xác |
+| Misconception | Accurate analysis |
 |---|---|
-| “File 2 GiB chỉ cần `BytesMessage.writeBytes(readAllBytes(...))`.” | Đã cấp phát 2 GiB phía Java trước khi Artemis giúp streaming |
-| “Bật `minLargeMessageSize` biến mọi code thành stream.” | Threshold không sửa `String`/`byte[]` mà app đã tạo |
-| “Large message là paging.” | Large-message xử lý **body riêng lẻ**; paging xử lý **backlog theo address** |
-| “`max-size-bytes` là dung lượng tối đa một file.” | Đây là chính sách quản lý address, không phải file-size limit |
-| “Một queue ACK là file body phải xóa tức thì.” | Có thể còn references, DLQ/subscription hoặc cleanup chưa chạy |
-| “TextMessage của Artemis không bao giờ tốn nhiều heap.” | App có thể dựng/đọc giant String dù broker stream bên dưới |
-| “Chỉ copy journal là backup đủ.” | Large-message files, bindings, paging và state liên quan cũng cần bảo vệ nhất quán |
-| “Core `saveToOutputStream()` xong là file bền sau mất điện.” | Output stream close không tự đảm bảo fsync/storage durability |
-| “Stream thành công nghĩa là đã ACK JMS.” | ACK/commit là bước độc lập sau khi lưu và xác minh |
-| “Producer retry cùng file thì không thể bị duplicate.” | Commit response có thể thất lạc; dùng blobId + idempotency |
-| “Có thể xóa file broker large messages để giảm disk.” | Có thể phá references đang được broker quản lý |
-| “Artemis Core API và JMS BytesMessage có cùng streaming contract.” | JMS API chuẩn không cam kết cơ chế streaming I/O nội bộ tương tự extension Core |
-| “Message lớn thì nên dùng ngay lập tức.” | Có chi phí disk/transfer/recovery; file cực lớn đôi khi hợp hơn với object store + metadata message |
+| "A 2 GiB file just needs `BytesMessage.writeBytes(readAllBytes(...))`." | Allocates 2 GiB on Java side before Artemis can stream |
+| "Enabling `minLargeMessageSize` turns all code into streaming." | Threshold cannot fix a `String`/`byte[]` the app already allocated |
+| "Large message is paging." | Large-message handles **individual bodies**; paging handles **address backlogs** |
+| "`max-size-bytes` is the max size of a single file." | It is an address management policy, not a file-size limit |
+| "Once one queue ACKs, the body file must delete immediately." | Other references, DLQ/subscriptions, or pending cleanup may remain |
+| "Artemis `TextMessage` never uses much heap." | App can still build/read giant `String`s even if broker streams underneath |
+| "Copying only the journal is enough backup." | Large-message files, bindings, paging, and related state must also be protected consistently |
+| "Once Core `saveToOutputStream()` returns, the file survives power loss." | Closing an output stream does not imply fsync/storage durability |
+| "Successful streaming means JMS ACKed." | ACK/commit is a separate step after saving and verifying |
+| "Producer retrying the same file cannot create duplicates." | Commit reply can be lost; use `blobId` + idempotency |
+| "You can delete broker large-message files to free disk." | Can break references actively managed by the broker |
+| "Artemis Core API and JMS `BytesMessage` share the same streaming contract." | Standard JMS API does not guarantee internal streaming I/O like Core extensions |
+| "Large messages should always be used right away." | Carries disk/transfer/recovery costs; huge files often fit object store + metadata messages better |
 
-## 15. Bài tập tình huống có lời giải
+## 15. Worked scenarios
 
-### A — Threshold 128 KiB, producer đã `readAllBytes()`
+### A — 128 KiB threshold, producer already called `readAllBytes()`
 
-Producer đọc file 600 MiB thành byte array rồi tạo JMS BytesMessage. Client đặt large-message threshold 128 KiB.
+Producer reads a 600 MiB file into a byte array and creates a JMS `BytesMessage`. Client sets large-message threshold to 128 KiB.
 
-**Đáp án:** Ngưỡng có thể khiến provider gửi bằng cơ chế large message, nhưng **không xóa được byte array 600 MiB** mà producer đã tạo. Cần API streaming ngay từ bước đọc file.
+**Answer:** The threshold may make the provider transmit using the large-message path, but **cannot undo the 600 MiB byte array** the producer already allocated. Streaming APIs must be used starting from reading the file.
 
-### B — Gửi thành công, receiver crash trước ACK
+### B — Send succeeded, receiver crashes before ACK
 
-Receiver đã ghi file và checksum PASS, nhưng crash trước `session.commit()`. Sau restart cùng blob được deliver lại.
+Receiver wrote the file and SHA-256 PASSED, but crashed before `session.commit()`. After restart, the same blob is redelivered.
 
-**Đáp án:** Đây là redelivery hợp lệ. Dùng blob ID cố định và kiểm tra file đã được publish với đúng checksum; nếu khớp, ACK mà không thực hiện side effect trùng.
+**Answer:** This is valid redelivery. Use a stable blob ID and check whether the published file already exists with matching checksum; if it matches, ACK without repeating side effects.
 
-### C — Broker còn journal nhưng mất thư mục large messages
+### C — Broker still has journal but lost large-messages directory
 
-Broker persistent journal được giữ trên volume A; large-messages directory trên volume B tạm bị xóa khi deploy.
+Persistent broker journal stayed on volume A; `large-messages-directory` on ephemeral volume B was wiped on deploy.
 
-**Đáp án:** Journal/queue reference có thể còn nhưng body bị thiếu. Thiết kế lưu trữ/backup sai. Cần bảo vệ **tập dữ liệu broker nhất quán**; không suy từ “journal còn” rằng message body lớn còn.
+**Answer:** Journal/queue references may remain while bodies are missing. Flawed storage/backup design. Protect a **consistent set of broker data**; never assume "journal intact" means large message bodies are intact.
 
-### D — Upload 200 file, mỗi file 500 MiB
+### D — Uploading 200 files of 500 MiB each
 
-Chỉ tính raw bodies, cần bao nhiêu dung lượng?
+Counting raw bodies only, how much capacity is needed?
 
-**Đáp án:** `200 × 500 MiB = 100.000 MiB ≈ 97,7 GiB`. Phải dự trữ thêm journal, paging, filesystem overhead, replication, backup và tăng trưởng backlog.
+**Answer:** `200 × 500 MiB = 100,000 MiB ≈ 97.7 GiB`. Also reserve headroom for journal, paging, filesystem overhead, replication, backups, and backlog growth.
 
-### E — Multicast hai queue, một queue chưa ACK
+### E — Multicast two queues, one un-ACKed
 
-Một large message được route tới queue Billing và Archive. Billing ACK; Archive offline.
+A large message routes to queues Billing and Archive. Billing ACKs; Archive is offline.
 
-**Đáp án:** Message body còn cần cho Archive, do đó **không yêu cầu xóa file ngay**. Khi không còn references và broker cleanup, dữ liệu mới đủ điều kiện dọn.
+**Answer:** The message body is still needed by Archive, so **do not expect immediate file deletion**. Only once no references remain and broker cleanup runs is the data eligible for deletion.
 
-### F — Core và JMS: chọn API nào?
+### F — Core vs. JMS: which API to choose?
 
-Ứng dụng cần chuyển file 4 GiB từ disk sang broker và ngược lại với heap 512 MiB, không cần interoperability với provider JMS khác.
+An application must transfer 4 GiB files from disk to broker and back with a 512 MiB heap, without needing interoperability with other JMS providers.
 
-**Đáp án:** Core `ClientMessage.setBodyInputStream()` và `saveToOutputStream()` là lựa chọn hợp lý để tránh giữ toàn body trong heap. Nếu phải dùng JMS, cần xác minh extension streaming trên client cụ thể hoặc chọn object store + JMS metadata.
+**Answer:** Core `ClientMessage.setBodyInputStream()` and `saveToOutputStream()` are the right choice to avoid holding the whole body in heap. If JMS is mandated, verify streaming extensions on your exact client or adopt object storage + JMS metadata.
 
-## 16. Checklist trước khi dùng Artemis large messages
+## 16. Pre-use checklist for Artemis large messages
 
-- [ ] Đã phân biệt **kích thước body**, **kích thước backlog** và **threshold client**?
-- [ ] Input stream đọc file trực tiếp, không `readAllBytes()` hay `getText()` khổng lồ?
-- [ ] Output stream lưu file tạm, có checksum/size trước khi publish?
-- [ ] Message có `blobId`/event ID bền vững qua retry và consumer xử lý idempotent?
-- [ ] Gửi durable + commit và ACK/commit sau khi receiver xử lý phù hợp?
-- [ ] Có giới hạn concurrent upload/download, timeout, rate limit và backpressure?
-- [ ] Broker large-messages directory nằm trên volume bền cùng với trạng thái journal/bindings/paging liên quan?
-- [ ] Không có script xóa file large-message đang được broker tham chiếu?
-- [ ] Có metric disk free, backlog, transfer duration, heap/GC, DLQ/expiry và checksum errors?
-- [ ] Đã thử producer crash, consumer crash trước ACK, broker restart và disk pressure?
-- [ ] Đã chọn threshold theo **protocol/client version**, không copy cấu hình Classic?
-- [ ] Có chiến lược backup/restore nhất quán và thử restore?
-- [ ] Đã cân nhắc object storage + metadata message nếu kích thước file và retention vượt mục tiêu broker?
-- [ ] Khi lưu file đích, đã hiểu `ATOMIC_MOVE`/fsync và khác biệt giữa filesystem với JMS transaction?
+- [ ] Distinguished **body size**, **backlog size**, and **client threshold**?
+- [ ] Input stream reads file directly without `readAllBytes()` or giant `getText()`?
+- [ ] Output stream writes to a temp file and verifies checksum/size before publishing?
+- [ ] Messages carry a `blobId`/event ID stable across retries, with idempotent consumers?
+- [ ] Durable sends + commits and ACKs/commits happen after appropriate receiver processing?
+- [ ] Concurrent upload/download caps, timeouts, rate limits, and backpressure configured?
+- [ ] Broker `large-messages-directory` lives on durable storage alongside related journal/bindings/paging state?
+- [ ] No script deletes large-message files still referenced by the broker?
+- [ ] Metrics cover free disk, backlog, transfer duration, heap/GC, DLQ/expiry, and checksum errors?
+- [ ] Tested producer crashes, consumer crashes before ACK, broker restarts, and disk pressure?
+- [ ] Threshold chosen per **protocol/client version**, not copied from Classic configs?
+- [ ] Consistent backup/restore strategy in place and tested via restore drills?
+- [ ] Evaluated object storage + metadata messages if file sizes and retention exceed broker goals?
+- [ ] When saving final files, `ATOMIC_MOVE`/fsync and differences between filesystem and JMS transactions are understood?
 
-## 17. Kết luận
+## 17. Conclusion
 
-Artemis large messages giải quyết bài toán **truyền và lưu body lớn mà không nhất thiết giữ toàn bộ body trong heap của client/broker**. Với Artemis Core API, `setBodyInputStream()` giúp producer đọc file theo luồng, còn `saveToOutputStream()` giúp consumer ghi ra file theo luồng. Nhưng ngưỡng `minLargeMessageSize`, directory lưu body, paging và thời điểm cleanup là **những khái niệm riêng**.
+Artemis large messages solve the problem of **transferring and storing large bodies without keeping the full body in client or broker heap**. With the Artemis Core API, `setBodyInputStream()` lets producers read files as streams, while `saveToOutputStream()` lets consumers write files as streams. However, the `minLargeMessageSize` threshold, body storage directory, paging, and cleanup timing are **separate concepts**.
 
-Một thiết kế thực tế phải đi xa hơn việc tránh OOM: có **commit gửi rõ ràng, checksum/size, file tạm + publish an toàn, ACK sau khi xử lý, idempotency với blob ID**, capacity disk và backup nhất quán. Khi payload quá lớn hoặc cần lifecycle linh hoạt ngoài broker, mô hình **object storage + JMS metadata** cũng đáng cân nhắc. Tính đúng đắn nằm ở **toàn bộ đường truyền, lưu trữ và phục hồi**, không chỉ ở một cờ “large message”.
+A practical design goes beyond avoiding OOM: it requires **explicit send commits, checksum/size verification, temp files + safe publishing, ACKs after processing, idempotency via blob IDs**, disk capacity planning, and consistent backups. When payloads are massive or need flexible retention outside the broker, **object storage + JMS metadata** is also worth considering. Correctness lives across the **entire transfer, storage, and recovery pipeline**, not in a single "large message" flag.

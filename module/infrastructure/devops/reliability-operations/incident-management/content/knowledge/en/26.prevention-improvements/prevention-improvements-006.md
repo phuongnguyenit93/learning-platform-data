@@ -1,211 +1,211 @@
-# Bổ sung kiểm thử hồi quy cho điều kiện gây sự cố
+# Adding Regression Tests for Incident-Causing Conditions
 
-> **Chương:** Cải tiến phòng ngừa  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Prevention and Improvements  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-**Tình huống mở đầu.** Một incident xảy ra khi payment provider chậm phản hồi. Client tự retry ba lần, mỗi lần lại mở một request mới; nhiều worker cùng retry theo chu kỳ giống nhau. Traffic tăng đột biến, quota provider cạn nhanh hơn và một số giao dịch đã được xử lý nhưng response bị timeout. Đội vận hành giảm retry và khôi phục dịch vụ. Sau incident, nhóm thêm một test xác nhận API trả thành công khi provider phản hồi bình thường. Vài tuần sau, sự cố lặp lại khi provider chậm: retry storm và giao dịch UNKNOWN vẫn xuất hiện.
+**Opening scenario.** An incident occurs when a payment provider responds slowly. The client automatically retries three times, opening a new request each time; multiple workers retry on the exact same schedule. Traffic spikes, provider quota drains even faster, and several transactions are processed while their responses time out. Operations reduces retries and restores the service. After the incident, the team adds a test confirming the API returns success when the provider responds normally. A few weeks later, the incident recurs when the provider slows down: a retry storm and `UNKNOWN` transactions reappear.
 
-Test mới chỉ kiểm tra đường đi thành công. Nó không tái tạo điều kiện đã gây sự cố: timeout sau khi provider đã xử lý, retry đồng thời, thiếu jitter, deadline bị vượt, hoặc request lặp không giữ idempotency. Muốn ngăn tái diễn, cần biến những điều kiện đó thành các kiểm thử hồi quy có thể chạy lại và có oracle rõ ràng.
+The new test only checked the happy path. It did not reproduce the conditions that caused the incident: timeout after the provider had already processed the operation, concurrent retries, missing jitter, exceeded deadlines, or repeated requests failing to preserve idempotency. To prevent recurrence, those conditions must be turned into repeatable regression tests with clear oracles.
 
-**Kiểm thử hồi quy cho điều kiện gây sự cố** là việc bổ sung hoặc điều chỉnh test để chứng minh rằng hành vi, invariant và guardrail liên quan đến incident vẫn được giữ đúng khi code, cấu hình, dependency hoặc môi trường thay đổi. Mục tiêu không phải chỉ chứng minh bản vá chạy được; mục tiêu là khóa lại điều kiện đã làm hệ thống thất bại và các đường tương tác có thể làm lỗi quay lại.
+**Regression testing for incident-causing conditions** means adding or updating tests to prove that the behaviors, invariants, and guardrails associated with an incident continue to hold as code, configuration, dependencies, or environments change. The goal is not merely to prove a patch runs; the goal is to lock down the conditions that made the system fail and the interaction paths that could bring the bug back.
 
-Trong DEVOPS_INCIDENT_MANAGEMENT, postmortem và incident record cung cấp bằng chứng để chọn điều kiện cần kiểm thử. Kỹ sư chuyển bằng chứng đó thành test ở tầng phù hợp, đưa vào pipeline, theo dõi độ ổn định và duy trì test cùng service. Một test có giá trị khi nó thất bại trước bản sửa, đạt sau bản sửa, phát hiện được regression có ý nghĩa và không phụ thuộc ngẫu nhiên vào thời gian hoặc dữ liệu ngoài kiểm soát.
+In `DEVOPS_INCIDENT_MANAGEMENT`, postmortems and incident records supply the evidence used to choose conditions to test. Engineers translate that evidence into tests at the appropriate layer, integrate them into the pipeline, monitor stability, and maintain the tests alongside the service. A test is valuable when it fails before the fix, passes after the fix, catches meaningful regressions, and does not depend randomly on uncontrolled timing or data.
 
-**Kết quả học tập:** Sau bài này, người học có thể:
+**Learning outcomes:** After this lesson, learners can:
 
-1. Phân biệt test hồi quy cho điều kiện gây sự cố với test chỉ kiểm tra happy path.
-2. Trích xuất trigger, contributing conditions, failure mode và recovery gap từ incident.
-3. Chuyển điều kiện gây sự cố thành invariant, assertion và test oracle.
-4. Chọn unit, component, contract, integration, end-to-end hoặc resilience test phù hợp.
-5. Thiết kế negative, boundary, concurrency, timeout, retry, failover và data integrity tests.
-6. Tạo fixture và fault injection có thể tái lập.
-7. Kiểm soát clock, randomness, scheduling, network và dependency trong test.
-8. Tránh flaky tests, false positives và test gắn chặt với implementation.
-9. Đặt test ở đúng bước CI/CD và xác định điều kiện chặn release.
-10. Bảo vệ dữ liệu, secrets và production khi chạy test.
-11. Quản lý ownership, test debt, coverage và hiệu quả phát hiện regression.
-12. Chuyển postmortem actions thành test, guardrail và bằng chứng nghiệm thu.
+1. Distinguish regression tests for incident-causing conditions from happy-path-only tests.
+2. Extract triggers, contributing conditions, failure modes, and recovery gaps from an incident.
+3. Convert incident-causing conditions into invariants, assertions, and test oracles.
+4. Select the right unit, component, contract, integration, end-to-end, or resilience test.
+5. Design negative, boundary, concurrency, timeout, retry, failover, and data-integrity tests.
+6. Create reproducible fixtures and fault injection.
+7. Control clocks, randomness, scheduling, networking, and dependencies in tests.
+8. Avoid flaky tests, false positives, and tests tightly coupled to implementation details.
+9. Place tests at the right CI/CD stages and define release-blocking conditions.
+10. Protect data, secrets, and production when running tests.
+11. Manage ownership, test debt, coverage, and regression-detection effectiveness.
+12. Turn postmortem actions into tests, guardrails, and acceptance evidence.
 
-## 1. Test hồi quy phải khóa điều kiện gây lỗi
+## 1. Regression Tests Must Lock Down Failure Conditions
 
-Một test hồi quy có giá trị phải mô tả được điều kiện nào từng làm hệ thống sai và hành vi nào cần luôn đúng.
+A valuable regression test must clearly state which condition previously broke the system and which behavior must always hold.
 
-### 1.1. Test happy path chưa đủ
+### 1.1. Happy-Path Tests Are Not Enough
 
-Ví dụ test hiện tại:
+Example of an existing test:
 
-- Gửi một payment request;
-- Provider trả HTTP 200;
-- API trả success;
-- Test pass.
+- Send a payment request;
+- Provider returns HTTP 200;
+- API returns success;
+- Test passes.
 
-Test này không kiểm tra:
+This test does not check:
 
-- Provider xử lý request nhưng response bị mất;
-- Client timeout và retry;
-- Hai worker gửi cùng logical operation;
-- Provider trả 429 với Retry-After;
-- Retry vượt deadline;
-- Provider status query tạm thời không khả dụng;
-- Response callback đến sau hoặc sai thứ tự.
+- Provider processes the request, but the response is lost;
+- Client times out and retries;
+- Two workers submit the same logical operation;
+- Provider returns 429 with `Retry-After`;
+- Retries exceed the deadline;
+- Provider status query is temporarily unavailable;
+- Response callbacks arrive late or out of order.
 
-Nếu incident bắt nguồn từ một trong các điều kiện trên, test happy path không ngăn được lỗi tái diễn.
+If the incident stemmed from any of these conditions, a happy-path test will not prevent recurrence.
 
-### 1.2. Test phải đại diện cho failure mode
+### 1.2. Tests Must Represent the Failure Mode
 
-Một test hồi quy nên ghi rõ:
+A regression test should specify:
 
-- Trigger/condition: điều kiện nào xuất hiện?
-- Failure mode: hệ thống đã phản ứng sai như thế nào?
-- Expected invariant: điều gì phải luôn đúng?
-- Test layer: tầng nào quan sát được hành vi đó?
-- Oracle: dựa vào assertion nào để kết luận?
-- Evidence: output nào chứng minh test đã kiểm tra đúng điều kiện?
+- Trigger/condition: what condition occurred?
+- Failure mode: how did the system react incorrectly?
+- Expected invariant: what must always hold true?
+- Test layer: which layer can observe that behavior?
+- Oracle: which assertion determines pass/fail?
+- Evidence: what output proves the test exercised the right condition?
 
-### 1.3. Test là một kiểm soát phòng ngừa
+### 1.3. Testing Is a Preventive Control
 
-Test không thay thế monitoring, runbook, capacity planning hoặc safe deployment. Nó bổ sung một lớp kiểm soát để thay đổi sau này không âm thầm phá vỡ hành vi đã được xác nhận.
+Tests do not replace monitoring, runbooks, capacity planning, or safe deployment. They add a preventive control layer so future changes cannot silently break verified behavior.
 
-## 2. Bắt đầu từ incident record và postmortem
+## 2. Start from the Incident Record and Postmortem
 
-Không viết test từ một câu kết luận quá rộng như “provider không ổn định” hoặc “hệ thống cần retry tốt hơn”. Trích xuất điều kiện cụ thể từ timeline, evidence và decision log.
+Do not write tests from a broad conclusion such as "the provider is unstable" or "the system needs better retries." Extract specific conditions from the timeline, evidence, and decision log.
 
-### 2.1. Những dữ kiện cần lấy
+### 2.1. Facts to Extract
 
-- Thời điểm và điều kiện trigger;
-- Service, component, version, config và environment;
-- Request/trace/event references đã được redaction;
-- Sequence các bước và trạng thái;
-- Metrics, logs, traces và business outcomes;
+- Timestamp and trigger conditions;
+- Service, component, version, config, and environment;
+- Redacted request/trace/event references;
+- Sequence of steps and states;
+- Metrics, logs, traces, and business outcomes;
 - Dependency behavior;
 - Retry/concurrency/timeout/capacity settings;
-- Thay đổi ngay trước incident;
-- Điều kiện làm mitigation thành công;
-- Những kiểm tra đã thiếu hoặc không phát hiện lỗi.
+- Changes immediately preceding the incident;
+- Conditions that made mitigation succeed;
+- Missing checks or checks that failed to catch the defect.
 
-### 2.2. Phân biệt trigger và contributing conditions
+### 2.2. Distinguishing Triggers from Contributing Conditions
 
-Ví dụ:
+Example:
 
-| Lớp | Ví dụ |
+| Layer | Example |
 | --- | --- |
-| Trigger | Provider response latency vượt client timeout |
-| Failure mode | Client coi timeout là thất bại cuối cùng |
-| Amplifier | Retry đồng thời làm tăng request volume |
-| Latent condition | Không có shared retry budget và jitter |
-| Data risk | Provider có thể đã xử lý request trước timeout |
-| Detection gap | Alert chỉ theo HTTP errors, không theo logical operation outcome |
-| Recovery gap | Không có status reconciliation path rõ ràng |
+| Trigger | Provider response latency exceeds client timeout |
+| Failure mode | Client treats timeout as a final failure |
+| Amplifier | Concurrent retries increase request volume |
+| Latent condition | Missing shared retry budget and jitter |
+| Data risk | Provider may have processed the request before timeout |
+| Detection gap | Alerts track only HTTP errors, not logical operation outcomes |
+| Recovery gap | No clear status reconciliation path |
 
-Test hồi quy có thể cần bao phủ nhiều lớp. Chỉ kiểm tra trigger ban đầu có thể bỏ sót amplifier hoặc data risk.
+Regression tests may need to cover multiple layers. Testing only the initial trigger can miss the amplifier or the data risk.
 
-### 2.3. Giữ facts tách khỏi giả thuyết
+### 2.3. Keep Facts Separate from Hypotheses
 
-Nếu postmortem chưa xác nhận một contributing factor, ghi nó là hypothesis và thiết kế phép kiểm tra để xác minh. Không biến suy đoán thành test requirement cố định.
+If the postmortem has not confirmed a contributing factor, record it as a hypothesis and design checks to verify it. Do not turn speculation into fixed test requirements.
 
-## 3. Chuyển incident thành testable invariant
+## 3. Turning an Incident into Testable Invariants
 
-Invariant là điều kiện phải luôn đúng bất kể thứ tự request, trạng thái dependency hoặc cách hệ thống được triển khai.
+An invariant is a condition that must always hold regardless of request ordering, dependency state, or how the system is deployed.
 
-### 3.1. Ví dụ invariant
+### 3.1. Example Invariants
 
-- Một logical payment operation không được tạo nhiều lần charge chỉ vì client retry.
-- Một request không được retry vượt deadline hoặc retry budget đã cấu hình.
-- Một 429 có Retry-After phải được xử lý theo policy và không tạo retry storm.
-- Một operation UNKNOWN không được tự động gửi lại như operation mới.
-- Queue message không được mất hoặc xử lý lặp ngoài semantics đã định.
-- Failover không được tạo hai writer cùng hoạt động.
-- Một service không được tuyên bố healthy khi telemetry quan trọng stale.
-- Một credential đã revoke không được tiếp tục được chấp nhận.
+- One logical payment operation must not create multiple charges solely due to client retries.
+- A request must not retry past its configured deadline or retry budget.
+- A 429 with `Retry-After` must be handled per policy and must not trigger a retry storm.
+- An `UNKNOWN` operation must not be automatically resubmitted as a new operation.
+- Queue messages must not be lost or processed multiple times outside defined semantics.
+- Failover must not create two active writers simultaneously.
+- A service must not report healthy when critical telemetry is stale.
+- A revoked credential must not continue to be accepted.
 
-### 3.2. Từ invariant sang assertion
+### 3.2. From Invariant to Assertion
 
-| Invariant | Assertion có thể kiểm tra |
+| Invariant | Testable Assertion |
 | --- | --- |
-| Idempotency | Cùng idempotency key và logical operation chỉ tạo một business effect |
-| Retry budget | Tổng attempts không vượt giới hạn theo operation/deadline |
-| Retry-After | Request kế tiếp không được gửi trước thời điểm cho phép |
-| UNKNOWN safety | Không phát sinh retry mới trước status reconciliation |
-| Queue delivery | Message được ack sau khi side effect bền vững; redelivery không tạo duplicate effect |
-| Single writer | Tại mọi thời điểm chỉ có một writer được quyền commit |
-| Recovery telemetry | Trạng thái thiếu dữ liệu được đánh dấu UNKNOWN, không phải healthy |
-| Access revocation | Token/credential bị revoke không thể thực hiện hành động được bảo vệ |
+| Idempotency | Same idempotency key and logical operation create only one business effect |
+| Retry budget | Total attempts do not exceed the per-operation/deadline limit |
+| Retry-After | Next request is not sent before the allowed time |
+| UNKNOWN safety | No new retry is issued prior to status reconciliation |
+| Queue delivery | Message is acked after durable side effect; redelivery creates no duplicate effect |
+| Single writer | At any point in time, only one writer is permitted to commit |
+| Recovery telemetry | Missing-data state is marked `UNKNOWN`, not healthy |
+| Access revocation | Revoked token/credential cannot perform protected actions |
 
-### 3.3. Assertion phải đo outcome
+### 3.3. Assertions Must Measure Outcomes
 
-Tránh chỉ assert một hàm nội bộ được gọi đúng số lần nếu invariant thực sự liên quan đến business effect. Có thể kiểm tra cả implementation detail khi cần, nhưng oracle chính nên phản ánh hành vi được bảo vệ.
+Avoid asserting only that an internal function was called a certain number of times when the invariant actually concerns a business effect. Internal details can also be checked when needed, but the primary oracle should reflect the protected behavior.
 
-## 4. Viết test oracle trước khi chọn công cụ
+## 4. Write the Test Oracle Before Selecting Tools
 
-Test oracle là tiêu chí xác định kết quả đúng/sai. Nếu oracle mơ hồ, test có thể pass dù hệ thống vẫn sai.
+A test oracle is the criterion that determines whether an outcome is right or wrong. If the oracle is vague, the test can pass while the system remains broken.
 
-### 4.1. Oracle cần có
+### 4.1. What an Oracle Needs
 
-- Input và initial state;
-- Fault/condition được đưa vào;
+- Input and initial state;
+- Injected fault/condition;
 - Expected observable behavior;
-- Invariants không được vi phạm;
-- Timeout/deadline cho test;
+- Invariants that must not be violated;
+- Test timeout/deadline;
 - Cleanup/rollback;
-- Evidence cần thu.
+- Required evidence.
 
-### 4.2. Ví dụ oracle cho timeout sau khi provider đã xử lý
+### 4.2. Example Oracle for Timeout After Provider Processing
 
-**Setup:** Provider simulator ghi nhận operation đã được xử lý, nhưng làm mất response trên đường về client.
+**Setup:** The provider simulator records the operation as processed, but drops the response on the way back to the client.
 
-**Action:** Client chờ đến timeout và bắt đầu recovery/status lookup.
+**Action:** The client waits until timeout and starts the recovery/status lookup flow.
 
 **Expected:**
 
-- Client không tạo idempotency key mới;
-- Status được xác minh bằng cùng logical operation/reference;
-- Không tạo thêm business effect;
-- Operation giữ UNKNOWN/PENDING cho tới khi có final state;
-- Kết quả cuối được lưu và có thể đối soát.
+- The client does not generate a new idempotency key;
+- Status is verified using the same logical operation/reference;
+- No additional business effect is created;
+- The operation stays `UNKNOWN`/`PENDING` until a final state is obtained;
+- The final result is persisted and reconcilable.
 
-**Fail nếu:** Có charge thứ hai, operation bị đánh dấu thất bại khi chưa có evidence, hoặc retry mới được gửi trước reconciliation.
+**Fail if:** A second charge occurs, the operation is marked failed without evidence, or a new retry is sent before reconciliation.
 
-### 4.3. Không dùng sleep tùy tiện làm oracle
+### 4.3. Do Not Use Arbitrary Sleeps as Oracles
 
-Dùng fake clock, controlled scheduler hoặc explicit synchronization. Test dựa trên sleep dài thường chậm và flaky, nhưng vẫn không chứng minh chính xác thứ tự hoặc thời điểm.
+Use fake clocks, controlled schedulers, or explicit synchronization. Tests relying on long sleeps are slow and flaky, yet still fail to prove exact ordering or timing.
 
-## 5. Chọn đúng tầng kiểm thử
+## 5. Choosing the Right Test Layer
 
-Đặt test ở tầng thấp nhất có thể tái tạo điều kiện và quan sát invariant; bổ sung tầng cao hơn khi lỗi phụ thuộc tương tác giữa các thành phần.
+Place tests at the lowest layer capable of reproducing the condition and observing the invariant; add higher layers when failures depend on interactions across components.
 
-| Tầng test | Phù hợp để kiểm tra | Ví dụ |
+| Test Layer | Suitable for Checking | Example |
 | --- | --- | --- |
-| Unit | Thuật toán, boundary, state transition | Retry delay, backoff, idempotency state machine |
-| Component | Một service với dependency giả lập | Timeout, circuit breaker, queue consumer |
-| Contract | Giao kèo request/response/event giữa hai bên | Retry-After, schema, status mapping |
-| Integration | Nhiều thành phần thật hoặc gần thật | DB transaction + outbox + consumer |
-| End-to-end | User journey qua hệ thống | Payment authorize đến ledger/callback |
-| Resilience/chaos | Fault behavior và recovery | Latency injection, packet loss, node failure |
-| Operational validation | Alert, dashboard, runbook và recovery gates | Stale telemetry, failover alert, rollback |
+| Unit | Algorithms, boundaries, state transitions | Retry delay, backoff, idempotency state machine |
+| Component | Single service with simulated dependencies | Timeout, circuit breaker, queue consumer |
+| Contract | Request/response/event agreement between two parties | `Retry-After`, schema, status mapping |
+| Integration | Multiple real or near-real components | DB transaction + outbox + consumer |
+| End-to-end | User journey across the system | Payment authorize through ledger/callback |
+| Resilience/chaos | Fault behavior and recovery | Latency injection, packet loss, node failure |
+| Operational validation | Alerts, dashboards, runbooks, and recovery gates | Stale telemetry, failover alert, rollback |
 
-### 5.1. Unit test
+### 5.1. Unit Tests
 
-Dùng khi lỗi nằm trong logic có thể cô lập: tính retry delay, phân loại retriable errors, state transitions hoặc quota accounting.
+Use when the fault lies in isolatable logic: computing retry delays, classifying retriable errors, state transitions, or quota accounting.
 
-### 5.2. Component/contract test
+### 5.2. Component/Contract Tests
 
-Dùng khi service phải tuân theo hành vi dependency: timeout, 429, Retry-After, duplicate response, schema change hoặc callback ordering.
+Use when the service must honor dependency behavior: timeouts, 429, `Retry-After`, duplicate responses, schema changes, or callback ordering.
 
-### 5.3. Integration test
+### 5.3. Integration Tests
 
-Dùng khi invariant phụ thuộc transaction, queue, cache, database, lock, outbox hoặc nhiều worker.
+Use when invariants depend on transactions, queues, caches, databases, locks, outboxes, or multiple workers.
 
-### 5.4. End-to-end test
+### 5.4. End-to-End Tests
 
-Chọn một số journey đại diện để xác nhận kết quả người dùng và business state. Không biến toàn bộ test suite thành E2E vì test chậm, khó cô lập và dễ flaky.
+Select a few representative journeys to confirm user outcomes and business state. Do not turn the entire test suite into E2E tests, as they are slow, hard to isolate, and prone to flakiness.
 
-### 5.5. Resilience test
+### 5.5. Resilience Tests
 
-Dùng fault injection có kiểm soát để xác minh timeout, partial failure, failover, resource exhaustion và recovery behavior. Xác định blast radius và stop conditions trước khi chạy.
+Use controlled fault injection to verify timeouts, partial failures, failovers, resource exhaustion, and recovery behavior. Define blast radius and stop conditions before running.
 
-## 6. Xác định phạm vi test từ failure chain
+## 6. Scoping Tests from the Failure Chain
 
-Một incident có thể đi qua nhiều boundary. Test cần bao phủ đúng boundary nơi invariant có thể bị phá vỡ.
+An incident can cross multiple boundaries. Tests must cover the exact boundaries where invariants can break.
 
 ~~~mermaid
 flowchart LR
@@ -224,349 +224,349 @@ flowchart LR
     I -.-> H
 ~~~
 
-### 6.1. Một test có thể không đủ
+### 6.1. One Test May Not Be Enough
 
-Unit test xác nhận retry delay có thể pass, nhưng integration test vẫn phát hiện hai worker cùng retry một operation. Cần chọn test theo failure chain thay vì chỉ theo module sở hữu code.
+A unit test verifying retry delay can pass while an integration test still reveals two workers retrying the same operation concurrently. Choose tests along the failure chain rather than solely by which module owns the code.
 
-### 6.2. Tránh test trùng lặp không tăng confidence
+### 6.2. Avoid Redundant Tests That Do Not Increase Confidence
 
-Nhiều test giống nhau ở cùng một layer làm suite chậm nhưng không mở rộng failure modes. Hãy ghi rõ mỗi test bảo vệ invariant nào và vì sao layer đó cần thiết.
+Many identical tests at the same layer slow down the suite without expanding failure-mode coverage. State clearly which invariant each test protects and why that layer is necessary.
 
-## 7. Negative, boundary và equivalence cases
+## 7. Negative, Boundary, and Equivalence Cases
 
-Incident thường xuất hiện ở điều kiện biên hoặc khi hệ thống nhận input không như mong đợi.
+Incidents frequently occur at boundary conditions or when the system receives unexpected inputs.
 
-### 7.1. Boundary cases
+### 7.1. Boundary Cases
 
-- Timeout ngay trước/sau deadline;
-- Retry budget bằng 0, bằng 1 và đạt giới hạn;
-- Quota vừa đủ, vừa vượt;
-- Queue capacity đầy;
-- Token hết hạn ngay trong request;
-- Replication lag sát recovery threshold;
-- Payload ở kích thước giới hạn;
-- Clock skew gần ngưỡng chấp nhận.
+- Timeout right before/after the deadline;
+- Retry budget equal to 0, 1, and at the limit;
+- Quota just within and just over the limit;
+- Queue at full capacity;
+- Token expiring mid-request;
+- Replication lag near the recovery threshold;
+- Payload at maximum size;
+- Clock skew near the accepted threshold.
 
-### 7.2. Negative cases
+### 7.2. Negative Cases
 
-- Thiếu idempotency key;
-- Idempotency key không hợp lệ;
-- Provider trả response không đúng schema;
-- Callback có signature sai;
+- Missing idempotency key;
+- Invalid idempotency key;
+- Provider returns a schema-invalid response;
+- Callback has an invalid signature;
 - Duplicate event;
-- Request đến sai region/account;
-- Permission bị revoke giữa quy trình;
-- Dependency trả lỗi không retriable.
+- Request routed to the wrong region/account;
+- Permission revoked mid-workflow;
+- Dependency returns a non-retriable error.
 
-### 7.3. Equivalence classes
+### 7.3. Equivalence Classes
 
-Chia input thành nhóm có hành vi tương đương: retriable/non-retriable, transient/permanent, authenticated/unauthenticated, fresh/stale, unique/duplicate. Chọn đại diện cho từng nhóm thay vì chỉ test một input thuận lợi.
+Partition inputs into behaviorally equivalent groups: retriable/non-retriable, transient/permanent, authenticated/unauthenticated, fresh/stale, unique/duplicate. Choose representatives for each class instead of testing only one convenient input.
 
-## 8. Kiểm thử timeout, retry và retry storm
+## 8. Testing Timeouts, Retries, and Retry Storms
 
-Timeout và retry thường tương tác với nhau, vì vậy test phải kiểm tra cả client, service và dependency.
+Timeouts and retries interact closely, so tests must examine client, service, and dependency together.
 
-### 8.1. Điều kiện cần kiểm tra
+### 8.1. Conditions to Verify
 
-- Connect timeout, read timeout và overall deadline;
+- Connect timeout, read timeout, and overall deadline;
 - Retryable status/error classification;
 - Maximum attempts;
-- Exponential backoff và jitter;
-- Retry-After;
-- Per-operation và shared retry budget;
-- Cancellation khi caller hết deadline;
-- Không retry non-idempotent action nếu chưa có cơ chế bảo vệ;
-- Circuit breaker/open-half-open-close transitions.
+- Exponential backoff and jitter;
+- `Retry-After`;
+- Per-operation and shared retry budgets;
+- Cancellation when the caller's deadline expires;
+- No retries on non-idempotent actions without protection mechanisms;
+- Circuit breaker open/half-open/closed transitions.
 
-### 8.2. Test retry budget
+### 8.2. Testing Retry Budgets
 
-Cho dependency timeout liên tục. Xác minh tổng attempts bị giới hạn, không có retry sau deadline và số request không tăng theo số tầng retry nhân với nhau.
+Have the dependency time out continuously. Verify total attempts are capped, no retries occur after the deadline, and request volume does not multiply across retry layers.
 
-### 8.3. Test jitter
+### 8.3. Testing Jitter
 
-Khởi tạo nhiều client với seed có kiểm soát. Xác minh thời điểm retry được phân tán trong khoảng policy, không đồng loạt tại một mốc.
+Initialize multiple clients with controlled seeds. Verify retry timestamps are spread across the policy interval rather than firing simultaneously at one instant.
 
-### 8.4. Test Retry-After
+### 8.4. Testing Retry-After
 
-Giả lập 429 kèm Retry-After dạng delta hoặc HTTP date. Xác minh client không gửi sớm hơn thời điểm được phép, đồng thời vẫn tôn trọng overall deadline.
+Simulate 429 with `Retry-After` as a delta or HTTP date. Verify the client does not send earlier than permitted while still respecting the overall deadline.
 
-### 8.5. Test retry amplification đa tầng
+### 8.5. Testing Multi-Layer Retry Amplification
 
-Nếu gateway, adapter và SDK đều retry, tổng số attempts có thể nhân lên. Test ở component/integration layer để xác minh chỉ một layer sở hữu retry hoặc tổng budget được phối hợp rõ.
+If the gateway, adapter, and SDK all retry, total attempts can multiply. Test at the component/integration layer to verify only one layer owns retries or the total budget is explicitly coordinated.
 
-## 9. Kiểm thử idempotency và operation UNKNOWN
+## 9. Testing Idempotency and UNKNOWN Operations
 
-Timeout không chứng minh provider chưa thực hiện side effect. Test cần mô phỏng cả trường hợp provider đã commit nhưng response không tới caller.
+A timeout does not prove the provider never executed the side effect. Tests must simulate cases where the provider committed but the response never reached the caller.
 
-### 9.1. Các trường hợp cần có
+### 9.1. Cases to Include
 
-- Cùng key, cùng payload, gửi lặp;
-- Cùng key, payload khác;
-- Key hết hạn;
-- Hai request đồng thời cùng key;
-- Provider commit rồi response timeout;
-- Status query trả UNKNOWN;
-- Callback đến trước status response;
-- Callback duplicate hoặc sai thứ tự;
-- Reconciliation hoàn tất sau retry window.
+- Same key, same payload, repeated submission;
+- Same key, different payload;
+- Expired key;
+- Two concurrent requests with the same key;
+- Provider commits then response times out;
+- Status query returns `UNKNOWN`;
+- Callback arrives before status response;
+- Duplicate or out-of-order callbacks;
+- Reconciliation completes after the retry window.
 
 ### 9.2. Invariants
 
-- Một logical operation chỉ tạo một business effect;
-- Cùng key nhưng payload khác phải bị từ chối hoặc xử lý theo contract;
-- UNKNOWN không bị đổi thành FAILED chỉ vì timeout;
-- Retry không tạo operation mới;
-- Callback duplicate không tạo side effect lặp;
-- Reconciliation ghi lại final state có audit.
+- One logical operation creates only one business effect;
+- Same key with different payload must be rejected or handled per contract;
+- `UNKNOWN` is not converted to `FAILED` solely due to timeout;
+- Retries do not create a new operation;
+- Duplicate callbacks do not create duplicate side effects;
+- Reconciliation records the final state with an audit trail.
 
-### 9.3. Test concurrency
+### 9.3. Testing Concurrency
 
-Chạy song song nhiều request cùng idempotency key và đồng bộ bằng barrier. Xác minh chỉ một execution tạo side effect; các request khác nhận cùng result hoặc trạng thái đang xử lý theo contract.
+Run multiple requests with the same idempotency key in parallel and synchronize them using a barrier. Verify only one execution produces the side effect; other requests receive the same result or an in-progress status per contract.
 
-## 10. Kiểm thử callback, event ordering và queue
+## 10. Testing Callbacks, Event Ordering, and Queues
 
-Incident có thể xuất hiện khi event đến trễ, lặp, sai thứ tự hoặc consumer crash giữa side effect và acknowledgement.
+Incidents can arise when events arrive late, duplicated, out of order, or when a consumer crashes between side effect and acknowledgement.
 
-### 10.1. Test cases
+### 10.1. Test Cases
 
 - Duplicate delivery;
 - Out-of-order callback;
 - Delayed callback;
 - Invalid signature;
-- Consumer crash trước commit;
-- Consumer crash sau commit nhưng trước ack;
+- Consumer crash before commit;
+- Consumer crash after commit but before ack;
 - Poison message;
 - DLQ redrive;
 - Expired message;
 - Partition rebalance;
-- Visibility timeout hoặc lease expiry.
+- Visibility timeout or lease expiry.
 
 ### 10.2. Invariants
 
-- Consumer xử lý idempotent;
-- Ack chỉ sau khi side effect bền vững;
-- Event cũ không ghi đè state mới hơn;
-- Message không mất khi retry/redelivery;
-- DLQ có owner và replay policy;
-- Ordering guarantee được tôn trọng ở đúng key/partition.
+- Consumers process idempotently;
+- Ack occurs only after the side effect is durable;
+- Stale events do not overwrite newer state;
+- Messages are not lost during retry/redelivery;
+- DLQs have an owner and replay policy;
+- Ordering guarantees are preserved on the right key/partition.
 
-### 10.3. Test queue drain
+### 10.3. Testing Queue Drain
 
-Tạo backlog với nhiều loại message: valid, expired, duplicate và poison. Xác minh drain rate có giới hạn, không vượt downstream capacity, không bỏ qua expiry và không tạo thêm lỗi.
+Create a backlog with multiple message types: valid, expired, duplicate, and poison. Verify drain rate is bounded, does not exceed downstream capacity, respects expiry, and does not generate additional errors.
 
-## 11. Kiểm thử concurrency, race condition và locking
+## 11. Testing Concurrency, Race Conditions, and Locking
 
-Race condition thường khó tái hiện bằng test tuần tự.
+Race conditions are often hard to reproduce with sequential tests.
 
-### 11.1. Dùng synchronization rõ
+### 11.1. Use Explicit Synchronization
 
-Sử dụng barrier, latch, controlled scheduler hoặc test hook để buộc hai execution đi vào vùng cạnh tranh cùng lúc. Tránh dựa vào sleep để hy vọng race xuất hiện.
+Use barriers, latches, controlled schedulers, or test hooks to force two executions into the contended region simultaneously. Avoid relying on sleeps hoping a race will happen.
 
-### 11.2. Các kịch bản
+### 11.2. Scenarios
 
-- Hai worker cùng claim một job;
-- Hai request cùng cập nhật inventory;
-- Lock lease hết hạn khi worker vẫn đang xử lý;
-- Leader failover trong lúc transaction đang commit;
-- Duplicate event tới hai consumer;
-- Cache invalidation chạy đồng thời với read/write.
+- Two workers claiming the same job;
+- Two requests updating inventory concurrently;
+- Lock lease expiring while a worker is still processing;
+- Leader failover while a transaction is committing;
+- Duplicate events reaching two consumers;
+- Cache invalidation running concurrently with reads/writes.
 
 ### 11.3. Invariants
 
-- Không vượt invariant business (ví dụ inventory không âm);
-- Một lease không cho phép hai owner hợp lệ cùng commit;
-- Transaction có conflict được retry có kiểm soát;
-- State transition không bị lùi về phiên bản cũ;
-- Lock timeout không tạo execution trùng không được bảo vệ.
+- Business invariants are never violated (e.g., inventory never goes negative);
+- One lease never permits two valid owners to commit simultaneously;
+- Conflicting transactions are retried in a controlled way;
+- State transitions never regress to an older version;
+- Lock timeouts do not cause unprotected duplicate execution.
 
-## 12. Kiểm thử failover, recovery và split brain
+## 12. Testing Failover, Recovery, and Split Brain
 
-Failover không chỉ là chuyển traffic thành công. Nó cần bảo vệ consistency, ownership và khả năng quay lui.
+Failover is not just shifting traffic successfully. It must protect consistency, ownership, and failback capability.
 
-### 12.1. Kịch bản
+### 12.1. Scenarios
 
-- Primary mất kết nối;
-- Secondary có replication lag;
-- Failover xảy ra khi request đang in-flight;
-- Hai node cùng nghĩ mình là leader;
-- DNS/connection cache giữ endpoint cũ;
-- Client reconnect đồng loạt;
-- Failback khi primary cũ trở lại.
+- Primary loses connectivity;
+- Secondary has replication lag;
+- Failover occurs while requests are in-flight;
+- Two nodes both believe they are leader;
+- DNS/connection caches retain the old endpoint;
+- Clients reconnect simultaneously;
+- Failback when the old primary returns.
 
 ### 12.2. Invariants
 
-- Single-writer hoặc fencing token được bảo đảm;
-- Không mất acknowledged writes theo durability contract;
-- Client biết endpoint/leader hiện hành;
-- In-flight operations có trạng thái được xác định hoặc reconciliation path;
-- Failback không ghi đè dữ liệu mới;
-- Recovery không tạo connection/retry storm.
+- Single-writer or fencing tokens are enforced;
+- No acknowledged writes are lost per the durability contract;
+- Clients discover the current endpoint/leader;
+- In-flight operations have a defined state or reconciliation path;
+- Failback does not overwrite newer data;
+- Recovery does not cause a connection/retry storm.
 
-### 12.3. Test fencing
+### 12.3. Testing Fencing
 
-Mô phỏng leader cũ tiếp tục hoạt động sau khi lease hết hạn. Xác minh write từ leader cũ bị từ chối bởi fencing token hoặc cơ chế tương đương.
+Simulate an old leader continuing to operate after its lease expires. Verify writes from the old leader are rejected by a fencing token or equivalent mechanism.
 
-## 13. Kiểm thử capacity, rate limit và load shedding
+## 13. Testing Capacity, Rate Limits, and Load Shedding
 
-Incident có thể phát sinh khi traffic tăng, quota giảm hoặc một dependency chậm làm tài nguyên bị giữ lâu hơn.
+Incidents can occur when traffic rises, quotas drop, or a slow dependency holds resources longer.
 
-### 13.1. Test cần bao gồm
+### 13.1. Tests to Include
 
 - Traffic burst;
 - Sustained load;
 - Hot tenant/partition;
-- Downstream quota thấp;
+- Low downstream quota;
 - Connection pool exhaustion;
 - Thread/worker saturation;
 - Queue growth;
 - Load shedding;
 - Admission control;
-- Recovery ramp sau khi dependency trở lại.
+- Recovery ramp after dependency recovery.
 
 ### 13.2. Invariants
 
-- Resource usage có giới hạn;
-- Một tenant không làm cạn toàn bộ capacity nếu có isolation policy;
-- Load shedding ưu tiên đúng class/operation;
-- Backpressure lan truyền có kiểm soát;
-- Recovery ramp không vượt downstream headroom;
-- Latency và queue age có guardrails.
+- Resource usage is bounded;
+- One tenant cannot exhaust all capacity when an isolation policy exists;
+- Load shedding prioritizes the right classes/operations;
+- Backpressure propagates in a controlled manner;
+- Recovery ramp does not exceed downstream headroom;
+- Latency and queue age have guardrails.
 
-### 13.3. Không chỉ đo throughput cực đại
+### 13.3. Do Not Measure Peak Throughput Alone
 
-Đo cả latency tail, error rate, queue age, fairness, resource saturation và business completion. Throughput cao nhưng tạo duplicate hoặc bỏ message không phải kết quả tốt.
+Measure tail latency, error rate, queue age, fairness, resource saturation, and business completion. High throughput that creates duplicates or drops messages is not a good outcome.
 
-## 14. Kiểm thử data integrity và schema evolution
+## 14. Testing Data Integrity and Schema Evolution
 
-Incident có thể làm dữ liệu sai dù API trả success.
+Incidents can corrupt data even when APIs return success.
 
-### 14.1. Các điều kiện cần kiểm tra
+### 14.1. Conditions to Check
 
 - Transaction commit/rollback;
-- Dual-write và outbox consistency;
+- Dual-write and outbox consistency;
 - Duplicate records;
 - Partial writes;
 - Schema backward/forward compatibility;
-- Migration interrupted/resumed;
+- Interrupted/resumed migrations;
 - Replay/reconciliation;
 - Read replica lag;
 - Event ordering;
-- Precision/rounding/timezone.
+- Precision/rounding/timezones.
 
 ### 14.2. Invariants
 
-- Ledger balances theo business rule;
-- Mỗi logical operation có final state hợp lệ;
-- Outbox event không mất khi transaction commit;
-- Consumer replay không tạo duplicate business effect;
-- Schema cũ/mới tương thích trong rollout window;
-- Migration có thể resume hoặc rollback theo kế hoạch.
+- Ledger balances follow business rules;
+- Every logical operation has a valid final state;
+- Outbox events are not lost when transactions commit;
+- Consumer replay creates no duplicate business effects;
+- Old/new schemas remain compatible during rollout windows;
+- Migrations can resume or roll back as planned.
 
-### 14.3. Test migration interrupted
+### 14.3. Testing Interrupted Migrations
 
-Dừng migration tại các checkpoint an toàn, khởi động lại và xác minh migration idempotent, dữ liệu không mất và application version tương thích.
+Stop the migration at safe checkpoints, restart it, and verify the migration is idempotent, no data is lost, and application versions remain compatible.
 
-## 15. Kiểm thử security và access regression
+## 15. Testing Security and Access Regressions
 
-Fix incident có thể vô tình mở quyền hoặc làm yếu control để khôi phục nhanh.
+Incident fixes can accidentally open permissions or weaken controls to restore service quickly.
 
-### 15.1. Test cases
+### 15.1. Test Cases
 
-- Revoked credential;
-- Expired token;
+- Revoked credentials;
+- Expired tokens;
 - Wrong tenant/account;
-- Invalid signature;
-- Replay request;
+- Invalid signatures;
+- Replayed requests;
 - Privilege escalation;
 - Secret rotation overlap;
 - Emergency access expiry;
-- Audit event missing.
+- Missing audit events.
 
 ### 15.2. Invariants
 
-- Least privilege vẫn được giữ;
-- Revoked credentials bị từ chối;
-- Tenant isolation không bị phá;
-- Emergency access có expiry và audit;
-- Redaction không làm lộ secret/PII;
-- Recovery bypass không trở thành permanent bypass.
+- Least privilege is preserved;
+- Revoked credentials are rejected;
+- Tenant isolation is intact;
+- Emergency access has expiry and audit trails;
+- Redaction does not leak secrets/PII;
+- Recovery bypasses do not become permanent bypasses.
 
-## 16. Kiểm thử monitoring và alerting cho điều kiện incident
+## 16. Testing Monitoring and Alerting for Incident Conditions
 
-Nếu incident từng không được phát hiện vì metric hoặc alert thiếu, test hồi quy cần kiểm tra cả pipeline quan sát.
+If an incident went undetected due to missing metrics or alerts, regression tests must also cover the observability pipeline.
 
-### 16.1. Kiểm thử alert logic
+### 16.1. Testing Alert Logic
 
-- Metric threshold và duration;
+- Metric thresholds and durations;
 - Minimum sample/denominator;
 - Cohort/region segmentation;
 - Missing/stale telemetry;
 - Alert deduplication/grouping;
 - Recovery/clear conditions;
-- Notification routing và escalation.
+- Notification routing and escalation.
 
-### 16.2. Test stale telemetry
+### 16.2. Testing Stale Telemetry
 
-Ngừng cập nhật metric trong test environment. Xác minh dashboard/alert biểu diễn UNKNOWN hoặc telemetry unavailable, không chuyển thành zero errors/healthy.
+Stop updating metrics in the test environment. Verify dashboards/alerts represent `UNKNOWN` or telemetry unavailable rather than flipping to zero errors/healthy.
 
-### 16.3. Test alert end-to-end
+### 16.3. Testing Alerts End-to-End
 
-Phát signal test qua pipeline để xác minh alert được tạo, route đúng owner, chứa context cần thiết và có runbook link hợp lệ. Không gửi test page vào on-call production nếu chưa được phê duyệt.
+Emit a test signal through the pipeline to verify the alert fires, routes to the right owner, includes necessary context, and has a valid runbook link. Do not send test pages to production on-call without approval.
 
-## 17. Fixture, test data và môi trường tái lập
+## 17. Fixtures, Test Data, and Reproducible Environments
 
-Test hồi quy phải tái hiện điều kiện mà không phụ thuộc dữ liệu production thật.
+Regression tests must reproduce conditions without depending on real production data.
 
-### 17.1. Fixture cần có
+### 17.1. Required Fixture Elements
 
-- Initial state rõ;
-- Input có version;
-- Dependency behavior giả lập;
+- Explicit initial state;
+- Versioned inputs;
+- Simulated dependency behavior;
 - Clock/timezone;
-- Random seed nếu có randomness;
+- Random seed if randomness is used;
 - Concurrency schedule;
 - Expected output;
 - Cleanup;
-- Evidence reference.
+- Evidence references.
 
-### 17.2. Test data
+### 17.2. Test Data
 
-- Dùng synthetic hoặc sanitized data;
-- Không đưa PII, payment data hoặc secrets vào repository;
-- Tạo data theo factory có thể tái lập;
-- Xóa/cleanup fixture sau test;
-- Tách test tenant/account khỏi production;
-- Kiểm soát retention và quyền truy cập artifacts.
+- Use synthetic or sanitized data;
+- Never commit PII, payment data, or secrets to repositories;
+- Generate data via reproducible factories;
+- Clean up fixtures after tests;
+- Separate test tenants/accounts from production;
+- Control artifact retention and access permissions.
 
-### 17.3. Contract simulator
+### 17.3. Contract Simulators
 
-Provider simulator nên hỗ trợ các trạng thái cần test: success, timeout-before-commit, commit-then-drop-response, 429, 5xx, delayed callback, duplicate callback, malformed response và status UNKNOWN. Simulator cần thể hiện contract thực tế, không chỉ mock một response thuận tiện.
+The provider simulator should support all needed test states: success, timeout-before-commit, commit-then-drop-response, 429, 5xx, delayed callback, duplicate callback, malformed response, and status `UNKNOWN`. Simulators must reflect real contracts, not just mock one convenient response.
 
-## 18. Kiểm soát thời gian, randomness và scheduling
+## 18. Controlling Time, Randomness, and Scheduling
 
-Nhiều regression test flaky vì phụ thuộc timing.
+Many regression tests flake because of timing dependencies.
 
-### 18.1. Fake clock
+### 18.1. Fake Clocks
 
-Inject clock abstraction để kiểm tra expiry, deadline, token TTL, Retry-After và backoff. Test có thể tiến thời gian có kiểm soát thay vì chờ thật.
+Inject clock abstractions to test expiry, deadlines, token TTLs, `Retry-After`, and backoff. Tests can advance time deterministically instead of waiting in real time.
 
-### 18.2. Seeded randomness
+### 18.2. Seeded Randomness
 
-Dùng seed cố định để tái lập jitter hoặc randomized test. Có thể chạy thêm nhiều seed trong nightly/property tests để tăng khả năng tìm lỗi.
+Use fixed seeds to reproduce jitter or randomized tests. Additional seeds can run in nightly/property tests to increase defect discovery.
 
-### 18.3. Controlled scheduling
+### 18.3. Controlled Scheduling
 
-Dùng barrier/latch để tái tạo race và event ordering. Ghi lại schedule khi test thất bại để có thể replay.
+Use barriers/latches to reproduce races and event orderings. Record the schedule when a test fails so it can be replayed.
 
-### 18.4. Không làm test phụ thuộc wall clock không cần thiết
+### 18.4. Avoid Unnecessary Wall-Clock Dependencies
 
-Nếu cần kiểm tra timestamp, dùng clock giả lập và timezone xác định. Tránh giả định giờ máy chạy CI hoặc thứ tự test.
+When checking timestamps, use a mocked clock and explicit timezone. Avoid assuming CI runner wall-clock speed or test execution order.
 
-## 19. Fault injection an toàn
+## 19. Safe Fault Injection
 
-Fault injection giúp xác minh hệ thống khi dependency hỏng, nhưng phải có containment.
+Fault injection verifies how the system behaves when dependencies break, but it requires containment.
 
-### 19.1. Các loại fault
+### 19.1. Fault Types
 
 - Latency/delay;
 - Timeout;
@@ -575,110 +575,110 @@ Fault injection giúp xác minh hệ thống khi dependency hỏng, nhưng phả
 - DNS failure;
 - HTTP 429/5xx;
 - Partial response;
-- Duplicate/out-of-order event;
+- Duplicate/out-of-order events;
 - Process crash;
 - Disk/CPU/memory pressure;
 - Clock skew.
 
 ### 19.2. Guardrails
 
-- Chỉ chạy trong environment và scope được duyệt;
-- Có test account/tenant riêng;
-- Giới hạn blast radius và thời lượng;
-- Có kill switch;
-- Có stop conditions;
-- Có người giám sát;
-- Không dùng production customer data;
-- Không tạo side effect thật ở payment/booking;
-- Có cleanup và recovery plan.
+- Run only in approved environments and scopes;
+- Use dedicated test accounts/tenants;
+- Bound blast radius and duration;
+- Have a kill switch;
+- Have stop conditions;
+- Have human supervision;
+- Never use real production customer data;
+- Never create real payment/booking side effects;
+- Have a cleanup and recovery plan.
 
-### 19.3. Production game day
+### 19.3. Production Game Days
 
-Chỉ thực hiện theo quy trình game day/chaos được phê duyệt, có communication, rollback và abort criteria. Không biến một regression test thành fault injection production ngoài kế hoạch.
+Execute only under approved game-day/chaos procedures with communication, rollback, and abort criteria. Do not turn a regression test into unplanned production fault injection.
 
-## 20. Flaky tests và false confidence
+## 20. Flaky Tests and False Confidence
 
-Một test không ổn định làm giảm niềm tin vào CI và khiến đội quen với việc retry cho tới khi pass.
+An unstable test erodes trust in CI and trains teams to rerun until it passes.
 
-### 20.1. Nguyên nhân phổ biến
+### 20.1. Common Causes
 
-- Sleep cố định;
+- Fixed sleeps;
 - Shared mutable test data;
 - Order-dependent tests;
-- Race không được đồng bộ;
-- Dependency bên ngoài không ổn định;
-- Clock/timezone khác nhau;
-- Resource contention trên CI;
-- Cleanup không hoàn tất;
-- Randomness không seed.
+- Unsynchronized races;
+- Unstable external dependencies;
+- Clock/timezone differences;
+- Resource contention on CI;
+- Incomplete cleanup;
+- Unseeded randomness.
 
-### 20.2. Cách xử lý
+### 20.2. How to Handle Them
 
-1. Thu thập failure artifacts;
-2. Xác định test có nondeterministic hay product bug;
-3. Reproduce với seed/schedule/input cố định;
-4. Sửa nguyên nhân, không chỉ tăng timeout;
-5. Tách external dependency hoặc dùng contract simulator;
-6. Chỉ quarantine khi có owner và deadline;
-7. Không bỏ qua test critical vô thời hạn.
+1. Collect failure artifacts;
+2. Determine whether the test is nondeterministic or uncovered a product bug;
+3. Reproduce with a fixed seed/schedule/input;
+4. Fix the root cause rather than merely increasing timeouts;
+5. Isolate external dependencies or use contract simulators;
+6. Quarantine only with an owner and deadline;
+7. Never disable critical tests indefinitely.
 
-### 20.3. Phân biệt flaky với intermittent product bug
+### 20.3. Distinguishing Flakiness from Intermittent Product Bugs
 
-Nếu test thất bại theo một interleaving hiếm nhưng hợp lệ, đó có thể là product bug. Không gắn nhãn flaky trước khi điều tra. Lưu schedule, logs và state snapshot để phân tích.
+If a test fails under a rare but valid interleaving, it may be a product bug. Never label a test flaky before investigating. Save schedules, logs, and state snapshots for analysis.
 
-## 21. Đặt regression test vào CI/CD
+## 21. Placing Regression Tests in CI/CD
 
-Không phải test nào cũng chạy ở mọi commit. Chọn tầng và tần suất theo chi phí, độ tin cậy và rủi ro.
+Not every test runs on every commit. Select layers and cadences based on cost, reliability, and risk.
 
-| Giai đoạn | Test phù hợp | Quyết định |
+| Stage | Appropriate Tests | Decision |
 | --- | --- | --- |
-| Pre-commit/local | Unit, fast component | Feedback nhanh |
-| Pull request | Unit, component, contract, focused integration | Chặn merge nếu critical invariant fail |
-| Build pipeline | Integration, migration, API compatibility | Chặn artifact không đạt |
-| Pre-deploy | Smoke, deployment config, readiness | Chặn rollout nếu preconditions fail |
-| Canary/staged rollout | SLI, synthetic, data integrity, guardrails | Pause/rollback theo policy |
-| Post-deploy | Critical journey, alert routing, recovery checks | Xác minh production release |
-| Nightly/periodic | Resilience, concurrency, broad E2E, property tests | Tạo action khi regression |
+| Pre-commit/local | Unit, fast component | Fast feedback |
+| Pull request | Unit, component, contract, focused integration | Block merge if critical invariants fail |
+| Build pipeline | Integration, migration, API compatibility | Block non-compliant artifacts |
+| Pre-deploy | Smoke, deployment config, readiness | Block rollout if preconditions fail |
+| Canary/staged rollout | SLI, synthetic, data integrity, guardrails | Pause/roll back per policy |
+| Post-deploy | Critical journeys, alert routing, recovery checks | Verify production release |
+| Nightly/periodic | Resilience, concurrency, broad E2E, property tests | Open action on regression |
 
-### 21.1. Test hồi quy critical nên chạy sớm
+### 21.1. Critical Regression Tests Should Run Early
 
-Test bảo vệ idempotency, data integrity hoặc authorization nên chạy ở PR/build stage phù hợp để lỗi không đi sâu vào rollout.
+Tests protecting idempotency, data integrity, or authorization should run at appropriate PR/build stages so defects do not advance into rollout.
 
-### 21.2. Canary không thay test
+### 21.2. Canaries Do Not Replace Tests
 
-Canary quan sát hành vi production ở scope nhỏ. Nó không thay thế unit/contract/integration tests, đặc biệt với các tình huống hiếm như duplicate callback hoặc split brain.
+Canaries observe production behavior at small scope. They do not replace unit/contract/integration tests, especially for rare conditions like duplicate callbacks or split brain.
 
-### 21.3. Release gate cần có owner
+### 21.3. Release Gates Need Owners
 
-Định nghĩa test nào là blocking, ai có quyền override, evidence cần lưu và cách xử lý khi test infrastructure lỗi. Override phải có lý do, expiry và audit.
+Define which tests are blocking, who has override authority, what evidence must be saved, and how to handle test infrastructure failures. Overrides require rationale, expiry, and audit.
 
-## 22. Ưu tiên test theo rủi ro
+## 22. Prioritizing Tests by Risk
 
-Không thể test mọi permutation. Ưu tiên theo impact và khả năng tái diễn.
+Every permutation cannot be tested. Prioritize by impact and recurrence likelihood.
 
-### 22.1. Tiêu chí ưu tiên
+### 22.1. Prioritization Criteria
 
-- Severity/customer impact của incident;
-- Data loss/duplicate/security risk;
-- Tần suất condition;
+- Incident severity/customer impact;
+- Data loss/duplication/security risk;
+- Condition frequency;
 - Blast radius;
-- Khả năng phát hiện bằng test;
-- Chi phí test và độ ổn định;
-- Mức độ thay đổi của component;
-- Có workaround/guardrail khác hay không.
+- Test detectability;
+- Test cost and stability;
+- Rate of change in the component;
+- Whether other workarounds/guardrails exist.
 
-### 22.2. Ma trận ưu tiên minh họa
+### 22.2. Illustrative Priority Matrix
 
-| Mức | Điều kiện | Kỳ vọng test |
+| Level | Condition | Test Expectation |
 | --- | --- | --- |
-| Critical | Data corruption, duplicate charge, privilege escalation, split brain | Blocking regression test ở layer phù hợp |
-| High | Retry storm, failover failure, queue loss, tenant isolation | Blocking hoặc release-gated test |
-| Medium | Degraded performance, stale dashboard, delayed callback | CI/periodic test và alert validation |
-| Low | Formatting, non-critical display issue | Test theo component/UI impact |
+| Critical | Data corruption, duplicate charges, privilege escalation, split brain | Blocking regression test at the appropriate layer |
+| High | Retry storms, failover failures, queue loss, tenant isolation | Blocking or release-gated test |
+| Medium | Degraded performance, stale dashboards, delayed callbacks | CI/periodic test and alert validation |
+| Low | Formatting, non-critical display issues | Test aligned with component/UI impact |
 
-Mức ưu tiên thực tế phải theo risk policy của tổ chức.
+Actual priority levels must follow the organization's risk policy.
 
-## 23. Từ postmortem thành regression test
+## 23. From Postmortem to Regression Test
 
 ~~~mermaid
 flowchart TD
@@ -694,27 +694,27 @@ flowchart TD
     I --> J["Monitor production and review test effectiveness"]
 ~~~
 
-### 23.1. Bước 1 — Viết điều kiện gây sự cố
+### 23.1. Step 1 — Write Down the Incident-Causing Condition
 
-Mô tả trigger, initial state, sequence, dependency behavior và failure outcome. Dùng evidence có thể chia sẻ; redaction dữ liệu nhạy cảm.
+Describe the trigger, initial state, sequence, dependency behavior, and failure outcome. Use shareable evidence; redact sensitive data.
 
-### 23.2. Bước 2 — Viết invariant
+### 23.2. Step 2 — Write the Invariant
 
-Chuyển từ câu “không được xảy ra nữa” thành điều có thể kiểm tra, ví dụ “cùng logical operation không tạo hơn một charge”.
+Translate "must not happen again" into something testable, such as "the same logical operation creates at most one charge."
 
-### 23.3. Bước 3 — Chọn layer và oracle
+### 23.3. Step 3 — Choose the Layer and Oracle
 
-Chọn layer nhỏ nhất tái tạo đủ failure mode. Nếu invariant phụ thuộc nhiều service, bổ sung integration hoặc E2E test đại diện.
+Select the lowest layer that faithfully reproduces the failure mode. If the invariant spans multiple services, add representative integration or E2E tests.
 
-### 23.4. Bước 4 — Chứng minh test phát hiện lỗi
+### 23.4. Step 4 — Prove the Test Catches the Bug
 
-Chạy test với code/config cũ hoặc fault setup để xác nhận test fail đúng lý do. Sau fix, test pass. Nếu test luôn pass cả trước lẫn sau, nó chưa chứng minh regression.
+Run the test against the old code/config or fault setup to confirm it fails for the right reason. After the fix, the test passes. A test that passes both before and after does not prove regression protection.
 
-### 23.5. Bước 5 — Tích hợp và duy trì
+### 23.5. Step 5 — Integrate and Maintain
 
-Đưa test vào pipeline phù hợp, chỉ định owner, lưu evidence, liên kết incident/postmortem và xác định khi nào review lại.
+Place the test in the appropriate pipeline, assign an owner, store evidence, link the incident/postmortem, and define when it should be reviewed.
 
-## 24. Mẫu mô tả regression test
+## 24. Regression Test Specification Template
 
 ~~~text
 REGRESSION TEST ID:
@@ -766,7 +766,7 @@ REVIEW TRIGGER:
 <architecture/config/contract change>
 ~~~
 
-## 25. Ví dụ BDD cho timeout sau provider commit
+## 25. BDD Example for Timeout After Provider Commit
 
 ~~~gherkin
 Feature: Preserve one business effect when a provider response is lost
@@ -783,9 +783,9 @@ Feature: Preserve one business effect when a provider response is lost
     And the final provider state is reconciled to the internal ledger
 ~~~
 
-BDD là cách mô tả hành vi; test runner và simulator cần triển khai đúng contract thực tế.
+BDD describes behavior; test runners and simulators must implement the real contract faithfully.
 
-## 26. Ví dụ YAML cho regression test catalog
+## 26. YAML Example for a Regression Test Catalog
 
 ~~~yaml
 regression_test:
@@ -825,249 +825,249 @@ regression_test:
       - ledger-assertion
 ~~~
 
-Các field chỉ là ví dụ thiết kế; dùng schema và naming convention của repository thực tế.
+These fields are design examples; follow the actual repository's schema and naming conventions.
 
-## 27. Case study A — Retry storm do timeout và thiếu jitter
+## 27. Case Study A — Retry Storm Caused by Timeouts and Missing Jitter
 
-### 27.1. Incident condition
+### 27.1. Incident Condition
 
-Provider latency tăng vượt read timeout. Nhiều client retry theo cùng backoff cố định; gateway và adapter cùng retry nên số attempts tăng mạnh.
+Provider latency exceeded the read timeout. Many clients retried on the exact same fixed backoff; gateway and adapter retried together, causing attempts to spike sharply.
 
-### 27.2. Regression tests
+### 27.2. Regression Tests
 
-- Unit: exponential backoff và jitter nằm trong policy bounds;
-- Unit: không retry non-retriable status;
-- Component: deadline hết thì cancel request;
-- Contract: 429/Retry-After được xử lý đúng;
-- Integration: retry budget được chia sẻ qua các layer;
-- Load/resilience: traffic burst không làm attempts tăng không giới hạn.
+- Unit: exponential backoff and jitter stay within policy bounds;
+- Unit: non-retriable statuses are never retried;
+- Component: expired deadlines cancel requests;
+- Contract: `429`/`Retry-After` is respected;
+- Integration: retry budgets are shared across layers;
+- Load/resilience: traffic bursts do not cause unbounded attempt growth.
 
 ### 27.3. Oracle
 
-- Attempts không vượt budget;
-- Retry không bắt đầu sau deadline;
-- Request times được phân tán;
-- Circuit breaker và load shedding giữ guardrails;
-- Logical completion không bị nhầm với attempt success.
+- Attempts stay within budget;
+- No retry starts after the deadline;
+- Request times are dispersed;
+- Circuit breakers and load shedding maintain guardrails;
+- Logical completion is not confused with attempt success.
 
-## 28. Case study B — Duplicate payment do UNKNOWN
+## 28. Case Study B — Duplicate Payment Caused by UNKNOWN
 
-### 28.1. Incident condition
+### 28.1. Incident Condition
 
-Provider đã charge nhưng response timeout. Client tạo idempotency key mới khi người dùng thử lại; hệ thống ghi hai charge cho cùng một logical purchase.
+The provider charged the customer, but the response timed out. The client generated a new idempotency key when the user retried; the system recorded two charges for the same logical purchase.
 
-### 28.2. Regression tests
+### 28.2. Regression Tests
 
-- Provider commit rồi drop response;
-- Hai request cùng key chạy đồng thời;
-- Retry cùng key nhưng payload khác;
-- Callback đến trước status query;
-- Status query tạm thời UNKNOWN;
-- Reconciliation sau thời gian chờ.
+- Provider commits then drops response;
+- Two concurrent requests with the same key;
+- Retry with the same key but different payload;
+- Callback arrives before status query;
+- Status query temporarily returns `UNKNOWN`;
+- Reconciliation after the waiting period.
 
 ### 28.3. Oracle
 
-Một logical purchase chỉ có một charge; UNKNOWN giữ nguyên cho tới khi final state được xác minh; retry không tạo operation mới.
+One logical purchase has only one charge; `UNKNOWN` persists until the final state is verified; retries never create a new operation.
 
-## 29. Case study C — Queue consumer ack trước khi commit
+## 29. Case Study C — Queue Consumer Acks Before Commit
 
-### 29.1. Incident condition
+### 29.1. Incident Condition
 
-Consumer ack message trước khi transaction commit. Process crash khiến message bị mất khỏi queue nhưng business side effect chưa được lưu.
+The consumer acked the message before the transaction committed. A process crash caused the message to disappear from the queue without saving the business side effect.
 
-### 29.2. Regression tests
+### 29.2. Regression Tests
 
-- Crash trước commit;
-- Crash sau commit trước ack;
+- Crash before commit;
+- Crash after commit before ack;
 - Redelivery;
-- Duplicate event;
+- Duplicate events;
 - DLQ redrive.
 
 ### 29.3. Oracle
 
-Message chỉ được ack sau khi side effect bền vững; redelivery không tạo duplicate effect; poison message có route và owner.
+Messages are acked only after durable side effects; redelivery creates no duplicate effects; poison messages have a route and owner.
 
-## 30. Case study D — Failover tạo hai writer
+## 30. Case Study D — Failover Creates Two Writers
 
-### 30.1. Incident condition
+### 30.1. Incident Condition
 
-Network partition khiến primary cũ vẫn nhận write trong khi secondary được promote. Hai node cùng chấp nhận commit.
+A network partition left the old primary accepting writes while the secondary was promoted. Both nodes accepted commits concurrently.
 
-### 30.2. Regression tests
+### 30.2. Regression Tests
 
-- Leader cũ tiếp tục write sau lease expiry;
-- Fencing token cũ bị từ chối;
-- Client reconnect trong failover;
-- Failback khi primary cũ trở lại;
-- Replication lag vượt gate.
+- Old leader continues writing after lease expiry;
+- Stale fencing token is rejected;
+- Client reconnects during failover;
+- Failback when the old primary returns;
+- Replication lag exceeds gate.
 
 ### 30.3. Oracle
 
-Chỉ một writer hợp lệ có thể commit; acknowledged writes được bảo vệ theo durability contract; failback không ghi đè dữ liệu mới.
+Only one valid writer can commit; acknowledged writes are protected per the durability contract; failback never overwrites newer data.
 
-## 31. Case study E — Alert healthy khi telemetry stale
+## 31. Case Study E — Alert Reports Healthy While Telemetry Is Stale
 
-### 31.1. Incident condition
+### 31.1. Incident Condition
 
-Metric pipeline ngừng cập nhật nhưng dashboard giữ giá trị cuối cùng. Alert evaluation coi không có error mới là healthy.
+The metric pipeline stopped updating, yet the dashboard retained the last value. Alert evaluation treated the absence of new errors as healthy.
 
-### 31.2. Regression tests
+### 31.2. Regression Tests
 
-- Ngừng ingest metric;
-- Gửi timestamp cũ;
-- Mất một partition/cohort;
+- Stop ingesting metrics;
+- Send old timestamps;
+- Drop one partition/cohort;
 - Clock skew;
-- Recovery sau khi pipeline trở lại.
+- Recovery after the pipeline returns.
 
 ### 31.3. Oracle
 
-Telemetry vượt freshness threshold được đánh dấu stale/UNKNOWN; dashboard không hiển thị healthy; alert route tới observability owner.
+Telemetry past the freshness threshold is marked stale/`UNKNOWN`; the dashboard does not report healthy; alerts route to the observability owner.
 
-## 32. Case study F — Credential rotation làm gián đoạn dependency
+## 32. Case Study F — Credential Rotation Disrupts a Dependency
 
-### 32.1. Incident condition
+### 32.1. Incident Condition
 
-Credential cũ bị revoke trước khi mọi workload nhận credential mới. Một nhóm instance liên tục bị 401 và retry làm tăng load.
+The old credential was revoked before all workloads received the new credential. A subset of instances repeatedly hit 401 and retried, driving up load.
 
-### 32.2. Regression tests
+### 32.2. Regression Tests
 
 - Rotation overlap;
-- Credential mới chưa propagate;
-- Credential cũ đã revoke;
+- New credential not yet propagated;
+- Old credential already revoked;
 - Cache refresh;
-- Restart một phần fleet;
+- Partial fleet restart;
 - Rollback/expiry behavior.
 
 ### 32.3. Oracle
 
-Không workload nào tiếp tục dùng credential đã revoke sau grace period; lỗi auth không bị retry vô hạn; rotation có thể xác minh và audit.
+No workload continues using a revoked credential after the grace period; auth errors are not retried infinitely; rotation is verifiable and auditable.
 
-## 33. Test ownership và test debt
+## 33. Test Ownership and Test Debt
 
-Test hồi quy cũng là một tài sản cần quản lý.
+Regression tests are an asset that requires ongoing management.
 
-### 33.1. Mỗi test cần owner
+### 33.1. Every Test Needs an Owner
 
-Ghi team/cá nhân chịu trách nhiệm sửa fixture, cập nhật contract, điều tra flaky failure và review khi service đổi.
+Record the team/individual responsible for maintaining fixtures, updating contracts, investigating flaky failures, and reviewing when the service changes.
 
-### 33.2. Review khi có thay đổi
+### 33.2. Review on Changes
 
-- Architecture/dependency change;
-- API/schema/SDK version;
-- Retry/timeout/quota config;
-- Data model/migration;
-- Security/access policy;
-- SLO/alert/recovery gate;
-- Test framework/simulator.
+- Architecture/dependency changes;
+- API/schema/SDK versions;
+- Retry/timeout/quota configurations;
+- Data models/migrations;
+- Security/access policies;
+- SLO/alert/recovery gates;
+- Test frameworks/simulators.
 
-### 33.3. Test debt
+### 33.3. Test Debt
 
-Theo dõi test disabled/quarantined, flaky, quá chậm, fixture cũ, contract drift và tests không còn bảo vệ invariant. Mỗi quarantine cần owner, lý do, expiry/review date và risk acceptance.
+Track disabled/quarantined tests, flaky tests, overly slow tests, stale fixtures, contract drift, and tests that no longer protect invariants. Every quarantine requires an owner, rationale, expiry/review date, and risk acceptance.
 
-## 34. Đo hiệu quả regression testing
+## 34. Measuring Regression Testing Effectiveness
 
-Không chỉ đếm số test.
+Do not merely count tests.
 
-### 34.1. Chỉ số hữu ích
+### 34.1. Useful Metrics
 
-- Incident-causing conditions được ánh xạ thành test;
-- Critical invariants có test ở layer phù hợp;
+- Incident-causing conditions mapped to tests;
+- Critical invariants covered at the right layer;
 - Regression escape rate;
 - Defect detection stage;
-- Flaky rate và rerun rate;
+- Flaky rate and rerun rate;
 - Mean time to diagnose test failures;
 - Test suite duration;
 - Quarantined/disabled test age;
 - Test maintenance lead time;
-- Post-incident actions hoàn tất và retested.
+- Post-incident actions completed and retested.
 
-### 34.2. Mutation testing
+### 34.2. Mutation Testing
 
-Có thể cố ý thay đổi logic nhỏ (ví dụ bỏ idempotency check hoặc bỏ giới hạn retry) trong môi trường kiểm thử để xem test có phát hiện không. Mutation testing giúp đánh giá test có nhạy với lỗi mục tiêu hay không.
+Deliberately introduce small logic faults (such as removing an idempotency check or retry cap) in a test environment to verify whether the tests catch them. Mutation testing assesses whether tests are sensitive to the target defects.
 
-### 34.3. Coverage không phải bằng chứng đầy đủ
+### 34.3. Coverage Alone Is Insufficient Evidence
 
-Line/branch coverage cao không chứng minh failure condition đã được tái tạo. Ưu tiên condition coverage, invariant coverage và khả năng phát hiện mutation liên quan.
+High line/branch coverage does not prove the failure condition was reproduced. Prioritize condition coverage, invariant coverage, and sensitivity to relevant mutations.
 
-## 35. An toàn dữ liệu và quyền trong regression suite
+## 35. Data Safety and Permissions in the Regression Suite
 
-- Không dùng production secrets trong CI;
-- Không commit raw incident logs có PII/payment data;
-- Sanitize fixtures và test artifacts;
-- Dùng test accounts/tenants riêng;
-- Giới hạn quyền của test service accounts;
-- Không gọi provider thật có thể tạo charge/booking;
-- Mock/simulator phải kiểm tra contract và được cập nhật;
-- Lưu artifacts theo retention policy;
-- Không để test tạo traffic hoặc alert tới khách hàng/on-call thật.
+- Do not use production secrets in CI;
+- Do not commit raw incident logs containing PII/payment data;
+- Sanitize fixtures and test artifacts;
+- Use dedicated test accounts/tenants;
+- Restrict permissions on test service accounts;
+- Do not call real providers that could create charges/bookings;
+- Keep mocks/simulators contract-checked and up to date;
+- Store artifacts per retention policy;
+- Never allow tests to send traffic or pages to real customers or production on-call.
 
-Nếu cần production verification, dùng synthetic transactions đã được thiết kế, phê duyệt, giới hạn side effect và có cơ chế cleanup/reconciliation.
+If production verification is necessary, use designed, approved synthetic transactions with bounded side effects and cleanup/reconciliation mechanisms.
 
-## 36. Diễn tập chuyển postmortem thành regression test
+## 36. Exercise: Turning a Postmortem into Regression Tests
 
-### 36.1. Mục tiêu
+### 36.1. Objectives
 
-Người học có thể:
+Learners can:
 
-1. Đọc incident timeline và tìm failure conditions;
-2. Tách trigger, amplifier, latent condition và detection gap;
-3. Viết invariant;
-4. Chọn test oracle và layer;
-5. Tạo fixture tái lập;
-6. Chứng minh test fail trước fix/pass sau fix;
-7. Đưa test vào CI gate;
-8. Chỉ định owner và review trigger.
+1. Read an incident timeline and identify failure conditions;
+2. Separate trigger, amplifier, latent condition, and detection gap;
+3. Write invariants;
+4. Select test oracles and layers;
+5. Create reproducible fixtures;
+6. Prove the test fails before the fix and passes after the fix;
+7. Place the test in a CI gate;
+8. Assign an owner and review trigger.
 
-### 36.2. Kịch bản tabletop 45 phút
+### 36.2. 45-Minute Tabletop Scenario
 
-| Mốc | Inject | Kỳ vọng |
+| Time | Inject | Expectation |
 | --- | --- | --- |
-| 00:00 | Provider timeout sau khi đã xử lý request | Nhận diện UNKNOWN/idempotency risk |
-| 00:05 | Client và adapter cùng retry | Xác định retry amplification |
-| 00:10 | Callback duplicate và đến trễ | Viết event/idempotency invariant |
-| 00:15 | Một test hiện tại chỉ kiểm tra HTTP 200 | Chỉ ra coverage gap |
-| 00:20 | CI test flaky do sleep | Đề xuất fake clock/synchronization |
-| 00:25 | Regression test pass cả trước và sau fix | Kiểm tra oracle và failure reproduction |
-| 00:30 | Fault injection đề xuất chạy production | Đặt containment/approval/abort criteria |
-| 00:35 | Test critical bị quarantine lâu ngày | Chỉ định owner/expiry/risk acceptance |
-| 00:40 | Release sắp triển khai | Chọn gate và evidence cần có |
+| 00:00 | Provider times out after processing the request | Identify `UNKNOWN`/idempotency risk |
+| 00:05 | Client and adapter both retry | Identify retry amplification |
+| 00:10 | Duplicate and delayed callbacks | Write event/idempotency invariants |
+| 00:15 | Existing test checks only HTTP 200 | Point out the coverage gap |
+| 00:20 | CI test is flaky due to sleep | Propose fake clock/synchronization |
+| 00:25 | Regression test passes both before and after fix | Inspect oracle and failure reproduction |
+| 00:30 | Fault injection proposed for production | Establish containment/approval/abort criteria |
+| 00:35 | Critical test quarantined for a long time | Assign owner/expiry/risk acceptance |
+| 00:40 | Upcoming release | Select gates and required evidence |
 
-### 36.3. Tiêu chí PASS
+### 36.3. PASS Criteria
 
-- Test bắt nguồn từ incident evidence;
-- Invariant có thể kiểm tra;
-- Oracle quan sát được outcome;
-- Layer phù hợp failure chain;
-- Fixture deterministic;
-- Test fail trước fix và pass sau fix;
-- CI placement và blocking policy rõ;
-- Owner, evidence và review trigger đầy đủ.
+- Tests trace directly to incident evidence;
+- Invariants are testable;
+- Oracles observe real outcomes;
+- Layers match the failure chain;
+- Fixtures are deterministic;
+- Tests fail before the fix and pass after the fix;
+- CI placement and blocking policy are clear;
+- Owner, evidence, and review triggers are complete.
 
-## 37. Checklist nghiệm thu regression test cho điều kiện gây sự cố
+## 37. Acceptance Checklist for Incident-Condition Regression Tests
 
-- [ ] Có incident/postmortem reference và failure condition cụ thể.
-- [ ] Trigger, failure mode, amplifiers, latent conditions và detection gaps được phân biệt.
-- [ ] Test bảo vệ một invariant hoặc hành vi quan sát được.
-- [ ] Oracle mô tả expected outcome và điều kiện fail rõ ràng.
-- [ ] Test tái tạo được điều kiện trước khi fix.
-- [ ] Test fail trước fix và pass sau fix vì đúng lý do.
-- [ ] Layer test phù hợp failure chain và chi phí bảo trì.
-- [ ] Có negative, boundary và concurrency cases khi liên quan.
-- [ ] Timeout/retry/deadline/budget/jitter/Retry-After được kiểm tra.
-- [ ] Idempotency, UNKNOWN và partial side effect được kiểm tra.
-- [ ] Callback duplicate/order, queue ack/redelivery/DLQ được kiểm tra.
-- [ ] Failover, fencing, split brain và failback được kiểm tra khi liên quan.
-- [ ] Capacity, quota, load shedding và recovery ramp có guardrails.
-- [ ] Data integrity, migration, replay và reconciliation được kiểm tra.
-- [ ] Security/access revocation/tenant isolation được bảo vệ.
-- [ ] Monitoring freshness, missing data và alert routing được kiểm tra.
-- [ ] Fixture, clock, randomness và scheduling có thể tái lập.
-- [ ] Fault injection có scope, approval, kill switch và stop conditions.
-- [ ] Test không dùng secrets/PII/production side effects trái phép.
-- [ ] Flaky test có owner, evidence và deadline xử lý.
-- [ ] CI stage, blocking policy và override audit rõ ràng.
-- [ ] Có owner, review trigger và last verified evidence.
-- [ ] Metrics đo khả năng phát hiện regression, không chỉ số lượng test/line coverage.
-- [ ] Postmortem action có test/guardrail tương ứng và được retest.
+- [ ] Incident/postmortem reference and specific failure condition are present.
+- [ ] Trigger, failure mode, amplifiers, latent conditions, and detection gaps are distinguished.
+- [ ] The test protects an invariant or observable behavior.
+- [ ] The oracle clearly specifies expected outcomes and fail conditions.
+- [ ] The test reproduces the pre-fix condition.
+- [ ] The test fails before the fix and passes after the fix for the right reasons.
+- [ ] The test layer fits the failure chain and maintenance cost.
+- [ ] Negative, boundary, and concurrency cases are included where relevant.
+- [ ] Timeouts, retries, deadlines, budgets, jitter, and `Retry-After` are tested.
+- [ ] Idempotency, `UNKNOWN`, and partial side effects are tested.
+- [ ] Callback duplicates/ordering and queue ack/redelivery/DLQ are tested.
+- [ ] Failover, fencing, split brain, and failback are tested where relevant.
+- [ ] Capacity, quotas, load shedding, and recovery ramps have guardrails.
+- [ ] Data integrity, migrations, replay, and reconciliation are tested.
+- [ ] Security, access revocation, and tenant isolation are protected.
+- [ ] Monitoring freshness, missing data, and alert routing are tested.
+- [ ] Fixtures, clocks, randomness, and scheduling are reproducible.
+- [ ] Fault injection has scope, approval, kill switch, and stop conditions.
+- [ ] Tests do not use unauthorized secrets, PII, or production side effects.
+- [ ] Flaky tests have owners, evidence, and remediation deadlines.
+- [ ] CI stages, blocking policies, and override audits are explicit.
+- [ ] Owners, review triggers, and last-verified evidence exist.
+- [ ] Metrics measure regression-detection capability, not just test count or line coverage.
+- [ ] Postmortem actions have corresponding tests/guardrails and are retested.
 
-**Ghi nhớ:** Bổ sung regression test nghĩa là biến điều kiện đã làm hệ thống thất bại thành một invariant có thể kiểm tra. Bắt đầu từ incident evidence, mô tả failure chain, viết oracle, chọn đúng layer và tái tạo được lỗi trước bản sửa. Bao phủ cả timeout, retry, UNKNOWN, concurrency, queue, failover, data, security và observability khi chúng liên quan. Làm test deterministic, có owner, đặt vào CI phù hợp và duy trì theo thay đổi của service. Một test chỉ có giá trị phòng ngừa khi nó thực sự phát hiện được hành vi sai mà incident đã phơi bày.
+**Takeaway:** Adding regression tests means turning the exact condition that broke the system into a testable invariant. Start from incident evidence, map the failure chain, write the oracle, pick the right layer, and reproduce the fault before the fix. Cover timeouts, retries, `UNKNOWN`, concurrency, queues, failover, data, security, and observability where applicable. Make tests deterministic, assign owners, place them in the right CI stage, and maintain them as the service evolves. A test only provides preventive value when it genuinely catches the defective behavior exposed by the incident.

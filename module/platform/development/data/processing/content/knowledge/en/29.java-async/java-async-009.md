@@ -1,95 +1,95 @@
-# Vai trò luồng ảo Java 21 trong công việc chờ I/O
+# The Role of Java 21 Virtual Threads in I/O-Waiting Work
 
-## 1. Vì sao xử lý dữ liệu cần nhiều công việc chờ I/O?
+## 1. Why Does Data Processing Involve So Much I/O Waiting?
 
-Trong **DATA_PROCESSING**, pipeline không chỉ chạy các phép lọc, `map`, `join` và `groupingBy` trong bộ nhớ. Nó còn phải **chờ** cơ sở dữ liệu trả bản ghi, API enrichment phản hồi, object storage đọc một khối dữ liệu, broker xác nhận ghi, hoặc một dịch vụ kiểm tra thông tin bên ngoài. Thời gian chờ này thường lớn hơn nhiều so với thời gian CPU thực sự biến đổi mỗi record.
+In **DATA_PROCESSING**, pipelines do not only run filtering, `map`, `join`, and `groupingBy` in memory. They must also **wait** for databases to return rows, enrichment APIs to respond, object storage to read data blocks, brokers to acknowledge writes, or external verification services. This wait time is often orders of magnitude longer than the CPU time needed to transform each record.
 
-Giả sử một job nhận 1.000 đơn hàng và cần gọi một API để bổ sung mã vùng. Mỗi request dành khoảng 30 ms cho mạng và remote service, còn phần ghép kết quả Java chỉ mất một phần nhỏ của khoảng thời gian đó:
+Suppose a job receives 1,000 orders and calls an API to enrich region codes. Each request takes roughly 30 ms across network and remote service, while Java's result merging takes only a tiny fraction of that time:
 
-- Gọi **tuần tự** sẽ làm những request sau phải chờ request trước kết thúc.
-- Tạo quá nhiều **platform threads** để chặn chờ có thể tăng chi phí stack, scheduler và tài nguyên hệ điều hành.
-- Dùng **Java 21 virtual threads** cho phép diễn đạt mỗi công việc chờ I/O bằng mã **blocking theo phong cách tuần tự**, nhưng JVM có thể tạm dừng virtual thread và nhường carrier platform thread cho công việc khác khi nó gặp điểm chờ được hỗ trợ.
-- Tuy nhiên, nếu API phía sau chỉ chịu được 20 request đồng thời, tăng lên 2.000 virtual threads **không làm API chịu tải tốt hơn**; cần giới hạn concurrency và điều tiết tốc độ.
+- **Sequential calls** force later requests to wait until earlier ones finish.
+- Spawning excessive **platform threads** to block waiting increases stack, scheduler, and OS resource overhead.
+- **Java 21 virtual threads** let you express each I/O-waiting task using **sequential-style blocking code**, while the JVM can suspend the virtual thread and yield its carrier platform thread to other work whenever it hits a supported blocking point.
+- However, if the backend API handles only 20 concurrent requests, spawning 2,000 virtual threads **does not increase API capacity**; you still need concurrency limits and rate throttling.
 
-**Ý chính:** virtual thread (luồng ảo) giúp **mở rộng số lượng tác vụ đồng thời đang chờ** mà không yêu cầu cùng số lượng platform threads. Nó **không làm mỗi RPC nhanh hơn, không tạo thêm CPU, không tự cung cấp backpressure, transaction, retry an toàn hoặc kết quả exactly-once**.
+**Core idea:** virtual threads help **scale the number of concurrent waiting tasks** without requiring the same number of platform threads. They **do not make individual RPCs faster, do not add CPU cores, and do not automatically provide backpressure, transactions, safe retries, or exactly-once results**.
 
-### 1.1. Mục tiêu bài học
+### 1.1. Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích virtual thread, platform thread, carrier thread và trạng thái chờ I/O của Java 21.
-2. Sử dụng `Executors.newVirtualThreadPerTaskExecutor()` và `Thread.startVirtualThread(...)`.
-3. Chọn virtual thread cho workload **I/O-bound**, phân biệt với CPU-bound và event-loop/non-blocking.
-4. Giải thích khi nào một virtual thread được **unmount**, khi nào bị **pinning** trong Java 21 và tác hại của blocking bên trong `synchronized`.
-5. Thiết kế **giới hạn I/O concurrency, timeout, cancellation, admission/backpressure** bên ngoài số lượng virtual threads.
-6. Viết Java 21 xử lý enrichment song song, thu `Future`, xác minh lỗi và gộp kết quả bằng Java Collections/Stream API.
-7. Liên hệ với batch, micro-batch, streaming, distributed processing, checkpoint, retry và idempotency.
-8. Thiết kế kiểm thử lỗi, kiểm soát số liệu và quan sát production để virtual threads tăng throughput **mà không làm sai pipeline**.
+1. Explain virtual threads, platform threads, carrier threads, and I/O waiting in Java 21.
+2. Use `Executors.newVirtualThreadPerTaskExecutor()` and `Thread.startVirtualThread(...)`.
+3. Choose virtual threads for **I/O-bound** workloads, distinguishing them from CPU-bound and event-loop/non-blocking models.
+4. Explain when a virtual thread **unmounts**, when **pinning** occurs in Java 21, and why blocking inside `synchronized` is harmful.
+5. Design **I/O concurrency bounds, timeouts, cancellation, and admission/backpressure** outside virtual thread counts.
+6. Write Java 21 code for parallel enrichment, collecting `Future` results, verifying errors, and aggregating with Java Collections / Stream API.
+7. Connect virtual threads to batch, micro-batch, streaming, distributed processing, checkpoints, retries, and idempotency.
+8. Design fault testing, metric tracking, and production observability so virtual threads raise throughput **without breaking pipeline correctness**.
 
-**Phạm vi phiên bản:** các API ổn định được trình bày theo **JDK 21**. Một số hành vi thực thi liên quan đến pinning có thể thay đổi ở các phiên bản JDK sau; phần dưới luôn nói rõ đó là tính chất cần xét **trong Java 21**, không coi nó là lời khẳng định cho mọi JDK.
+**Version scope:** stable APIs presented here target **JDK 21**. Certain execution behaviors around pinning may change in later JDK releases; the sections below always state clearly that those are properties to evaluate **in Java 21**, not claims for all future JDKs.
 
-## 2. Blocking I/O, CPU work và concurrency khác nhau thế nào?
+## 2. How Do Blocking I/O, CPU Work, and Concurrency Differ?
 
-Một thread chạy code Java có thể:
+A thread running Java code may be:
 
-- **Đang tính toán trên CPU:** parse dữ liệu, tính hash, normalize chuỗi, join trong bộ nhớ, aggregate.
-- **Đang chờ I/O:** chờ HTTP response, đọc socket, một lời gọi driver kết nối database hoặc một thao tác storage.
-- **Đang chờ đồng bộ:** chờ lock, semaphore, queue hay điều kiện tiến độ.
-- **Đang ngủ hoặc chờ timer:** `Thread.sleep(...)`, delay/retry policy.
+- **Computing on CPU:** parsing data, computing hashes, normalizing strings, joining in memory, aggregating.
+- **Waiting on I/O:** awaiting an HTTP response, reading a socket, executing a database driver call, or performing storage operations.
+- **Waiting on synchronization:** waiting on a lock, semaphore, queue, or progress condition.
+- **Sleeping or awaiting a timer:** `Thread.sleep(...)`, delay/retry backoff.
 
-Khác biệt quan trọng: một tác vụ “đang tồn tại” không đồng nghĩa “đang sử dụng CPU”.
+Key distinction: a task "existing" does not mean it is "using CPU."
 
-### 2.1. Ví dụ quy trình enrich đơn hàng
+### 2.1. Example Order Enrichment Workflow
 
 ~~~mermaid
 flowchart LR
-    A["Input đã validate / chọn revision"] --> B["Chuẩn bị request"]
+    A["Validated input / chosen revision"] --> B["Prepare request"]
     B --> C["Blocking remote I/O"]
-    C --> D["Nhận response và kiểm tra schema"]
-    D --> E["Join/enrich vào Order"]
+    C --> D["Receive response and validate schema"]
+    D --> E["Join/enrich onto Order"]
     E --> F["Stream filter/group/sum"]
     F --> G["Quality gate + publication"]
 ~~~
 
-`C` có thể chiếm phần lớn thời gian tường (wall-clock time) nhưng không tiêu thụ CPU tương ứng. Virtual threads có thể giúp giữ nhiều tác vụ kiểu này đang chờ mà không chiếm một platform thread cho mỗi tác vụ **khi thao tác chờ được JDK hỗ trợ unmount**.
+Step `C` may dominate wall-clock time while consuming negligible CPU. Virtual threads allow keeping many such waiting tasks alive without holding a platform thread per task **when the blocking point supports JDK unmounting**.
 
-Ở `D/E/F`, CPU vẫn cần thực thi. Nếu 100 virtual threads đồng thời thực hiện phép biến đổi nặng CPU, chúng vẫn phải chia sẻ số core thật; virtual thread không biến 8 core thành 100 core.
+In `D/E/F`, CPU execution is still required. If 100 virtual threads run heavy CPU transformations concurrently, they still share the physical cores; virtual threads do not turn 8 cores into 100 cores.
 
-### 2.2. Concurrency không phải parallelism
+### 2.2. Concurrency Is Not Parallelism
 
-| Khái niệm | Nghĩa trong pipeline |
+| Concept | Meaning in a Pipeline |
 | --- | --- |
-| **Concurrency** | Nhiều tác vụ cùng có tiến độ theo thời gian, xen kẽ các lúc chờ |
-| **Parallelism** | Nhiều phép tính thực sự chạy cùng lúc trên các core |
-| **Throughput** | Số yêu cầu/bản ghi hoàn tất trên một đơn vị thời gian |
-| **Latency** | Thời gian một yêu cầu từ lúc bắt đầu đến hoàn tất |
-| **Outstanding requests** | Số yêu cầu đã được nhận nhưng chưa hoàn tất |
-| **Backpressure** | Cơ chế làm producer chậm hoặc ngừng nhận thêm việc khi downstream quá tải |
+| **Concurrency** | Multiple tasks making progress over time, interleaved across wait periods |
+| **Parallelism** | Multiple computations literally executing simultaneously on separate cores |
+| **Throughput** | Requests or records completed per unit of time |
+| **Latency** | Time for a single request from start to completion |
+| **Outstanding requests** | Requests accepted and not yet completed |
+| **Backpressure** | Mechanism slowing or pausing upstream intake when downstream is overloaded |
 
-Virtual threads chủ yếu làm cho việc xử lý **nhiều tác vụ blocking-style đồng thời** có chi phí thread thấp hơn. Hiệu quả thực phụ thuộc I/O implementation, remote capacity, queueing và số core.
+Virtual threads primarily lower the thread overhead of running **many concurrent blocking-style tasks**. Real gains depend on I/O implementations, remote capacity, queueing, and core count.
 
-### 2.3. Ước lượng concurrency từ throughput và thời gian chờ
+### 2.3. Estimating Concurrency from Throughput and Wait Time
 
-Một quan hệ sizing gần đúng trong trạng thái ổn định là:
+An approximate steady-state sizing relationship is:
 
 \[
 \text{concurrent in-flight}\approx
 \text{throughput}\times\text{average latency}.
 \]
 
-Ví dụ hệ cần 200 yêu cầu/giây, mỗi yêu cầu chờ trung bình 0,25 giây, thì mức concurrency I/O khoảng 50 yêu cầu là một điểm khởi đầu để đo. Đây **không phải** cam kết đạt SLA: latency đuôi dài, rate limit, kết nối, CPU và backpressure có thể làm mức an toàn thực tế khác hẳn.
+For instance, if a system needs 200 requests/second and each waits 0.25 seconds on average, roughly 50 concurrent I/O requests is a reasonable baseline to measure. This is **not** an SLA guarantee: tail latency, rate limits, connections, CPU, and backpressure can shift safe operating limits substantially.
 
-Một remote service chỉ cho phép 12 connections hoặc 100 QPS vẫn là giới hạn dù JVM có hàng nghìn virtual threads.
+A remote service allowing only 12 connections or 100 QPS remains bounded even if the JVM hosts thousands of virtual threads.
 
-## 3. Virtual thread Java 21 hoạt động theo mô hình nào?
+## 3. How Do Java 21 Virtual Threads Work?
 
-### 3.1. Platform thread và virtual thread
+### 3.1. Platform Threads vs. Virtual Threads
 
-**Platform thread** là `java.lang.Thread` gắn với một cơ chế thread do hệ điều hành cung cấp; chi phí và giới hạn thực tế chịu ảnh hưởng stack và scheduler của OS/JVM.
+A **platform thread** is a `java.lang.Thread` tied to an OS-provided thread; its practical cost and limits are governed by OS/JVM stacks and schedulers.
 
-**Virtual thread** cũng là `java.lang.Thread` theo API Java, nhưng được JVM/JDK quản lý để số lượng tác vụ lớn hơn số lượng platform threads đang chạy. Virtual threads không có cùng một platform thread dành riêng trong toàn bộ lifetime.
+A **virtual thread** is also a `java.lang.Thread` at the Java API level, managed by the JVM/JDK so task counts can exceed active platform threads. Virtual threads do not stay bound to a single platform thread for their entire lifetime.
 
-Có thể hình dung:
+Conceptual view:
 
 ~~~text
 Virtual tasks (blocking-style):
@@ -102,25 +102,25 @@ Carrier platform threads:  [P0] [P1] ... [Pn]
                            JVM scheduler
 ~~~
 
-Khi một virtual thread bắt đầu chạy Java code, nó được **mount** lên một **carrier** (platform thread đang thực thi nó). Nếu gặp một thao tác chờ mà JDK tích hợp với virtual-thread scheduler, virtual thread có thể **unmount**, giữ trạng thái tiếp tục của nó và **nhường carrier** cho một virtual thread khác. Khi tác vụ sẵn sàng, nó có thể được mount lên **một carrier khác**; không giả định carrier cố định theo virtual thread.
+When a virtual thread runs Java code, it is **mounted** onto a **carrier** (the platform thread executing it). Upon hitting a blocking operation integrated with the JDK virtual-thread scheduler, the virtual thread can **unmount**, preserving its continuation state and **yielding the carrier** to another virtual thread. When ready to resume, it may be mounted onto **a different carrier**; never assume a virtual thread stays on the same carrier.
 
-**Không được suy ra:** mọi blocking call từ mọi thư viện đều tự unmount. Một lời gọi native/foreign hoặc một đoạn bị pinning có thể giữ carrier trong lúc chờ; cần kiểm tra thư viện và runtime thực tế.
+**Do not infer:** that every blocking call in every library unmounts automatically. Native/foreign calls or pinned sections can hold the carrier while waiting; verify actual libraries and runtimes.
 
-### 3.2. Virtual thread vẫn có identity và stack trace
+### 3.2. Virtual Threads Still Have Identity and Stack Traces
 
-Một virtual thread vẫn có:
+A virtual thread still supports:
 
-- `Thread.currentThread()` và `isVirtual()` để kiểm tra.
-- Stack trace/exception như một lời gọi Java thông thường.
-- Cơ chế interruption, `join` và API thread phù hợp.
-- `ThreadLocal`, dù dùng quá nhiều giá trị ThreadLocal trên số lượng virtual threads lớn có thể làm tăng memory.
-- Tên và metadata phục vụ truy vết.
+- `Thread.currentThread()` and `isVirtual()` checks.
+- Stack traces and exceptions like normal Java execution.
+- Interruption, `join`, and standard thread APIs.
+- `ThreadLocal`, though storing large values across many virtual threads can raise memory consumption.
+- Naming and metadata for diagnostics.
 
-Virtual threads là **daemon threads** trong Java 21; không dựa vào việc JVM còn chạy chỉ vì một virtual thread chưa xong. Phải sử dụng `join`, `Future.get` hoặc đóng executor bằng lifecycle đúng. Không cố biến virtual thread thành non-daemon như platform thread.
+Virtual threads are always **daemon threads** in Java 21; never rely on a still-running virtual thread to keep the JVM alive. Use `join`, `Future.get`, or structured executor shutdown lifecycles. Never try to make a virtual thread non-daemon like a platform thread.
 
-### 3.3. “Một virtual thread cho một tác vụ” không phải “pool virtual thread”
+### 3.3. "One Virtual Thread per Task" Is Not a "Virtual Thread Pool"
 
-Virtual threads được thiết kế đủ nhẹ để **tạo theo logical task**, ví dụ một request hoặc một thao tác enrichment. Mẫu thường dùng:
+Virtual threads are lightweight enough to **create per logical task**, such as one request or enrichment call. Idiomatic pattern:
 
 ~~~java
 try (ExecutorService executor =
@@ -133,13 +133,13 @@ try (ExecutorService executor =
 }
 ~~~
 
-`newVirtualThreadPerTaskExecutor()` tạo virtual thread mới cho từng task được submit; **không phải pool cố định 8 hoặc 32 virtual threads**. Nếu cần giới hạn concurrency với external API hoặc database, sử dụng **Semaphore/admission policy/connection pool** thay vì tạo một pool nhỏ virtual threads rồi giả đó là backpressure đầy đủ.
+`newVirtualThreadPerTaskExecutor()` spawns a fresh virtual thread for every submitted task; it is **not a fixed pool of 8 or 32 virtual threads**. To bound concurrency against an external API or database, use a **Semaphore / admission policy / connection pool** instead of pooling a tiny set of virtual threads and mistaking that for full backpressure.
 
-Trong snippet trên, `blockingLookup` là một phương thức giả định được ứng dụng cung cấp. Ví dụ Java 21 **chạy độc lập** với toàn bộ phương thức và dữ liệu sẽ có ở mục 9.
+In the snippet above, `blockingLookup` is an assumed application method. A **standalone runnable** Java 21 example with full methods and data appears in Section 9.
 
-## 4. Hai API tạo virtual thread phổ biến trong Java 21
+## 4. Two Common APIs for Creating Virtual Threads in Java 21
 
-### 4.1. Tạo một virtual thread trực tiếp
+### 4.1. Starting a Virtual Thread Directly
 
 ~~~java
 Thread task = Thread.startVirtualThread(() -> {
@@ -148,10 +148,10 @@ Thread task = Thread.startVirtualThread(() -> {
                     + Thread.currentThread().isVirtual());
 });
 
-task.join(); // Chờ cho task hoàn tất.
+task.join(); // Wait for task completion.
 ~~~
 
-`Thread.startVirtualThread(Runnable)` tạo và khởi chạy một virtual thread. Mã trên có thể chạy trong một `main` khai báo `throws InterruptedException`. Nếu cần tên:
+`Thread.startVirtualThread(Runnable)` creates and starts a virtual thread. This code can run inside a `main` declaring `throws InterruptedException`. When naming is helpful:
 
 ~~~java
 Thread task = Thread.ofVirtual()
@@ -161,9 +161,9 @@ Thread task = Thread.ofVirtual()
 task.join();
 ~~~
 
-`doBlockingWork()` ở ví dụ này là phương thức giả định; không phải chương trình đầy đủ. Lưu ý `join()` chờ lifecycle nhưng **không tự truyền lại exception đã ném từ Runnable** theo cách `Future.get()` báo `ExecutionException`. Nếu muốn xử lý kết quả/lỗi của nhiều tasks, executor với `Future` hoặc một cơ chế có failure propagation là lựa chọn dễ kiểm chứng hơn.
+`doBlockingWork()` is a placeholder here, not a complete program. Note that `join()` waits for lifecycle completion yet **does not propagate exceptions thrown by the `Runnable`** the way `Future.get()` wraps them in `ExecutionException`. When managing results and errors across multiple tasks, using an executor with `Future` or explicit failure propagation is much easier to verify.
 
-### 4.2. Dùng `ExecutorService` và `Future`
+### 4.2. Using `ExecutorService` and `Future`
 
 ~~~java
 try (ExecutorService executor =
@@ -184,27 +184,27 @@ try (ExecutorService executor =
 }
 ~~~
 
-Trong JDK 21, `ExecutorService` hỗ trợ `close()` và có thể dùng `try-with-resources`; `close()` chờ các tasks hoàn tất theo contract. Không phải là cơ chế timeout toàn cục vô điều kiện: nếu task bị kẹt mãi trong driver không hợp tác với interruption, đóng executor cũng có thể chờ lâu.
+In JDK 21, `ExecutorService` supports `close()` and works with `try-with-resources`; `close()` waits for tasks to complete per contract. It is not an unconditional global timeout: if a task hangs forever inside a driver unresponsive to interrupts, closing the executor can also stall.
 
 `Future.get()`:
 
-- Chờ kết quả khi chưa hoàn tất.
-- Ném `ExecutionException` khi Callable lỗi; cần xem nguyên nhân qua `getCause()`.
-- Ném `InterruptedException` nếu **thread đang chờ** bị interrupt.
-- Có overload `get(timeout, unit)` để giới hạn thời gian chờ kết quả.
+- Waits if the result is not yet ready.
+- Throws `ExecutionException` if the `Callable` failed; inspect `getCause()`.
+- Throws `InterruptedException` if the **waiting thread** is interrupted.
+- Offers `get(timeout, unit)` to bound result waiting time.
 
-**Không gọi `future.get()` ngay sau từng `submit()` trong cùng vòng lặp** nếu mục tiêu là cho nhiều I/O tasks chờ đồng thời; làm vậy có thể vô tình tuần tự hóa việc gửi requests. Hãy submit một số lượng có giới hạn trước, sau đó thu kết quả hoặc dùng completion service.
+**Never call `future.get()` right after each `submit()` inside the same loop** when you intend for multiple I/O tasks to wait concurrently; doing so unintentionally serializes requests. Submit a bounded batch first, then collect results or use a completion service.
 
-### 4.3. Virtual thread không cần được tái sử dụng
+### 4.3. Virtual Threads Should Not Be Pooled for Reuse
 
-Một virtual thread kết thúc khi task xong. Việc “pooling virtual threads” như pool một số ít platform threads có thể làm mất lợi ích mô hình **task-per-thread**. Giới hạn tài nguyên hệ thống được thực hiện ở **mức remote request, connection, memory/queue và thời gian**, không bằng cách cố ép nhiều logical tasks chạy lặp trên đúng một số ít virtual thread workers.
+A virtual thread exits when its task completes. "Pooling virtual threads" like a small pool of platform threads undermines the **thread-per-task** model. Bound system resources at **remote request, connection, memory/queue, and time levels** rather than forcing logical tasks onto a tiny reused set of virtual workers.
 
-## 5. Những thao tác chờ nào là trường hợp sử dụng tốt?
+## 5. Which Waiting Operations Are Good Fits?
 
-### 5.1. Mã blocking-style dễ đọc
+### 5.1. Readable Blocking-Style Code
 
 ~~~java
-// Mã minh họa: dùng HttpClient đồng bộ với request đã có.
+// Illustrative snippet: synchronous HttpClient with an existing request.
 HttpResponse<String> response =
         client.send(request, HttpResponse.BodyHandlers.ofString());
 
@@ -216,86 +216,86 @@ if (response.statusCode() != 200) {
 String body = response.body();
 ~~~
 
-Khi dùng virtual threads, người lập trình có thể giữ cấu trúc `try/catch`, biến cục bộ và điều kiện xử lý tuần tự. Đối với các hoạt động networking được JDK hỗ trợ, virtual thread thường có thể nhường carrier khi chờ. Tuy nhiên, **thư viện bên dưới, TLS, native code hoặc locking** có thể ảnh hưởng hành vi thực; không suy từ tên phương thức rằng mọi thời gian chờ đều unmount.
+With virtual threads, developers keep straightforward `try/catch`, local variables, and sequential control flow. For JDK-supported networking operations, virtual threads generally yield their carrier while waiting. Still, **underlying libraries, TLS, native code, or locking** can affect real behavior; never assume every wait unmounts solely from method names.
 
-### 5.2. I/O vẫn có giới hạn thật
+### 5.2. Physical I/O Still Has Real Limits
 
-| Tài nguyên | Virtual thread giúp gì? | Điều vẫn phải quản lý |
+| Resource | What Do Virtual Threads Help With? | What Still Must Be Managed? |
 | --- | --- | --- |
-| HTTP API | Nhiều lời gọi blocking-style đồng thời | Rate limit, connection pool, timeouts, retries |
-| Database query | Giảm chi phí platform thread khi chờ | Connection pool, transaction, isolation, query capacity |
-| Object storage | Nhiều lần tải/chờ đồng thời | Băng thông, request quotas, memory buffers |
-| Socket read/write | Chờ dữ liệu theo mô hình thread-per-task | Open sockets, file descriptors, connection health |
-| Broker ACK | Đơn giản hóa code đợi kết quả | Producer semantics, idempotency, partition ordering |
-| `Thread.sleep` | Virtual thread chờ mà không cần giữ carrier trong trường hợp hỗ trợ | Không làm clock nhanh hơn; chỉ dùng mô phỏng latency |
-| CPU-heavy parsing | Không tạo thêm CPU | Core count, CPU pool và thuật toán |
+| HTTP API | Many concurrent blocking-style calls | Rate limits, connection pools, timeouts, retries |
+| Database query | Reduces platform thread cost while waiting | Connection pool, transactions, isolation, query capacity |
+| Object storage | Many concurrent downloads/waits | Bandwidth, request quotas, memory buffers |
+| Socket read/write | Thread-per-task style data waiting | Open sockets, file descriptors, connection health |
+| Broker ACK | Simplifies synchronous ACK-waiting code | Producer semantics, idempotency, partition ordering |
+| `Thread.sleep` | Virtual thread waits without pinning carrier where supported | Does not speed up clocks; only simulates latency |
+| CPU-heavy parsing | Adds zero CPU capacity | Core count, CPU pool, and algorithms |
 
-Trong Java 21, một số blocking operations do thư viện hoặc driver thực hiện có thể không nhường carrier hiệu quả. Đo hệ thống thật với phiên bản driver/JDK đang dùng, không mặc nhiên hứa mọi JDBC implementation đều scale tốt chỉ vì task chạy trong virtual thread.
+In Java 21, some blocking operations inside libraries or drivers may not yield carriers cleanly. Benchmark the real system with your exact driver/JDK version instead of assuming all JDBC implementations scale identically on virtual threads.
 
-### 5.3. Các tình huống không phải lời giải của virtual threads
+### 5.3. Situations Where Virtual Threads Are Not the Answer
 
-- Một vòng lặp tính hash/JSON rất nặng CPU: virtual thread không tăng số core.
-- Một database chỉ cho tối đa 12 connections: 10.000 virtual threads sẽ chủ yếu **xếp hàng chờ connection**.
-- Một API giới hạn 100 QPS: phải có rate limiter, không gửi 10.000 requests cùng lúc.
-- Một stateful stream cần watermark, event-time window, checkpoint: virtual thread không tự là streaming engine.
-- Một kết quả chỉ được phép xuất bản một lần: virtual thread không tự có dedup, idempotency hay transaction.
-- Một nhiệm vụ cần truy cập state mutable chung: virtual thread không loại bỏ data races.
+- A heavy CPU hashing/JSON loop: virtual threads add no cores.
+- A database allowing at most 12 connections: 10,000 virtual threads will mostly **queue waiting for connections**.
+- An API limited to 100 QPS: you need a rate limiter, not 10,000 simultaneous requests.
+- A stateful stream needing watermarks, event-time windows, and checkpoints: virtual threads are not a streaming engine.
+- Output allowed to publish only once: virtual threads do not provide dedup, idempotency, or transactions.
+- Tasks mutating shared state: virtual threads do not eliminate data races.
 
-## 6. So với `CompletableFuture`, reactive và platform-thread pool
+## 6. Comparing with `CompletableFuture`, Reactive, and Platform-Thread Pools
 
-| Cách tiếp cận | Điểm mạnh | Đổi lại |
+| Approach | Strength | Trade-off |
 | --- | --- | --- |
-| **Virtual thread + blocking API** | Control flow tuần tự, stack trace rõ, dễ `try/catch`, nhiều waits đồng thời | Cần kiểm soát tài nguyên, pinning, interruption |
-| **Platform thread pool + blocking API** | Hệ sinh thái lâu đời, phù hợp số task vừa phải/CPU jobs | Nhiều I/O waits chiếm platform threads và stack/OS resources |
-| **`CompletableFuture`/async callback** | Ghép các tác vụ bất đồng bộ, tránh block thread khi dùng non-blocking API | Chuỗi callback/completion/error/cancellation có thể khó đọc |
-| **Reactive/non-blocking event loop** | Hiệu quả khi toàn bộ stack non-blocking, có quy tắc backpressure | Cần tuân thủ non-blocking xuyên suốt, khác mô hình lập trình |
-| **Java Stream/parallelStream** | Dễ diễn đạt biến đổi/tổng hợp một tập hữu hạn | Không phải I/O orchestration, không tạo virtual threads hoặc checkpoint |
+| **Virtual threads + blocking API** | Sequential control flow, clear stack traces, easy `try/catch`, high wait concurrency | Requires resource bounds, pinning checks, interruption care |
+| **Platform thread pool + blocking API** | Mature ecosystem, fits moderate concurrency/CPU jobs | Heavy I/O waiting ties up platform threads and OS/stack memory |
+| **`CompletableFuture` / async callbacks** | Composes async dependencies, avoids blocking threads with non-blocking APIs | Long callback/error/cancellation chains can hurt readability |
+| **Reactive / non-blocking event loop** | Efficient end-to-end non-blocking stack with built-in backpressure contracts | Requires non-blocking discipline throughout; different programming model |
+| **Java Stream / `parallelStream`** | Clean transformations/aggregations over finite sets | Not I/O orchestration; does not spawn virtual threads or checkpoints |
 
-Không có quy tắc “virtual threads luôn tốt hơn async”. Nếu ứng dụng đã có luồng reactive hiệu quả và kiểm soát backpressure đúng, không cần viết lại chỉ để dùng virtual threads. Virtual threads là một **lựa chọn thực thi** giúp dùng API blocking-style với số lượng tác vụ chờ lớn, trong khi business semantics và quy tắc tải vẫn cần thiết kế riêng.
+There is no rule saying "virtual threads are always better than async." If an application already runs an effective reactive pipeline with proper backpressure, there is no reason to rewrite it just for virtual threads. Virtual threads are an **execution option** enabling blocking-style APIs at high wait concurrency, while business semantics and load bounds must still be designed explicitly.
 
-### 6.1. Không dùng `parallelStream()` để làm HTTP enrichment hàng loạt một cách mù quáng
+### 6.1. Do Not Blindly Use `parallelStream()` for Bulk HTTP Enrichment
 
 ~~~java
-// Không nên mặc định dùng parallelStream cho hàng nghìn
-// blocking RPC mà không có quota/timeouts.
+// Avoid defaulting to parallelStream for thousands of
+// blocking RPCs without quotas/timeouts.
 List<Enriched> rows = orders.parallelStream()
         .map(this::blockingRemoteLookup)
         .toList();
 ~~~
 
-`parallelStream()` dùng cơ chế song song của stream (thường liên quan common ForkJoinPool), không tự tạo một virtual thread cho mỗi record. Việc block trong tasks có thể làm ảnh hưởng tài nguyên pool và các hoạt động khác. Cần giới hạn outbound concurrency, timeout, error handling, kết quả theo key và downstream capacity.
+`parallelStream()` uses stream parallelism (typically backed by the common `ForkJoinPool`), not one virtual thread per record. Blocking inside those tasks can starve common pool resources for unrelated work. Bound outbound concurrency, timeouts, error handling, keyed correlation, and downstream capacity instead.
 
-Một mô hình dễ hiểu hơn là **I/O trong các virtual tasks được điều tiết**, sau đó dùng **Stream API để xử lý CPU/grouping trên kết quả đã có**.
+A clearer pattern is **throttled I/O in virtual tasks**, followed by **the Stream API for CPU processing/grouping on the gathered results**.
 
-### 6.2. Structured concurrency ở Java 21 là preview
+### 6.2. Structured Concurrency in Java 21 Is a Preview Feature
 
-Java 21 có Structured Concurrency ở dạng **preview API** (ví dụ `StructuredTaskScope`), **không phải API ổn định mặc định** của Java 21. Bài học dùng `ExecutorService`/`Future` với API ổn định để có thể biên dịch/chạy trên JDK 21 thông thường mà không cần cờ preview.
+Java 21 ships Structured Concurrency as a **preview API** (e.g., `StructuredTaskScope`), **not a finalized default API** of Java 21. This lesson uses stable `ExecutorService`/`Future` APIs so examples compile and run on standard JDK 21 without preview flags.
 
-Tư tưởng hữu ích của structured concurrency là **gắn lifetime các tác vụ con vào một phạm vi**, giúp failure/cancellation propagation và quan sát dễ hơn. Khi chọn API thực tế, luôn kiểm tra phiên bản JDK, trạng thái preview và yêu cầu bật preview của build/runtime.
+The core idea of structured concurrency—**binding child task lifetimes to a lexical scope**—makes failure/cancellation propagation and observability cleaner. When selecting APIs in projects, always verify JDK version, preview status, and build/runtime flag policies.
 
-## 7. Pinning: vấn đề quan trọng cần biết trên JDK 21
+## 7. Pinning: A Critical Issue to Understand on JDK 21
 
-### 7.1. Pinning là gì?
+### 7.1. What Is Pinning?
 
-Trong Java 21, có những tình huống một virtual thread bị **pin** lên carrier thread nên khi nó đi vào một thao tác blocking, carrier **không được giải phóng** như trường hợp unmount bình thường. Tình huống hay gặp trong Java 21 là virtual thread thực hiện blocking operation **bên trong vùng `synchronized`** hoặc một đoạn native/foreign code.
+In Java 21, certain conditions **pin** a virtual thread to its carrier thread so that when it blocks, the carrier **cannot be released** via normal unmounting. The most common cause in Java 21 is a virtual thread executing a blocking operation **inside a `synchronized` block** or native/foreign frames.
 
 ~~~java
 private final Object monitor = new Object();
 
 void riskyBlockingCall() throws InterruptedException {
     synchronized (monitor) {
-        // Java 21: chờ trong vùng synchronized có thể
-        // pin carrier trong thời gian blocking.
+        // Java 21: waiting inside synchronized can
+        // pin the carrier for the blocking duration.
         Thread.sleep(500);
     }
 }
 ~~~
 
-Mã trên không phải “sai vì synchronized” trong mọi hoàn cảnh; vấn đề là **blocking lâu khi đang giữ monitor** dưới những điều kiện pinning của Java 21. Một lock nhỏ chỉ bảo vệ cập nhật dữ liệu rất nhanh khác với việc giữ lock suốt một RPC dài.
+This code is not "wrong because of `synchronized`" in every situation; the problem is **long blocking while holding a monitor** under Java 21 pinning conditions. Briefly holding a lock to update in-memory fields differs vastly from holding a lock across an entire remote RPC.
 
-### 7.2. Tách vùng critical section khỏi I/O
+### 7.2. Separating Critical Sections from I/O
 
-Nếu có thể, chụp trạng thái cần thiết bên trong monitor rồi thực hiện I/O **bên ngoài**:
+Whenever possible, snapshot required state inside the monitor and perform I/O **outside**:
 
 ~~~java
 RequestSnapshot snapshot;
@@ -304,7 +304,7 @@ synchronized (monitor) {
     snapshot = readImmutableRequestSnapshot();
 }
 
-// Không giữ monitor trong lúc chờ remote service.
+// Never hold the monitor while waiting on a remote service.
 RemoteResult result = blockingRemoteLookup(snapshot);
 
 synchronized (monitor) {
@@ -312,41 +312,41 @@ synchronized (monitor) {
 }
 ~~~
 
-Hai phép đọc/ghi trong synchronized ở đây **không tạo transaction bao trùm RPC**. Nếu state có thể đổi giữa chúng, `applyIfStillCurrent` phải kiểm tra version/epoch/idempotency phù hợp; không đơn giản bỏ lock rồi hy vọng kết quả không bị stale.
+These two `synchronized` blocks **do not create a transaction spanning the RPC**. If state can change in between, `applyIfStillCurrent` must enforce version/epoch/idempotency checks rather than dropping the lock and hoping state is not stale.
 
-### 7.3. `ReentrantLock` và native blocking
+### 7.3. `ReentrantLock` and Native Blocking
 
-Trên JDK 21, các cơ chế `java.util.concurrent.locks` thường phù hợp hơn monitor trong những đoạn có chờ dài nếu cần tránh pinning do `synchronized`, nhưng **không nên giữ bất kỳ lock nào trong một RPC nếu có thể thiết kế lại**. Lock dài gây contention và nguy cơ deadlock dù carrier có thể được unmount.
+On JDK 21, `java.util.concurrent.locks` mechanisms are typically preferable over monitors around unavoidable longer waits to prevent `synchronized` pinning, yet **you should avoid holding any lock across an RPC whenever redesign is possible**. Long-held locks still cause contention and deadlock risks even if carriers unmount.
 
-Native methods, foreign calls hoặc mã thư viện bên dưới cũng có thể tạo pinning/blocking carrier; không giả mọi driver/SDK đều tương thích giống nhau.
+Native methods, foreign calls, or underlying library internals can also pin or block carriers; never assume all drivers and SDKs behave identically.
 
-### 7.4. Quan sát pinning đúng cách
+### 7.4. Observing Pinning Properly
 
-Trên Java 21, có thể dùng:
+On Java 21, use:
 
-- **Java Flight Recorder (JFR)**, đặc biệt event `jdk.VirtualThreadPinned`.
-- **`-Djdk.tracePinnedThreads=full`** để hỗ trợ chẩn đoán các trường hợp pinning phù hợp (chế độ này có thể tạo nhiều log).
-- Quan sát thread/CPU, latency, waiting tasks và pool saturation bên cạnh số pinned events.
+- **Java Flight Recorder (JFR)**, specifically the `jdk.VirtualThreadPinned` event.
+- **`-Djdk.tracePinnedThreads=full`** to diagnose eligible pinning sites (can produce verbose logs).
+- Monitoring thread/CPU usage, latency, waiting tasks, and pool saturation alongside pinned event counts.
 
-Một log pinning riêng lẻ không tự kết luận có vấn đề nghiêm trọng. Cần nhìn **thời gian pinning, tần suất, carrier saturation và ảnh hưởng throughput/latency**. Một số runtime/JDK sau Java 21 có thay đổi triển khai quanh monitor; đối chiếu với đúng phiên bản đang vận hành.
+A single isolated pinning log does not automatically prove a severe bottleneck. Examine **pinning duration, frequency, carrier saturation, and impact on throughput/latency**. JDK versions after Java 21 may change monitor implementation details; always verify against your exact target runtime.
 
 
-## 8. Giới hạn đồng thời, timeout, cancellation và backpressure
+## 8. Concurrency Limits, Timeouts, Cancellation, and Backpressure
 
-### 8.1. Có thể tạo hàng nghìn virtual threads nhưng remote service vẫn hữu hạn
+### 8.1. You Can Spawn Thousands of Virtual Threads, Yet Remote Services Remain Bounded
 
-`Executors.newVirtualThreadPerTaskExecutor()` không tự giới hạn số task được submit. Nếu đọc một triệu records rồi tạo một triệu `Future` đang chờ remote I/O, JVM vẫn phải giữ task objects, stacks, payloads, timeouts và queue metadata; dù virtual threads nhẹ, memory và downstream capacity vẫn có giới hạn.
+`Executors.newVirtualThreadPerTaskExecutor()` does not limit how many tasks get submitted. Reading one million records and spawning one million waiting `Future` tasks still allocates task objects, stacks, payloads, timeouts, and queue metadata; even though virtual threads are lightweight, memory and downstream capacity remain finite.
 
-Phân biệt bốn loại giới hạn:
+Distinguish four separate bounds:
 
-| Điều cần giới hạn | Công cụ thường dùng | Không nên nhầm với |
+| What to Bound | Common Tool | Do Not Confuse With |
 | --- | --- | --- |
-| Số RPC đang chạy tới một API | `Semaphore` hoặc connection pool | Số virtual threads đã tạo |
-| Số tasks được chấp nhận nhưng chưa hoàn tất | Bounded admission, batch/window in-flight | Chỉ giới hạn RPC bên trong tasks |
-| Requests mỗi giây | Rate limiter/token bucket, quota | Semaphore active concurrency |
-| Tổng thời gian chờ | Connect/read/request timeout, global deadline | Timeout của một `Future.get` |
+| Active RPCs hitting an API | `Semaphore` or connection pool | Total virtual threads created |
+| Accepted but incomplete tasks | Bounded admission, in-flight batch/window | Limiting only RPCs inside tasks |
+| Requests per second | Rate limiter / token bucket, quota | Semaphore active concurrency |
+| Total wait duration | Connect/read/request timeouts, global deadline | Timeout on a single `Future.get` |
 
-### 8.2. Semaphore giới hạn active I/O
+### 8.2. Semaphore Bounding Active I/O
 
 ~~~java
 Semaphore remoteCapacity = new Semaphore(16);
@@ -361,11 +361,11 @@ void callRemoteSafely() throws InterruptedException {
 }
 ~~~
 
-`performBlockingIo()` là phương thức ứng dụng giả định. Semaphore giúp không có quá 16 tasks **đang giữ permit** cho remote operation; nó **không ngăn** producer submit một triệu tasks rồi tất cả chờ `acquire()`. Để có backpressure đầy đủ, phải giới hạn **trước khi submit** hoặc dùng một cửa sổ số Futures hữu hạn.
+`performBlockingIo()` is an assumed application method. The semaphore prevents more than 16 tasks from **simultaneously holding permits** for the remote operation; it **does not stop** a producer from submitting one million tasks that all pile up at `acquire()`. For true backpressure, bound **before submission** or maintain a bounded window of active Futures.
 
-Nếu cần timeout khi lấy permit, dùng `tryAcquire(timeout,TimeUnit)` và xử lý trường hợp hết thời gian; không được tự tiếp tục gọi I/O khi không có permit.
+If acquiring a permit needs a timeout, use `tryAcquire(timeout, TimeUnit)` and handle expiration; never proceed with I/O without holding a permit.
 
-### 8.3. Bounded admission ở phía producer
+### 8.3. Bounded Admission on the Producer Side
 
 ~~~java
 Semaphore admitted = new Semaphore(64);
@@ -375,7 +375,7 @@ try (ExecutorService executor =
              Executors.newVirtualThreadPerTaskExecutor()) {
 
     for (Order order : orders) {
-        admitted.acquire(); // Producer bị backpressure.
+        admitted.acquire(); // Applies backpressure to the producer.
         try {
             submitted.add(executor.submit(() -> {
                 try {
@@ -391,32 +391,32 @@ try (ExecutorService executor =
     }
 
     for (Future<?> f : submitted) {
-        f.get(); // Không che lỗi từ tác vụ.
+        f.get(); // Never mask task failures.
     }
 }
 ~~~
 
-Đây là đoạn minh họa giả định đã định nghĩa `Order`, `orders` và `processOrder`. Nó chặn **số tasks chưa hoàn tất** ở ngưỡng 64 nhờ permit được lấy **trước submit**. Tuy nhiên danh sách `submitted` vẫn giữ mọi Future của cả job. Với hàng triệu tasks, cần **thu và loại bỏ Futures đã hoàn tất**, dùng `ExecutorCompletionService`/bounded batches hoặc phối hợp một completion queue có giới hạn; không giữ toàn bộ history Futures mãi trong RAM.
+This snippet assumes `Order`, `orders`, and `processOrder` are defined. It caps **incomplete tasks** at 64 by acquiring permits **before submission**. However, the `submitted` list still retains every Future for the whole job. For millions of tasks, **drain and discard completed Futures** via `ExecutorCompletionService`, bounded batches, or a bounded completion queue rather than retaining all Futures in RAM.
 
-### 8.4. `Future.get(timeout)` không tự dừng I/O
+### 8.4. `Future.get(timeout)` Does Not Automatically Stop I/O
 
 ~~~java
 try {
     Result value = future.get(2, TimeUnit.SECONDS);
     consume(value);
 } catch (TimeoutException timeout) {
-    future.cancel(true); // Yêu cầu interrupt task.
+    future.cancel(true); // Requests task interruption.
     throw timeout;
 }
 ~~~
 
-`get(timeout)` giới hạn **thời gian thread gọi get chờ**, không nhất thiết cắt kết nối đã mở. `cancel(true)` chỉ yêu cầu interruption, phụ thuộc thao tác đang chạy có hợp tác hay không. Phải cấu hình timeout của HTTP/JDBC/SDK ở chính tầng I/O và có `finally` để trả permits, đóng resources.
+`get(timeout)` limits **how long the calling thread waits**, without necessarily closing open sockets. `cancel(true)` merely requests interruption, which works only if the running operation cooperates. Configure HTTP/JDBC/SDK timeouts at the I/O layer itself and release permits/resources in `finally`.
 
-Nếu gọi `get(2s)` trên 100 Futures liên tiếp, deadline của toàn job **không phải 2 giây**. Chốt một `deadline` bằng `System.nanoTime()` và tính phần thời gian còn lại mỗi lần chờ, như ví dụ `main` dưới đây.
+Calling `get(2s)` sequentially across 100 Futures does **not** give a 2-second whole-job deadline. Establish a single `deadline` via `System.nanoTime()` and compute remaining time on each wait, as shown in `main` below.
 
-### 8.5. Interruption phải làm task dừng hợp tác
+### 8.5. Interruption Must Make Tasks Stop Cooperatively
 
-Nếu một phương thức không thể khai báo `throws InterruptedException`:
+If a method cannot declare `throws InterruptedException`:
 
 ~~~java
 try {
@@ -427,28 +427,28 @@ try {
 }
 ~~~
 
-Nếu phương thức cho phép `throws InterruptedException`, cứ để exception lan ra sau `finally` cleanup. **Không nuốt interruption** rồi tiếp tục retry vô hạn; coordinator sẽ không hủy được task.
+If the method permits `throws InterruptedException`, let it propagate after `finally` cleanup. **Never swallow interruption** and keep retrying forever; otherwise the coordinator cannot cancel the task.
 
-### 8.6. Retry không thể tách khỏi deadline và idempotency
+### 8.6. Retries Cannot Be Separated from Deadlines and Idempotency
 
-- Chỉ retry lỗi được phép, chẳng hạn một số lỗi tạm thời; không retry vô điều kiện mọi response.
-- Đặt retry budget: số attempts, time budget, backoff và jitter.
-- Tuân thủ rate limit/`Retry-After` ở remote API.
-- Không giữ active-I/O permit trong backoff nếu chính sách chỉ giới hạn RPC đang chạy.
-- Dùng stable idempotency key khi RPC hoặc sink có side effect.
-- Phân biệt retry **cùng logical operation** với tạo một nghiệp vụ mới.
-- Dừng nếu đã vượt deadline hoặc caller cancel.
-- Theo dõi queue wait/timeout/429 và giảm concurrency khi cần.
+- Retry only eligible errors, such as specific transient failures; never retry every response unconditionally.
+- Enforce retry budgets: max attempts, time budget, backoff, and jitter.
+- Respect remote API rate limits and `Retry-After` headers.
+- Do not hold active-I/O permits during backoff sleeps if the policy bounds active RPCs.
+- Use stable idempotency keys whenever RPCs or sinks have side effects.
+- Distinguish retrying **the same logical operation** from creating a brand-new business action.
+- Stop once the deadline expires or the caller cancels.
+- Monitor queue wait, timeouts, and HTTP 429s, lowering concurrency when needed.
 
-Virtual thread giúp **viết code chờ gọn**, chứ không quyết định nghiệp vụ retry thay pipeline.
+Virtual threads make **waiting code concise**, not retry business semantics automatic.
 
-## 9. Java 21 chạy độc lập: enrichment I/O và aggregate bằng Stream API
+## 9. Standalone Java 21: I/O Enrichment and Stream API Aggregation
 
-Chương trình dưới đây dùng **JDK 21**, không cần mạng hay thư viện ngoài. `Thread.sleep(40)` **giả lập thời gian chờ I/O**, không phải benchmark HTTP/JDBC. Mỗi đơn CONFIRMED được gửi vào một virtual thread; một `Semaphore(3)` chặn tối đa ba tác vụ trong vùng mô phỏng RPC. Sau khi thu `Future`, pipeline dùng Java Stream/Collectors tổng hợp theo tenant/vùng.
+The program below uses **JDK 21** with zero external libraries or network dependencies. `Thread.sleep(40)` **simulates I/O wait time**, not an HTTP/JDBC benchmark. Each `CONFIRMED` order runs on a virtual thread; a `Semaphore(3)` caps active simulated RPCs at three. After collecting `Future` results, the pipeline aggregates by tenant/zone using Java Streams and Collectors.
 
-### 9.1. Bộ dữ liệu mẫu và expected results
+### 9.1. Sample Dataset and Expected Results
 
-Tất cả amounts tính bằng **USD cents**, mỗi row là một current-state order đã normalize và được chốt tại một source cut. Trong 10 rows, có **9 CONFIRMED** và **1 CANCELED**.
+All amounts are in **USD cents**; each row is a normalized current-state order pinned to a source cut. Out of 10 rows, **9 are `CONFIRMED`** and **1 is `CANCELED`**.
 
 | ID | Tenant | Region | Amount cents | Status |
 | --- | --- | --- | ---: | --- |
@@ -463,7 +463,7 @@ Tất cả amounts tính bằng **USD cents**, mỗi row là một current-state
 | O09 | B | HCM | 500 | CONFIRMED |
 | O10 | A | HCM | 500 | CONFIRMED |
 
-Remote enrichment giả lập ánh xạ `HCM → SOUTH` và `HN → NORTH`. Kết quả expected:
+Simulated remote enrichment maps `HCM → SOUTH` and `HN → NORTH`. Expected results:
 
 | GroupKey (tenant,zone,currency) | Sum cents | Count |
 | --- | ---: | ---: |
@@ -471,11 +471,11 @@ Remote enrichment giả lập ánh xạ `HCM → SOUTH` và `HN → NORTH`. Kế
 | A,SOUTH,USD | 1500 | 3 |
 | B,NORTH,USD | 7000 | 2 |
 | B,SOUTH,USD | 2000 | 2 |
-| **Tổng** | **13500** | **9** |
+| **Total** | **13500** | **9** |
 
-Đơn O03 amount 0 vẫn tăng count. O06 CANCELED không được làm tăng doanh thu CONFIRMED.
+Order `O03` with amount `0` still increments count. `O06` (`CANCELED`) must not contribute to `CONFIRMED` revenue.
 
-### 9.2. Mã `VirtualThreadEnrichmentExample.java`
+### 9.2. Code for `VirtualThreadEnrichmentExample.java`
 
 ~~~java
 import java.util.*;
@@ -581,8 +581,8 @@ public final class VirtualThreadEnrichmentExample {
         }
     }
 
-    // Các task chạy trên virtual threads.
-    // Semaphore giới hạn tối đa 3 RPC active.
+    // Tasks run on virtual threads.
+    // Semaphore limits to at most 3 active RPCs.
     private static EnrichedOrder enrich(
             Order order,
             Semaphore capacity,
@@ -602,8 +602,8 @@ public final class VirtualThreadEnrichmentExample {
             int active = activeIo.incrementAndGet();
             maxActiveIo.accumulateAndGet(active, Math::max);
             try {
-                // Thay bằng remote client có timeout khi
-                // triển khai trên hệ thống thật.
+                // Replace with a remote client with timeouts
+                // when deploying in a real system.
                 Thread.sleep(40);
                 String zone = ZONES.get(order.region());
                 if (zone == null) {
@@ -649,8 +649,8 @@ public final class VirtualThreadEnrichmentExample {
         try (ExecutorService executor =
                      Executors.newVirtualThreadPerTaskExecutor()) {
 
-            // Submit trước, chờ sau: cho phép chờ I/O
-            // đồng thời, không tuần tự hóa submission.
+            // Submit first, await later: enables concurrent I/O
+            // waiting instead of serializing submissions.
             for (Order order : eligible) {
                 futures.add(executor.submit(() ->
                         enrich(order, capacity, activeIo,
@@ -755,18 +755,18 @@ public final class VirtualThreadEnrichmentExample {
 }
 ~~~
 
-### 9.3. Chạy bằng JDK 21
+### 9.3. Running on JDK 21
 
-Lưu mã thành `VirtualThreadEnrichmentExample.java`:
+Save the code as `VirtualThreadEnrichmentExample.java`:
 
 ~~~text
 javac VirtualThreadEnrichmentExample.java
 java VirtualThreadEnrichmentExample
 ~~~
 
-Mã sử dụng API **ổn định của Java 21**, không cần `--enable-preview` hoặc thư viện ngoài. Không dùng JDK 17 để compile vì phiên bản này chưa có `Executors.newVirtualThreadPerTaskExecutor()` và các API virtual thread chuẩn như trên.
+The code uses **stable Java 21 APIs**, requiring no `--enable-preview` or external libraries. Do not compile with JDK 17 because it lacks `Executors.newVirtualThreadPerTaskExecutor()` and these standard virtual thread APIs.
 
-### 9.4. Kết quả dự kiến
+### 9.4. Expected Output
 
 ~~~text
 RAW_ROWS=10
@@ -785,24 +785,24 @@ GroupKey[tenantId=B, zone=SOUTH, currency=USD]=Totals[sumCents=2000, count=2]
 CHECKS=PASS
 ~~~
 
-Task completion order và `maxActiveIo` có thể thay đổi; output cố tình không in chúng. Chương trình thu Futures theo thứ tự submission rồi **sort GroupKey tường minh** để kết quả dễ kiểm tra.
+Task completion order and `maxActiveIo` can vary across runs; the output intentionally omits printing them. The program gathers Futures in submission order and then **explicitly sorts `GroupKey`** for reproducible verification.
 
-### 9.5. Những gì chương trình thực sự chứng minh
+### 9.5. What the Program Actually Proves
 
-- Đã thực hiện đúng 9 task trên virtual threads, không mất hoặc thêm record sau lọc.
-- Semaphore giới hạn **vùng active I/O** ở tối đa 3 và trả mọi permit sau khi tác vụ xong.
-- `Future.get()` cho phép nhận kết quả hoặc lỗi, có một **deadline chung** và hủy tasks còn chạy khi bước chờ thất bại.
-- Aggregation diễn ra trên dữ liệu đã enrich bằng `groupingBy + reducing`, không cập nhật một `HashMap` chung từ nhiều virtual threads.
-- `Math.addExact` kiểm soát overflow trong phép tính sum/count trên `long`.
-- `CHECKS=PASS` là các assert của **fixture**, chưa phải Content QA học thuật STEP 6.
+- Exactly 9 tasks executed on virtual threads, with zero dropped or duplicated records after filtering.
+- The semaphore bounded the **active I/O region** at 3 and released every permit after completion.
+- `Future.get()` retrieved results or errors under a **shared deadline**, cancelling running tasks if waiting failed.
+- Aggregation operated on enriched results via `groupingBy + reducing`, avoiding concurrent updates to a shared `HashMap` from multiple virtual threads.
+- `Math.addExact` guarded against `long` overflow in sum/count math.
+- `CHECKS=PASS` reflects the **fixture assertions**, not STEP 6 academic Content QA.
 
-**Không được suy ra:** mọi network library đều unmount carrier, thực tế đạt một throughput cụ thể, đã có durable source snapshot, checkpoint, idempotent sink, transaction nhiều keys, watermark hoặc distributed ownership.
+**Do not infer:** that all networking libraries unmount carriers, that a specific throughput target was benchmarked, or that durable source snapshots, checkpoints, idempotent sinks, multi-key transactions, watermarks, or distributed ownership exist here.
 
-## 10. Áp dụng với HTTP client thật: blocking-style nhưng có hạn mức
+## 10. Applying with a Real HTTP Client: Blocking-Style Yet Bounded
 
-Mẫu `Thread.sleep` ở mục 9 chỉ mô phỏng thời gian chờ. Trong hệ thật, enrichment có thể sử dụng Java `HttpClient` và `HttpClient.send` theo kiểu **blocking** bên trong một virtual thread.
+The `Thread.sleep` stub in Section 9 only simulates waiting. In real systems, enrichment can use Java's `HttpClient` and **blocking** `HttpClient.send` inside a virtual thread.
 
-### 10.1. Connect timeout và request timeout
+### 10.1. Connect Timeout and Request Timeout
 
 ~~~java
 import java.io.IOException;
@@ -835,73 +835,73 @@ final class RemoteLookup {
 }
 ~~~
 
-Code trên là một **thành phần độc lập minh họa HTTP**, không nằm trong `VirtualThreadEnrichmentExample.java`. Caller có trách nhiệm chọn URI hợp lệ, kiểm tra response schema, retry policy và giới hạn concurrency. `HttpClient` có thể được chia sẻ theo thiết kế của API thay vì tạo một client mới cho từng order; việc tạo client cho mỗi record có thể tốn connection/TLS resources.
+This is a **standalone HTTP illustration component**, not part of `VirtualThreadEnrichmentExample.java`. The caller must validate URIs, verify response schemas, apply retry policies, and bound concurrency. `HttpClient` can be shared per API design rather than creating a new client per order; creating one per record wastes connection and TLS resources.
 
-Hai mốc thời gian khác nhau:
+Two distinct timeouts:
 
-- `connectTimeout` giới hạn thời gian thiết lập kết nối trong phạm vi hợp đồng client.
-- `HttpRequest.timeout` giới hạn thời gian xử lý request theo hợp đồng của `java.net.http`.
+- `connectTimeout` bounds connection establishment per the client contract.
+- `HttpRequest.timeout` bounds request processing per the `java.net.http` contract.
 
-Thêm **deadline end-to-end** nếu logical operation còn phải chờ permit, parse JSON, join và ghi sink. Khi network call lỗi, exception cần được gắn `orderId,sourceCut,attempt` trong **log có kiểm soát dữ liệu nhạy cảm**, không chỉ in một stack trace rồi tiếp tục publish dữ liệu thiếu.
+Add an **end-to-end deadline** if the logical operation also waits on permits, JSON parsing, joins, and sink writes. When network calls fail, attach `orderId, sourceCut, attempt` to **PII-safe logs**, rather than printing a stack trace and publishing incomplete data.
 
-### 10.2. HTTP thành công không đồng nghĩa dữ liệu có thể dùng
+### 10.2. HTTP 200 Does Not Guarantee Usable Data
 
-Một response HTTP 200 vẫn có thể:
+An HTTP 200 response can still:
 
-- Sai JSON schema, version hoặc field bắt buộc.
-- Trả vùng/currency không nằm trong reference map hợp lệ.
-- Mang revision cũ hơn record đã được xử lý.
-- Trả cùng entity ID nhưng thuộc tenant khác.
-- Có checksum hoặc business timestamp không phù hợp source cut.
+- Violate JSON schema, version, or required fields.
+- Return a region or currency missing from the valid reference map.
+- Carry an older revision than a record already processed.
+- Return the same entity ID belonging to a different tenant.
+- Have a checksum or business timestamp incompatible with the source cut.
 
-Do đó pipeline nên:
+Therefore the pipeline should:
 
-1. Kiểm tra status/network timeout.
-2. Parse và validate payload.
-3. Kiểm tra id/version, tenant, reference data và policy.
-4. Trả về **immutable enrichment value**.
-5. Gộp với input theo **stable OrderKey**, không theo thứ tự task completion.
-6. Đối soát đủ những records được yêu cầu enrichment.
-7. Chỉ publish sau khi đáp ứng chất lượng đã định.
+1. Check status and network timeouts.
+2. Parse and validate payload.
+3. Verify ID/version, tenant, reference data, and policy.
+4. Return an **immutable enrichment value**.
+5. Join with input by **stable `OrderKey`**, never by task completion order.
+6. Reconcile that all required records were enriched.
+7. Publish only after quality gates pass.
 
-Tăng concurrency bằng virtual threads **không làm những kiểm tra trên bớt cần thiết**.
+Scaling concurrency with virtual threads **never eliminates any of those checks**.
 
-### 10.3. Các mã lỗi và retry
+### 10.3. Status Codes and Retries
 
-| Trạng thái | Cách tiếp cận thường gặp |
+| Status | Typical Approach |
 | --- | --- |
-| 200 + dữ liệu hợp lệ | Chấp nhận, gắn reference version |
-| 200 + schema bất hợp lệ | Reject/quarantine hoặc fail job theo contract |
-| 400/401/403 | Thường là lỗi request/quyền, không retry mù quáng |
-| 404 | Có thể là missing dimension hợp lệ hoặc lỗi; phải định nghĩa |
-| 408/429/5xx | Có thể retry có giới hạn, tôn trọng `Retry-After` và deadline |
-| Connect timeout | Quan sát trạng thái remote/pool, retry theo budget |
-| Read/request timeout | Request có thể đã được remote xử lý; chú ý idempotency |
-| Caller interrupted | Dừng tác vụ hợp tác, cleanup, không lén tiếp tục |
-| Partial success 8/9 orders | Không tự gọi báo cáo đầy đủ nếu contract yêu cầu đủ 9 |
+| 200 + valid data | Accept, attach reference version |
+| 200 + invalid schema | Reject/quarantine or fail job per contract |
+| 400/401/403 | Typically request/auth errors; do not blindly retry |
+| 404 | Could be valid missing dimension or error; define explicitly |
+| 408/429/5xx | Bounded retry, respecting `Retry-After` and deadlines |
+| Connect timeout | Inspect remote/pool health, retry within budget |
+| Read/request timeout | Remote may have already processed request; enforce idempotency |
+| Caller interrupted | Stop cooperatively, clean up, never continue silently |
+| Partial success 8/9 orders | Never mark report complete if contract requires all 9 |
 
-Mọi retry làm tăng tải lên remote. Khi remote quá tải, retry tức thời của nhiều virtual threads có thể tạo **retry storm**. Backoff, jitter, circuit breaker và admission limits quan trọng hơn việc có thể tạo thêm 100.000 threads.
+Every retry adds load to the remote service. Under remote overload, immediate retries across many virtual threads trigger a **retry storm**. Backoff, jitter, circuit breakers, and admission bounds matter far more than spawning 100,000 threads.
 
-### 10.4. Head-of-line blocking khi lấy Futures theo thứ tự submit
+### 10.4. Head-of-Line Blocking When Collecting Futures in Submit Order
 
-Ví dụ mục 9 lấy `Future` theo thứ tự gửi. Một request đầu tiên chậm có thể làm thread gọi `get` đợi lâu dù request gửi sau đã xong. Việc này **không tuần tự hóa công việc I/O đã submit**, nhưng gây head-of-line blocking ở **bước thu kết quả**.
+Section 9 collects `Future` instances in submission order. A slow first request makes the thread calling `get` wait even after later requests have already finished. This **does not serialize submitted I/O**, yet causes head-of-line blocking at the **collection step**.
 
-Nếu muốn xử lý response theo thứ tự hoàn thành, dùng `ExecutorCompletionService` (hoặc một giải pháp async completion tương đương), rồi **gắn `OrderKey` và sequence** vào mỗi kết quả để join đúng record. Khi output yêu cầu thứ tự business deterministic, sắp kết quả theo khóa/thứ tự có thẩm quyền trước publication, không lấy completion order làm business order.
+To process responses as they arrive, use `ExecutorCompletionService` (or an equivalent async completion mechanism) and **attach `OrderKey` plus sequence** to every result so it joins the right record. When output requires deterministic business ordering, sort by authoritative key/sequence before publication—never use completion order as business order.
 
-## 11. JDBC, connection pool và các thao tác blocking khác
+## 11. JDBC, Connection Pools, and Other Blocking Operations
 
-### 11.1. Nhiều virtual threads không tạo thêm database connections
+### 11.1. More Virtual Threads Do Not Create More Database Connections
 
-Giả sử database pool chỉ có 16 kết nối. Khi 500 virtual threads cùng gọi `dataSource.getConnection()`:
+Suppose a database pool has 16 connections. When 500 virtual threads call `dataSource.getConnection()`:
 
-- Tối đa khoảng 16 truy vấn cùng sử dụng connection nếu pool cấp tối đa 16 (chưa xét reserved/khác pool).
-- Những task khác chờ connection hoặc timeout theo cấu hình pool.
-- CPU/database locks có thể thành nút nghẽn.
-- Một transaction giữ connection quá lâu làm queue wait tăng.
+- At most 16 queries actively hold connections if the pool caps at 16 (ignoring reserved/separate pools).
+- Remaining tasks wait for connections or hit pool timeouts.
+- CPU or database locks can become the bottleneck.
+- Transactions holding connections too long inflate queue wait times.
 
-Không tăng pool size lên 500 chỉ vì có 500 virtual threads. Sizing pool cần dựa trên năng lực database, query duration, transaction isolation và workload thật.
+Never raise `maximumPoolSize` to 500 merely because you have 500 virtual threads. Size pools based on database capacity, query duration, transaction isolation, and real workloads.
 
-### 11.2. Mẫu JDBC với ownership của connection
+### 11.2. JDBC Pattern with Clear Connection Ownership
 
 ~~~java
 Connection connection = dataSource.getConnection();
@@ -921,33 +921,33 @@ try (connection;
 }
 ~~~
 
-Đây là **đoạn code thuộc một method có kiểu trả về `String`** và các biến `dataSource,regionId` đã được cung cấp. Cần xử lý `SQLException` theo contract của method gọi. `try-with-resources` đảm bảo đóng `ResultSet`/`PreparedStatement`/`Connection` đúng cấu trúc (với pooled `Connection`, `close` thường trả kết nối về pool theo contract của DataSource).
+This snippet **belongs inside a method returning `String`** with `dataSource` and `regionId` already in scope. Handle `SQLException` per the caller's contract. `try-with-resources` cleanly closes `ResultSet`, `PreparedStatement`, and `Connection` (for pooled connections, `close` returns the physical connection to the pool per `DataSource` semantics).
 
-**Không** truyền một `Connection` mutable chung giữa nhiều virtual threads và để họ cùng sử dụng không đồng bộ; connection/transaction thường gắn với ownership của một logical operation. Việc dùng `ThreadLocal<Connection>` khi có hàng nghìn virtual threads cũng dễ làm quản lý lifecycle khó hơn; truyền resource qua method/try-with-resources thường rõ ràng.
+**Never** share one mutable `Connection` unsafely across multiple virtual threads; connection/transaction ownership belongs to a single logical operation. Storing `ThreadLocal<Connection>` across thousands of virtual threads also complicates lifecycle cleanup; explicit method passing with `try-with-resources` is much cleaner.
 
-### 11.3. Tương thích với virtual threads tùy driver
+### 11.3. Virtual Thread Compatibility Depends on the Driver
 
-Java 21 có các cơ chế chờ I/O được JDK hỗ trợ, nhưng JDBC driver có thể sử dụng synchronized/native paths hoặc blocking implementations khác nhau. Nên kiểm chứng:
+Java 21 provides JDK-supported I/O waiting mechanisms, yet JDBC drivers vary in their use of `synchronized`, native paths, or blocking internals. Always verify:
 
-- Driver và phiên bản cụ thể có blocking hiệu quả trên virtual threads không?
-- `JFR jdk.VirtualThreadPinned` có phát hiện pinning đáng kể?
-- Connection pool wait time có tăng?
-- Có deadlock/transaction giữ connection quá lâu?
-- Cancellation có được driver hỗ trợ thật không?
-- Query timeout và socket/network timeout có hoạt động?
-- Khi client timeout, remote query có thể vẫn đang chạy và giữ connection không?
+- Does the specific driver and version block efficiently on virtual threads?
+- Does `JFR jdk.VirtualThreadPinned` show substantial pinning?
+- Is connection pool wait time rising?
+- Are deadlocks or long-held transactions tying up connections?
+- Does the driver genuinely support query cancellation?
+- Do query timeouts and socket/network timeouts trigger properly?
+- When a client times out, can the remote query keep running and holding resources?
 
-Không dựa trên cảm giác “mã JDBC nhìn có vẻ giống HTTP” để khẳng định tất cả driver giải phóng carrier đúng cách.
+Never assume "JDBC code looks like HTTP" and claim every driver unmounts carriers cleanly.
 
-### 11.4. Không giữ lock hoặc transaction quá lâu
+### 11.4. Never Hold Locks or Transactions Too Long
 
-Nếu một tác vụ vừa giữ lock nội bộ, vừa chờ một truy vấn SQL 30 giây, những task khác có thể bị chặn và transaction/connection có thể vượt SLA. Thiết kế nên giữ vùng critical section nhỏ; các cập nhật trạng thái sau I/O cần **version guard/CAS/transaction** để từ chối dữ liệu stale.
+If a task holds an internal lock while waiting on a 30-second SQL query, other tasks stall and transactions/connections risk breaching SLAs. Keep critical sections tiny; guard post-I/O state updates with **version checks / CAS / transactions** to reject stale results.
 
-## 12. Batch processing: song song hóa thời gian chờ nhưng giữ tính đúng
+## 12. Batch Processing: Parallelizing Wait Time While Preserving Correctness
 
-Trong batch, các tác vụ enrichment thường độc lập theo record hoặc theo một khóa reference. Virtual threads có thể giúp gửi nhiều yêu cầu remote song song nhưng không làm thay đổi định nghĩa đầu ra.
+In batch jobs, enrichment lookups are often independent per record or per reference key. Virtual threads allow sending many remote requests concurrently without changing output definitions.
 
-### 12.1. Bước đúng về mặt dữ liệu
+### 12.1. Data-Safe Pipeline Steps
 
 ~~~text
 Source snapshot / manifest
@@ -961,61 +961,61 @@ Source snapshot / manifest
     -> stage + atomic/versioned publish
 ~~~
 
-**Không fan-out trước khi dedup** nếu bản ghi trùng sẽ tạo side effect hoặc làm API bị gọi vô ích, trừ khi contract nguồn/bước đó có lý do riêng. Khi có source partitions, phải biết record nào thuộc partition/cut nào trước khi merge results.
+**Never fan out before deduplicating** if duplicates trigger side effects or wasted API calls, unless the contract explicitly dictates otherwise. With source partitions, know which partition/cut each record belongs to before merging results.
 
-### 12.2. Nhận response theo khóa, không theo thứ tự hoàn thành
+### 12.2. Correlate Responses by Key, Never by Completion Order
 
-Nếu O02 gọi remote mất 300 ms còn O03 mất 20 ms, O03 có thể hoàn tất trước. Không ghép:
+If `O02` takes 300 ms remotely while `O03` takes 20 ms, `O03` finishes first. Never pair:
 
 ~~~text
 input[0] + firstCompletedResponse
 input[1] + secondCompletedResponse
 ~~~
 
-nếu “first completed” không được định nghĩa tương ứng với input index. Nên trả về `EnrichedOrder(order,remoteData)` hoặc `Map<OrderKey,RemoteValue>`; kiểm tra response ID/tenant trùng với request.
+when "first completed" has no tie to input index. Return `EnrichedOrder(order, remoteData)` or `Map<OrderKey, RemoteValue>`, and verify response ID/tenant match the request.
 
-Trong ví dụ mục 9, một `Future` được lưu theo thứ tự submit và chứa chính `Order`, nên ghép đúng nguồn. Trong production lớn, chọn completion queue có `OrderKey` để không bị head-of-line và không giữ toàn bộ Futures.
+In Section 9's example, each `Future` is stored in submission order and closes over its own `Order`, preserving exact pairing. At large scale, use a completion queue carrying `OrderKey` to eliminate head-of-line blocking without retaining all Futures in memory.
 
-### 12.3. Chỉ công bố khi đủ dữ liệu bắt buộc
+### 12.3. Publish Only When All Required Data Is Present
 
-Giả sử có 9 đơn cần enrichment, remote trả 8 thành công và 1 timeout. Nếu contract báo cáo yêu cầu tất cả đơn CONFIRMED đã enrich, không được publish một báo cáo `count=8` mà dán nhãn FINAL cho source cut có 9 đơn.
+Suppose 9 orders need enrichment, 8 succeed, and 1 times out. If the reporting contract requires all `CONFIRMED` orders enriched, never publish `count=8` labeled `FINAL` for a source cut holding 9 orders.
 
-Các policy có thể:
+Possible policies:
 
-- **Fail whole batch:** không commit bản mới, giữ bản đã công bố.
-- **Quarantine/dead letter:** chỉ dùng nếu business contract cho phép thiếu và có minh bạch counters.
-- **Default/fallback:** chỉ khi reference value dự phòng được định nghĩa, versioned và có kiểm soát chất lượng.
-- **Retry later/backfill:** giữ logical batch/run ID và source cut để kết quả không bị ghép lẫn.
+- **Fail whole batch:** skip committing a new version, retain previously published snapshot.
+- **Quarantine / dead letter:** only if business rules tolerate partial output with transparent counters.
+- **Default / fallback:** only when fallback reference data is explicitly defined, versioned, and quality-checked.
+- **Retry later / backfill:** preserve logical batch/run ID and source cut so versions never collide.
 
-Có thể lưu một ledger `expected=9, enriched=8, failed=1` và quality gate; đẳng thức đó chỉ giải thích lỗi, không tự biến báo cáo thiếu thành đúng.
+You may store a reconciliation ledger (`expected=9, enriched=8, failed=1`) and quality gate; that accounting explains the gap rather than turning an incomplete report into a valid one.
 
-### 12.4. CPU stage nên tách khỏi blocking stage khi cần
+### 12.4. Separate CPU Stages from Blocking Stages When Needed
 
-Sau khi HTTP/JDBC trả response, bước parse JSON lớn, join phức tạp hoặc aggregation nặng có thể bão hòa CPU. Virtual threads không tăng CPU. Có thể dùng một CPU-oriented executor/partition processing stage riêng với mức parallelism phù hợp, còn virtual threads phục vụ blocking calls. Đừng tạo hai trăm nghìn virtual tasks cho một phép toán CPU 100% rồi mong latency giảm tương ứng.
+After HTTP/JDBC returns responses, heavy JSON parsing, complex joins, or massive aggregations can saturate CPU. Virtual threads do not add CPU cores. Route heavy compute to a dedicated CPU-oriented executor/partition stage with bounded parallelism, keeping virtual threads focused on blocking I/O. Never launch two hundred thousand virtual tasks for a 100% CPU-bound calculation expecting linear speedup.
 
-### 12.5. Kết quả có thể tái lập không chỉ nhờ virtual threads
+### 12.5. Reproducibility Does Not Come Automatically from Virtual Threads
 
-Với cùng source cut và rule/reference version, việc đổi:
+For the same source cut and rule/reference version, changing:
 
-- số virtual threads;
-- thứ tự response hoàn tất;
-- mức Semaphore 3 → 8;
-- số source partitions/worker instances;
+- virtual thread counts;
+- response completion order;
+- `Semaphore` permits from 3 to 8;
+- source partition / worker instance counts;
 
-không được làm đổi **business output** nếu phép tổng hợp và nguồn đúng. Nếu output thay, kiểm tra race, sử dụng completion order làm business order, nondeterministic predicate, missing/duplicate records hoặc floating-point merge order.
+must never alter **business output** when aggregation and sources are well-defined. If output changes, inspect for races, completion-order dependencies, nondeterministic predicates, missing/duplicate records, or floating-point merge order issues.
 
-## 13. Streaming và micro-batch: virtual threads không phải streaming engine
+## 13. Streaming and Micro-Batch: Virtual Threads Are Not a Streaming Engine
 
-Một pipeline streaming có thể xử lý mỗi micro-batch bằng virtual threads cho enrichment hoặc I/O sink, nhưng nó vẫn cần:
+A streaming pipeline may use virtual threads within each micro-batch for enrichment or sink I/O, yet it still needs:
 
-- **Source offsets và checkpoint** để biết đã xử lý đến đâu.
-- **Keyed state** để giữ last revision và phần đóng góp hiện hành.
-- **Window/timer/watermark** để xử lý event time.
-- **Allowed lateness/correction** để sửa kết quả đã phát.
-- **Backpressure** khi source nhanh hơn remote service.
-- **Sink transaction/idempotency** để tránh phát trùng khi checkpoint lỗi.
+- **Source offsets and checkpoints** to track durable progress.
+- **Keyed state** to retain latest revisions and active contributions.
+- **Windows / timers / watermarks** for event-time semantics.
+- **Allowed lateness / corrections** to revise emitted results.
+- **Backpressure** when source rate outpaces remote services.
+- **Sink transactions / idempotency** to avoid duplicates on checkpoint failure.
 
-### 13.1. Một micro-batch không tự là final snapshot
+### 13.1. A Micro-Batch Is Not Automatically a Final Snapshot
 
 ~~~text
 Micro-batch 1: HCM +1000
@@ -1023,50 +1023,50 @@ Micro-batch 2: HCM +500
 Current HCM = 1500
 ~~~
 
-Nếu hai micro-batches đại diện **contributions mới, không trùng**, có thể cộng. Nếu micro-batch 2 là **ảnh current value HCM=500** sau correction, phép cộng sẽ sai. Virtual threads chỉ làm các I/O calls của từng batch có thể overlap, không quyết định records là delta hay snapshot.
+If two micro-batches carry **new, non-overlapping contributions**, summing works. If micro-batch 2 carries a **current-value snapshot `HCM=500`** after a correction, summing corrupts the state. Virtual threads let batch I/O calls overlap; they do not decide whether records are deltas or snapshots.
 
-### 13.2. Source replay và duplicate enrichment
+### 13.2. Source Replay and Duplicate Enrichment
 
-Một stream at-least-once có thể phát lại E01 sau restart:
+An at-least-once stream may replay `E01` after a restart:
 
 ~~~text
-Attempt 1: E01 -> remote enrichment -> sink ghi
-Checkpoint nguồn chưa commit
-Attempt 2: E01 -> remote enrichment -> sink ghi lần nữa
+Attempt 1: E01 -> remote enrichment -> sink writes
+Source checkpoint not yet committed
+Attempt 2: E01 -> remote enrichment -> sink writes again
 ~~~
 
-Nếu remote call là **read-only**, lặp lại có thể tốn chi phí nhưng chưa chắc gây side effect. Nếu remote call là `POST` tạo nghiệp vụ mới hoặc sink append một metric/event, replay có thể **nhân kết quả**. Cần stable event/operation ID, dedup/transaction và endpoint idempotency theo contract.
+If the remote call is **read-only**, repeating it costs extra capacity without necessarily mutating state. If it is a `POST` creating a business action or an append-only sink, replay **doubles the effect**. Use stable event/operation IDs, dedup/transactions, and endpoint idempotency per contract.
 
-Một virtual thread bị hủy không có nghĩa request đã gửi trước đó được server rollback. Khi retry sau timeout, có thể nhận response muộn của cả hai attempts; dùng **revision/epoch/version guard** để chặn bản cũ.
+Cancelling a virtual thread never rolls back an already-sent server request. When retrying after a timeout, late responses from both attempts can arrive; use **revision/epoch/version guards** to reject stale updates.
 
-### 13.3. Cửa sổ event time
+### 13.3. Event-Time Windows
 
-Với window:
+For a window:
 
 \[
 W=[startInclusive,endExclusive),
 \]
 
-event được phân loại theo **event time** và business time zone, không phải theo thứ tự virtual threads hoàn tất. Một remote enrichment chậm có thể hoàn tất sau watermark; cần cách định nghĩa khi nào event được tính, khi nào phát PRELIMINARY/FINAL và khi nào correction.
+events are bucketed by **event time** and business time zone, never by virtual-thread completion order. A slow remote enrichment may finish after the watermark; define explicitly when events count, when `PRELIMINARY`/`FINAL` emit, and how corrections work.
 
-Ví dụ event O01 có `eventTime=10:03` nhưng request enrichment xong lúc 10:12; nếu window là 10:00–10:10, không được tự đưa O01 sang window 10:10–10:20 chỉ vì **processing completion time**.
+For example, order `O01` has `eventTime=10:03` while enrichment finishes at `10:12`; for `[10:00, 10:10)`, never assign `O01` into `[10:10, 10:20)` based on **processing completion time**.
 
-### 13.4. Backpressure theo remote latency
+### 13.4. Backpressure Driven by Remote Latency
 
-Nếu stream nhận 1.000 events/s nhưng remote API chỉ xử lý 200 requests/s, hàng đợi sẽ tăng khoảng theo chênh lệch nếu không có rate regulation. Virtual threads có thể khiến queueing ẩn dưới hàng nghìn tasks đang chờ. Cần:
+If a stream receives 1,000 events/s while the remote API sustains 200 requests/s, backlog grows at roughly the gap unless rate-regulated. Virtual threads can hide queueing beneath thousands of waiting tasks. Enforce:
 
-- Giới hạn number of admitted/in-flight tasks.
-- Bound queue và pause/slow source intake theo engine.
-- Batch/key-cache enrichment nếu semantics cho phép.
-- Circuit breaker hoặc fallback có audit khi remote lỗi.
-- Theo dõi queue age/consumer lag để phát hiện mất SLA.
+- Caps on admitted/in-flight tasks.
+- Bounded queues and engine-level source pausing/throttling.
+- Batching or key-cached enrichment when semantics allow.
+- Circuit breakers or audited fallbacks on remote outages.
+- Monitoring queue age and consumer lag to detect SLA breaches.
 
-Không để **stream lag** tăng vô hạn rồi giả hệ ổn vì CPU vẫn thấp.
+Never let **stream lag** grow unboundedly and assume the system is healthy just because CPU looks low.
 
-### 13.5. Không đưa mutable state dùng chung vào các virtual threads
+### 13.5. Never Share Unprotected Mutable State Across Virtual Threads
 
 ~~~java
-// Sai nếu mỗi task đồng thời cập nhật HashMap chung.
+// Wrong if concurrent tasks mutate a shared HashMap.
 Map<String, Long> totals = new HashMap<>();
 for (Order order : orders) {
     Thread.startVirtualThread(() ->
@@ -1076,388 +1076,388 @@ for (Order order : orders) {
 }
 ~~~
 
-`HashMap` không được bảo vệ cho concurrent writes và đoạn trên cũng không `join` các threads. Dùng **immutable results/Futures** rồi gom trong một stage có ownership rõ, hoặc một state backend/collector/concurrent map theo đúng consistency semantics. `ConcurrentHashMap` làm một số atomic operations an toàn nhưng không tự tạo transaction snapshot/offset checkpoint trên toàn map.
+`HashMap` is unsafe for concurrent writes, and this loop does not even `join` the threads. Return **immutable results/Futures** and merge in a single owner stage, or use an appropriate state backend/collector/concurrent map matching consistency requirements. `ConcurrentHashMap` makes individual map operations atomic, yet never provides multi-key transactions or offset checkpoints.
 
-## 14. Xử lý phân tán: carrier chỉ tồn tại bên trong một JVM
+## 14. Distributed Processing: Carriers Exist Only Within One JVM
 
-Một cụm processing có 10 workers; mỗi worker có carrier threads và các virtual tasks của JVM riêng. Virtual threads **không tự chuyển task qua node, không tạo phân hoạch nguồn và không điều phối distributed state**.
+A processing cluster has 10 workers; each worker has its own JVM carrier threads and virtual tasks. Virtual threads **never migrate tasks across nodes, partition sources, or coordinate distributed state**.
 
-### 14.1. Cần bảo vệ source partition ownership
+### 14.1. Protecting Source Partition Ownership
 
-Giả sử worker A nhận P0, worker B nhận P1. Nếu A timeout và coordinator giao lại P0 cho C, cả A và C có thể đã gửi remote requests. Cần:
+Suppose worker A owns P0 and worker B owns P1. If A times out and the coordinator reassigns P0 to C, both A and C may send remote requests. You need:
 
-- Logical partition/run/sourceCut ID.
-- Owner epoch/lease với cơ chế fencing khi commit.
-- Chọn **một committed partial cho mỗi partition logic**.
-- Cùng reference/rule version cho những partial được merge.
-- Source manifest kiểm chứng không thiếu hoặc double-count.
-- Idempotent sink và checkpoint/replay phù hợp.
+- Logical partition/run/`sourceCut` IDs.
+- Owner epoch/lease with fencing at commit time.
+- Selecting **one committed partial per logical partition**.
+- Matching reference/rule versions across merged partials.
+- Source manifests verifying zero gaps or double counts.
+- Idempotent sinks and matching checkpoint/replay protocols.
 
-**Một virtual thread hoàn tất task không chứng minh worker còn quyền công bố.**
+**A virtual thread finishing a task does not prove its worker still holds publication authority.**
 
-### 14.2. Retry partial không được cộng hai lần
+### 14.2. Retried Partials Must Never Be Summed Twice
 
 ~~~text
 P0 attempt-A => Totals(sum=5000,count=4)
 P0 attempt-B => Totals(sum=5000,count=4)
 ~~~
 
-Nếu aggregator cộng cả hai thì P0 bị nhân đôi. Phép cộng `Totals::plus` là associative, nhưng **không idempotent**. Coordinator phải chọn một partial có thẩm quyền; retry của cùng logical partition không phải đóng góp mới.
+Summing both doubles `P0`. `Totals::plus` is associative, **not idempotent**. The coordinator must select a single authoritative partial; a retry of the same logical partition is never a fresh contribution.
 
-### 14.3. Distributed join và external enrichment
+### 14.3. Distributed Joins and External Enrichment
 
-Một order có thể join với nhiều bản reference theo key/cửa sổ:
+Enriching orders across keys/windows requires:
 
-- Chọn revision đúng của entity trước khi enrich.
-- Chốt version/as-of của reference data, nếu các workers gọi remote service ở những thời điểm khác nhau.
-- Phân biệt missing reference hợp lệ với lỗi HTTP/network.
-- Nếu reference tier/region đổi trong lúc job chạy, các workers có thể nhận **phiên bản khác nhau**; phải pin reference snapshot/temporal join policy.
-- Đưa `OrderKey`, `sourceCut`, `referenceVersion` vào kết quả để kiểm tra độc lập khỏi task completion order.
-- Đối soát cardinality sau join: một đơn có thể nở thành nhiều rows khi join 1:N, không tự tính là nhiều đơn.
+- Selecting the proper entity revision before enriching.
+- Pinning reference data version/as-of timestamp when workers query remote services at different times.
+- Separating valid missing-reference outcomes from HTTP/network failures.
+- Avoiding version drift mid-job across workers via pinned reference snapshots or temporal join rules.
+- Carrying `OrderKey`, `sourceCut`, and `referenceVersion` in results for verification independent of completion order.
+- Reconciling join cardinality: 1:N joins expand rows and must not inflate order counts.
 
-### 14.4. Fencing writer sau khi mất lease
+### 14.4. Fencing Writers After Lease Loss
 
-Worker A có epoch 41 bị pause. B tiếp quản với epoch 42 và commit v2. A tỉnh lại, các virtual threads của A vẫn có thể trả response và cố ghi v1. Chặn ở **commit boundary** bằng epoch/version guard hoặc transaction có điều kiện; chỉ check “worker còn sống” trong scheduler dashboard không đủ.
+Worker A with epoch 41 pauses. Worker B takes over with epoch 42 and commits v2. Worker A wakes up, its virtual threads still holding responses, and attempts to write v1. Enforce epoch/version guards or conditional transactions at the **commit boundary**; merely checking "worker alive" on a scheduler dashboard is insufficient.
 
-### 14.5. Scale node và virtual threads là hai tầng điều tiết
+### 14.5. Node Scaling and Virtual Threads Are Two Control Layers
 
-- **Số node:** quyết định tổng CPU/network/memory và các source partitions đang được sở hữu.
-- **Carrier scheduling trong một node:** quản lý cách virtual threads được chạy.
-- **In-flight API quota toàn cụm:** có thể cần distributed rate limiter, không chỉ Semaphore cục bộ.
-- **DB pool/connections:** có thể có giới hạn **mỗi node** và giới hạn **toàn database**.
-- **Sink commit:** cần đúng một kết quả có thẩm quyền dù nhiều attempts.
+- **Node count:** determines aggregate CPU/network/memory and owned partitions.
+- **Intra-node carrier scheduling:** governs how virtual threads execute locally.
+- **Cluster-wide API quotas:** may require distributed rate limiters beyond local semaphores.
+- **DB connection pools:** bounded both **per node** and **cluster-wide across the database**.
+- **Sink commits:** require one authoritative result despite multiple attempts.
 
-Nếu mỗi node tự cho 100 RPC đang chạy và scale 5→20 nodes, downstream có thể từ 500 lên 2.000 concurrent RPC. **Semaphore cục bộ không bảo vệ quota toàn hệ** nếu không phối hợp với global rate/connection limits.
+If each node allows 100 concurrent RPCs and autoscales from 5 to 20 nodes, downstream jumps from 500 to 2,000 concurrent RPCs. **Local semaphores do not protect global quotas** without cluster-wide rate/connection coordination.
 
-## 15. Quan sát vận hành: đo bottleneck thay vì chỉ đếm threads
+## 15. Operational Observability: Measure Bottlenecks Instead of Counting Threads
 
-Virtual threads có thể làm CPU utilization nhìn khá thấp trong khi queue đang kéo dài, database pool hết connection hoặc một dịch vụ bị 429. Monitoring nên mô tả **tác vụ logic và tài nguyên thật**, không chỉ số object `Thread`.
+Virtual threads can keep CPU utilization low while queues grow, DB pools exhaust connections, or downstream throws HTTP 429s. Monitoring must reflect **logical operations and physical resources**, not just `Thread` object counts.
 
-### 15.1. Metrics cần thiết
+### 15.1. Essential Metrics
 
-| Nhóm | Metric gợi ý | Câu hỏi |
+| Group | Suggested Metrics | Question Answered |
 | --- | --- | --- |
-| **Admission** | `admitted_tasks`, `rejected_tasks` | Có nhận vượt khả năng không? |
-| **Backpressure** | `in_flight_tasks`, `queue_depth`, `queue_age_p95` | Producer có bị điều tiết đúng không? |
-| **I/O capacity** | `active_remote_requests`, `semaphore_wait_time` | Permit có là nút nghẽn? |
-| **Network** | `connect_timeout_count`, `request_timeout_count` | Lỗi mạng ở giai đoạn nào? |
-| **Remote API** | `http_status_429/5xx`, `retry_attempts` | Có overload hoặc retry storm không? |
-| **Database** | `pool_active`, `pool_pending`, `pool_timeout` | Có thiếu kết nối? |
-| **Latency** | `end_to_end_p95/p99`, `remote_latency_p95/p99` | Latency đến từ queue hay remote? |
-| **Cancellation** | `cancel_requested`, `interrupted_tasks`, `unfinished_tasks` | Task có dừng khi hết deadline? |
-| **Virtual threads** | `virtual_tasks_started/completed/failed` | Có rò nhiệm vụ chưa xong? |
-| **Pinning** | JFR `jdk.VirtualThreadPinned` durations/count | Carrier có bị giữ bởi I/O trong monitor/native? |
-| **Resources** | Heap, GC, open file descriptors, CPU | Chỗ nào bị giới hạn? |
-| **Correctness** | `expected/enriched/failed`, `sum_diff`, `count_diff` | Output có thiếu hoặc nhân đôi? |
-| **Publication** | `source_cut`, `result_version`, `commit_success` | Đã commit đúng bản chưa? |
-| **Streaming** | `source_lag`, `watermark_lag`, `late_corrections` | Data lỡ window hoặc chờ quá lâu? |
+| **Admission** | `admitted_tasks`, `rejected_tasks` | Are we accepting more than capacity? |
+| **Backpressure** | `in_flight_tasks`, `queue_depth`, `queue_age_p95` | Is the producer properly throttled? |
+| **I/O capacity** | `active_remote_requests`, `semaphore_wait_time` | Are permits the bottleneck? |
+| **Network** | `connect_timeout_count`, `request_timeout_count` | At which phase do network timeouts happen? |
+| **Remote API** | `http_status_429/5xx`, `retry_attempts` | Is there overload or a retry storm? |
+| **Database** | `pool_active`, `pool_pending`, `pool_timeout` | Are we starving for connections? |
+| **Latency** | `end_to_end_p95/p99`, `remote_latency_p95/p99` | Is latency from queues or remote I/O? |
+| **Cancellation** | `cancel_requested`, `interrupted_tasks`, `unfinished_tasks` | Do tasks stop cleanly on deadline? |
+| **Virtual threads** | `virtual_tasks_started/completed/failed` | Are incomplete tasks leaking? |
+| **Pinning** | JFR `jdk.VirtualThreadPinned` durations/count | Are carriers held by monitor/native blocking? |
+| **Resources** | Heap, GC, open file descriptors, CPU | Which physical resource is capped? |
+| **Correctness** | `expected/enriched/failed`, `sum_diff`, `count_diff` | Is output missing or double-counted? |
+| **Publication** | `source_cut`, `result_version`, `commit_success` | Was the right version committed? |
+| **Streaming** | `source_lag`, `watermark_lag`, `late_corrections` | Is data missing windows or lagging badly? |
 
-Tách **queue-wait time** khỏi **active I/O time** rất quan trọng. Nếu request mất 3 giây nhưng trong đó 2,5 giây chờ permit, tăng số virtual threads không làm API trả lời nhanh hơn; nó chỉ giữ thêm tác vụ đang đợi.
+Separating **queue-wait time** from **active I/O time** is crucial. If a request takes 3 seconds with 2.5 seconds spent waiting on a permit, spawning more virtual threads will not make the API faster; it only buffers more waiting tasks.
 
-### 15.2. Trace theo logical operation, không theo carrier
+### 15.2. Trace by Logical Operation, Never by Carrier Thread
 
-Một virtual thread có thể được mount trên carrier này rồi carrier khác. Không dùng carrier thread ID làm business key, partition ID, request ID hoặc idempotency key.
+A virtual thread can mount on one carrier and resume on another. Never use carrier thread IDs as business keys, partition IDs, request IDs, or idempotency keys.
 
-Các trường truy vết nên gồm:
+Useful trace fields include:
 
 ~~~text
 traceId
 logicalOperationId / eventId
-tenantId (nếu được phép ghi log)
+tenantId (if logging policy permits)
 sourceCut / sourcePartition / sourceOffset
-orderId hoặc safe-hash thay thế theo chính sách
+orderId or safe hash per policy
 attemptId
 remoteEndpoint / referenceVersion
 deadline / latency / status
 resultVersion / publicationId
 ~~~
 
-Giữ cardinality lớn trong logs/traces có kiểm soát, **không gắn `orderId` vào label của metric cho mọi request**. Ghi thông tin nhạy cảm và response bodies phải tuân thủ chính sách bảo mật của hệ thống.
+Keep high-cardinality fields in controlled logs/traces—**never put `orderId` into metric labels for every request**. Logging sensitive fields and response bodies must obey system security policies.
 
-### 15.3. Thread dump và JFR
+### 15.3. Thread Dumps and JFR
 
-Trong hệ có nhiều virtual threads, thread dump theo kiểu cũ có thể không phải cách hiệu quả nhất để hiểu mọi tác vụ. Kết hợp JFR/virtual-thread diagnostics với:
+With large numbers of virtual threads, legacy thread dumps may be unwieldy. Pair JFR / virtual-thread diagnostics with:
 
-- Stack traces của tác vụ chậm và exception causes.
-- Số active requests/queue depth/remote pool wait.
-- Các điểm `synchronized` giữ monitor khi đang block trong Java 21.
-- Thời gian GC, CPU utilization, allocation.
-- Tần suất và thời lượng pinning đủ gây ảnh hưởng.
+- Stack traces of slow tasks and exception causes.
+- Active request counts, queue depths, and remote pool wait times.
+- `synchronized` sites holding monitors across blocking calls in Java 21.
+- GC pauses, CPU utilization, and allocation rates.
+- Frequency and duration of impactful pinning events.
 
-**Không chỉ nhìn một con số “1 triệu virtual threads được tạo” rồi kết luận hệ thống tốt.** Nếu 900.000 tác vụ đã bị timeout hoặc đang xếp hàng không tiến triển, throughput và tính đúng có thể kém.
+**Never look at "1 million virtual threads created" and assume the system is healthy.** If 900,000 tasks timed out or sit stalled in queues, throughput and correctness may both be failing.
 
-## 16. Thiết kế thử nghiệm hiệu năng đúng
+## 16. Designing Sound Performance Experiments
 
-### 16.1. Không dùng `Thread.sleep` làm benchmark network
+### 16.1. Never Use `Thread.sleep` as a Network Benchmark
 
-`Thread.sleep(40)` hữu ích để mô phỏng một tác vụ đang chờ và xác minh cancellation/permit; nó không đo:
+`Thread.sleep(40)` helps simulate waiting and test cancellation/permits; it does not measure:
 
-- Connection establishment/TLS handshake.
-- HTTP/2 multiplexing hoặc keep-alive reuse.
-- Network bandwidth, packet loss, retransmission.
-- Remote CPU/quota/rate limits.
-- JDBC connection acquisition/query/transaction.
-- Serialization, payload sizes hoặc socket buffer pressure.
+- Connection setup / TLS handshakes.
+- HTTP/2 multiplexing or keep-alive reuse.
+- Network bandwidth, packet loss, or retransmissions.
+- Remote CPU, quotas, or rate limits.
+- JDBC connection acquisition, queries, or transactions.
+- Serialization, payload sizes, or socket buffer pressure.
 
-Muốn kết luận production, phải đo bằng **client/driver thật**, trên một remote endpoint có điều kiện tương đương và được phép load test.
+For production claims, measure with **real clients/drivers** against an equivalent target endpoint authorized for load testing.
 
-### 16.2. Quy trình so sánh
+### 16.2. Comparison Protocol
 
-So ba cấu hình:
+Compare three setups:
 
-1. Blocking calls trên platform-thread executor có mức concurrency giới hạn.
-2. Blocking calls trên virtual-thread-per-task executor, cùng **giới hạn remote concurrency**.
-3. Nếu hệ thống có non-blocking/reactive client, so một cấu hình reactive tương đương.
+1. Blocking calls on a concurrency-bounded platform-thread executor.
+2. Blocking calls on a virtual-thread-per-task executor with the **same remote concurrency limit**.
+3. If a non-blocking/reactive client exists, an equivalent reactive setup.
 
-Giữ nhất quán:
+Hold constant:
 
-- Bộ input, source cut và expected outputs.
-- Remote endpoint, connection pool, timeout và retry policy.
-- Giới hạn remote concurrency/rate và payload.
-- Máy/JDK/runtime, CPU/memory limit.
-- Warmup và nhiều lần đo.
-- Backpressure, queueing và thời gian đo ổn định.
+- Input dataset, source cut, and expected outputs.
+- Remote endpoint, connection pool, timeouts, and retry policy.
+- Remote concurrency/rate limits and payloads.
+- Machine, JDK/runtime, and CPU/memory limits.
+- Warmup and repeated measurement runs.
+- Backpressure, queueing, and steady-state measurement windows.
 
-Thu thập throughput, p50/p95/p99 latency, CPU, heap/GC, open connections, pool wait, errors, 429 và kết quả đối soát. **Chỉ so wall-clock time khi correctness và failure semantics tương đương**.
+Record throughput, p50/p95/p99 latency, CPU, heap/GC, open connections, pool wait, errors, 429s, and reconciliation results. **Compare wall-clock times only when correctness and failure semantics match.**
 
-### 16.3. Dấu hiệu nên giảm concurrency
+### 16.3. Signals to Lower Concurrency
 
-- `remoteLatency_p99` tăng nhanh khi tăng in-flight.
-- HTTP 429/503, DB pool timeout hoặc connection reset xuất hiện nhiều.
-- Throughput không tăng nhưng outstanding requests/heap tiếp tục tăng.
-- GC pause tăng vì một số lượng lớn tasks giữ payload/buffers.
-- Queue age vượt SLA hoặc source lag tăng.
-- JFR cho thấy carrier bị pin lâu khiến nhiều virtual tasks không tiến triển.
-- Timeout dẫn đến retry storm và tăng tải thêm.
+- `remoteLatency_p99` climbs sharply as in-flight count increases.
+- HTTP 429/503, DB pool timeouts, or connection resets spike.
+- Throughput plateaus while outstanding requests and heap keep rising.
+- GC pauses lengthen because many tasks retain payloads/buffers.
+- Queue age breaches SLA or source lag grows.
+- JFR reveals long carrier pinning stalling virtual tasks.
+- Timeouts spark retry storms, compounding load.
 
-Concurrency tối ưu có thể nhỏ hơn nhiều số virtual threads JVM có thể tạo. Sizing là bài toán **end-to-end**, không phải đua tạo threads.
+Optimal concurrency is often far smaller than the number of virtual threads the JVM can allocate. Sizing is an **end-to-end** problem, not a thread-creation contest.
 
-### 16.4. ThreadLocal và context propagation
+### 16.4. `ThreadLocal` and Context Propagation
 
-Virtual threads hỗ trợ `ThreadLocal`, nhưng nếu ứng dụng tạo rất nhiều virtual threads và mỗi thread lưu context/payload lớn, memory có thể tăng đáng kể.
+Virtual threads support `ThreadLocal`, yet creating massive numbers of virtual threads that each allocate heavy contexts inflates memory substantially.
 
-- Hạn chế cache lớn gắn vào `ThreadLocal` trên một virtual thread dùng một lần.
-- Không giả context của caller tự được truyền đúng qua mọi executor boundary.
-- Kiểm tra cách truyền tracing/security context theo thư viện/framework đang dùng.
-- Không lưu `Connection` hoặc transaction state vào ThreadLocal rồi quên cleanup.
-- Khi dùng `InheritableThreadLocal` hoặc cơ chế inheritance của builder, phải cân nhắc dữ liệu nào **được phép thừa kế**, lifecycle và security boundary.
+- Avoid attaching large caches to `ThreadLocal` on short-lived one-off virtual threads.
+- Never assume caller context automatically propagates across every executor boundary.
+- Verify how tracing/security context propagates in your specific libraries/frameworks.
+- Never stash `Connection` or transaction state in `ThreadLocal` without guaranteed cleanup.
+- When using `InheritableThreadLocal` or builder inheritance, audit which data **may be inherited**, its lifecycle, and security boundaries.
 
-`ScopedValue` trong Java 21 là API preview, không dùng làm giải pháp mặc định ổn định của bài. Truyền immutable request context rõ ràng qua parameters/records vẫn là thiết kế đơn giản và dễ kiểm thử.
+`ScopedValue` in Java 21 is a preview API, not a stable default solution for this lesson. Passing immutable request context explicitly via parameters and records remains simple and easy to test.
 
-## 17. Ma trận kiểm thử virtual threads và tính đúng pipeline
+## 17. Test Matrix for Virtual Threads and Pipeline Correctness
 
-| Tình huống | Điều kiện PASS |
+| Scenario | Pass Criterion |
 | --- | --- |
-| Chạy trên JDK 21 | Các API virtual thread compile không cần preview |
-| Gọi `Thread.startVirtualThread` | `isVirtual()==true` trong task |
-| `Executors.newVirtualThreadPerTaskExecutor` | Mỗi submitted task chạy trên virtual thread |
-| Task hoàn tất thành công | `Future.get` trả đúng value |
-| Task ném exception | `Future.get` báo `ExecutionException`, không mất lỗi |
-| Caller chờ bị interrupt | Không nuốt interruption, cleanup đúng |
-| Timeout của `Future.get` | Không coi task remote chắc chắn đã dừng |
-| `cancel(true)` trên sleep/interruption | Task hợp tác dừng, trả permit |
-| Driver không hợp tác cancel | Có request timeout/alert, không treo vô hạn ngoài policy |
-| Kết quả `main` mẫu | 10 input, 9 enriched, sum 13500, count 9 |
-| Đơn amount=0 | Count tăng 1, sum tăng 0 |
-| Đơn CANCELED | Không xuất hiện trong revenue CONFIRMED |
-| Enrichment vùng HCM/HN | SOUTH/NORTH đúng reference |
-| Source có duplicate `(tenant,orderId)` | Preflight/dedup/validation chặn |
-| Remote trả wrong order ID/tenant | Không join sang entity sai |
-| Remote trả vùng không hợp lệ | Fail/quarantine theo contract |
-| Semaphore 3 permits | Không quá 3 active I/O |
-| Exception xảy ra trong vùng có permit | Permit được trả qua `finally` |
-| Producer submit quá nhanh | Bounded admission/queue có backpressure |
-| Một triệu Futures | Không giữ toàn bộ trong RAM; bounded completion |
-| HTTP 429/503 | Retry có budget/backoff/rate limit |
-| HTTP 400/401 | Không retry vô điều kiện |
-| Request/connection timeout | Được phân biệt và giám sát |
-| Lost ACK sau side effect | Stable idempotency key ngăn duplicate |
-| Synchronized + I/O trong Java 21 | Có test/JFR pinning và xử lý khi cần |
-| Blocking trong native library | Kiểm chứng tính tương thích runtime |
-| JDBC pool nhỏ | Pending tasks không biến thành database overload |
-| CPU-heavy work | Không kỳ vọng tăng tốc chỉ vì nhiều virtual threads |
-| `parallelStream` làm blocking RPC | Không dùng làm virtual-thread executor trá hình |
-| Completion order thay đổi | Business output theo key/source sequence vẫn đúng |
-| Source partition P2 thiếu | Source manifest gate FAIL |
-| Retry cùng source partition | Không merge hai committed partials |
-| Worker cũ mất lease | Fencing chặn commit cũ |
-| Stream at-least-once replay event | Dedup/checkpoint/sink idempotency đúng |
-| Event time thuộc window trước nhưng enrich xong muộn | Không tự chuyển sang window sau |
-| Late correction sau FINAL | Result version/side output theo policy |
-| Consumer đọc output | Không thấy bản staging/partial chưa commit |
-| ThreadLocal quá lớn | Memory/GC và lifecycle được theo dõi |
-| `ExecutorService.close` với tasks kẹt | Không giả close là timeout; driver có timeout |
-| Scale nhiều nodes | Global remote concurrency/rate quota không vượt |
+| Run on JDK 21 | Virtual thread APIs compile without preview flags |
+| Call `Thread.startVirtualThread` | `isVirtual() == true` inside task |
+| `Executors.newVirtualThreadPerTaskExecutor` | Each submitted task runs on a virtual thread |
+| Task succeeds | `Future.get` returns exact value |
+| Task throws exception | `Future.get` throws `ExecutionException`; error not lost |
+| Waiting caller interrupted | Interruption not swallowed; clean teardown |
+| `Future.get` timeout | Never assumes remote task stopped |
+| `cancel(true)` during sleep/interrupt | Task stops cooperatively and releases permit |
+| Uncooperative driver on cancel | Request timeout/alert fires; does not hang outside policy |
+| Sample `main` output | 10 inputs, 9 enriched, sum `13500`, count `9` |
+| Order with `amount=0` | Count increases by 1, sum by 0 |
+| `CANCELED` order | Excluded from `CONFIRMED` revenue |
+| HCM/HN region enrichment | Maps to SOUTH/NORTH per reference |
+| Source has duplicate `(tenant,orderId)` | Preflight/dedup/validation blocks run |
+| Remote returns wrong order ID/tenant | Never joins to wrong entity |
+| Remote returns invalid region | Fails/quarantines per contract |
+| Semaphore with 3 permits | Never exceeds 3 active I/O operations |
+| Exception inside permitted region | Permit released in `finally` |
+| Producer submits too fast | Bounded admission/queue exerts backpressure |
+| One million Futures | Not all retained in RAM; bounded completion window |
+| HTTP 429/503 | Retries respect budget, backoff, and rate limits |
+| HTTP 400/401 | Never retried unconditionally |
+| Request/connect timeouts | Distinguished and monitored |
+| Lost ACK after side effect | Stable idempotency key prevents duplicates |
+| `synchronized` + I/O in Java 21 | Tested/JFR-checked for pinning and mitigated |
+| Blocking in native library | Verified for runtime compatibility |
+| Small JDBC pool | Pending tasks never overload database |
+| CPU-heavy work | No expectation of speedup solely from many virtual threads |
+| `parallelStream` doing blocking RPCs | Avoided as a disguised virtual-thread executor |
+| Completion order varies | Business output by key/source sequence stays exact |
+| Source partition P2 missing | Source manifest gate FAILS |
+| Retry same source partition | Never merges two committed partials |
+| Old worker loses lease | Fencing blocks stale commit |
+| At-least-once stream replay | Dedup/checkpoint/sink idempotency holds |
+| Event time in prior window, late enrichment | Never shifted to later window |
+| Late correction after `FINAL` | Result version/side output per policy |
+| Consumer reading output | Never sees uncommitted staging/partial data |
+| Oversized `ThreadLocal` | Memory/GC and lifecycle monitored |
+| `ExecutorService.close` with stuck tasks | Never treats close as timeout; driver timeouts exist |
+| Multi-node scaling | Global remote concurrency/rate quotas respected |
 
-### 17.1. Các bất biến cần kiểm
+### 17.1. Invariants to Verify
 
-**Bảo toàn số lượng (sau validation/filter):**
+**Count conservation (after validation/filtering):**
 
 \[
 ExpectedEligible=EnrichedSuccess+EnrichedFailed+EnrichedPending.
 \]
 
-Nếu contract yêu cầu hoàn tất đầy đủ trước công bố:
+When the contract requires full completion before publication:
 
 \[
 EnrichedFailed=0,\quad EnrichedPending=0.
 \]
 
-**Bảo toàn grain và khóa:**
+**Grain and key conservation:**
 
-- Mỗi `OrderKey` cần enrichment xuất hiện tối đa một lần trong kết quả đã commit của cùng source cut/revision.
-- Không ghép response của O02 vào O03 chỉ vì O03 hoàn tất trước.
-- Mỗi current-state order chỉ đóng góp một lần cho `(sum,count)` theo output grain.
+- Each eligible `OrderKey` appears at most once in committed results for a given source cut/revision.
+- Never pair `O02`'s response to `O03` merely because `O03` finished earlier.
+- Each current-state order contributes once to `(sum, count)` at the output grain.
 
-**Bảo toàn tài nguyên:**
+**Resource conservation:**
 
-- Số permit đang giữ không âm và không vượt limit.
-- Sau khi toàn bộ tasks kết thúc/cancel hợp tác, `activeIo=0`.
-- Every acquired permit được release đúng một lần, không leak sau exception.
+- Held permits remain non-negative and never exceed the limit.
+- After all tasks finish or cancel cooperatively, `activeIo == 0`.
+- Every acquired permit is released once, never leaked after exceptions.
 
-**Bảo toàn công bố:**
+**Publication conservation:**
 
-- Một logical result version chỉ được commit theo cơ chế có thẩm quyền.
-- Attempt cũ/replay không nhân side effects hay ghi đè version mới.
-- Source manifest đầy đủ; sums/counts theo group được kiểm chứng trước publish.
+- One logical result version commits solely through the authoritative mechanism.
+- Stale attempts or replays never duplicate side effects or overwrite newer versions.
+- Source manifest coverage and group sums/counts pass verification before publishing.
 
-## 18. Fault injection: những lỗi phải thử chứ không chỉ mô phỏng chờ
+## 18. Fault Injection: Real Failures to Test Beyond Simulated Delays
 
-### 18.1. Network timeout sau khi server đã xử lý
+### 18.1. Network Timeout After Server Processing
 
-Tạo response bị trì hoãn đến sau client timeout, trong khi remote đã thực hiện side effect.
+Delay response past client timeout after the remote side already executed the side effect.
 
-**Kỳ vọng:** retry dùng **cùng idempotency key** nếu endpoint hỗ trợ; nếu không, dùng giao thức kiểm tra trạng thái giao dịch và ngăn thao tác lặp nghiệp vụ. Không coi `cancel(true)` là rollback server.
+**Expectation:** retry using **the same idempotency key** if supported; otherwise query transaction status to prevent duplicate business effects. Never treat `cancel(true)` as server rollback.
 
-### 18.2. Một request rất chậm trong nhóm
+### 18.2. One Very Slow Request in a Group
 
-Một trong 9 requests mất 10 giây, những request còn lại dưới 100 ms; deadline toàn job 5 giây.
+One of 9 requests takes 10 seconds while others finish under 100 ms; whole-job deadline is 5 seconds.
 
-**Kỳ vọng:** timeout được báo; các Futures chưa hoàn tất bị yêu cầu cancel; permit/connection được cleanup khi task hợp tác; **không publish 8/9** nếu contract yêu cầu 9/9. Hãy thử cả cách thu theo submit order và completion order.
+**Expectation:** timeout is reported; pending Futures are requested to cancel; permits/connections clean up cooperatively; **never publish 8/9** when the contract requires 9/9. Test both submit-order and completion-order collection.
 
-### 18.3. Remote trả 429 khi tăng concurrency
+### 18.3. Remote Returns 429 Under Higher Concurrency
 
-Tăng mức `Semaphore` từ 3 lên 200, khiến remote rate limit.
+Raise `Semaphore` permits from 3 to 200, triggering remote rate limiting.
 
-**Kỳ vọng:** circuit breaker/rate limiter/retry budget phản ứng; throughput không bị đo sai vì số virtual threads lớn hơn; hệ thống không sinh retry storm.
+**Expectation:** circuit breakers, rate limiters, and retry budgets respond; throughput is not misread merely because virtual threads scaled; no retry storm occurs.
 
-### 18.4. Task lỗi sau khi đã lấy permit
+### 18.4. Task Fails After Acquiring a Permit
 
-Cho `enrich` ném exception sau `activeIo.incrementAndGet()`.
+Make `enrich` throw an exception after `activeIo.incrementAndGet()`.
 
-**Kỳ vọng:** `finally` làm `activeIo.decrementAndGet()` và `capacity.release()`; Future chuyển lỗi lên caller, batch không âm thầm thành công.
+**Expectation:** `finally` runs `activeIo.decrementAndGet()` and `capacity.release()`; the Future surfaces the exception to the caller, and the batch never silently succeeds.
 
-### 18.5. Pinning do giữ monitor khi chờ
+### 18.5. Pinning While Holding a Monitor
 
-Chèn chờ I/O dài bên trong `synchronized` trên JDK 21 với nhiều concurrent virtual threads.
+Place a long blocking wait inside `synchronized` on JDK 21 across many concurrent virtual threads.
 
-**Kỳ vọng:** quan sát JFR/trace pinning và carrier saturation nếu workload đủ làm lộ vấn đề. Sửa bằng giảm thời gian giữ monitor, tách I/O khỏi critical section hoặc cơ chế lock phù hợp, và dùng version guard cho state stale.
+**Expectation:** observe JFR/trace pinning and carrier saturation when load exposes it. Fix by shrinking critical sections, moving I/O outside locks or choosing proper locking, and guarding stale state with versions.
 
-### 18.6. JDBC pool exhaustion
+### 18.6. JDBC Pool Exhaustion
 
-Pool có 10 connections; tăng virtual-thread concurrency lên 500.
+Set pool to 10 connections; drive 500 concurrent virtual-thread tasks.
 
-**Kỳ vọng:** có admission/pool timeout và xử lý overload; query không tăng hiệu quả vô hạn; không leak connection; không giữ transaction mở khi caller đã timeout.
+**Expectation:** admission/pool timeouts and overload handling trigger; queries do not run unboundedly; zero connection leaks; no open transactions left hanging after caller timeout.
 
-### 18.7. Worker bị thay quyền
+### 18.7. Worker Lease Reassignment
 
-Worker A source epoch 41 bị pause, B epoch 42 tiếp quản và commit; A tỉnh lại với các tasks đã nhận response.
+Worker A (epoch 41) pauses; Worker B (epoch 42) takes over and commits; Worker A resumes with completed responses.
 
-**Kỳ vọng:** commit authority từ chối A, không overwrite v2 của B; local task success không đồng nghĩa permission còn hiệu lực.
+**Expectation:** commit authority rejects A, preserving B's v2; local task success never equals valid commit permission.
 
-### 18.8. Streaming replay và late event
+### 18.8. Streaming Replay and Late Event
 
-Lặp lại một event sau checkpoint failure; sau đó đưa event-time cũ đến muộn khi window đã phát FINAL.
+Replay an event after checkpoint failure; then deliver a late older-event-time record after the window emitted `FINAL`.
 
-**Kỳ vọng:** không double-count replay, correction theo event time/allowed lateness, chỉ công bố version nhất quán. Virtual threads không thay những quy tắc này.
+**Expectation:** replay is not double-counted; correction follows event time and allowed lateness; only consistent versions publish. Virtual threads do not alter these rules.
 
-## 19. Bài tập có đáp án
+## 19. Exercises with Answers
 
-### 19.1. Virtual thread có làm remote API phản hồi nhanh hơn?
+### 19.1. Do Virtual Threads Make a Remote API Respond Faster?
 
-**Đáp án:** Không trực tiếp. Nó có thể làm nhiều tác vụ chờ I/O cùng tiến triển với ít platform threads hơn, tăng throughput khi remote còn khả năng xử lý. Latency của một RPC chủ yếu do remote/network/queue và chính sách tải quyết định.
+**Answer:** Not directly. They let more I/O-waiting tasks make concurrent progress with fewer platform threads, raising throughput when the remote service still has capacity. Single-RPC latency depends primarily on the remote service, network, queueing, and load policies.
 
-### 19.2. Có 8 CPU cores và 10.000 yêu cầu đang chờ mạng; có cần 10.000 platform threads?
+### 19.2. With 8 CPU Cores and 10,000 Network-Waiting Requests, Do You Need 10,000 Platform Threads?
 
-**Đáp án:** Không. Virtual threads có thể đại diện nhiều tasks chờ trong khi JVM dùng ít carrier threads hơn. Tuy vậy vẫn phải giới hạn outstanding remote requests, connections, memory và rate.
+**Answer:** No. Virtual threads represent many waiting tasks while the JVM schedules across fewer carrier threads. You must still bound outstanding remote requests, connections, memory, and request rates.
 
-### 19.3. Tại sao dùng `newVirtualThreadPerTaskExecutor` thay vì pool 8 virtual threads?
+### 19.3. Why Use `newVirtualThreadPerTaskExecutor` Instead of a Pool of 8 Virtual Threads?
 
-**Đáp án:** Virtual thread được thiết kế **theo task**, không giữ một số ít virtual threads để tái sử dụng như platform-thread workers. Nếu cần hạn chế external RPC concurrency, dùng Semaphore/connection pool/admission policy riêng.
+**Answer:** Virtual threads are designed **per task**, rather than pooling a small fixed set for reuse like platform workers. To throttle external RPC concurrency, use a `Semaphore`, connection pool, or admission policy.
 
-### 19.4. Chỉ Semaphore bên trong task đã đủ backpressure chưa?
+### 19.4. Is a `Semaphore` Inside Tasks Sufficient Backpressure?
 
-**Đáp án:** Chưa. Nó giới hạn số tác vụ **đang giữ permit**, nhưng producer vẫn có thể submit một triệu Futures/virtual threads đang chờ. Cần bounded admission trước khi submit và thu/giải phóng Futures trong cửa sổ giới hạn.
+**Answer:** No. It bounds tasks **currently holding permits**, yet producers can still submit one million Futures/virtual threads waiting on `acquire()`. Apply bounded admission before submission and drain Futures in a bounded window.
 
-### 19.5. `Future.get(2,SECONDS)` timeout có chứng minh server chưa làm gì không?
+### 19.5. Does `Future.get(2, SECONDS)` Timing Out Prove the Server Did Nothing?
 
-**Đáp án:** Không. Client chỉ biết kết quả chưa về đúng hạn. Server có thể đã xử lý và response bị mất/trễ. Với side effects, cần idempotency key hoặc giao thức kiểm tra trạng thái trước retry.
+**Answer:** No. The client knows only that no response arrived within 2 seconds. The server may have processed it while the response was lost or delayed. For side effects, use idempotency keys or status checks before retrying.
 
-### 19.6. Vì sao Java 21 cần chú ý I/O bên trong `synchronized`?
+### 19.6. Why Must Java 21 Pay Attention to I/O Inside `synchronized`?
 
-**Đáp án:** Trên JDK 21, virtual thread có thể bị pin vào carrier khi thực hiện blocking trong monitor. Carrier bị giữ trong lúc chờ, giảm khả năng scale. Giữ critical section ngắn; kiểm thử pinning với đúng JDK và driver.
+**Answer:** On JDK 21, a virtual thread can pin its carrier when blocking inside a monitor. Holding carriers during waits reduces scalability. Keep critical sections short and test pinning on your exact JDK and driver.
 
-### 19.7. Chuyển `synchronized` sang `ReentrantLock` có giải quyết mọi vấn đề không?
+### 19.7. Does Switching `synchronized` to `ReentrantLock` Solve Everything?
 
-**Đáp án:** Không. Nó có thể tránh một nguyên nhân pinning của Java 21 trong trường hợp phù hợp, nhưng lock dài vẫn gây contention, stale state và deadlock. Nên tách I/O khỏi lock nếu có thể và kiểm tra version/epoch trước khi áp kết quả.
+**Answer:** No. It can avoid one cause of Java 21 pinning where appropriate, yet long-held locks still cause contention, stale state, and deadlocks. Move I/O out of locks when possible and validate version/epoch before applying results.
 
-### 19.8. Dùng `parallelStream().map(this::httpCall)` có tương đương virtual threads không?
+### 19.8. Is `parallelStream().map(this::httpCall)` Equivalent to Virtual Threads?
 
-**Đáp án:** Không. Parallel stream dùng cơ chế parallel processing của Stream API, không tự tạo virtual thread cho mỗi element. Với blocking I/O nhiều, cần thiết kế executor/concurrency limit/timeouts riêng.
+**Answer:** No. Parallel streams use Stream API parallelism rather than spawning a virtual thread per element. Heavy blocking I/O needs dedicated executors, concurrency limits, and timeouts.
 
-### 19.9. O03 bằng 0 cents có cần tính là đơn?
+### 19.9. Should `O03` with `0` Cents Count as an Order?
 
-**Đáp án:** Có nếu status CONFIRMED và nghiệp vụ đếm mọi đơn hợp lệ. Mã mẫu cho `TOTAL_COUNT=9`, bao gồm O03, trong khi `TOTAL_SUM_CENTS=13500`.
+**Answer:** Yes, if its status is `CONFIRMED` and business rules count all valid orders. The sample prints `TOTAL_COUNT=9`, including `O03`, with `TOTAL_SUM_CENTS=13500`.
 
-### 19.10. Remote có 16 DB connections, tạo 1.000 virtual threads sẽ chạy 1.000 SQL queries ngay chứ?
+### 19.10. With 16 DB Connections, Will 1,000 Virtual Threads Run 1,000 SQL Queries at Once?
 
-**Đáp án:** Không. Connection pool và năng lực database vẫn là bottleneck. Nhiều task sẽ chờ connection; cần pool/admission sizing và timeout, không tăng số kết nối vô điều kiện.
+**Answer:** No. The connection pool and database capacity remain the bottleneck. Most tasks will wait for connections; size pools/admission and timeouts instead of raising connections blindly.
 
-### 19.11. Enrichment của O02 hoàn tất sau O03; có được gắn response O03 vào O02?
+### 19.11. `O02`'s Enrichment Finishes After `O03`; May We Pair `O03`'s Response to `O02`?
 
-**Đáp án:** Không. Phải join theo `OrderKey`/request ID, hoặc duy trì ánh xạ Future→Order/Result; completion order không phải identity/order nghiệp vụ.
+**Answer:** No. Join by `OrderKey`/request ID or keep `Future`→`Order`/`Result` pairing; completion order is not business identity or order.
 
-### 19.12. Vì sao một batch 8/9 enrichment thành công chưa được gọi FINAL?
+### 19.12. Why Is an 8/9 Successful Enrichment Batch Not Ready for `FINAL`?
 
-**Đáp án:** Nếu contract yêu cầu cả 9 đơn phải enrich, còn 1 đơn timeout là dữ liệu thiếu. Cần fail, retry có kiểm soát, quarantine hoặc fallback được cho phép; không âm thầm publish `count=8`.
+**Answer:** If the contract requires all 9 orders enriched, 1 timed-out order means incomplete data. Fail, retry cleanly, quarantine, or use an approved fallback; never silently publish `count=8`.
 
-### 19.13. Tại sao virtual threads không cung cấp exactly-once?
+### 19.13. Why Don't Virtual Threads Provide Exactly-Once Semantics?
 
-**Đáp án:** Exactly-once end-to-end phụ thuộc source offsets, state checkpoint, dedup/idempotency, sink transaction, commit protocol và consumer. Thread scheduling không quyết định sự kiện phát lại hoặc side effect có bị nhân đôi.
+**Answer:** End-to-end exactly-once relies on source offsets, state checkpoints, dedup/idempotency, sink transactions, commit protocols, and consumer guarantees. Thread scheduling never determines whether replayed events or side effects duplicate.
 
-### 19.14. Late event có eventTime 10:03 nhưng enrichment hoàn tất lúc 10:12 thuộc window nào?
+### 19.14. A Late Event Has `eventTime=10:03` While Enrichment Finishes at `10:12`. Which Window Does It Belong To?
 
-**Đáp án:** Theo event-time window `[10:00,10:10)` nó thuộc window 10:00–10:10. Cách chấp nhận correction hay side-output phụ thuộc watermark/allowed lateness, không phụ thuộc lúc virtual thread hoàn tất.
+**Answer:** For event-time window `[10:00, 10:10)`, it belongs to `10:00–10:10`. Whether it triggers a correction or side output depends on watermarks and allowed lateness, not when the virtual thread finished.
 
-### 19.15. Khi nào có thể giữ platform threads hoặc reactive?
+### 19.15. When Should You Keep Platform Threads or Reactive Stacks?
 
-**Đáp án:** Khi công việc CPU-bound với số tác vụ nhỏ, platform-thread pool có thể đủ. Nếu toàn bộ stack reactive/non-blocking đã vận hành hiệu quả và có backpressure đúng, không cần chuyển đổi chỉ vì virtual threads mới. Lựa chọn dựa trên API, workload, latency, tài nguyên và chi phí vận hành.
+**Answer:** For CPU-bound workloads with moderate task counts, a platform-thread pool suffices. If an existing reactive/non-blocking stack already runs well with solid backpressure, there is no need to rewrite solely for new virtual threads. Choose based on APIs, workload, latency, resources, and operational cost.
 
-## 20. Checklist triển khai virtual threads cho DATA_PROCESSING
+## 20. Checklist for Deploying Virtual Threads in `DATA_PROCESSING`
 
-Trước khi vận hành, hãy trả lời:
+Before going to production, verify:
 
-- **Phiên bản:** Runtime thực sự là Java 21+? Có nhầm API preview với stable API không?
-- **Workload:** Tác vụ chủ yếu chờ I/O hay CPU-bound?
-- **Driver/client:** Blocking calls có tương thích với virtual threads theo runtime/driver thật không?
-- **Pinning:** Có blocking trong `synchronized` hoặc native calls của JDK 21 không?
-- **Ownership:** Một task đại diện record/request nào, có stable logical operation ID không?
-- **Source:** Input đã validate, dedup, chọn current revision và chốt source cut chưa?
-- **Join:** Remote response được ghép đúng `OrderKey`, không theo completion order?
-- **Admission:** Có giới hạn tasks chưa hoàn tất trước khi submit không?
-- **Capacity:** Có giới hạn active connections/RPCs và rate limit toàn cụm không?
-- **Timeout:** Connect, request, queue wait và global deadline được thiết kế thế nào?
-- **Cancellation:** Task hợp tác interruption, `finally` trả permit/connection không?
-- **Retry:** Có budget, backoff/jitter, circuit breaker và stable idempotency key?
-- **Failures:** `Future.get()` có nhận lỗi, không âm thầm bỏ một số rows không?
-- **Numerics:** Sum/count, amount=0, overflow, currency và grouping grain có đúng không?
-- **Parallelism:** CPU-heavy stages có executor/parallelism phù hợp thay vì fan-out vô hạn?
-- **Memory:** Có loại bỏ Futures đã hoàn tất, kiểm soát ThreadLocal, heap/GC và queue depth?
-- **Streaming:** Source offset, checkpoint, watermark, late correction, state TTL có hợp đồng?
-- **Distributed:** Partition ownership, retry partial, fencing và manifest coverage được kiểm chứng?
-- **Publication:** Sink có version/commit marker/idempotency và quality gate trước FINAL?
-- **Observability:** Có active I/O, queue wait, JFR pinning, 429, timeout, p95/p99, error/lag metrics?
-- **Testing:** Có fault injection cho timeout, cancel, pool exhaustion, lost ACK, replay, stale writer?
-- **Performance:** Đã benchmark cùng workload và đối soát kết quả trước khi so throughput?
+- **Version:** Is the runtime truly Java 21+? Are preview APIs confused with stable APIs?
+- **Workload:** Is the stage predominantly I/O-waiting or CPU-bound?
+- **Driver/client:** Are blocking calls compatible with virtual threads on the real runtime/driver?
+- **Pinning:** Does blocking occur inside `synchronized` or native calls on JDK 21?
+- **Ownership:** Which record/request does each task represent, and does it have a stable logical operation ID?
+- **Source:** Is input validated, deduplicated, reduced to current revisions, and pinned to a source cut?
+- **Join:** Are remote responses matched by `OrderKey`, never completion order?
+- **Admission:** Are incomplete tasks bounded before submission?
+- **Capacity:** Are active connections/RPCs and cluster-wide rate limits enforced?
+- **Timeouts:** How are connect, request, queue wait, and global deadlines configured?
+- **Cancellation:** Do tasks cooperate with interruption and release permits/connections in `finally`?
+- **Retries:** Are budgets, backoff/jitter, circuit breakers, and stable idempotency keys in place?
+- **Failures:** Does `Future.get()` observe failures without silently dropping rows?
+- **Numerics:** Are sum/count, `amount=0`, overflow, currency, and grouping grain correct?
+- **Parallelism:** Do CPU-heavy stages use bounded executors/parallelism instead of unbounded fan-out?
+- **Memory:** Are completed Futures released, and are `ThreadLocal`, heap/GC, and queue depth monitored?
+- **Streaming:** Are source offsets, checkpoints, watermarks, late corrections, and state TTLs specified?
+- **Distributed:** Are partition ownership, partial retries, fencing, and manifest coverage verified?
+- **Publication:** Does the sink enforce versions, commit markers, idempotency, and quality gates before `FINAL`?
+- **Observability:** Are active I/O, queue wait, JFR pinning, 429s, timeouts, p95/p99, errors, and lag measured?
+- **Testing:** Does fault injection cover timeouts, cancellation, pool exhaustion, lost ACKs, replays, and stale writers?
+- **Performance:** Were workloads benchmarked and outputs reconciled before comparing throughput?
 
-**Kết luận:** **Luồng ảo Java 21** giúp dùng phong cách code **blocking dễ đọc** cho một lượng lớn tác vụ **đang chờ I/O**, với khả năng JVM nhường carrier platform thread trong nhiều thao tác chờ được hỗ trợ. Đó là một cải tiến quan trọng cho những bước như HTTP/JDBC enrichment hoặc đọc/ghi I/O song song, nhưng **không thay CPU, connection pool, quota, timeout, backpressure, checkpoint hay sink transaction**. Trong **DATA_PROCESSING**, hãy dùng virtual threads như một **cơ chế thực thi**, đồng thời giữ bất biến về **source cut, grain, dedup, kết quả đúng theo key, quality gate và công bố có thẩm quyền**. Chỉ khi cả hai phần — **điều tiết tài nguyên** và **đúng dữ liệu** — được kiểm chứng thì pipeline mới có thể mở rộng an toàn.
+**Conclusion:** **Java 21 virtual threads** bring readable **blocking-style** code to large volumes of **I/O-waiting** work, allowing the JVM to yield carrier platform threads across supported wait points. This is a major step forward for HTTP/JDBC enrichment and parallel I/O, yet **it never replaces CPU cores, connection pools, quotas, timeouts, backpressure, checkpoints, or sink transactions**. In **DATA_PROCESSING**, treat virtual threads strictly as an **execution mechanism**, while upholding invariants for **source cuts, grain, dedup, keyed correctness, quality gates, and authoritative publication**. Only when both **resource throttling** and **data correctness** are verified can a pipeline scale safely.

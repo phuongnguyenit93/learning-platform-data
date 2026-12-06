@@ -1,135 +1,135 @@
-# Phân phối công việc không đều và tác vụ kéo dài bất thường
+# Uneven Work Distribution and Straggler Tasks
 
-> **Chương:** Đồng thời và song song  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API; phân biệt batch, streaming và xử lý phân tán, đồng thời xử lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Concurrency and Parallelism  
+> **Module:** `DATA_PROCESSING` — Design data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation combined with Java Collections and the Stream API; distinguish batch, streaming, and distributed processing while handling state, time windows, load throttling, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện **phân phối tải không đều** (*load imbalance*), **dữ liệu lệch** (*data skew*), **khóa nóng** (*hot key*) và **tác vụ chậm bất thường** (*straggler*), phân biệt với một task bị treo hoặc lỗi thật.
-2. Giải thích tại sao tổng số bản ghi chia đều không đồng nghĩa với **thời gian và chi phí xử lý** được chia đều.
-3. Đọc các chỉ số `task duration`, `queue wait`, `records/bytes`, `max/median`, `CPU/GC`, `I/O` và `stage completion time` để tìm nguyên nhân.
-4. So sánh phân công tĩnh, hàng đợi task động, work stealing, chia nhỏ chunk, phân vùng theo khóa, salting và partial aggregation.
-5. Viết Java 17 dùng `ExecutorService`, `Future` và `ExecutorCompletionService` để so sánh cách cấp việc tĩnh với cách nhận task động có giới hạn in-flight, rồi đối chiếu kết quả với baseline.
-6. Thiết kế timeout, retry, cancellation hoặc speculative execution mà không bỏ sót hay cộng hai lần một phần dữ liệu.
-7. Áp dụng kiểm soát skew/straggler cho batch, streaming theo cửa sổ và hệ phân tán; cân bằng hiệu năng với tính đúng, bộ nhớ, độ trễ và khả năng khôi phục.
+1. Identify **load imbalance**, **data skew**, **hot keys**, and **stragglers**, distinguishing them from truly hung or failed tasks.
+2. Explain why evenly splitting record counts does not mean **processing time and cost** are evenly split.
+3. Read `task duration`, `queue wait`, `records/bytes`, `max/median`, `CPU/GC`, `I/O`, and `stage completion time` metrics to isolate root causes.
+4. Compare static assignment, dynamic task queues, work stealing, smaller chunks, key partitioning, salting, and partial aggregation.
+5. Write Java 17 using `ExecutorService`, `Future`, and `ExecutorCompletionService` to compare static assignment against bounded-in-flight dynamic task pickup, then reconcile against a baseline.
+6. Design timeouts, retries, cancellation, or speculative execution without dropping or double-counting any slice of data.
+7. Apply skew/straggler mitigations across batch, windowed streaming, and distributed systems, balancing performance with correctness, memory, latency, and recoverability.
 
-## 2. Vấn đề: nhiều worker nhưng một worker làm hết phần khó
+## 2. Problem: Many Workers, Yet One Worker Does All the Hard Work
 
-Giả sử job `DATA_PROCESSING` có 12 chunk thanh toán, ba worker và mục tiêu tính `SUM/COUNT` theo khách hàng. Nếu mỗi worker nhận cố định bốn chunk, nhưng vài chunk đầu chứa nhiều bản ghi khó parse, join tốn kém hoặc phải chờ dịch vụ ngoài, thời gian có thể lệch mạnh:
+Suppose a `DATA_PROCESSING` job has 12 payment chunks, three workers, and computes `SUM/COUNT` per customer. If each worker statically receives four chunks, yet the first few chunks hold records that are hard to parse, expensive to join, or wait on external services, timings skew sharply:
 
 ```text
-Thời gian tương đối →
-Worker A: [ 80 ][ 60 ][10][10]                    tổng 160
-Worker B: [ 40 ][10][10][10]                       tổng  70
-Worker C: [10][10][10][10]                         tổng  40
+Relative time →
+Worker A: [ 80 ][ 60 ][10][10]                    total 160
+Worker B: [ 40 ][10][10][10]                       total  70
+Worker C: [10][10][10][10]                         total  40
 
-Thời điểm job kết thúc: khi worker CHẬM NHẤT xong = 160 đơn vị.
+Job finish time: when SLOWEST worker finishes = 160 units.
 ```
 
-Các số 80, 60, 40 và 10 chỉ là **chi phí giả định** (đơn vị minh họa), không phải số đo benchmark. Trong ví dụ này, hai worker có thể rảnh từ lâu trong khi worker A vẫn đang xử lý.
+The numbers 80, 60, 40, and 10 are **synthetic costs** (illustrative units), not benchmark measurements. Two workers sit idle early while Worker A keeps grinding.
 
-Nếu các chunk nhỏ được đưa vào một **hàng đợi chung có giới hạn** để worker rảnh lấy tiếp, công việc còn lại có thể được chia đều hơn. Nhưng nếu bản thân một task duy nhất mất 150 đơn vị và **không thể chia nhỏ**, không thuật toán xếp lịch nào làm thời gian hoàn tất task đó nhỏ hơn 150 chỉ bằng cách tăng số worker.
+If smaller chunks sit in a **shared bounded queue** for idle workers to pull, remaining work spreads more evenly. Yet if one individual task takes 150 units and **cannot be split**, no scheduling algorithm brings completion below 150 merely by adding workers.
 
-### Câu hỏi thiết kế cốt lõi
+### Core design question
 
-**Có thực sự cần giảm số lượng tác vụ hay cần giảm độ lệch của công việc nằm trên đường găng?** Một hệ có 100 worker không đạt mục tiêu nếu 99 worker xong sớm và một worker phải xử lý một phân vùng nặng gấp 1.000 lần.
+**Do we actually need fewer tasks, or do we need to reduce work skew on the critical path?** A 100-worker cluster fails its goal if 99 workers finish early while one worker grinds through a partition 1,000× heavier than the rest.
 
 ```mermaid
 flowchart LR
-    S[(Nguồn batch / stream)] --> P["Partition / chunk"]
-    P --> Q["Scheduler và bounded queue"]
+    S[(Batch / stream source)] --> P["Partition / chunk"]
+    P --> Q["Scheduler and bounded queue"]
     Q --> W1["Worker 1"]
     Q --> W2["Worker 2"]
     Q --> W3["Worker 3"]
-    W1 --> M["Merge partial / checkpoint"]
+    W1 --> M["Merge partials / checkpoint"]
     W2 --> M
     W3 --> M
-    M --> V["Đối soát và publish"]
+    M --> V["Reconcile and publish"]
     V --> O[(Sink)]
-    Q -. "metrics, task timeout, retry" .-> D[(Giám sát)]
+    Q -. "metrics, task timeout, retry" .-> D[(Monitoring)]
     W1 -. "duration, CPU, I/O, GC" .-> D
     W2 -. "duration, CPU, I/O, GC" .-> D
     W3 -. "duration, CPU, I/O, GC" .-> D
 ```
 
-Đây vừa là bài toán **lập lịch**, vừa là bài toán **cách chia dữ liệu**, **chi phí thuật toán** và **quản lý trạng thái**.
+This is simultaneously a **scheduling** problem, a **data-splitting** problem, an **algorithmic-cost** problem, and a **state-management** problem.
 
-## 3. Phân biệt imbalance, skew, hot key, straggler và hung task
+## 3. Distinguishing Imbalance, Skew, Hot Keys, Stragglers, and Hung Tasks
 
-| Thuật ngữ | Định nghĩa thực dụng | Dấu hiệu thường gặp |
+| Term | Practical definition | Common signs |
 |---|---|---|
-| **Load imbalance** | Tổng lượng việc hoặc thời gian xử lý phân bố không đều giữa worker | Một số worker rảnh, số khác còn bận |
-| **Data skew** | Số bản ghi/byte hoặc phân bố khóa lệch giữa partition | Một partition chứa phần lớn dữ liệu |
-| **Hot key** | Một khóa nhận số lượng sự kiện hoặc phép cập nhật rất lớn | `customerId=c-01` chiếm 50% nguồn |
-| **Straggler** | Task hoàn tất chậm nổi bật so với những task tương đương | `p99 task duration` rất cao, stage chờ vài task cuối |
-| **Hung/stuck task** | Task ngừng tiến triển hoặc không có giới hạn chờ hợp lý | Không tăng số bản ghi, giữ lock/I/O vô hạn |
-| **Head-of-line blocking** | Một task chậm cản công việc/kết quả phía sau do thứ tự chờ | Coordinator chờ task đầu dù task sau xong |
-| **Resource contention** | Các task tranh CPU, RAM, lock, disk hoặc kết nối | Thêm worker làm throughput giảm |
+| **Load imbalance** | Total work or processing time distributed unevenly across workers | Some workers sit idle while others stay busy |
+| **Data skew** | Record/byte counts or key distribution skewed across partitions | One partition holds most of the data |
+| **Hot key** | One key receives a disproportionately large volume of events or updates | `customerId=c-01` accounts for 50% of input |
+| **Straggler** | Task completing noticeably slower than peer tasks | Very high `p99 task duration`; stage waits on the last few tasks |
+| **Hung/stuck task** | Task stopped making progress or lacks reasonable wait limits | Processed count flatlines; holds locks/I/O indefinitely |
+| **Head-of-line blocking** | One slow task stalls downstream work/results due to order requirements | Coordinator waits on first task even after later tasks finish |
+| **Resource contention** | Tasks compete for CPU, RAM, locks, disk, or connections | Adding workers lowers throughput |
 
-**Không đồng nhất skew với straggler.** Partition có nhiều dữ liệu hơn có thể luôn chậm — đây là bất cân bằng có tính hệ thống. Một task có cùng kích thước với task khác nhưng chạy trên node đang GC dài, ổ đĩa lỗi hoặc API timeout cũng có thể thành straggler.
+**Do not confuse skew with stragglers.** A partition holding much more data will consistently run slowly—that is systematic imbalance. A same-sized task stuck on a node suffering long GC pauses, bad disks, or API timeouts also becomes a straggler.
 
-**Không mặc định task lâu là hỏng.** Một task hợp lệ có thể tốn thời gian vì input nhiều, phép join có fan-out hoặc xử lý một bản ghi đặc biệt đắt. Ngược lại, task treo có thể cần hủy và retry, nhưng quyết định này phải dựa trên tiến độ và deadline thay vì một ngưỡng ngẫu nhiên.
+**Do not automatically assume a slow task is broken.** A valid task may run long because of larger inputs, join fan-out, or one costly record. Conversely, a hung task may need cancellation and retry, yet that decision must rest on progress and deadlines rather than an arbitrary threshold.
 
-## 4. “Chia đều số hàng” không phải “chia đều chi phí”
+## 4. "Even Row Counts" Does Not Mean "Even Cost"
 
-Một bản ghi có thể tốn 0,1 ms để chuẩn hóa, bản ghi khác cần vài giây vì:
+One record may take 0.1 ms to normalize, while another takes seconds due to:
 
-- JSON lồng sâu, chuỗi dài, regex phức tạp hoặc giải nén tốn CPU.
-- Lookup hồ sơ khách hàng mất nhiều thời gian do cache miss, retry hoặc `429`.
-- Một payment join với hàng nghìn bản ghi tham chiếu khiến **fan-out** tăng.
-- Một customer có nhiều giao dịch khiến `groupBy` hoặc state store phân vùng theo key bị nóng.
-- Dữ liệu thời gian không đều: một giờ có rất nhiều event, giờ khác gần như rỗng.
-- Disk spill, GC, page fault hoặc network shuffle diễn ra ở một số worker.
+- Deeply nested JSON, huge strings, complex regexes, or CPU-heavy decompression.
+- Customer profile lookups suffering cache misses, retries, or `429`s.
+- A payment joining thousands of reference rows, spiking **fan-out**.
+- One customer having massive transaction counts, heating up keyed `groupBy` or state stores.
+- Temporal skew: one hour holds massive event bursts while another is nearly empty.
+- Disk spills, GC pauses, page faults, or network shuffles striking specific workers.
 
-### Ba đại lượng khác nhau
+### Three distinct quantities
 
-| Đại lượng | Ví dụ | Có đủ để dự đoán thời gian? |
+| Quantity | Example | Enough to predict runtime? |
 |---|---|---|
-| `rows` | 10.000 dòng/task | Không, vì dòng có chi phí khác nhau |
-| `bytes` | 20 MB/task | Chưa đủ, vì thuật toán và lookup khác nhau |
-| `estimatedCost` | CPU ước tính, join fan-out, cache miss, I/O | Tốt hơn nếu mô hình được đo và cập nhật |
+| `rows` | 10,000 rows/task | No, per-row cost varies |
+| `bytes` | 20 MB/task | Still insufficient, as algorithms and lookups vary |
+| `estimatedCost` | Estimated CPU, join fan-out, cache misses, I/O | Better if the cost model is measured and calibrated |
 
-Khi chưa biết chi phí chính xác, dùng **chunk nhỏ vừa phải + lịch lấy việc động** thường linh hoạt hơn gán sẵn một tập lớn cho từng worker. Tuy nhiên, quá nhiều chunk nhỏ cũng tạo overhead scheduling, serialize, merge và checkpoint.
+When exact costs are unknown, **moderately small chunks + dynamic work pickup** adapt better than statically pre-assigning large sets per worker. Too many tiny chunks, however, inflate scheduling, serialization, merge, and checkpoint overhead.
 
-## 5. Đường găng và thời gian hoàn thành cả stage
+## 5. Critical Path and Whole-Stage Completion Time
 
-Gọi `w_i` là thời gian xử lý task `i`, `P` là số worker giống nhau và `T` là thời gian hoàn tất stage, bỏ qua overhead và phụ thuộc giữa task.
+Let `w_i` be task `i`'s duration, `P` identical workers, and `T` stage completion time, ignoring overhead and inter-task dependencies.
 
-Hai cận dưới hữu ích:
+Two useful lower bounds:
 
 \[
 T\ge\max\left(\frac{\sum_i w_i}{P},\ \max_i w_i\right).
 \]
 
-- `(\sum_i w_i)/P` là cận do **tổng công việc**.
-- `max_i w_i` là cận do **task nặng nhất không thể chia**.
+- `(\sum_i w_i)/P` is the **total-work** bound.
+- `max_i w_i` is the **largest indivisible task** bound.
 
-Trong ví dụ 12 task ở mục 2:
+In the 12-task example from Section 2:
 
 \[
 \sum_i w_i=270,\quad P=3,\quad
 \frac{270}{3}=90,\quad\max_i w_i=80.
 \]
 
-Vậy cận dưới lý tưởng là **90 đơn vị**. Cách chia tĩnh đã minh họa cần 160 đơn vị vì worker A mang phần lớn công việc. Điều phối động có cơ hội giảm khoảng cách đến cận dưới, nhưng không bảo đảm đạt 90 vì các task không chia được tùy ý và có overhead.
+Ideal lower bound is **90 units**. The static split shown took 160 units because Worker A carried the heaviest chunk cluster. Dynamic scheduling can close the gap toward the lower bound, yet cannot guarantee hitting 90 since tasks are indivisible and overhead exists.
 
-### Các chỉ số cần hiểu riêng
+### Metrics to keep distinct
 
-- **Makespan/stage duration:** thời gian từ lúc stage bắt đầu đến lúc **mọi task cần thiết** hoàn tất và đủ điều kiện merge.
-- **Task latency:** thời gian một task mất sau khi bắt đầu chạy.
-- **Queue wait:** thời gian task nằm trong hàng chờ trước khi chạy.
-- **End-to-end latency:** còn bao gồm đọc nguồn, shuffle, merge, ghi sink và commit.
-- **Tail latency:** các giá trị cao như p95/p99; một vài task cuối có thể quyết định makespan.
+- **Makespan/stage duration:** time from stage start until **all required tasks** finish and qualify for merging.
+- **Task latency:** duration of one task once it begins running.
+- **Queue wait:** time a task waits in the queue before running.
+- **End-to-end latency:** also includes source reads, shuffles, merges, sink writes, and commits.
+- **Tail latency:** high percentiles such as p95/p99; a handful of trailing tasks often dictate makespan.
 
-Đừng lấy trung bình task duration rồi suy rằng stage sẽ kết thúc khi “trung bình x số chunk / số worker”. Đuôi phân phối và ranh giới phụ thuộc cũng quan trọng.
+Never multiply mean task duration by `chunks / workers` to predict stage completion. Distribution tails and dependency barriers matter just as much.
 
-## 6. Phân công tĩnh và điều phối động
+## 6. Static Assignment vs. Dynamic Scheduling
 
-### Phân công tĩnh (static assignment)
+### Static assignment
 
-Mỗi worker nhận trước một tập partition/chunk cố định:
+Each worker receives a fixed set of partitions/chunks upfront:
 
 ```text
 Worker 1 ← Chunk [0..3]
@@ -137,75 +137,75 @@ Worker 2 ← Chunk [4..7]
 Worker 3 ← Chunk [8..11]
 ```
 
-**Ưu điểm:** đơn giản, có thể giữ locality, phù hợp khi cần một owner ổn định cho state theo key, dễ dự đoán số file/partition của mỗi worker.
+**Advantages:** simple, preserves locality, fits when keyed state requires a stable owner, predictable file/partition assignment per worker.
 
-**Hạn chế:** nếu chi phí mỗi nhóm lệch nhau, worker nhanh không dễ lấy bớt phần chưa xử lý của worker chậm. Một phần rất nặng có thể quyết định thời gian toàn job.
+**Limitations:** when chunk costs diverge, fast workers cannot easily pick up remaining work from slow workers. One heavy slice dictates total job time.
 
-### Điều phối động (dynamic task scheduling)
+### Dynamic task scheduling
 
-Thay vì gán một danh sách lớn cố định, coordinator tạo **nhiều task nhỏ đủ độc lập**, đưa vào queue có hạn. Worker nào hoàn thành sẽ nhận task kế tiếp:
+Instead of fixed large assignments, the coordinator produces **many small independent tasks** into a bounded queue. Whichever worker finishes picks up the next task:
 
 ```text
 Queue: [C1][C2][C3][C4][C5][C6]...
          ↓    ↓    ↓
-       Worker A/B/C lấy việc khi có slot
+       Workers A/B/C pull work as slots open
 
-Worker nào xong trước → lấy chunk tiếp theo.
+Whichever worker finishes first → takes the next chunk.
 ```
 
-Dynamic scheduling có thể san đều nhiều task tốn thời gian khác nhau, nhưng **không tự tách** một task đang chạy kéo dài và không giải quyết một khóa có trạng thái bắt buộc xử lý tuần tự.
+Dynamic scheduling smooths out uneven task durations, yet **cannot split** a single long-running task already in flight, nor solve a stateful key requiring sequential execution.
 
-### Work stealing khác “queue task động”
+### Work stealing differs from a "dynamic task queue"
 
-**Work stealing** là một thuật toán lập lịch trong đó worker có thể lấy task từ hàng công việc của worker khác khi rảnh. `ForkJoinPool` là cơ chế Java thường gắn với kiểu work stealing cho các tác vụ thích hợp.
+**Work stealing** is a scheduling algorithm where idle workers steal tasks from another worker's local deque. `ForkJoinPool` is Java's classic work-stealing mechanism for suitable tasks.
 
-Ngược lại, `Executors.newFixedThreadPool` với nhiều tác vụ trong **queue chung** có thể cấp việc động nhưng **không phải ví dụ chứng minh cơ chế work stealing**. Không gọi hai thuật toán là một chỉ vì task được phân phối lại theo thời gian.
+By contrast, `Executors.newFixedThreadPool` pulling tasks from a **shared queue** schedules dynamically, yet **is not work stealing**. Never conflate the two algorithms just because tasks get distributed dynamically over time.
 
-| Chiến lược | Khi phù hợp | Điểm cần bảo vệ |
+| Strategy | When suitable | What to protect |
 |---|---|---|
-| Static partition ownership | Keyed state, thứ tự per key, locality cao | Skew/hot key, worker chậm |
-| Dynamic bounded queue | Các chunk độc lập, chi phí khó đoán | Backpressure, trùng task, memory budget |
-| Work stealing | Nhiều tác vụ có thể chia nhỏ, thường CPU-bound | Overhead, locality, task blocking dài |
-| Adaptive chunk splitting | Task lớn có thể tách phần chưa xử lý | Exactly-once ownership và commit |
-| Salting + two-stage merge | Hot key có phép tổng kết hợp | Bảo toàn khóa gốc và chống double-count |
+| Static partition ownership | Keyed state, per-key ordering, high locality | Skew/hot keys, slow workers |
+| Dynamic bounded queue | Independent chunks, unpredictable costs | Backpressure, duplicate tasks, memory budget |
+| Work stealing | Many splittable, mostly CPU-bound tasks | Overhead, locality, long blocking tasks |
+| Adaptive chunk splitting | Huge tasks can split unprocessed ranges | Exactly-once ownership and commits |
+| Salting + two-stage merge | Hot keys with associative aggregation | Preserving original keys and preventing double-counts |
 
-## 7. Ví dụ tính tay: điều phối động có thể giúp bao nhiêu?
+## 7. Hand-Calculated Example: How Much Can Dynamic Scheduling Help?
 
-Giả sử 12 task có chi phí theo thứ tự nguồn:
+Suppose 12 tasks have costs in source order:
 
 ```text
 Task:  T1 T2 T3 T4 | T5 T6 T7 T8 | T9 T10 T11 T12
 Cost:  80 60 10 10 | 40 10 10 10 | 10  10  10  10
 ```
 
-Nếu gán bốn task liên tiếp cho từng worker, tổng chi phí là:
+Assigning four contiguous tasks per worker statically yields:
 
-| Worker | Tổng chi phí | Tình trạng |
+| Worker | Total cost | Status |
 |---|---:|---|
-| A | 160 | Chậm nhất, quyết định thời gian hoàn tất |
-| B | 70 | Rảnh sớm |
-| C | 40 | Rảnh sớm nhất |
+| A | 160 | Slowest, determines completion time |
+| B | 70 | Idle early |
+| C | 40 | Idle earliest |
 
-Nếu cấp 12 task riêng biệt, ba worker có thể nhận các task nhỏ khi rảnh. Công việc tổng vẫn là **270 đơn vị**, không đổi; cải thiện đến từ việc giảm **thời gian nhàn rỗi** chứ không phải bỏ bớt dữ liệu.
+When dispatching 12 separate tasks, three workers pull small tasks as they become free. Total work remains **270 units**; gains come from cutting **idle time**, not skipping data.
 
-Kết quả thực phụ thuộc thứ tự xếp hàng, thời gian thực tế, overhead và các ràng buộc state. Một thuật toán lịch động không bắt buộc ra đúng cận 90, và nếu task 80 tốn I/O trên một disk chung, thêm concurrency có thể gây tranh chấp thay vì giúp.
+Actual savings depend on queueing order, real execution timings, overhead, and state constraints. Dynamic scheduling does not guarantee reaching the lower bound 90, and if the 80-cost task saturates a shared disk, adding concurrency can cause contention instead of helping.
 
-**Lưu ý về benchmark:** nếu mô phỏng chi phí bằng `Thread.sleep`, thời gian tường chỉ minh họa việc xen kẽ **chờ**, không mô phỏng độ bão hòa CPU thật. Không dùng kết quả sleep để khẳng định speedup khi parse/hash nặng CPU.
+**Benchmark note:** simulating cost with `Thread.sleep` measures **interleaved waits**, not real CPU saturation. Never cite sleep-based timings as speedup proof for CPU-heavy parsing or hashing.
 
-## 8. Java 17 hoàn chỉnh: so sánh static và dynamic bounded scheduling
+## 8. Complete Java 17 Example: Static vs. Dynamic Bounded Scheduling
 
-Chương trình dùng 12 giao dịch có thời gian chờ giả lập khác nhau. Mục tiêu nghiệp vụ là tổng `SUM/COUNT` cho các giao dịch `PAID` theo `customerId`. Cả hai chế độ phải cho cùng kết quả như cách tính tuần tự từ nguồn.
+This program uses 12 transactions with varied simulated wait durations. The business goal is `SUM/COUNT` for `PAID` transactions by `customerId`. Both modes must match sequential calculation from the source.
 
-**Đặc điểm thiết kế:**
+**Design features:**
 
-- **Static:** ba task, mỗi task sở hữu một đoạn gồm bốn giao dịch liên tiếp.
-- **Dynamic:** một giao dịch tương ứng một task nhỏ; ba worker lấy task từ pool, đồng thời coordinator giữ tối đa **6 task in-flight** (gồm đang chạy và đang chờ).
-- Mỗi task tạo `Map` riêng, chỉ luồng coordinator hợp nhất partial result.
-- Thứ tự hoàn thành **không** ảnh hưởng `SUM/COUNT` vì dùng `BigDecimal` và `Math.addExact` theo hợp đồng.
-- Không có lỗi dữ liệu trong ví dụ; mọi `paymentId` khác nhau. Khi có retry hay duplicate, cần thiết kế thêm dedup/commit.
-- `Thread.sleep` chỉ mô phỏng độ lệch chi phí, không đại diện cho phép biến đổi CPU.
+- **Static:** three tasks, each owning a contiguous slice of four transactions.
+- **Dynamic:** one transaction per small task; three workers pull from the pool while the coordinator caps **in-flight tasks at 6** (running + queued).
+- Each task builds a private `Map`; only the coordinator thread merges partial results.
+- Completion order **does not** alter `SUM/COUNT` thanks to contracted `BigDecimal` and `Math.addExact`.
+- Zero bad records in the demo; all `paymentId`s are distinct. With retries or duplicates, add dedup/commit protocols.
+- `Thread.sleep` simulates cost skew only, not CPU transformations.
 
-Lưu thành `SkewedTaskSchedulingExample.java` rồi chạy với Java 17:
+Save as `SkewedTaskSchedulingExample.java` and run on Java 17:
 
 ```java
 import java.math.BigDecimal;
@@ -277,7 +277,7 @@ public class SkewedTaskSchedulingExample {
         long paid = 0;
         for (Payment payment : rows) {
             validate(payment);
-            // Mô phỏng chờ I/O. Sleep có thể bị ngắt khi cancel.
+            // Simulates I/O wait. Sleep is interruptible on cancel.
             Thread.sleep(payment.simulatedWaitMillis());
             if (payment.status() == Status.PAID) {
                 paid = Math.addExact(paid, 1);
@@ -315,7 +315,7 @@ public class SkewedTaskSchedulingExample {
         }
     }
 
-    // Mỗi worker được giao trước một đoạn liên tiếp của nguồn.
+    // Each worker is assigned a contiguous slice of the source upfront.
     static Summary staticSchedule(
             List<Payment> input, int workers) throws Exception {
         if (workers <= 0) {
@@ -349,7 +349,7 @@ public class SkewedTaskSchedulingExample {
         }
     }
 
-    // Worker rảnh nhận task kế; không submit vô hạn vào queue.
+    // Idle workers pull next task; never submit unboundedly into queue.
     static Summary dynamicSchedule(
             List<Payment> input,
             int workers,
@@ -365,7 +365,7 @@ public class SkewedTaskSchedulingExample {
         int inFlight = 0;
         try {
             for (int i = 0; i < input.size(); i++) {
-                // Nếu đủ slot, chờ một kết quả rồi mới nhận task mới.
+                // When full, wait for one completion before submitting another.
                 if (inFlight == maxInFlight) {
                     accumulator.accept(done.take().get());
                     inFlight--;
@@ -387,7 +387,7 @@ public class SkewedTaskSchedulingExample {
         }
     }
 
-    // Baseline độc lập với lịch thực thi, không mô phỏng chờ.
+    // Schedule-independent baseline without simulated waits.
     static Summary reference(List<Payment> input) {
         Map<String, Stats> totals = new HashMap<>();
         long paid = 0;
@@ -460,7 +460,7 @@ public class SkewedTaskSchedulingExample {
 }
 ```
 
-Phần **nghiệp vụ** của đầu ra phải là:
+The **business** part of the output must be:
 
 ```text
 Scanned=12 Paid=11
@@ -468,107 +468,107 @@ c-01 sum=33.00 count=4
 c-02 sum=37.00 count=4
 c-03 sum=18.00 count=3
 Matches reference: true
-Static elapsed ms: <thay đổi theo lần chạy>
-Dynamic elapsed ms: <thay đổi theo lần chạy>
+Static elapsed ms: <varies per run>
+Dynamic elapsed ms: <varies per run>
 ```
 
-### Đọc đúng ý nghĩa chương trình
+### Reading the program accurately
 
-1. Trong `staticSchedule`, mỗi task gồm một đoạn dữ liệu liên tiếp. Mỗi worker xử lý tuần tự các bản ghi thuộc đoạn đó; chi phí chờ `80+60+10+10` của đoạn đầu gây lệch tải.
-2. Trong `dynamicSchedule`, từng payment là một task nhỏ. Worker rảnh nhận task tiếp từ queue của pool; coordinator có `maxInFlight=6` để **không submit toàn bộ nguồn vô hạn**.
-3. `ExecutorCompletionService.take()` trả một task đã hoàn thành, không theo thứ tự nguồn. Điều này an toàn cho phép `SUM/COUNT` đã chọn vì không có yêu cầu chọn `first/last` theo thứ tự.
-4. `Accumulator` chỉ được luồng điều phối sửa. `HashMap` cục bộ của task không bị nhiều worker sửa đồng thời; `Map.copyOf` biểu diễn partial đã hoàn thành.
-5. `acceptedTaskIds` phát hiện một task result có cùng ID được merge hai lần trong một lượt chạy. Nó **không phải** giao thức exactly-once sau restart hay giữa các node vì state này chỉ ở RAM.
-6. `reference` cộng trực tiếp từ nguồn không dùng `Thread.sleep` và không phụ thuộc chia task; kiểm tra thêm số `PAID` và kết quả từng khách hàng.
-7. `staticMillis` và `dynamicMillis` chỉ là số đo một lần bằng đồng hồ monotonic `System.nanoTime()`. Một lần chạy không đủ để kết luận phương án động luôn nhanh hơn; cần warm-up, nhiều lần lặp, kiểm soát môi trường và so theo phân phối.
-8. `shutdownNow()` chỉ **yêu cầu ngắt** các task còn lại; production cần deadline, xử lý interruption, chờ termination, dọn state và bảo đảm task thất bại không publish một phần output.
+1. In `staticSchedule`, each task holds a contiguous slice. Each worker processes its slice sequentially; the `80+60+10+10` wait in the first slice causes load imbalance.
+2. In `dynamicSchedule`, each payment is a small task. Idle workers pull the next task from the pool queue; the coordinator sets `maxInFlight=6` to **avoid unbounded source submission**.
+3. `ExecutorCompletionService.take()` returns whichever task finished next, out of source order. This is safe for our chosen `SUM/COUNT` because nothing relies on `first/last` ordering.
+4. `Accumulator` is mutated only by the coordinator thread. Task-local `HashMap`s are never mutated concurrently; `Map.copyOf` represents finished partials.
+5. `acceptedTaskIds` catches the same task result ID being merged twice within one run. It is **not** cross-restart or cross-node exactly-once since state lives solely in RAM.
+6. `reference` sums directly from source without `Thread.sleep` or task splitting, checking `PAID` count and per-customer results.
+7. `staticMillis` and `dynamicMillis` are single monotonic clock readings via `System.nanoTime()`. One run never proves dynamic always wins; use warmup, repeated iterations, controlled environments, and distribution comparisons.
+8. `shutdownNow()` only **requests interruption** on remaining tasks; production needs deadlines, interrupt handling, termination awaits, state cleanup, and guards so failed tasks never publish partial output.
 
-**Giới hạn của ví dụ:** đây là bài tập scheduling cho một `List` nhỏ, không triển khai global dedup theo `paymentId`, nguồn streaming không kết thúc, remote API, checkpoint bền vững, speculative execution hay transactional sink. Trong hệ thật, phải đọc nguồn theo chunk có giới hạn byte và dùng cơ chế commit phù hợp.
+**Example limitations:** this is a scheduling exercise over a small `List`—not global dedup by `paymentId`, unbounded streaming, remote APIs, durable checkpoints, speculative execution, or transactional sinks. Real systems read byte-bounded chunks and enforce durable commit protocols.
 
-## 9. Tăng tốc không đồng nghĩa tăng đúng số worker
+## 9. Speedup Does Not Mean Blindly Adding Workers
 
-Khi có nhiều task độc lập và nhiều lõi sẵn có, parallelism có thể tăng throughput. Nhưng số worker càng lớn không luôn càng tốt:
+With independent tasks and spare cores, parallelism increases throughput. Yet more workers are not always better:
 
-| Tăng worker trong tình huống | Hệ quả có thể xảy ra |
+| Adding workers when | Possible consequence |
 |---|---|
-| CPU đã bão hòa | Context switching, cache miss và GC tăng |
-| Nguồn/sink disk đang nghẽn | Tranh I/O, mỗi task chờ lâu hơn |
-| Dịch vụ tra cứu có quota | `429`, retry, circuit breaker hoặc giảm throughput |
-| HashMap/partial state quá lớn | Nhiều task giữ map cùng lúc làm heap tăng |
-| Một hot key phải xử lý tuần tự | Vẫn bị một owner chậm; worker khác rảnh |
-| Một task không thể chia | Cận dưới `max_i w_i` không giảm |
-| Chunk quá nhỏ | Overhead submit/context/merge vượt lợi ích |
+| CPU is already saturated | Context switches, cache misses, and GC rise |
+| Source/sink disk is bottlenecked | I/O contention slows every task |
+| Lookup service has quotas | `429`s, retries, circuit breakers, or lower throughput |
+| `HashMap`/partial state is huge | Many concurrent partial maps bloat heap |
+| One hot key must run serially | Still stalled on one owner; other workers sit idle |
+| One indivisible task dominates | Lower bound `max_i w_i` does not shrink |
+| Chunks are too small | Submit/context/merge overhead exceeds work |
 
-**Công thức định hướng**, không thay thế benchmark: với `f` là tỷ lệ phần việc bắt buộc tuần tự và `P` worker, mô hình Amdahl cho cận tốc độ tăng:
+**Guiding formula**, not a substitute for benchmarking: with `f` being the strictly sequential fraction and `P` workers, Amdahl's law bounds speedup by:
 
 \[
 \operatorname{Speedup}(P)
 \le \frac{1}{f+\frac{1-f}{P}}.
 \]
 
-Nếu 20% thời gian ở merge/commit tuần tự, bốn worker lý tưởng chỉ cho tối đa `2,5x`. Khi phân vùng lệch, cận thực tế có thể thấp hơn nữa.
+If 20% of time goes to sequential merge/commit, four workers ideally deliver at most `2.5x`. Under skewed partitions, actual speedup drops even lower.
 
-## 10. Chọn kích thước chunk và giới hạn in-flight
+## 10. Choosing Chunk Size and In-Flight Bounds
 
-Chunk lớn giúp giảm số task và overhead. Chunk nhỏ giúp worker rảnh nhận việc mới, làm mịn chênh lệch chi phí và retry một phạm vi nhỏ hơn. Cần cân bằng:
+Large chunks reduce task counts and overhead. Small chunks let idle workers grab work, smooth cost skew, and shrink retry scopes. Balance the trade-offs:
 
-| Yếu tố | Chunk quá lớn | Chunk quá nhỏ |
+| Factor | Overly large chunk | Overly small chunk |
 |---|---|---|
-| Cân bằng tải | Một task nặng thành straggler | Phân việc động linh hoạt hơn |
-| Scheduling overhead | Thấp | Cao |
-| Bộ nhớ mỗi task | Có thể lớn | Thường nhỏ, nhưng metadata nhiều |
-| Retry cost | Phải làm lại nhiều dữ liệu | Làm lại ít dữ liệu hơn |
-| Locality/batch I/O | Có thể tốt | Tăng seek/request overhead |
-| Merge/shuffle | Ít partial | Nhiều partial, nhiều commit |
+| Load balancing | One heavy task becomes a straggler | Dynamic scheduling balances smoothly |
+| Scheduling overhead | Low | High |
+| Per-task memory | Can be large | Usually small, though metadata multiplies |
+| Retry cost | Must recompute lots of data | Recomputes less data |
+| Locality/batch I/O | Often good | Increases seek/request overhead |
+| Merge/shuffle | Fewer partials | Many partials, more commits |
 
-### Đặt ngân sách bằng byte
+### Budget in bytes
 
-Nếu có tối đa `Q` chunk in-flight, mỗi chunk dùng tối đa `B` byte dữ liệu, phần bộ nhớ chunk có cận sơ bộ:
+With at most `Q` chunks in flight and each chunk holding up to `B` data bytes, rough chunk memory is bounded by:
 
 \[
 \mathrm{memoryChunks}\lesssim Q\times B.
 \]
 
-Cần cộng thêm map partial, queue metadata, buffer I/O, object overhead và merge state. `maxRows=10.000` không đủ bảo vệ RAM nếu một row có thể dài vài MB; phải có giới hạn kích thước record/byte.
+Add partial maps, queue metadata, I/O buffers, object overhead, and merge state. `maxRows=10,000` fails to protect RAM if a single row can span megabytes; enforce record/byte size bounds.
 
-### Bounded queue là backpressure
+### Bounded queues are backpressure
 
-Khi đạt `maxInFlight`, coordinator chờ task hoàn thành **trước khi nhận thêm** dữ liệu. Nếu nguồn vẫn đọc vô hạn vào một danh sách khác, backpressure thực tế không hoạt động.
+Upon hitting `maxInFlight`, the coordinator waits for a completion **before admitting more**. If the source keeps reading infinitely into another list, backpressure isn't actually working.
 
-`Executors.newFixedThreadPool` **không tự** đặt giới hạn số task submit: hàng đợi mặc định có thể tăng. Dùng `Semaphore`, bounded queue hoặc vòng cấp việc có số in-flight rõ ràng. Nếu có rate limit dịch vụ ngoài, giới hạn request/giây là lớp **khác** với worker count và in-flight.
+`Executors.newFixedThreadPool` **does not automatically** cap submitted tasks: its default queue grows freely. Use `Semaphore`, bounded queues, or explicit in-flight loops. External API rate limits (requests/sec) require a **separate** layer beyond worker count and in-flight caps.
 
-## 11. Task kéo dài vì dữ liệu hay vì tài nguyên?
+## 11. Is a Task Slow Because of Data or Resources?
 
-Tình huống “task mất 10 phút thay vì 10 giây” cần điều tra theo nhiều chiều:
+Investigating "this task took 10 minutes instead of 10 seconds" requires checking multiple angles:
 
-| Quan sát | Giả thuyết cần kiểm tra |
+| Observation | Hypothesis to test |
 |---|---|
-| Rows/bytes của task cao vượt trội | Skew do chia dữ liệu hoặc partition lớn |
-| Rows bằng nhau nhưng join output cao | Fan-out/độ phức tạp thuật toán khác nhau |
-| CPU dùng gần 100% trong task | Phép tính nặng, regex/backtracking, key hot |
-| CPU thấp, I/O wait cao | Disk/network, remote service, spill |
-| GC pause rất dài | Heap pressure, map nhóm lớn, nhiều object |
-| Queue wait cao nhưng execute time thấp | Thiếu worker, queue nghẽn hoặc ưu tiên không công bằng |
-| Retry lặp lại, nhiều `429/503` | Quota/sự cố downstream, backoff chưa đúng |
-| Cùng partition luôn chậm trên nhiều node | Data skew hoặc dữ liệu đặc biệt |
-| Task chậm chỉ trên một node | Disk, CPU contention, network, GC của node đó |
-| Không có tiến độ nhiều phút | Có thể hung/deadlock, blocked lock, wait không timeout |
+| Task rows/bytes vastly exceed peers | Skew from data splits or oversized partition |
+| Equal rows yet huge join output | Join fan-out / different algorithmic complexity |
+| CPU near 100% inside task | Heavy compute, regex backtracking, hot keys |
+| Low CPU, high I/O wait | Disk/network lag, remote service, spill |
+| Very long GC pauses | Heap pressure, huge group maps, object churn |
+| High queue wait, low execution time | Too few workers, jammed queue, unfair scheduling |
+| Repeated retries, many `429/503`s | Downstream quota/outage, poor backoff |
+| Same partition slow on every node | Data skew or toxic/expensive record |
+| Slow only on one node | Node-local disk, CPU contention, network, or GC |
+| Zero progress for minutes | Likely hung/deadlock, blocked lock, timeout-less wait |
 
-**Không nhìn duy nhất task duration.** Một task có thể mất 5 phút từ lúc submit nhưng chỉ thực thi 10 giây sau khi chờ queue 4 phút 50 giây. Trường hợp này cần chữa nghẽn queue, không phải chia nhỏ phép toán bên trong.
+**Never look solely at total task duration.** A task taking 5 minutes since submission may have sat 4m50s in the queue and run in 10s. That needs queue relief, not splitting its inner computation.
 
-## 12. Đo skew và straggler bằng số liệu
+## 12. Measuring Skew and Stragglers Quantitatively
 
-Đối với mỗi task/partition, thu:
+Per task/partition, collect:
 
-- `taskId`, `partitionId`, `attemptId`, `workerId` và thời điểm bắt đầu/kết thúc.
-- `recordsIn`, `bytesIn`, `recordsOut`, `joinFanout` và `uniqueKeys`.
-- `queueWaitMs`, `processMs`, `shuffleReadMs`, `spillBytes`, `GCpauseMs` và `remoteWaitMs`.
-- `retries`, `timeoutCount`, `errorCode`, `progressCounter` và số bản ghi đã commit.
-- `heapUsed`, `CPUutilization`, `diskThroughput`, `networkBytes` và lượng queue chờ.
+- `taskId`, `partitionId`, `attemptId`, `workerId`, and start/end timestamps.
+- `recordsIn`, `bytesIn`, `recordsOut`, `joinFanout`, and `uniqueKeys`.
+- `queueWaitMs`, `processMs`, `shuffleReadMs`, `spillBytes`, `GCpauseMs`, and `remoteWaitMs`.
+- `retries`, `timeoutCount`, `errorCode`, `progressCounter`, and committed record count.
+- `heapUsed`, `CPUutilization`, `diskThroughput`, `networkBytes`, and queue depth.
 
-### Chỉ số mất cân bằng
+### Imbalance ratio
 
-Với task có thời gian dương, có thể quan sát tỷ lệ:
+For tasks with positive duration, examine:
 
 \[
 \mathrm{tailRatio}=
@@ -576,29 +576,29 @@ Với task có thời gian dương, có thể quan sát tỷ lệ:
 {\mathrm{median}(\mathrm{taskDuration})}.
 \]
 
-Ví dụ max 600 giây, median 30 giây → `tailRatio=20`. Đây là **tín hiệu điều tra**, không phải tiêu chuẩn chung rằng cứ trên 20 là lỗi: task có thể chứa dữ liệu nhiều hơn có chủ đích.
+E.g., max 600s, median 30s → `tailRatio=20`. This is an **investigation trigger**, not a universal rule that >20 means a bug: one task might intentionally hold more data.
 
-Để phân biệt, cũng so `bytes/medianBytes`, `records/medianRecords`, cost per row, p95/p99 và tỷ lệ worker nhàn rỗi. Với chỉ một hoặc vài task, median/p99 ít ý nghĩa; nên đo đủ mẫu, phân lớp theo loại công việc và so trên cùng cấu hình.
+To tell apart, also compare `bytes/medianBytes`, `records/medianRecords`, cost per row, p95/p99, and worker idle ratios. With only a handful of tasks, median/p99 lose meaning; gather sufficient samples, stratify by task type, and compare under identical configs.
 
-### Timeline của stage
+### Stage timeline
 
 ```text
 Worker A: | Task A1 | Task A2 ---------------------- |
 Worker B: | Task B1 | B2 | B3 | idle | idle | idle  |
 Worker C: | C1 | C2 | C3 | C4 | idle | idle  |
                                              ^
-                                  Tất cả chờ A2 xong
+                                  All wait for A2 to finish
 ```
 
-Một stage có thể không tiến triển vì **barrier**: bước merge/shuffle cần tất cả partition hoàn thành. Tăng tốc các task đã nhanh hơn thường ít giá trị; trước hết phải giảm thời gian của những task nằm trên đường găng.
+A stage stalls on a **barrier** when merge/shuffle needs all partitions complete. Speeding up already-fast tasks rarely helps; first cut the duration of tasks sitting on the critical path.
 
-## 13. Khóa nóng trong `groupBy`, dedup và cập nhật trạng thái
+## 13. Hot Keys in `groupBy`, Dedup, and State Updates
 
-Đối với `groupBy(customerId)`, nếu 60% event thuộc `c-01`, cách `hash(customerId) mod P` có thể chuyển 60% sự kiện vào **một worker**. Đây là skew theo khóa; số partition nhiều hơn không bảo đảm phân đều một khóa.
+In `groupBy(customerId)`, if 60% of events hit `c-01`, `hash(customerId) mod P` routes 60% of load to **one worker**. That is key skew; adding partitions will not split a single key.
 
-### Cách 1: partial aggregation trước khi shuffle
+### Approach 1: partial aggregation before shuffle
 
-Khi phép tổng hợp có thể merge như `SUM/COUNT`, mỗi worker tính partial `(customerId,sum,count)` trên chunk rồi chỉ gửi partial lên bước merge:
+For mergeable aggregations like `SUM/COUNT`, each worker computes local `(customerId,sum,count)` over its chunk and shuffles only partials to the merge stage:
 
 ```text
 Chunk A: c-01 → (100,2)
@@ -607,98 +607,98 @@ Chunk C: c-01 → ( 30,1)
 Merge:   c-01 → (210,6)
 ```
 
-Giảm số bản ghi đi qua shuffle nếu nhiều giao dịch chung khóa, nhưng phải giữ đúng bản ghi nguồn, currency/scale, quy tắc `PAID` và xử lý partial retry.
+Cuts shuffle volume when many rows share keys, while still requiring accurate source identity, currency/scale, `PAID` filters, and partial-retry handling.
 
-### Cách 2: salting rồi hợp nhất hai cấp
+### Approach 2: salting followed by two-stage merge
 
-Tạm mở rộng khóa nóng thành `(customerId, shardId)`:
+Temporarily expand the hot key to `(customerId, shardId)`:
 
 ```text
 c-01 → (c-01,0), (c-01,1), (c-01,2)  [partial state]
                              ↓
-               merge theo customerId=c-01
+               merge by customerId=c-01
 ```
 
-Sharding chỉ đúng nếu có thể hợp nhất partial mà không đổi ngữ nghĩa. Với `AVG`, giữ `(sum,count)`; với `COUNT(DISTINCT)`, không được chỉ cộng distinct count từ các shard nếu cùng ID xuất hiện ở nhiều shard.
+Sharding works only when partials merge without breaking semantics. Keep `(sum,count)` for `AVG`; for `COUNT(DISTINCT)`, never simply add shard distinct counts when the same ID appears in multiple shards.
 
-### Khi không được chia một khóa tùy ý
+### When a key MUST NOT be split arbitrarily
 
-Trong CDC, các revision `UPSERT/DELETE` cùng `paymentId` có thể yêu cầu **thứ tự** và before image. Chia ngẫu nhiên những revision đó cho nhiều worker có thể gây lost update, chọn sai version hoặc phát lại dữ liệu đã bị xóa.
+In CDC, `UPSERT/DELETE` revisions for the same `paymentId` can require **order** and before images. Randomly salting those revisions across workers causes lost updates, stale version wins, or resurrection of deleted records.
 
-Các lựa chọn là giữ **một owner theo key**, xây hệ thống state phân vùng có giao thức ordering/version, hoặc tách giai đoạn cập nhật theo key khỏi giai đoạn aggregate có thể merge. Tăng tốc không được đổi nghĩa “bản ghi hiện hành”.
+Options include keeping **one owner per key**, using partitioned state with ordering/version protocols, or separating per-key state resolution from downstream associative aggregation. Speedups must never alter what "current record" means.
 
-## 14. Join skew, fan-out và spill
+## 14. Join Skew, Fan-Out, and Spill
 
-Đối với `orders JOIN customers`:
+For `orders JOIN customers`:
 
-- **Build-side skew:** một partition của bảng tham chiếu quá lớn để dựng hash table trong RAM.
-- **Probe-side skew:** một `customerId` được dùng bởi rất nhiều đơn, khiến cùng một partition phải đọc phần lớn input.
-- **Join fan-out:** một khóa bên trái khớp nhiều bản ghi bên phải, làm số hàng đầu ra tăng mạnh.
+- **Build-side skew:** one reference partition is too big for an in-RAM hash table.
+- **Probe-side skew:** one `customerId` appears on huge numbers of orders, forcing one partition to process most inputs.
+- **Join fan-out:** one left key matches many right records, exploding output rows.
 
-Ví dụ 10.000 đơn cùng `customerId`, bảng customer chứa 20 bản ghi lịch sử cùng khóa. Nếu inner join không có điều kiện thời gian hiệu lực, có thể tạo **200.000 hàng**, dù input bên trái chỉ có 10.000 hàng. Phân phối lại task không sửa được **lỗi cardinality**.
+Suppose 10,000 orders share a `customerId` with 20 historical profiles. An inner join lacking effective-time conditions produces **200,000 rows** from 10,000 left rows. Rescheduling tasks cannot fix a **cardinality bug**.
 
-### Hướng xử lý
+### Mitigations
 
-1. Kiểm tra hợp đồng join: một-một, nhiều-một hay một-nhiều; nếu lịch sử, chọn profile đúng `validFrom/validTo` hoặc as-of time.
-2. Nếu bảng tham chiếu nhỏ và ổn định, cân nhắc broadcast snapshot để giảm shuffle.
-3. Nếu hash partition lệch, cân nhắc salting khóa nóng và nhân bản bên tham chiếu một cách **có kiểm soát**; kiểm chứng không nhân đôi bản ghi kết quả ngoài dự kiến.
-4. Nếu build side không vừa RAM, chọn partitioned hash join hoặc sort-merge join có spill; quản lý disk quota/fan-in.
-5. Đo `outputRows/inputRows` và số bản ghi theo khóa join, không chỉ tổng byte đầu vào.
+1. Check the join contract: 1:1, N:1, or 1:N; for historical dimensions, match on `validFrom/validTo` or as-of time.
+2. If the reference table is small and stable, broadcast its snapshot to eliminate shuffles.
+3. For skewed hash joins, salt hot keys and replicate the reference side **in a controlled way**, verifying output rows are never duplicated unexpectedly.
+4. If the build side exceeds RAM, pick partitioned hash join or sort-merge join with spill, bounding disk quotas and fan-in.
+5. Track `outputRows/inputRows` and row counts per join key, not just input bytes.
 
-**Skew theo dữ liệu** có thể kết hợp **skew theo tác dụng của phép toán**: một key chỉ xuất hiện ít lần nhưng mỗi bản ghi kích hoạt xử lý đắt tiền. Vì vậy phân tích `hot key` và `expensive key` không phải lúc nào cũng trùng.
+**Data skew** often pairs with **computational cost skew**: a low-frequency key where every row triggers expensive work. Hence `hot key` and `expensive key` do not always coincide.
 
-## 15. Tác vụ kéo dài bất thường: timeout, retry và cancellation
+## 15. Long-Running Tasks: Timeouts, Retries, and Cancellation
 
-Một task có thể chậm vì nguyên nhân tạm thời (node nghẽn, API timeout) hoặc vì bản thân dữ liệu nặng. Hành động xử lý cần dựa trên khả năng tiến triển và SLA:
+Tasks run slow due to transient issues (node congestion, API timeouts) or genuinely heavy data. Action depends on progress and SLAs:
 
-| Trường hợp | Cách tiếp cận |
+| Situation | Approach |
 |---|---|
-| Task vẫn có tiến độ và chi phí hợp lý | Cho chạy tiếp trong deadline; đo progress theo bản ghi/byte |
-| Task chờ I/O không timeout | Đặt timeout tại I/O, không giữ worker vô hạn |
-| Node có dấu hiệu lỗi tài nguyên | Retry ở node khác nếu dữ liệu/task có thể tái thực hiện an toàn |
-| Task nhận chunk quá lớn nhưng có thể chia | Tách phần chưa xử lý, checkpoint vị trí; không lặp phần đã commit |
-| Nhiều task lỗi do quota chung | Giảm concurrency/rate, backoff và jitter; không khởi động retry storm |
-| Dữ liệu sai định dạng | Quarantine/fail theo hợp đồng; retry y hệt không tự sửa dữ liệu |
-| Không còn tiến độ và quá deadline | Cancel/mark failed và chuyển sang retry/quy trình điều tra |
+| Task making steady progress at reasonable cost | Let it finish within deadline; measure progress in records/bytes |
+| Task hung on timeout-less I/O | Enforce I/O timeouts; never tie up workers indefinitely |
+| Node showing resource hardware/host trouble | Retry on another node if task/data can re-run safely |
+| Huge splittable chunk | Split unprocessed tail, checkpoint position; never replay committed prefix |
+| Many tasks failing on shared quota | Cut concurrency/rate, apply backoff + jitter; avoid retry storms |
+| Malformed data | Quarantine/fail per contract; retrying identical bad data fixes nothing |
+| Zero progress past deadline | Cancel/mark failed and hand off to retry/investigation workflow |
 
-### Timeout không đồng nghĩa công việc đã dừng
+### Timeout does not mean the work stopped
 
-`future.get(1, TimeUnit.SECONDS)` có thể ném `TimeoutException`, nhưng task phía sau **vẫn chạy**. `future.cancel(true)` chỉ yêu cầu hủy/ngắt trong những điều kiện được hỗ trợ; tác vụ CPU/I/O không hợp tác có thể tiếp tục.
+`future.get(1, TimeUnit.SECONDS)` throws `TimeoutException`, yet the underlying task **keeps running**. `future.cancel(true)` only requests cancellation/interruption where supported; uncooperative CPU/I/O loops keep going.
 
-`CompletableFuture.orTimeout(...)` cũng không bảo đảm I/O hay tác vụ nền đã bị dừng. Với HTTP, cần timeout ở client và chính sách hủy request phù hợp, không chỉ đánh dấu future hoàn thành lỗi.
+`CompletableFuture.orTimeout(...)` likewise does not kill background I/O. For HTTP, configure client-level timeouts and request cancellation rather than merely failing the future.
 
-Sau khi time out, nếu retry tạo bản sao công việc, phải kiểm soát **hai attempt có thể cùng tồn tại** và chỉ một kết quả được chấp nhận/commit.
+If a retry spawns a second attempt after timeout, guard against **two concurrent attempts** so only one result can commit.
 
-## 16. Speculative execution: chạy bản sao của task chậm
+## 16. Speculative Execution: Running Backup Copies of Slow Tasks
 
-Một số hệ xử lý phân tán có thể chạy thêm **bản sao** của task nghi là straggler ở worker khác. Attempt nào hoàn tất hợp lệ trước sẽ được chọn, attempt thua bị hủy hoặc bỏ kết quả.
+Some distributed engines launch a **backup attempt** of a suspected straggler on another worker. Whichever attempt completes validly first wins; the loser is canceled or ignored.
 
 ```mermaid
 flowchart TD
-    T["Task partition 17"] --> A["Attempt A: node 1, rất chậm"]
-    T --> B["Attempt B: node 3, chạy lại có điều kiện"]
+    T["Task partition 17"] --> A["Attempt A: node 1, very slow"]
+    T --> B["Attempt B: node 3, conditional backup"]
     A --> C{"Commit coordinator"}
     B --> C
-    C -->|Chọn một attempt hợp lệ| O[(Một partial có hiệu lực)]
-    C -->|Bỏ attempt thua| X["Cancel / cleanup"]
+    C -->|Select one valid attempt| O[(One authoritative partial)]
+    C -->|Discard loser| X["Cancel / cleanup"]
 ```
 
-**Speculation không phải retry sau lỗi:** các attempt có thể **chạy đồng thời**, làm tăng CPU, network và tải lên nguồn. Nó chỉ hữu ích nếu nguyên nhân chậm thuộc node/tài nguyên nhất thời; nếu task chậm do chính dữ liệu hoặc khóa nóng, bản sao có thể chậm tương tự và chi phí tăng gấp đôi.
+**Speculation is not post-failure retry:** attempts **run concurrently**, increasing CPU, network, and source load. It helps only when slowdown is node/transient; if slowdown stems from data or a hot key, the backup runs just as slowly at double the cost.
 
-### Điều kiện an toàn
+### Safety conditions
 
-- Task phải có danh tính ổn định: `(jobId,partitionId,taskId)`; mỗi lần chạy thêm `attemptId`.
-- Đầu vào các attempt phải là **cùng snapshot và cùng khoảng dữ liệu**, không vô tình chạy trên version khác.
-- Side effect không được xảy ra vô kiểm soát trong lúc tính partial: không gửi email, ghi thanh toán hoặc cộng trực tiếp `UPDATE total = total + delta` từ mọi attempt.
-- Kết quả nên ghi vào staging theo attempt; coordinator **chọn một attempt có hiệu lực** với giao thức atomic compare-and-set/transaction.
-- Sink và checkpoint phải đồng ý về attempt đã chọn. Không ghép cả hai partial nếu chúng đại diện cho cùng dữ liệu.
-- API bên ngoài phải có quota/idempotency; speculation có thể nhân đôi lượt gọi, làm nghẽn hơn.
+- Tasks need stable identity: `(jobId,partitionId,taskId)`, plus `attemptId` per run.
+- Both attempts must read **the exact same snapshot and data range**, never accidentally crossing versions.
+- Uncontrolled side effects are forbidden mid-task: never send emails, post charges, or execute `UPDATE total = total + delta` from every attempt.
+- Write results to attempt-scoped staging; coordinator **selects one valid attempt** via atomic CAS/transaction.
+- Sink and checkpoint must agree on the winning attempt; never merge both partials for the same data slice.
+- External APIs need quotas/idempotency; speculation doubles call volume and can worsen congestion.
 
-**Chỉ hủy attempt thua là chưa đủ** nếu attempt đó đã ghi trực tiếp vào sink trước khi bị hủy. Giao thức publish phải chặn hoặc thu hồi tác dụng phụ ngay từ thiết kế.
+**Merely canceling the losing attempt is insufficient** if it already wrote to the sink before cancellation landed. Publication protocols must block or isolate duplicate side effects by design.
 
-## 17. Head-of-line blocking và kết quả không theo thứ tự hoàn thành
+## 17. Head-of-Line Blocking and Out-of-Order Completions
 
-Một cách chờ kém linh hoạt:
+An inflexible wait pattern:
 
 ```java
 for (Future<ChunkResult> future : futures) {
@@ -706,9 +706,9 @@ for (Future<ChunkResult> future : futures) {
 }
 ```
 
-Đoạn trên là phác thảo, giả định `ChunkResult`, `futures` và `merge` đã được khai báo. Nếu future đầu tiên rất chậm, coordinator sẽ chờ nó dù những future sau đã hoàn tất. Các worker vẫn có thể tiếp tục chạy, nhưng bước xử lý kết quả bị **head-of-line blocking**.
+This outline assumes `ChunkResult`, `futures`, and `merge` exist. If the first future stalls, the coordinator blocks even after all subsequent futures finish. Workers may keep running, yet result collection suffers **head-of-line blocking**.
 
-`ExecutorCompletionService` cho phép lấy result theo thứ tự hoàn thành:
+`ExecutorCompletionService` pulls results in completion order:
 
 ```java
 for (int i = 0; i < taskCount; i++) {
@@ -717,52 +717,52 @@ for (int i = 0; i < taskCount; i++) {
 }
 ```
 
-Điều này hữu ích khi merge có tính kết hợp/giao hoán và **không phụ thuộc thứ tự nguồn**. Nếu output phải theo `sourceOrdinal` hay chọn bản ghi đầu tiên, việc merge/emit theo completion order có thể sai nghiệp vụ. Khi đó cần reorder buffer **có giới hạn**, timeout cho gap và cơ chế bảo toàn sequence.
+This works cleanly when merging is associative/commutative and **independent of source order**. When output requires `sourceOrdinal` or first-record semantics, merging/emitting by completion order breaks business rules. Use a **bounded** reorder buffer, gap timeouts, and sequence preservation instead.
 
-**Không chuyển vấn đề HOL blocking từ coordinator sang RAM:** nếu task ordinal 0 bị treo và hàng nghìn task sau hoàn thành, giữ tất cả kết quả sau để phát theo thứ tự có thể làm đầy bộ nhớ. Cần giới hạn in-flight và result bytes, thậm chí xử lý theo từng partition.
+**Do not trade coordinator HOL blocking for RAM exhaustion:** if ordinal 0 hangs while thousands of later tasks finish, buffering all later results fills memory. Bound both in-flight items and result bytes, or scope ordering per partition.
 
-## 18. Batch, streaming và phân tán: cùng vấn đề nhưng cách giải khác
+## 18. Batch, Streaming, and Distributed: Same Problem, Different Solutions
 
-| Khía cạnh | Batch hữu hạn | Streaming liên tục | Phân tán nhiều node |
+| Aspect | Finite batch | Continuous streaming | Multi-node distributed |
 |---|---|---|---|
-| Phạm vi | File/chunk/partition đã đóng | Event, key, cửa sổ và checkpoint | Stage/task/shuffle partition |
-| Dấu hiệu skew | Một chunk/file lớn, task cuối chạy lâu | Một key/window có throughput quá cao, lag tăng | Một executor/task chậm hoặc shuffle partition lớn |
-| Scheduling | Static/dynamic chunks, bounded queue | Keyed scheduling, async I/O, backpressure | Scheduler, data locality, work stealing/speculation nếu engine hỗ trợ |
-| State | Partial aggregate rồi merge | Keyed/window state, watermark, TTL | Distributed state, checkpoint và rescale |
-| Cân bằng | Chia chunk, task cost, local combine | Hot-key mitigation, coalescing, keyed state | Repartition, salting, shuffle, node replacement |
-| Lỗi/retry | Chunk ID và staged result | Replay event, late data, updates | Attempt ID, speculative copies, transactional commit |
-| Đối soát | Full snapshot vs partial merge | Window snapshot/changelog theo version | Global result vs partition/attempt manifest |
+| Scope | Closed file/chunk/partition | Events, keys, windows, and checkpoints | Stages/tasks/shuffle partitions |
+| Signs of skew | One big file/chunk, last task lingers | One hot key/window spikes lag | One slow executor/task or oversized shuffle partition |
+| Scheduling | Static/dynamic chunks, bounded queues | Keyed scheduling, async I/O, backpressure | Scheduler, locality, work stealing/speculation if supported |
+| State | Partial aggregates then merge | Keyed/window state, watermarks, TTL | Distributed state, checkpoints, and rescales |
+| Balancing | Split chunks, task cost, local combine | Hot-key mitigation, coalescing, keyed state | Repartition, salting, shuffle, node replacement |
+| Errors/retries | Chunk IDs and staged results | Event replay, late data, updates | Attempt IDs, speculative copies, transactional commits |
+| Reconciliation | Full snapshot vs. partial merge | Versioned window snapshots/changelogs | Global result vs. partition/attempt manifest |
 
 ### Batch
 
-Với nguồn hữu hạn, có thể chia nhiều chunk nhỏ đủ độc lập rồi để worker rảnh lấy việc. Nếu `customerId` xuất hiện ở nhiều chunk, local `SUM/COUNT` vẫn an toàn khi merge theo key với `BigDecimal` chính xác. Nếu cần exact dedup hoặc as-of join, việc chia chunk chỉ đúng khi có bước toàn cục tương ứng.
+Split finite sources into small independent chunks and let idle workers pull work. If `customerId` spans chunks, local `SUM/COUNT` remains safe when merged by key with exact `BigDecimal`. If exact dedup or as-of joins are needed, chunk splits remain valid only with matching global coordination steps.
 
 ### Streaming
 
-Không thể đợi “xong toàn bộ stream” rồi cân bằng. Key nóng có thể khiến một partition lag liên tục, kéo watermark hoặc checkpoint chậm. Gắn event theo `eventTime`, không dùng thời điểm task async lookup hoàn thành để đổi cửa sổ. Nếu cập nhật cửa sổ đã phát, cần upsert/retraction theo version.
+You cannot wait for "the whole stream to finish" before balancing. Hot keys make one partition lag continuously, stalling watermarks or checkpoints. Assign events by `eventTime`, never letting async lookup completion time shift windows. When updating emitted windows, use versioned upserts/retractions.
 
-Với một key cần thứ tự revision `UPSERT/DELETE`, di chuyển nó giữa owner phải đi kèm chuyển state/checkpoint và đảm bảo ordering. Không salting ngẫu nhiên mọi event rồi hy vọng `last-write-wins` vẫn đúng.
+For keys requiring `UPSERT/DELETE` revision order, moving a key between owners must migrate state/checkpoints and preserve ordering. Never randomly salt all events and hope `last-write-wins` stays right.
 
-### Phân tán
+### Distributed
 
-Một node chậm do disk/GC/network có thể gây straggler dù partition nhỏ. Chạy lại task trên node khác có thể giúp, nhưng khi nguồn hoặc sink là dịch vụ giới hạn quota, concurrent attempts có thể làm quá tải toàn cụm.
+A slow node (disk/GC/network) causes stragglers even on small partitions. Re-running on another node helps, yet when sources/sinks enforce quotas, concurrent attempts can overload the cluster.
 
-**Quota tính toàn hệ thống:** 20 worker, mỗi worker cho tối đa 10 request/giây có thể tạo 200 request/giây. Nếu API chỉ cho 100 request/giây tổng, phải có cơ chế phân phối quota hoặc limiter chung.
+**Cluster-wide quotas:** 20 workers each capped at 10 requests/s can generate 200 requests/s. If an API allows only 100 requests/s total, enforce distributed quota allocation or a shared rate limiter.
 
-## 19. Kế hoạch kiểm chứng khi đổi cách chia hoặc xếp lịch
+## 19. Verification Plan When Changing Partitioning or Scheduling
 
-Một tối ưu scheduling chỉ đạt khi **cùng kết quả nghiệp vụ** với cách chạy đúng ban đầu.
+A scheduling optimization passes only when it yields **identical business results** to the verified baseline.
 
-### Đối soát đầu vào
+### Input reconciliation
 
-Với nguồn hữu hạn theo snapshot và chunk không chồng lặp:
+For a finite snapshot split into non-overlapping chunks:
 
 \[
 \mathrm{recordsRead}
 =\sum_i \mathrm{recordsAssignedToChunk}_i.
 \]
 
-Nếu có validation, lọc và dedup thì công thức phải thể hiện đúng từng stage:
+With validation, filtering, and dedup, formulas must reflect each stage:
 
 \[
 \mathrm{recordsRead}
@@ -774,97 +774,97 @@ Nếu có validation, lọc và dedup thì công thức phải thể hiện đú
 =\mathrm{recordsUnique}+\mathrm{recordsDuplicate}
 \]
 
-trong phạm vi đã định; sau đó:
+within defined scope; then:
 
 \[
 \mathrm{recordsUnique}
 =\mathrm{recordsPaid}+\mathrm{recordsOther}.
 \]
 
-Với mỗi payment `PAID` góp đúng một nhóm:
+With each `PAID` payment contributing to exactly one group:
 
 \[
 \sum_k \mathrm{groupCount}[k]=\mathrm{recordsPaid}.
 \]
 
-Chỉ so tổng tiền chung không đủ: một chunk mất 10 USD và chunk khác cộng trùng 10 USD có thể làm tổng vẫn khớp.
+Checking only grand total money is insufficient: one chunk dropping 10 USD and another double-counting 10 USD leaves the grand total matching.
 
-### Kiểm chứng theo khóa
+### Per-key verification
 
-So `Map<Key,Stats>` từ cách tuần tự với kết quả song song sau merge. Kiểm tra:
+Compare `Map<Key,Stats>` from sequential execution against post-merge parallel results. Verify:
 
-1. Tập khóa giống nhau, không thiếu hoặc thừa nhóm.
-2. `sum`, `count`, currency và quy tắc rounding khớp theo từng khóa.
-3. Đúng record identity và dedup scope, không coi retry là payment mới.
-4. Nếu có `first/last`, top K hoặc sort, giữ comparator, tie-break và source order.
-5. Nếu có window, giữ `[start,end)`, origin, timezone, watermark và late-data policy.
-6. Thử thay `workerCount`, `chunkSize`, thứ tự hoàn thành và chiến lược scheduling; kết quả phải không đổi khi ngữ nghĩa phép toán cho phép.
+1. Identical key sets—no missing or extra groups.
+2. `sum`, `count`, currency, and rounding rules match per key.
+3. Exact record identity and dedup scope—retries never count as new payments.
+4. For `first/last`, top-K, or sorts: comparators, tie-breakers, and source order hold.
+5. For windows: `[start,end)`, origin, timezone, watermarks, and late-data policies match.
+6. Vary `workerCount`, `chunkSize`, completion order, and scheduling strategy; results must stay unchanged where semantics allow.
 
-### So sánh output chuẩn hóa
+### Canonical output comparison
 
-Để so file, sắp thứ tự khóa, chuẩn hóa số `BigDecimal` theo scale, format thời gian và newline, rồi so từng hàng hoặc checksum. Thứ tự duyệt `HashMap` hay thứ tự completion của task không phải canonical order.
+To compare files, sort keys, normalize `BigDecimal` scales, timestamp formats, and newlines, then compare row-by-row or checksum. `HashMap` iteration order or task completion order is never canonical.
 
-## 20. Ma trận kiểm thử lỗi và tải lệch
+## 20. Fault and Skew Test Matrix
 
-| Ca | Input/hành vi | Kỳ vọng |
+| Case | Input/behavior | Expectation |
 |---|---|---|
-| Input rỗng | Không có task | Output rỗng, không submit thừa |
-| Ít task hơn worker | Hai task, bốn worker | Không tạo bản ghi giả, không deadlock |
-| Số bản ghi không chia hết chunk | 11 dòng, chunk size 4 | Chunk cuối 3 dòng, không mất/nhân bản |
-| Chi phí task không đều | Một vài task chờ lâu | Dynamic scheduling có thể san tải; kết quả vẫn đúng |
-| Một task rất nặng không thể chia | Cost vượt trội | Không hứa speedup chỉ vì tăng worker |
-| Hot key | `c-01` chiếm 60% input | Theo dõi skew, cân nhắc partial combine/salting đúng |
-| Join fan-out | Một ID khớp nhiều profile | Bảo toàn cardinality nghiệp vụ |
-| Worker bị GC chậm | Cùng size nhưng duration lớn | Thu metrics GC/node; không tự gán data skew |
-| Queue dài | Submit nhanh hơn thực thi | In-flight/queue/byte giữ đúng giới hạn |
-| Task timeout nhưng vẫn chạy nền | `get(timeout)` ném lỗi | Không coi timeout là đã ngừng tác vụ |
-| Retry cùng task | Hai attempt một chunk | Chỉ một partial được commit |
-| Speculative copy | Attempt A và B chạy cùng input | Không ghi trùng sink; một winner |
-| Task có side effect không idempotent | Gọi API ghi hai lần | Không bật speculation vô điều kiện |
-| Task đầu rất chậm | Future khác xong sớm | Không làm coordinator HOL khi không cần thứ tự |
-| Output cần encounter order | Completion đảo thứ tự | Reorder có giới hạn theo ordinal |
-| Đổi worker count/chunk size | Cùng snapshot | Các nhóm và `SUM/COUNT` không đổi |
-| Late event trong streaming | EventTime cũ đến sau | Theo chính sách window/watermark, không chuyển ngày tùy ý |
-| Crash giữa merge/commit | Partial đã ghi staging | Không publish report thiếu chunk |
-| Scale/precision khác | Worker parse tiền khác | Fail/đối soát, không chấp nhận tổng khác |
+| Empty input | Zero tasks | Empty output, zero bogus submits |
+| Fewer tasks than workers | Two tasks, four workers | No dummy records, no deadlock |
+| Indivisible record count | 11 rows, chunk size 4 | Final chunk has 3 rows; zero loss or duplication |
+| Uneven task cost | A few tasks wait longer | Dynamic scheduling balances load; results accurate |
+| One huge indivisible task | Dominant cost | Never promises speedup just from adding workers |
+| Hot key | `c-01` takes 60% of input | Skew tracked; valid partial combine/salting considered |
+| Join fan-out | One ID matches many profiles | Preserves business cardinality |
+| Worker slowed by GC | Same size, high duration | Captures GC/node metrics; avoids misdiagnosing data skew |
+| Queue buildup | Submission outpaces execution | In-flight/queue/bytes stay bounded |
+| Timed-out task keeps running | `get(timeout)` throws | Never treats timeout as task stopped |
+| Task retry | Two attempts for one chunk | Only one partial commits |
+| Speculative copy | Attempts A and B run same input | Sink never double-writes; one winner |
+| Non-idempotent side effect | Write API called twice | Speculation disabled without idempotency |
+| First task very slow | Later futures finish early | No coordinator HOL blocking when order isn't needed |
+| Output needs encounter order | Out-of-order completions | Bounded reordering by ordinal |
+| Vary worker count / chunk size | Same snapshot | Groups and `SUM/COUNT` remain unchanged |
+| Late streaming event | Old `eventTime` arrives late | Follows window/watermark policy, never shifts days arbitrarily |
+| Crash mid-merge/commit | Partials staged | Never publishes report missing a chunk |
+| Divergent scale/precision | Workers parse money differently | Fails/reconciles; never accepts differing sums |
 
-## 21. Quy trình điều tra và khắc phục thực tế
+## 21. Practical Investigation and Remediation Workflow
 
-1. **Xác nhận tính đúng trước:** có thiếu/đúp dữ liệu, sai nhóm, bản ghi lỗi hay retry chưa được tính riêng không?
-2. **Đo stage hoàn tất:** xác định những task cuối kéo dài, bao nhiêu worker rảnh khi stage chưa xong.
-3. **Tách queue wait khỏi processing time:** task chậm vì chưa được chạy hay vì bản thân xử lý lâu?
-4. **So cost theo task:** rows, bytes, unique keys, join fan-out, remote calls, CPU, GC, I/O và spill.
-5. **Nhận diện cơ chế:** data skew/key hot, partition quá lớn, node chậm, deadline thiếu, lock/deadlock hay lỗi downstream.
-6. **Chọn điều phối phù hợp:** dynamic bounded queue cho chunk độc lập; keyed ownership cho state có thứ tự; work stealing cho bài toán thích hợp.
-7. **Giảm task nặng:** chia chunk chưa xử lý, local combine, salting hai cấp, repartition hoặc spill khi thích hợp.
-8. **Bảo vệ lỗi:** timeout đúng tầng, retry budget, cancellation, attempt ID, idempotent/transactional commit và không phát kết quả nửa vời.
-9. **Thử nhiều cấu hình:** workerCount, chunkSize, maxInFlight, mức skew và số attempt; đo throughput, p95/p99, makespan, queue và memory.
-10. **Đối soát sau thay đổi:** cùng snapshot, cùng business rules, cùng output theo khóa; ghi lại kết quả và chi phí để quyết định triển khai.
+1. **Verify correctness first:** any missing/duplicate records, wrong groups, invalid rows, or unisolated retries?
+2. **Measure stage completion:** spot lingering tail tasks and idle worker counts while the stage waits.
+3. **Separate queue wait from processing time:** is the task slow waiting to run or slow executing?
+4. **Compare per-task cost:** rows, bytes, unique keys, join fan-out, remote calls, CPU, GC, I/O, and spill.
+5. **Pinpoint mechanism:** data skew/hot keys, oversized partitions, slow nodes, missing deadlines, locks/deadlocks, or downstream errors.
+6. **Pick right coordination:** dynamic bounded queues for independent chunks; keyed ownership for ordered state; work stealing where appropriate.
+7. **Shrink heavy tasks:** split unprocessed chunks, local combines, two-stage salting, repartitioning, or spill as appropriate.
+8. **Harden failures:** layered timeouts, retry budgets, cancellation, attempt IDs, idempotent/transactional commits, no partial publishes.
+9. **Sweep configurations:** workerCount, chunkSize, maxInFlight, skew levels, and attempt counts; track throughput, p95/p99, makespan, queues, and memory.
+10. **Reconcile after changes:** same snapshot, same business rules, same per-key outputs; document results and costs before shipping.
 
-Đừng chỉ “tăng số thread” hay “bật speculative execution” khi chưa biết **đường găng** nằm ở dữ liệu, tài nguyên, thuật toán hay cách phân công việc. Một thay đổi đúng phải giảm nút thắt **và** giữ nguyên hợp đồng kết quả.
+Never blindly "bump thread count" or "turn on speculative execution" before finding whether the **critical path** lies in data, resources, algorithms, or task assignment. A valid optimization reduces the bottleneck **while** preserving the output contract.
 
-## 22. Bài tập vận dụng
+## 22. Practice Exercises
 
-**Bài 1 — Tính cận dưới makespan.** Có 12 task với chi phí `[80,60,10,10,40,10,10,10,10,10,10,10]` và ba worker. Tính tổng chi phí, cận dưới `sum/P`, cận `maxTask` và thời gian của cách phân công bốn task liên tiếp cho mỗi worker. Giải thích tại sao lịch động có thể tốt hơn mà không bảo đảm chạm cận dưới.
+**Exercise 1 — Computing makespan lower bounds.** Given 12 tasks costing `[80,60,10,10,40,10,10,10,10,10,10,10]` and three workers: compute total cost, the `sum/P` bound, the `maxTask` bound, and duration when assigning 4 contiguous tasks per worker. Explain why dynamic scheduling can improve yet cannot guarantee hitting the lower bound.
 
-**Bài 2 — Thực nghiệm Java 17.** Chạy `SkewedTaskSchedulingExample` nhiều lần với hai, ba và bốn worker; thay `maxInFlight=1,3,6`. Đối chiếu từng `customerId` với `reference()`, ghi trung vị/p95 thời gian chạy thay vì chỉ kết luận từ một lần đo. Thử thay simulated wait bằng CPU work có chi phí kiểm soát và mô tả sự khác nhau.
+**Exercise 2 — Java 17 experiment.** Run `SkewedTaskSchedulingExample` repeatedly with two, three, and four workers; vary `maxInFlight=1,3,6`. Reconcile every `customerId` against `reference()`, recording median/p95 runtimes rather than concluding from a single run. Replace simulated waits with controlled CPU work and describe the difference.
 
-**Bài 3 — Chia lại chunk.** Một file có một chunk chứa 80% dữ liệu, các chunk khác rất nhỏ. Thiết kế cách chia theo khoảng `[start,end)`, bảo vệ ranh giới dòng UTF-8 và checkpoint để không bỏ hoặc đọc đôi một record khi chia task nặng.
+**Exercise 3 — Splitting chunks.** One chunk in a file holds 80% of the data while others are tiny. Design `[start,end)` range splitting preserving UTF-8 line boundaries and checkpoints so no record is dropped or read twice when splitting heavy tasks.
 
-**Bài 4 — Hot key.** Nguồn 10 triệu payment, trong đó `c-01` chiếm 60%. Nếu dùng `hash(customerId) mod 8`, hãy mô tả worker bị nóng. Đề xuất local combine và salting theo `(customerId,shardId)` rồi merge về khách hàng, đồng thời nêu vì sao `COUNT(DISTINCT)` không thể cộng trực tiếp partial count.
+**Exercise 4 — Hot key.** A source of 10 million payments has `c-01` at 60%. With `hash(customerId) mod 8`, describe the overloaded worker. Propose local combining and salting by `(customerId,shardId)` merged per customer, and explain why `COUNT(DISTINCT)` cannot simply sum partial counts.
 
-**Bài 5 — Retry/speculative execution.** Task `partition=17` chạy 40 giây, hệ thống tạo attempt thứ hai sau 20 giây. Hai attempt đều ghi được partial `sum=100,count=2`. Thiết kế staging key/attempt winner/commit sao cho output chỉ nhận một đóng góp, ngay cả khi attempt thua tiếp tục chạy sau cancellation.
+**Exercise 5 — Retries and speculative execution.** Task `partition=17` runs for 40 seconds, so a second attempt launches at 20 seconds. Both write partial `sum=100,count=2`. Design staging keys, attempt winner selection, and commits so output receives only one contribution even if the losing attempt keeps running after cancellation.
 
-**Bài 6 — Phân biệt straggler do node và skew.** Trên hai lần chạy, cùng partition chậm ở mọi node; trong kịch bản khác, chỉ task chạy trên một node nhất định chậm dù số row tương đương. Nêu metric cần thu và hướng tối ưu phù hợp cho từng trường hợp.
+**Exercise 6 — Distinguishing node stragglers from skew.** Across two runs, the same partition lags on every node; in another scenario, only tasks on one specific node lag despite equal row counts. List metrics to gather and the right fix for each case.
 
-**Bài 7 — Join fan-out.** Một bảng order có 100.000 dòng, một số customer khớp nhiều profile lịch sử. Nếu một customer tạo 1.000 order và có 20 hồ sơ cùng khóa, inner join naive sinh bao nhiêu hàng cho customer đó? Đề xuất temporal join và cách phát hiện việc nhân bản doanh thu trước khi nghĩ tới tăng worker.
+**Exercise 7 — Join fan-out.** An orders table has 100,000 rows, some matching multiple historical profiles. If a customer has 1,000 orders and 20 matching profiles, how many rows does a naive inner join emit for that customer? Propose temporal joins and checks catching revenue multiplication before adding workers.
 
-**Bài 8 — Streaming và window.** Một `customerId` tạo 20.000 event/giây, những khách khác chỉ 10 event/giây. Thiết kế keyed state, watermark, TTL và phương án giảm tải. Nếu revision `UPDATE/DELETE` phải giữ đúng thứ tự, hãy giải thích giới hạn của việc salting ngẫu nhiên.
+**Exercise 8 — Streaming and windows.** One `customerId` emits 20,000 events/s while others emit 10 events/s. Design keyed state, watermarks, TTLs, and load shedding. If `UPDATE/DELETE` revisions must stay ordered, explain the limits of random salting.
 
-**Bài 9 — Backpressure.** Source tạo 5.000 task/giây nhưng downstream chỉ xử lý 3.000 task/giây. Tính tốc độ backlog tăng nếu không có giới hạn, sau đó thiết kế bounded queue, max in-flight, timeout/retry budget và signal giảm tốc lên upstream.
+**Exercise 9 — Backpressure.** Source generates 5,000 tasks/s while downstream handles 3,000 tasks/s. Compute unbounded backlog growth rate, then design bounded queues, max in-flight, timeouts/retry budgets, and upstream throttling signals.
 
-**Bài 10 — Đối soát khi đổi lịch chạy.** Chạy cùng input một lần với static assignment, một lần với dynamic queue và một lần với local partial aggregation nhiều cấp. Viết phép kiểm tra `recordsRead`, `accepted/rejected`, `sum(groupCount)`, `sumAmount` và từng `customerId`. Cố ý phát lại một task và xác nhận commit không double-count.
+**Exercise 10 — Reconciling across schedules.** Run identical inputs under static assignment, dynamic queues, and multi-level local partial aggregation. Write checks verifying `recordsRead`, `accepted/rejected`, `sum(groupCount)`, `sumAmount`, and every `customerId`. Deliberately replay one task and confirm commits never double-count.
 
-### Ghi nhớ
+### Summary
 
-**Phân phối công việc không đều và các tác vụ kéo dài bất thường có thể quyết định thời gian hoàn thành cả pipeline dù nhiều worker đã rảnh.** Hãy phân biệt skew theo dữ liệu, hot key, task chi phí cao và node/I/O chậm; đo queue wait, processing time và đuôi phân phối trước khi tối ưu. Dùng dynamic scheduling, chia chunk, partial aggregation hoặc salting khi phép toán cho phép; giữ keyed ownership khi cần thứ tự. Với timeout, retry hay speculative execution, phải bảo đảm mỗi phần dữ liệu chỉ có một đóng góp được commit. Kết quả song song chỉ đáng tin khi đối soát được với nguồn và phiên bản xử lý chuẩn.
+**Uneven work distribution and straggler tasks can dictate the completion time of an entire pipeline even while most workers sit idle.** Distinguish data skew, hot keys, high-cost tasks, and slow nodes/I/O; measure queue wait, processing time, and distribution tails before tuning. Use dynamic scheduling, chunk splitting, partial aggregation, or salting when operations permit; keep keyed ownership when ordering is required. With timeouts, retries, or speculative execution, ensure every data slice has at most one committed contribution. Parallel results are trustworthy only when reconciled against the source and a reference execution.

@@ -1,18 +1,18 @@
-# Chế độ chỉ đọc và những thay đổi thực sự được bỏ theo dõi
+# Read-Only Mode and Which Changes Actually Bypass Tracking
 
-## 1. Câu hỏi cốt lõi: “read-only” có thật sự làm entity bất biến?
+## 1. Core Question: Does "Read-Only" Truly Make an Entity Immutable?
 
-Trong Hibernate ORM, một entity có thể được nạp vào persistence context nhưng được đánh dấu **chỉ đọc** (*read-only*). Điều đó thường có nghĩa Hibernate **không dirty-check và không phát sinh SQL `UPDATE` từ những thay đổi của các thuộc tính đơn giản hoặc quan hệ đơn trị thuộc entity đó**. Tuy nhiên, không nên hiểu read-only là:
+In Hibernate ORM, an entity can be loaded into a persistence context yet marked **read-only**. That typically means Hibernate **skips dirty-checking and does not generate SQL `UPDATE` statements for changes to simple properties or single-ended associations belonging to that entity**. However, read-only should not be understood as:
 
-- Object Java trở nên bất biến, không thể gọi setter.
-- Entity bị đưa ra khỏi persistence context.
-- Mọi thao tác trên collection và association đều bị chặn.
-- Entity không thể bị xóa, hoặc không thể thực hiện cascade.
-- Transaction/database tự động cấm toàn bộ SQL ghi.
+- The Java object becomes immutable and setters cannot be called.
+- The entity is removed from the persistence context.
+- All operations on collections and associations are blocked.
+- The entity cannot be deleted, or cascades cannot execute.
+- The transaction/database automatically forbids all write SQL.
 
-Đây là những hiểu lầm dễ tạo lỗi mất dữ liệu hoặc ghi dữ liệu ngoài ý muốn.
+These misconceptions easily cause lost-data bugs or unintended database writes.
 
-Ví dụ, một hệ thống tin tức tải bài viết để dựng trang:
+For example, a news system loads articles to render a page:
 
 ```text
                Database
@@ -28,70 +28,70 @@ Ví dụ, một hệ thống tin tức tải bài viết để dựng trang:
        article.rename("B")    article.addKeyword("ORM")
            │                      │
            ▼                      ▼
-   Thay đổi scalar field     Thay đổi collection
-   không được dirty-check    vẫn có thể được đồng bộ
-   thành UPDATE article      vào collection table
+   Scalar field change       Collection change
+   not dirty-checked         may still synchronize
+   into UPDATE article       into collection table
            │                      │
            └──────────┬───────────┘
                       ▼
                 flush/commit
-        Không thể suy ra “không SQL ghi”
+        Cannot assume "zero write SQL"
 ```
 
-Tài liệu này giải thích các cơ chế read-only trong Hibernate, chúng tác động lên những thành phần nào của state, cách kết hợp với transaction và cache, cũng như cách thiết kế một luồng chỉ đọc thực sự an toàn.
+This document explains Hibernate's read-only mechanisms, which parts of state they affect, how they combine with transactions and caches, and how to design a genuinely safe read-only flow.
 
-## 2. Persistence context và dirty checking
+## 2. Persistence Context and Dirty Checking
 
-Hibernate dùng `Session` (hoặc `EntityManager` qua Jakarta Persistence) để quản lý vòng đời entity. Trong một persistence context, Hibernate thường giữ một managed instance cho một entity type và identifier tương ứng, đồng thời theo dõi trạng thái của nó để đồng bộ với database.
+Hibernate uses `Session` (or `EntityManager` via Jakarta Persistence) to manage entity lifecycles. Within a persistence context, Hibernate typically maintains one managed instance per entity type and identifier, while tracking its state to synchronize with the database.
 
-Với entity mutable thông thường:
+For a normal mutable entity:
 
 ```text
-Tải từ database:
-  id=10, title="Tên cũ", category_id=5
+Loaded from database:
+  id=10, title="Old title", category_id=5
         │
         ▼
   Managed Article
-  Snapshot hoặc thông tin theo dõi thay đổi
+  Snapshot or change-tracking info
         │
-        ├── article.rename("Tên mới")
+        ├── article.rename("New title")
         └── article.changeCategory(otherCategory)
         │
         ▼
-  Flush → xác định thuộc tính/association nào đã đổi
+  Flush → determines which properties/associations changed
         │
         ▼
   SQL UPDATE articles ... WHERE id=10 ...
 ```
 
-Với một entity **read-only** trong Hibernate, việc dirty-check các thuộc tính cơ bản và các association đơn trị có thể được bỏ qua; Hibernate không cần giữ đầy đủ state snapshot phục vụ cập nhật những thuộc tính đó. Mục đích là giảm công việc tracking cho các entity mà use case **chỉ định đọc**.
+For a **read-only** entity in Hibernate, dirty-checking of basic attributes and single-ended associations can be skipped; Hibernate does not need to keep full state snapshots for updating those attributes. The goal is reducing tracking overhead for entities that a use case **intends only to read**.
 
-Phải phân biệt hai câu:
+Two statements must be distinguished:
 
-1. “Hibernate không theo dõi thay đổi của một phần trạng thái entity này để UPDATE.”
-2. “Hibernate hoàn toàn không quản lý entity này nữa.”
+1. "Hibernate does not track changes on part of this entity's state for UPDATE."
+2. "Hibernate stops managing this entity completely."
 
-Câu đầu mô tả read-only; câu thứ hai mô tả một entity **detached**. Entity read-only vẫn có identity trong persistence context, có thể tham gia lazy loading và được tham chiếu từ các entity khác trong session.
+The first describes read-only; the second describes a **detached** entity. A read-only entity still has identity in the persistence context, can participate in lazy loading, and can be referenced by other entities in the session.
 
-## 3. Những lớp “chỉ đọc” có thể xuất hiện
+## 3. Layers of "Read-Only" That Can Appear
 
-| Cơ chế | Phạm vi | Tác động chính | Không bảo đảm |
+| Mechanism | Scope | Main Effect | Does Not Guarantee |
 |---|---|---|---|
-| `session.setReadOnly(entity, true)` | Một managed entity cụ thể | Bỏ dirty checking của những state được quy định cho read-only entity | Không chặn mọi collection change, cascade hoặc remove |
-| `session.setDefaultReadOnly(true)` | Các entity được nạp vào session theo cơ chế áp dụng về sau | Mặc định read-only cho đối tượng được load trong phạm vi đó | Không tự đổi trạng thái entity đã managed từ trước |
-| `query.setReadOnly(true)` | Các entity mới được load bởi truy vấn Hibernate đó | Chỉ đọc theo từng query | Không biến DTO thành entity, không ghi đè trạng thái entity đã tồn tại trong PC |
-| `@Immutable` trên entity | Mapping entity Hibernate | Entity được coi là bất biến đối với dirty checking thông thường | Không phải ràng buộc database; không cấm native SQL |
-| `@Immutable` trên collection | Mapping collection Hibernate | Cấm sửa collection đã được đánh dấu bất biến theo cơ chế Hibernate | Không phải giống `setReadOnly(entity,true)` |
-| `@Column(updatable=false)` | Một cột được mapping | Hibernate không đưa cột đó vào SQL UPDATE thông thường | Entity và những cột khác vẫn có thể cập nhật |
-| `@Transactional(readOnly=true)` | Transaction do framework quản lý | Hint/chính sách tối ưu cho transaction và ORM | Không phải tường lửa cấm mọi câu SQL ghi |
-| `FlushMode.MANUAL` | Quy tắc auto-flush của session | Không tự flush ở nhiều thời điểm thông thường | Entity vẫn managed; gọi `flush()` tường minh vẫn có thể ghi |
-| Database read-only user/role | Quyền và ràng buộc ở database | Ngăn thao tác ghi theo quyền thực tế | Không tự biến Java entity thành immutable |
+| `session.setReadOnly(entity, true)` | One specific managed entity | Skips dirty checking of state defined for read-only entities | Does not block all collection changes, cascades, or removals |
+| `session.setDefaultReadOnly(true)` | Entities subsequently loaded into the session via applicable paths | Defaults newly loaded objects in that scope to read-only | Does not auto-convert already-managed entities |
+| `query.setReadOnly(true)` | Entities newly loaded by that Hibernate query | Read-only per query | Does not turn DTOs into entities; does not overwrite state of entities already in PC |
+| `@Immutable` on entity | Hibernate entity mapping | Entity is treated as immutable for standard dirty checking | Not a database constraint; does not forbid native SQL |
+| `@Immutable` on collection | Hibernate collection mapping | Forbids mutating the marked immutable collection per Hibernate rules | Not identical to `setReadOnly(entity, true)` |
+| `@Column(updatable=false)` | One mapped column | Hibernate omits that column from normal SQL UPDATE | Entity and other columns can still update |
+| `@Transactional(readOnly=true)` | Framework-managed transaction | Optimization hint/policy for transaction and ORM | Not a firewall blocking all write SQL |
+| `FlushMode.MANUAL` | Session auto-flush rules | Suppresses auto-flush at many normal points | Entities remain managed; explicit `flush()` can still write |
+| Database read-only user/role | Database permissions and constraints | Blocks writes per actual DB privileges | Does not automatically make Java entities immutable |
 
-Điều quan trọng là **phạm vi**. Một query read-only, một transaction read-only và một entity `@Immutable` có thể cùng xuất hiện, nhưng chúng bảo vệ những điều khác nhau.
+The key factor is **scope**. A read-only query, a read-only transaction, and an `@Immutable` entity can coexist, yet they protect different things.
 
-## 4. Mô hình dữ liệu dùng xuyên suốt bài
+## 4. Data Model Used Throughout the Lesson
 
-Giả sử hệ thống quản lý bài viết. Mỗi bài thuộc một thể loại và có tập keyword:
+Suppose an article management system where each article belongs to a category and has a set of keywords:
 
 ```sql
 CREATE TABLE categories (
@@ -139,7 +139,7 @@ public class Category {
 
     public Category(String name) {
         if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException("Tên thể loại không hợp lệ");
+            throw new IllegalArgumentException("Invalid category name");
         }
         this.name = name;
     }
@@ -198,7 +198,7 @@ public class Article {
 
     public Article(String title, Category category) {
         if (title == null || title.isBlank() || category == null) {
-            throw new IllegalArgumentException("Bài viết không hợp lệ");
+            throw new IllegalArgumentException("Invalid article");
         }
         this.title = title;
         this.category = category;
@@ -215,21 +215,21 @@ public class Article {
 
     public void rename(String newTitle) {
         if (newTitle == null || newTitle.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không hợp lệ");
+            throw new IllegalArgumentException("Invalid title");
         }
         this.title = newTitle;
     }
 
     public void changeCategory(Category category) {
         if (category == null) {
-            throw new IllegalArgumentException("Thiếu thể loại");
+            throw new IllegalArgumentException("Missing category");
         }
         this.category = category;
     }
 
     public void addKeyword(String keyword) {
         if (keyword == null || keyword.isBlank()) {
-            throw new IllegalArgumentException("Keyword không hợp lệ");
+            throw new IllegalArgumentException("Invalid keyword");
         }
         keywords.add(keyword.trim());
     }
@@ -240,19 +240,19 @@ public class Article {
 }
 ```
 
-`Article.title` là scalar property. `Article.category` là association **đơn trị** `@ManyToOne`, trong đó `articles.category_id` là cột FK phía Article sở hữu. `Article.keywords` là một **persistent collection** có collection table riêng. Ba loại state này giúp nhìn rõ những thay đổi bị bỏ theo dõi khi Article là read-only và những thay đổi có thể vẫn được Hibernate xử lý.
+`Article.title` is a scalar property. `Article.category` is a **single-ended** `@ManyToOne` association, where `articles.category_id` is the FK column owned by Article. `Article.keywords` is a **persistent collection** with its own collection table. These three state kinds clearly show which changes are ignored when Article is read-only and which changes Hibernate may still process.
 
-Các ví dụ giả định database đã có bản ghi Article và Category. Khi ví dụ sử dụng `SessionFactory`, Hibernate được cấu hình và transaction được quản lý đúng vòng đời.
+Examples assume the database already has Article and Category records. Where `SessionFactory` is used, Hibernate is configured and transactions are properly lifecycle-managed.
 
-## 5. Read-only theo từng entity: Session.setReadOnly()
+## 5. Per-Entity Read-Only: `Session.setReadOnly()`
 
-Hibernate cung cấp API riêng:
+Hibernate provides a dedicated API:
 
 ```java
 session.setReadOnly(article, true);
 ```
 
-Trong đó `article` phải là instance đang ở trạng thái phù hợp để session quản lý. Có thể xem tình trạng bằng `session.isReadOnly(article)`:
+where `article` must be an instance in a suitable state for the session to manage. Status can be checked with `session.isReadOnly(article)`:
 
 ```java
 import org.hibernate.Session;
@@ -263,14 +263,14 @@ try (Session session = sessionFactory.openSession()) {
     try {
         Article article = session.get(Article.class, 10L);
         if (article == null) {
-            throw new IllegalArgumentException("Không tìm thấy bài viết");
+            throw new IllegalArgumentException("Article not found");
         }
 
         session.setReadOnly(article, true);
         System.out.println(session.contains(article));   // true
         System.out.println(session.isReadOnly(article)); // true
 
-        article.rename("Tiêu đề chỉ thay đổi trong memory");
+        article.rename("Title changed only in memory");
 
         session.flush();
         tx.commit();
@@ -287,9 +287,9 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Trong trường hợp đơn giản chỉ đổi `title` **sau khi** đánh dấu read-only, Hibernate không tạo `UPDATE articles SET title = ...` từ dirty checking của Article. Nhưng lời gọi `rename()` vẫn đổi Java field; `article.getTitle()` ngay sau đó có thể trả về tên mới trong memory.
+In the simple case of changing only `title` **after** marking read-only, Hibernate does not generate `UPDATE articles SET title = ...` from Article dirty checking. Yet calling `rename()` still mutates the Java field; `article.getTitle()` right after may return the new name in memory.
 
-Điều này tạo hai góc nhìn:
+This creates two views:
 
 ```text
 Database title  = "A"
@@ -297,25 +297,25 @@ Managed Article [read-only]
     article.rename("B")
         │
         ├── Java field title = "B"
-        ├── Hibernate không dirty-check title thành UPDATE
-        └── Database vẫn có title = "A"
+        ├── Hibernate skips dirty-checking title for UPDATE
+        └── Database still holds title = "A"
 ```
 
-**Read-only không hủy khả năng sửa state Java; nó thay đổi cách Hibernate đồng bộ một số state ấy.** Vì vậy hạn chế gọi method thay đổi trạng thái trên entity được đánh dấu read-only, ngay cả khi bạn tin rằng SQL UPDATE sẽ không xảy ra. Dữ liệu trong memory có thể gây hiểu nhầm cho phần còn lại của transaction.
+**Read-only does not disable mutating Java state; it changes how Hibernate synchronizes some of that state.** Hence avoid calling state-mutating methods on entities marked read-only, even when you trust no SQL UPDATE will occur. In-memory data can mislead the rest of the transaction.
 
-### 5.1. Read-only vẫn là managed
+### 5.1. Read-Only Is Still Managed
 
 ```java
 Article article = session.get(Article.class, 10L);
 session.setReadOnly(article, true);
 
 Article again = session.get(Article.class, 10L);
-System.out.println(article == again); // true trong cùng PC
+System.out.println(article == again); // true in the same PC
 ```
 
-Hibernate vẫn giữ identity map cho Article. Đây không phải `session.evict(article)` hay `entityManager.detach(article)`. Entity read-only vẫn có thể tham gia quan hệ, được truy vấn lại trong cùng persistence context và có lazy association nếu session còn mở.
+Hibernate still keeps the identity map for Article. This is not `session.evict(article)` or `entityManager.detach(article)`. A read-only entity can still participate in relationships, be re-queried in the same persistence context, and use lazy associations while the session remains open.
 
-### 5.2. Phạm vi một instance
+### 5.2. Single-Instance Scope
 
 ```java
 Article a = session.get(Article.class, 10L);
@@ -324,22 +324,22 @@ Article b = session.get(Article.class, 11L);
 session.setReadOnly(a, true);
 
 System.out.println(session.isReadOnly(a)); // true
-System.out.println(session.isReadOnly(b)); // thường false
+System.out.println(session.isReadOnly(b)); // typically false
 ```
 
-Việc đánh dấu `a` không khiến mọi Article khác trong session read-only. Nếu mặc định session đang ở chế độ modifiable, entity `b` vẫn được dirty-check bình thường.
+Marking `a` does not make every other Article in the session read-only. If the session default is modifiable, entity `b` continues to be dirty-checked normally.
 
-## 6. Chính xác các thay đổi scalar nào bị bỏ theo dõi?
+## 6. Exactly Which Scalar Changes Bypass Tracking?
 
-Đối với **read-only entity** theo semantics Hibernate, các thay đổi thông thường của:
+For a **read-only entity** per Hibernate semantics, typical changes to:
 
-- Các thuộc tính đơn giản như `String`, `int`, `boolean`, `BigDecimal`, `LocalDate`.
-- Các trường basic thuộc một embeddable hoặc component được ánh xạ như state của entity.
-- Các association **đơn trị** (*single-ended associations*) như `@ManyToOne` hoặc `@OneToOne` có thể cập nhật.
+- Simple properties such as `String`, `int`, `boolean`, `BigDecimal`, `LocalDate`.
+- Basic fields of an embeddable or component mapped as part of the entity's state.
+- Updatable **single-ended associations** such as `@ManyToOne` or `@OneToOne`.
 
-thường không được Hibernate dirty-check để phát sinh SQL `UPDATE` trên hàng của chính read-only entity.
+are normally not dirty-checked by Hibernate to generate a SQL `UPDATE` on that read-only entity's row.
 
-Ví dụ:
+Example:
 
 ```java
 Article article = session.get(Article.class, articleId);
@@ -347,100 +347,100 @@ Category other = session.get(Category.class, otherCategoryId);
 
 session.setReadOnly(article, true);
 
-article.rename("Tên đổi trong memory");
+article.rename("Name changed in memory");
 article.changeCategory(other);
 
 session.flush();
-// Không có UPDATE articles cho các thay đổi title/category_id
-// được thực hiện sau khi Article thành read-only.
+// No UPDATE articles for title/category_id changes
+// made after Article became read-only.
 ```
 
-Hậu quả có thể khá khó nhận ra: code nhìn thấy `article.getCategory() == other` nhưng database vẫn giữ `category_id` cũ. Thao tác `refresh()` hoặc load trong persistence context khác có thể cho giá trị khác với object đang giữ.
+The consequence can be subtle: code sees `article.getCategory() == other`, yet the database still holds the old `category_id`. Calling `refresh()` or loading in another persistence context can yield values differing from the held object.
 
-### 6.1. Embeddable là state hay entity độc lập?
+### 6.1. Is an Embeddable State or an Independent Entity?
 
-Một `@Embeddable` như `Money` hoặc `Address` thường được lưu như một phần thuộc tính của owner. Nếu owner read-only, sửa các field được ánh xạ của component cũng không tự biến thành UPDATE của owner thông qua dirty checking thông thường.
+An `@Embeddable` such as `Money` or `Address` is usually stored as part of the owner's attributes. If the owner is read-only, editing mapped fields of the component also does not turn into an owner UPDATE through standard dirty checking.
 
-Ngược lại, một entity `Address @Entity` được tham chiếu bằng `@ManyToOne` có identity và trạng thái read-only **riêng**. Nếu Article read-only nhưng Address/Category vẫn mutable và managed, sửa field trên entity liên quan có thể tạo UPDATE cho **hàng liên quan**.
+Conversely, an `Address @Entity` referenced via `@ManyToOne` has its **own** identity and read-only status. If Article is read-only while Address/Category remains mutable and managed, editing a field on the related entity can generate an UPDATE for **the related row**.
 
 ```java
 session.setReadOnly(article, true);
 
 Category category = article.getCategory();
-// category không tự read-only chỉ vì article read-only.
-// Nếu Category có method rename() và còn managed/modifiable,
-// việc gọi method ấy có thể cập nhật bảng categories.
+// category does not automatically become read-only just because article is read-only.
+// If Category has rename() and remains managed/modifiable,
+// calling that method can update the categories table.
 ```
 
-Không đánh đồng read-only của owner với việc “đóng băng toàn bộ object graph”.
+Do not equate an owner being read-only with "freezing the entire object graph".
 
-### 6.2. Field không được phép thay bằng business rule
+### 6.2. Fields Disallowed from Changing by Business Rules
 
-Chế độ read-only không có chức năng kiểm tra invariant nghiệp vụ. Nếu có field `approvedAt` hoặc `status` chỉ được sửa qua một quy trình đặc biệt, hãy thiết kế API domain và authorization phù hợp; đừng dựa vào read-only flag của một lần query để bảo đảm điều đó trên mọi đường ghi.
+Read-only mode is not a business-invariant checker. If an `approvedAt` or `status` field may only be changed through a dedicated workflow, design domain APIs and authorization accordingly; do not rely on a query's read-only flag to enforce that across all write paths.
 
-## 7. Collection vẫn có thể được Hibernate đồng bộ
+## 7. Collections Can Still Be Synchronized by Hibernate
 
-Đây là giới hạn quan trọng nhất của read-only entity.
+This is the most important limitation of read-only entities.
 
-Hibernate phân biệt trạng thái scalar/to-one của entity và trạng thái **collection được ánh xạ**. Một entity read-only không đồng nghĩa collection của nó cũng bất biến. Thay đổi collection có thể được Hibernate phát hiện và ghi vào database; tùy mapping, việc collection trở thành dirty còn có thể ảnh hưởng tới version của entity owner.
+Hibernate distinguishes scalar/to-one entity state from **mapped collection** state. A read-only entity does not mean its collections are immutable. Collection modifications can be detected by Hibernate and written to the database; depending on mapping, a collection becoming dirty may even affect the owning entity's version.
 
-Ví dụ:
+Example:
 
 ```java
 Article article = session.get(Article.class, 10L);
 session.setReadOnly(article, true);
 
-article.rename("Đổi tiêu đề nhưng không muốn ghi");
+article.rename("Changed title without wanting to save");
 article.addKeyword("hibernate");
 
 session.flush();
 ```
 
-Với mapping `@ElementCollection Set<String> keywords` trong bài:
+With the `@ElementCollection Set<String> keywords` mapping in this lesson:
 
 ```text
 Scalar state:
-  Article.title = "Đổi tiêu đề..." trong Java
-  → Không phải UPDATE title do dirty checking read-only.
+  Article.title = "Changed title..." in Java
+  → No UPDATE title due to read-only dirty checking.
 
 Collection state:
-  Article.keywords thêm "hibernate"
-  → Có thể tạo INSERT vào article_keywords.
-  → Có thể thay đổi version của Article theo semantics collection/version.
+  Article.keywords adds "hibernate"
+  → May generate INSERT into article_keywords.
+  → May alter Article's version per collection/version semantics.
 ```
 
-Kết quả SQL chính xác còn phụ thuộc snapshot, collection type, state trước đó và cách Hibernate quản lý version. Điều quan trọng không đổi: **không được dùng `setReadOnly(article,true)` làm cam kết rằng mọi thao tác lên Article graph đều không thể phát sinh SQL ghi**.
+Exact SQL results also depend on snapshots, collection type, prior state, and how Hibernate manages versions. What does not change: **never use `setReadOnly(article, true)` as a guarantee that operations on the Article graph cannot issue write SQL**.
 
-### 7.1. Collection không được quản lý giống scalar property
+### 7.1. Collections Are Not Managed Like Scalar Properties
 
-Một read-only entity có thể được giảm chi phí snapshot/dirty checking đối với basic fields và single-ended associations, nhưng Hibernate vẫn quản lý persistent collection thông qua collection wrapper, collection entries, row keys và các kế hoạch đồng bộ quan hệ.
+A read-only entity may skip snapshot/dirty-checking overhead for basic fields and single-ended associations, yet Hibernate still manages persistent collections through collection wrappers, collection entries, row keys, and relationship synchronization plans.
 
-Với:
+With:
 
 ```java
 @ElementCollection(fetch = FetchType.LAZY)
 private Set<String> keywords = new HashSet<>();
 ```
 
-Hibernate có thể theo dõi việc thêm/xóa giá trị trong collection table. Với:
+Hibernate can track adding/removing values in the collection table. With:
 
 ```java
 @OneToMany(mappedBy = "article", cascade = CascadeType.PERSIST)
 private List<Comment> comments = new ArrayList<>();
 ```
 
-thao tác thêm con mới có thể làm phát sinh `INSERT` cho Comment nếu phía sở hữu FK được thiết lập đúng và cascade/persist phù hợp. Nếu `Comment` là managed và mutable, việc sửa `comment.body` vẫn là thay đổi của Comment, không phải scalar state của Article.
+adding a new child can generate an `INSERT` for Comment when the FK-owning side is set properly and cascade/persist applies. If `Comment` is managed and mutable, editing `comment.body` is still a Comment change, not Article's scalar state.
 
-### 7.2. Hai chiều không có nghĩa chỉ sửa phía inverse là đủ
+### 7.2. Bidirectional Does Not Mean Modifying Only the Inverse Side Suffices
 
-Giả sử:
+Suppose:
 
 ```java
 @OneToMany(mappedBy = "article")
 private List<Comment> comments = new ArrayList<>();
 ```
 
-và phía Comment có:
+and Comment has:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -448,34 +448,34 @@ và phía Comment có:
 private Article article;
 ```
 
-Trong quan hệ hai chiều, `Comment.article` là phía sở hữu FK. Chỉ thêm `comment` vào `article.comments` phía inverse có thể không ghi FK đúng. Helper domain cần đồng bộ cả hai phía, và việc Comment mới được persist phải được quyết định rõ.
+In a bidirectional relationship, `Comment.article` is the FK-owning side. Merely adding `comment` to `article.comments` on the inverse side may not write the FK properly. Domain helpers must sync both sides, and persisting the new Comment must be decided explicitly.
 
-Đừng dùng read-only ở Article để suy luận rằng thêm/xóa association chắc chắn sẽ bị bỏ qua; đồng thời đừng dùng collection wrapper như cách né quy tắc owning side của JPA.
+Do not use read-only on Article to assume adding/removing associations will definitely be ignored; equally, do not treat collection wrappers as a way to bypass JPA owning-side rules.
 
-## 8. Version của read-only entity có luôn đứng yên không?
+## 8. Does a Read-Only Entity's Version Always Stay Still?
 
-Không nhất thiết.
+Not necessarily.
 
-Nếu read-only entity chỉ bị đổi scalar field hoặc một updatable single-ended association, Hibernate không dirty-check những thay đổi ấy để UPDATE, nên bản thân những thay đổi đó không làm tăng version theo cơ chế thông thường.
+If a read-only entity only had scalar fields or an updatable single-ended association mutated, Hibernate skips dirty-checking those changes for UPDATE, so those edits themselves do not increment version via normal mechanisms.
 
-Tuy nhiên, nếu một **persistent collection** thuộc entity read-only trở nên dirty và mapping yêu cầu version đồng bộ với thay đổi collection, Hibernate có thể tăng version của owner. Điều này không mâu thuẫn với read-only: Hibernate đang xử lý **thay đổi collection**, không phải update scalar state đã được bỏ dirty checking.
+However, if a **persistent collection** belonging to the read-only entity becomes dirty and the mapping calls for syncing version with collection changes, Hibernate may increment the owner's version. This does not contradict read-only: Hibernate is processing **collection changes**, not the scalar state updates excluded from dirty checking.
 
-| Thao tác trên `Article` read-only | Kết quả điển hình |
+| Operation on Read-Only `Article` | Typical Outcome |
 |---|---|
-| `article.rename("B")` | Không UPDATE title; không tăng version chỉ vì title đổi |
-| `article.changeCategory(other)` | Không UPDATE FK theo scalar/to-one dirty checking |
-| `article.addKeyword("ORM")` | Collection table có thể INSERT; version của owner có thể thay đổi |
-| Sửa field của `Category` managed khác | UPDATE Category có thể xảy ra; Article read-only không bảo vệ Category |
-| `session.remove(article)` / `em.remove(article)` | Remove vẫn có thể xóa entity; read-only không cấm |
-| Bulk JPQL/native SQL update Article | Không được chặn bởi read-only flag theo session |
+| `article.rename("B")` | No UPDATE title; version does not increment just from title edit |
+| `article.changeCategory(other)` | No FK UPDATE via scalar/to-one dirty checking |
+| `article.addKeyword("ORM")` | Collection table may INSERT; owner version may change |
+| Modifying field of another managed `Category` | Category UPDATE may occur; Article read-only does not shield Category |
+| `session.remove(article)` / `em.remove(article)` | Remove can still delete the entity; read-only does not forbid it |
+| Bulk JPQL/native SQL updating Article | Not blocked by session read-only flag |
 
-Hành vi version của collection còn tùy phía sở hữu, type của collection, `@Version`, mapping và phiên bản Hibernate. Không dựa vào bất kỳ con số version cụ thể nào trong ví dụ mà không kiểm chứng configuration thực tế. Nếu application dùng version của parent để bảo vệ tính nhất quán của child graph, cần thiết kế protocol concurrency rõ ràng.
+Collection version behavior also depends on owning side, collection type, `@Version`, mapping, and Hibernate version. Do not rely on any specific version number in examples without verifying actual configuration. If the application uses parent version to protect child graph consistency, design an explicit concurrency protocol.
 
-## 9. Cascade và remove không bị vô hiệu hóa bởi read-only
+## 9. Cascades and `remove` Are Not Disabled by Read-Only
 
-Một entity read-only vẫn là managed entity. Hibernate vẫn có thể thực hiện các cascade operations theo mapping và lịch trình lifecycle.
+A read-only entity is still a managed entity. Hibernate can still execute cascade operations per mapping and lifecycle schedules.
 
-Ví dụ quan hệ:
+Example relationship:
 
 ```java
 @OneToMany(
@@ -485,9 +485,9 @@ Ví dụ quan hệ:
 private List<Comment> comments = new ArrayList<>();
 ```
 
-Ngay cả khi Article được đánh dấu read-only theo session, điều đó **không tự tắt** cascade persist/remove hoặc orphan removal khi code thay đổi graph theo một operation hợp lệ. Read-only không phải công cụ để bảo vệ các entity liên quan khỏi việc bị xóa.
+Even if Article is marked read-only in the session, that **does not automatically disable** cascade persist/remove or orphan removal when code alters the graph via a valid operation. Read-only is not a tool to shield related entities from deletion.
 
-Một câu lệnh:
+A statement:
 
 ```java
 Article article = session.get(Article.class, 10L);
@@ -496,19 +496,19 @@ session.setReadOnly(article, true);
 session.remove(article);
 ```
 
-vẫn là yêu cầu xóa Article. Nó không bị Hibernate từ chối chỉ bởi vì Article là read-only cho dirty checking. Việc xóa thành công hay không còn phụ thuộc FK, cascades, database constraints và trạng thái transaction.
+is still a request to delete Article. Hibernate does not reject it merely because Article is read-only for dirty checking. Whether deletion succeeds depends on FKs, cascades, database constraints, and transaction state.
 
-### 9.1. Cách bảo đảm “không thể xóa”
+### 9.1. How to Guarantee "Cannot Be Deleted"
 
-Nếu domain quy định bài viết đã phát hành không được xóa, cần bảo vệ bằng domain service, authorization, trạng thái, FK hoặc ràng buộc database tương ứng. Read-only entity không tương đương quyền truy cập database `SELECT`-only và không thay thế access control.
+If domain rules forbid deleting published articles, enforce it through domain services, authorization, status checks, FKs, or corresponding database constraints. A read-only entity is not equivalent to `SELECT`-only database privileges and does not replace access control.
 
-### 9.2. CascadeType.ALL cần hiểu trọn ý nghĩa
+### 9.2. `CascadeType.ALL` Must Be Understood in Full
 
-Đặt `cascade = CascadeType.ALL` cho association không chỉ ảnh hưởng tới persist hay merge; nó bao gồm remove, refresh, detach. Với association tới entity dùng chung như `Category`, đặt cascade remove bừa bãi có thể cố xóa Category khi xóa Article. Read-only flag không làm tình huống đó an toàn.
+Putting `cascade = CascadeType.ALL` on an association affects more than persist or merge; it includes remove, refresh, and detach. On an association to a shared entity like `Category`, carelessly placing cascade remove can attempt to delete Category when deleting an Article. The read-only flag does not make that safe.
 
-## 10. Session.setDefaultReadOnly(true): mặc định cho entity được load
+## 10. `Session.setDefaultReadOnly(true)`: Default for Loaded Entities
 
-Nếu một use case đọc nhiều entity mà không có kế hoạch cập nhật chúng, Hibernate có thể thiết lập mặc định read-only trên session:
+If a use case reads many entities with no plan to update them, Hibernate can set a read-only default on the session:
 
 ```java
 session.setDefaultReadOnly(true);
@@ -520,18 +520,18 @@ System.out.println(session.isReadOnly(a)); // true
 System.out.println(session.isReadOnly(b)); // true
 ```
 
-Điều này phù hợp với những batch query chuyên đọc nhiều managed entities. Tuy nhiên, nó có **giới hạn thời điểm**:
+This fits read-heavy batch queries over many managed entities. However, it has **timing boundaries**:
 
-- Mặc định read-only chủ yếu áp dụng cho các entity được tải qua những đường load phù hợp **sau** khi thiết lập.
-- Nó **không tự chuyển** mọi entity đã có trong persistence context thành read-only.
-- Nó không thay đổi semantics của các thao tác tường minh như `persist()`, `remove()` và cascade.
-- Nó không làm persistence context biến mất; entity vừa load vẫn có identity, associations và lifecycle managed.
+- Default read-only primarily applies to entities loaded via eligible loading paths **after** it is set.
+- It **does not automatically convert** entities already present in the persistence context to read-only.
+- It does not change the semantics of explicit operations such as `persist()`, `remove()`, and cascades.
+- It does not eliminate the persistence context; newly loaded entities still have identity, associations, and managed lifecycles.
 
-### 10.1. Entity đã managed trước đó giữ trạng thái riêng
+### 10.1. Previously Managed Entities Keep Their Own State
 
 ```java
 Article earlier = session.get(Article.class, 10L);
-// Giả sử earlier đang modifiable.
+// Assume earlier is modifiable.
 
 session.setDefaultReadOnly(true);
 
@@ -539,15 +539,15 @@ Article same = session.get(Article.class, 10L);
 Article later = session.get(Article.class, 11L);
 
 System.out.println(earlier == same);            // true
-System.out.println(session.isReadOnly(earlier)); // vẫn false
+System.out.println(session.isReadOnly(earlier)); // still false
 System.out.println(session.isReadOnly(later));   // true
 ```
 
-Khi `get()` trả lại object đã managed, đổi session default không ghi đè trạng thái read-only/modifiable của instance ấy. Nếu cần đổi một managed entity có sẵn, dùng `session.setReadOnly(entity, true)` tường minh.
+When `get()` returns an already-managed object, changing the session default does not overwrite that instance's read-only/modifiable flag. To change an existing managed entity, call `session.setReadOnly(entity, true)` explicitly.
 
-### 10.2. Phục hồi session default sau khi đọc
+### 10.2. Restoring Session Default After Reading
 
-Một session có thể được tái sử dụng trong nhiều thao tác thuộc cùng đơn vị công việc. Nếu một helper tùy tiện bật default read-only mà không trả lại, code sau đó có thể tải thêm entity tưởng là modifiable nhưng thực tế read-only.
+A session may be reused across multiple operations in the same unit of work. If a helper casually turns on default read-only without restoring it, later code can load entities expecting them to be modifiable when they are actually read-only.
 
 ```java
 boolean previous = session.isDefaultReadOnly();
@@ -561,20 +561,20 @@ try {
             .setMaxResults(100)
             .getResultList();
 
-    // Chỉ đọc dữ liệu trong phạm vi này.
+    // Only read data within this scope.
     articles.forEach(a -> consume(a.getTitle()));
 } finally {
     session.setDefaultReadOnly(previous);
 }
 ```
 
-Đoạn code giả định `consume(String)` là hàm của ứng dụng. Việc khôi phục default chỉ tác động đến **những lần nạp tương lai**; các instance đã được tạo read-only trong khối vẫn giữ flag riêng của chúng. Không tự động đổi chúng thành modifiable khi kết thúc `finally`.
+The snippet assumes `consume(String)` is an application method. Restoring the default affects only **future loads**; instances already created as read-only inside the block keep their own flags. Do not automatically flip them to modifiable in `finally`.
 
-Đối với read-only query trong phạm vi hẹp, cách đặt flag trên query thường rõ ý định hơn việc đổi default của cả session.
+For narrowly scoped read-only queries, setting the flag on the query usually expresses intent more clearly than changing the entire session default.
 
-## 11. Query.setReadOnly(true): chỉ định theo truy vấn
+## 11. `Query.setReadOnly(true)`: Per-Query Specification
 
-Hibernate cung cấp phương thức `setReadOnly(true)` trên API `org.hibernate.query.Query`:
+Hibernate provides `setReadOnly(true)` on `org.hibernate.query.Query`:
 
 ```java
 import org.hibernate.Session;
@@ -593,13 +593,13 @@ List<Article> rows = query
         .getResultList();
 ```
 
-Các entity **mới được load** qua query có thể được Hibernate đánh dấu read-only theo flag này. Nhưng cần nhớ rằng persistence context vẫn là identity map.
+Entities **newly loaded** by the query can be marked read-only by Hibernate per this flag. Yet remember the persistence context is still an identity map.
 
-### 11.1. Query read-only không ghi đè entity đã có trong PC
+### 11.1. A Read-Only Query Does Not Override an Entity Already in the PC
 
 ```java
 Article earlier = session.get(Article.class, 10L);
-// earlier đã managed, modifiable.
+// earlier is managed, modifiable.
 
 List<Article> articles = session.createQuery(
         "select a from Article a where a.id = :id",
@@ -611,12 +611,12 @@ List<Article> articles = session.createQuery(
 Article result = articles.get(0);
 
 System.out.println(earlier == result);          // true
-System.out.println(session.isReadOnly(result)); // vẫn là false
+System.out.println(session.isReadOnly(result)); // still false
 ```
 
-Nếu query trả về một managed instance đã tồn tại, flag read-only của query không tự đổi trạng thái instance đó. Điều này đặc biệt quan trọng khi một transaction thực hiện nhiều truy vấn, vì thứ tự nạp entity có thể quyết định flag áp dụng cho từng instance.
+If the query returns an already-existing managed instance, the query's read-only flag does not alter that instance's state. This is especially important when a transaction runs multiple queries, because entity load order can determine which flag applies to each instance.
 
-### 11.2. Projection không phải entity read-only
+### 11.2. Projections Are Not Read-Only Entities
 
 ```java
 public record ArticleListItem(Long id, String title) {}
@@ -632,19 +632,19 @@ List<ArticleListItem> items = session.createQuery(
         .getResultList();
 ```
 
-Ở đây `ArticleListItem` là một record DTO, không phải entity managed. Không cần đánh dấu nó read-only qua Hibernate query. Nó không tham gia dirty checking ngay từ đầu. Tên package trong JPQL constructor expression cần trùng với class DTO thực tế.
+Here `ArticleListItem` is a DTO record, not a managed entity. There is no need to mark it read-only through a Hibernate query. It does not participate in dirty checking from the start. The package name in the JPQL constructor expression must match the actual DTO class.
 
-Nếu chỉ cần vài cột phục vụ UI/API, projection thường có hợp đồng rõ ràng và chi phí quản lý thấp hơn việc tải nhiều managed entities rồi bật read-only.
+If you only need a few columns for UI/API display, a projection usually has a cleaner contract and lower management cost than loading many managed entities and turning on read-only.
 
-### 11.3. Query join fetch và association
+### 11.3. Join Fetch Queries and Associations
 
-Một query nạp Article cùng Category/collection có thể khởi tạo thêm những entity liên quan. Cách áp dụng read-only flag cho các entity được load trong fetch plan phụ thuộc thời điểm chúng xuất hiện trong PC và cơ chế load của Hibernate; entity liên quan **đã managed** trước đó không bị query đổi trạng thái. Không nên coi query read-only là thao tác chuyển cả graph đã tồn tại sang read-only.
+A query loading Article together with Category/collections can initialize additional related entities. How the read-only flag applies to entities loaded in a fetch plan depends on when they enter the PC and Hibernate's loading mechanism; related entities **already managed** beforehand do not have their status altered by the query. Do not treat a read-only query as converting an entire already-loaded graph to read-only.
 
-Nếu cần chắc chắn một managed instance cụ thể không bị dirty-check, hãy thao tác flag tường minh với instance ấy; nếu yêu cầu bất biến xuyên suốt ứng dụng, xem xét `@Immutable` trên đúng mapping.
+If you need certainty that a specific managed instance will not be dirty-checked, manipulate the flag explicitly on that instance; if immutability is required application-wide, consider `@Immutable` on the proper mapping.
 
-## 12. Chuyển từ read-only trở lại modifiable
+## 12. Switching from Read-Only Back to Modifiable
 
-Hibernate cho phép chuyển trạng thái của **mutable entity** đang managed:
+Hibernate allows switching the state of a managed **mutable entity**:
 
 ```java
 session.setReadOnly(article, true);
@@ -652,52 +652,52 @@ session.setReadOnly(article, true);
 session.setReadOnly(article, false);
 ```
 
-Nhưng có một hệ quả dễ bị bỏ sót: trong thời gian entity read-only, Hibernate không duy trì snapshot của các basic fields như với một entity modifiable thông thường. Khi chuyển trở lại modifiable, Hibernate có thể **coi trạng thái hiện tại của entity là trạng thái nền** để so sánh những thay đổi tiếp theo. Vì vậy những thay đổi đã thực hiện **trong lúc read-only** không tự được ghi lại chỉ vì bạn bật chế độ ghi.
+However, there is an easily missed consequence: while an entity is read-only, Hibernate does not maintain snapshots of basic fields as it does for a normal modifiable entity. When switched back to modifiable, Hibernate may **treat the entity's current state as the baseline state** for comparing subsequent changes. Thus changes made **while read-only** are not automatically written merely because you re-enabled write mode.
 
-Ví dụ cần phân biệt:
+Example to distinguish:
 
 ```java
 Article article = session.get(Article.class, articleId);
 
 session.setReadOnly(article, true);
-article.rename("B"); // Đổi Java field, bị bỏ dirty checking.
+article.rename("B"); // Mutates Java field, excluded from dirty checking.
 
 session.setReadOnly(article, false);
-// Đừng giả định rename("B") vừa rồi sẽ được ghi.
+// Do not assume rename("B") just now will be saved.
 ```
 
-Nếu code tiếp tục sửa một field **sau** khi chuyển lại modifiable, Hibernate có thể theo dõi thay đổi so với snapshot mới. Nhưng object có thể đang chứa state đã lệch database. Một luồng cập nhật an toàn nên **tải lại state nền đáng tin cậy** rồi mới áp dụng command.
+If code continues modifying a field **after** switching back to modifiable, Hibernate can track changes relative to the new snapshot. Still, the object may hold state out of sync with the database. A safe update flow should **reload a trustworthy baseline state** before applying commands.
 
-### 12.1. Mẫu an toàn khi cần sửa sau giai đoạn đọc
+### 12.1. Safe Pattern When Edits Are Needed After a Read Phase
 
 ```java
 Article article = session.get(Article.class, articleId);
 session.setReadOnly(article, true);
 
-// ... xử lý đọc ...
+// ... read processing ...
 
 session.setReadOnly(article, false);
-session.refresh(article); // Đồng bộ lại state từ DB theo transaction.
+session.refresh(article); // Resync state from DB within transaction.
 
-article.rename("Tiêu đề cần cập nhật");
-// flush/commit theo transaction; optimistic locking nếu có @Version.
+article.rename("Title to update");
+// flush/commit per transaction; optimistic locking if @Version exists.
 ```
 
-`refresh()` làm state entity được nạp lại theo provider/transaction isolation, có thể **ghi đè thay đổi trong memory chưa flush**. Không đặt `refresh()` tùy tiện sau khi đã thực hiện những thay đổi hợp lệ khác. Trong code thực tế, còn có thể đơn giản hơn: dùng một transaction đọc thuần riêng, kết thúc nó, rồi bắt đầu transaction ghi và tải entity managed mới.
+`refresh()` reloads entity state per provider/transaction isolation, which can **overwrite unflushed in-memory changes**. Do not place `refresh()` casually after other valid edits have already been made. In real code, an even simpler option exists: use a separate pure-read transaction, end it, then start a write transaction and load a fresh managed entity.
 
-### 12.2. Không bật modifiable trên @Immutable entity
+### 12.2. Do Not Enable Modifiable on an `@Immutable` Entity
 
-Nếu entity class được ánh xạ bằng `@Immutable`, mapping đó nói với Hibernate rằng entity vốn không dành cho cập nhật state. Không coi `setReadOnly(entity, false)` là cách “phá khóa” một immutable entity để Hibernate dirty-check bình thường. Nếu nghiệp vụ cần cập nhật dữ liệu, phải xem lại mapping/transaction và đường ghi phù hợp.
+If an entity class is mapped with `@Immutable`, that mapping tells Hibernate the entity is inherently not meant for state updates. Do not treat `setReadOnly(entity, false)` as a way to "unlock" an immutable entity for normal Hibernate dirty checking. If business logic needs to update data, revisit the mapping/transaction and proper write path.
 
-## 13. @Immutable: bất biến theo mapping entity
+## 13. `@Immutable`: Immutability by Entity Mapping
 
-Hibernate cung cấp annotation:
+Hibernate provides the annotation:
 
 ```java
 import org.hibernate.annotations.Immutable;
 ```
 
-Ví dụ một bảng danh mục mã tiền tệ:
+Example of a currency code reference table:
 
 ```java
 package com.example.reference.domain;
@@ -726,27 +726,27 @@ public class CurrencyCode {
 }
 ```
 
-`@Immutable` ở mức entity cho Hibernate biết **không cần dirty-check thay đổi state entity** để tạo các UPDATE thông thường. Nó khác với read-only per session:
+`@Immutable` at the entity level tells Hibernate **not to dirty-check entity state changes** to generate normal UPDATEs. It differs from per-session read-only:
 
-- Là lựa chọn của mapping, áp dụng thống nhất cho entity type được ánh xạ.
-- Phù hợp với dữ liệu tham chiếu do nghiệp vụ này không chỉnh sửa qua ORM bình thường.
-- Có thể giảm chi phí dirty checking/snapshot của entity.
-- Không trở thành constraint `CHECK`/trigger hoặc quyền `SELECT ONLY` ở database.
-- Không bảo đảm bulk HQL, native SQL hoặc ứng dụng khác không sửa bảng.
+- It is a mapping choice, applying uniformly for that mapped entity type.
+- Suitable for reference data that this business logic does not edit through normal ORM operations.
+- Can reduce entity dirty-checking/snapshot overhead.
+- Does not become a `CHECK` constraint/trigger or `SELECT ONLY` privilege in the database.
+- Does not prevent bulk HQL, native SQL, or another application from modifying the table.
 
-Một bảng cấu hình được DB admin/migration cập nhật định kỳ vẫn có thể ánh xạ `@Immutable` nếu application chỉ đọc, nhưng cần có kế hoạch refresh/cache invalidation khi dữ liệu đổi ngoài đường ghi Hibernate bình thường.
+A configuration table updated periodically by DB admins/migrations can still be mapped `@Immutable` if the application only reads it, though you need a refresh/cache invalidation plan when data changes outside normal Hibernate write paths.
 
-### 13.1. Hibernate @Immutable không phải Java final
+### 13.1. Hibernate `@Immutable` Is Not Java `final`
 
-Một class `@Immutable` vẫn có thể có setter, field mutable hoặc danh sách mutable ở Java. Annotation không chặn câu lệnh Java thay đổi object; nó thông báo cho ORM cách đồng bộ một phần state.
+An `@Immutable` class can still have setters, mutable fields, or mutable lists in Java. The annotation does not block Java statements from mutating the object; it tells the ORM how to synchronize part of the state.
 
-Ngược lại, một Java record hoặc DTO `final` với field `final` có thể bất biến ở mức API, nhưng không tự là một entity Hibernate. “Java immutable object” và “Hibernate immutable entity” không phải cùng khái niệm.
+Conversely, a Java record or `final` class with `final` fields can be immutable at the API level, yet is not automatically a Hibernate entity. "Java immutable object" and "Hibernate immutable entity" are not the same concept.
 
-### 13.2. @Immutable trên entity không cấm INSERT/DELETE tuyệt đối
+### 13.2. `@Immutable` on an Entity Does Not Absolutely Forbid INSERT/DELETE
 
-Một entity bất biến về cập nhật có thể vẫn được persist hoặc remove qua lifecycle thích hợp, tùy mapping và operation. Nếu bảng bắt buộc append-only hoặc hoàn toàn không cho xóa/sửa, phải triển khai giới hạn trong database và application policy.
+An update-immutable entity may still be persisted or removed through appropriate lifecycles, depending on mapping and operation. If a table must be strictly append-only or forbid all deletes/updates, enforce limits in the database and application policies.
 
-Ví dụ không nên dựa vào:
+For example, do not rely on:
 
 ```java
 @Entity
@@ -754,13 +754,13 @@ Ví dụ không nên dựa vào:
 class AuditRecord { /* ... */ }
 ```
 
-để kết luận không ai có thể gọi `em.remove(auditRecord)` hoặc xóa bằng SQL trực tiếp. Audit không được sửa/xóa là yêu cầu hệ thống; cần chính sách retention, quyền DB, ràng buộc hoặc storage thích hợp.
+to conclude nobody can call `em.remove(auditRecord)` or delete via direct SQL. Immutable/undeletable audit logs are a system requirement; they require retention policies, DB privileges, constraints, or suitable storage.
 
-## 14. @Immutable trên collection khác với read-only entity
+## 14. `@Immutable` on a Collection Differs from a Read-Only Entity
 
-Đây là một trong những điểm dễ nhầm khi đọc tài liệu Hibernate.
+This is one of the easiest points to confuse when reading Hibernate documentation.
 
-Hibernate cho phép đánh dấu một collection mapping là immutable:
+Hibernate allows marking a collection mapping as immutable:
 
 ```java
 import org.hibernate.annotations.Immutable;
@@ -774,22 +774,22 @@ import org.hibernate.annotations.Immutable;
 private Set<String> publishedKeywords = new HashSet<>();
 ```
 
-Khi collection được mapping `@Immutable`, việc thay đổi persistent collection đã được Hibernate quản lý có thể làm Hibernate ném `HibernateException` lúc phát hiện collection bị sửa/flush. Đây không phải việc “im lặng bỏ qua” mọi thao tác như read-only scalar state của entity.
+When a collection is mapped `@Immutable`, mutating the managed persistent collection can make Hibernate throw `HibernateException` upon detecting collection modification/flush. This is not "silently ignoring" every change like read-only scalar entity state.
 
-So sánh:
+Comparison:
 
-| Trường hợp | `article.rename("B")` | `article.addKeyword("ORM")` |
+| Case | `article.rename("B")` | `article.addKeyword("ORM")` |
 |---|---|---|
-| Article mutable và keywords mutable | UPDATE Article khi cần | Cập nhật collection table khi cần |
-| Article read-only theo `setReadOnly(true)` | Thường bỏ UPDATE scalar | Collection vẫn có thể được cập nhật |
-| Article `@Immutable` ở mức entity | Bỏ update state entity thông thường | Không tự bảo đảm collection mutable sẽ bị cấm; xem mapping collection |
-| `@Immutable` trên chính keywords collection | Article scalar vẫn theo mapping của Article | Thay đổi collection có thể bị từ chối bằng exception |
+| Mutable Article and mutable keywords | UPDATEs Article when needed | Updates collection table when needed |
+| Article read-only via `setReadOnly(true)` | Usually skips scalar UPDATE | Collection can still be updated |
+| Article `@Immutable` at entity level | Skips standard entity state updates | Does not automatically forbid mutable collections; inspect collection mapping |
+| `@Immutable` on keywords collection itself | Article scalars still follow Article mapping | Modifying collection may be rejected with an exception |
 
-Vì vậy, khi use case đòi hỏi cả bài viết lẫn keywords không được thay đổi, đừng chỉ bật read-only flag cho Article rồi tin rằng toàn bộ aggregate đã đóng băng. Phải chọn rõ mức độ bảo vệ ở mapping, tầng domain và database.
+Therefore, when a use case requires both the article and keywords to remain unchanged, do not just turn on the read-only flag on Article and assume the whole aggregate is frozen. Choose the proper protection level in mapping, domain layer, and database.
 
-## 15. @Column(updatable=false) không phải read-only entity
+## 15. `@Column(updatable=false)` Is Not a Read-Only Entity
 
-Một thuộc tính không được cập nhật sau lúc tạo có thể có:
+An attribute that must not be updated after creation can have:
 
 ```java
 @Column(name = "created_at",
@@ -798,20 +798,20 @@ Một thuộc tính không được cập nhật sau lúc tạo có thể có:
 private Instant createdAt;
 ```
 
-Hibernate sẽ không đưa cột `created_at` vào SQL UPDATE thông thường của entity mapping đó. Nhưng:
+Hibernate will omit the `created_at` column from normal SQL UPDATEs of that entity mapping. However:
 
-- Các field khác vẫn được dirty-check/cập nhật nếu entity mutable.
-- Nếu Java code gán `createdAt` mới, field trong memory vẫn đổi.
-- SQL trực tiếp, trigger hoặc service khác vẫn có thể cập nhật cột nếu quyền database cho phép.
-- Annotation không khiến toàn entity trở thành read-only.
+- Other fields are still dirty-checked/updated if the entity is mutable.
+- If Java code assigns a new `createdAt`, the in-memory field still changes.
+- Direct SQL, triggers, or other services can still update the column if DB privileges allow.
+- The annotation does not make the whole entity read-only.
 
-Với một audit field không nên đổi, nên kết hợp constructor/lifecycle callback, không có public setter, quy tắc domain và database constraint/permission thích hợp. Với những cột chỉ được database sinh, có thể cần mapping generated values để Hibernate đọc lại giá trị đúng; `updatable=false` đơn thuần không tự reload.
+For an audit field that should not change, combine constructor/lifecycle callbacks, no public setter, domain rules, and appropriate database constraints/privileges. For database-generated columns, generated-value mappings may be needed so Hibernate reads back the right value; `updatable=false` alone does not auto-reload.
 
-## 16. FlushMode.MANUAL không đồng nghĩa read-only
+## 16. `FlushMode.MANUAL` Does Not Mean Read-Only
 
-Trong Hibernate, flush mode quyết định Hibernate **khi nào tự động đồng bộ những thay đổi pending**, chứ không trực tiếp xác định entity nào modifiable.
+In Hibernate, the flush mode determines **when Hibernate automatically synchronizes pending changes**, not directly which entities are modifiable.
 
-Ví dụ:
+Example:
 
 ```java
 import org.hibernate.FlushMode;
@@ -821,27 +821,27 @@ session.setHibernateFlushMode(FlushMode.MANUAL);
 Article article = session.get(Article.class, 10L);
 article.rename("B");
 
-// AUTO flush bị hạn chế theo MANUAL,
-// nhưng entity vẫn managed và modifiable.
-session.flush(); // Flush tường minh vẫn có thể UPDATE Article.
+// AUTO flush is suppressed per MANUAL,
+// yet the entity remains managed and modifiable.
+session.flush(); // Explicit flush can still UPDATE Article.
 ```
 
-Trong trường hợp trên, Hibernate vẫn có thể dirty-check và thực thi SQL UPDATE khi `flush()` được gọi rõ ràng. Vì thế `FlushMode.MANUAL` không phải cách bảo vệ nghiệp vụ rằng database không bao giờ ghi.
+In this case, Hibernate can still dirty-check and execute SQL UPDATE when `flush()` is called explicitly. Hence `FlushMode.MANUAL` is not a business safeguard guaranteeing the database is never written to.
 
-Ngược lại, nếu entity đã read-only nhưng session có FlushMode.AUTO, Hibernate vẫn có thể flush những entity modifiable khác hoặc những collection thay đổi. Flush mode và read-only entity flag là **hai trục độc lập**.
+Conversely, if an entity is already read-only while the session uses `FlushMode.AUTO`, Hibernate can still flush other modifiable entities or collection changes. Flush mode and entity read-only flag are **two independent axes**.
 
-| Tình huống | State entity | Flush behavior |
+| Situation | Entity State | Flush Behavior |
 |---|---|---|
-| Managed mutable + AUTO | Dirty-check bình thường | Hibernate auto-flush theo điều kiện |
-| Managed mutable + MANUAL | Vẫn mutable | Cần flush tường minh cho những thay đổi pending |
-| Read-only entity + AUTO | Bỏ dirty-check scalar/to-one của entity đó | Vẫn có thể flush thay đổi khác |
-| Read-only entity + MANUAL | Bỏ dirty-check scalar/to-one | Manual flush vẫn có thể ghi collection/entity khác |
+| Managed mutable + AUTO | Normal dirty checking | Hibernate auto-flushes per conditions |
+| Managed mutable + MANUAL | Still mutable | Requires explicit flush for pending changes |
+| Read-only entity + AUTO | Skips scalar/to-one dirty checking for that entity | Can still flush other changes |
+| Read-only entity + MANUAL | Skips scalar/to-one dirty checking | Manual flush can still write collections/other entities |
 
-Không thay đổi flush mode trên một Session dùng chung trong transaction mà không hiểu luồng hiện tại, vì có thể khiến thay đổi hợp lệ của caller không được đồng bộ đúng thời điểm.
+Do not change the flush mode on a shared Session inside a transaction without understanding the active flow, as valid changes from callers might fail to sync at the right time.
 
-## 17. Spring @Transactional(readOnly = true): một tầng khác
+## 17. Spring `@Transactional(readOnly = true)`: Another Layer
 
-Trong Spring:
+In Spring:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -859,42 +859,42 @@ public class ArticleQueryService {
     public Article loadForDisplay(Long id) {
         return repository.findById(id)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Không tìm thấy"));
+                        new IllegalArgumentException("Not found"));
     }
 }
 ```
 
-Đoạn code giả định `ArticleRepository` là repository tương thích Spring Data JPA. `@Transactional(readOnly=true)` là **chỉ dẫn ở tầng transaction manager** rằng phương thức được thiết kế để đọc. Tùy Spring/transaction manager/Hibernate integration, framework có thể:
+The code assumes `ArticleRepository` is a Spring Data JPA-compatible repository. `@Transactional(readOnly=true)` is **a directive at the transaction manager layer** indicating the method is designed for reading. Depending on Spring/transaction manager/Hibernate integration, the framework may:
 
-- Cấu hình flush mode tối ưu, thường hạn chế auto-flush trên session cho transaction đọc.
-- Truyền trạng thái read-only xuống JDBC connection/transaction khi hỗ trợ.
-- Đặt session default read-only cho các entity mới được nạp theo những integration/phiên bản phù hợp.
-- Tối ưu lượng công việc dirty checking.
+- Configure an optimized flush mode, typically suppressing auto-flush on the session for read transactions.
+- Propagate read-only status down to the JDBC connection/transaction when supported.
+- Set session default read-only for newly loaded entities in compatible integrations/versions.
+- Optimize dirty-checking work.
 
-Không có một bảo đảm đồng nhất trên mọi môi trường rằng annotation này **cấm** `entityManager.persist()`, `executeUpdate()` hoặc native SQL. Một số database/driver thực thi read-only transaction nghiêm ngặt; môi trường khác chỉ coi đó là hint hoặc có hành vi khác. Cần kiểm tra cấu hình thực tế nếu đang thiết kế chính sách dữ liệu bất biến.
+There is no uniform guarantee across all environments that this annotation **forbids** `entityManager.persist()`, `executeUpdate()`, or native SQL. Some databases/drivers enforce read-only transactions strictly; other environments treat it merely as a hint or behave differently. Check your actual configuration when designing data immutability policies.
 
-### 17.1. Gọi phương thức ghi từ một transaction đọc
+### 17.1. Calling Write Methods from a Read Transaction
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(readOnly = true)
 public void dangerousMixedOperation(Long id) {
     Article article = em.find(Article.class, id);
-    article.rename("Đã sửa");
-    // Không nên kỳ vọng thay đổi được commit,
-    // cũng không coi readOnly=true là hàng rào bảo mật.
+    article.rename("Modified");
+    // Do not expect the change to commit,
+    // nor treat readOnly=true as a security barrier.
 }
 ```
 
-Đây là một hợp đồng phương thức không nhất quán: khai báo chỉ đọc nhưng lại sửa state. Tùy integration, SQL có thể bị bỏ tự động flush hoặc bị database từ chối khi có DML; nhưng một lệnh SQL tường minh vẫn có thể được thực thi ở môi trường cho phép.
+This is an inconsistent method contract: declaring read-only while mutating state. Depending on integration, SQL may skip auto-flushing or be rejected by the database on DML; yet an explicit SQL statement might still execute in permissive environments.
 
-Hướng thiết kế rõ hơn là:
+A clearer design is:
 
 ```java
 @Transactional(readOnly = true)
 public ArticleSummary viewArticle(Long id) {
-    // Query DTO đọc.
+    // Query read DTO.
 }
 
 @Transactional
@@ -904,36 +904,36 @@ public void renameArticle(Long id, String title) {
 }
 ```
 
-Trong Spring, lưu ý proxy-based transactions và self-invocation: nếu một method trong cùng bean gọi trực tiếp method `@Transactional` khác của chính nó, annotation trên method được gọi có thể không được proxy áp dụng như mong muốn. Phạm vi transaction cần được tổ chức ở application service boundary.
+In Spring, watch out for proxy-based transactions and self-invocation: if a method in the same bean directly calls another `@Transactional` method on itself, the annotation on the callee may not be applied by the proxy as intended. Transaction boundaries must be organized at application service boundaries.
 
-### 17.2. Read-only transaction không phải authorization
+### 17.2. A Read-Only Transaction Is Not Authorization
 
-Ngay cả nếu database từ chối UPDATE trong một transaction read-only, nó không bảo đảm client có quyền đọc mọi row. Cần kiểm tra authorization, tenant isolation và filter dữ liệu phù hợp. “Chỉ đọc” nghĩa không dự kiến ghi; nó không có nghĩa “đọc gì cũng được”.
+Even if the database rejects an UPDATE inside a read-only transaction, that does not guarantee the client is authorized to read every row. Enforce authorization, tenant isolation, and proper data filtering. "Read-only" means not intending to write; it does not mean "allowed to read anything".
 
-## 18. Database read-only: mức bảo vệ thực sự khác ORM
+## 18. Read-Only Database: A Genuine Protection Level Separate from the ORM
 
-Nếu yêu cầu là một service **không bao giờ được phép ghi** vào production database, chỉ bật Hibernate read-only không đủ. Cần xem xét quyền database:
+If a service **must never be allowed to write** to the production database, turning on Hibernate read-only is insufficient. Examine database privileges:
 
 ```sql
--- Ví dụ khái quát PostgreSQL:
+-- General PostgreSQL example:
 GRANT SELECT ON TABLE articles TO reporting_reader;
 GRANT SELECT ON TABLE categories TO reporting_reader;
 GRANT SELECT ON TABLE article_keywords TO reporting_reader;
 ```
 
-Một user chỉ được cấp SELECT và không có quyền ghi từ role khác sẽ bị database từ chối DML không hợp lệ. Để chính sách thực sự có hiệu lực, cần kiểm tra quyền kế thừa, schema privileges, views, stored procedures, owner privileges và đường kết nối thực tế; vài dòng GRANT không tự thu hồi mọi quyền đã cấp trước đó.
+A user granted only SELECT with no write privileges from other roles will have invalid DML rejected by the database. For the policy to truly hold, check inherited roles, schema privileges, views, stored procedures, owner privileges, and actual connection paths; a few GRANT lines do not automatically revoke previously granted rights.
 
-Trong PostgreSQL, transaction read-only có thể được cấu hình ở database/session/transaction; driver và transaction manager phải truyền đúng cấu hình. Database khác có semantics khác nhau, đặc biệt khi stored procedures hoặc temporary objects tham gia. Đừng dùng annotation Hibernate làm bằng chứng tuân thủ bảo mật dữ liệu.
+In PostgreSQL, read-only transactions can be configured at database/session/transaction levels; driver and transaction manager must pass configurations accurately. Different databases have different semantics, especially when stored procedures or temporary objects participate. Never use a Hibernate annotation as proof of data-security compliance.
 
-### 18.1. Read replica có làm session read-only không?
+### 18.1. Does a Read Replica Make a Session Read-Only?
 
-Một read replica có thể chỉ cho phép đọc theo cấu hình database/cluster. Nhưng điều đó không làm các entity Hibernate tự động trở thành read-only trong memory. Nếu session đang modifiable, Hibernate vẫn có thể thực hiện dirty checking và **cố** phát UPDATE, rồi database mới báo lỗi.
+A read replica may only permit reads per database/cluster configuration. Yet that does not automatically make Hibernate entities read-only in memory. If the session is modifiable, Hibernate can still run dirty checking and **attempt** to issue an UPDATE, only for the database to return an error.
 
-Ngoài ra, replica có thể bị replication lag; giá trị đọc có thể cũ hơn primary. Chính sách read/write routing và yêu cầu nhất quán phải được thiết kế ở tầng application/storage, không chỉ chọn `setReadOnly()`.
+In addition, replicas can suffer replication lag; read values may be older than the primary. Read/write routing policies and consistency requirements must be designed at the application/storage layers, not merely by toggling `setReadOnly()`.
 
-## 19. Read-only không làm mất vai trò của persistence context
+## 19. Read-Only Does Not Eliminate the Persistence Context's Role
 
-Ngay cả khi một Article read-only:
+Even when an Article is read-only:
 
 ```java
 Article first = session.get(Article.class, 10L);
@@ -943,39 +943,39 @@ Article second = session.get(Article.class, 10L);
 System.out.println(first == second); // true
 ```
 
-Hibernate vẫn giữ managed reference trong PC. Điều đó kéo theo những đặc tính sau:
+Hibernate still retains the managed reference in the PC. That entails:
 
-- Identity map vẫn có thể chiếm bộ nhớ.
-- Entity graph có thể chứa lazy proxies và persistent collections.
-- Các association được tải sau đó vẫn có thể phát thêm SQL SELECT.
-- Những entity khác trong PC vẫn được dirty-check nếu modifiable.
-- `clear()` hoặc `detach()` vẫn là các thao tác riêng để chấm dứt quản lý state.
+- The identity map can still consume memory.
+- The entity graph can hold lazy proxies and persistent collections.
+- Associations accessed later can still trigger extra SQL SELECTs.
+- Other entities in the PC continue to be dirty-checked if modifiable.
+- `clear()` or `detach()` remain separate operations to stop managing state.
 
-Read-only có thể giảm overhead snapshot/dirty checking, nhưng không loại bỏ chi phí materialize entity, JDBC result set, identity map, collection wrappers hay JSON serialization.
+Read-only can reduce snapshot/dirty-checking overhead, yet does not eliminate the cost of entity materialization, JDBC result sets, identity maps, collection wrappers, or JSON serialization.
 
-### 19.1. Đừng nhầm read-only với detach
+### 19.1. Do Not Confuse Read-Only with Detach
 
-| Đặc tính | Managed read-only | Detached |
+| Property | Managed Read-Only | Detached |
 |---|---|---|
-| Có mặt trong PC | Có | Không |
-| Hibernate quản lý identity | Có | Không trong PC cũ |
-| Scalar change tự tạo UPDATE | Không theo semantics read-only | Không qua PC cũ |
-| Lazy loading khi Session mở | Có thể thực hiện | Association chưa khởi tạo có thể lỗi |
-| Collection/cascade | Vẫn có thể được ORM xử lý | Không tự flush qua PC cũ |
-| Đưa lại vào managed mode | `setReadOnly(false)` khi mapping cho phép | `merge()` hoặc load entity mới |
-| Mục đích | Giữ entity trong PC nhưng giảm tracking ghi | Chấm dứt management của object |
+| Present in PC | Yes | No |
+| Hibernate manages identity | Yes | Not in old PC |
+| Scalar change auto-creates UPDATE | No per read-only semantics | Not via old PC |
+| Lazy loading while Session open | Can execute | Uninitialized associations can fail |
+| Collection/cascade | Can still be processed by ORM | Does not auto-flush via old PC |
+| Return to modifiable/managed mode | `setReadOnly(false)` when mapping allows | `merge()` or load fresh entity |
+| Purpose | Keep entity in PC while reducing write tracking | End object management |
 
-Nếu muốn giải phóng state khỏi PC trong import lớn, `setReadOnly(true)` không thay `clear()`. Nếu chỉ muốn một query tạo DTO để trả API, cả hai thao tác có thể không cần thiết.
+To free state from the PC in a large import, `setReadOnly(true)` does not replace `clear()`. If you only want a query building a DTO for an API response, neither operation may be needed.
 
-### 19.2. StatelessSession cũng không phải “read-only Session”
+### 19.2. `StatelessSession` Is Also Not a "Read-Only Session"
 
-Hibernate có `StatelessSession` cho một số tác vụ dữ liệu khối lượng lớn; nó không dùng persistence context/dirty checking theo cùng cách Session stateful. Các thao tác insert/update/delete thường mang semantics tường minh hơn, và nhiều khả năng ORM như cascade/lifecycle events có khác biệt tùy version.
+Hibernate has `StatelessSession` for certain bulk data workloads; it does not use a persistence context/dirty checking like a stateful Session. Insert/update/delete operations carry more explicit semantics, and many ORM capabilities like cascades/lifecycle events differ depending on version.
 
-Đừng chọn `StatelessSession` chỉ vì tên có vẻ phù hợp read-only. Nó thay đổi mô hình thao tác và consistency của application, không chỉ bật một optimization flag cho Session thông thường.
+Do not pick `StatelessSession` merely because the name sounds read-only-friendly. It changes the application's operational and consistency model, rather than just flipping an optimization flag on a normal Session.
 
-## 20. Read-only trong transaction có nhiều entity khác nhau
+## 20. Read-Only in a Transaction with Multiple Different Entities
 
-Ví dụ application cần đọc một bài viết chỉ để tham khảo, nhưng cập nhật thống kê ở entity khác:
+Suppose an application reads an article merely for reference, while updating statistics on another entity:
 
 ```java
 @Transactional
@@ -984,7 +984,7 @@ public void recordArticleView(Long articleId) {
 
     Article article = em.find(Article.class, articleId);
     if (article == null) {
-        throw new IllegalArgumentException("Không tìm thấy bài");
+        throw new IllegalArgumentException("Article not found");
     }
 
     session.setReadOnly(article, true);
@@ -995,71 +995,71 @@ public void recordArticleView(Long articleId) {
 }
 ```
 
-Đoạn code giả định một entity `ArticleViewCounter` có key phù hợp và method `increment()`, được dùng để minh họa ranh giới trạng thái. Trong transaction này:
+The snippet assumes an `ArticleViewCounter` entity with a matching key and `increment()` method, used to illustrate state boundaries. In this transaction:
 
-- Article vẫn managed nhưng scalar changes của Article không bị dirty-check.
-- Counter vẫn là entity managed và modifiable, nên việc tăng count có thể tạo UPDATE.
-- Commit vẫn có thể phát SQL ghi (counter), dù một entity cụ thể read-only.
+- Article stays managed, yet Article's scalar changes are excluded from dirty checking.
+- Counter stays managed and modifiable, so incrementing the count can generate an UPDATE.
+- Commit can still issue write SQL (counter), even though a specific entity is read-only.
 
-Nếu mục tiêu của use case là **toàn bộ transaction không ghi**, không nên trộn thao tác đếm lượt xem trong cùng transaction đọc. Có thể ghi metric qua event hoặc command riêng, tùy yêu cầu nhất quán.
+If the use case goal is **the whole transaction performs zero writes**, do not mix view counting into the same read transaction. Record metrics via a separate event or command, depending on consistency needs.
 
-### 20.1. Read-only tại mức entity không lan truyền tự động sang entity khác
+### 20.1. Entity-Level Read-Only Does Not Propagate Automatically to Other Entities
 
-`Article` read-only không có nghĩa:
+`Article` being read-only does not mean:
 
 ```text
 Article [read-only]
-   ├── Category [tự động read-only?]  → Không bảo đảm
-   ├── Comments [tự động read-only?]  → Không bảo đảm
-   └── ViewCounter [tự động read-only?] → Không
+   ├── Category [auto read-only?]     → Not guaranteed
+   ├── Comments [auto read-only?]     → Not guaranteed
+   └── ViewCounter [auto read-only?]  → No
 ```
 
-Khi Hibernate load một entity liên quan, read-only của nó phụ thuộc cách mapping/load và default/query flags áp dụng cho thời điểm nạp, chứ không được suy ra chỉ từ flag trên parent. Dùng `@Immutable` trên những reference data thực sự cố định hoặc query DTO khi muốn tránh vô tình sửa object graph.
+When Hibernate loads a related entity, its read-only status depends on mapping/loading and the default/query flags active at load time, rather than being inferred solely from the parent's flag. Use `@Immutable` on genuinely fixed reference data or query DTOs when wanting to prevent accidental edits to the object graph.
 
-## 21. Hành vi của collection khi dùng @ElementCollection, @OneToMany và @ManyToMany
+## 21. Collection Behavior with `@ElementCollection`, `@OneToMany`, and `@ManyToMany`
 
-Một bảng khái quát giúp phân biệt “không dirty-check scalar” và “không thao tác quan hệ”:
+An overview table clarifies the difference between "not dirty-checking scalars" and "not operating on relationships":
 
-| Mapping của Article | Ví dụ Java | Có thể xảy ra ở flush khi Article read-only |
+| `Article` Mapping | Java Example | What Can Happen at Flush When Article Is Read-Only |
 |---|---|---|
-| Basic field `title` | `rename("B")` | Thay đổi title bị bỏ khỏi dirty checking của Article |
-| `@ManyToOne Category` | `changeCategory(other)` | Không UPDATE FK Article qua change của single-ended association |
-| `@ElementCollection Set<String>` | `addKeyword("JPA")` | Có thể INSERT vào collection table |
-| `@OneToMany Comment` | `comments.add(new Comment(...))` | Có thể cascade persist/update relationship khi owning side đúng |
-| `@ManyToMany Tag` | `tags.add(tag)` | Có thể INSERT join-table row khi collection owning side thay đổi |
-| Managed Comment mutable | `comment.editBody("...")` | Comment có thể UPDATE dù Article read-only |
+| Basic field `title` | `rename("B")` | Title edit excluded from Article's dirty checking |
+| `@ManyToOne Category` | `changeCategory(other)` | No Article FK UPDATE from single-ended association change |
+| `@ElementCollection Set<String>` | `addKeyword("JPA")` | Can INSERT into the collection table |
+| `@OneToMany Comment` | `comments.add(new Comment(...))` | Can cascade persist/update relationship when owning side is set |
+| `@ManyToMany Tag` | `tags.add(tag)` | Can INSERT join-table row when owning-side collection changes |
+| Managed mutable Comment | `comment.editBody("...")` | Comment can UPDATE even though Article is read-only |
 
-Trong `@OneToMany(mappedBy=...)`, cần xét owning side: nếu chỉ sửa collection inverse mà không cập nhật FK phía con, database có thể không phản ánh quan hệ. Trong `@ManyToMany`, cần thao tác phía owning side của join table; `CascadeType.REMOVE` tới entity Tag dùng chung thường là lựa chọn không phù hợp.
+With `@OneToMany(mappedBy=...)`, mind the owning side: changing only the inverse collection without updating the child's FK may fail to persist the relationship in the database. With `@ManyToMany`, mutate the owning side of the join table; `CascadeType.REMOVE` toward a shared Tag entity is usually inappropriate.
 
-**Kết luận kỹ thuật của bảng:** read-only entity không phải “vùng cấm UPDATE” cho mọi table mà entity có quan hệ tới.
+**Technical conclusion from the table:** a read-only entity is not a "no-UPDATE zone" for every table the entity relates to.
 
-## 22. Thay đổi được bỏ theo dõi có thể gây sai lệch trong memory
+## 22. Untracked Changes Can Cause In-Memory Discrepancies
 
-Đây là một failure mode tinh vi khi application nghĩ read-only đồng nghĩa object bất biến.
+This is a subtle failure mode when applications assume read-only means immutable objects.
 
 ```text
-T0: Database Article #10 có title="A"
-T1: Session nạp Article và setReadOnly(true)
-T2: Một method nghiệp vụ vô tình gọi rename("B")
-T3: Một method khác đọc article.getTitle() → thấy "B"
-T4: Transaction commit; database vẫn là "A"
-T5: Request khác load Article → nhận "A"
+T0: Database Article #10 has title="A"
+T1: Session loads Article and calls setReadOnly(true)
+T2: A business method accidentally calls rename("B")
+T3: Another method reads article.getTitle() → sees "B"
+T4: Transaction commits; database still has "A"
+T5: Another request loads Article → receives "A"
 ```
 
-Nếu method ở T3 dùng title để tạo email, audit event hoặc cache entry, nó có thể xuất dữ liệu **chưa bao giờ được lưu**. Vì vậy có hai cấp bảo vệ cần cân nhắc:
+If the method at T3 uses `title` to build an email, audit event, or cache entry, it can emit data **that was never saved**. Therefore, consider two layers of protection:
 
-1. **Không cần update SQL:** read-only flag của Hibernate có thể hữu ích.
-2. **Không cho phép code sửa object:** thiết kế class API bất biến/đóng gói, use case chỉ đọc trả DTO/value object, hoặc không cấp reference mutable cho tầng hiển thị.
+1. **No need for update SQL:** Hibernate's read-only flag can be helpful.
+2. **Preventing code from mutating objects:** design immutable/encapsulated class APIs, return DTOs/value objects from read-only use cases, or avoid passing mutable entity references to presentation layers.
 
-Một record DTO:
+A DTO record:
 
 ```java
 public record ArticlePreview(Long id, String title) {}
 ```
 
-không có setter cho `title`; các field là `final`. Nó không phải managed entity, nên không bị logic dirty checking của Hibernate chi phối. Nhưng record có thể chứa reference tới object mutable, nên bất biến của record là bất biến nông; các value object trong DTO cũng cần được thiết kế phù hợp.
+has no setter for `title`; its fields are `final`. It is not a managed entity, so Hibernate dirty-checking logic does not govern it. Still, a record can hold references to mutable objects, so record immutability is shallow; value objects inside DTOs should also be designed appropriately.
 
-### 22.1. Dùng read model thay vì entity read-only trong API
+### 22.1. Using a Read Model Instead of Read-Only Entities in APIs
 
 ```java
 @Transactional(readOnly = true)
@@ -1073,72 +1073,72 @@ public ArticlePreview findPreview(Long id) {
             .getResultStream()
             .findFirst()
             .orElseThrow(() ->
-                    new IllegalArgumentException("Không tìm thấy bài"));
+                    new IllegalArgumentException("Article not found"));
 }
 ```
 
-Với DTO projection này, tầng UI không giữ Article managed hoặc detached. Nó chỉ nhận đúng dữ liệu được chọn. Nếu endpoint cần đọc danh sách lớn, bổ sung điều kiện lọc, sắp xếp và phân trang để tránh lấy toàn bộ row.
+With this DTO projection, the UI layer holds neither managed nor detached Articles. It receives only the selected data. If an endpoint needs to read a large list, add filtering, sorting, and pagination to avoid fetching all rows.
 
-## 23. Read-only và second-level cache
+## 23. Read-Only and Second-Level Cache
 
-Hibernate có thể có second-level cache ở phạm vi `SessionFactory`. Read-only flag của một entity trong Session không phải lệnh xóa hoặc cấu hình second-level cache region.
+Hibernate can have a `SessionFactory`-scoped second-level cache. A read-only flag on an entity in a Session is not a command to clear or configure a second-level cache region.
 
-- `session.setReadOnly(article,true)` thay đổi cách quản lý state của instance trong PC hiện tại.
-- `session.clear()` bỏ managed entries của first-level cache, không tự evict mọi second-level cache entry.
-- Entity `@Immutable` có thể phù hợp với cache concurrency strategy read-only **nếu dữ liệu thực sự không thay đổi qua những đường không được invalidation**.
-- Một ứng dụng/admin khác cập nhật bảng có thể khiến cache đọc lại giá trị cũ nếu không có chiến lược invalidation/expiry.
+- `session.setReadOnly(article, true)` alters state management of that instance in the current PC.
+- `session.clear()` drops managed entries of the first-level cache without automatically evicting all second-level cache entries.
+- An `@Immutable` entity can suit a read-only cache concurrency strategy **if data truly does not change through un-invalidated paths**.
+- Another application/admin updating the table can cause the cache to keep returning stale values without an invalidation/expiry strategy.
 
-Không coi second-level cache “read-only” là database security boundary. Nếu dữ liệu tham chiếu được cập nhật qua migration hoặc job, cần có quy trình evict/invalidate theo Hibernate cache provider và deployment topology.
+Do not treat a "read-only" second-level cache as a database security boundary. If reference data is updated via migrations or jobs, implement an eviction/invalidation process matching your Hibernate cache provider and deployment topology.
 
-### 23.1. Đọc từ cache không đồng nghĩa mới nhất
+### 23.1. Reading from Cache Does Not Mean Latest
 
-Sau khi một transaction khác sửa database, entity hiện có trong PC vẫn có thể giữ state cũ cho tới khi refresh/clear/nạp session mới tùy isolation. Thêm second-level cache còn có thêm một tầng cần quản lý. Read-only flag không quyết định isolation level hoặc consistency giữa các session.
+After another transaction modifies the database, an entity currently in the PC can still hold old state until refreshed/cleared/loaded in a new session depending on isolation. Adding a second-level cache adds another layer to manage. The read-only flag does not determine isolation level or cross-session consistency.
 
-## 24. Tránh sử dụng read-only flag để “tối ưu” khi cần cập nhật sau đó
+## 24. Avoid Using the Read-Only Flag to "Optimize" When Later Updates Are Needed
 
-Giả sử service thực hiện:
+Suppose a service executes:
 
 ```java
 Article article = session.get(Article.class, id);
 session.setReadOnly(article, true);
 
-// Đọc các thuộc tính để tính toán...
+// Read properties to compute...
 
-article.rename("Tên mới từ kết quả tính toán");
+article.rename("New name from computation");
 tx.commit();
 ```
 
-Nếu mục tiêu cuối cùng là cập nhật `title`, bật read-only ngay trước khi gọi `rename()` là sai về hợp đồng. Việc tăng tốc dirty checking không đáng để hy sinh tính đúng đắn.
+If the ultimate goal is updating `title`, enabling read-only right before calling `rename()` violates the contract. Speeding up dirty checking is not worth sacrificing correctness.
 
-Hướng rõ hơn:
+A clearer path:
 
 ```java
 @Transactional
 public void renameArticle(Long id, String newTitle) {
     Article article = em.find(Article.class, id);
     if (article == null) {
-        throw new IllegalArgumentException("Không tìm thấy");
+        throw new IllegalArgumentException("Not found");
     }
 
     article.rename(newTitle);
-    // Managed mutable → update khi cần, @Version nếu mapping có.
+    // Managed mutable → updates when needed, @Version if mapped.
 }
 ```
 
-Nếu bài toán cần tính toán lâu trên dữ liệu đọc rồi ghi lại sau, có thể:
+If a task needs lengthy computation over read data before writing back later, you can:
 
-1. Query một snapshot DTO trong transaction đọc.
-2. Xử lý tính toán ngoài transaction nếu được.
-3. Mở transaction ghi, tải managed entity và kiểm tra expected version/state.
-4. Áp dụng command có kiểm soát; xử lý optimistic lock conflict.
+1. Query a DTO snapshot in a read transaction.
+2. Run the computation outside the transaction if possible.
+3. Open a write transaction, load the managed entity, and verify expected version/state.
+4. Apply the command cleanly; handle optimistic lock conflicts.
 
-Đây là thiết kế rõ ràng hơn việc bật/tắt read-only nhiều lần trên cùng managed instance vốn có thể đã lệch database.
+This is a cleaner design than toggling read-only on and off repeatedly on the same managed instance that may have already drifted from the database.
 
-## 25. Một quy trình batch đọc hiệu quả
+## 25. An Efficient Batch Reading Workflow
 
-Với lô hàng trăm nghìn bài viết, tải tất cả entity vào một session read-only vẫn chiếm bộ nhớ vì identity map và reference từ application.
+For a batch of hundreds of thousands of articles, loading all entities into a single read-only session still consumes memory due to the identity map and application references.
 
-Một cách đọc theo trang với query read-only:
+A paginated read using a read-only query:
 
 ```java
 public void exportArticleTitles(SessionFactory factory,
@@ -1169,7 +1169,7 @@ public void exportArticleTitles(SessionFactory factory,
                     cursor = article.getId();
                 }
 
-                session.clear(); // Giải phóng managed state giữa các trang.
+                session.clear(); // Free managed state between pages.
             }
             tx.commit();
         } catch (RuntimeException | Error error) {
@@ -1186,17 +1186,17 @@ public void exportArticleTitles(SessionFactory factory,
 }
 ```
 
-Ví dụ giả định `Article.id` là Long dương, có thứ tự tăng tương ứng và đối tượng `output` không thực hiện thao tác ghi ngoài ý muốn. Đây là thiết kế **read-only use case**; nếu output ghi file/network, cần xem xét lỗi/rollback và resource lifecycle. Một transaction kéo dài qua hàng triệu row có thể chiếm tài nguyên database, vì vậy với export thực tế có thể cần transaction theo trang, snapshot isolation phù hợp hoặc streaming cursor.
+The example assumes `Article.id` is a positive Long with matching ascending order and that `output` performs no unintended writes. This is a **read-only use case** design; if `output` writes to files/network, examine errors/rollbacks and resource lifecycles. A transaction spanning millions of rows can tie up database resources, so real exports may require per-page transactions, appropriate snapshot isolation, or streaming cursors.
 
-Lưu ý:
+Notes:
 
-- `setReadOnly(true)` giảm chi phí state tracking nhất định.
-- `session.clear()` giải phóng managed entries sau khi dùng; nó **không** rollback SQL và không tự đóng session.
-- Cursor `id > :cursor` giới hạn trang; index PK giúp hỗ trợ.
-- Nếu chỉ cần title, dùng DTO/scalar projection thay vì entity sẽ tránh quản lý state ngay từ đầu.
-- Nếu các row thay đổi đồng thời trong lúc export, keyset pagination không tự tạo snapshot nhất quán cho toàn bộ lần export.
+- `setReadOnly(true)` reduces certain state-tracking overhead.
+- `session.clear()` releases managed entries after use; it does **not** roll back SQL or close the session.
+- Cursor `id > :cursor` bounds the page; a PK index supports this efficiently.
+- If only titles are needed, using DTO/scalar projections instead of entities avoids state management from the outset.
+- If rows change concurrently during export, keyset pagination does not automatically create a single consistent snapshot for the whole export.
 
-Một lựa chọn gọn hơn để tránh entity:
+A leaner option to avoid entities:
 
 ```java
 List<String> titles = session.createQuery(
@@ -1208,36 +1208,36 @@ List<String> titles = session.createQuery(
         .getResultList();
 ```
 
-Nếu cần tiếp tục phân trang, query scalar cũng phải trả ID để cập nhật cursor, ví dụ record `ArticleCursorRow(Long id, String title)`. Chỉ chọn title mà không có ID thì không thể biết vị trí keyset tiếp theo từ kết quả.
+If continued pagination is needed, the scalar query must also return ID to update the cursor, such as a record `ArticleCursorRow(Long id, String title)`. Selecting only `title` without ID leaves no way to know the next keyset position from the result.
 
-## 26. Các sai lầm phổ biến
+## 26. Common Misconceptions
 
-| Quan niệm hoặc hiện tượng | Vì sao không đúng | Hướng xử lý |
+| Misconception or Symptom | Why It Is Incorrect | How to Handle |
 |---|---|---|
-| “Read-only entity không thể sửa field Java” | Setter/method vẫn thay state trong memory | Dùng DTO/đóng gói nếu muốn API không cho sửa |
-| “Đánh dấu Article read-only là toàn bộ transaction không ghi” | Entity khác, collection hoặc SQL tường minh vẫn có thể ghi | Xác định scope; dùng transaction/DB policy khi cần |
-| “Collection của entity read-only cũng không đổi” | Collection vẫn có state tracking riêng | Tránh mutation, dùng `@Immutable` collection khi đúng domain |
-| “@Immutable collection sẽ im lặng bỏ thay đổi” | Hibernate có thể ném exception khi sửa persistent immutable collection | Coi đó là hợp đồng không được sửa; kiểm tra lỗi phù hợp |
-| “setDefaultReadOnly(true) đổi mọi managed entity hiện có” | Chỉ tác động các đường load tương lai | Dùng `setReadOnly(entity,true)` với instance có sẵn |
-| “Query.setReadOnly(true) làm instance đã managed read-only” | Identity map trả lại instance cũ và flag cũ | Kiểm tra trạng thái instance và quản lý scope |
-| “Bật read-only → sửa → tắt read-only là ghi lại thay đổi” | Thay đổi lúc read-only không được tracking như pending update | Tải/refresh state, rồi sửa sau khi modifiable |
-| “@Immutable ngăn mọi SQL update” | Native/bulk DML hoặc actor ngoài có thể sửa database | Enforce quyền/constraint ở DB |
-| “@Column(updatable=false) làm entity bất biến” | Chỉ ảnh hưởng một cột trong UPDATE thông thường | Dùng mapping theo đúng mức bảo vệ |
-| “FlushMode.MANUAL là read-only” | Manual flush vẫn có thể ghi state mutable | Phân biệt dirty checking và flush scheduling |
-| “@Transactional(readOnly=true) là cơ chế security” | Chủ yếu là hint/optimization tùy integration | Authorization và quyền database tách biệt |
-| “Article read-only thì Category cũng read-only” | Entity liên quan có trạng thái quản lý riêng | Xác định graph và từng mapping |
-| “Read-only ngăn em.remove(article)” | Remove là lifecycle operation khác dirty checking | Kiểm soát xóa ở domain/DB |
-| “Read-only làm PC không giữ object” | Identity map vẫn giữ managed instance | Dùng projection hoặc clear/detach đúng chỗ |
-| “Read replica luôn trả trạng thái mới nhất” | Có thể có replication lag | Chọn consistency và read routing đúng |
-| “@Version không bao giờ tăng với read-only entity” | Dirty collection có thể kéo theo version update | Hiểu versioning của collection và mapping |
+| "Read-only entities cannot mutate Java fields" | Setters/methods still mutate in-memory state | Use DTOs/encapsulation if API must forbid mutation |
+| "Marking Article read-only prevents writes in the whole transaction" | Other entities, collections, or explicit SQL can still write | Clarify scope; use transaction/DB policies when needed |
+| "Collections of a read-only entity also won't change" | Collections have separate state tracking | Avoid mutation; use `@Immutable` collection when domain fits |
+| "`@Immutable` collection silently ignores edits" | Hibernate can throw an exception on mutating persistent immutable collections | Treat it as an unmodifiable contract; handle errors properly |
+| "`setDefaultReadOnly(true)` converts all existing managed entities" | Affects only future loads | Use `setReadOnly(entity, true)` on existing instances |
+| "`Query.setReadOnly(true)` turns already-managed instances read-only" | Identity map returns existing instance and existing flag | Check instance state and manage scope |
+| "Enable read-only → edit → disable read-only saves edits" | Edits made while read-only are not tracked as pending updates | Reload/refresh state, then edit after becoming modifiable |
+| "`@Immutable` blocks all SQL updates" | Native/bulk DML or external actors can still modify DB | Enforce privileges/constraints in DB |
+| "`@Column(updatable=false)` makes the entity immutable" | Affects only one column in normal UPDATEs | Use mapping matching desired protection level |
+| "`FlushMode.MANUAL` is read-only" | Manual flush can still write mutable state | Distinguish dirty checking from flush scheduling |
+| "`@Transactional(readOnly=true)` is a security mechanism" | Primarily an optimization hint depending on integration | Keep authorization and DB privileges separate |
+| "If Article is read-only, Category is also read-only" | Related entities have their own management state | Check graph and individual mappings |
+| "Read-only prevents `em.remove(article)`" | Remove is a lifecycle operation distinct from dirty checking | Enforce deletion rules in domain/DB |
+| "Read-only stops PC from retaining objects" | Identity map still holds managed instances | Use projections or clear/detach where appropriate |
+| "Read replicas always return the latest state" | Replication lag can occur | Pick proper consistency and read routing |
+| "`@Version` never increments on a read-only entity" | Dirty collections can trigger version updates | Understand collection versioning and mappings |
 
-## 27. Phân tích bốn tình huống thực tế
+## 27. Analyzing Four Real-World Scenarios
 
-### Tình huống A: màn hình danh sách chỉ xem thông tin
+### Scenario A: View-Only List Screen
 
-Yêu cầu: hiển thị 50 tiêu đề và tên thể loại, không có command cập nhật.
+Requirement: display 50 titles and category names, with no update command.
 
-**Lựa chọn thường phù hợp:** constructor projection vào record:
+**Usually suitable choice:** constructor projection into a record:
 
 ```java
 public record ArticleSummary(
@@ -1255,59 +1255,59 @@ List<ArticleSummary> items = em.createQuery(
         .getResultList();
 ```
 
-Không cần entity managed chỉ để hiển thị, nên cũng không cần thao tác read-only flag cho mỗi row.
+No managed entities are needed just for display, so toggling read-only flags per row is unnecessary too.
 
-### Tình huống B: báo cáo xử lý nhiều entity và cần quan hệ lazy
+### Scenario B: Report Processing Many Entities Needing Lazy Relationships
 
-Yêu cầu: tính báo cáo từ nhiều entity, cần đọc một số association nhưng không sửa entity.
+Requirement: compute a report from many entities, reading certain associations without editing entities.
 
-**Lựa chọn có thể phù hợp:** session/query read-only kết hợp phân trang, query join fetch có kiểm soát hoặc batch fetching. Điều này vẫn giữ lazy loading trong session, nhưng tránh dirty checking scalar state không cần thiết. Không dùng `EAGER` hoặc fetch nhiều collection lớn chỉ vì query read-only.
+**Potentially suitable choice:** read-only session/query combined with pagination, controlled join fetch, or batch fetching. This preserves lazy loading inside the session while avoiding unnecessary scalar dirty checking. Never use `EAGER` or fetch multiple large collections merely because the query is read-only.
 
-### Tình huống C: bảng danh mục chỉ do migration cập nhật
+### Scenario C: Lookup Table Updated Only by Migrations
 
-Yêu cầu: application truy vấn CountryCode/CurrencyCode, không cho domain cập nhật chúng.
+Requirement: application queries CountryCode/CurrencyCode without allowing the domain to update them.
 
-**Lựa chọn có thể phù hợp:** `@Immutable` trên entity cùng với quyền database chỉ đọc khi có yêu cầu bảo vệ thực sự, và cache invalidation nếu migration thay đổi dữ liệu. Annotation này không thay cho chính sách dữ liệu ở database.
+**Potentially suitable choice:** `@Immutable` on the entity paired with read-only database privileges when strict protection is required, plus cache invalidation if migrations modify data. The annotation does not replace database data policies.
 
-### Tình huống D: command vừa đọc metadata vừa ghi entity chính
+### Scenario D: Command Reading Metadata While Writing a Primary Entity
 
-Yêu cầu: dùng Article để tham khảo, nhưng ghi entity `ArticleViewCounter`.
+Requirement: use Article as reference, while writing `ArticleViewCounter`.
 
-**Lựa chọn:** đánh dấu Article read-only nếu session có nhiều state đọc, giữ Counter modifiable trong transaction ghi. Không khai báo toàn bộ method là read-only một cách trái mục đích. Nếu chỉ đọc một vài scalar của Article, query projection có thể gọn hơn.
+**Choice:** mark Article read-only if the session holds significant read state, and keep Counter modifiable inside the write transaction. Do not declare the entire method read-only contrary to its purpose. If only a few Article scalars are needed, a projection query can be cleaner.
 
-## 28. Cách lựa chọn từ yêu cầu nghiệp vụ
+## 28. Choosing Based on Business Requirements
 
-Một quy trình hữu ích:
+A practical decision process:
 
-**Bước 1 — Bạn có cần entity managed hay chỉ cần dữ liệu hiển thị?** Nếu chỉ cần vài cột, dùng DTO/projection. Nếu cần duyệt quan hệ/lifecycle trong PC, cân nhắc entity read-only.
+**Step 1 — Do you need managed entities or just display data?** If only a few columns are needed, use DTOs/projections. If traversing relationships/lifecycle in the PC is needed, consider read-only entities.
 
-**Bước 2 — Phạm vi chỉ đọc đến đâu?** Một instance cụ thể → `session.setReadOnly()`; một query → `query.setReadOnly()`; nhiều lần load trong cùng session → `setDefaultReadOnly()`; toàn entity type bất biến về update → `@Immutable`.
+**Step 2 — What is the read-only scope?** One specific instance → `session.setReadOnly()`; one query → `query.setReadOnly()`; multiple loads in one session → `setDefaultReadOnly()`; entire entity type immutable regarding updates → `@Immutable`.
 
-**Bước 3 — Có collection hoặc cascade nào có thể ghi không?** Kiểm tra `@ElementCollection`, `@OneToMany`, `@ManyToMany`, owning side, `orphanRemoval` và `CascadeType.REMOVE`. Không kết luận read-only chặn tất cả.
+**Step 3 — Can any collection or cascade still write?** Inspect `@ElementCollection`, `@OneToMany`, `@ManyToMany`, owning sides, `orphanRemoval`, and `CascadeType.REMOVE`. Do not assume read-only blocks everything.
 
-**Bước 4 — Transaction có cần tuyệt đối không phát SQL ghi không?** Nếu cần, tách read operation khỏi write, cấu hình transaction/database role/read replica và phép kiểm tra thích hợp. Read-only ORM flag không thay thế security policy.
+**Step 4 — Must the transaction emit strictly zero write SQL?** If so, separate read operations from writes, configure transaction/database roles/read replicas, and enforce checks appropriately. ORM read-only flags do not replace security policies.
 
-**Bước 5 — Có khả năng chuyển entity từ đọc sang ghi trong cùng Session không?** Nếu có, hãy thiết kế ranh giới transaction rõ ràng, tránh sửa trong giai đoạn read-only và dùng state nền tin cậy trước khi ghi.
+**Step 5 — Might an entity transition from read to write in the same Session?** If yes, design clear transaction boundaries, avoid mutating during the read-only phase, and use a reliable baseline state before writing.
 
-**Bước 6 — Có cache hoặc replica không?** Xác định data freshness, isolation và invalidation thay vì dựa vào read-only flag để đọc dữ liệu mới nhất.
+**Step 6 — Are caches or replicas involved?** Determine data freshness, isolation, and invalidation rather than relying on a read-only flag to read the latest data.
 
-**Bước 7 — Có thực sự có lợi về hiệu năng không?** Đo số entity, snapshot/dirty-check overhead, memory, SQL và latency. Với danh sách lớn, projection và phân trang thường có tác động mạnh hơn chỉ đổi read-only flag.
+**Step 7 — Is there an actual performance gain?** Measure entity counts, snapshot/dirty-check overhead, memory, SQL, and latency. For large lists, projections and pagination usually matter far more than toggling read-only flags alone.
 
-## 29. Sơ đồ tư duy cuối bài
+## 29. End-of-Lesson Mental Map
 
 ```text
-               Use case chỉ muốn ĐỌC dữ liệu
+               Use case only wants to READ data
                             │
-               Có cần managed entity không?
+               Are managed entities needed?
                    ┌────────┴────────┐
-                  KHÔNG             CÓ
+                   NO               YES
                    │                 │
                    ▼                 ▼
-             DTO/projection     Phạm vi read-only?
+             DTO/projection     Read-only scope?
                                      │
                         ┌────────────┼───────────────┐
                         │            │               │
-                    Một entity    Một query     Nhiều lần load
+                    One entity    One query     Multiple loads
                         │            │               │
                         ▼            ▼               ▼
                 setReadOnly()    Query.setReadOnly()  setDefaultReadOnly()
@@ -1315,29 +1315,29 @@ Một quy trình hữu ích:
                         └────────────┴───────────────┘
                                      │
                                      ▼
-                       Entity vẫn MANAGED trong PC
+                       Entity stays MANAGED in PC
                                      │
-                           Đổi loại state nào?
+                           Which state changed?
                      ┌───────────────┴──────────────┐
                      │                              │
               Scalar / to-one                   Collection / cascade
                      │                              │
                      ▼                              ▼
-              Bỏ dirty-check                  Vẫn có thể phát
-              update state đó                  INSERT/DELETE/UPDATE
+              Skips dirty-check                 Can still issue
+              for that state update             INSERT/DELETE/UPDATE
                      │                              │
                      └───────────────┬──────────────┘
                                      ▼
-                        Muốn không ghi ở DB?
+                        Want zero DB writes?
                                      │
                                      ▼
-                    Transaction policy + quyền DB
+                    Transaction policy + DB privileges
                     + domain authorization/constraints
 
-   @Immutable entity: read-only theo mapping
-   @Immutable collection: cấm sửa collection theo ORM
-   FlushMode.MANUAL: kiểm soát thời điểm flush, không phải khóa ghi
-   detach/clear: chấm dứt quản lý, không giống read-only
+   @Immutable entity: mapping-level read-only
+   @Immutable collection: forbids modifying collection via ORM
+   FlushMode.MANUAL: controls flush timing, not a write lock
+   detach/clear: ends management, unlike read-only
 ```
 
-**Kết luận:** chế độ chỉ đọc trong Hibernate là một **cơ chế quản lý thay đổi có phạm vi**, không phải thuộc tính bất biến tuyệt đối của Java object hay database. Với managed read-only entity, Hibernate chủ yếu bỏ theo dõi cập nhật của scalar state và những association đơn trị; persistent collection, cascade, entity liên quan, remove và SQL tường minh vẫn có thể gây thao tác ghi. Hãy chọn đúng phạm vi `setReadOnly()`, `setDefaultReadOnly()`, `Query.setReadOnly()` hoặc `@Immutable`; tách biệt chúng với flush mode, transaction read-only và quyền database. Khi chỉ cần dữ liệu trình bày, projection DTO thường là cách biểu đạt ý định chỉ đọc rõ nhất.
+**Conclusion:** read-only mode in Hibernate is a **scoped change-management mechanism**, not absolute immutability of Java objects or the database. On a managed read-only entity, Hibernate primarily skips update tracking for scalar state and single-ended associations; persistent collections, cascades, related entities, removals, and explicit SQL can still perform writes. Choose the right scope among `setReadOnly()`, `setDefaultReadOnly()`, `Query.setReadOnly()`, or `@Immutable`; keep them distinct from flush modes, read-only transactions, and database privileges. When you only need presentation data, a DTO projection usually expresses read-only intent most clearly.

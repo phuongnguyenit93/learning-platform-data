@@ -1,29 +1,29 @@
-# Đọc `--diff` để đánh giá thay đổi trước và sau trong Ansible
+# Reading `--diff` to Evaluate Before-and-After Changes in Ansible
 
-Khi Ansible quản lý cấu hình trên nhiều máy, trạng thái `changed` cho biết task có thay đổi nhưng không nói rõ nội dung nào bị thay thế. Diff mode giúp review before/after với những module hỗ trợ, đặc biệt là các module quản lý tệp.
+When Ansible manages configuration across multiple hosts, the `changed` status indicates a task has changes without specifying exactly what content is replaced. Diff mode helps review before/after states for supported modules, especially file-management modules.
 
-**Phân biệt quan trọng:** `--diff` chạy độc lập không phải dry run; playbook vẫn có thể áp dụng thay đổi. Muốn xem dự kiến mà không áp dụng, kết hợp `--check --diff`.
+**Key distinction:** `--diff` run by itself is not a dry run; the playbook can still apply changes. To preview expected changes without applying them, combine `--check --diff`.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể phân biệt `--diff`, `--check`, đọc unified diff, nhận diện giới hạn module, bảo vệ secrets và xây dựng quy trình review trước triển khai.
+After this lesson, you will be able to distinguish `--diff` and `--check`, read unified diffs, identify module limitations, protect secrets, and build a pre-deployment review workflow.
 
-## 1. Ba cách chạy cần phân biệt
+## 1. Three execution modes to distinguish
 
-| Lệnh | Ý nghĩa | Có áp dụng thay đổi? |
+| Command | Meaning | Applies changes? |
 | --- | --- | --- |
-| `ansible-playbook site.yml` | Chạy bình thường. | Có. |
-| `ansible-playbook site.yml --diff` | Chạy bình thường và yêu cầu hiển thị diff. | **Có**. |
-| `ansible-playbook site.yml --check` | Yêu cầu module dự đoán trạng thái. | Module hỗ trợ không áp dụng thay đổi. |
-| `ansible-playbook site.yml --check --diff` | Check mode kết hợp diff mode. | Không áp dụng thay đổi bởi module hỗ trợ check mode; hiển thị diff dự kiến nếu module cũng hỗ trợ diff. |
+| `ansible-playbook site.yml` | Normal run. | Yes. |
+| `ansible-playbook site.yml --diff` | Normal run with diff output requested. | **Yes**. |
+| `ansible-playbook site.yml --check` | Asks modules to predict state. | Supported modules do not apply changes. |
+| `ansible-playbook site.yml --check --diff` | Check mode combined with diff mode. | No changes applied by check-mode-supporting modules; displays predicted diff if module also supports diff. |
 
 ```bash
 ansible-playbook -i inventory/hosts.ini site.yml --check --diff
 ```
 
-Đây là lệnh review trước triển khai. Module không hỗ trợ check mode có thể bị bỏ qua; module chỉ hỗ trợ check mode mà không hỗ trợ diff có thể không có before/after.
+This is the pre-deployment review command. Modules without check mode support may be skipped; modules that support check mode but not diff mode may not produce before/after output.
 
-## 2. Cách đọc unified diff
+## 2. How to read a unified diff
 
 ```diff
 --- before: /etc/example/app.conf
@@ -40,38 +40,38 @@ ansible-playbook -i inventory/hosts.ini site.yml --check --diff
  format = json
 ```
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
-| `--- before` | Nội dung hiện tại/bản cũ. |
-| `+++ after` | Nội dung dự kiến/bản mới. |
-| `` -1,7 +1,7 `` | Vùng dòng được so sánh. |
-| Dòng bắt đầu `-` | Nội dung bị loại bỏ hoặc thay thế. |
-| Dòng bắt đầu `+` | Nội dung được thêm vào. |
-| Dòng không có dấu cộng/trừ | Dòng ngữ cảnh. |
+| `--- before` | Current content / old version. |
+| `+++ after` | Predicted content / new version. |
+| `` -1,7 +1,7 `` | Line range being compared. |
+| Lines starting with `-` | Content removed or replaced. |
+| Lines starting with `+` | Content added. |
+| Lines without plus/minus | Context lines. |
 
-Trong ví dụ, cổng đổi từ 8080 sang 8443 và log level từ debug sang info. Người review cần đánh giá ảnh hưởng tới firewall, reverse proxy, health check và client.
+In this example, the port changes from 8080 to 8443 and log level changes from debug to info. Reviewers need to assess the impact on firewalls, reverse proxies, health checks, and clients.
 
-## 3. Module nào tạo diff?
+## 3. Which modules produce diffs?
 
-Diff mode thường hữu ích nhất với module quản lý tệp.
+Diff mode is most useful with file-management modules.
 
-| Module | Check mode | Diff mode | Ghi chú |
+| Module | Check mode | Diff mode | Notes |
 | --- | --- | --- | --- |
-| `ansible.builtin.template` | Hỗ trợ | Hỗ trợ | Review nội dung render từ Jinja2. |
-| `ansible.builtin.copy` | Hỗ trợ | Hỗ trợ | So sánh nội dung tệp. |
-| `ansible.builtin.lineinfile` | Hỗ trợ | Hỗ trợ | Dòng được thêm, sửa hoặc xóa. |
-| `ansible.builtin.blockinfile` | Hỗ trợ | Hỗ trợ | Vùng nội dung giữa markers. |
-| `ansible.builtin.replace` | Hỗ trợ | Hỗ trợ | Phần nội dung bị thay thế. |
-| `ansible.builtin.file` | Hỗ trợ | Một phần | Có thể hiển thị owner/mode; không có diff nội dung cho mọi trạng thái. |
-| `ansible.builtin.command` | Một phần | Không có diff hữu ích | Không biết trạng thái mong muốn của lệnh tùy ý. |
-| `ansible.builtin.shell` | Một phần | Không có diff hữu ích | Không thể suy ra before/after chung cho mọi lệnh shell. |
-| `ansible.builtin.service` | Tùy module/task | Không có diff nội dung | Trạng thái dịch vụ không phải nội dung tệp. |
+| `ansible.builtin.template` | Supported | Supported | Review content rendered from Jinja2. |
+| `ansible.builtin.copy` | Supported | Supported | Compare file content. |
+| `ansible.builtin.lineinfile` | Supported | Supported | Lines added, modified, or removed. |
+| `ansible.builtin.blockinfile` | Supported | Supported | Content block between markers. |
+| `ansible.builtin.replace` | Supported | Supported | Replaced content segments. |
+| `ansible.builtin.file` | Supported | Partial | Can show owner/mode; no content diff for all states. |
+| `ansible.builtin.command` | Partial | No useful diff | Does not know desired state of arbitrary commands. |
+| `ansible.builtin.shell` | Partial | No useful diff | Cannot infer generic before/after for arbitrary shell commands. |
+| `ansible.builtin.service` | Depends on module/task | No content diff | Service state is not file content. |
 
-Các thuộc tính check/diff độc lập. Một module có thể hỗ trợ dự đoán thay đổi mà không thể tạo diff; module khác có thể in diff khi chạy thật nhưng không mô phỏng hoàn chỉnh. Luôn xem thuộc tính của module và đúng phiên bản đang dùng.
+Check and diff attributes are independent. One module may support predicting changes without being able to generate a diff; another may print a diff on a real run without full simulation. Always check module attributes for the exact version in use.
 
-## 4. Ví dụ review template
+## 4. Template review example
 
-Giả sử tệp `templates/app.conf.j2`:
+Suppose `templates/app.conf.j2` is:
 
 ```jinja2
 [server]
@@ -111,35 +111,35 @@ Playbook:
         state: reloaded
 ```
 
-Chạy trên một host đại diện:
+Run on a representative host:
 
 ```bash
 ansible-playbook -i inventory/hosts.ini review-app.yml --check --diff --limit app01
 ```
 
-Nếu template khác file hiện tại, Ansible có thể hiển thị diff dự kiến. Nếu giống nhau, task thường báo `ok`. Handler reload không thực hiện một reload thật trong check mode; không coi điều đó là bằng chứng dịch vụ đã áp dụng cấu hình.
+If the template differs from the current file, Ansible can display the predicted diff. If identical, the task usually reports `ok`. The reload handler does not perform an actual reload in check mode; do not treat that as proof the service applied the configuration.
 
-## 5. Giới hạn của check mode
+## 5. Limitations of check mode
 
-Check mode không phải bản sao hoàn hảo của chạy thật. Ví dụ task trước dự kiến tạo một thư mục nhưng chưa tạo thật; task sau lại cần thư mục đó để đọc file. Task sau có thể không hoàn thành hoặc không tạo được diff như khi chạy bình thường.
+Check mode is not a perfect replica of a real run. For example, an earlier task predicts creating a directory without actually creating it; a later task needs that directory to read a file. The later task may fail to complete or fail to generate a diff as it would in a normal run.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Task phụ thuộc file/thư mục được tạo ở task trước.
-- Task register kết quả từ lệnh bị skip trong check mode.
-- Module không hỗ trợ check mode.
-- Điều kiện `when` phụ thuộc dữ liệu chỉ có sau khi thực thi thật.
-- Module chỉ dự đoán một phần hành vi.
+- Tasks depending on a file or directory created in a prior task.
+- Tasks registering results from commands skipped in check mode.
+- Modules without check mode support.
+- `when` conditions depending on data only available after real execution.
+- Modules that only predict part of their behavior.
 
-Do đó hãy đọc cả trạng thái task `skipped`, dữ liệu register và thông báo của module, không chỉ nhìn recap `changed`.
+Therefore, inspect `skipped` task statuses, registered data, and module messages—not just the `changed` recap.
 
-Diff cũng không thay thế kiểm thử ứng dụng. Nội dung tệp có thể đúng hình thức nhưng sai schema hoặc khiến dịch vụ không khởi động. Hãy validate cấu hình theo công cụ của ứng dụng trước khi reload/restart.
+Diff also does not replace application testing. File contents may look structurally valid yet violate a schema or prevent the service from starting. Validate configuration using the application's own tool before reloading or restarting.
 
-## 6. Bảo vệ dữ liệu nhạy cảm
+## 6. Protecting sensitive data
 
-Diff có thể hiển thị cả nội dung cũ và mới. Nếu tệp chứa mật khẩu, token, API key, private key hoặc dữ liệu cá nhân, output diff có thể làm lộ bí mật. Dòng bị xóa vẫn có thể xuất hiện với dấu `-`.
+Diff can display both old and new content. If a file contains passwords, tokens, API keys, private keys, or personal data, diff output can expose secrets. Removed lines can still appear with a `-` prefix.
 
-Dùng `diff: false` cho task nhạy cảm:
+Use `diff: false` for sensitive tasks:
 
 ```yaml
 - name: Ghi cau hinh co API token
@@ -152,36 +152,36 @@ Dùng `diff: false` cho task nhạy cảm:
   diff: false
 ```
 
-Phân biệt:
+Distinctions:
 
-| Cơ chế | Tác dụng |
+| Mechanism | Effect |
 | --- | --- |
-| `diff: false` | Tắt before/after diff của task. |
-| `no_log: true` | Ẩn kết quả task rộng hơn khỏi output/callback. |
-| Ansible Vault | Mã hóa secrets khi lưu trữ. Không tự che mọi output runtime. |
+| `diff: false` | Disables before/after diff output for the task. |
+| `no_log: true` | Hides task results more broadly from output/callbacks. |
+| Ansible Vault | Encrypts secrets at rest. Does not automatically mask all runtime output. |
 
-Nếu token nằm trong module arguments hoặc kết quả API, `diff: false` chưa đủ; cân nhắc `no_log: true`, lưu secret bằng Vault/secret manager và không in biến bí mật qua debug. `no_log` cũng không làm mọi lệnh debug an toàn.
+If a token appears in module arguments or API results, `diff: false` is insufficient; consider `no_log: true`, store secrets in Vault/a secret manager, and do not print secret variables via debug. `no_log` also does not make all debug statements safe.
 
-Có thể bật `diff: true` cho task có nội dung đã xác nhận không nhạy cảm. Từ khóa này không tạo được diff cho module không hỗ trợ diff mode. Tránh bật `DIFF_ALWAYS` trên controller dùng chung nếu repository có tệp chứa secrets.
+You can enable `diff: true` on tasks confirmed to hold non-sensitive content. This keyword cannot generate a diff for a module that does not support diff mode. Avoid enabling `DIFF_ALWAYS` on shared controllers if the repository contains files with secrets.
 
-## 7. Giới hạn phạm vi review
+## 7. Limiting review scope
 
-Diff trên nhiều host có thể tạo output lớn. Giới hạn một host hoặc một nhóm nhỏ:
+Diffing across many hosts can generate large output. Limit to one host or a small group:
 
 ```bash
 ansible-playbook -i inventory/hosts.ini site.yml --check --diff --limit app01
 ```
 
-Một quy trình mở rộng dần:
+A progressive expansion workflow:
 
-1. Review một host đại diện của từng nhóm cấu hình.
-2. Kiểm tra host có biến riêng hoặc trạng thái lệch chuẩn.
-3. Mở rộng sang batch staging.
-4. Triển khai production theo serial đã phê duyệt.
+1. Review one representative host from each configuration group.
+2. Check hosts with custom variables or non-standard state.
+3. Expand to a staging batch.
+4. Deploy to production using approved `serial` batching.
 
-Không giả định một host đại diện cho cả nhóm nếu `host_vars`, facts, phiên bản hệ điều hành hoặc trạng thái file khác nhau.
+Do not assume one host represents the entire group if `host_vars`, facts, OS versions, or file states differ.
 
-Kết hợp các bước:
+Combine the steps:
 
 ```bash
 ansible-playbook -i inventory/hosts.ini site.yml --syntax-check
@@ -189,54 +189,54 @@ ansible-playbook -i inventory/hosts.ini site.yml --list-hosts
 ansible-playbook -i inventory/hosts.ini site.yml --check --diff --limit app01
 ```
 
-- `--syntax-check`: kiểm tra cú pháp playbook.
-- `--list-hosts`: xác định host được chọn.
-- `--check --diff`: dự đoán và hiển thị các thay đổi của module hỗ trợ.
+- `--syntax-check`: checks playbook syntax.
+- `--list-hosts`: identifies selected hosts.
+- `--check --diff`: predicts and displays changes for supported modules.
 
-## 8. Quy trình review trước triển khai
+## 8. Pre-deployment review workflow
 
 ```text
-Kiểm tra cú pháp
+Syntax check
       |
       v
-Xác định inventory và host
+Identify inventory and hosts
       |
       v
-Check mode + diff trên phạm vi hẹp
+Check mode + diff on narrow scope
       |
       v
-Review before / after và secrets
+Review before / after and secrets
       |
       v
-Validate theo ứng dụng
+Application-level validation
       |
       v
-Phê duyệt
+Approval
       |
       v
-Triển khai thật theo batch
+Real deployment in batches
       |
       v
-Health check và xác minh trạng thái
+Health check and state verification
 ```
 
-Người review cần xác nhận:
+Reviewers should confirm:
 
-- Tệp nào được thêm, sửa hoặc xóa.
-- Đường dẫn, owner, group và mode có đúng không.
-- Thay đổi port, endpoint, DNS, chứng thư hoặc policy có phù hợp không.
-- Host nào có diff khác host đại diện.
-- Task nào bị skip trong check mode và task sau có phụ thuộc vào nó không.
-- Diff/log có chứa bí mật không.
-- Có bước validate và rollback không.
+- Which files are added, modified, or removed.
+- Whether paths, owner, group, and mode are correct.
+- Whether port, endpoint, DNS, certificate, or policy changes are appropriate.
+- Which hosts have diffs differing from the representative host.
+- Which tasks are skipped in check mode and whether later tasks depend on them.
+- Whether diffs or logs contain secrets.
+- Whether validation and rollback steps are in place.
 
-Giữa thời điểm review và deploy, trạng thái host có thể thay đổi. Hãy giữ cùng commit, inventory và variables đã được phê duyệt; sau deploy phải health check và xác minh trạng thái thật.
+Between review and deployment, host state may change. Keep the exact approved commit, inventory, and variables; after deployment, run health checks and verify the actual state.
 
-## 9. Thực hành trên localhost: review template
+## 9. Hands-on on localhost: template review
 
-Lab tạo thư mục riêng dưới home người dùng và dùng `ansible.builtin.template`. Không cần quyền root.
+This lab creates a directory under the user's home folder and uses `ansible.builtin.template`. Root privileges are not required.
 
-### Bước 1 — Tạo template
+### Step 1 — Create the template
 
 ```bash
 mkdir -p ~/ansible-diff-lab/templates ~/ansible-diff-lab/output
@@ -252,7 +252,7 @@ level = {{ log_level }}
 EOF
 ```
 
-### Bước 2 — Tạo playbook
+### Step 2 — Create the playbook
 
 ```bash
 cat > review.yml <<'EOF'
@@ -274,92 +274,92 @@ cat > review.yml <<'EOF'
 EOF
 ```
 
-### Bước 3 — Kiểm tra và xem diff dự kiến
+### Step 3 — Validate and view predicted diff
 
 ```bash
 ansible-playbook -i 'localhost,' review.yml --syntax-check
 ansible-playbook -i 'localhost,' review.yml --check --diff
 ```
 
-Lần đầu, file đích chưa tồn tại nên diff dự kiến có thể hiển thị toàn bộ nội dung mới. Check mode không tạo file thật. Kiểm tra:
+On the first run, the destination file does not exist yet, so the predicted diff can display the entire new content. Check mode does not create the real file. Verify:
 
 ```bash
 test ! -e output/app.conf && echo "Check mode: file chua duoc tao"
 ```
 
-### Bước 4 — Tạo file thật rồi xem diff khi thay đổi
+### Step 4 — Create the real file, then inspect diff on change
 
 ```bash
 ansible-playbook -i 'localhost,' review.yml
 ```
 
-Đổi `app_port` từ 8443 thành 9443 trong playbook, sau đó:
+Change `app_port` from 8443 to 9443 in the playbook, then run:
 
 ```bash
 ansible-playbook -i 'localhost,' review.yml --check --diff
 grep '^listen_port' output/app.conf
 ```
 
-Diff dự kiến cho thấy cổng đổi từ 8443 sang 9443; lệnh grep vẫn hiển thị 8443 vì check mode chưa sửa file.
+The predicted diff shows the port changing from 8443 to 9443; `grep` still prints 8443 because check mode did not modify the file.
 
-### Bước 5 — Áp dụng sau review
+### Step 5 — Apply after review
 
 ```bash
 ansible-playbook -i 'localhost,' review.yml
 grep '^listen_port' output/app.conf
 ```
 
-Kết quả sau chạy thật phải là 9443. Chạy lại lần nữa để quan sát idempotency; nếu nội dung và metadata không đổi, task template thường báo `ok`.
+The real run result must be 9443. Run it again to observe idempotency; if content and metadata are unchanged, the template task normally reports `ok`.
 
-### Bước 6 — Tắt diff cho task
+### Step 6 — Disable diff for a task
 
-Thêm `diff: false` vào task template, đổi `app_workers` từ 4 thành 6 và chạy `--check --diff`. Task có thể vẫn báo dự kiến changed, nhưng before/after bị ẩn. Chỉ thử với file lab không chứa dữ liệu nhạy cảm.
+Add `diff: false` to the template task, change `app_workers` from 4 to 6, and run `--check --diff`. The task can still report predicted changed, but before/after output is hidden. Test only with lab files containing no sensitive data.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Chạy `--diff` nhưng file vẫn thay đổi | `--diff` không phải check mode. | Dùng `--check --diff` để review dự kiến. |
-| Không có before/after | Module không hỗ trợ diff hoặc không có thay đổi. | Kiểm tra thuộc tính diff mode và task status. |
-| Task changed nhưng diff trống | Module báo changed nhưng không cung cấp diff nội dung. | Dùng kiểm tra riêng, output module hoặc test ứng dụng. |
-| Diff quá dài | Chạy trên quá nhiều host hoặc tệp lớn. | Dùng `--limit`, review từng nhóm. |
-| Diff hiển thị token/mật khẩu | Secret nằm trong nội dung file. | Đặt `diff: false`, cân nhắc `no_log: true`, dùng Vault. |
-| Dòng secret bị lộ dù đã xóa | Diff hiển thị nội dung cũ với dấu trừ. | Che toàn bộ diff của task nhạy cảm. |
-| Check mode bỏ qua command/shell | Module chỉ hỗ trợ một phần hoặc không dự đoán được. | Không suy luận từ task skip; thử staging. |
-| Task sau lỗi vì file chưa tồn tại | Task trước chỉ dự kiến tạo file. | Tách giai đoạn hoặc kiểm thử trong lab. |
-| Diff khác giữa các host | Variables hoặc trạng thái hiện tại khác nhau. | Review các host/nhóm biến khác nhau. |
-| `diff: false` nhưng vẫn lộ token ở arguments | Chỉ tắt diff, chưa ẩn result/arguments. | Dùng `no_log: true` và không debug secret. |
-| File đúng diff nhưng ứng dụng không chạy | Diff không xác minh cú pháp/ngữ nghĩa ứng dụng. | Validate theo ứng dụng trước reload. |
+| Ran `--diff` but file still changed | `--diff` is not check mode. | Use `--check --diff` to review predicted changes. |
+| No before/after shown | Module does not support diff or there are no changes. | Check module diff mode attribute and task status. |
+| Task changed but diff is empty | Module reported changed without providing a content diff. | Use separate checks, module output, or application tests. |
+| Diff is too long | Running across too many hosts or large files. | Use `--limit`, review per group. |
+| Diff exposes token/password | Secret is in the file content. | Set `diff: false`, consider `no_log: true`, use Vault. |
+| Removed secret line still exposed | Diff shows old content with minus signs. | Suppress diff entirely for sensitive tasks. |
+| Check mode skips command/shell | Module has partial support or cannot predict. | Do not infer from skipped tasks; test in staging. |
+| Subsequent task fails because file does not exist | Previous task only predicted creating the file. | Separate phases or test in lab. |
+| Diff differs across hosts | Variables or current states differ. | Review different hosts/variable groups. |
+| `diff: false` still exposes token in arguments | Only suppressed diff, not result/arguments. | Use `no_log: true` and avoid debugging secrets. |
+| Diff looks right but app fails to run | Diff does not verify application syntax/semantics. | Validate with application tools before reload. |
 
-## 11. Checklist review
+## 11. Review checklist
 
-1. Đã xác định đúng inventory, play và host bằng `--list-hosts` chưa?
-2. Đã dùng `--check --diff` thay vì chỉ `--diff` khi mục tiêu là dry run chưa?
-3. Các module có hỗ trợ check mode và diff mode không?
-4. Đã phân biệt task changed với task có diff nội dung chưa?
-5. Đã xem thay đổi port, endpoint, quyền, certificate và authentication chưa?
-6. File cũ hoặc mới có secret hay dữ liệu cá nhân không?
-7. Task nhạy cảm đã có `diff: false` hoặc `no_log: true` phù hợp chưa?
-8. Đã giới hạn `--limit` và kiểm tra các nhóm host khác nhau chưa?
-9. Các task phụ thuộc file vừa tạo có chạy được trong check mode không?
-10. Đã có validate, phê duyệt, deploy thật và health check chưa?
+1. Have you verified the right inventory, plays, and hosts using `--list-hosts`?
+2. Did you use `--check --diff` rather than `--diff` alone when the goal is a dry run?
+3. Do the modules support check mode and diff mode?
+4. Did you distinguish tasks reporting changed from tasks providing content diffs?
+5. Did you review changes to ports, endpoints, permissions, certificates, and authentication?
+6. Does the old or new file contain secrets or personal data?
+7. Do sensitive tasks have appropriate `diff: false` or `no_log: true`?
+8. Did you constrain `--limit` and inspect different host groups?
+9. Can tasks depending on newly created files run in check mode?
+10. Are validation, approval, real deployment, and health checks in place?
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Khác biệt giữa `--diff` và `--check --diff` là gì?
-2. Ký hiệu `-` và `+` trong unified diff biểu diễn nội dung nào?
-3. Vì sao một task báo changed nhưng không tạo diff?
-4. Tại sao check mode có thể làm task sau thiếu file hoặc registered result?
-5. Module nào phù hợp để review template?
-6. `diff: false` khác `no_log: true` thế nào?
-7. Vì sao dòng secret bị xóa vẫn có thể lộ trong diff?
-8. Tại sao nên dùng `--limit` khi review inventory lớn?
-9. Diff đúng có chứng minh ứng dụng khởi động được không?
-10. Sau khi phê duyệt, cần làm gì để xác minh thay đổi được áp dụng?
+1. What is the difference between `--diff` and `--check --diff`?
+2. What content do `-` and `+` represent in a unified diff?
+3. Why might a task report changed without producing a diff?
+4. Why can check mode leave a later task missing a file or registered result?
+5. Which module is appropriate for reviewing templates?
+6. How does `diff: false` differ from `no_log: true`?
+7. Why can a removed secret line still be exposed in a diff?
+8. Why should `--limit` be used when reviewing a large inventory?
+9. Does a clean diff prove an application will start?
+10. After approval, what must be done to verify changes were applied?
 
-**Gợi ý:** (1) `--diff` chạy bình thường và có thể thay đổi hệ thống; `--check --diff` dự đoán với module hỗ trợ. (2) `-` là nội dung cũ, `+` là nội dung mới. (3) Module có thể không hỗ trợ diff. (4) Check mode không áp dụng file dự kiến và module có thể bị skip. (5) `ansible.builtin.template`. (6) `diff: false` chỉ ẩn diff, `no_log` ẩn output task rộng hơn. (7) Dòng cũ vẫn xuất hiện với dấu `-`. (8) Giảm output và tập trung review. (9) Không, cần validate/test ứng dụng. (10) Chạy deploy thật theo phạm vi duyệt rồi kiểm tra file, service và health.
+**Hints:** (1) `--diff` runs normally and can modify the system; `--check --diff` predicts with supporting modules. (2) `-` is old content, `+` is new content. (3) The module may not support diff. (4) Check mode does not apply predicted files and modules may be skipped. (5) `ansible.builtin.template`. (6) `diff: false` hides only the diff, whereas `no_log` hides task output more broadly. (7) Old lines still appear with a `-` prefix. (8) Reduces output and focuses review. (9) No, application validation/testing is needed. (10) Run the real deployment within the approved scope, then check files, services, and health.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Validating tasks: check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html)
 - [Ansible — Playbook keywords: diff](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html)

@@ -1,40 +1,40 @@
-# Quyền tối thiểu cho producer, consumer, Streams và Connect
+# Least Privilege for Producers, Consumers, Streams, and Connect
 
-Trong Kafka, xác thực (authentication) trả lời câu hỏi **client là ai**, còn phân quyền (authorization) quyết định client đó được làm gì trên topic, consumer group, transactional ID và các tài nguyên khác. Một producer đã đăng nhập thành công vẫn có thể bị từ chối ghi topic; một consumer có thể kết nối broker nhưng không được phép tham gia consumer group.
+In Kafka, authentication answers the question **who is the client**, whereas authorization decides what that client is allowed to do on topics, consumer groups, transactional IDs, and other resources. A producer that logs in successfully can still be denied from writing to a topic; a consumer can connect to a broker yet not be permitted to join a consumer group.
 
-Nguyên tắc least privilege là cấp đúng thao tác trên đúng tài nguyên mà một workload cần. Producer của dịch vụ đơn hàng chỉ được ghi topic sự kiện đơn hàng; consumer báo cáo chỉ được đọc topic đó bằng group riêng; Kafka Streams được đọc input, ghi output và quản lý internal topics của chính ứng dụng; Kafka Connect được truy cập internal topics của worker cùng các topic mà từng connector cần.
+The principle of least privilege means granting only the exact operations on the exact resources that a workload needs. The order service producer may only write to the order events topic; the reporting consumer may only read that topic using its own group; Kafka Streams may read inputs, write outputs, and manage its own internal topics; Kafka Connect may access the worker's internal topics along with the topics each connector requires.
 
-Không dùng một tài khoản chung cho tất cả ứng dụng. Khi một service bị lộ credential, phạm vi ACL hẹp giúp giới hạn dữ liệu mà kẻ tấn công có thể đọc, ghi hoặc xóa.
+Never share a single account across all applications. When one service's credential is leaked, a narrow ACL scope limits the data an attacker can read, write, or delete.
 
-## 1. Authentication và authorization là hai lớp khác nhau
+## 1. Authentication and Authorization Are Two Different Layers
 
-Luồng truy cập cơ bản:
+Basic access flow:
 
 ~~~mermaid
 flowchart LR
-    APP["Producer / Consumer / Streams / Connect"] --> TLS["TLS: mã hóa kết nối"]
-    TLS --> AUTHN["Authentication: xác định principal"]
-    AUTHN --> ACL["Authorization: kiểm tra ACL"]
+    APP["Producer / Consumer / Streams / Connect"] --> TLS["TLS: encrypts connection"]
+    TLS --> AUTHN["Authentication: identifies principal"]
+    AUTHN --> ACL["Authorization: checks ACLs"]
     ACL --> RESOURCE["Topic / Group / Transactional ID"]
-    ACL -->|Từ chối| DENY["Authorization exception"]
+    ACL -->|Denied| DENY["Authorization exception"]
 ~~~
 
-Các cơ chế thường gặp:
+Common mechanisms:
 
-| Cơ chế | Vai trò | Ví dụ |
+| Mechanism | Role | Examples |
 |---|---|---|
-| TLS | Mã hóa dữ liệu trên đường truyền; có thể xác thực client bằng certificate | SSL listener, mutual TLS |
-| SASL/SCRAM | Xác thực username/password theo cơ chế challenge-response | SCRAM-SHA-256, SCRAM-SHA-512 |
-| SASL/OAUTHBEARER | Xác thực bằng access token do identity provider cấp | JWT/OAuth 2.0 |
-| SASL/PLAIN | Gửi username/password trong SASL exchange; phải chạy bên trong TLS | SASL_SSL + PLAIN |
-| Kerberos/GSSAPI | Xác thực bằng ticket trong môi trường Kerberos | SASL_SSL + GSSAPI |
-| Kafka ACL | Cấp quyền sau khi principal được xác định | User:orders-producer được WRITE lên orders.events |
+| TLS | Encrypts data in transit; can authenticate clients via certificates | SSL listener, mutual TLS |
+| `SASL/SCRAM` | Challenge-response username/password authentication | `SCRAM-SHA-256`, `SCRAM-SHA-512` |
+| `SASL/OAUTHBEARER` | Authentication via access tokens issued by an identity provider | JWT/OAuth 2.0 |
+| `SASL/PLAIN` | Sends username/password inside SASL exchange; must run over TLS | `SASL_SSL` + `PLAIN` |
+| Kerberos/GSSAPI | Ticket-based authentication in Kerberos environments | `SASL_SSL` + `GSSAPI` |
+| Kafka ACL | Grants permissions after the principal is identified | `User:orders-producer` granted `WRITE` on `orders.events` |
 
-TLS không tự quyết định một user được đọc topic nào. SASL cũng không thay thế ACL. Một client có thể xác thực đúng nhưng vẫn nhận lỗi TOPIC_AUTHORIZATION_FAILED hoặc GROUP_AUTHORIZATION_FAILED khi thao tác vượt quyền.
+TLS does not decide which topics a user may read. SASL does not replace ACLs either. A client can authenticate correctly yet receive `TOPIC_AUTHORIZATION_FAILED` or `GROUP_AUTHORIZATION_FAILED` when attempting out-of-scope operations.
 
-## 2. Principal đại diện cho service identity
+## 2. Principals Represent Service Identities
 
-Kafka authorizer kiểm tra principal mà broker nhận được sau khi authentication hoàn tất. Với SASL/SCRAM, principal thường có dạng:
+The Kafka authorizer checks the principal received by the broker after authentication completes. With SASL/SCRAM, principals typically take the form:
 
 ~~~text
 User:orders-producer
@@ -43,26 +43,26 @@ User:orders-enricher
 User:connect-worker-prod
 ~~~
 
-Với mutual TLS, principal mặc định có thể dựa trên distinguished name của certificate, ví dụ:
+With mutual TLS, the default principal may be derived from the certificate's distinguished name, for example:
 
 ~~~text
 User:CN=orders-producer,OU=ServiceAccounts,O=Example
 ~~~
 
-Có thể dùng ssl.principal.mapping.rules để ánh xạ certificate DN thành tên ngắn, dễ quản lý hơn. Quy tắc ánh xạ phải nhất quán trên các broker/controller có thực hiện authorization.
+`ssl.principal.mapping.rules` can map certificate DNs to shorter, more manageable names. Mapping rules must be consistent across all brokers/controllers performing authorization.
 
-Một số nguyên tắc đặt principal:
+Principles for naming principals:
 
-- Tách identity theo workload và môi trường, ví dụ orders-producer-prod và orders-producer-staging.
-- Không dùng tài khoản cá nhân của kỹ sư làm credential chạy ứng dụng.
-- Không dùng cùng principal cho producer, consumer, Streams và Connect nếu chúng có phạm vi dữ liệu khác nhau.
-- Tách tài khoản runtime khỏi tài khoản quản trị ACL.
-- Đặt tên ổn định để có thể audit, rotate và thu hồi đúng workload.
-- Giữ đúng chữ hoa/chữ thường; principal Kafka có phân biệt chữ hoa/chữ thường.
+- Separate identities by workload and environment, e.g., `orders-producer-prod` and `orders-producer-staging`.
+- Never use an engineer's personal account as an application runtime credential.
+- Do not reuse the same principal across producers, consumers, Streams, and Connect if their data scopes differ.
+- Separate runtime accounts from ACL administration accounts.
+- Use stable names so auditing, rotation, and revocation target the exact workload.
+- Preserve exact casing; Kafka principals are case-sensitive.
 
-## 3. Bật authorizer cho KRaft
+## 3. Enabling the Authorizer for KRaft
 
-Trong KRaft, Kafka có StandardAuthorizer lưu ACL trong cluster metadata log. Cấu hình authorizer trên các node Kafka theo vai trò triển khai, gồm broker, controller hoặc node kết hợp broker/controller:
+In KRaft, Kafka provides `StandardAuthorizer`, which stores ACLs in the cluster metadata log. Configure the authorizer on Kafka nodes according to deployment roles, including brokers, controllers, or combined broker/controller nodes:
 
 ~~~properties
 authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
@@ -70,63 +70,63 @@ super.users=User:kafka-acl-admin
 allow.everyone.if.no.acl.found=false
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- authorizer.class.name bật cơ chế kiểm tra ACL.
-- super.users khai báo principal quản trị được miễn các kiểm tra ACL thông thường. Dùng danh sách rất nhỏ và bảo vệ credential của các principal này.
-- allow.everyone.if.no.acl.found=false giữ hành vi mặc định: resource không có ACL phù hợp chỉ cho super user truy cập.
+- `authorizer.class.name` enables ACL checking.
+- `super.users` declares administrative principals exempt from ordinary ACL checks. Keep this list tiny and protect its credentials.
+- `allow.everyone.if.no.acl.found=false` preserves default-deny behavior: resources without matching ACLs are accessible only to super users.
 
-Không thêm producer, consumer hoặc connector runtime vào super.users. Làm như vậy sẽ bỏ qua mục tiêu giới hạn quyền.
+Never add runtime producers, consumers, or connectors to `super.users`. Doing so defeats the goal of restricting permissions.
 
-Nếu bật allow.everyone.if.no.acl.found=true, mọi resource chưa có ACL có thể được truy cập bởi tất cả principal. Cấu hình này có thể hữu ích trong giai đoạn chuyển đổi có kiểm soát, nhưng không phù hợp làm mặc định cho cluster production.
+Setting `allow.everyone.if.no.acl.found=true` allows any principal to access any resource lacking ACLs. This may be useful during a controlled transition phase, but it is unsuitable as a default for production clusters.
 
-### Các loại resource và operation
+### Resource Types and Operations
 
-| Resource | Dùng để bảo vệ | Operation thường gặp |
+| Resource | Used to protect | Common operations |
 |---|---|---|
-| Topic | Dữ liệu record và metadata của topic | READ, WRITE, CREATE, DELETE, ALTER, DESCRIBE |
-| Group | Consumer group và offset | READ, DESCRIBE, DELETE |
-| Cluster | Thao tác phạm vi toàn cluster | CREATE, ALTER, CLUSTER_ACTION, DESCRIBE |
-| TransactionalId | Transaction coordinator và producer transaction | WRITE, DESCRIBE |
-| User | Một số thao tác delegation token | CREATE_TOKENS, DESCRIBE_TOKENS |
+| `Topic` | Record data and topic metadata | `READ`, `WRITE`, `CREATE`, `DELETE`, `ALTER`, `DESCRIBE` |
+| `Group` | Consumer groups and offsets | `READ`, `DESCRIBE`, `DELETE` |
+| `Cluster` | Cluster-wide operations | `CREATE`, `ALTER`, `CLUSTER_ACTION`, `DESCRIBE` |
+| `TransactionalId` | Transaction coordinator and producer transactions | `WRITE`, `DESCRIBE` |
+| `User` | Certain delegation token operations | `CREATE_TOKENS`, `DESCRIBE_TOKENS` |
 
-Không cấp ALL chỉ để làm một lỗi authorization biến mất. Hãy đọc exception để biết resource và operation nào bị từ chối, sau đó cấp đúng quyền đó.
+Never grant `ALL` just to make an authorization error vanish. Read the exception to see which resource and operation were denied, then grant only that exact permission.
 
-## 4. Ma trận quyền tối thiểu theo workload
+## 4. Minimum Permission Matrix by Workload
 
-Giả sử hệ thống có các tài nguyên:
+Suppose a system has these resources:
 
-- Topic đầu vào: orders.events.
-- Topic đầu ra: orders.enriched.
-- Consumer group: orders-reporting.
-- Kafka Streams application.id: orders-enricher.
-- Connect worker group.id: connect-prod.
-- Connect internal topics: connect-configs, connect-offsets, connect-status.
+- Input topic: `orders.events`.
+- Output topic: `orders.enriched`.
+- Consumer group: `orders-reporting`.
+- Kafka Streams `application.id`: `orders-enricher`.
+- Connect worker `group.id`: `connect-prod`.
+- Connect internal topics: `connect-configs`, `connect-offsets`, `connect-status`.
 
-Ma trận khái quát:
+High-level matrix:
 
-| Workload | Resource | Quyền cần thiết |
+| Workload | Resource | Required permissions |
 |---|---|---|
-| Producer | Topic đích | WRITE; DESCRIBE nếu client cần metadata và chưa được bao hàm bởi quyền hiệu lực |
-| Producer tạo topic | Topic hoặc Cluster | CREATE chỉ khi workload thực sự được phép tạo topic |
-| Producer giao dịch | TransactionalId | WRITE và DESCRIBE trên ID/prefix của chính producer |
-| Consumer | Topic nguồn | READ |
-| Consumer | Consumer group | READ trên group ID của ứng dụng |
-| Kafka Streams | Input topic | READ và DESCRIBE |
-| Kafka Streams | Output topic | WRITE và DESCRIBE |
-| Kafka Streams | Internal repartition/changelog topics | READ, WRITE, DESCRIBE; CREATE nếu ứng dụng tự tạo topic |
-| Kafka Streams | Group mang application.id | READ; DESCRIBE khi dùng Streams group protocol hoặc API yêu cầu |
-| Kafka Connect worker | Connect group | READ |
-| Kafka Connect worker | Config/offset/status topics | READ và WRITE; CREATE chỉ khi worker cần tạo topic chưa tồn tại |
-| Source connector | Topic đích | WRITE; CREATE chỉ khi connector được cấu hình tự tạo topic |
-| Sink connector | Topic nguồn và group riêng | READ trên topic, READ trên group |
-| Sink connector | DLQ topic | WRITE chỉ khi cấu hình DLQ |
+| Producer | Target topic | `WRITE`; `DESCRIBE` if client needs metadata not already implied by effective permissions |
+| Topic-creating producer | `Topic` or `Cluster` | `CREATE` only if the workload is genuinely permitted to create topics |
+| Transactional producer | `TransactionalId` | `WRITE` and `DESCRIBE` on the producer's own ID/prefix |
+| Consumer | Source topic | `READ` |
+| Consumer | Consumer group | `READ` on the application's group ID |
+| Kafka Streams | Input topic | `READ` and `DESCRIBE` |
+| Kafka Streams | Output topic | `WRITE` and `DESCRIBE` |
+| Kafka Streams | Internal repartition/changelog topics | `READ`, `WRITE`, `DESCRIBE`; `CREATE` if the app auto-creates topics |
+| Kafka Streams | Group named `application.id` | `READ`; `DESCRIBE` when using the Streams group protocol or APIs requiring it |
+| Kafka Connect worker | Connect group | `READ` |
+| Kafka Connect worker | Config/offset/status topics | `READ` and `WRITE`; `CREATE` only if the worker must create missing topics |
+| Source connector | Target topic | `WRITE`; `CREATE` only if configured to auto-create topics |
+| Sink connector | Source topic and its own group | `READ` on topic, `READ` on group |
+| Sink connector | DLQ topic | `WRITE` only if DLQ is configured |
 
-Ma trận thực tế còn phụ thuộc phiên bản Kafka, group protocol, exactly-once, connector plugin và việc topic đã được provision trước hay chưa. Hãy kiểm thử ACL với đúng phiên bản client/broker của môi trường.
+The exact matrix also depends on Kafka version, group protocol, exactly-once mode, connector plugins, and whether topics are pre-provisioned. Test ACLs against the exact client/broker version in your environment.
 
-## 5. Producer: chỉ được ghi topic được giao
+## 5. Producer: Allowed Only to Write to Assigned Topics
 
-Giả sử orders-producer chỉ phát sự kiện vào orders.events. Tạo ACL:
+Suppose `orders-producer` only emits events to `orders.events`. Create ACLs:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -138,13 +138,13 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --topic orders.events
 ~~~
 
-Producer không cần READ trên topic chỉ để gửi record. Nếu topic được đội nền tảng tạo sẵn, producer cũng không cần CREATE hoặc DELETE. Cách này tránh việc một lỗi cấu hình producer tự tạo topic sai partition count, replication factor hoặc retention.
+A producer does not need `READ` on a topic just to send records. If the platform team pre-creates topics, the producer also does not need `CREATE` or `DELETE`. This prevents a misconfigured producer from automatically creating topics with the wrong partition count, replication factor, or retention.
 
-### Producer idempotent
+### Idempotent Producer
 
-Producer idempotent giúp tránh ghi trùng do retry trong phạm vi semantics của Kafka producer. ACL authorization cho IdempotentWrite phụ thuộc phiên bản broker và cách producer được cấu hình. Một số cấu hình/version yêu cầu quyền IdempotentWrite trên Cluster; transactional producer có transactional ID được cấp WRITE sẽ tự bao hàm idempotence theo cơ chế Kafka.
+Idempotent producers avoid duplicate writes caused by retries within Kafka producer semantics. ACL requirements for `IdempotentWrite` depend on the broker version and producer configuration. Some configs/versions require `IdempotentWrite` on `Cluster`; transactional producers with `WRITE` granted on their transactional ID automatically include idempotence under Kafka's mechanism.
 
-Nếu ACL matrix của phiên bản đang chạy yêu cầu IdempotentWrite, cấp quyền này có chủ đích:
+If your running version's ACL matrix requires `IdempotentWrite`, grant it deliberately:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -155,11 +155,11 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --cluster
 ~~~
 
-Đây là quyền trên Cluster resource, nên không thêm một cách máy móc. Xác minh phiên bản và lỗi authorization trước khi cấp.
+Because this is a `Cluster` resource permission, do not add it mechanically. Verify the version and actual authorization error before granting.
 
-### Producer transactional
+### Transactional Producer
 
-Nếu producer dùng transactional.id có prefix orders-producer-tx-, cấp WRITE và DESCRIBE trên đúng prefix:
+If a producer uses a `transactional.id` prefixed with `orders-producer-tx-`, grant `WRITE` and `DESCRIBE` on that exact prefix:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -172,20 +172,20 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --resource-pattern-type prefixed
 ~~~
 
-Producer giao dịch vẫn cần WRITE trên các topic đích. Nếu dùng sendOffsetsToTransaction để commit offset của consumer group trong cùng transaction, principal còn cần quyền phù hợp trên group và topic mà consumer đã đọc. Không cấp quyền trên mọi transactional ID.
+A transactional producer still needs `WRITE` on target topics. If using `sendOffsetsToTransaction` to commit consumer group offsets in the same transaction, the principal also needs appropriate permissions on that group and the source topics consumed. Never grant permissions on all transactional IDs.
 
-### Không cấp CREATE cho producer nếu không cần
+### Do Not Grant `CREATE` to Producers Unnecessarily
 
-Lệnh tiện ích --producer của kafka-acls có thể tạo ACL WRITE, DESCRIBE và CREATE trên topic. Khi cần giới hạn chặt, hãy dùng --operation tường minh như ví dụ trên để tránh cấp CREATE ngoài nhu cầu.
+The `kafka-acls` convenience flag `--producer` can create `WRITE`, `DESCRIBE`, and `CREATE` ACLs on a topic. When tightening boundaries, specify `--operation` explicitly as shown above to avoid granting `CREATE` beyond what is needed.
 
-## 6. Consumer: giới hạn cả topic và group
+## 6. Consumer: Restrict Both Topics and Groups
 
-Consumer cần hai phạm vi quyền:
+Consumers need two permission scopes:
 
-1. READ trên topic để fetch record.
-2. READ trên consumer group để join group, heartbeat và commit/fetch offset.
+1. `READ` on topics to fetch records.
+2. `READ` on the consumer group to join, heartbeat, and commit/fetch offsets.
 
-Ví dụ:
+Example:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -204,21 +204,21 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --group orders-reporting
 ~~~
 
-Nếu consumer đổi group.id thành orders-reporting-v2, ACL trên group cũ không tự áp dụng cho group mới. Cần provision quyền mới hoặc dùng prefix hẹp nếu nhiều group cùng thuộc một workload và naming convention được kiểm soát.
+If a consumer changes its `group.id` to `orders-reporting-v2`, ACLs on the old group do not automatically carry over to the new group. Provision the new permission or use a narrow prefix if multiple groups belong to one workload under a controlled naming convention.
 
-Không cấp quyền đọc tất cả topic chỉ vì consumer cần subscribe bằng regex. Nếu regex bao phủ nhiều topic, hãy tạo ACL theo prefix được quản lý và bảo đảm prefix đó không chứa dữ liệu của workload khác.
+Do not grant read permission on all topics just because a consumer subscribes with a regex. If a regex spans multiple topics, create ACLs for a managed prefix and ensure that prefix does not include another workload's data.
 
-## 7. Kafka Streams: input, output, internal topics và application.id
+## 7. Kafka Streams: Input, Output, Internal Topics, and `application.id`
 
-Kafka Streams là thư viện chạy bên trong ứng dụng Java. Từ góc nhìn broker, nó là một Kafka client có một principal. Principal đó phải có quyền trên:
+Kafka Streams is a library running inside a Java application. From the broker's perspective, it is a Kafka client with a single principal. That principal needs permissions on:
 
-- Input topics mà topology đọc.
-- Output topics mà topology ghi.
-- Internal repartition và changelog topics.
-- Consumer group mặc định có tên bằng application.id.
-- Transactional ID nếu dùng exactly-once processing.
+- Input topics read by the topology.
+- Output topics written by the topology.
+- Internal repartition and changelog topics.
+- The default consumer group named after `application.id`.
+- Transactional IDs if using exactly-once processing.
 
-Ví dụ application.id là orders-enricher:
+Example with `application.id` equal to `orders-enricher`:
 
 ~~~properties
 application.id=orders-enricher
@@ -226,7 +226,7 @@ bootstrap.servers=kafka-1:9093,kafka-2:9093
 processing.guarantee=exactly_once_v2
 ~~~
 
-ACL cho topic input và output:
+ACLs for input and output topics:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -246,7 +246,7 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --topic orders.enriched
 ~~~
 
-Internal topics thường có prefix application.id. Có thể cấp READ, WRITE và DESCRIBE cho prefix hẹp của chính ứng dụng:
+Internal topics are normally prefixed with `application.id`. You can grant `READ`, `WRITE`, and `DESCRIBE` on the application's narrow prefix:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -260,7 +260,7 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --resource-pattern-type prefixed
 ~~~
 
-Nếu ứng dụng tự tạo internal topics, cần thêm CREATE trên topic prefix đó:
+If the application creates internal topics itself, also grant `CREATE` on that topic prefix:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -272,9 +272,9 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --resource-pattern-type prefixed
 ~~~
 
-Chỉ cấp CREATE khi ứng dụng thật sự phải tạo internal topics. Có thể để tài khoản provisioning tạo trước các topic này với partition count, replication factor và cleanup policy đúng yêu cầu; khi đó runtime không cần CREATE. Tên internal topic có thể thay đổi theo topology và phiên bản, vì vậy hãy kiểm tra bằng Topology.describe() và tài liệu của phiên bản đang triển khai.
+Grant `CREATE` only when the application genuinely must create internal topics itself. A provisioning account can pre-create these topics with the required partition count, replication factor, and cleanup policy; then runtime does not need `CREATE`. Internal topic names can vary by topology and version, so inspect `Topology.describe()` and your version's documentation.
 
-Group của Streams mặc định dùng application.id:
+Streams' group defaults to `application.id`:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -285,9 +285,9 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --group orders-enricher
 ~~~
 
-Với group.protocol=streams trên Kafka 4.4 trở lên, cần thêm DESCRIBE trên group và các topic được topology sử dụng. Group protocol này cũng yêu cầu DESCRIBE trên source/internal topics; CREATE trên internal topics chỉ cần khi chúng chưa được tạo sẵn. Hãy đối chiếu ACL matrix của broker version trước khi rollout.
+With `group.protocol=streams` in Kafka 4.4 and later, `DESCRIBE` is also needed on the group and topics used by the topology. This group protocol also requires `DESCRIBE` on source/internal topics; `CREATE` on internal topics is needed only when they are not pre-created. Check the broker version's ACL matrix before rollout.
 
-Khi bật exactly_once_v2, Kafka Streams dùng transactional producer. Cấp WRITE và DESCRIBE trên prefix transactional ID được ứng dụng sử dụng, thay vì mở quyền trên mọi transactional ID:
+When `exactly_once_v2` is enabled, Kafka Streams uses transactional producers. Grant `WRITE` and `DESCRIBE` on the transactional ID prefix used by the application rather than opening access to all transactional IDs:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -300,27 +300,27 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --resource-pattern-type prefixed
 ~~~
 
-Transactional ID thực tế có thể chứa process/thread identifier và phụ thuộc phiên bản Kafka Streams. Kiểm tra cấu hình, log và ACL error của phiên bản đang chạy để chọn prefix phù hợp.
+Actual transactional IDs may contain process/thread identifiers depending on the Kafka Streams version. Inspect the running version's configuration, logs, and ACL errors to pick the right prefix.
 
-## 8. Kafka Connect: tách quyền worker và quyền connector
+## 8. Kafka Connect: Separating Worker Permissions and Connector Permissions
 
-Kafka Connect có hai lớp client:
+Kafka Connect has two client layers:
 
-- Worker dùng Kafka client để tham gia Connect cluster và đọc/ghi config, offset, status internal topics.
-- Source/sink connector dùng producer/consumer để ghi hoặc đọc dữ liệu nghiệp vụ.
+- Workers use Kafka clients to join the Connect cluster and read/write config, offset, and status internal topics.
+- Source/sink connectors use producers/consumers to write or read business data.
 
-Theo mặc định, các connector trên cùng worker chia sẻ principal mà worker dùng để xác thực với Kafka. Vì vậy, nếu dùng chung principal, ACL của worker phải bao gồm cả internal topics lẫn topic nghiệp vụ của các connector. Muốn tách quyền theo connector, cần cấu hình client override với credential riêng và chính sách override cho phép đúng các cấu hình bảo mật cần thiết.
+By default, connectors on the same worker share the principal the worker uses to authenticate to Kafka. Consequently, when sharing a principal, the worker's ACLs must cover both internal topics and the business topics of all connectors. To separate permissions per connector, configure client overrides with dedicated credentials and an override policy allowing only the necessary security settings.
 
-### ACL cho Connect worker
+### ACLs for the Connect Worker
 
-Giả sử:
+Suppose:
 
-- group.id là connect-prod.
-- config.storage.topic là connect-configs.
-- offset.storage.topic là connect-offsets.
-- status.storage.topic là connect-status.
+- `group.id` is `connect-prod`.
+- `config.storage.topic` is `connect-configs`.
+- `offset.storage.topic` is `connect-offsets`.
+- `status.storage.topic` is `connect-status`.
 
-Worker cần READ trên group:
+The worker needs `READ` on the group:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -331,7 +331,7 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --group connect-prod
 ~~~
 
-Worker cần READ và WRITE trên ba internal topics:
+The worker needs `READ` and `WRITE` on the three internal topics:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -359,11 +359,11 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --topic connect-status
 ~~~
 
-Nếu worker phải tự tạo internal topic chưa tồn tại, cần CREATE trên từng topic tương ứng. Có thể tạo topic trước bằng tài khoản provisioning để worker không cần quyền CREATE. Trong distributed mode, config topic nên có một partition; config, offset và status topics nên được replicate và cấu hình compaction theo hướng dẫn của Kafka Connect.
+If the worker must create missing internal topics itself, add `CREATE` on each topic. A provisioning account can pre-create these topics so the worker does not need `CREATE`. In distributed mode, the config topic should have one partition; config, offset, and status topics should be replicated and configured with compaction per Kafka Connect guidelines.
 
-Nếu bật exactly-once support cho Connect hoặc exactly.once.source.support ở trạng thái preparing, worker có thể cần WRITE và DESCRIBE trên transactional ID của Connect cluster, có dạng connect-cluster-connect-prod. Với Kafka cũ hơn 2.8, kiểm tra thêm yêu cầu IdempotentWrite theo tài liệu tương ứng; quyền IdempotentWrite cluster đã deprecated cho các phiên bản mới.
+If Connect exactly-once support is enabled or `exactly.once.source.support` is in `preparing` state, the worker may need `WRITE` and `DESCRIBE` on the Connect cluster's transactional ID, formatted like `connect-cluster-connect-prod`. For Kafka older than 2.8, also check `IdempotentWrite` requirements per corresponding docs; cluster `IdempotentWrite` has been deprecated in newer versions.
 
-Ví dụ cấp quyền transactional ID cho worker khi exactly-once support được bật:
+Example granting transactional ID permission to the worker when exactly-once support is enabled:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -375,9 +375,9 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --transactional-id connect-cluster-connect-prod
 ~~~
 
-### ACL cho Source connector
+### ACLs for a Source Connector
 
-Source connector ghi dữ liệu vào topic Kafka. Ví dụ connector orders-cdc ghi vào raw-orders:
+A source connector writes data to Kafka topics. For example, connector `orders-cdc` writes to `raw-orders`:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -388,11 +388,11 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --topic raw-orders
 ~~~
 
-Nếu connector được bật topic.creation.enable và cần tự tạo topic chưa tồn tại, cấp thêm CREATE trên topic đích. Nếu topic được provision sẵn, không cấp CREATE.
+If the connector has `topic.creation.enable` enabled and must create missing target topics, also grant `CREATE` on those topics. If topics are pre-provisioned, do not grant `CREATE`.
 
-Một số CDC connector còn dùng topic schema history hoặc topic nội bộ riêng ngoài framework Kafka Connect. Các topic đó phải được cấp ACL theo tài liệu của plugin cụ thể.
+Some CDC connectors also use schema history topics or custom internal topics outside the Kafka Connect framework. Grant ACLs for those topics according to the specific plugin's documentation.
 
-Nếu bật exactly-once source support, source task có thể cần WRITE và DESCRIBE trên transactional ID theo từng task. Với group.id connect-prod và connector tên orders-cdc, prefix thường dùng cho task ID là connect-prod-orders-cdc-:
+If exactly-once source support is enabled, source tasks may need `WRITE` and `DESCRIBE` on per-task transactional IDs. With `group.id` `connect-prod` and connector name `orders-cdc`, the prefix used for task IDs is typically `connect-prod-orders-cdc-`:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -405,11 +405,11 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --resource-pattern-type prefixed
 ~~~
 
-Trong chế độ exactly-once source, connector có thể còn cần DESCRIBE trên offsets storage topic. Chỉ cấp các quyền này khi connector hỗ trợ và worker đã bật exactly-once source support; tên transactional ID phải khớp với group.id, connector name và task ID hiệu lực.
+In exactly-once source mode, the connector may also need `DESCRIBE` on the offsets storage topic. Grant these permissions only when the connector supports it and the worker has exactly-once source support enabled; the transactional ID name must match the effective `group.id`, connector name, and task ID.
 
-### ACL cho Sink connector
+### ACLs for a Sink Connector
 
-Sink connector orders-search đọc orders.events bằng consumer group mặc định connect-orders-search:
+Sink connector `orders-search` reads `orders.events` using the default consumer group `connect-orders-search`:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -428,9 +428,9 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --group connect-orders-search
 ~~~
 
-Nếu connector đặt consumer.group.id hoặc consumer.override.group.id, ACL phải áp dụng đúng group ID hiệu lực đó.
+If the connector sets `consumer.group.id` or `consumer.override.group.id`, ACLs must apply to that effective group ID.
 
-Nếu cấu hình errors.deadletterqueue.topic.name=orders-search-dlq, principal của sink connector cần WRITE trên topic DLQ:
+If `errors.deadletterqueue.topic.name=orders-search-dlq` is configured, the sink connector's principal needs `WRITE` on the DLQ topic:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -441,20 +441,20 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --topic orders-search-dlq
 ~~~
 
-Với sink connector hỗ trợ exactly-once, consumer cần đọc ở isolation.level=read_committed để bỏ qua record thuộc transaction đã abort. Cấu hình này không tự làm connector đạt exactly-once; plugin sink phải hỗ trợ semantics đó và worker/connector phải được cấu hình tương ứng.
+For sink connectors supporting exactly-once, the consumer needs `isolation.level=read_committed` to ignore records from aborted transactions. That setting does not make a connector exactly-once by itself; the sink plugin must support those semantics and both worker and connector must be configured accordingly.
 
-### Tách principal theo connector
+### Separating Principals per Connector
 
-Để connector không dùng chung quyền dữ liệu với worker:
+To keep connectors from sharing data permissions with the worker:
 
-1. Tạo principal riêng cho từng source/sink connector.
-2. Cấu hình producer/consumer override của connector với security credentials riêng.
-3. Bật chính sách connector.client.config.override.policy theo allowlist phù hợp phiên bản Kafka.
-4. Chỉ cho phép các key cấu hình cần thiết; không mở override tùy ý.
-5. Cấp ACL của principal connector trên topic/group mà connector đó thực sự dùng.
-6. Giữ ACL internal topics của Connect worker trên principal worker.
+1. Create a separate principal for each source/sink connector.
+2. Configure producer/consumer overrides on the connector with dedicated security credentials.
+3. Enable `connector.client.config.override.policy` using an allowlist suited to your Kafka version.
+4. Permit only the required configuration keys; do not allow arbitrary overrides.
+5. Grant the connector principal ACLs only on the topics/groups that connector actually uses.
+6. Keep Connect worker internal-topic ACLs on the worker principal.
 
-Ví dụ connector có thể khai báo client override riêng (các giá trị secret phải được inject từ secret store):
+Example connector declaring its own client overrides (secret values must be injected from a secret store):
 
 ~~~json
 {
@@ -469,30 +469,30 @@ Ví dụ connector có thể khai báo client override riêng (các giá trị s
 }
 ~~~
 
-Đây là cấu hình minh họa; plugin có thể có các thuộc tính riêng. Worker phải cho phép những key override này theo connector.client.config.override.policy và phiên bản Kafka. Khi dùng override, principal của connector cần ACL trên topic/group nghiệp vụ; worker principal vẫn cần ACL trên internal topics của Connect.
+This is an illustrative configuration; plugins may have their own properties. The worker must permit these override keys per `connector.client.config.override.policy` and Kafka version. When using overrides, the connector principal needs ACLs on business topics/groups; the worker principal still needs ACLs on Connect internal topics.
 
-Từ Kafka 4.2, tài liệu khuyến nghị dùng Allowlist cho connector.client.config.override.policy; chính sách này sẽ là mặc định từ Kafka 5.0. Những override có thể nạp class như sasl.jaas.config hoặc sasl.login.class có thể dẫn đến thực thi mã trong worker JVM. Chỉ cho phép chúng khi REST API chỉ dành cho người vận hành đáng tin cậy.
+As of Kafka 4.2, documentation recommends `Allowlist` for `connector.client.config.override.policy`; this policy becomes the default starting in Kafka 5.0. Overrides capable of loading classes such as `sasl.jaas.config` or `sasl.login.class` can lead to code execution inside the worker JVM. Allow them only when the REST API is restricted to trusted operators.
 
-## 9. Bảo vệ Kafka Connect REST API và secrets
+## 9. Securing the Kafka Connect REST API and Secrets
 
-Connect REST API là control plane quản lý mọi connector trong cùng cluster. Mặc định REST API không bật authentication. Người truy cập được API có thể tạo, sửa, dừng, restart hoặc xóa connector; API không có cơ chế phân quyền riêng theo connector.
+The Connect REST API is the control plane managing every connector in the cluster. By default, the REST API has no authentication enabled. Anyone reaching the API can create, modify, pause, restart, or delete connectors; the API has no built-in per-connector authorization.
 
-Vì vậy:
+Therefore:
 
-- Đặt REST API trong management network, không expose trực tiếp ra Internet.
-- Bật HTTPS cho REST listener hoặc đặt reverse proxy có mTLS/OIDC/authentication phù hợp.
-- Chỉ cấp quyền gọi REST API cho operator được tin cậy như quản trị viên Connect.
-- Tách Connect cluster nếu các team không tin cậy lẫn nhau cần quyền quản trị độc lập.
-- Chỉ cài plugin, converter, SMT và REST extension từ nguồn tin cậy; plugin chạy trong worker JVM với quyền của tiến trình.
-- Bảo vệ file cấu hình worker, plugin path và filesystem của host.
+- Place the REST API on a management network; never expose it directly to the Internet.
+- Enable HTTPS for the REST listener or place it behind a reverse proxy enforcing mTLS/OIDC/authentication.
+- Grant REST API access only to trusted operators such as Connect administrators.
+- Separate Connect clusters if mutually untrusted teams require independent administration.
+- Install plugins, converters, SMTs, and REST extensions only from trusted sources; plugins run inside the worker JVM with the process's privileges.
+- Protect worker configuration files, the plugin path, and host filesystems.
 
-Connector config có thể chứa credential của database, cloud storage hoặc API. Trong distributed mode, config được lưu vào config.storage.topic. Nếu nhúng password trực tiếp trong connector config, người có quyền đọc topic này có thể lấy được nội dung đó.
+Connector configs can hold database, cloud storage, or API credentials. In distributed mode, configs are stored in `config.storage.topic`. If passwords are embedded directly in connector configs, anyone permitted to read that topic can extract them.
 
-Ưu tiên ConfigProvider/secret manager để chỉ lưu tham chiếu secret trong config topic. Tuy vậy, người có quyền gọi REST API có thể đọc cấu hình connector và có thể resolve secret reference; ConfigProvider không thay thế việc giới hạn REST API. File-based provider cần giới hạn allowed.paths và quyền đọc file trên host.
+Prefer a `ConfigProvider`/secret manager so only secret references are stored in the config topic. Even then, anyone permitted to call the REST API can inspect connector configs and potentially resolve secret references; `ConfigProvider` does not replace restricting the REST API. File-based providers must restrict `allowed.paths` and host file permissions.
 
-## 10. Cấu hình authentication cho client
+## 10. Client Authentication Configuration
 
-Ví dụ client dùng SASL_SSL với SCRAM-SHA-512:
+Example client using `SASL_SSL` with `SCRAM-SHA-512`:
 
 ~~~properties
 bootstrap.servers=kafka-1:9093,kafka-2:9093
@@ -501,9 +501,9 @@ sasl.mechanism=SCRAM-SHA-512
 sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="orders-producer" password="INJECT_FROM_SECRET_STORE";
 ~~~
 
-Chuỗi INJECT_FROM_SECRET_STORE chỉ là placeholder. Đưa secret vào runtime qua secret manager, file được bảo vệ hoặc cơ chế triển khai phù hợp; không commit password vào Git, Docker image hay log.
+`INJECT_FROM_SECRET_STORE` is only a placeholder. Supply secrets at runtime via a secret manager, protected files, or an appropriate deployment mechanism; never commit passwords to Git, Docker images, or logs.
 
-Nếu dùng mutual TLS:
+If using mutual TLS:
 
 ~~~properties
 bootstrap.servers=kafka-1:9093,kafka-2:9093
@@ -514,11 +514,11 @@ ssl.keystore.password=INJECT_FROM_SECRET_STORE
 ssl.key.password=INJECT_FROM_SECRET_STORE
 ~~~
 
-Truststore xác minh certificate của broker; keystore chứa certificate/private key của client. Bảo vệ file và password bằng quyền filesystem, secret manager và quy trình rotate certificate.
+The truststore verifies the broker certificate; the keystore holds the client certificate/private key. Protect files and passwords with filesystem permissions, a secret manager, and certificate rotation procedures.
 
-## 11. Cấu hình Spring Kafka
+## 11. Spring Kafka Configuration
 
-Spring Boot có thể truyền các thuộc tính Kafka client qua spring.kafka.properties:
+Spring Boot can forward Kafka client properties via `spring.kafka.properties`:
 
 ~~~yaml
 spring:
@@ -538,11 +538,11 @@ spring:
         isolation.level: read_committed
 ~~~
 
-Ví dụ dùng cùng principal cho producer và consumer để minh họa cấu hình client; trong production nên tách identity/credential theo vai trò. Nếu cùng một Spring application vừa produce vừa consume, có thể cấu hình producer/consumer properties riêng khi cần principal khác nhau. ACL phải khớp với principal thực tế của từng client.
+The example uses the same principal for producer and consumer to illustrate client configuration; in production, separate identities/credentials by role. If a single Spring application both produces and consumes, configure producer/consumer properties individually when distinct principals are needed. ACLs must match the effective principal of each client.
 
-## 12. Cấu hình Kafka Streams với security properties
+## 12. Configuring Kafka Streams with Security Properties
 
-Kafka Streams dùng các Kafka client nội bộ. Có thể cấu hình security trên Properties truyền vào StreamsConfig:
+Kafka Streams uses internal Kafka clients. Security properties can be set on the `Properties` passed to `StreamsConfig`:
 
 ~~~java
 Properties props = new Properties();
@@ -565,13 +565,13 @@ props.put(
 );
 ~~~
 
-Các import cần thiết gồm Properties, CommonClientConfigs, SaslConfigs, StreamsConfig. Credential trong ví dụ là placeholder; hãy nạp từ secret store khi khởi động.
+Required imports include `Properties`, `CommonClientConfigs`, `SaslConfigs`, and `StreamsConfig`. The credential in the example is a placeholder; load it from a secret store at startup.
 
-Không cấu hình một principal dùng được mọi topic. ACL cho orders-enricher chỉ nên bao phủ input topic, output topic, internal topics theo application.id, group của ứng dụng và transactional ID khi dùng EOS.
+Never configure one principal to access every topic. ACLs for `orders-enricher` should cover only its input topics, output topics, internal topics prefixed by `application.id`, its application group, and transactional IDs when using EOS.
 
-## 13. Tài khoản quản trị ACL và lệnh KRaft
+## 13. ACL Admin Accounts and KRaft Commands
 
-Tạo file admin-client.properties để kafka-acls CLI xác thực bằng principal quản trị:
+Create `admin-client.properties` so the `kafka-acls` CLI authenticates with the admin principal:
 
 ~~~properties
 security.protocol=SASL_SSL
@@ -579,9 +579,9 @@ sasl.mechanism=SCRAM-SHA-512
 sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="kafka-acl-admin" password="INJECT_FROM_SECRET_STORE";
 ~~~
 
-Từ Kafka KRaft, quản lý ACL qua Admin API bằng --bootstrap-server. Không dùng --zookeeper cho cluster KRaft.
+In Kafka KRaft, manage ACLs through the Admin API using `--bootstrap-server`. Do not pass `--zookeeper` for KRaft clusters.
 
-Ví dụ liệt kê ACL của principal:
+Example listing a principal's ACLs:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -590,7 +590,7 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --principal User:orders-producer
 ~~~
 
-Liệt kê mọi ACL ảnh hưởng đến topic, gồm literal, wildcard và prefixed patterns:
+List every ACL affecting a topic, including literal, wildcard, and prefixed patterns:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
@@ -600,111 +600,111 @@ bin/kafka-acls.sh --bootstrap-server kafka-1:9093 \
   --resource-pattern-type match
 ~~~
 
-Trên Windows, dùng script tương ứng trong bin\windows, ví dụ kafka-acls.bat. Tên file command config và secret phải được bảo vệ như credential quản trị.
+On Windows, use the matching scripts under `bin\windows`, such as `kafka-acls.bat`. Command config files and secrets must be protected like administrative credentials.
 
-Tài khoản quản trị ACL là tài khoản đặc quyền. Chỉ dùng nó trong quy trình provisioning có audit; không đưa credential này vào ứng dụng producer, consumer, Streams hoặc Connect.
+The ACL administration account is privileged. Use it only within audited provisioning workflows; never embed this credential in producer, consumer, Streams, or Connect applications.
 
-## 14. Kiểm thử quyền theo nguyên tắc allow và deny
+## 14. Testing Permissions with Allow and Deny Cases
 
-Sau khi cấp ACL, cần kiểm tra cả thao tác được phép và thao tác phải bị từ chối.
+After granting ACLs, test both allowed operations and operations that must be denied.
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected outcome |
 |---|---|
-| orders-producer ghi orders.events | Thành công |
-| orders-producer ghi payments.events | Bị từ chối |
-| orders-producer đọc orders.events | Bị từ chối nếu không có ACL READ |
-| orders-reporting đọc orders.events với group orders-reporting | Thành công |
-| orders-reporting đọc payments.events | Bị từ chối |
-| orders-reporting dùng group khác | Bị từ chối nếu group đó không được cấp |
-| orders-enricher đọc input và ghi output | Thành công |
-| orders-enricher ghi topic của ứng dụng khác | Bị từ chối |
-| Connect sink đọc topic đã khai báo | Thành công |
-| Connect sink đọc topic ngoài phạm vi | Bị từ chối |
+| `orders-producer` writes to `orders.events` | Succeeds |
+| `orders-producer` writes to `payments.events` | Denied |
+| `orders-producer` reads `orders.events` | Denied unless `READ` ACL is granted |
+| `orders-reporting` reads `orders.events` with group `orders-reporting` | Succeeds |
+| `orders-reporting` reads `payments.events` | Denied |
+| `orders-reporting` uses a different group | Denied unless that group is granted |
+| `orders-enricher` reads input and writes output | Succeeds |
+| `orders-enricher` writes to another application's topic | Denied |
+| Connect sink reads declared topic | Succeeds |
+| Connect sink reads out-of-scope topic | Denied |
 
-Một số lỗi authorization thường gặp:
+Common authorization errors:
 
-| Lỗi | Ý nghĩa | Hướng kiểm tra |
+| Error | Meaning | What to check |
 |---|---|---|
-| TOPIC_AUTHORIZATION_FAILED | Principal không có quyền trên topic | Kiểm tra topic name, operation và principal |
-| GROUP_AUTHORIZATION_FAILED | Không có quyền trên consumer group | Kiểm tra group.id hiệu lực |
-| TRANSACTIONAL_ID_AUTHORIZATION_FAILED | Không có quyền trên transactional ID | Kiểm tra transactional.id và prefix ACL |
-| CLUSTER_AUTHORIZATION_FAILED | Thao tác yêu cầu quyền Cluster | Xác định API nào đang gọi CREATE/ALTER/IdempotentWrite |
-| Authentication failed | Credential, certificate hoặc SASL config sai | Kiểm tra listener, mechanism, secret và trust chain |
+| `TOPIC_AUTHORIZATION_FAILED` | Principal lacks permission on topic | Check topic name, operation, and principal |
+| `GROUP_AUTHORIZATION_FAILED` | Lacks permission on consumer group | Check effective `group.id` |
+| `TRANSACTIONAL_ID_AUTHORIZATION_FAILED` | Lacks permission on transactional ID | Check `transactional.id` and prefix ACL |
+| `CLUSTER_AUTHORIZATION_FAILED` | Operation requires `Cluster` permission | Identify which API calls `CREATE`/`ALTER`/`IdempotentWrite` |
+| `Authentication failed` | Wrong credentials, certificate, or SASL config | Check listener, mechanism, secret, and trust chain |
 
-Đừng khắc phục bằng cách thêm ALL trên cluster hoặc wildcard topic. Hãy xác định chính xác principal, resource và operation trong log broker/client, sau đó cấp quyền hẹp nhất.
+Do not fix errors by adding `ALL` on the cluster or topic wildcards. Identify the exact principal, resource, and operation in broker/client logs, then grant the narrowest permission.
 
-## 15. Quy trình triển khai least privilege
+## 15. Least-Privilege Implementation Workflow
 
-1. Liệt kê workload: producer, consumer, Streams app, Connect worker và từng connector.
-2. Gán principal riêng cho từng workload hoặc connector cần tách quyền.
-3. Liệt kê topic nguồn/đích, group ID, application.id, transactional ID và internal topic prefix.
-4. Xác định thao tác tối thiểu cho từng tài nguyên.
-5. Tạo topic, group policy và internal topics bằng tài khoản provisioning khi phù hợp.
-6. Cấu hình TLS/SASL và secret injection cho từng client.
-7. Tạo ACL literal cho user topics; chỉ dùng prefixed pattern cho internal resources có namespace riêng.
-8. Kiểm tra ACL hiệu lực, bao gồm wildcard và prefix đang áp dụng.
-9. Chạy kiểm thử positive và negative trước khi đưa ứng dụng vào production.
-10. Ghi nhận owner, mục đích, ngày cấp và thời hạn rà soát cho mỗi principal/ACL.
-11. Rotate credential/certificate và thu hồi ACL khi workload ngừng hoạt động.
+1. Inventory workloads: producers, consumers, Streams apps, Connect workers, and each connector.
+2. Assign a dedicated principal to each workload or connector needing permission separation.
+3. List source/target topics, group IDs, `application.id`, transactional IDs, and internal topic prefixes.
+4. Identify minimal operations for each resource.
+5. Pre-create topics, group policies, and internal topics using a provisioning account where appropriate.
+6. Configure TLS/SASL and secret injection per client.
+7. Create literal ACLs for user topics; use prefixed patterns only for namespaced internal resources.
+8. Inspect effective ACLs, including active wildcards and prefixes.
+9. Run positive and negative tests before promoting applications to production.
+10. Record owner, purpose, grant date, and review deadline for every principal/ACL.
+11. Rotate credentials/certificates and revoke ACLs when workloads are decommissioned.
 
-## 16. Những lỗi thiết kế quyền thường gặp
+## 16. Common Permission Design Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng chung principal cho mọi service | Một credential bị lộ có thể đọc/ghi nhiều domain | Tách principal theo workload |
-| Cấp ALL trên mọi topic | Runtime có thể đọc, ghi, xóa hoặc thay đổi nhiều dữ liệu | Cấp operation cụ thể trên topic cụ thể |
-| Cấp CREATE/DELETE cho producer | Ứng dụng có thể tạo hoặc xóa tài nguyên ngoài trách nhiệm | Để provisioning/admin quản lý topic |
-| Chỉ cấp READ topic cho consumer | Consumer không join/commit được group | Cấp READ trên group ID |
-| Quên internal topics của Streams | Streams không tạo được changelog/repartition topic | Cấp quyền prefix nội bộ hoặc provision topic trước |
-| Cấp cluster CREATE cho Streams không giới hạn | Ứng dụng có thể tạo topic tùy ý | Cấp CREATE trên prefix internal topic hoặc pre-create |
-| Connect dùng một principal quá rộng | Một connector có thể truy cập topic của connector khác | Dùng credential override theo connector và policy hạn chế |
-| Expose Connect REST API công khai | Người ngoài có thể thay đổi connector và cấu hình worker | Giới hạn mạng, HTTPS và authentication |
-| Lưu password trong connector config | Secret có thể nằm trong config topic/log | Dùng ConfigProvider và bảo vệ REST/config topic |
-| Dùng super.users cho runtime | ACL không còn giới hạn được service | Chỉ dùng super user cho quản trị |
+| Sharing one principal across all services | One leaked credential can read/write across many domains | Separate principals by workload |
+| Granting `ALL` on all topics | Runtime can read, write, delete, or alter excessive data | Grant specific operations on specific topics |
+| Granting `CREATE`/`DELETE` to producers | Application can create or delete resources outside its responsibility | Let provisioning/admins manage topics |
+| Granting only topic `READ` to consumers | Consumer cannot join or commit to the group | Grant `READ` on the group ID |
+| Forgetting Streams internal topics | Streams fails to create changelog/repartition topics | Grant internal prefix permissions or pre-create topics |
+| Granting unrestricted cluster `CREATE` to Streams | Application can create arbitrary topics | Grant `CREATE` on internal topic prefix or pre-create |
+| Connect using one overly broad principal | One connector can access another connector's topics | Use per-connector credential overrides and a restrictive policy |
+| Exposing Connect REST API publicly | Outsiders can modify connectors and worker configs | Restrict network, enforce HTTPS and authentication |
+| Storing passwords in connector configs | Secrets end up in config topics/logs | Use `ConfigProvider` and protect REST/config topics |
+| Using `super.users` for runtime | ACLs no longer constrain the service | Reserve super users strictly for administration |
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercise
 
-Thiết lập quyền cho một pipeline đơn hàng:
+Set up permissions for an order pipeline:
 
-- orders-producer ghi orders.events.
-- orders-reporting đọc orders.events với group orders-reporting.
-- orders-enricher đọc orders.events, ghi orders.enriched và dùng application.id orders-enricher.
-- Connect source ghi raw-orders.
-- Connect sink đọc orders.enriched bằng group connect-search-sink và ghi lỗi vào connect-search-dlq.
+- `orders-producer` writes to `orders.events`.
+- `orders-reporting` reads `orders.events` using group `orders-reporting`.
+- `orders-enricher` reads `orders.events`, writes to `orders.enriched`, and uses `application.id` `orders-enricher`.
+- Connect source writes to `raw-orders`.
+- Connect sink reads `orders.enriched` with group `connect-search-sink` and writes errors to `connect-search-dlq`.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo principal riêng cho từng workload.
-2. Tạo ACL literal cho user topics.
-3. Tạo ACL prefix hẹp cho internal topics của Streams.
-4. Chỉ cấp CREATE khi runtime phải tự tạo internal topic.
-5. Cấp ACL group đúng group ID thực tế.
-6. Bảo vệ Connect config/offset/status topics bằng principal worker.
-7. Thử ghi/đọc một topic ngoài phạm vi và xác nhận bị từ chối.
-8. Liệt kê ACL hiệu lực bằng resource-pattern-type match.
-9. Thu hồi quyền producer rồi xác nhận ứng dụng không thể tiếp tục ghi.
-10. Ghi lại ma trận quyền để đội vận hành có thể audit và tái tạo.
+1. Create a separate principal for each workload.
+2. Create literal ACLs for user topics.
+3. Create narrow prefix ACLs for Streams internal topics.
+4. Grant `CREATE` only when runtime must auto-create internal topics.
+5. Grant group ACLs matching actual group IDs.
+6. Protect Connect config/offset/status topics using the worker principal.
+7. Attempt writing/reading an out-of-scope topic and confirm denial.
+8. List effective ACLs with `--resource-pattern-type match`.
+9. Revoke producer permissions and confirm the application can no longer write.
+10. Document the permission matrix so operations can audit and reproduce it.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Questions
 
-1. Authentication khác authorization ở điểm nào?
-2. Vì sao producer cần WRITE trên topic nhưng không cần READ?
-3. Vì sao consumer phải có quyền trên cả topic và group?
-4. Khi nào producer cần quyền trên TransactionalId?
-5. Vì sao Kafka Streams cần ACL cho internal repartition/changelog topics?
-6. Khi nào có thể bỏ CREATE khỏi principal Kafka Streams?
-7. Kafka Connect worker principal khác connector data principal ở điểm nào?
-8. Vì sao Connect REST API cần được bảo vệ như một control plane quản trị?
-9. Vì sao không nên dùng super.users cho ứng dụng runtime?
-10. Làm thế nào để kiểm tra một ACL prefixed hoặc wildcard có đang cấp quyền ngoài dự kiến?
+1. How does authentication differ from authorization?
+2. Why does a producer need `WRITE` on a topic without needing `READ`?
+3. Why must a consumer have permissions on both the topic and the group?
+4. When does a producer need permissions on `TransactionalId`?
+5. Why does Kafka Streams need ACLs for internal repartition/changelog topics?
+6. When can `CREATE` be omitted from a Kafka Streams principal?
+7. How does a Kafka Connect worker principal differ from a connector data principal?
+8. Why must the Connect REST API be protected like an administrative control plane?
+9. Why should `super.users` not be used for runtime applications?
+10. How can you verify whether a prefixed or wildcard ACL is granting unintended permissions?
 
-## Kết luận
+## Conclusion
 
-Least privilege trong Kafka bắt đầu bằng việc định danh rõ từng workload và tài nguyên mà nó cần truy cập. Producer chỉ ghi topic được giao; consumer chỉ đọc topic bằng group riêng; Streams chỉ truy cập input, output, internal topics và application group của chính nó; Connect worker quản lý internal topics, còn từng connector chỉ đọc/ghi các topic trong phạm vi tích hợp.
+Least privilege in Kafka starts by clearly identifying each workload and the exact resources it needs to access. Producers write only to assigned topics; consumers read only topics using dedicated groups; Streams accesses only its inputs, outputs, internal topics, and application group; Connect workers manage internal topics while individual connectors read/write only their integration scope.
 
-KRaft StandardAuthorizer và kafka-acls CLI cho phép quản lý ACL tập trung. Dùng principal riêng, ACL literal hoặc prefix hẹp, tách tài khoản provisioning khỏi runtime, bảo vệ Connect REST API và secret, rồi kiểm thử cả thao tác được phép lẫn bị từ chối. Khi phiên bản Kafka hoặc chế độ exactly-once thay đổi, hãy đối chiếu ACL matrix của đúng phiên bản trước khi rollout.
+KRaft `StandardAuthorizer` and the `kafka-acls` CLI enable centralized ACL management. Use dedicated principals, literal or narrow prefix ACLs, separate provisioning accounts from runtime, protect the Connect REST API and secrets, and test both allowed and denied operations. Whenever the Kafka version or exactly-once mode changes, verify the ACL matrix for that exact version before rolling out.
 
-## Tài liệu tham khảo
+## References
 
 - Apache Kafka 4.4 — Authorization and ACLs: https://kafka.apache.org/44/security/authorization-and-acls/
 - Apache Kafka 4.4 — Streams Security: https://kafka.apache.org/44/streams/developer-guide/security/

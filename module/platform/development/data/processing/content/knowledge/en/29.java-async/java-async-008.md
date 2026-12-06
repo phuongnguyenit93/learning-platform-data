@@ -1,89 +1,89 @@
-# Giới hạn thời gian, hủy và kiểm tra tác vụ còn đang chạy
+# Timeouts, Cancellation, and Checking Still-Running Tasks
 
-Trong một pipeline xử lý dữ liệu, tác vụ bất đồng bộ có thể đọc tệp, gọi API làm giàu bản ghi, ghi cơ sở dữ liệu hoặc tổng hợp kết quả. Một số tác vụ hoàn thành trong vài mili giây; một số khác có thể bị treo vì dịch vụ phụ thuộc chậm, tài nguyên bị khóa hoặc dữ liệu đầu vào quá lớn. Vì vậy, ngoài việc chạy tác vụ qua `ExecutorService`, chương trình cần quyết định **chờ tối đa bao lâu, khi nào yêu cầu hủy và cách nhận biết công việc thật sự đã dừng**.
+In a data processing pipeline, asynchronous tasks may read files, call enrichment APIs, write to databases, or aggregate results. Some finish in milliseconds; others can hang due to slow dependencies, locked resources, or oversized inputs. Therefore, beyond running tasks via `ExecutorService`, a program must decide **how long to wait, when to request cancellation, and how to tell whether work has genuinely stopped**.
 
-Bài này thuộc chủ đề **Java bất đồng bộ** của mô-đun **DATA_PROCESSING**. Các kỹ thuật giới hạn thời gian và kiểm tra tác vụ áp dụng trực tiếp cho pipeline chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp dữ liệu; đặc biệt hữu ích khi xử lý theo lô (batch), nhận dòng sự kiện (streaming), điều tiết tải và bảo đảm kết quả có thể kiểm chứng.
+This lesson belongs to the **Java Async** topic of the **DATA_PROCESSING** module. Time-bounding and task-inspection techniques apply directly to normalization, filtering, transformation, join, grouping, and aggregation pipelines—and are especially vital in batch processing, event streaming, load control, and verifiable output delivery.
 
-## 1. Phân biệt bốn khái niệm dễ nhầm
+## 1. Distinguishing Four Easily Confused Concepts
 
-| Khái niệm | Ý nghĩa | Điều không được suy ra |
+| Concept | Meaning | What Must Not Be Inferred |
 | --- | --- | --- |
-| **Timeout khi chờ** | Luồng gọi ngừng chờ kết quả sau một thời hạn. | Không có nghĩa công việc nền đã ngừng chạy. |
-| **Yêu cầu hủy** | Hệ thống đề nghị tác vụ không tiếp tục hoặc đánh dấu kết quả của nó đã bị hủy. | Không bảo đảm luồng đang chạy dừng ngay. |
-| **Tác vụ hoàn tất** | `Future` đã có kết cục: thành công, thất bại hoặc bị hủy. | Không đồng nghĩa thành công; khi bị hủy, mã tác vụ có thể vẫn chưa thoát. |
-| **Executor kết thúc** | Executor đã đóng và toàn bộ tác vụ liên quan đã kết thúc thực thi. | Không đồng nghĩa mọi kết quả nghiệp vụ đã commit thành công. |
+| **Wait timeout** | The calling thread stops waiting for the result after a deadline. | Does not mean background work stopped executing. |
+| **Cancellation request** | The system asks the task not to continue or marks its result cancelled. | Does not guarantee the running thread stops immediately. |
+| **Task completion** | `Future` reached a terminal outcome: success, failure, or cancelled. | Does not mean success; even when cancelled, task code may not have exited yet. |
+| **Executor termination** | The executor has shut down and all associated tasks have finished executing. | Does not mean all business results committed successfully. |
 
-Ví dụ: một yêu cầu gọi dịch vụ tra cứu địa chỉ có giới hạn chờ 500 ms. Sau 500 ms, `Future.get(500, MILLISECONDS)` ném `TimeoutException`; yêu cầu HTTP phía dưới **vẫn có thể đang thực thi**. Nếu gửi lại ngay mà không đặt quy tắc idempotency và timeout ở HTTP client, ta có thể tạo thêm các yêu cầu trùng lặp, tăng tải lên hệ thống phụ thuộc.
+For example, an address-lookup service call has a 500 ms wait limit. After 500 ms, `Future.get(500, MILLISECONDS)` throws `TimeoutException`; the underlying HTTP request **may still be running**. Retrying immediately without idempotency rules and HTTP client timeouts can generate duplicate requests and increase load on the dependency.
 
-### Các mốc thời gian trong pipeline
+### Time Milestones in a Pipeline
 
-- **Timeout cho một lần chờ:** thời gian tối đa caller chờ `Future.get(...)`.
-- **Timeout của chính thao tác I/O:** thời gian kết nối, đọc, truy vấn hoặc request mà thư viện I/O thực thi.
-- **Deadline của cả công việc:** thời điểm cuối cùng mà batch hoặc request cần hoàn thành, bao gồm xếp hàng, xử lý và thu kết quả.
-- **Grace period khi dừng:** thời gian cho tác vụ đang chạy hoàn tất bình thường trước khi yêu cầu ngắt hoặc ghi nhận công việc chưa xong.
+- **Single-wait timeout:** maximum duration a caller waits in `Future.get(...)`.
+- **I/O operation timeout:** connect, read, query, or request timeout enforced by the I/O library itself.
+- **Whole-job deadline:** final cutoff by which a batch or request must complete, covering queueing, processing, and result collection.
+- **Shutdown grace period:** time allotted for running tasks to finish cleanly before interrupting or recording incomplete work.
 
-Phân biệt các mốc này giúp tránh trường hợp từng bước đều có timeout riêng nhưng tổng độ trễ của pipeline lớn hơn ngân sách xử lý.
+Distinguishing these prevents scenarios where individual steps each fit their own timeouts yet cumulative pipeline latency blows past the total budget.
 
-## 2. Các API chính trong `java.util.concurrent`
+## 2. Core APIs in `java.util.concurrent`
 
-| API | Hành vi | Ngoại lệ hoặc kết quả cần xử lý |
+| API | Behavior | Exceptions or Outcomes to Handle |
 | --- | --- | --- |
-| `Future.get()` | Chờ đến khi tác vụ hoàn thành. | `InterruptedException`, `ExecutionException`, `CancellationException`. |
-| `Future.get(timeout, unit)` | Chờ tối đa một khoảng thời gian tại thời điểm gọi. | Thêm `TimeoutException`; **không tự hủy** tác vụ. |
-| `Future.cancel(true)` | Yêu cầu hủy; có thể phát tín hiệu interrupt tới luồng đang chạy. | Trả về `boolean`; `true` không chứng minh tác vụ đã ngừng hoạt động. |
-| `Future.cancel(false)` | Yêu cầu hủy nhưng không phát tín hiệu interrupt. | Tác vụ đang chạy có thể tiếp tục làm việc dù `Future` bị đánh dấu đã hủy. |
-| `Future.isDone()` | Kiểm tra `Future` đã có kết cục hay chưa. | `true` bao gồm thành công, lỗi và hủy. |
-| `Future.isCancelled()` | Kiểm tra `Future` đã bị hủy thành công hay chưa. | Không phản ánh trực tiếp việc luồng đã thoát. |
-| `ExecutorService.invokeAll(tasks, timeout, unit)` | Gửi danh sách tác vụ, chờ đến khi xong hoặc hết thời hạn; tác vụ chưa hoàn thành sẽ được yêu cầu hủy. | Trả về danh sách `Future`; có thể ném `InterruptedException`. |
-| `ExecutorService.awaitTermination(timeout, unit)` | Chờ **sau khi đã yêu cầu đóng executor**. | Trả về `true` khi executor kết thúc, `false` khi hết hạn chờ. |
+| `Future.get()` | Waits until the task finishes. | `InterruptedException`, `ExecutionException`, `CancellationException`. |
+| `Future.get(timeout, unit)` | Waits up to a duration from the moment of invocation. | Adds `TimeoutException`; **does not cancel** the task. |
+| `Future.cancel(true)` | Requests cancellation; may send an interrupt signal to the running thread. | Returns `boolean`; `true` does not prove execution stopped. |
+| `Future.cancel(false)` | Requests cancellation without sending an interrupt signal. | Running tasks may continue executing even though `Future` is marked cancelled. |
+| `Future.isDone()` | Checks whether `Future` has reached an outcome. | `true` includes success, failure, and cancellation. |
+| `Future.isCancelled()` | Checks whether `Future` was successfully cancelled. | Does not directly indicate the thread has exited. |
+| `ExecutorService.invokeAll(tasks, timeout, unit)` | Submits task list, waits for completion or timeout; unfinished tasks are requested to cancel. | Returns `List<Future>`; may throw `InterruptedException`. |
+| `ExecutorService.awaitTermination(timeout, unit)` | Waits **after executor shutdown has been requested**. | Returns `true` when terminated, `false` on timeout. |
 
-`Future.get(timeout)` kiểm soát thời gian chờ của **luồng nhận kết quả**. Nếu cần giới hạn thời gian của tác vụ, hãy kết hợp với `cancel(true)`, cơ chế hợp tác với interrupt và timeout ở tài nguyên đang dùng. Những cơ chế này giải quyết các lớp khác nhau và nên được thiết kế nhất quán.
+`Future.get(timeout)` bounds how long the **result-receiving thread** waits. To bound task execution itself, pair it with `cancel(true)`, interrupt-cooperative code, and resource-level timeouts. These mechanisms govern different layers and must be designed consistently.
 
-## 3. Một tác vụ: chờ có giới hạn và yêu cầu hủy
+## 3. Single Task: Bounded Wait and Cancellation Request
 
-Giả sử một bước làm giàu bản ghi sử dụng executor đã tạo sẵn. Đoạn mã sau phân biệt rõ thành công, timeout, lỗi nghiệp vụ và gián đoạn của luồng điều phối.
+Suppose a record-enrichment step uses an existing executor. The snippet below cleanly separates success, timeout, business failure, and coordinator interruption.
 
 ```java
 Future<String> future = executor.submit(() -> {
-    // Mô phỏng lời gọi I/O có khả năng phản hồi interrupt.
+    // Simulate an I/O call responsive to interrupts.
     TimeUnit.SECONDS.sleep(3);
     return "ENRICHED";
 });
 
 try {
     String result = future.get(500, TimeUnit.MILLISECONDS);
-    System.out.println("Kết quả: " + result);
+    System.out.println("Result: " + result);
 } catch (TimeoutException e) {
     boolean cancelled = future.cancel(true);
-    System.err.println("Quá thời hạn, đã yêu cầu hủy: " + cancelled);
+    System.err.println("Timed out, cancellation requested: " + cancelled);
 } catch (ExecutionException e) {
-    System.err.println("Tác vụ lỗi: " + e.getCause());
+    System.err.println("Task failed: " + e.getCause());
 } catch (CancellationException e) {
-    System.err.println("Kết quả đã bị hủy");
+    System.err.println("Result was cancelled");
 } catch (InterruptedException e) {
     future.cancel(true);
     Thread.currentThread().interrupt();
-    System.err.println("Luồng điều phối bị ngắt");
+    System.err.println("Coordinator thread interrupted");
 }
 ```
 
-*Đây là đoạn trích bên trong một phương thức có sẵn biến `executor` kiểu `ExecutorService` và các import tương ứng từ `java.util.concurrent`. Thành phần sở hữu executor có trách nhiệm đóng nó sau khi sử dụng.*
+*This snippet lives inside a method with an existing `executor` of type `ExecutorService` and appropriate `java.util.concurrent` imports. The component owning the executor is responsible for shutting it down after use.*
 
-Diễn giải:
+Explanation:
 
-1. `submit` nhận tác vụ và trả về `Future<String>` ngay, kể cả lúc tác vụ vẫn đang nằm trong hàng đợi.
-2. `get(500, MILLISECONDS)` chờ tối đa khoảng 500 ms **từ lúc gọi `get`**. Nếu không nhận được kết quả đúng hạn, nó ném `TimeoutException`.
-3. `cancel(true)` yêu cầu hủy tác vụ. Nếu tác vụ đang ngủ bằng `sleep`, tín hiệu interrupt thường khiến nó ném `InterruptedException` rồi kết thúc.
-4. Nếu tác vụ không kiểm tra interrupt hoặc đang chờ một API không thể ngắt, nó có thể tiếp tục chạy dù `cancel(true)` trả về `true`.
-5. `ExecutionException.getCause()` cung cấp nguyên nhân lỗi phát sinh bên trong tác vụ. `CancellationException` biểu thị kết quả đã bị hủy, không phải lỗi nghiệp vụ thông thường.
+1. `submit` accepts the task and returns `Future<String>` immediately, even while queued.
+2. `get(500, MILLISECONDS)` waits up to roughly 500 ms **from the `get` call**. If no result arrives in time, it throws `TimeoutException`.
+3. `cancel(true)` requests task cancellation. Because the task is sleeping via `sleep`, the interrupt signal typically triggers `InterruptedException` and exits.
+4. If the task ignores interrupts or blocks in an uninterruptible API, it can keep running even though `cancel(true)` returned `true`.
+5. `ExecutionException.getCause()` reveals the failure raised inside the task. `CancellationException` signifies a cancelled result, not a normal business error.
 
-**Điều kiện quan trọng:** Timeout chỉ ngăn caller chờ vô hạn. Nó **không** tự động rollback giao dịch, thu hồi kết nối, xóa bản ghi đã ghi hoặc vô hiệu hóa side effect của tác vụ nền.
+**Critical condition:** Timeouts only stop the caller from waiting indefinitely. They **do not** automatically roll back transactions, reclaim connections, delete written records, or undo side effects of background work.
 
-## 4. Ví dụ hoàn chỉnh: timeout cho cả lô với `invokeAll`
+## 4. Complete Example: Whole-Batch Timeout with `invokeAll`
 
-Giả sử pipeline chuẩn hóa ba bản ghi song song. Toàn bộ lô có ngân sách 700 ms, tính cả thời gian các tác vụ chờ đến lượt. Dùng `invokeAll` có timeout giúp quản lý đồng bộ một nhóm `Callable` và tự yêu cầu hủy các tác vụ chưa xong khi hết thời gian.
+Suppose a pipeline normalizes three records concurrently. The entire batch has a 700 ms budget, including queue wait time. Using timed `invokeAll` synchronously manages a group of `Callable` tasks and requests cancellation for unfinished tasks upon expiration.
 
-Ví dụ chạy trên **Java 17 trở lên**:
+Runnable on **Java 17 or higher**:
 
 ```java
 import java.util.ArrayList;
@@ -100,7 +100,7 @@ import java.util.concurrent.TimeUnit;
 public class BatchDeadlineDemo {
     record RawRow(String id, String value, long simulatedDelayMs) {}
 
-    // Mô phỏng chuẩn hóa và gọi I/O qua các khoảng chờ ngắn.
+    // Simulate normalization and I/O in short sleep slices.
     static String normalize(RawRow row) throws InterruptedException {
         long remaining = row.simulatedDelayMs();
         while (remaining > 0) {
@@ -117,10 +117,10 @@ public class BatchDeadlineDemo {
         try {
             if (!pool.awaitTermination(2, TimeUnit.SECONDS)) {
                 List<Runnable> neverStarted = pool.shutdownNow();
-                System.err.println("Chưa khởi chạy: " + neverStarted.size());
+                System.err.println("Never started: " + neverStarted.size());
 
                 if (!pool.awaitTermination(1, TimeUnit.SECONDS)) {
-                    System.err.println("Pool chưa kết thúc; cần đối soát tác vụ");
+                    System.err.println("Pool not terminated; reconcile tasks");
                 }
             }
         } catch (InterruptedException e) {
@@ -143,11 +143,11 @@ public class BatchDeadlineDemo {
         }
 
         try {
-            // Một ngân sách chung cho toàn bộ danh sách.
+            // One shared budget for the entire list.
             List<Future<String>> results =
                     pool.invokeAll(jobs, 700, TimeUnit.MILLISECONDS);
 
-            // Future trả về theo thứ tự jobs, không phải thứ tự xong.
+            // Futures are returned in jobs order, not completion order.
             for (int i = 0; i < results.size(); i++) {
                 Future<String> future = results.get(i);
                 if (future.isCancelled()) {
@@ -156,7 +156,7 @@ public class BatchDeadlineDemo {
                 }
 
                 try {
-                    // Các future không bị hủy đã hoàn tất khi invokeAll trả về.
+                    // Non-cancelled futures are complete when invokeAll returns.
                     System.out.println(future.get());
                 } catch (ExecutionException e) {
                     System.err.println(input.get(i).id()
@@ -167,7 +167,7 @@ public class BatchDeadlineDemo {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            System.err.println("Luồng điều phối bị gián đoạn");
+            System.err.println("Coordinator thread interrupted");
         } finally {
             closePool(pool);
         }
@@ -175,15 +175,15 @@ public class BatchDeadlineDemo {
 }
 ```
 
-Với môi trường thông thường, bản ghi `r1` và `r2` được xử lý xong, trong khi `r3` bị hủy do cần 2 giây, dài hơn ngân sách 700 ms. Kết quả chỉ mang tính minh họa vì thời gian thực tế phụ thuộc lịch chạy và tải hệ thống. Khi phương thức `invokeAll` trả về vì hết thời hạn, nó yêu cầu hủy các tác vụ chưa hoàn thành; nếu tác vụ không đáp ứng interrupt, phần mã của nó có thể vẫn đang chạy.
+In typical environments, records `r1` and `r2` finish, whereas `r3` is cancelled because it needs 2 seconds, exceeding the 700 ms budget. Results are illustrative because actual timings depend on scheduling and system load. When `invokeAll` returns upon expiration, it requests cancellation for unfinished tasks; if a task ignores interrupts, its code may still be running.
 
-Trong ví dụ, `sleep` phản hồi với interrupt. Khi làm việc thật với JDBC, HTTP, file hay socket, khả năng hủy phụ thuộc vào API; cần bổ sung timeout truy vấn, kết nối, đọc hoặc cơ chế đóng tài nguyên phù hợp. `invokeAll` **không** tự đóng executor: ví dụ gọi `closePool` trong `finally` để hoàn tất vòng đời.
+In this example, `sleep` responds to interrupts. In real workloads with JDBC, HTTP, files, or sockets, cancellability depends on the API; supplement with query, connection, and read timeouts or resource closing. `invokeAll` **does not** close the executor itself: the example calls `closePool` in `finally` to clean up the lifecycle.
 
-## 5. Một deadline chung khác với nhiều timeout riêng lẻ
+## 5. A Shared Deadline vs. Separate Individual Timeouts
 
-Nếu có năm tác vụ và lần lượt gọi `future.get(1, SECONDS)` cho từng tác vụ, tổng thời gian đợi có thể vượt nhiều giây. Mỗi lần gọi lại có tối đa một giây; chương trình không tự hiểu rằng *cả batch* chỉ được phép chạy một giây.
+If you have five tasks and sequentially call `future.get(1, SECONDS)` on each, total waiting can span several seconds. Each call receives up to one full second; the program does not automatically know the *entire batch* must finish in one second.
 
-Khi không dùng `invokeAll`, có thể tính **thời gian còn lại** của deadline tại mỗi lần đợi:
+When not using `invokeAll`, compute **remaining time** against a shared deadline on each wait:
 
 ```java
 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
@@ -204,15 +204,15 @@ for (Future<String> future : futures) {
 }
 ```
 
-Đoạn trích giả định có `futures`, hàm `consume` và xử lý `InterruptedException`, `ExecutionException`, `CancellationException` ở tầng bao ngoài. Với ứng dụng thực, **đừng chỉ hủy Future đang được duyệt**: khi deadline chung hết hạn, hãy yêu cầu hủy tất cả Future còn tồn đọng, đồng thời ghi nhận công việc cần đối soát.
+This snippet assumes `futures`, `consume`, and outer handling for `InterruptedException`, `ExecutionException`, and `CancellationException`. In real applications, **do not cancel only the currently inspected Future**: once the shared deadline expires, request cancellation for all remaining Futures and record tasks needing reconciliation.
 
-Sử dụng `System.nanoTime()` để đo khoảng thời gian (elapsed time) vì nó phù hợp hơn đồng hồ ngày giờ có thể bị điều chỉnh. Không so sánh deadline tương đối bằng `System.currentTimeMillis()` khi mục tiêu là ngân sách thời lượng. Với deadline truyền qua nhiều dịch vụ, cần phối hợp thời gian còn lại với timeout ở HTTP client, cơ sở dữ liệu và quy tắc retry.
+Use `System.nanoTime()` to measure elapsed intervals, as it is immune to wall-clock adjustments. Never compare relative duration deadlines with `System.currentTimeMillis()`. For deadlines spanning multiple services, propagate remaining time into HTTP client, database, and retry timeouts.
 
-## 6. Hủy là yêu cầu hợp tác, không phải lệnh dừng tuyệt đối
+## 6. Cancellation Is a Cooperative Request, Not an Absolute Kill Switch
 
-### Tác vụ phản hồi interrupt
+### Tasks Responding to Interrupts
 
-Đối với vòng lặp tính toán dài, kiểm tra cờ interrupt ở những ranh giới xử lý phù hợp. Đối với thao tác chờ như `sleep`, `wait` và nhiều phương thức chặn trong thư viện concurrent, bắt `InterruptedException`, dọn tài nguyên cần thiết rồi kết thúc hoặc truyền ngoại lệ lên trên.
+In long compute loops, check the interrupt flag at sensible boundaries. For blocking waits such as `sleep`, `wait`, and concurrent library waits, catch `InterruptedException`, clean up resources, and exit or propagate the exception.
 
 ```java
 static long calculateChecksum(List<String> records)
@@ -220,7 +220,7 @@ static long calculateChecksum(List<String> records)
     long checksum = 0;
     for (String record : records) {
         if (Thread.currentThread().isInterrupted()) {
-            throw new InterruptedException("Batch đã được yêu cầu hủy");
+            throw new InterruptedException("Batch cancellation requested");
         }
         checksum += record.hashCode();
     }
@@ -228,14 +228,14 @@ static long calculateChecksum(List<String> records)
 }
 ```
 
-Với tác vụ dạng `Runnable` không thể khai báo ném `InterruptedException` ra ngoài, có thể phục hồi cờ và thoát:
+For `Runnable` tasks that cannot declare checked `InterruptedException`, restore the flag and return:
 
 ```java
 Runnable poller = () -> {
     while (!Thread.currentThread().isInterrupted()) {
         try {
             TimeUnit.MILLISECONDS.sleep(100);
-            // Kiểm tra hoặc nhận một phần dữ liệu.
+            // Check or fetch a chunk of data.
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return;
@@ -244,51 +244,51 @@ Runnable poller = () -> {
 };
 ```
 
-Phương thức `Thread.interrupted()` (tĩnh) **đọc rồi xóa** cờ interrupt của luồng hiện tại; `Thread.currentThread().isInterrupted()` kiểm tra mà không xóa. Nếu vô tình xóa cờ, tác vụ có thể bỏ qua yêu cầu dừng từ executor.
+Static `Thread.interrupted()` **reads and clears** the current thread's interrupt flag; `Thread.currentThread().isInterrupted()` inspects it without clearing. Accidentally clearing the flag causes tasks to miss stop signals from the executor.
 
-### Khi nào `cancel(true)` có thể không ngắt được công việc?
+### When Can `cancel(true)` Fail to Stop Work?
 
-- Tác vụ bỏ qua interrupt, chặn trên mã native hoặc một API I/O không phản hồi với interrupt.
-- Tác vụ đã thực hiện side effect (ví dụ gửi HTTP POST, ghi một phần vào DB) trước khi caller yêu cầu hủy.
-- `Future` đã được đánh dấu hủy, nhưng phần mã đang chạy vẫn chưa thoát hoặc đang dọn tài nguyên.
-- Tác vụ đã hoàn thành ngay trước yêu cầu hủy, khiến `cancel` trả về `false`.
+- The task ignores interrupts, blocks in native code, or calls an I/O API unresponsive to interrupts.
+- The task already performed side effects (e.g., sent an HTTP POST, wrote partial rows to a DB) before cancellation was requested.
+- `Future` is marked cancelled, yet running code has not exited or is still cleaning up resources.
+- The task finished right before the cancellation request, causing `cancel` to return `false`.
 
-Đặt timeout **tại nơi phát sinh chờ I/O** (connection/read/request/query timeout), đóng tài nguyên khi thích hợp, và thiết kế giao dịch hoặc thao tác idempotent nếu một bản ghi có thể được xử lý lại.
+Configure timeouts **where I/O waits occur** (connect/read/request/query timeouts), close resources when appropriate, and design transactions or idempotent operations if a record might be reprocessed.
 
-**Không dùng** `Thread.stop()` để cưỡng bức kết thúc luồng: dừng bất ngờ có thể để dữ liệu chia sẻ trong trạng thái không nhất quán.
+**Never use** `Thread.stop()` to forcibly terminate threads: sudden termination can leave shared data in inconsistent states.
 
-## 7. Kiểm tra tác vụ còn chạy: `Future`, executor và metric nghiệp vụ
+## 7. Inspecting Still-Running Tasks: `Future`, Executors, and Business Metrics
 
-Bốn trạng thái bên dưới không thể suy ra đầy đủ chỉ bằng `Future.isDone()`:
+The four states below cannot be distinguished reliably via `Future.isDone()` alone:
 
 ```mermaid
 flowchart LR
-    A[Đã gửi / chờ hàng đợi] --> B[Đang chạy]
-    B --> C[Thành công]
-    B --> D[Thất bại]
-    A --> E[Đã yêu cầu hủy]
+    A[Submitted / queued] --> B[Running]
+    B --> C[Succeeded]
+    B --> D[Failed]
+    A --> E[Cancellation requested]
     B --> E
-    E -.-> F[Có thể còn mã đang chạy]
-    F --> G[Đã thoát thực sự]
+    E -.-> F[Code may still be running]
+    F --> G[Actually exited]
 ```
 
-### Đọc trạng thái `Future`
+### Reading `Future` State
 
-| `isDone()` | `isCancelled()` | Có thể kết luận |
+| `isDone()` | `isCancelled()` | What Can Be Concluded |
 | --- | --- | --- |
-| `false` | `false` | Chưa có kết cục; có thể đang chờ hàng đợi **hoặc** đang thực thi. |
-| `true` | `false` | Có kết cục: thành công hoặc thất bại; dùng `get()` để phân biệt. |
-| `true` | `true` | Tương lai đã bị hủy; `get()` ném `CancellationException`. |
-| `false` | `true` | Không phải tổ hợp trạng thái hợp lệ theo hợp đồng `Future`. |
+| `false` | `false` | Not yet settled; may be queued **or** executing. |
+| `true` | `false` | Settled: succeeded or failed; call `get()` to distinguish. |
+| `true` | `true` | Future was cancelled; `get()` throws `CancellationException`. |
+| `false` | `true` | Not a valid state combination under the `Future` contract. |
 
-`isDone() == true` không chứng minh dữ liệu đã ghi xuống hệ thống đích. Nếu tác vụ thất bại, `get()` ném `ExecutionException`; nếu bị hủy, ném `CancellationException`. Khi bị hủy, không thể kết luận luồng vật lý đã dừng chỉ dựa vào hai phương thức kiểm tra trên.
+`isDone() == true` does not prove data was written to the target system. If the task failed, `get()` throws `ExecutionException`; if cancelled, it throws `CancellationException`. When cancelled, you cannot tell whether the physical thread stopped solely from those two checks.
 
-### Nhìn vào pool thực thi
+### Inspecting the Execution Pool
 
-Với `ThreadPoolExecutor`, có thể lấy các số liệu gần đúng:
+With `ThreadPoolExecutor`, approximate metrics are available:
 
 ```java
-// Giả sử pool là một ThreadPoolExecutor đã được khởi tạo.
+// Assumes pool is an initialized ThreadPoolExecutor.
 int running = pool.getActiveCount();
 int queued = pool.getQueue().size();
 long completed = pool.getCompletedTaskCount();
@@ -296,9 +296,9 @@ boolean stopping = pool.isShutdown();
 boolean stopped = pool.isTerminated();
 ```
 
-Đây là mã minh họa truy xuất số liệu, không phải chương trình độc lập. Các giá trị `getActiveCount()`, `getQueue().size()` và `getCompletedTaskCount()` là **ảnh chụp gần đúng**, có thể thay đổi ngay sau khi đọc. Không xây dựng điều kiện chính xác kiểu “`running == 0` nên toàn bộ batch đã được commit” dựa trên các bộ đếm này.
+This is metric-reading illustration code, not a standalone program. `getActiveCount()`, `getQueue().size()`, and `getCompletedTaskCount()` are **approximate snapshots** that can change immediately after reading. Never build strict conditions like "`running == 0`, therefore the whole batch committed" on top of these counters.
 
-Nếu cần biết **bản ghi nào thực sự đang xử lý**, hãy theo dõi ID tác vụ, trạng thái, thời điểm bắt đầu và thời điểm kết thúc ở tầng ứng dụng. Một bộ đếm bao quanh phần thực thi trong `try/finally` phản ánh số đoạn mã đang chạy chính xác hơn `Future.isCancelled()`:
+To know **which records are truly still processing**, track task IDs, states, start times, and completion times at the application layer. Wrapping execution in a `try/finally` counter reflects actively executing code far more accurately than `Future.isCancelled()`:
 
 ```java
 AtomicInteger inProgress = new AtomicInteger();
@@ -313,13 +313,13 @@ Future<?> monitored = pool.submit(() -> {
 });
 ```
 
-Đoạn trích này cần import `java.util.concurrent.atomic.AtomicInteger` và giả định có `pool` cùng hàm `processOneBatch()`. Bộ đếm chỉ tăng khi tác vụ bắt đầu chạy, không đếm tác vụ đang xếp hàng; nên bổ sung metric số tác vụ đã nhận/chưa bắt đầu nếu cần quan sát toàn bộ backlog. Nếu xảy ra hủy trong lúc tác vụ vẫn đang chạy, `monitored.isCancelled()` có thể là `true` trong khi `inProgress.get()` vẫn dương.
+This snippet requires importing `java.util.concurrent.atomic.AtomicInteger` and assumes `pool` and `processOneBatch()`. The counter increments only once execution begins, not while queued; add accepted/unstarted counters if full backlog visibility is needed. If cancellation occurs mid-run, `monitored.isCancelled()` can be `true` while `inProgress.get()` remains positive.
 
-Trong luồng dữ liệu liên tục, nên theo dõi thêm thời gian xếp hàng, timeout rate, cancellation rate, lỗi theo nguồn dữ liệu, độ trễ đầu ra và số batch chưa checkpoint. Những số liệu này có giá trị vận hành hơn việc chỉ biết executor còn bao nhiêu thread.
+In continuous data streams, also track queue wait time, timeout rate, cancellation rate, per-source errors, output latency, and uncheckpointed batches. These operational signals are far more informative than merely counting threads in an executor.
 
-## 8. `CompletableFuture` và giới hạn thời gian
+## 8. `CompletableFuture` and Time Bounds
 
-Khi ghép nhiều bước bất đồng bộ, `CompletableFuture` có hai phương thức hữu ích từ Java 9:
+When composing asynchronous stages, `CompletableFuture` offers two helpful methods from Java 9 onward:
 
 ```java
 CompletableFuture<String> timed =
@@ -331,60 +331,59 @@ CompletableFuture<String> fallback =
                 .completeOnTimeout("UNKNOWN", 500, TimeUnit.MILLISECONDS);
 ```
 
-- `orTimeout` hoàn tất chính `CompletableFuture` bằng lỗi `TimeoutException` nếu chưa có kết quả đúng thời hạn. Khi gọi `join()`, lỗi thường được bọc trong `CompletionException`.
-- `completeOnTimeout` hoàn tất `CompletableFuture` bằng giá trị dự phòng nếu quá hạn; nó phù hợp khi chính sách nghiệp vụ cho phép thiếu dữ liệu, ví dụ đánh dấu `UNKNOWN` để làm giàu sau.
-- Cả hai cách **không đảm bảo tác vụ bên dưới được dừng**. Thêm nữa, `CompletableFuture.cancel(true)` không dùng tham số `mayInterruptIfRunning` để điều khiển interrupt tác vụ đang chạy. Đừng áp dụng máy móc kỳ vọng ngắt luồng từ `FutureTask` sang `CompletableFuture`.
-- Hai lời gọi `supplyAsync` ở ví dụ trên tạo **hai tác vụ độc lập**; trong hệ thống thực, chọn một chiến lược phù hợp với một tác vụ cụ thể, thay vì gửi yêu cầu làm giàu trùng lặp.
+- `orTimeout` completes that `CompletableFuture` with `TimeoutException` if no result arrives in time. On `join()`, the error is typically wrapped in `CompletionException`.
+- `completeOnTimeout` completes the `CompletableFuture` with a fallback value on expiration; appropriate when business policy accepts missing values, e.g., tagging `UNKNOWN` for later enrichment.
+- Neither approach **guarantees stopping the underlying task**. Furthermore, `CompletableFuture.cancel(true)` does not use `mayInterruptIfRunning` to interrupt running tasks. Do not mechanically apply `FutureTask` interrupt expectations to `CompletableFuture`.
+- The two `supplyAsync` calls above launch **two separate tasks**; in real systems, choose one strategy per task rather than issuing duplicate enrichment requests.
 
-Cần đặt timeout trên thư viện I/O thực thi `slowLookup` và giới hạn số tác vụ đồng thời. Nếu dùng `CompletableFuture` cho pipeline nhiều nhánh, còn phải quyết định cách lan truyền lỗi, hủy công việc còn dư và kiểm tra tất cả kết quả trước khi commit.
+Configure timeouts on the I/O library inside `slowLookup` and bound concurrent tasks. When using `CompletableFuture` for multi-branch pipelines, also define error propagation, cancellation of redundant work, and full result verification before committing.
 
-## 9. Hệ quả với batch, streaming và xử lý phân tán
+## 9. Consequences for Batch, Streaming, and Distributed Processing
 
-| Bối cảnh | Cách áp dụng timeout/hủy | Việc phải đối soát |
+| Context | Applying Timeout/Cancellation | What Must Be Reconciled |
 | --- | --- | --- |
-| **Batch ETL** | Một deadline cho lô; hủy công việc quá hạn; lưu checkpoint. | Bản ghi nào đã ghi thành công, thất bại hoặc cần chạy lại. |
-| **Streaming** | Timeout cho mỗi sự kiện hoặc cửa sổ; giới hạn số tác vụ tồn đọng và backpressure. | Offset, watermark, trạng thái cửa sổ và chính sách xử lý sự kiện đến muộn. |
-| **Join/làm giàu qua API** | Timeout request và fallback/retry có giới hạn; dừng yêu cầu không còn cần thiết. | Bản ghi thiếu enrichment, kết quả trả về muộn và lỗi phía nguồn ngoài. |
-| **Xử lý phân tán** | Deadline xuyên các bước; cơ chế lease/heartbeat và hủy ở phía worker hoặc broker. | Công việc còn tồn tại trên node khác, retry và nguy cơ xử lý trùng. |
+| **Batch ETL** | Shared batch deadline; cancel overdue tasks; save checkpoints. | Which records wrote successfully, failed, or need reruns. |
+| **Streaming** | Per-event or per-window timeout; bound pending tasks and backpressure. | Offsets, watermarks, window state, and late-event policies. |
+| **API Join/Enrichment** | Request timeouts and bounded fallback/retry; stop unneeded requests. | Records missing enrichment, late arrivals, and external errors. |
+| **Distributed Processing** | Cross-step deadlines; worker/broker lease, heartbeat, and cancellation mechanisms. | Tasks still running on remote nodes, retries, and duplicate risk. |
 
-`Future.cancel(true)` trong một JVM không thể tự hủy tác vụ đã gửi tới tiến trình hoặc máy khác. Khi có message broker hay worker phân tán, cần giao thức riêng về hủy, lease, retry, dead-letter queue hoặc giám sát tác vụ mất kết nối. Giới hạn thời gian của caller không bảo đảm công việc ở node khác biến mất.
+`Future.cancel(true)` inside one JVM cannot cancel work dispatched to another process or machine. With message brokers or distributed workers, use explicit cancellation protocols, leases, retries, dead-letter queues, or disconnect monitoring. Caller wait limits never make remote work disappear automatically.
 
-Đặc biệt với tác vụ ghi dữ liệu, “timeout” là một kết quả **chưa chắc đã biết thành công hay thất bại**: cơ sở dữ liệu có thể đã commit ngay trước khi mạng bị ngắt. Chính sách retry cần khóa idempotency hoặc khóa định danh bản ghi, transaction thích hợp và bước đối soát để tránh nhân đôi dữ liệu.
+Especially for data writes, "timeout" means an **unknown success-or-failure outcome**: the database might have committed right before the network dropped. Retry policies require idempotency keys or record identifiers, proper transactions, and reconciliation to prevent duplicating data.
 
-## 10. Quy trình xử lý khi tác vụ quá hạn
+## 10. Procedure When Tasks Time Out
 
-1. **Xác định ngân sách:** deadline của cả batch/request và timeout cho từng lần gọi I/O, bao gồm thời gian chờ hàng đợi.
-2. **Ghi nhận timeout:** log ID lô/tác vụ, thời gian thực thi, loại nguồn dữ liệu và số lần retry; không đánh dấu thành công khi chưa xác minh kết quả.
-3. **Yêu cầu hủy:** `cancel(true)` hoặc hủy ở tầng client phù hợp; tác vụ phải phản hồi interrupt và giải phóng tài nguyên.
-4. **Kiểm tra phần còn chạy:** quan sát trạng thái `Future` cùng metric active task, hàng đợi và checkpoint; không lấy riêng `isCancelled()` để khẳng định đã dừng.
-5. **Đối soát dữ liệu:** phân loại bản ghi đã commit, cần thử lại và chưa biết kết quả; áp dụng idempotency trước khi retry.
-6. **Đóng có kiểm soát:** ngừng producer, `shutdown()` executor, `awaitTermination()` có hạn, rồi mới cân nhắc `shutdownNow()`. Xác minh `isTerminated()` khi cần chắc chắn luồng đã thoát.
+1. **Define budgets:** overall batch/request deadline plus per-I/O-call timeouts, accounting for queue wait time.
+2. **Record timeouts:** log batch/task ID, execution duration, source type, and retry count; never mark successful without verification.
+3. **Request cancellation:** call `cancel(true)` or cancel at the client layer; tasks must respond to interrupts and free resources.
+4. **Inspect remaining work:** observe `Future` states alongside active-task, queue, and checkpoint metrics; never rely on `isCancelled()` alone to confirm stoppage.
+5. **Reconcile data:** classify committed, retryable, and unknown-outcome records; enforce idempotency before retrying.
+6. **Shut down cleanly:** stop producers, call `shutdown()`, bounded `awaitTermination()`, and only then consider `shutdownNow()`. Verify `isTerminated()` when thread exit must be confirmed.
 
-### Các lỗi thường gặp
+### Common Mistakes
 
-| Sai lầm | Nguyên nhân/hậu quả | Cách sửa |
+| Mistake | Cause/Consequence | Fix |
 | --- | --- | --- |
-| Bắt `TimeoutException` rồi cho rằng tác vụ đã dừng | `get(timeout)` chỉ giới hạn chờ. | Yêu cầu hủy và timeout tại điểm I/O. |
-| Xem `isDone()` là “thành công” | `isDone` cũng đúng khi lỗi/hủy. | Kiểm tra `isCancelled`, gọi `get` và xử lý ngoại lệ. |
-| Dùng `cancel(true)` để cưỡng bức dừng | Interrupt phụ thuộc tác vụ hợp tác. | Viết điểm kiểm tra interrupt, timeout và cleanup. |
-| Gọi nhiều `get(1, SECONDS)` trong một batch | Tổng độ trễ vượt deadline. | Dùng `invokeAll` có timeout hoặc tính ngân sách còn lại. |
-| Hủy rồi retry ngay mọi tác vụ ghi dữ liệu | Side effect của lần trước có thể đã hoàn tất. | Đối soát/checkpoint và dùng idempotency. |
-| Chỉ theo dõi `Future` mà bỏ qua hàng đợi | Không biết tác vụ chưa chạy hay đang chạy. | Thêm metric queue, active task và tracking theo ID. |
-| Đóng executor trước khi worker xong việc | Công việc mới bị từ chối; các bước ghi kết quả còn dở. | Dừng producer và đóng theo trình tự có thời hạn. |
+| Catching `TimeoutException` and assuming the task stopped | `get(timeout)` only bounds waiting. | Request cancellation and set timeouts at I/O points. |
+| Treating `isDone()` as "success" | `isDone` is true on errors and cancellation too. | Check `isCancelled`, call `get`, and handle exceptions. |
+| Relying on `cancel(true)` as a hard stop | Interrupts require task cooperation. | Add interrupt checks, timeouts, and cleanup. |
+| Calling many `get(1, SECONDS)` inside one batch | Total latency exceeds deadline. | Use timed `invokeAll` or track remaining budget. |
+| Cancelling and immediately retrying all write tasks | Previous side effects may have completed. | Reconcile/checkpoint and use idempotency. |
+| Monitoring only `Future` while ignoring queues | Cannot tell unstarted from running tasks. | Add queue, active-task, and ID-based tracking metrics. |
+| Shutting down the executor before workers finish | New stages rejected; result writes cut short. | Drain producers and follow a timed shutdown sequence. |
 
-## 11. Tự kiểm tra bằng tình huống thực tế
+## 11. Self-Check with Practical Scenarios
 
-**Tình huống A.** Hai tác vụ được gửi vào pool có một luồng. Tác vụ thứ nhất mất 3 giây, tác vụ thứ hai mất 100 ms. Caller gọi `get(500, MILLISECONDS)` trên Future thứ hai. Có thể timeout dù tác vụ thứ hai rất nhanh không?
+**Scenario A.** Two tasks are submitted to a single-thread pool. Task 1 takes 3 seconds; Task 2 takes 100 ms. The caller invokes `get(500, MILLISECONDS)` on the second Future. Can it time out even though Task 2 is very fast?
 
-**Có.** Nó có thể đang chờ trong hàng đợi, nên thời gian chờ bao gồm thời gian chưa được cấp luồng. Muốn kiểm soát độ trễ cuối cùng phải tính cả thời gian queue.
+**Yes.** It can sit waiting in the queue, so wait time includes time before getting a thread. Controlling end-to-end latency requires factoring in queue time.
 
-**Tình huống B.** `future.cancel(true)` trả về `true` và `future.isDone()` cũng `true`. Có được đóng kết nối đang được worker dùng và coi batch đã sạch tài nguyên chưa?
+**Scenario B.** `future.cancel(true)` returns `true` and `future.isDone()` is also `true`. Can you close the connection used by the worker and consider the batch clean of resources?
 
-**Chưa đủ căn cứ.** Kết quả tương lai đã bị hủy, nhưng mã worker có thể vẫn đang hoạt động hoặc dọn dẹp. Cần xác minh việc thoát bằng cơ chế thích hợp như `awaitTermination` sau khi shutdown executor, theo dõi task đang chạy và kiểm soát sở hữu kết nối.
+**Insufficient evidence.** The future outcome is cancelled, yet worker code may still be running or cleaning up. Confirm exit via appropriate mechanisms such as `awaitTermination` after executor shutdown, active-task tracking, and clear connection ownership.
 
-**Tình huống C.** Một lời gọi cập nhật dữ liệu trả về timeout từ server. Thử lại ngay có an toàn không?
+**Scenario C.** A data-update call times out from the server. Is an immediate retry safe?
 
-**Không thể kết luận từ timeout.** Server có thể đã commit. Cần kiểm tra trạng thái thực tế hoặc dùng khóa idempotency, transaction và chính sách retry có giới hạn.
+**Cannot be concluded from a timeout.** The server may have already committed. Verify actual state or apply idempotency keys, transactions, and bounded retry policies.
 
-**Ghi nhớ:** Giới hạn thời gian kiểm soát **thời lượng chờ**, yêu cầu hủy kiểm soát **mong muốn dừng**, còn trạng thái `Future` và metric vận hành giúp kiểm tra **điều đã thực sự xảy ra**. Pipeline dữ liệu đáng tin cậy kết hợp cả ba với timeout I/O, điều tiết tải, checkpoint và đối soát kết quả.
-
+**Key takeaway:** timeouts control **wait duration**, cancellation requests express **intent to stop**, and `Future` states plus operational metrics help verify **what actually occurred**. Reliable data pipelines combine all three with I/O timeouts, load control, checkpoints, and result reconciliation.

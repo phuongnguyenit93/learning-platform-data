@@ -1,32 +1,32 @@
-# Seccomp, AppArmor hoặc SELinux theo nền tảng hỗ trợ
+# Seccomp, AppArmor, or SELinux by Supported Platform
 
-Một ứng dụng Java được triển khai trong Kubernetes có `runAsNonRoot: true`, bỏ các Linux capabilities không cần thiết và chỉ nhận traffic từ Service được phép. Những biện pháp đó rất có ích, nhưng **không đủ để giới hạn mọi hành động mà tiến trình trong container có thể thực hiện**. Khi bị khai thác, một tiến trình vẫn có thể thử gọi syscall nhạy cảm, đọc/ghi một đường dẫn không cần thiết, hoặc truy cập tài nguyên có nhãn bảo mật không phù hợp.
+A Java application deployed in Kubernetes has `runAsNonRoot: true`, drops unnecessary Linux capabilities, and only accepts traffic from authorized Services. Those controls are valuable, yet **they are not enough to restrict every action a container process can attempt**. If compromised, a process can still try invoking sensitive syscalls, reading or writing unnecessary paths, or accessing resources carrying mismatched security labels.
 
-Trên **node Linux**, ba cơ chế bảo vệ bổ sung thường được nhắc đến là:
+On **Linux nodes**, three additional protection mechanisms are commonly discussed:
 
-- **Seccomp (secure computing):** lọc **system calls** mà tiến trình có thể gọi vào Linux kernel, dựa trên seccomp-BPF và profile.
-- **AppArmor:** Linux Security Module (LSM) áp **profile cho chương trình/process**, có thể hạn chế truy cập filesystem, một số thao tác mạng, capabilities và hành vi khác theo chính sách.
-- **SELinux (Security-Enhanced Linux):** LSM áp **Mandatory Access Control (MAC)** dựa trên **security contexts/labels** của process và các đối tượng như file; chính sách quyết định một subject type được làm gì với object type.
+- **Seccomp (secure computing):** filters **system calls** a process can issue to the Linux kernel, based on seccomp-BPF and profiles.
+- **AppArmor:** a Linux Security Module (LSM) that applies **profiles to programs/processes**, restricting filesystem access, certain network operations, capabilities, and other behavior per policy.
+- **SELinux (Security-Enhanced Linux):** an LSM enforcing **Mandatory Access Control (MAC)** based on **security contexts/labels** of processes and objects such as files; policies govern what a subject type can do to an object type.
 
-Ba cơ chế **không phải ba phiên bản của cùng một khóa bật/tắt**. Chúng bảo vệ ở các điểm khác nhau, có thể bổ sung nhau khi kernel/runtime hỗ trợ và còn phụ thuộc chính sách Pod, khả năng node, image, CSI storage và phiên bản Kubernetes.
+These three mechanisms **are not three versions of the same on/off switch**. They protect at different points, can complement one another where kernel and runtime support exist, and depend on Pod policy, node capabilities, images, CSI storage, and Kubernetes version.
 
-> **Không nên chọn Seccomp, AppArmor hoặc SELinux chỉ vì một YAML “trông an toàn”.** Trước tiên xác minh **Linux distribution/kernel, CRI/container runtime, kubelet, chính sách bảo mật node, Kubernetes API schema và tình trạng profile/policy trên mọi node đủ điều kiện schedule**. Sau đó kiểm chứng ứng dụng còn hoạt động, vì một cơ chế bảo vệ quá chặt có thể chặn syscall, file, socket hoặc mount hợp lệ.
+> **Never choose Seccomp, AppArmor, or SELinux simply because a YAML snippet "looks secure."** First verify the **Linux distribution/kernel, CRI/container runtime, kubelet, node security policy, Kubernetes API schema, and profile/policy availability on every eligible node**. Then verify the application still functions, because overly strict controls can block legitimate syscalls, files, sockets, or mounts.
 
-Bài thuộc chương **Bảo mật workload** của mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, có phạm vi từ Pod, Deployment, Service tới networking, lưu trữ, scheduling, RBAC và autoscaling. Mục tiêu là thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload Kubernetes theo trạng thái mong muốn và nguyên tắc vận hành an toàn, đồng thời biết giới hạn của các cơ chế tăng cường bảo mật dựa trên nền tảng hỗ trợ.
+This lesson belongs to the **Workload Security** chapter of the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, spanning Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling. The goal is practicing Kubernetes workload deployment, updates, monitoring, and troubleshooting according to desired state and safe operating principles while understanding platform-dependent security limits.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích Seccomp, AppArmor, SELinux khác nhau ở **đối tượng kiểm soát**, điểm áp dụng và loại lỗi phát sinh.
-2. Phân biệt **`RuntimeDefault`**, **`Localhost`**, **`Unconfined`** với Seccomp/AppArmor trong `securityContext`.
-3. Hiểu khi nào có thể dùng `seLinuxOptions`, sự khác nhau giữa SELinux **enforcing**, **permissive** và **disabled**, và vai trò nhãn trên volume.
-4. Đọc đúng **Pod-level** và **container-level** securityContext, nguyên tắc container override.
-5. Xác minh trước khi triển khai: OS Linux, API schema, node labels/capabilities, admission policy, profile deployment và runtime behavior.
-6. Thiết kế rollout an toàn trên cluster có node hỗn hợp, không tạo Pod Pending hoặc lỗi `CreateContainerError` vì profile thiếu.
-7. Phân biệt denial từ seccomp/AppArmor/SELinux với lỗi RBAC, Pod Security Admission, NetworkPolicy, filesystem permissions hoặc ứng dụng.
-8. Thực hiện lab không đặc quyền với `seccompProfile: RuntimeDefault`, root filesystem read-only và các phép quan sát không phá hủy.
-9. Lập checklist production, bài tập tự đánh giá và kế hoạch rollback không tắt hàng rào bảo mật của cả cluster.
+1. Explain how Seccomp, AppArmor, and SELinux differ in **control target**, enforcement point, and generated error types.
+2. Distinguish **`RuntimeDefault`**, **`Localhost`**, and **`Unconfined`** for Seccomp/AppArmor in `securityContext`.
+3. Understand when `seLinuxOptions` applies, the difference between SELinux **enforcing**, **permissive**, and **disabled**, and the role of volume labels.
+4. Read **Pod-level** and **container-level** `securityContext` accurately and apply container override rules.
+5. Verify prerequisites before deploying: Linux OS, API schema, node labels/capabilities, admission policies, profile distribution, and runtime behavior.
+6. Design safe rollouts across heterogeneous node clusters without causing `Pending` Pods or `CreateContainerError` from missing profiles.
+7. Distinguish seccomp/AppArmor/SELinux denials from RBAC, Pod Security Admission, NetworkPolicy, filesystem permissions, or application errors.
+8. Run a non-privileged lab with `seccompProfile: RuntimeDefault`, read-only root filesystem, and non-destructive inspections.
+9. Build a production checklist, self-assessment exercises, and a rollback plan that never disables cluster-wide security barriers.
 
-## 1. Bức tranh chung: bảo mật container là nhiều lớp
+## 1. The Big Picture: Container Security Is Multi-Layered
 
 ~~~mermaid
 flowchart TB
@@ -34,36 +34,36 @@ flowchart TB
     B --> C["Application container"]
     P["Pod Security Admission / policy"] --> C
     RB["Kubernetes RBAC"] --> K["kube-apiserver"]
-    C -.->|"nếu gọi Kubernetes API"| K
+    C -.->|"if calling Kubernetes API"| K
     C --> D["Linux process UID/GID, capabilities, namespaces, cgroups"]
-    D --> S["Seccomp: lọc syscalls"]
+    D --> S["Seccomp: filters syscalls"]
     D --> L["LSM: AppArmor / SELinux"]
     S --> N["Linux kernel resources"]
     L --> N
-    N --> FS["File, socket, process, device..."]
+    N --> FS["Files, sockets, processes, devices..."]
 ~~~
 
-Một request HTTP đi tới app có thể qua nhiều cơ chế, nhưng chúng không thay thế nhau:
+An HTTP request reaching an app passes through multiple controls that do not replace each other:
 
-| Lớp kiểm soát | Câu hỏi chính | Ví dụ |
+| Control Layer | Primary Question | Example |
 | --- | --- | --- |
-| **Authentication/authorization ứng dụng** | User nào được truy cập dữ liệu nghiệp vụ? | JWT đúng `aud` và tenant, role `orders.read` |
-| **Kubernetes RBAC** | Principal nào được gọi Kubernetes API? | ServiceAccount được `get configmaps` |
-| **NetworkPolicy/CNI** | Pod nào được kết nối đến Pod/IP/port nào? | Chỉ namespace gateway được TCP 8080 vào app |
-| **Pod Security Admission / policy** | Pod spec có tuân thủ các ràng buộc bảo mật? | Cấm privileged, yêu cầu seccomp không Unconfined |
-| **Linux UID/GID, capabilities** | Process chạy dưới user/group nào; đặc quyền kernel nào còn? | `runAsNonRoot`, `capabilities.drop: ["ALL"]` |
-| **Seccomp** | Syscall này có được phép đi vào kernel không? | Chặn một số syscall không cần cho container |
-| **AppArmor** | Process thuộc profile này có được phép thao tác tài nguyên đó? | Profile cấm đọc đường dẫn nhạy cảm |
-| **SELinux** | Security context của subject có được thao tác với label của object? | Chặn process domain truy cập file type sai |
-| **Storage encryption/Secret management** | Bytes dữ liệu và credential được bảo vệ, lưu/thu hồi thế nào? | Secret RBAC/encryption, PV/PVC và backup |
+| **App authentication/authorization** | Which user can access business data? | Valid JWT `aud` and tenant, role `orders.read` |
+| **Kubernetes RBAC** | Which principal can call the Kubernetes API? | ServiceAccount allowed to `get configmaps` |
+| **NetworkPolicy/CNI** | Which Pod can connect to which Pod/IP/port? | Only gateway namespace allowed TCP 8080 into app |
+| **Pod Security Admission / policy** | Does the Pod spec satisfy security constraints? | Forbid privileged, forbid `Unconfined` seccomp |
+| **Linux UID/GID, capabilities** | What user/group does the process run as; what kernel privileges remain? | `runAsNonRoot`, `capabilities.drop: ["ALL"]` |
+| **Seccomp** | Is this syscall allowed into the kernel? | Block rare syscalls unneeded by containers |
+| **AppArmor** | Is this process profile allowed that operation? | Profile forbids reading sensitive paths |
+| **SELinux** | Can this subject security context act on that object label? | Block process domain from accessing wrong file type |
+| **Storage encryption/Secret management** | How are data bytes and credentials stored, protected, and revoked? | Secret RBAC/encryption, PV/PVC, and backups |
 
-**Seccomp không xác thực người dùng HTTP; AppArmor không cấp RBAC; SELinux không thay PodDisruptionBudget; NetworkPolicy không thay file permissions.** Một workload an toàn cần nhiều lớp tương thích với nhau, không phải một cơ chế duy nhất.
+**Seccomp does not authenticate HTTP users; AppArmor does not grant RBAC; SELinux does not replace PodDisruptionBudget; NetworkPolicy does not replace file permissions.** A secure workload requires compatible layers working together, not a single control.
 
-### 1.1. Lưu ý về Linux và Windows nodes
+### 1.1. Note on Linux and Windows Nodes
 
-Seccomp, AppArmor và SELinux như mô tả trong bài là **cơ chế Linux**. Kubernetes có hỗ trợ workload Windows với security models/API constraints khác; không thể áp một seccomp/AppArmor/SELinux Linux profile vào Windows container rồi kỳ vọng thành công. Với cluster mixed-OS, bảo đảm Pod đặt trên node Linux phù hợp hoặc sử dụng bảo vệ tương ứng của nền tảng Windows theo runbook riêng.
+Seccomp, AppArmor, and SELinux as covered here are **Linux mechanisms**. Kubernetes supports Windows workloads with distinct security models and API constraints; you cannot apply a Linux seccomp/AppArmor/SELinux profile to a Windows container and expect it to work. In mixed-OS clusters, ensure Pods schedule onto Linux nodes or use platform-appropriate Windows controls per runbook.
 
-Ví dụ khi workload cần Linux:
+Example when a workload requires Linux:
 
 ~~~yaml
 spec:
@@ -71,76 +71,76 @@ spec:
     kubernetes.io/os: linux
 ~~~
 
-**Node selector Linux mới là điều kiện cần về OS, chưa chứng minh kernel đã bật AppArmor/SELinux hoặc local profile đã được tải.** Không gán nhãn capability theo suy đoán; đội platform nên quản lý inventory và node labels đáng tin cậy.
+**A Linux node selector is only a necessary OS condition; it does not prove the kernel enables AppArmor/SELinux or has local profiles loaded.** Never assume capability labels blindly; the platform team should maintain a reliable node inventory and verified labels.
 
-### 1.2. Ba cơ chế gần kernel, ba câu hỏi khác nhau
+### 1.2. Three Kernel-Adjacent Mechanisms, Three Different Questions
 
 ~~~text
-Ứng dụng gọi một syscall để mở /etc/sensitive.conf:
+App invokes a syscall to open /etc/sensitive.conf:
 
   Seccomp:
-    Syscall openat/openat2 có được phép theo profile không?
-    (Không tự biết mọi ý nghĩa của đường dẫn tệp.)
+    Is the openat/openat2 syscall permitted by the profile?
+    (Does not inherently understand full filesystem path semantics.)
 
   AppArmor:
-    Process profile có được phép đọc /etc/sensitive.conf không?
-    (Chính sách path-based và quyền profile tương ứng.)
+    Is the process profile permitted to read /etc/sensitive.conf?
+    (Path-based policy and corresponding profile permissions.)
 
   SELinux:
-    Process domain/type có được đọc file mang object type đó không?
-    (Quyết định MAC dựa trên security contexts và rules.)
+    Is the process domain/type allowed to read a file with that object type?
+    (MAC decision based on security contexts and policy rules.)
 
   Unix DAC:
-    UID/GID/mode/ACL của file có cho phép đọc không?
+    Do the file's UID/GID/mode/ACLs permit reading?
 
-  Kết quả thực tế cần tất cả lớp liên quan cho phép.
+  Actual success requires every active layer to allow it.
 ~~~
 
-Seccomp-BPF có thể kiểm tra số syscall và **một số giá trị đối số dạng số**, nhưng không phải một hệ thống path-aware policy tổng quát. Ngược lại, AppArmor và SELinux kiểm tra nhiều hành vi thông qua LSM hooks nhưng **không có nghĩa chúng thay seccomp syscall filter**.
+Seccomp-BPF can inspect syscall numbers and **numeric argument values**, but it is not a general path-aware policy system. Conversely, AppArmor and SELinux evaluate actions via LSM hooks, yet **do not replace seccomp syscall filtering**.
 
-## 2. Seccomp hoạt động như thế nào?
+## 2. How Does Seccomp Work?
 
-Linux process gọi system call để yêu cầu kernel cung cấp các dịch vụ như mở file, tạo socket, đổi thuộc tính process hoặc truy cập kernel capabilities. Seccomp filter có thể **cho phép, từ chối hoặc áp các hành động khác** tùy syscall, kiến trúc và rule.
+Linux processes invoke system calls to request kernel services such as opening files, creating sockets, changing process attributes, or using kernel capabilities. A Seccomp filter can **allow, deny, or trigger other actions** depending on syscall, architecture, and rules.
 
 ~~~mermaid
 flowchart LR
     APP["App process / JVM"] --> SC["Syscall request"]
     SC --> FILTER["Seccomp-BPF filter"]
     FILTER -->|"Allow"| KERNEL["Kernel syscall implementation"]
-    FILTER -->|"Deny: errno / trap / kill<br/>theo action"| ERR["Lỗi / signal / process termination"]
-    KERNEL --> LSM["Các kiểm tra DAC / LSM liên quan"]
+    FILTER -->|"Deny: errno / trap / kill<br/>per action"| ERR["Error / signal / process termination"]
+    KERNEL --> LSM["Relevant DAC / LSM checks"]
     LSM --> RESULT["Result / denial"]
 ~~~
 
-Ví dụ process có thể không cần một syscall hiếm phục vụ thao tác kernel nhạy cảm. Một filter thích hợp làm giảm attack surface nếu kẻ tấn công đã điều khiển được code trong container.
+For example, a process rarely needs exotic syscalls used for sensitive kernel operations. An appropriate filter shrinks the attack surface if an attacker gains code execution inside the container.
 
-### 2.1. Những gì Seccomp làm được và không làm được
+### 2.1. What Seccomp Can and Cannot Do
 
-| Có thể hỗ trợ | Không nên kỳ vọng |
+| Can Help With | Should Not Expect |
 | --- | --- |
-| Lọc một số syscalls nguy hiểm hoặc không cần dùng | Hiểu được toàn bộ đường dẫn file/doanh nghiệp |
-| Giảm khả năng khai thác kernel qua syscall bị chặn | Ngăn mọi lỗ hổng kernel hoặc mọi hình thức privilege escalation |
-| Tạo hàng rào syscall theo runtime default/localhost profile | Thay Linux capabilities, UID/GID, LSM hoặc NetworkPolicy |
-| Ghi dấu hiệu denial qua errno/signal và audit nếu có | Tự cung cấp log đầy đủ mọi syscall/ý định tấn công |
-| Áp dụng ở process/container level theo runtime | Đảm bảo JVM và native libraries không cần syscall bị chặn |
+| Filter dangerous or unneeded syscalls | Understand full file paths or business semantics |
+| Reduce kernel exploitability through blocked syscalls | Prevent all kernel vulnerabilities or all privilege escalations |
+| Provide syscall guardrails via runtime default/localhost profiles | Replace Linux capabilities, UID/GID, LSMs, or NetworkPolicy |
+| Surface denials via errno/signals and kernel audit if enabled | Automatically provide full intent logs for all syscalls |
+| Apply at process/container level per runtime | Guarantee JVM and native libraries never need blocked syscalls |
 
-Một số hệ thống trả `EPERM`/`Operation not permitted` khi syscall bị seccomp trả errno; profile khác có thể gây `SIGSYS` hoặc hành vi khác. **Không phải mọi `EPERM` đều do seccomp**: Linux permissions, capability checks và SELinux/AppArmor cũng có thể từ chối.
+Some profiles return `EPERM`/`Operation not permitted` via errno on blocked syscalls; others send `SIGSYS` or take other actions. **Not every `EPERM` comes from seccomp**: Linux permissions, capability checks, and SELinux/AppArmor can also deny operations.
 
-### 2.2. Các kiểu profile Seccomp Kubernetes hỗ trợ
+### 2.2. Seccomp Profile Types Supported by Kubernetes
 
-Trong `securityContext.seccompProfile`:
+Under `securityContext.seccompProfile`:
 
-| `type` | Ý nghĩa | Lưu ý |
+| `type` | Meaning | Notes |
 | --- | --- | --- |
-| **`RuntimeDefault`** | Dùng profile mặc định do **container runtime** định nghĩa | Nội dung rule có thể khác runtime/version; không giả định profile của mọi node giống hệt |
-| **`Localhost`** | Dùng profile Seccomp tùy chỉnh hiện có **trên node** | `localhostProfile` phải trỏ đúng file theo đường dẫn tương đối trong seccomp profile root của kubelet; phải phân phối tới mọi node có thể chạy Pod |
-| **`Unconfined`** | Không dùng Seccomp confinement cho container theo kiểu profile này | Giảm bảo vệ; thường không hợp Pod Security Restricted |
+| **`RuntimeDefault`** | Uses the default profile defined by the **container runtime** | Rules can differ across runtimes/versions; do not assume every node uses identical rules |
+| **`Localhost`** | Uses a custom Seccomp profile stored **on the node** | `localhostProfile` must point to a relative path inside kubelet's seccomp root; must be distributed to all eligible nodes |
+| **`Unconfined`** | Disables Seccomp confinement for the container via this setting | Reduces protection; typically violates Pod Security Restricted |
 
-Trường `seccompProfile.type` là một **ý định cấu hình**. Muốn xác nhận runtime thực sự áp profile, phải đọc Pod spec, trạng thái container và evidence phù hợp; không suy từ YAML alone rằng filter đang chạy thành công.
+`seccompProfile.type` expresses **configuration intent**. Confirming actual runtime enforcement requires inspecting the Pod spec, container status, and runtime evidence; never assume from YAML alone that the filter is active.
 
-### 2.3. Pod-level và container-level seccomp
+### 2.3. Pod-Level and Container-Level Seccomp
 
-Ở Pod level:
+At the Pod level:
 
 ~~~yaml
 apiVersion: v1
@@ -157,10 +157,10 @@ spec:
       command: ["/bin/sh", "-c", "sleep 3600"]
 ~~~
 
-Tại container level, có thể khai báo riêng:
+At the container level, it can be set independently:
 
 ~~~yaml
-# Trích đoạn container, không phải manifest độc lập
+# Container excerpt, not a standalone manifest
 containers:
   - name: helper
     image: busybox:1.36
@@ -169,12 +169,12 @@ containers:
         type: RuntimeDefault
 ~~~
 
-**Container-level seccompProfile override Pod-level** cho container đó nếu được khai báo. Khi Pod có init containers, sidecars hoặc ephemeral debug containers, phải kiểm tra securityContext thực sự của **từng container** theo API/phiên bản, không chỉ container chính.
+**Container-level `seccompProfile` overrides Pod-level** for that container when specified. When a Pod has init containers, sidecars, or ephemeral debug containers, verify the effective `securityContext` of **each container** per API/version, not just the main container.
 
-### 2.4. Cấu hình Localhost Seccomp cần phụ thuộc vào node
+### 2.4. Localhost Seccomp Depends on the Node
 
 ~~~yaml
-# Đoạn Pod spec minh họa; profile này KHÔNG được tạo bởi manifest
+# Illustrative Pod spec snippet; this profile is NOT created by the manifest
 spec:
   securityContext:
     seccompProfile:
@@ -182,20 +182,20 @@ spec:
       localhostProfile: profiles/web-seccomp.json
 ~~~
 
-`localhostProfile` là **đường dẫn tương đối** dưới thư mục seccomp profiles kubelet sử dụng trên **node**, thường liên quan tới `/var/lib/kubelet/seccomp` khi kubelet dùng root dir mặc định; đường dẫn thật tùy node configuration. Không mount một file trong ConfigMap vào container rồi giả định kubelet sẽ đọc file đó như Localhost profile.
+`localhostProfile` is a **relative path** beneath kubelet's seccomp profiles directory on the **node**, commonly under `/var/lib/kubelet/seccomp` when kubelet uses its default root directory; exact paths depend on node configuration. Never mount a ConfigMap file into a container expecting kubelet to read it as a `Localhost` profile.
 
-Đội platform cần:
+The platform team must:
 
-1. Xây profile đúng **OCI/seccomp JSON syntax** và supported syscall actions.
-2. Kiểm chứng với kernel, container runtime và ứng dụng target.
-3. Đặt profile đúng chỗ trên **tất cả node được phép schedule**.
-4. Quản lý hash/version/rollout/rollback của file và node image.
-5. Có monitoring lỗi create container và app errors.
-6. Chống Pod drift sang node thiếu file bằng node pool/labels/scheduling chính thức.
+1. Build profiles using valid **OCI/seccomp JSON syntax** and supported syscall actions.
+2. Validate against the target kernel, container runtime, and application.
+3. Place the profile on **every eligible node**.
+4. Manage file hashes, versions, rollouts, and rollbacks alongside node images.
+5. Monitor container creation errors and application failures.
+6. Prevent Pods from drifting onto nodes lacking the file via formal node pools, labels, and scheduling rules.
 
-**Không yêu cầu người học chạy lệnh ghi vào `/var/lib/kubelet`** trên production nodes. Việc phân phối profile là trách nhiệm platform/node-image automation.
+**Do not ask learners to write directly to `/var/lib/kubelet`** on production nodes. Profile distribution is the responsibility of platform and node-image automation.
 
-### 2.5. Ví dụ profile Seccomp tùy chỉnh chỉ để đọc cấu trúc
+### 2.5. Minimal Seccomp Profile Example for Structure Reading Only
 
 ~~~json
 {
@@ -210,50 +210,50 @@ spec:
 }
 ~~~
 
-Đây là **ví dụ cấu trúc cố ý không đầy đủ**, **không áp dụng cho BusyBox/JVM/ứng dụng thật**. Nó thiếu rất nhiều syscalls phổ biến cho bộ nạp chương trình, memory mapping, thread, networking, timers, file operations và runtime; container có thể không khởi động. Không copy profile “allowlist bốn syscall” vào cluster hoặc dùng trong lab.
+This is an **intentionally incomplete structural example**, **unusable for BusyBox, JVM, or real applications**. It omits dozens of syscalls required by program loaders, memory mapping, threads, networking, timers, file operations, and runtimes; containers using it will fail to start. Never copy a "four-syscall allowlist" into a cluster or lab.
 
-Với Java, các syscalls cần thiết có thể thay đổi theo JVM build, libc, JIT, GC, DNS, TLS/native libraries, thread pools và kernel. **Dùng `RuntimeDefault` là baseline có thể kiểm chứng**, chỉ chuyển sang `Localhost` đã được test kỹ khi có threat model và nhu cầu cụ thể.
+For Java, required syscalls change across JVM builds, libc, JIT, GC, DNS, TLS/native libraries, thread pools, and kernels. **Use `RuntimeDefault` as a verifiable baseline**, moving to thoroughly tested `Localhost` profiles only when driven by a specific threat model.
 
 ### 2.6. Kubelet SeccompDefault
 
-Một số cấu hình kubelet hỗ trợ **`seccompDefault`**: khi Pod/container không khai báo Seccomp profile, kubelet có thể mặc định áp runtime default thay vì để không giới hạn theo cơ chế cũ. Đây là **cấu hình kubelet/node**, không phải một thuộc tính mà một namespace tự bật được.
+Some kubelet configurations support **`seccompDefault`**: when a Pod or container omits a Seccomp profile, kubelet defaults to the runtime default rather than leaving it unconfined. This is a **kubelet/node setting**, not something an individual namespace can enable.
 
-Phân biệt:
+Distinguish clearly:
 
-- Manifest **khai báo tường minh `RuntimeDefault`**: dễ review/audit desired state.
-- Kubelet **seccompDefault**: ảnh hưởng Pod/container không khai báo profile trong phạm vi node, tùy version và runtime.
-- Pod Security Restricted: admission policy kiểm tra giá trị securityContext được khai báo theo chính sách, **không nhất thiết coi default của kubelet là thay thế đầy đủ cho cấu hình explicit**.
+- Manifests **explicitly setting `RuntimeDefault`**: easy to review and audit desired state.
+- Kubelet **`seccompDefault`**: affects Pods/containers omitting a profile on that node, depending on version and runtime.
+- Pod Security Restricted: admission policy validates declared `securityContext` fields per standard and **does not necessarily treat kubelet defaults as a substitute for explicit configuration**.
 
-Trên cluster mixed nodes, nếu khác cấu hình kubelet/runtime, cùng một Pod manifest không khai báo profile có thể chịu mức lọc khác nhau. Đừng dựa vào điều này để tuyên bố bảo mật giống nhau trên mọi node.
+In clusters with heterogeneous nodes, differing kubelet/runtime settings can give the exact same profile-less Pod manifest different filtering across nodes. Never rely on implicit defaults to claim uniform security across all nodes.
 
-## 3. AppArmor: bảo vệ theo profile của process
+## 3. AppArmor: Process Profile-Based Protection
 
-AppArmor là một Linux Security Module dùng profiles để giới hạn hành vi của process. Nó thường được mô tả là **path-based** cho quyền file và cũng có thể kiểm soát các loại hành động khác tùy syntax/kernel/policy. Profile thường gắn với executable/labels qua cơ chế AppArmor và được container runtime áp cho container.
+AppArmor is a Linux Security Module that uses profiles to restrict process behavior. It is commonly described as **path-based** for file access and can also govern other actions depending on syntax, kernel, and policy. Profiles attach to executables/labels via AppArmor and are applied to containers by the runtime.
 
 ~~~mermaid
 flowchart LR
-    P["Process trong container"] --> AA["AppArmor profile áp cho process"]
-    AA -->|"Rule cho phép"| K["Kernel LSM operation"]
-    AA -->|"Rule từ chối"| DEN["Denied + audit/LSM log tùy cấu hình"]
-    K --> FILE["Đọc/ghi file, execute, network..."]
+    P["Process in container"] --> AA["AppArmor profile applied to process"]
+    AA -->|"Rule allows"| K["Kernel LSM operation"]
+    AA -->|"Rule denies"| DEN["Denied + audit/LSM log per config"]
+    K --> FILE["File read/write, execute, network..."]
 ~~~
 
-AppArmor không đơn thuần là “ACL đường dẫn file”; policy có khái niệm quyền thực thi, profile transitions, capabilities, networking và các tính năng phụ thuộc version. **Không viết một profile chặt cho ứng dụng mà chưa biết hành vi runtime thực tế.**
+AppArmor is not merely a "file path ACL"; policies support execution transitions, capabilities, networking, and version-dependent features. **Never write a strict profile for an application without understanding its actual runtime behavior.**
 
-### 3.1. Điều kiện có thể dùng AppArmor
+### 3.1. Prerequisites for Using AppArmor
 
-1. Node chạy **Linux kernel có AppArmor LSM được bật** và chính sách node cho phép sử dụng.
-2. Container runtime/kubelet có hỗ trợ AppArmor trong tổ hợp phiên bản thực tế.
-3. Profile `RuntimeDefault`/`Localhost` khả dụng theo cách runtime/platform định nghĩa.
-4. Nếu dùng local profile, **profile đã được tải vào kernel trên node** trước khi Pod schedule.
-5. API version Kubernetes hỗ trợ syntax `appArmorProfile` trong securityContext, hoặc platform sử dụng cơ chế annotation legacy có kiểm soát.
-6. Admission/Pod Security policy cho phép profile được chọn.
+1. Nodes run a **Linux kernel with the AppArmor LSM enabled** and node policy permitting it.
+2. Container runtime and kubelet support AppArmor in the deployed version combination.
+3. `RuntimeDefault`/`Localhost` profiles are available as defined by runtime/platform.
+4. For local profiles, the **profile is already loaded into the node's kernel** before Pod scheduling.
+5. Kubernetes API version supports the structured `appArmorProfile` field in `securityContext`, or the platform uses controlled legacy annotations.
+6. Admission/Pod Security policies permit the chosen profile.
 
-**AppArmor có thể không sẵn trên một số Linux distributions hoặc node images.** Node chạy Linux không đủ để kết luận có AppArmor.
+**AppArmor may be absent on certain Linux distributions or node images.** Running Linux nodes alone does not guarantee AppArmor is available.
 
-### 3.2. Các kiểu `appArmorProfile`
+### 3.2. `appArmorProfile` Types
 
-Ở những Kubernetes versions có **structured AppArmor profile field**:
+On Kubernetes versions supporting the **structured AppArmor profile field**:
 
 ~~~yaml
 apiVersion: v1
@@ -270,18 +270,18 @@ spec:
       command: ["/bin/sh", "-c", "sleep 3600"]
 ~~~
 
-Các type:
+Profile types:
 
-| `type` | Ý nghĩa | Kiểm tra cần làm |
+| `type` | Meaning | Checks Needed |
 | --- | --- | --- |
-| **`RuntimeDefault`** | Dùng AppArmor profile mặc định do runtime hỗ trợ | Node AppArmor LSM và runtime phải thực sự hỗ trợ profile |
-| **`Localhost`** | Dùng AppArmor profile **đã load trên node** | `localhostProfile` là **tên profile**, không phải path trong container |
-| **`Unconfined`** | Không áp AppArmor confinement cho container qua profile này | Không phù hợp mục tiêu hardening và có thể bị admission từ chối |
+| **`RuntimeDefault`** | Uses the default AppArmor profile provided by the runtime | Node AppArmor LSM and runtime must actually support the profile |
+| **`Localhost`** | Uses an AppArmor profile **already loaded on the node** | `localhostProfile` is a **profile name**, not a path inside the container |
+| **`Unconfined`** | Applies no AppArmor confinement via this field | Unsuitable for hardening and may be rejected by admission |
 
-Ví dụ profile local **chỉ minh họa**:
+**Illustrative** local profile example:
 
 ~~~yaml
-# Đoạn Pod spec; tên profile phải có sẵn và được load trên node
+# Pod spec snippet; profile name must exist and be loaded on the node
 spec:
   securityContext:
     appArmorProfile:
@@ -289,12 +289,12 @@ spec:
       localhostProfile: web-confined-v1
 ~~~
 
-**Khác biệt cốt lõi với Seccomp Localhost:** AppArmor `localhostProfile` chỉ định **tên profile AppArmor đã được tải**, còn Seccomp `localhostProfile` tham chiếu **đường dẫn tương đối tới file JSON** trong seccomp profile root của kubelet. Không copy nguyên cùng giá trị giữa hai field.
+**Key difference from Seccomp Localhost:** AppArmor `localhostProfile` specifies a **loaded AppArmor profile name**, whereas Seccomp `localhostProfile` references a **relative path to a JSON file** under kubelet's seccomp root. Never copy the exact same value format between the two fields.
 
-### 3.3. Pod-level và container-level AppArmor
+### 3.3. Pod-Level and Container-Level AppArmor
 
 ~~~yaml
-# Trích đoạn Pod spec
+# Pod spec excerpt
 securityContext:
   appArmorProfile:
     type: RuntimeDefault
@@ -306,34 +306,34 @@ containers:
         type: RuntimeDefault
 ~~~
 
-Tương tự Seccomp, container-level field có thể override Pod-level theo schema Kubernetes tương ứng. **API schema phải được kiểm tra trên cluster** vì structured field AppArmor được bổ sung qua tiến trình phát triển Kubernetes; không dùng field này nếu API server/CRD/Pod schema của phiên bản đang chạy không hỗ trợ.
+Like Seccomp, container-level fields override Pod-level fields according to the Kubernetes schema. **Verify API schema support on your cluster** because structured AppArmor fields were introduced incrementally; do not use the field if your API server/Pod schema does not support it.
 
-### 3.4. Annotation AppArmor legacy
+### 3.4. Legacy AppArmor Annotations
 
-Các deployment cũ có thể dùng annotation kiểu:
+Older deployments may use annotations like:
 
 ~~~yaml
-# CHỈ để nhận diện manifest legacy; không khuyến nghị tạo mới
+# ONLY for recognizing legacy manifests; not recommended for new workloads
 metadata:
   annotations:
     container.apparmor.security.beta.kubernetes.io/app: runtime/default
 ~~~
 
-Cơ chế annotation này có lịch sử riêng và **đã được thay thế bằng structured `appArmorProfile` field trong các phiên bản Kubernetes hỗ trợ**. Không dùng song song annotation và field một cách tùy tiện; nếu có, phải hiểu precedence/compatibility của version/platform. Với manifest mới, ưu tiên structured securityContext khi được Kubernetes API và đội platform hỗ trợ.
+This annotation mechanism has a separate history and **has been superseded by the structured `appArmorProfile` field in supported Kubernetes versions**. Do not mix annotations and structured fields arbitrarily; if both appear, understand version/platform precedence and compatibility. For new manifests, prefer structured `securityContext` when supported by the Kubernetes API and platform team.
 
-### 3.5. AppArmor modes: enforce, complain và unconfined
+### 3.5. AppArmor Modes: enforce, complain, and unconfined
 
-AppArmor profile có thể vận hành ở các modes như:
+AppArmor profiles on a host operate in modes such as:
 
-- **enforce:** deny actions không được phép theo profile đang thực thi.
-- **complain:** ghi cảnh báo cho nhiều hành vi bị policy phát hiện nhưng không chặn theo cách enforce; thích hợp để **phân tích/chỉnh policy** trong phạm vi được cho phép.
-- **unconfined:** tiến trình không chịu ràng buộc profile AppArmor theo cách đó.
+- **enforce:** denies disallowed actions per the active profile rules.
+- **complain:** logs warnings for policy-detected actions without blocking them as enforce does; useful for **analyzing/tuning policies** in authorized test environments.
+- **unconfined:** the process is not constrained by an AppArmor profile in that manner.
 
-**Không đổi profile của production container từ enforce sang complain chỉ để hết lỗi.** Complain phù hợp khi platform team đang học/thu logs trên test node và đã đánh giá rủi ro. Hơn nữa, mode AppArmor của **profile phía node** không cùng khái niệm với `appArmorProfile.type` của Kubernetes; đừng suy rằng `type: RuntimeDefault` nói rõ profile kernel đang enforce gì mà không kiểm tra node/runtime.
+**Never switch a production container's profile from enforce to complain just to silence errors.** Complain mode belongs on test nodes when the platform team is profiling behavior after risk review. Moreover, the **node-side profile mode** is distinct from Kubernetes `appArmorProfile.type`; never assume `type: RuntimeDefault` specifies how the kernel enforces rules without checking the node/runtime.
 
-### 3.6. AppArmor profile phải được phân phối và load ở node
+### 3.6. AppArmor Profiles Must Be Distributed and Loaded on Nodes
 
-Khi Pod yêu cầu:
+When a Pod requests:
 
 ~~~yaml
 securityContext:
@@ -342,47 +342,47 @@ securityContext:
     localhostProfile: approved-web-profile
 ~~~
 
-chỉ khai báo tên trong Pod spec **không làm profile xuất hiện trong kernel**. Đội platform phải đóng gói/triển khai AppArmor policy qua node image hoặc automation được kiểm soát, tải profile theo cơ chế hỗ trợ và xác minh mọi node phù hợp đều có **đúng version**. Nếu Pod được scheduler đưa sang node chưa load profile, container có thể không khởi động hoặc có lỗi phụ thuộc runtime.
+declaring the name in the Pod spec **does not load the profile into the kernel**. The platform team must package and deploy AppArmor policies via node images or controlled automation, load them properly, and ensure every eligible node runs the **right version**. If the scheduler places the Pod onto a node missing the profile, container startup may fail depending on runtime behavior.
 
-Một số lệnh host-level mà **đội node platform** có thể dùng qua kênh vận hành đã phê duyệt:
+Host-level commands the **node platform team** might run via approved operational channels:
 
 ~~~bash
-# CHỈ ở shell node Linux được quản trị viên cấp phép, KHÔNG phải trong Pod lab
+# ONLY on an admin-authorized Linux node shell, NOT inside a lab Pod
 sudo aa-status
 sudo apparmor_status
 ~~~
 
-Các công cụ có thể không được cài hoặc một trong hai lệnh không có trên distro cụ thể. **Không yêu cầu người học SSH node production** để hoàn tất bài, không chạy `apparmor_parser` hay thay profile của node ngoài quy trình change review.
+These tools might not be installed, or only one command may exist on a given distribution. **Do not ask learners to SSH into production nodes** to complete this lesson, and never run `apparmor_parser` or alter node profiles outside change review.
 
-### 3.7. Path-based profile và filesystem trong container
+### 3.7. Path-Based Profiles and Container Filesystems
 
-Một ứng dụng có thể cần đọc `/app/config/config.yaml`, ghi vào `/tmp`, chạy executable từ `/usr/bin` và mở network socket. AppArmor policy cần biểu diễn hành vi cho phép theo đường dẫn/mode phù hợp. Nhưng container mount có thể thay đổi filesystem view, và path trên host có thể khác path trong container; policy phải được kiểm chứng **trong namespace/mount context runtime thực tế**.
+An app may need to read `/app/config/config.yaml`, write to `/tmp`, execute binaries from `/usr/bin`, and open network sockets. AppArmor policies express permitted paths and modes accordingly. However, container mounts alter the filesystem view, and host paths differ from in-container paths; policies must be validated **in the actual runtime mount namespace context**.
 
-Nếu Pod mount `emptyDir` tại `/work`, Unix permissions cho phép ghi chưa đủ nếu AppArmor profile từ chối. Ngược lại, AppArmor cho phép ghi cũng không tự vượt qua read-only mount hoặc file mode/UID/GID. Một denial phải được điều tra theo từng lớp.
+If a Pod mounts an `emptyDir` at `/work`, permissive Unix permissions are not enough if the AppArmor profile blocks writes. Conversely, AppArmor allowing writes will not bypass a read-only mount or restrictive file mode/UID/GID. Investigate denials layer by layer.
 
-## 4. SELinux: mandatory access control dựa trên security labels
+## 4. SELinux: Mandatory Access Control Based on Security Labels
 
-SELinux là Linux Security Module dùng **security context** của process và object để quyết định quyền. Một context thường có nhiều thành phần như user, role, type và level; trong môi trường container, **type/domain** và **MCS labels** có thể giúp cô lập process/volume theo policy của distro/runtime.
+SELinux is a Linux Security Module using process and object **security contexts** to adjudicate access. A context typically includes user, role, type, and level components; in container environments, **type/domain** and **MCS labels** help isolate processes and volumes according to distro/runtime policy.
 
 ~~~text
-Ví dụ context chỉ để minh họa (giá trị thật tùy node policy):
+Illustrative context example (actual values depend on node policy):
 
   system_u:system_r:container_t:s0:c123,c456
   └ user ─┘└─ role ─┘└ type ┘└── level/MCS ──┘
 
 Process type: container_t
-File type:    container_file_t (minh họa)
+File type:    container_file_t (illustrative)
 
-Policy hỏi:
-  Process domain này có được read/write/execute đối tượng
-  với security context này không?
+Policy asks:
+  Is this process domain allowed to read/write/execute an object
+  with this security context?
 ~~~
 
-**Không ghi cứng mọi container đều dùng `container_t` hoặc mọi volume đều có `container_file_t`.** Các loại context và rules phụ thuộc distro, SELinux container policy, runtime, cách mount, node security baseline và platform implementation. Ví dụ chỉ giúp bạn nhận ra cấu trúc.
+**Never hardcode assumptions that every container uses `container_t` or every volume uses `container_file_t`.** Exact contexts and rules vary by Linux distro, SELinux container policy, runtime, mount options, node security baseline, and platform implementation. Examples only illustrate the structure.
 
-### 4.1. SELinux khác Unix ownership
+### 4.1. SELinux Differs from Unix Ownership
 
-Giả sử:
+Suppose:
 
 ~~~text
 File /data/report.db:
@@ -395,28 +395,28 @@ Process:
   SELinux domain=type_B
 ~~~
 
-Unix DAC có thể **cho phép** UID/GID đọc/ghi file, nhưng SELinux policy có thể **từ chối** vì type_B không được truy cập type_A. Điều ngược lại cũng đúng: SELinux policy cho phép không làm biến mất Unix permissions, read-only mounts hay filesystem ACL.
+Unix DAC may **permit** the UID/GID to read and write the file, while SELinux policy **denies** it because `type_B` cannot access `type_A`. The reverse is also true: SELinux permission does not bypass Unix permissions, read-only mounts, or filesystem ACLs.
 
-**`fsGroup`, `runAsUser` và `seLinuxOptions` xử lý các lớp khác nhau**. Nếu một Pod không ghi được PVC, thay UID/fsGroup liên tục có thể không giải quyết được SELinux AVC denial.
+**`fsGroup`, `runAsUser`, and `seLinuxOptions` operate on separate layers.** If a Pod cannot write to a PVC, repeatedly changing UID or `fsGroup` will not resolve an SELinux AVC denial.
 
-### 4.2. Enforcing, permissive và disabled
+### 4.2. Enforcing, Permissive, and Disabled
 
-| Trạng thái node SELinux | Ý nghĩa khái quát | Hệ quả |
+| Node SELinux State | General Meaning | Consequence |
 | --- | --- | --- |
-| **Enforcing** | SELinux policy được thực thi, các hành động bị policy từ chối có thể thất bại | Tăng kiểm soát; lỗi label/policy có thể làm Pod không khởi động hoặc app không truy cập file |
-| **Permissive** | SELinux có thể ghi nhận AVC denials nhưng thường không thực thi chặn theo policy | Hữu ích cho điều tra/triển khai policy; **không tương đương enforcing** |
-| **Disabled** | SELinux confinement không hoạt động | Không kỳ vọng `seLinuxOptions` bảo vệ runtime như node enforcing |
+| **Enforcing** | SELinux policy is enforced; disallowed actions fail | Strongest control; label/policy mismatches can block Pod startup or file access |
+| **Permissive** | SELinux logs AVC denials without blocking operations under policy | Useful for investigation/policy rollout; **not equivalent to enforcing** |
+| **Disabled** | SELinux confinement is inactive | Do not expect `seLinuxOptions` to protect runtime like an enforcing node |
 
-Các chế độ này thuộc **cấu hình SELinux của node**, không phải giá trị trong Kubernetes `seLinuxOptions`. Không nhầm `seLinuxOptions.type: ...` với `Enforcing/Permissive`.
+These states belong to the **node's SELinux configuration**, not Kubernetes `seLinuxOptions` values. Do not confuse `seLinuxOptions.type: ...` with `Enforcing`/`Permissive`.
 
-Việc tắt SELinux hoặc chuyển cả node sang Permissive chỉ để “Pod chạy lại” có thể làm suy giảm bảo mật các workload khác. **Không hướng dẫn thực hiện trên cluster production**; phối hợp storage/platform team xử lý đúng label/policy.
+Disabling SELinux or switching an entire node to Permissive just to "get a Pod running again" weakens isolation for all other workloads on that node. **Never advise doing this on production clusters**; work with storage/platform teams to fix labels or policies properly.
 
-### 4.3. Cấu hình SELinux trong Kubernetes
+### 4.3. Configuring SELinux in Kubernetes
 
-Kubernetes cung cấp `securityContext.seLinuxOptions`, ví dụ cấu trúc:
+Kubernetes provides `securityContext.seLinuxOptions`, structurally shown as:
 
 ~~~yaml
-# Đoạn Pod spec minh họa, chỉ dùng khi platform đã chấp thuận type/level
+# Illustrative Pod spec excerpt; use only when platform approves type/level
 spec:
   securityContext:
     seLinuxOptions:
@@ -424,45 +424,45 @@ spec:
       level: "s0:c123,c456"
 ~~~
 
-**`approved_container_type` là placeholder, không phải SELinux type có thật.** Không apply đoạn này để “thử” trên một node đang enforcing: runtime có thể báo invalid/unsupported security context hoặc từ chối container/volume. Đội platform cần xác nhận type, role, user, level, container-selinux policy và access rules đúng version.
+**`approved_container_type` is a placeholder, not a real SELinux type.** Never apply this snippet blindly on an enforcing node: the runtime may report an invalid or unsupported security context or reject the container/volume. The platform team must confirm exact types, roles, users, levels, `container-selinux` policy, and access rules for your version.
 
-Các trường của `seLinuxOptions` có thể bao gồm:
+Fields in `seLinuxOptions` can include:
 
-| Field | Chức năng | Cảnh báo |
+| Field | Function | Warning |
 | --- | --- | --- |
-| `user` | SELinux user trong context | Không phải Unix UID của `runAsUser` |
-| `role` | SELinux role | Không phải Kubernetes RoleBinding hay app role |
-| `type` | Process type/domain dự kiến | Phải được policy cho phép; không tự tạo quyền |
-| `level` | Sensitivity/MCS/MLS level | Không tự bịa category để rebind shared volume |
+| `user` | SELinux user in context | Not the Unix UID of `runAsUser` |
+| `role` | SELinux role | Not a Kubernetes RoleBinding or app role |
+| `type` | Intended process type/domain | Must be permitted by policy; does not invent privileges |
+| `level` | Sensitivity/MCS/MLS level | Never fabricate categories to rebind shared volumes |
 
-Không tự suy rằng chỉ thay `type` là app sẽ đọc được mọi PVC. Với nhiều workloads, **mặc định của runtime/container SELinux policy là lựa chọn an toàn hơn** so với override tùy tiện.
+Do not assume changing `type` alone lets an app read any PVC. For most workloads, **letting the runtime/container SELinux policy assign defaults is safer** than arbitrary overrides.
 
-### 4.4. SELinux labels và PVC/CSI volumes
+### 4.4. SELinux Labels and PVC/CSI Volumes
 
-SELinux có thể tác động đến volume mount:
+SELinux directly affects volume mounts:
 
 ~~~mermaid
 flowchart LR
     P["Pod process<br/>SELinux context A"] --> K["Kernel SELinux policy"]
     K --> V["Mount/PVC files<br/>SELinux context B"]
     V --> R["Allow / AVC denial"]
-    C["CSI driver / kubelet / container runtime"] -.->|"mount options, labeling / relabeling<br/>theo hỗ trợ"| V
+    C["CSI driver / kubelet / container runtime"] -.->|"mount options, labeling / relabeling<br/>where supported"| V
 ~~~
 
-Một số CSI/backend hỗ trợ SELinux mount labeling và cơ chế relabel/mount options theo Kubernetes version/feature support. Các chi tiết như **recursive relabel vs mount-level labels**, access modes, SELinux context ownership và mount sharing phụ thuộc cluster/driver.
+Some CSI drivers and backends support SELinux mount labeling and relabeling/mount options depending on Kubernetes version and feature support. Details such as **recursive relabel vs. mount-level labels**, access modes, SELinux context ownership, and mount sharing vary by cluster and driver.
 
-Các lưu ý quan trọng:
+Key points:
 
-- **PVC Bound không đồng nghĩa SELinux cho phép app đọc/ghi**; còn process/file labels và chính sách.
-- **`fsGroup` không thay SELinux relabeling**; chúng kiểm tra quyền ở các lớp khác nhau.
-- Nếu volume dùng chung giữa nhiều Pod với SELinux categories khác nhau, có thể phát sinh conflict hoặc denial theo cách CSI/runtime xử lý mount labeling.
-- Dữ liệu backend giữ nguyên không đảm bảo labels phù hợp sau migration/restore sang node/cluster khác.
-- Chạy `chcon -R` hoặc `restorecon -R` trên PVC/host path chưa hiểu rõ có thể phá quyền truy cập hoặc làm data shared cho Pod khác, đặc biệt với volume lớn.
-- Phân phối storage/relabel policy thuộc đội platform/storage; chỉ chạy thao tác relabel có kế hoạch, backup và hiểu multi-attach/topology.
+- **A `Bound` PVC does not mean SELinux allows the app to read/write it**; process/file labels and policy still govern access.
+- **`fsGroup` does not replace SELinux relabeling**; they enforce permissions at separate layers.
+- Sharing a volume across multiple Pods with different SELinux categories can trigger conflicts or denials depending on CSI/runtime mount labeling.
+- Existing backend data retained across migrations or restores from another cluster may carry incompatible labels.
+- Running `chcon -R` or `restorecon -R` blindly on PVCs or host paths can break access or expose data across Pods, especially on large volumes.
+- Storage/relabel policies belong to platform/storage teams; run relabeling only with planning, backups, and full awareness of multi-attach and topology.
 
-### 4.5. Vì sao việc sửa Unix chmod không phải cách chữa AVC
+### 4.5. Why Unix chmod Does Not Fix an AVC Denial
 
-Nếu log host có:
+If host logs show:
 
 ~~~text
 type=AVC ... denied { write } ...
@@ -471,45 +471,45 @@ tcontext=...:some_type:...
 tclass=file
 ~~~
 
-thì vấn đề có thể là **SELinux MAC**. `chmod 777` trên file không buộc SELinux cho phép write, và còn làm lỏng Unix permissions. Hướng đúng là xác minh process/file contexts, policy, mount label và liệu workload đang truy cập đúng volume được phê duyệt.
+then the issue may be **SELinux MAC**. Running `chmod 777` on the file will not force SELinux to allow writes, while needlessly loosening Unix permissions. The right fix is inspecting process/file contexts, policy, mount labels, and whether the workload is accessing the intended approved volume.
 
-**Không dùng `setenforce 0` hoặc bỏ SELinux trên node như “mẹo debugging” phổ thông.** Với production, phải qua đội vận hành node/SELinux và change approval.
+**Never treat `setenforce 0` or disabling SELinux on a node as a routine "debugging trick."** In production, engage the node/SELinux operations team through change approval.
 
-## 5. Bảng so sánh Seccomp, AppArmor và SELinux
+## 5. Comparing Seccomp, AppArmor, and SELinux
 
-| Tiêu chí | **Seccomp** | **AppArmor** | **SELinux** |
+| Criterion | **Seccomp** | **AppArmor** | **SELinux** |
 | --- | --- | --- | --- |
-| Bản chất | Linux syscall filter bằng seccomp-BPF | Linux Security Module, profile-based | Linux Security Module, label-based MAC |
-| Phạm vi quyết định | Syscall number và một số syscall arguments | Actions của process theo profile, thường path-oriented | Subject/object security contexts và rules |
-| File path/label semantics | Không phải policy file paths tổng quát | Dùng paths và permissions theo profile | Dùng security labels/types/levels |
-| Khai báo Kubernetes | `seccompProfile` | `appArmorProfile` trên version hỗ trợ; legacy annotations trong môi trường cũ | `seLinuxOptions` |
-| Type Kubernetes | `RuntimeDefault`, `Localhost`, `Unconfined` | `RuntimeDefault`, `Localhost`, `Unconfined` | `user`, `role`, `type`, `level`; không có RuntimeDefault type tương tự |
-| Nguồn policy | Runtime profile hoặc file seccomp ở node | Runtime default hoặc profile đã load trên node | SELinux policy/contexts trên node |
-| Kiểm tra node | Kernel/runtime seccomp support, seccomp root/profile | AppArmor LSM + loaded profiles | SELinux enabled/enforcing + policies/labels |
-| Dấu hiệu từ chối | `EPERM`, `SIGSYS` hoặc action-specific | Denial/audit log theo AppArmor | AVC denial, audit records |
-| Có thể hỗ trợ Restricted PSA? | `RuntimeDefault`/`Localhost`, không Unconfined | RuntimeDefault/Localhost phù hợp; schema/version | Chỉ types/options được Pod Security policy cho phép |
-| Phù hợp khi | Giảm syscall attack surface | Giới hạn access của process theo profile | Kiểm soát domain/type và labels, volumes |
-| Không thay thế | LSM, file permissions, RBAC, app AuthZ | Seccomp syscall filter, RBAC | Unix DAC, Seccomp, app AuthZ |
-| Rủi ro rollout | App/native library cần syscall bị chặn | Local profile thiếu hoặc path rules quá chặt | Label mismatch, AVC, volume relabel conflict |
+| Nature | Linux syscall filter using seccomp-BPF | Linux Security Module, profile-based | Linux Security Module, label-based MAC |
+| Decision scope | Syscall numbers and select syscall arguments | Process actions per profile, often path-oriented | Subject/object security contexts and rules |
+| File path/label semantics | Not a general file path policy | Uses paths and permissions per profile | Uses security labels/types/levels |
+| Kubernetes field | `seccompProfile` | `appArmorProfile` on supported versions; legacy annotations in older clusters | `seLinuxOptions` |
+| Kubernetes types | `RuntimeDefault`, `Localhost`, `Unconfined` | `RuntimeDefault`, `Localhost`, `Unconfined` | `user`, `role`, `type`, `level`; no `RuntimeDefault` type |
+| Policy source | Runtime profile or seccomp file on node | Runtime default or profile loaded on node | SELinux policy/contexts on node |
+| Node checks | Kernel/runtime seccomp support, seccomp root/profile | AppArmor LSM + loaded profiles | SELinux enabled/enforcing + policies/labels |
+| Denial symptoms | `EPERM`, `SIGSYS`, or action-specific | AppArmor denial/audit logs | AVC denials, audit records |
+| Restricted PSA compatible? | `RuntimeDefault`/`Localhost`, never `Unconfined` | Suitable `RuntimeDefault`/`Localhost`; schema/version dependent | Only types/options allowed by Pod Security policy |
+| Best suited for | Shrinking syscall attack surface | Constraining process access via profiles | Enforcing domain/type and volume label isolation |
+| Does not replace | LSMs, file permissions, RBAC, app AuthZ | Seccomp syscall filters, RBAC | Unix DAC, Seccomp, app AuthZ |
+| Rollout risks | App/native library needs a blocked syscall | Missing local profile or overly strict path rules | Label mismatch, AVCs, volume relabel conflicts |
 
-**Không cố áp cả ba bằng mọi giá lên mọi node.** Một distro có SELinux enforcing nhưng không có AppArmor; distro khác chủ yếu dùng AppArmor; Seccomp có thể khả dụng độc lập. Nền tảng hỗ trợ cơ chế nào thì dùng cấu hình và validation phù hợp cơ chế ấy.
+**Do not try to force all three onto every node at all costs.** One distro uses enforcing SELinux without AppArmor; another relies on AppArmor; Seccomp may operate independently. Match configurations and validation to what the platform actually supports.
 
-### 5.1. Có thể cùng dùng nhiều LSM không?
+### 5.1. Can Multiple LSMs Be Used Together?
 
-Việc **stack nhiều Linux Security Modules** phụ thuộc cấu hình kernel, bản phân phối và khả năng LSM stacking được hỗ trợ; **không giả định AppArmor và SELinux đồng thời enforce đầy đủ** trên mọi node. Seccomp là cơ chế lọc syscall khác với LSM và thường có thể dùng cùng LSM được bật.
+**Stacking multiple Linux Security Modules** depends on kernel configuration, distribution, and supported LSM stacking capabilities; **never assume AppArmor and SELinux simultaneously enforce together** on every node. Seccomp is a syscall filter separate from LSMs and typically runs alongside whichever LSM is active.
 
-Trên các nền tảng bảo mật được quản lý, đội platform nên công bố **supported security profiles matrix** theo node pool, thay vì để app teams đoán từ tên hệ điều hành.
+On managed security platforms, the platform team should publish a **supported security profiles matrix** per node pool instead of letting app teams guess from OS names.
 
-### 5.2. Không đánh giá mạnh/yếu chỉ bằng tên cơ chế
+### 5.2. Never Judge Strength by Mechanism Name Alone
 
-Một AppArmor profile ở `Unconfined` không có ích như profile enforce chặt phù hợp; một SELinux node ở `Permissive` không có tác dụng chặn như Enforcing; một Seccomp `Localhost` sai rule có thể phá ứng dụng; một `RuntimeDefault` có thể thay đổi theo CRI. **Mức bảo vệ đến từ policy thực, trạng thái enforcement và khả năng kiểm chứng**, không phải chỉ từ loại cơ chế.
+An `Unconfined` AppArmor profile offers none of the protection of a tightly enforced profile; a `Permissive` SELinux node does not block violations like `Enforcing`; a flawed `Localhost` Seccomp profile can break apps; and `RuntimeDefault` varies across CRIs. **Real protection comes from actual policy rules, enforcement state, and verification**, not merely the name of a mechanism.
 
-## 6. Cú pháp Kubernetes: cấp Pod, container và API version
+## 6. Kubernetes Syntax: Pod Level, Container Level, and API Versions
 
-Trong nhiều phiên bản hiện đại, cả Seccomp và AppArmor structured fields được khai ở **Pod-level hoặc container-level securityContext**:
+In modern Kubernetes versions, both Seccomp and AppArmor structured fields can appear at **Pod-level or container-level `securityContext`**:
 
 ~~~yaml
-# MẪU CẤU TRÚC để đọc; chưa phải manifest độc lập
+# STRUCTURAL REFERENCE for reading; not a standalone production manifest
 apiVersion: v1
 kind: Pod
 metadata:
@@ -534,12 +534,12 @@ spec:
           drop: ["ALL"]
 ~~~
 
-**Chỉ áp mẫu này khi cluster đã xác nhận AppArmor structured field và node hỗ trợ.** Đừng dùng `appArmorProfile` trên Windows nodes hoặc cluster chưa có API field; dưới `kubectl apply`, API có thể reject hoặc xử lý field theo field validation/configuration.
+**Apply this pattern only when your cluster supports structured `appArmorProfile` and nodes support it.** Never use `appArmorProfile` on Windows nodes or clusters lacking that API field; `kubectl apply` may reject it or behave according to field validation settings.
 
-### 6.1. Container-level override phải được review từng container
+### 6.1. Container-Level Overrides Must Be Reviewed Per Container
 
 ~~~yaml
-# ĐOẠN YAML, KHÔNG độc lập
+# YAML EXCERPT, NOT standalone
 spec:
   securityContext:
     seccompProfile:
@@ -555,33 +555,33 @@ spec:
           type: Unconfined
 ~~~
 
-Container `debug-helper` **có thể override Pod-level profile** và không còn cùng seccomp confinement như `app`. Đừng kết luận “Pod đã secure vì spec.securityContext ở Pod root có RuntimeDefault” nếu container overrides rộng hơn. Một Pod Security Restricted enforcement phù hợp có thể reject ví dụ có Unconfined.
+The `debug-helper` container **overrides the Pod-level profile** and no longer shares `app`'s seccomp confinement. Never conclude "the Pod is secure because `spec.securityContext` sets `RuntimeDefault`" if a container overrides it more permissively. Properly enforced Pod Security Restricted will reject the `Unconfined` override.
 
-Tương tự với AppArmor, container-level profile override Pod-level. Với `seLinuxOptions`, khi cấu hình container-specific context, phải kiểm tra compatibility/precedence và policy của platform, không gán arbitrary labels.
+Similarly with AppArmor, container-level profiles override Pod-level defaults. With `seLinuxOptions`, when setting container-specific contexts, verify compatibility, precedence, and platform policy rather than assigning arbitrary labels.
 
-### 6.2. Pod Security Admission (PSA) và Pod Security Standards (PSS)
+### 6.2. Pod Security Admission (PSA) and Pod Security Standards (PSS)
 
-Pod Security Admission có thể áp policy level như **Privileged**, **Baseline**, **Restricted**, qua labels namespace theo các modes `enforce`, `warn` và `audit`. Đội platform cấu hình và vận hành những lựa chọn này; **namespace owner không nên tự gỡ nhãn Restricted để bypass lab**.
+Pod Security Admission applies policy levels—**Privileged**, **Baseline**, **Restricted**—via namespace labels in `enforce`, `warn`, and `audit` modes. Platform teams configure and govern these labels; **namespace owners should not remove Restricted labels to bypass labs**.
 
-Ví dụ đọc nhãn hiện tại:
+Example for reading current labels:
 
 ~~~bash
 kubectl get namespace TEN_NAMESPACE --show-labels
 kubectl get namespace TEN_NAMESPACE -o yaml
 ~~~
 
-`Restricted` thường yêu cầu:
+`Restricted` generally requires:
 
-- Không privileged, không nâng đặc quyền tùy tiện.
-- Chạy non-root theo các quy tắc phù hợp.
-- Drop capabilities (và chỉ add những capabilities được PSS hỗ trợ khi thực sự cần).
-- Chỉ cho các loại volumes được phép.
-- Seccomp profile phù hợp, không cho `Unconfined` trong cấu hình Restricted.
-- AppArmor không được explicit Unconfined và SELinux options chỉ trong tập giá trị được PSS cho phép, **theo phiên bản PSS cụ thể**.
+- No `privileged`, no arbitrary privilege escalation.
+- Non-root execution under applicable rules.
+- Dropping capabilities (adding only PSS-permitted capabilities when truly required).
+- Permitted volume types only.
+- Valid Seccomp profile, forbidding `Unconfined` under Restricted.
+- No explicit AppArmor `Unconfined`, and SELinux options restricted to PSS-permitted values **per specific PSS version**.
 
-**PSS kiểm tra Pod spec, không chứng minh profile thực sự load/enforce trên mọi node**. Một Pod được PSA cho qua vẫn có thể gặp lỗi runtime nếu node thiếu AppArmor profile hoặc CSI SELinux label không hợp.
+**PSS validates the Pod spec; it does not prove profiles are actually loaded and enforced on every node.** A Pod admitted by PSA can still fail at runtime if a node lacks an AppArmor profile or has incompatible CSI SELinux labels.
 
-### 6.3. Một biểu mẫu preflight schema
+### 6.3. Schema Preflight Commands
 
 ~~~bash
 kubectl config current-context
@@ -592,18 +592,18 @@ kubectl explain pod.spec.securityContext.appArmorProfile --api-version=v1
 kubectl explain pod.spec.securityContext.seLinuxOptions --api-version=v1
 ~~~
 
-Lệnh `kubectl api-resources --api-group=v1` không phải phương pháp đáng tin duy nhất để phát hiện Pod schema vì core API group được biểu diễn bằng chuỗi rỗng trong discovery; **trọng tâm là `kubectl explain` và API schema thật**. Nếu một explain path báo không tồn tại, kiểm tra phiên bản cluster/served API và tài liệu platform; **không copy field từ phiên bản mới vào cluster cũ mà không kiểm chứng**.
+`kubectl api-resources --api-group=v1` is not a reliable standalone way to inspect core Pod schema because the core API group uses an empty string in discovery; **rely on `kubectl explain` and actual API schemas**. If an explain path fails, check your cluster server version and platform documentation; **never copy newer-version fields onto older clusters without checking**.
 
-### 6.4. Linux kernel feature và Pod API schema là hai tầng khác nhau
+### 6.4. Linux Kernel Features and Pod API Schema Are Two Separate Layers
 
-API server có thể chấp nhận `appArmorProfile: RuntimeDefault` hoặc `seccompProfile: RuntimeDefault` vì schema hỗ trợ, nhưng **node được scheduler chọn** mới là nơi container runtime áp policy. Một API field hợp lệ **không bảo đảm môi trường thực thi có backend support**; phải kiểm tra node image/CRI/LSM/profile deployment.
+The API server may accept `appArmorProfile: RuntimeDefault` or `seccompProfile: RuntimeDefault` because the schema supports them, yet the **scheduled node** is where the container runtime enforces the policy. Valid API acceptance **does not guarantee backend runtime support**; check node images, CRI, LSMs, and profile distribution.
 
-## 7. Các hardening controls nên đi cùng profiles
+## 7. Hardening Controls That Should Accompany Profiles
 
-Một securityContext nên được xét trong bối cảnh tổng thể:
+Evaluate `securityContext` holistically:
 
 ~~~yaml
-# ĐOẠN CONTAINER spec minh họa; cần mount writable paths nếu app cần
+# Illustrative CONTAINER spec excerpt; mount writable paths if the app needs them
 securityContext:
   runAsNonRoot: true
   runAsUser: 10001
@@ -616,63 +616,63 @@ securityContext:
     type: RuntimeDefault
 ~~~
 
-| Field/cơ chế | Mục đích | Tương tác với profile |
+| Field / Mechanism | Purpose | Interaction with Profiles |
 | --- | --- | --- |
-| `runAsNonRoot` / `runAsUser` | Giới hạn Unix identity trong container | Không tự thay MAC/seccomp |
-| `allowPrivilegeEscalation: false` | Cài đặt no-new-privileges trong Linux khi hỗ trợ | Bổ sung cho seccomp/LSM, không bảo vệ mọi hành vi |
-| `capabilities.drop: ["ALL"]` | Bỏ các Linux capabilities không cần thiết | Một số syscalls dù seccomp cho phép vẫn bị kernel capability check từ chối |
-| `readOnlyRootFilesystem: true` | Ngăn ghi vào root filesystem được mount read-only | AppArmor/SELinux cho phép ghi không vượt qua mount read-only |
-| `automountServiceAccountToken: false` | Không tự đưa API token vào Pod nếu app không cần | Giảm blast radius khi process bị khai thác |
-| `resources.requests/limits` | Kiểm soát placement, CPU/memory và áp lực node | Không thay profile bảo mật |
-| `NetworkPolicy` | Hạn chế mạng L3/L4 nếu CNI hỗ trợ | Không thay LSM hoặc AppArmor socket restrictions |
-| `Pod Security Admission` | Chặn các Pod specs không tuân policy | Không test hành vi thực runtime |
+| `runAsNonRoot` / `runAsUser` | Restricts Unix identity in container | Does not replace MAC/seccomp |
+| `allowPrivilegeEscalation: false` | Sets Linux `no-new-privileges` when supported | Complements seccomp/LSMs; does not block all actions |
+| `capabilities.drop: ["ALL"]` | Drops unnecessary Linux capabilities | Syscalls allowed by seccomp still fail kernel capability checks if dropped |
+| `readOnlyRootFilesystem: true` | Prevents writes to read-only root filesystem | AppArmor/SELinux write rules cannot bypass a read-only mount |
+| `automountServiceAccountToken: false` | Prevents mounting API token if unneeded | Shrinks blast radius if process is compromised |
+| `resources.requests/limits` | Controls scheduling, CPU/memory, node pressure | Does not replace security profiles |
+| `NetworkPolicy` | Constrains L3/L4 traffic where CNI supports it | Does not replace LSMs or AppArmor socket rules |
+| `Pod Security Admission` | Blocks non-compliant Pod specs | Does not test runtime behavior |
 
-**`allowPrivilegeEscalation: false` không có hiệu quả kỳ vọng ở mọi trường hợp đặc biệt** như privileged containers hoặc những capabilities/configurations tạo đặc quyền cao; một số thiết lập có thể buộc behavior khác. Đừng coi đó là lý do cấp privileged hay `CAP_SYS_ADMIN`.
+**`allowPrivilegeEscalation: false` does not provide expected behavior in special cases** such as `privileged` containers or configurations granting broad capabilities like `CAP_SYS_ADMIN`. Never use that as an excuse to grant `privileged` or `CAP_SYS_ADMIN`.
 
-### 7.1. Đặc biệt nguy hiểm: privileged và host namespaces
+### 7.1. High Risk: Privileged Mode and Host Namespaces
 
-Nếu Pod dùng:
+If a Pod uses:
 
 ~~~yaml
-# ANTI-PATTERN minh họa, KHÔNG apply
+# Illustrative ANTI-PATTERN, DO NOT apply
 securityContext:
   privileged: true
 ~~~
 
-runtime có thể vô hiệu hóa hoặc giảm đáng kể tác dụng của các cơ chế confinement ở container đặc quyền; đồng thời mount/device/capabilities tăng bề mặt tấn công. Không coi một profile Seccomp/AppArmor/SELinux khai thêm ở cùng Pod là “bù” đủ cho privileged.
+the runtime may disable or substantially weaken confinement mechanisms on privileged containers while expanding device, mount, and capability exposure. Never treat a Seccomp/AppArmor/SELinux profile on the same Pod as "compensating" for `privileged: true`.
 
-Với `hostPID`, `hostNetwork`, `hostIPC` hoặc hostPath nhạy cảm, độ cô lập và khả năng tác động node khác với Pod thông thường. Hãy dùng Pod Security policy và security review trước khi cấp.
+With `hostPID`, `hostNetwork`, `hostIPC`, or sensitive `hostPath`, isolation boundaries and node impact differ drastically from normal Pods. Require Pod Security policies and security review before granting them.
 
-### 7.2. ServiceAccount không thể thay Seccomp
+### 7.2. ServiceAccount Controls Do Not Replace Seccomp
 
-Một Pod không mount ServiceAccount token vẫn có thể có lỗ hổng trong native code và thử syscalls nguy hiểm. Ngược lại, Pod có RuntimeDefault seccomp nhưng gắn SA `cluster-admin` vẫn có rủi ro chiếm API server nếu credential lộ. **Phải harden cả đường Linux runtime lẫn quyền Kubernetes API**.
+A Pod with no ServiceAccount token mounted can still suffer native code vulnerabilities and attempt dangerous syscalls. Conversely, a Pod with `RuntimeDefault` seccomp bound to a `cluster-admin` ServiceAccount risks API server compromise if its token leaks. **Harden both Linux runtime boundaries and Kubernetes API permissions.**
 
-### 7.3. Quyền file của ứng dụng vẫn quan trọng
+### 7.3. Application File Permissions Still Matter
 
-Nếu Java app cần tạo file tạm, sử dụng một volume `emptyDir` hẹp với sizeLimit, non-root UID và fsGroup khi phù hợp. `readOnlyRootFilesystem` + Seccomp không tự tạo thư mục `/tmp` ghi được; app có thể lỗi `Read-only file system` vì thiếu volume, không phải vì Seccomp.
+If a Java app needs temporary files, mount a narrow `emptyDir` with `sizeLimit`, non-root UID, and `fsGroup` as appropriate. `readOnlyRootFilesystem` + Seccomp will not create a writable `/tmp`; an app failing with `Read-only file system` is missing a volume mount, not being blocked by Seccomp.
 
-Với SELinux enforcing, file còn phải có label phù hợp. Với AppArmor Localhost, profile phải cho phép đường dẫn mount app cần ghi. Không giải quyết bằng chmod 777 hoặc tắt profile cả node.
+With enforcing SELinux, files must also carry compatible labels. With `Localhost` AppArmor, the profile must permit the mounted path the app writes to. Never resolve either by running `chmod 777` or disabling profiles across a node.
 
-## 8. Preflight nền tảng trước khi chọn policy
+## 8. Platform Preflight Before Choosing Policies
 
-Không có một câu trả lời duy nhất “cluster này dùng AppArmor hay SELinux?” cho toàn bộ Kubernetes nếu nó có **nhiều node pools**, OS images hoặc container runtimes. Kiểm tra **đối tượng có thể chạy workload** và nguồn bảo chứng của đội platform.
+There is no single cluster-wide answer to "does this cluster use AppArmor or SELinux?" when a cluster spans **multiple node pools**, OS images, or container runtimes. Inspect the **nodes eligible to run your workload** and verify platform guarantees.
 
-### 8.1. Danh sách câu hỏi bắt buộc
+### 8.1. Mandatory Checklist of Questions
 
-1. Kubernetes server version và Pod API schema nào đang được hỗ trợ?
-2. Node pools được chạy Pod này là Linux hay Windows?
-3. Linux kernel có hỗ trợ và đang bật Seccomp filter không?
-4. Container runtime đang dùng là containerd, CRI-O hay lựa chọn khác; bản nào?
-5. `RuntimeDefault` Seccomp/AppArmor trên runtime đó bao gồm gì, có thay đổi sau node upgrade không?
-6. AppArmor LSM có bật không; local profiles nào đã load?
-7. SELinux có `Enforcing`, `Permissive` hay `Disabled`; container SELinux policy được cài thế nào?
-8. CSI/PV/backing filesystem có hỗ trợ SELinux labels/mount options mong đợi không?
-9. Namespace có PSS `Baseline`/`Restricted` qua PSA hoặc policy engine khác không?
-10. Pod có thể chuyển node khi scale, drain, rollout, node autoscaling hoặc failure không?
-11. Ai có trách nhiệm phân phối/rotate/revert node-level profiles, và có inventory được kiểm chứng?
-12. App có native/JVM libraries, filesystem paths, syscalls, sidecars hoặc init containers đặc thù không?
+1. What Kubernetes server version and Pod API schema are supported?
+2. Are target node pools running Linux or Windows?
+3. Does the Linux kernel support and enable Seccomp filters?
+4. Which container runtime (`containerd`, `CRI-O`, or other) and version is deployed?
+5. What do `RuntimeDefault` Seccomp/AppArmor profiles cover on that runtime, and can they change on node upgrades?
+6. Is the AppArmor LSM enabled, and which local profiles are loaded?
+7. Is SELinux `Enforcing`, `Permissive`, or `Disabled`, and how is container SELinux policy installed?
+8. Do CSI/PV/backing filesystems support expected SELinux labels and mount options?
+9. Does the namespace enforce PSS `Baseline`/`Restricted` via PSA or another policy engine?
+10. Can the Pod move across nodes during scaling, drains, rollouts, node autoscaling, or failures?
+11. Who manages distribution, rotation, and rollback of node-level profiles, and is there a verified inventory?
+12. Does the app use specific native/JVM libraries, filesystem paths, syscalls, sidecars, or init containers?
 
-### 8.2. Các lệnh Kubernetes API chỉ đọc
+### 8.2. Read-Only Kubernetes API Commands
 
 ~~~bash
 kubectl config current-context
@@ -683,7 +683,7 @@ kubectl get namespace TEN_NAMESPACE --show-labels
 kubectl get namespace TEN_NAMESPACE -o yaml
 ~~~
 
-Các lệnh kiểm tra cấu hình node metadata/Pod hiện tại nếu được RBAC cấp:
+Commands to inspect node metadata when RBAC permits:
 
 ~~~bash
 kubectl get node TEN_NODE \
@@ -696,9 +696,9 @@ kubectl get node TEN_NODE \
   -o jsonpath='{.status.nodeInfo.osImage}{"\n"}'
 ~~~
 
-**Đây là metadata, không trực tiếp xác nhận AppArmor/SELinux đang enforce.** Nếu `kubectl get node` bị RBAC từ chối, ghi `BLOCKED: insufficient read permissions` và nhờ đội platform cung cấp thông tin; không xin `cluster-admin` cho mục đích học.
+**These report metadata, not direct confirmation that AppArmor or SELinux is enforcing.** If `kubectl get node` is denied by RBAC, record `BLOCKED: insufficient read permissions` and ask the platform team for the information; never request `cluster-admin` for learning purposes.
 
-### 8.3. Kiểm tra field support ở API server
+### 8.3. Checking API Server Field Support
 
 ~~~bash
 kubectl explain pod.spec.securityContext.seccompProfile --api-version=v1
@@ -708,50 +708,50 @@ kubectl explain pod.spec.containers.securityContext.appArmorProfile --api-versio
 kubectl explain pod.spec.securityContext.seLinuxOptions --api-version=v1
 ~~~
 
-Nếu không có `appArmorProfile` trong schema cluster, đừng copy manifest có structured field vào môi trường đó rồi bỏ qua lỗi. Đối chiếu version/docs và chính sách chuyển từ legacy annotations nếu platform hỗ trợ.
+If `appArmorProfile` is missing from your cluster schema, do not copy structured manifests there and ignore the errors. Check version documentation and legacy annotation policies if supported by the platform.
 
-### 8.4. Host-level validation thuộc đội platform
+### 8.4. Host-Level Validation Belongs to the Platform Team
 
-Để xác minh LSM enforcement thật, platform team có thể dùng các công cụ trên **node đã được cấp quyền**:
+To verify actual LSM enforcement, platform teams can inspect **authorized nodes**:
 
 ~~~bash
-# CHỈ ví dụ commands để đội platform tra cứu trên node Linux được phép
+# ONLY example commands for platform teams on authorized Linux nodes
 cat /sys/kernel/security/lsm
 sudo aa-status
 getenforce
 sestatus
 ~~~
 
-Không phải distro nào cũng có mọi lệnh. `/sys/kernel/security/lsm` có thể không đọc được nếu securityfs chưa mount hoặc quyền hạn; kết quả còn cần phân tích kernel config. `getenforce`/`sestatus` chỉ có khi gói công cụ SELinux được cài. **Không chạy các lệnh trên node production khi chưa có quyền**; người học có thể dùng báo cáo capability đã được đội platform công bố.
+Not every distribution provides all of these commands. `/sys/kernel/security/lsm` may be unreadable if `securityfs` is unmounted or restricted, and output still requires kernel config context. `getenforce`/`sestatus` exist only when SELinux utilities are installed. **Never run commands on production nodes without authorization**; learners can rely on capability reports published by the platform team.
 
-### 8.5. Preflight cần hai loại bằng chứng
+### 8.5. Preflight Requires Two Types of Evidence
 
-| Bằng chứng | Xác nhận điều gì | Không xác nhận điều gì |
+| Evidence | Confirms | Does Not Confirm |
 | --- | --- | --- |
-| API schema chấp nhận `seccompProfile` | Kubernetes biết field Seccomp | Profile đã được runtime áp đầy đủ |
-| Node `operatingSystem: linux` | Workload phù hợp Linux OS | AppArmor/SELinux đã bật |
-| Pod `Running` | Container runtime khởi động được | Mọi syscall/path đều đang bị chặn theo ý định |
-| `/proc/self/status` có `Seccomp: 2` | Process được quan sát có seccomp filter mode | Filter rule chính xác/nguồn profile, hiệu quả mọi process |
-| `/proc/self/attr/current` hiển thị profile/context | Một LSM-related current process label/profile tùy node | Chính sách đầy đủ hoặc enforcement trên toàn cluster |
-| AppArmor host `aa-status` | Profile loaded/active trên node ấy | Profile có trên tất cả node pools |
-| SELinux `getenforce` | Trạng thái enforcing/permissive/disabled trên node ấy | Nhãn của từng PVC/Pod chính xác |
-| Runtime logs/Events | Có lỗi container/profile/mount | Lý do gốc nếu thiếu host audit logs |
+| API schema accepts `seccompProfile` | Kubernetes recognizes the Seccomp field | The runtime actually applied the profile |
+| Node `operatingSystem: linux` | Workload matches Linux OS | AppArmor/SELinux is enabled |
+| Pod `Running` | Container runtime started the container | Every intended syscall/path is blocked |
+| `/proc/self/status` shows `Seccomp: 2` | Observed process is in seccomp filter mode | Exact filter rules, profile source, or all processes |
+| `/proc/self/attr/current` shows profile/context | One LSM-related label/profile on the process per node | Complete policy or cluster-wide enforcement |
+| AppArmor host `aa-status` | Profiles loaded/active on that node | Profiles exist across all node pools |
+| SELinux `getenforce` | Enforcing/permissive/disabled state on that node | Exact labels on every PVC/Pod |
+| Runtime logs/Events | Container/profile/mount errors | Root cause if host audit logs are unavailable |
 
-**Không rút gọn preflight thành một lệnh “kubectl get pods”**. Phải biết nơi policy được thực thi.
+**Never reduce preflight to a single `kubectl get pods`.** Always know where policies are enforced.
 
-## 9. Lab cơ sở: chạy Pod non-root với Seccomp RuntimeDefault
+## 9. Baseline Lab: Running a Non-Root Pod with Seccomp RuntimeDefault
 
-Bài lab này cố ý **không tạo custom Seccomp/AppArmor policy, không cần privileged/hostPath, không đổi node configuration và không gọi syscall bị cấm**. Người học sẽ tạo một Pod đơn giản với `seccompProfile: RuntimeDefault`, các hardening flags phổ biến và đọc metadata tiến trình bên trong container. Chúng ta cũng sẽ kiểm tra sự khác nhau giữa **manifest**, **runtime behavior** và **kết quả ứng dụng**.
+This lab intentionally **creates no custom Seccomp/AppArmor policies, needs no `privileged`/`hostPath`, modifies no node configuration, and invokes no forbidden syscalls**. You will launch a simple Pod with `seccompProfile: RuntimeDefault` and standard hardening flags, then inspect process metadata inside the container. We will also distinguish **manifest**, **runtime behavior**, and **application outcome**.
 
-### 9.1. Điều kiện an toàn
+### 9.1. Safety Conditions
 
-- Chỉ thực hiện trên cluster thử nghiệm hoặc namespace riêng được đội platform cho phép.
-- Cần Linux nodes hỗ trợ Seccomp RuntimeDefault qua CRI/kubelet.
-- Có quyền tạo/đọc/xóa Pod/ConfigMap nếu cần, đọc logs, exec trong **namespace lab**.
-- Image `busybox:1.36` hoặc mirror nội bộ tương đương được cho phép.
-- Namespace không chứa dữ liệu thật, không có PVC/Secret cần giữ.
-- Nếu admission policy nghiêm ngặt hơn manifest, tuân theo policy; không gỡ PSA labels để chạy lab.
-- Không chạy công cụ `strace`, `perf`, `unshare`, `mount`, `bpf` hoặc syscall fuzzers để “thử chặn” trên node chung.
+- Run only on a test cluster or dedicated namespace approved by the platform team.
+- Requires Linux nodes supporting Seccomp `RuntimeDefault` via CRI/kubelet.
+- Requires permissions to create/read/delete Pods (and ConfigMaps if needed), read logs, and `exec` inside the **lab namespace**.
+- `busybox:1.36` or an approved internal mirror image is permitted.
+- Namespace contains no real data and no PVCs or Secrets to preserve.
+- If admission policy is stricter than the manifest, comply with the policy; never strip PSA labels to force the lab to run.
+- Never run `strace`, `perf`, `unshare`, `mount`, `bpf`, or syscall fuzzers to "test blocks" on shared nodes.
 
 Preflight:
 
@@ -761,9 +761,9 @@ kubectl get nodes -o wide
 kubectl get namespace workload-security-lab
 ~~~
 
-Nếu namespace `workload-security-lab` đã tồn tại mà không thuộc quyền bạn, **không sử dụng/xóa** nó. Chọn tên namespace riêng, cập nhật cả YAML và lệnh cho nhất quán.
+If `workload-security-lab` already exists and is not yours, **do not use or delete it**. Choose your own namespace name and update both YAML and commands consistently.
 
-Chỉ tạo namespace khi được phê duyệt:
+Create the namespace only when approved:
 
 ~~~bash
 kubectl create namespace workload-security-lab
@@ -775,11 +775,11 @@ kubectl auth can-i delete pods -n workload-security-lab
 kubectl get namespace workload-security-lab --show-labels
 ~~~
 
-**Nếu không có quyền**, ghi `BLOCKED: lab RBAC insufficient`. Không tự cấp ClusterRoleBinding, không đổi namespace Pod Security labels, không tạo privileged debug Pod.
+**If permissions are missing**, record `BLOCKED: lab RBAC insufficient`. Never grant yourself a `ClusterRoleBinding`, modify Pod Security labels on shared namespaces, or launch privileged debug Pods.
 
-### 9.2. Manifest Pod an toàn để quan sát
+### 9.2. Safe Observation Pod Manifest
 
-Lưu `seccomp-runtime-demo.yaml`:
+Save `seccomp-runtime-demo.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -840,21 +840,21 @@ spec:
         sizeLimit: 16Mi
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `nodeSelector: kubernetes.io/os: linux` tránh schedule sang Windows node; **không tự kiểm chứng Seccomp runtime support**.
-2. `seccompProfile: RuntimeDefault` yêu cầu profile mặc định của runtime.
-3. `runAsUser: 10001` và `runAsNonRoot: true` chạy non-root.
-4. `allowPrivilegeEscalation: false` và drop all capabilities giảm đặc quyền; không đủ thay Seccomp.
-5. `readOnlyRootFilesystem: true` ngăn ghi root layer; `/work` có `emptyDir` writable nhỏ để kiểm chứng app vẫn ghi được vào vùng cho phép.
-6. `automountServiceAccountToken: false` vì lab không cần gọi kube-apiserver từ bên trong Pod.
-7. `/proc/self/status` chỉ được **đọc** để quan sát mode/filter count, không lộ token hoặc nội dung nhạy cảm.
-8. Không tạo PVC, không mount hostPath và không có yêu cầu network ingress.
-9. `restartPolicy: Never` giữ lỗi container nếu có thay vì restart vô hạn che sự cố, nhưng không phải giới hạn số lần tạo Pod bởi các controller khác (lab không dùng controller).
+1. `nodeSelector: kubernetes.io/os: linux` prevents scheduling on Windows nodes; **it does not verify Seccomp runtime support itself**.
+2. `seccompProfile: RuntimeDefault` requests the runtime's default profile.
+3. `runAsUser: 10001` and `runAsNonRoot: true` enforce non-root execution.
+4. `allowPrivilegeEscalation: false` and dropping all capabilities reduce privileges without replacing Seccomp.
+5. `readOnlyRootFilesystem: true` blocks writes to the image layer; `/work` mounts a small writable `emptyDir` to confirm app writes succeed in permitted space.
+6. `automountServiceAccountToken: false` omits unneeded kube-apiserver tokens.
+7. `/proc/self/status` is **read-only** for observing mode/filter count, revealing no tokens or sensitive content.
+8. No PVCs, no `hostPath`, and no network ingress required.
+9. `restartPolicy: Never` preserves failures if any occur instead of looping restarts, though it does not limit Pod recreation by higher controllers (none are used here).
 
-Nếu image `busybox:1.36` trong môi trường cụ thể không có các tiện ích đã dùng hoặc có admission policy khác, cần thay bằng image lab được duyệt. Không bỏ `allowPrivilegeEscalation` hoặc thêm privileged chỉ để đi qua policy.
+If `busybox:1.36` lacks expected utilities or fails an image policy in your environment, swap in an approved lab image. Never remove `allowPrivilegeEscalation` or add `privileged` just to satisfy a policy.
 
-### 9.3. Apply và quan sát Pod
+### 9.3. Apply and Inspect the Pod
 
 ~~~bash
 kubectl apply -f seccomp-runtime-demo.yaml
@@ -864,7 +864,7 @@ kubectl -n workload-security-lab wait \
   --for=condition=Ready pod/seccomp-runtime-demo --timeout=120s
 ~~~
 
-Đọc logs:
+Inspect logs and spec:
 
 ~~~bash
 kubectl -n workload-security-lab logs seccomp-runtime-demo -c observer
@@ -874,24 +874,24 @@ kubectl -n workload-security-lab get pod seccomp-runtime-demo \
   -o jsonpath='{.spec.containers[0].securityContext.allowPrivilegeEscalation}{"\n"}'
 ~~~
 
-Kỳ vọng:
+Expected output:
 
 ~~~text
 POD_STARTED
 uid=10001(...) gid=10001(...)
 RUNTIME_PROFILE_INSPECTION
 Seccomp:    2
-Seccomp_filters: 1 hoặc số khác, nếu kernel cung cấp trường này
+Seccomp_filters: 1 or another number if exposed by the kernel
 VOLUME_WRITE_TEST
 demo-only
 DONE_OBSERVING
 ~~~
 
-**Không dùng số filter cụ thể là tiêu chí PASS cứng.** Kernel/runtime có thể stack nhiều filters và process được quan sát bởi `grep` có thể có bối cảnh khác process chính; giá trị phụ thuộc kernel/version. `Seccomp: 2` thường báo process đang ở **filter mode**, nhưng **không xác định nội dung filter, nguồn policy hay bảo đảm mọi child process đều giống nhau**.
+**Do not treat a specific filter count as a rigid PASS criterion.** Kernels and runtimes may stack multiple filters, and the `grep` process itself may differ slightly from the main process; values depend on kernel/version. `Seccomp: 2` indicates **filter mode**, yet **does not specify exact filter rules, policy origin, or guarantee uniformity across child processes**.
 
-Nếu `Seccomp: 0` hoặc trường vắng mặt trong tình huống được kỳ vọng có Seccomp RuntimeDefault, cần điều tra runtime/kernel/Pod status; **không tự khẳng định PASS**. Nếu Pod không start, đọc Events và nhờ đội platform xác minh seccomp support.
+If `Seccomp: 0` or the field is absent when `RuntimeDefault` was expected, investigate runtime/kernel/Pod status rather than marking PASS. If the Pod fails to start, read Events and ask the platform team to confirm seccomp support.
 
-### 9.4. Kiểm tra bên trong bằng exec mà không chạy thao tác nguy hiểm
+### 9.4. Inspect Inside via Exec Without Risky Operations
 
 ~~~bash
 kubectl -n workload-security-lab exec seccomp-runtime-demo -c observer -- \
@@ -900,59 +900,59 @@ kubectl -n workload-security-lab exec seccomp-runtime-demo -c observer -- \
   sh -c 'grep "^NoNewPrivs:" /proc/self/status || true'
 ~~~
 
-Khi `NoNewPrivs: 1` xuất hiện, nó giúp quan sát một hardening property của process. **Không phải mọi kernel hiển thị cùng fields**, và nó không thay chứng cứ runtime profile hoặc kiểm tra attack surface thực tế. Lệnh `kubectl exec` tạo một process mới, nên phải hiểu `/proc/self/status` tại thời điểm lệnh chỉ phản ánh **process được chạy bởi exec**.
+Seeing `NoNewPrivs: 1` confirms a valuable process hardening attribute. **Not every kernel exposes identical fields**, and it does not substitute for runtime profile verification or real attack-surface testing. Remember `kubectl exec` spawns a new process, so `/proc/self/status` reflects **the exec'd process**.
 
-Kubernetes RBAC cho `pods/exec` là quyền nhạy cảm; chỉ chạy với Pod lab của bạn. Nếu thiếu quyền, bỏ bước này và dùng Pod logs; không cấp RBAC rộng để vượt hạn chế.
+Kubernetes `pods/exec` RBAC is sensitive; run it only on your lab Pod. If you lack permission, skip this step and rely on Pod logs rather than requesting broad RBAC.
 
-### 9.5. Phân biệt lỗi filesystem với profile
+### 9.5. Distinguish Filesystem Errors from Profile Errors
 
-Manifest dùng `readOnlyRootFilesystem: true` và một `emptyDir` tại `/work`. Vì vậy:
+The manifest sets `readOnlyRootFilesystem: true` and mounts an `emptyDir` at `/work`. Therefore:
 
 ~~~text
 /work/result.txt:
-  Tệp được tạo trong volume writable → kỳ vọng ghi thành công.
+  File created inside writable volume → expected to succeed.
 
 /tmp/somefile:
-  Không có writable mount tương ứng → có thể lỗi Read-only file system
-  nếu root filesystem không cho ghi.
+  No matching writable mount → expected Read-only file system error
+  if the root filesystem forbids writes.
 ~~~
 
-Nếu ứng dụng Java cần `java.io.tmpdir`, container có thể mount `emptyDir` tại `/tmp` với quyền và giới hạn phù hợp; đây là bài toán filesystem mount. **Không vô hiệu hóa Seccomp vì thấy lỗi `Read-only file system`.**
+If a Java app needs `java.io.tmpdir`, mount an `emptyDir` at `/tmp` with appropriate permissions and limits; that is a filesystem mount issue. **Never disable Seccomp because you saw `Read-only file system`.**
 
-### 9.6. Ma trận kết quả
+### 9.6. Results Matrix
 
-| Quan sát | Kỳ vọng | Diễn giải |
+| Observation | Expectation | Interpretation |
 | --- | --- | --- |
-| Pod được API nhận | Có nếu admission policy cho phép | Schema valid; chưa chứng minh runtime |
-| Pod Running/Ready | Có nếu runtime hỗ trợ profile và image hoạt động | Container khởi động |
-| `spec.securityContext.seccompProfile.type` | `RuntimeDefault` | Desired configuration đúng |
-| Process có `Seccomp: 2` | Thường có trên Linux seccomp filter | Có filter mode, không suy ra exact rules |
-| `/work/result.txt` | Có nội dung giả `demo-only` | Writable volume hoạt động |
-| `readOnlyRootFilesystem` | `true` | Root filesystem không writable theo runtime |
+| Pod accepted by API | Yes if admission permits | Valid schema; does not prove runtime |
+| Pod Running/Ready | Yes if runtime supports profile and image works | Container started |
+| `spec.securityContext.seccompProfile.type` | `RuntimeDefault` | Desired configuration set properly |
+| Process shows `Seccomp: 2` | Typical for Linux seccomp filter | Filter mode active; does not prove exact rules |
+| `/work/result.txt` | Contains dummy text `demo-only` | Writable volume works |
+| `readOnlyRootFilesystem` | `true` | Root filesystem non-writable per runtime |
 | `allowPrivilegeEscalation` | `false` | Desired container hardening |
-| ServiceAccount token | Không tự mount theo Pod config | Giảm credential exposure |
-| Host filesystem / node profiles | **Không bị sửa** | Lab không cần quyền node |
+| ServiceAccount token | Not auto-mounted per Pod spec | Reduced credential exposure |
+| Host filesystem / node profiles | **Untouched** | Lab needs no node privileges |
 
-**PASS lab:** Pod chạy với cấu hình RuntimeDefault/non-root, thực hiện được phép thử ghi `emptyDir`, metadata tiến trình phù hợp, không sửa node. Nếu cluster thiếu Seccomp support, ghi `BLOCKED: node/runtime Seccomp unavailable` thay vì tắt profile để báo PASS.
+**Lab PASS:** Pod runs with `RuntimeDefault`/non-root settings, `emptyDir` write check succeeds, process metadata matches, and no node configuration was modified. If the cluster lacks Seccomp support, record `BLOCKED: node/runtime Seccomp unavailable` instead of disabling the profile to force a PASS.
 
-## 10. Nhánh AppArmor tùy chọn: chỉ khi platform xác nhận hỗ trợ
+## 10. Optional AppArmor Branch: Only When Confirmed Supported by Platform
 
-Nhánh này **không bắt buộc** và **không áp trên node chưa xác minh có AppArmor**. Mục tiêu là kiểm tra manifest structured `appArmorProfile: RuntimeDefault` và quan sát container, **không tạo profile tùy ý hoặc chỉnh node**.
+This branch is **optional** and **must not run on nodes unverified for AppArmor**. The goal is testing a structured `appArmorProfile: RuntimeDefault` manifest and observing the container—**never creating custom profiles or modifying nodes**.
 
-### 10.1. Preflight AppArmor riêng
+### 10.1. AppArmor-Specific Preflight
 
-- API server hỗ trợ `appArmorProfile` trong Pod securityContext.
-- Node Linux trong pool thử nghiệm bật AppArmor LSM.
-- Container runtime hỗ trợ `RuntimeDefault` AppArmor.
-- Namespace/admission policies cho phép cấu hình này.
-- Platform bảo đảm Pod chỉ được schedule trên node phù hợp hoặc node pool hỗ trợ đồng nhất.
-- Có người quản lý node available để xem host logs nếu container fail.
+- API server supports `appArmorProfile` in Pod `securityContext`.
+- Linux nodes in the test pool have the AppArmor LSM enabled.
+- Container runtime supports `RuntimeDefault` AppArmor.
+- Namespace/admission policies allow this configuration.
+- Platform guarantees the Pod schedules onto compatible nodes or a uniform node pool.
+- A node administrator is available to inspect host logs if container startup fails.
 
-Nếu bất kỳ điều kiện nào chưa xác minh: **SKIP: AppArmor capability not confirmed**. Không suy AppArmor được bật chỉ vì có field YAML.
+If any prerequisite is unconfirmed: **SKIP: AppArmor capability not confirmed**. Never assume AppArmor is active merely because the YAML field exists.
 
-### 10.2. Manifest thử nghiệm AppArmor
+### 10.2. AppArmor Test Manifest
 
-Lưu `apparmor-runtime-demo.yaml`:
+Save `apparmor-runtime-demo.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1003,7 +1003,7 @@ spec:
           drop: ["ALL"]
 ~~~
 
-AppArmor profile mặc định của runtime có thể khác nhau; `/proc/self/attr/current` thể hiện LSM current process attribute **theo kernel/configuration**, không phải API ổn định cho biết chắc toàn bộ AppArmor rules. Khi AppArmor/LSM khác nhau, nội dung có thể không tương tự ví dụ. Đội platform xác nhận host profile state qua công cụ quản trị thích hợp.
+Default AppArmor profiles vary across runtimes; `/proc/self/attr/current` reports the current LSM process attribute **per kernel/configuration**, not a stable API detailing every AppArmor rule. Output varies across AppArmor/LSM setups. The platform team confirms host profile state using host admin tools.
 
 ~~~bash
 kubectl apply -f apparmor-runtime-demo.yaml
@@ -1012,30 +1012,30 @@ kubectl -n workload-security-lab describe pod apparmor-runtime-demo
 kubectl -n workload-security-lab logs apparmor-runtime-demo -c observer
 ~~~
 
-Nếu API server reject `appArmorProfile` hoặc container không khởi động do AppArmor support, ghi rõ **BLOCKED/SKIPPED** và để đội platform điều tra. **Không đổi sang `Unconfined` để coi là đã kiểm thử AppArmor.** Một Pod chạy với Unconfined không minh chứng profile AppArmor có hiệu lực.
+If the API server rejects `appArmorProfile` or the container fails to start due to AppArmor support, record **BLOCKED/SKIPPED** and hand off to the platform team. **Never switch to `Unconfined` and claim you tested AppArmor.** A Pod running `Unconfined` demonstrates zero AppArmor confinement.
 
-### 10.3. Chỉ quan sát profile, không tấn công hệ thống
+### 10.3. Observe Profiles Only, Do Not Probe Host Files
 
-Không chạy chương trình thử đọc host files, không mount `/etc/shadow` hoặc filesystem node, không tạo `CAP_SYS_ADMIN` để quan sát AppArmor. Mọi thử nghiệm policy denial cụ thể cần **profile/target files giả trên node thử nghiệm được platform quản lý**, kèm audit và rollback riêng. Không ép chạy trên sản phẩm production.
+Never try reading host files, mounting `/etc/shadow` or node filesystems, or granting `CAP_SYS_ADMIN` to test AppArmor. Testing explicit policy denials requires **dummy profiles and target files on a platform-managed test node** with dedicated auditing and rollback—never in production.
 
-## 11. Nhánh SELinux tùy chọn: phân tích nhãn, không sửa policy
+## 11. Optional SELinux Branch: Inspect Labels Without Altering Policies
 
-Nhánh này phù hợp khi cluster có node Linux **SELinux Enforcing**, đội platform đã công bố container policy/label management. Để tránh phụ thuộc CSI/volume context không xác minh, bài lab **không yêu cầu tự đặt `seLinuxOptions`**. Chúng ta sẽ đọc labels/process context từ nguồn có sẵn nếu platform cho phép.
+This branch applies when the cluster runs **SELinux Enforcing** Linux nodes and the platform team has documented container policy/label management. To avoid unverified CSI/volume context dependencies, this lab **does not ask you to set custom `seLinuxOptions`**. Instead, inspect labels and process context from available read-only sources if permitted.
 
-### 11.1. Những gì cần biết trước
+### 11.1. What You Must Know First
 
-1. Node SELinux state `Enforcing`/`Permissive`/`Disabled`?
-2. Container process default context/type được runtime cấp là gì?
-3. Storage volumes có dùng SELinux mount labeling/relabeling không, và driver hỗ trợ gì?
-4. Distro/kernel và K8s/CSI versions có bug/limitations nào trong policy chuẩn của tổ chức?
-5. Có quy định multi-Pod shared PVC/SELinux categories không?
-6. Có kênh quan sát AVC logs bởi đội platform không?
+1. Is the node SELinux state `Enforcing`, `Permissive`, or `Disabled`?
+2. What default context/type does the runtime assign to container processes?
+3. Do storage volumes use SELinux mount labeling/relabeling, and what does the driver support?
+4. Do the distro/kernel and K8s/CSI versions have known bugs or limitations in organizational policy?
+5. Are there rules for multi-Pod shared PVCs and SELinux categories?
+6. Is there a platform-managed channel to inspect AVC logs?
 
-Nếu thiếu các điều kiện, **SKIP: SELinux state/policy unknown**. Không tự chạy `setenforce`, `semanage`, `chcon` hay `restorecon` trên host/PVC.
+If any of these are missing, **SKIP: SELinux state/policy unknown**. Never run `setenforce`, `semanage`, `chcon`, or `restorecon` on hosts or PVCs.
 
-### 11.2. Quan sát read-only không đặt nhãn tùy tiện
+### 11.2. Read-Only Inspection Without Arbitrary Labeling
 
-Nếu Pod `seccomp-runtime-demo` của lab đang chạy trên node SELinux phù hợp, có thể thử:
+If the lab Pod `seccomp-runtime-demo` is running on an SELinux node, you may check:
 
 ~~~bash
 kubectl -n workload-security-lab get pod seccomp-runtime-demo -o wide
@@ -1043,127 +1043,127 @@ kubectl -n workload-security-lab exec seccomp-runtime-demo -c observer -- \
   sh -c 'if [ -r /proc/self/attr/current ]; then cat /proc/self/attr/current; else echo unavailable; fi'
 ~~~
 
-**Giá trị này có thể đến từ LSM hiện hành khác tùy node**; đừng suy chắc `SELinux` chỉ từ nội dung của file nếu kernel chạy nhiều LSM. Kiểm chứng SELinux state/context qua thông tin node đã được platform cung cấp.
+**This value may come from a different active LSM depending on the node**; do not assume `SELinux` from the file output alone if multiple LSMs exist. Verify SELinux state/context using platform-provided node details.
 
-Đội platform có thể quan sát logs trên host theo policy:
+Platform admins can inspect host logs per policy:
 
 ~~~bash
-# CHỈ ví dụ cho đội quản trị node Linux SELinux, không chạy trong Pod lab
+# ONLY example for Linux SELinux node admins, NOT run inside a lab Pod
 getenforce
 sestatus
 sudo ausearch -m AVC -ts recent
 ~~~
 
-Log AVC có thể chứa đường dẫn, nhãn, process names hoặc thông tin nhạy cảm của workload khác. Không sao chép raw audit logs vào nơi công khai; lọc theo thời gian, Pod/node và incident ID.
+AVC logs can reveal paths, labels, process names, or sensitive details from other workloads. Never paste raw audit logs into public channels; filter strictly by timestamp, Pod/node, and incident ID.
 
-### 11.3. Không tạo PVC thật chỉ để gây lỗi label
+### 11.3. Never Create Real PVCs Just to Trigger Label Errors
 
-SELinux volume labeling là vấn đề giao nhau giữa **process context**, **filesystem labels** và **CSI/runtime mount behavior**. Không nên tạo data volume/privileged Pod, gán nhãn giả rồi cố tạo AVC trong cluster dùng chung. Nếu phải kiểm thử, storage/platform team chuẩn bị một PVC lab cô lập, policy đã review, dữ liệu giả, snapshot/backup nếu cần và quy trình revert.
+SELinux volume labeling sits at the intersection of **process context**, **filesystem labels**, and **CSI/runtime mount behavior**. Never create data volumes or privileged Pods with fake labels just to trigger AVCs in a shared cluster. When testing is required, storage/platform teams prepare an isolated lab PVC with reviewed policy, dummy data, snapshots/backups, and revert procedures.
 
-**Đầu ra hợp lệ của nhánh SELinux là một bản nhận định về capability/labels** chứ không nhất thiết là Pod có một denial. Mục tiêu học là hiểu vì sao file mode đúng vẫn có thể bị SELinux từ chối, chứ không phải tự làm hỏng data volume để xem lỗi.
+**A valid outcome for the SELinux branch is an assessment of node capabilities and labels**, not necessarily reproducing a denial. The goal is understanding why valid Unix file modes can still be denied by SELinux, not corrupting data volumes to force errors.
 
-## 12. Workload chạy qua nhiều node: compatibility không phải chuyện phụ
+## 12. Multi-Node Workloads: Compatibility Is Not a Minor Detail
 
-Một Deployment với nhiều replicas có thể được scheduler đặt trên nhiều nodes. Khi node pool autoscale, drain, upgrade hoặc gặp failure, Pod mới có thể đi tới node **khác**. Đối với custom security profiles, các node có thể không tương đương.
+A multi-replica Deployment spreads Pods across multiple nodes. During node pool autoscaling, drains, upgrades, or failures, new Pods may land on **different nodes**. For custom security profiles, nodes may not be uniform.
 
-### 12.1. Ví dụ tình huống profile không đồng nhất
+### 12.1. Example of Heterogeneous Profile Support
 
 ~~~text
-Cluster có hai node pools:
+Cluster with two node pools:
 
 Pool A:
   Linux + containerd
-  Seccomp RuntimeDefault: đã kiểm chứng
-  AppArmor: bật; profile "web-confined-v1" đã load
-  SELinux: không dùng theo platform baseline
+  Seccomp RuntimeDefault: verified
+  AppArmor: enabled; profile "web-confined-v1" loaded
+  SELinux: inactive per platform baseline
 
 Pool B:
-  Linux + runtime khác
-  Seccomp RuntimeDefault: đã kiểm chứng
-  AppArmor: không hỗ trợ local profile mong đợi
-  SELinux: có Enforcing theo policy riêng
+  Linux + different runtime
+  Seccomp RuntimeDefault: verified
+  AppArmor: missing expected local profile
+  SELinux: Enforcing under separate policy
 
 Pod:
   appArmorProfile: Localhost
   localhostProfile: web-confined-v1
 
-Scheduler đặt Pod vào Pool B
-  → có thể fail container startup vì profile không có.
+Scheduler places Pod onto Pool B
+  → container startup can fail due to missing profile.
 ~~~
 
-**Scheduler không tự hiểu từng profile đã load trên node** chỉ từ `appArmorProfile.localhostProfile` hoặc `seccompProfile.localhostProfile`. Không trông đợi Kubernetes tự chọn node có đúng profile nếu không có scheduling constraints/platform integration tương ứng.
+**The scheduler does not automatically know which local profiles are loaded on each node** solely from `appArmorProfile.localhostProfile` or `seccompProfile.localhostProfile`. Do not expect Kubernetes to avoid incompatible nodes unless scheduling constraints and platform integration explicitly enforce it.
 
-### 12.2. Phân phối profile như một node capability có version
+### 12.2. Distribute Profiles as Versioned Node Capabilities
 
-Đội platform nên quản lý:
+The platform team should manage:
 
-- Node image/AMI/container host OS và kernel version.
-- CRI/runtime version, Seccomp default profile version.
-- AppArmor local profile names/hash/loaded state.
-- Seccomp Localhost file paths/hash và quyền đọc của kubelet/runtime.
-- SELinux policy modules, enforcing state, context ranges và CSI support.
-- Node labels/taints/tolerations hoặc dedicated pools phản ánh capability **đã xác minh**, không do app tự ghi tùy ý.
-- DaemonSet hoặc node configuration automation cho việc phân phối profile, nếu tổ chức cho phép, với quyền hẹp và update plan.
-- Kiểm tra upgrade và rollback khi có kernel/CRI/Kubernetes/CSI version mới.
+- Node image/AMI, host OS, and kernel version.
+- CRI/runtime version and default Seccomp profile version.
+- AppArmor local profile names, hashes, and loaded state.
+- Seccomp `Localhost` JSON file paths, hashes, and kubelet/runtime read permissions.
+- SELinux policy modules, enforcing state, context ranges, and CSI support.
+- Platform-managed node labels, taints/tolerations, or dedicated pools reflecting **verified** capabilities (never user-editable).
+- DaemonSets or node configuration automation for profile distribution if permitted, with narrow privileges and an update plan.
+- Upgrade and rollback testing whenever kernel, CRI, Kubernetes, or CSI versions change.
 
-**Không khuyến nghị DaemonSet privileged tự copy profile vào hostPath trong bài học**; việc đó cần threat model và pipeline deployment riêng của platform.
+**This lesson does not recommend privileged DaemonSets copying profiles to `hostPath`**; that requires a dedicated platform threat model and deployment pipeline.
 
-### 12.3. Node labels chỉ hữu ích khi đáng tin
+### 12.3. Node Labels Are Useful Only When Trustworthy
 
-Nếu platform đã đánh nhãn một node pool:
+If the platform labels a node pool:
 
 ~~~yaml
-# Giá trị nhãn hoàn toàn minh họa; phải do platform quản lý
+# Label value is purely illustrative; must be managed by the platform
 spec:
   nodeSelector:
     kubernetes.io/os: linux
     security.example.invalid/apparmor-web-v1: "ready"
 ~~~
 
-điều kiện này có thể giúp scheduler tránh node không hỗ trợ. Tuy nhiên tên nhãn ở đây **chỉ là ví dụ**, không tồn tại sẵn trong Kubernetes. Trước khi dùng, phải bảo đảm:
+this constraint helps keep the scheduler away from unsupported nodes. However, this label name **is only an example** and does not exist built-in in Kubernetes. Before relying on it, ensure:
 
-1. Label được cấp bởi **automation đáng tin** sau khi kiểm tra profile.
-2. Node không thể giả mạo readiness theo cách vượt chính sách tổ chức.
-3. Mọi node trong pool đều có cùng profile thực.
-4. Khi profile hỏng/đổi, label được cập nhật theo runbook.
-5. Pod có phương án khi node pool mất capacity.
+1. Labels are applied by **trusted automation** after verifying the profile.
+2. Nodes cannot spoof readiness labels to bypass organizational policy.
+3. Every node in that pool carries the exact same profile.
+4. When a profile breaks or updates, labels are updated per runbook.
+5. Pods have a fallback plan if that node pool loses capacity.
 
-**Node selector là điều kiện placement, không trực tiếp enforce syscall/LSM policy**.
+**A node selector governs placement, not syscall or LSM enforcement directly.**
 
-### 12.4. Cần xem init containers, sidecars và ephemeral containers
+### 12.4. Inspect Init Containers, Sidecars, and Ephemeral Containers
 
-Một Pod có:
+A Pod contains:
 
 ~~~text
-init container  → tạo cấu hình, chạy migration
-app container   → phục vụ HTTP/JVM
-sidecar         → thu log/proxy
-ephemeral debug container → quan sát khi được cấp quyền
+init container            → prepares config, runs migrations
+app container             → serves HTTP/JVM
+sidecar                   → collects logs / proxies traffic
+ephemeral debug container → inspects when authorized
 ~~~
 
-Mỗi container có thể khác image, capabilities và nhu cầu syscalls/filesystem. Nếu Pod-level Seccomp/AppArmor profile áp chung, **init container hoặc sidecar có thể thất bại dù app container chính hoạt động**. Nếu từng container override, profile có thể bị nới lỏng ở một container nhạy cảm.
+Each container may use a different image, capabilities, and syscalls/filesystem paths. If a Pod-level Seccomp or AppArmor profile applies broadly, **an init container or sidecar can fail even when the main app works**. Conversely, container-level overrides can weaken confinement on a sensitive container.
 
-Đặc biệt, ephemeral debug containers không phải lối tắt để bỏ Pod Security/LSM. Debugger thường cần các quyền như `pods/ephemeralcontainers` và có thể bị admission policy chi phối; không dùng đặc quyền tăng vọt để tránh profile denial.
+In particular, ephemeral debug containers are not a shortcut around Pod Security or LSMs. Debuggers require permissions such as `pods/ephemeralcontainers` and remain subject to admission policies; never escalate privileges to bypass profile denials.
 
-### 12.5. Profile tùy chỉnh có thể làm workload không Ready
+### 12.5. Custom Profiles Can Prevent Workloads from Becoming Ready
 
-Một ứng dụng Java có thể khởi động bình thường với runtime default nhưng bị từ chối khi thêm `Localhost`:
+A Java app may run fine under `RuntimeDefault`, yet fail under `Localhost`:
 
-- JVM cần `mmap`, `mprotect`, `futex`, timer/clone/thread primitives hoặc các syscalls khác mà allowlist quên.
-- DNS client/TLS library cần file/socket operations không được AppArmor cho phép.
-- Init container cần thực thi binary ở path bị profile cấm.
-- SELinux context của volume không phù hợp với process type.
-- CI/CD thay image có thêm native library hoặc code path mới.
+- The JVM needs `mmap`, `mprotect`, `futex`, timer/clone/thread primitives, or syscalls missed in the allowlist.
+- DNS clients or TLS libraries need file/socket operations disallowed by AppArmor.
+- An init container executes binaries in a path forbidden by the profile.
+- Volume SELinux contexts mismatch the process type.
+- A CI/CD image update introduces a new native library or code path.
 
-Phần “hardening thành công” phải kiểm tra **application readiness, business smoke tests, latency/throughput, logs và security policy enforcement**, không chỉ `kubectl apply` return exit code 0.
+"Successful hardening" must verify **application readiness, business smoke tests, latency/throughput, logs, and security policy enforcement**, not just `kubectl apply` returning exit code 0.
 
-## 13. Đưa profile tùy chỉnh vào production theo vòng thử nghiệm
+## 13. Promoting Custom Profiles to Production via Staged Rollouts
 
-Khi đội platform muốn tiến từ `RuntimeDefault` sang một Seccomp/AppArmor Localhost profile hoặc chỉnh SELinux policy, cần **quy trình kiểm soát thay đổi**, không sao chép ngay manifests vào namespace production.
+When moving from `RuntimeDefault` to a `Localhost` Seccomp/AppArmor profile or adjusting SELinux policies, follow a **controlled change workflow** rather than copying manifests straight into production namespaces.
 
-### 13.1. Pha 0 — Thống kê nền tảng
+### 13.1. Phase 0 — Platform Inventory
 
-Ghi:
+Record:
 
 ~~~text
 Kubernetes version:
@@ -1173,113 +1173,113 @@ Seccomp supported: yes/no/unknown
 AppArmor enabled + profiles: yes/no/unknown
 SELinux: enforcing/permissive/disabled/unknown
 PSA/PSS:
-Node pools capable:
+Capable node pools:
 Workload owner:
 Application language/native dependencies:
 Storage + CSI driver:
 Rollback owner:
 ~~~
 
-Không được điền “yes” bằng suy đoán. Với cluster managed, hỏi nhà cung cấp hoặc đội platform nếu node shell không được cấp.
+Never guess "yes." On managed clusters without node shell access, verify with the cloud provider or platform team.
 
-### 13.2. Pha 1 — Baseline `RuntimeDefault`
+### 13.2. Phase 1 — `RuntimeDefault` Baseline
 
-1. Chọn một workload canary **stateless, dữ liệu giả/có thể mất**, có readiness và rollback.
-2. Sử dụng `seccompProfile: RuntimeDefault` trên Linux.
-3. Kết hợp runAsNonRoot, drop caps, allowPrivilegeEscalation false, root filesystem read-only nếu app tương thích.
-4. Quan sát memory, CPU, exceptions, process exit code, service availability và security/audit logs.
-5. Kiểm tra deploy/rollout/eviction/Pod recreation trên các node đủ điều kiện.
+1. Select a **stateless canary workload with dummy/disposable data**, readiness probes, and rollback ready.
+2. Enable `seccompProfile: RuntimeDefault` on Linux.
+3. Pair with `runAsNonRoot`, `drop ALL` caps, `allowPrivilegeEscalation: false`, and RO rootfs if app-compatible.
+4. Monitor memory, CPU, exceptions, process exit codes, availability, and security/audit logs.
+5. Test deploys, rollouts, evictions, and Pod recreations across eligible nodes.
 
-Đây là mức baseline mạnh hơn để bắt đầu so với `Unconfined`, nhưng phải xác minh bằng tests.
+This provides a stronger starting baseline than `Unconfined`, though it must still be verified by tests.
 
-### 13.3. Pha 2 — Quan sát hành vi thực và threat model
+### 13.3. Phase 2 — Observe Actual Behavior and Threat Model
 
-Tập hợp:
+Gather:
 
-- Hành vi syscalls của Java/native libraries theo workload scenarios.
-- Filesystem paths và mount points cần read/write/execute.
-- Capabilities thực sự dùng.
-- AppArmor policy audit (nếu dùng complain trên test node theo quản trị).
-- SELinux AVC logs và label/volume behavior.
-- Dependency versions, startup/shutdown paths và các tác vụ batch hiếm khi chạy.
+- Syscall behavior of Java/native libraries across realistic scenarios.
+- Filesystem paths and mount points needing read/write/execute.
+- Actually required capabilities.
+- AppArmor policy audit output (using complain mode on authorized test nodes if applicable).
+- SELinux AVC logs and label/volume behavior.
+- Dependency versions, startup/shutdown paths, and infrequent batch jobs.
 
-**Không thu logs bằng cách vô hiệu hóa Seccomp/SELinux trên production nodes**. Nếu phải chạy công cụ trace/profiling có quyền cao, dùng môi trường riêng và làm theo security review.
+**Never collect logs by disabling Seccomp/SELinux on production nodes.** If privileged tracing or profiling tools are required, run them in an isolated environment following security review.
 
-### 13.4. Pha 3 — Tạo profile có version, phạm vi hẹp
+### 13.4. Phase 3 — Create Narrowly Scoped, Versioned Profiles
 
-Một profile thay đổi cần được lưu thành artifact được quản lý:
+Track each profile change as a managed artifact:
 
 ~~~text
 app: payments-api
 platform: linux / approved node pool
 profile: payments-seccomp-v3.json
-profile hash: SHA256 được inventory theo pipeline
-Kubernetes and CRI compatibility: đã test
-App image digest: sha256:... (minh họa)
+profile hash: SHA256 inventoried by pipeline
+Kubernetes and CRI compatibility: tested
+App image digest: sha256:... (illustrative)
 owner: platform security + app team
 change ticket: ...
 rollback profile: previous approved
 ~~~
 
-Đừng đặt tên chung `profile.json` mà không có version/ownership. Với AppArmor, tên profile load cũng cần mapping với version; với SELinux, policy module/context mapping cũng cần được quản lý.
+Avoid unversioned names like `profile.json` without ownership. For AppArmor, tie loaded profile names to versions; for SELinux, version policy modules and context mappings similarly.
 
-### 13.5. Pha 4 — Phân phối trước, schedule sau
+### 13.5. Phase 4 — Distribute First, Schedule Second
 
 ~~~mermaid
 flowchart TD
-    A["Approve node-level profile artifact"] --> B["Deploy vào test node pool"]
-    B --> C["Xác minh profile loaded / policy enforcing"]
-    C --> D["Gắn capability label đáng tin<br/>nếu platform dùng label"]
-    D --> E["Canary Pod chạy với profile mới"]
-    E --> F{"Readiness, smoke test, audit OK?"}
-    F -->|Không| R["Rollback Pod manifest/profile<br/>theo runbook"]
-    F -->|Có| G["Gradual rollout theo node pool<br/>và ứng dụng"]
+    A["Approve node-level profile artifact"] --> B["Deploy to test node pool"]
+    B --> C["Verify profile loaded / policy enforcing"]
+    C --> D["Apply trusted capability label<br/>if platform uses labels"]
+    D --> E["Run canary Pod with new profile"]
+    E --> F{"Readiness, smoke tests, audit OK?"}
+    F -->|No| R["Roll back Pod manifest/profile<br/>per runbook"]
+    F -->|Yes| G["Gradual rollout across node pools<br/>and applications"]
     G --> H["Monitoring + review"]
 ~~~
 
-Với custom profile, **không làm ngược** (apply Pod Localhost trước rồi mới copy file node), vì Pod có thể bị schedule vào node chưa sẵn sàng.
+For custom profiles, **never reverse the order** (applying `Localhost` Pods before copying files to nodes), or Pods may schedule onto unready nodes.
 
-### 13.6. Pha 5 — Canary và rollback có kiểm soát
+### 13.6. Phase 5 — Controlled Canary and Rollback
 
-Theo dõi:
+Monitor:
 
-- Replica Ready, request success/error rates và latency.
-- `CreateContainerConfigError`, `CreateContainerError`, `CrashLoopBackOff`.
-- Kubernetes Pod Events và runtime errors.
-- Seccomp-related denied syscalls, AppArmor denials, SELinux AVC theo logs sẵn có.
-- OOMKilled/CPU throttling/disk pressure (không nhất thiết do LSM).
-- Node placement và profile version.
+- Ready replicas, request success/error rates, and latency.
+- `CreateContainerConfigError`, `CreateContainerError`, and `CrashLoopBackOff`.
+- Kubernetes Pod Events and runtime errors.
+- Seccomp syscall denials, AppArmor denials, and SELinux AVCs in available logs.
+- `OOMKilled`, CPU throttling, and disk pressure (not necessarily LSM-related).
+- Node placement and profile version.
 
-Nếu canary gặp lỗi:
+If the canary fails:
 
-1. Dừng rollout, **không force xóa profile toàn node**.
-2. Xác định denied operation/profile/node có liên quan thật không.
-3. Nếu có sẵn previous approved profile, rollback **workload canary hoặc node profile** theo quy trình.
-4. Kiểm chứng data safety, phiên bản image và Pod readiness.
-5. Ghi lại đường hành vi hợp lệ bị chặn để cập nhật policy sau review.
+1. Halt the rollout; **do not force-delete profiles across all nodes**.
+2. Verify whether the denied operation, profile, or node actually caused the failure.
+3. If a previous approved profile exists, roll back the **canary workload or node profile** per procedure.
+4. Confirm data safety, image version, and Pod readiness.
+5. Record the legitimately blocked behavior to update the policy after review.
 
-**Rollback không đồng nghĩa đổi tất cả Pod sang `Unconfined`**. Nếu không có baseline an toàn, dừng phát hành và xử lý ở staging.
+**Rollback does not mean flipping all Pods to `Unconfined`.** If no safe baseline exists, halt the release and resolve it in staging.
 
-## 14. Khi ứng dụng bị từ chối: phân loại lỗi trước khi sửa
+## 14. When an App Is Denied: Classify the Failure Before Fixing
 
-Lỗi có thể xảy ra ở nhiều bước:
+Failures occur at multiple stages:
 
 ~~~mermaid
 flowchart TD
-    START["Pod hoặc ứng dụng lỗi"] --> STAGE{"Lỗi ở giai đoạn nào?"}
+    START["Pod or app failure"] --> STAGE{"Which stage failed?"}
     STAGE -->|API admission| A["PSA/PSS, validation,<br/>unknown fields, RBAC"]
-    STAGE -->|Container create/start| B["CRI, node capability,<br/>Localhost profile missing, SELinux context"]
-    STAGE -->|Process running| C["Syscall denied, file labels,<br/>AppArmor rules, Unix DAC"]
+    STAGE -->|Container create/start| B["CRI, node capability,<br/>missing Localhost profile, SELinux context"]
+    STAGE -->|Process running| C["Denied syscall, file labels,<br/>AppArmor rules, Unix DAC"]
     STAGE -->|HTTP service| D["NetworkPolicy, readiness,<br/>app auth, TLS, service"]
-    C --> ERR{"Dấu hiệu gì?"}
-    ERR -->|EPERM / SIGSYS| S["Seccomp? capabilities? LSM?<br/>đối chiếu audit/node logs"]
+    C --> ERR{"What symptom?"}
+    ERR -->|EPERM / SIGSYS| S["Seccomp? capabilities? LSM?<br/>check audit/node logs"]
     ERR -->|AVC denial| SE["SELinux policy / label / volume"]
     ERR -->|AppArmor denied| AA["AppArmor loaded profile / rule"]
     ERR -->|Read-only filesystem| RO["Mount flags / writable volume"]
     ERR -->|Permission denied| PERM["UID/GID/DAC + LSM + path context"]
 ~~~
 
-### 14.1. Lệnh đọc trạng thái Kubernetes
+### 14.1. Read-Only Kubernetes Status Commands
 
 ~~~bash
 kubectl config current-context
@@ -1291,69 +1291,69 @@ kubectl -n TEN_NAMESPACE logs TEN_POD -c TEN_CONTAINER
 kubectl -n TEN_NAMESPACE logs TEN_POD -c TEN_CONTAINER --previous
 ~~~
 
-Không phải lúc nào `logs --previous` cũng có nội dung; nó chỉ hữu ích khi có instance container trước còn log được giữ. Nếu container **chưa từng khởi động**, application logs có thể rỗng; kiểm tra Events và runtime logs phía platform.
+`logs --previous` is not always populated; it helps only when a prior container instance retained logs. If the container **never started**, application logs will be empty—check Events and platform-side runtime logs.
 
-### 14.2. Phân biệt API rejection với runtime denial
+### 14.2. Distinguishing API Rejection from Runtime Denial
 
-| Thời điểm | Dấu hiệu | Có khả năng |
+| Stage | Symptom | Likely Layer |
 | --- | --- | --- |
-| `kubectl apply` bị từ chối | `Forbidden`, violated PodSecurity Restricted, unknown/invalid field | Admission/RBAC/API schema |
-| Pod được tạo nhưng container `Waiting` | `CreateContainerConfigError` / `CreateContainerError`, profile unavailable | Node/CRI/AppArmor/Seccomp/SELinux config |
-| Pod `Running` rồi process exit | Exit code, app error, `CrashLoopBackOff` nếu restart | Syscall/file denial hoặc bug ứng dụng |
-| App chạy nhưng file access fail | `Permission denied` hoặc AVC | DAC, AppArmor, SELinux, mount |
-| App chạy nhưng không gọi được service | Connection refused/timeout/HTTP 401 | NetworkPolicy, Service, TLS, app AuthN; không tự suy LSM |
+| `kubectl apply` rejected | `Forbidden`, violated PodSecurity Restricted, unknown/invalid field | Admission/RBAC/API schema |
+| Pod created, container `Waiting` | `CreateContainerConfigError` / `CreateContainerError`, profile unavailable | Node/CRI/AppArmor/Seccomp/SELinux config |
+| Pod `Running`, then process exits | Exit code, app error, `CrashLoopBackOff` on restarts | Syscall/file denial or app bug |
+| App runs, file access fails | `Permission denied` or AVC | DAC, AppArmor, SELinux, mount |
+| App runs, cannot reach service | Connection refused/timeout/HTTP 401 | NetworkPolicy, Service, TLS, app AuthN; do not assume LSM |
 
-Không sửa API admission error bằng cách thay SELinux labels; không sửa syscall denial bằng RoleBinding Kubernetes.
+Never fix an API admission error by editing SELinux labels, and never fix a syscall denial with a Kubernetes RoleBinding.
 
-### 14.3. Triệu chứng Seccomp
+### 14.3. Seccomp Symptoms
 
-Một số patterns:
+Common patterns:
 
 ~~~text
-Ứng dụng:
+Application:
   Operation not permitted
-  syscall trả EPERM
+  syscall returns EPERM
   Bad system call / SIGSYS
 
 Pod:
-  Process exited, có thể restart
+  Process exited, may restart
 
 Node:
-  Audit/seccomp records nếu pipeline logging có cấu hình
+  Audit/seccomp records if logging pipeline is configured
 ~~~
 
-**`EPERM` cực kỳ đa nghĩa**, có thể do capability, UID, LSM, namespace hoặc runtime. Để kết luận Seccomp:
+**`EPERM` is highly ambiguous**—it can come from capabilities, UID, LSMs, namespaces, or the runtime. To confirm Seccomp:
 
-1. Biết Pod/container đang dùng profile nào.
-2. Biết syscall hoặc hành động nào thất bại, nếu xác định được.
-3. Đối chiếu log/audit của node khi được phép.
-4. Kiểm tra sự kiện bắt đầu sau change profile/CRI/kernel image.
-5. Thử lại workload canary với **previous approved profile** theo rollback runbook, không thử mã khai thác hoặc disable toàn cluster.
+1. Identify which profile the Pod/container uses.
+2. Identify the exact failing syscall or operation if visible.
+3. Cross-check node audit/kernel logs where authorized.
+4. Verify whether the issue began after a profile, CRI, or kernel image change.
+5. Re-test the canary workload with the **previous approved profile** per rollback runbook—never run exploits or disable filters cluster-wide.
 
-Không dựa vào việc JVM báo `IOException: Permission denied` để kết luận Seccomp chặn `openat` mà không có thêm bằng chứng.
+Never jump from a JVM `IOException: Permission denied` to "Seccomp blocked `openat`" without corroborating evidence.
 
-### 14.4. Triệu chứng AppArmor
+### 14.4. AppArmor Symptoms
 
-AppArmor denial có thể được ghi ở host audit/kernel logs tùy distro. Log minh họa:
+AppArmor denials appear in host audit or kernel logs depending on distro. Illustrative log:
 
 ~~~text
 apparmor="DENIED" operation="open" profile="web-confined-v1"
 name="/work/cache.db" requested_mask="w" denied_mask="w"
 ~~~
 
-Đây là **chuỗi ví dụ cấu trúc**, không phải output thật của lab. Khi thấy:
+This is a **structural example**, not real lab output. When observed:
 
-- Xác nhận profile thực đang gắn với process.
-- Kiểm tra file path trong mount namespace và path rule tương ứng.
-- Kiểm tra profile đã load đúng version trên node.
-- Kiểm tra app có thay đường ghi khi image update không.
-- Kiểm tra Unix DAC/volume mount permissions và readOnlyRootFilesystem.
+- Confirm which profile is actually attached to the process.
+- Check the file path inside the mount namespace against path rules.
+- Confirm the right profile version is loaded on the node.
+- Check whether an image update changed where the app writes.
+- Check Unix DAC/volume mount permissions and `readOnlyRootFilesystem`.
 
-**Không tự đổi complain/unconfined trên production nodes**; app owner và platform policy owner cần thống nhất sửa rule tối thiểu.
+**Never switch production nodes to complain or unconfined mode**; the app owner and platform policy owner should agree on the narrowest rule adjustment.
 
-### 14.5. Triệu chứng SELinux
+### 14.5. SELinux Symptoms
 
-SELinux thường để lại AVC records khi policy deny. Log minh họa:
+SELinux writes AVC records on policy denials. Illustrative log:
 
 ~~~text
 type=AVC ... denied { write } ...
@@ -1362,62 +1362,62 @@ tcontext=system_u:object_r:some_file_t:s0
 tclass=file
 ~~~
 
-Đội platform cần xác định:
+The platform team must determine:
 
-- Process context và file/mount target context.
-- Node SELinux state có Enforcing không.
-- Policy module và container-selinux version.
-- Volume mount/relabel behavior của CSI/runtime.
-- Pod securityContext `seLinuxOptions` có bị override sai không.
-- Đây là legitimate access cần policy cho phép hay behavior không nên cho phép.
+- Process context and file/mount target context.
+- Whether the node SELinux state is `Enforcing`.
+- Active policy modules and `container-selinux` version.
+- CSI/runtime volume mount and relabel behavior.
+- Whether Pod `seLinuxOptions` was mis-overridden.
+- Whether this is legitimate access needing policy alignment or disallowed behavior.
 
-**Không sửa bằng `chmod 777`, `chcon -R` toàn bộ PV hoặc `setenforce 0` theo phản xạ.** Cần hiểu labels, storage sharing và blast radius.
+**Never reflexively "fix" it with `chmod 777`, `chcon -R` across a whole PV, or `setenforce 0`.** Understand labels, storage sharing, and blast radius first.
 
-### 14.6. Lỗi cần phân biệt khỏi cả ba cơ chế
+### 14.6. Errors to Distinguish from All Three Mechanisms
 
-| Triệu chứng | Có thể là gì ngoài Seccomp/AppArmor/SELinux? |
+| Symptom | What It Could Be Outside Seccomp/AppArmor/SELinux |
 | --- | --- |
 | `OOMKilled` | Container memory limit, JVM heap/native/tmpfs, node pressure |
 | `Insufficient memory/cpu` | Scheduler requests, node capacity, HPA/VPA, Quota |
-| `ImagePullBackOff` | Registry credentials/network/image policy |
-| `CreateContainerConfigError` | Secret/ConfigMap mount, env var, invalid securityContext |
-| `Read-only file system` | Root filesystem/mount read-only, thiếu emptyDir |
-| `Forbidden: cannot get pods` | Kubernetes RBAC cho ServiceAccount/operator |
-| HTTP 401/403 | Xác thực/phân quyền ứng dụng/Gateway |
-| Service timeout | NetworkPolicy/CNI/DNS/Service endpoints/readiness |
-| PVC mount error | CSI StorageClass/PV/PVC/topology/fsgroup/SELinux labeling |
-| `Permission denied` | Unix UID/GID/mode/ACL, container filesystem, LSM hoặc capabilities |
+| `ImagePullBackOff` | Registry credentials, network, or image policy |
+| `CreateContainerConfigError` | Secret/ConfigMap mount, env var, invalid `securityContext` |
+| `Read-only file system` | Read-only rootfs/mount, missing `emptyDir` |
+| `Forbidden: cannot get pods` | Kubernetes RBAC for ServiceAccount or operator |
+| HTTP 401/403 | Application or Gateway authentication/authorization |
+| Service timeout | NetworkPolicy, CNI, DNS, Service endpoints, readiness |
+| PVC mount error | CSI StorageClass, PV/PVC, topology, `fsGroup`, SELinux labeling |
+| `Permission denied` | Unix UID/GID/mode/ACLs, container filesystem, LSM, or capabilities |
 
-Một hồ sơ điều tra tốt phải **chỉ rõ loại lỗi và lớp nào trả lỗi**, không coi mọi “permission denied” là lý do tắt security profile.
+A solid investigation report **pinpoints the exact error type and denying layer**, rather than treating every "permission denied" as an excuse to disable security profiles.
 
-## 15. Ma trận kiểm chứng nhiều lớp
+## 15. Multi-Layer Verification Matrix
 
-| Bước | Lệnh/bằng chứng | Kết luận hợp lệ |
+| Step | Command / Evidence | Valid Conclusion |
 | --- | --- | --- |
-| Context đúng? | `kubectl config current-context` | Đang nói với cluster nào |
-| Pod hợp schema/admission? | `kubectl apply --dry-run=server -f manifest.yaml` khi được phép | API server có thể chấp nhận manifest; chưa xác nhận runtime |
-| Pod chạy Linux? | `spec.nodeSelector` và `status.nodeName`, Node OS metadata | Workload đặt lên node Linux |
-| Seccomp desired? | `spec.securityContext.seccompProfile` | Khai báo profile gì |
-| Seccomp runtime? | `/proc/self/status` và node runtime audit khi có | Một process có filter mode; cần thêm chứng cứ exact profile |
-| AppArmor desired? | `appArmorProfile` field hoặc legacy annotation đúng version | Khai profile gì |
-| AppArmor loaded/enforced? | Node inventory/`aa-status` và denial logs | Tình trạng node/profile cụ thể |
-| SELinux state? | Node `getenforce`/`sestatus` | Enforcing/Permissive/Disabled trên node |
-| SELinux access? | AVC logs, process/file labels, CSI mount behavior | Policy có liên quan và vì sao bị deny |
-| File Unix DAC? | `id`, file owner/mode, mount read-only | UID/GID/permission layer |
-| Kubernetes API access? | `kubectl auth can-i` | Kubernetes RBAC/AuthZ, không phải LSM |
-| HTTP app access? | App token/session, Gateway, logs | Business authentication/authorization |
-| App healthy? | Readiness, smoke tests, latency/errors | Workload hoạt động sau hardening |
+| Right context? | `kubectl config current-context` | Which cluster you are talking to |
+| Valid schema/admission? | `kubectl apply --dry-run=server -f manifest.yaml` when permitted | API server accepts the manifest; does not verify runtime |
+| Runs on Linux? | `spec.nodeSelector`, `status.nodeName`, Node OS metadata | Workload placed on a Linux node |
+| Desired Seccomp? | `spec.securityContext.seccompProfile` | Which profile was requested |
+| Runtime Seccomp? | `/proc/self/status` and node runtime audit if available | Observed process has filter mode; further proof needed for exact rules |
+| Desired AppArmor? | `appArmorProfile` field or version-appropriate legacy annotation | Which profile was requested |
+| AppArmor loaded/enforced? | Node inventory/`aa-status` and denial logs | Specific node/profile enforcement status |
+| SELinux state? | Node `getenforce`/`sestatus` | Enforcing/Permissive/Disabled on that node |
+| SELinux access? | AVC logs, process/file labels, CSI mount behavior | Whether policy is involved and why it denied |
+| Unix file DAC? | `id`, file owner/mode, read-only mounts | UID/GID/permission layer |
+| Kubernetes API access? | `kubectl auth can-i` | Kubernetes RBAC/AuthZ, not LSM |
+| HTTP app access? | App tokens/sessions, Gateway, logs | Business authentication/authorization |
+| App healthy? | Readiness, smoke tests, latency/errors | Workload functions properly after hardening |
 
-**`--dry-run=server` không có nghĩa “profile file đã tồn tại trên node”**. Nó chỉ thử phía API server và admission, không bắt CRI tạo container với profile.
+**`--dry-run=server` does not mean "the profile file exists on the node."** It only tests the API server and admission, without asking CRI to instantiate the container.
 
-## 16. Ví dụ thực tế: harden Deployment Java mà không phá ứng dụng
+## 16. Practical Example: Hardening a Java Deployment Without Breaking the App
 
-Giả sử nhóm phát triển có một Spring Boot API chạy với Java 21, lắng nghe trên cổng 8080, cần ghi file tạm và trả HTTP health checks. Workload **không cần gọi kube-apiserver trực tiếp**.
+Suppose a team runs a Spring Boot API on Java 21, listening on port 8080, needing temporary files and serving HTTP health checks. The workload **does not call `kube-apiserver` directly**.
 
-### 16.1. Mẫu Pod template có baseline Seccomp
+### 16.1. Pod Template with Seccomp Baseline
 
 ~~~yaml
-# CHỈ trích đoạn Deployment.spec.template, không phải manifest độc lập
+# EXCERPT of Deployment.spec.template ONLY, not a standalone manifest
 metadata:
   labels:
     app: orders-api
@@ -1470,73 +1470,73 @@ spec:
         sizeLimit: 256Mi
 ~~~
 
-**Không áp đoạn này trực tiếp:**
+**Do not apply this snippet verbatim:**
 
-- Image `example.invalid` là placeholder; phải dùng image được build/tag/pin digest và kiểm tra bảo mật.
-- Thư mục `/work/tmp` cần được tạo với owner/permissions phù hợp (qua entrypoint/init container có mount chung, hoặc ứng dụng tự tạo).
-- Container cần app login/DB credentials phải dùng Secret manager/Secret được bảo vệ; không nhét token vào image.
-- Không nhất thiết mọi ứng dụng hỗ trợ root read-only; Java/native libraries có thể cần path writable khác.
-- CPU/memory/ephemeral-storage requests/limits là ví dụ, phải đo workload thật và cân đối HPA/VPA/node capacity.
-- `RuntimeDefault` cần đã test trên đúng CRI/kernel của node pools.
-- Mẫu không khai AppArmor/SELinux tùy tiện; đội platform sẽ bổ sung theo node capability và policy của tổ chức.
+- `example.invalid` is a placeholder; use a properly built, tagged, digest-pinned, security-scanned image.
+- `/work/tmp` must be created with appropriate owner/permissions (by entrypoint, shared-mount init container, or the app itself).
+- Containers needing app login or DB credentials must use a Secret manager or protected Secrets—never bake tokens into images.
+- Not every app supports RO rootfs out of the box; Java or native libraries may require other writable paths.
+- CPU/memory/ephemeral-storage requests/limits are examples; size against actual workload profiling and HPA/VPA/node capacity.
+- `RuntimeDefault` must be tested on the target node pools' actual CRI and kernel.
+- The snippet omits arbitrary AppArmor/SELinux fields; the platform team adds those per node capability and organizational policy.
 
-### 16.2. Phương pháp phân tích syscall theo workload
+### 16.2. Workload-Driven Syscall Analysis
 
-Các code paths có thể cần hành vi khác nhau:
+Different code paths exercise different OS behaviors:
 
-| Giai đoạn Java app | Hành vi hệ điều hành có thể gặp | Điều cần test khi đổi Seccomp |
+| Java App Phase | Possible OS Behavior | What to Test Under Seccomp Changes |
 | --- | --- | --- |
-| JVM startup/JIT | Memory map/protection, thread scheduling, shared libraries | App có start được, JIT/GC hoạt động không |
-| DNS/TLS connections | Sockets, DNS config reads, entropy, TLS libraries | Resolve/reconnect/handshake thành công |
+| JVM startup/JIT | Memory map/protection, thread scheduling, shared libraries | Does app start; do JIT and GC work? |
+| DNS/TLS connections | Sockets, DNS config reads, entropy, TLS libraries | Do resolve, reconnect, and handshake succeed? |
 | HTTP serving | Accept, read/write, timers, epoll | Request latency, connection draining |
-| File upload/report | Temporary files, rename, fsync, file permission | Workspace writable và cleanup |
-| Batch jobs | Fork/exec subprocess, filesystem scanning | Các đường chạy hiếm có bị chặn không |
-| Shutdown | SIGTERM handler, flush logs, close sockets, detach | Không mất state hoặc timeout |
-| Native JNI/JNA libraries | Syscalls/libc behavior phụ thuộc implementation | Regression test trên image digest thực |
+| File uploads/reports | Temp files, rename, fsync, file permissions | Workspace writability and cleanup |
+| Batch jobs | Fork/exec subprocesses, filesystem scanning | Are rare execution paths blocked? |
+| Shutdown | `SIGTERM` handler, flush logs, close sockets, detach | Clean state and no timeout |
+| Native JNI/JNA libraries | Implementation-specific syscalls/libc behavior | Regression test on the real image digest |
 
-**Không tạo một syscall allowlist chỉ từ lúc JVM idle**. Phải thử tải đại diện, scaling, startup/shutdown, deployment rollout và các nghiệp vụ hiếm khi chạy.
+**Never build a syscall allowlist solely from an idle JVM.** Exercise representative load, scaling, startup/shutdown, rollouts, and rare operational paths.
 
-### 16.3. AppArmor path policy cho Java: rủi ro mount che đường dẫn
+### 16.3. AppArmor Path Policies for Java: Mount Shadowing Risks
 
-Giả sử app image chứa `/app/config/default.yaml`, nhưng Pod mount ConfigMap vào `/app/config`. AppArmor profile có thể cần cho phép đọc những đường dẫn thực **trong mount namespace của container**; đồng thời các quyền read-only mount, ConfigMap projection và Unix mode vẫn có tác dụng.
+Suppose an app image contains `/app/config/default.yaml`, while the Pod mounts a ConfigMap over `/app/config`. An AppArmor profile must allow reading the active paths **inside the container's mount namespace**; meanwhile, read-only mounts, ConfigMap projections, and Unix modes still enforce their checks.
 
-Nếu đổi mountPath từ `/work` sang `/var/app/cache`, profile Localhost cũ có thể chặn dù app không có bug. Vì vậy **profile version nên gắn với image và Pod template version**.
+If `mountPath` changes from `/work` to `/var/app/cache`, an old `Localhost` profile can block writes even without an app bug. Therefore, **tie profile versions to image and Pod template versions**.
 
-### 16.4. SELinux với database/PVC: không chỉ là file permission
+### 16.4. SELinux with Databases/PVCs: More Than File Permissions
 
-Một Pod Java ghi vào PVC có thể bị từ chối do context mismatch. Các câu hỏi quan trọng:
+A Java Pod writing to a PVC can be denied by context mismatch. Key questions:
 
-- PVC được provision từ StorageClass/CSI driver nào?
-- SELinux file labeling/mount option nào được hỗ trợ?
-- Pod process context/`seLinuxOptions` thực là gì?
-- PVC đang được một Pod khác mount với category/context khác không?
-- Trước đó volume đã được migration/restore từ cluster khác chưa?
-- Pod có file writer cũ còn chạy không?
-- Kubelet/CRI/CSI có báo lỗi relabel/mount không?
+- Which StorageClass and CSI driver provisioned the PVC?
+- Which SELinux file labeling or mount options are supported?
+- What is the Pod's actual process context/`seLinuxOptions`?
+- Is another Pod mounting the PVC with a different category or context?
+- Was the volume previously migrated or restored from another cluster?
+- Is an old writer Pod still running?
+- Do kubelet, CRI, or CSI report relabel or mount errors?
 
-**Không tự relabel toàn bộ database volume**. Sai context/ownership trên PV thật có thể làm ứng dụng khác không truy cập được data. Hãy phối hợp storage, platform security và application owner; giữ backup/restore plan nếu dữ liệu quan trọng.
+**Never relabel an entire database volume blindly.** Incorrect context or ownership on a live PV can lock out other authorized apps. Coordinate storage, platform security, and app owners, keeping backup/restore plans ready for critical data.
 
-### 16.5. Đánh giá thay đổi trước và sau
+### 16.5. Before-and-After Hardening Evaluation
 
-| Trước hardening | Sau hardening | Kết luận |
+| Before Hardening | After Hardening | Conclusion |
 | --- | --- | --- |
-| Request latency p95/p99 | Số liệu mới | Không tăng ngoài SLO |
-| JVM restarts/OOMKilled | Số liệu mới | Không phát sinh lỗi mới |
-| Container readiness | Đạt Ready/độ trễ | Ổn định |
-| CPU/memory usage | Số liệu mới | Không bị throttling/pressure bất ngờ |
-| File write/temp workflow | Smoke test | Writable paths đúng |
-| Pod runtime profile | Manifest + node evidence | Seccomp/LSM thực thi theo kỳ vọng |
-| Host audit/seccomp/LSM denials | Logs có phạm vi | Không có legitimate action bị chặn |
-| HPA/VPA/Deployment rollout | Events/availability | Không ảnh hưởng không mong muốn |
+| Request latency p95/p99 | New measurement | Within SLO |
+| JVM restarts / `OOMKilled` | New measurement | No new failures introduced |
+| Container readiness | Ready / startup time | Stable |
+| CPU/memory usage | New measurement | No unexpected throttling/pressure |
+| File write/temp workflows | Smoke tests | Writable paths work |
+| Pod runtime profile | Manifest + node evidence | Seccomp/LSM enforcing as expected |
+| Host audit/seccomp/LSM denials | Scoped logs | No legitimate actions blocked |
+| HPA/VPA/Deployment rollout | Events/availability | No unintended impact |
 
-Một deployment chạy được không đủ: **app phải đáp ứng nghiệp vụ và chính sách bảo mật với evidence**.
+A Deployment merely running is not enough: **the app must meet both business SLAs and security policy with evidence**.
 
-## 17. Các anti-pattern cần tránh
+## 17. Anti-Patterns to Avoid
 
-### 17.1. “Cứ đặt Unconfined để hết lỗi”
+### 17.1. "Just set Unconfined to make errors go away"
 
 ~~~yaml
-# KHÔNG khuyến nghị cho production khi yêu cầu hardening
+# NOT recommended for production when hardening is required
 securityContext:
   seccompProfile:
     type: Unconfined
@@ -1544,242 +1544,242 @@ securityContext:
     type: Unconfined
 ~~~
 
-Điều này có thể bỏ bớt confinement và thường mâu thuẫn Pod Security Restricted. Chỉ có thể dùng trong môi trường debug được phê duyệt cho một mục tiêu cụ thể, có cách ly và rollback; **không là lời khuyên xử lý lỗi mặc định**.
+This strips confinement and normally violates Pod Security Restricted. It belongs only in tightly scoped, isolated, approved debugging scenarios with rollback—**never as a default fix**.
 
-### 17.2. “Profile Localhost trong Pod thì node tự tải file”
+### 17.2. "Put Localhost in the Pod and the node loads the file automatically"
 
-Không. Seccomp Localhost cần **file JSON được phân phối dưới kubelet seccomp root**; AppArmor Localhost cần **profile đã được load vào kernel bằng tên đúng**. Kubernetes Pod spec không tự copy/mount/load cả hai. Node pool compatibility phải được quản lý.
+False. Seccomp `Localhost` requires a **JSON file distributed under kubelet's seccomp root**; AppArmor `Localhost` requires a **profile already loaded into the kernel by exact name**. A Kubernetes Pod spec does not copy, mount, or load either. Node pool compatibility must be actively managed.
 
-### 17.3. “SELinux label là thứ sửa tùy ý”
+### 17.3. "SELinux labels can be changed arbitrarily"
 
-Không. `type`, `level` và MCS categories phụ thuộc policy, storage và isolation. Dán context của Pod A lên PVC Pod B có thể phá isolation hoặc làm B mất quyền. `chcon`/`restorecon` không phải thuốc chữa chung cho mọi lỗi.
+False. `type`, `level`, and MCS categories depend on policy, storage, and isolation. Applying Pod A's context onto Pod B's PVC can break isolation or revoke B's access. `chcon`/`restorecon` are not universal cure-alls.
 
-### 17.4. “Chạy privileged để xem profile”
+### 17.4. "Run privileged to inspect profiles"
 
-Privileged debug Pod/hostPath có thể mở quyền vào node và làm giảm hàng rào bảo vệ. Nếu người học chỉ cần biết `Seccomp: 2`, dùng Pod lab non-root đọc `/proc/self/status`. Thông tin host-level nên do đội platform cung cấp, không tự leo thang quyền.
+Privileged debug Pods and `hostPath` open node access and weaken isolation. If a learner simply wants to observe `Seccomp: 2`, use a non-root lab Pod reading `/proc/self/status`. Host-level details belong to the platform team rather than escalating privileges.
 
-### 17.5. “Tắt SELinux để hết Permission denied”
+### 17.5. "Disable SELinux to stop Permission denied"
 
-Không: `Permission denied` có thể do Unix mode, read-only mount, AppArmor, Seccomp, SELinux hoặc app logic. `setenforce 0` làm suy yếu toàn node và che nguyên nhân. Thu thập AVC/process/file contexts đúng phạm vi trước khi sửa policy.
+False: `Permission denied` can stem from Unix modes, read-only mounts, AppArmor, Seccomp, SELinux, or app logic. `setenforce 0` weakens the entire node and hides the root cause. Gather scoped AVC, process, and file context evidence before touching policy.
 
-### 17.6. “Pod Security Restricted chứng minh runtime bảo mật hoàn toàn”
+### 17.6. "Pod Security Restricted proves runtime is completely secure"
 
-PSA kiểm tra **Pod specs** theo standards và version. Nó không verify profile đã load trên mọi node, không kiểm tra SLO ứng dụng, không chống mọi kernel exploit và không tự giải quyết Kubernetes RBAC, image vulnerabilities hoặc dữ liệu Secret.
+PSA checks **Pod specs** against standards and versions. It does not verify profiles are loaded on every node, test app SLOs, stop all kernel exploits, or resolve Kubernetes RBAC, image CVEs, or Secret hygiene.
 
-### 17.7. “AppArmor và SELinux giống nhau, chỉ cần copy field”
+### 17.7. "AppArmor and SELinux are the same, just copy fields"
 
-AppArmor Kubernetes dùng `appArmorProfile.type/localhostProfile` khi hỗ trợ; SELinux dùng `seLinuxOptions.user/role/type/level`. Một bên profile-oriented, một bên label/context-oriented. Không có field `seLinuxOptions.type: RuntimeDefault` tương tự.
+Kubernetes AppArmor uses `appArmorProfile.type`/`localhostProfile` where supported; SELinux uses `seLinuxOptions.user`/`role`/`type`/`level`. One is profile-oriented, the other label/context-oriented. There is no `seLinuxOptions.type: RuntimeDefault` equivalent.
 
-### 17.8. “Bật RuntimeDefault thì mọi node có chính xác cùng filter”
+### 17.8. "RuntimeDefault guarantees identical filtering on every node"
 
-RuntimeDefault do runtime/platform định nghĩa; việc nâng CRI/runtime version hoặc node image có thể thay behavior. Đội platform cần pin/kiểm chứng trên node pools và review workloads có native dependencies.
+`RuntimeDefault` is defined by the runtime/platform; upgrading CRI/runtime or node images can alter rules. Platform teams must pin and test across node pools and review workloads with native dependencies.
 
-### 17.9. “Một deny là thành công của security policy”
+### 17.9. "Any denial means the security policy is succeeding"
 
-Nếu deny chặn legitimate startup, migration, readiness hoặc transaction, đó có thể là sự cố availability/data integrity. Phải bảo đảm policy vừa giảm attack surface vừa cho ứng dụng hoạt động theo yêu cầu. Đừng gây denial trên production chỉ để chứng minh profile “có tác dụng”.
+If a denial blocks legitimate startup, migrations, readiness, or transactions, that is an availability or data integrity incident. Policies must shrink attack surface while keeping intended operations working. Never trigger production denials just to "prove the profile works."
 
-### 17.10. “Giảm Linux capabilities là thay Seccomp”
+### 17.10. "Dropping Linux capabilities replaces Seccomp"
 
-Capabilities check và syscall filter kiểm soát hai lớp khác nhau. Một syscall cho phép bởi seccomp vẫn có thể cần capability; ngược lại, một process có UID non-root vẫn có thể thử syscall được seccomp lọc. Kết hợp các cơ chế khi phù hợp.
+Capability checks and syscall filtering protect distinct layers. A syscall allowed by seccomp can still require a capability; conversely, a non-root UID process can still invoke syscalls filtered by seccomp. Layer them together appropriately.
 
-### 17.11. “NetworkPolicy thay LSM”
+### 17.11. "NetworkPolicy replaces LSMs"
 
-NetworkPolicy chủ yếu kiểm soát kết nối giữa các endpoints/ports theo CNI. Nó không tự cấm app đọc `/etc/config`, gọi syscall nhạy cảm hoặc truy cập PVC có label sai. Tương tự AppArmor/SELinux không tự bảo vệ business HTTP endpoints bằng JWT scopes.
+NetworkPolicy primarily governs network connectivity across endpoints/ports via the CNI. It cannot stop an app from reading `/etc/config`, calling sensitive syscalls, or accessing mislabeled PVCs. Likewise, AppArmor/SELinux do not replace business HTTP JWT authorization.
 
-### 17.12. “Read-only root filesystem nghĩa không cần volume”
+### 17.12. "Read-only root filesystem means no volumes are needed"
 
-Ứng dụng vẫn có thể cần temp/cache/workdir. Hãy cấp `emptyDir` hoặc volume phù hợp tại đúng path, với sizeLimit, UID/fsGroup và policy AppArmor/SELinux tương thích. Không mở writable toàn root chỉ vì một directory.
+Apps still need temp, cache, or working directories. Provision bounded `emptyDir` or suitable volumes at exact paths with `sizeLimit`, UID/`fsGroup`, and compatible AppArmor/SELinux policies. Never make the entire root writable for one directory.
 
-### 17.13. “Nếu Pod đang Running thì policy luôn đúng”
+### 17.13. "If the Pod is Running, the policy must be right"
 
-Pod Running chỉ chứng minh runtime tạo tiến trình thành công. Profile có thể ở complain/permissive/unconfined, image path khác dự kiến, hoặc app chưa chạy code path bị policy chặn. Cần quan sát **enforcement state, live context, audit và regression tests**.
+A `Running` Pod only proves the runtime launched the process. A profile could be in complain, permissive, or unconfined mode, the image path might differ, or the blocked code path may not have executed yet. Verify **enforcement state, live contexts, audits, and regression tests**.
 
-### 17.14. “Một profile đủ cho app container thì init/sidecar cũng ổn”
+### 17.14. "One profile that works for the app container covers init/sidecars too"
 
-Init container có thể chạy migrations, sidecar có thể đọc logs/mounts khác. Pod-level policy áp cho nhiều container nên profile quá chặt có thể làm workload không Ready. Cần kiểm tra cả container-specific overrides và quyền hạn riêng.
+Init containers run migrations; sidecars read different logs and mounts. Pod-level policies apply across multiple containers, so a tight profile can prevent readiness even if the main app passes. Check container-specific overrides and privileges too.
 
-### 17.15. “Sao chép một profile Seccomp ví dụ là đủ cho production”
+### 17.15. "Copying an example Seccomp profile is enough for production"
 
-Profile minh họa tối giản có thể thiếu hàng chục syscalls cần thiết; một số profiles cũ không hợp kernel/libc mới. Không copy nguyên từ bài, blog hoặc image khác mà thiếu test trên phiên bản runtime thực của workload.
+Minimal instructional profiles omit dozens of required syscalls; older profiles break on newer kernels and libc versions. Never copy profiles from articles or blogs directly into production without testing against your workload's actual runtime stack.
 
-## 18. Bài tập tự đánh giá
+## 18. Self-Assessment Exercises
 
-1. Seccomp giới hạn yếu tố nào của process Linux, và vì sao nó không thay quyền file?
-2. AppArmor là gì và vì sao AppArmor thường được mô tả là profile/path-based?
-3. SELinux là gì; phân biệt process domain và file label/type.
-4. File có UID/mode cho phép ghi nhưng ứng dụng vẫn gặp AVC denial. Giải thích.
-5. Một syscall bị chặn bằng Seccomp có thể có những biểu hiện lỗi nào?
-6. `EPERM` có luôn chứng minh Seccomp là nguyên nhân không?
-7. Trong `seccompProfile`, `RuntimeDefault`, `Localhost` và `Unconfined` khác nhau thế nào?
-8. Giá trị `seccompProfile.localhostProfile` là gì và file profile nằm ở đâu?
-9. `appArmorProfile.localhostProfile` giống hay khác đường dẫn Seccomp Localhost?
-10. Vì sao appArmor Localhost Pod có thể lỗi khi scheduler chọn node mới?
-11. Điều gì xảy ra nếu Kubernetes Pod API hỗ trợ AppArmor structured field nhưng node không có AppArmor LSM?
-12. AppArmor enforce và complain khác nhau như thế nào?
-13. SELinux enforcing, permissive, disabled là thuộc tính của đâu?
-14. `seLinuxOptions.type` có phải Kubernetes RBAC Role hay Unix UID không?
-15. Vai trò của SELinux MCS labels đối với cô lập containers/volumes là gì?
-16. `fsGroup` có thay SELinux label/policy không?
-17. Vì sao `chmod 777` không sửa được SELinux AVC denial?
-18. Với cluster mixed Linux/Windows, tại sao nodeSelector OS quan trọng?
-19. NodeSelector Linux có đủ chứng minh AppArmor loaded và SELinux enforcing không?
-20. Pod-level Seccomp RuntimeDefault nhưng một container override Unconfined. Container đó còn confinement RuntimeDefault không?
-21. Pod Security Restricted có đồng nghĩa mọi node có đúng profile Localhost không?
-22. SeccompDefault ở kubelet khác gì Pod spec explicit RuntimeDefault?
-23. Vì sao cần kiểm tra CRI/runtime version khi dùng RuntimeDefault profile?
-24. Một Pod có `readOnlyRootFilesystem: true` nhưng phải ghi tệp tạm. Giải pháp phù hợp là gì?
-25. App có `allowPrivilegeEscalation: false` và drop all capabilities; Seccomp còn hữu ích không?
-26. Để đưa custom Seccomp Localhost vào cluster, phải làm gì **trước** khi deploy Pod?
-27. Pod với AppArmor Localhost chạy được trên node A nhưng fail node B. Hãy đề xuất phương án vận hành.
-28. Vì sao không nên dùng privileged DaemonSet không review để phân phối custom profiles?
-29. JVM mới cần một syscall mà Seccomp Localhost profile cũ từ chối. Cần xử lý thế nào?
-30. SELinux AVC xuất hiện sau migrate PVC. Nên kiểm tra những yếu tố nào?
-31. App lỗi `Read-only file system` ở `/tmp`. Vì sao không nên vô hiệu hóa Seccomp để sửa?
-32. Pod không được API server chấp nhận vì PSA Restricted. Lỗi này do node AppArmor profile hay admission?
-33. App có HTTP 403 nhưng Pod Seccomp RuntimeDefault. Có thể kết luận Syscall filter gây HTTP 403 không?
-34. Vì sao cần kiểm tra init containers và sidecars khi áp Pod-level profile?
-35. `Seccomp: 2` trong `/proc/self/status` chứng minh điều gì và chưa chứng minh điều gì?
-36. Một Seccomp allowlist chỉ có read/write/exit có an toàn để áp cho JVM không?
-37. AppArmor profile deny ghi cache vào `/work`, nhưng volume writable và UID cho phép. Phải sửa lớp nào?
-38. Có nên tự chuyển SELinux Enforcing thành Permissive trên production node để debug không?
-39. Những thành phần nào phải phối hợp khi SELinux labels xung đột trên CSI PVC?
-40. Kể ít nhất tám tiêu chí để xác nhận một hardening rollout thành công.
+1. What does Seccomp restrict on a Linux process, and why does it not replace file permissions?
+2. What is AppArmor, and why is it often described as profile/path-based?
+3. What is SELinux; distinguish a process domain from a file label/type.
+4. A file's UID and mode allow writes, yet the app hits an AVC denial. Explain why.
+5. What error symptoms can a Seccomp-blocked syscall produce?
+6. Does `EPERM` always prove Seccomp caused it?
+7. In `seccompProfile`, how do `RuntimeDefault`, `Localhost`, and `Unconfined` differ?
+8. What is the value in `seccompProfile.localhostProfile`, and where does the profile file live?
+9. Is `appArmorProfile.localhostProfile` the same as Seccomp's `Localhost` file path?
+10. Why can an AppArmor `Localhost` Pod fail when the scheduler places it on a new node?
+11. What happens if the Kubernetes Pod API supports structured `appArmorProfile` yet the node lacks the AppArmor LSM?
+12. How do AppArmor `enforce` and `complain` modes differ?
+13. Where do SELinux `enforcing`, `permissive`, and `disabled` belong?
+14. Is `seLinuxOptions.type` a Kubernetes RBAC Role or a Unix UID?
+15. What role do SELinux MCS labels play in isolating containers and volumes?
+16. Does `fsGroup` alter SELinux labels or policy?
+17. Why does `chmod 777` fail to resolve an SELinux AVC denial?
+18. In a mixed Linux/Windows cluster, why is an OS `nodeSelector` critical?
+19. Is a Linux `nodeSelector` enough to prove AppArmor is loaded and SELinux is enforcing?
+20. Pod-level Seccomp is `RuntimeDefault`, while one container overrides `Unconfined`. Does that container still have `RuntimeDefault` confinement?
+21. Does Pod Security Restricted guarantee every node holds the right `Localhost` profiles?
+22. How does kubelet `seccompDefault` differ from explicit `RuntimeDefault` in the Pod spec?
+23. Why check CRI/runtime versions when using `RuntimeDefault`?
+24. A Pod has `readOnlyRootFilesystem: true` yet needs temporary files. What is the right fix?
+25. An app sets `allowPrivilegeEscalation: false` and drops all capabilities; is Seccomp still helpful?
+26. Before deploying a Pod using a custom `Localhost` Seccomp profile, what must happen **first**?
+27. A Pod with `Localhost` AppArmor runs on node A yet fails on node B. Propose an operational fix.
+28. Why avoid an unreviewed privileged DaemonSet to distribute custom profiles?
+29. A new JVM needs a syscall blocked by an older `Localhost` Seccomp profile. How should you respond?
+30. An SELinux AVC appears after migrating a PVC. What factors should you check?
+31. An app fails with `Read-only file system` on `/tmp`. Why shouldn't you disable Seccomp to fix it?
+32. The API server rejects a Pod under PSA Restricted. Is the fault in the node AppArmor profile or admission?
+33. An app returns HTTP 403 while running under `RuntimeDefault` Seccomp. Can you conclude the syscall filter caused the HTTP 403?
+34. Why must init containers and sidecars be checked when applying a Pod-level profile?
+35. What does `Seccomp: 2` in `/proc/self/status` prove, and what does it not prove?
+36. Is a Seccomp allowlist containing only `read`/`write`/`exit` safe for a JVM?
+37. An AppArmor profile denies writing caches to `/work`, even though the volume is writable and UID permits it. Which layer must be fixed?
+38. Should you switch SELinux from `Enforcing` to `Permissive` on a production node to debug?
+39. Which teams must coordinate when SELinux labels conflict on a CSI PVC?
+40. List at least eight criteria confirming a hardening rollout succeeded.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-- **Câu 1:** Seccomp lọc Linux syscalls; không thay Unix DAC/LSM/app AuthZ.
-- **Câu 2:** AppArmor LSM áp profile, thường dùng path-based file permissions cùng các rules khác.
-- **Câu 3:** SELinux MAC dựa process/object contexts/types/levels và policy rules.
-- **Câu 4:** DAC allow nhưng SELinux MAC deny vì context/type không được policy cho phép.
-- **Câu 5:** Có thể `EPERM`, `SIGSYS`, process exit hoặc action-specific result tùy filter.
-- **Câu 6:** không; capabilities, UID, DAC, LSM hoặc namespace cũng có thể gây lỗi.
-- **Câu 7:** RuntimeDefault của CRI; Localhost dùng profile node đã quản lý; Unconfined không áp Seccomp.
-- **Câu 8:** path tương đối tới file Seccomp JSON dưới kubelet seccomp profiles root trên node.
-- **Câu 9:** khác; AppArmor dùng tên profile đã load, không phải path JSON dưới kubelet.
-- **Câu 10:** node mới không có profile được load/không hỗ trợ AppArmor; runtime create có thể fail.
-- **Câu 11:** API acceptance không bảo đảm runtime; container có thể không start/không áp như mong muốn theo implementation.
-- **Câu 12:** enforce chặn theo rules; complain dùng để ghi nhận behavior phục vụ chỉnh policy trong hoàn cảnh phù hợp.
-- **Câu 13:** trạng thái SELinux enforcement phía node/kernel, không phải field `seLinuxOptions`.
-- **Câu 14:** không; SELinux type/role/user khác Kubernetes RBAC/Unix UID.
-- **Câu 15:** có thể giúp cô lập process/volume theo categories khi policy/runtime phù hợp.
-- **Câu 16:** không; fsGroup chỉnh nhóm Unix cho volume được hỗ trợ, SELinux kiểm tra MAC labels/policy riêng.
-- **Câu 17:** chmod thay DAC, không vượt SELinux type enforcement.
-- **Câu 18:** các cơ chế trong bài là Linux-specific, không áp như vậy lên Windows containers.
-- **Câu 19:** không; phải có node capability inventory/enforcement evidence.
-- **Câu 20:** không; container-level override thay Pod-level cho container đó khi API/PSA cho phép.
-- **Câu 21:** không; PSS/PSA kiểm tra spec, còn loaded profiles thuộc node runtime.
-- **Câu 22:** kubelet default cho trường không được khai; explicit RuntimeDefault là desired Pod configuration.
-- **Câu 23:** default filter do runtime/version quyết định, upgrade có thể thay behavior/syscalls allowed.
-- **Câu 24:** writable emptyDir hẹp tại path cần với sizeLimit/quyền và profile phù hợp.
-- **Câu 25:** có; giảm syscall attack surface độc lập với UID/capabilities.
-- **Câu 26:** xây/test JSON profile, phân phối đúng kubelet root tới node pools, version/hash/rollback, xác minh.
-- **Câu 27:** phân phối/load profile đồng nhất, node capability inventory/labels/scheduling, canary/rollback.
-- **Câu 28:** privileged/hostPath làm tăng blast radius node và cần security review/node automation chính thức.
-- **Câu 29:** dừng rollout, xác minh denied syscall và nhu cầu thật, sửa profile tối thiểu qua review, test và rollback.
-- **Câu 30:** process/file contexts, type/level, CSI mount/relabel support, PVC access modes, policy/container-selinux version, writer khác.
-- **Câu 31:** path thiếu writable mount hoặc root read-only; thêm temp volume phù hợp, không suy Seccomp.
-- **Câu 32:** API admission/PSA; chưa tới runtime.
-- **Câu 33:** không; HTTP 403 thường là app/gateway authorization, cần logs để biết lớp trả lỗi.
-- **Câu 34:** khác syscalls, mounts, startup tasks và container securityContext overrides.
-- **Câu 35:** một process có Seccomp filter mode; không chứng minh exact rules/profile hay mọi process/node.
-- **Câu 36:** không; JVM/libc/network/thread/GC cần nhiều syscalls khác.
-- **Câu 37:** AppArmor profile/path rules của app theo review; không phải chmod hoặc tắt SELinux tùy tiện.
-- **Câu 38:** không; ảnh hưởng toàn node và che root cause, nhờ platform team điều tra AVC.
-- **Câu 39:** storage/CSI owner, node/platform security và application owner, với backup/rollback.
-- **Câu 40:** cluster/node capability, đúng API schema, profile loaded/enforced, Pod Ready, app smoke tests, SLO, không denial legitimate, stable rollout/rollback, RBAC/least privilege, audit evidence.
+- **Q1:** Seccomp filters Linux syscalls; it does not replace Unix DAC, LSMs, or app AuthZ.
+- **Q2:** AppArmor LSM applies profiles typically using path-based file rules alongside other controls.
+- **Q3:** SELinux MAC evaluates process/object contexts, types, and levels against policy rules.
+- **Q4:** DAC allows access, yet SELinux MAC denies because the context/type pair is disallowed by policy.
+- **Q5:** `EPERM`, `SIGSYS`, process exit, or action-specific failures depending on the filter.
+- **Q6:** No; capabilities, UID, DAC, LSMs, or namespaces can also produce `EPERM`.
+- **Q7:** `RuntimeDefault` uses CRI's default; `Localhost` uses a node-managed profile; `Unconfined` disables Seccomp filtering.
+- **Q8:** A relative path to a Seccomp JSON file beneath kubelet's seccomp profiles root on the node.
+- **Q9:** Different; AppArmor uses a loaded profile name, not a JSON path under kubelet.
+- **Q10:** The new node lacks the loaded profile or AppArmor support; container creation can fail.
+- **Q11:** API acceptance does not ensure runtime enforcement; container startup or confinement may fail per implementation.
+- **Q12:** `enforce` blocks disallowed actions; `complain` logs policy findings for profile tuning in controlled contexts.
+- **Q13:** Node/kernel SELinux enforcement state, not Kubernetes `seLinuxOptions`.
+- **Q14:** No; SELinux type/role/user are distinct from Kubernetes RBAC and Unix UIDs.
+- **Q15:** They isolate containers and volumes by category where supported by policy and runtime.
+- **Q16:** No; `fsGroup` manages Unix group access on supported volumes, whereas SELinux checks MAC labels/policies independently.
+- **Q17:** `chmod` alters DAC permissions, not SELinux type enforcement.
+- **Q18:** These mechanisms are Linux-specific and cannot be applied directly to Windows containers.
+- **Q19:** No; node capability inventory and enforcement evidence are required.
+- **Q20:** No; container-level overrides replace Pod-level defaults for that container if allowed by API/PSA.
+- **Q21:** No; PSS/PSA validates specs, whereas loaded profiles reside on node runtimes.
+- **Q22:** Kubelet supplies defaults when omitted; explicit `RuntimeDefault` records desired configuration in the Pod spec.
+- **Q23:** Default filters come from the runtime/version, so upgrades can alter allowed syscalls.
+- **Q24:** Mount a bounded writable `emptyDir` at the required path with `sizeLimit`, right permissions, and compatible profiles.
+- **Q25:** Yes; it shrinks the syscall attack surface independently of UID and capabilities.
+- **Q26:** Build/test the JSON profile, distribute it under kubelet's seccomp root across eligible node pools, track versions/hashes/rollback, and verify.
+- **Q27:** Distribute/load profiles uniformly, maintain trusted node capability labels/scheduling, and use canary/rollback.
+- **Q28:** `privileged`/`hostPath` expands node blast radius and requires formal security review and node automation.
+- **Q29:** Halt rollout, verify the denied syscall and genuine need, update the profile minimally after review, test, and keep rollback ready.
+- **Q30:** Process/file contexts, types/levels, CSI mount/relabel support, PVC access modes, policy/`container-selinux` versions, and competing writers.
+- **Q31:** The path lacks a writable mount or rootfs is read-only; mount an appropriate temp volume rather than blaming Seccomp.
+- **Q32:** API admission/PSA; it never reached runtime.
+- **Q33:** No; HTTP 403 is usually app/gateway authorization—inspect logs to identify the returning layer.
+- **Q34:** They have distinct syscalls, mounts, startup tasks, and container-level `securityContext` overrides.
+- **Q35:** That the observed process is in Seccomp filter mode; it does not prove exact rules, profile source, or all processes/nodes.
+- **Q36:** No; JVMs, libc, networking, threads, and GC require many additional syscalls.
+- **Q37:** The app's AppArmor profile/path rules after review—not `chmod` or disabling SELinux.
+- **Q38:** No; it weakens the entire node and masks the root cause—coordinate with the platform team to inspect AVCs.
+- **Q39:** Storage/CSI owner, node/platform security, and app/data owner, with backups and rollback.
+- **Q40:** Cluster/node capabilities, valid API schema, profiles loaded/enforced, Pod Ready, app smoke tests, SLOs met, zero legitimate denials, stable rollout/rollback, RBAC/least privilege, and audit evidence.
 
-## 19. Checklist production cho Seccomp, AppArmor và SELinux
+## 19. Production Checklist for Seccomp, AppArmor, and SELinux
 
-| Kiểm tra | Bằng chứng/yêu cầu |
+| Check | Evidence / Requirement |
 | --- | --- |
-| Cluster đúng | `kubectl config current-context`, change approval |
-| Namespace đúng | Owner, PSA labels và RBAC được xác nhận |
-| Workload đúng | Deployment/StatefulSet/Job, replicas, app owner |
-| Linux OS phù hợp | `kubernetes.io/os: linux`, node pool inventory |
-| Kube API field support | `kubectl explain` cho từng securityContext field |
-| CRI/runtime support | containerd/CRI-O/khác và version kiểm chứng |
-| Linux kernel support | Seccomp/LSM capabilities theo node platform |
-| Seccomp RuntimeDefault | Rule source/runtime behavior đã test |
-| Kubelet SeccompDefault | Biết bật/tắt, không suy từ Pod spec |
-| Seccomp Localhost path | File JSON đúng đường dẫn dưới seccomp root trên **mọi node hợp lệ** |
-| AppArmor LSM | Node đã bật và runtime tích hợp hỗ trợ |
-| AppArmor Localhost | Tên profile thực sự được load, version/hash kiểm chứng |
-| AppArmor mode | enforce/complain state rõ trên node test/production |
-| SELinux state | Enforcing/Permissive/Disabled theo node pool |
-| SELinux policy | Process/file contexts và policy modules đã được review |
-| CSI/PVC SELinux | Mount labeling/relabel behavior và shared volume constraints |
-| PSA/PSS | Restricted/Baseline field constraints theo Kubernetes version |
-| Pod-level default | Seccomp/AppArmor/securityContext ý định rõ |
-| Container overrides | Init/app/sidecar/ephemeral debug contexts đều được kiểm tra |
-| No privileged bypass | Không privileged, host namespaces/hostPath nhạy cảm không cần thiết |
-| Non-root identity | `runAsNonRoot`, UID/GID và file permissions đúng |
-| No privilege escalation | `allowPrivilegeEscalation: false` khi phù hợp |
-| Capabilities | Drop ALL, chỉ add quyền được phê duyệt khi thực sự cần |
-| Root filesystem | Read-only khi app tương thích |
-| Writable volumes | Chỉ mount ở path cần, sizeLimit/ephemeral-storage/permissions |
-| ServiceAccount | Token không auto-mount nếu app không cần K8s API |
-| Kubernetes RBAC | SA/Operator verbs/resources/namespace tối thiểu |
-| NetworkPolicy | CNI enforcement phù hợp, không nhầm với LSM |
-| Resource budgets | Requests/limits, node capacity, HPA/VPA implications |
-| Profile packaging | Version, hash, owner, node rollout và rollback |
-| Node placement | Labels/taints/selector do platform quản lý, không node thiếu profile |
-| Change detection | Container image/kernel/CRI upgrade triggering review |
-| Safe test | API dry-run + actual canary on target node pool |
-| Runtime evidence | Pod spec, current process/filter indicator và host audit |
-| Business tests | Startup/health, DNS/TLS, file I/O, batch, shutdown và data correctness |
-| Reliability SLO | Availability, latency, error rate, Pod restart/eviction |
-| Security monitoring | Denied syscall, AppArmor audit, SELinux AVC logs đúng scope |
-| Recovery | Dừng rollout, previous approved profile/image, data safety |
-| Ownership | App, security/platform, node and storage teams rõ trách nhiệm |
-| Evidence retention | Log metadata/correlation, không sao chép Secret/PII tùy tiện |
+| Correct cluster | `kubectl config current-context`, change approval |
+| Correct namespace | Owner, PSA labels, and RBAC verified |
+| Correct workload | Deployment/StatefulSet/Job, replicas, app owner |
+| Compatible Linux OS | `kubernetes.io/os: linux`, node pool inventory |
+| Kube API field support | `kubectl explain` for every `securityContext` field |
+| CRI/runtime support | `containerd`/`CRI-O`/other and verified version |
+| Linux kernel support | Seccomp/LSM capabilities per node platform |
+| Seccomp `RuntimeDefault` | Rule source and runtime behavior tested |
+| Kubelet `seccompDefault` | Known enabled/disabled state; never assumed from Pod spec |
+| Seccomp `Localhost` path | JSON file at exact relative path under seccomp root on **every eligible node** |
+| AppArmor LSM | Enabled on node and supported by runtime integration |
+| AppArmor `Localhost` | Exact profile name loaded, version/hash verified |
+| AppArmor mode | Clear `enforce`/`complain` state on test/production nodes |
+| SELinux state | `Enforcing`/`Permissive`/`Disabled` per node pool |
+| SELinux policy | Process/file contexts and policy modules reviewed |
+| CSI/PVC SELinux | Mount labeling/relabeling behavior and shared volume constraints |
+| PSA/PSS | Restricted/Baseline field constraints per Kubernetes version |
+| Pod-level defaults | Explicit Seccomp/AppArmor/`securityContext` intent |
+| Container overrides | Init, app, sidecar, and ephemeral debug contexts all inspected |
+| No privileged bypass | No `privileged`, host namespaces, or unnecessary sensitive `hostPath` |
+| Non-root identity | `runAsNonRoot`, UID/GID, and file permissions verified |
+| No privilege escalation | `allowPrivilegeEscalation: false` where applicable |
+| Capabilities | `drop ALL`, add only approved capabilities when strictly necessary |
+| Root filesystem | Read-only where app-compatible |
+| Writable volumes | Mounted only where needed with `sizeLimit`/ephemeral-storage/permissions |
+| ServiceAccount | Token not auto-mounted unless app calls K8s API |
+| Kubernetes RBAC | Least-privilege verbs/resources/namespaces for SA/operators |
+| NetworkPolicy | Appropriate CNI enforcement, distinct from LSMs |
+| Resource budgets | Requests/limits, node capacity, HPA/VPA impact |
+| Profile packaging | Version, hash, owner, node rollout, and rollback |
+| Node placement | Platform-managed labels/taints/selectors avoiding nodes missing profiles |
+| Change detection | Container image/kernel/CRI upgrades trigger review |
+| Safe testing | API dry-run + canary on target node pool |
+| Runtime evidence | Pod spec, live process/filter indicators, host audit |
+| Business tests | Startup/health, DNS/TLS, file I/O, batch, shutdown, data correctness |
+| Reliability SLO | Availability, latency, error rate, Pod restarts/evictions |
+| Security monitoring | Denied syscalls, AppArmor audits, SELinux AVCs in proper scope |
+| Recovery | Pause rollout, previous approved profile/image, data safety |
+| Ownership | Clear responsibilities across app, security/platform, node, and storage teams |
+| Evidence retention | Log metadata/correlation without copying Secrets/PII |
 
-### 19.1. Những điều không được suy ra chỉ từ “profile đã cấu hình”
+### 19.1. What Cannot Be Inferred Just from a "Configured Profile"
 
-Một Pod spec có `seccompProfile: RuntimeDefault` **không chứng minh**:
+A Pod spec with `seccompProfile: RuntimeDefault` **does not prove**:
 
-- Runtime default profile của node phù hợp tiêu chuẩn nội bộ về syscalls.
-- Seccomp đang chặn tất cả exploit hoặc zero-day.
-- AppArmor hoặc SELinux cũng đang enforcing.
-- App không có quyền Kubernetes API lớn từ ServiceAccount.
-- Ứng dụng không có bug HTTP authentication/authorization.
-- PVC/app cache được bảo vệ khỏi quyền Unix sai hoặc dữ liệu không có backup.
+- The node's runtime default profile meets internal syscall standards.
+- Seccomp blocks all exploits or zero-days.
+- AppArmor or SELinux is also enforcing.
+- The app lacks broad Kubernetes API permissions via its ServiceAccount.
+- The app has no HTTP authentication or authorization bugs.
+- PVCs or caches are safe from bad Unix permissions or missing backups.
 
-Một Pod spec có `appArmorProfile: RuntimeDefault` **không chứng minh**:
+A Pod spec with `appArmorProfile: RuntimeDefault` **does not prove**:
 
-- Node runtime có đầy đủ AppArmor kernel support.
-- Profile được load trên tất cả node trong pool.
-- Mọi path ứng dụng sử dụng đều nằm dưới chính sách đúng.
-- Một process Java có đủ performance/SLO.
+- The node runtime has full AppArmor kernel support.
+- The profile is loaded on every node in the pool.
+- Every path used by the app is covered by proper rules.
+- A Java process will meet its performance/SLO targets.
 
-Một Pod spec có `seLinuxOptions` **không chứng minh**:
+A Pod spec with `seLinuxOptions` **does not prove**:
 
-- Node SELinux đang Enforcing.
-- Label đó được policy cho phép/khớp CSI mounted volume.
-- Dữ liệu trên PV an toàn khỏi xóa nhầm hay thiếu backup.
+- Node SELinux is `Enforcing`.
+- The label is allowed by policy or matches CSI-mounted volumes.
+- PV data is protected from accidental deletion or missing backups.
 
-**Chính sách thực thi được và test được mới là bằng chứng**, không chỉ sự hiện diện của field YAML.
+**Verifiable, tested enforcement is the evidence**, not merely the presence of YAML fields.
 
-### 19.2. Quyền sở hữu khi có lỗi
+### 19.2. Ownership When Failures Occur
 
-| Lỗi hoặc thay đổi | Nhóm nên xử lý chính | Nhóm phối hợp |
+| Failure or Change | Primary Owner | Collaborating Team |
 | --- | --- | --- |
-| Java/native syscall bị Seccomp chặn | App + platform security | Node/CRI owner |
-| Seccomp Localhost profile thiếu trên node | Node platform | Scheduler/workload owner |
-| AppArmor deny file app cần đọc | App + profile policy owner | Node platform |
-| AppArmor kernel/module không bật | Node platform | Security owner |
-| SELinux AVC trên CSI PVC | Storage/CSI + SELinux owner | App/data owner |
-| API server reject Pod theo PSA | Namespace/workload + platform policy | Security owner |
-| Pod Pending vì node constraint | Scheduler/node pool owner | App owner |
-| HTTP 403 ở business API | Application security | Gateway/IdP owner |
-| Kubernetes `Forbidden` trên API | RBAC/platform owner | Workload owner |
-| Seccomp/default profile thay đổi sau CRI upgrade | Runtime/node owner | App/security owner |
-| Dữ liệu mất sau Pod replacement | App/storage owner | Kubernetes operations |
+| Java/native syscall blocked by Seccomp | App + platform security | Node/CRI owner |
+| Missing Seccomp `Localhost` profile on node | Node platform | Scheduler/workload owner |
+| AppArmor denies file app needs to read | App + profile policy owner | Node platform |
+| AppArmor kernel/module disabled | Node platform | Security owner |
+| SELinux AVC on CSI PVC | Storage/CSI + SELinux owner | App/data owner |
+| API server rejects Pod via PSA | Namespace/workload + platform policy | Security owner |
+| Pod Pending due to node constraints | Scheduler/node pool owner | App owner |
+| HTTP 403 on business API | Application security | Gateway/IdP owner |
+| Kubernetes `Forbidden` on API | RBAC/platform owner | Workload owner |
+| Seccomp/default profile changed after CRI upgrade | Runtime/node owner | App/security owner |
+| Data lost after Pod replacement | App/storage owner | Kubernetes operations |
 
-**Phân công đúng chủ sở hữu ngăn việc “sửa” một lỗi LSM bằng cách cấp RBAC hoặc “sửa” RBAC bằng cách tắt AppArmor.**
+**Clear ownership prevents "fixing" an LSM denial by granting RBAC or "fixing" RBAC by turning off AppArmor.**
 
-## 20. Dọn dẹp lab và xác minh không động tới node
+## 20. Lab Cleanup Without Touching Nodes
 
-Nếu chỉ làm phần preflight/đọc metadata, không có tài nguyên mới cần dọn. Nếu đã làm lab cơ sở/nhánh AppArmor, chỉ xóa **các Pod bạn tạo**:
+If you ran only the read-only preflight/metadata commands, no new resources need cleanup. If you ran the baseline lab or AppArmor branch, delete only **the Pods you created**:
 
 ~~~bash
 kubectl config current-context
@@ -1789,7 +1789,7 @@ kubectl -n workload-security-lab get secrets,configmaps
 kubectl -n workload-security-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Nếu namespace được dùng chung, không xóa namespace:
+If the namespace is shared, do not delete the namespace:
 
 ~~~bash
 kubectl -n workload-security-lab delete pod \
@@ -1797,41 +1797,41 @@ kubectl -n workload-security-lab delete pod \
   --ignore-not-found
 ~~~
 
-Nếu namespace `workload-security-lab` **do chính bạn tạo chỉ cho lab** và đã xác minh không có tài nguyên của người khác cần giữ, có thể xóa namespace khi được phép:
+If `workload-security-lab` was **created solely by you for this lab** and you confirmed no other users' resources remain, you may delete it when authorized:
 
 ~~~bash
 kubectl delete namespace workload-security-lab
 ~~~
 
-**Không xóa namespace dùng chung.** `kubectl get all` không liệt kê mọi tài nguyên namespaced như Secrets, PVCs và CustomResources. Việc xóa namespace có thể làm mất dữ liệu/credentials của workload khác; cần ownership check.
+**Never delete a shared namespace.** `kubectl get all` omits namespaced resources such as Secrets, PVCs, and CustomResources. Deleting a namespace can destroy other workloads' data and credentials; always verify ownership first.
 
-Không chạy các thao tác sau như “cleanup”:
+Never run the following as "cleanup":
 
 ~~~text
-KHÔNG xóa /var/lib/kubelet/seccomp trên node.
-KHÔNG gỡ AppArmor profiles của node.
-KHÔNG tắt SELinux hoặc set permissive trên production.
-KHÔNG chcon/restorecon trên hostPath/PVC ngoài runbook.
-KHÔNG xóa MutatingWebhookConfiguration, PSA labels, ClusterRoleBinding.
-KHÔNG xóa kernel audit logs để “làm sạch kết quả”.
-KHÔNG tạo privileged Pod để tìm artifacts sau lab.
+DO NOT delete /var/lib/kubelet/seccomp on nodes.
+DO NOT unload node AppArmor profiles.
+DO NOT disable SELinux or set permissive in production.
+DO NOT run chcon/restorecon on hostPath/PVCs outside runbooks.
+DO NOT delete MutatingWebhookConfiguration, PSA labels, or ClusterRoleBindings.
+DO NOT purge kernel audit logs to "clean up results."
+DO NOT launch privileged Pods to hunt for leftover artifacts.
 ~~~
 
-Bài lab chỉ tạo Pods và một namespace thử nghiệm khi được phép; **không phải thao tác quản trị kernel/node-level policy**.
+This lab creates only Pods and an optional test namespace when authorized; **it never performs kernel or node-level policy administration**.
 
-### 20.1. Mẫu báo cáo kết quả có bằng chứng
+### 20.1. Evidence Report Template
 
 ~~~text
-CONTEXT:                     <cluster thử nghiệm được phép>
+CONTEXT:                     <approved test cluster>
 NAMESPACE:                   workload-security-lab
-KUBERNETES_VERSION:          <server version thực>
-LINUX_NODE:                  <node name, nếu có quyền xem>
-CRI_VERSION:                 <runtime thực, nếu được công bố>
+KUBERNETES_VERSION:          <actual server version>
+LINUX_NODE:                  <node name, if authorized to read>
+CRI_VERSION:                 <actual runtime, if published>
 NODE_SECCOMP_CAPABILITY:     supported / unsupported / unknown
 POD_SECCOMP_DESIRED:         RuntimeDefault
 POD_STARTED:                 yes / no / blocked
-PROC_SECCOMP_MODE:           <giá trị quan sát, không bịa>
-PROC_SECCOMP_FILTER_COUNT:   <giá trị quan sát hoặc unavailable>
+PROC_SECCOMP_MODE:           <observed value, never fabricated>
+PROC_SECCOMP_FILTER_COUNT:   <observed value or unavailable>
 ROOT_FILESYSTEM_READONLY:    true
 WORK_VOLUME_WRITE:           pass / failed
 APPARMOR_STRUCTURED_API:     supported / unsupported / unknown
@@ -1839,28 +1839,28 @@ APPARMOR_NODE_SUPPORT:       confirmed / unknown / unsupported
 APPARMOR_OPTIONAL_LAB:       pass / skipped / blocked
 SELINUX_NODE_STATE:          enforcing / permissive / disabled / unknown
 SELINUX_OPTIONAL_OBSERVE:    completed / skipped / blocked
-NODE_POLICY_MODIFIED:        no (theo scope lab)
-APP_OR_STORAGE_DATA_USED:    giả, không có dữ liệu production
-CLEANUP:                    completed / owner follow-up
-RESULT:                     PASS / BLOCKED / FAILED + evidence
+NODE_POLICY_MODIFIED:        no (per lab scope)
+APP_OR_STORAGE_DATA_USED:    dummy only, no production data
+CLEANUP:                     completed / owner follow-up
+RESULT:                      PASS / BLOCKED / FAILED + evidence
 ~~~
 
-Không điền báo cáo bằng số/tên node giả. Nếu cluster không hỗ trợ AppArmor hoặc SELinux, đó có thể là **kết quả platform hợp lệ**, không phải lỗi bài học: hãy ghi giới hạn hỗ trợ, giữ baseline khác được phê duyệt và không yêu cầu bật LSM trái node policy.
+Never populate reports with fabricated numbers or fake node names. If a cluster does not support AppArmor or SELinux, that is a **valid platform result**, not a lesson failure: document the support boundary, keep other approved baselines intact, and never ask to toggle LSMs against node policy.
 
-### 20.2. Cách đọc kết quả lab an toàn
+### 20.2. Interpreting Lab Results Safely
 
-**PASS lab Seccomp** khi Pod chạy với `RuntimeDefault`, các ràng buộc non-root/least privilege được ghi đúng, `/proc` có bằng chứng filter phù hợp, app ghi được tệp giả vào writable `emptyDir` và cleanup đúng phạm vi.
+**Seccomp Lab PASS** requires the Pod running with `RuntimeDefault`, proper non-root/least-privilege settings, filter evidence in `/proc`, successful dummy file writes to the writable `emptyDir`, and properly scoped cleanup.
 
-**SKIPPED AppArmor** là kết quả hợp lệ nếu cluster không có LSM/profile API/runtime support hoặc chưa được platform xác minh. Không đổi `Unconfined` rồi ghi “PASS”.
+**SKIPPED AppArmor** is valid if the cluster lacks LSM/profile API/runtime support or platform confirmation. Never change it to `Unconfined` and report "PASS."
 
-**SKIPPED SELinux** là kết quả hợp lệ nếu node không dùng SELinux hoặc không có quyền quan sát node labels/AVC; không tự tạo denial để chứng minh.
+**SKIPPED SELinux** is valid if nodes do not use SELinux or you lack permissions to inspect node labels/AVCs; never provoke denials artificially.
 
-Không đánh đồng **PASS về thao tác lab và readback** với **đã QA chuyên môn toàn bộ security profile**. Với STEP 4, nội dung là hướng dẫn học, không khẳng định đã chạy những lệnh Kubernetes hoặc host-level commands.
+Do not conflate **lab execution and readback PASS** with **full professional security QA of an entire security profile**. This guide provides learning instructions without claiming to have executed live Kubernetes or host commands on your environment.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-**Seccomp, AppArmor và SELinux là ba cơ chế Linux phục vụ những mục tiêu bổ sung khác nhau.** Seccomp lọc **syscalls** qua profile runtime hoặc file JSON Localhost; AppArmor áp **profile của process** và có thể giới hạn đường dẫn/hành vi khi LSM được bật; SELinux áp **Mandatory Access Control qua process/file security labels và policy**, đặc biệt quan trọng với quyền trên volumes/CSI. Cùng chữ `Localhost` không có cùng ngữ nghĩa: Seccomp dùng **path tới file profile dưới kubelet root**, AppArmor dùng **tên profile đã load trên node**. SELinux dùng `seLinuxOptions`, **không có RuntimeDefault/Localhost/Unconfined type tương tự**.
+**Seccomp, AppArmor, and SELinux are three Linux mechanisms serving complementary goals.** Seccomp filters **syscalls** via a runtime profile or a `Localhost` JSON file; AppArmor enforces **process profiles** that often govern file paths and behavior when the LSM is enabled; SELinux enforces **Mandatory Access Control via process/file security labels and policies**, which is particularly significant for volumes and CSI. Sharing the keyword `Localhost` does not give it identical semantics: Seccomp expects a **relative path to a profile file under kubelet's root**, whereas AppArmor expects a **loaded profile name on the node**. SELinux uses `seLinuxOptions` and has **no `RuntimeDefault`/`Localhost`/`Unconfined` type equivalent**.
 
-**Pod YAML hợp lệ không đủ chứng minh policy đang được thực thi.** Phải xác minh kernel, node OS, kubelet/CRI, API schema, PSA/PSS, loaded profiles, enforcement state, node placement và ứng dụng thật. `RuntimeDefault` là baseline có giá trị khi môi trường hỗ trợ; `Localhost` cần quản trị version/distribution và rollout có kiểm soát; `Unconfined` hoặc tắt SELinux/AppArmor để qua lỗi là lựa chọn làm suy yếu bảo mật, không phải cách khắc phục chung. Quyền non-root, drop capabilities, `allowPrivilegeEscalation: false`, read-only root filesystem, ServiceAccount least privilege và NetworkPolicy tiếp tục cần thiết ở các lớp khác nhau.
+**Valid Pod YAML alone does not prove a policy is enforced.** Verify the kernel, node OS, kubelet/CRI, API schema, PSA/PSS, loaded profiles, enforcement state, node placement, and real application behavior. `RuntimeDefault` is a strong baseline where supported; `Localhost` requires versioned distribution and controlled rollouts; setting `Unconfined` or disabling SELinux/AppArmor to clear errors weakens security and is never a generic fix. Non-root identity, dropped capabilities, `allowPrivilegeEscalation: false`, read-only root filesystems, least-privilege ServiceAccounts, and NetworkPolicies remain necessary across other layers.
 
-**Bảo mật workload phải đi cùng tính sẵn sàng và tính đúng đắn dữ liệu.** Khi Pod lỗi, phân biệt API admission, container runtime, syscall denial, AppArmor denial, SELinux AVC, Unix permissions, filesystem mount, Kubernetes RBAC và HTTP business authorization trước khi sửa. Hãy test trên node pool phù hợp, quan sát health/SLO, lưu audit evidence có kiểm soát và có profile/image/manifest rollback. **Chọn cơ chế theo nền tảng thực sự hỗ trợ, xác minh enforcement bằng bằng chứng và chỉ nới đúng rule cần thiết — đó là cách triển khai Seccomp, AppArmor và SELinux an toàn trên Kubernetes.**
+**Workload security must go hand in hand with availability and data integrity.** When a Pod fails, distinguish API admission, container runtime, syscall denials, AppArmor denials, SELinux AVCs, Unix permissions, filesystem mounts, Kubernetes RBAC, and HTTP business authorization before editing anything. Test on matching node pools, monitor health/SLOs, retain controlled audit evidence, and maintain profile/image/manifest rollbacks. **Choose mechanisms actually supported by your platform, verify enforcement with evidence, and relax only specific justified rules—that is how to deploy Seccomp, AppArmor, and SELinux safely on Kubernetes.**

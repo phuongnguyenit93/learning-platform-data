@@ -1,12 +1,12 @@
-# Chia sẻ volume giữa nhiều container và giới hạn ghi đồng thời
+# Sharing Volumes Across Multiple Containers and Concurrent Write Constraints
 
-Một ứng dụng có thể được tách thành nhiều container: container nhận request, worker xử lý nền, tiến trình nhập dữ liệu và tiến trình đọc báo cáo. Đôi khi các container cần cùng truy cập một tập file. Docker volume cho phép gắn cùng một vùng lưu trữ vào nhiều container, nhưng việc cùng nhìn thấy file không tự bảo đảm các thao tác ghi an toàn. Nếu nhiều tiến trình cập nhật cùng một file hoặc cùng một bản ghi mà không phối hợp, dữ liệu có thể bị ghi đè, mất cập nhật hoặc ở trạng thái không nhất quán.
+An application may be split into multiple containers: a request-handling container, a background worker, a data ingestion process, and a report-reading process. Sometimes these containers need to access the same set of files. Docker volumes allow attaching the same storage area to multiple containers, but seeing the same files does not automatically guarantee safe write operations. If multiple processes update the same file or the same record without coordination, data can be overwritten, updates can be lost, or data can end up in an inconsistent state.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu writable layer, named volume, bind mount và tmpfs. Bài học này tập trung vào cách chia sẻ named volume giữa các container, phân biệt quyền đọc/ghi của từng mount và lựa chọn cơ chế kiểm soát truy cập đồng thời phù hợp với loại dữ liệu.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study the writable layer, named volumes, bind mounts, and tmpfs. This lesson focuses on sharing named volumes across containers, distinguishing read/write permissions per mount, and choosing concurrency control mechanisms suited to the data type.
 
-## 1. Một volume có thể được nhiều container cùng sử dụng
+## 1. One volume can be used by multiple containers
 
-Named volume là vùng lưu trữ được Docker quản lý độc lập với vòng đời của một container. Nhiều container trên cùng Docker Engine có thể mount cùng named volume vào các đường dẫn khác nhau:
+A named volume is a storage area managed by Docker independently of a single container's lifecycle. Multiple containers on the same Docker Engine can mount the same named volume at different paths:
 
 ~~~text
                  Docker Engine
@@ -24,13 +24,13 @@ Named volume là vùng lưu trữ được Docker quản lý độc lập với 
        └───────────┘       └───────────┘
 ~~~
 
-Ví dụ tạo volume:
+Example creating a volume:
 
 ~~~bash
 docker volume create shared-data
 ~~~
 
-Gắn volume vào container thứ nhất ở chế độ đọc/ghi:
+Attach the volume to the first container in read/write mode:
 
 ~~~bash
 docker run -d --name producer \
@@ -38,7 +38,7 @@ docker run -d --name producer \
   alpine sh -c 'i=0; while [ "$i" -lt 10 ]; do date -Iseconds >> /data/events.log; i=$((i+1)); sleep 2; done'
 ~~~
 
-Container thứ hai gắn cùng volume ở chế độ chỉ đọc:
+The second container attaches the same volume in read-only mode:
 
 ~~~bash
 docker run --rm --name report-reader \
@@ -46,28 +46,28 @@ docker run --rm --name report-reader \
   alpine sh -c 'while [ ! -s /data/events.log ]; do sleep 1; done; cat /data/events.log'
 ~~~
 
-Reader nhìn thấy file do producer tạo trong cùng volume. Hai container không cần chia sẻ writable layer; dữ liệu được chia sẻ thông qua mount của volume.
+The reader sees the file created by the producer in the same volume. The two containers do not share a writable layer; data is shared through the volume mount.
 
-Có thể mount cùng volume vào một đường dẫn khác trong container. Ví dụ một ứng dụng đọc ở /var/lib/app, còn công cụ báo cáo đọc ở /reports. Đường dẫn trong container là lựa chọn của từng workload; vùng dữ liệu nguồn vẫn là cùng một volume.
+You can mount the same volume at a different path in each container. For example, an application reads at `/var/lib/app`, while a reporting tool reads at `/reports`. The path inside each container is each workload's choice; the underlying data area remains the same volume.
 
-## 2. Phạm vi chia sẻ phụ thuộc volume driver
+## 2. Sharing scope depends on the volume driver
 
-Khả năng chia sẻ không giống nhau với mọi loại volume:
+Sharing capability is not identical across all volume types:
 
-| Loại lưu trữ | Phạm vi thường gặp | Nhiều container truy cập |
+| Storage Type | Typical Scope | Multi-Container Access |
 |---|---|---|
-| Named volume với local driver | Docker Engine/host nơi volume được tạo | Có thể mount vào nhiều container trên cùng Engine |
-| Bind mount | Đường dẫn trên host | Có thể mount cùng đường dẫn vào nhiều container trên host |
-| Volume dùng NFS hoặc storage plugin | Phụ thuộc server và driver | Có thể chia sẻ giữa nhiều host nếu backend hỗ trợ |
-| tmpfs mount | Mount bộ nhớ tạm gắn cho container | Riêng theo mount/container, không phải named volume dùng chung hoặc dữ liệu bền vững |
+| Named volume with `local` driver | The Docker Engine/host where the volume was created | Can be mounted into multiple containers on the same Engine |
+| Bind mount | A path on the host | Can mount the same path into multiple containers on the host |
+| Volume using NFS or storage plugin | Depends on server and driver | Can be shared across multiple hosts if backend supports it |
+| tmpfs mount | Temporary memory mount attached to a container | Private per mount/container; not a shared named volume or persistent data |
 
-Named volume dùng local driver thông thường chỉ tồn tại trên host của Docker Engine. Nếu hai container chạy trên hai host khác nhau, tạo volume cùng tên trên mỗi host không có nghĩa chúng cùng nhìn thấy một vùng dữ liệu. Muốn chia sẻ qua nhiều node, cần storage backend hoặc volume driver hỗ trợ truy cập chung, đồng thời xác nhận backend có semantics về locking, cache và consistency đáp ứng ứng dụng.
+Named volumes using the `local` driver normally exist only on the Docker Engine host. If two containers run on two different hosts, creating a volume with the same name on each host does not mean they see the same storage area. To share across multiple nodes, you need a storage backend or volume driver that supports shared access, and you must verify the backend provides locking, caching, and consistency semantics that meet application requirements.
 
-Trong môi trường Docker Swarm hoặc hệ thống điều phối, volume local có thể được tạo riêng trên từng node. Khi task được chuyển sang node khác, dữ liệu ở volume local cũ không tự di chuyển theo. Cần dùng storage có khả năng attach/mount ở node đích hoặc thiết kế ứng dụng sao cho dữ liệu được lưu ở dịch vụ bên ngoài.
+In Docker Swarm or orchestrator environments, local volumes may be created individually on each node. When a task moves to another node, data in an old local volume does not automatically migrate with it. You need storage capable of attaching/mounting on the destination node, or you should design the application to store data in an external service.
 
-## 3. Quyền đọc/ghi được đặt trên từng mount
+## 3. Read/write permissions are set per mount
 
-Volume thường được mount ở chế độ đọc/ghi nếu không chỉ định khác. Có thể giới hạn một container chỉ đọc:
+Volumes are normally mounted read/write unless specified otherwise. You can restrict a container to read-only:
 
 ~~~bash
 docker run --rm \
@@ -75,13 +75,13 @@ docker run --rm \
   alpine cat /data/events.log
 ~~~
 
-Với cú pháp ngắn:
+With short syntax:
 
 ~~~bash
 docker run --rm -v shared-data:/data:ro alpine ls -la /data
 ~~~
 
-Trong Docker Compose, có thể dùng long syntax:
+In Docker Compose, you can use long syntax:
 
 ~~~yaml
 services:
@@ -98,98 +98,98 @@ volumes:
   shared-data:
 ~~~
 
-Chế độ read-only áp dụng cho mount của container đó. Nó không biến volume thành read-only toàn cục. Một container khác vẫn có thể mount cùng volume ở chế độ read/write và thay đổi dữ liệu; reader có thể nhìn thấy nội dung mới theo semantics của filesystem/backend.
+Read-only mode applies to that container's mount. It does not make the volume globally read-only. Another container can still mount the same volume read/write and modify data; the reader can observe new contents according to filesystem/backend semantics.
 
-Điều này hữu ích khi phân chia vai trò:
+This is useful for role separation:
 
-- Writer hoặc service quản lý dữ liệu được cấp quyền ghi.
-- API hoặc job chỉ đọc được mount read-only.
-- Container phục vụ báo cáo không thể vô tình sửa file nguồn.
+- Writers or data-management services receive write permissions.
+- APIs or read-only jobs mount read-only.
+- Report-serving containers cannot accidentally modify source files.
 
-Read-only mount giảm nguy cơ ghi ngoài ý muốn, nhưng không kiểm soát xung đột giữa các writer. Nếu hai container cùng mount RW, ứng dụng vẫn phải phối hợp thao tác ghi.
+A read-only mount reduces the risk of unintended writes, but does not govern conflicts between writers. If two containers both mount RW, the application must still coordinate writes.
 
-## 4. Kiểm tra mount thực tế của từng container
+## 4. Inspecting actual mounts on each container
 
-Dùng inspect để xác nhận container nào đang dùng volume nào và quyền mount:
+Use `inspect` to confirm which containers use which volumes and mount permissions:
 
 ~~~bash
 docker inspect producer
 docker inspect report-reader
 ~~~
 
-Lấy riêng thông tin mount:
+Extract just mount details:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' producer
 docker inspect --format '{{json .Mounts}}' report-reader
 ~~~
 
-Trong kết quả, chú ý:
+In the output, pay attention to:
 
-- Type: loại mount, chẳng hạn volume hoặc bind.
-- Name: tên volume.
-- Source: đường dẫn lưu trữ phía host/backend.
-- Destination: đường dẫn mount trong container.
-- RW: mount có cho phép ghi hay không.
+- `Type`: mount type, such as `volume` or `bind`.
+- `Name`: volume name.
+- `Source`: storage path on the host/backend side.
+- `Destination`: mount path inside the container.
+- `RW`: whether the mount allows writing.
 
-Kiểm tra metadata volume:
+Inspect volume metadata:
 
 ~~~bash
 docker volume inspect shared-data
 ~~~
 
-Thông tin driver và mountpoint giúp xác nhận volume thuộc driver nào và được quản lý ở đâu. Với volume plugin hoặc remote storage, đường dẫn hiển thị có thể không phải thư mục dữ liệu trực tiếp mà ứng dụng nên thao tác trên host.
+Driver and mountpoint details confirm which driver owns the volume and where it is managed. With volume plugins or remote storage, the displayed path may not be a direct data directory that applications should manipulate on the host.
 
-## 5. Vì sao nhiều writer có thể làm hỏng dữ liệu logic?
+## 5. Why can multiple writers corrupt logical data?
 
-Filesystem cung cấp các thao tác đọc/ghi file, nhưng không tự hiểu ý nghĩa nghiệp vụ của dữ liệu. Hai container có thể cùng nhìn thấy một file và cùng ghi mà không biết thao tác của nhau.
+A filesystem provides file read/write operations, yet does not inherently understand the business meaning of data. Two containers can see the same file and write concurrently without knowing about each other's operations.
 
-Ví dụ một file chứa bộ đếm:
+For example, a file holding a counter:
 
 ~~~text
 counter.txt = 10
 ~~~
 
-Hai writer cùng thực hiện logic đọc rồi tăng một đơn vị:
+Two writers both run logic to read and increment by one:
 
 ~~~text
-Writer A: đọc 10
-Writer B: đọc 10
-Writer A: ghi 11
-Writer B: ghi 11
+Writer A: reads 10
+Writer B: reads 10
+Writer A: writes 11
+Writer B: writes 11
 ~~~
 
-Kết quả cuối cùng là 11, trong khi hai lần tăng đã xảy ra và kết quả đúng phải là 12. Đây là lost update, một dạng race condition.
+The final result is 11, even though two increments occurred and the correct result should be 12. This is a lost update, a form of race condition.
 
-Các rủi ro phổ biến:
+Common risks:
 
-- **Lost update:** writer sau ghi đè thay đổi của writer trước.
-- **Partial write:** reader đọc file khi writer đang ghi dở và nhận nội dung chưa hoàn chỉnh.
-- **Interleaved output:** nhiều tiến trình cùng append khiến bản ghi dài hoặc nhiều thao tác ghi bị xen kẽ.
-- **Duplicate work:** hai worker cùng xử lý một file hoặc một công việc vì không có cơ chế claim/lock.
-- **Inconsistent pair:** hai file liên quan được cập nhật ở hai thời điểm khác nhau, khiến reader thấy một tổ hợp dữ liệu không tương thích.
-- **Stale read:** cache hoặc semantics của remote filesystem khiến một client chưa quan sát ngay thay đổi của client khác.
+- **Lost update:** a later writer overwrites an earlier writer's change.
+- **Partial write:** a reader reads a file while a writer is midway through writing and receives incomplete content.
+- **Interleaved output:** multiple processes appending concurrently cause long records or multiple writes to interleave.
+- **Duplicate work:** two workers process the same file or job because there is no claim/lock mechanism.
+- **Inconsistent pair:** two related files are updated at different times, causing a reader to see an incompatible combination of data.
+- **Stale read:** caching or remote filesystem semantics prevent one client from immediately observing changes made by another client.
 
-Việc cả hai container đều mount được volume chỉ chứng minh chúng có đường truy cập tới vùng lưu trữ. Nó không cung cấp transaction hoặc khóa nghiệp vụ tự động.
+Simply having both containers mount the volume only proves they have an access path to the storage area. It does not provide automatic transactions or business-level locking.
 
-## 6. Chọn mô hình truy cập trước khi cho nhiều container ghi
+## 6. Choosing an access model before letting multiple containers write
 
-Trước khi triển khai, hãy quyết định workload thuộc mô hình nào:
+Before deploying, decide which model the workload fits:
 
-| Mô hình | Cách tổ chức | Khi phù hợp |
+| Model | Organization | When Suitable |
 |---|---|---|
-| Một writer, nhiều reader | Một service duy nhất cập nhật dữ liệu; các container còn lại mount RO | Dữ liệu file có một đầu mối cập nhật |
-| Nhiều writer, file riêng | Mỗi worker ghi file hoặc thư mục riêng | Công việc độc lập, có thể tổng hợp sau |
-| Nhiều writer, có khóa | Các writer dùng chung giao thức lock | Cần cập nhật cùng tài nguyên file và backend hỗ trợ lock |
-| Hàng đợi và worker | Writer đưa công việc vào queue; worker nhận quyền xử lý theo cơ chế queue | Tác vụ nền có thể phân phối và retry |
-| Database giao dịch | Các container truy cập cùng database qua transaction | Dữ liệu có cấu trúc, cần tính nhất quán và nhiều thao tác cập nhật |
-| Storage phân tán có coordination | Backend cung cấp consistency/locking theo hợp đồng | Nhiều host cần truy cập cùng dữ liệu |
+| Single writer, multiple readers | One single service updates data; remaining containers mount RO | File data has a single update authority |
+| Multiple writers, separate files | Each worker writes its own files or directories | Independent tasks that can be aggregated later |
+| Multiple writers with locking | Writers share a locking protocol | Must update the same file resource and backend supports locks |
+| Queue and workers | Writers enqueue jobs; workers claim processing via queue semantics | Background tasks that can be distributed and retried |
+| Transactional database | Containers access the same database via transactions | Structured data needing consistency and frequent updates |
+| Distributed storage with coordination | Backend provides consistency/locking by contract | Multiple hosts need access to the same data |
 
-Đừng mặc định rằng tăng số lượng container đồng nghĩa phải tăng số writer. Một kiến trúc single-writer có thể đơn giản và an toàn hơn: nhiều reader phục vụ tải đọc, còn một service chịu trách nhiệm cập nhật.
+Do not assume increasing the number of containers means increasing the number of writers. A single-writer architecture can be simpler and safer: multiple readers serve read load, while one service is responsible for updates.
 
-## 7. Giới hạn ghi bằng quyền mount và phân vai
+## 7. Restricting writes via mount permissions and role separation
 
-Một cách đơn giản để hạn chế ghi đồng thời là chỉ cấp quyền ghi cho một container hoặc một service. Ví dụ producer ghi vào volume, consumer chỉ đọc:
+A simple way to limit concurrent writes is to grant write permission to only one container or one service. For example, a producer writes to the volume while a consumer only reads:
 
 ~~~yaml
 services:
@@ -212,15 +212,15 @@ volumes:
   shared-data:
 ~~~
 
-Producer là writer duy nhất; consumer đọc log. Cấu hình này giảm nguy cơ consumer sửa nhầm file. Nó không ngăn một container producer thứ hai được triển khai ngoài Compose cùng mount RW, nên cần quản lý số replica và quyền triển khai ở cấp hệ thống.
+The producer is the sole writer; the consumer reads logs. This configuration reduces the risk of the consumer accidentally modifying files. It does not prevent a second producer container from being deployed outside Compose with an RW mount, so replica counts and deployment permissions must be managed at the system level.
 
-Nếu có nhiều instance của cùng service writer, hãy kiểm soát số replica hoặc chuyển sang một cơ chế điều phối ghi. Không dùng read-only mount như một khóa toàn cục.
+If there are multiple instances of the same writer service, control replica counts or switch to a write coordination mechanism. Do not treat a read-only mount as a global lock.
 
-## 8. File locking: khóa khi cập nhật vùng dữ liệu dùng chung
+## 8. File locking: locking when updating shared data areas
 
-Nếu nhiều tiến trình cần cập nhật cùng một file, có thể dùng file lock trên hệ điều hành. Trên Linux, các cơ chế thường gặp gồm flock và fcntl record locks. Đây thường là advisory lock: tiến trình chỉ được bảo vệ nếu các writer cùng tuân thủ giao thức khóa.
+If multiple processes need to update the same file, OS-level file locks can be used. On Linux, common mechanisms include `flock` and `fcntl` record locks. These are typically advisory locks: processes are only protected if all writers adhere to the locking protocol.
 
-Một ví dụ Python dùng flock:
+A Python example using `flock`:
 
 ~~~python
 from pathlib import Path
@@ -252,43 +252,43 @@ with lock_file.open("a+") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 ~~~
 
-Mọi writer phải khóa cùng file /data/counter.lock trước khi đọc và cập nhật counter. Khi một tiến trình giữ exclusive lock, writer khác tuân thủ cùng giao thức phải chờ đến khi khóa được nhả. Việc ghi file tạm rồi dùng os.replace trên cùng filesystem giúp reader mở file thấy phiên bản cũ hoặc phiên bản mới hoàn chỉnh, giảm khả năng đọc nội dung bị ghi dở.
+Every writer must lock the same `/data/counter.lock` file before reading and updating the counter. While one process holds an exclusive lock, other writers following the same protocol must wait until the lock is released. Writing a temporary file and using `os.replace` on the same filesystem ensures readers opening the file see either the complete old version or the complete new version, reducing the chance of reading partially written content.
 
-Các lưu ý quan trọng:
+Important considerations:
 
-- Khóa là advisory; một chương trình không dùng cùng lock vẫn có thể ghi file.
-- Tất cả writer phải dùng cùng đường dẫn lock và cùng giao thức.
-- File lock phải nằm trên vùng lưu trữ được chia sẻ thật sự giữa các writer.
-- Semantics của flock/fcntl phụ thuộc filesystem, kernel, mount option và volume driver. NFS, SMB, FUSE hoặc plugin storage có thể có hành vi khác; cần kiểm tra tài liệu backend và thử trên môi trường thực tế.
-- Atomic rename chỉ có ý nghĩa khi file tạm và file đích nằm trên cùng filesystem. Nó không thay thế lock khi nhiều writer cùng thực hiện read-modify-write.
-- Nếu cần độ bền khi mất điện hoặc host crash, cần xem xét fsync file và thư mục sau rename cùng chính sách durability của storage backend.
+- Locks are advisory; a program that does not use the same lock can still write to the file.
+- All writers must use the same lock path and protocol.
+- The lock file must reside on storage genuinely shared among all writers.
+- `flock`/`fcntl` semantics depend on the filesystem, kernel, mount options, and volume driver. NFS, SMB, FUSE, or storage plugins may behave differently; check backend documentation and test on the real environment.
+- Atomic rename is only meaningful when the temporary file and target file reside on the same filesystem. It does not replace locking when multiple writers perform read-modify-write.
+- If durability across power loss or host crashes is required, consider `fsync` on both file and directory after rename along with the storage backend's durability guarantees.
 
-Với dữ liệu quan trọng, file lock tự triển khai có thể không đủ. Database hoặc storage có transaction thường cung cấp cơ chế kiểm soát đồng thời và phục hồi tốt hơn.
+For critical data, self-implemented file locks may not suffice. Databases or transactional storage generally provide better concurrency control and recovery mechanisms.
 
-## 9. Phân biệt khóa file, atomic write và transaction
+## 9. Distinguishing file locks, atomic writes, and transactions
 
-Ba cơ chế này giải quyết những vấn đề khác nhau:
+These mechanisms solve different problems:
 
-| Cơ chế | Giải quyết | Không tự giải quyết |
+| Mechanism | Solves | Does Not Automatically Solve |
 |---|---|---|
-| File lock | Điều phối các tiến trình cùng tuân thủ giao thức truy cập tài nguyên | Writer không tuân thủ, lock backend không đáng tin cậy, transaction nhiều file |
-| Atomic rename/replace | Tránh để reader thấy file đích ở trạng thái ghi dở khi thay thế trên cùng filesystem | Lost update nếu nhiều writer đọc cùng phiên bản rồi thay thế không có lock |
-| Database transaction | Gom các thao tác dữ liệu thành đơn vị có tính nhất quán theo isolation level | Tác động ngoài database hoặc thao tác file không nằm trong transaction |
-| Queue/claim mechanism | Phân phối công việc để một worker nhận xử lý theo semantics của queue | Cập nhật file ngoài queue nếu worker không phối hợp idempotency/locking |
+| File lock | Coordinates processes adhering to the same resource-access protocol | Non-compliant writers, unreliable lock backends, multi-file transactions |
+| Atomic rename/replace | Prevents readers from seeing target files mid-write when replacing on the same filesystem | Lost updates if multiple writers read the same version and replace without locking |
+| Database transaction | Groups data operations into a consistent unit per isolation level | Side effects outside the database or file operations outside the transaction |
+| Queue/claim mechanism | Distributes work so one worker claims processing per queue semantics | Concurrent file updates outside the queue if workers lack idempotency/locking |
 
-Ví dụ, ghi file tạm rồi rename giúp reader không đọc file bị truncate giữa chừng. Nhưng nếu hai writer đều đọc giá trị 10, tính ra 11 rồi lần lượt rename file của mình, kết quả vẫn là 11. Muốn tránh lost update, cần khóa quanh cả chu trình đọc-tính-ghi hoặc dùng một kho dữ liệu có thao tác cập nhật nguyên tử.
+For instance, writing a temporary file and renaming prevents readers from reading a truncated file mid-write. However, if two writers both read value 10, compute 11, and each rename their own file in turn, the result is still 11. To prevent lost updates, lock around the entire read-compute-write cycle or use a data store with atomic update operations.
 
-## 10. Khi nào nên dùng database hoặc message queue?
+## 10. When to use a database or message queue?
 
-Nếu dữ liệu là bản ghi có cấu trúc và nhiều container cần cập nhật đồng thời, database thường phù hợp hơn việc cùng sửa file trong volume:
+If data consists of structured records and multiple containers need concurrent updates, a database is usually more suitable than editing files together in a volume:
 
-- Transaction gom nhiều thay đổi thành một đơn vị.
-- Isolation level xác định mức độ các transaction nhìn thấy thay đổi của nhau.
-- Unique constraint và row-level locking giúp bảo vệ invariant.
-- Atomic update như tăng counter trong một câu SQL tránh mẫu read-modify-write ở ứng dụng.
-- Backup, replication và recovery có công cụ chuyên dụng.
+- Transactions group multiple changes into one unit.
+- Isolation levels define how transactions observe each other's changes.
+- Unique constraints and row-level locking help preserve invariants.
+- Atomic updates such as incrementing a counter in one SQL statement avoid application-side read-modify-write patterns.
+- Dedicated tools exist for backups, replication, and recovery.
 
-Ví dụ tăng bộ đếm trong database:
+Example incrementing a counter in a database:
 
 ~~~sql
 UPDATE counters
@@ -296,17 +296,17 @@ SET value = value + 1
 WHERE name = 'processed_jobs';
 ~~~
 
-Database thực hiện thao tác cập nhật trong cơ chế concurrency control của nó. Ứng dụng vẫn cần xử lý transaction, retry và lỗi theo database đang dùng.
+The database executes the update under its concurrency control mechanism. The application still needs to handle transactions, retries, and errors according to the database in use.
 
-Message queue phù hợp khi nhiều worker cần nhận các tác vụ độc lập. Queue có thể cấp phát message, visibility timeout hoặc acknowledgement để điều phối xử lý. Worker vẫn nên thiết kế idempotent vì retry hoặc giao nhận lặp có thể xảy ra tùy hệ thống.
+A message queue fits when multiple workers need to pick up independent tasks. The queue can manage message delivery, visibility timeouts, or acknowledgements to coordinate processing. Workers should still be designed idempotently because retries or duplicate deliveries can occur depending on the system.
 
-Volume vẫn hữu ích để chia sẻ file lớn, artifact, dữ liệu tĩnh hoặc output theo lô. Nhưng nếu file đang được dùng như một database tự chế với nhiều writer, hãy cân nhắc chuyển phần trạng thái có cấu trúc sang database.
+Volumes remain useful for sharing large files, artifacts, static data, or batch outputs. However, if files are being used as a makeshift database with multiple writers, consider moving structured state into a database.
 
-## 11. Quyền sở hữu file và UID/GID giữa các container
+## 11. File ownership and UID/GID across containers
 
-Ngay cả khi nhiều container mount cùng volume, quyền truy cập còn phụ thuộc UID, GID, mode và ACL của file trên filesystem. Container A chạy bằng UID 10001 có thể tạo file mà container B chạy bằng UID 20002 không ghi được.
+Even when multiple containers mount the same volume, access permissions still depend on file UID, GID, mode, and ACLs on the filesystem. Container A running as UID `10001` may create files that container B running as UID `20002` cannot write to.
 
-Ví dụ tạo group dùng chung với GID 2000 và thư mục có setgid bit:
+Example creating a shared group with GID `2000` and a directory with the setgid bit:
 
 ~~~bash
 docker run --rm \
@@ -314,7 +314,7 @@ docker run --rm \
   alpine sh -c 'chgrp 2000 /data && chmod 2770 /data'
 ~~~
 
-Sau đó, workload có thể chạy với UID riêng nhưng cùng group:
+Workloads can then run with distinct UIDs yet share the same group:
 
 ~~~bash
 docker run -d --name writer-a \
@@ -323,15 +323,15 @@ docker run -d --name writer-a \
   alpine sh -c 'umask 0007; echo writer-a >> /data/shared.log; sleep 3600'
 ~~~
 
-Container khác cần cùng GID hoặc được cấp quyền qua ACL phù hợp. Setgid trên thư mục giúp file/thư mục con kế thừa group của thư mục cha trên filesystem hỗ trợ semantics POSIX tương ứng. Umask quyết định các quyền bị loại khi tạo file; nó không cấp thêm quyền mà process không có.
+Other containers need the same GID or appropriate ACL permissions. Setgid on a directory causes child files/directories to inherit the parent directory's group on filesystems supporting the corresponding POSIX semantics. `umask` determines which permission bits are masked out at file creation; it does not grant permissions the process lacks.
 
-Tránh dùng chmod 777 như giải pháp mặc định. Quyền quá rộng có thể cho tiến trình không liên quan sửa hoặc xóa dữ liệu. Hãy thống nhất UID/GID, group, quyền thư mục và user chạy trong từng image.
+Avoid using `chmod 777` as a default workaround. Overly broad permissions can let unrelated processes modify or delete data. Standardize UID/GID, groups, directory permissions, and runtime users across images.
 
-Rootless Docker và user namespace remapping có thể ánh xạ UID/GID trong container sang ID khác trên host. Khi đó, con số UID/GID nhìn thấy trong container không nhất thiết giống ID sở hữu file ở host. Kiểm tra mapping và quyền thực tế trên môi trường triển khai.
+Rootless Docker and user namespace remapping can map container UID/GIDs to different host IDs. In that case, numeric UID/GIDs seen inside the container do not necessarily match file owner IDs on the host. Verify mappings and actual permissions in the deployment environment.
 
-## 12. Chia sẻ volume bằng Docker Compose
+## 12. Sharing volumes with Docker Compose
 
-Trong một Compose project, khai báo named volume ở cấp top-level rồi gắn vào nhiều service:
+In a Compose project, declare a named volume at the top level and attach it to multiple services:
 
 ~~~yaml
 services:
@@ -357,9 +357,9 @@ volumes:
   shared-data:
 ~~~
 
-Ba service dùng cùng named volume. API và worker có quyền đọc/ghi theo cấu hình mặc định; report chỉ đọc. Cần xác định rõ API và worker có thể cùng ghi vào vùng dữ liệu nào và có cần lock hay phân chia thư mục riêng hay không.
+All three services share the same named volume. `api` and `worker` have default read/write access; `report` is read-only. Clearly specify which data regions `api` and `worker` may write to concurrently and whether locking or separate subdirectories are required.
 
-Compose thường thêm project name vào tên volume được tạo. Hai project khác nhau có thể tạo hai volume khác nhau dù cùng khai báo key shared-data. Nếu muốn nhiều project cùng sử dụng một volume, có thể khai báo tên volume cố định hoặc dùng volume external:
+Compose usually prefixes created volume names with the project name. Two different projects may create two distinct volumes even if both declare the key `shared-data`. If multiple projects need to use the same volume, declare a fixed volume `name` or use an `external` volume:
 
 ~~~yaml
 volumes:
@@ -368,37 +368,37 @@ volumes:
     name: organization-shared-data
 ~~~
 
-Khi dùng external volume, Compose yêu cầu volume đó đã tồn tại và không quản lý vòng đời tạo/xóa nó như volume thông thường của project. Việc nhiều project cùng ghi vào một volume cần có quy ước quyền, thư mục, khóa và backup rõ ràng.
+When using an external volume, Compose requires that volume to already exist and does not manage its creation/deletion lifecycle like ordinary project volumes. Multiple projects writing to one volume require clear conventions for permissions, directories, locking, and backups.
 
-## 13. Chia sẻ volume giữa các host
+## 13. Sharing volumes across hosts
 
-Không thể chia sẻ named volume local giữa hai Docker host chỉ bằng cách đặt cùng tên. Mỗi Engine có vùng lưu trữ và metadata riêng. Để nhiều host cùng truy cập dữ liệu, cần một backend hỗ trợ multi-host, chẳng hạn NFS hoặc storage plugin tương thích.
+A local named volume cannot be shared between two Docker hosts merely by giving it the same name. Each Engine has its own storage area and metadata. For multiple hosts to access data together, you need a multi-host backend, such as NFS or a compatible storage plugin.
 
-Trước khi chọn backend, xác minh:
+Before selecting a backend, verify:
 
-- Driver có hỗ trợ mount đồng thời trên nhiều host hay không.
-- Hệ thống hỗ trợ read/write từ nhiều client hay chỉ một node được mount RW.
-- Locking có hoạt động xuyên host không và dùng giao thức nào.
-- Cache, close-to-open consistency và metadata visibility được bảo đảm ra sao.
-- Khi mất kết nối mạng, client được phép tiếp tục ghi hay phải fail closed.
-- Cách xử lý split-brain, stale writer và phục hồi sau reconnect.
-- Backup, snapshot, restore và giới hạn hiệu năng.
+- Whether the driver supports concurrent mounting on multiple hosts.
+- Whether the system supports read/write from multiple clients or only one node mounted RW.
+- Whether locking works across hosts and which protocol is used.
+- How caching, close-to-open consistency, and metadata visibility are guaranteed.
+- On network loss, whether clients may continue writing or must fail closed.
+- How split-brain, stale writers, and reconnect recovery are handled.
+- Backups, snapshots, restores, and performance limits.
 
-NFS hoặc SMB không tự biến mọi thao tác file thành transaction. Một ứng dụng giả định filesystem local có thể gặp vấn đề khi chạy trên network filesystem, đặc biệt với locking, mmap, fsync và cache. Hãy kiểm thử workload thật trên đúng phiên bản server/client và mount option.
+NFS or SMB does not automatically turn every file operation into a transaction. An application assuming a local filesystem may encounter issues on a network filesystem, particularly with locking, `mmap`, `fsync`, and caching. Test the real workload on the exact server/client versions and mount options.
 
-Với ứng dụng phân tán cần nhiều writer ở nhiều node, database hoặc object storage cùng API điều phối thường dễ quản lý hơn một volume filesystem dùng chung.
+For distributed applications needing multiple writers across multiple nodes, a database or object storage with a coordinating API is often easier to manage than a shared filesystem volume.
 
-## 14. Kiểm thử chia sẻ và ghi đồng thời
+## 14. Testing sharing and concurrent writes
 
-Có thể kiểm tra một named volume bằng quy trình sau.
+You can test a named volume with the following procedure.
 
-### Bước 1: Tạo volume
+### Step 1: Create the volume
 
 ~~~bash
 docker volume create shared-lab
 ~~~
 
-### Bước 2: Ghi từ container thứ nhất
+### Step 2: Write from the first container
 
 ~~~bash
 docker run --rm \
@@ -406,7 +406,7 @@ docker run --rm \
   alpine sh -c 'echo created-by-a > /data/from-a.txt'
 ~~~
 
-### Bước 3: Đọc từ container thứ hai
+### Step 3: Read from the second container
 
 ~~~bash
 docker run --rm \
@@ -414,9 +414,9 @@ docker run --rm \
   alpine cat /data/from-a.txt
 ~~~
 
-Kết quả phải hiển thị nội dung do container thứ nhất tạo. Điều này xác nhận hai container trên cùng Engine truy cập cùng named volume.
+The output must show the content created by the first container. This confirms two containers on the same Engine access the same named volume.
 
-### Bước 4: Kiểm tra giới hạn read-only
+### Step 4: Test the read-only restriction
 
 ~~~bash
 docker run --rm \
@@ -424,7 +424,7 @@ docker run --rm \
   alpine sh -c 'echo forbidden > /data/should-fail.txt'
 ~~~
 
-Lệnh ghi phải thất bại do mount chỉ đọc. Sau đó xác nhận container có quyền RW vẫn có thể tạo file:
+The write command must fail because the mount is read-only. Then confirm a container with RW permission can still create files:
 
 ~~~bash
 docker run --rm \
@@ -432,9 +432,9 @@ docker run --rm \
   alpine sh -c 'echo writer-can-write > /data/from-writer.txt'
 ~~~
 
-Điều này minh họa read-only áp dụng cho mount cụ thể, không phải volume toàn cục.
+This demonstrates that read-only applies to a specific mount, not the volume globally.
 
-### Bước 5: Kiểm tra mount và dọn lab
+### Step 5: Inspect mounts and clean up the lab
 
 ~~~bash
 docker volume inspect shared-lab
@@ -442,63 +442,63 @@ docker run --rm --mount type=volume,source=shared-lab,target=/data,readonly alpi
 docker volume rm shared-lab
 ~~~
 
-Chỉ xóa volume sau khi chắc chắn không còn container cần dữ liệu. Named volume thường tồn tại sau khi container bị xóa; xóa volume sẽ xóa dữ liệu được quản lý bởi volume đó.
+Only remove the volume after ensuring no containers need the data. Named volumes normally persist after containers are removed; removing the volume deletes the data managed by that volume.
 
-## 15. Vận hành và sao lưu dữ liệu dùng chung
+## 15. Operating and backing up shared data
 
-Khi nhiều container cùng truy cập volume, cần quản lý vòng đời dữ liệu rõ ràng:
+When multiple containers access a volume, manage the data lifecycle clearly:
 
-- Xác định service sở hữu quyền ghi và service chỉ đọc.
-- Ghi lại schema file, format và giao thức cập nhật.
-- Dùng lock hoặc transaction nếu nhiều writer cập nhật cùng tài nguyên.
-- Có backup nhất quán; với dữ liệu đang thay đổi, phối hợp snapshot hoặc cơ chế backup của ứng dụng.
-- Kiểm tra restore định kỳ, không chỉ kiểm tra rằng file backup tồn tại.
-- Theo dõi dung lượng, inode, latency và lỗi I/O.
-- Không xóa volume khi container khác còn phụ thuộc.
-- Khi thay thế container, mount lại đúng volume và xác nhận quyền sở hữu file.
+- Identify which services hold write permissions and which are read-only.
+- Document file schemas, formats, and update protocols.
+- Use locks or transactions if multiple writers update the same resource.
+- Maintain consistent backups; for actively changing data, coordinate snapshots or application backup mechanisms.
+- Test restores periodically, not just whether backup files exist.
+- Monitor capacity, inodes, latency, and I/O errors.
+- Do not remove a volume while other containers still depend on it.
+- When replacing containers, reattach the exact volume and verify file ownership.
 
-Backup bằng cách copy file trong lúc ứng dụng đang ghi có thể tạo bản sao không nhất quán. Với database hoặc file format có journal, dùng cơ chế backup được ứng dụng/backend hỗ trợ hoặc tạm dừng/đóng băng ghi theo quy trình phù hợp.
+Backing up by copying files while an application is writing can produce inconsistent copies. For databases or journaled file formats, use backup mechanisms supported by the application/backend or pause/freeze writes according to appropriate procedures.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Hai container cùng mount nhưng không thấy cùng dữ liệu | Dùng hai volume khác nhau hoặc hai host khác nhau với local driver | docker inspect Mounts, docker volume inspect |
-| Reader không ghi được | Mount của reader là read-only hoặc UID/GID không đủ quyền | Kiểm tra RW, id, ls -ln và quyền thư mục |
-| Writer báo permission denied | UID/GID, mode, ACL hoặc user namespace không khớp | Kiểm tra user chạy container và owner file |
-| Bộ đếm bị mất lần tăng | Lost update do nhiều writer read-modify-write không khóa | Thêm lock chung hoặc dùng database transaction |
-| File bị đọc thiếu nội dung | Reader mở file trong khi writer đang ghi dở | Ghi file tạm rồi rename; dùng lock nếu cần nhất quán logic |
-| Lock hoạt động trên host A nhưng không trên host B | Network filesystem/driver có semantics locking khác | Kiểm tra backend, mount option và tài liệu driver |
-| Container chuyển node thì dữ liệu biến mất | Dùng local volume trên node khác | Dùng storage multi-host hoặc pin workload vào node chứa dữ liệu |
-| Volume đầy | Không có giới hạn/dọn dẹp hoặc log/cache tăng liên tục | Theo dõi dung lượng và đặt retention |
-| Xóa container nhưng dữ liệu còn | Named volume có vòng đời độc lập | Quản lý volume riêng; chỉ xóa khi có chủ đích |
+| Two containers both mount, yet do not see the same data | Using two different volumes or two different hosts with the `local` driver | `docker inspect` Mounts, `docker volume inspect` |
+| Reader cannot write | Reader's mount is read-only or UID/GID lacks permission | Check `RW`, `id`, `ls -ln`, and directory permissions |
+| Writer reports permission denied | Mismatched UID/GID, mode, ACL, or user namespace | Check container user and file ownership |
+| Counter loses increments | Lost update from multiple writers doing unlocked read-modify-write | Add shared locking or use a database transaction |
+| File read with missing content | Reader opens file while writer is mid-write | Write temp file then rename; use locks if logical consistency is needed |
+| Locks work on host A, but not on host B | Network filesystem/driver has different locking semantics | Check backend, mount options, and driver documentation |
+| Data vanishes when container moves nodes | Used a local volume on another node | Use multi-host storage or pin workload to the node holding data |
+| Volume fills up | No limits/cleanup or logs/caches grow continuously | Monitor capacity and configure retention |
+| Container removed, yet data remains | Named volumes have an independent lifecycle | Manage volumes separately; only delete intentionally |
 
-Khi chẩn đoán, hãy xác nhận đúng volume trước, sau đó kiểm tra mount mode, quyền file, host placement và giao thức đồng thời. Không xử lý lost update bằng cách chỉ thay đổi permission; quyền truy cập và tính nguyên tử là hai vấn đề khác nhau.
+When diagnosing, confirm the right volume first, then check mount mode, file permissions, host placement, and concurrency protocols. Do not try to fix lost updates merely by changing permissions; access permissions and atomicity are two separate issues.
 
-## 17. Nguyên tắc thiết kế an toàn
+## 17. Safe design principles
 
-- Chia sẻ named volume chỉ khi các container thực sự cần cùng dữ liệu file.
-- Cấp read-only cho consumer không cần ghi.
-- Ưu tiên một writer hoặc phân chia vùng dữ liệu theo worker khi có thể.
-- Nếu nhiều writer phải cập nhật cùng file, dùng giao thức lock được mọi writer tuân thủ và đã kiểm thử trên storage backend.
-- Dùng atomic replace để tránh file đích ở trạng thái ghi dở; kết hợp lock để tránh lost update.
-- Chuyển dữ liệu có cấu trúc và cập nhật đồng thời phức tạp sang database.
-- Dùng queue để phân phối công việc và thiết kế worker idempotent.
-- Thống nhất UID/GID và quyền thư mục; tránh chmod 777.
-- Không giả định local volume tự chia sẻ giữa nhiều host.
-- Kiểm tra backup, restore, dung lượng và hành vi khi backend mất kết nối.
+- Share named volumes only when containers genuinely need the same file data.
+- Grant read-only to consumers that do not need to write.
+- Prefer a single writer or partition data regions per worker whenever possible.
+- If multiple writers must update the same file, use a locking protocol adhered to by all writers and tested on the storage backend.
+- Use atomic replace to avoid partial target files; combine with locks to prevent lost updates.
+- Move structured data and complex concurrent updates to a database.
+- Use queues to distribute work and design idempotent workers.
+- Standardize UID/GID and directory permissions; avoid `chmod 777`.
+- Never assume local volumes automatically share across multiple hosts.
+- Test backups, restores, capacity, and behavior when the backend loses connectivity.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-- Nhiều container trên cùng Docker Engine có thể mount cùng named volume và cùng nhìn thấy dữ liệu.
-- Named volume với local driver thường chỉ thuộc một host; cùng tên trên hai host không có nghĩa là cùng vùng dữ liệu.
-- Read-only là thuộc tính của mount cụ thể; container khác vẫn có thể mount cùng volume ở chế độ RW.
-- Docker volume không tự cung cấp transaction hoặc khóa nghiệp vụ cho các writer.
-- Nhiều writer có thể gây lost update, partial write, interleaved output và dữ liệu không nhất quán.
-- Ưu tiên single-writer/multiple-reader hoặc chia vùng dữ liệu riêng trước khi chọn multi-writer.
-- File lock kiểu flock/fcntl thường là advisory; mọi writer phải tuân thủ và storage backend phải hỗ trợ semantics tương ứng.
-- Atomic rename giúp thay thế file hoàn chỉnh trên cùng filesystem nhưng không tự ngăn lost update.
-- Database transaction và message queue phù hợp hơn khi dữ liệu có cấu trúc hoặc cần điều phối nhiều worker.
-- Quyền UID/GID, mount mode, host placement, backup và restore đều cần được kiểm soát.
+- Multiple containers on the same Docker Engine can mount the same named volume and see the same data.
+- Named volumes with the `local` driver normally belong to a single host; the same name on two hosts does not mean the same data area.
+- Read-only is a property of a specific mount; other containers can still mount the same volume RW.
+- Docker volumes do not automatically provide transactions or business locks for writers.
+- Multiple writers can cause lost updates, partial writes, interleaved output, and inconsistent data.
+- Prefer single-writer/multiple-reader or partitioned data regions before choosing multi-writer.
+- `flock`/`fcntl`-style file locks are usually advisory; every writer must comply and the storage backend must support corresponding semantics.
+- Atomic rename replaces files cleanly on the same filesystem, but does not by itself prevent lost updates.
+- Database transactions and message queues are more suitable when data is structured or multiple workers need coordination.
+- UID/GID permissions, mount mode, host placement, backups, and restores must all be controlled.
 
-Chia sẻ volume hiệu quả đòi hỏi xác định rõ container nào đọc, container nào ghi và nhiều writer phối hợp ra sao. Khi phân vai quyền truy cập, chọn đúng cơ chế đồng thời và kiểm thử trên storage backend thực tế, các container có thể dùng chung dữ liệu mà vẫn giữ được tính nhất quán và khả năng phục hồi.
+Effective volume sharing requires clearly specifying which container reads, which writes, and how multiple writers coordinate. By separating access roles, choosing the right concurrency mechanism, and testing on the actual storage backend, containers can share data while preserving consistency and recoverability.

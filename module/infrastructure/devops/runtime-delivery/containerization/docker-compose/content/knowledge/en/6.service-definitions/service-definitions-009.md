@@ -1,91 +1,91 @@
-# Đọc cấu hình hiệu lực để phát hiện mặc định bị ghi đè ngoài ý muốn
+# Reading the Effective Configuration to Catch Unintended Default Overrides
 
-Khi dự án Docker Compose có nhiều tệp YAML, tệp `.env` và cấu hình riêng cho từng môi trường, **nội dung của một tệp riêng lẻ chưa chắc là cấu hình Docker Compose thực sự sử dụng**. Một tệp ghi `read_only: true` có thể bị tệp override đổi thành `false`; một named volume có thể bị thay bằng bind mount; một cổng chỉ mở trên localhost có thể được bổ sung cổng công khai. Nếu chỉ review tệp nền, ta dễ bỏ sót các thay đổi đó.
+When a Docker Compose project spans multiple YAML files, `.env` files, and per-environment overrides, **reading a single file alone rarely shows what Docker Compose will actually run**. One file declaring `read_only: true` may be flipped to `false` by an override file; a named volume may be swapped for a bind mount; a port bound strictly to localhost may get a public port added alongside it. Reviewing only the base file easily misses those changes.
 
-Bài thuộc chương **Khai báo service** của module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu là sử dụng `docker compose config` để đọc cấu hình **hiệu lực** sau khi Compose nạp các tệp, nội suy biến và hợp nhất khai báo. Ta sẽ thực hành phát hiện những mặc định bị ghi đè, phân biệt lỗi ở lớp cấu hình với lỗi runtime, và xây dựng quy trình kiểm tra trước khi dựng stack phát triển hoặc kiểm thử tích hợp có service, network, volume, healthcheck, secrets và dữ liệu bền vững.
+This lesson belongs to the **Service Definitions** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The goal is to use `docker compose config` to inspect the **effective** configuration after Compose loads files, interpolates variables, and merges declarations. You will practice spotting overridden defaults, separating config-layer bugs from runtime errors, and building a verification workflow before starting dev or integration-test stacks with services, networks, volumes, healthchecks, secrets, and persistent data.
 
-## 1. Cấu hình hiệu lực là gì?
+## 1. What Is the Effective Configuration?
 
-Giả sử dự án có ba đầu vào:
+Suppose a project has three inputs:
 
 ```text
 compose.base.yaml   ──┐
-compose.dev.yaml    ──┼─> Docker Compose CLI ──> mô hình Compose sau hợp nhất
-biến môi trường     ──┘                         └─> yêu cầu tạo container/network/volume
+compose.dev.yaml    ──┼─> Docker Compose CLI ──> merged Compose model
+environment vars    ──┘                         └─> creates containers/networks/volumes
 ```
 
-Trong thực tế, Compose CLI xử lý nhiều bước như đọc YAML, nội suy biến môi trường, hợp nhất tệp theo thứ tự, giải quyết các giá trị mặc định/đường dẫn và chuẩn hóa mô hình. `docker compose config` là công cụ quan trọng để **xem kết quả cấu hình mà CLI hiểu** trước khi tạo tài nguyên.
+In practice, the Compose CLI runs multiple steps: parsing YAML, interpolating environment variables, merging files in order, resolving defaults/paths, and normalizing the model. `docker compose config` is the primary tool for **viewing the configuration that the CLI actually resolves** before creating any resources.
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose -f compose.base.yaml -f compose.dev.yaml config
 ```
 
-Lệnh in mô hình Compose được tổng hợp từ **đúng hai tệp theo thứ tự đã nêu**. Nó khác với việc mở trực tiếp `compose.base.yaml` bằng trình soạn thảo: kết quả đã tính đến những giá trị trong tệp `compose.dev.yaml` và các biến được nội suy.
+This prints the Compose model synthesized from **those exact two files in the specified order**. Unlike opening `compose.base.yaml` directly in an editor, its output accounts for `compose.dev.yaml` and interpolated variables.
 
-| Thao tác | Trả lời câu hỏi | Giới hạn |
+| Action | Question it answers | Limitation |
 | --- | --- | --- |
-| Mở `compose.base.yaml` | Mặc định của tác giả là gì? | Chưa biết có override nào được áp dụng. |
-| Mở `compose.dev.yaml` | Người tạo môi trường muốn thay đổi gì? | Chưa thấy giá trị giữ lại từ tệp nền hoặc quy tắc merge. |
-| `docker compose ... config` | CLI hiểu cấu hình tổng hợp cuối cùng thế nào? | Không tự chứng minh image pull được, container chạy được hay ứng dụng đã sẵn sàng. |
-| `docker compose ... config --quiet` | Cấu hình có parse/validate được không? | Thành công không cho thấy một mặc định đã bị đổi ngoài ý muốn. |
-| `docker compose ... up -d`, `ps`, `logs` | Container thực tế có khởi tạo/chạy được không? | Đây là kiểm tra runtime; có thể tạo/sửa tài nguyên và cần cân nhắc dữ liệu. |
+| Open `compose.base.yaml` | What were the author's defaults? | Doesn't show whether any overrides apply. |
+| Open `compose.dev.yaml` | What did the environment author intend to change? | Doesn't show values kept from the base file or merge rules. |
+| `docker compose ... config` | How does the CLI resolve the final combined config? | Does not prove images can be pulled, containers run, or apps are ready. |
+| `docker compose ... config --quiet` | Does the config parse and validate? | Passing does not reveal a default silently overridden unintentionally. |
+| `docker compose ... up -d`, `ps`, `logs` | Do actual containers start and run? | Runtime check; creates/modifies resources and requires data awareness. |
 
-**Điểm mấu chốt:** `config --quiet` hữu ích cho kiểm tra cú pháp trong CI, nhưng muốn phát hiện một giá trị âm thầm bị ghi đè, phải **đọc cấu hình hiệu lực đầy đủ hoặc trích chính xác trường cần so sánh**.
+**Key point:** `config --quiet` works well for syntax checks in CI, yet to catch silently overridden values, you must **read the full effective configuration or extract the exact fields to compare**.
 
-## 2. Biết Compose đã nạp những tệp nào
+## 2. Knowing Which Files Compose Actually Loaded
 
-### 2.1. Tệp mặc định và tệp override tự động
+### 2.1. Default Files and Automatic Override Files
 
-Khi gọi `docker compose` mà không chỉ định `-f`, Compose tìm tệp cấu hình mặc định (thường là `compose.yaml`/`compose.yml`, hoặc biến thể `docker-compose.yaml`/`docker-compose.yml`) theo quy tắc tìm kiếm của CLI. Nếu có tệp override mặc định tương ứng như `compose.override.yaml`, Compose có thể tự kết hợp nội dung của nó.
+When running `docker compose` without `-f`, Compose searches for default config files (typically `compose.yaml`/`compose.yml`, or `docker-compose.yaml`/`docker-compose.yml` variants) per CLI discovery rules. If a matching default override file such as `compose.override.yaml` exists, Compose can merge its contents automatically.
 
-Vì vậy, việc mở `compose.yaml` và không thấy `ports` không chứng minh service không publish cổng: cấu hình có thể được bổ sung trong `compose.override.yaml`. Với dự án đã tồn tại, luôn kiểm tra **tập tệp thực sự được dùng**, kể cả tùy chọn `-f`, biến `COMPOSE_FILE`, lệnh trong script/CI và tệp override tự động.
+Therefore, opening `compose.yaml` and seeing no `ports` does not prove a service publishes no ports: ports may be added in `compose.override.yaml`. In existing projects, always check the **actual set of files used**, including `-f` flags, the `COMPOSE_FILE` variable, CI/script commands, and automatic override files.
 
-Để phép thử có thể lặp lại và không phụ thuộc việc auto-discovery, bài này sẽ dùng `-f` tường minh. Ví dụ:
+To keep tests repeatable and independent of auto-discovery, this lesson uses explicit `-f` flags. Example:
 
 ```bash
 docker compose -p config-lab -f compose.base.yaml config
 docker compose -p config-lab -f compose.base.yaml -f compose.dev.yaml config
 ```
 
-### 2.2. Thứ tự `-f` quan trọng
+### 2.2. `-f` Order Matters
 
-Khi chỉ định nhiều tệp bằng `-f`, Compose dùng tệp bên trái làm nền, rồi hợp nhất các tệp phía sau vào mô hình trước đó. Có những trường bị thay thế trực tiếp, có những trường được bổ sung hoặc hợp nhất theo khóa; **tệp cuối không đơn giản thay thế toàn bộ tệp đầu**.
+When specifying multiple files with `-f`, Compose takes the leftmost file as the base and merges subsequent files onto the prior model. Some fields are replaced outright while others append or merge by key; **the last file does not simply replace the entire first file**.
 
 ```bash
-# Tệp dev áp dụng sau base
+# dev file applied after base
 docker compose -f compose.base.yaml -f compose.dev.yaml config
 
-# Đảo thứ tự: cấu hình hiệu lực có thể khác
+# Reversed order: effective config can differ
 docker compose -f compose.dev.yaml -f compose.base.yaml config
 ```
 
-Trong trường hợp nhiều tệp, các đường dẫn tương đối trong cấu hình thông thường được giải quyết theo **thư mục chứa tệp Compose đầu tiên** (hoặc project directory được chỉ định bằng `--project-directory`). Điều này rất quan trọng với `build.context`, `env_file` và bind mount. Đừng suy đoán `./data` của tệp override luôn trỏ tới thư mục chứa chính tệp override.
+With multiple files, relative paths in configuration are normally resolved relative to **the directory of the first Compose file** (or the project directory specified via `--project-directory`). This matters greatly for `build.context`, `env_file`, and bind mounts. Never assume `./data` in an override file always points relative to the override file itself.
 
-Các lựa chọn như `-p`/`--project-name`, `--env-file`, `--profile` và biến môi trường `COMPOSE_FILE` cũng làm thay đổi ngữ cảnh. Khi so sánh hai lần xuất cấu hình, hãy bảo đảm **cùng thư mục làm việc, cùng thứ tự tệp, cùng biến môi trường và cùng phiên bản Compose CLI**.
+Options such as `-p`/`--project-name`, `--env-file`, `--profile`, and the `COMPOSE_FILE` environment variable also alter context. When comparing two config outputs, keep **the same working directory, file order, environment variables, and Compose CLI version**.
 
-### 2.3. Phân biệt thay đổi cấu hình với đổi project
+### 2.3. Distinguishing Config Changes from Project Changes
 
-`-p config-lab` đặt tên project, không thay thế quy tắc merge của service. Tuy nhiên, project name ảnh hưởng tới tên mặc định của container, network và volume; nếu đổi project name rồi chạy `up`, bạn có thể tạo **một tập tài nguyên khác**. Vì vậy dùng cùng `-p` khi so sánh cấu hình, và không thay đổi project name vô ý trong lúc điều tra tình trạng dữ liệu bền vững.
+`-p config-lab` sets the project name; it does not alter service merge rules. However, the project name controls default names of containers, networks, and volumes; changing the project name and running `up` can create **a completely separate set of resources**. Keep `-p` consistent when comparing configs, and never change project names carelessly while investigating persistent data.
 
-## 3. Các quy tắc hợp nhất dễ gây bất ngờ
+## 3. Merge Rules That Often Surprise People
 
-Không nên áp dụng quy tắc “tệp sau thắng” cho mọi khóa. Theo cách merge Compose hiện đại, các loại trường có quy tắc riêng:
+Do not assume "later file wins" uniformly across every key. Under modern Compose merging, different field types follow specific rules:
 
-| Dạng trường | Ví dụ | Kết quả điển hình khi tệp sau có giá trị |
+| Field kind | Examples | Typical result when later file provides a value |
 | --- | --- | --- |
-| Giá trị đơn (scalar) | `image`, `restart`, `read_only`, `user` | Giá trị sau thay giá trị trước. |
-| Mapping | `environment`, `labels`, một số thuộc tính `healthcheck` | Hợp nhất theo khóa; chỉ khóa trùng mới bị ghi đè. |
-| Danh sách thông thường | Một số khóa dạng list như `dns`, `env_file`, `security_opt` | Thường cộng dồn theo quy tắc riêng, không mặc định xóa giá trị cũ. |
-| Danh sách tài nguyên có khóa định danh | `volumes` (theo target), `ports` (theo IP/target/published/protocol), `secrets`, `configs` (theo target) | Mục có cùng khóa định danh được hợp nhất hoặc thay theo quy tắc tài nguyên; mục khác khóa vẫn có thể cùng tồn tại. |
-| Ngoại lệ dạng lệnh | `command`, `entrypoint` và `healthcheck.test` | Giá trị sau thay toàn bộ trường trước, kể cả khi thể hiện dưới dạng list. |
+| Scalar value | `image`, `restart`, `read_only`, `user` | Later value replaces earlier value. |
+| Mapping | `environment`, `labels`, certain `healthcheck` fields | Merged by key; only matching keys are overwritten. |
+| Plain list | Some list keys like `dns`, `env_file`, `security_opt` | Often appended per key-specific rules rather than discarding old values. |
+| Resource list with identifying keys | `volumes` (by target), `ports` (by IP/target/published/protocol), `secrets`, `configs` (by target) | Entries with matching identity keys merge or replace per resource rules; entries with different keys can coexist. |
+| Command exceptions | `command`, `entrypoint`, and `healthcheck.test` | Later value replaces the entire earlier field, even when written as a list. |
 
-Các quy tắc này không đồng nhất với quy tắc merge YAML thông thường bằng anchor/alias (ví dụ `<<: *defaults`), vì anchor xử lý bên trong YAML còn việc hợp nhất `-f` là một bước của Compose. Không dựa vào thói quen “cứ là list thì thay list” để đánh giá `ports` hay `volumes`.
+These rules are not identical to plain YAML anchor/alias merging (e.g., `<<: *defaults`), since anchors are resolved inside YAML whereas `-f` merging is performed by Compose. Do not rely on a habit like "it's a list so it replaces the whole list" when evaluating `ports` or `volumes`.
 
-### Ví dụ 1 — Mapping giữ lại những giá trị bạn không nhìn thấy trong override
+### Example 1 — Mappings Retain Values Hidden from the Override
 
-Tệp nền:
+Base file:
 
 ```yaml
 services:
@@ -97,7 +97,7 @@ services:
       CACHE_ENABLED: "true"
 ```
 
-Tệp phía sau chỉ khai báo:
+Later file specifies only:
 
 ```yaml
 services:
@@ -106,11 +106,11 @@ services:
       LOG_LEVEL: debug
 ```
 
-Trong cấu hình hiệu lực, `LOG_LEVEL=debug` nhưng `APP_MODE=production` và `CACHE_ENABLED=true` **vẫn tồn tại**. Tệp override không có nghĩa xóa toàn bộ mapping `environment`.
+In the effective configuration, `LOG_LEVEL=debug`, yet `APP_MODE=production` and `CACHE_ENABLED=true` **still remain**. The override file does not wipe out the `environment` mapping.
 
-### Ví dụ 2 — Port mới có thể được cộng thêm thay vì thay port cũ
+### Example 2 — New Ports May Be Appended Instead of Replacing Old Ones
 
-Tệp nền:
+Base file:
 
 ```yaml
 services:
@@ -120,7 +120,7 @@ services:
       - "127.0.0.1:8080:80"
 ```
 
-Tệp override:
+Override file:
 
 ```yaml
 services:
@@ -129,9 +129,9 @@ services:
       - "8081:80"
 ```
 
-Hai khai báo port có khóa định danh khác nhau, nên Compose có thể giữ **cả hai mapping** trong mô hình hiệu lực. Port `8080` chỉ bind địa chỉ loopback trong cấu hình nền; port `8081` không chỉ định host IP và thông thường publish ra mọi interface của host. Hệ quả là phạm vi truy cập bị mở rộng ngoài dự định. Đừng kết luận tệp sau đã “đổi 8080 thành 8081” cho tới khi nhìn vào output `config`.
+These two port declarations have different identifying keys, so Compose can keep **both mappings** in the effective model. Port `8080` binds only to loopback in the base config; port `8081` specifies no host IP and typically publishes on all host interfaces. As a result, network exposure widens unexpectedly. Never assume the later file "changed 8080 to 8081" until you read `config` output.
 
-Khi cần thay toàn bộ danh sách, một số phiên bản Compose hỗ trợ tag `!override`; `!reset` được dùng để xóa giá trị hợp nhất. Hãy kiểm tra khả năng hỗ trợ của **phiên bản Compose CLI đang chạy** trước khi sử dụng các tag này, và luôn xem cấu hình hiệu lực sau khi đổi:
+When you need to replace an entire list, some Compose versions support the `!override` tag, while `!reset` clears merged values. Check whether your **running Compose CLI version** supports these tags before using them, and always inspect the resulting effective config:
 
 ```yaml
 services:
@@ -140,11 +140,11 @@ services:
       - "127.0.0.1:8081:80"
 ```
 
-Đây chỉ là đoạn override cho tình huống có plugin hỗ trợ `!override`. Một cách ít phụ thuộc tính năng hơn là chỉnh sửa tệp nền hoặc thiết kế lại các lớp Compose để không khai báo port cũ trong tổ hợp đang chạy.
+This override snippet applies where the plugin supports `!override`. A less version-dependent approach is editing the base file or structuring Compose layers so the old port isn't declared in the active combination.
 
-### Ví dụ 3 — Volume trùng đích mount bị đổi nguồn
+### Example 3 — Volumes Sharing a Mount Target Swap Their Source
 
-Tệp nền:
+Base file:
 
 ```yaml
 services:
@@ -157,7 +157,7 @@ volumes:
   db_data:
 ```
 
-Tệp override:
+Override file:
 
 ```yaml
 services:
@@ -166,15 +166,15 @@ services:
       - ./local-data:/data
 ```
 
-Vì hai entry cùng target `/data`, mount hiệu lực dùng bind mount `./local-data` theo quy tắc hợp nhất cho `volumes`. Named volume `db_data` có thể vẫn được khai báo ở cấp cao nhất nhưng service không còn gắn nó vào `/data`. Đây là lỗi rất khó nhận ra nếu chỉ mở `compose.base.yaml`, đặc biệt với database hoặc upload cần dữ liệu bền vững.
+Because both entries share target `/data`, the effective mount uses bind mount `./local-data` per `volumes` merge rules. Named volume `db_data` may still appear at the top level, even though the service no longer mounts it at `/data`. This bug is very easy to miss if you only open `compose.base.yaml`, especially for databases or uploads requiring persistent storage.
 
-**Không dùng `docker compose down --volumes` để “sửa” lỗi trên**: lệnh này có thể xóa named volume được khai báo trong project và làm mất dữ liệu thật. Trước hết phải xác định mount hiệu lực, project name và volume chứa dữ liệu cần giữ.
+**Do not run `docker compose down --volumes` to "fix" this:** that command can delete project-declared named volumes and wipe real data. First identify the effective mount, project name, and which volume holds the data to keep.
 
-## 4. Phòng lab: phát hiện bốn thay đổi ngoài ý muốn
+## 4. Lab: Catching Four Unintended Changes
 
-Ta xây dựng một service nhỏ để xem Compose merge mà **không cần khởi động container trong bước kiểm tra đầu tiên**. Bài này sử dụng plugin Docker Compose V2 và image `alpine:3.20` khi thực hành chạy thật.
+We will build a small service to inspect Compose merging **without needing to start containers in the first verification step**. This lab uses the Docker Compose V2 plugin and the `alpine:3.20` image when testing at runtime.
 
-Tạo một thư mục thực hành mới và lưu tệp `compose.base.yaml`:
+Create a new practice directory and save `compose.base.yaml`:
 
 ```yaml
 services:
@@ -198,7 +198,7 @@ volumes:
   worker_data:
 ```
 
-Và lưu `compose.dev.yaml`:
+And save `compose.dev.yaml`:
 
 ```yaml
 services:
@@ -213,30 +213,30 @@ services:
       test: ["CMD", "false"]
 ```
 
-Tệp override trên cố tình tạo ra thay đổi đáng nghi để bạn phát hiện bằng mắt:
+This override intentionally introduces suspicious changes for you to spot visually:
 
-1. `read_only` từ `true` thành `false`, làm mất hạn chế ghi trong lớp filesystem container.
-2. `restart` từ `unless-stopped` thành `"no"`, thay chính sách tự khởi động lại.
-3. `LOG_LEVEL` từ `warn` thành `debug`, còn `APP_MODE: stable` được giữ.
-4. Mount `/state` từ named volume `worker_data` chuyển sang bind mount `./scratch`; healthcheck đổi từ kiểm tra thư mục thành một lệnh luôn trả mã thất bại.
+1. `read_only` flips from `true` to `false`, removing write restrictions on the container filesystem layer.
+2. `restart` changes from `unless-stopped` to `"no"`, altering the restart policy.
+3. `LOG_LEVEL` changes from `warn` to `debug`, while `APP_MODE: stable` stays intact.
+4. Mount `/state` switches from named volume `worker_data` to bind mount `./scratch`; the healthcheck switches from checking the directory to a command that always fails.
 
-### Bước 1 — Xem cấu hình nền
+### Step 1 — Inspect the Base Configuration
 
 ```bash
 docker compose -p effective-lab -f compose.base.yaml config --quiet
 docker compose -p effective-lab -f compose.base.yaml config
 ```
 
-Quan sát những trường cần kiểm soát: `read_only`, `restart`, `environment`, `volumes` và `healthcheck`. Output đã chuẩn hóa có thể hiển thị mount dạng dài với `type: volume`, `source: worker_data` và `target: /state`, thay vì giữ nguyên cú pháp ngắn `worker_data:/state`.
+Check the fields you care about: `read_only`, `restart`, `environment`, `volumes`, and `healthcheck`. Normalized output may display long-form mount syntax with `type: volume`, `source: worker_data`, and `target: /state` rather than the short `worker_data:/state`.
 
-### Bước 2 — Xem cấu hình sau override
+### Step 2 — Inspect the Configuration After Override
 
 ```bash
 docker compose -p effective-lab -f compose.base.yaml -f compose.dev.yaml config --quiet
 docker compose -p effective-lab -f compose.base.yaml -f compose.dev.yaml config
 ```
 
-Khi đọc output, hãy tìm những giá trị sau (đây là **các trường được trích**, không phải toàn bộ output chuẩn hóa):
+When reading the output, look for these values (these are **extracted fields**, not the entire normalized output):
 
 ```yaml
 services:
@@ -248,7 +248,7 @@ services:
       LOG_LEVEL: debug
     volumes:
       - type: bind
-        source: <duong-dan-tuyet-doi-den-scratch>
+        source: <absolute-path-to-scratch>
         target: /state
     healthcheck:
       test:
@@ -259,46 +259,46 @@ services:
       retries: 3
 ```
 
-`source` của bind mount thường được Compose chuẩn hóa thành đường dẫn tuyệt đối; định dạng đường dẫn sẽ khác nhau giữa Linux, Windows và macOS. Trường `command` và image từ tệp nền vẫn có mặt. Named volume `worker_data` có thể vẫn xuất hiện tại khóa `volumes:` cấp cao nhất trong mô hình, dù `worker` không còn mount nó.
+Bind-mount `source` is typically normalized by Compose into an absolute path; path format varies across Linux, Windows, and macOS. `command` and `image` from the base file remain present. Named volume `worker_data` may still appear under top-level `volumes:` in the model even though `worker` no longer mounts it.
 
-Để phát hiện lỗi, cần đối chiếu **giá trị hiệu lực với ý định vận hành**, không chỉ kiểm tra YAML hợp lệ. Với cấu hình này, `config --quiet` có thể thành công trong khi service bị nới `read_only`, đổi nguồn dữ liệu và đặt healthcheck luôn thất bại.
+To catch issues, compare **effective values against operational intent**, not just whether YAML is valid. Here, `config --quiet` succeeds even while the service loosens `read_only`, swaps its data source, and sets an always-failing healthcheck.
 
-### Bước 3 — Thử đổi thứ tự tệp để thấy sự khác biệt
+### Step 3 — Reverse the File Order to See the Difference
 
 ```bash
 docker compose -p effective-lab -f compose.dev.yaml -f compose.base.yaml config
 ```
 
-Lúc này `read_only: true`, `restart: unless-stopped` và `LOG_LEVEL: warn` từ base có thể ghi đè các giá trị tương ứng trong tệp dev vì base được áp dụng sau. Tuy nhiên, **đổi thứ tự không phải cách sửa mặc định**: các mục danh sách và đường dẫn vẫn có quy tắc merge riêng; đảo thứ tự cũng có thể làm đổi kết quả nhiều trường khác. Cách sửa đúng là chọn thứ tự có chủ đích và thiết kế override chỉ thay những trường được phép.
+Now `read_only: true`, `restart: unless-stopped`, and `LOG_LEVEL: warn` from base can override the dev file's values because base is applied second. However, **swapping file order is not a default fix**: list items and paths still follow their own merge rules, and reversing order can alter other fields unintentionally. The proper fix is picking an intentional order and designing overrides to touch only allowed fields.
 
-### Bước 4 — Tùy chọn: xác minh dữ liệu của cấu hình nền
+### Step 4 — Optional: Verify Data Persistence with the Base Config
 
-Chỉ thực hiện bước này khi `docker context show` trỏ đúng daemon thực hành và đã kiểm tra không có project cùng tên đang tồn tại. **Chạy tệp nền, không kèm tệp dev đang cố tình làm hỏng healthcheck và mount**:
+Perform this step only when `docker context show` points to your intended practice daemon and no existing project shares the name. **Run the base file without the dev file that intentionally breaks the healthcheck and mount:**
 
 ```bash
 docker context show
 docker compose -p effective-lab -f compose.base.yaml up -d
 docker compose -p effective-lab -f compose.base.yaml ps
 
-docker compose -p effective-lab -f compose.base.yaml exec -T worker sh -c 'printf "giu-lai\n" > /state/proof.txt'
+docker compose -p effective-lab -f compose.base.yaml exec -T worker sh -c 'printf "keep-me\n" > /state/proof.txt'
 docker compose -p effective-lab -f compose.base.yaml exec -T worker cat /state/proof.txt
 
 docker compose -p effective-lab -f compose.base.yaml down
 docker volume inspect effective-lab_worker_data
 ```
 
-Kết quả mong đợi: service có thể ghi tệp `proof.txt` vào named volume dù `read_only: true` (vì mount `/state` có quyền ghi). Sau `down` thông thường, named volume `effective-lab_worker_data` vẫn tồn tại. Nếu sau đó bạn chuyển sang cấu hình dev, `/state` sẽ trỏ vào bind mount khác, khiến tệp tưởng như “biến mất” khỏi container, dù volume cũ có thể vẫn chứa tệp.
+Expected outcome: the service can write `proof.txt` into the named volume even with `read_only: true` (because the `/state` mount is writable). After a regular `down`, named volume `effective-lab_worker_data` still exists. If you later switch to the dev config, `/state` points to a different bind mount, making the file look like it "disappeared" from the container even though the old volume still holds it.
 
-Đừng thử dọn volume bằng `down -v` để xác nhận giả thuyết. Hãy inspect nguồn mount và đọc cấu hình hiệu lực; dữ liệu trong volume có thể là thứ bạn cần giữ để khôi phục.
+Never run `down -v` just to test a hypothesis. Inspect the mount source and read the effective configuration first; data inside the volume may be exactly what you need to keep for recovery.
 
-## 5. Biến môi trường: hai lớp dễ nhầm
+## 5. Environment Variables: Two Easily Confused Layers
 
-Biến môi trường tác động tới Compose theo **hai cách khác nhau**:
+Environment variables affect Compose in **two distinct ways**:
 
-1. **Nội suy cấu hình**: Compose thay các biểu thức như `${IMAGE_TAG:-3.20}` hoặc `${HTTP_PORT:-8080}` trước khi hợp nhất mô hình. Nguồn có thể là environment của shell và file môi trường được CLI dùng để nội suy, trong đó shell thường có ưu tiên cao hơn giá trị trong `.env`.
-2. **Môi trường bên trong container**: `environment:` và `env_file:` của service cung cấp biến cho tiến trình container. Với cùng một biến, khai báo `environment:` có độ ưu tiên cao hơn `env_file:` của service, kể cả trong những trường hợp giá trị rỗng/chưa xác định theo cú pháp Compose.
+1. **Configuration interpolation:** Compose substitutes expressions like `${IMAGE_TAG:-3.20}` or `${HTTP_PORT:-8080}` before merging the model. Sources can be shell environment variables and env files used by the CLI for interpolation, where shell variables normally take precedence over `.env`.
+2. **In-container environment:** service-level `environment:` and `env_file:` supply variables to the container process. For the same variable key, `environment:` takes precedence over service `env_file:`, including empty/unset cases per Compose syntax rules.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -311,22 +311,22 @@ services:
       - ./app.env
 ```
 
-`--env-file .env.dev` trên dòng lệnh được dùng làm **nguồn giá trị cho việc nội suy của CLI**; nó không tự đồng nghĩa với `env_file: ./app.env` bên trong service. Nếu dự án có cả hai, không nên suy luận chỉ từ tên file. Mặt khác, một tệp override có thể đổi `environment.APP_MODE` và vô hiệu hóa giá trị mặc định từ `app.env`.
+`--env-file .env.dev` on the command line provides **values for CLI interpolation**; it is not automatically the same as `env_file: ./app.env` inside a service. When a project uses both, do not guess solely from filenames. Moreover, an override file can change `environment.APP_MODE` and override the default coming from `app.env`.
 
-Ví dụ cách kiểm tra:
+Example check:
 
 ```bash
 docker compose --env-file .env.dev -f compose.yaml config --quiet
 docker compose --env-file .env.dev -f compose.yaml config
 ```
 
-Khi điều tra sai giá trị biến, kiểm tra cả **shell hiện tại**, tệp `.env`/`--env-file` dùng cho nội suy, `environment` của service và `env_file` của service. Một biến đã được nội suy trong tệp nền có thể bị giá trị của tệp sau ghi đè; quá trình nội suy diễn ra theo từng tệp trước khi merge.
+When troubleshooting wrong variable values, inspect the **current shell**, `.env`/`--env-file` used for interpolation, service `environment`, and service `env_file`. A variable interpolated in a base file can also be overridden by a later file; interpolation runs per file before merging.
 
-**Bảo mật:** Output `docker compose config` có thể in giá trị môi trường đã nội suy hoặc nội dung env-file. Không paste output đầy đủ vào issue/chat/log công khai khi có password, token, endpoint riêng hoặc secrets. `config --quiet` phù hợp khi chỉ kiểm tra hợp lệ; khi cần xem chi tiết, phải che giá trị nhạy cảm.
+**Security note:** `docker compose config` output can print interpolated environment values or env-file contents. Do not paste full output into issues, chats, or public logs when it contains passwords, tokens, private endpoints, or secrets. `config --quiet` fits syntax-only checks; when inspecting details, redact sensitive values.
 
-## 6. Profiles, network, volumes và healthcheck cũng phải kiểm tra
+## 6. Profiles, Networks, Volumes, and Healthchecks Must Be Checked Too
 
-Ngay cả với một service, cấu hình hiệu lực có thể phụ thuộc vào lựa chọn profiles hoặc các tệp Compose khác nhau:
+Even for a single service, effective configuration can depend on active profiles or different Compose files:
 
 ```yaml
 services:
@@ -340,110 +340,110 @@ services:
     profiles: ["debug"]
 ```
 
-`profiles` chi phối service nào được kích hoạt khi chạy `up`; khi đánh giá cấu hình phải xem **profile thực sự được chọn** bằng `--profile` hoặc `COMPOSE_PROFILES`. Đừng suy rằng mọi service xuất hiện trong output `config` đều sẽ chạy trong một lệnh `up` không bật profile.
+`profiles` governs which services activate on `up`; when evaluating a config, verify **which profiles are actually enabled** via `--profile` or `COMPOSE_PROFILES`. Do not assume every service listed in `config` output will launch during an `up` without profiles enabled.
 
-Đối với stack nhiều container, những trường cần review ngoài `image` và `command` gồm:
+In multi-container stacks, fields to review beyond `image` and `command` include:
 
-| Nhóm | Điều cần tìm trong cấu hình hiệu lực | Hệ quả nếu bị override |
+| Group | What to check in effective config | Impact if overridden |
 | --- | --- | --- |
-| Service | `image`, `build`, `entrypoint`, `command`, `user`, `read_only`, `restart` | Chạy image khác, user khác hoặc vô hiệu hóa giới hạn ghi. |
-| Mạng | `networks`, `network_mode`, `ports`, `expose` | Service có thể mất cô lập mạng hoặc publish port ngoài dự kiến. |
-| Dữ liệu | `volumes`, bind mount source/target, `tmpfs` | Dữ liệu có thể chuyển nơi lưu, ghi vào thư mục host hoặc không còn bền vững. |
-| Môi trường | `environment`, `env_file`, `secrets`, `configs` | Dùng sai thông tin cấu hình hoặc thiếu đường dẫn secrets; làm lộ giá trị nếu log không kiểm soát. |
-| Sẵn sàng và phụ thuộc | `healthcheck`, `depends_on` | Service có thể được coi là ready quá sớm hoặc không bao giờ healthy. |
-| Phân nhóm chạy | `profiles`, project name, các file `-f` | Service ngoài ý muốn xuất hiện hoặc biến mất khỏi lệnh thực thi. |
+| Service | `image`, `build`, `entrypoint`, `command`, `user`, `read_only`, `restart` | Runs a different image, user, or weakens write restrictions. |
+| Networking | `networks`, `network_mode`, `ports`, `expose` | Service may lose network isolation or expose unexpected ports. |
+| Storage | `volumes`, bind-mount source/target, `tmpfs` | Data may move locations, write to host directories, or lose persistence. |
+| Environment | `environment`, `env_file`, `secrets`, `configs` | Uses wrong settings or misses secret paths; leaks values if logged carelessly. |
+| Readiness & deps | `healthcheck`, `depends_on` | Service may be treated as ready too early or never turn healthy. |
+| Grouping | `profiles`, project name, `-f` file list | Unintended services appear in or vanish from execution. |
 
-**Ví dụ về `depends_on`:** Nếu một bản override đổi điều kiện `service_healthy` thành dạng phụ thuộc chỉ đợi service được khởi động, API có thể kết nối database trước khi database sẵn sàng. Cũng có thể healthcheck bị thay bằng lệnh kiểm tra sai. Đọc cấu hình hiệu lực cả ở service phụ thuộc **và** service cung cấp healthcheck, rồi mới chạy thử tích hợp.
+**Example with `depends_on`:** If an override changes `service_healthy` to a dependency that only waits for container startup, the API can hit the database before the database is ready. Or the healthcheck itself might be replaced with a broken command. Read the effective configuration of both the dependent service **and** the healthchecked dependency before running integration tests.
 
-## 7. Những lệnh đọc cấu hình hữu ích
+## 7. Useful Commands for Reading Configuration
 
-Luôn giữ cùng tổ hợp `-f` và `-p` khi so sánh:
+Always keep the same `-f` and `-p` combination when comparing:
 
 ```bash
-# Kiểm tra parse/validate, không in toàn bộ nội dung
+# Parse/validate without printing the full content
 docker compose -p effective-lab -f compose.base.yaml -f compose.dev.yaml config --quiet
 
-# Xem mô hình hiệu lực ở định dạng YAML
+# View the effective model in YAML format
 docker compose -p effective-lab -f compose.base.yaml -f compose.dev.yaml config
 
-# Xem mô hình ở dạng JSON nếu CLI hỗ trợ
+# View the model as JSON if supported by your CLI
 docker compose -p effective-lab -f compose.base.yaml -f compose.dev.yaml config --format json
 
-# Liệt kê tên service và named volume trong mô hình
+# List service names and named volumes in the model
 docker compose -p effective-lab -f compose.base.yaml -f compose.dev.yaml config --services
 docker compose -p effective-lab -f compose.base.yaml -f compose.dev.yaml config --volumes
 ```
 
-Với các phiên bản Compose V2 hỗ trợ, `config --no-interpolate` giúp xem biểu thức biến trước nội suy, `config --no-path-resolution` giúp tránh chuẩn hóa đường dẫn thành tuyệt đối, và `config --environment` cho biết môi trường nội suy Compose đang dùng. **Chỉ dùng `--environment` trong nơi có quyền truy cập phù hợp** vì output có thể chứa giá trị nhạy cảm.
+In supporting Compose V2 versions, `config --no-interpolate` shows variable expressions before interpolation, `config --no-path-resolution` avoids resolving relative paths to absolute ones, and `config --environment` shows the interpolation environment Compose uses. **Only run `--environment` in appropriately secured environments** because output can expose sensitive values.
 
-Không cần ghi file trung gian để phát hiện một thay đổi đơn giản: bạn có thể so sánh trực tiếp hai output. Nếu pipeline CI lưu cấu hình đã chuẩn hóa để diff với bản chuẩn, phải bảo vệ artifact, loại bỏ secrets và chuẩn hóa đầu vào (thư mục, đường dẫn, biến môi trường, phiên bản CLI), vì các yếu tố này ảnh hưởng tới output.
+You do not need intermediate files to spot a simple change: you can compare two outputs directly. If a CI pipeline stores normalized configs to diff against a baseline, protect the artifacts, strip secrets, and standardize inputs (working directory, paths, environment variables, CLI version), as all of these affect output.
 
-### Cách đọc cấu hình theo “kỳ vọng” thay vì nhìn cho có
+### Reading Configuration Against Explicit Expectations
 
-Một bảng kỳ vọng trước khi deploy rất hữu ích:
+An expectation table before deployment is very effective:
 
-| Khóa trong bài lab | Giá trị kỳ vọng từ base | Giá trị quan sát khi thêm dev | Kết luận |
+| Key in lab | Expected from base | Observed with dev added | Conclusion |
 | --- | --- | --- | --- |
-| `worker.read_only` | `true` | `false` | Cần review lý do nới quyền ghi. |
-| `worker.restart` | `unless-stopped` | `"no"` | Chính sách khởi động lại đã đổi. |
-| `worker.environment.LOG_LEVEL` | `warn` | `debug` | Mức log bị thay; có thể tăng lưu lượng log. |
-| `worker.environment.APP_MODE` | `stable` | `stable` | Mapping giữ giá trị không bị ghi đè. |
-| Mount target `/state` | Named volume `worker_data` | Bind mount `./scratch` | Dữ liệu trước đó không còn được mount vào service. |
-| `worker.healthcheck.test` | Kiểm tra `/state` tồn tại | `false` | Container sẽ không đạt trạng thái healthy nếu healthcheck chạy. |
+| `worker.read_only` | `true` | `false` | Need to review why write restrictions were relaxed. |
+| `worker.restart` | `unless-stopped` | `"no"` | Restart policy changed. |
+| `worker.environment.LOG_LEVEL` | `warn` | `debug` | Log level changed; may increase log volume. |
+| `worker.environment.APP_MODE` | `stable` | `stable` | Mapping retained non-overridden key. |
+| Mount target `/state` | Named volume `worker_data` | Bind mount `./scratch` | Previous data is no longer mounted into the service. |
+| `worker.healthcheck.test` | Checks `/state` exists | `false` | Container will never become healthy if healthcheck runs. |
 
-Phân biệt **giá trị khác với dự kiến** và **lỗi cú pháp**. Tất cả các override trên có thể tạo ra YAML hợp lệ, nhưng thay đổi behavior mà tác giả không chủ đích.
+Distinguish **values differing from intent** from **syntax errors**. All of the overrides above produce valid YAML while altering behavior in unintended ways.
 
-## 8. Các tình huống chẩn đoán thường gặp
+## 8. Common Diagnostic Scenarios
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible cause | How to inspect |
 | --- | --- | --- |
-| `config --quiet` thành công nhưng ứng dụng chạy sai | Override hợp lệ về YAML nhưng sai ý định | Xem output `config` đầy đủ và so với bảng giá trị kỳ vọng. |
-| Port localhost đột nhiên có thể truy cập từ ngoài | Một tệp sau bổ sung port không chỉ rõ host IP | Xem toàn bộ `services.<name>.ports` trong cấu hình hiệu lực. |
-| Database “mất dữ liệu” sau khi thêm override | Named volume bị thay bằng bind mount ở cùng target, hoặc project name thay đổi | Kiểm tra `volumes` hiệu lực, mount thực tế và tên volume trước khi dọn. |
-| Biến `LOG_LEVEL` không đúng | Merge `environment` hoặc shell/`.env` ghi đè nội suy | Xem nguồn biến, thứ tự `-f`, `environment` và `env_file`. |
-| Container không healthy | `healthcheck.test`, `interval`, `timeout` hoặc image bị override | Xem `healthcheck` hiệu lực, sau đó kiểm tra `ps` và logs runtime. |
-| Không thấy service debug chạy | Profile chưa bật hoặc file chứa service chưa được nạp | Kiểm tra `profiles`, `--profile`/`COMPOSE_PROFILES` và danh sách `-f`. |
-| Đường dẫn `./data` trỏ nhầm thư mục | Nhầm thư mục gốc khi dùng nhiều `-f` | Xem đường dẫn tuyệt đối trong `docker compose config` và vị trí tệp đầu tiên. |
-| CI khác laptop dù cùng Git commit | CLI khác phiên bản, biến môi trường khác, thứ tự/tập file khác | Ghi nhận lệnh Compose thực tế, version, workdir và nguồn biến của hai môi trường. |
-| `config` đúng nhưng `up` lỗi | Image/registry, Docker daemon, network, quyền volume hoặc tài nguyên host | Dùng `docker version`, `docker compose ps`, logs, thông báo lỗi của `up`. |
+| `config --quiet` succeeds yet app behaves wrong | Override is valid YAML but contradicts intent | Read full `config` output and compare against expected values table. |
+| Localhost port suddenly reachable externally | A later file added a port without specifying host IP | Check all `services.<name>.ports` in the effective configuration. |
+| Database "lost data" after adding an override | Named volume swapped for bind mount at same target, or project name changed | Inspect effective `volumes`, actual mounts, and volume names before cleaning anything up. |
+| `LOG_LEVEL` variable has wrong value | `environment` merge or shell/`.env` overrode interpolation | Check variable sources, `-f` order, `environment`, and `env_file`. |
+| Container never turns healthy | `healthcheck.test`, `interval`, `timeout`, or `image` overridden | Read effective `healthcheck`, then check runtime `ps` and logs. |
+| Debug service does not start | Profile not enabled or file defining service not loaded | Check `profiles`, `--profile`/`COMPOSE_PROFILES`, and `-f` list. |
+| `./data` path points to wrong directory | Misunderstood base directory with multiple `-f` files | Check absolute path in `docker compose config` and location of the first file. |
+| CI differs from laptop on same Git commit | Different CLI versions, environment variables, or file order/set | Record actual Compose command, version, workdir, and variable sources in both environments. |
+| `config` looks right yet `up` fails | Image/registry, Docker daemon, network, volume permissions, or host resources | Run `docker version`, `docker compose ps`, logs, and check `up` error output. |
 
-Khi nhiều nguyên nhân cùng tồn tại, thứ tự điều tra hiệu quả là **lệnh và tệp được nạp → biến môi trường → cấu hình hiệu lực → Docker context/daemon → trạng thái runtime**. Cách này giúp không sửa nhầm quyền volume hoặc image khi nguồn gốc thực tế là một tệp override.
+When multiple factors coexist, an effective investigation order is: **command & loaded files → environment variables → effective configuration → Docker context/daemon → runtime state**. This prevents wasting time tweaking volume permissions or images when the real culprit is an override file.
 
-## 9. Quy trình kiểm tra trước khi merge hoặc chạy CI
+## 9. Verification Workflow Before Merging or Running CI
 
-1. **Chốt lệnh thực thi:** xác định rõ `docker compose` đang được gọi với các `-f`, `-p`, `--env-file`, `--profile` nào; không suy đoán từ một tệp duy nhất.
-2. **Xác minh Compose CLI:** ghi nhận `docker compose version`. Các tính năng mới như tag `!override` phụ thuộc phiên bản plugin.
-3. **Kiểm tra cú pháp:** chạy `docker compose ... config --quiet` cho từng tổ hợp môi trường (dev, test, integration).
-4. **Đọc mô hình hiệu lực:** đặc biệt đối chiếu `image`, `command`, `environment`, `ports`, `volumes`, `secrets`, `healthcheck`, `depends_on`, `profiles`.
-5. **Bắt những thay đổi có rủi ro cao:** port đổi sang mọi interface, volume đổi nguồn, user/root hoặc `read_only` bị nới, mật khẩu/secret lộ, healthcheck bị tắt, project name bị đổi.
-6. **Thử runtime trong môi trường an toàn:** dùng daemon/project riêng, chạy `up -d`, `ps`, `logs` và kiểm tra dữ liệu/mạng theo nhu cầu. `config` không đảm bảo healthcheck pass hay dữ liệu bền vững.
-7. **Dọn đúng phạm vi:** `docker compose ... down` thông thường giữ named volume; không thêm `--volumes` nếu còn dữ liệu cần giữ hoặc chưa có backup.
+1. **Lock down the exact invocation:** identify all `-f`, `-p`, `--env-file`, and `--profile` arguments passed to `docker compose`; never guess from one file.
+2. **Verify Compose CLI:** check `docker compose version`. Newer features like `!override` depend on plugin version.
+3. **Check syntax:** run `docker compose ... config --quiet` for each environment combination (dev, test, integration).
+4. **Inspect the effective model:** especially cross-check `image`, `command`, `environment`, `ports`, `volumes`, `secrets`, `healthcheck`, `depends_on`, and `profiles`.
+5. **Catch high-risk changes:** ports widened to all interfaces, swapped volume sources, loosened `user`/root or `read_only`, exposed passwords/secrets, disabled healthchecks, changed project names.
+6. **Test runtime safely:** use an isolated daemon/project, run `up -d`, `ps`, `logs`, and verify data/networking as needed. `config` does not guarantee passing healthchecks or persistent data.
+7. **Clean up within scope:** plain `docker compose ... down` preserves named volumes; never add `--volumes` if data must be kept or hasn't been backed up.
 
-Với CI, ví dụ kiểm tra cơ bản:
+In CI, a basic check looks like:
 
 ```bash
 docker compose version
 docker compose -p ci-check -f compose.base.yaml -f compose.dev.yaml config --quiet
 ```
 
-Nếu cần tự động chặn thay đổi nhạy cảm, có thể dùng output `--format json` và một công cụ kiểm tra chính sách trong pipeline để khẳng định các điều kiện như `read_only=true`, không có cổng public ngoài allowlist, mount target chỉ được dùng nguồn đã phê duyệt, healthcheck phù hợp. Cấu hình cần được kiểm tra **theo ý định ứng dụng**, vì không có quy tắc duy nhất đúng cho mọi service.
+To automatically block sensitive changes, you can pair `--format json` output with a policy check in your pipeline asserting rules such as `read_only=true`, no public ports outside an allowlist, mount targets using only approved sources, and valid healthchecks. Configs must be checked **against application intent**, since no single rule fits every service.
 
-## 10. Checklist tự kiểm tra
+## 10. Self-Check Checklist
 
-- [ ] Biết `docker compose config` cho thấy mô hình sau merge và nội suy, còn `--quiet` chỉ kiểm tra hợp lệ.
-- [ ] Biết Compose có thể tự đọc tệp override mặc định hoặc nhận các tệp theo thứ tự `-f`.
-- [ ] Biết scalar có thể bị thay, mapping thường merge theo key và list có quy tắc riêng.
-- [ ] Có thể chỉ ra tình huống `ports` bị cộng thêm và `volumes` bị thay nguồn do trùng target.
-- [ ] Phân biệt `--env-file` cho Compose CLI với `env_file` của service; xác định nguồn nội suy và ưu tiên `environment`.
-- [ ] Biết xem đường dẫn hiệu lực của bind mount và project name thực tế.
-- [ ] Kiểm tra `healthcheck`, `depends_on`, profiles và secrets khi dự án có nhiều service.
-- [ ] Không coi `config --quiet` thành công là bảo đảm ứng dụng chạy đúng hoặc dữ liệu được bảo toàn.
-- [ ] Không dọn named volume chỉ vì service không còn dùng nó sau override.
+- [ ] Know that `docker compose config` shows the model after merging and interpolation, while `--quiet` only validates.
+- [ ] Know that Compose can auto-load default override files or merge explicit `-f` files in order.
+- [ ] Know that scalars are replaced, mappings typically merge by key, and lists follow resource-specific rules.
+- [ ] Can point out scenarios where `ports` get appended and `volumes` swap sources due to matching targets.
+- [ ] Distinguish `--env-file` for the Compose CLI from service `env_file`; trace interpolation sources and `environment` precedence.
+- [ ] Know how to check effective bind-mount paths and actual project names.
+- [ ] Verify `healthcheck`, `depends_on`, profiles, and secrets in multi-service projects.
+- [ ] Do not treat `config --quiet` succeeding as proof that the app runs cleanly or data is preserved.
+- [ ] Do not delete a named volume merely because a service stopped using it after an override.
 
-**Câu hỏi 1:** `compose.base.yaml` có `LOG_LEVEL: warn` và `APP_MODE: stable`; `compose.dev.yaml` chỉ có `LOG_LEVEL: debug`. Hai biến sau merge là gì? **`LOG_LEVEL=debug` và `APP_MODE=stable`**, vì mapping merge theo khóa.
+**Question 1:** `compose.base.yaml` has `LOG_LEVEL: warn` and `APP_MODE: stable`; `compose.dev.yaml` has only `LOG_LEVEL: debug`. What are the two variables after merging? **`LOG_LEVEL=debug` and `APP_MODE=stable`**, because mappings merge by key.
 
-**Câu hỏi 2:** Tệp nền gắn `db_data:/data`, tệp sau gắn `./data:/data`. Khi chạy, service nhìn thấy nguồn dữ liệu nào? **Bind mount `./data`** ở target `/data` theo quy tắc merge volume; named volume cũ có thể vẫn tồn tại nhưng không được mount vào vị trí đó.
+**Question 2:** The base file mounts `db_data:/data`, while a later file mounts `./data:/data`. When running, which data source does the service see? **Bind mount `./data`** at target `/data` per volume merge rules; the old named volume may still exist without being mounted there.
 
-**Câu hỏi 3:** Hai lần `docker compose config --quiet` đều trả mã `0`. Có thể kết luận hai stack có cùng quyền ghi, port và healthcheck không? **Không**. Phải đọc hoặc so sánh các giá trị cấu hình hiệu lực và kiểm thử runtime phù hợp.
+**Question 3:** Both `docker compose config --quiet` calls exit `0`. Can you conclude both stacks share the same write permissions, ports, and healthchecks? **No**. You must read or compare the effective configuration values and run suitable runtime checks.
 
-Kỹ năng đọc cấu hình hiệu lực là bước nối giữa **khai báo YAML** và **hành vi thực tế của Compose**. Một review đáng tin cậy luôn kiểm tra giá trị cuối cùng được Compose hiểu trong đúng ngữ cảnh thực thi, đặc biệt ở những trường kiểm soát quyền truy cập, cổng mạng, dữ liệu bền vững và thứ tự sẵn sàng của nhiều container.
+Reading the effective configuration bridges **YAML declarations** and **actual Compose behavior**. A reliable review always verifies the final values resolved by Compose in the exact execution context—especially for fields governing access permissions, network ports, persistent data, and multi-container readiness order.

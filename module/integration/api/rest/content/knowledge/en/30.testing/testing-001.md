@@ -1,24 +1,24 @@
-# Phân chia unit test, controller test, integration test và end-to-end test
+# Separating Unit Tests, Controller Tests, Integration Tests, and End-to-End Tests
 
-Một REST API có thể trả `201 Created` trong bài kiểm thử controller, nhưng thực tế lại không tạo được đơn hàng vì migration database sai. Ngược lại, một bài kiểm thử gọi service thật và lưu được đơn hàng không chứng minh rằng HTTP response có `Location` chính xác, request không hợp lệ trả `400` hay người dùng không có quyền nhận `403`. Vì vậy, muốn kiểm thử API hiệu quả, trước tiên phải **chọn đúng ranh giới của mỗi bài kiểm thử**.
+A REST API can return `201 Created` in a controller test, yet fail to create an order in practice because of an invalid database migration. Conversely, a test that invokes the real service and persists an order does not prove that the HTTP response has the correct `Location` header, that an invalid request returns `400`, or that an unauthorized user receives `403`. Therefore, to test an API effectively, you must first **choose the right boundary for each test**.
 
-Bài học nằm trong chương **Kiểm thử** của mô-đun **INTEGRATION_API_REST**. Người học đã làm việc với resource, URI, phương thức và mã trạng thái HTTP, hợp đồng dữ liệu, phân trang, cache, idempotency, OpenAPI, xác thực và phân quyền. Chúng ta sẽ dùng một API đặt hàng làm ví dụ xuyên suốt để phân chia trách nhiệm giữa **unit test**, **controller test**, **integration test** và **end-to-end test (E2E)** bằng Java, JUnit 5, Spring MVC/Security, MockMvc và Testcontainers.
+This lesson belongs to the **Testing** chapter of the **INTEGRATION_API_REST** module. You have already worked with resources, URIs, HTTP methods and status codes, data contracts, pagination, caching, idempotency, OpenAPI, authentication, and authorization. We will use an order-placement API as a running example to divide responsibilities across **unit tests**, **controller tests**, **integration tests**, and **end-to-end (E2E) tests** using Java, JUnit 5, Spring MVC/Security, MockMvc, and Testcontainers.
 
-## 1. Mục tiêu: kiểm tra đúng thứ cần kiểm tra
+## 1. Objectives: Testing What Needs to Be Tested
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Nêu rõ **thành phần nào chạy thật, thành phần nào được thay thế và điều gì được chứng minh** ở từng mức kiểm thử.
-2. Viết unit test cho quy tắc nghiệp vụ thuần Java; controller test cho HTTP contract, validation, serialization và security behavior; integration test với repository, transaction và database thật; E2E test đi qua cửa vào ứng dụng và những dịch vụ cần thiết.
-3. Chọn dữ liệu kiểm thử, test double, fixture và assertions sao cho bài kiểm thử phát hiện lỗi có ý nghĩa thay vì chỉ xác nhận cách mock được cấu hình.
-4. Lập ma trận kiểm thử cho success/error, 401/403, paging, cache, optimistic concurrency, idempotency và các request đồng thời.
-5. Phân bố bộ test trong CI/CD để có phản hồi nhanh mà vẫn kiểm soát được rủi ro ở môi trường triển khai.
+1. State clearly **which components run for real, which are replaced, and what is proven** at each testing level.
+2. Write unit tests for pure Java business rules; controller tests for HTTP contracts, validation, serialization, and security behavior; integration tests with real repositories, transactions, and databases; and E2E tests going through the application entry point and required services.
+3. Choose test data, test doubles, fixtures, and assertions so that tests catch meaningful defects rather than merely confirming how mocks were configured.
+4. Build a test matrix for success/error cases, 401/403, paging, cache, optimistic concurrency, idempotency, and concurrent requests.
+5. Distribute the test suite across CI/CD for fast feedback while keeping deployment-environment risks under control.
 
-**Nguyên tắc phân loại:** mức kiểm thử được xác định bởi **ranh giới hệ thống và phụ thuộc thực tế**, không chỉ bởi tên thư viện. Cùng dùng MockMvc, một bài `@WebMvcTest` với service mock thường là controller test, còn một bài `@SpringBootTest` với toàn bộ bean, database và filter chain thật có thể là integration test.
+**Classification principle:** a test's level is determined by its **system boundaries and real dependencies**, not merely by the library name. Even when using MockMvc, a `@WebMvcTest` with a mocked service is typically a controller test, whereas a `@SpringBootTest` with all real beans, database, and filter chain can be an integration test.
 
-## 2. Ví dụ xuyên suốt: tạo đơn hàng
+## 2. Running Example: Creating an Order
 
-Giả sử hệ thống cung cấp API:
+Suppose the system provides the following API:
 
 ~~~http
 POST /api/v1/orders HTTP/1.1
@@ -32,7 +32,7 @@ Content-Type: application/json
 }
 ~~~
 
-Khi người gọi có quyền và kho còn hàng, API ghi nhận đơn trong database, giữ tồn kho rồi trả:
+When the caller is authorized and inventory is available, the API records the order in the database, reserves stock, and returns:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -45,50 +45,50 @@ Content-Type: application/json
 }
 ~~~
 
-Một số yêu cầu nghiệp vụ và HTTP khác:
+Additional business and HTTP requirements:
 
-- `quantity` phải lớn hơn 0; JSON sai cấu trúc hoặc dữ liệu không hợp lệ bị từ chối.
-- Người gọi cần quyền `orders.create` và chỉ được đặt hàng trong phạm vi tenant phù hợp.
-- Nếu tồn kho không đủ thì không tạo đơn hoặc giữ hàng dở dang.
-- Hai request đồng thời không được giữ cùng một sản phẩm cuối cùng hai lần.
-- Retry bằng cùng `Idempotency-Key` và cùng payload không được tạo hai đơn.
-- Response thành công phải có mã HTTP, JSON, header và URI theo hợp đồng OpenAPI.
+- `quantity` must be greater than 0; malformed JSON or invalid data is rejected.
+- The caller needs the `orders.create` permission and may only place orders within the appropriate tenant scope.
+- If stock is insufficient, no order is created and no partial stock reservation is left behind.
+- Two concurrent requests must not reserve the same last unit twice.
+- Retrying with the same `Idempotency-Key` and the same payload must not create two orders.
+- A successful response must have the HTTP status code, JSON, headers, and URI conforming to the OpenAPI contract.
 
-Đây là nhiều loại rủi ro khác nhau. Không nên ép một bài kiểm thử chạy từ trình duyệt qua mọi dịch vụ để xác minh từng nhánh của phép tính số lượng; cũng không nên dùng unit test để tuyên bố rằng database, JWT hay cấu hình gateway đã hoạt động.
+These represent multiple distinct types of risk. You should not force a single test running from the browser through every service to verify every branch of quantity calculation; nor should you use a unit test to claim that the database, JWT verification, or gateway configuration works.
 
-### Bốn lớp kiểm thử và phần chúng bao phủ
+### Four Testing Layers and What They Cover
 
 ~~~mermaid
 flowchart TB
-    E["End-to-end: client → cổng công khai → ứng dụng → dịch vụ cần thiết"] --> I["Integration: nhiều thành phần thật + DB/broker/HTTP dependency có kiểm soát"]
-    I --> C["Controller: routing + JSON + validation + HTTP/security filter"]
-    C --> U["Unit: hàm/lớp nghiệp vụ ở phạm vi hẹp"]
+    E["End-to-end: client → public gateway → application → required services"] --> I["Integration: multiple real components + controlled DB/broker/HTTP dependencies"]
+    I --> C["Controller: routing + JSON + validation + HTTP/security filters"]
+    C --> U["Unit: narrow-scope business function/class"]
 ~~~
 
-Sơ đồ thể hiện **phạm vi tăng dần**, không phải một thứ tự bắt buộc chạy test hay một quan hệ kế thừa giữa các framework. Controller test là một kiểu test ở ranh giới web; integration test có thể kiểm thử service và database **không đi qua controller**. End-to-end test có thể bắt đầu từ trình duyệt hoặc HTTP client tùy sản phẩm.
+The diagram illustrates **increasing scope**, not a mandatory test execution order or an inheritance relationship between frameworks. A controller test is a test at the web boundary; an integration test can test services and the database **without going through a controller**. An end-to-end test may start from a browser or an HTTP client depending on the product.
 
-## 3. Ma trận phân chia trách nhiệm
+## 3. Responsibility Matrix
 
-| Mức | Thành phần chạy thật | Thường thay thế hoặc kiểm soát | Cần chứng minh | Chưa chứng minh |
+| Level | Real Components Running | Typically Replaced or Controlled | Needs to Prove | Does Not Yet Prove |
 | --- | --- | --- | --- | --- |
-| **Unit test** | Một hàm/class hoặc một nhóm rất nhỏ; quy tắc nghiệp vụ | Database, clock, random, network, repository khi cần | Quy tắc, nhánh biên, tính toán, quyết định nghiệp vụ | Routing, JSON, Spring proxy, SQL thật, TLS |
-| **Controller test** | Spring MVC slice: mapping, binding, validation, JSON serializer, advice, security filter nếu bật | Application service, repository, database | HTTP method/path, body/headers, response, lỗi 400/401/403, request được chuyển đúng | Commit transaction, schema DB, broker, reverse proxy |
-| **Integration test** | Bean Spring cần thiết và ít nhất một ranh giới tích hợp thật: JPA+DB, transaction, serialization+service, broker... | Dịch vụ bên ngoài không thuộc mục tiêu có thể dùng stub/fixture | Query, migration, transaction, constraint, locking, cấu hình bean, mapping giữa thành phần | Hành trình đầy đủ qua ingress, UI, cấu hình staging |
-| **End-to-end test** | Đường sử dụng công khai và các thành phần cần thiết để hoàn tất luồng | Thường dùng môi trường test, tài khoản test; chỉ stub ngoài ranh giới chủ đích | Luồng hành động người dùng/consumer, auth, routing, deploy, trạng thái quan sát được | Mọi trường hợp biên của mọi lớp hoặc chứng minh hệ thống không có lỗi |
+| **Unit test** | A function/class or very small group; business rules | Database, clock, random, network, repository when needed | Rules, boundary branches, calculations, business decisions | Routing, JSON, Spring proxies, real SQL, TLS |
+| **Controller test** | Spring MVC slice: mapping, binding, validation, JSON serializer, advice, security filters if enabled | Application service, repository, database | HTTP method/path, body/headers, response, 400/401/403 errors, request delegation | Transaction commit, DB schema, broker, reverse proxy |
+| **Integration test** | Required Spring beans and at least one real integration boundary: JPA+DB, transaction, serialization+service, broker, etc. | Out-of-scope external services may use stubs/fixtures | Queries, migrations, transactions, constraints, locking, bean configuration, component mapping | Full journey through ingress, UI, staging configuration |
+| **End-to-end test** | Public usage path and components required to complete the flow | Typically uses test environment and test accounts; stubs only outside intended boundary | User/consumer action flow, auth, routing, deployment, observable state | Every edge case of every layer or proof that the system is bug-free |
 
-| Tiêu chí vận hành | Unit | Controller | Integration | E2E |
+| Operational Criterion | Unit | Controller | Integration | E2E |
 | --- | --- | --- | --- | --- |
-| Tốc độ mong đợi | Rất nhanh | Nhanh đến vừa | Vừa đến chậm | Thường chậm nhất |
-| Khả năng cô lập lỗi | Cao | Cao tại web boundary | Trung bình, nhiều thành phần | Thấp hơn, lỗi có thể ở nhiều hop |
-| Độ ổn định nếu viết tốt | Rất cao | Cao | Phụ thuộc DB/container/fixture | Dễ flake vì network, UI và bất đồng bộ |
-| Chi phí bảo trì | Thấp cho logic ổn định | Vừa, theo contract HTTP | Vừa/cao, theo schema và môi trường | Cao hơn, theo luồng, dữ liệu, tích hợp |
-| Tần suất chạy | Mỗi thay đổi | Mỗi thay đổi | CI của PR và main | Một số luồng quan trọng mỗi PR hoặc trước/sau deploy |
+| Expected speed | Very fast | Fast to moderate | Moderate to slow | Usually slowest |
+| Fault isolation | High | High at web boundary | Medium, multiple components | Lower, failure can occur across hops |
+| Stability when well written | Very high | High | Depends on DB/containers/fixtures | Prone to flakiness due to network, UI, and async |
+| Maintenance cost | Low for stable logic | Moderate, tracks HTTP contract | Moderate/high, tracks schema and environment | Higher, tracks flows, data, and integrations |
+| Execution frequency | Every change | Every change | PR and main CI | Key flows per PR or pre/post-deploy |
 
-Các so sánh là **xu hướng**, không phải ngưỡng thời gian hay tỷ lệ test bắt buộc. Một controller test khởi động cả application context có thể chậm hơn một integration test tối giản; một E2E qua API đơn giản có thể nhanh hơn test database phức tạp.
+These comparisons are **general tendencies**, not strict latency thresholds or mandatory test ratios. A controller test that boots the entire application context can be slower than a minimal integration test; a simple API E2E test can be faster than a complex database test.
 
-## 4. Unit test: quyết định nghiệp vụ không phụ thuộc hạ tầng
+## 4. Unit Tests: Business Decisions Without Infrastructure Dependencies
 
-Unit test kiểm tra **đầu vào → quyết định/đầu ra của một đơn vị logic**. Nếu có thể tách một quy tắc kinh doanh thành Java thuần, hãy kiểm thử nó mà không khởi tạo Spring context, không HTTP và không database. Ví dụ phép tính lượng hàng còn lại:
+A unit test checks **input → decision/output of a unit of logic**. Whenever a business rule can be extracted into pure Java, test it without starting a Spring context, HTTP, or a database. Example of remaining stock calculation:
 
 ~~~java
 public final class InventoryPolicy {
@@ -96,7 +96,7 @@ public final class InventoryPolicy {
 
     public static int remaining(int available, int requested) {
         if (available < 0 || requested <= 0) {
-            throw new IllegalArgumentException("Số lượng không hợp lệ");
+            throw new IllegalArgumentException("Invalid quantity");
         }
         if (requested > available) {
             throw new InsufficientStockException();
@@ -134,11 +134,11 @@ class InventoryPolicyTest {
 }
 ~~~
 
-Các import JUnit Jupiter, `org.junit.jupiter.params` và AssertJ được lược bớt để tập trung vào ý tưởng. Kết quả chỉ chứng minh quy tắc của `InventoryPolicy`; nó **không** chứng minh hai request đồng thời không bán vượt tồn kho. Điều đó cần kiểm tra SQL có điều kiện/locking và transaction ở integration test.
+JUnit Jupiter, `org.junit.jupiter.params`, and AssertJ imports are omitted to focus on the core idea. This result only proves the rule inside `InventoryPolicy`; it does **not** prove that two concurrent requests cannot oversell inventory. That requires checking conditional SQL/locking and transactions in an integration test.
 
-### Unit test cho service có dependency
+### Unit Tests for Services with Dependencies
 
-Nếu application service dùng repository, có thể đặt Mockito mock tại những **cổng phụ thuộc**:
+If an application service uses a repository, Mockito mocks can be placed at those **dependency ports**:
 
 ~~~java
 @ExtendWith(MockitoExtension.class)
@@ -160,15 +160,15 @@ class OrderApplicationServiceTest {
 }
 ~~~
 
-Đây là ví dụ phác thảo interface `InventoryGateway`, `OrderWriter` và chữ ký service tương ứng, không nhằm thay thế code cấu trúc của dự án. Mockito giúp điều khiển tình huống hiếm như “kho từ chối giữ hàng”. Nhưng mock trả `true` cho `tryReserve` **không chứng minh câu SQL đã khóa đúng row**, và việc mock toàn bộ service rồi verify số lần gọi có thể làm bài test quá phụ thuộc chi tiết cài đặt. Ưu tiên assert **hành vi và kết quả**; chỉ verify interaction khi chính việc không gọi dependency hoặc không gây side effect là yêu cầu nghiệp vụ.
+This example sketches the `InventoryGateway` and `OrderWriter` interfaces and corresponding service signature, not to replace project structural code. Mockito helps control rare scenarios such as “inventory rejects reservation”. However, a mock returning `true` for `tryReserve` **does not prove that the SQL statement locked the right row**, and mocking the entire service then verifying call counts can couple tests too tightly to implementation details. Prefer asserting **behavior and outcomes**; only verify interactions when not calling a dependency or avoiding a side effect is itself a business requirement.
 
-Unit test nên bao phủ giá trị biên, dữ liệu rỗng, số âm/overflow, chuẩn hóa dữ liệu, chuyển trạng thái và điều kiện phân quyền nội bộ. Các nguồn không ổn định như thời gian, sinh ID, tỷ giá, random hoặc quyết định từ external service nên được đưa qua `Clock`, generator hoặc interface để có kết quả lặp lại được. Tránh dùng `Thread.sleep` hoặc `Instant.now()` trực tiếp trong assertion cần tính quyết định.
+Unit tests should cover boundary values, empty inputs, negative numbers/overflow, data normalization, state transitions, and internal authorization conditions. Non-deterministic sources such as time, ID generation, exchange rates, randomness, or decisions from external services should be passed via a `Clock`, generator, or interface for repeatable results. Avoid using `Thread.sleep` or `Instant.now()` directly inside assertions that require determinism.
 
-## 5. Controller test: hợp đồng HTTP và tầng web
+## 5. Controller Tests: HTTP Contracts and the Web Layer
 
-Controller test trả lời: **route có tồn tại và nhận đúng request không; validation có tạo status đúng không; JSON/header có đúng contract không; luồng security ở tầng web có được kiểm tra không?** Với Spring MVC, `@WebMvcTest` nạp một phần application context tập trung vào MVC thay vì khởi động toàn bộ dịch vụ và database.
+A controller test answers: **does the route exist and accept the right request; does validation produce the right status; do JSON/headers match the contract; is the web-layer security flow enforced?** With Spring MVC, `@WebMvcTest` loads a partial application context focused on MVC instead of starting all services and the database.
 
-Giả sử controller:
+Suppose the controller is:
 
 ~~~java
 public record PlaceOrderRequest(
@@ -200,7 +200,7 @@ class OrderController {
 }
 ~~~
 
-### 5.1. Test HTTP status, Location, JSON và input validation
+### 5.1. Testing HTTP Status, Location, JSON, and Input Validation
 
 ~~~java
 @WebMvcTest(OrderController.class)
@@ -249,40 +249,40 @@ class OrderControllerTest {
 }
 ~~~
 
-Ví dụ dùng Spring Boot có `spring-boot-starter-validation`, `spring-security-test`, JUnit, Mockito và static import MockMvc/AssertJ phù hợp. `@MockitoBean` thuộc Spring Framework 6.2 (thường đi cùng Spring Boot 3.4 trở lên); với bản Spring Boot 3 cũ hơn, project có thể còn dùng `@MockBean` của Spring Boot. Chọn annotation theo phiên bản dự án; không trộn hai cơ chế một cách tùy tiện.
+The example uses Spring Boot with `spring-boot-starter-validation`, `spring-security-test`, JUnit, Mockito, and appropriate MockMvc/AssertJ static imports. `@MockitoBean` belongs to Spring Framework 6.2 (typically shipped with Spring Boot 3.4+); older Spring Boot 3 projects may still use Spring Boot's `@MockBean`. Choose the annotation according to your project version; do not mix the two mechanisms arbitrarily.
 
-`with(user("alice"))` tạo principal test để gửi request qua filter chain; việc test này thành công giả định cấu hình security của slice chấp nhận người dùng tương ứng. Một project kiểm tra scope/role sẽ cần thêm authority hoặc import `SecurityFilterChain` test phù hợp. **Không dùng test trên để tuyên bố JWT signature, issuer, audience hay cấu hình gateway đã được kiểm tra**: người dùng ở đây được giả lập.
+`with(user("alice"))` creates a test principal to send requests through the filter chain; this test succeeding assumes the slice's security configuration accepts that user. A project checking scopes/roles will need to add authorities or import the appropriate `SecurityFilterChain` configuration. **Do not use the test above to claim that JWT signature, issuer, audience, or gateway configuration has been tested**: the user here is simulated.
 
-### 5.2. Controller slice phải kiểm tra đúng những gì thuộc HTTP
+### 5.2. Controller Slices Must Test What Truly Belongs to HTTP
 
-| Contract cần thử | Ví dụ kỳ vọng | Vì sao thuộc controller test |
+| Contract to Test | Expected Example | Why It Belongs in Controller Tests |
 | --- | --- | --- |
-| Routing và method | `POST /orders` hợp lệ; method không hỗ trợ có thể trả `405` | Kiểm tra mapping Spring MVC |
-| Deserialize JSON | UUID sai định dạng → `400` | Kiểm tra Jackson/message converter |
-| Bean Validation | `quantity=0` → `400` | Kiểm tra `@Valid` và validation |
-| Content negotiation | `Accept`/`Content-Type` không hỗ trợ → `406`/`415` khi phù hợp | Hợp đồng representation |
-| Response thành công | `201`, `Location`, JSON field chính xác | Hợp đồng client nhìn thấy |
-| Error mapping | Domain exception → `409` hoặc Problem Details | Kiểm tra `@ControllerAdvice` |
-| Authentication/authorization tại web | Thiếu principal → `401`, thiếu permission → `403` theo policy | Spring Security filter/method policy nếu được bật trong slice |
-| Cache/ETag | `Cache-Control`, `ETag`, `304`/`412` khi có hỗ trợ | Hành vi HTTP; điều kiện DB thực cần integration test |
-| CORS | Allowed Origin nhận header, origin lạ không được cấp quyền đọc | Hợp đồng browser do MVC/security cấu hình |
+| Routing and method | Valid `POST /orders`; unsupported method may return `405` | Verifies Spring MVC mapping |
+| JSON deserialization | Malformed UUID → `400` | Verifies Jackson/message converter |
+| Bean Validation | `quantity=0` → `400` | Verifies `@Valid` and validation |
+| Content negotiation | Unsupported `Accept`/`Content-Type` → `406`/`415` where applicable | Representation contract |
+| Success response | `201`, `Location`, exact JSON fields | Client-visible contract |
+| Error mapping | Domain exception → `409` or Problem Details | Verifies `@ControllerAdvice` |
+| Web authentication/authorization | Missing principal → `401`, missing permission → `403` per policy | Spring Security filters/method policy if enabled in the slice |
+| Cache/ETag | `Cache-Control`, `ETag`, `304`/`412` when supported | HTTP behavior; real DB conditions require integration tests |
+| CORS | Allowed origin receives headers; unknown origin is not granted read access | Browser contract configured by MVC/security |
 
-Điểm quan trọng với error handler: nếu muốn biết `InsufficientStockException` trở thành `409 Conflict` có cấu trúc `application/problem+json`, bạn có thể cho service mock ném exception rồi assert response. Không cần khởi động PostgreSQL để kiểm tra một ánh xạ HTTP đơn giản.
+An important point about error handlers: if you want to verify that `InsufficientStockException` becomes `409 Conflict` structured as `application/problem+json`, you can have the mocked service throw the exception and assert the response. There is no need to start PostgreSQL to test a simple HTTP mapping.
 
-Đừng tắt mọi filter bằng `@AutoConfigureMockMvc(addFilters = false)` và sau đó gọi bài test đó là bằng chứng rằng authentication/CSRF/CORS được bảo vệ. Nếu dùng cấu hình bỏ filter để tập trung vào mapping, phải có test security riêng thực thi filter chain thật. Tương tự, `@WebMvcTest` có thể không nạp hết security configuration và bean của toàn ứng dụng; test phải khai báo chính sách cần kiểm tra trong slice.
+Do not disable all filters with `@AutoConfigureMockMvc(addFilters = false)` and then cite that test as proof that authentication/CSRF/CORS is protected. If you use a filter-disabled configuration to focus on mappings, you must have separate security tests executing the real filter chain. Similarly, `@WebMvcTest` may not load all application-wide security configuration and beans; tests must declare the policies under test within the slice.
 
-## 6. Integration test: tương tác giữa các thành phần thật
+## 6. Integration Tests: Interactions Between Real Components
 
-Integration test nhắm vào **ranh giới kết nối** mà mock không mô phỏng chính xác được: JPA mapping, SQL, constraint, transaction, database isolation, migration, serialization thực giữa các bean, broker hoặc REST client. Có hai kiểu điển hình:
+Integration tests target the **connection boundaries** that mocks cannot simulate accurately: JPA mappings, SQL, constraints, transactions, database isolation, migrations, real serialization between beans, brokers, or REST clients. There are two typical styles:
 
-1. **Slice integration** với `@DataJpaTest` + database phù hợp: tập trung vào entity/repository, query, constraint, không nạp toàn bộ web stack.
-2. **Application integration** với `@SpringBootTest`: nạp các bean thật và kiểm tra một hoặc nhiều use case qua service hoặc HTTP. Có thể dùng `@AutoConfigureMockMvc` để chạy qua Spring MVC filter chain mà **không mở port thật**, hoặc `webEnvironment = RANDOM_PORT` để mở HTTP socket.
+1. **Slice integration** with `@DataJpaTest` + an appropriate database: focuses on entities/repositories, queries, and constraints without loading the full web stack.
+2. **Application integration** with `@SpringBootTest`: loads real beans and tests one or more use cases via services or HTTP. You can use `@AutoConfigureMockMvc` to run through the Spring MVC filter chain **without opening a real port**, or `webEnvironment = RANDOM_PORT` to open an HTTP socket.
 
-Lựa chọn kiểu nào dựa vào rủi ro cần chứng minh. Bài test service+database không cần gọi HTTP khi mục tiêu là rollback; bài test full stack HTTP có thể cần để xác minh transaction và status cùng nhau.
+Which style you choose depends on the risk to be proven. A service+database test does not need HTTP when the goal is rollback; a full-stack HTTP test may be needed to verify transactions and status codes together.
 
-### 6.1. Dùng database cùng loại với production khi SQL/locking quan trọng
+### 6.1. Use the Same Database Engine as Production When SQL/Locking Matters
 
-Một database in-memory như H2 hữu ích cho bài tập đơn giản nhưng không bảo đảm tương thích với PostgreSQL/MySQL/Oracle về kiểu dữ liệu, migration, khóa row, isolation, JSON column, SQL dialect và constraint. Với API có tranh chấp hoặc native query, nên dùng **Testcontainers** để chạy engine gần môi trường thật:
+An in-memory database like H2 is useful for simple exercises but does not guarantee compatibility with PostgreSQL/MySQL/Oracle regarding data types, migrations, row locking, isolation, JSON columns, SQL dialects, and constraints. For APIs with contention or native queries, use **Testcontainers** to run an engine close to production:
 
 ~~~java
 @Testcontainers
@@ -299,8 +299,8 @@ class OrderTransactionIT {
 
     @Test
     void insufficientStockDoesNotCreateOrder() {
-        // Fixture độc lập: tenant-a, sku-1 còn một sản phẩm.
-        // currentTenant trong test phải xác thực tenant-a.
+        // Independent fixture: tenant-a, sku-1 has one unit remaining.
+        // currentTenant in test must authenticate tenant-a.
         UUID sku = TestFixtures.skuWithAvailableQuantity(1);
         long beforeOrders = repository.count();
 
@@ -315,35 +315,35 @@ class OrderTransactionIT {
 }
 ~~~
 
-Đoạn mã này là **khung tích hợp**, giả định dự án có `TestFixtures`, repository helper và service như ví dụ. `@ServiceConnection` hỗ trợ khai báo kết nối từ container ở Spring Boot 3.1 trở lên, cùng dependency Testcontainers và Docker runtime; bản cũ hơn có thể dùng `@DynamicPropertySource`. Migrations (Flyway/Liquibase) cần chạy trên database test nếu deployment cũng dùng migration.
+This snippet is an **integration skeleton**, assuming the project provides `TestFixtures`, repository helpers, and the service as shown. `@ServiceConnection` supports container connection wiring in Spring Boot 3.1+, alongside Testcontainers dependencies and a Docker runtime; older versions can use `@DynamicPropertySource`. Migrations (Flyway/Liquibase) must run against the test database if deployment also uses migrations.
 
-Muốn chứng minh rollback khi **lỗi xảy ra sau một lệnh ghi**, hãy cố ý khiến bước lưu đơn vi phạm unique constraint sau khi cập nhật tồn kho, rồi kiểm tra cả hai bảng. Lỗi phát ra tại `flush` hoặc `commit` đều phải được xử lý đúng; chỉ kiểm tra trường hợp kho không đủ (lỗi trước bước ghi) **chưa chứng minh rollback**. Cần test riêng cho các nhánh thất bại giữa transaction.
+To prove rollback when **an error occurs after a write statement**, intentionally make the order-saving step violate a unique constraint after updating stock, then inspect both tables. Errors raised at `flush` or `commit` must be handled properly; testing only insufficient stock (which fails before writing) **does not prove rollback**. Separate tests are needed for mid-transaction failure branches.
 
-**Cảnh báo đặc biệt:** `@Transactional` trên chính phương thức test có thể khiến test cuối cùng rollback toàn bộ, che mất lỗi commit/transaction boundary của code sản xuất. Với bài test rollback/commit, tránh bọc toàn test trong transaction và quan sát dữ liệu sau lời gọi service qua một transaction độc lập hoặc connection khác. Đồng thời chắc chắn service được gọi qua Spring proxy để `@Transactional` có hiệu lực.
+**Special warning:** putting `@Transactional` on the test method itself can cause the test to roll back everything at the end, masking commit/transaction boundary bugs in production code. For rollback/commit tests, avoid wrapping the entire test in a transaction and observe data after the service call via an independent transaction or another connection. Also ensure the service is called through a Spring proxy so `@Transactional` takes effect.
 
-### 6.2. Test migration, uniqueness và concurrency
+### 6.2. Testing Migrations, Uniqueness, and Concurrency
 
-Tối thiểu, integration test cần trả lời:
+At a minimum, integration tests should answer:
 
-- Mapping entity, relation, index và migration khởi tạo được schema thực tế?
-- `UNIQUE (tenant_id, customer_id, client_reference)` ngăn trùng dưới concurrent request?
-- `UPDATE inventory SET available = available - :qty WHERE available >= :qty` có ngăn bán vượt kho, kể cả hai transaction cùng chạy?
-- Lỗi ở bước lưu thứ hai có rollback bước ghi thứ nhất?
-- Repository query có **lọc tenant** và không trả bản ghi của người dùng khác?
-- Optimistic locking `@Version` hoặc điều kiện `If-Match` có chặn lost update?
-- Một outbox event và trạng thái nghiệp vụ có cùng commit không; worker retry có gây xử lý trùng không?
+- Do entity mappings, relations, indexes, and migrations initialize the actual schema?
+- Does `UNIQUE (tenant_id, customer_id, client_reference)` prevent duplicates under concurrent requests?
+- Does `UPDATE inventory SET available = available - :qty WHERE available >= :qty` prevent overselling even when two transactions run concurrently?
+- Does an error on the second write step roll back the first write step?
+- Do repository queries **filter by tenant** and never return another user's records?
+- Does `@Version` optimistic locking or `If-Match` prevent lost updates?
+- Do an outbox event and business state commit together; do worker retries cause duplicate processing?
 
-Với SKU còn một sản phẩm, test chạy hai request song song qua service thật với `clientReference` khác nhau, dùng barrier để chúng bắt đầu gần nhau; kết quả phải cho thấy chỉ một request giữ được hàng, và tồn kho cuối không âm. Dữ liệu cần được seed ở database thật và cleanup theo namespace riêng. Không dựa duy nhất vào việc test chạy 100 lần đều pass: cần bảo vệ bằng **atomic SQL, constraint và cơ chế locking được hiểu rõ**.
+With a SKU that has one unit remaining, a test sends two parallel requests through the real service with different `clientReference` values, using a barrier so they start close together; the result must show that only one request reserved the item and final stock is non-negative. Data must be seeded in a real database and cleaned up under an isolated namespace. Do not rely solely on a test passing 100 times: protect invariants with **atomic SQL, constraints, and well-understood locking mechanisms**.
 
-### 6.3. Tích hợp với hệ thống bên ngoài
+### 6.3. Integrating with External Systems
 
-Khi test HTTP client của ứng dụng, có thể chạy một stub server như WireMock/MockWebServer để kiểm tra URL, method, timeout, retry và JSON contract, đồng thời chủ động trả `429`, `500`, kết nối đứt hoặc response trễ. Tại mức này, bạn đang kiểm tra **tích hợp phía mình với hợp đồng mô phỏng của đối tác**, chưa khẳng định đối tác thực sẽ luôn hoạt động như stub.
+When testing the application's HTTP client, you can run a stub server like WireMock/MockWebServer to verify URL, method, timeout, retry, and JSON contract, while actively returning `429`, `500`, dropped connections, or delayed responses. At this level, you are testing **your side's integration against a simulated partner contract**, not claiming the real partner will always behave like the stub.
 
-Đối với Kafka/RabbitMQ/Redis, ưu tiên container hoặc môi trường test riêng cho các hành vi khó mô phỏng: ack, delivery trùng, TTL, ordering, redelivery và transaction/outbox. Mọi kiểm thử liên quan network, broker hoặc database phải được đo ở môi trường có điều kiện gần thật; unit test vẫn phù hợp cho policy xử lý event thuần Java.
+For Kafka/RabbitMQ/Redis, prefer containers or dedicated test environments for behaviors hard to simulate: acks, duplicate delivery, TTL, ordering, redelivery, and transaction/outbox. Anything involving network, broker, or database should be exercised under near-real conditions; unit tests remain appropriate for pure Java event-handling policies.
 
-## 7. End-to-end: hành trình qua giao diện công khai
+## 7. End-to-End: Journeys Through the Public Interface
 
-E2E test phải mô phỏng một **hành trình thực tế** từ điểm mà client sử dụng sản phẩm. Với API-first, client có thể là REST client dùng token thật của môi trường test; với ứng dụng web, hành trình có thể bắt đầu từ trang đăng nhập, nhấn “Đặt hàng”, kiểm tra trang kết quả và quan sát tài nguyên qua API.
+E2E tests should simulate a **realistic journey** from the point where clients consume the product. For API-first systems, the client can be a REST client using a real test-environment token; for web applications, the journey might start at the login page, click “Place Order”, verify the confirmation page, and inspect the resource via the API.
 
 ~~~mermaid
 sequenceDiagram
@@ -352,27 +352,27 @@ sequenceDiagram
     participant A as Deployed API
     participant D as Database
     participant W as Worker / Broker
-    C->>G: Đăng nhập, tạo đơn qua HTTPS
-    G->>A: Chuyển tiếp request
+    C->>G: Authenticate, create order over HTTPS
+    G->>A: Forward request
     A->>D: Commit order + outbox
     A-->>G: 201 Created / 202 Accepted
     G-->>C: Status + Location
-    D->>W: Xử lý outbox, nếu có
-    C->>G: GET /orders/{id} hoặc /jobs/{id}
-    G->>A: Truy vấn trạng thái
-    A-->>C: PENDING / CONFIRMED theo workflow
+    D->>W: Process outbox, if any
+    C->>G: GET /orders/{id} or /jobs/{id}
+    G->>A: Query status
+    A-->>C: PENDING / CONFIRMED per workflow
 ~~~
 
-Một luồng E2E có thể gồm:
+An E2E flow might include:
 
-1. Lấy session/access token bằng cơ chế đăng nhập **của môi trường kiểm thử**; không hardcode secret vào repository.
-2. Gửi `POST /api/v1/orders` qua **public base URL** và kiểm tra `201 Created` hoặc `202 Accepted` theo hợp đồng.
-3. Đọc `Location` hoặc ID được trả về; gọi `GET` để xác minh tài nguyên thuộc đúng principal/tenant.
-4. Nếu xử lý async, poll với giới hạn thời gian/backoff và xác minh kết quả eventual; không dùng sleep cố định thiếu điều kiện dừng.
-5. Gửi lại cùng idempotency key và payload, xác minh không tạo đơn thứ hai.
-6. Cleanup bằng API quản trị dành cho môi trường test hoặc dữ liệu có TTL; không để E2E phá dữ liệu dùng chung.
+1. Obtaining a session/access token via the **test environment's** login mechanism; never hardcode secrets into the repository.
+2. Sending `POST /api/v1/orders` through the **public base URL** and verifying `201 Created` or `202 Accepted` per contract.
+3. Reading the returned `Location` or ID; calling `GET` to verify the resource belongs to the right principal/tenant.
+4. For async processing, polling with a bounded deadline/backoff and verifying the eventual outcome; avoid fixed sleeps without a stop condition.
+5. Resending the same idempotency key and payload, verifying that no second order is created.
+6. Cleaning up via a test-environment admin API or TTL data; do not let E2E tests corrupt shared data.
 
-Ví dụ các lệnh smoke test, giả định đã có token test và API đang triển khai:
+Example smoke-test commands, assuming a test token and deployed API already exist:
 
 ~~~bash
 curl -i -X POST "https://staging-api.example.test/api/v1/orders" \
@@ -385,155 +385,155 @@ curl -i "https://staging-api.example.test/api/v1/orders/<returned-order-id>" \
   -H "Authorization: Bearer <test-access-token>"
 ~~~
 
-`<test-access-token>` và `<returned-order-id>` chỉ là ký hiệu minh họa; script E2E thật phải xử lý JSON/header, trạng thái thất bại, cleanup và dữ liệu test riêng. Không ghi token vào console log/CI artifact; không tái sử dụng cùng idempotency key với payload thay đổi. API E2E không có browser thì **không chứng minh** cookie `SameSite`, CSRF browser, CORS implementation trong trình duyệt hoặc giao diện người dùng; khi các rủi ro đó có ý nghĩa, thêm E2E bằng Playwright/Selenium trên browser thật.
+`<test-access-token>` and `<returned-order-id>` are illustrative placeholders only; real E2E scripts must handle JSON/headers, failure states, cleanup, and isolated test data. Never log tokens to console output or CI artifacts; never reuse the same idempotency key with a changed payload. API E2E tests without a browser **do not prove** `SameSite` cookies, browser CSRF, browser-side CORS enforcement, or UI behavior; when those risks matter, add browser-based E2E tests with Playwright/Selenium.
 
-E2E rất có giá trị để bắt lỗi “chỉ xảy ra khi ghép hệ thống”: route gateway sai, TLS/certificate sai hostname, biến môi trường thiếu, JWT audience không khớp, CORS chặn frontend, schema chưa migrate, message bị mất hoặc callback không kết nối được. Nhưng E2E quá rộng thường khó tìm nguyên nhân khi thất bại; giữ số luồng E2E ở mức hợp lý, tập trung hành trình quan trọng, và để các mức thấp hơn bao phủ nhánh nhỏ.
+E2E tests are highly valuable for catching bugs that “only happen when the system is wired together”: misconfigured gateway routes, TLS/certificate hostname mismatches, missing environment variables, JWT audience mismatches, CORS blocking the frontend, unmigrated schemas, dropped messages, or unreachable callbacks. However, overly broad E2E tests make root-cause diagnosis difficult when they fail; keep the number of E2E flows reasonable, focus on critical journeys, and let lower layers cover minor branches.
 
-## 8. Thiết kế ma trận REST API theo rủi ro
+## 8. Designing a Risk-Based REST API Test Matrix
 
-Thay vì hỏi “phải có bao nhiêu phần trăm unit test?”, hãy hỏi “**mỗi rủi ro cần chứng minh ở lớp nào rẻ và đáng tin nhất?**”. Ma trận sau minh họa quyết định:
+Instead of asking “what percentage of tests must be unit tests?”, ask “**at which layer is each risk proven most cheaply and reliably?**”. The matrix below illustrates these decisions:
 
-| Rủi ro / yêu cầu | Test chính | Test bổ sung | Tiêu chí thành công |
+| Risk / Requirement | Primary Test | Supplementary Test | Success Criteria |
 | --- | --- | --- | --- |
-| Quy tắc `quantity > 0` trong domain | Unit | Controller validation | Dữ liệu xấu không tạo đơn |
-| JSON sai loại/thiếu trường, content type | Controller | E2E smoke vài mẫu | `400`/`415` và lỗi định dạng nhất quán |
-| `POST` trả `201` + `Location` | Controller | E2E | Client có thể dùng Location tìm resource |
-| Exception → Problem Details | Controller | Integration cho lỗi DB thật | Status, `type`, `title`, `status`, media type chính xác |
-| Token không có hoặc không hợp lệ | Controller/security integration | E2E token thật | `401`; không thay đổi dữ liệu |
-| Có token nhưng thiếu scope/quyền | Controller/security integration | E2E một tuyến nhạy cảm | `403`; không có side effect |
-| BOLA/cross-tenant | Integration | E2E cho đường rủi ro cao | Tenant A không đọc/sửa bản ghi của B |
-| Đủ/thiếu tồn kho | Unit cho policy, integration cho SQL | E2E happy path | Bất biến kho đúng sau commit |
-| Race khi chỉ còn một sản phẩm | Integration với database thật | Kiểm thử tải chọn lọc | Chỉ một đơn thành công, không âm kho |
-| Unique/idempotency key | Integration với DB thật | E2E retry sau timeout giả lập | Cùng key/payload chỉ một hiệu ứng |
-| Phân trang/sắp xếp | Controller cho tham số, integration cho query | E2E một hành trình collection | Limit, cursor/page, sort ổn định, không trùng/thiếu |
-| Cache/ETag/If-Match | Controller cho header, integration cho version | E2E qua gateway/CDN khi cần | `304`/`412`/`428` theo contract, không trả stale data trái phép |
-| Outbox và consumer retry | Integration với DB/broker | E2E eventual status | Không mất event khi commit; duplicate không gây side effect lặp |
-| HTTPS/HSTS/CORS/proxy | Integration cấu hình web | E2E qua ingress/browser thật | Header, cert, origin, reverse proxy đúng |
-| OpenAPI schema | Contract/controller | Consumer-driven contract/E2E smoke | Client/server không lệch URI, field, status |
+| Domain rule `quantity > 0` | Unit | Controller validation | Bad data creates no order |
+| Wrong JSON types/missing fields, content type | Controller | Few E2E smoke samples | `400`/`415` and consistent error format |
+| `POST` returns `201` + `Location` | Controller | E2E | Client can locate resource using Location |
+| Exception → Problem Details | Controller | Integration for real DB errors | Exact status, `type`, `title`, `status`, media type |
+| Missing or invalid token | Controller/security integration | E2E with real token | `401`; no data modified |
+| Valid token lacking scope/permission | Controller/security integration | E2E on one sensitive route | `403`; no side effects |
+| BOLA/cross-tenant | Integration | E2E for high-risk path | Tenant A cannot read/modify B's record |
+| Sufficient/insufficient stock | Unit for policy, integration for SQL | E2E happy path | Inventory invariants hold after commit |
+| Race when one unit remains | Integration with real database | Selective load test | Only one order succeeds, non-negative stock |
+| Unique/idempotency key | Integration with real DB | E2E retry after simulated timeout | Same key/payload yields single effect |
+| Pagination/sorting | Controller for params, integration for query | E2E for one collection journey | Limit, cursor/page, stable sort, no duplicates/gaps |
+| Cache/ETag/If-Match | Controller for headers, integration for version | E2E through gateway/CDN if needed | `304`/`412`/`428` per contract, no unauthorized stale data |
+| Outbox and consumer retries | Integration with DB/broker | E2E eventual status | No lost events on commit; duplicates cause no repeated side effects |
+| HTTPS/HSTS/CORS/proxy | Web config integration | E2E through real ingress/browser | Correct headers, cert, origin, reverse proxy |
+| OpenAPI schema | Contract/controller | Consumer-driven contract/E2E smoke | Client/server aligned on URI, fields, status |
 
-Một tính năng thường cần **nhiều mức test bổ trợ**. Chẳng hạn tạo đơn yêu cầu unit test tính toán, controller test hợp đồng `POST`, integration test atomic transaction và E2E test chứng minh đường từ client tới database hoạt động. Không phải mỗi test đều cần lặp lại toàn bộ assertion ở tất cả các mức.
+A feature often needs **multiple complementary test levels**. For example, order creation requires unit tests for calculations, controller tests for the `POST` contract, integration tests for atomic transactions, and E2E tests proving the client-to-database path works. Not every test needs to repeat all assertions at every level.
 
-### 8.1. Test âm tính phải quan sát cả side effect
+### 8.1. Negative Tests Must Observe Side Effects Too
 
-Chỉ assert `403` không bảo đảm controller/service chưa ghi DB rồi mới trả lỗi. Với hành động nhạy cảm, kiểm tra trạng thái sau request: số đơn không đổi, tồn kho không đổi, không có job mới và không phát event trái phép. Điều này đặc biệt quan trọng với authorization, CSRF, idempotency và lỗi transaction.
+Asserting `403` alone does not guarantee the controller/service did not write to the DB before returning the error. For sensitive actions, verify post-request state: order count unchanged, stock unchanged, no new jobs created, and no unauthorized events emitted. This is especially important for authorization, CSRF, idempotency, and transaction errors.
 
-### 8.2. Phân trang và cache cần kiểm tra tính ổn định
+### 8.2. Pagination and Caching Require Stability Checks
 
-Nếu `GET /api/v1/orders?limit=20&cursor=...` dùng keyset pagination, test query thật phải bao phủ dữ liệu trùng trường sort, bản ghi cùng thời điểm và thứ tự tie-breaker. Controller test chỉ chứng minh parse/default/validation của `limit`, `cursor`. Với cache, header `Cache-Control` và `ETag` có thể được kiểm tra ở MVC; hành vi shared cache hoặc CDN, xử lý `Vary` và dữ liệu theo tenant cần được kiểm tra tại tầng tích hợp/triển khai tương ứng.
+If `GET /api/v1/orders?limit=20&cursor=...` uses keyset pagination, real query tests must cover duplicate sort-field values, records sharing timestamps, and tie-breaker ordering. Controller tests only prove parsing/defaults/validation of `limit` and `cursor`. For caching, `Cache-Control` and `ETag` headers can be tested in MVC; shared cache or CDN behavior, `Vary` handling, and per-tenant data isolation must be verified at the corresponding integration/deployment layer.
 
-### 8.3. Contract test không thay thế toàn bộ E2E
+### 8.3. Contract Tests Do Not Replace All E2E Tests
 
-OpenAPI validation và consumer-driven contract hữu ích để phát hiện đổi tên field, enum, response code, header hoặc backward incompatibility. Chúng nhanh hơn việc phải chạy toàn bộ hành trình phân tán và có thể đưa vào PR. Tuy nhiên, schema match **không chứng minh** database đã commit, phân quyền đúng đối tượng, event được chuyển thành công hay API được route tới phiên bản deployment đúng.
+OpenAPI validation and consumer-driven contracts are useful for catching renamed fields, enums, response codes, headers, or backward incompatibilities. They are faster than running full distributed journeys and can run in PRs. However, a schema match **does not prove** that the database committed, object-level authorization is enforced, events are delivered, or the API is routed to the right deployed version.
 
-## 9. Tổ chức test double và dữ liệu kiểm thử
+## 9. Organizing Test Doubles and Test Data
 
-### 9.1. Fake, stub, mock: dùng cho mục đích khác nhau
+### 9.1. Fake, Stub, Mock: Different Tools for Different Purposes
 
-| Loại | Vai trò | Ví dụ |
+| Type | Role | Example |
 | --- | --- | --- |
-| **Stub** | Trả dữ liệu/response đã định để điều khiển tình huống | HTTP server trả `503` cho client retry |
-| **Fake** | Cài đặt đơn giản nhưng có hành vi hoạt động | Repository in-memory cho một thuật toán |
-| **Mock** | Ghi/kiểm tra tương tác với dependency | Mockito xác minh không gọi `paymentClient.charge()` |
-| **Spy** | Bọc đối tượng thật và quan sát/chỉnh một phần hành vi | Quan sát callback khi cần, dùng tiết chế |
-| **Real dependency** | Chạy thành phần thực để kiểm tra tương tác | PostgreSQL Testcontainers, Redis, broker |
+| **Stub** | Returns predefined data/responses to drive scenarios | HTTP server returning `503` for client retry |
+| **Fake** | Lightweight working implementation | In-memory repository for an algorithm |
+| **Mock** | Records/verifies interactions with dependencies | Mockito verifying `paymentClient.charge()` is not called |
+| **Spy** | Wraps a real object and observes/alters part of its behavior | Observing callbacks when needed, used sparingly |
+| **Real dependency** | Runs the actual component to verify interaction | PostgreSQL Testcontainers, Redis, broker |
 
-Không mock thứ **chính bạn đang muốn kiểm tra**. Nếu muốn chứng minh query lọc tenant, không mock repository. Nếu muốn chứng minh JWT validator kiểm tra `issuer`/`audience`/chữ ký, test dùng `with(jwt())` của Spring Security Test chưa đủ, vì nó đưa principal giả vào context; cần test decoder với token hợp lệ và không hợp lệ hoặc một integration test theo luồng xác thực thật.
+Do not mock the very thing **you are trying to test**. If you want to prove a query filters by tenant, do not mock the repository. If you want to prove the JWT validator checks `issuer`/`audience`/signature, a Spring Security Test using `with(jwt())` is insufficient because it injects a synthetic principal into the context; you need tests exercising the decoder with valid and invalid tokens or an integration test following the real authentication flow.
 
-### 9.2. Fixture và cô lập dữ liệu
+### 9.2. Fixtures and Data Isolation
 
-Dữ liệu test nên thể hiện rõ nghiệp vụ: `tenant-a`, `tenant-b`, hai tài khoản với quyền khác nhau, một SKU chỉ còn một đơn vị, một order đã được duyệt. Dùng fixture builder/factory với default hợp lệ và chỉ thay trường quan trọng trong test. Giá trị ID có thể cố định để dễ đọc, nhưng phải **tránh va chạm khi chạy song song**; namespace bằng ID riêng hoặc tạo dữ liệu theo test.
+Test data should clearly express the business domain: `tenant-a`, `tenant-b`, two accounts with different permissions, a SKU with only one unit left, an approved order. Use fixture builders/factories with valid defaults and override only the fields relevant to each test. ID values can be fixed for readability, provided you **prevent collisions under parallel execution**; namespace using distinct IDs or create per-test data.
 
-Chọn cơ chế cô lập tùy tầng: object mới cho unit, mock reset theo test cho controller, schema/database riêng hoặc cleanup transaction có chủ đích cho integration, test account/resource riêng và teardown cho E2E. Không xây test phụ thuộc “test A tạo dữ liệu trước để test B đọc”, vì chạy riêng hay song song sẽ thất bại.
+Choose isolation mechanisms per layer: fresh objects for unit tests, mock resets per test for controller tests, dedicated schemas/databases or deliberate transaction cleanup for integration tests, and dedicated test accounts/resources with teardown for E2E tests. Never design tests that depend on “test A creates data first for test B to read”, because running tests individually or in parallel will fail.
 
-Với thời gian, dùng `Clock.fixed(...)` hoặc test clock. Với async, chờ điều kiện đến deadline thay vì `Thread.sleep(5000)` cố định. Với ID/tên ngẫu nhiên, chỉ dùng randomness khi giúp cách ly; nếu test fail, cần in seed/correlation ID an toàn để tái hiện mà không lộ credential.
+For time, use `Clock.fixed(...)` or a test clock. For async work, wait on a condition up to a deadline instead of a fixed `Thread.sleep(5000)`. For random IDs/names, use randomness only when it helps isolation; on failure, print a safe seed/correlation ID for reproduction without exposing credentials.
 
-## 10. Tốc độ, độ tin cậy và cách chạy CI/CD
+## 10. Speed, Reliability, and CI/CD Execution
 
-Một cách tổ chức thường dùng:
+A common pipeline layout:
 
 ~~~mermaid
 flowchart TD
     P["Pull request"] --> U["Unit + controller tests"]
     U --> I["Integration / contract tests"]
-    I --> M{"Các gate qua?"}
-    M -- "Không" --> F["Chặn merge, xem lỗi theo tầng"]
-    M -- "Có" --> D["Deploy môi trường test"]
+    I --> M{"Gates pass?"}
+    M -- "No" --> F["Block merge, inspect failure by layer"]
+    M -- "Yes" --> D["Deploy to test environment"]
     D --> E["E2E smoke + security/route checks"]
-    E --> R["Tiếp tục rollout nếu đạt tiêu chí"]
+    E --> R["Continue rollout if criteria met"]
 ~~~
 
-Thực tế có thể chạy các nhóm **song song** trong CI; sơ đồ thể hiện quan hệ gate. Nên cung cấp tên và metadata test để khi thất bại có thể biết lỗi ở logic, MVC, database hay đường triển khai. Sử dụng tag/suite như `unit`, `web`, `integration`, `e2e` nếu build tool của dự án hỗ trợ.
+In practice, groups can run **in parallel** in CI; the diagram shows gate dependencies. Provide clear test names and metadata so failures immediately pinpoint logic, MVC, database, or deployment-path issues. Use tags/suites such as `unit`, `web`, `integration`, `e2e` if supported by your project's build tool.
 
-| Giai đoạn | Ưu tiên | Điều kiện để chạy ổn định |
+| Stage | Priority | Conditions for Reliable Execution |
 | --- | --- | --- |
-| Trên máy lập trình viên | Unit + controller cho phần code vừa đổi | Không phụ thuộc môi trường bên ngoài |
-| PR | Tất cả unit, controller, contract và integration trọng yếu | Container/dữ liệu test được quản lý; không dùng service production |
-| Main / build phát hành | Integration đầy đủ, test concurrency và luồng lỗi trọng yếu | Database/broker thực trong môi trường test |
-| Sau triển khai staging | Một số E2E hành trình cốt lõi, HTTPS/auth/gateway/header | Test account, secret và cleanup riêng |
-| Theo lịch / trước release lớn | E2E rộng hơn, performance, resilience và security chuyên sâu | Môi trường có dữ liệu/tải phù hợp, theo dõi và rollback |
+| Developer workstation | Unit + controller for changed code | Zero external environment dependencies |
+| PR | All unit, controller, contract, and critical integration tests | Managed containers/test data; never touch production services |
+| Main / release build | Full integration, concurrency, and critical failure flows | Real database/broker in test environment |
+| Post-staging deploy | Select core-journey E2E, HTTPS/auth/gateway/headers | Dedicated test accounts, secrets, and cleanup |
+| Scheduled / pre-major release | Broader E2E, performance, resilience, and deep security | Environment with realistic data/load, monitoring, and rollback |
 
-Không đặt mục tiêu “100% test phải là unit” hoặc chỉ đo coverage dòng. Line coverage cao nhưng chỉ mock service rồi assert mock trả về không nói lên chất lượng. Khi chọn bổ sung test, ưu tiên những lỗi đã gặp trong production, hành động có side effect khó đảo ngược, các chỗ vừa đổi schema/authorization và những hành vi có tính cạnh tranh.
+Do not set a goal like “100% of tests must be unit tests” or measure line coverage alone. High line coverage achieved by mocking services and asserting mock return values says nothing about quality. When prioritizing new tests, focus on past production incidents, actions with hard-to-reverse side effects, recent schema/authorization changes, and concurrent behaviors.
 
-### 10.1. Nhận diện và xử lý flaky tests
+### 10.1. Identifying and Fixing Flaky Tests
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Dùng timeout/sleep cố định cho async, broker hoặc polling.
-- Test đụng chung một user, DB row, port hoặc queue với test khác.
-- Thứ tự thực thi ảnh hưởng kết quả vì singleton cache, static state hoặc transaction test còn sót.
-- Phụ thuộc thời gian hệ thống, múi giờ, locale, random ID hoặc thứ tự không xác định của SQL.
-- Test E2E chọn phần tử UI bằng selector không ổn định, kiểm tra ngay trước khi state eventual hoàn tất.
-- HTTP stub không khớp chính xác request; test đi qua proxy thật trong khi fixture không sẵn sàng.
+- Using fixed timeouts/sleeps for async operations, brokers, or polling.
+- Tests sharing the same user, DB row, port, or queue with other tests.
+- Execution order affecting outcomes due to singleton caches, static state, or leftover test transactions.
+- Depending on system clock, time zone, locale, random IDs, or non-deterministic SQL ordering.
+- E2E tests selecting UI elements with brittle selectors or asserting before eventual state finishes settling.
+- HTTP stubs not matching requests accurately; tests routing through a real proxy while fixtures are unready.
 
-Khi flaky test thất bại, ghi lại request ID, trạng thái DB/queue và log đã loại bỏ thông tin nhạy cảm. Sửa nguyên nhân, không chỉ tăng timeout hoặc tự động retry toàn bộ test vô hạn. Quarantine test đang lỗi chỉ nên là biện pháp tạm có người chịu trách nhiệm và thời hạn khắc phục; không được coi gate đỏ là gate xanh một cách mặc định.
+When a flaky test fails, capture the request ID, DB/queue state, and sanitized logs. Fix the root cause rather than merely increasing timeouts or infinitely auto-retrying the entire suite. Quarantining a failing test should only be a temporary measure with an assigned owner and fix deadline; a red gate must never be treated as green by default.
 
-## 11. Quy trình viết test cho một endpoint mới
+## 11. Workflow for Writing Tests for a New Endpoint
 
-Giả sử đội phát triển thêm `PATCH /api/v1/orders/{id}` để hủy đơn:
+Suppose the team adds `PATCH /api/v1/orders/{id}` to cancel an order:
 
-1. **Nêu hợp đồng và bất biến:** ai được hủy, đơn ở trạng thái nào được hủy, có hoàn tồn kho không, cần `If-Match` hay idempotency không; kết quả hợp lệ trả status nào.
-2. **Viết unit test:** policy trạng thái `PENDING → CANCELLED` hợp lệ, `SHIPPED → CANCELLED` bị từ chối; không cần mở DB để kiểm tra bảng chuyển trạng thái.
-3. **Viết controller test:** route PATCH, JSON path, body/schema, `If-Match`, `412`/`409`/`204` theo contract, security filter/exception handler; service được mock ở lớp này.
-4. **Viết integration test:** transaction cập nhật trạng thái và hoàn tồn kho phải cùng commit; cùng đơn bị hủy đồng thời không hoàn tồn hai lần; tenant khác không hủy được; DB constraint/version đúng.
-5. **Chọn E2E:** một luồng từ client thật hủy đơn và đọc lại trạng thái, qua gateway/môi trường test; nếu có email/event, kiểm tra trạng thái eventual có chủ đích.
-6. **Gắn test vào CI:** unit/controller chạy nhanh khi sửa code, integration chạy cùng schema thực tế, E2E trong pipeline có môi trường và dữ liệu ổn định.
+1. **State the contract and invariants:** who may cancel, which order states are cancellable, whether stock is restored, whether `If-Match` or idempotency is required, and what status codes valid outcomes return.
+2. **Write unit tests:** state policy allows `PENDING → CANCELLED` and rejects `SHIPPED → CANCELLED`; no DB is needed to verify the state transition table.
+3. **Write controller tests:** PATCH route, JSON path, body/schema, `If-Match`, `412`/`409`/`204` per contract, security filters/exception handler; service is mocked at this layer.
+4. **Write integration tests:** transaction updating status and restoring inventory must commit atomically; concurrent cancellations of the same order must not double-restore stock; other tenants cannot cancel; DB constraints/versions work properly.
+5. **Select E2E coverage:** one flow from a real client cancelling an order and reading back its status through the gateway/test environment; if emails/events exist, verify eventual state intentionally.
+6. **Wire into CI:** unit/controller run fast on code edits, integration runs against real schemas, E2E runs in a pipeline with stable environments and data.
 
-Đối với bug production, nên thêm test ở **tầng thấp nhất tái hiện được nguyên nhân** rồi cân nhắc một test cao hơn nếu bug còn liên quan route/config/deploy. Ví dụ JSON field sai → controller/contract test; transaction ghi dở → integration test; ingress cắt mất header `Authorization` → E2E/infra smoke.
+For production bugs, add a test at the **lowest layer that reproduces the root cause**, then consider a higher-layer test if the bug also involves routing, configuration, or deployment. For example, wrong JSON field → controller/contract test; partial transaction write → integration test; ingress stripping `Authorization` header → E2E/infra smoke test.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài tập 1 — Phân loại và giải thích.** Một nhóm đã viết bốn test:
+**Exercise 1 — Classify and Explain.** A team wrote four tests:
 
-- A: gọi `InventoryPolicy.remaining(5, 2)` với JUnit, không có Spring.
-- B: dùng `@WebMvcTest`, MockMvc, mock `OrderApplicationService`, assert `201` và `Location`.
-- C: dùng `@SpringBootTest`, PostgreSQL Testcontainers, gọi service thật rồi kiểm tra tồn kho.
-- D: gửi `POST /orders` vào staging qua gateway với token test, sau đó gọi `GET /orders/{id}`.
+- A: calls `InventoryPolicy.remaining(5, 2)` with JUnit, no Spring.
+- B: uses `@WebMvcTest`, MockMvc, mocks `OrderApplicationService`, asserts `201` and `Location`.
+- C: uses `@SpringBootTest`, PostgreSQL Testcontainers, calls the real service, and checks inventory.
+- D: sends `POST /orders` to staging through the gateway with a test token, then calls `GET /orders/{id}`.
 
-Hãy phân loại A/B/C/D; nêu một lỗi mỗi test có thể phát hiện và **một lỗi mà nó không có đủ bằng chứng để phát hiện**. Giải thích vì sao đổi `@WebMvcTest` thành `@SpringBootTest` có thể thay đổi mức kiểm thử dù vẫn dùng MockMvc.
+Classify A/B/C/D; state one bug each test can detect and **one bug it lacks sufficient evidence to detect**. Explain why changing `@WebMvcTest` to `@SpringBootTest` can change the testing level even though MockMvc is still used.
 
-**Bài tập 2 — Lập test matrix cho tạo đơn.** API `POST /api/v1/orders` cần xử lý request hợp lệ, `quantity=0`, JSON sai, token thiếu, không đủ quyền, tenant khác, thiếu hàng, request gửi lại cùng idempotency key, cùng key khác payload, hai request tranh SKU cuối cùng. Chọn tầng chính cho từng trường hợp, viết assertion HTTP/status/data và quyết định dependency nào cần chạy thật.
+**Exercise 2 — Build a Test Matrix for Order Creation.** `POST /api/v1/orders` must handle valid requests, `quantity=0`, malformed JSON, missing token, insufficient permissions, cross-tenant access, out-of-stock, retried request with same idempotency key, same key with different payload, and two requests racing for the last SKU. Choose the primary layer for each case, write HTTP/status/data assertions, and decide which dependencies must run for real.
 
-**Bài tập 3 — Viết controller test Spring.** Tạo `OrderController` nhận `PlaceOrderRequest` có `@Valid`. Dùng `@WebMvcTest` để xác minh `201`, `Location`, JSON status, `400` cho quantity không hợp lệ và ánh xạ `InsufficientStockException` sang Problem Details `409`. Đảm bảo bài test không dựa vào PostgreSQL; nếu tạm vô hiệu hóa filter để tập trung MVC, hãy bổ sung security test tương ứng có filter thật.
+**Exercise 3 — Write a Spring Controller Test.** Create `OrderController` accepting `PlaceOrderRequest` with `@Valid`. Use `@WebMvcTest` to verify `201`, `Location`, JSON status, `400` for invalid quantity, and mapping `InsufficientStockException` to Problem Details `409`. Ensure the test does not rely on PostgreSQL; if filters are temporarily disabled to focus on MVC, add a corresponding security test with real filters enabled.
 
-**Bài tập 4 — Kiểm thử rollback và concurrency.** Dùng PostgreSQL Testcontainers và service `@Transactional`. Một test gây lỗi insert đơn **sau** khi giữ hàng; một test tạo hai request đồng thời khi kho còn một sản phẩm. Quan sát dữ liệu sau service call từ transaction độc lập; chứng minh không có đơn/tồn kho dở dang và không có hai request cùng giữ một đơn vị hàng.
+**Exercise 4 — Test Rollback and Concurrency.** Use PostgreSQL Testcontainers and a `@Transactional` service. One test triggers an order-insert failure **after** reserving stock; another test fires two concurrent requests when one unit remains in stock. Observe data after the service call from an independent transaction; prove no partial order/inventory exists and no two requests reserve the same unit.
 
-**Bài tập 5 — Thiết kế E2E đáng tin cậy.** Viết kịch bản tạo đơn qua HTTPS staging, đọc `Location`, xác minh resource, retry bằng cùng key và cleanup. Thêm negative test cho token sai audience hoặc route admin thiếu permission. Quy định cách quản lý token, ID của fixture, deadline cho xử lý async và loại thông tin log được phép ghi khi thất bại.
+**Exercise 5 — Design a Reliable E2E Test.** Write a scenario creating an order over staging HTTPS, reading `Location`, verifying the resource, retrying with the same key, and cleaning up. Add negative tests for wrong-audience tokens or admin routes lacking permission. Specify token management, fixture IDs, deadlines for async processing, and what log details are permitted on failure.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Lời giải đạt khi: (1) phân loại test theo ranh giới chạy thật; (2) mỗi yêu cầu nghiệp vụ/HTTP được gán tầng kiểm thử có căn cứ; (3) test web kiểm tra contract mà không lẫn hành vi mock với kết quả database; (4) integration test chứng minh commit, rollback, constraint và concurrency trên DB phù hợp; (5) E2E đi qua điểm truy cập công khai và sử dụng dữ liệu độc lập; (6) các test bị từ chối kiểm tra **không có side effect**; (7) bộ CI có thể chạy lặp lại mà không phụ thuộc thứ tự.
+A solution meets the bar when: (1) tests are classified by real execution boundaries; (2) each business/HTTP requirement is assigned a justified testing level; (3) web tests verify contracts without conflating mock behavior with database outcomes; (4) integration tests prove commit, rollback, constraints, and concurrency on an appropriate DB; (5) E2E tests traverse the public entry point with isolated data; (6) rejected negative tests verify **no side effects**; and (7) the CI suite runs repeatably without order dependencies.
 
-## 13. Checklist review bộ kiểm thử REST API
+## 13. REST API Test Suite Review Checklist
 
-- [ ] Tên test mô tả hành vi/kết quả có thể quan sát, đặc biệt trường hợp lỗi và ranh giới.
-- [ ] Unit test không khởi tạo hạ tầng nếu chỉ kiểm tra quy tắc; không mock chính logic cần chứng minh.
-- [ ] Controller test kiểm tra method/path, validation, status, headers, JSON, Problem Details và security theo phạm vi đã nêu.
-- [ ] Test `with(jwt())`/`with(user())` không bị hiểu nhầm là kiểm thử xác thực token thật.
-- [ ] Integration test dùng database/transaction manager phù hợp với production khi cần kiểm tra SQL, locking hoặc constraint; migration được thực thi.
-- [ ] Rollback test quan sát dữ liệu sau lời gọi qua transaction độc lập; không để `@Transactional` của test che lỗi commit.
-- [ ] Các lỗi 401/403/cross-tenant/CSRF và conflict không tạo side effect trái phép.
-- [ ] Các chức năng idempotency, optimistic locking, paging, cache và outbox được test ở tầng có đủ dữ liệu/hạ tầng thật.
-- [ ] E2E kiểm tra hành trình trọng yếu qua điểm truy cập thật, có credential test, dữ liệu cách ly, timeout có giới hạn và cleanup.
-- [ ] CI phân tầng cho phản hồi nhanh, các test flaky được điều tra, test coverage không được xem là thước đo duy nhất của chất lượng.
+- [ ] Test names describe observable behavior/outcomes, especially error and boundary cases.
+- [ ] Unit tests do not boot infrastructure when testing rules alone; they do not mock the very logic under proof.
+- [ ] Controller tests verify method/path, validation, status, headers, JSON, Problem Details, and security within their declared scope.
+- [ ] `with(jwt())`/`with(user())` tests are not mistaken for real token-verification tests.
+- [ ] Integration tests use a database/transaction manager matching production when checking SQL, locking, or constraints; migrations are executed.
+- [ ] Rollback tests inspect data after the call from an independent transaction; test `@Transactional` does not mask commit failures.
+- [ ] 401/403/cross-tenant/CSRF and conflict errors create no unauthorized side effects.
+- [ ] Idempotency, optimistic locking, paging, caching, and outbox features are tested at a layer with real data/infrastructure.
+- [ ] E2E tests verify critical journeys through real entry points, with test credentials, isolated data, bounded timeouts, and cleanup.
+- [ ] Layered CI provides fast feedback, flaky tests are investigated, and test coverage is not treated as the sole quality metric.
 
-**Điểm cốt lõi:** unit test bảo vệ **quy tắc**, controller test bảo vệ **hợp đồng HTTP**, integration test bảo vệ **sự phối hợp giữa các thành phần thật**, và end-to-end test bảo vệ **hành trình sử dụng sau triển khai**. Bộ kiểm thử REST API đáng tin cậy cần cả bốn ở phạm vi phù hợp với rủi ro, mỗi bài có assertions phản ánh hành vi thực tế và giới hạn được nêu rõ.
+**Key takeaway:** unit tests protect **rules**, controller tests protect **HTTP contracts**, integration tests protect **collaboration among real components**, and end-to-end tests protect **post-deployment user journeys**. A trustworthy REST API test suite needs all four sized appropriately to risk, with each test making assertions that reflect real behavior and explicitly stated boundaries.

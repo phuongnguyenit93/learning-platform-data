@@ -1,35 +1,35 @@
-# Xuất đầu ra mạng để module máy chủ hoặc dịch vụ sử dụng
+# Exporting Network Outputs for Server or Service Modules
 
-Network module thường tạo ra nhiều tài nguyên mà module máy chủ hoặc dịch vụ cần dùng: VPC/VNet, subnet, security group hoặc network security group, route, endpoint và các định danh liên quan. Module consumer không nên phải biết cách network module tạo từng resource. Thay vào đó, network module công bố một **output contract** rõ ràng, ổn định và đủ dùng; module máy chủ nhận các giá trị đó qua input variables.
+A network module typically creates many resources needed by server or service modules: VPCs/VNets, subnets, security groups or network security groups, routes, endpoints, and related identifiers. Consumer modules should not have to know how the network module creates each resource. Instead, the network module publishes a clear, stable, and sufficient **output contract**; server modules receive those values through input variables.
 
-Trong Terraform, output là giao diện công khai của child module và là cách root module đưa thông tin cần thiết ra bên ngoài. Output tốt giúp các module kết hợp được với nhau mà không phụ thuộc vào cấu trúc nội bộ, giảm coupling và giúp thay đổi network implementation có kiểm soát.
+In Terraform, outputs are the public interface of a child module and the way a root module exposes needed information externally. Well-designed outputs let modules compose without depending on internal structure, reduce coupling, and allow controlled changes to network implementations.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, bài thuộc chương **Mạng và kết nối**. Nội dung tập trung vào cách thiết kế output contract cho hạ tầng mạng, xuất ID và thuộc tính cần thiết, truyền output sang module compute/service, xử lý dependency, công bố dữ liệu giữa workspace và kiểm tra tính tương thích của contract.
+In module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, this lesson belongs to the **Network Infrastructure** chapter. It focuses on designing an output contract for network infrastructure, exporting required IDs and attributes, passing outputs to compute/service modules, handling dependencies, publishing data across workspaces, and testing contract compatibility.
 
-## 1. Vai trò của output trong kiến trúc module
+## 1. Role of Outputs in Module Architecture
 
-Terraform module có thể chứa nhiều resource, data source, local value và module con. Từ bên ngoài, caller chỉ truy cập được những giá trị mà module công bố bằng output.
+A Terraform module can contain many resources, data sources, local values, and nested modules. From the outside, callers can only access values the module exposes via outputs.
 
-Ví dụ, network module có thể tạo:
+For example, a network module might create:
 
-- Một VPC hoặc VNet.
-- Public subnet và private subnet.
-- Route table, route và association.
-- Security group hoặc network security group.
-- NAT gateway, internet gateway hoặc network endpoint.
-- Các thông tin định tuyến và DNS cần thiết.
+- A VPC or VNet.
+- Public subnets and private subnets.
+- Route tables, routes, and associations.
+- Security groups or network security groups.
+- NAT gateways, internet gateways, or network endpoints.
+- Required routing and DNS details.
 
-Module máy chủ hoặc dịch vụ thường chỉ cần một tập nhỏ các giá trị như:
+A server or service module usually only needs a small subset of values such as:
 
-- VPC/VNet ID để xác định network boundary.
-- Danh sách subnet ID để đặt workload.
-- Security group ID để gắn rule phù hợp.
-- Map subnet theo availability zone hoặc zone.
-- Endpoint hoặc DNS name của dịch vụ mạng khi consumer thực sự cần.
+- VPC/VNet ID to define the network boundary.
+- A list of subnet IDs for placing workloads.
+- Security group IDs to attach appropriate rules.
+- A map of subnets by availability zone or zone.
+- Service network endpoints or DNS names when consumers genuinely need them.
 
-Output là hợp đồng giữa producer module và consumer module. Producer chịu trách nhiệm tạo và công bố giá trị; consumer khai báo input với kiểu dữ liệu và validation phù hợp.
+Outputs form the contract between the producer module and consumer modules. The producer is responsible for creating and publishing the values; the consumer declares inputs with matching types and validations.
 
-### 1.1. Luồng dữ liệu giữa các module
+### 1.1. Data Flow Between Modules
 
 ```mermaid
 flowchart LR
@@ -50,63 +50,63 @@ flowchart LR
     F --> G
 ```
 
-Root module kết nối các module bằng expression tham chiếu output. Consumer không cần truy cập trực tiếp resource address nội bộ của network module.
+The root module connects modules via expressions referencing outputs. Consumers do not need direct access to internal resource addresses inside the network module.
 
-### 1.2. Output không phải bản sao toàn bộ resource
+### 1.2. Outputs Are Not a Full Dump of Every Resource
 
-Một output nên công bố dữ liệu mà caller cần để tích hợp. Tránh xuất toàn bộ object lớn hoặc mọi thuộc tính provider trả về chỉ vì chúng có sẵn.
+An output should publish the data callers need to integrate. Avoid exporting entire large objects or every provider-returned attribute merely because they exist.
 
-Ví dụ, module service thường cần `vpc_id` và `private_subnet_ids`; nó không nhất thiết cần biết route table được đặt tên thế nào hoặc network module dùng bao nhiêu local values để tạo subnet.
+For example, a service module usually needs `vpc_id` and `private_subnet_ids`; it does not necessarily need to know how route tables are named or how many local values the network module uses to create subnets.
 
-Giữ output nhỏ và có ý nghĩa giúp module ít phụ thuộc vào implementation details.
+Keeping outputs small and meaningful keeps modules less coupled to implementation details.
 
-## 2. Thiết kế output contract trước khi viết HCL
+## 2. Designing the Output Contract Before Writing HCL
 
-Trước khi khai báo output, hãy xác định consumer cần làm gì. Cùng một network có thể phục vụ nhiều loại consumer: compute instance, Kubernetes cluster, database, load balancer hoặc managed service.
+Before declaring outputs, identify what consumers need to do. The same network may serve multiple consumer types: compute instances, Kubernetes clusters, databases, load balancers, or managed services.
 
-Tạo bảng contract:
+Create a contract table:
 
-| Output | Ý nghĩa | Kiểu dữ liệu mong muốn | Consumer |
+| Output | Meaning | Desired data type | Consumer |
 |---|---|---|---|
-| `vpc_id` | ID của network boundary | `string` | Compute, database, load balancer |
-| `private_subnet_ids` | Các subnet dành cho workload nội bộ | `list(string)` | Compute, service |
-| `private_subnet_ids_by_az` | Subnet private được ánh xạ theo AZ | `map(string)` | Workload cần phân bố theo AZ |
-| `public_subnet_ids` | Các subnet public | `list(string)` | Public load balancer hoặc edge service |
-| `application_security_group_id` | Security group cho application tier | `string` | Compute/service |
-| `vpc_cidr` | CIDR của VPC | `string` | Rule, route hoặc kiểm tra kết nối |
-| `private_dns_zone_id` | ID của private DNS zone nếu module sở hữu | `string` | Service cần liên kết DNS |
+| `vpc_id` | ID of the network boundary | `string` | Compute, database, load balancer |
+| `private_subnet_ids` | Subnets dedicated to internal workloads | `list(string)` | Compute, service |
+| `private_subnet_ids_by_az` | Private subnets mapped by AZ | `map(string)` | Workloads requiring distribution across AZs |
+| `public_subnet_ids` | Public subnets | `list(string)` | Public load balancer or edge service |
+| `application_security_group_id` | Security group for the application tier | `string` | Compute/service |
+| `vpc_cidr` | CIDR of the VPC | `string` | Rules, routes, or connectivity checks |
+| `private_dns_zone_id` | ID of the private DNS zone if owned by the module | `string` | Services requiring DNS association |
 
-Không phải network module nào cũng cần tất cả các output trên. Chỉ công bố những giá trị có consumer thực tế và có ý nghĩa ổn định trong contract.
+Not every network module needs all of these outputs. Publish only values that have actual consumers and stable meaning in the contract.
 
-### 2.1. Chọn list, map hay object
+### 2.1. Choosing list, map, or object
 
-- Dùng `string` cho một resource ID hoặc một DNS name.
-- Dùng `list(string)` khi consumer chỉ cần tập ID và không cần biết quan hệ với zone.
-- Dùng `map(string)` khi key có ý nghĩa, ví dụ AZ/zone hoặc subnet role.
-- Dùng object khi nhiều giá trị liên quan cần được truyền như một nhóm có cấu trúc.
+- Use `string` for a single resource ID or DNS name.
+- Use `list(string)` when the consumer only needs a set of IDs and does not care about zone mapping.
+- Use `map(string)` when keys carry meaning, such as AZ/zone or subnet role.
+- Use `object` when multiple related values should be passed as a structured group.
 
-Nếu consumer cần chọn subnet theo availability zone, map thường phù hợp hơn list vì giữ được mối liên hệ giữa key và ID.
+If the consumer needs to pick subnets by availability zone, a map is usually better than a list because it preserves the link between key and ID.
 
-### 2.2. Giữ key có ý nghĩa ổn định
+### 2.2. Keeping Keys Meaningful and Stable
 
-Không nên dùng vị trí trong list như một quy ước ngầm, chẳng hạn phần tử đầu tiên luôn là subnet của AZ-a. Thứ tự list có thể thay đổi khi thêm hoặc xóa phần tử.
+Do not rely on list position as an implicit convention, such as the first item always being the subnet in AZ-a. List order can shift when elements are added or removed.
 
-Nếu vị trí mạng có ý nghĩa, hãy xuất map:
+When network placement matters, export a map:
 
 ```hcl
 output "private_subnet_ids_by_az" {
-  description = "Map subnet private theo availability zone"
+  description = "Map of private subnets by availability zone"
   value = {
     for az, subnet in aws_subnet.private : az => subnet.id
   }
 }
 ```
 
-Consumer có thể chọn subnet bằng key rõ ràng hoặc lấy `values(...)` khi chỉ cần danh sách.
+Consumers can select a subnet by explicit key or take `values(...)` when only a list is needed.
 
-## 3. Xuất các định danh mạng từ child module
+## 3. Exporting Network Identifiers from a Child Module
 
-Ví dụ network module AWS tạo VPC và subnet private bằng `for_each`. Các output nên tham chiếu trực tiếp resource attribute để Terraform tự nhận biết dependency.
+Example AWS network module creating a VPC and private subnets using `for_each`. Outputs should reference resource attributes directly so Terraform automatically detects dependencies.
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -152,77 +152,77 @@ resource "aws_security_group" "application" {
 }
 ```
 
-Khai báo output trong cùng module:
+Declaring outputs in the same module:
 
 ```hcl
 output "vpc_id" {
-  description = "ID của VPC do module tạo"
+  description = "ID of the VPC created by the module"
   value       = aws_vpc.main.id
 }
 
 output "vpc_cidr" {
-  description = "CIDR block của VPC"
+  description = "CIDR block of the VPC"
   value       = aws_vpc.main.cidr_block
 }
 
 output "private_subnet_ids" {
-  description = "Danh sách ID của các private subnet"
+  description = "List of IDs of the private subnets"
   value       = [for subnet in values(aws_subnet.private) : subnet.id]
 }
 
 output "private_subnet_ids_by_az" {
-  description = "Map private subnet ID theo availability zone"
+  description = "Map of private subnet IDs by availability zone"
   value = {
     for az, subnet in aws_subnet.private : az => subnet.id
   }
 }
 
 output "public_subnet_ids" {
-  description = "Danh sách ID của các public subnet"
+  description = "List of IDs of the public subnets"
   value       = [for subnet in values(aws_subnet.public) : subnet.id]
 }
 
 output "application_security_group_id" {
-  description = "Security group ID dành cho application workload"
+  description = "Security group ID for application workloads"
   value       = aws_security_group.application.id
 }
 ```
 
-Các expression tham chiếu `aws_vpc.main`, `aws_subnet.private` và `aws_security_group.application` tạo implicit dependency. Terraform biết các giá trị output chỉ có thể được xác định sau khi resource tương ứng được xử lý.
+Expressions referencing `aws_vpc.main`, `aws_subnet.private`, and `aws_security_group.application` create implicit dependencies. Terraform knows the output values can only be determined after the corresponding resources are processed.
 
-### 3.1. Output từ resource dùng count
+### 3.1. Outputs from Resources Using count
 
-Nếu resource dùng `count`, có thể xuất danh sách ID bằng splat expression:
+If a resource uses `count`, you can export a list of IDs using a splat expression:
 
 ```hcl
 output "private_subnet_ids" {
-  description = "ID của các private subnet"
+  description = "IDs of the private subnets"
   value       = aws_subnet.private[*].id
 }
 ```
 
-Danh sách phản ánh thứ tự instance theo index của `count`. Khi index có ý nghĩa trong consumer, cần xác định rõ contract và cách xử lý khi số lượng subnet thay đổi.
+The list reflects instance order by `count` index. When index order carries meaning in the consumer, define the contract clearly and how changes in subnet count are handled.
 
-### 3.2. Output từ resource dùng for_each
+### 3.2. Outputs from Resources Using for_each
 
-Với `for_each`, resource instances được lưu theo key. Nếu key biểu diễn AZ hoặc subnet role, xuất map để không mất quan hệ đó:
+With `for_each`, resource instances are stored by key. If the key represents an AZ or subnet role, export a map so that relationship is preserved:
 
 ```hcl
 output "subnet_ids_by_zone" {
-  description = "Map subnet ID theo zone"
+  description = "Map of subnet IDs by zone"
   value = {
     for zone, subnet in aws_subnet.private : zone => subnet.id
   }
 }
 ```
 
-Nếu cần list, `values(aws_subnet.private)` trả về các instance theo thứ tự key được sắp xếp. Tuy nhiên, consumer không nên dựa vào vị trí trong list để suy ra zone; hãy dùng map khi quan hệ key/value là một phần của yêu cầu.
+If a list is needed, `values(aws_subnet.private)` returns instances in sorted key order. However, consumers should not rely on list position to infer a zone; use a map whenever the key/value relationship is part of the requirement.
 
-## 4. Truyền network outputs sang module máy chủ hoặc dịch vụ
+## 4. Passing Network Outputs to Server or Service Modules
 
-Root module gọi network module và chuyển các output sang input của module compute/service. Đây là nơi contract giữa hai module được thể hiện rõ nhất.
+The root module invokes the network module and forwards outputs to the inputs of compute/service modules. This is where the contract between two modules is most explicit.
 
-Ví dụ cấu trúc:
+Example directory layout:
 
 ```text
 .
@@ -262,31 +262,31 @@ module "application" {
 }
 ```
 
-Module application khai báo input tương ứng:
+The application module declares matching inputs:
 
 ```hcl
 variable "vpc_id" {
-  description = "VPC ID nơi application được triển khai"
+  description = "VPC ID where the application is deployed"
   type        = string
 }
 
 variable "private_subnet_ids_by_az" {
-  description = "Private subnet ID theo availability zone"
+  description = "Private subnet IDs by availability zone"
   type        = map(string)
 
   validation {
     condition     = length(var.private_subnet_ids_by_az) > 0
-    error_message = "Cần ít nhất một private subnet."
+    error_message = "At least one private subnet is required."
   }
 }
 
 variable "application_security_group_id" {
-  description = "Security group ID cho application workload"
+  description = "Security group ID for application workloads"
   type        = string
 }
 ```
 
-Consumer module có thể dùng map để đặt workload theo zone:
+The consumer module can use the map to place workloads per zone:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -307,27 +307,27 @@ resource "aws_instance" "application" {
 }
 ```
 
-Ví dụ minh họa cách truyền output và input. Cấu hình production cần bổ sung image, key, IAM profile, storage, monitoring và các thuộc tính phù hợp workload.
+This example illustrates passing outputs and inputs. Production configurations should add images, keys, IAM profiles, storage, monitoring, and attributes suited to the workload.
 
-### 4.1. Tránh truy cập resource nội bộ của module khác
+### 4.1. Avoid Accessing Internal Resources of Another Module
 
-Không thể tham chiếu trực tiếp resource address bên trong một child module từ caller như thể resource đó nằm trong root module. Caller truy cập qua `module.<name>.<output_name>`.
+Callers cannot directly reference resource addresses inside a child module as if those resources lived in the root module. Callers access them via `module.<name>.<output_name>`.
 
-Điều này tạo ranh giới rõ: module network có thể thay đổi cách tạo subnet hoặc security group mà không bắt buộc consumer biết implementation mới, miễn output contract vẫn được giữ.
+This creates a clear boundary: the network module can change how it constructs subnets or security groups without forcing consumers to know the new implementation, provided the output contract is preserved.
 
-### 4.2. Không truyền dữ liệu qua biến toàn cục ngầm
+### 4.2. Do Not Pass Data via Hidden Global State
 
-Tránh để module application tự đọc một file output do network module ghi ra, hoặc dựa vào biến môi trường không được khai báo. Truyền dependency bằng input/output giúp Terraform xây dựng graph và thể hiện quan hệ trong code review.
+Avoid having the application module read an output file written by the network module, or rely on undeclared environment variables. Passing dependencies via inputs/outputs lets Terraform construct the graph and makes relationships visible during code review.
 
-## 5. Thiết kế output object cho network interface
+## 5. Designing an Object Output for a Network Interface
 
-Khi consumer cần một nhóm thông tin liên quan, có thể công bố một object output thay vì nhiều output rời rạc.
+When consumers need a group of related details, you can publish an object output instead of many separate outputs.
 
-Ví dụ:
+Example:
 
 ```hcl
 output "network_contract" {
-  description = "Các thông tin mạng công khai cho module consumer"
+  description = "Public network details for consumer modules"
 
   value = {
     vpc_id                        = aws_vpc.main.id
@@ -343,7 +343,7 @@ output "network_contract" {
 }
 ```
 
-Root module truy cập các field:
+Root module accesses fields:
 
 ```hcl
 module "application" {
@@ -355,25 +355,25 @@ module "application" {
 }
 ```
 
-Object giúp nhóm các giá trị thuộc cùng một contract. Tuy nhiên, nếu consumer chỉ cần một phần dữ liệu hoặc các output có vòng đời khác nhau, output riêng có thể dễ hiểu hơn.
+An object groups values belonging to the same contract. However, if consumers only need a subset of data or outputs have different lifecycles, separate outputs can be easier to understand.
 
-### 5.1. Giữ contract dễ nâng cấp
+### 5.1. Keeping the Contract Upgrade-Friendly
 
-Khi thêm field vào object, consumer hiện tại thường có thể tiếp tục hoạt động nếu không giả định object chỉ chứa tập field cố định. Khi đổi tên hoặc đổi ý nghĩa field, caller có thể bị lỗi.
+When adding fields to an object, existing consumers usually continue working as long as they do not assume a fixed set of fields. Renaming a field or changing its meaning can break callers.
 
-Quy ước:
+Conventions:
 
-- Tên field mô tả ý nghĩa, không mô tả implementation.
-- Không tái sử dụng tên cũ cho giá trị có semantics khác.
-- Không đổi list thành map hoặc string thành object mà không đánh giá consumer.
-- Bổ sung field mới theo cách tương thích nếu có thể.
-- Ghi rõ breaking change khi cần đổi cấu trúc.
+- Field names describe meaning, not implementation.
+- Do not reuse an old name for a value with different semantics.
+- Do not change a list to a map or a string to an object without evaluating consumers.
+- Add new fields in a backward-compatible way where possible.
+- Clearly document breaking changes when structural changes are necessary.
 
-## 6. Dùng output để thể hiện dependency trong graph
+## 6. Using Outputs to Express Dependencies in the Graph
 
-Terraform xây dựng dependency graph từ các expression tham chiếu. Khi output của network module được dùng làm input cho application module, Terraform hiểu application cần giá trị từ network trước khi thực hiện thao tác phụ thuộc.
+Terraform builds the dependency graph from reference expressions. When an output of the network module is passed as an input to the application module, Terraform understands the application needs values from the network before performing dependent operations.
 
-Ví dụ:
+Example:
 
 ```hcl
 module "application" {
@@ -383,13 +383,13 @@ module "application" {
 }
 ```
 
-Tham chiếu `module.network.private_subnet_ids` tạo dependency giữa hai module. Không cần thêm `depends_on` chỉ để lặp lại quan hệ đã được biểu diễn bằng reference.
+Referencing `module.network.private_subnet_ids` creates a dependency between the two modules. Do not add `depends_on` merely to repeat a relationship already expressed by references.
 
-### 6.1. Khi nào cần depends_on?
+### 6.1. When Is depends_on Needed?
 
-Có những dependency mang tính vận hành nhưng không thể hiện trực tiếp trong giá trị output. Ví dụ, một module cần đợi một policy attachment hoặc association hoàn tất dù input của consumer không tham chiếu trực tiếp resource đó.
+There are operational dependencies not reflected directly in output values. For instance, a module may need to wait for a policy attachment or association to finish even though the consumer's inputs do not directly reference that resource.
 
-Có thể khai báo explicit dependency ở module call:
+You can declare an explicit dependency on the module call:
 
 ```hcl
 module "application" {
@@ -403,80 +403,80 @@ module "application" {
 }
 ```
 
-Chỉ dùng `depends_on` khi dependency không được thể hiện qua expression và thực sự cần thiết. Phụ thuộc quá rộng có thể làm Terraform phải chờ nhiều resource không liên quan, giảm khả năng parallelism và khiến plan khó hiểu.
+Use `depends_on` only when the dependency is not expressed through expressions and is genuinely required. Overly broad dependencies can force Terraform to wait on unrelated resources, reducing parallelism and making plans harder to understand.
 
-### 6.2. Output không tự bảo đảm service đã sẵn sàng
+### 6.2. Outputs Do Not Guarantee Service Readiness
 
-Một output chứa subnet ID chỉ chứng minh Terraform có giá trị ID trong state/plan. Nó không chứng minh route, DNS, firewall hoặc application endpoint đã hoạt động đúng.
+An output containing a subnet ID only proves Terraform has an ID value in state/plan. It does not prove routes, DNS, firewalls, or application endpoints are working properly.
 
-Readiness cần được xác minh bằng health check, integration test hoặc kiểm tra vận hành riêng. Không dùng việc output tồn tại làm bằng chứng duy nhất cho connectivity.
+Readiness must be verified via health checks, integration tests, or separate operational verification. Do not treat the existence of an output as sole proof of connectivity.
 
-## 7. Công bố output ở root module
+## 7. Publishing Outputs from the Root Module
 
-Output của child module chỉ có thể được caller trực tiếp sử dụng trong cấu hình cha. Nếu muốn người vận hành xem giá trị sau khi apply, root module cần khai báo output riêng.
+Child module outputs can only be consumed directly within the parent configuration. If operators need to view values after applying, the root module must declare its own outputs.
 
-Ví dụ:
+Example:
 
 ```hcl
 output "network_vpc_id" {
-  description = "VPC ID của stack hiện tại"
+  description = "VPC ID of the current stack"
   value       = module.network.vpc_id
 }
 
 output "application_private_subnet_ids" {
-  description = "Private subnet IDs dành cho application"
+  description = "Private subnet IDs for the application"
   value       = module.network.private_subnet_ids
 }
 
 output "application_security_group_id" {
-  description = "Security group ID dành cho application"
+  description = "Security group ID for the application"
   value       = module.network.application_security_group_id
 }
 ```
 
-Sau khi apply, người vận hành có thể xem output bằng Terraform CLI:
+After apply, operators can view outputs with the Terraform CLI:
 
 ```shell
 terraform output
 terraform output network_vpc_id
 ```
 
-`terraform output` hiển thị root outputs. Nó không phải cơ chế để truy cập mọi local value hoặc mọi thuộc tính resource trong module.
+`terraform output` displays root outputs. It is not a mechanism to inspect arbitrary local values or internal resource attributes inside modules.
 
-### 7.1. Output dành cho người dùng và output dành cho module consumer
+### 7.1. Outputs for Operators vs. Outputs for Consumer Modules
 
-Hai mục đích này có thể khác nhau:
+These two purposes can differ:
 
-- Output dành cho consumer nên ổn định, có type/shape rõ và chỉ chứa giá trị cần tích hợp.
-- Output dành cho operator nên có description dễ hiểu, tên có ngữ nghĩa và không tiết lộ dữ liệu nhạy cảm.
+- Outputs for consumers should be stable, have clear types/shapes, and contain only values needed for integration.
+- Outputs for operators should have clear descriptions, meaningful names, and never leak sensitive data.
 
-Không cần xuất mọi ID nội bộ ra root chỉ để thuận tiện debug. Chỉ công bố những giá trị có người sử dụng và có mục đích vận hành rõ.
+There is no need to export every internal ID to root merely for debugging convenience. Publish only values that have real users and clear operational purposes.
 
-## 8. Output và dữ liệu nhạy cảm
+## 8. Outputs and Sensitive Data
 
-Network output thường là resource ID, CIDR, DNS name hoặc endpoint. Những giá trị này không nhất thiết là secret, nhưng vẫn có thể tiết lộ topology hoặc thông tin nội bộ và cần được chia sẻ đúng phạm vi.
+Network outputs are typically resource IDs, CIDRs, DNS names, or endpoints. While not necessarily secrets, they can still expose internal topology and should be shared within appropriate boundaries.
 
-Không xuất password, token, private key hoặc credential thông qua output chỉ vì consumer cần chúng.
+Do not export passwords, tokens, private keys, or credentials through outputs simply because consumers need them.
 
-Ví dụ đánh dấu output nhạy cảm:
+Example marking an output as sensitive:
 
 ```hcl
 output "service_token" {
-  description = "Token của dịch vụ"
+  description = "Service token"
   value       = var.service_token
   sensitive   = true
 }
 ```
 
-`sensitive = true` giúp Terraform che giá trị trong một số hiển thị CLI, nhưng không loại bỏ giá trị khỏi state hoặc saved plan. Người có quyền đọc state vẫn có thể truy cập dữ liệu đó.
+`sensitive = true` instructs Terraform to mask the value in certain CLI outputs, but it does not remove the value from state or saved plans. Anyone with read access to state can still access that data.
 
-Đối với secret, ưu tiên công bố secret reference hoặc identifier; workload dùng identity để đọc secret từ secret manager lúc runtime. Không dùng output làm secret distribution mechanism.
+For secrets, prefer publishing a secret reference or identifier; workloads use their identity to fetch secrets from a secret manager at runtime. Do not use outputs as a secret distribution mechanism.
 
-## 9. Chia sẻ network output giữa các workspace
+## 9. Sharing Network Outputs Across Workspaces
 
-Khi network và application được quản lý bởi các root module/workspace riêng, `module.network.output` không còn trực tiếp có sẵn trong cấu hình application. Có thể dùng `terraform_remote_state` để đọc output từ state của workspace network, nếu backend và quyền truy cập cho phép.
+When networks and applications are managed by separate root modules/workspaces, `module.network.output` is no longer directly available inside the application configuration. You can use `terraform_remote_state` to read outputs from the network workspace's state, if the backend and access permissions allow it.
 
-Ví dụ khái niệm với remote backend:
+Conceptual example with a remote backend:
 
 ```hcl
 data "terraform_remote_state" "network" {
@@ -499,67 +499,67 @@ module "application" {
 }
 ```
 
-Tên backend và cấu hình phải khớp cách workspace lưu state. Consumer cần credential và quyền truy cập state producer theo backend tương ứng.
+The backend type and configuration must match how the producer workspace stores state. Consumers need credentials and permissions to access the producer state according to that backend.
 
-### 9.1. Rủi ro bảo mật của terraform_remote_state
+### 9.1. Security Risks of terraform_remote_state
 
-Data source `terraform_remote_state` chỉ trình bày outputs trong expression, nhưng quyền truy cập backend thường cho phép đọc toàn bộ state snapshot. State có thể chứa nhiều thuộc tính nhạy cảm hơn các output được công bố.
+The `terraform_remote_state` data source only exposes `outputs` in HCL expressions, yet backend permissions often grant read access to the entire state snapshot. State can hold far more sensitive attributes than published outputs.
 
-Vì vậy:
+Therefore:
 
-- Chỉ cấp quyền state access cho consumer thực sự được phép.
-- Không dùng remote state như API công khai cho nhiều team.
-- Không đặt secret value vào output của producer.
-- Cân nhắc Parameter Store, Secret Manager, DNS, service catalog hoặc API nội bộ khi consumer chỉ cần một số giá trị hẹp.
-- Ghi rõ owner và contract của dữ liệu chia sẻ.
+- Grant state access only to authorized consumers.
+- Do not treat remote state as a public API for many teams.
+- Do not place secret values in producer outputs.
+- Consider Parameter Store, Secret Manager, DNS, a service catalog, or an internal API when consumers only need a narrow set of values.
+- Clearly document the owner and contract of shared data.
 
-### 9.2. Quản lý freshness và dependency giữa workspace
+### 9.2. Managing Freshness and Cross-Workspace Dependencies
 
-Workspace producer có thể thay đổi state sau khi consumer đọc output. Cần xác định:
+The producer workspace can update its state after a consumer reads outputs. Determine:
 
-- Khi nào consumer phải cập nhật lại dữ liệu.
-- Có cần triển khai network trước application không.
-- Ai thông báo breaking change.
-- Consumer xử lý khi subnet hoặc security group được thay thế thế nào.
-- Có pipeline orchestration hoặc release sequence không.
+- When consumers must re-read updated data.
+- Whether network changes must be deployed before application changes.
+- Who communicates breaking changes.
+- How consumers handle subnet or security group replacements.
+- Whether pipeline orchestration or a release sequence is in place.
 
-Remote state data source không tự tạo workflow orchestration giữa hai workspace. Dependency triển khai cần được tổ chức ở pipeline hoặc quy trình phát hành.
+The remote state data source does not orchestrate workflows between two workspaces automatically. Deployment dependencies must be coordinated at the pipeline or release process level.
 
-## 10. Thiết kế input validation ở module consumer
+## 10. Designing Input Validation in Consumer Modules
 
-Network module công bố output; consumer module cần xác nhận input đáp ứng contract mà nó yêu cầu.
+The network module publishes outputs; consumer modules should verify that inputs meet the contract they require.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "subnet_ids" {
-  description = "Danh sách subnet nơi workload được triển khai"
+  description = "List of subnets where workloads are deployed"
   type        = list(string)
 
   validation {
     condition     = length(var.subnet_ids) > 0
-    error_message = "subnet_ids phải có ít nhất một subnet."
+    error_message = "subnet_ids must contain at least one subnet."
   }
 }
 
 variable "vpc_id" {
-  description = "ID của VPC chứa các subnet"
+  description = "ID of the VPC containing the subnets"
   type        = string
 
   validation {
     condition     = length(trimspace(var.vpc_id)) > 0
-    error_message = "vpc_id không được để trống."
+    error_message = "vpc_id must not be empty."
   }
 }
 ```
 
-Validation ở consumer kiểm tra hình dạng và điều kiện input có thể xác minh trong Terraform. Nó không chứng minh subnet thuộc đúng VPC hoặc có route phù hợp; các thuộc tính đó có thể cần data source/provider lookup hoặc integration test.
+Consumer-side validation checks input shape and conditions verifiable within Terraform. It does not prove subnets belong to the right VPC or have suitable routes; those properties may require data source/provider lookups or integration tests.
 
-Nếu consumer nhận map subnet theo zone:
+If a consumer accepts a map of subnets by zone:
 
 ```hcl
 variable "private_subnet_ids_by_az" {
-  description = "Map private subnet ID theo AZ"
+  description = "Map of private subnet IDs by AZ"
   type        = map(string)
 
   validation {
@@ -567,31 +567,31 @@ variable "private_subnet_ids_by_az" {
       length(var.private_subnet_ids_by_az) >= 2 &&
       alltrue([for id in values(var.private_subnet_ids_by_az) : length(trimspace(id)) > 0])
     )
-    error_message = "Cần ít nhất hai subnet ID hợp lệ theo AZ."
+    error_message = "At least two valid subnet IDs by AZ are required."
   }
 }
 ```
 
-Số lượng subnet tối thiểu phải dựa trên yêu cầu thực tế của workload. Không ép mọi ứng dụng phải chạy nhiều AZ nếu môi trường hoặc dịch vụ không yêu cầu.
+Minimum subnet count should match the workload's actual requirements. Do not force every application to run across multiple AZs if the environment or service does not require it.
 
-## 11. Kiểm thử output contract
+## 11. Testing the Output Contract
 
-Output là API của module nên cần được kiểm tra khi module thay đổi.
+Outputs are the API of a module and should be tested whenever the module changes.
 
-Các trường hợp nên có:
+Cases to cover:
 
-- Output tồn tại và trả đúng resource identifier.
-- Map key phản ánh đúng AZ/zone.
-- List không chứa giá trị rỗng hoặc trùng ngoài dự kiến.
-- Output thay đổi khi input network thay đổi theo contract.
-- Consumer module nhận đúng type và shape.
-- Input validation từ chối dữ liệu không hợp lệ.
-- Root output công bố đúng giá trị từ child module.
-- Thay đổi output không phá vỡ consumer hiện tại.
+- Outputs exist and return the expected resource identifiers.
+- Map keys accurately reflect AZs/zones.
+- Lists contain no empty values or unexpected duplicates.
+- Outputs change when network inputs change according to contract.
+- Consumer modules receive the expected types and shapes.
+- Input validation rejects invalid data.
+- Root outputs expose expected values from child modules.
+- Output changes do not break existing consumers.
 
-Có thể dùng `terraform test` với plan assertions để kiểm tra expression và contract mà không tạo hạ tầng thật, tùy provider/mock support. Integration test trên môi trường cô lập có thể xác nhận subnet, route và security group thực tế hoạt động.
+You can use `terraform test` with plan assertions to verify expressions and contracts without provisioning real infrastructure, depending on provider/mock support. Integration tests in an isolated environment can confirm subnets, routes, and security groups actually work.
 
-Ví dụ test plan:
+Example plan test:
 
 ```hcl
 run "exports_requested_network_values" {
@@ -604,79 +604,79 @@ run "exports_requested_network_values" {
 
   assert {
     condition     = output.vpc_cidr == "10.80.0.0/16"
-    error_message = "Output vpc_cidr phải khớp CIDR đầu vào."
+    error_message = "Output vpc_cidr must match the input CIDR."
   }
 }
 ```
 
-Test cụ thể cần phù hợp với input và resource của module thực tế. Nếu output phụ thuộc giá trị chỉ được biết sau apply, dùng mock provider hoặc test apply trong môi trường an toàn theo chiến lược kiểm thử của nhóm.
+Concrete tests must match the inputs and resources of the actual module. If an output depends on values known only after apply, use mock providers or apply tests in a safe environment according to your team's testing strategy.
 
-### 11.1. Kiểm tra tương thích khi nâng version module
+### 11.1. Checking Compatibility When Upgrading Module Versions
 
-Khi phát hành module network mới:
+When releasing a new version of a network module:
 
-- Thêm output mới thường ít phá vỡ consumer hơn đổi output hiện có.
-- Đổi tên output sẽ làm caller tham chiếu tên cũ lỗi.
-- Đổi list sang map có thể phá vỡ kiểu input và expression.
-- Thay ý nghĩa subnet public/private có thể gây lỗi vận hành dù type không đổi.
-- Xóa output cần xác định toàn bộ consumer đang dùng.
+- Adding a new output is less likely to break consumers than altering an existing one.
+- Renaming an output breaks callers referencing the old name.
+- Changing a list to a map can break input types and expressions.
+- Changing the meaning of public/private subnets can cause operational errors even if types stay the same.
+- Removing an output requires identifying all consumers using it.
 
-Quản lý module version và ghi release notes. Với thay đổi lớn, giữ output alias trong giai đoạn chuyển tiếp nếu phù hợp.
+Version modules and write release notes. For major changes, keep output aliases during a transition period where appropriate.
 
-## 12. Lỗi thường gặp khi xuất output mạng
+## 12. Common Mistakes When Exporting Network Outputs
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Module application không đọc được VPC ID | Network module chưa khai báo output | Thêm output công khai và truyền qua module call |
-| Output list không giữ quan hệ với AZ | Dùng list nhưng consumer cần key | Xuất map theo AZ/zone |
-| Thứ tự subnet thay đổi giữa các lần plan | Consumer dựa vào vị trí list | Dùng map key có ý nghĩa |
-| Consumer phải biết resource name nội bộ | Contract chưa được thiết kế | Công bố output abstraction ổn định |
-| Terraform tạo application trước network | Dependency không được thể hiện trong expression | Truyền output làm input hoặc thêm depends_on khi cần |
-| Thêm depends_on làm plan chậm | Dependency đã được implicit expression thể hiện | Bỏ phụ thuộc dư thừa |
-| Output hiển thị nhưng service không kết nối | Output chỉ là ID, không chứng minh readiness | Kiểm tra route, DNS, SG/NSG và health |
-| Remote state consumer đọc được quá nhiều dữ liệu | Quyền backend cho phép đọc toàn bộ state | Giới hạn state access hoặc dùng kênh output hẹp |
-| Secret xuất hiện trong output/state | Dùng output để chuyển credential | Chuyển sang secret manager và workload identity |
-| Đổi output làm nhiều module lỗi | Breaking change không được quản lý | Version contract, alias chuyển tiếp và cập nhật consumer |
-| Output map thiếu zone | Input producer hoặc resource creation không đầy đủ | Kiểm tra map keys và validation |
-| Root module không hiển thị child output | Chưa tạo root output | Khai báo output tại root module |
+| Application module cannot read VPC ID | Network module has not declared the output | Add public output and pass through module call |
+| List output loses AZ relationship | Using a list when consumer needs keys | Export a map keyed by AZ/zone |
+| Subnet order shifts between plans | Consumer relies on list position | Use meaningful map keys |
+| Consumer must know internal resource names | Contract is not designed | Publish stable abstraction outputs |
+| Terraform creates application before network | Dependency is not expressed in expressions | Pass outputs as inputs or add `depends_on` when needed |
+| Adding `depends_on` slows plans | Dependency is already expressed implicitly | Remove redundant dependencies |
+| Output displays but service cannot connect | Output is only an ID, not proof of readiness | Check routes, DNS, SG/NSG, and health |
+| Remote state consumer reads too much data | Backend permissions allow reading entire state | Restrict state access or use narrower output channels |
+| Secrets appear in outputs/state | Using outputs to pass credentials | Move to secret manager and workload identity |
+| Changing outputs breaks multiple modules | Unmanaged breaking change | Version contract, transition aliases, and update consumers |
+| Output map missing a zone | Incomplete producer input or resource creation | Check map keys and validation |
+| Root module does not display child outputs | Root outputs not declared | Declare outputs in the root module |
 
-## 13. Quy trình thiết kế và phát hành network outputs
+## 13. Workflow for Designing and Publishing Network Outputs
 
-Có thể thực hiện theo trình tự:
+You can follow this sequence:
 
-1. **Liệt kê consumer:** xác định module máy chủ, database, cluster hoặc service cần dữ liệu mạng.
-2. **Xác định nhu cầu:** ghi rõ ID, subnet, security group, CIDR, endpoint hoặc DNS cần thiết.
-3. **Chọn data shape:** string, list, map hoặc object theo cách consumer sử dụng.
-4. **Định nghĩa contract:** đặt tên, description, semantics, sensitivity và version compatibility.
-5. **Khai báo child outputs:** tham chiếu resource attribute hoặc local value có ý nghĩa.
-6. **Truyền qua root module:** ánh xạ output sang input của consumer.
-7. **Validate consumer input:** dùng type constraint và validation phù hợp.
-8. **Kiểm tra dependency graph:** xác nhận resource phụ thuộc được xử lý đúng thứ tự.
-9. **Công bố root outputs:** chỉ xuất các giá trị cần cho operator hoặc hệ thống bên ngoài.
-10. **Kiểm tra bảo mật:** không đưa secret value vào output; đánh giá state access.
-11. **Test contract:** plan assertions, mock provider và integration test khi cần.
-12. **Version và phát hành:** ghi breaking change, cập nhật consumer và theo dõi rollout.
+1. **List consumers:** identify server, database, cluster, or service modules needing network data.
+2. **Define requirements:** specify needed IDs, subnets, security groups, CIDRs, endpoints, or DNS.
+3. **Choose data shapes:** string, list, map, or object based on how consumers use them.
+4. **Define the contract:** establish names, descriptions, semantics, sensitivity, and version compatibility.
+5. **Declare child outputs:** reference meaningful resource attributes or local values.
+6. **Wire through root module:** map outputs to consumer inputs.
+7. **Validate consumer inputs:** use appropriate type constraints and validations.
+8. **Verify dependency graph:** confirm dependent resources execute in the right order.
+9. **Publish root outputs:** expose only values needed by operators or external systems.
+10. **Review security:** keep secret values out of outputs; evaluate state access.
+11. **Test contract:** plan assertions, mock providers, and integration tests as needed.
+12. **Version and release:** document breaking changes, update consumers, and monitor rollout.
 
 ## Checklist
 
-- [ ] Đã xác định module consumer và các giá trị mạng thực sự cần.
-- [ ] Output có tên và description thể hiện đúng semantics.
-- [ ] ID VPC/VNet, subnet và security group được xuất từ resource attribute phù hợp.
-- [ ] Dùng map khi consumer cần quan hệ subnet với AZ/zone.
-- [ ] Không dựa vào list index để suy ra vị trí mạng nếu thứ tự không phải contract.
-- [ ] Consumer nhận output qua input variables có type rõ ràng.
-- [ ] Input validation phản ánh yêu cầu thật của workload.
-- [ ] Root outputs chỉ công bố dữ liệu cần cho operator hoặc hệ thống khác.
-- [ ] Implicit dependency được tạo qua expression tham chiếu output.
-- [ ] `depends_on` chỉ dùng khi dependency không thể hiện qua expression.
-- [ ] Không coi output ID là bằng chứng network/service đã sẵn sàng.
-- [ ] Không đưa password, token hoặc private key vào output.
-- [ ] Đã đánh giá rủi ro state access khi dùng `terraform_remote_state`.
-- [ ] Output contract có kiểm thử và được version hóa.
-- [ ] Thay đổi tên, type hoặc semantics được đánh giá với mọi consumer.
-- [ ] Có integration/acceptance check cho route, DNS, firewall và connectivity cần thiết.
+- [ ] Consumers and the network values they genuinely need are identified.
+- [ ] Outputs have names and descriptions reflecting accurate semantics.
+- [ ] VPC/VNet, subnet, and security group IDs are exported from appropriate resource attributes.
+- [ ] Maps are used when consumers need subnet-to-AZ/zone relationships.
+- [ ] List indexes are not relied upon to infer network placement unless ordering is a contract.
+- [ ] Consumers receive outputs via clearly typed input variables.
+- [ ] Input validations reflect actual workload requirements.
+- [ ] Root outputs publish only data needed by operators or external systems.
+- [ ] Implicit dependencies are formed via expressions referencing outputs.
+- [ ] `depends_on` is used only when dependencies cannot be expressed via expressions.
+- [ ] Output IDs are not treated as proof that the network/service is ready.
+- [ ] Passwords, tokens, or private keys are not placed in outputs.
+- [ ] State access risks are evaluated when using `terraform_remote_state`.
+- [ ] Output contract is tested and versioned.
+- [ ] Changes to names, types, or semantics are evaluated against all consumers.
+- [ ] Integration/acceptance checks verify routes, DNS, firewalls, and required connectivity.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform: Output Values](https://developer.hashicorp.com/terraform/language/values/outputs)
 - [Terraform: Module Composition](https://developer.hashicorp.com/terraform/language/modules/develop/composition)

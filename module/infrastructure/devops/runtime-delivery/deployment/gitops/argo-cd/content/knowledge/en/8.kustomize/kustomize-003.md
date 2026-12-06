@@ -1,25 +1,25 @@
-# Điều chỉnh image, replicas, namespace và metadata
+# Adjusting Images, Replicas, Namespaces, and Metadata
 
-Kustomize cho phép dùng một bộ manifest nền rồi khai báo những khác biệt cần thiết cho từng môi trường. Bốn nhóm thay đổi phổ biến nhất là image triển khai, số replica, namespace và metadata. Dùng đúng các transformer sẵn có giúp cấu hình ngắn gọn, đồng thời làm rõ những trường nào thực sự thay đổi trong manifest mà Argo CD sẽ đối soát với cluster.
+Kustomize lets you take a foundational set of manifests and declare only the differences required for each environment. The four most common groups of changes are the deployment image, replica count, namespace, and metadata. Using the right built-in transformers keeps configuration concise while making clear which fields actually change in the manifests that Argo CD reconciles against the cluster.
 
-Bài học thuộc chương **Kustomize** của module **DEVOPS_ARGO_CD**, tập trung vào cách điều chỉnh các trường này trong Git và kiểm chứng kết quả khi triển khai bằng Argo CD. Bạn sẽ tạo một base dùng chung, một overlay staging và phân biệt thay đổi metadata thông thường với thay đổi có thể ảnh hưởng selector hoặc kích hoạt rollout.
+This lesson belongs to the **Kustomize** chapter of the **DEVOPS_ARGO_CD** module, focusing on adjusting these fields in Git and verifying outcomes when deploying with Argo CD. You will create a shared base and a `staging` overlay, and distinguish routine metadata changes from changes that can affect selectors or trigger rollouts.
 
-## 1. Chọn transformer theo mục đích
+## 1. Choose the Transformer by Purpose
 
-| Nhu cầu | Field trong `kustomization.yaml` | Điểm cần kiểm tra |
+| Need | Field in `kustomization.yaml` | What to Check |
 |---|---|---|
-| Đổi registry, repository hoặc image tag/digest | `images` | `name` khớp image gốc, không phải tên container |
-| Đổi số Pod mong muốn | `replicas` | Tên workload và bên sở hữu việc scale |
-| Đặt namespace cho tài nguyên | `namespace` | Phạm vi namespaced, nguồn tạo namespace và quyền đích |
-| Thêm label | `labels` | Có thêm vào Pod template hoặc selector không? |
-| Thêm annotation | `commonAnnotations` | Annotation có lan vào Pod template hoặc được controller sử dụng không? |
-| Đổi tên tài nguyên | `namePrefix`, `nameSuffix` | Đây có thể là thay đổi định danh, không chỉ metadata mô tả |
+| Change registry, repository, or image tag/digest | `images` | `name` matches the original image, not the container name |
+| Change desired Pod count | `replicas` | Workload name and who owns scaling |
+| Set namespace on resources | `namespace` | Namespaced scope, namespace creation source, and target permissions |
+| Add labels | `labels` | Should it be added to the Pod template or selector? |
+| Add annotations | `commonAnnotations` | Does the annotation propagate into the Pod template or get read by controllers? |
+| Rename resources | `namePrefix`, `nameSuffix` | This can be an identity change, not just descriptive metadata |
 
-Transformer thực hiện thay đổi trên manifest, không sửa trực tiếp workload đang chạy. Argo CD lấy kết quả build đó làm trạng thái mong muốn, sau đó so sánh và sync theo chính sách ứng dụng. [Quản lý Kubernetes bằng Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
+Transformers modify manifests, not running workloads directly. Argo CD takes that build output as desired state, then compares and syncs according to application policy. [Managing Kubernetes Objects Using Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
 
-## 2. Chuẩn bị base và overlay minh họa
+## 2. Prepare an Illustrative Base and Overlay
 
-Giả sử repository có cấu trúc:
+Assume the repository has this structure:
 
 ```text
 apps/
@@ -33,9 +33,9 @@ apps/
             └── kustomization.yaml
 ```
 
-Các repository, URL và image trong bài là dữ liệu minh họa. Để chạy workload thật, thay image bằng bản phát hành có thể truy xuất được và ứng dụng có cổng phù hợp.
+Repositories, URLs, and images in this lesson are illustrative data. To run a real workload, replace the image with an accessible release artifact and an application with matching ports.
 
-### Manifest Deployment nền
+### Base Deployment Manifest
 
 File `apps/payments/base/deployment.yaml`:
 
@@ -64,9 +64,9 @@ spec:
               containerPort: 8080
 ```
 
-Selector định danh Pod của ứng dụng bằng label ổn định `app.kubernetes.io/name: payments`. Tên container là `api`, còn tên image là `payments-api`; hai khái niệm này sẽ quan trọng khi khai báo image transformer.
+The selector identifies the application's Pods using the stable label `app.kubernetes.io/name: payments`. The container name is `api`, while the image name is `payments-api`; these two concepts matter when declaring the image transformer.
 
-### Manifest Service nền
+### Base Service Manifest
 
 File `apps/payments/base/service.yaml`:
 
@@ -86,9 +86,9 @@ spec:
       targetPort: http
 ```
 
-Service chọn Pod bằng cùng label ổn định và trỏ tới container port có tên `http`.
+The Service selects Pods with the same stable label and routes to the container port named `http`.
 
-### Khai báo base
+### Base Declaration
 
 File `apps/payments/base/kustomization.yaml`:
 
@@ -100,9 +100,9 @@ resources:
   - service.yaml
 ```
 
-Base không chọn một môi trường cụ thể. Overlay sẽ quyết định image, scale và metadata vận hành của staging.
+The base does not pick a specific environment. The overlay decides the image, scaling, and operational metadata for staging.
 
-## 3. Một overlay điều chỉnh đủ bốn nhóm trường
+## 3. An Overlay Adjusting All Four Field Groups
 
 File `apps/payments/overlays/staging/kustomization.yaml`:
 
@@ -135,19 +135,19 @@ commonAnnotations:
   ops.example.com/runbook: https://docs.example.com/runbooks/payments
 ```
 
-Overlay này thể hiện các quyết định vận hành:
+This overlay expresses operational decisions:
 
-- Dùng image từ registry của tổ chức thay cho image `dev` trong base.
-- Đặt ba replica cho workload `payments`.
-- Triển khai tài nguyên namespaced vào `payments-staging`.
-- Gắn label phân loại lên tài nguyên và Pod template, giữ nguyên selector ứng dụng.
-- Thêm annotation để truy vết đội sở hữu và runbook.
+- Use an image from the organization's registry instead of the `dev` image in the base.
+- Set three replicas for the `payments` workload.
+- Deploy namespaced resources into `payments-staging`.
+- Apply classification labels to resources and the Pod template while preserving the application selector.
+- Add annotations to trace the owning team and runbook.
 
-`includeTemplates` yêu cầu phiên bản Kustomize hỗ trợ field này. Kiểm tra công cụ local và công cụ Argo CD thực sự dùng trước khi chuẩn hóa cú pháp cho toàn bộ repository.
+`includeTemplates` requires a Kustomize version that supports this field. Check both your local tool and the tool Argo CD actually uses before standardizing syntax across the repository.
 
-## 4. Điều chỉnh image: khớp theo image reference
+## 4. Adjusting Images: Match by Image Reference
 
-Trong khai báo:
+In the declaration:
 
 ```yaml
 images:
@@ -156,7 +156,7 @@ images:
     newTag: "2026.11.0"
 ```
 
-`name` khớp phần tên image trong manifest nguồn. Nó không khớp `metadata.name: payments` của Deployment hay `containers[].name: api`. Kết quả mong muốn là:
+`name` matches the image name portion in the source manifest. It does not match the Deployment's `metadata.name: payments` or `containers[].name: api`. The expected output is:
 
 ```yaml
 containers:
@@ -164,11 +164,11 @@ containers:
     image: registry.example.com/team/payments-api:2026.11.0
 ```
 
-Nếu base đổi thành `image: old-registry.example.com/team/payments-api:dev`, cần xem lại tên mà transformer đang khớp. Đừng suy ra transformer vẫn hoạt động chỉ vì tên workload không đổi. [Kustomize images](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/images/).
+If the base changes to `image: old-registry.example.com/team/payments-api:dev`, revisit what name the transformer matches. Do not assume the transformer still works simply because the workload name stayed the same. [Kustomize images](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/images/).
 
-### Tag và digest
+### Tags and Digests
 
-Dùng tag giúp người đọc nhận ra bản phát hành:
+Using a tag helps readers recognize the release:
 
 ```yaml
 images:
@@ -177,7 +177,7 @@ images:
     newTag: "2026.11.0"
 ```
 
-Nếu cần tham chiếu nội dung image cụ thể, có thể dùng digest:
+If you need to reference exact image content, you can use a digest:
 
 ```yaml
 images:
@@ -186,15 +186,15 @@ images:
     digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ```
 
-Digest trên chỉ minh họa cú pháp; thay bằng digest thật từ registry. Kết quả image reference có dạng `repository@sha256:...`. Để ý định dễ đọc, chọn rõ tag hoặc digest cho mỗi thay đổi phát hành. [Image name, tag và digest](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/images/).
+The digest above only illustrates syntax; replace it with a real digest from your registry. The resulting image reference takes the form `repository@sha256:...`. For clear intent, choose either tag or digest per release change. [Image name, tag, and digest](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/images/).
 
-Nếu tag bị ghi đè nội dung trong registry nhưng chuỗi image trong Git không đổi, Argo CD không có một khác biệt manifest mới để giải thích bản binary đã thay đổi. Quy trình phát hành nên dùng tag bất biến hoặc digest khi cần khả năng tái tạo cụ thể.
+If a tag's content is overwritten in the registry while the image string in Git does not change, Argo CD sees no manifest diff to explain that the binary changed. Release workflows should use immutable tags or digests when concrete reproducibility is required.
 
-Một entry `images` có thể ảnh hưởng nhiều nơi dùng cùng tên image trong các field mà transformer nhận diện. Nếu chỉ muốn đổi một container trong một workload, hoặc image nằm trong một Custom Resource chưa được nhận diện, cân nhắc patch có target rõ ràng thay vì mở rộng một transformer toàn cục theo phỏng đoán.
+A single `images` entry can affect multiple places using the same image name across fields recognized by the transformer. If you only want to change one container in one workload, or the image sits in an unrecognized Custom Resource, consider a targeted patch instead of broadening a global transformer by guesswork.
 
-## 5. Điều chỉnh replicas: ai sở hữu số Pod?
+## 5. Adjusting Replicas: Who Owns the Pod Count?
 
-Overlay dùng:
+The overlay uses:
 
 ```yaml
 replicas:
@@ -202,49 +202,49 @@ replicas:
     count: 3
 ```
 
-Tên ở đây là tên tài nguyên workload `payments`; kết quả `spec.replicas` của Deployment thành `3`. `replicas` là một danh sách nên có thể khai báo nhiều workload. Cơ chế này không dùng tên container để chọn đích. [Kustomize replicas](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/replicas/).
+The name here is the workload resource name `payments`; the Deployment's `spec.replicas` becomes `3`. `replicas` is a list, so multiple workloads can be declared. This mechanism does not use container names to select targets. [Kustomize replicas](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/replicas/).
 
-Giá trị `count: 0` biểu đạt mong muốn scale xuống không Pod, không phải xóa Deployment. Khi áp dụng, cần đánh giá ứng dụng có được phép dừng và Service còn phục vụ được gì.
+A value of `count: 0` expresses the desire to scale down to zero Pods, not delete the Deployment. When applying this, evaluate whether the application is allowed to stop and what the Service can still serve.
 
-### Khi có HorizontalPodAutoscaler
+### When a HorizontalPodAutoscaler Is Present
 
-HPA cũng điều chỉnh số replica của workload. Nếu Git và HPA cùng liên tục đặt `spec.replicas`, có thể xuất hiện khác biệt hoặc hành vi ghi đè qua lại. Trước khi dùng transformer, quyết định rõ môi trường dùng số replica cố định hay autoscaling.
+An HPA also adjusts a workload's replica count. If Git and an HPA both continuously set `spec.replicas`, discrepancies or mutual overwrites can occur. Before using the transformer, decide explicitly whether the environment uses a fixed replica count or autoscaling.
 
-Với Deployment được HPA quản lý, Kubernetes khuyến nghị không đặt `.spec.replicas` trong manifest ứng dụng. Điều đó đòi hỏi xem lại cả base lẫn overlay; chỉ bỏ entry `replicas` khỏi overlay trong khi base vẫn có `replicas: 1` chưa loại bỏ field này khỏi manifest. [Deployment replicas và autoscaling](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#replicas).
+For a Deployment managed by an HPA, Kubernetes recommends omitting `.spec.replicas` from the application manifest. That requires checking both base and overlay; removing the `replicas` entry only from the overlay while the base still contains `replicas: 1` does not remove the field from the rendered manifest. [Deployment replicas and autoscaling](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#replicas).
 
-Khi chuyển quyền sở hữu từ giá trị cố định sang HPA, cần xem cả hành vi apply, diff và scale trong quy trình triển khai hiện có. Không mở rộng ngoại lệ diff cho toàn bộ Deployment để che một field chưa được xác định chủ sở hữu.
+When transferring ownership from a fixed value to an HPA, review apply, diff, and scale behaviors in your existing deployment workflow. Do not widen diff exclusions across the entire Deployment just to hide a field without an assigned owner.
 
-## 6. Namespace transformer khác với namespace đích Argo CD
+## 6. Kustomize Namespace Transformer vs. Argo CD Destination Namespace
 
-Khai báo trong overlay:
+Declared in the overlay:
 
 ```yaml
 namespace: payments-staging
 ```
 
-Kustomize đưa namespace vào các tài nguyên namespaced mà transformer xử lý; với tài nguyên đã có namespace, khai báo này có thể thay namespace đó trong kết quả build. Vì vậy, không gộp tài nguyên cố ý thuộc nhiều namespace vào một overlay có namespace toàn cục mà chưa kiểm tra đầu ra. [Kustomize namespace](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/namespace/).
+Kustomize injects the namespace into namespaced resources processed by the transformer; for resources that already have a namespace, this declaration can replace that namespace in the build output. Therefore, do not combine resources intentionally belonging to multiple namespaces into a single overlay with a global namespace without verifying the output. [Kustomize namespace](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/namespace/).
 
-Phân biệt ba nơi dễ nhầm:
+Distinguish three easily confused locations:
 
-| Vị trí | Ý nghĩa |
+| Location | Meaning |
 |---|---|
-| `Application.metadata.namespace` | Namespace chứa đối tượng `Application`, thường là `argocd` |
-| `Application.spec.destination.namespace` | Namespace đích mặc định khi tài nguyên đầu ra còn thiếu namespace |
-| `kustomization.yaml.namespace` hoặc `spec.source.kustomize.namespace` | Namespace được Kustomize đưa vào manifest khi render |
+| `Application.metadata.namespace` | Namespace holding the `Application` object, usually `argocd` |
+| `Application.spec.destination.namespace` | Default target namespace when an output resource lacks a namespace |
+| `kustomization.yaml.namespace` or `spec.source.kustomize.namespace` | Namespace injected into manifests by Kustomize during rendering |
 
-`spec.destination.namespace` chỉ bổ sung namespace khi manifest chưa có. Nó không ghi đè một namespace đã được Kustomize tạo trong đầu ra. Argo CD cũng hỗ trợ đặt namespace qua `spec.source.kustomize.namespace`; nếu cùng đặt với destination, namespace do Kustomize tạo được ưu tiên trong manifest. [Setting the manifests’ namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#setting-the-manifests-namespace).
+`spec.destination.namespace` only supplies a namespace when a manifest lacks one. It does not override a namespace already produced by Kustomize in the output. Argo CD also supports setting namespace via `spec.source.kustomize.namespace`; if set alongside destination, the namespace produced by Kustomize takes precedence in the manifests. [Setting the manifests' namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#setting-the-manifests-namespace).
 
-### Namespace tồn tại và phạm vi tài nguyên
+### Namespace Existence and Resource Scope
 
-Khai báo namespace trong Kustomize không tự bảo đảm một đối tượng `Namespace` được tạo. Có thể quản lý Namespace bằng manifest riêng, ứng dụng nền tảng, hoặc dùng `CreateNamespace=true` trong Argo CD khi phù hợp. Phương thức nào cũng cần quyền và chính sách project tương ứng.
+Declaring `namespace` in Kustomize does not ensure a `Namespace` object is created. You can manage Namespaces via a separate manifest, a platform application, or `CreateNamespace=true` in Argo CD where appropriate. Every approach requires matching permissions and project policies.
 
-Tài nguyên ở cấp cluster như `ClusterRole` không trở thành namespaced chỉ vì overlay có field `namespace`. Với namespace reference nằm sâu trong resource hoặc Custom Resource, kiểm tra field mà transformer thực sự hiểu; không dùng thao tác thay chuỗi toàn file làm bằng chứng.
+Cluster-scoped resources like `ClusterRole` do not become namespaced just because an overlay has a `namespace` field. For namespace references nested deep inside resources or Custom Resources, check which fields the transformer actually understands; do not rely on a global text find-and-replace as proof.
 
-Thay namespace của Deployment từ A sang B cũng không phải di chuyển cùng một đối tượng đang chạy. Đó là thay đổi định danh tài nguyên: Argo CD có thể thấy tài nguyên mới ở B và tài nguyên cũ ở A cần được xử lý theo chính sách prune. Kế hoạch cần xét dữ liệu, Service, Secret, quyền và các tham chiếu liên namespace.
+Changing a Deployment's namespace from A to B does not move the same running object. It is a resource identity change: Argo CD may see a new resource in B and an old resource in A to be handled according to prune policy. Your plan must account for data, Services, Secrets, permissions, and cross-namespace references.
 
-## 7. Metadata: label phân loại, label chọn Pod và annotation
+## 7. Metadata: Classification Labels, Pod Selector Labels, and Annotations
 
-Ba vị trí label trên Deployment có vai trò khác nhau:
+Three label locations on a Deployment serve different roles:
 
 ```yaml
 metadata:
@@ -261,15 +261,15 @@ spec:
         environment: staging
 ```
 
-- `metadata.labels` gắn cho chính Deployment.
-- `spec.selector.matchLabels` xác định Pod mà Deployment quản lý.
-- `spec.template.metadata.labels` trở thành label của Pod mới.
+- `metadata.labels` attaches to the Deployment itself.
+- `spec.selector.matchLabels` determines which Pods the Deployment manages.
+- `spec.template.metadata.labels` becomes the labels on new Pods.
 
-Thêm label vào Deployment metadata không có nghĩa Pod tự nhận label đó. Nếu hệ thống log, metrics hoặc policy chọn Pod theo label, cần kiểm tra label trong Pod template.
+Adding a label to Deployment metadata does not mean Pods automatically receive that label. If logging, metrics, or policy systems select Pods by label, check the labels in the Pod template.
 
-### Dùng labels để kiểm soát phạm vi lan truyền
+### Using `labels` to Control Propagation Scope
 
-Overlay minh họa chọn:
+The illustrative overlay chooses:
 
 ```yaml
 labels:
@@ -279,15 +279,15 @@ labels:
     includeTemplates: true
 ```
 
-Kết quả mong muốn là label môi trường có trên metadata và Pod template, nhưng không được thêm vào selector. `includeSelectors` và `includeTemplates` cho phép diễn đạt hai lựa chọn riêng này. [Kustomize labels](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/labels/).
+The intended output places the environment label on metadata and the Pod template, without adding it to the selector. `includeSelectors` and `includeTemplates` allow expressing these two choices separately. [Kustomize labels](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/labels/).
 
-Field `commonLabels` trong `kustomization.yaml` cũ có thể thêm label cả vào selector; tài liệu Kustomize hiện khuyến nghị dùng `labels` để kiểm soát hành vi rõ ràng hơn. Không chuyển đổi cú pháp trên ứng dụng đang chạy mà bỏ qua diff selector.
+The older `commonLabels` field in `kustomization.yaml` could add labels to selectors as well; current Kustomize documentation recommends `labels` for clearer behavioral control. Do not migrate syntax on a running application while ignoring selector diffs.
 
-Với Deployment `apps/v1`, selector bất biến sau khi tạo. Thêm label môi trường hoặc phiên bản vào selector của Deployment hiện hữu có thể khiến cập nhật bị API server từ chối. Selector Service thay đổi còn có thể làm tập Pod nhận traffic thay đổi. [Deployment label selector updates](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates).
+For `apps/v1` Deployments, selectors are immutable after creation. Adding an environment or version label to an existing Deployment's selector can cause updates to be rejected by the API server. Changing a Service selector can also alter the set of Pods receiving traffic. [Deployment label selector updates](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates).
 
-### Annotation có thể ảnh hưởng rollout
+### Annotations Can Affect Rollouts
 
-Ví dụ:
+Example:
 
 ```yaml
 commonAnnotations:
@@ -295,15 +295,15 @@ commonAnnotations:
   ops.example.com/runbook: https://docs.example.com/runbooks/payments
 ```
 
-Annotation phù hợp cho thông tin mô tả như runbook hoặc mã thay đổi, nhưng vẫn có thể được controller đọc để điều khiển hành vi. Transformer annotation cũng có thể áp dụng vào template workload theo field mà nó hỗ trợ; cần nhìn manifest sau build để biết phạm vi thực tế.
+Annotations suit descriptive metadata like runbooks or change tickets, yet controllers can also read them to drive behavior. The annotation transformer can also apply to workload templates for fields it supports; inspect the built manifests to know the actual scope.
 
-Một annotation chỉ đổi ở `Deployment.metadata.annotations` không có cùng tác động với annotation đổi trong `spec.template.metadata.annotations`. Khi Pod template đổi, Deployment có thể tạo rollout mới; việc scale replica đơn thuần không tạo một phiên bản Pod template mới. [Deployment rollout và revision](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
+An annotation changing only in `Deployment.metadata.annotations` does not have the same effect as one changing in `spec.template.metadata.annotations`. When the Pod template changes, the Deployment can trigger a new rollout; scaling replicas alone does not create a new Pod template revision. [Deployment rollout and revisions](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
 
-Nếu một mã ticket chỉ nhằm mô tả Deployment, dùng patch đúng metadata của Deployment có thể diễn đạt mục tiêu chính xác hơn một annotation toàn cục. Tương tự, tránh chèn thời gian hiện tại vào Pod template sau mỗi lần render nếu không có ý định rollout tương ứng.
+If a ticket ID is meant solely to annotate the Deployment, a targeted patch on Deployment metadata may express the goal more accurately than a global annotation. Similarly, avoid injecting the current timestamp into the Pod template on every render unless a corresponding rollout is intended.
 
-## 8. Kết quả chính cần thấy sau khi build
+## 8. Key Output to Verify After Building
 
-Đoạn Deployment dưới đây đã rút gọn để tập trung vào các trường cần đối chiếu, không phải toàn bộ manifest đầu ra:
+The Deployment snippet below is shortened to focus on the fields to verify, rather than showing the full output manifest:
 
 ```yaml
 apiVersion: apps/v1
@@ -332,17 +332,17 @@ spec:
           image: registry.example.com/team/payments-api:2026.11.0
 ```
 
-Các bất biến quan trọng:
+Key invariants:
 
-1. Deployment và Service cùng namespace `payments-staging`.
-2. Image gốc được thay đúng registry và tag.
-3. Deployment có ba replica mong muốn.
-4. Label `environment` có trong Pod template.
-5. Selector Deployment và selector Service vẫn khớp label định danh ổn định.
+1. Deployment and Service share the namespace `payments-staging`.
+2. The original image is replaced with the exact registry and tag.
+3. The Deployment has three desired replicas.
+4. The `environment` label is present in the Pod template.
+5. Both the Deployment selector and Service selector still match the stable identity label.
 
-Đây là những điều cần kiểm chứng trực tiếp, kể cả khi lệnh build trả thành công.
+These must be verified directly, even when the build command exits cleanly.
 
-## 9. Khai báo Application trỏ đúng overlay
+## 9. Declare an Application Pointing to the Right Overlay
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -364,13 +364,13 @@ spec:
       - CreateNamespace=true
 ```
 
-Argo CD cần đọc thư mục overlay chứa `kustomization.yaml`, thay vì trỏ vào base rồi mong staging được chọn tự động. Ví dụ dùng `main` cho môi trường thử nghiệm; đợt phát hành cần kiểm soát có thể chọn tag được bảo vệ hoặc commit cụ thể theo quy trình của đội. [Kustomize trong Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
+Argo CD needs to read the overlay directory containing `kustomization.yaml`, rather than pointing to the base and expecting staging to be chosen automatically. The example uses `main` for a test environment; controlled releases can select protected tags or specific commits per team policy. [Kustomize in Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
 
-Namespace đích và namespace trong overlay được đặt cùng tên để người đọc không phải xử lý hai ý định khác nhau. Project cần cho phép nguồn và đích; Argo CD cần quyền tạo namespace và quản lý tài nguyên nếu dùng tùy chọn tạo namespace.
+The destination namespace and the overlay namespace use the same name so readers do not have to reconcile two conflicting intents. The Project must allow the source and destination; Argo CD needs permission to create namespaces and manage resources if using the namespace creation option.
 
-## 10. Khi dùng override ngay trong Application
+## 10. When Using Overrides Directly Inside the Application
 
-Argo CD còn cho phép đưa các tùy chỉnh Kustomize vào `spec.source.kustomize`. Ví dụ một đoạn cấu hình thay thế có chủ đích:
+Argo CD also lets you place Kustomize customizations inside `spec.source.kustomize`. Example of an intentional alternative snippet:
 
 ```yaml
 spec:
@@ -390,13 +390,13 @@ spec:
         ops.example.com/change: CHG-531
 ```
 
-Trong kiểu khai báo của Argo CD, `images` là danh sách chuỗi override; trong `kustomization.yaml` ở phần trước, `images` là danh sách object có `name`, `newName`, `newTag` hoặc `digest`. Không sao chép nguyên cấu trúc của bên này vào bên kia.
+In Argo CD's declaration format, `images` is a list of override strings; in `kustomization.yaml` earlier, `images` is a list of objects with `name`, `newName`, `newTag`, or `digest`. Do not copy one format verbatim into the other.
 
-`labelWithoutSelector: true` dùng để tránh đưa common label vào selector; kết hợp `labelIncludeTemplates: true` nếu muốn label có trong Pod template. Các tùy chọn này thuộc API của Argo CD, cần kiểm tra khả năng hỗ trợ của phiên bản đang vận hành. [Các tùy chọn Kustomize của Application](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
+`labelWithoutSelector: true` avoids injecting common labels into selectors; combine with `labelIncludeTemplates: true` if you want labels in Pod templates. These options belong to Argo CD's API, so verify support in your running version. [Application Kustomize options](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
 
-Chọn một nơi sở hữu chính cho mỗi thay đổi. Nếu image và replicas đã nằm trong overlay, lại đặt giá trị khác trong `Application`, người kiểm tra chỉ chạy build overlay local có thể không thấy cấu hình mà Argo CD thực sự tạo ra. Khi có override từ Application, lấy manifest do Argo CD render làm bằng chứng đối chiếu.
+Pick one primary owner for each change. If image and replicas live in the overlay while different values sit in the `Application`, someone who only builds the overlay locally may miss the configuration Argo CD actually produces. When Application overrides exist, use the manifests rendered by Argo CD as comparison evidence.
 
-### Không nhầm metadata của Application với metadata workload
+### Do Not Confuse Application Metadata with Workload Metadata
 
 ```yaml
 metadata:
@@ -404,27 +404,27 @@ metadata:
     environment: staging
 ```
 
-Đặt đoạn này ở gốc manifest `Application` chỉ gắn label cho đối tượng `Application`. Nó không tự thêm label đó vào Deployment hay Pod. Để thay workload, dùng overlay hoặc cấu hình Kustomize tương ứng.
+Placing this at the root of the `Application` manifest only attaches labels to the `Application` object. It does not automatically add those labels to Deployments or Pods. To change workloads, use the overlay or corresponding Kustomize configuration.
 
-Argo CD cũng có metadata dùng cho theo dõi tài nguyên. Tránh ghi đè các key tracking đang được hệ thống sử dụng bằng nhãn nghiệp vụ trùng tên; kiểm tra phương thức tracking của môi trường trước khi chuẩn hóa label chung.
+Argo CD also uses metadata for resource tracking. Avoid overwriting tracking keys used by the system with business labels of the same name; check your environment's tracking method before standardizing common labels.
 
-## 11. Quy trình kiểm chứng trước và sau sync
+## 11. Pre-Sync and Post-Sync Verification Workflow
 
-Từ gốc repository, xem kết quả overlay:
+From the repository root, inspect the overlay output:
 
 ```bash
 kubectl kustomize apps/payments/overlays/staging
 ```
 
-Hoặc khi dùng Kustomize độc lập:
+Or when using standalone Kustomize:
 
 ```bash
 kustomize build apps/payments/overlays/staging
 ```
 
-Công cụ Kustomize nhúng trong `kubectl`, binary standalone và bản Argo CD sử dụng có thể khác phiên bản. Nếu local build được nhưng Argo CD lỗi field hoặc tạo kết quả khác, kiểm tra phiên bản, build options và override của Application. Argo CD hỗ trợ cấu hình các bản Kustomize bổ sung theo thiết lập của hệ thống. [Custom Kustomize versions](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#custom-kustomize-versions).
+The Kustomize embedded in `kubectl`, the standalone binary, and the one Argo CD uses can differ in version. If local builds succeed while Argo CD fails on a field or yields different results, check the version, build options, and Application overrides. Argo CD supports configuring additional Kustomize versions via system settings. [Custom Kustomize versions](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#custom-kustomize-versions).
 
-Sau khi ứng dụng lab được tạo hoặc cập nhật bằng nguồn GitOps của hệ thống:
+After the lab application is created or updated from the system's GitOps source:
 
 ```bash
 argocd app get payments-staging --refresh
@@ -432,9 +432,9 @@ argocd app manifests payments-staging
 argocd app diff payments-staging
 ```
 
-Đối chiếu image, replicas, namespace, label của Pod template và selector. Nếu diff cho thấy tạo tài nguyên mới hoặc xóa tài nguyên cũ, kiểm tra thay đổi định danh như namespace, prefix, suffix hoặc tên trước khi sync.
+Verify image, replicas, namespace, Pod template labels, and selectors. If the diff shows new resources being created or old ones deleted, check identity changes such as namespace, prefix, suffix, or name before syncing.
 
-Sau khi chấp nhận thay đổi và sync theo chính sách môi trường, quan sát workload:
+After approving changes and syncing per environment policy, inspect the workload:
 
 ```bash
 kubectl get deployment payments -n payments-staging -o yaml
@@ -442,33 +442,33 @@ kubectl get pods -n payments-staging --show-labels
 kubectl get service payments -n payments-staging -o yaml
 ```
 
-Render đúng không bảo đảm image kéo được, Pod đủ tài nguyên hoặc ứng dụng đáp ứng được request. Trạng thái Healthy và hành vi ứng dụng cần được kiểm tra ở giai đoạn vận hành phù hợp.
+Correct rendering does not guarantee the image can be pulled, Pods have sufficient resources, or the application handles requests. Healthy status and application behavior must be verified at the appropriate operational stage.
 
-## 12. Các lỗi dễ gặp
+## 12. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân nên kiểm tra trước | Hướng xử lý |
+| Symptom | Cause to Check First | Remediation |
 |---|---|---|
-| Image không thay đổi | `images.name` đang dùng tên container hoặc khớp sai tên image gốc | Đọc image trong base và kết quả build, sửa entry đúng tên |
-| Image mới nhưng không có phiên bản binary mong muốn | Tag bị thay nội dung hoặc quy trình phát hành không nhất quán | Đối chiếu digest và chính sách bất biến của artifact |
-| Replica render vẫn là `1` | Argo CD trỏ base, tên workload sai hoặc có override khác | Kiểm tra `path`, `replicas.name` và cấu hình Application |
-| Replica liên tục lệch | HPA và Git cùng đặt cùng field | Quyết định chủ sở hữu, xem lại base và cấu hình sync |
-| Tài nguyên vào namespace khác dự kiến | Namespace đã có trong output hoặc có source override | Xem manifest render, không chỉ nhìn destination |
-| Namespace không tồn tại | Chỉ đặt namespace mà chưa có cơ chế tạo | Quản lý Namespace riêng hoặc cấu hình tạo phù hợp |
-| Label có trên Deployment nhưng thiếu trên Pod | Chưa áp dụng label vào Pod template | Dùng lựa chọn template phù hợp hoặc patch đúng chỗ |
-| Sync báo selector bất biến | Metadata transformer đã sửa selector Deployment hiện hữu | Giữ selector ổn định hoặc chuẩn bị kế hoạch thay tài nguyên |
-| Service không chọn được Pod | Selector và label Pod không còn khớp | So sánh chính xác hai tập key-value trong cùng namespace |
-| Annotation mô tả lại gây rollout | Annotation được đưa vào Pod template | Giới hạn phạm vi metadata nếu chỉ cần mô tả đối tượng |
-| Local build khác Argo CD | Khác phiên bản/build options hoặc có override ở Application | So sánh toàn bộ đầu vào render, lấy manifest Argo CD để xác minh |
+| Image did not change | `images.name` uses container name or mismatches original image name | Check image in base and build output, fix entry to exact name |
+| New image lacks expected binary version | Tag content was overwritten or release workflow is inconsistent | Verify digest and artifact immutability policy |
+| Rendered replicas remain `1` | Argo CD points to base, wrong workload name, or another override exists | Check `path`, `replicas.name`, and Application config |
+| Replicas continuously drift | HPA and Git both set the same field | Decide ownership, review base and sync configuration |
+| Resources land in unexpected namespace | Namespace already in output or source override exists | Inspect rendered manifests, not just `destination` |
+| Namespace does not exist | Only `namespace` field set with no creation mechanism | Manage Namespace separately or configure creation properly |
+| Label appears on Deployment but missing on Pod | Labels not applied to Pod template | Use template option or targeted patch |
+| Sync reports immutable selector | Metadata transformer modified selector of existing Deployment | Keep selector stable or plan resource replacement |
+| Service selects no Pods | Selector and Pod labels no longer match | Compare exact key-value pairs in the same namespace |
+| Descriptive annotation triggers rollout | Annotation injected into Pod template | Limit metadata scope if only annotating the object |
+| Local build differs from Argo CD | Different version/build options or Application override | Compare all render inputs; pull Argo CD manifests to verify |
 
-## 13. Bài thực hành
+## 13. Lab Exercise
 
-Dùng repository lab có base và overlay như ví dụ:
+Using the lab repository with base and overlay as shown:
 
-1. Build staging và chỉ ra nơi quyết định image, replicas, namespace của Deployment.
-2. Đổi image tag qua một commit riêng; xác minh selector không đổi.
-3. Đổi `count` từ `3` sang `2`; giải thích vì sao đây là scale thay vì thay image.
-4. Thêm label chỉ vào metadata rồi kiểm tra Pod template. Sau đó bật lựa chọn thêm vào template và so sánh diff.
-5. Trên manifest chưa triển khai, thử `includeSelectors: true` để thấy phạm vi thay đổi. Không dùng thử nghiệm này để cập nhật selector của Deployment production hiện hữu.
-6. Tạo một override replicas trong Application lab, so sánh build local với manifest Argo CD rồi đưa quyền sở hữu cấu hình về một nơi rõ ràng.
+1. Build `staging` and identify where the Deployment's image, replicas, and namespace are determined.
+2. Change the image tag in a separate commit; verify the selector stays unchanged.
+3. Change `count` from `3` to `2`; explain why this is scaling rather than changing an image.
+4. Add a label to metadata only and inspect the Pod template. Then enable the template option and compare the diff.
+5. On undeployed manifests, try `includeSelectors: true` to observe the blast radius. Do not use this experiment to update the selector of an existing production Deployment.
+6. Add a `replicas` override in the lab Application, compare the local build against Argo CD manifests, and then consolidate configuration ownership in one clear place.
 
-Bạn nắm được bài học khi có thể truy mỗi giá trị cuối cùng về đúng field trong Git, đồng thời giải thích tác động của thay đổi: cập nhật workload, scale, rollout, thay tập Pod nhận traffic hay tạo một định danh tài nguyên mới.
+You have mastered this lesson when you can trace every final value back to its exact field in Git and explain the impact of each change: workload update, scaling, rollout, changing the set of Pods receiving traffic, or creating a new resource identity.

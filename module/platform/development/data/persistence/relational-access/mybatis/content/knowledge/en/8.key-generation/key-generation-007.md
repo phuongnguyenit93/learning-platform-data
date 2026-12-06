@@ -1,18 +1,18 @@
-# Nhận khóa khi tham số được đặt tên bằng `@Param`
+# Receiving Keys When Parameters Are Named with `@Param`
 
-Khi một phương thức Mapper dùng `@Param`, đối tượng đầu vào được đặt dưới một tên trong ngữ cảnh tham số của MyBatis. Tên đó cần xuất hiện đúng chỗ trong SQL và trong đường dẫn nhận khóa. Với `@Param("customer")`, cấu hình rõ ràng thường là `keyProperty="customer.id"`, còn dữ liệu SQL được lấy qua `#{customer.email}`.
+When a Mapper method uses `@Param`, the input object is placed under a name in MyBatis's parameter context. That name must appear in the right places in both the SQL and the key-receiving path. With `@Param("customer")`, the explicit configuration is typically `keyProperty="customer.id"`, while SQL data is read via `#{customer.email}`.
 
-Bài này thuộc chương **Khóa sinh** của module **MYBATIS**. Mục tiêu là viết SQL chủ động nhưng vẫn ánh xạ nhất quán từ tham số Java đến câu lệnh JDBC và từ khóa sinh trở lại đúng đối tượng. Nội dung liên hệ Mapper, `SqlSession`, batch, giao dịch và tích hợp Spring Boot tại những điểm ảnh hưởng trực tiếp đến việc nhận khóa.
+This lesson belongs to the **Key Generation** chapter of the **MYBATIS** module. The goal is to write SQL explicitly while still mapping consistently from Java parameters to JDBC statements and from generated keys back to the right object. The material connects Mappers, `SqlSession`, batching, transactions, and Spring Boot integration wherever they directly affect key retrieval.
 
-## 1. Vấn đề xuất hiện khi thêm `@Param`
+## 1. The Issue That Appears When Adding `@Param`
 
-Ban đầu Mapper có thể chỉ nhận một POJO:
+Initially, a Mapper might take just one POJO:
 
 ```java
 int insert(Customer customer);
 ```
 
-XML tương ứng:
+Corresponding XML:
 
 ```xml
 <insert id="insert"
@@ -24,13 +24,13 @@ XML tương ứng:
 </insert>
 ```
 
-Đối tượng `Customer` là ngữ cảnh trực tiếp của các đường dẫn trên. Sau đó, bạn đặt tên tham số để câu SQL rõ ràng hơn:
+The `Customer` object is the direct context for the paths above. Later, you name the parameter to make the SQL clearer:
 
 ```java
 int insert(@Param("customer") Customer customer);
 ```
 
-Lúc này, hãy biểu diễn đường dẫn từ tên đã khai báo:
+At that point, express paths starting from the declared name:
 
 ```xml
 <insert id="insert"
@@ -42,60 +42,60 @@ Lúc này, hãy biểu diễn đường dẫn từ tên đã khai báo:
 </insert>
 ```
 
-Hai nhóm cấu hình phải được xem cùng nhau:
+Both sets of configuration must be read together:
 
-- `#{customer.email}`: đọc dữ liệu từ đối tượng để truyền vào SQL.
-- `keyProperty="customer.id"`: ghi khóa sinh trở lại thuộc tính của đối tượng đó.
+- `#{customer.email}`: reads data from the object to pass into SQL.
+- `keyProperty="customer.id"`: writes the generated key back onto that object's property.
 
-Chỉ sửa placeholder trong SQL nhưng giữ một đường dẫn nhận khóa không rõ đích có thể khiến câu lệnh ghi thành công mà việc gán khóa thất bại.
+Updating only the SQL placeholders while leaving an ambiguous key-receiving path can cause the write statement to succeed while key assignment fails.
 
-## 2. Mô hình tham số: tên là một phần của đường dẫn
+## 2. Parameter Model: The Name Is Part of the Path
 
-Với phương thức:
+With the method:
 
 ```java
 int insert(@Param("customer") Customer customer);
 ```
 
-có thể hình dung ngữ cảnh tham số theo mô hình khái niệm:
+you can picture the parameter context conceptually as:
 
 ```text
-Ngữ cảnh tham số của statement
+Statement parameter context
 └── customer
     ├── id = null
     ├── email = "linh@example.com"
-    └── displayName = "Nguyễn Linh"
+    └── displayName = "Linh Nguyen"
 ```
 
-Khóa cần được gán vào:
+The key needs to be assigned to:
 
 ```text
 customer -> id
 ```
 
-Tương ứng:
+Correspondingly:
 
 ```xml
 keyProperty="customer.id"
 ```
 
-MyBatis có thể còn tạo những alias nội bộ như `param1`, `param2`. Mô hình trên chỉ thể hiện các tên mà hợp đồng Mapper chủ động khai báo. Không nên phụ thuộc các alias theo vị trí nếu bạn đã có tên rõ ràng bằng `@Param`.
+MyBatis may also create internal aliases like `param1`, `param2`. The diagram above shows only the names explicitly declared by the Mapper contract. Do not rely on positional aliases when you already have explicit names via `@Param`.
 
-Ba điều cần phân biệt:
+Three names to distinguish:
 
-| Tên | Thuộc về đâu? | Ví dụ |
+| Name | Where Does It Belong? | Example |
 | --- | --- | --- |
-| Tên trong `@Param` | Gốc đường dẫn tham số MyBatis | `customer` |
-| Tên thuộc tính Java | Phần tiếp theo của đường dẫn | `id`, `displayName` |
-| Tên cột cơ sở dữ liệu | SQL và cấu hình cột khóa | `id`, `display_name` |
+| Name in `@Param` | Root of MyBatis parameter path | `customer` |
+| Java property name | Subsequent segment of the path | `id`, `displayName` |
+| Database column name | SQL and key-column configuration | `id`, `display_name` |
 
-`@Param` không đổi tên thuộc tính trong POJO và không đổi schema của bảng. Nó đặt một tên để MyBatis truy cập đối số của phương thức Mapper.
+`@Param` does not rename properties in the POJO and does not alter the table schema. It gives a name for MyBatis to access the Mapper method argument.
 
-## 3. Ví dụ nền có thể triển khai
+## 3. Deployable Baseline Example
 
 ### 3.1. Schema
 
-Ví dụ dùng cú pháp identity phù hợp với H2 để thực hành:
+The example uses identity syntax suitable for H2 for practice:
 
 ```sql
 CREATE TABLE customer (
@@ -106,11 +106,11 @@ CREATE TABLE customer (
 );
 ```
 
-Nếu dùng hệ quản trị khác, thay phần khai báo khóa sinh bằng cú pháp tương thích. Các ví dụ MyBatis vẫn dựa trên nguyên tắc không truyền `id` trong `INSERT`, để cơ sở dữ liệu sinh rồi nhận khóa qua JDBC.
+If using another DBMS, replace the generated-key declaration with compatible syntax. The MyBatis examples still follow the principle of omitting `id` from `INSERT` so the database generates it and JDBC retrieves the key.
 
-Cột `source` có giá trị mặc định để ví dụ một tham số có thể chỉ chèn email và tên. Các ví dụ nhiều tham số phía sau sẽ truyền cột này một cách tường minh.
+The `source` column has a default value so the single-parameter example can insert just email and display name. Later multi-parameter examples will pass this column explicitly.
 
-### 3.2. POJO nhận khóa
+### 3.2. POJO Receiving the Key
 
 ```java
 package com.example.customer;
@@ -154,11 +154,11 @@ public class Customer {
 }
 ```
 
-`Long id` cho phép biểu diễn trạng thái chưa nhận khóa bằng `null`. Đối tượng có setter để MyBatis gán khóa sau khi câu lệnh được thực thi.
+`Long id` allows representing the "no key received yet" state with `null`. The object has a setter so MyBatis can assign the key after statement execution.
 
-Không mặc định áp dụng cách gán này cho một DTO bất biến hoặc Java record chứa trực tiếp trường ID chỉ đọc. Đích nhận khóa phải có khả năng được cập nhật phù hợp.
+Do not assume this assignment works out of the box for an immutable DTO or a Java record containing a read-only ID field directly. The key target must be appropriately updatable.
 
-### 3.3. Mapper interface
+### 3.3. Mapper Interface
 
 ```java
 package com.example.customer;
@@ -172,7 +172,7 @@ public interface CustomerMapper {
 }
 ```
 
-Giá trị trả về của `insert` là số dòng bị tác động trong chế độ thực thi thông thường. Khóa sinh nằm trên đối tượng `customer`, không tự trở thành giá trị trả về của phương thức.
+The return value of `insert` is the affected row count in standard execution mode. The generated key resides on the `customer` object; it does not automatically become the method's return value.
 
 ### 3.4. XML Mapper
 
@@ -206,16 +206,16 @@ Giá trị trả về của `insert` là số dòng bị tác động trong ch�
 </mapper>
 ```
 
-Ví dụ không khai báo `parameterType` cho statement có `@Param`. MyBatis xác định ngữ cảnh tham số khi gọi Mapper. Khi nhiều đối số được đặt tên, ngữ cảnh đó không đơn giản chỉ là một `Customer` ở gốc.
+The example omits `parameterType` for the `@Param`-annotated statement. MyBatis resolves the parameter context when the Mapper is invoked. When arguments are named, that context is no longer simply a bare `Customer` at the root.
 
-`resultMap` phục vụ truy vấn `findById`. Nó không tự quyết định nơi nhận khóa sau `insert`; đích nhận khóa vẫn cần được mô tả bằng `keyProperty`.
+`resultMap` serves the `findById` query. It does not automatically decide where keys go after `insert`; the key target still must be described via `keyProperty`.
 
-### 3.5. Gọi bằng `SqlSession`
+### 3.5. Calling via `SqlSession`
 
 ```java
 Customer customer = new Customer(
     "linh@example.com",
-    "Nguyễn Linh"
+    "Linh Nguyen"
 );
 
 try (SqlSession session = sqlSessionFactory.openSession(false)) {
@@ -224,16 +224,16 @@ try (SqlSession session = sqlSessionFactory.openSession(false)) {
 
         int affectedRows = mapper.insert(customer);
         if (affectedRows != 1) {
-            throw new IllegalStateException("Số dòng thêm không hợp lệ");
+            throw new IllegalStateException("Invalid inserted row count");
         }
         if (customer.getId() == null) {
-            throw new IllegalStateException("Không nhận được ID");
+            throw new IllegalStateException("ID was not received");
         }
 
         Customer loaded = mapper.findById(customer.getId());
         if (loaded == null
                 || !customer.getEmail().equals(loaded.getEmail())) {
-            throw new IllegalStateException("ID không thuộc đúng khách hàng");
+            throw new IllegalStateException("ID does not belong to the right customer");
         }
 
         session.commit();
@@ -244,13 +244,13 @@ try (SqlSession session = sqlSessionFactory.openSession(false)) {
 }
 ```
 
-Ví dụ giả định DataSource, `SqlSessionFactory` và Mapper đã được đăng ký. Với cách thực thi thông thường, khóa được gán trước khi lời gọi Mapper hoàn tất. Việc có ID và việc giao dịch đã commit vẫn là hai sự kiện khác nhau.
+The example assumes DataSource, `SqlSessionFactory`, and the Mapper are registered. Under standard execution, the key is assigned before the Mapper call returns. Having an ID and having a committed transaction remain two separate events.
 
-## 4. Một tham số có tên: nên viết đường dẫn đầy đủ
+## 4. Single Named Parameter: Write the Full Path
 
-Với một tham số duy nhất, một số trường hợp MyBatis có thể suy ra đối tượng nhận khóa khi `keyProperty` không có tiền tố. Tuy nhiên, khi chủ động dùng `@Param`, đường dẫn đầy đủ giúp tránh sự phụ thuộc vào việc suy luận đó và chuẩn bị cho lúc phương thức có thêm đối số.
+With a single parameter, MyBatis may in some cases infer the key-receiving object even when `keyProperty` has no prefix. However, when explicitly using `@Param`, writing the full path avoids relying on that inference and prepares for when additional arguments are added later.
 
-Cấu hình nên dùng:
+Recommended configuration:
 
 ```java
 int insert(@Param("customer") Customer customer);
@@ -260,31 +260,31 @@ int insert(@Param("customer") Customer customer);
 keyProperty="customer.id"
 ```
 
-Tính nhất quán quan trọng hơn việc cố làm đường dẫn ngắn nhất. Một người đọc Mapper có thể nhìn vào `customer.id` và biết ngay đối tượng nào sẽ được thay đổi.
+Consistency matters more than making the path as short as possible. Anyone reading the Mapper can look at `customer.id` and immediately see which object will be mutated.
 
-Nếu đổi tên annotation:
+If you rename the annotation:
 
 ```java
 int insert(@Param("entity") Customer customer);
 ```
 
-hãy đổi các đường dẫn thành:
+update the paths to:
 
 ```xml
 keyProperty="entity.id"
 ```
 
-và:
+and:
 
 ```xml
 VALUES (#{entity.email}, #{entity.displayName})
 ```
 
-Tên biến Java vẫn là `customer` không làm tên `customer` tiếp tục tồn tại như hợp đồng đã khai báo bằng `@Param("entity")`.
+Keeping the Java variable named `customer` does not keep the name `customer` alive in the contract declared by `@Param("entity")`.
 
-## 5. Nhiều tham số: chỉ rõ đối tượng nào nhận khóa
+## 5. Multiple Parameters: Specify Exactly Which Object Receives the Key
 
-Giả sử ngoài khách hàng, service còn truyền nguồn đăng ký:
+Suppose besides the customer, the service also passes the registration source:
 
 ```java
 int insertWithSource(
@@ -293,10 +293,10 @@ int insertWithSource(
 );
 ```
 
-Ngữ cảnh tham số lúc này có hai nhánh:
+The parameter context now has two branches:
 
 ```text
-Tham số statement
+Statement parameters
 ├── customer
 │   ├── id
 │   ├── email
@@ -320,7 +320,7 @@ XML:
 </insert>
 ```
 
-Lời gọi:
+Call:
 
 ```java
 Customer customer = new Customer("an@example.com", "An");
@@ -329,11 +329,11 @@ int rows = mapper.insertWithSource(customer, "MOBILE");
 Long generatedId = customer.getId();
 ```
 
-Ở đây `keyProperty="id"` không thể hiện ID thuộc nhánh nào trong tập tham số. Cấu hình `customer.id` giải quyết trực tiếp sự mơ hồ đó.
+Here `keyProperty="id"` does not express which branch in the parameter set owns `id`. Configuring `customer.id` resolves that ambiguity directly.
 
-Không dùng `keyProperty="source"` chỉ vì đây là một tham số có tên ở cấp gốc. `source` là dữ liệu đầu vào kiểu chuỗi, không phải nơi chứa khóa của khách hàng.
+Do not use `keyProperty="source"` merely because it is a named parameter at the root level. `source` is a string input value, not a destination for the customer's key.
 
-Khi nhiều đối tượng cùng có thuộc tính `id`, tiền tố càng quan trọng:
+When multiple objects both have an `id` property, the prefix becomes even more critical:
 
 ```java
 int insertWithContext(
@@ -342,11 +342,11 @@ int insertWithContext(
 );
 ```
 
-Nếu SQL thêm dòng khách hàng, đích nhận khóa cần là `customer.id`. Không để cấu hình chỉ có `id` rồi trông chờ MyBatis hiểu đối tượng nào có vai trò chính trong nghiệp vụ.
+If the SQL inserts a customer row, the key target must be `customer.id`. Do not leave the configuration as bare `id` expecting MyBatis to figure out which object plays the primary business role.
 
-## 6. Đường dẫn lồng nhau: `command.customer.id`
+## 6. Nested Paths: `command.customer.id`
 
-Tên `@Param` có thể trỏ đến một đối tượng bao ngoài, bên trong lại chứa đối tượng cần nhận khóa.
+A `@Param` name can point to an outer wrapper object that contains the object needing the key.
 
 ```java
 public class CreateCustomerCommand {
@@ -392,18 +392,18 @@ XML:
 </insert>
 ```
 
-Từng phần của đường dẫn có ý nghĩa cụ thể:
+Each segment of the path has a specific meaning:
 
-| Thành phần | Cách MyBatis truy cập |
+| Segment | How MyBatis Accesses It |
 | --- | --- |
-| `command` | Tên từ `@Param` |
-| `customer` | Thuộc tính đọc được trên `CreateCustomerCommand` |
-| `id` | Thuộc tính ghi được trên `Customer` |
+| `command` | Name from `@Param` |
+| `customer` | Readable property on `CreateCustomerCommand` |
+| `id` | Writable property on `Customer` |
 
-Lời gọi:
+Call:
 
 ```java
-Customer customer = new Customer("binh@example.com", "Bình");
+Customer customer = new Customer("binh@example.com", "Binh");
 CreateCustomerCommand command = new CreateCustomerCommand(
     customer,
     "PARTNER"
@@ -414,13 +414,13 @@ mapper.insertCommand(command);
 Long id = command.getCustomer().getId();
 ```
 
-Đối tượng bao ngoài không cần thay thế tham chiếu `customer` để gán `customer.id`; bản thân đối tượng `Customer` vẫn cập nhật được. Tuy nhiên, hãy khởi tạo đầy đủ các đối tượng trên đường dẫn. Không thiết kế dựa trên giả định MyBatis sẽ tự tạo một cây đối tượng lồng nhau đang `null` chỉ để nhận khóa.
+The outer object does not need to replace the `customer` reference in order to set `customer.id`; the `Customer` instance itself is mutable. However, initialize all objects along the path beforehand. Do not design around the assumption that MyBatis will auto-instantiate a `null` nested object graph solely to receive a key.
 
-Đường dẫn nhận khóa càng sâu, việc hiểu tác dụng phụ càng khó. Nếu cấu trúc command quá phức tạp, có thể truyền trực tiếp đối tượng cần nhận khóa cùng những giá trị phụ bằng các tham số có tên rõ ràng.
+The deeper the key-receiving path, the harder side effects become to reason about. If a command structure gets overly complex, pass the key-receiving object directly alongside auxiliary values as clearly named parameters.
 
-## 7. `keyColumn` không đi theo đường dẫn `@Param`
+## 7. `keyColumn` Does Not Follow `@Param` Paths
 
-Nếu bảng dùng cột `customer_id` còn POJO vẫn dùng `id`, cấu hình có thể là:
+If the table uses column `customer_id` while the POJO still uses `id`, the configuration can be:
 
 ```xml
 <insert id="insert"
@@ -432,22 +432,22 @@ Nếu bảng dùng cột `customer_id` còn POJO vẫn dùng `id`, cấu hình c
 </insert>
 ```
 
-Đoạn này giả định bảng tương ứng là `customer_record` với cột khóa `customer_id`.
+This snippet assumes the corresponding table is `customer_record` with key column `customer_id`.
 
-Phân biệt:
+Distinguish:
 
 ```text
-customer.id   -> đường dẫn trên tham số Java
-customer_id   -> tên cột cơ sở dữ liệu
+customer.id   -> path on Java parameter
+customer_id   -> database column name
 ```
 
-Không viết `keyColumn="customer.id"` để diễn đạt nơi nhận khóa. Annotation `@Param("customer")` không đặt một tên bảng, schema hay alias SQL.
+Do not write `keyColumn="customer.id"` to express the key destination. `@Param("customer")` does not define a table name, schema, or SQL alias.
 
-Bật `mapUnderscoreToCamelCase` cũng không thay thế tiền tố tham số. Đó là một cấu hình khác với việc xác định đối tượng nhận generated keys.
+Enabling `mapUnderscoreToCamelCase` also does not replace parameter prefixes. That is a different setting from identifying the object receiving generated keys.
 
-## 8. Cấu hình bằng annotation
+## 8. Annotation-Based Configuration
 
-Cùng một hợp đồng có thể được viết hoàn toàn trên interface:
+The same contract can be written entirely on the interface:
 
 ```java
 package com.example.customer;
@@ -477,15 +477,15 @@ public interface CustomerMapper {
 }
 ```
 
-Text block yêu cầu Java có hỗ trợ cú pháp này; nếu cần, thay bằng chuỗi SQL thông thường.
+Text blocks require a supporting Java version; if needed, use a regular SQL string.
 
-Cả `@Options.keyProperty` và thuộc tính XML `keyProperty` đều dùng đường dẫn thuộc tính. Chúng không tự đổi thành tên cột do SQL đặt trong annotation.
+Both `@Options.keyProperty` and XML's `keyProperty` attribute use property paths. They do not turn into column names simply because SQL resides in an annotation.
 
-Không định nghĩa lại cùng statement bằng XML nếu phương thức đã có SQL annotation tương ứng.
+Do not redefine the same statement in XML if the method already has SQL annotations.
 
-## 9. Danh sách có tên: `customers.id`
+## 9. Named Lists: `customers.id`
 
-Một câu `INSERT` nhiều dòng có thể nhận danh sách cùng một tham số phụ:
+A multi-row `INSERT` statement can accept a list alongside an auxiliary parameter:
 
 ```java
 import java.util.List;
@@ -514,18 +514,18 @@ XML:
 </insert>
 ```
 
-Có hai tên dễ bị nhầm:
+There are two easily confused names:
 
-- `customers`: tên danh sách trong tham số statement, khai báo bằng `@Param`.
-- `item`: biến lặp chỉ tồn tại trong phạm vi dựng phần SQL của `<foreach>`.
+- `customers`: the list name in the statement parameters, declared via `@Param`.
+- `item`: the iteration variable existing only inside `<foreach>` while building SQL.
 
-`keyProperty="customers.id"` chỉ đích nhận khóa trên các phần tử của danh sách. Không đổi nó thành `item.id` chỉ vì placeholder trong vòng lặp dùng `item.email`.
+`keyProperty="customers.id"` specifies the key destination on the elements of the list. Do not change it to `item.id` merely because placeholders inside the loop use `item.email`.
 
-Lời gọi:
+Call:
 
 ```java
 List<Customer> customers = List.of(
-    new Customer("ha@example.com", "Hà"),
+    new Customer("ha@example.com", "Ha"),
     new Customer("minh@example.com", "Minh")
 );
 
@@ -533,27 +533,27 @@ int rows = mapper.insertMany(customers, "IMPORT");
 
 for (Customer customer : customers) {
     if (customer.getId() == null) {
-        throw new IllegalStateException("Có khách hàng chưa nhận ID");
+        throw new IllegalStateException("A customer did not receive an ID");
     }
 }
 ```
 
-Dù danh sách `List.of` không cho thay đổi cấu trúc, các đối tượng `Customer` bên trong vẫn có thể được gán ID.
+Although `List.of` does not permit structural changes, the `Customer` objects inside can still be assigned IDs.
 
-Các điều kiện cần xác nhận:
+Conditions to confirm:
 
-1. Hệ quản trị chấp nhận cú pháp nhiều nhóm `VALUES` đang dùng.
-2. JDBC driver trả đủ khóa cho các dòng thực sự được thêm.
-3. Thứ tự khóa được trả phù hợp việc gán cho danh sách.
-4. Phiên bản MyBatis và driver của dự án hỗ trợ đường thực thi cụ thể đó.
+1. The DBMS accepts the multi-row `VALUES` syntax used.
+2. The JDBC driver returns enough keys for the rows actually inserted.
+3. Returned key order matches list assignment.
+4. Your MyBatis version and driver support that specific execution path.
 
-`@Param` giải quyết cách gọi tên và tìm đúng danh sách, không tự tạo khả năng trả nhiều khóa cho driver. Hãy kiểm thử bằng cách đọc lại từng ID và đối chiếu email của đúng phần tử.
+`@Param` solves naming and locating the right list; it does not magically give a driver multi-key return support. Verify by reading back each ID and matching each element's email.
 
-Danh sách rỗng phải được xử lý trước khi gọi Mapper. Không suy ra khóa còn thiếu bằng phép cộng từ khóa đầu tiên.
+Empty lists must be handled before calling the Mapper. Do not infer missing keys by adding offsets to the first key.
 
-## 10. Batch với tham số có tên
+## 10. Batching with Named Parameters
 
-Với `ExecutorType.BATCH`, gọi phương thức Mapper có thể chỉ đưa lệnh vào batch. Việc gán khóa diễn ra khi batch thực sự được thực thi và JDBC trả generated keys.
+With `ExecutorType.BATCH`, calling a Mapper method may only queue the command into the batch. Key assignment happens when the batch actually executes and JDBC returns generated keys.
 
 ```java
 List<Customer> customers = new ArrayList<>();
@@ -573,7 +573,7 @@ try (SqlSession session = sqlSessionFactory.openSession(
 
         for (Customer customer : customers) {
             if (customer.getId() == null) {
-                throw new IllegalStateException("Batch chưa trả đủ khóa");
+                throw new IllegalStateException("Batch did not return all keys");
             }
         }
 
@@ -585,36 +585,36 @@ try (SqlSession session = sqlSessionFactory.openSession(
 }
 ```
 
-Ví dụ cần `java.util.List`, `java.util.ArrayList`, `ExecutorType` và `SqlSession`, cùng cấu hình MyBatis đã đăng ký Mapper.
+The example requires `java.util.List`, `java.util.ArrayList`, `ExecutorType`, and `SqlSession`, along with MyBatis configuration registering the Mapper.
 
-`keyProperty="customer.id"` vẫn có cùng ý nghĩa ở mỗi lần gọi. Điều thay đổi là thời điểm câu lệnh được thực thi.
+`keyProperty="customer.id"` retains the same meaning on each call. What changes is when the statement executes.
 
-Cần giữ các nguyên tắc:
+Rules to uphold:
 
-- Không giả định ID đã có ngay sau mỗi lời gọi trong vòng lặp batch.
-- Không dùng giá trị trả về tạm thời của lệnh ghi trong batch như số dòng thực tế của từng lệnh.
-- Dùng một đối tượng `Customer` riêng cho mỗi dòng cần nhận khóa.
-- Đọc ID sau `flushStatements()` hoặc sau thời điểm thực thi phù hợp.
-- `flushStatements()` không phải `commit`; lỗi về sau vẫn có thể làm giao dịch rollback.
+- Do not assume the ID is present immediately after each call in the batch loop.
+- Do not treat the provisional return value of a write call in batch mode as the actual row count of each command.
+- Use a distinct `Customer` object for each row that needs a key.
+- Read IDs after `flushStatements()` or after an appropriate execution point.
+- `flushStatements()` is not `commit`; later errors can still roll back the transaction.
 
-Không tái sử dụng cùng một `Customer`, thay email rồi gọi lặp lại để mong nhận một tập ID độc lập. Các đối tượng tham số cần được giữ đúng mối quan hệ với các lệnh đang chờ xử lý.
+Do not reuse the same `Customer`, change its email, and call repeatedly expecting an independent set of IDs. Parameter objects must keep a clear 1-to-1 correspondence with pending statements.
 
-## 11. Những thiết kế không nhận khóa theo cách mong muốn
+## 11. Designs That Do Not Receive Keys as Expected
 
-### 11.1. Truyền một biến `Long` rồi chờ biến ấy đổi giá trị
+### 11.1. Passing a `Long` Variable and Expecting It to Change
 
-Ví dụ thiết kế dễ gây nhầm:
+A misleading design example:
 
 ```java
 Long generatedId = null;
 mapper.insertRaw("a@example.com", generatedId);
 ```
 
-với ý định rằng sau lời gọi, biến cục bộ `generatedId` tự chứa khóa.
+expecting that after the call, the local variable `generatedId` will hold the key.
 
-Java truyền tham số theo giá trị và `Long` là kiểu bất biến. Không nên thiết kế Mapper theo hướng cập nhật biến cục bộ của phía gọi thông qua một tham số scalar như vậy. Việc một ngữ cảnh tham số nội bộ có thể được thay đổi không làm biến ở ngoài phương thức tự nhận giá trị mới.
+Java passes arguments by value and `Long` is immutable. Do not design Mappers hoping to mutate a caller's local variable through a scalar parameter like that. Updating a value inside an internal parameter map does not change an external variable outside the method.
 
-Dùng một đối tượng mang thuộc tính ghi được:
+Use an object carrying a writable property:
 
 ```java
 Customer customer = new Customer("a@example.com", "A");
@@ -622,50 +622,50 @@ mapper.insert(customer);
 Long generatedId = customer.getId();
 ```
 
-### 11.2. Đổi kiểu trả về thành `Long` để mong nhận ID
+### 11.2. Changing the Return Type to `Long` Expecting the ID
 
 ```java
 Long insert(@Param("customer") Customer customer);
 ```
 
-Chỉ đổi kiểu trả về sang một kiểu số được hỗ trợ không biến số dòng bị tác động thành khóa sinh. Với statement ghi thông thường, hãy phân biệt:
+Merely changing the return type to a supported numeric type does not turn the affected row count into the generated key. With standard write statements, distinguish:
 
 ```java
 int rows = mapper.insert(customer);
 Long id = customer.getId();
 ```
 
-Nếu API service muốn trả khóa, service đọc nó từ đối tượng sau khi Mapper chạy:
+If a service API needs to return the key, the service reads it from the object after the Mapper runs:
 
 ```java
 public Long create(Customer customer) {
     customerMapper.insert(customer);
     if (customer.getId() == null) {
-        throw new IllegalStateException("Không nhận được khóa");
+        throw new IllegalStateException("Key was not received");
     }
     return customer.getId();
 }
 ```
 
-Ranh giới giao dịch cần được quản lý phù hợp ngoài hoặc trên phương thức service này.
+Transaction boundaries must be managed appropriately outside or on this service method.
 
-### 11.3. Dùng alias vị trí thay cho tên hợp đồng
+### 11.3. Using Positional Aliases Instead of Contract Names
 
-Một cấu hình như `keyProperty="param1.id"` có thể bộc lộ sự phụ thuộc vào thứ tự đối số. Khi phương thức được sửa, người bảo trì có thể không nhận ra rằng một alias vị trí đang được dùng ở nơi nhận khóa.
+A setting like `keyProperty="param1.id"` exposes a dependency on argument ordering. When the method is refactored, maintainers may not realize a positional alias is used for key assignment.
 
-Nếu đã đặt `@Param("customer")`, hãy dùng `customer.id`. Đổi tên hoặc đổi chữ ký Mapper vẫn cần cập nhật các đường dẫn liên quan, nhưng hợp đồng có tên dễ đọc và dễ đối chiếu hơn.
+If you have already defined `@Param("customer")`, use `customer.id`. Renaming or changing the Mapper signature still requires updating related paths, but a named contract is much easier to read and cross-check.
 
-### 11.4. Sửa tên biến Java nhưng tưởng đã sửa tên `@Param`
+### 11.4. Renaming the Java Variable While Thinking `@Param` Changed
 
 ```java
 int insert(@Param("customer") Customer entity);
 ```
 
-Tên dùng trong XML vẫn là `customer`. Tên biến `entity` của mã Java không thay thế giá trị annotation. Khi tìm lỗi, hãy đọc chính giá trị trong `@Param`.
+The name used in XML remains `customer`. The Java variable name `entity` does not replace the annotation's value. When debugging, read the exact string inside `@Param`.
 
-## 12. Giao dịch và Spring Boot
+## 12. Transactions and Spring Boot
 
-Khi MyBatis được tích hợp với Spring Boot, việc nhận khóa vẫn do Mapper và JDBC thực hiện. Spring quản lý giao dịch không tự sửa `keyProperty` thiếu tiền tố.
+When MyBatis is integrated with Spring Boot, key retrieval is still performed by the Mapper and JDBC. Spring transaction management does not automatically fix a `keyProperty` missing its prefix.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -685,72 +685,72 @@ public class CustomerService {
         customerMapper.insert(customer);
 
         if (customer.getId() == null) {
-            throw new IllegalStateException("Thiếu ID sau INSERT");
+            throw new IllegalStateException("Missing ID after INSERT");
         }
         return customer.getId();
     }
 }
 ```
 
-Ví dụ giả định Mapper đã được đăng ký và cùng tham gia DataSource, transaction manager của Spring; phương thức service được gọi qua cơ chế giao dịch của Spring.
+The example assumes the Mapper is registered and participates in Spring's DataSource and transaction manager, and the service method is invoked via Spring's transaction proxy.
 
-Ở chế độ thực thi thông thường, service có thể đọc ID sau lời gọi Mapper. Nhưng nếu giao dịch rollback, MyBatis không tự đặt ID trên đối tượng Java trở lại `null`.
-
-```text
-Cơ sở dữ liệu sinh ID
-        -> MyBatis gán customer.id
-        -> nghiệp vụ tiếp theo bị lỗi
-        -> giao dịch rollback
-        -> customer.id trong bộ nhớ vẫn có thể còn giá trị
-```
-
-Đừng dùng điều kiện `customer.getId() != null` để kết luận dữ liệu đã được commit. Nếu có giao dịch ngoài bao quanh, thời điểm xác nhận cuối cùng có thể nằm ở khi giao dịch ngoài kết thúc.
-
-## 13. Chẩn đoán theo đường đi của khóa
-
-Khi khóa không được gán, đi theo từng tầng giúp tránh sửa sai chỗ:
+In standard execution mode, the service can read the ID after calling the Mapper. However, if the transaction rolls back, MyBatis does not reset the ID on the Java object back to `null`.
 
 ```text
-SQL đã thực thi chưa?
-       |
-       v
-Driver có trả đúng khóa không?
-       |
-       v
-Tên @Param có đúng không?
-       |
-       v
-keyProperty có trỏ đúng đối tượng và thuộc tính không?
-       |
-       v
-Thuộc tính có nhận được kiểu giá trị đó không?
+Database generates ID
+        -> MyBatis sets customer.id
+        -> subsequent business logic fails
+        -> transaction rolls back
+        -> customer.id in memory may still retain a value
 ```
 
-| Hiện tượng | Cần kiểm tra |
+Do not use `customer.getId() != null` to conclude that data was committed. If an outer transaction wraps it, final confirmation occurs when the outer transaction completes.
+
+## 13. Diagnosing Along the Key Path
+
+When a key is not assigned, stepping layer by layer avoids editing the wrong thing:
+
+```text
+Has the SQL executed?
+       |
+       v
+Did the driver return the right key?
+       |
+       v
+Is the @Param name correct?
+       |
+       v
+Does keyProperty point to the right object and property?
+       |
+       v
+Can the property accept that value type?
+```
+
+| Symptom | What to Check |
 | --- | --- |
-| Báo không tìm thấy tham số `customer` | Giá trị thật của `@Param`, tên trong placeholder và tên trong `keyProperty` |
-| Nhiều tham số nhưng không xác định được đối tượng nhận khóa | Dùng đường dẫn đầy đủ như `customer.id` |
-| Tìm thấy đối tượng nhưng không có thuộc tính nhận khóa | Tên `id`, getter/setter và kiểu của POJO |
-| SQL thêm được dòng nhưng ID vẫn `null` | `useGeneratedKeys`, `keyColumn`, driver, batch và thời điểm flush |
-| Trả `1` nhưng ID kỳ vọng là một số khác | Phân biệt số dòng bị tác động với thuộc tính khóa sinh |
-| ID gán vào nhầm đối tượng | Đối chiếu tiền tố trong `keyProperty` với `@Param` |
-| Danh sách chỉ nhận được một phần khóa | Đường dẫn danh sách và khả năng trả nhiều khóa của driver |
-| Có ID nhưng đọc lại không thấy dòng | Giao dịch, rollback và nguồn đọc; không chỉ xem đường dẫn tham số |
+| Error saying parameter `customer` not found | Actual `@Param` value, placeholder names, and `keyProperty` name |
+| Multiple parameters but cannot locate key-receiving object | Use a full path such as `customer.id` |
+| Object found but missing key-receiving property | Name `id`, getter/setter, and type on the POJO |
+| SQL inserts row but ID stays `null` | `useGeneratedKeys`, `keyColumn`, driver, batching, and flush timing |
+| Returns `1` when expecting a different ID | Distinguish affected row count from generated key property |
+| ID assigned to the wrong object | Cross-check prefix in `keyProperty` against `@Param` |
+| List receives only partial keys | List path and driver's multi-key return support |
+| ID exists but re-query finds no row | Transaction, rollback, and read source; do not look only at parameter paths |
 
-`resultMap` và cache không quyết định tên tham số đầu vào cho generated keys. Nếu kiểu ID là một kiểu Java đặc biệt, `TypeHandler` có thể liên quan tới chuyển đổi giá trị, nhưng không thay thế việc xác định đúng đường dẫn `customer.id`.
+`resultMap` and caching do not govern input parameter names for generated keys. If the ID is a custom Java type, a `TypeHandler` may be involved in value conversion, yet it does not replace specifying the right path `customer.id`.
 
-Nếu nghi ngờ driver, kiểm tra trên đúng hệ quản trị và driver của môi trường triển khai. Nếu nghi ngờ đường dẫn, trước hết dùng một POJO đơn giản có `Long id`, một tham số được đặt tên và một `INSERT` đơn để làm rõ điểm sai.
+If suspecting the driver, test against the deployment environment's exact DBMS and driver. If suspecting the path, start with a simple POJO with `Long id`, one named parameter, and a single `INSERT` to isolate the mistake.
 
-## 14. Kiểm thử hợp đồng tên tham số
+## 14. Testing the Named-Parameter Contract
 
-Mock Mapper không chứng minh rằng MyBatis tìm được `customer.id`. Chức năng này cần kiểm thử tích hợp có XML hoặc annotation thật, cơ sở dữ liệu và driver thật cho môi trường cần bảo đảm.
+Mocking a Mapper does not prove MyBatis can resolve `customer.id`. This feature needs integration tests with real XML or annotations, a real database, and the real driver for the target environment.
 
-Phần xác nhận tối thiểu với JUnit có thể là:
+A minimal JUnit verification can look like:
 
 ```java
 Customer customer = new Customer(
     "param-key-test@example.com",
-    "Kiểm thử Param"
+    "Param Test"
 );
 
 assertNull(customer.getId());
@@ -766,40 +766,40 @@ assertEquals(customer.getId(), loaded.getId());
 assertEquals(customer.getEmail(), loaded.getEmail());
 ```
 
-Đoạn minh họa cần fixture cơ sở dữ liệu, phiên làm việc và vòng đời giao dịch của bộ kiểm thử.
+This illustrative snippet requires database fixtures, a session, and the test suite's transaction lifecycle.
 
-Nếu dự án có các chữ ký tương ứng, nên thêm ca:
+If your project uses the corresponding signatures, add cases for:
 
-- Một POJO có `@Param("customer")`.
-- POJO cùng một scalar như `source`, xác nhận ID chỉ được gán vào khách hàng.
-- Command lồng một `Customer`, xác nhận `command.customer.id` được cập nhật.
-- Danh sách có tên, đối chiếu từng ID với email của từng phần tử.
-- Batch, xác nhận ID sau khi các statement đã được flush.
+- A single POJO with `@Param("customer")`.
+- A POJO alongside a scalar like `source`, verifying the ID is assigned only to the customer.
+- A command nesting a `Customer`, verifying `command.customer.id` is updated.
+- A named list, matching each ID against each element's email.
+- Batching, verifying IDs after statements have been flushed.
 
-Không khẳng định ID phải bằng `1` hoặc liên tiếp với ID trước. Cần chứng minh khóa đúng dòng, không cần chứng minh cơ chế sinh khóa không có khoảng trống.
+Do not assert the ID must equal `1` or be consecutive with the previous ID. You need to prove the key matches the right row, not that the key generator has no gaps.
 
-Khi đổi tên `@Param`, hãy chạy lại các kiểm thử nhận khóa chứ không chỉ kiểm thử phần SQL đọc đầu vào. Một placeholder đã được sửa đúng không đồng nghĩa `keyProperty` cũng đã được cập nhật.
+Whenever renaming `@Param`, re-run key-retrieval tests, not just SQL input-reading tests. Updating placeholders accurately does not automatically mean `keyProperty` was updated too.
 
-## 15. Bài thực hành
+## 15. Practice Exercise
 
-Dùng schema `customer` trong ví dụ nền và hoàn thành lần lượt:
+Use the `customer` schema from the baseline example and complete step by step:
 
-1. Tạo Mapper nhận `@Param("customer") Customer customer` và cấu hình `customer.id`.
-2. Chèn một khách hàng, ghi nhận riêng số dòng và ID.
-3. Thêm tham số `@Param("source") String source`, giữ đích nhận khóa trên khách hàng.
-4. Đổi tên annotation từ `customer` thành `entity`, cập nhật cả SQL và `keyProperty`.
-5. Thêm một phương thức nhận command lồng nhau, nhận khóa vào `command.customer.id`.
-6. Nếu hệ quản trị và driver hỗ trợ, chèn một danh sách rồi xác nhận từng ID trỏ đúng email.
-7. Thử batch và quan sát khóa sau `flushStatements()`.
+1. Create a Mapper accepting `@Param("customer") Customer customer` and configure `customer.id`.
+2. Insert a customer, recording the row count and ID separately.
+3. Add a `@Param("source") String source` parameter while keeping the key target on the customer.
+4. Rename the annotation from `customer` to `entity`, updating both SQL and `keyProperty`.
+5. Add a method accepting a nested command, receiving the key into `command.customer.id`.
+6. If the DBMS and driver support it, insert a list and verify each ID points to the right email.
+7. Try batching and observe keys after `flushStatements()`.
 
-Bạn hoàn thành bài khi có thể giải thích đường dẫn nhận khóa bắt đầu từ đâu, từng đoạn trong đường dẫn đại diện cho đối tượng nào, và vì sao biến lặp `<foreach>` không tự trở thành tên gốc để nhận khóa.
+You complete the exercise when you can explain where the key-receiving path starts, which object each segment in the path represents, and why the `<foreach>` loop variable does not automatically become the root name for key assignment.
 
-## 16. Các điểm cần ghi nhớ
+## 16. Key Takeaways
 
-- `@Param` đặt tên cho đối số trong ngữ cảnh tham số của MyBatis.
-- Với `@Param("customer")`, dùng đường dẫn rõ ràng như `keyProperty="customer.id"`.
-- Nhiều tham số cần xác định cụ thể đối tượng nào nhận khóa.
-- Tên cột trong `keyColumn` độc lập với tên tham số và thuộc tính Java.
-- Với danh sách có tên, đường dẫn nhận khóa dùng tên danh sách như `customers.id`; biến `item` của `<foreach>` phục vụ dựng SQL.
-- Khóa được gán vào đối tượng, còn Mapper ghi dữ liệu trả số dòng theo chế độ thực thi tương ứng.
-- Batch làm thay đổi thời điểm có khóa; rollback có thể để ID còn trên đối tượng dù dữ liệu không được commit.
+- `@Param` names an argument in MyBatis's parameter context.
+- With `@Param("customer")`, use an explicit path such as `keyProperty="customer.id"`.
+- Multiple parameters require explicitly specifying which object receives the key.
+- Column names in `keyColumn` are independent of parameter names and Java properties.
+- With named lists, the key-receiving path uses the list name like `customers.id`; the `item` variable of `<foreach>` is for building SQL.
+- The key is assigned onto the object, while the write Mapper returns the row count per execution mode.
+- Batching changes when keys become available; rollbacks may leave the ID on the object even though data was not committed.

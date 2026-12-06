@@ -1,51 +1,51 @@
-# Phân biệt chuyển lưu lượng nhanh với khả năng chuyển đổi nguyên tử thực tế
+# Distinguishing Fast Traffic Switching from Truly Atomic Cutover
 
-## 1. Bài toán cutover trong Blue-Green
+## 1. The Cutover Problem in Blue-Green
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Với Blue-Green, nhóm vận hành chuẩn bị một môi trường mới bên cạnh môi trường hiện tại, kiểm tra môi trường mới rồi chuyển lưu lượng sang đó. Thao tác đổi tuyến có thể chỉ là một lần cập nhật cấu hình, nhưng điều đó không có nghĩa mọi client, proxy và kết nối trong hệ thống đều chuyển sang phiên bản mới tại cùng một thời điểm.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary across downtime, resources, and risk. With Blue-Green, the operations team prepares a new environment alongside the current one, verifies the new environment, and then shifts traffic to it. Changing the route may be a single configuration update, yet that does not mean every client, proxy, and connection in the system switches to the new version at the exact same instant.
 
-Bài học tập trung vào sự khác nhau giữa:
+This lesson focuses on the differences between:
 
-- **Chuyển lưu lượng nhanh (fast cutover):** thao tác điều khiển tuyến được thực hiện nhanh, chẳng hạn thay selector của Service hoặc đổi backend của load balancer.
-- **Chuyển đổi nguyên tử (atomic cutover):** toàn bộ hệ thống quan sát một ranh giới chuyển đổi nhất quán; không có client hoặc thành phần nào tiếp tục sử dụng tuyến cũ ngoài phạm vi đã cho phép, không có khoảng trống phục vụ ngoài ngân sách và các trạng thái liên quan đáp ứng cùng một quy tắc.
-- **Hội tụ sau chuyển tuyến (convergence):** các thành phần phân tán nhận và áp dụng cấu hình mới theo thời gian; trong lúc đó có thể tồn tại trạng thái cũ, mới hoặc kết nối đang tiếp tục dùng backend cũ.
+- **Fast cutover:** a quick route-control operation, such as changing a Service selector or switching a load balancer backend.
+- **Atomic cutover:** the entire system observes a consistent transition boundary; no client or component continues using the old route outside allowed bounds, no out-of-budget service gap occurs, and related states follow the same rules.
+- **Post-switch convergence:** distributed components receive and apply the new configuration over time; during this interval, old state, new state, or connections still using the old backend may coexist.
 
-Một lệnh cập nhật có thể hoàn tất trong vài mili giây ở control plane, trong khi data plane cần thêm thời gian để hội tụ. Các kết nối đã mở, cache DNS, session affinity, hàng đợi và database cũng có vòng đời riêng. Vì vậy, cần đo cutover theo hành vi request thực tế và xác định rõ mức nhất quán mà dịch vụ yêu cầu.
+An update command may complete in milliseconds at the control plane, while the data plane needs additional time to converge. Open connections, DNS caches, session affinity, queues, and databases also have their own lifecycles. Therefore, cutover must be measured by actual request behavior, and the level of consistency required by the service must be clearly defined.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt cập nhật cấu hình tuyến với việc mọi request thực sự đi tới phiên bản mới.
-2. Giải thích vì sao Service, Ingress, Gateway, load balancer và DNS có độ trễ hội tụ khác nhau.
-3. Nhận diện ảnh hưởng của kết nối dài, keep-alive, session, cache và request đang xử lý.
-4. Thiết kế bước chuẩn bị, cutover, drain, xác nhận và rollback Blue-Green.
-5. Đo khoảng thời gian hai phiên bản cùng nhận request qua một địa chỉ dịch vụ.
-6. Đánh giá tính tương thích dữ liệu và xác định khi nào cần một cutover có quiesce hoặc ranh giới đồng bộ mạnh hơn.
+1. Distinguish updating route configuration from all requests actually reaching the new version.
+2. Explain why Services, Ingresses, Gateways, load balancers, and DNS have different convergence latencies.
+3. Identify the impact of long-lived connections, keep-alive, sessions, caches, and in-flight requests.
+4. Design preparation, cutover, drain, verification, and rollback steps for Blue-Green.
+5. Measure the interval during which both versions receive requests through a single service address.
+6. Evaluate data compatibility and determine when a cutover requires quiescing or a stronger synchronization boundary.
 
-## 2. Mô hình Blue-Green và điểm chuyển lưu lượng
+## 2. The Blue-Green Model and Traffic Switch Point
 
-Blue-Green duy trì hai nhóm phiên bản có thể được triển khai độc lập:
+Blue-Green maintains two version groups that can be deployed independently:
 
-- **Blue:** phiên bản đang phục vụ người dùng.
-- **Green:** phiên bản mới được dựng và kiểm thử trước khi nhận lưu lượng chính.
+- **Blue:** the version currently serving users.
+- **Green:** the new version provisioned and tested prior to receiving main traffic.
 
-Một địa chỉ truy cập ổn định như Service hoặc hostname của load balancer là điểm vào của người dùng. Trước cutover, điểm vào chọn blue. Sau cutover, nó chọn green. Blue thường được giữ lại trong một khoảng thời gian để có thể chuyển tuyến ngược khi phát hiện lỗi.
+A stable access address such as a Service or load balancer hostname serves as the user entry point. Before cutover, the entry point selects Blue. After cutover, it selects Green. Blue is usually retained for a period of time so routes can switch back if an issue is detected.
 
 ~~~mermaid
 flowchart LR
     C["Client"] --> E["Stable endpoint"]
-    E -->|Trước cutover| B["Blue v1"]
-    E -.->|Chuẩn bị / kiểm thử riêng| G["Green v2"]
+    E -->|Before cutover| B["Blue v1"]
+    E -.->|Dedicated prep / testing| G["Green v2"]
     G --> D[("Database / shared dependencies")]
     B --> D
-    E -->|Sau cutover| G
-    B -.->|Giữ lại trong cửa sổ rollback| R["Blue sẵn sàng để chuyển tuyến ngược"]
+    E -->|After cutover| G
+    B -.->|Retained during rollback window| R["Blue ready for reverse route switch"]
 ~~~
 
-Mô hình này tách hai việc: chuẩn bị phiên bản mới và cho phiên bản mới nhận request production. Green có thể được deploy, chạy health check và smoke test qua một đường preview riêng trong khi người dùng vẫn truy cập blue.
+This model separates two activities: preparing the new version and letting the new version receive production requests. Green can be deployed, health-checked, and smoke-tested over a dedicated preview path while users still access Blue.
 
-### 2.1. Ví dụ trên Kubernetes
+### 2.1. Kubernetes Example
 
-Hai Deployment độc lập dùng chung nhãn ứng dụng nhưng có nhãn track khác nhau:
+Two independent Deployments share an application label but have different `track` labels:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -105,9 +105,9 @@ spec:
               port: http
 ~~~
 
-Thay `BLUE_DIGEST` và `GREEN_DIGEST` bằng digest đầy đủ đã được build và kiểm thử. Các Deployment dùng selector riêng để không nhận nhầm Pod của nhóm còn lại.
+Replace `BLUE_DIGEST` and `GREEN_DIGEST` with the full built and tested digests. The Deployments use distinct selectors so neither accidentally manages Pods belonging to the other group.
 
-Service production có thể chọn blue trước cutover:
+The production Service can select Blue before cutover:
 
 ~~~yaml
 apiVersion: v1
@@ -124,7 +124,7 @@ spec:
       targetPort: http
 ~~~
 
-Có thể tạo thêm Service preview chỉ chọn green để smoke test nội bộ:
+An additional preview Service selecting only Green can be created for internal smoke tests:
 
 ~~~yaml
 apiVersion: v1
@@ -141,7 +141,7 @@ spec:
       targetPort: http
 ~~~
 
-Trước cutover, chờ green Available, kiểm tra Pod Ready, kiểm thử qua Service preview và xác minh các dependency. Ví dụ:
+Before cutover, wait for Green to become Available, check Ready Pods, test via the preview Service, and verify dependencies. For example:
 
 ~~~bash
 kubectl wait --for=condition=Available deployment/catalog-green --timeout=5m
@@ -149,18 +149,18 @@ kubectl get pods -l app=catalog,track=green
 kubectl get endpointslices -l kubernetes.io/service-name=catalog-green-preview
 ~~~
 
-Chỉ sau khi các cổng kiểm tra đạt yêu cầu mới cập nhật selector Service production.
+Update the production Service selector only after verification gates pass.
 
-### 2.2. Thao tác cutover bằng Service selector
+### 2.2. Cutover via Service Selector
 
-Có thể thay selector bằng một lần cập nhật Service:
+The selector can be changed with a single Service update:
 
 ~~~bash
 kubectl patch service catalog --type=merge \
   -p '{"spec":{"selector":{"app":"catalog","track":"green"}}}'
 ~~~
 
-Sau đó quan sát EndpointSlice và gửi request qua địa chỉ production:
+Then watch the EndpointSlice and send requests through the production address:
 
 ~~~bash
 kubectl get endpointslices \
@@ -168,226 +168,226 @@ kubectl get endpointslices \
 kubectl get service catalog -o yaml
 ~~~
 
-Rollback selector về blue nếu phát hiện vấn đề và blue vẫn tương thích với trạng thái dữ liệu hiện tại:
+Roll back the selector to Blue if an issue is detected and Blue remains compatible with current data state:
 
 ~~~bash
 kubectl patch service catalog --type=merge \
   -p '{"spec":{"selector":{"app":"catalog","track":"blue"}}}'
 ~~~
 
-Lệnh patch chỉ cập nhật một đối tượng Service trong Kubernetes API. Đây là một thao tác cấu hình nhanh ở control plane. Controller tạo hoặc cập nhật EndpointSlice sau đó; các node và proxy cập nhật quy tắc chuyển tiếp theo cơ chế riêng. Vì vậy, không thể suy ra rằng mọi request trên mọi node đã chuyển sang green ngay khi lệnh patch trả về thành công.
+The `patch` command only updates a Service object in the Kubernetes API. This is a fast configuration operation at the control plane. The controller creates or updates the EndpointSlice afterward; nodes and proxies update forwarding rules on their own schedules. Therefore, you cannot deduce that all requests on all nodes have switched to Green the moment `patch` returns success.
 
-## 3. Ba lớp khác nhau của một lần chuyển tuyến
+## 3. Three Distinct Layers of a Route Switch
 
-Để đánh giá cutover, cần phân biệt ít nhất ba lớp:
+To evaluate a cutover, distinguish at least three layers:
 
-| Lớp | Việc xảy ra | Điều có thể quan sát |
+| Layer | What happens | What is observable |
 |---|---|---|
-| Control plane | API nhận bản cập nhật selector hoặc route config | Lệnh patch thành công, resourceVersion mới, cấu hình mong muốn |
-| Reconciliation / distribution | Controller cập nhật EndpointSlice hoặc cấu hình backend; các thành phần phân phối cấu hình tới proxy | EndpointSlice, trạng thái controller, ACK hoặc trạng thái đồng bộ của gateway |
-| Data plane | Proxy, node, load balancer và kết nối thực tế chuyển request tới backend | Request version header, access log, trace, response và lỗi thực tế |
+| Control plane | API receives the selector or route config update | Patch command succeeds, new `resourceVersion`, desired config |
+| Reconciliation / distribution | Controller updates EndpointSlice or backend config; components distribute config to proxies | EndpointSlice, controller status, ACKs, or gateway sync status |
+| Data plane | Proxies, nodes, load balancers, and live connections forward requests to backends | Request version headers, access logs, traces, responses, and actual errors |
 
-Một thay đổi ở control plane không đồng nghĩa data plane đã đồng loạt áp dụng. Một số node có thể nhận cấu hình mới trước node khác. Một số proxy có thể đang xử lý kết nối được thiết lập trước cutover. Một client có thể giữ địa chỉ IP hoặc kết nối cũ trong khi client khác đã đi tới green.
+A change at the control plane does not mean the data plane has applied it uniformly. Some nodes may receive the new config before others. Some proxies may still be handling connections established prior to cutover. One client may keep an old IP or connection while another client already hits Green.
 
-### 3.1. Service selector và EndpointSlice
+### 3.1. Service Selector and EndpointSlice
 
-Khi selector của Service thay đổi từ `track: blue` sang `track: green`, Kubernetes cần cập nhật danh sách endpoint phù hợp. EndpointSlice là tài nguyên API mô tả các endpoint của Service. Việc điều khiển và phân phối thay đổi diễn ra bất đồng bộ.
+When a Service selector changes from `track: blue` to `track: green`, Kubernetes must update the matching endpoint list. EndpointSlice is the API resource describing a Service's endpoints. Reconciliation and change distribution occur asynchronously.
 
-Các node trong cluster cập nhật quy tắc chuyển tiếp qua kube-proxy hoặc cơ chế data plane tương đương. Thời gian cập nhật có thể khác nhau theo tải control plane, kích thước cluster, network plugin và cách triển khai proxy.
+Nodes in the cluster update forwarding rules via kube-proxy or an equivalent data plane mechanism. Update duration varies with control-plane load, cluster size, network plugin, and proxy implementation.
 
-Trong giai đoạn hội tụ, cần kiểm tra:
+During convergence, inspect:
 
-- Service selector hiện tại.
-- EndpointSlice đã chứa endpoint green và trạng thái `ready` phù hợp hay chưa.
-- Endpoint blue đã bị loại khỏi danh sách endpoint mới hay chưa.
-- Request từ nhiều vị trí trong cluster thực sự tới phiên bản nào.
-- Có lỗi 503, timeout hoặc connection reset trong thời gian cập nhật hay không.
+- Current Service selector.
+- Whether the EndpointSlice includes Green endpoints with the right `ready` status.
+- Whether Blue endpoints have been removed from the new endpoint list.
+- Which version requests from various locations inside the cluster actually reach.
+- Whether 503 errors, timeouts, or connection resets occur during the update.
 
-Ngay cả khi EndpointSlice đã phản ánh green, kết nối được thiết lập trước đó có thể tiếp tục tới blue. Vì vậy, endpoint state và request logs là hai loại bằng chứng khác nhau.
+Even after EndpointSlice reflects Green, previously established connections may continue going to Blue. Therefore, endpoint state and request logs are two separate forms of evidence.
 
-### 3.2. Ingress, Gateway và load balancer
+### 3.2. Ingress, Gateway, and Load Balancer
 
-Nếu điểm vào là Ingress controller, Gateway API hoặc load balancer bên ngoài, quá trình chuyển tuyến phụ thuộc cách từng sản phẩm nhận và áp dụng cấu hình.
+If the entry point is an Ingress controller, Gateway API, or external load balancer, switching depends on how each product receives and applies configuration.
 
-Một controller có thể quan sát thay đổi từ API, render cấu hình mới, kiểm tra cấu hình, rồi phân phối tới nhiều proxy instance. Một số proxy có thể reload trước những proxy còn lại. Load balancer cloud có thể cần thời gian cập nhật target, health status hoặc listener rule.
+A controller may watch API changes, render new config, validate it, and distribute it across multiple proxy instances. Some proxies may reload before others. Cloud load balancers may take time to update targets, health status, or listener rules.
 
-Hãy kiểm tra trạng thái thực tế theo nền tảng đang dùng:
+Check real status according to the platform in use:
 
-- Route hoặc backend reference đang trỏ tới green chưa?
-- Các proxy instance đã xác nhận cấu hình mới chưa?
-- Backend green đã qua health check ở chính load balancer chưa?
-- Có instance nào vẫn gửi request mới tới blue sau thời điểm dự kiến không?
-- Có connection draining hoặc deregistration delay đang giữ backend blue không?
+- Are routes or backend references pointing to Green yet?
+- Have all proxy instances confirmed the new config?
+- Have Green backends passed health checks at the load balancer itself?
+- Are any instances still sending new requests to Blue past the expected window?
+- Is connection draining or deregistration delay holding Blue backends?
 
-Không có một giá trị thời gian hội tụ chung cho mọi controller và nhà cung cấp cloud. Cần đo trên hệ thống thực tế và đặt ngưỡng timeout cho runbook.
+There is no single convergence time valid across all controllers and cloud providers. Measure it on the actual system and set timeout thresholds in the runbook.
 
-### 3.3. DNS không phải công tắc tức thời
+### 3.3. DNS Is Not an Instant Switch
 
-Một cách Blue-Green khác là thay DNS record để hostname chuyển từ địa chỉ blue sang green. Cách này dễ hiểu nhưng không bảo đảm cutover nhanh hoặc đồng nhất:
+Another Blue-Green approach changes DNS records so the hostname switches from Blue's address to Green's. This is easy to grasp, yet does not ensure a fast or uniform cutover:
 
-- Resolver và client có thể cache kết quả theo TTL hoặc chính sách riêng.
-- Một số client không tuân thủ TTL như mong đợi.
-- Connection pool và kết nối TCP/TLS đang mở tiếp tục dùng địa chỉ cũ.
-- Có thể tồn tại nhiều resolver trả lời khác nhau trong giai đoạn cập nhật.
-- Health check của địa chỉ mới không tự chứng minh tất cả client đã dùng địa chỉ đó.
+- Resolvers and clients may cache results per TTL or their own policies.
+- Some clients do not honor TTL as expected.
+- Open connection pools and TCP/TLS connections keep using the old address.
+- Different resolvers may return different answers during the update window.
+- Health checks on the new address do not prove all clients are using it.
 
-DNS phù hợp khi nhóm chấp nhận thời gian chuyển đổi theo TTL và có kế hoạch giữ blue trong thời gian dài hơn cửa sổ cache. Nếu cần điều khiển cutover ở cấp request, routing tại gateway hoặc load balancer thường dễ quan sát và kiểm soát hơn.
+DNS is suitable when the team accepts TTL-based transition times and plans to retain Blue longer than the cache window. If request-level cutover control is needed, routing at a gateway or load balancer is usually easier to observe and control.
 
-## 4. Vì sao kết nối đang mở làm cutover không nguyên tử?
+## 4. Why Do Open Connections Make Cutover Non-Atomic?
 
-Việc chọn backend thường xảy ra khi tạo kết nối hoặc khi proxy quyết định upstream cho request. Sau khi kết nối được thiết lập, nó có thể tiếp tục tồn tại dù cấu hình tuyến mới đã được áp dụng.
+Backend selection typically happens when creating a connection or when a proxy decides the upstream for a request. Once a connection is established, it may persist even after new route config is applied.
 
-Các trường hợp cần tính tới:
+Cases to account for:
 
-| Loại kết nối | Hành vi có thể gặp |
+| Connection type | Possible behavior |
 |---|---|
-| HTTP keep-alive | Nhiều request tuần tự có thể dùng lại kết nối đã mở tới backend blue |
-| HTTP/2 | Nhiều stream có thể tiếp tục chạy trên cùng kết nối TCP tới proxy/backend cũ |
-| WebSocket | Kết nối hai chiều có thể sống lâu sau cutover |
-| gRPC streaming | Stream đang mở tiếp tục dùng backend đã chọn cho tới khi đóng hoặc timeout |
-| TCP database/session | Pool kết nối của ứng dụng hoặc proxy có thể tiếp tục gắn với địa chỉ cũ |
-| Background job | Worker cũ có thể tiếp tục xử lý công việc đã nhận trước khi đổi tuyến |
+| HTTP keep-alive | Sequential requests may reuse an already-open connection to the Blue backend |
+| HTTP/2 | Multiple streams may keep running over the same TCP connection to an old proxy/backend |
+| WebSocket | Bidirectional connections can outlive cutover by a long time |
+| gRPC streaming | Open streams continue using the selected backend until closed or timed out |
+| TCP database/session | Application or proxy connection pools may remain bound to the old address |
+| Background job | Old workers may continue processing work picked up before the route switch |
 
-Do đó, sau khi request mới bắt đầu tới green, vẫn có thể thấy response cuối cùng từ blue. Điều này không nhất thiết là lỗi; có thể là request cũ đang hoàn tất. Tuy nhiên, nếu blue và green không tương thích với cùng dữ liệu hoặc cùng hợp đồng API, giai đoạn này có thể tạo lỗi khó tái hiện.
+Thus, after new requests begin reaching Green, final responses from Blue may still appear. That is not necessarily an error; old requests may simply be finishing. However, if Blue and Green are incompatible with the same data or API contract, this period can produce hard-to-reproduce errors.
 
-### 4.1. Drain kết nối blue
+### 4.1. Draining Blue Connections
 
-Một quy trình drain có kiểm soát thường gồm:
+A controlled drain workflow typically includes:
 
-1. Ngừng phân phối request mới tới blue.
-2. Đánh dấu backend blue là draining hoặc giảm khả năng nhận kết nối mới theo tính năng của proxy/load balancer.
-3. Cho request đang xử lý hoàn tất trong thời hạn đã đặt.
-4. Theo dõi số kết nối, request đang chạy và thời gian hoàn tất.
-5. Sau timeout, xử lý kết nối còn lại theo chính sách đã công bố.
-6. Chỉ giảm replica hoặc dừng blue khi đã xác nhận không còn công việc quan trọng.
+1. Stop distributing new requests to Blue.
+2. Mark Blue backends as draining or reduce new connection intake per proxy/load balancer features.
+3. Allow in-flight requests to finish within a configured deadline.
+4. Monitor open connections, in-flight requests, and completion times.
+5. After timeout, handle remaining connections according to documented policy.
+6. Scale down or stop Blue only once confirmed no critical work remains.
 
-Không nên xóa Deployment blue ngay sau khi patch selector. Việc xóa quá sớm có thể ngắt WebSocket, gRPC stream, request dài hoặc công việc đang xử lý.
+Do not delete the Blue Deployment right after patching the selector. Premature deletion can sever WebSockets, gRPC streams, long requests, or active work.
 
-`terminationGracePeriodSeconds`, `preStop` và graceful shutdown có thể hỗ trợ drain Pod, nhưng chúng không tự thay thế tính năng connection draining của gateway/load balancer. Cần kiểm tra thứ tự và timeout giữa các lớp để Pod không bị kết thúc trước khi proxy hoàn tất drain.
+`terminationGracePeriodSeconds`, `preStop`, and graceful shutdown assist Pod draining, but do not automatically replace connection draining at the gateway/load balancer. Verify ordering and timeouts across layers so Pods are not terminated before proxies finish draining.
 
-## 5. Session, cookie và trạng thái người dùng
+## 5. Sessions, Cookies, and User State
 
-Ngay cả khi request mới đã được định tuyến tới green, người dùng có thể còn session gắn với blue.
+Even after new requests route to Green, users may still hold sessions tied to Blue.
 
-Một số ứng dụng lưu session trong bộ nhớ Pod. Khi client chuyển sang green, session không tồn tại ở đó và người dùng có thể bị đăng xuất hoặc mất trạng thái. Sticky session hoặc cookie affinity cũng có thể tiếp tục giữ người dùng ở blue.
+Some applications store sessions in Pod memory. When a client moves to Green, the session does not exist there and the user may be logged out or lose state. Sticky sessions or cookie affinity can also keep users pinned to Blue.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Lưu session ở một kho dùng chung, có khả năng phục vụ cả hai phiên bản.
-- Duy trì tương thích định dạng session trong suốt cửa sổ Blue-Green.
-- Đảm bảo cookie, token và cơ chế xác thực được cả hai phiên bản hiểu.
-- Nếu dùng affinity, xác định rõ affinity có thể giữ client ở blue bao lâu và khi nào hết hạn.
-- Kiểm thử chuyển tiếp một session đang hoạt động qua điểm vào production.
-- Với kết nối dài, quy định thời gian drain và cách client reconnect.
+- Store sessions in a shared store accessible to both versions.
+- Maintain session format compatibility across the Blue-Green window.
+- Ensure cookies, tokens, and authentication mechanisms are understood by both versions.
+- If using affinity, clearly define how long affinity can keep clients on Blue and when it expires.
+- Test transferring an active session through the production entry point.
+- For long-lived connections, specify drain duration and how clients reconnect.
 
-Nếu không thể chia sẻ session, có thể cần chấp nhận người dùng tạo session mới, duy trì blue lâu hơn hoặc thiết kế một giai đoạn chuyển đổi session riêng. Đừng đánh giá thành công cutover chỉ từ HTTP 200 của health endpoint.
+If sessions cannot be shared, you may need to accept users creating new sessions, retain Blue longer, or design a separate session-migration phase. Do not evaluate cutover success solely from an HTTP 200 on a health endpoint.
 
-## 6. Dữ liệu dùng chung và tính nhất quán nghiệp vụ
+## 6. Shared Data and Business Consistency
 
-Blue và green thường truy cập cùng database, cache, object storage hoặc message broker. Trong quá trình cutover, hai phiên bản có thể cùng đọc/ghi dữ liệu do request đang mở, background worker hoặc kết nối cũ.
+Blue and Green frequently access the same database, cache, object storage, or message broker. During cutover, both versions may read/write data concurrently due to open requests, background workers, or old connections.
 
-Một thao tác đổi tuyến không phải transaction bao trùm các hệ thống dữ liệu. Nó không tự khóa mọi writer, không đảo ngược giao dịch đã commit và không bảo đảm migration tương thích với phiên bản cũ.
+A route-switching operation is not a transaction spanning data systems. It does not automatically lock all writers, roll back committed transactions, or guarantee backward-compatible migrations.
 
-### 6.1. Schema tương thích trong cửa sổ chuyển đổi
+### 6.1. Compatible Schemas During the Transition Window
 
-Với thay đổi database, dùng quy trình expand–migrate–contract:
+For database changes, use the expand–migrate–contract workflow:
 
-1. **Expand:** thêm cột, bảng hoặc cấu trúc mới theo cách blue vẫn có thể hoạt động.
-2. **Migrate:** backfill dữ liệu và phát hành code có khả năng đọc/ghi tương thích.
-3. **Cutover:** chuyển lưu lượng sang green sau khi xác nhận dữ liệu đã đạt điều kiện.
-4. **Contract:** xóa cấu trúc cũ sau khi blue không còn nằm trong cửa sổ rollback và mọi consumer đã chuyển xong.
+1. **Expand:** add new columns, tables, or structures while Blue can still operate.
+2. **Migrate:** backfill data and deploy code capable of compatible reads/writes.
+3. **Cutover:** shift traffic to Green once data conditions are confirmed.
+4. **Contract:** remove old structures after Blue is outside the rollback window and all consumers have migrated.
 
-Ví dụ, nếu green cần trường `preferred_currency`, hãy thêm trường theo cách nullable hoặc có giá trị mặc định phù hợp trước. Blue vẫn phải hoạt động khi trường này tồn tại. Nếu green ghi dữ liệu theo định dạng mà blue không hiểu, rollback sang blue có thể gây lỗi dù việc đổi selector thành công.
+For example, if Green needs a `preferred_currency` field, add it as nullable or with a suitable default first. Blue must continue functioning while this field exists. If Green writes data in a format Blue does not understand, rolling back to Blue can fail even if switching the selector succeeds.
 
-### 6.2. Background worker và side effect
+### 6.2. Background Workers and Side Effects
 
-Nếu blue và green đều chạy worker, scheduler hoặc consumer hàng đợi, hai nhóm có thể cùng thực hiện một tác vụ hoặc cùng phát side effect. Cần quyết định rõ worker nào hoạt động trong từng giai đoạn.
+If both Blue and Green run workers, schedulers, or queue consumers, both groups may execute the same task or emit duplicate side effects. Clearly decide which workers operate in each phase.
 
-Một số cách kiểm soát:
+Control mechanisms:
 
-- Tách Deployment worker khỏi Deployment web để bật/tắt theo kế hoạch.
-- Dùng leader election hoặc distributed lock có fencing token khi chỉ một nhóm được quyền thực hiện tác vụ.
-- Thiết kế consumer idempotent để xử lý lặp không gây hỏng dữ liệu.
-- Gắn version hoặc release ID vào message và log.
-- Dừng nhận message mới ở nhóm cũ, chờ xử lý hết message đang giữ trước khi tắt.
+- Separate worker Deployments from web Deployments to toggle them on schedule.
+- Use leader election or distributed locks with fencing tokens when only one group may run tasks.
+- Design idempotent consumers so repeated processing does not corrupt data.
+- Tag messages and logs with version or release IDs.
+- Stop accepting new messages in the old group and wait for in-flight messages to finish before shutting down.
 
-Nếu chỉ đổi Service selector của web mà quên worker, Blue-Green có thể chuyển giao diện người dùng sang green nhưng blue vẫn tiếp tục thay đổi dữ liệu nền.
+If you only switch the web Service selector and forget workers, Blue-Green may move the user interface to Green while Blue keeps mutating background data.
 
-## 7. Các mức độ cutover và điều kiện gọi là nguyên tử
+## 7. Cutover Levels and What Counts as Atomic
 
-Từ "atomic" cần được định nghĩa theo phạm vi. Một thay đổi có thể nguyên tử ở một lớp nhưng không nguyên tử trên toàn hệ thống.
+"Atomic" must be defined by scope. A change may be atomic at one layer without being atomic system-wide.
 
-| Mức | Ý nghĩa | Ví dụ | Giới hạn |
+| Level | Meaning | Example | Limitation |
 |---|---|---|---|
-| API object atomicity | Một bản cập nhật đối tượng được lưu như một phiên bản cấu hình mới | Thay selector của Service bằng một API patch | Controller và data plane chưa chắc đã áp dụng cùng lúc |
-| Controller convergence | Controller đã quan sát và xử lý cấu hình mới | EndpointSlice phản ánh nhóm green | Các proxy/node có thể chưa đồng bộ |
-| Per-proxy cutover | Một proxy instance bắt đầu dùng route mới | Một gateway instance gửi request mới tới green | Proxy instance khác có thể vẫn dùng route cũ |
-| Request-level decision | Mỗi request mới được quyết định theo một cấu hình hoặc generation rõ ràng | Gateway chọn backend theo route generation | Request đang chạy có thể hoàn tất ở backend cũ |
-| Global quiescent cutover | Không còn request hoặc writer cũ; mọi đường vào được kiểm soát trước khi mở phiên bản mới | Tạm dừng nhận request, drain, xác nhận barrier rồi mở green | Có thể cần một khoảng dừng phục vụ và phối hợp nhiều hệ thống |
+| API object atomicity | An object update is saved as a new configuration version | Changing a Service selector with one API patch | Controllers and data plane may not apply it simultaneously |
+| Controller convergence | The controller has observed and processed the new config | EndpointSlice reflects the Green group | Proxies/nodes may not be synced yet |
+| Per-proxy cutover | One proxy instance starts using the new route | One gateway instance sends new requests to Green | Other proxy instances may still use the old route |
+| Request-level decision | Each new request is routed according to an explicit config or generation | Gateway selects backend by route generation | In-flight requests may finish on the old backend |
+| Global quiescent cutover | No old requests or writers remain; all entry points controlled before opening new version | Pause incoming requests, drain, confirm barrier, then open Green | May require a serving pause and multi-system coordination |
 
-Trong hầu hết môi trường Kubernetes/cloud phân tán, thao tác Blue-Green thông thường đạt được một **cutover nhanh với hội tụ cuối cùng**, không phải một thời điểm nguyên tử toàn cục. Một điểm vào duy nhất có thể giúp định nghĩa ranh giới cho request mới tốt hơn, nhưng vẫn cần xử lý kết nối cũ và trạng thái dữ liệu.
+In most distributed Kubernetes/cloud environments, standard Blue-Green achieves a **fast cutover with eventual convergence**, not a single global atomic instant. A single entry point helps define a cleaner boundary for new requests, yet still requires handling old connections and data state.
 
-### 7.1. Khi nào cần ranh giới mạnh hơn?
+### 7.1. When Is a Stronger Boundary Needed?
 
-Nếu nghiệp vụ yêu cầu không có request nào được xử lý bởi hai phiên bản sau một mốc cụ thể, nhóm có thể cần một quy trình quiesce:
+If the business requires that zero requests are processed by both versions after a specific cutoff, the team may need a quiesce workflow:
 
-1. Tạm dừng nhận request hoặc đưa hệ thống vào chế độ bảo trì có kiểm soát.
-2. Ngừng cấp công việc mới cho worker blue.
-3. Chờ request, transaction và message đang xử lý hoàn tất.
-4. Xác nhận không còn writer cũ và dữ liệu đã ở trạng thái nhất quán.
-5. Cập nhật tuyến sang green và xác nhận các gateway/proxy đã áp dụng.
-6. Mở lại request và worker.
-7. Kiểm tra request thực tế và chỉ số nghiệp vụ.
+1. Pause incoming requests or place the system into controlled maintenance mode.
+2. Stop dispatching new work to Blue workers.
+3. Wait for in-flight requests, transactions, and messages to complete.
+4. Confirm no old writers remain and data is in a consistent state.
+5. Update routes to Green and confirm gateways/proxies have applied them.
+6. Reopen requests and workers.
+7. Verify live requests and business metrics.
 
-Quy trình này tạo một ranh giới vận hành dễ chứng minh hơn, nhưng có thể có downtime. Nếu yêu cầu là zero downtime tuyệt đối đồng thời không có bất kỳ request nào đi qua hai phiên bản trong cùng khoảng chuyển đổi, các yêu cầu có thể xung đột; cần làm rõ phạm vi atomicity và mức gián đoạn có thể chấp nhận.
+This workflow creates a more provable operational boundary, but may incur downtime. If the requirement is strict zero downtime while also forbidding any request from touching two versions during the transition, requirements may conflict; clarify the atomicity scope and acceptable disruption.
 
-## 8. Fast cutover không đồng nghĩa với rollback tức thời
+## 8. Fast Cutover Does Not Mean Instant Rollback
 
-Nếu green lỗi sau cutover, thao tác đổi selector hoặc backend về blue có thể nhanh. Nhưng rollback vẫn trải qua quá trình hội tụ tương tự:
+If Green fails after cutover, switching the selector or backend back to Blue can be fast. Yet rollback goes through a similar convergence process:
 
-- Control plane nhận cấu hình quay về blue.
-- Controller và proxy phân phối route cũ.
-- Kết nối đang mở có thể tiếp tục ở green.
-- Request mới có thể tạm thời đi tới blue hoặc green tùy thời điểm hội tụ.
-- Blue phải còn khỏe và tương thích với dữ liệu do green đã ghi.
-- Gateway, session và worker cần được kiểm tra sau khi chuyển ngược.
+- Control plane accepts the revert config to Blue.
+- Controllers and proxies distribute the old route.
+- Open connections may continue on Green.
+- New requests may temporarily go to Blue or Green depending on convergence timing.
+- Blue must remain healthy and compatible with data written by Green.
+- Gateways, sessions, and workers must be checked after switching back.
 
-Vì vậy, giữ blue ở trạng thái sẵn sàng là điều kiện cần, nhưng chưa đủ. Phải xác minh blue có thể hoạt động với schema, message và dữ liệu hiện tại. Nếu green đã thực hiện thay đổi phá tương thích, chuyển tuyến về blue có thể làm sự cố nghiêm trọng hơn.
+Therefore, keeping Blue ready is necessary but not sufficient. Verify Blue can operate with current schemas, messages, and data. If Green made breaking changes, switching routes back to Blue can worsen the incident.
 
-### 8.1. Runbook rollback
+### 8.1. Rollback Runbook
 
-| Bước | Hành động | Điều kiện xác nhận |
+| Step | Action | Verification condition |
 |---|---|---|
-| 1 | Dừng tăng hoặc tiếp tục mở rộng green; ghi nhận lỗi và release ID | Đã xác định phiên bản, phạm vi và tín hiệu lỗi |
-| 2 | Kiểm tra blue còn Ready và đủ capacity | Blue qua health check và smoke test |
-| 3 | Kiểm tra database/schema/session và side effect | Blue tương thích với dữ liệu hiện tại |
-| 4 | Đổi route về blue | Control plane đã nhận cấu hình |
-| 5 | Quan sát EndpointSlice/proxy và request | Request mới tới blue, lỗi giảm |
-| 6 | Drain kết nối green | Không còn request quan trọng ở green hoặc đã xử lý theo chính sách |
-| 7 | Xác nhận dịch vụ phục hồi | SLO, error rate, latency và chỉ số nghiệp vụ ổn định |
+| 1 | Stop expanding or scaling Green; record errors and release ID | Version, scope, and failure signals identified |
+| 2 | Check that Blue is Ready and has enough capacity | Blue passes health checks and smoke tests |
+| 3 | Check database/schema/sessions and side effects | Blue is compatible with current data |
+| 4 | Switch route back to Blue | Control plane accepted the configuration |
+| 5 | Observe EndpointSlice/proxies and requests | New requests reach Blue, errors drop |
+| 6 | Drain Green connections | No critical requests remain on Green or handled per policy |
+| 7 | Confirm service recovery | SLOs, error rate, latency, and business metrics stabilize |
 
-Không xóa green ngay khi rollback selector hoàn tất. Giữ lại log, metric, trace và môi trường để điều tra. Chỉ thu hồi tài nguyên sau khi đã hết cửa sổ quan sát và có quyết định vận hành.
+Do not delete Green right when selector rollback finishes. Retain logs, metrics, traces, and the environment for investigation. Only reclaim resources once the observation window ends and an operational decision is made.
 
-## 9. Đo độ nhanh và độ nhất quán của cutover
+## 9. Measuring Cutover Speed and Consistency
 
-Một phép đo chỉ ghi thời gian lệnh patch chạy là chưa đủ. Cần theo dõi đồng thời control plane, endpoint và request qua đường truy cập thực tế.
+Measuring only how long a patch command runs is not enough. Track the control plane, endpoints, and requests over the real access path simultaneously.
 
-### 9.1. Các mốc nên ghi
+### 9.1. Milestones to Record
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| `T_patch_start` | Bắt đầu gửi yêu cầu thay tuyến |
-| `T_api_accepted` | API xác nhận cập nhật cấu hình |
-| `T_endpoint_green` | EndpointSlice bắt đầu phản ánh endpoint green |
-| `T_first_green_request` | Client production đầu tiên nhận response từ green |
-| `T_last_new_blue_request` | Request mới cuối cùng được định tuyến tới blue |
-| `T_last_blue_inflight_done` | Request/kết nối quan trọng cuối cùng trên blue hoàn tất |
-| `T_all_edges_green` | Các điểm vào/proxy được theo dõi đều áp dụng route green |
-| `T_stable` | Error rate, latency và chỉ số nghiệp vụ đạt ngưỡng ổn định |
+| `T_patch_start` | Route-change request initiated |
+| `T_api_accepted` | API confirms config update |
+| `T_endpoint_green` | EndpointSlice begins reflecting Green endpoints |
+| `T_first_green_request` | First production client receives a response from Green |
+| `T_last_new_blue_request` | Last new request routed to Blue |
+| `T_last_blue_inflight_done` | Last critical in-flight request/connection on Blue completes |
+| `T_all_edges_green` | Monitored entry points/proxies all apply the Green route |
+| `T_stable` | Error rate, latency, and business metrics reach stable thresholds |
 
-Các mốc có thể không theo đúng thứ tự tuyệt đối ở mọi nền tảng. Ví dụ, một request đang giữ kết nối tới blue có thể hoàn tất sau khi gateway đã chuyển request mới sang green.
+Milestones may not follow strict order on every platform. For example, a request holding an open connection to Blue may finish after the gateway has switched new requests to Green.
 
-### 9.2. Các chỉ số cần tính
+### 9.2. Metrics to Calculate
 
 ~~~text
 Control-plane update time = T_api_accepted - T_patch_start
@@ -401,26 +401,26 @@ Blue drain time = T_last_blue_inflight_done - T_last_new_blue_request
 Service recovery time = T_stable - T_patch_start
 ~~~
 
-Nếu `T_last_new_blue_request` xảy ra trước `T_first_green_request`, có thể có khoảng trống định tuyến; cần kiểm tra request thất bại giữa hai mốc. Nếu hai mốc chồng lấn, có khoảng thời gian request mới được phục vụ bởi cả blue và green. Hãy dùng version header, log hoặc trace để phân biệt backend.
+If `T_last_new_blue_request` occurs before `T_first_green_request`, there may be a routing gap; check for failed requests between those two points. If the two overlap, there is a window where new requests are served by both Blue and Green. Use version headers, logs, or traces to distinguish backends.
 
-**Downtime** và **mixed-routing window** là hai chỉ số khác nhau. Nếu cả blue và green đều khỏe, mixed-routing có thể không tạo downtime, nhưng vẫn có thể gây lỗi nếu hai phiên bản không tương thích. Ngược lại, cutover có mixed-routing bằng 0 vẫn có thể có downtime nếu điểm vào không có backend trong một khoảng thời gian.
+**Downtime** and **mixed-routing window** are different metrics. If both Blue and Green are healthy, mixed routing may cause zero downtime, yet still cause errors if the two versions are incompatible. Conversely, a cutover with zero mixed routing can still incur downtime if the entry point has no backend briefly.
 
-### 9.3. Ví dụ kết quả đo
+### 9.3. Example Measurement Results
 
-Giả sử phép đo ở staging ghi được:
+Suppose a staging measurement records:
 
-| Mốc | Thời điểm tương đối |
+| Milestone | Relative timestamp |
 |---|---:|
-| Patch bắt đầu | 0 ms |
-| API chấp nhận | 35 ms |
-| EndpointSlice phản ánh green | 180 ms |
-| Request đầu tiên tới green | 240 ms |
-| Request mới cuối cùng tới blue | 1.850 ms |
-| Kết nối blue cuối cùng hoàn tất | 4.600 ms |
-| Các edge được theo dõi đều dùng green | 2.100 ms |
-| Chỉ số dịch vụ ổn định | 8.000 ms |
+| Patch started | 0 ms |
+| API accepted | 35 ms |
+| EndpointSlice reflects Green | 180 ms |
+| First request reaches Green | 240 ms |
+| Last new request reaches Blue | 1,850 ms |
+| Last Blue connection completes | 4,600 ms |
+| Monitored edges all use Green | 2,100 ms |
+| Service metrics stabilize | 8,000 ms |
 
-Kết quả:
+Results:
 
 ~~~text
 Control-plane update time = 35 ms
@@ -430,101 +430,100 @@ Blue drain time = 4,600 - 1,850 = 2,750 ms
 Service recovery time = 8,000 ms
 ~~~
 
-Ví dụ cho thấy thao tác API chỉ mất 35 ms, nhưng request mới còn có thể tới blue trong hơn một giây và kết nối blue còn hoạt động thêm vài giây. Đây là lý do cần giữ blue đủ lâu để drain và không lấy thời gian patch làm thời gian cutover hoàn chỉnh.
+The example shows the API operation takes only 35 ms, yet new requests can still reach Blue for over a second and Blue connections remain active for several more seconds. This is why Blue must be kept long enough to drain and why patch duration must not be mistaken for complete cutover time.
 
-## 10. Checklist trước, trong và sau cutover
+## 10. Pre-, During-, and Post-Cutover Checklists
 
-### Trước cutover
+### Before cutover
 
-- [ ] Green dùng đúng image digest và cấu hình đã được phê duyệt.
-- [ ] Green có đủ replica và capacity cho lưu lượng dự kiến.
-- [ ] Readiness, startup và health check đạt.
-- [ ] Smoke test qua đường preview thành công.
-- [ ] Service/Gateway production vẫn đang trỏ tới blue.
-- [ ] Có metric/log/trace phân biệt release blue và green.
-- [ ] Database, cache, session và message contract tương thích hai phiên bản.
-- [ ] Worker và scheduler đã có kế hoạch bật/tắt hoặc fencing.
-- [ ] Có tiêu chí dừng, timeout hội tụ và runbook rollback.
-- [ ] Blue được giữ đủ capacity trong cửa sổ rollback.
+- [ ] Green uses the approved image digest and configuration.
+- [ ] Green has sufficient replicas and capacity for expected traffic.
+- [ ] Readiness, startup, and health checks pass.
+- [ ] Smoke tests via the preview path succeed.
+- [ ] Production Service/Gateway still points to Blue.
+- [ ] Metrics/logs/traces distinguish Blue and Green releases.
+- [ ] Database, cache, session, and message contracts are dual-version compatible.
+- [ ] Workers and schedulers have start/stop or fencing plans.
+- [ ] Stop criteria, convergence timeouts, and rollback runbook exist.
+- [ ] Blue retains sufficient capacity throughout the rollback window.
 
-### Trong cutover
+### During cutover
 
-- [ ] Ghi timestamp khi bắt đầu và khi API nhận cấu hình mới.
-- [ ] Theo dõi EndpointSlice hoặc backend health.
-- [ ] Gửi synthetic request qua hostname production.
-- [ ] Kiểm tra response version để biết request đang tới blue hay green.
-- [ ] Theo dõi 5xx, timeout, reset, p95/p99 latency và saturation.
-- [ ] Không xóa blue khi còn request hoặc kết nối quan trọng.
-- [ ] Nếu có ngưỡng lỗi, dừng quy trình và kích hoạt runbook.
+- [ ] Record timestamps when starting and when API accepts new config.
+- [ ] Monitor EndpointSlice or backend health.
+- [ ] Send synthetic requests through the production hostname.
+- [ ] Check response versions to tell whether requests reach Blue or Green.
+- [ ] Monitor 5xx, timeouts, resets, p95/p99 latency, and saturation.
+- [ ] Do not delete Blue while critical requests or connections remain.
+- [ ] If error thresholds trigger, halt and execute the runbook.
 
-### Sau cutover
+### After cutover
 
-- [ ] Các điểm vào đã áp dụng route green theo tiêu chí quan sát.
-- [ ] Request mới ổn định và không còn request mới ngoài dự kiến tới blue.
-- [ ] Kết nối blue đã drain hoặc được xử lý theo chính sách.
-- [ ] Session, background worker và message không bị bỏ sót hoặc xử lý trùng.
-- [ ] Chỉ số nghiệp vụ và dữ liệu được kiểm tra.
-- [ ] Blue còn sẵn sàng trong toàn bộ cửa sổ rollback đã định.
-- [ ] Release ID, digest, thời gian cutover và quyết định được ghi vào release record.
+- [ ] Entry points have applied the Green route per observation criteria.
+- [ ] New requests stabilize with no unexpected new requests reaching Blue.
+- [ ] Blue connections have drained or been handled per policy.
+- [ ] Sessions, background workers, and messages are neither dropped nor duplicated.
+- [ ] Business metrics and data are verified.
+- [ ] Blue remains available throughout the defined rollback window.
+- [ ] Release ID, digest, cutover time, and decision are logged in the release record.
 
-## 11. Bài thực hành: quan sát một cutover không đồng thời tuyệt đối
+## 11. Practice Lab: Observing a Non-Simultaneous Cutover
 
-### Mục tiêu
+### Objective
 
-Dựng hai Deployment catalog-blue và catalog-green trong namespace thử nghiệm. Dùng một Service production chọn blue, một Service preview chọn green và một client gửi request liên tục qua địa chỉ production. Mục tiêu là đo khoảng thời gian chuyển tuyến, nhận diện request đi tới mỗi phiên bản và xác minh drain/rollback.
+Deploy two Deployments `catalog-blue` and `catalog-green` in a test namespace. Use a production Service selecting Blue, a preview Service selecting Green, and a client sending continuous requests through the production address. The objective is to measure the route-switching interval, identify which requests hit each version, and verify draining/rollback.
 
-### Nhiệm vụ
+### Tasks
 
-1. Triển khai blue và green bằng hai image digest khác nhau; response của ứng dụng phải trả về trường version hoặc header X-Release.
-2. Xác nhận cả hai nhóm Pod Ready và đủ capacity.
-3. Kiểm thử green qua Service preview; xác nhận health check và dependency.
-4. Bắt đầu gửi request liên tục qua Service production và ghi timestamp, status, latency, version.
-5. Patch selector của Service production từ blue sang green.
-6. Ghi T_api_accepted, thời điểm EndpointSlice thay đổi, request green đầu tiên và request blue cuối cùng.
-7. Duy trì kết nối HTTP keep-alive hoặc WebSocket thử nghiệm để quan sát hành vi kết nối đang mở.
-8. Theo dõi đến khi blue drain xong; so sánh thời gian với thời điểm request mới cuối cùng tới blue.
-9. Giả lập green lỗi bằng một phiên bản demo có health check hoặc endpoint nghiệp vụ không đạt; kích hoạt rollback về blue.
-10. Xác minh blue tiếp tục đọc/ghi dữ liệu hiện tại, request thành công và chỉ số dịch vụ ổn định.
+1. Deploy Blue and Green with two different image digests; application responses must return a version field or `X-Release` header.
+2. Confirm both Pod groups are Ready with sufficient capacity.
+3. Test Green via the preview Service; verify health checks and dependencies.
+4. Start sending continuous requests through the production Service and record timestamp, status, latency, and version.
+5. Patch the production Service selector from Blue to Green.
+6. Record `T_api_accepted`, when EndpointSlice changes, the first Green request, and the last Blue request.
+7. Keep a test HTTP keep-alive or WebSocket connection open to observe open-connection behavior.
+8. Watch until Blue finishes draining; compare that time against the last new request hitting Blue.
+9. Simulate a Green failure using a demo version with a failing health check or business endpoint; trigger rollback to Blue.
+10. Verify Blue continues reading/writing existing data, requests succeed, and service metrics stabilize.
 
-### Bảng kết quả
+### Results Table
 
-| Chỉ số | Giá trị đo | Nhận xét |
-|---|---:|---|
-| Thời gian cập nhật API |  |  |
-| Độ trễ tới request green đầu tiên |  |  |
-| Thời điểm request mới cuối cùng tới blue |  |  |
+| Metric | Measured value | Notes |
+|---|---|---|
+| API update time |  |  |
+| Latency to first Green request |  |  |
+| Timestamp of last new Blue request |  |  |
 | Mixed-routing window |  |  |
-| Thời gian drain kết nối blue |  |  |
-| Thời điểm tất cả edge được xác nhận dùng green |  |  |
-| Thời gian dịch vụ ổn định |  |  |
-| Downtime do request lỗi/timeout |  |  |
-| Thời gian rollback tới request blue đầu tiên |  |  |
-| Thời gian rollback tới trạng thái ổn định |  |  |
+| Blue connection drain time |  |  |
+| Timestamp all edges confirmed on Green |  |  |
+| Service stabilization time |  |  |
+| Downtime from failed/timed-out requests |  |  |
+| Rollback time to first Blue request |  |  |
+| Rollback time to stable state |  |  |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- API patch hoàn tất sau bao lâu? Data plane mất bao lâu để hội tụ?
-- Có request mới nào tới blue sau khi request green đầu tiên thành công không?
-- Kết nối keep-alive hoặc WebSocket xử lý thế nào khi selector thay đổi?
-- Nếu blue và green dùng định dạng session khác nhau, người dùng có thể gặp lỗi gì?
-- Nếu green đã ghi schema mới, blue có thể tiếp tục hoạt động không?
-- Điều gì cần thay đổi nếu yêu cầu cutover không cho phép bất kỳ request mới nào tới blue sau một mốc xác định?
-- Có thể đạt ranh giới mạnh hơn bằng quiesce, drain và barrier nào? Đổi lại có cần downtime không?
-- Điều kiện nào phải đạt trước khi xóa blue?
+- How long did the API patch take to complete? How long did the data plane take to converge?
+- Did any new requests reach Blue after the first Green request succeeded?
+- How did keep-alive or WebSocket connections behave when the selector changed?
+- If Blue and Green used different session formats, what errors could users encounter?
+- If Green wrote a new schema, could Blue continue operating?
+- What would need to change if cutover rules forbade any new requests reaching Blue after a specific cutoff?
+- Which quiesce, drain, and barrier mechanisms achieve a stronger boundary? Does that require downtime in return?
+- What conditions must be met before deleting Blue?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Có bằng chứng riêng cho control plane, endpoint và request thực tế.
-- Tính được mixed-routing window và blue drain time.
-- Giải thích được vì sao patch selector không tạo ra một thời điểm chuyển đổi toàn cục.
-- Xác minh được session, kết nối dài, worker và dữ liệu trong cửa sổ chuyển tiếp.
-- Diễn tập rollback, giữ blue đủ lâu và xác nhận dịch vụ phục hồi bằng request cùng metric.
+- Separate evidence recorded for control plane, endpoints, and live requests.
+- Calculated mixed-routing window and Blue drain time.
+- Explained why patching a selector does not create an instant global switchover moment.
+- Verified sessions, long-lived connections, workers, and data across the transition window.
+- Rehearsed rollback, retained Blue long enough, and confirmed service recovery using requests and metrics.
 
-## 12. Tự đánh giá
+## 12. Self-Assessment
 
-Người học hoàn thành bài khi có thể chỉ ra chính xác thao tác nào chỉ thay đổi cấu hình, thành phần nào cần hội tụ và request nào vẫn có thể dùng backend cũ. Người học phải phân biệt thời điểm request đầu tiên tới green với thời điểm request mới cuối cùng tới blue và thời điểm kết nối blue cuối cùng hoàn tất.
+Learners complete the lesson when they can pinpoint exactly which action only updates configuration, which components need to converge, and which requests may still use the old backend. Learners must distinguish when the first request reaches Green from when the last new request reaches Blue and when the last Blue connection completes.
 
-**Sai lầm cần tránh:** coi patch Service thành công là mọi client đã chuyển; xóa blue ngay sau cutover; chỉ kiểm tra Pod Ready mà không kiểm tra đường truy cập production; bỏ qua DNS cache, connection pool, sticky session và worker; hoặc cho rằng đổi tuyến có thể hoàn tác dữ liệu.
+**Pitfalls to avoid:** treating a successful Service patch as all clients having switched; deleting Blue right after cutover; checking only Pod Ready without testing the production access path; ignoring DNS caches, connection pools, sticky sessions, and workers; or assuming route switching can undo data.
 
-Kết quả cuối cùng là một runbook Blue-Green có mốc cutover, tiêu chí hội tụ, thời gian drain, bằng chứng quan sát và điều kiện rollback. Khi yêu cầu nghiệp vụ cần tính nguyên tử mạnh hơn, nhóm phải định nghĩa rõ phạm vi, cân nhắc quiesce và chấp nhận chi phí downtime hoặc phối hợp bổ sung.
-
+The final deliverable is a Blue-Green runbook featuring cutover milestones, convergence criteria, drain duration, observational evidence, and rollback conditions. When business requirements demand stronger atomicity, the team must explicitly define scope, consider quiescing, and accept the cost of downtime or extra coordination.

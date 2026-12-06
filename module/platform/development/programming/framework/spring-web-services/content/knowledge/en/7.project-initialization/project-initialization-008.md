@@ -1,50 +1,50 @@
-# Đóng gói WSDL, XSD và tài nguyên ánh xạ vào ứng dụng
+# Packaging WSDL, XSD, and Mapping Resources into the Application
 
-Trong một dự án **Spring Web Services (Spring-WS)** theo hướng **contract-first**, việc có file WSDL và XSD trong thư mục mã nguồn chưa đủ để dịch vụ SOAP chạy ổn định sau khi đóng gói. Ứng dụng phải tìm được schema và metadata JAXB từ **classpath của bản phân phối**, máy khách phải tải được WSDL cùng những XSD được tham chiếu, còn các thành phần endpoint, SOAP client, interceptor và bảo mật phải cùng sử dụng một phiên bản hợp đồng.
+In a **contract-first** **Spring Web Services (Spring-WS)** project, having WSDL and XSD files in the source directory is not enough for a SOAP service to run reliably once packaged. The application must locate schemas and JAXB metadata from the **distribution classpath**, clients must be able to download the WSDL along with all referenced XSDs, and endpoints, SOAP clients, interceptors, and security components must share one consistent contract version.
 
-Bài học thuộc chương **Khởi tạo dự án** của module `SPRING_WEB_SERVICES`. Ta sẽ đóng gói một dịch vụ tra cứu đơn hàng SOAP, công bố WSDL/XSD, tạo các class JAXB từ XSD, nhận request qua endpoint, đồng thời chuẩn bị ranh giới để bổ sung SOAP Fault, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Trọng tâm là **đường dẫn, vòng đời và tính sẵn có của tài nguyên khi chạy trong JAR/WAR**.
+This lesson belongs to the **Project Initialization** chapter of the `SPRING_WEB_SERVICES` module. We will package an order-lookup SOAP service, expose WSDL/XSD, generate JAXB classes from XSD, receive requests via an endpoint, and prepare clean boundaries for SOAP Faults, XML security, WS-Security, certificates, and compatibility testing. The focus is on **paths, lifecycles, and resource availability when running inside a JAR/WAR**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt tài nguyên nguồn, đầu ra sinh mã và tài nguyên cần có khi chạy.
-2. Tổ chức `src/main/resources`, WSDL/XSD, tệp tùy biến JAXB `.xjb` và package Java được sinh mà không nhầm đường dẫn filesystem với classpath.
-3. Đóng gói và công bố WSDL tĩnh hoặc WSDL được sinh từ XSD qua `MessageDispatcherServlet`.
-4. Giải thích cách `wsdl:types`, `xs:include`, `xs:import`, `schemaLocation` và URL công bố liên hệ với nhau.
-5. Cấu hình `Jaxb2Marshaller` để ứng dụng tìm đúng JAXB classes/metadata sau khi đóng gói.
-6. Kiểm tra nội dung JAR/WAR, thực hiện thử nghiệm tải WSDL/XSD và gửi SOAP request từ bên ngoài.
-7. Tránh các lỗi tài nguyên phổ biến, lộ khóa bí mật hoặc thay đổi hợp đồng ngoài ý muốn.
+1. Distinguish source resources, code generation outputs, and runtime-required resources.
+2. Organize `src/main/resources`, WSDL/XSD files, JAXB `.xjb` customization files, and generated Java packages without confusing filesystem paths with classpath locations.
+3. Package and expose static WSDLs or XSD-generated WSDLs through `MessageDispatcherServlet`.
+4. Explain how `wsdl:types`, `xs:include`, `xs:import`, `schemaLocation`, and published URLs relate to one another.
+5. Configure `Jaxb2Marshaller` so the application finds the right JAXB classes/metadata after packaging.
+6. Inspect JAR/WAR contents, test downloading WSDLs/XSDs, and send external SOAP requests.
+7. Avoid common resource errors, secret key leaks, or unintended contract drift.
 
-## 1. Ba thời điểm của một hợp đồng SOAP
+## 1. Three Phases of a SOAP Contract
 
-Cần hiểu rõ **tệp nào được sử dụng ở thời điểm nào**.
+Clearly understand **which file is used at which phase**.
 
-| Thời điểm | Hoạt động | Đầu vào/đầu ra điển hình |
+| Phase | Activity | Typical Inputs / Outputs |
 | --- | --- | --- |
-| **Thiết kế** | Xây dựng XSD, WSDL, quy tắc request/response và fault | `orders-v1.xsd`, `orders.wsdl`, XML mẫu |
-| **Build** | Sinh Java từ XSD, biên dịch, copy resources, đóng gói | Source JAXB sinh trong `target/generated-sources/...`, class và resource trong artifact |
-| **Runtime** | Nạp WSDL/XSD, marshal/unmarshal JAXB, công bố hợp đồng và xử lý SOAP | `ClassPathResource`, `SimpleWsdl11Definition`, `XsdSchema`, `Jaxb2Marshaller` |
+| **Design** | Author XSD, WSDL, request/response rules, and faults | `orders-v1.xsd`, `orders.wsdl`, sample XMLs |
+| **Build** | Generate Java from XSD, compile, copy resources, package | Generated JAXB sources in `target/generated-sources/...`, classes and resources in artifact |
+| **Runtime** | Load WSDL/XSD, marshal/unmarshal JAXB, publish contracts, process SOAP | `ClassPathResource`, `SimpleWsdl11Definition`, `XsdSchema`, `Jaxb2Marshaller` |
 
-Một luồng tổng quát:
+An overview flow:
 
 ~~~mermaid
 flowchart LR
-    A["XSD/WSDL trong source"] --> B["Build: XJC sinh Java"]
+    A["XSD/WSDL in source"] --> B["Build: XJC generates Java"]
     B --> C["Compile JAXB classes"]
-    A --> D["Copy tài nguyên"]
+    A --> D["Copy resources"]
     C --> E["JAR/WAR"]
     D --> E
-    E --> F["Ứng dụng Spring-WS chạy"]
+    E --> F["Spring-WS application runs"]
     F --> G["GET WSDL/XSD"]
     F --> H["POST SOAP: JAXB + endpoint"]
 ~~~
 
-Từ `.xsd` sang Java là **bước build**, còn từ request XML sang object JAXB là **bước runtime**. Đừng lẫn hai công việc này: đã sinh code thành công không có nghĩa WSDL được công bố qua HTTP, và tải được WSDL không bảo đảm JAXB marshalling hoạt động.
+Transforming `.xsd` into Java is a **build step**, while mapping XML requests into JAXB objects is a **runtime step**. Do not conflate the two: successful code generation does not mean the WSDL is served over HTTP, and downloading the WSDL does not guarantee JAXB marshalling works.
 
-## 2. Cấu trúc thư mục đề xuất cho dự án Maven
+## 2. Recommended Directory Structure for a Maven Project
 
-Ví dụ một ứng dụng Spring Boot chạy Java 17+ với Spring-WS và JAXB Jakarta (hướng phù hợp Spring Boot 3.x/Spring Framework 6.x):
+Example of a Spring Boot application running Java 17+ with Spring-WS and Jakarta JAXB (aligned with Spring Boot 3.x/Spring Framework 6.x):
 
 ~~~text
 orders-soap/
@@ -71,45 +71,45 @@ orders-soap/
 │           ├── soap/get-order-request.xml
 │           └── soap/get-order-response.xml
 └── target/
-    ├── generated-sources/jaxb/    # do plugin sinh khi build
-    ├── classes/                   # kết quả compile + resources
-    └── orders-soap.jar             # tên minh họa
+    ├── generated-sources/jaxb/    # generated by plugin during build
+    ├── classes/                   # compiled classes + resources
+    └── orders-soap.jar             # illustrative name
 ~~~
 
-Đây là **cấu trúc đề xuất**, không phải yêu cầu bắt buộc của Spring-WS. Với Gradle, các thư mục thông dụng là `build/generated/...`, `build/resources/main` và `build/libs` thay vì `target`.
+This is a **recommended layout**, not a mandatory Spring-WS requirement. With Gradle, standard directories are `build/generated/...`, `build/resources/main`, and `build/libs` instead of `target`.
 
-### 2.1. Từng nhóm tệp có trách nhiệm gì?
+### 2.1. What Is Each File Group Responsible For?
 
-| Đường dẫn | Trách nhiệm | Có cần nằm trong artifact runtime? |
+| Path | Responsibility | Required Inside Runtime Artifact? |
 | --- | --- | --- |
-| `src/main/resources/xsd/orders-v1.xsd` | Schema nghiệp vụ, dùng để validate và/hoặc công bố cho client | **Có**, nếu ứng dụng đọc/công bố/validate từ classpath |
-| `src/main/resources/wsdl/orders.wsdl` | WSDL tĩnh đã chốt với đối tác | **Có**, nếu dùng `SimpleWsdl11Definition` |
-| `src/main/jaxb/bindings.xjb` | Tùy chỉnh cách XJC sinh class/package/kiểu | Thường **không**; chỉ cần cho **build** |
-| `target/generated-sources/jaxb/...` | Mã Java do XJC sinh, không chỉnh tay | Không cần đóng gói **source**; cần **class đã biên dịch** |
-| `target/classes/com/.../ObjectFactory.class` | Metadata JAXB sinh và biên dịch | **Có**, nếu marshaller dùng package đó |
-| `jaxb.index` / `jaxb.properties` (nếu có) | Metadata hỗ trợ JAXB context/provider theo cấu hình dùng | **Có**, nếu ứng dụng JAXB thực sự phụ thuộc |
-| `src/test/resources/...` | XML fixtures kiểm thử | Không cần trong bản phân phối production |
-| Keystore/truststore/private key | Vật liệu TLS, mTLS hoặc WS-Security | Thường nên **cấp từ môi trường bảo mật bên ngoài** |
+| `src/main/resources/xsd/orders-v1.xsd` | Business schema used for validation and/or publication to clients | **Yes**, if the app reads/exposes/validates it from classpath |
+| `src/main/resources/wsdl/orders.wsdl` | Static WSDL agreed with partners | **Yes**, if using `SimpleWsdl11Definition` |
+| `src/main/jaxb/bindings.xjb` | Customizes how XJC generates classes/packages/types | Usually **no**; needed only at **build time** |
+| `target/generated-sources/jaxb/...` | XJC-generated Java sources, never hand-edited | Do not package **source**; **compiled classes** are required |
+| `target/classes/com/.../ObjectFactory.class` | Generated and compiled JAXB metadata | **Yes**, if the marshaller uses that package |
+| `jaxb.index` / `jaxb.properties` (if present) | Metadata supporting JAXB context/provider per config | **Yes**, if the JAXB setup actually relies on it |
+| `src/test/resources/...` | XML test fixtures | Not needed in production distributions |
+| Keystore/truststore/private key | TLS, mTLS, or WS-Security material | Typically **provisioned from external secure environments** |
 
-Hai điểm dễ nhầm:
+Two common points of confusion:
 
-- `.xjb` là **JAXB external binding file** dùng lúc sinh code; nó **không** phải lớp chuyển đổi XML runtime. Không cần đưa `bindings.xjb` vào JAR để JAXB marshal.
-- `.xsd` có thể cần ở runtime cho `PayloadValidatingInterceptor` và để công bố XSD cho đối tác. Khi đã sinh class JAXB, **không vì thế mà luôn có thể bỏ XSD**; quyết định phụ thuộc nhu cầu validation/công bố thực tế.
+- `.xjb` is a **JAXB external binding file** used at codegen time; it is **not** a runtime XML converter. You do not need `bindings.xjb` inside the JAR for JAXB marshalling.
+- `.xsd` may be needed at runtime for `PayloadValidatingInterceptor` and serving XSDs to partners. Generating JAXB classes **does not automatically mean you can discard the XSD**; that depends on validation and publication needs.
 
-### 2.2. Đặt tên/version tài nguyên có chủ đích
+### 2.2. Deliberately Naming and Versioning Resources
 
-Ví dụ dùng đường dẫn nguồn `xsd/orders-v1.xsd`, namespace `urn:example:orders:v1` và WSDL public `/ws/orders.wsdl`. Đường dẫn file, URL HTTP, namespace URI và tên operation là **bốn khái niệm khác nhau**:
+Examples use source path `xsd/orders-v1.xsd`, namespace `urn:example:orders:v1`, and public WSDL `/ws/orders.wsdl`. File paths, HTTP URLs, namespace URIs, and operation names are **four distinct concepts**:
 
-- `xsd/orders-v1.xsd`: nơi Spring tìm tài nguyên trong classpath.
-- `/ws/orders-v1.xsd`: URL giả định để client tải schema từ server.
-- `urn:example:orders:v1`: namespace nhận diện phần tử XML trong XSD.
-- `GetOrder`: operation WSDL; payload thực tế mang QName `{urn:example:orders:v1}GetOrderRequest`.
+- `xsd/orders-v1.xsd`: where Spring locates the resource on the classpath.
+- `/ws/orders-v1.xsd`: hypothetical URL for clients to download the schema from the server.
+- `urn:example:orders:v1`: namespace identifying XML elements in the XSD.
+- `GetOrder`: WSDL operation; the actual payload carries QName `{urn:example:orders:v1}GetOrderRequest`.
 
-Đổi một khái niệm không tự làm những khái niệm khác thay đổi. Đây là cơ sở để tránh lỗi khi chuyển môi trường, cập nhật contract hoặc xây SOAP client.
+Changing one concept does not automatically change the others. Keeping them distinct prevents errors during environment switches, contract updates, or SOAP client builds.
 
-## 3. Ví dụ XSD đóng gói với ứng dụng
+## 3. Sample XSD Packaged with the Application
 
-Tạo file nguồn `src/main/resources/xsd/orders-v1.xsd`:
+Create source file `src/main/resources/xsd/orders-v1.xsd`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -147,15 +147,15 @@ Tạo file nguồn `src/main/resources/xsd/orders-v1.xsd`:
 </xs:schema>
 ~~~
 
-Hai **global elements** `GetOrderRequest` và `GetOrderResponse` là những phần tử root mà client và endpoint sử dụng. Các trường `orderId`, `state` là phần tử con, không tạo operation riêng. `elementFormDefault="qualified"` yêu cầu các phần tử con thuộc namespace `urn:example:orders:v1`.
+The two **global elements** `GetOrderRequest` and `GetOrderResponse` are the root elements used by clients and endpoints. Fields `orderId` and `state` are child elements and do not define separate operations. `elementFormDefault="qualified"` requires child elements to belong to namespace `urn:example:orders:v1`.
 
-Mô hình dữ liệu này là tối giản cho mục tiêu đóng gói. Khi thiết kế hợp đồng doanh nghiệp thật, cần bổ sung giới hạn độ dài, mã lỗi, versioning, quy tắc authorization và khả năng tương thích.
+This data model is kept minimal to focus on packaging. Real enterprise contracts should add length bounds, error codes, versioning, authorization rules, and compatibility policies.
 
-## 4. WSDL tĩnh tham chiếu XSD: cần đóng gói và công bố cả hai
+## 4. Static WSDL Referencing XSD: Packaging and Exposing Both
 
-Một WSDL công bố cho đối tác phải mô tả operation và cách lấy schema cho XML request/response. Có thể **nhúng schema vào `wsdl:types`** hoặc **tham chiếu schema bên ngoài**. Phần này chọn cách tham chiếu để thấy rõ bài toán đóng gói.
+A WSDL exposed to partners must describe operations and how to obtain schemas for request/response XML. Schemas can be **embedded in `wsdl:types`** or **referenced externally**. This section uses external referencing to highlight the packaging problem.
 
-File `src/main/resources/wsdl/orders.wsdl` minh họa WSDL 1.1 document/literal SOAP 1.1:
+File `src/main/resources/wsdl/orders.wsdl` illustrates a WSDL 1.1 document/literal SOAP 1.1 contract:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -213,44 +213,44 @@ File `src/main/resources/wsdl/orders.wsdl` minh họa WSDL 1.1 document/literal 
 </wsdl:definitions>
 ~~~
 
-Ở đây `wsdl:types` khai báo một schema có cùng `targetNamespace` với XSD đích nên dùng `xs:include`. Với tài liệu XSD ở **namespace khác**, dùng `xs:import namespace="..." schemaLocation="..."` theo quy tắc XML Schema. Dùng nhầm `include` khi namespace khác nhau là lỗi hợp đồng, không phải lỗi riêng của Spring-WS.
+Here `wsdl:types` declares a schema sharing the same `targetNamespace` as the target XSD, so it uses `xs:include`. For XSD documents in a **different namespace**, use `xs:import namespace="..." schemaLocation="..."` per XML Schema rules. Using `include` when namespaces differ is a contract error, not a Spring-WS quirk.
 
-### 4.1. Vì sao `schemaLocation="orders-v1.xsd"` là điểm quan trọng?
+### 4.1. Why Is `schemaLocation="orders-v1.xsd"` Critical?
 
-Nếu WSDL được tải từ:
+If the WSDL is downloaded from:
 
 ~~~text
 http://localhost:8080/ws/orders.wsdl
 ~~~
 
-thì một công cụ WSDL/XSD thường giải quyết `schemaLocation="orders-v1.xsd"` tương đối với URL WSDL thành:
+a WSDL/XSD tool typically resolves `schemaLocation="orders-v1.xsd"` relative to the WSDL URL as:
 
 ~~~text
 http://localhost:8080/ws/orders-v1.xsd
 ~~~
 
-Điều đó có nghĩa **cả hai URL phải tồn tại và phục vụ đúng XML**, không chỉ có hai file nằm trong JAR.
+That means **both URLs must exist and serve valid XML**, not merely sit inside the JAR.
 
-Một số sai lầm phổ biến:
+Common mistakes:
 
-- Đặt WSDL ở `src/main/resources/wsdl/orders.wsdl`, XSD ở `src/main/resources/xsd/orders-v1.xsd`, rồi giả định đường dẫn filesystem tương đối được giữ nguyên trên web.
-- Viết `schemaLocation="../xsd/orders-v1.xsd"` mà không có HTTP mapping thực tế tương ứng.
-- Chỉ kiểm tra `GET /ws/orders.wsdl` thành công; client generator sau đó thất bại khi tải XSD.
-- Dùng `classpath:xsd/orders-v1.xsd` làm `schemaLocation` trong WSDL công bố: đây là cách định vị tài nguyên **nội bộ Java**, không phải URL chuẩn để máy khách bên ngoài giải quyết.
+- Placing WSDL at `src/main/resources/wsdl/orders.wsdl` and XSD at `src/main/resources/xsd/orders-v1.xsd`, assuming relative filesystem paths carry over to HTTP URLs.
+- Writing `schemaLocation="../xsd/orders-v1.xsd"` with no matching HTTP mapping.
+- Checking only that `GET /ws/orders.wsdl` succeeds; client codegen subsequently fails trying to fetch the XSD.
+- Using `classpath:xsd/orders-v1.xsd` as `schemaLocation` inside an exposed WSDL: that is a **Java-internal** locator, not a valid URL for external clients to resolve.
 
-### 4.2. `xs:include` và `xs:import` khi có nhiều schema
+### 4.2. `xs:include` and `xs:import` Across Multiple Schemas
 
-| Tình huống | Cách liên kết | Ví dụ |
+| Scenario | Linking Element | Example |
 | --- | --- | --- |
-| Các tệp cùng namespace target | `xs:include` | `orders-v1.xsd` include `orders-types-v1.xsd` |
-| Tệp thuộc namespace khác, ví dụ customer | `xs:import` với `namespace` tương ứng | Orders XSD import Customer XSD |
-| Hai WSDL tham chiếu nhau | `wsdl:import` | Một WSDL phụ có service/type riêng |
+| Files sharing the same target namespace | `xs:include` | `orders-v1.xsd` includes `orders-types-v1.xsd` |
+| Files in a different namespace, e.g. customer | `xs:import` with matching `namespace` | Orders XSD imports Customer XSD |
+| Two WSDLs referencing each other | `wsdl:import` | A secondary WSDL defining separate services/types |
 
-Khi bundle nhiều tài liệu, bạn phải kiểm tra **toàn bộ cây tham chiếu**. Một WSDL chính tải được nhưng một `xs:import` ở cấp sâu hơn trả 404 vẫn khiến việc sinh client hoặc schema validation thất bại.
+When bundling multiple documents, verify **the entire reference tree**. A root WSDL that loads while a nested `xs:import` returns 404 still breaks client generation or schema validation.
 
-## 5. Công bố WSDL/XSD từ tài nguyên classpath trong Spring-WS
+## 5. Exposing WSDL/XSD from Classpath Resources in Spring-WS
 
-Tạo `SoapConfiguration.java`. Cấu hình dưới đây chọn cách **WSDL tĩnh**: ứng dụng nạp file đã chốt từ classpath và công bố qua `MessageDispatcherServlet`.
+Create `SoapConfiguration.java`. The config below selects the **static WSDL** approach: the app loads approved files from the classpath and serves them via `MessageDispatcherServlet`.
 
 ~~~java
 package com.example.orders.config;
@@ -295,32 +295,32 @@ public class SoapConfiguration {
 }
 ~~~
 
-Cấu hình dự kiến cung cấp các đường dẫn:
+Expected endpoints served by this configuration:
 
-| URL (môi trường local) | Loại request | Nguồn nội bộ |
+| URL (local environment) | Request Type | Internal Source |
 | --- | --- | --- |
 | `http://localhost:8080/ws/orders.wsdl` | HTTP GET | Bean `orders` → `wsdl/orders.wsdl` |
 | `http://localhost:8080/ws/orders-v1.xsd` | HTTP GET | Bean `orders-v1` → `xsd/orders-v1.xsd` |
-| `http://localhost:8080/ws` | HTTP POST | SOAP request tới dispatcher/endpoint |
+| `http://localhost:8080/ws` | HTTP POST | SOAP request to dispatcher/endpoint |
 
-Tên bean đóng vai trò trong **URL công bố** của `MessageDispatcherServlet`. `@Bean(name="orders")` khác với `OrdersService` trong WSDL hoặc `GetOrder` operation. File nguồn cũng không nhất thiết phải trùng đường dẫn public, miễn cấu hình ánh xạ rõ ràng.
+Bean names determine the **published URL** under `MessageDispatcherServlet`. `@Bean(name="orders")` differs from `OrdersService` in the WSDL or the `GetOrder` operation. Source filenames do not have to match public URL paths as long as mappings are explicit.
 
-**Lưu ý về cấu hình tự động:** Spring Boot có thể tự cấu hình `MessageDispatcherServlet` tùy starter và phiên bản. Nếu đã tự đăng ký servlet như trên, cần kiểm tra cấu hình Boot hiện có để không vô tình tạo hai servlet mapping khác nhau. Đoạn mã là một chiến lược đăng ký rõ ràng, không phải yêu cầu bắt buộc cho mọi dự án Boot.
+**Note on auto-configuration:** Spring Boot may auto-configure `MessageDispatcherServlet` depending on starter and version. When registering the servlet manually as above, inspect existing Boot config so you do not accidentally register two competing servlet mappings. This snippet shows an explicit registration strategy, not a requirement for every Boot project.
 
-### 5.1. `setTransformWsdlLocations(true)` không thay thế việc kiểm tra public URL
+### 5.1. `setTransformWsdlLocations(true)` Does Not Replace Testing Public URLs
 
-Tùy cách cấu hình và URL request, Spring-WS có thể biến đổi giá trị `soap:address/@location` trong WSDL được phục vụ để phản ánh địa chỉ truy cập. Tuy nhiên:
+Depending on configuration and the incoming request URL, Spring-WS can rewrite `soap:address/@location` in the served WSDL to reflect the request's host/address. However:
 
-- Reverse proxy có thể thay đổi host, port, scheme, context path và servlet mapping.
-- Header forwarded/proxy phải được cấu hình đúng; nếu không WSDL có thể công bố `http://localhost:8080/ws` thay vì HTTPS public.
-- Biến đổi `soap:address` **không đồng nghĩa** mọi `xs:include`, `xs:import` hoặc `wsdl:import` đều được chỉnh đúng.
-- Cần tải WSDL **từ nơi client thực sự kết nối** rồi kiểm tra tất cả URL tham chiếu và SOAP address.
+- Reverse proxies can alter host, port, scheme, context path, and servlet mappings.
+- Forwarded/proxy headers must be configured properly; otherwise the WSDL may advertise `http://localhost:8080/ws` instead of public HTTPS.
+- Rewriting `soap:address` **does not guarantee** every `xs:include`, `xs:import`, or `wsdl:import` is rewritten accurately.
+- Always fetch the WSDL **from where real clients connect** and inspect every referenced URL and SOAP address.
 
-WSDL trong ví dụ chứa địa chỉ localhost để học; không dùng nguyên địa chỉ đó như hợp đồng production.
+The example WSDL contains a localhost address for learning; never treat that literal address as a production contract.
 
-### 5.2. Nếu dùng WSDL sinh tự động thay vì tĩnh
+### 5.2. If Using Auto-Generated WSDL Instead of Static
 
-Spring-WS cũng hỗ trợ `DefaultWsdl11Definition` tạo WSDL 1.1 từ XSD:
+Spring-WS also supports `DefaultWsdl11Definition` to generate WSDL 1.1 from an XSD:
 
 ~~~java
 @Bean(name = "orders")
@@ -336,35 +336,35 @@ public DefaultWsdl11Definition ordersWsdl(XsdSchema ordersSchema) {
 }
 ~~~
 
-Cấu hình này **thay thế** `SimpleWsdl11Definition` bean cùng tên, không khai báo cả hai cùng lúc. Với quy ước mặc định, bộ sinh WSDL nhận diện các global elements có hậu tố `Request` và `Response`; từ `GetOrderRequest` + `GetOrderResponse` có thể suy ra operation `GetOrder`.
+This configuration **replaces** the `SimpleWsdl11Definition` bean of the same name—never declare both at once. Under default conventions, the WSDL generator pairs global elements ending in `Request` and `Response`; from `GetOrderRequest` + `GetOrderResponse` it derives operation `GetOrder`.
 
-Đối với WSDL sinh động, việc biểu diễn schema trong WSDL có thể khác cách file WSDL tĩnh ở mục 4 tham chiếu XSD. **Kiểm tra tài liệu WSDL thật**; không giả định mọi cấu hình đều phục vụ cùng một cây URL/schema. Khi WSDL đã được đối tác phê duyệt, cân nhắc lưu bản WSDL đã chốt và công bố tĩnh để kiểm soát diff khi nâng framework.
+With dynamically generated WSDLs, how schemas are represented inside the WSDL can differ from the static WSDL in section 4. **Inspect the actual WSDL output**; never assume every setup produces identical URL/schema trees. Once partners approve a WSDL, consider saving and serving it statically to guard against unexpected diffs on framework upgrades.
 
-## 6. Sinh mã JAXB: phân biệt `.xjb` với dữ liệu runtime
+## 6. Generating JAXB Code: Distinguishing `.xjb` from Runtime Artifacts
 
-JAXB liên kết XML schema với kiểu Java. Cần hai phần độc lập:
+JAXB bridges XML schemas and Java types. Two separate parts are required:
 
-1. **XJC hoặc công cụ tương đương ở build time** đọc XSD (và tùy chọn `.xjb`), sinh mã Java.
-2. **JAXB runtime** tạo context và marshal/unmarshal giữa XML với object Java đã biên dịch.
+1. **XJC or an equivalent build-time tool** reads the XSD (and optional `.xjb`) to generate Java code.
+2. **JAXB runtime** builds the context and marshals/unmarshals between XML and compiled Java objects.
 
-Nếu dùng Spring Boot 3+/Spring-WS 4.x, hãy chọn bộ XJC và JAXB thuộc **Jakarta XML Binding** (`jakarta.xml.bind`); tránh trộn source sinh kiểu `javax.xml.bind` từ stack Java EE cũ vào ứng dụng Jakarta nếu không có kế hoạch chuyển đổi rõ ràng.
+When using Spring Boot 3+/Spring-WS 4.x, pick XJC and JAXB from **Jakarta XML Binding** (`jakarta.xml.bind`); avoid mixing legacy Java EE `javax.xml.bind` generated sources into a Jakarta app without an explicit migration plan.
 
-### 6.1. Vai trò của file binding `bindings.xjb`
+### 6.1. Role of the `bindings.xjb` File
 
-Một file `.xjb` có thể ảnh hưởng:
+An `.xjb` file can customize:
 
-- Tên package Java được sinh từ một hoặc nhiều namespace.
-- Tên class/property trong những trường hợp cần tương thích với mã hiện hữu.
-- Chuyển đổi kiểu dữ liệu XML sang Java qua binding adapter tùy cấu hình.
-- Cách xử lý phần tử và kiểu khi XSD quá phức tạp hoặc tên không phù hợp Java.
+- Generated Java package names for one or more namespaces.
+- Class/property names when aligning with existing code.
+- XML-to-Java data type conversions via configured binding adapters.
+- Handling of complex or Java-unfriendly XSD element/type names.
 
-Nhưng file `.xjb` **không phải cấu hình endpoint mapping** và không thay đổi WSDL được công bố nếu XSD/WSDL giữ nguyên. Ví dụ, đổi package JAXB từ `com.example.orders.ws.v1` sang `com.example.orders.generated` ảnh hưởng code Java, import và `Jaxb2Marshaller`, nhưng QName `{urn:example:orders:v1}GetOrderRequest` vẫn giữ nguyên nếu không sửa XSD.
+However, `.xjb` is **not endpoint mapping configuration** and does not alter the exposed WSDL if XSD/WSDL remain unchanged. For instance, renaming the JAXB package from `com.example.orders.ws.v1` to `com.example.orders.generated` changes Java code, imports, and `Jaxb2Marshaller`, while QName `{urn:example:orders:v1}GetOrderRequest` stays identical as long as the XSD is untouched.
 
-Đặt `bindings.xjb` tại `src/main/jaxb/bindings.xjb` và cấu hình plugin XJC đọc đúng tệp đó. Cấu trúc XML của `.xjb` khác nhau theo version JAXB; file binding cũ dùng namespace `http://java.sun.com/xml/ns/jaxb` có thể cần chuyển khi nâng lên Jakarta, không nên chỉ đổi dependency rồi kỳ vọng công cụ sinh mã vẫn hiểu.
+Place `bindings.xjb` at `src/main/jaxb/bindings.xjb` and point the XJC plugin to it. `.xjb` XML syntax varies across JAXB versions; older binding files using namespace `http://java.sun.com/xml/ns/jaxb` may need updating when moving to Jakarta—never swap dependencies alone expecting old bindings to work silently.
 
-### 6.2. Maven: các dependency ở mức ý tưởng triển khai
+### 6.2. Maven: Conceptual Implementation Dependencies
 
-Dự án sử dụng Spring Boot dependency management có thể thêm:
+A project using Spring Boot dependency management can add:
 
 ~~~xml
 <dependencies>
@@ -373,7 +373,7 @@ Dự án sử dụng Spring Boot dependency management có thể thêm:
     <artifactId>spring-boot-starter-web-services</artifactId>
   </dependency>
 
-  <!-- Khi môi trường cần JAXB runtime implementation. -->
+  <!-- Needed when the environment requires a JAXB runtime implementation. -->
   <dependency>
     <groupId>org.glassfish.jaxb</groupId>
     <artifactId>jaxb-runtime</artifactId>
@@ -388,39 +388,39 @@ Dự án sử dụng Spring Boot dependency management có thể thêm:
 </dependencies>
 ~~~
 
-Đây là **đoạn dependency minh họa**, không phải một file `pom.xml` đầy đủ. Version của starter/JAXB cần được quản lý nhất quán bằng Spring Boot parent/BOM. Công cụ sinh JAXB (ví dụ một Maven XJC plugin tương thích Jakarta) phải được cấu hình ở **build plugins** riêng; chỉ thêm `jaxb-runtime` không làm Maven tự sinh class.
+This is an **illustrative dependency snippet**, not a complete `pom.xml`. Starter/JAXB versions should be managed consistently via Spring Boot parent/BOM. The JAXB generation tool (e.g. a Jakarta-compatible Maven XJC plugin) must be configured under **build plugins** separately; adding `jaxb-runtime` alone does not make Maven generate classes.
 
-Một quy trình build thông dụng:
+A typical build flow:
 
 ~~~text
 validate
    ↓
-generate-sources (XJC đọc orders-v1.xsd + bindings.xjb nếu dùng)
+generate-sources (XJC reads orders-v1.xsd + bindings.xjb if used)
    ↓
-process-resources (copy WSDL/XSD/application.yml...)
+process-resources (copies WSDL/XSD/application.yml...)
    ↓
-compile (biên dịch cả class viết tay và JAXB generated)
+compile (compiles both hand-written and generated JAXB classes)
    ↓
 test
    ↓
-package (đóng gói class + runtime resources)
+package (packages classes + runtime resources)
 ~~~
 
-Trong Maven lifecycle thông dụng, `generate-sources` diễn ra trước `process-resources`, và `process-resources` diễn ra trước `compile`. Các plugin XJC có thể tùy chỉnh execution, nhưng đầu ra cuối cùng cần có **JAXB classes đã biên dịch và WSDL/XSD resources** trước bước `package`.
+In standard Maven lifecycles, `generate-sources` runs before `process-resources`, which runs before `compile`. XJC plugins can customize executions, yet the final build before `package` must yield **compiled JAXB classes and WSDL/XSD resources**.
 
-Để thiết lập XJC cụ thể, đảm bảo plugin:
+For concrete XJC setup, ensure the plugin:
 
-- Đọc schema từ `src/main/resources/xsd/orders-v1.xsd`.
-- Đọc `src/main/jaxb/bindings.xjb` nếu đã có binding tùy biến.
-- Gắn thư mục generated sources vào compile source roots.
-- Tạo các kiểu JAXB thuộc package đã chọn, dùng namespace Jakarta phù hợp.
-- Không cần sửa tay mã nằm trong `target/generated-sources`; hãy sửa XSD/binding rồi sinh lại.
+- Reads schemas from `src/main/resources/xsd/orders-v1.xsd`.
+- Reads `src/main/jaxb/bindings.xjb` if custom bindings exist.
+- Registers the generated-sources folder as a compile source root.
+- Emits JAXB types in the target package using the proper Jakarta namespace.
+- Requires no manual edits inside `target/generated-sources`; edit XSD/bindings and regenerate instead.
 
-Đường dẫn generated-sources, version plugin và cú pháp goal/configuration khác nhau giữa Maven XJC plugins. Không sao chép một plugin block từ stack JAXB cũ mà chưa kiểm tra khả năng tương thích của dự án hiện tại.
+Generated-source paths, plugin versions, and goal/configuration syntax vary across Maven XJC plugins. Never copy a plugin block from an older JAXB stack without checking compatibility with your current project.
 
-### 6.3. Các tệp JAXB thật sự phải có trong bản đóng gói
+### 6.3. JAXB Files That Must Actually Exist in the Package
 
-Sau khi compile, runtime cần những class JAXB có annotation và metadata thích hợp, ví dụ:
+After compilation, runtime needs annotated JAXB classes and appropriate metadata, for example:
 
 ~~~text
 BOOT-INF/classes/com/example/orders/ws/v1/GetOrderRequest.class
@@ -429,38 +429,38 @@ BOOT-INF/classes/com/example/orders/ws/v1/ObjectFactory.class
 BOOT-INF/classes/com/example/orders/ws/v1/package-info.class
 ~~~
 
-Đây là đường dẫn mẫu cho **Spring Boot executable JAR**; tên class cụ thể do công cụ sinh quyết định. `ObjectFactory` và `package-info.class` thường chứa thông tin cần thiết để JAXB context hiểu phần tử/namespace. Một số binding tạo ra `JAXBElement` làm phần tử root; trong trường hợp đó client/endpoint cần sử dụng wrapper tương ứng.
+These are sample paths inside a **Spring Boot executable JAR**; exact class names depend on the code generator. `ObjectFactory` and `package-info.class` usually hold metadata required for JAXB context element/namespace resolution. Some bindings emit `JAXBElement` for root elements; in that case, clients/endpoints must use the matching wrapper.
 
-`jaxb.index` là **tệp text liệt kê tên class** dùng trong một số kiểu khởi tạo JAXBContext theo context path; nếu package được cấu hình dựa vào nó, hãy đảm bảo tài nguyên này được đưa vào classpath. Không tự tạo `jaxb.index` khi không cần; JAXB context từ XJC-generated `ObjectFactory` thường đã có metadata phù hợp.
+`jaxb.index` is a **plain text file listing class names** used by some context-path `JAXBContext` initialization styles; if a package relies on it, ensure that resource is included on the classpath. Do not create `jaxb.index` unnecessarily; XJC-generated `ObjectFactory` usually already supplies valid metadata.
 
-## 7. Đọc classpath resource đúng cách khi chạy JAR/WAR
+## 7. Reading Classpath Resources Properly in a JAR/WAR
 
-Trong IDE, tệp `src/main/resources/xsd/orders-v1.xsd` tồn tại dưới dạng file trên đĩa. Trong executable JAR, nó thường nằm ở:
+In an IDE, `src/main/resources/xsd/orders-v1.xsd` exists as a file on disk. Inside an executable JAR, it typically resides at:
 
 ~~~text
 BOOT-INF/classes/xsd/orders-v1.xsd
 ~~~
 
-và được classloader đọc từ bên trong archive. **Không dùng đường dẫn filesystem nguồn ở runtime**:
+and is read by the classloader from inside the archive. **Never use source filesystem paths at runtime**:
 
 ~~~java
-// Dễ chạy ở IDE nhưng sai khi đóng gói/triển khai.
+// Works in IDE but fails when packaged/deployed.
 File xsd = new File("src/main/resources/xsd/orders-v1.xsd");
 ~~~
 
-Thay bằng classpath:
+Use the classpath instead:
 
 ~~~java
 ClassPathResource schemaResource =
     new ClassPathResource("xsd/orders-v1.xsd");
 
-// Có thể đọc stream kể cả khi file ở trong JAR.
+// Reads stream cleanly even when packaged inside a JAR.
 try (InputStream stream = schemaResource.getInputStream()) {
-    // Truyền cho parser/validator phù hợp.
+    // Pass to appropriate parser/validator.
 }
 ~~~
 
-Hoặc khởi tạo Spring bean với resource:
+Or initialize a Spring bean with the resource:
 
 ~~~java
 @Bean
@@ -470,35 +470,35 @@ public XsdSchema ordersSchema() {
 }
 ~~~
 
-**Đừng gọi `getFile()`** để đòi đường dẫn vật lý cho resource nằm trong nested JAR, vì tệp có thể không tồn tại như một file riêng trên filesystem. Khi một thư viện cần URL/stream, dùng API resource phù hợp; nếu thư viện chỉ chấp nhận file vật lý thì cần cách chuẩn bị tệp triển khai có kiểm soát, không suy luận từ source tree.
+**Do not call `getFile()`** demanding a physical path for a resource inside a nested JAR, because no standalone file exists on the filesystem. When a library needs a URL/stream, use the appropriate Resource API; if a library accepts only physical files, stage deployment files explicitly rather than pointing into the source tree.
 
-### 7.1. Maven resource filtering và tệp hợp đồng XML
+### 7.1. Maven Resource Filtering and XML Contract Files
 
-Mặc định Maven copy các tệp trong `src/main/resources` vào output classpath. **Không bật filtering vô điều kiện** trên WSDL/XSD:
+By default, Maven copies files under `src/main/resources` to the output classpath. **Never enable unconditional filtering** on WSDLs/XSDs:
 
-- Các placeholder cấu hình như `${...}` hoặc thuộc tính mang ý nghĩa XML có thể bị quá trình filtering thay thế.
-- WSDL/XSD đã ký duyệt cần ổn định byte/content giữa các bản build.
-- Giá trị cấu hình theo môi trường nên đi qua `application.yml`, biến môi trường hoặc cơ chế triển khai phù hợp, thay vì viết đè nội dung contract một cách khó kiểm soát.
+- Config placeholders like `${...}` or XML attributes may be unintentionally substituted during filtering.
+- Approved WSDLs/XSDs should remain byte/content-stable across builds.
+- Environment-specific values should flow through `application.yml`, environment variables, or deployment mechanisms instead of mutating contract text unpredictably.
 
-Nếu cần biến đổi endpoint address khi publish WSDL, hãy dùng cơ chế công bố/triển khai đã kiểm thử và so sánh WSDL thực tế; tránh làm hỏng schema do thay thế chuỗi thiếu kiểm soát.
+If endpoint addresses must transform when serving WSDL, use tested publication/deployment mechanisms and diff the actual WSDL output rather than risking schema corruption via unguarded string substitution.
 
-### 7.2. Cấu trúc JAR và WAR khác nhau
+### 7.2. JAR and WAR Layouts Differ
 
-| Hình thức đóng gói | Vị trí resources thường gặp | Ghi chú |
+| Packaging Format | Typical Resource Location | Notes |
 | --- | --- | --- |
-| Spring Boot executable JAR | `BOOT-INF/classes/wsdl/...`, `BOOT-INF/classes/xsd/...` | Nạp qua classpath |
-| Spring Boot WAR | `WEB-INF/classes/wsdl/...`, `WEB-INF/classes/xsd/...` | Phụ thuộc servlet container/cấu hình |
-| JAR thường | `wsdl/...`, `xsd/...` ở root archive | Phụ thuộc quy tắc packaging/classpath |
+| Spring Boot executable JAR | `BOOT-INF/classes/wsdl/...`, `BOOT-INF/classes/xsd/...` | Loaded via classpath |
+| Spring Boot WAR | `WEB-INF/classes/wsdl/...`, `WEB-INF/classes/xsd/...` | Depends on servlet container/config |
+| Plain JAR | `wsdl/...`, `xsd/...` at archive root | Depends on packaging/classpath rules |
 
-Không cố hardcode đường dẫn bên trong archive. `ClassPathResource("wsdl/orders.wsdl")` giúp cùng một cấu hình có thể làm việc trên nhiều hình thức phân phối.
+Never hardcode archive-internal paths. `ClassPathResource("wsdl/orders.wsdl")` lets the same configuration run across multiple packaging formats.
 
-## 8. Kết nối JAXB với endpoint và SOAP client
+## 8. Wiring JAXB to Endpoints and SOAP Clients
 
-Tài nguyên hợp đồng chỉ có giá trị khi ứng dụng thật sự dùng đúng namespace và model.
+Contract resources only deliver value when the application actually uses the right namespaces and models.
 
-### 8.1. Cấu hình `Jaxb2Marshaller`
+### 8.1. Configuring `Jaxb2Marshaller`
 
-Giả sử XJC sinh các class vào package `com.example.orders.ws.v1`, có `ObjectFactory` hoặc metadata JAXB phù hợp:
+Assuming XJC generated classes in `com.example.orders.ws.v1` with `ObjectFactory` or valid JAXB metadata:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -517,11 +517,11 @@ public class JaxbConfiguration {
 }
 ~~~
 
-Khi dùng `setContextPath`, JAXB phải tìm được context trong package đó. Nếu đổi package lúc sinh mã nhưng không đổi cấu hình, có thể gặp lỗi kiểu “package doesn't contain ObjectFactory.class or jaxb.index” hoặc không marshal được phần tử gốc.
+With `setContextPath`, JAXB must locate context metadata in that package. If you change the codegen package without updating config, you may hit errors like `"package doesn't contain ObjectFactory.class or jaxb.index"` or fail to marshal root elements.
 
-Tùy dự án, có thể dùng `setClassesToBeBound(...)` hoặc `setPackagesToScan(...)` thay cho context path. Chọn **một cơ chế khởi tạo tương thích với model**, tránh quét package quá rộng làm startup chậm hoặc vô tình liên kết nhiều namespace/version.
+Depending on the project, `setClassesToBeBound(...)` or `setPackagesToScan(...)` can replace context path. Pick **one initialization strategy compatible with your model**, avoiding overly broad package scans that slow startup or accidentally bind multiple namespaces/versions.
 
-### 8.2. Endpoint định tuyến theo QName, không theo tên file
+### 8.2. Endpoints Route by QName, Not Filename
 
 ~~~java
 @Endpoint
@@ -548,11 +548,11 @@ public class OrderEndpoint {
 }
 ~~~
 
-`OrderService` và `OrderInfo` là kiểu nghiệp vụ minh họa. Đoạn code giả định JAXB generator sinh các lớp có thể marshal làm phần tử root; nếu kiểu cần `JAXBElement`, chữ ký endpoint hoặc mã chuyển đổi cần điều chỉnh. Trong Spring-WS thực tế cần đảm bảo endpoint adapter/marshaller được cấu hình đúng.
+`OrderService` and `OrderInfo` are illustrative business types. This snippet assumes the JAXB generator emits root-marshallable classes; if types require `JAXBElement`, adjust endpoint signatures or conversion code. In real Spring-WS projects, ensure endpoint adapters and marshallers are wired properly.
 
-Spring-WS chọn method theo `@PayloadRoot(namespace, localPart)` trên phần tử gốc trong SOAP Body. Kể cả `orders.wsdl` được công bố thành công, request sai namespace vẫn không khớp endpoint. Tương tự, tên file `orders-v1.xsd` không phải điều kiện định tuyến.
+Spring-WS selects methods by `@PayloadRoot(namespace, localPart)` on the root element inside the SOAP Body. Even if `orders.wsdl` serves fine, a request with the wrong namespace will not match the endpoint. Likewise, the filename `orders-v1.xsd` plays no role in routing.
 
-### 8.3. Máy khách dùng cùng hợp đồng
+### 8.3. Client Using the Same Contract
 
 ~~~java
 @Bean
@@ -566,26 +566,26 @@ public WebServiceTemplate ordersWebServiceTemplate(
 }
 ~~~
 
-Client có thể dùng `marshalSendAndReceive(request)` để gửi payload JAXB, rồi đọc response. Nếu XJC sinh `JAXBElement` thay vì class root trực tiếp, hãy tạo request bằng `ObjectFactory` phù hợp. Với SOAP 1.1, WSDL có thể yêu cầu `SOAPAction`; cần cấu hình callback `SoapActionCallback` hoặc cơ chế tương đương nếu đối tác thực sự yêu cầu.
+The client can invoke `marshalSendAndReceive(request)` to send a JAXB payload and unmarshal the response. If XJC generated `JAXBElement` instead of direct root classes, construct requests using the appropriate `ObjectFactory`. For SOAP 1.1, WSDLs may require `SOAPAction`; configure `SoapActionCallback` or an equivalent mechanism when partners require it.
 
-Không hardcode URL localhost cho production. Đưa endpoint URL, timeout, TLS/truststore và chính sách WS-Security vào cấu hình triển khai. Các tham số này thuộc runtime, khác với hợp đồng XSD/WSDL version hóa.
+Never hardcode localhost URLs for production. Externalize endpoint URLs, timeouts, TLS/truststores, and WS-Security policies into deployment configuration. Those parameters belong to runtime, separate from versioned XSD/WSDL contracts.
 
-## 9. Kiểm tra nội dung artifact và URL công bố
+## 9. Verifying Artifact Contents and Exposed URLs
 
-Bước kiểm tra quan trọng không phải chỉ “build không lỗi” mà là **artifact thật chứa đủ tệp và dịch vụ khởi động từ artifact đó**.
+The critical verification step is not merely "the build had zero errors", but **the actual artifact contains every required file and the service boots from that artifact**.
 
-### 9.1. Kiểm tra classpath trong JAR
+### 9.1. Inspecting the Classpath Inside the JAR
 
-Ví dụ lệnh tham khảo khi dùng Maven/Java, chọn tên file thực tế của dự án:
+Reference commands when using Maven/Java, substituting your project's actual filename:
 
 ~~~bash
 ./mvnw clean package
 jar tf target/orders-soap.jar
 ~~~
 
-Trên Windows có thể dùng `mvnw.cmd package` và `jar tf ...`. **Không cần chạy những lệnh này để đọc bài**; đây là hướng dẫn kiểm tra trong dự án của bạn.
+On Windows, run `mvnw.cmd package` and `jar tf ...`. **You do not need to run these commands to read this lesson**; they are verification instructions for your own project.
 
-Với Spring Boot executable JAR, danh sách nên có các mục tương đương:
+In a Spring Boot executable JAR, the listing should contain entries such as:
 
 ~~~text
 BOOT-INF/classes/wsdl/orders.wsdl
@@ -595,33 +595,33 @@ BOOT-INF/classes/com/example/orders/ws/v1/GetOrderRequest.class
 BOOT-INF/classes/com/example/orders/ws/v1/GetOrderResponse.class
 ~~~
 
-Các class và đường dẫn cụ thể tùy công cụ sinh. Nếu artifact thiếu XSD/WSDL, hãy kiểm tra quy tắc resource copy và packaging; nếu thiếu JAXB classes, hãy kiểm tra plugin XJC, generated source roots và phase compile.
+Exact classes and paths depend on your generator. If the artifact lacks XSD/WSDL files, inspect resource copy and packaging rules; if it lacks JAXB classes, inspect the XJC plugin, generated source roots, and compile phase.
 
-Một smoke test hữu ích là **chạy chính JAR/WAR đã đóng gói ở môi trường sạch**, thay vì chỉ chạy từ IDE với filesystem mã nguồn.
+A valuable smoke test is **running the packaged JAR/WAR directly in a clean environment**, rather than running only from an IDE with the source filesystem present.
 
-### 9.2. Kiểm tra WSDL và XSD qua HTTP
+### 9.2. Verifying WSDL and XSD over HTTP
 
-Khi dịch vụ đang chạy với base URL local như ví dụ:
+When the service runs on the local base URL in the example:
 
 ~~~bash
 curl -i http://localhost:8080/ws/orders.wsdl
 curl -i http://localhost:8080/ws/orders-v1.xsd
 ~~~
 
-Kiểm tra:
+Check:
 
-1. HTTP status thành công, body có XML thực sự chứ không phải HTML trang lỗi.
-2. WSDL chứa operation `GetOrder`, input/output và binding SOAP 1.1 đúng.
-3. WSDL chứa `soap:address` mà client truy cập được.
-4. `xs:include schemaLocation="orders-v1.xsd"` giải quyết thành URL XSD tải được.
-5. XSD và WSDL cùng namespace, kiểu, tên root, phiên bản.
-6. Client generator đọc được WSDL **cùng toàn bộ các import/include**.
+1. HTTP status is successful and the body is real XML, not an HTML error page.
+2. WSDL contains the `GetOrder` operation, inputs/outputs, and exact SOAP 1.1 binding.
+3. WSDL contains a reachable `soap:address` for clients.
+4. `xs:include schemaLocation="orders-v1.xsd"` resolves to a downloadable XSD URL.
+5. XSD and WSDL share consistent namespaces, types, root names, and versions.
+6. Client generators parse the WSDL **along with all imports/includes**.
 
-Với reverse proxy, lặp lại các bước trên qua **public HTTPS URL**, vì cùng một ứng dụng có thể hoạt động nội bộ nhưng công bố địa chỉ không đúng cho bên ngoài.
+Behind a reverse proxy, repeat these checks via the **public HTTPS URL**, because the same app can work internally while advertising broken external addresses.
 
-### 9.3. Thử một SOAP request end-to-end
+### 9.3. Testing an End-to-End SOAP Request
 
-Ví dụ request SOAP 1.1:
+Sample SOAP 1.1 request:
 
 ~~~xml
 <soapenv:Envelope
@@ -635,7 +635,7 @@ Ví dụ request SOAP 1.1:
 </soapenv:Envelope>
 ~~~
 
-Response thành công theo hợp đồng:
+Expected contract-compliant response:
 
 ~~~xml
 <soapenv:Envelope
@@ -650,112 +650,112 @@ Response thành công theo hợp đồng:
 </soapenv:Envelope>
 ~~~
 
-Đối với hệ thống thật, test thêm dữ liệu không hợp lệ để thấy rõ cách schema validation/interceptor và exception resolver trả **SOAP Fault**. Đừng coi HTTP 200 hoặc việc đọc WSDL thành công là bằng chứng endpoint xử lý đúng.
+In real systems, also test invalid payloads to verify how schema validation/interceptors and exception resolvers return **SOAP Faults**. Never treat HTTP 200 or WSDL readability as proof that endpoints behave properly.
 
-## 10. Lỗi đóng gói và triển khai thường gặp
+## 10. Common Packaging and Deployment Errors
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách kiểm tra hoặc khắc phục |
+| Symptom | Likely Cause | How to Check or Fix |
 | --- | --- | --- |
-| Chạy trong IDE được, chạy JAR báo không tìm thấy XSD | Dùng `File("src/main/resources/...")` hoặc resource bị exclude | Kiểm tra artifact, dùng `ClassPathResource` |
-| `getFile()` lỗi khi chạy Boot JAR | Tệp nằm trong archive, không có file path vật lý | Dùng `getInputStream()` hoặc Resource API |
-| `GET /ws/orders.wsdl` trả 404 | WSDL bean name, servlet mapping/context path hoặc config autoconfiguration lệch | Kiểm tra bean, servlet và URL thực |
-| WSDL tải được, công cụ sinh client báo thiếu XSD | `schemaLocation` tham chiếu URL không tồn tại; thiếu XsdSchema bean | Mở URL schema thực từ WSDL |
-| XSD được đưa vào JAR nhưng không tải qua HTTP | Classpath không tự tạo static URL cho Spring-WS | Công bố bằng `XsdSchema` bean hoặc HTTP handler có chủ đích |
-| JAXB không tạo context được | Package sai, thiếu `ObjectFactory`/`jaxb.index`, class thiếu trong artifact | Kiểm tra generated sources và classpath |
-| JAXB dùng `javax.xml.bind` với runtime Jakarta | Sai thế hệ dependency/plugin sinh mã | Dùng XJC/JAXB tương thích Spring Boot 3+/Spring-WS 4.x |
-| Client gửi đúng class Java nhưng endpoint không chạy | Payload XML sai namespace/local name | So QName trên wire với `@PayloadRoot` |
-| WSDL dùng HTTPS ở ngoài nhưng address là HTTP nội bộ | Proxy/forwarded headers hoặc location transform sai | Tải WSDL qua public URL và sửa cấu hình |
-| Một `xs:import` ở tầng sâu trả 404 | Cây schema liên kết chưa được công bố đủ | Duyệt toàn bộ include/import và kiểm thử client generator |
-| Build xanh nhưng một branch không có generated JAXB | Plugin chỉ chạy ở profile IDE/local, không nằm trong lifecycle CI | Kiểm tra Maven/Gradle build config, generated source roots |
-| SOAP Fault chứa chi tiết nhạy cảm | Logging/fault resolver chưa được cấu hình đúng | Che dữ liệu, dùng lỗi hợp đồng rõ ràng |
-| WSDL thay đổi bất ngờ sau nâng phiên bản | Sinh WSDL động phụ thuộc framework/config | Diff WSDL, cân nhắc công bố tĩnh |
+| Works in IDE, packaged JAR reports missing XSD | Used `File("src/main/resources/...")` or resource excluded | Inspect artifact; switch to `ClassPathResource` |
+| `getFile()` fails in Boot JAR | File lives inside archive with no physical filesystem path | Use `getInputStream()` or Spring Resource API |
+| `GET /ws/orders.wsdl` returns 404 | Mismatched WSDL bean name, servlet mapping/context path, or autoconfig | Inspect bean names, servlet, and actual URL |
+| WSDL loads, client codegen reports missing XSD | `schemaLocation` points to nonexistent URL; missing `XsdSchema` bean | Open exact schema URL referenced in WSDL |
+| XSD is inside JAR yet fails HTTP GET | Classpath alone does not create Spring-WS HTTP routes | Expose explicitly via `XsdSchema` bean or HTTP handler |
+| JAXB fails to build context | Wrong package, missing `ObjectFactory`/`jaxb.index`, or class missing in artifact | Check generated sources and packaged classpath |
+| JAXB uses `javax.xml.bind` with Jakarta runtime | Generator/dependency generation mismatch | Use XJC/JAXB compatible with Spring Boot 3+/Spring-WS 4.x |
+| Client sends valid Java class yet endpoint does not run | Payload XML has wrong namespace/local name | Compare wire QName against `@PayloadRoot` |
+| External HTTPS WSDL advertises internal HTTP address | Misconfigured proxy/forwarded headers or location transform | Fetch WSDL via public URL and fix configuration |
+| Deeply nested `xs:import` returns 404 | Not all linked schemas in tree are exposed | Walk full include/import tree and run client generators |
+| Build green yet one branch lacks generated JAXB | Plugin bound only to IDE/local profile, omitted from CI lifecycle | Inspect Maven/Gradle build config and generated source roots |
+| SOAP Fault leaks sensitive details | Logging/fault resolver misconfigured | Mask sensitive data and return explicit contract faults |
+| WSDL changes unexpectedly after upgrade | Dynamic WSDL generation depends on framework/config | Diff WSDLs and consider static publication |
 
-### 10.1. Một chẩn đoán theo thứ tự
+### 10.1. Ordered Diagnostic Sequence
 
-Khi client thông báo “không gọi được SOAP service”, hãy kiểm tra theo hướng từ **artifact đến network**:
+When clients report "unable to call the SOAP service", investigate from **artifact to network**:
 
 ~~~mermaid
 flowchart TD
-    A["Artifact có WSDL/XSD/JAXB classes?"] --> B{"Có đủ?"}
-    B -- "Không" --> C["Sửa resource copy / XJC / packaging"]
-    B -- "Có" --> D["GET WSDL từ public URL"]
-    D --> E{"WSDL tải được?"}
-    E -- "Không" --> F["Kiểm tra servlet / bean name / routing"]
-    E -- "Có" --> G["Giải quyết mọi XSD include/import"]
-    G --> H{"Mọi XSD tải được?"}
-    H -- "Không" --> I["Sửa HTTP mapping và schemaLocation"]
-    H -- "Có" --> J["POST SOAP theo hợp đồng"]
-    J --> K["Kiểm tra QName, JAXB, validation, security và Fault"]
+    A["Does artifact have WSDL/XSD/JAXB classes?"] --> B{"All present?"}
+    B -- "No" --> C["Fix resource copy / XJC / packaging"]
+    B -- "Yes" --> D["GET WSDL from public URL"]
+    D --> E{"WSDL loads?"}
+    E -- "No" --> F["Check servlet / bean name / routing"]
+    E -- "Yes" --> G["Resolve all XSD includes/imports"]
+    G --> H{"All XSDs load?"}
+    H -- "No" --> I["Fix HTTP mappings and schemaLocation"]
+    H -- "Yes" --> J["POST contract-compliant SOAP"]
+    J --> K["Check QName, JAXB, validation, security, and Faults"]
 ~~~
 
-Cách này giúp tách lỗi thiếu tài nguyên với lỗi XML, protocol hoặc nghiệp vụ. Chẳng hạn một lỗi “endpoint không tìm thấy” có thể bắt nguồn từ QName sai, trong khi một lỗi “schema not found” do URL XSD 404 là vấn đề công bố hợp đồng.
+This separates missing-resource issues from XML, protocol, or business bugs. For example, "no endpoint found" may stem from a wrong QName, whereas "schema not found" from an XSD 404 is a contract publication issue.
 
-## 11. Bảo mật và quản lý tài nguyên theo môi trường
+## 11. Security and Environment-Based Resource Management
 
-WSDL/XSD là **tài liệu hợp đồng** và thường có thể được cung cấp cho đối tác đã được phép. Nhưng keystore, private key và password phục vụ WS-Security hoặc TLS là **tài nguyên nhạy cảm**, cần một quy trình cấp phát khác.
+WSDLs/XSDs are **contract documents** usually shareable with authorized partners. However, keystores, private keys, and passwords for WS-Security or TLS are **sensitive resources** requiring a separate provisioning pipeline.
 
-- **TLS/mTLS:** cấu hình truststore, keystore và chứng chỉ bằng secret manager, volume hoặc cơ chế phân phối bí mật của hạ tầng. Quản lý quyền đọc, gia hạn và thay thế chứng chỉ.
-- **WS-Security:** dùng interceptor/thư viện chuyên trách như WSS4J để xử lý XML Signature, encryption, token và timestamp; không chỉ đưa file chứng chỉ vào classpath rồi coi bảo mật đã hoàn chỉnh.
-- **XML parser:** chặn XXE/đọc DTD bên ngoài theo parser/provider sử dụng, giới hạn kích thước/depth và thời gian xử lý tài liệu.
-- **Validation:** dùng `PayloadValidatingInterceptor` hoặc cơ chế schema validation tương đương để từ chối payload sai XSD; vẫn phải kiểm tra nghiệp vụ và quyền truy cập.
-- **WSDL public endpoint:** cân nhắc chính sách truy cập tài liệu hợp đồng, tránh để URL nội bộ hoặc metadata nhạy cảm lọt vào tài liệu phát hành.
-- **SOAP Fault và logging:** trả mã lỗi rõ ràng, không lộ stack trace, credential, token hay toàn bộ payload nhạy cảm.
+- **TLS/mTLS:** provision truststores, keystores, and certificates via secret managers, mounted volumes, or infrastructure secret distribution. Manage read permissions, renewals, and rotation.
+- **WS-Security:** use dedicated interceptors/libraries like WSS4J for XML Signature, encryption, tokens, and timestamps; never assume dropping a certificate file onto the classpath completes security.
+- **XML parser:** block XXE and external DTDs per parser/provider, and cap document size, depth, and processing time.
+- **Validation:** use `PayloadValidatingInterceptor` or equivalent schema validation to reject invalid payloads; still enforce business rules and authorization checks.
+- **Public WSDL endpoint:** review access policies for contract docs to avoid exposing internal URLs or sensitive metadata in published artifacts.
+- **SOAP Faults and logging:** return clear fault codes without exposing stack traces, credentials, tokens, or full sensitive payloads.
 
-Không nên bundle private key vào JAR chung cho mọi môi trường. Nếu cần nhúng một **chứng chỉ công khai** hoặc schema để xác thực danh tính đối tác, đó là quyết định triển khai có kiểm soát, cần cơ chế cập nhật khi certificate rotation diễn ra.
+Never bundle private keys inside a shared JAR across environments. When embedding a **public certificate** or schema to verify partner identity is a controlled deployment choice, establish a rotation update mechanism.
 
-## 12. Kiểm thử khả năng tương thích sau đóng gói
+## 12. Testing Compatibility After Packaging
 
-Các bài test unit chỉ chạy trên class Java có thể bỏ sót lỗi WSDL/XSD nằm trong archive hoặc URL HTTP không khớp. Nên chia kiểm thử theo lớp:
+Unit tests running solely on Java classes miss missing archive resources or mismatched HTTP URLs. Layer your tests:
 
-| Lớp kiểm thử | Trọng tâm | Ví dụ |
+| Test Layer | Focus | Example |
 | --- | --- | --- |
-| **Build artifact** | Tệp WSDL/XSD và JAXB classes có trong JAR/WAR | Kiểm tra nội dung archive sau package |
-| **Resource startup** | `ClassPathResource` đọc được tài nguyên từ artifact | Smoke test chạy packaged app |
-| **WSDL/XSD publication** | GET WSDL, mọi schemaLocation đều giải quyết được | HTTP integration test |
-| **SOAP server** | Request đúng root QName được định tuyến và trả response hợp XSD | `MockWebServiceClient` |
-| **SOAP client** | JAXB marshal đúng XML và đọc response/Fault | `MockWebServiceServer` |
-| **Fault handling** | Lỗi schema, lỗi nghiệp vụ sinh SOAP Fault theo hợp đồng | Fault code/detail assertions |
-| **Security** | TLS/WS-Security được xác thực với chứng chỉ và timestamp | Test certificate, signature, policy |
-| **Interoperability** | Client khác nền tảng sinh từ WSDL công bố gọi được | .NET/Java client thực tế |
+| **Build artifact** | WSDL/XSD files and JAXB classes exist in JAR/WAR | Inspect archive entries after packaging |
+| **Resource startup** | `ClassPathResource` loads resources from artifact | Smoke test running packaged app |
+| **WSDL/XSD publication** | GET WSDL and all `schemaLocation` links resolve | HTTP integration test |
+| **SOAP server** | Matching root QName routes and returns XSD-valid response | `MockWebServiceClient` |
+| **SOAP client** | JAXB marshals valid XML and reads responses/Faults | `MockWebServiceServer` |
+| **Fault handling** | Schema and business errors produce contract SOAP Faults | Fault code/detail assertions |
+| **Security** | TLS/WS-Security verified with certificates and timestamps | Certificate, signature, and policy tests |
+| **Interoperability** | Cross-platform clients generated from published WSDL succeed | Real .NET/Java clients |
 
-Các ca tối thiểu:
+Minimum cases:
 
-1. `orders.wsdl` và `orders-v1.xsd` có mặt trong artifact; class JAXB cần thiết cũng tồn tại.
-2. Ứng dụng khởi động từ JAR/WAR mà không phụ thuộc đường dẫn `src/main/resources` trên máy build.
-3. Tải WSDL qua đúng domain/path public; mọi `xs:include` và `xs:import` đều không lỗi.
-4. Client sinh từ WSDL tạo request `{urn:example:orders:v1}GetOrderRequest`, endpoint nhận đúng và trả `GetOrderResponse`.
-5. Request thiếu `orderId` bị từ chối khi bật XSD validation; lỗi nghiệp vụ trả SOAP Fault thay vì response thành công.
-6. Nâng phiên bản XSD/WSDL có kiểm thử client cũ → server mới và client mới → server cũ theo cam kết tương thích.
-7. Khi bật WS-Security/TLS, thông điệp sai chữ ký, timestamp hoặc chứng chỉ không được tin cậy bị từ chối.
+1. `orders.wsdl` and `orders-v1.xsd` exist in the artifact; required JAXB classes are present.
+2. Application boots from the JAR/WAR with no dependency on `src/main/resources` on the build host.
+3. WSDL downloads via the public domain/path; all `xs:include` and `xs:import` links succeed.
+4. Client generated from WSDL emits `{urn:example:orders:v1}GetOrderRequest`; endpoint accepts it and returns `GetOrderResponse`.
+5. Request missing `orderId` is rejected when XSD validation is enabled; business errors return SOAP Faults rather than success responses.
+6. XSD/WSDL version bumps test old client → new server and new client → old server per compatibility commitments.
+7. With WS-Security/TLS enabled, messages with invalid signatures, expired timestamps, or untrusted certificates are rejected.
 
-Kiểm tra **XML trên đường truyền** quan trọng hơn việc chỉ xác minh object JAXB trong Java, bởi đối tác .NET hoặc nền tảng khác dùng WSDL, XSD và SOAP XML chứ không dùng class của bạn.
+Testing **XML on the wire** matters more than verifying Java JAXB objects alone, because .NET or other partner platforms consume your WSDL, XSD, and SOAP XML—not your Java classes.
 
-## 13. Quy trình thực hiện trong một dự án mới
+## 13. Practical Workflow for a New Project
 
-Một quy trình thực dụng có thể áp dụng:
+A pragmatic workflow you can follow:
 
-1. **Khóa hợp đồng dữ liệu:** viết XSD với QName, request/response, type, cardinality, rule/fault; quyết định dùng WSDL tĩnh hay sinh động.
-2. **Đặt tài nguyên theo quy ước:** XSD dưới `src/main/resources/xsd`; WSDL tĩnh dưới `src/main/resources/wsdl`; `.xjb` trong thư mục build-time riêng.
-3. **Cấu hình XJC Jakarta tương thích:** sinh Java từ XSD, giữ generated sources trong build output, không sửa tay.
-4. **Đăng ký Spring-WS:** cấu hình servlet, bean WSDL, bean XSD, JAXB marshaller, endpoint và SOAP client theo cùng QName/namespace.
-5. **Kiểm thử từ classpath:** đọc WSDL/XSD bằng Resource API, không truy cập dựa trên source directory.
-6. **Đóng gói rồi chạy artifact:** xác minh các entry WSDL/XSD/JAXB trong JAR/WAR và khởi động môi trường sạch.
-7. **Kiểm tra URL công bố:** tải WSDL, giải quyết include/import, kiểm tra soap:address qua tuyến truy cập thật.
-8. **Kiểm tra trao đổi SOAP:** gửi request hợp lệ/sai, xác nhận response, SOAP Fault, interceptor/WS-Security và chứng chỉ theo chính sách.
-9. **Chốt phiên bản phát hành:** lưu WSDL/XSD đã xác minh, diff các thay đổi và thử client đối tác trước triển khai.
+1. **Lock the data contract:** author XSD with QNames, requests/responses, types, cardinality, and fault rules; decide static vs. dynamic WSDL.
+2. **Place resources by convention:** XSD under `src/main/resources/xsd`; static WSDL under `src/main/resources/wsdl`; `.xjb` in a build-time directory.
+3. **Configure Jakarta-compatible XJC:** generate Java from XSD, keep generated sources in build output, never hand-edit.
+4. **Register Spring-WS:** configure servlet, WSDL bean, XSD bean, JAXB marshaller, endpoint, and SOAP client around the same QName/namespace.
+5. **Test from classpath:** read WSDL/XSD via Resource APIs, never source directory paths.
+6. **Package and run the artifact:** verify WSDL/XSD/JAXB entries in JAR/WAR and boot in a clean environment.
+7. **Verify published URLs:** download WSDL, resolve includes/imports, and verify `soap:address` through the real access path.
+8. **Verify SOAP exchanges:** send valid/invalid requests, check responses, SOAP Faults, interceptors/WS-Security, and certificates per policy.
+9. **Lock release versions:** archive verified WSDLs/XSDs, diff changes, and test partner clients prior to rollout.
 
-### Bài tập vận dụng
+### Applied Exercises
 
-**Bài 1.** Một file `orders.xsd` nằm trong `src/main/resources/xsd`, nhưng ứng dụng tìm bằng `new File("src/main/resources/xsd/orders.xsd")`. Giải thích vì sao chạy từ IDE được nhưng có thể lỗi trong Boot JAR; viết API thay thế.
+**Exercise 1.** `orders.xsd` resides in `src/main/resources/xsd`, yet the application looks it up via `new File("src/main/resources/xsd/orders.xsd")`. Explain why this works from an IDE but can fail inside a Boot JAR, and write the replacement API.
 
-**Bài 2.** WSDL được tải từ `https://api.example.com/ws/orders.wsdl` và tham chiếu `schemaLocation="orders-v1.xsd"`. Client sẽ thử lấy XSD từ URL nào? Bean nào trong Spring-WS có thể công bố tài nguyên tại URL đó?
+**Exercise 2.** The WSDL loads from `https://api.example.com/ws/orders.wsdl` and references `schemaLocation="orders-v1.xsd"`. Which URL will clients request for the XSD? Which Spring-WS bean exposes that resource at that URL?
 
-**Bài 3.** Đối tác thay `urn:example:orders:v1` bằng `urn:example:orders:v2` nhưng giữ nguyên tên file `orders.wsdl`. Những cấu hình và kiểm thử nào cần cập nhật, kể cả `@PayloadRoot`, JAXB package, schema và phiên bản client?
+**Exercise 3.** A partner replaces `urn:example:orders:v1` with `urn:example:orders:v2` while keeping filename `orders.wsdl` unchanged. Which configurations and tests must update, including `@PayloadRoot`, JAXB packages, schemas, and client versions?
 
-**Bài 4.** Sau build, archive có `orders.wsdl` và `orders-v1.xsd` nhưng không có `ObjectFactory.class`. Hãy chỉ ra các bước của build liên quan và lý do `Jaxb2Marshaller.setContextPath(...)` có thể thất bại.
+**Exercise 4.** After building, the archive contains `orders.wsdl` and `orders-v1.xsd` but lacks `ObjectFactory.class`. Identify the build steps involved and explain why `Jaxb2Marshaller.setContextPath(...)` can fail.
 
-**Bài 5.** Khi deploy sau reverse proxy, WSDL trả `soap:address` trỏ `http://localhost:8080/ws` dù endpoint public là HTTPS. Vì sao có thể xảy ra? Cần kiểm tra cấu hình servlet, transform, forwarded headers và WSDL như thế nào?
+**Exercise 5.** When deployed behind a reverse proxy, the WSDL returns `soap:address` pointing to `http://localhost:8080/ws` even though the public endpoint is HTTPS. Why does this happen? How should you inspect servlet config, transform settings, forwarded headers, and the WSDL?
 
-**Bài 6.** Nhóm dự án muốn đưa private key WS-Security vào `src/main/resources` vì “cần có trong JAR”. Hãy mô tả giải pháp cấp phát bí mật bằng môi trường triển khai và phân biệt với XSD/WSDL công bố cho đối tác.
+**Exercise 6.** The project team wants to put a WS-Security private key inside `src/main/resources` because "it has to be in the JAR". Describe an environment-based secret provisioning solution and distinguish it from XSDs/WSDLs exposed to partners.
 
-**Ghi nhớ:** Đóng gói Spring-WS đúng nghĩa là bảo đảm **tài nguyên contract trên classpath, mã JAXB đã biên dịch, URL WSDL/XSD công bố và SOAP endpoint thực tế** cùng nói một ngôn ngữ. `.xjb` chủ yếu phục vụ build; `ClassPathResource` phục vụ runtime; WSDL/XSD có trong JAR vẫn cần ánh xạ HTTP; và chỉ kiểm thử artifact chạy thật mới xác nhận tích hợp SOAP ổn định.
+**Key Takeaway:** Proper Spring-WS packaging ensures **classpath contract resources, compiled JAXB code, exposed WSDL/XSD URLs, and live SOAP endpoints** all speak the same language. `.xjb` serves the build; `ClassPathResource` serves runtime; WSDL/XSD inside a JAR still require HTTP mappings; and only testing the runnable packaged artifact confirms stable SOAP integration.

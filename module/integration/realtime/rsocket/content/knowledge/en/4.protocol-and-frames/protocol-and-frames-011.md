@@ -1,87 +1,87 @@
-# Đọc sơ đồ trình tự frame để hiểu một lần trao đổi RSocket
+# Reading Frame Sequence Diagrams to Understand an RSocket Exchange
 
-Khi xem log hoặc sơ đồ giao tiếp RSocket, ta thường gặp các tên như `SETUP`, `REQUEST_RESPONSE`, `REQUEST_STREAM`, `PAYLOAD`, `REQUEST_N`, `CANCEL` và `ERROR`. Đây là tên các frame hoặc tín hiệu ở tầng protocol. Nếu chỉ nhìn tên mà không biết ai gửi, frame thuộc stream nào và nó làm thay đổi trạng thái gì, rất dễ nhầm một lần trao đổi đơn giản với một phiên streaming kéo dài.
+When reviewing RSocket logs or communication diagrams, you often see names such as `SETUP`, `REQUEST_RESPONSE`, `REQUEST_STREAM`, `PAYLOAD`, `REQUEST_N`, `CANCEL`, and `ERROR`. These are frame or signal names at the protocol layer. If you only read the names without knowing who sent them, which stream they belong to, and what state they change, it is easy to mistake a single exchange for a long-running streaming session.
 
-Bài này hướng dẫn cách đọc sơ đồ trình tự frame từ lúc transport được mở, phiên RSocket được thiết lập, đến khi client gửi request, server trả payload, hai bên điều tiết demand và kết thúc stream. Các ví dụ tập trung vào bốn kiểu tương tác RSocket: request-response, fire-and-forget, request-stream và request-channel. Mục tiêu là đọc được luồng trao đổi và lần theo nguyên nhân khi một stream hoàn tất, bị hủy hoặc gặp lỗi.
+This lesson explains how to read frame sequence diagrams from transport opening and RSocket session setup through client requests, server payload delivery, demand throttling, and stream termination. Examples focus on RSocket's four interaction models: request-response, fire-and-forget, request-stream, and request-channel. The goal is to trace an exchange and track down why a stream completed, canceled, or failed.
 
-## 1. Sơ đồ trình tự đang mô tả điều gì?
+## 1. What Is a Sequence Diagram Describing?
 
-Sequence diagram đặt các thành phần tham gia theo chiều ngang và thời gian theo chiều dọc. Mỗi mũi tên biểu diễn một hành động hoặc một thông điệp từ bên gửi đến bên nhận. Khi sơ đồ mô tả RSocket ở mức protocol, nhãn trên mũi tên nên cho biết ít nhất:
+A sequence diagram lays out participants horizontally and time vertically. Each arrow represents an action or message from sender to receiver. When a diagram describes RSocket at the protocol level, arrow labels should show at least:
 
-- **Frame type:** frame nào được gửi, ví dụ `REQUEST_STREAM` hay `PAYLOAD`.
-- **Stream ID:** frame thuộc tương tác nào; các frame của cùng một stream dùng cùng ID.
-- **Payload/metadata:** dữ liệu nghiệp vụ hoặc metadata được gửi kèm, nếu có.
-- **Flags và demand:** payload có phải phần tử tiếp theo hay đã hoàn tất chiều phát; bên nhận đã yêu cầu bao nhiêu phần tử.
-- **Kết quả:** stream tiếp tục, hoàn tất, bị hủy hay kết thúc bằng lỗi.
+- **Frame type:** which frame is sent, such as `REQUEST_STREAM` or `PAYLOAD`.
+- **Stream ID:** which interaction the frame belongs to; frames of the same stream share the same ID.
+- **Payload/metadata:** accompanying business data or metadata, if any.
+- **Flags and demand:** whether a payload is a next item or completes a sending direction; how many items the receiver requested.
+- **Outcome:** whether the stream continues, completes, is canceled, or ends in an error.
 
-Một sơ đồ ở mức ứng dụng có thể chỉ ghi “client gọi API” và “server trả dữ liệu”. Sơ đồ frame cần chi tiết hơn: lời gọi đó được mở bằng frame nào, response là `PAYLOAD` hay `ERROR`, và stream kết thúc bằng tín hiệu nào. Không phải mọi sơ đồ đều cần vẽ từng byte hoặc từng frame điều khiển; hãy chọn mức chi tiết đủ để trả lời câu hỏi đang điều tra.
+An application-level diagram might simply write "client calls API" and "server returns data". A frame diagram needs more detail: which frame opened that call, whether the reply is `PAYLOAD` or `ERROR`, and which signal ended the stream. Not every diagram needs every byte or every control frame; pick the level of detail sufficient to answer the question under investigation.
 
-### 1.1. Phân biệt transport, phiên và stream
+### 1.1. Distinguishing Transport, Session, and Stream
 
-| Lớp | Vai trò | Ví dụ |
+| Layer | Role | Examples |
 |---|---|---|
-| Transport | Tạo đường truyền giữa hai đầu và chuyển byte/frame. | TCP/TLS hoặc WebSocket/WSS. |
-| RSocket connection/session | Trao đổi setup và các frame điều khiển ở cấp kết nối. | `SETUP`, `KEEPALIVE`, `METADATA_PUSH`. |
-| RSocket stream | Đại diện cho một tương tác độc lập trên kết nối. | Request-response lấy trạng thái hoặc request-stream theo dõi giá. |
-| Payload nghiệp vụ | Nội dung mà ứng dụng hiểu và xử lý. | `StockQuery`, `PriceUpdate`, `DeviceCommand`. |
+| Transport | Establishes the channel between two endpoints and carries bytes/frames. | TCP/TLS or WebSocket/WSS. |
+| RSocket connection/session | Exchanges setup and connection-level control frames. | `SETUP`, `KEEPALIVE`, `METADATA_PUSH`. |
+| RSocket stream | Represents an independent interaction on the connection. | Request-response fetching status or request-stream watching prices. |
+| Business payload | Content understood and processed by the application. | `StockQuery`, `PriceUpdate`, `DeviceCommand`. |
 
-Một kết nối RSocket có thể mang nhiều stream đồng thời. Vì vậy, `CANCEL` của một stream không đồng nghĩa đóng transport; một response hoàn tất cũng không có nghĩa toàn bộ session đã kết thúc. Khi đọc sơ đồ, hãy luôn xác định mũi tên đang tác động đến transport, connection hay một stream cụ thể.
+An RSocket connection can carry many concurrent streams. Therefore, `CANCEL` on one stream does not mean closing the transport; one response completing does not mean the entire session has ended. When reading a diagram, always verify whether an arrow affects the transport, the connection, or a specific stream.
 
-## 2. Kết nối và thiết lập phiên RSocket
+## 2. Connecting and Establishing an RSocket Session
 
-RSocket chạy trên một transport được hỗ trợ. Với TCP, client mở kết nối TCP và có thể thiết lập TLS trước khi trao đổi frame RSocket. Với WebSocket, hai phía hoàn tất HTTP Upgrade để có kênh WebSocket; khi đó frame RSocket được truyền qua transport WebSocket. Handshake TCP/TLS hoặc HTTP Upgrade thuộc tầng transport, chưa phải là `REQUEST_RESPONSE` hay một tương tác nghiệp vụ.
+RSocket runs over a supported transport. With TCP, the client opens a TCP connection and may establish TLS before exchanging RSocket frames. With WebSocket, both sides complete an HTTP Upgrade to obtain a WebSocket channel; RSocket frames are then sent over the WebSocket transport. TCP/TLS handshakes or HTTP Upgrades happen at the transport layer and are not `REQUEST_RESPONSE` or business interactions.
 
-Sau khi transport sẵn sàng, bên khởi tạo gửi frame `SETUP` để bắt đầu phiên RSocket. `SETUP` dùng stream ID bằng `0` và mang các thông tin ban đầu như phiên bản protocol, keepalive interval, lifetime, MIME type của data và metadata, cùng setup payload nếu có. Nếu server không chấp nhận thiết lập, nó có thể trả `ERROR` ở cấp connection với stream ID `0`; khi đó chưa có stream nghiệp vụ nào được mở.
+Once the transport is ready, the initiator sends a `SETUP` frame to start the RSocket session. `SETUP` uses stream ID `0` and carries initial parameters such as protocol version, keepalive interval, lifetime, data and metadata MIME types, and optional setup payload. If the server rejects setup, it can return a connection-level `ERROR` with stream ID `0`; at that point no business streams have been opened.
 
 ```mermaid
 sequenceDiagram
     participant C as RSocket Client
     participant T as Transport
     participant S as RSocket Server
-    C->>T: Mở TCP/TLS hoặc WebSocket
-    T-->>C: Transport sẵn sàng
+    C->>T: Open TCP/TLS or WebSocket
+    T-->>C: Transport ready
     C->>S: SETUP (streamId=0, version, keepalive, MIME types)
-    alt Server chấp nhận thiết lập
-        Note over C,S: Phiên sẵn sàng cho các tương tác
-    else Server từ chối thiết lập
+    alt Server accepts setup
+        Note over C,S: Session ready for interactions
+    else Server rejects setup
         S-->>C: ERROR (streamId=0, setup failure)
     end
 ```
 
-Trong luồng thông thường, server không cần gửi một frame “SETUP ACK” riêng để xác nhận setup. Client bắt đầu mở stream sau khi phiên được thiết lập thành công theo transport/implementation. Nếu tính năng lease được bật, server có thể gửi `LEASE` để giới hạn số request mà client được phép khởi tạo trong một khoảng thời gian; đây là cơ chế tùy chọn, không phải bước bắt buộc của mọi phiên.
+In the normal flow, the server does not need to send a separate "SETUP ACK" frame to confirm setup. The client begins opening streams after the session is established per transport/implementation. If leasing is enabled, the server can send `LEASE` to limit how many requests the client is allowed to initiate over a period; this is optional and not a mandatory step in every session.
 
-### 2.1. Stream ID giúp ghép frame với tương tác
+### 2.1. Stream ID Connects Frames to Interactions
 
-Mỗi tương tác RSocket có stream ID. Các frame mở đầu do client khởi tạo thường dùng ID lẻ; các tương tác do server khởi tạo dùng ID chẵn. Stream ID `0` được dành cho frame ở cấp connection, chẳng hạn `SETUP`, `KEEPALIVE` hoặc `METADATA_PUSH`.
+Every RSocket interaction has a stream ID. Opening frames initiated by the client normally use odd IDs; interactions initiated by the server use even IDs. Stream ID `0` is reserved for connection-level frames such as `SETUP`, `KEEPALIVE`, or `METADATA_PUSH`.
 
-Ví dụ, client có thể mở request-response với stream ID `1`, request-stream với ID `3` và request-channel với ID `5`. Đây chỉ là ví dụ minh họa; ứng dụng không tự chọn ID tùy ý mà implementation RSocket quản lý việc cấp ID. Response và frame điều khiển của một tương tác tiếp tục mang đúng ID của stream đó.
+For example, a client can open a request-response with stream ID `1`, a request-stream with ID `3`, and a request-channel with ID `5`. These are illustrative examples; applications do not pick IDs arbitrarily, as the RSocket implementation manages ID allocation. Responses and control frames for an interaction continue carrying that stream's ID.
 
-Khi đọc log, hãy nhóm các frame theo stream ID trước khi suy luận thứ tự nghiệp vụ. Hai frame liên tiếp trên kết nối có thể thuộc hai stream khác nhau. Nếu bỏ qua ID, ta có thể tưởng một payload là response của request khác hoặc cho rằng một stream đã hoàn tất khi thực tế chỉ stream bên cạnh kết thúc.
+When reading logs, group frames by stream ID before inferring business order. Two consecutive frames on the wire can belong to two different streams. Ignoring the ID can cause you to mistake one request's payload for another's response, or think a stream completed when only an adjacent stream finished.
 
-## 3. Đọc một lần request-response
+## 3. Reading a Request-Response Exchange
 
-Request-response là ví dụ đơn giản nhất để bắt đầu đọc frame. Client gửi một request và server trả về tối đa một response. Ở tầng protocol, client mở tương tác bằng `REQUEST_RESPONSE`; server trả một `PAYLOAD` có cờ `NEXT` và `COMPLETE`, hoặc trả `ERROR` nếu xử lý thất bại.
+Request-response is the simplest example to begin reading frames. The client sends one request and the server returns at most one response. At the protocol level, the client opens the interaction with `REQUEST_RESPONSE`; the server returns one `PAYLOAD` carrying `NEXT` and `COMPLETE` flags, or returns `ERROR` if processing fails.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: REQUEST_RESPONSE (streamId=1, StockQuery)
-    Note right of S: Xử lý một request
+    Note right of S: Process one request
     S-->>C: PAYLOAD (streamId=1, NEXT | COMPLETE, Stock)
-    Note over C,S: Stream 1 kết thúc; connection vẫn mở
+    Note over C,S: Stream 1 ends; connection stays open
 ```
 
-Đọc sơ đồ theo từng bước:
+Reading the diagram step by step:
 
-1. `REQUEST_RESPONSE` mở stream `1` và mang payload request ban đầu.
-2. Server giải mã payload, định tuyến đến handler và thực hiện nghiệp vụ.
-3. Server gửi `PAYLOAD` với `NEXT` để chuyển response; cờ `COMPLETE` cho biết phía server đã hoàn tất chiều phát trên stream.
-4. Client nhận response; stream `1` kết thúc, nhưng các stream khác trên cùng connection vẫn có thể hoạt động.
+1. `REQUEST_RESPONSE` opens stream `1` and carries the initial request payload.
+2. The server decodes the payload, routes it to a handler, and executes business logic.
+3. The server sends `PAYLOAD` with `NEXT` to deliver the response; `COMPLETE` indicates the server finished its sending direction on the stream.
+4. The client receives the response; stream `1` ends, while other streams on the same connection can keep running.
 
-Nếu server không thể xử lý, thay cho response payload nó có thể gửi `ERROR` trên stream `1`. Đây là lỗi của tương tác đó; nó không nhất thiết đóng connection. Nếu transport bị đóng, tất cả stream đang dùng transport mới bị ảnh hưởng.
+If the server cannot process it, instead of a response payload it can send `ERROR` on stream `1`. This is an error for that interaction; it does not necessarily close the connection. Only if the transport closes are all streams using that transport affected.
 
-Trong Spring Boot, handler thường được viết ở mức message thay vì tự tạo frame:
+In Spring Boot, handlers are usually written at the message level rather than building frames manually:
 
 ```java
 @Controller
@@ -100,7 +100,7 @@ class StockController {
 }
 ```
 
-Client dùng `RSocketRequester`:
+The client uses `RSocketRequester`:
 
 ```java
 Mono<Stock> stock = requester
@@ -109,28 +109,28 @@ Mono<Stock> stock = requester
     .retrieveMono(Stock.class);
 ```
 
-`@MessageMapping` và `retrieveMono` là API ở tầng ứng dụng. Runtime Spring/RSocket chuyển lời gọi đó thành frame `REQUEST_RESPONSE` và `PAYLOAD` tương ứng. Khi debug, có thể đối chiếu log ở tầng ứng dụng với sơ đồ frame để xác định request đã được mở, handler có phản hồi và stream kết thúc như dự kiến hay chưa.
+`@MessageMapping` and `retrieveMono` are application-layer APIs. The Spring/RSocket runtime translates those calls into `REQUEST_RESPONSE` and `PAYLOAD` frames. When debugging, correlate application logs with frame diagrams to see whether the request was opened, whether the handler replied, and whether the stream ended as expected.
 
-## 4. Đọc fire-and-forget
+## 4. Reading Fire-and-Forget
 
-Fire-and-forget dùng khi bên gửi cần chuyển một payload nhưng không cần response nghiệp vụ. Client mở tương tác bằng `REQUEST_FNF`; server tiếp nhận và xử lý theo chính sách của ứng dụng. Protocol không yêu cầu server gửi response payload cho request đó.
+Fire-and-forget is used when the sender needs to deliver a payload without expecting a business response. The client opens the interaction with `REQUEST_FNF`; the server receives and processes it per application policy. The protocol does not require the server to send a response payload for that request.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: REQUEST_FNF (streamId=3, TelemetryEvent)
-    Note right of S: Tiếp nhận và xử lý event
-    Note over C,S: Không có response payload cho stream này
+    Note right of S: Receive and process event
+    Note over C,S: No response payload for this stream
 ```
 
-Không có response không đồng nghĩa server đã lưu dữ liệu bền vững hoặc nghiệp vụ chắc chắn thành công. Client không nhận được xác nhận xử lý từ server qua tương tác fire-and-forget. Nếu cần biết kết quả, hãy dùng request-response, request-channel hoặc một cơ chế acknowledgement riêng. Nếu cần gửi sự kiện có thể retry, hãy thiết kế event ID/idempotency để tránh xử lý trùng.
+Having no response does not mean the server persisted data durably or succeeded in business processing. The client receives no processing confirmation from the server through a fire-and-forget interaction. If you need to know the outcome, use request-response, request-channel, or a separate acknowledgment mechanism. If events can be retried, design event IDs/idempotency to prevent duplicate processing.
 
-Fire-and-forget cũng không phải cách “bỏ qua backpressure để gửi vô hạn”. Ứng dụng vẫn cần giới hạn tốc độ, bộ đệm và số request đang chờ theo khả năng của hệ thống. Việc không có response chỉ nói về kiểu tương tác, không xóa bỏ giới hạn tài nguyên ở client, server hoặc transport.
+Fire-and-forget is also not a way to "bypass backpressure and send infinitely". Applications still need rate limits, buffer bounds, and in-flight request limits matched to system capacity. Lacking a response describes the interaction style, not the removal of resource constraints on the client, server, or transport.
 
-## 5. Đọc request-stream và demand
+## 5. Reading Request-Stream and Demand
 
-Request-stream được dùng khi client gửi một request ban đầu và muốn nhận nhiều payload từ server. Frame mở đầu là `REQUEST_STREAM`; frame này mang request payload và giá trị `initialRequestN`, tức số payload ban đầu mà client sẵn sàng nhận. Khi cần thêm dữ liệu, client gửi `REQUEST_N` trên cùng stream.
+Request-stream is used when the client sends one initial request and wants to receive multiple payloads from the server. The opening frame is `REQUEST_STREAM`; it carries the request payload and an `initialRequestN` value—the initial number of payloads the client is ready to receive. When more data is needed, the client sends `REQUEST_N` on the same stream.
 
 ```mermaid
 sequenceDiagram
@@ -139,19 +139,19 @@ sequenceDiagram
     C->>S: REQUEST_STREAM (streamId=5, initialRequestN=2, QuoteQuery)
     S-->>C: PAYLOAD (streamId=5, NEXT, Quote 1)
     S-->>C: PAYLOAD (streamId=5, NEXT, Quote 2)
-    Note over C: Đã nhận đủ demand ban đầu
+    Note over C: Initial demand satisfied
     C->>S: REQUEST_N (streamId=5, n=2)
     S-->>C: PAYLOAD (streamId=5, NEXT, Quote 3)
     S-->>C: PAYLOAD (streamId=5, NEXT | COMPLETE, Quote 4)
 ```
 
-Trong ví dụ, client mở stream `5` và yêu cầu ban đầu hai phần tử. Server gửi hai payload. Khi client yêu cầu thêm hai phần tử bằng `REQUEST_N`, server có thể tiếp tục phát dữ liệu. Cuối cùng server gửi payload cuối cùng với cả `NEXT` và `COMPLETE`, nghĩa là payload đó là một phần tử dữ liệu và cũng kết thúc chiều phát của server.
+In this example, the client opens stream `5` and initially requests two elements. The server sends two payloads. When the client asks for two more elements via `REQUEST_N`, the server can continue emitting data. Finally, the server sends the last payload with both `NEXT` and `COMPLETE`, meaning that payload is a data item and also ends the server's sending direction.
 
-`REQUEST_N` thể hiện demand từ bên nhận đến bên phát. Nó không phải lệnh “server gửi đúng N frame ngay lập tức”; đó là số phần tử bổ sung mà bên phát được phép phát theo flow control. Server có thể phát ít hơn nếu nguồn dữ liệu chưa có phần tử mới. Nếu client không yêu cầu thêm, server phải tôn trọng demand và không tiếp tục phát payload tùy ý trên stream đó.
+`REQUEST_N` expresses demand from receiver to sender. It is not a command saying "server, send N frames immediately"; it is the additional number of elements the sender is permitted to emit under flow control. The server may emit fewer if the source does not have new items yet. If the client does not request more, the server must respect demand and refrain from arbitrarily emitting payloads on that stream.
 
-Client có thể hủy stream bằng `CANCEL` nếu người dùng không còn cần dữ liệu. Khi đó server cần hủy subscription hoặc công việc liên quan để giải phóng tài nguyên. Nếu server kết thúc bằng lỗi, nó gửi `ERROR` trên stream ID tương ứng.
+The client can cancel the stream with `CANCEL` if the user no longer needs data. The server must then cancel the underlying subscription or work to release resources. If the server terminates with an error, it sends `ERROR` on the corresponding stream ID.
 
-Trong Spring, handler trả về `Flux<T>` thường biểu diễn response stream:
+In Spring, a handler returning `Flux<T>` typically represents a response stream:
 
 ```java
 @MessageMapping("quotes.{symbol}")
@@ -160,7 +160,7 @@ Flux<Quote> watch(@DestinationVariable String symbol) {
 }
 ```
 
-Client nhận stream:
+Client receiving the stream:
 
 ```java
 Flux<Quote> quotes = requester
@@ -168,43 +168,43 @@ Flux<Quote> quotes = requester
     .retrieveFlux(Quote.class);
 ```
 
-Khi downstream tiêu thụ `Flux`, demand của Reactive Streams được runtime ánh xạ sang flow control RSocket. Vì vậy, người viết handler thường không cần tự gửi `REQUEST_N`; cần hiểu frame để quan sát hành vi và thiết kế nguồn dữ liệu tôn trọng demand.
+When downstream consumes `Flux`, Reactive Streams demand is mapped by the runtime onto RSocket flow control. Therefore, handler authors usually do not send `REQUEST_N` directly; understanding the frame helps observe behavior and design data sources that respect demand.
 
-## 6. Đọc request-channel: hai hướng dữ liệu trên cùng stream
+## 6. Reading Request-Channel: Two Data Directions on One Stream
 
-Request-channel dùng khi client vừa gửi một stream payload đến server, vừa nhận một stream payload từ server trong cùng tương tác. Frame mở đầu là `REQUEST_CHANNEL`; ngoài payload ban đầu, nó mang `initialRequestN` để client cho server biết nhu cầu ban đầu đối với response stream.
+Request-channel is used when the client both sends a stream of payloads to the server and receives a stream of payloads from the server within the same interaction. The opening frame is `REQUEST_CHANNEL`; besides the initial payload, it carries `initialRequestN` to tell the server the initial demand for the response stream.
 
-Sau đó, client có thể gửi thêm `PAYLOAD` cho các lệnh tiếp theo. Server có thể gửi `REQUEST_N` để yêu cầu thêm phần tử từ luồng lệnh của client. Ở hướng ngược lại, client có thể gửi `REQUEST_N` để yêu cầu thêm sự kiện từ server. Hai chiều có demand riêng vì mỗi phía vừa là producer của luồng này vừa là consumer của luồng kia.
+Afterward, the client can send additional `PAYLOAD`s for subsequent commands. The server can send `REQUEST_N` to request more items from the client's command stream. In the opposite direction, the client can send `REQUEST_N` to request more events from the server. Both directions have separate demand because each side is simultaneously producer for one flow and consumer for the other.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: REQUEST_CHANNEL (streamId=7, initialRequestN=2, Command 1)
-    Note over C,S: Một stream có hai hướng payload
+    Note over C,S: One stream with two payload directions
     S-->>C: PAYLOAD (streamId=7, NEXT, Event 1)
     S-->>C: PAYLOAD (streamId=7, NEXT, Event 2)
-    C->>S: REQUEST_N (streamId=7, n=2) - cần thêm event
-    S->>C: REQUEST_N (streamId=7, n=2) - cần thêm command
+    C->>S: REQUEST_N (streamId=7, n=2) - need more events
+    S->>C: REQUEST_N (streamId=7, n=2) - need more commands
     C->>S: PAYLOAD (streamId=7, NEXT, Command 2)
     C->>S: PAYLOAD (streamId=7, NEXT, Command 3)
-    C->>S: PAYLOAD (streamId=7, COMPLETE) - client hết lệnh
+    C->>S: PAYLOAD (streamId=7, COMPLETE) - client out of commands
     S-->>C: PAYLOAD (streamId=7, NEXT | COMPLETE, Final Event)
 ```
 
-Cách đọc sơ đồ:
+How to read the diagram:
 
-1. Client mở stream `7` bằng `REQUEST_CHANNEL`, gửi lệnh đầu tiên và thông báo demand ban đầu cho response stream.
-2. Server gửi các event theo demand ban đầu.
-3. Client gửi `REQUEST_N` để yêu cầu thêm event từ server.
-4. Server gửi `REQUEST_N` theo chiều ngược lại để yêu cầu thêm command từ client.
-5. Client tiếp tục gửi command bằng `PAYLOAD`.
-6. Client gửi `PAYLOAD` có cờ `COMPLETE` để báo đã hoàn tất chiều phát command. Server vẫn có thể gửi các event còn lại.
-7. Server gửi event cuối cùng với `NEXT | COMPLETE` để kết thúc chiều response.
+1. The client opens stream `7` with `REQUEST_CHANNEL`, sends the first command, and announces initial demand for the response stream.
+2. The server sends events according to initial demand.
+3. The client sends `REQUEST_N` to ask for more events from the server.
+4. The server sends `REQUEST_N` in the reverse direction to ask for more commands from the client.
+5. The client continues sending commands via `PAYLOAD`.
+6. The client sends `PAYLOAD` with the `COMPLETE` flag to indicate it finished its command-sending direction. The server can still emit remaining events.
+7. The server sends the final event with `NEXT | COMPLETE` to end the response direction.
 
-Sơ đồ cho thấy vì sao `REQUEST_CHANNEL` không chỉ là một request-response kéo dài. Cả hai phía có thể phát nhiều payload và điều tiết demand theo hướng mình đang nhận. Việc một phía hoàn tất chiều phát không tự động đóng chiều còn lại; `CANCEL` mới là tín hiệu hủy stream khi bên khởi tạo không còn muốn tiếp tục nhận tương tác.
+This diagram shows why `REQUEST_CHANNEL` is not just a prolonged request-response. Both sides can emit multiple payloads and throttle demand in the direction they receive. One side finishing its sending direction does not automatically close the other direction; `CANCEL` is the stream-cancellation signal when the initiator no longer wants to continue the interaction.
 
-Trong Spring Messaging, một phương thức nhận `Flux<Command>` và trả về `Flux<Event>` thường được ánh xạ thành request-channel:
+In Spring Messaging, a method accepting `Flux<Command>` and returning `Flux<Event>` is typically mapped to request-channel:
 
 ```java
 @MessageMapping("device.control")
@@ -213,7 +213,7 @@ Flux<DeviceEvent> control(Flux<DeviceCommand> commands) {
 }
 ```
 
-Client gửi publisher và nhận response stream qua cùng route:
+The client sends a publisher and receives a response stream on the same route:
 
 ```java
 Flux<DeviceEvent> events = requester
@@ -222,48 +222,48 @@ Flux<DeviceEvent> events = requester
     .retrieveFlux(DeviceEvent.class);
 ```
 
-Đây là API cấp ứng dụng. Runtime chịu trách nhiệm tạo `REQUEST_CHANNEL`, các `PAYLOAD`, `REQUEST_N` và tín hiệu kết thúc tương ứng. Khi đọc log, cần kiểm tra cùng stream ID và cả hai hướng thay vì chỉ nhìn một chiều message.
+This is an application-level API. The runtime handles creating `REQUEST_CHANNEL`, `PAYLOAD`s, `REQUEST_N`, and corresponding termination signals. When reading logs, inspect the same stream ID across both directions rather than looking at only one message direction.
 
-## 7. Đọc các frame và flag thường gặp
+## 7. Reading Common Frames and Flags
 
-Tên frame cho biết loại hành động protocol. Một số thông tin như `NEXT` và `COMPLETE` là flag trên frame `PAYLOAD`, không phải các frame type độc lập.
+Frame names indicate the type of protocol action. Certain indicators like `NEXT` and `COMPLETE` are flags on the `PAYLOAD` frame rather than standalone frame types.
 
-| Frame hoặc flag | Ý nghĩa khi đọc sơ đồ | Phạm vi |
+| Frame or flag | Meaning when reading a diagram | Scope |
 |---|---|---|
-| `SETUP` | Bắt đầu phiên RSocket, trao đổi tham số ban đầu. | Connection, stream ID `0`. |
-| `REQUEST_RESPONSE` | Mở tương tác một request, tối đa một response. | Một stream. |
-| `REQUEST_FNF` | Gửi một payload không chờ response nghiệp vụ. | Một stream. |
-| `REQUEST_STREAM` | Mở stream response từ server và gửi demand ban đầu. | Một stream. |
-| `REQUEST_CHANNEL` | Mở tương tác có stream payload ở cả hai hướng và demand ban đầu cho response. | Một stream. |
-| `PAYLOAD` | Mang data, metadata hoặc cả hai; có thể mang các flag. | Một stream. |
-| `REQUEST_N` | Consumer yêu cầu producer gửi thêm một số lượng payload. | Một stream. |
-| `CANCEL` | Hủy tương tác/stream đang hoạt động. | Một stream. |
-| `ERROR` | Báo lỗi; stream ID `0` dùng cho lỗi cấp connection/setup, ID khác dùng cho stream tương ứng. | Connection hoặc stream. |
-| `KEEPALIVE` | Duy trì connection và hỗ trợ phát hiện peer không còn phản hồi. | Connection, stream ID `0`. |
-| `METADATA_PUSH` | Đẩy metadata ở cấp connection, không mở stream nghiệp vụ. | Connection, stream ID `0`. |
-| `LEASE` | Cấp quyền khởi tạo một số request trong thời hạn nhất định nếu lease được bật. | Connection, stream ID `0`. |
+| `SETUP` | Starts an RSocket session, exchanges initial parameters. | Connection, stream ID `0`. |
+| `REQUEST_RESPONSE` | Opens an interaction with one request and at most one response. | One stream. |
+| `REQUEST_FNF` | Sends one payload without awaiting a business response. | One stream. |
+| `REQUEST_STREAM` | Opens a response stream from the server and sends initial demand. | One stream. |
+| `REQUEST_CHANNEL` | Opens an interaction with payload streams in both directions and initial demand for responses. | One stream. |
+| `PAYLOAD` | Carries data, metadata, or both; may carry flags. | One stream. |
+| `REQUEST_N` | Consumer asks producer to emit an additional number of payloads. | One stream. |
+| `CANCEL` | Cancels an active interaction/stream. | One stream. |
+| `ERROR` | Reports an error; stream ID `0` is for connection/setup errors, non-zero IDs are for the corresponding stream. | Connection or stream. |
+| `KEEPALIVE` | Keeps connection alive and helps detect an unresponsive peer. | Connection, stream ID `0`. |
+| `METADATA_PUSH` | Pushes metadata at connection level without opening a business stream. | Connection, stream ID `0`. |
+| `LEASE` | Grants permission to initiate a number of requests within a time limit if leasing is enabled. | Connection, stream ID `0`. |
 
-### 7.1. Các flag của PAYLOAD
+### 7.1. PAYLOAD Flags
 
-`PAYLOAD` là frame mang nội dung. Các flag quan trọng gồm:
+`PAYLOAD` is the content-carrying frame. Important flags include:
 
-- **`NEXT`:** frame mang một payload tiếp theo trong stream. Payload có thể chứa data, metadata hoặc cả hai.
-- **`COMPLETE`:** bên gửi đã hoàn tất chiều phát dữ liệu của mình trên stream.
-- **`FOLLOWS`:** payload hiện tại là một phần của payload được phân mảnh; các fragment tiếp theo còn phải được ghép trước khi xử lý như một payload hoàn chỉnh.
+- **`NEXT`:** frame carries a next payload in the stream. Payload can hold data, metadata, or both.
+- **`COMPLETE`:** sender has finished its sending direction on the stream.
+- **`FOLLOWS`:** current payload is part of a fragmented payload; subsequent fragments must still be reassembled before processing as one complete payload.
 
-`NEXT` và `COMPLETE` có thể xuất hiện cùng nhau. Ví dụ `PAYLOAD(NEXT | COMPLETE)` vừa mang phần tử cuối cùng vừa báo hoàn tất chiều phát. `PAYLOAD(COMPLETE)` không có `NEXT` có thể báo hoàn tất mà không kèm phần tử dữ liệu mới. Vì vậy, đừng đọc `COMPLETE` như một frame riêng hoặc luôn hiểu nó là “đóng toàn bộ connection”.
+`NEXT` and `COMPLETE` can appear together. For instance, `PAYLOAD(NEXT | COMPLETE)` both carries the final element and signals completion of the sending direction. `PAYLOAD(COMPLETE)` without `NEXT` can signal completion with no new data element. Thus, never read `COMPLETE` as a separate frame or assume it always means "close the entire connection".
 
-### 7.2. Data và metadata trong payload
+### 7.2. Data and Metadata in Payloads
 
-Payload RSocket có thể chứa data và metadata. Data thường là nội dung nghiệp vụ đã serialize, chẳng hạn JSON hoặc một định dạng nhị phân. Metadata có thể chứa route, MIME type hoặc thông tin phụ trợ như tracing và xác thực theo convention của ứng dụng. Cờ metadata cho biết frame có phần metadata; nội dung và cách diễn giải phụ thuộc MIME type cùng thỏa thuận giữa hai phía.
+RSocket payloads can contain data and metadata. Data is usually serialized business content, such as JSON or a binary format. Metadata can carry route, MIME type, or auxiliary info like tracing and authentication per application convention. The metadata flag indicates the frame has a metadata section; its content and interpretation depend on MIME type and agreement between both sides.
 
-Khi xem log, một frame `PAYLOAD` có thể không hiện nội dung data rõ ràng nếu payload là binary hoặc logger đã ẩn dữ liệu. Khi đó, hãy dùng stream ID, route, loại frame, flags, thời điểm và kích thước payload để suy luận luồng điều khiển. Không nên ghi token hoặc dữ liệu nhạy cảm vào log chỉ để làm sơ đồ dễ đọc hơn.
+When reading logs, a `PAYLOAD` frame might not show legible data if the payload is binary or the logger redacts data. In such cases, use stream ID, route, frame type, flags, timestamps, and payload sizes to deduce control flow. Never log tokens or sensitive data merely to make diagrams easier to read.
 
-## 8. Keepalive và các frame ở cấp connection
+## 8. Keepalive and Connection-Level Frames
 
-Không phải mọi frame đều thuộc một stream nghiệp vụ. `KEEPALIVE` và `METADATA_PUSH` dùng stream ID `0`, vì chúng tác động ở cấp connection.
+Not every frame belongs to a business stream. `KEEPALIVE` and `METADATA_PUSH` use stream ID `0` because they act at the connection level.
 
-Với keepalive, một phía gửi `KEEPALIVE` theo chu kỳ đã cấu hình. Frame có thể yêu cầu peer phản hồi; peer trả keepalive khi cờ yêu cầu phản hồi được đặt. Nếu không nhận được hoạt động mong đợi trong khoảng thời gian cho phép, implementation có thể xem connection là không còn hoạt động và đóng nó. Keepalive giúp phát hiện kết nối hỏng hoặc peer không phản hồi; nó không xác nhận một lệnh nghiệp vụ đã được xử lý.
+With keepalive, one side sends `KEEPALIVE` on a configured cadence. The frame can request the peer to respond; the peer returns a keepalive when the respond flag is set. If expected activity is not received within the allowed window, the implementation can consider the connection dead and close it. Keepalive helps detect broken connections or unresponsive peers; it does not confirm that a business command has been processed.
 
 ```mermaid
 sequenceDiagram
@@ -271,41 +271,41 @@ sequenceDiagram
     participant S as Server
     C->>S: KEEPALIVE (streamId=0, request response)
     S-->>C: KEEPALIVE (streamId=0)
-    Note over C,S: Connection còn phản hồi
+    Note over C,S: Connection still responsive
 ```
 
-`METADATA_PUSH` cho phép gửi metadata ở cấp connection mà không tạo một stream request-response. Nó có thể dùng cho thông tin phiên hoặc metadata mà ứng dụng đã thống nhất, nhưng không nên dùng thay cho payload nghiệp vụ cần acknowledgement hoặc vòng đời stream riêng.
+`METADATA_PUSH` lets you send metadata at the connection level without creating a request-response stream. It can carry session info or metadata agreed by the application, but should not substitute for business payloads requiring acknowledgment or an independent stream lifecycle.
 
-Nếu lease được bật, server có thể gửi `LEASE` để thông báo số request client được phép khởi tạo và thời hạn lease. Khi đọc sơ đồ có `LEASE`, hãy hiểu đây là giới hạn ở cấp connection đối với việc mở request mới; nó không phải demand `REQUEST_N` của một response stream đang chạy.
+If leasing is enabled, the server can send `LEASE` to announce how many requests the client may initiate and the lease duration. When reading a diagram with `LEASE`, interpret it as a connection-level limit on opening new requests—not `REQUEST_N` demand for an active response stream.
 
-## 9. Đọc lỗi và kết thúc một tương tác
+## 9. Reading Errors and Termination of an Interaction
 
-Khi một stream không đi đến kết quả mong đợi, hãy tìm frame cuối cùng của chính stream đó. Ba trường hợp thường gặp là:
+When a stream fails to reach its expected outcome, look for the final frame of that exact stream. Three common cases are:
 
-| Dấu hiệu trong sơ đồ/log | Diễn giải | Hướng điều tra |
+| Clue in diagram/log | Interpretation | Investigation direction |
 |---|---|---|
-| `PAYLOAD` có `COMPLETE` | Một phía đã hoàn tất chiều phát dữ liệu. | Kiểm tra chiều còn lại có còn hoạt động hay không. |
-| `CANCEL` | Stream bị hủy bởi bên khởi tạo tương tác. | Kiểm tra người dùng rời màn hình, timeout hoặc subscription bị dispose. |
-| `ERROR` | Stream hoặc connection kết thúc do lỗi protocol/ứng dụng. | Đọc error code/message, stream ID và log handler tương ứng. |
+| `PAYLOAD` with `COMPLETE` | One side finished its sending direction. | Check whether the opposite direction is still active. |
+| `CANCEL` | Stream was canceled by the initiating side. | Check for user leaving screen, timeout, or disposed subscription. |
+| `ERROR` | Stream or connection ended due to protocol/application error. | Read error code/message, stream ID, and corresponding handler logs. |
 
-Trong request-channel, một phía có thể hoàn tất chiều phát của mình bằng `PAYLOAD(COMPLETE)` trong khi phía kia vẫn gửi response. Nếu client không còn muốn nhận dữ liệu, client hủy stream bằng `CANCEL`. Trong request-stream, client thường là bên hủy khi không cần nhận tiếp; server có thể kết thúc tự nhiên bằng `PAYLOAD(COMPLETE)` hoặc báo lỗi bằng `ERROR`.
+In request-channel, one side can end its sending direction with `PAYLOAD(COMPLETE)` while the other side still sends responses. If the client no longer wants data, it cancels the stream with `CANCEL`. In request-stream, the client usually cancels when no longer needing more items; the server can finish naturally with `PAYLOAD(COMPLETE)` or signal an error with `ERROR`.
 
-Phân biệt lỗi stream với lỗi connection rất quan trọng. `ERROR` trên stream ID khác `0` gắn với một tương tác cụ thể. `ERROR` trên stream ID `0` là lỗi cấp connection, chẳng hạn setup thất bại. Transport bị đóng có thể làm mọi stream trên connection mất khả năng trao đổi, ngay cả khi không thấy `ERROR` riêng cho từng stream.
+Distinguishing stream errors from connection errors is essential. `ERROR` on a non-zero stream ID applies to one specific interaction. `ERROR` on stream ID `0` is a connection-level error, such as setup failure. Transport closure can render all streams on the connection unable to communicate, even without seeing individual `ERROR` frames for every stream.
 
-Retry cũng cần xét ngữ nghĩa nghiệp vụ. Request đọc dữ liệu thường dễ retry hơn một lệnh tạo giao dịch hoặc thay đổi trạng thái thiết bị. Với thao tác có tác động, hãy dùng command ID/idempotency key và lưu trạng thái xử lý; việc stream bị ngắt không chứng minh server chưa thực hiện lệnh.
+Retrying also requires inspecting business semantics. Read requests are generally easier to retry than commands that create transactions or mutate device state. For side-effecting operations, use command IDs/idempotency keys and persist processing state; a dropped stream does not prove the server never executed the command.
 
-## 10. Từ sơ đồ frame đến code Spring Boot
+## 10. From Frame Diagrams to Spring Boot Code
 
-Spring Messaging cho phép viết handler theo kiểu dữ liệu và Reactor mà không cần tự dựng frame. Kiểu trả về và tham số đầu vào gợi ý loại tương tác mà runtime ánh xạ:
+Spring Messaging lets you write handlers using data types and Reactor without building frames manually. Return types and input parameters hint at the interaction type the runtime maps to:
 
-| Handler | Tương tác thường được ánh xạ |
+| Handler | Typical mapped interaction |
 |---|---|
 | `Mono<Response> method(Request request)` | Request-response. |
 | `Mono<Void> method(Request request)` | Fire-and-forget. |
 | `Flux<Response> method(Request request)` | Request-stream. |
 | `Flux<Response> method(Flux<Request> requests)` | Request-channel. |
 
-Ví dụ một controller có thể cung cấp cả request-response và request-stream:
+For example, a controller can provide both request-response and request-stream:
 
 ```java
 @Controller
@@ -329,7 +329,7 @@ class MarketController {
 }
 ```
 
-Client gọi hai route:
+Client calling both routes:
 
 ```java
 Mono<Quote> snapshot = requester
@@ -342,51 +342,51 @@ Flux<Quote> updates = requester
     .retrieveFlux(Quote.class);
 ```
 
-Ở log frame, lời gọi `snapshot` tương ứng một `REQUEST_RESPONSE` và một response `PAYLOAD(NEXT | COMPLETE)`. Lời gọi `watch` tương ứng `REQUEST_STREAM`, các response `PAYLOAD(NEXT)` và một tín hiệu hoàn tất khi nguồn kết thúc hoặc bị hủy. Tên route là thông tin định tuyến ở tầng ứng dụng; nó thường nằm trong metadata chứ không phải stream ID.
+In frame logs, the `snapshot` call corresponds to one `REQUEST_RESPONSE` and one `PAYLOAD(NEXT | COMPLETE)` reply. The `watch` call corresponds to `REQUEST_STREAM`, response `PAYLOAD(NEXT)` frames, and a completion signal when the source finishes or is canceled. Route names are application-level routing information; they normally live in metadata rather than stream ID.
 
-Để debug, có thể đối chiếu ba góc nhìn: log ứng dụng cho biết route và payload type; log Reactor cho biết subscription, demand và cancellation; log protocol cho biết frame type, stream ID, flags và thời điểm. Ba góc nhìn này giúp xác định vấn đề nằm ở handler, backpressure hay transport.
+For debugging, cross-reference three views: application logs show routes and payload types; Reactor logs show subscriptions, demand, and cancellation; protocol logs show frame types, stream IDs, flags, and timestamps. Together, these three views pinpoint whether an issue lies in the handler, backpressure, or transport.
 
-## 11. Quy trình đọc một sơ đồ chưa quen
+## 11. Procedure for Reading an Unfamiliar Diagram
 
-Khi nhận một sequence diagram hoặc trace RSocket, hãy đọc theo thứ tự sau:
+When presented with an unfamiliar RSocket sequence diagram or trace, read it in this order:
 
-1. **Xác định transport:** TCP/TLS hay WebSocket/WSS? Handshake đã hoàn tất chưa?
-2. **Tìm `SETUP`:** Phiên RSocket đã được thiết lập chưa? Có `ERROR` với stream ID `0` không?
-3. **Nhóm theo stream ID:** Tách các tương tác độc lập trước khi đọc payload.
-4. **Tìm frame mở đầu:** `REQUEST_RESPONSE`, `REQUEST_FNF`, `REQUEST_STREAM` hay `REQUEST_CHANNEL`?
-5. **Đọc hướng mũi tên:** Ai là producer và ai là consumer ở từng chiều? `REQUEST_N` luôn đi từ consumer đến producer.
-6. **Đọc payload flags:** `NEXT` báo phần tử; `COMPLETE` báo chiều phát đã xong; `FOLLOWS` báo còn fragment.
-7. **Tìm điểm kết thúc:** Stream hoàn tất tự nhiên, bị `CANCEL`, hay kết thúc bằng `ERROR`?
-8. **Kiểm tra connection:** Có `KEEPALIVE`, `METADATA_PUSH`, `LEASE` hoặc transport close ảnh hưởng đến nhiều stream không?
-9. **Đối chiếu nghiệp vụ:** Route nào được gọi, payload nào được gửi và handler nào tạo response?
+1. **Identify the transport:** TCP/TLS or WebSocket/WSS? Has the handshake completed?
+2. **Locate `SETUP`:** Was the RSocket session established? Is there an `ERROR` with stream ID `0`?
+3. **Group by stream ID:** Separate independent interactions before reading payloads.
+4. **Find the opening frame:** `REQUEST_RESPONSE`, `REQUEST_FNF`, `REQUEST_STREAM`, or `REQUEST_CHANNEL`?
+5. **Read arrow directions:** Who is producer and who is consumer in each direction? `REQUEST_N` always flows from consumer to producer.
+6. **Read payload flags:** `NEXT` signals an element; `COMPLETE` signals sending direction done; `FOLLOWS` signals more fragments.
+7. **Find the endpoint:** Did the stream complete naturally, get `CANCEL`ed, or terminate with `ERROR`?
+8. **Check the connection:** Are there `KEEPALIVE`, `METADATA_PUSH`, `LEASE`, or transport closes affecting multiple streams?
+9. **Correlate with business logic:** Which route was called, what payload was sent, and which handler produced the response?
 
-Một checklist ngắn khi trace không như mong đợi:
+A short checklist when a trace behaves unexpectedly:
 
-- Có `SETUP` thành công trước request không?
-- Client có mở đúng interaction type không?
-- Response có cùng stream ID với request mở đầu không?
-- Với streaming, initial request N có lớn hơn 0 và có `REQUEST_N` tiếp theo khi cần không?
-- Producer có phát vượt demand hoặc bị kẹt vì không còn demand không?
-- `COMPLETE` đang kết thúc chiều nào? Chiều kia có còn hoạt động không?
-- Có `CANCEL`, `ERROR` hoặc transport close trước payload mong đợi không?
-- Log có che payload nhị phân hoặc metadata khiến việc giải mã route bị thiếu không?
+- Was there a successful `SETUP` before requests?
+- Did the client open the right interaction type?
+- Does the response share the same stream ID as the opening request?
+- For streaming, is initial request N greater than 0 and are subsequent `REQUEST_N` frames sent when needed?
+- Is the producer emitting beyond demand or stalled for lack of demand?
+- Which direction is `COMPLETE` ending? Is the other direction still active?
+- Was there a `CANCEL`, `ERROR`, or transport close before the expected payload?
+- Did logs redact binary payloads or metadata, hiding route decoding?
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| `SETUP` là request đầu tiên của nghiệp vụ. | `SETUP` thiết lập phiên RSocket ở cấp connection; request nghiệp vụ mở stream riêng. |
-| Mỗi frame là một request mới. | Nhiều frame có thể thuộc cùng stream ID và cùng một tương tác. |
-| `PAYLOAD` luôn có nghĩa là response từ server. | Cả client và server đều có thể gửi `PAYLOAD` trong request-channel. |
-| `REQUEST_N` do producer gửi để thông báo số phần tử sắp phát. | Consumer gửi `REQUEST_N` để yêu cầu producer phát thêm phần tử. |
-| `COMPLETE` là một frame riêng đóng connection. | `COMPLETE` là flag trên `PAYLOAD`, đánh dấu chiều phát đã hoàn tất. |
-| `CANCEL` và `COMPLETE` giống nhau. | `COMPLETE` báo producer kết thúc tự nhiên chiều phát; `CANCEL` hủy stream theo yêu cầu của bên khởi tạo. |
-| Fire-and-forget bảo đảm server đã xử lý thành công. | Client không nhận response nghiệp vụ; cần acknowledgement riêng nếu cần xác nhận. |
-| Một stream kết thúc thì connection cũng đóng. | Chỉ stream đó kết thúc; connection có thể tiếp tục mang các stream khác. |
-| Keepalive xác nhận nghiệp vụ thành công. | Keepalive kiểm tra hoạt động của connection, không xác nhận xử lý payload nghiệp vụ. |
+| `SETUP` is the first business request. | `SETUP` establishes the RSocket session at connection scope; business requests open separate streams. |
+| Every frame is a new request. | Multiple frames can share the same stream ID and belong to one interaction. |
+| `PAYLOAD` always means a server response. | Both client and server can send `PAYLOAD` in request-channel. |
+| `REQUEST_N` is sent by the producer to announce upcoming items. | The consumer sends `REQUEST_N` to ask the producer to emit more items. |
+| `COMPLETE` is a separate frame that closes the connection. | `COMPLETE` is a flag on `PAYLOAD` marking a sending direction as finished. |
+| `CANCEL` and `COMPLETE` are the same. | `COMPLETE` reports the producer naturally finished emitting; `CANCEL` aborts the stream at the initiator's request. |
+| Fire-and-forget guarantees the server processed it successfully. | The client receives no business response; add a separate acknowledgment if confirmation is needed. |
+| When one stream ends, the connection closes too. | Only that stream ends; the connection can continue carrying other streams. |
+| Keepalive confirms business processing succeeded. | Keepalive checks connection liveness, not business payload processing. |
 
-## 13. Tóm tắt cách diễn giải
+## 13. Summary of How to Interpret
 
-Hãy đọc RSocket theo hai trục: **stream ID cho biết frame thuộc tương tác nào**, còn **frame type và flags cho biết tương tác đang làm gì**. `SETUP` mở phiên ở cấp connection; một trong bốn frame request mở stream nghiệp vụ; `PAYLOAD` mang dữ liệu; `REQUEST_N` điều tiết demand; `COMPLETE`, `CANCEL` và `ERROR` cho biết cách stream kết thúc. Các frame như `KEEPALIVE`, `METADATA_PUSH` và `LEASE` tác động ở cấp connection.
+Read RSocket along two axes: **stream ID tells you which interaction a frame belongs to**, while **frame type and flags tell you what the interaction is doing**. `SETUP` opens the session at connection scope; one of the four request frames opens a business stream; `PAYLOAD` carries data; `REQUEST_N` throttles demand; `COMPLETE`, `CANCEL`, and `ERROR` show how the stream ends. Frames like `KEEPALIVE`, `METADATA_PUSH`, and `LEASE` operate at the connection level.
 
-Khi đã tách đúng connection và stream, sequence diagram trở thành công cụ hữu ích để hiểu request-response, fire-and-forget, streaming và channel. Có thể dùng cùng cách đọc này để đối chiếu sơ đồ thiết kế, log RSocket và hành vi thực tế của client/server Java trong một hệ thống realtime.
+Once connection and stream are properly separated, sequence diagrams become a practical tool for understanding request-response, fire-and-forget, streaming, and channels. You can apply the same reading method to align design diagrams, RSocket logs, and actual Java client/server behavior in a realtime system.

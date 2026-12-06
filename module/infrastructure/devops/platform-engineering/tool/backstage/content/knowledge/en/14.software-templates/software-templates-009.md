@@ -1,28 +1,28 @@
-# Sử dụng biểu thức template và bộ lọc theo cú pháp Scaffolder
+# Using Template Expressions and Filters in Scaffolder Syntax
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** để tạo trải nghiệm tự phục vụ cho lập trình viên. Software Templates cho phép người dùng nhập thông tin qua form, sau đó Scaffolder chạy các action để lấy skeleton, thay thế biến, tạo repository, khởi tạo tài nguyên và đăng ký Component vào Catalog.
+In the **DEVOPS_BACKSTAGE** module, Backstage integrates the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** to create a self-service developer experience. Software Templates allow users to submit information through a form, after which Scaffolder runs actions to fetch a skeleton, substitute variables, create a repository, provision resources, and register a Component in the Catalog.
 
-Để nối dữ liệu giữa form, các bước action và file được sinh ra, Scaffolder cung cấp cú pháp biểu thức template cùng bộ lọc. Biểu thức giúp đọc giá trị, kết hợp đầu ra của các step và quyết định khi nào một step được chạy. Bộ lọc giúp chuyển đổi dữ liệu, chẳng hạn phân tích repository URL hoặc entity reference.
+To pass data across forms, action steps, and generated files, Scaffolder provides template expression syntax and filters. Expressions read values, chain outputs between steps, and control when steps run. Filters transform data, such as parsing repository URLs or entity references.
 
-Bài học tập trung vào:
+This lesson focuses on:
 
-- Cú pháp `${{ ... }}` và các context dữ liệu trong template.
-- Cách truyền `parameters` vào action và file skeleton.
-- Truy cập đầu ra của step trước, dùng `if` và `each`.
-- Phân biệt điều kiện hiển thị form với điều kiện thực thi action.
-- Sử dụng các filter có sẵn: `parseRepoUrl`, `parseEntityRef`, `pick` và `projectSlug`.
-- Đăng ký custom filter và global function trong Scaffolder backend.
-- Bảo toàn kiểu dữ liệu, xử lý secret và kiểm thử biểu thức.
+- `${{ ... }}` syntax and data contexts within templates.
+- Passing `parameters` to actions and skeleton files.
+- Reading prior step outputs and using `if` and `each`.
+- Distinguishing form visibility conditions from action execution conditions.
+- Using built-in filters: `parseRepoUrl`, `parseEntityRef`, `pick`, and `projectSlug`.
+- Registering custom filters and global functions in the Scaffolder backend.
+- Preserving data types, handling secrets, and testing expressions.
 
-## 2. Scaffolder template vận hành như thế nào?
+## 2. How Do Scaffolder Templates Operate?
 
-Một template thường có ba phần chính:
+A template typically consists of three main sections:
 
-1. **`spec.parameters`:** định nghĩa form và dữ liệu đầu vào của người dùng.
-2. **`spec.steps`:** danh sách action chạy theo thứ tự; mỗi action nhận input được tạo từ parameters, output của step trước hoặc các context khác.
-3. **`spec.output`:** liên kết và nội dung hiển thị sau khi task hoàn tất.
+1. **`spec.parameters`:** defines the form and user input data.
+2. **`spec.steps`:** sequential list of actions; each action receives inputs built from parameters, prior step outputs, or other contexts.
+3. **`spec.output`:** links and summary content displayed after the task completes.
 
 ~~~mermaid
 flowchart TD
@@ -37,22 +37,22 @@ flowchart TD
   Steps --> Fetch --> Publish --> Register --> Output
 ~~~
 
-Biểu thức template là lớp kết nối dữ liệu giữa các phần này. Ví dụ, người dùng nhập tên dịch vụ trong form; Scaffolder dùng `${{ parameters.name }}` để truyền tên vào `fetch:template`; action render file `catalog-info.yaml` bằng `${{ values.name }}`; sau khi publish, step tiếp theo đọc URL repository từ `${{ steps.publish.output.remoteUrl }}`.
+Template expressions form the data-wiring layer across these parts. For example, a user enters a service name in the form; Scaffolder uses `${{ parameters.name }}` to pass it to `fetch:template`; the action renders `catalog-info.yaml` with `${{ values.name }}`; after publishing, the next step reads the repository URL from `${{ steps.publish.output.remoteUrl }}`.
 
-## 3. Nền tảng cú pháp: Nunjitsu và biểu thức Scaffolder
+## 3. Syntax Foundation: Nunjitsu and Scaffolder Expressions
 
-Scaffolder dùng **Nunjitsu**, một template engine an toàn hỗ trợ một tập con có chọn lọc của cú pháp Nunjucks. Có thể tham khảo tài liệu Nunjucks để hiểu cách biểu đạt, nhưng không nên mặc định mọi tính năng của Nunjucks đều dùng được trong Backstage.
+Scaffolder uses **Nunjitsu**, a secure templating engine supporting a curated subset of Nunjucks syntax. You can consult Nunjucks documentation to understand expression style, though you should not assume every Nunjucks feature works in Backstage.
 
-Hai dạng cú pháp thường gặp:
+Two common syntax forms:
 
-| Cú pháp | Mục đích | Ví dụ |
+| Syntax | Purpose | Example |
 | --- | --- | --- |
-| `${{ expression }}` | Đánh giá biểu thức và chèn kết quả vào cấu hình/action input | `${{ parameters.name }}` |
-| `{% ... %}` | Điều khiển việc render nội dung file template | `{% if values.enableDatabase %} ... {% endif %}` |
+| `${{ expression }}` | Evaluates an expression and injects the result into config/action input | `${{ parameters.name }}` |
+| `{% ... %}` | Controls rendering of template file contents | `{% if values.enableDatabase %} ... {% endif %}` |
 
-### 3.1. Biểu thức `${{ ... }}`
+### 3.1. `${{ ... }}` Expressions
 
-Biểu thức thường được dùng trong YAML của template:
+Expressions are commonly used in template YAML:
 
 ~~~yaml
 steps:
@@ -66,13 +66,13 @@ steps:
         owner: ${{ parameters.owner }}
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `parameters.name` đọc giá trị người dùng nhập ở form.
-- `parameters.owner` đọc entity reference của nhóm sở hữu.
-- Kết quả được đưa vào object `values` của action `fetch:template`.
+- `parameters.name` reads the user-entered form value.
+- `parameters.owner` reads the owning team's entity reference.
+- Results are passed into the `values` object of `fetch:template`.
 
-Biểu thức có thể truy cập thuộc tính lồng nhau:
+Expressions can access nested properties:
 
 ~~~yaml
 input:
@@ -80,11 +80,11 @@ input:
   teamName: ${{ parameters.team.name }}
 ~~~
 
-Chỉ dùng đường dẫn thực sự tồn tại trong context. Nếu tham chiếu tới field không được khai báo hoặc không có giá trị, biểu thức có thể trả về undefined hoặc gây lỗi ở bước xử lý tiếp theo.
+Reference only paths that actually exist in the context. Referring to an undeclared or empty field can return `undefined` or cause errors in downstream processing.
 
-### 3.2. Biểu thức trong file skeleton
+### 3.2. Expressions Inside Skeleton Files
 
-Action `fetch:template` render các file trong thư mục skeleton. Các giá trị được truyền qua `input.values` có thể dùng dưới context `values`:
+The `fetch:template` action renders files in the skeleton directory. Values supplied via `input.values` become available under the `values` context:
 
 ~~~yaml
 # skeleton/catalog-info.yaml
@@ -99,23 +99,23 @@ spec:
   owner: ${{ values.owner }}
 ~~~
 
-Nếu template không truyền `title` vào `values`, file render có thể thiếu giá trị hoặc nhận dữ liệu không như mong muốn. Hãy kiểm tra đồng bộ tên biến giữa `input.values` và file skeleton.
+If the template fails to pass `title` into `values`, the rendered file may miss that value or receive unexpected output. Keep variable names aligned between `input.values` and skeleton files.
 
-### 3.3. Các context dữ liệu phổ biến
+### 3.3. Common Data Contexts
 
-| Context | Dữ liệu chứa | Ví dụ |
+| Context | Contained Data | Example |
 | --- | --- | --- |
-| `parameters` | Giá trị người dùng nhập từ các form step | `parameters.name` |
-| `secrets` | Giá trị được đánh dấu là secret | `secrets.registryToken` |
-| `steps` | Output của các step đã chạy | `steps.publish.output.remoteUrl` |
-| `each` | Giá trị của vòng lặp trong step có `each` | `each.value` |
-| `values` | Giá trị được truyền vào action render file template | `values.name` trong skeleton |
+| `parameters` | Values entered by the user across form steps | `parameters.name` |
+| `secrets` | Values marked as secrets | `secrets.registryToken` |
+| `steps` | Outputs from executed steps | `steps.publish.output.remoteUrl` |
+| `each` | Iteration value inside a step using `each` | `each.value` |
+| `values` | Values passed to a file-rendering template action | `values.name` inside skeleton |
 
-`values` là context của file được render bởi action phù hợp, không phải context thay thế cho `parameters` trong mọi phần của template. Tương tự, `steps` chỉ có dữ liệu sau khi step tương ứng thực thi và tạo output.
+`values` is the context for files rendered by compatible actions, not a replacement for `parameters` throughout the template. Likewise, `steps` only holds data after the referenced step executes and emits outputs.
 
-## 4. Truyền dữ liệu từ form vào action
+## 4. Passing Form Data to Actions
 
-`spec.parameters` dùng JSON Schema để định nghĩa dữ liệu và giao diện form. Ví dụ:
+`spec.parameters` uses JSON Schema to define form data and presentation. Example:
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -123,7 +123,7 @@ kind: Template
 metadata:
   name: create-service
   title: Create a service
-  description: Tạo service mới theo chuẩn Platform Engineering
+  description: Create a new service following Platform Engineering standards
 spec:
   owner: group:default/platform-engineering
   type: service
@@ -137,7 +137,7 @@ spec:
           title: Service name
           type: string
           pattern: '^[a-z][a-z0-9-]*$'
-          description: Tên service dạng chữ thường và dấu gạch nối
+          description: Service name using lowercase letters and hyphens
         owner:
           title: Owner
           type: string
@@ -174,26 +174,26 @@ spec:
           enableDatabase: ${{ parameters.enableDatabase }}
 ~~~
 
-Form có hai bước nhập liệu. Scaffolder gộp các giá trị thành context `parameters` để dùng trong các action.
+The form has two input steps. Scaffolder merges values into the `parameters` context for actions to consume.
 
-### Lưu ý về tên và kiểu dữ liệu
+### Notes on Names and Data Types
 
-- Tên field trong `parameters` phân biệt với nhãn hiển thị `title`.
-- Field dạng boolean phải được truyền dưới dạng boolean nếu action cần boolean.
-- Field dạng array/object nên giữ nguyên kiểu khi truyền vào action.
-- Dùng `required`, `pattern`, `enum`, `minLength` hoặc validation phù hợp để giới hạn dữ liệu đầu vào.
-- `ui:field` và `ui:options` tùy biến giao diện picker; chúng không thay thế validation hoặc kiểm tra quyền ở backend.
+- Parameter field keys are distinct from `title` display labels.
+- Boolean fields must be passed as booleans if the action expects a boolean.
+- Array/object fields should preserve their types when passed to actions.
+- Use `required`, `pattern`, `enum`, `minLength`, or other validation to constrain inputs.
+- `ui:field` and `ui:options` customize picker UX; they do not substitute for backend validation or permission checks.
 
-## 5. Biểu thức điều kiện và điều khiển luồng
+## 5. Conditional Expressions and Flow Control
 
-Scaffolder có hai khái niệm điều kiện cần phân biệt:
+Scaffolder has two conditional constructs to distinguish:
 
-- `when` trong `spec.parameters` quyết định một bước form có hiển thị cho người dùng hay không.
-- `if` trong `spec.steps` quyết định action có được thực thi hay không.
+- `when` in `spec.parameters` determines whether a form step is shown to the user.
+- `if` in `spec.steps` determines whether an action executes.
 
-### 5.1. Điều kiện `when` cho form
+### 5.1. `when` Condition for Forms
 
-Ví dụ người dùng chọn nền tảng triển khai, sau đó form hiển thị cấu hình tương ứng:
+For example, the user selects a deployment target, and the form reveals matching settings:
 
 ~~~yaml
 parameters:
@@ -226,21 +226,21 @@ parameters:
           - ap-southeast-2
 ~~~
 
-Chỉ form step phù hợp với lựa chọn trước đó được hiển thị. Giá trị của bước ẩn được loại khỏi dữ liệu gửi tới các action, dù giá trị đã nhập trước đó có thể được giữ lại nếu người dùng quay lại thay đổi lựa chọn.
+Only the form step matching the prior choice is shown. Values from hidden steps are removed from data passed to actions, though earlier entries may be preserved in UI state if the user goes back and switches choices.
 
-Các dạng điều kiện được tài liệu Scaffolder hỗ trợ gồm:
+Condition forms documented by Scaffolder include:
 
-- So sánh bằng/khác: `parameters.field === 'value'`, `parameters.field !== 'value'`.
-- Kiểm tra truthy: `${{ parameters.enabled }}`.
-- Kết hợp điều kiện: `${{ parameters.enabled and parameters.count > 1 }}`.
-- Kiểm tra thành viên sau filter: `${{ parameters.provider | lower in ["aws", "gcp"] }}`.
-- Dùng boolean trực tiếp: `when: true` hoặc `when: false`.
+- Equality/inequality: `parameters.field === 'value'`, `parameters.field !== 'value'`.
+- Truthiness checks: `${{ parameters.enabled }}`.
+- Combined conditions: `${{ parameters.enabled and parameters.count > 1 }}`.
+- Filtered membership checks: `${{ parameters.provider | lower in ["aws", "gcp"] }}`.
+- Direct booleans: `when: true` or `when: false`.
 
-Không dùng custom templating filter hoặc custom global trong `when` của parameter step; các extension này không có sẵn trong context điều kiện form. Những field được tham chiếu trong `when` cần được kiểm tra ở một bước form không điều kiện trước đó, tránh việc người dùng ẩn bước chứa dữ liệu không hợp lệ.
+Do not use custom templating filters or custom globals inside parameter step `when` conditions; those extensions are unavailable in the form condition context. Fields referenced in `when` should be validated in an earlier unconditional step so users cannot hide a step containing invalid data.
 
-### 5.2. Điều kiện `if` cho step
+### 5.2. `if` Condition for Steps
 
-`if` trong `spec.steps` bỏ qua action khi biểu thức đánh giá là false:
+`if` inside `spec.steps` skips an action when the expression evaluates to false:
 
 ~~~yaml
 steps:
@@ -255,7 +255,7 @@ steps:
         serviceName: ${{ parameters.name }}
 ~~~
 
-Action chỉ chạy khi người dùng bật `enableDatabase`. Điều kiện `if` cũng có thể so sánh giá trị:
+The action runs only when `enableDatabase` is enabled. `if` conditions can also compare values:
 
 ~~~yaml
 - id: deployProduction
@@ -266,11 +266,11 @@ Action chỉ chạy khi người dùng bật `enableDatabase`. Điều kiện `i
     message: Preparing production for ${{ parameters.name }}
 ~~~
 
-Điều kiện step không phải cơ chế phân quyền. Nếu một action có thể tạo repository, deploy hoặc thay đổi hạ tầng, backend vẫn phải kiểm tra permission và xác thực input.
+Step conditions are not an authorization mechanism. If an action can create repositories, deploy, or alter infrastructure, the backend must still check permissions and validate inputs.
 
-### 5.3. `each` để chạy lặp một action
+### 5.3. `each` for Repeating an Action
 
-`each` chạy cùng một step nhiều lần theo array hoặc object:
+`each` runs the same step multiple times across an array or object:
 
 ~~~yaml
 parameters:
@@ -296,7 +296,7 @@ steps:
       message: Preparing ${{ each.value }} for ${{ parameters.name }}
 ~~~
 
-Trong mỗi lần lặp, `each.value` là phần tử hiện tại. Nếu mỗi phần tử là object, có thể truy cập thuộc tính:
+On each iteration, `each.value` holds the current item. When items are objects, properties can be accessed directly:
 
 ~~~yaml
 each:
@@ -309,18 +309,18 @@ input:
   replicas: ${{ each.value.replicas }}
 ~~~
 
-Khi step được lặp, output của step được trả về dưới dạng array chứa output của từng lần thực thi. Hãy bảo đảm input `each` thực sự là array/object và schema của parameters giới hạn được phần tử hợp lệ.
+When a step loops, its output is returned as an array containing the output of each execution. Ensure `each` input is genuinely an array/object and that the parameter schema constrains valid elements.
 
-### 5.4. `always()` và `failure()`
+### 5.4. `always()` and `failure()`
 
-Thông thường, khi một step thất bại, các step sau sẽ bị bỏ qua. Hai hàm trạng thái cho phép chạy một số bước xử lý sau lỗi:
+Normally, when a step fails, subsequent steps are skipped. Two status functions allow running post-error steps:
 
-| Hàm | Ý nghĩa |
+| Function | Meaning |
 | --- | --- |
-| `always()` | Chạy step bất kể step trước thành công hay thất bại |
-| `failure()` | Chạy step khi có step trước đó thất bại |
+| `always()` | Runs the step whether earlier steps succeeded or failed |
+| `failure()` | Runs the step when a prior step failed |
 
-Ví dụ ghi audit event sau khi task kết thúc:
+Example logging an audit event after the task finishes:
 
 ~~~yaml
 steps:
@@ -337,11 +337,11 @@ steps:
       message: Task finished for ${{ parameters.name }}
 ~~~
 
-Sau khi có lỗi, Scaffolder chỉ cố gắng chạy những step tiếp theo có `if` gọi status check function như `always()` hoặc `failure()`. Nếu dùng cleanup action để xóa tài nguyên đã tạo dở, cần xác định chính xác tài nguyên thuộc task hiện tại và chỉ xóa khi quy trình có thể đảo ngược an toàn.
+After an error, Scaffolder only attempts subsequent steps whose `if` uses status check functions such as `always()` or `failure()`. If using a cleanup action to delete partially created resources, identify strictly the resources owned by the current task and delete only when the operation is safely reversible.
 
-## 6. Truy cập output của step trước
+## 6. Accessing Outputs from Previous Steps
 
-Mỗi action có thể trả output theo schema riêng. Step sau có thể đọc output thông qua context `steps`:
+Each action can emit outputs according to its own schema. Subsequent steps read outputs through the `steps` context:
 
 ~~~yaml
 steps:
@@ -359,46 +359,46 @@ steps:
       catalogInfoPath: /catalog-info.yaml
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `publish` là step tạo repository.
-- `steps.publish.output.repoContentsUrl` là output được action publish trả về.
-- Step `register` dùng URL đó để đăng ký entity vào Catalog.
+- `publish` is the repository creation step.
+- `steps.publish.output.repoContentsUrl` is the output returned by the publish action.
+- The `register` step uses that URL to register the entity in the Catalog.
 
-Đầu ra có thể là URL, entity reference, branch, commit hoặc dữ liệu khác. Luôn kiểm tra input/output schema của action đang dùng; không tự đoán tên property.
+Outputs can be URLs, entity references, branches, commits, or other values. Always check the input/output schema of the action in use rather than guessing property names.
 
-### Tên step và action có dấu gạch nối
+### Step and Action Names with Hyphens
 
-Biểu thức có thể hiểu dấu gạch nối trong đường dẫn kiểu dấu chấm như phép trừ. Vì vậy nên đặt step ID và custom action ID theo camelCase:
+Expressions may interpret hyphens inside dot-notation paths as subtraction. Therefore, name step IDs and custom action IDs in camelCase:
 
 ~~~yaml
 - id: publishRepository
   action: publish:github
 ~~~
 
-Nếu step ID có dấu gạch nối, dùng bracket notation:
+If a step ID contains hyphens, use bracket notation:
 
 ~~~yaml
 remoteUrl: ${{ steps['publish-repository'].output.remoteUrl }}
 ~~~
 
-Ưu tiên ID ổn định, dễ đọc và không chứa ký tự khiến biểu thức khó phân tích.
+Prefer stable, readable IDs without characters that complicate expression parsing.
 
-## 7. Bộ lọc (filters) trong Scaffolder
+## 7. Filters in Scaffolder
 
-Filter nhận một giá trị đầu vào và trả về giá trị đã biến đổi. Cú pháp dùng ký tự pipe:
+A filter accepts an input value and returns a transformed value. Syntax uses the pipe character:
 
 ~~~yaml
 message: ${{ parameters.owner | parseEntityRef | pick('name') }}
 ~~~
 
-Có thể nối nhiều filter; kết quả của filter trước trở thành đầu vào của filter tiếp theo.
+Filters can be chained; the output of one filter becomes the input to the next.
 
 ### 7.1. `parseRepoUrl`
 
-`parseRepoUrl` phân tích repository URL thành các phần như host, owner, repo và thông tin tương ứng của SCM provider.
+`parseRepoUrl` breaks a repository URL into parts such as host, owner, repo, and SCM-provider-specific fields.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 steps:
@@ -409,9 +409,9 @@ steps:
       message: ${{ parameters.repoUrl | parseRepoUrl }}
 ~~~
 
-Với giá trị đầu vào dạng `github.com?repo=orders-api&owner=acme-services`, filter trả về object RepoSpec để các bước khác có thể sử dụng. Cấu trúc chi tiết phụ thuộc SCM integration và provider.
+Given an input like `github.com?repo=orders-api&owner=acme-services`, the filter returns a `RepoSpec` object for downstream steps. Detailed structure depends on the SCM integration and provider.
 
-Có thể lấy một thuộc tính của kết quả bằng `pick`:
+You can extract a property from the result using `pick`:
 
 ~~~yaml
 input:
@@ -419,11 +419,11 @@ input:
   repositoryName: ${{ parameters.repoUrl | parseRepoUrl | pick('repo') }}
 ~~~
 
-Filter này phù hợp khi cần truyền owner/repository riêng vào action hoặc tạo giá trị cho skeleton. URL đầu vào nên đến từ RepoUrlPicker hoặc được validate theo host/owner allowlist.
+This filter fits cases where an action needs owner/repository separately or skeleton files need derived values. Input URLs should come from `RepoUrlPicker` or be validated against a host/owner allowlist.
 
 ### 7.2. `parseEntityRef`
 
-`parseEntityRef` phân tích entity reference thành các phần `kind`, `namespace` và `name`.
+`parseEntityRef` parses an entity reference into `kind`, `namespace`, and `name`.
 
 ~~~yaml
 steps:
@@ -434,18 +434,18 @@ steps:
       message: ${{ parameters.owner | parseEntityRef }}
 ~~~
 
-Nếu người dùng nhập reference ngắn chưa có kind hoặc namespace, có thể truyền context mặc định:
+If the user entered a shorthand reference missing kind or namespace, pass default context options:
 
 ~~~yaml
 input:
   ownerName: ${{ parameters.owner | parseEntityRef({ defaultKind: 'group', defaultNamespace: 'default' }) | pick('name') }}
 ~~~
 
-Kết quả là object biểu diễn entity reference. Hãy dùng giá trị mặc định phù hợp với quy ước Catalog của tổ chức; không tự giả định mọi owner đều là Group nếu template cho phép User.
+The result is an entity reference object. Use defaults consistent with your organization's Catalog conventions; do not assume every owner is a Group if the template permits Users.
 
 ### 7.3. `pick`
 
-`pick` chọn một thuộc tính cụ thể từ object:
+`pick` selects a specific property from an object:
 
 ~~~yaml
 input:
@@ -453,11 +453,11 @@ input:
   ownerNamespace: ${{ parameters.owner | parseEntityRef | pick('namespace') }}
 ~~~
 
-Filter này hữu ích khi một action chỉ cần một phần của object, hoặc khi cần đưa một trường vào file skeleton. Nếu object không có property được chọn, hãy xử lý trường hợp thiếu dữ liệu thay vì dựa vào giá trị ngầm.
+This filter is helpful when an action only needs a single property from an object or when injecting a single field into a skeleton file. If the object lacks the selected property, handle missing data rather than relying on implicit defaults.
 
 ### 7.4. `projectSlug`
 
-`projectSlug` tạo project slug từ repository URL, thường có dạng `owner/repo`:
+`projectSlug` constructs a project slug from a repository URL, typically formatted as `owner/repo`:
 
 ~~~yaml
 steps:
@@ -468,33 +468,33 @@ steps:
       message: ${{ parameters.repoUrl | projectSlug }}
 ~~~
 
-Ví dụ đầu vào `github.com?repo=orders-api&owner=acme-services` cho slug `acme-services/orders-api`. Có thể dùng slug làm metadata hoặc truyền sang action tích hợp khác.
+For example, `github.com?repo=orders-api&owner=acme-services` yields slug `acme-services/orders-api`. This slug can serve as metadata or pass into other integration actions.
 
-### 7.5. Kết hợp nhiều filter
+### 7.5. Chaining Multiple Filters
 
-Ví dụ lấy tên owner từ entity reference:
+Example extracting an owner's name from an entity reference:
 
 ~~~yaml
 ownerName: ${{ parameters.owner | parseEntityRef({ defaultKind: 'group', defaultNamespace: 'default' }) | pick('name') }}
 ~~~
 
-Ví dụ lấy repository owner từ URL:
+Example extracting a repository owner from a URL:
 
 ~~~yaml
 repositoryOwner: ${{ parameters.repoUrl | parseRepoUrl | pick('owner') }}
 ~~~
 
-Filter giúp biểu thức ngắn gọn và tái sử dụng được. Tuy nhiên, không nên xếp quá nhiều phép biến đổi trong một dòng nếu khó debug. Có thể tách thành output của step hoặc dùng custom filter có tên rõ nghĩa.
+Filters keep expressions concise and reusable. However, avoid cramming too many transformations onto one line where debugging becomes difficult. Consider splitting into step outputs or writing a clearly named custom filter.
 
-## 8. Kiểu dữ liệu của biểu thức
+## 8. Expression Data Types
 
-Kiểu dữ liệu mà action nhận phụ thuộc cách viết biểu thức:
+The data type an action receives depends on how the expression is written:
 
-- Một biểu thức `${{ ... }}` đứng độc lập giữ kiểu dữ liệu kết quả.
-- Một chuỗi có ghép văn bản và biểu thức thường trở thành string.
-- Block `{% ... %}` trả về kiểu dữ liệu theo kết quả render; nếu render thành chuỗi thông thường, kết quả là string.
+- A standalone `${{ ... }}` expression preserves the resulting data type.
+- Text combined with an expression typically produces a string.
+- A `{% ... %}` block returns the type of its rendered output; when rendered as text, the result is a string.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 input:
@@ -503,17 +503,17 @@ input:
   versionLabel: v${{ parameters.version }}
 ~~~
 
-Nếu `enableDatabase` là boolean, action nhận boolean. `tags` có thể vẫn là array. `versionLabel` là string vì có tiền tố chữ `v`.
+If `enableDatabase` is a boolean, the action receives a boolean. `tags` can remain an array. `versionLabel` becomes a string due to the `v` prefix.
 
-Đừng bọc mọi biểu thức trong dấu nháy một cách máy móc. Nếu action mong đợi boolean/array/object, hãy truyền biểu thức độc lập để giữ kiểu. Ngược lại, nếu cần chuỗi, hãy xác định rõ việc chuyển đổi.
+Do not mechanically wrap every expression in quotes. If an action expects a boolean, array, or object, pass a standalone expression to preserve its type. Conversely, when a string is required, make the conversion explicit.
 
-### Lỗi định dạng số
+### Number Formatting Issues
 
-Một block render có thể làm mất định dạng số. Ví dụ phiên bản `1.10` có thể bị chuyển thành số `1.1` nếu đi qua block đánh giá kiểu number. Khi dữ liệu là version hoặc mã có số 0 ở cuối, hãy giữ nó dưới dạng string và truyền qua biểu thức `${{ ... }}`.
+Render blocks can alter numeric formatting. For instance, a version `1.10` might get coerced into the number `1.1` if passed through a number-evaluating block. When values are version strings or codes with trailing zeros, keep them as strings and pass them via `${{ ... }}`.
 
-## 9. Render file skeleton với `values` và control tags
+## 9. Rendering Skeleton Files with `values` and Control Tags
 
-Action `fetch:template` dùng dữ liệu `input.values` để render các file trong thư mục skeleton.
+The `fetch:template` action uses `input.values` to render files in the skeleton directory.
 
 Template YAML:
 
@@ -531,7 +531,7 @@ steps:
         enableDatabase: ${{ parameters.enableDatabase }}
 ~~~
 
-File skeleton `catalog-info.yaml`:
+Skeleton file `catalog-info.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -548,23 +548,23 @@ spec:
 {% endif %}
 ~~~
 
-Khi `enableDatabase` là true, block `if` render phần dependency. Khi false, block bị bỏ khỏi file kết quả.
+When `enableDatabase` is true, the `if` block renders the dependency section. When false, the block is omitted from the output file.
 
-Có thể dùng các block điều khiển khác nếu chúng nằm trong tập cú pháp Nunjitsu hỗ trợ. Trước khi dùng một cấu trúc vòng lặp hoặc macro từ tài liệu Nunjucks, hãy kiểm tra compatibility guide của Nunjitsu. Với việc lặp action, ưu tiên `each` của Scaffolder vì nó thể hiện rõ số lần thực thi trong task.
+Other control blocks can be used if supported by Nunjitsu's subset. Before using loops or macros from Nunjucks documentation, check the Nunjitsu compatibility guide. For repeating actions, prefer Scaffolder's `each` since it makes iteration counts explicit in tasks.
 
-### Phân biệt `if` của Scaffolder và `{% if %}` trong skeleton
+### Distinguishing Scaffolder `if` from `{% if %}` in Skeletons
 
-| Cú pháp | Nơi dùng | Tác dụng |
+| Syntax | Where Used | Effect |
 | --- | --- | --- |
-| `if: ${{ parameters.enableDatabase }}` | `spec.steps[]` | Bỏ qua hoặc thực thi một action |
-| `{% if values.enableDatabase %}` | File skeleton được render | Thêm hoặc bỏ một phần nội dung file |
-| `when: ${{ parameters.target === 'kubernetes' }}` | `spec.parameters[]` | Hiển thị hoặc ẩn một form step |
+| `if: ${{ parameters.enableDatabase }}` | `spec.steps[]` | Skips or runs an action |
+| `{% if values.enableDatabase %}` | Rendered skeleton file | Includes or omits part of file content |
+| `when: ${{ parameters.target === 'kubernetes' }}` | `spec.parameters[]` | Shows or hides a form step |
 
-Ba cơ chế hoạt động ở các giai đoạn khác nhau. Không dùng nhầm `when` để quyết định chạy action hoặc dùng `if` của step để ẩn field form.
+These three mechanisms operate at different stages. Never misuse `when` to decide action execution or step `if` to hide form fields.
 
-## 10. Secrets trong biểu thức
+## 10. Secrets in Expressions
 
-Một số template cần nhận secret như token registry hoặc credential truy cập hệ thống. Backstage hỗ trợ field `ui:field: Secret` và context `secrets`.
+Some templates need secrets such as registry tokens or system credentials. Backstage supports the `ui:field: Secret` field and the `secrets` context.
 
 ~~~yaml
 parameters:
@@ -584,9 +584,9 @@ steps:
       token: ${{ secrets.registryToken }}
 ~~~
 
-Giá trị Secret không được đọc qua `parameters.registryToken`; phải dùng `secrets.registryToken`. Field Secret được che trong màn hình review và không được cung cấp qua REST parameters theo cách thông thường.
+Secret values are not read via `parameters.registryToken`; you must use `secrets.registryToken`. Secret fields are masked on the review screen and are not exposed through REST parameters like normal inputs.
 
-Nếu task được tạo bằng API/CI thay vì UI, có thể khai báo `spec.secrets.schema` để xác thực các secret bắt buộc:
+If tasks are created via API/CI instead of UI, declare `spec.secrets.schema` to validate required secrets:
 
 ~~~yaml
 spec:
@@ -610,19 +610,19 @@ spec:
         token: ${{ secrets.NPM_TOKEN }}
 ~~~
 
-Secret vẫn phải được xử lý cẩn thận trong action:
+Secrets must still be handled carefully inside actions:
 
-- Không log secret hoặc đưa nó vào output.
-- Không chèn secret vào file được commit lên repository.
-- Không truyền secret sang step không cần dùng.
-- Ưu tiên credential do backend/SCM integration quản lý nếu người dùng không cần cung cấp token riêng.
-- Dùng secret manager và rotation theo chính sách tổ chức.
+- Never log secrets or include them in outputs.
+- Never inject secrets into files committed to a repository.
+- Never pass secrets to steps that do not need them.
+- Prefer credentials managed by backend/SCM integrations when users do not need to supply personal tokens.
+- Use secret managers and rotation per organizational policy.
 
-## 11. Tạo custom filter và global function
+## 11. Creating Custom Filters and Global Functions
 
-Khi filter có sẵn không đáp ứng quy ước tổ chức, có thể mở rộng môi trường templating của Scaffolder bằng backend module.
+When built-in filters do not cover organizational conventions, you can extend Scaffolder's templating environment using a backend module.
 
-Ví dụ custom filter chuẩn hóa tên service thành slug:
+Example custom filter normalizing a service name into a slug:
 
 ~~~ts
 import { createBackendModule } from '@backstage/backend-plugin-api';
@@ -651,7 +651,7 @@ export const scaffolderTemplatingModule = createBackendModule({
 });
 ~~~
 
-Sau khi module được thêm vào backend, template có thể dùng:
+Once the module is added to the backend, templates can use:
 
 ~~~yaml
 steps:
@@ -662,13 +662,13 @@ steps:
       message: ${{ parameters.displayName | toServiceSlug }}
 ~~~
 
-Với `displayName` là `Payments API v2`, filter trả về `payments-api-v2`.
+Given `displayName` of `Payments API v2`, the filter returns `payments-api-v2`.
 
-Ví dụ trên minh họa API extension point của Scaffolder backend; import từ `@backstage/plugin-scaffolder-node/alpha` là API alpha và có thể thay đổi. Kiểm tra package/version đang dùng trước khi triển khai.
+The example above illustrates Scaffolder's backend extension point API; imports from `@backstage/plugin-scaffolder-node/alpha` are alpha APIs and subject to change. Check your pinned packages and versions before deploying.
 
-### Đăng ký filter có mô tả và schema
+### Registering Filters with Descriptions and Schemas
 
-Để filter tự mô tả và có tài liệu tốt hơn, API alpha cung cấp helper `createTemplateFilter`:
+To make filters self-describing and better documented, the alpha API provides `createTemplateFilter`:
 
 ~~~ts
 import { createTemplateFilter } from '@backstage/plugin-scaffolder-node/alpha';
@@ -687,11 +687,11 @@ templating.addTemplateFilters([
 ]);
 ~~~
 
-Tùy phiên bản, có thể khai báo schema và examples để mô tả kiểu đầu vào, đầu ra và cách sử dụng filter. Custom filter nên thuần, xác định và không tạo side effect; không dùng filter để gọi API bên ngoài hoặc thay thế một Scaffolder action.
+Depending on the version, you can declare schemas and examples documenting input types, output types, and usage. Custom filters should be pure, deterministic, and side-effect-free; never use filters to call external APIs or replace a Scaffolder action.
 
-### Global function và global value
+### Global Functions and Global Values
 
-Nếu cần tính giá trị không phù hợp với mô hình filter, có thể đăng ký global function hoặc global value:
+If you need to compute a value that does not fit the filter model, you can register global functions or global values:
 
 ~~~ts
 templating.addTemplateGlobals({
@@ -700,7 +700,7 @@ templating.addTemplateGlobals({
 });
 ~~~
 
-Template sử dụng:
+Template usage:
 
 ~~~yaml
 input:
@@ -708,51 +708,51 @@ input:
   organization: ${{ organizationSlug }}
 ~~~
 
-Global function phù hợp với giá trị dùng chung, đơn giản và không cần phụ thuộc vào input của filter. Không đưa secret, dữ liệu cá nhân hoặc thông tin cấu hình nhạy cảm vào global value vì template có thể truy cập và render các giá trị đó.
+Global functions suit shared, simple values that do not depend on filter input. Never place secrets, personal data, or sensitive configuration in global values because templates can access and render those values.
 
-### Khi nào nên viết custom filter?
+### When Should You Write a Custom Filter?
 
-- Cần chuẩn hóa slug theo một quy ước nội bộ được dùng ở nhiều template.
-- Cần chuyển đổi entity reference hoặc SCM metadata theo một quy tắc nhất quán.
-- Cần đóng gói phép biến đổi thuần để template dễ đọc.
+- When standardizing slugs across an internal convention shared by many templates.
+- When transforming entity references or SCM metadata under a consistent rule.
+- When encapsulating a pure transformation to keep templates readable.
 
-Không viết custom filter nếu một filter có sẵn đã giải quyết được yêu cầu. Không dùng filter thay cho action khi cần tạo repository, gọi API, ghi dữ liệu hoặc thực hiện side effect.
+Do not write a custom filter if a built-in filter already solves the requirement. Do not use filters instead of actions when creating repositories, calling APIs, writing data, or performing side effects.
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 | --- | --- | --- |
-| `parameters.name` không có giá trị | Field không được khai báo, sai tên hoặc nằm trong form step bị ẩn | Kiểm tra schema và context parameters |
-| File skeleton không thay biến | Chưa truyền `input.values` hoặc action không render file đó | Kiểm tra `fetch:template` và đường dẫn skeleton |
-| Boolean bị chuyển thành string | Ghép văn bản với biểu thức hoặc render qua block không phù hợp | Truyền biểu thức độc lập để giữ kiểu |
-| `steps.publish.output.remoteUrl` undefined | Step publish chưa chạy, lỗi hoặc action không xuất output đó | Kiểm tra step status và output schema |
-| ID step có dấu gạch nối gây lỗi biểu thức | Dấu gạch nối bị phân tích như phép trừ | Dùng camelCase hoặc bracket notation |
-| `parseRepoUrl` lỗi | URL không theo định dạng RepoUrlPicker/SCM integration | Kiểm tra host, owner, repo và integration config |
-| `parseEntityRef` trả kết quả không mong muốn | Entity reference thiếu kind/namespace hoặc default context sai | Truyền defaultKind/defaultNamespace phù hợp |
-| Filter không được nhận diện | Chưa đăng ký extension module hoặc import sai package/version | Kiểm tra backend module và extension point |
-| `when` không ẩn form step | Điều kiện tham chiếu field chưa có hoặc cú pháp không hợp lệ | Kiểm tra dữ liệu bước trước và expression |
-| Step bị bỏ qua sau lỗi trước đó | Step không dùng status check function | Dùng `failure()` hoặc `always()` nếu cần xử lý sau lỗi |
-| Secret bị thiếu | Đọc qua `parameters` thay vì `secrets` hoặc chưa khai báo secret schema | Dùng đúng context và khai báo schema khi cần |
-| Output không có link | Step trước không trả property hoặc output condition false | Kiểm tra action output và `spec.output` |
+| `parameters.name` has no value | Undeclared field, typo, or field inside a hidden form step | Check schema and `parameters` context |
+| Skeleton files do not substitute variables | `input.values` omitted or action does not render those files | Check `fetch:template` and skeleton path |
+| Boolean converted to string | Text concatenated with expression or rendered via unsuitable block | Pass a standalone expression to preserve type |
+| `steps.publish.output.remoteUrl` is undefined | Publish step did not run, failed, or action lacks that output | Check step status and output schema |
+| Hyphenated step ID breaks expression | Hyphen parsed as subtraction | Use camelCase or bracket notation |
+| `parseRepoUrl` fails | URL does not match `RepoUrlPicker`/SCM integration format | Check host, owner, repo, and integration config |
+| `parseEntityRef` returns unexpected result | Entity reference lacks kind/namespace or wrong default context | Pass appropriate `defaultKind`/`defaultNamespace` |
+| Filter not recognized | Extension module not registered or wrong package/version import | Check backend module and extension point |
+| `when` does not hide form step | Condition references unavailable field or invalid syntax | Check prior step data and expression |
+| Step skipped after prior error | Step lacks status check function | Use `failure()` or `always()` when post-error execution is needed |
+| Missing secret | Read via `parameters` instead of `secrets` or secret schema undeclared | Use right context and declare schema if needed |
+| Output missing link | Earlier step did not emit property or output condition is false | Check action output and `spec.output` |
 
-## 13. Kiểm thử và debug biểu thức
+## 13. Testing and Debugging Expressions
 
-Template nên được kiểm tra trong môi trường Backstage thật hoặc môi trường thử nghiệm có Scaffolder tương ứng.
+Templates should be tested in a real Backstage instance or a test environment with the matching Scaffolder setup.
 
-### 13.1. Dùng Template Editor
+### 13.1. Using the Template Editor
 
-Template Editor trong giao diện Scaffolder hỗ trợ tải template directory, xem form, thử chỉnh sửa và chạy dry-run với các action có hỗ trợ. Có thể dùng để kiểm tra:
+The Template Editor in Scaffolder UI supports loading a template directory, previewing forms, testing edits, and running dry-runs with supporting actions. Use it to verify:
 
-- Form có hiện đúng field và validation không.
-- `when` có ẩn/hiện đúng step form không.
-- `parameters` có truyền đúng giá trị vào action không.
-- Filter trả về dữ liệu như mong đợi không.
-- Output của action có đúng tên property không.
-- File skeleton được render có hợp lệ không.
+- Does the form display the right fields and validations?
+- Does `when` show/hide form steps properly?
+- Do `parameters` pass the right values to actions?
+- Do filters return expected outputs?
+- Do action outputs use exact property names?
+- Are rendered skeleton files valid?
 
-### 13.2. Dùng action debug
+### 13.2. Using the Debug Action
 
-Trong môi trường phát triển, action `debug:log` có thể giúp quan sát một giá trị:
+In development environments, `debug:log` helps inspect evaluated values:
 
 ~~~yaml
 steps:
@@ -763,83 +763,83 @@ steps:
       message: ${{ parameters.repoUrl | parseRepoUrl }}
 ~~~
 
-Không log `secrets` hoặc dữ liệu nhạy cảm. Nếu cần kiểm tra secret, chỉ xác nhận sự hiện diện hoặc trạng thái mà không in giá trị.
+Never log `secrets` or sensitive data. If you need to verify a secret, check only for its presence or status without printing its value.
 
-### 13.3. Kiểm tra file render
+### 13.3. Inspecting Rendered Files
 
-Sau action `fetch:template`, kiểm tra nội dung file sinh ra:
+After `fetch:template` runs, verify generated file contents:
 
-- Biểu thức đã được thay bằng giá trị thật chưa?
-- Boolean/array/object có giữ đúng kiểu hoặc định dạng mong muốn không?
-- Block điều kiện có để lại YAML thiếu key/indent không?
-- Có biến nào còn sót dạng `${{ values.xxx }}` không?
-- Có secret hoặc giá trị nhạy cảm nào bị ghi vào file không?
+- Have all expressions been replaced with actual values?
+- Do booleans/arrays/objects retain their expected types or formatting?
+- Did conditional blocks leave YAML with missing keys or broken indentation?
+- Are any unrendered expressions like `${{ values.xxx }}` left behind?
+- Were any secrets or sensitive values written into files?
 
-### 13.4. Test dương tính và âm tính
+### 13.4. Positive and Negative Tests
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Tên service hợp lệ | Slug được truyền vào skeleton |
-| Tên service chứa ký tự không hợp lệ | Form validation từ chối |
-| Bật database | File/cấu hình database được render |
-| Tắt database | Phần database không được sinh |
-| Chọn GitHub repository hợp lệ | `parseRepoUrl` trả đúng host/owner/repo |
-| Owner là Group hợp lệ | `parseEntityRef` trả đúng reference |
-| Step publish thành công | Step register nhận được repository contents URL |
-| Step publish thất bại | Step sau không chạy trừ khi có status check phù hợp |
-| Thiếu secret bắt buộc | Task bị từ chối trước khi action sử dụng secret |
-| Repo URL ngoài allowlist | Picker hoặc backend validation từ chối |
+| Valid service name | Slug is passed into skeleton |
+| Service name with invalid characters | Rejected by form validation |
+| Database enabled | Database files/config are rendered |
+| Database disabled | Database section is omitted |
+| Valid GitHub repository selected | `parseRepoUrl` returns accurate host/owner/repo |
+| Owner is a valid Group | `parseEntityRef` returns accurate reference |
+| Publish step succeeds | Register step receives repository contents URL |
+| Publish step fails | Later steps skip unless guarded by a status check |
+| Missing required secret | Task rejected before action uses secret |
+| Repo URL outside allowlist | Rejected by picker or backend validation |
 
-Template Editor hỗ trợ kiểm thử nhanh, nhưng vẫn cần CI hoặc test tích hợp cho custom actions, custom filters và các thao tác có side effect.
+The Template Editor enables fast iteration, yet CI or integration tests are still required for custom actions, custom filters, and operations with side effects.
 
-## 14. Bài tập thực hành
+## 14. Practical Exercise
 
-**Tình huống:** Nhóm Platform muốn xây dựng template tạo service mới với các lựa chọn:
+**Scenario:** The Platform team wants to build a template for creating a new service with these options:
 
-- Tên service, owner Group và repository URL.
-- Bật/tắt database.
-- Chọn các môi trường development, staging và production.
-- Tạo repository, publish source và đăng ký Component vào Catalog.
-- Sinh TechDocs skeleton và file Catalog descriptor.
+- Service name, owner Group, and repository URL.
+- Database toggle (on/off).
+- Selection among `development`, `staging`, and `production` environments.
+- Repository creation, source publishing, and Component registration in the Catalog.
+- TechDocs skeleton and Catalog descriptor generation.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Định nghĩa `spec.parameters` với JSON Schema phù hợp.
-2. Dùng `${{ parameters.name }}`, `${{ parameters.owner }}` và `${{ parameters.repoUrl }}` để truyền dữ liệu.
-3. Dùng `parseRepoUrl` để tách host, owner và repo.
-4. Dùng `parseEntityRef` và `pick` để lấy tên Group owner.
-5. Dùng `projectSlug` để tạo project slug.
-6. Dùng `if` để chỉ fetch database skeleton khi người dùng bật database.
-7. Dùng `each` để chạy một bước chuẩn bị cho từng môi trường.
-8. Dùng output của step publish trong step catalog:register.
-9. Dùng `spec.output.links` để hiển thị repository và Catalog entity sau khi task hoàn tất.
-10. Tạo một custom filter chuẩn hóa tên service và kiểm tra nó trong Template Editor.
+1. Define `spec.parameters` with an appropriate JSON Schema.
+2. Use `${{ parameters.name }}`, `${{ parameters.owner }}`, and `${{ parameters.repoUrl }}` to pass data.
+3. Use `parseRepoUrl` to extract host, owner, and repo.
+4. Use `parseEntityRef` and `pick` to extract the owner Group's name.
+5. Use `projectSlug` to generate a project slug.
+6. Use `if` to fetch the database skeleton only when the user enables a database.
+7. Use `each` to run a preparation step for each environment.
+8. Consume the publish step's output in the `catalog:register` step.
+9. Use `spec.output.links` to display the repository and Catalog entity after task completion.
+10. Create a custom filter normalizing service names and test it in the Template Editor.
 
-**Tiêu chí hoàn thành:** Template tạo được repository và Component; các biến được truyền đúng context; filter trả kết quả đúng; điều kiện và vòng lặp hoạt động; file skeleton hợp lệ; không để lộ secret; lỗi đầu vào được phát hiện trước khi action có side effect.
+**Completion criteria:** the Template creates the repository and Component; variables pass using proper contexts; filters return expected values; conditions and loops execute correctly; skeleton files are valid; no secrets leak; and invalid inputs are caught before actions cause side effects.
 
-## 15. Checklist trước khi đưa template vào sử dụng
+## 15. Pre-Release Template Checklist
 
-- [ ] `parameters` có schema, required fields và validation phù hợp.
-- [ ] Tên biến nhất quán giữa form, step input và skeleton values.
-- [ ] Biểu thức `${{ ... }}` tham chiếu đúng context.
-- [ ] Boolean, array và object giữ đúng kiểu khi truyền vào action.
-- [ ] `when` chỉ dùng cho hiển thị form step.
-- [ ] `if` chỉ dùng cho điều kiện thực thi action.
-- [ ] `each` nhận array/object và dùng đúng `each.value`.
-- [ ] Step output được đọc theo schema của action.
-- [ ] Step ID/custom action ID dùng camelCase hoặc bracket notation phù hợp.
-- [ ] Filter được dùng đúng mục đích và có input hợp lệ.
-- [ ] Custom filter/global đã được đăng ký ở backend module đúng phiên bản.
-- [ ] Secret dùng context `secrets`, không log hoặc render vào source.
-- [ ] File skeleton render không còn biểu thức chưa thay thế.
-- [ ] Có kiểm thử dương tính, âm tính và dry-run.
-- [ ] Action có side effect được kiểm soát bằng permission và validation backend.
+- [ ] `parameters` has proper schema, required fields, and validation.
+- [ ] Variable names are consistent across form, step inputs, and skeleton values.
+- [ ] `${{ ... }}` expressions reference valid contexts.
+- [ ] Booleans, arrays, and objects retain their types when passed to actions.
+- [ ] `when` is used only for form step visibility.
+- [ ] `if` is used only for action execution conditions.
+- [ ] `each` receives an array/object and uses `each.value` properly.
+- [ ] Step outputs are read according to the action schema.
+- [ ] Step IDs/custom action IDs use camelCase or proper bracket notation.
+- [ ] Filters are used for appropriate transformations with valid inputs.
+- [ ] Custom filters/globals are registered in the backend module matching your version.
+- [ ] Secrets use the `secrets` context and are never logged or rendered into source.
+- [ ] Rendered skeleton files have no unreplaced expressions left behind.
+- [ ] Positive, negative, and dry-run tests exist.
+- [ ] Actions with side effects are protected by permissions and backend validation.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Scaffolder dùng cú pháp **`${{ ... }}`** để nối dữ liệu giữa form, action, output và skeleton. Các context chính gồm `parameters`, `secrets`, `steps`, `each` và `values`. Dùng `when` để điều khiển form, `if` để điều khiển step, `each` để lặp action. Các filter `parseRepoUrl`, `parseEntityRef`, `pick` và `projectSlug` giúp chuyển đổi dữ liệu thường gặp; khi cần quy tắc riêng, có thể đăng ký custom filter hoặc global trong Scaffolder backend. Luôn kiểm tra kiểu dữ liệu, output schema, quyền action và cách xử lý secret trước khi đưa template vào sử dụng.
+Scaffolder uses **`${{ ... }}`** syntax to wire data across forms, actions, outputs, and skeletons. Core contexts include `parameters`, `secrets`, `steps`, `each`, and `values`. Use `when` to control forms, `if` to control steps, and `each` to repeat actions. Filters such as `parseRepoUrl`, `parseEntityRef`, `pick`, and `projectSlug` handle common data transformations; for custom conventions, register custom filters or globals in the Scaffolder backend. Always verify data types, output schemas, action permissions, and secret handling before putting templates into production.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/)
 - [Backstage — Templating Extensions](https://backstage.io/docs/features/software-templates/templating-extensions/)

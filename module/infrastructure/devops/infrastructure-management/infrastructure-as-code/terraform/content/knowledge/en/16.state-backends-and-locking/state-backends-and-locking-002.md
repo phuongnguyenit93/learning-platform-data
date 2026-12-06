@@ -1,18 +1,18 @@
-# Lựa chọn backend theo khả năng lưu trữ, khóa và kiểm soát truy cập
+# Selecting a Backend by Storage, Locking, and Access Control Capabilities
 
-**Chương: Backend và khóa state**
+**Chapter: State Backends and Locking**
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc. Khi nhiều người hoặc pipeline cùng quản lý hạ tầng, nơi lưu Terraform state ảnh hưởng trực tiếp đến khả năng cộng tác, tính nhất quán, bảo mật và khôi phục sau sự cố. Backend xác định Terraform lưu state ở đâu và những cơ chế nào được dùng để phối hợp các lần thao tác.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners practice managing infrastructure with Terraform and HCL, from providers, resources, and modules to plan/apply workflows and dependency graphs. When multiple people or pipelines jointly manage infrastructure, where Terraform state is stored directly impacts collaboration, consistency, security, and post-incident recovery. The backend determines where Terraform stores state and what mechanisms are used to coordinate operations.
 
-Chọn backend cần đánh giá ít nhất ba nhóm năng lực: lưu trữ và phục hồi state, khóa state khi có thao tác đồng thời, và kiểm soát ai có thể đọc hoặc ghi dữ liệu. Một backend phù hợp giúp nhóm chia sẻ cùng một nguồn state, giảm xung đột và đáp ứng yêu cầu vận hành của từng môi trường.
+Selecting a backend requires evaluating at least three capability areas: state storage and recovery, state locking during concurrent operations, and access control over who can read or write data. A suitable backend helps teams share a single source of state, reduce conflicts, and meet the operational requirements of each environment.
 
-## 1. Backend là gì?
+## 1. What Is a Backend?
 
-Backend là thành phần Terraform dùng để lưu state và, tùy loại backend, thực hiện các chức năng vận hành liên quan như locking hoặc remote execution. Nếu không khai báo backend khác, Terraform sử dụng **local backend**, lưu state trên máy đang chạy Terraform.
+A backend is the component Terraform uses to store state and, depending on the backend type, perform related operational functions such as locking or remote execution. If no other backend is declared, Terraform uses the **local backend**, storing state on the machine running Terraform.
 
-Với remote backend, state được lưu ở một dịch vụ từ xa. Những người hoặc pipeline có quyền phù hợp có thể làm việc với cùng state mà không phải gửi file state thủ công qua Git, email hoặc kênh chia sẻ khác.
+With a remote backend, state is stored in a remote service. People or pipelines with appropriate permissions can work against the same state without manually passing state files via Git, email, or other sharing channels.
 
-Backend thường được khai báo trong khối **terraform**:
+The backend is typically declared in the **terraform** block:
 
 ~~~hcl
 terraform {
@@ -26,44 +26,44 @@ terraform {
 }
 ~~~
 
-Ví dụ này dùng Amazon S3 backend. State được lưu trong object có key được chỉ định; mã hóa lưu trữ được bật theo cấu hình backend và cơ chế khóa dùng lock file của S3 backend ở các phiên bản Terraform hỗ trợ tùy chọn này. Credential truy cập AWS nên được cấp qua IAM role, credential chain hoặc biến môi trường được bảo vệ, không ghi trực tiếp vào cấu hình.
+This example uses the Amazon S3 backend. State is stored in the object with the specified key; storage encryption is enabled per the backend configuration, and locking uses the S3 backend's lock file mechanism in Terraform versions that support this option. Credentials for accessing AWS should be supplied via an IAM role, credential chain, or protected environment variables, not written directly into the configuration.
 
-## 2. Phân biệt backend, provider và state
+## 2. Distinguishing Backend, Provider, and State
 
-Ba khái niệm này có liên quan nhưng đảm nhiệm vai trò khác nhau:
+These three concepts are related but serve different roles:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Provider | Giao tiếp với API để đọc, tạo, cập nhật và xóa tài nguyên | AWS, Azure, Google Cloud |
-| State | Lưu binding giữa resource address và đối tượng thực tế, cùng thuộc tính cần quản lý | terraform.tfstate |
-| Backend | Xác định nơi lưu state và các cơ chế quản lý state được backend hỗ trợ | local, S3, GCS, AzureRM, Consul, HCP Terraform |
+| Provider | Communicates with APIs to read, create, update, and delete resources | AWS, Azure, Google Cloud |
+| State | Stores bindings between resource addresses and real objects, along with managed attributes | terraform.tfstate |
+| Backend | Determines where state is stored and which state management mechanisms the backend supports | local, S3, GCS, AzureRM, Consul, HCP Terraform |
 
-Provider quản lý tài nguyên trên nền tảng đích. Backend quản lý nơi Terraform lưu dữ liệu state. Ví dụ, một cấu hình có thể dùng AWS provider để tạo VPC, nhưng lưu state trong S3 backend. S3 không thay thế AWS provider; nó là nơi Terraform lưu và khóa state.
+The provider manages resources on the target platform. The backend manages where Terraform stores state data. For example, a configuration can use the AWS provider to create a VPC, while storing state in the S3 backend. S3 does not replace the AWS provider; it is where Terraform stores and locks state.
 
-Không nên chọn backend chỉ dựa trên cloud provider đang dùng. Một nhóm triển khai AWS vẫn có thể dùng HCP Terraform hoặc backend khác nếu đáp ứng yêu cầu tổ chức.
+Do not choose a backend solely based on the cloud provider in use. A team deploying to AWS can still use HCP Terraform or another backend if it fits organizational requirements.
 
-## 3. Các tiêu chí lựa chọn backend
+## 3. Backend Selection Criteria
 
-Trước khi chọn backend, hãy xác định yêu cầu của nhóm và môi trường:
+Before choosing a backend, identify the team and environment requirements:
 
-1. **Vị trí lưu trữ:** state cần nằm trong hệ thống nào, khu vực nào và tài khoản nào?
-2. **Khả năng chia sẻ:** nhiều người và pipeline có cần dùng chung state không?
-3. **State locking:** backend có hỗ trợ khóa khi thao tác đồng thời không?
-4. **Kiểm soát truy cập:** có thể giới hạn quyền đọc, ghi, xóa và quản trị theo vai trò không?
-5. **Mã hóa:** dữ liệu có được mã hóa khi truyền và khi lưu trữ không?
-6. **Versioning và phục hồi:** có thể khôi phục state snapshot trước đó không?
-7. **Audit:** có ghi nhận ai truy cập hoặc thay đổi state không?
-8. **Khả năng vận hành:** nhóm có đủ năng lực quản lý dịch vụ, credential, backup và sự cố backend không?
-9. **Tích hợp CI/CD:** pipeline có thể xác thực an toàn và dùng cùng backend một cách nhất quán không?
-10. **Chi phí và độ sẵn sàng:** dịch vụ có đáp ứng yêu cầu chi phí, latency, vùng và SLA không?
+1. **Storage location:** Which system, region, and account must hold the state?
+2. **Shareability:** Do multiple people and pipelines need to share the same state?
+3. **State locking:** Does the backend support locking during concurrent operations?
+4. **Access control:** Can read, write, delete, and administrative permissions be restricted by role?
+5. **Encryption:** Is data encrypted in transit and at rest?
+6. **Versioning and recovery:** Can a previous state snapshot be restored?
+7. **Audit:** Is it logged who accessed or modified state?
+8. **Operability:** Does the team have the capability to manage the service, credentials, backups, and backend incidents?
+9. **CI/CD integration:** Can pipelines authenticate securely and use the same backend consistently?
+10. **Cost and availability:** Does the service meet cost, latency, region, and SLA requirements?
 
-Không có một backend tối ưu cho mọi tổ chức. Với bài lab cá nhân, local backend có thể đủ dùng. Với nhóm triển khai production, remote backend có locking, quyền truy cập tập trung, versioning và audit thường phù hợp hơn.
+There is no single optimal backend for every organization. For personal labs, the local backend may suffice. For teams deploying to production, a remote backend with locking, centralized access permissions, versioning, and auditing is usually more appropriate.
 
-## 4. Local backend
+## 4. Local Backend
 
-Local backend lưu state trên máy chạy Terraform. Đây là lựa chọn mặc định khi không khai báo backend khác.
+The local backend stores state on the machine running Terraform. This is the default choice when no other backend is declared.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 terraform {
@@ -73,55 +73,55 @@ terraform {
 }
 ~~~
 
-Nếu không khai báo khối backend, Terraform vẫn dùng local backend với vị trí mặc định trong thư mục làm việc.
+If no backend block is declared, Terraform still uses the local backend with the default location in the working directory.
 
-**Ưu điểm:**
+**Advantages:**
 
-- Dễ bắt đầu, không cần tạo dịch vụ lưu trữ từ xa.
-- Phù hợp học tập, thử nghiệm và cấu hình nhỏ do một người quản lý.
-- Không cần cấu hình quyền truy cập cho một hệ thống backend riêng.
+- Easy to get started; no remote storage service needs to be created.
+- Suitable for learning, testing, and small configurations managed by one person.
+- No need to configure access permissions for a separate backend system.
 
-**Hạn chế:**
+**Limitations:**
 
-- State nằm trên máy cục bộ, có nguy cơ mất khi thiết bị hỏng hoặc thư mục bị xóa.
-- Chia sẻ state giữa nhiều người khó khăn nếu phải sao chép file.
-- Không cung cấp cơ chế locking tập trung cho nhóm cộng tác.
-- Backup, versioning, phân quyền và audit phụ thuộc vào hệ thống file và quy trình bên ngoài.
+- State resides on a local machine and risks being lost if the device fails or the directory is deleted.
+- Sharing state among multiple people is difficult if files must be copied manually.
+- Does not provide centralized locking for collaborative teams.
+- Backup, versioning, access control, and auditing depend on the filesystem and external processes.
 
-Không nên dùng Git như cơ chế đồng bộ state. Commit state vào repository có thể làm lộ dữ liệu nhạy cảm và tạo nhiều bản state cạnh tranh nhau. Với nhóm làm việc, hãy dùng remote backend phù hợp thay vì truyền file state qua lại.
+Do not use Git as a state synchronization mechanism. Committing state to a repository can expose sensitive data and create competing copies of state. For teams, use an appropriate remote backend instead of passing state files around.
 
-## 5. Remote backend và lợi ích cộng tác
+## 5. Remote Backends and Collaboration Benefits
 
-Remote backend lưu state trong dịch vụ từ xa, cho phép các lần chạy Terraform truy cập cùng nguồn dữ liệu theo quyền được cấp.
+A remote backend stores state in a remote service, allowing Terraform runs to access the same data source according to granted permissions.
 
-Các lợi ích thường gặp:
+Common benefits:
 
-- State được lưu tập trung thay vì nằm trên máy cá nhân.
-- Nhiều người và pipeline dùng chung một state có kiểm soát.
-- Backend có thể hỗ trợ locking để tránh nhiều lần ghi đồng thời.
-- Dịch vụ lưu trữ có thể cung cấp mã hóa, versioning, audit và chính sách truy cập.
-- Quy trình CI/CD có thể chạy từ runner mà không cần chuyển state thủ công.
+- State is stored centrally rather than on personal machines.
+- Multiple people and pipelines share a single state in a controlled manner.
+- The backend may support locking to prevent multiple concurrent writes.
+- The storage service can provide encryption, versioning, auditing, and access policies.
+- CI/CD workflows can run from runners without manually transferring state.
 
-Remote backend không tự động bảo đảm an toàn. Người quản trị vẫn cần cấu hình quyền tối thiểu, mã hóa, versioning, audit và credential. Nếu quyền đọc state quá rộng, dữ liệu nhạy cảm trong state vẫn có thể bị truy cập.
+A remote backend does not automatically guarantee security. Administrators still need to configure least-privilege permissions, encryption, versioning, auditing, and credentials. If state read permissions are too broad, sensitive data in state can still be accessed.
 
-## 6. So sánh một số backend phổ biến
+## 6. Comparing Common Backends
 
-Các backend sau minh họa những lựa chọn thường gặp. Khả năng cụ thể phụ thuộc phiên bản Terraform, cấu hình backend và dịch vụ lưu trữ.
+The following backends illustrate common options. Specific capabilities depend on the Terraform version, backend configuration, and storage service.
 
-| Backend | Nơi lưu state | Cơ chế locking | Điểm cần đánh giá |
+| Backend | State Storage Location | Locking Mechanism | Key Evaluation Points |
 |---|---|---|---|
-| Local | File trên máy chạy Terraform | Không có khóa từ xa cho nhóm | Backup và quyền file do người vận hành quản lý |
-| S3 | Object trong Amazon S3 | Lock file S3 ở phiên bản hỗ trợ; cấu hình cũ có thể dùng DynamoDB locking | IAM, bucket policy, encryption, versioning, audit |
-| GCS | Object trong Google Cloud Storage | Cơ chế generation/precondition của backend | IAM, bucket versioning, retention và audit |
-| AzureRM | Blob trong Azure Storage | Blob lease | RBAC, storage encryption, network access và soft delete/versioning theo dịch vụ |
-| Consul | Key/value store của Consul | Cơ chế khóa của Consul | ACL, availability của cluster và vận hành Consul |
-| HCP Terraform / Terraform Enterprise | Dịch vụ quản lý state của HashiCorp | Dịch vụ quản lý run/state có cơ chế locking | Workspace, team permissions, policy, audit và mô hình thực thi |
+| Local | File on the machine running Terraform | No remote lock for teams | Backups and file permissions are managed by the operator |
+| S3 | Object in Amazon S3 | S3 lock file on supported versions; legacy configs may use DynamoDB locking | IAM, bucket policy, encryption, versioning, audit |
+| GCS | Object in Google Cloud Storage | Backend generation/precondition mechanism | IAM, bucket versioning, retention, and audit |
+| AzureRM | Blob in Azure Storage | Blob lease | RBAC, storage encryption, network access, and service soft delete/versioning |
+| Consul | Consul key/value store | Consul locking mechanism | ACLs, cluster availability, and Consul operations |
+| HCP Terraform / Terraform Enterprise | HashiCorp managed state service | Managed run/state service with locking mechanism | Workspaces, team permissions, policy, audit, and execution model |
 
-Hãy xác minh tính năng theo tài liệu backend và phiên bản Terraform đang sử dụng. Không suy ra backend có locking chỉ vì dịch vụ lưu trữ hỗ trợ nhiều client cùng truy cập object.
+Verify features against the backend documentation and the Terraform version in use. Do not infer that a backend supports locking merely because the storage service allows multiple clients to access objects concurrently.
 
-## 7. S3 backend: lưu trữ, mã hóa và khóa
+## 7. S3 Backend: Storage, Encryption, and Locking
 
-S3 backend lưu state trong một object thuộc bucket đã chọn. Một cấu hình minh họa:
+The S3 backend stores state in an object within a chosen bucket. An illustrative configuration:
 
 ~~~hcl
 terraform {
@@ -137,25 +137,25 @@ terraform {
 }
 ~~~
 
-Trong ví dụ, use_lockfile = true dùng cơ chế lock file được S3 backend hỗ trợ ở Terraform 1.10 trở lên. Nếu dùng phiên bản khác hoặc cấu hình legacy, hãy đối chiếu tài liệu backend tương ứng và chọn một cơ chế locking được hỗ trợ.
+In this example, `use_lockfile = true` uses the lock file mechanism supported by the S3 backend in Terraform 1.10 and later. If using a different version or legacy configuration, check the corresponding backend documentation and select a supported locking mechanism.
 
-Các kiểm soát nên xem xét:
+Controls to consider:
 
-- Bật mã hóa phía server cho object state; cân nhắc khóa KMS do tổ chức quản lý nếu yêu cầu chính sách cần.
-- Bật versioning để có thể khôi phục snapshot trước đó.
-- Dùng bucket policy và IAM policy giới hạn quyền đọc/ghi đúng bucket và prefix.
-- Giới hạn quyền xóa object và xóa version.
-- Bật audit truy cập phù hợp với yêu cầu tổ chức.
-- Dùng TLS khi truy cập S3 và bảo vệ credential của runner.
-- Tách key/prefix theo module, môi trường hoặc phạm vi state để giảm nhầm lẫn.
+- Enable server-side encryption for state objects; consider an organization-managed KMS key if policy requires it.
+- Enable versioning so previous snapshots can be restored.
+- Use bucket policies and IAM policies to restrict read/write permissions to the exact bucket and prefix.
+- Restrict object deletion and version deletion permissions.
+- Enable access auditing consistent with organizational requirements.
+- Use TLS when accessing S3 and protect runner credentials.
+- Separate keys/prefixes by module, environment, or state scope to reduce confusion.
 
-Ví dụ này không chứa access key hoặc secret key. S3 backend nên nhận credential qua AWS credential chain, IAM role hoặc cơ chế xác thực được tổ chức quản lý.
+This example contains no access keys or secret keys. The S3 backend should obtain credentials via the AWS credential chain, an IAM role, or an organization-managed authentication mechanism.
 
-## 8. GCS và AzureRM backend
+## 8. GCS and AzureRM Backends
 
 ### 8.1. Google Cloud Storage
 
-GCS backend lưu state trong object của bucket. Ví dụ:
+The GCS backend stores state in a bucket object. Example:
 
 ~~~hcl
 terraform {
@@ -166,19 +166,19 @@ terraform {
 }
 ~~~
 
-Các yếu tố cần xem xét:
+Factors to consider:
 
-- IAM role chỉ cấp quyền cần thiết cho service account hoặc workload identity.
-- Bật object versioning nếu cần khôi phục phiên bản state cũ.
-- Cấu hình retention và bảo vệ bucket khỏi xóa ngoài ý muốn.
-- Theo dõi audit log và giới hạn quyền quản trị bucket.
-- Xác minh cấu hình mã hóa và yêu cầu vùng lưu trữ của tổ chức.
+- IAM roles grant only the necessary permissions to the service account or workload identity.
+- Enable object versioning if restoring older state versions is needed.
+- Configure retention and protect the bucket against accidental deletion.
+- Monitor audit logs and restrict bucket administration permissions.
+- Verify encryption configuration and organizational storage region requirements.
 
-GCS backend sử dụng cơ chế đồng bộ dựa trên generation/precondition để hỗ trợ khóa và tránh ghi đè đồng thời. Hãy kiểm tra tài liệu backend cho phiên bản Terraform đang chạy.
+The GCS backend uses a generation/precondition-based synchronization mechanism to support locking and prevent concurrent overwrites. Check the backend documentation for your running Terraform version.
 
 ### 8.2. AzureRM
 
-AzureRM backend lưu state trong blob của Azure Storage:
+The AzureRM backend stores state in an Azure Storage blob:
 
 ~~~hcl
 terraform {
@@ -191,21 +191,21 @@ terraform {
 }
 ~~~
 
-Azure Blob Storage cung cấp cơ chế lease để hỗ trợ khóa state. Quyền truy cập có thể được quản lý qua Azure RBAC và các cơ chế xác thực được Azure hỗ trợ.
+Azure Blob Storage provides a lease mechanism to support state locking. Access permissions can be managed via Azure RBAC and Azure-supported authentication mechanisms.
 
-Các yếu tố cần xem xét:
+Factors to consider:
 
-- Phân quyền đúng storage account, container và blob.
-- Ưu tiên workload identity hoặc cơ chế xác thực không lưu secret dài hạn.
-- Kiểm tra network restriction, private endpoint và chính sách truy cập.
-- Bật các tính năng versioning/soft delete phù hợp với dịch vụ và yêu cầu khôi phục.
-- Theo dõi audit log và bảo vệ quyền quản trị storage account.
+- Scope permissions accurately to the storage account, container, and blob.
+- Prefer workload identity or authentication mechanisms that do not store long-lived secrets.
+- Check network restrictions, private endpoints, and access policies.
+- Enable versioning/soft delete features appropriate for the service and recovery requirements.
+- Monitor audit logs and protect storage account administrative permissions.
 
-## 9. HCP Terraform và Terraform Enterprise
+## 9. HCP Terraform and Terraform Enterprise
 
-HCP Terraform và Terraform Enterprise cung cấp mô hình quản lý workspace và state tập trung, cùng các tính năng vận hành tùy gói và cấu hình triển khai. Tùy mô hình, chúng có thể điều phối remote run, lưu execution history, quản lý quyền nhóm, policy và cơ chế phê duyệt.
+HCP Terraform and Terraform Enterprise provide a centralized workspace and state management model, along with operational features depending on the plan and deployment configuration. Depending on the model, they can coordinate remote runs, retain execution history, manage team permissions, enforce policies, and provide approval workflows.
 
-Một cấu hình cloud integration có thể có dạng:
+A cloud integration configuration can look like:
 
 ~~~hcl
 terraform {
@@ -219,83 +219,83 @@ terraform {
 }
 ~~~
 
-Đây là cấu hình cloud integration dành cho HCP Terraform/Terraform Enterprise. Nó khác với backend object storage như S3 hoặc GCS: nền tảng có thể quản lý cả workspace và quy trình thực thi.
+This is the cloud integration configuration for HCP Terraform/Terraform Enterprise. It differs from object storage backends like S3 or GCS: the platform can manage both workspaces and the execution workflow.
 
-Khi lựa chọn, cần đánh giá:
+When evaluating this option, assess:
 
-- Workspace mapping và cách chia môi trường.
-- Quyền của team, user và service account.
-- Remote execution hay local execution.
-- Policy check, approval, variable set và secret handling.
-- Audit history, state version và khả năng khôi phục.
-- Kết nối mạng từ remote runner tới các API nội bộ.
+- Workspace mapping and how environments are split.
+- Team, user, and service account permissions.
+- Remote execution versus local execution.
+- Policy checks, approvals, variable sets, and secret handling.
+- Audit history, state versions, and recovery capabilities.
+- Network connectivity from remote runners to internal APIs.
 
-Không đặt token HCP Terraform trực tiếp trong file cấu hình hoặc repository. Dùng biến môi trường hoặc cơ chế xác thực được nền tảng hỗ trợ.
+Do not place HCP Terraform tokens directly in configuration files or repositories. Use environment variables or a platform-supported authentication mechanism.
 
-## 10. State locking giải quyết vấn đề gì?
+## 10. What Problem Does State Locking Solve?
 
-State locking là cơ chế khóa state trong thời gian một thao tác cần ghi đang diễn ra, nếu backend hỗ trợ. Mục tiêu là ngăn hai tiến trình Terraform đồng thời cập nhật cùng một state và làm mất hoặc ghi đè thay đổi của nhau.
+State locking is a mechanism that locks state while a write-capable operation is underway, if supported by the backend. The goal is to prevent two Terraform processes from updating the same state simultaneously and losing or overwriting each other's changes.
 
-Một tình huống không có locking:
+A scenario without locking:
 
-1. Pipeline A và pipeline B cùng đọc state snapshot S0.
-2. A tạo tài nguyên X và ghi snapshot S1.
-3. B dựa trên S0, tạo tài nguyên Y và ghi snapshot S2.
-4. Nếu B ghi đè state mà không phát hiện thay đổi, binding của X có thể bị mất khỏi state mới.
+1. Pipeline A and pipeline B both read state snapshot S0.
+2. A creates resource X and writes snapshot S1.
+3. B, based on S0, creates resource Y and writes snapshot S2.
+4. If B overwrites state without detecting the change, X's binding may be lost from the new state.
 
-Với locking, chỉ một tiến trình được giữ khóa tại một thời điểm cho state đó. Tiến trình còn lại phải chờ hoặc nhận thông báo state đang bị khóa.
+With locking, only one process can hold the lock for that state at a time. Other processes must wait or receive a message that the state is locked.
 
-State locking bảo vệ state, không khóa toàn bộ tài nguyên cloud. Người dùng vẫn có thể thay đổi tài nguyên qua console hoặc API nếu quyền cho phép; đó là nguồn tạo drift mà locking không ngăn được.
+State locking protects state; it does not lock all cloud resources. Users can still modify resources via the console or API if permissions allow; that is a source of drift that locking does not prevent.
 
-## 11. Lock timeout và xử lý state lock
+## 11. Lock Timeouts and Handling State Locks
 
-Terraform có tùy chọn **-lock-timeout** để chờ lấy khóa trong một khoảng thời gian:
+Terraform has the **-lock-timeout** option to wait for a lock for a specified duration:
 
 ~~~bash
 terraform plan -lock-timeout=5m
 terraform apply -lock-timeout=5m
 ~~~
 
-Nếu state đang bị một tiến trình khác khóa, Terraform có thể chờ đến khi khóa được giải phóng. Nếu hết thời gian, thao tác dừng và báo lỗi lock.
+If the state is locked by another process, Terraform can wait until the lock is released. If the time expires, the operation stops with a lock error.
 
-Không nên dùng **-lock=false** trong quy trình làm việc thông thường. Tắt locking có thể cho phép nhiều tiến trình cùng ghi state và gây mất tính nhất quán.
+Do not use **-lock=false** in normal workflows. Disabling locking can allow multiple processes to write state concurrently and cause inconsistency.
 
-Khi gặp lock còn sót lại:
+When encountering a leftover lock:
 
-1. Xác định tiến trình hoặc pipeline nào đang giữ lock.
-2. Kiểm tra job có còn chạy, đang chờ API hay bị treo.
-3. Chỉ xử lý tiến trình sau khi hiểu trạng thái thao tác và state.
-4. Chỉ dùng **terraform force-unlock LOCK_ID** khi xác nhận khóa bị bỏ lại và không còn tiến trình hợp lệ đang sử dụng state.
-5. Sau khi giải phóng khóa, chạy plan để xác minh state và tài nguyên.
+1. Identify which process or pipeline is holding the lock.
+2. Check whether the job is still running, waiting on an API, or hung.
+3. Only take action on the process after understanding the operation and state status.
+4. Only use **terraform force-unlock LOCK_ID** when you confirm the lock was abandoned and no legitimate process is using the state.
+5. After releasing the lock, run a plan to verify state and resources.
 
-Force-unlock chỉ giải phóng lock metadata; nó không khôi phục state và không hủy thao tác cloud đang chạy. Dùng sai có thể cho phép hai tiến trình cùng ghi state.
+Force-unlock only releases lock metadata; it does not restore state and does not cancel a running cloud operation. Misusing it can allow two processes to write state concurrently.
 
-## 12. Backend locking không thay thế các lớp bảo vệ khác
+## 12. Backend Locking Does Not Replace Other Protection Layers
 
-Các cơ chế sau giải quyết những vấn đề khác nhau:
+The following mechanisms address different problems:
 
-| Cơ chế | Bảo vệ điều gì? | Không thay thế |
+| Mechanism | What Does It Protect? | Does Not Replace |
 |---|---|---|
-| State locking | Tránh ghi state đồng thời | IAM, backup, API rate limit |
-| Mã hóa backend | Bảo vệ dữ liệu khi lưu/truyền theo cấu hình | Quyền truy cập và audit |
-| IAM/RBAC | Giới hạn ai có thể đọc/ghi/xóa state | Mã hóa và phục hồi |
-| Versioning/backup | Khôi phục snapshot trước đó | Locking và kiểm soát quyền |
-| Audit log | Theo dõi truy cập và thay đổi | Ngăn chặn mọi truy cập trái phép |
-| CI/CD approval | Kiểm soát ai được phép triển khai | Tính nhất quán của state nếu thiếu locking |
+| State locking | Prevents concurrent state writes | IAM, backups, API rate limits |
+| Backend encryption | Protects data at rest/in transit per configuration | Access permissions and auditing |
+| IAM/RBAC | Restricts who can read/write/delete state | Encryption and recovery |
+| Versioning/backup | Restores previous snapshots | Locking and access control |
+| Audit log | Tracks accesses and changes | Preventing all unauthorized access |
+| CI/CD approval | Controls who is permitted to deploy | State consistency if locking is missing |
 
-Một backend có locking nhưng cấp quyền đọc state cho quá nhiều người vẫn có nguy cơ lộ dữ liệu. Một bucket có versioning nhưng không có locking vẫn có thể bị ghi đồng thời. Cần kết hợp các lớp kiểm soát phù hợp.
+A backend with locking that grants state read permissions to too many people still risks data exposure. A bucket with versioning but without locking can still experience concurrent writes. Appropriate control layers must be combined.
 
-## 13. Cấu hình backend và giới hạn của backend block
+## 13. Backend Configuration and Backend Block Limitations
 
-Backend block có một số giới hạn quan trọng:
+The backend block has several important limitations:
 
-- Backend phải được xác định trước khi Terraform khởi tạo state; không thể dùng biến input, locals hoặc data source để tính động cấu hình backend.
-- Backend configuration không thể tham chiếu resource hoặc output trong cùng cấu hình.
-- Mỗi root module chỉ cấu hình một backend tại một thời điểm.
-- Thay đổi backend configuration thường yêu cầu chạy lại **terraform init**.
-- Không nên đưa credential nhạy cảm trực tiếp vào backend block.
+- The backend must be determined before Terraform initializes state; input variables, locals, or data sources cannot be used to dynamically compute backend configuration.
+- Backend configuration cannot reference resources or outputs in the same configuration.
+- Each root module configures only one backend at a time.
+- Changing backend configuration typically requires re-running **terraform init**.
+- Sensitive credentials should not be placed directly inside the backend block.
 
-Ví dụ dùng partial configuration:
+Example using partial configuration:
 
 ~~~hcl
 terraform {
@@ -303,54 +303,54 @@ terraform {
 }
 ~~~
 
-Thông tin không nhạy cảm có thể được cung cấp khi khởi tạo:
+Non-sensitive parameters can be supplied during initialization:
 
 ~~~bash
 terraform init -backend-config="bucket=company-terraform-state" -backend-config="key=network/production.tfstate" -backend-config="region=ap-southeast-1"
 ~~~
 
-Có thể dùng file cấu hình backend riêng để quản lý các tham số không nhạy cảm. Tuy nhiên, cần kiểm soát file đó trong repository và không ghi credential vào file.
+A separate backend configuration file can be used to manage non-sensitive parameters. However, that file should be controlled in the repository and must not contain credentials.
 
-Terraform lưu metadata backend đã khởi tạo trong thư mục làm việc **.terraform**. Vì vậy, không nên coi .terraform là dữ liệu có thể chia sẻ tùy tiện; nó có thể chứa cấu hình backend đã được hợp nhất. Bảo vệ thư mục này và không commit vào repository.
+Terraform stores initialized backend metadata in the **.terraform** working directory. Therefore, `.terraform` should not be treated as casually shareable data; it may contain the merged backend configuration. Protect this directory and do not commit it to the repository.
 
-## 14. Cung cấp credential cho backend
+## 14. Providing Credentials for the Backend
 
-Backend cần xác thực với hệ thống lưu state. Cách cấp credential phụ thuộc backend và nền tảng:
+The backend needs to authenticate with the state storage system. How credentials are provided depends on the backend and platform:
 
-- AWS: IAM role, instance profile, web identity, credential chain hoặc biến môi trường được bảo vệ.
-- Google Cloud: workload identity, service account impersonation hoặc cơ chế xác thực tương ứng.
-- Azure: managed identity, workload identity hoặc service principal theo chính sách.
-- HCP Terraform: token được cấp qua biến môi trường hoặc credential store.
-- Consul: token/ACL theo cơ chế xác thực của Consul.
+- AWS: IAM role, instance profile, web identity, credential chain, or protected environment variables.
+- Google Cloud: workload identity, service account impersonation, or equivalent authentication mechanism.
+- Azure: managed identity, workload identity, or service principal per policy.
+- HCP Terraform: token supplied via environment variables or credential store.
+- Consul: token/ACL per Consul's authentication mechanism.
 
-Nguyên tắc chung:
+General principles:
 
-1. Không hard-code access key, secret key, password hoặc token trong HCL.
-2. Không commit file backend chứa credential.
-3. Cấp quyền tối thiểu cho bucket, container, object key hoặc workspace cần dùng.
-4. Ưu tiên danh tính workload và credential ngắn hạn.
-5. Luân chuyển và thu hồi credential theo chính sách.
-6. Tránh in biến môi trường hoặc cấu hình backend vào log.
+1. Do not hard-code access keys, secret keys, passwords, or tokens in HCL.
+2. Do not commit backend files containing credentials.
+3. Grant least-privilege access to the specific bucket, container, object key, or workspace needed.
+4. Prefer workload identities and short-lived credentials.
+5. Rotate and revoke credentials per policy.
+6. Avoid printing environment variables or backend configuration to logs.
 
-Quyền truy cập state cần được tách khỏi quyền quản lý tài nguyên cloud khi có thể. Một pipeline có thể cần quyền ghi state nhưng chỉ cần quyền cloud tương ứng với các resource mà pipeline quản lý.
+State access permissions should be separated from cloud resource management permissions whenever possible. A pipeline may need permission to write state, while only needing cloud permissions corresponding to the resources that pipeline manages.
 
-## 15. Di chuyển từ local backend sang remote backend
+## 15. Migrating from a Local Backend to a Remote Backend
 
-Khi nhóm bắt đầu cộng tác hoặc cần lưu state tập trung, có thể chuyển state từ local backend sang remote backend. Việc di chuyển phải được thực hiện có kiểm soát để tránh tạo ra hai state độc lập cùng quản lý một tập tài nguyên.
+When a team begins collaborating or needs centralized state storage, state can be migrated from a local backend to a remote backend. The migration must be executed in a controlled manner to avoid creating two independent states managing the same set of resources.
 
-Quy trình khái quát:
+High-level workflow:
 
-1. Tạo bucket, container hoặc workspace đích.
-2. Cấu hình encryption, versioning, locking, IAM/RBAC và audit.
-3. Cập nhật backend block trong root module.
-4. Dừng các pipeline và thao tác Terraform khác đang dùng state cũ.
-5. Sao lưu state hiện tại và xác nhận đúng workspace.
-6. Chạy **terraform init -migrate-state** để yêu cầu Terraform di chuyển state sang backend mới.
-7. Xác nhận state đã được chuyển và backend mới đọc được state.
-8. Chạy plan để xác minh không có thay đổi ngoài dự kiến.
-9. Cập nhật CI/CD và quyền truy cập để mọi lần chạy dùng backend mới.
+1. Create the target bucket, container, or workspace.
+2. Configure encryption, versioning, locking, IAM/RBAC, and auditing.
+3. Update the backend block in the root module.
+4. Stop other pipelines and Terraform operations using the old state.
+5. Back up the current state and verify the correct workspace.
+6. Run **terraform init -migrate-state** to instruct Terraform to migrate state to the new backend.
+7. Confirm state was migrated and the new backend can read it.
+8. Run a plan to verify there are no unexpected changes.
+9. Update CI/CD and access permissions so all runs use the new backend.
 
-Ví dụ:
+Example:
 
 ~~~bash
 terraform init -migrate-state
@@ -359,30 +359,30 @@ terraform state list
 terraform plan
 ~~~
 
-Tùy chọn **-migrate-state** yêu cầu Terraform di chuyển state hiện tại khi backend configuration thay đổi. Hãy đọc kỹ các xác nhận và thông báo trong quá trình init; không bỏ qua cảnh báo hoặc tiếp tục nếu không chắc state nào đang được di chuyển.
+The **-migrate-state** option tells Terraform to migrate the existing state when the backend configuration changes. Carefully read all confirmations and prompts during init; do not ignore warnings or proceed if you are unsure which state is being migrated.
 
-## 16. Phân biệt -migrate-state và -reconfigure
+## 16. Distinguishing -migrate-state and -reconfigure
 
-Hai tùy chọn này giải quyết hai mục đích khác nhau:
+These two options serve different purposes:
 
-| Tùy chọn | Mục đích | Khi sử dụng |
+| Option | Purpose | When to Use |
 |---|---|---|
-| **-migrate-state** | Di chuyển state hiện tại sang backend mới hoặc cấu hình backend mới | Khi muốn giữ và chuyển state đang quản lý |
-| **-reconfigure** | Bỏ thông tin backend đã khởi tạo trước đó và khởi tạo lại theo cấu hình hiện tại mà không tự di chuyển state | Khi muốn cấu hình lại backend và đã có kế hoạch rõ ràng cho state |
+| **-migrate-state** | Migrates current state to a new backend or new backend configuration | When you want to keep and move managed state |
+| **-reconfigure** | Discards previously initialized backend info and reinitializes using the current configuration without automatically migrating state | When you want to reconfigure the backend and have a clear plan for state |
 
-Không dùng **-reconfigure** với giả định rằng state sẽ tự động được chuyển. Nếu mục tiêu là migrate state, dùng quy trình **-migrate-state** và xác minh kết quả.
+Do not use **-reconfigure** assuming that state will be moved automatically. If the goal is to migrate state, follow the **-migrate-state** workflow and verify the result.
 
-## 17. Backend, workspace và key/prefix
+## 17. Backends, Workspaces, and Keys/Prefixes
 
-Một backend có thể lưu nhiều state. Cách phân tách phụ thuộc backend:
+A single backend can store multiple states. How they are separated depends on the backend:
 
-- S3 thường dùng bucket và key; workspace có thể tạo đường dẫn state riêng theo quy tắc backend.
-- GCS dùng bucket và prefix.
-- AzureRM dùng storage account, container và key.
-- HCP Terraform dùng workspace làm đơn vị quản lý state.
-- Consul dùng path/key được cấu hình.
+- S3 typically uses bucket and key; workspaces can create separate state paths per backend rules.
+- GCS uses bucket and prefix.
+- AzureRM uses storage account, container, and key.
+- HCP Terraform uses workspaces as the unit of state management.
+- Consul uses configured paths/keys.
 
-Ví dụ cách tổ chức key/prefix:
+Example key/prefix organization:
 
 ~~~text
 terraform-state/
@@ -397,68 +397,68 @@ terraform-state/
     └── production.tfstate
 ~~~
 
-Tên key/prefix nên thể hiện rõ module, môi trường và phạm vi ownership. Tránh dùng key chung cho nhiều root module độc lập. Cần xác minh quy tắc workspace của backend để tránh hai workspace hoặc hai cấu hình cùng ghi vào một state object.
+Key/prefix names should clearly indicate the module, environment, and ownership scope. Avoid sharing a key across multiple independent root modules. Verify the backend's workspace rules to prevent two workspaces or configurations from writing to the same state object.
 
-Workspace giúp phân tách state nhưng không tự tạo ranh giới bảo mật. Nếu production cần quyền, credential, vòng đời và quy trình triển khai độc lập, nên cân nhắc backend hoặc tài khoản riêng.
+Workspaces help separate state, but they do not automatically create a security boundary. If production requires independent permissions, credentials, lifecycle, and deployment workflows, consider a separate backend or account.
 
-## 18. Bảo vệ state và khả năng khôi phục
+## 18. State Protection and Recovery Capabilities
 
-State có thể chứa thuộc tính sensitive, vì vậy backend cần được bảo vệ như một kho dữ liệu quan trọng.
+State may contain sensitive attributes, so the backend must be protected as a critical data store.
 
-Checklist bảo vệ:
+Protection checklist:
 
-- Mã hóa dữ liệu khi truyền và lưu trữ.
-- Bật versioning hoặc snapshot retention theo yêu cầu.
-- Giới hạn quyền đọc, ghi, xóa object và xóa phiên bản.
-- Bật state locking nếu backend hỗ trợ.
-- Bật audit log và theo dõi các thao tác quản trị.
-- Tách quyền quản trị backend khỏi quyền apply hạ tầng khi phù hợp.
-- Bảo vệ credential và ưu tiên danh tính workload.
-- Có quy trình phục hồi state đã được thử nghiệm.
-- Không lưu state hoặc backup state trong repository công khai.
+- Encrypt data in transit and at rest.
+- Enable versioning or snapshot retention as required.
+- Restrict permissions to read, write, delete objects, and delete versions.
+- Enable state locking if supported by the backend.
+- Enable audit logging and monitor administrative actions.
+- Separate backend administration permissions from day-to-day infrastructure apply permissions where appropriate.
+- Protect credentials and prefer workload identities.
+- Maintain a tested state recovery procedure.
+- Never store state or state backups in public repositories.
 
-Khi cần khôi phục:
+When recovery is needed:
 
-1. Dừng các lần apply đang hoạt động với state đó.
-2. Xác định workspace, backend key và snapshot cần khôi phục.
-3. Kiểm tra serial, thời điểm và nguồn gốc snapshot.
-4. Tạo bản sao state hiện tại trước khi phục hồi.
-5. Khôi phục snapshot bằng cơ chế versioning/backup của backend.
-6. Chạy plan để đối chiếu với hạ tầng thực tế.
-7. Chỉ tiếp tục apply khi binding và tác động đã được xác nhận.
+1. Stop active apply runs targeting that state.
+2. Identify the workspace, backend key, and snapshot to restore.
+3. Check the snapshot's serial, timestamp, and origin.
+4. Make a copy of the current state before restoring.
+5. Restore the snapshot using the backend's versioning/backup mechanism.
+6. Run a plan to reconcile against actual infrastructure.
+7. Only resume applying once bindings and impacts are confirmed.
 
-Không khôi phục một snapshot cũ khi chưa đánh giá những thay đổi hạ tầng đã xảy ra sau thời điểm snapshot được tạo. Việc quay lại state cũ không tự động quay ngược tài nguyên cloud.
+Do not restore an older snapshot without evaluating infrastructure changes that occurred after that snapshot was created. Rolling back state does not automatically roll back cloud resources.
 
-## 19. Những lỗi thường gặp khi chọn và vận hành backend
+## 19. Common Mistakes When Selecting and Operating a Backend
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Dùng local backend cho nhóm nhiều người | State khó chia sẻ và dễ tạo bản sao xung đột | Chuyển sang remote backend phù hợp |
-| Hai root module dùng cùng một state key | Các stack ghi đè hoặc quản lý lẫn nhau | Thiết kế key/prefix riêng theo ownership |
-| Cho rằng remote backend luôn có locking | Có thể chạy đồng thời và ghi đè state | Xác minh locking được hỗ trợ và cấu hình đúng |
-| Dùng **-lock=false** để vượt lỗi lock | Nguy cơ nhiều tiến trình ghi cùng state | Xác minh tiến trình giữ lock và dùng lock timeout |
-| Force-unlock khi tiến trình còn chạy | Hai lần apply có thể cùng ghi state | Chỉ force-unlock khi xác nhận lock stale |
-| Đưa credential vào backend block | Lộ secret trong repository hoặc metadata local | Dùng credential chain và secret store |
-| Không bật versioning/backup | Khó khôi phục state khi ghi sai hoặc xóa nhầm | Bật versioning và thử nghiệm restore |
-| Dùng **-reconfigure** để mong migrate | Backend mới có thể không có state cũ | Dùng **-migrate-state** khi cần chuyển state |
-| Không kiểm tra workspace/key | Có thể tác động nhầm môi trường | Xác nhận workspace và backend trước plan/apply |
-| Nghĩ locking ngăn thay đổi qua console | Drift vẫn có thể xảy ra | Dùng IAM/RBAC, audit và quy trình change management |
+| Using a local backend for a multi-person team | State is hard to share and easily produces conflicting copies | Switch to an appropriate remote backend |
+| Two root modules sharing the same state key | Stacks overwrite or manage each other's resources | Design distinct keys/prefixes by ownership |
+| Assuming remote backends always have locking | Concurrent runs can occur and overwrite state | Verify locking is supported and properly configured |
+| Using **-lock=false** to bypass lock errors | Risk of multiple processes writing the same state | Verify the lock-holding process and use lock timeout |
+| Force-unlocking while a process is still running | Two applies can write to state concurrently | Only force-unlock once confirmed the lock is stale |
+| Putting credentials in the backend block | Exposes secrets in repositories or local metadata | Use credential chains and secret stores |
+| Not enabling versioning/backups | Difficult to recover state after accidental write or deletion | Enable versioning and test restoration |
+| Using **-reconfigure** expecting migration | The new backend may lack the old state | Use **-migrate-state** when state needs to be moved |
+| Not verifying workspace/key | Risk of impacting the wrong environment | Confirm workspace and backend before plan/apply |
+| Thinking locking prevents console changes | Drift can still occur | Use IAM/RBAC, auditing, and change management workflows |
 
-## 20. Quy trình kiểm tra backend trước khi triển khai
+## 20. Pre-Deployment Backend Verification Workflow
 
-Trước khi chạy plan/apply trong một môi trường:
+Before running plan/apply in an environment:
 
-1. Xác nhận root module và backend block đang dùng.
-2. Kiểm tra backend đã được khởi tạo bằng **terraform init**.
-3. Xác nhận workspace và state key/prefix.
-4. Kiểm tra quyền đọc/ghi state của danh tính đang chạy.
-5. Xác minh locking được hỗ trợ và không có tiến trình khác đang giữ lock.
-6. Kiểm tra mã hóa, versioning và audit theo chính sách.
-7. Xác nhận credential được cấp từ nguồn an toàn, không nằm trong HCL.
-8. Chạy plan và review trước khi apply.
-9. Sau apply, xác nhận state được cập nhật và lock được giải phóng.
+1. Confirm the root module and backend block being used.
+2. Check that the backend has been initialized with **terraform init**.
+3. Confirm the workspace and state key/prefix.
+4. Verify read/write state permissions of the executing identity.
+5. Verify locking is supported and no other process holds the lock.
+6. Check encryption, versioning, and auditing per policy.
+7. Confirm credentials come from a secure source, not inside HCL.
+8. Run a plan and review it before applying.
+9. After applying, confirm state is updated and the lock is released.
 
-Các lệnh kiểm tra cơ bản:
+Basic verification commands:
 
 ~~~bash
 terraform init
@@ -467,10 +467,10 @@ terraform state list
 terraform plan -lock-timeout=5m
 ~~~
 
-Các lệnh trên minh họa quy trình kiểm tra. Trong production, cần có quy trình phê duyệt, saved plan, chính sách truy cập và kiểm tra sau triển khai theo yêu cầu tổ chức.
+These commands illustrate the verification workflow. In production, approval gates, saved plans, access policies, and post-deployment checks are required per organizational standards.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Backend quyết định nơi Terraform lưu state và những khả năng vận hành mà nhóm có thể sử dụng. Local backend phù hợp cho học tập hoặc công việc cá nhân; remote backend thường phù hợp hơn cho nhóm và môi trường production khi cần chia sẻ state, locking, mã hóa, versioning, quyền truy cập tập trung và audit.
+The backend determines where Terraform stores state and what operational capabilities the team can use. A local backend works well for learning or personal work; a remote backend is generally better for teams and production environments requiring shared state, locking, encryption, versioning, centralized access control, and auditing.
 
-Hãy chọn backend dựa trên yêu cầu lưu trữ, locking, access control, khôi phục, CI/CD và năng lực vận hành. Cấu hình credential an toàn, tách state key theo ownership, hiểu rõ khác biệt giữa **-migrate-state** và **-reconfigure**, đồng thời xác minh workspace trước mỗi lần chạy. Những kiểm soát này giúp state luôn có nguồn lưu trữ đáng tin cậy và giảm nguy cơ xung đột khi nhiều người cùng quản lý hạ tầng.
+Choose a backend based on storage, locking, access control, recovery, CI/CD, and operational capacity requirements. Configure credentials securely, separate state keys by ownership, understand the difference between **-migrate-state** and **-reconfigure**, and verify the workspace before every run. These controls ensure state always has a reliable storage source and reduce conflict risk when multiple people jointly manage infrastructure.

@@ -1,100 +1,100 @@
-# Phân biệt thứ tự nguồn với thứ tự kết quả
+# Distinguishing Source Order from Result Order
 
-Khi xây dựng pipeline xử lý dữ liệu, bản ghi **đến trước** chưa chắc là bản ghi **cần xuất hiện trước** trong kết quả. File có thứ tự dòng, danh sách Java có thứ tự phần tử, một partition của message broker có thứ tự offset, còn báo cáo nghiệp vụ có thể yêu cầu sắp xếp theo thời điểm xảy ra sự kiện, tổng doanh thu hoặc mức ưu tiên. Nếu không phân biệt những khái niệm ấy, pipeline dễ chọn sai bản ghi đầu tiên, tính sai top-k, đưa sự kiện vào cửa sổ sai hoặc xuất báo cáo không ổn định giữa hai lần chạy.
+When building data processing pipelines, the record that **arrives first** is not necessarily the record that **must appear first** in the output. A file has line order, a Java list has element order, a message broker partition has offset order, while a business report may require sorting by event timestamp, total revenue, or priority. Failing to separate these concepts causes pipelines to pick the wrong first record, compute wrong top-k results, assign events to wrong windows, or emit unstable reports across runs.
 
-Bài học nằm trong chương **Sắp xếp và lựa chọn** của module **DATA_PROCESSING**. Các nguyên tắc về thứ tự được dùng xuyên suốt pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp; đồng thời liên quan đến Java Collections và Stream API, batch, streaming, xử lý phân tán, trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+This lesson sits in the **Sorting and Selection** chapter of the **DATA_PROCESSING** module. Ordering principles run across normalization, filtering, transformation, grouping, joining, and aggregation pipelines; they also relate to Java Collections and the Stream API, batch, streaming, distributed processing, state, time windows, backpressure, error handling, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác biệt giữa **thứ tự nguồn**, **thứ tự gặp khi duyệt (encounter order)** và **thứ tự kết quả**.
-2. Xác định khi nào nguồn có thứ tự đáng tin cậy, khi nào không có bảo đảm về thứ tự.
-3. Viết tiêu chí sắp xếp bằng `Comparator`, `List.sort()`, `Stream.sorted()` và `ORDER BY` có quy tắc xử lý giá trị bằng nhau.
-4. Phân biệt sắp xếp toàn bộ với lựa chọn phần tử đầu tiên, cuối cùng hoặc top-k.
-5. Nhận diện tác động của `groupBy`, `join`, xử lý song song, nhiều partition và cửa sổ thời gian lên thứ tự.
-6. Đặt bất biến và phép kiểm chứng để bảo đảm kết quả chính xác, có thể tái lập.
+1. Explain the difference between **source order**, **encounter order**, and **result order**.
+2. Identify when a source provides a reliable order and when it makes no ordering guarantee.
+3. Write sort criteria using `Comparator`, `List.sort()`, `Stream.sorted()`, and `ORDER BY` with explicit tie-breaking rules.
+4. Distinguish full sorting from selecting the first, last, or top-k elements.
+5. Recognize the impact of `groupBy`, `join`, parallel processing, multiple partitions, and time windows on order.
+6. Define invariants and verification checks to ensure accurate, reproducible results.
 
-## 2. Một ví dụ: thứ tự đọc khác thứ tự cần xuất
+## 2. An Example: Read Order Differs from Required Output Order
 
-Giả sử file bán hàng chứa ba sự kiện theo đúng thứ tự các dòng:
+Suppose a sales file contains three events in this exact line order:
 
-| Vị trí trong file | `eventId` | `eventTime` (UTC) | `amountCents` |
+| Position in file | `eventId` | `eventTime` (UTC) | `amountCents` |
 |---:|---|---|---:|
 | 1 | E-03 | 10:02:00 | 500 |
 | 2 | E-02 | 10:00:00 | 700 |
 | 3 | E-01 | 10:00:00 | 300 |
 
-File được ghi theo thời điểm hệ thống nhận bản ghi, hoặc từ một nguồn đã ghép nhiều kênh. Báo cáo yêu cầu sắp xếp **tăng dần theo `eventTime`**, rồi **tăng dần theo `eventId`** khi thời điểm bằng nhau.
+The file was written in the order the system received records, or merged from multiple channels. The report requires sorting **ascending by `eventTime`**, then **ascending by `eventId`** when timestamps match.
 
 ```text
-Thứ tự dòng nguồn: E-03, E-02, E-01
+Source line order: E-03, E-02, E-01
           |
-          |  Sắp xếp theo (eventTime ASC, eventId ASC)
+          |  Sort by (eventTime ASC, eventId ASC)
           v
-Thứ tự kết quả:   E-01, E-02, E-03
+Result order:      E-01, E-02, E-03
 ```
 
-Điều cần nhớ: câu hỏi “bản ghi nào **đến trước**?” khác câu hỏi “bản ghi nào **xảy ra sớm hơn**?” và cũng khác câu hỏi “bản ghi nào **đứng đầu bảng xếp hạng**?”. Mỗi câu hỏi đòi hỏi một khóa và phạm vi so sánh cụ thể.
+Key distinction: "which record **arrived first**?" is a different question from "which record **occurred earlier**?" and also different from "which record **tops the ranking**?" Each question demands a specific comparison key and scope.
 
-### Ba khái niệm cần tách biệt
+### Three Concepts to Separate
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Thứ tự nguồn** | Trình tự dữ liệu có thể quan sát hoặc được nguồn cam kết khi đọc | Thứ tự dòng trong một file, offset trong **một** Kafka partition |
-| **Encounter order** | Thứ tự phần tử của nguồn mà một phép duyệt Java Stream có thể bảo toàn, nếu nguồn là *ordered* | Thứ tự `List.stream()`; `HashSet.stream()` không có thứ tự gặp được bảo đảm |
-| **Thứ tự kết quả** | Trình tự mà đầu ra **phải tuân thủ theo hợp đồng nghiệp vụ** | Doanh thu giảm dần; thời gian tăng dần, hòa điểm thì theo ID |
+| **Source order** | Sequence observable or guaranteed by the source on read | Line order in a file, offset order within **one** Kafka partition |
+| **Encounter order** | Element sequence of a source that a Java Stream traversal can preserve, if the source is *ordered* | `List.stream()` order; `HashSet.stream()` has no guaranteed encounter order |
+| **Result order** | Sequence the output **must satisfy under the business contract** | Revenue descending; time ascending, breaking ties by ID |
 
-Thứ tự nguồn không tự động trở thành thứ tự kết quả. Ngay cả khi hai thứ tự tình cờ giống nhau trên dữ liệu mẫu, hợp đồng đầu ra vẫn cần nói rõ có yêu cầu sắp xếp hay không.
+Source order does not automatically become result order. Even if both orders happen to match on sample data, the output contract must state explicitly whether sorting is required.
 
-## 3. Nguồn dữ liệu có thể bảo đảm thứ tự đến đâu?
+## 3. How Much Order Can a Data Source Guarantee?
 
-| Nguồn hoặc thao tác | Bảo đảm thứ tự cần hiểu đúng | Điều không nên suy ra |
+| Source or operation | Order guarantee to understand accurately | What not to infer |
 |---|---|---|
-| File văn bản đọc tuần tự | Trình tự các dòng trong **file cụ thể** | Mọi file trong một thư mục đều có thứ tự ghép cố định |
-| `ArrayList` hoặc `List` có thứ tự | Duyệt theo thứ tự phần tử hiện tại | Thứ tự đó là thứ tự thời gian nghiệp vụ |
-| `HashMap` / `HashSet` | Không cam kết thứ tự duyệt xác định | Kết quả lặp qua nhiều lần JVM hoặc lần ghi dữ liệu sẽ giống hệt |
-| `LinkedHashMap` | Thứ tự chèn mặc định (hoặc truy cập nếu cấu hình) | Thứ tự khóa theo độ lớn hoặc tiêu chí nghiệp vụ |
-| `TreeMap` | Thứ tự khóa theo comparator | Các phần tử bên trong giá trị của map cũng đã được sắp xếp |
-| SQL `SELECT` không `ORDER BY` cuối truy vấn | Không bảo đảm thứ tự kết quả | Thứ tự vật lý trên đĩa, thứ tự index hay lần chạy trước luôn được giữ |
-| Message broker có partition, ví dụ Kafka | Thứ tự offset trong **từng partition** | Có thứ tự toàn cục giữa tất cả partition |
-| Join/shuffle phân tán | Thứ tự đầu ra phụ thuộc kế hoạch, partition và lịch chạy nếu không sắp xếp tường minh | Giữ được thứ tự đọc ban đầu sau khi trao đổi dữ liệu |
+| Text file read sequentially | Line sequence within **that specific file** | All files in a directory have a fixed concatenation order |
+| `ArrayList` or ordered `List` | Iteration follows current element positions | That order equals business chronological order |
+| `HashMap` / `HashSet` | No deterministic iteration order guaranteed | That iterating across JVM runs or writes produces identical order |
+| `LinkedHashMap` | Insertion order by default (or access order if configured) | Key order by magnitude or business criteria |
+| `TreeMap` | Key order per comparator | Elements inside each map value are also sorted |
+| SQL `SELECT` without outer `ORDER BY` | No result order guaranteed | Physical disk order, index order, or prior run order will hold |
+| Partitioned message broker, e.g. Kafka | Offset order within **each partition** | Global order across all partitions |
+| Distributed join/shuffle | Output order depends on plan, partitions, and scheduling unless sorted explicitly | Original read order survives data exchange |
 
-**Lưu ý về nhiều file:** nếu thứ tự đọc giữa các file là một yêu cầu, cần định nghĩa cách sắp file, chẳng hạn theo tên, thời gian ghi hoặc metadata tin cậy, rồi xử lý theo quy tắc đó. Không nên mặc định thứ tự các tệp do API liệt kê là thứ tự mong muốn.
+**Note on multiple files:** if reading order across files is a requirement, define how files are ordered—such as by filename, write timestamp, or trusted metadata—and process by that rule. Do not assume directory listing APIs return files in a desired order.
 
-**Lưu ý về cơ sở dữ liệu:** `ORDER BY` được áp dụng ở truy vấn trả kết quả cuối cùng. Một thứ tự tình cờ xuất hiện do index, execution plan hoặc một phép sắp xếp trong subquery không thay thế được hợp đồng `ORDER BY` của kết quả ngoài cùng.
+**Note on databases:** `ORDER BY` applies at the outer query returning final results. An incidental order arising from an index, execution plan, or subquery sort does not replace an outer `ORDER BY` contract.
 
-## 4. Định nghĩa “thứ tự kết quả” thành một hợp đồng
+## 4. Turning "Result Order" into a Contract
 
-Trước khi viết code, hãy xác định:
+Before writing code, specify:
 
-1. **Đối tượng cần sắp xếp:** toàn bộ sự kiện, danh sách khách hàng, các nhóm sau tổng hợp hay các bản ghi **bên trong từng nhóm**?
-2. **Khóa sắp xếp:** `eventTime`, `amountCents`, `priority`, `customerId` hay một bộ khóa?
-3. **Chiều:** tăng dần (`ASC`) hay giảm dần (`DESC`) cho **từng trường**?
-4. **Xử lý hòa điểm:** nếu hai bản ghi có cùng khóa chính, tiêu chí phụ là gì?
-5. **Giá trị thiếu:** `null` được từ chối, đứng đầu hay đứng cuối?
-6. **Phạm vi:** toàn bộ batch, một partition, một khách hàng hay một cửa sổ thời gian?
-7. **Thời điểm chốt:** cần đầu ra tạm thời hay chỉ công bố khi dữ liệu cho cửa sổ đủ điều kiện kết thúc?
+1. **Target to sort:** all events, customer list, post-aggregation groups, or records **within each group**?
+2. **Sort key:** `eventTime`, `amountCents`, `priority`, `customerId`, or a composite tuple?
+3. **Direction:** ascending (`ASC`) or descending (`DESC`) for **each field**?
+4. **Tie handling:** if two records share the primary key, what is the secondary criterion?
+5. **Missing values:** are `null` values rejected, placed first, or placed last?
+6. **Scope:** an entire batch, one partition, one customer, or one time window?
+7. **Finalization point:** are provisional outputs needed or only published once the window meets completion conditions?
 
-Ví dụ hợp đồng có thể viết:
+An example contract:
 
-> Danh sách giao dịch của từng khách hàng được sắp xếp theo `eventTime` tăng dần, sau đó `eventId` tăng dần. `eventTime` và `eventId` không được rỗng. `eventId` là định danh duy nhất trong phạm vi danh sách; khi một ID bị trùng phải xử lý trùng theo quy tắc nghiệp vụ trước khi công bố.
+> Each customer's transaction list is sorted by `eventTime` ascending, then `eventId` ascending. `eventTime` and `eventId` must not be empty. `eventId` is a unique identifier within the list scope; duplicate IDs must be resolved per business rules before publishing.
 
-Hợp đồng này rõ hơn “sắp xếp theo thời gian”: nó cho biết cả phạm vi, thứ tự phụ và cách xử lý dữ liệu bất thường.
+This contract is clearer than "sort by time": it states scope, secondary order, and abnormal-data handling.
 
-### Thứ tự toàn phần và khóa hòa điểm
+### Total Order and Tie-Breaker Keys
 
-Khi hai bản ghi có cùng `eventTime`, comparator chỉ theo thời gian xem chúng bằng nhau về thứ tự. Nếu cần đầu ra có thể tái lập, thêm khóa phụ ổn định như `eventId` **duy nhất**. Nếu `eventId` không duy nhất, phải có thêm tiêu chí được xác nhận, ví dụ `sourceSystem` và `sourceSequence` hoặc một khóa sự kiện duy nhất do nguồn cung cấp.
+When two records share the same `eventTime`, a time-only comparator treats them as equal in order. If reproducible outputs are needed, append a stable secondary key such as a **unique** `eventId`. If `eventId` is not unique, add a confirmed criterion such as `sourceSystem` and `sourceSequence`, or a unique event key supplied by the source.
 
-**Không nên dùng số dòng nguồn hoặc thời điểm nhận** làm khóa hòa điểm một cách mặc định trong job phân tán: chúng có thể thay đổi khi dữ liệu được chia lại, chạy lại hoặc ghép nguồn khác. Chỉ dùng chúng khi chính thứ tự nguồn là ngữ nghĩa cần giữ và cách cấp số thứ tự bảo đảm ổn định.
+**Do not use source line number or ingestion timestamp** as a default tie-breaker in distributed jobs: they can change when data is repartitioned, rerun, or merged from different sources. Use them only when source order itself is the intended semantic and sequence numbering is guaranteed stable.
 
-### “Sắp xếp ổn định” khác “kết quả ổn định giữa các lần chạy”
+### "Stable Sort" Differs from "Stable Results Across Runs"
 
-Thuật toán **stable sort** giữ thứ tự tương đối của các phần tử có khóa so sánh bằng nhau **trên đầu vào có thứ tự**. Nhưng nếu đầu vào thay đổi thứ tự, kết quả của các phần tử hòa điểm vẫn có thể đổi. Vì vậy, khi cần kết quả tái lập, cần **khóa phụ đủ phân biệt** thay vì chỉ trông đợi vào stable sort.
+A **stable sort** preserves the relative order of elements whose comparison keys are equal **given an ordered input**. Yet if the input order itself changes, the output order of tied elements can still change. Therefore, when reproducible output is required, use a **sufficiently discriminating secondary key** instead of relying solely on stable sorting.
 
-## 5. Java Collections: sắp xếp theo đúng khóa
+## 5. Java Collections: Sorting by the Right Keys
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ```java
 import java.time.Instant;
@@ -116,12 +116,12 @@ public class SourceAndResultOrder {
                 Comparator.comparing(Event::eventTime)
                         .thenComparing(Event::eventId);
 
-        // Một danh sách mới; giữ nguyên danh sách source.
+        // A new list; leaves the source list intact.
         List<Event> result = source.stream()
                 .sorted(byEventTimeThenId)
                 .toList();
 
-        // Sắp xếp ngay trên List có thể thay đổi được.
+        // Sort in place on a mutable List.
         List<Event> mutable = new ArrayList<>(source);
         mutable.sort(byEventTimeThenId);
 
@@ -133,18 +133,18 @@ public class SourceAndResultOrder {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [E-03, E-02, E-01]
 [E-01, E-02, E-03]
 ```
 
-Trong ví dụ, `source` là danh sách không cho phép sửa; `stream().sorted(...).toList()` tạo danh sách kết quả mới. `List.sort()` thay đổi chính danh sách nhận thao tác, nên ví dụ tạo `ArrayList` riêng. Chọn cách nào tùy hợp đồng hàm: muốn bảo toàn thứ tự đầu vào để đối soát thì đừng sắp xếp in-place trên đối tượng được chia sẻ.
+In this example, `source` is unmodifiable; `stream().sorted(...).toList()` creates a new result list. `List.sort()` mutates the target list itself, so the example creates a separate `ArrayList`. Choose based on the function's contract: if input order must remain intact for reconciliation, do not sort shared objects in place.
 
-### Comparator nhiều cấp
+### Multi-Level Comparators
 
-Giả sử cần xếp sự kiện theo **số tiền giảm dần**, hòa điểm theo **ID tăng dần**:
+Suppose events must be sorted by **amount descending**, breaking ties by **ID ascending**:
 
 ```java
 Comparator<SourceAndResultOrder.Event> byAmountDescThenId =
@@ -154,82 +154,82 @@ Comparator<SourceAndResultOrder.Event> byAmountDescThenId =
         .thenComparing(SourceAndResultOrder.Event::eventId);
 ```
 
-`reversed()` đặt ngay sau khóa tiền để **chỉ đảo chiều tiêu chí chính**. Nếu gọi `reversed()` ở cuối một comparator nhiều cấp, toàn bộ quan hệ so sánh có thể bị đảo, kể cả thứ tự ID.
+`reversed()` is placed right after the amount key so it **reverses only the primary criterion**. Calling `reversed()` at the end of a multi-level comparator reverses the entire comparison relation, including ID order.
 
-Với số nguyên, dùng `Integer.compare(a, b)` hoặc `Long.compare(a, b)`, không lấy hiệu `a - b` làm giá trị so sánh: phép trừ có thể tràn số và làm comparator sai. Comparator phải tuân thủ tính bắc cầu và quy tắc nhất quán cần thiết để sắp xếp đúng.
+For integers, use `Integer.compare(a, b)` or `Long.compare(a, b)`, never subtraction `a - b` as a comparison value: subtraction can overflow and break the comparator. A comparator must satisfy transitivity and consistency rules required for proper sorting.
 
-### Null, locale và kiểu dữ liệu
+### Nulls, Locale, and Data Types
 
-- Nếu timestamp là bắt buộc, nên **xác thực và từ chối giá trị thiếu** trước khi sắp xếp. Nếu được phép thiếu, dùng `Comparator.nullsFirst(...)` hoặc `Comparator.nullsLast(...)` theo hợp đồng.
-- Đừng sắp xếp chuỗi số: `"10"` so với `"2"` theo từ điển không tương đương so sánh số. Parse về kiểu số trước.
-- Với ngày giờ, dùng `Instant` hoặc kiểu thời gian phù hợp, xác định cách diễn giải múi giờ; đừng dựa vào chuỗi ngày không chuẩn.
-- Với chuỗi ngôn ngữ tự nhiên, thứ tự theo Unicode/`String.compareTo` có thể khác thứ tự ngôn ngữ mà người dùng mong muốn; cân nhắc `Collator` với locale cố định nếu hợp đồng yêu cầu. Khi dùng comparator theo locale, cần thêm khóa phụ nếu hai chuỗi được coi là tương đương.
+- If timestamps are mandatory, **validate and reject missing values** before sorting. If allowed to be missing, use `Comparator.nullsFirst(...)` or `Comparator.nullsLast(...)` per the contract.
+- Never sort numeric strings: `"10"` vs. `"2"` lexicographically is not equivalent to numeric comparison. Parse into numeric types first.
+- For dates/times, use `Instant` or an appropriate temporal type, and specify timezone interpretation; do not rely on unstandardized date strings.
+- For natural-language strings, Unicode/`String.compareTo` order may differ from user-expected linguistic order; consider `Collator` with a fixed locale if the contract requires it. When using a locale-aware comparator, add a secondary key if two strings may be treated as equivalent.
 
-## 6. Java Stream API: encounter order và các phép biến đổi
+## 6. Java Stream API: Encounter Order and Transformations
 
-Java Stream không phải lúc nào cũng có encounter order. `ArrayList.stream()` có thứ tự duyệt theo danh sách; `HashSet.stream()` không bảo đảm. Với stream có thứ tự:
+A Java Stream does not always have an encounter order. `ArrayList.stream()` has list traversal order; `HashSet.stream()` does not guarantee order. On an ordered stream:
 
-| Phép toán | Tác động cần biết |
+| Operation | Effect to know |
 |---|---|
-| `map(f)` | Chuyển từng phần tử; bảo toàn encounter order của nguồn có thứ tự |
-| `filter(p)` | Loại phần tử không đạt; giữ thứ tự tương đối của phần tử còn lại ở nguồn có thứ tự |
-| `sorted(c)` | Tạo thứ tự được xác định bởi comparator; là thao tác có trạng thái |
-| `limit(k)` | Chọn **k phần tử đầu theo encounter order hiện có**, không mặc định là top-k |
-| `skip(k)` | Bỏ k phần tử đầu theo encounter order hiện có |
-| `findFirst()` | Tìm phần tử đầu tiên theo encounter order nếu stream có thứ tự |
-| `findAny()` | Có thể trả về bất kỳ phần tử phù hợp; thuận tiện hơn ở một số tình huống song song |
-| `forEach(action)` | Không bảo đảm thứ tự thực thi khi stream xử lý song song |
-| `forEachOrdered(action)` | Bảo đảm thứ tự gặp của stream có thứ tự, có thể giảm lợi ích song song |
-| `unordered()` | Gỡ ràng buộc encounter order cho phần xử lý sau; không sắp xếp dữ liệu |
+| `map(f)` | Transforms each element; preserves encounter order on ordered sources |
+| `filter(p)` | Drops non-matching elements; preserves relative order of remaining elements on ordered sources |
+| `sorted(c)` | Establishes order defined by the comparator; stateful operation |
+| `limit(k)` | Takes the **first k elements in current encounter order**, not top-k by default |
+| `skip(k)` | Skips the first k elements in current encounter order |
+| `findFirst()` | Finds the first element in encounter order if the stream is ordered |
+| `findAny()` | May return any matching element; more flexible in parallel scenarios |
+| `forEach(action)` | Does not guarantee execution order when running in parallel |
+| `forEachOrdered(action)` | Preserves encounter order on ordered streams; may reduce parallel throughput |
+| `unordered()` | Relaxes encounter-order constraints for downstream operations; does not sort data |
 
-Xét hai đoạn Java:
+Compare two Java snippets:
 
 ```java
-// Sai nếu yêu cầu là 2 sự kiện sớm nhất theo eventTime:
+// Wrong if the requirement is the 2 earliest events by eventTime:
 var firstTwoInSource = source.stream().limit(2).toList();
 
-// Đúng theo hợp đồng thời gian + eventId:
+// Right under the time + eventId contract:
 var earliestTwo = source.stream()
         .sorted(byEventTimeThenId)
         .limit(2)
         .toList();
 ```
 
-Đoạn thứ nhất lấy `E-03` và `E-02` vì chúng đứng đầu **nguồn**. Đoạn thứ hai lấy `E-01` và `E-02` vì chúng đứng đầu **thứ tự kết quả được định nghĩa**.
+The first returns `E-03` and `E-02` because they sit first in the **source**. The second returns `E-01` and `E-02` because they sit first in the **defined result order**.
 
-Một ví dụ về output của stream song song:
+An example of parallel stream output:
 
 ```java
 source.parallelStream()
         .map(SourceAndResultOrder.Event::eventId)
-        .forEach(System.out::println); // Có thể in không theo thứ tự nguồn.
+        .forEach(System.out::println); // May print out of source order.
 
 source.parallelStream()
         .map(SourceAndResultOrder.Event::eventId)
-        .forEachOrdered(System.out::println); // Giữ encounter order nguồn.
+        .forEachOrdered(System.out::println); // Preserves source encounter order.
 ```
 
-`forEachOrdered` giữ thứ tự encounter order nếu có; nó **không tự sắp xếp theo thời gian**. Nếu nguồn vốn không có thứ tự được cam kết, `forEachOrdered` cũng không biến dữ liệu thành một danh sách có ý nghĩa nghiệp vụ.
+`forEachOrdered` preserves encounter order if present; it **does not sort by time**. If the source has no guaranteed order to begin with, `forEachOrdered` does not turn the data into a business-meaningful sequence either.
 
-> Java Stream API là cách xử lý tập phần tử trong chương trình Java. Nó **khác** với một hệ thống xử lý luồng liên tục như consumer đọc message broker và duy trì state, watermark, checkpoint qua nhiều giờ.
+> The Java Stream API processes finite/in-program sequences of elements. It is **not** a continuous stream-processing system like a consumer reading a message broker and maintaining state, watermarks, and checkpoints over hours.
 
-## 7. Phân biệt sắp xếp, chọn phần tử và top-k
+## 7. Distinguishing Sorting, Selecting an Element, and Top-K
 
-Không phải mọi yêu cầu “lấy lớn nhất/nhỏ nhất” đều cần sắp xếp tất cả bản ghi.
+Not every "get largest/smallest" requirement needs a full sort of all records.
 
-| Yêu cầu | Cách làm điển hình | Độ phức tạp tham khảo |
+| Requirement | Typical approach | Reference complexity |
 |---|---|---|
-| Sắp xếp toàn bộ N bản ghi | `sort` hoặc `sorted` | `O(N log N)` thời gian, bộ nhớ tùy thuật toán |
-| Tìm phần tử nhỏ/lớn nhất | Duyệt một lần với `min`/`max` | `O(N)` thời gian, bộ nhớ phụ `O(1)` |
-| Chọn top-k trong batch | Min-heap hoặc bounded priority queue | `O(N log k)` thời gian, `O(k)` bộ nhớ |
-| Lấy k phần tử đầu theo thứ tự nguồn | `limit(k)` trên nguồn có thứ tự | Không cần sắp xếp |
-| Chọn phần tử có thứ hạng theo quy tắc nhiều cột | Comparator nhiều cấp hoặc truy vấn `ORDER BY ... LIMIT` | Phụ thuộc thuật toán và hệ lưu trữ |
+| Sort all N records | `sort` or `sorted` | `O(N log N)` time, memory depends on algorithm |
+| Find smallest/largest element | Single pass with `min`/`max` | `O(N)` time, `O(1)` auxiliary memory |
+| Select top-k in batch | Min-heap or bounded priority queue | `O(N log k)` time, `O(k)` memory |
+| Take first k elements in source order | `limit(k)` on ordered source | No sorting needed |
+| Select ranked elements by multi-column rules | Multi-level comparator or `ORDER BY ... LIMIT` query | Depends on algorithm and storage engine |
 
-`min`/`max` dùng comparator nên chỉ xác định chắc một kết quả trong trường hợp có khóa hòa điểm đủ phân biệt. Nếu nhiều phần tử bằng nhau theo comparator và nghiệp vụ cần **một** phần tử cụ thể, thêm khóa phụ. Nếu cần **tất cả** phần tử có cùng giá trị lớn nhất, phải thiết kế theo yêu cầu “with ties”, không mặc định `limit(k)` là đủ.
+`min`/`max` uses a comparator and therefore guarantees a single deterministic result only when a sufficiently discriminating tie-breaker is included. If multiple elements compare equal and the business needs **one** specific element, add a secondary key. If **all** elements sharing the maximum value are needed, design for a "with ties" requirement rather than assuming `limit(k)` suffices.
 
-### Ví dụ top-k có giới hạn bộ nhớ
+### Memory-Bounded Top-K Example
 
-Ví dụ chọn **k sự kiện mới nhất** theo `eventTime` giảm dần, nếu bằng nhau thì `eventId` tăng dần; `eventId` giả định là duy nhất. Sử dụng heap để không sắp xếp toàn bộ đầu vào:
+Example selecting the **k latest events** by `eventTime` descending, breaking ties by `eventId` ascending, assuming `eventId` is unique. Uses a heap to avoid sorting the entire input:
 
 ```java
 import java.util.ArrayList;
@@ -242,19 +242,19 @@ public class TopKEvents {
 
     static List<Event> latestK(Iterable<Event> events, int k) {
         if (k < 0) {
-            throw new IllegalArgumentException("k phải >= 0");
+            throw new IllegalArgumentException("k must be >= 0");
         }
         if (k == 0) {
             return List.of();
         }
 
-        // Bản ghi tốt hơn đứng trước trong danh sách KẾT QUẢ.
+        // Better records come first in the RESULT list.
         Comparator<Event> bestFirst =
                 Comparator.comparing(Event::eventTime)
                         .reversed()
                         .thenComparing(Event::eventId);
 
-        // Đầu heap là bản ghi TỆ NHẤT trong top-k hiện tại.
+        // Heap head is the WORST record in the current top-k.
         PriorityQueue<Event> heap =
                 new PriorityQueue<>(bestFirst.reversed());
 
@@ -268,23 +268,23 @@ public class TopKEvents {
         }
 
         List<Event> result = new ArrayList<>(heap);
-        result.sort(bestFirst); // Heap không bảo đảm thứ tự khi duyệt.
+        result.sort(bestFirst); // Heap does not guarantee iteration order.
         return result;
     }
 }
 ```
 
-Lưu ý: `PriorityQueue` **không** trả iterator theo thứ tự ưu tiên; vì vậy phải sắp xếp tối đa k phần tử còn lại trước khi xuất đầu ra. Độ phức tạp trên khoảng `N` phần tử là `O(N log k + k log k)`, bộ nhớ phụ `O(k)` với `k > 0`. Khi `k >= N`, kết quả có tối đa N bản ghi.
+Note: `PriorityQueue` does **not** return an iterator in priority order; you must sort the remaining at most k elements before emitting the output. Complexity over roughly `N` elements is `O(N log k + k log k)` with `O(k)` auxiliary memory for `k > 0`. When `k >= N`, the result has at most N records.
 
-Nếu nguồn là stream sự kiện **không bao giờ kết thúc**, không thể dùng `sorted().limit(k)` để thu top-k toàn bộ luồng một cách hữu hạn: `sorted` cần thấy đủ dữ liệu để biết thứ tự. Lúc đó phải xác định phạm vi hữu hạn như một batch hoặc cửa sổ, hoặc duy trì bảng xếp hạng top-k cập nhật theo thời gian với chính sách chốt.
+If the source is an **unending** event stream, you cannot run `sorted().limit(k)` to obtain a finite global top-k across the whole stream: `sorted` must see all data before knowing the order. You must instead define a bounded scope such as a batch or window, or maintain a continuously updated top-k leaderboard with a finalization policy.
 
-## 8. GroupBy, join và thứ tự kết quả
+## 8. `GroupBy`, `Join`, and Result Order
 
-Các bước biến đổi thường gặp của DATA_PROCESSING thay đổi ngữ nghĩa và đôi khi cả thứ tự.
+Common DATA_PROCESSING transformations alter semantics and sometimes order as well.
 
-### Sau `groupBy`
+### After `groupBy`
 
-`groupBy` tạo nhóm theo khóa, nhưng không tự tạo thứ hạng nhóm. Chẳng hạn tổng doanh thu theo danh mục:
+`groupBy` forms groups by key, without automatically ranking groups. For instance, summing revenue by category:
 
 ```java
 Map<String, Long> totalByCategory = orders.stream()
@@ -294,7 +294,7 @@ Map<String, Long> totalByCategory = orders.stream()
         ));
 ```
 
-Ở đây kiểu map và thao tác gom nhóm **không cam kết thứ tự in ra của các khóa**. Nếu muốn xếp danh mục theo doanh thu giảm dần, phải sắp xếp kết quả **sau khi tổng hợp**:
+Here, the map type and grouping operation **do not guarantee output key order**. To rank categories by descending revenue, sort the results **after aggregation**:
 
 ```java
 var ranked = totalByCategory.entrySet().stream()
@@ -306,21 +306,21 @@ var ranked = totalByCategory.entrySet().stream()
         .toList();
 ```
 
-Chọn khóa phụ `categoryCode` giúp ổn định thứ tự khi hai nhóm có tổng doanh thu bằng nhau. Việc `TreeMap` sắp **khóa danh mục** khác với việc sắp **theo tổng doanh thu**. Bên trong mỗi nhóm, nếu cần trình tự giao dịch theo thời gian, phải sắp riêng danh sách giao dịch của nhóm hoặc duy trì một cấu trúc phù hợp.
+Adding secondary key `categoryCode` stabilizes order when two groups share the same total revenue. A `TreeMap` sorting **category keys** differs from sorting **by total revenue**. Within each group, if you need transactions ordered chronologically, sort each group's list separately or maintain an appropriate structure.
 
-### Sau `join`
+### After `join`
 
-Join trả lời câu hỏi **bản ghi nào khớp khóa nào**, không mặc định bảo đảm thứ tự đầu ra. Với SQL, hash join, merge join, nested-loop join có thể sản sinh trình tự khác nhau khi kế hoạch chạy thay đổi; không nên dựa vào thứ tự vô tình quan sát được. Nếu join một-nhiều, cùng một bản ghi nguồn có thể xuất hiện nhiều lần trong kết quả; khi sắp xếp phải nêu rõ khóa duy nhất của **dòng kết quả**, chẳng hạn cặp `(leftEventId, rightEventId)`.
+A join answers **which record matches which key**, without guaranteeing output order by default. In SQL, hash joins, merge joins, and nested-loop joins can produce different sequences when execution plans change; never rely on an accidentally observed order. In a one-to-many join, the same source record can appear multiple times in the output; when sorting, specify the unique key of an **output row**, such as `(leftEventId, rightEventId)`.
 
-### Lọc và chuẩn hóa trước hay sau sắp xếp?
+### Filter and Normalize Before or After Sorting?
 
-Nếu cần chọn **10 giao dịch hợp lệ sớm nhất**, thông thường phải lọc hợp lệ trước rồi sắp xếp và chọn 10. Làm `limit(10)` trước khi kiểm tra hợp lệ có thể chỉ còn ít hơn 10 giao dịch hợp lệ dù dữ liệu vẫn đủ.
+If you need the **10 earliest valid transactions**, you typically filter valid records first, then sort and take 10. Applying `limit(10)` before validation can yield fewer than 10 valid transactions even when enough valid data exists.
 
-Nếu các trường khóa sắp xếp là chuỗi thô, cần parse và chuẩn hóa theo kiểu dữ liệu chính xác trước khi so sánh. Việc thay đổi khóa do chuẩn hóa, join hoặc tổng hợp có thể thay đổi thứ tự kết quả; sắp xếp cuối ở đúng cấp kết quả là cách thể hiện rõ hợp đồng nhất.
+If sort key fields are raw strings, parse and normalize them to the right types before comparing. Modifying keys via normalization, joining, or aggregation can change result order; sorting at the end at the right result grain expresses the contract most clearly.
 
-## 9. SQL: thứ tự chỉ được bảo đảm khi có yêu cầu rõ ràng
+## 9. SQL: Order Is Guaranteed Only When Explicitly Requested
 
-Để lấy 10 sự kiện sớm nhất sau khi lọc:
+To fetch the 10 earliest events after filtering:
 
 ```sql
 SELECT event_id, event_time, amount_cents
@@ -330,9 +330,9 @@ ORDER BY event_time ASC, event_id ASC
 LIMIT 10;
 ```
 
-Hãy kiểm tra `event_id` là duy nhất và `event_time` không rỗng theo hợp đồng; nếu không, bổ sung tiêu chí hoặc chính sách null. `LIMIT 10` không có `ORDER BY` chỉ lấy một tập 10 dòng mà hệ quản trị chọn theo kế hoạch thực thi; nó không có nghĩa “10 dòng đầu tiên theo thời gian”.
+Verify that `event_id` is unique and `event_time` is non-null per the contract; otherwise add criteria or a null policy. `LIMIT 10` without `ORDER BY` merely picks an arbitrary set of 10 rows chosen by the engine's execution plan; it does not mean "the 10 earliest rows."
 
-Ví dụ lấy giao dịch mới nhất theo **từng khách hàng**:
+Example selecting the latest transaction **per customer**:
 
 ```sql
 WITH ranked AS (
@@ -354,104 +354,104 @@ WHERE row_num = 1
 ORDER BY customer_id ASC;
 ```
 
-`ROW_NUMBER()` xác định thứ hạng **bên trong từng partition logic** (`customer_id`). `ORDER BY customer_id` cuối truy vấn xác định thứ tự **các dòng được xuất ra**. Đó là hai mục đích khác nhau.
+`ROW_NUMBER()` assigns ranks **within each logical partition** (`customer_id`). The final `ORDER BY customer_id` determines the order of **emitted rows**. Those serve two different purposes.
 
-Nếu nghiệp vụ yêu cầu lấy **tất cả giao dịch đồng hạng về thời gian**, `ROW_NUMBER() = 1` chưa đúng: nó chỉ chọn một dòng theo khóa phụ. Có thể dùng `RANK()`/`DENSE_RANK()` theo tiêu chí phù hợp hoặc phép so sánh với max timestamp để giữ các bản ghi hòa điểm.
+If the business wants **all transactions tied at the latest timestamp**, `ROW_NUMBER() = 1` is wrong: it selects only one row via the secondary key. Use `RANK()`/`DENSE_RANK()` with appropriate criteria or compare against the maximum timestamp to retain tied records.
 
-Trong các hệ SQL khác nhau, cú pháp `LIMIT` có thể được thay bởi `FETCH FIRST` hoặc `TOP`. Quan trọng hơn cú pháp là **hợp đồng về thứ tự và hòa điểm**.
+Across SQL engines, `LIMIT` syntax may be replaced by `FETCH FIRST` or `TOP`. What matters more than syntax is the **contract for order and ties**.
 
-## 10. Batch: thời điểm sắp xếp và chi phí tài nguyên
+## 10. Batch: When to Sort and Resource Costs
 
-Trong xử lý batch, tập dữ liệu có ranh giới hữu hạn. Ta có thể:
+In batch processing, datasets have finite boundaries. You can:
 
-1. Đọc và giải mã nguồn, xác định rõ thứ tự nguồn có được bảo đảm không.
-2. Chuẩn hóa kiểu dữ liệu, kiểm tra timestamp, khóa và dữ liệu lỗi.
-3. Lọc hoặc loại trùng theo hợp đồng trước khi xếp hạng nếu yêu cầu áp dụng cho bản ghi hợp lệ.
-4. Gom nhóm/join/tổng hợp nếu tiêu chí sắp xếp áp dụng cho kết quả sau những bước đó.
-5. Sắp xếp theo comparator đủ khóa và xuất kết quả theo thứ tự được định nghĩa.
-6. Đối chiếu số lượng, nội dung đa tập và thứ tự cuối.
+1. Read and decode the source, clarifying whether source order is guaranteed.
+2. Normalize types and validate timestamps, keys, and malformed records.
+3. Filter or deduplicate per contract before ranking if the requirement applies to valid records.
+4. Group/join/aggregate if sorting applies to post-aggregation results.
+5. Sort with a complete-key comparator and emit outputs in the defined order.
+6. Reconcile counts, multiset contents, and final order.
 
-Sắp xếp toàn bộ `N` bản ghi thường tốn `O(N log N)` so sánh và có thể tốn bộ nhớ lớn. Khi dữ liệu vượt RAM, cần external sort hoặc phương pháp phân tán: chia thành các run có thứ tự rồi merge. Nếu chỉ cần top-k, heap giới hạn k phần tử có thể giảm bộ nhớ đáng kể.
+Sorting all `N` records typically requires `O(N log N)` comparisons and can consume significant memory. When data exceeds RAM, use external sort or distributed sorting: split into sorted runs and merge. If only top-k is needed, a bounded heap of k elements cuts memory substantially.
 
-**Không thay thế bài toán sắp xếp toàn cục bằng sắp xếp từng file/partition riêng lẻ.** Ghép hai danh sách đã sắp xếp theo cách nối đơn giản vẫn có thể sai; cần merge theo comparator hoặc cơ chế tổng sắp xếp phù hợp.
+**Do not substitute sorting individual files/partitions for global sorting.** Simply concatenating two sorted lists can still be wrong; merge using the comparator or use an appropriate global sorting mechanism.
 
-## 11. Streaming: thứ tự đến, event time và kết quả theo cửa sổ
+## 11. Streaming: Arrival Order, Event Time, and Windowed Results
 
-Với dữ liệu đến liên tục, phải phân biệt:
+For continuously arriving data, distinguish:
 
-- **Arrival/ingestion order:** trình tự hệ thống nhận được message.
-- **Processing order:** trình tự worker thực tế xử lý message; có thể đổi do thread, retry và backpressure.
-- **Event time:** thời điểm sự kiện thực sự xảy ra theo dữ liệu nghiệp vụ.
-- **Result order:** thứ tự đã cam kết cho kết quả trong cửa sổ, top-k hoặc bảng báo cáo.
+- **Arrival/ingestion order:** sequence in which the system receives messages.
+- **Processing order:** sequence in which workers actually process messages; can shift due to threads, retries, and backpressure.
+- **Event time:** when the event actually occurred according to business data.
+- **Result order:** the committed order for results in a window, top-k, or report table.
 
-Ví dụ ba message đến theo thứ tự:
+Example of three arriving messages:
 
 ```text
-Đến thứ 1: event E-03, eventTime 10:02
-Đến thứ 2: event E-01, eventTime 10:00
-Đến thứ 3: event E-02, eventTime 10:00
+1st arrival: event E-03, eventTime 10:02
+2nd arrival: event E-01, eventTime 10:00
+3rd arrival: event E-02, eventTime 10:00
 ```
 
-Nếu mục tiêu là nhật ký theo **thời điểm nhận**, giữ thứ tự đến trong phạm vi được cam kết. Nếu mục tiêu là danh sách theo **thời điểm phát sinh**, phải sắp xếp theo `eventTime` và khóa phụ. Nếu mục tiêu là tổng theo cửa sổ 10:00–10:05, cả ba bản ghi có thể cùng thuộc một cửa sổ dù đến không đúng thứ tự thời gian.
+If the goal is an **ingestion-time log**, keep arrival order within the guaranteed scope. If the goal is an **occurrence-time list**, sort by `eventTime` and a secondary key. If the goal is a sum for the 10:00–10:05 window, all three records belong to the same window despite arriving out of chronological order.
 
-### Watermark và sự kiện đến muộn
+### Watermarks and Late Events
 
-Trong stream processing, watermark là một cơ chế biểu thị tiến độ event time của hệ thống. Nó giúp quyết định khi nào một cửa sổ có thể được hoàn tất theo chính sách cho phép trễ. Watermark **không** có nghĩa chắc chắn sẽ không còn sự kiện muộn: quy tắc xử lý late event (bỏ, cập nhật, bù trừ hay đưa vào luồng riêng) phải được định nghĩa.
+In stream processing, a watermark tracks the system's event-time progress. It helps decide when a window can finalize under an allowed-lateness policy. A watermark does **not** guarantee no late events will arrive afterward: rules for handling late events (drop, update, compensate, or route to a side stream) must be defined.
 
-Với top-k theo cửa sổ, kết quả có thể thay đổi khi event mới hoặc late event đến. Một hệ thống có thể phát **cập nhật tạm thời** rồi phát **kết quả chốt** sau khi đủ điều kiện đóng cửa sổ. Consumer phải phân biệt hai loại kết quả và xử lý cập nhật hoặc thu hồi nếu cần.
+With windowed top-k, results can change as new or late events arrive. A system may emit **provisional updates** and then a **finalized result** once window-closing conditions are met. Consumers must distinguish the two result types and handle updates or retractions if needed.
 
 ```mermaid
 flowchart LR
-    A[Event đến theo thứ tự nhận] --> B[Parse eventTime và khóa]
-    B --> C[Phân cửa sổ theo event time]
-    C --> D[Duy trì top-k / aggregate trong cửa sổ]
-    D --> E{Đã đủ điều kiện chốt?}
-    E -->|Chưa| F[Cập nhật tạm thời nếu cần]
-    E -->|Rồi| G[Sắp kết quả theo comparator]
-    G --> H[Phát kết quả chốt và checkpoint]
+    A[Events arrive in ingestion order] --> B[Parse eventTime and key]
+    B --> C[Assign window by event time]
+    C --> D[Maintain top-k / aggregate in window]
+    D --> E{Ready to finalize?}
+    E -->|No| F[Emit provisional update if needed]
+    E -->|Yes| G[Sort results by comparator]
+    G --> H[Emit finalized result and checkpoint]
 ```
 
-Hình minh họa thể hiện quan hệ logic giữa các bước. Checkpoint/commit trong triển khai thực tế phụ thuộc framework và sink; chỉ gọi `sorted()` hoặc đánh dấu cửa sổ hoàn tất không tự bảo đảm exactly-once.
+The diagram shows the logical relationship between steps. Checkpoint/commit behavior in actual implementations depends on the framework and sink; calling `sorted()` or marking a window complete does not automatically guarantee exactly-once delivery.
 
-### Giới hạn state và backpressure
+### State Limits and Backpressure
 
-Muốn sắp toàn bộ bản ghi của một cửa sổ có thể phải giữ nhiều dữ liệu trong state. Một cửa sổ có khóa nóng hoặc thời gian mở dài dễ làm bộ nhớ tăng mạnh. Nếu chỉ cần top-10 thì cấu trúc giới hạn 10 phần tử theo từng nhóm/cửa sổ thường tiết kiệm hơn việc giữ toàn bộ record. Tuy nhiên, nếu cần hỗ trợ **xóa/retraction/cập nhật** đã phát, một heap 10 phần tử có thể không đủ vì dữ liệu ngoài top-10 có thể cần quay lại khi phần tử đứng đầu bị thu hồi; cần chọn state và thuật toán tương ứng.
+Sorting all records in a window may require holding a lot of data in state. A window with hot keys or a long open duration easily drives memory up. If only top-10 is needed, a bounded 10-element structure per group/window is usually cheaper than retaining all records. However, if **deletes/retractions/updates** to emitted results must be supported, a 10-element heap alone may not suffice because elements outside the top-10 might need to be promoted when a leading element is retracted; choose state and algorithms accordingly.
 
-Khi downstream chậm, queue tích dữ liệu chưa sắp có thể tăng: cần giới hạn số bản ghi đang xử lý, bộ nhớ và số cửa sổ mở; áp dụng backpressure phù hợp với nguồn.
+When downstream slows down, queues of unsorted data can grow: bound in-flight records, memory, and open windows, and apply backpressure to the source.
 
-## 12. Xử lý phân tán: thứ tự cục bộ và thứ tự toàn cục
+## 12. Distributed Processing: Local Order vs. Global Order
 
-Giả sử hai worker nhận dữ liệu:
+Suppose two workers receive data:
 
 ```text
 Partition A: (E-01, 10:00), (E-04, 10:03)
 Partition B: (E-02, 10:01), (E-03, 10:02)
 ```
 
-Cả hai partition đã sắp theo event time, nhưng nếu nối A rồi B, thứ tự toàn cục là 10:00, 10:03, 10:01, 10:02, **không còn tăng dần**. Cần bước merge có so sánh hoặc một thiết kế phân vùng theo khoảng khóa bảo đảm ranh giới toàn cục.
+Both partitions are sorted by event time, yet concatenating A then B gives global order 10:00, 10:03, 10:01, 10:02—**no longer ascending**. You need a comparison-based merge or a key-range partitioning design that enforces global boundaries.
 
-Trong hệ phân tán:
+In distributed systems:
 
-- **Local sort:** chỉ bảo đảm thứ tự trong một partition/task.
-- **Global sort:** phải định nghĩa cách phân phối dữ liệu và trộn kết quả cuối để thỏa comparator trên toàn bộ tập.
-- **Hash partition theo khóa:** giữ bản ghi cùng khóa ở cùng nơi, hữu ích cho `groupBy`/join, nhưng không tự tạo thứ tự tăng dần theo khóa hoặc timestamp giữa partition.
-- **Range partition:** có thể hỗ trợ sắp xếp toàn cục khi ranh giới khoảng, khóa và merge được thiết kế đúng; cần chú ý khóa nóng, phân phối lệch và chi phí shuffle.
-- **Retry/task scheduling:** có thể làm thay đổi thứ tự hoàn thành task, nên không thể dùng thứ tự hoàn thành làm thứ tự kết quả nếu nghiệp vụ không định nghĩa như vậy.
+- **Local sort:** guarantees order only within a single partition/task.
+- **Global sort:** must define how data is distributed and final results are merged to satisfy the comparator across the whole dataset.
+- **Hash partitioning by key:** keeps records with the same key together, useful for `groupBy`/joins, without creating ascending order by key or timestamp across partitions.
+- **Range partitioning:** can support global sorting when range boundaries, keys, and merges are designed carefully; watch for hot keys, skew, and shuffle cost.
+- **Retry/task scheduling:** can change task completion order, so completion order cannot serve as result order unless business logic defines it that way.
 
-Nếu kết quả cuối là một **tập nhóm theo khóa**, có thể mỗi worker phát các nhóm rồi sắp xếp danh sách tổng hợp nhỏ ở cuối. Không nhất thiết sắp toàn bộ bản ghi thô nếu yêu cầu chỉ xếp các nhóm theo tổng tiền.
+If the final output is a **keyed set of groups**, workers can emit groups and sort the small aggregated list at the end. Sorting all raw records is unnecessary if the requirement only ranks groups by total amount.
 
-## 13. Kiểm chứng thứ tự và tính đúng đắn
+## 13. Verifying Order and Correctness
 
-### Kiểm chứng sắp xếp
+### Verifying Sorting
 
-Đối với **sort thuần**, các bất biến quan trọng:
+For a **pure sort**, key invariants are:
 
-1. Số bản ghi đầu ra bằng số bản ghi đầu vào.
-2. Tập bản ghi kèm số lần xuất hiện (**đa tập/multiset**) không thay đổi; chỉ thứ tự thay đổi.
-3. Với mỗi cặp kề nhau trong kết quả, `comparator.compare(previous, current) <= 0`.
-4. Khi cần tái lập, các khóa hòa điểm được xử lý bằng quy tắc phụ nhất quán và nguồn dữ liệu tương ứng không đổi.
+1. Output record count equals input record count.
+2. The set of records with multiplicities (**multiset**) is unchanged; only order changes.
+3. For every adjacent pair in the output, `comparator.compare(previous, current) <= 0`.
+4. When reproducibility is needed, tied keys are resolved by a consistent secondary rule over an unchanged dataset.
 
-Ví dụ kiểm tra thứ tự trong Java:
+Java order-checking example:
 
 ```java
 static <T> boolean isSorted(
@@ -467,11 +467,11 @@ static <T> boolean isSorted(
 }
 ```
 
-Hàm trên **chỉ kiểm tra thứ tự**, không chứng minh không mất hoặc nhân đôi bản ghi. Cần kiểm tra đa tập hoặc đối chiếu ID và số lượng riêng.
+This function **checks only order**; it does not prove records were not dropped or duplicated. Check the multiset or reconcile IDs and counts separately.
 
-### Kiểm chứng top-k
+### Verifying Top-K
 
-Đối với top-k có khóa hòa điểm đủ phân biệt:
+For top-k with a sufficiently discriminating tie-breaker:
 
 ```text
 expected = fullSort(input, comparator).take(k)
@@ -479,64 +479,64 @@ actual   = heapTopK(input, k, comparator)
 expected == actual
 ```
 
-Đây là phép đối chiếu hữu ích trên các tập nhỏ trong kiểm thử, kể cả trường hợp `k = 0`, `k = 1`, `k >= N`, thời gian bằng nhau và ID sát nhau. Với top-k theo mỗi nhóm hoặc cửa sổ, so sánh trên **cùng nhóm/cửa sổ**, không trên toàn bộ tập gộp.
+This is a useful oracle check on small test sets, including `k = 0`, `k = 1`, `k >= N`, equal timestamps, and adjacent IDs. For per-group or per-window top-k, compare within the **same group/window**, not across the combined set.
 
-### Bộ ca kiểm thử đề xuất
+### Recommended Test Cases
 
-| Tình huống | Điều cần kiểm tra |
+| Scenario | What to verify |
 |---|---|
-| Nguồn đã đúng thứ tự | Sort không làm sai thứ tự kết quả |
-| Nguồn đảo ngược | Kết quả vẫn theo comparator nghiệp vụ |
-| Nhiều bản ghi cùng timestamp | Khóa phụ quyết định rõ thứ tự |
-| ID trùng hoặc thiếu | Chính sách dedup/từ chối hoặc tiêu chí phụ hợp lệ |
-| Số tiền âm, rất lớn, gần giới hạn kiểu | Comparator số chính xác, không tràn số |
-| Timestamp sai định dạng hoặc thiếu múi giờ | Xác thực đầu vào trước sort |
-| `HashMap`/`HashSet` làm nguồn | Không dựa vào thứ tự duyệt tình cờ |
-| `parallelStream` với `forEach` | Không giả định thứ tự in |
-| `groupBy` rồi xếp hạng nhóm | Sắp theo metric sau tổng hợp, có khóa hòa điểm |
-| Hai partition đều sorted | Merge mới tạo thứ tự toàn cục |
-| Late event làm thay đổi top-k | Cập nhật/chốt kết quả theo chính sách cửa sổ |
-| Retry hoặc replay cùng dữ liệu | Comparator và phiên bản quy tắc cho kết quả tái lập |
+| Source already ordered | Sort does not break result order |
+| Reversed source | Output still follows business comparator |
+| Multiple records with same timestamp | Secondary key determines order unambiguously |
+| Duplicate or missing IDs | Deduplication/rejection policy or valid secondary criterion |
+| Negative, huge, or boundary amounts | Accurate numeric comparator, no overflow |
+| Malformed timestamp or missing timezone | Input validation before sorting |
+| `HashMap`/`HashSet` as source | Never depends on incidental iteration order |
+| `parallelStream` with `forEach` | Never assumes print order |
+| `groupBy` then rank groups | Sort by metric after aggregation, with tie-breaker |
+| Two individually sorted partitions | Merge is required for global order |
+| Late event alters top-k | Result updated/finalized per window policy |
+| Retry or replay on same data | Comparator and rule version yield reproducible results |
 
-### Những chỉ số nên quan sát
+### Metrics to Observe
 
-Khi pipeline chạy thực tế, đo số bản ghi/byte trước và sau sort, số khóa bằng nhau, số bản ghi lỗi timestamp, dung lượng bộ đệm, thời gian sắp xếp, thời gian shuffle/merge, số phần tử top-k, mức lệch partition và độ trễ công bố kết quả cửa sổ. Khi chạy streaming, theo dõi thêm watermark, số late event, state size, checkpoint duration và backlog.
+In production pipelines, measure record/byte counts before and after sort, tied-key counts, timestamp-error counts, buffer usage, sort duration, shuffle/merge duration, top-k element count, partition skew, and window publication latency. In streaming, also monitor watermarks, late-event counts, state size, checkpoint duration, and backlog.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-1. **Mặc định thứ tự file là thứ tự thời gian nghiệp vụ.** File có thể ghi theo thời điểm nhận hoặc được ghép từ nhiều nguồn.
-2. **Tin rằng SQL luôn giữ thứ tự index.** Chỉ `ORDER BY` của kết quả mới thể hiện hợp đồng sắp xếp.
-3. **Gọi `limit(k)` trước `sorted()` khi cần top-k.** Kết quả chỉ xét k bản ghi đầu nguồn, bỏ qua phần còn lại.
-4. **Không có khóa hòa điểm.** Nhiều bản ghi bằng khóa chính khiến đầu ra có thể đổi sau phân vùng, replay hoặc chạy song song.
-5. **Dùng comparator dạng `a - b`.** Dễ tràn số và vi phạm quan hệ thứ tự.
-6. **Cho rằng `groupBy` tự sắp các nhóm.** Grouping và ranking là hai phép khác nhau.
-7. **Cho rằng `join` giữ thứ tự phía trái.** Kế hoạch thực thi và dữ liệu nhiều-nhiều có thể đổi thứ tự và số dòng.
-8. **Dùng `forEachOrdered` để “sắp xếp theo thời gian”.** Nó chỉ tuân thủ encounter order có sẵn.
-9. **Sắp từng partition rồi nối lại.** Chưa bảo đảm thứ tự toàn cục nếu không merge đúng.
-10. **Sort toàn bộ luồng vô hạn.** Không có điểm kết thúc để xác định thứ hạng toàn cục; cần cửa sổ hoặc bài toán lựa chọn có giới hạn.
-11. **Lẫn lộn event time với processing time.** Khi có trễ hoặc retry, thứ tự nhận không phản ánh thời điểm phát sinh.
-12. **Chỉ kiểm tra thứ tự mà bỏ đối soát số lượng.** Một danh sách có thể sắp đúng nhưng thiếu hoặc nhân đôi bản ghi.
+1. **Assuming file order equals business chronological order.** Files may be written by arrival time or merged from multiple sources.
+2. **Believing SQL always preserves index order.** Only an outer `ORDER BY` establishes a sorting contract.
+3. **Calling `limit(k)` before `sorted()` when top-k is needed.** Evaluates only the first k source records, ignoring the rest.
+4. **Omitting a tie-breaker.** Tied primary keys allow output to shift after repartitioning, replay, or parallel runs.
+5. **Writing subtraction comparators `a - b`.** Prone to overflow and contract violations.
+6. **Assuming `groupBy` automatically sorts groups.** Grouping and ranking are separate operations.
+7. **Assuming `join` preserves left-side order.** Execution plans and many-to-many data can alter both order and row count.
+8. **Using `forEachOrdered` to "sort by time."** It only respects existing encounter order.
+9. **Sorting each partition and concatenating.** Does not guarantee global order without a proper merge.
+10. **Trying to full-sort an unbounded stream.** There is no end point for global ranking; bounded windows or bounded selection are needed.
+11. **Confusing event time with processing time.** With delays or retries, arrival order does not reflect occurrence time.
+12. **Checking only order while skipping count reconciliation.** A list can be properly sorted yet missing or duplicating records.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-**Bài 1 — Phân biệt ba thứ tự.** Một file có ba ID `C, A, B` và timestamp lần lượt `10:03, 10:01, 10:02`. Hãy nêu thứ tự nguồn, encounter order của `List.stream()` tạo từ file, và thứ tự kết quả khi sắp tăng dần theo timestamp.
+**Exercise 1 — Distinguishing Three Orders.** A file contains three IDs `C, A, B` with timestamps `10:03, 10:01, 10:02` respectively. State the source order, the encounter order of `List.stream()` built from the file, and the result order when sorting ascending by timestamp.
 
-**Bài 2 — Chọn top-k đúng.** Dữ liệu có năm đơn hàng với số tiền `10, 80, 20, 60, 40` (theo thứ tự nguồn). Hãy so sánh `limit(2)` với `sorted(comparingAmountDescending).limit(2)`. Tại sao chỉ lấy hai phần tử đầu không thể tìm hai đơn hàng giá trị lớn nhất?
+**Exercise 2 — Picking Top-K Correctly.** Data has five orders with amounts `10, 80, 20, 60, 40` (in source order). Compare `limit(2)` with `sorted(comparingAmountDescending).limit(2)`. Why can taking the first two elements never guarantee finding the two highest-value orders?
 
-**Bài 3 — Hòa điểm.** Hai giao dịch có cùng `eventTime`. Nếu một job dùng `eventId` làm khóa phụ và job kia không dùng, kết quả có thể khác nhau thế nào khi chạy song song? Thế nào là khóa phụ đủ phân biệt?
+**Exercise 3 — Tie-Breaking.** Two transactions share the same `eventTime`. If one job uses `eventId` as a secondary key and another does not, how can their results diverge under parallel execution? What makes a secondary key sufficiently discriminating?
 
-**Bài 4 — SQL theo nhóm.** Viết truy vấn chọn giao dịch mới nhất mỗi khách hàng và sắp kết quả xuất ra theo `customer_id`; giải thích vai trò khác nhau của `ORDER BY` trong `ROW_NUMBER()` và `ORDER BY` cuối truy vấn.
+**Exercise 4 — Per-Group SQL.** Write a query selecting the latest transaction per customer and ordering the output rows by `customer_id`; explain the distinct roles of `ORDER BY` inside `ROW_NUMBER()` versus the outer query's `ORDER BY`.
 
-**Bài 5 — Batch phân tán.** Hai partition mỗi bên đã sắp tăng dần theo timestamp. Nêu ví dụ cho thấy nối hai partition cho kết quả sai, rồi đề xuất bước hợp nhất có so sánh.
+**Exercise 5 — Distributed Batch.** Two partitions are each sorted ascending by timestamp. Give a counterexample showing that concatenating the two partitions produces the wrong order, then propose a comparison-based merge step.
 
-**Bài 6 — Streaming.** Sự kiện `E-2` có event time 10:01 đến sau `E-3` có event time 10:03. Báo cáo muốn top-1 sự kiện mới nhất trong cửa sổ 10:00–10:05. Giải thích vì sao vị trí đến không quyết định kết quả, khi nào có thể phát bản tạm thời và cách xử lý late event.
+**Exercise 6 — Streaming.** Event `E-2` with event time 10:01 arrives after `E-3` with event time 10:03. A report needs the top-1 latest event in the 10:00–10:05 window. Explain why arrival position does not decide the outcome, when provisional results can be emitted, and how late events are handled.
 
-**Bài 7 — Đối soát.** Một phép sort có 10.000 đầu vào, 9.999 đầu ra nhưng mọi cặp kề nhau trong đầu ra đều đúng comparator. Pipeline đã đạt yêu cầu chưa? Hãy nêu các bất biến cần kiểm thêm.
+**Exercise 7 — Reconciliation.** A sort receives 10,000 inputs and emits 9,999 outputs, yet every adjacent pair in the output satisfies the comparator. Does the pipeline pass verification? List the additional invariants to check.
 
-### Gợi ý ngắn cho bài 2
+### Short Hint for Exercise 2
 
-`limit(2)` trả các giá trị **10 và 80** theo nguồn. Sắp giảm dần rồi lấy hai phần tử đầu trả **80 và 60**; đó mới là hai đơn hàng có giá trị lớn nhất theo tập đã cho.
+`limit(2)` returns **10 and 80** from the source. Sorting descending and taking the first two returns **80 and 60**—the two genuinely largest orders in the set.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Thứ tự nguồn** mô tả cách dữ liệu được quan sát hoặc nhận từ nguồn; **encounter order** là tính chất thứ tự của quá trình duyệt nếu nguồn có bảo đảm; **thứ tự kết quả** là quy tắc do nghiệp vụ yêu cầu. Chúng chỉ trùng nhau khi có cơ sở và hợp đồng rõ ràng. Trong DATA_PROCESSING, hãy xác định khóa, chiều, hòa điểm, phạm vi và thời điểm chốt của phép sắp xếp trước khi chọn `sort`, `min`/`max`, top-k hay `limit`. Sau `filter`, `groupBy`, join, window hoặc shuffle phân tán, cần kiểm tra lại thứ tự tại đúng đầu ra; đồng thời xác minh số lượng, nội dung và tính tái lập của kết quả.
+**Source order** describes how data is observed or received from a source; **encounter order** is the traversal ordering property of a stream when the source guarantees one; **result order** is the sequence demanded by the business contract. They coincide only with clear justification and an explicit contract. In DATA_PROCESSING, define the keys, directions, tie-breakers, scope, and finalization timing of sorting before choosing `sort`, `min`/`max`, top-k, or `limit`. After `filter`, `groupBy`, join, windowing, or distributed shuffling, re-verify order at the exact output boundary while also confirming counts, contents, and reproducibility.

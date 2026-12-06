@@ -1,43 +1,43 @@
-# Theo dõi độ trễ, lưu lượng, lỗi và số luồng đang hoạt động
+# Tracking Latency, Traffic, Errors, and Active Streams
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một hệ thống RSocket có thể duy trì nhiều tương tác bất đồng bộ trên một kết nối. Chỉ nhìn số kết nối TCP đang mở không cho biết hệ thống đang xử lý bao nhiêu request, stream nào bị chậm, route nào phát sinh lỗi hoặc consumer nào đang tạo áp lực lên server.
+An RSocket system can sustain many asynchronous interactions over a single connection. Looking solely at open TCP connections does not reveal how many requests the system is processing, which streams are slow, which routes are producing errors, or which consumers are putting pressure on the server.
 
-Để vận hành RSocket, cần theo dõi ít nhất bốn nhóm tín hiệu:
+To operate RSocket effectively, track at least four groups of signals:
 
-- **Độ trễ (latency):** thời gian xử lý request, thời gian tới response đầu tiên và thời lượng của stream.
-- **Lưu lượng (traffic):** số request, số payload, số byte và tốc độ phát/nhận dữ liệu.
-- **Lỗi (errors):** lỗi kết nối, lỗi SETUP, lỗi decode, lỗi handler, timeout và cancellation.
-- **Luồng đang hoạt động (active streams):** số tương tác RSocket hoặc publisher đang được xử lý tại một thời điểm.
+- **Latency:** request processing time, time to first response, and stream duration.
+- **Traffic:** request count, payload count, byte count, and send/receive rates.
+- **Errors:** connection errors, SETUP errors, decode errors, handler errors, timeouts, and cancellations.
+- **Active streams:** the number of RSocket interactions or publishers currently being processed at a given point in time.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt connection, stream, request và payload.
-- Chọn metric phù hợp cho latency, traffic, errors và active streams.
-- Instrument handler reactive bằng Micrometer Timer, Counter và Gauge.
-- Theo dõi request-response, request-stream và request-channel đúng vòng đời.
-- Phân biệt metric ở tầng ứng dụng với metric ở tầng protocol/transport.
-- Thiết kế dashboard, alert và tag có cardinality an toàn.
-- Kết hợp metric, log và distributed tracing để tìm nguyên nhân sự cố.
+- Distinguish connections, streams, requests, and payloads.
+- Choose appropriate metrics for latency, traffic, errors, and active streams.
+- Instrument reactive handlers using Micrometer Timer, Counter, and Gauge.
+- Track request-response, request-stream, and request-channel across their full lifecycles.
+- Distinguish application-layer metrics from protocol/transport-layer metrics.
+- Design dashboards, alerts, and tags with safe cardinality.
+- Combine metrics, logs, and distributed tracing to diagnose root causes.
 
-## Connection, stream, request và payload là các đại lượng khác nhau
+## Connections, Streams, Requests, and Payloads Are Distinct Quantities
 
-RSocket multiplex nhiều stream trên cùng một connection. Vì vậy, một connection không đồng nghĩa với một request hoặc một stream.
+RSocket multiplexes multiple streams over a single connection. Therefore, one connection is not equivalent to one request or one stream.
 
-| Khái niệm | Ý nghĩa | Metric có thể theo dõi |
+| Concept | Meaning | Metrics to Track |
 |---|---|---|
-| Connection | Kênh transport TCP hoặc WebSocket giữa hai peer | Số connection đang mở, số lần kết nối/ngắt |
-| Stream | Một interaction RSocket được nhận diện bằng stream ID trong session | Số stream đang hoạt động, thời lượng stream |
-| Request | Thông điệp mở đầu interaction hoặc một command nghiệp vụ | Số request theo route và interaction model |
-| Payload | Data và metadata được truyền trong frame | Số payload, kích thước payload |
-| Frame | Đơn vị giao thức RSocket | Số frame theo loại, byte frame, lỗi protocol |
+| Connection | TCP or WebSocket transport channel between two peers | Open connections, connect/disconnect counts |
+| Stream | An RSocket interaction identified by a stream ID within a session | Active streams, stream duration |
+| Request | Message initiating an interaction or a business command | Requests by route and interaction model |
+| Payload | Data and metadata transmitted inside frames | Payload count, payload size |
+| Frame | RSocket protocol unit | Frame count by type, frame bytes, protocol errors |
 
-Một client có thể mở một connection và đồng thời tạo nhiều request-response, request-stream hoặc request-channel. Khi một request-response hoàn tất, connection vẫn có thể tiếp tục phục vụ các stream khác.
+A single client can open one connection and simultaneously issue multiple request-response, request-stream, or request-channel interactions. When a request-response completes, the connection can continue serving other streams.
 
-Do đó, dashboard chỉ có metric connection count sẽ bỏ lỡ tình trạng một route tạo ra hàng nghìn stream hoặc một stream bị treo quá lâu.
+Consequently, a dashboard showing only connection counts will miss situations where a route spawns thousands of streams or a stream hangs indefinitely.
 
-## Bốn nhóm tín hiệu cần theo dõi
+## Four Signal Groups to Monitor
 
 ~~~mermaid
 flowchart TB
@@ -47,7 +47,7 @@ flowchart TB
     A --> E[Active streams]
     B --> F[Timer / Histogram]
     C --> G[Counter / DistributionSummary]
-    D --> H[Counter theo nhóm lỗi]
+    D --> H[Counters by error category]
     E --> I[Gauge / LongTaskTimer]
     F --> J[Dashboard / Alerts]
     G --> J
@@ -55,66 +55,66 @@ flowchart TB
     I --> J
 ~~~
 
-### Độ trễ
+### Latency
 
-Latency trả lời câu hỏi một tương tác mất bao lâu. Với RSocket cần phân biệt:
+Latency answers how long an interaction takes. In RSocket, distinguish:
 
-- **Request-response latency:** từ lúc client gửi request hoặc server nhận request đến khi response hoàn tất.
-- **Time to first response:** thời gian từ lúc mở request-stream/request-channel đến payload response đầu tiên.
-- **Stream duration:** từ lúc subscribe/mở stream đến khi complete, error hoặc cancel.
-- **Handler processing time:** thời gian code nghiệp vụ xử lý, có thể ngắn hơn end-to-end latency nếu còn queue, network hoặc serialization.
+- **Request-response latency:** from when the client sends the request or the server receives it until the response completes.
+- **Time to first response:** time from opening a request-stream/request-channel until the first response payload.
+- **Stream duration:** from subscribing/opening the stream until complete, error, or cancel.
+- **Handler processing time:** time spent in business logic, which can be shorter than end-to-end latency if queuing, network, or serialization overhead exists.
 
-Không gộp các loại này vào một metric duy nhất. Request-stream có thể trả payload đầu tiên nhanh nhưng tiếp tục sống hàng giờ. Nếu chỉ đo thời lượng toàn stream, dashboard sẽ không phản ánh độ trễ mà người dùng cảm nhận khi chờ dữ liệu đầu tiên.
+Do not merge these into a single metric. A request-stream can emit its first payload quickly and stay alive for hours. If you only measure total stream duration, dashboards will fail to reflect the latency users feel while waiting for the first item.
 
-Nên quan sát percentile p50, p95 và p99. Trung bình có thể che khuất một nhóm request chậm. Với histogram, có thể phân tích phân bố và so sánh các route hoặc interaction model có cardinality giới hạn.
+Observe the p50, p95, and p99 percentiles. Averages can hide a group of slow requests. With histograms, you can analyze distributions and compare routes or interaction models with bounded cardinality.
 
-### Lưu lượng
+### Traffic
 
-Traffic trả lời hệ thống đang nhận và phát bao nhiêu dữ liệu:
+Traffic answers how much data the system is receiving and emitting:
 
-- Request bắt đầu mỗi giây.
-- Payload inbound/outbound mỗi giây.
-- Byte inbound/outbound mỗi giây.
-- Số event phát trên mỗi stream.
-- Số frame theo loại nếu instrument ở tầng protocol.
-- Số request bị từ chối do quota hoặc giới hạn tài nguyên.
+- Requests started per second.
+- Inbound/outbound payloads per second.
+- Inbound/outbound bytes per second.
+- Number of events emitted per stream.
+- Frame count by type if instrumented at the protocol layer.
+- Requests rejected due to quotas or resource limits.
 
-Counter thường phù hợp với số sự kiện tích lũy. Khi hiển thị dashboard, xem tốc độ tăng của counter theo khoảng thời gian thay vì chỉ nhìn tổng từ lúc process khởi động.
+Counters are typically suited for cumulative event counts. On dashboards, view the counter rate of increase over a time window rather than just the total since process startup.
 
-Timer và DistributionSummary cũng lưu count. Không cần tạo một counter thứ hai cho cùng sự kiện chỉ để đếm số lần đã được Timer ghi nhận.
+Timer and DistributionSummary also record counts. There is no need to create a second counter for the same event solely to count occurrences already captured by a Timer.
 
-### Lỗi
+### Errors
 
-Không gom mọi lỗi vào một con số. Nên phân loại theo nguồn:
+Do not lump all errors into one number. Categorize them by source:
 
-- Transport: connection reset, connection timeout, WebSocket close bất thường.
-- Setup/protocol: SETUP bị từ chối, MIME type không tương thích, frame không hợp lệ.
-- Decode/encode: payload hoặc metadata không thể chuyển đổi.
-- Application: exception trong handler hoặc service nghiệp vụ.
-- Timeout: request không hoàn tất trong SLA.
-- Resource/flow control: vượt quota, quá kích thước payload, queue đầy hoặc bị từ chối.
-- Cancellation: subscriber chủ động hủy hoặc stream kết thúc do không còn nhu cầu.
+- Transport: connection reset, connection timeout, abnormal WebSocket close.
+- Setup/protocol: rejected SETUP, incompatible MIME type, invalid frame.
+- Decode/encode: payload or metadata cannot be converted.
+- Application: exception in a handler or business service.
+- Timeout: request did not finish within SLA.
+- Resource/flow control: quota exceeded, oversized payload, queue full, or rejected.
+- Cancellation: subscriber actively cancelled or stream ended because data is no longer needed.
 
-Cancellation thường là một tín hiệu vòng đời bình thường, không nên tự động tính là lỗi ứng dụng. Hãy theo dõi riêng để phát hiện client đóng trang, subscriber chậm hoặc stream bị hủy bất thường.
+Cancellation is often a normal lifecycle signal and should not automatically be counted as an application error. Track it separately to detect clients closing pages, slow subscribers, or abnormal stream cancellations.
 
-Error rate nên được tính trên số request kết thúc trong cùng phạm vi thời gian. Nếu chỉ nhìn error count tích lũy, không thể so sánh service chạy một giờ với service chạy một tháng.
+Error rate should be computed over the number of finished requests in the same time window. Looking only at cumulative error counts makes it impossible to compare a service running for one hour against one running for a month.
 
-### Số luồng đang hoạt động
+### Active Streams
 
-Active streams là số tương tác chưa kết thúc tại một thời điểm. Nó khác với:
+Active streams represent the number of unfinished interactions at a given moment. This differs from:
 
-- Số connection đang mở.
-- Số request đã nhận trong một phút.
-- Số thread đang chạy.
-- Số subscriber của một Flux bất kỳ.
+- Number of open connections.
+- Number of requests received in one minute.
+- Number of running threads.
+- Number of subscribers to an arbitrary Flux.
 
-Có thể theo dõi active interactions ở ranh giới handler hoặc interceptor. Tăng gauge khi publisher được subscribe và giảm khi publisher complete, error hoặc cancel.
+You can track active interactions at the handler or interceptor boundary. Increment a gauge when the publisher is subscribed to, and decrement it when the publisher completes, errors, or cancels.
 
-Với request-stream dài hạn, active stream có thể cao nhưng bình thường. Điều quan trọng là so sánh với baseline, giới hạn tài nguyên và thời lượng stream. Cần phân biệt stream dự kiến sống lâu với stream bị treo, không phát dữ liệu và không được cancel.
+For long-lived request-streams, a high active stream count can be normal. What matters is comparing against a baseline, resource limits, and stream durations. Distinguish expected long-lived streams from hung streams that neither emit data nor get cancelled.
 
-## Thiết lập Micrometer và Spring Boot Actuator
+## Setting Up Micrometer and Spring Boot Actuator
 
-Spring Boot Actuator cung cấp auto-configuration và dependency management cho Micrometer. Thêm Actuator và registry backend mà hệ thống dùng, ví dụ Prometheus:
+Spring Boot Actuator provides auto-configuration and dependency management for Micrometer. Add Actuator and the registry backend your system uses, such as Prometheus:
 
 ~~~xml
 <dependency>
@@ -128,7 +128,7 @@ Spring Boot Actuator cung cấp auto-configuration và dependency management cho
 </dependency>
 ~~~
 
-Cấu hình endpoint quản lý:
+Configure management endpoints:
 
 ~~~yaml
 management:
@@ -144,37 +144,37 @@ management:
       application: inventory-rsocket
 ~~~
 
-Khi registry có mặt trên runtime classpath, Spring Boot có thể tự cấu hình MeterRegistry phù hợp. Endpoint `/actuator/metrics` giúp kiểm tra meter trong môi trường được bảo vệ; `/actuator/prometheus` xuất định dạng để Prometheus scrape khi registry Prometheus được cấu hình.
+When a registry is present on the runtime classpath, Spring Boot automatically configures the corresponding MeterRegistry. The `/actuator/metrics` endpoint helps inspect meters in secured environments; `/actuator/prometheus` exports metrics in Prometheus scrape format when the Prometheus registry is configured.
 
-Không expose endpoint quản lý công khai mà không có bảo vệ mạng và xác thực phù hợp. Nếu ứng dụng dùng một backend khác, thêm registry tương ứng và cấu hình export theo môi trường.
+Do not expose management endpoints publicly without proper network protection and authentication. If the application uses a different backend, add the corresponding registry and configure export per environment.
 
-Spring Boot cũng cung cấp các metric JVM và system như heap, garbage collection, thread, CPU và buffer pool. Các metric này giúp giải thích vì sao latency hoặc số stream tăng, ví dụ direct memory tăng, GC pause dài hoặc event-loop/thread pool bị bão hòa.
+Spring Boot also provides JVM and system metrics such as heap, garbage collection, threads, CPU, and buffer pools. These metrics help explain why latency or stream counts are rising—for instance, rising direct memory, long GC pauses, or saturated event-loop/thread pools.
 
-Nếu ứng dụng dùng Spring Integration và có MeterRegistry, Spring Integration tự cung cấp Micrometer metrics dưới namespace `spring.integration.` Các metric này bổ sung cho metric RSocket do ứng dụng instrument.
+If the application uses Spring Integration and has a MeterRegistry, Spring Integration automatically provides Micrometer metrics under the `spring.integration.` namespace. These metrics complement application-instrumented RSocket metrics.
 
-### Không giả định mọi metric RSocket đều có sẵn
+### Do Not Assume All RSocket Metrics Are Available Out of the Box
 
-Actuator tự động cung cấp registry và nhiều metric nền tảng. Điều đó không có nghĩa mọi route RSocket, interaction model, active stream hoặc payload byte đều được tự động đo theo hợp đồng nghiệp vụ.
+Actuator automatically supplies the registry and many foundational metrics. That does not mean every RSocket route, interaction model, active stream, or payload byte is automatically measured according to your business contract.
 
-Hãy kiểm tra metric thực tế của phiên bản Spring Boot, Spring Framework và RSocket Java đang dùng. RSocket Java có module `rsocket-micrometer` và hỗ trợ Micrometer Observation ở một số phiên bản; API và meter cụ thể phụ thuộc phiên bản thư viện. Dù dùng instrumentation protocol, vẫn nên đo latency và kết quả nghiệp vụ tại handler để biết route nào chậm hoặc thất bại.
+Inspect the actual metrics provided by your versions of Spring Boot, Spring Framework, and RSocket Java. RSocket Java has an `rsocket-micrometer` module and supports Micrometer Observation in certain versions; exact APIs and meters depend on library versions. Even with protocol-level instrumentation, measure latency and business outcomes at the handler to know which route is slow or failing.
 
-## Chọn meter type cho từng mục tiêu
+## Choosing Meter Types for Each Goal
 
-| Meter | Dùng để đo | Ví dụ |
+| Meter | Used to Measure | Examples |
 |---|---|---|
-| Counter | Số sự kiện tích lũy | Request bắt đầu, lỗi, payload phát |
-| Timer | Thời lượng và số lần hoàn tất | Request-response latency, stream duration |
-| DistributionSummary | Phân bố giá trị số | Kích thước payload theo byte |
-| Gauge | Giá trị tại thời điểm hiện tại | Active stream, connection đang mở, queue depth |
-| LongTaskTimer | Số tác vụ đang chạy và thời lượng hiện tại | Handler/stream dài hạn |
+| Counter | Cumulative event count | Requests started, errors, payloads emitted |
+| Timer | Duration and completion count | Request-response latency, stream duration |
+| DistributionSummary | Distribution of numeric values | Payload size in bytes |
+| Gauge | Value at the current moment | Active streams, open connections, queue depth |
+| LongTaskTimer | Running task count and current elapsed duration | Long-lived handlers/streams |
 
-Timer tự cung cấp count, total time và các thống kê/histogram tùy cấu hình backend. DistributionSummary cũng có count và phân bố giá trị. Hãy tránh đếm lặp cùng một sự kiện bằng nhiều meter không cần thiết.
+Timer automatically provides count, total time, and statistics/histograms depending on backend configuration. DistributionSummary also provides count and value distribution. Avoid double-counting the same event across multiple redundant meters.
 
-Gauge nên đọc từ một state object có vòng đời dài như `AtomicInteger`. Không tạo một gauge mới cho mỗi request hoặc giữ gauge trỏ tới object chỉ tồn tại trong một method.
+A Gauge should read from a long-lived state object such as `AtomicInteger`. Do not create a new gauge per request or point a gauge at an object that only exists within a single method call.
 
-## Instrument request-response bằng Timer và Counter
+## Instrumenting Request-Response with Timer and Counter
 
-Ví dụ dưới đây đo thời lượng publisher request-response tại ranh giới handler. Mỗi lần subscribe tạo một sample mới; khi publisher complete, error hoặc cancel, Timer được ghi và active gauge được giảm.
+The example below measures request-response publisher duration at the handler boundary. Each subscription starts a new sample; when the publisher completes, errors, or cancels, the Timer is recorded and the active gauge is decremented.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -200,7 +200,7 @@ class RSocketInteractionMetrics {
                 activeInteractions,
                 AtomicInteger::get
             )
-            .description("Số interaction RSocket đang hoạt động tại handler")
+            .description("Active RSocket interactions at the handler")
             .register(registry);
     }
 
@@ -225,7 +225,7 @@ class RSocketInteractionMetrics {
                     activeInteractions.decrementAndGet();
                     sample.stop(
                         Timer.builder("rsocket.interactions.duration")
-                            .description("Thời lượng interaction RSocket")
+                            .description("RSocket interaction duration")
                             .publishPercentileHistogram()
                             .tag("route", route)
                             .tag("interaction", interaction)
@@ -271,9 +271,9 @@ class RSocketInteractionMetrics {
 }
 ~~~
 
-Có thể đơn giản hóa bằng cách tạo và giữ sẵn các Timer theo route/interaction nếu danh sách route cố định. Trong ví dụ, builder được đăng ký để minh họa tag và histogram; trong code production nên gom cấu hình meter vào một nơi và tránh tạo cấu hình không nhất quán giữa các lần gọi.
+You can simplify this by pre-creating and caching Timers per route/interaction if the route list is fixed. In the example, the builder is registered inline to illustrate tags and histograms; in production code, centralize meter configuration and avoid inconsistent meter settings across calls.
 
-Inject metrics component vào controller qua constructor, sau đó bọc publisher được trả về:
+Inject the metrics component into the controller via constructor, then wrap the returned publisher:
 
 ~~~java
 @Controller
@@ -300,13 +300,13 @@ class InventoryController {
 }
 ~~~
 
-Timer ở đây đo thời gian từ lúc handler publisher được subscribe tới terminal signal. Nó bao gồm thời gian chờ trong các toán tử reactive nằm trong publisher, nhưng không bao gồm thời gian WebSocket/TCP handshake hoặc thời gian client chờ trước khi gửi request. Nếu cần end-to-end latency, instrument thêm ở client hoặc dùng distributed tracing.
+Here the Timer measures from when the handler publisher is subscribed to until the terminal signal. It includes wait time inside reactive operators within the publisher, but excludes WebSocket/TCP handshake time or client wait time before sending the request. If end-to-end latency is required, instrument the client as well or use distributed tracing.
 
-## Theo dõi request-stream và request-channel
+## Tracking Request-Stream and Request-Channel
 
-Với stream, thời gian tới payload đầu tiên và thời lượng toàn stream là hai đại lượng khác nhau.
+For streams, time to first payload and total stream duration are two distinct measurements.
 
-Ví dụ wrapper cho Flux đo số interaction đang hoạt động và thời lượng tới terminal signal:
+Example Flux wrapper measuring active interactions and duration until terminal signal:
 
 ~~~java
 <T> Flux<T> observeFlux(
@@ -348,40 +348,40 @@ Ví dụ wrapper cho Flux đo số interaction đang hoạt động và thời l
 }
 ~~~
 
-Trong ví dụ, `payloads.out` đếm phần tử được publisher phát ra tại ranh giới đang instrument. Nếu muốn đo payload inbound, đặt bộ đếm ở chiều nhận tương ứng. Số phần tử ở handler không nhất thiết bằng số frame trên wire vì fragmentation, metadata và control frame có thể làm thay đổi số frame.
+In the example, `payloads.out` counts items emitted by the publisher at the instrumented boundary. If you want to measure inbound payloads, place a counter on the receiving side accordingly. The item count at the handler does not necessarily equal the wire frame count because fragmentation, metadata, and control frames can change the number of frames.
 
-Để đo time-to-first-item, bắt đầu một Timer.Sample khi subscribe và dừng ở `doOnNext` đầu tiên. Với Flux hoàn tất rỗng hoặc lỗi trước phần tử đầu tiên, cần ghi outcome riêng như `empty` hoặc `error_before_first`; không để sample bị bỏ quên. Stream có thể phát nhiều phần tử nên chỉ ghi time-to-first-item một lần cho mỗi subscription.
+To measure time-to-first-item, start a Timer.Sample on subscribe and stop it on the first `doOnNext`. For a Flux that completes empty or errors before the first element, record a separate outcome such as `empty` or `error_before_first`; do not leave the sample dangling. A stream can emit many items, so record time-to-first-item only once per subscription.
 
-Request-channel cần quan sát cả hai chiều:
+Request-channel requires observing both directions:
 
-- Số command client gửi vào server.
-- Số event server phát về client.
-- Thời gian xử lý từng command nếu cần.
-- Thời lượng toàn channel.
-- Số channel đang hoạt động và số channel bị cancel.
+- Number of commands the client sends to the server.
+- Number of events the server emits back to the client.
+- Per-command processing duration if needed.
+- Total channel lifetime.
+- Number of active channels and cancelled channels.
 
-Đừng chỉ đo số response để suy ra số request đã xử lý. Một request-channel có thể nhận command nhưng không phát response cho từng command, tùy hợp đồng nghiệp vụ.
+Do not measure only responses to infer how many requests were processed. A request-channel may receive commands without emitting a response for each command, depending on the business contract.
 
-## Đếm active streams chính xác
+## Counting Active Streams Accurately
 
-Để đếm active interaction ở tầng handler, tăng bộ đếm khi publisher được subscribe và giảm trong `doFinally`. `doFinally` được gọi khi complete, error hoặc cancel, nên đây là vị trí phù hợp để thu hồi bộ đếm.
+To count active interactions at the handler layer, increment the counter when the publisher is subscribed to and decrement it in `doFinally`. `doFinally` runs on complete, error, or cancel, making it the right place to reclaim the count.
 
-Các lưu ý:
+Key points:
 
-- Bọc publisher bằng `Mono.defer` hoặc `Flux.defer` để mỗi subscription có một lần tăng/giảm riêng.
-- Không tăng counter khi chỉ tạo publisher; publisher có thể chưa bao giờ được subscribe.
-- Không giảm counter chỉ ở `doOnComplete`, vì error và cancel cũng phải giảm.
-- Không dùng `doOnTerminate` một mình để xử lý cancellation.
-- Nếu retry tạo subscription mới, mỗi lần subscribe là một vòng đời mới và phải được đếm nhất quán.
-- Giữ state object của Gauge sống cùng bean/application context.
+- Wrap the publisher with `Mono.defer` or `Flux.defer` so each subscription has its own increment/decrement pair.
+- Do not increment when merely creating the publisher; the publisher might never be subscribed to.
+- Do not decrement only in `doOnComplete`, because errors and cancellations must also decrement.
+- Do not rely on `doOnTerminate` alone to handle cancellations.
+- If a retry creates a new subscription, each subscription is a new lifecycle and must be counted consistently.
+- Keep the Gauge's state object alive for the lifetime of the bean/application context.
 
-Metric `rsocket.interactions.active` trong ví dụ là số publisher đang hoạt động tại ranh giới handler. Nó không phải số stream protocol ở toàn bộ transport. Nếu cần đếm stream ở tầng RSocket, instrument responder/requester interceptor hoặc API protocol tương ứng của phiên bản RSocket Java.
+The `rsocket.interactions.active` metric in the example represents active publishers at the handler boundary. It is not the protocol-level stream count across the entire transport. If you need to count streams at the RSocket layer, instrument the responder/requester interceptor or the corresponding protocol API of your RSocket Java version.
 
-Connection count cũng cần được đo riêng từ vòng đời connection. Không cộng active stream với connection count vì hai đại lượng không cùng đơn vị.
+Connection count must also be measured separately from the connection lifecycle. Do not add active streams to connection counts, as the two quantities have different units.
 
-## Theo dõi traffic và kích thước payload
+## Tracking Traffic and Payload Size
 
-Có thể dùng Counter cho số payload và DistributionSummary cho kích thước payload đã encode:
+You can use a Counter for payload counts and a DistributionSummary for encoded payload sizes:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -390,7 +390,7 @@ import io.micrometer.core.instrument.DistributionSummary;
 DistributionSummary payloadSize = DistributionSummary
     .builder("rsocket.payload.size")
     .baseUnit("bytes")
-    .description("Kích thước payload tại ranh giới ứng dụng")
+    .description("Payload size at the application boundary")
     .tag("direction", "out")
     .register(registry);
 
@@ -405,24 +405,24 @@ void recordEncodedPayload(byte[] encoded) {
 }
 ~~~
 
-`encoded.length` ở đây là số byte Data đã encode theo ví dụ. Nếu cần wire bytes, phải đo ở transport/protocol layer và tính cả frame header, metadata, fragmentation và control frame. Không gọi kích thước object Java hoặc độ dài chuỗi trước serialization là wire bytes.
+`encoded.length` here represents the encoded Data byte count as shown in the example. If you need wire bytes, measure at the transport/protocol layer and include frame headers, metadata, fragmentation, and control frames. Do not call Java object size or pre-serialization string length wire bytes.
 
-Các chỉ số traffic hữu ích:
+Useful traffic metrics:
 
-| Metric | Đơn vị | Dùng để |
+| Metric | Unit | Purpose |
 |---|---|---|
-| Request started | request/second | Lưu lượng tương tác mới |
-| Payload count | payload/second | Tốc độ event/message |
-| Payload size | bytes | Phân bố kích thước dữ liệu |
-| Wire bytes in/out | bytes/second | Băng thông thực tế |
-| Frame count by type | frames/second | Hiểu tải protocol |
-| Rejected requests | requests/second | Phát hiện quota hoặc saturation |
+| Request started | request/second | Rate of new interactions |
+| Payload count | payload/second | Event/message rate |
+| Payload size | bytes | Data size distribution |
+| Wire bytes in/out | bytes/second | Actual bandwidth |
+| Frame count by type | frames/second | Understanding protocol load |
+| Rejected requests | requests/second | Detecting quotas or saturation |
 
-Nếu không có protocol-level instrumentation, hãy đặt tên metric theo đúng ranh giới đo, ví dụ `application_payload_bytes`, không đặt tên `network_bytes`.
+If protocol-level instrumentation is unavailable, name the metric accurately for the measurement boundary, e.g., `application_payload_bytes`, rather than `network_bytes`.
 
-## Phân loại lỗi và tính error rate
+## Classifying Errors and Calculating Error Rate
 
-Một metric lỗi hữu ích cần có route, interaction model và nhóm lỗi có tập giá trị hữu hạn:
+A useful error metric needs route, interaction model, and an error category from a finite value set:
 
 ~~~java
 registry.counter(
@@ -433,93 +433,93 @@ registry.counter(
 ).increment();
 ~~~
 
-Các nhóm lỗi gợi ý:
+Recommended error categories:
 
-| Nhóm | Ví dụ |
+| Category | Examples |
 |---|---|
 | `transport` | Connection reset, WebSocket closed |
-| `setup` | SETUP bị từ chối, MIME type không khớp |
-| `decode` | JSON hoặc metadata không giải mã được |
-| `timeout` | Hết thời gian chờ |
-| `application` | Exception trong service nghiệp vụ |
-| `resource_limit` | Payload quá lớn, quota hoặc queue đầy |
+| `setup` | Rejected SETUP, mismatched MIME type |
+| `decode` | JSON or metadata cannot be decoded |
+| `timeout` | Wait time expired |
+| `application` | Exception in business service |
+| `resource_limit` | Payload too large, quota or queue full |
 
-Không đưa thông điệp exception tự do vào tag. Thông điệp thường chứa dữ liệu biến đổi và có thể làm tăng số time series. Hãy phân loại thành nhóm cố định, còn stack trace và chi tiết lỗi để trong log.
+Do not put free-form exception messages into tags. Messages often contain variable data and can explode the number of time series. Classify into fixed categories and keep stack traces and error details in logs.
 
 Error rate:
 
 ```text
-error rate = số interaction kết thúc bằng lỗi / tổng interaction kết thúc
+error rate = interactions ending in error / total finished interactions
 ```
 
-Tính trên cùng cửa sổ thời gian và cùng phạm vi route/interaction. Có thể theo dõi riêng cancellation rate; không tự động gộp cancel vào application error nếu cancellation là hành vi bình thường của subscriber.
+Calculate over the same time window and the same route/interaction scope. You can track cancellation rate separately; do not automatically lump cancellations into application errors if cancellation is normal subscriber behavior.
 
-## Tránh cardinality explosion
+## Avoiding Cardinality Explosion
 
-Metric tag được dùng để phân nhóm time series. Nếu tag có vô số giá trị, backend sẽ phải lưu và xử lý quá nhiều series.
+Metric tags are used to group time series. If a tag has unbounded values, the backend must store and process too many series.
 
-Tag thường an toàn khi giá trị có tập hữu hạn:
+Tags are generally safe when values come from a finite set:
 
-- `route`: route đã đăng ký trong ứng dụng.
+- `route`: routes registered in the application.
 - `interaction`: request_response, fire_and_forget, request_stream, request_channel.
 - `transport`: tcp, websocket.
 - `outcome`: completed, error, cancelled.
-- `error`: nhóm lỗi cố định.
-- `service` hoặc `region`: tập giá trị được quản lý.
+- `error`: fixed error category.
+- `service` or `region`: managed set of values.
 
-Không dùng các giá trị sau làm metric tag:
+Do not use the following values as metric tags:
 
-- Stream ID hoặc connection ID.
-- Request ID, correlation ID hoặc trace ID.
-- User ID, email, tenant ID tùy ý.
-- URL/path có biến hoặc route do người dùng tự tạo.
-- Exception message hoặc payload content.
+- Stream ID or connection ID.
+- Request ID, correlation ID, or trace ID.
+- Arbitrary user ID, email, or tenant ID.
+- Parameterized URL/path or user-supplied route.
+- Exception messages or payload contents.
 
-Các giá trị có cardinality cao vẫn hữu ích trong trace và log. Dùng trace ID để tìm một request cụ thể, rồi xem metric theo route/interaction để hiểu xu hướng chung.
+High-cardinality values remain valuable in traces and logs. Use a trace ID to locate a specific request, and use metrics by route/interaction to understand overall trends.
 
-## Dashboard vận hành RSocket
+## RSocket Operational Dashboard
 
-Một dashboard nên trả lời các câu hỏi theo thứ tự:
+A dashboard should answer questions in order:
 
-1. Service có đang nhận request không?
-2. Request rate và payload rate đang tăng hay giảm?
-3. p95/p99 latency có vượt SLA không?
-4. Error rate tăng ở route hoặc interaction nào?
-5. Active streams có tăng bất thường không?
-6. Connection count, queue depth, CPU, heap, direct memory và event-loop có dấu hiệu bão hòa không?
+1. Is the service receiving requests?
+2. Are request and payload rates rising or falling?
+3. Are p95/p99 latencies exceeding SLA?
+4. On which route or interaction is the error rate rising?
+5. Are active streams increasing abnormally?
+6. Do connection count, queue depth, CPU, heap, direct memory, and event-loops show signs of saturation?
 
-Gợi ý bố cục:
+Suggested layout:
 
-| Panel | Nội dung |
+| Panel | Content |
 |---|---|
-| Traffic | Request/s, payload/s, bytes/s theo chiều |
+| Traffic | Requests/s, payloads/s, bytes/s by direction |
 | Latency | p50/p95/p99 request-response, time-to-first-item, stream duration |
-| Errors | Error rate theo route và nhóm lỗi; cancellation riêng |
+| Errors | Error rate by route and error category; cancellations separately |
 | Active | Active interactions, active connections, stream duration |
 | Saturation | Queue depth, CPU, heap/direct memory, GC pause, thread/event-loop |
-| Dependency | Latency và lỗi của database/service mà handler gọi |
+| Dependency | Latency and errors of databases/services called by handlers |
 
-Đừng chỉ vẽ một đường active streams. Hãy đặt cạnh traffic, latency và error rate để biết số stream tăng do tải hợp lệ hay do stream bị giữ quá lâu.
+Do not plot only a single line for active streams. Place it alongside traffic, latency, and error rate to tell whether stream growth comes from valid load or from streams being held open too long.
 
-## Alert theo hành vi, không chỉ theo ngưỡng tuyệt đối
+## Alerting on Behavior, Not Just Absolute Thresholds
 
-Một số cảnh báo thường dùng:
+Commonly used alerts:
 
-- p95 request-response latency vượt SLA liên tục trong một cửa sổ thời gian.
-- Error rate tăng trên một ngưỡng và có đủ số request để tránh cảnh báo từ mẫu quá nhỏ.
-- Active stream tăng liên tục trong khi request rate giảm hoặc stream duration tăng.
-- Connection reset hoặc SETUP failure tăng đột biến.
-- Queue depth hoặc pending request tăng liên tục.
-- Direct memory, heap hoặc GC pause tiến gần giới hạn vận hành.
-- Không có traffic ngoài khung bảo trì đối với service vốn phải nhận request liên tục.
+- p95 request-response latency continuously exceeding SLA over a time window.
+- Error rate exceeding a threshold with sufficient request volume to avoid alerting on tiny samples.
+- Active streams steadily increasing while request rate drops or stream duration rises.
+- Sudden spike in connection resets or SETUP failures.
+- Queue depth or pending requests continuously increasing.
+- Direct memory, heap, or GC pauses approaching operational limits.
+- Zero traffic outside maintenance windows for a service expected to receive continuous requests.
 
-Ví dụ biểu thức PromQL minh họa:
+Illustrative PromQL expressions:
 
 ~~~promql
 sum(rate(rsocket_interactions_started_total[5m]))
 ~~~
 
-Tính tốc độ request bắt đầu trên toàn service.
+Computes the rate of started requests across the service.
 
 ~~~promql
 sum(rate(rsocket_interactions_errors_total[5m]))
@@ -527,9 +527,9 @@ sum(rate(rsocket_interactions_errors_total[5m]))
 sum(rate(rsocket_interactions_duration_seconds_count[5m]))
 ~~~
 
-Ước lượng tỷ lệ lỗi trên số interaction đã kết thúc trong cùng khoảng thời gian. Tên metric thực tế phụ thuộc naming convention của registry và backend; kiểm tra `/actuator/prometheus` trước khi đưa biểu thức vào alert.
+Estimates the error rate over interactions finished in the same time interval. Actual metric names depend on the registry and backend naming conventions; verify `/actuator/prometheus` before putting expressions into alerts.
 
-Với histogram duration, p95 có thể được tính theo bucket:
+With duration histograms, p95 can be calculated from buckets:
 
 ~~~promql
 histogram_quantile(
@@ -540,21 +540,21 @@ histogram_quantile(
 )
 ~~~
 
-Chỉ dùng truy vấn histogram khi timer đã publish histogram buckets và backend nhận được các series tương ứng.
+Use histogram queries only when the timer publishes histogram buckets and the backend receives the corresponding series.
 
-## Kết hợp metric, log và distributed tracing
+## Combining Metrics, Logs, and Distributed Tracing
 
-Ba loại telemetry phục vụ ba câu hỏi khác nhau:
+The three telemetry types answer three different questions:
 
-| Telemetry | Câu hỏi | Ví dụ |
+| Telemetry | Question | Example |
 |---|---|---|
-| Metric | Vấn đề xảy ra thường xuyên đến mức nào? | p99 latency tăng ở route inventory.lookup |
-| Log | Một lần xử lý cụ thể đã xảy ra điều gì? | Timeout khi gọi inventory database |
-| Trace | Thời gian bị tiêu tốn ở service/span nào? | 20 ms ở gateway, 900 ms ở database |
+| Metric | How frequently is the problem occurring? | p99 latency rising on route inventory.lookup |
+| Log | What happened during a specific execution? | Timeout while calling inventory database |
+| Trace | Which service/span spent the time? | 20 ms in gateway, 900 ms in database |
 
-Micrometer Observation có thể tạo metric và span từ cùng một instrumentation khi ObservationRegistry được cấu hình handler phù hợp. Khi instrument code, hãy ghi nhận lỗi và dừng Observation đúng vòng đời; chỉ các low-cardinality key được dùng làm meter tags.
+Micrometer Observation can generate both metrics and spans from the same instrumentation when ObservationRegistry is configured with the appropriate handlers. When instrumenting code, record errors and stop the Observation along the proper lifecycle; only low-cardinality keys are used as meter tags.
 
-Ví dụ Observation bao quanh một thao tác nghiệp vụ:
+Example Observation wrapping a business operation:
 
 ~~~java
 import io.micrometer.observation.ObservationRegistry;
@@ -571,60 +571,60 @@ Mono<InventoryView> find(
 }
 ~~~
 
-Ví dụ dùng module `reactor-core-micrometer` tương thích với phiên bản Reactor đang chạy. Toán tử `tap` gắn Observation vào vòng đời subscription của publisher, vì vậy thời gian được ghi tới khi sequence complete, error hoặc cancel. Có thể dùng Observation handler để xuất metric, span hoặc cả hai. Nếu chỉ gọi `Observation.observe(() -> publisher)`, thời gian có thể chỉ bao quanh việc tạo publisher thay vì lúc publisher kết thúc.
+The example uses the `reactor-core-micrometer` module compatible with the running Reactor version. The `tap` operator attaches the Observation to the publisher's subscription lifecycle, so duration is recorded until the sequence completes, errors, or cancels. Observation handlers can emit metrics, spans, or both. Calling only `Observation.observe(() -> publisher)` may only time the creation of the publisher rather than its completion.
 
-Không đưa trace ID thành metric tag. Trace backend đã có cơ chế tra cứu theo trace ID.
+Do not make trace ID a metric tag. Trace backends already provide lookup by trace ID.
 
-## Theo dõi RSocket và các dependency phía sau
+## Monitoring RSocket and Downstream Dependencies
 
-Một handler có thể phản hồi chậm vì database, cache, service khác hoặc queue, không phải vì RSocket transport. Hãy instrument các ranh giới dependency:
+A handler can respond slowly because of a database, cache, another service, or a queue rather than RSocket transport. Instrument dependency boundaries:
 
-- Thời gian chờ connection pool.
-- Query latency và timeout database.
-- Outbound RSocket latency tới service đích.
-- Queue depth và consumer lag.
-- Retry count và số lần circuit breaker mở.
-- Serialization/deserialization time nếu payload lớn.
+- Connection pool wait time.
+- Database query latency and timeouts.
+- Outbound RSocket latency to target services.
+- Queue depth and consumer lag.
+- Retry counts and circuit breaker open events.
+- Serialization/deserialization time when payloads are large.
 
-Ví dụ, nếu handler p99 tăng cùng lúc database p99 tăng, vấn đề có thể nằm ở storage. Nếu database ổn định nhưng active streams và queue depth tăng, hãy kiểm tra demand, cancellation và downstream consumer.
+For example, if handler p99 rises alongside database p99, the issue may lie in storage. If the database is steady while active streams and queue depth climb, check demand, cancellation, and downstream consumers.
 
-## Kiểm thử instrumentation
+## Testing Instrumentation
 
-Không chỉ kiểm tra endpoint metrics có tồn tại. Hãy kiểm tra vòng đời và giá trị:
+Do not just check that the metrics endpoint exists. Verify lifecycles and values:
 
-1. Một request-response thành công làm tăng request count và ghi một Timer.
-2. Một request lỗi tăng error counter với nhóm lỗi cố định.
-3. Một request bị cancel giảm active gauge và được ghi outcome cancelled.
-4. Một Flux đang hoạt động làm active gauge tăng.
-5. Flux complete/error/cancel đều làm active gauge trở về giá trị ban đầu.
-6. Hai subscription cùng dùng một publisher được đếm thành hai vòng đời độc lập nếu source cho phép.
-7. Request-stream ghi time-to-first-item một lần và stream duration khi kết thúc.
-8. Payload size được đo sau serialization nếu metric mang ý nghĩa encoded bytes.
-9. Tag chỉ dùng tập giá trị hữu hạn.
-10. Metric export hoạt động qua registry backend trong môi trường test.
+1. A successful request-response increments request count and records a Timer.
+2. A failed request increments the error counter with a fixed error category.
+3. A cancelled request decrements the active gauge and records a cancelled outcome.
+4. An active Flux increments the active gauge.
+5. Flux complete/error/cancel all return the active gauge to its initial value.
+6. Two subscriptions sharing one publisher are counted as two independent lifecycles if the source allows it.
+7. Request-stream records time-to-first-item once and stream duration upon termination.
+8. Payload size is measured after serialization if the metric represents encoded bytes.
+9. Tags use only finite value sets.
+10. Metric export works through the registry backend in a test environment.
 
-Dùng `SimpleMeterRegistry` trong unit test để kiểm tra Counter, Timer và Gauge. Với Prometheus hoặc backend thật, có integration test để xác nhận tên meter và bucket được export đúng.
+Use `SimpleMeterRegistry` in unit tests to check Counters, Timers, and Gauges. With Prometheus or a real backend, write integration tests to verify meter names and buckets are exported properly.
 
-## Checklist quan sát hệ thống
+## System Observability Checklist
 
-Trước khi triển khai RSocket production, hãy trả lời:
+Before deploying RSocket to production, verify:
 
-1. Có metric riêng cho connection và active stream không?
-2. Request-response latency có được đo ở ranh giới rõ ràng không?
-3. Request-stream có time-to-first-item và stream duration không?
-4. Traffic count có phân biệt request, payload và wire frame không?
-5. Payload size được đo trước hay sau serialization?
-6. Error được phân nhóm và cancellation được theo dõi riêng chưa?
-7. Active gauge có giảm trong complete, error và cancel không?
-8. Route/interaction tags có cardinality giới hạn không?
-9. Dashboard có traffic, latency, errors, active và saturation không?
-10. Alert có dựa trên rate/percentile và đủ số mẫu không?
-11. Log và trace có correlation context để điều tra một request không?
-12. Có kiểm thử instrumentation khi lỗi, timeout và cancel không?
+1. Are there separate metrics for connections and active streams?
+2. Is request-response latency measured at a clear boundary?
+3. Does request-stream have both time-to-first-item and stream duration?
+4. Do traffic counts distinguish requests, payloads, and wire frames?
+5. Is payload size measured before or after serialization?
+6. Are errors categorized and cancellations tracked separately?
+7. Does the active gauge decrement on complete, error, and cancel?
+8. Do route/interaction tags have bounded cardinality?
+9. Does the dashboard include traffic, latency, errors, active counts, and saturation?
+10. Are alerts based on rates/percentiles with sufficient sample sizes?
+11. Do logs and traces carry correlation context to investigate individual requests?
+12. Is instrumentation tested under error, timeout, and cancel scenarios?
 
-Độ trễ, lưu lượng, lỗi và số luồng đang hoạt động tạo thành góc nhìn cơ bản về sức khỏe RSocket. Dùng Timer cho thời lượng, Counter cho sự kiện, Gauge cho trạng thái hiện tại và phân biệt rõ metric ở tầng ứng dụng với metric protocol. Khi kết hợp chúng với log, trace và chỉ số JVM, đội vận hành có thể nhận ra route chậm, lỗi tăng, stream bị giữ lâu và điểm nghẽn phía sau trước khi ảnh hưởng lan rộng.
+Latency, traffic, errors, and active streams form the core view of RSocket health. Use Timers for durations, Counters for events, Gauges for current state, and clearly distinguish application-layer metrics from protocol metrics. Combined with logs, traces, and JVM metrics, operations teams can spot slow routes, rising errors, long-held streams, and backend bottlenecks before impact spreads.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot Reference: Metrics and Micrometer](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Spring Boot Reference: Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
@@ -635,4 +635,3 @@ Trước khi triển khai RSocket production, hãy trả lời:
 - [Micrometer Reference: Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html)
 - [Reactor Reference: Micrometer metrics and Observation](https://projectreactor.io/docs/core/release/reference/metrics.html)
 - [RSocket Java repository and rsocket-micrometer module](https://github.com/rsocket/rsocket-java)
-

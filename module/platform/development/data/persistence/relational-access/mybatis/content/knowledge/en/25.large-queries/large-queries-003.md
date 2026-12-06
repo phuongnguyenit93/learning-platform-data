@@ -1,12 +1,12 @@
-# Phân trang theo khóa cho dữ liệu tăng trưởng lớn
+# Keyset Pagination for Large Growing Datasets
 
-Khi bảng có hàng triệu hàng, phân trang bằng `OFFSET` lớn có thể trở nên tốn kém vì cơ sở dữ liệu phải đi qua nhiều hàng trước khi trả phần dữ liệu mong muốn. Phân trang theo khóa, thường gọi là keyset hoặc seek pagination, dùng giá trị của hàng cuối trang trước làm ranh giới cho trang tiếp theo.
+When a table grows to millions of rows, pagination with a large `OFFSET` can become expensive because the database has to traverse many rows before returning the desired slice. Keyset pagination—often called seek pagination—uses the values from the last row of the previous page as the boundary for the next page.
 
-Trong MyBatis, cách này được triển khai bằng SQL có điều kiện khóa rõ ràng, tham số được bind bằng `#{...}` và một thứ tự sắp xếp ổn định. Lợi ích chỉ xuất hiện đầy đủ khi khóa, bộ lọc và chỉ mục được thiết kế tương ứng; đổi `OFFSET` thành một điều kiện bất kỳ chưa đủ.
+In MyBatis, this is implemented using SQL with explicit key conditions, parameters bound via `#{...}`, and a stable sort order. The full benefit only materializes when the key, filters, and index are designed to match; swapping `OFFSET` for an arbitrary condition is not enough.
 
-## 1. Vì sao OFFSET sâu có thể chậm?
+## 1. Why can deep OFFSET be slow?
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT id, created_at, total_amount
@@ -17,90 +17,90 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50 OFFSET 500000;
 ```
 
-Dù chỉ trả 50 hàng, kế hoạch thực thi có thể phải đi qua hoặc xử lý rất nhiều hàng để bỏ 500.000 vị trí đầu tiên. Chi phí cụ thể phụ thuộc chỉ mục, điều kiện lọc và cách cơ sở dữ liệu thực thi, nhưng tăng độ sâu thường làm tăng công việc.
+Even though only 50 rows are returned, the execution plan may have to scan or process a large number of rows to discard the first 500,000 positions. Exact cost depends on indexes, filter predicates, and how the database executes the query, but increasing depth generally increases work.
 
-Với keyset, truy vấn tiếp theo diễn đạt:
+With keyset pagination, the next query expresses:
 
-> Lấy 50 hàng đứng sau cặp khóa của hàng cuối tôi đã nhận.
+> Fetch 50 rows positioned after the key pair of the last row I received.
 
 ```sql
 WHERE created_at < #{lastCreatedAt}
    OR (created_at = #{lastCreatedAt} AND id < #{lastId})
 ```
 
-Nếu có chỉ mục và kế hoạch phù hợp, cơ sở dữ liệu có thể tìm tới vùng khóa đó thay vì đếm bỏ tất cả vị trí trước nó.
+With an appropriate index and plan, the database can seek directly to that key region rather than counting past all preceding positions.
 
-Keyset thích hợp cho luồng “trang tiếp theo”, cuộn vô hạn hoặc đọc dữ liệu tuần tự theo lô. Nó không tự cung cấp khả năng nhảy trực tiếp tới trang số 10.000.
+Keyset is well suited for "next page" flows, infinite scrolling, or sequential batch reading. It does not natively support jumping directly to page 10,000.
 
-## 2. Điều kiện bắt buộc: thứ tự phải xác định
+## 2. Mandatory requirement: ordering must be deterministic
 
-Chỉ sắp xếp theo thời gian có thể không đủ:
+Sorting by timestamp alone may be insufficient:
 
 ```sql
 ORDER BY created_at DESC
 ```
 
-Nhiều đơn hàng có thể có cùng `created_at`. Nếu cursor chỉ giữ thời gian cuối trang, điều kiện `< lastCreatedAt` sẽ bỏ qua những hàng còn lại có cùng thời gian đó.
+Multiple orders can share the exact same `created_at`. If the cursor only holds the last row's timestamp, `< lastCreatedAt` will skip any remaining rows with that same timestamp.
 
-Cần thêm khóa phân biệt, ví dụ ID duy nhất:
+A tie-breaker key must be added, such as a unique ID:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-Dữ liệu minh họa:
+Illustrative data:
 
-| created_at | id | Vị trí |
+| created_at | id | Position |
 |---|---:|---:|
 | 10:00:00 | 105 | 1 |
 | 10:00:00 | 104 | 2 |
 | 10:00:00 | 103 | 3 |
 | 09:59:00 | 99 | 4 |
 
-Nếu trang đầu lấy hai hàng, cursor phải chứa cả thời gian `10:00:00` và ID `104`. Trang sau bắt đầu bằng ID 103, không được bỏ toàn bộ nhóm thời gian `10:00:00`.
+If the first page fetches two rows, the cursor must contain both timestamp `10:00:00` and ID `104`. The next page starts at ID 103 rather than skipping the entire `10:00:00` group.
 
-Một khóa sắp xếp tốt cần có:
+A good sort key should have:
 
-- Thứ tự tổng thể xác định, với khóa phụ duy nhất khi cần.
-- Kiểu dữ liệu được truyền qua cursor mà không mất độ chính xác.
-- Cách xử lý `NULL` rõ ràng.
-- Độ ổn định phù hợp với hành vi phân trang mong muốn.
+- A deterministic total ordering, using a unique secondary key when necessary.
+- Data types that pass through the cursor without losing precision.
+- Explicit `NULL` handling.
+- Stability appropriate for the desired pagination behavior.
 
-## 3. So sánh khóa theo đúng chiều ORDER BY
+## 3. Compare keys matching each ORDER BY direction
 
-Với:
+With:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-“Đứng sau” nghĩa là:
+"After" means:
 
 ```sql
 created_at < lastCreatedAt
 OR (created_at = lastCreatedAt AND id < lastId)
 ```
 
-Với thứ tự tăng dần ở cả hai cột, dấu đổi thành `>`.
+For ascending order on both columns, the comparison flips to `>`.
 
-Nếu hai cột có chiều khác nhau, phải phân tích từng cột. Ví dụ:
+If the two columns have mixed directions, each column must be analyzed individually. For example:
 
 ```sql
 ORDER BY created_at DESC, id ASC
 ```
 
-đòi hỏi:
+requires:
 
 ```sql
 created_at < lastCreatedAt
 OR (created_at = lastCreatedAt AND id > lastId)
 ```
 
-Không áp một phép so sánh tuple duy nhất với dấu `<` cho mọi thứ tự hỗn hợp mà chưa kiểm tra ngữ nghĩa.
+Do not apply a single tuple comparison with `<` to mixed sort directions without checking the semantics.
 
-Các ví dụ chính dưới đây sử dụng PostgreSQL, `LIMIT` và thứ tự giảm dần ở cả thời gian lẫn ID. Với hệ quản trị khác, cú pháp giới hạn hàng và hành vi kế hoạch cần được điều chỉnh tương ứng.
+The primary examples below use PostgreSQL, `LIMIT`, and descending order for both timestamp and ID. For other database systems, row-limiting syntax and plan behavior must be adjusted accordingly.
 
-## 4. Schema và chỉ mục minh họa
+## 4. Illustrative schema and index
 
 ```sql
 CREATE TABLE orders (
@@ -115,15 +115,15 @@ CREATE INDEX idx_orders_tenant_status_created_id
 ON orders (tenant_id, status, created_at DESC, id DESC);
 ```
 
-Trong truy vấn mẫu, `tenant_id` và `status` là điều kiện bằng; phần tiếp theo của chỉ mục tương ứng thứ tự seek.
+In the sample query, `tenant_id` and `status` are equality predicates; the trailing part of the index matches the seek order.
 
-Chỉ mục không được chọn chỉ từ tên cột xuất hiện trong SQL. Nếu truy vấn thực tế có thêm bộ lọc, status không cố định hoặc nhiều kiểu sắp xếp, cần đánh giá lại độ chọn lọc và kế hoạch thực thi.
+Indexes should not be chosen solely from column names appearing in SQL. If real queries include additional filters, non-fixed statuses, or multiple sort options, selectivity and execution plans must be re-evaluated.
 
-Một chỉ mục phù hợp cho truy vấn có `status = ...` chưa chắc cũng tối ưu cho truy vấn bỏ hoàn toàn bộ lọc status. Không mặc định một chỉ mục ghép giải quyết tốt mọi biến thể SQL động.
+An index suited for a query with `status = ...` is not necessarily optimal for a query that omits the status filter altogether. Do not assume one composite index serves every dynamic SQL variant well.
 
-## 5. Mô hình khóa và hàng kết quả trong Java
+## 5. Key and result row models in Java
 
-### 5.1. Khóa của trang
+### 5.1. Page key
 
 ```java
 package example.orders;
@@ -150,9 +150,9 @@ public final class OrderAnchor {
 }
 ```
 
-Một đối tượng anchor tồn tại là có đủ cặp khóa. Trang đầu dùng `null` cho cả anchor, thay vì nhận riêng hai tham số có thể thiếu một nửa.
+When an anchor object exists, it always holds the complete key pair. The first page passes `null` for the anchor itself, rather than accepting two separate parameters where one half could be missing.
 
-### 5.2. Hàng kết quả
+### 5.2. Result row
 
 ```java
 package example.orders;
@@ -191,9 +191,9 @@ public class OrderRow {
 }
 ```
 
-Ví dụ dùng `OffsetDateTime` cho cột PostgreSQL có múi giờ với driver và MyBatis hỗ trợ ánh xạ tương ứng. Khi thiết kế cursor, giữ đúng giá trị thời gian nhận từ cơ sở dữ liệu, không tự làm tròn xuống giây hoặc đổi qua một chuỗi hiển thị mất độ chính xác.
+The example uses `OffsetDateTime` for a timezone-aware PostgreSQL column with corresponding driver and MyBatis mapping support. When designing a cursor, preserve the exact timestamp value received from the database rather than rounding down to seconds or converting through a display string that loses precision.
 
-## 6. Mapper và SQL động cho trang đầu/trang sau
+## 6. Mapper and dynamic SQL for first/subsequent pages
 
 Mapper interface:
 
@@ -249,15 +249,15 @@ Mapper XML:
 </mapper>
 ```
 
-Các chi tiết quan trọng:
+Important details:
 
-- Nhóm điều kiện seek được đặt trong ngoặc để `OR` không làm mất ràng buộc tenant/status.
-- Dấu `<` được viết thành `&lt;` trong nội dung XML.
-- Dùng `#{...}` cho giá trị, không ghép thời gian/ID hoặc giới hạn bằng `${...}`.
-- Trang đầu không có anchor nên không thêm ranh giới seek.
-- `useCache=false` bỏ cache cấp hai cho truy vấn này; nó không tắt cache cục bộ.
+- The seek condition group is wrapped in parentheses so `OR` does not drop the tenant/status constraints.
+- The `<` operator is written as `&lt;` inside XML content.
+- Use `#{...}` for values; do not interpolate timestamps, IDs, or limits with `${...}`.
+- The first page has no anchor, so no seek boundary is added.
+- `useCache=false` disables the second-level cache for this query; it does not disable the local cache.
 
-Một lỗi nguy hiểm là viết:
+A dangerous mistake is writing:
 
 ```sql
 WHERE tenant_id = ?
@@ -266,23 +266,23 @@ WHERE tenant_id = ?
   OR (created_at = ? AND id < ?)
 ```
 
-Nhánh `OR` cuối không còn được ràng buộc bởi tenant/status theo ý định vì độ ưu tiên toán tử. Điều kiện seek phải được nhóm đúng như XML hoàn chỉnh.
+The trailing `OR` branch is no longer constrained by tenant/status as intended due to operator precedence. The seek condition must be properly grouped as shown in the complete XML.
 
-### 6.1. So sánh tuple trong PostgreSQL
+### 6.1. Tuple comparison in PostgreSQL
 
-Với hai cột không null và cùng chiều giảm dần như bài, có thể cân nhắc dạng:
+For two non-null columns both ordered descending as in this example, one can consider the form:
 
 ```sql
 AND (created_at, id) < (#{anchor.createdAt}, #{anchor.id})
 ```
 
-Dạng này biểu đạt so sánh từ điển và có thể thuận tiện cho kế hoạch dùng chỉ mục trong PostgreSQL. Trong XML vẫn phải escape `<`.
+This expresses lexicographical comparison and can be convenient for index-based plans in PostgreSQL. In XML, `<` must still be escaped.
 
-Không giả định hai dạng luôn tạo kế hoạch giống nhau ở mọi hệ quản trị hoặc mọi bộ lọc. Hãy dùng `EXPLAIN` và dữ liệu đại diện để chọn cách phù hợp.
+Do not assume the two forms always produce identical plans across every database system or filter combination. Use `EXPLAIN` and representative data to choose the appropriate approach.
 
-## 7. Lấy thêm một hàng để biết còn trang hay không
+## 7. Fetching one extra row to check whether more pages exist
 
-Không nhất thiết chạy `COUNT(*)` ở mỗi trang để xác định có trang tiếp theo. Có thể lấy `pageSize + 1` hàng:
+Running `COUNT(*)` on every page is not strictly necessary to determine whether a next page exists. You can fetch `pageSize + 1` rows:
 
 ```java
 public record OrderPage(
@@ -292,9 +292,9 @@ public record OrderPage(
 }
 ```
 
-Record yêu cầu phiên bản Java có hỗ trợ. Nếu dự án dùng Java cũ hơn, thay bằng class DTO tương ứng.
+Records require a Java version with record support. If the project uses an older Java version, replace it with an equivalent DTO class.
 
-Một service đọc minh họa:
+An illustrative read service:
 
 ```java
 @Service
@@ -309,7 +309,7 @@ public class OrderQueryService {
     public OrderPage loadPage(
             long tenantId, String status, OrderAnchor anchor, int pageSize) {
         if (pageSize < 1 || pageSize > 200) {
-            throw new IllegalArgumentException("pageSize phải nằm trong 1..200");
+            throw new IllegalArgumentException("pageSize must be within 1..200");
         }
 
         List<OrderRow> fetched = orderMapper.seekPage(
@@ -333,17 +333,17 @@ public class OrderQueryService {
 }
 ```
 
-Các import Java gồm `List`, `ArrayList`; annotation service/giao dịch thuộc Spring. Các lớp `OrderMapper`, `OrderRow`, `OrderAnchor` và `OrderPage` nằm ở package phù hợp với dự án.
+Java imports include `List` and `ArrayList`; service and transaction annotations belong to Spring. The classes `OrderMapper`, `OrderRow`, `OrderAnchor`, and `OrderPage` reside in packages matching the project.
 
-Giới hạn 200 là lựa chọn minh họa để kiểm soát lượng dữ liệu mỗi lần đọc. Giá trị thực tế cần phù hợp kích thước hàng và tải của ứng dụng.
+The limit of 200 is an illustrative choice to bound the amount of data per read. Actual values should suit row sizes and application load.
 
-Anchor tiếp theo phải lấy từ hàng cuối thực sự trả cho client, không lấy từ hàng dư thứ `pageSize + 1`. Nếu lấy hàng dư làm anchor rồi không trả nó, trang tiếp theo sẽ bỏ qua hàng đó.
+The next anchor must be taken from the last row actually returned to the client, not from the extra `(pageSize + 1)`-th row. Using the extra row as the anchor without returning it causes the next page to skip that row.
 
-Danh sách được sao chép để không giữ một `subList` làm lớp nhìn lên toàn bộ danh sách nguồn. Việc này không tự làm các bean `OrderRow` bất biến; tránh sửa khóa sau khi đã dùng nó để tạo cursor.
+The list is copied so it does not keep a `subList` view backed by the full source list. This does not automatically make `OrderRow` beans immutable; avoid mutating keys after using them to construct a cursor.
 
-## 8. Cursor công khai cần gắn với bộ lọc
+## 8. Public cursors should be bound to filters
 
-Ở API, thường không trả riêng thời gian và ID như các tham số tự do mà đóng gói thành một cursor. Nội dung logic có thể gồm:
+In APIs, timestamps and IDs are usually not exposed separately as free-form parameters, but instead packaged into a cursor. Its logical payload might look like:
 
 ```json
 {
@@ -356,59 +356,59 @@ Danh sách được sao chép để không giữ một `subList` làm lớp nhì
 }
 ```
 
-Đây là mô tả dữ liệu cursor, không phải quy định bắt buộc về định dạng truyền tải.
+This describes the cursor's data model, not a mandatory wire transport format.
 
-Cần kiểm tra:
+Checks to perform:
 
-- Cursor đúng phiên bản và có đủ trường cần dùng.
-- Bộ lọc và thứ tự khớp với truy vấn hiện tại.
-- Tenant/quyền truy cập vẫn được xác định từ ngữ cảnh đã xác thực, không chỉ tin giá trị trong cursor.
-- Thời gian và ID được giải mã đúng kiểu, không mất chính xác.
-- Độ dài và cấu trúc đầu vào nằm trong giới hạn hợp lý.
+- The cursor has the expected version and all required fields.
+- Filters and sort order match the current query.
+- Tenant and access permissions are still determined from the authenticated context, rather than merely trusting values inside the cursor.
+- Timestamp and ID are decoded into the right types without losing precision.
+- Input length and structure fall within reasonable limits.
 
-Base64 chỉ là mã hóa biểu diễn, không tự bảo vệ tính toàn vẹn. Nếu cursor cần chống sửa, dùng cơ chế ký hoặc bảo vệ tương ứng với thiết kế API.
+Base64 is merely a representation encoding and does not protect integrity on its own. If the cursor needs tamper resistance, use signing or protection mechanisms matching the API design.
 
-Không dùng cursor từ bộ lọc `PAID` để tiếp tục một truy vấn `CANCELLED` mà không xử lý. Cặp khóa vẫn có thể hợp lệ về kiểu nhưng điểm bắt đầu không còn đúng ý nghĩa người dùng mong muốn.
+Do not use a cursor from a `PAID` filter to continue a `CANCELLED` query without handling it. The key pair might still be type-valid, but the starting point no longer matches what the user expects.
 
-## 9. ID hoặc thời gian không được mất độ chính xác
+## 9. IDs or timestamps must not lose precision
 
-Nếu ID cơ sở dữ liệu là `BIGINT`, một số client dùng kiểu số không biểu diễn chính xác mọi số nguyên 64 bit. Cursor dạng chuỗi hoặc một hợp đồng serialization phù hợp giúp tránh làm tròn ID ở phía client.
+If the database ID is `BIGINT`, some clients use numeric types that cannot accurately represent every 64-bit integer. String-encoded cursors or an appropriate serialization contract help avoid client-side ID rounding.
 
-Tương tự, nếu cơ sở dữ liệu lưu phần lẻ đến microsecond nhưng cursor chỉ giữ millisecond hoặc giây, điều kiện so sánh có thể bỏ sót hoặc lặp hàng ở ranh giới.
+Similarly, if the database stores fractional seconds down to microseconds while the cursor only retains milliseconds or seconds, comparison predicates can skip or duplicate rows at boundaries.
 
-Hãy tạo cursor từ giá trị của hàng kết quả đã được driver đọc, giữ độ chính xác cần thiết và không dùng một timestamp hiện tại do service tự tạo để thay cho khóa của hàng cuối.
+Construct cursors from values of result rows as read by the driver, preserving required precision, and never substitute a service-generated current timestamp for the last row's key.
 
-## 10. Dữ liệu thay đổi trong lúc phân trang
+## 10. Data changing during pagination
 
-Keyset giảm vấn đề dịch vị trí do `OFFSET`, nhưng không mặc định tạo một snapshot bất biến qua nhiều request.
+Keyset reduces the index-shifting problem caused by `OFFSET`, but it does not by default create an immutable snapshot across multiple requests.
 
-### 10.1. Có hàng mới
+### 10.1. New rows inserted
 
-Với thứ tự mới nhất trước, hàng mới nằm phía trước anchor thường không xuất hiện trong các trang đang tiếp tục phía sau. Người dùng có thể tải lại từ đầu để thấy nó.
+With newest-first ordering, new rows positioned ahead of the anchor generally do not appear on subsequent pages being traversed. Users can reload from the beginning to see them.
 
-Nếu hệ thống chèn một hàng có thời gian cũ nằm phía sau anchor, hàng đó có thể xuất hiện trong một trang sau. Điều này có thể phù hợp với feed trực tiếp, nhưng không đồng nghĩa tập kết quả đã được cố định từ trang đầu.
+If the system inserts a row with an older timestamp falling behind the anchor, that row may appear on a later page. This can suit a live feed, though it does not mean the result set was frozen as of the first page.
 
-### 10.2. Có hàng bị xóa
+### 10.2. Rows deleted
 
-Hàng đã bị xóa không còn được trả về. Khác với việc đếm bỏ vị trí, cursor vẫn dựa trên giá trị khóa nên không cần hàng anchor tiếp tục tồn tại trong bảng để so sánh.
+Deleted rows are no longer returned. Unlike skipping by row position, keyset cursors rely on key values, so the anchor row does not need to remain in the table for comparison to work.
 
-### 10.3. Khóa sắp xếp hoặc bộ lọc thay đổi
+### 10.3. Sort keys or filters changing
 
-Nếu một đơn hàng đổi `created_at`, nó có thể chuyển từ phía trước sang phía sau anchor hoặc ngược lại, gây lặp hoặc bỏ qua trong cả quá trình duyệt.
+If an order's `created_at` changes, it can move from before the anchor to after it or vice versa, causing duplicates or omissions across the traversal.
 
-Ngay cả khi khóa không đổi, trạng thái chuyển sang/ra khỏi bộ lọc cũng làm tập kết quả thay đổi. Vì vậy, nên ưu tiên khóa sắp xếp ổn định và mô tả rõ mức nhất quán của API.
+Even if the key stays unchanged, a status transitioning into or out of a filter alters the result set. Therefore, prefer stable sort keys and clearly document the API's consistency guarantees.
 
-### 10.4. Khi cần xuất dữ liệu cố định
+### 10.4. When a fixed export dataset is needed
 
-Một tác vụ xuất báo cáo có thể cần tập dữ liệu ổn định hơn một feed. Các lựa chọn gồm snapshot của cơ sở dữ liệu, cố định danh sách ID hoặc một cơ chế chụp dữ liệu theo yêu cầu nghiệp vụ.
+A report export job may need a more stable dataset than a live feed. Options include database snapshots, fixing a list of IDs, or a capture mechanism matching business requirements.
 
-Giữ một giao dịch snapshot rất lâu có chi phí về tài nguyên và ảnh hưởng vận hành, nên không tự kéo dài transaction cho toàn bộ quá trình xuất mà chưa đánh giá.
+Holding a snapshot transaction open for a very long time incurs resource and operational costs, so do not extend a transaction across the entire export without evaluating it.
 
-Một cận trên như `id <= highWatermark` có thể loại các ID mới hơn trong một mô hình ID phù hợp, nhưng không tự đóng băng cập nhật/xóa. Nó cũng cần xét trường hợp ID được cấp trước rồi giao dịch commit sau; ID tăng không mặc định là thứ tự commit.
+An upper bound like `id <= highWatermark` can exclude newer IDs under a suitable ID generation model, but it does not freeze updates or deletes. It must also account for cases where IDs are allocated early and committed later; monotonically generated IDs do not guarantee commit order.
 
-## 11. Phân trang theo một khóa ID
+## 11. Paginating by a single ID key
 
-Nếu yêu cầu chỉ cần duyệt tăng dần theo ID duy nhất, không cần thời gian:
+If the requirement is simply to scan ascending by a unique ID without timestamps:
 
 ```sql
 SELECT id, created_at, total_amount
@@ -419,15 +419,15 @@ ORDER BY id ASC
 LIMIT #{fetchLimit}
 ```
 
-Trang đầu có thể dùng một nhánh SQL không có điều kiện `id > ...`, hoặc một cận khởi đầu phù hợp với miền ID. Không tự dùng `0` nếu hệ thống có thể có ID bằng 0 hoặc âm.
+The first page can use a SQL branch without the `id > ...` predicate, or a starting bound matching the ID domain. Do not blindly assume `0` if the system can have zero or negative IDs.
 
-Không cần ID liên tục. Các khoảng trống do xóa hoặc cấp số vẫn đúng vì keyset so sánh giá trị, không cộng `pageSize` vào ID để đoán trang tiếp theo.
+Contiguous IDs are not required. Gaps from deletions or sequence allocation still work properly because keyset compares values rather than adding `pageSize` to an ID to guess the next page.
 
-Đổi từ thứ tự thời gian sang thứ tự ID chỉ hợp lý khi nó đáp ứng nhu cầu nghiệp vụ. Không mặc định ID lớn hơn luôn tương đương thời gian tạo mới hơn trong mọi hệ thống.
+Switching from timestamp order to ID order only makes sense when it satisfies business requirements. Do not assume larger IDs always equate to newer creation times in every system.
 
-## 12. Trang trước và chiều đảo
+## 12. Previous page and reverse direction
 
-Với trang hiện tại được trả theo `created_at DESC, id DESC`, muốn lấy các hàng gần nhất đứng trước nó có thể dùng anchor là hàng đầu trang hiện tại:
+Given a current page returned in `created_at DESC, id DESC` order, fetching the closest preceding rows can use the first row of the current page as the anchor:
 
 ```sql
 WHERE (created_at, id) > (#{firstCreatedAt}, #{firstId})
@@ -435,38 +435,38 @@ ORDER BY created_at ASC, id ASC
 LIMIT #{fetchLimit}
 ```
 
-Sau khi lấy nhóm gần nhất theo chiều tăng, bỏ hàng dư nếu dùng kỹ thuật `pageSize + 1`, rồi đảo danh sách các hàng trả về để giữ giao diện theo chiều giảm.
+After fetching the closest group in ascending order, drop the extra row if using the `pageSize + 1` technique, and then reverse the returned rows to keep the UI in descending order.
 
-Không chỉ đổi dấu `>` rồi vẫn giữ `ORDER BY DESC` một cách máy móc. Cách đó có thể lấy nhóm mới nhất toàn bộ phần trước, không phải trang liền kề cần tìm.
+Do not mechanically flip the sign to `>` while keeping `ORDER BY DESC`. That fetches the newest group across the entire preceding range rather than the adjacent previous page.
 
-Cursor cho chiều trước/sau cần biểu đạt rõ hướng và khóa ranh giới phù hợp. Nếu sản phẩm chỉ cần đi tiếp, không nhất thiết thêm điều hướng hai chiều làm API phức tạp hơn.
+Bidirectional cursors must clearly express direction and boundary keys. If the product only needs forward progression, adding bidirectional navigation adds unnecessary API complexity.
 
-## 13. NULL và nhiều kiểu sắp xếp
+## 13. NULLs and multiple sort options
 
-Ví dụ chính dùng `created_at NOT NULL` để đơn giản hóa so sánh. Nếu khóa cho phép null, so sánh thông thường với null không cho kết quả true/false như giá trị bình thường, và `NULLS FIRST/LAST` còn ảnh hưởng vị trí.
+The main example uses `created_at NOT NULL` to simplify comparisons. If a key allows nulls, standard comparisons against null do not evaluate to true/false like normal values, and `NULLS FIRST/LAST` affects row placement.
 
-Cần thiết kế riêng các nhóm null hoặc biểu thức sắp xếp/so sánh nhất quán, cùng chỉ mục hỗ trợ nếu cần. Không thêm `COALESCE` với một mốc tùy ý vào điều kiện rồi giữ nguyên mọi thứ khác mà chưa kiểm tra thứ tự và kế hoạch.
+Null groups or consistent sort/comparison expressions must be designed explicitly, along with supporting indexes if needed. Do not blindly add `COALESCE` with an arbitrary sentinel into conditions while leaving everything else untouched without checking ordering and execution plans.
 
-Nếu API cho phép chọn sort, mỗi sort cần bộ khóa cursor và điều kiện seek tương ứng. Tên cột/chiều sort không bind bằng `#{...}` như giá trị thông thường; nên ánh xạ từ một tập lựa chọn đã kiểm soát sang các nhánh SQL rõ ràng, không đưa trực tiếp chuỗi sort từ client vào `${...}`.
+If the API allows selecting sort options, each sort requires its own cursor keys and matching seek predicates. Column names and sort directions cannot be bound with `#{...}` like regular values; map from a controlled set of choices to explicit SQL branches rather than passing client sort strings directly into `${...}`.
 
-## 14. Giới hạn bộ nhớ khi đọc nhiều trang
+## 14. Bounding memory when reading many pages
 
-Keyset giới hạn lượng dữ liệu của một câu SQL nhưng không tự giới hạn tổng bộ nhớ của tác vụ Java.
+Keyset bounds the data volume of a single SQL statement, but it does not automatically bound total memory across a Java job.
 
-Một job vẫn có thể hết bộ nhớ nếu:
+A job can still run out of memory if it:
 
-- Cộng dồn mọi trang vào một danh sách lớn.
-- Giữ một session lâu với nhiều kết quả trong cache cục bộ.
-- Giữ tất cả DTO chờ ghi hoặc xuất ở cuối.
-- Không giới hạn công việc đang chờ trong pipeline xử lý.
+- Accumulates every page into one large list.
+- Keeps a long-lived session holding many results in its local cache.
+- Retains all DTOs waiting to write or export at the end.
+- Leaves in-flight work unbounded in a processing pipeline.
 
-Nên xử lý và giải phóng từng lô theo nhu cầu, với vòng đời session/giao dịch phù hợp. Nếu cần đọc độc lập theo từng trang, có thể đánh giá cấu hình cache cục bộ và giao dịch riêng cho trang; đổi cách đó cũng làm thay đổi mức nhất quán xuyên suốt quá trình, nên phải chọn có chủ đích.
+Process and release each batch as needed, with an appropriate session/transaction lifecycle. If independent per-page reads are needed, evaluate local cache configuration and per-page transactions; changing that also affects cross-traversal consistency, so choose deliberately.
 
-Không dùng `RowBounds` như bằng chứng SQL đã seek trên cơ sở dữ liệu. Cần kiểm tra SQL thực sự chứa điều kiện khóa và giới hạn theo hệ quản trị đang dùng.
+Do not use `RowBounds` as proof that SQL is seeking on the database. Verify that the actual SQL contains the key predicates and limit for the target database system.
 
-## 15. Kiểm tra kế hoạch và hiệu năng
+## 15. Inspecting execution plans and performance
 
-Với PostgreSQL, dùng kế hoạch thực thi trên dữ liệu đại diện để đánh giá:
+With PostgreSQL, use execution plans on representative data to evaluate:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -482,39 +482,39 @@ ORDER BY created_at DESC, id DESC
 LIMIT 51;
 ```
 
-`ANALYZE` thực thi truy vấn để thu số liệu. Ví dụ là truy vấn đọc; khi áp dụng công cụ kế hoạch cho statement khác, cần hiểu tác dụng của chính statement đó.
+`ANALYZE` executes the query to collect metrics. The example is a read query; when applying plan analysis tools to other statements, understand the side effects of the statement itself.
 
-So sánh các vị trí nông và sâu, đồng thời quan sát:
+Compare shallow and deep positions while observing:
 
-- Số hàng phải đọc/loại trước khi trả đủ trang.
-- Cách sử dụng chỉ mục và việc có sort bổ sung không.
-- I/O, buffer và thời gian thực thi.
-- Bộ lọc bổ sung có làm đọc nhiều hàng không phù hợp không.
+- Number of rows read/filtered out before returning enough rows for the page.
+- Index usage and whether an extra sort step occurs.
+- I/O, buffers, and execution time.
+- Whether additional filters cause scanning many non-matching rows.
 
-Keyset không có cam kết thời gian hằng số dưới mọi truy vấn. Nếu bộ lọc không được hỗ trợ tốt, dữ liệu phân bố lệch hoặc join phức tạp, cơ sở dữ liệu vẫn có thể làm nhiều việc trước khi tìm đủ hàng.
+Keyset does not guarantee constant time for every query. If filters are poorly supported, data distribution is skewed, or joins are complex, the database can still do substantial work before finding enough rows.
 
-## 16. Kiểm thử correctness ở ranh giới trang
+## 16. Testing correctness at page boundaries
 
-Với tập dữ liệu không thay đổi, duyệt hết bằng cursor và xác minh mỗi ID phù hợp xuất hiện đúng một lần, đúng thứ tự. Đây là kiểm tra quan trọng hơn việc chỉ xem trang đầu có đủ số hàng.
+On an unchanging dataset, iterate through all pages using the cursor and verify that each matching ID appears exactly once in the expected order. This check is more important than merely verifying the first page has the expected row count.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Nhiều hàng cùng thời gian | Không bỏ hàng còn lại ở nhóm thời gian của ranh giới |
-| Trang đầu không có anchor | SQL không thêm điều kiện seek |
-| Kết quả rỗng | Không tạo next cursor sai |
-| Đúng pageSize hàng | Không báo còn trang chỉ vì trang hiện tại đầy |
-| Có pageSize + 1 hàng | Trả đúng số hàng và cursor từ hàng cuối đã trả |
-| ID có khoảng trống | Không phụ thuộc ID liên tục |
-| ID rất lớn/thời gian có phần lẻ | Cursor không làm mất độ chính xác |
-| Đổi tenant/status/sort | Cursor không được dùng chéo ngoài hợp đồng |
-| Xóa hàng anchor | Trang sau vẫn hoạt động theo giá trị khóa |
-| Chèn/cập nhật đồng thời | Hành vi khớp mức nhất quán được công bố |
-| Sort có hướng hỗn hợp hoặc null | So sánh seek khớp chính xác ORDER BY |
+| Multiple rows with the same timestamp | Remaining rows in the boundary timestamp group are not skipped |
+| First page without anchor | SQL does not include seek conditions |
+| Empty result | Does not generate an invalid next cursor |
+| Exactly `pageSize` rows | Does not report more pages merely because the current page is full |
+| `pageSize + 1` rows available | Returns the exact page size and cursor from the last returned row |
+| Gaps in IDs | Does not depend on contiguous IDs |
+| Very large IDs / fractional timestamps | Cursor does not lose precision |
+| Changing tenant/status/sort | Cursor is not reused outside its contract |
+| Deleted anchor row | Subsequent page still works based on key values |
+| Concurrent inserts/updates | Behavior matches the documented consistency guarantees |
+| Mixed-direction or nullable sorts | Seek comparisons match `ORDER BY` exactly |
 
-Với kiểm thử đồng thời, không yêu cầu “không bao giờ thiếu/lặp trong mọi thay đổi” nếu API không cung cấp snapshot. Hãy xác định trước hành vi mong muốn khi khóa hoặc bộ lọc thay đổi, rồi kiểm tra theo hợp đồng đó.
+For concurrency tests, do not assert "never miss or duplicate under any modification" unless the API provides a snapshot. Define the expected behavior when keys or filters change upfront, and test against that contract.
 
-## 17. Tiêu chí lựa chọn
+## 17. Selection criteria
 
-Chọn keyset khi người dùng hoặc job đi qua dữ liệu theo thứ tự, bảng tăng trưởng lớn và có thể thiết kế một khóa ổn định được chỉ mục hỗ trợ. Giữ offset hoặc một cơ chế khác khi nhu cầu chính là nhảy tới vị trí số trang tùy ý và chi phí vẫn chấp nhận được.
+Choose keyset pagination when users or jobs traverse data sequentially, tables grow large, and a stable index-supported key can be designed. Keep offset or another mechanism when the primary requirement is jumping to arbitrary page numbers and the cost remains acceptable.
 
-Trong MyBatis, SQL seek, result mapping và tham số cursor cần được giữ nhất quán. Khi khóa ghép, chỉ mục, ranh giới trang và yêu cầu nhất quán đều được thiết kế rõ, keyset giúp truy vấn sâu tránh việc đếm bỏ nhiều vị trí và cho phép xử lý dữ liệu lớn theo các lô dễ kiểm soát hơn.
+In MyBatis, seek SQL, result mapping, and cursor parameters must stay consistent. When composite keys, indexes, page boundaries, and consistency requirements are clearly designed, keyset enables deep queries to avoid skipping vast numbers of positions and allows processing large datasets in manageable batches.

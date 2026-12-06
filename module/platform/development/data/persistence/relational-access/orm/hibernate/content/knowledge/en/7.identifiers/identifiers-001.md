@@ -1,63 +1,63 @@
-# Khóa thực thể, định danh Java và khóa chính trong cơ sở dữ liệu
+# Entity Keys, Java Identity, and Database Primary Keys
 
-## 1. Một thực thể có bao nhiêu loại “danh tính”?
+## 1. How Many Types of "Identity" Does an Entity Have?
 
-Trong Hibernate ORM, từ **định danh** (*identity*) dễ được dùng cho ba khái niệm liên quan nhưng không trùng nhau:
+In Hibernate ORM, the word **identity** can easily be used for three related but non-overlapping concepts:
 
-1. **Định danh tham chiếu Java** (*object/reference identity*): hai biến có trỏ tới cùng một object trong JVM hay không, kiểm tra bằng `==`.
-2. **Định danh của thực thể trong mô hình ORM** (*entity identity*): một entity thuộc loại nào, mang giá trị khóa định danh gì, và đang thuộc persistence context nào. Hibernate dùng định danh này để theo dõi entity trong `Session`.
-3. **Khóa chính của hàng dữ liệu** (*relational primary key*): một hoặc nhiều cột mà database ràng buộc tính duy nhất và không nhận `NULL`, dùng để xác định một hàng trong bảng.
+1. **Java reference identity** (*object/reference identity*): whether two variables point to the same object in the JVM, checked using `==`.
+2. **ORM entity identity** (*entity identity*): what type an entity belongs to, what identifier key value it carries, and which persistence context it belongs to. Hibernate uses this identity to track entities within a `Session`.
+3. **Database row primary key** (*relational primary key*): one or more columns on which the database enforces uniqueness and `NOT NULL`, used to identify a row in a table.
 
-Một khái niệm thứ tư thường xuất hiện là **khóa nghiệp vụ** (*business key/natural key*), chẳng hạn mã ISBN, mã quốc gia hoặc số đơn hàng do hệ thống bên ngoài cấp. Khóa này có thể duy nhất theo yêu cầu nghiệp vụ nhưng không nhất thiết được chọn làm primary key.
+A fourth concept that often appears is the **business key/natural key**, such as an ISBN code, a country code, or an order number issued by an external system. This key may be unique according to business requirements, but it is not necessarily chosen as the primary key.
 
-Ví dụ bảng `books`:
+Example `books` table:
 
 ```text
 books
 ┌──────┬──────────────────────┬─────────────────────┐
 │ id   │ title                │ isbn                │
 ├──────┼──────────────────────┼─────────────────────┤
-│ 101  │ Hibernate căn bản    │ 9780000000101       │
-│ 102  │ Java và dữ liệu      │ 9780000000102       │
+│ 101  │ Hibernate Basics     │ 9780000000101       │
+│ 102  │ Java and Data        │ 9780000000102       │
 └──────┴──────────────────────┴─────────────────────┘
 
-                Database: id = 101 là PRIMARY KEY
+                Database: id = 101 is PRIMARY KEY
                          │
                          ▼
              Hibernate Book entity, id = 101
                          │
           ┌──────────────┴─────────────┐
           │                            │
-    Trong Session A              Trong Session B
+    In Session A                 In Session B
     Book object A                Book object B
-    (tham chiếu Java A)          (tham chiếu Java B)
+    (Java reference A)           (Java reference B)
           │                            │
        A != B                     A.id == B.id
           └──────────────┬─────────────┘
                          ▼
-               Cùng một hàng database
+                Same database row
 ```
 
-Trong cùng một persistence context, Hibernate bảo đảm một entity theo một khóa ORM được biểu diễn bằng một managed instance thống nhất. Qua hai session khác nhau, hai object Java có thể có cùng `id` nhưng `a == b` là `false`.
+Within the same persistence context, Hibernate ensures that an entity identified by a given ORM key is represented by a single consistent managed instance. Across two different sessions, two Java objects may have the same `id`, yet `a == b` is `false`.
 
-Để thiết kế đúng entity, khóa chính và `equals()/hashCode()`, trước tiên cần biết đang nói đến loại danh tính nào.
+To properly design entities, primary keys, and `equals()/hashCode()`, you first need to know which type of identity is being discussed.
 
-## 2. Bảng so sánh các tầng định danh
+## 2. Comparison Table of Identity Layers
 
-| Cấp độ | Được xác định bằng | Phạm vi | Kiểm tra/biểu diễn phổ biến |
+| Level | Determined By | Scope | Common Check / Representation |
 |---|---|---|---|
-| Java reference identity | Vị trí object được tham chiếu trong JVM | Trong bộ nhớ process | `a == b` |
-| Java logical equality | Hợp đồng `equals()` do class định nghĩa | Các object Java, có thể qua nhiều session | `a.equals(b)` |
-| Hibernate entity identity | Entity type/role + identifier, kèm ngữ cảnh quản lý/tenant khi cần | Persistence context | `Session.get(Book.class, 101L)` |
-| Database primary key | Giá trị một hoặc nhiều cột PK | Một bảng/không gian định danh database | `PRIMARY KEY (id)` |
-| Natural/business key | Một hoặc nhiều thuộc tính có ý nghĩa nghiệp vụ | Theo quy tắc domain, đôi khi có scope | `UNIQUE (isbn)` |
-| Foreign key | Một hoặc nhiều cột tham chiếu khóa ở bảng khác | Quan hệ ràng buộc giữa các bảng | `FOREIGN KEY (book_id) REFERENCES books(id)` |
+| Java reference identity | Referenced object location in JVM | Process memory | `a == b` |
+| Java logical equality | `equals()` contract defined by the class | Java objects, potentially across multiple sessions | `a.equals(b)` |
+| Hibernate entity identity | Entity type/role + identifier, plus management/tenant context when needed | Persistence context | `Session.get(Book.class, 101L)` |
+| Database primary key | Value of one or more PK columns | A table / database identifier space | `PRIMARY KEY (id)` |
+| Natural/business key | One or more attributes with business meaning | According to domain rules, sometimes scoped | `UNIQUE (isbn)` |
+| Foreign key | One or more columns referencing a key in another table | Referential relationship between tables | `FOREIGN KEY (book_id) REFERENCES books(id)` |
 
-**Khóa chính** và **khóa ngoại** có mục đích khác nhau. Khóa chính định danh hàng trong bảng của nó. Khóa ngoại biểu diễn liên kết và bảo vệ tính toàn vẹn tham chiếu. Một cột có thể vừa là thành phần PK vừa là FK trong những thiết kế như shared primary key one-to-one hoặc composite key, nhưng không phải mọi FK đều là PK.
+A **primary key** and a **foreign key** serve different purposes. The primary key identifies a row within its own table. The foreign key represents an association and protects referential integrity. A column can be both a PK component and an FK in designs such as shared primary key one-to-one or composite keys, but not every FK is a PK.
 
-## 3. Một entity mẫu: ánh xạ @Id tới PRIMARY KEY
+## 3. A Sample Entity: Mapping @Id to PRIMARY KEY
 
-Giả sử ứng dụng quản lý sách bằng Hibernate với Jakarta Persistence API. Schema PostgreSQL tối giản:
+Suppose an application manages books using Hibernate with the Jakarta Persistence API. Minimal PostgreSQL schema:
 
 ```sql
 CREATE TABLE books (
@@ -69,12 +69,12 @@ CREATE TABLE books (
 );
 ```
 
-Ở đây:
+Here:
 
-- `id` là **surrogate key**: giá trị kỹ thuật không biểu đạt trực tiếp nghiệp vụ.
-- `isbn` là **candidate/business key**: duy nhất theo ràng buộc của ứng dụng.
-- `version` dùng cho optimistic locking, không phải một phần của primary key.
-- Database chịu trách nhiệm thực thi `PRIMARY KEY` và `UNIQUE`; cấu hình Java phải khớp với schema thực tế.
+- `id` is a **surrogate key**: a technical value that does not directly express business meaning.
+- `isbn` is a **candidate/business key**: unique according to application constraints.
+- `version` is used for optimistic locking, not part of the primary key.
+- The database is responsible for enforcing `PRIMARY KEY` and `UNIQUE`; the Java configuration must match the actual schema.
 
 Entity:
 
@@ -109,15 +109,15 @@ public class Book {
     private Long version;
 
     protected Book() {
-        // Constructor cho JPA/Hibernate.
+        // Constructor for JPA/Hibernate.
     }
 
     public Book(String isbn, String title) {
         if (isbn == null || isbn.isBlank()) {
-            throw new IllegalArgumentException("ISBN không hợp lệ");
+            throw new IllegalArgumentException("Invalid ISBN");
         }
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không hợp lệ");
+            throw new IllegalArgumentException("Invalid title");
         }
         this.isbn = isbn;
         this.title = title;
@@ -130,24 +130,24 @@ public class Book {
 
     public void rename(String newTitle) {
         if (newTitle == null || newTitle.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không hợp lệ");
+            throw new IllegalArgumentException("Invalid title");
         }
         this.title = newTitle;
     }
 }
 ```
 
-`@Id` cho Hibernate biết trường nào là **identifier mapping** của entity. `@GeneratedValue` cho biết cách tạo giá trị định danh. `@NaturalId` là khả năng riêng của Hibernate, giúp khai báo một khóa tự nhiên và hỗ trợ truy xuất theo thuộc tính ấy. `@Version` dùng để phát hiện cập nhật cạnh tranh; bản thân nó không làm hàng có thêm định danh.
+`@Id` tells Hibernate which field is the **identifier mapping** of the entity. `@GeneratedValue` specifies how the identifier value is generated. `@NaturalId` is a Hibernate-specific capability that declares a natural key and supports lookups by that attribute. `@Version` is used to detect concurrent updates; by itself, it does not give the row an additional identifier.
 
-Vì `@Id` được đặt trên field, đây là **field access**. Hibernate đọc/ghi trạng thái được ánh xạ qua field theo cơ chế của ORM; việc không có public setter cho `id` giúp code nghiệp vụ tránh tự ý thay khóa chính.
+Because `@Id` is placed on the field, this uses **field access**. Hibernate reads and writes mapped state directly through the field via ORM mechanisms; omitting a public setter for `id` helps prevent business code from arbitrarily changing the primary key.
 
-Đối với hệ thống sử dụng migrations, schema được tạo bằng công cụ như Flyway/Liquibase và Hibernate có thể chạy ở chế độ `validate`. Đừng giả định `@Id` tự thêm primary-key constraint vào database đã tồn tại nếu Hibernate không quản lý việc tạo schema.
+For systems using migrations, the schema is created by tools like Flyway or Liquibase, and Hibernate may run in `validate` mode. Do not assume `@Id` automatically adds a primary-key constraint to an existing database if Hibernate does not manage schema creation.
 
-## 4. Hibernate dùng identifier trong persistence context như thế nào?
+## 4. How Does Hibernate Use Identifiers in the Persistence Context?
 
-Mỗi `Session`/persistence context giữ một **identity map** cho các entity đang được quản lý. Hibernate không chỉ tra một con số ID thuần túy: danh tính cần phân biệt loại entity, identifier, và trong mô hình đa tenant còn có tenant/scope phù hợp.
+Each `Session`/persistence context maintains an **identity map** for managed entities. Hibernate does not merely look up a bare ID number: the identity must distinguish the entity type, the identifier, and in multi-tenant models, the appropriate tenant/scope.
 
-Trong cùng session:
+Within the same session:
 
 ```java
 import org.hibernate.Session;
@@ -162,9 +162,9 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Lệnh `get()` đầu tiên thường cần truy vấn database nếu entity chưa nằm trong persistence context. Lệnh tiếp theo với cùng entity type và ID có thể dùng managed instance sẵn có. Điều này không có nghĩa tất cả câu HQL sau đó đều bỏ qua database: truy vấn tìm kiếm vẫn có thể thực thi SQL để xác định tập kết quả.
+The first `get()` call usually needs to query the database if the entity is not yet in the persistence context. A subsequent call with the same entity type and ID can reuse the existing managed instance. This does not mean all subsequent HQL queries bypass the database: search queries may still execute SQL to determine the result set.
 
-Qua hai session độc lập:
+Across two independent sessions:
 
 ```java
 Book first;
@@ -178,39 +178,39 @@ try (Session session2 = sessionFactory.openSession()) {
 }
 
 if (first != null && second != null) {
-    System.out.println(first == second);            // false thường gặp
+    System.out.println(first == second);            // commonly false
     System.out.println(first.getId().equals(
             second.getId()));                       // true
 }
 ```
 
-Đây là lý do không nên dùng `==` để quyết định liệu hai detached entity qua các request có đại diện cùng một hàng dữ liệu hay không. Cùng một entity key có thể có **nhiều biểu diễn object ở các session khác nhau**, nhưng chỉ một managed instance tương ứng trong mỗi persistence context.
+This is why you should not use `==` to decide whether two detached entities across requests represent the same database row. The same entity key can have **multiple object representations across different sessions**, but only one corresponding managed instance within each persistence context.
 
-### Hibernate có phải chỉ dựa vào @Id để quyết định UPDATE không?
+### Does Hibernate Rely Only on @Id to Decide UPDATE?
 
-Không. Hibernate còn quản lý trạng thái entity, snapshot phục vụ dirty checking, trạng thái lifecycle và transaction. `@Id` giúp xác định hàng nào cần thao tác; dirty checking quyết định **có thay đổi nào cần đồng bộ** hay không.
+No. Hibernate also manages entity state, snapshots for dirty checking, lifecycle state, and transactions. `@Id` helps identify which row to operate on; dirty checking decides **whether there are any changes to synchronize**.
 
 ```text
 Session / Persistence Context
   ├─ Identity key: (Book, id=101)
   │     └─ Managed Book instance
-  ├─ Trạng thái hiện tại: title = "Hibernate 2"
-  ├─ Trạng thái đã tải: title = "Hibernate 1"
+  ├─ Current state: title = "Hibernate 2"
+  ├─ Loaded state: title = "Hibernate 1"
   └─ flush:
          └─ UPDATE books SET title = ... WHERE id = 101
 ```
 
-SQL thực tế có thể có thêm điều kiện optimistic locking trên `version`, và các cột được đưa vào `UPDATE` phụ thuộc mapping/cấu hình Hibernate. Nếu `@Version` được dùng, bản thân cặp `id + version` hỗ trợ phát hiện cập nhật trên phiên bản cũ, nhưng **primary key vẫn là `id`**.
+The actual SQL may include an optimistic locking condition on `version`, and which columns are included in the `UPDATE` depends on the Hibernate mapping and configuration. If `@Version` is used, the `id + version` pair helps detect updates against a stale version, but the **primary key is still `id`**.
 
-## 5. ==, equals() và hashCode(): ba quy tắc cần phân biệt
+## 5. ==, equals(), and hashCode(): Three Rules to Distinguish
 
-Trong Java:
+In Java:
 
-- `a == b` đối với object kiểm tra **cùng reference**.
-- `a.equals(b)` kiểm tra **logical equality** theo hợp đồng do class định nghĩa. Nếu không override `Object.equals()` thì thường tương đương reference equality.
-- `a.hashCode()` hỗ trợ các cấu trúc hash như `HashSet` và `HashMap`. Nếu `a.equals(b) == true`, hai object bắt buộc có cùng hash code; chiều ngược lại không bắt buộc.
+- `a == b` for objects checks **same reference**.
+- `a.equals(b)` checks **logical equality** according to the contract defined by the class. If `Object.equals()` is not overridden, it typically defaults to reference equality.
+- `a.hashCode()` supports hash-based structures like `HashSet` and `HashMap`. If `a.equals(b) == true`, both objects must have the same hash code; the converse is not required.
 
-Ví dụ hai record chứa cùng giá trị:
+Example of two records containing the same values:
 
 ```java
 record BookView(Long id, String title) {}
@@ -219,51 +219,51 @@ BookView a = new BookView(101L, "Hibernate");
 BookView b = new BookView(101L, "Hibernate");
 
 System.out.println(a == b);      // false
-System.out.println(a.equals(b)); // true: record so sánh theo components
+System.out.println(a.equals(b)); // true: records compare by components
 ```
 
-Record phù hợp với **value equality**. Entity có identity và lifecycle riêng; một entity giữ cùng `id` ngay cả khi `title` thay đổi. Vì vậy không nên dùng logic equality của record gồm mọi field mutable làm khuôn mặc định cho entity.
+Records are suitable for **value equality**. Entities have their own identity and lifecycle; an entity retains the same `id` even when `title` changes. Therefore, record-style equality including all mutable fields should not be used as a default template for entities.
 
-### 5.1. Có nhất thiết phải override equals/hashCode trên entity?
+### 5.1. Is It Always Necessary to Override equals/hashCode on an Entity?
 
-**Không phải lúc nào cũng cần.** Nếu thao tác với entity chỉ trong một persistence context, không cần so sánh detached instance giữa các session hay đưa entity vào Set/Map với ý nghĩa domain equality, giữ reference equality mặc định có thể đơn giản hơn.
+**Not always.** If entities are only manipulated within a single persistence context, without comparing detached instances across sessions or placing entities into a Set/Map with domain-equality semantics, keeping the default reference equality may be simpler.
 
-Khi application cần so sánh cùng entity qua nhiều session, sử dụng Set chứa entity, hoặc thao tác detached/merged object, cần có **hợp đồng equality nhất quán**. Có hai nhóm lựa chọn:
+When the application needs to compare the same entity across multiple sessions, use Sets containing entities, or work with detached/merged objects, a **consistent equality contract** is required. There are two main approaches:
 
-1. Dựa trên identifier database khi identifier đã có giá trị ổn định.
-2. Dựa trên một business key duy nhất, bất biến, được chuẩn hóa và được database ràng buộc.
+1. Based on the database identifier once the identifier has a stable value.
+2. Based on a unique, immutable, normalized business key enforced by the database.
 
-Không có một đoạn `equals()/hashCode()` phù hợp mọi entity hierarchy, proxy và chiến lược ID.
+No single `equals()/hashCode()` snippet fits every entity hierarchy, proxy setup, and ID strategy.
 
-### 5.2. Cạm bẫy: hashCode thay đổi sau khi persist
+### 5.2. Pitfall: hashCode Changing After Persist
 
-Một cách triển khai tưởng hợp lý nhưng dễ gây lỗi:
+An implementation that looks reasonable at first glance but easily causes bugs:
 
 ```java
-// VÍ DỤ KHÔNG KHUYẾN NGHỊ với generated ID:
+// NOT RECOMMENDED EXAMPLE for generated IDs:
 @Override
 public int hashCode() {
     return java.util.Objects.hashCode(id);
 }
 ```
 
-Với entity mới, `id == null`. Sau khi Hibernate cấp ID, `hashCode()` đổi giá trị. Nếu object đã nằm trong `HashSet`, bucket hash ban đầu không còn tương ứng:
+For a new entity, `id == null`. After Hibernate assigns the ID, `hashCode()` changes its value. If the object is already inside a `HashSet`, the original hash bucket no longer matches:
 
 ```java
 Book book = new Book("9780000000101", "Hibernate");
 Set<Book> books = new HashSet<>();
-books.add(book);       // id thường đang null
+books.add(book);       // id is usually null here
 
-session.persist(book); // Hibernate có thể cấp ID tại đây
-// Nếu hashCode() phụ thuộc trực tiếp vào id thì books.contains(book)
-// có thể trả false dù chính object đó đang nằm trong Set.
+session.persist(book); // Hibernate may assign the ID here
+// If hashCode() depends directly on id, books.contains(book)
+// may return false even though that exact object is in the Set.
 ```
 
-Thời điểm ID được cấp thay đổi theo generation strategy, nhưng lỗi logic vẫn giống nhau: **đổi thành phần quyết định hashCode của key sau khi đã chèn vào hash collection**.
+When the ID is assigned varies by generation strategy, yet the logic bug remains the same: **changing the component that determines a key's hashCode after inserting it into a hash collection**.
 
-### 5.3. Một mẫu equality dựa trên generated ID
+### 5.3. An Equality Pattern Based on Generated ID
 
-Với entity đơn giản **không dùng kế thừa entity**, ID sinh bởi database và không thay đổi sau khi gắn vào entity, có thể dùng mẫu sau:
+For a simple entity **without entity inheritance**, where the ID is database-generated and does not change once attached to the entity, the following pattern can be used:
 
 ```java
 import java.util.Objects;
@@ -276,31 +276,31 @@ public boolean equals(Object other) {
     if (!(other instanceof Book that)) {
         return false;
     }
-    // Hai transient entity có id=null không được coi là bằng nhau.
+    // Two transient entities with id=null must not be considered equal.
     return getId() != null
             && Objects.equals(getId(), that.getId());
 }
 
 @Override
 public int hashCode() {
-    // Không đổi khi null id được thay bằng generated id.
+    // Does not change when null id is replaced by a generated id.
     return Book.class.hashCode();
 }
 ```
 
-Ví dụ trên là **phần method thêm vào entity `Book`**, không phải class đầy đủ độc lập. Nó cho phép cùng một book có ID 101 được xem là bằng nhau qua các session, trong khi hai book mới có `id == null` khác nhau trừ khi là cùng reference.
+The example above is a **method snippet added to the `Book` entity**, not a standalone complete class. It allows the same book with ID 101 to be treated as equal across sessions, while two new books with `id == null` remain unequal unless they are the same reference.
 
-Một hash code hằng theo loại entity tuân thủ hợp đồng Set/Map và không đổi khi phát sinh ID, đổi lại phân bố bucket có thể kém đối với **rất nhiều entity trong một HashSet/HashMap**. Cần cân nhắc nhu cầu thực tế.
+A constant hash code per entity type satisfies the Set/Map contract and remains stable upon ID generation, at the trade-off of potentially poor bucket distribution when **a very large number of entities are placed in a single HashSet/HashMap**. Practical needs should be weighed.
 
-**Giới hạn quan trọng:** với entity có kế thừa, proxy/lazy loading hoặc equality giữa các subtype, mẫu `instanceof Book` có thể không biểu diễn đúng ngữ nghĩa domain. Khi cần so sánh “đúng concrete entity class”, hãy xử lý class qua cơ chế nhận diện proxy của Hibernate và thiết kế `equals()`/`hashCode()` tương thích; gọi thẳng `getClass()` trên proxy có thể nhận subclass proxy thay vì class thực. Cần thống nhất một chiến lược cho cả hierarchy.
+**Important limitation:** for entities with inheritance, proxies/lazy loading, or equality across subtypes, the `instanceof Book` pattern may not express the right domain semantics. When you need to compare the "exact concrete entity class", resolve the class through Hibernate's proxy-unwrapping mechanism and design `equals()`/`hashCode()` compatibly; calling `getClass()` directly on a proxy may return the proxy subclass rather than the actual class. One consistent strategy must be applied across the entire hierarchy.
 
-### 5.4. Equality theo khóa nghiệp vụ
+### 5.4. Equality by Business Key
 
-Với khóa nghiệp vụ **duy nhất và không thay đổi**, có thể có tình huống equality theo ISBN:
+With a **unique and immutable** business key, equality by ISBN can be used in some cases:
 
 ```java
-// Chỉ minh họa cho domain thực sự coi ISBN là identity
-// và yêu cầu ISBN không null, chuẩn hóa, không đổi.
+// Illustrative only for domains that truly treat ISBN as identity
+// and require ISBN to be non-null, normalized, and immutable.
 @Override
 public boolean equals(Object other) {
     if (this == other) return true;
@@ -314,13 +314,13 @@ public int hashCode() {
 }
 ```
 
-Mẫu này chỉ an toàn nếu `isbn` đã được gán trước khi object đưa vào Set, không bị đổi, có uniqueness bảo đảm và mọi Book cùng ISBN được domain coi là cùng thực thể. Nếu một ấn bản/sách vật lý có nhiều bản sao dùng chung ISBN, thì ISBN **không** định danh duy nhất từng bản sao; dùng nó cho equality sẽ sai ngay cả khi SQL không báo lỗi.
+This pattern is only safe if `isbn` is assigned before the object is placed into a Set, never mutates, has guaranteed uniqueness, and every `Book` with the same ISBN is considered the same entity by the domain. If one edition/book has multiple physical copies sharing the same ISBN, then ISBN does **not** uniquely identify each copy; using it for equality would be wrong even if SQL does not throw an error.
 
-Không nên tự động kết luận `@NaturalId` luôn phải là khóa của `equals()/hashCode()`. Natural ID trong Hibernate và Java equality là hai quyết định kiến trúc riêng.
+Do not automatically conclude that `@NaturalId` must always serve as the key for `equals()/hashCode()`. Natural ID in Hibernate and Java equality are two separate architectural decisions.
 
-## 6. Vòng đời entity và thời điểm ID xuất hiện
+## 6. Entity Lifecycle and When the ID Appears
 
-Một đối tượng Hibernate có thể đi qua các trạng thái:
+A Hibernate object can transition through these states:
 
 ```text
 new Book(...)                  session.persist(book)
@@ -330,7 +330,7 @@ TRANSIENT ───────────────────────�
                                        │
                               flush / commit
                                        │
-                     SQL INSERT và database xác nhận
+                     SQL INSERT and database confirmation
                                        │
                         session.close / clear
                                        │
@@ -340,40 +340,40 @@ TRANSIENT ───────────────────────�
                          session.merge(detached)
                                        │
                                        ▼
-                               instance MANAGED mới
+                               new MANAGED instance
 ```
 
-Trong trường hợp ID được sinh:
+When the ID is generated:
 
 ```java
 Book book = new Book("9780000000101", "Hibernate");
-System.out.println(book.getId()); // Thường null trước persist
+System.out.println(book.getId()); // Usually null before persist
 
 session.persist(book);
-System.out.println(book.getId()); // Có thể đã có ID tùy strategy
+System.out.println(book.getId()); // May already have an ID depending on strategy
 
 session.flush();
-System.out.println(book.getId()); // Với mapping phù hợp, đã có ID
+System.out.println(book.getId()); // With appropriate mapping, ID is present
 
 transaction.commit();
 ```
 
-**Đừng đồng nhất “đã có ID” với “đã commit”.** Với `IDENTITY`, Hibernate thường phải gửi `INSERT` sớm để lấy ID từ database. Với sequence, Hibernate có thể lấy số sequence trước khi gửi `INSERT`. Dù ID đã được cấp, transaction vẫn có thể rollback và hàng chưa bao giờ được commit.
+**Do not equate "already has an ID" with "already committed".** With `IDENTITY`, Hibernate usually has to send `INSERT` early to obtain the ID from the database. With a sequence, Hibernate can fetch a sequence value before sending `INSERT`. Even if an ID has been assigned, the transaction can still roll back and the row may never be committed.
 
-### Transient, managed và detached có nhất thiết khác ID?
+### Do Transient, Managed, and Detached Necessarily Have Different IDs?
 
-Không. Một detached entity có thể mang `id=101`; trong session mới, `session.get(Book.class, 101L)` trả về một managed instance khác cùng database ID. Hibernate không bắt detached object cũ thành managed chỉ vì ID trùng.
+No. A detached entity may carry `id=101`; in a new session, `session.get(Book.class, 101L)` returns a different managed instance with the same database ID. Hibernate does not turn an old detached object into a managed one merely because the ID matches.
 
-`merge()` sao chép trạng thái detached sang managed instance rồi **trả về managed instance**:
+`merge()` copies the detached state onto a managed instance and then **returns the managed instance**:
 
 ```java
-Book detached = /* entity từ session đã đóng */;
+Book detached = /* entity from a closed session */;
 
 try (Session session = sessionFactory.openSession()) {
     Transaction tx = session.beginTransaction();
     try {
         Book managed = session.merge(detached);
-        // managed có thể khác reference với detached.
+        // managed may be a different reference from detached.
         tx.commit();
     } catch (RuntimeException | Error ex) {
         if (tx.isActive()) tx.rollback();
@@ -382,37 +382,37 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Trước khi dùng `merge()` với entity detached, cần phân biệt trường hợp cập nhật hợp lệ và dữ liệu stale. Nếu entity có `@Version`, Hibernate có thể phát hiện xung đột optimistic locking. Không coi `merge()` là cách “upsert theo ID” vô điều kiện; hành vi với entity có/không có ID, bản ghi đã bị xóa, version và database state phụ thuộc mapping và Hibernate version.
+Before using `merge()` with a detached entity, distinguish between a valid update and stale data. If the entity has `@Version`, Hibernate can detect optimistic locking conflicts. Do not treat `merge()` as an unconditional "upsert by ID"; behavior for entities with or without an ID, deleted records, version fields, and database state depends on the mapping and Hibernate version.
 
-## 7. Chọn kiểu dữ liệu cho khóa chính
+## 7. Choosing a Data Type for the Primary Key
 
-Một số lựa chọn phổ biến:
+Some common choices:
 
-| Kiểu Java | Cột database thường dùng | Ưu điểm | Đánh đổi |
+| Java Type | Common Database Column | Advantages | Trade-offs |
 |---|---|---|---|
-| `Long` | `BIGINT` | Nhỏ, dễ index/join, thuận lợi khi dùng sequence/identity | Không sẵn duy nhất xuyên hệ thống nếu chưa có chiến lược cấp ID |
-| `Integer` | `INTEGER` | Dễ hiểu, dung lượng nhỏ | Dải giá trị giới hạn hơn; có thể hết nếu dữ liệu tăng |
-| `UUID` | `UUID` hoặc kiểu tương đương | Có thể sinh ID ở application; hữu ích khi cần nhiều node tạo dữ liệu | Kích thước lớn hơn số nguyên; độ phân tán ảnh hưởng storage/index tùy phiên bản UUID và database |
-| `String` | `VARCHAR`/`CHAR` | Hợp với khóa mã ổn định từ domain/hệ ngoài | Index và collation có thể tốn hơn; nguy cơ key đổi theo nghiệp vụ |
-| Composite ID class | Nhiều cột PK | Biểu diễn định danh phụ thuộc các thuộc tính khác | FK và join dài hơn; equality/mapping phức tạp |
+| `Long` | `BIGINT` | Small, easy to index/join, convenient with sequence/identity | Not inherently unique across systems without an ID allocation strategy |
+| `Integer` | `INTEGER` | Easy to understand, small footprint | Smaller value range; can be exhausted as data grows |
+| `UUID` | `UUID` or equivalent type | Can generate IDs in the application; useful when multiple nodes create data | Larger size than integers; dispersion affects storage/indexes depending on UUID version and database |
+| `String` | `VARCHAR`/`CHAR` | Fits stable code keys from the domain/external systems | Indexing and collation can be more expensive; risk of keys changing due to business rules |
+| Composite ID class | Multiple PK columns | Represents identity dependent on other attributes | Longer FKs and joins; complex equality/mapping |
 
-Ưu tiên kiểu wrapper `Long` thay vì primitive `long` cho khóa sinh tự động vì `null` biểu diễn rõ “chưa được cấp định danh”. Với primitive có giá trị mặc định 0, code dễ nhầm trạng thái “chưa persist” với ID hợp lệ hoặc cơ chế unsaved-value. Dù có thể dùng primitive trong những mapping, wrapper thường dễ quản lý vòng đời hơn.
+Prefer the wrapper type `Long` over primitive `long` for auto-generated keys because `null` clearly represents "not yet assigned an identifier". With a primitive defaulting to 0, code can easily confuse the "not yet persisted" state with a valid ID or unsaved-value mechanisms. Although primitives can be used in certain mappings, wrappers are generally easier to manage across the lifecycle.
 
-Khóa chính nên:
+A primary key should be:
 
-- **Duy nhất** trong phạm vi bảng/tenant được thiết kế.
-- **Ổn định:** không đổi khi business field thay đổi.
-- **Không null:** database cưỡng chế bằng `PRIMARY KEY`.
-- **Tối giản:** tránh đưa thông tin có thể sửa vào composite PK nếu không cần.
-- **Có kế hoạch sinh/cấp khóa:** không phụ thuộc vào việc “lấy MAX(id) + 1” trong ứng dụng nhiều luồng.
+- **Unique** within the designed table/tenant scope.
+- **Stable:** unchanged when business fields change.
+- **Non-null:** enforced by the database via `PRIMARY KEY`.
+- **Minimal:** avoid putting mutable information into a composite PK unless necessary.
+- **Planned for generation/allocation:** do not rely on "fetching MAX(id) + 1" in a multi-threaded application.
 
-Nếu database hỗ trợ `BIGINT` và số lượng hàng vừa/lớn trong phạm vi một database, generated numeric key thường là lựa chọn thuận tiện. Nếu cần sinh ID trước khi nối database hoặc giữa nhiều service, UUID có thể phù hợp. Không có một kiểu dữ liệu tối ưu cho mọi hệ thống.
+If the database supports `BIGINT` and row counts are moderate to large within a single database, a generated numeric key is usually a convenient choice. If IDs must be generated before connecting to the database or across multiple services, UUID may be suitable. There is no single optimal data type for every system.
 
-## 8. @GeneratedValue và các chiến lược sinh khóa
+## 8. @GeneratedValue and Key Generation Strategies
 
-Jakarta Persistence cung cấp `@GeneratedValue` với nhiều chiến lược. Hibernate hiện đại bổ sung các generator và tối ưu riêng, nhưng chọn strategy phải tương thích database/dialect và cách vận hành.
+Jakarta Persistence provides `@GeneratedValue` with several strategies. Modern Hibernate adds its own generators and optimizations, though the chosen strategy must be compatible with the database/dialect and operational practices.
 
-### 8.1. IDENTITY: database sinh khóa khi INSERT
+### 8.1. IDENTITY: Database Generates Key on INSERT
 
 ```java
 @Id
@@ -420,7 +420,7 @@ Jakarta Persistence cung cấp `@GeneratedValue` với nhiều chiến lược. 
 private Long id;
 ```
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE books (
@@ -429,11 +429,11 @@ CREATE TABLE books (
 );
 ```
 
-Hibernate cần nhận giá trị khóa được database cấp (thường qua JDBC generated keys/RETURNING hoặc cơ chế tương ứng). Vì ID phụ thuộc `INSERT`, Hibernate có thể phải gửi insert sớm và **khả năng gom JDBC insert batch thường bị hạn chế** với mapping `IDENTITY`.
+Hibernate needs to receive the database-assigned key value (typically via JDBC generated keys/RETURNING or an equivalent mechanism). Because the ID depends on `INSERT`, Hibernate may have to execute the insert early, and **JDBC insert batching capabilities are usually limited** with `IDENTITY` mappings.
 
-Số identity được sinh không nhất thiết liên tục, nhất là khi insert thất bại hoặc transaction rollback. Không nên dùng ID làm số thứ tự chứng từ phải liên tục không đứt quãng.
+Generated identity numbers are not guaranteed to be contiguous, especially when inserts fail or transactions roll back. Do not use the ID as a document sequence number that must be strictly contiguous without gaps.
 
-### 8.2. SEQUENCE: lấy khóa từ database sequence
+### 8.2. SEQUENCE: Fetching Keys from a Database Sequence
 
 ```java
 import jakarta.persistence.SequenceGenerator;
@@ -449,7 +449,7 @@ import jakarta.persistence.SequenceGenerator;
 private Long id;
 ```
 
-Ví dụ schema:
+Schema example:
 
 ```sql
 CREATE SEQUENCE book_id_seq START WITH 1 INCREMENT BY 50;
@@ -460,13 +460,13 @@ CREATE TABLE books (
 );
 ```
 
-Ví dụ minh họa một cấu hình sequence tăng theo block 50, nhưng cách Hibernate phân bổ dải ID phụ thuộc **optimizer/phiên bản/cấu hình**. Hãy đồng bộ `allocationSize`, database sequence increment và chiến lược generator; không tự ý thay tham số của một bên khi ứng dụng đang chạy.
+This example illustrates a sequence configured to increment in blocks of 50, though how Hibernate allocates ID ranges depends on the **optimizer/version/configuration**. Keep `allocationSize`, the database sequence increment, and the generator strategy synchronized; do not arbitrarily change one side's parameters while the application is running.
 
-Với cơ chế cấp phát tối ưu, Hibernate có thể lấy một vùng ID cho nhiều entity, giúp giảm số lần truy vấn sequence và thuận lợi hơn cho batching so với `IDENTITY`. Hệ quả tự nhiên là ID có thể **nhảy số**, nhất là khi process restart hoặc giao dịch rollback.
+With an optimized allocation mechanism, Hibernate can obtain a range of IDs for multiple entities, reducing sequence queries and making batching more favorable than with `IDENTITY`. A natural consequence is that IDs can **skip numbers**, especially when a process restarts or a transaction rolls back.
 
-### 8.3. TABLE: bảng riêng dùng để cấp định danh
+### 8.3. TABLE: Dedicated Table for Issuing Identifiers
 
-`GenerationType.TABLE` dùng một bảng giữ trạng thái phân phối ID. Nó có thể dùng khi database hoặc môi trường không hỗ trợ chiến lược phù hợp khác, nhưng thường thêm round trip và nguy cơ tranh chấp trên bảng cấp số.
+`GenerationType.TABLE` uses a table to maintain ID distribution state. It can be used when the database or environment does not support other suitable strategies, though it typically adds round trips and contention risk on the sequence table.
 
 ```java
 @Id
@@ -474,9 +474,9 @@ Với cơ chế cấp phát tối ưu, Hibernate có thể lấy một vùng ID 
 private Long id;
 ```
 
-Trong ứng dụng cần hiệu năng, nên xem xét `SEQUENCE` hoặc `IDENTITY` nếu database hỗ trợ. Muốn dùng TABLE có kiểm soát, hãy cấu hình generator và schema rõ ràng thay vì phụ thuộc tên bảng được provider tự đặt.
+In performance-sensitive applications, consider `SEQUENCE` or `IDENTITY` if the database supports them. If you want to use `TABLE` in a controlled way, explicitly configure the generator and schema rather than relying on provider-assigned table names.
 
-### 8.4. AUTO: để provider chọn
+### 8.4. AUTO: Let the Provider Choose
 
 ```java
 @Id
@@ -484,13 +484,13 @@ Trong ứng dụng cần hiệu năng, nên xem xét `SEQUENCE` hoặc `IDENTITY
 private Long id;
 ```
 
-`AUTO` không có nghĩa “mọi database đều cấp ID giống nhau”. Hibernate quyết định generator dựa trên loại identifier, dialect và cấu hình/provider version. Nếu chuyển database hoặc nâng cấp Hibernate, cần xem xét hệ quả đối với schema và dữ liệu đã có.
+`AUTO` does not mean "every database issues IDs the same way". Hibernate chooses the generator based on identifier type, dialect, and configuration/provider version. When migrating databases or upgrading Hibernate, evaluate the impact on the schema and existing data.
 
-Trong hệ thống có migration được quản lý chặt, khai báo generator cụ thể giúp DBA và application thống nhất hơn về nguồn cấp ID.
+In systems with tightly managed migrations, declaring a concrete generator helps DBAs and the application agree on the ID source.
 
-### 8.5. UUID: identifier được biểu diễn bằng UUID
+### 8.5. UUID: Identifier Represented as a UUID
 
-Với Jakarta Persistence 3.1 trở lên và Hibernate version hỗ trợ:
+With Jakarta Persistence 3.1+ and a supported Hibernate version:
 
 ```java
 import java.util.UUID;
@@ -503,13 +503,13 @@ import jakarta.persistence.Id;
 private UUID id;
 ```
 
-UUID có thể được tạo ở application trước khi `INSERT`, nhưng **thời điểm chính xác và phiên bản UUID được dùng** phụ thuộc provider/generator. Nếu cần UUIDv7 hoặc quy tắc định danh đặc thù, phải chọn generator phù hợp và xác nhận hỗ trợ trên stack đang dùng.
+A UUID can be generated in the application before `INSERT`, though the **exact timing and UUID version used** depend on the provider/generator. If UUIDv7 or a specific identifier rule is needed, choose an appropriate generator and verify support on your stack.
 
-UUID đặc biệt hữu ích khi dữ liệu được tạo độc lập ở nhiều node, đồng bộ offline hoặc cần ID trước khi lưu. Nó không bảo đảm quyền truy cập: một UUID khó đoán **không thay cho kiểm tra authorization** khi API nhận ID từ client.
+UUIDs are especially useful when data is created independently across multiple nodes, synced offline, or requires an ID before saving. They do not guarantee access control: an unguessable UUID **does not replace authorization checks** when an API receives an ID from a client.
 
-### 8.6. ID được ứng dụng cấp trước
+### 8.6. Application-Assigned IDs
 
-Một số entity có khóa có ý nghĩa nghiệp vụ, chẳng hạn mã tiền tệ theo chuẩn nghiệp vụ:
+Some entities have keys with business meaning, such as standardized currency codes:
 
 ```java
 import jakarta.persistence.Entity;
@@ -538,11 +538,11 @@ public class CurrencyCode {
 session.persist(new CurrencyCode("VND", "Vietnamese dong"));
 ```
 
-Ở đây không có `@GeneratedValue`: ứng dụng phải gán `code` hợp lệ trước khi persist. Database vẫn cần `PRIMARY KEY(code)`, và code nghiệp vụ phải bảo đảm mã không được sửa sau khi đã tham chiếu từ nơi khác. Nếu có người tạo trùng code, database là nơi cuối cùng phát hiện vi phạm uniqueness.
+There is no `@GeneratedValue` here: the application must assign a valid `code` before persisting. The database still needs `PRIMARY KEY(code)`, and business logic must ensure the code is not modified after being referenced elsewhere. If someone attempts to create a duplicate code, the database is the final authority detecting the uniqueness violation.
 
-## 9. Primary key và natural key không phải một
+## 9. Primary Key and Natural Key Are Not the Same
 
-Một hệ thống có thể chọn surrogate PK `id` đồng thời có business key `isbn` duy nhất:
+A system may choose a surrogate PK `id` while also having a unique business key `isbn`:
 
 ```sql
 CREATE TABLE books (
@@ -553,14 +553,14 @@ CREATE TABLE books (
 );
 ```
 
-Việc tách hai khóa mang lại các lợi ích:
+Separating the two keys brings several benefits:
 
-- Quan hệ giữa bảng dùng một PK nhỏ, ổn định.
-- Business key có thể có quy tắc chuẩn hóa/thay đổi mà không phải cập nhật mọi FK.
-- Có thể tạo thêm unique key theo email, mã sản phẩm hoặc key thuộc scope cụ thể.
-- Entity vẫn dùng `@Id` tương ứng `id`; lookup nghiệp vụ có thể theo `isbn`.
+- Table relationships use a small, stable PK.
+- The business key can follow normalization or change rules without updating every FK.
+- Additional unique keys can be created for email, product code, or scoped keys.
+- The entity still uses `@Id` corresponding to `id`; business lookups can use `isbn`.
 
-Hibernate cung cấp `@NaturalId`:
+Hibernate provides `@NaturalId`:
 
 ```java
 @NaturalId(mutable = false)
@@ -568,7 +568,7 @@ Hibernate cung cấp `@NaturalId`:
 private String isbn;
 ```
 
-Và API lookup (với Hibernate `Session`):
+And a lookup API (with Hibernate `Session`):
 
 ```java
 Book book = session.byNaturalId(Book.class)
@@ -576,29 +576,29 @@ Book book = session.byNaturalId(Book.class)
         .load();
 ```
 
-`@NaturalId` không thay thế `@Id`, và bản thân annotation không thể bảo đảm dữ liệu không trùng nếu database schema chưa có unique constraint phù hợp. Hibernate có cơ chế natural-id resolution/cache tùy cấu hình; cần hiểu chi phí đồng bộ khi natural ID mutable.
+`@NaturalId` does not replace `@Id`, and the annotation itself cannot prevent duplicate data if the database schema lacks an appropriate unique constraint. Hibernate provides natural-id resolution/caching mechanisms depending on configuration; understand the synchronization cost when a natural ID is mutable.
 
-Một business key chỉ nên coi là natural ID bất biến nếu chính sách domain thực sự bảo đảm không đổi. Ví dụ email thường có thể sửa; mã số thuế hoặc mã sản phẩm đôi khi được hiệu chỉnh. Nếu các trường đó thay đổi, dùng chúng làm PK hoặc Java hash code sẽ gây nhiều hệ quả hơn việc giữ một surrogate key ổn định.
+A business key should only be treated as an immutable natural ID if domain policy truly guarantees it never changes. For example, emails can often be edited; tax codes or product codes are occasionally revised. If those fields change, using them as a PK or Java hash code creates far more consequences than keeping a stable surrogate key.
 
-### Unique constraint trong database giải quyết điều gì?
+### What Does a Unique Constraint in the Database Solve?
 
-Hai transaction có thể cùng đọc “chưa có ISBN X” rồi cùng cố gắng insert:
+Two transactions can both read "ISBN X does not exist yet" and then both attempt to insert:
 
 ```text
 Transaction A               Transaction B
      │                            │
-Query ISBN X: không có      Query ISBN X: không có
+Query ISBN X: not found     Query ISBN X: not found
      │                            │
 INSERT ISBN X               INSERT ISBN X
      │                            │
-COMMIT                      Có thể fail vì UNIQUE
+COMMIT                      May fail due to UNIQUE
 ```
 
-Kiểm tra tồn tại ở application **không thay** unique constraint, vì có race condition. Cần dựa vào database constraint và xử lý exception phù hợp trong transaction. Với unique key nhiều cột hoặc có giá trị null, quy tắc uniqueness và nullability khác nhau theo database; thiết kế schema phải đúng domain.
+Checking existence in the application **does not replace** a unique constraint, because race conditions exist. You must rely on the database constraint and handle the corresponding exception in the transaction. For multi-column unique keys or nullable values, uniqueness and nullability rules vary by database; schema design must match the domain.
 
-## 10. Khóa chính đơn và khóa chính tổng hợp
+## 10. Single Primary Keys and Composite Primary Keys
 
-### 10.1. Khóa chính đơn
+### 10.1. Single Primary Key
 
 ```sql
 CREATE TABLE customers (
@@ -612,15 +612,15 @@ CREATE TABLE customers (
 public class Customer {
     @Id
     private Long id;
-    // Các thuộc tính khác...
+    // Other attributes...
 }
 ```
 
-Một field `@Id` ánh xạ một giá trị định danh đơn. Đây thường là mô hình đơn giản nhất để thao tác với `EntityManager.find(Customer.class, id)` và liên kết FK.
+A single `@Id` field maps a single identifier value. This is usually the simplest model for working with `EntityManager.find(Customer.class, id)` and FK associations.
 
-### 10.2. Composite PK: khi một hàng cần nhiều cột để định danh
+### 10.2. Composite PK: When a Row Needs Multiple Columns to Identify It
 
-Ví dụ chi tiết đơn hàng được định danh bằng **mã đơn hàng và số thứ tự dòng**:
+For example, order line details are identified by **order ID and line number**:
 
 ```sql
 CREATE TABLE order_lines (
@@ -632,7 +632,7 @@ CREATE TABLE order_lines (
 );
 ```
 
-JPA thường dùng `@EmbeddedId` hoặc `@IdClass`. Với `@EmbeddedId`, định danh là một đối tượng giá trị:
+JPA commonly uses `@EmbeddedId` or `@IdClass`. With `@EmbeddedId`, the identifier is a value object:
 
 ```java
 package com.example.shop.domain;
@@ -709,18 +709,18 @@ public class OrderLine {
 }
 ```
 
-Tra cứu bằng **toàn bộ** khóa:
+Look up using the **full** key:
 
 ```java
 OrderLineId key = new OrderLineId(500L, 2);
 OrderLine line = session.get(OrderLine.class, key);
 ```
 
-`OrderLineId` phải có equality/hash code dựa trên các thành phần khóa. Với khóa đơn `Long`, class ID không cần thiết; với composite key, class giúp định danh trở thành một giá trị Java có cấu trúc và tránh nhầm thứ tự cột.
+`OrderLineId` must implement equality and hash code based on the key components. For a single `Long` key, an ID class is unnecessary; for a composite key, the class turns the identifier into a structured Java value and prevents mixing up column order.
 
-### 10.3. @IdClass là cách biểu diễn khác
+### 10.3. @IdClass as an Alternative Representation
 
-Với `@IdClass`, entity khai báo nhiều field `@Id`, còn class ID mô tả cùng tên và kiểu thành phần:
+With `@IdClass`, the entity declares multiple `@Id` fields, while the ID class declares matching component names and types:
 
 ```java
 import jakarta.persistence.Entity;
@@ -772,13 +772,13 @@ public class OrderLineKey implements Serializable {
 }
 ```
 
-Ví dụ `@IdClass` mang tính minh họa về cú pháp; khi áp dụng cho bảng `order_lines` thực, cần thêm `@Table`, `@Column(name = "...")` và các mapping đúng tên cột. `@IdClass` và `@EmbeddedId` là hai lựa chọn; không nên khai báo cả hai cho cùng một entity.
+The `@IdClass` example illustrates the syntax; when applying it to a real `order_lines` table, add `@Table`, `@Column(name = "...")`, and mappings matching the exact column names. `@IdClass` and `@EmbeddedId` are alternatives; do not declare both on the same entity.
 
-### 10.4. Giá trị khóa tổng hợp phải ổn định
+### 10.4. Composite Key Values Must Be Stable
 
-Không đổi `orderId` hoặc `lineNo` sau khi `OrderLine` trở thành managed. Thay đổi khóa trong persistence context có thể khiến identity map, FK và database constraints không còn phù hợp. Nếu nghiệp vụ thực sự cần “chuyển dòng sang đơn khác” hoặc đổi số thứ tự, thường cần mô hình lại identity, tạo/xóa bản ghi theo transaction hoặc cân nhắc surrogate PK riêng.
+Do not modify `orderId` or `lineNo` after `OrderLine` becomes managed. Changing a key inside the persistence context can put the identity map, FKs, and database constraints out of sync. If business logic genuinely requires "moving a line to another order" or changing line numbers, you usually need to remodel the identity, delete/re-create the record in a transaction, or consider a separate surrogate PK.
 
-Composite PK đôi khi giúp phản ánh invariant tự nhiên của quan hệ, nhưng cũng khiến FK ở bảng con phải mang nhiều cột:
+Composite PKs can reflect the natural invariant of a relationship, but they also force child tables to carry multiple columns in their FKs:
 
 ```sql
 CREATE TABLE line_notes (
@@ -792,13 +792,13 @@ CREATE TABLE line_notes (
 );
 ```
 
-Chọn composite key khi hai thành phần thực sự là identity bền vững; không đưa tùy tiện title, status hoặc timestamp có thể sửa vào primary key chỉ vì chúng “giúp hàng có vẻ duy nhất”.
+Choose a composite key when the components truly form a durable identity; do not arbitrarily place mutable title, status, or timestamp fields into a primary key just because they "make the row look unique".
 
-## 11. Khi khóa ngoại dùng định danh thực thể khác
+## 11. When a Foreign Key Uses Another Entity's Identifier
 
-Trong mô hình quan hệ, mỗi quan hệ entity không nhất thiết cần một bảng trung gian; với `@ManyToOne`, cột FK thường nằm ở bảng con.
+In a relational model, not every entity association needs a join table; with `@ManyToOne`, the FK column typically resides on the child table.
 
-Ví dụ bảng tác giả và sách:
+Example of authors and books tables:
 
 ```sql
 CREATE TABLE authors (
@@ -815,7 +815,7 @@ CREATE TABLE books (
 );
 ```
 
-Ánh xạ:
+Mapping:
 
 ```java
 @Entity
@@ -833,17 +833,17 @@ public class Book {
 
     protected Book() {}
 
-    // Constructor/getter/domain methods...
+    // Constructor/getters/domain methods...
 }
 ```
 
-`author_id` tham chiếu `authors.id`. Nó là **foreign key**, không phải ID của `Book`. Identifier của Book vẫn là `books.id`. Hibernate có thể giữ reference/proxy của `Author` và sử dụng identifier của author để xây SQL liên quan. FK constraint trong database bảo vệ việc sách không tham chiếu tác giả không tồn tại, nếu ứng dụng dùng schema có constraint ấy.
+`author_id` references `authors.id`. It is a **foreign key**, not the ID of `Book`. The identifier of `Book` remains `books.id`. Hibernate can hold an `Author` reference or proxy and use the author's identifier to build related SQL. The database FK constraint prevents a book from referencing a nonexistent author, provided the schema includes that constraint.
 
-Một lỗi phổ biến là nhầm “entity có quan hệ tới Author” với “Book phải dùng authorId làm @Id”. Nhiều book có thể cùng một author, nên `author_id` không đủ để định danh book.
+A common mistake is confusing "the entity has a relationship to Author" with "Book must use authorId as its @Id". Many books can share the same author, so `author_id` is insufficient to identify a book.
 
-### Shared primary key và @MapsId
+### Shared Primary Key and @MapsId
 
-Trong quan hệ một-một phụ thuộc vòng đời, PK của entity con có thể đồng thời là FK tới entity cha. Ví dụ `UserProfile.user_id` vừa là PK của profile vừa tham chiếu `users.id`.
+In a lifecycle-dependent one-to-one relationship, a child entity's PK can simultaneously be an FK to the parent entity. For instance, `UserProfile.user_id` is both the PK of the profile and references `users.id`.
 
 ```sql
 CREATE TABLE users (
@@ -859,7 +859,7 @@ CREATE TABLE user_profiles (
 );
 ```
 
-Mapping có thể dùng `@MapsId` để gắn identifier con vào quan hệ:
+The mapping can use `@MapsId` to bind the child identifier to the association:
 
 ```java
 @Entity
@@ -886,66 +886,66 @@ public class UserProfile {
 }
 ```
 
-`User` là entity có mapping `@Id Long id` tương ứng bảng `users`; lớp đó được giả định đã khai báo. `@MapsId` nói rằng ID của profile được suy ra từ ID của User gắn với quan hệ. Đây là ví dụ **derived identifier**, khác với hai bảng tự sinh ID độc lập.
+`User` is an entity with an `@Id Long id` mapping corresponding to the `users` table; that class is assumed to be already declared. `@MapsId` specifies that the profile's ID is derived from the ID of the associated `User`. This is an example of a **derived identifier**, distinct from two tables independently generating their own IDs.
 
-Với composite key, `@MapsId("orderId")` có thể gắn một thành phần `@EmbeddedId` tới quan hệ `Order` tương ứng. Khi triển khai, tên thuộc tính phải khớp với class ID và mapping FK; cách dùng này giúp tránh giữ hai trường `orderId` độc lập không đồng bộ với `order`.
+With a composite key, `@MapsId("orderId")` can bind an `@EmbeddedId` component to the corresponding `Order` association. When implementing, the attribute name must match the ID class and FK mapping; this avoids maintaining two independent `orderId` fields that could drift out of sync with `order`.
 
-## 12. Primary key và identifier trong quá trình update/delete
+## 12. Primary Key and Identifier During Updates and Deletes
 
-Hibernate sử dụng giá trị identifier để định vị row. Với optimistic locking, Hibernate còn dùng `version` hoặc cơ chế lock tương ứng:
+Hibernate uses the identifier value to locate the row. With optimistic locking, Hibernate also uses `version` or an equivalent locking mechanism:
 
 ```sql
--- Minh họa với Book id = 101, version cũ = 3
+-- Example with Book id = 101, old version = 3
 UPDATE books
-SET title = 'Hibernate nâng cao',
+SET title = 'Advanced Hibernate',
     version = 4
 WHERE id = 101 AND version = 3;
 ```
 
-Nếu transaction khác đã cập nhật version từ 3 lên 4, lệnh update trên có thể ảnh hưởng 0 hàng. Hibernate dùng kết quả đó để phát hiện optimistic lock conflict. **Identifier** xác định hàng; **version** kiểm soát xung đột giữa các lần chỉnh sửa.
+If another transaction already updated the version from 3 to 4, the update above may affect 0 rows. Hibernate uses that result to detect an optimistic lock conflict. The **identifier** locates the row; the **version** controls conflicts between edits.
 
-Tương tự với `DELETE`, Hibernate dùng identifier và có thể đưa điều kiện version khi entity được versioned. Điều này khác với quy tắc `ON DELETE CASCADE` ở database hoặc cascade của ORM; các cơ chế cascade xác định quan hệ với những hàng khác, không thay đổi ý nghĩa định danh của hàng mục tiêu.
+Similarly, for `DELETE`, Hibernate uses the identifier and may include the version condition when the entity is versioned. This differs from database `ON DELETE CASCADE` rules or ORM cascades; cascade mechanisms govern relationships with other rows, without changing the identifying meaning of the target row.
 
-### Tại sao không sửa @Id sau khi persist?
+### Why Must @Id Not Be Modified After Persist?
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 Book book = session.get(Book.class, 101L);
-// Không cung cấp setter id để biến 101 thành 202.
+// Do not expose an id setter to turn 101 into 202.
 ```
 
-Persistence context đã lập ánh xạ `(Book, 101) → object`. Việc cố thay ID thành 202 trái với ý nghĩa entity identity bất biến và có thể khiến Hibernate báo lỗi identifier bị thay đổi, làm hỏng tham chiếu FK hoặc gây khó khăn cho trạng thái cache. Nếu domain cần một mã “đổi được”, mã đó nên là business attribute riêng thay vì identifier kỹ thuật.
+The persistence context has already mapped `(Book, 101) → object`. Attempting to change the ID to 202 violates immutable entity identity and can cause Hibernate to throw an identifier-altered error, corrupt FK references, or disrupt cache state. If the domain needs a "changeable" code, that code should be a separate business attribute rather than the technical identifier.
 
-Với entity có composite PK, thay một thành phần khóa cũng là thay identity; cần thận trọng như thay toàn bộ PK.
+For entities with a composite PK, changing one key component also changes the identity; exercise the same caution as changing the entire PK.
 
-## 13. Định danh có ý nghĩa gì khi dùng find(), getReference() và query?
+## 13. What Does an Identifier Mean When Using find(), getReference(), and Queries?
 
-### find/get: nạp dữ liệu theo ID
+### find/get: Loading Data by ID
 
 ```java
 Book book = entityManager.find(Book.class, 101L);
 ```
 
-Trả về managed Book nếu có row, thường là `null` khi không tìm thấy; trước khi truy vấn database, provider có thể kiểm tra persistence context và cache theo mapping.
+Returns a managed `Book` if a row exists, typically `null` if not found; before querying the database, the provider may check the persistence context and cache according to the mapping.
 
-Trong Hibernate native:
+In native Hibernate:
 
 ```java
 Book book = session.get(Book.class, 101L);
 ```
 
-### getReference: nhận reference theo ID, có thể lazy
+### getReference: Obtaining a Reference by ID, Potentially Lazy
 
 ```java
 Book reference = entityManager.getReference(Book.class, 101L);
 ```
 
-Đây có thể là proxy hoặc đối tượng enhanced được biểu diễn bằng identifier mà chưa load tất cả field. Truy cập các thuộc tính khác có thể phát sinh SQL; nếu ID không tồn tại, lỗi có thể xuất hiện khi state cần tải, và một số provider có thể kiểm tra sớm. Không dùng `getReference()` như phép kiểm tra chắc chắn rằng bản ghi tồn tại.
+This may be a proxy or enhanced object represented by the identifier without loading all fields immediately. Accessing other attributes may trigger SQL; if the ID does not exist, an error may surface when state needs to be loaded, and some providers may check earlier. Do not use `getReference()` as a definitive existence check for a record.
 
-Ví dụ khi cần đặt FK của một quan hệ mà không cần đọc nội dung của entity cha, reference theo ID có thể hữu ích; tuy nhiên database FK vẫn quyết định việc tham chiếu tới ID không tồn tại có hợp lệ không.
+For example, when you need to set an association's FK without reading the parent entity's contents, a reference by ID can be helpful; however, the database FK still determines whether referencing a nonexistent ID is valid.
 
-### Query theo business key là một việc khác
+### Querying by Business Key Is a Different Operation
 
 ```java
 Book book = entityManager.createQuery(
@@ -955,46 +955,46 @@ Book book = entityManager.createQuery(
         .getSingleResult();
 ```
 
-Query này tra theo ISBN, rồi nếu trả về entity, Hibernate gắn entity vào persistence context theo **@Id** của hàng tìm được. Predicate `isbn` không khiến ISBN trở thành primary key. Cần ràng buộc uniqueness nếu method giả định kết quả tối đa một hàng.
+This query looks up by ISBN, and if an entity is returned, Hibernate attaches it to the persistence context under the **@Id** of the found row. The `isbn` predicate does not turn ISBN into a primary key. A uniqueness constraint is needed if the method assumes at most one row is returned.
 
-## 14. SQL PRIMARY KEY và ràng buộc thực tế trong database
+## 14. SQL PRIMARY KEY and Actual Database Constraints
 
-Annotation Hibernate định nghĩa mô hình ORM, còn database cưỡng chế toàn vẹn dữ liệu theo DDL và privileges. Sự khác nhau quan trọng:
+Hibernate annotations define the ORM model, while the database enforces data integrity based on DDL and privileges. An important distinction:
 
 ```java
 @Id
 private Long id;
 ```
 
-và:
+and:
 
 ```sql
 CONSTRAINT pk_books PRIMARY KEY (id)
 ```
 
-Lệnh Java nói Hibernate dùng `id` làm identifier. Constraint SQL bảo đảm hàng trong bảng thực sự không có `id` rỗng/trùng. Trong hệ thống đã có schema, việc thêm annotation **không tự sửa DDL** trừ khi cấu hình schema management được phép tạo/cập nhật.
+The Java annotation tells Hibernate to use `id` as the identifier. The SQL constraint ensures rows in the table genuinely cannot have a null or duplicate `id`. In an existing schema, adding the annotation **does not automatically modify DDL** unless schema management is configured to create/update it.
 
-**Các ràng buộc khác cũng không hoán đổi với PK:**
+**Other constraints are also not interchangeable with PK:**
 
-- `UNIQUE(isbn)` ngăn hai hàng trùng ISBN theo semantics của database, nhưng không tự chọn ISBN thành identifier của Hibernate.
-- `FOREIGN KEY(author_id)` ngăn một số tham chiếu không hợp lệ, nhưng không làm `author_id` thành PK của `books`.
-- `NOT NULL(title)` bảo vệ một invariant của cột, không liên quan trực tiếp đến identity.
-- `@Version` bảo vệ các xung đột cập nhật, không tự tạo primary key tổng hợp `(id, version)`.
+- `UNIQUE(isbn)` prevents two rows from sharing an ISBN according to database semantics, but does not make ISBN Hibernate's identifier.
+- `FOREIGN KEY(author_id)` prevents certain invalid references, but does not make `author_id` the PK of `books`.
+- `NOT NULL(title)` protects a column invariant, unrelated directly to identity.
+- `@Version` guards against update conflicts; it does not create a composite primary key `(id, version)`.
 
-Khi Hibernate báo lỗi từ database như duplicate key, foreign-key violation hoặc not-null violation, nguyên nhân thuộc nhóm integrity constraint. Nên xử lý exception trong transaction, rollback khi cần và trả thông điệp nghiệp vụ thích hợp. Không dựa vào việc `HashSet` đã ngăn duplicate để loại bỏ unique constraint trên database.
+When Hibernate reports database errors such as duplicate key, foreign-key violation, or not-null violation, the cause belongs to integrity constraints. Handle the exception within the transaction, roll back as needed, and return an appropriate business error. Do not rely on a `HashSet` preventing duplicates as an excuse to omit database unique constraints.
 
-## 15. Khóa chính trong hệ thống nhiều tenant hoặc nhiều database
+## 15. Primary Keys in Multi-Tenant or Multi-Database Systems
 
-Trong multi-tenancy, chỉ nhìn `id=101` có thể không đủ để mô tả bản ghi trên toàn hệ thống:
+In multi-tenancy, looking solely at `id=101` may be insufficient to describe a record system-wide:
 
 ```text
 Tenant A / database A: books.id = 101
 Tenant B / database B: books.id = 101
 ```
 
-Hai hàng này khác nhau về ý nghĩa dù cùng ID. Cơ chế multi-tenancy của Hibernate có thể đưa tenant identifier vào context định danh, cách chọn connection hoặc schema/database phụ thuộc chiến lược triển khai.
+These two rows differ in meaning despite having the same ID. Hibernate's multi-tenancy mechanisms can incorporate the tenant identifier into the identity context, connection selection, or schema/database depending on the deployment strategy.
 
-Nếu chia tenant trong **cùng một bảng**, có thể thiết kế PK ghép:
+If tenants share **the same table**, a composite PK can be designed:
 
 ```sql
 CREATE TABLE tenant_books (
@@ -1005,71 +1005,71 @@ CREATE TABLE tenant_books (
 );
 ```
 
-Nhưng cũng có hệ thống chọn ID toàn cục duy nhất và unique constraint riêng cho tenant. Cách chọn ảnh hưởng đến FK, index, phân quyền, API và cơ chế query. Không giả định Hibernate tự bảo vệ mọi truy vấn khỏi lộ dữ liệu khác tenant chỉ vì entity có field `tenantId`; chiến lược multi-tenancy và kiểm soát truy cập phải được cấu hình đúng.
+Alternatively, some systems choose globally unique IDs with separate tenant unique constraints. This choice impacts FKs, indexes, authorization, APIs, and query mechanisms. Do not assume Hibernate automatically protects every query from leaking cross-tenant data just because an entity has a `tenantId` field; the multi-tenancy strategy and access control must be properly configured.
 
-Một identifier UUID toàn cục cũng không tự thay thế kiểm tra `tenant_id` khi nhận một request có ID từ client.
+A globally unique UUID identifier likewise does not replace checking `tenant_id` when receiving a request containing a client-supplied ID.
 
-## 16. PK được sinh không phải số thứ tự nghiệp vụ
+## 16. Generated PKs Are Not Business Sequence Numbers
 
-Với `IDENTITY` hoặc `SEQUENCE`, giá trị tăng dần thường có **khoảng trống**:
+With `IDENTITY` or `SEQUENCE`, incrementing values frequently have **gaps**:
 
 ```text
-Tx A lấy sequence 1001 → INSERT → COMMIT
-Tx B lấy sequence 1002 → INSERT → ROLLBACK
-Tx C lấy sequence 1003 → INSERT → COMMIT
+Tx A gets sequence 1001 → INSERT → COMMIT
+Tx B gets sequence 1002 → INSERT → ROLLBACK
+Tx C gets sequence 1003 → INSERT → COMMIT
 
-Các row tồn tại: 1001, 1003
-Không có row 1002
+Existing rows: 1001, 1003
+No row 1002
 ```
 
-Các giá trị sequence đã cấp có thể không được hoàn lại sau rollback. Việc cache hoặc cấp phát trước một vùng ID cũng tạo bước nhảy. Vì vậy:
+Allocated sequence values are typically not reclaimed after rollback. Caching or preallocating an ID range also creates jumps. Therefore:
 
-- Đừng dùng `id` như số thứ tự hóa đơn bắt buộc liên tiếp không gap.
-- Đừng giả định ID lớn hơn luôn có `createdAt` muộn hơn trong mọi mô hình phân tán/transaction.
-- Đừng dùng `MAX(id) + 1` để cấp khóa trong ứng dụng có nhiều transaction; có race condition.
-- Đừng xuất dữ liệu nhạy cảm chỉ vì client đoán ra ID tuần tự; API vẫn cần kiểm tra authorization.
+- Do not use `id` as an invoice sequence number required to be gapless.
+- Do not assume a larger ID always has a later `createdAt` across every distributed/transactional model.
+- Do not use `MAX(id) + 1` to issue keys in an application with concurrent transactions; it causes race conditions.
+- Do not expose sensitive data merely because a client can guess sequential IDs; APIs must still check authorization.
 
-Nếu domain cần mã chứng từ theo quy định riêng, hãy thiết kế **document number** là trường có quy trình cấp số riêng, độc lập với PK kỹ thuật. Những yêu cầu “không trùng”, “theo năm” hoặc “không được có khoảng trống” cần phân tích transaction, lock và vận hành cụ thể; không thể đạt được chỉ bằng `GenerationType.IDENTITY`.
+If the domain needs document numbers governed by specific regulations, design a **document number** field with its own numbering workflow, independent of the technical PK. Requirements like "no duplicates", "per year", or "gapless" require specific transaction, locking, and operational analysis; they cannot be achieved solely through `GenerationType.IDENTITY`.
 
-## 17. Hiệu năng và lựa chọn generator
+## 17. Performance and Generator Selection
 
-Identifier đi vào PK index, foreign key và SQL join. Một vài tác động đáng chú ý:
+Identifiers appear in the PK index, foreign keys, and SQL joins. Several notable impacts:
 
-| Quyết định | Tác động có thể có | Cách cân nhắc |
+| Decision | Potential Impact | Considerations |
 |---|---|---|
-| `BIGINT` PK | Kích thước index nhỏ, dễ join | Hợp với hệ thống một DB hoặc generator tập trung |
-| UUID PK | Dễ tạo ID ở nhiều node | Xem xét kiểu cột, thứ tự khóa, UUID version và index database |
-| `IDENTITY` | DB cấp ID lúc insert | Có thể hạn chế JDBC insert batching |
-| `SEQUENCE` với pool allocation | Ít round trip để cấp ID | Cần đồng bộ sequence increment, generator optimizer |
-| Composite PK nhiều cột | FK/join dài hơn, index lớn hơn | Chỉ chọn khi các thành phần đúng là identity |
-| Business key làm PK | Dễ đọc ở SQL, ít cột kỹ thuật | Thay đổi domain key ảnh hưởng FK, migration và equality |
+| `BIGINT` PK | Small index size, easy to join | Fits single-DB systems or centralized generators |
+| UUID PK | Easy to generate IDs across multiple nodes | Evaluate column type, key ordering, UUID version, and database indexes |
+| `IDENTITY` | DB issues ID at insert time | Can restrict JDBC insert batching |
+| `SEQUENCE` with pool allocation | Fewer round trips to issue IDs | Requires synchronizing sequence increment and generator optimizer |
+| Multi-column composite PK | Longer FKs/joins, larger indexes | Choose only when components truly constitute identity |
+| Business key as PK | Readable in SQL, fewer technical columns | Changing domain keys affects FKs, migrations, and equality |
 
-Với hàng triệu bản ghi, lựa chọn PK có thể ảnh hưởng kích thước các index phụ và chi phí join. Không chỉ đo SQL insert; hãy xét cả số FK, mức độ update, cache, cách phân trang và yêu cầu phân phối ID.
+With millions of rows, PK choice can affect secondary index sizes and join costs. Do not measure SQL inserts alone; also consider FK counts, update frequency, caching, pagination strategy, and ID distribution requirements.
 
-Nếu dùng JDBC batching để chèn nhiều entity, việc chọn `SEQUENCE` với chiến lược phân bổ hợp lý có thể thuận lợi hơn `IDENTITY`. Tuy nhiên batching phụ thuộc nhiều điều kiện khác như `hibernate.jdbc.batch_size`, trật tự câu lệnh, driver và kiểu association. Chuyển generator trên database đang có dữ liệu phải thực hiện qua migration cẩn trọng, đặc biệt khi số sequence hiện tại cần vượt mọi ID đã lưu.
+If using JDBC batching to insert many entities, choosing `SEQUENCE` with a proper allocation strategy can be more advantageous than `IDENTITY`. However, batching depends on many other conditions such as `hibernate.jdbc.batch_size`, statement ordering, drivers, and association types. Switching generators on a database with existing data must be done via careful migration, especially ensuring the current sequence value exceeds all previously stored IDs.
 
-## 18. Những lỗi định danh thường gặp
+## 18. Common Identifier Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Hai object cùng ID nhưng `==` false | Hai session tạo hai Java object | So sánh ID/equality phù hợp, phân biệt reference identity |
-| `HashSet.contains(entity)` false sau persist | `hashCode()` đổi vì generated ID từ null thành giá trị | Dùng hash ổn định hoặc business key thật sự bất biến |
-| Hai entity mới có `id=null` bị xem là bằng nhau | `equals()` chỉ so `Objects.equals(id, other.id)` | Với generated ID, hai transient entity khác reference không được mặc nhiên bằng nhau |
-| Duplicate key violation ở insert | ID cấp trùng hoặc unique business key xung đột | Dựa vào constraint DB; sửa generator/migration, xử lý race |
-| Hibernate không tạo ID | `@GeneratedValue` thiếu/sai hoặc schema chưa đúng generator | Kiểm tra strategy, type, dialect và DDL |
-| Identifier changed exception | Code cố thay `@Id` của managed entity | Không sửa PK; tách business attribute có thể thay đổi |
-| Query theo ISBN trả nhiều hàng | Thiếu unique constraint hoặc dữ liệu cũ bị trùng | Ràng buộc DB, chuẩn hóa dữ liệu và domain key |
-| `getReference()` tạo object nhưng sau đó lỗi | Reference chưa xác minh bản ghi tồn tại | Dùng `find()/get()` khi cần kiểm tra tồn tại |
-| Chuyển DB, ID bắt đầu lại từ 1 | Sequence/identity chưa đồng bộ với dữ liệu migrate | Cập nhật generator sequence start phù hợp trong migration |
-| `merge()` gây cập nhật không mong muốn | Dùng detached object như payload và sao chép toàn bộ state | Tải managed entity rồi áp dụng những field được phép |
-| FK trỏ sai hàng/tenant | ID không đủ scope hoặc thiếu tenant constraint | Thiết kế PK/FK và tenant isolation theo scope nhất quán |
-| Composite ID truy vấn không khớp | Class ID thiếu equality, tên/kiểu cột sai | Mapping `@EmbeddedId`/`@IdClass` khớp PK thực tế |
-| Dùng ID làm số chứng từ nhưng bị gap | Sequence/identity không gapless | Tách số chứng từ khỏi PK |
-| Dùng record DTO như entity | Record là dữ liệu giá trị, không có managed lifecycle như entity thông thường | Mapping entity bằng class phù hợp; record cho projection |
+| Two objects have the same ID but `==` is false | Two sessions created two Java objects | Compare IDs/equality appropriately; distinguish reference identity |
+| `HashSet.contains(entity)` is false after persist | `hashCode()` changed because generated ID went from null to a value | Use a stable hash or a truly immutable business key |
+| Two new entities with `id=null` are treated as equal | `equals()` only checks `Objects.equals(id, other.id)` | With generated IDs, two transient entities with different references must not automatically be equal |
+| Duplicate key violation on insert | Duplicate ID issued or unique business key conflict | Rely on DB constraints; fix generator/migration, handle races |
+| Hibernate does not generate an ID | Missing/incorrect `@GeneratedValue` or schema lacks matching generator | Check strategy, type, dialect, and DDL |
+| Identifier changed exception | Code attempted to modify `@Id` of a managed entity | Do not mutate PKs; separate mutable business attributes |
+| Query by ISBN returns multiple rows | Missing unique constraint or dirty legacy data | Enforce DB constraints, normalize data and domain keys |
+| `getReference()` creates an object that fails later | Reference did not verify record existence | Use `find()/get()` when existence verification is needed |
+| After DB migration, IDs restart from 1 | Sequence/identity not synchronized with migrated data | Update generator sequence start appropriately in migration |
+| `merge()` causes unwanted updates | Treating detached object as payload and copying entire state | Load managed entity and apply only permitted fields |
+| FK points to wrong row/tenant | ID lacks sufficient scope or missing tenant constraint | Design PK/FK and tenant isolation consistently by scope |
+| Composite ID lookup fails to match | ID class missing equality, wrong column names/types | Align `@EmbeddedId`/`@IdClass` mapping with actual PK |
+| Using ID as document number produces gaps | Sequence/identity is not gapless | Decouple document number from PK |
+| Using a record DTO as an entity | Records are value data without normal entity managed lifecycle | Map entities with proper classes; use records for projections |
 
-## 19. Một ví dụ nghiệp vụ xuyên suốt: tạo và tra cứu sách
+## 19. An End-to-End Business Example: Creating and Looking Up a Book
 
-Giả sử `Book` có `id` sinh tự động, `isbn` duy nhất và `version` dùng optimistic locking. Tầng nghiệp vụ tạo sách:
+Suppose `Book` has an auto-generated `id`, a unique `isbn`, and a `version` for optimistic locking. Service layer for creating books:
 
 ```java
 import org.hibernate.Session;
@@ -1090,7 +1090,7 @@ public final class BookService {
                 Book book = new Book(isbn, title); // transient
                 session.persist(book);            // managed
 
-                tx.commit();                     // commit thành công
+                tx.commit();                     // commit succeeded
                 return book.getId();
             } catch (RuntimeException | Error failure) {
                 if (tx.isActive()) {
@@ -1128,83 +1128,83 @@ public final class BookService {
 }
 ```
 
-Quá trình của `createBook()`:
+Flow of `createBook()`:
 
 ```text
 new Book(isbn, title)
-    → Java object mới, id=null, trạng thái TRANSIENT
+    → New Java object, id=null, TRANSIENT state
     → session.persist(book)
-    → Hibernate quản lý Book trong persistence context
-    → Generator cấp id (thời điểm tùy IDENTITY/SEQUENCE/...)
-    → SQL INSERT + database kiểm tra PK, UNIQUE(isbn), NOT NULL
+    → Hibernate manages Book in the persistence context
+    → Generator assigns id (timing depends on IDENTITY/SEQUENCE/...)
+    → SQL INSERT + database checks PK, UNIQUE(isbn), NOT NULL
     → tx.commit()
-    → row tồn tại sau khi commit thành công
-    → session.close(), Book thành detached
-    → trả về Long id để các nghiệp vụ khác truy xuất
+    → row exists after successful commit
+    → session.close(), Book becomes detached
+    → returns Long id for other operations to retrieve
 ```
 
-Lưu ý thiết kế API: trả về ID sau khi commit thành công và xử lý trường hợp unique constraint/transaction commit lỗi. Nếu dùng `@Version`, Hibernate còn chịu trách nhiệm kiểm soát version trong các lần cập nhật sau đó. Không sử dụng `id` do client cung cấp để bỏ qua kiểm tra quyền truy cập bản ghi.
+API design note: return the ID after a successful commit and handle unique constraint or transaction commit failures. If `@Version` is used, Hibernate also checks version during subsequent updates. Do not use a client-supplied `id` to bypass record access-control checks.
 
-Trong tầng HTTP có thể trả về DTO thay vì entity:
+At the HTTP layer, a DTO can be returned instead of the entity:
 
 ```java
 public record BookCreatedResponse(Long id, String isbn) {}
 ```
 
-`BookCreatedResponse` có field tên `id` nhưng **không là Hibernate entity**. Nó chỉ là value object truyền kết quả. Hibernate quản lý `Book` nhờ mapping `@Entity + @Id`, không dựa vào sự tồn tại của thuộc tính trùng tên trong bất kỳ class Java nào.
+`BookCreatedResponse` has a field named `id`, yet it **is not a Hibernate entity**. It is merely a value object carrying results. Hibernate manages `Book` via the `@Entity + @Id` mapping, not based on the presence of a similarly named property in any Java class.
 
-## 20. Cách suy luận đúng khi thiết kế một khóa thực thể
+## 20. How to Reason Properly When Designing an Entity Key
 
-Hãy trả lời theo thứ tự:
+Answer in order:
 
-**Bước 1 — Định danh nghiệp vụ là gì?** Một cuốn sách, một bản sao vật lý, một đơn hàng, hay một dòng đơn hàng? Nếu ISBN xác định ấn bản nhưng nghiệp vụ quản lý nhiều bản sao, dùng ISBN làm PK của bản sao sẽ sai.
+**Step 1 — What is the business identity?** A book title, a physical copy, an order, or an order line? If ISBN identifies an edition but the business manages multiple physical copies, using ISBN as the copy's PK is wrong.
 
-**Bước 2 — Có khóa tự nhiên thực sự duy nhất và bất biến không?** Nếu không, dùng surrogate key và bổ sung unique constraint cho những thuộc tính nghiệp vụ cần duy nhất. Nếu natural key thay đổi được, tránh biến nó thành PK hoặc cơ sở duy nhất của equality.
+**Step 2 — Is there a truly unique and immutable natural key?** If not, use a surrogate key and add unique constraints on business attributes that require uniqueness. If a natural key can change, avoid turning it into a PK or the sole basis for equality.
 
-**Bước 3 — Database lưu PK kiểu nào?** `BIGINT`, `UUID`, chuỗi mã hay composite PK? Quyết định ảnh hưởng index, FK, migration và số lượng dữ liệu.
+**Step 3 — Which type will the database store for the PK?** `BIGINT`, `UUID`, string code, or composite PK? This decision affects indexes, FKs, migrations, and data volume.
 
-**Bước 4 — Ai cấp ID và khi nào?** `IDENTITY`, `SEQUENCE`, UUID generator hay external ID? Kiểm tra thời điểm phát sinh ID và nhu cầu JDBC batching.
+**Step 4 — Who issues the ID and when?** `IDENTITY`, `SEQUENCE`, UUID generator, or external ID? Check when the ID is generated and whether JDBC batching is needed.
 
-**Bước 5 — Hibernate ánh xạ đúng khóa chưa?** `@Id` hoặc `@EmbeddedId`/`@IdClass`, getter/field access, loại dữ liệu và schema phải nhất quán.
+**Step 5 — Has Hibernate mapped the key correctly?** `@Id` or `@EmbeddedId`/`@IdClass`, getter/field access, data types, and schema must be consistent.
 
-**Bước 6 — Java equality cần mang nghĩa nào?** Chỉ làm việc trong một session có thể giữ reference equality. Nếu entity được so sánh qua session hoặc đặt trong hash collections, cần hợp đồng `equals()/hashCode()` ổn định, tương thích ID strategy và proxy.
+**Step 6 — What semantics should Java equality have?** Working solely within one session may keep reference equality. If entities are compared across sessions or placed into hash collections, a stable `equals()/hashCode()` contract compatible with the ID strategy and proxies is required.
 
-**Bước 7 — Khóa có phải được bảo vệ trên mọi đường ghi?** Database phải có PK/FK/unique constraints và kiểm soát quyền; `@Id`, `@NaturalId` hoặc Java `equals()` không tự giải quyết race condition hay truy cập trái phép.
+**Step 7 — Is the key protected across all write paths?** The database must have PK/FK/unique constraints and access control; `@Id`, `@NaturalId`, or Java `equals()` alone do not solve race conditions or unauthorized access.
 
-## 21. Sơ đồ kết nối toàn bộ kiến thức
+## 21. Diagram Connecting All Concepts
 
 ```text
-             MÔ HÌNH NGHIỆP VỤ
-         "Một Book là thực thể nào?"
+             BUSINESS MODEL
+         "Which entity is a Book?"
                       │
           ┌───────────┴───────────┐
           │                       │
-       Key kỹ thuật         Business / natural key
-       @Id Long id          @NaturalId String isbn
+     Technical Key         Business / natural key
+     @Id Long id           @NaturalId String isbn
           │                       │
           ▼                       ▼
     DATABASE SCHEMA          UNIQUE(isbn)
-    PRIMARY KEY(id)          (không thay PK)
+    PRIMARY KEY(id)          (does not replace PK)
           │
-          ├──── FOREIGN KEY từ bảng khác
+          ├──── FOREIGN KEY from other tables
           │
           ▼
     HIBERNATE IDENTITY MAP
     (entity type, id, scope/tenant)
           │
-          ├── một managed instance / key trong Session
-          ├── dirty checking / SQL UPDATE/DELETE theo key
-          └── @Version nếu cần kiểm soát xung đột
+          ├── one managed instance / key per Session
+          ├── dirty checking / SQL UPDATE/DELETE by key
+          └── @Version if conflict control is needed
           │
           ▼
     JAVA OBJECTS
-    ==             : cùng reference?
-    equals()       : cùng thực thể theo quy tắc Java?
-    hashCode()     : ổn định khi dùng Set/Map?
+    ==             : same reference?
+    equals()       : same entity by Java rules?
+    hashCode()     : stable when used in Set/Map?
           │
           ▼
     DTO / PROJECTION
-    có thể mang id, nhưng không thành managed entity
+    may carry id, but does not become a managed entity
 ```
 
-Điểm cốt lõi là **khóa chính ở database** cung cấp tính duy nhất cho hàng dữ liệu, **identifier mapping của Hibernate** nối hàng đó với lifecycle và identity map của ORM, còn **định danh/equality trong Java** xác định cách các object được so sánh trong bộ nhớ. Ba tầng này liên quan chặt chẽ nhưng mỗi tầng giải quyết một loại vấn đề riêng. Thiết kế đúng ranh giới giúp tránh lỗi duplicate key, sửa nhầm entity, hash collection sai sau `persist()` và các giả định không chính xác khi chuyển dữ liệu giữa nhiều session.
+The core takeaway is that the **database primary key** provides row uniqueness, **Hibernate's identifier mapping** connects that row to the ORM's lifecycle and identity map, and **Java identity/equality** governs how objects are compared in memory. These three layers are closely linked, yet each solves a distinct problem. Designing clear boundaries prevents duplicate key errors, accidental entity edits, broken hash collections after `persist()`, and inaccurate assumptions when passing data across sessions.

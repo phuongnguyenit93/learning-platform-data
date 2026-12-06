@@ -1,108 +1,108 @@
-# Ảnh hưởng của lớp ghi, volume và logging đến sử dụng đĩa
+# Impact of the Writable Layer, Volumes, and Logging on Disk Usage
 
-Một container chạy vài tuần rồi máy báo `No space left on device`. Người vận hành kiểm tra image: chỉ vài trăm MiB. Họ xóa container và tạo lại, dung lượng đĩa giảm tạm thời nhưng chẳng bao lâu lại đầy. Lần khác, xóa container không giúp gì vì dữ liệu đang nằm trong **named volume**; hoặc `docker ps --size` hiển thị lớp ghi nhỏ nhưng file log `json-file` đã tăng lên nhiều GiB.
+A container runs for several weeks and suddenly the machine reports `No space left on device`. The operator checks the image: only a few hundred MiB. They delete and recreate the container, freeing disk space temporarily—yet soon it fills up again. Another time, deleting the container helps nothing because the data lives in a **named volume**; or `docker ps --size` reports a tiny writable layer while a `json-file` log file has grown to many GiB.
 
-Đó là lý do **giới hạn tài nguyên đĩa của Docker phải được phân tích theo từng vùng lưu trữ**. Image layers, writable container layer, named volume, bind mount, log driver và BuildKit cache có vòng đời, công cụ đo và cách giải phóng dung lượng khác nhau. Không có một con số “kích thước container” nào đại diện chính xác cho tất cả những thứ này.
+That is why **Docker disk resource usage must be analyzed by storage area**. Image layers, the container writable layer, named volumes, bind mounts, logging drivers, and BuildKit cache each have distinct lifecycles, measurement tools, and cleanup methods. No single "container size" metric accurately represents all of them.
 
-Bài thuộc chương **Giới hạn tài nguyên** của module Docker. Nội dung kết nối kiến thức về image/layer, persistent storage, logging, BuildKit/Buildx và vận hành Docker Engine để giúp bạn **phân loại, đo, đặt giới hạn và xử lý rủi ro hết đĩa mà không xóa nhầm dữ liệu cần giữ**.
+This lesson belongs to the **Resource Limits** chapter of the Docker module. It connects images/layers, persistent storage, logging, BuildKit/Buildx, and Docker Engine operations so you can **classify, measure, bound, and troubleshoot disk-full risks without accidentally deleting data you need to keep**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt dữ liệu của **image layers**, **writable layer**, **named/anonymous volume**, **bind mount**, **tmpfs**, **container logs** và **build cache**.
-2. Giải thích cơ chế **copy-on-write (CoW)**, `copy-up`, `whiteout` và lý do sửa/xóa file ở lớp ghi có thể gây tốn dung lượng bất ngờ.
-3. Hiểu vì sao ghi vào volume hoặc bind mount không được tính như ghi vào writable layer, dù cả hai đều là thao tác filesystem từ bên trong container.
-4. Nhận biết khác biệt giữa log ra `stdout/stderr` được logging driver quản lý và log file do ứng dụng tự ghi vào filesystem.
-5. Dùng `docker ps --size`, `docker inspect --size`, `docker system df -v`, `docker volume inspect`, `docker logs` và `docker buildx du` đúng mục đích.
-6. Cấu hình giới hạn/rotation của logging driver, hiểu phạm vi của quota writable layer và những giới hạn trên volume.
-7. Thực hành tạo dữ liệu ở ba nơi khác nhau, đo đạc và quan sát vòng đời của chúng sau khi xóa container.
-8. Chẩn đoán `ENOSPC`, hết inode hoặc đĩa ảo Docker Desktop đầy mà không tùy tiện chạy lệnh prune phá dữ liệu.
+1. Distinguish data stored in **image layers**, **writable layer**, **named/anonymous volumes**, **bind mounts**, **tmpfs**, **container logs**, and **build cache**.
+2. Explain **copy-on-write (CoW)**, `copy-up`, `whiteout`, and why modifying or deleting files in the writable layer can consume unexpected disk space.
+3. Understand why writing into a volume or bind mount is not counted as writable-layer usage, even though both are filesystem writes from inside the container.
+4. Distinguish logs written to `stdout/stderr` managed by a logging driver from log files written directly by the application to the filesystem.
+5. Use `docker ps --size`, `docker inspect --size`, `docker system df -v`, `docker volume inspect`, `docker logs`, and `docker buildx du` for their intended purposes.
+6. Configure logging driver limits/rotation, understand writable-layer quota scope, and recognize volume quota limitations.
+7. Practice writing data to three separate locations, measuring them, and observing their lifecycles after removing the container.
+8. Diagnose `ENOSPC`, inode exhaustion, or full Docker Desktop virtual disks without recklessly running destructive prune commands.
 
-## 1. Một container có nhiều nơi tiêu thụ tài nguyên đĩa
+## 1. A Container Consumes Disk Space in Multiple Places
 
-Khi nhìn từ trong container, ứng dụng chỉ thấy những đường dẫn như `/app`, `/data` hoặc `/var/log`. Nhưng ở phía Docker Engine, dữ liệu có thể thuộc những hệ thống khác nhau:
+From inside a container, an application only sees paths like `/app`, `/data`, or `/var/log`. From Docker Engine's perspective, however, that data may belong to completely different subsystems:
 
 ```mermaid
 flowchart TD
-    H["Docker host / Docker Desktop VM"] --> I["Image layers: dùng chung, chỉ đọc"]
+    H["Docker host / Docker Desktop VM"] --> I["Image layers: shared, read-only"]
     H --> W["Container writable layer"]
     H --> V["Named/anonymous volumes"]
-    H --> B["Bind mounts: đường dẫn host"]
+    H --> B["Bind mounts: host paths"]
     H --> L["Logging driver / log storage"]
     H --> C["BuildKit / Buildx cache"]
-    H --> T["Tmpfs: dữ liệu tạm trong bộ nhớ"]
-    I --> R["Root filesystem của container"]
+    H --> T["Tmpfs: temporary data in memory"]
+    I --> R["Container root filesystem"]
     W --> R
-    V --> M["Mount tại /data"]
-    B --> M2["Mount tại /workspace"]
-    T --> M3["Mount tại /run/tmp"]
+    V --> M["Mounted at /data"]
+    B --> M2["Mounted at /workspace"]
+    T --> M3["Mounted at /run/tmp"]
 ```
 
-| Loại dữ liệu | Sinh ra từ đâu? | Còn lại sau khi xóa container? | Cách quan sát chính |
+| Data Category | Where It Comes From | Survives Container Removal? | Primary Inspection Tools |
 | --- | --- | --- | --- |
-| **Image layers** | `docker pull`, `docker build`, base image và các layer build | Thường còn nếu image còn được lưu/tham chiếu | `docker image ls`, `docker system df -v` |
-| **Writable layer** của container | Ghi/sửa/xóa file tại đường dẫn không được mount đè | **Không**; bị loại khi xóa container | `docker ps --size`, `docker inspect --size` |
-| **Named volume** | Gắn volume để lưu dữ liệu độc lập | **Có** cho đến khi xóa volume | `docker volume ls/inspect`, `docker system df -v` khi driver hỗ trợ |
-| **Anonymous volume** | Volume không đặt tên ổn định, có thể do image `VOLUME` hoặc runtime | Tùy cách xóa container và chính sách; dễ thành dữ liệu mồ côi | `docker volume ls` và `docker inspect .Mounts` |
-| **Bind mount** | File/thư mục trên **host chạy daemon** | **Có**, vì dữ liệu nằm ngoài container | `docker inspect .Mounts`, công cụ dung lượng trên host |
-| **Container stdout/stderr logs** | Logging driver thu thập output của tiến trình | Thường gắn với vòng đời container đối với file-based logging; tùy driver/backend | `docker logs`, `docker inspect .LogPath` và cấu hình driver |
-| **Log file do app tự ghi** | `/var/log/app.log`, `/data/logs`... | Tùy file nằm ở writable layer, volume hay bind mount | Xác định đường dẫn mount, `du` và policy app |
-| **Build cache** | BuildKit, Buildx, layer/cache record | Có vòng đời riêng với container runtime | `docker buildx du`, `docker system df` |
-| **Tmpfs** | Docker `--tmpfs` hoặc `--mount type=tmpfs` | **Không bền vững** | Mounts, memory metrics; không coi là lưu trữ đĩa thông thường |
+| **Image layers** | `docker pull`, `docker build`, base images, and build layers | Usually yes while image remains stored/referenced | `docker image ls`, `docker system df -v` |
+| **Container writable layer** | Creating/modifying/deleting files at unmounted paths | **No**; discarded when container is removed | `docker ps --size`, `docker inspect --size` |
+| **Named volume** | Attached volume for independent data persistence | **Yes** until the volume itself is removed | `docker volume ls/inspect`, `docker system df -v` where driver supports it |
+| **Anonymous volume** | Volume without an explicit name, from image `VOLUME` or runtime | Depends on removal flags/policies; easily becomes orphaned data | `docker volume ls` and `docker inspect .Mounts` |
+| **Bind mount** | File/directory on the **host running the daemon** | **Yes**, because data resides outside the container | `docker inspect .Mounts`, host disk utilities |
+| **Container `stdout/stderr` logs** | Logging driver capturing process output | Usually tied to container lifecycle for file-based logging; varies by driver/backend | `docker logs`, `docker inspect .LogPath`, and driver config |
+| **App-written log files** | `/var/log/app.log`, `/data/logs`, etc. | Depends on whether path sits in writable layer, volume, or bind mount | Check mount paths, `du`, and app policy |
+| **Build cache** | BuildKit, Buildx, layer/cache records | Independent lifecycle from runtime containers | `docker buildx du`, `docker system df` |
+| **Tmpfs** | Docker `--tmpfs` or `--mount type=tmpfs` | **Not persistent** | Mounts, memory metrics; not treated as normal disk storage |
 
-Chú ý ký tự dấu mềm có thể xuất hiện trong từ “writable” trên một số bộ hiển thị; thuật ngữ kỹ thuật vẫn là **writable container layer**.
+Note that soft hyphens can occasionally render in "writable" on some displays; the technical term remains **writable container layer**.
 
-**Ba hiểu nhầm thường dẫn tới xóa nhầm dữ liệu:**
+**Three misconceptions that commonly cause accidental data loss:**
 
-- Xóa **container** có thể giải phóng writable layer và dữ liệu log file gắn với nó, nhưng **không xóa named volume**.
-- Xóa **image** không tự xóa những file nghiệp vụ trong volume.
-- Dọn **build cache** có thể giải phóng dung lượng build, nhưng không làm một file log runtime đang tăng trưởng ngừng ghi.
+- Removing a **container** frees its writable layer and container-bound log files, yet **does not delete named volumes**.
+- Removing an **image** does not automatically delete business data stored inside volumes.
+- Pruning **build cache** frees build space, yet does not stop a growing runtime log file from filling the disk.
 
-## 2. Image layer và writable layer: dữ liệu nhìn thấy không phải dữ liệu sở hữu riêng
+## 2. Image Layers and Writable Layer: Visible Data Is Not Exclusively Owned
 
-Image Docker thường được lưu theo cơ chế layer bất biến, có thể chia sẻ giữa nhiều image và container. Khi container bắt đầu chạy với storage driver hỗ trợ mô hình phân lớp (ví dụ OverlayFS/`overlay2` trên Linux), Docker cung cấp một góc nhìn root filesystem hợp nhất:
+Docker images are stored as immutable layers shared across multiple images and containers. When a container starts under a layered storage driver (such as OverlayFS/`overlay2` on Linux), Docker presents a unified root filesystem view:
 
 ```text
 Image base layer       ┐
-Image dependency layer │  Các lớp dưới: chỉ đọc
+Image dependency layer │  Lower layers: read-only
 Image application      ┘
-Container upper layer     Lớp trên: ghi riêng của container
+Container upper layer     Upper layer: container's private writes
                        ↓
-Merged filesystem mà process trong container nhìn thấy
+Merged filesystem visible to processes inside the container
 ```
 
-Khi ứng dụng đọc file `/app/config.json` vốn có trong image, thao tác đọc **không cần tạo bản sao file đó trong writable layer**.
+When the application reads `/app/config.json` from the image, reading **does not copy that file into the writable layer**.
 
-Khi ứng dụng tạo file mới `/tmp/output.txt` ở đường dẫn không bị volume/bind/tmpfs che, file mới sẽ được ghi vào writable layer.
+When the application creates a new file `/tmp/output.txt` at a path not masked by a volume, bind mount, or tmpfs, that file is written into the writable layer.
 
-### Copy-on-write và copy-up
+### Copy-on-Write and Copy-Up
 
-Giả sử image có một file `/app/data.bin` dung lượng 200 MiB ở lớp chỉ đọc. Container sửa vài byte trong file đó. Với OverlayFS thông thường, việc ghi vào file ở lower layer có thể khiến filesystem thực hiện **copy-up file sang upper layer trước khi sửa**.
+Suppose an image contains a 200 MiB file `/app/data.bin` in a read-only layer. The container modifies a few bytes in that file. Under typical OverlayFS behavior, writing to a lower-layer file can trigger a **copy-up of the entire file to the upper layer before modification**.
 
-Hệ quả: **sửa một phần nhỏ có thể làm writable layer tăng đáng kể** so với số byte thực tế mà ứng dụng thay đổi.
+Consequence: **editing a tiny slice can grow the writable layer dramatically** relative to the few bytes the application changed.
 
 ```mermaid
 flowchart LR
-    F["Image layer: /app/data.bin (200 MiB)"] -->|"Đọc"| R["Không cần copy"]
-    F -->|"Ghi vào file lower layer"| U["Copy-up sang upper layer"]
-    U --> M["Chỉnh nội dung"]
-    M --> S["Writable layer tăng dung lượng"]
+    F["Image layer: /app/data.bin (200 MiB)"] -->|"Read"| R["No copy needed"]
+    F -->|"Write to lower-layer file"| U["Copy-up to upper layer"]
+    U --> M["Modify contents"]
+    M --> S["Writable layer grows in size"]
 ```
 
-Mức tăng thực tế phụ thuộc storage driver, filesystem, kỹ thuật tối ưu và chế độ ghi. Không dùng ví dụ trên làm công thức cứng “mọi lần ghi đều nhân đôi 200 MiB”; nhưng nó giải thích vì sao **cập nhật database/file lớn ở writable layer thường không phải cách lưu dữ liệu dài hạn tốt**.
+Actual growth depends on the storage driver, filesystem, optimizations, and write mode. Do not treat this as a rigid formula that "every write doubles 200 MiB"; however, it explains why **updating databases or large files inside the writable layer is rarely good long-term storage design**.
 
-### Whiteout: xóa file không đồng nghĩa xóa bytes ở image layer
+### Whiteouts: Deleting a File Does Not Free Bytes in Image Layers
 
-Nếu file `/app/old-artifact.tar` đã nằm trong image layer, bạn chạy:
+If `/app/old-artifact.tar` already sits in an image layer and you run:
 
 ```bash
 rm /app/old-artifact.tar
 ```
 
-từ container, lớp ghi có thể lưu **whiteout** để che file ở lớp thấp hơn. File biến mất khỏi góc nhìn container, nhưng bytes ở image layer bất biến không được tự xóa.
+from inside the container, the upper layer records a **whiteout** hiding the lower-layer file. The file disappears from the container's view, yet bytes in the immutable image layer are not freed.
 
-Tương tự trong Dockerfile:
+Similarly, in a Dockerfile:
 
 ```dockerfile
 FROM alpine:3.21
@@ -110,42 +110,42 @@ RUN dd if=/dev/zero of=/big.bin bs=1M count=100
 RUN rm /big.bin
 ```
 
-Lớp chứa `/big.bin` đã được tạo trước đó vẫn có thể làm image lớn, dù lớp sau xóa file khỏi filesystem cuối. Để giảm image size, cần tránh thêm dữ liệu không cần ngay từ đầu, dọn file tạm **trong cùng một `RUN`** khi phù hợp, hoặc dùng **multi-stage build** để chỉ copy artifact cần thiết.
+The layer containing `/big.bin` created in the earlier step still bloats the image even though the next layer deletes it from the final view. To keep images small, avoid adding unneeded files in the first place, clean temporary files **within the same `RUN`** instruction where appropriate, or use **multi-stage builds** to copy only required artifacts.
 
-**Lưu ý:** các ví dụ này mô tả mô hình layered filesystems nói chung; chi tiết lưu trữ, metadata, số lớp và cách tính có thể khác giữa driver, BuildKit và Docker Engine image store.
+**Note:** these examples describe layered filesystems conceptually; exact storage details, metadata, layer counts, and accounting can differ by driver, BuildKit, and Docker Engine image store.
 
-## 3. Writable layer phình to bởi những loại ghi nào?
+## 3. What Causes the Writable Layer to Bloat?
 
-Các kiểu dữ liệu dễ làm writable layer tăng:
+Write patterns that commonly bloat the writable layer:
 
-1. File upload được lưu trong `/app/uploads` nhưng không mount volume.
-2. Database hoặc message queue lưu state vào thư mục mặc định trong container.
-3. Log ứng dụng ghi trực tiếp vào `/var/log/app.log` thay vì `stdout/stderr` hoặc volume được quản lý.
-4. Cache của package manager, compiler, thumbnail, model inference, temporary extraction.
-5. File được image cung cấp nhưng ứng dụng thường xuyên sửa, kích hoạt copy-up.
-6. File bị xóa sau khi đã được tạo và đang còn được một tiến trình mở; blocks có thể chưa được giải phóng cho tới khi file descriptor đóng.
-7. Lượng lớn file nhỏ làm **hết inode** dù tổng số GiB chưa cao.
+1. User uploads saved in `/app/uploads` with no mounted volume.
+2. Databases or message queues storing state in default container directories.
+3. Application logs written directly to `/var/log/app.log` instead of `stdout/stderr` or a managed volume.
+4. Package-manager, compiler, thumbnail, inference, or temporary extraction caches.
+5. Image-provided files modified frequently by the app, triggering copy-up.
+6. Deleted files still held open by an active process; blocks cannot be freed until the file descriptor closes.
+7. Huge numbers of small files **exhausting inodes** even while GiB usage looks modest.
 
-### Writable layer không phù hợp cho mọi dữ liệu
+### The Writable Layer Is Not Suitable for All Data
 
-Writable layer rất hữu ích cho một số file tạm của container nhưng:
+The writable layer works well for minor temporary container files, yet:
 
-- Thường có vòng đời ngắn gắn với container.
-- Hiệu năng ghi có thể chịu ảnh hưởng của union filesystem/copy-up.
-- Dễ tăng không kiểm soát nếu ghi dữ liệu nghiệp vụ mà không có rotation/retention.
-- Dữ liệu biến mất khi container bị xóa và tạo mới, trừ khi được sao lưu bên ngoài.
+- Its lifecycle is tightly coupled to the container.
+- Write performance can be affected by union filesystem / copy-up behavior.
+- It grows unbounded if business data is written without rotation or retention.
+- Data vanishes when the container is deleted and recreated unless backed up externally.
 
-Dữ liệu cần bền vững thường nên nằm ở **named volume, bind mount hoặc dịch vụ lưu trữ chuyên dụng** theo kiến trúc hệ thống. Dữ liệu thuần tạm có thể phù hợp với `tmpfs` nếu có giới hạn bộ nhớ và tính chất nhạy cảm phù hợp.
+Data requiring durability belongs in **named volumes, bind mounts, or dedicated external storage services** per your architecture. Purely temporary scratch data may fit `tmpfs` if memory bounds and sensitivity align.
 
-### Xóa container khác với dừng container
+### Removing vs. Stopping a Container
 
-`docker stop CONTAINER` dừng tiến trình nhưng giữ container cùng writable layer. `docker rm CONTAINER` xóa container và writable layer tương ứng. Nếu container được tạo với `--rm`, Docker tự xóa nó khi tiến trình kết thúc theo cơ chế runtime.
+`docker stop CONTAINER` halts the process while preserving the container and its writable layer. `docker rm CONTAINER` deletes the container and its writable layer. If started with `--rm`, Docker automatically removes the container when the process exits per runtime rules.
 
-Không giả định `docker restart` hoặc rebuild image tự xóa lớp ghi: một container vẫn là container cũ cho tới khi bị recreate/xóa.
+Never assume `docker restart` or rebuilding an image clears the writable layer: an existing container keeps its old writable layer until recreated or removed.
 
-## 4. Named volume: dữ liệu ở ngoài writable layer nhưng vẫn chiếm đĩa
+## 4. Named Volumes: Outside the Writable Layer, Still Consuming Disk
 
-Một named volume:
+A named volume:
 
 ```bash
 docker volume create app-data
@@ -154,46 +154,46 @@ docker run -d --name app \
   alpine:3.21 sleep 3600
 ```
 
-được Docker quản lý độc lập với root filesystem layer ghi của container. Khi ứng dụng ghi `/data/report.bin`, dữ liệu đó nằm ở **volume** (theo volume driver) chứ không phải writable layer của container.
+is managed by Docker independently of the container's root filesystem writable layer. When the app writes `/data/report.bin`, that data resides in the **volume** (managed by the volume driver), not in the container's writable layer.
 
-Điều này giúp:
+Benefits:
 
-- Giữ dữ liệu khi thay thế/recreate container.
-- Tách vòng đời ứng dụng và vòng đời dữ liệu.
-- Tránh một số đặc tính copy-up của ghi file trong image layer khi dùng volume phù hợp.
-- Có thể dùng volume cho nhiều container khi application-level consistency và quyền cho phép.
+- Preserves data across container replacement/recreation.
+- Decouples application lifecycle from data lifecycle.
+- Avoids layered copy-up penalties when writing inside the volume.
+- Can be attached to multiple containers when app-level consistency and permissions permit.
 
-**Nhưng volume không hề miễn phí**: file DB, index, WAL, backup, cache và log nằm trong volume vẫn dùng dung lượng của storage backend.
+**However, volumes are not free storage**: DB files, indexes, WALs, backups, caches, and logs inside a volume still consume space on the storage backend.
 
-### Một volume cũ không được reset khi nâng cấp image
+### An Existing Volume Is Not Reset on Image Upgrade
 
-Nếu container cũ ghi 20 GiB vào volume và bạn xóa container rồi chạy image mới với cùng volume, 20 GiB đó vẫn tồn tại. Nó có thể còn được ứng dụng sử dụng, hoặc là file lỗi thời cần retention/migration riêng.
+If an old container wrote 20 GiB into a volume and you remove the container and launch a new image with the same volume, those 20 GiB remain. They may still be actively used by the app, or be stale files needing separate retention/migration.
 
-Với volume trống gắn lên một thư mục image đã có file, Docker có thể copy nội dung image vào volume trong lần khởi tạo theo hành vi mặc định. Volume đã có dữ liệu sẽ che nội dung bên dưới đường dẫn mount. Vì vậy một quá trình nâng cấp image không tự dọn file cũ trong volume.
+When an empty volume is mounted over an image directory containing files, Docker may populate the volume from the image on initial creation by default. A non-empty volume masks whatever sits underneath that mount path in the image. Thus upgrading an image does not automatically clean up stale files inside a volume.
 
-### Named và anonymous volume
+### Named vs. Anonymous Volumes
 
-- **Named volume:** tên rõ ràng, ví dụ `app-data`, dễ tham chiếu khi tạo lại container.
-- **Anonymous volume:** Docker tạo tên/ID ngẫu nhiên; có thể còn sót lại sau khi container bị xóa nếu không được xóa cùng container hoặc bởi công cụ điều phối.
+- **Named volumes:** explicit names like `app-data`, easy to reference across container recreations.
+- **Anonymous volumes:** random names/IDs generated by Docker; can linger orphaned after container removal if not removed alongside the container or cleaned by orchestration.
 
-Dùng `docker inspect CONTAINER --format '{{json .Mounts}}'` để biết thực tế đang mount loại gì. Trong Compose, việc dùng `docker compose down -v` có thể xóa volumes được khai báo và dữ liệu đi cùng. Không dùng `-v` trong thao tác dọn nếu mục tiêu là giữ database.
+Run `docker inspect CONTAINER --format '{{json .Mounts}}'` to see exactly what mounts are attached. In Compose, `docker compose down -v` can delete declared volumes and their data. Never pass `-v` during cleanup if your goal is keeping database data.
 
-### Volume có được Docker đặt giới hạn dung lượng mặc định không?
+### Does Docker Enforce a Default Size Quota on Volumes?
 
-Một local named volume thông thường **không tự có quota theo MiB/GiB chỉ vì đặt tên**. Nó dùng không gian lưu trữ của hệ thống và có thể làm đầy filesystem nơi Docker hoặc volume driver lưu dữ liệu.
+A typical local named volume **does not have a MiB/GiB quota automatically just for having a name**. It draws from underlying host storage and can fill the filesystem where Docker or the volume driver stores data.
 
-Muốn giới hạn, bạn có thể cần:
+To enforce limits, you may need:
 
-- Quota từ filesystem/storage backend hoặc volume plugin hỗ trợ.
-- Chính sách ứng dụng (giới hạn upload, retention, WAL/log cleanup, database capacity planning).
-- Tách volume sang filesystem riêng và giám sát.
-- Quy hoạch dung lượng/backup theo nhu cầu triển khai.
+- Quotas from the underlying filesystem, storage backend, or a supporting volume plugin.
+- Application-level policies (upload caps, retention, WAL/log cleanup, database capacity planning).
+- Placing volumes on dedicated filesystems with monitoring.
+- Capacity and backup planning matched to deployment needs.
 
-`docker run --memory` là giới hạn **bộ nhớ**, không phải quota kích thước volume.
+`docker run --memory` limits **RAM**, not volume disk size.
 
-## 5. Bind mount: dữ liệu ở host, có thể không được cộng vào Docker disk usage
+## 5. Bind Mounts: Host Data That May Be Excluded From Docker Disk Usage
 
-Bind mount trỏ tới thư mục/file trên **host chạy Docker daemon**:
+A bind mount points directly to a file or directory on the **host running the Docker daemon**:
 
 ```bash
 docker run --rm \
@@ -201,70 +201,70 @@ docker run --rm \
   alpine:3.21 ls /data
 ```
 
-Đường dẫn `/srv/app-data` phải tồn tại trên Linux daemon host của ví dụ; không mặc định laptop CLI có cùng filesystem nếu đang dùng remote Docker context hoặc Docker Desktop VM.
+`/srv/app-data` must exist on the Linux daemon host in this example; do not assume your laptop CLI shares that filesystem when using a remote Docker context or Docker Desktop VM.
 
-Một file 5 GiB được tạo tại `/data/big.bin` trong container có thể thực chất là file 5 GiB của `/srv/app-data` trên host. Các con số `docker ps --size` hay `docker system df` **không nhất thiết tính nó vào writable layer hoặc local volume managed by Docker**.
+A 5 GiB file written to `/data/big.bin` inside the container is actually a 5 GiB file in `/srv/app-data` on the host. Outputs of `docker ps --size` or `docker system df` **do not necessarily include it in the writable layer or Docker-managed local volumes**.
 
-### Những trường hợp dễ nhầm
+### Commonly Confused Cases
 
-| Tình huống | Dữ liệu tính vào đâu? |
+| Scenario | Where Is the Space Counted? |
 | --- | --- |
-| Container tạo `/data/a.txt`, `/data` là bind mount | Filesystem chứa đường dẫn source trên Docker daemon host |
-| Container tạo `/data/a.txt`, `/data` là named volume | Storage backend của volume |
-| Container tạo `/data/a.txt`, không có mount tại `/data` | Writable layer của container, trừ trường hợp mount khác |
-| Container ghi `/run/cache.tmp`, `/run` là tmpfs | Tmpfs, chủ yếu tài nguyên bộ nhớ; dữ liệu không bền |
-| Container ghi log tới `/data/logs/app.log`, `/data` là volume | Volume; không phải file container log do driver quản lý |
-| Container in log ra `stdout` | Logging driver quản lý theo cấu hình Engine/container |
+| Container creates `/data/a.txt`, `/data` is a bind mount | Filesystem holding the source path on the Docker daemon host |
+| Container creates `/data/a.txt`, `/data` is a named volume | Storage backend of that volume |
+| Container creates `/data/a.txt`, no mount at `/data` | Container writable layer (unless under another mount) |
+| Container writes `/run/cache.tmp`, `/run` is tmpfs | Tmpfs, primarily memory resources; non-persistent data |
+| Container logs to `/data/logs/app.log`, `/data` is a volume | Volume; not a driver-managed container log file |
+| Container prints logs to `stdout` | Logging driver per Engine/container configuration |
 
-Một volume/bind mount có thể nằm trên **ổ đĩa vật lý khác** với Docker Root Dir. Vì thế cần kiểm tra filesystem thực tế bằng các công cụ trên host và backend storage tương ứng.
+A volume or bind mount can live on a **different physical disk** from Docker's Root Dir. Always inspect the real backing filesystem using host/storage-backend tools.
 
-### Docker Desktop và đĩa ảo
+### Docker Desktop and Virtual Disks
 
-Với Docker Desktop, nhiều dữ liệu images/containers/cache/volumes nằm trong **disk image của Linux VM**. Dung lượng file đĩa ảo nhìn từ macOS/Windows không nhất thiết bằng tổng “kích thước logic” mà Docker CLI hiển thị. Xóa image hoặc container có thể giải phóng không gian **trong filesystem VM** nhưng việc host thu hồi dung lượng đĩa ảo còn phụ thuộc cơ chế reclaim/compaction của phiên bản Desktop.
+With Docker Desktop, images, containers, caches, and volumes typically live inside a **Linux VM disk image**. The virtual disk file size seen from macOS/Windows does not always match the "logical size" totals shown by the Docker CLI. Removing images or containers frees space **inside the VM's filesystem**, while reclaiming host disk space depends on Desktop version compaction/reclaim behavior.
 
-Không truy cập và xóa thủ công file trong vùng dữ liệu VM để “ép” lấy lại dung lượng; dùng công cụ quản trị được Docker Desktop hỗ trợ và xác nhận dữ liệu quan trọng đã được backup.
+Never browse into VM data directories to manually delete files to "force" space recovery; use Docker Desktop's supported management tools and ensure critical data is backed up.
 
-## 6. Docker logs: stdout/stderr có vòng đời khác log file của ứng dụng
+## 6. Docker Logs: `stdout/stderr` Lifecycle vs. App Log Files
 
-Docker thu thập output của tiến trình container qua **logging driver** được cấu hình. Ứng dụng ghi:
+Docker collects container process output via a configured **logging driver**. Output written by an app like:
 
 ```sh
 echo "request completed"
 echo "warning: retry" >&2
 ```
 
-đến `stdout/stderr` có thể được Docker thu thập, lưu cục bộ hoặc gửi đến backend khác tùy driver. `docker logs` thường dùng để đọc các log mà logging driver hỗ trợ.
+to `stdout/stderr` can be captured by Docker, stored locally, or forwarded to an external backend depending on the driver. `docker logs` reads logs when supported by the logging driver.
 
-Ngược lại, nếu ứng dụng tự ghi:
+Conversely, if an app writes directly:
 
 ```sh
 echo "request completed" >> /var/log/my-app.log
 ```
 
-thì đây là **file trong filesystem**. Vị trí lưu thuộc writable layer, volume hoặc bind mount tùy nơi `/var/log/my-app.log` thực sự trỏ tới. Docker không tự áp dụng các `--log-opt` của logging driver lên file tùy ý này.
+that is a **regular file inside the filesystem**. It lands in the writable layer, a volume, or a bind mount depending on where `/var/log/my-app.log` resolves. Docker does not apply logging driver `--log-opt` settings to arbitrary files like this.
 
-### Bốn trường hợp cần phân biệt
+### Four Cases to Distinguish
 
-| App ghi log ở đâu? | Ai quyết định retention? | Dùng đĩa ở đâu? |
+| Where App Logs Go | Who Controls Retention? | Where Disk Space Is Used? |
 | --- | --- | --- |
-| `stdout/stderr` + `json-file` | Docker logging driver và cấu hình rotation | File log thuộc Docker daemon storage |
-| `stdout/stderr` + `local` | Docker local logging driver (có rotation mặc định) và tùy chọn | Docker daemon storage |
-| `stdout/stderr` + `journald` hoặc external driver | Journald/collector/backend và cơ chế cache của Engine nếu có | Tùy backend; có thể ngoài Docker Root Dir |
-| File `/data/logs/app.log` | Ứng dụng/sidecar/logrotate hoặc chính sách storage | Writable layer hoặc volume/bind mount theo đường dẫn |
+| `stdout/stderr` + `json-file` | Docker logging driver and rotation options | Log files under Docker daemon storage |
+| `stdout/stderr` + `local` | Docker `local` logging driver (default rotation) and options | Docker daemon storage |
+| `stdout/stderr` + `journald` or external driver | Journald/collector/backend and Engine dual-logging cache if enabled | Depends on backend; may be outside Docker Root Dir |
+| File `/data/logs/app.log` | App/sidecar/`logrotate` or storage policy | Writable layer or volume/bind mount per path |
 
-**Quan trọng:** logging driver có thể gửi log ra syslog, journald, fluentd hoặc dịch vụ ngoài. Dùng `docker logs` trên một số driver có điều kiện hoặc tính năng đọc lại/dual logging cache; không nên khẳng định một lệnh đọc luôn có đầy đủ toàn bộ lịch sử log.
+**Important:** logging drivers can ship logs to syslog, journald, fluentd, or external services. Using `docker logs` on some drivers has caveats or relies on dual-logging caches; do not assume one `docker logs` command always holds full log history.
 
-### Driver `json-file` và nguy cơ tăng không giới hạn
+### The `json-file` Driver and Unbounded Growth Risk
 
-Ở nhiều cấu hình Docker Engine, driver mặc định là `json-file` nhằm hỗ trợ các công cụ Docker và khả năng tương thích. Theo mặc định, `json-file` có thể **không giới hạn kích thước log bằng rotation** nếu người vận hành chưa cấu hình `max-size`/`max-file` phù hợp.
+In many Docker Engine setups, the default driver is `json-file` for broad tooling compatibility. By default, `json-file` may **apply no size-based rotation limits** unless operators explicitly configure `max-size` and `max-file`.
 
-Ví dụ một service in 100 KiB/s liên tục ra stdout tạo xấp xỉ 8,64 GiB dữ liệu log thô trong một ngày, chưa tính metadata và overhead. Đó là **tốc độ ghi minh họa**, không phải quy tắc kích thước thật của mọi logging driver.
+For example, a service printing 100 KiB/s continuously to stdout generates roughly 8.64 GiB of raw log data per day, before metadata and JSON framing overhead. That is an **illustrative write rate**, not a hard rule across all drivers.
 
-`docker ps --size` hiển thị dữ liệu liên quan writable layer, nhưng **không nên dựa vào nó để kết luận file log do Docker quản lý nhỏ**. Các chỉ số và cách phân bổ log khác nhau theo driver, Engine và backend.
+`docker ps --size` reports writable layer size, so **do not rely on it to conclude Docker-managed log files are small**. Accounting and storage paths vary by driver, Engine, and backend.
 
-## 7. Cấu hình rotation để logging không làm đầy đĩa
+## 7. Configuring Rotation So Logs Do Not Fill the Disk
 
-Khi dùng logging driver `json-file`, có thể giới hạn kích thước file log và số lượng file được giữ:
+When using the `json-file` logging driver, cap file size and retained file count:
 
 ```bash
 docker run --rm \
@@ -274,13 +274,13 @@ docker run --rm \
   alpine:3.21 sh -c 'echo "hello from stdout"'
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `max-size=10m`: ngưỡng kích thước cho một file log theo cơ chế driver.
-- `max-file=3`: số file log được giữ theo rotation policy của driver khi `max-size` được thiết lập.
-- Log cũ có thể bị loại theo chính sách; đây là **retention dựa vào kích thước**, không phải hệ thống archive bất biến.
+- `max-size=10m`: size threshold per log file under the driver's mechanism.
+- `max-file=3`: number of rotated log files retained when `max-size` is set.
+- Older logs may be discarded per policy; this is **size-based retention**, not an immutable archive.
 
-Để chọn driver `local`, vốn được thiết kế để lưu log cục bộ hiệu quả và có rotation theo mặc định:
+To pick the `local` driver, designed for efficient local log storage with default rotation:
 
 ```bash
 docker run --rm \
@@ -290,11 +290,11 @@ docker run --rm \
   alpine:3.21 sh -c 'echo "hello from local logger"'
 ```
 
-Dùng driver nào còn phụ thuộc yêu cầu truy xuất, khả năng đọc bởi `docker logs`, chính sách tập trung log và các công cụ của tổ chức.
+Which driver to pick depends on query requirements, `docker logs` compatibility, centralized logging policies, and organizational tooling.
 
-### Cấu hình daemon mặc định
+### Daemon Default Configuration
 
-Một ví dụ `daemon.json` về mặt nội dung:
+An example `daemon.json` snippet:
 
 ```json
 {
@@ -306,11 +306,11 @@ Một ví dụ `daemon.json` về mặt nội dung:
 }
 ```
 
-Đây chỉ là **đoạn cấu hình mẫu**, không phải hướng dẫn ghi đè file cấu hình Engine. Trong vận hành thực tế, quản trị viên cần hợp nhất với cấu hình daemon hiện có, kiểm tra khả năng driver, áp dụng restart/reload đúng cách và lên kế hoạch tránh gián đoạn.
+This is a **sample configuration snippet**, not an instruction to overwrite your Engine config blindly. In real operations, administrators must merge with existing daemon config, verify driver support, reload/restart cleanly, and schedule maintenance to avoid disruption.
 
-**Các giá trị của `log-opts` trong JSON phải là string.** Khi thay đổi default logging driver/options của daemon, các container **đã tồn tại không tự nhận lại cấu hình mới**; thường cần tạo lại container với cấu hình log mong muốn.
+**All values inside `log-opts` in JSON must be strings.** Changing the daemon's default logging driver/options **does not retroactively apply to existing containers**; containers generally must be recreated to pick up the new logging config.
 
-### Kiểm tra cấu hình hiện tại
+### Checking Current Configuration
 
 ```bash
 docker info --format '{{.LoggingDriver}}'
@@ -322,17 +322,17 @@ docker inspect CONTAINER \
   --format '{{.LogPath}}'
 ```
 
-`LogPath` phù hợp nhất để chẩn đoán file-based drivers khi Engine cung cấp đường dẫn tương ứng; nó có thể rỗng hoặc không đại diện toàn bộ log với driver khác. Với Docker Desktop, đường dẫn có thể nằm trong Linux VM, không phải path trực tiếp trong macOS/Windows.
+`LogPath` is most useful for diagnosing file-based drivers when the Engine exposes a path; it may be empty or incomplete for other drivers. On Docker Desktop, the path resolves inside the Linux VM, not directly on macOS/Windows.
 
-**Không tự sửa/xóa/truncate log file đang được Docker logging driver sử dụng.** Driver quản lý file và rotation; can thiệp thủ công có thể gây mất log, sai trạng thái file descriptor hoặc lỗi vận hành. Hãy chỉnh rotation/retention và recreate container có kiểm soát.
+**Never manually edit, delete, or truncate a log file actively held by a Docker logging driver.** The driver manages the file and rotation; manual tampering can cause lost logs, stale file descriptors, or runtime errors. Configure rotation/retention and recreate containers safely instead.
 
-## 8. Thực hành tự chứa: một container, ba nơi ghi dữ liệu
+## 8. Self-Contained Practice: One Container, Three Write Locations
 
-Thí nghiệm sử dụng **Alpine**, một named volume và một container tạm có log rotation riêng. Dữ liệu được tạo rất nhỏ: khoảng **64 KiB** ở writable layer, **128 KiB** trong volume và 20 dòng stdout.
+This experiment uses **Alpine**, one named volume, and one temporary container with custom log rotation. Data created is tiny: roughly **64 KiB** in the writable layer, **128 KiB** in the volume, and 20 stdout lines.
 
-Yêu cầu: Docker Engine/Desktop chạy Linux containers, quyền tải `alpine:3.21` nếu chưa có. Kiểm tra tên `disk-lab` và `disk-lab-data` **chưa được dự án khác sử dụng**. Nếu đã có, đổi tên trong toàn bộ lệnh, không xóa tài nguyên không thuộc lab.
+Requirements: Docker Engine/Desktop running Linux containers, permission to pull `alpine:3.21` if needed. Verify names `disk-lab` and `disk-lab-data` are **not already used by another project**. If taken, rename them across all commands—never delete resources outside the lab.
 
-### 8.1. Kiểm tra bối cảnh trước khi chạy
+### 8.1. Inspect Context Before Running
 
 ```bash
 docker context show
@@ -342,16 +342,16 @@ docker ps -a --filter name=disk-lab
 docker volume ls --filter name=disk-lab-data
 ```
 
-Ghi nhận trạng thái đĩa hiện tại:
+Capture current disk baseline:
 
 ```bash
 docker system df
 docker system df -v
 ```
 
-Đây là các phép quan sát. Chúng không làm sạch dữ liệu và không thay đổi Docker objects.
+These are read-only observations. They do not prune data or modify Docker objects.
 
-### 8.2. Tạo named volume và container lab
+### 8.2. Create the Named Volume and Lab Container
 
 ```bash
 docker volume create disk-lab-data
@@ -374,15 +374,15 @@ docker run -d --name disk-lab \
   '
 ```
 
-Ba thao tác có ý nghĩa khác nhau:
+The three writes land in different places:
 
-- `/work/writable.bin` thuộc **writable layer** vì không có mount ở `/work`.
-- `/data/persistent.bin` thuộc **named volume** `disk-lab-data`.
-- `echo "log-line=..."` ghi ra **stdout** và được Docker `json-file` logging driver quản lý.
+- `/work/writable.bin` goes to the **writable layer** because `/work` has no mount.
+- `/data/persistent.bin` goes to the **named volume** `disk-lab-data`.
+- `echo "log-line=..."` writes to **stdout**, managed by Docker's `json-file` logging driver.
 
-Giá trị `--log-opt` chỉ định rotation cho chính container lab, tránh phải sửa daemon config. 20 dòng log có thể chưa chạm ngưỡng 1 MiB, nên **đừng kỳ vọng thấy file rotation ngay trong thí nghiệm này**.
+The `--log-opt` flags configure rotation on the lab container directly without editing daemon config. Twenty log lines will not hit the 1 MiB threshold, so **do not expect to see file rotation triggered in this run**.
 
-### 8.3. Kiểm chứng file bên trong container
+### 8.3. Verify Files Inside the Container
 
 ```bash
 docker exec disk-lab sh -c '
@@ -393,13 +393,13 @@ docker exec disk-lab sh -c '
 docker logs --tail 25 disk-lab
 ```
 
-Bạn sẽ thấy hai file có kích thước logic gần 64 KiB và 128 KiB, cùng những dòng `log-line=...`.
+You will see two files of roughly 64 KiB and 128 KiB logical size, plus the `log-line=...` entries.
 
-Lệnh `du` bên trong container đo block usage của **đường dẫn trong filesystem đang nhìn thấy**, không cho biết một mình nó là writable layer, volume hay bind mount; bạn phải kết hợp **mount metadata** để phân loại.
+`du` inside the container measures block usage for **paths in the visible filesystem** without distinguishing writable layer vs. volume vs. bind mount on its own; combine it with **mount metadata** to classify accurately.
 
-Kết quả dung lượng physical trên ổ đĩa có thể khác số KiB logic do filesystem block size, metadata, CoW, nén hoặc cách cấp phát của backend.
+Physical disk allocation can differ from logical KiB due to filesystem block size, metadata, CoW, compression, or backend allocation behavior.
 
-### 8.4. Đo theo lớp trên Docker Engine
+### 8.4. Measure by Layer via Docker Engine
 
 ```bash
 docker ps --size --filter name=disk-lab
@@ -419,14 +419,14 @@ docker inspect disk-lab \
 docker system df -v
 ```
 
-Kỳ vọng ở mức khái niệm:
+Conceptual expectations:
 
-- Kích thước writable layer chủ yếu phản ánh file `/work/writable.bin` và những thay đổi khác trong lớp ghi, **không cộng toàn bộ volume 128 KiB**.
-- Volume `disk-lab-data` là một đối tượng khác, có thể được liệt kê ở phần local volumes của `docker system df -v`.
-- Logs do `json-file` quản lý được xem qua `docker logs`/`LogConfig`/`LogPath`, **không nên xem là một phần mặc nhiên được tính đầy đủ vào `SizeRw`**.
-- `SizeRootFs` hoặc “virtual size” có thể chứa kích thước image layers cùng lớp ghi; **không cộng nó như dung lượng tăng thêm cho mỗi container**, vì các lower layers được chia sẻ.
+- Writable layer size reflects `/work/writable.bin` and other upper-layer writes, **excluding the 128 KiB volume**.
+- Volume `disk-lab-data` appears as a separate object listed under local volumes in `docker system df -v`.
+- Logs managed by `json-file` are inspected via `docker logs`/`LogConfig`/`LogPath`, **not assumed to be fully included in `SizeRw`**.
+- `SizeRootFs` or "virtual size" combines image layers plus the writable layer; **do not add it per container**, since lower layers are shared.
 
-### 8.5. Xóa container, kiểm tra volume vẫn còn
+### 8.5. Remove the Container, Verify the Volume Persists
 
 ```bash
 docker rm -f disk-lab
@@ -435,9 +435,9 @@ docker volume ls --filter name=disk-lab-data
 docker volume inspect disk-lab-data
 ```
 
-Lúc này writable layer và log file gắn với container được Docker quản lý theo vòng đời container đã bị loại, nhưng volume vẫn tồn tại.
+Now the writable layer and container-scoped log file managed by Docker are gone, yet the volume remains.
 
-Kiểm tra dữ liệu còn nguyên bằng container mới:
+Verify data persists using a fresh container:
 
 ```bash
 docker run --rm \
@@ -448,38 +448,38 @@ docker run --rm \
   '
 ```
 
-Kết quả mong đợi: `VOLUME_DATA_PERSISTED`. File `/work/writable.bin` của container cũ không tự xuất hiện trong container mới.
+Expected output: `VOLUME_DATA_PERSISTED`. The old container's `/work/writable.bin` does not carry over into the new container.
 
-### 8.6. Dọn volume lab khi đã kiểm chứng
+### 8.6. Clean Up the Lab Volume After Verification
 
-**Chỉ chạy nếu đã xác nhận volume `disk-lab-data` thuộc bài lab và không có dữ liệu cần giữ:**
+**Run only after confirming `disk-lab-data` belongs solely to this lab and holds nothing to keep:**
 
 ```bash
 docker volume rm disk-lab-data
 ```
 
-Đây là thao tác **xóa dữ liệu** của volume, khác hoàn toàn với `docker rm`. Không dùng `docker volume prune` hoặc `docker system prune --volumes` chỉ để kết thúc bài học.
+This operation **permanently deletes volume data**, unlike `docker rm`. Never run `docker volume prune` or `docker system prune --volumes` just to wrap up an exercise.
 
-## 9. Đo dung lượng: chọn đúng công cụ cho đúng nguồn
+## 9. Measuring Space: Pick the Right Tool for Each Source
 
-Không có một lệnh Docker nào luôn thống kê đầy đủ mọi byte của image, logs, bind mounts, volume drivers và external logging systems trên mọi cấu hình.
+No single Docker command reports every byte across images, logs, bind mounts, volume drivers, and external logging backends in all configurations.
 
-| Công cụ | Nó cho biết gì? | Nó không đảm bảo gì? |
+| Tool | What It Reports | What It Does Not Guarantee |
 | --- | --- | --- |
-| `docker system df` | Thống kê dung lượng Docker objects như image, container, local volume, build cache ở mức Engine | Không đo tất cả bind mounts, external logs và mọi backend |
-| `docker system df -v` | Thống kê chi tiết hơn về images/containers/volumes/cache | Không thay `du`/`df` trên host |
-| `docker ps --size` | Size writable layer và virtual size theo cách Engine báo cáo | Không bao trọn dữ liệu volume, bind, logs |
-| `docker inspect --size` | `SizeRw` và `SizeRootFs` khi Engine hỗ trợ | Không phải báo cáo dung lượng vật lý toàn host |
-| `docker volume inspect NAME` | Driver, mountpoint/metadata của volume | Không luôn trả ra dung lượng data đã ghi |
-| `docker inspect CONTAINER .Mounts` | Mount loại nào, source/destination/RW | Không trực tiếp đo dung lượng file trong mount |
-| `docker inspect CONTAINER .LogPath` | Đường dẫn log khi driver cung cấp | Không phải lúc nào có file log local |
-| `docker logs --tail 100` | Nội dung log gần đây có thể đọc được | `--tail` **không giới hạn dung lượng log đang lưu** |
-| `docker buildx du` | Sử dụng cache của builder đang chọn | Không đo lượng dữ liệu runtime trong volumes |
-| `df -h` trên Linux host | Dung lượng và free space của filesystem | Không chỉ ra ngay đối tượng Docker gây đầy |
-| `df -i` trên Linux host | Dung lượng inode còn lại | Không thay byte usage; inode có thể cạn trước bytes |
-| `du -sh PATH` trên host | Block usage của một cây đường dẫn | Có thể bị quyền hạn, mount chồng, hardlink/sparse file ảnh hưởng |
+| `docker system df` | Engine-level disk usage for images, containers, local volumes, and build cache | Does not measure all bind mounts, external logs, or every backend |
+| `docker system df -v` | Detailed breakdown of images/containers/volumes/cache | Does not replace `du`/`df` on the host |
+| `docker ps --size` | Writable layer size and virtual size as reported by the Engine | Excludes volumes, bind mounts, and logs |
+| `docker inspect --size` | `SizeRw` and `SizeRootFs` when supported by the Engine | Not a physical disk report for the whole host |
+| `docker volume inspect NAME` | Driver, mountpoint, and volume metadata | Does not always report written data size |
+| `docker inspect CONTAINER .Mounts` | Mount types, sources, destinations, RW flags | Does not measure file sizes inside mounts |
+| `docker inspect CONTAINER .LogPath` | Log file path when provided by the driver | Not every driver produces a local log file |
+| `docker logs --tail 100` | Recent readable log lines | `--tail` **does not limit stored log size** |
+| `docker buildx du` | Cache usage of the currently selected builder | Does not measure runtime data in volumes |
+| `df -h` on Linux host | Filesystem capacity and free space | Does not pinpoint which Docker object filled it |
+| `df -i` on Linux host | Remaining free inodes | Separate from bytes; inodes can exhaust before bytes |
+| `du -sh PATH` on host | Block usage under a directory tree | Can be affected by permissions, over-mounts, hardlinks/sparse files |
 
-### Ví dụ kiểm tra trên Linux daemon host
+### Example Check on a Linux Daemon Host
 
 ```bash
 docker info --format '{{.DockerRootDir}}'
@@ -490,27 +490,27 @@ df -h
 df -i
 ```
 
-Sau khi xác định chính xác Docker Root Dir, bạn có thể đo dung lượng **trên host mà daemon chạy** bằng công cụ quản trị hệ thống, nhưng **không tự xóa hoặc sửa trực tiếp** các file trong vùng lưu trữ Docker Engine.
+After identifying the exact Docker Root Dir, you can measure space **on the host running the daemon** with OS admin tools—but **never manually delete or edit files inside Docker Engine's storage directory**.
 
-Docker Engine hiện đại có thể sử dụng các hình thức image store khác nhau (Docker-managed và containerd-based); đường dẫn cụ thể phụ thuộc phiên bản/config. Trên Desktop, filesystem daemon thường nằm trong Linux VM nên lệnh host macOS/Windows không truy cập trực tiếp cùng đường dẫn.
+Modern Docker Engine setups may use different image stores (Docker-managed vs. containerd-based); exact paths vary by version/config. On Desktop, the daemon's filesystem resides inside the Linux VM, so macOS/Windows host commands cannot inspect those paths directly.
 
-### Tại sao kích thước “virtual” không thể cộng thẳng?
+### Why "Virtual" Sizes Cannot Be Summed Directly
 
-Giả sử ba container cùng dùng image 800 MiB và mỗi container có 20 MiB writable layer. Một danh sách có thể cho “virtual size” xấp xỉ 820 MiB **trên mỗi container**, nhưng không có nghĩa ba bản image riêng tiêu thụ `3 × 800 MiB` trên đĩa.
+Suppose three containers share an 800 MiB image and each writes 20 MiB to its writable layer. A listing may show a "virtual size" of ~820 MiB **per container**, yet three separate 800 MiB copies are not stored on disk.
 
-Image layers bất biến có thể được **chia sẻ**. Để tìm chỗ có thể thu hồi, dùng thông tin **shared/unique/reclaimable** khi Engine cung cấp và xét reference còn giữ image/cache nào.
+Immutable image layers are **shared**. To identify reclaimable space, inspect **shared/unique/reclaimable** metrics where provided by the Engine and check which references still hold images or cache.
 
-## 10. Build cache và image không sử dụng: dung lượng tồn ngoài runtime container
+## 10. Build Cache and Unused Images: Storage Outside Runtime Containers
 
-Dockerfile build nhiều lần có thể tạo ra:
+Repeated Dockerfile builds accumulate:
 
-- Image layers mới.
-- Các stage trung gian và build cache records.
-- Cache mount của BuildKit như npm cache, Go build cache.
-- Artifact export, OCI tar, image trong registry.
-- Build contexts không bị `.dockerignore` loại trừ, có thể làm bước `COPY` và cache lớn hơn.
+- New image layers.
+- Intermediate stages and build cache records.
+- BuildKit cache mounts such as npm cache or Go build cache.
+- Exported artifacts, OCI tarballs, and registry images.
+- Unexcluded files in the build context (missing from `.dockerignore`), inflating `COPY` steps and cache.
 
-Kiểm tra:
+Inspect:
 
 ```bash
 docker system df -v
@@ -519,46 +519,46 @@ docker buildx ls
 docker buildx du
 ```
 
-`docker buildx du` phản ánh **cache của builder được chọn**. Một builder `docker-container` riêng có thể có cache khác với builder mặc định, và CI runner mới có thể giữ cache riêng. Dọn build cache có thể tăng không gian trống nhưng làm các build tiếp theo chậm hơn.
+`docker buildx du` reflects **the cache of the selected builder**. A separate `docker-container` builder maintains its own cache apart from the default builder, and fresh CI runners may keep separate caches. Pruning build cache frees space at the cost of slower subsequent builds.
 
-### Tối ưu image không phải giải pháp cho volume đang lớn
+### Shrinking an Image Will Not Shrink a Growing Volume
 
-Giả sử PostgreSQL lưu 50 GiB vào named volume. Việc giảm image runtime từ 800 MiB xuống 300 MiB **không làm 50 GiB database tự biến mất**. Bạn phải có chính sách data retention, vacuum/compaction hoặc lưu trữ chuyên dụng phù hợp với database, và phải bảo đảm tính nhất quán dữ liệu.
+Suppose PostgreSQL stores 50 GiB inside a named volume. Shrinking the runtime image from 800 MiB to 300 MiB **will not shrink the 50 GiB database**. You need data retention, vacuum/compaction, or appropriately sized storage tailored to the database while preserving consistency.
 
-Ngược lại, nếu dung lượng chủ yếu là BuildKit cache không còn cần dùng, bạn có thể đánh giá chính sách prune cache **đúng builder**, không cần can thiệp vào volume database.
+Conversely, if space is mostly consumed by stale BuildKit cache, evaluate cache pruning policies **for that specific builder** without touching database volumes.
 
-## 11. Đặt giới hạn tài nguyên: điều gì thật sự giới hạn đĩa?
+## 11. Setting Resource Limits: What Actually Limits Disk?
 
-Một số cờ Docker dễ bị hiểu nhầm:
+Several Docker flags are frequently misunderstood:
 
-| Cơ chế/cờ | Nó giới hạn gì? | Không phải giới hạn gì? |
+| Mechanism / Flag | What It Limits | What It Does Not Limit |
 | --- | --- | --- |
-| `--memory=512m` | Giới hạn memory của container theo cgroup khi được hỗ trợ | **Không** phải giới hạn 512 MiB volume/log |
-| `--cpus=2` | Hạn mức sử dụng CPU | Không giới hạn tốc độ tăng đĩa |
-| `--pids-limit` | Số tiến trình/tasks theo cgroup khi hỗ trợ | Không phải quota file hay inode |
-| `--device-read-bps`/`--device-write-bps` | Tốc độ I/O thiết bị ở môi trường hỗ trợ | Không đặt trần tổng số GiB lưu trên filesystem |
-| `--log-opt max-size` + `max-file` | Retention/rotation theo driver tương ứng | Không giới hạn file log tự ghi vào volume |
-| `--storage-opt size=...` | Có thể giới hạn writable container layer **chỉ với storage driver/backing filesystem hỗ trợ** | Không tự giới hạn named volume/bind mount/log backend |
-| Filesystem quota/volume driver quota | Giới hạn một dataset/filesystem/volume theo backend | Không mặc định do `docker run` cung cấp phổ quát |
-| Tmpfs size | Giới hạn kích thước mount tmpfs tương ứng | Không biến tmpfs thành persistent disk |
+| `--memory=512m` | Container memory via cgroups where supported | **Not** a 512 MiB volume/log limit |
+| `--cpus=2` | CPU usage quota | Does not cap disk growth rate |
+| `--pids-limit` | Process/task count via cgroups where supported | Not a file or inode quota |
+| `--device-read-bps`/`--device-write-bps` | Device I/O rate where supported | Does not cap total GiB stored on a filesystem |
+| `--log-opt max-size` + `max-file` | Driver-managed log rotation/retention | Does not limit log files the app writes into a volume |
+| `--storage-opt size=...` | Can cap the container writable layer **only with supporting storage drivers/filesystems** | Does not cap named volumes, bind mounts, or external log backends |
+| Filesystem quota / volume driver quota | Caps a dataset/filesystem/volume per backend | Not universally provided out of the box by `docker run` |
+| Tmpfs size | Caps that tmpfs mount's size | Does not turn tmpfs into persistent disk |
 
-### `--storage-opt size` không phổ quát
+### `--storage-opt size` Is Not Universal
 
-Docker có tùy chọn hạn mức storage của container trong một số môi trường, chẳng hạn:
+Docker offers a container storage-size option in specific environments, such as:
 
 ```bash
 docker run --storage-opt size=2G IMAGE ...
 ```
 
-**Không nên áp dụng nguyên lệnh trên trên mọi host.** Khả năng hỗ trợ phụ thuộc storage driver, backing filesystem và cấu hình quota. Ví dụ với `overlay2`, một số chế độ giới hạn kích thước yêu cầu XFS có project quotas (`pquota`/`prjquota`). Trên Docker Desktop, rootless hoặc driver khác, tùy chọn có thể không khả dụng hoặc có cách thực hiện khác.
+**Do not blindly apply that command on every host.** Support depends on the storage driver, backing filesystem, and quota setup. For `overlay2`, size limits typically require XFS with project quotas (`pquota`/`prjquota`). On Docker Desktop, rootless setups, or other drivers, the option may be unavailable or behave differently.
 
-Dù hoạt động, hạn mức này nhằm vào **writable layer**, không kiểm soát dung lượng của named volume, bind mount hoặc external logging driver.
+Even when supported, it targets the **writable layer**, not named volumes, bind mounts, or external logging drivers.
 
-**Quy tắc:** muốn hạn chế file upload trong `/data` thuộc volume, phải quản lý riêng volume/backend và chính sách ứng dụng; không chỉ đặt `--storage-opt`.
+**Rule:** to cap uploaded files inside `/data` on a volume, manage the volume/backend and application-level quotas directly; do not rely solely on `--storage-opt`.
 
-## 12. Docker Compose: volume bền vững và log rotation
+## 12. Docker Compose: Persistent Volumes and Log Rotation
 
-Ví dụ Compose dưới đây tách data path và cấu hình log driver:
+The Compose example below separates data paths and configures a logging driver:
 
 ```yaml
 services:
@@ -584,14 +584,14 @@ volumes:
   app-data:
 ```
 
-Phân tích:
+Analysis:
 
-- `/data/events.log` là **file trong volume**, **không** chịu giới hạn `max-size/max-file` của driver logging.
-- `echo "application ready"` in ra stdout, được driver `local` thu thập và rotate theo cấu hình.
-- Named volume `app-data` được giữ khi container được recreate, trừ khi bị xóa.
-- `logging.options` là chuỗi YAML trong ví dụ; hãy kiểm tra `docker compose config` trước khi chạy.
+- `/data/events.log` is a **file inside a volume**, so it is **not** governed by the logging driver's `max-size`/`max-file` limits.
+- `echo "application ready"` prints to stdout, which the `local` driver captures and rotates per configuration.
+- Named volume `app-data` persists across container recreations unless explicitly deleted.
+- `logging.options` values are YAML strings in this example; validate with `docker compose config` before running.
 
-Lệnh kiểm chứng trong môi trường lab:
+Verification commands in a lab environment:
 
 ```bash
 docker compose config
@@ -602,54 +602,54 @@ docker compose logs --tail 20
 docker compose exec app ls -lh /data/events.log
 ```
 
-Sau khi dừng:
+When stopping:
 
 ```bash
 docker compose down
 ```
 
-`down` thông thường không xóa named volume. **`docker compose down -v` có thể xóa cả named volume được khai báo cùng dữ liệu; không dùng trong production chỉ để giải phóng container/log.**
+Plain `down` preserves named volumes. **`docker compose down -v` can delete declared named volumes along with their data; never run it in production merely to clear containers or logs.**
 
-### Không nhầm `logging` với cấu hình ứng dụng
+### Do Not Confuse Compose `logging` With App Configuration
 
-Nếu ứng dụng có một cơ chế viết logfile riêng, hãy cấu hình rotation/retention của **ứng dụng hoặc log collector**. Docker Compose `logging` không tự chuyển file `/data/events.log` thành stdout, cũng không tự dọn thư mục log trong volume.
+If an app manages its own log files, configure rotation/retention in the **app itself or a log collector**. Docker Compose `logging` does not redirect `/data/events.log` to stdout, nor does it prune log directories inside volumes.
 
-Trong hệ thống nhiều service, cần hoạch định log volume, upload retention, database logs và Docker logging backend như những nguồn dung lượng tách biệt.
+In multi-service systems, plan log volumes, upload retention, database logs, and Docker's logging backend as distinct disk budgets.
 
-## 13. Khi đĩa đầy: quy trình điều tra không xóa nhầm dữ liệu
+## 13. When the Disk Fills Up: Investigating Without Deleting Needed Data
 
-Khi host phát sinh `No space left on device`, hãy phân loại rủi ro **trước khi chạy lệnh dọn**. Một lệnh prune có thể xóa image dùng để rollback, build cache cần cho CI hoặc dữ liệu volume chưa được backup.
+When a host hits `No space left on device`, classify risks **before running cleanup commands**. A reckless prune can wipe images needed for rollback, CI build caches, or unbacked-up volume data.
 
 ```mermaid
 flowchart TD
-    A["ENOSPC / disk usage cao"] --> B["Kiểm tra df -h và df -i trên daemon host"]
-    B --> C["docker system df -v và docker ps --size"]
-    C --> D{"Nguồn chiếm chỗ lớn nhất?"}
+    A["ENOSPC / high disk usage"] --> B["Run df -h and df -i on daemon host"]
+    B --> C["docker system df -v and docker ps --size"]
+    C --> D{"Largest space consumer?"}
     D -->|"Logs"| E["Inspect LogConfig/LogPath, rotation, collector"]
-    D -->|"Volume / bind"| F["Xác định dữ liệu nghiệp vụ, backup, retention"]
-    D -->|"Writable layer"| G["Xác định app ghi sai path hoặc copy-up"]
-    D -->|"Image / build cache"| H["Đánh giá image/cache không còn sử dụng"]
-    E --> I["Đặt giới hạn và kế hoạch giảm dữ liệu"]
+    D -->|"Volume / bind"| F["Identify business data, backups, retention"]
+    D -->|"Writable layer"| G["Check wrong write path or copy-up"]
+    D -->|"Image / build cache"| H["Evaluate unused images/cache"]
+    E --> I["Set limits and data-reduction plan"]
     F --> I
     G --> I
     H --> I
-    I --> J["Dọn có chọn lọc, theo dõi free bytes/inodes"]
+    I --> J["Clean selectively; monitor free bytes/inodes"]
 ```
 
-### Bước 1 – Xác định filesystem hoặc inode nào cạn
+### Step 1 – Identify Whether Bytes or Inodes Ran Out
 
-Trên Linux daemon host:
+On the Linux daemon host:
 
 ```bash
 df -h
 df -i
 ```
 
-Nếu disk còn trống nhưng inode bằng 0, có thể có rất nhiều file nhỏ. Việc tăng giới hạn log theo dung lượng không giải quyết trực tiếp một tập file nhỏ sinh ra vô hạn trong volume.
+If disk bytes remain free yet inodes hit 0, there are likely vast numbers of small files. Tightening size-based log limits will not fix an app generating endless tiny files inside a volume.
 
-Trên Docker Desktop, cũng kiểm tra **giới hạn/dung lượng đĩa ảo của Desktop** và không gian trống của host OS. Docker daemon chạy trong VM có thể báo đầy riêng ngay cả khi host vẫn còn dung lượng.
+On Docker Desktop, also inspect **Desktop's virtual disk limit/usage** and host OS free space. The Docker daemon inside the VM can run out of virtual disk space even when the host SSD has plenty of room.
 
-### Bước 2 – Phân loại nguồn Docker
+### Step 2 – Classify Docker Sources
 
 ```bash
 docker system df -v
@@ -658,9 +658,9 @@ docker volume ls
 docker buildx du
 ```
 
-Các con số không nhất thiết cộng lại thành toàn bộ `df -h` vì filesystem chứa nhiều dữ liệu ngoài Docker, còn bind mounts/log backends/đĩa ảo có cơ chế đo riêng.
+These totals will not sum neatly to `df -h` because filesystems hold non-Docker files, while bind mounts, external log backends, and virtual disks use separate accounting.
 
-### Bước 3 – Tìm container có log hoặc dữ liệu ghi bất thường
+### Step 3 – Find Containers With Abnormal Logs or Writes
 
 ```bash
 docker ps -a
@@ -672,7 +672,7 @@ docker inspect CONTAINER \
   --format '{{json .Mounts}}'
 ```
 
-Với container đang chạy và có công cụ:
+On a running container with shell tools:
 
 ```bash
 docker exec CONTAINER sh -c '
@@ -680,59 +680,59 @@ docker exec CONTAINER sh -c '
 '
 ```
 
-**Không tự diễn giải `du -sh /data` là writable layer.** Nếu `/data` là volume, dữ liệu đó thuộc volume. Hãy nhìn mount metadata trước.
+**Never blindly interpret `du -sh /data` as writable layer usage.** If `/data` is a volume, that usage belongs to the volume. Inspect mount metadata first.
 
-### Bước 4 – Quyết định hành động ít rủi ro nhất
+### Step 4 – Pick the Lowest-Risk Action
 
-| Đã xác định nguyên nhân | Hành động hợp lý | Cần tránh |
+| Identified Cause | Sensible Action | What to Avoid |
 | --- | --- | --- |
-| `json-file` logs tăng quá nhanh | Cấu hình rotation, giảm log không cần thiết, recreate container khi được phép | Tự truncate log file đang được daemon quản lý |
-| App ghi log vào writable layer | Chuyển log sang stdout/collector hoặc policy file log phù hợp | Chỉ restart rồi coi như đã giải quyết |
-| Database/volume tăng | Áp dụng retention/backup/compaction theo ứng dụng và capacity planning | Xóa volume hoặc file DB thủ công |
-| Bind mount chứa upload cũ | Xác định chủ dữ liệu và retention, backup rồi dọn có chọn lọc | Xóa cả thư mục mount vì `docker system df` không tính |
-| Build cache không còn cần | Dọn đúng builder theo chính sách, chấp nhận cold build sau đó | Prune toàn bộ không kiểm tra job CI |
-| Image cũ không còn tham chiếu | Đối chiếu khả năng rollback, xóa đúng image không dùng | Xóa tất cả images trên host đang vận hành |
-| Writable layer tăng vì app ghi sai path | Sửa mount/path và migrate dữ liệu trước recreate | `docker rm -f` trước khi backup dữ liệu cần giữ |
-| Disk Desktop VM phình lớn | Dùng quản lý disk/reclaim được Desktop hỗ trợ | Can thiệp file disk image trong khi Docker đang hoạt động |
+| `json-file` logs growing too fast | Configure rotation, reduce noisy logs, recreate container when permitted | Manually truncating log files managed by the daemon |
+| App logging into writable layer | Switch logs to stdout/collector or proper log-file policy | Simply restarting and calling it fixed |
+| Database/volume growing | Apply retention/backup/compaction per app and capacity plan | Deleting volumes or DB files manually |
+| Bind mount holding old uploads | Identify data owner and retention, back up, then clean selectively | Wiping the mounted directory just because `docker system df` ignores it |
+| Obsolete build cache | Prune the specific builder per policy, accepting slower cold builds | Pruning everything without checking CI jobs |
+| Unreferenced old images | Verify rollback needs, delete specific unused images | Deleting all images on a live host |
+| Writable layer bloated by wrong path | Fix mount/path and migrate data before recreating | Running `docker rm -f` before backing up needed data |
+| Desktop VM disk image bloated | Use Desktop-supported disk management/reclaim | Editing VM disk files while Docker runs |
 
-**Bước 5 – Kiểm chứng kết quả:** đo lại `df -h`, `df -i`, `docker system df -v` và những log/volume đã xử lý; quan sát tốc độ tăng sau sửa đổi. Đừng dừng ở việc đĩa vừa giảm vài GiB, vì một tiến trình vẫn ghi không kiểm soát sẽ làm đầy trở lại.
+**Step 5 – Verify the Outcome:** re-check `df -h`, `df -i`, `docker system df -v`, and affected logs/volumes; watch growth rates after fixing. Do not stop just because a few GiB were freed—an unfixed writer will fill the disk again.
 
-## 14. Các lệnh dọn tài nguyên: phân biệt phạm vi tác động
+## 14. Cleanup Commands: Distinguishing Blast Radius
 
-| Lệnh | Đối tượng nhắm tới | Rủi ro |
+| Command | Target Objects | Risk |
 | --- | --- | --- |
-| `docker rm CONTAINER` | Container đã dừng và writable layer/log gắn với container | Mất dữ liệu chưa được lưu bên ngoài container |
-| `docker rm -f CONTAINER` | Buộc dừng và xóa container | Gián đoạn ứng dụng, nguy cơ mất dữ liệu chưa flush |
-| `docker container prune` | Containers đã dừng theo phạm vi lệnh | Xóa lớp ghi của container đã dừng, có thể còn cần điều tra |
-| `docker image prune` | Images không còn được dùng theo tiêu chí lệnh | Có thể mất image local cần để rollback |
-| `docker builder prune` | Build cache của builder backend phù hợp | Build kế tiếp chậm, có thể mất cache phục vụ CI |
-| `docker buildx prune --builder NAME` | Cache của builder Buildx chỉ định | Cần biết đúng builder và retention |
-| `docker volume rm NAME` | Một volume đã xác định | **Mất dữ liệu volume** |
-| `docker volume prune` | Những volume không được dùng theo tiêu chí lệnh | Có thể xóa dữ liệu không gắn container nhưng cần giữ |
-| `docker compose down` | Dừng/xóa containers và networks thuộc project theo chính sách Compose | Gián đoạn dịch vụ; volumes thường còn |
-| `docker compose down -v` | Thêm volumes được Compose quản lý/anonymous volumes tương ứng | **Có thể mất dữ liệu nghiệp vụ** |
-| `docker system prune --volumes` | Nhiều loại tài nguyên không được dùng theo phạm vi lệnh, gồm volumes phù hợp | Phạm vi rộng, dễ xóa dữ liệu quan trọng |
+| `docker rm CONTAINER` | Stopped container and its writable layer/logs | Loses data not stored outside the container |
+| `docker rm -f CONTAINER` | Force-stops and removes container | Service disruption, risk of losing unflushed writes |
+| `docker container prune` | Stopped containers matching filter | Deletes writable layers of stopped containers you might still need to inspect |
+| `docker image prune` | Unused images matching filter | May delete local images needed for rollback |
+| `docker builder prune` | Build cache of the matching builder backend | Slows future builds; may wipe CI cache |
+| `docker buildx prune --builder NAME` | Cache of the specified Buildx builder | Must target the right builder and retention |
+| `docker volume rm NAME` | One specified volume | **Permanent volume data loss** |
+| `docker volume prune` | Unused volumes matching filter | May wipe unattached volumes holding needed data |
+| `docker compose down` | Stops/removes project containers and networks per Compose rules | Service downtime; named volumes normally survive |
+| `docker compose down -v` | Also removes Compose-managed/anonymous volumes | **Can destroy business data** |
+| `docker system prune --volumes` | Broad sweep of unused resources including eligible volumes | Wide blast radius; easy to delete critical data |
 
-Đặc biệt, **“không có container đang gắn” không có nghĩa một volume không còn cần dùng**. Volume có thể là backup, dữ liệu cho service đã tắt tạm hoặc khối dữ liệu chờ migration.
+In particular, **"no container currently attached" does not mean a volume is unneeded**. It may hold backups, data for a temporarily stopped service, or a dataset awaiting migration.
 
-Trong production, luôn xác minh bằng inventory, owner, release policy, backup và kế hoạch rollback trước khi dùng các lệnh xóa. Tốt nhất dọn có chọn lọc theo tên/ID cụ thể.
+In production, always check inventory, ownership, release policy, backups, and rollback plans before deleting anything. Prefer targeted removal by explicit name/ID.
 
-## 15. Bảo mật và chuỗi cung ứng liên quan dung lượng đĩa
+## 15. Disk Security and Supply Chain Considerations
 
-Dung lượng đĩa không chỉ là chỉ số hiệu năng; nó liên quan đến **sẵn sàng hệ thống, bảo mật dữ liệu và khả năng điều tra**.
+Disk usage is not merely a capacity metric; it affects **system availability, data security, and forensics**.
 
-- **Log chứa secret:** output stdout/stderr hoặc file log trong volume có thể chứa token, URL nội bộ, thông tin cá nhân. Rotation giảm dung lượng nhưng không thay redaction, phân quyền, mã hóa và retention theo chính sách.
-- **Volume có dữ liệu quan trọng:** không nên bị xóa bởi một script dọn disk tự động không phân biệt data ownership.
-- **Image và build cache:** có thể chứa artifact của nhiều stage, kể cả thông tin nhạy cảm bị ghi nhầm trong build. Chỉ import/export cache từ nguồn được kiểm soát và không ghi secret vào layer.
-- **Disk exhaustion là rủi ro sẵn sàng:** file upload hoặc log spam có thể làm đầy disk, khiến DB không ghi được hoặc service không thể khởi động. Cần quotas, rate limits, alerts và kiểm soát nguồn tạo dữ liệu.
-- **Tách vùng lưu trữ quan trọng:** cân nhắc filesystem/volume riêng cho DB, logs và build cache để một nguồn không làm cạn toàn bộ tài nguyên host.
-- **Backup và restore định kỳ:** image có thể rebuild, nhưng dữ liệu nghiệp vụ trong volume cần chính sách khôi phục và kiểm tra tính nhất quán.
-- **Đảm bảo log phục vụ điều tra:** chỉ giữ 2 file log nhỏ có thể không đáp ứng yêu cầu audit. Cần gửi log ra hệ thống tập trung được kiểm soát thay vì chỉ tăng max-file vô hạn.
-- **Container không đặc quyền:** hạn chế đường dẫn mà ứng dụng có thể ghi; nếu chỉ cần dữ liệu ở `/data`, cân nhắc root filesystem read-only và mount data/tmpfs có chủ đích.
+- **Logs containing secrets:** stdout/stderr or volume log files may capture tokens, internal URLs, or PII. Rotation caps size, yet does not replace redaction, access control, encryption, and policy-compliant retention.
+- **Volumes with sensitive data:** must never be wiped by an automated disk-cleanup script oblivious to data ownership.
+- **Images and build cache:** may retain artifacts from earlier stages, including secrets leaked during builds. Only import/export cache from trusted sources and never bake secrets into layers.
+- **Disk exhaustion as an availability risk:** uncontrolled uploads or log spam can fill disks, halting DB writes or service startups. Enforce quotas, rate limits, alerts, and input controls.
+- **Isolate critical storage areas:** consider separate filesystems/volumes for DBs, logs, and build cache so one noisy source cannot starve the whole host.
+- **Regular backups and restore drills:** images can be rebuilt, whereas business data in volumes needs tested recovery procedures and consistency checks.
+- **Preserve logs for investigations:** keeping only two tiny log files may violate audit needs. Forward logs to controlled centralized storage rather than setting infinite `max-file`.
+- **Least-privilege containers:** restrict writable paths; if an app only writes to `/data`, consider a read-only root filesystem paired with intentional data/tmpfs mounts.
 
-### Read-only root filesystem và các đường dẫn được phép ghi
+### Read-Only Root Filesystem With Explicit Writable Paths
 
-Ví dụ:
+Example:
 
 ```bash
 docker run --rm \
@@ -745,80 +745,80 @@ docker run --rm \
   '
 ```
 
-Thiết kế này giúp ứng dụng tránh ghi tùy ý vào writable rootfs nhưng **không tự giới hạn** dung lượng volume `app-data`. Nó cũng không ngăn process lạm dụng tmpfs đến giới hạn bộ nhớ nếu thiếu chính sách tài nguyên phù hợp.
+This design stops the app from writing arbitrarily into the writable rootfs, yet **does not cap** the size of volume `app-data`. Nor does it prevent a process from filling tmpfs up to memory limits without proper resource policies.
 
-## 16. Những hiểu nhầm thường gặp
+## 16. Common Misconceptions
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| “Image 200 MiB thì container không thể dùng quá 200 MiB trên đĩa.” | **Sai** | Writable layer, volumes, logs và cache có thể lớn hơn image |
-| “Ghi vào named volume sẽ tăng `SizeRw` tương ứng.” | **Sai** | Dữ liệu thuộc volume, không phải writable layer |
-| “`docker ps --size` hiển thị toàn bộ file log và bind mount.” | **Sai** | Không phải báo cáo dung lượng đĩa toàn diện |
-| “Xóa file image bằng `rm` trong container sẽ giảm size của image.” | **Sai** | Lower image layers bất biến, whiteout có thể che file |
-| “Sửa một byte trong file ở image layer chỉ dùng thêm một byte upper layer.” | **Sai trong nhiều cấu hình** | Copy-up có thể sao chép file lớn vào writable layer |
-| “`docker stop` dọn writable layer.” | **Sai** | Container vẫn tồn tại; xóa container mới loại lớp ghi |
-| “Xóa container cũng xóa named volume.” | **Sai** | Named volume có vòng đời riêng |
-| “`--memory 512m` đặt giới hạn 512 MiB cho volume.” | **Sai** | Giới hạn memory không phải disk quota |
-| “`--storage-opt size` luôn hoạt động với mọi driver.” | **Sai** | Phụ thuộc storage driver/backing filesystem/quota support |
-| “`docker logs --tail 100` làm log chỉ chiếm 100 dòng.” | **Sai** | Nó chỉ giới hạn **số dòng được hiển thị** |
-| “Docker logging driver tự rotate file app ghi ở `/data/app.log`.” | **Sai** | Driver chỉ quản lý streams mà nó thu thập |
-| “`log-opts` thay đổi trong daemon.json tự áp dụng cho container cũ.” | **Sai** | Container cũ thường cần recreate |
-| “Tmpfs là giải pháp lưu dữ liệu bền vững trên disk.” | **Sai** | Đây là filesystem tạm, tính vào tài nguyên bộ nhớ phù hợp |
-| “`docker volume prune` an toàn vì volume không có container gắn.” | **Sai** | Volume có thể vẫn chứa dữ liệu cần giữ |
-| “`docker system df` bằng đúng `df -h` trên Docker host.” | **Sai** | Phạm vi đo khác nhau và còn dữ liệu ngoài Docker |
-| “Docker Desktop xóa image thì file disk VM luôn thu nhỏ ngay.” | **Sai** | Cơ chế thu hồi/compact phụ thuộc môi trường |
+| "A 200 MiB image means the container cannot use over 200 MiB of disk." | **False** | Writable layer, volumes, logs, and cache can easily exceed the image size |
+| "Writing to a named volume increases `SizeRw` accordingly." | **False** | That data belongs to the volume, not the writable layer |
+| "`docker ps --size` includes all log files and bind mounts." | **False** | It is not a comprehensive disk report |
+| "Running `rm` on an image file inside a container shrinks the image." | **False** | Lower image layers are immutable; whiteouts merely hide files |
+| "Editing one byte of an image file adds only one byte to the upper layer." | **False in many setups** | Copy-up may copy a large file into the writable layer |
+| "`docker stop` cleans up the writable layer." | **False** | The container remains; removing the container deletes the writable layer |
+| "Deleting a container deletes its named volume." | **False** | Named volumes have an independent lifecycle |
+| "`--memory 512m` sets a 512 MiB limit on volumes." | **False** | Memory limits are not disk quotas |
+| "`--storage-opt size` works on every driver." | **False** | Depends on storage driver, backing filesystem, and quota support |
+| "`docker logs --tail 100` caps stored logs to 100 lines." | **False** | It only limits **how many lines are displayed** |
+| "Docker's logging driver rotates `/data/app.log` written by the app." | **False** | Drivers only manage streams they capture (`stdout/stderr`) |
+| "`log-opts` edited in `daemon.json` automatically apply to old containers." | **False** | Existing containers generally require recreation |
+| "Tmpfs is a persistent disk solution." | **False** | It is a temporary filesystem backed by memory resources |
+| "`docker volume prune` is safe whenever no container is attached." | **False** | Unattached volumes may still hold valuable data |
+| "`docker system df` matches `df -h` on the Docker host." | **False** | Scopes differ and non-Docker files exist on the host |
+| "Deleting images in Docker Desktop immediately shrinks the VM disk file." | **False** | Compaction/space reclamation depends on environment mechanics |
 
-## 17. Câu hỏi và bài tập tự kiểm tra
+## 17. Self-Check Exercises and Questions
 
-**Bài 1 – Ba nơi ghi.** Container có một file 100 MiB ở `/tmp/cache.bin`, một file 2 GiB ở `/data/db.bin` với `/data` là named volume và 1 GiB stdout log do `json-file` quản lý. `docker ps --size` có thể hiển thị tổng 3,1 GiB không? Vì sao?
+**Exercise 1 – Three write locations.** A container holds a 100 MiB file at `/tmp/cache.bin`, a 2 GiB file at `/data/db.bin` where `/data` is a named volume, and 1 GiB of stdout logs managed by `json-file`. Can `docker ps --size` show a 3.1 GiB total? Why?
 
-**Bài 2 – Copy-up.** Image có file `/opt/model.bin` 500 MiB. Một process trong container sửa phần đầu file đó. Vì sao writable layer có thể tăng đáng kể? Điều gì xảy ra nếu container xóa file đó?
+**Exercise 2 – Copy-up.** An image contains a 500 MiB `/opt/model.bin`. A process inside the container edits the header of that file. Why might the writable layer grow substantially? What happens if the container deletes that file?
 
-**Bài 3 – Xóa container.** Container `db` lưu dữ liệu chính ở named volume `db-data` nhưng có file cache riêng trong writable layer. Sau `docker rm -f db`, những dữ liệu nào dự kiến còn lại? Cần làm gì nếu muốn giữ cả cache?
+**Exercise 3 – Removing a container.** Container `db` stores primary data in named volume `db-data` yet keeps a private cache in the writable layer. After `docker rm -f db`, what data is expected to remain? What should you do if the cache also needs to persist?
 
-**Bài 4 – Log rotation.** Một ứng dụng in 10 KiB/s liên tục ra stdout trên daemon dùng `json-file` không đặt `max-size`. Sau vài ngày host gần hết disk. Hãy đề xuất logging config, chính sách retention và cơ chế giám sát phù hợp.
+**Exercise 4 – Log rotation.** An app prints 10 KiB/s continuously to stdout on a daemon using `json-file` with no `max-size`. After a few days the host nearly runs out of disk. Propose an appropriate logging config, retention policy, and monitoring setup.
 
-**Bài 5 – File log của ứng dụng.** Compose đã đặt `logging.driver=local`, `max-size=10m`, nhưng `/data/logs/app.log` trong named volume tăng lên 20 GiB. Vì sao `max-size` không có tác dụng với file này? Bạn sẽ thay đổi phần nào?
+**Exercise 5 – Application log file.** Compose sets `logging.driver=local` and `max-size=10m`, yet `/data/logs/app.log` inside a named volume grows to 20 GiB. Why didn't `max-size` stop this file? What would you change?
 
-**Bài 6 – Sai số đo.** `docker system df -v` báo container nhỏ nhưng Linux host filesystem gần đầy. Nêu ít nhất năm nguồn cần kiểm tra thêm ngoài writable layer.
+**Exercise 6 – Measurement mismatch.** `docker system df -v` reports small containers yet the Linux host filesystem is nearly full. Name at least five other sources to inspect beyond the writable layer.
 
-**Bài 7 – Quota.** Tại sao `docker run --memory 256m` không đủ để giới hạn một database volume ở 5 GiB? `--storage-opt size=5G` có giới hạn volume đó không?
+**Exercise 7 – Quotas.** Why isn't `docker run --memory 256m` enough to cap a database volume at 5 GiB? Would `--storage-opt size=5G` cap that volume?
 
-**Bài 8 – Compose down.** So sánh `docker compose down` và `docker compose down -v` khi project có database dùng named volume. Khi nào một lệnh có thể phá dữ liệu không thể tái tạo?
+**Exercise 8 – Compose down.** Compare `docker compose down` and `docker compose down -v` when a project includes a database on a named volume. When can one command wipe irrecoverable data?
 
-**Bài 9 – Đĩa đầy nhưng vẫn còn GiB.** `df -h` báo còn 20 GiB, nhưng ứng dụng không tạo file mới và `df -i` báo inode cạn. Loại workload nào có thể gây ra và hướng điều tra là gì?
+**Exercise 9 – Disk full despite free GiB.** `df -h` shows 20 GiB free, yet the app fails to create new files and `df -i` shows zero free inodes. What kind of workload causes this, and how should you investigate?
 
-**Bài 10 – Disk Desktop.** Docker CLI sau khi prune báo nhiều dung lượng reclaimable đã giảm, nhưng file disk image của Docker Desktop trên máy host không thu nhỏ tương ứng. Vì sao chưa chắc prune thất bại?
+**Exercise 10 – Desktop disk.** After pruning, the Docker CLI reports reclaimable space dropped, yet Docker Desktop's disk image file on the host has not shrunk proportionally. Why doesn't this necessarily mean pruning failed?
 
-**Bài 11 – Bảo mật.** Một team muốn tắt toàn bộ log để giảm disk, đồng thời dùng `docker volume prune` mỗi đêm. Hãy chỉ ra các rủi ro vận hành và đề xuất phương án an toàn hơn.
+**Exercise 11 – Security.** A team proposes disabling all logs to save disk while running `docker volume prune` nightly. Identify the operational risks and propose a safer design.
 
-### Đáp án định hướng
+### Guided Answers
 
-1. Không nên kỳ vọng. `SizeRw` phản ánh lớp ghi (khoảng 100 MiB cộng overhead/metadata), không cộng named volume và log driver như một tổng toàn diện.
-2. Overlay-style CoW có thể copy-up file lower layer; xóa file ở góc nhìn container thường tạo whiteout, không xóa bytes image layer.
-3. Named volume `db-data` vẫn còn; cache trong writable layer bị mất nếu không sao lưu trước. Tốt nhất phân loại dữ liệu nào cần bền vững và mount riêng từ đầu.
-4. Dùng `local` hoặc `json-file` có `max-size/max-file`, recreate container theo kế hoạch, central logging và cảnh báo disk/retention; không tự truncate file đang được driver quản lý.
-5. `logging` chỉ điều khiển stdout/stderr streams của driver; cần cấu hình app log rotation, collector hoặc chuyển log sang stdout theo yêu cầu.
-6. Named volumes, bind mounts, Docker logging driver, BuildKit cache, images, containerd store, file host ngoài Docker, inode và filesystem của Docker Desktop VM.
-7. `--memory` giới hạn RAM, `--storage-opt` nếu hỗ trợ chỉ nhắm writable layer; volume cần quota/backend/chính sách ứng dụng riêng.
-8. `down` thường giữ named volumes; `down -v` có thể xóa volume và dữ liệu. Chỉ xóa khi đã có xác nhận, backup và kế hoạch đúng.
-9. Tập file nhỏ/log shards/cache entries với số lượng rất lớn; kiểm tra inode theo filesystem và đường dẫn trước khi xóa có chọn lọc.
-10. Dung lượng được giải phóng logic trong VM khác với việc thu hồi disk-image blocks trên host; phải xét cơ chế compaction/reclaim của Desktop.
-11. Tắt log gây mất khả năng điều tra, prune volume có thể phá database/backup. Dùng retention/rotation, central logging, quota, monitoring và dọn theo danh sách đối tượng được phê duyệt.
+1. Do not expect that. `SizeRw` reflects the writable layer (~100 MiB plus overhead/metadata), excluding named volumes and logging drivers as one grand total.
+2. Overlay-style CoW may copy-up the lower-layer file; deleting it in container view creates a whiteout without removing bytes from the image layer.
+3. Named volume `db-data` survives; cache in the writable layer is lost unless backed up beforehand. Classify persistent data early and mount it separately.
+4. Use `local` or `json-file` with `max-size`/`max-file`, recreate containers cleanly, ship to centralized logging, and alert on disk/retention; never manually truncate driver-managed files.
+5. `logging` governs only driver-captured `stdout/stderr` streams; configure app-level log rotation, a collector, or switch app logging to stdout per requirements.
+6. Named volumes, bind mounts, Docker logging drivers, BuildKit cache, images, containerd store, non-Docker host files, inodes, and Docker Desktop VM filesystems.
+7. `--memory` limits RAM; `--storage-opt` (where supported) targets only the writable layer; volumes require backend quotas or app-level policies.
+8. `down` normally keeps named volumes; `down -v` can delete volumes and data. Delete only with explicit confirmation, backups, and a proper plan.
+9. Huge numbers of tiny files, log shards, or cache entries; check inodes per filesystem and directory before selective cleanup.
+10. Reclaiming logical space inside the VM differs from shrinking the host's virtual disk-image blocks; Desktop compaction/reclaim mechanics apply.
+11. Disabling logs blinds incident investigations, and `volume prune` can wipe databases/backups. Use rotation/retention, centralized logging, quotas, monitoring, and approved allowlists for cleanup.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs – Storage overview](https://docs.docker.com/engine/storage/): image layers, writable layer và lựa chọn volume/bind/tmpfs.
-- [Docker Docs – Volumes](https://docs.docker.com/engine/storage/volumes/): vòng đời và quản lý dữ liệu bền vững.
-- [Docker Docs – Configure logging drivers](https://docs.docker.com/engine/logging/configure/): driver mặc định, `local`, `json-file` và log options.
-- [Docker Docs – JSON File logging driver](https://docs.docker.com/engine/logging/drivers/json-file/): `max-size`, `max-file` và rotation.
-- [Docker CLI – docker system df](https://docs.docker.com/reference/cli/docker/system/df/): thống kê Docker disk usage.
-- [Docker CLI – docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): quan sát mount, log và các giá trị size khi được hỗ trợ.
+- [Docker Docs – Storage overview](https://docs.docker.com/engine/storage/): image layers, writable layer, and choosing volumes/bind mounts/tmpfs.
+- [Docker Docs – Volumes](https://docs.docker.com/engine/storage/volumes/): lifecycle and persistent data management.
+- [Docker Docs – Configure logging drivers](https://docs.docker.com/engine/logging/configure/): default drivers, `local`, `json-file`, and log options.
+- [Docker Docs – JSON File logging driver](https://docs.docker.com/engine/logging/drivers/json-file/): `max-size`, `max-file`, and rotation.
+- [Docker CLI – docker system df](https://docs.docker.com/reference/cli/docker/system/df/): Docker disk usage statistics.
+- [Docker CLI – docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): inspecting mounts, logs, and size fields where supported.
 
-## Kết luận
+## Conclusion
 
-**Container không có một “kích thước đĩa” duy nhất.** Image layers được chia sẻ; writable layer ghi thay đổi riêng của container; volume/bind mount giữ dữ liệu ngoài lớp ghi; stdout/stderr logs do driver xử lý; BuildKit cache có vòng đời riêng. Một thay đổi nhỏ vào file image có thể gây copy-up, trong khi một database volume hoặc log file có thể làm đầy ổ mà `docker ps --size` vẫn hiển thị container nhỏ.
+**A container does not have one single "disk size."** Image layers are shared; the writable layer tracks container-private changes; volumes/bind mounts keep data outside the writable layer; `stdout/stderr` logs are handled by logging drivers; and BuildKit cache follows its own lifecycle. A tiny edit to an image file can trigger copy-up, while a database volume or log file can fill the disk even while `docker ps --size` shows a tiny container.
 
-Để quản lý đúng, trước tiên **xác định đường dẫn ứng dụng đang ghi thực sự thuộc loại storage nào**, rồi chọn công cụ đo phù hợp: `docker inspect`, `docker system df -v`, `docker ps --size`, `docker volume inspect`, `docker logs` và `df/du` trên host tương ứng. Đặt rotation cho Docker logs, retention/quota cho dữ liệu nghiệp vụ, tránh ghi dữ liệu cần giữ vào writable layer và theo dõi cả dung lượng lẫn inode.
+To manage disk properly, first **identify which storage subsystem the path the app writes to actually belongs to**, then pick the matching inspection tool: `docker inspect`, `docker system df -v`, `docker ps --size`, `docker volume inspect`, `docker logs`, and `df`/`du` on the corresponding host. Configure rotation for Docker logs, retention/quotas for business data, keep persistent data out of the writable layer, and monitor both bytes and inodes.
 
-Khi giải phóng tài nguyên, hãy dọn đúng đối tượng đã được xác minh và giữ bản sao dữ liệu cần thiết. Sự tách bạch giữa **vòng đời container, dữ liệu và logging** là nền tảng cho một Docker host hoạt động ổn định, dễ tối ưu và an toàn khi triển khai/vận hành lâu dài.
+When freeing space, clean up verified objects explicitly and keep backups of needed data. Separating **container lifecycle, data, and logging** is the foundation for a stable, optimizable, and safe long-running Docker host.

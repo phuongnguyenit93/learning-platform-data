@@ -1,60 +1,60 @@
-# Đọc, ghi, xóa và ánh xạ dữ liệu theo chuỗi reactive
+# Reading, Writing, Deleting, and Mapping Data in a Reactive Chain
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-Một dịch vụ thanh toán viết bằng **Spring WebFlux** cần đọc endpoint và credential của đối tác từ **HashiCorp Vault**, cập nhật secret khi được phép, xóa version cũ khi hết nhu cầu, và trả kết quả xử lý bất đồng bộ mà không chặn event-loop. Trong **Spring Vault**, API dành cho nhu cầu này là `ReactiveVaultOperations`, thường do `ReactiveVaultTemplate` triển khai.
+A payment service built with **Spring WebFlux** needs to read partner endpoints and credentials from **HashiCorp Vault**, update secrets when permitted, delete old versions when no longer needed, and return asynchronous processing results without blocking the event-loop. In **Spring Vault**, the API for this is `ReactiveVaultOperations`, typically implemented by `ReactiveVaultTemplate`.
 
-Khác với `VaultTemplate` đồng bộ, các phương thức reactive trả về `Mono<T>` hoặc `Flux<T>`. Người viết code không nhận dữ liệu ngay tại dòng gọi `read()`; họ tạo **một chuỗi công việc** có thể ghép nối, xử lý lỗi, giới hạn thời gian và được thực thi khi có subscriber.
+Unlike synchronous `VaultTemplate`, reactive methods return `Mono<T>` or `Flux<T>`. Developers do not receive data immediately on the line calling `read()`; they construct **a chain of work** that can be composed, error-handled, time-bounded, and executed when subscribed to.
 
-Bài **“Đọc, ghi, xóa và ánh xạ dữ liệu theo chuỗi reactive”** thuộc chương **API reactive** của module **SPRING_VAULT**. Nó tiếp nối mục tiêu ứng dụng Java truy cập Vault theo danh tính workload và Vault ACL policy, sử dụng KV secrets, đồng thời giúp bạn xây pipeline phù hợp cho các thao tác Transit/PKI nếu về sau cần mở rộng.
+This lesson **"Reading, Writing, Deleting, and Mapping Data in a Reactive Chain"** belongs to the **Reactive API** chapter of the **SPRING_VAULT** module. It builds on Java applications accessing Vault using workload identities and Vault ACL policies, working with KV secrets, and helps you construct pipelines suitable for Transit/PKI operations when expanding later.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `ReactiveVaultOperations`, `ReactiveVaultKeyValueOperations` và `ReactiveVaultVersionedKeyValueOperations`.
-- Đọc, ghi, xóa KV v1/KV v2 bằng path và phương thức phù hợp.
-- Ánh xạ `VaultResponseSupport<T>` hoặc `Versioned<T>` sang DTO/record Java mà vẫn giữ ý nghĩa của metadata.
-- Viết chuỗi `map`, `flatMap`, `then`, `zip`, `switchIfEmpty` và `onErrorResume` đúng với Reactor.
-- Phân biệt `Mono.empty()` (không có kết quả), `Mono<Void>` (hoàn thành) và `Mono.error(...)` (thất bại).
-- Tránh `block()`, `subscribe()` tùy tiện, retry ghi đè và rò rỉ token/secret vào log.
-- Kiểm thử đơn vị bằng Reactor `StepVerifier` và kiểm thử tích hợp với Vault/KV v2 thật.
+- Distinguish `ReactiveVaultOperations`, `ReactiveVaultKeyValueOperations`, and `ReactiveVaultVersionedKeyValueOperations`.
+- Read, write, and delete KV v1/KV v2 using the appropriate paths and methods.
+- Map `VaultResponseSupport<T>` or `Versioned<T>` to Java DTOs/records while preserving metadata semantics.
+- Write `map`, `flatMap`, `then`, `zip`, `switchIfEmpty`, and `onErrorResume` chains correctly in Reactor.
+- Distinguish `Mono.empty()` (no result), `Mono<Void>` (completion), and `Mono.error(...)` (failure).
+- Avoid `block()`, arbitrary `subscribe()`, overwriting retries, and leaking tokens/secrets into logs.
+- Write unit tests with Reactor `StepVerifier` and integration tests against a real Vault/KV v2.
 
-## 2. Tổng quan các interface và kiểu reactive
+## 2. Overview of Reactive Interfaces and Types
 
-| API | Mục đích | Trả về tiêu biểu |
+| API | Purpose | Typical return type |
 | --- | --- | --- |
-| `ReactiveVaultOperations.read(path)` | Đọc HTTP Vault API theo path | `Mono<VaultResponse>` |
-| `ReactiveVaultOperations.read(path, DTO.class)` | Đọc và ánh xạ trường `data` của response | `Mono<VaultResponseSupport<DTO>>` |
-| `ReactiveVaultOperations.write(path, body)` | Ghi một request Vault API | `Mono<VaultResponse>` |
-| `ReactiveVaultOperations.delete(path)` | Xóa theo API path | `Mono<Void>` |
-| `ReactiveVaultOperations.list(path)` | Liệt kê keys ở path có hỗ trợ LIST | `Flux<String>` |
-| `opsForKeyValue("secret", KV_2).get(path, DTO.class)` | Đọc dữ liệu KV v2 theo **logical path** | `Mono<VaultResponseSupport<DTO>>` |
-| `opsForKeyValue("secret", KV_2).put(path, data)` | Ghi toàn bộ data của KV | `Mono<Void>` |
-| `opsForKeyValue("secret", KV_2).delete(path)` | Xóa logical key theo semantics backend | `Mono<Void>` |
-| `opsForVersionedKeyValue("secret").get(path, DTO.class)` | Đọc dữ liệu KV v2 và version | `Mono<Versioned<DTO>>` |
-| `opsForVersionedKeyValue("secret").put(path, data)` | Ghi KV v2, nhận metadata của version | `Mono<Versioned.Metadata>` |
+| `ReactiveVaultOperations.read(path)` | Read an HTTP Vault API by path | `Mono<VaultResponse>` |
+| `ReactiveVaultOperations.read(path, DTO.class)` | Read and map the response's `data` field | `Mono<VaultResponseSupport<DTO>>` |
+| `ReactiveVaultOperations.write(path, body)` | Write a Vault API request | `Mono<VaultResponse>` |
+| `ReactiveVaultOperations.delete(path)` | Delete by API path | `Mono<Void>` |
+| `ReactiveVaultOperations.list(path)` | List keys at a path supporting LIST | `Flux<String>` |
+| `opsForKeyValue("secret", KV_2).get(path, DTO.class)` | Read KV v2 data by **logical path** | `Mono<VaultResponseSupport<DTO>>` |
+| `opsForKeyValue("secret", KV_2).put(path, data)` | Write full KV data | `Mono<Void>` |
+| `opsForKeyValue("secret", KV_2).delete(path)` | Delete logical key per backend semantics | `Mono<Void>` |
+| `opsForVersionedKeyValue("secret").get(path, DTO.class)` | Read KV v2 data and version | `Mono<Versioned<DTO>>` |
+| `opsForVersionedKeyValue("secret").put(path, data)` | Write KV v2 and receive version metadata | `Mono<Versioned.Metadata>` |
 
-`ReactiveVaultTemplate` **thread-safe sau khi được cấu hình**, vì vậy nên đăng ký thành Spring bean dùng chung, inject bằng **interface `ReactiveVaultOperations`** thay vì tạo template mới cho mỗi request.
+`ReactiveVaultTemplate` is **thread-safe once configured**, so register it as a shared Spring bean and inject via the **`ReactiveVaultOperations` interface** rather than creating a new template per request.
 
-### Luồng dữ liệu nhìn dưới góc độ Reactor
+### Data Flow from a Reactor Perspective
 
 ```mermaid
 flowchart LR
-    A["HTTP/WebFlux subscriber"] --> B["Mono.defer hoặc Mono từ Vault API"]
-    B --> C["ReactiveSessionManager cấp Vault token"]
+    A["HTTP/WebFlux subscriber"] --> B["Mono.defer or Mono from Vault API"]
+    B --> C["ReactiveSessionManager supplies Vault token"]
     C --> D["ReactiveVaultClient / WebClient"]
     D --> E["HashiCorp Vault"]
     E --> F["VaultResponseSupport / Versioned"]
-    F --> G["map / flatMap thành DTO"]
+    F --> G["map / flatMap into DTO"]
     G --> H["Business result / HTTP response"]
 ```
 
-**Lưu ý:** backpressure trong Reactive Streams giúp bên nhận điều tiết dòng `Flux`; nó **không biến một lệnh ghi Vault thành giao dịch**, cũng không giúp Vault tự động hủy công việc đã được server thực thi sau khi client cancel. Với `Mono`, mỗi subscription cho tối đa một `onNext` rồi complete/error.
+**Note:** backpressure in Reactive Streams lets the receiver regulate a `Flux` stream; it **does not turn a Vault write into a transaction**, nor does it make Vault automatically roll back work already executed on the server after client cancellation. For `Mono`, each subscription emits at most one `onNext` before completing or erroring.
 
-## 3. Cấu hình hạ tầng Reactive Vault
+## 3. Configuring Reactive Vault Infrastructure
 
-Spring Vault dùng `ReactiveVaultClient`, `VaultTokenSupplier` và `ReactiveSessionManager` để gửi request có xác thực qua client HTTP non-blocking. **`AbstractReactiveVaultConfiguration`** cung cấp hạ tầng này từ `VaultEndpoint` và `ClientAuthentication`.
+Spring Vault uses `ReactiveVaultClient`, `VaultTokenSupplier`, and `ReactiveSessionManager` to send authenticated requests via a non-blocking HTTP client. **`AbstractReactiveVaultConfiguration`** supplies this infrastructure from `VaultEndpoint` and `ClientAuthentication`.
 
-Ví dụ tối giản (Spring Vault 4.1.x, Java 17+, Spring WebFlux trên classpath):
+Minimal example (Spring Vault 4.1.x, Java 17+, Spring WebFlux on classpath):
 
 ```java
 import java.net.URI;
@@ -77,8 +77,8 @@ public class ReactiveVaultConfiguration
 
     @Override
     public ClientAuthentication clientAuthentication() {
-        // Chỉ minh họa token được inject từ môi trường bảo vệ.
-        // Trong production, ưu tiên Kubernetes/IAM/JWT workload auth.
+        // Illustrates a token injected from a protected environment.
+        // In production, prefer Kubernetes/IAM/JWT workload auth.
         String token = System.getenv("VAULT_TOKEN");
         if (token == null || token.isBlank()) {
             throw new IllegalStateException("Missing Vault credential");
@@ -88,7 +88,7 @@ public class ReactiveVaultConfiguration
 }
 ```
 
-Sau khi cấu hình, bean `ReactiveVaultTemplate` có thể được inject dưới kiểu `ReactiveVaultOperations`:
+Once configured, the `ReactiveVaultTemplate` bean can be injected as `ReactiveVaultOperations`:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -105,16 +105,16 @@ public final class VaultHealthReader {
 }
 ```
 
-Đây là *khung cấu hình*; code không biên dịch/test tại bước viết bài. Khi dùng **Spring Cloud Vault auto-configuration**, tránh tạo nhiều bean `ReactiveVaultTemplate`/token supplier cạnh tranh; hãy chọn cách cấu hình phù hợp phiên bản Spring Boot/Spring Cloud đã sử dụng. Cấu hình SSL phải tin cậy CA hợp lệ và xác minh hostname; **không tắt xác minh TLS**.
+This is a *configuration skeleton*; the code is illustrative and not compiled/tested as standalone. When using **Spring Cloud Vault auto-configuration**, avoid defining competing `ReactiveVaultTemplate`/token supplier beans; choose the configuration approach matching your Spring Boot/Spring Cloud version. SSL configuration must trust a valid CA and verify hostnames; **never disable TLS verification**.
 
-**Phân biệt phiên:** `ReactiveSessionManager` giữ token dùng trong request reactive; nó khác `SessionManager` của template blocking. Một request cần token có thể kéo theo reactive login/renew tùy authentication method. Không tự `block()` để lấy token trước rồi đưa vào mọi request.
+**Session distinction:** `ReactiveSessionManager` manages tokens used in reactive requests; it differs from the blocking template's `SessionManager`. A request needing a token may trigger reactive login/renewal depending on the auth method. Never manually `block()` to fetch a token beforehand and pass it into every request.
 
-### Dependencies cần thiết
+### Required Dependencies
 
-Ở dự án Spring Boot/WebFlux, thường có:
+In a Spring Boot/WebFlux project, you typically include:
 
 ```xml
-<!-- BOM Spring Boot/Spring Cloud/Spring Vault cần tương thích. -->
+<!-- Spring Boot/Spring Cloud/Spring Vault BOMs must be compatible. -->
 <dependency>
     <groupId>org.springframework.vault</groupId>
     <artifactId>spring-vault-core</artifactId>
@@ -130,24 +130,24 @@ public final class VaultHealthReader {
 </dependency>
 ```
 
-Ví dụ dependency là **định hướng**, không phải một `pom.xml` hoàn chỉnh. Với Spring Cloud Vault starter, Spring Vault/Reactive dependencies có thể đã được quản lý gián tiếp; không tự thêm bản khác phiên bản.
+This dependency snippet is **illustrative**, not a complete `pom.xml`. With Spring Cloud Vault starters, Spring Vault/Reactive dependencies may already be managed transitively; avoid adding mismatched versions.
 
-## 4. Hiểu path trước khi viết chuỗi CRUD
+## 4. Understanding Paths Before Writing CRUD Chains
 
-Một trong những lỗi thường gặp nhất là dùng sai path giữa KV v1 và KV v2.
+One of the most common mistakes is mixing up paths between KV v1 and KV v2.
 
 | Secrets engine | Logical key | HTTP read | HTTP write | HTTP list |
 | --- | --- | --- | --- | --- |
-| KV v1 tại `secret/` | `apps/payment/config` | `secret/apps/payment/config` | Cùng path | `secret/apps/payment/` |
-| KV v2 tại `secret/` | `apps/payment/config` | `secret/data/apps/payment/config` | `secret/data/apps/payment/config` | `secret/metadata/apps/payment/` |
+| KV v1 at `secret/` | `apps/payment/config` | `secret/apps/payment/config` | Same path | `secret/apps/payment/` |
+| KV v2 at `secret/` | `apps/payment/config` | `secret/data/apps/payment/config` | `secret/data/apps/payment/config` | `secret/metadata/apps/payment/` |
 
-Nếu dùng **`opsForKeyValue("secret", KV_2)`**, chỉ truyền **`apps/payment/config`**, không đưa `secret/data/` hoặc `data/` vào path logic. Spring Vault sẽ xử lý `data/`, `metadata/` đúng chỗ.
+When using **`opsForKeyValue("secret", KV_2)`**, pass only **`apps/payment/config`**—do not include `secret/data/` or `data/` in the logical path. Spring Vault inserts `data/` and `metadata/` where needed.
 
-Nếu sử dụng trực tiếp `ReactiveVaultOperations.read("secret/data/apps/payment/config")`, bạn đang gọi **HTTP API path** nên phải hiểu chính xác JSON của KV v2: trường `data` phía ngoài chứa cả `data` bên trong và `metadata`, khác với JSON trả từ KV v1. Vì vậy với CRUD của KV, nên ưu tiên **`opsForKeyValue`** hoặc **`opsForVersionedKeyValue`**.
+If you call `ReactiveVaultOperations.read("secret/data/apps/payment/config")` directly, you are calling the **HTTP API path** and must handle KV v2's exact JSON shape: the outer `data` field wraps both the inner `data` and `metadata`, unlike KV v1 JSON. For KV CRUD, prefer **`opsForKeyValue`** or **`opsForVersionedKeyValue`**.
 
-### Phản hồi Vault KV v2 thô
+### Raw Vault KV v2 Response
 
-Ví dụ rút gọn (dữ liệu hoàn toàn giả):
+Abbreviated example (purely dummy data):
 
 ```json
 {
@@ -164,11 +164,11 @@ Ví dụ rút gọn (dữ liệu hoàn toàn giả):
 }
 ```
 
-`opsForKeyValue("secret", KV_2).get(..., PaymentSecret.class)` xử lý bao bọc KV v2 và ánh xạ payload **`data.data`** thành DTO được yêu cầu. Nếu bạn đọc raw path `secret/data/...`, không được mặc định `VaultResponse.getData().get("endpoint")` nằm ở tầng ngoài.
+`opsForKeyValue("secret", KV_2).get(..., PaymentSecret.class)` unwraps the KV v2 envelope and maps the **`data.data`** payload into the requested DTO. If you read the raw path `secret/data/...`, do not assume `VaultResponse.getData().get("endpoint")` sits at the outer level.
 
-## 5. Đọc KV v2 reactive và ánh xạ thành Java record
+## 5. Reactive KV v2 Reading and Mapping to a Java Record
 
-Giả sử KV v2 mount `secret/`, logical path `apps/payment/config` chứa hai field:
+Suppose KV v2 mount `secret/` at logical path `apps/payment/config` contains two fields:
 
 ```json
 {
@@ -177,7 +177,7 @@ Giả sử KV v2 mount `secret/`, logical path `apps/payment/config` chứa hai 
 }
 ```
 
-Java record đại diện cho payload:
+Java record representing the payload:
 
 ```java
 public record PaymentSecret(
@@ -186,9 +186,9 @@ public record PaymentSecret(
 }
 ```
 
-Spring Vault sử dụng codec của `WebClient` để ánh xạ JSON thành đối tượng. Với record/POJO, field names phải khớp; nếu key Vault là `api_key`, cần DTO thích hợp, cấu hình Jackson hoặc `@JsonProperty("api_key")`. Dùng codec chuẩn thay vì ép `Map<String, Object>` sang class bằng cast.
+Spring Vault uses `WebClient`'s codecs to map JSON into objects. For records/POJOs, field names must match; if the Vault key is `api_key`, adjust the DTO, Jackson config, or add `@JsonProperty("api_key")`. Use standard codecs rather than unchecked casts from `Map<String, Object>`.
 
-### Service reactive hoàn chỉnh cho read/put/delete
+### Complete Reactive Service for Read/Put/Delete
 
 ```java
 import java.time.Duration;
@@ -251,58 +251,58 @@ public final class PaymentSecretRepository {
 }
 ```
 
-**Các điểm kỹ thuật:**
+**Technical notes:**
 
-1. `kv.get(PATH, PaymentSecret.class)` trả `Mono<VaultResponseSupport<PaymentSecret>>`. Dùng `flatMap(response -> Mono.justOrEmpty(response.getData()))` để loại giá trị `null` an toàn: Reactor **không cho phép `null` được emit**.
-2. `switchIfEmpty` biến trường hợp secret không tồn tại/response không có dữ liệu thành **lỗi nghiệp vụ**, không nhầm với `403` do thiếu Vault ACL.
-3. `validate` chạy trong pipeline: lỗi được Reactor đưa tới `onError`, không âm thầm bỏ qua field.
-4. `put` trả `Mono<Void>`: tín hiệu `onComplete` xác nhận request hoàn thành; **không có giá trị `onNext` để `map`**.
-5. `delete` ở KV v2 thường là **soft-delete của version mới nhất** (qua API `DELETE /data/<path>`). Nó **không destroy** toàn bộ version history.
-6. `timeout` giới hạn thời gian chờ tổng chuỗi, bao gồm thời gian cấp token và I/O; bị timeout không chứng minh server **chưa** thực hiện write/delete. Cần đọc lại trạng thái trước khi retry mutation.
+1. `kv.get(PATH, PaymentSecret.class)` returns `Mono<VaultResponseSupport<PaymentSecret>>`. Using `flatMap(response -> Mono.justOrEmpty(response.getData()))` safely drops `null`: Reactor **forbids emitting `null`**.
+2. `switchIfEmpty` turns a missing secret or empty data payload into a **domain error**, keeping it distinct from a `403` due to missing Vault ACLs.
+3. `validate` runs inside the pipeline: Reactor propagates validation errors to `onError` instead of silently ignoring fields.
+4. `put` returns `Mono<Void>`: an `onComplete` signal confirms completion; **there is no `onNext` value for `map`**.
+5. In KV v2, `delete` is normally a **soft-delete of the latest version** (via `DELETE /data/<path>`). It **does not destroy** the entire version history.
+6. `timeout` bounds total chain wait time, including token acquisition and I/O; timing out does not prove the server **did not** execute the write/delete. Read back state before retrying mutations.
 
-**Không trả trực tiếp `PaymentSecret` qua HTTP endpoint công khai**. Mẫu DTO chứa secret, chỉ dùng nội bộ ở nơi được cấp quyền.
+**Never return `PaymentSecret` directly from a public HTTP endpoint**. DTOs containing secrets should be used only internally where authorized.
 
-## 6. `map`, `flatMap`, `then`: ghép chuỗi đúng với kiểu dữ liệu
+## 6. `map`, `flatMap`, `then`: Composing Chains by Data Type
 
-Reactor cung cấp nhiều operator; chọn theo việc bước tiếp theo đồng bộ hay trả thêm Publisher.
+Reactor provides many operators; choose based on whether the next step is synchronous or returns another Publisher.
 
-| Operator | Ví dụ | Khi dùng |
+| Operator | Example | When to use |
 | --- | --- | --- |
-| `map` | `Mono<Response> → Mono<DTO>` | Biến đổi **đồng bộ** 1:1, ví dụ lấy data hoặc chuẩn hóa URL. |
-| `flatMap` | `Mono<DTO> → Mono<Result>` | Bước kế tiếp **bất đồng bộ**, như gọi Vault lần nữa, gọi HTTP, database. |
-| `flatMapMany` | `Mono<T> → Flux<U>` | Bước kế tiếp tạo nhiều phần tử, ví dụ một danh sách để xử lý. |
-| `then` | `Mono<Void>.then(other)` | Chờ một tác vụ hoàn tất rồi chạy tác vụ sau, **bỏ kết quả onNext trước đó**. |
-| `thenReturn` | `Mono<Void>.thenReturn(value)` | Chờ completion rồi phát một giá trị xác nhận an toàn. |
-| `Mono.when` | `Mono.when(a, b)` | Chờ các tác vụ kết thúc, trả `Mono<Void>`, không thu thập dữ liệu. |
-| `zip` | `Mono.zip(a, b)` | Kết hợp **hai kết quả có giá trị onNext**; cần cả hai phát dữ liệu. |
-| `switchIfEmpty` | `...switchIfEmpty(Mono.error(...))` | Xử lý **hoàn thành không có dữ liệu**, không phải `onError`. |
-| `onErrorResume` | `onErrorResume(ex -> fallback)` | Quyết định fallback theo **loại lỗi** và policy nghiệp vụ. |
+| `map` | `Mono<Response> → Mono<DTO>` | **Synchronous** 1:1 transformation, e.g., extracting data or normalizing a URL. |
+| `flatMap` | `Mono<DTO> → Mono<Result>` | Next step is **asynchronous**, such as another Vault call, HTTP call, or database query. |
+| `flatMapMany` | `Mono<T> → Flux<U>` | Next step produces multiple elements, e.g., a list to stream. |
+| `then` | `Mono<Void>.then(other)` | Wait for an operation to finish, **discarding any prior `onNext` value**, then run the next one. |
+| `thenReturn` | `Mono<Void>.thenReturn(value)` | Wait for completion then emit a safe confirmation value. |
+| `Mono.when` | `Mono.when(a, b)` | Wait for multiple tasks to complete, returning `Mono<Void>`, without collecting values. |
+| `zip` | `Mono.zip(a, b)` | Combine **two results that emit `onNext` values**; requires both to emit data. |
+| `switchIfEmpty` | `...switchIfEmpty(Mono.error(...))` | Handle **empty completion**, not `onError`. |
+| `onErrorResume` | `onErrorResume(ex -> fallback)` | Choose fallback based on **error type** and business policy. |
 
-### 6.1. Ghi → đọc lại để kiểm chứng
+### 6.1. Write → Read Back to Verify
 
 ```java
 public Mono<PaymentSecret> writeThenRead(
         PaymentSecretRepository repo, PaymentSecret input) {
 
-    return repo.put(input)     // Mono<Void> khi ghi xong
+    return repo.put(input)     // Mono<Void> when write finishes
                .then(repo.read()); // Mono<PaymentSecret>
 }
 ```
 
-Cách này bảo đảm **thứ tự subscribe**: đọc diễn ra **sau** khi ghi hoàn tất. Nó **không tạo transaction** hai bước hay ngăn writer khác sửa key trong khoảng giữa write/read.
+This guarantees **subscription ordering**: the read begins **after** the write completes. It **does not create a two-step transaction** or prevent another writer from modifying the key between write and read.
 
-Đừng dùng:
+Do not write:
 
 ```java
-// SAI về ngữ nghĩa: Mono<Void> không có onNext -> map không chạy.
+// SEMANTICALLY WRONG: Mono<Void> has no onNext -> map never runs.
 repo.put(input).map(ignored -> "updated");
 ```
 
-Thay bằng `repo.put(input).thenReturn("updated")` khi chỉ cần thông báo hoàn tất.
+Use `repo.put(input).thenReturn("updated")` instead when you only need a completion confirmation.
 
-### 6.2. Ghép hai secrets độc lập
+### 6.2. Combining Two Independent Secrets
 
-Giả sử muốn đọc credential dịch vụ thanh toán và cấu hình webhook từ hai path, mỗi path trả `Mono`:
+Suppose you want to read payment service credentials and webhook configuration from two paths, each returning a `Mono`:
 
 ```java
 Mono<PaymentSecret> payment = paymentRepo.read();
@@ -313,20 +313,20 @@ Mono<CombinedSettings> combined = Mono.zip(payment, webhook)
         tuple.getT1(), tuple.getT2()));
 ```
 
-`WebhookSettings`, `CombinedSettings` chỉ là DTO ứng dụng (không phải lớp Spring Vault). `Mono.zip` **không atomic**: hai request có thể đọc hai version khác thời điểm. Để cần tính nhất quán liên-secret, thiết kế version/generation và quy trình cập nhật riêng.
+`WebhookSettings` and `CombinedSettings` are application DTOs (not Spring Vault classes). `Mono.zip` is **not atomic**: the two requests may read versions from slightly different points in time. When cross-secret consistency is required, design explicit versioning/generations and update workflows.
 
-**Không dùng `zip` với `Mono<Void>`**:
+**Do not use `zip` with `Mono<Void>`**:
 
 ```java
-// Không đúng mục đích: write completion không phát value.
+// Incorrect usage: write completion emits no value.
 Mono.zip(repo.put(input), repo.read());
 ```
 
-Nhánh `put` không phát `onNext`, nên `zip` có thể hoàn thành rỗng/cancel thành phần khác. Sử dụng `then` khi yêu cầu thứ tự hoặc `Mono.when` nếu chỉ cần chờ nhiều completion.
+Because `put` emits no `onNext`, `zip` can complete empty and cancel the other branch. Use `then` when ordering is required, or `Mono.when` to simply await multiple completions.
 
-### 6.3. Đọc một map rồi ánh xạ có kiểm chứng
+### 6.3. Reading a Map and Mapping with Validation
 
-Trong trường hợp dữ liệu không có DTO phù hợp:
+When data lacks a dedicated DTO:
 
 ```java
 import java.util.Map;
@@ -360,21 +360,21 @@ public Mono<String> readEndpointViaMap(
 }
 ```
 
-Đây là ví dụ cho **raw path KV v2**; ưu tiên `opsForKeyValue` với typed mapping khi có thể. Chỉ cast map sau khi kiểm tra kiểu. Không bao giờ xuất toàn bộ `response`/`data` ra log vì có thể chứa secret.
+This example targets a **raw KV v2 path**; prefer `opsForKeyValue` with typed mapping whenever possible. Only cast maps after checking types. Never log the full `response`/`data` because it may contain secrets.
 
-## 7. Xóa và quản lý version KV v2: Delete khác Destroy
+## 7. Deleting and Managing KV v2 Versions: Delete vs. Destroy
 
-Ở KV v2, “xóa” có nhiều mức khác nhau:
+In KV v2, "deletion" has multiple levels:
 
-| Operation | Tác động | Khả năng phục hồi |
+| Operation | Effect | Recoverability |
 | --- | --- | --- |
-| `ReactiveVaultKeyValueOperations.delete(path)` với KV v1 | Xóa key của KV v1 | Không có version history để undelete. |
-| `ReactiveVaultKeyValueOperations.delete(path)` với KV v2 | Soft-delete version **mới nhất** | Version vẫn có thể được undelete theo chính sách Vault. |
-| `ReactiveVaultVersionedKeyValueOperations.delete(path, versions...)` | Soft-delete các version chỉ định | Có thể `undelete` nếu chưa destroy. |
-| `ReactiveVaultVersionedKeyValueOperations.destroy(path, versions...)` | Xóa dữ liệu **vĩnh viễn** của version chỉ định | Không thể phục hồi nội dung. |
-| `opsForKeyValueMetadata().delete(path)` | Xóa **metadata và tất cả version history** của key | Xóa toàn bộ lịch sử; cần quyền đặc biệt và cảnh báo. |
+| `ReactiveVaultKeyValueOperations.delete(path)` on KV v1 | Deletes the KV v1 key | No version history to undelete. |
+| `ReactiveVaultKeyValueOperations.delete(path)` on KV v2 | Soft-deletes the **latest** version | Version can still be undeleted per Vault policy. |
+| `ReactiveVaultVersionedKeyValueOperations.delete(path, versions...)` | Soft-deletes specified versions | Can `undelete` if not yet destroyed. |
+| `ReactiveVaultVersionedKeyValueOperations.destroy(path, versions...)` | **Permanently** erases data of specified versions | Content cannot be recovered. |
+| `opsForKeyValueMetadata().delete(path)` | Deletes **metadata and all version history** of the key | Wipes entire history; requires special permissions and caution. |
 
-### 7.1. Reactive versioned API với metadata
+### 7.1. Reactive Versioned API with Metadata
 
 ```java
 import java.util.Map;
@@ -423,13 +423,13 @@ public final class VersionedVaultRepository {
 }
 ```
 
-`write` lấy version mới từ `Versioned.Metadata` của kết quả `put`; `readLatest` tách `Versioned<T>` bằng `getData()`. Một version đã deleted/destroyed có thể không có data; **đừng xem `Versioned<T>` luôn chứa secret**.
+`write` extracts the new version from the `Versioned.Metadata` returned by `put`; `readLatest` unwraps `Versioned<T>` via `getData()`. A deleted or destroyed version may have no data; **never assume `Versioned<T>` always contains a secret**.
 
-Cách lấy version mới bằng `meta.getVersion().getVersion()` sử dụng Javadoc `Versioned.Metadata` và `Versioned.Version`. Nếu mục đích chỉ xác nhận có write, có thể dùng `.then()` để trả `Mono<Void>` mà không tiết lộ metadata cho caller.
+Reading the new version via `meta.getVersion().getVersion()` follows `Versioned.Metadata` and `Versioned.Version` Javadoc. If you only need to confirm the write succeeded, append `.then()` to return `Mono<Void>` without exposing metadata to callers.
 
-### 7.2. CAS khi nhiều tiến trình cùng ghi
+### 7.2. CAS When Multiple Processes Write Concurrently
 
-Một KV v2 key có thể bị nhiều worker cập nhật đồng thời. Với API versioned, có thể gửi `Versioned.create(data, expectedVersion)` để bật **Compare-and-Set (CAS)**:
+A KV v2 key may be updated concurrently by multiple workers. With the versioned API, you can pass `Versioned.create(data, expectedVersion)` to enable **Compare-and-Set (CAS)**:
 
 ```java
 import java.util.Map;
@@ -449,15 +449,15 @@ public Mono<Void> writeIfVersionMatches(
 }
 ```
 
-CAS của Vault chỉ ghi nếu version hiện tại phù hợp; khi mismatch, request lỗi và caller cần **đọc lại/merge/đưa ra quyết định**. **Không retry nguyên request CAS vô hạn** mà không thay điều kiện. Trường hợp tạo lần đầu dùng CAS=0 theo semantics KV v2; hãy đối chiếu chính sách `cas_required` của mount/key.
+Vault CAS writes only if the current version matches; on mismatch, the request fails and the caller must **re-read/merge/decide**. **Never retry the exact same CAS request infinitely** without changing conditions. For initial creation, use CAS=0 per KV v2 semantics; verify the mount/key's `cas_required` policy.
 
-**Cảnh báo:** `opsForKeyValue("secret", KV_2).put` tiện cho ghi thường nhưng không cho bạn truyền expected version qua interface đó. Dùng `opsForVersionedKeyValue` khi yêu cầu optimistic concurrency.
+**Warning:** `opsForKeyValue("secret", KV_2).put` is convenient for plain writes but does not let you pass an expected version through that interface. Use `opsForVersionedKeyValue` when optimistic concurrency is required.
 
-## 8. Liệt kê nhiều key theo `Flux` và kiểm soát concurrency
+## 8. Listing Multiple Keys with `Flux` and Controlling Concurrency
 
-`ReactiveVaultOperations.list(path)` và `ReactiveVaultKeyValueOperations.list(path)` trả `Flux<String>`. Với KV v2, `list` phải có quyền `list` tại metadata path phù hợp; **quyền `read` trên data path không tự cấp quyền liệt kê metadata**.
+`ReactiveVaultOperations.list(path)` and `ReactiveVaultKeyValueOperations.list(path)` return `Flux<String>`. For KV v2, `list` requires `list` permission on the corresponding metadata path; **`read` on the data path does not automatically grant metadata listing permission**.
 
-Giả sử cần đọc tối đa 50 logical keys dưới `apps/payment/` và chỉ lấy một DTO an toàn. Pattern:
+Suppose you need to read up to 50 logical keys under `apps/payment/` and extract only a safe DTO. Pattern:
 
 ```java
 import java.util.NoSuchElementException;
@@ -478,46 +478,46 @@ public Flux<PaymentSecret> readMany(
         .flatMap(key ->
             kv.get("apps/payment/" + key, PaymentSecret.class)
               .flatMap(response -> Mono.justOrEmpty(response.getData())),
-            4 // Giới hạn tối đa bốn request đọc đồng thời.
+            4 // Cap at four concurrent read requests.
         );
 }
 ```
 
-`flatMap(..., 4)` giới hạn số request in-flight, giảm đột biến tới Vault. Kết quả có thể **không giữ thứ tự** list; dùng `flatMapSequential(..., concurrency)` nếu cần đúng thứ tự phát ra. `take(50)` chỉ giới hạn **client xử lý**, không biến một API LIST của Vault thành phân trang server-side và không bảo đảm chi phí network luôn theo 50 phần tử.
+`flatMap(..., 4)` bounds the number of in-flight requests, reducing spikes on Vault. Results may **not preserve list order**; use `flatMapSequential(..., concurrency)` if emission order matters. `take(50)` only limits **client-side processing**; it does not turn Vault LIST into server-side pagination and does not guarantee network cost stays limited to 50 items.
 
-**Quan trọng:** `list` có thể trả key dạng thư mục có dấu `/`; ví dụ ở trên cố tình lọc chỉ key đơn cấp. Với cây nhiều tầng cần thuật toán duyệt riêng, giới hạn độ sâu và tổng số request.
+**Important:** `list` can return folder-like entries ending with `/`; the example intentionally filters for single-level key names. For multi-level trees, write a dedicated traversal algorithm with depth and total-request limits.
 
-### Backpressure và subscribe
+### Backpressure and Subscription
 
-`Flux` đưa tín hiệu về demand cho downstream; nhưng **một lệnh Vault LIST** vẫn là một request HTTP có thể trả danh sách lớn. `flatMap` có concurrency prefetch riêng và network operation đã gửi tới Vault có thể tiếp tục xử lý sau cancellation. Luôn giới hạn concurrency, timeouts, tổng key và quyền truy cập.
+`Flux` propagates downstream demand; however, **a Vault LIST command** is still a single HTTP request that can return a large list. `flatMap` uses its own concurrency prefetch, and network calls already sent to Vault may continue executing after cancellation. Always bound concurrency, timeouts, total keys, and permissions.
 
-Không tạo `Flux.interval` liên tục đọc lại secret để “giám sát” nếu không có nhu cầu; với KV v2, dùng cơ chế polling/refresh có cadence rõ, còn secret động cần quản lý lease/token tách biệt.
+Do not build a `Flux.interval` polling secrets continuously to "watch" for changes unless truly necessary; for KV v2, use a polling/refresh mechanism with a deliberate cadence, while dynamic secrets require separate lease/token management.
 
-## 9. Xử lý thiếu secret, lỗi quyền và lỗi tạm thời
+## 9. Handling Missing Secrets, Permission Errors, and Transient Failures
 
-### 9.1. `Mono.empty()` không phải `Mono.error()`
+### 9.1. `Mono.empty()` Is Not `Mono.error()`
 
-- `Mono.just(value)` phát đúng một giá trị rồi complete.
-- `Mono.empty()` complete mà **không phát value**. Ở một số API Vault, không có path có thể được biểu diễn như vậy.
-- `Mono.error(exception)` phát lỗi, ví dụ `403 permission denied`, network timeout, lỗi decode hoặc `VaultException`.
-- `Mono<Void>` chỉ biểu diễn việc kết thúc hoặc lỗi; không phát giá trị `Void`.
+- `Mono.just(value)` emits one value then completes.
+- `Mono.empty()` completes **without emitting a value**. In some Vault APIs, a missing path is represented this way.
+- `Mono.error(exception)` emits an error, such as `403 permission denied`, network timeout, decoding failure, or `VaultException`.
+- `Mono<Void>` only represents completion or failure; it never emits a `Void` value.
 
-Sơ đồ tín hiệu:
+Signal table:
 
 ```text
-GET  key tồn tại       : onNext(VaultResponse), onComplete
-GET  key không tồn tại : onComplete            (trong trường hợp API chọn Mono.empty)
-GET  quyền bị từ chối  : onError(...)          (403, không phải "empty")
-PUT  thành công        : onComplete            (Mono<Void> của KV put)
-PUT  thất bại          : onError(...)
-DELETE thành công      : onComplete            (Mono<Void>)
+GET  key exists        : onNext(VaultResponse), onComplete
+GET  key missing       : onComplete            (when the API chooses Mono.empty)
+GET  permission denied : onError(...)          (403, not "empty")
+PUT  succeeded         : onComplete            (KV put's Mono<Void>)
+PUT  failed            : onError(...)
+DELETE succeeded       : onComplete            (Mono<Void>)
 ```
 
-**Không coi mọi `404` ở mọi endpoint là `Mono.empty()`:** hành vi còn tùy phương thức, Vault response và phiên bản implementation. Test từng API thực. Ví dụ `KV2 deleted version` có thể trả trạng thái metadata riêng hoặc lỗi; dùng `Versioned<T>` để xem phiên bản khi quan trọng.
+**Do not assume every `404` on every endpoint becomes `Mono.empty()`:** behavior depends on the method, Vault response, and implementation version. Test each real API. For example, a KV2 deleted version may return distinct metadata or an error; use `Versioned<T>` when version state matters.
 
-### 9.2. Fallback có điều kiện
+### 9.2. Conditional Fallbacks
 
-Một fallback có thể phù hợp với **secret thật sự optional**, nhưng không dùng để che lỗi authentication:
+A fallback can fit a **genuinely optional secret**, never to mask authentication errors:
 
 ```java
 public Mono<String> optionalPublicEndpoint(
@@ -531,17 +531,17 @@ public Mono<String> optionalPublicEndpoint(
 }
 ```
 
-Ví dụ chỉ dành cho **public endpoint không nhạy cảm** và giả định `endpoint` đã được validate kiểu dữ liệu; trong production nên kiểm tra `instanceof String` thay vì cast trực tiếp. `switchIfEmpty` không biến `403` thành fallback, đó là tính năng mong muốn. **Không fallback API key, database password hoặc PKI private key** sang credential dev.
+This example applies only to a **non-sensitive public endpoint** and assumes `endpoint` is already type-valid; in production, check `instanceof String` rather than casting directly. `switchIfEmpty` does not turn `403` into a fallback, which is the desired behavior. **Never fall back API keys, database passwords, or PKI private keys** to dev credentials.
 
-Nếu muốn bắt một loại lỗi đã xác định, dùng `onErrorResume(SomeException.class, ex -> ...)`. Không dùng `onErrorResume(ex -> Mono.empty())` chung cho tất cả lỗi, vì nó biến Vault outage/403 thành “secret không tồn tại”.
+If you need to catch a specific error type, use `onErrorResume(SomeException.class, ex -> ...)`. Never use a blanket `onErrorResume(ex -> Mono.empty())` for all errors, as that turns a Vault outage or `403` into "secret does not exist".
 
-### 9.3. Timeouts, retry và idempotence
+### 9.3. Timeouts, Retries, and Idempotence
 
 ```java
 import java.time.Duration;
 import reactor.util.retry.Retry;
 
-// Chỉ retry ĐỌC và chỉ khi classifier xác định lỗi tạm thời.
+// Retry READS only, and only when the classifier confirms a transient failure.
 public Mono<PaymentSecret> readWithBoundedRetry(
         PaymentSecretRepository repo) {
 
@@ -552,38 +552,38 @@ public Mono<PaymentSecret> readWithBoundedRetry(
         );
 }
 
-// Helper do ứng dụng tự định nghĩa, không thuộc Spring Vault.
-// Phải phân biệt HTTP 429/5xx, timeout, network với 403/404.
+// Application-defined helper, not part of Spring Vault.
+// Must distinguish HTTP 429/5xx, timeouts, and network errors from 403/404.
 private boolean isRetryableVaultFailure(Throwable error) {
-    return false; // Mặc định an toàn; bổ sung classifier đã kiểm thử.
+    return false; // Safe default; replace with a tested classifier.
 }
 ```
 
-Code cho biết **vị trí** đặt retry và yêu cầu classifier; `return false` là placeholder cố ý để **không retry** khi chưa có phân loại lỗi an toàn. Trong production, cần xây classifier theo exception chain thực tế, mã HTTP và giới hạn tổng thời gian.
+This code shows **where** to place retries and requires a classifier; `return false` is an intentional placeholder so **nothing retries** until a safe error classifier is implemented. In production, build the classifier around the actual exception chain, HTTP status codes, and an overall deadline.
 
-**Tuyệt đối không blind retry thao tác ghi/xóa:**
+**Never blindly retry write/delete operations:**
 
-- KV v2 `put` **tạo version mới**, mỗi subscription thực thi có thể làm tăng version.
-- Nếu HTTP response bị mất sau khi Vault đã ghi thành công, retry có thể **ghi lần nữa**, dù người gọi tưởng chưa có kết quả.
-- `delete`/`destroy` có thể có tác động không thể đảo ngược; cần policy, kiểm tra version và xác thực mục tiêu.
-- Reactor `retryWhen` / `repeat` có thể **resubscribe** toàn pipeline, do đó nhân số lần gọi Vault.
-- CAS giúp ngăn ghi đè nhưng không miễn trừ trách nhiệm xử lý trường hợp request đã commit mà response bị timeout.
+- KV v2 `put` **creates a new version**, so each retried subscription can increment the version.
+- If the HTTP response is lost after Vault commits the write, retrying may **write again**, even though the caller thinks no result arrived.
+- `delete`/`destroy` can have irreversible impact; enforce policies, version checks, and target validation.
+- Reactor's `retryWhen` / `repeat` **re-subscribes** to the entire pipeline, multiplying Vault calls.
+- CAS prevents blind overwrites, but does not absolve you from checking state when a request committed right before timing out.
 
-Khi retry read, giới hạn số lần, delay/backoff, timeout tổng và **không retry 403 do policy**, 404 do thiếu key hoặc lỗi DTO không hợp lệ.
+When retrying reads, bound attempts, delay/backoff, total timeout, and **never retry policy `403`**, missing-key `404`, or invalid DTO errors.
 
-## 10. Subscription, `block()` và side effect
+## 10. Subscription, `block()`, and Side Effects
 
-Một chuỗi Reactor là khai báo công việc. Ví dụ:
+A Reactor chain is a declaration of work. Example:
 
 ```java
 Mono<Void> pendingWrite = repository.put(
     new PaymentSecret("https://sandbox.example", "test-only-secret"));
 
-// Không có subscriber -> không bảo đảm write được thực thi.
-// pendingWrite chỉ là một publisher.
+// No subscriber -> no guarantee the write executes.
+// pendingWrite is only a publisher.
 ```
 
-Trong `WebFlux`, hãy **trả publisher** cho controller/framework:
+In `WebFlux`, **return the publisher** to the controller/framework:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -603,7 +603,7 @@ public final class PaymentSettingsController {
         this.repository = repository;
     }
 
-    // Chỉ trả một trường không nhạy cảm; endpoint nội bộ có phân quyền.
+    // Returns only a non-sensitive field; internal endpoint with authorization.
     @GetMapping
     public Mono<ResponseEntity<String>> publicEndpoint() {
         return repository.read()
@@ -612,37 +612,37 @@ public final class PaymentSettingsController {
 
     @DeleteMapping
     public Mono<ResponseEntity<Void>> deleteSecret() {
-        // Route nguy hiểm: chỉ minh họa kỹ thuật, không public.
+        // Dangerous route: technical illustration only, not public.
         return repository.delete()
             .thenReturn(ResponseEntity.noContent().build());
     }
 }
 ```
 
-**Cảnh báo:** controller DELETE là minh họa kỹ thuật, **không triển khai nguyên trạng lên internet**. Phải có authentication, authorization, audit, CSRF/endpoint policy phù hợp và ideally approval/quy trình quản trị cho thao tác xóa. Không đưa apiKey vào response.
+**Warning:** the DELETE controller is a technical illustration—**never expose it as-is on the internet**. Require authentication, authorization, auditing, CSRF/endpoint policies, and ideally approval/governance workflows for deletions. Never include `apiKey` in responses.
 
-Các anti-patterns:
+Anti-patterns:
 
 ```java
-// KHÔNG NÊN dùng trong reactive request/event loop:
+// DO NOT use inside reactive request/event loops:
 PaymentSecret secret = repository.read().block();
 
-// KHÔNG NÊN tự tạo side-effect fire-and-forget:
+// DO NOT trigger fire-and-forget side effects manually:
 repository.delete().subscribe();
 
-// ĐÚNG: compose để controller hoặc subscriber có trách nhiệm xử lý:
+// RIGHT: compose so the controller or owning subscriber handles execution:
 Mono<Void> result = repository.delete();
 ```
 
-- `block()` có thể khóa Reactor Netty event-loop và phá tính non-blocking; trên một số thread, Reactor ném lỗi khi chặn. Nếu bắt buộc tích hợp API blocking, cô lập ở ranh giới bất đồng bộ thích hợp, không trộn tùy tiện vào `flatMap`.
-- `subscribe()` tự gọi có thể tách lifecycle, mất trace/cancellation, khó test và dễ bỏ qua error. Chỉ dùng ở **boundary có chủ sở hữu rõ** như scheduled job/service thực hiện side effect và quản lý subscription.
-- Dùng `doOnNext`/`doOnError` cho telemetry nhẹ, **không log secret** và không biến operator quan sát thành nơi thực hiện I/O bắt buộc.
+- `block()` can stall the Reactor Netty event-loop and break non-blocking guarantees; on some threads Reactor throws an exception if you block. If blocking APIs must be integrated, isolate them at an appropriate asynchronous boundary rather than mixing them into `flatMap`.
+- Manual `subscribe()` detaches the lifecycle, loses trace/cancellation context, complicates testing, and risks dropping errors. Use it only at **boundaries with clear ownership** such as scheduled jobs/services managing subscriptions explicitly.
+- Use `doOnNext`/`doOnError` for lightweight telemetry, **never log secrets**, and do not turn observation hooks into mandatory I/O steps.
 
-## 11. Security, policy và path validation
+## 11. Security, Policy, and Path Validation
 
-Vault vẫn kiểm tra quyền ở mỗi HTTP API, dù Java viết theo mô hình reactive.
+Vault still enforces permissions on every HTTP API, even when Java code is written reactively.
 
-Policy tối thiểu đọc/ghi/xóa một logical KV v2 path:
+Minimum policy for reading/writing/deleting a logical KV v2 path:
 
 ```hcl
 path "secret/data/apps/payment/config" {
@@ -650,19 +650,19 @@ path "secret/data/apps/payment/config" {
 }
 ```
 
-Đây là policy phục vụ **bài tập CRUD** trong môi trường test, không phải quyền nên cấp cho mọi workload. Production thường tách role **đọc** khỏi role **ghi/xóa**, và hạn chế metadata/list/version operations theo chính sách riêng.
+This policy supports a **CRUD exercise** in a test environment, not permissions to grant every workload. Production usually separates **read** roles from **write/delete** roles, and restricts metadata/list/version operations under dedicated policies.
 
-| API | Vault path quyền thường liên quan | Chú ý |
+| API | Typically involved Vault permission path | Notes |
 | --- | --- | --- |
 | `kv.get` KV v2 | `secret/data/apps/payment/config`, `read` | Read secret. |
-| `kv.put` KV v2 | `secret/data/apps/payment/config`, `create`/`update` | Write toàn bộ payload, version mới. |
-| `kv.delete` KV v2 | `secret/data/apps/payment/config`, `delete` | Soft-delete current version. |
-| `kv.list` KV v2 | `secret/metadata/apps/payment/*`, `list` | Metadata listing là một quyền khác. |
-| `versioned.destroy` | `secret/destroy/apps/payment/config`, `update` | Không thể khôi phục version đã destroy. |
-| `versioned.undelete` | `secret/undelete/apps/payment/config`, `update` | Phục hồi version đã soft-delete. |
-| `versioned metadata delete` | `secret/metadata/apps/payment/config`, `delete` | Có thể xóa toàn bộ lịch sử. |
+| `kv.put` KV v2 | `secret/data/apps/payment/config`, `create`/`update` | Writes full payload, new version. |
+| `kv.delete` KV v2 | `secret/data/apps/payment/config`, `delete` | Soft-deletes current version. |
+| `kv.list` KV v2 | `secret/metadata/apps/payment/*`, `list` | Metadata listing is a separate permission. |
+| `versioned.destroy` | `secret/destroy/apps/payment/config`, `update` | Destroyed versions cannot be recovered. |
+| `versioned.undelete` | `secret/undelete/apps/payment/config`, `update` | Restores soft-deleted versions. |
+| `versioned metadata delete` | `secret/metadata/apps/payment/config`, `delete` | Can erase entire version history. |
 
-**Không tạo Vault path từ user input chưa được xác thực.** `ReactiveVaultOperations` còn có khả năng xử lý path dạng absolute URI. Nếu client ghép URI từ input không đáng tin, có thể vô tình gửi token/header xác thực tới endpoint ngoài ý muốn. Dùng path cố định hoặc whitelist segments và **không nhận URI đầy đủ từ người dùng**.
+**Never build Vault paths from unvalidated user input.** `ReactiveVaultOperations` can even handle paths structured as absolute URIs. If a client constructs URIs from untrusted input, it could accidentally send auth tokens/headers to an unintended endpoint. Use fixed paths or allowlisted segments, and **never accept full URIs from users**.
 
 ```java
 import java.util.regex.Pattern;
@@ -682,32 +682,32 @@ public final class VaultPathRules {
 }
 ```
 
-Hạn chế cả việc đưa secret vào `Reactor Context`, MDC, metrics labels, tracing spans hoặc exception messages. Vault response có thể chứa token, API key, private key PKI hoặc database password. Ở controller, chỉ ánh xạ **phần công khai cần trả về**, không serialize toàn bộ `VaultResponse`.
+Also avoid placing secrets into `Reactor Context`, MDC, metric labels, tracing spans, or exception messages. Vault responses may hold tokens, API keys, PKI private keys, or database passwords. In controllers, map only **the public fields meant to be returned**, never serialize the entire `VaultResponse`.
 
-## 12. Quản lý vòng đời token và lease trong pipeline
+## 12. Managing Token and Lease Lifecycles in Pipelines
 
-**Reactive Vault access** có hai loại vòng đời độc lập:
+**Reactive Vault access** involves two independent lifecycles:
 
-- **Vault client token:** cần xác thực workload (Kubernetes/IAM/JWT/AppRole...) và có TTL/renewal riêng, do `ReactiveSessionManager` hoặc token supplier phù hợp quản lý.
-- **Dynamic secret lease:** Database credentials, PKI và một số engine cấp lease; cần renew/rotate/revoke riêng theo loại engine và chính sách. `Mono` hoàn thành một lần đọc **không tự gia hạn** lease secret được nhận.
+- **Vault client token:** requires workload authentication (Kubernetes/IAM/JWT/AppRole...) and has its own TTL/renewal, managed by `ReactiveSessionManager` or a suitable token supplier.
+- **Dynamic secret lease:** Database credentials, PKI, and lease-issuing engines require separate renewal/rotation/revocation per engine and policy. A `Mono` completing a read **does not automatically renew** the received secret lease.
 
-Với **KV v2**, dữ liệu versioned không có renewable lease động như Database. Việc ghi một version mới cũng không phát sự kiện push tới tất cả service đang dùng `ReactiveVaultTemplate`.
+With **KV v2**, versioned data does not carry a dynamic renewable lease like Database credentials. Writing a new version also does not push notifications to all services using `ReactiveVaultTemplate`.
 
-Trước khi dùng secret trong WebFlux pipeline:
+Before using a secret in a WebFlux pipeline:
 
-1. Xác thực workload có policy phù hợp.
-2. Đảm bảo token/lease còn trong thời hạn theo cơ chế quản lý đã chọn.
-3. Đọc key và ánh xạ thành DTO, validate bắt buộc.
-4. Không cache credential quá hạn vô điều kiện bằng `cache()` ở `Mono`.
-5. Với secret được rotate, xây lại resource/client cần thiết; chỉ read lại secret không tự đổi JDBC pool hoặc SSL context.
+1. Authenticate the workload with an appropriate policy.
+2. Ensure tokens/leases stay valid under the chosen management mechanism.
+3. Read keys, map into DTOs, and validate mandatory fields.
+4. Never cache expiring credentials unconditionally with `Mono.cache()`.
+5. When secrets rotate, rebuild affected resources/clients; re-reading a secret alone does not update a live JDBC pool or SSL context.
 
-Một `Mono.cache()` có thể lưu **giá trị secret cũ** lâu hơn TTL nếu không giới hạn thời gian và không có invalidation. Khi cần cache, quy định TTL dựa trên policy, invalidation rõ và xử lý error/cancellation. Tránh chia sẻ một publisher chứa secret tới subscriber không đủ quyền.
+A `Mono.cache()` can retain **stale secret values** past their TTL if left unbounded without invalidation. When caching is needed, enforce policy-based TTLs, explicit invalidation, and proper error/cancellation handling. Never share a secret-holding publisher with under-privileged subscribers.
 
-## 13. Kiểm thử đơn vị và tích hợp
+## 13. Unit and Integration Testing
 
-### 13.1. Unit test tín hiệu Reactor với `StepVerifier`
+### 13.1. Unit Testing Reactor Signals with `StepVerifier`
 
-Ví dụ kiểm thử cho hàm chuyển đổi một kết quả giả, **không cần Vault thật**:
+Example testing a transformation over a dummy result, **without needing a real Vault**:
 
 ```java
 import java.util.NoSuchElementException;
@@ -739,14 +739,14 @@ public final class PaymentSecretReactorTest {
 }
 ```
 
-Ví dụ `main` minh họa assertions, không thay thế JUnit test runner. Khi test code repository, mock `ReactiveVaultKeyValueOperations` hoặc fake `ReactiveVaultOperations` và xác minh **đúng path**, **đúng payload**, **đúng tín hiệu**; không đưa credential thật vào test fixtures.
+The `main` example illustrates assertions rather than replacing a JUnit test runner. When testing repository code, mock `ReactiveVaultKeyValueOperations` or fake `ReactiveVaultOperations` and verify the **exact path**, **exact payload**, and **exact signals**; never put real credentials in test fixtures.
 
-### 13.2. Integration test với Vault thật
+### 13.2. Integration Testing Against a Real Vault
 
-Chuẩn bị Vault dev/Testcontainers, KV v2 mount `secret/`, policy riêng cho ứng dụng test. Với một Vault test đã enable KV v2:
+Set up a Vault dev/Testcontainers instance, KV v2 mount `secret/`, and a dedicated policy for the test app. On a test Vault with KV v2 enabled:
 
 ```bash
-# Chỉ dùng dữ liệu giả. Lệnh không chứa secret production.
+# Dummy data only. Command contains no production secrets.
 vault kv put -mount=secret apps/payment/config \
   endpoint="https://sandbox.example" \
   apiKey="dummy-token"
@@ -755,81 +755,81 @@ vault kv get -mount=secret apps/payment/config
 vault kv metadata get -mount=secret apps/payment/config
 ```
 
-Không phụ thuộc root token trong ứng dụng test: tạo token/role có quyền tối thiểu, cô lập Vault instance, xóa dữ liệu test và revoke credential khi hoàn tất. Dữ liệu giả có thể log an toàn theo chính sách, nhưng code sản xuất không được log API key thật.
+Do not rely on root tokens in test code: create least-privilege tokens/roles, isolate the Vault instance, delete test data, and revoke credentials when done. Dummy data may be logged safely per policy, whereas production code must never log real API keys.
 
-### 13.3. Ma trận kiểm thử
+### 13.3. Test Matrix
 
-| Ca | Hành động | Kết quả mong đợi |
+| Case | Action | Expected outcome |
 | --- | --- | --- |
-| A — Read KV v2 | `kv.get(path, DTO.class)` trên key tồn tại | `Mono<VaultResponseSupport<DTO>>`, DTO được map đúng. |
-| B — Read missing | Path chưa được ghi | `Mono.empty()` hoặc error theo API cụ thể; repository biến thành lỗi nghiệp vụ rõ ràng. |
-| C — Write | `kv.put(path, data)` | `Mono<Void>` hoàn thành, đọc lại thấy payload. |
-| D — Delete | `kv.delete(path)` | Version mới nhất soft-deleted; metadata/history còn. |
-| E — Destroy | `versioned.destroy(path, version)` | Version đã chỉ định bị xóa vĩnh viễn; dùng Vault test riêng. |
-| F — Typed mapping | DTO có key sai tên/kiểu | Phát lỗi decode hoặc validation, không âm thầm cast sai. |
-| G — Mono<Void> | `put(...).map(...)` và `put(...).thenReturn(...)` | Xác nhận chỉ `thenReturn` emit giá trị sau completion. |
-| H — Zip | Ghép hai reads bằng `Mono.zip` | Cả hai có dữ liệu thì tạo DTO kết hợp; nếu một empty thì không có pair. |
-| I — HTTP 403 | Token thiếu `read` data path | `onError`, không biến thành missing/default secret. |
-| J — LIST permission | Có `read` nhưng thiếu `list` metadata path | LIST thất bại; tăng quyền có chủ đích hoặc bỏ LIST. |
-| K — Timeout write | Mất response sau khi server đã ghi | Không blind retry; kiểm tra version/trạng thái trước lần ghi khác. |
-| L — CAS conflict | Hai client cùng expected version | Chỉ một write thành công; còn lại xử lý conflict rõ ràng. |
-| M — Retry policy | Vault tạm `429`/`5xx` khi read | Retry giới hạn và chỉ lỗi phù hợp; không retry 403/404. |
-| N — Concurrency | `Flux` có nhiều keys | Số request đồng thời đúng giới hạn `flatMap(..., 4)`. |
-| O — Cancellation | Subscriber hủy trong lúc request chậm | Không coi cancel là rollback write/delete ở server. |
-| P — Secret leakage | Bật log/trace/test HTTP response | Không có apiKey/token/lease ID trong log, metrics hoặc response. |
-| Q — KV v1/v2 mismatch | Chọn `KV_1` cho mount KV v2 hoặc ngược lại | Request lỗi/khác cấu trúc; sửa đúng backend enum và path. |
-| R — Versioned history | Delete/undelete/destroy có điều kiện | Phân biệt rõ các cấp xóa trên KV v2. |
+| A — Read KV v2 | `kv.get(path, DTO.class)` on existing key | `Mono<VaultResponseSupport<DTO>>`, DTO mapped accurately. |
+| B — Read missing | Path never written | `Mono.empty()` or API-specific error; repository turns it into a clear domain error. |
+| C — Write | `kv.put(path, data)` | `Mono<Void>` completes; re-reading returns payload. |
+| D — Delete | `kv.delete(path)` | Latest version soft-deleted; metadata/history remain. |
+| E — Destroy | `versioned.destroy(path, version)` | Specified version permanently erased; run only on dedicated test Vault. |
+| F — Typed mapping | DTO has mismatched field name/type | Decoding or validation error emitted, never silent bad casts. |
+| G — Mono<Void> | `put(...).map(...)` and `put(...).thenReturn(...)` | Confirms only `thenReturn` emits a value after completion. |
+| H — Zip | Combine two reads with `Mono.zip` | Both present produces combined DTO; one empty yields no pair. |
+| I — HTTP 403 | Token lacks `read` on data path | `onError`, never turned into missing/default secret. |
+| J — LIST permission | Has `read` but lacks `list` on metadata path | LIST fails; intentionally grant permission or remove LIST. |
+| K — Timeout write | Response lost after server wrote | No blind retry; check version/state before another write. |
+| L — CAS conflict | Two clients share expected version | Only one write succeeds; the other handles conflict cleanly. |
+| M — Retry policy | Vault returns transient `429`/`5xx` on read | Bounded retries only for eligible errors; never retry 403/404. |
+| N — Concurrency | `Flux` with many keys | Concurrent requests stay within `flatMap(..., 4)` cap. |
+| O — Cancellation | Subscriber cancels during slow request | Do not treat cancel as rolling back server writes/deletes. |
+| P — Secret leakage | Enable logs/traces/test HTTP responses | No apiKey/token/lease ID in logs, metrics, or responses. |
+| Q — KV v1/v2 mismatch | Pick `KV_1` for KV v2 mount or vice versa | Request fails/mismatched structure; fix backend enum and path. |
+| R — Versioned history | Conditional delete/undelete/destroy | Clearly distinguish KV v2 deletion levels. |
 
-**Kiểm thử tải:** có thể đo số request in-flight, latency p95/p99, heap allocation, pool HTTP và Vault response code khi tăng `flatMap` concurrency. Backpressure là cơ chế điều tiết luồng, không thay cho rate limiting/Vault capacity planning.
+**Load testing:** measure in-flight request counts, p95/p99 latency, heap allocation, HTTP pool usage, and Vault response codes as `flatMap` concurrency increases. Backpressure regulates stream demand; it is not a substitute for rate limiting or Vault capacity planning.
 
-## 14. Chẩn đoán các lỗi thường gặp
+## 14. Diagnosing Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Viết `Mono<Void>.map` không chạy | Publisher chỉ emit completion | Dùng `then` hoặc `thenReturn`. |
-| Đã gọi `repository.put(...)` nhưng Vault không thay đổi | Không ai subscribe | Trả publisher đến WebFlux/runner hoặc chủ động subscribe ở boundary được quản lý. |
-| Dùng `block()` trên WebFlux event-loop và ứng dụng treo | Chặn thread non-blocking | Giữ pipeline reactive end-to-end. |
-| `getData()` trả `null` gây NPE | Dùng `map` tạo `null` | `Mono.justOrEmpty`, validation, `switchIfEmpty`. |
-| DTO fields null | JSON field names không khớp DTO/Jackson codecs | Sửa DTO và key naming, dùng `@JsonProperty` khi phù hợp. |
-| KV v2 read có nested `data` | Dùng raw `read("secret/data/...")` | Dùng `opsForKeyValue(..., KV_2)` hoặc unwrapping đúng. |
-| Delete xong metadata vẫn còn | KV v2 soft-delete | Dùng versioned/metadata API chỉ khi thực sự cần destructive action. |
-| Read đúng, LIST `403` | Thiếu `list` tại metadata path KV v2 | Policy tách biệt cho LIST; không cấp `root`. |
-| `Mono.zip` hoàn thành rỗng | Một nhánh empty hoặc `Mono<Void>` | Dùng `then` hoặc kết quả bắt buộc; handle missing rõ ràng. |
-| Retry write tạo nhiều version | `retryWhen` resubscribe | Dùng CAS và reconciliation; không retry mutation mặc định. |
-| Timeouts nhưng server vẫn có secret mới | Write hoàn thành nhưng response timeout | Kiểm tra Vault state/idempotency, không kết luận timeout là rollback. |
-| Auth `403`/token hết hạn | ReactiveSessionManager, workload identity hoặc Vault policy | Kiểm tra nguồn credential, token lifecycle, audit đã che bí mật. |
-| Phát tán token qua path tùy ý | Input tạo absolute URI / path injection | Sanitize, whitelist path segments, chỉ dùng Vault endpoint tin cậy. |
-| Dữ liệu không tự đổi sau KV put | Không có push/cached Mono | Thiết kế reload/invalidation hoặc đọc lại có chủ đích. |
+| `Mono<Void>.map` never runs | Publisher only emits completion | Use `then` or `thenReturn`. |
+| Called `repository.put(...)` yet Vault did not change | Nobody subscribed | Return publisher to WebFlux/runner or subscribe at a managed boundary. |
+| Called `block()` on WebFlux event-loop and app hangs | Blocking a non-blocking thread | Keep the pipeline reactive end-to-end. |
+| `getData()` returns `null` causing NPE | `map` producing `null` | Use `Mono.justOrEmpty`, validation, `switchIfEmpty`. |
+| DTO fields null | JSON field names mismatch DTO/Jackson codecs | Align DTO and key names; use `@JsonProperty` when needed. |
+| KV v2 read contains nested `data` | Used raw `read("secret/data/...")` | Use `opsForKeyValue(..., KV_2)` or unwrap properly. |
+| Metadata remains after delete | KV v2 soft-delete | Use versioned/metadata APIs only when destructive action is truly needed. |
+| Read works, LIST returns `403` | Missing `list` on KV v2 metadata path | Add dedicated LIST policy; never grant `root`. |
+| `Mono.zip` completes empty | One branch empty or `Mono<Void>` | Use `then` or require non-empty results; handle missing explicitly. |
+| Retrying write creates many versions | `retryWhen` re-subscribes | Use CAS and reconciliation; never retry mutations by default. |
+| Timeouts yet server has new secret | Write succeeded before response timed out | Check Vault state/idempotency; never assume timeout means rollback. |
+| Auth `403`/expired token | ReactiveSessionManager, workload identity, or Vault policy | Inspect credential source, token lifecycle, and scrubbed audit logs. |
+| Token leaked via arbitrary path | Input caused absolute URI / path injection | Sanitize, allowlist path segments, use only trusted Vault endpoints. |
+| Data does not auto-update after KV put | No push mechanism / cached Mono | Design explicit reload/invalidation or intentional re-reads. |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. `ReactiveVaultOperations` khác `VaultOperations` ở điểm cốt lõi nào? `Mono` có nghĩa thao tác đã thực thi chưa?
-2. Khi đọc KV v2, vì sao nên dùng `opsForKeyValue("secret", KV_2)` với path `apps/payment/config` thay vì thêm `data/` tùy ý?
-3. `Mono<VaultResponseSupport<T>>` khác `Mono<Versioned<T>>` thế nào về metadata?
-4. Vì sao `Mono<Void>.map(...)` không cho bạn một chuỗi xác nhận ghi thành công? Thay bằng operator gì?
-5. `map` và `flatMap` khác nhau thế nào khi bước sau cần gọi Vault thêm một lần?
-6. Có thể dùng `Mono.zip` kết hợp `kv.put` (`Mono<Void>`) với `kv.get` được không? Vì sao?
-7. Soft-delete KV v2 khác `destroy` và xóa metadata thế nào?
-8. Khi hai worker cùng ghi, tại sao cần CAS? Trường hợp timeout của write có nguy cơ gì?
-9. `Flux.flatMap(..., 4)` đem lại bảo đảm gì, và điều gì nó **không bảo đảm**?
-10. Khi nào `switchIfEmpty` thích hợp, khi nào `onErrorResume` có thể khiến ứng dụng che lỗi permission?
-11. Vì sao không nên gọi `block()` và `subscribe()` tùy tiện trong controller WebFlux?
-12. Vì sao `Mono.cache()` có thể nguy hiểm khi cache Vault credential có TTL/lease?
-13. Khi Vault login token được gia hạn nhưng secret động đã hết lease, pipeline cần quan tâm thêm điều gì?
-14. Hãy thiết kế test chứng minh lỗi `403` không bị biến thành kết quả `Mono.empty()` hoặc secret mặc định.
+1. What is the core difference between `ReactiveVaultOperations` and `VaultOperations`? Does receiving a `Mono` mean the operation has executed?
+2. When reading KV v2, why should you use `opsForKeyValue("secret", KV_2)` with path `apps/payment/config` rather than manually adding `data/`?
+3. How does `Mono<VaultResponseSupport<T>>` differ from `Mono<Versioned<T>>` regarding metadata?
+4. Why doesn't `Mono<Void>.map(...)` emit a write-confirmation string? Which operator should replace it?
+5. How do `map` and `flatMap` differ when the next step needs to make another Vault call?
+6. Can you use `Mono.zip` to combine `kv.put` (`Mono<Void>`) with `kv.get`? Why or why not?
+7. How does KV v2 soft-delete differ from `destroy` and metadata deletion?
+8. When two workers write concurrently, why is CAS needed? What risk arises if a write times out?
+9. What does `Flux.flatMap(..., 4)` guarantee, and what does it **not** guarantee?
+10. When is `switchIfEmpty` appropriate, and when can `onErrorResume` cause an application to hide permission errors?
+11. Why should you avoid calling `block()` and `subscribe()` arbitrarily inside a WebFlux controller?
+12. Why can `Mono.cache()` be dangerous when caching Vault credentials that carry TTLs/leases?
+13. When a Vault login token is renewed while a dynamic secret's lease has expired, what else must the pipeline handle?
+14. Design a test proving that a `403` error is never turned into `Mono.empty()` or a default secret.
 
-**Điểm ghi nhớ:** `ReactiveVaultTemplate` giúp Java thực hiện **đọc, ghi, xóa và ánh xạ** qua Reactor `Mono`/`Flux`. Hãy chọn **typed KV operations** để tránh nhầm KV v1/v2, xử lý `Mono.empty` và `Mono.error` riêng, dùng `then` cho `Mono<Void>`, giới hạn concurrency và cẩn trọng retry mutations. Reactive không thay thế Vault policy, token/lease lifecycle, yêu cầu bảo vệ secret và kiểm thử tích hợp.
+**Key takeaway:** `ReactiveVaultTemplate` lets Java perform **reads, writes, deletes, and mapping** via Reactor `Mono`/`Flux`. Choose **typed KV operations** to avoid KV v1/v2 confusion, handle `Mono.empty` and `Mono.error` separately, use `then` for `Mono<Void>`, bound concurrency, and be cautious when retrying mutations. Reactive does not replace Vault policies, token/lease lifecycles, secret protection rules, or integration testing.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- Spring Vault, [Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html): `ReactiveVaultTemplate`, reactive authentication, WebClient và callbacks.
-- Spring Vault Javadoc, [ReactiveVaultOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultOperations.html): `read`, `write`, `delete`, `list` và các typed backends.
-- Spring Vault Javadoc, [ReactiveVaultKeyValueOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultKeyValueOperations.html): `get`, `put`, `patch` và kiểu Mono trả về.
-- Spring Vault Javadoc, [ReactiveVaultKeyValueOperationsSupport](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultKeyValueOperationsSupport.html): `delete`, `getApiVersion` và `list`.
+- Spring Vault, [Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html): `ReactiveVaultTemplate`, reactive authentication, WebClient, and callbacks.
+- Spring Vault Javadoc, [ReactiveVaultOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultOperations.html): `read`, `write`, `delete`, `list`, and typed backends.
+- Spring Vault Javadoc, [ReactiveVaultKeyValueOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultKeyValueOperations.html): `get`, `put`, `patch`, and returned Mono types.
+- Spring Vault Javadoc, [ReactiveVaultKeyValueOperationsSupport](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultKeyValueOperationsSupport.html): `delete`, `getApiVersion`, and `list`.
 - Spring Vault Javadoc, [ReactiveVaultVersionedKeyValueOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultVersionedKeyValueOperations.html): versioned read/write, CAS, delete/undelete/destroy.
-- Spring Vault Javadoc, [ReactiveVaultKeyValueMetadataOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultKeyValueMetadataOperations.html): quản lý KV v2 metadata và xóa toàn bộ history.
-- Spring Vault Javadoc, [AbstractReactiveVaultConfiguration](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/config/AbstractReactiveVaultConfiguration.html): cấu hình reactive session/template.
-- Spring Vault Javadoc, [Versioned](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Versioned.html) và [VaultResponseSupport](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponseSupport.html): typed data và metadata.
-- Reactor, [Project Reactor Reference Guide](https://projectreactor.io/docs/core/release/reference/): Mono/Flux, composition, error handling, retry và backpressure.
-- HashiCorp Vault, [KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): KV v2 data/metadata, CAS và version deletion.
-- HashiCorp Vault, [Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): ACL capabilities trên API path.
+- Spring Vault Javadoc, [ReactiveVaultKeyValueMetadataOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultKeyValueMetadataOperations.html): managing KV v2 metadata and deleting entire history.
+- Spring Vault Javadoc, [AbstractReactiveVaultConfiguration](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/config/AbstractReactiveVaultConfiguration.html): configuring reactive session/template.
+- Spring Vault Javadoc, [Versioned](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Versioned.html) and [VaultResponseSupport](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponseSupport.html): typed data and metadata.
+- Reactor, [Project Reactor Reference Guide](https://projectreactor.io/docs/core/release/reference/): Mono/Flux, composition, error handling, retry, and backpressure.
+- HashiCorp Vault, [KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): KV v2 data/metadata, CAS, and version deletion.
+- HashiCorp Vault, [Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): ACL capabilities on API paths.

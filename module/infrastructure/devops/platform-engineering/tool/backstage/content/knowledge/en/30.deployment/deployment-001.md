@@ -1,69 +1,69 @@
-# Chọn mô hình triển khai backend phục vụ frontend hoặc các phần tách riêng
+# Choosing a Deployment Model: Backend Serving Frontend or Split Components
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Triển khai  
-> **Mục tiêu:** Chọn topology triển khai Backstage phù hợp với quy mô, hiệu năng và yêu cầu vận hành. Bài học so sánh backend phục vụ cả frontend, frontend static tách riêng, backend scale ngang và backend chia theo nhóm plugin; đồng thời giải thích routing, discovery, database, container, Kubernetes và lộ trình chuyển đổi.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** Deployment  
+> **Objective:** Select a Backstage deployment topology suited to your scale, performance, and operational requirements. This lesson compares a backend serving the frontend, a separate static frontend, a horizontally scaled backend, and a backend split by plugin groups; it also explains routing, discovery, databases, containers, Kubernetes, and the migration path.
 
-## 1. Vì sao cần chọn topology trước khi triển khai?
+## 1. Why choose a topology before deploying?
 
-Backstage là developer portal gồm frontend app, backend plugins, core services và các hệ thống dữ liệu/phụ trợ. Trong môi trường phát triển, frontend và backend thường chạy thành hai process để thuận tiện hot reload. Khi triển khai production, hai process này có thể được đóng gói vào một deployment, tách thành các deployment riêng hoặc chia backend thành nhiều nhóm dịch vụ.
+Backstage is a developer portal consisting of a frontend app, backend plugins, core services, and supporting data systems. In a development environment, the frontend and backend usually run as two separate processes for convenient hot reload. In production, these two processes can be packaged into a single deployment, split into separate deployments, or have the backend divided into multiple service groups.
 
-Topology quyết định:
+The topology determines:
 
-- Request từ browser đi tới frontend và backend qua đường nào.
-- Thành phần nào phục vụ file tĩnh của ứng dụng.
-- Backend nào sở hữu plugin và xử lý API tương ứng.
-- Các backend replica chia sẻ database, cache và search service ra sao.
-- Plugin tìm địa chỉ backend khác bằng cơ chế discovery nào.
-- Cách triển khai, scale, rollback, quan sát và xử lý sự cố.
+- Which path browser requests take to reach the frontend and backend.
+- Which component serves the application's static files.
+- Which backend owns each plugin and handles its corresponding APIs.
+- How backend replicas share the database, cache, and search service.
+- Which discovery mechanism plugins use to locate other backend addresses.
+- How deployment, scaling, rollback, observability, and incident handling work.
 
-Không có một topology đúng cho mọi tổ chức. Hãy bắt đầu từ số lượng người dùng, lưu lượng API, khối lượng Catalog processing, Scaffolder task, yêu cầu cô lập và năng lực vận hành của platform team.
+There is no single topology that fits every organization. Start from the number of users, API traffic volume, Catalog processing load, Scaffolder tasks, isolation requirements, and the operational capacity of the platform team.
 
-## 2. Các thành phần trong một Backstage deployment
+## 2. Components in a Backstage deployment
 
-| Thành phần | Trách nhiệm | Có thể triển khai ở đâu |
+| Component | Responsibility | Where it can be deployed |
 | --- | --- | --- |
-| Frontend app | Giao diện React, navigation và frontend plugins | Backend app server, NGINX, CDN hoặc static hosting |
-| Backend app | Khởi tạo backend instance và đăng ký plugin/module | Một hoặc nhiều container/process |
-| Backend plugins | API, nghiệp vụ, tích hợp Catalog, Scaffolder, TechDocs, Search, Auth | Một backend chung hoặc các backend tách riêng |
-| Database | Lưu state do plugin quản lý | PostgreSQL hoặc DBMS được hỗ trợ, thường là dịch vụ ngoài |
-| Cache/search | Giảm tải và phục vụ truy vấn | Redis/Valkey, search engine hoặc dịch vụ riêng khi cần |
-| Ingress/reverse proxy | TLS termination, route và load balancing | Kubernetes Ingress, gateway hoặc load balancer |
-| Object storage | Lưu artifact như TechDocs đã build | S3, GCS, Azure Blob hoặc dịch vụ tương đương |
+| Frontend app | React UI, navigation, and frontend plugins | Backend app server, NGINX, CDN, or static hosting |
+| Backend app | Initializes the backend instance and registers plugins/modules | One or more containers/processes |
+| Backend plugins | APIs, business logic, Catalog, Scaffolder, TechDocs, Search, Auth integrations | A single shared backend or separate backends |
+| Database | Stores plugin-managed state | PostgreSQL or a supported DBMS, usually an external service |
+| Cache/search | Reduces load and serves queries | Redis/Valkey, search engine, or dedicated services when needed |
+| Ingress/reverse proxy | TLS termination, routing, and load balancing | Kubernetes Ingress, gateway, or load balancer |
+| Object storage | Stores artifacts such as built TechDocs | S3, GCS, Azure Blob, or an equivalent service |
 
-Frontend và backend là hai vai trò triển khai khác nhau. Backend package là nơi tập hợp plugin và core services; plugin vẫn giữ ranh giới logic riêng và giao tiếp qua HTTP. Một backend instance có thể chứa nhiều plugin, còn một plugin có thể được triển khai trên nhiều replica.
+The frontend and backend are two distinct deployment roles. A backend package aggregates plugins and core services; plugins still maintain their own logical boundaries and communicate over HTTP. One backend instance can host multiple plugins, and a plugin can be deployed across multiple replicas.
 
-## 3. Bốn topology thường gặp
+## 3. Four common topologies
 
-Có thể chia các lựa chọn chính thành bốn mô hình. Chúng có thể kết hợp với nhau:
+The main options can be grouped into four models. They can be combined with one another:
 
 ~~~mermaid
 flowchart TD
-  Choice{"Chọn topology"}
-  Combined["1. Frontend được backend phục vụ"]
-  Static["2. Frontend static riêng"]
-  Replicas["3. Một backend, nhiều replica"]
-  Split["4. Nhiều backend theo nhóm plugin"]
+  Choice{"Choose topology"}
+  Combined["1. Frontend served by backend"]
+  Static["2. Separate static frontend"]
+  Replicas["3. Single backend, multiple replicas"]
+  Split["4. Multiple backends by plugin group"]
   Choice --> Combined
   Choice --> Static
   Choice --> Replicas
   Choice --> Split
-  Combined --> Note1["Đơn giản, ít thành phần"]
-  Static --> Note2["CDN/static hosting, config build-time"]
-  Replicas --> Note3["Scale ngang, dùng chung external state"]
-  Split --> Note4["Cô lập workload, discovery và routing phức tạp"]
+  Combined --> Note1["Simple, fewer components"]
+  Static --> Note2["CDN/static hosting, build-time config"]
+  Replicas --> Note3["Horizontal scaling, shared external state"]
+  Split --> Note4["Workload isolation, complex discovery and routing"]
 ~~~
 
-- **Backend phục vụ frontend:** một backend deployment phục vụ cả API và static frontend thông qua App Backend plugin.
-- **Frontend static riêng:** frontend được build thành static bundle và phục vụ bởi NGINX/CDN; backend chỉ phục vụ API.
-- **Một backend, nhiều replica:** nhiều instance giống nhau chạy sau load balancer và chia sẻ database cùng các dịch vụ ngoài.
-- **Nhiều backend theo nhóm plugin:** Catalog, Search, Scaffolder, TechDocs hoặc các nhóm nghiệp vụ chạy trên backend deployment riêng.
+- **Backend serving frontend:** a single backend deployment serves both APIs and the static frontend via the App Backend plugin.
+- **Separate static frontend:** the frontend is built into a static bundle and served by NGINX/CDN; the backend only serves APIs.
+- **Single backend, multiple replicas:** multiple identical instances run behind a load balancer and share a database and external services.
+- **Multiple backends by plugin group:** Catalog, Search, Scaffolder, TechDocs, or domain groups run on separate backend deployments.
 
-Lựa chọn frontend riêng và backend nhiều nhóm plugin là hai quyết định độc lập. Có thể giữ một backend chung nhưng tách frontend; hoặc giữ frontend được backend phục vụ trong khi chia backend thành nhiều deployment và dùng gateway/reverse proxy.
+Choosing a separate frontend and splitting the backend into multiple plugin groups are two independent decisions. You can keep a single shared backend while separating the frontend; or keep the frontend served by a backend while splitting the backend into multiple deployments behind a gateway/reverse proxy.
 
-## 4. Mô hình 1 — Backend phục vụ cả frontend và API
+## 4. Model 1 — Backend serving both frontend and APIs
 
-Đây là mô hình mặc định phổ biến của ứng dụng Backstage được tạo bằng create-app. Backend cài plugin @backstage/plugin-app-backend; plugin này phục vụ static frontend app cùng các API backend.
+This is the common default model for a Backstage application created with create-app. The backend installs the `@backstage/plugin-app-backend` plugin, which serves the static frontend app alongside the backend APIs.
 
 ~~~mermaid
 flowchart TD
@@ -71,28 +71,28 @@ flowchart TD
   Ingress["HTTPS Ingress / Load Balancer"]
   Backend["Backstage backend<br/>App Backend + API plugins"]
   DB[("PostgreSQL")]
-  Cache[("Cache / Search nếu cần")]
+  Cache[("Cache / Search if needed")]
   Browser --> Ingress --> Backend
   Backend --> DB
   Backend --> Cache
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Một image và một backend deployment cần build, phát hành và vận hành.
-- Cùng một origin phục vụ frontend và API, thường không cần cấu hình CORS cho browser.
-- App Backend có thể inject frontend configuration theo cơ chế runtime của Backstage.
-- Ít thành phần mạng, ít điểm phải cấu hình discovery.
-- Phù hợp với portal mới, quy mô nhỏ đến vừa và đội vận hành muốn giữ kiến trúc đơn giản.
+- A single image and a single backend deployment to build, release, and operate.
+- The same origin serves both frontend and APIs, usually eliminating the need to configure CORS for browsers.
+- App Backend can inject frontend configuration using Backstage's runtime mechanism.
+- Fewer network components and fewer discovery points to configure.
+- Suitable for new portals, small-to-medium scale, and operations teams wanting to keep the architecture simple.
 
-Đánh đổi:
+Trade-offs:
 
-- Frontend static traffic đi qua backend process.
-- Frontend và backend có cùng chu kỳ phát hành.
-- Scale frontend traffic cũng làm tăng số backend replica dù API workload có thể không tăng tương ứng.
-- Nếu một plugin nặng tài nguyên, nó có thể ảnh hưởng các plugin khác trong cùng backend instance.
+- Frontend static traffic passes through the backend process.
+- The frontend and backend share the same release cycle.
+- Scaling for frontend traffic also increases backend replicas even when API workload has not grown proportionally.
+- If a plugin is resource-intensive, it can affect other plugins in the same backend instance.
 
-Ví dụ backend entrypoint:
+Example backend entrypoint:
 
 ~~~typescript
 import { createBackend } from '@backstage/backend-defaults';
@@ -110,23 +110,23 @@ backend.add(import('@backstage/plugin-app-backend'));
 backend.start();
 ~~~
 
-Đăng ký App Backend sau các API plugin vì nó phục vụ nội dung frontend và fallback cho HTML5 navigation. Kiểm tra cấu trúc entrypoint thực tế của ứng dụng, vì một số app có thể đăng ký thêm module hoặc plugin khác.
+Register App Backend after the API plugins because it serves frontend content and handles fallback for HTML5 navigation. Check the application's actual entrypoint structure, as some apps may register additional modules or plugins.
 
-## 5. Khi nào nên bắt đầu bằng mô hình backend phục vụ frontend?
+## 5. When should you start with the backend-serving-frontend model?
 
-Chọn mô hình này khi:
+Choose this model when:
 
-- Portal mới triển khai và chưa có số liệu chứng minh cần tách frontend.
-- Một nhóm platform chịu trách nhiệm cả frontend và backend.
-- Lưu lượng static asset chưa tạo áp lực đáng kể lên backend.
-- Muốn giảm số deployment, route và pipeline phát hành.
-- Cần cơ chế runtime config đơn giản của App Backend.
+- The portal is newly deployed and there are no metrics proving the frontend needs to be separated.
+- One platform team is responsible for both frontend and backend.
+- Static asset traffic does not yet put significant pressure on the backend.
+- You want to minimize the number of deployments, routes, and release pipelines.
+- You need App Backend's simple runtime config mechanism.
 
-Đừng tách frontend chỉ vì frontend và backend là hai package khác nhau trong monorepo. Package boundary trong source code không bắt buộc phải trở thành deployment boundary.
+Do not split out the frontend merely because the frontend and backend are two different packages in the monorepo. Package boundaries in source code do not have to become deployment boundaries.
 
-## 6. Mô hình 2 — Frontend static riêng, backend chỉ phục vụ API
+## 6. Model 2 — Separate static frontend, backend serving only APIs
 
-Khi muốn phục vụ static assets từ CDN hoặc static hosting, có thể build frontend thành một thư mục static và deploy riêng. Backend tiếp tục chạy các plugin API.
+When you want to serve static assets from a CDN or static hosting, you can build the frontend into a static directory and deploy it separately. The backend continues running the API plugins.
 
 ~~~mermaid
 flowchart TD
@@ -141,44 +141,44 @@ flowchart TD
   Backend --> DB
 ~~~
 
-Lợi ích:
+Benefits:
 
-- CDN có thể cache static assets gần người dùng.
-- Frontend có thể scale và phát hành độc lập với API backend.
-- Static traffic không chiếm connection/process capacity của backend.
-- Backend deployment tập trung vào API, integration và nghiệp vụ.
+- A CDN can cache static assets close to users.
+- The frontend can scale and release independently from the API backend.
+- Static traffic does not consume backend connection or process capacity.
+- The backend deployment focuses on APIs, integrations, and business logic.
 
-Đổi lại:
+In return:
 
-- Cần quản lý hai artifact/deployment.
-- Cần cấu hình routing giữa static host và backend API.
-- Cần đồng bộ public URL, auth callback, CORS nếu khác origin và cache headers.
-- Frontend config không còn được App Backend inject runtime; cấu hình frontend phải được cung cấp khi build bundle.
+- You must manage two artifacts/deployments.
+- You must configure routing between the static host and backend APIs.
+- You must synchronize public URLs, auth callbacks, CORS if using different origins, and cache headers.
+- Frontend config is no longer injected at runtime by App Backend; frontend configuration must be provided when building the bundle.
 
-## 7. Tách App Backend đúng cách
+## 7. Properly detaching App Backend
 
-Theo hướng dẫn Docker của Backstage, khi frontend được phục vụ riêng, thực hiện các bước sau:
+Per Backstage's Docker guide, when the frontend is served separately, perform the following steps:
 
-1. Xóa file plugin registration của App Backend nếu ứng dụng có file đó, ví dụ packages/backend/src/plugins/app.ts.
-2. Bỏ dòng đăng ký backend.add(import('@backstage/plugin-app-backend')) khỏi backend entrypoint.
-3. Bỏ dependency @backstage/plugin-app-backend và dependency app workspace khỏi packages/backend/package.json nếu không còn được dùng ở backend.
-4. Build frontend package thành static bundle.
-5. Đưa thư mục output của frontend, thường là packages/app/dist, vào NGINX hoặc static hosting.
-6. Cấu hình reverse proxy để request API đi tới backend.
+1. Remove the App Backend plugin registration file if the application has one, for example `packages/backend/src/plugins/app.ts`.
+2. Remove the `backend.add(import('@backstage/plugin-app-backend'))` registration line from the backend entrypoint.
+3. Remove the `@backstage/plugin-app-backend` dependency and the app workspace dependency from `packages/backend/package.json` if they are no longer used in the backend.
+4. Build the frontend package into a static bundle.
+5. Place the frontend output directory, typically `packages/app/dist`, into NGINX or static hosting.
+6. Configure a reverse proxy so API requests are routed to the backend.
 
-Nếu vẫn giữ app workspace dependency trong backend, frontend có thể tiếp tục được build/bundle cùng backend dù App Backend đã bị bỏ. Kiểm tra dependency graph và image contents sau khi tách.
+If the app workspace dependency remains in the backend, the frontend may continue to be built/bundled alongside the backend even after App Backend is removed. Inspect the dependency graph and image contents after detaching.
 
-## 8. Build và phục vụ frontend static
+## 8. Building and serving the static frontend
 
-Trong ứng dụng dùng Backstage CLI package roles, frontend production bundling tạo web bundle trong thư mục dist của frontend package. Với app package chuẩn, có thể gọi script build của workspace:
+In an application using Backstage CLI package roles, frontend production bundling generates a web bundle inside the frontend package's `dist` directory. With a standard app package, you can invoke the workspace build script:
 
 ~~~bash
 yarn --cwd packages/app build
 ~~~
 
-Kiểm tra script trong packages/app/package.json và dùng đúng Node/Yarn version của repository. Không dùng lệnh build package library để thay cho frontend bundling; frontend package có role frontend và được CLI xử lý như app bundle.
+Check the scripts in `packages/app/package.json` and use the repository's exact Node/Yarn version. Do not use a library package build command instead of frontend bundling; the frontend package has the `frontend` role and is processed by the CLI as an app bundle.
 
-Ví dụ NGINX tối giản:
+Minimal NGINX example:
 
 ~~~nginx
 server {
@@ -194,21 +194,21 @@ server {
 }
 ~~~
 
-Copy nội dung của packages/app/dist vào document root của NGINX image. Dòng try_files hỗ trợ client-side routing của SPA khi browser tải trực tiếp một URL như /catalog/default/component/payments-api.
+Copy the contents of `packages/app/dist` into the NGINX image's document root. The `try_files` directive supports SPA client-side routing when a browser loads a URL directly, such as `/catalog/default/component/payments-api`.
 
-Trong production, bổ sung cấu hình cache headers theo loại asset. Các file tên chung như index.html cần cache ngắn hoặc không cache để browser nhận phiên bản mới. Asset có hash trong tên file có thể cache dài hơn vì nội dung thay đổi sẽ tạo URL mới.
+In production, add cache headers by asset type. Unhashed filenames such as `index.html` need short caching or no-cache so browsers receive new versions. Assets with hashes in their filenames can be cached longer because content changes produce new URLs.
 
-## 9. Frontend configuration khi tách khỏi backend
+## 9. Frontend configuration when separated from the backend
 
-Khi App Backend phục vụ frontend, frontend configuration có thể được inject lúc runtime. Khi static hosting, frontend config được ghi vào bundle trong quá trình build.
+When App Backend serves the frontend, frontend configuration can be injected at runtime. With static hosting, frontend config is baked into the bundle during the build process.
 
-Điều đó dẫn tới ba quy tắc:
+This leads to three rules:
 
-- Build bundle với đúng frontend config của môi trường đích, hoặc thiết kế một cơ chế config bootstrap riêng đã được kiểm thử.
-- Mọi giá trị frontend nhận được đều có thể bị người dùng xem; chỉ đưa public configuration vào bundle.
-- Secret, database password, OAuth client secret và token tích hợp chỉ được cấu hình ở backend/secret manager.
+- Build the bundle with the exact frontend config for the target environment, or design a tested custom config bootstrap mechanism.
+- Any value received by the frontend can be viewed by users; only include public configuration in the bundle.
+- Secrets, database passwords, OAuth client secrets, and integration tokens must only be configured in the backend/secret manager.
 
-Ví dụ public frontend config:
+Example public frontend config:
 
 ~~~yaml
 app:
@@ -219,13 +219,13 @@ backend:
   baseUrl: https://portal.example.com
 ~~~
 
-Ví dụ này chỉ minh họa các URL công khai. Các khóa config thực tế còn phụ thuộc plugin đang cài và schema của ứng dụng. Không đưa secret vào frontend config chỉ vì build cần giá trị đó.
+This example only illustrates public URLs. Actual config keys also depend on installed plugins and the application's schema. Never put secrets into frontend config just because the build requires those keys.
 
-Nếu cùng một frontend bundle được dùng ở nhiều môi trường, hãy xác định rõ cách inject runtime config an toàn. Đây là custom deployment concern; không giả định bundle mặc định sẽ tự đọc lại toàn bộ app-config.yaml từ backend sau khi đã tách App Backend.
+If the same frontend bundle is used across multiple environments, clearly define how runtime config is securely injected. This is a custom deployment concern; do not assume the default bundle will automatically re-read the entire `app-config.yaml` from the backend once App Backend is detached.
 
-## 10. Route frontend và API qua cùng origin
+## 10. Routing frontend and API through the same origin
 
-Một cách triển khai đơn giản là static frontend và backend API dùng chung hostname:
+A simple deployment approach is for the static frontend and backend API to share the same hostname:
 
 ~~~text
 Browser
@@ -242,18 +242,18 @@ Ingress / Reverse proxy
                               +--> SCM / CI/CD / Kubernetes
 ~~~
 
-Same-origin giúp tránh phần lớn cấu hình CORS giữa frontend và Backstage API. Ingress vẫn phải định tuyến đúng:
+Same-origin avoids most CORS configuration between the frontend and Backstage APIs. The Ingress still needs to route properly:
 
-- Static route / và asset path đi tới frontend.
-- API route /api/* đi tới backend.
-- Các callback/webhook URL được công bố phải trỏ tới public endpoint phù hợp.
-- WebSocket hoặc streaming endpoint, nếu plugin sử dụng, phải được proxy hỗ trợ đúng.
+- Static `/` routes and asset paths go to the frontend.
+- `/api/*` API routes go to the backend.
+- Published callback/webhook URLs must point to the appropriate public endpoints.
+- WebSocket or streaming endpoints, if used by plugins, must be properly supported by the proxy.
 
-Nếu frontend và backend dùng hai origin khác nhau, cấu hình CORS allowlist theo origin thực, bật credentials chỉ khi cần và kiểm thử auth callback. CORS không thay authentication hoặc network access control.
+If the frontend and backend use two different origins, configure the CORS allowlist for the exact origins, enable credentials only when needed, and test auth callbacks. CORS does not replace authentication or network access control.
 
-## 11. Mô hình 3 — Một backend, nhiều replica sau load balancer
+## 11. Model 3 — Single backend, multiple replicas behind a load balancer
 
-Nếu backend response chậm hoặc cần high availability, cách scale đơn giản nhất thường là chạy nhiều instance giống nhau sau load balancer.
+If backend responses are slow or high availability is required, the simplest way to scale is usually running multiple identical instances behind a load balancer.
 
 ~~~mermaid
 flowchart TD
@@ -276,9 +276,9 @@ flowchart TD
   C --> Cache
 ~~~
 
-Các replica chạy cùng phiên bản ứng dụng và cùng tập plugin. Chúng chia sẻ external database, cùng cache/search service nếu có. Backend plugins dùng database để phối hợp state và công việc giữa các instance.
+The replicas run the same application version and the same set of plugins. They share an external database and the same cache/search service if present. Backend plugins use the database to coordinate state and work across instances.
 
-Trong Kubernetes, scale có thể bắt đầu bằng tăng spec.replicas:
+In Kubernetes, scaling can begin by increasing `spec.replicas`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -307,42 +307,42 @@ spec:
                 name: backstage-secrets
 ~~~
 
-Đây là phần Deployment minh họa. Trong môi trường thực tế cần thêm resource requests/limits, security context, probes trỏ tới health endpoint đã bật, rollout strategy và secret management phù hợp.
+This is an illustrative Deployment snippet. In a real environment, add resource requests/limits, security context, probes pointing to enabled health endpoints, a rollout strategy, and appropriate secret management.
 
-## 12. Backend cần stateless ở cấp instance
+## 12. The backend must be stateless at the instance level
 
-Để scale ngang an toàn:
+To scale horizontally safely:
 
-- Không giữ business state duy nhất trong memory của một replica.
-- Dùng external PostgreSQL cho dữ liệu bền vững.
-- Dùng shared cache nếu các replica cần cùng cache namespace.
-- Dùng shared object storage cho artifact mà nhiều replica phải đọc.
-- Đảm bảo file upload hoặc file sinh ra không chỉ tồn tại trên local filesystem của một pod.
-- Xem xét scheduler/task concurrency và idempotency khi chạy nhiều replica.
-- Đặt timeout và connection pool phù hợp với tổng số replica.
+- Do not hold unique business state in the memory of a single replica.
+- Use external PostgreSQL for persistent data.
+- Use a shared cache if replicas need the same cache namespace.
+- Use shared object storage for artifacts that multiple replicas must read.
+- Ensure uploaded or generated files do not exist solely on a single pod's local filesystem.
+- Review scheduler/task concurrency and idempotency when running multiple replicas.
+- Size timeouts and connection pools for the total number of replicas.
 
-Nếu mỗi replica dùng SQLite in-memory hoặc local file làm nguồn dữ liệu, request được load balancer chuyển sang replica khác có thể nhìn thấy trạng thái khác hoặc mất dữ liệu sau restart.
+If each replica uses in-memory SQLite or a local file as its data source, a request routed by the load balancer to another replica may see different state or lose data after a restart.
 
-Backend stateless không có nghĩa mọi dữ liệu đều nằm trong database. Nó có nghĩa instance có thể bị thay thế mà không làm mất state nghiệp vụ cần bảo toàn.
+A stateless backend does not mean all data lives in the database. It means an instance can be replaced without losing business state that needs to be preserved.
 
-## 13. Khi nào scale ngang là đủ?
+## 13. When is horizontal scaling enough?
 
-Ưu tiên thêm replica trước khi chia backend thành nhiều deployment. Backstage khuyến nghị đây là cách đơn giản và đáp ứng phần lớn nhu cầu tăng trưởng.
+Prefer adding replicas before splitting the backend into multiple deployments. Backstage recommends this as the simplest approach that meets most growth needs.
 
-Theo dõi các tín hiệu:
+Monitor these signals:
 
-- API response time tăng.
-- Catalog processing bị chậm, có thể quan sát qua metric catalog.processing.duration.
-- Scaffolder task chờ lâu trong queue.
-- Người dùng phản ánh page load chậm.
-- CPU/memory backend tăng ổn định theo tải.
-- Database connection pool hoặc query latency trở thành nút thắt.
+- Increasing API response times.
+- Slow Catalog processing, observable via the `catalog.processing.duration` metric.
+- Scaffolder tasks waiting long in the queue.
+- Users reporting slow page loads.
+- Backend CPU/memory growing steadily with load.
+- Database connection pool or query latency becoming a bottleneck.
 
-Nếu tăng replica không cải thiện do database hoặc upstream đã bão hòa, thêm backend instance có thể làm vấn đề nặng hơn. Hãy kiểm tra bottleneck trước khi tăng số lượng pod.
+If adding replicas does not improve performance because the database or an upstream service is already saturated, adding more backend instances can make the problem worse. Check for bottlenecks before increasing the pod count.
 
-## 14. Mô hình 4 — Tách backend theo nhóm plugin
+## 14. Model 4 — Splitting the backend by plugin groups
 
-Với hệ thống lớn, có thể tạo nhiều backend package/deployment, mỗi backend chỉ đăng ký một nhóm plugin.
+For large systems, you can create multiple backend packages/deployments, with each backend registering only one group of plugins.
 
 ~~~mermaid
 flowchart TD
@@ -366,37 +366,37 @@ flowchart TD
   Docs --> Storage
 ~~~
 
-Ví dụ nhóm workload:
+Example workload groups:
 
-| Backend | Plugin group | Lý do tách |
+| Backend | Plugin group | Reason for splitting |
 | --- | --- | --- |
-| Core | Auth, Proxy và plugin nền | Đường truy cập chung của portal |
-| Catalog/Search | Catalog processors, entity providers, Search | Catalog ingestion hoặc indexing nặng |
-| Automation | Scaffolder và task workers | Template/task có tải CPU hoặc queue riêng |
-| Documentation | TechDocs backend | Đọc artifact, cache và truy cập object storage |
+| Core | Auth, Proxy, and foundational plugins | Common portal entry path |
+| Catalog/Search | Catalog processors, entity providers, Search | Heavy Catalog ingestion or indexing |
+| Automation | Scaffolder and task workers | Templates/tasks have distinct CPU load or queues |
+| Documentation | TechDocs backend | Artifact reading, caching, and object storage access |
 
-Không cần chia đúng các nhóm này. Hãy tách theo workload, ranh giới bảo mật và nhu cầu release thực tế của tổ chức.
+You do not have to split into these exact groups. Split based on your organization's actual workload, security boundaries, and release needs.
 
-Lợi ích:
+Benefits:
 
-- Scale Catalog độc lập với Scaffolder.
-- Deploy hoặc rollback một nhóm plugin mà ít ảnh hưởng nhóm khác.
-- Cô lập tài nguyên và credential của workload.
-- Có thể đặt network policy riêng cho backend truy cập hệ thống nhạy cảm.
-- Dễ phân bổ team ownership và SLO theo workload.
+- Scale Catalog independently from Scaffolder.
+- Deploy or roll back one plugin group with minimal impact on others.
+- Isolate workload resources and credentials.
+- Apply dedicated network policies to backends accessing sensitive systems.
+- Easily assign team ownership and SLOs per workload.
 
-Đánh đổi:
+Trade-offs:
 
-- Nhiều backend package, image, deployment và pipeline hơn.
-- Phải định tuyến request tới đúng backend.
-- Cần discovery cho giao tiếp backend-to-backend.
-- Cần xử lý frontend-to-backend routing.
-- Debug distributed request, authentication và tracing phức tạp hơn.
-- Cần phối hợp database migration và phiên bản API giữa các nhóm.
+- More backend packages, images, deployments, and pipelines.
+- Requests must be routed to the correct backend.
+- Discovery is required for backend-to-backend communication.
+- Frontend-to-backend routing must be handled.
+- Distributed request debugging, authentication, and tracing become more complex.
+- Database migrations and API versions must be coordinated across groups.
 
-## 15. Tạo nhiều backend package trong monorepo
+## 15. Creating multiple backend packages in a monorepo
 
-Mỗi backend deployment là một backend package riêng, có entrypoint và dependency riêng. Ví dụ:
+Each backend deployment is a separate backend package with its own entrypoint and dependencies. For example:
 
 ~~~text
 packages/
@@ -412,7 +412,7 @@ packages/
     src/index.ts
 ~~~
 
-Ví dụ Catalog backend:
+Example Catalog backend:
 
 ~~~typescript
 import { createBackend } from '@backstage/backend-defaults';
@@ -425,7 +425,7 @@ backend.add(import('@backstage/plugin-search-backend'));
 backend.start();
 ~~~
 
-Ví dụ Automation backend:
+Example Automation backend:
 
 ~~~typescript
 import { createBackend } from '@backstage/backend-defaults';
@@ -437,35 +437,35 @@ backend.add(import('@backstage/plugin-scaffolder-backend'));
 backend.start();
 ~~~
 
-Mỗi package chỉ cài dependency cần thiết cho backend đó. Module mở rộng một plugin phải được đăng ký trong cùng backend có plugin mục tiêu. Ví dụ Catalog module phải được đưa vào backend chứa Catalog plugin.
+Each package installs only the dependencies needed for that backend. Modules extending a plugin must be registered in the same backend that hosts the target plugin. For example, a Catalog module must be placed in the backend containing the Catalog plugin.
 
-Build và deploy từng backend package thành artifact riêng. Với Docker, có thể dùng cùng quy trình host build/backend bundle của Backstage nhưng cần Dockerfile/build context phù hợp cho từng package. Không mặc định Dockerfile của packages/backend sẽ tự build các package backend mới.
+Build and deploy each backend package as a separate artifact. With Docker, you can reuse Backstage's host build/backend bundle workflow, but you need an appropriate Dockerfile/build context for each package. Do not assume `packages/backend`'s Dockerfile will automatically build new backend packages.
 
-## 16. DiscoveryService cho backend-to-backend routing
+## 16. DiscoveryService for backend-to-backend routing
 
-Khi các plugin ở các backend khác nhau cần gọi nhau, chúng không thể dùng import nội bộ hoặc giả định tất cả plugin nằm trong cùng process. Chúng giao tiếp qua HTTP.
+When plugins in different backends need to call each other, they cannot use internal imports or assume all plugins live in the same process. They communicate over HTTP.
 
-DiscoveryService cung cấp URL cho plugin khác:
+`DiscoveryService` provides URLs for other plugins:
 
-- getBaseUrl(pluginId) trả internal URL phù hợp cho backend-to-backend communication.
-- getExternalBaseUrl(pluginId) trả URL mà frontend hoặc hệ thống bên ngoài có thể truy cập.
+- `getBaseUrl(pluginId)` returns the internal URL suitable for backend-to-backend communication.
+- `getExternalBaseUrl(pluginId)` returns the URL accessible by the frontend or external systems.
 
-Trong mô hình split backend, cần custom implementation hoặc cấu hình discovery để ánh xạ plugin ID tới đúng backend service. Ví dụ, request tới plugin catalog phải được gửi tới Catalog backend thay vì Core backend.
+In a split backend model, a custom discovery implementation or configuration is needed to map each plugin ID to the right backend service. For instance, requests to the `catalog` plugin must go to the Catalog backend instead of the Core backend.
 
-Backstage có HostDiscovery và cấu hình discovery.endpoints cho một số cách override URL. Khi topology phức tạp, kiểm tra API của phiên bản dự án và xác định rõ internal/external endpoint cho từng plugin.
+Backstage provides `HostDiscovery` and `discovery.endpoints` configuration for certain URL overrides. In complex topologies, verify your project version's API and explicitly define internal/external endpoints for each plugin.
 
-Không cache discovery URL quá sớm nếu deployment có thể đổi endpoint. Discovery API được thiết kế để hỏi URL ngay trước khi gửi request để hỗ trợ routing linh hoạt.
+Do not cache discovery URLs too early if deployments can change endpoints. The Discovery API is designed to query the URL right before sending a request to support flexible routing.
 
-## 17. Frontend-to-backend routing khi backend đã tách
+## 17. Frontend-to-backend routing when the backend is split
 
-Ngay cả khi backend plugin biết URL của nhau, frontend vẫn cần biết request tới plugin nào phải đi đâu.
+Even when backend plugins know each other's URLs, the frontend still needs to know where requests for each plugin should go.
 
-Có hai hướng phổ biến:
+There are two common approaches:
 
-1. **Reverse proxy/gateway:** frontend gọi một base URL chung; proxy định tuyến /api/<pluginId> tới backend sở hữu plugin đó.
-2. **Custom DiscoveryApi:** frontend hỏi discovery implementation để nhận base URL của backend tương ứng với plugin ID.
+1. **Reverse proxy/gateway:** the frontend calls a single common base URL; the proxy routes `/api/<pluginId>` to the backend owning that plugin.
+2. **Custom DiscoveryApi:** the frontend queries a discovery implementation to get the base URL of the backend corresponding to the plugin ID.
 
-Ví dụ route qua reverse proxy:
+Example routing via a reverse proxy:
 
 ~~~nginx
 location /api/catalog/ {
@@ -485,47 +485,47 @@ location /api/ {
 }
 ~~~
 
-Đây là cấu hình minh họa. Kiểm tra trailing slash, path rewrite, request headers, streaming, timeout và WebSocket nếu plugin cần. Tất cả public routes phải đi qua cùng lớp xác thực/TLS đã thiết kế.
+This is an illustrative configuration. Check trailing slashes, path rewrites, request headers, streaming, timeouts, and WebSockets if plugins require them. All public routes must pass through the same designed authentication/TLS layer.
 
-Backstage cũng có Gateway Backend plugin trong tài liệu hiện hành để tập trung frontend request routing trong deployment gateway. Nếu chọn hướng này, xác minh package và API được hỗ trợ trong đúng Backstage release. Gateway không thay thế việc cấu hình DiscoveryService cho internal calls.
+Backstage also documents a Gateway Backend plugin in current docs to centralize frontend request routing in a gateway deployment. If choosing this approach, verify supported packages and APIs in your exact Backstage release. A gateway does not replace configuring `DiscoveryService` for internal calls.
 
-## 18. Plugin giao tiếp qua HTTP và service-to-service auth
+## 18. Plugin communication over HTTP and service-to-service auth
 
-Plugin Backstage có ranh giới runtime độc lập. Khi plugin cần dữ liệu từ plugin khác, dùng API/network call theo contract được công bố.
+Backstage plugins have independent runtime boundaries. When a plugin needs data from another plugin, use API/network calls according to the published contract.
 
-Trong split backend:
+In a split backend:
 
-- Giữ default authentication policy của backend.
-- Dùng service-to-service authentication của Backstage cho request giữa plugin.
-- Cấu hình internal service URL chỉ có thể truy cập trong private network.
-- Không dùng static token quyền rộng chung cho mọi backend.
-- Bảo đảm reverse proxy/gateway không bỏ Authorization header hoặc làm sai route.
-- Đặt timeout, retry và idempotency cho lời gọi liên backend.
-- Propagate request ID/trace context để điều tra request xuyên nhiều deployment.
+- Keep the backend's default authentication policy enabled.
+- Use Backstage's service-to-service authentication for inter-plugin requests.
+- Configure internal service URLs to be reachable only on the private network.
+- Do not use a single broad-privilege static token shared across all backends.
+- Ensure the reverse proxy/gateway does not strip the `Authorization` header or misroute requests.
+- Set timeouts, retries, and idempotency for inter-backend calls.
+- Propagate request IDs/trace context to investigate requests across multiple deployments.
 
-Tách backend không làm mất nhu cầu authorization. Backend nhận request vẫn phải kiểm tra credential và permission theo hành động/resource.
+Splitting backends does not eliminate the need for authorization. The receiving backend must still validate credentials and permissions for the requested action/resource.
 
-## 19. Database và dữ liệu khi chia backend
+## 19. Databases and data when splitting backends
 
-Mỗi plugin có logical database riêng theo plugin scope. Nhiều plugin thường có thể dùng chung một DBMS instance PostgreSQL, nhưng không nên truy cập trực tiếp bảng của plugin khác.
+Each plugin has its own logical database scoped by plugin. Multiple plugins can usually share a single PostgreSQL DBMS instance, but they should not directly access another plugin's tables.
 
-Khi chia backend:
+When splitting backends:
 
-- Dùng external database service có độ sẵn sàng phù hợp.
-- Giữ plugin database name/prefix nhất quán giữa các replica của cùng plugin.
-- Không để mỗi replica tạo một database riêng không chia sẻ.
-- Quản lý migration theo release của plugin/backend sở hữu schema.
-- Xác định thứ tự migration khi deploy nhiều backend.
-- Chọn connection pool theo tổng số replica để tránh vượt giới hạn DB.
-- Backup database và kiểm thử restore độc lập với backend container.
+- Use an external database service with appropriate availability.
+- Keep plugin database names/prefixes consistent across replicas of the same plugin.
+- Do not let each replica create its own unshared database.
+- Manage migrations alongside the release of the plugin/backend that owns the schema.
+- Define migration ordering when deploying multiple backends.
+- Size connection pools based on total replicas to avoid exceeding DB limits.
+- Back up databases and test restores independently of backend containers.
 
-Nếu hai backend package cài cùng plugin ID trong cùng một deployment environment, hãy kiểm tra cách đặt plugin database và schema để tránh hai nhóm code cùng quản lý một schema theo các phiên bản không tương thích.
+If two backend packages install the same plugin ID in the same deployment environment, check how plugin databases and schemas are configured to prevent two codebases from managing the same schema with incompatible versions.
 
-## 20. TechDocs là ví dụ về tách workload và artifact
+## 20. TechDocs as an example of workload and artifact separation
 
-TechDocs có thể minh họa một kiểu tách khác: tách quá trình build tài liệu khỏi request-time backend.
+TechDocs illustrates another type of separation: decoupling documentation building from the request-time backend.
 
-Trong môi trường nhỏ, TechDocs có thể build tài liệu và phục vụ file theo cấu hình cơ bản. Với production, Backstage khuyến nghị CI/CD build tài liệu từ repository, publish static files lên cloud object storage, còn techdocs-backend chỉ đọc artifact để phục vụ TechDocs Reader.
+In small environments, TechDocs can build docs and serve files with its basic configuration. For production, Backstage recommends that CI/CD build docs from repositories and publish static files to cloud object storage, while `techdocs-backend` only reads artifacts to serve the TechDocs Reader.
 
 ~~~mermaid
 flowchart LR
@@ -538,20 +538,20 @@ flowchart LR
   Reader --> Backend --> Storage
 ~~~
 
-Phân quyền storage:
+Storage permissions:
 
-- CI pipeline cần quyền write để publish tài liệu.
-- techdocs-backend chỉ cần quyền read để phục vụ tài liệu.
-- Browser không nên được cấp quyền đọc trực tiếp object storage nếu tài liệu không public.
-- Có thể cache response từ storage nếu độ trễ lớn.
+- The CI pipeline needs write access to publish docs.
+- `techdocs-backend` only needs read access to serve docs.
+- Browsers should not be granted direct read access to object storage if the docs are not public.
+- Responses from storage can be cached if latency is high.
 
-Đây là cách tách workload build và read path; không bắt buộc phải tách toàn bộ Backstage backend chỉ để dùng TechDocs.
+This separates the build workload from the read path; you do not have to split the entire Backstage backend just to use TechDocs.
 
-## 21. Build Docker image cho backend
+## 21. Building a Docker image for the backend
 
-Backstage cung cấp Dockerfile mẫu trong packages/backend/Dockerfile. Hướng dẫn chính thức khuyến nghị host build vì build nhanh hơn và cache hiệu quả hơn trong nhiều trường hợp.
+Backstage provides a sample Dockerfile in `packages/backend/Dockerfile`. The official guide recommends a host build because it is faster and caches more efficiently in many cases.
 
-Quy trình thường dùng từ repository root:
+Typical workflow from the repository root:
 
 ~~~bash
 yarn install --immutable
@@ -560,17 +560,17 @@ yarn build:backend
 docker image build . -f packages/backend/Dockerfile --tag backstage:1.0.0
 ~~~
 
-Build context phải là repository root để Docker truy cập root package.json, yarn.lock, .yarn và các package cần thiết.
+The build context must be the repository root so Docker can access the root `package.json`, `yarn.lock`, `.yarn`, and required packages.
 
-Node version dùng khi build phải khớp Node base image của Dockerfile. Native modules có thể lỗi runtime nếu hai môi trường dùng Node version không tương thích.
+The Node version used during the build must match the Dockerfile's Node base image. Native modules may fail at runtime if the two environments use incompatible Node versions.
 
-Nếu backend được chia thành nhiều package, mỗi package cần backend bundle và image artifact tương ứng. Có thể tái sử dụng quy trình build chung bằng tham số package, Dockerfile template hoặc build pipeline nội bộ, nhưng phải xác minh bundle cuối chỉ chứa plugin/module cần thiết.
+If the backend is split into multiple packages, each package needs a corresponding backend bundle and image artifact. You can reuse a common build process via package parameters, a Dockerfile template, or an internal build pipeline, but you must verify that the final bundle contains only the required plugins/modules.
 
-## 22. Kubernetes Service và Ingress
+## 22. Kubernetes Service and Ingress
 
-Trong Kubernetes, Deployment quản lý pod replica; Service cung cấp địa chỉ ổn định trong cluster; Ingress hoặc load balancer nhận traffic bên ngoài.
+In Kubernetes, a Deployment manages pod replicas; a Service provides a stable address inside the cluster; an Ingress or load balancer receives external traffic.
 
-Ví dụ Service nội bộ cho backend:
+Example internal Service for the backend:
 
 ~~~yaml
 apiVersion: v1
@@ -588,7 +588,7 @@ spec:
       targetPort: 7007
 ~~~
 
-Ví dụ Ingress route cùng origin khi backend phục vụ cả frontend:
+Example same-origin Ingress route when the backend serves the frontend as well:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -610,188 +610,188 @@ spec:
                   number: 7007
 ~~~
 
-Khi frontend static được tách riêng, tạo Service cho NGINX/static hosting và route frontend tới Service đó; route /api tới backend Service. Khi backend split, route /api/catalog, /api/search, /api/scaffolder tới đúng backend Service.
+When the static frontend is separated, create a Service for NGINX/static hosting and route the frontend to that Service; route `/api` to the backend Service. When the backend is split, route `/api/catalog`, `/api/search`, and `/api/scaffolder` to the respective backend Services.
 
-Các manifest trên là skeleton để hiểu routing, không phải bộ manifest production hoàn chỉnh. Bổ sung TLS, secret, resource limits, security context, probes, NetworkPolicy, autoscaling và policy của ingress controller đang dùng.
+The manifests above are skeletons for understanding routing, not complete production manifests. Add TLS, secrets, resource limits, security contexts, probes, NetworkPolicies, autoscaling, and policies for your ingress controller.
 
-## 23. Bảo mật và network boundary cho từng mô hình
+## 23. Security and network boundaries for each model
 
-| Vùng | Yêu cầu |
+| Zone | Requirements |
 | --- | --- |
-| Browser-facing frontend | HTTPS, CSP, public config không chứa secret |
-| Ingress/gateway | TLS, route allowlist, header forwarding và access logging |
-| Backend Service | Private network; chỉ nhận traffic từ ingress/gateway và backend được phép |
-| Backend-to-backend | Service authentication, authorization, timeout và tracing |
-| PostgreSQL | Không public; credential riêng và backup |
-| Cache/search | Private network, authentication và giới hạn truy cập |
-| Object storage | CI write, backend read; browser chỉ truy cập nếu tài liệu được phép public |
-| Container image | Pin version/digest, scan vulnerability, chạy non-root khi phù hợp |
+| Browser-facing frontend | HTTPS, CSP, public config without secrets |
+| Ingress/gateway | TLS, route allowlist, header forwarding, and access logging |
+| Backend Service | Private network; accept traffic only from ingress/gateway and authorized backends |
+| Backend-to-backend | Service authentication, authorization, timeouts, and tracing |
+| PostgreSQL | Not public; dedicated credentials and backups |
+| Cache/search | Private network, authentication, and restricted access |
+| Object storage | CI write, backend read; browser access only if docs are allowed to be public |
+| Container image | Pin version/digest, vulnerability scanning, run non-root when appropriate |
 
-Một topology nhiều backend không tự động an toàn hơn. Nếu mọi service đều mở public hoặc dùng credential chung, ranh giới bảo mật vẫn yếu. Chia backend chỉ tạo lợi ích khi đi kèm network policy, permission và credential riêng phù hợp.
+A multi-backend topology is not automatically more secure. If every service is publicly exposed or shares the same credentials, security boundaries remain weak. Splitting the backend only provides security benefits when paired with appropriate network policies, permissions, and separate credentials.
 
-Không bật Guest auth provider trong production. Không expose trực tiếp backend port, database hoặc internal service ra Internet chỉ để frontend truy cập; hãy route qua ingress/gateway có kiểm soát.
+Do not enable the Guest auth provider in production. Do not expose backend ports, databases, or internal services directly to the Internet just for frontend access; route through a controlled ingress/gateway.
 
-## 24. Quy trình chọn topology theo tín hiệu vận hành
+## 24. Process for choosing a topology from operational signals
 
-| Tình huống | Lựa chọn nên đánh giá trước |
+| Scenario | Option to evaluate first |
 | --- | --- |
-| Portal mới, tải thấp, ít nhóm vận hành | Backend phục vụ frontend |
-| Static page load chậm do frontend asset traffic | Tách frontend lên CDN/static host |
-| Backend API chậm nhưng plugin chưa có bottleneck riêng | Scale ngang cùng backend |
-| Catalog processing nặng làm Scaffolder bị ảnh hưởng | Tách Catalog/Search backend sau khi đo tải |
-| Scaffolder task có queue và resource profile riêng | Tách Automation backend |
-| Yêu cầu cô lập credential/network theo workload | Tách backend theo trust boundary |
-| TechDocs build nặng | Đưa build sang CI và publish object storage |
-| Chưa có metrics hoặc tracing | Giữ topology đơn giản và bổ sung observability trước |
+| New portal, low load, small ops team | Backend serving frontend |
+| Slow static page loads due to frontend asset traffic | Split frontend to CDN/static host |
+| Slow backend APIs without a single plugin bottleneck | Horizontally scale the same backend |
+| Heavy Catalog processing impacting Scaffolder | Split Catalog/Search backend after measuring load |
+| Scaffolder tasks have distinct queues and resource profiles | Split Automation backend |
+| Need credential/network isolation per workload | Split backend along trust boundaries |
+| Heavy TechDocs builds | Move builds to CI and publish to object storage |
+| Lacking metrics or tracing | Keep topology simple and add observability first |
 
-Đừng chia backend chỉ để mô phỏng microservices. Mỗi deployment mới thêm chi phí routing, release, alert, ownership và incident response. Hãy tách khi có một mục tiêu đo được như giảm latency, cô lập workload, cải thiện availability hoặc giới hạn quyền truy cập.
+Do not split the backend just to mimic microservices. Every new deployment adds routing, release, alerting, ownership, and incident response overhead. Split when you have a measurable goal such as reducing latency, isolating workloads, improving availability, or restricting access permissions.
 
-## 25. Lộ trình chuyển từ một backend sang topology tách riêng
+## 25. Migration path from a single backend to a split topology
 
-Một lần chuyển đổi an toàn có thể theo các bước:
+A safe transition can follow these steps:
 
-1. **Đo baseline:** ghi API latency, CPU/memory, Catalog processing duration, Scaffolder queue và frontend load time.
-2. **Chọn workload:** xác định plugin nào cần scale/cô lập riêng và lý do.
-3. **Tạo backend package mới:** chỉ đăng ký plugin/module thuộc workload đó; dọn dependencies không còn dùng ở backend cũ.
-4. **Chuẩn bị database:** dùng database plugin-scoped ổn định, kiểm tra migration và quyền kết nối.
-5. **Cấu hình discovery:** ánh xạ plugin ID tới internal/external URL đúng.
-6. **Cấu hình routing:** ingress/gateway định tuyến frontend request; backend discovery xử lý internal calls.
-7. **Kiểm tra auth:** xác minh service-to-service auth, user identity, permission và webhook callback.
-8. **Deploy thử:** chạy backend mới với traffic giới hạn hoặc môi trường staging.
-9. **Chuyển traffic:** đổi route cho plugin đã tách và theo dõi error/latency.
-10. **Rollback:** giữ image, route và config cũ để chuyển lại nếu migration hoặc integration lỗi.
+1. **Measure baseline:** record API latency, CPU/memory, Catalog processing duration, Scaffolder queue, and frontend load time.
+2. **Select workload:** identify which plugin needs separate scaling/isolation and why.
+3. **Create new backend package:** register only the plugins/modules belonging to that workload; clean up unused dependencies in the old backend.
+4. **Prepare database:** use stable plugin-scoped databases, check migrations, and verify connection permissions.
+5. **Configure discovery:** map plugin IDs to the correct internal/external URLs.
+6. **Configure routing:** ingress/gateway routes frontend requests; backend discovery handles internal calls.
+7. **Verify auth:** check service-to-service auth, user identity, permissions, and webhook callbacks.
+8. **Test deployment:** run the new backend with limited traffic or in a staging environment.
+9. **Shift traffic:** switch routes for the split plugin and monitor errors/latency.
+10. **Rollback:** keep the old image, routes, and config ready to revert if migrations or integrations fail.
 
-Tránh thay đổi database schema và chuyển route cùng một thời điểm nếu không có compatibility plan. Ưu tiên migration theo kiểu expand/contract để phiên bản cũ và mới có thể cùng hoạt động trong thời gian rollout.
+Avoid changing database schemas and switching routes at the same time without a compatibility plan. Prefer expand/contract migrations so old and new versions can coexist during the rollout.
 
-## 26. Troubleshooting lỗi triển khai
+## 26. Troubleshooting deployment issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Frontend trả 404 sau khi tách | Static host thiếu SPA fallback | Fallback route về index.html |
-| API trả 404 qua ingress | Route prefix hoặc path rewrite sai | Kiểm tra /api/<pluginId> và trailing slash |
-| Frontend tải được nhưng API lỗi | backend.baseUrl hoặc proxy route sai | Kiểm tra public URL và route API |
-| Config frontend không đổi sau deploy | Static bundle đã bake config từ build trước | Build lại bundle với frontend config đúng |
-| Secret xuất hiện trong bundle | Đưa backend-only config vào frontend | Xóa secret, rotate credential và chuyển sang backend secret |
-| Catalog backend không được gọi | DiscoveryService map plugin ID sai | Kiểm tra URL của catalog và internal/external routing |
-| Plugin A gọi Plugin B trả 401 | Service-to-service auth hoặc proxy header sai | Kiểm tra credentials, auth policy và header |
-| Chia backend nhưng frontend không tìm được API | Chưa custom DiscoveryApi hoặc gateway routing | Cấu hình frontend discovery hoặc reverse proxy/gateway |
-| Backend replica có dữ liệu khác nhau | Dùng local SQLite/file hoặc memory làm state | Chuyển state sang external DB/shared storage |
-| Thêm replica làm DB quá tải | Connection pool nhân theo replica | Tính tổng connection và điều chỉnh pool/DB capacity |
-| Catalog processing không cải thiện | Bottleneck nằm ở DB hoặc upstream | Đo query, provider latency và processing duration |
-| App Backend không phục vụ đúng page | App router đăng ký trước API router hoặc route conflict | Đăng ký App Backend cuối và kiểm tra route |
-| TechDocs lỗi khi tách backend | Storage permissions hoặc object path sai | Kiểm tra backend read, CI write và TechDocs metadata |
-| Image split backend thiếu plugin | Package dependency hoặc bundle build chưa đúng | Kiểm tra package entrypoint, dependencies và bundle contents |
-| Rolling update gây lỗi request | API/schema không tương thích giữa hai version | Dùng expand/contract và rollout có kiểm soát |
+| Frontend returns 404 after splitting | Static host missing SPA fallback | Fall back routes to `index.html` |
+| API returns 404 through ingress | Wrong route prefix or path rewrite | Check `/api/<pluginId>` and trailing slash |
+| Frontend loads but APIs fail | Wrong `backend.baseUrl` or proxy route | Check public URL and API routes |
+| Frontend config unchanged after deploy | Static bundle baked config from previous build | Rebuild bundle with correct frontend config |
+| Secret appears in bundle | Backend-only config placed in frontend | Remove secret, rotate credential, and move to backend secret |
+| Catalog backend not called | `DiscoveryService` maps plugin ID incorrectly | Check catalog URL and internal/external routing |
+| Plugin A calling Plugin B returns 401 | Wrong service-to-service auth or proxy header | Check credentials, auth policy, and headers |
+| Backend split but frontend cannot find API | Missing custom `DiscoveryApi` or gateway routing | Configure frontend discovery or reverse proxy/gateway |
+| Backend replicas have different data | Local SQLite/file or memory used as state | Move state to external DB/shared storage |
+| Adding replicas overloads DB | Connection pool multiplied by replicas | Calculate total connections and adjust pool/DB capacity |
+| Catalog processing does not improve | Bottleneck is in DB or upstream | Measure queries, provider latency, and processing duration |
+| App Backend does not serve expected page | App router registered before API routers or route conflict | Register App Backend last and check routes |
+| TechDocs fails after splitting backend | Wrong storage permissions or object path | Check backend read, CI write, and TechDocs metadata |
+| Split backend image missing plugin | Incorrect package dependencies or bundle build | Check package entrypoint, dependencies, and bundle contents |
+| Rolling update causes request errors | API/schema incompatible between two versions | Use expand/contract and controlled rollouts |
 
-## 27. Bài thực hành: chọn topology cho DEVOPS_BACKSTAGE
+## 27. Hands-on exercise: choosing a topology for DEVOPS_BACKSTAGE
 
-### Tình huống
+### Scenario
 
-DEVOPS_BACKSTAGE tích hợp Software Catalog, Software Templates, TechDocs, Search và nhiều DevOps provider. Ban đầu portal chạy một backend phục vụ cả frontend. Khi số Component và số lần tạo template tăng, Catalog processing bắt đầu chiếm tài nguyên backend.
+DEVOPS_BACKSTAGE integrates Software Catalog, Software Templates, TechDocs, Search, and multiple DevOps providers. Initially, the portal runs a single backend serving the frontend as well. As the number of Components and template executions grows, Catalog processing begins consuming significant backend resources.
 
-### Bước 1 — Bắt đầu từ mô hình đơn giản
+### Step 1 — Start with the simple model
 
-- Đóng gói frontend và backend trong một image.
-- Đăng ký App Backend sau các API plugin.
-- Dùng PostgreSQL bên ngoài.
-- Đưa backend sau ingress và bật HTTPS/auth provider production.
-- Thu thập metrics cho Catalog, Scaffolder và API latency.
+- Package frontend and backend in a single image.
+- Register App Backend after the API plugins.
+- Use an external PostgreSQL database.
+- Place the backend behind ingress and enable HTTPS/production auth providers.
+- Collect metrics for Catalog, Scaffolder, and API latency.
 
-### Bước 2 — Scale ngang trước
+### Step 2 — Scale horizontally first
 
-- Chạy hai hoặc ba backend replica giống nhau.
-- Dùng chung PostgreSQL.
-- Cấu hình cache/search service dùng chung nếu plugin cần.
-- Kiểm tra scheduler task, Catalog processing và Scaffolder task không chạy lặp ngoài ý muốn.
-- So sánh latency và resource utilization trước/sau.
+- Run two or three identical backend replicas.
+- Share PostgreSQL.
+- Configure shared cache/search services if plugins need them.
+- Verify scheduled tasks, Catalog processing, and Scaffolder tasks do not run unintended duplicates.
+- Compare latency and resource utilization before/after.
 
-### Bước 3 — Đánh giá tách Catalog
+### Step 3 — Evaluate splitting Catalog
 
-Nếu Catalog vẫn gây ảnh hưởng Scaffolder:
+If Catalog continues to impact Scaffolder:
 
-- Tạo packages/backend-catalog.
-- Chỉ cài Catalog và Search plugin/module liên quan.
-- Build/deploy image riêng.
-- Đặt Catalog backend sau private Service.
-- Cấu hình DiscoveryService để plugin khác tìm được Catalog backend.
-- Cấu hình ingress/gateway để frontend route /api/catalog và /api/search tới backend mới.
+- Create `packages/backend-catalog`.
+- Install only Catalog and Search plugins/modules.
+- Build/deploy a separate image.
+- Place the Catalog backend behind a private Service.
+- Configure `DiscoveryService` so other plugins can locate the Catalog backend.
+- Configure ingress/gateway so the frontend routes `/api/catalog` and `/api/search` to the new backend.
 
-### Bước 4 — Cân nhắc frontend static riêng
+### Step 4 — Consider a separate static frontend
 
-Nếu frontend asset traffic tăng:
+If frontend asset traffic grows:
 
-- Bỏ App Backend khỏi backend package.
-- Build packages/app thành static bundle.
-- Deploy bundle lên CDN hoặc NGINX.
-- Route /api/* qua gateway tới backend tương ứng.
-- Build frontend với public config của đúng môi trường.
-- Kiểm tra auth callback, SPA fallback và cache headers.
+- Remove App Backend from the backend package.
+- Build `packages/app` into a static bundle.
+- Deploy the bundle to a CDN or NGINX.
+- Route `/api/*` through the gateway to the appropriate backend.
+- Build the frontend with public config for the target environment.
+- Verify auth callbacks, SPA fallback, and cache headers.
 
-### Bước 5 — Kiểm thử topology mới
+### Step 5 — Test the new topology
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected result |
 | --- | --- |
-| Browser mở portal root | Frontend tải được |
-| Browser mở trực tiếp entity URL | Static host trả index.html |
-| Frontend gọi Catalog API | Gateway route tới Catalog backend |
-| Scaffolder gọi Catalog nếu cần | Backend discovery tìm đúng endpoint |
-| Service-to-service request | Authentication hợp lệ |
-| User thiếu permission | Backend trả 403 |
-| Restart một backend replica | Load balancer chuyển request tới replica còn sẵn sàng |
-| Catalog backend restart | Core backend và frontend vẫn hoạt động theo mức phụ thuộc đã thiết kế |
-| Database migration | Schema tương thích với rollout |
-| Frontend bundle được build lại | Public config đúng môi trường, không có secret |
+| Browser opens portal root | Frontend loads |
+| Browser opens entity URL directly | Static host returns `index.html` |
+| Frontend calls Catalog API | Gateway routes to Catalog backend |
+| Scaffolder calls Catalog if needed | Backend discovery locates the right endpoint |
+| Service-to-service request | Authentication succeeds |
+| User lacks permission | Backend returns 403 |
+| Restart one backend replica | Load balancer routes requests to available replicas |
+| Catalog backend restarts | Core backend and frontend continue operating per designed dependency level |
+| Database migration | Schema is compatible with rollout |
+| Frontend bundle rebuilt | Public config matches environment, no secrets present |
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Mô hình triển khai được chọn dựa trên tải và yêu cầu vận hành.
-- Đường đi frontend/API được thể hiện bằng sơ đồ.
-- App Backend được bật/tắt đúng với mô hình.
-- Database/cache/search được chia sẻ đúng giữa replica.
-- Split backend có DiscoveryService và frontend routing phù hợp.
-- Network/auth boundary được kiểm tra.
-- Có phương án rollout và rollback.
-- Có metrics để xác nhận topology mới cải thiện vấn đề ban đầu.
+- Deployment model is selected based on load and operational requirements.
+- Frontend/API traffic paths are illustrated in a diagram.
+- App Backend is enabled/disabled appropriately for the model.
+- Database/cache/search are properly shared across replicas.
+- Split backends have appropriate `DiscoveryService` and frontend routing.
+- Network/auth boundaries are verified.
+- Rollout and rollback plans exist.
+- Metrics confirm the new topology improves the original issue.
 
-## 28. Checklist trước khi chốt topology production
+## 28. Checklist before finalizing production topology
 
-- [ ] Đã phân biệt frontend app, backend instance, plugin và external services.
-- [ ] Đã ghi rõ lý do chọn backend phục vụ frontend hay frontend static riêng.
-- [ ] Đã đánh giá scale ngang trước khi chia backend.
-- [ ] Đã đo Catalog processing, Scaffolder queue, API latency và frontend load.
-- [ ] Nếu dùng App Backend, plugin được đăng ký sau các API routes.
-- [ ] Nếu tách frontend, đã bỏ App Backend và dependency app khỏi backend.
-- [ ] Frontend config được build đúng môi trường và không chứa secret.
-- [ ] Static host hỗ trợ SPA fallback và cache headers phù hợp.
-- [ ] API route và frontend route dùng cùng origin hoặc CORS được cấu hình cụ thể.
-- [ ] Backend replicas dùng external database và shared state cần thiết.
-- [ ] Không dùng local SQLite hoặc local file làm state chung cho replicas.
-- [ ] Mỗi backend split chỉ cài plugin/module cần thiết.
-- [ ] DiscoveryService map đúng internal/external URL theo plugin ID.
-- [ ] Frontend DiscoveryApi hoặc gateway/reverse proxy định tuyến đúng.
-- [ ] Service-to-service authentication và permission được giữ hoạt động.
-- [ ] Database migrations tương thích trong giai đoạn rolling deployment.
-- [ ] Connection pool phù hợp với tổng replica.
-- [ ] Docker image được build từ đúng commit và Node version tương thích.
-- [ ] Kubernetes Service chỉ mở backend trong private network.
-- [ ] Ingress có TLS, route và timeout phù hợp.
-- [ ] Secrets được lấy từ secret manager hoặc Kubernetes Secret.
-- [ ] TechDocs artifact dùng storage phù hợp khi scale.
-- [ ] Có monitoring, logs, traces và alert theo plugin/workload.
-- [ ] Có rollout/rollback plan và smoke tests sau deploy.
-- [ ] Có owner cho từng backend deployment và API contract.
+- [ ] Distinguished frontend app, backend instance, plugins, and external services.
+- [ ] Documented the rationale for choosing backend-serving-frontend vs. separate static frontend.
+- [ ] Evaluated horizontal scaling before splitting the backend.
+- [ ] Measured Catalog processing, Scaffolder queue, API latency, and frontend load.
+- [ ] If using App Backend, registered the plugin after API routes.
+- [ ] If separating the frontend, removed App Backend and app dependency from the backend.
+- [ ] Frontend config is built for the right environment and contains no secrets.
+- [ ] Static host supports SPA fallback and appropriate cache headers.
+- [ ] API routes and frontend routes share the same origin or CORS is explicitly configured.
+- [ ] Backend replicas use an external database and required shared state.
+- [ ] Local SQLite or local files are not used as shared state for replicas.
+- [ ] Each split backend installs only the necessary plugins/modules.
+- [ ] `DiscoveryService` maps internal/external URLs correctly per plugin ID.
+- [ ] Frontend `DiscoveryApi` or gateway/reverse proxy routes properly.
+- [ ] Service-to-service authentication and permissions remain active.
+- [ ] Database migrations are compatible during rolling deployments.
+- [ ] Connection pools are sized for total replicas.
+- [ ] Docker images are built from the right commit and compatible Node version.
+- [ ] Kubernetes Services expose backends only on the private network.
+- [ ] Ingress has appropriate TLS, routes, and timeouts.
+- [ ] Secrets are sourced from a secret manager or Kubernetes Secrets.
+- [ ] TechDocs artifacts use appropriate storage when scaling.
+- [ ] Monitoring, logs, traces, and alerts exist per plugin/workload.
+- [ ] Rollout/rollback plans and post-deploy smoke tests are in place.
+- [ ] Owners are assigned for each backend deployment and API contract.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Scaling your deployment](https://backstage.io/docs/golden-path/deployment/scaling/): horizontal scaling, separate frontend và split backend.
-- [Backstage — Building a Docker image](https://backstage.io/docs/deployment/docker/): host build, multi-stage build và frontend/backend images riêng.
-- [Backstage — Deploying with Kubernetes](https://backstage.io/docs/deployment/k8s/): Deployment, Service, database, Secret và Ingress.
-- [Backstage — Building Backends](https://backstage.io/docs/backend-system/building-backends/): nhiều backend package, DiscoveryService và split backend routing.
-- [Backstage — Backend Architecture](https://backstage.io/docs/next/backend-system/architecture/): backend instance, plugin isolation và service communication.
-- [Backstage API — DiscoveryService](https://backstage.io/api/next/interfaces/_backstage_backend-plugin-api.index.DiscoveryService.html): internal và external plugin endpoint discovery.
+- [Backstage — Scaling your deployment](https://backstage.io/docs/golden-path/deployment/scaling/): horizontal scaling, separate frontend, and split backend.
+- [Backstage — Building a Docker image](https://backstage.io/docs/deployment/docker/): host build, multi-stage build, and separate frontend/backend images.
+- [Backstage — Deploying with Kubernetes](https://backstage.io/docs/deployment/k8s/): Deployment, Service, database, Secret, and Ingress.
+- [Backstage — Building Backends](https://backstage.io/docs/backend-system/building-backends/): multiple backend packages, DiscoveryService, and split backend routing.
+- [Backstage — Backend Architecture](https://backstage.io/docs/next/backend-system/architecture/): backend instance, plugin isolation, and service communication.
+- [Backstage API — DiscoveryService](https://backstage.io/api/next/interfaces/_backstage_backend-plugin-api.index.DiscoveryService.html): internal and external plugin endpoint discovery.
 - [Backstage API — DiscoveryApi](https://backstage.io/api/stable/types/_backstage_frontend-plugin-api.index.DiscoveryApi.html): frontend plugin backend URL discovery.
-- [Backstage — Gateway Backend Plugin](https://backstage.io/api/next/modules/_backstage_plugin-gateway-backend.html): gateway routing cho distributed backend deployments.
-- [Backstage — Build System](https://backstage.io/docs/tooling/cli/build-system/): frontend static bundle, backend bundle và package roles.
-- [Backstage — TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/): CI-generated docs, cloud storage và TechDocs backend read path.
+- [Backstage — Gateway Backend Plugin](https://backstage.io/api/next/modules/_backstage_plugin-gateway-backend.html): gateway routing for distributed backend deployments.
+- [Backstage — Build System](https://backstage.io/docs/tooling/cli/build-system/): frontend static bundle, backend bundle, and package roles.
+- [Backstage — TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/): CI-generated docs, cloud storage, and TechDocs backend read path.
 
-> **Lưu ý phiên bản:** Ví dụ dùng New Backend System và Backstage CLI package roles. Cấu hình discovery, gateway plugin, Dockerfile và package scripts có thể thay đổi theo release. Kiểm tra đúng Backstage version, dependency graph và config schema của ứng dụng trước khi triển khai.
+> **Version note:** Examples use the New Backend System and Backstage CLI package roles. Discovery configuration, gateway plugin, Dockerfile, and package scripts may change across releases. Verify your application's exact Backstage version, dependency graph, and config schema before deploying.

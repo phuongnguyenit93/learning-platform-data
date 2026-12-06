@@ -1,43 +1,43 @@
-# Phân biệt công cụ staging của Nexus Repository 2 với Nexus Repository 3
+# Distinguishing Nexus Repository 2 and Nexus Repository 3 Staging Tools
 
-> **Chương:** Quản lý phát hành  
+> **Chapter:** Release Management  
 > **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS  
-> **Phạm vi:** So sánh mô hình staging của Nexus Repository 2 và Nexus Repository 3; hiểu Staging Suite, staging profile/ruleset/repository trong Nexus 2 và mô hình hosted repository, component tags, REST API, CI/CD orchestration trong Nexus 3; lập kế hoạch chuyển đổi quy trình release.
+> **Scope:** Compare staging models in Nexus Repository 2 and Nexus Repository 3; understand Staging Suite, staging profiles/rulesets/repositories in Nexus 2 and the hosted repository, component tags, REST API, and CI/CD orchestration model in Nexus 3; plan release workflow migration.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích staging giải quyết vấn đề gì trong vòng đời artifact.
-2. Nhận biết Staging Suite và các đối tượng Staging Profile, Staging Repository, Staging Ruleset, Build Promotion của Nexus Repository 2.
-3. Mô tả quy trình deploy, close, validate, promote/release hoặc drop trong Nexus 2.
-4. Giải thích mô hình staging dựa trên hosted repository, component tag và REST API của Nexus Repository 3.
-5. Phân biệt staging repository động theo từng build với một tập hosted repository cố định theo từng giai đoạn.
-6. Xác định khác biệt về format, UI, metadata, quyền và cách điều phối workflow.
-7. Chọn kiến trúc staging phù hợp cho Maven, npm, Docker/OCI, Helm và Raw trên Nexus 3.
-8. Gọi move/delete staging API theo tag và kiểm tra digest/count trước khi promote.
-9. Xây dựng access boundary để consumer chỉ thấy artifact phù hợp với giai đoạn.
-10. Lập kế hoạch chuyển đổi quy trình từ Nexus 2 sang Nexus 3 mà không giả định dữ liệu staging đang chạy dở được chuyển tự động.
+1. Explain what problems staging solves in the artifact lifecycle.
+2. Recognize Staging Suite and the objects Staging Profile, Staging Repository, Staging Ruleset, and Build Promotion in Nexus Repository 2.
+3. Describe the deploy, close, validate, promote/release, or drop workflow in Nexus 2.
+4. Explain Nexus Repository 3's staging model based on hosted repositories, component tags, and REST APIs.
+5. Distinguish dynamic per-build staging repositories from a fixed set of stage-based hosted repositories.
+6. Identify differences in formats, UI, metadata, permissions, and workflow orchestration.
+7. Select suitable staging architectures for Maven, npm, Docker/OCI, Helm, and Raw on Nexus 3.
+8. Call move/delete staging APIs by tag and verify digests/counts before promotion.
+9. Build access boundaries so consumers only see artifacts appropriate to their stage.
+10. Plan process migration from Nexus 2 to Nexus 3 without assuming in-flight staging data transfers automatically.
 
-**Điểm cần nhớ:** Nexus Repository 2 và Nexus Repository 3 có hai mô hình staging khác nhau. Nexus 2 dùng Staging Suite với repository tạm được tạo cho từng build; Nexus 3 dùng tag để gom các component/assets và REST API để move chúng giữa các hosted repository theo workflow do CI/CD điều phối. Sonatype xác nhận không có tương thích trực tiếp giữa hai mô hình. [Sonatype — Upgrading Staging](https://help.sonatype.com/en/upgrading-staging.html)
+**Key point:** Nexus Repository 2 and Nexus Repository 3 have two distinct staging models. Nexus 2 uses Staging Suite with temporary repositories created per build; Nexus 3 uses tags to group components/assets and REST APIs to move them between hosted repositories in a CI/CD-orchestrated workflow. Sonatype confirms there is no direct compatibility between the two models. [Sonatype — Upgrading Staging](https://help.sonatype.com/en/upgrading-staging.html)
 
-## 2. Staging là gì và vì sao cần?
+## 2. What Is Staging and Why Is It Needed?
 
-Staging là giai đoạn giữ artifact sau khi build nhưng trước khi cung cấp cho người dùng production hoặc repository release công khai. Một release candidate được cô lập để chạy các bước kiểm tra:
-- Unit/integration/acceptance test.
-- Kiểm tra dependency, license và vulnerability.
-- Xác minh checksum, signature, provenance và SBOM.
-- Kiểm thử tương thích với môi trường UAT.
-- Phê duyệt của release manager hoặc change authority.
+Staging is the phase of holding artifacts after build but before exposing them to production users or public release repositories. A release candidate is isolated to run verification steps:
+- Unit/integration/acceptance tests.
+- Dependency, license, and vulnerability checks.
+- Checksum, signature, provenance, and SBOM verification.
+- Compatibility testing against a UAT environment.
+- Approval by a release manager or change authority.
 
-Nếu đạt yêu cầu, artifact được promote tới giai đoạn tiếp theo. Nếu không đạt, candidate bị loại bỏ hoặc giữ lại để điều tra.
+If requirements pass, the artifact is promoted to the next stage. If it fails, the candidate is discarded or retained for investigation.
 
-Staging giúp tổ chức trả lời:
-- Build nào đang được kiểm thử?
-- Những artifact nào thuộc cùng một build/release candidate?
-- Ai đã phê duyệt và dựa trên kết quả nào?
-- Chính xác component nào đã tới production?
-- Artifact chưa kiểm thử có bị consumer production tải nhầm không?
+Staging helps organizations answer:
+- Which build is currently under test?
+- Which artifacts belong to the same build/release candidate?
+- Who approved it and based on which results?
+- Which exact components reached production?
+- Can an untested artifact be mistakenly downloaded by production consumers?
 
 ```mermaid
 flowchart LR
@@ -49,40 +49,40 @@ flowchart LR
   P --> C["Consumer"]
 ```
 
-Staging không thay CI tests, security scan hoặc approval. Repository manager cung cấp nơi lưu trữ, kiểm soát visibility và cơ chế chuyển artifact; CI/CD hoặc release process quyết định khi nào chuyển.
+Staging does not replace CI tests, security scans, or approvals. The repository manager provides storage, visibility controls, and artifact-transfer mechanisms; CI/CD or release processes decide when to move.
 
 ## 3. Nexus Repository 2: Staging Suite
 
-### 3.1. Mô hình repository tạm theo từng build
+### 3.1. Per-Build Temporary Repository Model
 
-Trong Nexus Repository 2 Professional, Staging Suite tổ chức quy trình build promotion quanh staging profile và repository tạm:
-- CI deploy component vào một profile phù hợp.
-- Nexus tạo staging repository để giữ component của build.
-- Người vận hành/CI đóng staging repository (close).
-- Staging ruleset kiểm tra các điều kiện.
-- Build đã close có thể được promote/release tới repository đích hoặc drop nếu không đạt.
-- Repository tạm có thể được dọn theo policy/task.
+In Nexus Repository 2 Professional, Staging Suite organizes the build promotion workflow around staging profiles and temporary repositories:
+- CI deploys components into a matching profile.
+- Nexus creates a staging repository to hold the build's components.
+- Operators/CI close the staging repository.
+- Staging rulesets evaluate rules.
+- Closed builds can be promoted/released to target repositories or dropped if failing.
+- Temporary repositories can be cleaned up by policy/tasks.
 
-Nexus 2 thường tạo repository riêng cho từng build, thay vì giữ một repository cố định cho mọi build. Cách này giúp cô lập candidate nhưng nếu housekeeping yếu có thể tích tụ rất nhiều staging repository.
+Nexus 2 typically creates a separate repository per build rather than keeping a single fixed repository for all builds. This isolates candidates well, but poor housekeeping can accumulate large numbers of staging repositories.
 
-### 3.2. Các đối tượng trong Staging Suite
+### 3.2. Objects in Staging Suite
 
-| Đối tượng | Vai trò |
+| Object | Role |
 |---|---|
-| Staging Profile | Xác định cách deployment được bắt vào staging, repository target và quy tắc liên quan |
-| Staging Repository | Repository tạm giữ artifact của một build/release candidate |
-| Staging Ruleset | Rule kiểm tra component trước khi staging repository được đóng |
-| Staging Upload | Chức năng UI upload component thủ công theo staging profile |
-| Build Promotion | Luồng thao tác close, promote/release hoặc drop build |
+| Staging Profile | Defines how deployments are captured into staging, target repositories, and associated rules |
+| Staging Repository | Temporary repository holding artifacts for one build/release candidate |
+| Staging Ruleset | Rules validating components before a staging repository is closed |
+| Staging Upload | UI feature for manually uploading components under a staging profile |
+| Build Promotion | Workflow actions to close, promote/release, or drop a build |
 
-Menu và tên có thể khác theo bản Nexus 2, edition và cấu hình. Staging Suite là tính năng của Nexus Repository 2 Professional; không áp dụng các hướng dẫn UI này cho Nexus 3. [Sonatype — Nexus Repository 2 Help](https://cdn.download.sonatype.com/repository/downloads-prod-group/2/Sonatype%20Nexus%20Repository%202%20Help.pdf)
+Menus and names may vary by Nexus 2 version, edition, and configuration. Staging Suite is a Nexus Repository 2 Professional feature; do not apply these UI instructions to Nexus 3. [Sonatype — Nexus Repository 2 Help](https://cdn.download.sonatype.com/repository/downloads-prod-group/2/Sonatype%20Nexus%20Repository%202%20Help.pdf)
 
-### 3.3. Quy trình Nexus 2
+### 3.3. Nexus 2 Workflow
 
 ```mermaid
 flowchart TD
-  A["Maven build / deploy"] --> B["Staging Profile bắt deployment"]
-  B --> C["Tạo staging repository riêng"]
+  A["Maven build / deploy"] --> B["Staging Profile captures deployment"]
+  B --> C["Create dedicated staging repository"]
   C --> D["Upload components"]
   D --> E["Close staging repository"]
   E --> F{"Staging Ruleset pass?"}
@@ -94,37 +94,37 @@ flowchart TD
   J --> K
 ```
 
-Cách triển khai cụ thể phụ thuộc profile và Maven plugin/Ant task:
-1. Maven/CI deploy vào staging profile.
-2. Nexus tạo staging repository tạm.
-3. CI hoặc release manager xác định repository ID.
-4. Close staging repository để chạy rule/kiểm tra.
-5. Nếu fail, drop repository hoặc giữ lại để điều tra.
-6. Nếu pass, promote theo build promotion profile hoặc release repository.
-7. Kiểm tra artifact đã xuất hiện tại repository đích.
-8. Cleanup staging repository cũ theo lifecycle.
+Exact implementation depends on the profile and Maven plugin/Ant tasks:
+1. Maven/CI deploys to a staging profile.
+2. Nexus creates a temporary staging repository.
+3. CI or release manager identifies the repository ID.
+4. Close the staging repository to run rules/checks.
+5. If failing, drop the repository or retain for investigation.
+6. If passing, promote per build promotion profile or release repository.
+7. Verify artifacts appear in the target repository.
+8. Clean up old staging repositories per lifecycle.
 
-### 3.4. Close, promote, release và drop
+### 3.4. Close, Promote, Release, and Drop
 
-| Thao tác | Ý nghĩa trong workflow Nexus 2 |
+| Action | Meaning in Nexus 2 workflow |
 |---|---|
-| Open | Candidate đang nhận deployment |
-| Close | Ngừng nhận nội dung và chạy bước kiểm tra/đóng staging repository |
-| Promote | Chuyển nội dung đã close tới build promotion repository/profile theo cấu hình |
-| Release | Hoàn tất phát hành để consumer dùng từ repository release |
-| Drop | Loại bỏ staging candidate không được chấp nhận |
+| Open | Candidate is actively receiving deployments |
+| Close | Stops accepting content and runs validation/closing checks on the staging repository |
+| Promote | Moves closed content to a configured build promotion repository/profile |
+| Release | Finalizes publication so consumers use it from the release repository |
+| Drop | Discards an unacceptable staging candidate |
 
-Không đồng nhất close với release. Close là điểm kiểm soát candidate; release là hành động công bố sau khi đạt policy. Promote/release phải được giới hạn cho role thích hợp.
+Do not equate close with release. Close is the candidate checkpoint; release is the publication action after meeting policy. Promote/release must be restricted to appropriate roles.
 
 ### 3.5. Maven Staging Plugin
 
-Nexus Repository 2 Professional có Nexus Staging Maven Plugin/Ant Tasks để điều khiển flow từ build:
-- Chỉ rõ staging profile.
-- Deploy theo cơ chế staging thay vì deploy trực tiếp vào release repository.
-- Liệt kê staging repository mà user có quyền truy cập.
-- Close, drop, promote hoặc release staging repository theo goal/task.
+Nexus Repository 2 Professional includes the Nexus Staging Maven Plugin/Ant Tasks to drive the flow from builds:
+- Specify the staging profile.
+- Deploy via the staging mechanism instead of deploying directly into the release repository.
+- List staging repositories accessible to the user.
+- Close, drop, promote, or release staging repositories via goals/tasks.
 
-Một số goal được tài liệu plugin nêu gồm rc-list, rc-close, rc-drop, rc-release và rc-promote. Ví dụ minh họa:
+Documented plugin goals include `rc-list`, `rc-close`, `rc-drop`, `rc-release`, and `rc-promote`. Illustrative examples:
 
 ```bash
 mvn nexus-staging:rc-list \
@@ -143,92 +143,92 @@ mvn nexus-staging:rc-drop \
   -DstagingDescription="Rejected by QA"
 ```
 
-Đây là ví dụ nhận biết workflow, không phải cấu hình đầy đủ. Phải lấy plugin version, serverId, profile ID và repository ID từ môi trường thực tế. Không đặt password literal trong POM hoặc command line; cấu hình server credentials trong Maven settings.xml được bảo vệ.
+These illustrate workflow recognition, not complete configurations. Obtain plugin versions, `serverId`, profile IDs, and repository IDs from your actual environment. Never put literal passwords in POMs or command lines; configure server credentials in secured Maven `settings.xml`.
 
-Maven plugin dùng cho Nexus Repository 2 staging khác Nexus Repository Maven Plugin dùng cho Nexus Repository 3. Không thay plugin chỉ bằng cách đổi URL. [Sonatype Support — Nexus Staging Maven Plugin](https://support.sonatype.com/hc/en-us/articles/213465438-Advantages-of-using-the-Nexus-Staging-Maven-Plugin-and-Ant-Tasks) [Plugin goals](https://github.com/sonatype/nexus-maven-plugins/blob/main/staging/maven-plugin/README.md)
+The Maven plugin for Nexus Repository 2 staging differs from the Nexus Repository Maven Plugin for Nexus Repository 3. Do not swap plugins merely by changing the URL. [Sonatype Support — Nexus Staging Maven Plugin](https://support.sonatype.com/hc/en-us/articles/213465438-Advantages-of-using-the-Nexus-Staging-Maven-Plugin-and-Ant-Tasks) [Plugin goals](https://github.com/sonatype/nexus-maven-plugins/blob/main/staging/maven-plugin/README.md)
 
-### 3.6. Giới hạn của mô hình Nexus 2
+### 3.6. Limitations of the Nexus 2 Model
 
-Sonatype chỉ ra các nhược điểm chính:
-- Staging Suite tập trung vào Maven 2 format.
-- Workflow deployment/approval ngày càng được quản lý bên ngoài repository manager.
-- Mỗi build tạo staging repository nên số repository có thể tăng rất lớn nếu housekeeping yếu.
-- Khi build được hấp thụ vào release repository, build identity có thể khó truy dấu hơn nếu metadata không được lưu đầy đủ.
+Sonatype highlights key drawbacks:
+- Staging Suite focused primarily on the Maven 2 format.
+- Deployment/approval workflows are increasingly managed outside the repository manager.
+- Creating a staging repository per build causes repository counts to balloon if housekeeping is weak.
+- Once a build is absorbed into the release repository, build identity becomes harder to trace unless metadata is thoroughly stored.
 
-Nexus Repository 2 đã chính thức sunset từ ngày 30-06-2025; sản phẩm không còn nhận feature hoặc bug fix mới từ mốc này. Với hệ thống còn đang chạy, cần lập kế hoạch nâng cấp/migration thay vì xây quy trình mới dài hạn trên nền tảng đã sunset. [Sonatype — Nexus Repository 2 Version Status](https://help.sonatype.com/en/sonatype-nexus-repository-2-version-status.html)
+Nexus Repository 2 officially reached sunset on 2025-06-30; the product no longer receives new features or bug fixes past this milestone. For still-running systems, plan upgrades/migrations rather than building long-term new processes on a sunset platform. [Sonatype — Nexus Repository 2 Version Status](https://help.sonatype.com/en/sonatype-nexus-repository-2-version-status.html)
 
-## 4. Nexus Repository 3: Tagging và REST-based Staging
+## 4. Nexus Repository 3: Tagging and REST-Based Staging
 
-### 4.1. Mô hình hosted repository theo từng giai đoạn
+### 4.1. Stage-Based Hosted Repository Model
 
-Nexus Repository 3 thay mô hình staging repository riêng cho mỗi build bằng một số hosted repository cố định đại diện cho các giai đoạn, ví dụ:
-- maven-dev-hosted
-- maven-uat-hosted
-- maven-prod-hosted
+Nexus Repository 3 replaces per-build staging repositories with a fixed set of hosted repositories representing lifecycle stages, for example:
+- `maven-dev-hosted`
+- `maven-uat-hosted`
+- `maven-prod-hosted`
 
-Mỗi build là một tập component được nhận diện bằng tag. CI gắn cùng một tag cho mọi artifact thuộc release candidate; REST API dùng tag đó để move đúng tập component sang hosted repository tiếp theo.
+Each build is a set of components identified by a tag. CI attaches the same tag to all artifacts belonging to a release candidate; REST APIs use that tag to move the exact component set to the next hosted repository.
 
-Đặc điểm:
-- Tập hosted repository theo stage tương đối cố định.
-- Mỗi build/release candidate được định danh bằng component tag.
-- Workflow và approval do CI/CD hoặc hệ thống release bên ngoài điều phối.
-- Nexus cung cấp REST endpoints để move hoặc delete component/assets khớp điều kiện.
-- Có thể gắn metadata tùy chỉnh vào tag/build.
-- Có thể áp quyền đọc theo từng stage để candidate chưa duyệt không lộ cho production consumer.
+Characteristics:
+- Relatively fixed set of stage-based hosted repositories.
+- Each build/release candidate is identified by a component tag.
+- Workflows and approvals are orchestrated externally by CI/CD or release systems.
+- Nexus provides REST endpoints to move or delete components/assets matching criteria.
+- Custom metadata can be attached to tags/builds.
+- Read permissions can be applied per stage so unapproved candidates remain hidden from production consumers.
 
-**Staging của Nexus 3 thuộc các entitlement được cấp phép** như Nexus Repository Pro, Pro+, Nexus Repository Enterprise Sonatype Cloud/Self-Hosted theo feature documentation. Cần xác minh edition/license và API thực tế trước khi thiết kế pipeline. Không giả định mọi Nexus Repository Community instance đều có staging endpoints. [Sonatype — Staging](https://help.sonatype.com/en/staging.html)
+**Nexus 3 Staging belongs to licensed entitlements** such as Nexus Repository Pro, Pro+, and Nexus Repository Enterprise Sonatype Cloud/Self-Hosted per feature documentation. Verify edition/license and actual APIs before designing pipelines. Do not assume every Nexus Repository Community instance has staging endpoints. [Sonatype — Staging](https://help.sonatype.com/en/staging.html)
 
-### 4.2. Ba building block
+### 4.2. Three Building Blocks
 
-| Building block | Mục đích |
+| Building block | Purpose |
 |---|---|
-| Hosted repositories | Lưu component ở mỗi stage; là source/destination cho move |
-| Component tags | Gom nhiều component/assets thành một build logic |
-| REST endpoints | Move hoặc delete tập component phù hợp điều kiện search/tag |
+| Hosted repositories | Store components at each stage; act as source/destination for moves |
+| Component tags | Group multiple components/assets into one logical build |
+| REST endpoints | Move or delete component sets matching search/tag criteria |
 
-Tag là nhãn định danh build, ví dụ billing-api-build-1842. Có thể gắn metadata như commit SHA, CI job, pipeline run, source branch hoặc release candidate ID. Tag không thay signature/digest, không tự chứng minh source đáng tin và không phải permission boundary.
+A tag is a build identifier label, e.g., `billing-api-build-1842`. Metadata such as commit SHA, CI job, pipeline run, source branch, or release candidate ID can be attached. Tags do not replace signatures/digests, do not prove trusted source by themselves, and are not permission boundaries.
 
-### 4.3. Quy trình Nexus 3
+### 4.3. Nexus 3 Workflow
 
 ```mermaid
 flowchart TD
-  A["CI build"] --> B["Upload vào dev/incoming hosted"]
+  A["CI build"] --> B["Upload to dev/incoming hosted"]
   B --> C["Associate component tag"]
   C --> D["Test / scan / verify"]
   D --> E{"Quality gate"}
-  E -->|Fail| F["Delete tagged candidate hoặc quarantine"]
-  E -->|Pass| G["REST move sang UAT hosted"]
+  E -->|Fail| F["Delete tagged candidate or quarantine"]
+  E -->|Pass| G["REST move to UAT hosted"]
   G --> H["UAT validation"]
   H --> I{"Release approval"}
   I -->|Reject| F
-  I -->|Approve| J["REST move sang production hosted"]
+  I -->|Approve| J["REST move to production hosted"]
   J --> K["Production group: read"]
 ```
 
-Ví dụ tên tag:
-- billing-api-build-1842
-- billing-api-commit-a1b2c3d
-- release-1.4.2-rc1
+Tag name examples:
+- `billing-api-build-1842`
+- `billing-api-commit-a1b2c3d`
+- `release-1.4.2-rc1`
 
-Nên dùng một tag duy nhất, ổn định cho một candidate và không tái sử dụng tag cho build khác. Tag cần ngắn, có ý nghĩa và duy nhất để tránh nhầm lẫn; metadata bổ sung giúp truy lại nguồn build.
+Use a unique, stable tag per candidate and never reuse tags across builds. Tags should be short, meaningful, and unique to prevent confusion; additional metadata helps trace back to the build source.
 
-### 4.4. Cấu hình repository theo stage
+### 4.4. Stage-Based Repository Configuration
 
-Một kiến trúc phổ biến có một group read cho mỗi stage và một hosted writable cho stage đó:
+A common architecture pairs one read group per stage with one writable hosted repository for that stage:
 
-| Stage | Group consumer đọc | Hosted stage ghi/move | Proxy dependency |
+| Stage | Consumer read group | Stage write/move hosted | Proxy dependency |
 |---|---|---|---|
 | Development | maven-dev | maven-dev-hosted | maven-central-proxy |
 | Testing/UAT | maven-uat | maven-uat-hosted | maven-central-proxy |
 | Production | maven-prod | maven-prod-hosted | maven-central-proxy |
 
-Group có thể bao gồm hosted repository ở stage sau nếu cần dependency cross-stage, nhưng phải xác định policy và quyền. Consumer production không nên đọc candidate repository chỉ vì tiện cấu hình. Một group read endpoint cho mỗi stage giúp build tool và developer nhận tập dependency phù hợp.
+Groups can include later-stage hosted repositories if cross-stage dependencies are required, subject to explicit policy and permissions. Production consumers should not read candidate repositories merely for configuration convenience. One read group endpoint per stage ensures build tools and developers receive the right dependency set.
 
-Các stage hosted nên dùng cùng Blob Store nếu có thể. Khi source và destination cùng Blob Store, thao tác move có thể chỉ cần cập nhật metadata trong database; khác Blob Store có thể cần copy/soft-delete, tăng tải server và dung lượng tạm. [Sonatype — Staging Concepts](https://help.sonatype.com/en/staging-concepts.html)
+Stage hosted repositories should share the same Blob Store if possible. When source and destination share a Blob Store, moves may only need database metadata updates; different Blob Stores may require copy/soft-delete, increasing server load and temporary storage. [Sonatype — Staging Concepts](https://help.sonatype.com/en/staging-concepts.html)
 
-### 4.5. Gắn tag cho build
+### 4.5. Tagging a Build
 
-Tạo tag:
+Create a tag:
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -247,17 +247,17 @@ curl --fail-with-body --silent --show-error \
   }'
 ```
 
-Endpoint và body cần xác minh theo API Reference của Nexus instance. Có thể tạo tag trước rồi associate components, hoặc gắn tag ngay lúc upload nếu upload API/tooling tích hợp hỗ trợ. Sonatype khuyến nghị gắn tag qua automation để artifact cùng build được nhóm nhất quán.
+Verify endpoints and payloads against your Nexus instance's API Reference. You can create a tag first and then associate components, or attach tags upon upload if the upload API/integrated tooling supports it. Sonatype recommends automated tagging so artifacts of the same build are grouped consistently.
 
-Associate artifact bằng search criteria:
+Associate artifacts using search criteria:
 
 ```http
 POST /service/rest/v1/tags/associate/{tagName}
 ```
 
-Không dùng search quá rộng. Nếu điều kiện trùng artifact của build khác, tag có thể gom cả component không thuộc candidate. Kiểm tra danh sách component đã gắn tag trước khi move.
+Do not use overly broad searches. If criteria match artifacts from another build, the tag may pull in unrelated components. Verify the list of tagged components before moving.
 
-## 5. REST API Move và Delete trong Nexus 3
+## 5. Move and Delete REST APIs in Nexus 3
 
 ### 5.1. Move
 
@@ -267,7 +267,7 @@ Endpoint:
 POST /service/rest/v1/staging/move/{destinationRepository}
 ```
 
-Có thể chọn source repository và tag bằng query parameter. Ví dụ chuyển mọi component mang tag billing-api-build-1842 từ hosted dev sang hosted UAT:
+Source repository and tag can be selected via query parameters. Example moving all components tagged `billing-api-build-1842` from hosted dev to hosted UAT:
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -276,14 +276,14 @@ curl --fail-with-body --silent --show-error \
   "https://nexus3.example.internal/service/rest/v1/staging/move/maven-uat-hosted?repository=maven-dev-hosted&tag=billing-api-build-1842"
 ```
 
-Đây là request thay đổi trạng thái repository; cần chạy sau quality gate và approval phù hợp. Response trả về thông tin component được move. CI nên kiểm tra:
-- HTTP status và response body.
-- Destination repository đúng.
-- Danh sách component moved khớp release manifest.
-- Không có component thiếu hoặc component ngoài dự kiến.
-- Tag/build identity được giữ lại để audit.
+This request mutates repository state; run it only after quality gates and proper approval. The response returns details of moved components. CI should verify:
+- HTTP status and response body.
+- Correct destination repository.
+- Moved component list matches the release manifest.
+- No missing or unexpected components.
+- Tag/build identity retained for audit.
 
-### 5.2. Delete candidate không đạt
+### 5.2. Deleting Failed Candidates
 
 Endpoint:
 
@@ -291,7 +291,7 @@ Endpoint:
 POST /service/rest/v1/staging/delete
 ```
 
-Ví dụ xóa candidate mang tag đã fail trong source repository xác định:
+Example deleting a failed tagged candidate within a specific source repository:
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -300,222 +300,222 @@ curl --fail-with-body --silent --show-error \
   "https://nexus3.example.internal/service/rest/v1/staging/delete?repository=maven-dev-hosted&tag=billing-api-build-1842"
 ```
 
-Delete có tác động không thể đảo ngược thông qua chính thao tác đó. Trước khi gọi:
-1. Xác minh repository và tag.
-2. Đếm/list component sẽ bị xóa.
-3. Kiểm tra release manifest và build ID.
-4. Lưu evidence, log và digest cần thiết.
-5. Chỉ cho job cleanup/release authority được phép delete.
-6. Dùng quarantine/preserve nếu cần điều tra hoặc rollback.
+Delete has an irreversible effect through that operation itself. Before invoking:
+1. Verify repository and tag.
+2. Count/list components to be deleted.
+3. Check the release manifest and build ID.
+4. Save necessary evidence, logs, and digests.
+5. Permit only authorized cleanup/release jobs to delete.
+6. Use quarantine/preservation if needed for investigation or rollback.
 
-Không bỏ query repository nếu policy yêu cầu giới hạn source; không dùng tag chung như candidate cho nhiều build.
+Do not omit the repository query parameter if policy requires limiting scope; never reuse generic tags like `candidate` across multiple builds.
 
-### 5.3. Quyền cho move
+### 5.3. Move Permissions
 
-Theo tài liệu Staging của Sonatype, move cần:
-- Source repository: nx-repository-view-<repo-format>-<repoId>-delete.
-- Destination repository: nx-repository-view-<repo-format>-<repoId>-add.
+According to Sonatype's Staging documentation, move requires:
+- Source repository: `nx-repository-view-<repo-format>-<repoId>-delete`.
+- Destination repository: `nx-repository-view-<repo-format>-<repoId>-add`.
 
-Điều này phản ánh thao tác chuyển component khỏi source và thêm vào destination. Cấp đúng quyền cho stage cụ thể; không cấp nx-admin chỉ để move. Delete endpoint và REST API khác phải phân quyền theo API Reference/version. [Sonatype — Staging](https://help.sonatype.com/en/staging.html)
+This reflects removing components from the source and adding them to the destination. Grant exact permissions for the specific stage; never grant `nx-admin` solely to move. The delete endpoint and other REST APIs must be permissioned according to your API Reference/version. [Sonatype — Staging](https://help.sonatype.com/en/staging.html)
 
-## 6. Những khác biệt cốt lõi giữa Nexus 2 và Nexus 3
+## 6. Core Differences Between Nexus 2 and Nexus 3
 
-| Tiêu chí | Nexus Repository 2 | Nexus Repository 3 |
+| Criterion | Nexus Repository 2 | Nexus Repository 3 |
 |---|---|---|
-| Cơ chế | Staging Suite | Component tagging + REST staging APIs |
-| Đơn vị staging | Staging repository tạm theo build | Tag đại diện nhóm component/build |
-| Số repository | Có thể tăng theo số build | Tập hosted repository cố định theo stage |
-| Workflow | Nhiều thao tác trong Nexus UI/profile/ruleset | CI/CD/release system điều phối |
-| Rule/approval | Staging Ruleset và workflow Nexus 2 | Quality gate/approval thường external |
-| Format | Tập trung Maven 2 | Nhiều hosted format được hỗ trợ |
-| Promotion | Build Promotion/release từ staging repository | Move component theo search/tag giữa hosted |
-| Metadata build | Dễ mất dấu build identity khi repository staging biến mất | Tag/build metadata tồn tại qua promotion |
-| Automation | Nexus 2 Maven Staging Plugin/Ant Tasks và legacy APIs | REST API, plugin/integration CI phù hợp Nexus 3 |
-| Migration | Profile/repository/ruleset riêng | Phải thiết kế lại repository, tag, role và pipeline |
+| Mechanism | Staging Suite | Component tagging + REST staging APIs |
+| Staging unit | Per-build temporary staging repository | Tag representing a group of components/build |
+| Repository count | Can grow with build count | Fixed set of stage-based hosted repositories |
+| Workflow | Many operations inside Nexus UI/profile/ruleset | Orchestrated by CI/CD or release systems |
+| Rules/approvals | Staging Ruleset and Nexus 2 workflows | Quality gates/approvals usually external |
+| Formats | Focused on Maven 2 | Multiple supported hosted formats |
+| Promotion | Build Promotion/release from staging repository | Move components by search/tag between hosted repos |
+| Build metadata | Easy to lose build identity when staging repo disappears | Tag/build metadata persists across promotion |
+| Automation | Nexus 2 Maven Staging Plugin/Ant Tasks and legacy APIs | REST APIs, CI plugins/integrations suited to Nexus 3 |
+| Migration | Dedicated profiles/repositories/rulesets | Must redesign repositories, tags, roles, and pipelines |
 
-Theo tài liệu Sonatype, Nexus 3 staging hiện hỗ trợ Apt, Docker, Helm, Maven, npm, NuGet, PyPI, Raw và Yum hosted repositories. Chỉ move giữa repository có cùng version policy; không move trực tiếp snapshot repository sang release repository. [Sonatype — Staging](https://help.sonatype.com/en/staging.html)
+Per Sonatype documentation, Nexus 3 staging currently supports Apt, Docker, Helm, Maven, npm, NuGet, PyPI, Raw, and Yum hosted repositories. Move only between repositories with the same version policy; do not move directly from a snapshot repository to a release repository. [Sonatype — Staging](https://help.sonatype.com/en/staging.html)
 
-### 6.1. Build identity
+### 6.1. Build Identity
 
-Trong Nexus 2, mỗi build có staging repository riêng; sau promotion, staging repository biến mất/được hấp thụ theo workflow, làm truy dấu build identity khó hơn nếu không lưu metadata riêng.
+In Nexus 2, each build has its own staging repository; after promotion, the staging repository disappears/is absorbed by the workflow, making build identity harder to trace unless metadata is stored separately.
 
-Trong Nexus 3, tag gắn với nhóm component đại diện build. Tag và custom attributes có thể lưu CI build ID, commit, source branch, pipeline URL hoặc release candidate. Khi move component qua stage, build identity vẫn hữu ích cho audit và truy vết.
+In Nexus 3, tags attach to groups of components representing a build. Tags and custom attributes can store CI build ID, commit, source branch, pipeline URL, or release candidate. As components move across stages, build identity remains useful for auditing and traceability.
 
-Tuy nhiên tag không thay digest, signature hoặc provenance. Pipeline phải liên kết tag với release manifest và kiểm tra đúng tập component.
+However, tags do not replace digests, signatures, or provenance. Pipelines must link tags to release manifests and verify the exact component set.
 
-### 6.2. Khác biệt về format
+### 6.2. Format Differences
 
-Nexus 2 staging suite chủ yếu áp dụng cho Maven 2. Nexus 3 staging mở rộng sang nhiều hosted format, nhưng không phải mọi repository type đều hỗ trợ:
-- Staging move chỉ hỗ trợ hosted repository được Sonatype liệt kê.
-- Destination và source phải có cùng version policy.
-- Docker có giới hạn khi source/destination là writable member của Docker group.
-- Docker staging move copy layers sang destination nhưng không loại bỏ layers ở source; không dùng move làm cơ chế thu hồi dung lượng Docker.
-- Với Docker, có thể cần push trực tiếp tới repository đích phù hợp thay vì move qua writable group member.
+Nexus 2 Staging Suite primarily applied to Maven 2. Nexus 3 staging expands to multiple hosted formats, though not all repository types are supported:
+- Staging move only supports hosted repositories listed by Sonatype.
+- Destination and source must share the same version policy.
+- Docker has limitations when source/destination is a writable member of a Docker group.
+- Docker staging move copies layers to the destination without removing layers from the source; do not use move as a Docker space-reclamation mechanism.
+- For Docker, pushing directly to the appropriate target repository may be needed rather than moving through a writable group member.
 
-Kiểm tra version, format và entitlement của instance trước khi xây workflow; không suy rộng từ Maven sang mọi format.
+Verify instance version, format, and entitlement before building workflows; do not generalize from Maven to every format.
 
-## 7. Những điều staging không tự làm
+## 7. What Staging Does Not Do Automatically
 
-Staging không tự bảo đảm:
-- Source branch đã được bảo vệ.
-- Build đến từ CI runner đáng tin.
-- Người phê duyệt độc lập với publisher.
-- Signature/provenance hợp lệ.
-- Vulnerability/license policy đạt.
-- Release version không bị ghi đè ở mọi repository.
-- Backup/rollback đã sẵn sàng.
+Staging does not automatically guarantee:
+- Source branches were protected.
+- Builds originated from trusted CI runners.
+- Approvers are independent from publishers.
+- Signatures/provenance are valid.
+- Vulnerability/license policies passed.
+- Release versions are protected from overwrite across every repository.
+- Backups/rollbacks are ready.
 
-CI/CD phải thực hiện build, test, scan, approval và provenance verification. Nexus cung cấp storage isolation, component tags, repository access controls và transfer endpoints. Release manager quyết định điều kiện promote.
+CI/CD must execute builds, tests, scans, approvals, and provenance verification. Nexus provides storage isolation, component tags, repository access controls, and transfer endpoints. Release managers determine promotion conditions.
 
-Candidate có tag hợp lệ nhưng được build từ branch không được phép vẫn phải bị từ chối. Move API trả thành công không phải bằng chứng artifact an toàn; cần so digest với kết quả test/scan và release evidence.
+A candidate with a valid tag built from an unauthorized branch must still be rejected. A successful move API response is not proof of artifact safety; compare digests against test/scan results and release evidence.
 
-## 8. Thiết kế quyền đọc/ghi cho từng stage
+## 8. Designing Read/Write Permissions per Stage
 
 | Role | Dev group | Dev hosted | UAT group | UAT hosted | Prod group | Prod hosted |
 |---|---|---|---|---|---|---|
-| Developer | Read | Add theo policy | Read nếu cần | Không | Không | Không |
-| CI build | Read | Add | Không | Không | Không | Không |
-| QA | Read | Không | Read | Không | Không | Không |
-| Release promoter | Read | Source delete/move | Destination add | Source delete/move | Destination add | Theo workflow |
-| Production consumer | Không | Không | Không | Không | Read | Không |
-| Nexus admin | Theo nhiệm vụ | Theo nhiệm vụ | Theo nhiệm vụ | Theo nhiệm vụ | Theo nhiệm vụ | Theo nhiệm vụ |
+| Developer | Read | Add per policy | Read if needed | No | No | No |
+| CI build | Read | Add | No | No | No | No |
+| QA | Read | No | Read | No | No | No |
+| Release promoter | Read | Source delete/move | Destination add | Source delete/move | Destination add | Per workflow |
+| Production consumer | No | No | No | No | Read | No |
+| Nexus admin | Per duty | Per duty | Per duty | Per duty | Per duty | Per duty |
 
-Các cột thể hiện quyền logic; tạo role với privilege ID chính xác trên instance. Với move, promoter cần delete từ source và add vào destination. Không đồng nghĩa consumer production cần read trực tiếp trên mọi source repository.
+Columns represent logical permissions; create roles with exact privilege IDs on your instance. For moves, the promoter needs delete on source and add on destination. This does not mean production consumers need direct read access on every source repository.
 
-Tách CI writer vào dev/incoming; tester reader từ UAT group; release promoter chỉ move sau approval; production consumer chỉ read từ prod group; cleanup operator có delete giới hạn và audit.
+Separate CI writers into dev/incoming; tester readers from the UAT group; release promoters moving only after approval; production consumers reading only from the prod group; and cleanup operators with limited, audited delete rights.
 
-## 9. Housekeeping, cleanup và retention
+## 9. Housekeeping, Cleanup, and Retention
 
 ### Nexus 2
 
-Mỗi build có staging repository riêng; cần dọn:
-- Repository open/closed/promoted không còn sử dụng.
-- Candidate fail cần giữ evidence hoặc drop theo policy.
-- Repository cũ cần retention theo thời gian và audit.
-- Đặt scheduled cleanup phù hợp version, nhưng kiểm tra state và inactivity trước xóa.
+Each build gets its own staging repository; clean up:
+- Unused open/closed/promoted repositories.
+- Failed candidates requiring evidence retention or policy-based drop.
+- Old repositories requiring time- and audit-based retention.
+- Configure version-appropriate scheduled cleanup, verifying state and inactivity before deletion.
 
-Không xóa staging repository còn được test hoặc incident tham chiếu. Nexus 2 có scheduled task để xóa staging repository cũ ở một số phiên bản; cách cấu hình phụ thuộc bản đang chạy. [Sonatype Support — Automatically dropping old staging repositories](https://support.sonatype.com/hc/en-us/articles/213465448-Automatically-dropping-old-staging-repositories)
+Do not delete staging repositories still referenced by tests or incidents. Certain Nexus 2 versions provide a scheduled task to drop old staging repositories; configuration depends on the running version. [Sonatype Support — Automatically dropping old staging repositories](https://support.sonatype.com/hc/en-us/articles/213465448-Automatically-dropping-old-staging-repositories)
 
 ### Nexus 3
 
-Dùng cleanup policy theo từng stage:
-- Development/candidate: retention ngắn hơn, có thể xóa build không còn tham chiếu sau thời hạn.
-- UAT: giữ đủ lâu cho test, sign-off và audit.
-- Production: giữ theo release retention, rollback và compliance.
-- Tag: quy định thời gian giữ và quy trình xóa tag cũ.
-- Blob store: theo dõi soft delete/compaction và task phù hợp.
+Apply stage-specific cleanup policies:
+- Development/candidate: shorter retention, able to delete unreferenced builds after expiry.
+- UAT: retain long enough for testing, sign-off, and audit.
+- Production: retain per release retention, rollback, and compliance.
+- Tags: define retention duration and purge procedures for old tags.
+- Blob store: monitor soft deletes/compaction and associated tasks.
 
-Staging move giữa repository không tự giải phóng toàn bộ dung lượng vật lý. Đặc biệt Docker layers có thể chia sẻ giữa image/repository; cleanup policy phải được thiết kế riêng.
+Staging moves between repositories do not automatically free all physical space. Especially for Docker, layers can be shared across images/repositories; cleanup policies must be designed specifically.
 
-## 10. Chuyển quy trình từ Nexus 2 sang Nexus 3
+## 10. Migrating Workflows from Nexus 2 to Nexus 3
 
-Không có phép chuyển đổi một-một từ Staging Suite sang tagging/REST staging. Sonatype nói rõ staging Nexus 3 không tương thích staging Nexus 2; staging repository đang hoạt động dở (in-flight) của Nexus 2 không tự được migrate. [Sonatype — Upgrading Staging](https://help.sonatype.com/en/upgrading-staging.html)
+There is no one-to-one conversion from Staging Suite to tagging/REST staging. Sonatype clearly states Nexus 3 staging is incompatible with Nexus 2 staging; active in-flight staging repositories in Nexus 2 do not migrate automatically. [Sonatype — Upgrading Staging](https://help.sonatype.com/en/upgrading-staging.html)
 
-### 10.1. Inventory hiện trạng
+### 10.1. Current-State Inventory
 
-Ghi lại:
-- Staging Profile và target/repository liên quan.
-- Staging Ruleset và rule bắt buộc.
-- Build Promotion Profile và destination release repository.
-- Maven plugin/Ant task version, goal và parameter.
-- CI job, credential, approval và notification.
-- Staging repository còn open/closed/promoted.
-- Build identity, tag, coordinates, checksum và retention requirement.
+Document:
+- Staging Profiles and related targets/repositories.
+- Staging Rulesets and mandatory rules.
+- Build Promotion Profiles and destination release repositories.
+- Maven plugin/Ant task versions, goals, and parameters.
+- CI jobs, credentials, approvals, and notifications.
+- Staging repositories still open/closed/promoted.
+- Build identities, tags, coordinates, checksums, and retention requirements.
 
-Phân biệt rule cần duy trì, rule cần thay bằng CI test/policy và workflow đã lỗi thời.
+Distinguish rules to retain, rules to replace with CI tests/policies, and obsolete workflows.
 
-### 10.2. Thiết kế mô hình đích
+### 10.2. Designing the Target Model
 
-1. Tạo hosted repository cho các stage dev/UAT/prod theo format.
-2. Tạo group read endpoint cho từng stage.
-3. Xác định Blob Store; cân nhắc cùng store để giảm chi phí move.
-4. Thiết kế tag naming convention duy nhất theo build/release candidate.
-5. Xác định metadata cần gắn với tag.
-6. Tạo role riêng cho uploader, tester, promoter và consumer.
-7. Tích hợp move/delete REST API vào CI/CD.
-8. Dùng cleanup policy cho từng stage.
-9. Kiểm tra format/version policy và Docker limitation.
-10. Ghi rollback và audit evidence.
+1. Create hosted repositories for dev/UAT/prod stages by format.
+2. Create read group endpoints for each stage.
+3. Identify Blob Stores; consider sharing one store to reduce move overhead.
+4. Design a unique tag naming convention per build/release candidate.
+5. Define metadata to attach to tags.
+6. Create separate roles for uploaders, testers, promoters, and consumers.
+7. Integrate move/delete REST APIs into CI/CD.
+8. Apply cleanup policies per stage.
+9. Verify format/version policies and Docker limitations.
+10. Document rollback and audit evidence.
 
-### 10.3. Xử lý build đang staging dở
+### 10.3. Handling In-Flight Staging Builds
 
-Trước cutover:
-- Quyết định release, drop hoặc giữ lại mỗi staging repository đang in-flight trong Nexus 2.
-- Nếu cần giữ lịch sử, export/backup metadata và artifact identity theo retention policy.
-- Không giả định staging repository cũ sẽ xuất hiện thành tag trên Nexus 3.
-- Với build cần tiếp tục test, publish/associate component tag theo workflow Nexus 3 mới.
-- Đóng băng deployment vào Nexus 2 trong cửa sổ cutover và kiểm tra consumer đã chuyển endpoint.
+Before cutover:
+- Decide whether to release, drop, or retain each in-flight staging repository in Nexus 2.
+- If history must be preserved, export/back up metadata and artifact identities per retention policy.
+- Do not assume old staging repositories will appear as tags on Nexus 3.
+- For builds needing continued testing, publish/associate component tags under the new Nexus 3 workflow.
+- Freeze deployments to Nexus 2 during the cutover window and verify consumers switched endpoints.
 
-### 10.4. Pilot và cutover
+### 10.4. Pilot and Cutover
 
-Chạy pilot cho một project:
-1. Chọn project có một build và dependency scope rõ.
-2. Tạo candidate/UAT/prod hosted và group.
-3. Gắn tag từ CI build.
-4. Move candidate sang UAT.
-5. Test, scan và approval.
-6. Move cùng tag sang prod, so component list và digest.
-7. Kiểm tra consumer chỉ đọc đúng group.
-8. Thử drop candidate fail trong lab.
-9. Đo thời gian, storage và log.
-10. Chuẩn hóa runbook rồi mới mở rộng.
+Run a pilot for one project:
+1. Choose a project with one build and clear dependency scope.
+2. Create candidate/UAT/prod hosted and group repositories.
+3. Attach tags from the CI build.
+4. Move the candidate to UAT.
+5. Run tests, scans, and approvals.
+6. Move the same tag to prod, comparing component lists and digests.
+7. Verify consumers read only the intended group.
+8. Test dropping a failing candidate in the lab.
+9. Measure timing, storage, and logs.
+10. Standardize the runbook before scaling out.
 
-Không migrate hàng loạt trước khi xác minh permission, version policy, format support và rollback.
+Do not migrate en masse before verifying permissions, version policies, format support, and rollbacks.
 
-## 11. Xử lý sự cố staging
+## 11. Troubleshooting Staging
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Nexus 2 không tạo staging repo | Profile/target sai hoặc deployment không khớp | Profile activation, repository target, logs |
-| Close thất bại | Staging ruleset không đạt hoặc thiếu permission | Rule output, component metadata, user role |
-| Promote/release bị từ chối | Repository/profile/permission sai | Build Promotion profile và staging state |
-| Quá nhiều staging repository Nexus 2 | Không housekeeping | Scheduled task, age/state, retention |
-| Nexus 3 move trả 403 | Thiếu delete source hoặc add destination | Privileges hai repository |
-| Nexus 3 move không tìm thấy component | Tag/source search sai hoặc tag chưa associate | Search theo tag và repository trước |
-| Move không được giữa snapshot/release | Version policy khác nhau | Source/destination policy |
-| Docker staging move fail | Writable group member limitation | Source/destination Docker group config |
-| Docker source không giảm dung lượng sau move | Layer được copy/shared, không bị thu hồi | Cleanup policy và unused manifests/images task |
-| UAT thấy thiếu artifact | Tag không bao gồm mọi component hoặc upload chưa hoàn tất | Release manifest và tagged component list |
-| Production đọc candidate | Group member/access policy quá rộng | Group membership, roles và direct URL |
-| Tag trùng nhiều build | Naming không unique hoặc tái sử dụng | Tag inventory, CI build ID |
-| Sau migration không thấy in-flight build | Không có direct conversion | Inventory Nexus 2, republish/tag tại Nexus 3 |
-| API move thành công nhưng deployment lỗi | Digest, dependency hoặc runtime khác | Release evidence, group URL, artifact readback |
+| Nexus 2 does not create staging repo | Wrong profile/target or deployment mismatch | Profile activation, repository targets, logs |
+| Close fails | Staging ruleset failed or missing permission | Rule output, component metadata, user role |
+| Promote/release rejected | Wrong repository/profile/permission | Build Promotion profile and staging state |
+| Too many Nexus 2 staging repositories | No housekeeping | Scheduled tasks, age/state, retention |
+| Nexus 3 move returns 403 | Missing delete on source or add on destination | Privileges on both repositories |
+| Nexus 3 move finds no components | Wrong tag/source search or tag not associated | Search by tag and repository first |
+| Cannot move between snapshot and release | Different version policies | Source/destination policies |
+| Docker staging move fails | Writable group member limitation | Source/destination Docker group config |
+| Docker source size doesn't shrink after move | Layers copied/shared, not reclaimed | Cleanup policy and unused manifests/images tasks |
+| UAT sees missing artifacts | Tag excludes some components or upload incomplete | Release manifest and tagged component list |
+| Production reads candidates | Overly broad group members/access policy | Group membership, roles, and direct URLs |
+| Tag shared across builds | Non-unique naming or reuse | Tag inventory, CI build ID |
+| Missing in-flight builds after migration | No direct conversion | Nexus 2 inventory, republish/tag in Nexus 3 |
+| Move API succeeds but deployment fails | Different digest, dependency, or runtime | Release evidence, group URL, artifact readback |
 
-Chẩn đoán theo trình tự: entitlement/version → repository layout → source/tag selector → permission source/destination → version policy/format limit → API response → audit/log → consumer endpoint.
+Diagnose in sequence: entitlement/version → repository layout → source/tag selector → source/destination permissions → version policy/format limits → API response → audit/logs → consumer endpoint.
 
-## 12. Lab: mô phỏng hai mô hình staging
+## 12. Lab: Simulating Both Staging Models
 
-### Phần A — mô hình Nexus 2 (môi trường lab/legacy)
+### Part A — Nexus 2 Model (Lab/Legacy Environment)
 
-1. Xác định Staging Profile.
-2. Kiểm tra Staging Ruleset và Build Promotion Profile.
-3. Deploy một Maven test build qua profile.
-4. Ghi staging repository ID.
-5. Close staging repository.
-6. Quan sát rule pass/fail.
-7. Promote/release build pass hoặc drop build fail.
-8. Ghi state transitions và repository được tạo.
-9. Quan sát staging repository lifecycle sau promotion.
-10. Không thực hiện lab này trên Nexus 2 production đã sunset nếu chưa có change approval.
+1. Identify the Staging Profile.
+2. Check the Staging Ruleset and Build Promotion Profile.
+3. Deploy a Maven test build through the profile.
+4. Record the staging repository ID.
+5. Close the staging repository.
+6. Observe rules passing/failing.
+7. Promote/release a passing build or drop a failing build.
+8. Record state transitions and created repositories.
+9. Observe staging repository lifecycle after promotion.
+10. Do not run this lab on a sunset production Nexus 2 without change approval.
 
-### Phần B — mô hình Nexus 3
+### Part B — Nexus 3 Model
 
-1. Kiểm tra edition/license có Staging feature.
-2. Tạo dev/UAT/prod hosted repository và group read endpoint.
-3. Tạo publisher và promoter role riêng.
-4. Upload 2–3 artifact vào dev hosted.
-5. Tạo tag duy nhất và associate các artifact.
-6. Search theo tag, so danh sách với release manifest.
-7. Move tag sang UAT qua REST API.
-8. Test và approval; move cùng tag sang prod.
-9. Kiểm tra artifact từ production group và so digest.
-10. Tạo candidate fail trong lab, xóa bằng staging delete API sau khi xác minh scope.
+1. Verify edition/license includes Staging.
+2. Create dev/UAT/prod hosted repositories and group read endpoints.
+3. Create separate publisher and promoter roles.
+4. Upload 2–3 artifacts to dev hosted.
+5. Create a unique tag and associate the artifacts.
+6. Search by tag and compare the list against the release manifest.
+7. Move the tag to UAT via REST API.
+8. Test and approve; move the same tag to prod.
+9. Verify artifacts from the production group and compare digests.
+10. Create a failing candidate in the lab and delete it using the staging delete API after verifying scope.
 
-### Phần C — so sánh và migration
+### Part C — Comparison and Migration
 
-Ghi lại workflow cũ dùng profile/ruleset/repository ID nào; workflow mới dùng hosted stage/tag/REST endpoint nào; rule nào chuyển thành CI test/approval; permission nào thay đổi; format nào cần thiết kế riêng; in-flight staging build được xử lý ra sao; rollback, retention và audit evidence.
+Document which profile/ruleset/repository IDs the old workflow used; which hosted stages/tags/REST endpoints the new workflow uses; which rules move to CI tests/approvals; which permissions change; which formats need custom design; how in-flight staging builds are handled; and rollback, retention, and audit evidence.
 
-### Bảng kết quả lab
+### Lab Results Sheet
 
 ```text
 Nexus 2 version / edition: ________________________________
@@ -539,35 +539,35 @@ Cleanup/retention policy: _________________________________
 Evidence / owner / review date: ___________________________
 ```
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Staging giải quyết vấn đề gì giữa build và production?
-2. Staging Suite của Nexus 2 gồm những thành phần chính nào?
-3. Staging Profile khác Staging Ruleset ở vai trò nào?
-4. Close khác promote/release trong Nexus 2 ra sao?
-5. Vì sao Nexus 2 có thể tích tụ hàng trăm staging repository?
-6. Nexus 2 Staging Suite tập trung hỗ trợ format nào?
-7. Nexus 3 dùng tag để đại diện cho điều gì?
-8. Ba building block staging của Nexus 3 là gì?
-9. Vì sao workflow staging Nexus 3 thường do CI/CD điều phối?
-10. Tag metadata có thay digest/signature/provenance không?
-11. Move API cần quyền gì ở source và destination?
-12. Vì sao source/destination phải cùng version policy?
-13. Những hosted format nào được Nexus 3 staging hỗ trợ theo tài liệu?
-14. Vì sao staging move không phù hợp với Docker writable group member?
-15. Vì sao move Docker không tự giảm dung lượng source repository?
-16. Vì sao in-flight staging repository Nexus 2 không tự migrate thành tag Nexus 3?
-17. Cần inventory những thành phần nào trước cutover?
-18. Làm sao chứng minh tập component được promote khớp release manifest?
+1. What problem does staging solve between build and production?
+2. What are the main components of Nexus 2's Staging Suite?
+3. How do Staging Profiles and Staging Rulesets differ in role?
+4. How does close differ from promote/release in Nexus 2?
+5. Why can Nexus 2 accumulate hundreds of staging repositories?
+6. Which format does Nexus 2 Staging Suite primarily support?
+7. What does Nexus 3 use tags to represent?
+8. What are the three building blocks of Nexus 3 staging?
+9. Why are Nexus 3 staging workflows typically orchestrated by CI/CD?
+10. Does tag metadata replace digests/signatures/provenance?
+11. What permissions does the move API require on source and destination?
+12. Why must source and destination have the same version policy?
+13. Which hosted formats are supported by Nexus 3 staging per documentation?
+14. Why is staging move unsuitable for a Docker writable group member?
+15. Why doesn't moving Docker images automatically reduce source repository storage?
+16. Why don't Nexus 2 in-flight staging repositories automatically migrate into Nexus 3 tags?
+17. Which items must be inventoried before cutover?
+18. How do you prove the promoted component set matches the release manifest?
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-1. [Sonatype — Upgrading Staging](https://help.sonatype.com/en/upgrading-staging.html) — khác biệt staging Nexus 2/3, migration và in-flight repositories.
-2. [Sonatype — Staging](https://help.sonatype.com/en/staging.html) — entitlement, hosted repositories, tags, REST move/delete, privilege và format limitations.
-3. [Sonatype — Staging Concepts](https://help.sonatype.com/en/staging-concepts.html) — kiến trúc hosted/group theo stage, tags, move API và CI/CD workflow.
-4. [Sonatype — Nexus Repository 2 Help, Staging Suite](https://cdn.download.sonatype.com/repository/downloads-prod-group/2/Sonatype%20Nexus%20Repository%202%20Help.pdf) — profile, staging repository, ruleset, upload và build promotion trong Nexus 2.
-5. [Sonatype Support — Nexus Staging Maven Plugin and Ant Tasks](https://support.sonatype.com/hc/en-us/articles/213465438-Advantages-of-using-the-Nexus-Staging-Maven-Plugin-and-Ant-Tasks) — close/promote/release/drop trong Nexus 2.
-6. [Sonatype — Nexus Repository 2 Version Status](https://help.sonatype.com/en/sonatype-nexus-repository-2-version-status.html) — ngày sunset và trạng thái hỗ trợ Nexus 2.
-7. [Sonatype — Nexus Repository Maven Plugin](https://help.sonatype.com/en/nexus-repository-maven-plugin.html) — plugin Maven cho deploy/move/delete trong Nexus 3 staging.
+1. [Sonatype — Upgrading Staging](https://help.sonatype.com/en/upgrading-staging.html) — differences between Nexus 2/3 staging, migration, and in-flight repositories.
+2. [Sonatype — Staging](https://help.sonatype.com/en/staging.html) — entitlement, hosted repositories, tags, REST move/delete, privileges, and format limitations.
+3. [Sonatype — Staging Concepts](https://help.sonatype.com/en/staging-concepts.html) — stage-based hosted/group architecture, tags, move API, and CI/CD workflows.
+4. [Sonatype — Nexus Repository 2 Help, Staging Suite](https://cdn.download.sonatype.com/repository/downloads-prod-group/2/Sonatype%20Nexus%20Repository%202%20Help.pdf) — profiles, staging repositories, rulesets, uploads, and build promotion in Nexus 2.
+5. [Sonatype Support — Nexus Staging Maven Plugin and Ant Tasks](https://support.sonatype.com/hc/en-us/articles/213465438-Advantages-of-using-the-Nexus-Staging-Maven-Plugin-and-Ant-Tasks) — close/promote/release/drop in Nexus 2.
+6. [Sonatype — Nexus Repository 2 Version Status](https://help.sonatype.com/en/sonatype-nexus-repository-2-version-status.html) — sunset date and support status of Nexus 2.
+7. [Sonatype — Nexus Repository Maven Plugin](https://help.sonatype.com/en/nexus-repository-maven-plugin.html) — Maven plugin for deploy/move/delete in Nexus 3 staging.
 
-> **Tiêu chí hoàn thành:** người học giải thích được Staging Suite của Nexus 2 và tag/REST staging của Nexus 3; xác định format/entitlement/version policy phù hợp; xây hosted/group stage và tag duy nhất; move/delete có quyền, approval và digest verification; đồng thời có inventory, quyết định xử lý in-flight build, retention và cutover plan khi chuyển từ Nexus 2.
+> **Completion criteria:** learners can explain Nexus 2's Staging Suite and Nexus 3's tag/REST staging; identify appropriate formats/entitlements/version policies; build stage-based hosted/group setups and unique tags; execute moves/deletes with proper permissions, approvals, and digest verification; and produce an inventory, in-flight build disposition decisions, retention policies, and a cutover plan when migrating from Nexus 2.

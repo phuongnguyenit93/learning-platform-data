@@ -1,17 +1,17 @@
-# Connector, task, worker và worker group
+# Connector, Task, Worker, and Worker Group
 
-Kafka Connect là framework để chuyển dữ liệu giữa Kafka và các hệ thống bên ngoài như database, object storage, search engine hoặc message broker khác. Thay vì tự viết một producer/consumer service cho từng tích hợp, ứng dụng có thể dùng connector plugin đã có, cấu hình nguồn/đích và để Kafka Connect quản lý vòng đời, phân bổ công việc, offset cùng trạng thái vận hành.
+Kafka Connect is a framework for moving data between Kafka and external systems such as databases, object storage, search engines, or other message brokers. Instead of writing a separate producer/consumer service for each integration, applications can use existing connector plugins, configure the source/destination, and let Kafka Connect manage the lifecycle, work distribution, offsets, and operational state.
 
-Để vận hành Kafka Connect đúng cách, cần phân biệt bốn khái niệm: **connector** mô tả một công việc tích hợp; **task** thực hiện phần công việc có thể phân chia; **worker** là tiến trình chạy connector và task; **worker group** là nhóm các worker phối hợp trong distributed mode. Hiểu rõ quan hệ giữa chúng giúp thiết kế mức song song, mở rộng cluster và xử lý rebalance.
+To operate Kafka Connect properly, you must distinguish four concepts: a **connector** describes an integration job; a **task** executes a divisible portion of the work; a **worker** is the process running connectors and tasks; and a **worker group** is the group of workers coordinating in distributed mode. Understanding the relationships between them helps design parallelism, scale the cluster, and handle rebalances.
 
-## 1. Kiến trúc tổng quan của Kafka Connect
+## 1. Overview architecture of Kafka Connect
 
-Một luồng tích hợp thường có dạng:
+An integration flow typically looks like:
 
-- **Source connector:** đọc dữ liệu từ hệ thống bên ngoài rồi chuyển thành Kafka record và ghi vào topic.
-- **Sink connector:** đọc Kafka record rồi ghi dữ liệu vào hệ thống đích.
+- **Source connector:** reads data from an external system, converts it into Kafka records, and writes them to topics.
+- **Sink connector:** reads Kafka records and writes data to a destination system.
 
-Ví dụ, source connector đọc thay đổi từ database và ghi vào `dbserver1.inventory.customers`; sink connector đọc topic `orders` rồi ghi đơn hàng sang hệ thống search hoặc data warehouse.
+For example, a source connector reads changes from a database and writes to `dbserver1.inventory.customers`; a sink connector reads the `orders` topic and writes orders to a search system or data warehouse.
 
 ```mermaid
 flowchart LR
@@ -23,19 +23,19 @@ flowchart LR
     K --> SK[Sink Connector]
     SK --> KT1[Sink Task 0]
     SK --> KT2[Sink Task 1]
-    KT1 --> DEST[(Hệ thống đích)]
+    KT1 --> DEST[(Destination system)]
     KT2 --> DEST
 ```
 
-Connector và task là khái niệm logic trong framework. Worker là tiến trình thực thi. Một worker có thể chạy nhiều task của nhiều connector; một connector có thể có nhiều task được phân bổ trên nhiều worker trong distributed mode.
+Connector and task are logical concepts in the framework. The worker is the execution process. One worker can run multiple tasks from multiple connectors; one connector can have multiple tasks distributed across multiple workers in distributed mode.
 
-Kafka Connect không tự suy ra cách chia dữ liệu cho mọi hệ thống. Connector plugin quyết định có thể tạo bao nhiêu task, cách mỗi task đọc/ghi dữ liệu và cách lưu offset. Vì vậy, đặt `tasks.max` lớn không bảo đảm connector sẽ thực sự chạy đúng số task đó.
+Kafka Connect does not automatically infer how to partition data for every system. The connector plugin decides how many tasks can be created, how each task reads/writes data, and how offsets are stored. Therefore, setting a large `tasks.max` does not guarantee the connector will actually run that many tasks.
 
-## 2. Connector: định nghĩa công việc tích hợp
+## 2. Connector: defining the integration job
 
-Connector là thành phần plugin triển khai logic tích hợp với một hệ thống cụ thể. Nó nhận cấu hình như địa chỉ database, tên bảng, topic, thông tin xác thực, bộ lọc hoặc chiến lược đồng bộ.
+A connector is a plugin component implementing integration logic with a specific system. It takes configuration such as database address, table names, topics, authentication credentials, filters, or sync strategy.
 
-Ví dụ cấu hình source connector ở mức khái niệm:
+Conceptual example of a source connector configuration:
 
 ```json
 {
@@ -54,48 +54,48 @@ Ví dụ cấu hình source connector ở mức khái niệm:
 }
 ```
 
-Đây là ví dụ minh họa cho JDBC source connector; tên thuộc tính, khả năng chia task và cách quản lý secret phụ thuộc plugin/phiên bản cụ thể. Không nên đặt password dạng rõ trong cấu hình gửi qua REST API hoặc lưu vào file được commit. Dùng ConfigProvider/secret store phù hợp và giới hạn quyền đọc secret cho worker.
+This is an illustrative example for the JDBC source connector; property names, task splitting capabilities, and secret management depend on the specific plugin and version. Never place plaintext passwords in configurations sent over the REST API or stored in committed files. Use an appropriate `ConfigProvider`/secret store and restrict secret read permissions to the worker.
 
-Một connector có các trách nhiệm chính:
+A connector has these core responsibilities:
 
-- Xác thực và kiểm tra cấu hình tích hợp.
-- Khám phá hoặc xác định nguồn dữ liệu/đích dữ liệu cần xử lý.
-- Tạo danh sách task configuration dựa trên khả năng phân chia công việc.
-- Theo dõi vòng đời và trạng thái của connector.
-- Cung cấp thông tin cần thiết để framework khởi động, dừng hoặc tái khởi động task.
+- Validate and check the integration configuration.
+- Discover or identify the data sources/destinations to process.
+- Generate a list of task configurations based on its ability to divide work.
+- Track the lifecycle and state of the connector.
+- Provide the information needed for the framework to start, stop, or restart tasks.
 
-Connector thường là nơi mô tả công việc ở mức tổng thể. Trong distributed mode, framework có thể khởi tạo connector instance trên một worker và phân bổ các task do connector tạo ra đến các worker trong cùng cluster.
+The connector is where the job is described at a high level. In distributed mode, the framework can instantiate the connector instance on one worker and distribute the tasks created by the connector across workers in the same cluster.
 
-## 3. Task: đơn vị thực thi và mở rộng song song
+## 3. Task: unit of execution and parallel scaling
 
-Task là đơn vị thực thi công việc thực tế. Connector tạo ra các cấu hình task; Kafka Connect khởi chạy và quản lý task đó. Mỗi task chạy trong một worker process tại một thời điểm.
+A task is the unit of actual work execution. The connector generates task configurations; Kafka Connect launches and manages those tasks. Each task runs inside one worker process at a time.
 
-Với source connector, task thường đọc một phần nguồn dữ liệu và phát `SourceRecord` vào Kafka. Với sink connector, task nhận một phần record từ topic rồi ghi sang hệ thống đích.
+For a source connector, a task typically reads part of the source data and emits `SourceRecord` instances into Kafka. For a sink connector, a task receives a portion of records from topics and writes them to the destination system.
 
-Ví dụ, một sink connector đọc topic có 12 partition. Nếu plugin hỗ trợ phân chia theo partition, connector có thể tạo nhiều task để xử lý song song. Mỗi task nhận một phần partition assignment. Tuy nhiên, số task thực tế phụ thuộc thuật toán và giới hạn của connector, không chỉ phụ thuộc số partition.
+For example, a sink connector reads a topic with 12 partitions. If the plugin supports partition-based splitting, the connector can create multiple tasks to process in parallel. Each task receives a subset of partition assignments. However, the actual number of tasks depends on the connector's algorithm and limits, not just the partition count.
 
-### `tasks.max` có ý nghĩa gì?
+### What does `tasks.max` mean?
 
-`tasks.max` là giới hạn tối đa số task mà connector được phép tạo. Đây không phải lệnh buộc connector phải tạo đúng số task đó.
+`tasks.max` is the maximum number of tasks a connector is allowed to create. It is not a command forcing the connector to create that exact number of tasks.
 
-- Connector có thể tạo ít task hơn nếu nguồn không thể chia nhỏ công việc.
-- Một số connector có thể tạo một task duy nhất dù `tasks.max` đặt cao.
-- Số task thực tế còn phụ thuộc số shard, table, partition, luồng nguồn hoặc giới hạn của hệ thống đích.
-- Tăng task có thể tăng throughput nhưng cũng tăng kết nối, thread, request và tải lên database/đích.
+- A connector may create fewer tasks if the source work cannot be subdivided.
+- Some connectors create only a single task even if `tasks.max` is set high.
+- The actual task count also depends on the number of shards, tables, partitions, source streams, or destination system limits.
+- Increasing tasks can increase throughput, but it also increases connections, threads, requests, and load on the database/destination.
 
-Không nên đặt `tasks.max` bằng một con số lớn theo cảm tính. Hãy xem tài liệu plugin, số đơn vị dữ liệu có thể phân chia, giới hạn kết nối và throughput thực tế.
+Do not set `tasks.max` to a large arbitrary number. Check the plugin documentation, the number of divisible data units, connection limits, and actual throughput.
 
-### Task và ordering
+### Tasks and ordering
 
-Kafka bảo đảm thứ tự trong từng partition. Khi một sink connector xử lý nhiều partition bằng nhiều task, thứ tự giữa các partition không được bảo đảm toàn cục. Nếu dữ liệu cùng một entity cần được xử lý theo thứ tự, producer cần chọn key phù hợp để các record của entity vào cùng partition và connector phải giữ đúng ngữ nghĩa xử lý của partition đó.
+Kafka guarantees ordering within each partition. When a sink connector processes multiple partitions using multiple tasks, ordering across partitions is not guaranteed globally. If data for the same entity must be processed in order, producers need to choose an appropriate key so that records for that entity land in the same partition, and the connector must preserve that partition's processing semantics.
 
-Tăng số task không tự tạo thêm partition và cũng không thay đổi thứ tự record đã được Kafka ghi trong partition. Số partition của topic, khả năng song song của connector và năng lực hệ thống đích là ba yếu tố cần cân đối riêng.
+Increasing the number of tasks does not automatically create more partitions and does not change the order of records already written by Kafka into a partition. Topic partition count, connector parallelism, and destination system capacity are three factors that must be balanced separately.
 
-## 4. Worker: tiến trình chạy connector và task
+## 4. Worker: the process running connectors and tasks
 
-Worker là tiến trình Kafka Connect chạy trong JVM. Worker nạp connector plugin, tạo connector/task instance, kết nối Kafka và hệ thống ngoài, đồng thời cung cấp REST API để quản lý cấu hình và trạng thái.
+A worker is a Kafka Connect process running in a JVM. The worker loads connector plugins, instantiates connectors/tasks, connects to Kafka and external systems, and exposes a REST API to manage configurations and status.
 
-Worker config thường chứa các thuộc tính như:
+Worker config typically contains properties such as:
 
 ```properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092
@@ -105,41 +105,41 @@ value.converter.schemas.enable=false
 plugin.path=/opt/connect/plugins
 ```
 
-Các thuộc tính này cấu hình kết nối Kafka, converter và nơi tìm plugin. Trong distributed mode, worker còn cần `group.id` và các internal topic cho config, offset, status. Trong standalone mode, worker dùng cấu hình offset lưu cục bộ cho source connector thay vì tham gia worker group.
+These properties configure Kafka connectivity, converters, and where to find plugins. In distributed mode, the worker also needs `group.id` and internal topics for config, offset, and status. In standalone mode, the worker uses a local offset storage configuration for source connectors instead of joining a worker group.
 
-Một worker process có thể chạy:
+One worker process can run:
 
-- Nhiều connector instance.
-- Nhiều source task hoặc sink task.
-- REST endpoint để nhận lệnh quản trị.
-- Các thành phần nội bộ để trao đổi trạng thái và điều phối với worker khác khi chạy distributed mode.
+- Multiple connector instances.
+- Multiple source tasks or sink tasks.
+- A REST endpoint to receive administrative commands.
+- Internal components to exchange state and coordinate with other workers in distributed mode.
 
-Worker không phải một Kafka broker. Worker sử dụng Kafka cluster để lưu record và trạng thái nội bộ, nhưng bản thân worker là tiến trình ứng dụng riêng có thể triển khai trên máy hoặc container khác với broker.
+A worker is not a Kafka broker. Workers use the Kafka cluster to store records and internal state, but the worker itself is a separate application process that can be deployed on machines or containers distinct from the brokers.
 
-## 5. Standalone mode và distributed mode
+## 5. Standalone mode and distributed mode
 
-Kafka Connect có hai chế độ triển khai chính.
+Kafka Connect has two main deployment modes.
 
-| Tiêu chí | Standalone mode | Distributed mode |
+| Criterion | Standalone mode | Distributed mode |
 |---|---|---|
-| Tiến trình | Một worker process chạy độc lập | Nhiều worker process phối hợp thành một cluster Connect |
-| Phân bổ task | Trong phạm vi một process | Framework phân bổ task giữa các worker |
-| Worker group | Không tham gia group coordination | Các worker dùng chung `group.id` để phối hợp |
-| Lưu cấu hình/offset/trạng thái | Cấu hình truyền khi khởi chạy; source offset thường lưu vào file cục bộ | Lưu trong các Kafka internal topic dùng chung |
-| Khả năng mở rộng | Hạn chế trong một process | Có thể thêm worker để tăng tài nguyên và khả năng chịu lỗi |
-| Trường hợp phù hợp | Local development, thử nghiệm, tác vụ nhỏ hoặc môi trường đơn giản | Production, cần mở rộng và phục hồi khi worker lỗi |
+| Process | A single worker process running independently | Multiple worker processes coordinating as a Connect cluster |
+| Task assignment | Within a single process | Framework distributes tasks across workers |
+| Worker group | Does not participate in group coordination | Workers share a `group.id` to coordinate |
+| Config/offset/status storage | Config passed at startup; source offsets usually stored in a local file | Stored in shared Kafka internal topics |
+| Scalability | Limited to one process | Can add workers to increase resources and fault tolerance |
+| Best suited for | Local development, testing, small jobs, or simple environments | Production, requiring scaling and recovery on worker failures |
 
-Standalone mode thường chạy bằng lệnh `connect-standalone` với file worker properties và một hoặc nhiều file connector properties. Source offset của worker standalone thường được lưu bằng `offset.storage.file.filename` trong file cục bộ. Đây là cách thuận tiện để thử plugin hoặc debug cấu hình. Nếu process dừng, task không còn chạy cho đến khi process được khởi động lại.
+Standalone mode is typically run via the `connect-standalone` command with a worker properties file and one or more connector properties files. Source offsets for a standalone worker are typically stored via `offset.storage.file.filename` in a local file. This is convenient for testing plugins or debugging configs. If the process stops, tasks stop running until the process is restarted.
 
-Distributed mode chạy nhiều worker bằng `connect-distributed`. Các worker có cùng `group.id` và cùng bộ internal topic sẽ tham gia một cluster Connect. Khi worker mới tham gia hoặc worker hiện tại rời group, framework có thể rebalance và phân bổ lại connector/task.
+Distributed mode runs multiple workers via `connect-distributed`. Workers sharing the same `group.id` and the same set of internal topics join a Connect cluster. When a new worker joins or an existing worker leaves the group, the framework can rebalance and redistribute connectors/tasks.
 
-Không nên trộn worker standalone với distributed trong cùng một cluster. Hai mode có cơ chế lưu trạng thái và điều phối khác nhau.
+Do not mix standalone and distributed workers in the same cluster. The two modes have different state storage and coordination mechanisms.
 
-## 6. Worker group trong distributed mode
+## 6. Worker group in distributed mode
 
-`group.id` trong worker configuration xác định nhóm các worker Kafka Connect phối hợp với nhau. Các worker cùng Connect cluster phải dùng cùng giá trị `group.id`, cùng Kafka cluster và cùng các internal topic tương ứng.
+`group.id` in the worker configuration identifies the group of Kafka Connect workers coordinating together. Workers in the same Connect cluster must use the same `group.id`, the same Kafka cluster, and the same corresponding internal topics.
 
-Ví dụ cấu hình rút gọn:
+Condensed configuration example:
 
 ```properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092
@@ -160,31 +160,31 @@ plugin.path=/opt/connect/plugins
 rest.port=8083
 ```
 
-Worker group có một số vai trò:
+The worker group serves several roles:
 
-- Nhận diện các worker thuộc cùng một Connect cluster.
-- Phối hợp phân bổ connector và task giữa các worker.
-- Phát hiện worker tham gia hoặc rời khỏi cluster thông qua cơ chế group membership.
-- Kích hoạt rebalance khi topology worker hoặc cấu hình task thay đổi.
-- Đồng bộ trạng thái quản trị cần thiết thông qua internal topic và group coordination.
+- Identifies workers belonging to the same Connect cluster.
+- Coordinates connector and task assignment across workers.
+- Detects workers joining or leaving the cluster via group membership mechanisms.
+- Triggers rebalances when worker topology or task configurations change.
+- Synchronizes necessary administrative state via internal topics and group coordination.
 
-Một worker group không phải consumer group của từng ứng dụng nghiệp vụ. Đối với sink connector, Connect còn quản lý consumer để đọc topic; consumer group của sink connector là khái niệm riêng với `group.id` của worker cluster (thường được framework tạo dựa trên tên connector). Không dùng chung hoặc thay đổi tùy tiện hai loại group này.
+A worker group is not the consumer group of business applications. For sink connectors, Connect also manages a consumer to read topics; a sink connector's consumer group is a separate concept from the worker cluster's `group.id` (usually generated by the framework based on the connector name). Do not share or arbitrarily alter these two group types.
 
-Các worker trong cùng group cần có cấu hình tương thích: cùng internal topic, converter phù hợp và plugin cần thiết. Nếu một worker thiếu plugin hoặc dùng phiên bản plugin khác với các worker còn lại, connector/task có thể được phân bổ tới worker đó rồi thất bại khi khởi chạy.
+Workers in the same group need compatible configurations: the same internal topics, appropriate converters, and required plugins. If one worker lacks a plugin or uses a different plugin version from the rest, connectors/tasks assigned to that worker may fail at startup.
 
-## 7. Ba internal topic trong distributed mode
+## 7. Three internal topics in distributed mode
 
-Distributed mode sử dụng các Kafka topic nội bộ để lưu trạng thái của Connect cluster:
+Distributed mode uses internal Kafka topics to store the state of the Connect cluster:
 
-| Internal topic | Nội dung | Yêu cầu quan trọng |
+| Internal topic | Contents | Key requirements |
 |---|---|---|
-| `config.storage.topic` | Cấu hình connector và task | Phải có đúng một partition; dùng log compaction và replication phù hợp |
-| `offset.storage.topic` | Offset của source connector | Dùng log compaction; có thể có nhiều partition để mở rộng |
-| `status.storage.topic` | Trạng thái connector và task | Dùng log compaction; có thể có nhiều partition để mở rộng |
+| `config.storage.topic` | Connector and task configurations | Must have exactly one partition; uses log compaction and appropriate replication |
+| `offset.storage.topic` | Source connector offsets | Uses log compaction; can have multiple partitions for scaling |
+| `status.storage.topic` | Connector and task statuses | Uses log compaction; can have multiple partitions for scaling |
 
-Các topic này không phải topic nghiệp vụ. Chúng thuộc control plane của Kafka Connect và cần được bảo vệ khỏi việc xóa hoặc sửa thủ công.
+These topics are not business topics. They belong to the Kafka Connect control plane and must be protected from manual deletion or modification.
 
-Ví dụ tạo trước các internal topic với replication factor 3:
+Example of pre-creating the internal topics with replication factor 3:
 
 ```bash
 kafka-topics.sh --bootstrap-server kafka-1:9092 \
@@ -200,44 +200,44 @@ kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --config cleanup.policy=compact
 ```
 
-Số partition của offset/status là ví dụ, cần chọn theo quy mô Connect cluster. `config.storage.topic` cần một partition để bảo đảm thứ tự cập nhật cấu hình. Replication factor 3 là cấu hình thường dùng cho môi trường có ít nhất ba broker; nếu cluster nhỏ hơn, điều chỉnh theo số broker và yêu cầu độ bền.
+The partition counts for offsets/status are examples and must be chosen according to the Connect cluster's scale. `config.storage.topic` needs one partition to guarantee configuration update ordering. A replication factor of 3 is common for environments with at least three brokers; if the cluster is smaller, adjust according to broker count and durability requirements.
 
-Có thể để Connect tự tạo internal topic nếu cấu hình và quyền cho phép, nhưng production thường nên tạo trước với partition, replication factor và cleanup policy đã xác định. Nếu topic được tự tạo sai cấu hình, việc sửa về sau có thể khó khăn; đặc biệt không thể giảm số partition của topic Kafka.
+You can let Connect auto-create internal topics if configuration and permissions allow, but production should generally pre-create them with defined partition counts, replication factors, and cleanup policies. If topics are auto-created with wrong settings, fixing them later can be difficult; in particular, you cannot decrease the partition count of a Kafka topic.
 
-## 8. Plugin và tính nhất quán giữa các worker
+## 8. Plugins and consistency across workers
 
-Connector là plugin được nạp vào worker. Plugin có thể gồm connector class, converter, transform và các thư viện phụ thuộc. `plugin.path` chỉ định các thư mục Kafka Connect tìm plugin.
+Connectors are plugins loaded into workers. A plugin can include connector classes, converters, transforms, and dependent libraries. `plugin.path` specifies the directories where Kafka Connect looks for plugins.
 
-Khi chạy distributed mode, mọi worker có thể nhận task của connector bất cứ lúc nào sau rebalance. Vì vậy:
+When running in distributed mode, any worker can receive a connector's tasks at any time after a rebalance. Therefore:
 
-- Cài cùng connector plugin trên tất cả worker có thể nhận task.
-- Giữ phiên bản plugin và dependency nhất quán giữa các worker.
-- Đảm bảo `plugin.path` giống nhau hoặc trỏ đến các thư mục có nội dung tương đương.
-- Sau khi nâng cấp plugin, thực hiện rolling restart theo kế hoạch và kiểm tra trạng thái connector/task.
-- Không xóa JAR hoặc dependency đang được task sử dụng khi worker còn chạy.
+- Install the same connector plugins on all workers that can receive tasks.
+- Keep plugin versions and dependencies consistent across workers.
+- Ensure `plugin.path` is identical or points to directories with equivalent contents.
+- After upgrading plugins, perform a planned rolling restart and check connector/task status.
+- Do not delete JARs or dependencies actively used by tasks while workers are running.
 
-Nếu worker A có JDBC connector nhưng worker B không có, task có thể chạy khi được gán cho A nhưng lỗi khi rebalance chuyển sang B. Đây là một nguyên nhân thường gặp khiến connector hoạt động không ổn định dù cấu hình connector không đổi.
+If worker A has the JDBC connector but worker B does not, tasks may run when assigned to A and fail when a rebalance moves them to B. This is a common cause of unstable connector behavior even when connector configuration has not changed.
 
-## 9. REST API quản lý connector và quan sát task
+## 9. REST API for managing connectors and observing tasks
 
-Kafka Connect cung cấp REST API trên từng worker, mặc định thường là cổng `8083`. Trong distributed mode, có thể gửi request đến một worker; các thao tác cần điều phối sẽ được worker xử lý hoặc chuyển tiếp tới worker phù hợp trong cluster.
+Kafka Connect exposes a REST API on each worker, defaulting typically to port `8083`. In distributed mode, requests can be sent to a worker; operations requiring coordination are handled or forwarded to the appropriate worker in the cluster.
 
-Một số endpoint thường dùng:
+Common endpoints:
 
-| Endpoint | Mục đích |
+| Endpoint | Purpose |
 |---|---|
-| `GET /connectors` | Liệt kê connector |
-| `POST /connectors` | Tạo connector mới từ cấu hình |
-| `GET /connectors/{name}` | Xem cấu hình connector |
-| `PUT /connectors/{name}/config` | Cập nhật cấu hình connector |
-| `GET /connectors/{name}/status` | Xem trạng thái connector và task |
-| `GET /connectors/{name}/tasks` | Liệt kê task của connector |
-| `POST /connectors/{name}/pause` | Tạm dừng connector |
-| `POST /connectors/{name}/resume` | Tiếp tục connector |
-| `POST /connectors/{name}/restart` | Yêu cầu restart connector |
-| `DELETE /connectors/{name}` | Xóa connector |
+| `GET /connectors` | List connectors |
+| `POST /connectors` | Create a new connector from configuration |
+| `GET /connectors/{name}` | View connector configuration |
+| `PUT /connectors/{name}/config` | Update connector configuration |
+| `GET /connectors/{name}/status` | View connector and task status |
+| `GET /connectors/{name}/tasks` | List connector tasks |
+| `POST /connectors/{name}/pause` | Pause connector |
+| `POST /connectors/{name}/resume` | Resume connector |
+| `POST /connectors/{name}/restart` | Request connector restart |
+| `DELETE /connectors/{name}` | Delete connector |
 
-Ví dụ tạo connector:
+Example creating a connector:
 
 ```bash
 curl -X POST http://connect-worker-1:8083/connectors \
@@ -256,61 +256,61 @@ curl -X POST http://connect-worker-1:8083/connectors \
   }'
 ```
 
-Ví dụ kiểm tra trạng thái:
+Example checking status:
 
 ```bash
 curl http://connect-worker-1:8083/connectors/inventory-jdbc-source/status
 ```
 
-Kết quả status cho biết connector và từng task đang `RUNNING`, `FAILED`, `PAUSED` hoặc trạng thái khác tùy phiên bản. Khi task lỗi, cần xem `trace`/exception được trả về, log của worker đang chạy task và trạng thái nguồn/đích. Trạng thái `RUNNING` chỉ cho biết task đang chạy, không tự chứng minh dữ liệu đang được đồng bộ đúng hoặc không bị trễ.
+The status response shows whether the connector and each task are `RUNNING`, `FAILED`, `PAUSED`, or another version-specific state. When a task fails, inspect the returned `trace`/exception, the logs of the worker running the task, and the health of the source/destination. `RUNNING` status only indicates the task is running; it does not prove data is being synchronized correctly or without lag.
 
-REST API cần được bảo vệ bằng network policy, authentication/authorization hoặc reverse proxy phù hợp. Không phơi cổng quản trị Connect ra mạng công cộng không kiểm soát.
+The REST API must be protected with appropriate network policies, authentication/authorization, or a reverse proxy. Never expose the Connect management port to an uncontrolled public network.
 
-## 10. Rebalance và khả năng phục hồi của worker group
+## 10. Rebalance and recovery of a worker group
 
-Trong distributed mode, task assignment có thể thay đổi khi:
+In distributed mode, task assignments can change when:
 
-- Worker mới gia nhập group.
-- Worker dừng, crash hoặc mất kết nối quá thời hạn session.
-- Connector được tạo, xóa, pause hoặc resume.
-- Cấu hình connector thay đổi làm số lượng hoặc task configuration thay đổi.
-- Thành viên group cần đồng bộ lại trạng thái sau một sự kiện điều phối.
+- A new worker joins the group.
+- A worker stops, crashes, or loses connection past the session timeout.
+- A connector is created, deleted, paused, or resumed.
+- Connector configuration changes cause the task count or task configurations to change.
+- Group members need to resynchronize state after a coordination event.
 
-Khi rebalance, một số task có thể dừng trên worker cũ rồi khởi chạy trên worker mới. Thời gian chuyển giao có thể tạo khoảng gián đoạn ngắn. Source connector cần lưu offset đúng để tiếp tục đọc từ vị trí đã xử lý; sink connector cần dựa vào offset/commit và cơ chế ghi đích để tránh mất hoặc nhân đôi dữ liệu ngoài ý muốn.
+During a rebalance, some tasks may stop on the old worker and start on a new worker. The handoff time can cause a brief interruption. Source connectors must persist offsets properly to resume reading from the processed position; sink connectors must rely on offset/commit and destination write mechanisms to prevent unintended data loss or duplication.
 
-Kafka Connect không biến mọi connector thành exactly-once mặc định. Semantics phụ thuộc connector, hệ thống nguồn/đích, cách commit offset và tính idempotent của thao tác ghi. Một sink connector có thể ghi thành công ở hệ thống đích nhưng lỗi trước khi Kafka offset được commit; khi task chạy lại, record có thể được gửi lần nữa. Hãy dùng upsert, khóa duy nhất hoặc cơ chế idempotency của hệ thống đích khi cần.
+Kafka Connect does not make every connector exactly-once by default. Semantics depend on the connector, source/destination systems, how offsets are committed, and write idempotency. A sink connector might write successfully to the destination system but fail before the Kafka offset is committed; when the task restarts, records may be sent again. Use upserts, unique keys, or destination-side idempotency mechanisms when needed.
 
-## 11. Chọn số worker và task khi triển khai
+## 11. Choosing worker and task counts at deployment
 
-Worker group và task count giải quyết hai lớp mở rộng khác nhau:
+Worker groups and task counts address two different scaling layers:
 
-- Thêm worker làm tăng tài nguyên thực thi và số nơi có thể phân bổ task.
-- Tăng `tasks.max` cho phép connector tạo nhiều task hơn nếu plugin và nguồn/đích hỗ trợ.
-- Thêm worker không làm một connector đơn task tự động chạy song song.
-- Tăng task vượt số đơn vị dữ liệu có thể phân chia không làm throughput tăng tương ứng.
+- Adding workers increases execution resources and the number of places tasks can be distributed.
+- Increasing `tasks.max` allows a connector to create more tasks if the plugin and source/destination support it.
+- Adding workers does not automatically make a single-task connector run in parallel.
+- Increasing tasks beyond the number of divisible data units will not yield proportional throughput gains.
 
-Ví dụ, một connector có 8 task và Connect cluster có 3 worker có thể phân bổ task thành các nhóm gần cân bằng, nhưng cách phân bổ thực tế phụ thuộc assignor và tài nguyên. Nếu chỉ có một task, hai worker còn lại không thể chia task đó thành nhiều phần chỉ bằng cách tăng số worker.
+For example, a connector with 8 tasks and a Connect cluster with 3 workers can distribute tasks into roughly balanced groups, though actual placement depends on the assignor and resources. If there is only one task, the other two workers cannot split that task into multiple parts simply by increasing the worker count.
 
-Khi sizing, cần xem:
+When sizing, evaluate:
 
-- Số task thực tế mà connector tạo ra.
-- CPU, heap, network và số connection mỗi task sử dụng.
-- Throughput và latency của nguồn/đích.
-- Số partition topic đối với sink connector.
-- Thời gian rebalance và mức gián đoạn có thể chấp nhận.
-- Replication, partition và dung lượng của các internal topic.
+- The actual number of tasks the connector creates.
+- CPU, heap, network, and number of connections used per task.
+- Throughput and latency of the source/destination.
+- Number of topic partitions for sink connectors.
+- Rebalance duration and acceptable interruption window.
+- Replication, partitions, and capacity of internal topics.
 
-## 12. Checklist vận hành Kafka Connect
+## 12. Kafka Connect operational checklist
 
-- Xác định connector là source hay sink và hiểu cách plugin chia task.
-- Kiểm tra `tasks.max` là giới hạn trên; quan sát số task thực tế qua REST API.
-- Dùng standalone cho phát triển/thử nghiệm đơn giản và distributed mode cho cluster cần mở rộng/khả năng phục hồi.
-- Đảm bảo worker distributed dùng chung `group.id`, Kafka cluster và internal topic.
-- Tạo `config.storage.topic` một partition, compacted; offset/status topic cũng compacted và có replication phù hợp.
-- Cài cùng plugin version, dependency và `plugin.path` trên mọi worker.
-- Bảo vệ REST API và secret connector; không đưa password dạng rõ vào cấu hình lưu trữ hoặc log.
-- Theo dõi trạng thái connector/task, log lỗi, source offset, sink lag và throughput.
-- Hiểu rebalance có thể chuyển task giữa worker và thiết kế xử lý lặp phù hợp.
-- Kiểm tra khả năng idempotent ở hệ thống đích nếu sink task có thể ghi lại record.
+- Identify whether the connector is a source or sink and understand how the plugin splits tasks.
+- Verify that `tasks.max` is an upper bound; observe the actual task count via the REST API.
+- Use standalone for simple development/testing and distributed mode for clusters requiring scaling/resilience.
+- Ensure distributed workers share the same `group.id`, Kafka cluster, and internal topics.
+- Create `config.storage.topic` with one partition, compacted; offset/status topics also compacted with appropriate replication.
+- Install identical plugin versions, dependencies, and `plugin.path` on every worker.
+- Protect the REST API and connector secrets; do not put plaintext passwords in stored configs or logs.
+- Monitor connector/task status, error logs, source offsets, sink lag, and throughput.
+- Understand that rebalances can move tasks between workers and design duplicate handling accordingly.
+- Verify idempotency at the destination system if sink tasks may rewrite records.
 
-Connector mô tả công việc tích hợp, task thực hiện phần công việc có thể chia nhỏ, worker là tiến trình chạy các thành phần đó, còn worker group phối hợp nhiều worker trong distributed mode. Khi hiểu đúng bốn lớp này và cấu hình internal topic, plugin, task count cùng cơ chế rebalance, Kafka Connect có thể mở rộng và phục hồi ổn định khi tích hợp Kafka với các hệ thống bên ngoài.
+A connector describes the integration job, tasks execute divisible portions of the work, workers are the processes running those components, and a worker group coordinates multiple workers in distributed mode. When you understand these four layers and properly configure internal topics, plugins, task counts, and rebalance handling, Kafka Connect can scale and recover reliably when integrating Kafka with external systems.

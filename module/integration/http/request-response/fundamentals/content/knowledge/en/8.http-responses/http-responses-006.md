@@ -1,33 +1,33 @@
-# Content-Type, Content-Length và thông tin mô tả biểu diễn
+# Content-Type, Content-Length, and Representation Metadata
 
-Khi client nhận `HTTP/1.1 200 OK`, mã trạng thái cho biết **request đã thành công theo ngữ nghĩa HTTP**, nhưng chưa nói nội dung trả về là JSON, HTML hay ảnh, cũng chưa cho biết client phải đọc bao nhiêu byte. Các **response headers** giúp trả lời hai câu hỏi khác nhau:
+When a client receives `HTTP/1.1 200 OK`, the status code confirms the **request succeeded under HTTP semantics**, yet it does not reveal whether the returned content is JSON, HTML, or an image, nor how many bytes the client must read. **Response headers** answer two distinct questions:
 
-- **`Content-Type`** mô tả *loại dữ liệu* của biểu diễn (representation) mà server gửi.
-- **`Content-Length`** mô tả *số byte của content HTTP* trong những trường hợp trường này được phép và có ý nghĩa.
+- **`Content-Type`** describes *what kind of data* the server-sent representation contains.
+- **`Content-Length`** describes *how many bytes of HTTP content* exist when this field is permitted and meaningful.
 
-Bên cạnh đó, `Content-Encoding`, `Content-Language`, `Content-Location` và các trường liên quan giúp client hiểu **biểu diễn nào** được chọn, dữ liệu đã được mã hóa ra sao, ứng với ngôn ngữ nào và có thể được lưu/cache hoặc xác thực thế nào.
+Alongside them, `Content-Encoding`, `Content-Language`, `Content-Location`, and related fields help the client understand **which representation** was selected, how the data was encoded, what natural language it targets, and how it can be stored/cached or validated.
 
-Đây là kiến thức thuộc chương **Phản hồi HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`: từ URL, method và status code của hành trình request–response, ta đi sâu vào phần header và body, rồi áp dụng khi thương lượng nội dung, cache, redirect, tải theo từng phần và chẩn đoán lỗi truyền tải.
+This lesson belongs to the **HTTP Responses** chapter of module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`: building on URL, method, and status code in the request–response journey, we examine headers and bodies in detail, then apply them to content negotiation, caching, redirects, range downloads, and transport failure diagnosis.
 
-## 1. Content, representation và metadata có gì khác nhau?
+## 1. How Do Content, Representation, and Metadata Differ?
 
-Giả sử tài nguyên `/v1/products/42` là thông tin một sản phẩm. Cùng tài nguyên có thể có biểu diễn JSON hoặc HTML; cũng có thể có biến thể JSON nén gzip và không nén.
+Suppose resource `/v1/products/42` represents a product's information. The same resource can have a JSON or HTML representation, as well as gzip-compressed or uncompressed JSON variants.
 
-| Khái niệm | Cách hiểu | Ví dụ |
+| Concept | How to understand it | Example |
 |---|---|---|
-| **Resource** | Tài nguyên đích được xác định bởi URI | `/v1/products/42` |
-| **Selected representation** | Biểu diễn mà server chọn cho request trong ngữ cảnh hiện tại | JSON tiếng Việt, HTML tiếng Anh, JSON gzip... |
-| **Representation metadata** | Thông tin mô tả biểu diễn đã chọn | `Content-Type`, `Content-Encoding`, `Content-Language`, `Content-Location` |
-| **Response content/body** | Các byte nội dung được truyền trong response, nếu có | `{"id":42}` hoặc byte của ảnh |
-| **Message framing** | Cách biết các byte thuộc thông điệp nào và khi nào content kết thúc | `Content-Length`, chunked ở HTTP/1.1; stream/frame ở HTTP/2 và HTTP/3 |
+| **Resource** | Target resource identified by a URI | `/v1/products/42` |
+| **Selected representation** | The representation the server selects for the request in the current context | Vietnamese JSON, English HTML, gzipped JSON... |
+| **Representation metadata** | Information describing the selected representation | `Content-Type`, `Content-Encoding`, `Content-Language`, `Content-Location` |
+| **Response content/body** | The content bytes transmitted in the response, if any | `{"id":42}` or image bytes |
+| **Message framing** | How to determine which bytes belong to which message and where content ends | `Content-Length`, chunked in HTTP/1.1; streams/frames in HTTP/2 and HTTP/3 |
 
-Một request `GET` thường lấy **representation**. Nhưng HTTP còn có các response không mang content, như response cho `HEAD`, `204 No Content` và `304 Not Modified`. Các trường mô tả biểu diễn vẫn có thể mang thông tin hữu ích ngay cả khi **body không được truyền**.
+A `GET` request typically retrieves a **representation**. However, HTTP also has responses without content, such as responses to `HEAD`, `204 No Content`, and `304 Not Modified`. Representation metadata fields can still carry valuable information even when **no body is transmitted**.
 
-> Phân biệt quan trọng: `Content-Type` mô tả **biểu diễn**; `Content-Length` liên quan **độ dài content của thông điệp**. Chúng bổ sung cho nhau và không thay thế nhau.
+> Crucial distinction: `Content-Type` describes the **representation**; `Content-Length` relates to the **message content length**. They complement each other and are never interchangeable.
 
-## 2. Đọc ví dụ HTTP/1.1 hoàn chỉnh
+## 2. Reading a Complete HTTP/1.1 Example
 
-Client yêu cầu JSON:
+Client requests JSON:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -36,7 +36,7 @@ Accept: application/json
 
 ```
 
-Server trả một biểu diễn JSON ngắn:
+Server returns a short JSON representation:
 
 ```http
 HTTP/1.1 200 OK
@@ -48,42 +48,42 @@ Cache-Control: private, max-age=60
 {"ok":true}
 ```
 
-Trong ví dụ, chuỗi ASCII `{"ok":true}` có đúng **11 byte**. Phân tích:
+In this example, the ASCII string `{"ok":true}` is exactly **11 bytes**. Breakdown:
 
-1. `200 OK` là **status line** của HTTP/1.1: request thành công; không mô tả schema của JSON.
-2. `Content-Type: application/json` cho biết server gửi một biểu diễn kiểu JSON.
-3. `Content-Length: 11` là độ dài tính bằng **byte**, không phải số phần tử JSON, số ký tự hay tổng kích thước cả response.
-4. `ETag` và `Cache-Control` giúp client/cache nhận biết và tái sử dụng phiên bản biểu diễn theo quy tắc cache.
-5. Dòng trống sau headers phân tách phần header và body trong HTTP/1.1; body bắt đầu bằng ký tự `{`.
+1. `200 OK` is the HTTP/1.1 **status line**: the request succeeded; it does not describe the JSON schema.
+2. `Content-Type: application/json` indicates the server sent a JSON representation.
+3. `Content-Length: 11` is the length in **bytes**, not JSON elements, character count, or total response size.
+4. `ETag` and `Cache-Control` help the client/cache identify and reuse the representation version per caching rules.
+5. The blank line after headers separates headers from the body in HTTP/1.1; the body starts at `{`.
 
-`Accept: application/json` là **request header**: điều client muốn nhận. `Content-Type: application/json` là **response header**: điều server thực sự gửi. Không nên cho rằng chỉ cần có `Accept` thì mọi response, kể cả lỗi từ proxy, chắc chắn là JSON.
+`Accept: application/json` is a **request header**: what the client wants to receive. `Content-Type: application/json` is a **response header**: what the server actually sent. Never assume that merely sending `Accept` guarantees every response—including proxy errors—will be JSON.
 
-Các ví dụ trong bài dùng tên miền `example.test` làm địa chỉ giả định; chúng minh họa cấu trúc và không mặc định có dịch vụ mạng đang chạy.
+Examples in this lesson use `example.test` as an illustrative domain; they demonstrate message structure and do not imply live network services exist.
 
-## 3. Content-Type: biết nội dung thuộc loại gì
+## 3. Content-Type: Identifying What Kind of Content Arrived
 
-### 3.1. Media type và tham số
+### 3.1. Media Type and Parameters
 
-Giá trị `Content-Type` thường có dạng:
+A `Content-Type` value typically has the form:
 
 ```text
 Content-Type: type/subtype[; parameter=value ...]
 ```
 
-Trong đó `type/subtype` xác định **media type**, các tham số bổ sung thông tin theo định nghĩa của media type đó. Những ví dụ phổ biến:
+Here `type/subtype` identifies the **media type**, and parameters provide additional details defined for that media type. Common examples:
 
-| Content-Type | Nội dung thường gặp | Cách client xử lý |
+| Content-Type | Typical content | How the client handles it |
 |---|---|---|
-| `application/json` | JSON API | Giải mã và parse JSON; kiểm tra schema |
-| `application/problem+json` | Problem Details dạng JSON | Parse JSON lỗi theo contract; đọc mã HTTP trước |
-| `text/plain; charset=utf-8` | Văn bản thuần | Giải mã byte thành text bằng UTF-8 |
-| `text/html; charset=utf-8` | Tài liệu HTML | Trình duyệt/render hoặc parser HTML phù hợp |
-| `image/png` | Ảnh PNG | Dùng bộ giải mã ảnh; không parse JSON |
-| `application/pdf` | Tài liệu PDF | Hiển thị/tải bằng phần mềm đọc PDF |
-| `application/octet-stream` | Byte nhị phân không được định nghĩa chuyên biệt hơn | Lưu/stream byte theo contract |
-| `multipart/byteranges; boundary=...` | Nhiều đoạn của một representation | Parse theo boundary và headers của từng phần |
+| `application/json` | JSON API payload | Decode and parse JSON; validate schema |
+| `application/problem+json` | Problem Details in JSON | Parse structured error per contract; check HTTP code first |
+| `text/plain; charset=utf-8` | Plain text | Decode bytes into text as UTF-8 |
+| `text/html; charset=utf-8` | HTML document | Render in browser or run appropriate HTML parser |
+| `image/png` | PNG image | Use an image decoder; do not parse as JSON |
+| `application/pdf` | PDF document | Display/download with a PDF viewer |
+| `application/octet-stream` | Binary bytes with no more specific type | Save/stream bytes per contract |
+| `multipart/byteranges; boundary=...` | Multiple slices of a representation | Parse by boundary and per-part headers |
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -93,31 +93,31 @@ Content-Length: 2
 é
 ```
 
-Ký tự `é` chiếm **2 byte UTF-8**, dù người đọc nhìn thấy một ký tự. Đó là lý do `Content-Length` không phải số ký tự. Trong ví dụ này, để hiểu body, client vừa cần **media type** `text/plain` vừa cần **charset** `utf-8`.
+The character `é` occupies **2 UTF-8 bytes**, even though a reader sees one character. That is why `Content-Length` is not a character count. Here, to interpret the body properly, the client needs both the **media type** `text/plain` and the **charset** `utf-8`.
 
-### 3.2. Charset không phải Content-Encoding
+### 3.2. Charset Is Not Content-Encoding
 
-Phân biệt:
+Distinguish clearly:
 
-- `charset=utf-8` là **tham số của media type** cho biết cách diễn giải byte thành ký tự khi media type dùng charset tương ứng.
-- `Content-Encoding: gzip` là **content coding** áp dụng lên byte của biểu diễn để truyền/lưu hiệu quả; thường phải giải nén trước khi parse dữ liệu ứng dụng.
-- `Content-Language: vi` mô tả **ngôn ngữ tự nhiên** của đối tượng biểu diễn, không phải mã hóa ký tự và không quyết định UTF-8.
+- `charset=utf-8` is a **media type parameter** indicating how to map bytes to characters when the media type uses a charset.
+- `Content-Encoding: gzip` is a **content coding** applied to the representation's bytes for efficient transfer/storage; it normally must be decompressed before parsing application data.
+- `Content-Language: vi` describes the **natural language** of the intended audience, not character encoding and not UTF-8 selection.
 
-Không phải media type nào cũng định nghĩa tham số `charset`. Ví dụ `application/json` được xử lý theo quy tắc riêng của JSON; không nên phụ thuộc vào sự xuất hiện của `charset` ở mọi phản hồi JSON.
+Not all media types define a `charset` parameter. For instance, `application/json` follows JSON's own encoding rules; do not depend on `charset` appearing on every JSON response.
 
-### 3.3. Không có hoặc sai Content-Type
+### 3.3. Missing or Mismatched Content-Type
 
-Server có thể không gửi `Content-Type`. Điều đó **không cho phép client mặc định mọi byte là JSON**. Một số user agent có cơ chế suy đoán định dạng (sniffing), nhưng suy đoán có thể nguy hiểm, đặc biệt với nội dung tải lên, HTML và dữ liệu không đáng tin.
+A server might omit `Content-Type`. That **does not permit the client to assume all bytes are JSON**. Some user agents perform content sniffing, but sniffing can be dangerous, especially with user uploads, HTML, and untrusted data.
 
-Đối với API, nên quy định media type trong contract. Nếu client mong JSON mà nhận `text/html` từ một gateway lỗi hoặc nhận JSON sai schema dù HTTP là `200`, ứng dụng cần xử lý **lỗi định dạng/contract**, không gán bừa kết quả nghiệp vụ thành công.
+For APIs, specify media types in the contract. If a client expects JSON and receives `text/html` from a failing gateway—or receives schema-invalid JSON despite HTTP `200`—the application must handle a **format/contract error**, never blindly mark the business outcome successful.
 
-Trong môi trường web, header `X-Content-Type-Options: nosniff` có thể hạn chế một số hành vi đoán kiểu nội dung của trình duyệt. Đó là một kiểm soát bảo mật riêng; nó không thay thế việc server khai báo `Content-Type` chính xác.
+On the web, `X-Content-Type-Options: nosniff` can curb certain browser content-sniffing behaviors. That is a separate security control; it does not replace the server declaring an accurate `Content-Type`.
 
-## 4. Content-Length: độ dài của content tính bằng byte
+## 4. Content-Length: Byte Length of the Content
 
-### 4.1. Content-Length đo cái gì?
+### 4.1. What Does Content-Length Measure?
 
-`Content-Length` là trường mang một **số nguyên không âm ở hệ thập phân**. Khi có content và trường hợp sử dụng hợp lệ, nó mô tả **độ dài tính bằng octet (byte)** của phần content HTTP trong thông điệp.
+`Content-Length` carries a **non-negative decimal integer**. When content exists and its use is valid, it specifies the **length in octets (bytes)** of the HTTP content in the message.
 
 ```http
 HTTP/1.1 200 OK
@@ -127,18 +127,18 @@ Content-Length: 11
 Hello world
 ```
 
-`Hello world` có 11 byte ASCII, nên header phù hợp. Số `11` **không** bao gồm:
+`Hello world` is 11 ASCII bytes, so the header matches. The number `11` **does not** include:
 
-- Dòng trạng thái `HTTP/1.1 200 OK`.
-- Tên và giá trị response headers.
-- Dòng trống phân cách header/content.
-- Byte đóng khung truyền tải như thông tin kích thước chunk trong HTTP/1.1 chunked.
+- The status line `HTTP/1.1 200 OK`.
+- Response header names and values.
+- The blank line separating headers and content.
+- Transfer framing bytes such as chunk-size metadata in HTTP/1.1 chunked encoding.
 
-Chú ý: trong HTTP/1.1, độ dài content và cách **xác định ranh giới thông điệp** liên quan nhau, nhưng không đồng nhất với tổng số byte thực tế đi trên TCP/TLS. TLS và các tầng kết nối có overhead riêng.
+Note: in HTTP/1.1, content length and **message boundary delimitation** are related, yet they do not equal total bytes transmitted over TCP/TLS. TLS and transport layers have their own overhead.
 
-### 4.2. Khi nén, độ dài nào được tính?
+### 4.2. When Compressed, Which Length Is Measured?
 
-Giả sử biểu diễn JSON được nén gzip:
+Suppose a JSON representation is gzip-compressed:
 
 ```http
 HTTP/1.1 200 OK
@@ -147,56 +147,56 @@ Content-Encoding: gzip
 Vary: Accept-Encoding
 Transfer-Encoding: chunked
 
-[Các chunk chứa byte gzip, không phải chuỗi JSON hiển thị trực tiếp]
+[Chunks containing gzipped bytes, not directly readable JSON text]
 ```
 
-Đoạn trong dấu ngoặc vuông là **chú thích minh họa**, không phải nội dung truyền nguyên văn. Khi có `Content-Encoding: gzip`, content được truyền là **byte đã nén**. Nếu server thay cách truyền bằng `Content-Length` hợp lệ, độ dài đó sẽ tính trên **số byte của biểu diễn sau content coding gzip**, không phải số ký tự JSON sau giải nén.
+The bracketed text is an **illustrative annotation**, not literal transmitted bytes. With `Content-Encoding: gzip`, the transmitted content consists of **compressed bytes**. If the server instead used a valid `Content-Length`, that length would measure the **byte count of the representation after gzip content coding**, not the JSON character count after decompression.
 
-Thứ tự diễn giải về mặt logic:
+Logical decoding order:
 
 ```mermaid
 flowchart LR
-    A["Byte nhận từ HTTP framing"] --> B["Khôi phục content hoàn chỉnh"]
+    A["Bytes received from HTTP framing"] --> B["Reassemble complete content"]
     B --> C{"Content-Encoding?"}
-    C -- "gzip, br, ..." --> D["Giải mã content coding"]
-    C -- "Không / identity" --> E["Byte của media type"]
+    C -- "gzip, br, ..." --> D["Decode content coding"]
+    C -- "None / identity" --> E["Media type bytes"]
     D --> E
-    E --> F["Diễn giải Content-Type: JSON, text, ảnh..."]
+    E --> F["Interpret Content-Type: JSON, text, image..."]
 ```
 
-Nhiều HTTP library hoặc trình duyệt đã tự xử lý một số bước. Khi so sánh `Content-Length` với `response.body().length`, phải biết thư viện đang cung cấp **byte trước hay sau giải nén**. Byte sau giải nén có thể dài hơn nhiều so với giá trị Content-Length trên wire.
+Many HTTP libraries and browsers handle some of these steps automatically. When comparing `Content-Length` with `response.body().length`, check whether your library gives you **pre-decompression or post-decompression bytes**. Decompressed bytes can be far larger than the wire `Content-Length`.
 
-### 4.3. Không phải response nào cũng có Content-Length
+### 4.3. Not Every Response Has Content-Length
 
-Thiếu `Content-Length` không tự động là lỗi. Một số trường hợp thường gặp:
+Missing `Content-Length` is not automatically an error. Common cases include:
 
-- Server stream dữ liệu và chưa biết trước độ dài.
-- HTTP/1.1 dùng `Transfer-Encoding: chunked` để xác định ranh giới content.
-- HTTP/2 hoặc HTTP/3 dùng framing/stream để đánh dấu kết thúc nội dung; `Content-Length` có thể có, nhưng **không phải điều kiện bắt buộc** để biết stream kết thúc.
-- Response theo status/method không mang content, hoặc server quyết định không gửi trường độ dài.
+- The server streams data whose total length is not known upfront.
+- HTTP/1.1 uses `Transfer-Encoding: chunked` to delimit content boundaries.
+- HTTP/2 or HTTP/3 uses stream framing to signal content completion; `Content-Length` may appear, but is **not mandatory** to know when a stream ends.
+- Responses whose status/method carries no content, or where the server chooses not to emit a length header.
 
-Không nên dựa vào câu “không thấy Content-Length thì body rỗng” hoặc “không thấy Content-Length thì kết nối phải đóng ngay”. Hãy để thư viện HTTP xác định ranh giới theo đúng phiên bản giao thức.
+Never rely on heuristics like "no Content-Length means empty body" or "no Content-Length means the connection must close immediately." Let the HTTP library determine boundaries according to the protocol version.
 
-### 4.4. Trường hợp Content-Length không hợp lệ
+### 4.4. Invalid Content-Length Cases
 
-Header `Content-Length: abc`, giá trị âm, số byte không khớp hoặc nhiều giá trị mâu thuẫn là bất thường của giao thức và có thể dẫn tới lỗi parser, response không hoàn chỉnh hoặc rủi ro phân định ranh giới giữa các message.
+`Content-Length: abc`, negative numbers, mismatched byte counts, or multiple conflicting values are protocol anomalies that can lead to parser errors, incomplete responses, or message-boundary ambiguity.
 
-Đặc biệt ở HTTP/1.1, sender **không được phát đồng thời `Transfer-Encoding` và `Content-Length`** trong cùng thông điệp. Nếu nhận cả hai, đó là tình huống cần xử lý theo quy tắc an toàn của HTTP, không tự cộng hai độ dài hoặc xem hai trường là hai cách xác nhận tương đương. Việc diễn giải khác nhau giữa proxy và server có thể dẫn đến lỗi *message framing* hoặc request smuggling.
+Specifically in HTTP/1.1, a sender **must not transmit both `Transfer-Encoding` and `Content-Length`** in the same message. Receiving both must be handled under HTTP security rules rather than summing both lengths or treating them as redundant checks. Differing interpretations between a proxy and a server can cause *message framing* bugs or request smuggling.
 
-## 5. Content-Length trong HEAD, 204, 304 và các status đặc biệt
+## 5. Content-Length in HEAD, 204, 304, and Special Statuses
 
-Phải xét **method** và **status** trước khi dùng `Content-Length` để suy ra có body.
+You must inspect **method** and **status** before using `Content-Length` to infer a body exists.
 
-| Request/response | Có response content? | Content-Length |
+| Request/response | Has response content? | Content-Length |
 |---|---|---|
-| `GET` với `200 OK`, có representation | Thường **có** | Có thể gửi đúng số byte content |
-| `HEAD` với `200 OK` | **Không** | Có thể gửi nếu bằng độ dài content của `GET` tương ứng |
-| `204 No Content` | **Không** | **Không được gửi**, kể cả `Content-Length: 0` |
-| `304 Not Modified` | **Không** | Chỉ được gửi nếu giá trị bằng độ dài content của `200` tương ứng |
-| Mọi `1xx` informational | **Không** | **Không được gửi** |
-| `2xx` cho `CONNECT` thiết lập tunnel | Không có content HTTP thông thường | **Không được gửi** |
+| `GET` with `200 OK`, having representation | Usually **yes** | May be sent with exact content byte count |
+| `HEAD` with `200 OK` | **No** | May be sent if equal to content length of corresponding `GET` |
+| `204 No Content` | **No** | **Must not be sent**, not even `Content-Length: 0` |
+| `304 Not Modified` | **No** | Permitted only if equal to content length of corresponding `200` |
+| Any `1xx` informational | **No** | **Must not be sent** |
+| `2xx` for `CONNECT` establishing tunnel | No normal HTTP content | **Must not be sent** |
 
-### 5.1. HEAD có thể công bố độ dài GET mà không gửi body
+### 5.1. HEAD Can Advertise GET Length Without Sending a Body
 
 ```http
 HEAD /hello HTTP/1.1
@@ -209,9 +209,9 @@ ETag: "hello-v1"
 
 ```
 
-Không có `Hello world` sau dòng trống. `Content-Length: 11` mô tả số byte **GET tương ứng** sẽ trả, không phải yêu cầu client tiếp tục đọc 11 byte sau HEAD. Nếu đọc nhầm, parser HTTP/1.1 có thể nuốt byte đầu response tiếp theo trên kết nối được tái sử dụng.
+There is no `Hello world` after the blank line. `Content-Length: 11` describes how many bytes the **corresponding GET** would return, not an instruction for the client to keep reading 11 bytes after HEAD. Reading those bytes by mistake can cause an HTTP/1.1 parser to swallow the start of the next response on a reused connection.
 
-### 5.2. 204 không có content và cấm Content-Length
+### 5.2. 204 Has No Content and Prohibits Content-Length
 
 ```http
 HTTP/1.1 204 No Content
@@ -220,9 +220,9 @@ Cache-Control: no-store
 
 ```
 
-Phản hồi kết thúc ở phần header. `204` có nghĩa request thành công và không có content để parse. Dòng `Content-Length: 0` **không được thêm** vào response 204 dù giá trị bằng không.
+The response ends at the headers. `204` means the request succeeded and there is no content to parse. `Content-Length: 0` **must not be added** to a 204 response even though its value is zero.
 
-### 5.3. 304 chỉ xác nhận cache, không gửi lại representation
+### 5.3. 304 Only Validates Cache Without Resending the Representation
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -232,77 +232,77 @@ Content-Length: 11
 
 ```
 
-Trường `Content-Length: 11` trong ví dụ chỉ hợp lệ **nếu** response `200 OK` tương ứng sẽ có content dài đúng 11 byte. `304` không mang body; client/cache dùng lại bản representation phù hợp đã lưu trước đó. Nếu không có bản cache để dùng lại, chỉ đọc `304` không đủ tái dựng nội dung.
+`Content-Length: 11` in this example is only valid **if** the corresponding `200 OK` response would have exactly 11 content bytes. `304` carries no body; the client/cache reuses the matching previously stored representation. Without a cached copy to reuse, reading `304` alone cannot reconstruct the content.
 
-Các response không có body **không tương đương** với `200` có content dài 0 byte, cũng không tương đương một kết nối bị ngắt giữa lúc truyền content.
+Bodyless responses are **not equivalent** to a `200` with 0 content bytes, nor to a connection that dropped mid-transfer.
 
-## 6. Các trường mô tả biểu diễn khác
+## 6. Other Representation Metadata Fields
 
-`Content-Type` là một representation metadata field quan trọng, nhưng không phải duy nhất.
+`Content-Type` is a key representation metadata field, though not the only one.
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| `Content-Encoding` | Content coding được áp dụng lên representation | `gzip`, `br` |
-| `Content-Language` | Ngôn ngữ tự nhiên của đối tượng mà representation hướng tới | `vi`, `en` |
-| `Content-Location` | URI xác định vị trí của representation được truyền trong ngữ cảnh response | `/v1/reports/42?lang=vi` |
-| `Content-Type` | Media type của representation | `application/json`, `text/html; charset=utf-8` |
+| `Content-Encoding` | Content coding applied to the representation | `gzip`, `br` |
+| `Content-Language` | Natural language of the intended audience | `vi`, `en` |
+| `Content-Location` | URI identifying the location of the representation transferred in this response context | `/v1/reports/42?lang=vi` |
+| `Content-Type` | Media type of the representation | `application/json`, `text/html; charset=utf-8` |
 
-### 6.1. Content-Encoding khác Transfer-Encoding
+### 6.1. Content-Encoding vs. Transfer-Encoding
 
-`Content-Encoding: gzip` mô tả việc **mã hóa content của representation**. Client phải giải content coding, nếu cần, để đọc byte theo `Content-Type`.
+`Content-Encoding: gzip` describes **encoding applied to the representation content**. The client must decode the content coding, when needed, to read bytes per `Content-Type`.
 
-`Transfer-Encoding: chunked` (ở HTTP/1.1) mô tả **cách đóng khung và truyền nội dung của thông điệp**. Tầng HTTP gỡ chunk framing để lấy content; nó không cho biết media type của dữ liệu. `Transfer-Encoding: chunked` không phải cơ chế framing hợp lệ tương ứng trong HTTP/2 và HTTP/3.
+`Transfer-Encoding: chunked` (in HTTP/1.1) describes **how the message content is framed and transferred**. The HTTP layer strips chunk framing to recover the content; it says nothing about the data's media type. `Transfer-Encoding: chunked` is not a valid framing mechanism in HTTP/2 and HTTP/3.
 
-Ví dụ hai response đều mang JSON tương đương về mặt ứng dụng:
+Two responses carrying application-equivalent JSON:
 
 ```text
-Trường hợp A:
+Case A:
 Content-Type: application/json
 Content-Length: 11
 Content: {"ok":true}
 
-Trường hợp B:
+Case B:
 Content-Type: application/json
 Content-Encoding: gzip
 Transfer-Encoding: chunked
-Content: các byte gzip được chuyển qua chunk framing
+Content: gzipped bytes transferred via chunk framing
 ```
 
-Trong B, sau khi bỏ chunk framing và giải gzip, JSON có thể trùng A. Nhưng kích thước dữ liệu trên đường truyền và giá trị Content-Length nếu được gửi theo phương thức framing khác sẽ không nhất thiết giống A.
+In B, after removing chunk framing and gunzipping, the JSON matches A. Yet the wire byte size—and `Content-Length` if sent under a different framing—need not match A.
 
-### 6.2. Content-Language không phải charset
+### 6.2. Content-Language Is Not Charset
 
-`Content-Language: vi` mô tả ngôn ngữ tự nhiên của đối tượng tài liệu, trong khi `charset=utf-8` mô tả cách diễn giải byte thành ký tự. Một tài liệu tiếng Việt có thể mã hóa UTF-8; một tài liệu tiếng Anh cũng có thể mã hóa UTF-8. Không tự dùng Content-Language để chọn bộ giải mã ký tự.
+`Content-Language: vi` describes the natural language of the document's audience, whereas `charset=utf-8` describes how bytes map to characters. A Vietnamese document can be UTF-8 encoded; an English document can also be UTF-8 encoded. Never use `Content-Language` to pick a character decoder.
 
-Một representation có thể hướng tới nhiều ngôn ngữ hoặc không có Content-Language. Việc thiếu trường này **không** chứng minh tài liệu là tiếng Anh.
+A representation may target multiple languages or omit `Content-Language`. Omitting it does **not** prove the document is English.
 
-### 6.3. Content-Location khác Location
+### 6.3. Content-Location vs. Location
 
-Hai tên dễ nhầm:
+Two easily confused names:
 
-- `Location` thường dùng với response chuyển hướng `3xx` hoặc `201 Created` để chỉ URI đích/URI tài nguyên mới.
-- `Content-Location` mô tả URI tham chiếu đến **representation trong response**. Nó không tự yêu cầu client điều hướng sang URI đó và không thay thế mã `3xx`.
+- `Location` is commonly used with `3xx` redirect responses or `201 Created` to point to a target URI or newly created resource URI.
+- `Content-Location` describes a URI referring to the **representation in the response**. It does not instruct the client to navigate to that URI and does not replace `3xx` codes.
 
-Ví dụ `GET /v1/report` trả representation phiên bản tiếng Việt có thể cung cấp `Content-Location: /v1/report?lang=vi` mà vẫn là `200 OK`, không phải redirect.
+For example, `GET /v1/report` returning the Vietnamese version may include `Content-Location: /v1/report?lang=vi` while remaining `200 OK`, not a redirect.
 
-### 6.4. Validator và cache metadata
+### 6.4. Validators and Cache Metadata
 
-Những trường sau không phải tất cả đều thuộc tập representation metadata, nhưng thường phải **đọc cùng** các trường mô tả biểu diễn:
+Not all of the following belong strictly to representation metadata, yet they are usually **read alongside** representation fields:
 
-| Trường | Vai trò khi xử lý representation |
+| Field | Role when handling representations |
 |---|---|
-| `ETag` | Validator nhận diện phiên bản của representation đã chọn; dùng với `If-None-Match` hoặc `If-Match` theo quy tắc tương ứng |
-| `Last-Modified` | Metadata thời điểm sửa đổi, có thể dùng với `If-Modified-Since` |
-| `Cache-Control` | Điều khiển khả năng lưu/dùng lại/xác thực cache |
-| `Vary` | Cho cache biết những request headers ảnh hưởng đến việc chọn representation |
-| `Content-Range` | Với `206 Partial Content`, mô tả phạm vi được trả của representation đầy đủ |
-| `Content-Disposition` | Hướng dẫn cách trình bày/tải content, có thể gợi ý filename |
+| `ETag` | Validator identifying the version of the selected representation; used with `If-None-Match` or `If-Match` per respective rules |
+| `Last-Modified` | Modification timestamp metadata, usable with `If-Modified-Since` |
+| `Cache-Control` | Controls cache storage, reuse, and revalidation |
+| `Vary` | Tells caches which request headers influenced representation selection |
+| `Content-Range` | On `206 Partial Content`, describes the returned slice of the full representation |
+| `Content-Disposition` | Guides presentation/download behavior, optionally suggesting a filename |
 
-Đừng coi tất cả là “định dạng body”: `ETag` không thay thế `Content-Type`; `Cache-Control` không xác định bộ giải mã JSON; `Content-Disposition` không xác định media type.
+Do not lump everything into "body format": `ETag` does not replace `Content-Type`; `Cache-Control` does not select a JSON decoder; `Content-Disposition` does not define a media type.
 
-## 7. Thương lượng nội dung và Vary
+## 7. Content Negotiation and Vary
 
-Cùng một URL có thể trả các biến thể khác nhau theo headers của request:
+The same URL can serve different variants depending on request headers:
 
 ```http
 GET /guide HTTP/1.1
@@ -313,7 +313,7 @@ Accept-Encoding: gzip, br
 
 ```
 
-Server có thể chọn HTML tiếng Việt được nén:
+The server might select compressed Vietnamese HTML:
 
 ```http
 HTTP/1.1 200 OK
@@ -324,23 +324,23 @@ Vary: Accept, Accept-Language, Accept-Encoding
 ETag: "guide-vi-gzip-v3"
 Transfer-Encoding: chunked
 
-[Các chunk mang nội dung HTML đã nén gzip]
+[Chunks carrying gzip-compressed HTML content]
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `Accept`, `Accept-Language`, `Accept-Encoding` thuộc **request**: các ưu tiên/khả năng client khai báo.
-2. `Content-Type`, `Content-Language` và `Content-Encoding` thuộc **response**: mô tả biểu diễn server đã chọn.
-3. `Vary` thông báo cho cache về các request header liên quan đến việc chọn representation. Một response cho `Accept-Language: en` không được dùng bừa thay cho bản tiếng Việt khi variant selection không phù hợp.
-4. `ETag` gắn với representation được chọn; với biến thể nén và không nén cần tuân thủ quy tắc validator/representation tương ứng.
+1. `Accept`, `Accept-Language`, and `Accept-Encoding` belong to the **request**: client preferences/capabilities.
+2. `Content-Type`, `Content-Language`, and `Content-Encoding` belong to the **response**: describing the representation selected by the server.
+3. `Vary` informs caches about request headers involved in selecting the representation. A response cached for `Accept-Language: en` must not be served blindly for Vietnamese requests when variant selection mismatches.
+4. `ETag` binds to the selected representation; compressed and uncompressed variants must obey corresponding validator/representation rules.
 
-Nếu server không có representation nào phù hợp yêu cầu thương lượng, nó **có thể** trả `406 Not Acceptable`. Ngược lại, `415 Unsupported Media Type` nói về **định dạng content của request client gửi**, không phải biểu diễn response mà client muốn nhận.
+If the server has no representation matching negotiation preferences, it **may** return `406 Not Acceptable`. By contrast, `415 Unsupported Media Type` refers to **the format of the request content sent by the client**, not the response representation the client asked for.
 
-**Không đọc Content-Type một cách tách rời:** bản HTML gzip vẫn có `Content-Type: text/html`; client cần hiểu `Content-Encoding` trước khi parse HTML. Nếu nhận `Content-Type: application/problem+json` trên một phản hồi lỗi, hãy đọc status và body lỗi theo contract thay vì cố parse theo schema thành công.
+**Do not read Content-Type in isolation:** gzipped HTML still declares `Content-Type: text/html`; the client must handle `Content-Encoding` before parsing HTML. If you receive `Content-Type: application/problem+json` on an error response, inspect the status and error body per contract instead of parsing it as the success schema.
 
-## 8. Tải từng phần: Content-Length khác kích thước toàn bộ resource
+## 8. Partial Downloads: Content-Length Differs from Total Resource Size
 
-Khi client dùng header `Range` để yêu cầu một phần dữ liệu, server có thể trả `206 Partial Content`:
+When a client uses the `Range` header to request a slice of data, the server may return `206 Partial Content`:
 
 ```http
 GET /files/archive.bin HTTP/1.1
@@ -355,70 +355,70 @@ Content-Length: 4
 DATA
 ```
 
-Giải thích:
+Explanation:
 
-- `Content-Range: bytes 0-3/100`: trả các byte tại vị trí 0 đến 3 của representation đầy đủ dài 100 byte.
-- `Content-Length: 4`: response **hiện tại** có đúng 4 byte content.
-- `Content-Type: application/octet-stream`: media type của phần nội dung được gửi.
-- Đã nhận `206` không có nghĩa file 100 byte đã tải xong.
+- `Content-Range: bytes 0-3/100`: returns bytes at offsets 0 through 3 out of the full 100-byte representation.
+- `Content-Length: 4`: the **current** response contains exactly 4 content bytes.
+- `Content-Type: application/octet-stream`: media type of the delivered content.
+- Receiving `206` does not mean the 100-byte file finished downloading.
 
-Nếu server trả **nhiều range** trong một response, `Content-Type` tổng thể thường là `multipart/byteranges`; từng phần có headers riêng. Khi đó `Content-Length` của toàn bộ response (nếu có) bao gồm cấu trúc multipart và các phần dữ liệu, không đơn giản là tổng các khoảng byte mong đợi.
+If the server returns **multiple ranges** in one response, the overall `Content-Type` is typically `multipart/byteranges`, with each part carrying its own headers. In that case, the response's overall `Content-Length` (if present) includes the multipart framing plus all data parts, not simply the sum of requested byte ranges.
 
-## 9. Phiên bản HTTP và ranh giới thông điệp
+## 9. HTTP Versions and Message Boundaries
 
-Cùng ngữ nghĩa Content-Type và Content-Length nhưng **cách truyền** khác nhau theo phiên bản:
+`Content-Type` and `Content-Length` semantics remain identical, while **transmission** differs across versions:
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Mã trạng thái | Dòng `HTTP/1.1 200 OK` | Pseudo-header `:status` | Pseudo-header `:status` |
-| Headers | Các dòng văn bản, kết thúc bằng dòng trống | HEADERS frames | HEADERS frames trên QUIC |
-| Content | Byte sau header, xác định bằng quy tắc message framing | DATA frames trên stream | DATA frames trên stream |
-| Có bắt buộc Content-Length? | Không, tùy framing/status/method | Không | Không |
-| Có dùng `Transfer-Encoding: chunked`? | Có, trong các tình huống phù hợp | Không | Không |
+| Status code | Line `HTTP/1.1 200 OK` | `:status` pseudo-header | `:status` pseudo-header |
+| Headers | Text lines ending with blank line | HEADERS frames | HEADERS frames over QUIC |
+| Content | Bytes after headers, delimited by message framing rules | DATA frames on stream | DATA frames on stream |
+| Is Content-Length required? | No, depends on framing/status/method | No | No |
+| Is `Transfer-Encoding: chunked` used? | Yes, in appropriate cases | No | No |
 
-Trong HTTP/2/HTTP/3, nếu `Content-Length` xuất hiện ở tình huống có content, giá trị phải nhất quán với lượng content theo quy tắc giao thức; việc kết thúc stream không dựa riêng vào con số này. Thư viện HTTP là nơi phù hợp để decode framing và cung cấp status, headers, body cho chương trình.
+In HTTP/2 and HTTP/3, if `Content-Length` appears on a response with content, its value must be consistent with the content size per protocol rules; stream termination does not rely solely on that number. The HTTP library is the right place to decode framing and hand status, headers, and body to application code.
 
-**Đã nhận status `200` và `Content-Type: application/json` chưa chắc đã nhận đủ JSON.** Nếu kết nối bị ngắt trước khi đủ byte theo framing, hoặc stream lỗi, client phải ghi nhận lỗi truyền tải. Ngược lại, `204`/`304` và response của `HEAD` **cố ý không có body**, nên không được coi là tải thiếu.
+**Receiving status `200` and `Content-Type: application/json` does not prove the full JSON arrived.** If the connection drops before all framed bytes arrive, or the stream errors, the client must report a transport failure. Conversely, `204`/`304` and `HEAD` responses **intentionally have no body** and must not be flagged as incomplete downloads.
 
-## 10. Thực hành quan sát với curl
+## 10. Observing in Practice with curl
 
-Các URL sau là ví dụ cú pháp để thay bằng endpoint thử nghiệm phù hợp:
+The following URLs are syntax examples to adapt to a test endpoint you control:
 
 ```bash
-# In response headers cùng body; xem Content-Type/Content-Length.
+# Print response headers and body; inspect Content-Type/Content-Length.
 curl --http1.1 -i https://api.example.test/v1/products/42
 
-# Gửi HEAD: metadata có thể mô tả GET, nhưng không có body.
+# Send HEAD: metadata may describe GET, but no body arrives.
 curl --http1.1 -I https://api.example.test/hello
 
-# Cho phép truyền content nén rồi giải mã tự động với curl.
+# Allow compressed transfer and decode automatically in curl.
 curl --http1.1 --compressed -i https://docs.example.test/guide
 
-# Yêu cầu biến thể JSON tiếng Việt, xem Vary và Content-Language.
+# Request Vietnamese JSON variant; observe Vary and Content-Language.
 curl --http1.1 -i \
   -H 'Accept: application/json' \
   -H 'Accept-Language: vi' \
   https://api.example.test/v1/guide
 
-# Yêu cầu bốn byte đầu của một file.
+# Request the first four bytes of a file.
 curl --http1.1 -i \
   -H 'Range: bytes=0-3' \
   https://files.example.test/files/archive.bin
 
-# Ghi lại trao đổi request/response để xem framing.
+# Trace request/response exchange to inspect framing.
 curl --http1.1 -v https://api.example.test/v1/products/42
 ```
 
-Quan sát:
+Observations:
 
-- `-i` in response headers cùng dữ liệu trả về; `-I` **gửi HEAD**. Chúng không tương đương.
-- `--compressed` yêu cầu một content coding mà curl hỗ trợ và thường **giải nén trước khi đưa body cho người dùng**. Vì vậy số byte nhận trong ứng dụng có thể khác `Content-Length` mang giá trị cho content đã nén trên wire.
-- `-v` có thể hiển thị các dấu vết ở tầng HTTP và headers của những trao đổi trung gian; không công khai log chứa token/cookie.
-- `Range` không bắt buộc server phải đáp `206` trong mọi tình huống; hãy **đọc status thực tế**.
+- `-i` prints response headers along with returned data; `-I` **sends HEAD**. They are not equivalent.
+- `--compressed` advertises content codings curl supports and normally **decompresses before outputting the body**. Thus, bytes observed by the consumer can differ from the wire `Content-Length` of compressed content.
+- `-v` can expose HTTP-layer traces and intermediate exchange headers; do not publish logs containing tokens/cookies.
+- `Range` does not force a server to always return `206`; always **check the actual status**.
 
-## 11. Java 11+: đọc media type, độ dài và content coding
+## 11. Java 11+: Reading Media Type, Length, and Content Coding
 
-Ví dụ sau dùng `java.net.http.HttpClient` để đọc **response status + headers + byte nội dung**. Để giữ ví dụ tự chứa, mã chỉ kiểm tra JSON và hiển thị text, chưa parse JSON theo schema nghiệp vụ.
+This example uses `java.net.http.HttpClient` to read **response status + headers + content bytes**. To remain self-contained, the code only verifies JSON media type and prints text without parsing against a business schema.
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -454,7 +454,7 @@ public class InspectRepresentation {
         String coding = response.headers()
                 .firstValue("Content-Encoding").orElse("identity");
         String length = response.headers()
-                .firstValue("Content-Length").orElse("(không có)");
+                .firstValue("Content-Length").orElse("(none)");
 
         System.out.println("Status: " + status);
         System.out.println("Content-Type: " + rawType);
@@ -462,11 +462,11 @@ public class InspectRepresentation {
         System.out.println("Content-Length header: " + length);
 
         if (status == 204 || status == 304) {
-            System.out.println("Không có response content.");
+            System.out.println("No response content.");
             return;
         }
         if (status < 200 || status >= 300) {
-            System.out.println("Xử lý response HTTP theo status và API contract.");
+            System.out.println("Handle HTTP response per status and API contract.");
             return;
         }
 
@@ -477,46 +477,46 @@ public class InspectRepresentation {
                 body = gzip.readAllBytes();
             }
         } else if (!"identity".equalsIgnoreCase(coding)) {
-            throw new IOException("Content coding chưa hỗ trợ: " + coding);
+            throw new IOException("Unsupported content coding: " + coding);
         }
 
         if (!"application/json".equals(mediaType)
                 && !mediaType.endsWith("+json")) {
-            throw new IllegalStateException("Response không có media type JSON");
+            throw new IllegalStateException("Response does not have JSON media type");
         }
         String jsonText = new String(body, StandardCharsets.UTF_8);
-        System.out.println("Byte sau giải content coding: " + body.length);
+        System.out.println("Bytes after decoding content coding: " + body.length);
         System.out.println("JSON text: " + jsonText);
-        // Tiếp theo: parse JSON và kiểm tra schema bằng thư viện JSON phù hợp.
+        // Next: parse JSON and validate schema with an appropriate JSON library.
     }
 }
 ```
 
-Ví dụ giả định ứng dụng nhận các byte content chưa giải gzip qua body handler; nếu HTTP client hoặc một tầng khác **đã tự giải mã** thì không giải gzip lần thứ hai. Trong hệ thống thật cần nắm rõ hành vi thư viện, giới hạn kích thước body/độ phình sau giải nén, đặt timeout, xử lý ngoại lệ và tránh in dữ liệu nhạy cảm. `BodyHandlers.ofByteArray()` gom toàn bộ body vào RAM, chỉ phù hợp với tài nguyên nhỏ; với file lớn hãy dùng streaming.
+This example assumes the application receives un-gunzipped content bytes from the body handler; if your HTTP client or an intermediary layer **already decompressed it**, do not gunzip a second time. In production systems, know your library's behavior, bound body size and decompression expansion, set timeouts, handle exceptions, and avoid printing sensitive data. `BodyHandlers.ofByteArray()` loads the entire body into RAM and suits only small resources; use streaming for large files.
 
-Điều quan trọng là **không dùng `Content-Length` để cấp phát vô hạn bộ nhớ hoặc chứng minh payload hợp lệ**. Content-Length có thể vắng mặt, có thể mô tả content đã nén, và client còn cần xác thực số byte/trạng thái hoàn tất theo HTTP library.
+Crucially, **never use `Content-Length` to allocate unbounded memory or assume payload validity**. `Content-Length` can be absent, can describe compressed bytes, and clients still rely on the HTTP library to confirm byte completeness and stream completion.
 
-## 12. Các lỗi thường gặp khi đọc metadata
+## 12. Common Mistakes When Reading Metadata
 
-| Hiểu nhầm | Điều gì sai? | Cách xử lý |
+| Misconception | What is wrong? | Fix |
 |---|---|---|
-| “Có `Accept: application/json` thì response chắc chắn là JSON.” | Server/proxy có thể trả `406`, lỗi HTML hoặc media type khác | Đọc `Content-Type` thực tế và status |
-| “`Content-Length` là số ký tự.” | UTF-8 và dữ liệu nhị phân có nhiều byte cho một ký tự/đơn vị | Xem nó là số **byte** |
-| “Content-Length là kích thước sau giải nén.” | Content coding làm thay đổi độ dài byte được truyền | Phân biệt byte content mã hóa và dữ liệu đã giải mã |
-| “Không có Content-Length là không có body.” | Có streaming/chunked và framing HTTP/2/3 | Để parser HTTP đọc theo protocol |
-| “`HEAD 200` có `Content-Length: 11` thì đợi 11 byte.” | HEAD không mang body | Xử lý theo method |
-| “`204` có thể thêm `Content-Length: 0`.” | Bị cấm theo ngữ nghĩa `204` | Bỏ trường này |
-| “`304` có `Content-Length` thì phải đọc body.” | `304` không có body; trường này có thể mô tả `200` tương ứng | Dùng representation đã cache |
-| “`Content-Language: vi` nghĩa là UTF-8.” | Ngôn ngữ khác charset | Đọc charset/quy tắc media type |
-| “`Content-Location` bắt client redirect.” | Đây là metadata của representation | Chỉ xử lý redirect bằng status/hướng dẫn thích hợp |
-| “Tải 4 byte với `206` là có đủ file.” | `Content-Length` là độ dài content response hiện tại | Đọc `Content-Range` |
-| “Nhận `200` nghĩa là body đã hoàn chỉnh.” | Kết nối có thể ngắt khi đang truyền | Kiểm tra hoàn tất stream/framing, lỗi I/O |
+| "Sending `Accept: application/json` guarantees JSON back." | Server/proxy may return `406`, HTML errors, or another media type | Inspect actual `Content-Type` and status |
+| "`Content-Length` is a character count." | UTF-8 and binary data use multiple bytes per character/unit | Treat it as **bytes** |
+| "Content-Length is the decompressed size." | Content coding changes transmitted byte count | Distinguish encoded content bytes from decoded data |
+| "No Content-Length means no body." | Streaming/chunked and HTTP/2/3 framing exist | Let the HTTP parser read per protocol |
+| "`HEAD 200` with `Content-Length: 11` means read 11 bytes." | HEAD carries no body | Handle according to method |
+| "`204` can include `Content-Length: 0`." | Forbidden by `204` semantics | Omit the field |
+| "`304` with `Content-Length` means read a body." | `304` has no body; field may describe corresponding `200` | Reuse cached representation |
+| "`Content-Language: vi` means UTF-8." | Language differs from charset | Read charset/media type rules |
+| "`Content-Location` forces client redirect." | It is representation metadata | Trigger redirects only on appropriate status/directives |
+| "Downloading 4 bytes with `206` means whole file arrived." | `Content-Length` is current response content length | Read `Content-Range` |
+| "Receiving `200` means body is complete." | Connection may drop mid-transfer | Check stream/framing completion and I/O errors |
 
-## 13. Bài tập phân tích phản hồi
+## 13. Response Analysis Exercises
 
-Hãy xác định media type, độ dài content và cách client nên xử lý ở các tình huống sau.
+Determine the media type, content length, and how the client should handle each case.
 
-**A — HEAD có Content-Length:**
+**A — HEAD with Content-Length:**
 
 ```http
 HTTP/1.1 200 OK
@@ -525,9 +525,9 @@ Content-Length: 8192
 
 ```
 
-Biết request tương ứng là `HEAD /avatar.png`. Client đã nhận bao nhiêu byte body?
+Given the request was `HEAD /avatar.png`, how many body bytes did the client receive?
 
-**B — JSON nén:**
+**B — Compressed JSON:**
 
 ```text
 HTTP/1.1 200 OK
@@ -536,9 +536,9 @@ Content-Encoding: gzip
 Content-Length: 100
 ```
 
-Server truyền 100 byte của content đã nén. Sau khi giải nén, JSON có thể dài 350 byte không?
+The server transmits 100 bytes of compressed content. After decompression, could the JSON be 350 bytes long?
 
-**C — Thương lượng nội dung:**
+**C — Content negotiation:**
 
 ```http
 GET /manual HTTP/1.1
@@ -551,12 +551,12 @@ Content-Language: vi
 Vary: Accept-Language
 Connection: close
 
-<html><body>Hướng dẫn</body></html>
+<html><body>Manual</body></html>
 ```
 
-Client biết được điều gì về language, charset và cache variant?
+What does the client learn about language, charset, and cache variants?
 
-**D — Xác nhận cache:**
+**D — Cache validation:**
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -565,9 +565,9 @@ Content-Length: 11
 
 ```
 
-Client có phải đọc thêm 11 byte sau header không? Điều kiện nào để giá trị 11 hợp lệ?
+Should the client read 11 more bytes after the headers? Under what condition is `11` valid?
 
-**E — Tải theo range:**
+**E — Range download:**
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -578,26 +578,26 @@ Content-Length: 4
 DATA
 ```
 
-File có bao nhiêu byte và response hiện tại có bao nhiêu byte content?
+How many bytes is the full file, and how many content bytes are in this response?
 
-**Đáp án và giải thích:**
+**Answers and explanations:**
 
-1. **A:** Không có byte body nào; `HEAD` chỉ trả metadata. Số `8192` có thể mô tả độ dài content của `GET` tương ứng.
-2. **B:** Có. `Content-Length: 100` tính byte của content **sau gzip content coding** trong response; số byte JSON sau giải nén có thể khác, ví dụ 350.
-3. **C:** Media type là HTML, charset là UTF-8, nội dung hướng tới tiếng Việt. `Vary: Accept-Language` yêu cầu cache chú ý ngôn ngữ client yêu cầu khi chọn biến thể phù hợp.
-4. **D:** Không; `304` không có body. Giá trị 11 chỉ được phép nếu bằng độ dài content của `200` tương ứng.
-5. **E:** Representation đầy đủ dài 100 byte, nhưng phần được trả trong response này dài 4 byte. Client chưa tải toàn bộ file.
+1. **A:** Zero body bytes; `HEAD` returns metadata only. `8192` may describe the content length of the corresponding `GET`.
+2. **B:** Yes. `Content-Length: 100` counts bytes of the content **after gzip content coding** in the response; the decompressed JSON byte count can differ, e.g., 350.
+3. **C:** The media type is HTML, charset is UTF-8, and content targets Vietnamese. `Vary: Accept-Language` instructs caches to factor in the client's requested language when selecting the matching variant.
+4. **D:** No; `304` has no body. The value `11` is permitted only if it equals the content length of the corresponding `200`.
+5. **E:** The full representation is 100 bytes, whereas the slice returned in this response is 4 content bytes. The client has not downloaded the entire file yet.
 
-## 14. Quy trình đọc metadata một cách nhất quán
+## 14. A Consistent Process for Reading Metadata
 
-Khi debug một response, lần lượt:
+When debugging a response, check in order:
 
-1. **Xác định request method, URL và mã HTTP.** `HEAD`, `204` và `304` có quy tắc body riêng.
-2. **Xem `Content-Type`.** Chọn parser/decoder phù hợp, xác thực contract, không mặc định tất cả là JSON.
-3. **Xem `Content-Encoding` và charset khi có ý nghĩa.** Phân biệt byte nén với byte sau giải nén và văn bản UTF-8.
-4. **Đọc `Content-Length` đúng ngữ cảnh.** Giá trị là byte; có thể không xuất hiện, hoặc có ý nghĩa đặc biệt với HEAD/304.
-5. **Xác định ranh giới và tính toàn vẹn content.** Dựa vào thư viện HTTP và framing của HTTP/1.1, HTTP/2 hoặc HTTP/3; báo lỗi nếu stream bị cắt bất thường.
-6. **Đọc metadata bổ trợ.** `Content-Language`, `Content-Location`, `ETag`, `Vary`, `Cache-Control`, `Content-Range` khi tình huống đòi hỏi.
-7. **Diễn giải dữ liệu và kết quả nghiệp vụ.** Chỉ parse sau khi có content hoàn chỉnh, loại/định dạng phù hợp và schema được kiểm tra.
+1. **Identify request method, URL, and HTTP status.** `HEAD`, `204`, and `304` have special body rules.
+2. **Check `Content-Type`.** Select the right parser/decoder, validate against the contract, and never assume everything is JSON.
+3. **Check `Content-Encoding` and charset where applicable.** Separate compressed wire bytes from decompressed bytes and UTF-8 text.
+4. **Interpret `Content-Length` in context.** Value is in bytes; it may be absent, or have special meaning on HEAD/304.
+5. **Verify content boundaries and completeness.** Rely on the HTTP library and framing for HTTP/1.1, HTTP/2, or HTTP/3; report an error if the stream truncates abnormally.
+6. **Read auxiliary metadata.** Inspect `Content-Language`, `Content-Location`, `ETag`, `Vary`, `Cache-Control`, and `Content-Range` as needed.
+7. **Interpret data and business outcome.** Parse only after content is complete, type/format matches, and schema is validated.
 
-**Nguyên tắc cốt lõi:** `Content-Type` nói **content là dạng gì**, `Content-Length` nói **có bao nhiêu byte content trong trường hợp hợp lệ**, còn các trường metadata khác nói **biểu diễn đã được chọn và xử lý như thế nào**. Luôn kết hợp chúng với request method, status, content coding, cache và phiên bản HTTP để đọc đúng thông điệp client–server.
+**Core principle:** `Content-Type` tells you **what form the content takes**, `Content-Length` tells you **how many content bytes exist when valid**, and the other metadata fields tell you **which representation was selected and how it was processed**. Always combine them with request method, status, content coding, caching, and HTTP version to read client–server messages accurately.

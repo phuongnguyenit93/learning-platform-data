@@ -1,146 +1,146 @@
-# Giới hạn kích thước SOAP, multipart và dữ liệu sau giải nén
+# Bounding SOAP, Multipart, and Post-Decompression Sizes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Bảo vệ xử lý XML** của module **SPRING_WEB_SERVICES**, bài này trình bày cách đặt giới hạn tài nguyên ở **nhiều ranh giới** khi triển khai Spring Web Services (Spring-WS) contract-first. Dịch vụ SOAP doanh nghiệp có thể nhận XML qua HTTP, MIME `multipart/related` với SwA/MTOM, phần thân được nén bằng HTTP `Content-Encoding`, hoặc tệp đính kèm vốn là ZIP/PDF/Office và được giải nén trong nghiệp vụ. **Một giới hạn 10 MB cho request không đồng nghĩa giới hạn 10 MB cho mọi dữ liệu sẽ được tạo ra trong bộ nhớ.**
+In the **XML Processing Security** chapter of module **SPRING_WEB_SERVICES**, this lesson shows how to place resource limits across **multiple boundaries** when deploying contract-first Spring Web Services (Spring-WS). Enterprise SOAP services may receive XML over HTTP, MIME `multipart/related` with SwA/MTOM, payloads compressed with HTTP `Content-Encoding`, or attachments such as ZIP/PDF/Office files that business logic decompresses. **A 10 MB request limit does not mean all data created in memory is capped at 10 MB.**
 
-Bài tập trung vào ba câu hỏi: *đếm byte ở đâu*, *ai phải chặn trước khi cấp phát tài nguyên* và *làm sao kiểm chứng rằng một payload nhỏ sau nén không nở thành hàng trăm MB hoặc hàng triệu XML nodes*. Kiến thức này bổ sung cho thiết kế XSD/WSDL, JAXB, interceptor, SOAP Fault, TLS, WS-Security và kiểm thử tương thích đối tác; không thay thế những phần đó.
+This lesson focuses on three questions: *where bytes are counted*, *who must reject before allocating resources*, and *how to verify that a small compressed payload cannot balloon into hundreds of MB or millions of XML nodes*. This complements XSD/WSDL design, JAXB, interceptors, SOAP Faults, TLS, WS-Security, and partner interoperability testing rather than replacing them.
 
-Học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt kích thước **HTTP wire body**, **representation sau Content-Encoding**, **toàn gói MIME**, **SOAP Envelope XML**, **attachment đã giải mã**, **XML Infoset/DOM** và **dữ liệu giải nén từ file bên trong attachment**.
-2. Giải thích vì sao `Content-Length` hợp lệ, `Transfer-Encoding: chunked`, HTTP/2 DATA frames và một SOAP Body nhỏ đều **không đủ** để xác định tổng chi phí xử lý.
-3. Đặt các ngân sách độc lập cho request, multipart, số part, từng part, XML depth/nodes/attributes, dữ liệu sau giải nén, timeout, heap/temp disk và số request đồng thời.
-4. Phân biệt HTTP **413 Content Too Large**, lỗi parser/protocol, SOAP Fault và lỗi nghiệp vụ; biết giai đoạn nào **chưa có SOAP Envelope** để trả Fault.
-5. Cấu hình giới hạn sớm ở reverse proxy/API gateway và xác minh không có đường bypass thẳng tới Spring-WS backend.
-6. Hiểu thông báo bảo mật **CVE-2026-59349 ngày 19/11/2026** và khác biệt giữa Spring-WS 4.1.4 cùng các phiên bản đã vá về `maxMessageSize`.
-7. Không nhầm `spring.servlet.multipart.max-request-size` dành cho multipart upload trong Servlet/Spring MVC với giới hạn tự động cho SOAP MTOM/SwA `multipart/related`.
-8. Viết hàm Java đọc/chép luồng theo byte budget, giải nén gzip có giới hạn **byte đầu vào lẫn byte đầu ra**, và chống ZIP bomb khi giải nén tệp.
-9. Áp dụng parser XML an toàn: chặn DTD/XXE, giới hạn entity expansion, XML depth, số element/attributes và text size.
-10. Kiểm thử size limit trước/sau giải nén, SOAP 1.1/1.2, multipart MTOM, chunked, Fault, mTLS/WS-Security và khả năng tương thích khi thay thư viện.
+1. Distinguish the sizes of **HTTP wire bodies**, **post-`Content-Encoding` representations**, **the full MIME package**, **SOAP Envelope XML**, **decoded attachments**, **XML Infoset/DOM**, and **data extracted from files inside attachments**.
+2. Explain why a valid `Content-Length`, `Transfer-Encoding: chunked`, HTTP/2 `DATA` frames, and a small SOAP Body are all **insufficient** to determine total processing cost.
+3. Set independent budgets for requests, multipart, part counts, individual parts, XML depth/nodes/attributes, post-decompression data, timeouts, heap/temp disk, and concurrency.
+4. Distinguish HTTP **413 Content Too Large**, parser/protocol errors, SOAP Faults, and business errors; recognize stages where **no SOAP Envelope exists yet** to carry a Fault.
+5. Configure early limits at the reverse proxy/API gateway and verify no bypass path reaches the Spring-WS backend directly.
+6. Understand **CVE-2026-59349 (published November 19, 2026)** and the difference between Spring-WS 4.1.4 and patched releases regarding `maxMessageSize`.
+7. Avoid confusing `spring.servlet.multipart.max-request-size` for Servlet/Spring MVC multipart uploads with automatic limits for SOAP MTOM/SwA `multipart/related`.
+8. Write Java helpers to read/copy streams within byte budgets, decompress gzip with bounds on **both input and output bytes**, and prevent ZIP bombs when unpacking archives.
+9. Apply safe XML parser settings: block DTD/XXE and cap entity expansion, XML depth, element/attribute counts, and text size.
+10. Test pre-/post-decompression size limits, SOAP 1.1/1.2, MTOM multipart, chunked encoding, Faults, mTLS/WS-Security, and compatibility across library upgrades.
 
-## 1. Vấn đề: payload nhỏ trên mạng nhưng lớn trong bộ nhớ
+## 1. The Problem: Small on the Wire, Huge in Memory
 
-Giả sử hệ thống có operation `UploadInvoice`: client gửi SOAP Body chứa metadata và một tệp kế toán nén. Gateway báo request chỉ 2 MiB nên cho qua; tầng xử lý sau đó giải nén 200 MiB PDF/CSV/ZIP hoặc tạo hàng triệu node XML. Máy chủ có thể rơi vào tình trạng:
+Suppose a system exposes `UploadInvoice`: a client sends a SOAP Body containing metadata plus a compressed accounting file. Seeing only a 2 MiB payload, the gateway lets it through; downstream code unpacks 200 MiB of PDF/CSV/ZIP data or builds millions of XML nodes. The server can suffer:
 
-- `OutOfMemoryError` do message factory/SAAJ tạo DOM hoặc buffer.
-- CPU tăng cao do XML entity expansion hoặc giải nén lồng nhau.
-- Disk tạm đầy vì MIME parts, ZIP entries hay dữ liệu scan/quarantine.
-- Thread xử lý request bị giữ quá lâu, làm cạn connection pool.
-- Response SOAP client trả từ upstream quá lớn và làm cạn heap bên gọi.
-- Lỗi timeout/502 xảy ra trước khi `@Endpoint` hoặc `EndpointExceptionResolver` có thể phản hồi.
+- `OutOfMemoryError` when the message factory/SAAJ builds a DOM or buffers.
+- High CPU from XML entity expansion or nested decompression.
+- Full temporary disk from MIME parts, ZIP entries, or scanning/quarantine data.
+- Request threads held too long, exhausting connection pools.
+- Oversized SOAP responses returned to a SOAP client exhausting the caller's heap.
+- Timeouts/502 errors occurring before `@Endpoint` or `EndpointExceptionResolver` can respond.
 
-Điều này không đòi hỏi XSD/WSDL phải sai. **Hợp đồng XML mô tả ý nghĩa dữ liệu, không phải ngân sách tài nguyên cho mọi lớp transport, parser, giải nén và lưu trữ.**
+None of this requires the XSD/WSDL to be broken. **An XML contract describes data semantics, not resource budgets across every transport, parser, decompression, and storage layer.**
 
-### 1.1. Ba tình huống dễ lọt giới hạn
+### 1.1. Three Scenarios That Slip Past Naive Limits
 
-| Tình huống | Giới hạn tưởng như đã đủ | Điểm còn hở |
+| Scenario | Seemingly Sufficient Limit | Remaining Gap |
 | --- | --- | --- |
-| SOAP XML 50 KiB có DTD tạo nhiều entity | HTTP body 1 MiB | Entity expansion khiến parser tạo dữ liệu lớn hơn nhiều. |
-| HTTP request gzip 1 MiB, giải nén thành 80 MiB | Gateway chặn request trên 10 MiB | Gateway có thể chỉ đếm bytes **đã nén**, trong khi ứng dụng xử lý bytes sau giải nén. |
-| SOAP Body 4 KiB có `xop:Include` và attachment 100 MiB | XSD `maxLength` cho metadata XML | Attachment binary không được giới hạn bởi `maxLength` của `documentId`. |
+| 50 KiB SOAP XML with DTD creating many entities | 1 MiB HTTP body | Entity expansion makes the parser allocate vastly larger data. |
+| 1 MiB gzip HTTP request unpacking to 80 MiB | Gateway blocks requests over 10 MiB | Gateway may count only **compressed** bytes while the app processes decompressed bytes. |
+| 4 KiB SOAP Body with `xop:Include` and 100 MiB attachment | XSD `maxLength` on XML metadata | Binary attachments are not bounded by `documentId`'s `maxLength`. |
 
-Thêm một rủi ro: 20 yêu cầu mỗi yêu cầu 10 MiB có thể tạo mức tiêu thụ cao hơn nhiều một yêu cầu 100 MiB nếu parser giữ đồng thời nhiều bản sao XML, MIME và JAXB objects.
+Another risk: 20 concurrent 10 MiB requests can consume far more memory than a single 100 MiB request when parsers retain multiple copies of XML, MIME, and JAXB objects simultaneously.
 
-## 2. Chuỗi dữ liệu cần tính giới hạn
+## 2. The Data Chain Where Limits Must Be Counted
 
 ```mermaid
 flowchart TD
-    Client["SOAP client / bên gửi"] --> Net["TLS, HTTP framing: Content-Length / chunked / HTTP/2"]
+    Client["SOAP client / sender"] --> Net["TLS, HTTP framing: Content-Length / chunked / HTTP/2"]
     Net --> Gateway["Gateway: body size, timeout, concurrency"]
-    Gateway --> Decode["Content-Encoding decoder nếu được bật: gzip / deflate"]
+    Gateway --> Decode["Content-Encoding decoder if enabled: gzip / deflate"]
     Decode --> Mime["MIME multipart/related: part count, header/part sizes"]
     Mime --> Envelope["SOAP Envelope XML: bytes + depth + attributes + nodes"]
-    Mime --> Attach["Attachment bytes: từng part + tổng"]
+    Mime --> Attach["Attachment bytes: per-part + total"]
     Envelope --> Sec["WS-Security, schema validation, JAXB"]
     Sec --> Endpoint["@Endpoint / application service"]
     Attach --> Endpoint
-    Endpoint --> Expand["Giải nén ZIP/PDF/Office nếu nghiệp vụ yêu cầu"]
+    Endpoint --> Expand["Extract ZIP/PDF/Office if required by business"]
     Expand --> Sink["Quarantine / scan / storage + resource budget"]
 ```
 
-Các mũi tên là mô hình **ranh giới kiểm soát**, không khẳng định mọi stack đều giải nén, parse MIME hay kiểm tra WS-Security theo đúng một thứ tự. Chẳng hạn gateway có thể giải nén trước khi forward; SAAJ có thể materialize toàn bộ message trước interceptor; một số client gọi trực tiếp qua JMS không đi qua HTTP.
+The arrows show a **control-boundary model**, not a claim that every stack decompresses, parses MIME, and checks WS-Security in one fixed order. For instance, a gateway might decompress before forwarding; SAAJ might materialize the entire message before interceptors; or some clients might invoke over JMS without HTTP.
 
-### 2.1. Đặt tên các đại lượng riêng
+### 2.1. Naming Each Quantity Separately
 
-| Đại lượng | Đơn vị | Thời điểm đếm | Vì sao khác các đại lượng còn lại? |
+| Quantity | Unit | When Measured | Why It Differs from the Others |
 | --- | --- | --- | --- |
-| `B_http` | byte | HTTP content đi tới tầng áp limit; có thể là representation đã `gzip` | Không tính HTTP chunk delimiters; cách quan sát phụ thuộc tầng. |
-| `B_decoded` | byte | Sau khi bỏ `Content-Encoding` nếu có | Có thể lớn gấp nhiều lần `B_http`. |
-| `B_mime` | byte | Toàn MIME body gồm root, MIME headers, boundaries và attachments | SOAP Envelope chỉ là một phần. |
-| `N_parts` | số nguyên | Sau khi MIME parser nhận parts | Nhiều part nhỏ có thể gây CPU/metadata overhead. |
-| `B_part_i` | byte | Bytes đã giải mã của attachment part thứ `i` | Tách biệt size của root XML. |
-| `B_xml` | byte | Serialized SOAP Envelope XML, sau MIME/content decoding | Không phản ánh số Java objects sau DOM/JAXB. |
-| `N_nodes`, `D_xml` | số nguyên | Trong XML parser | XML nhỏ vẫn có thể tạo quá nhiều nodes/depth nếu entity expansion. |
-| `B_extracted` | byte | Sau giải nén nội dung ZIP/gzip bên trong attachment | Có thể nở thêm một lần nữa. |
-| `C_inflight` | số request | Trong gateway/server | Nhân tài nguyên trung bình trên request. |
+| `B_http` | bytes | HTTP content reaching the limit layer; may still be `gzip`-encoded | Excludes HTTP chunk delimiters; exact visibility depends on layer. |
+| `B_decoded` | bytes | After stripping `Content-Encoding` if present | Can be many times larger than `B_http`. |
+| `B_mime` | bytes | Full MIME body including root, MIME headers, boundaries, and attachments | SOAP Envelope is only one part. |
+| `N_parts` | integer | After MIME parser identifies parts | Many small parts still cause CPU/metadata overhead. |
+| `B_part_i` | bytes | Decoded bytes of attachment part `i` | Separate from root XML size. |
+| `B_xml` | bytes | Serialized SOAP Envelope XML after MIME/content decoding | Does not reflect Java object count after DOM/JAXB. |
+| `N_nodes`, `D_xml` | integers | Inside the XML parser | Small XML can still produce excessive nodes/depth under entity expansion. |
+| `B_extracted` | bytes | After unpacking ZIP/gzip contents inside attachments | Can multiply size a second time. |
+| `C_inflight` | requests | In gateway/server | Multiplies average per-request resource usage. |
 
-**Không được cộng/trừ các con số từ các lớp khác nhau như thể chúng đều đo cùng một byte stream.** Ví dụ `B_mime` có thể được tính sau HTTP content decoding, còn `B_http` có thể tính trước giải nén gzip.
+**Never add or subtract numbers from different layers as if they measured the same byte stream.** For example, `B_mime` may be measured after HTTP content decoding, whereas `B_http` may be measured before gzip decompression.
 
-### 2.2. `Content-Length` không phải kích thước XML cuối cùng
+### 2.2. `Content-Length` Is Not the Final XML Size
 
-Với HTTP/1.1, `Content-Length` là số octet của HTTP content theo quy tắc HTTP framing khi không dùng `Transfer-Encoding`. Nó không phải:
+In HTTP/1.1, `Content-Length` counts HTTP content octets under HTTP framing when `Transfer-Encoding` is absent. It is not:
 
-- Số ký tự `String.length()` của SOAP XML.
-- Số byte của chỉ phần tử business trong Body.
-- Tổng số bytes sau `Content-Encoding: gzip` được giải nén.
-- Dung lượng PDF/ZIP sau ứng dụng giải nén.
-- Dung lượng heap mà DOM, JAXB và WS-Security sẽ cấp phát.
+- The character count `String.length()` of the SOAP XML.
+- The byte size of only the business element inside the Body.
+- The total bytes after decoding `Content-Encoding: gzip`.
+- The size of PDF/ZIP data once unpacked by the application.
+- The heap memory DOM, JAXB, and WS-Security will allocate.
 
-Ngoài ra, header `Content-Length` có thể vắng mặt khi HTTP/1.1 dùng chunked hoặc HTTP/2 dùng framing riêng. **Phải có cơ chế đo bytes thực**, không chỉ điều kiện `request.getContentLengthLong() > limit`.
+Moreover, `Content-Length` may be absent when HTTP/1.1 uses chunked encoding or HTTP/2 uses frame-level sizing. **Enforce real byte counting**, not just `request.getContentLengthLong() > limit`.
 
-## 3. Thiết kế một ngân sách tài nguyên theo hợp đồng
+## 3. Designing a Contract-Aligned Resource Budget
 
-Không tồn tại một con số mặc định phù hợp cho mọi SOAP service. Hãy phân loại operation:
+No single default fits every SOAP service. Categorize operations:
 
-- Tra cứu `GetOrder` chỉ trao đổi XML nhỏ.
-- `SubmitDocument` có MTOM/PDF.
-- `ImportBatch` có ZIP chứa nhiều tệp.
-- SOAP client nội bộ nhận report từ downstream không đáng tin hoàn toàn.
-- Admin-only import có quota riêng nhưng **không được bypass các giới hạn an toàn cơ bản**.
+- `GetOrder` lookup exchanging only small XML.
+- `SubmitDocument` carrying MTOM/PDF.
+- `ImportBatch` carrying a ZIP with multiple files.
+- Internal SOAP clients receiving responses from partially untrusted downstream services.
+- Admin-only imports with higher quotas that still **never bypass baseline safety limits**.
 
-### 3.1. Ví dụ ngân sách minh họa
+### 3.1. Illustrative Budget Example
 
-**Đây là ví dụ do bài học đặt ra, không phải giá trị mặc định của Spring-WS hay Spring Boot.**
+**These are lesson examples, not Spring-WS or Spring Boot defaults.**
 
-| Ranh giới | Mức ví dụ | Mục đích |
+| Boundary | Example Cap | Purpose |
 | --- | ---: | --- |
-| HTTP request content tại gateway | 12 MiB | Chặn input quá lớn trước Spring-WS. |
-| Toàn body sau `Content-Encoding` | 20 MiB | Chặn gzip/deflate inflation ở tầng giải mã. |
-| XML SOAP Envelope serialized | 2 MiB | Tránh XML parsing quá lớn. |
-| MIME part count | 4 | Giới hạn phần MIME và overhead xử lý. |
-| Một attachment | 8 MiB | Giới hạn input mỗi tệp. |
-| Tổng attachment bytes | 16 MiB | Chặn nhiều part dù từng part hợp lệ. |
-| XML nesting depth | 64 | Tránh cây XML quá sâu. |
-| XML element count | 100.000 | Chặn số node quá lớn. |
-| Text node aggregate | 2 triệu ký tự | Chặn text value bất thường; không thay byte limit. |
-| Archive entries | 100 | Chặn ZIP có quá nhiều entry. |
-| Một entry sau giải nén | 8 MiB | Không cho một file nở quá mức. |
-| Tổng bytes sau giải nén archive | 32 MiB | Chặn ZIP bomb. |
-| Kết nối upload đồng thời | 8 | Kiểm soát tổng memory/temp disk và băng thông. |
+| HTTP request content at gateway | 12 MiB | Stop oversized inputs ahead of Spring-WS. |
+| Full body after `Content-Encoding` | 20 MiB | Stop gzip/deflate inflation at the decoder layer. |
+| Serialized SOAP Envelope XML | 2 MiB | Prevent overly large XML parses. |
+| MIME part count | 4 | Bound MIME parts and metadata overhead. |
+| Single attachment | 8 MiB | Cap each uploaded file. |
+| Total attachment bytes | 16 MiB | Prevent many individually valid parts from summing past quota. |
+| XML nesting depth | 64 | Prevent overly deep XML trees. |
+| XML element count | 100,000 | Prevent excessive node counts. |
+| Aggregate text nodes | 2 million chars | Stop abnormal text volume; does not replace byte limits. |
+| Archive entries | 100 | Stop ZIPs with excessive files. |
+| Single extracted entry | 8 MiB | Keep one entry from expanding unbounded. |
+| Total extracted archive bytes | 32 MiB | Stop ZIP bombs. |
+| Concurrent upload connections | 8 | Cap aggregate memory/temp disk and bandwidth. |
 
-**Giải thích ngưỡng:** Nếu hợp đồng thực sự cần PDF 100 MiB, không nâng `B_http` đơn lẻ lên 100 MiB rồi coi an toàn. Phải điều chỉnh độc lập tổng multipart, streaming, disk quotas, malware scanning, proxy timeout và memory budget.
+**Threshold note:** if a contract genuinely needs 100 MiB PDFs, do not simply raise `B_http` to 100 MiB and assume safety. Tune total multipart limits, streaming, disk quotas, malware scanning, proxy timeouts, and memory budgets together.
 
-### 3.2. Phân biệt MiB với MB
+### 3.2. Distinguish MiB from MB
 
-- `1 MiB = 1.048.576 byte`.
-- `1 MB = 1.000.000 byte` theo SI.
+- `1 MiB = 1,048,576 bytes`.
+- `1 MB = 1,000,000 bytes` in SI.
 
-Cấu hình ở Nginx, Spring Boot và message factory có thể ghi `m`, `MB` hoặc nhận `long` bytes với quy ước khác. Đối chiếu tài liệu sản phẩm và kiểm thử **ngay tại ngưỡng**, không suy rằng mọi con số “10M” là đúng một giá trị byte.
+Settings in Nginx, Spring Boot, and message factories may accept `m`, `MB`, or raw `long` bytes with different conventions. Check product documentation and test **right at the boundary** rather than assuming every `"10M"` means the exact same byte count.
 
-### 3.3. Xét mức tiêu thụ khi có concurrency
+### 3.3. Account for Consumption Under Concurrency
 
-Giả sử 8 request, mỗi request được phép có 12 MiB body, pipeline tạo trung bình ba bản sao/representation tương đương. Một ước lượng sơ bộ về dữ liệu nằm trong memory cùng lúc là:
+Suppose 8 concurrent requests each bring a 12 MiB body, and the pipeline holds an average of three equivalent copies/representations. A rough estimate of concurrent in-memory data is:
 
 ```text
 8 * 12 MiB * 3 = 288 MiB
 ```
 
-Đây chỉ là ví dụ **ước lượng**: DOM/JAXB objects và metadata Java có thể tốn nhiều hơn, trong khi disk-backed streaming có thể thấp hơn. Size limit không thay thế stress test theo **concurrency, heap size, GC, temporary disk và latency**.
+This is only a **rough estimate**: DOM/JAXB objects and Java metadata can take more, whereas disk-backed streaming can take less. Size caps do not replace stress testing across **concurrency, heap size, GC, temporary disk, and latency**.
 
-## 4. HTTP framing: Content-Length, chunked và HTTP/2
+## 4. HTTP Framing: `Content-Length`, Chunked, and HTTP/2
 
-### 4.1. Fixed-length HTTP/1.1
+### 4.1. Fixed-Length HTTP/1.1
 
 ```http
 POST /ws/orders HTTP/1.1
@@ -149,10 +149,10 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:example:orders:v1/GetOrder"
 Content-Length: 842
 
-[842 byte nội dung HTTP request theo framing]
+[842 bytes of HTTP request content per framing]
 ```
 
-Nếu header hợp lệ và client tuân thủ, `Content-Length` giúp gateway từ chối sớm request vượt size limit. Nhưng không dùng nó làm bằng chứng cuối cùng: phải xử lý trường hợp khác có chunking và phải có bảo vệ ở tầng đọc bytes.
+If headers are valid and the client behaves properly, `Content-Length` lets the gateway reject over-limit requests early. Still, never treat it as sole proof: handle chunked traffic and enforce byte counting at the reading layer.
 
 ### 4.2. Chunked HTTP/1.1
 
@@ -163,40 +163,40 @@ Content-Type: text/xml; charset=utf-8
 Transfer-Encoding: chunked
 SOAPAction: "urn:example:orders:v1/GetOrder"
 
-[chuỗi chunk size hex, dữ liệu từng chunk, chunk cuối 0]
+[hex chunk sizes, chunk data, terminating 0 chunk]
 ```
 
-Chunked là cơ chế framing **hợp lệ**. Không có Content-Length không có nghĩa body không thể giới hạn: gateway/container vẫn đếm tổng bytes sau khi giải transfer coding và dừng khi vượt ngưỡng.
+Chunked encoding is **valid** framing. Lacking `Content-Length` does not mean the body cannot be bounded: gateways/containers still count total decoded bytes and abort once the threshold is crossed.
 
-### 4.3. CL + TE cùng lúc là lỗi framing
+### 4.3. Sending Both CL and TE Is a Framing Error
 
-RFC 9112 quy định sender **không được** gửi đồng thời `Content-Length` và `Transfer-Encoding` trong HTTP/1.1. Các thành phần nhận có quy tắc phòng vệ, nhưng không biến cách gửi mâu thuẫn thành hợp lệ. Đây là vùng liên quan **HTTP request smuggling** nếu proxy/backend phân định ranh giới không giống nhau.
+RFC 9112 states a sender **must not** send both `Content-Length` and `Transfer-Encoding` in HTTP/1.1. Receivers apply defensive rules, yet ambiguous framing remains invalid. This touches **HTTP request smuggling** if a proxy and backend disagree on message boundaries.
 
-**Không tạo các request malformed để thử hệ thống bên ngoài chưa được cấp phép.** Negative tests chỉ nên chạy trong môi trường kiểm soát và qua thư viện HTTP parser chuẩn.
+**Never send malformed requests to test unauthorized external systems.** Run negative framing tests only in controlled environments using standard HTTP parser libraries.
 
 ### 4.4. HTTP/2
 
-HTTP/2 dùng DATA frames, không sử dụng `Transfer-Encoding: chunked` của HTTP/1.1. Khi gateway chuyển HTTP/2 sang HTTP/1.1, nó phải tạo framing HTTP/1.1 hợp lệ và áp size limit theo con đường thực sự xử lý content.
+HTTP/2 uses `DATA` frames rather than HTTP/1.1 `Transfer-Encoding: chunked`. When a gateway downgrades HTTP/2 to HTTP/1.1, it must emit valid HTTP/1.1 framing and enforce size limits along the actual content-processing path.
 
-### 4.5. Sự kiện HTTP nên trả gì?
+### 4.5. What HTTP Status Should Be Returned?
 
-Theo RFC 9110, **413 Content Too Large** phù hợp khi request content vượt khả năng/chính sách tiếp nhận. Server có thể đóng kết nối; client **không nhất thiết nhận SOAP Fault** vì SOAP parser hoặc dispatcher có thể chưa chạy.
+Per RFC 9110, **413 Content Too Large** fits when request content exceeds capacity or policy. The server may close the connection; the client **does not necessarily receive a SOAP Fault** because the SOAP parser or dispatcher may never have run.
 
-Với request quá lớn, **phản hồi sớm và ngắt đọc có kiểm soát** an toàn hơn cố buffer toàn bộ body chỉ để tạo SOAP Fault đẹp.
+For oversized requests, **failing early and closing cleanly** is safer than buffering the entire body just to craft a polished SOAP Fault.
 
-## 5. Đặt giới hạn ở ingress trước Spring-WS
+## 5. Enforcing Ingress Limits Ahead of Spring-WS
 
-### 5.1. Ví dụ reverse proxy Nginx
+### 5.1. Nginx Reverse Proxy Example
 
-Một ví dụ rút gọn cho môi trường có Nginx làm ingress:
+Abbreviated example for an environment with Nginx at ingress:
 
 ```nginx
 server {
     listen 443 ssl;
     server_name soap.example.test;
 
-    # ssl_certificate / ssl_certificate_key: cấu hình TLS thật.
-    # Chỉ minh họa giới hạn upload, không phải Nginx config đầy đủ.
+    # ssl_certificate / ssl_certificate_key: real TLS configuration.
+    # Illustrates upload caps only; not a complete Nginx config.
 
     location /ws/ {
         client_max_body_size 12m;
@@ -207,115 +207,115 @@ server {
 }
 ```
 
-`client_max_body_size` giúp chặn HTTP request body vượt ngưỡng ở reverse proxy. `proxy_request_buffering on` cho phép proxy nhận/buffer request trước khi gửi upstream; nó có thể dùng disk tạm và ảnh hưởng latency. Điều chỉnh theo nhu cầu streaming và hạn mức temp disk, **không bật vô điều kiện trong mọi hệ thống**.
+`client_max_body_size` rejects over-limit HTTP request bodies at the reverse proxy. `proxy_request_buffering on` lets the proxy receive/buffer the request before forwarding upstream; it may use temp disk and affect latency. Tune it to your streaming needs and temp disk limits rather than **enabling it unconditionally everywhere**.
 
-**Không xem Nginx config này đã bảo vệ giải nén gzip:** nếu proxy chỉ đếm compressed bytes rồi backend giải nén, dữ liệu hậu giải nén vẫn có thể vượt ngân sách. Cần thêm decoded-size limit ở đúng điểm giải mã.
+**Do not assume this Nginx snippet protects gzip decompression:** if the proxy counts only compressed bytes and the backend decompresses, post-decompression payloads can still blow budgets. Add a decoded-size limit right where decoding happens.
 
-### 5.2. Không có đường bypass backend
+### 5.2. No Backend Bypass Paths
 
-Giới hạn chỉ có tác dụng nếu mọi client không tin cậy thực sự đi qua gateway. Kiểm tra:
+Limits work only if all untrusted clients pass through the gateway. Verify:
 
-- Backend không mở public service port độc lập.
-- Network policy/security groups chặn truy cập trực tiếp không mong muốn.
-- Internal clients, job queues và môi trường test có chính sách tương ứng.
-- Proxy tiers không tự nới giới hạn hoặc dùng cấu hình khác cho SOAP endpoint.
-- Request qua HTTP/2, chunked HTTP/1.1, compressed content và multipart đều được kiểm tra.
-- Health-check/metrics endpoints không vô tình cho phép request body tùy ý.
+- The backend does not expose a separate public service port.
+- Network policies/security groups block unintended direct access.
+- Internal clients, job queues, and test environments have aligned policies.
+- Proxy tiers do not relax limits or apply different configs to SOAP paths.
+- HTTP/2, chunked HTTP/1.1, compressed content, and multipart requests are all tested.
+- Health-check/metrics endpoints do not inadvertently accept unbounded request bodies.
 
-### 5.3. Giới hạn HTTP headers và thời gian cũng cần thiết
+### 5.3. HTTP Header and Timing Limits Are Also Necessary
 
-Một request có body nhỏ vẫn có thể làm cạn tài nguyên nếu có header quá dài, rất nhiều header, upload chậm hoặc kết nối giữ lâu. Cấu hình ingress/connector nên có:
+A small-body request can still exhaust resources via huge headers, excessive header counts, slowloris uploads, or long-lived connections. Ingress/connector config should enforce:
 
-- Maximum header count/header bytes.
-- Request header/body read timeout và idle timeout.
-- Connection limits, rate limits theo caller/tenant.
-- Concurrent upload slots và queue policy.
-- Temp disk quotas nếu proxy buffer request.
-- Giới hạn retry để không khuếch đại tải ở service downstream.
+- Maximum header count / header bytes.
+- Request header/body read timeouts and idle timeouts.
+- Connection limits and per-caller/tenant rate limits.
+- Concurrent upload slots and queue policies.
+- Temp disk quotas if the proxy buffers requests.
+- Retry bounds so downstream load is not amplified.
 
-## 6. Cảnh báo khi dùng Spring Boot: multipart/form-data không đồng nghĩa SOAP multipart/related
+## 6. Spring Boot Warning: `multipart/form-data` Is Not SOAP `multipart/related`
 
-Một cấu hình Spring Boot thường thấy:
+A common Spring Boot configuration:
 
 ```properties
 spring.servlet.multipart.max-file-size=10MB
 spring.servlet.multipart.max-request-size=12MB
 ```
 
-Các properties này phục vụ **Servlet multipart request handling**, thường là upload HTML/form-data qua `MultipartResolver` và Servlet `Part` APIs.
+These properties govern **Servlet multipart request handling**, typically HTML/form-data uploads via `MultipartResolver` and Servlet `Part` APIs.
 
-Trong khi đó SOAP SwA/MTOM thường dùng:
+Meanwhile, SOAP SwA/MTOM typically uses:
 
 ```http
 Content-Type: multipart/related; type="application/xop+xml"; boundary="..."
 ```
 
-và được **SOAP/MIME message factory** xử lý, không phải mặc định cùng đường đi với multipart/form-data của controller.
+and is processed by the **SOAP/MIME message factory**, not necessarily the controller form-data multipart pipeline.
 
-**Không khẳng định hai properties trên đã bảo vệ toàn bộ SOAP MTOM/SwA.** Cần xác minh Servlet container, filters và MIME message factory của ứng dụng có thực sự áp chúng lên đúng HTTP request path, part parser và message content hay không.
+**Never claim those two properties protect all SOAP MTOM/SwA traffic.** Verify whether your Servlet container, filters, and MIME message factory actually enforce limits on that exact HTTP path, part parser, and message content.
 
-### 6.1. Hai property Tomcat cũng dễ bị hiểu nhầm
+### 6.1. Two Tomcat Properties Also Commonly Misunderstood
 
-- `server.tomcat.max-http-form-post-size` liên quan parsing **HTTP form data**, không phải một limit tổng thể tin cậy cho mọi SOAP XML/MTOM body.
-- `server.tomcat.max-swallow-size` kiểm soát lượng request body Tomcat có thể *swallow* trong các tình huống lỗi/aborted request, **không phải** quota SOAP Envelope size.
+- `server.tomcat.max-http-form-post-size` applies to parsing **HTTP form data**, not a reliable blanket cap for SOAP XML/MTOM bodies.
+- `server.tomcat.max-swallow-size` controls how much request body Tomcat *swallows* on error/aborted requests, **not** a SOAP Envelope size quota.
 
-Thay vì giả định một property có tên “max” bảo vệ mọi tầng, viết một test gửi SOAP `text/xml`, `application/soap+xml` và `multipart/related` lớn vào URL thật và kiểm tra chúng bị chặn **trước message factory**.
+Instead of assuming any property named `max` guards every layer, send large `text/xml`, `application/soap+xml`, and `multipart/related` SOAP requests to the real endpoint URL and verify they are blocked **before the message factory**.
 
-### 6.2. Servlet Filter có đủ không?
+### 6.2. Is a Servlet Filter Enough?
 
-Một filter có thể kiểm tra `getContentLengthLong()` sớm. Nhưng điều đó **không chặn** request chunked không có `Content-Length`, request header khai sai, hoặc content đã được giải nén ở tầng khác.
+A filter can check `getContentLengthLong()` early. Yet that **does not block** chunked requests lacking `Content-Length`, spoofed headers, or content decoded elsewhere.
 
-Muốn giới hạn byte stream bằng filter thì phải dùng một `ServletInputStream` wrapper **đúng hợp đồng Servlet**, bao gồm non-blocking APIs, vòng đời request và xử lý lỗi. Chỉ đọc hết body ở filter rồi cố đọc lại trong Spring-WS sẽ làm SOAP parser nhận stream rỗng. Vì tính phức tạp và nguy cơ buffer trước đó, ưu tiên **gateway/connector giới hạn bytes trước parser**, và chỉ thêm filter đã được kiểm chứng phù hợp khi cần.
+To bound a byte stream in a filter, you must implement a **Servlet-contract-compliant `ServletInputStream` wrapper**, handling non-blocking APIs, request lifecycles, and error semantics. Reading the whole body in a filter and letting Spring-WS read again leaves an empty stream for the SOAP parser. Because of that complexity and pre-buffering risk, prefer **enforcing byte caps at the gateway/connector ahead of the parser**, adding a thoroughly tested filter only when needed.
 
-## 7. Lưu ý phiên bản cực quan trọng: CVE-2026-59349
+## 7. Critical Version Note: CVE-2026-59349
 
-**Theo thông báo bảo mật chính thức của Spring công bố ngày 19/11/2026 (cập nhật phạm vi ngày 25/11/2026):**
+**According to Spring's official security advisory published November 19, 2026 (scope updated November 25, 2026):**
 
 [Spring Security Advisory — CVE-2026-59349: Memory Consumption via Oversized Incoming Messages](https://spring.io/security/cve-2026-59349/)
 
-Thông báo nêu rằng `SaajSoapMessageFactory`, `AxiomSoapMessageFactory` và `DomPoxMessageFactory` ở các phiên bản bị ảnh hưởng **không tự giới hạn kích thước incoming message** khi parser nhận input. Nếu untrusted HTTP caller có thể gửi body quá lớn mà không bị proxy/gateway chặn, service có thể tiêu thụ bộ nhớ tỷ lệ với lượng dữ liệu và xảy ra OOM.
+The advisory states that `SaajSoapMessageFactory`, `AxiomSoapMessageFactory`, and `DomPoxMessageFactory` in affected versions **did not bound incoming message size by default** when parsing input. If an untrusted HTTP caller can send an oversized body without a proxy/gateway cap, the service can allocate memory proportional to the payload and hit OOM.
 
-### 7.1. Phạm vi phiên bản được Spring nêu
+### 7.1. Affected Version Ranges Reported by Spring
 
-| Spring-WS | Tình trạng trong advisory | Bản khắc phục được công bố |
+| Spring-WS | Advisory Status | Published Fix |
 | --- | --- | --- |
-| 5.0.0 – 5.0.3 | Ảnh hưởng | **5.0.4** (OSS) hoặc 5.0.3.1 (Enterprise support). |
-| 4.1.0 – 4.1.4 | Ảnh hưởng | **4.1.5** (Enterprise support). |
-| 4.0.0 – 4.0.19 | Ảnh hưởng | **4.0.20** (Enterprise support). |
-| 3.1.9 và các phiên bản cũ hơn | Ảnh hưởng theo phạm vi advisory | **3.1.10** (Enterprise support) cho nhánh tương ứng. |
+| 5.0.0 – 5.0.3 | Affected | **5.0.4** (OSS) or 5.0.3.1 (Enterprise support). |
+| 4.1.0 – 4.1.4 | Affected | **4.1.5** (Enterprise support). |
+| 4.0.0 – 4.0.19 | Affected | **4.0.20** (Enterprise support). |
+| 3.1.9 and older | Affected per advisory scope | **3.1.10** (Enterprise support) for the corresponding line. |
 
-Các phiên bản đã vá được Spring công bố áp giới hạn **10 MB mặc định cho incoming message** ở các message factories; cần kiểm tra `maxMessageSize` của factory nếu muốn xử lý SOAP message lớn hơn.
+Spring's patched releases introduce a **default 10 MB limit for incoming messages** on message factories; adjust the factory's `maxMessageSize` if legitimate SOAP messages exceed that.
 
-### 7.2. Không copy cấu hình `maxMessageSize` vào Spring-WS 4.1.4
+### 7.2. Do Not Copy `maxMessageSize` Configuration into Spring-WS 4.1.4
 
-**Đây là lỗi cấu hình rất dễ gặp:** đọc advisory về bản đã vá rồi cố gọi một setter `maxMessageSize` trên factory **4.1.4**. Property được thông báo cho **các bản đã sửa**; không giả định nó tồn tại hoặc hoạt động trong 4.1.4.
+**A very common mistake:** reading the advisory for patched versions and trying to call a `maxMessageSize` setter on a **4.1.4** factory. That property applies to **patched releases**; never assume it exists or functions in 4.1.4.
 
-Với bản bị ảnh hưởng:
+On affected versions:
 
-1. Ưu tiên nâng lên **bản đã vá phù hợp chính sách support và compatibility**.
-2. Trong khi chưa thể nâng, bảo đảm có **request body limit tại ingress/gateway trước message factory**.
-3. Không tin một `@EndpointInterceptor` hoặc `PayloadValidatingInterceptor` chạy *sau* parsing sẽ cứu được OOM trong message factory.
-4. Kiểm tra cả HTTP request không có CL hoặc đi qua `Content-Encoding`.
-5. Với transport JMS/Mail/XMPP, xem size limits của broker/client transport trước khi Spring-WS parse.
-6. Ở phía client, đặt limit cho **SOAP response** khi gọi server bên ngoài có thể bị xâm nhập.
+1. Prioritize upgrading to a **patched release matching your support and compatibility policy**.
+2. Until upgraded, enforce **request body limits at ingress/gateway ahead of the message factory**.
+3. Never rely on `@EndpointInterceptor` or `PayloadValidatingInterceptor` running *after* parsing to prevent OOM inside the message factory.
+4. Test HTTP requests lacking `Content-Length` or carrying `Content-Encoding`.
+5. For JMS/Mail/XMPP transports, enforce size limits in the broker/client transport before Spring-WS parses.
+6. On the client side, cap **SOAP responses** when calling external servers that could be compromised.
 
-### 7.3. Khi nâng lên bản đã vá có giới hạn 10 MB
+### 7.3. After Upgrading to a Patched Release with the 10 MB Default
 
-Nếu service vốn nhận MTOM request 30 MB, giới hạn 10 MB mặc định có thể làm chức năng ngừng hoạt động sau nâng cấp. Cách xử lý đúng là:
+If your service legitimately receives 30 MB MTOM requests, the new 10 MB default can break uploads after upgrading. Handle it properly:
 
-- Xác định kích thước thực của **toàn message** theo message factory đã vá.
-- Tăng `maxMessageSize` có chủ đích **đúng phiên bản** và **chỉ khi có các giới hạn upstream/temp disk/memory tương ứng**.
-- Không tắt hoặc tăng lên vô hạn chỉ để regression test pass.
-- Chạy tests cho SOAP XML nhỏ, MTOM hợp lệ lớn, multipart malformed, oversized request và các trường hợp gzip.
-- Kiểm tra memory profile và quan sát exception/status thực khi vượt ngưỡng.
+- Measure the actual size of the **entire message** per the patched message factory.
+- Raise `maxMessageSize` deliberately **on the patched version** and **only alongside matching upstream/temp-disk/memory quotas**.
+- Never disable it or raise it to unlimited just to pass regression tests.
+- Test small SOAP XML, large valid MTOM, malformed multipart, oversized requests, and gzip cases.
+- Inspect memory profiles and verify exact exceptions/statuses when thresholds are exceeded.
 
-**Thông báo CVE chỉ xác nhận bound ở message factory.** Nó không tự tạo giới hạn cho **archive extraction, số XML nodes sau entity expansion, kích thước file giải nén trong nghiệp vụ hoặc concurrent requests**. Vẫn cần defense in depth.
+**The CVE advisory addresses only message factory bounds.** It does not automatically bound **archive extraction, post-entity-expansion XML nodes, business-unpacked file sizes, or concurrent requests**. Defense-in-depth remains mandatory.
 
-## 8. SOAP Envelope có thể lớn hơn “payload XML” trong XSD
+## 8. The SOAP Envelope Can Exceed the XSD "XML Payload"
 
-Trong SOAP 1.1/1.2, thông điệp gồm Envelope, Header và Body. XSD cho phần tử nghiệp vụ chỉ là một phần của toàn message.
+In SOAP 1.1/1.2, a message comprises Envelope, Header, and Body. The XSD for business elements covers only a fraction of the message.
 
-Ví dụ:
+Example:
 
 ```xml
 <soap:Envelope
@@ -333,67 +333,67 @@ Ví dụ:
 </soap:Envelope>
 ```
 
-Giới hạn `xs:maxLength` của `documentId` không ngăn việc client gửi hàng triệu ký tự trong SOAP Header khác, nhiều namespace declarations hoặc XML quá sâu trước khi schema validator làm việc.
+`xs:maxLength` on `documentId` does not prevent a client from sending millions of characters in another SOAP Header, excessive namespace declarations, or deeply nested XML before the schema validator ever runs.
 
-### 8.1. XML cost model không chỉ là số bytes
+### 8.1. The XML Cost Model Is More Than Byte Count
 
-Những yếu tố làm tăng chi phí:
+Factors driving cost:
 
-- **Depth:** hàng nghìn phần tử lồng nhau gây stack/CPU pressure.
-- **Width:** rất nhiều sibling elements và attributes.
-- **Text:** một element có text rất dài.
-- **Namespace declarations:** số lượng lớn, QName processing overhead.
-- **DTD/entity expansion:** văn bản XML nhỏ có thể tạo Infoset lớn.
-- **XPath/XSLT:** expression phức tạp có thể làm CPU sử dụng nhiều dù XML vừa phải.
-- **DOM/JAXB object graph:** có overhead trên mỗi node/field, không tỷ lệ 1:1 với bytes.
-- **XML Signature:** canonicalization, transforms và references tiêu tốn thêm tài nguyên.
+- **Depth:** thousands of nested elements causing stack/CPU pressure.
+- **Width:** huge numbers of sibling elements and attributes.
+- **Text:** a single element holding massive text.
+- **Namespace declarations:** large counts causing QName overhead.
+- **DTD/entity expansion:** compact XML producing a huge Infoset.
+- **XPath/XSLT:** complex expressions consuming heavy CPU even on moderate XML.
+- **DOM/JAXB object graphs:** per-node/per-field overhead not 1:1 with wire bytes.
+- **XML Signature:** canonicalization, transforms, and references adding compute cost.
 
-### 8.2. Không dùng XSD thay cho resource limits
+### 8.2. Do Not Substitute XSD for Resource Limits
 
-`xs:maxLength`, `xs:maxOccurs`, `xs:pattern` có tác dụng đối với giá trị/phần tử được schema validator kiểm tra. Nhưng schema validation có thể chạy **sau** SOAP parser đã tạo cây XML, và không nhất thiết giới hạn SOAP Header hoặc MIME parts ngoài payload.
+`xs:maxLength`, `xs:maxOccurs`, and `xs:pattern` constrain values/elements **once schema validation executes**. Yet validation may run **after** the SOAP parser built the XML tree, and may not cover SOAP Headers or non-payload MIME parts.
 
-**Cần bảo vệ sớm:** ingress byte budget, safe XML parser settings, limits về depth/attributes/entities, rồi mới schema validation và authorization.
+**Protect early:** enforce ingress byte budgets, safe XML parser settings, and depth/attribute/entity caps before schema validation and authorization.
 
-## 9. DTD, XXE và entity expansion
+## 9. DTDs, XXE, and Entity Expansion
 
-Một XML document có thể làm parser mở external DTD/entity hoặc mở rộng entity nội bộ lớn hơn nhiều so với bytes đầu vào. Đây là nhóm rủi ro riêng với gzip/ZIP bomb.
+An XML document can make a parser open external DTDs/entities or expand internal entities far beyond input bytes. This risk class is separate from gzip/ZIP bombs.
 
-### 9.1. Những rủi ro chính
+### 9.1. Core Risks
 
-- **External entity/DTD**: truy cập file nội bộ hoặc URL, gây SSRF và có thể làm lộ dữ liệu.
-- **Internal entity expansion**: khuếch đại văn bản, gây CPU/heap exhaustion.
-- **Deep/wide XML**: lượng cấu trúc XML quá lớn dù không dùng DTD.
-- **External schema/XSLT**: trình biên dịch/validator/transformer có thể tải tài nguyên bên ngoài nếu không hạn chế.
-- **Signature processing ambiguity**: nhiều node/ID trùng có thể dẫn tới khác biệt giữa security validator và application parser.
+- **External entities/DTDs:** reading local files or URLs, causing SSRF and potential data disclosure.
+- **Internal entity expansion:** amplifying text, causing CPU/heap exhaustion.
+- **Deep/wide XML:** excessive XML structure even without DTDs.
+- **External schemas/XSLT:** compilers/validators/transformers fetching external resources if unrestricted.
+- **Signature processing ambiguity:** duplicate nodes/IDs causing mismatches between security validators and application parsers.
 
-### 9.2. Các nguyên tắc cấu hình
+### 9.2. Configuration Principles
 
-Theo OWASP XML Security/XXE Prevention:
+Per OWASP XML Security / XXE Prevention guidance:
 
-1. **Từ chối DTD** với XML không tin cậy khi hợp đồng không cần.
-2. Tắt external entity resolution và external DTD loading; không chỉ chặn mạng mà vẫn cho entity expansion nội bộ vô hạn.
-3. Hạn chế XInclude, external schemas/stylesheets và URI resolvers.
-4. Bật secure-processing và **đặt processing limits phù hợp** khi parser hỗ trợ.
-5. **Fail closed nếu một thiết lập bảo mật bắt buộc bị từ chối**, không bỏ qua exception rồi parse tiếp.
-6. Áp giới hạn **bytes/depth/attribute/node count** độc lập với entity expansion limits.
-7. Áp chính sách cho **mọi parser tự tạo thêm** trong endpoint/interceptor, không chỉ SOAP message factory.
+1. **Reject DTDs** on untrusted XML when the contract does not require them.
+2. Disable external entity resolution and external DTD loading; never block only the network while leaving unbounded internal entity expansion open.
+3. Restrict XInclude, external schemas/stylesheets, and URI resolvers.
+4. Enable secure processing and **configure explicit processing limits** where supported by the parser.
+5. **Fail closed if any mandatory security setting is rejected**, never swallowing exceptions and continuing to parse.
+6. Bound **bytes, depth, attributes, and node counts** independently of entity expansion limits.
+7. Apply policies to **every auxiliary parser** created in endpoints/interceptors, not just the SOAP message factory.
 
-### 9.3. Java JAXP có những lớp cấu hình khác nhau
+### 9.3. Java JAXP Has Distinct Configuration Surfaces
 
-| API | Biện pháp chính |
+| API | Primary Controls |
 | --- | --- |
-| `DocumentBuilderFactory` (DOM) | Từ chối DOCTYPE, disable XInclude, secure processing và external access. |
-| `SAXParserFactory` / `XMLReader` | Từ chối DOCTYPE, chặn external entities, giới hạn parser. |
-| `XMLInputFactory` (StAX) | `SUPPORT_DTD=false` và `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, reject external resolvers. |
-| `SchemaFactory` / `Validator` | `ACCESS_EXTERNAL_DTD=""`, `ACCESS_EXTERNAL_SCHEMA=""`, resolver/catalog nội bộ tin cậy. |
-| `TransformerFactory` (XSLT) | `ACCESS_EXTERNAL_DTD=""` và `ACCESS_EXTERNAL_STYLESHEET=""`; không chạy stylesheet không đáng tin. |
-| JAXB `Unmarshaller` | Nhận reader đã hardened hoặc dùng API/security controls được stack xác nhận. |
+| `DocumentBuilderFactory` (DOM) | Disallow DOCTYPE, disable XInclude, enable secure processing, block external access. |
+| `SAXParserFactory` / `XMLReader` | Disallow DOCTYPE, block external entities, set parser limits. |
+| `XMLInputFactory` (StAX) | `SUPPORT_DTD=false`, `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, rejecting external resolvers. |
+| `SchemaFactory` / `Validator` | `ACCESS_EXTERNAL_DTD=""`, `ACCESS_EXTERNAL_SCHEMA=""`, trusted local resolver/catalog. |
+| `TransformerFactory` (XSLT) | `ACCESS_EXTERNAL_DTD=""`, `ACCESS_EXTERNAL_STYLESHEET=""`; never run untrusted stylesheets. |
+| JAXB `Unmarshaller` | Pass hardened readers or use API/security controls verified on your stack. |
 
-**Cẩn thận:** `FEATURE_SECURE_PROCESSING` không phải một nút thần kỳ chống mọi XXE/DoS. Các mặc định và giới hạn phụ thuộc JDK, XML provider và version; cần xác minh behavior qua negative tests.
+**Caution:** `FEATURE_SECURE_PROCESSING` is not a magic toggle stopping all XXE/DoS. Defaults and caps vary by JDK, XML provider, and version; verify behavior with negative tests.
 
-## 10. Ví dụ Java: cấu hình StAX parser an toàn
+## 10. Java Example: Hardening a StAX Parser
 
-Khi application service phải parse một XML attachment phụ ngoài SOAP Envelope, dùng parser do ứng dụng cấu hình. Trong Java 17+, `javax.xml.stream.*` vẫn là API JDK (không phải `jakarta.xml.stream`).
+When an application service must parse an auxiliary XML attachment outside the SOAP Envelope, use an application-configured parser. In Java 17+, `javax.xml.stream.*` remains the JDK API (not `jakarta.xml.stream`).
 
 **`SecureStaxReaderFactory.java`**:
 
@@ -416,8 +416,8 @@ public final class SecureStaxReaderFactory {
         XMLInputFactory factory =
                 XMLInputFactory.newDefaultFactory();
 
-        // Nếu provider không hỗ trợ yêu cầu bảo mật này,
-        // phải xử lý như lỗi cấu hình, không bỏ qua.
+        // If the provider rejects these security settings,
+        // treat it as a configuration error rather than ignoring.
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         factory.setProperty(
                 XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES,
@@ -434,23 +434,23 @@ public final class SecureStaxReaderFactory {
 }
 ```
 
-Đoạn này **chỉ thực hiện XML parser hardening ban đầu**, chưa có size/depth limits. Cần cấp đầu vào là stream đã được **giới hạn bytes trước khi parse**, và dùng code ở phần tiếp theo để đếm nodes/depth trong quá trình đọc events.
+This performs **initial XML parser hardening only**, without size/depth caps. Pass a **byte-bounded stream** and pair it with event-counting code like the next section to bound nodes and depth while reading events.
 
-### 10.1. Streaming parser giảm memory nhưng không tự hạn CPU
+### 10.1. Streaming Parsers Save Memory but Do Not Cap CPU Alone
 
-StAX có thể đọc tuần tự mà không dựng toàn DOM, nhưng nếu request có một triệu nodes, parser vẫn có thể tốn thời gian lớn. Phải tự giới hạn:
+StAX reads sequentially without building a full DOM, yet a request with a million nodes can still consume heavy CPU time. Bound:
 
-- Depth tối đa.
-- Tổng START_ELEMENT events.
-- Số attributes mỗi element.
-- Tổng số ký tự text.
-- Thời gian và concurrent parses.
+- Maximum depth.
+- Total `START_ELEMENT` events.
+- Attributes per element.
+- Total text characters.
+- Processing time and concurrent parses.
 
-Cũng không tự đọc SOAP Envelope hai lần qua `ServletInputStream` từ một `@Endpoint` đã được Spring-WS parse: việc này dễ làm sai pipeline. Đặt guard ở **đúng parser cấp đầu vào**, hoặc dùng chuẩn hóa kiến trúc trước parser.
+Also never re-read the SOAP Envelope from `ServletInputStream` inside an `@Endpoint` already parsed by Spring-WS: that easily breaks the pipeline. Place guards on the **actual ingress parser** or normalize the architecture ahead of the parser.
 
-## 11. Code Java: đếm độ sâu, nodes, attributes khi streaming XML
+## 11. Java Code: Counting Depth, Nodes, and Attributes While Streaming XML
 
-Ví dụ này dành cho **một XML attachment riêng** hoặc một XML stream mà application tự sở hữu, *không* phải interceptor chạy sau SAAJ và tự tin rằng đã bảo vệ SOAP Envelope từ đầu.
+This example targets a **standalone XML attachment** or application-owned XML stream—*not* an interceptor running after SAAJ while claiming to have protected the SOAP Envelope from the start.
 
 **`XmlEventBudget.java`**:
 
@@ -522,17 +522,17 @@ public final class XmlEventBudget {
 }
 ```
 
-**Giới hạn minh họa:**
+**Illustrative limitations:**
 
-- Parser property `SUPPORT_DTD=false` có thể xử lý DOCTYPE khác nhau giữa providers; muốn **từ chối DTD tuyệt đối** phải verify với parser/provider và negative tests.
-- Dòng cộng `textChars` chỉ an toàn vì `MAX_TEXT_CHARS` thấp; với giới hạn lớn hơn dùng kiểu cộng chống overflow.
-- `reader.close()` không đảm bảo tự đóng `InputStream` bên ngoài; caller phải sở hữu và đóng stream.
-- Trong production nên bắt thêm namespace-count, comment/processing-instruction length nếu workload yêu cầu.
-- Nếu code dùng XML parsing để enforce policy ở runtime, **không bật lỗi parse thành successful response**; báo lỗi giới hạn có cấu trúc và cleanup tài nguyên.
+- `SUPPORT_DTD=false` may handle DOCTYPE differently across providers; to **strictly reject DTDs**, verify your parser/provider with negative tests.
+- Accumulating `textChars` is overflow-safe here only because `MAX_TEXT_CHARS` is small; use overflow-safe checks for larger budgets.
+- `reader.close()` is not guaranteed to close the underlying `InputStream`; the caller owns and closes the stream.
+- In production, also bound namespace counts and comment/processing-instruction lengths if required by workload.
+- When runtime XML parsing enforces policy, **never turn parse errors into successful responses**; emit structured limit errors and clean up resources.
 
-## 12. MIME multipart/related và MTOM: đếm tổng entity, không chỉ SOAP Body
+## 12. MIME `multipart/related` and MTOM: Count the Whole Entity, Not Just the SOAP Body
 
-Trong SOAP with Attachments (SwA) hoặc MTOM/XOP, HTTP body có thể là:
+In SOAP with Attachments (SwA) or MTOM/XOP, the HTTP body may be:
 
 ```http
 Content-Type: multipart/related;
@@ -542,7 +542,7 @@ Content-Type: multipart/related;
     start-info="application/soap+xml"
 ```
 
-Body thực chứa SOAP root part, MIME headers/boundaries và các attachment parts. Ví dụ:
+The actual body holds the SOAP root part, MIME headers/boundaries, and attachment parts. Example:
 
 ```mime
 --MIME_42
@@ -568,44 +568,44 @@ Content-Transfer-Encoding: binary
 --MIME_42--
 ```
 
-**Đây là ví dụ chú giải, không phải byte stream MIME hợp lệ để gửi trực tiếp** (thiếu namespace thực, CRLF/binary bytes). Trong MTOM, XML logic của `d:content` là `xs:base64Binary`; `xop:Include` tối ưu cách biểu diễn **trên wire**.
+**This is an annotated illustration, not a wire-valid MIME byte stream** (missing real namespaces, CRLFs, and binary bytes). In MTOM, `d:content`'s logical XML type is `xs:base64Binary`; `xop:Include` optimizes wire representation.
 
-### 12.1. Phải đặt ít nhất năm limit
+### 12.1. Enforce at Least Five Limits
 
-1. **Tổng HTTP/MIME entity bytes** — bao gồm cả boundaries, MIME headers và binary parts.
-2. **Số lượng parts** — nhiều part nhỏ vẫn có thể gây DoS metadata.
-3. **Kích thước mỗi part** — chặn file quá lớn.
-4. **Tổng bytes attachments** — chặn nhiều part hợp lệ riêng lẻ nhưng vượt tổng quota.
-5. **Giới hạn root SOAP XML** — tách với ngân sách binary attachments.
+1. **Total HTTP/MIME entity bytes** — including boundaries, MIME headers, and binary parts.
+2. **Part count** — many tiny parts still create metadata DoS.
+3. **Per-part size** — blocks oversized individual files.
+4. **Aggregate attachment bytes** — blocks many individually valid parts exceeding the combined quota.
+5. **Root SOAP XML size** — bounded separately from binary attachment budgets.
 
-Có thể thêm giới hạn **per-part header bytes**, Content-ID length, nesting của multipart, số MIME parameters và tổng số bytes temp disk.
+Also consider **per-part header byte caps**, `Content-ID` length caps, multipart nesting restrictions, MIME parameter counts, and total temp disk bytes.
 
-### 12.2. XSD `maxLength` không giới hạn binary attachment
+### 12.2. XSD `maxLength` Does Not Cap Binary Attachments
 
-Một SOAP Body có:
+A SOAP Body containing:
 
 ```xml
 <xop:Include href="cid:pdf-42@example.test"
              xmlns:xop="http://www.w3.org/2004/08/xop/include"/>
 ```
 
-rất ngắn nhưng part PDF có thể hàng trăm MB. XSD validation trên JAXB `byte[]` hoặc String metadata có thể diễn ra **sau khi** MIME parser đã nhận/buffer phần dữ liệu lớn.
+is tiny, yet the `pdf-42@example.test` part can be hundreds of MB. XSD validation on JAXB `byte[]` or metadata strings may run **after** the MIME parser already buffered the huge part.
 
-Đặt limits trước MIME parsing và trên attachment stream thực. `@PayloadRoot` chỉ chọn endpoint theo QName; không phải kích thước guard.
+Place limits ahead of MIME parsing and on the live attachment stream. `@PayloadRoot` only dispatches by QName; it is not a size guard.
 
-### 12.3. MIME headers là input không đáng tin
+### 12.3. MIME Headers Are Untrusted Input
 
-- `Content-Type: application/pdf` có thể bị giả.
-- `Content-ID` có thể trùng, quá dài hoặc percent-encoded.
-- `filename` có thể chứa traversal path.
-- Multipart boundary có thể lỗi hoặc lồng nhiều cấp.
-- Attachment có thể là ZIP bomb dù MIME type là `application/octet-stream`.
+- `Content-Type: application/pdf` can be spoofed.
+- `Content-ID` can be duplicated, overly long, or percent-encoded.
+- `filename` can contain traversal paths.
+- Multipart boundaries can be malformed or nested deeply.
+- An attachment can be a ZIP bomb even if labeled `application/octet-stream`.
 
-Không dereference external URL chỉ vì MIME part thiếu; `cid:` trỏ tới **part trong message**, không phải tài nguyên mạng.
+Never dereference external URLs just because a MIME part is missing; `cid:` refers to **a part inside the message**, not a network resource.
 
-## 13. HTTP Content-Encoding: lớp giải nén phía ngoài SOAP
+## 13. HTTP `Content-Encoding`: Decompression Layer Outside SOAP
 
-Xét request:
+Consider a request:
 
 ```http
 POST /ws/documents HTTP/1.1
@@ -615,39 +615,39 @@ Content-Encoding: gzip
 Content-Length: 1258291
 ```
 
-Ở đây `Content-Length` mô tả HTTP **content đang ở dạng encoded**, nhưng khi có `Content-Encoding: gzip`, receiver phải giải mã representation để thu được MIME package. `Content-Encoding` không giống `Transfer-Encoding: chunked` và không giống MIME `Content-Transfer-Encoding` của từng part.
+Here `Content-Length` measures the **encoded HTTP content**, yet with `Content-Encoding: gzip` the receiver must decode the representation to obtain the MIME package. `Content-Encoding` differs from `Transfer-Encoding: chunked` and from per-part MIME `Content-Transfer-Encoding`.
 
-### 13.1. Size limit ở upstream có thể đo compressed bytes
+### 13.1. Upstream Size Limits May Measure Compressed Bytes
 
-Giả sử:
+Suppose:
 
 ```text
-HTTP content sau gzip = 1 MiB
-Sau Content-Encoding decode = 18 MiB
+HTTP content after gzip = 1 MiB
+After Content-Encoding decode = 18 MiB
 SOAP root XML = 1 MiB
-Attachments tổng = 16 MiB
-Sau application giải nén ZIP attachment = 200 MiB
+Total attachments = 16 MiB
+After application unpacks ZIP attachment = 200 MiB
 ```
 
-Một gateway chỉ có limit “request body < 12 MiB” cho compressed HTTP bytes vẫn có thể chuyển request cho backend; application phải có thêm **decoded-size** và **archive extraction** budgets.
+A gateway enforcing only `"request body < 12 MiB"` on compressed HTTP bytes still forwards this request to the backend; the application must enforce **decoded-size** and **archive extraction** budgets.
 
-**Không tự mở GZIPInputStream trong endpoint nếu Servlet/gateway đã giải mã Content-Encoding**: có thể gây double-decompression hoặc parse sai. Xác minh **thành phần nào được phép nhận Content-Encoding và làm decoding**.
+**Never open a `GZIPInputStream` inside an endpoint if the Servlet/gateway already decoded `Content-Encoding`**: that causes double-decompression or parse failures. Clarify **which component owns receiving and decoding `Content-Encoding`**.
 
-### 13.2. Chính sách đơn giản nếu không cần compressed SOAP
+### 13.2. Simple Policy When Compressed SOAP Is Unneeded
 
-Đối với nhiều dịch vụ SOAP, phương án an toàn nhất là **từ chối HTTP request có `Content-Encoding` khác `identity`** nếu contract không cho phép. Đừng âm thầm nhận gzip/deflate khi chưa có size limits sau giải nén, parser và test tương thích.
+For many SOAP services, the safest choice is **rejecting HTTP requests with `Content-Encoding` other than `identity`** unless explicitly required by contract. Never silently accept gzip/deflate without post-decompression size caps, hardened decoders, and compatibility tests.
 
-Nếu cần nén, xác định rõ:
+If compression is required, explicitly define:
 
-- Các algorithm được hỗ trợ.
-- Lớp sở hữu decoding.
+- Supported algorithms.
+- Which layer owns decoding.
 - Maximum compressed bytes.
 - Maximum decoded bytes.
-- Maximum expansion ratio theo policy.
-- Timeout/CPU budget.
-- Hành vi khi gzip stream lỗi/CRC sai, dữ liệu cắt cụt hoặc nested gzip.
+- Policy-defined maximum expansion ratio.
+- Timeout and CPU budgets.
+- Failure behavior on corrupt gzip streams, bad CRCs, truncated data, or nested gzip.
 
-### 13.3. Tỉ lệ nở không thay thế absolute cap
+### 13.3. Expansion Ratios Do Not Replace Absolute Caps
 
 Compression ratio:
 
@@ -655,13 +655,13 @@ Compression ratio:
 ratio = decodedBytes / max(1, compressedBytes)
 ```
 
-Nếu giới hạn ratio là 30 nhưng input 100 MiB có ratio 1, output vẫn 100 MiB. Vì thế **giới hạn byte tuyệt đối sau giải nén phải được kiểm tra trong lúc stream**, ratio chỉ là guard bổ sung.
+If the ratio cap is 30 but a 100 MiB input has ratio 1, output is still 100 MiB. Therefore, **enforce absolute post-decompression byte caps while streaming**; treat ratios only as a secondary guard.
 
-Ngược lại, file nén rất nhỏ nhưng hợp lệ có thể có ratio lớn; giới hạn ratio phải theo workload thực và có test giảm false positives. Đừng tự suy rằng mọi request ratio > 10 đều là tấn công.
+Conversely, very small legitimate compressed files can exhibit high ratios; tune ratio limits to real workloads with tests to avoid false positives. Never assume every request with `ratio > 10` is an attack.
 
-## 14. Java: giới hạn byte khi đọc hoặc chép luồng
+## 14. Java: Bounding Bytes When Reading or Copying Streams
 
-Ví dụ dưới đây là utility **thuần Java**, dùng ở điểm bạn **thực sự sở hữu InputStream** như khi xử lý attachment/ZIP sau MIME parsing hoặc HTTP decoder do ứng dụng quản lý. Nó **không tự bảo vệ Spring-WS message factory nếu factory đã buffer body trước khi utility được gọi**.
+The utility below is **pure Java**, for places where you **directly own the `InputStream`**—such as reading attachments or ZIPs after MIME parsing or an application-managed HTTP decoder. It **does not protect Spring-WS's message factory if the factory already buffered the body before calling the utility**.
 
 **`BoundedStreamCopy.java`**:
 
@@ -710,31 +710,31 @@ public final class BoundedStreamCopy {
 }
 ```
 
-### 14.1. Vì sao kiểm tra trước `write`?
+### 14.1. Why Check Before Calling `write`?
 
-Nếu bạn ghi toàn bộ chunk trước rồi mới kiểm tra, file/quarantine có thể đã phình vượt budget. Kiểm tra `n > maxBytes - total` tránh cộng overflow và **từ chối trước khi ghi chunk vượt ngưỡng**.
+Writing a chunk before checking lets files or quarantine storage grow past the budget. Checking `n > maxBytes - total` prevents integer overflow and **aborts before writing an over-limit chunk**.
 
-Dù vậy, dữ liệu đã ghi trước đó vẫn còn trong file tạm. Caller phải cleanup/rollback khi exception, **không commit một partial file** thành tài liệu hợp lệ.
+Even so, bytes written by earlier iterations remain in the temporary file. Callers must clean up/roll back on exception and **never commit a partial file** as a valid document.
 
-### 14.2. Tại sao không dùng `readAllBytes()`?
+### 14.2. Why Not Use `readAllBytes()`?
 
-`readAllBytes()` có thể tạo array khổng lồ trước khi code nhìn thấy size; dùng với input không tin cậy có thể gây OOM. Luồng bounded-copy hạn chế amount output ở tầng này; kết hợp giới hạn ingestion sớm, timeout và quotas để xử lý bền vững.
+`readAllBytes()` can allocate an enormous array before code ever sees the size; using it on untrusted input risks OOM. Bounded streaming copy caps output at this layer; pair it with early ingestion caps, timeouts, and quotas for resilience.
 
-### 14.3. Giới hạn một stream chưa đủ
+### 14.3. Bounding a Single Stream Is Not Enough
 
-Hàm chỉ biết `maxBytes` của **một input stream**. Nếu có 100 attachments, phải có thêm **shared total budget** và part-count limit bên ngoài. Nếu input là gzip compressed bytes, cần **decoded output budget** sau giải nén nữa.
+This helper tracks `maxBytes` for **one input stream**. With 100 attachments, you still need an external **shared aggregate budget** and part-count limit. When input is gzip-compressed, you also need a **decoded output budget** post-decompression.
 
-Các giới hạn ở đây cũng không kiểm tra file-type/malware, không làm authentication hay WS-Security; chúng chỉ ngăn một loại tiêu thụ tài nguyên.
-## 15. Java: giới hạn cả gzip input và dữ liệu giải nén
+These limits also perform no file-type/malware scanning, authentication, or WS-Security; they only stop one class of resource exhaustion.
+## 15. Java: Bounding Both Gzip Input and Decompressed Output
 
-Khi application trực tiếp quản lý một luồng `gzip` (ví dụ giải nén file đính kèm trong quarantine), cần hai giới hạn:
+When an application directly manages a `gzip` stream (e.g., unpacking an attachment into quarantine), enforce two limits:
 
-- `maxEncodedBytes`: lượng dữ liệu gzip nén mà decoder được phép tiêu thụ.
-- `maxDecodedBytes`: lượng bytes mà decoder được phép tạo ra.
+- `maxEncodedBytes`: compressed gzip bytes the decoder may consume.
+- `maxDecodedBytes`: uncompressed bytes the decoder may emit.
 
-Ngoài hai giới hạn **tuyệt đối**, có thể kiểm tra `maxExpansionRatio` để phát hiện cách nén quá bất thường. Ratio không được thay thế decoded-size cap.
+Beyond those two **absolute** caps, you can check `maxExpansionRatio` to flag extreme compression anomalies. Ratios must never replace the decoded-size cap.
 
-### 15.1. Bọc compressed stream bằng một bộ đếm có giới hạn
+### 15.1. Wrapping the Compressed Stream with a Bounded Counter
 
 **`LimitedCountingInputStream.java`**:
 
@@ -788,8 +788,8 @@ public final class LimitedCountingInputStream
             return 0;
         }
 
-        // Đọc tối đa số byte còn được phép + 1,
-        // để phát hiện luồng vượt limit thay vì giả EOF.
+        // Read at most remaining allowed bytes + 1,
+        // so over-limit streams fail instead of faking EOF.
         long remaining = limit - bytesRead;
         int requested = remaining >= length
                 ? length
@@ -809,11 +809,11 @@ public final class LimitedCountingInputStream
 }
 ```
 
-**Cảnh báo khi dùng utility này:** ví dụ học thuật chỉ phục vụ luồng **blocking**; `FilterInputStream` không phải `ServletInputStream` và không thể nhét trực tiếp vào asynchronous servlet wrapper. Code dùng `Objects.checkFromIndexSize` (Java 9+) để kiểm tra bounds của `offset/length`, nhưng vẫn không nên coi ví dụ là một thư viện đã được kiểm thử toàn diện dưới mọi điều kiện I/O bất thường.
+**Warning when using this utility:** this educational example targets **blocking** streams only; `FilterInputStream` is not a `ServletInputStream` and cannot drop directly into async servlet wrappers. It uses `Objects.checkFromIndexSize` (Java 9+) for bounds checks, yet should not be treated as a battle-tested library under arbitrary I/O edge cases.
 
-Ngoài ra, việc đọc thêm một byte để phát hiện vượt giới hạn có thể tiêu thụ byte vi phạm trước khi ném exception. Khi nhận dữ liệu không tin cậy, đó là cách kiểm tra thông thường và vẫn bảo đảm **không cấp dữ liệu quá budget cho downstream decoder**. Nếu yêu cầu không được tiêu thụ byte vượt giới hạn, cần design một protocol buffer khác.
+Also, reading one extra byte to detect overflow consumes that offending byte before throwing. For untrusted streams that is standard and still guarantees **no over-budget bytes reach the downstream decoder**. If protocol rules forbid reading the extra byte, design protocol-level framing instead.
 
-### 15.2. Giải nén vào file tạm, không buffer trong heap
+### 15.2. Decompress to a Temp File, Not an In-Heap Buffer
 
 **`SafeGzipDecoder.java`**:
 
@@ -848,7 +848,7 @@ public final class SafeGzipDecoder {
                     "Invalid gzip resource budget");
         }
 
-        // Directory phải do server quản lý, không do caller tự chọn.
+        // Directory must be server-managed, never caller-chosen.
         Path temp = Files.createTempFile(
                 quarantineDir, "soap-gzip-", ".part");
 
@@ -872,7 +872,7 @@ public final class SafeGzipDecoder {
                 }
             }
 
-            return temp; // Chỉ là quarantine file, chưa phải hợp lệ.
+            return temp; // Only a quarantined file, not yet validated.
         } catch (IOException | RuntimeException problem) {
             try {
                 Files.deleteIfExists(temp);
@@ -885,36 +885,36 @@ public final class SafeGzipDecoder {
 }
 ```
 
-Đây là **đoạn mẫu áp dụng cho một file do ứng dụng chủ động giải nén**. Caller phải có chính sách quyền truy cập thư mục `quarantineDir`, quotas temp disk, scan/hash, cleanup khi hết thời hạn và xử lý việc commit tệp sau khi validate.
+This is a **sample for an application-managed file decompression step**. Callers must enforce permissions on `quarantineDir`, temp disk quotas, malware scanning/hashing, expiry cleanup, and atomic promotion after validation.
 
-### 15.3. Các giới hạn của ví dụ
+### 15.3. Limitations of This Example
 
-- Đọc gzip vẫn tốn CPU; thêm request/extraction timeouts và concurrency limits.
-- `maxDecodedBytes` được kiểm tra **trong lúc copy**, nên không cần tạo mảng 100 MiB để xem file lớn bao nhiêu.
-- Ratio kiểm tra sau khi decoder kết thúc, trong khi **absolute caps** bảo vệ trong quá trình đọc. Vì vậy ratio không cứu được request nếu đã bỏ absolute cap.
-- `GZIPInputStream` phải đọc đến cuối để xác minh checksum/trailer khi implementation có kiểm tra; không coi một phần output là file hợp lệ.
-- Nếu client gửi **nhiều gzip files**, mỗi file hợp lệ vẫn có thể vượt **tổng quota**; giữ một shared budget bên ngoài.
-- Đừng tự áp dụng decoder này cho toàn SOAP request khi gateway đã xử lý `Content-Encoding`; xác định rõ **một nơi chịu trách nhiệm decode**.
-- Khi dùng nested gzip hoặc archive có nhiều tầng, không reset ngân sách tổng hoặc độ sâu lồng nhau sau mỗi lần mở file.
+- Reading gzip still burns CPU; add request/extraction timeouts and concurrency limits.
+- `maxDecodedBytes` is checked **during copying**, avoiding allocating a 100 MiB buffer just to measure size.
+- The ratio is checked after decoding finishes, whereas **absolute caps** protect during streaming. Thus ratio checks cannot save a request if absolute caps are omitted.
+- `GZIPInputStream` must reach the end to verify checksums/trailers where checked by the implementation; never treat partial output as valid.
+- If a client sends **multiple gzip files**, individually valid files can still exceed an **aggregate quota**; maintain a shared outer budget.
+- Never apply this decoder to the entire SOAP request if the gateway already decoded `Content-Encoding`; assign **a single layer** to own decoding.
+- For nested gzip or multi-layer archives, never reset aggregate budgets or nesting depth when opening inner files.
 
-## 16. ZIP bomb và tệp đính kèm có cấu trúc nén
+## 16. ZIP Bombs and Compressed Attachment Structures
 
-SOAP MTOM có thể mang một ZIP file 3 MiB nhưng chứa hàng chục nghìn entries hoặc hàng trăm MB dữ liệu sau khi giải nén. Một server chỉ kiểm tra `Attachment.getSize()` trước khi xử lý ZIP **không phát hiện** chi phí sau giải nén.
+SOAP MTOM can carry a 3 MiB ZIP containing tens of thousands of entries or hundreds of MB unpacked. A server checking only `Attachment.getSize()` before processing the ZIP **misses** post-extraction cost.
 
-### 16.1. Những limit tối thiểu khi đọc ZIP
+### 16.1. Minimum Limits When Reading ZIPs
 
-| Limit | Phát hiện | Tại sao cần |
+| Limit | What It Catches | Why Needed |
 | --- | --- | --- |
-| Encoded ZIP bytes | Archive upload vượt quota | Từ chối tệp quá lớn ngay từ ingress/attachment reader. |
-| Number of entries | ZIP có quá nhiều file | Giới hạn CPU, số file descriptors và metadata overhead. |
-| Per-entry uncompressed bytes | Một entry nở quá lớn | Chặn extraction bomb một file. |
-| Aggregate uncompressed bytes | Nhiều entry nhỏ nhưng tổng lớn | Chặn ZIP bomb dạng “many files”. |
-| Nesting depth | ZIP chứa ZIP chứa ZIP | Chặn tăng trưởng đệ quy qua nhiều tầng. |
-| Extraction time | Decoder bị giữ lâu | Chặn CPU exhaustion. |
-| Path/filename policy | `../`, absolute path, symlink, reserved names | Chặn path traversal và arbitrary overwrite. |
-| Temp storage quota | File tạm vượt ổ đĩa | Chặn disk exhaustion dù heap còn đủ. |
+| Encoded ZIP bytes | Archive upload past quota | Rejects oversized archives at ingress/attachment reader. |
+| Number of entries | ZIP with too many files | Caps CPU, file descriptors, and metadata overhead. |
+| Per-entry uncompressed bytes | Single entry expanding huge | Stops single-file extraction bombs. |
+| Aggregate uncompressed bytes | Many small entries summing huge | Stops "many files" ZIP bombs. |
+| Nesting depth | ZIP inside ZIP inside ZIP | Stops recursive multi-layer amplification. |
+| Extraction time | Decoder spinning too long | Stops CPU exhaustion. |
+| Path/filename policy | `../`, absolute paths, symlinks, reserved names | Prevents path traversal and arbitrary overwrites. |
+| Temp storage quota | Temp files filling disk | Prevents disk exhaustion even with spare heap. |
 
-### 16.2. Java example: chỉ **đọc và đếm**, chưa giải nén ra filesystem
+### 16.2. Java Example: **Read and Count Only**, Without Extracting to Filesystem
 
 **`ZipBudgetInspector.java`**:
 
@@ -986,19 +986,19 @@ public final class ZipBudgetInspector {
 }
 ```
 
-**Phạm vi:** lớp này không tạo file, nên không thể tự gây path traversal qua việc ghi file. Nếu ứng dụng thực sự **extract** entries, còn phải bảo vệ against symlinks/hardlinks, path normalization, extension allowlists, race conditions và atomic move vào storage an toàn. Metadata `ZipEntry.getSize()` có thể thiếu/sai; code đếm **bytes thực sau giải nén**, không tin size header.
+**Scope:** this class creates no files, so it cannot cause path traversal via file writes itself. If the application actually **extracts** entries, also guard against symlinks/hardlinks, normalize paths, enforce extension allowlists, handle races, and move atomically into safe storage. `ZipEntry.getSize()` metadata can be missing or forged; this code counts **actual decompressed bytes** rather than trusting size headers.
 
-### 16.3. Cẩn thận với nested archives
+### 16.3. Watch Out for Nested Archives
 
-Đoạn code trên chỉ nhìn **một tầng ZIP**. Nếu entry bên trong lại là ZIP/GZIP, ứng dụng giải nén sâu hơn cần chia sẻ **một ngân sách tổng hợp** (aggregate bytes), maximum depth và timeout. Không gọi lại `inspect` với bộ đếm tổng bằng 0 rồi coi an toàn.
+The snippet above inspects **one ZIP level**. If an inner entry is itself a ZIP/GZIP, deeper extraction must share **one aggregate budget** (aggregate bytes), maximum depth, and timeout. Never call `inspect` again with counters reset to 0 and assume safety.
 
-Với Office OOXML (DOCX/XLSX/PPTX), file vốn là ZIP. Các thư viện Office có thể có thêm giới hạn zip entry inflation ratio hoặc temp file policy; cần cấu hình đúng API/version, nhưng vẫn giữ **per-request budget** ở application boundary.
+Office OOXML files (DOCX/XLSX/PPTX) are also ZIP archives. Office libraries may offer zip-entry inflation ratio caps or temp-file policies; configure your exact API/version while keeping **per-request budgets** at the application boundary.
 
-## 17. Giới hạn multipart phải được áp trước hoặc trong MIME parser
+## 17. Multipart Limits Must Apply Before or Inside the MIME Parser
 
-Trong Spring-WS, multipart SwA/MTOM thường được xử lý bởi SOAP/MIME message factory như SAAJ. Nếu toàn HTTP entity đã được buffer và parse vào object graph trước khi `@Endpoint` chạy, code trong endpoint có `if (attachment.getSize() > limit)` đã **quá muộn để bảo vệ bước parse ban đầu**.
+In Spring-WS, SwA/MTOM multipart payloads are typically handled by a SOAP/MIME message factory such as SAAJ. If the entire HTTP entity is already buffered and parsed into an object graph before `@Endpoint` runs, endpoint code checking `if (attachment.getSize() > limit)` is **too late to protect initial parsing**.
 
-### 17.1. Ba lớp giới hạn bổ sung
+### 17.1. Three Complementary Limit Layers
 
 ```text
 Gateway/connector
@@ -1014,11 +1014,11 @@ Gateway/connector
                        └─ malware validation and storage quota
 ```
 
-Không phải message factory nào cũng công khai **tất cả** các knobs trên. Nếu không cấu hình được một giới hạn tại parser, dùng chính sách bảo vệ ở tầng trước, giới hạn số lượng clients đồng thời và cân nhắc nâng thư viện/đổi thiết kế ingestion.
+Not every message factory exposes **all** these knobs. Where a limit cannot be configured inside the parser, enforce protection at the preceding layer, cap concurrent clients, and consider upgrading libraries or redesigning ingestion.
 
-### 17.2. Trường hợp MIME root nhỏ nhưng attachment lớn
+### 17.2. Small MIME Root, Huge Attachment
 
-Ví dụ SOAP Envelope chỉ 4 KiB:
+Suppose the SOAP Envelope is just 4 KiB:
 
 ```xml
 <doc:SubmitBinaryRequest
@@ -1030,41 +1030,41 @@ Ví dụ SOAP Envelope chỉ 4 KiB:
 </doc:SubmitBinaryRequest>
 ```
 
-Nhưng MIME part `pdf-42@example.test` dài 100 MiB. Một giới hạn DOM XML node count có thể không phát hiện; phải có **total request/part bytes quota**. Ngược lại, một SOAP XML rất lớn nhưng không có attachment vẫn có thể gây OOM — cần cả hai.
+Yet MIME part `pdf-42@example.test` is 100 MiB. A DOM XML node-count limit will miss it; you need a **total request/part bytes quota**. Conversely, a giant SOAP XML with zero attachments can still trigger OOM—you need both.
 
-### 17.3. Content-ID không làm file được tin cậy
+### 17.3. `Content-ID` Does Not Make a File Trustworthy
 
-`Content-ID` chỉ liên kết một part với tham chiếu. Nó không chứng minh:
+`Content-ID` merely links a part to a reference. It does not prove:
 
-- Binary bytes thuộc khách hàng đang xác thực.
-- File extension hoặc MIME type đúng.
-- Attachment không bị đổi sau khi SOAP Body được ký.
-- Caller có quyền nhập tài liệu vào tenant.
-- File an toàn để parse/scan/extract.
+- Binary bytes belong to the authenticated customer.
+- The file extension or MIME type is genuine.
+- The attachment was not swapped after the SOAP Body was signed.
+- The caller is authorized to upload documents to the tenant.
+- The file is safe to parse, scan, or extract.
 
-Phải có authentication/authorization, content verification và integrity checks theo hợp đồng.
+Enforce authentication/authorization, content verification, and integrity checks per contract.
 
-## 18. WS-Security và kích thước: bảo vệ trước khi phép toán tốn kém
+## 18. WS-Security and Size: Defend Before Expensive Crypto Operations
 
-Một SOAP request có chữ ký WS-Security hợp lệ vẫn có thể rất lớn. Trước khi security layer xác minh xong, parser đã phải đọc đủ một phần của XML, tạo nodes và xử lý canonicalization. Nếu cho kích thước không giới hạn, chữ ký hoặc certificate không cứu được memory.
+A SOAP request with a valid WS-Security signature can still be huge. Before the security layer finishes verifying, the parser has already read part of the XML, created nodes, and run canonicalization. Without size bounds, signatures or certificates cannot save heap memory.
 
-### 18.1. Quy tắc chung
+### 18.1. General Rules
 
-1. **Giới hạn bytes** trước bước SOAP parsing và xác minh chữ ký tốn kém.
-2. Giới hạn XML complexity và số lượng WS-Security header blocks.
-3. Cấu hình WS-Security token/signature/encryption theo security profile được duy trì.
-4. Không chỉ xác minh chữ ký trên một phần SOAP Body rồi tự tin attachments đã có integrity.
-5. Giới hạn dữ liệu **sau decrypt/decompress**, vì plaintext có thể lớn hơn ciphertext/compressed bytes.
-6. Kiểm tra replay, timestamp, nonce và principal theo security policy; **không** dùng message size làm chứng cứ xác thực.
-7. Chặn lộ khác biệt bảo mật thông qua verbose Fault/errors hoặc logs.
+1. **Bound bytes** before expensive SOAP parsing and signature verification.
+2. Cap XML complexity and the number of WS-Security header blocks.
+3. Configure WS-Security tokens, signatures, and encryption per a maintained security profile.
+4. Never verify a signature on part of the SOAP Body and assume attachments have integrity.
+5. Bound data **after decryption/decompression**, since plaintext can be larger than ciphertext/compressed bytes.
+6. Check replay, timestamps, nonces, and principals per security policy; **never** use message size as authentication evidence.
+7. Prevent security-oracle leakage through verbose Faults, errors, or logs.
 
-### 18.2. Ký SOAP Body chưa chắc ký attachment bytes
+### 18.2. Signing the SOAP Body Does Not Automatically Sign Attachment Bytes
 
-Nếu Body được ký chỉ chứa `cid:pdf-42@example.test`, chữ ký có thể bảo vệ tham chiếu nhưng không bao phủ bytes của PDF. Nếu hợp đồng yêu cầu toàn vẹn end-to-end của binary, cần **attachment signature policy** hoặc hash được xác thực/ký và đối chiếu với bytes thực, tùy WS-Security profile.
+If the signed Body contains only `cid:pdf-42@example.test`, the signature protects the reference string, not the PDF bytes. When the contract requires end-to-end binary integrity, enforce an **attachment signature policy** or a signed hash verified against actual bytes per your WS-Security profile.
 
-### 18.3. Authorization không nên làm sau khi lưu file
+### 18.3. Never Authorize Only After Storing the File
 
-Luồng an toàn hơn:
+Safer flow:
 
 ```text
 request body limits
@@ -1076,93 +1076,93 @@ request body limits
   → SOAP response / Fault
 ```
 
-Thứ tự kiểm tra MIME parser, security và application có thể khác theo stack; điều bắt buộc là **không commit hoặc tiết lộ tài nguyên trước khi các điều kiện cần thiết đạt**.
+Exact ordering among MIME parsing, security, and application logic varies by stack; what is mandatory is **never committing or exposing resources before all required checks pass**.
 
-### 18.4. Tại sao vẫn cần TLS/mTLS?
+### 18.4. Why TLS/mTLS Is Still Necessary
 
-TLS/mTLS bảo vệ kênh và có thể xác thực peer ở hop TLS; nhưng không đặt giới hạn kích thước trên heap/CPU sau khi client đã qua TLS. Một đối tác được xác thực **vẫn có thể vô tình gửi payload lỗi** hoặc trở thành nguồn tấn công nếu account bị chiếm.
+TLS/mTLS protects the channel and authenticates the peer at the TLS hop, yet imposes no heap/CPU limits after TLS termination. An authenticated partner can **still send malformed payloads by accident** or become an attack vector if compromised.
 
-## 19. SOAP client cũng cần giới hạn phản hồi
+## 19. SOAP Clients Also Need Response Size Limits
 
-Bài học không chỉ dành cho SOAP endpoint server. `WebServiceTemplate` có thể gọi một service đối tác trả response lớn hoặc malicious.
+This lesson does not apply only to SOAP servers. `WebServiceTemplate` may call a partner service that returns an oversized or malicious response.
 
-### 19.1. Rủi ro đối với client
+### 19.1. Risks to the Client
 
-- Server bị chiếm gửi SOAP Envelope rất lớn.
-- Response `Content-Encoding: gzip` nhỏ trên wire nhưng nở quá ngưỡng trong client.
-- SOAP Fault chứa reason/detail cực dài.
-- MTOM response có nhiều attachments hơn hợp đồng.
-- HTTP redirect không mong muốn tới endpoint khác.
-- Retry tự động nhiều lần nhân chi phí mạng và memory.
+- A compromised server returns a massive SOAP Envelope.
+- A `Content-Encoding: gzip` response looks tiny on the wire yet expands past client budgets.
+- A SOAP Fault carries an absurdly long reason/detail.
+- An MTOM response includes more attachments than permitted by contract.
+- Unwanted HTTP redirects lead to another endpoint.
+- Automatic retries multiply network and memory costs.
 
-**Cần giới hạn size trước khi client message factory nhận/parse response**, hoặc dùng factory đã vá có limit phù hợp; không chỉ kiểm tra `GetOrderResponse` sau khi `marshalSendAndReceive(...)` đã unmarshal toàn bộ.
+**Cap response size before the client message factory receives/parses the response**, or use a patched factory with proper bounds; never rely solely on checking `GetOrderResponse` after `marshalSendAndReceive(...)` already unmarshalled everything.
 
-### 19.2. WebServiceTemplate không phải size firewall
+### 19.2. `WebServiceTemplate` Is Not a Size Firewall
 
-`WebServiceTemplate` điều phối SOAP send/receive, JAXB và Fault, nhưng không tự bảo đảm mọi HTTP sender có bounded response size/decoded-size budget. Xem chính sách của:
+`WebServiceTemplate` orchestrates SOAP send/receive, JAXB, and Faults, but does not guarantee every HTTP sender enforces bounded response/decoded sizes. Audit policies across:
 
-- HTTP client/message sender.
-- Response interception ở transport layer.
-- Message factory của Spring-WS version đang dùng.
-- Gateway/egress proxy nếu có.
+- The HTTP client / message sender.
+- Transport-layer response interception.
+- The Spring-WS message factory in your version.
+- Any gateway/egress proxy.
 - Compression decoders.
-- XML parsers và MTOM attachment consumers.
+- XML parsers and MTOM attachment consumers.
 
-Với Spring-WS 4.1.4, không coi các giới hạn mới của các bản đã vá là hiện hữu. Với 5.0.4/enterprise fixed release, kiểm tra `maxMessageSize` và kích thước legitimate responses theo tài liệu của bản đó.
+On Spring-WS 4.1.4, do not assume limits from patched releases exist. On 5.0.4/enterprise-fixed releases, verify `maxMessageSize` and valid response sizes per that release's docs.
 
-### 19.3. Timeout không phải size limit
+### 19.3. Timeouts Are Not Size Limits
 
-Connect timeout, read timeout và overall deadline giúp giảm việc giữ socket quá lâu, nhưng server có thể gửi 1 GiB rất nhanh trước timeout. Do vậy **timeout, byte quota, concurrency và parser budget** phải cùng tồn tại.
+Connect timeouts, read timeouts, and overall deadlines stop sockets from hanging indefinitely, yet a server can stream 1 GiB very quickly before timeout. Therefore **timeouts, byte quotas, concurrency limits, and parser budgets** must work together.
 
-## 20. Giới hạn bộ nhớ và đồng thời ở cấp hệ thống
+## 20. System-Wide Memory and Concurrency Limits
 
-Đặt `maxBodySize=12MiB` nhưng cho 2.000 concurrent uploads là một dạng cấu hình không có ngân sách tổng thể.
+Setting `maxBodySize=12MiB` while allowing 2,000 concurrent uploads lacks an overall capacity budget.
 
-### 20.1. Tính capacity theo tầng
+### 20.1. Calculate Capacity by Layer
 
-Các yếu tố phải ghi nhận:
+Account for:
 
-- Request content đã được proxy buffer trong RAM/disk bao nhiêu?
-- SOAP parser có dựng DOM toàn bộ hay streaming?
-- WS-Security có tạo bản sao/canonicalization buffers không?
-- JAXB có materialize `byte[]` hoặc `DataHandler`?
-- MIME implementation spool attachment ra disk hay giữ trong RAM?
-- File decoder ZIP/Office/PDF có tạo object graphs/temporary files?
-- Response được lưu trong memory trước khi gửi không?
-- Maximum concurrent requests và queued tasks là bao nhiêu?
+- How much request data the proxy buffers in RAM/disk.
+- Whether the SOAP parser builds a full DOM or streams.
+- Whether WS-Security allocates copies or canonicalization buffers.
+- Whether JAXB materializes `byte[]` or `DataHandler`.
+- Whether the MIME implementation spools attachments to disk or holds them in RAM.
+- Whether ZIP/Office/PDF decoders build object graphs or temp files.
+- Whether responses buffer in memory before sending.
+- Maximum concurrent requests and queued tasks.
 
-### 20.2. Dùng queue/semaphore/capacity limit
+### 20.2. Use Queues, Semaphores, and Capacity Caps
 
-Bảo vệ vận hành có thể gồm:
+Operational protections can include:
 
-- Concurrency limit tổng và giới hạn upload slots riêng.
-- Per-tenant quotas/rate limits.
-- Bounded queue, overload shedding (HTTP 429/503 theo policy).
-- Max temp disk size và cleanup job.
-- Backpressure khi storage/scanner chậm.
-- Per-request deadline; không chạy extraction vô hạn.
-- Heap alerting, GC monitoring và memory pressure thresholds.
+- Total concurrency caps and dedicated upload slot caps.
+- Per-tenant quotas and rate limits.
+- Bounded queues and overload shedding (HTTP 429/503 per policy).
+- Maximum temp disk size and scheduled cleanup jobs.
+- Backpressure when storage or scanners slow down.
+- Per-request deadlines; never run unbounded extractions.
+- Heap alerting, GC monitoring, and memory-pressure thresholds.
 
-**Không tự tạo một ThreadLocal/Map global giữ toàn bộ SOAP attachments** làm cache per-request. Dữ liệu nhạy cảm và memory có thể rò giữa requests.
+**Never build a global `ThreadLocal`/Map retaining full SOAP attachments** as a per-request cache. Sensitive data and memory can leak across requests.
 
-## 21. Phản hồi lỗi: 413, SOAP Fault hay lỗi bảo mật?
+## 21. Error Responses: 413, SOAP Fault, or Security Error?
 
-Một size limit có thể được phát hiện ở các điểm khác nhau, nên cách phản hồi cũng khác.
+Size limits trip at different layers, so responses differ.
 
-| Điểm phát hiện | Thông điệp có thể trả | Có SOAP Fault không? |
+| Detection Point | Possible Response | SOAP Fault Present? |
 | --- | --- | --- |
-| Gateway/HTTP connector trước SOAP parse | HTTP **413 Content Too Large**, có thể đóng kết nối. | Không mặc định. |
-| TLS/mTLS handshake | TLS/network error. | Không có SOAP Envelope. |
-| Message factory chặn oversized SOAP | Transport/SOAP parse error theo implementation. | Không bảo đảm. |
-| XML parser từ chối DTD/entity/depth | Parser/protocol exception. | Chỉ nếu framework tạo Fault phù hợp sau đó. |
-| MIME parser từ chối boundary/part count | MIME/protocol failure. | Không bảo đảm. |
-| Endpoint đọc attachment và thấy file vượt quota | Domain/application validation exception. | Có thể map thành typed SOAP Fault nếu dispatcher/resolver được dùng. |
-| WS-Security invalid | Security fault/rejection theo security profile. | Tùy stack, không map thành lỗi size nghiệp vụ. |
-| SOAP client nhận response oversized | Client transport/message parse exception. | Không nhất thiết có SOAP Fault để giải mã. |
+| Gateway/HTTP connector before SOAP parse | HTTP **413 Content Too Large**, may close connection. | Not by default. |
+| TLS/mTLS handshake | TLS/network error. | No SOAP Envelope. |
+| Message factory blocks oversized SOAP | Transport/SOAP parse error per implementation. | Not guaranteed. |
+| XML parser rejects DTD/entity/depth | Parser/protocol exception. | Only if framework later constructs an appropriate Fault. |
+| MIME parser rejects boundary/part count | MIME/protocol failure. | Not guaranteed. |
+| Endpoint reads attachment and exceeds quota | Domain/application validation exception. | May map to typed SOAP Fault if dispatcher/resolver runs. |
+| Invalid WS-Security | Security fault/rejection per security profile. | Stack-dependent; do not map to business size error. |
+| SOAP client receives oversized response | Client transport/message parse exception. | Not necessarily a SOAP Fault to decode. |
 
-### 21.1. Không bắt mọi lỗi rồi trả SOAP 200
+### 21.1. Never Catch Errors and Return SOAP 200
 
-Đừng viết:
+Never write:
 
 ```java
 catch (Exception ignored) {
@@ -1170,27 +1170,27 @@ catch (Exception ignored) {
 }
 ```
 
-Cách đó che lỗi giới hạn, gây sai trạng thái nghiệp vụ, có thể dẫn đến client retry/lưu file trùng và làm audit trail vô nghĩa.
+That hides limit violations, corrupts business state, triggers client retries or duplicate saves, and breaks audit trails.
 
-Nếu request bị chặn sau khi một phần file đã được ghi vào quarantine, **rollback/cleanup** trước khi trả lỗi. Nếu đã có side effect commit, cần idempotency/reconciliation riêng; SOAP Fault không tự undo giao dịch.
+If a request is rejected after partially writing a file to quarantine, **roll back/clean up** before returning an error. If side effects already committed, handle uncertainty via idempotency/reconciliation; a SOAP Fault does not undo committed transactions.
 
-### 21.2. Chú ý thông tin công khai
+### 21.2. Watch Public Error Details
 
-Fault reason nên ổn định như `Attachment exceeds allowed size` hoặc `Invalid document` theo hợp đồng. Không trả:
+Fault reasons should stay stable like `Attachment exceeds allowed size` or `Invalid document` per contract. Never return:
 
-- Đường dẫn file tạm hoặc tên mount.
-- Stack trace, SQL host, token hoặc private key.
-- Tên antivirus engine/chi tiết rule nội bộ không cần thiết.
-- Danh sách tài nguyên của tenant khác.
-- Toàn XML payload hoặc bytes ZIP lỗi.
+- Temp file paths or mount names.
+- Stack traces, SQL hosts, tokens, or private keys.
+- Antivirus engine names or unnecessary internal rule details.
+- Lists of other tenants' resources.
+- Full XML payloads or corrupt ZIP bytes.
 
-Server log có thể ghi loại giới hạn bị chạm và correlation ID, nhưng vẫn phải giữ mức tối thiểu, masking và retention.
+Server logs may record the tripped limit type and correlation ID while enforcing minimization, masking, and retention.
 
-## 22. Quan sát: đo từng ngưỡng chứ không chỉ HTTP status
+## 22. Observability: Measure Every Threshold, Not Just HTTP Status
 
-Để biết defense-in-depth có hoạt động, nên có metrics theo từng tầng.
+To verify defense-in-depth works, emit metrics per layer.
 
-### 22.1. Dữ liệu log tối thiểu
+### 22.1. Minimal Log Fields
 
 ```text
 requestId=3ed3...
@@ -1204,7 +1204,7 @@ configuredLimitBytes=12582912
 httpStatus=413
 ```
 
-Một ví dụ khác:
+Another example:
 
 ```text
 requestId=3ed3...
@@ -1216,26 +1216,26 @@ attachmentOrdinal=2
 configuredLimitBytes=33554432
 ```
 
-Đây là **format minh họa**. Đừng log raw attachment, WS-Security headers, authentication token, full filename hoặc tenant/user IDs không cần thiết.
+This is an **illustrative format**. Never log raw attachments, WS-Security headers, authentication tokens, full filenames, or unnecessary tenant/user IDs.
 
-### 22.2. Những metric hữu ích
+### 22.2. Useful Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `soap_http_body_rejected_total` | Request bị chặn sớm ở HTTP/gateway. |
-| `soap_mime_part_limit_rejected_total` | Message có nhiều parts hoặc part quá lớn. |
-| `soap_xml_complexity_rejected_total` | Depth/node/entity/text vượt budget. |
-| `soap_decode_limit_rejected_total` | Gzip/ZIP/extracted data vượt quota. |
-| `soap_message_factory_rejected_total` | Message factory reject message oversized khi đã hỗ trợ. |
-| `soap_inflight_requests` | Quan sát concurrency. |
-| `soap_temp_disk_bytes` | Phát hiện spool/quarantine disk pressure. |
-| `soap_request_duration_seconds` | Phân tích timeout và CPU under load. |
+| `soap_http_body_rejected_total` | Requests blocked early at HTTP/gateway. |
+| `soap_mime_part_limit_rejected_total` | Messages with too many parts or oversized parts. |
+| `soap_xml_complexity_rejected_total` | Depth/node/entity/text budget violations. |
+| `soap_decode_limit_rejected_total` | Gzip/ZIP/extracted data exceeding quotas. |
+| `soap_message_factory_rejected_total` | Message factory rejecting oversized messages where supported. |
+| `soap_inflight_requests` | Concurrency visibility. |
+| `soap_temp_disk_bytes` | Spool/quarantine disk pressure detection. |
+| `soap_request_duration_seconds` | Timeout and CPU-under-load analysis. |
 
-Giữ metric labels có **cardinality giới hạn** (operation đã chuẩn hóa, loại limit, result). Không dùng raw Content-ID, filename, exception message hoặc request UUID làm label.
+Keep metric labels **low-cardinality** (normalized operation, limit kind, result). Never use raw `Content-ID`, filename, exception message, or request UUID as labels.
 
-## 23. Unit test cho giới hạn bytes bằng JUnit 5
+## 23. Unit Testing Byte Limits with JUnit 5
 
-Hãy test hàm `BoundedStreamCopy` độc lập, không cần SOAP server.
+Test `BoundedStreamCopy` independently without needing a SOAP server.
 
 **`BoundedStreamCopyTest.java`**:
 
@@ -1281,8 +1281,8 @@ class BoundedStreamCopyTest {
                         new ByteArrayInputStream(payload),
                         output, 5));
 
-        // Không được commit output khi copy thất bại.
-        // Ví dụ này dùng output tạm trong memory chỉ để test.
+        // Output must never be committed when copy fails.
+        // This example uses an in-memory buffer solely for testing.
     }
 
     @Test
@@ -1296,23 +1296,23 @@ class BoundedStreamCopyTest {
 }
 ```
 
-### 23.1. Test boundary values
+### 23.1. Boundary Value Testing
 
-Với một ngưỡng `L`, nên kiểm tra:
+For a limit `L`, test:
 
-- `L - 1` bytes: chấp nhận.
-- `L` bytes: chấp nhận.
-- `L + 1` bytes: từ chối.
-- Empty stream và zero limit.
-- Stream chỉ trả từng byte hoặc trả chunks nhỏ.
-- I/O exception giữa chừng và cleanup temp file.
-- Nhiều luồng concurrent cùng dùng utility, không có shared mutable request state.
+- `L - 1` bytes: accepted.
+- `L` bytes: accepted.
+- `L + 1` bytes: rejected.
+- Empty stream and zero limit.
+- Streams returning 1 byte or small chunks at a time.
+- Mid-stream I/O exceptions and temp-file cleanup.
+- Concurrent threads sharing the utility with zero shared mutable request state.
 
-**Không dùng test này để kết luận gateway đã giới hạn raw request.** Đây chỉ là unit test ở nơi application sở hữu stream.
+**Never use this test to conclude the gateway bounds raw requests.** This only unit-tests code where the application already owns the stream.
 
-### 23.2. Test gzip: ngưỡng sau giải nén
+### 23.2. Testing Gzip: Post-Decompression Threshold
 
-Dùng bộ dữ liệu test **nhỏ, hữu hạn**; không cần tạo ZIP bomb cỡ GB.
+Use **small, finite** test datasets; no gigabyte ZIP bombs needed.
 
 ```java
 @Test
@@ -1326,7 +1326,7 @@ void rejectsExpandedGzipOverBudget() throws Exception {
         gzip.write(plain);
     }
 
-    // Dù encoded rất ngắn, decoded budget chỉ 4 KiB.
+    // Even though encoded bytes are tiny, decoded budget is only 4 KiB.
     Path dir = Files.createTempDirectory("gzip-limits-test-");
     try {
         assertThrows(IOException.class, () ->
@@ -1345,331 +1345,328 @@ void rejectsExpandedGzipOverBudget() throws Exception {
 }
 ```
 
-Đây là **method bổ sung** vào class test trước; thêm các imports `java.nio.file.Path`, `java.nio.file.Files` và `java.io.ByteArrayOutputStream`. Nó chứng minh **output budget chặn trước khi tạo file hoàn chỉnh**, nhưng vẫn chưa xác minh HTTP `Content-Encoding` path của SOAP service.
+This is an **additional method** for the previous test class; add imports `java.nio.file.Path`, `java.nio.file.Files`, and `java.io.ByteArrayOutputStream`. It proves **the output budget aborts before writing a complete file**, though it does not yet test the SOAP service's HTTP `Content-Encoding` path.
 
-## 24. Integration test qua HTTP/SOAP thật
+## 24. Integration Testing Over Real HTTP/SOAP
 
-`MockWebServiceClient` và `MockWebServiceServer` hữu ích để kiểm tra QName, XSD, JAXB, SOAP Fault và message callbacks. Nhưng chúng **không chứng minh** ingress body limit, HTTP chunking, MIME wire boundaries, compression proxy hoặc mTLS thực sự đúng.
+`MockWebServiceClient` and `MockWebServiceServer` are useful for QNames, XSDs, JAXB, SOAP Faults, and message callbacks. Yet they **do not verify** ingress body limits, HTTP chunking, MIME wire boundaries, compression proxies, or mTLS.
 
-### 24.1. Kịch bản cần có server test cục bộ/được phép
+### 24.1. Scenarios Requiring a Local / Authorized Test Server
 
-1. HTTP request SOAP 1.1 nhỏ hợp lệ → operation chạy và có response đúng WSDL.
-2. Payload **đúng giới hạn** → chấp nhận khi contract cho phép.
-3. Payload vượt limit một byte → HTTP 413/exception theo điểm chặn đã cấu hình.
-4. Request chunked không có `Content-Length` → vẫn bị chặn khi bytes vượt giới hạn.
-5. SOAP 1.2 `application/soap+xml` → giới hạn hoạt động giống SOAP 1.1.
-6. `Content-Encoding: gzip` nhỏ nhưng decoded body vượt giới hạn → reject tại decoder boundary.
-7. `multipart/related` có MTOM attachment vượt giới hạn từng part/tổng → reject trước business side effects.
-8. Nhiều attachments nhỏ vượt `N_parts` → reject theo part count.
-9. XML sâu hoặc DTD/entity payload không tin cậy → parser/security reject mà không làm process OOM.
-10. ZIP có nhiều entries hoặc tổng extracted bytes vượt ngưỡng → quarantine cleanup.
-11. Payload có WS-Security chữ ký hợp lệ nhưng file quá lớn → size guard vẫn reject.
-12. Payload sai chữ ký nhưng đúng size → security policy reject.
-13. Service downstream trả compressed SOAP response quá lớn → client giới hạn response.
-14. 10–20 requests đồng thời ở gần ngưỡng → heap/temp disk/latency không vượt capacity.
-15. Gateway → backend cùng áp policy và không có đường bypass.
+1. Small valid SOAP 1.1 HTTP request → operation runs and returns WSDL-compliant response.
+2. Payload **exactly at limit** → accepted when contract allows.
+3. Payload one byte over limit → HTTP 413 or exception at configured guard.
+4. Chunked request lacking `Content-Length` → still blocked once bytes exceed limit.
+5. SOAP 1.2 `application/soap+xml` → limits enforce identically to SOAP 1.1.
+6. Small `Content-Encoding: gzip` whose decoded body exceeds limit → rejected at decoder boundary.
+7. `multipart/related` with MTOM attachment exceeding per-part/total cap → rejected before business side effects.
+8. Many tiny attachments exceeding `N_parts` → rejected by part count.
+9. Deep XML or untrusted DTD/entity payload → rejected by parser/security without OOM.
+10. ZIP exceeding entry count or total extracted bytes → quarantined and cleaned up.
+11. Valid WS-Security signature yet oversized file → size guard still rejects.
+12. Invalid signature yet valid size → security policy rejects.
+13. Downstream service returning oversized compressed SOAP response → client bounds response.
+14. 10–20 concurrent requests near threshold → heap/temp disk/latency stay within capacity.
+15. Gateway → backend enforce aligned policies with zero bypass paths.
 
-**Ghi chú:** HTTP status cụ thể có thể khác nếu request bị chặn trước/sau SOAP parser. Test phải xác định **boundary expected** và việc endpoint/application service **không tạo side effect**, không chỉ kiểm tra một status code.
+**Note:** exact HTTP statuses can vary depending on whether rejection happens before or after the SOAP parser. Tests must verify **the expected boundary** and that endpoints/application services **cause zero side effects**, rather than checking a single status code alone.
 
-### 24.2. Trường hợp chưa có SOAP Fault
+### 24.2. Cases Where No SOAP Fault Exists
 
-Nếu gateway trả 413 trước khi request vào `MessageDispatcherServlet`, client có thể nhận HTTP response không chứa SOAP Envelope. Một Spring-WS SOAP client phải phân biệt:
+If the gateway returns 413 before the request reaches `MessageDispatcherServlet`, the client receives an HTTP response containing no SOAP Envelope. A Spring-WS SOAP client must distinguish:
 
 ```text
 HTTP 413 / network termination
-  != SOAP Fault hợp đồng
+  != contract SOAP Fault
   != SOAP validation exception
-  != lỗi nghiệp vụ UploadDocument
+  != UploadDocument business error
 ```
 
-Không viết một test mock kỳ vọng typed SOAP Fault cho chính lỗi đã bị chặn **trước** SOAP message factory.
+Do not write a mock test expecting a typed SOAP Fault for errors blocked **ahead of** the SOAP message factory.
 
-### 24.3. Khi kiểm thử multipart wire
+### 24.3. Testing Wire-Level Multipart
 
-Kiểm tra HTTP `Content-Type`, `boundary`, `start` và root `Content-ID`, số MIME parts, per-part headers và bytes. Dùng MIME parser phù hợp; không `String.split("--boundary")` trên data nhị phân. Nếu outer `Content-Encoding` là gzip, xác nhận decoder được áp **trước** MIME parser theo chính sách và cả hai lớp size limit hoạt động.
+Verify HTTP `Content-Type`, `boundary`, `start`, root `Content-ID`, MIME part counts, per-part headers, and bytes. Use a proper MIME parser; never `String.split("--boundary")` on binary data. When outer `Content-Encoding` is gzip, confirm decoding occurs **before** the MIME parser per policy and both limit layers work.
 
-## 25. Ma trận tình huống kiểm thử bảo mật và hồi quy
+## 25. Security and Regression Test Matrix
 
-| ID | Dữ liệu đầu vào/điều kiện | Kết quả mong muốn |
+| ID | Input / Condition | Expected Outcome |
 | --- | --- | --- |
-| T01 | SOAP Body nhỏ, không attachment | Response hợp lệ theo XSD/WSDL. |
-| T02 | SOAP request `L_http + 1` byte có Content-Length | Bị từ chối sớm, không parse/store. |
-| T03 | Chunked SOAP request vượt body quota | Vẫn bị từ chối dù không có Content-Length. |
-| T04 | HTTP/2 request lớn rồi downgrade H1 | Gateway vẫn enforce limit, framing hợp lệ. |
-| T05 | Compressed 1 MiB, decoded 18 MiB > `L_decoded` | Bị từ chối ở decoded-size boundary. |
-| T06 | gzip cắt thiếu trailer/CRC không hợp lệ | Bị từ chối, cleanup tệp tạm. |
-| T07 | MIME root 5 KiB, attachment 20 MiB > per-part limit | Chặn toàn request, không lưu file. |
-| T08 | 20 MIME parts, mỗi part nhỏ | Chặn vì count limit. |
-| T09 | Multipart/related boundary lỗi | MIME parser từ chối an toàn. |
-| T10 | `xop:Include` trỏ tới Content-ID thiếu | Từ chối, không dereference URL. |
-| T11 | Hai MIME parts cùng Content-ID | Từ chối ambiguity theo profile. |
-| T12 | SOAP XML có DTD/external entity | XML security layer từ chối; không fetch file/network. |
-| T13 | SOAP XML depth 65 với policy depth 64 | Chặn ở complexity guard trước logic nghiệp vụ. |
-| T14 | SOAP XML có quá nhiều attributes/nodes | Chặn theo budget, không OOM. |
-| T15 | Archive 2 MiB giải ra 40 MiB > 32 MiB | Chặn extraction và cleanup. |
-| T16 | Archive có 101 entries (limit 100) | Chặn entry-count budget. |
-| T17 | Archive entry có `../secret` | Không ghi ngoài quarantine, trả lỗi an toàn. |
-| T18 | Content-Type khai PDF nhưng bytes là ZIP | File-type policy từ chối hoặc xử lý đúng profile. |
-| T19 | WS-Security signature hợp lệ, size vượt ngưỡng | Vẫn bị chặn size, không business side effects. |
-| T20 | WS-Security signature sai, size dưới ngưỡng | Security layer từ chối. |
-| T21 | SOAP client nhận Fault XML rất lớn | Response size guard hoạt động, không OOM. |
-| T22 | SOAP request thiếu authenticated principal | Không được ghi file dù size hợp lệ. |
-| T23 | Request đã lưu tệp tạm rồi phát sinh IOException | Tệp tạm được cleanup, chưa commit. |
-| T24 | Retry SubmitDocument sau timeout | Không nhân đôi side effects nhờ idempotency policy. |
-| T25 | Spring-WS 4.1.4 trước ingress gateway | Upstream body limit bảo vệ trước message factory. |
-| T26 | Spring-WS bản đã vá, message > default 10 MB | Factory từ chối hoặc cấu hình maxMessageSize có chủ đích. |
-| T27 | Multipart package tới qua route bypass gateway | Bị chặn bởi network policy/connector hoặc không truy cập được. |
-| T28 | 8 uploads đồng thời ở gần ngưỡng | Concurrency/temp disk budgets giữ hệ thống ổn định. |
+| T01 | Small SOAP Body, no attachments | Valid response per XSD/WSDL. |
+| T02 | SOAP request `L_http + 1` bytes with `Content-Length` | Rejected early, never parsed or stored. |
+| T03 | Chunked SOAP request exceeding body quota | Rejected even without `Content-Length`. |
+| T04 | Large HTTP/2 request downgraded to H1 | Gateway enforces limit with valid framing. |
+| T05 | Compressed 1 MiB, decoded 18 MiB > `L_decoded` | Rejected at decoded-size boundary. |
+| T06 | Truncated gzip missing trailer or invalid CRC | Rejected, temp file cleaned up. |
+| T07 | 5 KiB MIME root, 20 MiB attachment > per-part limit | Whole request rejected, nothing saved. |
+| T08 | 20 small MIME parts | Blocked by part-count limit. |
+| T09 | Malformed `multipart/related` boundary | Safely rejected by MIME parser. |
+| T10 | `xop:Include` pointing to missing `Content-ID` | Rejected, never dereferences URL. |
+| T11 | Two MIME parts sharing the same `Content-ID` | Ambiguity rejected per profile. |
+| T12 | SOAP XML with DTD/external entity | Rejected by XML security layer; zero file/network fetches. |
+| T13 | SOAP XML depth 65 against policy depth 64 | Blocked by complexity guard before business logic. |
+| T14 | SOAP XML with excessive attributes/nodes | Blocked by budget without OOM. |
+| T15 | 2 MiB archive unpacking to 40 MiB > 32 MiB | Extraction aborted and cleaned up. |
+| T16 | Archive with 101 entries (limit 100) | Blocked by entry-count budget. |
+| T17 | Archive entry with `../secret` | Never written outside quarantine; safe error returned. |
+| T18 | `Content-Type` claims PDF, bytes are ZIP | Rejected or handled strictly per file-type policy. |
+| T19 | Valid WS-Security signature, size over limit | Still rejected by size guard; zero business side effects. |
+| T20 | Invalid WS-Security signature, size under limit | Rejected by security layer. |
+| T21 | SOAP client receives huge Fault XML | Response size guard stops it without OOM. |
+| T22 | SOAP request missing authenticated principal | Never writes files even if size is valid. |
+| T23 | Request writes temp file then hits `IOException` | Temp file cleaned up, nothing committed. |
+| T24 | Retry `SubmitDocument` after timeout | Idempotency policy prevents duplicate side effects. |
+| T25 | Spring-WS 4.1.4 behind ingress gateway | Upstream body limit protects ahead of message factory. |
+| T26 | Patched Spring-WS, message > default 10 MB | Factory rejects or `maxMessageSize` tuned deliberately. |
+| T27 | Multipart payload sent via gateway-bypass route | Blocked by network policy/connector or unreachable. |
+| T28 | 8 concurrent uploads near threshold | Concurrency/temp-disk budgets keep system stable. |
 
-**Cần ghi rõ phạm vi:** các kiểm thử trên mang tính đặc tả, **không phải kết quả đã chạy** trong bài này. Test negative về HTTP framing/XML nên chạy ở sandbox hoặc môi trường kiểm soát, không gửi payload gây DoS tới đối tác hay production.
+**Scope note:** these test cases are specifications, **not executed test results** in this lesson. Negative tests on HTTP framing/XML should run in sandboxes or controlled environments; never send DoS-like payloads to partners or production.
 
-## 26. Chẩn đoán lỗi theo điểm vượt giới hạn
+## 26. Diagnosing Failures by Exceeded Boundary
 
-| Triệu chứng | Điểm nghi vấn | Hướng điều tra |
+| Symptom | Suspected Boundary | Investigation Direction |
 | --- | --- | --- |
-| HTTP 413 trước khi ứng dụng log operation | Gateway/connector body limit. | Request size, route, proxy logs, không chờ SOAP Fault. |
-| SOAP parser OOM với XML lớn | Message factory thiếu limit hoặc limit quá cao. | Kiểm tra Spring-WS version/CVE, ingress size cap, heap profile. |
-| Request 1 MiB nhưng backend OOM | Gzip/entity expansion/archive bomb hoặc concurrency. | So encoded/decoded/extracted budgets và parser settings. |
-| Chunked request vượt limit nhưng vẫn qua | Chỉ check Content-Length. | Đếm bytes thực và test chunked. |
-| MTOM 100 MiB đi qua dù SOAP Body 4 KiB | Chỉ giới hạn XML root/XSD facets. | Thêm total multipart/per-part limit trước MIME buffering. |
-| Spring Boot multipart props không tác dụng | SOAP `multipart/related` không đi qua form-data multipart parser. | Kiểm tra actual Servlet/SAJJ MIME path và ingress. |
-| After upgrade Spring-WS upload > 10 MB bị lỗi | Message factory bản đã vá có default bound. | Kiểm tra maxMessageSize, cùng upstream/temp quotas. |
-| XML parse lỗi ngay khi có DOCTYPE | DTD policy đang từ chối. | Đây là hành vi mong muốn với XML không tin cậy. |
-| ZIP scan treo CPU lâu | Extracted bytes/entries/nesting/time limits thiếu. | Bounded stream, deadline, entry count. |
-| Disk tạm đầy dù max attachment 8 MiB | Nhiều parts/concurrency, orphaned temp files. | Total budget + cleanup + temp disk quotas. |
-| XML signed Body hợp lệ nhưng file bị sửa | Attachment bytes chưa được integrity-check. | Attachment signatures hoặc signed hash verified. |
-| SOAP client bị OOM khi nhận response | Client-side response factory/sender không có bound. | Size guard trước unmarshal, upgrade/version. |
-| MockWebServiceClient pass, HTTP runtime fail | Test mock không đi qua gateway/parser transport thật. | Integration test HTTP/HTTPS/multipart/Content-Encoding. |
-| HTTP 502 sau khi upstream abort | Proxy/connector xử lý oversized body hoặc connection close. | Logs hai hop, framing, retry/idempotency. |
-| File được lưu dù upload bị chặn | Side effects diễn ra trước validation/commit. | Quarantine, authorization, transaction boundary. |
+| HTTP 413 before app logs operation | Gateway/connector body limit. | Request size, route, proxy logs; do not expect a SOAP Fault. |
+| SOAP parser OOM on large XML | Message factory missing limit or limit too high. | Check Spring-WS version/CVE, ingress size cap, heap profile. |
+| 1 MiB request causes backend OOM | Gzip/entity expansion/archive bomb or concurrency. | Compare encoded/decoded/extracted budgets and parser settings. |
+| Chunked over-limit request slips through | Checked only `Content-Length`. | Count actual bytes read and test chunked requests. |
+| 100 MiB MTOM passes despite 4 KiB SOAP Body | Bounded only XML root/XSD facets. | Add total multipart/per-part limits before MIME buffering. |
+| Spring Boot multipart props have no effect | SOAP `multipart/related` skips form-data multipart parser. | Inspect actual Servlet/SAAJ MIME path and ingress. |
+| After Spring-WS upgrade, uploads > 10 MB fail | Patched message factory enforces new default bound. | Adjust `maxMessageSize` alongside upstream/temp quotas. |
+| XML parse fails immediately on DOCTYPE | DTD policy rejecting. | Expected behavior for untrusted XML. |
+| ZIP scan hangs CPU | Missing extracted bytes/entries/nesting/time limits. | Enforce bounded streams, deadlines, entry counts. |
+| Temp disk fills despite 8 MiB attachment cap | Many parts/concurrency or orphaned temp files. | Aggregate budget + cleanup + temp disk quotas. |
+| Signed XML Body valid yet file tampered | Attachment bytes never integrity-checked. | Enforce attachment signatures or signed hash verification. |
+| SOAP client OOMs on response | Client-side response factory/sender unbounded. | Enforce size guards before unmarshalling; check version/upgrade. |
+| `MockWebServiceClient` passes, HTTP runtime fails | Mock skips gateway/wire transport parser. | Run HTTP/HTTPS/multipart/`Content-Encoding` integration tests. |
+| HTTP 502 after upstream aborts | Proxy/connector handling oversized body or connection reset. | Check logs on both hops, framing, retries/idempotency. |
+| File saved even though upload was rejected | Side effects ran before validation/commit. | Enforce quarantine, authorization, transaction boundaries. |
 
-### 26.1. Quy trình điều tra có hệ thống
+### 26.1. Systematic Investigation Flow
 
 ```text
-1. Request đến từ nguồn nào? HTTP / JMS / scheduled / downstream client?
-2. Có gateway/body limit trước message factory không?
-3. HTTP framing: Content-Length / chunked / HTTP/2?
-4. Content-Encoding có bị giải nén ở đâu?
-5. MIME root/part count/per-part size/total size được kiểm tra chưa?
-6. SOAP parser có giới hạn bytes/depth/DTD/entity expansion chưa?
-7. WS-Security và JAXB có tạo thêm memory/CPU cost không?
-8. File attachment có được giải nén/scan trong budget không?
-9. Side effect có xảy ra trước khi lỗi được phát hiện không?
-10. HTTP 413 / SOAP Fault / transport exception gửi về client là gì?
-11. Metrics về concurrency, memory, temp disk, latency có tăng bất thường?
-12. Có regression test cho đúng boundary của stack/version không?
+1. Where did the request enter? HTTP / JMS / scheduled / downstream client?
+2. Is there a gateway/body limit ahead of the message factory?
+3. What HTTP framing is used: Content-Length / chunked / HTTP/2?
+4. Where is Content-Encoding decoded, if anywhere?
+5. Are MIME root, part count, per-part size, and total size checked?
+6. Does the SOAP parser enforce byte, depth, DTD, and entity expansion caps?
+7. Do WS-Security and JAXB add significant memory/CPU overhead?
+8. Are file attachments unpacked/scanned within budgets?
+9. Did any side effect occur before the error was detected?
+10. What HTTP 413 / SOAP Fault / transport exception reached the client?
+11. Did concurrency, memory, temp disk, or latency metrics spike?
+12. Is there a regression test covering that exact stack/version boundary?
 ```
 
-## 27. Các anti-pattern cần tránh
+## 27. Anti-Patterns to Avoid
 
-### 27.1. “Content-Length <= 10 MB thì chắc chắn an toàn”
+### 27.1. "Content-Length <= 10 MB Means It's Definitely Safe"
 
-Sai vì chunked có thể không có CL, gzip nở sau decode và MIME/ZIP/XML parsing có thể khuếch đại dữ liệu. CL cũng không đo Java object graph.
+False: chunked bodies may lack CL, gzip expands on decode, and MIME/ZIP/XML parsing can amplify size. Nor does CL measure Java object graphs.
 
-### 27.2. “XSD `maxLength` chặn SOAP request quá lớn”
+### 27.2. "XSD `maxLength` Blocks Oversized SOAP Requests"
 
-XSD chỉ áp các facet đã định nghĩa cho XML values/structure **khi schema validation thực sự chạy**. HTTP/MIME/WS-Security Header và chi phí trước validation cần giới hạn độc lập.
+XSD enforces facets only on defined XML values/structure **once schema validation runs**. HTTP, MIME, WS-Security Headers, and pre-validation parsing need independent caps.
 
-### 27.3. “`spring.servlet.multipart.max-request-size` bảo vệ MTOM”
+### 27.3. "`spring.servlet.multipart.max-request-size` Protects MTOM"
 
-Không được mặc định như vậy. SOAP `multipart/related` có đường parser khác form-data upload. Test endpoint thật và limit trước SOAP message factory.
+Do not assume that. SOAP `multipart/related` follows a different parser path than form-data uploads. Test the real endpoint and bound ahead of the SOAP message factory.
 
-### 27.4. “Dùng `PayloadValidatingInterceptor` là đủ chống OOM”
+### 27.4. "Using `PayloadValidatingInterceptor` Prevents OOM"
 
-Interceptor thường chạy sau khi message factory đã parse SOAP message; nếu OOM xảy ra trước đó, nó không thể giúp. Upgrade/fix ingress limit là tuyến phòng thủ sớm.
+Interceptors usually run after the message factory parsed the SOAP message; if OOM happens earlier, they cannot help. Upgrade and enforce ingress limits upfront.
 
-### 27.5. “Bật WS-Security là không bị XML bomb”
+### 27.5. "Enabling WS-Security Stops XML Bombs"
 
-Chữ ký có thể tốn thêm CPU/canonicalization; size và parser limits phải chạy ở điểm thích hợp trước phép toán tốn kém, authentication không thay size quota.
+Signatures add CPU/canonicalization cost; size and parser limits must run ahead of expensive crypto, and authentication never replaces size quotas.
 
-### 27.6. “Gzip output đo cuối cùng là đủ”
+### 27.6. "Measuring Gzip Output at the End Is Enough"
 
-Sai: nếu giải nén vô hạn rồi mới đo sẽ OOM/disk exhaustion. Kiểm tra output budget **trong lúc đọc**, ratio chỉ là lớp phụ.
+False: unbounded decompression before measuring causes OOM or disk exhaustion. Enforce output budgets **while reading**, using ratios only as secondary guards.
 
-### 27.7. “Thấy `Attachment.getSize() == -1` thì bỏ kiểm tra”
+### 27.7. "Skip Checking When `Attachment.getSize() == -1`"
 
-Size metadata có thể không xác định. Đếm bytes thật khi stream, đồng thời có limit ở ingress để tránh materialization trước endpoint.
+Size metadata can be unknown. Count actual bytes while streaming, paired with ingress caps to avoid pre-endpoint materialization.
 
-### 27.8. “Mỗi ZIP entry < 8 MiB nên tổng an toàn”
+### 27.8. "Each ZIP Entry < 8 MiB Means the Total Is Safe"
 
-Nhiều entries nhỏ vượt tổng budget. Áp per-entry, aggregate, count và nesting limits; không trích xuất thẳng vào filesystem.
+Many small entries exceed aggregate budgets. Enforce per-entry, aggregate, count, and nesting caps; never extract straight to the target filesystem.
 
-### 27.9. “Tăng `maxMessageSize` đến vô hạn để hỗ trợ MTOM”
+### 27.9. "Set `maxMessageSize` to Unlimited to Support MTOM"
 
-Điều đó triệt tiêu lớp phòng thủ vừa được thêm ở bản vá và có thể làm hỏng capacity. Chỉ tăng theo hợp đồng và test với workload hợp lệ.
+That negates the protection introduced in patched releases and risks capacity collapse. Set finite limits aligned with contracts and test valid workloads.
 
-### 27.10. “Test mock đã xác nhận HTTP limit”
+### 27.10. "Mock Tests Verified HTTP Limits"
 
-Mock SOAP dispatcher không nhất thiết chạy socket, gateway, HTTP decompressor hoặc MIME serialization giống production. Bổ sung HTTP-level integration tests.
+Mock SOAP dispatchers do not replicate sockets, gateways, HTTP decompressors, or wire MIME serialization. Add HTTP-level integration tests.
 
-### 27.11. “Khi vượt quota thì trả SOAP Fault 200 và tiếp tục”
+### 27.11. "Return a 200 SOAP Fault and Continue on Quota Exceeded"
 
-Có thể đánh lừa client, che lỗi bảo mật và tạo side effect không nhất quán. Từ chối sớm với HTTP 413 khi ở transport boundary, hoặc typed Fault phù hợp khi lỗi xảy ra trong SOAP pipeline.
+That misleads clients, masks security rejections, and risks inconsistent side effects. Reject early with HTTP 413 at transport boundaries, or typed Faults inside the SOAP pipeline.
 
-### 27.12. “Đã có limit một request thì không cần concurrency limit”
+### 27.12. "Per-Request Limits Eliminate the Need for Concurrency Limits"
 
-Nhiều requests hợp lệ đồng thời vẫn có thể vượt heap/temp disk/CPU. Phải có capacity budget tổng.
+Concurrent valid requests can still exhaust heap, temp disk, and CPU. Enforce system-wide capacity budgets.
 
-## 28. Bài tập thực hành và đáp án
+## 28. Practice Exercises and Answers
 
-### Bài 1 — Xác định đơn vị đếm
+### Exercise 1 — Identifying Counting Units
 
-SOAP Envelope có `contentRef` ngắn và PDF MTOM 40 MiB. XSD chỉ giới hạn độ dài `documentId`. Có thể nói request nhỏ không?
+A SOAP Envelope carries a short `contentRef` and a 40 MiB MTOM PDF. The XSD only bounds `documentId` length. Can the request be considered small?
 
-**Đáp án:** Không. HTTP/MIME message gồm toàn bộ PDF part; phải có total HTTP bytes, part size và total attachment budgets. XSD facet của `documentId` không giới hạn attachment.
+**Answer:** No. The HTTP/MIME message includes the full PDF part; you need total HTTP bytes, per-part size, and aggregate attachment budgets. XSD facets on `documentId` do not cap attachments.
 
-### Bài 2 — Chunked body
+### Exercise 2 — Chunked Body
 
-Ingress chỉ kiểm tra `Content-Length > 12 MiB`. Client gửi chunked body 20 MiB không có Content-Length. Giới hạn đã đủ chưa?
+Ingress checks only `Content-Length > 12 MiB`. A client sends a 20 MiB chunked body with no `Content-Length`. Is the limit sufficient?
 
-**Đáp án:** Chưa. Phải enforce bytes thực nhận dù HTTP/1.1 chunked hoặc HTTP/2 framing, và có timeouts/concurrency limits.
+**Answer:** No. Enforce actual bytes received across HTTP/1.1 chunked and HTTP/2 framing, paired with timeouts and concurrency limits.
 
-### Bài 3 — Gzip inflation
+### Exercise 3 — Gzip Inflation
 
-HTTP request gzip 1 MiB, sau giải nén thành 30 MiB; gateway limit 12 MiB, decoded limit 20 MiB. Nên xử lý ra sao?
+A 1 MiB gzip HTTP request unpacks to 30 MiB; gateway cap is 12 MiB, decoded cap is 20 MiB. How should this behave?
 
-**Đáp án:** Gateway có thể cho qua compressed body; decoder phải **chặn khi decoded bytes vượt 20 MiB**, cleanup tạm và không chạy nghiệp vụ. Không chờ giải nén đủ 30 MiB rồi mới kiểm tra.
+**Answer:** The gateway may forward the compressed body; the decoder must **abort as soon as decoded bytes cross 20 MiB**, clean up temp data, and skip business logic. Never wait until all 30 MiB decompress before checking.
 
-### Bài 4 — ZIP bomb
+### Exercise 4 — ZIP Bomb
 
-File ZIP 2 MiB chứa 500 entries; tổng giải nén chỉ 10 MiB. Limit 100 entries, tổng 32 MiB. Có chấp nhận không?
+A 2 MiB ZIP holds 500 entries totaling only 10 MiB unpacked. Limits are 100 entries and 32 MiB total. Is it accepted?
 
-**Đáp án:** Không. Entry-count limit độc lập aggregate uncompressed bytes; 500 > 100.
+**Answer:** No. The entry-count limit is independent of aggregate uncompressed bytes; 500 > 100.
 
-### Bài 5 — Spring Boot multipart
+### Exercise 5 — Spring Boot Multipart
 
-Vì sao `spring.servlet.multipart.max-request-size=10MB` có thể không chặn SOAP `multipart/related` MTOM 100 MiB?
+Why might `spring.servlet.multipart.max-request-size=10MB` fail to block a 100 MiB SOAP `multipart/related` MTOM upload?
 
-**Đáp án:** Property thường điều khiển Servlet multipart form-data handling, còn MTOM/SwA được SOAP message factory/MIME parser xử lý. Cần kiểm tra actual path và đặt limit tại gateway/transport hoặc factory hỗ trợ.
+**Answer:** That property typically governs Servlet multipart form-data handling, whereas MTOM/SwA is handled by the SOAP message factory/MIME parser. Inspect the real path and set limits at gateway/transport or supporting factories.
 
-### Bài 6 — CVE phiên bản
+### Exercise 6 — Vulnerable Version CVE
 
-Spring-WS 4.1.4 không có giới hạn HTTP request ở gateway. Có thể tin message factory tự chặn oversized SOAP không?
+Spring-WS 4.1.4 runs without an HTTP request cap at the gateway. Can you rely on the message factory to block oversized SOAP?
 
-**Đáp án:** Không. Theo Spring advisory CVE-2026-59349, 4.1.4 thuộc phạm vi bị ảnh hưởng. Nâng bản đã vá phù hợp và áp request body limits sớm; không giả định property `maxMessageSize` từ bản vá tồn tại trong 4.1.4.
+**Answer:** No. Per Spring's CVE-2026-59349 advisory, 4.1.4 is affected. Upgrade to a patched release and enforce early request body caps; do not assume `maxMessageSize` from patched versions exists in 4.1.4.
 
-### Bài 7 — Bản đã vá
+### Exercise 7 — Patched Version
 
-Dịch vụ nâng lên Spring-WS bản đã vá và upload hợp lệ 15 MB bỗng bị từ chối. Có nên bỏ limit hoàn toàn?
+After upgrading Spring-WS to a patched release, valid 15 MB uploads suddenly fail. Should the limit be removed completely?
 
-**Đáp án:** Không. Xem default 10 MB ở factory, điều chỉnh `maxMessageSize` có chủ đích theo kích thước hợp đồng, đồng thời cập nhật ingress, multipart, memory/temp disk và tests.
+**Answer:** No. Account for the factory's 10 MB default, set `maxMessageSize` deliberately to match the contract, and align ingress, multipart, memory/temp-disk caps, and tests.
 
-### Bài 8 — XML entities
+### Exercise 8 — XML Entities
 
-SOAP request 50 KiB nhưng có DTD với entity expansion rất lớn. HTTP body limit 1 MiB đã đủ chưa?
+A 50 KiB SOAP request contains a DTD with massive entity expansion. Is a 1 MiB HTTP body cap enough?
 
-**Đáp án:** Chưa. Từ chối DTD trên XML không tin cậy, chặn external access, giới hạn entity expansion/depth/nodes. HTTP bytes nhỏ không phản ánh lượng XML logic sau expansion.
+**Answer:** No. Reject DTDs on untrusted XML, block external access, and bound entity expansion/depth/nodes. Small HTTP bytes do not reflect post-expansion logical XML size.
 
-### Bài 9 — BoundedStreamCopy
+### Exercise 9 — `BoundedStreamCopy`
 
-Vì sao nên dùng điều kiện `n > maxBytes - total` trước `output.write(...)`, thay vì `total += n; if(total > maxBytes)`?
+Why check `n > maxBytes - total` before `output.write(...)` rather than `total += n; if (total > maxBytes)`?
 
-**Đáp án:** Tránh overflow khi cộng và không ghi chunk vượt ngưỡng xuống output. Đồng thời vẫn phải cleanup output tạm nếu copy thất bại.
+**Answer:** It avoids integer overflow on addition and prevents writing an over-limit chunk to output. Still clean up partial output if the copy fails.
 
-### Bài 10 — SOAP Fault hay HTTP 413?
+### Exercise 10 — SOAP Fault or HTTP 413?
 
-Gateway nhận request quá lớn và trả HTTP 413 trước SOAP parsing. SOAP client mong `OrderTooLargeFault` trong Envelope. Yêu cầu đó có hợp lý không?
+The gateway rejects an oversized request with HTTP 413 before SOAP parsing. A SOAP client expects `OrderTooLargeFault` inside an Envelope. Is that expectation valid?
 
-**Đáp án:** Không thể bảo đảm vì dispatcher chưa có SOAP message. Client phải xử lý HTTP/transport errors riêng, còn typed Fault chỉ dành cho lỗi được xử lý trong SOAP pipeline theo hợp đồng.
+**Answer:** It cannot be guaranteed because the dispatcher has no SOAP message yet. Clients must handle HTTP/transport errors separately; typed Faults apply to errors handled inside the SOAP pipeline per contract.
 
-### Bài 11 — Authenticated caller
+### Exercise 11 — Authenticated Caller
 
-Đối tác có chứng chỉ mTLS hợp lệ gửi file nén nhỏ nhưng giải ra 200 MiB. Có thể cho qua vì đã xác thực không?
+A partner with a valid mTLS certificate sends a small compressed file that unpacks to 200 MiB. Should it pass because the caller is authenticated?
 
-**Đáp án:** Không. Authentication không thay size/resource quota; vẫn phải áp decoded-size, archive-entry, time và concurrency limits cùng authorization nghiệp vụ.
+**Answer:** No. Authentication does not replace size/resource quotas; keep enforcing decoded-size, archive-entry, time, and concurrency limits alongside business authorization.
 
-### Bài 12 — MTOM và WS-Security
+### Exercise 12 — MTOM and WS-Security
 
-SOAP Body được ký, chứa `xop:Include` tham chiếu PDF. Có thể mặc định chữ ký này xác minh cả bytes PDF không?
+A signed SOAP Body holds an `xop:Include` referencing a PDF. Can you assume the signature verifies the PDF bytes too?
 
-**Đáp án:** Không. Cần kiểm tra signed parts/attachment signature policy hoặc signed hash và đối chiếu bytes; không suy từ việc CID nằm trong SOAP Body.
+**Answer:** No. Check signed parts, attachment signature policies, or signed hashes matched against actual bytes; never infer attachment integrity merely because the CID sits inside the SOAP Body.
 
-### Bài 13 — Nhiều request hợp lệ
+### Exercise 13 — Multiple Valid Requests
 
-Mỗi upload hợp lệ dưới 12 MiB, nhưng 100 uploads đồng thời gây OOM. Cần bổ sung giới hạn nào?
+Each upload is legitimately under 12 MiB, yet 100 concurrent uploads cause OOM. Which additional limits are needed?
 
-**Đáp án:** Concurrent requests/upload slots, bounded queue, memory/temp disk quotas, timeouts và monitoring. Per-request byte limit không giới hạn tổng tài nguyên.
+**Answer:** Concurrent requests/upload slots, bounded queues, memory/temp-disk quotas, timeouts, and monitoring. Per-request byte limits do not cap aggregate resources.
 
-### Bài 14 — Client-side oversized response
+### Exercise 14 — Client-Side Oversized Response
 
-WebServiceTemplate gọi một partner và nhận SOAP Fault 50 MiB. Có thể chỉ kiểm tra Fault detail sau unmarshal không?
+`WebServiceTemplate` calls a partner and receives a 50 MiB SOAP Fault. Is checking Fault details after unmarshalling enough?
 
-**Đáp án:** Không. Khi unmarshal xong, parser có thể đã cấp phát quá nhiều. Đặt response bytes/message factory limits **trước parse**, rồi kiểm tra nội dung theo contract.
+**Answer:** No. Once unmarshalling completes, the parser has already allocated excessive memory. Cap response bytes / message factory limits **before parsing**, then validate contents per contract.
 
-### Bài 15 — Thời điểm dùng validator
+### Exercise 15 — When Validators Run
 
-Tại sao `PayloadValidatingInterceptor` không phải tuyến phòng thủ sớm chống oversized SOAP của SAAJ?
+Why is `PayloadValidatingInterceptor` not an early defense against oversized SOAP in SAAJ?
 
-**Đáp án:** Nó được thực thi trong SOAP dispatcher pipeline sau khi message factory đã parse request. Nếu parser đã OOM trước đó, validator không có cơ hội chạy.
+**Answer:** It runs in the SOAP dispatcher pipeline after the message factory already parsed the request. If the parser OOMs beforehand, the validator never runs.
 
-### Bài 16 — Kiểm thử an toàn
+### Exercise 16 — Safe Testing
 
-Có nên gửi trực tiếp payload dạng ZIP bomb hoặc malformed HTTP request tới SOAP server production của đối tác để thử sức chịu tải không?
+Should you send ZIP-bomb-like payloads or malformed HTTP requests directly to a partner's production SOAP server to test resilience?
 
-**Đáp án:** Không. Chỉ kiểm thử trong môi trường được phép với dữ liệu tổng hợp hữu hạn, tài nguyên giới hạn, quan sát được và kế hoạch rollback. Production phải dựa vào hardening/controls đã được review.
+**Answer:** No. Test only in authorized environments with finite synthetic data, bounded resources, observability, and rollback plans. Production relies on reviewed hardening and controls.
 
-## 29. Checklist trước khi triển khai SOAP endpoint/client
+## 29. Pre-Deployment Checklist for SOAP Endpoints and Clients
 
-- [ ] Xác định rõ operation nào chỉ có XML, operation nào có SwA/MTOM và tệp archive.
-- [ ] Có ingress body-size limit **trước Spring-WS message factory**, không có route bypass.
-- [ ] Giới hạn bytes được áp cả khi Content-Length vắng mặt (chunked/H2).
-- [ ] Không cho HTTP/1.1 sender gửi đồng thời Content-Length và Transfer-Encoding.
-- [ ] Phân biệt HTTP `Content-Encoding`, `Transfer-Encoding` và MIME `Content-Transfer-Encoding`.
-- [ ] Xác định thành phần giải mã gzip/deflate và có compressed + decoded absolute caps.
-- [ ] Ratio limit chỉ là bổ sung cho decoded byte cap.
-- [ ] Có request header size/count limits, read timeout, concurrent connection và rate limits.
-- [ ] Không coi `spring.servlet.multipart.*` là giới hạn MTOM/SwA mặc định.
-- [ ] Không coi `server.tomcat.max-http-form-post-size` hoặc `max-swallow-size` là limit cho mọi SOAP bytes.
-- [ ] Đã đánh giá CVE-2026-59349 theo **version chính xác**; nâng bản đã vá hoặc áp mitigation sớm.
-- [ ] Ở bản đã vá, `maxMessageSize` có giá trị hữu hạn phù hợp hợp đồng và upstream quota.
-- [ ] SOAP XML có giới hạn bytes, depth, attributes, nodes và tổng text phù hợp workload.
-- [ ] DTD/XXE/external schema/XSLT loading bị chặn khi không được phép.
-- [ ] Không bỏ qua exception khi parser từ chối security feature bắt buộc.
-- [ ] MIME part count/per-part size/aggregate size/root XML size được giới hạn.
-- [ ] Duplicate CID, orphan parts và malformed MIME boundaries được xử lý fail-closed.
-- [ ] `Attachment.getSize() == -1` không trở thành lý do bỏ giới hạn actual bytes.
-- [ ] Tệp ZIP/Office có per-entry/aggregate decoded bytes, entry count, nesting và timeout limits.
-- [ ] Tệp tạm được lưu quarantine, có cleanup ngay cả khi exception/timeout.
-- [ ] Không dùng filename do caller cung cấp làm đường dẫn lưu.
-- [ ] Có scanning/validation/hash và WS-Security attachment integrity policy khi cần.
-- [ ] Authentication, authorization operation/tenant/resource được kiểm tra trước commit.
-- [ ] SOAP client cũng có response size limits khi gọi downstream không tin cậy.
-- [ ] HTTP 413/transport errors được phân biệt với SOAP Fault nghiệp vụ và lỗi WS-Security.
-- [ ] Có tests `L-1`/`L`/`L+1`, gzip, ZIP, MIME, XML entities, chunked/H2, SOAP version 1.1/1.2.
-- [ ] Có HTTP integration tests ngoài MockWebServiceClient/MockWebServiceServer.
-- [ ] Có concurrency/load tests cho heap, CPU, temp disk và deadlines trong môi trường cho phép.
-- [ ] Metrics theo loại quota không làm lộ token, SOAP Body hay PII.
-- [ ] Khi thay Spring-WS/JAXB/SAAJ/HTTP sender, chạy lại regression và kiểm tra limits mặc định.
-- [ ] Retry thao tác ghi có idempotency/reconciliation, không dựa vào việc client nhận/không nhận Fault.
+- [ ] Identified which operations are XML-only vs SwA/MTOM vs archive-carrying.
+- [ ] Enforced ingress body-size limits **ahead of the Spring-WS message factory** with zero bypass routes.
+- [ ] Enforced byte limits even when `Content-Length` is absent (chunked/H2).
+- [ ] Blocked HTTP/1.1 senders from combining `Content-Length` and `Transfer-Encoding`.
+- [ ] Distinguished HTTP `Content-Encoding`, `Transfer-Encoding`, and MIME `Content-Transfer-Encoding`.
+- [ ] Identified the gzip/deflate decoding layer and enforced both compressed and decoded absolute caps.
+- [ ] Treated ratio limits solely as a supplement to decoded byte caps.
+- [ ] Configured request header size/count limits, read timeouts, concurrent connection caps, and rate limits.
+- [ ] Avoided treating `spring.servlet.multipart.*` as automatic MTOM/SwA protection.
+- [ ] Avoided treating `server.tomcat.max-http-form-post-size` or `max-swallow-size` as universal SOAP byte caps.
+- [ ] Assessed CVE-2026-59349 against your **exact version**; upgraded to a patched version or applied early mitigations.
+- [ ] On patched versions, configured finite `maxMessageSize` aligned with contracts and upstream quotas.
+- [ ] Bounded SOAP XML bytes, depth, attributes, nodes, and total text for the workload.
+- [ ] Blocked DTD/XXE/external schema/XSLT loading when not permitted.
+- [ ] Never swallowed exceptions when parsers reject mandatory security features.
+- [ ] Bounded MIME part count, per-part size, aggregate size, and root XML size.
+- [ ] Handled duplicate CIDs, orphan parts, and malformed MIME boundaries fail-closed.
+- [ ] Never skipped actual byte counting just because `Attachment.getSize() == -1`.
+- [ ] Enforced per-entry/aggregate decoded bytes, entry count, nesting, and timeout limits on ZIP/Office files.
+- [ ] Stored temp files in quarantine with guaranteed cleanup even on exceptions/timeouts.
+- [ ] Never used caller-supplied filenames in storage paths.
+- [ ] Enforced scanning/validation/hashing and WS-Security attachment integrity policies where required.
+- [ ] Checked authentication and operation/tenant/resource authorization before committing.
+- [ ] Configured response size limits on SOAP clients calling untrusted downstream services.
+- [ ] Distinguished HTTP 413/transport errors from business SOAP Faults and WS-Security errors.
+- [ ] Tested `L-1`/`L`/`L+1`, gzip, ZIP, MIME, XML entities, chunked/H2, and SOAP 1.1/1.2.
+- [ ] Added HTTP integration tests beyond `MockWebServiceClient`/`MockWebServiceServer`.
+- [ ] Tested concurrency/load for heap, CPU, temp disk, and deadlines in authorized environments.
+- [ ] Emitted quota-type metrics without leaking tokens, SOAP Bodies, or PII.
+- [ ] Re-ran regressions and re-checked default limits whenever swapping Spring-WS/JAXB/SAAJ/HTTP senders.
+- [ ] Implemented idempotency/reconciliation on write retries instead of relying on Fault delivery alone.
 
-## 30. Tài liệu tham khảo chính thức
+## 30. Official References
 
-Các tài liệu sau cho phép kiểm chứng và cập nhật chính sách theo đúng phiên bản stack. Ví dụ Spring-WS ở bài này đặt trong bối cảnh **ngày 27/11/2026**, khi Spring đã công bố bản vá cho oversized incoming messages.
+Use the following references to verify and update policies for your exact stack versions. Spring-WS examples here reflect **November 27, 2026**, after Spring published fixes for oversized incoming messages.
 
-1. [Spring — CVE-2026-59349: Spring Web Services Memory Consumption via Oversized Incoming Messages](https://spring.io/security/cve-2026-59349/) — phạm vi ảnh hưởng, bản fix, default 10 MB và `maxMessageSize` ở các bản đã vá; công bố 19/11/2026.
-2. [Spring — Spring Web Services 5.0.4 available now, 19/11/2026](https://spring.io/blog/2026/11/19/spring-ws-5-0-4-available-now/) — phát hành OSS 5.0.4 và các CVEs đã được sửa.
-3. [Spring Web Services 4.1.4 Reference](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — message factories, SAAJ/AXIOM, SOAP endpoint/interceptors, clients và testing.
-4. [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html) — `Content-Encoding`, `413 Content Too Large` và các HTTP semantics.
-5. [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html) — message framing, Content-Length, Transfer-Encoding và request smuggling risk.
-6. [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) — DATA frame semantics và HTTP/2 headers.
-7. [OWASP — XML Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_Security_Cheat_Sheet.html) — jumbo XML payload, depth/width attacks, entities và resource limits.
-8. [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html) — JAXP DOM/SAX/StAX/SchemaFactory/TransformerFactory hardening.
-9. [Oracle — Java JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html) — entityExpansionLimit, totalEntitySizeLimit, maxElementDepthLimit, external-access restrictions và secure processing.
-10. [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html) — Servlet multipart/form-data và Tomcat form settings, không suy rộng sang SOAP MTOM.
-11. [RFC 2387 — MIME Multipart/Related](https://www.rfc-editor.org/rfc/rfc2387.html) — `type`, `boundary`, `start` và root part.
-12. [RFC 2392 — Content-ID and Message-ID URLs](https://www.rfc-editor.org/rfc/rfc2392.html) — Content-ID và URI `cid:`.
-13. [W3C — MTOM](https://www.w3.org/TR/soap12-mtom/) và [XOP](https://www.w3.org/TR/xop10/) — tối ưu base64 với binary MIME parts.
-14. [OpenJDK Javadoc — GZIPInputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/GZIPInputStream.html) và [ZipInputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/ZipInputStream.html) — Java streaming decompression.
-15. [Spring Security Reference](https://docs.spring.io/spring-security/reference/) — xác thực/phân quyền, không thay resource budgets.
-16. [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl11/) và [XML Schema 1.1](https://www.w3.org/TR/xmlschema11-1/) — hợp đồng XML/operation; ràng buộc schema không phải giới hạn HTTP resource.
+1. [Spring — CVE-2026-59349: Spring Web Services Memory Consumption via Oversized Incoming Messages](https://spring.io/security/cve-2026-59349/) — affected versions, fixed versions, 10 MB default, and `maxMessageSize` on patched releases; published November 19, 2026.
+2. [Spring — Spring Web Services 5.0.4 available now, 19/11/2026](https://spring.io/blog/2026/11/19/spring-ws-5-0-4-available-now/) — OSS 5.0.4 release and addressed CVEs.
+3. [Spring Web Services 4.1.4 Reference](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — message factories, SAAJ/AXIOM, SOAP endpoints/interceptors, clients, and testing.
+4. [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html) — `Content-Encoding`, `413 Content Too Large`, and HTTP semantics.
+5. [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html) — message framing, `Content-Length`, `Transfer-Encoding`, and request smuggling risks.
+6. [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) — `DATA` frame semantics and HTTP/2 headers.
+7. [OWASP — XML Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_Security_Cheat_Sheet.html) — jumbo XML payloads, depth/width attacks, entities, and resource limits.
+8. [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html) — JAXP DOM/SAX/StAX/`SchemaFactory`/`TransformerFactory` hardening.
+9. [Oracle — Java JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html) — `entityExpansionLimit`, `totalEntitySizeLimit`, `maxElementDepthLimit`, external-access restrictions, and secure processing.
+10. [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html) — Servlet multipart/form-data and Tomcat form settings; do not extrapolate to SOAP MTOM.
+11. [RFC 2387 — MIME Multipart/Related](https://www.rfc-editor.org/rfc/rfc2387.html) — `type`, `boundary`, `start`, and root parts.
+12. [RFC 2392 — Content-ID and Message-ID URLs](https://www.rfc-editor.org/rfc/rfc2392.html) — `Content-ID` and `cid:` URIs.
+13. [W3C — MTOM](https://www.w3.org/TR/soap12-mtom/) and [XOP](https://www.w3.org/TR/xop10/) — base64 optimization via binary MIME parts.
+14. [OpenJDK Javadoc — GZIPInputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/GZIPInputStream.html) and [ZipInputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/ZipInputStream.html) — Java streaming decompression.
+15. [Spring Security Reference](https://docs.spring.io/spring-security/reference/) — authentication/authorization; does not replace resource budgets.
+16. [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl11/) and [XML Schema 1.1](https://www.w3.org/TR/xmlschema11-1/) — XML/operation contracts; schema constraints are not HTTP resource limits.
 
-**Giới hạn của bài:** Các code block Java tập trung minh họa kỹ thuật và yêu cầu thêm project/dependencies/imports nếu cần chạy thành công; chúng **chưa được chạy** trong workspace. Công cụ STEP 6 sẽ kiểm tra nội dung chuyên môn và khả năng áp dụng vào stack của dự án. Các ngưỡng 12 MiB, 20 MiB, 32 MiB và số parts/nodes là **ví dụ kiến trúc**, không phải mặc định thư viện hay bảo đảm phù hợp với mọi hệ thống.
+**Scope of this lesson:** Java code blocks focus on illustrating techniques and require full project setup, dependencies, and imports to run; they **have not been executed** in a workspace. STEP 6 tooling validates technical content and stack applicability. Thresholds like 12 MiB, 20 MiB, 32 MiB, and part/node counts are **architectural examples**, not library defaults or universal recommendations.
 
-## Tổng kết
+## Summary
 
-Để bảo vệ một SOAP service Spring-WS, **không thể dùng một giới hạn duy nhất cho “kích thước request” rồi xem như xong**. Giới hạn phải được áp ở những chỗ dữ liệu đổi hình dạng: HTTP framing, `Content-Encoding` decoding, MIME multipart/MTOM, XML/SAAJ/JAXB parsing, WS-Security và giải nén tệp nghiệp vụ. **Bytes trên wire, bytes sau giải nén, số XML nodes và tổng chi phí của nhiều requests đồng thời là những đại lượng khác nhau.**
+To protect a Spring-WS SOAP service, **you cannot rely on a single "request size" cap and call it done**. Limits must be enforced wherever data changes shape: HTTP framing, `Content-Encoding` decoding, MIME multipart/MTOM, XML/SAAJ/JAXB parsing, WS-Security, and business archive extraction. **Wire bytes, decoded bytes, XML node counts, and aggregate concurrent costs are distinct dimensions.**
 
-Thông báo **CVE-2026-59349** càng làm rõ điều này: với Spring-WS 4.1.4 và các nhánh bị ảnh hưởng, cần bảo vệ **trước message factory** và nâng lên bản đã vá; với bản đã vá có default message limit 10 MB, vẫn phải thiết kế `maxMessageSize` cùng budgets cho MIME parts, archive extraction, CPU và temp disk. Trong mọi trường hợp, ưu tiên **fail early, bounded reads, cleanup, security validation, contract tests và HTTP integration tests**, không hy sinh WS-Security/authorization hay tính tương thích WSDL để xử lý một lỗi quá tải.
-
-
-
+**CVE-2026-59349** underscores this: on Spring-WS 4.1.4 and affected lines, protect **ahead of the message factory** and upgrade to patched versions; on patched versions with the 10 MB default limit, still size `maxMessageSize` alongside MIME part, archive extraction, CPU, and temp-disk budgets. In every case, prioritize **failing early, bounded reads, cleanup, security validation, contract tests, and HTTP integration tests**, never sacrificing WS-Security, authorization, or WSDL compatibility to work around an overload bug.

@@ -1,22 +1,22 @@
-# Phân biệt tài nguyên với bảng dữ liệu và đối tượng Java
+# Distinguishing Resources from Database Tables and Java Objects
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Mô hình tài nguyên** của module **INTEGRATION_API_REST**, bài học này giúp bạn phân biệt ba thứ thường bị gộp làm một: tài nguyên mà API cung cấp, cấu trúc dữ liệu dùng để lưu trữ và đối tượng trong chương trình Java.
+In the **Resource Modeling** chapter of the **INTEGRATION_API_REST** module, this lesson helps you distinguish three things that are often conflated: the resource provided by the API, the data structures used for storage, and the objects inside a Java program.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một tài nguyên không bắt buộc tương ứng với một bảng hoặc một đối tượng Java.
-- Phân biệt tài nguyên với biểu diễn JSON và DTO dùng để tạo biểu diễn đó.
-- Xây dựng hợp đồng đơn hàng từ nhu cầu sử dụng thay vì sao chép cấu trúc cơ sở dữ liệu.
-- Xác định dữ liệu được phép nhận, dữ liệu được phép trả và dữ liệu chỉ thuộc nội bộ.
-- Tổ chức ánh xạ giữa mô hình lưu trữ, mô hình nghiệp vụ và hợp đồng API trong Java/Spring hoặc công nghệ tương đương.
+- Explain why a resource does not have to correspond to a single table or a single Java object.
+- Distinguish a resource from its JSON representation and the DTO used to produce that representation.
+- Design an order contract from usage needs instead of copying database structures.
+- Identify allowed input data, allowed output data, and internal-only data.
+- Organize mappings between the storage model, domain model, and API contract in Java/Spring or equivalent technologies.
 
-## 2. Ba góc nhìn về cùng một đơn hàng
+## 2. Three Perspectives on the Same Order
 
-Một hệ thống bán hàng cần cho khách xem đơn `ord_8421`.
+A sales system needs to let customers view order `ord_8421`.
 
-Từ phía client, đây là một tài nguyên có thể được đọc qua HTTP:
+From the client's perspective, this is a resource readable over HTTP:
 
 ```http
 GET /orders/ord_8421 HTTP/1.1
@@ -24,7 +24,7 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Từ phía lưu trữ, thông tin có thể nằm trong nhiều bảng:
+From the storage perspective, the information may reside across multiple tables:
 
 ```text
 orders
@@ -32,77 +32,77 @@ order_lines
 customers
 ```
 
-Từ phía chương trình Java, cùng dữ liệu có thể đi qua nhiều đối tượng:
+From the Java program's perspective, the same data may flow through multiple objects:
 
 ```text
-Đối tượng ánh xạ bản ghi lưu trữ
-Đối tượng nghiệp vụ xử lý đơn hàng
-DTO trả về qua HTTP
+Object mapped to storage records
+Domain object handling order logic
+DTO returned over HTTP
 ```
 
-Các đối tượng này có liên hệ, nhưng không bắt buộc có cùng tên trường, số lượng hoặc vòng đời.
+These objects are related, but they do not have to share the same field names, counts, or lifecycles.
 
-| Góc nhìn | Câu hỏi chính |
+| Perspective | Core question |
 |---|---|
-| Tài nguyên API | Client đang tương tác với khái niệm nào và được làm gì? |
-| Bảng dữ liệu | Dữ liệu được lưu, liên kết và truy vấn như thế nào? |
-| Đối tượng Java | Chương trình biểu diễn dữ liệu và tổ chức hành vi ra sao? |
+| API resource | Which concept is the client interacting with, and what can it do? |
+| Database table | How is data stored, linked, and queried? |
+| Java object | How does the program represent data and organize behavior? |
 
-Nếu để một góc nhìn quyết định toàn bộ hai góc nhìn còn lại, hệ thống dễ tạo ra sự phụ thuộc không cần thiết. Ví dụ, đổi một cột lưu trữ có thể vô tình làm client mất một trường đang sử dụng.
+Allowing one perspective to dictate the other two easily introduces unnecessary coupling. For example, renaming a storage column might accidentally drop a field that clients rely on.
 
-## 3. Tài nguyên là khái niệm được định danh qua giao diện
+## 3. A Resource Is a Concept Identified Through an Interface
 
-### 3.1. Tài nguyên không phải bản thân chuỗi JSON
+### 3.1. A Resource Is Not the JSON String Itself
 
-Trong REST API, tài nguyên là khái niệm hoặc đối tượng thông tin mà hệ thống cho phép tương tác thông qua một giao diện được xác định. URI định danh tài nguyên trong tương tác HTTP.
+In a REST API, a resource is an informational concept or object with which the system allows interaction through a defined interface. A URI identifies the resource during HTTP interactions.
 
-Ví dụ:
+Examples:
 
-- `/orders/ord_8421`: một đơn hàng.
-- `/orders`: tập hợp đơn hàng theo hợp đồng của API.
-- `/orders/ord_8421/items`: tập hợp các dòng hàng của một đơn.
-- `/reports/daily-revenue?date=2026-11-16`: báo cáo doanh thu cho ngày được yêu cầu, nếu API cung cấp tài nguyên này.
+- `/orders/ord_8421`: a single order.
+- `/orders`: a collection of orders per the API contract.
+- `/orders/ord_8421/items`: the collection of line items belonging to an order.
+- `/reports/daily-revenue?date=2026-11-16`: the revenue report for the requested date, if the API provides this resource.
 
-Một tài nguyên có thể thay đổi trạng thái theo thời gian mà vẫn giữ định danh. Đơn `ord_8421` có thể đang `PENDING`, sau đó thành `PAID`; nó không vì thế trở thành một đơn khác.
+A resource can change state over time while keeping its identity. Order `ord_8421` may start as `PENDING` and later become `PAID`; it does not become a different order because of that change.
 
-JSON server trả về là một **biểu diễn** của tài nguyên. Nếu API hỗ trợ biểu diễn XML cho cùng đơn hàng, tài nguyên vẫn là đơn đó dù nội dung truyền có hình dạng khác.
+The JSON returned by the server is a **representation** of the resource. If the API supports an XML representation for the same order, the resource remains the same order even though the wire payload has a different shape.
 
-### 3.2. Tài nguyên không nhất thiết có một hàng dữ liệu riêng
+### 3.2. A Resource Does Not Necessarily Have Its Own Data Row
 
-Tập hợp đơn hàng có thể được tạo từ truy vấn nhiều hàng. Báo cáo doanh thu có thể được tính khi có yêu cầu. Thông tin tồn kho có thể được tổng hợp từ nhiều nguồn.
+An order collection can be produced by querying multiple rows. A revenue report can be calculated on demand. Inventory information can be aggregated from multiple sources.
 
-Do đó, không cần tạo một bảng chỉ để hợp thức hóa mọi URI. Cũng không nên cho rằng một kết quả được tính động thì không thể là tài nguyên.
+Therefore, there is no need to create a table just to legitimize every URI. Nor should you assume a dynamically computed result cannot be a resource.
 
-Ngược lại, không phải mọi bảng nội bộ đều cần được công khai thành tài nguyên API. Bảng theo dõi tiến độ đồng bộ hoặc bảng phục vụ chỉ mục tìm kiếm có thể chỉ là chi tiết triển khai.
+Conversely, not every internal table needs to be exposed as an API resource. A table tracking sync progress or a table serving search indexes may strictly be implementation details.
 
-### 3.3. Tài nguyên cần có ý nghĩa với bên sử dụng
+### 3.3. A Resource Must Be Meaningful to Consumers
 
-Khi đề xuất một tài nguyên, hãy làm rõ:
+When proposing a resource, clarify:
 
-1. Nó đại diện cho điều gì trong bài toán?
-2. Nó được định danh như thế nào?
-3. Client nào cần đọc hoặc thay đổi nó?
-4. Những thao tác nào được phép theo hợp đồng và quyền truy cập?
-5. Những dữ liệu nào cần được công khai để thực hiện các thao tác đó?
+1. What does it represent in the problem domain?
+2. How is it identified?
+3. Which clients need to read or modify it?
+4. Which operations are allowed per the contract and access permissions?
+5. Which data must be exposed to perform those operations?
 
-Những câu hỏi này giúp tránh cách thiết kế “có bảng nào thì sinh endpoint CRUD cho bảng đó” mà chưa xem bên gọi thực sự cần gì.
+These questions help avoid the "every table gets a CRUD endpoint" style of design without examining what callers actually need.
 
-## 4. Bảng dữ liệu giải quyết bài toán lưu trữ
+## 4. Database Tables Solve Storage Problems
 
-### 4.1. Cấu trúc lưu trữ có mục đích riêng
+### 4.1. Storage Structures Serve Specific Purposes
 
-Giả sử cơ sở dữ liệu dùng cấu trúc sau. Đây là mô hình minh họa, không phải yêu cầu về một hệ quản trị cụ thể:
+Suppose the database uses the following structure. This is an illustrative model, not a requirement for a specific DBMS:
 
 ```text
 orders
-  id                    khóa nội bộ
-  public_id             mã dùng trong hợp đồng API
-  customer_id           khóa liên kết khách hàng
-  state_code            mã trạng thái nội bộ
-  total_amount          tổng tiền đã chấp nhận
-  currency              đơn vị tiền
-  internal_review_note  ghi chú xử lý nội bộ
-  row_version           dữ liệu hỗ trợ kiểm soát cập nhật
+  id                    internal key
+  public_id             identifier used in API contract
+  customer_id           foreign key to customer
+  state_code            internal status code
+  total_amount          accepted total amount
+  currency              currency unit
+  internal_review_note  internal processing note
+  row_version           data supporting concurrency control
 
 order_lines
   id
@@ -119,117 +119,117 @@ customers
   email
 ```
 
-Thiết kế bảng có thể phục vụ chuẩn hóa dữ liệu, ràng buộc toàn vẹn, truy vấn hoặc hiệu quả cập nhật. Những lý do đó không bắt buộc client phải nhìn thấy cùng cấu trúc.
+Table design can serve data normalization, integrity constraints, querying, or update efficiency. Those reasons do not require clients to see the same structure.
 
-Ví dụ, `order_id` giúp liên kết các dòng hàng trong cơ sở dữ liệu. Client đọc chi tiết một đơn có thể chỉ cần danh sách `items` nằm trong response, không cần nhận khóa liên kết nội bộ của từng dòng.
+For example, `order_id` links line items in the database. A client reading order details may only need an `items` list inside the response, without receiving the internal join key on each line.
 
-### 4.2. Khóa nội bộ và định danh công khai có thể tách riêng
+### 4.2. Internal Keys and Public Identifiers Can Be Separated
 
-Trong ví dụ, bản ghi có thể dùng `id = 42` ở bên trong và `public_id = ord_8421` ở hợp đồng API. Việc tách này cho phép quản lý định danh công khai mà không buộc client phụ thuộc trực tiếp vào một khóa lưu trữ cụ thể.
+In the example, a record can use `id = 42` internally and `public_id = ord_8421` in the API contract. Separating them allows managing public identifiers without forcing clients to depend directly on a specific storage key.
 
-Tuy nhiên, đây là một lựa chọn thiết kế, không phải quy định rằng mọi REST API phải dùng UUID hoặc luôn phải có hai loại khóa. Một API có thể dùng khóa số hiện có làm định danh công khai nếu đó là lựa chọn có chủ đích và được quản lý phù hợp.
+However, this is a design choice, not a mandate that every REST API must use UUIDs or always maintain two key types. An API can use an existing numeric key as the public identifier if that is an intentional choice and managed appropriately.
 
-Điều cần giữ là ngữ nghĩa và tính ổn định của định danh đối với bên gọi. Dùng mã khó đoán cũng không thay thế kiểm tra quyền truy cập tài nguyên.
+What must be preserved is the semantics and stability of the identifier for callers. Using hard-to-guess codes also does not replace checking resource access permissions.
 
-### 4.3. Mô hình lưu trữ có thể thay đổi
+### 4.3. Storage Models Can Change
 
-Server có thể chuyển một cột sang bảng khác, thay cách biểu diễn trạng thái hoặc bổ sung bảng tổng hợp. Nếu hợp đồng API vẫn giữ nguyên ngữ nghĩa và dữ liệu cam kết, client không nhất thiết phải thay đổi theo.
+The server can move a column to another table, change how states are represented, or add summary tables. As long as the API contract keeps its promised semantics and data, clients do not necessarily have to change.
 
-Đó là lợi ích của ranh giới giữa tài nguyên công khai và cấu trúc lưu trữ. Nó không bảo đảm mọi thay đổi lưu trữ đều vô hại; server vẫn phải giữ đúng hành vi mà API đã công bố.
+That is the benefit of a boundary between public resources and storage structures. It does not guarantee every storage change is harmless; the server must still uphold the behavior published by the API.
 
-## 5. Đối tượng Java giải quyết bài toán trong chương trình
+## 5. Java Objects Solve In-Program Problems
 
-### 5.1. Một class không đồng nghĩa một tài nguyên
+### 5.1. One Class Does Not Equal One Resource
 
-Một ứng dụng Java có thể dùng:
+A Java application may use:
 
-- Entity hoặc kiểu dữ liệu ánh xạ với lưu trữ.
-- Đối tượng nghiệp vụ chứa quy tắc và hành vi.
-- DTO nhận request hoặc tạo response.
-- Đối tượng hỗ trợ như bộ lọc, kết quả phân trang hoặc ngữ cảnh gọi.
+- Entities or data types mapped to storage.
+- Domain objects holding rules and behavior.
+- DTOs receiving requests or building responses.
+- Supporting objects such as filters, paged results, or call contexts.
 
-Không phải class nào cũng cần có URI. Một bộ tính phí là thành phần xử lý; một object chứa tham số tìm kiếm chưa mặc nhiên là tài nguyên độc lập.
+Not every class needs a URI. A fee calculator is a processing component; an object holding search parameters is not automatically an independent resource.
 
-Ngược lại, một tài nguyên có thể được tổng hợp từ nhiều object Java và không có một class duy nhất mang tên giống URI.
+Conversely, one resource may be assembled from multiple Java objects without having a single class named after the URI.
 
-### 5.2. Định danh tài nguyên khác danh tính object trong bộ nhớ
+### 5.2. Resource Identity Differs from In-Memory Object Identity
 
-Hai yêu cầu đọc cùng đơn hàng có thể tạo ra hai instance Java khác nhau để xử lý:
+Two requests reading the same order may instantiate two different Java instances to handle them:
 
 ```text
-Request A -> instance Java thứ nhất -> đơn ord_8421
-Request B -> instance Java thứ hai  -> đơn ord_8421
+Request A -> first Java instance  -> order ord_8421
+Request B -> second Java instance -> order ord_8421
 ```
 
-Hai instance không cần giống nhau theo tham chiếu bộ nhớ để cùng nói về một tài nguyên. Định danh tài nguyên được duy trì qua hợp đồng và URI, không dựa vào địa chỉ bộ nhớ hoặc việc object còn sống trong một tiến trình.
+The two instances do not need to share the same memory reference to refer to the same resource. Resource identity is maintained through the contract and URI, not by memory addresses or whether an object stays alive in a process.
 
-Các phương thức `equals` hoặc `hashCode` cũng không tự định nghĩa cách client nhận diện tài nguyên qua HTTP. Chúng thuộc thiết kế kiểu dữ liệu trong chương trình.
+Methods like `equals` or `hashCode` also do not define how clients identify resources over HTTP. They belong to data-type design inside the program.
 
-### 5.3. DTO mô tả dữ liệu trao đổi
+### 5.3. DTOs Describe Exchanged Data
 
-DTO là kiểu dữ liệu phục vụ truyền qua một ranh giới. Response DTO thường là một cách trong chương trình để tạo biểu diễn JSON theo hợp đồng.
+A DTO is a data type used to transfer data across a boundary. A response DTO is typically a programmatic way to produce a JSON representation according to the contract.
 
-DTO không phải toàn bộ khái niệm tài nguyên. Tài nguyên còn có định danh, hành vi HTTP, quyền truy cập, vòng đời và các quy tắc mà một tập trường Java chưa thể hiện đầy đủ.
+A DTO is not the entire resource concept. A resource also has identity, HTTP behavior, access permissions, lifecycle, and rules that a set of Java fields cannot fully express on its own.
 
-Ví dụ, `OrderResponse` có thể có trường `status`, nhưng chính sách ai được xem đơn và khi nào được hủy vẫn cần được thực thi trong xử lý của server.
+For example, `OrderResponse` may have a `status` field, yet the policy on who may view an order and when it can be cancelled still must be enforced during server processing.
 
-## 6. Không có quan hệ một-một bắt buộc
+## 6. No Mandatory One-to-One Relationship
 
-### 6.1. Một tài nguyên có thể dùng nhiều bảng và object
+### 6.1. One Resource Can Use Multiple Tables and Objects
 
-`GET /orders/ord_8421` có thể cần dữ liệu từ đơn hàng, các dòng hàng và một phần thông tin khách hàng được phép dùng. Server trả một biểu diễn thống nhất cho bên gọi.
+`GET /orders/ord_8421` may need data from the order, its line items, and permitted parts of customer information. The server returns a unified representation to the caller.
 
 ```mermaid
 flowchart LR
     C[Client] -->|GET /orders/ord_8421| H[HTTP adapter]
-    H --> S[Service và mô hình nghiệp vụ]
+    H --> S[Service and domain model]
     S --> O[(orders)]
     S --> L[(order_lines)]
     S --> U[(customers)]
-    S --> M[Ánh xạ dữ liệu phản hồi]
-    M --> R[Biểu diễn đơn hàng]
+    S --> M[Response data mapping]
+    M --> R[Order representation]
     R --> C
 ```
 
-Client không cần tự gọi một endpoint cho mỗi bảng rồi ghép dữ liệu theo khóa ngoại chỉ vì cơ sở dữ liệu đã được chuẩn hóa như vậy.
+Clients should not have to call one endpoint per table and join data by foreign keys just because the database is normalized that way.
 
-### 6.2. Một bảng có thể tham gia nhiều tài nguyên
+### 6.2. One Table Can Participate in Multiple Resources
 
-Dữ liệu trong `orders` có thể tham gia:
+Data in `orders` can participate in:
 
-- Biểu diễn chi tiết một đơn.
-- Một trang danh sách đơn với các trường tóm tắt.
-- Báo cáo tổng doanh thu.
-- Thống kê số đơn đang chờ xử lý.
+- Detailed representation of an order.
+- An order list page with summary fields.
+- A total revenue report.
+- Statistics on pending orders.
 
-Không nên suy rằng tất cả những biểu diễn đó phải trả mọi cột của bảng. Mỗi trường hợp cần một hợp đồng có mục đích rõ.
+Do not assume all of those representations must return every column of the table. Each case requires a contract with a clear purpose.
 
-### 6.3. Bảng liên kết có thể cần hoặc không cần tài nguyên riêng
+### 6.3. Join Tables May or May Not Need Their Own Resource
 
-Một bảng nối kỹ thuật giữa hai bảng không tự động cần endpoint công khai. Nhưng nếu quan hệ có ý nghĩa nghiệp vụ riêng, nó có thể được mô hình hóa thành tài nguyên.
+A technical join table between two tables does not automatically need a public endpoint. However, if the relationship carries its own business meaning, it can be modeled as a resource.
 
-Ví dụ, việc đăng ký một khóa học có ngày đăng ký, trạng thái và kết quả riêng. “Đăng ký” có thể là tài nguyên dù dữ liệu ban đầu được lưu bằng một bảng liên kết.
+For example, enrolling in a course has its own enrollment date, status, and outcome. "Enrollment" can be a resource even if the underlying data was initially stored in a join table.
 
-Quyết định nằm ở ý nghĩa mà client cần thao tác, không nằm ở việc cơ sở dữ liệu gọi bảng đó là bảng chính hay bảng nối.
+The decision rests on the meaning clients need to manipulate, not on whether the database calls the table a primary table or a join table.
 
-### 6.4. Một tài nguyên có thể không đọc trực tiếp từ bảng nào
+### 6.4. A Resource Might Not Read Directly from Any Table
 
-Một báo cáo có thể được tính từ sự kiện hoặc dịch vụ khác. Một tài nguyên trạng thái xử lý có thể được đọc từ hệ thống công việc nền.
+A report can be computed from events or other services. A processing-status resource can be read from a background job system.
 
-Trong những trường hợp đó, API vẫn cần định nghĩa dữ liệu, độ mới và hành vi của tài nguyên. Không có bảng tương ứng không làm những yêu cầu hợp đồng đó biến mất.
+In such cases, the API still needs to define the resource's data, freshness, and behavior. Lacking a corresponding table does not make those contract requirements disappear.
 
-## 7. Xây dựng biểu diễn đơn hàng từ nhu cầu sử dụng
+## 7. Building an Order Representation from Usage Needs
 
-### 7.1. Xác định thông tin client cần
+### 7.1. Identify What the Client Needs
 
-Giả sử khách cần biết:
+Suppose the customer needs to know:
 
-- Mã đơn và trạng thái hiện tại.
-- Những sản phẩm đã đặt, tên tại lúc đặt và số lượng.
-- Đơn giá đã được chấp nhận lúc đặt.
-- Tổng tiền cùng đơn vị tiền.
+- Order ID and current status.
+- Ordered products, names at order time, and quantities.
+- Unit prices accepted at order time.
+- Total amount and currency.
 
-Một response có thể là:
+A response could be:
 
 ```http
 HTTP/1.1 200 OK
@@ -251,24 +251,24 @@ Content-Type: application/json
 }
 ```
 
-Hợp đồng ví dụ quy định số tiền là số nguyên đồng Việt Nam; `name` và `unitPrice` trong dòng hàng phản ánh dữ liệu đã ghi nhận cho đơn, không phải tên hoặc giá hiện tại mà danh mục sản phẩm có thể đã thay đổi.
+The example contract defines monetary amounts as integer Vietnamese dong; `name` and `unitPrice` on each line item reflect data recorded for the order, not the current name or price that the product catalog might have changed to since then.
 
-Nếu không làm rõ điểm này, server có thể vô tình tính lại đơn cũ bằng giá mới khi ghép dữ liệu. Đúng cấu trúc JSON chưa đủ; biểu diễn còn phải giữ đúng ý nghĩa nghiệp vụ.
+Without clarifying this point, the server could accidentally recalculate old orders using new prices when joining data. Valid JSON structure alone is not enough; the representation must also preserve business meaning.
 
-### 7.2. Chọn những gì không thuộc biểu diễn công khai
+### 7.2. Choosing What Does Not Belong in the Public Representation
 
-Response trên không cần công khai:
+The response above does not need to expose:
 
-- Khóa số nội bộ của đơn và khóa ngoại dùng để ghép bảng.
-- Mã trạng thái chỉ có ý nghĩa trong lưu trữ.
-- Ghi chú xử lý dành riêng cho nhân viên nội bộ.
-- Mọi dữ liệu cá nhân của khách hàng chỉ vì truy vấn có liên quan đến bảng `customers`.
+- The order's internal numeric key and foreign keys used for table joins.
+- Status codes meaningful only in storage.
+- Processing notes intended solely for internal staff.
+- All personal customer data merely because the query touches the `customers` table.
 
-Một số dữ liệu nội bộ có thể được sử dụng để thực hiện khả năng API có chủ đích. Ví dụ, dữ liệu phiên bản có thể hỗ trợ thiết kế cập nhật có điều kiện. Khi đó cần định nghĩa hợp đồng tương ứng, thay vì để mọi cột tự xuất hiện trong JSON.
+Some internal data may be used to implement intentional API capabilities. For example, version data can support conditional updates. In that case, define the corresponding contract rather than letting every column leak into JSON automatically.
 
-### 7.3. Tóm tắt và chi tiết có thể khác hình dạng
+### 7.3. Summaries and Details Can Have Different Shapes
 
-Danh sách đơn hàng có thể chỉ cần:
+An order list might only need:
 
 ```json
 {
@@ -283,11 +283,11 @@ Danh sách đơn hàng có thể chỉ cần:
 }
 ```
 
-Đây là cấu trúc danh sách minh họa; phân trang và các metadata khác cần được bổ sung khi hợp đồng yêu cầu. Không có quy định rằng danh sách phải nhúng toàn bộ chi tiết của từng đơn hoặc phải giống cách một ORM tải quan hệ.
+This is an illustrative list structure; pagination and other metadata must be added when required by the contract. There is no rule that a list must embed full details of every order or match how an ORM loads relationships.
 
-## 8. Ánh xạ rõ ràng trong Java
+## 8. Explicit Mapping in Java
 
-### 8.1. DTO cho biểu diễn công khai
+### 8.1. DTOs for Public Representations
 
 ```java
 import java.math.BigDecimal;
@@ -309,11 +309,11 @@ record OrderResponse(
 ) {}
 ```
 
-Các kiểu này mô tả dữ liệu response trong ví dụ. Chúng không phải entity ORM, không tự xác thực người gọi và không tự bảo đảm đơn giá hoặc tổng tiền đúng.
+These types describe the response data in the example. They are not ORM entities, do not authenticate callers on their own, and do not automatically guarantee that unit prices or totals are correct.
 
-### 8.2. Một ánh xạ tối giản cho dữ liệu tóm tắt
+### 8.2. A Minimal Mapping for Summary Data
 
-Ví dụ dưới đây minh họa cách một kiểu dữ liệu nội bộ và kiểu phản hồi công khai có thể khác nhau. `OrderData` là dữ liệu nội bộ giản lược, không phải triển khai đầy đủ một entity hoặc mô hình nghiệp vụ.
+The snippet below illustrates how an internal data type and a public response type can differ. `OrderData` is simplified internal data, not a complete implementation of an entity or domain model.
 
 ```java
 import java.math.BigDecimal;
@@ -350,7 +350,7 @@ final class OrderResponseMapper {
                 apiStatus = "CANCELLED";
                 break;
             default:
-                throw new IllegalStateException("Trạng thái nội bộ chưa được ánh xạ");
+                throw new IllegalStateException("Unmapped internal state");
         }
 
         return new OrderSummaryResponse(
@@ -363,21 +363,21 @@ final class OrderResponseMapper {
 }
 ```
 
-Trong quy ước nội bộ của ví dụ, `N`, `P` và `C` là các mã lưu trữ. Mapper chuyển chúng sang ngữ nghĩa công khai đã cam kết. `internalId`, `internalReviewNote` và `rowVersion` không tự xuất hiện trong response.
+In the example's internal convention, `N`, `P`, and `C` are storage codes. The mapper translates them to the committed public semantics. `internalId`, `internalReviewNote`, and `rowVersion` do not appear automatically in the response.
 
-Nếu dữ liệu nội bộ có một trạng thái mới, mapper cần được xem xét thay vì âm thầm trả mã chưa được hợp đồng chấp nhận. Cách xử lý lỗi nội bộ qua HTTP thuộc trách nhiệm của ứng dụng; không trả nguyên chi tiết exception cho client.
+If internal data gains a new state, the mapper must be reviewed rather than silently returning a code not accepted by the contract. How internal errors are handled over HTTP is the application's responsibility; never return raw exception details to clients.
 
-### 8.3. Không cần lớp ánh xạ chỉ để đổi tên cho mọi thứ
+### 8.3. No Need for Mapping Classes Just to Rename Everything
 
-Tách mô hình không có nghĩa mỗi bảng hoặc mỗi thao tác luôn cần một số lượng class cố định. Với một API nhỏ, mô hình nội bộ và biểu diễn có thể gần nhau, thậm chí dùng chung kiểu khi đó là lựa chọn được kiểm soát.
+Separating models does not mean every table or operation always requires a fixed number of classes. For a small API, the internal model and representation can be close, or even share a type when that is a controlled decision.
 
-Điểm cần giữ là hợp đồng công khai có chủ đích. Đừng để serializer tự quyết định toàn bộ dữ liệu được phép lộ ra chỉ vì một object đang tồn tại trong Java.
+The key is maintaining an intentional public contract. Do not let a serializer decide all exposed data solely because an object exists in Java.
 
-## 9. Request cũng không nên là bản ghi dữ liệu cho client tùy sửa
+## 9. Requests Should Not Be Arbitrary Client-Editable Records Either
 
-### 9.1. Client gửi ý định, server quyết định dữ liệu có thẩm quyền
+### 9.1. Clients Send Intent, the Server Decides Authoritative Data
 
-Request tạo đơn có thể là:
+An order-creation request could be:
 
 ```http
 POST /orders HTTP/1.1
@@ -394,109 +394,109 @@ Accept: application/json
 }
 ```
 
-Server xác định người gọi theo cơ chế xác thực, kiểm tra quyền, đọc giá hợp lệ và tính tổng tiền theo nghiệp vụ. Server cũng xác định trạng thái ban đầu cùng định danh của đơn theo hợp đồng.
+The server identifies the caller via authentication, verifies permissions, reads authoritative prices, and calculates the total according to business rules. The server also determines the initial status and order identifier per the contract.
 
-Request này không cần cho client điền mọi cột của `orders`, chẳng hạn `internal_review_note` hoặc `state_code`.
+This request does not need to let the client fill in every column of `orders`, such as `internal_review_note` or `state_code`.
 
-### 9.2. Nguy cơ khi ánh xạ đầu vào quá rộng
+### 9.2. Risks of Overly Broad Input Mapping
 
-Nếu server nhận trực tiếp một entity có mọi thuộc tính, client có thể thử gửi thêm:
+If the server accepts an entity with every attribute directly, a client could try sending extra fields:
 
 ```json
 {
   "customerId": "cus_other",
   "status": "PAID",
   "totalAmount": 1,
-  "internalReviewNote": "Đã được duyệt"
+  "internalReviewNote": "Approved"
 }
 ```
 
-Những trường này không tự trở thành hợp lệ chỉ vì serializer hoặc cơ chế binding đọc được chúng. Nếu ứng dụng sao chép chúng vào dữ liệu chính thức mà không kiểm soát, client có thể thay đổi các giá trị ngoài quyền hạn.
+Those fields do not become valid simply because a serializer or binding mechanism can read them. If the application copies them into authoritative data without control, clients can alter values outside their authority.
 
-Hợp đồng cần xác định trường được phép nhận và cách xử lý trường ngoài hợp đồng. Một request DTO hẹp giúp thể hiện phạm vi đó, nhưng vẫn cần kiểm tra dữ liệu và phân quyền khi thực hiện thao tác.
+The contract must define which fields are accepted and how out-of-contract fields are handled. A narrow request DTO helps express that scope, though data validation and authorization must still run when executing the operation.
 
-### 9.3. Một request có thể cập nhật nhiều hàng
+### 9.3. One Request Can Update Multiple Rows
 
-Tạo một đơn thường tạo bản ghi đơn cùng nhiều dòng hàng. Trong thiết kế dùng cùng một cơ sở dữ liệu, ứng dụng có thể cần một giao dịch để các thay đổi liên quan được chấp nhận nhất quán.
+Creating an order typically creates an order record along with multiple line-item rows. In a design using a single database, the application may need a transaction so related changes are committed consistently.
 
-Client không cần lần lượt gọi “tạo hàng orders”, “tạo hàng order_lines” chỉ để phản chiếu các câu lệnh lưu trữ. Giao diện API nên cung cấp khả năng tạo đơn theo nghĩa nghiệp vụ đã chọn.
+Clients should not have to call "create `orders` row" followed by "create `order_lines` row" just to mirror storage statements. The API interface should provide order creation in the chosen business sense.
 
-Nếu thao tác trải qua nhiều hệ thống hoặc có xử lý bất đồng bộ, cần thiết kế cơ chế nhất quán và trạng thái xử lý riêng. Việc mô hình hóa thành tài nguyên không tự giải quyết các vấn đề đó.
+If an operation spans multiple systems or involves asynchronous processing, separate consistency mechanisms and processing statuses must be designed. Modeling something as a resource does not automatically solve those problems.
 
-## 10. Điều gì xảy ra khi trả trực tiếp entity?
+## 10. What Happens When Returning Entities Directly?
 
-### 10.1. Những phụ thuộc có thể phát sinh
+### 10.1. Coupling That Can Arise
 
-Trả trực tiếp một đối tượng ánh xạ lưu trữ có thể dẫn đến:
+Returning a storage-mapped object directly can lead to:
 
-| Vấn đề | Ví dụ |
+| Issue | Example |
 |---|---|
-| Lộ dữ liệu ngoài hợp đồng | Ghi chú nội bộ xuất hiện sau khi thêm getter hoặc thuộc tính |
-| Phụ thuộc cấu trúc quan hệ | Client phải hiểu cách lồng object theo các liên kết ORM |
-| Đồ thị đối tượng có chu trình | Đơn chứa khách hàng, khách hàng lại chứa danh sách đơn |
-| Tải dữ liệu ngoài dự kiến | Việc tuần tự hóa có thể kích hoạt tải thêm quan hệ tùy cấu hình |
-| Lỗi do vòng đời lưu trữ | Quan hệ chưa tải có thể không đọc được ở thời điểm tạo response |
-| Thay đổi API ngoài ý muốn | Đổi tên hoặc tách thuộc tính entity làm JSON thay đổi theo |
+| Out-of-contract data exposure | Internal notes appear after adding a getter or attribute |
+| Coupling to relationship structure | Clients must understand object nesting driven by ORM links |
+| Cyclic object graphs | Order contains customer, customer in turn contains order list |
+| Unexpected data loading | Serialization may trigger extra relationship fetches depending on config |
+| Storage lifecycle errors | Unloaded relationships may fail to read at response-building time |
+| Unintended API changes | Renaming or splitting an entity attribute alters the JSON output |
 
-Các hệ quả cụ thể phụ thuộc framework, cấu hình và thiết kế. Không phải mọi entity đều gây mọi lỗi trên, nhưng đó là những lý do để kiểm soát rõ ranh giới biểu diễn.
+Concrete consequences depend on the framework, configuration, and design. Not every entity causes every issue above, but these are reasons to explicitly control the representation boundary.
 
-### 10.2. Annotation tuần tự hóa không thay toàn bộ thiết kế
+### 10.2. Serialization Annotations Do Not Replace Whole Design
 
-Có thể cấu hình bỏ qua một trường hoặc xử lý một chu trình object. Những biện pháp đó giải quyết được phần kỹ thuật cụ thể, nhưng không tự trả lời những câu hỏi như:
+You can configure annotations to ignore a field or break an object cycle. Those measures solve specific technical issues, but they do not answer questions like:
 
-- Client có cần trường này không?
-- Người gọi có quyền thấy nó không?
-- Ý nghĩa trường có ổn định khi lưu trữ thay đổi không?
-- Những gì client được phép gửi có khác những gì server được phép trả không?
+- Does the client need this field?
+- Is the caller permitted to see it?
+- Does the field's meaning remain stable if storage changes?
+- Does what clients are allowed to send differ from what the server is allowed to return?
 
-Thiết kế DTO và ánh xạ là một cách làm rõ các quyết định đó. Chúng cần phục vụ hợp đồng, không chỉ để có thêm một tầng class.
+Designing DTOs and mappings is one way to make those decisions explicit. They must serve the contract, not exist merely to add another layer of classes.
 
-### 10.3. Tài nguyên không buộc cung cấp đủ CRUD
+### 10.3. A Resource Does Not Require Exposing Full CRUD
 
-Có một tài nguyên đơn hàng không có nghĩa API bắt buộc cho client tùy ý tạo, sửa mọi trường và xóa vật lý mọi bản ghi.
+Having an order resource does not mean the API must allow clients to arbitrarily create, edit every field, and physically delete every record.
 
-Một số trạng thái chỉ có thể thay đổi bằng quy trình nghiệp vụ. Một báo cáo có thể chỉ đọc. Những phương thức được hỗ trợ cần được công bố theo ngữ nghĩa HTTP cùng khả năng thực tế của tài nguyên.
+Some states can only change through business workflows. A report may be read-only. Supported methods must be published in alignment with HTTP semantics and the resource's actual capabilities.
 
-Việc cơ sở dữ liệu hỗ trợ `UPDATE` hoặc `DELETE` không tự tạo quyền thực hiện thao tác tương ứng cho bên gọi API.
+Just because a database supports `UPDATE` or `DELETE` does not automatically grant API callers permission to perform the corresponding operations.
 
-## 11. Cách tiếp cận khi thiết kế một tài nguyên mới
+## 11. Approach When Designing a New Resource
 
-### 11.1. Bắt đầu từ khả năng sử dụng
+### 11.1. Start from Usability
 
-Ví dụ yêu cầu là “khách có thể xem đơn và nhân viên có thể xử lý đơn”. Hãy xác định tài nguyên, các vai trò gọi và các dữ liệu cần thiết trước khi quyết định hình dạng response.
+Suppose the requirement is "customers can view orders and staff can process orders". Identify the resources, caller roles, and required data before deciding the response shape.
 
-Sau đó đối chiếu mô hình nghiệp vụ và lưu trữ để tìm cách cung cấp dữ liệu đúng, thay vì biến lược đồ cơ sở dữ liệu thành bản thiết kế API mặc định.
+Then cross-reference the domain and storage models to determine how to provide the right data, instead of turning the database schema into the default API design.
 
-### 11.2. Mô tả hợp đồng ở ranh giới
+### 11.2. Describe the Contract at the Boundary
 
-Với mỗi tương tác, xác định:
+For each interaction, define:
 
-1. URI và định danh công khai.
-2. Phương thức HTTP được hỗ trợ.
-3. Media type, schema cùng ý nghĩa dữ liệu request và response.
-4. Quyền truy cập và các điều kiện nghiệp vụ.
-5. Mã trạng thái, cấu trúc lỗi và các header liên quan.
-6. Các quy tắc giữ tương thích khi thay đổi mô hình bên trong.
+1. URI and public identifier.
+2. Supported HTTP methods.
+3. Media types, schemas, and the meaning of request and response data.
+4. Access permissions and business preconditions.
+5. Status codes, error structure, and relevant headers.
+6. Compatibility rules when internal models change.
 
-OpenAPI có thể ghi lại phần hợp đồng HTTP và schema. Những quy tắc như “đơn giá là giá đã chốt lúc đặt” cũng cần được thể hiện trong mô tả dữ liệu, không chỉ trong tên trường.
+OpenAPI can capture the HTTP contract and schemas. Rules such as "unit price is the price locked at order time" must also be expressed in data descriptions, not just in field names.
 
-### 11.3. Kiểm tra khả năng thay đổi độc lập
+### 11.3. Test for Independent Changeability
 
-Hãy thử đặt những giả thiết sau khi xem xét thiết kế:
+Test hypotheticals when reviewing the design:
 
-- Nếu đổi `state_code` trong cơ sở dữ liệu, tên và ý nghĩa trạng thái công khai có còn giữ được không?
-- Nếu tách một bảng thành hai bảng, client có phải sửa cách đọc JSON không?
-- Nếu đổi công nghệ lưu trữ, URI và định danh công khai có còn ý nghĩa không?
-- Nếu thêm một trường nội bộ nhạy cảm, nó có tự động xuất hiện trong response không?
-- Nếu client gửi thêm trường ngoài quyền hạn, server có chặn thay đổi dữ liệu đó không?
+- If `state_code` changes in the database, can public status names and meanings still be preserved?
+- If one table is split into two, must clients change how they read JSON?
+- If storage technology changes, do URIs and public identifiers still make sense?
+- If a sensitive internal field is added, does it automatically appear in responses?
+- If a client sends extra fields outside its authority, does the server block modifying that data?
 
-Đây là những câu hỏi giúp nhận diện mức phụ thuộc của hợp đồng. Chúng không yêu cầu mô hình API và mô hình lưu trữ phải khác nhau ở mọi chi tiết; chúng giúp bạn biết phần nào đang được chia sẻ có chủ đích.
+These questions help identify the contract's degree of coupling. They do not require API models and storage models to differ in every detail; they help you know which parts are intentionally shared.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercise
 
-### 12.1. Từ cơ sở dữ liệu học tập đến tài nguyên API
+### 12.1. From a Learning Database to API Resources
 
-Một hệ thống có các bảng:
+A system has these tables:
 
 ```text
 students
@@ -510,25 +510,25 @@ student_course
 sync_offsets
 ```
 
-Client cần xem khóa học, đăng ký học và theo dõi tình trạng đăng ký. `sync_offsets` chỉ giúp một tiến trình nội bộ nhớ vị trí đồng bộ.
+Clients need to view courses, enroll in courses, and track enrollment status. `sync_offsets` only helps an internal process remember synchronization positions.
 
-Hãy đề xuất tài nguyên và giải thích vì sao không cần sao chép từng bảng thành endpoint.
+Propose resources and explain why every table does not need to be copied into an endpoint.
 
-### 12.2. Gợi ý thiết kế
+### 12.2. Design Hints
 
-| Nhu cầu | Tài nguyên có thể phù hợp | Lý do |
+| Need | Potentially suitable resource | Reason |
 |---|---|---|
-| Xem một khóa học | `/courses/{courseId}` | Khóa học có ý nghĩa trực tiếp với người học |
-| Tạo đăng ký | `POST /enrollments` | Đăng ký có dữ liệu và vòng đời riêng |
-| Xem tình trạng đăng ký | `/enrollments/{enrollmentId}` | Không buộc client thao tác trực tiếp theo khóa nối của bảng |
-| Theo dõi vị trí đồng bộ nội bộ | Không nhất thiết có endpoint công khai | Đây là nhu cầu triển khai, chưa phải nhu cầu của client đã nêu |
+| View a course | `/courses/{courseId}` | Courses are directly meaningful to learners |
+| Create enrollment | `POST /enrollments` | Enrollment has its own data and lifecycle |
+| View enrollment status | `/enrollments/{enrollmentId}` | Avoids forcing clients to act directly on table join keys |
+| Track internal sync position | Does not necessarily need a public endpoint | This is an implementation need, not a stated client need |
 
-API cần lựa chọn cách định danh một đăng ký. Có thể bổ sung mã công khai hoặc dùng cách định danh khác phù hợp; việc bảng hiện tại chỉ có hai khóa liên kết không quyết định duy nhất URI phải trông như thế nào.
+The API needs to choose how to identify an enrollment. A public code can be added or another suitable identification scheme used; the fact that the current table only has two join keys does not uniquely dictate what the URI must look like.
 
-Người học cũng không được tự gửi `final_score` để quyết định kết quả của mình. Hợp đồng tạo đăng ký và hợp đồng cập nhật kết quả cần thể hiện đúng quyền cùng trách nhiệm nghiệp vụ.
+Learners must also not be allowed to submit `final_score` to decide their own grades. The enrollment-creation contract and result-update contract must reflect proper permissions and business responsibilities.
 
-### 12.3. Tự giải thích một response
+### 12.3. Self-Explaining a Response
 
-Với biểu diễn đơn hàng trong bài, hãy chỉ ra dữ liệu nào đến từ nhiều hàng lưu trữ, dữ liệu nào đã được đổi từ mã nội bộ sang ngữ nghĩa công khai, và dữ liệu nội bộ nào được giữ ngoài response. Sau đó giải thích vì sao thay đổi một class Java chưa chắc phải là thay đổi tài nguyên API.
+Using the order representation in this lesson, point out which data comes from multiple storage rows, which data was translated from internal codes to public semantics, and which internal data was kept out of the response. Then explain why changing a Java class does not necessarily constitute changing an API resource.
 
-Tài nguyên xác định điều client có thể tương tác; bảng dữ liệu tổ chức việc lưu trữ; đối tượng Java tổ chức dữ liệu và hành vi trong chương trình. Ánh xạ rõ giữa ba góc nhìn giúp hợp đồng API phản ánh nhu cầu sử dụng và quy tắc nghiệp vụ, trong khi cấu trúc bên trong vẫn có thể phát triển có kiểm soát.
+Resources define what clients can interact with; database tables organize storage; Java objects organize data and behavior inside the program. Clear mapping between the three perspectives ensures the API contract reflects usage needs and business rules while internal structures can evolve in a controlled way.

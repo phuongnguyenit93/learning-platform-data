@@ -1,117 +1,117 @@
-# Kiểm tra truststore của JVM và kho chứng chỉ hệ điều hành
+# Inspecting the JVM Truststore and Operating System Certificate Stores
 
-> **Chương:** Mạng và TLS  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành; gồm hosted/proxy/group repository, Maven, npm, Docker registry, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Networking and TLS  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learning to operate Sonatype Nexus Repository to manage, distribute, and control artifacts in build/release pipelines; covering hosted/proxy/group repositories, Maven, npm, Docker registry, access control, CI/CD, backups, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Phân biệt kho chứng chỉ tin cậy của hệ điều hành với truststore mà JVM/JSSE sử dụng.
-2. Xác định truststore thực tế của một tiến trình Java và thứ tự lựa chọn mặc định.
-3. Kiểm tra certificate chain, SAN, hạn dùng và fingerprint trước khi thêm CA.
-4. Tạo truststore riêng hoặc cập nhật truststore Java theo cách có thể kiểm soát và rollback.
-5. Xử lý TLS trust cho Maven, Gradle, ứng dụng Java, CI runner, container và kết nối upstream của Nexus.
-6. Chẩn đoán lỗi `PKIX path building failed`, `unable to find valid certification path` và các lỗi hostname/proxy khác.
+After this lesson, you will be able to:
+1. Distinguish the operating system's trusted certificate store from the truststore used by JVM/JSSE.
+2. Identify the actual truststore used by a Java process and its default selection order.
+3. Inspect the certificate chain, SAN, expiration date, and fingerprint before adding a CA.
+4. Create a dedicated truststore or update a Java truststore in a controlled, rollback-ready manner.
+5. Handle TLS trust for Maven, Gradle, Java applications, CI runners, containers, and Nexus upstream connections.
+6. Diagnose `PKIX path building failed`, `unable to find valid certification path`, and other hostname/proxy errors.
 
-## 1. Vì sao cần phân biệt hai trust store?
+## 1. Why Must We Distinguish Between the Two Trust Stores?
 
-Khi client truy cập Nexus qua HTTPS, client cần xác minh certificate mà Nexus trình bày. Certificate thường được ký trực tiếp hoặc gián tiếp bởi một CA. Client phải có một trust anchor phù hợp và có thể xây dựng chain hợp lệ tới trust anchor đó.
+When a client accesses Nexus over HTTPS, the client must verify the certificate presented by Nexus. The certificate is typically signed directly or indirectly by a CA. The client must possess an appropriate trust anchor and be able to build a valid chain to that trust anchor.
 
-Hệ điều hành và JVM có thể dùng các kho chứng chỉ khác nhau:
+The operating system and the JVM may use different certificate stores:
 
-| Kho tin cậy | Ai thường sử dụng? | Ví dụ vị trí/cơ chế |
+| Trust store | Who typically uses it? | Example locations/mechanisms |
 | --- | --- | --- |
-| OS trust store | Công cụ hệ thống và ứng dụng native theo nền tảng | Windows Certificate Store, macOS Keychain, CA bundle trên Linux |
-| JVM truststore | Java Secure Socket Extension (JSSE), TLS client/server chạy trong JVM | `cacerts`, `jssecacerts`, hoặc file được chỉ định bằng system property |
+| OS trust store | System tools and platform-native applications | Windows Certificate Store, macOS Keychain, CA bundle on Linux |
+| JVM truststore | Java Secure Socket Extension (JSSE), TLS clients/servers running inside the JVM | `cacerts`, `jssecacerts`, or a file specified via system property |
 
-Việc cài CA vào Windows Certificate Store hoặc Linux CA bundle **không đảm bảo mọi JVM sẽ tự sử dụng CA đó**. Nhiều môi trường Java dùng truststore riêng trong Java runtime. Một số bản phân phối Java/OS có tích hợp hoặc đồng bộ CA hệ thống, nhưng hành vi phụ thuộc vendor, package và cấu hình; phải xác minh trên runtime thực tế.
+Installing a CA into the Windows Certificate Store or a Linux CA bundle **does not guarantee every JVM will automatically use that CA**. Many Java environments use a separate truststore inside the Java runtime. Some Java/OS distributions integrate or synchronize system CAs, but behavior depends on the vendor, package, and configuration; always verify against the actual runtime.
 
-Ví dụ thường gặp: `curl https://nexus.example.com` thành công nhưng `mvn dependency:resolve` báo PKIX. Hai tiến trình có thể đang đọc hai trust store khác nhau.
+Common example: `curl https://nexus.example.com` succeeds while `mvn dependency:resolve` reports PKIX. The two processes may be reading two different trust stores.
 
 ~~~mermaid
 flowchart TD
-    A["Client kết nối HTTPS tới Nexus"] --> B{"Client dùng runtime nào?"}
+    A["Client connects via HTTPS to Nexus"] --> B{"Which runtime does the client use?"}
     B -->|Native tool| C["OS trust store / CA bundle"]
     B -->|Java process| D["JSSE trust manager"]
-    D --> E["javax.net.ssl.trustStore nếu được đặt"]
-    D --> F["jssecacerts nếu tồn tại"]
-    D --> G["cacerts mặc định của Java"]
-    C --> H["Xây dựng và kiểm tra certificate chain"]
+    D --> E["javax.net.ssl.trustStore if set"]
+    D --> F["jssecacerts if it exists"]
+    D --> G["Default Java cacerts"]
+    C --> H["Build and verify certificate chain"]
     E --> H
     F --> H
     G --> H
-    H --> I{"Chain + hostname + validity hợp lệ?"}
-    I -->|Có| J["TLS handshake tiếp tục"]
-    I -->|Không| K["TLS handshake thất bại"]
+    H --> I{"Chain + hostname + validity OK?"}
+    I -->|Yes| J["TLS handshake continues"]
+    I -->|No| K["TLS handshake fails"]
 ~~~
 
-Sơ đồ biểu diễn cách chọn truststore phổ biến của JSSE; các ứng dụng có thể cài trust manager riêng hoặc dùng HTTP client có cấu hình TLS độc lập.
+The diagram illustrates common JSSE truststore selection; applications can install custom trust managers or use HTTP clients with independent TLS configurations.
 
-## 2. Truststore thực sự là gì?
+## 2. What Is a Truststore Really?
 
-Truststore là kho chứa certificate hoặc trust anchor mà ứng dụng dùng để xác minh peer trong TLS. Trong Java, trust manager đọc trust material để xác định certificate chain của server có được chấp nhận hay không.
+A truststore is a store containing certificates or trust anchors that an application uses to verify peers during TLS. In Java, the trust manager reads trust material to determine whether the server's certificate chain should be accepted.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Keystore:** thường chứa private key và certificate identity của chính ứng dụng/server, ví dụ certificate Nexus dùng để phục vụ HTTPS.
-- **Truststore:** chứa CA/certificate mà ứng dụng tin cậy khi xác minh peer.
-- **Certificate chain:** chuỗi certificate từ leaf/server certificate qua intermediate CA tới root CA (hoặc trust anchor được cấu hình).
-- **CA bundle:** tập hợp nhiều certificate CA, thường được phân phối bởi OS hoặc nền tảng.
+- **Keystore:** typically holds the private key and identity certificate of the application/server itself, such as the certificate Nexus uses to serve HTTPS.
+- **Truststore:** holds CAs/certificates the application trusts when verifying peers.
+- **Certificate chain:** the chain of certificates from the leaf/server certificate through intermediate CAs to the root CA (or configured trust anchor).
+- **CA bundle:** a collection of multiple CA certificates, typically distributed by the OS or platform.
 
-Một file JKS hoặc PKCS12 có thể được dùng làm keystore hoặc truststore tùy nội dung và cách cấu hình. Phân biệt theo mục đích và entries bên trong, không chỉ theo phần mở rộng file.
+A JKS or PKCS12 file can act as either a keystore or a truststore depending on its contents and how it is configured. Distinguish them by purpose and internal entries, not solely by file extension.
 
-### 2.1. Trust anchor và chain
+### 2.1. Trust Anchors and Chains
 
-Trong mô hình TLS doanh nghiệp, Nexus có thể trình bày certificate được ký bởi intermediate CA nội bộ. JVM cần xây dựng đường tin cậy tới root/intermediate trust anchor có trong truststore. Nếu server không gửi intermediate certificate cần thiết, chain có thể không xây dựng được dù root CA đã được cài.
+In enterprise TLS setups, Nexus may present a certificate signed by an internal intermediate CA. The JVM needs to build a trust path up to a root/intermediate trust anchor present in its truststore. If the server does not send the required intermediate certificate, the chain may fail to build even when the root CA is installed.
 
-Trước khi import certificate, kiểm tra:
+Before importing a certificate, verify:
 
-1. Hostname client truy cập có nằm trong Subject Alternative Name (SAN) của leaf certificate không.
-2. Certificate còn hiệu lực tại thời điểm hiện tại không.
-3. Issuer/subject và chain có đúng CA của tổ chức không.
-4. Intermediate CA có được server gửi hoặc trust path có thể xây dựng không.
-5. Fingerprint certificate/CA có khớp giá trị được quản trị viên cung cấp qua kênh độc lập không.
+1. Whether the hostname accessed by the client is listed in the leaf certificate's Subject Alternative Name (SAN).
+2. Whether the certificate is currently within its validity period.
+3. Whether the issuer/subject and chain belong to your organization's actual CA.
+4. Whether the intermediate CA is sent by the server or the trust path can be constructed.
+5. Whether the certificate/CA fingerprint matches the value provided by the administrator via an independent channel.
 
-Không bỏ qua hostname verification để sửa lỗi SAN mismatch. Cài CA đúng cũng không sửa được certificate đã hết hạn hoặc SAN không khớp.
+Never bypass hostname verification to fix a SAN mismatch. Installing the right CA will not fix an expired certificate or a mismatched SAN either.
 
-## 3. JVM chọn truststore mặc định như thế nào?
+## 3. How Does the JVM Choose the Default Truststore?
 
-Trong JSSE, hành vi phổ biến của default trust manager như sau:
+In JSSE, common behavior of the default trust manager is as follows:
 
-1. Nếu system property `javax.net.ssl.trustStore` được đặt, JSSE dùng file được chỉ định.
-2. Nếu không đặt property, runtime kiểm tra `jssecacerts` trong thư mục security của Java.
-3. Nếu không có `jssecacerts`, runtime thường dùng `cacerts` mặc định.
+1. If the `javax.net.ssl.trustStore` system property is set, JSSE uses the specified file.
+2. If the property is not set, the runtime checks for `jssecacerts` in Java's security directory.
+3. If `jssecacerts` does not exist, the runtime typically falls back to the default `cacerts`.
 
-Vị trí thường gặp:
+Common locations:
 
-| Java runtime | Vị trí thường gặp |
+| Java runtime | Common location |
 | --- | --- |
 | Linux/macOS JDK | `$JAVA_HOME/lib/security/cacerts` |
 | Windows JDK | `%JAVA_HOME%\lib\security\cacerts` |
-| Một số package/distribution | Có thể dùng symlink hoặc file được đồng bộ từ OS CA bundle |
-| Custom runtime/container | Đường dẫn phụ thuộc image và cách build runtime |
+| Some packages/distributions | May use symlinks or files synchronized from the OS CA bundle |
+| Custom runtime/container | Path depends on the image and how the runtime was built |
 
-Không hard-code một đường dẫn cho mọi vendor/version. Trước tiên xác định chính xác Java executable và `java.home` của tiến trình bị lỗi.
+Do not hardcode a single path across all vendors/versions. First identify the exact Java executable and `java.home` of the failing process.
 
-### 3.1. Xác định Java runtime đang chạy
+### 3.1. Identifying the Running Java Runtime
 
-Trên shell:
+In a shell:
 
 ~~~bash
 java -version
 java -XshowSettings:properties -version 2>&1
 ~~~
 
-Tìm các thuộc tính `java.home`, `java.vendor` và `java.version`. Với Maven/Gradle, so sánh:
+Look for the `java.home`, `java.vendor`, and `java.version` properties. For Maven/Gradle, compare:
 
 ~~~bash
 mvn -version
 gradle --version
 ~~~
 
-Tool có thể chạy bằng JDK khác với `java` trên PATH do `JAVA_HOME`, wrapper, daemon, IDE hoặc CI agent. Kiểm tra chính tiến trình bị lỗi, không chỉ terminal tùy ý.
+A tool may run on a different JDK than `java` on `PATH` due to `JAVA_HOME`, wrappers, daemons, IDEs, or CI agents. Inspect the exact failing process, not just an arbitrary terminal.
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ~~~powershell
 Get-Command java | Select-Object -ExpandProperty Source
@@ -119,125 +119,125 @@ $env:JAVA_HOME
 java -XshowSettings:properties -version 2>&1 | Select-String 'java.home|java.vendor|java.version'
 ~~~
 
-### 3.2. Kiểm tra property đang ghi đè
+### 3.2. Checking Overriding Properties
 
-JVM có thể được khởi chạy với:
+The JVM may be launched with:
 
 ~~~text
 -Djavax.net.ssl.trustStore=/opt/company/certs/nexus-truststore.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Property có thể đến từ `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `MAVEN_OPTS`, `GRADLE_OPTS`, cấu hình service, IDE hoặc tham số khởi chạy container. Tìm trong cấu hình deployment/CI và environment của đúng tiến trình.
+Properties can originate from `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `MAVEN_OPTS`, `GRADLE_OPTS`, service configurations, IDEs, or container startup arguments. Check deployment/CI configs and the environment of that exact process.
 
-**Cảnh báo:** nếu `javax.net.ssl.trustStore` được đặt tới một đường dẫn không tồn tại hoặc file rỗng/sai định dạng, JSSE có thể không rơi về `cacerts` như người vận hành mong đợi. Kiểm tra path, quyền đọc, loại store và password.
+**Warning:** if `javax.net.ssl.trustStore` points to a non-existent path or an empty/malformed file, JSSE may not fall back to `cacerts` as operators expect. Verify the path, read permissions, store type, and password.
 
-## 4. OS trust store trên từng nền tảng
+## 4. OS Trust Stores by Platform
 
 ### 4.1. Windows
 
-Windows có các certificate store như `Current User` và `Local Computer`, trong đó có vùng `Trusted Root Certification Authorities` và `Intermediate Certification Authorities`. Native applications có thể dùng Windows CryptoAPI/Schannel để tra cứu các store này.
+Windows maintains certificate stores such as `Current User` and `Local Computer`, including `Trusted Root Certification Authorities` and `Intermediate Certification Authorities` containers. Native applications can query these stores via Windows CryptoAPI/Schannel.
 
-Kiểm tra bằng PowerShell:
+Inspect with PowerShell:
 
 ~~~powershell
 Get-ChildItem Cert:\LocalMachine\Root | Select-Object Subject, Thumbprint, NotAfter
 Get-ChildItem Cert:\CurrentUser\Root | Select-Object Subject, Thumbprint, NotAfter
 ~~~
 
-JVM trên Windows không tự động có nghĩa là sẽ dùng toàn bộ Windows Root Store. Nếu cần tích hợp rõ ràng, phải cấu hình truststore Java hoặc cơ chế trust manager/provider được hỗ trợ, sau đó test Java client.
+Running a JVM on Windows does not automatically mean it uses the entire Windows Root Store. If explicit integration is needed, configure the Java truststore or a supported trust manager/provider, then test the Java client.
 
 ### 4.2. Linux
 
-Linux distribution thường cung cấp CA bundle và lệnh cập nhật trust store. Ví dụ phổ biến:
+Linux distributions typically provide a CA bundle and a command to update the trust store. Common examples:
 
 ~~~bash
-# Debian/Ubuntu: cập nhật CA sau khi đặt certificate PEM đúng thư mục local CA
+# Debian/Ubuntu: update CAs after placing the PEM certificate in the local CA directory
 sudo update-ca-certificates
 
-# RHEL-family: cập nhật trust anchors
+# RHEL-family: update trust anchors
 sudo update-ca-trust
 ~~~
 
-Đường dẫn và quy trình phụ thuộc distribution. Công cụ native như curl/OpenSSL thường dùng CA bundle hệ thống, nhưng Java có thể dùng `cacerts` riêng. Một số package Java trên Linux được đóng gói để liên kết/cập nhật truststore với OS CA; kiểm tra file thực tế và package owner.
+Exact paths and procedures vary by distribution. Native tools like `curl`/OpenSSL usually use the system CA bundle, whereas Java may use its own `cacerts`. Some Linux Java packages are packaged to link/sync their truststore with OS CAs; check the actual file and package owner.
 
 ### 4.3. macOS
 
-macOS quản lý certificate trong Keychain, ví dụ System và login keychain. Native tooling có thể sử dụng Keychain trust policy. Không giả định một file `cacerts` của JDK bất kỳ tự đồng bộ với Keychain; kiểm tra vendor JDK và runtime.
+macOS manages certificates in Keychain, such as the System and login keychains. Native tooling can leverage Keychain trust policies. Do not assume an arbitrary JDK's `cacerts` file automatically syncs with Keychain; check the JDK vendor and runtime.
 
-## 5. Kiểm tra certificate của Nexus
+## 5. Inspecting Nexus's Certificate
 
-Trước khi thay truststore, lấy certificate chain từ endpoint thực tế:
+Before changing any truststore, retrieve the certificate chain from the live endpoint:
 
 ~~~bash
 openssl s_client -connect nexus.example.com:443 -servername nexus.example.com -showcerts </dev/null
 ~~~
 
-Lệnh trên giúp quan sát chain mà server trình bày. Kết quả `Verify return code` phụ thuộc CA store của OpenSSL trên máy chạy lệnh, không phải JVM truststore.
+This shows the chain presented by the server. The `Verify return code` result depends on OpenSSL's CA store on the machine running the command, not the JVM truststore.
 
-Kiểm tra certificate đã lưu thành file PEM:
+Inspect a certificate saved as a PEM file:
 
 ~~~bash
 openssl x509 -in nexus-server.pem -noout -subject -issuer -dates -fingerprint -sha256 -ext subjectAltName
 ~~~
 
-Đối chiếu fingerprint SHA-256 với giá trị do đội PKI/Nexus cung cấp qua kênh tin cậy. Không tải certificate rồi tự tin nó chỉ vì endpoint đó đang bị lỗi trust.
+Compare the SHA-256 fingerprint against the value provided by the PKI/Nexus team via a trusted channel. Do not download a certificate and blindly trust it simply because that endpoint is failing trust checks.
 
-### 5.1. Certificate chain và reverse proxy
+### 5.1. Certificate Chains and Reverse Proxies
 
-Client thường kết nối tới hostname public của reverse proxy/load balancer. Vì vậy, certificate mà client xác minh là certificate proxy trình bày, không nhất thiết là certificate nội bộ của Nexus.
+Clients typically connect to the public hostname of a reverse proxy/load balancer. Therefore, the certificate clients validate is the one presented by the proxy, not necessarily Nexus's internal certificate.
 
-- Edge TLS: client cần trust CA ký certificate public endpoint.
-- Proxy-to-Nexus TLS: reverse proxy cần trust certificate upstream của Nexus nếu đoạn này cũng dùng HTTPS.
-- Nexus-to-upstream TLS: chính JVM/Nexus process cần trust CA của remote storage/upstream server.
+- Edge TLS: clients must trust the CA that signed the public endpoint certificate.
+- Proxy-to-Nexus TLS: the reverse proxy must trust Nexus's upstream certificate if that hop also uses HTTPS.
+- Nexus-to-upstream TLS: the Nexus/JVM process itself must trust the CA of remote storage/upstream servers.
 
-Kiểm tra từng hop. Cài CA vào truststore của Maven client không sửa được lỗi Nexus proxy kết nối tới upstream; lỗi đó cần được xử lý trong trust configuration của Nexus server.
+Verify each hop. Installing a CA in a Maven client's truststore will not fix Nexus proxy errors when connecting to upstreams; that error must be addressed in the Nexus server's trust configuration.
 
-## 6. Kiểm tra JVM truststore bằng keytool
+## 6. Inspecting the JVM Truststore with keytool
 
-`keytool` đi cùng JDK/JRE và có thể liệt kê entries trong keystore/truststore.
+`keytool` ships with the JDK/JRE and can list entries in keystores/truststores.
 
-Liệt kê truststore mặc định:
+List the default truststore:
 
 ~~~bash
 keytool -list -cacerts
 ~~~
 
-Hoặc chỉ rõ file:
+Or specify the file explicitly:
 
 ~~~bash
 keytool -list -keystore "$JAVA_HOME/lib/security/cacerts"
 ~~~
 
-Tool có thể hỏi password. Không đưa password thật vào command history hoặc script dùng chung. Một số JDK dùng password mặc định cho `cacerts`, nhưng không nên dựa vào điều đó; dùng cách truy cập được tổ chức phê duyệt.
+The tool may prompt for a password. Do not embed real passwords in command history or shared scripts. Some JDKs use a default password for `cacerts`, but you should not rely on that; use access methods approved by your organization.
 
-Kiểm tra một alias cụ thể:
+Check a specific alias:
 
 ~~~bash
 keytool -list -cacerts -alias company-root-ca
 ~~~
 
-Để tránh nhầm JDK, gọi `keytool` từ cùng `JAVA_HOME` với tiến trình:
+To avoid querying the wrong JDK, invoke `keytool` from the same `JAVA_HOME` as the process:
 
 ~~~bash
 "$JAVA_HOME/bin/keytool" -list -cacerts
 ~~~
 
-Trên Windows, dùng `$env:JAVA_HOME\bin\keytool.exe` tương ứng.
+On Windows, use `$env:JAVA_HOME\bin\keytool.exe` accordingly.
 
-## 7. Cập nhật truststore an toàn
+## 7. Safely Updating the Truststore
 
-Có hai cách chính: cập nhật `cacerts` của runtime hoặc tạo truststore riêng. Với workload cần tách biệt, truststore riêng thường dễ kiểm soát và rollback hơn.
+There are two main approaches: updating the runtime's `cacerts` or creating a separate truststore. For workloads needing isolation, a dedicated truststore is usually easier to control and roll back.
 
-### 7.1. Lấy CA qua kênh tin cậy
+### 7.1. Obtaining the CA via a Trusted Channel
 
-Nhận certificate CA từ PKI/security team hoặc nguồn phân phối được quản trị. Xác minh fingerprint/subject/issuer và thời hạn trước khi import. Ưu tiên import **CA certificate cần thiết** thay vì pin leaf certificate ngắn hạn, trừ khi kiến trúc chủ động dùng certificate pinning.
+Obtain the CA certificate from the PKI/security team or a managed distribution source. Verify the fingerprint/subject/issuer and expiration dates before importing. Prefer importing **the required CA certificate** rather than pinning a short-lived leaf certificate, unless the architecture intentionally uses certificate pinning.
 
-Không import một certificate không rõ nguồn gốc vào `cacerts` dùng chung của máy hoặc base image.
+Never import an unverified certificate into a shared machine's `cacerts` or a base image.
 
-### 7.2. Tạo truststore riêng
+### 7.2. Creating a Dedicated Truststore
 
-Ví dụ tạo PKCS12 truststore mới:
+Example creating a new PKCS12 truststore:
 
 ~~~bash
 keytool -importcert \
@@ -247,17 +247,17 @@ keytool -importcert \
   -storetype PKCS12
 ~~~
 
-Xác nhận fingerprint khi keytool hiển thị prompt trước khi chấp nhận. Sau đó liệt kê lại:
+Confirm the fingerprint when `keytool` prompts before accepting. Then list it again:
 
 ~~~bash
 keytool -list -keystore nexus-truststore.p12 -storetype PKCS12
 ~~~
 
-Đặt truststore ở vị trí chỉ user chạy ứng dụng có quyền đọc. Hạn chế quyền ghi để tiến trình không tin cậy không thể thêm CA. Password truststore bảo vệ thao tác quản trị store; nó không thay thế kiểm soát filesystem và không phải secret dùng để mã hóa certificate public.
+Place the truststore where only the application's service user has read permissions. Restrict write permissions so untrusted processes cannot add CAs. The truststore password protects store administration operations; it does not replace filesystem controls and is not a secret meant to encrypt public certificates.
 
-### 7.3. Cấu hình JVM dùng truststore riêng
+### 7.3. Configuring the JVM to Use a Dedicated Truststore
 
-Khởi chạy Java với:
+Launch Java with:
 
 ~~~bash
 java \
@@ -266,11 +266,11 @@ java \
   -jar application.jar
 ~~~
 
-Nếu truststore có password riêng, cấu hình `javax.net.ssl.trustStorePassword` qua secret/configuration mechanism được bảo vệ, không ghi literal vào repository hoặc shell history. Một số framework/client có trust manager hoặc SSLContext riêng, nên system property không nhất thiết điều khiển mọi kết nối.
+If the truststore has a dedicated password, pass `javax.net.ssl.trustStorePassword` via a protected secret/configuration mechanism—never literal text in repositories or shell history. Some frameworks/clients instantiate their own trust manager or `SSLContext`, so system properties may not govern every connection.
 
-### 7.4. Cập nhật cacerts mặc định
+### 7.4. Updating Default cacerts
 
-Nếu tổ chức quyết định cập nhật truststore mặc định, sao lưu file trước, xác định đúng Java home và dùng `keytool` đi cùng runtime đó:
+If the organization decides to update the default truststore, back up the file first, verify the right Java home, and use the `keytool` bundled with that runtime:
 
 ~~~bash
 cp "$JAVA_HOME/lib/security/cacerts" "$JAVA_HOME/lib/security/cacerts.backup"
@@ -280,68 +280,68 @@ cp "$JAVA_HOME/lib/security/cacerts" "$JAVA_HOME/lib/security/cacerts.backup"
   -cacerts
 ~~~
 
-Thao tác có thể cần quyền administrator/root. Trên package-managed JDK, cập nhật file trực tiếp có thể bị package update ghi đè hoặc tạo drift; ưu tiên cơ chế CA của package/distribution hoặc truststore riêng theo tiêu chuẩn nền tảng.
+This operation may require administrator/root privileges. On package-managed JDKs, modifying the file directly may be overwritten by package updates or create drift; prefer the distribution/package CA mechanism or a dedicated truststore per platform standards.
 
-## 8. Maven, Gradle và ứng dụng Java
+## 8. Maven, Gradle, and Java Applications
 
 ### 8.1. Maven
 
-Maven chạy trong JVM. Nếu Maven gọi Nexus qua HTTPS bằng Java HTTP/TLS stack mặc định, truststore JVM của Maven cần tin CA phù hợp.
+Maven runs inside a JVM. When Maven calls Nexus over HTTPS using Java's default HTTP/TLS stack, Maven's JVM truststore must trust the relevant CA.
 
-Kiểm tra Maven runtime:
+Check Maven's runtime:
 
 ~~~bash
 mvn -version
 ~~~
 
-Cấu hình tạm cho một lần chạy có thể dùng `MAVEN_OPTS` hoặc JVM options đã được tổ chức chuẩn hóa:
+Temporary configuration for a single run can use `MAVEN_OPTS` or standardized JVM options:
 
 ~~~bash
 export MAVEN_OPTS="-Djavax.net.ssl.trustStore=/opt/company/certs/nexus-truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12"
 mvn -U dependency:resolve
 ~~~
 
-Không nhầm `settings.xml` server credentials với TLS trust. Username/password trong Maven settings xác thực repository; truststore dùng để xác minh certificate HTTPS.
+Do not confuse `settings.xml` server credentials with TLS trust. Usernames/passwords in Maven settings handle repository authentication; the truststore verifies the HTTPS certificate.
 
 ### 8.2. Gradle
 
-Gradle daemon chạy trong một JVM, có thể giữ process lâu sau khi environment thay đổi. Cấu hình JVM arguments qua `org.gradle.jvmargs` trong `gradle.properties` hoặc cơ chế runner được quản lý:
+The Gradle daemon runs in a JVM that can persist long after environment variables change. Configure JVM arguments via `org.gradle.jvmargs` in `gradle.properties` or a managed runner mechanism:
 
 ~~~properties
 org.gradle.jvmargs=-Djavax.net.ssl.trustStore=/opt/company/certs/nexus-truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Không commit password truststore vào `gradle.properties`. Sau khi thay trust configuration, dừng daemon cũ trong môi trường kiểm soát để lần chạy tiếp theo dùng JVM mới:
+Never commit truststore passwords into `gradle.properties`. After changing trust settings, stop the existing daemon in a controlled environment so the next run starts a fresh JVM:
 
 ~~~bash
 gradle --stop
 gradle dependencies
 ~~~
 
-### 8.3. Java application và HTTP clients
+### 8.3. Java Applications and HTTP Clients
 
-Ứng dụng có thể dùng JSSE default trust manager hoặc tự tạo SSLContext/trust manager. Framework, SDK hoặc HTTP client có thể cho phép custom truststore riêng. Nếu system property đã đúng nhưng một client vẫn fail, kiểm tra cấu hình TLS của thư viện đó và xem ứng dụng có cài trust manager riêng không.
+An application may use the JSSE default trust manager or build a custom `SSLContext`/trust manager. Frameworks, SDKs, or HTTP clients may allow their own custom truststore. If system properties are set properly yet one client still fails, inspect that library's TLS config and check whether the app installs a custom trust manager.
 
-Không dùng trust-all `TrustManager`, hostname verifier chấp nhận mọi host hoặc tắt xác minh certificate để vượt qua lỗi. Các workaround đó bỏ kiểm soát danh tính server và tạo nguy cơ man-in-the-middle.
+Never use a trust-all `TrustManager`, a hostname verifier accepting every host, or disable certificate validation to bypass errors. Those workarounds remove server identity checks and expose connections to man-in-the-middle attacks.
 
-## 9. CI runner và container image
+## 9. CI Runners and Container Images
 
-### 9.1. CI runner
+### 9.1. CI Runners
 
-Đảm bảo lệnh build dùng đúng JDK đã được cài CA. Trong pipeline, ghi lại `java -version`, `mvn -version` hoặc `gradle --version`; không in secret. Cùng một runner có thể có nhiều JDK và mỗi JDK có truststore khác nhau.
+Ensure build commands run on the exact JDK where the CA was installed. In pipelines, log `java -version`, `mvn -version`, or `gradle --version`; never print secrets. A single runner may have multiple JDKs installed, each with a different truststore.
 
-Thiết kế tốt:
-- Base runner/JDK image được quản lý và cập nhật CA theo quy trình.
-- Custom truststore được mount read-only hoặc tạo từ secret/config đã kiểm tra.
-- Build/test job và publisher job dùng trust policy nhất quán.
-- Cache không che lỗi TLS của lần tải mới; test bằng cache sạch khi nghiệm thu.
-- Fingerprint, alias và version CA được ghi vào change record.
+Good design practices:
+- Base runner/JDK images are managed and receive CA updates via a standard pipeline.
+- Custom truststores are mounted read-only or generated from verified secrets/configs.
+- Build/test jobs and publisher jobs follow consistent trust policies.
+- Caches do not mask TLS errors on fresh downloads; test with a clean cache during acceptance.
+- CA fingerprints, aliases, and versions are recorded in change records.
 
-### 9.2. Container
+### 9.2. Containers
 
-Container có filesystem và runtime riêng. Cài CA trên host không tự thêm CA vào container. Một image có thể chứa OS CA bundle và JVM `cacerts` độc lập.
+Containers have isolated filesystems and runtimes. Installing a CA on the host does not automatically add that CA inside containers. An image may contain both an OS CA bundle and an independent JVM `cacerts`.
 
-Ví dụ Dockerfile minh họa cho Debian-based JDK image:
+Illustrative Dockerfile for a Debian-based JDK image:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jdk
@@ -353,147 +353,152 @@ RUN keytool -importcert -noprompt -trustcacerts \
     -cacerts
 ~~~
 
-Đây là ví dụ cho image Debian-based; command và path khác trên Alpine, distroless hoặc image vendor khác. Trong production, xác minh base image, fingerprint CA, JDK path và build provenance. Nếu dùng custom truststore, mount/copy file theo chính sách secret/config thay vì sửa `cacerts` không kiểm soát.
+This example targets Debian-based images; commands and paths differ on Alpine, distroless, or other vendor images. In production, verify the base image, CA fingerprint, JDK path, and build provenance. If using a custom truststore, mount/copy the file under secret/config management policies rather than mutating `cacerts` ad hoc.
 
-## 10. Nexus server kết nối upstream HTTPS
+## 10. Nexus Server Connecting to HTTPS Upstreams
 
-Ngoài client kết nối tới Nexus, Nexus Repository còn có thể đóng vai trò client khi truy cập remote storage của proxy repository, ví dụ Maven Central, npm registry hoặc PyPI. TLS trust lúc này nằm ở phía **Nexus server runtime**.
+Besides clients connecting to Nexus, Nexus Repository also acts as a client when accessing remote storage for proxy repositories such as Maven Central, npm registry, or PyPI. In this case, TLS trust resides on the **Nexus server runtime**.
 
-Nếu proxy repository báo lỗi remote certificate:
+If a proxy repository reports a remote certificate error:
 
-1. Xác định hostname remote storage và certificate chain mà Nexus server nhận.
-2. Kiểm tra thời gian hệ thống, DNS, proxy egress và TLS interception.
-3. Xác minh CA/fingerprint với upstream hoặc security team.
-4. Cấu hình trust theo cơ chế/version của Nexus Repository được tổ chức hỗ trợ.
-5. Restart/reload chỉ theo quy trình vận hành của Nexus; xác nhận các proxy request sau thay đổi.
+1. Identify the remote storage hostname and the certificate chain received by the Nexus server.
+2. Check system clock, DNS, egress proxy, and TLS interception.
+3. Verify the CA/fingerprint with the upstream or security team.
+4. Configure trust using the Nexus Repository mechanism/version supported by your organization.
+5. Restart/reload only according to Nexus operational procedures; verify proxy requests afterward.
 
-Không mặc định import CA vào JDK trên laptop developer sẽ sửa lỗi Nexus proxy. Cũng không chỉnh trực tiếp truststore bên trong installation mà bỏ qua backup/upgrade process; Nexus version/edition có thể quản lý trust configuration riêng hoặc yêu cầu quy trình restart.
+Do not assume importing a CA into the JDK on a developer laptop will fix a Nexus proxy error. Also do not edit truststores inside the installation directory directly while ignoring backup/upgrade processes; Nexus versions/editions may manage trust configuration separately or require specific restart procedures.
 
-## 11. Chẩn đoán lỗi TLS
+## 11. Diagnosing TLS Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Investigation step |
 | --- | --- | --- |
-| `PKIX path building failed` | JVM không xây được chain tới trust anchor | Xác định truststore thực tế, kiểm tra root/intermediate chain |
-| `unable to find valid certification path` | CA thiếu hoặc store JVM khác OS store | So sánh `java.home`, truststore property và `keytool -list` |
-| `No subject alternative DNS name matching` | Hostname không nằm trong SAN | Dùng hostname đúng hoặc cấp certificate đúng SAN |
-| `CertificateExpiredException` | Leaf/intermediate/root hết hạn | Kiểm tra dates và chain; renew certificate |
-| `UntrustedCertificateException` hoặc lỗi tương đương | Trust anchor không được tin | Xác minh issuer/fingerprint và CA distribution |
-| `handshake_failure` | Cipher/protocol/client certificate/SNI hoặc TLS policy | Kiểm tra TLS version, cipher, mTLS, SNI và proxy log |
-| curl thành công, Maven lỗi | OS CA bundle và JVM truststore khác | So OS tooling với JVM/Maven runtime thực tế |
-| Host trust được, container lỗi | Container thiếu CA hoặc JDK khác | Kiểm tra trong container và runtime image |
-| Chỉ một Gradle build lỗi sau CA update | Gradle daemon cũ hoặc custom SSLContext | Dừng daemon, kiểm tra JVM args và client config |
-| Nexus proxy lỗi upstream | Truststore phía Nexus server hoặc TLS interception | Kiểm tra remote host từ Nexus và server logs |
+| `PKIX path building failed` | JVM cannot build a chain to a trust anchor | Identify active truststore, check root/intermediate chain |
+| `unable to find valid certification path` | Missing CA or JVM store differs from OS store | Compare `java.home`, truststore properties, and `keytool -list` |
+| `No subject alternative DNS name matching` | Hostname missing from SAN | Use the matching hostname or issue a cert with proper SAN |
+| `CertificateExpiredException` | Leaf/intermediate/root expired | Inspect dates and chain; renew certificate |
+| `UntrustedCertificateException` or equivalent | Trust anchor not trusted | Verify issuer/fingerprint and CA distribution |
+| `handshake_failure` | Cipher/protocol/client certificate/SNI or TLS policy | Check TLS version, ciphers, mTLS, SNI, and proxy logs |
+| `curl` works, Maven fails | OS CA bundle differs from JVM truststore | Compare OS tooling with actual JVM/Maven runtime |
+| Host trusts it, container fails | Container lacks CA or uses a different JDK | Inspect inside the container and runtime image |
+| Only one Gradle build fails after CA update | Stale Gradle daemon or custom `SSLContext` | Stop daemon, inspect JVM args and client config |
+| Nexus proxy fails upstream | Nexus server-side truststore or TLS interception | Inspect remote host from Nexus and server logs |
 
-### 11.1. Bật JSSE debug có kiểm soát
+### 11.1. Controlled JSSE Debugging
 
-Trong lab hoặc một lần tái hiện ngắn, có thể bật:
+In a lab or for a brief reproduction, you can enable:
 
 ~~~bash
 JAVA_TOOL_OPTIONS="-Djavax.net.debug=ssl,handshake,trustmanager" mvn -U dependency:resolve
 ~~~
 
-Log có thể rất dài và chứa hostname, certificate details hoặc thông tin môi trường. Chỉ bật tạm thời, giới hạn phạm vi, lưu vào nơi được kiểm soát và tắt sau khi điều tra. Không bật debug TLS toàn cluster trong thời gian dài.
+Logs can be very verbose and contain hostnames, certificate details, or environment info. Enable temporarily only, limit scope, store in controlled locations, and disable after investigation. Never leave TLS debug enabled cluster-wide long term.
 
-### 11.2. Trình tự điều tra
+### 11.2. Investigation Sequence
 
-1. Ghi hostname/port, client, Java vendor/version, thời điểm và lỗi đầy đủ.
-2. Xác định tiến trình chạy bằng JDK nào; xem `mvn -version`/`gradle --version`/`java.home`.
-3. Kiểm tra `javax.net.ssl.trustStore`, `trustStoreType` và các environment/JVM options.
-4. Liệt kê truststore thực bằng keytool; xác định alias và CA có mặt.
-5. Lấy chain từ đúng endpoint với SNI; kiểm tra SAN, issuer, dates và intermediate.
-6. Đối chiếu fingerprint qua kênh tin cậy; không import certificate không xác minh.
-7. Test lại từ cùng runtime/container với cache sạch.
-8. Nếu Nexus gọi upstream, điều tra riêng trên Nexus server và remote storage.
+1. Record hostname/port, client, Java vendor/version, timestamp, and full error.
+2. Identify which JDK the process runs on; check `mvn -version`/`gradle --version`/`java.home`.
+3. Inspect `javax.net.ssl.trustStore`, `trustStoreType`, and environment/JVM options.
+4. List the active truststore with `keytool`; confirm aliases and present CAs.
+5. Fetch the chain from the exact endpoint with SNI; check SAN, issuer, dates, and intermediates.
+6. Verify fingerprints via a trusted channel; never import unverified certificates.
+7. Re-test from the same runtime/container with a clean cache.
+8. If Nexus is calling upstream, investigate separately on the Nexus server and remote storage.
 
-Không sửa lỗi bằng `curl -k`, `-Dcom.sun.net.ssl.checkRevocation=false`, trust-all manager hay hostname verifier bỏ qua kiểm tra. Các tùy chọn này làm mất một phần hoặc toàn bộ xác minh cần thiết.
+Never fix errors using `curl -k`, `-Dcom.sun.net.ssl.checkRevocation=false`, trust-all managers, or permissive hostname verifiers. Those options bypass part or all of the required verification.
 
-## 12. Rotation CA và quản trị vòng đời trust
+## 12. CA Rotation and Trust Lifecycle Governance
 
-CA, intermediate và leaf certificate đều có vòng đời. Kế hoạch rotation cần tính đến thời gian overlap giữa chain cũ và mới.
+CAs, intermediates, and leaf certificates all have lifecycles. Rotation plans must account for an overlap period between the old and new chains.
 
-1. Nhận CA/intermediate mới và xác minh fingerprint qua PKI team.
-2. Thêm trust anchor mới vào các JVM/OS trust stores liên quan trước khi server chuyển certificate.
-3. Test từ developer workstation, CI runner, container và Nexus server nếu các phía đều kết nối qua TLS.
-4. Cập nhật certificate trên Nexus/reverse proxy/upstream theo change window.
-5. Theo dõi handshake và lỗi PKIX/SAN sau cutover.
-6. Gỡ CA cũ sau khi không còn endpoint/consumer hợp lệ dùng chain cũ.
-7. Lưu inventory alias, fingerprint, owner, expiry và runtime scope.
+1. Receive the new CA/intermediate and verify its fingerprint through the PKI team.
+2. Add the new trust anchor to relevant JVM/OS trust stores before servers switch certificates.
+3. Test from developer workstations, CI runners, containers, and the Nexus server if multiple sides communicate over TLS.
+4. Update certificates on Nexus/reverse proxies/upstreams during a change window.
+5. Monitor handshakes and PKIX/SAN errors after cutover.
+6. Remove the old CA once no valid endpoints/consumers depend on the old chain.
+7. Maintain an inventory of aliases, fingerprints, owners, expirations, and runtime scopes.
 
-Không xóa CA cũ quá sớm nếu còn consumer chưa được cập nhật. Ngược lại, để trust anchors lỗi thời không kiểm soát làm tăng bề mặt tin cậy. Đánh giá phạm vi ảnh hưởng và rollback trước từng lần rotation.
+Do not remove the old CA too early if un-updated consumers remain. Conversely, leaving stale trust anchors unmanaged expands the trust surface. Assess impact scope and rollback steps prior to each rotation.
 
-## 13. Bài thực hành: sửa lỗi truststore trong CI
+## 13. Lab Exercise: Fixing a CI Truststore Error
 
-**Bối cảnh:** Một pipeline Maven tải dependency từ Nexus HTTPS. Trên laptop, `curl` truy cập thành công; CI runner báo `PKIX path building failed`. Nexus sử dụng certificate do CA nội bộ ký.
+**Scenario:** A Maven pipeline downloads dependencies from HTTPS Nexus. On a laptop, `curl` succeeds; the CI runner fails with `PKIX path building failed`. Nexus uses a certificate signed by an internal CA.
 
-### Nhiệm vụ A — xác định truststore
-1. Ghi `java -version`, `mvn -version` và `java.home` trong runner.
-2. Kiểm tra `JAVA_HOME`, `MAVEN_OPTS`, `JAVA_TOOL_OPTIONS` và property `javax.net.ssl.trustStore`.
-3. Dùng `keytool -list -cacerts` với đúng JDK của Maven.
-4. Dùng `openssl s_client` để lấy certificate chain từ hostname Nexus với SNI.
-5. So sánh kết quả với OS trust store và ghi nhận CA/intermediate còn thiếu.
+### Task A — Identify the Truststore
 
-### Nhiệm vụ B — tạo truststore riêng
-1. Nhận root/intermediate CA từ PKI team.
-2. Xác minh SHA-256 fingerprint qua kênh độc lập.
-3. Tạo `nexus-truststore.p12` bằng keytool.
-4. Cấp quyền file read-only phù hợp cho runner.
-5. Cấu hình JVM Maven dùng truststore riêng.
+1. Record `java -version`, `mvn -version`, and `java.home` on the runner.
+2. Inspect `JAVA_HOME`, `MAVEN_OPTS`, `JAVA_TOOL_OPTIONS`, and the `javax.net.ssl.trustStore` property.
+3. Run `keytool -list -cacerts` using Maven's exact JDK.
+4. Use `openssl s_client` to retrieve the certificate chain from Nexus's hostname with SNI.
+5. Compare with the OS trust store and note missing CAs/intermediates.
 
-### Nhiệm vụ C — xác minh
-1. Chạy restore từ cùng runner và JDK.
-2. Dùng workspace/cache sạch để chứng minh request TLS mới.
-3. Xác nhận không có trust-all hoặc tắt hostname verification.
-4. Thử hostname không khớp trong lab để bảo đảm kiểm tra SAN vẫn hoạt động.
-5. Ghi alias, fingerprint, JDK version, truststore path và kết quả.
+### Task B — Create a Dedicated Truststore
 
-### Nhiệm vụ D — kiểm tra container và server-side
-1. Chạy cùng test trong container build.
-2. Kiểm tra host CA bundle không bị nhầm với JVM truststore.
-3. Nếu Nexus proxy báo lỗi khi truy cập upstream, kiểm tra trust trên Nexus server riêng.
-4. Thử rotation CA trong lab với overlap và rollback.
+1. Obtain the root/intermediate CA from the PKI team.
+2. Verify the SHA-256 fingerprint via an independent channel.
+3. Create `nexus-truststore.p12` with `keytool`.
+4. Set appropriate read-only permissions for the runner.
+5. Configure Maven's JVM to use the dedicated truststore.
 
-### Biên bản nghiệm thu
+### Task C — Verify
 
-| Trường | Dữ liệu cần ghi |
+1. Run a restore from the same runner and JDK.
+2. Use a clean workspace/cache to prove a fresh TLS request occurred.
+3. Confirm no trust-all or disabled hostname verification exists.
+4. Test a mismatched hostname in the lab to confirm SAN validation still works.
+5. Record alias, fingerprint, JDK version, truststore path, and result.
+
+### Task D — Container and Server-Side Checks
+
+1. Run the same test inside the build container.
+2. Verify the host CA bundle is not confused with the JVM truststore.
+3. If a Nexus proxy fails when reaching an upstream, inspect trust on the Nexus server separately.
+4. Practice CA rotation in the lab with overlap and rollback.
+
+### Acceptance Record
+
+| Field | Data to record |
 | --- | --- |
-| Client | Maven/Gradle/application và version |
+| Client | Maven/Gradle/application and version |
 | Java runtime | Vendor, version, `java.home` |
-| OS/container | Distribution và base image |
-| Nexus endpoint | Hostname, port, reverse proxy nếu có |
+| OS/container | Distribution and base image |
+| Nexus endpoint | Hostname, port, reverse proxy if any |
 | Certificate | Subject, SAN, issuer, validity |
 | Trust anchor | Alias, SHA-256 fingerprint, owner |
-| Truststore | OS/JVM, path, type và scope |
-| JVM options | Property và nguồn cấu hình |
-| Test | curl/native, keytool, Java client, clean cache |
+| Truststore | OS/JVM, path, type, and scope |
+| JVM options | Properties and configuration source |
+| Test | `curl`/native, `keytool`, Java client, clean cache |
 | Result | TLS pass, hostname validation pass |
 | Rotation | Expiry, owner, next review, rollback |
 
-### Câu hỏi tự đánh giá
-1. Vì sao `curl` thành công không chứng minh Maven JVM tin certificate?
-2. OS trust store và JSSE truststore có thể khác nhau như thế nào?
-3. JSSE thường tìm truststore theo thứ tự nào?
-4. `javax.net.ssl.trustStore` có tác dụng gì?
-5. Vì sao cần kiểm tra `java.home` của đúng tiến trình thay vì chỉ `JAVA_HOME` của terminal?
-6. Keystore khác truststore ở mục đích nào?
-7. Vì sao phải xác minh fingerprint CA qua kênh độc lập trước khi import?
-8. Root CA có trong store nhưng handshake vẫn lỗi có thể do nguyên nhân nào?
-9. Vì sao cài CA trên host không đảm bảo container có cùng trust?
-10. TLS trust cho Nexus-to-upstream nằm ở phía nào?
-11. Làm thế nào dùng JSSE debug mà không tạo log rủi ro?
-12. Rotation CA cần overlap và rollback như thế nào?
+### Self-Assessment Questions
 
-## 14. Ghi nhớ
+1. Why does `curl` succeeding not prove Maven's JVM trusts the certificate?
+2. How can an OS trust store and a JSSE truststore differ?
+3. In what order does JSSE typically search for a truststore?
+4. What does `javax.net.ssl.trustStore` do?
+5. Why should you inspect `java.home` of the exact process rather than just `JAVA_HOME` in a terminal?
+6. How does a keystore differ from a truststore in purpose?
+7. Why must a CA fingerprint be verified via an independent channel before importing?
+8. If the root CA is present in the store yet the handshake still fails, what could be the cause?
+9. Why does installing a CA on the host not guarantee containers share that trust?
+10. Which side holds TLS trust for Nexus-to-upstream connections?
+11. How can you use JSSE debugging without creating logging risks?
+12. How do CA rotations require overlap and rollback?
 
-- **OS trust store và JVM truststore là hai phạm vi tin cậy có thể khác nhau.** Thành công của curl/native client không chứng minh Java client thành công.
-- Xác định đúng Java vendor/version, `java.home`, JVM options và truststore thực tế của tiến trình.
-- JSSE thường dùng `javax.net.ssl.trustStore` nếu được đặt; nếu không, kiểm tra `jssecacerts` rồi `cacerts` trong runtime.
-- Phân biệt keystore, truststore, CA bundle, trust anchor và certificate chain.
-- Trước khi import CA, xác minh subject/issuer, SAN, validity, chain và SHA-256 fingerprint qua kênh tin cậy.
-- Ưu tiên truststore riêng khi cần kiểm soát theo workload; nếu sửa `cacerts`, backup đúng runtime và đánh giá package/upgrade impact.
-- Kiểm tra riêng developer machine, CI runner, container, reverse proxy và Nexus server-to-upstream; mỗi hop có thể dùng trust configuration khác.
-- Không tắt certificate/hostname verification để vượt lỗi. Dùng log TLS có kiểm soát, rotation plan và rollback để vận hành an toàn.
+## 14. Key Takeaways
 
-## Tài liệu tham khảo
+- **OS trust stores and JVM truststores are separate trust scopes that can differ.** Success with `curl`/native clients does not prove Java clients will succeed.
+- Identify the exact Java vendor/version, `java.home`, JVM options, and active truststore of the process.
+- JSSE typically uses `javax.net.ssl.trustStore` if set; otherwise it checks `jssecacerts`, then `cacerts` in the runtime.
+- Distinguish keystores, truststores, CA bundles, trust anchors, and certificate chains.
+- Before importing a CA, verify subject/issuer, SAN, validity, chain, and SHA-256 fingerprint through a trusted channel.
+- Prefer dedicated truststores when workload-level control is needed; if modifying `cacerts`, back up the exact runtime and assess package/upgrade impact.
+- Test developer machines, CI runners, containers, reverse proxies, and Nexus server-to-upstream paths separately; each hop may have a different trust configuration.
+- Never disable certificate/hostname validation to bypass errors. Use controlled TLS logging, rotation plans, and rollback procedures for safe operations.
+
+## References
 
 - [Oracle Java Secure Socket Extension (JSSE) Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html)
 - [Oracle keytool Command Reference](https://docs.oracle.com/en/java/javase/21/docs/specs/man/keytool.html)

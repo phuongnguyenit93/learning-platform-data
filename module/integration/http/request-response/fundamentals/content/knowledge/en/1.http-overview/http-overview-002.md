@@ -1,63 +1,63 @@
-# Mô hình yêu cầu–phản hồi (request–response) giải quyết bài toán nào?
+# What Problem Does the Request–Response Model Solve?
 
-## 1. Bức tranh tổng thể: vì sao các hệ thống cần một cách hỏi và trả lời thống nhất?
+## 1. The Big Picture: Why Do Systems Need a Unified Way to Ask and Answer?
 
-Hãy hình dung ứng dụng bán hàng có giao diện trên điện thoại, còn thông tin sản phẩm, tồn kho và đơn hàng được quản lý bởi các dịch vụ khác nhau. Khi khách hàng mở trang sản phẩm, ứng dụng cần biết **giá hiện tại**. Khi khách hàng xác nhận mua, ứng dụng cần biết **yêu cầu đặt hàng đã được tiếp nhận hay chưa**. Ứng dụng không thể tự suy đoán kết quả từ dữ liệu đã lưu sẵn, cũng không nên truy cập trực tiếp cơ sở dữ liệu nội bộ của mọi dịch vụ.
+Imagine a retail application with a mobile interface, while product details, inventory, and orders are managed by separate services. When a customer opens a product page, the app needs to know the **current price**. When the customer confirms a purchase, the app needs to know **whether the order request has been accepted**. The app cannot guess results from pre-stored data, nor should it directly access the internal databases of every service.
 
-Trong một hệ thống phân tán, vấn đề căn bản là: **một thành phần cần thông tin hoặc muốn yêu cầu thành phần khác thực hiện hành động, rồi cần một câu trả lời có thể hiểu và xử lý được**. Hai bên có thể dùng ngôn ngữ lập trình, hạ tầng, mô hình dữ liệu và nhịp triển khai khác nhau.
+In a distributed system, the fundamental problem is: **one component needs information or wants to ask another component to perform an action, and then needs an answer it can understand and process**. The two sides may use different programming languages, infrastructure, data models, and deployment cadences.
 
-Mô hình **request–response (yêu cầu–phản hồi)** giải quyết phần giao tiếp này bằng một quy ước rõ ràng:
+The **request–response** model solves this communication part with a clear convention:
 
-1. Một bên đóng vai trò **client**, chủ động tạo **request** cho một đích được xác định.
-2. Bên nhận đóng vai trò **server**, diễn giải yêu cầu, xử lý trong phạm vi trách nhiệm của mình.
-3. Server gửi **response** tương ứng, mô tả kết quả hoặc nguyên nhân không thể thực hiện.
-4. Client dựa trên response, hoặc trên việc *không nhận được response*, để quyết định bước tiếp theo.
+1. One side acts as the **client**, proactively creating a **request** for a specified target.
+2. The receiving side acts as the **server**, interpreting the request and processing it within its scope of responsibility.
+3. The server sends a corresponding **response**, describing the result or why it could not be fulfilled.
+4. The client decides the next step based on the response, or on *not receiving a response*.
 
-Với **HTTP**, request–response có bộ ngữ nghĩa chung về URL, method, header, body, status code, cache và redirect. Nhờ vậy, các thành phần không phải tự sáng tạo định dạng giao tiếp cơ bản cho từng cặp ứng dụng.
+With **HTTP**, request–response has a shared set of semantics for URLs, methods, headers, bodies, status codes, caching, and redirects. Thus, components do not have to invent a basic communication format from scratch for each pair of applications.
 
-> Ý chính: request–response cung cấp một **ranh giới giao tiếp có hợp đồng** giữa bên yêu cầu và bên phục vụ. Nó giải quyết cách đặt câu hỏi, gửi lệnh và nhận kết quả của một lần tương tác; nó không tự giải quyết mọi bài toán xử lý phân tán.
+> Key idea: request–response provides a **contracted communication boundary** between the requester and the provider. It solves how to ask questions, send commands, and receive the result of a single interaction; it does not automatically solve every distributed processing problem.
 
-## 2. Hình dạng của một lần tương tác
+## 2. The Shape of an Interaction
 
-Giả sử màn hình theo dõi đơn hàng cần hiển thị trạng thái của đơn `1842`:
+Suppose an order tracking screen needs to display the status of order `1842`:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Ứng dụng di động (client)
+    participant C as Mobile app (client)
     participant G as API Gateway
-    participant O as Dịch vụ đơn hàng (server)
+    participant O as Order service (server)
     C->>G: GET /v1/orders/1842
-    G->>O: Chuyển tiếp request
-    Note over O: Kiểm tra quyền và tra cứu đơn
-    O-->>G: 200 OK + trạng thái đơn
+    G->>O: Forward request
+    Note over O: Check permissions and look up order
+    O-->>G: 200 OK + order status
     G-->>C: 200 OK + JSON
-    Note over C: Hiển thị trạng thái cho khách
+    Note over C: Display status to customer
 ```
 
-**Ai khởi xướng?** Client quyết định khi nào gửi request. **Ai sở hữu dữ liệu?** Dịch vụ đơn hàng quyết định dữ liệu nào được trả về và ai được phép truy cập. **Điều gì nối hai thông điệp?** Mỗi response thuộc về một request cụ thể; thư viện HTTP và giao thức truyền tải đảm nhiệm việc ghép phản hồi đúng lượt gọi. Các mã tương quan như request ID hoặc trace ID hữu ích thêm cho việc theo dõi qua nhiều dịch vụ, nhưng không thay thế cơ chế ghép cặp của HTTP.
+**Who initiates?** The client decides when to send the request. **Who owns the data?** The order service decides which data is returned and who is allowed to access it. **What connects the two messages?** Each response belongs to a specific request; the HTTP library and transport protocol handle matching the response to the right call. Correlation IDs such as request ID or trace ID are additionally useful for tracking across multiple services, but do not replace HTTP's pairing mechanism.
 
-Lưu ý: *client* và *server* là **vai trò trong một lời gọi**, không phải nhãn cố định của cả hệ thống. Dịch vụ đơn hàng đóng vai server khi nhận yêu cầu từ ứng dụng; ngay sau đó nó có thể đóng vai client khi gọi dịch vụ vận chuyển.
+Note: *client* and *server* are **roles in a single call**, not fixed labels for an entire system. The order service acts as a server when receiving requests from the app; right afterward, it can act as a client when calling the shipping service.
 
-Trong HTTP, server thường gửi một response cuối cùng cho request, có thể có response thông tin `1xx` trước đó. Response cũng có thể **không đến được client** vì lỗi kết nối, timeout hoặc một sự cố trung gian. Vì vậy, mô hình xác định cách giao tiếp, chứ không hứa hẹn rằng mọi request chắc chắn nhận được kết quả.
+In HTTP, the server typically sends one final response per request, possibly preceded by `1xx` informational responses. A response may also **fail to reach the client** due to connection errors, timeouts, or an intermediate failure. Therefore, the model defines how communication happens, rather than promising that every request is guaranteed to receive a result.
 
-## 3. Mô hình này giải quyết những vấn đề cụ thể nào?
+## 3. Which Specific Problems Does This Model Solve?
 
-| Vấn đề trong tích hợp | Cách request–response qua HTTP giúp giải quyết | Giới hạn cần hiểu |
+| Integration problem | How HTTP request–response helps solve it | Limitations to understand |
 |---|---|---|
-| Không biết gọi hệ thống nào | URL định vị tài nguyên hoặc điểm cuối; DNS, proxy và routing hỗ trợ tìm đích. | Endpoint phải được cấu hình và vận hành đúng. |
-| Không rõ bên gọi muốn làm gì | Method như `GET`, `POST`, `PUT`, `PATCH`, `DELETE` thể hiện ngữ nghĩa thao tác. | Hai bên vẫn cần thống nhất hợp đồng nghiệp vụ. |
-| Hai hệ thống có công nghệ khác nhau | Thông điệp HTTP và media type như JSON là giao diện giao tiếp độc lập với ngôn ngữ triển khai. | Chỉ cùng dùng JSON chưa bảo đảm cùng hiểu schema. |
-| Không biết yêu cầu thành công hay thất bại | Status code phân loại kết quả; header và body bổ sung chi tiết. | Lỗi mạng có thể xảy ra trước khi nhận được status. |
-| Không biết câu trả lời thuộc lời gọi nào | HTTP ghép request và response; mỗi lời gọi có ngữ cảnh, endpoint và kết quả riêng. | Trace qua nhiều dịch vụ vẫn cần thêm ID/log phân tán. |
-| Cần tối ưu việc đọc dữ liệu lặp lại | Cache và conditional request cho phép tái dùng hoặc xác thực nội dung. | Dữ liệu cache có thể cũ; phải cấu hình đúng chính sách. |
-| Cần cách vận hành, kiểm tra chung | Client, gateway, proxy, log, trace và công cụ HTTP có thể quan sát cùng các quy tắc. | Muốn chẩn đoán tận gốc vẫn phải theo dõi nhiều tầng. |
+| Not knowing which system to call | URLs locate resources or endpoints; DNS, proxies, and routing help find the target. | Endpoints must be configured and operated properly. |
+| Unclear what the caller wants to do | Methods like `GET`, `POST`, `PUT`, `PATCH`, `DELETE` express operation semantics. | Both sides still must agree on a business contract. |
+| Two systems have different technologies | HTTP messages and media types like JSON are implementation-language-independent interfaces. | Using JSON alone does not guarantee shared schema understanding. |
+| Not knowing whether a request succeeded or failed | Status codes categorize results; headers and body add details. | Network errors can occur before a status is received. |
+| Not knowing which call an answer belongs to | HTTP pairs requests and responses; each call has its own context, endpoint, and result. | Tracing across multiple services still needs distributed IDs/logs. |
+| Needing to optimize repeated data reads | Caching and conditional requests allow reusing or validating content. | Cached data can be stale; policies must be configured accurately. |
+| Needing common operations and inspection methods | Clients, gateways, proxies, logs, traces, and HTTP tools can observe the same rules. | Root-cause diagnosis still requires inspecting multiple layers. |
 
-Ba lợi ích thường thấy nhất là **tách biệt triển khai**, **làm rõ hợp đồng giữa hai bên** và **cho phép client quyết định dựa trên kết quả đã được biểu diễn có cấu trúc**. Server có thể đổi cách lưu dữ liệu, miễn là hợp đồng HTTP cam kết với client vẫn được giữ.
+The three most common benefits are **decoupling implementations**, **clarifying the contract between both sides**, and **enabling the client to decide based on a structured result**. The server can change how it stores data as long as the HTTP contract promised to the client is preserved.
 
-## 4. Một request cần nói được những gì?
+## 4. What Does a Request Need to Convey?
 
-Xét lời gọi đọc thông tin sản phẩm (đây là API giả định dùng để học):
+Consider a call to read product information (this is a hypothetical API used for learning):
 
 ```http
 GET /v1/products/SKU-42?currency=VND HTTP/1.1
@@ -67,7 +67,7 @@ Accept-Language: vi
 Authorization: Bearer <access-token>
 ```
 
-Một response phù hợp có thể là:
+A suitable response might be:
 
 ```http
 HTTP/1.1 200 OK
@@ -78,143 +78,143 @@ Vary: Accept-Language
 {"sku":"SKU-42","name":"Sổ tay","price":120000,"currency":"VND"}
 ```
 
-Ví dụ được rút gọn để làm rõ ngữ nghĩa; các trường phục vụ đóng khung và truyền tải body có thể được thư viện HTTP thêm vào khi gửi thật.
+The example is abbreviated to clarify semantics; fields for framing and transferring the body may be added by the HTTP library when actually sent.
 
-Mỗi thành phần trả lời một câu hỏi khác nhau:
+Each component answers a different question:
 
-| Thành phần | Câu hỏi được giải đáp | Ví dụ |
+| Component | Question answered | Example |
 |---|---|---|
-| Scheme, host, port trong URL | Liên hệ với dịch vụ nào và qua kênh nào? | `https://api.example.com` |
-| Path và query | Tài nguyên nào, với tham số nào? | `/v1/products/SKU-42?currency=VND` |
-| Method | Đề nghị thực hiện thao tác gì? | `GET` là truy xuất biểu diễn tài nguyên. |
-| Request header | Client chấp nhận định dạng nào, gửi danh tính/ngữ cảnh ra sao? | `Accept`, `Authorization` |
-| Request body (nếu có) | Cần chuyển dữ liệu nào cho thao tác? | JSON khi tạo đơn hàng. |
-| Response status | Kết quả theo ngữ nghĩa HTTP thuộc loại nào? | `200 OK` |
-| Response header | Server gửi kiểu dữ liệu nào, cache được ra sao? | `Content-Type`, `Cache-Control` |
-| Response body (nếu có) | Dữ liệu hoặc chi tiết lỗi cụ thể là gì? | JSON sản phẩm hoặc thông điệp lỗi. |
+| Scheme, host, port in URL | Which service to contact and over which channel? | `https://api.example.com` |
+| Path and query | Which resource, with which parameters? | `/v1/products/SKU-42?currency=VND` |
+| Method | What operation is being requested? | `GET` retrieves a resource representation. |
+| Request headers | Which formats does the client accept, and what identity/context is sent? | `Accept`, `Authorization` |
+| Request body (if any) | What data needs to be transferred for the operation? | JSON when creating an order. |
+| Response status | Which HTTP semantic category does the result belong to? | `200 OK` |
+| Response headers | What data type is the server sending, and how can it be cached? | `Content-Type`, `Cache-Control` |
+| Response body (if any) | What is the specific data or error detail? | Product JSON or error message. |
 
-**URL xác định đích, method thể hiện ý định, header mô tả ngữ cảnh, body mang nội dung, status cho biết nhóm kết quả.** Không thể chỉ đọc mỗi JSON body rồi hiểu đúng toàn bộ giao tiếp.
+**The URL identifies the destination, the method expresses intent, headers describe context, the body carries content, and the status indicates the result category.** You cannot read only the JSON body and properly understand the entire communication.
 
-### Đọc và ghi là hai kiểu yêu cầu khác nhau
+### Reading and Writing Are Two Different Kinds of Requests
 
-Đọc tài nguyên bằng `GET` thường là một yêu cầu **safe** và **idempotent**: client chỉ mong lấy thông tin, gọi lặp không có ý định thay đổi trạng thái nghiệp vụ. Khi cần tạo đơn, client thường gửi `POST` với body và server có thể trả `201 Created` cùng header `Location` trỏ tới tài nguyên mới. `POST` không được bảo đảm idempotent theo mặc định: hai request giống nhau có thể tạo hai kết quả khác nhau.
+Reading a resource with `GET` is typically a **safe** and **idempotent** request: the client only expects to retrieve information, and repeated calls are not intended to change business state. When needing to create an order, the client usually sends `POST` with a body, and the server may return `201 Created` along with a `Location` header pointing to the new resource. `POST` is not guaranteed idempotent by default: two identical requests may produce two different outcomes.
 
-Vì thế, “có nhận được một response không?” vẫn chưa đủ; phải biết **đã gửi yêu cầu theo đúng method và hợp đồng hay chưa**.
+Therefore, "did we receive a response?" is still not enough; you must know **whether the request was sent using the right method and contract**.
 
-## 5. Hành trình từ khi client yêu cầu đến khi client có câu trả lời
+## 5. The Journey from Client Request to Client Answer
 
-Một lần gọi HTTP thực tế trải qua các khâu bên ngoài logic nghiệp vụ:
+An actual HTTP call passes through stages outside business logic:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng tạo request] --> B[Phân giải tên miền và chọn đích]
-    B --> C[Thiết lập hoặc tái sử dụng kết nối]
-    C --> D[Gửi request qua mạng]
-    D --> E[Gateway / proxy / server nhận request]
-    E --> F[Xác thực, phân quyền và xử lý]
-    F --> G[Tạo status, header và body]
-    G --> H[Truyền response về client]
-    H --> I[Client đọc kết quả và xử lý tiếp]
+    A[Application creates request] --> B[Resolve domain name and choose target]
+    B --> C[Establish or reuse connection]
+    C --> D[Send request over network]
+    D --> E[Gateway / proxy / server receives request]
+    E --> F[Authenticate, authorize, and process]
+    F --> G[Generate status, headers, and body]
+    G --> H[Transmit response back to client]
+    H --> I[Client reads result and continues]
 ```
 
-Các bước này có thể thay đổi theo hạ tầng. Chẳng hạn kết nối TCP/TLS đã được thiết lập từ trước thì không cần bắt tay lại cho từng request. Với HTTP/3, QUIC dùng UDP và tích hợp TLS 1.3; với HTTP/2, nhiều stream có thể dùng chung một kết nối TCP. Server có thể đi qua reverse proxy, gateway hoặc load balancer. Các khác biệt đó không đổi nguyên tắc **client gửi request và diễn giải response của request ấy**.
+These steps can vary depending on infrastructure. For instance, an already-established TCP/TLS connection does not need a fresh handshake for each request. With HTTP/3, QUIC uses UDP and integrates TLS 1.3; with HTTP/2, multiple streams can share a single TCP connection. The server may sit behind a reverse proxy, gateway, or load balancer. Those differences do not change the principle that **the client sends a request and interprets the response to that request**.
 
-Mô hình đem lại một điểm bắt đầu và một điểm kết thúc quan sát được của lời gọi, nên client có thể đo:
+The model gives an observable start and end point for the call, so the client can measure:
 
-- **Thời gian phản hồi (latency):** bao gồm thời gian kết nối, truyền qua mạng, chờ hàng đợi và xử lý phía server.
-- **Tỷ lệ lỗi:** phân biệt HTTP `4xx`, `5xx` với lỗi không nhận được HTTP response.
-- **Thông lượng:** có bao nhiêu request được xử lý trong một khoảng thời gian.
-- **Khả năng truy vết:** sử dụng request ID/trace context để đối chiếu log ở các dịch vụ.
+- **Latency (response time):** includes connection time, network transit, queue waiting, and server-side processing.
+- **Error rate:** distinguishing HTTP `4xx`, `5xx` from errors where no HTTP response is received.
+- **Throughput:** how many requests are processed over a period of time.
+- **Traceability:** using request ID/trace context to correlate logs across services.
 
-Response đến chậm không nhất thiết do thao tác SQL chậm; request có thể bị kẹt ở mạng, gateway hoặc dịch vụ phụ thuộc. Đó là lý do cần xem cả **hành trình**, không chỉ mã nguồn của một endpoint.
+A slow response is not necessarily caused by a slow SQL query; the request may be stuck in the network, gateway, or a downstream dependency. That is why it is necessary to look at the entire **journey**, not just the source code of one endpoint.
 
-## 6. Phản hồi nói được gì và không nói được gì?
+## 6. What Can a Response Tell You and What Can It Not?
 
-Một status code thường giúp client đưa ra hướng xử lý ban đầu:
+A status code usually helps the client decide its initial handling direction:
 
-| Kết quả nhận được | Cách hiểu ví dụ | Hành động client hợp lý |
+| Received result | Example interpretation | Reasonable client action |
 |---|---|---|
-| `200 OK` | Truy vấn hoàn thành, thường có dữ liệu. | Đọc và kiểm tra body theo schema. |
-| `201 Created` | Đã tạo tài nguyên. | Lưu ID hoặc truy cập URI trong `Location`. |
-| `202 Accepted` | Đã nhận yêu cầu xử lý, có thể vẫn đang chạy. | Theo hợp đồng để tra cứu tiến độ/kết quả sau đó. |
-| `204 No Content` | Đã xử lý thành công, không có response body. | Không cố parse JSON từ body rỗng. |
-| `304 Not Modified` | Bản cache đã có vẫn dùng được theo điều kiện kiểm tra. | Dùng lại representation đã lưu. |
-| `400` / `422` | Yêu cầu có lỗi cú pháp hoặc không thể xử lý nội dung. | Hiển thị/sửa dữ liệu theo chi tiết lỗi. |
-| `401` / `403` | Không đủ xác thực hoặc không được phép. | Xử lý đăng nhập/quyền, không gửi lại vô hạn. |
-| `404 Not Found` | Không tìm thấy tài nguyên theo API. | Thông báo hoặc xử lý trường hợp không tồn tại. |
-| `409 Conflict` | Xung đột với trạng thái hiện tại. | Kiểm tra trạng thái nghiệp vụ, có thể cần yêu cầu mới. |
-| `429 Too Many Requests` | Bị giới hạn tần suất. | Điều tiết request; cân nhắc `Retry-After`. |
-| `500` / `502` / `503` / `504` | Có vấn đề phía server hoặc trung gian. | Ghi nhận lỗi, cân nhắc retry có kiểm soát. |
+| `200 OK` | Query completed, usually with data. | Read and validate body against schema. |
+| `201 Created` | Resource created. | Save ID or access the URI in `Location`. |
+| `202 Accepted` | Processing request accepted; may still be running. | Follow contract to check progress/result later. |
+| `204 No Content` | Processed successfully, no response body. | Do not try to parse JSON from an empty body. |
+| `304 Not Modified` | Existing cached copy is still usable per validation condition. | Reuse stored representation. |
+| `400` / `422` | Request has syntax errors or content cannot be processed. | Display/fix data per error details. |
+| `401` / `403` | Insufficient authentication or not permitted. | Handle login/permissions; do not resend endlessly. |
+| `404 Not Found` | Resource not found per API. | Notify or handle non-existent case. |
+| `409 Conflict` | Conflicts with current state. | Check business state; a new request may be needed. |
+| `429 Too Many Requests` | Rate limited. | Throttle requests; consider `Retry-After`. |
+| `500` / `502` / `503` / `504` | Server or intermediary issue. | Log error; consider controlled retries. |
 
-Mã trạng thái phản ánh **kết quả HTTP ở thời điểm tạo response**, không phải bảo đảm mọi quy trình nghiệp vụ liên quan đã kết thúc. Ví dụ response `202 Accepted` chỉ nói tác vụ đã được chấp nhận để xử lý; kết quả thanh toán hay xuất báo cáo có thể có sau.
+The status code reflects the **HTTP outcome at the time the response was generated**, not a guarantee that every related business workflow has finished. For example, a `202 Accepted` response only says the task was accepted for processing; payment or report export results may arrive later.
 
-Một trường hợp khác: máy chủ trả `200` với JSON sai schema hợp đồng. Ở mức HTTP, server đã trả lời thành công, nhưng client vẫn **không thể sử dụng dữ liệu đúng cách**. Muốn tích hợp bền vững, hai phía cần thống nhất cả **mã HTTP lẫn cấu trúc và ý nghĩa dữ liệu**.
+Another case: the server returns `200` with JSON that violates the contract schema. At the HTTP level, the server replied successfully, yet the client still **cannot use the data properly**. For durable integration, both sides must agree on both **HTTP codes and data structure and meaning**.
 
-## 7. Khi không nhận được response: điều gì vẫn còn chưa biết?
+## 7. When No Response Is Received: What Remains Unknown?
 
-Đây là giới hạn quan trọng nhất của mô hình request–response khi có **thao tác ghi dữ liệu**.
+This is the most important limitation of the request–response model when **data-writing operations** are involved.
 
-Giả sử khách bấm “Đặt hàng”:
+Suppose a customer clicks "Place order":
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Client
-    participant S as Server đơn hàng
-    C->>S: POST /v1/orders (đơn A)
-    Note over S: Đã lưu đơn A thành công
-    S--xC: 201 Created bị mất do đứt kết nối
-    Note over C: Client thấy timeout, không biết đã tạo đơn hay chưa
+    participant S as Order server
+    C->>S: POST /v1/orders (order A)
+    Note over S: Saved order A successfully
+    S--xC: 201 Created lost due to connection drop
+    Note over C: Client sees timeout, unsure if order was created
 ```
 
-Một request có thể thất bại tại nhiều thời điểm:
+A request can fail at multiple points:
 
-1. **Chưa tới server:** DNS sai, TLS handshake thất bại, không thể mở kết nối.
-2. **Đã tới server nhưng chưa xử lý xong:** quá tải, lỗi chương trình, chờ cơ sở dữ liệu quá lâu.
-3. **Server đã xử lý, response bị mất:** client timeout dù nghiệp vụ có thể đã hoàn thành.
+1. **Before reaching the server:** bad DNS, failed TLS handshake, unable to open connection.
+2. **Reached the server but not finished processing:** overload, program error, database wait too long.
+3. **Server processed it, response lost:** the client times out even though the business operation may have completed.
 
-Trong trường hợp thứ ba, **tự động gửi lại một `POST` giống hệt** có thể gây tạo trùng. Cách xử lý đáng tin cậy tùy hợp đồng API:
+In the third case, **automatically resending an identical `POST`** can cause duplicate creation. Reliable handling depends on the API contract:
 
-- Dùng `Idempotency-Key` hoặc mã giao dịch duy nhất nếu server hỗ trợ và công bố rõ phạm vi, thời gian hiệu lực, cách so sánh payload.
-- Cung cấp endpoint kiểm tra trạng thái theo ID yêu cầu/giao dịch trước khi thử tạo mới.
-- Chỉ retry tự động khi thao tác có thể lặp an toàn; đặt số lần thử giới hạn, backoff và jitter để tránh tăng tải khi server đang lỗi.
-- Phân biệt **timeout phía client** (có thể không có HTTP response) với **`504 Gateway Timeout`** (gateway đã thật sự trả HTTP response `504`).
+- Use an `Idempotency-Key` or unique transaction ID if the server supports it and clearly publishes its scope, validity period, and payload comparison rules.
+- Provide a status-check endpoint by request/transaction ID before attempting to create anew.
+- Automatically retry only when the operation can be repeated safely; set a bounded retry count, backoff, and jitter to avoid increasing load when the server is failing.
+- Distinguish a **client-side timeout** (possibly with no HTTP response) from **`504 Gateway Timeout`** (the gateway actually returned an HTTP `504` response).
 
-Tính **idempotent** nói về tác động mong muốn của việc lặp cùng một yêu cầu, không phải yêu cầu các lần lặp phải trả cùng mã status. Ví dụ, `DELETE` có thể trả `204` ở lần đầu và `404` ở lần sau, trong khi tài nguyên vẫn ở trạng thái không còn tồn tại.
+**Idempotency** speaks to the intended effect of repeating the same request, not a requirement that repetitions return the same status code. For example, `DELETE` may return `204` the first time and `404` the next time, while the resource remains in a non-existent state.
 
-**HTTP không mặc nhiên bảo đảm “exactly once”** cho nghiệp vụ đặt hàng, thu tiền hoặc giữ chỗ. Sự bảo đảm đó phải được thiết kế thêm ở tầng ứng dụng và lưu trữ.
+**HTTP does not implicitly guarantee "exactly once"** for ordering, charging, or reservation workflows. That guarantee must be designed additionally at the application and storage layers.
 
-## 8. Giao tiếp đồng bộ: thuận tiện nhưng tạo phụ thuộc thời gian
+## 8. Synchronous Communication: Convenient but Creates Time Coupling
 
-Mô hình request–response thường được dùng trong lời gọi **đồng bộ về mặt nghiệp vụ**: client cần kết quả của server trước khi có thể quyết định bước tiếp theo. “Đồng bộ” ở đây **không bắt buộc** chương trình phải chặn một thread; client có thể dùng async/await hoặc non-blocking I/O nhưng luồng nghiệp vụ vẫn phụ thuộc vào kết quả.
+The request–response model is commonly used in **business-synchronous** calls: the client needs the server's result before it can decide the next step. "Synchronous" here **does not require** the program to block a thread; the client can use async/await or non-blocking I/O, yet the business flow still depends on the result.
 
-Chẳng hạn:
+For example:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as Khách hàng
-    participant W as Ứng dụng bán hàng
-    participant P as Dịch vụ sản phẩm
-    participant K as Dịch vụ kho
-    U->>W: Mở trang sản phẩm
-    W->>P: GET thông tin sản phẩm
-    P-->>W: 200 + tên, giá
-    W->>K: GET số lượng khả dụng
-    K-->>W: 200 + số lượng
-    W-->>U: Hiển thị trang sản phẩm
+    participant U as Customer
+    participant W as Retail app
+    participant P as Product service
+    participant K as Inventory service
+    U->>W: Open product page
+    W->>P: GET product info
+    P-->>W: 200 + name, price
+    W->>K: GET available quantity
+    K-->>W: 200 + quantity
+    W-->>U: Display product page
 ```
 
-**Ưu điểm:** dễ diễn đạt quy trình hỏi–đáp, dễ kiểm tra dữ liệu tại thời điểm cần và thuận tiện cho những tác vụ ngắn như lấy hồ sơ, tra cứu đơn hàng, kiểm tra quyền.
+**Advantages:** easy to express Q&A flows, easy to check data at the moment it is needed, and convenient for short tasks like fetching profiles, looking up orders, and checking permissions.
 
-**Chi phí:** nếu ứng dụng phải chờ lần lượt ba dịch vụ và mỗi dịch vụ đều chậm, độ trễ có thể cộng dồn. Lỗi của một dịch vụ có thể lan sang những phần còn lại. Với chuỗi gọi A → B → C, một request từ người dùng có thể mở ra nhiều request phụ. Vì vậy hệ thống cần giới hạn timeout, số lời gọi đồng thời, retry và có phương án xử lý khi một phần thông tin chưa sẵn sàng.
+**Costs:** if the app must wait sequentially on three services and each service is slow, latency adds up. A failure in one service can cascade to the rest. With a call chain A → B → C, a single user request can fan out into many sub-requests. Therefore, the system needs bounded timeouts, concurrency limits, retries, and a fallback plan when part of the information is unavailable.
 
-Request–response **không bắt buộc** xử lý nghiệp vụ xong ngay. Với tác vụ tạo báo cáo mất vài phút, server có thể trả `202 Accepted` nhanh chóng cùng mã tác vụ, rồi client hỏi trạng thái bằng request khác:
+Request–response **does not require** business processing to finish immediately. For a report-generation task taking several minutes, the server can quickly return `202 Accepted` with a job ID, and then the client polls status with another request:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant S as Server báo cáo
+    participant S as Report server
     C->>S: POST /v1/reports
     S-->>C: 202 Accepted + jobId=rp_9
     C->>S: GET /v1/reports/jobs/rp_9
@@ -223,51 +223,51 @@ sequenceDiagram
     S-->>C: 200 + status=completed + resultUrl
 ```
 
-Đây vẫn là nhiều **lượt request–response riêng biệt**, nhưng công việc dài được tách khỏi thời gian chờ của một lời gọi đơn lẻ. Những bài toán phát sự kiện hoặc xử lý hàng loạt có thể phù hợp hơn với message queue, publish–subscribe hoặc webhook. Nếu cần dữ liệu cập nhật liên tục, có thể cân nhắc streaming/SSE hay WebSocket tùy yêu cầu; HTTP không chỉ giới hạn ở mô hình lấy một JSON ngắn rồi đóng kết nối.
+These are still multiple **separate request–response exchanges**, but the long work is decoupled from the wait time of a single call. Problems involving event broadcasting or batch processing may fit better with message queues, publish–subscribe, or webhooks. If continuously updated data is required, consider streaming/SSE or WebSocket depending on communication direction and requirements; HTTP is not limited to fetching a short JSON and closing the connection.
 
-### Mỗi request có ngữ cảnh riêng: hiểu đúng tính stateless
+### Each Request Has Its Own Context: Understanding Statelessness Correctly
 
-HTTP là giao thức **stateless** ở cấp độ ứng dụng: mỗi request có thể được diễn giải dựa trên thông tin của chính nó, không yêu cầu giao thức phải nhớ nội dung của những request trước. Điều này **không có nghĩa** hệ thống không được lưu trạng thái nghiệp vụ hoặc phiên đăng nhập. Server vẫn có thể lưu đơn hàng, giữ session và xác định người dùng qua cookie/token do client gửi trong từng request. Tương tự, việc tái sử dụng một kết nối HTTP không biến các request trên kết nối đó thành một giao dịch nghiệp vụ duy nhất. Khi một API cần chuỗi nhiều bước, hợp đồng phải mô tả cách mang ID tác vụ hoặc trạng thái giữa các lượt gọi.
+HTTP is a **stateless** protocol at the application level: each request can be interpreted based on its own information, without requiring the protocol to remember the contents of previous requests. This **does not mean** the system cannot store business state or login sessions. The server can still store orders, maintain sessions, and identify users via cookies/tokens sent by the client in each request. Likewise, reusing an HTTP connection does not turn requests on that connection into a single business transaction. When an API requires a multi-step sequence, the contract must describe how to carry task IDs or state across calls.
 
-## 9. Cache, redirect và content negotiation thay đổi cách hiểu câu trả lời
+## 9. Caching, Redirects, and Content Negotiation Change How Answers Are Understood
 
-Request–response không có nghĩa là mỗi request phải được xử lý từ đầu bởi đúng một tiến trình backend.
+Request–response does not mean every request has to be processed from scratch by the exact same backend process.
 
-### Cache: nhận câu trả lời nhanh hơn, nhưng phải hiểu độ mới
+### Caching: Getting Answers Faster, While Understanding Freshness
 
-Với dữ liệu đọc ít thay đổi, cache phía client, proxy hoặc CDN có thể phục vụ response đã lưu. Header `Cache-Control` quyết định chính sách lưu và dùng lại. `ETag` cùng `If-None-Match` hỗ trợ xác thực bản cache; nếu dữ liệu không đổi, server có thể trả `304 Not Modified` để client dùng lại body cũ.
+For read data that changes infrequently, a client-side cache, proxy, or CDN can serve a stored response. The `Cache-Control` header governs storage and reuse policies. `ETag` together with `If-None-Match` supports validating cached copies; if data has not changed, the server can return `304 Not Modified` so the client reuses the old body.
 
-Ví dụ, giá sản phẩm lưu 30 giây có thể phù hợp để **hiển thị** nếu nghiệp vụ cho phép; nhưng khi đặt hàng, hệ thống phải **kiểm tra lại giá/tồn kho theo quy tắc nghiệp vụ tại thời điểm xác nhận**. Cache giúp tăng tốc đọc, không biến dữ liệu cũ thành dữ liệu chắc chắn còn đúng. Header `no-cache` cho phép lưu nhưng đòi xác thực lại trước khi dùng; `no-store` yêu cầu không lưu response.
+For instance, caching a product price for 30 seconds may be suitable for **display** if business rules allow it; however, when placing an order, the system must **re-verify price/inventory according to business rules at confirmation time**. Caching speeds up reads; it does not turn stale data into guaranteed-current data. The `no-cache` header allows storage but requires revalidation before use; `no-store` forbids storing the response.
 
-### Redirect: response yêu cầu client đổi đích
+### Redirects: Responses Asking the Client to Change Target
 
-Server có thể trả `3xx` và `Location`. Ví dụ `307 Temporary Redirect` hoặc `308 Permanent Redirect` yêu cầu client giữ method và body khi đi theo chuyển hướng, còn `303 See Other` hướng client lấy tài nguyên khác bằng `GET` (hoặc `HEAD` khi thích hợp). Không phải mọi `3xx` đều là chuyển địa chỉ: `304` phục vụ xác thực cache.
+The server can return `3xx` and `Location`. For example, `307 Temporary Redirect` or `308 Permanent Redirect` requires the client to preserve method and body when following the redirect, whereas `303 See Other` directs the client to retrieve another resource using `GET` (or `HEAD` when appropriate). Not every `3xx` is an address redirect: `304` serves cache validation.
 
-Với tích hợp ghi dữ liệu, cần kiểm tra thư viện HTTP **có tự theo redirect không**, cách xử lý method/body và liệu header xác thực có bị chuyển sang host không đáng tin cậy hay không.
+For data-writing integrations, check **whether the HTTP library automatically follows redirects**, how it handles method/body, and whether auth headers might be forwarded to an untrusted host.
 
-### Content negotiation: cùng tài nguyên, nhiều biểu diễn
+### Content Negotiation: Same Resource, Multiple Representations
 
-Request có thể dùng `Accept: application/json` hoặc `Accept-Language: vi` để thể hiện định dạng, ngôn ngữ mong muốn; response dùng `Content-Type` và `Content-Language` mô tả dữ liệu thực trả. Khi nhiều biểu diễn có thể được cache, `Vary` giúp cache phân biệt các biến thể. Nếu server không hỗ trợ kiểu response yêu cầu, có thể trả `406 Not Acceptable`; nếu media type của **request body** không được hỗ trợ, trường hợp điển hình là `415 Unsupported Media Type`.
+A request can use `Accept: application/json` or `Accept-Language: vi` to indicate preferred format and language; the response uses `Content-Type` and `Content-Language` to describe the data actually returned. When multiple representations can be cached, `Vary` helps caches distinguish variants. If the server does not support the requested response type, it may return `406 Not Acceptable`; if the media type of the **request body** is unsupported, the typical case is `415 Unsupported Media Type`.
 
-Như vậy **một URL không nhất thiết luôn cho cùng một body**; câu trả lời phụ thuộc method, header, quyền truy cập, thời điểm và trạng thái dữ liệu.
+Thus, **one URL does not necessarily always yield the same body**; the answer depends on method, headers, access permissions, timing, and data state.
 
-## 10. Kết nối và phiên bản HTTP có thay đổi mô hình không?
+## 10. Do Connections and HTTP Versions Change the Model?
 
-HTTP/1.1, HTTP/2 và HTTP/3 khác nhau về cách truyền tải, nhưng vẫn dùng cùng lớp ngữ nghĩa request–response. Đừng nhầm **một request** với **một kết nối TCP mới**.
+HTTP/1.1, HTTP/2, and HTTP/3 differ in how they transport data, yet still use the same request–response semantic layer. Do not confuse **one request** with **one new TCP connection**.
 
-| Phiên bản | Cách truyền thông điệp | Liên hệ với request–response |
+| Version | Message transmission | Relation to request–response |
 |---|---|---|
-| **HTTP/1.1** | Thông điệp dạng văn bản trên TCP; với HTTPS có TLS. Có thể giữ kết nối để tái sử dụng. | Một kết nối có thể phục vụ nhiều request theo thời gian. Việc xử lý tuần tự trên cùng kết nối là kiểu phổ biến. |
-| **HTTP/2** | Frame nhị phân và nhiều stream ghép trên một kết nối TCP; thường dùng TLS. | Nhiều lượt request–response có thể hoạt động đồng thời và được ghép đúng theo stream. |
-| **HTTP/3** | Frame HTTP trên QUIC chạy qua UDP, có TLS 1.3 tích hợp. | Hỗ trợ nhiều stream; mất gói của một stream không gây chặn truyền dữ liệu của các stream khác theo cơ chế TCP. |
+| **HTTP/1.1** | Text messages over TCP; with TLS when using HTTPS. Connections can be kept alive for reuse. | One connection can serve multiple requests over time. Sequential processing on the same connection is the common pattern. |
+| **HTTP/2** | Binary frames and multiple streams multiplexed on one TCP connection; typically uses TLS. | Multiple request–response exchanges can operate concurrently and are accurately matched by stream. |
+| **HTTP/3** | HTTP frames over QUIC running over UDP, with built-in TLS 1.3. | Supports multiple streams; packet loss in one stream does not block data transmission of other streams as in TCP. |
 
-HTTPS bảo vệ dữ liệu khi truyền bằng cơ chế mã hóa và xác thực của TLS/QUIC; nó không tự thay thế cơ chế **xác thực người dùng, phân quyền truy cập và kiểm tra dữ liệu** ở tầng ứng dụng. Thư viện HTTP thường giúp client thương lượng phiên bản tương thích, nên khi thiết kế API cần ưu tiên hợp đồng và xử lý lỗi đúng ngữ nghĩa hơn là phụ thuộc chi tiết frame truyền tải.
+HTTPS protects data in transit via TLS/QUIC encryption and authentication; it does not automatically replace application-layer **user authentication, access authorization, and input validation**. HTTP libraries usually help the client negotiate a compatible version, so when designing APIs, prioritize contracts and semantically accurate error handling over depending on transport framing details.
 
-## 11. Ví dụ xuyên suốt: đọc tồn kho rồi yêu cầu giữ hàng
+## 11. End-to-End Example: Reading Inventory Then Requesting a Hold
 
-Giả sử cửa hàng bán một sản phẩm với mã `SKU-42`. Giao diện muốn hiển thị số lượng còn; sau đó khách đặt giữ một chiếc.
+Suppose a store sells an item with SKU `SKU-42`. The UI wants to display the remaining quantity; then the customer requests to reserve one unit.
 
-**Bước 1 — đọc để hiển thị:**
+**Step 1 — read for display:**
 
 ```http
 GET /v1/inventory/SKU-42 HTTP/1.1
@@ -283,9 +283,9 @@ Cache-Control: private, max-age=5
 {"sku":"SKU-42","available":3}
 ```
 
-Client biết tại thời điểm đại diện bởi dữ liệu phản hồi, hệ thống báo còn 3 sản phẩm. **Đây chỉ là ảnh chụp trạng thái**: người khác có thể đã đặt hàng ngay sau đó.
+The client knows that at the moment represented by the response data, the system reported 3 items remaining. **This is only a state snapshot**: someone else may have ordered right afterward.
 
-**Bước 2 — yêu cầu giữ hàng theo thao tác có thể làm thay đổi trạng thái:**
+**Step 2 — request a hold via an operation that can change state:**
 
 ```http
 POST /v1/reservations HTTP/1.1
@@ -297,7 +297,7 @@ Idempotency-Key: checkout-1842-attempt-1
 {"sku":"SKU-42","quantity":1}
 ```
 
-Khi giữ hàng thành công, API có thể trả:
+When the reservation succeeds, the API may return:
 
 ```http
 HTTP/1.1 201 Created
@@ -308,51 +308,51 @@ Cache-Control: no-store
 {"id":"r-1842","sku":"SKU-42","quantity":1,"status":"held"}
 ```
 
-Nếu hết hàng hoặc trạng thái hiện tại gây xung đột, API giả định này có thể trả `409 Conflict` kèm lỗi mô tả được. Header `Idempotency-Key` là **quy ước hợp đồng của API ví dụ**: chỉ có tác dụng chống tạo trùng khi server thực sự triển khai logic lưu và so khớp khóa. Client không thể tạo tính idempotent bằng cách tự thêm header mà server không hiểu.
+If out of stock or the current state causes a conflict, this hypothetical API may return `409 Conflict` with a descriptive error. The `Idempotency-Key` header is **the contract convention of the example API**: it only prevents duplicate creation if the server actually implements key storage and matching logic. A client cannot create idempotency by adding a header that the server does not understand.
 
-Qua hai lượt gọi, mô hình request–response đã giải quyết đúng hai nhu cầu khác nhau: **lấy thông tin để hiển thị** và **gửi yêu cầu thay đổi trạng thái rồi nhận kết quả**. Nó không bảo đảm tồn kho không đổi giữa hai lượt hoặc mọi bước đặt hàng/thanh toán cùng thành công; đó là bài toán nhất quán và giao dịch nghiệp vụ.
+Across two calls, the request–response model has cleanly addressed two distinct needs: **fetching information for display** and **sending a state-changing request and receiving the result**. It does not guarantee that inventory stays unchanged between the two calls or that all ordering/payment steps succeed together; that is a consistency and business transaction problem.
 
-### Thử phân tích tình huống
+### Try Analyzing Scenarios
 
-| Tình huống | Bạn biết chắc điều gì? | Bước tiếp theo phù hợp |
+| Scenario | What do you know for sure? | Appropriate next step |
 |---|---|---|
-| `GET /inventory/SKU-42` trả `200` và `available=3`. | Có một representation hợp lệ cho trạng thái mà server/cache đang cung cấp. | Hiển thị; xác nhận lại khi thực hiện thao tác giữ hàng. |
-| `POST /reservations` trả `201` và ID `r-1842`. | API thông báo đã tạo một reservation. | Lưu ID và chuyển sang quy trình tiếp theo. |
-| `POST` trả `409`. | Server từ chối do xung đột trạng thái theo hợp đồng. | Cho khách chọn số lượng khác hoặc làm mới dữ liệu. |
-| `POST` bị timeout, không có response. | Chưa biết server có tạo reservation hay không. | Tra cứu trạng thái bằng mã tương quan/khóa được API hỗ trợ trước khi gửi lại. |
-| Gateway trả `503` và `Retry-After`. | Đã có HTTP response báo dịch vụ tạm không sẵn sàng. | Tôn trọng gợi ý chờ; chỉ retry an toàn theo hợp đồng. |
+| `GET /inventory/SKU-42` returns `200` and `available=3`. | There is a valid representation for the state the server/cache is providing. | Display; re-verify when performing the reservation operation. |
+| `POST /reservations` returns `201` and ID `r-1842`. | The API reports that a reservation has been created. | Store the ID and proceed to the next workflow step. |
+| `POST` returns `409`. | The server rejected due to a state conflict per the contract. | Let the customer choose another quantity or refresh data. |
+| `POST` times out with no response. | Unknown whether the server created the reservation. | Look up status using an API-supported correlation/key before resending. |
+| Gateway returns `503` and `Retry-After`. | An HTTP response was received reporting the service is temporarily unavailable. | Respect the wait hint; only retry safely per the contract. |
 
-## 12. Dùng mô hình request–response đúng lúc và đúng kỳ vọng
+## 12. Using the Request–Response Model at the Right Time and with Right Expectations
 
-**Phù hợp khi:**
+**Appropriate when:**
 
-- Client cần một kết quả cụ thể để quyết định tiếp, như đọc hồ sơ, kiểm tra quyền, tra cứu giá hay tạo một tài nguyên.
-- Có thể mô tả lời gọi thành endpoint, method, schema, status và quy tắc lỗi rõ ràng.
-- Độ trễ và mức sẵn sàng của bên phục vụ chấp nhận được đối với trải nghiệm người dùng hoặc quy trình gọi.
+- The client needs a specific result to decide what to do next, such as reading a profile, checking permissions, looking up a price, or creating a resource.
+- The call can be clearly described as an endpoint, method, schema, statuses, and error rules.
+- Latency and availability of the serving side are acceptable for the user experience or calling workflow.
 
-**Cần bổ sung hoặc chọn kiểu giao tiếp khác khi:**
+**Need to supplement or choose another communication pattern when:**
 
-- Công việc kéo dài lâu hơn ngưỡng chờ hợp lý: dùng `202` với job ID, polling, callback hoặc hàng đợi theo hợp đồng.
-- Nhiều dịch vụ cần phối hợp một quy trình lớn: cần thiết kế nhất quán, bù trừ hoặc điều phối riêng; không kỳ vọng một HTTP response là một giao dịch phân tán.
-- Dữ liệu phải được đẩy liên tục hoặc nhiều bên cần nhận sự kiện: đánh giá streaming, SSE, WebSocket hoặc publish–subscribe tùy chiều giao tiếp và yêu cầu.
-- Khi sự cố mạng/timeout có thể dẫn đến thao tác trùng: cần idempotency, khả năng truy vấn trạng thái, retry giới hạn và quan sát log/trace.
+- Work takes longer than a reasonable wait threshold: use `202` with a job ID, polling, callbacks, or queues per contract.
+- Multiple services need to coordinate a large workflow: design explicit consistency, compensation, or orchestration; do not expect one HTTP response to be a distributed transaction.
+- Data must be pushed continuously or multiple parties need to receive events: evaluate streaming, SSE, WebSocket, or publish–subscribe depending on direction and requirements.
+- When network failures/timeouts can cause duplicate operations: require idempotency, status querying capability, bounded retries, and log/trace observability.
 
-Khi thiết kế một API, hãy trả lời năm câu hỏi:
+When designing an API, answer five questions:
 
-1. **Client muốn biết hay muốn thay đổi điều gì?** Chọn endpoint và method có ngữ nghĩa phù hợp.
-2. **Một yêu cầu hợp lệ cần gì?** Quy định header, xác thực, schema body và ràng buộc dữ liệu.
-3. **Khi thành công hay lỗi sẽ trả gì?** Xác định status, body, header quan trọng, kể cả trường hợp không có body.
-4. **Nếu client không nhận được response thì sao?** Thiết kế timeout, retry, chống lặp và phương án xác minh kết quả.
-5. **Dữ liệu có thể cũ hoặc đường đi thay đổi không?** Xem xét cache, redirect, content negotiation và gateway.
+1. **What does the client want to know or change?** Choose an endpoint and method with appropriate semantics.
+2. **What does a valid request require?** Specify headers, authentication, body schema, and data constraints.
+3. **What will be returned on success or error?** Define statuses, bodies, and important headers, including bodyless cases.
+4. **What if the client does not receive a response?** Design timeouts, retries, deduplication, and result verification.
+5. **Can data be stale or can the route change?** Account for caching, redirects, content negotiation, and gateways.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Vì sao ứng dụng đọc tồn kho bằng `GET` không nên xem kết quả là cam kết giữ hàng?
-2. `202 Accepted` có xác nhận báo cáo dài đã tạo xong hay chỉ xác nhận đã tiếp nhận yêu cầu?
-3. Khi client timeout sau `POST`, tại sao không thể kết luận server chưa tạo đơn?
-4. Hai request HTTP/2 dùng chung kết nối có phải cùng một request không?
-5. Vì sao response `304 Not Modified` khác với redirect sang URL mới?
+1. Why should an app reading inventory with `GET` not treat the result as a hold commitment?
+2. Does `202 Accepted` confirm a long report has finished generating or only that the request was accepted?
+3. When a client times out after `POST`, why can it not conclude that the server has not created the order?
+4. Are two HTTP/2 requests sharing a connection the same request?
+5. Why is a `304 Not Modified` response different from a redirect to a new URL?
 
-**Gợi ý đáp án:** (1) Dữ liệu có thể thay đổi giữa lúc đọc và lúc đặt. (2) Chỉ xác nhận đã chấp nhận xử lý. (3) Response có thể bị mất sau khi server xử lý xong. (4) Không; chúng là các stream và lượt trao đổi riêng. (5) `304` xác nhận lại bản cache đã có, không cung cấp URI đích mới.
+**Answer hints:** (1) Data can change between reading and ordering. (2) It only confirms acceptance for processing. (3) The response may have been lost after the server finished processing. (4) No; they are separate streams and exchanges. (5) `304` revalidates an existing cached copy and does not provide a new target URI.
 
-**Kết luận:** request–response giúp hai hệ thống đặt yêu cầu, diễn giải kết quả và phối hợp hành động qua một **hợp đồng giao tiếp rõ ràng**. Khi dùng HTTP, hợp đồng ấy bao gồm cả URL, method, status code, header, body, cache, redirect, content negotiation và quy tắc xử lý lỗi truyền tải. Hiểu được mô hình đồng thời cũng là hiểu giới hạn của nó: một response không thay thế cơ chế đảm bảo nhất quán, chống lặp và xử lý sự cố của toàn bộ hệ thống.
+**Conclusion:** request–response helps two systems issue requests, interpret results, and coordinate actions through a **clear communication contract**. When using HTTP, that contract encompasses URLs, methods, status codes, headers, bodies, caching, redirects, content negotiation, and transport-error handling rules. Understanding the model also means understanding its limits: a single response does not replace consistency guarantees, deduplication, and failure handling across the entire system.

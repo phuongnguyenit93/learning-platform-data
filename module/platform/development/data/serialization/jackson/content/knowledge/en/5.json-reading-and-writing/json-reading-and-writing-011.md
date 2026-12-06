@@ -1,20 +1,20 @@
-# Kiểm tra dữ liệu dư sau giá trị JSON mong đợi
+# Checking Trailing Data After the Expected JSON Value
 
-Một thông điệp JSON thường được thiết kế như một document có đúng một giá trị gốc (root value): object, array, string, number, boolean hoặc null. Sau giá trị đó có thể có khoảng trắng hợp lệ, nhưng không nên có thêm một giá trị JSON độc lập nếu giao thức chỉ cho phép một document.
+A JSON message is typically designed as a document having exactly one root value: an object, array, string, number, boolean, or null. Valid whitespace may follow that value, yet no additional standalone JSON value should appear if the protocol allows only one document.
 
-Jackson có thể đọc JSON thành object Java bằng ObjectMapper hoặc ObjectReader. Tuy nhiên, đọc thành công object đầu tiên chưa chắc đã chứng minh toàn bộ nội dung đầu vào đã được tiêu thụ. Một chuỗi có thể chứa một object hợp lệ rồi tiếp tục chứa một object khác:
+Jackson can read JSON into a Java object using `ObjectMapper` or `ObjectReader`. However, successfully reading the first object does not necessarily prove the entire input content was consumed. A string can contain one valid object and then continue with another object:
 
 ~~~json
 {"orderId":"ORD-100"} {"orderId":"ORD-101"}
 ~~~
 
-Hai object đều hợp lệ khi xét riêng, nhưng toàn bộ chuỗi không phải một JSON document đơn. Nếu endpoint chỉ chấp nhận một đơn hàng, dữ liệu phía sau object đầu tiên phải bị từ chối.
+Both objects are valid individually, yet the string as a whole is not a single JSON document. If an endpoint accepts only one order, data following the first object must be rejected.
 
-Jackson cung cấp DeserializationFeature.FAIL_ON_TRAILING_TOKENS để kiểm tra điều đó. Khi bật feature, Jackson đọc thêm token sau khi bind root value; nếu còn token, quá trình deserialize sẽ thất bại.
+Jackson provides `DeserializationFeature.FAIL_ON_TRAILING_TOKENS` to check for this. When the feature is enabled, Jackson reads further tokens after binding the root value; if any token remains, deserialization fails.
 
-## 1. Một JSON document chỉ có một root value
+## 1. A JSON document has only one root value
 
-JSON cho phép các cấu trúc lồng nhau. Một object có thể chứa object khác, array có thể chứa nhiều object, và các giá trị có thể lồng nhiều cấp:
+JSON allows nested structures. An object can contain other objects, an array can contain multiple objects, and values can be nested across many levels:
 
 ~~~json
 {
@@ -26,16 +26,16 @@ JSON cho phép các cấu trúc lồng nhau. Một object có thể chứa objec
 }
 ~~~
 
-Đây vẫn là một root value duy nhất: object ngoài cùng. Hai object trong items là các giá trị con thuộc cấu trúc đó, không phải dữ liệu dư sau root.
+This is still a single root value: the outermost object. The two objects inside `items` are child values belonging to that structure, not trailing data after the root.
 
-Ngược lại, ví dụ sau chứa hai root value nối tiếp nhau:
+Conversely, the following example contains two consecutive root values:
 
 ~~~json
 {"orderId":"ORD-100"}
 {"orderId":"ORD-101"}
 ~~~
 
-Nếu giao thức yêu cầu một JSON document cho mỗi request, chuỗi trên phải bị từ chối. Muốn truyền nhiều đơn hàng trong cùng một document, hãy dùng một array:
+If the protocol requires one JSON document per request, the string above must be rejected. To pass multiple orders in the same document, use an array:
 
 ~~~json
 [
@@ -44,24 +44,24 @@ Nếu giao thức yêu cầu một JSON document cho mỗi request, chuỗi trê
 ]
 ~~~
 
-Array là một root value duy nhất, còn hai object bên trong là các phần tử của array.
+An array is a single root value, while the two objects inside are elements of the array.
 
-Khoảng trắng sau root value không phải dữ liệu dư:
+Whitespace after the root value is not trailing data:
 
 ~~~json
 { "orderId": "ORD-100" }
 
 ~~~
 
-Các ký tự xuống dòng, tab và dấu cách hợp lệ sau JSON value được parser bỏ qua. Điều cần phát hiện là token hoặc giá trị khác xuất hiện sau root, chứ không phải khoảng trắng định dạng.
+Valid line breaks, tabs, and spaces after a JSON value are ignored by the parser. What needs detection is another token or value appearing after the root, not formatting whitespace.
 
-## 2. Hành vi mặc định và FAIL_ON_TRAILING_TOKENS
+## 2. Default behavior and FAIL_ON_TRAILING_TOKENS
 
-DeserializationFeature.FAIL_ON_TRAILING_TOKENS điều khiển việc Jackson có kiểm tra token còn lại sau khi deserialize root value hay không.
+`DeserializationFeature.FAIL_ON_TRAILING_TOKENS` controls whether Jackson checks for remaining tokens after deserializing the root value.
 
-Trong cấu hình Jackson thông thường, feature này mặc định tắt để duy trì khả năng tương thích với hành vi cũ. Khi tắt, một lời gọi đọc có thể bind root value đầu tiên rồi không kiểm tra chặt phần còn lại của input. Điều này đặc biệt đáng chú ý khi dữ liệu đến từ client hoặc hệ thống bên ngoài.
+In standard Jackson configuration, this feature is disabled by default to maintain compatibility with legacy behavior. When disabled, a read call may bind the first root value without strictly checking the remainder of the input. This is especially noteworthy when data comes from clients or external systems.
 
-Bật feature:
+Enabling the feature:
 
 ~~~java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -73,7 +73,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Khi dùng mapper này để đọc một object:
+When using this mapper to read an object:
 
 ~~~java
 OrderRequest request = mapper.readValue(
@@ -82,17 +82,17 @@ OrderRequest request = mapper.readValue(
 );
 ~~~
 
-Jackson sẽ xác nhận không còn token nào sau root value. Nếu có một root value thứ hai, quá trình đọc sẽ ném exception thay vì âm thầm chấp nhận phần đầu.
+Jackson verifies that no tokens remain after the root value. If a second root value exists, the read operation throws an exception instead of silently accepting the first part.
 
-Feature này có từ Jackson 2.9. Với ứng dụng dùng phiên bản cũ hơn, cần kiểm tra API có sẵn trong phiên bản thực tế và cân nhắc nâng cấp theo bộ dependency được hỗ trợ.
+This feature has been available since Jackson 2.9. For applications using an older version, check the APIs available in the actual version and consider upgrading to a supported dependency set.
 
-Không nên dựa vào giả định rằng framework luôn bật hoặc luôn tắt feature này. Spring Boot và các ứng dụng có thể tùy chỉnh ObjectMapper bằng builder, customizer hoặc cấu hình riêng. Hãy kiểm tra mapper thực sự được sử dụng tại ranh giới nhận dữ liệu.
+Do not assume a framework always enables or always disables this feature. Spring Boot and applications may customize `ObjectMapper` using builders, customizers, or custom configurations. Check the mapper actually used at the data ingestion boundary.
 
-## 3. Bật kiểm tra cho một ObjectReader
+## 3. Enabling the check for an ObjectReader
 
-Không phải mọi luồng đọc đều có cùng chính sách. Một endpoint có thể chỉ nhận một JSON document, trong khi một tác vụ import lại đọc một chuỗi nhiều root value có chủ đích.
+Not every read flow shares the same policy. One endpoint may accept only a single JSON document, while an import job intentionally reads a sequence of multiple root values.
 
-Có thể tạo ObjectReader nghiêm ngặt cho riêng kiểu request:
+You can create a strict `ObjectReader` specifically for the request type:
 
 ~~~java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -106,9 +106,9 @@ ObjectReader strictOrderReader = mapper
 OrderRequest order = strictOrderReader.readValue(json);
 ~~~
 
-ObjectReader là cấu hình đọc bất biến. Lời gọi with(...) trả về reader mới, không thay đổi mapper hoặc reader ban đầu. Vì vậy, có thể giữ một reader nghiêm ngặt cho API đơn giá trị và một reader khác cho luồng dữ liệu nhiều giá trị khi giao thức yêu cầu.
+`ObjectReader` is an immutable reading configuration. Calling `with(...)` returns a new reader without mutating the original mapper or reader. Thus, you can keep a strict reader for single-value APIs and another reader for multi-value data streams when the protocol requires it.
 
-Ví dụ tạo reader theo kiểu request:
+Example creating a reader per request type:
 
 ~~~java
 public final class OrderRequestReader {
@@ -125,13 +125,13 @@ public final class OrderRequestReader {
 }
 ~~~
 
-Cách này giúp chính sách kiểm tra dữ liệu dư nằm cạnh nơi định nghĩa kiểu request. Trong ứng dụng Spring MVC, nếu request được deserialize tự động bởi HttpMessageConverter, cần cấu hình mapper mà converter sử dụng; tạo một reader riêng nhưng không dùng nó ở đường nhận request sẽ không thay đổi hành vi của endpoint.
+This keeps the trailing-data check policy next to where the request type is defined. In a Spring MVC application, if requests are automatically deserialized by `HttpMessageConverter`, configure the mapper used by the converter; creating a standalone reader without using it on the request path will not alter endpoint behavior.
 
-## 4. Phân biệt dữ liệu dư sau root với thuộc tính lạ bên trong object
+## 4. Distinguishing trailing data after root from unknown properties inside an object
 
-Hai tình huống sau khác nhau:
+The following two situations are different:
 
-**Thuộc tính lạ nằm bên trong root object:**
+**An unknown property inside the root object:**
 
 ~~~json
 {
@@ -140,7 +140,7 @@ Hai tình huống sau khác nhau:
 }
 ~~~
 
-**Một root value khác nằm sau object:**
+**Another root value following the object:**
 
 ~~~json
 {
@@ -149,18 +149,18 @@ Hai tình huống sau khác nhau:
 true
 ~~~
 
-Trường hợp thứ nhất vẫn có một root object. unexpectedField là một thuộc tính của object đó. Hành vi này được điều khiển bởi DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES.
+The first case still has one root object. `unexpectedField` is a property of that object. This behavior is controlled by `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES`.
 
-Trường hợp thứ hai có một root object, sau đó là root value boolean. Hành vi này được điều khiển bởi DeserializationFeature.FAIL_ON_TRAILING_TOKENS.
+The second case has one root object followed by a boolean root value. This behavior is controlled by `DeserializationFeature.FAIL_ON_TRAILING_TOKENS`.
 
-Hai feature có mục đích riêng:
+The two features serve separate purposes:
 
-| Feature | Kiểm tra |
+| Feature | Checks |
 |---|---|
-| FAIL_ON_UNKNOWN_PROPERTIES | Thuộc tính trong object không ánh xạ được vào kiểu Java đích. |
-| FAIL_ON_TRAILING_TOKENS | Token còn lại sau khi root value đã được deserialize. |
+| `FAIL_ON_UNKNOWN_PROPERTIES` | Properties inside an object that do not map to the target Java type. |
+| `FAIL_ON_TRAILING_TOKENS` | Remaining tokens after the root value has been deserialized. |
 
-Nếu hợp đồng yêu cầu vừa từ chối field lạ vừa từ chối root value thứ hai, có thể bật cả hai:
+If the contract requires rejecting both unknown fields and a second root value, enable both:
 
 ~~~java
 ObjectReader strictReader = mapper
@@ -169,45 +169,45 @@ ObjectReader strictReader = mapper
     .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 ~~~
 
-Lưu ý framework có thể đã tắt FAIL_ON_UNKNOWN_PROPERTIES để consumer tương thích với field mới từ producer. Hãy quyết định chính sách dựa trên hợp đồng và khả năng tiến hóa của API. Không dùng FAIL_ON_TRAILING_TOKENS để thay thế kiểm tra field lạ, và cũng không dùng FAIL_ON_UNKNOWN_PROPERTIES để phát hiện một JSON document thứ hai.
+Note that a framework may have disabled `FAIL_ON_UNKNOWN_PROPERTIES` so consumers remain compatible with new fields from producers. Decide the policy based on the contract and API evolution requirements. Do not use `FAIL_ON_TRAILING_TOKENS` as a substitute for unknown-field checking, nor use `FAIL_ON_UNKNOWN_PROPERTIES` to detect a second JSON document.
 
-Các trường hợp khác như hai thuộc tính trùng tên trong cùng object là một vấn đề riêng. Nếu hợp đồng cần từ chối duplicate key, hãy cấu hình cơ chế phát hiện duplicate field của parser; FAIL_ON_TRAILING_TOKENS không xử lý trường hợp đó.
+Other cases such as duplicate property names within the same object are a separate issue. If the contract needs to reject duplicate keys, configure the parser's duplicate-field detection mechanism; `FAIL_ON_TRAILING_TOKENS` does not handle that case.
 
-## 5. Những dạng input cần được kiểm tra
+## 5. Input forms that should be tested
 
-Giả sử kiểu đích là:
+Suppose the target type is:
 
 ~~~java
 public record OrderRequest(String orderId) {}
 ~~~
 
-Các input dưới đây có ý nghĩa khác nhau:
+The inputs below carry different meanings:
 
-| Input | Kết quả mong đợi với reader kiểm tra trailing tokens |
+| Input | Expected result with a reader checking trailing tokens |
 |---|---|
-| {"orderId":"ORD-100"} | Chấp nhận: một root object. |
-| {"orderId":"ORD-100"} và theo sau là khoảng trắng | Chấp nhận: phần sau chỉ là khoảng trắng. |
-| {"orderId":"ORD-100"} và theo sau là newline/tab | Chấp nhận: newline và tab là khoảng trắng. |
-| {"orderId":"ORD-100"} {"orderId":"ORD-101"} | Từ chối: có root object thứ hai. |
-| {"orderId":"ORD-100"} true | Từ chối: có root boolean thứ hai. |
-| {"orderId":"ORD-100"} [] | Từ chối: có root array thứ hai. |
-| [{"orderId":"ORD-100"},{"orderId":"ORD-101"}] | Chấp nhận nếu kiểu đích là collection phù hợp; đây là một root array. |
+| `{"orderId":"ORD-100"}` | Accepted: a single root object. |
+| `{"orderId":"ORD-100"}` followed by spaces | Accepted: the remainder is only whitespace. |
+| `{"orderId":"ORD-100"}` followed by newline/tab | Accepted: newline and tab are whitespace. |
+| `{"orderId":"ORD-100"} {"orderId":"ORD-101"}` | Rejected: there is a second root object. |
+| `{"orderId":"ORD-100"} true` | Rejected: there is a second root boolean. |
+| `{"orderId":"ORD-100"} []` | Rejected: there is a second root array. |
+| `[{"orderId":"ORD-100"},{"orderId":"ORD-101"}]` | Accepted if the target type is an appropriate collection; this is one root array. |
 
-Ví dụ JSON hỏng như:
+Malformed JSON such as:
 
 ~~~text
 {"orderId":"ORD-100"} garbage
 ~~~
 
-cũng không phải input hợp lệ. Parser thường phát hiện lỗi cú pháp khi cố đọc phần tiếp theo. FAIL_ON_TRAILING_TOKENS bổ sung bảo đảm rằng một root value thứ hai có token hợp lệ cũng không bị bỏ qua.
+is also not valid input. The parser typically detects a syntax error when trying to read what follows. `FAIL_ON_TRAILING_TOKENS` adds the guarantee that a second root value with valid tokens is also not ignored.
 
-Không nên nhầm việc parser chấp nhận khoảng trắng với việc parser bỏ qua tùy ý nội dung phía sau. Khoảng trắng là thành phần được JSON cho phép; một giá trị độc lập khác không phải khoảng trắng.
+Do not confuse the parser accepting whitespace with the parser arbitrarily ignoring trailing content. Whitespace is permitted by JSON; another standalone value is not whitespace.
 
-## 6. Kiểm tra hành vi bằng JUnit
+## 6. Testing the behavior with JUnit
 
-Một test nên chứng minh cả hai phía: JSON có một root value được chấp nhận, còn JSON có root value thứ hai bị từ chối.
+A test should prove both sides: JSON with one root value is accepted, while JSON with a second root value is rejected.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -252,15 +252,15 @@ class TrailingTokensTest {
 }
 ~~~
 
-Test đầu tiên xác nhận whitespace không bị xem là dữ liệu dư. Test thứ hai xác nhận reader không chấp nhận hai object độc lập trong cùng input.
+The first test confirms whitespace is not treated as trailing data. The second test confirms the reader does not accept two standalone objects in the same input.
 
-Có thể bổ sung test cho root boolean hoặc array thứ hai để bao phủ các kiểu JSON khác. Không cần kiểm tra mọi tổ hợp khoảng trắng; mục tiêu là xác nhận ranh giới giữa một root value và nhiều root value.
+You can add tests for a second root boolean or array to cover other JSON types. There is no need to test every whitespace combination; the goal is to verify the boundary between one root value and multiple root values.
 
-## 7. Khi ứng dụng thực sự cần đọc nhiều root value
+## 7. When the application truly needs to read multiple root values
 
-Một số định dạng trao đổi cố ý truyền nhiều JSON value nối tiếp nhau, ví dụ stream gồm nhiều object độc lập. Trường hợp này khác với một API request chỉ chấp nhận một JSON document.
+Some interchange formats intentionally transmit multiple consecutive JSON values, such as a stream consisting of multiple standalone objects. This case differs from an API request that accepts only one JSON document.
 
-Nếu giao thức cho phép nhiều root value, có thể dùng ObjectReader.readValues(...) để nhận MappingIterator:
+If the protocol allows multiple root values, you can use `ObjectReader.readValues(...)` to obtain a `MappingIterator`:
 
 ~~~java
 import com.fasterxml.jackson.databind.MappingIterator;
@@ -282,63 +282,62 @@ try (MappingIterator<OrderRequest> values =
 }
 ~~~
 
-Đây là một luồng nhiều giá trị ở cấp root. Reader đọc từng giá trị theo thứ tự. Không bật FAIL_ON_TRAILING_TOKENS trên reader này, vì token kế tiếp chính là phần tử tiếp theo của luồng.
+This is a stream of multiple values at the root level. The reader reads each value in order. Do not enable `FAIL_ON_TRAILING_TOKENS` on this reader, because the next token is the next element in the stream.
 
-Nếu producer có thể gửi nhiều bản ghi, cần định nghĩa framing rõ ràng:
+If a producer can send multiple records, define framing explicitly:
 
-- JSON array: một JSON document chứa danh sách.
-- NDJSON/JSON Lines: mỗi dòng là một JSON document riêng.
-- JSON root-value sequence: nhiều JSON value được đọc tuần tự theo giao thức đã thống nhất.
+- JSON array: a single JSON document containing a list.
+- NDJSON/JSON Lines: each line is a separate JSON document.
+- JSON root-value sequence: multiple JSON values read sequentially under an agreed protocol.
 
-Không nên để endpoint đơn giá trị vô tình hoạt động như một parser chuỗi nhiều root value. Khi giao thức là một document, dùng reader strict; khi giao thức là sequence, dùng API đọc sequence và kiểm soát ranh giới bản ghi.
+Do not let a single-value endpoint accidentally behave like a multi-root-value sequence parser. When the protocol is a single document, use a strict reader; when the protocol is a sequence, use the sequence-reading API and control record boundaries.
 
-## 8. Kiểm tra ở ranh giới nhận dữ liệu
+## 8. Checking at the data ingestion boundary
 
-Việc bật feature ở một mapper không có tác dụng nếu endpoint đang dùng một mapper khác. Đây là điểm dễ bỏ sót trong ứng dụng Spring Boot hoặc hệ thống có nhiều adapter đọc JSON.
+Enabling the feature on one mapper has no effect if the endpoint uses a different mapper. This is easy to overlook in Spring Boot applications or systems with multiple JSON-reading adapters.
 
-Với Spring MVC, body thường được deserialize thông qua HTTP message converter. Nếu cần từ chối dữ liệu dư cho mọi request đi qua converter, hãy cấu hình đúng mapper được converter sử dụng và kiểm tra hành vi bằng integration test HTTP. Nếu chỉ một luồng nhập dữ liệu cần chính sách nghiêm ngặt, dùng ObjectReader tại chính luồng đó có thể rõ ràng hơn.
+With Spring MVC, bodies are usually deserialized through an HTTP message converter. If you need to reject trailing data for every request passing through the converter, configure the exact mapper used by the converter and verify the behavior with an HTTP integration test. If only one ingestion flow needs a strict policy, using an `ObjectReader` directly in that flow can be clearer.
 
-Cần chú ý các đường đọc khác nhau:
+Pay attention to different reading paths:
 
-- Controller dùng @RequestBody thường không gọi reader mà bạn tự tạo trong service.
-- Consumer message queue có thể có một mapper riêng do framework hoặc serializer cấu hình.
-- Batch import có thể đọc stream bằng MappingIterator và cần cho phép nhiều root value.
-- Code gọi trực tiếp mapper.readValue(...) chịu cấu hình của mapper hoặc reader được dùng ở lời gọi đó.
+- Controllers using `@RequestBody` usually do not call a reader you create manually inside a service.
+- Message queue consumers may have a separate mapper configured by the framework or serializer.
+- Batch imports may read streams with `MappingIterator` and need to allow multiple root values.
+- Code calling `mapper.readValue(...)` directly is governed by the configuration of the mapper or reader used in that call.
 
-Hãy kiểm tra tại đúng ranh giới nhận dữ liệu, nơi ứng dụng quyết định payload nào được chấp nhận trước khi thực hiện nghiệp vụ.
+Check at the exact data ingestion boundary where the application decides which payloads are accepted before running business logic.
 
-## 9. Vì sao kiểm tra dữ liệu dư quan trọng?
+## 9. Why checking trailing data matters
 
-Nếu một tầng chỉ đọc root value đầu tiên rồi bỏ phần còn lại, trong khi tầng khác hiểu hoặc xử lý toàn bộ input, hai tầng có thể diễn giải cùng một chuỗi theo cách khác nhau. Sự khác biệt này làm hợp đồng khó dự đoán và có thể tạo lỗ hổng kiểm tra dữ liệu.
+If one layer reads only the first root value and ignores the remainder, while another layer interprets or processes the entire input, the two layers can interpret the same string differently. This discrepancy makes the contract unpredictable and can create data-validation gaps.
 
-Ví dụ, gateway kiểm tra object đầu tiên là request hợp lệ, nhưng một thành phần phía sau lại đọc tiếp một root value khác. Nếu hai tầng không thống nhất cách parse, dữ liệu được xác thực và dữ liệu được xử lý có thể không còn là cùng một thông điệp.
+For example, a gateway checks that the first object is a valid request, yet a downstream component reads another root value. If two layers do not agree on parsing, the validated data and the processed data may no longer be the same message.
 
-Kiểm tra trailing tokens giúp ràng buộc payload vào đúng một root value ở nơi cần quy tắc đó. Tuy nhiên, đây không phải cơ chế thay thế xác thực chữ ký, phân quyền, validation nghiệp vụ hay giới hạn kích thước request. Mỗi kiểm soát giải quyết một loại rủi ro khác nhau.
+Checking trailing tokens helps bind payloads to exactly one root value where that rule is needed. However, it is not a replacement for signature verification, authorization, business validation, or request size limits. Each control mitigates a different kind of risk.
 
-Với dữ liệu không đáng tin cậy, nên kết hợp:
+For untrusted data, combine:
 
-1. Giới hạn kích thước body ở tầng HTTP hoặc transport.
-2. Parse JSON bằng cấu hình parser phù hợp.
-3. Bật FAIL_ON_TRAILING_TOKENS khi hợp đồng chỉ cho phép một root value.
-4. Áp dụng validation cho trường bắt buộc, miền giá trị và cấu trúc.
-5. Thực hiện authorization và quy tắc nghiệp vụ trước khi thay đổi trạng thái.
+1. Body size limits at the HTTP or transport layer.
+2. Parsing JSON with an appropriate parser configuration.
+3. Enabling `FAIL_ON_TRAILING_TOKENS` when the contract allows only one root value.
+4. Applying validation for required fields, value ranges, and structure.
+5. Performing authorization and business rules before changing state.
 
-## 10. Cách chọn chính sách phù hợp
+## 10. Choosing the appropriate policy
 
-| Nhu cầu | Cách thực hiện |
+| Need | How to implement |
 |---|---|
-| API nhận đúng một JSON document | Tạo ObjectReader với FAIL_ON_TRAILING_TOKENS hoặc cấu hình mapper được HTTP converter sử dụng. |
-| Toàn ứng dụng chỉ chấp nhận một root value | Bật feature trên mapper dùng chung sau khi đánh giá các luồng đọc hiện tại. |
-| Một endpoint cần strict, luồng khác cần sequence | Tạo các ObjectReader riêng với chính sách khác nhau. |
-| Đọc một danh sách trong một document | Deserialize root array thành List<T> bằng TypeReference hoặc JavaType. |
-| Đọc nhiều root value nối tiếp | Dùng readValues(...) và MappingIterator, theo một giao thức sequence đã xác định. |
-| Từ chối field không biết bên trong object | Xem xét FAIL_ON_UNKNOWN_PROPERTIES; đây là chính sách khác với trailing tokens. |
+| API accepts exactly one JSON document | Create an `ObjectReader` with `FAIL_ON_TRAILING_TOKENS` or configure the mapper used by the HTTP converter. |
+| Entire application accepts only one root value | Enable the feature on the shared mapper after reviewing existing read flows. |
+| One endpoint needs strict, another flow needs sequence | Create separate `ObjectReader` instances with different policies. |
+| Read a list within a single document | Deserialize a root array into `List<T>` using `TypeReference` or `JavaType`. |
+| Read consecutive root values | Use `readValues(...)` and `MappingIterator`, following a defined sequence protocol. |
+| Reject unknown fields inside an object | Consider `FAIL_ON_UNKNOWN_PROPERTIES`; this is a different policy from trailing tokens. |
 
-Trước khi bật feature toàn cục, hãy rà soát các luồng có chủ ý đọc nhiều root value. Nếu không có luồng như vậy, chính sách strict toàn cục có thể đơn giản hóa việc kiểm soát payload. Nếu có, tách reader theo mục đích sẽ giúp tránh vô tình phá vỡ luồng nhập dữ liệu.
+Before enabling the feature globally, audit flows that intentionally read multiple root values. If no such flows exist, a global strict policy can simplify payload control. If they do exist, separating readers by purpose avoids accidentally breaking ingestion pipelines.
 
-## Kết luận
+## Conclusion
 
-FAIL_ON_TRAILING_TOKENS giúp Jackson xác nhận rằng sau khi deserialize root value không còn token nào khác. Nó phân biệt một JSON document duy nhất với input chứa nhiều root value nối tiếp, đồng thời vẫn cho phép khoảng trắng hợp lệ sau document.
+`FAIL_ON_TRAILING_TOKENS` helps Jackson verify that no other tokens remain after deserializing the root value. It distinguishes a single JSON document from input containing multiple consecutive root values, while still allowing valid whitespace after the document.
 
-Hãy dùng ObjectReader strict tại ranh giới chỉ chấp nhận một JSON document, hoặc bật feature trên mapper được framework thực sự sử dụng nếu đó là chính sách chung. Với luồng nhiều giá trị có chủ đích, dùng readValues và MappingIterator. Cần phân biệt kiểm tra trailing tokens với kiểm tra thuộc tính lạ, duplicate key và validation nghiệp vụ để mỗi quy tắc được áp dụng đúng chỗ.
-
+Use a strict `ObjectReader` at boundaries that accept only one JSON document, or enable the feature on the mapper actually used by the framework if that is the global policy. For intentional multi-value streams, use `readValues` and `MappingIterator`. Distinguish trailing-token checks from unknown-property checks, duplicate keys, and business validation so each rule is applied in the right place.

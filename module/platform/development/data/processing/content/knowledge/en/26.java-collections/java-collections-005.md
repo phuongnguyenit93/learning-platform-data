@@ -1,40 +1,40 @@
-# Dùng Map để nhóm, đếm và tra cứu dữ liệu đối ứng
+# Using Map to Group, Count, and Look Up Reference Data
 
-> **Chương:** Collections trong Java  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Collections in Java  
+> **Module:** DATA_PROCESSING — Design data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while handling state, time windows, backpressure, errors, and result verification.
 
-Giả sử hệ thống bán hàng nhận hàng triệu dòng giao dịch. Mỗi dòng có `orderId`, `customerId`, khu vực, đơn vị tiền tệ, số tiền và trạng thái. Một yêu cầu phân tích cần trả lời ba câu hỏi:
+Suppose a sales system receives millions of transaction rows. Each row has `orderId`, `customerId`, region, currency, amount, and status. An analytical requirement must answer three questions:
 
-1. Có bao nhiêu đơn hàng đã thanh toán theo từng khách hàng hoặc nhóm khách hàng?
-2. Doanh thu và số giao dịch theo `(region, currency, customerSegment)` là bao nhiêu?
-3. Khi một đơn hàng chỉ có `customerId`, làm sao tra nhanh thông tin khách hàng trong một bảng tham chiếu khác, mà không duyệt lại cả bảng mỗi lần?
+1. How many paid orders exist per customer or customer segment?
+2. What are total revenue and transaction counts by `(region, currency, customerSegment)`?
+3. When an order carries only `customerId`, how do we quickly look up customer details in another reference table without scanning the entire table every time?
 
-Ba câu hỏi trên đều liên quan tới **khóa**. Trong Java, `Map<K,V>` là một công cụ cơ bản để chuyển bài toán “duyệt mọi cặp bản ghi” thành “xây chỉ mục theo khóa rồi tra cứu/cập nhật”. Khi chọn đúng khóa, value, phạm vi dữ liệu và chính sách trùng lặp, `Map` có thể làm nền tảng cho **grouping**, **counting**, **aggregation**, **deduplication** và **join/enrichment**.
+All three questions revolve around **keys**. In Java, `Map<K,V>` is a fundamental tool for turning an “iterate every pair of records” problem into “build a key index, then look up or update.” When you choose the right key, value, data scope, and duplicate policy, `Map` forms the backbone of **grouping**, **counting**, **aggregation**, **deduplication**, and **join/enrichment**.
 
-Tuy nhiên, `Map` không tự bảo đảm kết quả nghiệp vụ đúng. Nếu hai nguồn ghi mã vùng khác chuẩn, khóa có thể bị tách. Nếu `customerId` không duy nhất, một `Map` đơn trị có thể giấu bản ghi trùng. Nếu chỉ dùng `put`, phiên bản mới có thể bị ghi đè hoặc dữ liệu tham chiếu cũ bị thay vô tình. Nếu chia sẻ `HashMap` mutable giữa nhiều thread, kết quả có thể sai hoặc bị race. Nếu source replay một giao dịch, `merge` doanh thu có thể cộng tiền hai lần dù code không ném exception.
+However, `Map` does not guarantee business correctness by itself. If two sources record region codes under different conventions, keys split apart. If `customerId` is not unique, a single-valued `Map` can conceal duplicate records. Using bare `put` can overwrite newer revisions or accidentally mutate reference data. Sharing a mutable `HashMap` across threads causes corrupted results or races. If the source replays a transaction, `merge` on revenue can double-count money without throwing any exception.
 
-**Nguyên tắc trung tâm:** `Map` giúp tổ chức dữ liệu theo một **hàm định danh khóa** và một **hợp đồng giá trị**. Muốn dùng đúng trong DATA_PROCESSING, phải xác định: *mỗi khóa đại diện điều gì, có bao nhiêu bản ghi được phép trùng khóa, value lưu raw records hay state tổng hợp, lookup thiếu thì xử lý thế nào, và các lần retry/correction được phản ánh ra sao*.
+**Core principle:** `Map` organizes data around a **key-identification function** and a **value contract**. To use it properly in DATA_PROCESSING, you must specify: *what each key represents, how many records may share a key, whether values store raw records or aggregated state, how missing lookups are handled, and how retries/corrections are reflected*.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích `Map<K,V>`, key uniqueness, `equals`/`hashCode`, tính bất biến của khóa và quan hệ giữa `Map` với grouping/join.
-2. Chọn `HashMap`, `LinkedHashMap`, `TreeMap`, `ConcurrentHashMap` hoặc map bất biến theo nhu cầu thứ tự, hiệu năng, đồng thời và ownership.
-3. Dùng `get`, `getOrDefault`, `containsKey`, `putIfAbsent`, `merge`, `computeIfAbsent`, `compute` đúng semantics, tránh đánh đồng “không tồn tại” với “giá trị null”.
-4. Đếm số bản ghi theo khóa bằng vòng lặp `Map.merge` hoặc `Collectors.groupingBy(..., counting())` mà không cần giữ mọi bản ghi.
-5. Tạo accumulator cho count, sum, min/max và average; biết khi nào `groupingBy` mặc định giữ `List` có thể tốn bộ nhớ.
-6. Tạo chỉ mục `Map<Id, Reference>` cho lookup one-to-one/many-to-one, phát hiện duplicate/conflict và phân biệt `NOT_FOUND` với lỗi hạ tầng.
-7. Triển khai ví dụ Java 17 độc lập: lập chỉ mục khách hàng, khử trùng lặp đơn hàng, join, nhóm theo ba chiều, đếm và cộng tiền bằng `BigDecimal`, đối chiếu với Stream API.
-8. Phân tích độ phức tạp theo số input `N`, số reference `M`, số khóa `K` và số dòng join `E`; tránh các giả định Big-O không được bảo đảm.
-9. Áp dụng vào batch, streaming, keyed/window state và phân tán mà không mất dữ liệu khi retry hoặc làm sai checkpoint.
-10. Viết bộ kiểm thử cho khóa trùng, null, dữ liệu không tìm thấy, cardinality, currency, ordering, concurrency và replay.
+1. Explain `Map<K,V>`, key uniqueness, `equals`/`hashCode`, key immutability, and the relationship between `Map` and grouping/joining.
+2. Choose `HashMap`, `LinkedHashMap`, `TreeMap`, `ConcurrentHashMap`, or immutable maps based on ordering, performance, concurrency, and ownership requirements.
+3. Use `get`, `getOrDefault`, `containsKey`, `putIfAbsent`, `merge`, `computeIfAbsent`, and `compute` with exact semantics, avoiding conflating “absent” with “null value.”
+4. Count records by key via loop-based `Map.merge` or `Collectors.groupingBy(..., counting())` without retaining all records.
+5. Build accumulators for count, sum, min/max, and average; recognize when default `groupingBy` retaining `List`s consumes excessive memory.
+6. Build a `Map<Id, Reference>` index for one-to-one/many-to-one lookups, detect duplicates/conflicts, and distinguish `NOT_FOUND` from infrastructure failures.
+7. Implement a standalone Java 17 example: customer indexing, order deduplication, joining, three-dimensional grouping, counting, and summing with `BigDecimal`, cross-checked with the Stream API.
+8. Analyze complexity in terms of input rows `N`, reference rows `M`, distinct keys `K`, and joined rows `E`, avoiding unwarranted Big-O assumptions.
+9. Apply maps to batch, streaming, keyed/window state, and distributed execution without losing data on retry or corrupting checkpoints.
+10. Write tests for duplicate keys, nulls, missing references, cardinality, currencies, ordering, concurrency, and replays.
 
-## 2. `Map<K,V>` lưu điều gì và không lưu điều gì?
+## 2. What Does `Map<K,V>` Store and What Does It Not Store?
 
-Trong Java, một `Map<K,V>` ánh xạ **mỗi khóa K** tới tối đa **một value V** tại một thời điểm. Đó là tính chất của cấu trúc dữ liệu, **không phải** khẳng định mỗi khóa chỉ được xuất hiện một lần trong dữ liệu nguồn.
+In Java, a `Map<K,V>` maps **each key K** to at most **one value V** at a time. That is a property of the data structure, **not** an assertion that each key appears only once in the source data.
 
-Ví dụ:
+Example:
 
 ```java
 Map<String, Long> counts = new HashMap<>();
@@ -42,68 +42,68 @@ counts.put("HCM", 3L);
 counts.put("HN", 2L);
 ```
 
-Bản thân map chỉ lưu hai entry:
+The map itself stores only two entries:
 
 ```text
 "HCM" → 3
 "HN"  → 2
 ```
 
-Nhưng mỗi entry có thể tóm tắt nhiều event. Nếu cần giữ lịch sử tất cả event của HCM, value phải là một cấu trúc khác, ví dụ `List<Event>`. Nếu chỉ cần số lượng, `Long` là đủ; nếu cần doanh thu và số lượng, dùng một `Summary` gồm `count` và `sum`.
+Yet each entry can summarize many events. If you must retain the history of every HCM event, the value must be another structure such as `List<Event>`. If you need only counts, `Long` suffices; if you need revenue and counts, use a `Summary` holding `count` and `sum`.
 
-### Ba kiểu value thường gặp
+### Three Common Value Shapes
 
-| Bài toán | Key | Value | Ý nghĩa |
+| Problem | Key | Value | Meaning |
 | --- | --- | --- | --- |
-| Đếm | `region` | `Long` | Số đóng góp cho từng region |
-| Tổng hợp | `(region,currency,window)` | `Summary(count,sum,min,max)` | State đủ để tạo báo cáo |
-| Tra cứu đối ứng | `customerId` | `Customer` | Một bản ghi tham chiếu đã xác định theo ID |
-| Chỉ mục đa trị | `customerId` | `List<Order>` | Nhiều bản ghi thuộc cùng ID |
-| Dedup | `(tenantId,eventId,revision)` | `Fingerprint/Decision` | Phát hiện replay và xung đột |
-| Phiên bản | `customerId` | `NavigableMap<effectiveTime,CustomerVersion>` | Lookup reference theo thời điểm |
-| Latest-state | `deviceId` | `Snapshot(revision,value)` | Bản có phiên bản mới nhất theo contract |
+| Counting | `region` | `Long` | Number of contributions per region |
+| Aggregation | `(region,currency,window)` | `Summary(count,sum,min,max)` | State sufficient to build reports |
+| Reference lookup | `customerId` | `Customer` | One canonical reference record per ID |
+| Multi-value index | `customerId` | `List<Order>` | Multiple records belonging to the same ID |
+| Dedup | `(tenantId,eventId,revision)` | `Fingerprint/Decision` | Detects replays and conflicts |
+| Versioned | `customerId` | `NavigableMap<effectiveTime,CustomerVersion>` | Point-in-time reference lookup |
+| Latest-state | `deviceId` | `Snapshot(revision,value)` | Latest version per contract |
 
-**Một key đang xuất hiện trong map** chỉ chứng minh một entry tồn tại trong phạm vi của map đó. Nó không chứng minh đã xử lý đủ dữ liệu nguồn, đã commit vào sink hoặc đã khử được duplicate trên mọi worker.
+**A key present in the map** proves only that an entry exists within that map's scope. It does not prove that all source data was processed, committed to the sink, or deduplicated across all workers.
 
-## 3. Chọn loại Map theo hợp đồng, không theo thói quen
+## 3. Choosing a Map Type by Contract, Not Habit
 
-| Loại Map | Thứ tự | Cập nhật/tra cứu điển hình | Khi phù hợp | Lưu ý |
+| Map Type | Order | Typical Update/Lookup | When Appropriate | Notes |
 | --- | --- | --- | --- | --- |
-| `HashMap` | Không bảo đảm thứ tự duyệt | Trung bình kỳ vọng gần `O(1)` với hash tốt | Index, counts, accumulator tuần tự | Không thread-safe; collision/rehash/GC ảnh hưởng |
-| `LinkedHashMap` | Có thứ tự chèn mặc định; có thể cấu hình access-order | Trung bình kỳ vọng gần `O(1)` | Cần iteration theo thứ tự key đã được chèn | Tốn overhead linked entries; không thay input ordering protocol |
-| `TreeMap` | Sắp theo natural order/comparator | `O(log K)` | Range query, `floorEntry`, as-of lookup | Comparator phải nhất quán với ý nghĩa key/equals |
-| `ConcurrentHashMap` | Không bảo đảm thứ tự tổng thể | Concurrency-friendly, đặc tính phụ thuộc contention | Nhiều thread cập nhật/lookup | Không nhận null key/value; aggregate snapshot không tự atomic |
-| `Map.of(...)` | Không có cam kết thứ tự | Map bất biến về cấu trúc, kích thước nhỏ | Config hoặc lookup cố định | Không nhận null, key trùng ném lỗi |
-| `Map.copyOf(map)` | Không có cam kết thứ tự | Tạo view dữ liệu không sửa được từ tham chiếu này | Trả snapshot key/value ổn định | Bất biến **nông** nếu value là object mutable |
-| `Collections.unmodifiableMap(map)` | Theo map được bọc | Ngăn sửa qua wrapper | Expose API đọc | **Không** tạo snapshot: map gốc sửa thì wrapper thấy thay đổi |
+| `HashMap` | No guaranteed iteration order | Expected average near `O(1)` with good hashes | Indexes, counts, sequential accumulators | Not thread-safe; collisions/rehashing/GC affect cost |
+| `LinkedHashMap` | Insertion order by default; configurable access-order | Expected average near `O(1)` | Need iteration in key insertion order | Linked-entry overhead; does not replace input ordering protocols |
+| `TreeMap` | Sorted by natural order/comparator | `O(log K)` | Range queries, `floorEntry`, as-of lookup | Comparator must be consistent with key/equals semantics |
+| `ConcurrentHashMap` | No overall order guarantee | Concurrency-friendly; depends on contention | Multi-threaded updates/lookups | Disallows null keys/values; aggregate snapshots not atomic |
+| `Map.of(...)` | No order commitment | Structurally immutable, small size | Fixed config or lookup tables | Disallows nulls; duplicate keys throw |
+| `Map.copyOf(map)` | No order commitment | Unmodifiable view detached from mutable source | Returning stable key/value snapshots | **Shallow** immutability if values are mutable objects |
+| `Collections.unmodifiableMap(map)` | Follows wrapped map | Blocks writes via wrapper | Exposing read-only API | **Not** a snapshot: mutations to backing map show through |
 
-### Có cần giữ thứ tự khi nhóm?
+### Do We Need to Preserve Order When Grouping?
 
-Với phép đếm theo khu vực, thông thường chỉ cần tập `key → count`, không quan trọng iteration order. Nhưng khi xuất CSV/test report, cần **thứ tự có thể tái lập**; lúc ấy có thể:
+For counting by region, usually only the `key → count` mapping matters, not iteration order. When exporting CSV/test reports, however, you need **reproducible order**; you can:
 
-- Dùng `TreeMap` với comparator xác định.
-- Hoặc giữ `HashMap` để cập nhật nhanh, rồi sort các entry **khi xuất kết quả**.
-- Dùng `LinkedHashMap` khi muốn thứ tự **chèn key** trong quá trình xử lý tuần tự.
+- Use `TreeMap` with a deterministic comparator.
+- Or accumulate quickly in `HashMap`, then sort entries **at output time**.
+- Use `LinkedHashMap` when you intentionally want **key insertion order** during sequential processing.
 
-Đừng xem thứ tự duyệt `HashMap` hay `Map.copyOf` là thứ tự đến của source. Với parallel/distributed processing, thứ tự “key được chèn lần đầu” cũng có thể đổi khi merge các partial.
+Never treat iteration order of `HashMap` or `Map.copyOf` as source arrival order. In parallel/distributed processing, “first-inserted key” order can also shift when merging partials.
 
-### Một Map có nhiều value bị trùng có hợp lệ không?
+### Can One Map Have Duplicate Values?
 
-Có. Nhiều khóa có thể trỏ tới cùng một value. Điều **không thể** trong một `Map` đơn trị là có **hai entry độc lập mang cùng khóa theo `equals`**. Nếu source có nhiều bản ghi cùng key, bạn phải quyết định *gộp*, *thay thế*, *gom danh sách*, *giải quyết version* hay *báo xung đột*.
+Yes. Multiple keys can point to equal values. What is **impossible** in a single-valued `Map` is having **two independent entries with equal keys per `equals`**. When the source contains multiple rows sharing a key, you must decide whether to *merge*, *replace*, *collect into a list*, *resolve versions*, or *raise a conflict*.
 
-## 4. Chìa khóa của Map: `equals`, `hashCode` và tính bất biến
+## 4. Keys of a Map: `equals`, `hashCode`, and Immutability
 
-Hai key được xem là cùng khóa trong `HashMap` khi phương thức `equals` của chúng xác định bằng nhau (được tổ chức tìm kiếm qua `hashCode` tương thích).
+Two keys are treated as the same key in `HashMap` when their `equals` method returns true (organized for search via a compatible `hashCode`).
 
-Hợp đồng cốt lõi:
+Core contract:
 
 \[
 a.equals(b) \Rightarrow a.hashCode() = b.hashCode().
 \]
 
-Chiều ngược lại **không đúng**: hai key khác nhau có thể trùng hash. Vì vậy không được dùng riêng `hashCode()` làm định danh nghiệp vụ, cũng không dùng hash collision làm bằng chứng hai event giống nhau.
+The converse is **false**: two distinct keys can share a hash. Therefore never use `hashCode()` alone as a business identifier, and never treat a hash collision as evidence that two events are identical.
 
-### Dùng `record` cho khóa nhiều chiều
+### Using `record` for Multi-Dimensional Keys
 
 ```java
 record SalesKey(
@@ -114,44 +114,44 @@ record SalesKey(
 ) {}
 ```
 
-Java tự sinh `equals`/`hashCode`/`toString` dựa trên các component record. Nhưng **record chỉ bất biến nông**: nếu component trỏ tới `List` mutable hoặc mảng có thể bị sửa, khóa vẫn có nguy cơ thay đổi về mặt logic. Vì vậy nên dùng component bất biến như `String`, `Instant`, `UUID`, enum, hoặc tự bảo vệ defensive copy.
+Java automatically generates `equals`/`hashCode`/`toString` from the record components. However, **records are only shallowly immutable**: if a component references a mutable `List` or array, the key can still mutate logically. Use immutable components like `String`, `Instant`, `UUID`, and enums, or protect with defensive copies.
 
-Nếu trong một hệ thống đa tenant, `customerId="c1"` chỉ duy nhất **bên trong tenant**, phải dùng `(tenantId,customerId)`. Nếu group doanh thu theo currency, không được bỏ currency khỏi key rồi cộng USD với VND.
+In a multi-tenant system where `customerId="c1"` is unique only **within a tenant**, use `(tenantId,customerId)`. When grouping revenue by currency, never omit currency from the key and sum USD with VND.
 
-### Khóa mutable có thể khiến dữ liệu không tìm lại được
+### Mutable Keys Can Make Data Unreachable
 
 ```java
-// PHẢN VÍ DỤ: một List mutable là khóa không an toàn.
+// COUNTEREXAMPLE: a mutable List is an unsafe key.
 List<String> key = new ArrayList<>(List.of("HCM", "VND"));
 Map<List<String>, Integer> map = new HashMap<>();
 map.put(key, 3);
 
-key.set(0, "HN");           // Thay đổi equals/hashCode!
-Integer count = map.get(key); // Có thể không tìm thấy entry.
+key.set(0, "HN");           // Alters equals/hashCode!
+Integer count = map.get(key); // May fail to find the entry.
 ```
 
-Không giải quyết bằng cách “gọi `rehash` thủ công” — `HashMap` không có thao tác như vậy. Thay bằng `record SalesKey(String region,String currency)` bất biến, hoặc defensive copy trước khi đưa vào map.
+You cannot fix this by “calling `rehash` manually”—`HashMap` exposes no such operation. Replace it with an immutable `record SalesKey(String region,String currency)` or defensive-copy before inserting into the map.
 
-### Chuẩn hóa trước khi tạo key
+### Normalize Before Building Keys
 
-`"hcm"`, `" HCM "` và `"HCM"` có thể cần cùng một khóa theo policy:
+`"hcm"`, `" HCM "`, and `"HCM"` may need to map to the same key per policy:
 
 ```java
 String regionKey = rawRegion.strip()
     .toUpperCase(Locale.ROOT);
 ```
 
-Snippet cần `rawRegion` và `java.util.Locale` trong scope. Đừng chỉ chuẩn hóa ở một worker; **mọi partition và mọi lần replay** phải dùng cùng phiên bản rule. Đừng dùng default locale tùy máy khi upper/lowercase là một phần khóa cần tái lập.
+This snippet requires `rawRegion` and `java.util.Locale` in scope. Do not normalize on only one worker; **every partition and every replay** must apply the exact same rule version. Never depend on the machine's default locale when casing forms part of a reproducible key.
 
-Với dữ liệu Unicode/khóa ngôn ngữ tự nhiên, chỉ `trim/strip/toUpperCase` có thể chưa đủ hoặc có thể làm mất phân biệt hợp lệ. Cần chốt Unicode normalization, locale, case-folding và hợp đồng so sánh cụ thể.
+For Unicode/natural-language keys, `trim/strip/toUpperCase` alone may be insufficient or may erase valid distinctions. Lock down Unicode normalization, locale, case-folding, and comparison contracts explicitly.
 
-## 5. Những thao tác Map phải phân biệt
+## 5. Map Operations You Must Distinguish
 
 ```java
 Map<String, Long> counts = new HashMap<>();
 
-counts.put("HCM", 1L);       // Tạo/thay value, trả value cũ.
-Long raw = counts.get("HN"); // null nếu absent hoặc mapped-to-null.
+counts.put("HCM", 1L);       // Inserts/replaces value, returns previous.
+Long raw = counts.get("HN"); // null if absent or mapped-to-null.
 boolean exists = counts.containsKey("HCM"); // true.
 
 long current = counts.getOrDefault("HN", 0L);
@@ -159,19 +159,19 @@ counts.put("HN", current + 1L);
 counts.merge("HCM", 1L, (a, b) -> Math.addExact(a, b));
 ```
 
-Đọc kỹ ngữ nghĩa:
+Read the semantics carefully:
 
-- `put(k,v)` **thay** value cũ nếu key đã tồn tại; không tự cộng/append.
-- `putIfAbsent(k,v)` giúp ghi nếu chưa có mapping hợp lệ, nhưng với một số implementation, mapping `null` cũng có thể được coi là absent.
-- `get(k)` trả `null` nếu key không có **hoặc** đang ánh xạ tới `null` ở một map cho phép null.
-- `containsKey(k)` phân biệt **có entry** với **không có entry**, nhưng không kết luận value hợp lệ.
-- `getOrDefault(k,default)` trả default **chỉ khi absent**; nếu key tồn tại với value null, nó có thể trả null.
-- `merge(k,v,remappingFunction)` kết hợp value mới với value cũ; với một số tình huống mapping null, behavior giống đặt value mới; nếu hàm trả null, mapping bị xóa.
-- `computeIfAbsent(k,f)` có thể giúp tạo accumulator/index đa trị khi thiếu entry, nhưng không nên lạm dụng cho I/O chậm/side effect.
-- `compute(k,f)` có thể cập nhật hoặc xóa mapping nếu remapping function trả null; cần hiểu điều này trước khi dùng.
-- `replace` không tạo entry nếu absent, hữu ích khi chỉ cho phép sửa bản đã tồn tại.
+- `put(k,v)` **replaces** any existing value if the key exists; it never sums or appends automatically.
+- `putIfAbsent(k,v)` writes if no valid mapping exists, though in some implementations an existing `null` mapping is also treated as absent.
+- `get(k)` returns `null` if the key is absent **or** mapped to `null` in a null-permitting map.
+- `containsKey(k)` distinguishes **entry present** from **entry absent**, without validating the value.
+- `getOrDefault(k,default)` returns default **only when absent**; if the key exists with a `null` value, it may return `null`.
+- `merge(k,v,remappingFunction)` combines the new value with the old one; in some null-mapping cases it behaves like setting the new value; if the function returns `null`, the entry is removed.
+- `computeIfAbsent(k,f)` initializes accumulators/multi-value lists when missing, though should not be abused for slow I/O or side effects.
+- `compute(k,f)` updates or deletes the mapping if the remapping function returns `null`; understand this before using.
+- `replace` never creates an entry when absent, useful when updates are allowed only on existing keys.
 
-### Không dùng `getOrDefault` để diễn giải mọi null
+### Do Not Use `getOrDefault` to Disambiguate Nulls
 
 ```java
 Map<String, String> ref = new HashMap<>();
@@ -183,9 +183,9 @@ System.out.println(ref.getOrDefault("c1", "?")); // null
 System.out.println(ref.getOrDefault("c2", "?")); // "?"
 ```
 
-Trong một **reference index** của pipeline, đơn giản hơn là **cấm value null** và định nghĩa rõ missing key thành một trạng thái unmatched. Nếu cần biểu diễn “đã lookup nhưng không tìm thấy”, dùng kiểu kết quả riêng có provenance/version thay vì để một `null` mơ hồ lan qua nhiều stage.
+In a pipeline **reference index**, it is simpler to **forbid null values** and model missing keys explicitly as unmatched. When representing “looked up but not found,” use a dedicated result type carrying provenance/version instead of letting an ambiguous `null` propagate across stages.
 
-### `computeIfAbsent` cho nhóm có danh sách
+### `computeIfAbsent` for List-Valued Groups
 
 ```java
 Map<String, List<String>> ordersByCustomer = new HashMap<>();
@@ -199,11 +199,11 @@ ordersByCustomer
     .add("order-002");
 ```
 
-Kết quả có một key `"c1"` với hai đơn hàng. **Đây là index 1→n**, không phải index duy nhất 1→1. Nó giữ danh sách raw/order IDs, vì vậy bộ nhớ tăng theo số phần tử `N`. Với concurrent map, một `ArrayList` tạo bởi `computeIfAbsent` vẫn không tự thread-safe; cần cấu trúc/ownership phù hợp.
+The result has one key `"c1"` with two orders. **This is a 1→n index**, not a unique 1→1 index. It retains raw/order ID lists, so memory grows with element count `N`. With concurrent maps, an `ArrayList` created by `computeIfAbsent` is still not thread-safe; proper structure/ownership is required.
 
-## 6. Đếm theo khóa bằng `Map.merge`
+## 6. Counting by Key with `Map.merge`
 
-Một nhiệm vụ phổ biến là đếm số sự kiện theo khu vực sau khi filter:
+A common task is counting events by region after filtering:
 
 ```java
 Map<String, Long> byRegion = new HashMap<>();
@@ -222,22 +222,22 @@ for (Order order : orders) {
 }
 ```
 
-Đây là **snippet theo ngữ cảnh**; `Order`, `orders` được định nghĩa trong ứng dụng. `Math.addExact` làm lộ lỗi tràn `long` thay vì âm thầm wrap. Nếu quy mô không thể vượt xa `Long.MAX_VALUE` thì giới hạn tràn thường ít gặp, nhưng vẫn cần chính sách rõ với dữ liệu tài chính/audit.
+This is a **contextual snippet**; `Order` and `orders` are defined in the application. `Math.addExact` surfaces `long` overflow instead of wrapping silently. Even if counts rarely approach `Long.MAX_VALUE`, financial/audit data still needs an explicit overflow policy.
 
-### Hai cách viết tương đương về ý định
+### Two Expressions with Equivalent Intent
 
 ```java
-// Cách 1: đọc giá trị mặc định rồi cập nhật.
+// Way 1: read default then update.
 long old = byRegion.getOrDefault("HCM", 0L);
 byRegion.put("HCM", Math.addExact(old, 1L));
 
-// Cách 2: merge trực tiếp.
+// Way 2: merge directly.
 byRegion.merge("HCM", 1L, Math::addExact);
 ```
 
-Khi nhiều thread cập nhật cùng một `HashMap`, **cả hai cách đều không an toàn** nếu không có synchronization/ownership. `merge` trên `HashMap` không tự biến nó thành concurrent data structure.
+When multiple threads update the same `HashMap`, **neither approach is safe** without synchronization/ownership. `merge` on `HashMap` does not turn it into a concurrent data structure.
 
-### Với Stream API
+### With the Stream API
 
 ```java
 Map<String, Long> countByRegion = orders.stream()
@@ -248,20 +248,20 @@ Map<String, Long> countByRegion = orders.stream()
     ));
 ```
 
-Khi chỉ cần đếm, `Collectors.counting()` là downstream collector phù hợp, không cần giữ từng `Order` trong `List`.
+When only counts are needed, `Collectors.counting()` is the right downstream collector, avoiding retaining every `Order` inside a `List`.
 
-### Cạm bẫy: `groupingBy` mặc định giữ danh sách
+### Pitfall: Default `groupingBy` Retains Lists
 
 ```java
 Map<String, List<Order>> fullGroups = orders.stream()
     .collect(Collectors.groupingBy(Order::region));
 ```
 
-Lệnh trên **giữ các reference tới mọi Order** trong các list. Nếu N rất lớn, overhead là khoảng `O(N+K)` cho bộ nhớ phụ (chưa tính object đầu vào vốn đã tồn tại). Nếu mục tiêu chỉ là count/sum, nên dùng downstream collector hoặc accumulator trực tiếp để giữ khoảng `O(K)` state, trong điều kiện mỗi accumulator có kích thước bị chặn.
+This call **retains references to every Order** inside lists. When N is large, auxiliary memory overhead is roughly `O(N+K)` (excluding the input objects themselves). If you need only count/sum, use a downstream collector or direct accumulator to keep roughly `O(K)` state, assuming each accumulator has bounded size.
 
-## 7. Gộp count và sum bằng một Map
+## 7. Combining Count and Sum in One Map
 
-Khi cần cả số lượng và tổng tiền, có thể tạo một record summary bất biến:
+When both count and total amount are needed, define an immutable summary record:
 
 ```java
 record Summary(long count, BigDecimal amountTotal) {
@@ -278,9 +278,9 @@ record Summary(long count, BigDecimal amountTotal) {
 }
 ```
 
-Snippet cần import `java.math.BigDecimal` và đặt trong class/đơn vị mã thích hợp.
+This snippet needs `import java.math.BigDecimal` and placement in a suitable class/compilation unit.
 
-Với khóa nhiều chiều:
+With a multi-dimensional key:
 
 ```java
 record GroupKey(String region, String currency, String segment) {}
@@ -295,11 +295,11 @@ summaries.merge(
 );
 ```
 
-**Value không nhất thiết là số nguyên.** Có thể là summary `(count,sum,min,max)` hoặc state phức tạp hơn, nhưng cần định nghĩa phép `merge` rõ và quyết định xử lý duplicate/correction trước khi cộng.
+**Values do not have to be single integers.** They can be `(count,sum,min,max)` summaries or richer state, provided `merge` is clearly defined and duplicates/corrections are resolved before adding.
 
-### Tính trung bình đúng
+### Computing Averages Correctly
 
-Nếu worker A có 100 record trung bình 10 và worker B có một record trung bình 100, trung bình hai trung bình `(10+100)/2=55` là sai. Đúng là:
+If worker A has 100 records averaging 10 and worker B has one record averaging 100, averaging the two averages `(10+100)/2=55` is wrong. The right formula is:
 
 \[
 \operatorname{avg}
@@ -308,17 +308,17 @@ Nếu worker A có 100 record trung bình 10 và worker B có một record trung
 \approx 10.89.
 \]
 
-Do đó accumulator phải giữ `(sum,count)` rồi mới chia khi finalize. Với `BigDecimal.divide`, chọn `scale` và `RoundingMode` theo chính sách.
+Therefore the accumulator must retain `(sum,count)` and divide only when finalizing. For `BigDecimal.divide`, select `scale` and `RoundingMode` per policy.
 
-### Min/max và top-K không giống phép cộng
+### Min/Max and Top-K Differ from Addition
 
-`min`/`max` của các partial có thể merge theo comparator thống nhất. Nhưng chọn top-1 ở từng worker rồi lấy top-1 toàn cục **không an toàn** nếu một key có đóng góp ở nhiều worker. Một key xếp thứ hai ở mỗi worker có thể đứng đầu khi cộng toàn cục.
+Partial `min`/`max` can merge under a consistent comparator. However, taking top-1 on each worker and picking the global top-1 **is unsafe** if a key receives contributions across multiple workers. A key ranking second on each worker can rank first once summed globally.
 
-Vì vậy `Map.merge` chỉ là API thực hiện hàm; **đúng sai phụ thuộc ý nghĩa hàm merge và tập đóng góp**.
+Thus `Map.merge` is merely an API applying a function; **correctness depends on the merge law's semantics and the set of contributions**.
 
-## 8. Tra cứu dữ liệu đối ứng bằng Map: index trước, join sau
+## 8. Reference Data Lookup with Map: Index First, Join Later
 
-Giả sử dữ liệu có:
+Suppose the data contains:
 
 ```text
 Orders:
@@ -331,10 +331,10 @@ c1, segment=RETAIL
 c2, segment=VIP
 ```
 
-Cách đơn giản nhưng tốn kém là với **mỗi Order lại duyệt toàn bộ Customers**:
+The naive expensive approach scans **all Customers for each Order**:
 
 ```java
-// PHẢN VÍ DỤ: N orders × M customers
+// COUNTEREXAMPLE: N orders × M customers
 for (Order order : orders) {
     for (Customer customer : customers) {
         if (order.customerId().equals(customer.customerId())) {
@@ -344,9 +344,9 @@ for (Order order : orders) {
 }
 ```
 
-Với N orders và M customers, chi phí so sánh có thể lên tới `O(NM)`.
+With N orders and M customers, comparisons can reach `O(NM)`.
 
-Thay vì vậy:
+Instead:
 
 ```java
 Map<String, Customer> customersById = new HashMap<>();
@@ -365,49 +365,49 @@ for (Order order : orders) {
     Customer customer = customersById.get(order.customerId());
 
     if (customer == null) {
-        // Không có bản ghi đối ứng trong snapshot được chọn.
+        // No matching record in the selected snapshot.
         // Quarantine / unmatched / left join policy.
         continue;
     }
 
-    // Tạo enriched record hoặc cập nhật aggregate.
+    // Build enriched record or update aggregate.
 }
 ```
 
-Với hash tốt và reference đã được nạp đầy đủ, xây index khoảng `O(M)` và duyệt/lookup N orders khoảng `O(N)` **kỳ vọng**, so với `O(NM)` của nested loop. Bộ nhớ phụ index khoảng `O(K_ref)`, với `K_ref` là số reference key duy nhất.
+With good hashes and a fully loaded reference, building the index takes roughly `O(M)` and scanning/looking up N orders takes roughly `O(N)` **expected**, compared to `O(NM)` for nested loops. Index memory is roughly `O(K_ref)`, where `K_ref` is the number of unique reference keys.
 
-### Lookup thiếu khác lookup lỗi
+### Missing Lookup Differs from Lookup Error
 
-- `Map.get(id)==null` trên **index snapshot đã nạp thành công**, với value non-null, có thể là `NOT_FOUND` hợp lệ.
-- Kết nối DB/reference service timeout **không có nghĩa** key không tồn tại.
-- Một snapshot lỗi hoặc chưa đủ partition reference không được coi như một index đầy đủ.
-- Reference thay đổi phiên bản trong khi join phải dùng quy tắc snapshot/as-of/event time rõ.
+- `Map.get(id)==null` on a **successfully loaded index snapshot** with non-null values represents a valid `NOT_FOUND`.
+- A DB/reference service timeout **does not mean** the key does not exist.
+- A failed or partition-incomplete reference snapshot must never be treated as a complete index.
+- References whose versions change mid-join require explicit snapshot/as-of/event-time rules.
 
-**Chỉ dùng kết quả thiếu để loại/quarantine khi bạn biết index đã được xây xong từ một nguồn tham chiếu đúng version và có tính đầy đủ theo contract.**
+**Only use a missing lookup to drop/quarantine records when you know the index was fully built from a correctly versioned and complete reference source per contract.**
 
-### Vì sao không dùng `put` một cách vô thức?
+### Why Not Call `put` Blindly?
 
 ```java
 customersById.put("c1", new Customer("c1", "RETAIL"));
 customersById.put("c1", new Customer("c1", "VIP"));
 ```
 
-Lệnh thứ hai ghi đè value thứ nhất mà không báo lỗi. Nếu source bảo đảm `customerId` duy nhất, ghi đè mù làm mất bằng chứng dữ liệu sai. Nếu source cho phép version/correction, lại cần lựa chọn winner theo revision/effective time có căn cứ, không theo thứ tự đọc ngẫu nhiên.
+The second call overwrites the first without raising an error. If the source guarantees unique `customerId`, blind overwriting destroys evidence of bad data. If the source permits versions/corrections, you need an authoritative winner selection by revision/effective time, not arbitrary file read order.
 
-## 9. Ví dụ Java 17 hoàn chỉnh: index, dedup, join, group và đối soát
+## 9. Complete Java 17 Example: Indexing, Dedup, Joining, Grouping, and Reconciliation
 
-Ví dụ này tự chạy trên **Java 17**, không cần Spring, database hay thư viện ngoài. Nó gồm:
+This example runs standalone on **Java 17**, requiring no Spring, database, or external libraries. It includes:
 
-- **5 dòng reference khách hàng**, trong đó c1 xuất hiện hai lần **với cùng nội dung**; tạo index còn **4 khách hàng duy nhất** và ghi nhận một dòng duplicate tương đương.
-- **11 dòng order nguồn**, gồm 10 order IDs duy nhất và một bản replay giống hệt o02.
-- **Một bản `CANCELLED`** được xử lý theo policy `REJECTED`, không đóng góp doanh thu.
-- **Một order `PAID` tham chiếu c9 không có trong snapshot customer**, được đánh dấu `MISSING_REFERENCE` thay vì tự gán segment.
-- **8 order PAID đã enrich thành công**, tổng hợp thành **4 group** theo `(region,currency,segment)`.
-- Kiểm tra `Map.merge` cho count/sum với kết quả đếm bằng `Collectors.groupingBy(..., counting())`.
-- Phát hiện reference conflict khi cùng c1 xuất hiện với hai segment khác nhau.
-- Không dựa vào iteration order của `HashMap`: sắp xếp entry trước khi in.
+- **5 customer reference rows**, where c1 appears twice **with identical content**; builds an index of **4 unique customers** and records 1 equivalent duplicate.
+- **11 source order rows**, consisting of 10 unique order IDs plus an exact replay of o02.
+- **One `CANCELLED` order** handled under `REJECTED` policy, contributing no revenue.
+- **One `PAID` order referencing c9 absent from the customer snapshot**, flagged `MISSING_REFERENCE` instead of guessing a segment.
+- **8 successfully enriched PAID orders**, aggregated into **4 groups** by `(region,currency,segment)`.
+- Cross-checking `Map.merge` count/sum against `Collectors.groupingBy(..., counting())`.
+- Detecting a reference conflict when c1 appears with two different segments.
+- Never relying on `HashMap` iteration order: sorting entries before printing.
 
-Lưu đúng tên `MapGroupingCountingLookupDemo.java`, biên dịch/chạy với Java 17+:
+Save as `MapGroupingCountingLookupDemo.java`, compile and run with Java 17+:
 
 ```java
 import java.math.BigDecimal;
@@ -609,9 +609,9 @@ public class MapGroupingCountingLookupDemo {
                 (left, right) -> Math.addExact(left, right)
             );
 
-            // Chỉ để làm test oracle bằng Stream bên dưới.
-            // Production có thể không giữ List<Enriched>
-            // nếu chỉ cần state tổng hợp.
+            // Kept only for the Stream test oracle below.
+            // Production can omit List<Enriched>
+            // if only aggregated state is needed.
             accepted.add(new Enriched(order, customer, key));
         }
 
@@ -663,7 +663,7 @@ public class MapGroupingCountingLookupDemo {
             new Customer("c2", "VIP"),
             new Customer("c3", "RETAIL"),
             new Customer("c4", "VIP"),
-            new Customer("c1", "RETAIL")  // Duplicate giống hệt.
+            new Customer("c1", "RETAIL")  // Exact duplicate.
         );
 
         IndexBuild built = indexCustomers(references);
@@ -686,7 +686,7 @@ public class MapGroupingCountingLookupDemo {
             order("o06", "c2", "HCM", "VND",
                 "20.00", "CANCELLED"),
             order("o07", "c9", "HCM", "VND",
-                "30.00", "PAID"), // Không có customer c9.
+                "30.00", "PAID"), // Missing customer c9.
             order("o08", "c2", "HCM", "VND",
                 "80.00", "PAID"),
             order("o09", "c3", "HN", "VND",
@@ -694,7 +694,7 @@ public class MapGroupingCountingLookupDemo {
             order("o10", "c4", "HCM", "USD",
                 "5.00", "PAID"),
             order("o02", "c2", "HCM", "VND",
-                "200.00", "PAID") // Replay đúng o02.
+                "200.00", "PAID") // Exact replay of o02.
         );
 
         Result result = process(orders, built.byId());
@@ -730,8 +730,8 @@ public class MapGroupingCountingLookupDemo {
                     new BigDecimal("15.00")) == 0,
             "Wrong HCM/USD/VIP sum");
 
-        // Oracle thứ hai: Stream counting() trên các
-        // enriched record đã chấp nhận trong demo.
+        // Second oracle: Stream counting() over accepted
+        // enriched records in the demo.
         Map<GroupKey, Long> countsFromStream =
             result.accepted().stream()
                 .collect(Collectors.groupingBy(
@@ -771,8 +771,8 @@ public class MapGroupingCountingLookupDemo {
                     new BigDecimal("15.00")) == 0,
             "Wrong currency totals");
 
-        // Nếu cùng một customer ID có hai segment khác,
-        // không được ghi đè im lặng.
+        // If the same customer ID has two different segments,
+        // do not silently overwrite.
         boolean referenceConflictDetected = false;
         try {
             indexCustomers(List.of(
@@ -828,7 +828,7 @@ public class MapGroupingCountingLookupDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Reference rows=5, unique=4, equivalentDuplicates=1
@@ -845,9 +845,9 @@ Map vs Stream counting: PASS
 Reconciliation: PASS
 ```
 
-### 9.1. Tại sao kết quả có bốn group?
+### 9.1. Why Are There Four Groups?
 
-`GroupKey(region,currency,segment)` gồm ba chiều. Với tám order hợp lệ đã enrich:
+`GroupKey(region,currency,segment)` has three dimensions. For the eight valid enriched orders:
 
 | Key | Order IDs | Count | Sum |
 | --- | --- | ---: | ---: |
@@ -855,31 +855,31 @@ Reconciliation: PASS
 | HCM/VND/RETAIL | o01, o03 | 2 | 150.00 VND |
 | HCM/VND/VIP | o02, o08 | 2 | 280.00 VND |
 | HN/VND/RETAIL | o04, o09 | 2 | 90.00 VND |
-| **Tổng** | **8 logical orders** | **8** | **Không cộng xuyên currency** |
+| **Total** | **8 logical orders** | **8** | **Do not sum across currencies** |
 
-Bản replay `o02` không thêm một đóng góp mới. Bản `o06` bị filter vì `CANCELLED`, không phải lỗi dữ liệu. `o07` có customer không tìm thấy trong snapshot tham chiếu; code ghi nhận `missingReference` và **không gán segment tùy ý**.
+The replayed `o02` adds no new contribution. `o06` is filtered because it is `CANCELLED`, not a data error. `o07` has a customer missing from the reference snapshot; the code counts `missingReference` and **does not guess a segment**.
 
-### 9.2. Vì sao `process` lưu danh sách accepted?
+### 9.2. Why Does `process` Retain the accepted List?
 
-Trong demo, `accepted` giúp tạo một **oracle độc lập bằng Stream API** để so kết quả đếm. Nó có bộ nhớ khoảng `O(N_accepted)`, bên cạnh các map. Một pipeline production chỉ cần count/sum có thể bỏ danh sách đó, giữ các map với bộ nhớ phụ xấp xỉ `O(K + K_customer + D)`, trong đó D là số identity dedup còn giữ.
+In the demo, `accepted` enables an **independent Stream API oracle** to cross-check counts. Its memory cost is roughly `O(N_accepted)`, alongside the maps. A production pipeline needing only count/sum can omit that list, keeping auxiliary memory near `O(K + K_customer + D)`, where D is the retained dedup identity count.
 
-**Không dùng bộ nhớ của demo làm bằng chứng rằng grouping không giữ raw records.** Bản thân `groups` giữ số summary theo K, nhưng demo cố ý giữ thêm accepted list phục vụ kiểm chứng.
+**Do not cite the demo's memory footprint as evidence that grouping retains raw records.** `groups` itself holds summaries proportional to K; the demo intentionally keeps the accepted list for verification.
 
-### 9.3. Vì sao reference duplicate giống hệt được xử lý khác conflict?
+### 9.3. Why Are Identical Reference Duplicates Handled Differently from Conflicts?
 
-Hai row c1/RETAIL giống nhau có thể đại diện một lần tải lặp do nguồn phát lại; chính sách minh họa chọn giữ một bản và tăng `identicalDuplicates`. Hai row c1/RETAIL và c1/VIP lại **mâu thuẫn** vì index đơn trị không biết bản nào hợp lệ.
+Two identical c1/RETAIL rows may represent a harmless reload from source replay; the sample policy keeps one copy and increments `identicalDuplicates`. Two rows c1/RETAIL and c1/VIP **contradict** each other because a single-valued index cannot tell which one is valid.
 
-Production cần quyết định theo source authority, revision, valid-from time hoặc priority nếu những bản ghi khác nhau là các version hợp lệ. Không tự coi thứ tự file là “bản mới nhất” khi file có thể được merge hoặc replay theo thứ tự khác.
+Production must resolve by source authority, revision, valid-from timestamp, or priority if differing records represent valid versions. Never assume file order equals “latest version” when files may be merged or replayed out of order.
 
-### 9.4. ID và namespace trong ví dụ
+### 9.4. IDs and Namespaces in the Example
 
-Chương trình giả định `orderId` duy nhất toàn bộ input đã cho. Với đa tenant hoặc đa nguồn, khóa dedup cần đủ namespace, ví dụ `(tenantId,orderId,revision)`. Một bản sửa revision mới không được âm thầm bỏ vì trùng `orderId`; cần logic correction/retraction tương ứng.
+The program assumes `orderId` is unique across the given input. With multiple tenants or sources, the dedup key needs an adequate namespace, such as `(tenantId,orderId,revision)`. A new corrective revision must not be silently dropped due to duplicate `orderId`; matching correction/retraction logic is required.
 
-Index `customersById` giả định c1 là duy nhất trong toàn bộ bảng tham chiếu. Nếu customer ID chỉ duy nhất trong từng tenant, index phải đổi thành `Map<CustomerKey, Customer>` với `CustomerKey(tenantId,customerId)`.
+The `customersById` index assumes c1 is unique across the whole reference table. If customer IDs are unique only per tenant, the index must become `Map<CustomerKey, Customer>` with `CustomerKey(tenantId,customerId)`.
 
-## 10. Đối soát để biết Map đang nhóm đúng
+## 10. Reconciling to Know Map Is Grouping Properly
 
-Với 11 dòng input trong demo:
+For the 11 input rows in the demo:
 
 \[
 11 = 8_{\mathrm{accepted}}
@@ -888,42 +888,42 @@ Với 11 dòng input trong demo:
 +1_{\mathrm{duplicateReplay}}.
 \]
 
-Trong phạm vi các order hợp lệ đã được enrich, mỗi order đóng góp cho **đúng một** group:
+Within the set of valid enriched orders, each order contributes to **exactly one** group:
 
 \[
 \sum_{g\in\mathrm{groups}} \mathrm{count}(g)=8.
 \]
 
-Với từng đơn vị tiền tệ:
+Per currency:
 
 \[
 \mathrm{VND}=150+280+90=520,\qquad
 \mathrm{USD}=15.
 \]
 
-Không tạo một số “total revenue = 535” không kèm currency. Kết quả trung bình theo group có thể lấy `sum/count` với policy scale/rounding; không phải lấy trung bình bốn group để suy trung bình mọi order.
+Never fabricate a currency-less “total revenue = 535.” Group averages can take `sum/count` under a scale/rounding policy—never average the four group averages to infer the overall order average.
 
-### Khi nào phương trình count phải đổi?
+### When Must the Count Equation Change?
 
-- **Join one-to-many:** một order có thể sinh nhiều output; số dòng sau join có thể vượt số input.
-- **`flatMap`:** một input có thể sinh 0..n output.
-- **Sliding windows:** một event có thể đóng góp vào nhiều cửa sổ.
-- **Correction:** bản revision mới có thể thay đóng góp cũ, không phải thêm event độc lập.
-- **Top-K:** đầu ra chỉ gồm nhóm được chọn, phải đối soát số ứng viên đã xét, không phải số output.
-- **Dedup xuyên partition:** số raw messages không bằng logical event unique.
-- **Retry:** số processing attempts có thể lớn hơn số input logic.
+- **One-to-many join:** one order can yield multiple outputs; post-join row counts can exceed input count.
+- **`flatMap`:** one input can yield 0..n outputs.
+- **Sliding windows:** one event can contribute to multiple windows.
+- **Correction:** a new revision replaces an old contribution rather than adding an independent event.
+- **Top-K:** output shows only selected groups; reconcile against evaluated candidates, not output rows alone.
+- **Cross-partition dedup:** raw message count does not equal unique logical event count.
+- **Retries:** processing attempt count can exceed logical input count.
 
-Do đó cần ghi rõ đơn vị `inputRows`, `logicalOrders`, `acceptedContributions`, `groupEntries` và `outputRows`; không chỉ đặt tên chung `processedCount`.
+Therefore explicitly label metrics as `inputRows`, `logicalOrders`, `acceptedContributions`, `groupEntries`, and `outputRows`—never a generic `processedCount`.
 
-## 11. Map đơn trị và Map đa trị: quan hệ 1:1, 1:n, n:n
+## 11. Single-Valued vs. Multi-Valued Maps: 1:1, 1:n, and n:n Relationships
 
-### 11.1. Index đơn trị cho join many-to-one
+### 11.1. Single-Valued Index for Many-to-One Joins
 
-`Map<CustomerKey, Customer>` phù hợp nếu mỗi customer key chỉ có một record hợp lệ trong snapshot. Một order có thể tra về tối đa một customer.
+`Map<CustomerKey, Customer>` fits when each customer key has at most one valid record in the snapshot. Each order looks up at most one customer.
 
-**Cardinality contract:** khi lookup thành công, một order tạo một enriched record. Nếu không match, xử lý unmatched/quarantine/left join theo policy.
+**Cardinality contract:** on lookup match, one order emits one enriched record. On miss, follow unmatched/quarantine/left-join policy.
 
-### 11.2. Index đa trị khi một key có nhiều record
+### 11.2. Multi-Valued Index When One Key Has Multiple Records
 
 ```java
 record Contact(String customerId, String channel, String address) {}
@@ -943,15 +943,15 @@ List<Contact> matches = contactsByCustomer
     .getOrDefault("c1", List.of());
 ```
 
-Đây là snippet theo ngữ cảnh: `contacts` cần được khai báo. Nếu khách hàng có ba contact, join một order với contact có thể tạo **ba dòng đầu ra**. Nếu sau đó cộng toàn bộ `order.amount` trên ba dòng, doanh thu bị nhân ba.
+This is a contextual snippet: `contacts` must be declared. If a customer has three contacts, joining one order to contacts can emit **three output rows**. Summing `order.amount` across all three rows afterward triples revenue.
 
-### 11.3. Join n:n có thể làm bùng nổ số dòng
+### 11.3. n:n Joins Can Explode Row Counts
 
-Giả sử một customer có 5 order và 4 contact; join trực tiếp theo customer tạo đến 20 cặp. Đó là đúng với **join n:n**, nhưng không nhất thiết đúng với yêu cầu “tổng doanh thu của 5 order”.
+Suppose a customer has 5 orders and 4 contacts; joining directly by customer emits 20 pairs. That is right for an **n:n join**, yet wrong for “total revenue of the 5 orders.”
 
-Khi đầu ra cần một row/order, có thể chọn một contact chính thức theo priority/revision trước join. Khi cần từng cặp order-contact, phải đo `fanout` và chấp nhận kết quả là 20 rows, không lấy count đầu ra làm số order unique.
+When you need one row per order, select a single canonical contact by priority/revision before joining. When every order-contact pair is needed, measure `fanout` and treat 20 rows as pair count rather than unique order count.
 
-### 11.4. `toMap` và duplicate key
+### 11.4. `toMap` and Duplicate Keys
 
 ```java
 Map<String, Customer> index = customers.stream()
@@ -961,23 +961,23 @@ Map<String, Customer> index = customers.stream()
     ));
 ```
 
-Nếu có duplicate key, overload hai tham số của `toMap` sẽ **ném lỗi**. Điều đó thường tốt hơn việc ghi đè im lặng khi yêu cầu uniqueness. Nếu cho phép duplicate tương đương, dùng overload có merge function và kiểm tra conflict; nếu cần nhiều giá trị, dùng `groupingBy`.
+If duplicate keys occur, the two-argument `toMap` overload **throws an exception**. That is usually better than silent overwriting when uniqueness is required. When equivalent duplicates are allowed, use the overload with a merge function and conflict checks; when multiple values are valid, use `groupingBy`.
 
-### 11.5. `Map.putIfAbsent` không phải trình giải quyết version
+### 11.5. `Map.putIfAbsent` Is Not a Version Resolver
 
-Khi cùng ID có revision 1, 2, 3, một index current-state phải chọn winner theo **revision/timestamp đáng tin và tie-break**. Chỉ lấy bản đến đầu tiên hoặc cuối cùng phụ thuộc ordering của source/worker, có thể không tái lập sau replay.
+When the same ID arrives with revisions 1, 2, 3, a current-state index must select the winner by **authoritative revision/timestamp and tie-breaker**. Keeping merely the first or last arrived depends on source/worker ordering and may not reproduce on replay.
 
-## 12. Khóa tổng hợp nhiều chiều: thời gian, currency và tham chiếu
+## 12. Multi-Dimensional Composite Keys: Time, Currency, and References
 
-Trong dữ liệu thực, key có thể là:
+In real data, keys may look like:
 
 ```text
 (tenantId, region, currency, customerSegment, windowStart, ruleVersion)
 ```
 
-Không phải lúc nào cũng cần đủ các chiều trên, nhưng mỗi chiều bị lược bỏ phải được chứng minh không ảnh hưởng câu hỏi nghiệp vụ.
+Not every dimension is always required, yet omitting any one requires proving it does not affect the business question.
 
-### Cửa sổ theo event time
+### Event-Time Windows
 
 ```java
 import java.time.Instant;
@@ -995,15 +995,15 @@ static Instant tumblingWindowStart(Instant eventTime) {
 }
 ```
 
-Đây là snippet cần đặt method trong class. `Math.floorDiv` xử lý timestamp trước epoch đúng hơn chia nguyên thủ công khi timestamp âm. Cửa sổ cố định 300 giây này dựa trên UTC epoch, không tự tương đương business day hay lịch địa phương có DST.
+This snippet belongs inside a class. `Math.floorDiv` handles pre-epoch negative timestamps more accurately than truncated integer division. This fixed 300-second UTC-epoch window is not automatically equivalent to business days or local calendars with DST.
 
-Một event 10:04:59.999 thuộc `[10:00,10:05)`, còn 10:05:00 thuộc cửa sổ sau. **Không dùng processing time** để “chữa” event đến muộn sau replay; giữ event time của nguồn theo policy.
+An event at 10:04:59.999 belongs to `[10:00,10:05)`, while 10:05:00 belongs to the next window. **Never use processing time** to “fix” late events after replay; preserve the source's event time per policy.
 
-### Reference theo thời điểm
+### Point-in-Time References
 
-Một `customerId` có thể thay segment từ RETAIL sang VIP vào ngày 15. Nếu báo cáo lịch sử cần segment **tại thời điểm phát sinh đơn hàng**, một `Map<String,Customer>` current-state không đủ.
+A `customerId` might upgrade from RETAIL to VIP on the 15th. If historical reporting needs the segment **at order occurrence time**, a current-state `Map<String,Customer>` is insufficient.
 
-Có thể dùng:
+You can use:
 
 ```java
 Map<String, NavigableMap<Instant, CustomerVersion>>
@@ -1019,28 +1019,28 @@ CustomerVersion asOf(
 }
 ```
 
-Đây là **minh họa API**, `CustomerVersion` và method phải được định nghĩa trong class. Với interval validity, còn cần kiểm tra `validTo`, deletion và nguồn version. `floorEntry` chỉ tìm phiên bản bắt đầu không muộn hơn event time, không tự chứng minh hiệu lực của phiên bản đó.
+This is an **API illustration**; `CustomerVersion` and the method must be defined in a class. For interval validity, you must also check `validTo`, deletions, and version sources. `floorEntry` only finds the version starting no later than `eventTime`, without verifying whether that version is still valid.
 
-### Không trộn version của bảng tham chiếu
+### Never Mix Reference Table Versions
 
-Nếu worker A enrich theo snapshot customer v7 và worker B theo v8, `Map.merge` hai partial có thể tạo group tổng sai hoặc khó tái lập. Gắn `referenceVersion` hoặc dùng một quy tắc as-of thống nhất trước khi merge. Với correction, có thể phải thu hồi đóng góp cũ rồi chuyển sang group mới.
+If worker A enriches against customer snapshot v7 and worker B against v8, `Map.merge` across partials can yield skewed or irreproducible group totals. Pin `referenceVersion` or enforce a uniform as-of rule before merging. Corrections may require retracting prior contributions and applying them to the new group.
 
-## 13. Stream API và `Collectors`: chọn downstream đúng
+## 13. Stream API and `Collectors`: Picking the Right Downstream
 
-Một số mẫu phổ biến:
+Common patterns:
 
-| Nhu cầu | Stream API | State cuối |
+| Need | Stream API | Final State |
 | --- | --- | --- |
-| Danh sách theo key | `groupingBy(keyFn)` | `Map<K,List<T>>`, có thể giữ O(N) |
-| Count theo key | `groupingBy(keyFn, counting())` | `Map<K,Long>` |
-| Sum số nguyên | `groupingBy(keyFn, summingLong(valueFn))` | `Map<K,Long>`; để ý tràn |
-| Sum decimal | `groupingBy(keyFn, reducing(BigDecimal.ZERO, amountFn, BigDecimal::add))` | `Map<K,BigDecimal>` |
-| Phân hoạch nhị phân | `partitioningBy(predicate)` | `Map<Boolean,List<T>>` hoặc downstream |
-| Build index 1:1 | `toMap(idFn, identity())` | `Map<K,T>`; duplicate ném lỗi nếu không có merge |
-| Flatten và group | `flatMap(...).collect(groupingBy(...))` | Số contributions sau fan-out |
-| Sort nhóm | `entrySet().stream().sorted(...)` | View output có thứ tự xác định |
+| List per key | `groupingBy(keyFn)` | `Map<K,List<T>>`, may retain O(N) |
+| Count per key | `groupingBy(keyFn, counting())` | `Map<K,Long>` |
+| Integer sum | `groupingBy(keyFn, summingLong(valueFn))` | `Map<K,Long>`; watch for overflow |
+| Decimal sum | `groupingBy(keyFn, reducing(BigDecimal.ZERO, amountFn, BigDecimal::add))` | `Map<K,BigDecimal>` |
+| Binary partition | `partitioningBy(predicate)` | `Map<Boolean,List<T>>` or downstream |
+| Build 1:1 index | `toMap(idFn, identity())` | `Map<K,T>`; duplicates throw without merge |
+| Flatten and group | `flatMap(...).collect(groupingBy(...))` | Post-fan-out contribution count |
+| Sort groups | `entrySet().stream().sorted(...)` | Deterministically ordered output view |
 
-### `groupingBy` với tổng `BigDecimal`
+### `groupingBy` with `BigDecimal` Sums
 
 ```java
 Map<String, BigDecimal> byCurrency = orders.stream()
@@ -1055,26 +1055,26 @@ Map<String, BigDecimal> byCurrency = orders.stream()
     ));
 ```
 
-Đoạn này không join/dedup; nó chỉ minh họa collector theo currency trên một tập dữ liệu đã phù hợp. Với source có replay, phải dedup trước **ở phạm vi đúng**; với nhiều currency, không cộng sang một value không gắn đơn vị.
+This snippet neither joins nor deduplicates; it merely illustrates the per-currency collector on an already appropriate dataset. With sources containing replays, deduplicate first **within the proper scope**; with multiple currencies, never collapse into unitless numbers.
 
-### Chọn collector cho summary nhiều trường
+### Custom Collector for Multi-Field Summaries
 
-Có thể viết `Collector.of` tạo accumulator mutable có:
+You can build `Collector.of` with a mutable accumulator providing:
 
-- Supplier tạo state **mới cho mỗi collector instance**.
-- Accumulator nhận một event.
-- Combiner hợp nhất hai state không chồng lấp.
-- Finisher tạo result bất biến.
+- A supplier creating **fresh state per collector instance**.
+- An accumulator accepting one event.
+- A combiner merging two non-overlapping states.
+- A finisher producing an immutable result.
 
-Không được trả về một `static MutableSummary` dùng chung toàn chương trình. Với parallel stream, combiner cần tuân theo các đặc tính collector; không tự đặt `CONCURRENT` nếu accumulator không thread-safe. **Đúng logic merge** quan trọng hơn độ ngắn của lambda.
+Never return a single program-wide shared `static MutableSummary`. With parallel streams, the combiner must obey collector contracts; never mark `CONCURRENT` unless the accumulator is thread-safe. **Correct merge logic** matters far more than brief lambdas.
 
 ### `groupingByConcurrent`
 
-`Collectors.groupingByConcurrent` có thể dùng concurrent map phù hợp với pipeline song song, nhưng không tự bảo đảm snapshot tổng hợp atomic, source exactly-once hoặc thứ tự output. Khi downstream collector chứa mutable list/state, phải hiểu cơ chế synchronization của collector và không chia sẻ accumulator ra ngoài trước khi `collect` hoàn tất.
+`Collectors.groupingByConcurrent` uses a concurrent map suited to parallel pipelines, yet does not automatically guarantee atomic aggregate snapshots, source exactly-once semantics, or output ordering. When a downstream collector holds mutable lists/state, understand the collector's synchronization guarantees and never expose accumulators externally before `collect` finishes.
 
-## 14. Thứ tự xuất kết quả và top-K sau grouping
+## 14. Output Ordering and Top-K After Grouping
 
-Một `HashMap` không có thứ tự duyệt được cam kết. Nếu báo cáo cần xếp hạng theo doanh thu:
+A `HashMap` offers no guaranteed iteration order. If a report ranks groups by revenue:
 
 ```java
 List<Map.Entry<GroupKey, Summary>> ranked =
@@ -1091,58 +1091,58 @@ ranked.sort(
 );
 ```
 
-Đây là snippet, `groups` phải có trong scope. Comparator đặt **tie-break** để output tái lập khi tổng bằng nhau.
+This is a snippet; `groups` must be in scope. The comparator sets **tie-breakers** so output is reproducible when totals tie.
 
-Nếu có K group, sort toàn bộ khoảng `O(K log K)`. Nếu chỉ cần top-T với T nhỏ, có thể dùng bounded heap khoảng `O(K log T)` với comparator phù hợp, rồi sort T kết quả cuối. Không cần sort N raw records nếu mục tiêu chỉ là xếp hạng các group đã tổng hợp.
+With K groups, full sorting takes roughly `O(K log K)`. If only top-T is needed with small T, a bounded heap takes roughly `O(K log T)` with a suitable comparator, followed by sorting the final T entries. You do not need to sort N raw records when ranking aggregated groups.
 
-### Thứ tự trong map và thứ tự nguồn không giống nhau
+### Map Order and Source Order Are Not the Same
 
-Khi in theo group, mỗi dòng output không còn đại diện một raw event. `LinkedHashMap` giữ thứ tự chèn **key**, không giữ lịch sử thứ tự tất cả sự kiện. Muốn audit thứ tự event theo partition, cần giữ source position/sequence và một cơ chế output riêng; không suy từ grouping map.
+When printing by group, each output row no longer corresponds to a single raw event. `LinkedHashMap` preserves **key insertion order**, not the full event ordering history. To audit event order within a partition, retain source positions/sequences and a separate output mechanism rather than inferring from a grouping map.
 
-## 15. Độ phức tạp và bộ nhớ: N, M, K, E
+## 15. Complexity and Memory: N, M, K, E
 
-Đặt:
+Let:
 
-- `N`: số order/events trong phạm vi xử lý.
-- `M`: số dòng tham chiếu customers.
-- `K`: số group key duy nhất.
-- `K_r`: số khóa reference duy nhất.
-- `D`: số order IDs cần giữ trong dedup.
-- `E`: số enriched output sau join, tính cả fan-out nếu có.
-- `L`: chi phí hash/equals/serialize của một key dài hoặc phức tạp.
+- `N`: number of orders/events in scope.
+- `M`: number of customer reference rows.
+- `K`: number of unique group keys.
+- `K_r`: number of unique reference keys.
+- `D`: number of order IDs retained for dedup.
+- `E`: number of enriched outputs after join, including fan-out if any.
+- `L`: hash/equals/serialization cost of a long or complex key.
 
-Trong điều kiện hash tốt, key/value có kích thước bị giới hạn và mỗi update summary là thao tác gần hằng số:
+Under good hashing, bounded key/value sizes, and roughly constant-time summary updates:
 
-| Phép xử lý | Thời gian kỳ vọng | Bộ nhớ phụ chủ yếu |
+| Operation | Expected Time | Primary Auxiliary Memory |
 | --- | --- | --- |
-| Đếm theo region bằng `HashMap.merge` | `O(N)` | `O(K)` |
-| `groupingBy(key)` mặc định giữ list | `O(N)` | `O(N+K)` reference |
+| Count by region via `HashMap.merge` | `O(N)` | `O(K)` |
+| Default `groupingBy(key)` keeping lists | `O(N)` | `O(N+K)` references |
 | `groupingBy(key,counting())` | `O(N)` | `O(K)` |
 | Index reference `HashMap<Id,Ref>` | `O(M)` | `O(K_r)` |
-| Nested-loop lookup từng order | `O(NM)` | Có thể nhỏ nếu không giữ kết quả |
-| Hash-index join 1:1 hoặc many-to-one | `O(N+M)` | `O(K_r)` + output nếu materialize |
-| Hash-index join có fan-out | `O(N+M+E)` | `O(K_r+E)` nếu materialize |
-| Dedup bằng `HashMap<Id,Fingerprint>` | `O(N)` kỳ vọng | `O(D)` |
-| Nhóm và cộng tiền | `O(N)` kỳ vọng | `O(K)` cho map summary |
-| Sort K groups | `O(K log K)` | Tùy thuật toán và bản sao |
-| Top-T bằng heap | `O(K log T)` | `O(T)` |
-| `TreeMap` lookup/update | `O(log K)` mỗi thao tác | `O(K)` |
+| Nested-loop lookup per order | `O(NM)` | May be small if outputs aren't retained |
+| Hash-index join 1:1 or many-to-one | `O(N+M)` | `O(K_r)` + output if materialized |
+| Hash-index join with fan-out | `O(N+M+E)` | `O(K_r+E)` if materialized |
+| Dedup via `HashMap<Id,Fingerprint>` | `O(N)` expected | `O(D)` |
+| Group and sum money | `O(N)` expected | `O(K)` for summary map |
+| Sort K groups | `O(K log K)` | Depends on algorithm and copy |
+| Top-T via heap | `O(K log T)` | `O(T)` |
+| `TreeMap` lookup/update | `O(log K)` per op | `O(K)` |
 
-Các con số này **không tính** toàn bộ chi phí deserialize, HTTP, disk, GC, network, hash phức tạp và duplicate state ở những tầng khác. Big-O kỳ vọng của `HashMap` phụ thuộc hash distribution/collision; không lấy “O(1)” làm SLA worst-case.
+These numbers **exclude** full deserialization, HTTP, disk, GC, network, complex key hashing, and duplicate state elsewhere. `HashMap` expected Big-O relies on hash distribution/collisions; never treat “O(1)” as a worst-case SLA.
 
-### Khi Map không còn rẻ
+### When Maps Stop Being Cheap
 
-- `K≈N`: gần như mỗi event tạo một group, local grouping ít giảm số dòng.
-- Value là `List<Event>` hoặc `Set<eventId>` lớn: bộ nhớ phụ có thể vẫn là O(N).
-- Key là object chứa chuỗi rất dài: hash/equals không thực sự O(1) theo byte.
-- Reference table quá lớn: index có thể không vừa heap, phải dùng state store/DB/index on-disk.
-- Hot key: một key nhận đa số event, tăng contention/state xử lý tuần tự.
-- GC/rehash: nhiều entry/map copies làm tăng allocation và độ trễ.
-- Retry: nếu không có dedup, phép cộng đúng về code nhưng sai về số đóng góp logic.
+- `K≈N`: almost every event creates its own group; local grouping barely reduces row count.
+- Values are large `List<Event>` or `Set<eventId>`: auxiliary memory stays O(N).
+- Keys hold huge strings: hash/equals are not truly O(1) in bytes.
+- Reference table is huge: index exceeds heap and needs an on-disk state store/DB/index.
+- Hot key: one key receives most events, raising contention/sequential processing pressure.
+- GC/rehashing: excessive entry/map allocations increase pause latency.
+- Retries: without dedup, code adds accurately yet counts wrong logical contributions.
 
-## 16. Batch: index, chunking và publish dữ liệu đúng
+## 16. Batch: Indexing, Chunking, and Publishing Clean Data
 
-Batch thường có input snapshot hữu hạn; có thể lập index tham chiếu một lần rồi xử lý nhiều chunk:
+Batch processing normally has finite input snapshots; you can index references once and process multiple chunks:
 
 ```text
 Read reference snapshot vN
@@ -1158,31 +1158,31 @@ Read reference snapshot vN
  → Publish manifest/report
 ```
 
-### Không giữ mọi chunk trong Map chung vô hạn
+### Do Not Keep All Chunks in One Unbounded Map
 
-Nếu có hàng chục triệu group key, giữ một `HashMap` đến cuối job có thể OOM. Có thể:
+With tens of millions of group keys, keeping one `HashMap` until job end can OOM. You can:
 
-- Flush partial theo số key/byte.
-- Partition theo hash key.
-- Spill sorted runs hoặc grouped partial ra disk.
-- Merge nhiều tầng với summary có phép merge hợp lệ.
-- Đặt quota và backpressure thay vì nhận vô hạn.
+- Flush partials by key/byte thresholds.
+- Partition by hash key.
+- Spill sorted runs or grouped partials to disk.
+- Merge hierarchically using summaries with valid merge laws.
+- Enforce quotas and backpressure instead of ingesting unboundedly.
 
-Nếu partial chứa `count,sum`, merge thường khả thi; nếu chứa `avg` đã làm tròn mà không có `count`, kết quả có thể sai. Nếu summary có correction/revision, cần giữ đủ thông tin để thu hồi đóng góp cũ.
+When partials hold `count,sum`, merging works cleanly; if they hold rounded `avg` without `count`, results can be wrong. If summaries receive corrections/revisions, retain enough information to retract old contributions.
 
-### Mỗi batch phải có một reference snapshot nhất quán
+### Every Batch Needs One Consistent Reference Snapshot
 
-Nếu index customers thay đổi giữa chunk 1 và chunk 2, cùng customer có thể được gán segment khác, khiến báo cáo khó tái lập. Chốt `referenceVersion` hoặc thực hiện as-of join theo event time với metadata rõ. Khi reference không có key, báo unmatched theo contract; **không gán VIP/RETAIL mặc định chỉ để làm đủ dòng**.
+If the customer index changes between chunk 1 and chunk 2, the same customer could receive different segments, breaking reproducibility. Pin `referenceVersion` or perform as-of joins by event time with explicit metadata. When a reference lacks a key, report unmatched per contract; **never default to VIP/RETAIL just to fill rows**.
 
-### Ghi staging trước khi publish
+### Stage Before Publishing
 
-Kết quả `Map` trong RAM và file part vừa ghi xong không đồng nghĩa report đã publish. Cần validate manifest, uniqueness/amount rồi commit output version theo storage. Một retry chunk không được cộng lại toàn bộ summary của cùng source range hai lần.
+An in-RAM `Map` or newly written part files do not mean the report is published. Validate manifests, uniqueness, and amounts, then commit the output version per storage semantics. Retrying a chunk must never double-add the same source range's summary.
 
-## 17. Streaming: Map trở thành keyed state, cần checkpoint và TTL
+## 17. Streaming: Map Becomes Keyed State Needing Checkpoints and TTL
 
-Streaming không có “điểm kết thúc” chung. Một `Map<GroupKey,Summary>` trong process nếu được giữ mãi có thể tăng cùng số key-window đang hoạt động.
+Streaming has no universal “end.” An in-process `Map<GroupKey,Summary>` kept forever grows with active key-windows.
 
-Các trường state thường cần:
+Typically required state fields:
 
 ```text
 (key, windowStart) → (count, sum, min, max, stateVersion)
@@ -1190,44 +1190,44 @@ Các trường state thường cần:
 (sourcePartition)  → source progress / checkpoint
 ```
 
-Một hệ thống thật có thể dùng keyed state backend thay vì Java `HashMap` đơn thuần. Cần xét:
+Real systems use a keyed state backend rather than a bare Java `HashMap`. Consider:
 
-- **Event time:** group theo window từ timestamp nguồn, không dùng lúc callback chạy.
-- **Watermark:** điều kiện kích hoạt output khi có tiến độ event time.
-- **Allowed lateness:** late event có được cập nhật cửa sổ đã phát không?
-- **TTL:** khi nào được dọn state mà không làm mất khả năng replay/correction?
-- **Checkpoint:** offset, keyed state và sink publication phải tương ứng.
-- **Idempotency:** replay một event không tăng count/sum lần nữa.
-- **Backpressure:** sink chậm có thể làm queue/state tăng; cần giới hạn.
-- **Hot key:** một key nhận đa số event gây nghẽn dù tổng số key nhỏ.
+- **Event time:** group into windows by source timestamp, not callback execution time.
+- **Watermark:** triggers emission as event time advances.
+- **Allowed lateness:** can late events update already-emitted windows?
+- **TTL:** when can state be cleaned up without breaking replay/correction?
+- **Checkpoint:** offsets, keyed state, and sink publications must align.
+- **Idempotency:** replaying an event must not increment count/sum again.
+- **Backpressure:** slow sinks inflate queues/state; enforce bounds.
+- **Hot keys:** one dominant key bottlenecks execution even when total key count is small.
 
-### Không dùng `ConcurrentHashMap` thay cho checkpoint
+### Do Not Substitute `ConcurrentHashMap` for Checkpoints
 
-Một concurrent map chỉ giúp nhiều thread truy cập/cập nhật phù hợp; nó không lưu bền qua process crash, không đồng bộ offset với state, không tự tạo transaction với sink. Nếu source đã ack trước khi map snapshot được ghi, crash có thể làm mất đóng góp.
+A concurrent map only coordinates multi-threaded access/updates safely; it does not persist across process crashes, align offsets with state, or execute atomic sink transactions. If the source acks before map state is durably persisted, crashes lose contributions.
 
-### Snapshot và delta khi phát nhóm
+### Snapshots vs. Deltas When Emitting Groups
 
-Một window phát `sum=100` rồi late event tăng lên `sum=120`. Nếu sink nhận **snapshot**, phải **upsert version 2=120** hoặc tính delta `+20` đúng protocol. Cộng trực tiếp cả 100 và 120 thành 220 là sai.
+A window emits `sum=100`, then a late event raises it to `sum=120`. If the sink expects **snapshots**, you must **upsert version 2=120** or emit a `+20` delta per protocol. Adding both 100 and 120 into 220 is wrong.
 
-Tương tự, một khách hàng chuyển segment RETAIL → VIP có thể làm group cũ phải trừ và group mới phải cộng; `Map.merge` cộng mới thôi không đủ cho correction.
+Similarly, a customer switching RETAIL → VIP can require subtracting from the old group and adding to the new one; additive `Map.merge` alone cannot perform corrections.
 
-## 18. Xử lý phân tán: local Map, shuffle và global Map
+## 18. Distributed Processing: Local Map, Shuffle, and Global Map
 
-Mỗi worker có thể gom cục bộ trước khi truyền:
+Each worker can pre-aggregate locally before shipping over the network:
 
 ```mermaid
 flowchart LR
-    I["N events, P source partitions"] --> L["Local Map<K,Summary>"]
-    L -->|Partial theo key| H["Shuffle / keyBy"]
-    H --> G["Global Map<K,Summary> / keyed state"]
-    G --> V["Validate & publish"]
+    I["N events, P source partitions"] --> L["Local Map&lt;K,Summary&gt;"]
+    L -->|Partials by key| H["Shuffle / keyBy"]
+    H --> G["Global Map&lt;K,Summary&gt; / keyed state"]
+    G --> V["Validate &amp; publish"]
 ```
 
-Nếu worker i có `Nᵢ` event và `Kᵢ` key cục bộ, một flush per worker sẽ tạo khoảng `ΣKᵢ` partial, thay vì gửi N raw events. Khi `Kᵢ≪Nᵢ`, lượng shuffle có thể giảm nhiều; khi `Kᵢ≈Nᵢ`, local map có thể chỉ thêm CPU/RAM mà không giảm network.
+If worker i has `Nᵢ` events and `Kᵢ` local keys, flushing once per worker emits roughly `ΣKᵢ` partials rather than N raw events. When `Kᵢ≪Nᵢ`, shuffle traffic drops sharply; when `Kᵢ≈Nᵢ`, local maps may add CPU/RAM without shrinking network volume.
 
-### Merge theo key cần tính chất toán học
+### Per-Key Merging Needs Mathematical Properties
 
-Một summary `(sum,count)` với phép cộng có thể merge theo nhóm:
+An additive `(sum,count)` summary merges cleanly by group:
 
 \[
 \operatorname{merge}(
@@ -1237,33 +1237,33 @@ Một summary `(sum,count)` với phép cộng có thể merge theo nhóm:
 =\operatorname{aggregate}(D_1\uplus D_2),
 \]
 
-khi hai tập **đóng góp logic** không bị đếm trùng, cùng key/rule/reference version, và các phép tính đáp ứng điều kiện cần.
+provided the two sets of **logical contributions** are non-overlapping, share key/rule/reference versions, and operations satisfy required algebraic laws.
 
-Cộng `BigDecimal` trên các giá trị đã được chuẩn hóa cùng currency có tính kết hợp toán học phù hợp; nhưng các bước làm tròn theo từng partition có thể làm tổng khác so với làm tròn ở toàn cục. Số thực `double` còn có khác biệt rounding theo merge tree.
+Adding normalized `BigDecimal` values in the same currency is associative; rounding per partition, however, can diverge from rounding globally. Floating-point `double` sums vary with merge-tree shape.
 
-### Retry có thể làm cộng trùng partial
+### Retries Can Double-Count Partials
 
-Worker A phát partial `(HCM,count=10,sum=1000)`, crash trước khi nhận ack. Worker A' chạy lại cùng source range và phát partial giống hệt. Nếu global `merge` cả hai, kết quả thành count 20/sum 2000. **Tính kết hợp/giao hoán không đồng nghĩa idempotent.**
+Worker A emits partial `(HCM,count=10,sum=1000)` and crashes before ack. Worker A' reruns the same source range and emits an identical partial. If the global reducer `merge`s both, the result becomes count 20 / sum 2000. **Associativity and commutativity do not imply idempotency.**
 
-Cần một logical contribution ID có `job/partition/range/epoch`, checkpoint, dedup/upsert hoặc transactional merge tương ứng. `attemptId` mới không tạo quyền tính cùng dữ liệu thêm một lần.
+You need logical contribution IDs carrying `job/partition/range/epoch`, checkpoints, deduplication/upserts, or transactional merges. A fresh `attemptId` never grants permission to count the same data twice.
 
-### Key skew và partitioning
+### Key Skew and Partitioning
 
-Khi một tenant/region nhận 80% event, group key ấy có thể thành hot key. Có thể preaggregate cục bộ, dùng salt/shard rồi merge lại nếu state mergeable, hoặc phân quyền theo tenant. Nhưng phải tránh trộn key của hai tenant và kiểm chứng **mỗi event chỉ đóng góp một lần**.
+When one tenant/region receives 80% of events, its group key becomes a hot key. You can pre-aggregate locally, salt/shard and merge later for mergeable state, or isolate tenants. Yet never mix keys across tenants, and always verify **each event contributes once**.
 
-## 19. Concurrency: Map thread-safe và thuật toán đúng là hai việc
+## 19. Concurrency: A Thread-Safe Map and a Correct Algorithm Are Two Separate Things
 
-`HashMap` không an toàn cho các cập nhật đồng thời không đồng bộ. Ví dụ:
+`HashMap` is unsafe for unsynchronized concurrent updates. Example:
 
 ```java
-// PHẢN VÍ DỤ: nhiều thread cùng thay đổi HashMap.
+// COUNTEREXAMPLE: multiple threads mutating HashMap together.
 Map<String, Long> counts = new HashMap<>();
 events.parallelStream().forEach(e ->
     counts.merge(e.region(), 1L, Long::sum)
 );
 ```
 
-Có thể mất cập nhật, hỏng kết quả hoặc gặp hành vi ngoài hợp đồng. Một hướng là dùng collector/parallel reduction phù hợp để mỗi task có accumulator riêng, rồi merge. Hoặc dùng `ConcurrentHashMap` đúng mục đích:
+This can lose updates, corrupt results, or violate contracts. One remedy is using proper collectors/parallel reductions so each task uses a private accumulator before merging. Or use `ConcurrentHashMap` intentionally:
 
 ```java
 ConcurrentHashMap<String, LongAdder> concurrent =
@@ -1279,36 +1279,36 @@ events.parallelStream().forEach(e ->
 );
 ```
 
-Snippet cần import `java.util.concurrent.ConcurrentHashMap` và `java.util.concurrent.atomic.LongAdder`. `LongAdder` thích hợp đếm dưới contention, nhưng **snapshot toàn bộ map trong khi threads còn cập nhật không phải ảnh chụp atomic**; `sum()` không đồng nghĩa barrier cho mọi key. Nếu cần final result nhất quán, đợi worker hoàn tất/barrier hoặc dùng giao thức snapshot.
+This snippet requires importing `java.util.concurrent.ConcurrentHashMap` and `java.util.concurrent.atomic.LongAdder`. `LongAdder` handles high-contention counting well, yet **reading the whole map while threads update is not an atomic snapshot**; `sum()` does not act as a cross-key barrier. For consistent final results, wait for completion/barrier or use a snapshot protocol.
 
-### `ConcurrentHashMap.merge` và hàm remapping
+### `ConcurrentHashMap.merge` and Remapping Functions
 
-`ConcurrentHashMap.merge` cung cấp thao tác cập nhật atomic thích hợp cho mapping/key theo contract của implementation. Nhưng hàm remapping phải ngắn, nhất quán, không có blocking I/O hoặc side effect ngoại vi, và không cố cập nhật đệ quy chính map theo cách bị cấm. **Đừng gọi remote API bên trong `compute/merge`** để khỏi giữ lock/bin và tạo nghẽn khó dự đoán.
+`ConcurrentHashMap.merge` provides atomic per-key updates per implementation contract. However, remapping functions must be short, deterministic, free of blocking I/O or external side effects, and must never recursively update forbidden parts of the same map. **Never call remote APIs inside `compute/merge`** to avoid holding bin locks and causing unpredictable stalls.
 
-### Value mutable không tự thread-safe
+### Mutable Values Are Not Automatically Thread-Safe
 
-`ConcurrentHashMap<K,ArrayList<V>>` vẫn có value là `ArrayList` không an toàn khi nhiều thread cùng `add`. Nếu cần nhiều value, cân nhắc collector kết hợp cục bộ, queue/list đồng thời đúng contract, hoặc ownership theo key/partition. Đừng chỉ đổi tên lớp map rồi tin cả đồ thị object đã thread-safe.
+`ConcurrentHashMap<K,ArrayList<V>>` still holds non-thread-safe `ArrayList` values if multiple threads `add` concurrently. When collecting multiple values, use locally combining collectors, properly contracted concurrent queues/lists, or key/partition ownership. Never rename the map class and assume the entire object graph is thread-safe.
 
-### Quyền sở hữu state
+### State Ownership
 
-Dùng một map tạm **trong một lần chạy** và không chia sẻ cho request/run khác. Nếu accumulator của job A bị job B tái sử dụng qua cache/static field, kết quả có thể lẫn dữ liệu. Khi publish snapshot, dùng immutable DTO/defensive copy; không đưa live map mutable ra ngoài rồi để consumer quan sát dữ liệu đang đổi.
+Keep a temporary map **scoped to one run** without sharing across requests/runs. If job A's accumulator is reused by job B via a cache/static field, results bleed together. When publishing snapshots, emit immutable DTOs/defensive copies; never expose a live mutable map to consumers who observe shifting data.
 
-## 20. Null, missing reference và xung đột cần có quyết định rõ
+## 20. Nulls, Missing References, and Conflicts Require Explicit Decisions
 
-Giả sử một order tham chiếu `customerId=c9` không có trong bảng khách hàng hiện tại.
+Suppose an order references `customerId=c9` absent from the current customer table.
 
-Có nhiều quyết định nghiệp vụ:
+Several business policies exist:
 
-| Chính sách | Ý nghĩa | Khi phù hợp |
+| Policy | Meaning | When Appropriate |
 | --- | --- | --- |
-| **Inner join** | Không tạo enriched row chính | Khi report chỉ tính record có reference hợp lệ; phải đối soát unmatched |
-| **Left join** | Giữ order và đánh dấu `customer=null/UNKNOWN` | Khi output schema cho phép thiếu enrichment; không tự suy segment |
-| **Quarantine** | Lưu order chờ sửa/tham chiếu đúng | Khi yêu cầu quality nghiêm ngặt |
-| **Retry reference** | Chờ reference snapshot đến muộn | Chỉ khi có evidence reference chưa đầy đủ, còn deadline |
-| **Fail batch/stage** | Không công bố output thiếu | Khi mọi order bắt buộc có customer |
-| **Fallback reference** | Dùng phiên bản khác theo hợp đồng | Chỉ khi version/validity và audit được quy định |
+| **Inner join** | Omit from primary enriched output | Reports count only rows with valid references; must reconcile unmatched |
+| **Left join** | Keep order, mark `customer=null/UNKNOWN` | Output schema permits missing enrichment; never guess segments |
+| **Quarantine** | Store order pending fix/reference arrival | Strict data quality requirements |
+| **Retry reference** | Wait for delayed reference snapshot | Only with evidence of incomplete reference and bounded deadline |
+| **Fail batch/stage** | Do not publish incomplete output | Every order strictly requires a customer |
+| **Fallback reference** | Use another version per contract | Only when version/validity and audit rules are specified |
 
-Không nên dùng:
+Avoid:
 
 ```java
 Customer customer = index.getOrDefault(
@@ -1316,21 +1316,21 @@ Customer customer = index.getOrDefault(
 );
 ```
 
-nếu hợp đồng không cho phép tự gán RETAIL. Kết quả sẽ trông đầy đủ nhưng sai phân nhóm.
+when the contract forbids defaulting to RETAIL. Output looks complete yet skews segment breakdowns.
 
-### Missing không đồng nghĩa lỗi hạ tầng
+### Missing Is Not Infrastructure Failure
 
-Nếu `index` xây từ snapshot được xác nhận đầy đủ và `get` trả null, đó là một **unmatched lookup** theo snapshot. Nếu nạp snapshot lỗi giữa chừng vì DB timeout, kết quả null từ map thiếu dữ liệu **không chứng minh** customer không tồn tại.
+If `index` was built from a verified complete snapshot and `get` returns null, that is an **unmatched lookup** on that snapshot. If snapshot loading failed halfway due to a DB timeout, null results from an incomplete map **do not prove** the customer is absent.
 
-Do đó bước build index cần metadata `referenceVersion`, source completeness, count/checksum/schema validity; chỉ publish index để join sau khi đạt validation gate.
+Thus index construction needs `referenceVersion`, source completeness, count/checksum/schema validity metadata; publish the index for joining only after passing validation gates.
 
-### Duplicate giống hệt cũng cần đo
+### Identical Duplicates Still Need Counting
 
-Dữ liệu tham chiếu có hai dòng giống nhau có thể được dedup theo policy. Nhưng đừng bỏ qua mọi duplicate bất kể payload: cùng customer ID mà segment khác nhau có thể do version hoặc sự cố dữ liệu nghiêm trọng. Giữ `duplicateEquivalent` và `conflictCount` có reason, không chỉ đếm index size.
+Reference data with two identical rows may be deduplicated per policy. Never ignore all duplicates blindly regardless of payload: the same customer ID with two different segments indicates versioning or serious data corruption. Track `duplicateEquivalent` and `conflictCount` with reasons rather than checking index size alone.
 
-## 21. Lỗi và khôi phục khi dùng Map
+## 21. Failures and Recovery When Using Map
 
-Một map RAM có thể đang chứa summary đúng ở thời điểm hiện tại, nhưng mất khi process chết. Hãy phân biệt các mốc:
+An in-RAM map can hold accurate summaries right now, yet vanish when the process dies. Distinguish the milestones:
 
 ```text
 FETCHED input
@@ -1341,26 +1341,26 @@ FETCHED input
  → SOURCE ACKNOWLEDGED
 ```
 
-**Grouped in memory không đồng nghĩa sink committed.** Nếu source ack ngay sau `Map.merge` mà chưa có checkpoint/transaction, crash làm mất trạng thái và source có thể không phát lại đóng góp.
+**Grouped in memory does not mean sink committed.** If the source acks right after `Map.merge` without checkpoints/transactions, crashes lose state and the source may never redeliver those contributions.
 
-### Khi gặp lỗi ở từng bước
+### Handling Failures at Each Stage
 
-| Bước | Lỗi | Chính sách an toàn thường gặp |
+| Step | Failure | Typical Safe Policy |
 | --- | --- | --- |
-| Parse | Amount không hợp lệ | `FAILED_DATA` / quarantine theo contract |
-| Normalize key | Region không chuẩn hóa được | Reason ổn định, không tự default |
-| Build index | Duplicate reference conflict | Dừng hoặc resolver version rõ |
-| Reference fetch | DB timeout | Retry/backpressure theo budget, không coi missing |
-| Lookup | Key absent trong snapshot hoàn chỉnh | Unmatched/left join/quarantine |
-| Aggregate | `Math.addExact` overflow hoặc invariant sai | Dừng scope, điều tra; không xuất tổng sai |
-| Sink write | Timeout sau request | `COMMIT_UNKNOWN`; query operation hoặc idempotent retry |
-| Checkpoint | State chưa được ghi bền | Không ack vượt đóng góp pending |
-| Replay | Cùng eventId ở offset khác | Dedup theo logical identity/namespace |
-| Correction | Revision mới thay amount/segment | Trừ đóng góp cũ/cộng mới hoặc upsert version |
+| Parse | Invalid amount | `FAILED_DATA` / quarantine per contract |
+| Normalize key | Unnormalizable region | Stable reason, never silently default |
+| Build index | Duplicate reference conflict | Fail or apply explicit version resolver |
+| Reference fetch | DB timeout | Retry/backpressure within budget; never treat as missing |
+| Lookup | Key absent in complete snapshot | Unmatched/left join/quarantine |
+| Aggregate | `Math.addExact` overflow or invariant failure | Halt scope, investigate; never emit wrong sums |
+| Sink write | Timeout after request | `COMMIT_UNKNOWN`; query operation or idempotent retry |
+| Checkpoint | State not durably persisted | Never ack past pending contributions |
+| Replay | Same eventId at different offset | Dedup by logical identity/namespace |
+| Correction | New revision alters amount/segment | Retract old/add new or upsert version |
 
-### Không bắt tất cả lỗi rồi tự ack
+### Never Catch Everything and Ack Blindly
 
-Một mẫu nguy hiểm:
+A dangerous pattern:
 
 ```java
 try {
@@ -1372,50 +1372,50 @@ try {
 source.acknowledge(offset);
 ```
 
-Đây chỉ là phản ví dụ. Lỗi database hoặc bug aggregate không phải lỗi dữ liệu riêng lẻ; ack vô điều kiện có thể làm mất event. Phải có trạng thái per-record/per-range, xác nhận commit và checkpoint liên tục.
+This is a counterexample. Database failures or aggregation bugs are not isolated bad-record errors; unconditional acking loses events. Track per-record/per-range state, verify commits, and advance checkpoints monotonically.
 
-## 22. Kiểm thử Map: đúng logic hơn là chỉ không exception
+## 22. Testing Maps: Logical Correctness Over Absence of Exceptions
 
-Bộ test cần dùng dữ liệu có chủ đích để chứng minh grouping, counting và join đúng:
+Tests must use targeted datasets proving grouping, counting, and joining correctness:
 
-| Test | Thiết lập | Kỳ vọng |
+| Test | Setup | Expected |
 | --- | --- | --- |
-| Input rỗng | Không có order | Map nhóm rỗng; không sinh group giả |
-| Reference rỗng | Có PAID order | Theo policy unmatched/quarantine, không tự tạo customer |
-| Một key | N orders cùng key | Count=N, sum đúng, K=1 |
-| N key duy nhất | Mỗi order key khác | K=N; state/cost được đo |
-| Duplicate reference giống nhau | c1/RETAIL lặp | Một index entry, duplicate metric tăng |
-| Duplicate reference mâu thuẫn | c1/RETAIL và c1/VIP | Conflict được phát hiện hoặc resolver version |
-| Duplicate order giống nhau | o02 replay | Một logical contribution, không nhân tiền |
-| Duplicate order xung đột | o02 cùng ID khác amount | Phát hiện conflict, không im lặng bỏ/ghi đè |
-| Status CANCELLED | Order hợp lệ nhưng không paid | REJECTED, không tính doanh thu |
-| Currency khác nhau | USD và VND cùng region | Tách group và tổng theo currency |
-| Case/space khác | `" hcm "` và `"HCM"` | Cùng canonical key |
-| Tenant khác nhưng ID giống | tenant-A/c1 và tenant-B/c1 | Không trộn reference/key |
-| Null field | Customer ID null | Data error rõ ở validation |
-| Map có value null | `get` và `containsKey` | Đúng semantics absent/null |
-| Hash collision | Hai key khác có hash trùng | Map vẫn phân biệt bằng equals |
-| Mutable key | Sửa list key sau `put` | Test chỉ ra anti-pattern; thay record |
-| One-to-many reference | Một order ghép nhiều contacts | Đúng fan-out hoặc policy chọn 1 |
-| Inner vs left join | Reference absent | Decision/row count đúng chính sách |
-| GroupingBy mặc định | N lớn, K nhỏ | Nhận biết List giữ N reference |
-| Counting downstream | N lớn, K nhỏ | State theo K, count đúng |
-| `Map.merge` overflow | Count gần Long.MAX_VALUE | Có hành vi explicit, không wrap im lặng |
-| `BigDecimal` scale | Amount có ba chữ số thập phân | Reject/round đúng policy |
-| Average từ partial | Count nhóm không đều | `sum/count` đúng, không avg-of-avg |
-| Sort tie | Hai group cùng total | Thứ tự output xác định theo key |
-| Concurrent updates | N threads cập nhật | Có barrier/collector/concurrent safe path |
-| Snapshot concurrent | Reader đang xem state | Không coi snapshot live là atomic |
-| Batch retry | Chunk đã commit rồi replay | Partial không cộng hai lần |
-| Late event | Window đã phát | Upsert/retraction và state TTL đúng |
-| Reference version lệch | Worker dùng v7 và v8 | Không merge mù thành cùng group |
-| Hot key | 80% input cùng key | Quan sát skew và backpressure |
-| Source ack thất bại | Sink commit, ack mất | Replay idempotent, không double count |
-| Disk/state quota đầy | K tăng vượt budget | Backpressure/spill/fail rõ, không silent drop |
+| Empty input | Zero orders | Empty group map; no synthetic groups |
+| Empty reference | Valid PAID orders | Unmatched/quarantine per policy; never synthesize customers |
+| Single key | N orders sharing key | Count=N, right sum, K=1 |
+| N unique keys | Distinct key per order | K=N; state/cost measured |
+| Equivalent duplicate reference | Repeated c1/RETAIL | One index entry, duplicate metric increments |
+| Conflicting duplicate reference | c1/RETAIL and c1/VIP | Conflict detected or resolved by version |
+| Identical duplicate order | o02 replay | One logical contribution, no double money |
+| Conflicting duplicate order | Same o02 ID, different amount | Conflict detected, never silently dropped/overwritten |
+| CANCELLED status | Valid non-paid order | REJECTED, excluded from revenue |
+| Different currencies | USD and VND in same region | Separate groups and totals per currency |
+| Case/space differences | `" hcm "` and `"HCM"` | Same canonical key |
+| Different tenants, same ID | tenant-A/c1 and tenant-B/c1 | References/keys never cross-contaminate |
+| Null field | Null customer ID | Explicit validation data error |
+| Map with null value | `get` and `containsKey` | Exact absent vs. null-mapping semantics |
+| Hash collision | Two distinct keys sharing hash | Map still distinguishes via equals |
+| Mutable key | Mutate list key after `put` | Test flags anti-pattern; replace with record |
+| One-to-many reference | One order matching multiple contacts | Expected fan-out or 1-selection policy |
+| Inner vs. left join | Missing reference | Decisions/row counts match policy |
+| Default groupingBy | Large N, small K | Recognize List retains N references |
+| Counting downstream | Large N, small K | State scales with K, accurate counts |
+| `Map.merge` overflow | Counts near Long.MAX_VALUE | Explicit failure, no silent wrap |
+| `BigDecimal` scale | Amount with 3 decimals | Rejected/rounded per policy |
+| Average from partials | Uneven group counts | Exact `sum/count`, not avg-of-avgs |
+| Sort ties | Two groups with equal totals | Deterministic output order by key |
+| Concurrent updates | N updating threads | Barrier/collector/concurrent-safe path |
+| Concurrent snapshot | Reader observing active state | Live snapshot not assumed atomic |
+| Batch retry | Committed chunk replayed | Partial never summed twice |
+| Late event | Window already emitted | Proper upsert/retraction and state TTL |
+| Skewed reference versions | Workers on v7 and v8 | Never blindly merge into same group |
+| Hot key | 80% input on one key | Skew and backpressure observed |
+| Source ack failure | Sink committed, ack lost | Idempotent replay, no double count |
+| Disk/state quota full | K exceeds budget | Explicit backpressure/spill/fail, no silent drop |
 
-### Invariant 1 — Phân loại mỗi input đúng một lần theo hợp đồng
+### Invariant 1 — Every Input Classified Exactly Once per Contract
 
-Với snapshot hữu hạn và các nhóm trạng thái loại trừ:
+For a finite snapshot and mutually exclusive status buckets:
 
 \[
 N_{\mathrm{raw}}
@@ -1426,20 +1426,20 @@ N_{\mathrm{raw}}
 +N_{\mathrm{pending}},
 \]
 
-khi các nhóm đã được định nghĩa đầy đủ và không chồng lấp. Nếu dữ liệu đang được xử lý hoặc nguồn chưa xác định số record dự kiến, cần thêm trạng thái hoặc giới hạn phạm vi trước khi dùng phương trình.
+when buckets are complete and non-overlapping. If data is still in-flight or expected source counts are unknown, add pending states or bound scope before applying the equation.
 
-### Invariant 2 — Số đóng góp được bảo toàn sau grouping
+### Invariant 2 — Contributions Conserved Across Grouping
 
-Khi mỗi accepted event thuộc đúng một group:
+When every accepted event belongs to exactly one group:
 
 \[
 \sum_{k\in K}\mathrm{count}(k)
 =N_{\mathrm{accepted}}.
 \]
 
-Với fan-out, join one-to-many hoặc sliding windows, vế phải là **số đóng góp sau fan-out** chứ không phải input raw count.
+With fan-out, one-to-many joins, or sliding windows, the right-hand side is **post-fan-out contribution count**, not raw input count.
 
-### Invariant 3 — Tổng amount theo currency
+### Invariant 3 — Per-Currency Amount Totals
 
 \[
 \forall c,\quad
@@ -1450,120 +1450,119 @@ Với fan-out, join one-to-many hoặc sliding windows, vế phải là **số �
 \mathrm{amount}(e).
 \]
 
-Nếu có correction, đồng bộ với tập đóng góp logic cuối; không cộng cả revision cũ lẫn mới.
+With corrections, reconcile against the final logical contribution set; never sum both old and new revisions.
 
-### Invariant 4 — Lookup giữ đúng quan hệ và version
+### Invariant 4 — Lookups Preserve Relationships and Versions
 
-Một inner join many-to-one chỉ tạo một output cho mỗi matched input nếu index theo key là duy nhất và reference đúng snapshot. Bản không matched có reason; duplicate/conflict reference được phát hiện. Với reference theo lịch sử, lookup phải theo event time/validity.
+A many-to-one inner join yields one output per matched input when the key index is unique and references belong to the pinned snapshot. Unmatched rows carry reasons; reference duplicates/conflicts are flagged. Historical references require event-time/validity lookups.
 
-### Invariant 5 — Replay không làm thay đổi kết quả cuối
+### Invariant 5 — Replays Leave Final Results Unchanged
 
-Cùng một logical input snapshot/rule/reference version chạy lại không làm tăng số đóng góp trong sink đã commit. Local `HashSet`/`HashMap` chỉ đủ trong một scope RAM; production cần dedup/transaction/checkpoint có durability và retention tương ứng.
+Re-running the exact same logical input snapshot, rule version, and reference version never increases committed sink contributions. Local `HashSet`/`HashMap` covers only a single RAM scope; production requires durable deduplication/transactions/checkpoints with matching retention.
 
-## 23. Quan sát hiệu năng và tính đúng của Map
+## 23. Observing Performance and Correctness of Maps
 
-Một số metric hữu ích:
+Useful metrics:
 
-| Metric | Vì sao cần |
+| Metric | Why It Matters |
 | --- | --- |
-| `input_records_total` | Số raw record theo phạm vi snapshot/epoch |
-| `unique_business_events_total` | Số logical event sau dedup |
-| `duplicate_replay_total` | Lượt event bị nhận diện replay |
-| `duplicate_conflict_total` | Cùng ID khác payload/version |
-| `reference_rows_total` | Số dòng nguồn reference |
-| `reference_unique_keys` | Cardinality index |
-| `reference_duplicate_equivalent_total` | Dòng reference trùng nội dung |
-| `reference_conflict_total` | Khóa reference nhiều giá trị mâu thuẫn |
-| `reference_lookup_hit_total` | Số lần lookup thành công |
-| `reference_lookup_miss_total` | Unmatched trong snapshot đầy đủ |
-| `reference_lookup_error_total` | Phụ thuộc/index không thể tra chính xác |
-| `group_key_count` | Cardinality summary state |
-| `group_count_conservation_gap` | Chênh giữa accepted contributions và sum groupCount |
-| `amount_reconciliation_gap_by_currency` | Sai lệch doanh thu sau aggregate |
-| `map_state_bytes` | Bộ nhớ thực của state/map |
-| `hash_collision_observed` (nếu đo được) | Đánh giá phân phối key/hash bất thường |
-| `gc_pause_seconds` và `allocation_rate` | Tác động object/map allocation |
-| `join_fanout_ratio` | Phát hiện join nhiều dòng hơn dự kiến |
-| `hot_key_fraction` | Tỷ lệ event thuộc key nóng |
-| `checkpoint_lag` | Khoảng tiến độ chưa xác nhận |
-| `retry_attempts_total` | Lượt xử lý lại, không phải event mới |
-| `state_ttl_evictions` | Theo dõi state bị dọn |
-| `spill_bytes` và `queue_depth` | Áp lực tài nguyên khi K lớn |
+| `input_records_total` | Raw records per snapshot/epoch scope |
+| `unique_business_events_total` | Logical events after dedup |
+| `duplicate_replay_total` | Redeliveries flagged as replays |
+| `duplicate_conflict_total` | Same ID with conflicting payload/version |
+| `reference_rows_total` | Source reference row count |
+| `reference_unique_keys` | Index cardinality |
+| `reference_duplicate_equivalent_total` | Content-identical duplicate reference rows |
+| `reference_conflict_total` | Reference keys with conflicting values |
+| `reference_lookup_hit_total` | Successful lookups |
+| `reference_lookup_miss_total` | Unmatched rows in complete snapshot |
+| `reference_lookup_error_total` | Dependencies/indexes unable to look up reliably |
+| `group_key_count` | Summary state cardinality |
+| `group_count_conservation_gap` | Gap between accepted contributions and sum of groupCounts |
+| `amount_reconciliation_gap_by_currency` | Post-aggregation revenue discrepancy |
+| `map_state_bytes` | Actual memory footprint of state/maps |
+| `hash_collision_observed` (if measurable) | Assesses abnormal key/hash distribution |
+| `gc_pause_seconds` and `allocation_rate` | Impact of object/map allocations |
+| `join_fanout_ratio` | Detects joins multiplying rows unexpectedly |
+| `hot_key_fraction` | Share of events hitting the hottest key |
+| `checkpoint_lag` | Unconfirmed progress window |
+| `retry_attempts_total` | Retry executions, not new events |
+| `state_ttl_evictions` | Tracks evicted state entries |
+| `spill_bytes` and `queue_depth` | Resource pressure under high K |
 
-Không dùng từng `customerId` hoặc `orderId` làm label time-series metric cho mọi value; điều đó tạo cardinality vô hạn ở hệ thống quan sát. Giữ ID chi tiết trong audit/log có retention và quyền truy cập phù hợp.
+Never attach raw `customerId` or `orderId` values as time-series metric labels; that creates unbounded cardinality in observability backends. Keep detailed IDs in access-controlled audit logs with appropriate retention.
 
-### Đo đúng phân phối khóa
+### Benchmarking Key Distributions Properly
 
-Benchmark với ba workload:
+Benchmark across three workloads:
 
-1. **K nhỏ, N lớn:** 1 triệu order nhưng chỉ vài trăm group key. Map summary thường giảm dữ liệu rõ.
-2. **K≈N:** gần như mỗi order một group. Map có thể trở thành overhead, cần quota/spill.
-3. **Một hot key:** 80% order cùng region/tenant/window. CPU và phân phối worker có thể bị skew dù K nhỏ.
+1. **Small K, large N:** 1 million orders with only a few hundred group keys. Summary maps significantly compress data.
+2. **K≈N:** nearly one group per order. Maps become overhead and require quotas/spilling.
+3. **Single hot key:** 80% of orders share one region/tenant/window. CPU and worker load skew even when K is small.
 
-Đo throughput **đã commit**, p95/p99 latency, peak heap/GC, số lookup/hit/miss, byte shuffle, checkpoint time và correctness. Không chỉ đo số lần `put`/`merge` chạy mỗi giây trong một vòng lặp nhân tạo rồi coi đó là hiệu năng toàn pipeline.
+Measure **committed** throughput, p95/p99 latency, peak heap/GC, lookup hits/misses, shuffle bytes, checkpoint duration, and correctness. Never benchmark artificial tight loops calling `put`/`merge` per second and treat that as pipeline throughput.
 
-## 24. Những sai lầm phổ biến
+## 24. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `put` để đếm | Chỉ giữ value cuối, không tăng count | `merge` hoặc `compute` với phép cộng đúng |
-| Dùng `put` khi xây reference index | Ghi đè duplicate/conflict | `putIfAbsent` + chính sách conflict/version |
-| Lấy `hashCode` làm ID | Collision gây nhầm dữ liệu | Dùng identity/equals đầy đủ |
-| Key mutable | Tra cứu thất bại sau khi key thay đổi | Record/component bất biến |
-| Lược currency khỏi group key | Trộn đơn vị tiền | Key có currency/convert theo policy |
-| Lược tenant khỏi lookup key | Nhầm khách hàng xuyên tenant | Composite key theo namespace |
-| Dùng `getOrDefault` để che null | Không phân biệt absent với mapped-to-null | Cấm null value hoặc kiểu lookup result |
-| `groupingBy` mặc định dù chỉ cần count | Giữ mọi raw reference, tăng RAM | `counting()` hoặc accumulator |
-| Cộng trung bình partial | Average sai khi count khác nhau | Merge `(sum,count)` rồi finalize |
-| Lấy local top-1 rồi global top-1 | Bỏ key có tổng lớn nhất | Giữ đủ partial/upper bound |
-| Inner join mà bỏ unmatched không đo | Mất doanh thu âm thầm | Counter/quarantine/policy rõ |
-| One-to-many join rồi cộng amount từng dòng | Nhân doanh thu | Phân bổ/fan-out hoặc aggregate trước với chứng minh |
-| Lookup timeout coi là NOT_FOUND | Bỏ record hợp lệ khi infra lỗi | Tách error và missing |
-| `HashMap` chia sẻ qua parallel Stream | Race/mất cập nhật | Per-task collector hoặc concurrent-safe state |
-| `ConcurrentHashMap<K,ArrayList<V>>` | List value vẫn không thread-safe | Ownership/collector/safe value |
-| Dựa vào thứ tự `HashMap` | CSV/test không tái lập | Sort entry với tie-break |
-| Dùng map RAM để dedup vĩnh viễn | Crash quên identity, replay nhân tiền | Durable state/idempotency/checkpoint |
-| Gộp snapshot version mới bằng phép cộng | Nhân dữ liệu khi correction | Upsert/retraction/delta theo version |
-| Không giới hạn số key/window | OOM/state quá lớn | Quota/TTL/spill/backpressure |
-| Đổi event time theo lúc xử lý | Sai cửa sổ khi dữ liệu muộn | Giữ timestamp nguồn và late-data policy |
-| Coi `processed` là `published` | Report hiển thị thiếu/dở dang | Transaction/manifest + đối soát |
-| Catch mọi exception rồi ack | Mất bản ghi khi bug/infra lỗi | Phân loại và checkpoint theo tác động bền |
+| Using `put` to count | Keeps only last value, does not increment | `merge` or `compute` with proper addition |
+| Using `put` when indexing references | Silently overwrites duplicates/conflicts | `putIfAbsent` + conflict/version policy |
+| Using `hashCode` as ID | Collisions merge unrelated data | Full identity/equals |
+| Mutable keys | Lookups fail after key mutates | Immutable records/components |
+| Omitting currency from group keys | Mixes monetary units | Include currency or convert per policy |
+| Omitting tenant from lookup keys | Cross-tenant customer mix-ups | Namespaced composite keys |
+| Using `getOrDefault` to mask nulls | Conflates absent with mapped-to-null | Forbid null values or return typed lookup result |
+| Default `groupingBy` when only count needed | Retains all raw rows, bloats RAM | `counting()` or custom accumulator |
+| Averaging partial averages | Wrong averages when counts differ | Merge `(sum,count)` then finalize |
+| Taking global top-1 of local top-1s | Drops true overall highest-sum key | Keep full partials/upper bounds |
+| Dropping inner-join misses unmeasured | Silent revenue loss | Counters/quarantine/explicit policy |
+| Summing order amounts after 1:n join | Multiplies revenue | Allocate/attribute or pre-aggregate with proof |
+| Treating lookup timeout as NOT_FOUND | Drops valid rows on infra blips | Separate errors from missing |
+| Sharing `HashMap` across parallel Stream | Races/lost updates | Per-task collectors or concurrent-safe state |
+| `ConcurrentHashMap<K,ArrayList<V>>` | List values remain non-thread-safe | Ownership/collectors/safe values |
+| Relying on `HashMap` order | Non-reproducible CSVs/tests | Sort entries with tie-breakers |
+| Using in-RAM map for permanent dedup | Crashes forget IDs, replays double-count | Durable state/idempotency/checkpoints |
+| Adding snapshot versions together | Multiplies numbers on correction | Versioned upsert/retraction/delta |
+| Unbounded keys/windows | OOM/oversized state | Quotas/TTL/spill/backpressure |
+| Replacing event time with processing time | Wrong windows on late data | Retain source timestamps and late-data policy |
+| Equating `processed` with `published` | Reports expose incomplete/half-written data | Transactions/manifests + reconciliation |
+| Catching all exceptions and acking | Loses records on bugs/infra failures | Classify failures and checkpoint only durable effects |
 
-## 25. Bài tập vận dụng
+## 25. Practice Exercises
 
-Một nền tảng DATA_PROCESSING nhận **hai nguồn**:
+A DATA_PROCESSING platform receives **two sources**:
 
-- **Đơn hàng**: `tenantId, orderId, revision, customerId, status, region, currency, amount, eventTime`.
-- **Khách hàng tham chiếu**: `tenantId, customerId, segment, validFrom, validTo, referenceVersion`.
+- **Orders:** `tenantId, orderId, revision, customerId, status, region, currency, amount, eventTime`.
+- **Reference Customers:** `tenantId, customerId, segment, validFrom, validTo, referenceVersion`.
 
-Nguồn order có replay và correction; cùng `orderId` có thể xuất hiện ở nhiều partition; bảng khách hàng có lịch sử chuyển segment. Bạn cần xây báo cáo số order/amount theo `(tenantId,region,currency,segment,5-minute-window)`, cho phép late event, và xuất bản một snapshot kết quả sau validation.
+The order source contains replays and corrections; the same `orderId` may appear across partitions; the customer table tracks segment-change history. You must build an order count/amount report by `(tenantId,region,currency,segment,5-minute-window)`, permit late events, and publish a validated result snapshot.
 
-Hãy thực hiện:
+Complete the following:
 
-1. **Định nghĩa key** cho dedup, customer lookup, reference history và aggregate. Giải thích vì sao chỉ dùng `customerId` không đủ.
-2. Chọn `HashMap`, `TreeMap`, `LinkedHashMap` hoặc index đa trị cho từng mục đích; nêu semantics về thứ tự/cập nhật.
-3. Viết Java 17 dùng `Map.merge` đếm PAID events theo region và `Map<GroupKey,Summary>` cộng `BigDecimal` theo currency, không giữ raw list nếu chỉ cần aggregate.
-4. Tạo `record GroupKey` bất biến, chuẩn hóa region/currency và kiểm thử `equals/hashCode` với khóa trùng nội dung.
-5. Tạo index customer theo `(tenantId,customerId)`, phát hiện duplicate tương đương và conflicting revisions.
-6. Dùng `NavigableMap.floorEntry(eventTime)` để tìm bản reference đang hiệu lực; thêm kiểm tra `validTo` và source version.
-7. Phân loại lookup `FOUND`, `NOT_FOUND`, `REFERENCE_UNAVAILABLE` và `VERSION_CONFLICT`; không biến timeout thành missing.
-8. Tạo ví dụ customer c1 có hai contacts và mô tả tại sao join one-to-many có thể nhân số dòng/doanh thu.
-9. Dùng `Collectors.groupingBy(..., counting())` làm oracle so với vòng lặp `Map.merge`; chỉ rõ overhead khi dùng `groupingBy` mặc định.
-10. Đặt ba bộ dữ liệu: N lớn/K nhỏ, K≈N và hot key; ước lượng bộ nhớ và throughput, rồi đo thực tế.
-11. Xử lý cùng `(tenantId,orderId,revision)` xuất hiện hai lần giống hệt và xuất hiện với amount khác nhau; policy nào ngăn double count?
-12. Xử lý correction đổi amount và segment sau khi báo cáo cửa sổ đã phát; thiết kế upsert/retraction và output version.
-13. Chia dữ liệu cho bốn worker, local aggregate rồi global merge; chứng minh điều kiện để hai tầng bằng tổng hợp trực tiếp.
-14. Thiết kế bounded state/map và checkpoint để nguồn bị replay sau worker crash không nhân doanh thu.
-15. Tạo thử nghiệm `parallelStream`; so per-task collector và `ConcurrentHashMap` với việc dùng `HashMap` chia sẻ sai; chứng minh kết quả sau barrier.
-16. Kiểm tra input rỗng, key null, duplicate key, hash collision, lookup miss, join fan-out, overflow, currency, late event, reference version đổi và checkpoint lag.
-17. Thiết kế dashboard với `reference_lookup_miss`, `group_key_count`, `hot_key_fraction`, `state_bytes`, `amount_gap`, `replay_total` và `checkpoint_age`.
-18. Lập một *decision record* ngắn: trong tình huống nào dùng Java Map in-memory; khi nào chuyển sang state store/DB/on-disk index và cần bảo đảm nhất quán gì.
+1. **Define keys** for dedup, customer lookup, reference history, and aggregation. Explain why `customerId` alone is insufficient.
+2. Choose `HashMap`, `TreeMap`, `LinkedHashMap`, or a multi-value index for each purpose; state ordering/update semantics.
+3. Write Java 17 using `Map.merge` to count PAID events by region and `Map<GroupKey,Summary>` to sum `BigDecimal` by currency without retaining raw lists when only aggregates are needed.
+4. Define an immutable `record GroupKey`, normalize region/currency, and test `equals/hashCode` with content-identical keys.
+5. Build a customer index by `(tenantId,customerId)`, detecting equivalent duplicates and conflicting revisions.
+6. Use `NavigableMap.floorEntry(eventTime)` to locate the effective reference record; add `validTo` and source version checks.
+7. Classify lookups into `FOUND`, `NOT_FOUND`, `REFERENCE_UNAVAILABLE`, and `VERSION_CONFLICT`; never turn timeouts into missing.
+8. Create an example where customer c1 has two contacts and explain how a one-to-many join can multiply rows/revenue.
+9. Use `Collectors.groupingBy(..., counting())` as an oracle against the `Map.merge` loop; note the overhead of default `groupingBy`.
+10. Construct three datasets: large N/small K, K≈N, and hot key; estimate memory and throughput, then benchmark.
+11. Handle the same `(tenantId,orderId,revision)` arriving twice identically and arriving with different amounts; what policy prevents double-counting?
+12. Handle a correction changing amount and segment after a window report was emitted; design upserts/retractions and output versioning.
+13. Split data across four workers, aggregate locally then merge globally; prove the conditions under which two-stage aggregation matches direct aggregation.
+14. Design bounded state/maps and checkpoints so source replays after worker crashes do not double revenue.
+15. Experiment with `parallelStream`; compare per-task collectors and `ConcurrentHashMap` against an unsynchronized shared `HashMap`; verify results after the barrier.
+16. Test empty input, null keys, duplicate keys, hash collisions, lookup misses, join fan-out, overflow, currencies, late events, reference version changes, and checkpoint lag.
+17. Design a dashboard tracking `reference_lookup_miss`, `group_key_count`, `hot_key_fraction`, `state_bytes`, `amount_gap`, `replay_total`, and `checkpoint_age`.
+18. Write a short *decision record*: when to use an in-memory Java Map vs. moving to a state store/DB/on-disk index, and what consistency guarantees are required.
 
-**Tiêu chí hoàn thành:** reviewer phải xác nhận được **key đúng phạm vi, reference snapshot hợp lệ, duplicate/conflict được phân giải, số đóng góp không bị nhân, kết quả grouping/amount đối chiếu được theo currency, và state/tiến độ có thể khôi phục qua retry**.
+**Completion criteria:** a reviewer must be able to confirm **properly scoped keys, valid reference snapshots, resolved duplicates/conflicts, unmultiplied contributions, currency-reconciled groupings/amounts, and recoverable state/progress across retries**.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`Map` biến bài toán nhóm, đếm và tra cứu thành thao tác theo khóa**: `merge` để tăng count/sum, `computeIfAbsent` để gom danh sách đa trị, `putIfAbsent` để phát hiện reference conflict, `get` để lookup, và `Collectors.groupingBy`/`counting` để diễn đạt các phép gom nhóm bằng Stream API. Chọn `HashMap` cho cập nhật/lookup kỳ vọng nhanh, `TreeMap` khi cần range/as-of, `LinkedHashMap` khi cần thứ tự chèn có chủ đích, và concurrent map/collector phù hợp khi nhiều thread cùng xử lý.
+**`Map` turns grouping, counting, and lookup problems into key-based operations**: `merge` for incrementing counts/sums, `computeIfAbsent` for multi-valued lists, `putIfAbsent` for catching reference conflicts, `get` for lookups, and `Collectors.groupingBy`/`counting` for Stream API grouping. Pick `HashMap` for expected fast updates/lookups, `TreeMap` for range/as-of queries, `LinkedHashMap` for intentional insertion order, and appropriate concurrent maps/collectors when multiple threads participate.
 
-Trong DATA_PROCESSING, **đúng thuật toán Map là điều kiện cần, không phải toàn bộ bảo đảm kết quả**. Khóa phải đúng namespace, bất biến và chuẩn hóa; source và bảng tham chiếu phải có version; duplicate/correction cần policy; one-to-many join phải đối soát fan-out; kết quả tổng hợp phải kiểm tra count và amount theo currency. Với batch cần staging/manifest, với streaming cần window state/TTL/checkpoint, với distributed cần partial identity/fencing và retry idempotent. **Chỉ công bố số liệu khi bạn giải thích được mỗi bản ghi đã đóng góp vào khóa nào, bao nhiêu lần, dựa trên dữ liệu đối ứng nào, và bằng chứng nào chứng minh kết quả vẫn đúng sau khôi phục.**
-
+In DATA_PROCESSING, **correct Map mechanics are necessary, not the entirety of result guarantees**. Keys must be properly namespaced, immutable, and normalized; sources and reference tables must be versioned; duplicates/corrections need policies; one-to-many joins must reconcile fan-out; aggregated outputs must check counts and amounts per currency. Batch pipelines require staging/manifests, streaming requires window state/TTL/checkpoints, and distributed pipelines require partial identities/fencing and idempotent retries. **Publish numbers only when you can explain which key each record contributed to, how many times, under which reference snapshot, and what evidence proves the results hold after recovery.**

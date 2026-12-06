@@ -1,41 +1,41 @@
-# Ý nghĩa của các nhóm mã 1xx, 2xx, 3xx, 4xx và 5xx
+# Meanings of the 1xx, 2xx, 3xx, 4xx, and 5xx Status Code Classes
 
-## 1. Vì sao HTTP status code là một phần của hợp đồng API?
+## 1. Why are HTTP status codes part of an API contract?
 
-Trong mô-đun **INTEGRATION_API_FUNDAMENTALS**, API được nhìn nhận như **hợp đồng giao tiếp giữa các hệ thống**: bên gọi gửi request, bên cung cấp xử lý và trả response theo những quy tắc mà cả hai cùng hiểu. Bên cạnh dữ liệu trao đổi, phương thức HTTP, URL và headers, **HTTP status code** cho biết kết quả xử lý request ở cấp giao thức.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is viewed as a **communication contract between systems**: the caller sends a request, and the provider processes it and returns a response following rules understood by both sides. Alongside the exchanged data, HTTP method, URL, and headers, the **HTTP status code** indicates the request processing outcome at the protocol level.
 
-Mã trạng thái HTTP là một số có **ba chữ số**. Chữ số đầu tiên xác định **nhóm (class)**, giúp client quyết định nên tiếp tục, đọc kết quả, chuyển hướng, sửa request hay xử lý sự cố. Ví dụ:
+An HTTP status code is a **three-digit** number. The first digit identifies its **class**, helping the client decide whether to continue, read the result, redirect, fix the request, or handle an incident. For example:
 
-- **200 OK**: server đã xử lý thành công request.
-- **201 Created**: một tài nguyên mới đã được tạo.
-- **404 Not Found**: server không tìm thấy tài nguyên được yêu cầu, hoặc không muốn tiết lộ sự tồn tại của nó.
-- **503 Service Unavailable**: dịch vụ hiện chưa thể đáp ứng request, thường do tình trạng tạm thời.
+- **200 OK**: the server processed the request successfully.
+- **201 Created**: a new resource has been created.
+- **404 Not Found**: the server did not find the requested resource, or does not want to disclose its existence.
+- **503 Service Unavailable**: the service is currently unable to handle the request, typically due to a temporary condition.
 
-Status code trả lời câu hỏi **“điều gì đã xảy ra với request HTTP?”**; response body cung cấp **dữ liệu hoặc chi tiết**, còn response headers cung cấp **metadata** như kiểu dữ liệu, vị trí tài nguyên, chính sách cache hoặc thời điểm nên thử lại. Không nên chỉ đọc body rồi bỏ qua status và headers.
+The status code answers **“what happened to the HTTP request?”**; the response body provides **data or details**, while response headers provide **metadata** such as content type, resource location, caching policy, or when to retry. You should not read only the body and ignore the status and headers.
 
-### Bức tranh tổng thể
+### The big picture
 
-| Nhóm | Tên nhóm | Ý nghĩa chính | Hướng xử lý thường gặp ở client |
+| Class | Class name | Core meaning | Common client handling |
 | --- | --- | --- | --- |
-| **1xx** | Informational | Thông tin trung gian: request đang được xử lý hoặc cần chuyển giao thức | Tiếp tục quy trình; thường do HTTP stack xử lý |
-| **2xx** | Successful | Request đã được tiếp nhận và xử lý thành công theo ý nghĩa của từng mã | Đọc kết quả; lưu thông tin tài nguyên hoặc theo dõi tác vụ nếu cần |
-| **3xx** | Redirection | Cần một bước tiếp theo, chẳng hạn truy cập URL khác hoặc dùng bản cache | Đọc **Location** và các header liên quan; kiểm soát chuyển hướng |
-| **4xx** | Client Error | Request không thể được đáp ứng do điều kiện từ phía bên gọi, quyền truy cập hoặc trạng thái tài nguyên | Sửa đầu vào, xác thực, thay đổi trạng thái, hoặc chờ theo giới hạn |
-| **5xx** | Server Error | Server hoặc thành phần trung gian gặp lỗi khi thực hiện request | Ghi nhận sự cố; thử lại có kiểm soát khi phù hợp |
+| **1xx** | Informational | Interim information: the request is being processed or requires switching protocols | Continue the flow; usually handled by the HTTP stack |
+| **2xx** | Successful | The request was accepted and processed successfully according to each code's meaning | Read the result; store resource info or track the operation if needed |
+| **3xx** | Redirection | A further step is needed, such as accessing a different URL or using a cached copy | Read **Location** and related headers; control redirection |
+| **4xx** | Client Error | The request cannot be fulfilled due to caller-side conditions, access permissions, or resource state | Fix input, authenticate, change state, or wait per rate limits |
+| **5xx** | Server Error | The server or an intermediary encountered an error while fulfilling the request | Record the incident; retry in a controlled manner when appropriate |
 
-**Lưu ý:** Tên “client error” và “server error” mô tả ngữ nghĩa của phản hồi, không phải kết luận tuyệt đối ai có lỗi. Chẳng hạn, client nhận 404 vì gọi nhầm đường dẫn, nhưng cũng có thể vì tài nguyên vừa bị xóa; 502 có thể do một dịch vụ phụ trợ gặp sự cố.
+**Note:** The names “client error” and “server error” describe the semantics of the response, not an absolute verdict on who is at fault. For instance, a client may receive 404 because it called the wrong path, or because the resource was just deleted; a 502 may be caused by an upstream dependency failing.
 
-## 2. Nhóm 1xx — Thông tin trung gian
+## 2. Class 1xx — Interim information
 
-Các mã **1xx** cho biết thông tin tạm thời trong khi trao đổi HTTP vẫn đang diễn ra. Chúng thường **không phải phản hồi cuối cùng** cho request; server có thể gửi tiếp một response kết thúc thuộc nhóm khác. Phần lớn thư viện HTTP xử lý 1xx bên trong nên lập trình viên API ít nhìn thấy trực tiếp.
+**1xx** codes convey temporary information while the HTTP exchange is still in progress. They are generally **not the final response** for a request; the server may subsequently send a terminating response from another class. Most HTTP libraries handle 1xx internally, so API developers rarely observe them directly.
 
-| Mã | Ý nghĩa | Trường hợp áp dụng |
+| Code | Meaning | Applicable case |
 | --- | --- | --- |
-| **100 Continue** | Server đồng ý để client tiếp tục gửi request body | Client dùng **Expect: 100-continue** trước khi gửi payload lớn |
-| **101 Switching Protocols** | Server chấp nhận chuyển sang giao thức khác theo cơ chế nâng cấp thích hợp | Bắt tay nâng cấp kết nối, ví dụ WebSocket qua HTTP/1.1 |
-| **103 Early Hints** | Gửi gợi ý sớm về tài nguyên có thể cần tải | Tối ưu việc tải nội dung web; ít gặp ở API JSON thuần |
+| **100 Continue** | The server agrees to let the client continue sending the request body | Client uses **Expect: 100-continue** before sending a large payload |
+| **101 Switching Protocols** | The server accepts switching to another protocol via the appropriate upgrade mechanism | Connection upgrade handshake, e.g. WebSocket over HTTP/1.1 |
+| **103 Early Hints** | Sends early hints about resources that may need to be loaded | Optimizing web content loading; rare in pure JSON APIs |
 
-Ví dụ, khi upload một tệp lớn, client có thể gửi headers trước:
+For example, when uploading a large file, the client may send headers first:
 
 ~~~http
 POST /uploads HTTP/1.1
@@ -45,23 +45,23 @@ Content-Length: 104857600
 Expect: 100-continue
 ~~~
 
-Nếu server đáp ứng **100 Continue**, client có thể bắt đầu gửi body. Server vẫn phải phát một phản hồi cuối cùng, ví dụ **201 Created** nếu tạo được tài nguyên hoặc một mã lỗi phù hợp. **100 không có nghĩa upload đã thành công.**
+If the server responds with **100 Continue**, the client can begin sending the body. The server must still send a final response, such as **201 Created** if the resource is created or an appropriate error code. **100 does not mean the upload succeeded.**
 
-## 3. Nhóm 2xx — Request thành công, nhưng mức độ hoàn tất khác nhau
+## 3. Class 2xx — Request succeeded, with different levels of completion
 
-Nhóm **2xx** cho biết request đã đạt kết quả thành công theo ngữ nghĩa của status tương ứng. Điểm cần phân biệt là **“đã thành công” không luôn đồng nghĩa với “mọi công việc phía sau đã hoàn tất”**.
+The **2xx** class indicates that the request achieved a successful outcome according to the semantics of the corresponding status. The distinction to keep in mind is that **“succeeded” does not always mean “all background work is finished”**.
 
-| Mã | Ý nghĩa | Thiết kế API điển hình |
+| Code | Meaning | Typical API design |
 | --- | --- | --- |
-| **200 OK** | Thực hiện request thành công | GET lấy dữ liệu; PUT/PATCH trả lại tài nguyên cập nhật; POST trả kết quả |
-| **201 Created** | Đã tạo một hoặc nhiều tài nguyên mới | POST tạo đơn hàng; thường kèm header **Location** |
-| **202 Accepted** | Đã nhận request để xử lý, nhưng **chưa hoàn tất** | Xuất báo cáo, nhập dữ liệu hàng loạt, xử lý hàng đợi |
-| **204 No Content** | Thành công và **không có response body** | DELETE thành công; cập nhật không cần trả nội dung |
-| **206 Partial Content** | Trả một phần nội dung theo yêu cầu phạm vi | Download tệp với **Range** và **Content-Range** |
+| **200 OK** | Request executed successfully | GET retrieving data; PUT/PATCH returning updated resource; POST returning a result |
+| **201 Created** | One or more new resources were created | POST creating an order; usually includes the **Location** header |
+| **202 Accepted** | Request accepted for processing, but **not yet completed** | Report exports, bulk data imports, queue processing |
+| **204 No Content** | Succeeded and **no response body** | Successful DELETE; update without needing to return content |
+| **206 Partial Content** | Returns part of the content per a range request | File download with **Range** and **Content-Range** |
 
-### 200, 201, 202 và 204 khác nhau thế nào?
+### How do 200, 201, 202, and 204 differ?
 
-**GET thành công — 200 OK:**
+**Successful GET — 200 OK:**
 
 ~~~http
 GET /orders/742 HTTP/1.1
@@ -75,9 +75,9 @@ ETag: "order-742-v3"
 {"id":"742","status":"paid","total":350000}
 ~~~
 
-Client có thể đọc body theo **Content-Type**, dùng **ETag** để làm việc với cache hoặc cập nhật có điều kiện.
+The client can read the body according to **Content-Type** and use **ETag** for caching or conditional updates.
 
-**Tạo tài nguyên — 201 Created:**
+**Resource creation — 201 Created:**
 
 ~~~http
 HTTP/1.1 201 Created
@@ -87,9 +87,9 @@ Content-Type: application/json
 {"id":"743","status":"pending"}
 ~~~
 
-**201** xác nhận tài nguyên đã được tạo. **Location** giúp client biết URI của tài nguyên mới. Khi thiết kế API, nên quy định rõ URI này và cấu trúc body trong hợp đồng.
+**201** confirms the resource has been created. **Location** lets the client know the URI of the new resource. When designing an API, clearly specify this URI and the body structure in the contract.
 
-**Tác vụ bất đồng bộ — 202 Accepted:**
+**Asynchronous operation — 202 Accepted:**
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -99,39 +99,39 @@ Content-Type: application/json
 {"jobId":"import-91","status":"queued"}
 ~~~
 
-**202** chỉ xác nhận request đã được **chấp nhận để xử lý**; tác vụ có thể thành công hoặc thất bại về sau. API nên cung cấp cách truy vấn trạng thái tác vụ, ví dụ **GET /jobs/import-91**, thay vì để client coi 202 là kết quả nghiệp vụ cuối cùng.
+**202** only confirms the request was **accepted for processing**; the operation may later succeed or fail. The API should provide a way to query operation status, such as **GET /jobs/import-91**, rather than letting the client treat 202 as the final business outcome.
 
-**Xóa thành công — 204 No Content:**
+**Successful deletion — 204 No Content:**
 
 ~~~http
 HTTP/1.1 204 No Content
 ~~~
 
-Phản hồi **204 không được có message body**. Client không nên cố parse JSON từ response rỗng. Tương tự, phương thức **HEAD** chỉ trả phần headers của phản hồi tương ứng, không gửi response body.
+A **204** response **must not contain a message body**. The client should not attempt to parse JSON from an empty response. Similarly, the **HEAD** method returns only the headers of the corresponding response without sending a response body.
 
-## 4. Nhóm 3xx — Chuyển hướng và sử dụng bản lưu cache
+## 4. Class 3xx — Redirection and using cached copies
 
-Nhóm **3xx** cho biết client cần thực hiện thêm bước để hoàn thành việc truy xuất. Không phải mọi mã 3xx đều chuyển sang một địa chỉ khác: **304 Not Modified** đặc biệt liên quan đến cache.
+The **3xx** class indicates that the client needs to take further action to complete retrieval. Not every 3xx code points to a different address: **304 Not Modified** specifically relates to caching.
 
-| Mã | Ý nghĩa | Ghi chú quan trọng |
+| Code | Meaning | Important notes |
 | --- | --- | --- |
-| **301 Moved Permanently** | Tài nguyên đã chuyển lâu dài | Client có thể cập nhật URL; lịch sử xử lý method ở một số client có thể thay đổi POST thành GET |
-| **302 Found** | Tài nguyên tạm ở URL khác | Không dùng khi yêu cầu bảo toàn chắc chắn method/body của request |
-| **303 See Other** | Lấy kết quả ở URI khác bằng GET (hoặc HEAD) | Hữu ích sau POST để truy xuất trang/trạng thái kết quả |
-| **304 Not Modified** | Biểu diễn đã lưu vẫn hợp lệ với request có điều kiện | Dùng bản cache; **không có response body** |
-| **307 Temporary Redirect** | Chuyển hướng tạm thời, **giữ nguyên method và body** | Hữu ích khi chuyển nơi tiếp nhận PUT/POST tạm thời |
-| **308 Permanent Redirect** | Chuyển hướng lâu dài, **giữ nguyên method và body** | Hữu ích khi thay đổi endpoint nhưng cần giữ ngữ nghĩa request |
+| **301 Moved Permanently** | Resource moved permanently | Client may update the URL; historical method handling in some clients may change POST to GET |
+| **302 Found** | Resource temporarily at another URL | Do not use when method/body preservation must be guaranteed |
+| **303 See Other** | Retrieve the result at another URI using GET (or HEAD) | Useful after POST to retrieve a result/status page |
+| **304 Not Modified** | Stored representation is still valid for the conditional request | Use cached copy; **no response body** |
+| **307 Temporary Redirect** | Temporary redirect, **preserving method and body** | Useful when temporarily redirecting PUT/POST receivers |
+| **308 Permanent Redirect** | Permanent redirect, **preserving method and body** | Useful when changing endpoints while keeping request semantics |
 
-Ví dụ đổi endpoint:
+Endpoint change example:
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
 Location: https://api.example.com/v2/orders/742
 ~~~
 
-Nếu client đang gửi **PUT**, mã **308** yêu cầu client giữ nguyên method khi gửi tới URL mới. Với **301/302**, nhiều client có hành vi lịch sử chuyển một số POST sang GET; vì vậy **307/308** là lựa chọn rõ ràng hơn khi phải bảo toàn method và body.
+If the client is sending **PUT**, **308** requires the client to keep the same method when sending to the new URL. With **301/302**, many clients have historical behavior that converts some POSTs to GET; therefore **307/308** are clearer choices when method and body must be preserved.
 
-Ví dụ kiểm tra cache bằng ETag:
+Cache validation example with ETag:
 
 ~~~http
 GET /catalog HTTP/1.1
@@ -143,43 +143,43 @@ ETag: "catalog-v12"
 Cache-Control: private, max-age=60
 ~~~
 
-**304** có nghĩa client có thể dùng lại representation đã lưu hợp lệ theo cơ chế HTTP caching; server không gửi lại dữ liệu. Cách này giúp **giảm băng thông và thời gian truyền**. 304 chỉ phù hợp với **conditional GET/HEAD** theo điều kiện cache, không phải thông báo chung rằng bản ghi nghiệp vụ “không thay đổi”.
+**304** means the client can reuse a valid stored representation under HTTP caching mechanisms; the server does not resend the data. This helps **reduce bandwidth and transfer time**. 304 is only appropriate for **conditional GET/HEAD** under cache conditions, not as a general notification that a business record “has not changed”.
 
-Với API tích hợp, client cần kiểm soát tự động chuyển hướng, đặc biệt khi **Location** trỏ sang host khác. Không tự ý chuyển **Authorization** hoặc thông tin nhạy cảm sang đích không được tin cậy. Việc thay đổi endpoint hoặc phiên bản API cũng nên được quản lý rõ ràng, không chỉ dựa vào redirect.
+For integration APIs, clients should control automatic redirection, especially when **Location** points to a different host. Do not blindly forward **Authorization** or sensitive data to untrusted targets. Endpoint or API version changes should also be managed explicitly, not solely through redirects.
 
-## 5. Nhóm 4xx — Request không đáp ứng được điều kiện của API
+## 5. Class 4xx — Request does not meet API conditions
 
-Các mã **4xx** nói rằng request hiện tại không thể được đáp ứng vì cú pháp, dữ liệu, xác thực, phân quyền, giới hạn hoặc trạng thái tài nguyên. Client thường phải **thay đổi điều gì đó** trước khi gửi lại; gửi lại y nguyên ngay lập tức phần lớn không giúp ích.
+**4xx** codes state that the current request cannot be fulfilled due to syntax, data, authentication, authorization, limits, or resource state. The client typically must **change something** before resending; immediately resending the exact same request rarely helps.
 
-| Mã | Ý nghĩa | Trường hợp sử dụng |
+| Code | Meaning | Use case |
 | --- | --- | --- |
-| **400 Bad Request** | Request lỗi cú pháp hoặc không hợp lệ ở cấp đầu vào | JSON sai cú pháp, thiếu tham số bắt buộc |
-| **401 Unauthorized** | Request thiếu thông tin xác thực hợp lệ | Thiếu token, token không hợp lệ; thường kèm **WWW-Authenticate** |
-| **403 Forbidden** | Server hiểu request nhưng từ chối cho phép | Tài khoản đã xác thực nhưng không đủ quyền |
-| **404 Not Found** | Không tìm thấy tài nguyên hoặc không muốn tiết lộ sự tồn tại | GET tài nguyên không có; có thể dùng để che giấu tài nguyên bị hạn chế |
-| **405 Method Not Allowed** | Method được hiểu nhưng không được hỗ trợ ở tài nguyên này | PUT vào endpoint chỉ cho GET; phải có header **Allow** |
-| **408 Request Timeout** | Server không nhận đủ request từ client trong thời gian chờ | Client gửi request quá chậm hoặc kết nối bị gián đoạn |
-| **409 Conflict** | Request xung đột với trạng thái hiện tại của tài nguyên | Tạo bản ghi trùng khóa nghiệp vụ; chuyển trạng thái không hợp lệ |
-| **410 Gone** | Tài nguyên từng tồn tại và không còn được cung cấp | Endpoint/tài nguyên bị loại bỏ có chủ đích |
-| **412 Precondition Failed** | Điều kiện trong request không được thỏa mãn | **If-Match** không khớp ETag khi cập nhật |
-| **413 Content Too Large** | Request content vượt giới hạn server chấp nhận | Upload vượt kích thước tối đa |
-| **415 Unsupported Media Type** | Định dạng nội dung request không được hỗ trợ | Gửi XML tới endpoint chỉ nhận JSON |
-| **422 Unprocessable Content** | Cú pháp và kiểu nội dung hợp lệ nhưng nội dung không thể xử lý theo ngữ nghĩa | Số lượng âm, ngày kết thúc trước ngày bắt đầu |
-| **429 Too Many Requests** | Bên gọi vượt giới hạn tần suất | API rate limiting; có thể kèm **Retry-After** |
+| **400 Bad Request** | Malformed request syntax or invalid input-level request | Malformed JSON, missing required query parameter |
+| **401 Unauthorized** | Request lacks valid authentication credentials | Missing token, invalid token; usually accompanied by **WWW-Authenticate** |
+| **403 Forbidden** | Server understood the request but refuses to authorize it | Authenticated account lacks sufficient permissions |
+| **404 Not Found** | Resource not found or server refuses to disclose existence | GET on nonexistent resource; can be used to hide restricted resources |
+| **405 Method Not Allowed** | Method is known but not supported on this resource | PUT to a GET-only endpoint; must include **Allow** header |
+| **408 Request Timeout** | Server did not receive the complete request within its wait time | Client sends request too slowly or connection stalls |
+| **409 Conflict** | Request conflicts with the current state of the resource | Creating a record with duplicate business key; invalid state transition |
+| **410 Gone** | Resource previously existed and is no longer available | Endpoint/resource intentionally removed |
+| **412 Precondition Failed** | Precondition given in the request evaluated to false | **If-Match** does not match ETag on update |
+| **413 Content Too Large** | Request content exceeds server-accepted limits | Upload exceeds maximum size |
+| **415 Unsupported Media Type** | Request content format is not supported | Sending XML to a JSON-only endpoint |
+| **422 Unprocessable Content** | Syntax and content type are valid, but content cannot be processed semantically | Negative quantity, end date before start date |
+| **429 Too Many Requests** | Caller exceeded rate limit | API rate limiting; may include **Retry-After** |
 
-### Phân biệt các mã dễ nhầm
+### Distinguishing commonly confused codes
 
-**400 và 422:** Khi JSON lỗi cú pháp, **400** phù hợp. Khi JSON đọc được nhưng các trường mâu thuẫn quy tắc kiểm tra dữ liệu, **422** thường rõ nghĩa hơn. Các API có thể quy ước dùng 400 cho cả hai; điều quan trọng là nhất quán và mô tả được nguyên nhân trong hợp đồng.
+**400 and 422:** When JSON has syntax errors, **400** is appropriate. When JSON is parseable but fields violate validation rules, **422** is often clearer. APIs may standardize on 400 for both; what matters is consistency and documenting the cause in the contract.
 
-**401 và 403:** **401** liên quan đến **xác thực**; dù tên tiếng Anh là “Unauthorized”, đây là tín hiệu client cần thông tin xác thực hợp lệ. **403** liên quan đến **từ chối quyền thực hiện**; đăng nhập lại chưa chắc giải quyết được. Khi trả 401, server cần cung cấp **WWW-Authenticate** theo cơ chế xác thực áp dụng.
+**401 and 403:** **401** relates to **authentication**; despite the English name “Unauthorized”, it signals the client needs valid authentication credentials. **403** relates to **refusing permission**; re-authenticating will not necessarily resolve it. When returning 401, the server must provide **WWW-Authenticate** for the applicable authentication scheme.
 
-**404 và 410:** **404** không xác nhận tài nguyên từng tồn tại hay sẽ tồn tại về sau. **410** nói rõ tài nguyên đã không còn khả dụng, thường khi server biết việc loại bỏ mang tính lâu dài.
+**404 and 410:** **404** does not confirm whether a resource ever existed or will exist in the future. **410** explicitly states the resource is no longer available, typically when the server knows the removal is permanent.
 
-**409 và 412:** **409** phù hợp xung đột trạng thái nghiệp vụ nói chung. **412** phù hợp khi một **điều kiện HTTP do client đặt ra** (ví dụ **If-Match**) thất bại. Dùng 412 cùng ETag giúp tránh ghi đè thay đổi của hệ thống khác.
+**409 and 412:** **409** fits general business state conflicts. **412** fits when a **client-supplied HTTP precondition** (such as **If-Match**) fails. Using 412 with ETag helps prevent overwriting another system's changes.
 
-**429 và 503:** **429** là giới hạn số lượng request áp dụng cho bên gọi; **503** là dịch vụ tạm thời chưa sẵn sàng. Cả hai có thể cung cấp **Retry-After**, nhưng cách vận hành và thông điệp khắc phục khác nhau.
+**429 and 503:** **429** is a request rate limit applied to the caller; **503** means the service is temporarily unavailable. Both may provide **Retry-After**, but operational causes and remediation messages differ.
 
-### Ví dụ lỗi có cấu trúc
+### Structured error example
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -195,29 +195,29 @@ X-Request-ID: req-8f13
 }
 ~~~
 
-Đây là ví dụ theo cách biểu diễn lỗi **Problem Details for HTTP APIs** (RFC 9457). Trường **type** xác định loại lỗi, **title** mô tả ngắn, **detail** giải thích tình huống, **status** phản ánh mã phản hồi và **instance** nhận diện trường hợp lỗi cụ thể. **X-Request-ID** là một header theo quy ước triển khai, hữu ích để đối chiếu logs nhưng không phải header HTTP bắt buộc. Tránh đưa stack trace, token hoặc dữ liệu nhạy cảm vào lỗi trả cho client.
+This is an example of the **Problem Details for HTTP APIs** representation (RFC 9457). The **type** field identifies the error type, **title** provides a short summary, **detail** explains the situation, **status** reflects the response code, and **instance** identifies the specific occurrence. **X-Request-ID** is an implementation convention header useful for log correlation, not a mandatory HTTP header. Avoid exposing stack traces, tokens, or sensitive data in error responses returned to clients.
 
-## 6. Nhóm 5xx — Server hoặc hệ thống phụ trợ không hoàn tất request
+## 6. Class 5xx — Server or backend failed to complete the request
 
-Các mã **5xx** cho biết server, gateway hoặc proxy gặp lỗi khi đáp ứng một request có thể hợp lệ. Trong hệ thống tích hợp, cần phân biệt lỗi ứng dụng với lỗi giao tiếp giữa các dịch vụ.
+**5xx** codes indicate that the server, gateway, or proxy encountered an error while fulfilling a potentially valid request. In integrated systems, it is important to distinguish application errors from inter-service communication errors.
 
-| Mã | Ý nghĩa | Ví dụ |
+| Code | Meaning | Example |
 | --- | --- | --- |
-| **500 Internal Server Error** | Server gặp tình huống bất ngờ chưa xử lý được | Lỗi logic, ngoại lệ không được xử lý |
-| **501 Not Implemented** | Server không hỗ trợ chức năng cần để thực hiện request | Không hỗ trợ method hoặc chức năng HTTP được yêu cầu |
-| **502 Bad Gateway** | Gateway/proxy nhận phản hồi không hợp lệ từ upstream | API gateway nhận response lỗi giao thức từ dịch vụ sau |
-| **503 Service Unavailable** | Dịch vụ tạm thời không thể phục vụ | Bảo trì, quá tải, cạn tài nguyên; có thể kèm **Retry-After** |
-| **504 Gateway Timeout** | Gateway/proxy không nhận được phản hồi upstream kịp hạn | Dịch vụ phụ trợ phản hồi quá chậm |
+| **500 Internal Server Error** | Server encountered an unexpected condition it could not handle | Logic bug, unhandled exception |
+| **501 Not Implemented** | Server does not support the functionality required to fulfill the request | Unsupported HTTP method or required capability |
+| **502 Bad Gateway** | Gateway/proxy received an invalid response from upstream | API gateway received a protocol-invalid response from downstream service |
+| **503 Service Unavailable** | Service is temporarily unable to handle requests | Maintenance, overload, resource exhaustion; may include **Retry-After** |
+| **504 Gateway Timeout** | Gateway/proxy did not receive a timely response from upstream | Downstream service responded too slowly |
 
-### Những phân biệt hữu ích khi vận hành
+### Useful operational distinctions
 
-- **500** thường cho biết server đã gặp lỗi xử lý chung; cần tra logs/trace và sửa nguyên nhân.
-- **502** cho biết thành phần đóng vai trò gateway/proxy nhận phản hồi upstream không hợp lệ; **504** cho biết gateway/proxy **chờ upstream quá lâu**.
-- **503** gợi ý tình trạng tạm thời; **Retry-After** có thể chỉ thời gian chờ được đề xuất.
-- **405** là method không được phép **ở tài nguyên được gọi**; **501** là server **không triển khai** chức năng cần thiết để đáp ứng request.
-- **408** mô tả việc server không nhận đủ request từ phía client đúng hạn; **504** mô tả gateway/proxy chờ phản hồi từ upstream quá hạn.
+- **500** typically indicates a general server processing error; check logs/traces and fix the root cause.
+- **502** means a component acting as a gateway/proxy received an invalid upstream response; **504** means the gateway/proxy **waited too long for upstream**.
+- **503** suggests a temporary condition; **Retry-After** may indicate a suggested wait time.
+- **405** is a method not allowed **on the target resource**; **501** is when the server **does not implement** the functionality needed to fulfill the request.
+- **408** describes the server not receiving the complete request from the client in time; **504** describes a gateway/proxy timing out waiting for an upstream response.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -232,94 +232,94 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Trong ví dụ này, **Retry-After: 30** đề xuất chờ **30 giây** trước khi thử lại. Header này cũng có thể chứa một thời điểm HTTP-date. Client cần tuân thủ giới hạn thử lại, timeout và chính sách của API.
+In this example, **Retry-After: 30** suggests waiting **30 seconds** before retrying. This header may also contain an HTTP-date timestamp. Clients must respect retry limits, timeouts, and API policies.
 
-## 7. Ghép status code với response headers và body
+## 7. Pairing status codes with response headers and body
 
-Chỉ một con số không đủ làm hợp đồng giao tiếp rõ ràng. Status, headers và body phải **nhất quán**.
+A number alone is not enough for a clear communication contract. Status, headers, and body must be **consistent**.
 
-| Thành phần | Câu hỏi nó trả lời | Ví dụ |
+| Component | Question it answers | Example |
 | --- | --- | --- |
-| **Status code** | Kết quả xử lý request thuộc loại nào? | **201**, **404**, **503** |
-| **Content-Type** | Body dùng định dạng nào? | **application/json**, **application/problem+json** |
-| **Location** | Tài nguyên mới hoặc đích chuyển hướng ở đâu? | **/orders/743**, URL của endpoint mới |
-| **Cache-Control** | Response được cache như thế nào? | **private, max-age=60**, **no-store** |
-| **ETag**, **Last-Modified** | Phiên bản/đặc điểm giúp kiểm tra điều kiện và cache | **ETag: "catalog-v12"** |
-| **Vary** | Request header nào làm thay đổi representation để cache phân biệt? | **Vary: Accept-Language** |
-| **WWW-Authenticate** | Client cần áp dụng cơ chế xác thực nào? | Bearer challenge trong response **401** |
-| **Allow** | Method nào được cho phép trên tài nguyên? | **Allow: GET, HEAD** trong **405** |
-| **Retry-After** | Khi nào nên thử lại nếu phù hợp? | **30** giây với **429/503** |
-| **Request/correlation ID** | Đối chiếu một request qua logs và các hệ thống | **X-Request-ID** theo quy ước nội bộ |
+| **Status code** | What kind of outcome did the request have? | **201**, **404**, **503** |
+| **Content-Type** | What format is the body using? | **application/json**, **application/problem+json** |
+| **Location** | Where is the new resource or redirect target? | **/orders/743**, URL of new endpoint |
+| **Cache-Control** | How may the response be cached? | **private, max-age=60**, **no-store** |
+| **ETag**, **Last-Modified** | Version/characteristics for conditional checks and caching | **ETag: "catalog-v12"** |
+| **Vary** | Which request headers change the representation for cache differentiation? | **Vary: Accept-Language** |
+| **WWW-Authenticate** | Which authentication scheme must the client apply? | Bearer challenge in a **401** response |
+| **Allow** | Which methods are allowed on the resource? | **Allow: GET, HEAD** in **405** |
+| **Retry-After** | When should a retry be attempted if appropriate? | **30** seconds for **429/503** |
+| **Request/correlation ID** | Correlating a request across logs and systems | **X-Request-ID** by internal convention |
 
-Khi thiết kế API, cần tránh các mâu thuẫn phổ biến:
+When designing an API, avoid common contradictions:
 
-1. Trả **200 OK** nhưng body lại là **{"success": false, "error": "..."}** cho một lỗi request: client, monitoring và gateway sẽ dễ hiểu sai kết quả HTTP.
-2. Trả **204 No Content** nhưng vẫn gửi JSON body: vi phạm ngữ nghĩa response rỗng.
-3. Trả **201 Created** nhưng không nêu rõ cách client xác định tài nguyên đã tạo: khiến luồng tích hợp khó tiếp tục.
-4. Trả **202 Accepted** nhưng không có cơ chế xem tiến trình hoặc kết quả cuối: client không biết tác vụ đã thành công hay thất bại.
-5. Trả **429** hoặc **503** mà mọi client đều retry đồng loạt, vô hạn: có thể khiến hệ thống quá tải hơn.
+1. Returning **200 OK** with body **{"success": false, "error": "..."}** for a failed request: clients, monitoring, and gateways will misinterpret the HTTP outcome.
+2. Returning **204 No Content** while still sending a JSON body: violates empty-response semantics.
+3. Returning **201 Created** without clearly indicating how the client identifies the created resource: makes integration flows hard to continue.
+4. Returning **202 Accepted** with no way to check progress or final outcome: the client cannot tell whether the task succeeded or failed.
+5. Returning **429** or **503** where all clients retry simultaneously and indefinitely: can overload the system further.
 
-**Body có thể vắng mặt** ngay cả khi request thành công. Với **HEAD**, **204** và **304**, client phải tuân thủ quy tắc không có response body. Ngược lại, với nhiều lỗi **4xx/5xx**, body có cấu trúc giúp lập trình viên và hệ thống tự động xác định nguyên nhân và cách xử lý.
+**The body may be absent** even when a request succeeds. With **HEAD**, **204**, and **304**, clients must obey the no-response-body rule. Conversely, for many **4xx/5xx** errors, a structured body helps developers and automated systems determine the cause and remediation.
 
-## 8. Chọn status code theo từng tình huống tích hợp
+## 8. Choosing status codes by integration scenario
 
-Giả sử xây dựng API đơn hàng cho hệ thống bán hàng và kho. Cùng một endpoint có thể trả những mã khác nhau:
+Suppose we are building an orders API for a sales and warehouse system. The same endpoint can return different codes:
 
-| Tình huống | Response phù hợp | Ý nghĩa với hệ thống gọi |
+| Scenario | Appropriate response | Meaning to the calling system |
 | --- | --- | --- |
-| GET đơn hàng tồn tại | **200 OK** kèm dữ liệu | Hiển thị/xử lý đơn hàng |
-| POST tạo đơn hàng hoàn tất | **201 Created** và **Location** | Lưu ID/URI đơn hàng |
-| POST yêu cầu đồng bộ kho bất đồng bộ | **202 Accepted** và URI tác vụ | Theo dõi tiến trình |
-| DELETE đơn hàng thành công, không trả dữ liệu | **204 No Content** | Không parse body |
-| GET đơn hàng không có | **404 Not Found** | Kiểm tra ID hoặc luồng đã xóa |
-| POST thiếu trường bắt buộc | **400 Bad Request** | Bổ sung đầu vào |
-| POST dữ liệu hợp lệ về cú pháp nhưng số lượng âm | **422 Unprocessable Content** | Sửa dữ liệu nghiệp vụ |
-| PUT yêu cầu ETag cũ với **If-Match** | **412 Precondition Failed** | Đọc lại phiên bản trước khi cập nhật |
-| Gọi quá tần suất quy định | **429 Too Many Requests** | Giảm tốc, tuân thủ giới hạn |
-| Gateway chờ dịch vụ kho quá lâu | **504 Gateway Timeout** | Xác minh kết quả trước khi thử lại nếu có side effect |
+| GET an existing order | **200 OK** with data | Display/process the order |
+| POST creating an order completes | **201 Created** and **Location** | Store order ID/URI |
+| POST requesting asynchronous inventory sync | **202 Accepted** and task URI | Track progress |
+| DELETE order succeeds, no data returned | **204 No Content** | Do not parse body |
+| GET a nonexistent order | **404 Not Found** | Check ID or deletion flow |
+| POST missing required field | **400 Bad Request** | Supply missing input |
+| POST syntactically valid data with negative quantity | **422 Unprocessable Content** | Fix business data |
+| PUT with stale ETag in **If-Match** | **412 Precondition Failed** | Re-read version before updating |
+| Exceeding allowed call rate | **429 Too Many Requests** | Throttle down, respect limits |
+| Gateway waits too long for warehouse service | **504 Gateway Timeout** | Verify outcome before retrying if there are side effects |
 
-Một cách lựa chọn thực tế:
+A practical selection approach:
 
-1. **Xác định request có hợp lệ và được phép không.** Nếu không, chọn **4xx** cụ thể theo nguyên nhân.
-2. **Nếu request thành công, xác định mức độ hoàn tất.** Trả **201** khi đã tạo xong tài nguyên, **202** khi chỉ nhận xử lý, **204** khi không có body, **200** khi có kết quả thông thường.
-3. **Nếu client cần truy cập nơi khác hoặc dùng cache**, cân nhắc **3xx** và cung cấp các metadata liên quan.
-4. **Nếu server/gateway gặp sự cố**, chọn **5xx** phản ánh đúng loại lỗi, đồng thời ghi nhận và theo dõi nguyên nhân trong hệ thống vận hành.
+1. **Determine whether the request is valid and permitted.** If not, pick a specific **4xx** based on the cause.
+2. **If the request succeeded, determine the level of completion.** Return **201** when resource creation finished, **202** when only accepted for processing, **204** when there is no body, **200** when returning a normal result.
+3. **If the client should access another location or use cache**, consider **3xx** and provide the relevant metadata.
+4. **If the server/gateway encountered an error**, select a **5xx** reflecting the error type while logging and tracking the cause in operations.
 
-## 9. Status code ảnh hưởng đến bảo mật, độ tin cậy và hiệu năng thế nào?
+## 9. How status codes affect security, reliability, and performance
 
-### Bảo mật
+### Security
 
-**401/403** giúp client phân biệt xác thực với phân quyền và thiết kế luồng truy cập đúng. Trong một số trường hợp, API được phép trả **404** để tránh tiết lộ tài nguyên thuộc người khác. Body lỗi không nên chứa thông tin nhạy cảm, tên bảng dữ liệu nội bộ hoặc stack trace. Khi dùng **3xx**, chỉ theo redirect đến đích đáng tin cậy và kiểm soát việc chuyển tiếp credentials.
+**401/403** help clients distinguish authentication from authorization and design proper access flows. In some cases, an API may return **404** to avoid disclosing resources belonging to others. Error bodies should not include sensitive data, internal database table names, or stack traces. When using **3xx**, follow redirects only to trusted destinations and control credential forwarding.
 
-### Độ tin cậy
+### Reliability
 
-Không phải mọi **5xx** đều an toàn để gửi lại request ngay. Với **GET** hoặc thao tác idempotent, có thể áp dụng retry giới hạn, **exponential backoff** và **jitter** khi gặp sự cố tạm thời. Với **POST tạo đơn hàng/thanh toán**, nếu timeout hoặc nhận **502/504**, server phía sau **có thể đã xử lý thành công** dù client không nhìn thấy kết quả; retry mù quáng có nguy cơ tạo giao dịch trùng.
+Not every **5xx** is safe to retry immediately. For **GET** or idempotent operations, bounded retries with **exponential backoff** and **jitter** can be used for transient failures. For **POST order creation/payment**, if a timeout occurs or **502/504** is received, the backend server **may have already succeeded** even though the client did not see the result; blind retries risk creating duplicate transactions.
 
-API nên định nghĩa **idempotency key** cho thao tác tạo/giao dịch quan trọng nếu cần chống lặp, và client nên tra cứu trạng thái giao dịch trước khi retry. Cần đặt timeout phù hợp, số lần retry tối đa và cân nhắc **Retry-After** khi server cung cấp. **4xx** như **400/401/403/422** thường yêu cầu sửa request hoặc quyền truy cập, không tự retry vô hạn; **429** là ngoại lệ phổ biến vì có thể thử lại sau khi giảm tốc.
+The API should define an **idempotency key** for critical create/transaction operations when deduplication is needed, and the client should query transaction status before retrying. Configure appropriate timeouts, maximum retry counts, and respect **Retry-After** when provided by the server. **4xx** codes such as **400/401/403/422** usually require fixing the request or access permissions, not infinite auto-retries; **429** is a common exception because retrying after throttling down is appropriate.
 
-### Hiệu năng và khả năng quan sát
+### Performance and observability
 
-**ETag + 304** giúp tiết kiệm băng thông; **206** hữu ích cho tải từng phần; **202** giúp xử lý tác vụ lâu mà không giữ kết nối HTTP đồng bộ quá lâu. Nên thống kê tỷ lệ **2xx/4xx/5xx**, latency và các mã lỗi cụ thể theo endpoint. Một đợt tăng **429** thường gợi ý giới hạn lưu lượng; **502/504** có thể gợi ý lỗi hoặc độ trễ upstream; **500** cần điều tra phía server. Dùng correlation ID để lần theo một luồng tích hợp nhiều dịch vụ.
+**ETag + 304** saves bandwidth; **206** is useful for partial downloads; **202** enables long-running tasks without holding synchronous HTTP connections open too long. Track **2xx/4xx/5xx** ratios, latency, and specific error codes per endpoint. A spike in **429** often suggests traffic limits; **502/504** may indicate upstream errors or latency; **500** requires server-side investigation. Use correlation IDs to trace a multi-service integration flow.
 
-## 10. Checklist trước khi công bố hợp đồng API
+## 10. Pre-publication API contract checklist
 
-- Mỗi operation có danh sách mã thành công và lỗi **cụ thể**, kèm tình huống phát sinh.
-- **201** có cách nhận biết tài nguyên đã tạo; **202** có cách theo dõi kết quả cuối; **204** không có body.
-- Mỗi lỗi **4xx/5xx** có mẫu response nhất quán, lý do đủ rõ để client xử lý và không rò rỉ dữ liệu nhạy cảm.
-- Các headers đặc thù được mô tả: **Location**, **WWW-Authenticate**, **Allow**, **Retry-After**, **ETag**, **Cache-Control**.
-- Client phân biệt lỗi cần sửa request với lỗi có thể retry; có giới hạn retry và cơ chế tránh thao tác trùng.
-- Tài liệu, ví dụ và kiểm thử phản ánh đúng status thực tế, không gói mọi kết quả vào **200 OK**.
+- Each operation has a **specific** list of success and error codes along with the conditions that trigger them.
+- **201** provides a way to identify the created resource; **202** provides a way to track the final outcome; **204** has no body.
+- Each **4xx/5xx** error has a consistent response template, clear enough reason for client handling, and leaks no sensitive data.
+- Specialized headers are documented: **Location**, **WWW-Authenticate**, **Allow**, **Retry-After**, **ETag**, **Cache-Control**.
+- Clients distinguish errors requiring request fixes from retryable errors; retry limits and duplicate-prevention mechanisms are in place.
+- Documentation, examples, and tests reflect actual statuses instead of wrapping every outcome in **200 OK**.
 
-## 11. Tự kiểm tra hiểu biết
+## 11. Self-check questions
 
-1. API nhận yêu cầu tạo báo cáo, đưa vào hàng đợi và trả ngay. Nên chọn **201**, **202** hay **204**? Vì sao?
-2. Client có ETag của danh mục; server xác nhận nội dung chưa đổi. Status nào giúp tiết kiệm tải dữ liệu?
-3. Token hết hạn và tài khoản không có quyền đọc tài nguyên khác nhau thế nào giữa **401** và **403**?
-4. Một gateway chờ hệ thống kho quá thời hạn: **408**, **502** hay **504** phù hợp nhất?
-5. Sau khi POST thanh toán bị timeout, vì sao không nên retry ngay nếu chưa có cơ chế chống trùng hoặc kiểm tra trạng thái?
+1. An API receives a report generation request, puts it into a queue, and returns immediately. Should you choose **201**, **202**, or **204**? Why?
+2. A client has the catalog's ETag; the server confirms the content has not changed. Which status saves data transfer?
+3. How do an expired token and an account lacking permission to read a resource differ between **401** and **403**?
+4. A gateway waits on the inventory system beyond its timeout: is **408**, **502**, or **504** most appropriate?
+5. After a payment POST times out, why shouldn't you retry immediately without deduplication or a status check?
 
-**Gợi ý đáp án:** (1) **202** vì chưa hoàn tất; (2) **304** với conditional GET hợp lệ; (3) **401** là vấn đề xác thực, **403** là từ chối quyền; (4) **504**; (5) request đầu có thể đã tạo giao dịch dù phản hồi bị mất.
+**Answer hints:** (1) **202** because it has not completed; (2) **304** with a valid conditional GET; (3) **401** is an authentication issue, **403** is a permission refusal; (4) **504**; (5) the initial request may have already created the transaction even though the response was lost.
 
 ---
 
-**Ghi nhớ:** Đọc mã HTTP theo **nhóm** để định hướng xử lý, rồi đọc **mã cụ thể** để hiểu chính xác kết quả. Một API tích hợp tốt phối hợp **status code + headers + body** thành hợp đồng rõ ràng, giúp client xử lý đúng, retry an toàn, quan sát được lỗi và tối ưu truyền dữ liệu.
+**Takeaway:** Read HTTP codes by **class** to orient handling, then read the **specific code** to understand the exact outcome. A well-designed integration API coordinates **status code + headers + body** into a clear contract, enabling clients to handle responses properly, retry safely, observe errors, and optimize data transfer.

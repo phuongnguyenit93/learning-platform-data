@@ -1,57 +1,57 @@
-# Chia sẻ cache giữa các job và tránh phụ thuộc cache để bảo đảm tính đúng
+# Sharing Caches Between Jobs Without Relying on Cache for Correctness
 
-Cache giúp rút ngắn thời gian build image bằng cách tái sử dụng layer đã tạo, package đã tải hoặc kết quả biên dịch từ lần chạy trước. Trong CI/CD, các job thường chạy trên runner hoặc builder khác nhau, vì vậy chia sẻ cache có thể giảm thời gian tải dependency và build lại. Tuy nhiên, cache là dữ liệu tối ưu hiệu năng, không phải đầu vào có thẩm quyền của artifact. Một build đúng phải vẫn chạy được khi cache rỗng, bị xóa, hết hạn, không tương thích hoặc được tạo bởi một job khác.
+Caching shortens image build times by reusing previously built layers, downloaded packages, or compilation outputs from prior runs. In CI/CD, jobs often run on different runners or builders, so sharing caches can cut dependency download and rebuild overhead. However, a cache is a performance optimization, not an authoritative artifact input. A correct build must still succeed when the cache is empty, deleted, expired, incompatible, or populated by another job.
 
-Để chia sẻ cache an toàn, cần phân biệt cache layer của BuildKit với cache mount mutable của công cụ build; chọn khóa cache theo dự án, target, kiến trúc và trust domain; xử lý ghi đồng thời; kiểm tra tính toàn vẹn dependency; và không để cache quyết định phiên bản phần mềm cuối cùng. Cache miss chỉ nên làm build chậm hơn. Cache hit cũng không được phép bỏ qua việc khai báo đầu vào, xác minh artifact hoặc kiểm tra bảo mật.
+To share caches safely, separate BuildKit layer caches from mutable build tool cache mounts; scope cache keys by project, target, architecture, and trust domain; handle concurrent writes; verify dependency integrity; and never let the cache dictate the final software versions. A cache miss should only make a build slower. Likewise, a cache hit must never bypass input declarations, artifact verification, or security checks.
 
-Trong chương **Đưa image vào quy trình tích hợp và phân phối liên tục**, người học tìm hiểu cách tổ chức build image, tái sử dụng kết quả giữa các job và giữ cho pipeline có thể tái lập. Nội dung thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, nơi người học thực hành xây dựng, phân phối và chạy image, quản lý network, storage, tài nguyên, bảo mật và vòng đời triển khai.
+In the **Integrating Images into Continuous Integration and Delivery** chapter, learners explore how to structure image builds, reuse outputs across jobs, and keep pipelines repeatable. This content belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, where learners practice building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle.
 
-## 1. Cache trong pipeline image giải quyết vấn đề gì?
+## 1. What Problems Does Caching Solve in an Image Pipeline?
 
-Một lần build image có thể tải base image, cài package hệ điều hành, tải dependency ứng dụng, biên dịch mã nguồn, chạy test và đóng gói artifact. Nếu mỗi job phải làm lại tất cả, thời gian chờ và lưu lượng registry/package repository tăng lên.
+An image build may pull base images, install OS packages, download application dependencies, compile source code, run tests, and package artifacts. Repeating all of that on every job increases wait times and traffic to registries and package repositories.
 
-Các loại cache thường gặp:
+Common cache types:
 
-- BuildKit layer cache: tái sử dụng kết quả instruction khi đầu vào liên quan không thay đổi theo quy tắc cache.
-- BuildKit cache mount: giữ thư mục cache mà package manager hoặc compiler có thể dùng lại giữa các lần thực thi build.
-- External build cache: lưu cache BuildKit ở registry hoặc backend CI để job khác có thể import.
-- CI dependency cache: lưu package download hoặc thư mục công cụ theo cache key của nền tảng CI.
-- Compiler cache: lưu object file hoặc kết quả biên dịch có thể tái sử dụng khi source và toolchain tương thích.
+- BuildKit layer cache: reuses instruction results when relevant inputs have not changed according to cache rules.
+- BuildKit cache mount: preserves a cache directory that package managers or compilers can reuse across build executions.
+- External build cache: stores BuildKit caches in a registry or CI backend so other jobs can import them.
+- CI dependency cache: stores downloaded packages or tool directories under a CI platform cache key.
+- Compiler cache: stores object files or compilation results reusable when source and toolchains are compatible.
 
-Các loại cache có vòng đời và quy tắc invalidation khác nhau. Không nên gọi chung tất cả là Docker cache rồi áp dụng cùng một cách xóa, chia sẻ hoặc kiểm tra.
+These cache types have different lifecycles and invalidation rules. Do not lump them all together as "Docker cache" and apply the same clearing, sharing, or inspection logic.
 
-### 1.1. Cache là tối ưu hiệu năng
+### 1.1. Cache Is a Performance Optimization
 
-Một pipeline đúng phải có thể hoàn tất trong các tình huống:
+A correct pipeline must be able to complete in all of these scenarios:
 
-- Job chạy trên runner mới chưa có cache.
-- Cache key thay đổi và không có entry phù hợp.
-- Cache backend tạm thời không truy cập được.
-- Cache bị xóa theo retention policy.
-- Cache đến từ branch hoặc job khác nhưng không được tin cậy.
-- Hai job cùng chạy và cache bị cập nhật đồng thời.
+- A job runs on a fresh runner with no cache.
+- The cache key changes and no matching entry exists.
+- The cache backend is temporarily unreachable.
+- The cache is evicted under a retention policy.
+- The cache comes from another branch or untrusted job.
+- Two jobs run concurrently and update the cache simultaneously.
 
-Nếu thiếu cache khiến build sai, thiếu file bắt buộc hoặc bỏ qua bước tạo artifact, pipeline đang phụ thuộc vào trạng thái ẩn. Cần sửa dependency graph và build instructions để mọi đầu vào cần thiết được khai báo tường minh.
+If a missing cache causes a build to fail, omit required files, or skip artifact generation steps, the pipeline depends on hidden state. Fix the dependency graph and build instructions so all required inputs are declared explicitly.
 
-### 1.2. Cache hit không chứng minh artifact đúng
+### 1.2. A Cache Hit Does Not Prove Artifact Correctness
 
-Cache hit chỉ cho biết công cụ tìm được một kết quả có khóa phù hợp theo quy tắc cache của nó. Nó không tự chứng minh dependency đến từ nguồn đáng tin cậy, toolchain đúng, cache không bị ghi bởi job không đáng tin cậy hoặc artifact đã được kiểm thử và quét. Vẫn cần lockfile, checksum, signature/provenance, test và policy gate tương ứng.
+A cache hit only tells you the tool found an entry with a matching key under its caching rules. It does not prove dependencies came from trusted sources, the toolchain was right, the cache was not poisoned by an untrusted job, or the artifact passed testing and scanning. You still need lockfiles, checksums, signatures/provenance, tests, and policy gates.
 
-## 2. Phân biệt các loại cache
+## 2. Distinguishing Cache Types
 
-| Loại cache | Nội dung | Phạm vi tái sử dụng | Điều cần chú ý |
+| Cache Type | Contents | Reuse Scope | Key Considerations |
 |---|---|---|---|
-| BuildKit layer cache | Kết quả instruction và filesystem layer | Các build có cùng đầu vào theo quy tắc invalidation | Instruction không khai báo đầu vào có thể được tái sử dụng dù nguồn bên ngoài đã đổi |
-| BuildKit cache mount | Thư mục mutable cho package/compiler cache | Những lần build dùng cùng builder/cache mount identity | Không phải layer đầu ra; nội dung có thể cũ hoặc không đầy đủ |
-| Registry cache exporter | Cache record/layer được xuất vào registry | Job hoặc builder khác có thể import | Cần quản lý cache reference, quyền ghi và cạnh tranh cập nhật |
-| CI cache | File/thư mục do nền tảng CI lưu theo key | Job khác trong phạm vi quyền và policy của CI | Cache key, restore key và trust boundary rất quan trọng |
-| Compiler cache | Kết quả compile theo source và toolchain | Các lần compile tương thích | Phải phân biệt cấu hình compiler, flags, platform và dependency |
+| BuildKit layer cache | Instruction results and filesystem layers | Builds sharing identical inputs under invalidation rules | Instructions with undeclared external inputs may be reused even when external sources changed |
+| BuildKit cache mount | Mutable directory for package/compiler caches | Builds sharing the same builder/cache mount identity | Not an output layer; contents may be stale or incomplete |
+| Registry cache exporter | Cache records/layers exported to a registry | Other jobs or builders that can import it | Requires managing cache references, write permissions, and update contention |
+| CI cache | Files/directories saved by CI platform by key | Other jobs within CI permissions and policy scope | Cache keys, restore keys, and trust boundaries are critical |
+| Compiler cache | Compilation outputs keyed by source and toolchain | Compatible compilations | Must differentiate compiler configs, flags, platforms, and dependencies |
 
-### 2.1. BuildKit layer cache
+### 2.1. BuildKit Layer Cache
 
-BuildKit có thể tái sử dụng kết quả instruction khi các yếu tố đầu vào mà nó xét không thay đổi. Với COPY hoặc ADD, nội dung file và metadata liên quan được dùng để xác định cache key. Với RUN, BuildKit không tự chạy lại lệnh chỉ vì dữ liệu trên package repository từ xa đã thay đổi; nếu instruction và đầu vào cache key không đổi, layer cũ có thể được dùng lại.
+BuildKit can reuse instruction outputs when the inputs it tracks remain unchanged. For `COPY` or `ADD`, file contents and relevant metadata determine the cache key. For `RUN`, BuildKit does not automatically re-run the command simply because data on a remote package repository changed; if the instruction and its cache-key inputs are unchanged, the cached layer may be reused.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
@@ -59,11 +59,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl
 COPY . /app
 ~~~
 
-Nếu layer RUN được cache hit, apt-get update không chạy lại. Việc repository có package mới không tự làm cache invalid. Nếu muốn cập nhật package, cần có chính sách cập nhật rõ ràng, thay đổi đầu vào cache có chủ đích hoặc build theo lịch với quy trình kiểm thử phù hợp.
+If the `RUN` layer gets a cache hit, `apt-get update` does not re-execute. Newer packages appearing in the remote repository do not automatically invalidate the cache. If you want updated packages, establish an explicit update policy, intentionally change cache inputs, or schedule builds with proper testing.
 
-### 2.2. BuildKit cache mount
+### 2.2. BuildKit Cache Mount
 
-Cache mount cung cấp thư mục lưu trữ có thể được tái sử dụng bởi lệnh RUN:
+A cache mount provides a storage directory that `RUN` commands can reuse:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -76,13 +76,13 @@ COPY . .
 RUN npm run build
 ~~~
 
-Thư mục /root/.npm là cache của npm. Khi cache mount trống, npm vẫn phải tải package theo lockfile. Khi cache có dữ liệu, npm có thể tải nhanh hơn. Dependency được cài vào filesystem của stage bởi npm ci; cache mount không phải nơi lưu dependency bắt buộc duy nhất của ứng dụng.
+`/root/.npm` is npm's cache. When the cache mount is empty, npm still downloads packages per the lockfile. When warm, npm downloads faster. Dependencies are installed into the stage's filesystem by `npm ci`; the cache mount is not the sole required storage for the application's dependencies.
 
-Cache mount có thể tồn tại trên builder và được dùng lại giữa nhiều build. Không giả định cache mount tự động được export/import giống hệt layer cache qua mọi backend. Cần xác minh khả năng lưu cache mount của builder, runner và phiên bản BuildKit đang dùng.
+Cache mounts can persist on a builder and be reused across builds. Do not assume cache mounts are automatically exported/imported identically to layer caches across every backend. Verify how your builder, runner, and BuildKit version handle cache mount persistence.
 
-### 2.3. External cache
+### 2.3. External Cache
 
-External cache cho phép job import cache từ registry hoặc backend CI. Ví dụ dùng registry:
+External caching allows jobs to import caches from a registry or CI backend. Example using a registry:
 
 ~~~bash
 docker buildx build \
@@ -93,25 +93,25 @@ docker buildx build \
   .
 ~~~
 
---cache-from đọc cache đã xuất trước đó; --cache-to xuất cache của lần build hiện tại. mode=max yêu cầu xuất thêm cache của các stage trung gian so với chế độ chỉ xuất cache cần cho image cuối, tùy backend và phiên bản BuildKit.
+`--cache-from` reads previously exported cache; `--cache-to` exports cache from the current build. `mode=max` requests exporting caches for intermediate stages as well, rather than only layers needed by the final image, depending on the backend and BuildKit version.
 
-Cache reference nên tách biệt với tag image release. Cache là dữ liệu có thể tái tạo và có thể được thay thế; không dùng cache tag làm tag triển khai.
+Cache references should be separate from release image tags. Caches are regenerable, replaceable data; never use a cache tag as a deployment tag.
 
-## 3. Chia sẻ cache giữa các job
+## 3. Sharing Caches Between Jobs
 
-Trong CI, mỗi job có thể chạy trên runner hoặc builder riêng. Có một số cách phổ biến để chia sẻ:
+In CI, each job may run on an isolated runner or builder. Common sharing approaches include:
 
-1. Dùng external cache backend của BuildKit như registry hoặc GitHub Actions cache.
-2. Dùng một builder dùng chung đã được quản lý và giới hạn quyền.
-3. Lưu package cache trong CI cache với key có cấu trúc.
-4. Dùng cache service chuyên dụng cho compiler hoặc dependency manager.
-5. Dùng artifact bất biến để chuyển kết quả build giữa các job thay vì yêu cầu job sau tự tìm lại trong cache.
+1. Using a BuildKit external cache backend such as a registry or GitHub Actions cache.
+2. Using a managed shared builder with restricted permissions.
+3. Storing package caches in CI cache with structured keys.
+4. Using a dedicated caching service for compilers or dependency managers.
+5. Passing immutable artifacts between jobs rather than having downstream jobs rediscover outputs via cache.
 
-Lựa chọn phụ thuộc nền tảng CI, loại cache, kích thước dữ liệu, mức độ tin cậy giữa branch và yêu cầu cách ly.
+The choice depends on your CI platform, cache type, data size, cross-branch trust level, and isolation needs.
 
-### 3.1. External registry cache
+### 3.1. External Registry Cache
 
-Một repository cache riêng có thể phục vụ nhiều job:
+A dedicated cache reference structure can serve multiple jobs:
 
 ~~~text
 registry.example.com/team/orders-api:buildcache-main
@@ -120,13 +120,13 @@ registry.example.com/team/orders-api:buildcache-linux-amd64
 registry.example.com/team/orders-api:buildcache-linux-arm64
 ~~~
 
-Job feature có thể import cache từ main và cache riêng của branch, sau đó export vào cache branch. Job release có thể import cache đã được kiểm soát và xuất cache chuẩn theo chính sách.
+Feature jobs can import caches from `main` plus their branch-specific cache, then export to the branch cache. Release jobs can import controlled caches and export authoritative caches per policy.
 
-Không để mọi branch ghi đè cùng một cache reference nếu chúng chạy đồng thời. Nhiều writer có thể tranh chấp manifest hoặc làm cache reference trỏ tới kết quả cuối cùng của một job khác. Tạo cache ref riêng cho job/branch hoặc serialize bước cập nhật cache chuẩn.
+Do not let all branches overwrite the exact same cache reference concurrently. Multiple writers can race on manifests or point the cache reference to a different job's output. Use separate cache refs per job/branch or serialize updates to authoritative caches.
 
-### 3.2. GitHub Actions cache backend
+### 3.2. GitHub Actions Cache Backend
 
-Với Buildx trong GitHub Actions, backend gha có thể được dùng để import/export cache:
+With Buildx in GitHub Actions, the `gha` backend can import/export cache:
 
 ~~~yaml
 - name: Build and push
@@ -139,75 +139,75 @@ Với Buildx trong GitHub Actions, backend gha có thể được dùng để im
     cache-to: type=gha,mode=max,scope=orders-api-linux-amd64
 ~~~
 
-Backend này phụ thuộc runtime token và cấu hình do GitHub Actions cung cấp; không phải một registry cache phổ quát cho mọi runner. Cần đọc giới hạn dung lượng, retention và rate limit của nền tảng đang dùng. Tách scope cho các image/target/platform để tránh các job ghi đè cache không liên quan.
+This backend relies on runtime tokens and configuration provided by GitHub Actions; it is not a universal registry cache for arbitrary runners. Review storage limits, retention, and rate limits of your platform. Isolate scopes across images, targets, and platforms so jobs do not overwrite unrelated caches.
 
-### 3.3. Cache key của CI
+### 3.3. CI Cache Keys
 
-Nếu lưu package cache trực tiếp bằng chức năng cache của CI, key nên phản ánh các đầu vào có ảnh hưởng đến nội dung:
+If saving package caches directly via CI cache features, the key should reflect all inputs affecting contents:
 
-- Hệ điều hành và kiến trúc runner.
-- Phiên bản compiler hoặc runtime.
-- Phiên bản package manager.
-- Lockfile hoặc checksum dependency.
-- Build target và cấu hình compiler.
-- Phiên bản base image hoặc toolchain khi phù hợp.
-- Trust domain hoặc loại branch.
+- Runner operating system and architecture.
+- Compiler or runtime version.
+- Package manager version.
+- Lockfile or dependency checksum.
+- Build target and compiler configuration.
+- Base image or toolchain version where relevant.
+- Trust domain or branch type.
 
-Ví dụ key khái niệm:
+Conceptual key example:
 
 ~~~text
 linux-amd64-node22-npm10-orders-api-package-lock-HASH
 ~~~
 
-Đây là quy ước minh họa, không phải cú pháp cache key của một CI cụ thể. Dùng hash lockfile để cache bị thay khi dependency graph thay đổi. Nếu restore key cho phép lấy cache gần đúng, package manager vẫn phải xác minh package theo lockfile và integrity metadata.
+This is an illustrative naming convention, not the exact syntax of a specific CI system. Hashing the lockfile invalidates the cache when the dependency graph changes. Even if restore keys allow fallback to a close cache match, the package manager must still verify packages against the lockfile and integrity metadata.
 
-## 4. Chọn cache key và phạm vi chia sẻ
+## 4. Choosing Cache Keys and Sharing Scope
 
-Cache key quá rộng có thể khiến hai môi trường không tương thích dùng chung dữ liệu. Cache key quá hẹp làm giảm tỷ lệ hit nhưng thường an toàn hơn về mặt cách ly.
+Overly broad cache keys risk sharing incompatible data across environments. Overly narrow cache keys reduce hit rates, though they are generally safer for isolation.
 
-### 4.1. Tách theo project và target
+### 4.1. Segregate by Project and Target
 
-Không dùng chung cache mount ID cho những project hoặc toolchain không tương thích. Có thể đặt ID theo project, package manager và target:
+Do not share a cache mount ID across incompatible projects or toolchains. Scope IDs by project, package manager, and target:
 
 ~~~dockerfile
 RUN --mount=type=cache,id=orders-api-npm-linux-amd64,target=/root/.npm \
     npm ci
 ~~~
 
-Nếu build đồng thời nhiều target, thêm platform hoặc runtime version vào ID khi dữ liệu cache có thể khác nhau. Tên ID giúp tách phạm vi nhưng không phải cơ chế xác thực hoặc phân quyền.
+If building multiple targets concurrently, include platform or runtime version in the ID when cache data can diverge. IDs separate namespaces, though they are not an authentication or access-control mechanism.
 
-### 4.2. Tách theo trust domain
+### 4.2. Segregate by Trust Domain
 
-Không chia sẻ cache ghi được giữa job từ pull request không tin cậy và job phát hành production nếu cache có thể ảnh hưởng nội dung build. Một pull request độc hại có thể thay đổi script, ghi dữ liệu vào cache hoặc tạo artifact gây ảnh hưởng job sau.
+Do not share writable caches between untrusted pull request jobs and production release jobs if the cache can influence build outputs. A malicious pull request could alter scripts, pollute the cache, or generate artifacts affecting subsequent jobs.
 
-Chia cache theo fork/untrusted pull request, branch nội bộ đã được kiểm soát, main/release và build production có quyền push. Job không tin cậy không nên có quyền ghi vào cache được job release tin cậy sử dụng.
+Separate caches across forks/untrusted pull requests, controlled internal branches, `main`/releases, and production builds with push permissions. Untrusted jobs must never write to caches consumed by trusted release jobs.
 
-### 4.3. Tránh đưa secret vào cache key hoặc cache contents
+### 4.3. Keep Secrets Out of Cache Keys and Cache Contents
 
-Không đưa token, password hoặc private key vào cache key. Key có thể xuất hiện trong log, metadata và hệ thống CI. Cache package manager cũng không nên chứa credential hoặc file cấu hình xác thực. Nếu một công cụ lưu token trong thư mục cache, cấu hình nó dùng secret store riêng hoặc loại file xác thực khỏi cache.
+Never put tokens, passwords, or private keys into cache keys. Keys often appear in logs, metadata, and CI UIs. Package manager caches must also never contain credentials or authentication configs. If a tool writes tokens into its cache directory, configure it to use a separate secret store or exclude authentication files from the cache.
 
-Cache không phải secret manager. Quyền truy cập cache cần được giới hạn và retention cần được xác định.
+A cache is not a secret manager. Cache read/write access must be restricted and retention defined.
 
-## 5. Ghi đồng thời và tính nhất quán
+## 5. Concurrent Writes and Consistency
 
-Nhiều job có thể đọc hoặc ghi cùng cache trong một thời điểm. Hành vi phụ thuộc backend:
+Multiple jobs may read or write the same cache simultaneously. Behavior depends on the backend:
 
-- Một số package manager hỗ trợ nhiều tiến trình cùng đọc cache nhưng cần khóa khi cập nhật index.
-- Một số cache backend dùng thao tác thay thế reference, nên writer cuối có thể ghi đè cache pointer của writer trước.
-- Một builder dùng chung có thể chia sẻ cache mount giữa build song song.
-- Cache filesystem có thể bị hỏng nếu công cụ không hỗ trợ truy cập đồng thời.
+- Some package managers allow concurrent reads but require locking when updating indexes.
+- Some cache backends replace references atomically, meaning the last writer overwrites earlier writers' pointers.
+- A shared builder can share cache mounts across parallel builds.
+- Cache filesystems can become corrupted if tools do not support concurrent access.
 
-### 5.1. Dùng sharing=locked khi cần tuần tự hóa
+### 5.1. Use `sharing=locked` When Serialization Is Needed
 
-BuildKit hỗ trợ thuộc tính sharing cho cache mount:
+BuildKit supports a `sharing` attribute for cache mounts:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| shared | Nhiều build có thể dùng chung cache đồng thời |
-| private | Mỗi build nhận cache riêng theo ngữ nghĩa của BuildKit |
-| locked | Build tiếp theo chờ quyền truy cập cache cho tới khi build trước nhả khóa |
+| `shared` | Multiple builds can use the cache concurrently |
+| `private` | Each build gets an isolated cache per BuildKit semantics |
+| `locked` | Subsequent builds wait for cache access until the previous build releases the lock |
 
-Ví dụ với apt:
+Example with `apt`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -218,11 +218,11 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get install -y --no-install-recommends ca-certificates
 ~~~
 
-sharing=locked hữu ích khi package manager cần tránh nhiều tiến trình cập nhật cùng metadata hoặc cache. Không dùng locked một cách máy móc cho mọi cache vì nó có thể làm giảm concurrency. Chọn theo hành vi của công cụ.
+`sharing=locked` is useful when a package manager must prevent concurrent processes from mutating the same metadata or cache. Avoid applying `locked` blindly to every cache since it reduces concurrency. Choose based on tool behavior.
 
-### 5.2. Tách cache ref cho các writer đồng thời
+### 5.2. Separate Cache Refs for Concurrent Writers
 
-Ví dụ hai job:
+Example with two jobs:
 
 ~~~text
 job feature-A -> cache:orders-api-feature-A
@@ -231,35 +231,35 @@ job release   -> import cache:orders-api-main
 job release   -> export cache:orders-api-release-RUN-ID
 ~~~
 
-Sau khi job tin cậy hoàn tất, một bước promotion có kiểm soát có thể cập nhật cache main. Nếu cần nhiều writer vào một ref chuẩn, serialize bước publish hoặc dùng backend có semantics đồng thời đã được xác minh.
+Once trusted jobs succeed, a controlled promotion step can update the `main` cache. If multiple writers must target an authoritative ref, serialize publishing or use a backend with verified concurrency semantics.
 
-### 5.3. Cache bị hỏng phải có thể xóa và tạo lại
+### 5.3. Corrupted Caches Must Be Recoverable
 
-Pipeline cần có đường phục hồi:
+Pipelines need a recovery path:
 
-- Phát hiện lỗi đọc/giải nén cache.
-- Bỏ cache entry lỗi và thử build sạch.
-- Không tự động hạ kiểm tra bảo mật hoặc bỏ test để vượt qua lỗi cache.
-- Ghi nhận cache key, backend và job tạo cache.
-- Cho phép xóa cache theo phạm vi mà không ảnh hưởng artifact đã phát hành.
+- Detect cache read/extraction errors.
+- Discard the corrupted cache entry and retry with a clean build.
+- Never automatically lower security checks or skip tests to work around cache errors.
+- Log the cache key, backend, and originating job.
+- Support scoped cache deletion without affecting released artifacts.
 
-Nếu build chỉ chạy được khi một cache cụ thể tồn tại, hãy tìm file hoặc dependency chưa được tạo đúng trong build graph.
+If a build only succeeds when a specific cache exists, locate the missing file or dependency that was not properly declared in the build graph.
 
-## 6. Không để layer cache che giấu đầu vào thay đổi
+## 6. Never Let Layer Cache Mask Changing Inputs
 
-BuildKit chỉ có thể xác định cache invalid dựa trên các đầu vào được mô tả trong build graph và quy tắc của instruction. Một lệnh RUN gọi nguồn bên ngoài nhưng không khai báo phiên bản hoặc checksum có thể được cache lại dù nội dung nguồn bên ngoài đã thay đổi.
+BuildKit only invalidates cache based on inputs modeled in the build graph and instruction rules. A `RUN` command fetching an external resource without a declared version or checksum can remain cached even when remote content changes.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 RUN curl -fsSL https://example.com/tool/latest -o /usr/local/bin/tool
 ~~~
 
-URL latest có thể trả binary khác theo thời gian, nhưng cache layer có thể được tái sử dụng nếu instruction không đổi. Kết quả build phụ thuộc thời điểm cache miss và cache hit.
+The `latest` URL may return a different binary over time, yet the layer cache may be reused because the instruction text did not change. Build output then depends on whether a cache hit or miss occurred.
 
-### 6.1. Cố định phiên bản và checksum
+### 6.1. Pin Versions and Checksums
 
-Tốt hơn:
+Better:
 
 ~~~dockerfile
 ARG TOOL_VERSION=1.8.4
@@ -270,21 +270,21 @@ RUN curl -fsSLo /tmp/tool.tar.gz \
     tar -xzf /tmp/tool.tar.gz -C /usr/local/bin
 ~~~
 
-Trong pipeline thực tế, checksum phải được lấy từ nguồn phát hành tin cậy và được review. Không dùng chuỗi giả EXPECTED_SHA256 như giá trị build. Với binary, package hoặc archive quan trọng, xác minh chữ ký hoặc provenance nếu nhà cung cấp hỗ trợ.
+In real pipelines, checksums must come from trusted release sources and be reviewed. Never use a dummy string like `EXPECTED_SHA256` as an actual build value. For critical binaries, packages, or archives, verify signatures or provenance if provided by the publisher.
 
-### 6.2. Pin base image
+### 6.2. Pin Base Images
 
-Base image tag cũng có thể thay đổi. Để kiểm soát nội dung đầu vào, tham chiếu base image bằng digest:
+Base image tags can also change. To control input contents, reference base images by digest:
 
 ~~~dockerfile
 FROM node:22-bookworm-slim@sha256:BASE_IMAGE_DIGEST
 ~~~
 
-Khi muốn cập nhật base image, thay digest qua một thay đổi có review, quét và kiểm thử. --pull có thể yêu cầu kiểm tra image mới từ registry, nhưng nếu Dockerfile pin digest thì nội dung vẫn bị cố định theo digest đó.
+When updating a base image, change the digest via a reviewed, scanned, and tested change. `--pull` requests checking for newer images from the registry, though if the Dockerfile pins a digest, the content remains locked to that digest.
 
-### 6.3. Lock dependency
+### 6.3. Lock Dependencies
 
-Dùng lockfile và chế độ cài đặt tái lập:
+Use lockfiles and reproducible install modes:
 
 ~~~dockerfile
 COPY package.json package-lock.json ./
@@ -292,9 +292,9 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci
 ~~~
 
-npm ci cài theo package-lock và kiểm tra tính nhất quán giữa manifest với lockfile. Cache npm chỉ giúp tái sử dụng package đã tải; nó không được dùng làm nguồn quyết định phiên bản.
+`npm ci` installs from `package-lock.json` and checks consistency between the manifest and lockfile. The npm cache only avoids re-downloading tarballs; it must never decide package versions.
 
-Với Python, có thể dùng requirements lock kèm hash và chế độ yêu cầu hash:
+For Python, use hashed requirements locks with hash verification enabled:
 
 ~~~text
 package-a==2.4.1 \
@@ -306,11 +306,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --require-hashes -r requirements.txt
 ~~~
 
-Với Go, giữ go.mod và go.sum; với Rust, giữ Cargo.lock; với các hệ sinh thái khác, dùng cơ chế lock/checksum tương ứng. Lockfile cần được cập nhật có chủ đích và review như một phần source.
+For Go, keep `go.mod` and `go.sum`; for Rust, keep `Cargo.lock`; for other ecosystems, use equivalent lock/checksum mechanisms. Lockfiles must be intentionally updated and reviewed as source code.
 
-## 7. Cache package manager không được là dependency bắt buộc
+## 7. Package Manager Caches Must Not Be Mandatory Dependencies
 
-Cache mount thường giữ package đã tải hoặc metadata để lần sau dùng lại. Nếu cache rỗng, package manager phải tải dependency từ nguồn đã khai báo. Nếu cache chứa file lỗi, package manager phải xác minh hoặc tải lại theo integrity metadata.
+Cache mounts normally hold downloaded packages or metadata for reuse. If the cache is empty, the package manager must fetch dependencies from declared sources. If the cache contains corrupted files, the package manager must verify or re-download them against integrity metadata.
 
 ### 7.1. npm
 
@@ -319,7 +319,7 @@ RUN --mount=type=cache,id=orders-npm,target=/root/.npm \
     npm ci
 ~~~
 
-Lockfile xác định dependency tree; npm cache giảm tải mạng. Không copy node_modules từ cache mount vào runtime image nếu pipeline chưa xác minh cách tạo và tính tương thích của thư mục đó.
+The lockfile defines the dependency tree; the npm cache reduces network load. Never copy `node_modules` from a cache mount into a runtime image without verifying how it was built and its compatibility.
 
 ### 7.2. pip
 
@@ -328,16 +328,16 @@ RUN --mount=type=cache,id=orders-pip,target=/root/.cache/pip \
     pip install --require-hashes -r requirements.txt
 ~~~
 
-Hash trong lock/requirements giúp xác minh artifact tải về. Nếu cache bị xóa, pip tải lại; nếu cache không chứa package phù hợp, build vẫn phải lấy đúng phiên bản từ index được cấu hình.
+Hashes in `requirements.txt` verify downloaded artifacts. If the cache is cleared, `pip` downloads again; if the cache lacks a matching package, the build must still fetch the exact version from the configured index.
 
-### 7.3. Go modules
+### 7.3. Go Modules
 
 ~~~dockerfile
 RUN --mount=type=cache,id=orders-go-mod,target=/go/pkg/mod \
     go mod download
 ~~~
 
-go.sum ghi checksum module để xác minh nội dung. Cache module giúp tránh tải lại nhưng không thay thế go.mod/go.sum và chính sách kiểm soát module.
+`go.sum` records module checksums to verify contents. The module cache avoids re-downloading but does not replace `go.mod`/`go.sum` or module governance policies.
 
 ### 7.4. Rust/Cargo
 
@@ -347,64 +347,64 @@ RUN --mount=type=cache,id=orders-cargo-registry,target=/usr/local/cargo/registry
     cargo build --locked --release
 ~~~
 
---locked yêu cầu dùng Cargo.lock mà không tự thay đổi dependency resolution. Cần cân nhắc tách target directory nếu chia sẻ cache compiler giữa platform hoặc cấu hình build khác nhau.
+`--locked` enforces using `Cargo.lock` without silently altering dependency resolution. Consider separating `target` directories when sharing compiler caches across differing platforms or build profiles.
 
-## 8. Cache compiler và artifact trung gian
+## 8. Compiler Caches and Intermediate Artifacts
 
-Compiler cache có thể giảm thời gian compile khi source thay đổi một phần. Tuy nhiên, khóa cache phải bao gồm các yếu tố ảnh hưởng tới object file:
+Compiler caches reduce compile time when source files change partially. However, cache keys must include everything affecting object files:
 
-- Compiler version và target triple.
-- Compiler flags, optimization level và feature flags.
-- Header, generated code và build script.
-- ABI, libc và toolchain sysroot.
-- Environment variables ảnh hưởng compile.
-- Platform và kiến trúc CPU.
+- Compiler version and target triple.
+- Compiler flags, optimization levels, and feature flags.
+- Headers, generated code, and build scripts.
+- ABI, libc, and toolchain sysroot.
+- Environment variables affecting compilation.
+- Platform and CPU architecture.
 
-Ví dụ, sccache trong build Rust hoặc C/C++ có thể tái sử dụng compilation result. Nếu key không phân biệt compiler hoặc flags, cache entry không tương thích có thể dẫn đến lỗi hoặc artifact sai.
+For example, `sccache` in Rust or C/C++ builds can reuse compilation outputs. If keys fail to differentiate compilers or flags, incompatible cache entries can cause build errors or corrupted artifacts.
 
-Không dùng một compiler cache chung cho mọi project và mọi toolchain chỉ vì chúng dùng cùng một compiler family. Tách theo toolchain identity và cấu hình build.
+Never share one compiler cache across all projects and toolchains merely because they belong to the same compiler family. Segregate by toolchain identity and build configuration.
 
-## 9. Cache poisoning và trust boundary
+## 9. Cache Poisoning and Trust Boundaries
 
-Cache poisoning xảy ra khi dữ liệu cache bị đưa vào bởi nguồn không đáng tin cậy và được job tin cậy sử dụng như thể nó đã được xác minh. Tác động có thể gồm:
+Cache poisoning occurs when cache data is written by an untrusted source and consumed by a trusted job as if verified. Impacts can include:
 
-- Tái sử dụng binary hoặc package bị thay thế.
-- Đưa generated file độc hại vào artifact.
-- Làm sai kết quả build hoặc test.
-- Lộ source hoặc dependency private qua cache dùng chung.
-- Đưa dữ liệu do pull request tạo vào cache release.
+- Reusing tampered binaries or packages.
+- Injecting malicious generated files into artifacts.
+- Skewing build or test results.
+- Exposing private source or dependencies through shared caches.
+- Polluting release caches with data produced by pull requests.
 
-### 9.1. Không cho pull request không tin cậy ghi cache release
+### 9.1. Do Not Allow Untrusted Pull Requests to Write Release Caches
 
-Một pull request từ fork có thể sửa Dockerfile, script hoặc build command. Nếu job đó ghi cache vào cùng namespace với release, job phát hành sau có thể đọc cache do code không tin cậy tạo.
+A pull request from a fork can alter Dockerfiles, scripts, or build commands. If that job writes to the same cache namespace as releases, future release jobs could consume caches created by untrusted code.
 
-Biện pháp:
+Mitigations:
 
-- Dùng cache namespace riêng cho fork/untrusted jobs.
-- Chặn quyền ghi cache production/release đối với pull request không tin cậy.
-- Chỉ promote cache từ job đã qua policy gate.
-- Tách credential đọc cache và ghi cache nếu backend hỗ trợ.
-- Không để job untrusted truy cập secret cần cho publish artifact.
+- Use dedicated cache namespaces for forks/untrusted jobs.
+- Block write access to production/release caches for untrusted pull requests.
+- Only promote caches from jobs that have passed policy gates.
+- Separate cache read and write credentials where supported by the backend.
+- Prevent untrusted jobs from accessing secrets needed to publish artifacts.
 
-### 9.2. Cache không thay thế xác minh package
+### 9.2. Caches Do Not Replace Package Verification
 
-Package manager cần xác minh checksum, signature hoặc integrity metadata. Nếu công cụ không có cơ chế integrity đủ mạnh, dùng nguồn package đáng tin cậy, artifact mirror có kiểm soát và xác minh bổ sung.
+Package managers must verify checksums, signatures, or integrity metadata. If a tool lacks strong integrity verification, use trusted package sources, controlled artifact mirrors, and additional verification checks.
 
-Không bỏ kiểm tra checksum chỉ vì package đã được tải trong một job trước. Cache có thể bị hỏng, bị thay thế hoặc chứa file không còn đúng với lockfile.
+Never skip checksum verification simply because a package was downloaded in a prior job. Caches can become corrupted, tampered with, or out of sync with lockfiles.
 
-### 9.3. Bảo vệ cache private
+### 9.3. Protect Private Caches
 
-Cache có thể chứa source code, binary nội bộ, package private hoặc file cấu hình. Quyền đọc cache cần tương ứng với quyền truy cập source/artifact đó. Không lưu secret trong cache; không chia cache giữa tenant hoặc project có mức tin cậy khác nhau nếu backend không bảo đảm cách ly.
+Caches can hold source code, internal binaries, private packages, or configuration files. Read permissions on a cache must match read permissions on that source/artifact. Never store secrets in caches; never share caches across tenants or projects with different trust levels unless the backend guarantees isolation.
 
-### 9.4. Không coi cache hit là bằng chứng provenance
+### 9.4. Never Treat a Cache Hit as Proof of Provenance
 
-Cache entry không tự cho biết artifact được tạo bởi commit, builder hoặc danh tính nào. Cache không thay thế provenance gắn với digest. Với release quan trọng, build hoặc xác minh artifact theo quy trình provenance của tổ chức.
+A cache entry does not prove which commit, builder, or identity created an artifact. Caches do not replace digest-bound provenance. For critical releases, build or verify artifacts under your organization's provenance process.
 
-## 10. Đảm bảo build đúng khi cache rỗng
+## 10. Ensuring Correct Builds When the Cache Is Empty
 
-Một kiểm tra quan trọng là chạy build sạch trong môi trường không có cache. Build phải lấy đủ đầu vào, chạy đủ bước và tạo artifact hợp lệ.
+An essential test is running a clean build in an environment without cache. The build must fetch all inputs, execute all steps, and produce a valid artifact.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker buildx build \
@@ -414,29 +414,29 @@ docker buildx build \
   .
 ~~~
 
---no-cache bỏ qua việc tái sử dụng layer cache thông thường cho build đó. Nó không nhất thiết xóa cache mount đã tồn tại và không thay thế việc cố định base image/dependency. --pull yêu cầu cập nhật kiểm tra base image reference; với digest đã pin, nội dung được xác định bởi digest đó.
+`--no-cache` bypasses standard layer cache reuse for that build. It does not necessarily wipe existing cache mounts and does not replace pinning base images/dependencies. `--pull` requests checking updated base image references; when a digest is pinned, content remains determined by that digest.
 
-Để kiểm tra cache mount thực sự có thể rỗng, dùng builder mới hoặc cache ID mới trong một lần xác minh riêng. Không xóa cache dùng chung của production chỉ để thử nếu điều đó ảnh hưởng job khác.
+To verify cache mounts can genuinely start empty, use a fresh builder or a fresh cache ID in an isolated verification run. Avoid wiping shared production caches solely for testing if doing so slows down active jobs.
 
-### 10.1. So sánh build có cache và không cache
+### 10.1. Comparing Cached and Uncached Builds
 
-Với cùng source commit, base image digest, lockfile, build args và platform:
+Given identical source commit, base image digest, lockfiles, build args, and platform:
 
-1. Build một lần có cache.
-2. Build một lần trên builder sạch.
-3. So sánh test results, package inventory, SBOM và cấu hình runtime.
-4. Nếu yêu cầu reproducible build, so sánh digest hoặc byte-level output theo quy trình của tổ chức.
-5. Điều tra mọi khác biệt không giải thích được.
+1. Run a build with cache.
+2. Run a build on a clean builder.
+3. Compare test results, package inventories, SBOMs, and runtime configuration.
+4. If reproducible builds are required, compare digests or byte-level outputs per organizational procedure.
+5. Investigate any unexplained discrepancies.
 
-Không phải mọi build đều tạo byte-for-byte identical image nếu timestamp hoặc metadata biến đổi. Khi không thể tái lập byte-level, vẫn phải xác minh artifact có cùng dependency, source revision, behavior và policy; ghi rõ yếu tố làm digest khác.
+Not all builds yield byte-for-byte identical images if timestamps or metadata vary. When byte-level reproducibility is not achievable, verify that artifacts share identical dependencies, source revision, behavior, and policy compliance; document whatever causes digests to differ.
 
-### 10.2. Cache miss không được bỏ qua bước
+### 10.2. Cache Misses Must Never Skip Steps
 
-Không viết pipeline theo kiểu nếu cache không tồn tại thì bỏ qua test. Test, scan, signing và policy check phải chạy theo pipeline graph độc lập với cache. Cache chỉ tăng tốc việc chuẩn bị đầu vào hoặc tái sử dụng kết quả đã được xác minh theo quy tắc rõ ràng.
+Never write pipelines that skip tests when a cache is missing. Tests, scans, signing, and policy checks must execute according to the pipeline graph independently of cache state. Caches only accelerate preparing inputs or reusing previously verified results under explicit rules.
 
-## 11. Không phụ thuộc cache để lấy secret hoặc cấu hình
+## 11. Never Depend on Cache for Secrets or Configuration
 
-Secret và cấu hình runtime phải được cung cấp từ nguồn quản lý riêng, không lấy ngầm từ thư mục cache. Nếu build cần secret để tải private dependency, dùng BuildKit secret mount:
+Secrets and runtime configuration must come from dedicated managed sources, never implicitly from a cache directory. If a build needs a secret to fetch private dependencies, use BuildKit secret mounts:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -457,87 +457,87 @@ docker buildx build \
   .
 ~~~
 
-Secret mount cung cấp credential cho lệnh cần dùng mà không đưa file secret thành một layer thông thường. Cache package manager vẫn là cache; nó không được dùng làm nơi lưu credential. Kiểm tra script không copy hoặc in secret vào cache/log.
+The secret mount provides credentials to the command without writing the secret file into a normal layer. The package manager cache remains purely a cache; it must never hold credentials. Verify build scripts do not copy or print secrets into caches or logs.
 
-## 12. Chiến lược cache nhiều branch
+## 12. Multi-Branch Caching Strategy
 
-Một mô hình thường dùng:
+A common pattern:
 
 ~~~text
 main/release cache
        |
-       +---- import vào feature job
+       +---- import into feature job
        |          |
-       |          +---- export feature cache riêng
+       |          +---- export separate feature cache
        |
-       +---- import vào release job
+       +---- import into release job
                   |
-                  +---- export cache candidate riêng
+                  +---- export separate candidate cache
                               |
                               v
-                    promote cache main sau kiểm tra
+                    promote main cache after verification
 ~~~
 
-Feature branch có thể import cache main để tăng hit rate, nhưng export vào namespace riêng. Sau khi merge và pipeline tin cậy chạy thành công, có thể cập nhật cache main. Việc promote cần được serialize hoặc dùng ref theo run ID rồi cập nhật pointer bằng một bước có kiểm soát.
+Feature branches can import the `main` cache for higher hit rates while exporting to their own isolated namespace. After merging and passing trusted pipelines, the `main` cache can be updated. Promotion should be serialized or written to a run-ID ref and promoted via a controlled pointer update.
 
-### 12.1. Cache key theo branch
+### 12.1. Per-Branch Cache Keys
 
-Key branch cần có fallback có chủ đích. Có thể thử cache riêng của branch hiện tại, cache chuẩn của main, rồi build sạch nếu không có cache. Không restore cache từ một branch không liên quan chỉ vì prefix key trùng.
+Branch keys need intentional fallbacks. You might check the current branch's cache, then the authoritative `main` cache, and then build cleanly if neither exists. Do not restore caches from unrelated branches merely because key prefixes happen to match.
 
-Restore key càng rộng thì tỷ lệ hit có thể tăng nhưng khả năng lấy dữ liệu không tương thích cũng tăng.
+Broader restore keys can boost hit rates, but also increase the risk of pulling incompatible data.
 
-### 12.2. Cache theo platform
+### 12.2. Per-Platform Caching
 
-Không dùng cache compiler hoặc package có binary native giữa linux/amd64 và linux/arm64 nếu công cụ không bảo đảm tương thích. Tách key theo platform, architecture, libc và toolchain khi chúng ảnh hưởng nội dung.
+Do not share compiler caches or caches holding native binaries between `linux/amd64` and `linux/arm64` unless the tool guarantees compatibility. Separate keys by platform, architecture, libc, and toolchain whenever they affect content.
 
-Với BuildKit layer cache, platform thường là một phần của build context/target; tuy nhiên, cache mount ID và CI cache key do người dùng đặt cần phân biệt rõ các target nếu dữ liệu có thể khác nhau.
+With BuildKit layer caches, platform is typically part of the build context/target; however, user-defined cache mount IDs and CI cache keys must explicitly distinguish targets whenever cached data can differ.
 
-## 13. Retention và dọn cache
+## 13. Cache Retention and Cleanup
 
-Cache nên có retention policy để tránh tăng dung lượng vô hạn và giảm rủi ro lưu dữ liệu không còn cần:
+Caches need retention policies to prevent unbounded growth and reduce the risk of retaining stale data:
 
-- Giới hạn tuổi cache theo mức sử dụng.
-- Giới hạn dung lượng và số entry.
-- Ưu tiên giữ cache main/release đang hoạt động.
-- Dọn cache branch đã xóa hoặc không còn hoạt động.
-- Xóa cache có dấu hiệu hỏng hoặc bị nghi poisoning.
-- Không xóa image release hoặc artifact rollback chỉ vì muốn dọn build cache.
+- Limit cache age based on usage.
+- Cap storage size and entry counts.
+- Prioritize retaining active `main`/release caches.
+- Prune caches for deleted or inactive branches.
+- Purge caches showing corruption or suspected poisoning.
+- Never delete release images or rollback artifacts just to reclaim build cache space.
 
-Cache registry và image release là hai loại artifact khác nhau. Xóa cache ref không nên xóa nhầm tag release; ngược lại, xóa tag release không nhất thiết thu gom blob nếu manifest còn được tham chiếu.
+Registry caches and release images are distinct artifact types. Deleting a cache ref should not accidentally delete release tags; conversely, deleting a release tag may not garbage-collect blobs if manifests still reference them.
 
-## 14. Quan sát hiệu quả cache
+## 14. Observing Cache Effectiveness
 
-Không đánh giá cache chỉ bằng tỷ lệ hit. Theo dõi:
+Do not judge caching solely by hit rate. Track:
 
-- Thời gian build tổng và thời gian từng stage.
-- Tỷ lệ layer cache hit/miss.
-- Dung lượng cache import/export.
-- Thời gian truyền cache qua mạng.
-- Thời gian package manager tải và cài dependency.
-- Tỷ lệ build thất bại do cache backend.
-- Số lần retry và cache corruption.
-- Tuổi cache và số branch/job cùng sử dụng.
-- Chênh lệch giữa build cache-hit và clean build.
+- Total build duration and per-stage duration.
+- Layer cache hit/miss ratios.
+- Cache import/export sizes.
+- Network transfer time for cache restore/upload.
+- Package manager download and installation time.
+- Build failure rate caused by cache backends.
+- Retries and cache corruption incidents.
+- Cache age and the number of sharing branches/jobs.
+- Duration delta between cache-hit builds and clean builds.
 
-Cache lớn có thể làm build chậm hơn nếu chi phí tải cache vượt thời gian tính lại. Chỉ cache những dữ liệu có chi phí tái tạo đáng kể và có thể xác minh.
+Large caches can slow builds down if transferring the cache takes longer than recomputing it. Only cache data that is expensive to regenerate and can be verified.
 
-### 14.1. BuildKit progress output
+### 14.1. BuildKit Progress Output
 
-Có thể dùng output tiến trình plain để xem cache hit và các bước build:
+Use plain progress output to inspect cache hits and build steps:
 
 ~~~bash
 docker buildx build --progress=plain .
 ~~~
 
-Thông tin hiển thị giúp xác định instruction nào được cache. Không đưa secret hoặc output nhạy cảm vào build log. Khi cần so sánh, lưu log theo run ID và commit, đồng thời bảo vệ quyền đọc.
+The output reveals which instructions hit cache. Never print secrets or sensitive outputs into build logs. When comparing runs, store logs by run ID and commit with controlled read access.
 
-### 14.2. Đặt mục tiêu hiệu năng hợp lý
+### 14.2. Setting Realistic Performance Targets
 
-Đo baseline với builder sạch và so sánh với cache warm. Tính cả thời gian restore/upload cache, không chỉ thời gian RUN. Nếu cache hit rate cao nhưng pipeline tổng không nhanh hơn, xem xét giảm phạm vi cache hoặc dùng mirror dependency gần runner hơn.
+Measure a baseline on a clean builder and compare it with warm-cache runs. Include cache restore and upload times, not just `RUN` duration. If hit rates are high yet overall pipeline duration fails to improve, consider shrinking the cache scope or placing a dependency mirror closer to runners.
 
-## 15. Ví dụ pipeline Buildx có cache tách biệt
+## 15. Example Buildx Pipeline with Segregated Caches
 
-Ví dụ shell khái niệm cho branch build:
+Conceptual shell example for branch builds:
 
 ~~~bash
 BRANCH_CACHE="registry.example.com/team/orders-api:cache-$BRANCH_SLUG"
@@ -552,9 +552,9 @@ docker buildx build \
   .
 ~~~
 
-BRANCH_SLUG phải được chuẩn hóa thành tên ref hợp lệ và không được chứa dữ liệu tùy ý có thể chèn shell. Trong PowerShell hoặc CI YAML, cú pháp biến sẽ khác. Job branch chỉ ghi cache branch của chính nó; job release tin cậy quản lý cache main theo một bước riêng.
+`BRANCH_SLUG` must be sanitized into a valid ref name and must never contain arbitrary data vulnerable to shell injection. In PowerShell or CI YAML, variable syntax will differ. Branch jobs write only to their own branch cache; trusted release jobs manage the `main` cache in a separate step.
 
-### 15.1. Release build
+### 15.1. Release Build
 
 ~~~bash
 docker buildx build \
@@ -566,30 +566,30 @@ docker buildx build \
   .
 ~~~
 
-Sau khi build, chạy test, scan, SBOM, provenance và signature verification theo policy. Chỉ promote cache candidate thành cache main khi job đạt yêu cầu và quyền ghi cache được kiểm soát.
+After building, run tests, scans, SBOM generation, provenance, and signature verification per policy. Only promote the candidate cache to the `main` cache once the job passes requirements and cache write permissions are controlled.
 
-### 15.2. Cache không được quyết định tag phát hành
+### 15.2. Caches Must Not Determine Release Tags
 
-Tag image release phải được tạo từ version/release policy và source revision, không lấy từ cache key. Cache reference không nên được dùng để deploy hoặc đưa vào runtime manifest.
+Release image tags must come from version/release policy and source revisions, never from cache keys. Cache references must never be deployed or referenced in runtime manifests.
 
-## 16. Kiểm thử pipeline khi không có cache
+## 16. Testing Pipelines Without Cache
 
-Nên có một job định kỳ hoặc một loại pipeline kiểm tra clean build:
+Maintain a scheduled job or pipeline mode that verifies clean builds:
 
 ~~~text
-Job A: build thường có cache
+Job A: regular cached build
   - import cache
   - build image
   - test/scan
 
 Job B: clean build
-  - builder mới hoặc cache ID mới
-  - không import layer cache
-  - cache mount trống
+  - fresh builder or fresh cache ID
+  - no layer cache import
+  - empty cache mounts
   - build image
   - test/scan
 
-So sánh:
+Compare:
   - source revision
   - base image digest
   - dependency inventory/SBOM
@@ -597,60 +597,60 @@ So sánh:
   - runtime behavior
 ~~~
 
-Clean build có thể chạy theo lịch, trên release candidate hoặc khi thay đổi Dockerfile/toolchain quan trọng. Không nhất thiết build sạch trong mọi commit nếu chi phí cao, nhưng phải có bằng chứng pipeline không phụ thuộc vào trạng thái cache tồn tại từ trước.
+Clean builds can run on a schedule, on release candidates, or when critical Dockerfiles/toolchains change. You do not necessarily need a clean build on every commit if costs are high, but you must have evidence that the pipeline does not rely on pre-existing cache state.
 
-## 17. Các lỗi thường gặp
+## 17. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Job mới không có cache | Runner/builder mới hoặc cache backend chưa cấu hình | Cấu hình external cache hoặc chấp nhận clean build |
-| Cache hit nhưng dependency đã cũ | RUN layer được tái sử dụng dù repository từ xa đổi | Pin version, lockfile và có quy trình refresh |
-| Hai branch ghi đè cache nhau | Dùng chung cache ref hoặc scope | Tách ref/scope theo branch và serialize promotion |
-| Build sai khi cache bị xóa | Có đầu vào ẩn hoặc file chỉ tồn tại trong cache | Khai báo dependency và tạo artifact trong build graph |
-| Build trên amd64 dùng cache arm64 | Cache key không phân biệt platform | Tách theo platform/architecture/toolchain |
-| Package manager báo database lock | Nhiều build cập nhật cùng cache mount | Dùng sharing=locked hoặc cache riêng |
-| Cache từ fork ảnh hưởng release | Trust boundary không tách | Chặn untrusted writer và tách namespace |
-| Cache chứa token | Credential được lưu trong thư mục cache | Tách secret khỏi cache, rotate nếu đã lộ |
-| Cache restore mất nhiều thời gian | Cache quá lớn hoặc backend chậm | Đo chi phí, thu hẹp dữ liệu cache |
-| Clean build khác build thường | Đầu vào không cố định hoặc build không deterministic | Pin dependency, toolchain và điều tra khác biệt |
-| --no-cache nhưng vẫn dùng dữ liệu cũ | Cache mount vẫn tồn tại | Dùng builder/cache ID sạch để kiểm tra cache mount |
+| New job has no cache | Fresh runner/builder or unconfigured cache backend | Configure external cache or accept clean build |
+| Cache hit yields stale dependencies | `RUN` layer reused despite remote repository updates | Pin versions, use lockfiles, and follow refresh process |
+| Two branches overwrite each other's cache | Shared cache ref or scope | Separate refs/scopes by branch and serialize promotion |
+| Build fails when cache is deleted | Hidden input or file existing only in cache | Declare dependencies and produce artifacts inside build graph |
+| `amd64` build uses `arm64` cache | Cache key lacks platform differentiation | Separate keys by platform/architecture/toolchain |
+| Package manager reports database lock | Concurrent builds mutating same cache mount | Use `sharing=locked` or separate caches |
+| Cache from fork affects release | Unseparated trust boundaries | Block untrusted writers and isolate namespaces |
+| Cache contains tokens | Credentials saved inside cache directory | Keep secrets out of caches; rotate if exposed |
+| Cache restore takes too long | Oversized cache or slow backend | Measure overhead and narrow cached contents |
+| Clean build differs from regular build | Unpinned inputs or non-deterministic build | Pin dependencies/toolchains and investigate differences |
+| `--no-cache` still uses old data | Cache mount persisted | Use a fresh builder/cache ID to test empty cache mounts |
 
-## 18. Quy trình thiết kế cache an toàn
+## 18. Secure Cache Design Workflow
 
-1. Liệt kê từng loại cache và công cụ sở hữu nó.
-2. Xác định dữ liệu cache có ảnh hưởng trực tiếp tới artifact hay chỉ tăng tốc.
-3. Khai báo source, version, lockfile, checksum và toolchain rõ ràng.
-4. Tách layer cache, cache mount và CI cache theo semantics riêng.
-5. Chọn cache key theo project, target, platform và trust domain.
-6. Tách cache ref của branch/job để tránh writer cạnh tranh.
-7. Dùng sharing=locked khi package manager cần tuần tự hóa truy cập.
-8. Không lưu secret hoặc credential trong cache.
-9. Chỉ cho job tin cậy ghi cache dùng bởi release.
-10. Giữ test, scan, signing và policy check độc lập với cache.
-11. Có cơ chế bỏ cache hỏng và build lại sạch.
-12. Chạy clean build định kỳ để chứng minh cache không phải dependency.
-13. Theo dõi hit rate, thời gian, dung lượng và lỗi cache.
-14. Dọn cache theo retention mà không xóa nhầm release artifact.
+1. Inventory every cache type and the tool owning it.
+2. Determine whether cached data directly affects artifacts or strictly speeds up execution.
+3. Explicitly declare sources, versions, lockfiles, checksums, and toolchains.
+4. Separate layer caches, cache mounts, and CI caches according to their distinct semantics.
+5. Construct cache keys by project, target, platform, and trust domain.
+6. Isolate branch/job cache refs to prevent writer contention.
+7. Use `sharing=locked` when package managers require serialized access.
+8. Never store secrets or credentials in caches.
+9. Allow only trusted jobs to write caches consumed by releases.
+10. Keep tests, scans, signing, and policy checks independent of caches.
+11. Provide a mechanism to discard corrupted caches and run clean builds.
+12. Periodically run clean builds to prove caches are not dependencies.
+13. Monitor hit rates, durations, sizes, and cache errors.
+14. Prune caches per retention policy without accidentally deleting release artifacts.
 
-## 19. Checklist trước khi phát hành
+## 19. Pre-Release Checklist
 
-- Cache được xem là dữ liệu tối ưu hiệu năng, không phải nguồn chân lý.
-- Build hoàn tất khi cache layer và cache mount đều rỗng.
-- Source revision, base image, package version và toolchain được cố định.
-- Lockfile và checksum được dùng để xác minh dependency.
-- Layer cache và cache mount được phân biệt trong thiết kế.
-- External cache ref/scope tách theo image, target và platform phù hợp.
-- Job không tin cậy không thể ghi cache release.
-- Cache mount dùng sharing mode phù hợp với công cụ.
-- Cache không chứa secret, credential hoặc cấu hình nhạy cảm.
-- Nhiều writer không cập nhật cùng cache ref không kiểm soát.
-- Cache backend lỗi không làm bỏ qua test, scan hoặc signing.
-- Có clean build định kỳ và so sánh với build cache-hit.
-- Có retention và quy trình xóa cache hỏng.
-- Artifact phát hành được xác định bằng digest và provenance, không bằng cache key.
+- Cache is treated as a performance optimization, never the source of truth.
+- Builds succeed when both layer caches and cache mounts are empty.
+- Source revisions, base images, package versions, and toolchains are pinned.
+- Lockfiles and checksums verify dependencies.
+- Layer caches and cache mounts are cleanly distinguished in design.
+- External cache refs/scopes are segregated appropriately by image, target, and platform.
+- Untrusted jobs cannot write to release caches.
+- Cache mounts use a sharing mode suited to the build tool.
+- Caches contain no secrets, credentials, or sensitive configurations.
+- Multiple writers do not race on the same cache ref uncontrolled.
+- Cache backend outages never bypass tests, scans, or signing.
+- Periodic clean builds run and are compared against cache-hit builds.
+- Retention policies and corrupted cache purge procedures exist.
+- Released artifacts are identified by digest and provenance, not cache keys.
 
-## 20. Nguyên tắc kết luận
+## 20. Concluding Principles
 
-Chia sẻ cache giữa các job giúp giảm thời gian build image, nhưng cần tách đúng loại cache, chọn phạm vi và khóa cache phù hợp, xử lý ghi đồng thời và bảo vệ trust boundary. BuildKit layer cache, cache mount, registry cache và CI cache có semantics khác nhau; không giả định chúng được export, invalidation hoặc khóa theo cùng một cách.
+Sharing caches across jobs cuts image build times, provided you separate cache types properly, choose appropriate scopes and keys, handle concurrent writes, and enforce trust boundaries. BuildKit layer caches, cache mounts, registry caches, and CI caches have distinct semantics; never assume they export, invalidate, or key identically.
 
-Tính đúng của build phải độc lập với cache. Khai báo đầy đủ đầu vào, pin base image và dependency, dùng lockfile/checksum, giữ test và policy gate luôn chạy, đồng thời kiểm tra bằng clean build có cache rỗng. Cache hit chỉ là cơ hội tái sử dụng kết quả; nó không thay thế xác minh artifact, provenance hoặc bảo mật chuỗi cung ứng.
+Build correctness must remain independent of cache state. Declare all inputs explicitly, pin base images and dependencies, enforce lockfiles and checksums, ensure tests and policy gates always run, and validate via clean builds with empty caches. A cache hit is merely an opportunity to reuse work; it never replaces artifact verification, provenance, or supply chain security.

@@ -1,127 +1,127 @@
-# Token con, orphan token và phạm vi thu hồi trong Vault System API
+# Child Tokens, Orphan Tokens, and Revocation Scope in the Vault System API
 
-## 1. Bài toán: ai sống tiếp khi token cha bị thu hồi?
+## 1. The Problem: Who Survives When a Parent Token Is Revoked?
 
-Giả sử một ứng dụng Java dùng **Spring Vault** để đăng nhập HashiCorp Vault rồi tạo token riêng cho từng công việc. `deployment-controller` tạo token `job-A`; `job-A` tạo tiếp token `task-1` để đọc secrets. Khi `deployment-controller` bị ngừng hoặc bị thu hồi quyền, điều gì xảy ra với các token đã được cấp cho những công việc bên dưới?
+Suppose a Java application uses **Spring Vault** to log into HashiCorp Vault and then issues separate tokens per job. `deployment-controller` creates token `job-A`; `job-A` in turn creates token `task-1` to read secrets. When `deployment-controller` is stopped or its permissions are revoked, what happens to the tokens issued for downstream tasks?
 
-Trong Vault, **service token** tạo qua `auth/token/create` thường có quan hệ **cha → con**. Thu hồi token cha theo cách thông thường sẽ thu hồi **toàn bộ cây token con** và các **dynamic secret leases** thuộc cây đó. Cơ chế này ngăn một workload duy trì quyền truy cập chỉ bằng cách liên tục phát hành token con.
+In Vault, **service tokens** created via `auth/token/create` normally have a **parent → child** relationship. Revoking a parent token normally revokes **the entire child token tree** and the **dynamic secret leases** belonging to that tree. This prevents a workload from preserving access indefinitely simply by repeatedly issuing child tokens.
 
-Vault cũng có **orphan token**: token **không có parent**, đứng đầu một cây độc lập. Thu hồi token từng tạo ra orphan **không** tự thu hồi orphan. Điều này hữu ích khi một workload có vòng đời dài hơn tiến trình phát hành token, nhưng phải dùng có chủ đích vì nó thay đổi phạm vi thu hồi hàng loạt.
+Vault also has **orphan tokens**: tokens **without a parent**, sitting at the root of an independent tree. Revoking the token that created an orphan does **not** automatically revoke the orphan. This is useful when a workload outlives the process that issued its token, but must be used deliberately because it changes bulk revocation scope.
 
-Trong module **SPRING_VAULT**, ứng dụng Java tương tác Vault qua `VaultTemplate` và `VaultOperations`, dùng xác thực workload (Kubernetes, AppRole, v.v.), chính sách Vault, token/lease, KV, Transit, PKI và các engine động. Chủ đề này tập trung vào **API quản lý token trong auth backend `auth/token`**, đặc biệt là cách tạo token con, tạo orphan, thu hồi token và xác định những quyền/lease nào bị ảnh hưởng.
+In the **SPRING_VAULT** module, Java applications interact with Vault via `VaultTemplate` and `VaultOperations`, using workload authentication (Kubernetes, AppRole, etc.), Vault policies, tokens/leases, KV, Transit, PKI, and dynamic engines. This topic focuses on **token management APIs in the `auth/token` backend**, specifically creating child tokens, creating orphans, revoking tokens, and determining which permissions and leases are affected.
 
-**Kết quả sau bài học:** đọc được cây token; phân biệt orphan với root token; tạo và thu hồi đúng phạm vi bằng Vault CLI, System API và Spring Vault; kiểm tra TTL, accessor, ACL; thiết kế bài kiểm thử xác nhận hành vi thu hồi trong thực tế.
+**Lesson outcome:** read token trees; distinguish orphans from root tokens; create and revoke with the right scope via Vault CLI, System API, and Spring Vault; inspect TTLs, accessors, and ACLs; and design tests that verify real revocation behavior.
 
-## 2. Mô hình cây token và khái niệm orphan
+## 2. Token Tree Model and the Orphan Concept
 
-### 2.1. Token con thông thường
+### 2.1. Regular Child Tokens
 
 ```mermaid
 flowchart TD
-    P["P: token của controller"] --> C1["C1: token job-A"]
-    P --> C2["C2: token job-B"]
-    C1 --> G1["G1: token task-1"]
-    C1 --> G2["G2: token task-2"]
-    C2 --> H["H: token task-3"]
-    O["O: orphan token, không có parent"] --> OC["OC: token con của O"]
+    P["P: controller token"] --> C1["C1: job-A token"]
+    P --> C2["C2: job-B token"]
+    C1 --> G1["G1: task-1 token"]
+    C1 --> G2["G2: task-2 token"]
+    C2 --> H["H: task-3 token"]
+    O["O: orphan token, no parent"] --> OC["OC: child token of O"]
 ```
 
-Giả sử `P` tạo `C1` và `C2` qua `auth/token/create`; sau đó `C1` tạo `G1`, `G2`. Nếu quản trị viên thu hồi `P` bằng **revoke thông thường**:
+Suppose `P` creates `C1` and `C2` via `auth/token/create`; then `C1` creates `G1` and `G2`. If an administrator revokes `P` with a **normal revoke**:
 
-- `P`, `C1`, `C2`, `G1`, `G2` và `H` đều bị thu hồi.
-- Vault thu hồi những dynamic secret leases được cấp cho các token trong cây, theo khả năng thu hồi của từng backend.
-- `O` và `OC` không thuộc nhánh `P`, nên không bị kéo theo bởi hành động thu hồi `P`.
+- `P`, `C1`, `C2`, `G1`, `G2`, and `H` are all revoked.
+- Vault revokes dynamic secret leases issued to tokens in the tree, subject to each backend's revocation behavior.
+- `O` and `OC` are not under `P`'s branch, so they are untouched by revoking `P`.
 
-Nếu chỉ thu hồi `C1` bình thường, nhánh `C1 → G1/G2` bị thu hồi, còn `P` và `C2 → H` vẫn hoạt động.
+If only `C1` is revoked normally, the `C1 → G1/G2` branch is revoked, while `P` and `C2 → H` continue working.
 
-> **Phân biệt từ “root”:** *root của một cây token* nghĩa là token không có parent. Nó **không đồng nghĩa** với *Vault root token* có policy `root` và đặc quyền quản trị gần như toàn bộ Vault. Một orphan token có thể chỉ có policy `report-read`, TTL ngắn và quyền rất hạn chế.
+> **Distinguishing the word "root":** *root of a token tree* means a token with no parent. It is **not synonymous** with the *Vault root token* carrying the `root` policy and near-total administrative privileges across Vault. An orphan token can have just a `report-read` policy, a short TTL, and tightly scoped permissions.
 
-### 2.2. Orphan token được tạo từ đâu?
+### 2.2. Where Do Orphan Tokens Come From?
 
-Trong Vault, token có thể là orphan bởi các nguyên nhân thông dụng:
+In Vault, a token can be an orphan for several common reasons:
 
-1. Người dùng có quyền thích hợp gọi `POST /v1/auth/token/create-orphan`.
-2. Quản trị viên có quyền `root` hoặc `sudo` trên `auth/token/create` sử dụng tùy chọn `no_parent=true` (CLI `vault token create -orphan`).
-3. Một **token role** được cấu hình `orphan=true` và người gọi có quyền phát hành qua role.
-4. Token được tạo từ đăng nhập qua một auth method khác `token`, ví dụ Kubernetes, AppRole hoặc OIDC. Những token cấp từ lượt login như vậy thường là gốc của cây riêng.
+1. An authorized caller invokes `POST /v1/auth/token/create-orphan`.
+2. An administrator with `root` or `sudo` on `auth/token/create` passes `no_parent=true` (CLI `vault token create -orphan`).
+3. A **token role** is configured with `orphan=true` and the caller is authorized to issue through that role.
+4. A token is generated by logging in through an auth method other than `token`, such as Kubernetes, AppRole, or OIDC. Tokens issued from such logins are typically roots of their own trees.
 
-Orphan **vẫn có TTL, policy, accessor, giới hạn renew và các lease của chính nó** như service token khác. Nó chỉ không có cạnh liên kết *parent token*, vì vậy không bị thu hồi do parent cũ hết hạn hoặc bị revoke.
+An orphan **still has its own TTL, policies, accessor, renewal limits, and leases** just like any other service token. It merely lacks a *parent token* link, so it is not revoked when its former creator expires or is revoked.
 
-### 2.3. Orphan không phải batch token
+### 2.3. Orphan Does Not Mean Batch Token
 
-Vault có hai loại token quan trọng:
+Vault has two important token types:
 
-| Thuộc tính | Service token | Batch token |
+| Property | Service token | Batch token |
 | --- | --- | --- |
-| Được Vault lưu/tracking | Có | Không theo cách service token |
-| Tạo token con | Có, khi được ACL cho phép | **Không** |
-| Có accessor | Có | Không |
-| Gia hạn token | Có thể, tùy TTL/role | Không |
-| Thu hồi trực tiếp bằng token/accessor | Có | Không theo cơ chế service token |
-| Parent và orphan | Hỗ trợ mô hình cây và orphan | Có đặc điểm liên hệ parent khác; không dùng quy trình tạo/cắt cây service token |
-| Dùng cho bài thực hành này | **Có** | Chỉ so sánh |
+| Stored/tracked by Vault | Yes | Not tracked like a service token |
+| Create child tokens | Yes, when ACL permits | **No** |
+| Has an accessor | Yes | No |
+| Token renewal | Possible, subject to TTL/role | No |
+| Direct revocation by token/accessor | Yes | Does not follow service-token mechanics |
+| Parent and orphan | Supports tree and orphan model | Has different parent-association rules; does not use service-token tree creation/pruning workflows |
+| Used in this lab | **Yes** | Comparison only |
 
-Các API `revoke` và `revoke-orphan` trong bài chủ yếu nói về **service token**. Không xây hệ thống quản trị cây token dựa trên giả định batch token có accessor, renew hoặc khả năng tạo token con tương tự.
+The `revoke` and `revoke-orphan` APIs in this lesson primarily concern **service tokens**. Do not build a token-tree management system assuming batch tokens support accessors, renewal, or child-token creation in the same way.
 
-## 3. Token được cấp quyền và TTL như thế nào?
+## 3. How Are Token Permissions and TTLs Determined?
 
-### 3.1. Policy của token con
+### 3.1. Child Token Policies
 
-Khi tạo token con ở **cùng Vault namespace**, nếu không truyền danh sách policy, token mới theo quy tắc thông thường sẽ nhận các token policy của parent. Nếu chỉ định `policies`, một caller thường chỉ được yêu cầu **tập policy con nằm trong tập policy được phép của caller**. Token role và quyền quản trị có thể thay đổi một số ràng buộc này.
+When creating a child token in the **same Vault namespace**, if no policy list is supplied, the new token normally inherits the parent's token policies. If `policies` are specified, a caller may normally request only **a subset of the caller's allowed policies**. Token roles and admin privileges can alter some of these constraints.
 
-Ví dụ, parent có các policy `reader`, `issuer`; yêu cầu tạo child chỉ với `reader` sẽ tạo token có phạm vi hẹp hơn. Không nên dựa vào token con để “tự nâng quyền” cao hơn parent.
+For example, if the parent has policies `reader` and `issuer`, requesting a child with only `reader` creates a narrower token. Do not rely on child tokens to "self-elevate" above the parent.
 
-**Có ngoại lệ cần chú ý:** các **identity policies**, role policy và quy tắc khác namespace có cơ chế gán riêng. Do đó việc “child luôn là subset của parent” chỉ là quy tắc mặc định khi tạo bằng token auth trong cùng namespace, không phải một khẳng định cho mọi tổ hợp identity/role/Enterprise namespace. Sau khi cấp phát, hãy kiểm tra quyền thực tế bằng `vault token capabilities` hoặc endpoint capabilities với token thích hợp.
+**Important exceptions:** **identity policies**, role policies, and cross-namespace rules have separate assignment mechanics. Therefore, "child is always a subset of parent" is only the default rule when creating via token auth in the same namespace, not a universal guarantee across every identity/role/Enterprise namespace combination. After issuance, verify effective permissions using `vault token capabilities` or the capabilities endpoint with the appropriate token.
 
-### 3.2. TTL, max TTL, periodic và quyền renew
+### 3.2. TTL, Max TTL, Periodic, and Renewability
 
-Các trường thường gặp khi lookup:
+Common fields returned on lookup:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `ttl` | Thời gian còn hiệu lực **hiện tại**, thường tính bằng giây |
-| `creation_ttl` | TTL lúc cấp phát ban đầu |
-| `renewable` | Token có thể yêu cầu gia hạn trong giới hạn không |
-| `explicit_max_ttl` | Trần thời gian sống tuyệt đối kể từ lúc tạo, không được vượt bằng renew |
-| `period` | Chu kỳ TTL với periodic token, nếu có |
-| `orphan` | Có parent hay không |
-| `accessor` | Định danh quản trị token, không phải token đăng nhập |
-| `policies` / `identity_policies` | Quyền gắn trực tiếp và qua identity |
-| `path` | Nguồn cấp token, hữu ích trong kiểm toán/thu hồi theo path |
+| `ttl` | **Current** remaining validity, typically in seconds |
+| `creation_ttl` | Initial TTL at issuance |
+| `renewable` | Whether the token can request renewal within limits |
+| `explicit_max_ttl` | Absolute lifetime ceiling from creation time, cannot be exceeded via renewal |
+| `period` | TTL interval for periodic tokens, if configured |
+| `orphan` | Whether the token has a parent |
+| `accessor` | Token management identifier, not a login token |
+| `policies` / `identity_policies` | Directly attached and identity-inherited policies |
+| `path` | Issuance source, helpful for auditing or path-based revocation |
 
-TTL của token con không làm nó độc lập với parent. Dù token con có `renewable=true` và được cấp TTL dài, **nếu parent bị thu hồi hoặc hết hạn trước, con vẫn bị vô hiệu hóa theo cây**. Ngược lại, orphan không bị kéo theo parent cũ, nhưng vẫn tự hết hạn theo TTL và max TTL của nó.
+A child token's TTL does not make it independent of its parent. Even if a child has `renewable=true` and a long TTL, **if the parent is revoked or expires first, the child is still invalidated along the tree**. Conversely, an orphan is not dragged down by its creator, yet it still expires on its own TTL and max TTL.
 
-Token hết TTL hoặc vượt giới hạn sẽ không còn được dùng để đọc secrets. Token được gia hạn chỉ khi backend, token type, policy và giới hạn thời gian cho phép; `renewable=true` không bảo đảm renew vô hạn. Periodic token phải renew đều đặn và vẫn chịu `explicit_max_ttl` khi có cấu hình này.
+Once a token's TTL expires or hits its limit, it can no longer read secrets. Renewal succeeds only when the backend, token type, policy, and time limits permit; `renewable=true` does not guarantee infinite renewal. Periodic tokens must renew regularly and remain bounded by `explicit_max_ttl` if configured.
 
-### 3.3. Mối liên hệ token và lease động
+### 3.3. Relationship Between Tokens and Dynamic Leases
 
-Một **dynamic secret** (ví dụ database credential, AWS IAM credential hoặc PKI certificate có lease theo backend) thường được cấp kèm `lease_id`. Vault quản lý lease phát sinh gắn với token đã yêu cầu nó. Khi token bị revoke:
+A **dynamic secret** (such as a database credential, AWS IAM credential, or backend-leased PKI certificate) is typically issued with a `lease_id`. Vault tracks leases against the token that requested them. When a token is revoked:
 
-- Bản thân token không còn được dùng gọi API.
-- Lease của dynamic secrets được cấp dưới token đó cũng được Vault thu hồi.
-- Khi revoke **cả cây**, lease của những token con trong nhánh cũng bị thu hồi.
-- Vault yêu cầu backend dọn tài nguyên tương ứng; một số cloud/đích ngoài có độ trễ hoặc giới hạn thu hồi, nên không thể coi đây là bảo đảm “đã vô hiệu hóa trên mọi hệ thống ngay cùng mili-giây”.
+- The token itself can no longer call APIs.
+- Dynamic secret leases issued under that token are also revoked by Vault.
+- When revoking an **entire tree**, leases belonging to child tokens in that branch are also revoked.
+- Vault asks the backend to clean up the corresponding resources; some cloud/external targets exhibit latency or revocation limits, so this cannot be treated as a guarantee of "disabled across every downstream system in the exact same millisecond".
 
-**KV secrets khác:** dữ liệu tĩnh tại `kv/data/...` không bị xóa khỏi Vault chỉ vì một token đã dùng để đọc nó bị thu hồi. Việc revoke token chặn **quyền đọc tiếp theo**; nó không xóa những giá trị KV đã lưu và cũng không xóa bản copy plaintext ứng dụng đã lấy trước đó.
+**KV secrets behave differently:** static data at `kv/data/...` is not deleted from Vault simply because a token that read it was revoked. Revoking a token blocks **future reads**; it does not erase stored KV values or plaintext copies an application already fetched earlier.
 
-## 4. Ma trận hành vi thu hồi và phạm vi ảnh hưởng
+## 4. Revocation Behavior and Blast Radius Matrix
 
-Hai thuật ngữ dễ gây nhầm lẫn nhất là **orphan token** (token được tạo **không có parent**) và **revoke-orphan** (hành động **thu hồi một token và giữ con của nó sống**).
+The two most easily confused terms are **orphan token** (a token created **without a parent**) and **revoke-orphan** (an action that **revokes a token while keeping its children alive**).
 
-| Hành động | Endpoint của Vault | Token mục tiêu | Token con/nhánh dưới | Dynamic secret leases |
+| Action | Vault Endpoint | Target Token | Child Tokens / Subtree | Dynamic Secret Leases |
 | --- | --- | --- | --- | --- |
-| Revoke thông thường | `POST auth/token/revoke` | Thu hồi | **Thu hồi đệ quy toàn nhánh** | Thu hồi lease của mục tiêu và nhánh dưới |
-| Tự thu hồi | `POST auth/token/revoke-self` | Thu hồi caller | **Thu hồi đệ quy** | Thu hồi tương ứng |
-| Thu hồi theo accessor | `POST auth/token/revoke-accessor` | Thu hồi token được accessor tham chiếu | **Thu hồi đệ quy** | Thu hồi tương ứng |
-| **Revoke-orphan** | `POST auth/token/revoke-orphan` | Thu hồi | **Giữ lại**; con trực tiếp trở thành orphan | Thu hồi lease của **token mục tiêu**; lease thuộc các token con còn sống không bị thu hồi chỉ vì thao tác này |
-| Thu hồi một dynamic lease | `POST sys/leases/revoke` | Token thường giữ nguyên | Không tự động thu hồi cả cây token | Thu hồi lease cụ thể |
-| Thu hồi theo prefix | API token/lease liên quan đến path | Nhiều token/lease có nguồn phát hành phù hợp | Có thể ảnh hưởng số lượng lớn nhánh | Theo tập token/lease bị chọn |
+| Normal revoke | `POST auth/token/revoke` | Revoked | **Recursively revokes entire subtree** | Revokes leases of target and subtree |
+| Self revoke | `POST auth/token/revoke-self` | Revokes caller | **Recursively revokes** | Revoked accordingly |
+| Revoke by accessor | `POST auth/token/revoke-accessor` | Revokes token referenced by accessor | **Recursively revokes** | Revoked accordingly |
+| **Revoke-orphan** | `POST auth/token/revoke-orphan` | Revoked | **Preserved**; direct children become orphans | Revokes **target token's** leases; leases of surviving child tokens are not revoked by this action alone |
+| Revoke one dynamic lease | `POST sys/leases/revoke` | Token usually remains intact | Does not automatically revoke token tree | Revokes the specific lease |
+| Revoke by prefix | Path-based token/lease API | Multiple tokens/leases matching issuance source | Can affect a large number of branches | Affects selected token/lease set |
 
-Điểm chính xác ở dòng `revoke-orphan`: Vault cắt quan hệ parent của **các con trực tiếp** và để nguyên những nhánh hậu duệ ở dưới chúng. Các dynamic secret leases **thuộc chính token mục tiêu** bị thu hồi như thường lệ; những lease gắn với token con được giữ lại theo vòng đời token con. Không nên dùng thao tác này khi mục tiêu thực sự là khóa toàn bộ công việc được phát hành dưới một token bị xâm nhập.
+Notice the exact behavior on the `revoke-orphan` row: Vault severs the parent link of **direct children** and leaves their descendant subtrees intact. Dynamic secret leases **belonging to the target token itself** are revoked as usual; leases bound to child tokens remain governed by each child token's lifecycle. Do not use this operation when the actual goal is shutting down all work issued under a compromised token.
 
-### 4.1. Minh họa bằng sơ đồ
+### 4.1. Diagram Illustration
 
-Trước khi thao tác:
+Before the operation:
 
 ```text
 P
@@ -130,35 +130,35 @@ P
 │   └── G2
 └── D
 
-O  (orphan độc lập)
+O  (independent orphan)
 └── OG
 ```
 
-Nếu gọi `revoke(P)`: nhánh `P, C, D, G1, G2` bị thu hồi; `O, OG` còn nguyên. Nếu gọi `revoke-orphan(C)`, trạng thái sau thao tác là:
+If you call `revoke(P)`: the `P, C, D, G1, G2` branch is revoked; `O, OG` remain intact. If you call `revoke-orphan(C)`, the resulting state is:
 
 ```text
 P
 └── D
 
-G1  (trở thành orphan, độc lập với P)
-G2  (trở thành orphan, độc lập với P)
+G1  (becomes orphan, independent of P)
+G2  (becomes orphan, independent of P)
 
 O
 └── OG
 ```
 
-Như vậy, `revoke-orphan` **không** có nghĩa “thu hồi tất cả các orphan token”. Đây là thao tác **giữ lại children** khi thu hồi một parent cụ thể.
+Thus, `revoke-orphan` does **not** mean "revoke all orphan tokens". It means **preserving children** while revoking a specific parent.
 
-## 5. Vault CLI: tạo và thu hồi cây token trong sandbox
+## 5. Vault CLI: Creating and Revoking Token Trees in a Sandbox
 
-**Chỉ thực hành trong Vault dev/test** với token quản trị được cấp cho phòng lab. Không chạy các lệnh revoke lên token làm việc thật vì chúng có thể cắt đứt nhiều workload và dynamic secrets đang hoạt động.
+**Practice only in a dev/test Vault** using a lab-scoped administrative token. Never run revoke commands against live working tokens, as doing so can sever active workloads and dynamic secrets.
 
-### 5.1. Tạo policy minh họa
+### 5.1. Creating Illustrative Policies
 
-Giả sử KV v2 đã được mount ở `secret`. Tạo hai policy: `lab-reader` cho việc đọc một nhánh KV; `lab-issuer` cho phép phát hành token con qua Token API.
+Assume KV v2 is mounted at `secret`. Create two policies: `lab-reader` for reading a KV branch, and `lab-issuer` allowing child token issuance via the Token API.
 
 ```bash
-# Thực hiện bằng tài khoản quản trị lab.
+# Execute with a lab admin account.
 vault policy write lab-reader - <<'HCL'
 path "secret/data/spring-vault/lab/*" {
   capabilities = ["read"]
@@ -172,13 +172,13 @@ path "auth/token/create" {
 HCL
 ```
 
-Trong môi trường thật, nên cấp token thông qua **token role có allowlist policy** thay vì mở quyền `auth/token/create` rộng cho nhiều workload. Ở ví dụ này, quy tắc subset policy được dùng để minh họa.
+In production, issue tokens through a **token role with a policy allowlist** rather than granting broad `auth/token/create` access across workloads. Here, the subset-policy rule is used for illustration.
 
-### 5.2. Tạo cây parent → child → grandchild
+### 5.2. Creating a Parent → Child → Grandchild Tree
 
 ```bash
-# Bash trên máy thử nghiệm đã đăng nhập Vault bằng tài khoản quản trị.
-# Không dùng "set -x": nó có thể in thông tin nhạy cảm.
+# Bash on a test machine logged into Vault with an admin account.
+# Do not use "set -x": it can print sensitive values.
 PARENT_TOKEN=$(vault token create -field=token \
   -policy=lab-reader -policy=lab-issuer -ttl=60m)
 
@@ -188,56 +188,56 @@ CHILD_TOKEN=$(VAULT_TOKEN="$PARENT_TOKEN" vault token create \
 GRANDCHILD_TOKEN=$(VAULT_TOKEN="$CHILD_TOKEN" vault token create \
   -field=token -policy=lab-reader -ttl=10m)
 
-# Chỉ in metadata dùng trong lab, không in token ID.
+# Print only lab metadata, never the token ID.
 vault token lookup -format=json "$CHILD_TOKEN" \
   | jq '{ttl: .data.ttl, orphan: .data.orphan,
           policies: .data.policies, path: .data.path}'
 ```
 
-Theo quy tắc mặc định của service token, ba biến trên tạo cây `PARENT_TOKEN → CHILD_TOKEN → GRANDCHILD_TOKEN`. Lệnh `vault token lookup` cho phép xem `orphan=false` và TTL của child. Token mới có thể có thêm policy `default` theo cấu hình.
+Under default service-token rules, those three variables form the tree `PARENT_TOKEN → CHILD_TOKEN → GRANDCHILD_TOKEN`. `vault token lookup` displays `orphan=false` and the child's TTL. New tokens may also receive the `default` policy depending on configuration.
 
-**Không copy token ID từ terminal vào ticket/log.** Các biến môi trường của lab chỉ dùng ngắn hạn trong shell cô lập; production nên sử dụng xác thực workload và hệ thống quản lý vòng đời credential có kiểm soát.
+**Never copy token IDs from the terminal into tickets or logs.** Lab environment variables are strictly short-lived in an isolated shell; production should rely on workload authentication and controlled credential lifecycle systems.
 
-### 5.3. Thu hồi parent: con và cháu cũng mất quyền
+### 5.3. Revoking the Parent: Children and Grandchildren Also Lose Access
 
 ```bash
-# Quay về tài khoản quản trị lab có quyền revoke.
+# Switch back to the lab admin account with revoke privileges.
 vault token revoke "$PARENT_TOKEN"
 
-# Lệnh dưới đây được kỳ vọng không còn hoạt động (HTTP 403).
+# The command below is expected to fail (HTTP 403).
 VAULT_TOKEN="$CHILD_TOKEN" vault token lookup
 
-# Grandchild cũng bị thu hồi do nằm trong cùng cây.
+# Grandchild is also revoked because it belongs to the same tree.
 VAULT_TOKEN="$GRANDCHILD_TOKEN" vault token lookup
 ```
 
-Một response `403` có thể ghi `invalid token` hoặc `permission denied`; để phân biệt với token **còn hợp lệ nhưng thiếu policy**, có thể dùng admin lookup và xác minh token không còn tồn tại, đồng thời kiểm tra audit event. Đây là thay đổi trạng thái thật: khi parent đã revoke, đừng mong chạy tiếp các lệnh đọc bằng child.
+A `403` response may report `invalid token` or `permission denied`; to distinguish it from a **still-valid token lacking policy**, perform an admin lookup to confirm the token no longer exists and inspect the audit event. This is a real state mutation: once the parent is revoked, do not expect reads with the child to keep working.
 
-### 5.4. Tạo orphan và quan sát tính độc lập
+### 5.4. Creating an Orphan and Observing Independence
 
-Có thể tạo orphan bằng một trong các cách sau:
+An orphan can be created in one of the following ways:
 
 ```bash
-# Cách 1: thao tác quản trị có quyền sudo/root.
+# Method 1: administrative operation with sudo/root privileges.
 ORPHAN_TOKEN=$(vault token create -field=token \
   -orphan -policy=lab-reader -ttl=30m)
 
-# Chỉ xem trạng thái orphan qua metadata.
+# Inspect only orphan status via metadata.
 vault token lookup -format=json "$ORPHAN_TOKEN" \
   | jq '{orphan: .data.orphan, ttl: .data.ttl,
           policies: .data.policies}'
 ```
 
-Cách 2 (phù hợp để cấp quyền hẹp): quản trị viên gắn policy `update` trên `auth/token/create-orphan` cho một issuer và yêu cầu issuer gọi endpoint đó. Đường dẫn này tạo token không parent mà **không yêu cầu caller là root**; quyền tạo orphan vẫn cần được kiểm soát rất chặt.
+Method 2 (suitable for narrow delegation): an administrator grants `update` on `auth/token/create-orphan` to a specific issuer and has the issuer call that endpoint. This path creates a parentless token **without requiring the caller to be root**; orphan-creation permissions must still be tightly controlled.
 
 ```hcl
-# Policy dành cho một issuer được ủy quyền cụ thể.
+# Policy for a specifically authorized issuer.
 path "auth/token/create-orphan" {
   capabilities = ["update"]
 }
 ```
 
-Nếu issuer có policy trên, yêu cầu HTTP bên dưới tạo orphan có TTL giới hạn; policy được yêu cầu phải hợp lệ theo quy tắc của caller/role:
+When an issuer holds that policy, the HTTP request below creates a TTL-bounded orphan; requested policies must satisfy the caller/role rules:
 
 ```http
 POST /v1/auth/token/create-orphan
@@ -252,53 +252,53 @@ Content-Type: application/json
 }
 ```
 
-Response gồm `auth.client_token` và `auth.accessor`. **Không ghi response nguyên vẹn vào log** vì `auth.client_token` có thể đăng nhập vào Vault.
+The response includes `auth.client_token` and `auth.accessor`. **Never log the full response**, because `auth.client_token` can log into Vault.
 
-### 5.5. Revoke-orphan: chỉ cắt token đích, giữ token con
+### 5.5. Revoke-Orphan: Cut Only the Target Token, Keep Children
 
-Một token quản trị có quyền phù hợp có thể chạy:
+An appropriately privileged admin token can run:
 
 ```bash
-# Cần được cấp phép cho endpoint root-protected.
+# Must be authorized for the root-protected endpoint.
 vault token revoke -mode=orphan "$SOME_PARENT_TOKEN"
 ```
 
-Điều này thu hồi `SOME_PARENT_TOKEN` và lease của nó, đồng thời biến các child trực tiếp thành orphan. Các child đó vẫn còn quyền theo policy, TTL và lease riêng. Vì vậy đây **không phải chế độ dùng cho ứng cứu khi toàn bộ cây token bị lộ**.
+This revokes `SOME_PARENT_TOKEN` and its leases while turning its direct children into orphans. Those children retain access per their own policies, TTLs, and leases. Consequently, this is **not the mode to use for incident containment when an entire token tree is compromised**.
 
-### 5.6. Accessor: quản lý token khi không giữ token ID
+### 5.6. Accessor: Managing Tokens Without Holding Token IDs
 
-Một service token có `accessor` riêng. Accessor **không thể dùng thay token để đăng nhập** và không trả ngược token ID từ lookup bằng accessor, nhưng người sở hữu quyền quản trị tương ứng có thể dùng nó để lookup, renew hoặc revoke token.
+Each service token has its own `accessor`. An accessor **cannot substitute for a token to log in** and accessor lookup never returns the raw token ID, yet holders of appropriate management privileges can use it to look up, renew, or revoke the token.
 
 ```bash
-# ACCESSOR lấy từ metadata cấp phát đã lưu an toàn.
+# ACCESSOR retrieved from securely stored issuance metadata.
 vault token lookup -accessor "$ACCESSOR"
 
-# Revoke theo accessor: vẫn thu hồi token và toàn bộ cây con.
+# Revoke by accessor: still revokes the token and its entire child tree.
 vault token revoke -accessor "$ACCESSOR"
 ```
 
-Một hệ thống điều phối có thể lưu `job-id → token-accessor` để thu hồi khi job kết thúc mà không cần lưu token ID. Tuy nhiên, accessor vẫn là một **mã định danh quản trị có tác động bảo mật**, không nên phát tán không kiểm soát; danh sách *mọi accessor* (`auth/token/accessors`) yêu cầu `sudo` và rất nhạy cảm.
+An orchestrator can store `job-id → token-accessor` to revoke access when a job finishes without retaining the token ID. Still, an accessor is a **security-sensitive administrative identifier** and must not be distributed freely; listing *all accessors* (`auth/token/accessors`) requires `sudo` and is highly sensitive.
 
-## 6. Các endpoint HTTP System API liên quan
+## 6. Relevant System API HTTP Endpoints
 
-Các đường dẫn trong bảng đều nằm dưới URL `/v1/` khi gọi Vault REST API. Trong code Spring Vault, path thường truyền **không có** tiền tố `/v1/`, ví dụ `auth/token/revoke`.
+All paths in the table sit under `/v1/` when calling the Vault REST API. In Spring Vault code, paths are usually passed **without** the `/v1/` prefix, e.g., `auth/token/revoke`.
 
-| Endpoint | Method | Dữ liệu quan trọng | Tác dụng |
+| Endpoint | Method | Key Fields | Effect |
 | --- | --- | --- | --- |
-| `auth/token/create` | `POST` | `policies`, `ttl`, `renewable`, `no_parent` | Tạo token con mặc định, hoặc orphan với quyền root/sudo và `no_parent=true` |
-| `auth/token/create-orphan` | `POST` | `policies`, `ttl` | Tạo token không parent; cần `update` phù hợp |
-| `auth/token/create/{role_name}` | `POST` | Thuộc tính token theo role | Cấp token có allowlist/cấu hình do role khống chế |
-| `auth/token/lookup-self` | `GET` | Header `X-Vault-Token` | Đọc metadata token caller |
-| `auth/token/lookup` | `POST` | `token` | Đọc metadata token chỉ định |
-| `auth/token/lookup-accessor` | `POST` | `accessor` | Lookup metadata nhưng không tiết lộ token ID |
-| `auth/token/renew-self` | `POST` | `increment` (không bắt buộc) | Gia hạn token caller khi đủ điều kiện |
-| `auth/token/revoke-self` | `POST` | Token caller | Tự thu hồi, **kèm cả cây con** |
-| `auth/token/revoke` | `POST` | `token` | Thu hồi token và toàn bộ cây con |
-| `auth/token/revoke-accessor` | `POST` | `accessor` | Thu hồi token từ accessor, **kèm cây con** |
-| `auth/token/revoke-orphan` | `POST` | `token` | Thu hồi token và **giữ con**, root-protected |
-| `sys/leases/revoke` | `POST` | `lease_id` | Thu hồi một dynamic secret lease, **khác** thu hồi token tree |
+| `auth/token/create` | `POST` | `policies`, `ttl`, `renewable`, `no_parent` | Creates a child token by default, or an orphan with root/sudo and `no_parent=true` |
+| `auth/token/create-orphan` | `POST` | `policies`, `ttl` | Creates a parentless token; requires appropriate `update` |
+| `auth/token/create/{role_name}` | `POST` | Role-governed token attributes | Issues a token constrained by role allowlists/settings |
+| `auth/token/lookup-self` | `GET` | `X-Vault-Token` header | Reads metadata for the caller's token |
+| `auth/token/lookup` | `POST` | `token` | Reads metadata for the specified token |
+| `auth/token/lookup-accessor` | `POST` | `accessor` | Looks up metadata without exposing the token ID |
+| `auth/token/renew-self` | `POST` | `increment` (optional) | Renews the caller's token when eligible |
+| `auth/token/revoke-self` | `POST` | Caller's token | Self-revokes, **including the child tree** |
+| `auth/token/revoke` | `POST` | `token` | Revokes the token and its entire child tree |
+| `auth/token/revoke-accessor` | `POST` | `accessor` | Revokes the token referenced by accessor, **including its child tree** |
+| `auth/token/revoke-orphan` | `POST` | `token` | Revokes the token and **keeps children**, root-protected |
+| `sys/leases/revoke` | `POST` | `lease_id` | Revokes one dynamic secret lease, **distinct** from revoking a token tree |
 
-### 6.1. Ví dụ HTTP revoke token bình thường
+### 6.1. HTTP Example for Normal Token Revocation
 
 ```http
 POST /v1/auth/token/revoke
@@ -310,9 +310,9 @@ Content-Type: application/json
 }
 ```
 
-Caller phải được ACL cho phép quản lý token mục tiêu. Lệnh này không cần body chứa `parent_id`: Vault có thể tìm mối quan hệ parent/child trong token store và thu hồi đệ quy.
+The caller must be permitted by ACL to manage the target token. The body does not need `parent_id`: Vault tracks parent/child relationships in the token store and revokes recursively.
 
-### 6.2. Ví dụ HTTP revoke-orphan
+### 6.2. HTTP Example for Revoke-Orphan
 
 ```http
 POST /v1/auth/token/revoke-orphan
@@ -324,26 +324,26 @@ Content-Type: application/json
 }
 ```
 
-`revoke-orphan` là endpoint **root-protected**: thông thường đòi token root hoặc quyền `sudo` phù hợp, ngoài quyền thao tác cần thiết. Chỉ cấp cho quy trình đặc biệt được phê duyệt vì nhánh con vẫn tiếp tục tồn tại.
+`revoke-orphan` is a **root-protected** endpoint: it typically requires a root token or `sudo` capability in addition to regular action capabilities. Grant it only to specially approved workflows because child branches stay alive.
 
-### 6.3. Thu hồi theo path/prefix không tương đương thu hồi một cây
+### 6.3. Revoking by Path/Prefix Is Not Equivalent to Revoking One Tree
 
-Vault còn hỗ trợ thao tác hành chính theo **issuance path** hoặc **lease prefix**, ví dụ token được tạo bởi `auth/token/create/{role_name}` có nguồn phát hành giúp người vận hành thu hồi theo path. Đây là biện pháp tác động **nhiều token độc lập**, có thể đi qua nhiều cây, khác với bắt đầu ở một parent cụ thể.
+Vault also supports administrative revocation by **issuance path** or **lease prefix**—for example, tokens created via `auth/token/create/{role_name}` share an issuance path that operators can revoke collectively. That affects **many independent tokens**, potentially spanning multiple trees, unlike starting from one specific parent.
 
-Trước khi áp dụng thu hồi prefix, kiểm tra path, namespace, role, tenant và phạm vi bị tác động. Không đưa một lệnh `revoke-prefix` rộng vào workflow tự động của từng Java request; đây là nghiệp vụ quản trị và ứng cứu sự cố.
+Before applying prefix revocation, verify path, namespace, role, tenant, and affected scope. Never place a broad `revoke-prefix` call inside automated per-request Java workflows; this is strictly an administrative and incident-response action.
 
-## 7. Quản lý token bằng Spring Vault trong Java
+## 7. Managing Tokens with Spring Vault in Java
 
-Spring Vault cung cấp `VaultOperations.opsForToken()`, trả về `VaultTokenOperations`. Các phương thức phù hợp với bài này:
+Spring Vault provides `VaultOperations.opsForToken()`, returning `VaultTokenOperations`. Methods relevant to this lesson:
 
-- `create(VaultTokenRequest)`: tạo token theo mặc định của token auth backend, thường là child.
-- `create(String role, VaultTokenRequest request)`: tạo token theo token store role.
-- `createOrphan(VaultTokenRequest)`: tạo orphan nếu caller được phép.
-- `revoke(VaultToken)`: revoke bình thường, **cascades**.
-- `revokeOrphan(VaultToken)`: revoke token nhưng **giữ children**, cần quyền nâng cao.
-- `renew(VaultToken)`: renew token khi được phép, không thay đổi quan hệ parent/child.
+- `create(VaultTokenRequest)`: creates a token using token auth backend defaults, typically a child.
+- `create(String role, VaultTokenRequest request)`: creates a token under a token store role.
+- `createOrphan(VaultTokenRequest)`: creates an orphan if the caller is authorized.
+- `revoke(VaultToken)`: normal revoke, **cascades**.
+- `revokeOrphan(VaultToken)`: revokes the token while **keeping children**; requires elevated privileges.
+- `renew(VaultToken)`: renews a token when allowed, without altering parent/child relationships.
 
-### 7.1. Service cấp child token với TTL và policy giới hạn
+### 7.1. Service Issuing Scoped Child Tokens with Bounded TTL and Policy
 
 ```java
 import java.time.Duration;
@@ -363,7 +363,7 @@ public class JobTokenService {
         this.vault = vault;
     }
 
-    // VaultOperations phải dùng danh tính issuer có quyền tạo token.
+    // VaultOperations must use an issuer identity authorized to create tokens.
     public VaultToken createJobChildToken() {
         VaultTokenRequest request = VaultTokenRequest.builder()
                 .displayName("report-job")
@@ -378,28 +378,28 @@ public class JobTokenService {
             throw new IllegalStateException("Vault did not issue a token");
         }
 
-        // Đây là credential có thể đăng nhập Vault.
-        // Chỉ chuyển qua kênh bảo mật của job; tuyệt đối không log.
+        // This credential can authenticate to Vault.
+        // Deliver only over the job's secure channel; never log it.
         return response.getToken();
     }
 
-    // Kết thúc job: thu hồi chính token job cùng các token con của nó.
+    // End of job: revoke the job token along with its child tokens.
     public void revokeJobTree(VaultToken jobToken) {
         vault.opsForToken().revoke(jobToken);
     }
 }
 ```
 
-`VaultTokenRequest.builder().withPolicy(...)` không tự cấp policy hoặc quyền mới. Policy `lab-reader` phải có sẵn và caller phải được phép tạo token với policy đó. Trường `explicitMaxTtl` là giới hạn sống tuyệt đối của service token; nếu parent bị thu hồi sớm thì child vẫn bị thu hồi sớm.
+`VaultTokenRequest.builder().withPolicy(...)` does not create new policies or privileges. The `lab-reader` policy must already exist and the caller must be allowed to issue tokens with it. `explicitMaxTtl` is the absolute lifetime cap for the service token; if the parent is revoked earlier, the child is still revoked early.
 
-**Không ghi `VaultToken` ra log**, kể cả khi vô tình gọi `toString()`. Trả về `VaultToken` chỉ để diễn tả hợp đồng trong ví dụ; trong dịch vụ production, nên gửi qua kênh cấp phát đã được bảo vệ (chẳng hạn response wrapping nếu thích hợp), đồng thời lưu **accessor** để job owner có thể revoke mà không phải lưu token ID lâu dài.
+**Never log `VaultToken`**, even accidentally via `toString()`. Returning `VaultToken` only expresses the contract in this example; in a production service, deliver it over a protected provisioning channel (such as response wrapping where appropriate) while storing the **accessor** so the job owner can revoke without retaining the raw token ID long-term.
 
-### 7.2. Dùng token role để giới hạn cách phát hành
+### 7.2. Using a Token Role to Constrain Issuance
 
-Thay vì cho ứng dụng tùy ý gọi `auth/token/create`, quản trị viên tạo **token store role** giới hạn các policy được gán:
+Instead of letting an app call `auth/token/create` freely, an administrator creates a **token store role** constraining assignable policies:
 
 ```bash
-# Thiết lập role do quản trị viên thực hiện.
+# Role setup performed by an administrator.
 vault write auth/token/roles/report-job \
   allowed_policies="lab-reader" \
   orphan=false \
@@ -407,7 +407,7 @@ vault write auth/token/roles/report-job \
   token_type=service
 ```
 
-Policy Vault cho issuer chỉ cần quyền phát hành qua role được chọn:
+The Vault policy for the issuer only needs permission to issue via the chosen role:
 
 ```hcl
 path "auth/token/create/report-job" {
@@ -415,7 +415,7 @@ path "auth/token/create/report-job" {
 }
 ```
 
-Java client gọi:
+Java client invocation:
 
 ```java
 VaultTokenRequest request = VaultTokenRequest.builder()
@@ -428,11 +428,11 @@ VaultTokenResponse created =
 VaultToken jobToken = created.getToken();
 ```
 
-Token role có thể **ghi đè một số tham số yêu cầu**, do đó ứng dụng phải kiểm tra TTL/policy/renewability thực tế của token được cấp, không chỉ dựa vào giá trị đã gửi.
+A token role can **override certain requested parameters**, so the application must inspect the actual TTL, policies, and renewability of the issued token rather than relying solely on requested values.
 
-### 7.3. Tạo orphan và revoke-orphan bằng Spring Vault
+### 7.3. Creating Orphans and Calling Revoke-Orphan in Spring Vault
 
-Hai API đều tồn tại nhưng có ý nghĩa rất khác nhau:
+Both APIs exist, with very different meanings:
 
 ```java
 VaultTokenRequest request = VaultTokenRequest.builder()
@@ -442,21 +442,21 @@ VaultTokenRequest request = VaultTokenRequest.builder()
         .renewable(false)
         .build();
 
-// 1) Tạo một orphan mới, với issuer được cấp quyền create-orphan.
+// 1) Create a new orphan, with an issuer granted create-orphan permission.
 VaultToken orphan = vaultOperations.opsForToken()
         .createOrphan(request)
         .getToken();
 
-// 2) Revoke một token nhưng giữ lại child tokens hiện có.
-//    Đây là thao tác quản trị đặc quyền, không đặt trong flow bình thường.
+// 2) Revoke a token while keeping its existing child tokens.
+//    This is a privileged admin operation; do not place it in normal flows.
 vaultOperations.opsForToken().revokeOrphan(someParentToken);
 ```
 
-Giữ riêng API `revokeOrphan()` trong một service quản trị được ACL bảo vệ; không expose một REST endpoint tùy ý cho người dùng gọi với token ID bất kỳ.
+Isolate `revokeOrphan()` inside an ACL-protected administrative service; never expose an arbitrary REST endpoint allowing callers to pass any token ID.
 
-### 7.4. Thu hồi từ accessor bằng `VaultOperations.write`
+### 7.4. Revoking by Accessor Using `VaultOperations.write`
 
-`VaultTokenOperations` có API `revoke(VaultToken)` khi đã có token thực. Nếu hệ thống chỉ lưu **accessor** (không giữ token ID), có thể gọi endpoint phù hợp bằng `VaultOperations.write`:
+`VaultTokenOperations` provides `revoke(VaultToken)` when you hold the actual token. If a system stores only the **accessor** (not the token ID), call the corresponding endpoint via `VaultOperations.write`:
 
 ```java
 import java.util.Map;
@@ -466,7 +466,7 @@ public void revokeByAccessor(String accessor) {
         throw new IllegalArgumentException("accessor is required");
     }
 
-    // Vault ACL của session này phải cho phép revoke-accessor.
+    // This session's Vault ACL must allow revoke-accessor.
     vaultOperations.write(
             "auth/token/revoke-accessor",
             Map.of("accessor", accessor)
@@ -474,32 +474,32 @@ public void revokeByAccessor(String accessor) {
 }
 ```
 
-Lệnh này cũng revoke **toàn bộ cây con** của token tham chiếu, không phải `revoke-orphan`. Accessor giúp quản trị mà không cần lưu token ID, nhưng cần ACL và audit để ngăn người có quyền sử dụng accessor tùy ý làm gián đoạn các job khác.
+This call also revokes **the entire child tree** of the referenced token—it is not `revoke-orphan`. Accessors enable management without storing token IDs, but require ACLs and auditing to prevent authorized holders from arbitrarily disrupting other jobs.
 
-### 7.5. Tương tác với xác thực workload của ứng dụng
+### 7.5. Interaction with Application Workload Authentication
 
-Ứng dụng Spring Boot thường đăng nhập Vault bằng **Kubernetes auth, AppRole hoặc JWT/OIDC** và nhận một Vault login token thông qua session manager. Token từ lượt đăng nhập đó thường là **orphan** trong cây token; khi ứng dụng dùng chính token này để `opsForToken().create(request)`, các token được tạo mới vẫn có thể là **children của login token**.
+Spring Boot applications commonly authenticate to Vault using **Kubernetes auth, AppRole, or JWT/OIDC**, obtaining a Vault login token managed by a session manager. The token from that login is typically an **orphan** in the token tree; when the application uses that token to call `opsForToken().create(request)`, newly created tokens can still become **children of the login token**.
 
-Hệ quả:
+Consequences:
 
-1. Khi login token hết hạn/bị thu hồi, cây child service token có thể mất hiệu lực.
-2. Khi session manager **đăng nhập lại**, nó nhận login token mới; những token child của login token cũ **không tự được reparent** sang login token mới.
-3. Mỗi job cần xác định chủ thể sở hữu token, TTL, accessor và kế hoạch thu hồi khi job kết thúc. Không dựa hoàn toàn vào việc application process còn sống.
-4. Tạo orphan cho mọi job không giải quyết được bài toán vòng đời nếu thiếu cơ chế theo dõi và thu hồi những orphan còn sót.
+1. When the login token expires or is revoked, the child service-token tree can lose validity.
+2. When the session manager **re-authenticates**, it receives a new login token; child tokens of the old login token are **not automatically reparented** to the new login token.
+3. Each job must track token ownership, TTL, accessor, and end-of-job revocation rather than relying solely on the application process staying alive.
+4. Making every job token an orphan does not solve lifecycle management unless you also track and revoke leftover orphans.
 
-## 8. Thiết kế phân quyền và phạm vi thu hồi
+## 8. Designing Permissions and Revocation Scope
 
-### 8.1. Tách quyền tạo, đọc và thu hồi
+### 8.1. Separating Creation, Lookup, and Revocation Privileges
 
-Một mô hình vận hành thường có ba nhóm identity:
+An operational model typically separates three identity groups:
 
-| Identity | Việc được làm | Những việc cần tránh |
+| Identity | Permitted Actions | Actions to Avoid |
 | --- | --- | --- |
-| **App workload** | Đăng nhập qua auth method, đọc secrets đúng path nghiệp vụ | Quản lý token của hệ thống khác, dùng root token |
-| **Token issuer / scheduler** | Tạo token theo role được kiểm soát, ghi nhận accessor, revoke token của job mình quản lý | Tạo tùy ý root/orphan, cấp policy vượt nhu cầu |
-| **Security operator** | Tra cứu accessor, revoke theo token/prefix, quyết định revoke-orphan khi thật sự cần | Giao quyền `sudo`/admin hàng loạt cho mọi ứng dụng |
+| **App workload** | Authenticate via auth method, read secrets at business paths | Managing other systems' tokens, using a root token |
+| **Token issuer / scheduler** | Create tokens via controlled roles, record accessors, revoke tokens for jobs it manages | Arbitrarily creating root/orphan tokens, granting overly broad policies |
+| **Security operator** | Look up accessors, revoke by token/prefix, decide on `revoke-orphan` when truly needed | Granting bulk `sudo`/admin privileges to all applications |
 
-Ví dụ cấu hình ACL cho issuer chỉ được cấp token qua role:
+Example ACL for an issuer restricted to issuing tokens through a role:
 
 ```hcl
 path "auth/token/create/report-job" {
@@ -507,107 +507,107 @@ path "auth/token/create/report-job" {
 }
 ```
 
-Một operator cần revoke qua accessor có thể được cấp `update` trên `auth/token/revoke-accessor`, nhưng đây là quyền rộng: cần giới hạn bằng identity, quy trình và audit phù hợp; ACL path đơn giản **không tự giới hạn accessor thuộc đúng một job**.
+An operator needing accessor-based revocation can be granted `update` on `auth/token/revoke-accessor`, though this is a broad privilege: constrain it by identity, workflow, and auditing; a simple ACL path **does not automatically verify that an accessor belongs to one specific job**.
 
-### 8.2. Chọn loại token theo vòng đời công việc
+### 8.2. Choosing Token Type by Work Lifecycle
 
-| Bối cảnh | Cách thường phù hợp | Lý do |
+| Context | Usually Suitable Approach | Reason |
 | --- | --- | --- |
-| Job ngắn do controller quản lý và hủy đồng thời | **Child service token** với TTL ngắn | Revoke controller có thể dọn cả cây, dễ kiểm soát |
-| Dịch vụ login trực tiếp bằng Kubernetes/AppRole | Login token từ auth method | Auth method ràng buộc workload identity; token tự có vòng đời đăng nhập |
-| Worker phải tiếp tục sau khi issuer/scheduler dừng | **Orphan service token** có TTL và owner rõ ràng, do role/issuer được kiểm soát | Không bị revoke do issuer hết hạn; yêu cầu quy trình cleanup riêng |
-| Request cực ngắn với lưu lượng rất lớn, không cần child/renew/accessor | Batch token khi phù hợp tính năng | Nhẹ hơn nhưng quản lý cây khác service token |
-| Thu hồi khi kết thúc một job | Revoke token theo accessor | Không cần giữ bản sao token ID, và revoke cả nhánh job |
-| Ứng cứu khi scheduler bị xâm nhập | Revoke cây hoặc phạm vi liên quan theo kế hoạch | Ngăn các token con tiếp tục truy cập |
-| Thay issuer nhưng cần giữ job đang chạy | Xem xét `revoke-orphan` theo quy trình quản trị | Giữ children sống tiếp; phải lập danh sách các token còn tồn tại |
+| Short job managed and torn down with its controller | **Child service token** with short TTL | Revoking the controller cleans up the whole tree; easy to control |
+| Service logging in directly via Kubernetes/AppRole | Login token from the auth method | Auth method binds workload identity; token has its own login lifecycle |
+| Worker must continue after issuer/scheduler stops | **Orphan service token** with explicit TTL and owner, via controlled role/issuer | Not revoked when issuer expires; requires a separate cleanup workflow |
+| Very short, high-throughput requests needing no children/renewal/accessor | Batch token where feature-compatible | Lighter weight, though tree management differs from service tokens |
+| Clean up when a job finishes | Revoke token by accessor | Avoids storing raw token IDs while revoking the job's subtree |
+| Incident response when scheduler is compromised | Revoke tree or affected scope per plan | Stops child tokens from continuing access |
+| Replacing an issuer while keeping running jobs alive | Evaluate `revoke-orphan` under an admin workflow | Keeps children alive; must inventory surviving tokens |
 
-Orphan token là **quyết định về tính độc lập của vòng đời**, không phải tùy chọn hiệu năng hoặc quyền truy cập mạnh hơn. Khi cần tồn tại dài, nên ưu tiên TTL ngắn có thể renew trong giới hạn, ràng buộc policy và có owner chịu trách nhiệm.
+An orphan token is a **lifecycle-independence decision**, not a performance optimization or stronger privilege level. When longevity is needed, prefer short TTLs renewable within bounds, tight policies, and an accountable owner.
 
-## 9. Các lỗi thường gặp và cách kiểm tra
+## 9. Common Errors and Diagnostic Checks
 
-| Dấu hiệu | Khả năng nguyên nhân | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `403 permission denied` khi `create` | Issuer thiếu `update` trên endpoint, policy con không hợp lệ | Kiểm tra ACL/role và danh sách policy yêu cầu |
-| `403` khi `createOrphan` | Thiếu quyền `auth/token/create-orphan` hoặc chưa được ủy quyền | Cấp qua role/quy trình có kiểm soát; không tự dùng root token production |
-| Child bỗng `invalid token` dù TTL chưa hết | Parent hết hạn hoặc bị revoke, hoặc toàn nhánh bị thu hồi theo accessor | Xem audit/issuer, kiểm tra lịch sử revoke và parent lifecycle |
-| Token có `orphan=true` nhưng không đọc được secret | Không đủ policy, TTL hết, sai namespace hoặc auth khác | Lookup metadata, capabilities, path và token TTL |
-| Revoke token mà secret KV vẫn tồn tại | KV static data không tự bị xóa khi revoke token | Phân biệt chặn quyền đọc với xóa dữ liệu KV |
-| Revoke token nhưng cloud key chưa mất hiệu lực ngay | Backend revoke lỗi/độ trễ hoặc credential cloud có session độc lập | Kiểm tra trạng thái lease/backend và nhà cung cấp |
-| `revoke-orphan` xong vẫn có job chạy | Con đã chuyển thành orphan theo thiết kế | Xác định owner và revoke child riêng nếu thật sự muốn dừng |
-| Revoke theo accessor làm nhiều job mất kết nối | Accessor thuộc token ở cấp cao trong cây | Lookup metadata và đánh giá phạm vi trước khi thực hiện |
-| Renew thành công nhưng child vẫn bị vô hiệu sau đó | Parent bị revoke hoặc explicit max TTL / auth lifecycle | Theo dõi đồng thời parent, child TTL và các sự kiện revoke |
-| Spring Vault `opsForToken().create` trả lỗi | Session Vault không hợp lệ, sai role, policy/namespace hoặc kết nối TLS | Phân loại lỗi auth/ACL/network, không log token hoặc retry vô hạn |
+| `403 permission denied` on `create` | Issuer lacks `update` on endpoint, invalid child policy | Check ACL/role and requested policy list |
+| `403` on `createOrphan` | Missing `auth/token/create-orphan` or not authorized | Grant via controlled role/workflow; never fall back to production root token |
+| Child suddenly gets `invalid token` before TTL expires | Parent expired or was revoked, or subtree was revoked by accessor | Check audit/issuer logs, revocation history, and parent lifecycle |
+| Token has `orphan=true` yet cannot read secret | Insufficient policy, expired TTL, wrong namespace, or other auth issue | Look up metadata, capabilities, path, and token TTL |
+| Token revoked yet KV secret still exists | Static KV data is not auto-deleted on token revocation | Distinguish blocking read access from deleting KV data |
+| Token revoked yet cloud key stays active briefly | Backend revocation failed/lagged or cloud credential has an independent session | Check lease/backend status and cloud provider state |
+| Jobs keep running after `revoke-orphan` | Children became orphans by design | Identify owners and revoke child tokens individually if full shutdown was intended |
+| Revoking by accessor disconnects multiple jobs | Accessor belonged to a higher-level token in the tree | Look up metadata and evaluate subtree scope before acting |
+| Renewal succeeded yet child becomes invalid soon after | Parent was revoked, or hit explicit max TTL / auth lifecycle | Track parent, child TTL, and revocation events together |
+| Spring Vault `opsForToken().create` throws | Invalid Vault session, wrong role, policy/namespace error, or TLS failure | Classify auth/ACL/network error; never log tokens or retry infinitely |
 
-Với ứng dụng Java, lỗi từ Vault có thể là `VaultException` hoặc exception liên quan HTTP/client. Tránh retry không giới hạn với `403` khi permission/role sai; retry network/5xx phải có giới hạn và bảo đảm không tạo hàng loạt token thừa.
+In Java applications, errors from Vault surface as `VaultException` or HTTP/client exceptions. Avoid infinite retries on `403` caused by wrong permissions/roles; keep network/5xx retries bounded and ensure retries do not spawn excess tokens.
 
-**Đặc biệt với thao tác cấp token:** nếu Vault đã tạo token nhưng phản hồi bị mất do timeout, lần retry có thể tạo thêm **một token mới**. Vì vậy cần theo dõi issuance theo job, dùng cơ chế wrapping/claim nếu cần, và có quy trình dọn token/accessor tồn dư. Không tự in raw response để “debug” vì chứa `auth.client_token`.
+**Especially for token issuance:** if Vault created a token but the response was lost due to a timeout, retrying may create **an extra token**. Track issuance per job, use wrapping/claim patterns where appropriate, and maintain cleanup for orphaned tokens/accessors. Never print raw responses to "debug", as they contain `auth.client_token`.
 
-## 10. Giám sát và kiểm toán
+## 10. Monitoring and Auditing
 
-Một bộ chỉ số đáng theo dõi:
+A useful set of metrics to track:
 
-- Số token được tạo và revoke theo **role/issuer**, loại service/batch và `orphan`.
-- Số lượng token có parent và orphan theo owner, thời gian còn lại đến hết TTL.
-- Số lần revoke theo phương thức: direct token, accessor, `revoke-self`, `revoke-orphan` và prefix.
-- Số lease dynamic secrets bị revoke liên quan các job và số lỗi backend cleanup.
-- Tỷ lệ `403 invalid token` sau rolling restart / token renewal.
-- Những orphan tồn tại lâu hoặc không còn owner theo ledger (job đã kết thúc nhưng accessor/token chưa được xử lý).
+- Tokens created and revoked by **role/issuer**, service/batch type, and `orphan` flag.
+- Counts of parented and orphan tokens by owner, plus remaining time until TTL expiry.
+- Revocations by method: direct token, accessor, `revoke-self`, `revoke-orphan`, and prefix.
+- Dynamic secret leases revoked per job and backend cleanup failures.
+- Rate of `403 invalid token` responses after rolling restarts or token renewals.
+- Long-lived or ownerless orphans according to the ledger (job finished yet accessor/token remains active).
 
-Gắn metadata không nhạy cảm như `job_id`, `service`, `environment` để đối chiếu sự kiện issuance/revocation. Không ghi token ID, auth header, giá trị secret hoặc plaintext vào log. Accessor có thể được dùng cho quản trị nên cũng cần bảo vệ, giới hạn người đọc và retention hợp lý.
+Attach non-sensitive metadata such as `job_id`, `service`, and `environment` to correlate issuance and revocation events. Never log token IDs, auth headers, secret values, or plaintext payloads. Because accessors can be used administratively, protect them too with restricted readers and sensible retention.
 
-Audit log giúp trả lời “ai cấp token?”, “token nào bị revoke?”, “path nào bị truy cập?”. Tuy nhiên, một bản ghi audit về `revoke-orphan` **không có nghĩa mọi token con đã bị dừng**. Trong quy trình thay issuer, phải đối chiếu danh sách orphan tiếp tục tồn tại và xác định lúc chúng sẽ được thu hồi.
+Audit logs answer "who issued the token?", "which token was revoked?", and "which path was accessed?". However, an audit record for `revoke-orphan` **does not mean all child tokens were stopped**. During issuer replacement, reconcile the list of surviving orphans and track when they will be revoked.
 
-## 11. Kịch bản kiểm thử tích hợp
+## 11. Integration Test Scenarios
 
-Tạo một Vault dev/test riêng có các policy thử nghiệm và chạy các tình huống dưới đây bằng service token thực tế. Dùng Java test hoặc Vault CLI để kiểm tra đúng semantics, không chỉ mock API `opsForToken()`.
+Create a dedicated dev/test Vault with test policies and run the scenarios below using real service tokens. Use Java tests or Vault CLI to verify actual semantics rather than merely mocking `opsForToken()`.
 
-| Ca kiểm thử | Điều cần xác nhận |
+| Test Case | What to Verify |
 | --- | --- |
-| Issuer tạo child bằng `auth/token/create` | Child có `orphan=false`, policy đúng, TTL đúng giới hạn |
-| Child tạo grandchild | Tồn tại cây ba mức; lookup/đọc secrets với đúng policy hoạt động |
-| Revoke parent thông thường | Child, grandchild và dynamic secret leases thuộc nhánh đều bị revoke |
-| Revoke một child | Parent và sibling khác vẫn hoạt động; nhánh của child bị thu hồi |
-| Tạo orphan qua `create-orphan` | `orphan=true`, không có parent; vẫn giữ TTL/policy hẹp |
-| Revoke issuer đã tạo orphan | Orphan tiếp tục hợp lệ cho đến TTL hoặc bị revoke trực tiếp |
-| `revoke-orphan` trên parent có con | Parent và lease của nó bị revoke, child trở thành orphan và còn truy cập được |
-| Revoke bằng accessor của token child | Child và hậu duệ bị revoke, parent/sibling không bị ảnh hưởng |
-| Token issuer thiếu ACL | `create`/`createOrphan` bị từ chối, không tăng quyền tự động |
-| Renew child trong giới hạn | TTL thay đổi theo phản hồi thực tế; không vượt explicit max TTL |
-| Token hết hạn hoặc parent bị revoke trong khi Spring Vault đang dùng | Các request tiếp theo nhận lỗi auth thích hợp, session/job được xử lý lại |
-| Token đọc KV rồi bị revoke | Token không đọc KV lần nữa; KV record trong Vault vẫn tồn tại |
-| Token tạo dynamic database secret rồi bị revoke | Lease được Vault revoke; kiểm tra cơ chế dọn database credential trong sandbox |
+| Issuer creates child via `auth/token/create` | Child has `orphan=false`, expected policies, and bounded TTL |
+| Child creates grandchild | Three-level tree exists; lookup/secret reads work with right policy |
+| Normal parent revocation | Child, grandchild, and subtree dynamic secret leases are all revoked |
+| Revoke a single child | Parent and siblings keep working; that child's subtree is revoked |
+| Create orphan via `create-orphan` | `orphan=true`, no parent; retains narrow TTL/policy |
+| Revoke the issuer that created the orphan | Orphan stays valid until TTL expiry or direct revocation |
+| `revoke-orphan` on parent with children | Parent and its leases are revoked; children become orphans and retain access |
+| Revoke by child token's accessor | Child and descendants are revoked; parent/siblings unaffected |
+| Token issuer lacking ACL | `create`/`createOrphan` denied; no automatic privilege escalation |
+| Renew child within bounds | TTL updates per actual response; cannot exceed explicit max TTL |
+| Token expires or parent revoked while Spring Vault uses it | Subsequent requests receive appropriate auth failure; session/job recovers cleanly |
+| Token reads KV then gets revoked | Token can no longer read KV; KV record remains in Vault |
+| Token creates dynamic database secret then gets revoked | Lease is revoked by Vault; check database credential cleanup in sandbox |
 
-Một test end-to-end dễ triển khai:
+An easy end-to-end test:
 
-1. Tạo parent `P` với quyền đọc KV test và quyền tạo token con; tạo `C` từ `P`, tạo `G` từ `C`.
-2. Dùng `C` và `G` gọi một endpoint KV test hợp lệ; ghi lại kết quả thành công và accessor tương ứng, **không log token**.
-3. Revoke `P` bằng tài khoản vận hành; xác nhận cả `C` lẫn `G` đều nhận lỗi token không hợp lệ.
-4. Với một cây mới, tạo orphan `O` bằng issuer được phép, revoke issuer; xác minh `O` còn hoạt động và hết hạn đúng TTL.
-5. Với cây thứ ba, dùng `revoke-orphan(P3)`, kiểm tra child được giữ lại và được báo `orphan=true`.
-6. Revoke trực tiếp orphan/child còn lại và xác nhận môi trường lab không để lại token hoặc lease chưa xử lý.
+1. Create parent `P` with test KV read rights and child-token creation rights; create `C` from `P`, and `G` from `C`.
+2. Use `C` and `G` to read a valid test KV endpoint; record success and their accessors **without logging tokens**.
+3. Revoke `P` using an operational account; confirm both `C` and `G` fail with invalid-token errors.
+4. On a fresh tree, create orphan `O` via an authorized issuer, revoke the issuer, and verify `O` keeps working until its TTL expires.
+5. On a third tree, invoke `revoke-orphan(P3)` and confirm the child survives and reports `orphan=true`.
+6. Directly revoke remaining orphans/children and verify the lab leaves no dangling tokens or leases.
 
-Chỉ thử các lệnh `revoke-orphan` và revoke rộng trong sandbox có quyền quản trị phù hợp. Trong hệ thống production, cần approval và đánh giá impact trước khi cắt/reparent cả một nhánh token.
+Only test `revoke-orphan` and broad revocations in a sandbox with appropriate admin rights. In production, require approval and impact analysis before cutting or reparenting an entire token branch.
 
-## 12. Những điểm cần ghi nhớ
+## 12. Key Points to Remember
 
-- **Child token** phụ thuộc vào cha trong cây thu hồi; revoke cha thường kéo theo con, cháu và leases của chúng.
-- **Orphan token** không có parent; có thể được tạo trực tiếp, qua token role hoặc do auth method ngoài token cấp trong lúc login.
-- **Revoke-orphan** thu hồi *một token*, sau đó giữ lại con trực tiếp dưới dạng orphan; khác hoàn toàn với tạo orphan và với revoke thông thường.
-- **Token accessor** dùng để quản lý, lookup/renew/revoke token với quyền phù hợp, nhưng không dùng để đăng nhập; revoke theo accessor vẫn kéo theo cây con.
-- **TTL và policy** luôn áp dụng cho orphan; orphan không phải Vault root token.
-- **Vault-managed dynamic secret leases** bị ảnh hưởng khi token sở hữu lease bị thu hồi; giá trị KV tĩnh đã lưu không tự bị xóa.
-- **Spring Vault** cung cấp `opsForToken()` với `create`, `createOrphan`, `revoke`, `revokeOrphan` và `renew`; quyền thực thi vẫn do Vault ACL quyết định.
+- **Child tokens** depend on their parent in the revocation tree; revoking a parent normally cascades to children, grandchildren, and their leases.
+- **Orphan tokens** have no parent; they can be created directly, via a token role, or during login through non-token auth methods.
+- **Revoke-orphan** revokes *one token* and preserves its direct children as orphans; it is completely different from creating an orphan and from normal revocation.
+- **Token accessors** let authorized principals look up, renew, or revoke tokens without holding login credentials; revoking by accessor still cascades to the child tree.
+- **TTLs and policies** always apply to orphans; an orphan is not a Vault root token.
+- **Vault-managed dynamic secret leases** are revoked when the owning token is revoked; stored static KV values are not automatically deleted.
+- **Spring Vault** provides `opsForToken()` with `create`, `createOrphan`, `revoke`, `revokeOrphan`, and `renew`; actual execution privileges remain enforced by Vault ACLs.
 
-## Tài liệu tham khảo
+## References
 
 - [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): token hierarchy, orphan, accessor, TTL, service/batch.
-- [HashiCorp Vault — Token auth method API](https://developer.hashicorp.com/vault/api-docs/auth/token): các endpoint `create`, `create-orphan`, `revoke`, `revoke-accessor`, `revoke-orphan`.
-- [HashiCorp Vault — Token internals](https://developer.hashicorp.com/vault/docs/internals/token): mô hình cây và thu hồi theo nguồn phát hành.
-- [HashiCorp Vault — Token revoke CLI](https://developer.hashicorp.com/vault/docs/commands/token/revoke): `-mode=orphan` và `-accessor`.
-- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): yêu cầu `sudo` đối với root-protected paths.
-- [HashiCorp Vault — Lease, renew and revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): ảnh hưởng đến dynamic secret leases.
-- [Spring Vault — VaultTokenOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTokenOperations.html): API quản lý token theo Spring Vault.
-- [Spring Vault — VaultTokenRequest](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultTokenRequest.html): cấu hình policy, TTL và `noParent` cho yêu cầu tạo token.
-- [Spring Vault — VaultOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `opsForToken()` và `VaultTemplate`.
+- [HashiCorp Vault — Token auth method API](https://developer.hashicorp.com/vault/api-docs/auth/token): `create`, `create-orphan`, `revoke`, `revoke-accessor`, `revoke-orphan` endpoints.
+- [HashiCorp Vault — Token internals](https://developer.hashicorp.com/vault/docs/internals/token): tree model and issuance-source revocation.
+- [HashiCorp Vault — Token revoke CLI](https://developer.hashicorp.com/vault/docs/commands/token/revoke): `-mode=orphan` and `-accessor`.
+- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): `sudo` requirements for root-protected paths.
+- [HashiCorp Vault — Lease, renew and revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): impact on dynamic secret leases.
+- [Spring Vault — VaultTokenOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTokenOperations.html): Spring Vault token management API.
+- [Spring Vault — VaultTokenRequest](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultTokenRequest.html): configuring policies, TTL, and `noParent` on token creation requests.
+- [Spring Vault — VaultOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `opsForToken()` and `VaultTemplate`.
 
-**Kết luận kỹ thuật:** Khi thiết kế ứng dụng Java cấp token cho job, phải xác định **token nào là cha**, **token nào là orphan** và **hành động revoke nào được phép dùng**. Khác biệt giữa `revoke` và `revoke-orphan` quyết định liệu toàn bộ cây bị thu hồi hay các child vẫn có thể tiếp tục truy cập Vault.
+**Technical conclusion:** When designing a Java application that issues tokens for jobs, explicitly define **which tokens are parents**, **which are orphans**, and **which revocation actions are allowed**. The difference between `revoke` and `revoke-orphan` determines whether an entire tree is shut down or child tokens retain access to Vault.

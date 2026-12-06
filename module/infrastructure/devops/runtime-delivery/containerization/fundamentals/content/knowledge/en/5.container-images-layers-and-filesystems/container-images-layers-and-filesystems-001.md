@@ -1,26 +1,26 @@
-# Image gồm cấu hình, manifest và các filesystem layer
+# Images Consist of Configuration, a Manifest, and Filesystem Layers
 
-Container image là tạo phẩm dùng để tạo ra container. Khi một image được phân phối qua registry, nó không phải là một tệp thực thi đơn lẻ: image được mô tả bằng manifest, manifest tham chiếu đến cấu hình và các filesystem layer, còn mỗi thành phần được định danh bằng digest và mô tả bằng descriptor. Khi runtime tạo container, nó kết hợp các layer của image thành một filesystem có thể đọc, sau đó thêm lớp ghi riêng cho container đang chạy.
+A container image is the artifact used to create a container. When an image is distributed through a registry, it is not a single executable file: the image is described by a manifest, the manifest references a configuration and filesystem layers, and each component is identified by a digest and described by a descriptor. When the runtime creates a container, it combines the image's layers into a readable filesystem and then adds a separate writable layer for the running container.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Hiểu cấu trúc image giúp người học biết chính xác image chứa gì, vì sao một image có thể dùng chung layer với image khác, cách registry phân phối nội dung và vì sao dữ liệu ghi trong container có thể mất khi container bị xóa.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle. Understanding image structure helps learners know exactly what an image contains, why one image can share layers with another, how registries distribute content, and why data written inside a container can be lost when the container is removed.
 
-## 1. Image là một đồ thị nội dung bất biến
+## 1. An Image Is an Immutable Content Graph
 
-Một image thường được nhận diện qua repository và tag, chẳng hạn **orders-api:1.4.2**. Tag giúp con người chọn phiên bản thuận tiện, nhưng có thể được cập nhật để trỏ đến nội dung khác. Để định danh chính xác một image, hệ sinh thái OCI sử dụng digest được tính từ bytes của nội dung, thường theo SHA-256.
+An image is typically identified by a repository and a tag, such as **orders-api:1.4.2**. Tags make it convenient for humans to select a version, but they can be updated to point to different content. To identify an image precisely, the OCI ecosystem uses a digest computed from the content's bytes, usually with SHA-256.
 
-Về cấu trúc, một image nền tảng đơn giản có:
+Structurally, a simple single-platform image contains:
 
-- **Manifest:** tài liệu mô tả image và liệt kê các thành phần cần thiết.
-- **Config blob:** tài liệu JSON chứa thông tin cấu hình mặc định khi tạo container và metadata về root filesystem.
-- **Layer blobs:** các gói filesystem biểu diễn những thay đổi của cây thư mục qua từng lớp.
+- **Manifest:** a document describing the image and listing its required components.
+- **Config blob:** a JSON document containing default configuration for creating a container and metadata about the root filesystem.
+- **Layer blobs:** filesystem packages representing changes to the directory tree across each layer.
 
-Manifest không nhất thiết chứa trực tiếp bytes của config và layer. Nó chứa các descriptor trỏ đến nội dung đó bằng media type, digest và kích thước. Config cũng chứa danh sách các giá trị DiffID tương ứng với các layer ở dạng tar đã giải nén. Vì các tham chiếu dựa trên digest, image có thể được xem như một đồ thị nội dung liên kết với nhau.
+The manifest does not necessarily contain the raw bytes of the config and layers directly. Instead, it contains descriptors pointing to that content via media type, digest, and size. The config also contains a list of DiffID values corresponding to the unpacked tar layers. Because references are digest-based, an image can be viewed as an interconnected content graph.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ~~~text
 Image reference
-repository:tag hoặc repository@digest
+repository:tag or repository@digest
               |
               v
         Image manifest
@@ -36,21 +36,21 @@ repository:tag hoặc repository@digest
        Filesystem changes
 ~~~
 
-Với image đa nền tảng, reference có thể trỏ đến một **image index** thay vì manifest nền tảng đơn. Index chứa các descriptor của nhiều manifest con, ví dụ Linux/amd64 và Linux/arm64. Client chọn manifest phù hợp với nền tảng đích, sau đó tải config và layer mà manifest đó tham chiếu.
+For multi-platform images, a reference may point to an **image index** instead of a single-platform manifest. The index contains descriptors for multiple child manifests, such as Linux/amd64 and Linux/arm64. The client selects the manifest matching the target platform and then downloads the config and layers referenced by that manifest.
 
-## 2. Manifest mô tả image như thế nào?
+## 2. How Does a Manifest Describe an Image?
 
-Manifest là tài liệu JSON kết nối config và các layer thành một image hoàn chỉnh. Một OCI image manifest thường có các trường chính:
+A manifest is a JSON document that connects the config and layers into a complete image. An OCI image manifest typically has the following primary fields:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| **schemaVersion** | Phiên bản cấu trúc manifest |
-| **mediaType** | Loại tài liệu manifest |
-| **config** | Descriptor của config blob |
-| **layers** | Danh sách descriptor của các filesystem layer |
-| **annotations** | Metadata bổ sung dạng key/value nếu có |
+| **schemaVersion** | Version of the manifest structure |
+| **mediaType** | Document type of the manifest |
+| **config** | Descriptor of the config blob |
+| **layers** | List of descriptors for the filesystem layers |
+| **annotations** | Optional additional key/value metadata |
 
-Ví dụ rút gọn về một OCI image manifest:
+Abbreviated example of an OCI image manifest:
 
 ~~~json
 {
@@ -76,24 +76,24 @@ Ví dụ rút gọn về một OCI image manifest:
 }
 ~~~
 
-Các digest trong ví dụ chỉ là giá trị minh họa. Trong manifest thật, digest phải khớp với bytes của từng blob và kích thước phải khớp với số bytes được mô tả.
+The digests in the example are illustrative values only. In a real manifest, the digest must match the bytes of each blob, and the size must match the described byte count.
 
-Manifest giữ thứ tự layer. Thứ tự này có ý nghĩa vì filesystem cuối cùng được tạo bằng cách áp dụng lần lượt các thay đổi. Nếu layer sau thêm, thay thế hoặc xóa một đường dẫn, kết quả filesystem sẽ khác so với chỉ giải nén riêng từng layer.
+The manifest preserves layer order. This order matters because the final filesystem is constructed by applying changes sequentially. If a later layer adds, replaces, or deletes a path, the resulting filesystem differs from simply extracting each layer independently.
 
-Trường **config** trỏ đến config blob; **layers** trỏ đến các blob filesystem. Descriptor cho phép client biết trước nội dung nào cần tải, media type nào cần giải mã và kích thước dự kiến là bao nhiêu. Registry có thể lưu blob dùng chung giữa nhiều manifest, nhờ đó không phải truyền lại cùng một layer nhiều lần.
+The **config** field points to the config blob; **layers** points to the filesystem blobs. Descriptors let the client know in advance which content needs to be downloaded, which media type to decode, and what size to expect. A registry can store blobs shared across multiple manifests, avoiding transferring the same layer multiple times.
 
-## 3. Config blob chứa những thông tin nào?
+## 3. What Information Does the Config Blob Contain?
 
-Config blob là tài liệu JSON chứa metadata và các mặc định mà container runtime hoặc công cụ tạo container sử dụng. Một OCI image config thường có các phần:
+The config blob is a JSON document containing metadata and defaults used by the container runtime or container creation tool. An OCI image config typically includes:
 
-- **architecture** và **os:** kiến trúc CPU và hệ điều hành mà image được xây dựng cho.
-- **created:** thời điểm tạo image nếu có.
-- **author:** thông tin tác giả nếu được cung cấp.
-- **config:** cấu hình mặc định cho tiến trình và môi trường chạy.
-- **rootfs:** loại filesystem và danh sách DiffID của các layer đã giải nén.
-- **history:** lịch sử các bước tạo image, có thể có cả mục không tạo filesystem layer.
+- **architecture** and **os:** the CPU architecture and operating system the image was built for.
+- **created:** the timestamp when the image was created, if present.
+- **author:** author information, if provided.
+- **config:** default settings for the process and runtime environment.
+- **rootfs:** the filesystem type and the list of DiffIDs of the unpacked layers.
+- **history:** the history of image build steps, which may include entries that did not create a filesystem layer.
 
-Một phần config minh họa:
+Illustrative config excerpt:
 
 ~~~json
 {
@@ -122,30 +122,30 @@ Một phần config minh họa:
 }
 ~~~
 
-Các giá trị trong ví dụ chỉ minh họa cách biểu diễn. Một số trường có thể không xuất hiện nếu image không khai báo.
+The values in the example only illustrate the representation. Some fields may be omitted if the image does not declare them.
 
-Những trường trong phần config thường được dùng như sau:
+The fields inside the `config` section are typically used as follows:
 
-| Trường | Ý nghĩa khi tạo container |
+| Field | Meaning when creating a container |
 |---|---|
-| **User** | Người dùng hoặc UID/GID mặc định để chạy tiến trình |
-| **WorkingDir** | Thư mục làm việc của tiến trình |
-| **Entrypoint** | Chương trình hoặc lệnh chính cần khởi chạy |
-| **Cmd** | Lệnh hoặc tham số mặc định được kết hợp với Entrypoint theo quy tắc của engine |
-| **Env** | Các biến môi trường mặc định |
-| **ExposedPorts** | Metadata khai báo cổng mà ứng dụng dự kiến sử dụng |
-| **Volumes** | Metadata khai báo các đường dẫn dự kiến là mount point |
-| **Labels** | Metadata dạng key/value để công cụ và người vận hành nhận diện image |
+| **User** | Default user or UID/GID to run the process |
+| **WorkingDir** | Working directory of the process |
+| **Entrypoint** | Main program or command to launch |
+| **Cmd** | Default command or arguments combined with Entrypoint according to engine rules |
+| **Env** | Default environment variables |
+| **ExposedPorts** | Metadata declaring ports the application is expected to use |
+| **Volumes** | Metadata declaring paths expected to be mount points |
+| **Labels** | Key/value metadata for tools and operators to identify the image |
 
-Config mô tả mặc định của image. Khi tạo container, người dùng có thể ghi đè một số giá trị bằng tùy chọn của CLI hoặc cấu hình của nền tảng. Ví dụ, tùy chọn user có thể thay đổi người dùng chạy tiến trình, tùy chọn environment có thể bổ sung biến môi trường và tùy chọn command có thể thay lệnh mặc định.
+The config describes image defaults. When creating a container, users can override some values using CLI options or platform configuration. For example, a user option can change the process user, an environment option can add environment variables, and a command option can replace the default command.
 
-Khai báo **ExposedPorts** không tự publish cổng ra host. Việc publish cần được cấu hình khi tạo container hoặc ở nền tảng điều phối. Tương tự, metadata **Volumes** không chứa dữ liệu người dùng; mount thực tế và vị trí lưu trữ được quyết định khi chạy.
+Declaring **ExposedPorts** does not automatically publish ports to the host. Publishing must be configured when creating the container or in the orchestration platform. Similarly, **Volumes** metadata does not hold user data; actual mounts and storage locations are decided at runtime.
 
-## 4. Root filesystem và các layer
+## 4. Root Filesystem and Layers
 
-Filesystem của image là kết quả khi áp dụng tuần tự các thay đổi từ các layer. Mỗi layer thường được lưu như một archive chứa các tệp, thư mục, metadata và thông tin xóa theo quy ước của định dạng layer.
+An image's filesystem is the result of sequentially applying changes from its layers. Each layer is typically stored as an archive containing files, directories, metadata, and deletion records according to the layer format's conventions.
 
-Ví dụ, một Dockerfile có thể tạo image qua các bước:
+For example, a Dockerfile might build an image through these steps:
 
 ~~~dockerfile
 FROM ubuntu:24.04
@@ -155,57 +155,57 @@ COPY service.jar /app/service.jar
 ENTRYPOINT ["java", "-jar", "/app/service.jar"]
 ~~~
 
-Có thể hình dung các thay đổi filesystem như sau:
+The filesystem changes can be visualized as follows:
 
-| Bước | Thay đổi chính | Kết quả trong image |
+| Step | Main change | Result in image |
 |---|---|---|
-| Image nền | Cung cấp các thư mục và tệp hệ thống | Layer nền |
-| Cài gói | Thêm binary, thư viện và metadata của package | Layer chứa thay đổi do lệnh cài đặt |
-| WORKDIR | Thiết lập metadata thư mục làm việc | Thường không tạo filesystem layer riêng |
-| COPY | Thêm service.jar vào /app | Layer chứa ứng dụng |
-| ENTRYPOINT | Thiết lập lệnh mặc định | Metadata cấu hình image, không phải filesystem layer |
+| Base image | Provides system directories and files | Base layer |
+| Package installation | Adds binaries, libraries, and package metadata | Layer containing changes from the install command |
+| WORKDIR | Sets working directory metadata | Usually does not create a separate filesystem layer |
+| COPY | Adds `service.jar` to `/app` | Layer containing the application |
+| ENTRYPOINT | Sets the default command | Image configuration metadata, not a filesystem layer |
 
-Không phải mọi chỉ thị trong Dockerfile đều tạo một filesystem layer. Các chỉ thị làm thay đổi filesystem như RUN, COPY và ADD thường tạo layer hoặc thay đổi filesystem snapshot. Các chỉ thị cấu hình như WORKDIR, ENV, USER, EXPOSE, ENTRYPOINT và CMD thường cập nhật metadata/config. Công cụ build hiện đại có thể tối ưu cách biểu diễn và cache, nhưng ranh giới quan trọng vẫn là thay đổi filesystem so với metadata cấu hình.
+Not every instruction in a Dockerfile creates a filesystem layer. Instructions that modify the filesystem, such as `RUN`, `COPY`, and `ADD`, typically create a layer or change the filesystem snapshot. Configuration instructions such as `WORKDIR`, `ENV`, `USER`, `EXPOSE`, `ENTRYPOINT`, and `CMD` typically update metadata/config. Modern build tools may optimize representation and caching, but the key boundary remains filesystem changes versus configuration metadata.
 
-Layer image thường được xem là bất biến sau khi build. Khi tạo image mới từ image nền, các layer cũ có thể được tham chiếu lại, còn layer mới chỉ mô tả phần thay đổi. Đây là lý do image có thể chia sẻ nội dung nền giữa nhiều phiên bản.
+Image layers are generally treated as immutable after building. When creating a new image from a base image, old layers can be referenced again, while new layers only describe the delta. This is why images can share base content across multiple versions.
 
-## 5. Cách layer biểu diễn việc thêm, thay thế và xóa tệp
+## 5. How Layers Represent Adding, Replacing, and Deleting Files
 
-Layer không phải là bản sao đầy đủ của toàn bộ filesystem ở mỗi bước. Một layer chỉ cần chứa những thay đổi mà nó đóng góp vào filesystem kết quả. Khi áp dụng layer theo thứ tự, runtime hoặc snapshotter dựng được cây thư mục cuối cùng.
+A layer is not a full copy of the entire filesystem at every step. A layer only needs to contain the changes it contributes to the resulting filesystem. When layers are applied in order, the runtime or snapshotter constructs the final directory tree.
 
-Ba trường hợp thường gặp:
+Three common cases:
 
-1. **Thêm tệp:** layer mới chứa đường dẫn và nội dung tệp mới.
-2. **Thay thế tệp:** layer mới chứa phiên bản mới của đường dẫn; khi ghép filesystem, phiên bản mới che khuất nội dung cũ.
-3. **Xóa tệp:** layer mới cần biểu diễn việc xóa để nội dung ở layer thấp hơn không còn xuất hiện trong filesystem kết quả.
+1. **Adding a file:** the new layer contains the path and content of the new file.
+2. **Replacing a file:** the new layer contains the new version of the path; when layers are merged, the new version obscures the old content.
+3. **Deleting a file:** the new layer must represent the deletion so that content in a lower layer no longer appears in the resulting filesystem.
 
-Với các layer tar theo quy ước OCI, việc xóa có thể được biểu diễn bằng **whiteout file**. Whiteout là mục đặc biệt chỉ thị rằng một đường dẫn ở layer thấp hơn phải bị ẩn hoặc xóa khi các layer được ghép lại. Đây không phải là một tệp ứng dụng thông thường xuất hiện trong filesystem cuối cùng.
+For tar layers following OCI conventions, deletion can be represented using a **whiteout file**. A whiteout is a special entry indicating that a path in a lower layer must be hidden or removed when the layers are merged. It is not a normal application file that appears in the final filesystem.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
-Layer nền:
+Base layer:
   /app/config.yml
   /app/old.log
 
-Layer tiếp theo:
-  /app/config.yml        (phiên bản mới)
-  /app/.wh.old.log       (whiteout xóa old.log)
+Next layer:
+  /app/config.yml        (new version)
+  /app/.wh.old.log       (whiteout deleting old.log)
 
-Filesystem sau khi ghép:
-  /app/config.yml        (phiên bản mới)
+Merged filesystem:
+  /app/config.yml        (new version)
 ~~~
 
-OCI có quy tắc whiteout cho việc xóa tệp và xóa thư mục. Khi giải nén hoặc tạo layer, công cụ cần tuân theo quy ước này để các implementation khác nhau dựng ra cùng một filesystem kết quả.
+OCI defines whiteout rules for deleting files and directories. When extracting or creating layers, tools must follow this convention so different implementations construct the same resulting filesystem.
 
-## 6. DiffID và digest của layer khác nhau như thế nào?
+## 6. How Do DiffID and Layer Digest Differ?
 
-Một điểm quan trọng khi đọc metadata image là sự khác nhau giữa digest của blob layer và **DiffID**:
+An important distinction when reading image metadata is the difference between a layer blob's digest and its **DiffID**:
 
-- **Digest trong manifest:** định danh bytes của blob được phân phối, thường là archive tar đã nén. Nếu cùng một layer được nén theo cách khác, bytes nén có thể khác và digest cũng khác.
-- **DiffID trong config:** định danh nội dung tar của layer sau khi giải nén. DiffID phản ánh filesystem changes ở dạng không nén.
+- **Digest in the manifest:** identifies the bytes of the distributed blob, typically a compressed tar archive. If the same layer is compressed differently, the compressed bytes may differ and the digest will differ as well.
+- **DiffID in the config:** identifies the tar content of the layer after decompression. DiffID reflects filesystem changes in uncompressed form.
 
-Ví dụ:
+Example:
 
 ~~~text
 Manifest descriptor:
@@ -218,15 +218,15 @@ Image config rootfs:
     - sha256:<digest-of-uncompressed-tar>
 ~~~
 
-Hai digest này có thể khác nhau vì chúng được tính trên các bytes khác nhau. Khi tải layer, client xác minh digest của blob theo descriptor trong manifest. Khi xử lý nội dung giải nén, công cụ có thể xác minh DiffID tương ứng với tar không nén. Không được so sánh digest của archive nén với DiffID rồi kết luận layer sai.
+These two digests can differ because they are computed over different bytes. When downloading a layer, the client verifies the blob digest against the manifest descriptor. When processing unpacked content, tools can verify the DiffID against the uncompressed tar. You must not compare a compressed archive's digest with a DiffID and conclude that the layer is invalid.
 
-Sự phân biệt này cũng giải thích vì sao thay đổi thuật toán hoặc mức nén có thể làm digest blob thay đổi dù filesystem changes sau giải nén vẫn giống nhau.
+This distinction also explains why changing the compression algorithm or compression level can change the blob digest even though the unpacked filesystem changes remain identical.
 
-## 7. Image index và image đa nền tảng
+## 7. Image Index and Multi-Platform Images
 
-Một image có thể hỗ trợ nhiều kiến trúc CPU và hệ điều hành. Thay vì gộp tất cả filesystem vào một manifest, OCI dùng image index để liệt kê các manifest nền tảng.
+An image can support multiple CPU architectures and operating systems. Instead of packing every filesystem into one manifest, OCI uses an image index to list platform-specific manifests.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~json
 {
@@ -255,53 +255,53 @@ Ví dụ rút gọn:
 }
 ~~~
 
-Khi client pull image theo tag hoặc digest của index, nó chọn descriptor phù hợp với nền tảng chạy. Sau đó client lấy manifest con, config và các layer của nền tảng đó. Nếu index không có descriptor tương thích, engine có thể báo lỗi không tìm thấy manifest phù hợp.
+When a client pulls an image by an index's tag or digest, it selects the descriptor matching the target runtime platform. The client then fetches the child manifest, config, and layers for that platform. If the index has no compatible descriptor, the engine may report an error that no matching manifest was found.
 
-Vì vậy, cùng một tag có thể dẫn đến các manifest và layer khác nhau trên máy amd64 và arm64. Để kiểm tra hoặc phát hành image đa nền tảng, cần xác nhận index có đủ nền tảng mục tiêu và các manifest con đều có nội dung hợp lệ.
+Therefore, the same tag can resolve to different manifests and layers on `amd64` and `arm64` machines. To inspect or release a multi-platform image, verify that the index includes all target platforms and that all child manifests contain valid content.
 
-## 8. Layer được ghép thành filesystem khi chạy như thế nào?
+## 8. How Are Layers Merged Into a Filesystem at Runtime?
 
-Container runtime cần cung cấp cho tiến trình một filesystem nhìn như một cây thư mục thống nhất. Trên Linux, một cách triển khai phổ biến là dùng filesystem dạng union như OverlayFS hoặc snapshotter tương đương.
+The container runtime must present the process with a filesystem that looks like a single unified directory tree. On Linux, a common implementation is a union filesystem such as OverlayFS or an equivalent snapshotter.
 
-Với OverlayFS, có thể hình dung các thành phần:
+With OverlayFS, the components can be pictured as:
 
-- **Lower layers:** các layer image chỉ đọc, xếp theo thứ tự.
-- **Upper layer:** lớp ghi dành cho container.
-- **Work directory:** thư mục hỗ trợ các thao tác nội bộ của OverlayFS.
-- **Merged view:** cây thư mục hợp nhất mà tiến trình container nhìn thấy.
+- **Lower layers:** the read-only image layers, stacked in order.
+- **Upper layer:** the writable layer dedicated to the container.
+- **Work directory:** a directory supporting OverlayFS's internal operations.
+- **Merged view:** the unified directory tree seen by the container process.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-              Tiến trình trong container
-                         |
-                         v
-                 Merged filesystem
-                         |
-              +----------+----------+
-              |                     |
-              v                     v
-         Upper layer           Lower layers
-         (read/write)          (image, read-only)
-              |                     |
-              +----------+----------+
-                         |
-                    Work directory
+               Container process
+                       |
+                       v
+               Merged filesystem
+                       |
+            +----------+----------+
+            |                     |
+            v                     v
+       Upper layer           Lower layers
+       (read/write)          (image, read-only)
+            |                     |
+            +----------+----------+
+                       |
+                  Work directory
 ~~~
 
-Khi tiến trình đọc tệp, filesystem hợp nhất tìm nội dung ở lớp trên trước rồi đến các lớp dưới theo quy tắc của driver. Khi tiến trình ghi vào một tệp vốn nằm trong lower layer, OverlayFS có thể thực hiện **copy-up**: sao chép tệp lên upper layer rồi áp dụng thay đổi ở đó. Layer gốc của image vẫn không bị sửa.
+When a process reads a file, the merged filesystem looks up content in the upper layer first and then in the lower layers according to the driver's rules. When a process writes to a file that resides in a lower layer, OverlayFS can perform a **copy-up**: copying the file to the upper layer and applying the modification there. The original image layer remains unmodified.
 
-Khi xóa một đường dẫn thuộc lower layer, upper layer có thể tạo whiteout để che đường dẫn đó trong merged view. Khi tạo thư mục hoặc tệp mới, nội dung mới được ghi vào upper layer.
+When deleting a path from a lower layer, the upper layer can create a whiteout to hide that path in the merged view. When creating a new directory or file, the new content is written to the upper layer.
 
-Các container được tạo từ cùng một image có thể dùng chung các lower layer chỉ đọc nhưng có upper layer riêng. Vì vậy, thay đổi filesystem của container này không tự xuất hiện trong container khác.
+Containers created from the same image can share the read-only lower layers while each having its own upper layer. Consequently, filesystem changes in one container do not automatically appear in another.
 
-Không phải mọi container engine hoặc hệ điều hành đều sử dụng OverlayFS. Windows container và các runtime khác có thể dùng cơ chế lưu trữ khác. Ý tưởng chung vẫn là image cung cấp các lớp nội dung dùng chung, còn mỗi container có trạng thái ghi riêng theo cách triển khai của engine.
+Not every container engine or operating system uses OverlayFS. Windows containers and other runtimes may use different storage mechanisms. The general concept remains that the image provides shared content layers while each container maintains separate writable state according to the engine's implementation.
 
-## 9. Writable layer, volume và dữ liệu bền vững
+## 9. Writable Layers, Volumes, and Persistent Data
 
-Writable layer thuộc về vòng đời của container. Khi container bị xóa, các thay đổi chỉ tồn tại trong lớp ghi đó thường bị loại bỏ. Tạo container mới từ cùng image sẽ nhận lại filesystem ban đầu của image, không tự khôi phục các thay đổi đã ghi trong container cũ.
+The writable layer belongs to the container's lifecycle. When a container is removed, changes that existed only in that writable layer are typically discarded. Creating a new container from the same image yields the image's original filesystem without automatically restoring changes written in the old container.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --name demo alpine:3.20 sh -c "echo hello > /tmp/message.txt"
@@ -309,9 +309,9 @@ docker rm demo
 docker run --rm alpine:3.20 cat /tmp/message.txt
 ~~~
 
-Trong ví dụ, tệp được ghi vào writable layer của container đầu tiên. Sau khi container bị xóa, container thứ hai được tạo từ image mới nên không có tệp đó. Lệnh cuối có thể báo không tìm thấy tệp.
+In the example, the file is written to the first container's writable layer. After the container is removed, the second container is created from a fresh image instance and does not have that file. The final command will report that the file is not found.
 
-Nếu dữ liệu cần tồn tại sau khi container bị xóa hoặc thay thế, hãy đặt dữ liệu trên volume hoặc bind mount:
+If data needs to survive container removal or replacement, place it on a volume or bind mount:
 
 ~~~bash
 docker volume create app-data
@@ -319,15 +319,15 @@ docker run --rm -v app-data:/data alpine:3.20 sh -c "echo hello > /data/message.
 docker run --rm -v app-data:/data alpine:3.20 cat /data/message.txt
 ~~~
 
-Ở đây, tệp nằm trong volume có vòng đời độc lập với container. Volume cần được sao lưu, phân quyền và quản lý dung lượng theo yêu cầu ứng dụng. Bind mount phù hợp khi cần gắn một đường dẫn cụ thể từ host, nhưng cần chú ý quyền truy cập và sự khác biệt filesystem giữa host với container.
+Here, the file resides in a volume with a lifecycle independent of the container. Volumes must be backed up, permissioned, and capacity-managed according to application requirements. Bind mounts are suitable when you need to attach a specific path from the host, though permissions and filesystem differences between host and container require attention.
 
-Không nên dùng writable layer làm nơi lưu database, upload của người dùng hoặc dữ liệu cần giữ lâu dài. Ngoài nguy cơ mất dữ liệu khi xóa container, các thao tác ghi nhiều có thể làm tăng chi phí copy-up và khiến việc quản lý trạng thái khó dự đoán.
+Do not use the writable layer to store databases, user uploads, or long-lived data. Beyond the risk of data loss when removing a container, heavy write operations can increase copy-up overhead and make state management unpredictable.
 
-## 10. Layer cache và ảnh hưởng đến quá trình build
+## 10. Layer Cache and Its Impact on the Build Process
 
-Build engine có thể tái sử dụng layer hoặc cache record nếu đầu vào của một bước build không thay đổi. Cache giúp giảm thời gian build và hạn chế truyền tải các layer đã có. Tuy nhiên, thay đổi ở một bước có thể làm mất khả năng tái sử dụng cache của bước đó và các bước phụ thuộc phía sau.
+A build engine can reuse a layer or cache record if the inputs to a build step have not changed. Caching reduces build times and avoids transferring layers that are already present. However, a change in one step can invalidate cache reuse for that step and subsequent dependent steps.
 
-Ví dụ Dockerfile:
+Dockerfile example:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -337,22 +337,22 @@ COPY service.jar /app/service.jar
 ENTRYPOINT ["java", "-jar", "/app/service.jar"]
 ~~~
 
-Nếu dependency thay đổi ít nhưng file ứng dụng thay đổi thường xuyên, việc đặt các bước dependency trước bước copy ứng dụng có thể giúp cache được tái sử dụng. Nếu copy toàn bộ source code trước khi cài dependency, một thay đổi nhỏ trong source có thể làm mất cache của bước cài dependency.
+If dependencies change infrequently while application files change often, placing dependency steps before the application copy step helps reuse the cache. Copying the entire source code before installing dependencies causes a small source change to invalidate the dependency installation cache.
 
-Các nguyên tắc hữu ích:
+Useful principles:
 
-- Đặt các bước ít thay đổi trước các bước thay đổi thường xuyên.
-- Tách dependency khỏi mã ứng dụng khi quy trình build cho phép.
-- Dùng base image có phiên bản rõ ràng và cập nhật có kiểm soát.
-- Không đưa tệp tạm, secret hoặc nội dung không cần thiết vào build context.
-- Sử dụng .dockerignore để loại bỏ thư mục và tệp không cần gửi cho build engine.
-- Đo thời gian build và kích thước image để biết thay đổi có cải thiện thực tế hay không.
+- Place less frequently changing steps before frequently changing steps.
+- Separate dependencies from application code when the build process allows.
+- Use base images with explicit versions and update them in a controlled manner.
+- Do not include temporary files, secrets, or unnecessary content in the build context.
+- Use `.dockerignore` to exclude directories and files that do not need to be sent to the build engine.
+- Measure build times and image sizes to verify whether changes produce actual improvements.
 
-Cache là tối ưu hóa của công cụ build; không nên nhầm cache với bằng chứng rằng image đã được kiểm thử hoặc an toàn. Image vẫn cần kiểm tra dependency, lỗ hổng, cấu hình và nguồn gốc trước khi phát hành.
+Caching is a build-tool optimization; do not mistake cached builds for proof that an image has been tested or is secure. Images still require dependency checks, vulnerability scanning, configuration review, and provenance verification before release.
 
-## 11. Quan sát cấu trúc image bằng công cụ
+## 11. Inspecting Image Structure with Tools
 
-Docker CLI cung cấp một số lệnh để xem image và metadata:
+The Docker CLI provides several commands to inspect images and metadata:
 
 ~~~bash
 docker pull alpine:3.20
@@ -361,56 +361,56 @@ docker image history alpine:3.20
 docker image ls --digests
 ~~~
 
-- **docker image inspect** hiển thị ID, kiến trúc, hệ điều hành, cấu hình mặc định, tag và digest liên quan.
-- **docker image history** hiển thị lịch sử các bước tạo image theo thông tin mà image lưu giữ. Một số mục có thể không tạo filesystem layer.
-- **docker image ls --digests** hiển thị digest mà engine ghi nhận cho image trong kho cục bộ.
+- **docker image inspect** displays the ID, architecture, operating system, default configuration, tags, and related digests.
+- **docker image history** shows the history of build steps recorded in the image metadata. Some entries may not create a filesystem layer.
+- **docker image ls --digests** shows the digests recorded by the engine for images in the local store.
 
-Với các công cụ OCI, có thể xuất hoặc kiểm tra manifest, config và layer để quan sát cấu trúc trực tiếp. Khi dùng **skopeo inspect** hoặc **crane manifest**, cần nhớ kết quả có thể phản ánh manifest được registry trả về cho nền tảng hoặc reference đang yêu cầu.
+With OCI tools, you can export or inspect manifests, configs, and layers to observe the structure directly. When using **skopeo inspect** or **crane manifest**, remember that the output may reflect the manifest returned by the registry for the requested platform or reference.
 
-Ví dụ dùng Skopeo để xem metadata từ registry:
+Example using Skopeo to inspect metadata from a registry:
 
 ~~~bash
 skopeo inspect docker://docker.io/library/alpine:3.20
 ~~~
 
-Để xem raw manifest:
+To view the raw manifest:
 
 ~~~bash
 skopeo inspect --raw docker://docker.io/library/alpine:3.20
 ~~~
 
-Các công cụ và phiên bản khác nhau có thể trình bày metadata theo định dạng khác nhau. Khi cần đối chiếu chính xác, hãy lưu digest của manifest và kiểm tra descriptor cùng config blob được tham chiếu.
+Different tools and versions may format metadata differently. When exact verification is required, record the manifest digest and inspect the referenced descriptors and config blob.
 
-## 12. Những lỗi thường gặp khi đọc hoặc tạo image
+## 12. Common Pitfalls When Reading or Building Images
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Investigation approach |
 |---|---|---|
-| Image lớn bất thường | Đưa build tool, cache package hoặc tệp tạm vào image | Xem history, layer size và build context |
-| Thay đổi một tệp làm build lại nhiều bước | Thứ tự chỉ thị khiến cache bị vô hiệu hóa | Tách dependency và mã ứng dụng, xem lại cache key |
-| Container không chạy đúng lệnh | Entrypoint, Cmd, User hoặc WorkingDir không như dự kiến | Kiểm tra config bằng inspect |
-| Image không chạy trên máy đích | Thiếu manifest cho kiến trúc hoặc hệ điều hành đích | Kiểm tra image index và platform |
-| Tệp đã xóa vẫn làm image tăng kích thước | Tệp được thêm ở layer trước rồi mới xóa ở layer sau | Tránh đưa tệp không cần thiết vào layer đầu; dùng multi-stage build |
-| Dữ liệu biến mất sau khi thay container | Dữ liệu chỉ nằm trong writable layer | Dùng volume hoặc bind mount |
-| Digest khác sau khi build lại | Bytes manifest, config hoặc layer thay đổi | So sánh input, timestamp, dependency, compression và build process |
-| Image pull được nhưng runtime báo lỗi | Metadata hoặc binary không phù hợp với môi trường chạy | Kiểm tra config, architecture, library và log tiến trình |
+| Unusually large image | Build tools, package caches, or temporary files included in the image | Inspect history, layer sizes, and build context |
+| Changing one file rebuilds many steps | Instruction order invalidates cache | Separate dependencies and application code; review cache keys |
+| Container does not run the expected command | `Entrypoint`, `Cmd`, `User`, or `WorkingDir` differs from expectations | Check config using `inspect` |
+| Image fails to run on target host | Missing manifest for target architecture or operating system | Inspect image index and platform |
+| Deleted files still inflate image size | Files added in an earlier layer and deleted in a later layer | Avoid putting unnecessary files in early layers; use multi-stage builds |
+| Data disappears after replacing container | Data lived only in the writable layer | Use a volume or bind mount |
+| Digest changes after rebuilding | Manifest, config, or layer bytes changed | Compare inputs, timestamps, dependencies, compression, and build process |
+| Image pulls cleanly but runtime fails | Metadata or binaries incompatible with runtime environment | Check config, architecture, libraries, and process logs |
 
-Một lưu ý khi tối ưu image: xóa tệp trong một layer sau khi chúng đã được ghi ở layer trước không nhất thiết làm giảm tổng kích thước image, vì bytes của layer trước vẫn tồn tại. Nếu cần giảm kích thước, hãy tránh đưa tệp không cần thiết vào layer được lưu hoặc sử dụng multi-stage build để chỉ sao chép tạo phẩm cuối cùng sang image runtime.
+One note on image optimization: deleting files in a layer after they were written in a previous layer does not necessarily reduce total image size, because the bytes of the previous layer still exist. To reduce size, avoid writing unnecessary files into persisted layers or use multi-stage builds to copy only the final artifacts into the runtime image.
 
-## 13. Checklist đọc và đánh giá một image
+## 13. Checklist for Inspecting and Evaluating an Image
 
-Khi tiếp nhận một image để triển khai, hãy xác nhận:
+When accepting an image for deployment, verify:
 
-- Repository, tag và digest xác định đúng image cần dùng.
-- Manifest có media type hợp lệ và tham chiếu đến config cùng các layer cần thiết.
-- Image index có manifest cho các nền tảng mục tiêu nếu là image đa nền tảng.
-- Descriptor có digest và kích thước phù hợp với nội dung blob.
-- Config khai báo đúng OS, architecture, User, WorkingDir, Entrypoint, Cmd và Env.
-- Rootfs DiffID khớp với nội dung layer sau giải nén theo quy ước.
-- Layer không chứa secret, dữ liệu người dùng hoặc tệp build không cần thiết.
-- Các thao tác thêm, thay thế và xóa tệp tạo ra filesystem cuối cùng như dự kiến.
-- Dữ liệu cần bền vững được mount qua volume hoặc storage phù hợp.
-- Image có thể được truy vết, quét và cập nhật theo quy trình phát hành.
+- Repository, tag, and digest identify the exact intended image.
+- The manifest has a valid media type and references the required config and layers.
+- The image index contains manifests for all target platforms if it is a multi-platform image.
+- Descriptors have digests and sizes matching the blob contents.
+- The config declares the correct OS, architecture, `User`, `WorkingDir`, `Entrypoint`, `Cmd`, and `Env`.
+- Rootfs DiffIDs match the unpacked layer contents per specification.
+- Layers do not contain secrets, user data, or unnecessary build files.
+- File additions, replacements, and deletions produce the expected final filesystem.
+- Data requiring persistence is mounted via an appropriate volume or storage.
+- The image can be traced, scanned, and updated following the release process.
 
-## Kết luận
+## Conclusion
 
-Container image là tập hợp nội dung được liên kết bằng manifest và descriptor. Manifest tham chiếu đến config blob cùng các filesystem layer; config mô tả nền tảng, rootfs và mặc định khi tạo container. Các layer ghi lại thay đổi của filesystem, có thể thêm, thay thế hoặc xóa đường dẫn bằng quy ước whiteout. Khi chạy, runtime ghép các layer chỉ đọc với writable layer riêng của container. Hiểu sự khác nhau giữa manifest digest, blob digest, DiffID, config và writable layer giúp nhóm phát triển xây dựng image nhỏ gọn, phân phối chính xác và quản lý dữ liệu container đúng vòng đời.
+A container image is a collection of content linked together by manifests and descriptors. The manifest references a config blob along with filesystem layers; the config describes the platform, rootfs, and container creation defaults. Layers record filesystem changes and can add, replace, or delete paths using whiteout conventions. At runtime, the runtime merges the read-only layers with a container-specific writable layer. Understanding the differences among manifest digests, blob digests, DiffIDs, configs, and writable layers helps development teams build lean images, distribute them accurately, and manage container data across its proper lifecycle.

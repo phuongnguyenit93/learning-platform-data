@@ -1,22 +1,22 @@
-# Đọc định danh tài nguyên và địa chỉ resource trong cấu hình
+# Reading Resource Identifiers and Resource Addresses in Configurations
 
-## Vì sao cần hiểu địa chỉ resource?
+## Why understand resource addresses?
 
-Trong Terraform, mỗi resource được khai báo bằng một loại tài nguyên và một tên cục bộ trong module. Terraform kết hợp các thành phần này để tạo **địa chỉ resource** (resource address). Địa chỉ cho biết chính xác đối tượng nào trong cấu hình hoặc state đang được nhắc đến, kể cả khi đối tượng nằm sâu trong child module hoặc có nhiều instance do `count` hay `for_each` tạo ra.
+In Terraform, every resource is declared with a resource type and a local name within a module. Terraform combines these components to form a **resource address**. The address specifies exactly which object in the configuration or state is being referred to, even when the object resides deep inside a child module or has multiple instances created by `count` or `for_each`.
 
-Địa chỉ resource xuất hiện trong nhiều thao tác hằng ngày: đọc kết quả `terraform plan`, xem state, di chuyển resource trong state, import tài nguyên có sẵn hoặc tham chiếu thuộc tính giữa các resource. Nếu nhầm địa chỉ với tên hiển thị trên nền tảng cloud hoặc ID do provider cấp, bạn có thể xem nhầm đối tượng hoặc thao tác lên sai phần state.
+Resource addresses appear in many daily operations: reading `terraform plan` output, inspecting state, moving resources in state, importing existing resources, or referencing attributes between resources. Confusing an address with a display name on a cloud platform or a provider-assigned ID can cause you to inspect the wrong object or act on the wrong part of state.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, việc đọc đúng địa chỉ resource giúp hiểu đồ thị phụ thuộc, kiểm soát state và review thay đổi trước `apply`. Bài này tập trung vào cấu trúc địa chỉ của resource và data source, cách địa chỉ thay đổi theo module và instance, cùng cách dùng địa chỉ an toàn trong các lệnh Terraform.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, reading resource addresses accurately helps you understand the dependency graph, control state, and review changes before `apply`. This lesson focuses on the address structure of resources and data sources, how addresses change across modules and instances, and how to use addresses safely in Terraform commands.
 
-## Cấu trúc cơ bản của một địa chỉ
+## Basic structure of an address
 
-Đối với một resource đơn lẻ trong root module, địa chỉ có dạng:
+For a single resource in the root module, the address has the form:
 
 ```text
 <resource_type>.<resource_name>
 ```
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -25,14 +25,14 @@ resource "aws_instance" "web" {
 }
 ```
 
-Địa chỉ của resource này là `aws_instance.web`:
+The address of this resource is `aws_instance.web`:
 
-- `aws_instance` là loại resource (resource type), xác định loại đối tượng mà provider cung cấp.
-- `web` là tên cục bộ (resource name) do người viết cấu hình chọn trong module.
+- `aws_instance` is the resource type, identifying the type of object provided by the provider.
+- `web` is the local name (resource name) chosen by the author within the module.
 
-Tên `web` chỉ cần duy nhất trong phạm vi các resource cùng loại trong module đó. Có thể khai báo một resource loại khác cũng tên `web`, nhưng không thể khai báo hai resource `aws_instance` cùng tên `web` trong cùng module. Tên này giúp cấu hình tham chiếu resource; nó không nhất thiết là tên máy ảo trên giao diện cloud.
+The name `web` only needs to be unique among resources of the same type in that module. You can declare a resource of a different type also named `web`, but you cannot declare two `aws_instance` resources named `web` in the same module. This name allows the configuration to reference the resource; it is not necessarily the virtual machine's name in the cloud console.
 
-Một resource có thể có nhiều thuộc tính. Để lấy thuộc tính trong biểu thức HCL, thêm tên thuộc tính sau địa chỉ:
+A resource can have many attributes. To access an attribute in an HCL expression, append the attribute name after the address:
 
 ```hcl
 output "web_instance_id" {
@@ -44,13 +44,13 @@ output "web_private_ip" {
 }
 ```
 
-`aws_instance.web` là địa chỉ resource; `.id` và `.private_ip` là thuộc tính được tham chiếu. ID thật của instance do provider trả về, còn địa chỉ resource được xác định từ cấu hình Terraform.
+`aws_instance.web` is the resource address; `.id` and `.private_ip` are the referenced attributes. The actual instance ID is returned by the provider, whereas the resource address is determined by the Terraform configuration.
 
-## Địa chỉ của resource trong child module
+## Resource addresses in child modules
 
-Khi resource nằm trong child module, địa chỉ bắt đầu bằng đường dẫn module. Mỗi thành phần `module.<module_name>` xác định một lần gọi module trong module cha.
+When a resource lives inside a child module, the address begins with the module path. Each `module.<module_name>` component identifies a module call in the parent module.
 
-Ví dụ root module gọi module `network`:
+For example, the root module calls the `network` module:
 
 ```hcl
 module "network" {
@@ -60,7 +60,7 @@ module "network" {
 }
 ```
 
-Trong `modules/network/main.tf`, có resource:
+Inside `modules/network/main.tf`, there is a resource:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -68,21 +68,21 @@ resource "aws_vpc" "main" {
 }
 ```
 
-Địa chỉ đầy đủ của resource là:
+The full address of the resource is:
 
 ```text
 module.network.aws_vpc.main
 ```
 
-Nếu module `network` lại gọi module con `subnets`, resource subnet bên trong module đó có địa chỉ lồng nhau:
+If the `network` module in turn calls a child module `subnets`, a subnet resource inside that module has a nested address:
 
 ```text
 module.network.module.subnets.aws_subnet.private
 ```
 
-Địa chỉ đầy đủ bắt đầu từ root module và đi lần lượt qua các lần gọi module đến resource đích. Tên thư mục `modules/network` không tự tạo thành địa chỉ; thành phần `network` trong địa chỉ lấy từ nhãn của khối `module "network"` ở cấu hình gọi module.
+The full address starts from the root module and traverses each module call down to the target resource. The directory name `modules/network` does not form the address by itself; the `network` segment in the address comes from the label of the `module "network"` block in the calling configuration.
 
-Một module có thể được gọi nhiều lần bằng các nhãn khác nhau:
+A single module can be called multiple times with different labels:
 
 ```hcl
 module "primary_network" {
@@ -96,11 +96,11 @@ module "analytics_network" {
 }
 ```
 
-Hai module dùng cùng source nhưng là hai module instance khác nhau. Resource VPC bên trong chúng có địa chỉ lần lượt là `module.primary_network.aws_vpc.main` và `module.analytics_network.aws_vpc.main`.
+Both modules use the same source, yet they are two distinct module instances. The VPC resources inside them have the addresses `module.primary_network.aws_vpc.main` and `module.analytics_network.aws_vpc.main`, respectively.
 
-## Địa chỉ khi dùng count
+## Addresses when using count
 
-Khi một resource hoặc module dùng `count`, Terraform tạo một dãy instance được đánh số bắt đầu từ `0`. Địa chỉ instance có thêm chỉ số trong ngoặc vuông:
+When a resource or module uses `count`, Terraform creates a sequence of instances numbered starting from `0`. Each instance address includes the index in square brackets:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -110,16 +110,16 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Hai địa chỉ instance là:
+The two instance addresses are:
 
 ```text
 aws_instance.worker[0]
 aws_instance.worker[1]
 ```
 
-Địa chỉ không có chỉ số `aws_instance.worker` thường được dùng để chỉ toàn bộ resource collection trong biểu thức HCL, còn một instance cụ thể cần có chỉ số. Khi đọc state hoặc chạy lệnh tác động lên một instance, hãy dùng địa chỉ có chỉ số.
+The unindexed address `aws_instance.worker` is generally used to refer to the entire resource collection in HCL expressions, while a specific instance requires an index. When reading state or running commands targeting a single instance, use the indexed address.
 
-`count` cũng có thể áp dụng cho module:
+`count` can also be applied to modules:
 
 ```hcl
 module "network" {
@@ -129,18 +129,18 @@ module "network" {
 }
 ```
 
-Resource VPC bên trong từng module instance có địa chỉ:
+The VPC resource inside each module instance has the address:
 
 ```text
 module.network[0].aws_vpc.main
 module.network[1].aws_vpc.main
 ```
 
-Vì chỉ số được xác định theo vị trí, khi danh sách đầu vào thay đổi thứ tự hoặc giảm số lượng, một số chỉ số có thể đại diện cho nội dung khác trước đó. Với tập đối tượng có định danh ổn định, `for_each` thường giúp địa chỉ dễ hiểu và ít bị dịch chuyển hơn.
+Because indices are positional, when the input list changes order or shrinks, some indices may come to represent different items than before. For collections of objects with stable identities, `for_each` generally keeps addresses clearer and less prone to shifting.
 
-## Địa chỉ khi dùng for_each
+## Addresses when using for_each
 
-`for_each` tạo instance theo khóa của map hoặc phần tử của set. Địa chỉ instance dùng khóa trong ngoặc vuông; với map, khóa được biểu diễn như chuỗi:
+`for_each` creates instances keyed by map keys or set elements. Instance addresses use the key in square brackets; for maps, the key is represented as a string:
 
 ```hcl
 resource "aws_instance" "service" {
@@ -154,16 +154,16 @@ resource "aws_instance" "service" {
 }
 ```
 
-Địa chỉ của hai instance là:
+The addresses of the two instances are:
 
 ```text
 aws_instance.service["api"]
 aws_instance.service["worker"]
 ```
 
-Khóa là một phần của địa chỉ và phải được biết tại thời điểm lập kế hoạch. Nếu đổi khóa `worker` thành `batch`, Terraform xem đó là địa chỉ instance khác; kế hoạch có thể đề xuất xóa instance cũ và tạo instance mới, trừ khi bạn khai báo việc di chuyển địa chỉ bằng cơ chế phù hợp.
+The key is part of the address and must be known at plan time. If you change the key `worker` to `batch`, Terraform treats it as a different instance address; the plan may propose destroying the old instance and creating a new one, unless you declare an address move using the appropriate mechanism.
 
-`for_each` cũng có thể dùng trên module:
+`for_each` can also be used on modules:
 
 ```hcl
 module "network" {
@@ -177,27 +177,27 @@ module "network" {
 }
 ```
 
-Resource bên trong module có địa chỉ như:
+Resources inside the module have addresses such as:
 
 ```text
 module.network["primary"].aws_vpc.main
 module.network["secondary"].aws_vpc.main
 ```
 
-So sánh hai cách lặp:
+Comparison of the two iteration approaches:
 
-| Cách khai báo | Thành phần định danh instance | Ví dụ địa chỉ |
+| Declaration style | Instance identifier component | Example address |
 |---|---|---|
-| Không dùng `count`/`for_each` | Một instance duy nhất | `aws_instance.web` |
-| `count` | Chỉ số nguyên bắt đầu từ 0 | `aws_instance.web[0]` |
-| `for_each` với map | Khóa map | `aws_instance.web["api"]` |
-| `for_each` với set | Phần tử chuỗi của set | `aws_instance.web["worker"]` |
+| Neither `count` nor `for_each` | A single instance | `aws_instance.web` |
+| `count` | Integer index starting at 0 | `aws_instance.web[0]` |
+| `for_each` with map | Map key | `aws_instance.web["api"]` |
+| `for_each` with set | String element of the set | `aws_instance.web["worker"]` |
 
-Với `for_each`, nên chọn khóa mang ý nghĩa nghiệp vụ ổn định như `api`, `worker` hoặc `primary`. Không nên tạo khóa từ giá trị ngẫu nhiên hoặc dữ liệu thay đổi không có chủ đích, vì khóa thay đổi đồng nghĩa địa chỉ instance thay đổi.
+With `for_each`, choose keys with stable business meaning such as `api`, `worker`, or `primary`. Avoid generating keys from random values or unintentionally changing data, because changing a key changes the instance address.
 
-## Địa chỉ của data source
+## Data source addresses
 
-Data source dùng để đọc thông tin từ provider, không phải resource mà Terraform tạo và quản lý vòng đời theo cùng cách. Địa chỉ data source có tiền tố `data.`:
+A data source is used to read information from a provider, rather than being a resource whose lifecycle Terraform creates and manages in the same way. Data source addresses carry the `data.` prefix:
 
 ```hcl
 data "aws_ami" "ubuntu" {
@@ -216,9 +216,9 @@ resource "aws_instance" "web" {
 }
 ```
 
-Địa chỉ data source là `data.aws_ami.ubuntu`. Biểu thức `data.aws_ami.ubuntu.id` đọc thuộc tính `id` mà provider trả về. Địa chỉ resource tạo máy ảo là `aws_instance.web`. Hai địa chỉ khác nhau dù resource dùng dữ liệu từ data source.
+The data source address is `data.aws_ami.ubuntu`. The expression `data.aws_ami.ubuntu.id` reads the `id` attribute returned by the provider. The resource address that creates the virtual machine is `aws_instance.web`. The two addresses are distinct even though the resource uses data from the data source.
 
-Data source có thể nằm trong child module, dùng `count` hoặc `for_each`. Ví dụ địa chỉ có thể là:
+Data sources can reside in child modules and use `count` or `for_each`. Example addresses include:
 
 ```text
 data.aws_availability_zones.available
@@ -228,30 +228,30 @@ module.network.data.aws_subnets.private
 module.network["primary"].data.aws_subnets.private
 ```
 
-Tiền tố `data.` giúp phân biệt khối `data` với khối `resource`. Data source thường được đọc trong plan khi đầu vào đã biết; nếu phụ thuộc vào giá trị chỉ có sau apply, Terraform có thể trì hoãn việc đọc và hiển thị thuộc tính là `(known after apply)`.
+The `data.` prefix distinguishes `data` blocks from `resource` blocks. Data sources are usually read during plan when inputs are known; if they depend on values only available after apply, Terraform may defer reading and display the attributes as `(known after apply)`.
 
-## Phân biệt địa chỉ resource với các loại tên khác
+## Distinguishing resource addresses from other kinds of names
 
-Trong dự án Terraform, có nhiều chuỗi cùng mô tả một đối tượng nhưng thuộc các hệ quy chiếu khác nhau:
+In a Terraform project, several strings can describe the same object while belonging to different frames of reference:
 
-| Giá trị | Ví dụ | Ý nghĩa |
+| Value | Example | Meaning |
 |---|---|---|
-| Địa chỉ resource | `aws_instance.web` | Định danh trong cấu hình và state Terraform |
-| Địa chỉ instance | `aws_instance.web["api"]` | Định danh một instance trong resource lặp |
-| Địa chỉ module | `module.network` | Định danh một lần gọi child module |
-| Địa chỉ data source | `data.aws_ami.ubuntu` | Định danh khối đọc dữ liệu |
-| Provider configuration | `aws.secondary` | Chọn cấu hình provider có alias trong module |
-| ID do cloud cấp | `i-0123456789abcdef0` | Định danh đối tượng trên nền tảng AWS |
-| ARN | `arn:aws:s3:::example-logs` | Tên tài nguyên theo định dạng của AWS |
-| Tên hiển thị | `application-web-prod` | Nhãn do cấu hình hoặc nền tảng lưu cho người vận hành |
+| Resource address | `aws_instance.web` | Identifier in Terraform configuration and state |
+| Instance address | `aws_instance.web["api"]` | Identifier of one instance in a repeated resource |
+| Module address | `module.network` | Identifier of a child module call |
+| Data source address | `data.aws_ami.ubuntu` | Identifier of a data-reading block |
+| Provider configuration | `aws.secondary` | Selects an aliased provider configuration in a module |
+| Cloud-assigned ID | `i-0123456789abcdef0` | Object identifier on the AWS platform |
+| ARN | `arn:aws:s3:::example-logs` | Resource name formatted per AWS specification |
+| Display name | `application-web-prod` | Label stored by configuration or platform for operators |
 
-Địa chỉ Terraform được tạo từ cấu trúc module, loại và tên cục bộ, cùng khóa instance nếu có. Nó không phải ID hay ARN của đối tượng trên cloud. Khi provider trả `aws_instance.web.id`, đó là giá trị thuộc tính của resource; `aws_instance.web` vẫn là địa chỉ để Terraform tìm đúng resource trong state.
+A Terraform address is constructed from module structure, resource type, local name, and instance key if present. It is not the ID or ARN of the object on the cloud. When the provider returns `aws_instance.web.id`, that is the resource's attribute value; `aws_instance.web` remains the address Terraform uses to locate the right resource in state.
 
-Tương tự, `aws.secondary` là tham chiếu đến provider configuration alias, không phải địa chỉ resource. Thuộc tính `provider = aws.secondary` trong một resource chỉ định cấu hình provider dùng để thao tác; nó không đổi địa chỉ của resource đó.
+Similarly, `aws.secondary` is a reference to a provider configuration alias, not a resource address. Setting `provider = aws.secondary` inside a resource specifies which provider configuration performs operations; it does not change that resource's address.
 
-## Địa chỉ trong biểu thức HCL và trong lệnh CLI
+## Addresses in HCL expressions and CLI commands
 
-Trong HCL, bạn thường tham chiếu resource bằng địa chỉ dạng biểu thức:
+In HCL, you typically reference resources using expression-style addresses:
 
 ```hcl
 resource "aws_security_group" "web" {
@@ -264,31 +264,31 @@ output "web_security_group_id" {
 }
 ```
 
-Trong CLI, một số lệnh yêu cầu địa chỉ resource làm đối số. Ví dụ xem danh sách resource trong state:
+In the CLI, several commands require a resource address as an argument. For example, listing resources in state:
 
 ```bash
 terraform state list
 ```
 
-Xem chi tiết một resource:
+Showing details of a resource:
 
 ```bash
 terraform state show 'aws_instance.web["api"]'
 ```
 
-Hoặc xem resource nằm trong child module:
+Or inspecting a resource inside a child module:
 
 ```bash
 terraform state show 'module.network.aws_vpc.main'
 ```
 
-Khi địa chỉ có dấu ngoặc vuông, dấu ngoặc kép hoặc ký tự đặc biệt, hãy đặt toàn bộ địa chỉ trong dấu nháy phù hợp với shell để nó được truyền nguyên vẹn cho Terraform. Ví dụ trên dùng dấu nháy đơn theo cú pháp Bash và cũng giữ nguyên phần dấu nháy kép bên trong địa chỉ trong PowerShell.
+When an address contains square brackets, double quotes, or special characters, wrap the entire address in quotes appropriate for your shell so it is passed intact to Terraform. The example above uses single quotes in Bash syntax, which also preserves the inner double quotes inside the address in PowerShell.
 
-Có thể dùng `terraform show -json` để xem biểu diễn máy đọc được của state hoặc plan. Trong JSON, địa chỉ thường xuất hiện ở trường `address`, hữu ích cho công cụ tự động hóa. Cần bảo vệ output JSON vì state và plan có thể chứa dữ liệu nhạy cảm.
+You can use `terraform show -json` to view a machine-readable representation of a state or plan. In JSON, addresses usually appear in the `address` field, which is helpful for automation tooling. Protect JSON output because state and plan files can contain sensitive data.
 
-## Địa chỉ và đồ thị phụ thuộc
+## Addresses and the dependency graph
 
-Terraform dùng tham chiếu giữa các resource để suy ra quan hệ phụ thuộc. Ví dụ:
+Terraform uses references between resources to infer dependency relationships. Example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -301,15 +301,15 @@ resource "aws_subnet" "app" {
 }
 ```
 
-Tham chiếu `aws_vpc.main.id` tạo phụ thuộc từ subnet đến VPC. Terraform biết cần tạo VPC trước khi tạo subnet. Trong kết quả plan, các địa chỉ như `aws_vpc.main` và `aws_subnet.app` giúp người đọc nhận diện từng node trong kế hoạch.
+The reference `aws_vpc.main.id` creates a dependency from the subnet to the VPC. Terraform knows to create the VPC before creating the subnet. In plan output, addresses like `aws_vpc.main` and `aws_subnet.app` help readers identify each node in the plan.
 
-Với resource lặp, mỗi instance có địa chỉ riêng. Terraform có thể lập kế hoạch cho một instance cụ thể mà không nhầm với các instance cùng resource type và name. Với module lồng nhau, đường dẫn module cho biết resource thuộc phần triển khai nào. Khi dùng `terraform graph`, các địa chỉ cũng giúp lần theo quan hệ giữa các thành phần trong đồ thị.
+For repeated resources, each instance has its own address. Terraform can plan for a specific instance without confusing it with other instances of the same resource type and name. For nested modules, the module path indicates which deployment unit a resource belongs to. When using `terraform graph`, addresses also help trace relationships between components in the graph.
 
-Không nên thêm `depends_on` chỉ vì muốn địa chỉ resource xuất hiện theo một thứ tự nhất định trong plan. Thứ tự hiển thị không phải cam kết thứ tự thao tác; Terraform điều phối dựa trên đồ thị phụ thuộc. Hãy dùng tham chiếu thuộc tính khi có quan hệ dữ liệu thực tế và chỉ khai báo `depends_on` cho phụ thuộc ẩn không thể biểu diễn bằng tham chiếu.
+Do not add `depends_on` merely because you want resource addresses to appear in a particular order in the plan. Display order is not a guarantee of operation order; Terraform orchestrates based on the dependency graph. Use attribute references when a real data relationship exists, and only declare `depends_on` for hidden dependencies that cannot be expressed through references.
 
-## Khi đổi tên hoặc di chuyển địa chỉ resource
+## Renaming or moving resource addresses
 
-Đổi tên resource trong HCL làm thay đổi địa chỉ. Ví dụ:
+Renaming a resource in HCL changes its address. Example:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -318,9 +318,9 @@ resource "aws_instance" "web" {
 }
 ```
 
-Nếu đổi thành `resource "aws_instance" "frontend"`, địa chỉ thay đổi từ `aws_instance.web` sang `aws_instance.frontend`. Nếu không khai báo việc di chuyển, Terraform có thể hiểu đây là một resource cũ cần xóa và một resource mới cần tạo.
+If you rename it to `resource "aws_instance" "frontend"`, the address changes from `aws_instance.web` to `aws_instance.frontend`. Without declaring a move, Terraform may interpret this as an old resource to destroy and a new resource to create.
 
-Với phiên bản Terraform hỗ trợ `moved` block, có thể mô tả việc đổi địa chỉ để Terraform chuyển binding trong state:
+With Terraform versions that support the `moved` block, you can describe the address rename so Terraform transfers the binding in state:
 
 ```hcl
 moved {
@@ -329,53 +329,53 @@ moved {
 }
 ```
 
-Với thao tác di chuyển một địa chỉ cụ thể, lệnh `terraform state mv` cũng có thể được dùng:
+To move a specific address manually, the `terraform state mv` command can also be used:
 
 ```bash
 terraform state mv 'aws_instance.web[0]' 'aws_instance.frontend[0]'
 ```
 
-Đổi địa chỉ trong state không trực tiếp đổi ID của tài nguyên trên cloud. Nó thay đổi cách Terraform liên kết đối tượng thực tế với địa chỉ cấu hình. Trước khi di chuyển, cần sao lưu state theo quy trình, kiểm tra đúng workspace/backend và review kế hoạch sau thao tác.
+Changing an address in state does not directly change the cloud resource's ID. It changes how Terraform associates the real object with a configuration address. Before moving addresses, back up the state per procedure, verify the right workspace/backend, and review the plan after the operation.
 
-`terraform state rm` có ý nghĩa khác: lệnh này xóa binding khỏi state nhưng không xóa tài nguyên thực tế. Resource đó sẽ không còn được Terraform quản lý qua địa chỉ cũ; nếu cấu hình vẫn còn, plan có thể đề xuất tạo resource mới. Chỉ dùng khi bạn chủ động muốn Terraform ngừng quản lý đối tượng đó và đã hiểu cách tiếp tục quản lý.
+`terraform state rm` has a different meaning: it removes the binding from state without deleting the actual resource. That resource is no longer managed by Terraform under the old address; if the configuration still remains, the plan may propose creating a new resource. Only use it when you intentionally want Terraform to stop managing that object and know how it will continue to be managed.
 
-Nếu cần đưa một đối tượng hiện có vào state, `terraform import` hoặc `import` block có thể liên kết ID từ nền tảng với một địa chỉ cấu hình. Import không tự viết đầy đủ cấu hình mong muốn; sau khi import, cần hoàn thiện HCL và chạy plan để xác nhận cấu hình khớp với đối tượng thực tế.
+To bring an existing object into state, `terraform import` or an `import` block can associate a platform ID with a configuration address. Importing does not write out the full desired configuration; after importing, you must complete the HCL and run a plan to verify that the configuration matches the real object.
 
-## Quy trình đọc và xác minh địa chỉ
+## Workflow for reading and verifying addresses
 
-Khi cần thao tác với một resource, hãy thực hiện theo trình tự:
+When you need to operate on a resource, follow this sequence:
 
-1. Tìm khối `resource` hoặc `data` trong HCL và ghi lại loại cùng tên cục bộ.
-2. Xác định resource nằm ở root module hay child module; lần theo nhãn các khối `module` từ root đến module chứa nó.
-3. Kiểm tra có `count` hoặc `for_each` hay không. Nếu có, xác định chỉ số hoặc khóa của instance cụ thể.
-4. Dùng `terraform state list` để đối chiếu địa chỉ trong state hiện tại.
-5. Dùng `terraform state show '<address>'` để xem thuộc tính của đối tượng được chọn.
-6. Trước khi di chuyển, import hoặc xóa binding, xác nhận workspace/backend và tạo bản sao state theo quy trình vận hành.
-7. Chạy `terraform plan` sau thay đổi để xác nhận Terraform hiểu đúng ý định và không đề xuất tạo/xóa ngoài dự kiến.
+1. Locate the `resource` or `data` block in HCL and note its type and local name.
+2. Determine whether the resource resides in the root module or a child module; trace the labels of `module` blocks from root down to the module containing it.
+3. Check whether `count` or `for_each` is used. If so, determine the index or key of the specific instance.
+4. Use `terraform state list` to match the address in the current state.
+5. Use `terraform state show '<address>'` to inspect the attributes of the selected object.
+6. Before moving, importing, or removing a binding, verify the workspace/backend and create a state backup per operational procedure.
+7. Run `terraform plan` after the change to confirm Terraform understands your intent and does not propose unexpected creations or deletions.
 
-Ví dụ, khi cần kiểm tra instance `api` nằm trong module `application`, có thể dùng:
+For example, when inspecting the `api` instance inside the `application` module, you can use:
 
 ```bash
 terraform state list
 terraform state show 'module.application.aws_instance.service["api"]'
 ```
 
-Nếu địa chỉ không xuất hiện trong state, đừng suy luận ngay rằng tài nguyên không tồn tại trên cloud. Nó có thể thuộc workspace khác, backend khác, chưa được import, hoặc địa chỉ HCL hiện tại không khớp với binding đã lưu. Hãy xác minh đúng workspace và backend trước khi thực hiện thay đổi state.
+If an address does not appear in state, do not immediately assume the resource does not exist on the cloud. It might belong to a different workspace, a different backend, not be imported yet, or the current HCL address might not match the stored binding. Verify the right workspace and backend before making state changes.
 
-## Những nhầm lẫn thường gặp
+## Common confusions
 
-**Nhầm địa chỉ resource với ID cloud.** `aws_instance.web` là định danh trong Terraform; `i-...` là ID do AWS cấp. Lệnh state dùng địa chỉ Terraform, còn một số lệnh import cần cả địa chỉ Terraform lẫn ID đối tượng từ nền tảng.
+**Confusing resource addresses with cloud IDs.** `aws_instance.web` is an identifier in Terraform; `i-...` is an ID assigned by AWS. State commands use Terraform addresses, whereas import commands require both a Terraform address and the platform object ID.
 
-**Bỏ qua module path.** Resource nằm trong child module không có địa chỉ chỉ gồm `aws_vpc.main`; phải thêm `module.<name>` và các cấp module lồng nhau.
+**Omitting the module path.** A resource inside a child module does not simply have the address `aws_vpc.main`; it must include `module.<name>` and any nested module levels.
 
-**Quên chỉ số hoặc khóa instance.** Khi resource dùng `count` hoặc `for_each`, một instance cụ thể có địa chỉ `[0]` hoặc `[...]`. Thiếu khóa có thể khiến lệnh CLI không xác định được instance mong muốn.
+**Forgetting instance indices or keys.** When a resource uses `count` or `for_each`, a specific instance has an address with `[0]` or `[...]`. Omitting the key prevents CLI commands from identifying the desired instance.
 
-**Nhầm resource và data source.** Địa chỉ data source có tiền tố `data.` như `data.aws_ami.ubuntu`; resource thường như `aws_instance.web` không có tiền tố đó.
+**Confusing resources and data sources.** Data source addresses carry the `data.` prefix, like `data.aws_ami.ubuntu`; regular resources like `aws_instance.web` do not have that prefix.
 
-**Đổi tên resource rồi nghĩ Terraform tự hiểu đó là cùng một đối tượng.** Đổi tên làm đổi địa chỉ. Dùng `moved` block hoặc `terraform state mv` theo quy trình để giữ binding khi mục tiêu là di chuyển địa chỉ.
+**Renaming a resource and expecting Terraform to automatically know it is the same object.** Renaming changes the address. Use a `moved` block or `terraform state mv` per procedure to preserve the binding when your goal is moving an address.
 
-**Cho rằng `terraform state rm` xóa tài nguyên trên nền tảng.** Lệnh này chỉ bỏ binding trong state. Muốn xóa tài nguyên được quản lý, cần dùng quy trình destroy phù hợp và review plan trước khi áp dụng.
+**Assuming `terraform state rm` deletes resources on the platform.** This command only removes the binding in state. To delete a managed resource, use the appropriate destroy workflow and review the plan before applying.
 
-## Kết luận
+## Conclusion
 
-Địa chỉ resource xác định một đối tượng trong cấu hình và state bằng loại resource, tên cục bộ, đường dẫn module và khóa instance nếu có. Resource đơn lẻ có địa chỉ như `aws_instance.web`; resource lặp có địa chỉ như `aws_instance.web[0]` hoặc `aws_instance.web["api"]`; resource trong child module có tiền tố `module.<name>`; data source có tiền tố `data.`. Phân biệt địa chỉ Terraform với ID cloud, ARN và provider alias giúp đọc plan, kiểm tra state, di chuyển hoặc import tài nguyên đúng cách. Khi thao tác với state, luôn xác minh workspace/backend và review kế hoạch để giữ vòng đời hạ tầng có kiểm soát.
+A resource address identifies an object in configuration and state by resource type, local name, module path, and instance key if applicable. Single resources have addresses like `aws_instance.web`; repeated resources have addresses like `aws_instance.web[0]` or `aws_instance.web["api"]`; resources in child modules carry the `module.<name>` prefix; data sources carry the `data.` prefix. Distinguishing Terraform addresses from cloud IDs, ARNs, and provider aliases enables you to read plans, inspect state, and move or import resources properly. When working with state, always verify the workspace/backend and review the plan to keep the infrastructure lifecycle under control.

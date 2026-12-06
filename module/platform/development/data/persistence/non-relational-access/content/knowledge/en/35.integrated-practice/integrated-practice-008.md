@@ -1,57 +1,57 @@
-# Xây dựng chỉ mục tìm kiếm dẫn xuất và khả năng tái tạo
+# Building Derived Search Indexes and Rebuildability
 
-Chỉ mục tìm kiếm dẫn xuất là một biểu diễn được xây từ dữ liệu nghiệp vụ để trả lời một nhóm truy vấn tìm kiếm. Nó có thể lược bỏ trường không cần thiết, chuẩn hóa văn bản và kết hợp dữ liệu phục vụ hiển thị. Vì dữ liệu trong chỉ mục là bản sao, thiết kế phải trả lời được hai câu hỏi: làm sao bản sao bắt kịp nguồn, và làm sao dựng lại nó khi mất dữ liệu hoặc thay đổi cách lập chỉ mục?
+A derived search index is a representation built from business data to answer a set of search queries. It may omit unneeded fields, normalize text, and combine fields for display. Because index data is a copy, the design must answer two questions: how does the copy stay caught up with the source, and how do we rebuild it after data loss or indexing changes?
 
-Bài thực hành sử dụng ứng dụng Java quản lý danh mục sản phẩm. MongoDB giữ dữ liệu gốc; một collection MongoDB khác là chỉ mục tìm kiếm dẫn xuất. Redis có thể cache kết quả tìm kiếm. Cassandra hoặc Neo4j chỉ tham gia nếu có mẫu truy cập bổ sung; chúng không phải thành phần bắt buộc của luồng tìm kiếm này.
+This lab uses a Java application managing a product catalog. MongoDB holds authoritative source data; another MongoDB collection serves as the derived search index. Redis can cache search results. Cassandra or Neo4j participate only if additional access patterns exist; they are not required for this search flow.
 
-Chọn cùng MongoDB cho nguồn và bản chiếu giúp tập trung vào giao thức đồng bộ và tái tạo, thay vì thêm một máy tìm kiếm khác vào phạm vi thực hành. Nguồn và bản chiếu vẫn có ranh giới dữ liệu, phiên bản, chỉ mục và vòng đời riêng. Có thể thay adapter tìm kiếm về sau nếu yêu cầu truy vấn vượt khả năng phương án này.
+Using MongoDB for both source and projection keeps focus on synchronization and rebuild protocols rather than introducing another search engine into lab scope. Source and projection still keep separate data boundaries, versions, indexes, and lifecycles. You can swap the search adapter later if query needs outgrow this option.
 
-## 1. Phân biệt ba khái niệm thường bị gọi chung là chỉ mục
+## 1. Distinguishing Three Concepts Often Lumped Together as "Indexes"
 
-| Khái niệm | Ví dụ | Ai duy trì? | Khi mất thì phục hồi từ đâu? |
+| Concept | Example | Who maintains it? | Where does it recover from if lost? |
 |---|---|---|---|
-| Chỉ mục cơ sở dữ liệu | B-tree cho `tenantId, status, priceMinor` | Hệ quản trị cơ sở dữ liệu cập nhật cùng thao tác ghi tương ứng | Từ collection hoặc bảng gốc |
-| Bản chiếu tìm kiếm | `product_search_g2` chứa văn bản đã chuẩn hóa và trường tìm kiếm | Ứng dụng hoặc consumer xây từ nguồn | Từ trạng thái nguồn và luồng thay đổi |
-| Cache kết quả tìm kiếm | Khóa Redis chứa danh sách product ID cho một truy vấn | Tầng cache của ứng dụng | Chạy lại truy vấn trên bản chiếu |
+| Database index | B-tree on `tenantId, status, priceMinor` | Database engine updates alongside matching writes | From the underlying collection or table |
+| Search projection | `product_search_g2` holding normalized text and search fields | Application or consumer built from source | From source state and change stream |
+| Search result cache | Redis key storing product ID list for a query | Application caching layer | Re-running the query against the projection |
 
-Collection dẫn xuất vẫn cần chỉ mục vật lý của riêng nó. Việc tạo lại một text index trên collection dẫn xuất không khôi phục các document đã bị mất khỏi collection ấy. Ngược lại, khôi phục document nhưng quên tạo chỉ mục có thể giữ đúng dữ liệu mà làm độ trễ tăng mạnh.
+A derived collection still requires its own physical indexes. Rebuilding a text index on the derived collection does not restore lost documents inside that collection. Conversely, restoring documents while forgetting to build indexes preserves data while causing severe latency spikes.
 
-Khả năng tái tạo phải bao gồm dữ liệu, phép biến đổi, cấu trúc chỉ mục, tuyến đọc và các mốc đồng bộ. Một bản sao dữ liệu không có quy trình phục hồi được kiểm chứng chưa đủ để gọi là có thể dựng lại.
+Rebuildability encompasses data, transformations, index definitions, read routing, and sync checkpoints. A copy without a tested recovery procedure does not qualify as rebuildable.
 
-## 2. Chốt hợp đồng tìm kiếm trước khi lập chỉ mục
+## 2. Lock Down the Search Contract Before Indexing
 
-Hợp đồng của bài thực hành:
+Lab contract:
 
-- Mỗi truy vấn thuộc đúng một `tenantId` và một `locale`.
-- Chỉ tìm các sản phẩm đang được phép xuất hiện công khai trong danh mục.
-- Tìm theo các từ trong tên và mô tả đã chuẩn hóa; trả tối đa 20 ứng viên được xếp theo điểm liên quan.
-- Phiên bản cơ bản chỉ có trang đầu. Không hứa hẹn phân trang sâu hoặc ảnh chụp kết quả ổn định giữa nhiều request.
-- Chấp nhận độ trễ cập nhật tìm kiếm theo một ngưỡng do nhóm thực hành lựa chọn và đo đạc.
-- Giá cuối cùng, tồn kho và quyền thực hiện giao dịch luôn được xác minh tại nguồn nghiệp vụ.
+- Each query belongs to exactly one `tenantId` and one `locale`.
+- Search returns only products currently permitted for public catalog visibility.
+- Match terms in normalized name and description; return up to 20 candidates ranked by relevance score.
+- The baseline version supports only page one. Do not promise deep pagination or stable result snapshots across requests.
+- Tolerate search update lag within a threshold chosen and measured by the lab team.
+- Final prices, stock, and transaction permissions are always re-verified at the authoritative business source.
 
-Số 20 là giới hạn sản phẩm của phòng thực hành. Nhóm cần tự đặt mục tiêu tải và độ trễ, ghi rõ giả định thử nghiệm, rồi đo trên dữ liệu có phân bố phù hợp.
+The limit of 20 is a lab product bound. Teams should set load and latency targets, state test assumptions clearly, and measure against appropriately skewed data.
 
-### Tìm kiếm tiếng Việt cần hợp đồng cụ thể
+### Vietnamese Search Requires an Explicit Contract
 
-Text index của MongoDB không tự trở thành một hệ thống tìm kiếm tiếng Việt đầy đủ. Trong bài, đặt ngôn ngữ phân tích là `none` và chủ động định nghĩa quy tắc chuẩn hóa. Không hứa hẹn tách từ tiếng Việt theo ngữ nghĩa, sửa lỗi chính tả, tìm gần đúng, autocomplete hay hiểu ý định người dùng.
+MongoDB text indexes do not automatically form a full Vietnamese search engine. Here, set the analyzer language to `none` and define normalization rules explicitly. Do not promise semantic Vietnamese tokenization, typo correction, fuzzy matching, autocomplete, or user intent inference.
 
-Ví dụ quy tắc chuẩn hóa cho phòng thực hành:
+Sample lab normalization rules:
 
-1. Chuẩn hóa Unicode theo một dạng đã thống nhất.
-2. Chuyển chữ về dạng thường theo quy tắc ổn định.
-3. Nếu hợp đồng yêu cầu tìm không dấu, bỏ dấu tổ hợp sau khi phân rã và xử lý riêng `đ` thành `d`.
-4. Chuẩn hóa khoảng trắng; giới hạn độ dài đầu vào và tổng lượng văn bản được lập chỉ mục.
-5. Áp dụng cùng phiên bản hàm chuẩn hóa cho văn bản nguồn và chuỗi truy vấn.
+1. Normalize Unicode to one agreed canonical form.
+2. Lowercase deterministically.
+3. If the contract requires accent-insensitive search, strip combining diacritics after decomposition and map `đ` to `d` explicitly.
+4. Normalize whitespace; bound input length and total indexed text size.
+5. Apply the exact same normalizer version to source text and query strings.
 
-Việc bỏ dấu có thể làm nhiều từ khác nghĩa trùng nhau. Đây là đánh đổi về độ chính xác, cần được đánh giá bằng bộ truy vấn mẫu, không phải một phép tối ưu luôn có lợi. Tên hiển thị vẫn giữ nguyên văn bản nguồn; văn bản chuẩn hóa chỉ phục vụ truy vấn.
+Stripping diacritics can collapse distinct words into collisions. This is a precision tradeoff that must be evaluated against sample queries, not an unconditionally beneficial optimization. Display names keep original source text; normalized text serves queries only.
 
-Nếu người dùng chỉ được nhập các từ thông thường, adapter cần kiểm tra hoặc diễn giải đầu vào theo đúng hợp đồng đó. Không vô tình để các toán tử cú pháp tìm kiếm của hệ thống lưu trữ trở thành tính năng sản phẩm chưa được xác định.
+If users are only allowed plain words, the adapter must validate or interpret input strictly per that contract. Never accidentally expose the storage engine's search syntax operators as unintended product features.
 
-## 3. Nguồn dữ liệu và cấu trúc bản chiếu
+## 3. Source Data and Projection Structure
 
-Giả sử product ID là duy nhất toàn hệ thống, không đổi trong suốt vòng đời sản phẩm. Dù có ID duy nhất, mọi truy vấn nghiệp vụ vẫn kiểm tra tenant và quyền của người gọi.
+Assume product IDs are globally unique and immutable throughout product lifetimes. Even with unique IDs, every business query must enforce tenant and caller authorization.
 
-Một document nguồn có hình dạng:
+A source document looks like:
 
 ```json
 {
@@ -69,7 +69,7 @@ Một document nguồn có hình dạng:
 }
 ```
 
-Bản chiếu chỉ giữ dữ kiện cần tìm kiếm hoặc kiểm chứng quá trình đồng bộ:
+The projection stores only fields needed for searching or verifying sync:
 
 ```json
 {
@@ -86,25 +86,25 @@ Bản chiếu chỉ giữ dữ kiện cần tìm kiếm hoặc kiểm chứng qu
 }
 ```
 
-`version` ở nguồn tăng khi thay đổi các dữ kiện liên quan đến sản phẩm. `sourceVersion` ghi phiên bản nguồn đã áp dụng vào bản chiếu. `projectionSchemaVersion` ghi phiên bản phép biến đổi; nó không được dùng thay phiên bản nguồn.
+`version` on the source increments on relevant product changes. `sourceVersion` records which source version has been applied to the projection. `projectionSchemaVersion` tracks the transformation specification version; never use it in place of `sourceVersion`.
 
-Trong ví dụ, sản phẩm ngừng được công khai sẽ được chiếu thành trạng thái không thể tìm thấy. Không sao chép dữ liệu cá nhân hoặc dữ kiện nội bộ không cần thiết vào `searchText`. Một trường không xuất hiện trong giao diện vẫn có thể bị lộ qua kết quả tìm kiếm, log hoặc API nếu đã được đưa vào bản chiếu.
+Here, unpublished products project into a non-searchable state. Never copy personal data or unnecessary internal attributes into `searchText`. Fields omitted from the UI can still leak through search results, logs, or APIs if embedded in the projection.
 
-### Hàm chiếu phải xác định
+### Projection Functions Must Be Deterministic
 
-Có thể xem phép biến đổi là:
+Think of the transformation as:
 
 ```text
 projection = project(sourceSnapshot, projectionSpecification)
 ```
 
-Cùng một snapshot và cùng specification phải cho cùng kết quả nghiệp vụ. Không gọi dịch vụ ngoài hoặc dùng thời gian hiện tại để ngẫu nhiên thay đổi nội dung tìm kiếm trong hàm này.
+Identical snapshot and identical specification must yield identical business output. Never call external services or use current wall-clock time to alter searchable content inside this function.
 
-Nếu cần lưu thời điểm xử lý để quan sát, đặt nó ở metadata riêng và loại khỏi checksum nội dung. Nếu bản chiếu dùng giá, tồn kho hoặc độ phổ biến từ nguồn khác, phải ghi rõ các phiên bản phụ thuộc. Một `sourceVersion` của sản phẩm không chứng minh rằng tất cả dữ kiện từ mọi nguồn đều mới nhất.
+If processing timestamps are needed for observability, store them in separate metadata excluded from content checksums. If a projection combines price, inventory, or popularity from multiple sources, track each dependency's version explicitly. A product's `sourceVersion` does not prove data from every other source is current.
 
-## 4. Tạo chỉ mục và truy vấn có phạm vi
+## 4. Creating Scoped Indexes and Queries
 
-Mỗi thế hệ chỉ mục có collection riêng, ví dụ `product_search_g1` và `product_search_g2`. Collection mới được tạo cùng các chỉ mục cần thiết trước khi chuyển tải đọc.
+Each index generation gets its own collection, such as `product_search_g1` and `product_search_g2`. The new collection is created with required indexes before switching read traffic.
 
 ```javascript
 db.product_search_g2.createIndex(
@@ -120,7 +120,7 @@ db.product_search_g2.createIndex(
 )
 ```
 
-Với compound text index này, truy vấn phải cung cấp điều kiện bằng nhau cho các trường đứng trước phần text. Vì vậy, tenant và locale là một phần bắt buộc của adapter truy vấn.
+With this compound text index, queries must supply equality conditions on all prefix fields before the text field. Thus tenant and locale are mandatory inputs to the query adapter.
 
 ```javascript
 db.product_search_g2.find(
@@ -143,31 +143,31 @@ db.product_search_g2.find(
 .limit(20)
 ```
 
-Truy vấn minh họa trả ứng viên. Tầng dịch vụ lấy dữ liệu hiển thị cần thiết từ nguồn, kiểm tra lại trạng thái công khai và quyền, rồi mới trả kết quả cho người dùng. Nếu lọc bỏ ứng viên cũ, có thể lấy dư một lượng có giới hạn; phải chặn tổng số lần truy vấn và số ứng viên đã kiểm tra.
+This illustrative query returns candidate IDs. The service layer fetches display data from the source, re-verifies visibility and permissions, and then returns results to the user. If stale candidates are filtered out, bounded over-fetching is acceptable while capping total queries and inspected candidates.
 
-Điểm liên quan không phải cam kết về đúng sai nghiệp vụ. Cách chuẩn hóa, độ dài mô tả và thay đổi dữ liệu có thể thay thứ hạng. Dùng bộ truy vấn và tập sản phẩm kỳ vọng để đánh giá chất lượng tìm kiếm.
+Relevance scores are not a correctness guarantee. Normalization rules, description length, and corpus shifts alter rankings. Evaluate search quality with benchmark query sets and expected product lists.
 
-MongoDB chỉ cho một text index trên một collection. Việc gộp thêm trường tìm kiếm hoặc thay cách đánh trọng số phải được thiết kế trong giới hạn ấy. Không biến ví dụ này thành lời hứa hỗ trợ mọi bộ lọc và cách xếp hạng. Khi yêu cầu thay đổi, xem kế hoạch thực thi và đánh giá lại adapter.
+MongoDB allows at most one text index per collection. Adding extra searchable fields or altering weights must fit within that constraint. Do not turn this example into a promise of arbitrary filters and ranking rules. When requirements evolve, inspect execution plans and re-evaluate the adapter.
 
-## 5. Ghi nguồn và ghi ý định cập nhật trong cùng giao dịch
+## 5. Writing Source and Update Intent in the Same Transaction
 
-Cách ghi sau có khoảng trống lỗi:
+The following pattern leaves a failure window:
 
 ```text
-1. Lưu sản phẩm vào MongoDB.
-2. Gửi cập nhật sang chỉ mục tìm kiếm.
+1. Save product to MongoDB.
+2. Send update to search index.
 ```
 
-Nếu tiến trình dừng giữa hai bước, nguồn đã thay đổi nhưng chỉ mục không nhận được thông báo. Đảo thứ tự cũng không giải quyết vấn đề: chỉ mục có thể nhận dữ liệu mà nguồn chưa commit.
+If the process crashes between steps, the source changed yet the index never heard about it. Reordering fails too: the index may receive changes whose source transaction never committed.
 
-Trong phương án outbox, giao dịch tại nguồn thực hiện:
+In the outbox approach, the source transaction performs:
 
-1. Kiểm tra phiên bản kỳ vọng và quyền sửa sản phẩm.
-2. Cập nhật sản phẩm, tăng phiên bản.
-3. Ghi sự kiện outbox chứa snapshot đầy đủ cho phép biến đổi tìm kiếm.
-4. Commit với cấu hình độ bền phù hợp.
+1. Verify expected version and edit permissions on the product.
+2. Update the product and increment its version.
+3. Insert an outbox event holding a complete snapshot sufficient for search projection.
+4. Commit with matching durability settings.
 
-Một relay phát sự kiện từ outbox sang luồng có khả năng phát lại. Relay chỉ đánh dấu đã phát sau khi việc gửi được xác nhận. Nếu xác nhận không rõ hoặc relay dừng trước khi đánh dấu, sự kiện có thể được gửi lại. Consumer bắt buộc xử lý trùng an toàn.
+A relay publishes outbox events onto a replayable stream. The relay marks events published only after broker acknowledgment. If acknowledgment is lost or the relay crashes before marking, events may be redelivered. Consumers must handle duplicates safely.
 
 ```json
 {
@@ -188,25 +188,25 @@ Một relay phát sự kiện từ outbox sang luồng có khả năng phát l�
 }
 ```
 
-Snapshot đầy đủ cho phép bản chiếu áp dụng phiên bản 42 kể cả khi phiên bản 41 chưa đến. Nếu sự kiện chỉ chứa delta như “đổi tên” hoặc “thêm một thuộc tính”, quy tắc này không còn đúng: consumer phải bảo đảm thứ tự, xử lý khoảng trống hoặc lấy lại snapshot từ nguồn.
+Full snapshots allow projections to apply version 42 even if version 41 has not arrived. If events only carried deltas like "rename" or "add attribute", this rule would break: consumers would need strict ordering, gap detection, or source snapshot fallbacks.
 
-`eventId` dùng nhận diện sự kiện; `aggregateVersion` dùng so sánh phiên bản trong cùng sản phẩm. Timestamp không thay hai trường này. Các sản phẩm khác nhau có bộ đếm khác nhau, nên không so sánh phiên bản 42 của sản phẩm A với phiên bản 9 của sản phẩm B để xác định thứ tự toàn hệ thống.
+`eventId` identifies an event emission; `aggregateVersion` orders versions within the same product. Timestamps cannot replace these two fields. Distinct products have independent counters, so never compare product A's version 42 with product B's version 9 as a global order.
 
-Change data capture cũng có thể cung cấp luồng thay đổi. Khi dùng nó, vẫn phải xác định cấu trúc sự kiện, cách lấy snapshot cần thiết, thời hạn lưu resume token hoặc log và cách phục hồi khi mốc tiếp tục hết hiệu lực. Có CDC không đồng nghĩa có lịch sử phát lại vô hạn.
+Change data capture (CDC) can also supply change streams. When using CDC, still define event formats, how full snapshots are assembled, resume-token/oplog retention windows, and recovery if resume points expire. Having CDC does not mean infinite replay history.
 
-## 6. Áp dụng sự kiện bằng điều kiện phiên bản nguyên tử
+## 6. Applying Events via Atomic Version Conditions
 
-Quy tắc cho từng sản phẩm:
+Per-product rule:
 
 ```text
-incomingVersion > storedVersion  -> thay bản chiếu bằng snapshot mới
-incomingVersion = storedVersion  -> bỏ qua bản sao giống nhau
-incomingVersion < storedVersion  -> bỏ qua sự kiện cũ
+incomingVersion > storedVersion  -> replace projection with new snapshot
+incomingVersion = storedVersion  -> ignore identical duplicate
+incomingVersion < storedVersion  -> ignore stale event
 ```
 
-Kiểm tra rồi ghi trong hai thao tác không đủ khi nhiều consumer chạy cạnh tranh. Hai luồng có thể cùng đọc phiên bản 40, sau đó luồng 42 ghi trước luồng 41. Cần một thao tác cập nhật nguyên tử hoặc cơ chế xử lý tuần tự có bảo đảm phục hồi tương đương.
+Read-then-write across two operations is unsafe when multiple consumers run concurrently. Two threads could both read version 40, and then version 42 writes before version 41. Use an atomic conditional update or equivalent crash-safe per-aggregate serialization.
 
-Với MongoDB, có thể dùng update pipeline theo `_id` và chọn thay toàn bộ document nếu phiên bản mới hơn. Ví dụ minh họa trong shell:
+In MongoDB, an aggregation-pipeline update keyed by `_id` can replace the entire document only if the incoming version is newer. Illustrative shell snippet:
 
 ```javascript
 const incoming = {
@@ -244,25 +244,25 @@ db.product_search_g2.updateOne(
 );
 ```
 
-`$literal` bảo vệ dữ liệu đầu vào khỏi bị diễn giải như biểu thức aggregation. `_id` của snapshot thay thế phải trùng khóa đích; kiểm tra tenant và hợp đồng định danh trước khi gọi adapter. Nguồn và bản chiếu phải lưu phiên bản bằng kiểu số có độ rộng phù hợp, không làm mất chính xác khi chuyển qua JSON hoặc kiểu số của ngôn ngữ khác.
+`$literal` prevents input data from being evaluated as aggregation expressions. The replacement snapshot's `_id` must match the target key; validate tenant and identity contracts before calling the adapter. Source and projection must store versions in integer types wide enough to prevent precision loss across JSON or other languages.
 
-Nếu hai thao tác cùng upsert một ID chưa tồn tại gặp xung đột unique, adapter xử lý lỗi cụ thể và thử lại thao tác có điều kiện. Không coi mọi duplicate-key là thành công nếu chưa biết ràng buộc nào bị vi phạm.
+If two concurrent upserts for a non-existent ID collide on unique `_id`, the adapter catches that specific error and retries the conditional update. Never treat every duplicate-key error as success without knowing which constraint failed.
 
-Hai snapshot cùng source version nhưng khác fingerprint là lỗi hợp đồng hoặc dữ liệu, cần được ghi nhận và điều tra. Không âm thầm chọn bản đến sau. Với mỗi thế hệ, phép chiếu và schema phải cố định; nếu muốn đổi hàm chuẩn hóa, tạo thế hệ mới thay vì chờ phiên bản sản phẩm tăng để cập nhật các document cũ.
+Two snapshots with the same `sourceVersion` but different fingerprints signal a contract or data bug requiring alerting and investigation. Never silently pick the later arrival. Within each generation, projection rules and schemas stay fixed; to change normalizers, build a new generation rather than waiting for product versions to bump old documents.
 
-## 7. Xóa sản phẩm mà không làm dữ liệu cũ sống lại
+## 7. Deleting Products Without Resurrecting Stale Data
 
-Giả sử thứ tự đến consumer là:
+Suppose consumer arrival order is:
 
 ```text
-v42: sản phẩm đang bán
-v44: đã xóa
-v43: sửa tên, đến muộn
+v42: active product
+v44: deleted
+v43: name edited, arrives late
 ```
 
-Nếu xử lý v44 bằng cách xóa hẳn document tìm kiếm, v43 có thể upsert lại sản phẩm vì không còn phiên bản đã lưu để so sánh. Kết quả là một sản phẩm bị xóa xuất hiện trở lại.
+If handling v44 physically deletes the search document, v43 can upsert the product back because no stored version remains to compare against. The deleted product reappears in search.
 
-Một lựa chọn là giữ tombstone tối thiểu trong bản chiếu:
+One solution keeps a minimal tombstone in the projection:
 
 ```json
 {
@@ -275,113 +275,113 @@ Một lựa chọn là giữ tombstone tối thiểu trong bản chiếu:
 }
 ```
 
-Thao tác thay toàn bộ document đồng thời loại các trường văn bản cũ, giữ phiên bản 44 và ngăn v43 áp dụng. Trong bài thực hành, nguồn cũng dùng soft delete với phiên bản tăng liên tục; không tái sử dụng product ID và không dọn tombstone trong thời gian thử nghiệm.
+Full-document replacement strips old text fields while preserving version 44 and blocking v43. In this lab, the source also uses soft deletes with monotonically increasing versions; never reuse product IDs or purge tombstones during testing.
 
-Trong vận hành, thời hạn giữ tombstone phải bao phủ phạm vi phát lại, trì hoãn và phục hồi được hỗ trợ. Nếu xóa tombstone trong khi vẫn cho phép phát lại một sự kiện cũ hơn nó, khả năng tái xuất hiện dữ liệu vẫn còn. Khi không giữ đủ lịch sử phiên bản, cần một thế hệ chỉ mục mới có đường bootstrap an toàn, không đơn giản phát lại dữ liệu tùy ý vào thế hệ đang chạy.
+In production, tombstone retention must span supported replay, delay, and recovery windows. Purging tombstones while events older than them remain replayable reopens zombie resurrection risks. When full version history is not retained, build a clean new index generation rather than replaying arbitrary old events into the live generation.
 
-Tombstone chỉ giữ dữ kiện kỹ thuật cần thiết. Xóa khỏi kết quả tìm kiếm không tự xóa bản sao trong cache, event log, backup hoặc metadata có thể nhận diện người dùng. Khi dữ liệu có yêu cầu xóa trên nhiều nơi, quy trình xóa cần liệt kê các bản sao và bằng chứng hoàn tất riêng.
+Tombstones hold only minimal technical fields. Removing an item from search results does not delete copies in caches, event logs, backups, or PII metadata. When deletions span multiple stores, maintain an explicit inventory and completion proof across all copies.
 
-## 8. Checkpoint là mốc công việc đã áp dụng, không chỉ là mốc đã nhận
+## 8. Checkpoints Mark Applied Work, Not Merely Received Work
 
-Một consumer tối thiểu có trình tự:
+A minimal consumer follows:
 
 ```text
-nhận bản ghi
-  -> kiểm tra schema và định danh
-  -> biến đổi theo specification của thế hệ
-  -> ghi bản chiếu có điều kiện phiên bản
-  -> xác nhận áp dụng hoặc bỏ qua an toàn
-  -> tiến checkpoint
+receive record
+  -> validate schema and identity
+  -> transform per generation specification
+  -> write projection conditionally by version
+  -> confirm applied or safely skipped
+  -> advance checkpoint
 ```
 
-Nếu ghi checkpoint trước khi ghi bản chiếu, tiến trình có thể dừng ở giữa và bỏ mất một cập nhật sau khi khởi động lại. Ghi bản chiếu trước checkpoint có thể khiến sự kiện chạy lại; cập nhật nguyên tử theo phiên bản làm trường hợp này an toàn.
+Advancing the checkpoint before writing the projection lets crashes between them silently lose updates on restart. Writing the projection before saving checkpoints can cause replay on crash; atomic versioned updates make replay safe.
 
-Checkpoint thuộc về từng consumer của từng thế hệ. Không dùng checkpoint của `g1` để kết luận `g2` đã nhận đủ dữ liệu. Nếu stream chia partition, mốc đồng bộ là một vector vị trí theo partition, không nhất thiết là một số toàn cục.
+Checkpoints belong to each generation's consumer independently. Never use `g1`'s checkpoint to claim `g2` has caught up. In partitioned streams, sync progress is a per-partition offset vector, not necessarily a single global number.
 
-Khi xử lý song song trong một partition, chỉ tiến tới mốc liên tục mà mọi bản ghi trước đó đã hoàn tất. Ví dụ offset 103 đã ghi nhưng 102 còn lỗi, checkpoint không được vượt 102 chỉ vì lấy số lớn nhất đã xử lý.
+When processing concurrently within one partition, advance only to the contiguous watermark where all preceding offsets finished. For example, if offset 103 succeeded while 102 failed, the checkpoint must not jump past 102 merely by taking the highest completed offset.
 
-### Sự kiện lỗi không được biến thành hoàn tất giả
+### Failed Events Must Never Masquerade as Complete
 
-Một thông điệp sai schema có thể được đưa vào khu vực cách ly để điều tra. Tuy nhiên, việc consumer bỏ qua nó không chứng minh bản chiếu đầy đủ. Trạng thái thế hệ phải giữ số lượng lỗi chưa giải quyết và chặn chuyển tuyến nếu lỗi ảnh hưởng phạm vi tìm kiếm.
+Malformed messages can be routed to a quarantine/dead-letter area for inspection. However, skipping them does not prove the projection is complete. Generation status must track unresolved errors and block traffic cutover if errors affect search completeness.
 
-Với batch write, kiểm tra kết quả từng thao tác và xử lý thất bại từng phần. Thành công của một số sản phẩm không cho phép xác nhận toàn bộ batch. Giới hạn số công việc đang chạy để lỗi ở kho đích không làm bộ nhớ Java hoặc hàng chờ nội bộ tăng không giới hạn.
+With batch writes, inspect per-item outcomes and handle partial failures. Partial success across some products does not allow advancing the whole batch checkpoint. Bound in-flight work so target store slowdowns do not exhaust Java memory or internal queues.
 
-## 9. Dựng lại một thế hệ mới trong lúc nguồn vẫn thay đổi
+## 9. Rebuilding a New Generation While Source Data Mutates
 
-Không xóa collection đang phục vụ rồi dựng lại ngay trên đó. Người dùng sẽ nhìn thấy tập dữ liệu thiếu hoặc trạng thái trộn giữa hai phiên bản hàm chiếu. Tạo một thế hệ độc lập giúp kiểm tra trước khi chuyển tải.
+Never wipe the active serving collection and rebuild in place. Users will observe incomplete results or mixed projection versions. Building an independent generation allows full verification before switching traffic.
 
 ```mermaid
 flowchart LR
-    S[(MongoDB: sản phẩm gốc)] --> E[Outbox và luồng phát lại]
+    S[(MongoDB: source products)] --> E[Outbox and replayable stream]
     E --> C1[Consumer g1]
     E --> C2[Consumer g2]
-    S --> B[Quét baseline theo khóa bất biến]
+    S --> B[Baseline scan by immutable key]
     B --> I2[(product_search_g2)]
     C1 --> I1[(product_search_g1)]
     C2 --> I2
-    R[Route đang hoạt động] --> I1
-    V[Kiểm tra và bắt kịp] --> R
+    R[Active route] --> I1
+    V[Verify and catch up] --> R
 ```
 
-### 9.1. Điều kiện để quy trình có thể đúng
+### 9.1. Conditions for Correctness
 
-- Có thể duyệt nguồn đầy đủ theo một khóa bất biến, chẳng hạn `_id`, với phân trang không bỏ sót do cập nhật trường khác.
-- Snapshot đọc từ nguồn chứa source version tương ứng và đủ dữ kiện để chiếu.
-- Mọi thay đổi cần phản ánh đều tạo sự kiện một cách đáng tin cậy.
-- Luồng giữ được các thay đổi từ mốc bắt đầu bootstrap đến khi `g2` bắt kịp.
-- Sự kiện và baseline dùng chung quy tắc áp dụng phiên bản.
-- Các trạng thái xóa được giữ đủ để không bị sự kiện cũ làm sống lại.
+- The source can be scanned completely along an immutable key like `_id`, with cursor pagination that cannot skip items modified in other fields.
+- Source snapshots include matching `sourceVersion` and all fields required for projection.
+- Every relevant change reliably produces an event.
+- The stream retains changes from bootstrap start until `g2` catches up.
+- Events and baseline scans share the exact same versioned apply rule.
+- Deletion markers survive long enough to stop older events from resurrecting deleted items.
 
-Phòng thực hành quét cả sản phẩm đã soft delete, không lọc baseline chỉ theo `ACTIVE`. Dùng một kiểu đọc nguồn phù hợp, chẳng hạn đọc đã majority commit trên primary; ghi rõ cấu hình và phạm vi hỗ trợ. Quét trên một trường liên tục thay đổi, như `updatedAt`, có thể làm bản ghi dịch chuyển qua cursor và bị bỏ sót.
+This lab scans soft-deleted products too rather than filtering baseline scans to `ACTIVE` only. Use an appropriate source read configuration, such as majority-committed reads on primary; document exact settings and supported scope. Scanning along a mutating field like `updatedAt` lets documents jump across cursors and be missed.
 
-### 9.2. Trình tự bootstrap
+### 9.2. Bootstrap Sequence
 
-1. Tạo generation ID, collection rỗng, bộ chỉ mục và metadata cho `g2`. Cố định specification, phiên bản chuẩn hóa và schema sự kiện được hỗ trợ.
-2. Ghi mốc `H0` của luồng trước khi bắt đầu quét. Nếu luồng có nhiều partition, lưu đủ vector mốc và bảo đảm retention bao phủ chúng.
-3. Bắt đầu consumer riêng cho `g2` từ `H0`, hoặc bảo đảm giữ dữ liệu để phát lại từ đó sau khi quét. Không lấy thời gian quét kết thúc làm mốc bắt đầu nghe.
-4. Quét toàn bộ nguồn theo khóa bất biến, đưa từng snapshot qua cùng hàm chiếu và `applyIfNewer`.
-5. Tiếp tục xử lý luồng đến khi `g2` bắt kịp một mốc kiểm tra đã chọn và độ trễ đầu cuối nằm trong hợp đồng.
-6. Đối soát dữ liệu, đánh giá chất lượng truy vấn và kiểm tra lỗi chưa giải quyết.
-7. Chỉ sau khi đạt điều kiện mới đổi route sang `g2`.
+1. Allocate generation ID, empty collection, indexes, and metadata for `g2`. Freeze its specification, normalizer version, and supported event schemas.
+2. Record stream watermark `H0` before scanning starts. For partitioned streams, store the full offset vector and ensure retention covers it.
+3. Start `g2`'s dedicated consumer from `H0`, or ensure retention preserves events from `H0` for replay post-scan. Never pick scan-end time as the stream start point.
+4. Scan the entire source by immutable key, transforming each snapshot through the same projector and `applyIfNewer`.
+5. Keep consuming the stream until `g2` passes a verification watermark and end-to-end lag sits within contract.
+6. Reconcile data, evaluate query quality, and verify zero unresolved errors.
+7. Only after passing checks, switch the route to `g2`.
 
-Baseline và sự kiện có thể đến đan xen. Nếu baseline v42 đến sau sự kiện v43, điều kiện phiên bản giữ v43. Nếu baseline v44 đến trước một sự kiện v43 còn nằm trong backlog của relay, v43 cũng bị bỏ qua.
+Baseline items and stream events may interleave. If baseline v42 arrives after event v43, version checks keep v43. If baseline v44 arrives before an older v43 sitting in the relay backlog, v43 is safely skipped.
 
-Việc quét có thể đọc các sản phẩm ở những thời điểm khác nhau; đây không phải một ảnh chụp toàn cục. Quy trình dựa vào sự kết hợp baseline đầy đủ và luồng thay đổi liên tục để hội tụ. Nếu không bảo đảm được các điều kiện đó, cần dùng một snapshot nhất quán cùng mốc log tương ứng hoặc một quy trình có khoảng dừng ghi được thiết kế rõ ràng.
+The scan reads different products at slightly different instants; it is not a single global snapshot. Convergence relies on combining a complete baseline scan with continuous stream updates. If those guarantees cannot be met, use a consistent point-in-time snapshot paired with matching log watermarks or a scheduled write-pause window.
 
-### 9.3. Phân biệt bắt kịp broker với bắt kịp nguồn
+### 9.3. Distinguishing Broker Catch-Up from Source Catch-Up
 
-Consumer đã xử lý đến cuối luồng hiện tại chưa có nghĩa outbox tại nguồn đã được phát hết. Phải đo riêng:
+A consumer reaching the current end of the stream does not mean the source outbox is drained. Measure each stage separately:
 
 ```text
-nguồn commit -> relay phát -> consumer áp dụng -> truy vấn nhìn thấy
+source commit -> relay publish -> consumer apply -> query visibility
 ```
 
-Khi so sánh hai thế hệ, chọn cùng một mốc luồng `Hcheck` cho cả hai và kiểm tra chúng đã vượt mốc đó. Đồng thời kiểm tra backlog/tuổi sự kiện chưa phát tại outbox. Hệ thống vẫn có thể cho phép cập nhật mới sau `Hcheck`; hợp đồng độ cũ phải phản ánh thực tế đó.
+When comparing two generations, pick a shared stream watermark `Hcheck` and verify both crossed it. Also inspect outbox unpublished backlog/age. The system may continue accepting new writes past `Hcheck`; the staleness contract must reflect that reality.
 
-Nếu retention hết trước khi consumer mới bắt kịp, không tiếp tục rồi đánh dấu đầy đủ. Hủy lần bootstrap ấy hoặc khởi tạo lại từ nguồn với mốc được bảo vệ. Thời gian dựng lại phải được so với retention ngay từ lúc lập kế hoạch dung lượng.
+If stream retention expires before the new consumer catches up, never continue and mark it complete. Abort that bootstrap or restart from source with protected retention. Compare rebuild duration against retention windows during capacity planning.
 
-## 10. Đối soát và chuyển tuyến đọc
+## 10. Reconciliation and Read Route Switching
 
-### 10.1. Không dùng mỗi số lượng document
+### 10.1. Document Counts Alone Are Not Enough
 
-Hai tập dữ liệu có thể cùng số document nhưng sai ID, sai phiên bản hoặc sai trạng thái xóa. Bộ kiểm tra nên có:
+Two datasets can match in count while differing in IDs, versions, or deletion states. Reconciliation suites should check:
 
-| Kiểm tra | Phát hiện được |
+| Check | What it catches |
 |---|---|
-| Đếm theo tenant, locale và trạng thái | Thiếu một nhóm dữ liệu lớn hoặc lệch phạm vi |
-| So ID và source version theo các dải khóa | Thiếu sản phẩm, bản chiếu đứng sau hoặc tombstone bị mất |
-| Fingerprint của nội dung chiếu chuẩn hóa | Sai phép biến đổi hoặc trường tìm kiếm |
-| Bộ truy vấn nghiệp vụ cố định | Sai chất lượng tìm kiếm dù nội dung có vẻ đầy đủ |
-| Truy vấn chéo tenant và dữ liệu ngừng công khai | Lỗi cách ly và lọc kết quả |
-| Lỗi chưa xử lý, checkpoint, tuổi outbox | Khoảng trống đồng bộ chưa được giải quyết |
+| Counts by tenant, locale, and status | Missing large segments or scope drift |
+| Compare IDs and `sourceVersion` across key ranges | Missing products, lagging projections, or lost tombstones |
+| Fingerprints of normalized projected content | Broken transform logic or search fields |
+| Fixed business query suite | Degraded search relevance despite complete content |
+| Cross-tenant and unpublished queries | Isolation leaks and visibility filter bugs |
+| Unresolved errors, checkpoints, outbox age | Unaddressed sync gaps |
 
-Trong hệ thống đang ghi, nguồn và bản chiếu có thể thay đổi giữa hai lần đọc đối soát. Nếu version khác nhau, thử lại hoặc ghi nhận là chưa cùng mốc; không kết luận ngay dữ liệu hỏng. Có thể đối soát trên một ảnh chụp cùng mốc, hoặc chia dải và xác nhận lại các ID có thay đổi.
+On live writable systems, source and projection can shift between two reconciliation reads. When versions differ, retry or mark as transient skew rather than immediately declaring corruption. Reconcile against a shared watermark snapshot, or re-check changed IDs by range.
 
-Checksum cần dùng thứ tự trường, mã hóa chuỗi và quy tắc chuẩn hóa ổn định. Không đưa `processedAt` vào checksum nội dung. Đếm đúng và checksum đúng cũng không thay thế đánh giá chất lượng truy vấn.
+Checksums must fix field order, string encoding, and normalization rules. Exclude `processedAt` from content checksums. Matching counts and checksums still do not replace evaluating search query relevance.
 
-### 10.2. Route là một con trỏ có phiên bản
+### 10.2. Routes Are Versioned Pointers
 
-Ví dụ metadata tuyến đọc:
+Example route metadata:
 
 ```json
 {
@@ -392,7 +392,7 @@ Ví dụ metadata tuyến đọc:
 }
 ```
 
-Đổi route bằng cập nhật có điều kiện trên generation và route version kỳ vọng. Nếu người vận hành khác đã đổi route trước, lần cập nhật sau phải phát hiện xung đột.
+Switch routes via conditional updates on expected generation and route version. If another operator already switched routes, the later update catches the conflict.
 
 ```javascript
 db.search_routes.updateOne(
@@ -408,37 +408,37 @@ db.search_routes.updateOne(
 )
 ```
 
-Phải kiểm tra kết quả khớp một document. Generation được lựa chọn từ registry do ứng dụng kiểm soát, không ghép tên collection tùy ý từ tham số người dùng.
+Verify matched count equals 1. Generation names come from an application-controlled registry, never concatenated from user-supplied parameters.
 
-Một request đọc route một lần rồi giữ nguyên generation trong toàn bộ quá trình lấy ứng viên và xử lý kết quả. Nếu application cache route, một số request có thể tiếp tục dùng `g1` cho đến khi cache hết hạn. Giữ `g1` tồn tại qua thời hạn đó và qua các request đang chạy.
+Each request reads the route once and keeps that generation consistent across candidate lookup and result assembly. If applications cache routes, some requests keep hitting `g1` until cache expiry. Keep `g1` alive beyond that TTL and all in-flight requests.
 
-Trước khi đổi route, mọi instance phục vụ phải hiểu `querySchemaVersion` của thế hệ đích. Đổi tên collection không giải quyết được sự không tương thích giữa code truy vấn cũ và cấu trúc dữ liệu mới.
+Before switching routes, every serving instance must understand the target generation's `querySchemaVersion`. Swapping collection names does not fix incompatibilities between old query code and new data shapes.
 
-### 10.3. Rollback cần dữ liệu cũ vẫn được cập nhật
+### 10.3. Rollback Requires Keeping the Old Generation Fresh
 
-Trong cửa sổ rollback, tiếp tục consumer của `g1`. Nếu dừng nó ngay khi chuyển tuyến, rollback có thể đưa người dùng về một thế hệ đã lỗi thời. Khi cần quay lại, kiểm tra sức khỏe và độ trễ `g1`, rồi cập nhật route có điều kiện.
+During the rollback window, keep `g1`'s consumer running. Stopping it immediately upon cutover turns any rollback into serving stale data. Before rolling back, inspect `g1`'s health and lag, then perform a conditional route update.
 
-Chỉ dọn `g1` sau khi hết cửa sổ rollback, không còn request sử dụng và không còn cache route trỏ tới nó. Việc dọn thế hệ là một bước riêng, có kiểm tra đúng tên generation; không đưa lệnh xóa rộng theo prefix vào đường xử lý request.
+Drop `g1` only after the rollback window closes, zero requests use it, and no route caches point to it. Cleanup is a separate verified step checking exact generation names; never run prefix-based drops on the request path.
 
-## 11. Redis cache phải nhận biết thế hệ chỉ mục
+## 11. Redis Caches Must Be Generation-Aware
 
-Một khóa cache có thể được dựng từ:
+A cache key can be built as:
 
 ```text
 search:{generation}:{tenant}:{locale}:{queryFingerprint}
 ```
 
-`queryFingerprint` được tính trên biểu diễn chuẩn hóa của truy vấn, bộ lọc, giới hạn kết quả, cách xếp hạng và phạm vi quyền nếu kết quả phụ thuộc quyền. Tránh dùng trực tiếp chuỗi tìm kiếm tùy ý vào tên khóa và log. Ký tự phân tách hoặc ID tenant phải được mã hóa nhất quán để không va chạm.
+`queryFingerprint` hashes a canonical representation of query text, filters, result limits, ranking mode, and permission scope if results depend on permissions. Avoid embedding raw arbitrary search strings in key names and logs. Encode delimiters or tenant IDs consistently to prevent collisions.
 
-Đưa generation vào khóa giúp request dùng `g2` không nhận kết quả được tính trên `g1`. Cache thế hệ cũ có thể tự hết hạn theo TTL. Không cần quét toàn bộ Redis bằng một thao tác chặn để đổi tuyến.
+Including `generation` ensures `g2` requests never receive cached `g1` results. Old generation entries expire naturally via TTL. You do not need blocking Redis key scans to switch routes.
 
-Cache nên giữ danh sách ứng viên hoặc dữ liệu công khai theo hợp đồng. Tầng trả kết quả vẫn xác minh trạng thái và quyền tại nguồn. TTL không thay cho quy trình xóa nhạy cảm và không bảo đảm cache phản ánh thay đổi ngay lập tức.
+Caches should hold candidate lists or contract-approved public data. The response layer still verifies status and permissions at the source. TTLs do not replace sensitive data deletion workflows or guarantee instant cache updates.
 
-Khi Redis lỗi, có thể bỏ qua cache và truy vấn bản chiếu nếu ngân sách tải cho phép. Cache không được trở thành nơi duy nhất lưu generation đang hoạt động hoặc checkpoint phục hồi.
+When Redis fails, bypass the cache and query the projection if load budgets permit. Cache must never be the sole store for active generation pointers or recovery checkpoints.
 
-## 12. Tổ chức các thành phần Java
+## 12. Organizing Java Components
 
-Tách rõ phần nghiệp vụ, phép chiếu thuần và adapter lưu trữ. Khung giao diện sau chỉ minh họa ranh giới; các kiểu dữ liệu cụ thể và xử lý lỗi cần được triển khai trong bài thực hành:
+Separate business logic, pure projections, and storage adapters. The interface sketch below illustrates boundaries; concrete types and error handling must be implemented in the lab:
 
 ```java
 interface ProjectionMapper {
@@ -460,151 +460,151 @@ interface ProjectionCheckpoint {
 }
 ```
 
-`markApplied` không có nghĩa “ghi số offset lớn nhất”. Triển khai phải quản lý mốc liên tục đã hoàn tất cho từng partition. `ApplyResult` nên phân biệt đã cập nhật, sự kiện trùng, sự kiện cũ và xung đột cùng phiên bản khác nội dung.
+`markApplied` does not mean "write the max offset seen". Implementations must track contiguous completed watermarks per partition. `ApplyResult` should distinguish applied updates, duplicate events, stale events, and same-version content conflicts.
 
-MongoDB Java Driver được dùng cho nguồn, outbox và bản chiếu trong phương án này. Chọn API đồng bộ hoặc Reactive Streams theo mô hình xử lý của ứng dụng; dùng lại client theo vòng đời ứng dụng và giới hạn session/transaction đúng phạm vi. Không chia sẻ transaction đang hoạt động giữa những công việc consumer độc lập.
+MongoDB Java Driver handles source, outbox, and projections in this design. Choose sync or Reactive Streams APIs to match application threading; reuse clients across app lifetime and scope sessions/transactions properly. Never share an active transaction across independent consumer tasks.
 
-Nếu thêm Redis, Lettuce hoặc Jedis là các lựa chọn Java cần đánh giá theo topology và mô hình đồng thời. Với Cassandra hoặc Neo4j, dùng driver phù hợp phiên bản máy chủ và JDK của dự án. Chốt phiên bản từ ma trận tương thích khi triển khai, thay vì sao chép một phiên bản thư viện không được kiểm chứng.
+If adding Redis, evaluate Lettuce or Jedis for topology and concurrency fit. For Cassandra or Neo4j, choose drivers matching server and JDK versions. Pin versions from compatibility matrices at build time instead of copying untested library versions.
 
-Trong consumer, đặt timeout cho thao tác đích, giới hạn số công việc đang chạy, backoff có giới hạn và điều kiện retry theo lỗi cụ thể. Một thao tác áp dụng phiên bản đã được thiết kế idempotent có thể thử lại sau timeout chưa rõ kết quả. Không suy ra mọi thao tác khác trong cùng pipeline đều có đặc tính đó.
+In consumers, set target timeouts, bound in-flight work, use bounded backoff, and retry selectively by error class. Versioned idempotent applies can safely retry after unknown timeouts. Never assume every other pipeline action shares that property.
 
-Không phát email, thanh toán hay tác dụng phụ không liên quan từ consumer tìm kiếm. Mục đích của consumer này là đưa một bản chiếu đến trạng thái có thể dự đoán và dựng lại.
+Never send emails, charge payments, or trigger unrelated side effects from search consumers. This consumer's sole job is converging a projection to a predictable, rebuildable state.
 
-## 13. Khi bản chiếu liên quan Cassandra hoặc Neo4j
+## 13. When Projections Involve Cassandra or Neo4j
 
-Trong module truy cập NoSQL, cùng một hệ thống có thể giữ lịch sử đơn trong Cassandra hoặc graph khách hàng trong Neo4j. Việc đưa những dữ kiện này vào tìm kiếm tạo thêm phụ thuộc, cần được thiết kế rõ ràng.
+In the NoSQL access module, the same system might store order history in Cassandra or customer graphs in Neo4j. Pulling those facts into search adds dependencies requiring explicit design.
 
-| Nhu cầu | Điểm cần làm rõ |
+| Need | What must be clarified |
 |---|---|
-| Thêm “đã bán gần đây” từ sự kiện đơn hàng | Cửa sổ thời gian, cách bù sự kiện đến muộn và cách dựng lại số đếm |
-| Tìm khách có quan hệ từ graph | Phiên bản hoặc mốc tính toán của dữ kiện graph; quyền tại nguồn |
-| Đọc dữ liệu nguồn từ Cassandra | Partition nào phải đọc, có manifest hoặc luồng thay đổi nào để quét đầy đủ |
-| Thay adapter tìm kiếm bằng kho khác | Ngữ nghĩa cập nhật có điều kiện, xử lý xóa, refresh/visibility và checkpoint của kho đó |
+| Add "recently sold" from order events | Time windows, late-event compensation, and count rebuild rules |
+| Search customers connected in graph | Graph version/snapshot watermark; authoritative permission checks |
+| Read source data from Cassandra | Which partitions to read, manifest or change streams for full scans |
+| Swap search adapter for another engine | Conditional update semantics, deletion handling, refresh/visibility, and checkpoints |
 
-Không lấy một bảng Cassandra thiết kế cho “đơn của khách trong tháng” rồi mặc định có thể quét hiệu quả mọi đơn để dựng chỉ mục toàn cục. Nếu cần quy trình xuất toàn bộ, thiết kế đường xuất, manifest các partition hoặc luồng sự kiện tương ứng; không dùng `ALLOW FILTERING` như một lối tắt không giới hạn.
+Never take a Cassandra table keyed for "customer orders by month" and assume you can efficiently scan all orders for a global search index. If full exports are required, design export paths, partition manifests, or event streams; never abuse `ALLOW FILTERING` as an unbounded shortcut.
 
-Nếu bản chiếu kết hợp sản phẩm v42 với một điểm quan hệ từ Neo4j, `sourceVersion = 42` chỉ mô tả phần sản phẩm. Cần biểu diễn các phiên bản phụ thuộc hoặc tạo một aggregate enrichment có vòng đời phiên bản riêng. Không so sánh các bộ đếm độc lập như thể chúng cùng một trật tự.
+If a projection combines product v42 with a graph score from Neo4j, `sourceVersion = 42` describes only the product portion. Track dependency versions explicitly or define an enrichment aggregate with its own version lifecycle. Never compare independent counters as if they shared one ordering.
 
-Quan hệ bị xóa, tài khoản bị khóa hoặc quyền thay đổi có thể cần vô hiệu hóa kết quả và kiểm tra tại nguồn. Một chỉ mục tìm kiếm dẫn xuất không trở thành nguồn phân quyền chỉ vì chứa đủ trường để lọc sơ bộ.
+Deleted edges, locked accounts, or permission changes may require invalidation and source checks. A derived search index does not become an authorization authority merely because it holds fields for preliminary filtering.
 
-## 14. Bài thực hành: từ dữ liệu gốc đến hai thế hệ chỉ mục
+## 14. Hands-On Lab: From Source Data to Two Index Generations
 
-### Bước 1: Chuẩn bị nguồn và bộ truy vấn
+### Step 1: Prepare Source Data and Test Queries
 
-Tạo dữ liệu có các trường hợp sau. Mỗi hàng đại diện cho một product ID duy nhất; không dùng lại ID để đưa phiên bản về số nhỏ hơn.
+Create records covering these cases. Each row has a unique product ID; never reuse IDs to reset versions downward.
 
-| Product ID | Tenant | Tên | Trạng thái ban đầu | Phiên bản |
+| Product ID | Tenant | Name | Initial status | Version |
 |---|---|---|---|---|
 | p-101 | shop-a | Bàn phím cơ K1 | ACTIVE | 10 |
 | p-102 | shop-a | Chuột không dây M1 | ACTIVE | 5 |
 | p-103 | shop-a | Bàn phím thử nghiệm | DRAFT | 3 |
 | p-104 | shop-b | Bàn phím cơ K2 | ACTIVE | 7 |
 
-Bộ truy vấn gồm `ban phim`, `bàn phím`, `chuot`, từ không có kết quả và chuỗi dài vượt giới hạn. Kiểm tra cùng truy vấn trên hai tenant. Xác định trước những kết quả phải có hoặc không được có; không chỉ kiểm tra response HTTP thành công.
+Query suite includes `ban phim`, `bàn phím`, `chuot`, zero-match terms, and over-limit strings. Run the same queries across both tenants. Specify expected inclusions and exclusions upfront; never merely check HTTP 200.
 
-Tạo `g1` bằng specification đầu tiên và route trỏ tới nó. Trong metadata của generation, lưu ít nhất trạng thái, specification ID, collection đích, vector checkpoint, mốc bootstrap và lỗi chưa giải quyết. Checkpoint và route phải được lưu bền vững, không chỉ giữ trong bộ nhớ Java hoặc Redis cache.
+Create `g1` using the first specification and point the route to it. Generation metadata must persist at least status, specification ID, target collection, checkpoint vector, bootstrap watermark, and unresolved error counts. Checkpoints and routes must live in durable storage, not only Java memory or Redis cache.
 
-### Bước 2: Kiểm tra xử lý trùng và sai thứ tự
+### Step 2: Verify Duplicate and Out-of-Order Handling
 
-Phát hoặc mô phỏng chuỗi snapshot đầy đủ cho p-101:
+Emit or simulate a sequence of full snapshots for `p-101`:
 
 ```text
 v10 ACTIVE
-v11 ACTIVE với tên mới
-v11 lặp lại cùng nội dung
+v11 ACTIVE with new name
+v11 repeated identical content
 v12 DELETED
-v11 ACTIVE đến muộn
+v11 ACTIVE arriving late
 ```
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Phiên bản cuối của bản chiếu là 12.
-- Tìm kiếm không trả p-101.
-- Sự kiện v11 cuối không tạo lại sản phẩm.
-- Sự kiện v11 lặp không sinh thêm document.
+- Final projected version is 12.
+- Search does not return `p-101`.
+- Late v11 does not resurrect the product.
+- Duplicate v11 creates no extra document.
 
-Thử một sự kiện cùng phiên bản nhưng nội dung khác. Hệ thống phải báo xung đột hợp đồng; không coi đây là một bản sao hợp lệ. Thử hai consumer ghi các phiên bản khác nhau đồng thời để kiểm tra điều kiện cập nhật thực sự nằm ở kho dữ liệu.
+Send an event with matching version but different content. The system must raise a contract conflict rather than treating it as a valid duplicate. Run two concurrent consumers writing different versions to verify the conditional update runs inside the database.
 
-### Bước 3: Dựng `g2` với specification mới
+### Step 3: Build `g2` with a New Specification
 
-Thay đổi quy tắc chiếu có ý nghĩa, chẳng hạn bổ sung mô tả vào văn bản tìm kiếm hoặc điều chỉnh một quy tắc chuẩn hóa đã được thống nhất. Giữ `g1` hoạt động.
+Change projection rules meaningfully, such as indexing descriptions or adjusting an agreed normalizer rule. Keep `g1` serving traffic.
 
-Tạo `g2`, chốt `H0` trước quét và bắt đầu bảo vệ phần log cần phát lại. Ghi rõ quy ước offset: nếu `H0` là vị trí bản ghi kế tiếp cần đọc, consumer phải đọc từ chính vị trí đó; không tăng thêm một lần và bỏ mất bản ghi biên.
+Create `g2`, lock `H0` before scanning, and protect replay log retention. Document offset convention explicitly: if `H0` is the next offset to read, the consumer must start at `H0` rather than incrementing by one and skipping the boundary record.
 
-Trong khi baseline đang chạy:
+While the baseline scan runs:
 
-1. Đổi tên p-102, tăng phiên bản từ 5 lên 6 và ghi outbox.
-2. Công khai p-103 ở phiên bản 4 rồi xóa ở phiên bản 5.
-3. Tạo một sản phẩm mới có khóa nhỏ hơn cursor baseline hiện tại để xác minh luồng thay đổi bù được phần quét không đi qua.
-4. Làm chậm relay hoặc consumer để quan sát độ trễ từng chặng.
+1. Rename `p-102`, bump version from 5 to 6, and write outbox.
+2. Publish `p-103` at version 4, then delete at version 5.
+3. Insert a new product whose key sorts earlier than the active baseline cursor to verify the change stream fills gaps behind the scanner.
+4. Throttle relay or consumer to observe per-stage lag.
 
-Khi `g2` bắt kịp, p-102 phải chứa tên mới; p-103 không được tìm thấy; sản phẩm mới phải xuất hiện nếu thỏa hợp đồng công khai. Kiểm tra quyền và tenant như trên `g1`.
+Once `g2` catches up, `p-102` must reflect the new name; `p-103` must stay unsearchable; the new product must appear if publicly visible. Verify permissions and tenant isolation match `g1`.
 
-### Bước 4: Dừng giữa chừng và phục hồi
+### Step 4: Mid-Flight Crashes and Recovery
 
-Dừng consumer sau khi đã ghi một document nhưng trước khi checkpoint tương ứng được lưu. Khởi động lại từ checkpoint bền vững. Sự kiện được áp dụng lại phải trở thành no-op hoặc kết quả tương đương an toàn.
+Kill the consumer after writing a document and before saving its checkpoint. Restart from the durable checkpoint. Re-applied events must become safe no-ops or yield identical outcomes.
 
-Dừng tiến trình quét sau một dải khóa. Metadata phải cho biết specification và dải đã hoàn tất để có thể tiếp tục đúng generation. Nếu không đủ thông tin để bảo đảm tiếp tục, khởi tạo lại generation mới thay vì đoán mốc.
+Stop the baseline scanner mid-range. Metadata must identify specification and completed key ranges to resume cleanly for that generation. If resume metadata is insufficient, start a new generation rather than guessing offsets.
 
-Mô phỏng mất phần log cần thiết cho `H0` trong môi trường thử. Thế hệ đó phải bị đánh dấu không đủ điều kiện chuyển tuyến; không tự nhảy tới offset hiện tại rồi báo hoàn thành.
+Simulate losing stream logs needed for `H0` in the test environment. That generation must be flagged ineligible for cutover rather than silently jumping to the latest offset and reporting completion.
 
-### Bước 5: Chuyển tuyến và quay lại
+### Step 5: Cutover and Rollback
 
-Đối soát `g2`, kiểm tra checkpoint, tuổi outbox, độ trễ đầu cuối và lỗi chưa giải quyết. Chạy bộ truy vấn kỳ vọng. Thực hiện cập nhật route có điều kiện và xác minh request mới thực sự dùng `g2`.
+Reconcile `g2`, check checkpoints, outbox age, end-to-end lag, and unresolved errors. Run the expected query suite. Execute conditional route switching and confirm new requests hit `g2`.
 
-Giữ consumer `g1` chạy trong cửa sổ rollback của bài thực hành. Thay đổi một sản phẩm sau khi chuyển tuyến, xác minh cả hai thế hệ bắt kịp, rồi thử quay lại `g1`. Cache kết quả phải đi theo generation, không trả dữ liệu trộn giữa hai thế hệ.
+Keep `g1`'s consumer running through the lab rollback window. Edit a product post-cutover, verify both generations catch up, then roll back to `g1`. Result caches must stay scoped by generation without mixing results across generations.
 
-Các bước trên là yêu cầu thực hành cho người học. Những đoạn mã minh họa trong bài chưa phải một hệ thống đã được chạy, đo hoặc kiểm thử sẵn.
+These steps are lab exercises for learners to execute. Illustrative code in this document is not a pre-run or pre-verified system.
 
-## 15. Ma trận lỗi và hành vi phục hồi
+## 15. Failure and Recovery Matrix
 
-| Điểm lỗi | Nguy cơ | Cách xử lý cần chứng minh |
+| Failure point | Risk | Handling to demonstrate |
 |---|---|---|
-| Nguồn commit, relay chưa phát | Chỉ mục chậm dữ liệu | Outbox còn bản ghi; relay phục hồi và phát tiếp |
-| Relay gửi thành công nhưng chưa đánh dấu | Sự kiện lặp | Consumer áp dụng phiên bản an toàn |
-| Ghi bản chiếu xong nhưng chưa checkpoint | Phát lại sau khởi động | Không nhân đôi và không làm lùi phiên bản |
-| Snapshot cũ đến sau tombstone | Sản phẩm bị xóa xuất hiện lại | Tombstone giữ phiên bản và loại sự kiện cũ |
-| Một phần batch thất bại | Checkpoint vượt qua khoảng trống | Chỉ xác nhận mốc liên tục đã áp dụng |
-| Baseline mất kết nối | Thế hệ mới thiếu dữ liệu | Tiếp tục theo dải đã xác nhận hoặc dựng lại generation mới |
-| Retention không còn mốc cần thiết | Không thể chứng minh đầy đủ | Chặn cutover, lập lại bootstrap |
-| Hai người đổi route đồng thời | Ghi đè quyết định mới hơn | Compare-and-switch phát hiện xung đột |
-| Ứng dụng còn cache route cũ | Request vẫn dùng generation cũ | Giữ generation cũ đủ lâu và quan sát lưu lượng |
-| Redis giữ kết quả generation cũ | Kết quả không đúng thế hệ | Đưa generation vào namespace cache |
-| Dữ liệu nguồn đã đổi quyền công khai | Kết quả cũ có thể lộ dữ liệu | Kiểm tra trạng thái/quyền trước khi trả dữ liệu nhạy cảm |
+| Source commits, relay hasn't published | Index lags source | Outbox retains record; relay recovers and publishes |
+| Relay publishes yet crashes before marking | Duplicate events | Consumer applies version safely |
+| Projection written yet checkpoint unsaved | Replay on restart | No duplicates and no version regression |
+| Stale snapshot arrives after tombstone | Deleted product reappears | Tombstone retains version and rejects old event |
+| Partial batch failure | Checkpoint jumps past gap | Advance only to contiguous applied watermark |
+| Baseline scan loses connection | New generation missing data | Resume from confirmed range or rebuild new generation |
+| Retention loses required watermark | Cannot prove completeness | Block cutover, restart bootstrap |
+| Two operators switch route concurrently | Overwriting newer decision | Compare-and-switch catches conflict |
+| App still holds cached old route | Requests hit old generation | Keep old generation alive long enough and monitor traffic |
+| Redis holds old generation results | Stale cross-generation results | Namespace cache keys by generation |
+| Source changes public visibility | Stale results could leak data | Re-check status/permissions before returning sensitive data |
 
-Đối với lỗi kho đích, retry phải có ngân sách và cơ chế giảm tải. Không thử lại vô hạn trong request người dùng. Với lỗi schema hoặc phiên bản cùng số khác nội dung, retry lặp lại cùng dữ liệu thường không giải quyết nguyên nhân; cần sửa hợp đồng hoặc dữ liệu rồi phát lại theo quy trình kiểm soát.
+For target store failures, bound retries and shed load. Never retry endlessly inside user HTTP requests. For schema errors or same-version content mismatches, retrying identical data rarely fixes root causes; fix contracts or source data and replay through controlled procedures.
 
-## 16. Đo khả năng tái tạo như một năng lực vận hành
+## 16. Measuring Rebuildability as an Operational Capability
 
-Không chỉ đo độ trễ truy vấn. Bộ đo cần phản ánh cả khả năng phục hồi:
+Do not measure query latency alone. Metrics must also reflect recoverability:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tuổi sự kiện outbox chưa phát lâu nhất | Phát hiện nguồn đã đổi nhưng sự kiện chưa ra luồng |
-| Độ trễ và checkpoint theo generation/partition | Phát hiện bản chiếu chậm và khoảng trống áp dụng |
-| Thông lượng baseline và thông lượng consumer | Ước lượng thời gian dựng lại và tốc độ bắt kịp |
-| Số lỗi schema, xung đột fingerprint, sự kiện cách ly | Phát hiện bản chiếu chưa đủ điều kiện tin cậy |
-| Số ID thiếu, lệch phiên bản, lệch checksum | Đo sai lệch thực tế so với nguồn |
-| p50/p95/p99 tìm kiếm, tỉ lệ lỗi, số ứng viên bị lọc bỏ | Đánh giá hiệu năng và ảnh hưởng của dữ liệu cũ |
-| Thời gian đổi route, rollback và dọn generation cũ | Đánh giá quy trình chuyển đổi |
-| Dung lượng hai thế hệ, log và cache trong lúc dựng lại | Kiểm tra đủ tài nguyên cho phục hồi |
+| Oldest unpublished outbox event age | Detects source commits stalled before hitting the stream |
+| Lag and checkpoint per generation/partition | Detects slow projections and apply gaps |
+| Baseline throughput and consumer throughput | Estimates rebuild duration and catch-up rate |
+| Schema errors, fingerprint conflicts, quarantined events | Flags untrusted projections |
+| Missing IDs, version skew, checksum mismatches | Measures actual drift from source |
+| Search p50/p95/p99, error rate, filtered stale candidates | Evaluates search performance and staleness impact |
+| Route switch, rollback, and old-generation cleanup duration | Evaluates cutover operations |
+| Storage for two generations, logs, and caches during rebuilds | Ensures headroom for recovery |
 
-Nếu tốc độ xử lý phần tăng thêm không vượt tốc độ dữ liệu mới phát sinh trong điều kiện thực tế, thế hệ mới có thể không bao giờ bắt kịp. Tăng số consumer chỉ giúp khi partitioning, kho đích và giới hạn kết nối cho phép; nó không loại bỏ các điểm nghẽn khác.
+If incremental consumer throughput does not exceed live write rates under realistic load, a new generation may never catch up. Scaling consumers helps only within partitioning, target store, and connection limits; it does not remove other bottlenecks.
 
-Thời gian dựng lại phải gồm tạo collection/chỉ mục, quét baseline, phát lại, bắt kịp, đối soát và chuyển tuyến. Đo cả khi nguồn vẫn nhận tải ghi. Tác vụ tái tạo cần giới hạn tài nguyên để không chiếm hết I/O và làm suy giảm dịch vụ đang hoạt động.
+Rebuild time must include collection/index creation, baseline scan, replay, catch-up, reconciliation, and cutover. Measure under live source write traffic. Rebuild jobs need resource throttling so they do not saturate I/O and degrade active services.
 
-Mỗi kết quả đo phải ghi quy mô dữ liệu, kích thước document, phân bố tenant, lượng cập nhật, số kết nối và cấu hình quan tâm. Không lấy số đo trên một bộ dữ liệu đều và nhỏ để cam kết cho tenant có tải cực lớn.
+Every measurement must record dataset size, document sizes, tenant skew, update rates, connection counts, and durability settings. Never extrapolate from small uniform datasets to guarantee behavior for massive skewed tenants.
 
-## 17. Kết quả cần bàn giao
+## 17. Deliverables
 
-Bài thực hành hoàn tất khi có các bằng chứng sau:
+The lab is complete with the following evidence:
 
-1. Hợp đồng tìm kiếm: chuẩn hóa, phạm vi tenant, trường công khai, giới hạn kết quả và độ cũ chấp nhận.
-2. Specification của phép chiếu cùng schema nguồn/sự kiện; phân biệt source version, projection schema version và generation ID.
-3. Cập nhật bản chiếu nguyên tử theo phiên bản, xử lý sự kiện trùng, sai thứ tự và tombstone.
-4. Quy trình bootstrap mô tả rõ baseline, `H0`, retention, checkpoint và điều kiện bắt kịp.
-5. Kết quả đối soát dữ liệu và bộ truy vấn nghiệp vụ trên thế hệ mới.
-6. Thử nghiệm dừng/khởi động lại, lỗi từng phần, cutover và rollback; ghi rõ trường hợp cần can thiệp.
-7. Kế hoạch giữ/dọn generation, cache và tombstone phù hợp phạm vi phục hồi được hỗ trợ.
+1. Search contract: normalization, tenant scope, public fields, result limits, and staleness bounds.
+2. Projection specification alongside source/event schemas; distinguishing `sourceVersion`, `projectionSchemaVersion`, and `generationId`.
+3. Atomic versioned projection updates handling duplicates, out-of-order events, and tombstones.
+4. Bootstrap workflow detailing baseline scan, `H0`, retention, checkpoints, and catch-up criteria.
+5. Data reconciliation results and business query suite results on the new generation.
+6. Tests for stop/restart, partial failures, cutover, and rollback; noting any manual interventions needed.
+7. Retention and cleanup plan for generations, caches, and tombstones matching supported recovery windows.
 
-Khả năng tái tạo trở thành đáng tin cậy khi một thế hệ mới có thể được xây từ nguồn, theo kịp các thay đổi đang diễn ra, chứng minh được mức đầy đủ và nhận tải đọc bằng một bước chuyển tuyến có thể quan sát. Khi đó, thay đổi cách chuẩn hóa hoặc phục hồi mất chỉ mục là một quy trình đã biết, thay vì một chuỗi thao tác khẩn cấp dựa trên phỏng đoán.
+Rebuildability becomes dependable when a new generation can be built from source, catch up with live changes, prove completeness, and take read traffic through an observable switch. At that point, changing normalizers or recovering lost indexes becomes a known routine rather than an emergency based on guesswork.

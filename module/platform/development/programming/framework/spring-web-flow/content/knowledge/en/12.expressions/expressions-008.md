@@ -1,43 +1,43 @@
-# currentEvent, currentUser và thông tin người dùng
+# currentEvent, currentUser, and User Information
 
-> **Chương:** Biểu thức  
+> **Chapter:** Expressions  
 > **Module:** SPRING_WEB_FLOW
 
-Trong module **SPRING_WEB_FLOW**, bạn học cách mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; tổ chức form binding, validation, scope và phiên; tích hợp Spring Web Flow với Spring MVC; đồng thời kiểm thử và phục hồi luồng khi có lỗi. Trong chương **Biểu thức**, các giá trị ngữ cảnh giúp flow đọc trạng thái hiện tại và phối hợp với dữ liệu ứng dụng. Hai khái niệm cần phân biệt rõ là **currentEvent**, tức event đang được flow xử lý, và **currentUser**, tức người dùng đã được ứng dụng xác thực hoặc một thông tin người dùng do ứng dụng cung cấp.
+In the **SPRING_WEB_FLOW** module, you learn how to model multi-step web journeys using states, events, transitions, and subflows; organize form binding, validation, scopes, and sessions; integrate Spring Web Flow with Spring MVC; and test and recover flows when errors occur. In the **Expressions** chapter, contextual values help flows read the current state and coordinate with application data. Two concepts to distinguish clearly are **currentEvent**, the event currently being processed by the flow, and **currentUser**, the authenticated user or user information provided by the application.
 
-Bài học này giải thích cách đọc event hiện tại, cách đưa danh tính người dùng vào biểu thức Spring Web Flow, cách lấy thông tin hồ sơ cần thiết và cách sử dụng dữ liệu đó an toàn trong điều hướng. Trọng tâm là biết dữ liệu đến từ đâu, có đáng tin cậy đến mức nào và nên được giữ trong scope nào.
+This lesson explains how to read the current event, expose user identity into Spring Web Flow expressions, retrieve needed profile information, and use that data safely in navigation. The focus is knowing where data comes from, how trustworthy it is, and which scope should hold it.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích currentEvent là event của flow, không phải danh tính người dùng hay một tham số form.
-- Đọc id của event hiện tại trong Java hoặc trong biểu thức flow khi ngữ cảnh hỗ trợ.
-- Phân biệt currentUser với dữ liệu người dùng do trình duyệt gửi lên.
-- Expose người dùng hiện tại qua một bean hoặc biến biểu thức có kiểm soát.
-- Lấy thông tin hồ sơ từ service theo danh tính đã xác thực.
-- Chọn dữ liệu phù hợp để đưa vào flow scope hoặc view scope.
-- Kiểm tra quyền ở phía máy chủ và viết test cho người dùng đã đăng nhập, người dùng ẩn danh và người dùng không có quyền.
+- Explain that `currentEvent` is a flow event, not a user identity or a form parameter.
+- Read the current event's ID in Java or in flow expressions where supported by the context.
+- Distinguish `currentUser` from user data submitted by the browser.
+- Expose the current user through a controlled bean or expression variable.
+- Fetch profile details from a service based on the authenticated identity.
+- Choose appropriate data to place in flow scope or view scope.
+- Enforce server-side authorization and write tests for logged-in users, anonymous users, and unauthorized users.
 
-## 1. Hai loại ngữ cảnh khác nhau
+## 1. Two Distinct Types of Context
 
-Một flow xử lý các event để chuyển từ state này sang state khác. Đồng thời, ứng dụng có thể cần biết ai đang thực hiện hành trình đó. Đây là hai nguồn thông tin riêng:
+A flow processes events to move from one state to another. At the same time, the application may need to know who is performing that journey. These are two separate sources of information:
 
-| Giá trị | Trả lời câu hỏi | Nguồn điển hình |
+| Value | Answers Question | Typical Source |
 |---|---|---|
-| **currentEvent** | Flow vừa nhận event nào? | Event trong lần thực thi flow hiện tại. |
-| **currentUser** | Ai đang được xác thực trong request hiện tại? | Security context hoặc dịch vụ nhận diện người dùng của ứng dụng. |
-| **user profile** | Hồ sơ nghiệp vụ của người đó gồm những gì? | User service hoặc kho dữ liệu nghiệp vụ. |
+| **currentEvent** | Which event did the flow just receive? | Event in the current flow execution. |
+| **currentUser** | Who is authenticated in the current request? | Security context or the application's user-identity service. |
+| **user profile** | What makes up that user's business profile? | User service or business data store. |
 
-Ví dụ, người dùng đang ở state **review** và bấm nút xác nhận. Flow nhận event **confirm**; đó là currentEvent. Request cũng được thực hiện bởi tài khoản đã đăng nhập có mã người dùng **U-204**; đó là danh tính currentUser. Dịch vụ người dùng có thể tra cứu hồ sơ để biết tên hiển thị, trạng thái tài khoản hoặc tổ chức của người đó.
+For example, a user in the **review** state clicks the confirm button. The flow receives the **confirm** event; that is `currentEvent`. The request is also sent by a logged-in account with user ID **U-204**; that is the `currentUser` identity. A user service can look up the profile for their display name, account status, or organization.
 
-Không dùng event id để suy ra danh tính. Cũng không dùng một user id gửi từ form để thay thế danh tính đã xác thực. Event mô tả ý định điều khiển flow; danh tính đến từ cơ chế xác thực của ứng dụng.
+Never use an event ID to infer identity. Nor use a user ID submitted from a form to replace the authenticated identity. Events describe flow-control intent; identity comes from the application's authentication mechanism.
 
-## 2. Đọc currentEvent
+## 2. Reading currentEvent
 
-**Event** là tín hiệu mà flow nhận để thực hiện transition hoặc xử lý trong state hiện tại. Event có một id, ví dụ **next**, **back**, **confirm**, **cancel** hoặc một tên do ứng dụng quy ước.
+An **Event** is a signal received by the flow to execute a transition or handle processing in the current state. An event has an ID, such as **next**, **back**, **confirm**, **cancel**, or an application-defined name.
 
-Trong Java, action nhận **RequestContext** và có thể đọc event hiện tại qua API ngữ cảnh:
+In Java, an action receives **RequestContext** and can read the current event through the context API:
 
 ~~~java
 import org.springframework.webflow.execution.Event;
@@ -51,14 +51,14 @@ public Event inspectCurrentEvent(RequestContext context) {
     }
 
     String eventId = event.getId();
-    // Dùng eventId cho logic phù hợp với state hiện tại.
+    // Use eventId for logic matching the current state.
     return event;
 }
 ~~~
 
-getCurrentEvent() có thể trả về null khi action chạy ở ngữ cảnh chưa có event hiện tại. Vì vậy, hãy kiểm tra null trước khi đọc id. Không nên giả định mọi lần khởi tạo flow đều bắt đầu bằng một event do người dùng bấm nút.
+`getCurrentEvent()` can return `null` when an action runs in a context that does not yet have a current event. Therefore, check for `null` before reading the ID. Do not assume every flow launch starts with a button-triggered event from the user.
 
-Trong biểu thức của flow, **currentEvent** là biến ngữ cảnh biểu thị event hiện tại. Có thể đọc id của event trực tiếp bằng thuộc tính:
+In flow expressions, **currentEvent** is the context variable representing the current event. You can read the event ID directly via its property:
 
 ~~~xml
 <transition on="confirm" to="completed">
@@ -66,9 +66,9 @@ Trong biểu thức của flow, **currentEvent** là biến ngữ cảnh biểu 
 </transition>
 ~~~
 
-Ví dụ ghi lại event **confirm** trước khi flow đi đến state **completed**. Biến này phản ánh event của lần thực thi flow hiện tại; nó không phải tên nút HTML hay tham số tùy ý của request. Trong Java action, có thể đọc cùng ngữ cảnh qua **RequestContext.getCurrentEvent()**. Nếu action chạy ở thời điểm chưa có event, hãy kiểm tra null trước khi đọc id.
+This example records the **confirm** event before the flow moves to the **completed** state. This variable reflects the current flow execution's event; it is not an HTML button name or an arbitrary request parameter. In a Java action, you can read the same context via **RequestContext.getCurrentEvent()**. If the action runs when no event is present, check for `null` before reading the ID.
 
-Một cách khác là chuyển việc đọc event vào một action Java. Cách này phù hợp khi cần kiểm tra null, ghi log có cấu trúc hoặc xử lý nhiều loại event:
+Another option is moving event reading into a Java action. This suits cases requiring null checks, structured logging, or handling multiple event types:
 
 ~~~java
 public Event doExecute(RequestContext context) throws Exception {
@@ -85,26 +85,26 @@ public Event doExecute(RequestContext context) throws Exception {
 }
 ~~~
 
-Action có thể trả về **noCurrentEvent** nếu đó là một trường hợp được flow thiết kế rõ ràng. Nếu không có transition cho kết quả này, hãy chọn cách xử lý phù hợp với hợp đồng của action thay vì phát ra một event tùy ý.
+The action can return **noCurrentEvent** if that case is explicitly modeled in the flow. If no transition exists for that outcome, choose handling aligned with the action's contract rather than emitting an arbitrary event.
 
-### Dùng currentEvent đúng mục đích
+### Using currentEvent for Its Intended Purpose
 
-currentEvent hữu ích khi cần:
+`currentEvent` is useful when you need to:
 
-- Ghi lại thao tác điều hướng mà flow vừa nhận.
-- Phân biệt các event trong cùng một action hoặc transition.
-- Chẩn đoán vì sao flow chọn một nhánh cụ thể.
-- Gọi logic nghiệp vụ theo event đã được định nghĩa trong flow.
+- Record the navigation signal the flow just received.
+- Distinguish events within a shared action or transition.
+- Diagnose why a flow chose a particular branch.
+- Trigger business logic matching a flow-defined event.
 
-Không dùng currentEvent để quyết định quyền truy cập. Một event **confirm** chỉ cho biết người dùng đã gửi yêu cầu xác nhận; nó không chứng minh người dùng được phép xác nhận đối tượng đang mở.
+Never use `currentEvent` to make access-control decisions. A **confirm** event only tells you the user submitted a confirmation request; it does not prove the user is authorized to confirm the open object.
 
-## 3. currentUser đến từ đâu?
+## 3. Where Does currentUser Come From?
 
-Spring Web Flow cung cấp ngữ cảnh flow, nhưng ứng dụng vẫn phải xác định cơ chế nhận diện và xác thực người dùng. Trong ứng dụng tích hợp Spring Security, thông tin xác thực thường nằm trong **SecurityContextHolder**. Principal có thể là đối tượng **UserDetails**, một lớp principal riêng của ứng dụng hoặc kiểu principal do nhà cung cấp OpenID Connect trả về.
+Spring Web Flow provides flow context, while the application still defines user identification and authentication. In an application integrated with Spring Security, authentication info usually resides in **SecurityContextHolder**. The principal may be a **UserDetails** object, a custom application principal class, or a principal type returned by an OpenID Connect provider.
 
-Không nên giả định **currentUser** là một biến có sẵn trong mọi expression context. Nếu muốn dùng tên này trong flow expression, hãy expose một bean hoặc đăng ký một biến biểu thức có hợp đồng rõ ràng. Ví dụ dưới đây dùng bean **currentUserProvider**.
+Do not assume **currentUser** is automatically present in every expression context. If you want to use this name in flow expressions, expose a bean or register an expression variable with an explicit contract. The example below uses the **currentUserProvider** bean.
 
-Một provider đơn giản có thể đọc Authentication và chuyển principal thành một đối tượng thông tin tối thiểu:
+A simple provider can read `Authentication` and map the principal to a minimal info object:
 
 ~~~java
 import org.springframework.security.authentication.AuthenticationTrustResolver;
@@ -141,43 +141,43 @@ public class CurrentUserProvider {
 }
 ~~~
 
-**AppUserPrincipal** và **UserSummary** là các kiểu do ứng dụng định nghĩa. Provider cần biết principal thực tế mà cơ chế xác thực của dự án tạo ra. Nếu ứng dụng dùng một loại principal khác, hãy chuyển đổi loại đó một cách tường minh. Không ép kiểu mọi principal thành lớp User của hệ thống.
+**AppUserPrincipal** and **UserSummary** are application-defined types. The provider must know the actual principal produced by the project's authentication mechanism. If the application uses another principal type, convert that type explicitly. Never cast every principal blindly to a single system `User` class.
 
-**AuthenticationTrustResolver** giúp phân biệt tài khoản ẩn danh với người dùng đã xác thực. Chỉ kiểm tra isAuthenticated() là chưa đủ trong một số cấu hình, vì authentication dành cho anonymous có thể vẫn được đánh dấu đã xác thực.
+**AuthenticationTrustResolver** helps distinguish anonymous accounts from authenticated users. Checking `isAuthenticated()` alone is insufficient in some setups, because an anonymous authentication token can still be marked authenticated.
 
-### Đưa currentUser vào biểu thức flow
+### Exposing currentUser in Flow Expressions
 
-Khi bean đã được đăng ký và expression context cho phép truy cập bean theo cú pháp Spring EL, có thể lấy thông tin người dùng như sau:
+When the bean is registered and the expression context permits bean access using Spring EL syntax, you can retrieve user info as follows:
 
 ~~~xml
 <evaluate expression="@currentUserProvider.currentUser"
           result="flowScope.currentUser"/>
 ~~~
 
-Biểu thức **@currentUserProvider.currentUser** đọc thuộc tính currentUser từ bean currentUserProvider, tương ứng với getter getCurrentUser(). Kết quả được lưu vào **flowScope.currentUser** để các state tiếp theo có thể dùng.
+The expression **@currentUserProvider.currentUser** reads the `currentUser` property from the `currentUserProvider` bean, corresponding to `getCurrentUser()`. The result is saved into **flowScope.currentUser** so subsequent states can use it.
 
-Sau đó, biểu thức có thể truy cập một thuộc tính an toàn của đối tượng:
+Afterward, expressions can safely access properties on that object:
 
 ~~~xml
 <evaluate expression="@welcomeService.prepare(flowScope.currentUser.id)"
           result="flowScope.welcomeData"/>
 ~~~
 
-Chỉ dùng biểu thức này sau khi đã xác nhận người dùng tồn tại. Nếu flow cho phép khách chưa đăng nhập, cần có nhánh xử lý null hoặc một state yêu cầu đăng nhập trước khi truy cập id.
+Only use this expression after verifying the user exists. If the flow permits unauthenticated guests, include a null-handling branch or a state requiring login before accessing `id`.
 
-Có thể dùng dữ liệu đã lưu trong flow scope để hiển thị tên:
+Data stored in flow scope can then be used to display the name:
 
 ~~~html
-<p>Xin chào, <span th:text="*{currentUser.displayName}"></span></p>
+<p>Hello, <span th:text="*{currentUser.displayName}"></span></p>
 ~~~
 
-Đây chỉ là ví dụ minh họa cho view engine có cú pháp tương ứng; cách truy cập model thực tế phụ thuộc công nghệ view và cách ứng dụng đưa flow scope vào model. Hãy tránh giả định mọi view engine đều dùng cùng một cú pháp.
+This is merely an illustrative example for a view engine with matching syntax; actual model access depends on the view technology and how the application exposes flow scope to the model. Avoid assuming all view engines share identical syntax.
 
-## 4. Lấy thông tin người dùng theo từng nhu cầu
+## 4. Fetching User Information by Need
 
-Danh tính đã xác thực thường chỉ cung cấp mã định danh và thông tin xác thực cần thiết. Những thông tin nghiệp vụ như địa chỉ, đơn vị, trạng thái hồ sơ hoặc tùy chọn cá nhân nên được lấy qua service chuyên trách.
+The authenticated identity typically provides only an identifier and necessary authentication metadata. Business data such as address, department, profile status, or personal preferences should be loaded via a dedicated service.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 public interface UserProfileService {
@@ -185,7 +185,7 @@ public interface UserProfileService {
 }
 ~~~
 
-Action hoặc bean phục vụ flow có thể kết hợp currentUserProvider với UserProfileService:
+An action or flow-supporting bean can combine `currentUserProvider` with `UserProfileService`:
 
 ~~~java
 UserSummary user = currentUserProvider.getCurrentUser();
@@ -204,47 +204,47 @@ context.getFlowScope().put("userProfile", profile);
 return success();
 ~~~
 
-Đoạn code cho thấy ba lớp thông tin có mục đích khác nhau:
+The code shows three information layers serving distinct purposes:
 
-- **Authentication:** bằng chứng xác thực và principal do hệ thống xác thực cung cấp.
-- **UserSummary:** thông tin nhận diện tối thiểu mà flow cần để điều hướng hoặc hiển thị.
-- **UserProfile:** dữ liệu nghiệp vụ được tải từ service theo user id đã xác thực.
+- **Authentication:** authentication proof and principal supplied by the security system.
+- **UserSummary:** minimal identifying info the flow needs for navigation or display.
+- **UserProfile:** business data queried from a service using the authenticated user ID.
 
-Không cần tải toàn bộ hồ sơ người dùng ở đầu flow nếu các state sau không sử dụng đến. Lấy dữ liệu vừa đủ giúp giảm truy vấn và hạn chế thông tin cá nhân được giữ trong phiên.
+There is no need to load the entire user profile at flow startup if later states do not use it. Fetching just enough data reduces queries and limits personal data retained in the session.
 
-### Chọn dữ liệu nào được phép đưa vào flow
+### Choosing Which Data May Enter the Flow
 
-| Dữ liệu | Có thể đưa vào flow scope? | Lưu ý |
+| Data | Can It Be Placed in Flow Scope? | Notes |
 |---|---|---|
-| User id đã xác thực | Có, khi flow cần dùng qua nhiều state | Vẫn phải kiểm tra quyền trên từng tài nguyên. |
-| Tên hiển thị | Có, nếu cần hiển thị trong hành trình | Có thể cũ nếu hồ sơ được cập nhật trong lúc flow đang chạy. |
-| Vai trò hoặc quyền | Chỉ khi có nhu cầu rõ ràng | Không dùng bản sao cũ làm căn cứ phân quyền lâu dài. |
-| Email, số điện thoại, địa chỉ | Chỉ khi flow thực sự cần | Hạn chế phạm vi và thời gian lưu giữ. |
-| Mật khẩu, access token, refresh token | Không đưa vào flow scope để hiển thị hoặc truyền giữa các state | Để cơ chế bảo mật quản lý credential và token. |
-| Toàn bộ đối tượng Authentication | Không nên | Có thể chứa thông tin bảo mật hoặc phụ thuộc implementation. |
+| Authenticated user ID | Yes, when the flow needs it across multiple states | Still enforce authorization on every resource. |
+| Display name | Yes, if needed for display during the journey | May become stale if the profile is updated while the flow runs. |
+| Roles or permissions | Only when explicitly needed | Do not rely on a stale copy for long-lived authorization. |
+| Email, phone number, address | Only when the flow genuinely needs it | Minimize scope and retention duration. |
+| Passwords, access tokens, refresh tokens | Never put in flow scope for display or passing across states | Let the security mechanism manage credentials and tokens. |
+| Entire `Authentication` object | Not recommended | May contain sensitive credentials or implementation-specific state. |
 
-Flow scope sống trong vòng đời flow execution. Nó không phải kho hồ sơ và cũng không thay thế session bảo mật. Nếu người dùng đăng xuất, quyền bị thu hồi hoặc tài khoản bị khóa trong khi flow vẫn tồn tại, ứng dụng cần kiểm tra lại trạng thái xác thực và quyền trước thao tác nhạy cảm.
+Flow scope lives for the duration of a flow execution. It is neither a profile store nor a replacement for a security session. If the user logs out, permissions are revoked, or the account is locked while a flow still exists, the application must re-verify authentication status and permissions before sensitive operations.
 
-## 5. Dùng thông tin người dùng trong điều hướng
+## 5. Using User Information in Navigation
 
-Giả sử ứng dụng có flow xem và chỉnh sửa hồ sơ. Người dùng đã đăng nhập có thể xem hồ sơ của mình; một số người dùng có quyền quản trị có thể xem hồ sơ thuộc phạm vi được phân công.
+Suppose an application has a profile view-and-edit flow. Logged-in users can view their own profile; certain users with administrative permissions can view profiles within their assigned scope.
 
-Có thể mô hình hóa các nhánh sau:
+The branches can be modeled as:
 
 ~~~mermaid
 flowchart TD
-    A[Khởi chạy flow] --> B{Có currentUser?}
-    B -->|Không| C[Yêu cầu đăng nhập]
-    B -->|Có| D[Tải hồ sơ theo user id]
-    D --> E{Có quyền truy cập?}
-    E -->|Không| F[Hiển thị từ chối truy cập]
-    E -->|Có| G[Hiển thị hồ sơ]
-    G --> H{Người dùng chọn gì?}
-    H -->|Xem| I[View profile]
-    H -->|Sửa| J[Kiểm tra quyền sửa và cập nhật]
+    A[Start flow] --> B{Has currentUser?}
+    B -->|No| C[Require login]
+    B -->|Yes| D[Load profile by user id]
+    D --> E{Has access permission?}
+    E -->|No| F[Show access denied]
+    E -->|Yes| G[Show profile]
+    G --> H{What does user choose?}
+    H -->|View| I[View profile]
+    H -->|Edit| J[Check edit permission and update]
 ~~~
 
-Ví dụ flow XML có thể thể hiện các kết quả từ action:
+Flow XML can represent the action's outcomes:
 
 ~~~xml
 <action-state id="loadProfile">
@@ -256,31 +256,31 @@ Ví dụ flow XML có thể thể hiện các kết quả từ action:
 </action-state>
 ~~~
 
-Trong action loadProfileAction, ứng dụng cần:
+Inside `loadProfileAction`, the application needs to:
 
-1. Lấy danh tính đã xác thực từ provider.
-2. Kiểm tra danh tính có tồn tại và tài khoản có còn hiệu lực.
-3. Xác định hồ sơ hoặc tài nguyên cần truy cập.
-4. Gọi service kiểm tra quyền sở hữu hoặc quyền quản trị.
-5. Chỉ đưa dữ liệu được phép xem vào scope.
-6. Trả về event phù hợp với kết quả.
+1. Obtain the authenticated identity from the provider.
+2. Verify that the identity exists and the account remains active.
+3. Identify the profile or resource being accessed.
+4. Call a service to verify ownership or administrative authorization.
+5. Put only permitted data into scope.
+6. Return an event matching the outcome.
 
-Đừng chỉ kiểm tra một vai trò tổng quát rồi cho phép truy cập mọi hồ sơ. Quyền truy cập thường còn phụ thuộc tài nguyên cụ thể: người dùng có thể được xem hồ sơ của mình nhưng không được xem hồ sơ của người khác. Service nghiệp vụ cần kiểm tra quyền với đúng đối tượng trước khi đọc hoặc ghi dữ liệu.
+Do not check a broad role alone and grant access to every profile. Permissions typically depend on the specific resource: a user may view their own profile without being allowed to view someone else's. Business services must verify permission against the exact target object before reading or writing data.
 
-## 6. currentUser không thay thế kiểm tra phân quyền
+## 6. currentUser Does Not Replace Authorization Checks
 
-Có danh tính không có nghĩa là có quyền. Một người dùng đã đăng nhập vẫn có thể không được xem hoặc cập nhật một tài nguyên cụ thể.
+Having an identity does not mean having permission. An authenticated user may still lack permission to view or update a specific resource.
 
-Các quy tắc cần tuân thủ:
+Rules to follow:
 
-- Không tin user id, role hoặc owner id gửi từ query string hay form.
-- Lấy danh tính từ SecurityContext hoặc provider đã được ứng dụng tin cậy cấu hình.
-- Kiểm tra quyền ở service hoặc tầng bảo mật phía máy chủ trước khi đọc, cập nhật hay xóa tài nguyên.
-- Với thao tác quan trọng, kiểm tra lại quyền tại thời điểm thực thi để tránh dùng quyền đã thay đổi.
-- Dùng cơ chế bảo vệ route, method security hoặc Spring Security integration phù hợp với ứng dụng; flow expression chỉ hỗ trợ điều phối nhánh giao diện.
-- Khi người dùng chưa xác thực, trả về nhánh đăng nhập hoặc kết thúc flow theo chính sách ứng dụng.
+- Never trust user ID, role, or owner ID sent via query strings or forms.
+- Retrieve identity from `SecurityContext` or an application-trusted configured provider.
+- Check permissions in the service or server-side security layer before reading, updating, or deleting resources.
+- For critical operations, re-check permissions at execution time to avoid acting on revoked rights.
+- Use route protection, method security, or Spring Security integration suited to your application; flow expressions only help coordinate UI branches.
+- When the user is unauthenticated, route to a login branch or terminate the flow per application policy.
 
-Ví dụ, biểu thức gọi service:
+For example, an expression calling a service:
 
 ~~~xml
 <evaluate expression="@profileService.updateForCurrentUser(
@@ -288,28 +288,28 @@ Ví dụ, biểu thức gọi service:
     flowScope.profileForm)"/>
 ~~~
 
-Service updateForCurrentUser phải tự xác minh người dùng hiện tại được phép sửa hồ sơ tương ứng. Không nên chỉ dựa vào việc flow đã đi qua state editProfile để coi yêu cầu là hợp lệ. Người dùng có thể gửi request trực tiếp hoặc cố tiếp tục một flow execution cũ; mọi thao tác nhạy cảm vẫn phải được kiểm tra ở phía máy chủ.
+`updateForCurrentUser` must verify on its own that the current user is permitted to modify the corresponding profile. Do not assume the request is valid solely because the flow passed through `editProfile`. A user can craft direct requests or try to resume an old flow execution; every sensitive operation must still be validated server-side.
 
-## 7. Tránh nhầm lẫn giữa dữ liệu người dùng và dữ liệu request
+## 7. Avoid Confusing User Data with Request Data
 
-Một số giá trị trông giống nhau nhưng có độ tin cậy khác nhau:
+Several values look similar yet carry different levels of trust:
 
-| Giá trị | Ví dụ | Cách sử dụng |
+| Value | Example | Usage |
 |---|---|---|
-| Principal đã xác thực | AppUserPrincipal | Nguồn nhận diện người dùng theo cơ chế bảo mật. |
-| currentUser trong flow | UserSummary | Bản thông tin tối thiểu do ứng dụng cung cấp cho biểu thức. |
-| User id từ form | targetUserId | Đầu vào không đáng tin; phải kiểm tra quyền và quan hệ với tài nguyên. |
-| User profile | UserProfile | Dữ liệu nghiệp vụ do service truy vấn. |
-| currentEvent id | confirm | Tín hiệu điều khiển flow, không phải user id hay quyền. |
+| Authenticated principal | `AppUserPrincipal` | Authoritative user identity source from security mechanism. |
+| `currentUser` in flow | `UserSummary` | Minimal info provided by the application for expressions. |
+| User ID from form | `targetUserId` | Untrusted input; must verify permissions and resource ownership. |
+| User profile | `UserProfile` | Business data queried by a service. |
+| `currentEvent` id | `confirm` | Flow-control signal, not a user ID or permission. |
 
-Ví dụ không an toàn là lấy userId từ form rồi tải hồ sơ trực tiếp:
+An unsafe example is taking `userId` from a form and loading a profile directly:
 
 ~~~java
 String userId = context.getRequestParameters().get("userId");
 UserProfile profile = userProfileService.findProfile(userId);
 ~~~
 
-Nếu không có kiểm tra quyền, người dùng có thể thay đổi tham số để thử đọc hồ sơ của người khác. Thay vào đó, hãy lấy danh tính đã xác thực từ provider và kiểm tra quyền với tài nguyên đích:
+Without an authorization check, a user could alter the parameter to try reading another user's profile. Instead, get the authenticated identity from the provider and check permission for the target resource:
 
 ~~~java
 UserSummary current = currentUserProvider.getCurrentUser();
@@ -331,88 +331,88 @@ context.getFlowScope().put("userProfile", profile);
 return success();
 ~~~
 
-Ngay cả khi profileId là đầu vào hợp lệ của nghiệp vụ, nó vẫn là dữ liệu do client gửi. Việc kiểm tra quyền phải diễn ra trước khi đưa hồ sơ vào flow scope hoặc render dữ liệu ra view.
+Even when `profileId` is a valid business input, it remains client-supplied data. Authorization checks must happen before placing the profile into flow scope or rendering data to a view.
 
-## 8. Vòng đời, scope và thay đổi phiên đăng nhập
+## 8. Lifecycle, Scopes, and Login Session Changes
 
-Thông tin người dùng có thể được lấy lại ở mỗi request hoặc chụp thành một bản tóm tắt lúc flow bắt đầu. Chọn cách nào tùy theo mục đích:
+User information can be re-fetched on every request or captured as a summary when the flow starts. Choose based on purpose:
 
-- Nếu chỉ cần hiển thị tên trong một vài state, có thể lấy UserSummary và lưu vào flow scope.
-- Nếu cần trạng thái tài khoản hoặc quyền hiện hành, hãy truy vấn lại qua provider/service ở thời điểm thực hiện thao tác.
-- Nếu flow có thời gian sống dài, không xem dữ liệu currentUser đã lưu lúc bắt đầu là bằng chứng xác thực còn hiệu lực.
-- Nếu người dùng đăng xuất, đổi tài khoản hoặc session hết hạn, flow cần xử lý lại trạng thái xác thực thay vì tiếp tục bằng dữ liệu cũ.
+- If you only need to display a name across a few states, fetching `UserSummary` into flow scope may suffice.
+- If you need current account status or live permissions, query again via the provider/service at execution time.
+- If a flow is long-lived, do not treat `currentUser` saved at startup as proof of continuing authentication.
+- If the user logs out, switches accounts, or their session expires, the flow must re-evaluate authentication state rather than continuing with stale data.
 
-Không đặt thông tin xác thực hoặc đối tượng chứa credential vào view scope, flow scope hay conversation scope. Không đưa access token, refresh token, mật khẩu hoặc session id vào biểu thức hiển thị. Các dữ liệu này phải được quản lý bởi cơ chế bảo mật thích hợp.
+Never put credentials or credential-bearing objects into view scope, flow scope, or conversation scope. Never expose access tokens, refresh tokens, passwords, or session IDs in display expressions. Such data must be managed by the appropriate security layer.
 
-Nếu ứng dụng cho phép một flow chạy lâu, hãy quyết định rõ hành vi khi phiên đăng nhập thay đổi: yêu cầu xác thực lại, kết thúc flow cũ hoặc tải lại thông tin người dùng. Không để một flow khởi chạy bởi tài khoản A tiếp tục thực hiện thao tác dưới tài khoản B chỉ vì dữ liệu cũ còn nằm trong scope.
+If the application permits long-running flows, define clear behavior when the login session changes: require re-authentication, end the old flow, or reload user info. Never allow a flow started under account A to keep executing actions under account B simply because stale data sits in scope.
 
-## 9. Lỗi thường gặp và cách điều tra
+## 9. Common Errors and How to Investigate Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| currentEvent bị null | Action chạy trước khi có event hoặc ngoài ngữ cảnh transition | Kiểm tra vị trí action và xử lý null. |
-| Không đọc được currentEvent | Expression đang chạy ngoài ngữ cảnh có event hoặc expression context không cung cấp biến này | Kiểm tra vị trí đánh giá và phiên bản Spring Web Flow; đọc event qua RequestContext trong action Java nếu phù hợp. |
-| Biểu thức currentUser không được nhận diện | Ứng dụng chưa đăng ký biến hoặc bean tương ứng | Expose provider và dùng bean reference đúng cấu hình. |
-| currentUser trả về null | Chưa đăng nhập, phiên hết hạn, anonymous hoặc provider không nhận diện principal | Kiểm tra Authentication và loại principal thực tế. |
-| Lỗi ép kiểu principal | Ứng dụng dùng principal khác kiểu mà code giả định | Kiểm tra kiểu runtime và chuyển đổi tường minh. |
-| Tên người dùng hiển thị cũ | Flow scope đang giữ snapshot từ trước | Tải lại hồ sơ khi cần thông tin mới. |
-| Người dùng xem được hồ sơ người khác | Dùng user id từ request mà không kiểm tra quyền | Lấy danh tính từ security context và kiểm tra quyền trên tài nguyên. |
-| Flow vẫn thao tác sau khi logout | Dữ liệu user cũ còn trong scope | Kiểm tra xác thực lại ở thao tác nhạy cảm và xử lý flow cũ. |
-| Event đúng nhưng đi sai state | Event id không khớp transition hoặc state hiện tại khác dự kiến | Ghi log state, event id và transition được chọn. |
+| `currentEvent` is null | Action ran before an event occurred or outside a transition context | Inspect action placement and handle null. |
+| Cannot read `currentEvent` | Expression runs outside an event context or expression context lacks this variable | Check evaluation point and Spring Web Flow version; read event via `RequestContext` in a Java action if appropriate. |
+| `currentUser` expression unrecognized | Application has not registered the corresponding variable or bean | Expose provider and use properly configured bean reference. |
+| `currentUser` returns null | Not logged in, session expired, anonymous, or provider does not recognize principal | Check `Authentication` and actual runtime principal type. |
+| Principal cast exception | Application uses a different principal type than assumed by code | Check runtime type and convert explicitly. |
+| Displayed username is stale | Flow scope holds an earlier snapshot | Reload profile when fresh data is needed. |
+| User can view another user's profile | Using user ID from request without authorization check | Get identity from security context and check resource permission. |
+| Flow still operates after logout | Stale user data remains in scope | Re-check authentication on sensitive actions and invalidate old flows. |
+| Event is right but routes to wrong state | Event ID mismatches transition or current state differs from expected | Log state, event ID, and selected transition. |
 
-Khi debug, hãy ghi nhận event id, flow id và mã người dùng nội bộ ở mức tối thiểu cần thiết. Không ghi principal đầy đủ, credential, token, cookie hoặc thông tin cá nhân không cần thiết vào log. Log cần đủ để truy vết nhưng không trở thành nơi lưu trữ dữ liệu nhạy cảm.
+When debugging, log only the minimal needed event ID, flow ID, and internal user code. Never log full principals, credentials, tokens, cookies, or unnecessary personal details. Logs should suffice for tracing without becoming a store of sensitive data.
 
-## 10. Kiểm thử currentEvent và currentUser
+## 10. Testing currentEvent and currentUser
 
-Kiểm thử nên tách provider, action và flow:
+Testing should separate the provider, actions, and the flow:
 
-### Kiểm thử provider người dùng
+### Testing the User Provider
 
-Bao phủ các trường hợp:
+Cover these cases:
 
-- SecurityContext chưa có Authentication.
-- Authentication là anonymous.
-- Principal thuộc kiểu ứng dụng hỗ trợ.
-- Principal thuộc kiểu khác và provider xử lý an toàn.
-- Tài khoản bị khóa hoặc không còn hợp lệ theo chính sách ứng dụng.
+- `SecurityContext` has no `Authentication`.
+- `Authentication` is anonymous.
+- Principal is of an application-supported type.
+- Principal is of an unsupported type and the provider handles it safely.
+- Account is locked or invalid under application policy.
 
-Xác nhận provider trả về UserSummary với các trường cần thiết và không đưa credential vào kết quả.
+Verify the provider returns `UserSummary` with expected fields and excludes credentials from the result.
 
-### Kiểm thử action đọc currentEvent
+### Testing Actions Reading currentEvent
 
-Tạo RequestContext có event phù hợp bằng test fixture của phiên bản Spring Web Flow đang dùng. Xác nhận action đọc đúng event id, xử lý được trường hợp không có event và trả về kết quả đúng. Không kiểm tra event chỉ bằng cách so sánh chuỗi được hard-code trong test mà không xác nhận nguồn event thực tế.
+Construct a `RequestContext` with an appropriate event using the test fixtures for your Spring Web Flow version. Verify the action reads the event ID properly, handles a missing event cleanly, and returns the expected outcome. Do not test events merely by comparing hard-coded strings in a test without verifying the real event source.
 
-### Kiểm thử flow expression và transition
+### Testing Flow Expressions and Transitions
 
-Dùng kiểm thử tích hợp flow để xác nhận:
+Use flow integration tests to verify:
 
-- Event **confirm** được nhận ở đúng state.
-- Biểu thức ghi audit đọc được id của currentEvent.
-- Provider được gọi trong expression context.
-- Người dùng ẩn danh đi đến nhánh yêu cầu đăng nhập.
-- Người dùng đã xác thực nhưng thiếu quyền đi đến nhánh từ chối.
-- Người dùng có quyền đi đến state xem hoặc sửa hồ sơ phù hợp.
-- Dữ liệu hồ sơ trong scope chỉ chứa các trường cần thiết.
+- The **confirm** event is accepted in the right state.
+- The audit expression reads `currentEvent.id`.
+- The provider is invoked inside the expression context.
+- Anonymous users route to the login-required branch.
+- Authenticated users lacking permission route to the access-denied branch.
+- Authorized users advance to the appropriate view or edit profile state.
+- Profile data in scope holds only necessary fields.
 
-### Kiểm thử an toàn truy cập
+### Testing Access Security
 
-Thử thay đổi user id hoặc profile id trong request. Kết quả phải vẫn tuân theo quyền của principal đã xác thực. Kiểm thử thêm tình huống đăng xuất hoặc hết hạn phiên trong khi flow còn tồn tại để bảo đảm thao tác nhạy cảm không tiếp tục bằng thông tin cũ.
+Try altering the user ID or profile ID in requests. Outcomes must still obey the authenticated principal's permissions. Also test logging out or expiring the session while a flow remains active to ensure sensitive operations cannot continue with stale info.
 
-## 11. Checklist khi dùng currentEvent và currentUser
+## 11. Checklist for Using currentEvent and currentUser
 
-- [ ] currentEvent được đọc từ đúng ngữ cảnh flow và có kiểm tra null.
-- [ ] Event id được dùng cho điều phối hoặc audit, không dùng như thông tin xác thực.
-- [ ] currentUser được expose qua provider hoặc expression variable có cấu hình rõ ràng.
-- [ ] Provider phân biệt người dùng đã xác thực với anonymous.
-- [ ] Principal được chuyển thành kiểu dữ liệu ứng dụng có kiểm soát.
-- [ ] Hồ sơ người dùng được lấy qua service theo danh tính đã xác thực.
-- [ ] Không tin user id hoặc role do client gửi.
-- [ ] Service kiểm tra quyền trên đúng tài nguyên ở phía máy chủ.
-- [ ] Flow scope chỉ giữ thông tin cần thiết và có thời hạn phù hợp.
-- [ ] Logout, session timeout và thay đổi quyền được xử lý.
-- [ ] Log và view không làm lộ credential hoặc dữ liệu cá nhân không cần thiết.
-- [ ] Có test cho event, principal, anonymous, access denied và các nhánh transition.
+- [ ] `currentEvent` is read from the right flow context with null checking.
+- [ ] Event IDs drive routing or auditing, never authentication.
+- [ ] `currentUser` is exposed via an explicitly configured provider or expression variable.
+- [ ] The provider distinguishes authenticated users from anonymous ones.
+- [ ] Principals are converted safely into controlled application types.
+- [ ] User profiles are loaded via a service using the authenticated identity.
+- [ ] Client-submitted user IDs or roles are never trusted.
+- [ ] Services enforce resource-level authorization on the server side.
+- [ ] Flow scope keeps only required fields with an appropriate lifetime.
+- [ ] Logout, session timeout, and permission changes are handled.
+- [ ] Logs and views do not leak credentials or unnecessary personal data.
+- [ ] Tests cover events, principals, anonymous users, access denied, and transition branches.
 
-## Kết luận
+## Conclusion
 
-currentEvent cho biết flow đang xử lý tín hiệu nào; currentUser biểu đạt danh tính người dùng mà ứng dụng đã xác thực và expose cho expression context. Hãy đọc event từ RequestContext hoặc flow request context, cung cấp thông tin người dùng qua một provider rõ ràng, lấy hồ sơ qua service và kiểm tra quyền trên từng tài nguyên ở phía máy chủ. Khi tách biệt event, danh tính, hồ sơ và dữ liệu request, các biểu thức trong Spring Web Flow sẽ dễ hiểu, dễ kiểm thử và an toàn hơn.
+`currentEvent` indicates which signal the flow is currently processing; `currentUser` represents the user identity authenticated by the application and exposed to the expression context. Read events from `RequestContext` or flow request context, supply user identity through an explicit provider, load profiles via services, and verify resource-level permissions server-side. By separating events, identity, profiles, and request parameters, expressions in Spring Web Flow become clearer, easier to test, and far more secure.

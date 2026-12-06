@@ -1,8 +1,8 @@
-# Truy cập thuộc tính bằng Path và mô hình siêu dữ liệu có kiểu trong Criteria API
+# Accessing Attributes with Path and the Typed Metamodel in Criteria API
 
-Trong **Jakarta Persistence (JPA)**, JPQL cho phép viết truy vấn theo entity và thuộc tính Java bằng chuỗi ký tự. Cách viết đó dễ đọc nhưng có một nhược điểm: khi đổi tên thuộc tính, trình biên dịch Java thường **không phát hiện lỗi trong chuỗi JPQL**. **Criteria API** giải quyết một phần vấn đề bằng cách biểu diễn truy vấn dưới dạng **cây đối tượng Java**. Thành phần trung tâm để đi từ entity đến thuộc tính là **`Path<T>`**.
+In **Jakarta Persistence (JPA)**, JPQL lets you write queries against Java entities and attributes using string literals. That style is easy to read, but it has one drawback: when you rename an attribute, the Java compiler usually **does not detect errors inside JPQL strings**. **Criteria API** partially addresses this problem by representing queries as a **tree of Java objects**. The central component for navigating from an entity to an attribute is **`Path<T>`**.
 
-Giả sử entity `Customer` có thuộc tính `email`. Với Criteria API, ta có thể viết:
+Suppose the `Customer` entity has an `email` attribute. With Criteria API, you can write:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -17,23 +17,23 @@ cq.select(customer)
 List<Customer> result = em.createQuery(cq).getResultList();
 ```
 
-Ví dụ hoạt động dựa trên thuộc tính persistent có tên `email`, nhưng chuỗi `"email"` vẫn có thể bị gõ sai hoặc không còn hợp lệ khi refactor. Nếu dự án sinh **static metamodel** (`Customer_`), ta viết:
+This example works against a persistent attribute named `email`, yet the string `"email"` can still be mistyped or become invalid during refactoring. If the project generates a **static metamodel** (`Customer_`), you write:
 
 ```java
 Path<String> emailPath = customer.get(Customer_.email);
 ```
 
-Lúc này `Customer_.email` đại diện cho thuộc tính persistent kiểu `String` của `Customer`. Trình biên dịch có thể phát hiện nhiều lỗi như tham chiếu đến thuộc tính không tồn tại hoặc dùng metadata thuộc entity không tương thích.
+Here `Customer_.email` represents the `String` persistent attribute of `Customer`. The compiler can catch many errors such as referencing a nonexistent attribute or using metadata belonging to an incompatible entity.
 
-**Mục tiêu bài học:** Hiểu `Path`, `Root`, `Join` và **static metamodel** liên hệ thế nào; biết chọn `get(String)` hay `get(SingularAttribute)`, truy cập thuộc tính đơn/embedded/association, dựng điều kiện có kiểu, tổ chức query động an toàn và nhận diện những giới hạn của khả năng kiểm tra kiểu tại compile time.
+**Lesson objectives:** Understand how `Path`, `Root`, `Join`, and the **static metamodel** relate to one another; know when to choose `get(String)` versus `get(SingularAttribute)`, access basic/embedded/association attributes, build typed predicates, organize dynamic queries safely, and recognize the limits of compile-time type checking.
 
-> Bài học thuộc chương **Criteria API** trong module *Data Persistence Relational Access ORM JPA*. Mã ví dụ sử dụng `jakarta.persistence.*`, thích hợp với các phiên bản Jakarta Persistence hiện đại; dự án JPA cũ có thể dùng `javax.persistence.*` với API tương ứng.
+> This lesson belongs to the **Criteria API** chapter in the *Data Persistence Relational Access ORM JPA* module. Code examples use `jakarta.persistence.*`, suitable for modern Jakarta Persistence versions; legacy JPA projects may use `javax.persistence.*` with the corresponding API.
 
 ---
 
-## 1. Criteria API là gì và Path xuất hiện ở đâu?
+## 1. What is Criteria API and where does Path appear?
 
-JPQL mô tả truy vấn bằng chuỗi:
+JPQL describes a query using strings:
 
 ```jpql
 select c
@@ -42,7 +42,7 @@ where c.email = :email
 order by c.displayName
 ```
 
-Criteria API mô tả cùng ý định bằng các đối tượng:
+Criteria API describes the same intent using objects:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -66,23 +66,23 @@ List<Customer> customers = em.createQuery(cq)
     .getResultList();
 ```
 
-Các vai trò:
+Component roles:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `EntityManager` | Tạo và thực thi Criteria query |
-| `CriteriaBuilder` | Factory tạo query, predicate, biểu thức, phép so sánh, hàm |
-| `CriteriaQuery<T>` | Cấu trúc của SELECT và kiểu kết quả `T` |
-| `Root<X>` | Điểm bắt đầu từ một entity `X` trong FROM |
-| `Path<Y>` | Đường dẫn từ Root/Join/Path tới một persistent attribute kiểu `Y` |
-| `Expression<T>` | Biểu thức có thể tham gia so sánh, tính toán, select, order |
-| `Predicate` | Biểu thức điều kiện boolean do CriteriaBuilder tạo |
-| `Join<X,Y>` | Liên kết entity `X` sang entity/phần tử `Y` qua association |
-| `SingularAttribute<X,Y>` | Metadata cho thuộc tính đơn của kiểu `X`, mang giá trị `Y` |
-| `ListAttribute<X,Y>` | Metadata cho thuộc tính collection kiểu List chứa `Y` |
-| `Customer_` | Static metamodel class, thông thường được annotation processor sinh ra |
+| `EntityManager` | Creates and executes Criteria queries |
+| `CriteriaBuilder` | Factory for creating queries, predicates, expressions, comparisons, and functions |
+| `CriteriaQuery<T>` | Structure of the SELECT clause and result type `T` |
+| `Root<X>` | Starting point from an entity `X` in FROM |
+| `Path<Y>` | Path from a Root/Join/Path to a persistent attribute of type `Y` |
+| `Expression<T>` | Expression that can participate in comparisons, calculations, select, and order |
+| `Predicate` | Boolean conditional expression created by CriteriaBuilder |
+| `Join<X,Y>` | Links entity `X` to entity/element `Y` via an association |
+| `SingularAttribute<X,Y>` | Metadata for a single-valued attribute of type `X` holding value `Y` |
+| `ListAttribute<X,Y>` | Metadata for a List collection attribute containing `Y` |
+| `Customer_` | Static metamodel class, typically generated by an annotation processor |
 
-Mối quan hệ khái niệm:
+Conceptual relationship:
 
 ```text
 EntityManager
@@ -114,14 +114,14 @@ CriteriaBuilder -----> CriteriaQuery<Customer>
                         TypedQuery
                               |
                               v
-                        SQL do JPA dịch
+                   SQL translated by JPA
 ```
 
-`Path` trong bài này là **`jakarta.persistence.criteria.Path`**, **không phải** `java.nio.file.Path` dùng để thao tác đường dẫn file.
+`Path` in this lesson is **`jakarta.persistence.criteria.Path`**, **not** `java.nio.file.Path` used for file path operations.
 
-## 2. Entity mẫu: Customer, Address, SalesOrder và OrderLine
+## 2. Sample Entities: Customer, Address, SalesOrder, and OrderLine
 
-Để thấy các loại đường dẫn khác nhau, ta dùng một mô hình nhỏ:
+To see different kinds of paths, we use a small domain model:
 
 ```text
  Customer                          SalesOrder
@@ -185,7 +185,7 @@ public class Customer {
 }
 ```
 
-### 2.2. Address là kiểu nhúng
+### 2.2. Address as an Embeddable Type
 
 ```java
 package com.example.shop.domain;
@@ -206,9 +206,9 @@ public class Address {
 }
 ```
 
-`Address` không phải entity độc lập, không có `@Id` riêng; nó là **embeddable** được nhúng trong Customer. Trường `Customer.address.city` vẫn là một đường dẫn thuộc tính hợp lệ trong mô hình JPA.
+`Address` is not an independent entity and does not have its own `@Id`; it is an **embeddable** embedded inside `Customer`. The field `Customer.address.city` is still a valid attribute path in the JPA model.
 
-### 2.3. SalesOrder và enum
+### 2.3. SalesOrder and Enum
 
 ```java
 package com.example.shop.domain;
@@ -289,23 +289,23 @@ public class OrderLine {
 }
 ```
 
-Tại đây, tất cả tên mà Criteria API thường truy cập là **thuộc tính Java**:
+Here, all names that Criteria API typically accesses are **Java attributes**:
 
-| Thuộc tính trong Criteria | Tên vật lý của database (ví dụ) |
+| Attribute in Criteria | Physical database name (example) |
 |---|---|
 | `Customer.email` | `crm_customer.email_address` |
 | `Customer.displayName` | `crm_customer.display_name` |
 | `Customer.address.city` | `crm_customer.city_name` |
 | `SalesOrder.status` | `sales_order.order_status` |
 | `SalesOrder.totalAmount` | `sales_order.total_amount` |
-| `SalesOrder.customer` | Association dùng FK `customer_id` |
-| `SalesOrder.lines` | Collection gắn tới bảng `order_line` |
+| `SalesOrder.customer` | Association using FK `customer_id` |
+| `SalesOrder.lines` | Collection linked to table `order_line` |
 
-Không viết `customer.get("email_address")` nếu persistent attribute tên `email`, trừ khi entity thực sự có một thuộc tính Java đúng tên `email_address`.
+Do not write `customer.get("email_address")` if the persistent attribute is named `email`, unless the entity actually has a Java attribute literally named `email_address`.
 
-## 3. Bắt đầu từ Root<T>: đường dẫn gốc của một truy vấn
+## 3. Starting from Root<T>: the root path of a query
 
-Để tạo truy vấn từ entity `Customer`:
+To build a query starting from entity `Customer`:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -317,48 +317,48 @@ cq.select(customer);
 List<Customer> result = em.createQuery(cq).getResultList();
 ```
 
-`Root<Customer>` biểu diễn Customer ở mệnh đề FROM, tương tự:
+`Root<Customer>` represents `Customer` in the FROM clause, similar to:
 
 ```jpql
 select c from Customer c
 ```
 
-Về mặt cấu trúc API, `Root<T>` cũng là một dạng đường dẫn có thể được dùng để truy cập thuộc tính. Có thể gọi:
+In terms of API structure, `Root<T>` is also a form of path that can be used to access attributes. You can call:
 
 ```java
 Path<Long> id = customer.get("id");
 Path<String> email = customer.get("email");
 ```
 
-hoặc — khi đã có static metamodel:
+or — once a static metamodel is generated:
 
 ```java
 Path<Long> id = customer.get(Customer_.id);
 Path<String> email = customer.get(Customer_.email);
 ```
 
-**Không dùng tên bảng trong `cq.from(...)`.** Đối số `Customer.class` đại diện cho entity class; metadata JPA sẽ ánh xạ lớp này tới bảng `crm_customer`.
+**Do not pass a table name into `cq.from(...)`.** The argument `Customer.class` represents the entity class; JPA metadata maps this class to the `crm_customer` table.
 
-### 3.1. Root không đồng nghĩa với một entity instance đang được tải
+### 3.1. Root is not the same as a loaded entity instance
 
-`Root<Customer>` không chứa một Customer thực tế trong heap để gọi `getEmail()`. Nó là **node của cây truy vấn**. Do đó:
+`Root<Customer>` does not hold an actual `Customer` on the heap on which you can call `getEmail()`. It is a **query tree node**. Therefore:
 
 ```java
-// Đây là query path, không phải giá trị email của một Customer:
+// This is a query path, not the email value of a Customer:
 Path<String> p = customer.get(Customer_.email);
 ```
 
-Chỉ khi JPA thực thi query và nhận result, ứng dụng mới có giá trị thực tế như `"an@example.com"`.
+Only when JPA executes the query and receives the result does the application obtain actual values such as `"an@example.com"`.
 
-### 3.2. Root có thể đại diện cho nhiều rows
+### 3.2. Root can represent multiple rows
 
-`Root<Customer>` có thể match hàng nghìn bản ghi. Một `Path<String>` được tạo từ Root diễn tả cách lấy thuộc tính email của mỗi record tương ứng, không phải một String duy nhất có sẵn khi build query.
+`Root<Customer>` may match thousands of records. A `Path<String>` created from `Root` describes how to obtain the `email` attribute of each matching record, not a single `String` available while building the query.
 
-## 4. Path<T> là gì?
+## 4. What is Path<T>?
 
-`Path<T>` là giao diện của Criteria API đại diện cho **đường dẫn tới một giá trị có kiểu `T`** bên trong mô hình persistent. Nó cũng có thể dùng ở nơi API chấp nhận `Expression<T>`: chọn thuộc tính, so sánh, sắp xếp, group by hoặc đưa vào phép tính phù hợp.
+`Path<T>` is the Criteria API interface representing a **path to a value of type `T`** within the persistent model. It can also be used wherever the API accepts `Expression<T>`: selecting attributes, comparing, sorting, grouping by, or passing into compatible calculations.
 
-Ví dụ:
+Example:
 
 ```java
 Root<SalesOrder> order = cq.from(SalesOrder.class);
@@ -366,9 +366,9 @@ Root<SalesOrder> order = cq.from(SalesOrder.class);
 Path<BigDecimal> amount = order.get(SalesOrder_.totalAmount);
 ```
 
-`amount` không phải một `BigDecimal` thực. Nó là biểu thức “giá trị của thuộc tính `totalAmount` trên SalesOrder ở mỗi row”.
+`amount` is not an actual `BigDecimal`. It is an expression meaning "the value of the `totalAmount` attribute on `SalesOrder` for each row".
 
-Từ đó dùng CriteriaBuilder:
+From there, use `CriteriaBuilder`:
 
 ```java
 Predicate expensive =
@@ -377,27 +377,27 @@ Predicate expensive =
 cq.where(expensive);
 ```
 
-Tương đương ý tưởng JPQL:
+Equivalent in JPQL intent:
 
 ```jpql
 where o.totalAmount > :threshold
 ```
 
-### 4.1. Các kiểu liên quan
+### 4.1. Related types
 
-| Kiểu | Ý nghĩa |
+| Type | Meaning |
 |---|---|
-| `Path<T>` | Đường dẫn tới thuộc tính có kiểu `T` |
-| `Expression<T>` | Biểu thức trả về giá trị kiểu `T`, có thể do hàm/tính toán tạo |
-| `Predicate` | Điều kiện logic dùng trong WHERE, HAVING và JOIN ON |
-| `Root<T>` | Điểm xuất phát entity trong FROM |
-| `Join<X,Y>` | Đường dẫn và cấu trúc JOIN từ `X` sang `Y` |
-| `SingularAttribute<X,Y>` | Metadata typed cho thuộc tính đơn của `X` trả `Y` |
-| `PluralAttribute<X,C,E>` | Metadata collection với container `C` và element `E` |
+| `Path<T>` | Path to an attribute of type `T` |
+| `Expression<T>` | Expression returning a value of type `T`, which may come from a function or calculation |
+| `Predicate` | Logical condition used in WHERE, HAVING, and JOIN ON |
+| `Root<T>` | Entity starting point in FROM |
+| `Join<X,Y>` | Path and JOIN structure from `X` to `Y` |
+| `SingularAttribute<X,Y>` | Typed metadata for a singular attribute of `X` returning `Y` |
+| `PluralAttribute<X,C,E>` | Collection metadata with container `C` and element `E` |
 
-Một `Path<BigDecimal>` có thể được truyền vào nhiều hàm nhận `Expression<? extends Number>` hoặc `Expression<T>` phù hợp.
+A `Path<BigDecimal>` can be passed into many methods that accept `Expression<? extends Number>` or a compatible `Expression<T>`.
 
-### 4.2. Expression không phải lúc nào cũng là Path
+### 4.2. An Expression is not always a Path
 
 ```java
 Path<String> email = customer.get(Customer_.email);
@@ -405,9 +405,9 @@ Path<String> email = customer.get(Customer_.email);
 Expression<String> normalizedEmail = cb.lower(email);
 ```
 
-`normalizedEmail` là biểu thức áp dụng hàm LOWER; nó **không phải** đường dẫn tới một persistent attribute mới có tên `lower`.
+`normalizedEmail` is an expression applying the `LOWER` function; it is **not** a path to a new persistent attribute named `lower`.
 
-Tương tự:
+Similarly:
 
 ```java
 Expression<BigDecimal> increased = cb.sum(
@@ -416,11 +416,11 @@ Expression<BigDecimal> increased = cb.sum(
 );
 ```
 
-`increased` là biểu thức toán học của query, không phải một field được lưu tên `increased`.
+`increased` is a mathematical query expression, not a stored field named `increased`.
 
-## 5. Truy cập thuộc tính bằng get(String)
+## 5. Accessing attributes with get(String)
 
-Cách trực tiếp, không cần metamodel:
+The direct approach without a metamodel:
 
 ```java
 Root<Customer> customer = cq.from(Customer.class);
@@ -428,7 +428,7 @@ Root<Customer> customer = cq.from(Customer.class);
 Path<String> email = customer.get("email");
 ```
 
-`"email"` phải là tên **persistent attribute**, không phải tên cột SQL. Path có thể lồng nhau:
+`"email"` must be the **persistent attribute** name, not the SQL column name. Paths can be nested:
 
 ```java
 Path<String> city = customer
@@ -436,50 +436,50 @@ Path<String> city = customer
     .get("city");
 ```
 
-Nhưng có một điểm yếu: `"address"` và `"city"` chỉ là chuỗi. Nếu field `city` được đổi thành `cityName` trong Java mà chuỗi vẫn giữ nguyên, Java compiler không biết đây là tên thuộc tính đã lỗi thời.
+However, there is a weakness: `"address"` and `"city"` are just strings. If the `city` field is renamed to `cityName` in Java while the string stays unchanged, the Java compiler does not know the attribute name is stale.
 
-### 5.1. Generic type ở get(String) không chứng minh mapping đúng
+### 5.1. Generic type in get(String) does not prove the mapping is right
 
-`get(String)` là phương thức generic. Bạn có thể viết:
+`get(String)` is a generic method. You can write:
 
 ```java
 Path<String> email = customer.get("email");
 ```
 
-hoặc:
+or:
 
 ```java
 Path<String> email = customer.<String>get("email");
 ```
 
-Cả hai giúp Java chọn một generic type cho kết quả. Tuy nhiên việc gõ `<String>` **không kiểm chứng** rằng metadata JPA của `"email"` thực sự có kiểu String. Nếu bạn vô tình viết:
+Both let Java pick a generic type for the result. However, typing `<String>` **does not verify** that the JPA metadata for `"email"` is actually of type `String`. If you accidentally write:
 
 ```java
 Path<Integer> wrong = customer.<Integer>get("email");
 ```
 
-mã có thể vẫn qua compile time vì bạn đã tự khai báo tham số kiểu, trong khi mapping thực tế là String. Lỗi có thể chỉ được phát hiện khi provider phân tích/dịch query hoặc thực thi.
+the code may still pass compile time because you supplied the type argument yourself, even though the actual mapping is `String`. The error might only be detected when the provider parses/translates the query or executes it.
 
-Đây chính là lý do dùng static metamodel:
+This is precisely why the static metamodel exists:
 
 ```java
 Path<String> correct = customer.get(Customer_.email);
 ```
 
-Meta-attribute `Customer_.email` mang thông tin kiểu từ entity, thay vì để lập trình viên tự khẳng định một type không được kiểm tra với tên chuỗi.
+The meta-attribute `Customer_.email` carries type information from the entity, rather than letting the programmer assert an unchecked type alongside a string name.
 
-### 5.2. get(String) khi nào vẫn hữu ích?
+### 5.2. When is get(String) still useful?
 
-- Xây công cụ có bộ lọc động theo tên thuộc tính đã được whitelist.
-- Viết query nhỏ mà project chưa cấu hình annotation processor.
-- Xử lý metadata runtime khi tên thuộc tính được chọn từ một tập hợp hợp lệ.
-- Tương thích với một số code legacy.
+- Building tools with dynamic filters based on whitelisted attribute names.
+- Writing small queries in projects where an annotation processor is not yet configured.
+- Handling runtime metadata when attribute names are chosen from a valid set.
+- Maintaining compatibility with certain legacy code.
 
-Nếu dùng string-based access, nên giới hạn tên thuộc tính bởi enum/whitelist và có integration test truy vấn thực tế. Không nối trực tiếp tên field tùy ý từ user vào criteria hoặc JPQL.
+If you use string-based access, restrict attribute names with an enum/whitelist and back queries with integration tests. Never concatenate arbitrary field names from users directly into Criteria or JPQL.
 
-## 6. Static metamodel là gì?
+## 6. What is the static metamodel?
 
-**Static metamodel** là các Java classes thường có hậu tố dấu gạch dưới, được sinh từ các entity/embeddable đã ánh xạ. Ví dụ:
+The **static metamodel** consists of Java classes, typically suffixed with an underscore, generated from mapped entities and embeddables. For example:
 
 ```text
 Customer.java         ---> Customer_.java
@@ -488,7 +488,7 @@ SalesOrder.java       ---> SalesOrder_.java
 OrderLine.java        ---> OrderLine_.java
 ```
 
-Với entity `Customer`, một lớp metamodel điển hình trông như sau:
+For the `Customer` entity, a typical metamodel class looks like this:
 
 ```java
 package com.example.shop.domain;
@@ -511,15 +511,15 @@ public abstract class Customer_ {
 }
 ```
 
-**Đoạn trên minh họa hình dạng lớp được sinh, không phải khuyến nghị tự viết tay toàn bộ `Customer_`.** Các field metadata này được provider/annotation processing hỗ trợ theo cơ chế JPA static metamodel; cấu hình code generation mới là cách duy trì đồng bộ với entity.
+**The snippet above illustrates the shape of a generated class; it is not a recommendation to hand-write `Customer_` completely.** These metadata fields are supported by the provider/annotation processing via the JPA static metamodel mechanism; configuring code generation is how you keep them in sync with entities.
 
-Ý nghĩa:
+Meaning:
 
-- `SingularAttribute<Customer, String> email`: Customer sở hữu một thuộc tính đơn kiểu String.
-- `SingularAttribute<Customer, Address> address`: thuộc tính đơn có kiểu embeddable Address.
-- `ListAttribute<Customer, SalesOrder> orders`: thuộc tính collection chứa SalesOrder.
+- `SingularAttribute<Customer, String> email`: `Customer` owns a singular attribute of type `String`.
+- `SingularAttribute<Customer, Address> address`: singular attribute of embeddable type `Address`.
+- `ListAttribute<Customer, SalesOrder> orders`: collection attribute holding `SalesOrder`.
 
-Ví dụ static metamodel của SalesOrder:
+Example static metamodel for `SalesOrder`:
 
 ```java
 @StaticMetamodel(SalesOrder.class)
@@ -539,7 +539,7 @@ public abstract class SalesOrder_ {
 }
 ```
 
-Và Address:
+And `Address`:
 
 ```java
 @StaticMetamodel(Address.class)
@@ -551,26 +551,26 @@ public abstract class Address_ {
 }
 ```
 
-### 6.1. Vì sao dùng tên lớp có hậu tố _?
+### 6.1. Why use class names with the `_` suffix?
 
-Tên như `Customer_` là **quy ước canonical static metamodel**: nó liên hệ trực tiếp với `Customer` để tooling và lập trình viên nhận biết. `Customer_.email` là một Java field, giúp code completion và refactor hoạt động tốt hơn so với `"email"`.
+Names like `Customer_` follow the **canonical static metamodel convention**: they link directly to `Customer` so tooling and developers can recognize them. `Customer_.email` is a Java field, making code completion and refactoring work better than `"email"`.
 
-### 6.2. Static metamodel không phải DTO hay entity
+### 6.2. Static metamodel is neither a DTO nor an entity
 
-`Customer_` không biểu diễn một bản ghi Customer, không dùng `EntityManager.persist`, không có dữ liệu từng người dùng. Nó chỉ là **metadata của mapping**.
+`Customer_` does not represent a `Customer` record, is not used with `EntityManager.persist`, and holds no per-user data. It is solely **mapping metadata**.
 
-### 6.3. Static metamodel và runtime metamodel là hai cách truy cập metadata
+### 6.3. Static metamodel and runtime metamodel are two ways to access metadata
 
-- **Static metamodel:** tham chiếu field `Customer_.email` trong Java code và được kiểm tra kiểu ở compile time.
-- **Runtime metamodel:** gọi `em.getMetamodel()` rồi tra `EntityType`, `ManagedType`, `Attribute` bằng API lúc chạy.
+- **Static metamodel:** references fields like `Customer_.email` in Java code and is type-checked at compile time.
+- **Runtime metamodel:** calls `em.getMetamodel()` and looks up `EntityType`, `ManagedType`, and `Attribute` via the API at runtime.
 
-Chúng không phải hai mô hình dữ liệu khác nhau; đều mô tả entity model do JPA quản lý, nhưng phục vụ những cách sử dụng khác nhau.
+They are not two different data models; both describe the entity model managed by JPA, serving different usage patterns.
 
-## 7. Sinh static metamodel trong dự án thực tế
+## 7. Generating the static metamodel in a real project
 
-Thường cấu hình **annotation processor** cho build để sinh các lớp hậu tố `_`. Tên artifact, phiên bản và namespace phải phù hợp provider và Jakarta Persistence đang dùng.
+Usually you configure an **annotation processor** in the build to generate the `_`-suffixed classes. Artifact names, versions, and namespaces must match the provider and Jakarta Persistence version in use.
 
-Ví dụ minh họa với Gradle cho dự án Hibernate ORM sử dụng Jakarta namespace:
+Illustrative Gradle example for a Hibernate ORM project using the Jakarta namespace:
 
 ```groovy
 dependencies {
@@ -581,15 +581,15 @@ dependencies {
 }
 ```
 
-`<version>` và `<hibernate-version>` trong ví dụ là **placeholder**, phải thay bằng các phiên bản thực tế tương thích với BOM, framework và Java runtime của dự án. Không sao chép nguyên chuỗi placeholder để chạy build.
+`<version>` and `<hibernate-version>` in the example are **placeholders** and must be replaced with actual versions compatible with your project's BOM, framework, and Java runtime. Do not copy placeholder strings verbatim to run a build.
 
-Trong một số phiên bản Hibernate, packaging/tooling của metamodel generator có thể được phân phối hoặc cấu hình khác; hãy dùng processor đúng theo provider/version đã chọn. Với EclipseLink hoặc provider khác, dùng trình sinh canonical metamodel tương ứng và cấu hình annotation processing thích hợp.
+In some Hibernate versions, metamodel generator packaging/tooling may be distributed or configured differently; use the processor matching your chosen provider and version. For EclipseLink or other providers, use the corresponding canonical metamodel generator and configure annotation processing appropriately.
 
-### 7.1. Các lớp tạo ra thường nằm ở đâu?
+### 7.1. Where are generated classes typically placed?
 
-Với Gradle/Maven, generated sources thường xuất hiện trong thư mục build do annotation processor quản lý. IDE cần nhận diện generated sources để code completion và compile hoạt động.
+With Gradle or Maven, generated sources typically appear in a build directory managed by the annotation processor. The IDE needs to recognize generated sources for code completion and compilation to work.
 
-Ví dụ quy trình:
+Example workflow:
 
 ```text
 Customer.java, SalesOrder.java, ...
@@ -600,48 +600,48 @@ Customer_.java, SalesOrder_.java, ...
              |
              | Java compiler
              v
-Application sử dụng Customer_.email
+Application uses Customer_.email
 ```
 
-Không nên tự chỉnh các file generated: lần build sau có thể ghi đè. Thay đổi entity gốc hoặc cấu hình processor rồi tái sinh.
+Do not edit generated files manually: the next build may overwrite them. Update the source entity or processor configuration and regenerate.
 
-### 7.2. Namespace jakarta và javax phải đồng bộ
+### 7.2. The jakarta and javax namespaces must stay aligned
 
-Trong dự án Jakarta Persistence hiện đại:
+In modern Jakarta Persistence projects:
 
 ```java
 import jakarta.persistence.criteria.*;
 import jakarta.persistence.metamodel.*;
 ```
 
-Trong dự án cũ:
+In legacy projects:
 
 ```java
 import javax.persistence.criteria.*;
 import javax.persistence.metamodel.*;
 ```
 
-Không trộn `jakarta.persistence.metamodel.SingularAttribute` với `javax.persistence.criteria.Path`. Mặc dù tên class gần giống nhau, chúng thuộc hai package khác biệt; processor cũng phải tương thích.
+Do not mix `jakarta.persistence.metamodel.SingularAttribute` with `javax.persistence.criteria.Path`. Although the class names look similar, they belong to two distinct packages; the processor must also match.
 
-### 7.3. Khi Customer_ không được sinh
+### 7.3. When `Customer_` is not generated
 
-Một số nguyên nhân phổ biến:
+Common causes:
 
-- Chưa khai báo `annotationProcessor` hoặc chưa bật annotation processing trong IDE/build.
-- Dùng phiên bản processor không tương thích với Hibernate/JPA hiện hành.
-- Dùng namespace `javax` trong entity và `jakarta` ở processor/query.
-- Generated source directory không được IDE hoặc compiler nhận diện.
-- Build cache/generated files cũ chưa được cập nhật sau đổi tên field.
-- Mô hình entity vi phạm mapping rules, làm processor không sinh metadata đúng.
-- Multi-module project chưa đưa generated metamodel vào compile classpath của module cần sử dụng.
+- `annotationProcessor` is not declared or annotation processing is not enabled in the IDE/build.
+- Using a processor version incompatible with the active Hibernate/JPA version.
+- Using the `javax` namespace in entities and `jakarta` in the processor/query.
+- The generated source directory is not recognized by the IDE or compiler.
+- Stale build cache/generated files were not updated after renaming a field.
+- The entity model violates mapping rules, preventing the processor from generating valid metadata.
+- A multi-module project does not expose the generated metamodel on the compile classpath of the consuming module.
 
-Khi gặp lỗi `cannot find symbol: Customer_`, cần kiểm tra **code generation**, không sửa Criteria query thành string-based một cách vội vàng. Worker bài học này không chạy build; phần cấu hình mang tính hướng dẫn để người học tự thiết lập trong dự án.
+When you encounter `cannot find symbol: Customer_`, inspect **code generation** rather than hastily rewriting Criteria queries into string-based ones. This lesson workflow does not run a build; the configuration section serves as guidance for setting it up in your own project.
 
-## 8. Path.get(SingularAttribute): đi qua thuộc tính có kiểu
+## 8. Path.get(SingularAttribute): navigating attributes with types
 
-Đây là trọng tâm của bài.
+This is the core of the lesson.
 
-### 8.1. Chọn một thuộc tính cơ bản
+### 8.1. Selecting a basic attribute
 
 ```java
 Root<Customer> c = cq.from(Customer.class);
@@ -650,65 +650,65 @@ Path<String> email = c.get(Customer_.email);
 Path<Long> id = c.get(Customer_.id);
 ```
 
-Kiểu phía bên phải được suy ra từ metadata:
+The type on the right is inferred from metadata:
 
-- `Customer_.email` là `SingularAttribute<Customer, String>`.
-- `c.get(Customer_.email)` trả đường dẫn String.
-- `Customer_.id` mang kiểu Long, kết quả là `Path<Long>`.
+- `Customer_.email` is `SingularAttribute<Customer, String>`.
+- `c.get(Customer_.email)` returns a `String` path.
+- `Customer_.id` has type `Long`, resulting in `Path<Long>`.
 
-Đây là lợi thế so với `get("email")`: nếu đổi field Java từ `email` sang `primaryEmail`, processor sẽ sinh `Customer_.primaryEmail` thay vì `Customer_.email`; phần query còn dùng field cũ sẽ bị Java compiler báo lỗi sau khi generated code được cập nhật.
+This is the advantage over `get("email")`: if the Java field changes from `email` to `primaryEmail`, the processor generates `Customer_.primaryEmail` instead of `Customer_.email`; queries still referencing the old field will be flagged by the Java compiler once generated code is updated.
 
-### 8.2. Một ví dụ lỗi compile-time
+### 8.2. A compile-time error example
 
 ```java
 Root<Customer> c = cq.from(Customer.class);
 
-// Sai kiểu: email là String chứ không phải BigDecimal.
+// Type mismatch: email is String, not BigDecimal.
 Path<BigDecimal> amount = c.get(Customer_.email);
 ```
 
-Đoạn trên không phù hợp với kiểu generic metadata, nên compiler có thể phát hiện thay vì đợi JPA provider phân tích một query string.
+The snippet above does not match the metadata generic type, so the compiler can detect it instead of waiting for the JPA provider to parse a query string.
 
-### 8.3. Một ví dụ lỗi thuộc tính của entity khác
+### 8.3. Example error with another entity's attribute
 
 ```java
 Root<Customer> c = cq.from(Customer.class);
 
-// Sai: totalAmount là thuộc tính của SalesOrder,
-// không phải của Customer.
+// Wrong: totalAmount is an attribute of SalesOrder,
+// not Customer.
 Path<BigDecimal> p = c.get(SalesOrder_.totalAmount);
 ```
 
-`SingularAttribute<SalesOrder,BigDecimal>` không phù hợp với `Root<Customer>`. Đây là khả năng kiểm tra kiểu/cấu trúc rất hữu ích trong code query lớn.
+`SingularAttribute<SalesOrder,BigDecimal>` does not fit `Root<Customer>`. This type/structural checking is very useful in large query codebases.
 
-### 8.4. Static metamodel không bảo đảm tuyệt đối mọi Criteria đều type-safe
+### 8.4. Static metamodel does not guarantee every Criteria query is strictly type-safe
 
-Một số method của `CriteriaBuilder`, chẳng hạn những overload của `equal` nhận `Expression<?>` và `Object`, có hợp đồng generic khá rộng:
+Some `CriteriaBuilder` methods, such as overloads of `equal` taking `Expression<?>` and `Object`, have fairly broad generic contracts:
 
 ```java
 cb.equal(c.get(Customer_.email), 12345);
 ```
 
-Mã có thể vẫn compile vì overload chấp nhận Object, dù so sánh String với số không hợp lệ về ngữ nghĩa hoặc không được provider/DB hỗ trợ.
+The code may still compile because the overload accepts `Object`, even though comparing a `String` with a number is semantically invalid or unsupported by the provider/DB.
 
-**Không nên quảng cáo Criteria API như “trình biên dịch chắc chắn bắt được mọi lỗi query”.** Static metamodel loại bỏ nhiều lỗi đặt tên và truy cập sai loại thuộc tính, nhưng không thay việc kiểm thử mapping, tham số và SQL thực tế.
+**Do not promote Criteria API as "the compiler is guaranteed to catch every query bug".** The static metamodel eliminates many naming and attribute-mismatch bugs, but it does not replace testing mappings, parameters, and actual SQL.
 
-## 9. Đi qua @Embedded với Path lồng nhau
+## 9. Traversing @Embedded with nested Paths
 
-Customer có:
+`Customer` has:
 
 ```java
 @Embedded
 private Address address;
 ```
 
-Address có:
+`Address` has:
 
 ```java
 private String city;
 ```
 
-Với static metamodel:
+With the static metamodel:
 
 ```java
 Root<Customer> c = cq.from(Customer.class);
@@ -719,7 +719,7 @@ Path<String> city = address.get(Address_.city);
 cq.where(cb.equal(city, "Hà Nội"));
 ```
 
-Có thể viết ngắn:
+This can be written concisely:
 
 ```java
 cq.where(
@@ -730,7 +730,7 @@ cq.where(
 );
 ```
 
-Tương đương ý tưởng JPQL:
+Equivalent in JPQL intent:
 
 ```jpql
 select c
@@ -738,11 +738,11 @@ from Customer c
 where c.address.city = :city
 ```
 
-Provider biết Address được nhúng vào Customer và `city` được ánh xạ sang `city_name`. Không cần tự viết join bảng Address nếu mô hình dùng `@Embeddable` và các cột cùng bảng.
+The provider knows `Address` is embedded in `Customer` and `city` maps to `city_name`. You do not need to write a join to an Address table when the model uses `@Embeddable` and columns live in the same table.
 
-### 9.1. @AttributeOverride không đổi tên đường dẫn Criteria
+### 9.1. @AttributeOverride does not change the Criteria path name
 
-Giả sử ở Customer:
+Suppose on `Customer`:
 
 ```java
 @Embedded
@@ -753,36 +753,36 @@ Giả sử ở Customer:
 private Address address;
 ```
 
-Path vẫn là:
+The path remains:
 
 ```java
 c.get(Customer_.address).get(Address_.city);
 ```
 
-`@AttributeOverride` đổi tên cột SQL, không đổi tên persistent attribute Java.
+`@AttributeOverride` changes the SQL column name, not the Java persistent attribute name.
 
-### 9.2. Embedded object có thể NULL
+### 9.2. Embedded objects can be NULL
 
-Nếu địa chỉ không bắt buộc, trường `address` có thể nullable theo mô hình/provider. Điều kiện:
+If an address is optional, the `address` field may be nullable depending on the model/provider. The condition:
 
 ```java
 cb.equal(c.get(Customer_.address).get(Address_.city), cityName)
 ```
 
-không tự coi address null là city rỗng. Nếu cần tìm khách không có địa chỉ hoặc city null, thiết kế predicate `isNull` phù hợp với mapping và database. Với embedded objects, cơ chế phân biệt toàn bộ component null với mọi cột component null còn phụ thuộc provider/mapping.
+does not automatically treat a null address as an empty city. If you need to find customers with no address or a null city, design an `isNull` predicate appropriate to your mapping and database. For embedded objects, distinguishing an all-null component from individual null columns also depends on the provider and mapping.
 
-## 10. Đi qua @ManyToOne: Path hay Join?
+## 10. Traversing @ManyToOne: Path or Join?
 
-SalesOrder có:
+`SalesOrder` has:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ```
 
-Có hai cách thường gặp để truy cập email của Customer.
+There are two common ways to access the `Customer`'s email.
 
-### 10.1. Đi qua Path của association đơn
+### 10.1. Navigating through a singular association Path
 
 ```java
 CriteriaQuery<SalesOrder> cq =
@@ -798,7 +798,7 @@ cq.select(order)
   .where(cb.equal(customerEmail, "an@example.com"));
 ```
 
-Path chain này biểu diễn:
+This path chain represents:
 
 ```text
 SalesOrder
@@ -812,9 +812,9 @@ Customer
 String email
 ```
 
-JPA provider dùng relationship metadata để tạo SQL join/foreign-key access tương ứng. Đường dẫn xuyên association đơn có thể dẫn tới **implicit join**; chi tiết SQL phụ thuộc query và provider.
+The JPA provider uses relationship metadata to generate the corresponding SQL join/foreign-key access. Navigating through a singular association can lead to an **implicit join**; exact SQL details depend on the query and provider.
 
-### 10.2. JOIN tường minh
+### 10.2. Explicit JOIN
 
 ```java
 CriteriaQuery<SalesOrder> cq =
@@ -834,11 +834,11 @@ cq.select(order)
   );
 ```
 
-`Join` được dùng khi muốn điều khiển kiểu join (`INNER`, `LEFT`), đặt điều kiện `ON` phù hợp hoặc sử dụng các thuộc tính của đối tượng liên quan nhiều lần.
+`Join` is used when you want to control the join type (`INNER`, `LEFT`), attach `ON` conditions, or reuse attributes of the related object multiple times.
 
-### 10.3. LEFT JOIN với association tùy chọn
+### 10.3. LEFT JOIN for an optional association
 
-Giả sử business cho phép SalesOrder không có Customer. Muốn giữ cả các đơn không có Customer:
+Suppose business rules allow a `SalesOrder` without a `Customer`. To keep orders that have no `Customer`:
 
 ```java
 Root<SalesOrder> order = cq.from(SalesOrder.class);
@@ -855,30 +855,30 @@ cq.select(order)
   );
 ```
 
-Ví dụ này chỉ hợp nghĩa nếu mapping cho phép quan hệ Customer là optional; entity mẫu `optional = false` nên không có đơn như vậy trong dữ liệu hợp lệ. Với mục tiêu lọc/giữ các row không có relation, cần xem ngữ nghĩa `LEFT JOIN` và `WHERE` cùng nhau.
+This example only makes sense if the mapping allows `Customer` to be optional; the sample entity sets `optional = false`, so such orders do not exist in valid data. When filtering/preserving rows without a relation, evaluate `LEFT JOIN` and `WHERE` semantics together.
 
-Nếu chỉ cần điều kiện `email = :email` trong WHERE, các row có Customer NULL vẫn bị loại, dù JOIN là LEFT. Chọn LEFT JOIN không tự bảo đảm mọi row phía trái sẽ có mặt sau WHERE.
+If `WHERE` only checks `email = :email`, rows with a `NULL` `Customer` are still filtered out even though the join is `LEFT`. Choosing `LEFT JOIN` alone does not guarantee every left-side row remains after `WHERE`.
 
-### 10.4. Đọc Path không khởi tạo entity ngay
+### 10.4. Reading a Path does not initialize the entity immediately
 
 ```java
 Path<String> email = customer.get(Customer_.email);
 ```
 
-Câu này chỉ **xây query**. Nó không lập tức tải Customer hoặc thực thi SQL. Khi gọi `em.createQuery(cq).getResultList()`, provider mới thực thi truy vấn theo ngữ cảnh.
+This statement only **builds the query**. It does not immediately load `Customer` or execute SQL. Only when calling `em.createQuery(cq).getResultList()` does the provider execute the query in context.
 
-## 11. Collection-valued attribute cần Join, không thể điều hướng như một đối tượng đơn
+## 11. Collection-valued attributes require Join, not single-object navigation
 
-`Customer.orders` là `List<SalesOrder>`. Một thao tác sai về mặt tư duy là:
+`Customer.orders` is a `List<SalesOrder>`. A conceptual mistake is writing:
 
 ```java
-// KHÔNG phải cách điều hướng hợp lệ qua collection:
+// NOT a valid way to navigate through a collection:
 customer.get("orders").get("status");
 ```
 
-`orders` chứa **nhiều SalesOrder**, không phải một SalesOrder duy nhất. Để lọc theo thuộc tính của các phần tử, cần JOIN collection.
+`orders` contains **multiple `SalesOrder` instances**, not a single `SalesOrder`. To filter by element attributes, you must JOIN the collection.
 
-### 11.1. ListJoin có kiểu
+### 11.1. Typed ListJoin
 
 ```java
 CriteriaQuery<Customer> cq =
@@ -894,9 +894,9 @@ cq.select(customer)
   .where(cb.equal(order.get(SalesOrder_.status), OrderStatus.PAID));
 ```
 
-`Customer_.orders` mang kiểu `ListAttribute<Customer,SalesOrder>`. Phương thức `join` tạo `ListJoin<Customer,SalesOrder>`, nên biểu thức `order.get(SalesOrder_.status)` nhận metadata thuộc SalesOrder.
+`Customer_.orders` has type `ListAttribute<Customer,SalesOrder>`. Calling `join` produces a `ListJoin<Customer,SalesOrder>`, so `order.get(SalesOrder_.status)` accepts metadata belonging to `SalesOrder`.
 
-Tương đương JPQL:
+Equivalent in JPQL:
 
 ```jpql
 select distinct c
@@ -905,35 +905,35 @@ join c.orders o
 where o.status = :paid
 ```
 
-### 11.2. Vì sao thường dùng distinct(true)?
+### 11.2. Why is distinct(true) often used?
 
-Nếu một Customer có ba đơn PAID, INNER JOIN tạo ba joined rows tham chiếu cùng Customer. Khi `select(customer)`, một người có thể xuất hiện nhiều lần trong query result về mặt ngữ nghĩa join. `cq.distinct(true)` yêu cầu loại trùng kết quả.
+If a `Customer` has three `PAID` orders, an `INNER JOIN` produces three joined rows referencing the same `Customer`. With `select(customer)`, one person may appear multiple times in the query result under join semantics. `cq.distinct(true)` requests deduplication of results.
 
-`distinct(true)` không phải chỉ định tải Customer với quan hệ đã được fetch; nó điều chỉnh tính duy nhất của query result. Chi tiết SQL DISTINCT và de-duplication của provider có thể khác theo phiên bản.
+`distinct(true)` does not instruct JPA to load `Customer` with fetched relationships; it controls uniqueness of the query result. SQL `DISTINCT` and provider deduplication behavior may vary across versions.
 
-### 11.3. Các loại Join theo collection
+### 11.3. Join types for collections
 
-| Metadata | Loại Join thường dùng | Phần tử sau JOIN |
+| Metadata | Common Join type | Element after JOIN |
 |---|---|---|
 | `ListAttribute<X,Y>` | `ListJoin<X,Y>` | `Y` |
 | `SetAttribute<X,Y>` | `SetJoin<X,Y>` | `Y` |
 | `CollectionAttribute<X,Y>` | `CollectionJoin<X,Y>` | `Y` |
-| `MapAttribute<X,K,V>` | `MapJoin<X,K,V>` | Giá trị `V` cùng thao tác key/value |
-| `SingularAttribute<X,Y>` là relation | `Join<X,Y>` | Entity `Y` |
+| `MapAttribute<X,K,V>` | `MapJoin<X,K,V>` | Value `V` along with key/value operations |
+| `SingularAttribute<X,Y>` for a relation | `Join<X,Y>` | Entity `Y` |
 
-Không phải mọi collection đều cần tải toàn bộ để query. JOIN trong Criteria diễn đạt phép liên kết ở database, không tương đương gọi getter collection trên entity đã tải.
+Not every collection needs to be loaded in full to be queried. `JOIN` in Criteria expresses a database join, not calling a collection getter on an already loaded entity.
 
-### 11.4. ListJoin.index và MapJoin.key
+### 11.4. ListJoin.index and MapJoin.key
 
-Với những list được ánh xạ chỉ số bằng `@OrderColumn`, `ListJoin.index()` giúp biểu diễn vị trí của phần tử theo mapping. Với map, `MapJoin.key()` và `MapJoin.value()` giúp truy cập key/value.
+For indexed lists mapped with `@OrderColumn`, `ListJoin.index()` expresses the element position according to the mapping. For maps, `MapJoin.key()` and `MapJoin.value()` access keys and values.
 
-Các phương thức này cần mapping collection phù hợp; không giả định mọi List entity đều có chỉ số persistent dùng được trong SQL nếu chỉ áp dụng `@OrderBy` mà không có `@OrderColumn`.
+These methods require matching collection mappings; do not assume every `List` on an entity has a persistent SQL-usable index if only `@OrderBy` is used without `@OrderColumn`.
 
-## 12. Điều kiện CriteriaBuilder với Path có kiểu
+## 12. CriteriaBuilder conditions with typed Paths
 
-Sau khi có Path, ta dùng `CriteriaBuilder` để tạo Predicate.
+Once you have a `Path`, you use `CriteriaBuilder` to build a `Predicate`.
 
-### 12.1. So sánh bằng
+### 12.1. Equality comparison
 
 ```java
 Root<SalesOrder> order = cq.from(SalesOrder.class);
@@ -944,13 +944,13 @@ Predicate paid = cb.equal(
 );
 ```
 
-Tương đương:
+Equivalent to:
 
 ```jpql
 where o.status = :paid
 ```
 
-Để tham số không hard-code:
+To avoid hard-coding the parameter:
 
 ```java
 ParameterExpression<OrderStatus> statusParam =
@@ -965,7 +965,7 @@ List<SalesOrder> result = em.createQuery(cq)
     .getResultList();
 ```
 
-### 12.2. So sánh số bằng greaterThan/lessThan
+### 12.2. Numeric comparisons with greaterThan/lessThan
 
 ```java
 Path<BigDecimal> amount =
@@ -977,11 +977,11 @@ Predicate minPrice = cb.greaterThanOrEqualTo(
 );
 ```
 
-`BigDecimal` triển khai `Comparable<BigDecimal>`, nên các overload `greaterThan`/`lessThan` áp dụng.
+`BigDecimal` implements `Comparable<BigDecimal>`, so the `greaterThan`/`lessThan` overloads apply.
 
-Không ép `amount` thành `Path<String>` để so sánh như chuỗi. Thứ tự từ điển của chữ số khác thứ tự số học.
+Do not cast `amount` to `Path<String>` to compare as strings. Lexicographical order of digits differs from numerical order.
 
-### 12.3. Khoảng thời gian
+### 12.3. Time ranges
 
 ```java
 Path<Instant> createdAt =
@@ -993,9 +993,9 @@ Predicate inWindow = cb.and(
 );
 ```
 
-Khoảng `[start, end)` (bao gồm đầu, loại cuối) thường phù hợp cho báo cáo theo ngày/tháng. Lúc bind `Instant`, cần hiểu cách database lưu timezone và kiểu thời gian.
+The half-open interval `[start, end)` (inclusive start, exclusive end) is generally suited for daily/monthly reports. When binding `Instant`, understand how the database stores timezones and temporal types.
 
-### 12.4. LIKE và LOWER
+### 12.4. LIKE and LOWER
 
 ```java
 Path<String> name = customer.get(Customer_.displayName);
@@ -1006,7 +1006,7 @@ Predicate matches = cb.like(
 );
 ```
 
-Cách này mang tính minh họa. Trong production, ký tự `%` và `_` từ input có ý nghĩa wildcard; nếu muốn match literal thì phải escape pattern theo quy tắc hỗ trợ. Collation, normalization và index cũng ảnh hưởng kết quả và hiệu năng.
+This snippet is illustrative. In production, `%` and `_` in user input act as wildcards; if you want literal matching, escape the pattern according to supported rules. Collation, normalization, and indexes also affect results and performance.
 
 ### 12.5. NULL
 
@@ -1016,7 +1016,7 @@ Predicate noAddress = cb.isNull(
 );
 ```
 
-Với các thuộc tính nullable cụ thể:
+For specific nullable attributes:
 
 ```java
 Predicate noCity = cb.isNull(
@@ -1024,14 +1024,14 @@ Predicate noCity = cb.isNull(
 );
 ```
 
-Tránh:
+Avoid:
 
 ```java
-// Không nên coi equal(path, null) là cách đọc rõ nhất:
+// Do not treat equal(path, null) as the clearest way to read:
 cb.equal(customer.get(Customer_.email), null);
 ```
 
-Dùng `isNull` hoặc `isNotNull` khi cần truy vấn NULL.
+Use `isNull` or `isNotNull` when querying for `NULL`.
 
 ### 12.6. IN
 
@@ -1045,7 +1045,7 @@ Predicate allowed = status.in(
 );
 ```
 
-Hoặc sử dụng collection giá trị:
+Or using a collection of values:
 
 ```java
 List<OrderStatus> statuses = List.of(
@@ -1056,7 +1056,7 @@ List<OrderStatus> statuses = List.of(
 Predicate allowed = status.in(statuses);
 ```
 
-Cần xử lý trường hợp collection rỗng rõ ràng; không dựa vào việc provider tự tạo cú pháp `IN ()` portable hoặc áp dụng đúng ý nghĩa “không có trạng thái nào được phép”.
+Handle empty collections explicitly; do not rely on the provider generating portable `IN ()` syntax or applying the "no status allowed" meaning automatically.
 
 ### 12.7. AND / OR / NOT
 
@@ -1074,17 +1074,17 @@ Predicate large = cb.greaterThanOrEqualTo(
 cq.where(cb.and(paid, large));
 ```
 
-Có thể viết:
+You can write:
 
 ```java
 cq.where(cb.or(paid, large));
 ```
 
-Tùy nghiệp vụ. Không nhầm “đơn đã thanh toán **và** giá trị lớn” với “đã thanh toán **hoặc** giá trị lớn”.
+depending on business rules. Do not confuse "paid **and** high-value orders" with "paid **or** high-value orders".
 
-## 13. Truy vấn mẫu hoàn chỉnh dùng Path + static metamodel
+## 13. Complete sample queries using Path + static metamodel
 
-### 13.1. Tìm Customer theo email
+### 13.1. Find Customer by email
 
 ```java
 public List<Customer> findCustomersByEmail(
@@ -1109,14 +1109,14 @@ public List<Customer> findCustomersByEmail(
 }
 ```
 
-Điểm cần nhớ:
+Key points to remember:
 
-- `Customer.class` là result type, không phải SQL table.
-- `Customer_.email` là metadata typed, không phải String column name.
-- `ParameterExpression<String>` làm rõ kiểu đầu vào.
-- `getResultList()` trả danh sách rỗng khi không có dữ liệu, thay vì kết luận mỗi email chắc chắn tồn tại.
+- `Customer.class` is the result type, not the SQL table.
+- `Customer_.email` is typed metadata, not a String column name.
+- `ParameterExpression<String>` clarifies the input type.
+- `getResultList()` returns an empty list when no rows match, instead of assuming every email necessarily exists.
 
-### 13.2. Lấy đơn theo trạng thái, giá trị và thời gian
+### 13.2. Fetch orders by status, amount, and time
 
 ```java
 public List<SalesOrder> searchOrders(
@@ -1180,7 +1180,7 @@ public List<SalesOrder> searchOrders(
 }
 ```
 
-Các import bổ sung:
+Additional imports:
 
 ```java
 import java.util.ArrayList;
@@ -1190,17 +1190,17 @@ import java.time.Instant;
 import jakarta.persistence.criteria.*;
 ```
 
-Đây là ví dụ query động: chỉ thêm điều kiện khi có giá trị lọc, nhưng các field vẫn được tham chiếu bằng static metamodel. `cb.and()` với mảng predicate rỗng biểu diễn điều kiện true theo API, nên query không có filter vẫn có thể trả dữ liệu, được giới hạn tối đa 100 rows.
+This is a dynamic query example: predicates are added only when filter values are present, while fields are still referenced via the static metamodel. `cb.and()` with an empty predicate array represents a true condition per the API, so a query with no filters can still return rows, capped at a maximum of 100 rows.
 
-### 13.3. Tại sao đây là một lợi thế của Criteria?
+### 13.3. Why is this an advantage of Criteria?
 
-Với JPQL chuỗi, một query có 10 điều kiện tùy chọn thường cần lắp ráp câu WHERE, quản lý khoảng trắng, tên parameter và JOIN. Criteria cho phép ghép các `Predicate` và `Path` theo cấu trúc Java. Trong ứng dụng có nhiều bộ lọc tùy chọn, điều này có thể giảm lỗi ghép chuỗi.
+With string-based JPQL, a query with 10 optional conditions typically requires assembling the WHERE clause, managing whitespace, parameter names, and JOINs. Criteria lets you compose `Predicate` and `Path` nodes structurally in Java. In applications with many optional filters, this can reduce string-concatenation errors.
 
-Tuy nhiên Criteria API có nhiều boilerplate hơn JPQL. Không cần chuyển mọi query đơn giản thành Criteria nếu JPQL đọc dễ hơn và project có đủ test.
+However, Criteria API involves more boilerplate than JPQL. There is no need to convert every simple query into Criteria if JPQL is easier to read and the project has sufficient tests.
 
-## 14. Dynamic filter: tái sử dụng Path, không lặp tên field
+## 14. Dynamic filters: reuse Path, avoid repeating field names
 
-Giả sử nhiều điều kiện cần truy cập cùng thuộc tính:
+Suppose multiple conditions access the same attribute:
 
 ```java
 Root<SalesOrder> o = cq.from(SalesOrder.class);
@@ -1213,18 +1213,18 @@ Predicate underLimit = cb.lessThan(total, maximum);
 cq.where(cb.and(positive, underLimit));
 ```
 
-Việc đặt tên `total` cho Path:
+Assigning `total` to the `Path`:
 
-- Làm rõ biểu thức đang truy cập.
-- Hạn chế lặp metadata field.
-- Hỗ trợ tái sử dụng trong `where` và `orderBy` của cùng query.
-- Giảm nhầm lẫn khi association chain dài.
+- Clarifies which expression is being accessed.
+- Reduces repetition of metadata fields.
+- Supports reuse in both `where` and `orderBy` of the same query.
+- Reduces confusion when association chains are long.
 
-**Chú ý:** Path và Root gắn với cấu trúc Criteria query nhất định. Không tự ý lưu một `Path` vào singleton/cache rồi tái sử dụng cho những CriteriaQuery hoàn toàn khác. Nên tạo Root/Join/Path **trong ngữ cảnh xây dựng query hiện tại**.
+**Note:** `Path` and `Root` are bound to a specific Criteria query structure. Do not store a `Path` in a singleton/cache and reuse it across completely different `CriteriaQuery` instances. Create `Root`/`Join`/`Path` **within the current query-building context**.
 
-### 14.1. Phân biệt helper tạo Path và helper giữ Path
+### 14.1. Distinguishing a Path-creating helper from a Path-holding helper
 
-Một helper typed có thể nhận Root/Path và metadata:
+A typed helper can accept a `Root`/`Path` and metadata:
 
 ```java
 public static <X, Y> Path<Y> pathOf(
@@ -1235,18 +1235,18 @@ public static <X, Y> Path<Y> pathOf(
 }
 ```
 
-Dùng:
+Usage:
 
 ```java
 Path<String> email =
     pathOf(customerRoot, Customer_.email);
 ```
 
-Helper không giữ bất kỳ mutable Criteria state nào qua các truy vấn; nó chỉ trích xuất Path ngay khi cần.
+The helper holds no mutable Criteria state across queries; it simply extracts the `Path` on demand.
 
-## 15. Tạo JOIN chỉ khi cần, tránh tạo JOIN trùng
+## 15. Create JOINs only when needed and avoid duplicate JOINs
 
-Ví dụ query đơn hàng lọc theo nhiều thuộc tính Customer:
+Example order query filtering by multiple `Customer` attributes:
 
 ```java
 Root<SalesOrder> o = cq.from(SalesOrder.class);
@@ -1266,13 +1266,13 @@ Predicate matchName = cb.like(
 cq.where(cb.and(matchEmail, matchName));
 ```
 
-Tái sử dụng biến `c` rõ ràng hơn việc gọi `o.join(SalesOrder_.customer)` nhiều lần ở những nhánh filter khác nhau. Gọi `join` lặp có thể tạo **nhiều join nodes riêng biệt**, kéo theo SQL phức tạp hoặc ngữ nghĩa khác dự kiến.
+Reusing variable `c` is cleaner than calling `o.join(SalesOrder_.customer)` repeatedly in different filter branches. Repeated `join` calls can create **multiple separate join nodes**, leading to complex SQL or unintended semantics.
 
-Với query builder có rất nhiều điều kiện động, có thể dùng một cấu trúc quản lý join theo association và join type, nhưng cần rất cẩn trọng về alias, ON condition và query scope. Không dùng map toàn cục ngoài query để lưu Join.
+For query builders with many dynamic conditions, you can manage joins keyed by association and join type, while being very careful about aliases, `ON` conditions, and query scope. Never use a global map outside the query to store `Join` instances.
 
-## 16. Có nên truy cập khóa ngoại bằng Path thay vì JOIN?
+## 16. Should you access foreign keys via Path instead of JOIN?
 
-Nếu muốn lọc SalesOrder theo Customer ID:
+If you want to filter `SalesOrder` by `Customer` ID:
 
 ```java
 Predicate fromCustomer = cb.equal(
@@ -1281,9 +1281,9 @@ Predicate fromCustomer = cb.equal(
 );
 ```
 
-Đây là một cách diễn đạt JPA theo **association path**. Provider có thể tối ưu việc so sánh ID qua foreign key, không nhất thiết tải Customer entity vào Java.
+This expresses the JPA filter using an **association path**. The provider can optimize the ID comparison through the foreign key without necessarily loading the `Customer` entity into Java.
 
-Cách khác là so sánh entity reference:
+Another approach is comparing an entity reference:
 
 ```java
 Customer customerRef =
@@ -1295,9 +1295,9 @@ Predicate fromCustomer = cb.equal(
 );
 ```
 
-Không dùng `getReference` để kết luận row đã tồn tại: nó có thể trả proxy/reference trước khi database xác nhận identity. Nếu nghiệp vụ cần kiểm tra Customer có thật hoặc user có quyền truy cập, phải thực hiện xác thực riêng.
+Do not use `getReference` to conclude a row exists: it can return a proxy/reference before the database confirms identity. If business logic must verify that the `Customer` exists or that the user has access permission, perform a dedicated check.
 
-Một JOIN rõ ràng cũng có thể dùng:
+An explicit `JOIN` can also be used:
 
 ```java
 Join<SalesOrder, Customer> c =
@@ -1307,11 +1307,11 @@ Predicate fromCustomer =
     cb.equal(c.get(Customer_.id), customerId);
 ```
 
-Chọn phương pháp dựa trên dữ liệu cần lấy và query plan thực tế; không nên tạo JOIN không cần thiết khi chỉ cần so sánh FK và mapping cho phép tối ưu.
+Choose the approach based on the data you need to retrieve and the actual query plan; avoid creating unnecessary JOINs when only FK comparison is required and the mapping supports optimization.
 
-## 17. CriteriaQuery<T> và Path<T> không phải cùng một kiểu T
+## 17. CriteriaQuery<T> and Path<T> do not share the same type T
 
-Một điểm dễ nhầm:
+A common point of confusion:
 
 ```java
 CriteriaQuery<Customer> cq =
@@ -1321,13 +1321,13 @@ Root<Customer> c = cq.from(Customer.class);
 Path<String> email = c.get(Customer_.email);
 ```
 
-Ở đây:
+Here:
 
-- `CriteriaQuery<Customer>` yêu cầu SELECT trả **Customer**.
-- `Path<String>` biểu diễn một thuộc tính String có thể được dùng trong WHERE.
-- Không thể `cq.select(email)` rồi kỳ vọng kết quả vẫn là Customer, vì result type không khớp.
+- `CriteriaQuery<Customer>` expects SELECT to return **`Customer`**.
+- `Path<String>` represents a `String` attribute usable in WHERE.
+- You cannot call `cq.select(email)` and expect the result to still be `Customer`, because the result types do not match.
 
-Muốn SELECT email:
+To SELECT email:
 
 ```java
 CriteriaQuery<String> cq =
@@ -1340,7 +1340,7 @@ List<String> emails =
     em.createQuery(cq).getResultList();
 ```
 
-Ngược lại, muốn trả cả Customer, dùng:
+Conversely, to return the whole `Customer`, use:
 
 ```java
 CriteriaQuery<Customer> cq =
@@ -1350,11 +1350,11 @@ Root<Customer> c = cq.from(Customer.class);
 cq.select(c);
 ```
 
-**Chọn result type trước**, sau đó để các Path/Expression đưa vào SELECT có kiểu tương thích.
+**Choose the result type first**, then ensure the `Path`/`Expression` passed into SELECT has a compatible type.
 
-## 18. Chọn nhiều thuộc tính bằng Tuple và Path
+## 18. Selecting multiple attributes with Tuple and Path
 
-Nếu cần email + tên thay vì entity:
+If you need email + name instead of the entity:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1379,11 +1379,11 @@ for (Tuple tuple : tuples) {
 }
 ```
 
-`Tuple` là result container, không phải entity managed. Aliases ở `Tuple` không phải database column aliases bắt buộc; chúng là tên được dùng để lấy các selection elements trong kết quả Criteria.
+`Tuple` is a result container, not a managed entity. Aliases on `Tuple` are not mandatory database column aliases; they are names used to retrieve selection elements from Criteria results.
 
-### 18.1. DTO projection với cb.construct
+### 18.1. DTO projection with cb.construct
 
-Một DTO:
+A DTO:
 
 ```java
 package com.example.shop.readmodel;
@@ -1420,11 +1420,11 @@ List<OrderSummary> summaries =
     em.createQuery(cq).getResultList();
 ```
 
-Constructor của `OrderSummary` phải khớp số lượng và kiểu selected expressions. Criteria giúp kiểm tra nhiều loại Path, nhưng việc khớp constructor/selection và provider behavior vẫn cần integration tests.
+The constructor of `OrderSummary` must match the count and types of selected expressions. Criteria helps validate many `Path` types, but constructor/selection matching and provider behavior still require integration tests.
 
-Kết quả DTO không được JPA dirty-check. Đây thường là lựa chọn hợp lý cho read-only API chỉ cần vài field.
+DTO results are not dirty-checked by JPA. This is often a good choice for read-only APIs that only need a few fields.
 
-## 19. ORDER BY và Path
+## 19. ORDER BY and Path
 
 ```java
 CriteriaQuery<SalesOrder> cq =
@@ -1445,20 +1445,20 @@ cq.select(order)
   );
 ```
 
-Hai trường sắp xếp tạo thứ tự ổn định hơn khi nhiều đơn có cùng `createdAt`.
+Two sort fields produce a deterministic order when multiple orders share the same `createdAt`.
 
-### 19.1. Không bind tên thuộc tính sắp xếp như parameter
+### 19.1. Do not bind a sort attribute name as a parameter
 
-Không thể coi tên cột/field như một giá trị bind:
+A column/field name cannot be treated as a bound value:
 
 ```java
-// Không dùng parameter để thay đổi định danh attribute.
+// Do not use a parameter to swap attribute identifiers.
 cb.asc(cb.parameter(String.class, "sortField"));
 ```
 
-Biểu thức trên sắp xếp theo một **giá trị biểu thức String**, không biến dữ liệu "createdAt" thành một Path của thuộc tính.
+The expression above sorts by a **String expression value**, rather than turning data `"createdAt"` into an attribute `Path`.
 
-Khi client chọn sort key, dùng whitelist:
+When the client picks a sort key, use a whitelist:
 
 ```java
 Expression<?> sortExpression = switch (sortKey) {
@@ -1466,14 +1466,14 @@ Expression<?> sortExpression = switch (sortKey) {
     case "amount"  -> order.get(SalesOrder_.totalAmount);
     case "id"      -> order.get(SalesOrder_.id);
     default -> throw new IllegalArgumentException(
-        "Sort key không được hỗ trợ"
+        "Unsupported sort key"
     );
 };
 
 cq.orderBy(cb.asc(sortExpression));
 ```
 
-Điều này ngăn client tự tạo đường dẫn đến trường nội bộ hoặc gõ tên JPQL/SQL không được phép.
+This prevents clients from constructing paths to internal fields or supplying disallowed JPQL/SQL names.
 
 ### 19.2. Pagination
 
@@ -1484,13 +1484,13 @@ List<SalesOrder> page = em.createQuery(cq)
     .getResultList();
 ```
 
-`setFirstResult`/`setMaxResults` giới hạn kết quả truy vấn, không thuộc `Path`. Nếu phân trang theo collection fetch join, cần thận trọng vì nhiều SQL rows có thể ứng với một entity parent; phân trang có thể không hiệu quả hoặc cần xử lý ở memory.
+`setFirstResult`/`setMaxResults` limit query results and do not belong to `Path`. When paginating with a collection fetch join, be cautious because multiple SQL rows may correspond to one parent entity; pagination may be inefficient or require in-memory handling.
 
-## 20. GROUP BY, COUNT và Path
+## 20. GROUP BY, COUNT, and Path
 
-Criteria API vẫn dùng Path để nhóm hoặc tổng hợp.
+Criteria API still uses `Path` for grouping and aggregation.
 
-Ví dụ đếm SalesOrder theo status:
+Example counting `SalesOrder` by status:
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -1513,7 +1513,7 @@ List<Tuple> stats =
     em.createQuery(cq).getResultList();
 ```
 
-Đọc:
+Reading results:
 
 ```java
 for (Tuple t : stats) {
@@ -1522,7 +1522,7 @@ for (Tuple t : stats) {
 }
 ```
 
-### 20.1. SUM trên numeric Path
+### 20.1. SUM on a numeric Path
 
 ```java
 CriteriaQuery<BigDecimal> cq =
@@ -1536,9 +1536,9 @@ Expression<BigDecimal> total =
 cq.select(total);
 ```
 
-`SUM` trả giá trị aggregate, không tạo một SalesOrder instance. Khi không có dữ liệu phù hợp, tổng có thể là null, trong khi `COUNT` thường trả 0.
+`SUM` returns an aggregate value, not a `SalesOrder` instance. When no rows match, the sum can be null, whereas `COUNT` typically returns 0.
 
-### 20.2. JOIN collection có thể làm COUNT bị nhân đôi
+### 20.2. Collection JOINs can inflate COUNT
 
 ```java
 Root<Customer> c = cq.from(Customer.class);
@@ -1546,27 +1546,27 @@ ListJoin<Customer, SalesOrder> o =
     c.join(Customer_.orders);
 ```
 
-Nếu một Customer có ba order, JOIN tạo ba result rows tương ứng. `cb.count(c)` có thể đếm ba lần xuất hiện, không phải một Customer duy nhất.
+If a `Customer` has three orders, the `JOIN` produces three result rows. `cb.count(c)` can count three occurrences rather than one unique `Customer`.
 
-Để đếm số Customer phân biệt thỏa điều kiện:
+To count distinct matching `Customer` entities:
 
 ```java
 Expression<Long> countCustomers =
     cb.countDistinct(c);
 ```
 
-Và để đếm order:
+And to count orders:
 
 ```java
 Expression<Long> countOrders =
     cb.count(o);
 ```
 
-Dùng biểu thức đếm theo **grain** cần tính. Không cho rằng static metamodel sẽ tự ngăn lỗi logic JOIN làm nhân bản kết quả.
+Choose the count expression matching the desired **grain**. Do not assume the static metamodel prevents logic errors where a `JOIN` multiplies rows.
 
-## 21. Mô hình siêu dữ liệu runtime: em.getMetamodel()
+## 21. Runtime metamodel: em.getMetamodel()
 
-Static metamodel giúp code dùng compile-time references. Nhưng khi xây công cụ generic, ta có thể tra metadata **lúc chạy**:
+The static metamodel lets code use compile-time references. When building generic tools, however, you can inspect metadata **at runtime**:
 
 ```java
 import jakarta.persistence.metamodel.*;
@@ -1580,7 +1580,7 @@ SingularAttribute<? super Customer, String> emailAttribute =
     customerType.getSingularAttribute("email", String.class);
 ```
 
-Từ metadata runtime này:
+From this runtime metadata:
 
 ```java
 CriteriaQuery<Customer> cq =
@@ -1592,23 +1592,23 @@ Path<String> emailPath =
     c.get(emailAttribute);
 ```
 
-Cách tiếp cận này vẫn có tra cứu chuỗi `"email"` trong runtime metadata, nên **không có lợi ích compile-time như `Customer_.email`** ở bước chọn tên. Nhưng sau khi lấy được `SingularAttribute`, các bước xây Path tiếp theo mang generic type rõ hơn.
+This approach still performs a string lookup `"email"` in runtime metadata, so it **lacks compile-time benefits like `Customer_.email`** at the name-selection step. Once `SingularAttribute` is obtained, however, subsequent `Path` construction steps carry clearer generic types.
 
-### 21.1. Khi nào chọn runtime metamodel?
+### 21.1. When to choose the runtime metamodel?
 
-- Công cụ tạo form/filter dựa trên entity metadata.
-- Query builder nhận bộ lọc cấu hình động nhưng có whitelist.
-- Framework nội bộ cần biết thuộc tính singular/plural và Java type.
-- Kiểm tra mapping runtime, chẳng hạn attribute có phải association không.
-- Chức năng chung áp dụng cho nhiều entity types.
+- Tools generating forms/filters from entity metadata.
+- Query builders accepting dynamically configured filters with a whitelist.
+- Internal frameworks needing to know whether an attribute is singular/plural and its Java type.
+- Checking mappings at runtime, such as whether an attribute is an association.
+- Generic functionality shared across many entity types.
 
-Trong business service đã biết rõ Customer/SalesOrder ở compile time, static metamodel thường đơn giản và an toàn hơn.
+In business services where `Customer` and `SalesOrder` are known at compile time, the static metamodel is usually simpler and safer.
 
-## 22. Path.getJavaType, getModel và introspection
+## 22. Path.getJavaType, getModel, and introspection
 
-Một Path có một số phương thức giúp kiểm tra đặc trưng của biểu thức.
+A `Path` provides several methods to inspect characteristics of the expression.
 
-Ví dụ:
+Example:
 
 ```java
 Path<String> email =
@@ -1617,11 +1617,11 @@ Path<String> email =
 Class<?> type = email.getJavaType();
 ```
 
-`getJavaType()` cho biết kiểu Java mà Criteria selection/path biểu diễn. Với email, thường là `String.class`.
+`getJavaType()` indicates the Java type represented by the Criteria selection/path. For `email`, this is normally `String.class`.
 
-`getModel()` trên Path cung cấp metadata `Bindable` của phần tử mô hình mà đường dẫn biểu diễn. Với root, join hoặc basic path, cần xem type cụ thể của metadata trước khi ép kiểu.
+`getModel()` on a `Path` provides the `Bindable` metadata of the model element represented by the path. For roots, joins, or basic paths, inspect the specific metadata type before casting.
 
-### 22.1. Có thể dùng getParentPath()
+### 22.1. Using getParentPath()
 
 ```java
 Path<Address> address =
@@ -1633,26 +1633,26 @@ Path<String> city =
 Path<?> parent = city.getParentPath();
 ```
 
-`parent` biểu diễn phần Path trước `city` (ở đây là đường dẫn address). Những phương thức này hữu ích khi xây công cụ phân tích query hay generic DSL, nhưng business code thông thường chỉ cần lưu các Path variables rõ tên.
+`parent` represents the `Path` segment preceding `city` (here, the `address` path). These methods are helpful when building query analysis tools or generic DSLs, whereas regular business code simply keeps well-named `Path` variables.
 
-### 22.2. Không nhầm metadata object với dữ liệu từng row
+### 22.2. Do not confuse a metadata object with row data
 
-`SingularAttribute<Customer, String>` không có giá trị email của một khách hàng. Nó chứa thông tin về thuộc tính **email** của mô hình. Chỉ khi query thực thi, provider mới đọc các giá trị row tương ứng.
+`SingularAttribute<Customer, String>` does not hold an individual customer's email value. It holds information about the **`email` attribute** of the model. Only when the query executes does the provider read row values.
 
-### 22.3. Attribute.getName và getJavaType
+### 22.3. Attribute.getName and getJavaType
 
-Với runtime metamodel:
+With the runtime metamodel:
 
 ```java
 String name = emailAttribute.getName();
 Class<?> javaType = emailAttribute.getJavaType();
 ```
 
-Ví dụ name có thể là `"email"` và Java type là `String.class`. Đây là thông tin mapping, không phải tên cột SQL bắt buộc. Cột có thể được đặt `email_address` qua `@Column`.
+For example, `name` can be `"email"` and `javaType` is `String.class`. This is mapping information, not necessarily the SQL column name. The column may be named `email_address` via `@Column`.
 
-## 23. Tự xây Path từ metamodel cho thuộc tính tùy chọn
+## 23. Building Paths from metamodel for optional attributes
 
-Một ứng dụng admin cho phép lọc Customer theo vài thuộc tính đã whitelist:
+An admin application allows filtering `Customer` by several whitelisted attributes:
 
 ```java
 public enum CustomerField {
@@ -1662,7 +1662,7 @@ public enum CustomerField {
 }
 ```
 
-Hàm chọn Path theo field:
+Helper selecting a `Path` by field:
 
 ```java
 private static Path<String> stringField(
@@ -1679,7 +1679,7 @@ private static Path<String> stringField(
 }
 ```
 
-Dùng:
+Usage:
 
 ```java
 Path<String> path =
@@ -1689,19 +1689,19 @@ Predicate p =
     cb.equal(path, requestedValue);
 ```
 
-Thiết kế này:
+This design:
 
-- Không cho người dùng nhập chuỗi bất kỳ như `"passwordHash"` để đọc field nội bộ.
-- Bảo đảm mỗi lựa chọn trả `Path<String>`.
-- Refactor thuộc tính sẽ tác động tới metadata field được compiler tham chiếu.
-- Có thể phân quyền từng field trong whitelist.
-- Tránh chuyển lỗi typos trong UI thành lỗi JPA runtime khó hiểu.
+- Prevents users from passing arbitrary strings like `"passwordHash"` to read internal fields.
+- Ensures every choice returns `Path<String>`.
+- Causes attribute refactors to impact metadata fields checked by the compiler.
+- Allows per-field authorization within the whitelist.
+- Avoids turning UI typos into confusing JPA runtime errors.
 
-Nếu field có các kiểu khác nhau (`Instant`, `BigDecimal`, enum...), đừng ép tất cả về String. Dùng DTO filter có kiểu, hoặc một abstraction generic với metadata/validator rõ ràng.
+If fields have different types (`Instant`, `BigDecimal`, enum...), do not force everything to `String`. Use a typed filter DTO, or a generic abstraction with explicit metadata/validation.
 
-## 24. Generic Path builder: lợi ích và giới hạn của kiểu
+## 24. Generic Path builder: benefits and limits of types
 
-Một helper typed:
+A typed helper:
 
 ```java
 public static <X, Y> Path<Y> get(
@@ -1712,7 +1712,7 @@ public static <X, Y> Path<Y> get(
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Path<String> email =
@@ -1725,45 +1725,45 @@ Path<String> city =
     get(address, Address_.city);
 ```
 
-Compiler kiểm tra:
+The compiler verifies:
 
-- Parent `Customer` phù hợp metadata `Customer_.email`.
-- Kết quả của `Customer_.address` là `Address`.
-- Parent `Address` phù hợp `Address_.city`.
+- Parent `Customer` matches metadata `Customer_.email`.
+- The result of `Customer_.address` is `Address`.
+- Parent `Address` matches `Address_.city`.
 
-Nếu parent generic bị suy giảm thành `Path<?>`, Java có thể mất thông tin kiểu để gọi các overload typed. Vì thế tránh thiết kế generic framework bằng cách biến tất cả Path thành raw `Path` hoặc ép kiểu không kiểm soát.
+If the parent generic degrades to `Path<?>`, Java may lose the type information needed to invoke typed overloads. Therefore, avoid designing generic frameworks by turning every `Path` into a raw `Path` or performing unchecked casts.
 
-### 24.1. Không dùng raw types nếu không cần
+### 24.1. Avoid raw types unless necessary
 
 ```java
 Path rawPath = customer.get(Customer_.email);
 ```
 
-Raw type bỏ kiểm tra generic và có thể gây unchecked warnings hoặc lỗi runtime.
+Raw types bypass generic checking and can cause unchecked warnings or runtime errors.
 
-Ưu tiên:
+Prefer:
 
 ```java
 Path<String> email = customer.get(Customer_.email);
 ```
 
-### 24.2. Metamodel không xác minh mọi cấu hình database
+### 24.2. The metamodel does not verify every database configuration
 
-Dù compile thành công với `Customer_.email`, project vẫn có thể lỗi ở runtime do:
+Even if compilation succeeds with `Customer_.email`, the project can still fail at runtime due to:
 
-- Tên cột thực tế không khớp `@Column`.
-- Migration chưa được áp dụng.
-- SQL dialect hoặc driver không hỗ trợ biểu thức đã dùng.
-- Mapping association không nhất quán.
-- Entity/provider được khởi tạo với phiên bản khác generated metamodel.
-- Nullability/concurrency phát sinh từ dữ liệu thật.
-- Predicate có logic không đúng nghiệp vụ dù đúng kiểu Java.
+- Actual column names not matching `@Column`.
+- Unapplied migrations.
+- SQL dialect or driver not supporting the expression used.
+- Inconsistent association mappings.
+- Entities/providers initialized with a version differing from the generated metamodel.
+- Nullability/concurrency issues arising from real data.
+- Predicates having incorrect business logic despite valid Java types.
 
-Static metamodel cải thiện **an toàn về tên và kiểu mô hình**, không thay integration test với database.
+The static metamodel improves **name and model type safety**, not replace integration tests against the database.
 
-## 25. Fetch join và Path: cùng association nhưng mục đích khác
+## 25. Fetch join and Path: same association, different purpose
 
-Hai thao tác sau cùng bắt đầu từ relationship:
+Both operations start from a relationship:
 
 ```java
 Join<SalesOrder, Customer> c =
@@ -1775,17 +1775,17 @@ Fetch<SalesOrder, Customer> f =
     order.fetch(SalesOrder_.customer, JoinType.LEFT);
 ```
 
-Nhưng:
+However:
 
-- `join(...)` tạo `Join` để lọc/điều hướng trong query và có thể chọn thuộc tính.
-- `fetch(...)` tạo `Fetch` nhằm điều chỉnh **fetch plan** — tải association cùng root.
-- `Fetch` không được thiết kế như một `Join` thông thường để tiếp tục `get(Customer_.email)` trong Criteria chuẩn.
+- `join(...)` creates a `Join` for filtering/navigating in the query and selecting attributes.
+- `fetch(...)` creates a `Fetch` to adjust the **fetch plan** — loading the association alongside the root.
+- `Fetch` is not designed as a regular `Join` on which you continue calling `get(Customer_.email)` in standard Criteria.
 
-Vì vậy không nên ép kiểu một `Fetch` sang `Join` chỉ để dùng `get`; cách này phụ thuộc provider hoặc gây lỗi runtime.
+Therefore, do not cast a `Fetch` to `Join` just to call `get`; that relies on provider-specific behavior or causes runtime errors.
 
-Nếu vừa muốn filter vừa muốn tải association, cần thiết kế query/fetch plan rõ ràng. Có thể dùng `join` cho điều kiện và `fetch` cho việc tải, hoặc dùng EntityGraph/projection khi phù hợp, đồng thời quan sát SQL để tránh trùng join không cần thiết.
+If you want both filtering and association fetching, design the query and fetch plan clearly. You can use `join` for conditions and `fetch` for loading, or use an `EntityGraph`/projection when appropriate, while inspecting SQL to avoid redundant joins.
 
-### 25.1. N+1 không tự biến mất nhờ Criteria
+### 25.1. N+1 does not disappear automatically with Criteria
 
 ```java
 CriteriaQuery<SalesOrder> cq =
@@ -1795,19 +1795,19 @@ Root<SalesOrder> o = cq.from(SalesOrder.class);
 cq.select(o);
 ```
 
-Kết quả chỉ chọn SalesOrder. Nếu sau đó truy cập `o.getCustomer()` với LAZY association cho nhiều đơn, vẫn có thể xảy ra N+1.
+The result selects only `SalesOrder`. If you later access `o.getCustomer()` on a `LAZY` association across many orders, N+1 can still occur.
 
-Criteria API là **cách xây query**, không tự động là giải pháp eager loading. Cần chọn fetch join, entity graph hoặc DTO projection đúng use case.
+Criteria API is a **way to construct queries**, not automatically an eager loading solution. Choose fetch joins, entity graphs, or DTO projections fitting the use case.
 
-### 25.2. Collection fetch join và pagination
+### 25.2. Collection fetch join and pagination
 
-Nếu fetch nhiều collection hoặc fetch một collection lớn, SQL có thể nhân bản row parent. Kết hợp với `setMaxResults` có thể dẫn đến phân trang không hiệu quả hoặc provider phải xử lý trong memory.
+If you fetch multiple collections or fetch a large collection, SQL may duplicate parent rows. Combining this with `setMaxResults` can lead to inefficient pagination or force the provider to paginate in memory.
 
-Khi cần phân trang đơn hàng kèm lines, cân nhắc query trang ID trước, rồi tải collection theo danh sách ID bằng query thứ hai.
+When paginating orders along with lines, consider querying the page of IDs first, then loading collections for that list of IDs in a second query.
 
-## 26. LEFT JOIN và điều kiện ON trong Criteria
+## 26. LEFT JOIN and ON conditions in Criteria
 
-Để lấy mọi Customer, đồng thời đếm các đơn PAID nếu có, dùng LEFT JOIN với điều kiện trên join:
+To retrieve all `Customer` entities while counting `PAID` orders if any, use a `LEFT JOIN` with a join condition:
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -1831,13 +1831,13 @@ cq.multiselect(
 List<Tuple> rows = em.createQuery(cq).getResultList();
 ```
 
-Điều kiện `o.on(...)` được gắn vào JOIN và giúp giữ Customer không có Order PAID trong kết quả LEFT JOIN. Nếu thay bằng `cq.where(cb.equal(o.get(SalesOrder_.status), PAID))`, các Customer không có order PAID có thể bị lọc mất.
+`o.on(...)` attaches to the `JOIN` and preserves `Customer` rows that have no `PAID` orders in the `LEFT JOIN` result. Replacing it with `cq.where(cb.equal(o.get(SalesOrder_.status), PAID))` may filter out customers without `PAID` orders.
 
-**Phân biệt:** `Join.on(...)` là điều kiện liên kết; `CriteriaQuery.where(...)` là điều kiện lọc toàn truy vấn sau FROM/JOIN theo ngữ nghĩa SQL tương ứng.
+**Distinction:** `Join.on(...)` is a join condition; `CriteriaQuery.where(...)` filters the overall query after FROM/JOIN under standard SQL semantics.
 
-## 27. Subquery: Path từ Root của truy vấn con
+## 27. Subquery: Path from a subquery Root
 
-Tìm Customer có ít nhất một đơn PAID:
+Find `Customer` entities that have at least one `PAID` order:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1863,15 +1863,15 @@ List<Customer> customers =
     em.createQuery(cq).getResultList();
 ```
 
-Truy vấn con có **Root riêng** `o`, nhưng tham chiếu tới `c` của truy vấn ngoài để tạo điều kiện tương quan.
+The subquery has its **own Root** `o`, while referencing `c` from the outer query to form a correlated condition.
 
-Trong trường hợp này, dùng `EXISTS` tránh việc JOIN collection làm lặp Customer khi có nhiều đơn PAID. Với bài toán “có ít nhất một phần tử”, EXISTS thường diễn đạt ý định rõ ràng hơn COUNT sau JOIN.
+In this case, `EXISTS` avoids duplicating `Customer` rows from a collection join when multiple `PAID` orders exist. For "at least one matching element" problems, `EXISTS` usually expresses intent more clearly than `COUNT` after a `JOIN`.
 
-Không trộn Root/Join của một CriteriaQuery hoàn toàn khác vào truy vấn hiện tại rồi mong provider tự gắn ngữ cảnh. Khi xây subquery, tạo Root/Correlation đúng theo API và xác định rõ scope của các biến.
+Do not mix a `Root`/`Join` from a completely separate `CriteriaQuery` into the current query expecting the provider to bind contexts automatically. When building a subquery, create its `Root`/correlation via the API and keep variable scopes clear.
 
-## 28. Mô hình typed metamodel và kế thừa entity
+## 28. Typed metamodel and entity inheritance
 
-Giả sử có:
+Suppose you have:
 
 ```java
 @MappedSuperclass
@@ -1886,7 +1886,7 @@ public abstract class AuditedEntity {
 }
 ```
 
-Và:
+And:
 
 ```java
 @Entity
@@ -1896,7 +1896,7 @@ public class Invoice extends AuditedEntity {
 }
 ```
 
-Một canonical static metamodel có thể có:
+A canonical static metamodel might look like:
 
 ```java
 @StaticMetamodel(AuditedEntity.class)
@@ -1913,7 +1913,7 @@ public abstract class Invoice_ extends AuditedEntity_ {
 }
 ```
 
-Vì Path typed overload chấp nhận `SingularAttribute<? super X,Y>`, một `Root<Invoice>` có thể truy cập metadata thuộc superclass phù hợp:
+Because typed `Path` overloads accept `SingularAttribute<? super X, Y>`, a `Root<Invoice>` can access metadata from a compatible superclass:
 
 ```java
 Root<Invoice> invoice = cq.from(Invoice.class);
@@ -1922,13 +1922,13 @@ Path<Long> id = invoice.get(AuditedEntity_.id);
 Path<BigDecimal> amount = invoice.get(Invoice_.amount);
 ```
 
-Một số processor có thể thể hiện kế thừa metadata theo cách sinh code cụ thể, nhưng nguyên tắc của Criteria là **thuộc tính kế thừa từ persistent superclass có thể truy cập trên subtype khi mapping hợp lệ**.
+Some processors may represent metadata inheritance in specific generated code patterns, yet the Criteria principle is that **attributes inherited from a persistent superclass are accessible on subtypes when mappings are valid**.
 
-### 28.1. Treat khi cần subtype-specific attributes
+### 28.1. Treat when subtype-specific attributes are needed
 
-Nếu một association hoặc Root được khai báo với kiểu cha mà cần thuộc tính riêng của subtype, Criteria có `CriteriaBuilder.treat(...)` trong các phiên bản hỗ trợ.
+If an association or `Root` is declared with a parent type and you need attributes specific to a subtype, Criteria provides `CriteriaBuilder.treat(...)` in supported versions.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 Root<BasePayment> payment = cq.from(BasePayment.class);
@@ -1937,120 +1937,120 @@ Root<CardPayment> cardPayment = cb.treat(payment, CardPayment.class);
 Path<String> lastFour = cardPayment.get(CardPayment_.lastFour);
 ```
 
-Phần này giả định có entity inheritance mapping `BasePayment/CardPayment` hợp lệ và result query tương thích. Không dùng `get("lastFour")` trên Root<BasePayment> như thể mọi subtype đều có thuộc tính ấy. Chi tiết SQL/discriminator cần kiểm tra theo mapping chiến lược kế thừa.
+This assumes a valid `BasePayment`/`CardPayment` entity inheritance mapping and compatible query result. Do not call `get("lastFour")` on `Root<BasePayment>` as if every subtype possessed that attribute. SQL/discriminator details should be verified against your inheritance strategy mapping.
 
-## 29. Các lỗi thường gặp khi dùng Path và metamodel
+## 29. Common mistakes when using Path and the metamodel
 
-### 29.1. Dùng tên SQL column trong get
+### 29.1. Using SQL column names in get
 
 ```java
-customer.get("email_address"); // Sai nếu attribute tên email.
+customer.get("email_address"); // Wrong if the attribute is named email.
 ```
 
-Cách đúng:
+Correct way:
 
 ```java
 customer.get(Customer_.email);
 ```
 
-`@Column(name=...)` ảnh hưởng mapping DB; Criteria dùng tên thuộc tính Java.
+`@Column(name=...)` affects DB mapping; Criteria uses Java attribute names.
 
-### 29.2. Nhầm Root với entity object
+### 29.2. Confusing Root with an entity object
 
 ```java
 Root<Customer> c = cq.from(Customer.class);
-// c.getEmail() không tồn tại như getter business entity.
+// c.getEmail() does not exist as a business entity getter.
 ```
 
-Root là node query, dùng `get(...)`.
+`Root` is a query node; use `get(...)`.
 
-### 29.3. Nhầm get(String) generic là compile-time type-safe tuyệt đối
+### 29.3. Mistaking generic get(String) for absolute compile-time type safety
 
 ```java
 Path<Long> wrong = customer.<Long>get("email");
 ```
 
-Java compiler có thể chấp nhận generic type tự khẳng định dù field email là String. Dùng `Customer_.email` để có metadata kiểu thật.
+The Java compiler may accept the caller-supplied generic type even though `email` is a `String`. Use `Customer_.email` for real typed metadata.
 
-### 29.4. Không có Customer_ khi compile
+### 29.4. Missing Customer_ at compile time
 
-Cần cấu hình annotation processor và đúng namespace/version; không tự gán `Customer_.email = null` để làm compiler im lặng.
+Configure the annotation processor with the right namespace/version; do not hand-assign `Customer_.email = null` to silence the compiler.
 
-### 29.5. Trộn javax và jakarta metamodel
+### 29.5. Mixing javax and jakarta metamodels
 
-`javax.persistence.metamodel.SingularAttribute` không tương thích với `jakarta.persistence.criteria.Path` trong cùng chữ ký API. Đồng bộ dependency và imports.
+`javax.persistence.metamodel.SingularAttribute` is incompatible with `jakarta.persistence.criteria.Path` in the same API signature. Keep dependencies and imports aligned.
 
-### 29.6. get thuộc tính của entity không liên quan
+### 29.6. Calling get with an unrelated entity's attribute
 
 ```java
 customer.get(SalesOrder_.totalAmount);
 ```
 
-Sử dụng metadata sai owner type. Trước tiên JOIN Customer.orders hoặc tạo Root<SalesOrder> đúng mục đích.
+This uses metadata with the wrong owner type. First `JOIN` `Customer.orders` or create a `Root<SalesOrder>` appropriate for your goal.
 
-### 29.7. Chấm qua collection mà không JOIN
+### 29.7. Chaining dots across a collection without JOIN
 
-`customer.get(Customer_.orders).get(SalesOrder_.status)` không phải đường dẫn hợp lệ tới một thuộc tính đơn vì `orders` là collection. Dùng `ListJoin<Customer,SalesOrder>`.
+`customer.get(Customer_.orders).get(SalesOrder_.status)` is not a valid path to a singular attribute because `orders` is a collection. Use `ListJoin<Customer,SalesOrder>`.
 
-### 29.8. Dùng JOIN để fetch mà không kiểm tra fetch plan
+### 29.8. Using JOIN to fetch without checking the fetch plan
 
-`order.join(SalesOrder_.customer)` không tự tương đương `order.fetch(SalesOrder_.customer)`. JOIN cho truy vấn, FETCH cho tải association.
+`order.join(SalesOrder_.customer)` is not automatically equivalent to `order.fetch(SalesOrder_.customer)`. `JOIN` is for querying; `FETCH` is for loading associations.
 
-### 29.9. Cast Fetch sang Join
+### 29.9. Casting Fetch to Join
 
-Không portable. `Fetch` và `Join` có giao diện/contract khác nhau.
+Not portable. `Fetch` and `Join` have different interfaces/contracts.
 
-### 29.10. Tái sử dụng Root/Path giữa nhiều query
+### 29.10. Reusing Root/Path across multiple queries
 
-Path gắn với cây Criteria hiện tại. Tạo lại trong từng query để tránh reference lệch scope.
+Paths are bound to the current Criteria tree. Recreate them per query to avoid out-of-scope references.
 
-### 29.11. JOIN hai collection khiến kết quả bị nhân bản
+### 29.11. Joining two collections and multiplying results
 
-Metamodel typed không thay đổi cardinality. Query JOIN hai collection có thể tạo tích các phần tử; cần DISTINCT/EXISTS hoặc tách query theo grain.
+A typed metamodel does not change cardinality. A query joining two collections can produce a Cartesian product of elements; use `DISTINCT`/`EXISTS` or split queries by grain.
 
-### 29.12. Dùng cb.equal(..., null) thay vì isNull
+### 29.12. Using cb.equal(..., null) instead of isNull
 
-`NULL` có ngữ nghĩa đặc biệt. Dùng `cb.isNull(path)`/`cb.isNotNull(path)`.
+`NULL` has special semantics. Use `cb.isNull(path)`/`cb.isNotNull(path)`.
 
-### 29.13. Lấy Path<String> làm SELECT cho CriteriaQuery<Customer>
+### 29.13. Using Path<String> as SELECT for CriteriaQuery<Customer>
 
-Result type không khớp. Nếu muốn select email, dùng `CriteriaQuery<String>`; nếu muốn entity, select Root<Customer>.
+Result type mismatch. To select email, use `CriteriaQuery<String>`; to select the entity, select `Root<Customer>`.
 
-### 29.14. Bắt mọi field động bằng string từ user
+### 29.14. Accepting arbitrary dynamic fields from user strings
 
-Kết quả là query khó kiểm soát, có thể truy cập field không được phép. Dùng whitelist, typed filters và authentication/authorization rules.
+This yields uncontrolled queries that may access unauthorized fields. Use whitelists, typed filters, and authentication/authorization rules.
 
-### 29.15. Nghĩ static metamodel thay thế toàn bộ test
+### 29.15. Assuming the static metamodel replaces all tests
 
-Chưa đủ: provider version, DB schema, query semantics, indexes và transaction behavior vẫn cần integration tests.
+Not sufficient: provider versions, DB schemas, query semantics, indexes, and transaction behavior still require integration tests.
 
-### 29.16. Nhầm path tới association với SQL JOIN FETCH
+### 29.16. Confusing an association path with SQL JOIN FETCH
 
-`order.get(SalesOrder_.customer).get(Customer_.email)` diễn đạt điều hướng thuộc tính, không tự bảo đảm Customer association của các result entities được khởi tạo để sử dụng sau transaction.
+`order.get(SalesOrder_.customer).get(Customer_.email)` expresses attribute navigation, not guaranteed initialization of the `Customer` association on returned entities for post-transaction use.
 
-### 29.17. Dùng Path.getJavaType làm giá trị row
+### 29.17. Treating Path.getJavaType as a row value
 
-`getJavaType()` trả metadata kiểu, không trả nội dung `email` của một Customer cụ thể.
+`getJavaType()` returns type metadata, not the `email` content of a specific `Customer`.
 
-### 29.18. Dùng JPA static metamodel cũ sau khi refactor
+### 29.18. Using stale JPA static metamodels after refactoring
 
-Generated sources bị stale có thể khiến lỗi được phát hiện sai thời điểm hoặc không khớp runtime. Bảo đảm code generation chạy đúng trong build và không commit những file generated cũ tùy tiện.
+Stale generated sources can delay error detection or cause runtime mismatches. Ensure code generation runs properly in the build and avoid committing stale generated files carelessly.
 
-### 29.19. Bỏ qua alias và JOIN scope trong subquery
+### 29.19. Ignoring alias and JOIN scope in subqueries
 
-Root của subquery khác Root của query ngoài; cần tham chiếu theo correlation/association hợp lệ.
+A subquery's `Root` differs from the outer query's `Root`; reference it through valid correlations/associations.
 
-### 29.20. Cho rằng CriteriaBuilder.equal bắt mọi lỗi kiểu
+### 29.20. Assuming CriteriaBuilder.equal catches every type error
 
-Overload nhận Object có thể cho phép biểu thức không tương thích compile-time; vẫn cần kiểm tra logic và test.
+Overloads taking `Object` allow type-incompatible expressions at compile time; you still need logic checks and tests.
 
-## 30. Hướng dẫn kiểm thử query dùng Path typed
+## 30. Guide to testing queries using typed Paths
 
-Mặc dù static metamodel mang lại compile-time checking, integration test vẫn cần xác nhận truy vấn thực tế.
+Although the static metamodel brings compile-time checking, integration tests are still needed to verify actual queries.
 
-### 30.1. Test truy vấn thuộc tính đơn
+### 30.1. Testing basic attribute queries
 
-Tạo Customer có `email = "an@example.com"`. Chạy:
+Create a `Customer` with `email = "an@example.com"`. Run:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -2063,11 +2063,11 @@ cq.select(c)
 List<Customer> rows = em.createQuery(cq).getResultList();
 ```
 
-Kỳ vọng chỉ những Customer tương ứng được trả. Việc kết quả đúng phụ thuộc fixture và transaction isolation của test.
+Expect only matching `Customer` records to be returned. Correct results depend on test fixtures and transaction isolation.
 
-### 30.2. Test embedded path
+### 30.2. Testing embedded paths
 
-Tạo Customer có `address.city = "Đà Nẵng"` rồi kiểm tra:
+Create a `Customer` with `address.city = "Đà Nẵng"` and check:
 
 ```java
 cb.equal(
@@ -2076,31 +2076,31 @@ cb.equal(
 );
 ```
 
-Test với cả address khác city và trường hợp address null nếu mapping cho phép.
+Also test with addresses in other cities and with a null `address` if the mapping permits.
 
-### 30.3. Test Join collection
+### 30.3. Testing collection Joins
 
-Tạo một Customer có hai đơn PAID, một Customer có một đơn NEW. Query JOIN + `distinct(true)` phải trả đúng Customer khi lọc PAID.
+Create one `Customer` with two `PAID` orders and another `Customer` with one `NEW` order. A `JOIN` + `distinct(true)` query must return the right `Customer` when filtering for `PAID`.
 
-Nếu bỏ DISTINCT, test nên thể hiện hậu quả lặp parent theo join semantics nếu provider/selection tạo duplicate result rows.
+If `DISTINCT` is omitted, tests should demonstrate parent duplication under join semantics when the provider/selection produces duplicate result rows.
 
-### 30.4. Test typed metamodel sau khi đổi tên field
+### 30.4. Testing the typed metamodel after renaming a field
 
-Đổi tên `Customer.displayName` thành `Customer.fullName` trong mô hình giả định rồi sinh lại metamodel. Những query còn dùng `Customer_.displayName` phải được compiler phát hiện, giúp giảm lỗi runtime do refactor.
+Rename `Customer.displayName` to `Customer.fullName` in a sample model and regenerate the metamodel. Queries still referencing `Customer_.displayName` must be flagged by the compiler, reducing runtime errors from refactoring.
 
-### 30.5. Test trên provider/database mục tiêu
+### 30.5. Testing on the target provider/database
 
-In-memory DB hữu ích cho thử nhanh, nhưng query path, timezone, collation, NULL và SQL dialect có thể khác production. Với chức năng quan trọng, dùng integration test chạy provider và database tương thích production, quan sát SQL khi cần phân tích JOIN/implicit join.
+In-memory DBs are handy for quick checks, but query paths, timezones, collations, NULL handling, and SQL dialects can differ from production. For critical features, run integration tests on a production-compatible provider and database, inspecting SQL when analyzing `JOIN`/implicit joins.
 
-Các bước này là gợi ý thực hành cho người học; theo phạm vi STEP 4 của tác vụ soạn bài, không thực thi lượt Content QA hay build ở bước hiện tại.
+These steps are practice suggestions for learners; within the scope of STEP 4 of the lesson authoring task, no Content QA pass or build is executed at the current step.
 
-## 31. Bài tập có gợi ý
+## 31. Guided Exercises
 
-### Bài 1: Path cơ bản
+### Exercise 1: Basic Path
 
-**Đề:** Dùng Criteria API tìm Customer theo email.
+**Prompt:** Use Criteria API to find `Customer` by email.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 Root<Customer> c = cq.from(Customer.class);
@@ -2108,29 +2108,29 @@ Path<String> email = c.get(Customer_.email);
 cq.select(c).where(cb.equal(email, emailValue));
 ```
 
-### Bài 2: Tên cột khác tên field
+### Exercise 2: Column name differs from field name
 
-`Customer.email` ánh xạ `@Column(name = "email_address")`.
+`Customer.email` maps to `@Column(name = "email_address")`.
 
-**Câu hỏi:** Dùng `get("email_address")` hay `get(Customer_.email)`?
+**Question:** Use `get("email_address")` or `get(Customer_.email)`?
 
-**Gợi ý:** Criteria theo persistent attribute Java, dùng `get(Customer_.email)`.
+**Hint:** Criteria follows Java persistent attributes; use `get(Customer_.email)`.
 
-### Bài 3: String-based path có thực sự type-safe?
+### Exercise 3: Is a string-based path truly type-safe?
 
 ```java
 Path<Long> x = customer.<Long>get("email");
 ```
 
-**Câu hỏi:** Vì sao code có thể compile mà vẫn sai?
+**Question:** Why can this code compile and still be wrong?
 
-**Gợi ý:** Generic type của `get(String)` được caller khẳng định; metamodel thực tế không được compiler xác minh ở đây.
+**Hint:** The generic type on `get(String)` is asserted by the caller; the actual metamodel is not verified by the compiler here.
 
-### Bài 4: Embedded address
+### Exercise 4: Embedded address
 
-**Đề:** Lọc Customer có `address.city = "Huế"`.
+**Prompt:** Filter `Customer` where `address.city = "Huế"`.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 Path<String> city = customer
@@ -2139,11 +2139,11 @@ Path<String> city = customer
 cq.where(cb.equal(city, "Huế"));
 ```
 
-### Bài 5: ManyToOne
+### Exercise 5: ManyToOne
 
-**Đề:** Tìm SalesOrder theo email Customer.
+**Prompt:** Find `SalesOrder` by `Customer` email.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 Path<String> email = order
@@ -2152,13 +2152,13 @@ Path<String> email = order
 cq.where(cb.equal(email, requestedEmail));
 ```
 
-Hoặc JOIN tường minh tới Customer.
+Or use an explicit `JOIN` to `Customer`.
 
-### Bài 6: Collection path
+### Exercise 6: Collection path
 
-**Đề:** Tìm Customer có đơn PAID.
+**Prompt:** Find `Customer` entities with `PAID` orders.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 ListJoin<Customer, SalesOrder> orders =
@@ -2172,17 +2172,17 @@ cq.select(customer)
   ));
 ```
 
-### Bài 7: LEFT JOIN
+### Exercise 7: LEFT JOIN
 
-**Đề:** Truy vấn Customer và chỉ join đơn PAID nhưng vẫn giữ người không có đơn PAID.
+**Prompt:** Query `Customer` and join only `PAID` orders while still keeping customers without `PAID` orders.
 
-**Gợi ý:** `customer.join(Customer_.orders, JoinType.LEFT)` và `join.on(...)`; tránh đặt điều kiện status đơn thuần trong WHERE nếu muốn giữ parent không có child thỏa.
+**Hint:** `customer.join(Customer_.orders, JoinType.LEFT)` and `join.on(...)`; avoid placing a plain status filter in `WHERE` if you want to keep parents with no matching children.
 
-### Bài 8: GreaterThan BigDecimal
+### Exercise 8: GreaterThan BigDecimal
 
-**Đề:** Lấy đơn có `totalAmount >= 500000`.
+**Prompt:** Retrieve orders with `totalAmount >= 500000`.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 cb.greaterThanOrEqualTo(
@@ -2191,29 +2191,29 @@ cb.greaterThanOrEqualTo(
 );
 ```
 
-### Bài 9: Khoảng thời gian
+### Exercise 9: Time range
 
-**Đề:** Lọc đơn ở khoảng `[start, end)`.
+**Prompt:** Filter orders in the interval `[start, end)`.
 
-**Gợi ý:** Hai Predicate `cb.greaterThanOrEqualTo` và `cb.lessThan` trên `SalesOrder_.createdAt`.
+**Hint:** Two Predicates `cb.greaterThanOrEqualTo` and `cb.lessThan` on `SalesOrder_.createdAt`.
 
-### Bài 10: Dynamic filters
+### Exercise 10: Dynamic filters
 
-**Đề:** Có optional status, minAmount và startTime. Không có filter nào thì trả tối đa 100 đơn.
+**Prompt:** Optional `status`, `minAmount`, and `startTime`. If no filter is provided, return at most 100 orders.
 
-**Gợi ý:** Tạo `List<Predicate>`, thêm điều kiện khi input khác null, `cb.and(predicates.toArray(new Predicate[0]))` và `setMaxResults(100)`.
+**Hint:** Create a `List<Predicate>`, append conditions when inputs are non-null, use `cb.and(predicates.toArray(new Predicate[0]))` and `setMaxResults(100)`.
 
-### Bài 11: Dynamic ORDER BY an toàn
+### Exercise 11: Safe dynamic ORDER BY
 
-**Đề:** Client chỉ được chọn `createdAt` hoặc `totalAmount`.
+**Prompt:** Client may only choose `createdAt` or `totalAmount`.
 
-**Gợi ý:** Dùng switch/enum whitelist trả về Path typed; không lấy String field tùy ý từ client.
+**Hint:** Use a switch/enum whitelist returning a typed `Path`; never accept arbitrary field strings from the client.
 
-### Bài 12: Typed result
+### Exercise 12: Typed result
 
-**Đề:** Chỉ trả danh sách email Customer.
+**Prompt:** Return only the list of `Customer` emails.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 CriteriaQuery<String> cq =
@@ -2222,29 +2222,29 @@ Root<Customer> c = cq.from(Customer.class);
 cq.select(c.get(Customer_.email));
 ```
 
-### Bài 13: DTO
+### Exercise 13: DTO
 
-**Đề:** Trả `OrderSummary(id, customerName, amount)` không cần entity managed.
+**Prompt:** Return `OrderSummary(id, customerName, amount)` without managed entities.
 
-**Gợi ý:** Dùng `cb.construct` với `SalesOrder_.id`, `Customer_.displayName` và `SalesOrder_.totalAmount` sau JOIN.
+**Hint:** Use `cb.construct` with `SalesOrder_.id`, `Customer_.displayName`, and `SalesOrder_.totalAmount` after a `JOIN`.
 
-### Bài 14: COUNT theo status
+### Exercise 14: COUNT by status
 
-**Đề:** Đếm số SalesOrder mỗi trạng thái.
+**Prompt:** Count `SalesOrder` per status.
 
-**Gợi ý:** `cb.count(order)` kết hợp `groupBy(order.get(SalesOrder_.status))` và `CriteriaQuery<Tuple>`.
+**Hint:** `cb.count(order)` combined with `groupBy(order.get(SalesOrder_.status))` and `CriteriaQuery<Tuple>`.
 
-### Bài 15: Static metamodel sinh tự động
+### Exercise 15: Automatically generated static metamodel
 
-**Câu hỏi:** Nếu IDE báo `Customer_ cannot be resolved`, cần kiểm tra gì?
+**Question:** If the IDE reports `Customer_ cannot be resolved`, what should you check?
 
-**Gợi ý:** Annotation processor, generated source root, JPA namespace, provider version và compile classpath.
+**Hint:** Annotation processor, generated source root, JPA namespace, provider version, and compile classpath.
 
-### Bài 16: Truy cập metadata runtime
+### Exercise 16: Accessing runtime metadata
 
-**Đề:** Lấy kiểu Java của thuộc tính email trong mô hình Customer.
+**Prompt:** Get the Java type of the `email` attribute in the `Customer` model.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 EntityType<Customer> type =
@@ -2253,93 +2253,93 @@ Class<?> javaType =
     type.getSingularAttribute("email").getJavaType();
 ```
 
-### Bài 17: Fetch vs Join
+### Exercise 17: Fetch vs Join
 
-**Câu hỏi:** Dùng `order.fetch(SalesOrder_.customer)` có thể tiếp tục `.get(Customer_.email)` như Join chuẩn không?
+**Question:** After `order.fetch(SalesOrder_.customer)`, can you continue calling `.get(Customer_.email)` like on a standard `Join`?
 
-**Gợi ý:** Không xem Fetch là Join/Path; dùng `join` cho filter, `fetch` cho fetch plan.
+**Hint:** Do not treat `Fetch` as a `Join`/`Path`; use `join` for filtering and `fetch` for the fetch plan.
 
-### Bài 18: Reuse Path
+### Exercise 18: Reuse Path
 
-**Câu hỏi:** Có nên lưu `Path<String> email` thành singleton để dùng cho mọi request không?
+**Question:** Should `Path<String> email` be stored in a singleton and reused across all requests?
 
-**Gợi ý:** Không. Path phụ thuộc cấu trúc Criteria query đang build.
+**Hint:** No. A `Path` belongs to the Criteria query tree currently being built.
 
-### Bài 19: Type safety không tuyệt đối
+### Exercise 19: Type safety is not absolute
 
-**Đề:** Phân tích `cb.equal(customer.get(Customer_.email), 42)`.
+**Prompt:** Analyze `cb.equal(customer.get(Customer_.email), 42)`.
 
-**Gợi ý:** Một số overload CriteriaBuilder chấp nhận Object nên code có thể compile dù kiểu giá trị không phù hợp. Static metamodel không thay test.
+**Hint:** Some `CriteriaBuilder` overloads accept `Object`, so code can compile even with mismatched value types. Static metamodel does not replace tests.
 
-### Bài 20: Optional association
+### Exercise 20: Optional association
 
-**Đề:** Đơn hàng có thể thiếu Customer. Cần giữ các đơn không có Customer khi query.
+**Prompt:** Orders may lack a `Customer`. Orders without a `Customer` must be preserved when querying.
 
-**Gợi ý:** Xem `JoinType.LEFT` và predicate WHERE; chỉ LEFT JOIN chưa đủ nếu WHERE lọc theo Customer khiến null rows bị loại.
+**Hint:** Examine `JoinType.LEFT` and `WHERE` predicates; `LEFT JOIN` alone is not enough if `WHERE` filters on `Customer` and drops null rows.
 
-### Bài 21: Refactor persistent field
+### Exercise 21: Refactoring a persistent field
 
-**Đề:** Đổi `displayName` thành `fullName` nhưng giữ DB column `display_name`.
+**Prompt:** Rename `displayName` to `fullName` while keeping the DB column `display_name`.
 
-**Câu hỏi:** Criteria `Customer_.displayName` còn đúng không?
+**Question:** Is `Customer_.displayName` in Criteria still valid?
 
-**Gợi ý:** Phải sinh lại metamodel và dùng `Customer_.fullName`; tên column không quyết định tên Path.
+**Hint:** You must regenerate the metamodel and use `Customer_.fullName`; column names do not determine `Path` names.
 
-### Bài 22: Multi-tenant filter
+### Exercise 22: Multi-tenant filter
 
-**Đề:** Entity SalesOrder có `tenantId` và hệ thống nhiều tenant.
+**Prompt:** Entity `SalesOrder` has `tenantId` in a multi-tenant system.
 
-**Gợi ý:** Nếu mapping thật sự có thuộc tính này và generated metamodel tương ứng, thêm `cb.equal(order.get(SalesOrder_.tenantId), authorizedTenantId)` từ security context đã xác thực, không nhận tenantId tùy ý từ user.
+**Hint:** If the mapping genuinely has this attribute and its generated metamodel field, add `cb.equal(order.get(SalesOrder_.tenantId), authorizedTenantId)` from the authenticated security context rather than accepting an arbitrary `tenantId` from the user.
 
-## 32. Bảng tra cứu nhanh
+## 32. Quick Reference Table
 
-| Mục đích | Criteria API |
+| Purpose | Criteria API |
 |---|---|
-| Tạo builder | `em.getCriteriaBuilder()` |
-| Khai báo SELECT Customer | `cb.createQuery(Customer.class)` |
+| Create builder | `em.getCriteriaBuilder()` |
+| Declare SELECT Customer | `cb.createQuery(Customer.class)` |
 | Root Customer | `cq.from(Customer.class)` |
-| Basic path theo String | `c.get("email")` |
-| Basic path có kiểu | `c.get(Customer_.email)` |
+| Basic path by String | `c.get("email")` |
+| Typed basic path | `c.get(Customer_.email)` |
 | Embedded path | `c.get(Customer_.address).get(Address_.city)` |
 | Singular association path | `o.get(SalesOrder_.customer).get(Customer_.email)` |
 | Join ManyToOne | `o.join(SalesOrder_.customer)` |
 | Join List collection | `c.join(Customer_.orders)` |
 | LEFT JOIN | `c.join(Customer_.orders, JoinType.LEFT)` |
-| Điều kiện trên JOIN | `join.on(predicate)` |
-| So sánh bằng | `cb.equal(path, value)` |
-| So sánh lớn hơn | `cb.greaterThan(path, value)` |
+| Condition on JOIN | `join.on(predicate)` |
+| Equality comparison | `cb.equal(path, value)` |
+| Greater-than comparison | `cb.greaterThan(path, value)` |
 | Null | `cb.isNull(path)` |
-| Chuỗi LIKE | `cb.like(path, pattern)` |
+| String LIKE | `cb.like(path, pattern)` |
 | AND | `cb.and(predicates...)` |
 | OR | `cb.or(predicates...)` |
 | ORDER BY | `cq.orderBy(cb.desc(path))` |
-| Chọn attribute | `cq.select(path)` với đúng result type |
-| DISTINCT parent sau JOIN | `cq.distinct(true)` |
+| Select attribute | `cq.select(path)` with matching result type |
+| DISTINCT parent after JOIN | `cq.distinct(true)` |
 | DTO projection | `cb.construct(Dto.class, selections...)` |
 | Count | `cb.count(rootOrPath)` |
 | Count distinct | `cb.countDistinct(expression)` |
 | Grouping | `cq.groupBy(path)` |
 | Runtime metamodel | `em.getMetamodel()` |
-| Java type của Path | `path.getJavaType()` |
+| Path Java type | `path.getJavaType()` |
 | Type-safe metadata | `Customer_.email` |
 
-## 33. Tổng kết
+## 33. Summary
 
-Khi học Criteria API, hãy nhớ những điều sau:
+When working with Criteria API, keep these points in mind:
 
-1. **`Root<T>` là điểm bắt đầu từ entity**, còn **`Path<Y>` là đường dẫn tới thuộc tính kiểu `Y`** trong cây truy vấn.
-2. `Path` là **biểu thức của truy vấn**, không phải Java value đọc từ một entity instance.
-3. **`get("attributeName")`** tiện cho truy vấn động nhưng tên thuộc tính và kiểu generic có thể sai mà compiler không phát hiện.
-4. **`get(Entity_.attribute)`** dùng **static metamodel** để tham chiếu thuộc tính theo Java symbol có kiểu và giúp refactor an toàn hơn.
-5. Static metamodel thường do **annotation processor sinh ra**; không nên tự chỉnh generated code. Đồng bộ namespace `jakarta`/`javax` và phiên bản provider.
-6. Với thuộc tính `@Embedded` và association đơn, có thể **chaining Path.get(...)** theo mô hình entity.
-7. Với collection-valued association, muốn lọc theo thuộc tính phần tử phải dùng **`Join`/`ListJoin`/`SetJoin`/`MapJoin`** thích hợp, không điều hướng collection như một object đơn.
-8. **`Join` và `Fetch` khác nhau**: một cái giúp diễn đạt liên kết/điều kiện truy vấn, cái kia điều chỉnh fetch plan.
-9. **`Path<T>` có thể đưa vào CriteriaBuilder** để tạo predicate, order, group hoặc selection khi kiểu tương thích.
-10. **Static metamodel không đảm bảo mọi lỗi logic/SQL bị bắt ở compile time**; các API như `equal(Expression<?>, Object)` vẫn cần kiểm tra kiểu, provider và integration test.
-11. Với query động, **whitelist tên field**, tái sử dụng Path/Join trong cùng query và không truyền thẳng tên field từ user.
-12. Query typed không miễn nhiễm với N+1, JOIN duplication, incorrect NULL semantics hay stale persistence context; vẫn cần hiểu SQL và model.
-13. Khi chỉ cần vài field, dùng **Tuple/DTO projection** thay vì tải entity graph không cần thiết.
-14. Không tái sử dụng Root/Path của một CriteriaQuery sang query khác; mọi node thuộc cấu trúc query đang xây dựng.
+1. **`Root<T>` is the entity starting point**, while **`Path<Y>` is the path to an attribute of type `Y`** in the query tree.
+2. `Path` is a **query expression**, not a Java value read from an entity instance.
+3. **`get("attributeName")`** is convenient for dynamic queries, but attribute names and generic types can be wrong without compiler detection.
+4. **`get(Entity_.attribute)`** uses the **static metamodel** to reference attributes via typed Java symbols and enables safer refactoring.
+5. The static metamodel is typically **generated by an annotation processor**; do not edit generated code directly. Keep the `jakarta`/`javax` namespace and provider versions aligned.
+6. For `@Embedded` attributes and singular associations, you can **chain `Path.get(...)`** according to the entity model.
+7. For collection-valued associations, filtering by element attributes requires using the appropriate **`Join`/`ListJoin`/`SetJoin`/`MapJoin`**, rather than navigating the collection like a single object.
+8. **`Join` and `Fetch` differ**: one expresses query joins and conditions, while the other adjusts the fetch plan.
+9. **`Path<T>` can be passed into `CriteriaBuilder`** to construct predicates, ordering, grouping, or selections when types match.
+10. **The static metamodel does not guarantee all logic/SQL errors are caught at compile time**; APIs such as `equal(Expression<?>, Object)` still require type discipline, provider checks, and integration tests.
+11. For dynamic queries, **whitelist field names**, reuse `Path`/`Join` within the same query, and never pass raw field names from users directly.
+12. Typed queries are not immune to N+1, JOIN duplication, incorrect NULL semantics, or stale persistence contexts; understanding SQL and the domain model remains essential.
+13. When only a few fields are needed, use **Tuple/DTO projections** instead of loading unnecessary entity graphs.
+14. Never reuse a `Root`/`Path` from one `CriteriaQuery` in another; every node belongs to the query structure currently under construction.
 
-**Kết luận:** `Path<T>` là chiếc cầu nối giữa mô hình entity Java và những biểu thức Criteria API, còn **static metamodel** đưa tên thuộc tính và kiểu dữ liệu vào mã Java có thể được trình biên dịch kiểm tra. Thay vì phụ thuộc vào chuỗi `"email"`, `"address"` hay `"totalAmount"` rải rác, bạn có thể viết những truy vấn có cấu trúc như `customer.get(Customer_.address).get(Address_.city)` hoặc `order.get(SalesOrder_.totalAmount)`, giảm sai sót khi refactor và xây bộ lọc động an toàn hơn. Hãy kết hợp đường dẫn có kiểu với JOIN đúng quan hệ, điều kiện có ngữ nghĩa rõ ràng và kiểm thử trên provider/database thật để Criteria API trở thành công cụ truy vấn mạnh, dễ bảo trì trong ứng dụng JPA.
+**Conclusion:** `Path<T>` bridges the Java entity model and Criteria API expressions, while the **static metamodel** brings attribute names and data types into compiler-checkable Java code. Instead of relying on scattered strings like `"email"`, `"address"`, or `"totalAmount"`, you can write structured queries such as `customer.get(Customer_.address).get(Address_.city)` or `order.get(SalesOrder_.totalAmount)`, reducing refactoring errors and building dynamic filters more safely. Combine typed paths with proper relationship JOINs, semantically sound predicates, and tests against a real provider/database to make Criteria API a robust and maintainable querying tool in JPA applications.

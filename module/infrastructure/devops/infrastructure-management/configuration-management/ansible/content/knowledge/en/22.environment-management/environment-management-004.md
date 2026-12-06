@@ -1,46 +1,46 @@
-# Phân tách bí mật và quyền truy cập theo môi trường trong Ansible
+# Segregating Secrets and Access Permissions by Environment in Ansible
 
-Một tổ chức thường vận hành cùng ứng dụng trên nhiều môi trường: **development (`dev`)**, **staging** và **production (`prod`)**. Chúng có thể dùng chung playbook và role Ansible, nhưng không nên dùng chung mật khẩu cơ sở dữ liệu, token dịch vụ, tài khoản SSH hay quyền chạy thay đổi. Nếu người chỉ có nhiệm vụ triển khai ở `dev` vẫn có thể giải mã secret và đăng nhập máy `prod`, một sai sót trong playbook hoặc pipeline có thể vượt khỏi phạm vi cho phép.
+An organization typically runs the same application across multiple environments: **development (`dev`)**, **staging**, and **production (`prod`)**. They can share Ansible playbooks and roles, but they must not share database passwords, service tokens, SSH accounts, or permission to execute changes. If someone whose job is only to deploy to `dev` can still decrypt `prod` secrets and log into `prod` hosts, a mistake in a playbook or pipeline can exceed its intended boundary.
 
-Trong chương **Quản lý môi trường** của mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, bài này hướng dẫn phân tách bí mật và quyền truy cập khi dùng inventory, playbook, roles, biến Jinja2 và Ansible Vault để cấu hình nhiều máy một cách nhất quán. Trọng tâm không chỉ nằm ở cấu trúc thư mục, mà ở việc xác định **ai được đọc bí mật nào, ai được kết nối máy nào và ai được phép triển khai vào môi trường nào**.
+In the **Environment Management** chapter of module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, this lesson guides you through segregating secrets and access permissions when using inventories, playbooks, roles, Jinja2 variables, and Ansible Vault to configure multiple machines consistently. The focus is not only on directory layout, but on defining **who can read which secrets, who can connect to which machines, and who is allowed to deploy to which environment**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách inventory và các tệp biến dành riêng cho từng môi trường trong khi vẫn tái sử dụng role.
-- Dùng Ansible Vault với nguồn mật khẩu khác nhau cho `dev`, `staging`, `prod`.
-- Thiết kế quyền SSH/`become`, quyền CI/CD, cơ chế phê duyệt và quyền truy cập secret theo nguyên tắc tối thiểu.
-- Nhận ra giới hạn của `--limit`, tag, tên biến môi trường, vault ID và `no_log`.
-- Thực hiện một quy trình thử nghiệm, triển khai và thu hồi quyền mà không phát tán bí mật sang môi trường khác.
+- Separate inventories and environment-specific variable files while still reusing roles.
+- Use Ansible Vault with distinct password sources for `dev`, `staging`, and `prod`.
+- Design SSH/`become` privileges, CI/CD permissions, approval mechanisms, and secret access following least privilege.
+- Recognize the limits of `--limit`, tags, environment variable names, vault IDs, and `no_log`.
+- Execute a testing, deployment, and access-revocation workflow without leaking secrets to other environments.
 
-## 1. Cần tách những lớp nào?
+## 1. Which Layers Need to Be Separated?
 
-**Phân tách môi trường** không phải chỉ tạo ba file `inventory.ini`. Một đợt triển khai còn có danh tính người chạy, secret, kết nối, phạm vi máy, quyền nâng cấp và hệ thống lưu nhật ký.
+**Environment separation** is not just creating three `inventory.ini` files. A deployment also involves caller identity, secrets, connectivity, host scope, privilege escalation, and logging systems.
 
-| Lớp kiểm soát | Dev | Staging | Production |
+| Control Layer | Dev | Staging | Production |
 | --- | --- | --- | --- |
-| Inventory | Host và group của dev | Host và group của staging | Host và group của prod |
-| Biến cấu hình | URL, endpoint, feature flags của dev | Dữ liệu kiểm thử gần production | Endpoint và policy production |
-| Secret ứng dụng | Token/tài khoản dev | Token/tài khoản staging | Token/tài khoản prod riêng |
-| Mật khẩu Ansible Vault | Khóa giải mã dev | Khóa giải mã staging | Khóa giải mã prod riêng |
-| Danh tính kết nối | Tài khoản/khóa SSH của dev | Danh tính staging | Danh tính prod, quyền hạn chặt chẽ hơn |
-| Quyền CI/CD | Chạy theo quyền dự án dev | Nhóm kiểm thử/phát hành | Người/nhóm được cấp quyền, có kiểm duyệt |
-| Nhật ký và artifact | Quản lý theo dữ liệu dev | Quản lý theo staging | Hạn chế truy cập và lưu giữ theo chính sách prod |
+| Inventory | Dev hosts and groups | Staging hosts and groups | Prod hosts and groups |
+| Config variables | Dev URLs, endpoints, feature flags | Test data close to production | Production endpoints and policies |
+| Application secrets | Dev tokens/accounts | Staging tokens/accounts | Dedicated prod tokens/accounts |
+| Ansible Vault password | Dev decryption key | Staging decryption key | Dedicated prod decryption key |
+| Connection identity | Dev SSH account/keys | Staging identity | Prod identity, stricter permissions |
+| CI/CD permissions | Runs under dev project permissions | QA/release team | Authorized individuals/teams, with approvals |
+| Logs and artifacts | Managed under dev data rules | Managed under staging rules | Restricted access and retention per prod policy |
 
-Mục tiêu thực tế là: **quyền được cấp cho dev không tự động cho phép người đó đọc hoặc thay đổi prod**. Điều này cần được bảo đảm ở nhiều lớp độc lập, gồm kho bí mật, tài khoản máy đích, mạng, hệ thống CI và quản trị quyền của tổ chức.
+The practical goal is: **permissions granted for dev do not automatically allow a person to read or modify prod**. This must be enforced across multiple independent layers, including the secret store, target host accounts, network, CI system, and organizational access governance.
 
-### Ba quyền khác nhau cần phân biệt
+### Three Distinct Permissions to Distinguish
 
-1. **Quyền đọc repository:** xem được playbook, role và các tệp Vault đã mã hóa.
-2. **Quyền giải mã bí mật:** có mật khẩu Vault hoặc quyền lấy secret từ kho bí mật phù hợp.
-3. **Quyền thay đổi máy đích:** có kết nối hợp lệ, quyền máy chủ/`become` và quyền chạy pipeline.
+1. **Repository read access:** ability to view playbooks, roles, and encrypted Vault files.
+2. **Secret decryption access:** holding the Vault password or permission to fetch secrets from the appropriate secret store.
+3. **Target modification access:** having valid connectivity, host/`become` privileges, and permission to run the pipeline.
 
-Một người có thể đọc repository mà **không** có quyền giải mã prod. Tương tự, sở hữu mật khẩu Vault **không mặc nhiên** cho phép SSH đến máy prod; hai quyền này khác nhau. Tuy nhiên, nếu người đó vừa có secret, vừa có danh tính kết nối đủ mạnh, rủi ro sẽ tăng lên đáng kể.
+A person may read the repository while **not** having permission to decrypt prod. Likewise, possessing a Vault password **does not inherently** allow SSHing to prod hosts; these are separate permissions. However, if a person holds both the secret and a strong connection identity, the risk increases significantly.
 
-Ansible Vault mã hóa dữ liệu lưu trữ, **không phải hệ thống quản lý danh tính và phân quyền (IAM)**. Các nhãn `dev`/`prod` trong vault ID không thay thế quyền hạn của Git, CI, SSH hoặc secret manager.
+Ansible Vault encrypts data at rest, **it is not an identity and access management (IAM) system**. The `dev`/`prod` labels in vault IDs do not replace Git, CI, SSH, or secret manager permissions.
 
-## 2. Mô hình thư mục dùng chung mã, tách dữ liệu
+## 2. Directory Pattern for Shared Code, Separate Data
 
-Đối với một dự án tương đối nhỏ, có thể giữ chung role và playbook nhưng chia inventory thành các thư mục riêng:
+For a relatively small project, you can keep shared roles and playbooks while splitting inventories into dedicated directories:
 
 ```text
 ansible-project/
@@ -49,20 +49,20 @@ ansible-project/
 │   │   ├── hosts.yml
 │   │   └── group_vars/
 │   │       └── all/
-│   │           ├── common.yml     # Không chứa bí mật
-│   │           └── vault.yml      # Đã mã hóa với mật khẩu dev
+│   │           ├── common.yml     # No secrets
+│   │           └── vault.yml      # Encrypted with dev password
 │   ├── staging/
 │   │   ├── hosts.yml
 │   │   └── group_vars/
 │   │       └── all/
 │   │           ├── common.yml
-│   │           └── vault.yml      # Đã mã hóa với mật khẩu staging
+│   │           └── vault.yml      # Encrypted with staging password
 │   └── prod/
 │       ├── hosts.yml
 │       └── group_vars/
 │           └── all/
 │               ├── common.yml
-│               └── vault.yml      # Đã mã hóa với mật khẩu prod
+│               └── vault.yml      # Encrypted with prod password
 ├── roles/
 │   └── example_app/
 │       ├── tasks/main.yml
@@ -70,11 +70,11 @@ ansible-project/
 └── site.yml
 ```
 
-Khi chạy với một inventory nguồn, Ansible có thể nạp các biến trong `group_vars/` cạnh inventory đó. Nhờ vậy cùng tên biến `app_db_password` có giá trị khác nhau giữa dev và prod mà **role không cần chứa câu lệnh đọc một file bí mật cố định**.
+When run against a single inventory source, Ansible loads variables from `group_vars/` alongside that inventory. As a result, the same `app_db_password` variable holds different values between dev and prod without **the role needing hardcoded statements to read a specific secret file**.
 
-Chú ý: đường dẫn `group_vars/all/` ở đây thuộc **thư mục inventory của từng môi trường**. Không đặt chung `prod` secrets vào một `group_vars/all` toàn dự án nếu mục tiêu là chỉ nạp chúng khi chọn prod. Không cung cấp đồng thời nhiều inventory môi trường trong một lần chạy trừ khi có thiết kế và lý do rõ ràng; biến và nhóm cùng tên có thể kết hợp theo cách ngoài ý muốn.
+Note: the `group_vars/all/` path here belongs to **each environment's inventory directory**. Do not put `prod` secrets into a project-wide `group_vars/all` if the goal is to load them only when prod is selected. Never supply multiple environment inventories at once in a single run unless intentionally designed with clear justification; identically named variables and groups can merge unexpectedly.
 
-### 2.1. Inventory của từng môi trường
+### 2.1. Per-Environment Inventory
 
 **`inventories/dev/hosts.yml`**
 
@@ -102,11 +102,11 @@ all:
           ansible_host: 198.51.100.22
 ```
 
-Các địa chỉ trên thuộc các dải IP dành cho tài liệu, không phải máy chủ thực. Inventory staging được tổ chức tương tự với host staging riêng.
+These addresses come from IP blocks reserved for documentation, not real servers. The staging inventory is organized similarly with dedicated staging hosts.
 
-Cùng group `app` giúp playbook dùng `hosts: app` ở mọi môi trường. Người chạy lựa chọn **duy nhất một inventory** tương ứng với môi trường đích. Việc phân tách inventory làm giảm nhầm lẫn, nhưng **không tự ngăn** một người có đủ quyền chọn nhầm hoặc cố ý chọn inventory khác.
+Sharing the `app` group allows the playbook to use `hosts: app` across all environments. The operator selects **exactly one inventory** corresponding to the target environment. Separating inventories reduces mistakes, but **does not by itself prevent** someone with sufficient permissions from picking the wrong inventory or deliberately selecting another one.
 
-### 2.2. Tách cấu hình thông thường khỏi secret
+### 2.2. Separating Regular Configuration from Secrets
 
 **`inventories/dev/group_vars/all/common.yml`**
 
@@ -128,9 +128,9 @@ app_db_host: db.prod.example.org
 app_db_user: example_app_prod
 ```
 
-Những giá trị trên chỉ là minh họa; nếu tên user, host hoặc URL trong tổ chức cũng được phân loại nhạy cảm, phải bảo vệ chúng theo chính sách. Giá trị `deployment_env` giúp kiểm tra và hiển thị bối cảnh vận hành; **nó không phải chứng thực bảo mật** vì người chạy có thể ghi đè biến bằng cơ chế ưu tiên biến của Ansible.
+These values are illustrative only; if usernames, hostnames, or URLs in your organization are also classified as sensitive, protect them according to policy. The `deployment_env` value helps verify and display operational context; **it is not a security credential** because callers can override variables using Ansible's variable precedence mechanism.
 
-**`inventories/dev/group_vars/all/vault.yml`**, ở dạng bản rõ *chỉ khi đang chỉnh sửa trước khi mã hóa*, có thể chứa:
+**`inventories/dev/group_vars/all/vault.yml`**, in plaintext *only while editing prior to encryption*, might contain:
 
 ```yaml
 ---
@@ -138,88 +138,88 @@ app_db_password: "example-dev-value-only"
 app_api_token: "example-dev-token-only"
 ```
 
-Với production, nội dung tương ứng phải là **secret production riêng**, không tái sử dụng giá trị dev. Các chuỗi trên là dữ liệu giả phục vụ bài học.
+For production, the corresponding content must be **dedicated production secrets**, never reusing dev values. The strings above are dummy data for learning purposes.
 
-Nguyên tắc tách cấu hình:
+Configuration separation principles:
 
-- Đưa biến ít nhạy cảm, cần review thường xuyên vào `common.yml`.
-- Đưa bí mật vào `vault.yml` đã mã hóa hoặc lấy lúc chạy từ secret manager.
-- Giữ cùng **tên biến đầu vào** cho role, nhưng thay đổi **giá trị** theo môi trường.
-- Không đặt secret thật ở `roles/example_app/defaults/main.yml` hoặc commit chúng dưới dạng plaintext.
+- Put low-sensitivity variables needing frequent review into `common.yml`.
+- Put secrets into an encrypted `vault.yml` or fetch them at runtime from a secret manager.
+- Keep the same **input variable names** for the role, changing only the **values** per environment.
+- Never place real secrets in `roles/example_app/defaults/main.yml` or commit them in plaintext.
 
-## 3. Mã hóa dữ liệu lưu trữ bằng mật khẩu Vault riêng
+## 3. Encrypting Data at Rest with Separate Vault Passwords
 
-Ansible Vault hỗ trợ mã hóa toàn bộ file hoặc từng giá trị. Trong ví dụ này, mỗi môi trường có một file `vault.yml` được mã hóa toàn bộ bằng mật khẩu độc lập.
+Ansible Vault supports encrypting entire files or individual values. In this example, each environment has a `vault.yml` file encrypted as a whole with an independent password.
 
-### 3.1. Tạo tệp Vault theo môi trường
+### 3.1. Creating Vault Files per Environment
 
-Trong thư mục dự án đã tạo các thư mục cha:
+From the project directory with parent folders already created:
 
 ```bash
-# Chỉ nhập secret giả hoặc secret được cấp hợp lệ cho môi trường dev
+# Enter only dummy secrets or secrets legitimately provisioned for dev
 ansible-vault create \
   --vault-id dev@prompt \
   inventories/dev/group_vars/all/vault.yml
 
-# Tạo file riêng với mật khẩu staging độc lập
+# Create a separate file with an independent staging password
 ansible-vault create \
   --vault-id staging@prompt \
   inventories/staging/group_vars/all/vault.yml
 
-# Tạo file riêng với mật khẩu production độc lập
+# Create a separate file with an independent production password
 ansible-vault create \
   --vault-id prod@prompt \
   inventories/prod/group_vars/all/vault.yml
 ```
 
-`create` mở editor để nhập nội dung và lưu phiên bản mã hóa. Ví dụ các dòng shell trên dùng dấu `\` để xuống dòng theo cách viết của shell Unix; trên PowerShell bạn có thể đặt mỗi lệnh trên **một dòng**, không dùng dấu `\` để nối lệnh.
+`create` opens an editor to enter content and saves an encrypted version. The shell examples above use `\` for line continuation in Unix shells; in PowerShell, write each command on **a single line** without using `\` to continue lines.
 
-Sau đó đọc/chỉnh sửa file qua Vault khi thật sự có quyền:
+Afterward, read or edit the file via Vault only when authorized:
 
 ```bash
 ansible-vault view --vault-id dev@prompt inventories/dev/group_vars/all/vault.yml
 ansible-vault edit --vault-id dev@prompt inventories/dev/group_vars/all/vault.yml
 ```
 
-`view` hiển thị bản rõ trong terminal; tránh thực hiện khi terminal bị ghi lại hoặc chia sẻ. Editor cũng có thể sinh file tạm/swap hoặc bản sao, nên cần kiểm soát môi trường chỉnh sửa.
+`view` displays plaintext in the terminal; avoid running it when the terminal is being recorded or shared. Editors may also create temporary/swap files or copies, so the editing environment must be controlled.
 
-### 3.2. Vault ID là nhãn, mật khẩu mới là bí mật
+### 3.2. Vault ID Is a Label, the Password Is the Secret
 
-Một file Vault có thể có header tương tự:
+A Vault file may have a header similar to:
 
 ```text
 $ANSIBLE_VAULT;1.2;AES256;prod
-<nội dung mã hóa đã lược bỏ>
+<encrypted content omitted>
 ```
 
-`prod` là **nhãn vault ID** giúp Ansible xác định nguồn mật khẩu phù hợp khi chạy, chứ không phải bằng chứng người dùng được phân quyền production. Mặc định, hành vi thử các nguồn mật khẩu có thể cho phép thử cả mật khẩu từ nhãn khác. Có thể cấu hình `vault_id_match = True` trong phần `[defaults]` của `ansible.cfg` để yêu cầu nhãn khớp khi lựa chọn nguồn mật khẩu:
+`prod` is a **vault ID label** that helps Ansible identify the right password source at runtime, not proof that the user is authorized for production. By default, password matching behavior may try passwords from other labels as well. You can configure `vault_id_match = True` under `[defaults]` in `ansible.cfg` to require label matching when selecting a password source:
 
 ```ini
 [defaults]
 vault_id_match = True
 ```
 
-Thiết lập này là một lớp kiểm tra vận hành để giảm nhầm nguồn mật khẩu, **không phải hàng rào bảo mật**: người có mật khẩu thực sự vẫn có thể tìm cách giải mã dữ liệu nếu họ kiểm soát môi trường giải mã. Muốn tách quyền, phải dùng **mật khẩu khác nhau**, bảo vệ cách cấp phát chúng và quản lý quyền truy cập.
+This setting is an operational check to reduce choosing the wrong password source, **not a security boundary**: someone holding the actual password can still decrypt the data if they control a decryption environment. To segregate permissions, you must use **different passwords**, protect how they are provisioned, and manage access rights.
 
-| Thực hành | Tác dụng | Giới hạn |
+| Practice | Benefit | Limitation |
 | --- | --- | --- |
-| Mỗi môi trường một mật khẩu Vault | Giảm phạm vi dữ liệu bị lộ nếu mất một mật khẩu | Không bảo vệ file đã giải mã trong lúc chạy |
-| Vault ID `dev`, `staging`, `prod` | Dễ nhận diện nguồn mật khẩu | Không xác thực người dùng hay thay thế IAM |
-| Chỉ cấp mật khẩu prod cho job prod | Giảm người và tiến trình có thể giải mã prod | Phải kiểm soát ai sửa được job/pipeline |
-| Giữ mật khẩu bên ngoài Git | Người đọc repo không đồng thời có khóa | Secret store/runner vẫn phải được bảo vệ |
-| Hạn chế quyền đọc và thời hạn cấp secret | Giảm bề mặt tiếp cận | Cần quy trình thu hồi, giám sát và kiểm toán |
+| One Vault password per environment | Reduces scope of exposed data if one password leaks | Does not protect decrypted data in flight/at runtime |
+| Vault IDs `dev`, `staging`, `prod` | Easy identification of password sources | Does not authenticate users or replace IAM |
+| Provision prod password only to prod jobs | Limits people and processes able to decrypt prod | Must control who can edit jobs/pipelines |
+| Keep passwords outside Git | Repo readers do not simultaneously hold keys | Secret store/runner must still be protected |
+| Restrict read access and secret lifetimes | Reduces exposure surface | Requires revocation, monitoring, and auditing processes |
 
-Không nên lưu các mật khẩu Vault bên cạnh ciphertext, trong `group_vars`, Git history, biến môi trường bị in ra log hoặc tham số CLI hiển thị trong process list. Với CI, một secret manager hoặc cơ chế secret được nền tảng CI bảo vệ có thể cung cấp mật khẩu tạm cho runner đã được cấp quyền.
+Never store Vault passwords alongside ciphertext, in `group_vars`, Git history, environment variables printed to logs, or CLI arguments visible in process lists. In CI, a secret manager or CI-protected secret mechanism can provide short-lived passwords to authorized runners.
 
-## 4. Mã dùng chung, bí mật tách riêng: ví dụ role
+## 4. Shared Code, Separate Secrets: Role Example
 
-Giả sử role `example_app` cấu hình file môi trường cho một dịch vụ. Cùng một code ở mọi môi trường, nhưng dữ liệu nhận qua `group_vars` của inventory được chọn.
+Suppose the `example_app` role configures an environment file for a service. The same code runs across all environments, receiving data from `group_vars` of the selected inventory.
 
 **`site.yml`**
 
 ```yaml
 ---
-- name: Quản lý cấu hình ứng dụng
+- name: Manage application configuration
   hosts: app
   gather_facts: true
   become: true
@@ -232,7 +232,7 @@ Giả sử role `example_app` cấu hình file môi trường cho một dịch v
 
 ```yaml
 ---
-- name: Kiểm tra biến cần thiết đã được cung cấp
+- name: Verify required variables are provided
   ansible.builtin.assert:
     that:
       - deployment_env is defined
@@ -240,10 +240,10 @@ Giả sử role `example_app` cấu hình file môi trường cho một dịch v
       - app_db_password is defined
       - app_db_password | length > 0
       - app_db_host is defined
-    fail_msg: "Thiếu cấu hình môi trường hoặc bí mật ứng dụng"
+    fail_msg: "Missing environment configuration or application secrets"
   no_log: true
 
-- name: Tạo thư mục cấu hình ví dụ
+- name: Create example configuration directory
   ansible.builtin.file:
     path: /etc/example-app
     state: directory
@@ -251,7 +251,7 @@ Giả sử role `example_app` cấu hình file môi trường cho một dịch v
     group: root
     mode: "0700"
 
-- name: Ghi file cấu hình ứng dụng chứa bí mật
+- name: Write application configuration file containing secrets
   ansible.builtin.template:
     src: app.env.j2
     dest: /etc/example-app/app.env
@@ -272,91 +272,91 @@ APP_DB_USER={{ app_db_user }}
 APP_DB_PASSWORD={{ app_db_password }}
 ```
 
-Đoạn này minh họa đường đi của biến, không phải một mẫu ứng dụng hoàn chỉnh. File `/etc/example-app/app.env` chứa **bản rõ** trên máy đích sau khi render. Cần điều chỉnh quyền file và thư mục theo user chạy ứng dụng thực tế; ví dụ `root:root` và `0600` phù hợp với một file chỉ được đọc bởi root nhưng có thể **không phù hợp** nếu ứng dụng chạy dưới tài khoản không có quyền đọc. Hơn nữa, nếu giá trị chứa ký tự đặc biệt hoặc dấu xuống dòng, cần thiết kế cách encode/escape thích hợp cho định dạng file cấu hình mà ứng dụng sử dụng.
+This snippet illustrates variable flow, not a complete production application template. `/etc/example-app/app.env` holds **plaintext** on the target machine after rendering. Adjust file and directory ownership/permissions for the actual account running the application; for instance, `root:root` and `0600` work when only root reads the file, but **will not work** if the application runs under an unprivileged account lacking read access. Furthermore, if values contain special characters or newlines, implement proper encoding/escaping for the configuration file format used by the application.
 
-`no_log: true` và `diff: false` giúp giảm rủi ro xuất secret qua kết quả task và diff. Chúng không mã hóa bản rõ trên managed node, không chặn mọi callback tùy biến, không bảo vệ file backup và cũng không thay thế quyền filesystem.
+`no_log: true` and `diff: false` help reduce the risk of leaking secrets via task results and diffs. They do not encrypt plaintext on the managed node, do not block every custom callback plugin, do not protect backup files, and do not replace filesystem permissions.
 
-**Điểm thiết kế:** role dùng cùng các biến `app_db_host`, `app_db_user`, `app_db_password` cho ba môi trường. Role không chứa nhánh `if env == prod` để tự đi lấy khóa prod, và không tự nhận quyền truy cập production.
+**Design point:** the role uses the same `app_db_host`, `app_db_user`, and `app_db_password` variables across all three environments. The role contains no `if env == prod` branch to fetch prod keys on its own, and does not grant itself production access.
 
-## 5. Quyền truy cập cần tách theo môi trường ra sao?
+## 5. How Should Permissions Be Separated by Environment?
 
-### 5.1. Quyền giải mã và kho bí mật
+### 5.1. Decryption and Secret Store Permissions
 
-Quyền xem Git không đồng nghĩa với quyền xem mật khẩu prod. Có thể tham khảo mô hình:
+Git read access does not equate to prod password access. Consider this reference model:
 
-| Vai trò | Vault dev | Vault staging | Vault prod | Quyền triển khai production |
+| Role | Dev Vault | Staging Vault | Prod Vault | Production Deploy Permission |
 | --- | --- | --- | --- | --- |
-| Lập trình viên ứng dụng | Có khi cần | Theo nhóm được giao | Không mặc định | Không |
-| Nhân sự QA | Theo nhu cầu | Có khi cần | Không mặc định | Không |
-| Nhân sự vận hành production | Theo nhu cầu | Theo nhu cầu | Có theo nhiệm vụ | Theo phê duyệt/chính sách |
-| Runner CI dev | Có | Không | Không | Không |
-| Runner CI staging | Không | Có | Không | Không |
-| Runner CI prod | Không | Không | Có trong phạm vi job | Có theo pipeline được phê duyệt |
+| Application developer | When needed | Per assigned team | Not by default | No |
+| QA engineer | As needed | When needed | Not by default | No |
+| Production operations | As needed | As needed | Per job duties | Per approval/policy |
+| Dev CI runner | Yes | No | No | No |
+| Staging CI runner | No | Yes | No | No |
+| Prod CI runner | No | No | Within job scope | Per approved pipeline |
 
-Đây là **mô hình tham khảo**, phải điều chỉnh theo tổ chức. Đặc biệt, người có quyền sửa pipeline và quyền để pipeline chạy dưới danh tính prod có thể gây tác động lớn dù không nhìn thấy mật khẩu prod trực tiếp; cần bảo vệ cả quy trình sửa, duyệt và kích hoạt pipeline.
+This is a **reference model** and must be tailored to your organization. In particular, anyone able to edit pipelines and run them under a prod identity can cause major impact even without directly viewing prod passwords; protect pipeline editing, approval, and triggering workflows alike.
 
-### 5.2. Danh tính SSH/WinRM và quyền trên managed node
+### 5.2. SSH/WinRM Identities and Managed Node Permissions
 
-Để triển khai, Ansible cần kết nối máy đích. Nên tách tài khoản hoặc danh tính kết nối:
+To deploy, Ansible needs to connect to target hosts. Segregate connection accounts or identities:
 
-- Dùng danh tính deploy dev chỉ đăng nhập được host dev; tương tự staging và prod.
-- Kiểm soát SSH key, host-key verification, bastion và chính sách mạng cho từng môi trường.
-- Giới hạn quyền `sudo`/`become` theo tác vụ thực sự cần thay đổi; không mặc định trao toàn bộ quyền admin nếu chính sách cho phép thu hẹp.
-- Thu hồi quyền tài khoản, khóa và secret khi người vận hành đổi vai trò hoặc rời dự án.
+- Use a dev deploy identity that can only log into dev hosts; likewise for staging and prod.
+- Control SSH keys, host-key verification, bastion hosts, and network policies per environment.
+- Restrict `sudo`/`become` privileges to tasks that genuinely require elevation; avoid granting unrestricted admin rights by default when policy allows narrowing them.
+- Revoke account permissions, keys, and secrets when operators change roles or leave the project.
 
-`ansible_user` có thể được khai báo theo inventory, nhưng việc ai được phép SSH và `become` được thực thi bởi máy chủ, directory/IAM và cấu hình sudo; **đổi tên biến inventory không tạo ra phân quyền thực**.
+`ansible_user` can be declared per inventory, but who is allowed to SSH and `become` is enforced by the host, directory/IAM, and sudo configuration; **changing an inventory variable name does not create real authorization**.
 
-Với Windows, cùng nguyên tắc áp dụng cho WinRM/PSRP hoặc phương thức kết nối tương ứng. Cấu hình quyền của Windows và cơ chế kết nối phải được kiểm thử riêng.
+On Windows, the same principles apply to WinRM/PSRP or the corresponding connection mechanism. Windows permissions and connection mechanisms must be tested separately.
 
-### 5.3. Quyền chạy CI/CD và phê duyệt production
+### 5.3. CI/CD Execution Permissions and Production Approvals
 
-Trong môi trường có CI/CD, không nên dùng một runner với mọi secret cho mọi job. Mô hình an toàn hơn là:
+In CI/CD environments, do not use a single runner holding all secrets for every job. A safer pattern is:
 
 ```mermaid
 flowchart TD
-    SRC["Cùng mã Ansible: playbook + role"] --> D["Job deploy-dev"]
+    SRC["Shared Ansible code: playbook + role"] --> D["Job deploy-dev"]
     SRC --> S["Job deploy-staging"]
-    SRC --> P["Job deploy-prod: yêu cầu quyền/phê duyệt"]
-    D --> DV["Inventory dev + Vault dev + danh tính dev"]
-    S --> SV["Inventory staging + Vault staging + danh tính staging"]
-    P --> PV["Inventory prod + Vault prod + danh tính prod"]
-    DV --> DH["Chỉ host dev"]
-    SV --> SH["Chỉ host staging"]
-    PV --> PH["Chỉ host prod"]
+    SRC --> P["Job deploy-prod: requires authorization/approval"]
+    D --> DV["Dev inventory + Dev Vault + dev identity"]
+    S --> SV["Staging inventory + Staging Vault + staging identity"]
+    P --> PV["Prod inventory + Prod Vault + prod identity"]
+    DV --> DH["Dev hosts only"]
+    SV --> SH["Staging hosts only"]
+    PV --> PH["Prod hosts only"]
 ```
 
-Các điều kiện quan trọng:
+Key requirements:
 
-1. **Job được gắn với môi trường cố định.** Pipeline production chọn inventory prod và danh tính prod theo cấu hình được review, không dựa hoàn toàn vào một chuỗi `ENV` tùy ý từ người gọi.
-2. **Secret được cấp cho job hợp lệ.** Chỉ job đã được xác thực và được phép chạy mới nhận mật khẩu Vault hoặc quyền đọc secrets prod; nơi lưu secret phải thực thi chính sách này.
-3. **Có cơ chế phê duyệt khi cần.** Branch protection, protected environments, approvals, change window hoặc tương đương tùy nền tảng CI.
-4. **Runner và artifact được kiểm soát.** Tránh job không đáng tin cậy sử dụng cùng runner đang giữ secrets production; hạn chế quyền xem log/artifact, đặc biệt khi playbook xử lý secret.
-5. **Theo dõi trách nhiệm.** Ghi nhận ai yêu cầu chạy, mã nguồn/commit nào được triển khai, inventory nào được chọn, ai phê duyệt và kết quả thay đổi.
+1. **Jobs are bound to fixed environments.** The production pipeline selects the prod inventory and prod identity from reviewed configuration, rather than relying purely on an arbitrary `ENV` string from the caller.
+2. **Secrets are issued only to valid jobs.** Only authenticated, authorized jobs receive Vault passwords or prod secret access; the secret store must enforce this policy.
+3. **Approvals exist where needed.** Branch protection, protected environments, required approvals, change windows, or equivalents depending on the CI platform.
+4. **Runners and artifacts are controlled.** Avoid letting untrusted jobs share runners that hold production secrets; restrict who can view logs/artifacts, especially when playbooks handle secrets.
+5. **Accountability tracking.** Record who triggered the run, which source/commit was deployed, which inventory was used, who approved, and the outcome.
 
-Phê duyệt trên giao diện CI không có tác dụng nếu người không được phép vẫn có thể dùng SSH key prod trực tiếp hoặc tự chạy pipeline mang quyền prod từ nhánh không được bảo vệ.
+UI approvals in CI are ineffective if unauthorized users can still use prod SSH keys directly or trigger pipelines with prod permissions from unprotected branches.
 
-## 6. Chạy Ansible theo đúng môi trường
+## 6. Running Ansible Against the Right Environment
 
-Ví dụ chạy thủ công trên máy có Ansible và quyền tương ứng:
+Manual execution examples on a machine with Ansible and appropriate permissions:
 
 ```bash
-# Kiểm tra danh sách máy dev trong phạm vi play
+# Check dev host list within play scope
 ansible-playbook \
   -i inventories/dev/hosts.yml \
   site.yml --vault-id dev@prompt --list-hosts
 
-# Thử dự đoán thay đổi ở dev
+# Dry-run expected changes in dev
 ansible-playbook \
   -i inventories/dev/hosts.yml \
   site.yml --vault-id dev@prompt --check
 
-# Thực thi dev sau khi đã kiểm tra
+# Execute in dev after checking
 ansible-playbook \
   -i inventories/dev/hosts.yml \
   site.yml --vault-id dev@prompt
 ```
 
-Với staging, thay đúng inventory và nguồn mật khẩu staging:
+For staging, swap in the staging inventory and staging password source:
 
 ```bash
 ansible-playbook \
@@ -364,158 +364,158 @@ ansible-playbook \
   site.yml --vault-id staging@prompt --check
 ```
 
-Đối với prod, nên thực thi từ runner hoặc quy trình triển khai được cấp quyền. Khi thao tác thủ công được cho phép, câu lệnh phải chọn đúng môi trường:
+For prod, execution should happen from an authorized runner or deployment workflow. When manual operation is permitted, the command must select the right environment:
 
 ```bash
-# Chỉ minh họa; phải có quyền triển khai production hợp lệ
+# Illustrative only; requires valid production deployment authorization
 ansible-playbook \
   -i inventories/prod/hosts.yml \
   site.yml --vault-id prod@prompt --list-hosts
 
-# Chạy trên một máy canary có trong inventory prod
+# Run on a canary host in the prod inventory
 ansible-playbook \
   -i inventories/prod/hosts.yml \
   site.yml --vault-id prod@prompt --limit app-prod-01 --check
 ```
 
-Nếu dùng Windows PowerShell, hãy viết mỗi ví dụ thành một dòng lệnh thay vì nối dòng bằng `\` của shell Unix.
+If using Windows PowerShell, write each example as a single-line command instead of Unix shell `\` line continuations.
 
-**Cảnh báo quan trọng về mục đích các cờ:**
+**Important warning about flag purposes:**
 
-| Cơ chế | Giúp làm gì? | Không bảo đảm điều gì? |
+| Mechanism | What Does It Help With? | What Does It NOT Guarantee? |
 | --- | --- | --- |
-| `-i inventories/prod/hosts.yml` | Chọn inventory nguồn cho đợt chạy | Không tự chứng minh người chạy có quyền production |
-| `--limit app-prod-01` | Thu hẹp host được chọn trong inventory | Không phải ACL; người có quyền có thể chọn limit khác |
-| `--tags configure` | Chọn task mang tag | Không phân quyền truy cập bí mật và host |
-| `--vault-id prod@prompt` | Chỉ định nguồn giải mã có nhãn prod | Nhãn không chứng thực được danh tính người chạy |
-| `--check` | Thử dự đoán thay đổi khi module hỗ trợ | Không mô phỏng chắc chắn mọi hiệu ứng hoặc chứng minh an toàn |
-| `no_log: true` | Giảm đầu ra nhạy cảm ở kết quả task | Không mã hóa secret tại máy đích hoặc ngăn mọi hình thức rò rỉ |
+| `-i inventories/prod/hosts.yml` | Selects the inventory source for the run | Does not prove the caller has production authorization |
+| `--limit app-prod-01` | Narrows selected hosts within the inventory | Not an ACL; an authorized caller can pass a different limit |
+| `--tags configure` | Selects tasks carrying a tag | Does not restrict access to secrets or hosts |
+| `--vault-id prod@prompt` | Specifies a decryption source labeled prod | Label does not authenticate the caller's identity |
+| `--check` | Simulates changes where modules support it | Does not reliably simulate every side effect or prove safety |
+| `no_log: true` | Reduces sensitive output in task results | Does not encrypt secrets on target hosts or prevent all leaks |
 
-Một bước kiểm tra `--list-hosts` giúp người vận hành phát hiện chọn nhầm inventory; trong pipeline tốt, hệ thống còn phải **cưỡng chế** rằng job dev không thể tiếp cận prod, kể cả khi ai đó sửa lệnh chạy.
+A `--list-hosts` check helps operators catch an accidental wrong inventory; in a good pipeline, the system must also **enforce** that dev jobs cannot reach prod even if someone modifies the command.
 
-Không mặc định thêm `--diff` cho task sinh file chứa secret: diff có thể mang nội dung nhạy cảm. Với các task liên quan, nên dùng `diff: false`, `no_log: true` và kiểm soát artifact/log.
+Do not add `--diff` by default to tasks generating files containing secrets: diffs can include sensitive contents. For those tasks, use `diff: false`, `no_log: true`, and control artifacts/logs.
 
-## 7. Các kịch bản rủi ro thực tế
+## 7. Real-World Risk Scenarios
 
-### Kịch bản A — Một mật khẩu Vault dùng cho mọi môi trường
+### Scenario A — One Vault Password Used for Every Environment
 
-Đội vận hành dùng cùng một mật khẩu để mã hóa `dev-vault.yml` và `prod-vault.yml`, chỉ thay nhãn `dev`/`prod`. Khi người mới được cấp mật khẩu dev để kiểm tra ứng dụng, về mặt mật mã họ cũng đã có khóa để giải mã những dữ liệu prod được mã hóa bằng cùng mật khẩu, nếu có quyền đọc ciphertext.
+The operations team uses the same password to encrypt `dev-vault.yml` and `prod-vault.yml`, changing only the `dev`/`prod` labels. When a newcomer receives the dev password to test an app, cryptographically they also hold the key to decrypt prod data encrypted with the same password, provided they can read the ciphertext.
 
-**Cách xử lý:** tạo mật khẩu Vault độc lập theo môi trường, tách quyền cấp phát và xem xét đổi khóa prod nếu mật khẩu dùng chung đã bị tiếp cận ngoài phạm vi. Chỉ thay nhãn vault ID không xử lý được việc dùng chung khóa.
+**Remediation:** create independent Vault passwords per environment, segregate provisioning permissions, and consider rotating prod keys if a shared password was exposed outside its scope. Changing only the vault ID label does not fix key reuse.
 
-### Kịch bản B — Pipeline dev cầm credential SSH production
+### Scenario B — Dev Pipeline Holds Production SSH Credentials
 
-Secrets dev và prod đã tách, nhưng runner dev lại có khóa SSH đăng nhập được máy prod. Một commit sửa inventory hoặc tham số `-i` có thể khiến job dev nhắm vào production nếu không có kiểm soát bổ sung.
+Dev and prod secrets are separated, yet the dev runner holds an SSH key able to log into prod hosts. A commit modifying the inventory or `-i` flag could cause a dev job to target production if no extra controls exist.
 
-**Cách xử lý:** cấp danh tính deploy riêng cho từng môi trường, áp dụng chính sách host/mạng và sudo phù hợp; job dev không được nhận quyền kết nối prod. Cố định inventory được phép trong pipeline đã được bảo vệ.
+**Remediation:** issue distinct deploy identities per environment, apply appropriate host/network and sudo policies; dev jobs must never receive prod connection permissions. Pin allowed inventories inside protected pipelines.
 
-### Kịch bản C — Secrets production bị lộ trong log
+### Scenario C — Production Secrets Leaked in Logs
 
-Job prod giải mã Vault hợp lệ rồi có task:
+A prod job legitimately decrypts Vault and then runs a task:
 
 ```yaml
-- name: Không nên in giá trị nhạy cảm
+- name: Never print sensitive values
   ansible.builtin.debug:
     var: app_db_password
 ```
 
-Mật khẩu có thể xuất hiện ở bản rõ trong stdout và log CI. Dữ liệu trong Git vẫn mã hóa, nhưng **đầu ra runtime đã làm lộ bí mật**.
+The password can appear in plaintext in stdout and CI logs. The data in Git remains encrypted, yet **runtime output exposed the secret**.
 
-**Cách xử lý:** bỏ debug có secret; dùng `no_log: true` cho các task nhạy cảm; hạn chế người xem logs/artifacts và thu hồi/đổi credential đã lộ. Thay mật khẩu Vault đơn thuần không thu hồi được password của ứng dụng.
+**Remediation:** remove debug tasks containing secrets; set `no_log: true` on sensitive tasks; restrict who can view logs/artifacts; and revoke/rotate exposed credentials. Changing only the Vault password does not revoke the application password.
 
-### Kịch bản D — Dùng đồng thời hai inventory có group trùng tên
+### Scenario D — Passing Two Inventories with Overlapping Group Names Simultaneously
 
-Người vận hành chạy:
+An operator runs:
 
 ```bash
-# Ví dụ sai phạm vi: cố ý gộp inventory dev và prod
+# Out-of-scope example: intentionally merging dev and prod inventories
 ansible-playbook \
   -i inventories/dev/hosts.yml \
   -i inventories/prod/hosts.yml \
   site.yml
 ```
 
-Hai inventory đều có group `app`, có thể làm play nhắm đến cả host dev và prod. Nếu cả hai bên có cấu hình biến trùng tên, việc kết hợp nguồn inventory và cách nạp biến còn khó dự đoán hơn. Tách thư mục **không bảo đảm** cô lập khi người chạy chủ động trộn inventory.
+Both inventories contain the `app` group, which can cause the play to target both dev and prod hosts. If both sides define overlapping variable names, combining inventory sources and variable loading becomes even harder to predict. Separating directories **does not guarantee** isolation if a caller actively mixes inventories.
 
-**Cách xử lý:** thiết kế một job cho một môi trường, dùng file inventory nguồn được kiểm soát, kiểm tra `--list-hosts`, cấp quyền mạng/SSH tương ứng và xây dựng ràng buộc phía CI.
+**Remediation:** design one job per environment, use controlled inventory sources, verify `--list-hosts`, provision environment-specific network/SSH permissions, and enforce constraints at the CI layer.
 
-### Kịch bản E — Thu hồi quyền Git nhưng quên quyền secret
+### Scenario E — Revoking Git Access While Forgetting Secret Access
 
-Một nhân sự rời nhóm production. Quyền repository được thu hồi nhưng quyền vào secret manager, SSH bastion hoặc CI runner vẫn còn.
+A team member leaves the production group. Repository permissions are revoked, but access to the secret manager, SSH bastion, or CI runners remains intact.
 
-**Cách xử lý:** thu hồi đầy đủ **mọi đường truy cập**: tài khoản tổ chức, secrets, vault password, SSH key/certificate, quyền phê duyệt và quyền kích hoạt job; kiểm tra token đã cấp và thực hiện rotation theo đánh giá rủi ro.
+**Remediation:** revoke **every access path**: organization accounts, secrets, vault passwords, SSH keys/certificates, approval rights, and job trigger permissions; audit issued tokens and perform rotation based on risk assessment.
 
-## 8. Quy trình vận hành khi thêm hoặc thay đổi secret
+## 8. Operational Workflow When Adding or Rotating a Secret
 
-Khi thêm một biến bí mật mới, ví dụ `app_api_token`, có thể áp dụng quy trình:
+When adding a new secret variable, such as `app_api_token`, follow this workflow:
 
-1. **Xác định phạm vi.** Token phục vụ dev, staging hay prod? Dịch vụ nào dùng, ai có quyền tạo/thu hồi, tuổi thọ dự kiến ra sao?
-2. **Cấp token riêng.** Tạo token theo môi trường với quyền tối thiểu; tránh một token dùng chung cho ba môi trường.
-3. **Lưu đúng nguồn.** Mã hóa vào `vault.yml` tương ứng hoặc dùng secret manager; kiểm tra không còn bản plaintext trong Git, logs hay file tạm.
-4. **Kết nối biến với role.** Dùng một tên biến ổn định ở task/template; gắn `no_log` và chính sách quyền file phù hợp nơi bí mật được tiêu thụ.
-5. **Kiểm thử ở môi trường thấp.** Kiểm tra inventory, syntax, canary, quyền kết nối và hành vi ứng dụng; lưu ý `--check` không chứng minh mọi thao tác thành công.
-6. **Triển khai theo quyền.** Phê duyệt staging/prod theo quy trình; CI cấp đúng secret và đúng identity cho job.
-7. **Giám sát và thu hồi.** Đảm bảo biết cách thu hồi token ở hệ thống phát hành, cập nhật dữ liệu mã hóa và kiểm tra bản sao sau sự cố.
+1. **Define scope.** Does the token serve dev, staging, or prod? Which service uses it, who can issue/revoke it, and what is its expected lifetime?
+2. **Issue dedicated tokens.** Create per-environment tokens with least privilege; avoid sharing one token across three environments.
+3. **Store in the proper source.** Encrypt into the corresponding `vault.yml` or use a secret manager; verify no plaintext remains in Git, logs, or temporary files.
+4. **Wire the variable to the role.** Use one stable variable name in tasks/templates; apply `no_log` and appropriate file permission policies where the secret is consumed.
+5. **Test in lower environments.** Verify inventory, syntax, canary, connectivity permissions, and application behavior; remember `--check` does not prove every operation succeeds.
+6. **Deploy with authorization.** Approve staging/prod per process; CI supplies the right secret and right identity to the job.
+7. **Monitor and revoke.** Ensure you know how to revoke the token at the issuing system, update encrypted data, and check for copies after an incident.
 
-### Rotation: đổi khóa mã hóa và đổi secret ứng dụng khác nhau
+### Rotation: Rotating Encryption Keys vs. Rotating Application Secrets
 
-Có ít nhất hai tình huống:
+There are at least two distinct cases:
 
-- **Đổi mật khẩu Ansible Vault:** mã hóa lại file bằng mật khẩu Vault mới, ví dụ dùng `ansible-vault rekey`; cập nhật secret store/runner và thu hồi đường cấp mật khẩu cũ.
-- **Đổi mật khẩu database/API token:** phải đổi hoặc thu hồi credential tại hệ thống phát hành, cập nhật giá trị đã mã hóa và triển khai lại dịch vụ. `rekey` **không** tự đổi password database bên trong Vault.
+- **Rotating the Ansible Vault password:** re-encrypt the file with the new Vault password, e.g., using `ansible-vault rekey`; update the secret store/runner and revoke old password distribution paths.
+- **Rotating a database password or API token:** rotate or revoke the credential at the issuing system, update the encrypted value, and redeploy the service. `rekey` **does not** automatically change the database password stored inside Vault.
 
-Nếu bí mật đã được commit ở dạng plaintext rồi mới mã hóa, mã hóa commit mới không xóa các bản cũ trong Git history hoặc backup. Cần đánh giá và xử lý theo quy trình ứng phó sự cố, đồng thời xoay vòng credential thực tế.
+If a secret was committed in plaintext and only encrypted later, encrypting in a new commit does not remove earlier copies from Git history or backups. Assess and respond under your incident response process, and rotate the actual credential.
 
-## 9. Checklist kiểm tra phân tách môi trường
+## 9. Environment Separation Audit Checklist
 
-Trước khi coi hệ thống là đã phân tách, hãy tự trả lời:
+Before considering environments separated, verify each question:
 
-| Câu hỏi | Kỳ vọng |
+| Question | Expectation |
 | --- | --- |
-| Dev và prod có cùng mật khẩu Vault không? | **Không**; tách khóa giải mã và quyền cấp phát. |
-| Người chỉ có quyền dev có thể đọc secrets prod qua CI hoặc secret manager không? | **Không**, nếu chưa được cấp quyền cụ thể. |
-| Runner dev có SSH/WinRM và `become` đến prod không? | **Không** theo chính sách tách môi trường. |
-| Job prod có thể chạy từ nhánh/pull request không đáng tin không? | **Không**; áp dụng bảo vệ cấu hình và phê duyệt phù hợp. |
-| Một lệnh có thể vô tình hợp nhất inventory nhiều môi trường không? | Phải có quy tắc chọn **một** môi trường và bước kiểm tra phạm vi. |
-| Secret đã mã hóa có thể bị in vào output sau khi giải mã không? | Phải rà soát task, callback, template, log, `no_log` và `--diff`. |
-| Có ghi nhận ai chạy job, inventory nào, code revision nào? | Có audit trail với quyền xem và thời hạn lưu phù hợp. |
-| Có thể thu hồi cả mật khẩu Vault, credential ứng dụng và tài khoản máy đích không? | Có quy trình phân công người sở hữu và kiểm tra sau khi thu hồi. |
+| Do dev and prod share the same Vault password? | **No**; separate decryption keys and provisioning permissions. |
+| Can someone with dev-only access read prod secrets via CI or a secret manager? | **No**, unless explicitly authorized. |
+| Does the dev runner have SSH/WinRM and `become` access to prod? | **No**, per environment separation policy. |
+| Can prod jobs run from untrusted branches or pull requests? | **No**; enforce configuration protection and proper approvals. |
+| Could a command accidentally merge inventories across environments? | Must enforce selecting **one** environment and verify scope. |
+| Can encrypted secrets be printed into output after decryption? | Must review tasks, callbacks, templates, logs, `no_log`, and `--diff`. |
+| Is it recorded who ran a job, which inventory, and which code revision? | Maintain an audit trail with appropriate viewing rights and retention. |
+| Can you revoke Vault passwords, application credentials, and target host accounts? | Have an assigned owner process and post-revocation verification. |
 
-**Lưu ý:** một checklist đã đánh dấu đủ không thay thế thử nghiệm thực tế trên hệ thống tổ chức. Quyền truy cập phải được **cưỡng chế** bởi hạ tầng danh tính, mạng, máy chủ và nền tảng CI, không chỉ dựa vào quy ước trong YAML.
+**Note:** a checked-off checklist does not replace live testing on your organization's infrastructure. Access controls must be **enforced** by identity infrastructure, networks, hosts, and the CI platform, not merely by conventions in YAML.
 
-## 10. Bài tập tình huống
+## 10. Scenario Exercises
 
-**Tình huống 1.** Dev và prod dùng hai tệp `vault.yml` nhưng cùng mật khẩu Vault. Đã tách bí mật chưa?
+**Scenario 1.** Dev and prod use two `vault.yml` files but the same Vault password. Are secrets separated?
 
-> **Gợi ý trả lời:** Chưa tách về quyền giải mã; ai có mật khẩu và đọc được ciphertext đều có khả năng giải mã dữ liệu cả hai môi trường. Cần mật khẩu độc lập và quyền cấp phát riêng.
+> **Suggested answer:** Not separated in terms of decryption access; anyone holding the password who can read the ciphertext can decrypt data for both environments. Independent passwords and separate provisioning permissions are needed.
 
-**Tình huống 2.** Một người có thể chạy `ansible-playbook -i inventories/prod/hosts.yml` nhưng không có SSH key prod và không có mật khẩu Vault prod. Họ có thể triển khai production không?
+**Scenario 2.** Someone can run `ansible-playbook -i inventories/prod/hosts.yml`, but lacks prod SSH keys and the prod Vault password. Can they deploy to production?
 
-> **Gợi ý trả lời:** Chỉ chọn đường dẫn inventory chưa trao quyền; họ còn thiếu khả năng giải mã dữ liệu và/hoặc kết nối máy. Quyền thực tế phụ thuộc vào các lớp kiểm soát trên controller, Vault/secret manager, SSH, host và CI.
+> **Suggested answer:** Simply selecting the inventory path does not grant privileges; they still lack the ability to decrypt data and/or connect to hosts. Effective permissions depend on enforcement layers across the controller, Vault/secret manager, SSH, target hosts, and CI.
 
-**Tình huống 3.** Pipeline dev được cấp riêng Vault dev, nhưng dùng một service account chung có quyền sửa mọi host. Điểm yếu nằm ở đâu?
+**Scenario 3.** The dev pipeline gets its own dev Vault, yet uses a shared service account with rights to modify every host. Where is the weakness?
 
-> **Gợi ý trả lời:** Danh tính kết nối và phạm vi quyền của service account. Cần tách credential và giới hạn quyền trên máy, không chỉ phân tách file Vault.
+> **Suggested answer:** Connection identity and service account privilege scope. You must separate credentials and restrict permissions on the machines, not just separate Vault files.
 
-**Tình huống 4.** Vì sao `deployment_env: prod` và `--limit app-prod-01` không đủ để bảo vệ production?
+**Scenario 4.** Why are `deployment_env: prod` and `--limit app-prod-01` insufficient to protect production?
 
-> **Gợi ý trả lời:** Biến và cờ CLI là tham số điều khiển phạm vi, không phải cơ chế xác thực/phân quyền. Người có quyền chạy lệnh có thể đổi chúng; hệ thống cần thực thi chính sách quyền từ ngoài playbook.
+> **Suggested answer:** Variables and CLI flags are scope-control parameters, not authentication/authorization mechanisms. Anyone allowed to run the command can change them; systems must enforce access policies outside the playbook.
 
-**Tình huống 5.** Token production bị lộ trong log CI. Bạn chỉ chạy `ansible-vault rekey`. Đã xử lý xong chưa?
+**Scenario 5.** A production token leaked in CI logs. You only run `ansible-vault rekey`. Is the incident resolved?
 
-> **Gợi ý trả lời:** Chưa. Token bị lộ vẫn hợp lệ cho đến khi được thu hồi/đổi ở hệ thống phát hành. Phải xử lý log, bản sao, quyền xem, cập nhật token mới trong Vault và triển khai lại.
+> **Suggested answer:** No. The leaked token remains valid until revoked/rotated at the issuing system. You must handle logs, copies, viewing permissions, update the new token in Vault, and redeploy.
 
-**Tình huống 6.** Đội QA cần kiểm tra staging nhưng không được phép đọc prod. Hãy đề xuất ranh giới hợp lý.
+**Scenario 6.** QA needs to test staging but must not read prod. Propose reasonable boundaries.
 
-> **Gợi ý trả lời:** Inventory staging riêng, mật khẩu Vault staging riêng, QA chỉ được cấp danh tính truy cập host staging hoặc chạy job staging, không nhận secret/credential prod; quy trình prod chỉ cho người hoặc runner đã được cấp quyền.
+> **Suggested answer:** Separate staging inventory, separate staging Vault password; QA only receives identities to access staging hosts or run staging jobs, never prod secrets/credentials; prod workflows remain restricted to authorized users or runners.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **Cùng role/playbook, khác inventory và dữ liệu:** giúp tái sử dụng cấu hình mà không cần tái sử dụng credentials giữa các môi trường.
-- **Mỗi môi trường có bí mật và nguồn giải mã riêng:** Vault bảo vệ dữ liệu được mã hóa khi lưu trữ; vault ID chỉ là nhãn, không phải phân quyền.
-- **Phân tách quyền phải có hiệu lực thực:** secret store, SSH/WinRM, `become`, mạng, CI/CD và phê duyệt phải cùng giới hạn khả năng truy cập.
-- **Các cờ chọn phạm vi không phải ACL:** `-i`, `--limit`, `--tags`, biến `deployment_env` giúp điều phối, không thay thế kiểm soát danh tính.
-- **Bản rõ tồn tại khi triển khai:** kiểm soát log, template, tệp trên managed node, backup và quyền đọc; `no_log`/`diff: false` chỉ là các lớp hỗ trợ.
-- **Có kế hoạch thu hồi:** thay mật khẩu Vault và thu hồi secret ứng dụng là hai công việc khác nhau.
+- **Same roles/playbooks, different inventories and data:** enables configuration reuse without reusing credentials across environments.
+- **Each environment has its own secrets and decryption source:** Vault protects encrypted data at rest; vault IDs are labels, not access control.
+- **Permission separation must be genuinely enforced:** secret stores, SSH/WinRM, `become`, networks, CI/CD, and approvals must all constrain access.
+- **Scope-selection flags are not ACLs:** `-i`, `--limit`, `--tags`, and `deployment_env` coordinate execution; they do not replace identity controls.
+- **Plaintext exists during deployment:** guard logs, templates, files on managed nodes, backups, and read permissions; `no_log`/`diff: false` are supporting layers only.
+- **Have a revocation plan:** rotating Vault passwords and rotating application secrets are two distinct tasks.
 
-Tài liệu tham khảo: [Ansible — Inventory](https://docs.ansible.com/ansible/latest/inventory_guide/intro_inventory.html), [Ansible — Variables and facts](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_vars_facts.html), [Ansible — Vault guide](https://docs.ansible.com/ansible/latest/vault_guide/index.html), [Ansible — Managing vault passwords](https://docs.ansible.com/ansible/latest/vault_guide/vault_managing_passwords.html), [Ansible — Controlling playbook execution](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_startnstep.html).
+References: [Ansible — Inventory](https://docs.ansible.com/ansible/latest/inventory_guide/intro_inventory.html), [Ansible — Variables and facts](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_vars_facts.html), [Ansible — Vault guide](https://docs.ansible.com/ansible/latest/vault_guide/index.html), [Ansible — Managing vault passwords](https://docs.ansible.com/ansible/latest/vault_guide/vault_managing_passwords.html), [Ansible — Controlling playbook execution](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_startnstep.html).

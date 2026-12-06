@@ -1,16 +1,16 @@
-# Giới hạn tải khi làm giàu dữ liệu qua dịch vụ ngoài
+# Rate-Limiting Load When Enriching Data via External Services
 
-Một pipeline **DATA_PROCESSING** nhận hàng trăm nghìn đơn hàng mỗi ngày. Bản ghi có `orderId`, `customerId` và `amount`; để phân tích doanh thu theo hạng khách hàng, hệ thống cần gọi dịch vụ bên ngoài lấy thêm `customerTier`. Trên tập dữ liệu nhỏ, gọi HTTP trong vòng lặp Java có vẻ đơn giản. Khi lưu lượng tăng, pipeline có thể gửi quá nhiều request, bị HTTP `429 Too Many Requests`, tạo hàng đợi không giới hạn, chờ phản hồi quá lâu và mất khả năng khôi phục sau lỗi.
+A **DATA_PROCESSING** pipeline receives hundreds of thousands of orders per day. Each record has `orderId`, `customerId`, and `amount`; to analyze revenue by customer tier, the system must call an external service to look up `customerTier`. On small datasets, calling HTTP inside a Java loop looks simple. As volume grows, the pipeline can flood the service with requests, hit HTTP `429 Too Many Requests`, build unbounded queues, stall waiting for responses, and lose crash recoverability.
 
-Bài thực hành tổng hợp này đặt trọng tâm vào **giới hạn tải khi làm giàu dữ liệu (enrichment) qua dịch vụ ngoài**. Người học kết hợp Java Collections, concurrency, lọc/biến đổi, join theo khóa, kiểm soát lỗi, batch/streaming, quan sát và kiểm chứng kết quả. Sau bài học, bạn cần phân biệt rõ **số tác vụ đang chờ**, **số lời gọi đồng thời**, **tốc độ lời gọi theo thời gian**, **timeout/deadline**, và **hạn mức của chính dịch vụ phụ thuộc**.
+This integrated practice exercise focuses on **controlling load during external-service enrichment**. Learners combine Java Collections, concurrency, filtering/transformation, keyed joins, failure handling, batch/streaming, observability, and reconciliation. By the end, you must clearly distinguish **queued/pending tasks**, **concurrent calls**, **request rate over time**, **timeouts/deadlines**, and **the dependency's own quotas**.
 
-> Nguyên tắc cốt lõi: **Không để tốc độ đọc dữ liệu quyết định vô hạn tốc độ gọi API.** Pipeline phải điều tiết tại ranh giới gọi dịch vụ; mỗi bản ghi phải có kết quả hoặc trạng thái xử lý rõ ràng, kể cả khi API chậm hay từ chối.
+> Core principle: **Never let input read speed dictate unbounded API call speed.** The pipeline must throttle at the service-call boundary; every record must receive an explicit outcome or processing state, even when the API slows down or rejects requests.
 
-## 1. Đề bài và tiêu chí hoàn thành
+## 1. Problem Statement and Completion Criteria
 
-Giả sử một ứng dụng cần đọc đơn hàng, lấy hạng khách hàng từ một API ngoài, sau đó tổng hợp doanh thu theo `tier`.
+Suppose an application reads orders, retrieves customer tiers from an external API, and aggregates revenue by `tier`.
 
-Dữ liệu đầu vào:
+Input data:
 
 ```json
 [
@@ -20,178 +20,178 @@ Dữ liệu đầu vào:
 ]
 ```
 
-API tra cứu giả định:
+Mock lookup API:
 
 ```text
 GET /v1/customers/{customerId}/tier
 
-200 OK             -> {"tier": "VIP"}
-404 Not Found      -> khách hàng không có trong hệ thống tra cứu
-429 Too Many Requests -> vượt giới hạn tốc độ, có thể có Retry-After
-503 Service Unavailable -> lỗi tạm thời
-401/403            -> sai xác thực hoặc không có quyền
+200 OK                -> {"tier": "VIP"}
+404 Not Found         -> customer absent from lookup system
+429 Too Many Requests -> rate limit exceeded, may include Retry-After
+503 Service Unavailable -> transient error
+401/403               -> invalid authentication or unauthorized
 ```
 
-Yêu cầu thiết kế minh họa:
+Illustrative design constraints:
 
-| Ràng buộc | Giá trị cho bài thực hành | Tại sao cần? |
+| Constraint | Value for exercise | Why it is needed |
 | --- | --- | --- |
-| Số worker xử lý | 4 | Giới hạn công việc CPU/điều phối chạy cùng lúc. |
-| Số task đã gửi nhưng chưa thu kết quả | Tối đa 8 | Tránh tạo hàng đợi vô hạn khi nguồn đọc nhanh. |
-| Số tác vụ trong vùng gọi dịch vụ | Tối đa 2 | Bảo vệ connection, socket và tài nguyên dịch vụ ngoài. |
-| Tốc độ bắt đầu attempt gọi API | Tối đa 5 lần/giây trong mô hình giới hạn cách đều | Không vượt ngân sách request của ví dụ. |
-| Timeout mỗi HTTP attempt | Tối đa 400 ms | Tránh một lượt I/O chiếm worker quá lâu. |
-| Deadline cho một đơn hàng | 3 giây từ lúc được nhận vào hàng tác vụ | Tính cả thời gian xếp hàng, chờ quota và retry. |
-| Số HTTP attempt tối đa | 3 | Ngăn retry vô hạn. |
-| Kết quả cuối | ENRICHED / NOT_FOUND / DEGRADED / FAILED | Giữ bằng chứng và quyết định nghiệp vụ khi dữ liệu thiếu. |
+| Processing workers | 4 | Limits concurrent CPU/coordination work. |
+| Submitted but uncollected tasks | Max 8 | Prevents unbounded queues when reading outpaces calling. |
+| Tasks inside the remote-call zone | Max 2 | Protects connections, sockets, and external service resources. |
+| API attempt start rate | Max 5/second in evenly spaced pacing model | Stays within the example's request budget. |
+| Per-HTTP-attempt timeout | Max 400 ms | Prevents one I/O call from holding a worker too long. |
+| Per-order deadline | 3 seconds from queue admission | Covers queuing, quota waiting, and retries. |
+| Max HTTP attempts | 3 | Prevents infinite retries. |
+| Final outcome | ENRICHED / NOT_FOUND / DEGRADED / FAILED | Preserves evidence and business decisions on missing data. |
 
-Các số liệu trên **là cấu hình giả định để luyện tập**, không phải giới hạn tối ưu phổ quát. Production phải lấy từ hợp đồng API, SLA, phân bố độ trễ, lượng dữ liệu, số replica và đo tải. Một service có thể áp dụng quota theo token, IP, tenant, API key hoặc toàn tài khoản; tăng thêm pod không làm tổng quota tăng tương ứng.
+These numbers **are hypothetical training settings**, not universal optimal limits. Production values must come from API contracts, SLAs, latency distributions, data volume, replica counts, and load tests. A service may enforce quotas per token, IP, tenant, API key, or entire account; adding more pods does not multiply total quota.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-1. Không gửi mọi dòng trong một danh sách lớn thành một triệu `Future` chưa được kiểm soát.
-2. Giới hạn đồng thời và tốc độ được áp dụng cho **mọi lần thử**, gồm retry.
-3. Khi gặp `429`/`503`, retry có giới hạn và không tạo bão yêu cầu.
-4. `404`, `401` và `403` không bị retry máy móc như lỗi tạm thời.
-5. Một bản ghi vẫn được giữ ID và trạng thái khi enrichment thất bại; không âm thầm biến nó thành kết quả “thành công”.
-6. Có thể đối soát số bản ghi đọc vào, thành công, thiếu dữ liệu và suy giảm.
-7. Có kế hoạch chống trùng sau restart, bảo vệ dữ liệu nhạy cảm và quan sát chất lượng đầu ra.
+1. Never submit every row of a huge list into an unbounded million-`Future` backlog.
+2. Concurrency and rate limits apply to **every attempt**, including retries.
+3. On `429`/`503`, retries are bounded and do not trigger request storms.
+4. `404`, `401`, and `403` are not blindly retried like transient failures.
+5. Every record retains its ID and status when enrichment fails; never silently report failed records as "succeeded."
+6. Reconcile input, enriched, missing-data, and degraded record counts.
+7. Include a plan for restart deduplication, sensitive-data protection, and output quality monitoring.
 
-## 2. Phân biệt bốn loại giới hạn
+## 2. Distinguishing Four Types of Limits
 
-Bốn giới hạn giải quyết các vấn đề khác nhau:
+Four distinct limits solve different problems:
 
-| Giới hạn | Đơn vị điển hình | Bảo vệ điều gì? | Nếu thiếu |
+| Limit | Typical unit | What does it protect? | If missing |
 | --- | --- | --- | --- |
-| **Concurrency limit** | Số request đang hoạt động | Số connection, luồng và lượng công việc đồng thời. | API hoặc pool cạn tài nguyên khi có burst. |
-| **Rate limit** | Requests/giây hoặc tokens/phút | Ngân sách tốc độ của dịch vụ theo thời gian. | Vẫn có thể `429` dù concurrency rất thấp. |
-| **Bounded queue / backpressure** | Số task chờ hoặc chưa thu kết quả | RAM, độ trễ xếp hàng, áp lực ngược tới nguồn. | Số task chờ tăng không giới hạn. |
-| **Timeout / deadline** | Mili giây/giây | Thời gian tối đa dành cho I/O và một đơn vị xử lý. | Worker giữ tài nguyên quá lâu, trễ SLA. |
+| **Concurrency limit** | Active in-flight requests | Connections, threads, concurrent dependency load. | API or pool exhausts resources during bursts. |
+| **Rate limit** | Requests/sec or tokens/min | Service request budget over time. | Still hits `429` even at very low concurrency. |
+| **Bounded queue / backpressure** | Pending or uncollected tasks | RAM, queuing latency, upstream backpressure. | Pending tasks grow without bound. |
+| **Timeout / deadline** | Milliseconds/seconds | Maximum time spent on I/O and per item. | Workers hang too long, breaching SLAs. |
 
-**Giới hạn concurrency không thay thế giới hạn rate.** Ví dụ, một connection xử lý 200 request/giây nếu mỗi request chỉ mất 5 ms; API có quota 20 request/giây vẫn sẽ từ chối.
+**A concurrency limit does not replace a rate limit.** For example, one connection handles 200 requests/second if each takes 5 ms; an API capped at 20 requests/second will still reject it.
 
-**Giới hạn rate cũng không thay thế concurrency.** Nếu API chậm 10 giây, dù chỉ gửi 5 request/giây thì có thể tích tụ khoảng 50 request đang chờ, chưa kể hàng đợi và các tác vụ khác.
+**A rate limit does not replace a concurrency limit.** If the API stalls to 10 seconds per call, even sending 5 requests/second accumulates around 50 in-flight requests, plus queued and pending tasks.
 
-**Timeout không tự hủy mọi tác dụng phụ.** Caller hết thời gian chờ không chứng minh server chưa xử lý request. Nếu một bước làm giàu được thay bằng API có tác dụng ghi, cần thiết kế idempotency trước khi retry.
+**Timeouts do not automatically cancel side effects.** A caller timing out does not prove the server never processed the request. If an enrichment step were replaced with a mutating API, design idempotency before retrying.
 
-### Nguyên lý Little để ước lượng tải
+### Little's Law for Capacity Estimation
 
-Trong trạng thái ổn định, hệ thức xấp xỉ:
+In steady state, the approximate relation is:
 
 \[
 L \approx \lambda \times W
 \]
 
-Trong đó `L` là số yêu cầu trung bình đang tồn tại, `λ` là throughput (yêu cầu/giây), và `W` là thời gian trung bình mỗi yêu cầu (giây).
+Where `L` is average requests in flight, `λ` is throughput (requests/sec), and `W` is average request latency (seconds).
 
-Ví dụ API xử lý trung bình 0,2 giây/request và pipeline gửi 10 request/giây, số request đang chờ/đang thực thi trung bình khoảng **2**. Nếu độ trễ tăng lên 2 giây mà vẫn gửi 10 request/giây, con số trung bình có thể tăng tới **20**. Đây là ước lượng năng lực, **không** phải cam kết về p99, burst, mạng hoặc hiệu ứng hàng đợi.
+For example, if the API averages 0.2 s/request and the pipeline sends 10 req/s, average concurrent in-flight requests are roughly **2**. If latency degrades to 2 seconds while still sending 10 req/s, in-flight requests jump to roughly **20**. This is a capacity estimate, **not** a guarantee covering p99 tails, bursts, network jitter, or queuing effects.
 
-Để chọn cấu hình, đo cả p50, p95, p99, phân bố độ trễ theo endpoint và ngưỡng quota của nhà cung cấp. Không nên ước lượng kích thước pool chỉ bằng CPU core nếu phần lớn thời gian là chờ I/O.
+To size configuration, measure p50, p95, p99, per-endpoint latency distributions, and provider quotas. Never size an I/O-heavy pool purely by CPU core count.
 
-## 3. Kiến trúc tham chiếu cho pipeline làm giàu dữ liệu
+## 3. Reference Architecture for an Enrichment Pipeline
 
 ```mermaid
 flowchart LR
-    S[(Nguồn: CSV / Kafka / DB)] --> R[Đọc có kiểm soát]
+    S[(Source: CSV / Kafka / DB)] --> R[Controlled read]
     R --> V[Validate + normalize]
-    V --> B[Hàng đợi hữu hạn / Backpressure]
+    V --> B[Bounded queue / Backpressure]
     B --> W[Worker pool]
     W --> Q[Rate gate + Bulkhead]
     Q --> A[(External enrichment API)]
-    A --> H[Phân loại HTTP + retry/deadline]
-    H --> J[Ghép kết quả theo recordId]
-    J --> C[Đối soát + quality gate]
+    A --> H[Classify HTTP + retry/deadline]
+    H --> J[Re-attach result by recordId]
+    J --> C[Reconcile + quality gate]
     C --> O[(Output / Staging)]
-    H --> X[(Quarantine / DLQ khi cần)]
-    M[Metrics + structured logs] -. quan sát .-> B
-    M -. quan sát .-> Q
-    M -. quan sát .-> H
+    H --> X[(Quarantine / DLQ if needed)]
+    M[Metrics + structured logs] -. observe .-> B
+    M -. observe .-> Q
+    M -. observe .-> H
 ```
 
-Luồng xử lý nên chia thành các trách nhiệm tách biệt:
+Separate responsibilities clearly:
 
-1. **Reader:** nhận dữ liệu theo chunk hoặc stream; không đẩy vô hạn vào worker queue.
-2. **Validator/normalizer:** kiểm tra khóa, timestamp và kiểu dữ liệu trước khi gửi HTTP; tránh tiêu quota cho bản ghi chắc chắn không hợp lệ.
-3. **Admission controller:** chỉ nhận tối đa một số task chưa có kết cục. Khi đầy, chờ hoặc trả tín hiệu áp lực ngược theo chính sách.
-4. **Bulkhead:** giới hạn số đơn vị có thể sử dụng một phụ thuộc bên ngoài, tránh lỗi lan sang phần còn lại của pipeline.
-5. **Rate limiter:** điều tiết tốc độ bắt đầu HTTP attempt, kể cả retry.
-6. **Retry/deadline controller:** hiểu status code, `Retry-After`, backoff và ngân sách thời gian còn lại.
-7. **Outcome/join:** gắn kết quả enrichment với `orderId` gốc, không phụ thuộc thứ tự HTTP trả về.
-8. **Quality gate:** quyết định có thể xuất bản hay phải giữ dữ liệu staging/quarantine.
-9. **Observability:** đo backlog, số request đang hoạt động, độ trễ, timeout và tỷ lệ degraded.
+1. **Reader:** reads in chunks or streams; never pushes unboundedly into worker queues.
+2. **Validator/normalizer:** checks keys, timestamps, and types before HTTP calls; avoids wasting quota on guaranteed-invalid records.
+3. **Admission controller:** accepts at most a bounded number of unresolved tasks. When full, blocks or applies backpressure per policy.
+4. **Bulkhead:** caps units concurrently accessing an external dependency, isolating failures from the rest of the pipeline.
+5. **Rate limiter:** paces HTTP attempt starts, including retries.
+6. **Retry/deadline controller:** interprets status codes, `Retry-After`, backoff, and remaining time budget.
+7. **Outcome/join:** rejoins enrichment outcomes to the original `orderId`, independent of HTTP completion order.
+8. **Quality gate:** decides whether outputs may be published or held in staging/quarantine.
+9. **Observability:** tracks backlog, in-flight calls, latency, timeouts, and degraded rates.
 
-Nếu một đơn hàng cần nhiều lời gọi dịch vụ, hãy xác định quota và deadline **cho cả chuỗi** thay vì cho từng HTTP request độc lập rồi cộng dồn vô hạn.
+If one order requires multiple service calls, enforce quotas and deadlines **across the entire sequence** rather than giving each individual HTTP request an independent unbounded budget.
 
-## 4. Thiết kế hợp đồng API và phân loại lỗi
+## 4. API Contract Design and Error Classification
 
-Bộ điều tiết tải chỉ có ích khi kết quả HTTP được hiểu đúng.
+Throttling works only when HTTP outcomes are interpreted accurately.
 
-| Status / tín hiệu | Cách hiểu thông thường | Chính sách khởi đầu |
+| Status / signal | Typical meaning | Baseline policy |
 | --- | --- | --- |
-| `200` | Tra cứu thành công. | Validate schema, gắn kết quả vào order. |
-| `204` | Không có content. | Chỉ coi là hợp lệ nếu hợp đồng API cho phép; nếu bắt buộc có tier thì lỗi dữ liệu. |
-| `400`/`422` | Input không hợp lệ theo hợp đồng. | Không retry y nguyên; sửa dữ liệu hoặc quarantine. |
-| `401`/`403` | Sai credentials hoặc không có quyền. | Dừng/đánh dấu FAILED và cảnh báo cấu hình; không retry dồn dập. |
-| `404` | Không tìm thấy tài nguyên. | NOT_FOUND; fallback, quarantine hoặc policy riêng, không mặc định là lỗi server. |
-| `408`, `500`, `502`, `503`, `504` | Có thể tạm thời nhưng phải dựa theo hợp đồng. | Retry có giới hạn, nếu còn deadline. |
-| `429` | Quota/rate limit bị vượt. | Tôn trọng `Retry-After`, giảm tốc chung; không chỉ thử lại ngay. |
-| I/O timeout/network reset | Không có phản hồi đầy đủ. | Retry có giới hạn; với API ghi phải kiểm tra idempotency. |
-| Schema `200` không đúng | Payload thành công HTTP nhưng sai contract. | FAILED/quality gate; không mặc định thành công. |
+| `200` | Lookup succeeded. | Validate schema, attach result to order. |
+| `204` | No content. | Valid only if API contract allows; if tier is required, treat as data error. |
+| `400`/`422` | Invalid input per contract. | Do not retry unchanged; fix data or quarantine. |
+| `401`/`403` | Bad credentials or unauthorized. | Stop/mark FAILED and alert config; do not hammer retries. |
+| `404` | Resource not found. | NOT_FOUND; fallback, quarantine, or custom policy—do not treat as server error. |
+| `408`, `500`, `502`, `503`, `504` | Potentially transient depending on contract. | Bounded retry while within deadline. |
+| `429` | Quota/rate limit exceeded. | Respect `Retry-After`, slow down globally; do not retry immediately. |
+| I/O timeout / network reset | Incomplete response. | Bounded retry; for mutating APIs verify idempotency. |
+| Invalid `200` schema | HTTP success but contract-breaking payload. | FAILED/quality gate; never treat as valid enrichment. |
 
-**Phân biệt fallback với skip.** Nếu API không trả tier, nghiệp vụ có thể cho phép gắn `UNKNOWN` rồi tổng hợp riêng, hoặc **không cho phép báo cáo đã chứng nhận** nếu tier là trường bắt buộc. Không được tự thay mọi lỗi bằng `VIP` hay một tier mặc định khiến số liệu đẹp nhưng sai.
+**Distinguish fallback from skip.** If the API returns no tier, business rules might allow tagging `UNKNOWN` into a separate bucket, or **block certified publication** if tier is mandatory. Never replace errors with `VIP` or a default tier that makes metrics look clean while distorting truth.
 
-### Retry-After và rate-limit headers
+### `Retry-After` and Rate-Limit Headers
 
-Header `Retry-After` có thể mang **số giây** hoặc **mốc ngày giờ HTTP**. Khi API trả `429` hoặc một số lỗi có đề nghị chờ, ứng dụng cần:
+The `Retry-After` header may contain **integer seconds** or an **HTTP date**. When receiving `429` or server wait hints, the client should:
 
-- Đọc header theo cú pháp được hỗ trợ, xử lý trường hợp thiếu/sai định dạng.
-- Dùng thời gian chờ ít nhất bằng chỉ dẫn hợp lệ nếu chính sách của API yêu cầu.
-- Áp dụng trần thời gian chờ và **deadline tổng**; khi thời gian chờ dài hơn ngân sách còn lại, dừng retry và trả trạng thái suy giảm.
-- Dùng backoff có jitter để tránh các replica cùng thức dậy vào một thời điểm.
-- Quan sát quota **chung** nếu nhiều worker dùng cùng API key/tenant.
+- Parse supported formats and handle missing/malformed headers safely.
+- Wait at least as long as valid server guidance when required by API policy.
+- Enforce a maximum wait cap and **overall deadline**; if the wait exceeds remaining budget, stop retrying and return degraded.
+- Add jittered backoff so replicas do not wake simultaneously.
+- Respect **shared** quotas across workers sharing an API key/tenant.
 
-Một số API có thông tin quota còn lại hoặc thời điểm reset; tên header và semantics thay đổi theo nhà cung cấp. Không tự coi mọi `X-RateLimit-*` có cùng đơn vị.
+Some APIs expose remaining quota or reset headers; header names and semantics vary by provider. Never assume all `X-RateLimit-*` headers share the same units.
 
-## 5. Chọn backpressure và giới hạn hàng đợi
+## 5. Choosing Backpressure and Queue Bounds
 
-Cách làm dễ gây sự cố:
+Incident-prone pattern:
 
 ```java
-// Không nên khi orders rất lớn:
+// Avoid when orders is huge:
 List<Future<EnrichedOrder>> futures = orders.stream()
         .map(order -> executor.submit(() -> enrich(order)))
         .toList();
 ```
 
-Nếu có một triệu orders, danh sách một triệu future và hàng đợi executor có thể chiếm rất nhiều RAM. Thêm thread không làm việc này biến mất; chỉ thay đổi tốc độ tích tụ.
+With one million orders, a million futures and an unbounded executor queue consume massive RAM. Adding threads does not eliminate this; it only shifts accumulation speed.
 
-Các chính sách khi quá tải:
+Overload policies:
 
-| Chính sách | Hành vi | Khi nên dùng |
+| Policy | Behavior | When to use |
 | --- | --- | --- |
-| **Block/Backpressure** | Reader chờ khi số outstanding đạt trần. | Batch cần giữ đủ bản ghi, nguồn có thể tạm dừng. |
-| **Reject/Fail fast** | Không nhận thêm request, trả tín hiệu quá tải. | API online cần giới hạn độ trễ và trả lỗi nhanh. |
-| **Queue bền vững** | Lưu work item có ID vào broker/job store để xử lý sau. | Muốn chống mất việc khi service restart, có retry/replay. |
-| **Shed load** | Loại công việc ưu tiên thấp theo chính sách. | Dữ liệu phụ có thể bỏ hoặc lấy lại, không áp dụng tùy tiện cho giao dịch. |
-| **Pause source** | Tạm ngừng poll/nhận dữ liệu. | Streaming/broker có cơ chế pause/resume và quản lý offset. |
+| **Block/Backpressure** | Reader waits once outstanding tasks hit cap. | Batch jobs needing all records where source can pause. |
+| **Reject/Fail fast** | Rejects new items and signals overload. | Online APIs needing bounded latency and fast failure. |
+| **Durable queue** | Persists keyed work items in broker/job store. | Survives service restarts with controlled retry/replay. |
+| **Load shedding** | Drops low-priority work per policy. | Optional/secondary data, never arbitrarily for financial transactions. |
+| **Pause source** | Pauses polling/consumption. | Streaming/brokers supporting pause/resume and offset control. |
 
-Trong ví dụ Java phía dưới, giới hạn outstanding bao gồm **task đang chạy + task đã gửi nhưng chưa thu kết quả**. Caller sẽ thu một kết quả trước khi gửi thêm, tạo áp lực ngược ngay tại vòng đọc.
+In the Java example below, the outstanding limit covers **running tasks + queued uncollected tasks**. The caller drains one completed task before submitting another, applying direct backpressure at the read loop.
 
-Cần xác định rõ trường hợp reader là Kafka consumer: nếu chờ quá lâu trong `poll` loop mà không duy trì yêu cầu heartbeat/poll theo cấu hình, consumer có thể bị phân nhóm lại (*rebalance*). Tốt hơn nên thiết kế pause/resume, hàng đợi hữu hạn và commit offset sau khi kết quả đã được ghi theo hợp đồng. Không dùng chờ vô hạn trong thread điều khiển consumer mà không xét ngữ nghĩa của broker.
+Be careful when the reader is a Kafka consumer: blocking too long inside the `poll` loop without maintaining heartbeat/poll intervals triggers consumer group *rebalance*. Prefer consumer pause/resume, bounded internal queues, and committing offsets only after outputs are durably recorded per contract. Never block indefinitely on the consumer control thread without accounting for broker semantics.
 
-## 6. Ví dụ Java 17 hoàn chỉnh: worker + bulkhead + rate + retry
+## 6. Complete Java 17 Example: Workers + Bulkhead + Rate + Retry
 
-Ví dụ dùng **dịch vụ giả lập** để có thể chạy mà không cần tài khoản API thật. Đầu vào là một danh sách đơn hàng, đầu ra giữ nguyên `orderId` và `amountCents` cùng kết quả enrichment. Dịch vụ giả mô phỏng `404`, `429`, `503` và thành công.
+This example uses a **mock service** so it runs without a real API account. Inputs are orders; outputs preserve `orderId` and `amountCents` alongside enrichment results. The fake service simulates `404`, `429`, `503`, and `200`.
 
-Các giới hạn được minh họa:
+Demonstrated limits:
 
-- `ThreadPoolExecutor` có **4 worker** và **hàng đợi 4 item**.
-- `ExecutorCompletionService` nhận tối đa **8 công việc chưa được thu kết quả**.
-- `Semaphore(2)` giới hạn **2 task ở vùng gọi API**, bao gồm thời gian đợi slot tốc độ.
-- `StartRateGate` giữ khoảng cách tối thiểu giữa hai lượt **được phép bắt đầu HTTP attempt** là 200 ms (tương đương tối đa khoảng 5 lượt/giây sau giai đoạn khởi động; không có burst).
-- Một đơn hàng có **deadline 3 giây tính từ khi gửi vào executor**.
-- Mỗi lượt gọi API được cấp tối đa **400 ms** hoặc thời gian còn lại nếu ngắn hơn; retry tối đa **3 attempt**.
-- `404` → `NOT_FOUND`; lỗi quota hoặc server sau khi hết retry/deadline → `DEGRADED`; lỗi không thể retry → `FAILED`.
+- `ThreadPoolExecutor` with **4 workers** and a **4-item queue**.
+- `ExecutorCompletionService` allows at most **8 uncollected outstanding tasks**.
+- `Semaphore(2)` limits **2 tasks in the API call zone**, including waiting for rate slots.
+- `StartRateGate` enforces at least 200 ms spacing between permitted **HTTP attempt starts** (roughly 5 starts/second after warm-up; no bursts).
+- Each order has a **3-second deadline from submission to the executor**.
+- Each HTTP attempt gets at most **400 ms** or remaining budget if shorter; max **3 attempts**.
+- `404` → `NOT_FOUND`; quota/server errors exhausting retries/deadline → `DEGRADED`; non-retryable errors → `FAILED`.
 
 ```java
 import java.io.IOException;
@@ -231,7 +231,7 @@ public class ExternalEnrichmentLoadDemo {
                 throws IOException, InterruptedException;
     }
 
-    // Không gửi request thật; mô phỏng một dịch vụ có lỗi tạm thời.
+    // No real network calls; simulates a service with transient failures.
     static final class FakeLookupClient implements LookupClient {
         private final Map<String, AtomicInteger> calls =
                 new ConcurrentHashMap<>();
@@ -263,7 +263,7 @@ public class ExternalEnrichmentLoadDemo {
         }
     }
 
-    // Điều tiết thời điểm được phép bắt đầu mỗi HTTP attempt.
+    // Paces when each HTTP attempt is permitted to start.
     static final class StartRateGate {
         private final long spacingNanos;
         private long nextSlotNanos;
@@ -279,8 +279,8 @@ public class ExternalEnrichmentLoadDemo {
 
         private synchronized long reserveSlot() {
             long now = System.nanoTime();
-            // nanoTime có mốc tùy ý, thậm chí là số âm:
-            // không dùng 0 như một thời điểm khởi đầu mặc định.
+            // nanoTime has an arbitrary origin and can even be negative:
+            // never treat 0 as an uninitialized start time.
             long slot = !initialized
                     || nextSlotNanos - now <= 0
                     ? now : nextSlotNanos;
@@ -345,7 +345,7 @@ public class ExternalEnrichmentLoadDemo {
                     reply = client.lookup(
                             order.customerId(), timeout);
                 } catch (IOException io) {
-                    // Chuyển lỗi I/O tạm thời sang nhánh retry.
+                    // Route transient I/O errors to retry path.
                     reply = new Reply(503, null, Duration.ZERO);
                 }
             } catch (TimeoutException timeout) {
@@ -385,7 +385,7 @@ public class ExternalEnrichmentLoadDemo {
                 break;
             }
 
-            // Backoff + jitter; tôn trọng thời gian chờ server nếu dài hơn.
+            // Backoff + jitter; respect server Retry-After if longer.
             long baseMillis = Math.min(
                     800L, 100L << retryIndex);
             long jitterMillis =
@@ -462,14 +462,14 @@ public class ExternalEnrichmentLoadDemo {
 
         try {
             for (Order order : input) {
-                // Không nhận quá maxOutstanding Future chưa thu kết quả.
+                // Never hold more than maxOutstanding uncollected Futures.
                 if (outstanding == maxOutstanding) {
                     Future<Outcome> finished = completed.take();
                     results.add(finished.get());
                     outstanding--;
                 }
 
-                // Tính từ lúc submit, bao gồm thời gian nằm trong queue.
+                // Counted from submit time, including queue wait.
                 long deadline = System.nanoTime()
                         + TimeUnit.SECONDS.toNanos(3);
 
@@ -487,7 +487,7 @@ public class ExternalEnrichmentLoadDemo {
             closeExecutor(executor);
         }
 
-        // Thu theo thứ tự hoàn thành; xuất theo ID nếu cần thứ tự xác định.
+        // Collected in completion order; sort by ID if deterministic order is desired.
         results.sort(Comparator.comparing(
                 result -> result.order().orderId()));
 
@@ -525,27 +525,27 @@ public class ExternalEnrichmentLoadDemo {
 }
 ```
 
-### Đọc thiết kế của chương trình
+### Reading the Program's Design
 
-**Không tạo một triệu `Future`:** vòng đọc dừng thu một kết quả khi số outstanding chạm 8. Executor cũng có hàng đợi hữu hạn. Với cấu hình mẫu, tổng đang chạy/chờ không vượt 8 work item chưa được thu kết quả trong vòng lặp này.
+**Never creates a million `Future`s:** the read loop pauses to take one result whenever outstanding hits 8. The executor also uses a bounded queue. With the sample settings, active + queued uncollected items never exceed 8 in this loop.
 
-**Giới hạn worker khác giới hạn dịch vụ:** 4 thread của executor có thể đồng thời chuẩn bị và xử lý kết quả; `Semaphore(2)` chỉ cho tối đa 2 tác vụ vào vùng chờ rate/call API. Khi permit được nhả, tác vụ kế tiếp được thử.
+**Worker limit differs from service limit:** 4 executor threads can concurrently prepare and process results; `Semaphore(2)` permits at most 2 tasks into the rate-wait/API-call zone. Once a permit is released, the next task proceeds.
 
-**Giới hạn tốc độ áp dụng cho retry:** mọi lần gọi `lookup` đều đi qua `rateGate.awaitSlot`. Tạo retry trong một luồng khác mà đi tắt rate gate sẽ phá quota.
+**Rate limit applies to retries:** every `lookup` call passes through `rateGate.awaitSlot`. Spawning retries on a separate thread bypassing the rate gate would blow the quota.
 
-**Deadline bao gồm queue:** thời hạn được tính **trước `submit`**, không phải chỉ bắt đầu đếm khi worker nhận task. Bản ghi chờ quá lâu có thể trả `DEGRADED` mà không gửi HTTP.
+**Deadline includes queuing:** the deadline is captured **before `submit`**, not when a worker picks up the task. Records waiting too long in the queue can return `DEGRADED` without sending an HTTP request.
 
-**Thu kết quả không có thứ tự:** `ExecutorCompletionService` trả item theo thứ tự hoàn thành. Khi cần ghép với bản gốc, `Outcome` giữ nguyên `Order`, tuyệt đối không dùng vị trí trong danh sách kết quả để ghép với `input.get(i)`.
+**Out-of-order collection:** `ExecutorCompletionService` yields tasks in completion order. When joining back to the original record, `Outcome` carries `Order`; never match results to `input.get(i)` by list index.
 
-**Fake client không phải HTTP client production:** ví dụ giả lập `sleep(30 ms)` và một số mã lỗi, chưa thực thi timeout I/O được truyền vào. Bộ HTTP client thật phải hỗ trợ timeout của mỗi request và đóng tài nguyên đúng cách. Một API hoặc thư viện không phản hồi interrupt vẫn có thể khiến worker chưa thoát sau khi caller đã hết deadline.
+**Fake client is not a production HTTP client:** the mock sleeps `30 ms` and simulates status codes without enforcing the passed I/O timeout. Production HTTP clients must honor per-request timeouts and clean up connections properly. Libraries or calls ignoring interrupts can still keep workers busy past caller deadlines.
 
-**Rate gate chỉ là limiter cục bộ và khá bảo thủ:** `Semaphore` được giữ trong lúc chờ slot tốc độ, nên concurrency thực tế có thể thấp hơn 2 request đang chạy. Cơ chế này cấp các **slot thời gian cách đều**; lịch CPU có thể khiến request thực tế bắt đầu muộn và gần nhau hơn các slot đã cấp. Vì vậy không được xem đây là bằng chứng tuân thủ tuyệt đối một quota cửa sổ trượt trên mọi điều kiện, cũng không phải quota chia sẻ giữa nhiều JVM. Khi slot đã được đặt chỗ nhưng deadline/hủy xảy ra, slot có thể bị bỏ phí; đây là đánh đổi của ví dụ. Production cần kiểm chứng semantics limiter phù hợp hợp đồng API.
+**Rate gate is a conservative local limiter:** holding the `Semaphore` while awaiting a rate slot can keep actual concurrency below 2 active calls. It issues **evenly spaced time slots**; OS thread scheduling can delay actual execution so two calls start closer together than their slots. Therefore, do not treat it as proof of strict sliding-window compliance under all conditions, nor as a shared quota across JVMs. If a reserved slot expires on deadline/cancellation, that slot is wasted—an intentional trade-off here. Production needs a limiter whose semantics match the API contract.
 
-**Kết quả `DEGRADED` không đồng nghĩa đã hoàn thành enrichment:** bản ghi được giữ để đối soát, không tự gán tier không có bằng chứng. Muốn tổng hợp doanh thu theo tier, phải xác định chính sách cho `NOT_FOUND`/`DEGRADED`/`FAILED` trước khi công bố bảng tin cậy.
+**`DEGRADED` does not mean completed enrichment:** the record is preserved for reconciliation rather than inventing an unverified tier. Before publishing revenue reports by tier, define policies for `NOT_FOUND`, `DEGRADED`, and `FAILED`.
 
-## 7. Kết nối HTTP thật: timeout, xác thực và phản hồi
+## 7. Connecting Real HTTP: Timeouts, Authentication, and Responses
 
-Trong ứng dụng thực, thay `FakeLookupClient` bằng adapter `HttpClient`. Java 17 có `java.net.http.HttpClient`, hỗ trợ connect timeout và request timeout. Mã sau là **đoạn adapter minh họa**, dùng cùng interface `LookupClient` và record `Reply` của mục 6:
+In production, replace `FakeLookupClient` with an `HttpClient` adapter. Java 17 provides `java.net.http.HttpClient`, supporting connect and request timeouts. The snippet below is an **illustrative adapter** implementing Section 6's `LookupClient` and `Reply`:
 
 ```java
 import java.io.IOException;
@@ -567,7 +567,7 @@ final class RealLookupClient
             String customerId, Duration timeout)
             throws IOException, InterruptedException {
 
-        // Chỉ cho phép ID thuộc dạng đường dẫn đã thống nhất.
+        // Allow only IDs matching the agreed path-safe format.
         if (!customerId.matches("[A-Za-z0-9_-]{1,64}")) {
             throw new IllegalArgumentException("Invalid customerId");
         }
@@ -585,7 +585,7 @@ final class RealLookupClient
         HttpResponse<String> response = http.send(
                 request, HttpResponse.BodyHandlers.ofString());
 
-        // Demo chỉ hỗ trợ Retry-After dạng số giây.
+        // Demo supports only numeric seconds in Retry-After.
         long seconds = 0;
         String retryAfter = response.headers()
                 .firstValue("Retry-After").orElse("");
@@ -604,72 +604,72 @@ final class RealLookupClient
 }
 ```
 
-Lưu ý khi tích hợp:
+Integration notes:
 
-- Địa chỉ `api.example.test` là ví dụ, không phải endpoint cần gọi thật. Gắn URL từ cấu hình được phê duyệt và giới hạn host/đường dẫn để tránh SSRF nếu input có thể ảnh hưởng URL.
-- Ví dụ giả định response `200` là chuỗi tier trong `text/plain`. Nếu dịch vụ thực trả JSON, phải parse JSON theo schema và kiểm tra kích thước/nội dung, không lấy tùy ý response body làm tier.
-- Ví dụ chỉ hỗ trợ `Retry-After` dạng số giây; định dạng ngày giờ HTTP cần parser chuẩn theo hợp đồng. Giá trị thiếu/sai không có nghĩa server cho retry ngay không giới hạn.
-- `HttpRequest.timeout` giới hạn thời gian request của client; thời gian kết nối có thể chịu `connectTimeout` riêng. Cần phối hợp với deadline tổng, số connection, DNS/proxy và hành vi thư viện.
-- Nếu API cần bearer token hoặc mTLS, lấy secret từ nơi quản lý đáng tin cậy, không hardcode hay log token. Kết nối phải xác thực chứng chỉ và hostname.
-- Adapter mẫu ném `IllegalArgumentException` cho ID không hợp lệ. Trong pipeline thật cần **validate trước** hoặc phân loại ngoại lệ đó thành lỗi dữ liệu, tránh đẩy lên `Future.get()` rồi làm hỏng luồng thu kết quả mà không có báo cáo.
-- Bảo vệ response body và giới hạn kích thước payload. Với enrichment chỉ cần một trường, không nên đọc và lưu cả một profile chứa thông tin nhạy cảm.
+- `api.example.test` is an example placeholder, not a real endpoint. Load URLs from approved configuration and restrict hosts/paths to prevent SSRF if inputs can influence URLs.
+- This demo assumes `200` returns a plain-text tier string. If a real service returns JSON, parse strictly against a schema and bound body size rather than taking raw body strings as tiers.
+- This demo parses only integer-second `Retry-After` headers; HTTP-date headers require a standard parser per contract. Missing/malformed headers do not mean unlimited immediate retries.
+- `HttpRequest.timeout` caps request duration on the client; connection setup may use a separate `connectTimeout`. Coordinate both with total deadlines, connection pools, DNS/proxies, and client library behavior.
+- If the API requires bearer tokens or mTLS, fetch secrets from a trusted secret store—never hardcode or log tokens. Connections must verify certificates and hostnames.
+- The sample adapter throws `IllegalArgumentException` on invalid IDs. Production pipelines should **validate upfront** or classify such exceptions as data errors rather than letting `Future.get()` crash the collector loop unlogged.
+- Bound response body sizes and protect contents. When enrichment needs one field, avoid fetching and storing an entire customer profile containing sensitive data.
 
-### Thực tế không chỉ có status code
+### Production Involves More Than Status Codes
 
-Ngoài mã phản hồi, cần xác minh `Content-Type`, schema, mã nghiệp vụ bên trong payload, thời gian phản hồi, cache headers, ID tương quan và khả năng phân trang nếu API áp dụng. `200` với tier rỗng hoặc schema lạ phải được xử lý theo hợp đồng, không ghi vào bảng phân tích như một giá trị hợp lệ.
+Beyond status codes, verify `Content-Type`, schema, application-level error codes inside payloads, response times, cache headers, correlation IDs, and pagination if applicable. A `200` with an empty tier or unexpected schema must be handled per contract, never saved as valid analytics data.
 
-## 8. Retry có trách nhiệm: tránh bão yêu cầu và hết deadline
+## 8. Responsible Retries: Avoiding Retry Storms and Deadline Overruns
 
-Một chiến lược phổ biến là **exponential backoff + jitter + deadline**. Với `retryIndex` bắt đầu từ 0:
+A common strategy is **exponential backoff + jitter + deadline**. With `retryIndex` starting at 0:
 
 \[
 \text{backoff} = \min(\text{maxDelay},\ \text{baseDelay}\times 2^{\text{retryIndex}})
 \]
 
-Sau đó thêm jitter để các client không thức dậy cùng lúc. Nếu server trả `Retry-After` hợp lệ, thời gian chờ phải tương thích với chỉ dẫn đó.
+Add jitter so clients do not wake up in lockstep. If the server returns a valid `Retry-After`, ensure wait time complies with that directive.
 
 ```mermaid
 flowchart TD
-    A[Bắt đầu một attempt] --> B{Còn deadline và quota?}
-    B -->|Không| G[DEGRADED / HOLD]
-    B -->|Có| C[Gọi API với timeout]
-    C --> D{Phản hồi}
-    D -->|200 + schema hợp lệ| OK[ENRICHED]
+    A[Start attempt] --> B{Deadline and quota left?}
+    B -->|No| G[DEGRADED / HOLD]
+    B -->|Yes| C[Call API with timeout]
+    C --> D{Response}
+    D -->|200 + valid schema| OK[ENRICHED]
     D -->|404| NF[NOT_FOUND]
-    D -->|401/403 hoặc schema lỗi| FAIL[FAILED]
-    D -->|429 / 5xx / transient I/O| E{Còn số lần thử và deadline?}
-    E -->|Có| W[Backoff + jitter / Retry-After]
+    D -->|401/403 or bad schema| FAIL[FAILED]
+    D -->|429 / 5xx / transient I/O| E{Retries and deadline left?}
+    E -->|Yes| W[Backoff + jitter / Retry-After]
     W --> B
-    E -->|Không| G
+    E -->|No| G
 ```
 
-Các nguyên tắc không được bỏ qua:
+Non-negotiable rules:
 
-1. **Rate limit cho từng attempt**, không chỉ request ban đầu.
-2. **Không retry dữ liệu sai cố định** như customerId không hợp lệ hoặc JSON sai schema.
-3. **Không retry vô hạn** khi hệ thống phụ thuộc đang lỗi; retry storm có thể làm sự cố nặng hơn.
-4. **Giới hạn ngân sách tổng**, kể cả queue, gọi, timeout và backoff; mỗi attempt không được cấp nguyên một deadline mới vô hạn.
-5. **Jitter giúp giảm đồng bộ**, không thay quota toàn cục.
-6. Với `429` lan rộng, nên có cơ chế **adaptive rate** hoặc circuit breaker theo tín hiệu từ dịch vụ; chỉ retry từng item có thể vẫn quá tải.
-7. Nếu service thực hiện thay đổi trạng thái, timeout không chứng minh yêu cầu trước đó thất bại. Phải dùng idempotency key hoặc kiểm tra kết quả trước khi thử lại.
+1. **Rate-limit every attempt**, not just initial calls.
+2. **Never retry permanent data errors** like invalid `customerId` or bad JSON schemas.
+3. **Never retry infinitely** while a dependency is down; retry storms worsen outages.
+4. **Enforce a total time budget**, spanning queuing, calls, timeouts, and backoff; never grant a fresh unbounded deadline per retry.
+5. **Jitter reduces synchronization**, not global quota consumption.
+6. During widespread `429` responses, use **adaptive rate control** or circuit breakers driven by service signals; retrying item by item can still overload the service.
+7. If the service mutates state, timeouts do not prove the previous request failed. Use idempotency keys or read state before retrying.
 
-**Điểm đánh đổi của mã mẫu:** trong lúc backoff, worker đang ngủ và không xử lý item khác; nếu tỷ lệ retry lớn, throughput giảm và số task chờ tăng. Với hệ thống lớn, có thể dùng scheduler bất đồng bộ hoặc hàng đợi retry có `nextAttemptAt`, nhưng vẫn cần bounded capacity và deadline. Đổi sang `CompletableFuture` không tự tạo backpressure, không tự hủy I/O khi timeout và không tự áp dụng rate limit.
+**Trade-off in the sample code:** during backoff sleeps, worker threads sit idle instead of handling other items; if retries spike, throughput drops and queues fill. At large scale, use asynchronous schedulers or delayed retry queues keyed by `nextAttemptAt`, still enforcing bounded capacity and deadlines. Switching to `CompletableFuture` alone does not automatically add backpressure, cancel in-flight I/O on timeout, or enforce rate limits.
 
-## 9. Caching, batching và giảm số lời gọi trước khi tăng quota
+## 9. Caching, Batching, and Reducing Calls Before Asking for More Quota
 
-Giới hạn tải không chỉ là chặn request; nên **loại bỏ request không cần thiết** khi hợp đồng cho phép.
+Load management is not only throttling requests; **eliminate redundant calls** wherever the contract allows.
 
-### Deduplicate lookup theo khóa
+### Deduplicating Lookups by Key
 
-Một ngày có 500.000 order nhưng chỉ 30.000 `customerId` khác nhau. Nếu tier không thay đổi trong phạm vi một snapshot, thay vì gọi một API cho mỗi order có thể:
+Suppose a day has 500,000 orders across only 30,000 distinct `customerId` values. If `tier` is invariant within a snapshot, instead of calling the API per order you can:
 
-1. Lấy danh sách customerId duy nhất.
-2. Lookup mỗi customerId theo một phiên bản/snapshot phù hợp.
-3. Tạo `Map<CustomerKey, LookupOutcome>`.
-4. Join kết quả lại từng order theo khóa và giữ số liệu đối soát.
+1. Extract distinct `customerId` values.
+2. Look up each `customerId` against a consistent snapshot/version.
+3. Build `Map<CustomerKey, LookupOutcome>`.
+4. Join results back to each order by key while keeping reconciliation metrics.
 
 ```java
-// Minh họa bước thu khóa; có thể không phù hợp khi stream vô hạn.
+// Illustrates key extraction; unsuitable as-is for unbounded streams.
 List<String> customerIds = orders.stream()
         .map(Order::customerId)
         .filter(id -> id != null && !id.isBlank())
@@ -677,36 +677,36 @@ List<String> customerIds = orders.stream()
         .toList();
 ```
 
-Nếu gọi API theo batch nhiều khóa, số lượt mạng có thể giảm thêm; phải kiểm tra endpoint có hỗ trợ batch lookup, giới hạn số ID/byte/request và semantics xử lý một phần thất bại.
+If the API supports multi-key batch lookups, network round trips drop further; verify batch endpoint limits on ID count/bytes/request and partial-failure semantics.
 
-### Cache có điều kiện
+### Conditional Caching
 
-| Cơ chế | Lợi ích | Rủi ro |
+| Mechanism | Benefit | Risk |
 | --- | --- | --- |
-| Per-run cache | Giảm lookup lặp trong một batch. | Mất cache sau restart; cần kiểm tra dữ liệu có đồng nhất trong run. |
-| TTL cache | Giảm tải cho dữ liệu tương đối ổn định. | Tier có thể đổi; stale value làm sai join/aggregate. |
-| Versioned cache | Gắn tier với phiên bản dữ liệu hoặc hiệu lực thời gian. | Phức tạp hơn, nhưng hữu ích cho báo cáo quá khứ. |
-| Negative cache | Giảm lặp request `404`. | Khách hàng mới có thể xuất hiện; TTL phải ngắn/theo hợp đồng. |
-| Single-flight | Nhiều request đồng thời cùng key dùng chung một lookup đang chạy. | Cần quản lý kết quả lỗi, timeout và hủy độc lập của caller. |
+| Per-run cache | Cuts repeated lookups inside one batch. | Lost on restart; must ensure consistency within the run. |
+| TTL cache | Cuts load for fairly stable data. | Tier may change; stale values corrupt joins/aggregates. |
+| Versioned cache | Keys tier by data version or effective time. | More complex, but accurate for historical reports. |
+| Negative cache | Reduces repeated `404` calls. | New customers may appear; TTL must be short and contracted. |
+| Single-flight | Concurrent calls for the same key share one in-flight lookup. | Must handle errors, timeouts, and independent caller cancellation. |
 
-**Không dùng cache toàn cục không giới hạn** trong một worker streaming dài hạn: cardinality khách hàng có thể tăng mãi. Tách bộ nhớ dành cho cache khỏi state xử lý chính, đo hit ratio, evictions, kích thước entry và tuổi dữ liệu.
+**Never use an unbounded global cache** in long-running streaming workers: customer cardinality can grow forever. Separate cache memory from core processing state, and track hit ratio, evictions, entry size, and age.
 
-### Dữ liệu thay đổi theo thời gian
+### Time-Varying Reference Data
 
-Nếu `tier` có thể đổi trong ngày và báo cáo cần tier tại thời điểm đơn hàng, cache theo mỗi `customerId` với giá trị hiện tại **sẽ sai**. Cần khóa cache theo `customerId + effectiveAt/version`, lookup lịch sử hoặc dùng snapshot dimension phù hợp. Tối ưu request không được làm thay đổi semantics của temporal join.
+If `tier` changes during the day and reports require the tier at order time, caching only by `customerId` with current state **gives wrong answers**. Key caches by `customerId + effectiveAt/version`, perform historical lookups, or use a proper dimension snapshot. Request optimization must never alter temporal-join semantics.
 
-## 10. Chính sách đầu ra: một lỗi enrichment không được biến thành mất dữ liệu âm thầm
+## 10. Output Policy: Enrichment Failures Must Not Become Silent Data Loss
 
-Phần quan trọng của bài tập là **kết quả được dùng vào đâu sau khi nhận response**. Một số lựa chọn:
+A crucial part of the exercise is **what happens to outcomes after responses arrive**. Common options:
 
-| Outcome | Ý nghĩa | Xử lý đề xuất tùy hợp đồng |
+| Outcome | Meaning | Suggested handling per contract |
 | --- | --- | --- |
-| `ENRICHED` | Có tier hợp lệ. | Đưa vào tập kết quả được phép tính doanh thu theo tier. |
-| `NOT_FOUND` | Không có khách hàng ở dịch vụ tra cứu. | Cách ly, ghi nhóm UNKNOWN có nhãn rõ hoặc tra cứu nguồn khác; theo hợp đồng. |
-| `DEGRADED` | Không thể hoàn thành lookup trong ngân sách. | Đánh dấu cần enrichment sau, không coi `tier` trống là hợp lệ. |
-| `FAILED` | Lỗi không cho retry như auth/schema hoặc input sai. | Chặn publication phù hợp, cảnh báo cấu hình hoặc đưa dữ liệu lỗi vào quarantine. |
+| `ENRICHED` | Valid tier retrieved. | Eligible for revenue aggregation by tier. |
+| `NOT_FOUND` | Customer absent in lookup service. | Quarantine, tag clearly as UNKNOWN, or check secondary source per contract. |
+| `DEGRADED` | Lookup could not finish within budget. | Flag as needing later enrichment; never treat blank `tier` as valid. |
+| `FAILED` | Non-retryable auth/schema or input error. | Block publication as needed, alert config, or quarantine bad inputs. |
 
-Một yêu cầu ví dụ: **báo cáo theo tier chỉ được publish khi tối thiểu 99,5% số đơn hàng hợp lệ được enrich và không có lỗi auth/schema**. Với phần còn lại, hệ thống có thể xuất bảng riêng `needs_enrichment`, nhưng không được trộn những đơn đó vào một tier đã đoán.
+An example policy: **tier-based reports publish only when at least 99.5% of eligible orders are enriched and zero auth/schema failures occurred**. Remaining orders go to a separate `needs_enrichment` table, never mixed into guessed tiers.
 
 ```text
 input_orders              = 100000
@@ -717,14 +717,14 @@ not_found                 =    250
 degraded                  =    200
 failed                    =      0
 
-enriched_rate = 99450 / 99900 = khoảng 99,55%
+enriched_rate = 99450 / 99900 = about 99.55%
 ```
 
-Các số là minh họa. Tỷ lệ đạt ngưỡng giả định **không** tự bảo đảm mọi phép join/aggregate đều đúng; cần kiểm tra tổng tiền, khóa trùng, phương pháp tính phần trăm và chất lượng đầu ra.
+These numbers are illustrative. Passing a threshold **does not** prove joins or aggregations are bug-free; verify monetary totals, duplicate keys, percentage formulas, and output quality.
 
-### Đối soát số bản ghi và giá trị tiền
+### Reconciling Record Counts and Monetary Values
 
-Các bất biến thường dùng:
+Common invariants:
 
 ```text
 input_count = validation_rejected + eligible_count
@@ -737,89 +737,89 @@ input_amount =
     not_found_amount + degraded_amount + failed_amount
 ```
 
-Các đẳng thức chỉ đúng khi mỗi bản ghi **được phân loại đúng một lần**, không bị duplicate do replay, và các phép tổng dùng cùng quy tắc amount. Với dữ liệu tiền, nên dùng số nguyên đơn vị nhỏ nhất hoặc `BigDecimal` và kiểm tra overflow/rounding.
+These equalities hold only when each record **is classified exactly once**, without replay duplicates, and amounts follow consistent rules. For money, use smallest integer units or `BigDecimal` and verify overflow/rounding.
 
-**Lưu ý:** Mã Java minh họa ở mục 6 đối soát số record và tổng amount bằng cách **giữ cả order thất bại**; nó chưa thực hiện quality gate xuất bản theo tier. Nếu chỉ aggregate các outcome ENRICHED, tổng doanh thu theo tier sẽ **nhỏ hơn** tổng input; chênh lệch phải được ghi nhận theo chính sách chứ không được che bằng cách lọc mất dòng.
+**Note:** Section 6's illustrative Java code reconciles record counts and amounts by **retaining failed orders**; it does not yet enforce a tier-publication quality gate. If you aggregate only `ENRICHED` outcomes, tier revenue will be **less than** total input; report that gap per policy rather than hiding it by filtering rows away.
 
-## 11. Batch, streaming và phân tán: giới hạn tổng tải
+## 11. Batch, Streaming, and Distributed: Total Load Limits
 
-### Batch có thể chờ, nhưng không nên chờ vô hạn
+### Batch Can Wait, But Not Forever
 
-Trong ETL theo lô, khi API chậm, reader có thể giảm tốc và kéo dài thời gian hoàn thành; cần tính deadline của cả batch và trạng thái checkpoint. Nếu không thể đạt SLA, chính sách có thể tạm dừng job, giữ staging và chạy bù sau.
+In batch ETL, when the API slows down, the reader can throttle back and extend runtime; track overall batch deadlines and checkpoints. If the SLA cannot be met, policy may pause the job, preserve staging, and backfill later.
 
-Không nên gửi lại toàn bộ batch khi chỉ một phần enrichment thất bại. Lưu tiến độ theo `orderId`, trạng thái lookup, input version, attempt count và kết quả đã ghi; retry chỉ phần cần làm lại khi có điều kiện. Nếu bài toán join với bảng dimension ổn định, cân nhắc **tải snapshot dimension trước** rồi join cục bộ, giảm phụ thuộc API trong vòng lặp.
+Avoid rerunning an entire batch when only a slice of enrichments failed. Persist progress by `orderId`, lookup status, input version, attempt count, and written outputs; retry only unresolved items when eligible. When joining a stable dimension table, consider **preloading a dimension snapshot** and joining locally instead of calling an API inside a loop.
 
-### Streaming cần backpressure theo nhịp nguồn
+### Streaming Needs Backpressure Matched to Source Rate
 
-Luồng Kafka có thể nhận 20.000 sự kiện/giây, trong khi API ngoài chỉ cho 50 request/giây. Đây là một **khác biệt năng lực lớn**, không thể giải quyết bền vững chỉ bằng queue/RAM:
+A Kafka topic may ingest 20,000 events/second while an external API permits 50 requests/second. That is a **massive capacity mismatch** that queues and RAM alone cannot fix sustainably:
 
-- Loại bỏ truy vấn lặp bằng cache/snapshot hoặc batch lookup.
-- Giới hạn poll/consumer và quản lý backlog broker theo chính sách.
-- Ưu tiên những sự kiện quan trọng, tách nhánh cần làm giàu và nhánh không cần.
-- Nếu enrichment không cần tức thì, dùng job bất đồng bộ với bảng `pending_enrichment` và phát bản cập nhật sau.
-- Đo event-time lag, throughput và thời gian hoàn tất cửa sổ; dữ liệu đến muộn có thể khiến state/window cập nhật sau.
-- Khi có **watermark** và cửa sổ event time, cần xác định kết quả enrichment trả muộn có được cập nhật cửa sổ đã phát hay chuyển sang luồng hiệu chỉnh; timeout của HTTP không tự quyết định watermark.
-- Có chính sách khi backlog không thể bắt kịp: tăng năng lực API qua thỏa thuận, thay thiết kế, giảm phạm vi enrichment hoặc chấp nhận trễ được công bố.
+- Eliminate duplicate calls via caching/snapshots or batch lookups.
+- Limit consumer polls and manage broker backlogs per policy.
+- Prioritize critical events, separating streams needing enrichment from those that do not.
+- If enrichment is not needed immediately, write to a `pending_enrichment` table and emit updates asynchronously later.
+- Track event-time lag, throughput, and window completion times; delayed data may update state/windows later.
+- With **watermarks** and event-time windows, specify whether slow enrichment results update emitted windows or route to a correction stream; HTTP timeouts alone do not govern watermarks.
+- Have a plan when backlogs cannot catch up: negotiate higher API quotas, redesign, narrow enrichment scope, or publish declared latency degradation.
 
-Backpressure ngăn JVM hết RAM nhưng **không tự tăng năng lực của API phụ thuộc**. Khi tốc độ nguồn lớn hơn throughput bền vững quá lâu, backlog phải tích tụ ở đâu đó hoặc dữ liệu sẽ phải bị từ chối/điều tiết theo chính sách.
+Backpressure protects JVM heap from OOM, yet **does not increase the downstream API's capacity**. When sustained input exceeds sustainable enrichment throughput, backlog must accumulate somewhere or inputs must be throttled/dropped per policy.
 
-### Nhiều replica và quota toàn cục
+### Multiple Replicas and Global Quotas
 
-Giả sử quota chung của API là 100 request/giây. Nếu triển khai 10 worker pod, mỗi pod đặt limiter 100 request/giây, tổng lý thuyết có thể tới **1.000 request/giây**. Limiter cục bộ không giải quyết quota toàn cục.
+Suppose the shared API quota is 100 requests/second. Deploying 10 worker pods each configured with a 100 req/sec local limiter yields up to **1,000 req/sec** combined. Local limiters cannot enforce global quotas.
 
-Một số hướng kiến trúc:
+Architectural options:
 
-- Chia ngân sách cho replica theo số lượng, kèm biên an toàn khi scale.
-- Dùng rate-limit service/bucket phân tán với cập nhật atomic hoặc cơ chế quota tập trung phù hợp.
-- Phân phối request qua một gateway có cơ chế điều tiết chung.
-- Dùng quota theo tenant/API key, tách các nhóm ưu tiên và fairness.
-- Phối hợp với provider khi cần nâng quota hoặc có endpoint batch.
+- Divide the budget across replicas by count, keeping headroom for scaling events.
+- Use a distributed rate-limiting service/token bucket with atomic updates or centralized quota allocation.
+- Route requests through a shared rate-limiting gateway.
+- Isolate quotas per tenant/API key with priority tiers and fairness.
+- Coordinate with the provider for higher quotas or batch endpoints.
 
-Rate limiter phân tán phải xét network partition, clock skew, thời gian lease và lỗi của chính limiter. Nếu không thể lấy quyền gọi, chọn **fail closed / chờ / degrade** theo hợp đồng; không tự bỏ qua quota.
+Distributed rate limiters must account for network partitions, clock skew, lease durations, and limiter failures. If a token cannot be acquired, **fail closed / wait / degrade** per contract rather than bypassing the quota.
 
-## 12. Bảo vệ dịch vụ ngoài bằng circuit breaker và bulkhead
+## 12. Protecting External Services with Circuit Breakers and Bulkheads
 
-`Semaphore` trong ví dụ là **bulkhead**: giới hạn số yêu cầu có thể cùng sử dụng tài nguyên phụ thuộc. **Circuit breaker** giải quyết vấn đề khác: khi dịch vụ liên tục lỗi, tạm thời không gửi thêm request để cho phụ thuộc phục hồi và bảo vệ tài nguyên của mình.
+`Semaphore` in the example acts as a **bulkhead**: capping how many calls can share an external dependency at once. A **circuit breaker** addresses a different failure mode: when a dependency fails persistently, temporarily halt requests so it can recover and your own workers do not stall.
 
-Ba trạng thái khái niệm:
+Three conceptual states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> CLOSED
-    CLOSED --> OPEN: Tỷ lệ lỗi vượt ngưỡng
-    OPEN --> HALF_OPEN: Hết khoảng nghỉ
-    HALF_OPEN --> CLOSED: Thử nghiệm thành công
-    HALF_OPEN --> OPEN: Thử nghiệm thất bại
+    CLOSED --> OPEN: Failure rate exceeds threshold
+    OPEN --> HALF_OPEN: Cooldown elapsed
+    HALF_OPEN --> CLOSED: Probe succeeds
+    HALF_OPEN --> OPEN: Probe fails
 ```
 
-- **CLOSED:** cho phép request bình thường; đo lỗi theo cửa sổ.
-- **OPEN:** từ chối sớm hoặc dùng fallback; không tạo thêm đợt request vô ích.
-- **HALF_OPEN:** cho phép số lượng thử nghiệm có giới hạn; dựa vào kết quả để quyết định mở lại.
+- **CLOSED:** permits requests normally; measures errors over a window.
+- **OPEN:** fails fast or invokes fallback; stops sending futile traffic.
+- **HALF_OPEN:** lets a limited number of probes through to decide whether to close again.
 
-Circuit breaker cần định nghĩa lỗi nào được tính (`5xx`, timeout, `429` có thể là quota hơn là outage; `404` thường không phải service failure), ngưỡng, kích thước mẫu và thời gian mở. Nếu kích thước mẫu quá nhỏ, circuit dễ rung khi vài request lỗi; nếu quá lớn, phản ứng chậm.
+Circuit breakers must define which errors count (`5xx`, timeouts; `429` often indicates quota exhaustion rather than an outage; `404` is usually not a service failure), thresholds, minimum sample sizes, and open duration. Too small a sample causes flapping; too large delays reaction.
 
-**Không mở circuit chỉ vì một bản ghi có dữ liệu sai.** Bulkhead giới hạn đồng thời, rate limiter giới hạn tốc độ, circuit breaker ngừng tạo tải khi phụ thuộc gặp sự cố; ba cơ chế bổ sung cho nhau. Nếu muốn dùng thư viện như Resilience4j, cần cấu hình chúng cùng nhau để **retry vẫn đi qua quota** và không làm tăng tải vô ý.
+**Never trip a circuit breaker because of a single bad input record.** Bulkheads cap concurrency, rate limiters cap request rate, and circuit breakers shed load during outages; all three complement one another. If adopting a library like Resilience4j, compose them carefully so **retries still pass through quotas** without unintentionally multiplying load.
 
-## 13. Quan sát: biết khi nào hệ thống đang điều tiết
+## 13. Observability: Knowing When the System Is Throttling
 
-Chỉ đếm HTTP `200` chưa đủ. Dashboard vận hành nên tách tải nguồn, tải phụ thuộc và kết quả cuối.
+Counting only HTTP `200` responses is insufficient. Operational dashboards should separate source load, dependency pressure, and final outcomes.
 
-| Nhóm | Metric gợi ý | Ý nghĩa |
+| Group | Suggested metrics | Meaning |
 | --- | --- | --- |
-| Ingress | `input_rows_total`, `input_rate` | Lượng dữ liệu đến theo nguồn/partition. |
-| Queue | `outstanding_tasks`, `queue_depth`, `queue_wait_seconds` | Bản ghi chờ và độ trễ trước worker. |
-| Concurrency | `remote_inflight`, `remote_slots_wait_seconds` | Áp lực lên bulkhead. |
-| Rate | `http_attempts_total`, `rate_wait_seconds` | Tốc độ thực tế, thời gian chờ slot quota. |
-| HTTP | `http_responses_total{status}`, `http_duration_seconds` | Phản hồi 200/404/429/5xx và phân vị latency. |
-| Retry | `retry_attempts_total`, `retry_delay_seconds` | Bão retry và thời gian chờ. |
-| Quality | `enrichment_outcomes_total{status}` | ENRICHED/NOT_FOUND/DEGRADED/FAILED. |
-| Deadline | `record_deadline_exceeded_total` | Vi phạm ngân sách từ lúc nhận item. |
-| End-to-end | `enrichment_pipeline_lag_seconds`, `publish_delay_seconds` | SLA nghiệp vụ, không chỉ thời gian HTTP. |
-| Correctness | `record_count_mismatch_total`, `amount_mismatch_total` | Đối soát kết quả sau xử lý. |
+| Ingress | `input_rows_total`, `input_rate` | Incoming volume by source/partition. |
+| Queue | `outstanding_tasks`, `queue_depth`, `queue_wait_seconds` | Pending records and wait time before worker pickup. |
+| Concurrency | `remote_inflight`, `remote_slots_wait_seconds` | Pressure on the bulkhead. |
+| Rate | `http_attempts_total`, `rate_wait_seconds` | Actual attempt rate and time spent waiting for quota slots. |
+| HTTP | `http_responses_total{status}`, `http_duration_seconds` | `200/404/429/5xx` breakdown and latency percentiles. |
+| Retry | `retry_attempts_total`, `retry_delay_seconds` | Retry amplification and sleep delays. |
+| Quality | `enrichment_outcomes_total{status}` | ENRICHED/NOT_FOUND/DEGRADED/FAILED counts. |
+| Deadline | `record_deadline_exceeded_total` | Budget breaches measured from item admission. |
+| End-to-end | `enrichment_pipeline_lag_seconds`, `publish_delay_seconds` | Business SLA lag, beyond just HTTP latency. |
+| Correctness | `record_count_mismatch_total`, `amount_mismatch_total` | Post-processing reconciliation checks. |
 
-Tên metric minh họa, không phải schema bắt buộc. Các nhãn metric nên có cardinality thấp như `service`, `endpoint`, `status`, `environment`; tránh gắn `customerId`, `orderId` hoặc `requestId` trực tiếp vào nhãn time series vì vừa tốn tài nguyên vừa có rủi ro riêng tư.
+Metric names are illustrative, not a rigid schema. Labels should have low cardinality such as `service`, `endpoint`, `status`, and `environment`; never put `customerId`, `orderId`, or `requestId` directly into time-series labels due to cardinality explosion and privacy risks.
 
-### Log có cấu trúc
+### Structured Logs
 
 ```json
 {
@@ -836,42 +836,42 @@ Tên metric minh họa, không phải schema bắt buộc. Các nhãn metric nê
 }
 ```
 
-Ví dụ số liệu dùng để mô tả format log. ID đơn hàng có thể vẫn nhạy cảm, nên áp dụng phân quyền, retention và mask theo chính sách. Không log bearer token, cookie, email, payload PII, response body nhạy cảm hoặc khóa bí mật.
+Numbers above illustrate log format. Even order IDs may be sensitive, so enforce access controls, retention, and masking per policy. Never log bearer tokens, cookies, emails, PII payloads, sensitive response bodies, or secret keys.
 
-### Tín hiệu cảnh báo hữu ích
+### Useful Alert Signals
 
-- `429` tăng nhanh → giảm rate, xem quota chung/`Retry-After` và tác dụng của retry.
-- `remote_inflight` luôn ở trần và `queue_depth` tăng → phụ thuộc đang là nút thắt hoặc limit quá chặt so với SLA.
-- `p99 HTTP duration` tăng → xem timeout, network, API degradation.
-- `DEGRADED` vượt quality threshold → chặn publication hoặc chuyển sang bản báo cáo chưa chứng nhận.
-- `input_rate` liên tục lớn hơn tốc độ enrich bền vững → backlog sẽ tăng; cần thay đổi năng lực hoặc thiết kế.
-- Retry storm sau một sự cố → xem jitter, circuit breaker và retry budget.
+- `429` spiking → throttle rate down, check shared quota / `Retry-After` and retry amplification.
+- `remote_inflight` pinned at cap while `queue_depth` rises → dependency is the bottleneck or bulkhead is too tight for SLA.
+- `p99 HTTP duration` climbing → inspect timeouts, networking, API degradation.
+- `DEGRADED` exceeding quality threshold → halt publication or route to an uncertified report.
+- `input_rate` persistently above sustainable enrichment speed → backlog will grow; adjust capacity or design.
+- Post-incident retry storm → verify jitter, circuit breakers, and retry budgets.
 
-## 14. Kiểm thử giới hạn tải và tính đúng
+## 14. Testing Load Limits and Correctness
 
-Một bài thực hành chỉ được coi là đạt khi có **bằng chứng** về giới hạn tải, không chỉ có vài log `429`.
+A practice solution passes only with **evidence** that limits hold, not just scattered `429` logs.
 
-### Bộ kịch bản tối thiểu
+### Minimum Scenario Matrix
 
-| Test | Dữ liệu/cấu hình | Khẳng định cần có |
+| Test | Data / setup | Required assertion |
 | --- | --- | --- |
-| Thành công bình thường | 10 ID hợp lệ, fake API phản hồi `200`. | Đủ 10 kết quả ENRICHED, không mất `orderId`. |
-| Concurrency | Fake API cố tình giữ request trong một khoảng thời gian. | Max số request đồng thời không vượt ngưỡng bulkhead. |
-| Rate | Ghi timestamp bắt đầu từng HTTP attempt. | Mọi attempt (gồm retry) tuân thủ limiter đã định nghĩa. |
-| Bounded outstanding | Nguồn đưa 10.000 item, API rất chậm. | Số work item chưa thu kết quả không vượt giới hạn, RAM không tăng vô hạn. |
-| HTTP `429` | Lần đầu 429, có `Retry-After`, lần sau 200. | Có chờ phù hợp và cuối cùng ENRICHED nếu còn deadline. |
-| HTTP `503` | Lỗi tạm thời rồi hồi phục. | Retry có backoff, tối đa số attempt được phép. |
-| HTTP `404` | ID không tồn tại. | NOT_FOUND, không retry vô ích. |
-| HTTP `401`/`403` | Credentials sai hoặc mất quyền. | FAILED/alert, không retry như lỗi quota. |
-| I/O timeout | Adapter không trả lời trong request timeout. | Không vượt deadline nghiệp vụ đã cấu hình; có trạng thái rõ ràng. |
-| Deadline lúc đang queue | Item chờ gần hết deadline trước khi được worker nhận. | Không mở thêm attempt khi đã hết ngân sách. |
-| Replay sau restart | Cùng `orderId` được gửi lại. | Không ghi trùng output nếu hợp đồng cần idempotency. |
-| Cache staleness | Tier khách hàng thay đổi theo phiên bản. | Dùng đúng snapshot/effective time, không join bằng cache cũ. |
-| Đối soát | Trộn ENRICHED, NOT_FOUND, DEGRADED, FAILED. | Tổng số bản ghi và amount được phân loại đúng một lần. |
+| Happy path | 10 valid IDs, fake API returns `200`. | All 10 ENRICHED, no `orderId` lost. |
+| Concurrency | Fake API deliberately holds requests briefly. | Peak concurrent calls never exceed bulkhead cap. |
+| Rate | Record start timestamps of every HTTP attempt. | Every attempt (including retries) obeys the defined limiter. |
+| Bounded outstanding | Feed 10,000 items against a slow API. | Uncollected outstanding items stay bounded; RAM stays flat. |
+| HTTP `429` | First response `429` with `Retry-After`, then `200`. | Respects wait and reaches ENRICHED if deadline permits. |
+| HTTP `503` | Transient errors followed by recovery. | Retries with backoff up to max attempt cap. |
+| HTTP `404` | Nonexistent ID. | NOT_FOUND without futile retries. |
+| HTTP `401`/`403` | Invalid credentials or forbidden. | FAILED/alert without retrying like quota errors. |
+| I/O timeout | Adapter stalls past request timeout. | Honors overall order deadline; explicit final status. |
+| Queuing deadline | Item waits nearly its full deadline before pickup. | Starts zero attempts once budget is exhausted. |
+| Replay after restart | Same `orderId` redelivered. | No duplicate outputs where idempotency is required. |
+| Cache staleness | Customer tier changes across versions. | Uses proper snapshot/effective time, never stale cache. |
+| Reconciliation | Mix of ENRICHED, NOT_FOUND, DEGRADED, FAILED. | Record counts and amounts classified exactly once. |
 
-### Fake service đo số lời gọi đồng thời
+### Fake Service Measuring Concurrent Calls
 
-Ví dụ kiểm thử một interface `LookupClient` có thể thêm bộ đếm `inFlight` ở adapter giả:
+To test `LookupClient`, track `inFlight` in the mock adapter:
 
 ```java
 AtomicInteger inFlight = new AtomicInteger();
@@ -891,74 +891,73 @@ Reply lookup(String id, Duration timeout)
 }
 ```
 
-Đoạn mã chỉ minh họa thân method của một fake client có sẵn các field, import và record `Reply` như mục 6. Đưa 50–100 item vào pipeline, sau đó kiểm tra `peak.get() <= 2`. Không dùng một lần chạy làm chứng minh hiệu năng trên mọi máy; test này xác minh **bất biến an toàn** trong điều kiện thử. Với test rate, dùng timestamp của mỗi attempt và đồng hồ/scheduler có thể kiểm soát để giảm flaky test do `sleep()`.
+This snippet shows only the method body inside a fake client carrying the fields, imports, and `Reply` record from Section 6. Feed 50–100 items and assert `peak.get() <= 2`. Never treat a single run as a universal performance proof across hardware; this verifies a **safety invariant** under test conditions. For rate tests, capture per-attempt timestamps and use controllable clocks/schedulers to avoid flaky `sleep()` tests.
 
-### Kiểm thử theo hai tầng
+### Two-Tier Testing
 
-- **Unit tests:** status classification, retry decision, deadline, rate-slot reservation, chính sách fallback, đối soát count/sum. Với lịch và timeout, tiêm clock/scheduler giả khi thích hợp.
-- **Integration/load tests:** HTTP client thật tới mock server kiểm soát `429`/`Retry-After`, kết nối bị đóng, latency, TLS, nhiều replica và ghi output/chốt checkpoint. Kiểm tra throughput, p95/p99, backlog, tỷ lệ degraded và recovery.
+- **Unit tests:** status classification, retry decisions, deadlines, rate-slot reservation, fallback policies, count/sum reconciliation. Inject fake clocks/schedulers for timing logic where suitable.
+- **Integration/load tests:** real HTTP client against a mock server simulating `429`/`Retry-After`, closed connections, latency, TLS, multiple replicas, and output/checkpoint persistence. Measure throughput, p95/p99, backlog, degraded rate, and recovery.
 
-Một `Clock.fixed` chỉ điều khiển code đọc đồng hồ được tiêm vào; nó **không làm `Thread.sleep`, `HttpClient` timeout hay `System.nanoTime()` tự tiến nhanh**. Nếu cần unit test thời gian chính xác, trừu tượng hóa nguồn thời gian đơn điệu và scheduler, thay vì phụ thuộc vào thực tế đồng hồ chạy.
+A `Clock.fixed` controls only code reading that injected clock; it **does not accelerate `Thread.sleep`, `HttpClient` timeouts, or `System.nanoTime()`**. For deterministic timing unit tests, abstract monotonic time sources and schedulers instead of relying on wall-clock sleeps.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `parallelStream()` để “gọi API nhanh hơn”. | Số lời gọi khó kiểm soát, dùng chung pool với tác vụ khác, dễ vượt quota. | Dùng executor/queue/rate/bulkhead riêng cho dependency. |
-| Chỉ giới hạn số thread. | Request quá nhanh vẫn vượt quota theo giây. | Rate limit riêng, áp dụng cho retry. |
-| Chỉ giới hạn rate. | Với latency tăng, số I/O đồng thời tích tụ. | Bulkhead và deadline. |
-| Tạo `Future` cho toàn bộ file. | Hàng đợi, RAM và độ trễ tăng vô hạn. | Bounded outstanding và backpressure. |
-| Retry `429` ngay lập tức. | Tạo retry storm, tăng số lần bị từ chối. | `Retry-After`, backoff + jitter, quota chung. |
-| Retry `401`/`403` hoặc lỗi schema. | Tốn quota, che lỗi cấu hình/hợp đồng. | Phân loại lỗi không thể retry. |
-| Cấp timeout mới cho mỗi lần retry mà không có deadline tổng. | Một item có thể treo quá SLA. | Dùng thời hạn từ lúc nhận item, tính cả queue/backoff. |
-| Caller timeout rồi tin server chưa làm gì. | Có thể duplicate nếu API có side effects. | Idempotency/đối soát trước retry. |
-| Cache tier không có version/TTL. | Tổng hợp theo hạng sai khi tier thay đổi. | Cache theo hợp đồng freshness/effective time. |
-| Coi `DEGRADED` như `ENRICHED`. | Báo cáo theo tier sai mà không có dấu vết. | Trạng thái riêng, quality gate và quarantine. |
-| 10 replica mỗi replica nhận toàn bộ quota. | Tổng tốc độ vượt giới hạn toàn tài khoản. | Phân phối quota hoặc limiter chung. |
-| Retry vô hạn trên thread pool nhỏ. | Worker chỉ ngủ/chờ, queue không được tiêu thụ. | Retry budget và scheduler/hàng đợi retry riêng khi cần. |
+| Using `parallelStream()` to "call APIs faster." | Uncontrolled call rate, shares common pool with other tasks, blows quotas. | Dedicated executor/queue/rate/bulkhead per dependency. |
+| Limiting only thread count. | Fast responses still exceed per-second quotas. | Explicit rate limiter covering retries. |
+| Limiting only rate. | Latency spikes accumulate concurrent I/O. | Bulkhead and deadlines. |
+| Creating `Future`s for the whole file upfront. | Unbounded queues, RAM, and latency. | Bounded outstanding tasks and backpressure. |
+| Retrying `429` immediately. | Triggers retry storms and more rejections. | `Retry-After`, backoff + jitter, shared quota. |
+| Retrying `401`/`403` or schema errors. | Wastes quota, masks config/contract bugs. | Classify non-retryable failures explicitly. |
+| Granting a fresh timeout per retry without an overall deadline. | Single item stalls beyond SLA. | Track deadline from admission across queue/backoff. |
+| Assuming caller timeout means server did nothing. | Duplicates if API has side effects. | Idempotency/status check before retrying. |
+| Caching tiers without version/TTL. | Wrong tier revenue when tiers change. | Cache matching freshness/effective-time contract. |
+| Treating `DEGRADED` like `ENRICHED`. | Corrupted tier reports without audit trail. | Separate status, quality gate, and quarantine. |
+| Giving 10 replicas each the full quota. | Combined traffic exceeds account limit. | Partition quota or use a shared limiter. |
+| Infinite retries on a small thread pool. | Workers block sleeping, starving the queue. | Retry budgets and dedicated delay/retry queues. |
 
-## 16. Bài tập mở rộng và câu hỏi tự kiểm tra
+## 16. Extension Exercises and Self-Check Questions
 
-**Bài tập 1 – Tính năng lực:** API cho 60 request/giây, p95 latency 500 ms, cần xử lý 600.000 order mỗi ngày. Hãy ước lượng concurrency ban đầu, thời gian gọi tối thiểu ở mức quota lý tưởng và thêm biên cho retry, skew và sự cố. Đừng dùng một con số duy nhất làm cấu hình cuối khi chưa chạy thử.
+**Exercise 1 – Capacity sizing:** The API allows 60 req/sec at 500 ms p95 latency, and 600,000 orders arrive daily. Estimate initial concurrency, minimum call duration at ideal quota, and headroom for retries, skew, and incidents. Never lock in a single back-of-the-envelope number without load testing.
 
-**Bài tập 2 – Idempotency:** Mỗi order có `orderId` ổn định, input version và một `customerId`. Thiết kế bảng `enrichment_result` sao cho replay sau restart không ghi trùng kết quả, có lịch sử attempt và biết kết quả nào cần làm lại.
+**Exercise 2 – Idempotency:** Each order has a stable `orderId`, input version, and `customerId`. Design an `enrichment_result` table so post-restart replays never write duplicates, attempt history is preserved, and failed lookups can be reprocessed selectively.
 
-**Bài tập 3 – Cache:** Có 1.000.000 order nhưng chỉ 20.000 khách hàng. Hãy so sánh số request khi không cache, cache per-run, single-flight và API hỗ trợ tra cứu 100 ID/request. Ghi rõ điều kiện đúng/sai khi tier thay đổi trong ngày.
+**Exercise 3 – Caching:** 1,000,000 orders span only 20,000 customers. Compare request counts across no cache, per-run cache, single-flight, and a 100-ID/request batch API. Identify when each is valid or invalid if tiers change intraday.
 
-**Bài tập 4 – Trạng thái chất lượng:** Giả sử 98,8% ENRICHED, 0,5% NOT_FOUND, 0,7% DEGRADED. Chính sách báo cáo chính thức yêu cầu tối thiểu 99,5% ENRICHED. Quyết định publish là gì? Làm sao giữ dữ liệu để xử lý lại mà không mất order ban đầu?
+**Exercise 4 – Quality gates:** Suppose 98.8% are ENRICHED, 0.5% NOT_FOUND, and 0.7% DEGRADED. Official reporting policy requires at least 99.5% ENRICHED. What is the publication decision? How do you retain data for reprocessing without losing original orders?
 
-**Bài tập 5 – Quota nhiều replica:** Một API key cho tối đa 100 req/giây, triển khai 5 pod xử lý đồng thời. Thiết kế cách phân chia quota hoặc một cơ chế điều tiết tập trung, rồi thử tình huống pod thứ sáu được scale lên trong lúc đang chạy.
+**Exercise 5 – Multi-replica quotas:** One API key allows 100 req/sec across 5 concurrent pods. Design quota partitioning or centralized throttling, then trace what happens when a 6th pod scales up mid-run.
 
-**Bài tập 6 – Kiểm thử chính sách retry:** Tạo fake HTTP trả lần lượt 503, 429 với `Retry-After: 2`, rồi 200. Với deadline 1 giây, chương trình phải xử lý thế nào? Tại sao không được cố chờ đủ 2 giây để hoàn thành lần thứ ba?
+**Exercise 6 – Testing retry policy:** Make the fake HTTP client return `503`, `429` with `Retry-After: 2`, then `200`. With a 1-second deadline, how must the program behave? Why must it not wait the full 2 seconds just to finish the third attempt?
 
-**Bài tập 7 – Streaming:** Sự kiện đến 5.000/giây, quota API 200 req/giây và một số bản ghi thuộc cùng customerId. Hãy thiết kế bước dedup/cache/batch lookup, giới hạn backlog và xử lý event-time windows khi kết quả enrichment đến muộn.
+**Exercise 7 – Streaming:** Events arrive at 5,000/sec, API quota is 200 req/sec, and multiple records share `customerId`. Design dedup/cache/batch lookup, bounded backlogs, and event-time window handling when enrichment results arrive late.
 
-### Câu hỏi kết luận
+### Concluding Questions
 
-- Vì sao 2 request đồng thời vẫn có thể vượt quota 5 request/giây?
-- Khi API có `Retry-After` lớn hơn thời gian còn lại của deadline, nên trả trạng thái nào?
-- Nếu `ExecutorCompletionService` trả kết quả không theo thứ tự input, ghép bằng gì?
-- Vì sao `HttpClient` có request timeout chưa đủ để đảm bảo SLA toàn batch?
-- Khi nào `404` là NOT_FOUND có thể chấp nhận, khi nào là lỗi chất lượng bắt buộc chặn?
-- Tại sao cache theo khách hàng hiện tại có thể làm sai temporal join cho đơn hàng quá khứ?
-- Tại sao limiter cục bộ không đủ khi nhiều pod dùng chung quota của một API key?
+- Why can 2 concurrent requests still exceed a 5 req/sec quota?
+- When an API returns `Retry-After` longer than remaining deadline budget, what outcome status should be returned?
+- When `ExecutorCompletionService` yields results out of input order, what binds each result back to its input?
+- Why is an `HttpClient` request timeout alone insufficient to guarantee batch SLAs?
+- When is `404` an acceptable `NOT_FOUND`, and when is it a quality failure that should halt publication?
+- Why can caching current customer tiers corrupt temporal joins on historical orders?
+- Why are local per-pod limiters insufficient when multiple pods share one API key's quota?
 
-## 17. Checklist đưa vào vận hành
+## 17. Production Deployment Checklist
 
-Trước khi triển khai pipeline enrichment ra production, cần có bằng chứng cho các câu hỏi sau:
+Before deploying an enrichment pipeline to production, verify evidence for each point:
 
-1. **Contract:** quota theo key/tenant/giây và khả năng batch lookup của provider đã được xác nhận chưa?
-2. **Capacity:** có giới hạn outstanding, queue, worker, remote concurrency và rate cho mọi HTTP attempt chưa?
-3. **Latency:** deadline có bắt đầu từ lúc nhận item, tính cả queue, backoff và network không?
-4. **Failure:** `429`/`503`/I/O timeout, `404`, `401`/`403` và schema lỗi được phân loại riêng chưa?
-5. **Retry:** đã giới hạn attempt, dùng `Retry-After`/backoff/jitter và ngừng khi hết ngân sách chưa?
-6. **Data correctness:** mỗi order giữ khóa gốc, đủ outcome, có đối soát count/sum và chính sách quality gate chưa?
-7. **State/recovery:** có lưu checkpoint, output version, idempotency key và khả năng chạy lại phần chưa hoàn thành không?
-8. **Caching:** TTL/version, single-flight, negative cache và trường hợp dữ liệu thay đổi đã được định nghĩa chưa?
-9. **Distributed quota:** tổng lưu lượng từ mọi replica có tuân thủ quota chung không?
-10. **Security:** dùng TLS, xác thực đúng, bảo vệ token và tránh log PII/response nhạy cảm chưa?
-11. **Observability:** có metric queue/inflight/rate/retry/429/timeout/degraded và cảnh báo liên quan SLA không?
-12. **Testing:** đã thử burst, phụ thuộc chậm, quota giảm, restart, retry storm và kết quả sau đối soát chưa?
+1. **Contract:** provider quotas (per key/tenant/second) and batch lookup support confirmed?
+2. **Capacity:** bounds in place for outstanding tasks, queues, workers, remote concurrency, and rate across all attempts?
+3. **Latency:** deadlines measured from admission, covering queue, backoff, and network?
+4. **Failure:** `429`/`503`/I/O timeouts, `404`, `401`/`403`, and invalid schemas classified distinctly?
+5. **Retry:** attempts bounded, `Retry-After`/backoff/jitter honored, retries halted on budget exhaustion?
+6. **Data correctness:** every order preserves its key, outcomes are complete, counts/amounts reconcile, and quality gates exist?
+7. **State/recovery:** checkpoints, output versions, idempotency keys, and selective reprocessing supported?
+8. **Caching:** TTL/versioning, single-flight, negative caching, and time-varying data rules defined?
+9. **Distributed quota:** aggregate traffic across all replicas stays within the shared quota?
+10. **Security:** TLS, proper auth, protected secrets, and no PII/sensitive payloads in logs?
+11. **Observability:** metrics for queues/inflight/rate/retries/429s/timeouts/degraded plus SLA alerts?
+12. **Testing:** burst load, slow dependencies, reduced quotas, restarts, retry storms, and post-run reconciliation tested?
 
-**Ghi nhớ:** Giới hạn tải khi làm giàu dữ liệu qua dịch vụ ngoài là **bài toán phối hợp tốc độ, đồng thời, hàng đợi, deadline và chất lượng dữ liệu**. Java Collections/Stream API giúp chuẩn hóa, lọc và ghép kết quả; `ExecutorService`, semaphore và rate limiter giúp kiểm soát tài nguyên; retry/circuit breaker xử lý suy giảm; checkpoint, idempotency và quality gate bảo đảm kết quả có thể kiểm chứng. **Một pipeline đáng tin cậy không chỉ tránh bị HTTP 429 mà còn biết chính xác bản ghi nào đã được enrich, bản ghi nào chưa, và khi nào được phép công bố kết quả.**
-
+**Remember:** load-limiting external enrichment is **a coordination problem across rate, concurrency, queues, deadlines, and data quality**. Java Collections/Stream API normalize, filter, and rejoin outcomes; `ExecutorService`, semaphores, and rate limiters bound resources; retries and circuit breakers handle degradation; checkpoints, idempotency, and quality gates keep results verifiable. **A reliable pipeline does more than dodge HTTP 429s—it knows precisely which records were enriched, which were not, and when results are safe to publish.**

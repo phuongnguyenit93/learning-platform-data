@@ -1,121 +1,121 @@
-# Phân biệt lưu trữ artifact với quét lỗ hổng hoặc chặn thành phần
+# Distinguishing Artifact Storage from Vulnerability Scanning or Component Blocking
 
-## 1. Bài toán: artifact đã vào Nexus có đồng nghĩa an toàn?
+## 1. The Problem: Does Entering Nexus Equal Being Safe?
 
-Một tổ chức dùng **Sonatype Nexus Repository** để lưu và phân phối Maven, npm, Docker, NuGet và artifact build. CI publish thư viện nội bộ, proxy dependency từ registry công khai và deployment tải package qua group repository. Sau một đợt rà soát, nhóm phát hiện một số package đang lưu có CVE nghiêm trọng hoặc license không được phép.
+An organization uses **Sonatype Nexus Repository** to store and distribute Maven, npm, Docker, NuGet, and build artifacts. CI publishes internal libraries, proxies dependencies from public registries, and deployments pull packages through group repositories. After an audit, the team discovers that several stored packages contain critical CVEs or disallowed licenses.
 
-Nhóm cần phân biệt: Nexus có tự quét mọi file sau upload không? Checksum hợp lệ có chứng minh package an toàn không? Proxy có thể chặn dependency nguy hiểm trước khi build tải xuống không? Component cũ trước lúc bật kiểm soát có tự bị quarantine không? Staging có thay thế scanner không? Policy violation có tự làm CI fail không?
+The team needs to clarify: Does Nexus automatically scan every file upon upload? Does a valid checksum prove a package is safe? Can proxies block dangerous dependencies before builds download them? Are older components cached prior to enabling controls automatically quarantined? Does staging replace a scanner? Does a policy violation automatically fail CI?
 
-Có ba nhóm chức năng riêng:
+There are three distinct functional areas:
 
-1. **Artifact storage và distribution:** Nexus Repository lưu component/asset, quản lý repository, metadata, access và phân phối cho client.
-2. **Security intelligence và policy evaluation:** Sonatype IQ Server đánh giá component về vulnerability, license, policy và một số rủi ro supply chain.
-3. **Enforcement và release governance:** Repository Firewall áp dụng policy/quarantine trên proxy được cấu hình; Staging/Build Promotion kiểm soát chuyển artifact giữa các repository theo workflow phát hành.
+1. **Artifact storage and distribution:** Nexus Repository stores components/assets, manages repositories, metadata, access, and distributes to clients.
+2. **Security intelligence and policy evaluation:** Sonatype IQ Server evaluates components for vulnerabilities, licenses, policies, and certain supply chain risks.
+3. **Enforcement and release governance:** Repository Firewall enforces policies/quarantine on configured proxies; Staging/Build Promotion controls moving artifacts across repositories per release workflows.
 
-Các chức năng có thể tích hợp, nhưng không tự động đồng nhất. Upload thành công chỉ chứng minh request được chấp nhận theo quyền và policy lưu trữ hiện tại. Nó không chứng minh file không có lỗ hổng, không có mã độc, không vi phạm license hoặc được build từ source tin cậy.
+These capabilities can integrate, but they are not automatically synonymous. A successful upload proves only that the request was accepted under current permissions and storage policies. It does not prove the file lacks vulnerabilities, contains no malware, complies with licenses, or was built from trusted sources.
 
-Bài thuộc chương **Chuỗi cung ứng** trong module vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành. Đề bài là **phân biệt lưu trữ artifact với quét lỗ hổng hoặc chặn thành phần**.
+This lesson belongs to the **Supply Chain** chapter of the module on operating Sonatype Nexus Repository to manage, distribute, and control artifacts in build/release pipelines. The topic is **distinguishing artifact storage from vulnerability scanning or component blocking**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt repository storage, component intelligence, vulnerability scanning, policy evaluation, quarantine và staging.
-2. Giải thích Nexus Repository chứng minh điều gì và không tự chứng minh điều gì.
-3. Nhận diện vai trò của IQ Server và Repository Firewall.
-4. Phân biệt proxy enforcement với kiểm soát artifact đã upload vào hosted.
-5. Hiểu vì sao component mới có thể bị quarantine trong khi component cũ chỉ được audit.
-6. Thiết kế pipeline có gate cho source, build, scan, publish, promotion và deploy.
-7. Phân biệt lỗi repository access và policy violation.
-8. Xử lý exception, waiver, re-evaluation và remediation.
-9. Dùng hash, signature, SBOM và provenance đúng mục đích.
-10. Kiểm chứng rằng component vi phạm thực sự bị chặn tại điểm enforcement được cấu hình.
+1. Distinguish repository storage, component intelligence, vulnerability scanning, policy evaluation, quarantine, and staging.
+2. Explain what Nexus Repository proves and what it does not prove on its own.
+3. Identify the roles of IQ Server and Repository Firewall.
+4. Distinguish proxy enforcement from controls on artifacts uploaded to hosted repositories.
+5. Understand why new components can be quarantined while pre-existing components are only audited.
+6. Design pipelines with gates for source, build, scan, publish, promotion, and deploy.
+7. Distinguish repository access errors from policy violations.
+8. Handle exceptions, waivers, re-evaluation, and remediation.
+9. Use hashes, signatures, SBOMs, and provenance for their intended purposes.
+10. Verify that violating components are genuinely blocked at the configured enforcement point.
 
-> Tên chức năng, edition, license, phiên bản tối thiểu và khả năng tích hợp phụ thuộc sản phẩm/deployment. Trước khi cấu hình production, kiểm tra tài liệu Sonatype theo phiên bản Nexus/IQ Server đang dùng. Không suy ra mọi Nexus instance đều có IQ Server hoặc Repository Firewall.
+> Feature names, editions, licenses, minimum versions, and integration capabilities depend on product/deployment. Before configuring production, verify Sonatype documentation for your exact Nexus/IQ Server version. Do not infer that every Nexus instance includes IQ Server or Repository Firewall.
 
-## 2. Artifact repository thực hiện điều gì?
+## 2. What Does an Artifact Repository Do?
 
-### 2.1. Vai trò của Nexus Repository
+### 2.1. Role of Nexus Repository
 
-Nexus Repository là hệ thống quản lý artifact. Nó cung cấp repository theo format/giao thức để producer publish, consumer resolve/download, operator quản lý metadata/quyền và proxy cache từ upstream.
+Nexus Repository is an artifact management system. It provides format/protocol-specific repositories for producers to publish, consumers to resolve/download, operators to manage metadata/permissions, and proxies to cache from upstreams.
 
-Các chức năng điển hình:
+Typical capabilities:
 
-- Hosted repository nhận artifact nội bộ.
-- Proxy repository truy cập và cache nội dung từ remote repository.
-- Group repository tổng hợp member để client dùng một endpoint.
-- Repository format cung cấp metadata/API phù hợp với Maven, npm, Docker, PyPI, NuGet, Raw và hệ sinh thái khác.
-- Security/RBAC kiểm soát ai được đọc, upload, browse hoặc quản trị.
-- Blob storage và database giữ nội dung cùng metadata.
-- Logging/audit hỗ trợ điều tra truy cập và thay đổi.
+- Hosted repositories receive internal artifacts.
+- Proxy repositories access and cache content from remote repositories.
+- Group repositories aggregate members so clients use a single endpoint.
+- Repository formats supply metadata/APIs tailored to Maven, npm, Docker, PyPI, NuGet, Raw, and other ecosystems.
+- Security/RBAC controls who can read, upload, browse, or administer.
+- Blob storage and databases retain content alongside metadata.
+- Logging/auditing supports investigating access and changes.
 
-### 2.2. Upload thành công không chứng minh điều gì?
+### 2.2. What a Successful Upload Does Not Prove
 
-Giả sử CI gửi một Maven JAR vào hosted và nhận HTTP 201/200:
+Suppose CI pushes a Maven JAR into hosted and receives HTTP 201/200:
 
 ~~~text
 com.acme:payment-core:4.2.0
 ~~~
 
-Điều đó không tự chứng minh JAR không có code dễ bị khai thác, dependency bắc cầu không có CVE, license tương thích, package không độc hại, source đến từ commit được duyệt, build dùng runner tin cậy hoặc phiên bản được phép triển khai production.
+This does not prove the JAR has no exploitable code, no transitive dependencies with CVEs, compatible licenses, non-malicious packages, source from an approved commit, builds on a trusted runner, or authorization for production deployment.
 
-Nexus có thể ghi nhận component/asset và metadata/checksum. Đánh giá rủi ro dependency cần intelligence/scanner/policy; xác minh nguồn gốc cần provenance/signature; quyết định phát hành cần quality gate và promotion.
+Nexus can record components/assets and metadata/checksums. Dependency risk evaluation requires intelligence/scanners/policies; origin verification requires provenance/signatures; release decisions require quality gates and promotion.
 
-### 2.3. Storage, integrity và security là ba câu hỏi khác nhau
+### 2.3. Storage, Integrity, and Security Are Three Separate Questions
 
-| Câu hỏi | Cơ chế phù hợp | Điều cơ chế đó không tự chứng minh |
+| Question | Appropriate Mechanism | What That Mechanism Does Not Prove on Its Own |
 | --- | --- | --- |
-| File có được lưu và tải qua repository không? | Nexus Repository | File không có lỗ hổng |
-| Bytes có khớp digest tham chiếu không? | SHA-256/checksum verification | Ai tạo file hoặc file an toàn |
-| Artifact có gắn với signer/source không? | Chữ ký số, provenance, attestation | Mọi vulnerability đã được phát hiện |
-| Component có CVE/license/policy violation không? | IQ Server/component intelligence/scanner | Artifact được build từ source tin cậy |
-| Có được phép đưa vào proxy/build/release không? | Policy evaluation và enforcement | Toàn bộ rủi ro đã biến mất |
-| Release candidate đã qua kiểm thử chưa? | Staging/build promotion và CI gates | Không có vulnerability chưa biết |
+| Can the file be stored and downloaded via the repository? | Nexus Repository | That the file is vulnerability-free |
+| Do bytes match the reference digest? | SHA-256/checksum verification | Who created the file or whether it is safe |
+| Is the artifact tied to a signer/source? | Digital signatures, provenance, attestations | That all vulnerabilities have been detected |
+| Does the component have CVEs/license/policy violations? | IQ Server/component intelligence/scanner | That the artifact was built from trusted source |
+| Is it permitted in proxies/builds/releases? | Policy evaluation and enforcement | That all risk is eliminated |
+| Did the release candidate pass testing? | Staging/build promotion and CI gates | That no unknown vulnerabilities exist |
 
-Một file có thể được Nexus lưu chính xác, checksum khớp và provenance hợp lệ nhưng vẫn có CVE nghiêm trọng. Không có mâu thuẫn: các kiểm soát trả lời các câu hỏi khác nhau.
+A file can be accurately stored by Nexus, match its checksum, and carry valid provenance while still containing a critical CVE. There is no contradiction: each control answers a different question.
 
-## 3. Vulnerability scan, component analysis và policy evaluation
+## 3. Vulnerability Scanning, Component Analysis, and Policy Evaluation
 
-### 3.1. Vulnerability scanning
+### 3.1. Vulnerability Scanning
 
-Vulnerability scan phân tích component hoặc ứng dụng để xác định dependency có lỗ hổng đã biết. Kết quả có thể gồm component identity/version, CVE/advisory, severity hoặc risk rating, phiên bản đã sửa, dependency trực tiếp hay bắc cầu và phạm vi ứng dụng chịu ảnh hưởng.
+Vulnerability scanning analyzes a component or application to identify dependencies with known vulnerabilities. Outputs may include component identity/version, CVE/advisory, severity or risk rating, fixed versions, direct vs. transitive status, and impacted application scope.
 
-Kết quả phụ thuộc dữ liệu vulnerability, khả năng nhận diện component, dependency graph, phiên bản scanner và thời điểm đánh giá. Không scanner nào chứng minh phần mềm hoàn toàn không có lỗ hổng, nhất là zero-day hoặc component không nhận diện được.
+Results depend on vulnerability data, component recognition capabilities, dependency graphs, scanner version, and evaluation timing. No scanner proves software is completely vulnerability-free, especially against zero-days or unrecognized components.
 
-### 3.2. Component intelligence rộng hơn CVE
+### 3.2. Component Intelligence Is Broader Than CVEs
 
-Đánh giá supply chain có thể xét license, component bị cấm theo policy, namespace/package confusion, release integrity bất thường, component bị nhận diện có hành vi malicious, provenance/owner và trạng thái review. Vì vậy, vulnerability scan là một phần của component analysis, không phải tên gọi bao trùm mọi kiểm soát supply chain.
+Supply chain evaluation may consider licenses, policy-banned components, namespace/package confusion, anomalous release integrity, components flagged as malicious, provenance/owners, and review status. Thus, vulnerability scanning is a subset of component analysis, not an umbrella term for all supply chain controls.
 
-### 3.3. Policy evaluation
+### 3.3. Policy Evaluation
 
-Policy chuyển thông tin component thành quyết định theo quy tắc tổ chức.
+Policies convert component findings into decisions under organizational rules.
 
-| Điều kiện | Action ví dụ |
+| Condition | Example Action |
 | --- | --- |
-| CVSS/risk vượt ngưỡng | Warn hoặc fail theo stage |
-| License nằm trong danh sách cấm | Fail build/release |
-| Component bị đánh dấu malicious | Quarantine/block |
-| Integrity rating đang được điều tra | Quarantine hoặc review |
-| Component chưa được nhận diện | Warn/fail theo risk appetite |
-| Component có waiver hợp lệ | Cho phép trong phạm vi và thời hạn waiver |
+| CVSS/risk exceeds threshold | Warn or fail by stage |
+| License on deny list | Fail build/release |
+| Component flagged malicious | Quarantine/block |
+| Integrity rating under investigation | Quarantine or review |
+| Unrecognized component | Warn/fail per risk appetite |
+| Component has valid waiver | Allow within waiver scope and timeframe |
 
-Kết quả scan có finding không tự đồng nghĩa request đã bị chặn. Cần có policy, action, stage và integration thực thi quyết định.
+Scan findings alone do not automatically mean requests are blocked. Policies, actions, stages, and integrations enforcing the decision are required.
 
-### 3.4. Policy action chỉ có tác dụng khi integration xử lý
+### 3.4. Policy Actions Work Only When Integrations Handle Them
 
-Policy action hướng dẫn công cụ tích hợp phản hồi. Warn có thể đánh dấu build unstable; fail có thể khiến pipeline dừng. Nếu plugin/API/script không nhận và xử lý kết quả evaluation, policy fail trong IQ Server chưa chắc tự làm job bên ngoài thất bại.
+Policy actions instruct integrated tools how to react. Warn may mark a build unstable; fail may halt a pipeline. If plugins/APIs/scripts do not receive and act upon evaluation outcomes, a policy failure in IQ Server will not necessarily fail an external job on its own.
 
-Kiểm tra evaluation, application/organization, stage, action, integration và exit code của job. Tham khảo [Sonatype Policy Actions](https://help.sonatype.com/en/policy-actions.html).
+Check evaluation, application/organization, stage, action, integration, and job exit codes. See [Sonatype Policy Actions](https://help.sonatype.com/en/policy-actions.html).
 
-## 4. Repository Firewall: enforcement trên proxy repository
+## 4. Repository Firewall: Enforcement on Proxy Repositories
 
-### 4.1. Repository Firewall bổ sung điều gì?
+### 4.1. What Does Repository Firewall Add?
 
-Repository Firewall tích hợp với Nexus Repository để đánh giá component khi dependency được truy cập qua proxy được bảo vệ. Theo cấu hình, component vi phạm policy có thể được quarantine để không được tải qua proxy đó cho tới khi được review/waive hoặc policy được giải quyết.
+Repository Firewall integrates with Nexus Repository to evaluate components when dependencies are accessed through protected proxies. Per configuration, policy-violating components can be quarantined so they cannot be downloaded through that proxy until reviewed/waived or the policy issue is resolved.
 
-Nó không phải tên khác của repository storage. Nó dùng intelligence/policy và enforcement để kiểm soát component đi vào dependency flow.
+It is not another name for repository storage. It uses intelligence/policies and enforcement to control components entering dependency flows.
 
-Sonatype mô tả Repository Firewall cho Nexus Repository Pro/Pro+ và entitlement tương ứng; yêu cầu IQ Server/license và phiên bản tối thiểu khác nhau theo deployment. Bảng yêu cầu hiện hành nêu Pro+ self-hosted cần IQ Server 208+ và Nexus 3.97.0; Pro self-hosted có mốc khác và cần entitlement Firewall riêng. Kiểm tra bảng yêu cầu trước khi cấu hình. Tham khảo [Repository Firewall](https://help.sonatype.com/en/repository-firewall.html).
+Sonatype describes Repository Firewall for Nexus Repository Pro/Pro+ with corresponding entitlements; IQ Server/license and minimum version requirements vary by deployment. Current requirements tables list IQ Server 208+ and Nexus 3.97.0 for Pro+ self-hosted; Pro self-hosted has different thresholds and requires a separate Firewall entitlement. Verify the requirements table before configuring. See [Repository Firewall](https://help.sonatype.com/en/repository-firewall.html).
 
-### 4.2. Luồng proxy được bảo vệ
+### 4.2. Protected Proxy Flow
 
 ~~~mermaid
 flowchart TD
@@ -125,54 +125,54 @@ flowchart TD
   D -->|"Allowed"| U["Fetch/cache component"]
   U --> C
   D -->|"Violation"| Q["Quarantine component"]
-  Q --> X["Client không download qua proxy"]
+  Q --> X["Client cannot download via proxy"]
   Q --> R["Security review / waiver"]
-  R --> A["Cho phép lại nếu được duyệt"]
+  R --> A["Re-allow if approved"]
 ~~~
 
-Đây là luồng khái quát. Endpoint, thời điểm evaluate và response phụ thuộc format, Nexus/IQ version và cấu hình Capability/Quarantined.
+This is a high-level flow. Exact endpoints, evaluation timing, and responses depend on format, Nexus/IQ versions, and Capability/Quarantined settings.
 
-### 4.3. Enforcement cần bật trên proxy
+### 4.3. Enforcement Must Be Enabled per Proxy
 
-Theo best practices của Sonatype, enforcement là use case chính của Repository Firewall. IQ Server quản lý policy; capability cần được cấu hình và bật, đồng thời chọn tùy chọn Quarantined cho từng proxy repository cần bảo vệ.
+Per Sonatype best practices, enforcement is the primary use case for Repository Firewall. IQ Server manages policies; the capability must be configured and enabled, and the Quarantined option selected for each proxy repository to protect.
 
-Một triển khai có thể gồm:
-1. Nexus kết nối IQ Server.
-2. Firewall license/entitlement hợp lệ.
-3. Chọn repository cần bảo vệ.
-4. Định nghĩa policy trong IQ Server.
-5. Bật enforcement/quarantine cho proxy.
-6. Cấp service account tích hợp có quyền evaluate cần thiết.
-7. Test component mới với kết quả policy đã biết.
+A deployment may involve:
+1. Connecting Nexus to IQ Server.
+2. Valid Firewall license/entitlement.
+3. Selecting repositories to protect.
+4. Defining policies in IQ Server.
+5. Enabling enforcement/quarantine on proxies.
+6. Granting integration service accounts required evaluation permissions.
+7. Testing new components with known policy outcomes.
 
-Chỉ cài license hoặc kết nối IQ Server chưa chứng minh mọi proxy đã được bảo vệ. Kiểm tra từng repository.
+Simply installing a license or connecting IQ Server does not prove every proxy is protected. Check each repository individually.
 
-### 4.4. Component mới và component đã tồn tại
+### 4.4. New Components vs. Pre-Existing Components
 
-Sonatype nêu khác biệt quan trọng:
-- Component đã có trong repository khi bật Firewall được audit để tạo báo cáo rủi ro.
-- Component mới vi phạm policy được quarantine theo cấu hình.
-- Component hiện có không tự động bị quarantine chỉ vì audit phát hiện rủi ro mới.
+Sonatype highlights an important distinction:
+- Components already in a repository when Firewall is enabled are audited to generate risk reports.
+- New policy-violating components are quarantined per configuration.
+- Existing components are not automatically quarantined solely because an audit detects newly flagged risks.
 
-Cách làm này tránh phá vỡ build đang phụ thuộc component cũ. Tuy nhiên, tổ chức phải có kế hoạch xử lý backlog vulnerability riêng; trạng thái đã audit không có nghĩa đã an toàn.
+This avoids breaking builds relying on legacy components. However, organizations must maintain a separate vulnerability backlog remediation plan; audited status does not mean safe.
 
-Tham khảo [Repository Firewall Best Practices](https://help.sonatype.com/en/repository-firewall-best-practices.html) và [Getting Started](https://help.sonatype.com/en/repository-firewall-getting-started.html).
+See [Repository Firewall Best Practices](https://help.sonatype.com/en/repository-firewall-best-practices.html) and [Getting Started](https://help.sonatype.com/en/repository-firewall-getting-started.html).
 
-### 4.5. Quarantine có ý nghĩa gì?
+### 4.5. What Does Quarantine Mean?
 
-Khi component vi phạm open-source policy, Repository Firewall có thể đặt component vào quarantine. Component đang quarantine không được tải qua proxy repository được bảo vệ. Requester nhận lỗi và thông tin chi tiết; security team xem violation trên Firewall dashboard.
+When a component violates open-source policy, Repository Firewall can place the component in quarantine. Quarantined components cannot be downloaded through protected proxy repositories. Requesters receive errors with details; security teams review violations on the Firewall dashboard.
 
-Quarantine không nhất thiết xóa component khỏi blob store hoặc làm biến mất metadata. Đây là trạng thái enforcement làm client không được phân phối component qua proxy theo policy.
+Quarantine does not necessarily delete components from blob stores or erase metadata. It is an enforcement state preventing clients from receiving the component via the proxy under policy.
 
-Nếu component được xem xét và rủi ro được chấp nhận, security team có thể waiver violation theo quy trình để component được tải lại. Waiver cần lý do, owner, phạm vi, thời hạn/review và bằng chứng chấp thuận.
+If a component is reviewed and the risk accepted, security can waive the violation per workflow so the component becomes downloadable again. Waivers require rationale, owner, scope, expiry/review date, and approval evidence.
 
-Tham khảo [Firewall Quarantine](https://help.sonatype.com/en/firewall-quarantine.html).
+See [Firewall Quarantine](https://help.sonatype.com/en/firewall-quarantine.html).
 
-## 5. Staging và Build Promotion: kiểm soát vòng đời release
+## 5. Staging and Build Promotion: Controlling the Release Lifecycle
 
-### 5.1. Staging giải quyết bài toán khác
+### 5.1. Staging Solves a Different Problem
 
-Staging giúp chuyển component giữa các hosted repository để quản lý release candidate theo giai đoạn:
+Staging moves components between hosted repositories to manage release candidates across stages:
 
 ~~~text
 maven-incoming
@@ -184,59 +184,59 @@ maven-uat
 maven-releases
 ~~~
 
-Nexus Staging hỗ trợ tổ chức build thành nhóm logic, áp dụng rule cho build, kiểm soát visibility theo trạng thái và promote hoặc discard candidate. Tính năng chỉ có trong entitlement/edition được Sonatype hỗ trợ; không mặc định có trong mọi deployment.
+Nexus Staging helps organize builds into logical groups, apply rules to builds, control visibility by stage, and promote or discard candidates. This feature is available only in Sonatype-supported entitlements/editions; it is not present in all deployments by default.
 
-Tham khảo [Sonatype Staging](https://help.sonatype.com/en/staging.html) và [Staging Concepts](https://help.sonatype.com/en/staging-concepts.html).
+See [Sonatype Staging](https://help.sonatype.com/en/staging.html) and [Staging Concepts](https://help.sonatype.com/en/staging-concepts.html).
 
-### 5.2. Staging không phải vulnerability scanner
+### 5.2. Staging Is Not a Vulnerability Scanner
 
-Staging trả lời artifact/build nào đang ở giai đoạn nào, build candidate nào đã test, batch nào có thể promote sang UAT/production và build không đạt có thể discard không.
+Staging answers which artifacts/builds are in which stage, which build candidates passed tests, which batches can be promoted to UAT/production, and whether failing builds can be discarded.
 
-Scanner/IQ policy trả lời component có CVE/license/policy violation, rủi ro có vượt ngưỡng và có cần fail, warn hoặc quarantine không.
+Scanners/IQ policies answer whether a component has CVEs/license/policy violations, whether risk exceeds thresholds, and whether to fail, warn, or quarantine.
 
-Hai cơ chế bổ sung cho nhau. Build có thể qua unit test nhưng fail security gate. Component có policy evaluation pass vẫn có thể fail functional/integration test.
+Both mechanisms complement each other. A build can pass unit tests yet fail a security gate. A component passing policy evaluation can still fail functional/integration tests.
 
-### 5.3. Quy trình release candidate
+### 5.3. Release Candidate Workflow
 
 ~~~mermaid
 flowchart LR
-  B["Build và test"] --> I["Hosted: incoming"]
+  B["Build and test"] --> I["Hosted: incoming"]
   I --> V["Security / license / provenance checks"]
-  V --> D{"Quality gates đạt?"}
-  D -->|"Không"| X["Hold / remediation"]
-  D -->|"Có"| U["Hosted: UAT"]
+  V --> D{"Quality gates passed?"}
+  D -->|"No"| X["Hold / remediation"]
+  D -->|"Yes"| U["Hosted: UAT"]
   U --> T["Acceptance tests"]
   T --> P{"Release approval?"}
-  P -->|"Không"| X
-  P -->|"Có"| R["Hosted: production releases"]
+  P -->|"No"| X
+  P -->|"Yes"| R["Hosted: production releases"]
   R --> C["Consumer group / deployment"]
 ~~~
 
-CI/CD hoặc release manager điều phối promotion. Nexus hỗ trợ di chuyển component/build giữa hosted repository; scanner, test runner và approval system phải được kết nối trong workflow.
+CI/CD or release managers orchestrate promotion. Nexus supports moving components/builds between hosted repositories; scanners, test runners, and approval systems must be wired into the workflow.
 
-### 5.4. Không dùng group làm staging destination mặc định
+### 5.4. Do Not Use Groups as Default Staging Destinations
 
-Group thường là endpoint đọc tổng hợp. Staging/promotion diễn ra giữa hosted repository theo tính năng và API được hỗ trợ. Không dùng group như một trạng thái release hoặc giả định upload/promotion qua group sẽ tạo lifecycle gate.
+Groups are typically unified read endpoints. Staging/promotion happens between hosted repositories via supported features and APIs. Do not treat a group as a release stage or assume uploading/promoting through a group creates a lifecycle gate.
 
-## 6. Kết hợp storage, scan và enforcement trong pipeline
+## 6. Combining Storage, Scanning, and Enforcement in Pipelines
 
-### 6.1. Vòng đời artifact có nhiều gate
+### 6.1. Multi-Gate Artifact Lifecycle
 
-Một chuỗi cung ứng trưởng thành có thể gồm:
-1. Source review và dependency declaration.
-2. Dependency resolution từ proxy/repository được duyệt.
-3. Component analysis và policy evaluation.
-4. Build và test.
-5. Kiểm tra artifact output, checksum, signature và provenance.
-6. Publish vào incoming/staging hosted repository.
-7. Scan/evaluate release candidate.
-8. Promote qua UAT/release theo policy.
-9. Deploy và continuous monitoring.
-10. Theo dõi advisory mới và xử lý component đã phát hành.
+A mature supply chain may include:
+1. Source review and dependency declarations.
+2. Dependency resolution from approved proxies/repositories.
+3. Component analysis and policy evaluation.
+4. Build and testing.
+5. Verifying artifact outputs, checksums, signatures, and provenance.
+6. Publishing to incoming/staging hosted repositories.
+7. Scanning/evaluating release candidates.
+8. Promoting through UAT/releases per policy.
+9. Deployment and continuous monitoring.
+10. Tracking new advisories and addressing released components.
 
-Không phải mọi gate đều nằm trong Nexus. CI, source control, IQ Server, scanner, signing system, registry và deployment platform cùng tham gia.
+Not every gate lives inside Nexus. CI, source control, IQ Server, scanners, signing systems, registries, and deployment platforms all participate.
 
-### 6.2. Sơ đồ trách nhiệm
+### 6.2. Responsibility Diagram
 
 ~~~mermaid
 flowchart TD
@@ -254,199 +254,199 @@ flowchart TD
   PROMOTE --> PROD["Consumer / deployment"]
 ~~~
 
-### 6.3. Phân chia trách nhiệm
+### 6.3. Division of Responsibilities
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary Responsibility |
 | --- | --- |
-| Nexus Repository | Lưu trữ, metadata, proxy/cache, access và phân phối |
-| Repository Firewall | Enforcement/quarantine component mới trên proxy được bảo vệ |
-| IQ Server | Component intelligence, policy, evaluation và reporting |
-| CI/CD | Điều phối build/test/scan, xử lý action và dừng/promote |
-| Signing/provenance service | Tạo/chứng minh digest, chữ ký và build provenance |
-| Security team | Định nghĩa risk policy, review violation, waiver và remediation |
-| Release manager | Approval, staging và promotion |
-| Deployment platform | Lấy artifact từ endpoint/release được duyệt |
+| Nexus Repository | Storage, metadata, proxy/cache, access, and distribution |
+| Repository Firewall | Enforcement/quarantine of new components on protected proxies |
+| IQ Server | Component intelligence, policies, evaluations, and reporting |
+| CI/CD | Orchestrating builds/tests/scans, handling actions, and halting/promoting |
+| Signing/provenance service | Creating/verifying digests, signatures, and build provenance |
+| Security team | Defining risk policies, reviewing violations, waivers, and remediation |
+| Release manager | Approvals, staging, and promotion |
+| Deployment platform | Pulling artifacts from approved endpoints/releases |
 
-### 6.4. Tách endpoint và credential
+### 6.4. Separating Endpoints and Credentials
 
-Dependency consumer dùng read-only token cho group/proxy; publisher dùng credential chỉ upload vào incoming/hosted; staging automation có quyền tag/promote theo chức năng; Nexus-to-IQ integration dùng service account riêng; IQ policy administration thuộc security team; production deploy identity chỉ đọc release repository/group.
+Dependency consumers use read-only tokens for groups/proxies; publishers use credentials restricted to uploading to incoming/hosted; staging automation holds tag/promote permissions per function; Nexus-to-IQ integration uses a dedicated service account; IQ policy administration belongs to security; production deploy identities only read release repositories/groups.
 
-Không dùng Nexus admin cho mọi bước. Publisher không cần sửa policy Firewall; consumer read-only không cần promotion/delete.
+Never use Nexus admin across every step. Publishers do not need to edit Firewall policies; read-only consumers do not need promotion/delete rights.
 
-## 7. Hiểu đúng các loại kiểm tra supply chain
+## 7. Understanding Supply Chain Check Types Accurately
 
-### 7.1. Vulnerability scan không phải malware analysis toàn diện
+### 7.1. Vulnerability Scanning Is Not Comprehensive Malware Analysis
 
-Vulnerability intelligence nhận diện component/version có advisory đã biết. Một package có thể không có CVE được biết nhưng vẫn có hành vi độc hại; có CVE nhưng được chấp nhận tạm thời theo waiver; có license không phù hợp; hoặc bị gắn cờ integrity bất thường.
+Vulnerability intelligence identifies components/versions with known advisories. A package can lack any known CVE yet behave maliciously; carry a CVE temporarily accepted under a waiver; hold an incompatible license; or be flagged for anomalous release integrity.
 
-Sonatype mô tả Release Integrity nhằm nhận diện release đáng ngờ/độc hại bằng tín hiệu và phân tích riêng, không chỉ dựa CVE. Tham khảo [Release Integrity](https://help.sonatype.com/en/release-integrity.html).
+Sonatype describes Release Integrity to detect suspicious/malicious releases using dedicated signals and analysis beyond CVEs alone. See [Release Integrity](https://help.sonatype.com/en/release-integrity.html).
 
-### 7.2. SBOM không tự sửa hoặc chặn dependency
+### 7.2. SBOMs Do Not Automatically Fix or Block Dependencies
 
-SBOM mô tả thành phần trong artifact/application. Nó hỗ trợ inventory, vulnerability matching và audit. Nhưng tạo SBOM không tự động cập nhật component lỗi, chặn download, chứng minh mọi dependency được nhận diện, chứng minh source build tin cậy hoặc làm pipeline fail nếu chưa tích hợp policy.
+An SBOM lists components inside an artifact/application. It assists inventory, vulnerability matching, and audits. However, generating an SBOM does not automatically upgrade vulnerable components, block downloads, prove all dependencies were recognized, prove trusted source builds, or fail pipelines without policy integration.
 
-Cần đưa SBOM vào bước scan/evaluation và định nghĩa action cho kết quả.
+Integrate SBOMs into scan/evaluation steps and define actions on results.
 
-### 7.3. Checksum không phải vulnerability scan
+### 7.3. Checksums Are Not Vulnerability Scans
 
-SHA-256 xác nhận file tải về khớp digest đã phê duyệt. Nếu component chứa CVE, checksum vẫn có thể khớp. Nếu attacker thay file và checksum cùng lúc trong cùng trust boundary, checksum sidecar không xác nhận publisher.
+SHA-256 confirms a downloaded file matches an approved digest. If a component contains a CVE, its checksum can still match. If an attacker replaces both file and checksum inside the same trust boundary, sidecar checksums do not authenticate publishers.
 
-Dùng hash cho byte integrity; signature cho signer authenticity; provenance/attestation cho build origin/process; SBOM/component analysis cho inventory và risk; policy enforcement cho accept/block; staging cho release lifecycle.
+Use hashes for byte integrity; signatures for signer authenticity; provenance/attestations for build origin/process; SBOMs/component analysis for inventory and risk; policy enforcement for accept/block decisions; and staging for release lifecycles.
 
-### 7.4. TLS không thay artifact validation
+### 7.4. TLS Does Not Replace Artifact Validation
 
-TLS bảo vệ kết nối và danh tính endpoint theo certificate trust. Nó không phân tích code bên trong JAR, npm tarball hoặc container image. Package tải qua HTTPS hợp lệ vẫn có thể dễ bị khai thác.
+TLS secures connections and authenticates endpoints via certificate trust. It does not inspect code inside JARs, npm tarballs, or container images. Packages fetched over valid HTTPS can still be vulnerable or exploitable.
 
-## 8. Policy, severity và cách định nghĩa gate
+## 8. Policies, Severities, and Defining Gates
 
-### 8.1. Không phải mọi finding cần cùng action
+### 8.1. Not Every Finding Requires the Same Action
 
-| Finding | Build stage | Release stage | Proxy enforcement |
+| Finding | Build Stage | Release Stage | Proxy Enforcement |
 | --- | --- | --- | --- |
 | Known malicious component | Fail | Fail | Quarantine/block |
-| Critical exploitable vulnerability | Fail hoặc exception có kiểm soát | Fail | Block theo policy |
-| High vulnerability có fix sẵn | Warn/fail theo risk | Không promote khi chưa xử lý | Tùy policy |
-| Banned license | Fail | Fail | Quarantine nếu enforcement bật |
-| Unknown component | Review/warn hoặc fail | Không promote nếu chưa xác minh | Có thể block unknown |
-| Suspicious release integrity | Review/quarantine | Hold | Theo feature/policy |
-| Low severity, no fix | Warn/track | Chấp nhận có thời hạn | Tùy policy |
+| Critical exploitable vulnerability | Fail or controlled exception | Fail | Block per policy |
+| High vulnerability with fix available | Warn/fail per risk | Do not promote until resolved | Policy-dependent |
+| Banned license | Fail | Fail | Quarantine if enforcement enabled |
+| Unknown component | Review/warn or fail | Do not promote until verified | May block unknown |
+| Suspicious release integrity | Review/quarantine | Hold | Feature/policy-dependent |
+| Low severity, no fix | Warn/track | Time-bounded acceptance | Policy-dependent |
 
-Đây là ví dụ để thiết kế risk appetite, không phải cấu hình mặc định. Runtime exposure, exploitability, compensating control và khả năng nâng cấp quyết định action.
+This is an example for shaping risk appetite, not a default configuration. Runtime exposure, exploitability, compensating controls, and upgrade paths determine exact actions.
 
-### 8.2. Stage và action phải khớp workflow
+### 8.2. Stages and Actions Must Match Workflows
 
-Sonatype IQ có các stage như Develop, Source, Build, Stage Release, Release và Operate. Action warn/fail được dùng bởi công cụ tích hợp để phản ứng; nếu không có integration đọc action, nó có thể không làm pipeline dừng.
+Sonatype IQ provides stages such as Develop, Source, Build, Stage Release, Release, and Operate. Warn/fail actions rely on integrated tools to react; if no integration reads the action, it may not stop the pipeline.
 
-Build có thể fail khi violation nghiêm trọng; Stage Release warn/fail theo tiêu chuẩn UAT; Release là hàng rào cuối trước production; Operate tích hợp deployment tool/script. Đối chiếu [Policy Actions](https://help.sonatype.com/en/policy-actions.html).
+Build can fail on severe violations; Stage Release warns/fails per UAT standards; Release is the final barrier before production; Operate integrates with deployment tools/scripts. Cross-check [Policy Actions](https://help.sonatype.com/en/policy-actions.html).
 
-### 8.3. Quarantine và waiver
+### 8.3. Quarantine and Waivers
 
-Quarantine tạm ngăn download qua proxy được bảo vệ. Waiver là quyết định có thẩm quyền cho phép violation trong phạm vi ghi nhận. Waiver không sửa component và không làm vulnerability biến mất.
+Quarantine temporarily blocks downloads via protected proxies. A waiver is an authorized decision permitting a violation within documented bounds. Waivers do not fix components or eliminate vulnerabilities.
 
-Waiver cần component/violation cụ thể, application/repository/phạm vi, lý do, compensating controls, owner/approver, ngày hết hạn/review và kế hoạch upgrade/replace. Không waiver rộng toàn namespace chỉ để làm CI xanh.
+Waivers require specific components/violations, application/repository/scope, rationale, compensating controls, owner/approver, expiration/review dates, and upgrade/replacement plans. Never grant broad namespace-wide waivers just to turn CI green.
 
-## 9. Giới hạn cần hiểu trước khi bật enforcement
+## 9. Limitations to Understand Before Enabling Enforcement
 
-### 9.1. Existing components và backlog
+### 9.1. Existing Components and Backlogs
 
-Firewall audit component đã tồn tại để tạo risk report, nhưng best practices nói không nên xóa/quarantine toàn bộ component cũ ngay vì có thể làm hỏng ứng dụng đang phụ thuộc. Vì vậy cần backlog remediation riêng; phân biệt component mới với component tồn tại; không tuyên bố repository đã sạch chỉ vì proxy enforcement bật; và có thể cần portfolio scan để biết component nào đang dùng production.
+Firewall audits pre-existing components to produce risk reports, yet best practices advise against immediately deleting/quarantining all legacy components, which can break dependent applications. Maintain a separate remediation backlog; distinguish new from existing components; never claim a repository is clean simply because proxy enforcement is on; and consider portfolio scans to see what runs in production.
 
-### 9.2. Chỉ proxy được cấu hình mới có enforcement
+### 9.2. Only Configured Proxies Have Enforcement
 
-Nếu chỉ bật Firewall trên một Maven proxy, điều đó không tự bảo vệ npm proxy khác, Docker proxy khác, hosted nhận file nội bộ, Raw repository, dependency tải trực tiếp từ Internet ngoài Nexus hoặc CI script dùng một index khác. Kiểm kê mọi đường dependency và cấu hình từng repository cần bảo vệ.
+Enabling Firewall on a single Maven proxy does not protect another npm proxy, another Docker proxy, hosted repositories receiving internal files, Raw repositories, dependencies pulled directly from the Internet bypassing Nexus, or CI scripts pointing to another index. Inventory all dependency paths and configure every repository requiring protection.
 
-### 9.3. Quarantine chỉ ngăn phân phối qua proxy tương ứng
+### 9.3. Quarantine Blocks Distribution Only Through That Proxy
 
-Nếu component bị quarantine trên proxy A, user có thể vẫn lấy được cùng component từ proxy B, hosted khác, cache client, mirror khác hoặc Internet nếu các đường đó chưa được kiểm soát.
+If a component is quarantined on proxy A, users might still retrieve the same component from proxy B, another hosted repo, client caches, other mirrors, or the Internet if those paths are uncontrolled.
 
-Enforcement cần đi cùng source policy, network egress/credential control và kiểm thử đường vòng. Không coi quarantine tại một endpoint là chặn toàn hệ thống.
+Enforcement must pair with source policies, network egress/credential controls, and bypass testing. Never equate quarantine at one endpoint with system-wide blocking.
 
-### 9.4. Scanner có giới hạn nhận diện
+### 9.4. Scanners Have Recognition Limits
 
-Artifact không có metadata component chuẩn; custom binary, nội dung Raw hoặc dependency thiếu manifest có thể không được đánh giá như Maven/npm component. Scanner phụ thuộc format, package metadata, SBOM và integration được hỗ trợ.
+Artifacts lacking standard component metadata—custom binaries, Raw contents, or manifest-less dependencies—may not be evaluated like Maven/npm components. Scanning depends on supported formats, package metadata, SBOMs, and integrations.
 
-Đối với container image, cần scan image/OS packages/application dependencies bằng tooling phù hợp; chỉ bảo vệ Docker proxy không tự chứng minh toàn bộ image output do CI build đã được đánh giá.
+For container images, scan image/OS packages/application dependencies with appropriate tooling; protecting a Docker proxy alone does not prove CI-built output images have been fully evaluated.
 
-## 10. Kiểm tra thực tế: xác nhận storage và enforcement khác nhau
+## 10. Practical Testing: Confirming Storage and Enforcement Differ
 
-### 10.1. Test storage độc lập
+### 10.1. Test Storage Independently
 
-Tạo component lab vô hại và upload vào hosted. Kiểm tra HTTP status thành công, component/asset hiện trong Browse, client download được, SHA-256 hai phía khớp, identity đúng role và Nexus log ghi request. Kết quả chỉ xác nhận storage/access/distribution.
+Create a harmless lab component and upload it to hosted. Verify HTTP success status, component/asset visibility in Browse, client download, matching SHA-256 on both sides, proper role identity, and Nexus request logs. This confirms only storage/access/distribution.
 
-### 10.2. Test policy evaluation độc lập
+### 10.2. Test Policy Evaluation Independently
 
-Trong môi trường test có IQ Server:
-1. Chọn application/organization phù hợp.
-2. Xác định component mẫu có policy finding đã biết hoặc test case Sonatype cung cấp.
-3. Chạy evaluation ở stage phù hợp.
-4. Kiểm tra component identity, violation, severity, policy và action.
-5. Xác nhận pipeline integration phản hồi đúng.
+In a test environment with IQ Server:
+1. Select the appropriate application/organization.
+2. Identify a sample component with a known policy finding or Sonatype-provided test case.
+3. Run evaluation at the appropriate stage.
+4. Inspect component identity, violations, severities, policies, and actions.
+5. Confirm pipeline integration reacts properly.
 
-Không đưa malware thực vào production để thử; dùng test fixture/sandbox.
+Never introduce real malware into production to test; use test fixtures/sandboxes.
 
-### 10.3. Test Repository Firewall enforcement
+### 10.3. Test Repository Firewall Enforcement
 
-Trên proxy lab được cấp phép:
-1. Xác nhận Nexus kết nối IQ Server.
-2. Bật Firewall capability trên proxy test.
-3. Bật tùy chọn Quarantined theo hướng dẫn.
-4. Chọn policy có thể kiểm thử trong môi trường kiểm soát.
-5. Request component mới thỏa điều kiện violation.
-6. Quan sát request bị quarantine và client không download được qua proxy.
-7. Kiểm tra Firewall dashboard/repository results.
-8. Review/waive nếu test yêu cầu rồi xác nhận trạng thái cập nhật.
+On a licensed lab proxy:
+1. Confirm Nexus connects to IQ Server.
+2. Enable the Firewall capability on the test proxy.
+3. Enable the Quarantined option per instructions.
+4. Choose a safe testable violation policy in a controlled environment.
+5. Request a new component triggering the violation.
+6. Observe the request getting quarantined and the client unable to download through the proxy.
+7. Check the Firewall dashboard/repository results.
+8. Review/waive if testing requires, and confirm status updates.
 
-Không dùng component nguy hiểm thật hoặc thay đổi policy production chỉ để tạo demo.
+Never use genuinely dangerous components or modify production policies just to run demos.
 
-### 10.4. Test existing component
+### 10.4. Test Pre-Existing Components
 
-Chuẩn bị component lab đã cache trước khi bật Firewall. Bật enforcement rồi chạy repository audit. Kiểm tra component hiện có được audit/báo finding trong khi component mới vi phạm bị quarantine theo cấu hình. Đây là test quan trọng để tránh hiểu sai phạm vi enforcement.
+Pre-cache a lab test component before enabling Firewall. Turn on enforcement and run a repository audit. Check whether existing components report findings without auto-quarantining while newly violating components get quarantined per configuration. This is a critical test to avoid misunderstanding enforcement scope.
 
-### 10.5. Test staging và promotion
+### 10.5. Test Staging and Promotion
 
-Dùng hosted incoming, UAT và release lab:
-1. Upload/tag build gồm nhiều component.
-2. Chạy unit/integration/security gates.
-3. Chỉ promote khi gate đạt.
-4. Thử giữ build khi gate fail.
-5. Xác nhận consumer chỉ đọc endpoint phù hợp.
-6. Ghi build tag, repository nguồn/đích, approval và audit evidence.
+Using lab incoming, UAT, and release hosted repositories:
+1. Upload/tag a multi-component build.
+2. Run unit/integration/security gates.
+3. Promote only when gates pass.
+4. Test holding the build when gates fail.
+5. Confirm consumers read only from appropriate endpoints.
+6. Record build tags, source/target repositories, approvals, and audit evidence.
 
-Staging test chứng minh release lifecycle; nó không thay thế test Firewall/IQ.
+Staging tests prove release lifecycle governance; they do not replace Firewall/IQ testing.
 
-## 11. Troubleshooting theo lớp chức năng
+## 11. Troubleshooting by Functional Layer
 
-| Triệu chứng | Lớp cần kiểm tra | Bằng chứng |
+| Symptom | Layer to Check | Evidence |
 | --- | --- | --- |
-| Upload thành công nhưng component có CVE | Storage khác scan | IQ evaluation/report và component identity |
-| Scan có finding nhưng pipeline vẫn xanh | Policy action chưa được CI xử lý hoặc stage sai | Integration log, stage/action và exit code |
-| Proxy tải được component vi phạm | Firewall capability/quarantine chưa bật, policy không match hoặc repo chưa bảo vệ | Proxy config, IQ policy, quarantine state |
-| Existing vulnerable component vẫn tải được | Component cũ được audit nhưng không tự quarantine | Thời điểm cache/ingestion và repository results |
-| Component mới không được đánh giá | Proxy chưa cấu hình hoặc IQ connectivity lỗi | Capability status, connection verification, logs |
-| Client nhận lỗi nhưng không rõ violation | Diagnostic/error không hiển thị đủ | Request ID và Firewall dashboard |
-| Waiver không mở component | Waiver sai scope, policy khác vẫn fail hoặc evaluation chưa cập nhật | Violation list, waiver scope, re-evaluation |
-| Staging promote dù scan fail | Promotion job không phụ thuộc gate/action | Pipeline graph và promotion API |
-| Artifact checksum đúng nhưng vẫn bị chặn | Hash và policy risk là hai vấn đề | Digest và component violation |
-| Package đi vòng proxy | Client dùng index/registry khác hoặc direct Internet | Client verbose log, egress logs |
-| IQ integration lỗi xác thực | Service account/permission/certificate sai | IQ setup và IQ logs |
-| Repository audit quá lâu | Repository lớn hoặc evaluation load | Repository results, task timing, metrics |
-| License violation không fail | License policy/action/stage chưa đúng | Policy constraints, stage/action |
-| Docker image chạy dù proxy block dependency | Image/layer đã có trong local node cache | Clean node/pull test và image digest |
+| Upload succeeds yet component has CVEs | Storage vs. scanning | IQ evaluation/report and component identity |
+| Scan reports findings yet pipeline stays green | Policy action unhandled by CI or wrong stage | Integration logs, stage/action, and exit code |
+| Proxy downloads violating component | Firewall capability/quarantine off, policy mismatch, or unprotected repo | Proxy config, IQ policy, quarantine state |
+| Existing vulnerable component still downloadable | Legacy component audited, not auto-quarantined | Cache/ingestion timestamps and repository results |
+| New component not evaluated | Proxy unconfigured or IQ connectivity error | Capability status, connection check, logs |
+| Client receives error without clear violation | Diagnostics/errors under-displayed | Request ID and Firewall dashboard |
+| Waiver does not unblock component | Wrong waiver scope, another policy still failing, or stale evaluation | Violation list, waiver scope, re-evaluation |
+| Staging promotes despite scan failure | Promotion job lacks dependency on gate/action | Pipeline graph and promotion API |
+| Artifact checksum valid yet still blocked | Hash vs. policy risk are separate issues | Digest and component violation |
+| Package bypasses proxy | Client uses different index/registry or direct Internet | Client verbose logs, egress logs |
+| IQ integration authentication fails | Wrong service account/permissions/certificates | IQ setup and IQ logs |
+| Repository audit takes too long | Large repository or evaluation load | Repository results, task timings, metrics |
+| License violation does not fail | Misconfigured license policy/action/stage | Policy constraints, stage/action |
+| Docker image runs despite proxy blocking dependency | Image/layers already cached on local node | Clean node/pull test and image digest |
 
-### 11.1. Runbook điều tra nhanh
+### 11.1. Quick Investigation Runbook
 
-1. Xác định component format, name, version và repository.
-2. Xác định request đi qua hosted, proxy, group hay nguồn ngoài.
-3. Kiểm tra artifact có tồn tại và tải được theo RBAC không.
-4. Xác định có IQ Server/Repository Firewall entitlement không.
-5. Kiểm tra proxy đó đã được Firewall capability bảo vệ chưa.
-6. Kiểm tra policy, stage, action và violation.
-7. Phân biệt component mới với component tồn tại.
-8. Kiểm tra quarantine/waiver/re-evaluation state.
-9. Kiểm tra CI integration có xử lý warn/fail không.
-10. Kiểm tra cache client, mirror khác và direct Internet path.
-11. Ghi evidence, owner, risk decision và remediation.
+1. Identify component format, name, version, and repository.
+2. Trace whether the request routed through hosted, proxy, group, or external sources.
+3. Verify the artifact exists and is accessible under RBAC.
+4. Confirm IQ Server/Repository Firewall entitlements exist.
+5. Check whether that proxy is protected by the Firewall capability.
+6. Inspect policies, stages, actions, and violations.
+7. Distinguish new components from pre-existing components.
+8. Check quarantine/waiver/re-evaluation states.
+9. Confirm whether CI integration handles warn/fail actions.
+10. Inspect client caches, alternate mirrors, and direct Internet paths.
+11. Document evidence, owner, risk decision, and remediation.
 
-## 12. Thiết kế supply-chain controls nhiều lớp
+## 12. Designing Layered Supply-Chain Controls
 
-| Giai đoạn | Kiểm soát | Mục đích |
+| Stage | Control | Purpose |
 | --- | --- | --- |
-| Source | Review, branch protection, dependency review | Giảm nguồn đầu vào không tin cậy |
-| Resolve | Nexus proxy/group và Repository Firewall | Kiểm soát component được kéo vào |
-| Build | IQ evaluation, SCA, secret scan, tests | Đánh giá dependency và source/build |
-| Package | SBOM, checksum, signature, provenance | Ghi nhận thành phần và nguồn gốc |
-| Publish | Hosted staging repository, publisher RBAC | Kiểm soát nơi artifact được ghi |
-| Promote | Staging/build promotion và approval | Chỉ đưa build đạt gate sang release |
-| Deploy | Consumer read-only, digest pinning, policy | Chỉ triển khai artifact được duyệt |
-| Operate | Continuous monitoring/advisory response | Xử lý rủi ro mới phát hiện |
+| Source | Reviews, branch protection, dependency reviews | Reduce untrusted inputs |
+| Resolve | Nexus proxy/group and Repository Firewall | Control incoming components |
+| Build | IQ evaluation, SCA, secret scans, tests | Evaluate dependencies and source/build |
+| Package | SBOM, checksums, signatures, provenance | Record components and origin |
+| Publish | Hosted staging repositories, publisher RBAC | Control where artifacts are written |
+| Promote | Staging/build promotion and approvals | Advance only gate-passing builds to release |
+| Deploy | Consumer read-only, digest pinning, policies | Deploy only approved artifacts |
+| Operate | Continuous monitoring/advisory response | Handle newly discovered risks |
 
-Không có một gate duy nhất đủ bảo vệ: Firewall không thay source review; scanner không thay signature verification; hash không thay publisher authentication; staging không thay vulnerability policy; repository access control không thay malware analysis; SBOM không tự chặn dependency; continuous monitoring không thay kiểm tra trước deploy.
+No single gate suffices: Firewall does not replace source review; scanners do not replace signature verification; hashes do not replace publisher authentication; staging does not replace vulnerability policies; repository access controls do not replace malware analysis; SBOMs do not automatically block dependencies; continuous monitoring does not replace pre-deployment checks.
 
-## 13. Bài thực hành: phân biệt ba cơ chế trên một release
+## 13. Practical Exercise: Differentiating Three Mechanisms on One Release
 
-### 13.1. Bối cảnh lab
+### 13.1. Lab Context
 
-Nexus lab có:
+The Nexus lab contains:
 
 ~~~text
 maven-proxy-lab
@@ -456,76 +456,76 @@ maven-releases-lab (hosted)
 maven-public-lab (group)
 ~~~
 
-Một CI pipeline build ứng dụng demo và resolve dependencies qua proxy/group. Lab có IQ Server/Repository Firewall entitlement nếu thực hành enforcement; nếu không, thực hiện phần storage/staging và mô phỏng policy gate bằng fixture, ghi rõ phần Firewall chưa thực hiện.
+A CI pipeline builds a demo app and resolves dependencies through proxy/group. Use IQ Server/Repository Firewall entitlements if practicing enforcement; otherwise complete the storage/staging portions and simulate policy gates with fixtures, explicitly noting Firewall sections as unexecuted.
 
-### 13.2. Phần A — Xác nhận storage
+### 13.2. Part A — Confirm Storage
 
-1. Resolve dependency test từ group.
-2. Publish artifact demo vào incoming hosted.
-3. Kiểm tra path, component metadata và asset.
-4. Tải lại qua endpoint consumer.
-5. So SHA-256 với build output.
-6. Ghi Nexus logs và status.
+1. Resolve test dependencies from the group.
+2. Publish a demo artifact to incoming hosted.
+3. Inspect path, component metadata, and assets.
+4. Download back via the consumer endpoint.
+5. Compare SHA-256 against the build output.
+6. Record Nexus logs and statuses.
 
-Kết luận riêng: storage, metadata và byte integrity có hoạt động không?
+Separate conclusion: do storage, metadata, and byte integrity work?
 
-### 13.3. Phần B — Xác nhận component evaluation
+### 13.3. Part B — Confirm Component Evaluation
 
-1. Kết nối Nexus với IQ Server theo hướng dẫn phiên bản.
-2. Chọn repository/application phù hợp.
-3. Chạy evaluation cho component test đã biết.
-4. Ghi component identity, vulnerability/license/integrity findings.
-5. Kiểm tra policy stage/action.
-6. Kiểm tra CI nhận kết quả và phản ứng đúng.
+1. Connect Nexus to IQ Server per version instructions.
+2. Select the appropriate repository/application.
+3. Run evaluation on a known test component.
+4. Record component identity and vulnerability/license/integrity findings.
+5. Inspect policy stage/action.
+6. Confirm CI receives the result and reacts properly.
 
-Kết luận riêng: component có được đánh giá? Policy tạo action phù hợp? Pipeline có xử lý action không?
+Separate conclusion: was the component evaluated? Did policy produce the right action? Did the pipeline handle the action?
 
-### 13.4. Phần C — Xác nhận proxy quarantine
+### 13.4. Part C — Confirm Proxy Quarantine
 
-Trong lab được kiểm soát:
-1. Bật Firewall capability và Quarantined trên proxy test.
-2. Chọn policy test có điều kiện violation đã biết.
-3. Request component mới thỏa điều kiện.
-4. Kiểm tra client không download được qua proxy.
-5. Kiểm tra trạng thái quarantine/dashboard.
-6. Ghi rõ component đã cache cũ hay được request mới.
+In a controlled lab:
+1. Enable Firewall capability and Quarantined on the test proxy.
+2. Select a test policy with a known violation condition.
+3. Request a new component meeting the condition.
+4. Verify the client cannot download through the proxy.
+5. Check quarantine status/dashboard.
+6. Explicitly record whether the component was previously cached or newly requested.
 
-Không dùng package độc hại thực, không đưa test artifact vào production proxy.
+Never use real malicious packages, and never push test artifacts into production proxies.
 
-### 13.5. Phần D — Kiểm tra component đã tồn tại
+### 13.5. Part D — Test Pre-Existing Components
 
-1. Cache trước một component test.
-2. Bật Firewall/enforcement.
-3. Chạy audit repository.
-4. Kiểm tra component cũ có báo cáo finding nhưng chưa tự quarantine không.
-5. Request lại component và ghi hành vi.
-6. So với component mới vi phạm được đưa vào sau khi enforcement hoạt động.
+1. Pre-cache a test component.
+2. Enable Firewall/enforcement.
+3. Run a repository audit.
+4. Verify the legacy component reports findings without auto-quarantining.
+5. Re-request the component and record behavior.
+6. Contrast with a newly violating component introduced after enforcement is active.
 
-### 13.6. Phần E — Kiểm tra staging/promotion
+### 13.6. Part E — Test Staging/Promotion
 
-1. Tag hoặc xác định build batch trong incoming.
-2. Chạy unit/integration/security gate.
-3. Khi gate fail, xác nhận pipeline không promote.
-4. Khi gate pass, promote vào UAT.
-5. Chạy acceptance test và approval.
-6. Promote vào release hosted.
-7. Xác nhận consumer group đọc được release.
-8. Ghi build ID, source/target repository và approval.
+1. Tag or identify a build batch in incoming.
+2. Run unit/integration/security gates.
+3. When gates fail, confirm the pipeline does not promote.
+4. When gates pass, promote to UAT.
+5. Run acceptance tests and approvals.
+6. Promote to release hosted.
+7. Confirm the consumer group can read the release.
+8. Record build ID, source/target repositories, and approvals.
 
-### 13.7. Ma trận nghiệm thu
+### 13.7. Acceptance Matrix
 
-| Kiểm tra | Storage | IQ/policy | Firewall | Staging |
+| Check | Storage | IQ/Policy | Firewall | Staging |
 | --- | --- | --- | --- | --- |
-| Upload artifact | Thành công theo RBAC | Không tự đánh giá chỉ vì upload | Không phải proxy intake test | Incoming hosted |
-| Resolve dependency | Phân phối từ repo | Có thể evaluate | Quarantine nếu cấu hình | Không phải mục đích chính |
-| CVE/license finding | Không phải storage | Evaluation/report | Policy có thể block/quarantine | Chỉ block nếu CI gate kết nối |
-| Component mới vi phạm | Có thể tồn tại theo storage policy | Có violation | Có thể quarantine trên proxy bảo vệ | Không tự phát hiện CVE |
-| Component cũ có violation | Vẫn có thể được lưu | Audit/evaluation | Không tự động quarantine theo best practice | Có thể hold theo process |
-| Promote release | Repository movement | Policy gate từ integration | Không thay promotion | Promotion giữa hosted |
-| Checksum | Metadata/hash | Không thay scan | Không thay scan | Có thể đưa vào release gate |
-| Source provenance | Không tự chứng minh | Không tự chứng minh toàn bộ origin | Không tự chứng minh | Cần attestation |
+| Upload artifact | Succeeds per RBAC | Not auto-evaluated on upload alone | Not a proxy intake test | Incoming hosted |
+| Resolve dependency | Served from repo | Can evaluate | Quarantines if configured | Not primary goal |
+| CVE/license finding | Not storage | Evaluation/reporting | Policy can block/quarantine | Blocks only if CI gate connected |
+| New violating component | Can exist per storage policy | Has violation | Can quarantine on protected proxy | Does not detect CVEs |
+| Legacy component with violation | Can remain stored | Audit/evaluation | Not auto-quarantined per best practice | Can hold per process |
+| Promote release | Repository movement | Policy gate from integration | Does not replace promotion | Promotion between hosted repos |
+| Checksum | Metadata/hash | Does not replace scanning | Does not replace scanning | Can be added to release gate |
+| Source provenance | Not self-proven | Does not prove full origin | Does not prove origin | Requires attestation |
 
-### 13.8. Phiếu bằng chứng
+### 13.8. Evidence Sheet
 
 ~~~text
 Nexus version/edition/deployment:
@@ -553,22 +553,22 @@ Known limitations:
 Owner/reviewer:
 ~~~
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Nexus Repository đảm nhiệm nhiệm vụ nào trong chuỗi cung ứng artifact?
-2. Vì sao HTTP 201 sau upload không chứng minh component an toàn?
-3. SHA-256, chữ ký số và provenance trả lời câu hỏi khác nhau thế nào?
-4. Vulnerability scan khác license policy và malicious component detection ở điểm nào?
-5. IQ Server làm gì trong luồng policy evaluation?
-6. Repository Firewall enforcement được cấu hình tại loại repository nào?
-7. Vì sao component mới vi phạm có thể bị quarantine trong khi component đã tồn tại chỉ được audit?
-8. Quarantine ngăn điều gì và không ngăn được đường vòng nào?
-9. Policy fail có tự làm CI dừng nếu không có integration xử lý không?
-10. Staging/Build Promotion khác vulnerability scanner ở nhiệm vụ nào?
-11. Vì sao group repository không thay thế hosted staging repository?
-12. Làm thế nào chứng minh pipeline thực sự chặn một component vi phạm?
-13. Nếu artifact có checksum đúng nhưng có CVE nghiêm trọng, quyết định nên dựa trên cơ chế nào?
-14. Vì sao bật Firewall trên một proxy không bảo vệ mọi nguồn dependency?
-15. Những bằng chứng nào cần giữ khi waiver một policy violation?
+1. What role does Nexus Repository perform in the artifact supply chain?
+2. Why does HTTP 201 after upload not prove a component is safe?
+3. How do SHA-256, digital signatures, and provenance answer different questions?
+4. How does vulnerability scanning differ from license policies and malicious component detection?
+5. What does IQ Server do in the policy evaluation flow?
+6. On which repository type is Repository Firewall enforcement configured?
+7. Why can newly violating components be quarantined while pre-existing components are only audited?
+8. What does quarantine prevent, and which bypass paths can it not stop?
+9. Does a policy failure automatically halt CI if no integration handles it?
+10. How does Staging/Build Promotion differ from vulnerability scanning in purpose?
+11. Why do group repositories not replace hosted staging repositories?
+12. How do you prove a pipeline genuinely blocks a violating component?
+13. If an artifact has a valid checksum yet carries a critical CVE, which mechanism should drive the decision?
+14. Why does enabling Firewall on one proxy not protect all dependency sources?
+15. What evidence must be preserved when waiving a policy violation?
 
-**Tiêu chí hoàn thành:** người học phân biệt được lưu trữ/phân phối artifact với component analysis, vulnerability scanning, policy evaluation, proxy quarantine và staging/promotion; chỉ ra giới hạn của từng cơ chế; thiết kế pipeline gate phù hợp; và chứng minh bằng test/log rằng component vi phạm có hoặc không bị chặn đúng tại điểm kiểm soát đã cấu hình.
+**Completion Criteria:** learners can distinguish artifact storage/distribution from component analysis, vulnerability scanning, policy evaluation, proxy quarantine, and staging/promotion; identify the limits of each mechanism; design appropriate pipeline gates; and demonstrate via tests/logs whether violating components are blocked at configured control points.

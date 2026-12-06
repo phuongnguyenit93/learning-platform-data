@@ -1,58 +1,58 @@
-# Poison message và queue cách ly để điều tra
+# Poison Messages and Quarantine Queues for Investigation
 
-> **Chương:** Thử lại và thông điệp lỗi  
-> **Bài học:** Poison message và queue cách ly để điều tra  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` — xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ: exchange, queue, binding, routing; gửi nhận bằng Java/Spring AMQP; publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+> **Chapter:** Retries and Failed Messages  
+> **Lesson:** Poison Messages and Quarantine Queues for Investigation  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` — building asynchronous messaging systems with RabbitMQ: exchanges, queues, bindings, and routing; publishing and consuming with Java/Spring AMQP; publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, security, and cluster operations.
 
-## 1. Bài toán, mục tiêu và ranh giới
+## 1. Problem Statement, Objectives, and Boundaries
 
-Một service xử lý `order.created` nhận message có `schemaVersion=99` nhưng hệ thống chỉ hỗ trợ version 1. Lỗi này **không tự hết** khi thử lại 10 lần. Nếu consumer liên tục `basicNack(requeue=true)`, cùng message có thể quay lại ngay, lấp đầy consumer slots, tăng CPU/network, tạo noise trong logs và kéo chậm các message hợp lệ phía sau.
+A service processing `order.created` receives a message with `schemaVersion=99`, while the system only supports version 1. This error **will not resolve itself** after 10 retries. If the consumer repeatedly calls `basicNack(requeue=true)`, the same message can return immediately, filling consumer slots, increasing CPU/network usage, generating log noise, and slowing down valid messages behind it.
 
-Trong hệ thống tin cậy, **poison message** cần được phân loại, **cách ly** vào một queue có giám sát và xử lý theo quy trình điều tra. Không nên âm thầm ACK và bỏ qua, cũng không nên lặp retry vô hạn.
+In a reliable system, a **poison message** needs to be classified, **quarantined** into a monitored queue, and handled through an investigation workflow. It should neither be silently ACKed and discarded nor retried infinitely.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Định nghĩa **poison message**, phân biệt lỗi dữ liệu vĩnh viễn, lỗi nghiệp vụ không thể phục hồi, lỗi hạ tầng tạm thời và **unknown outcome**.
-2. Giải thích vì sao requeue nóng có thể tạo **redelivery loop** và làm sụt throughput của những message tốt.
-3. Chọn `basicAck`, `basicReject(tag,false)`, `basicNack(tag,false,false)` và `basicNack(tag,false,true)` đúng với trách nhiệm dữ liệu.
-4. Thiết kế flow **work queue → DLX → quarantine DLQ**, retry có backoff và ngân sách thử lại hữu hạn.
-5. Biết quorum queue `delivery-limit` mặc định từ RabbitMQ 4.0, và thay đổi **đếm `basic.nack`/`basic.reject` trong 4.3**.
-6. Phân biệt `x-death`, `x-delivery-count`, `x-acquired-count`, AMQP `redelivered` và retry counter của ứng dụng.
-7. Tạo **quarantine queue có thể điều tra**: lưu event ID, message ID, reason, schema version, timestamps, correlation ID và sanitized error context.
-8. Thực hành **Java 17 + RabbitMQ Java Client + H2** với message hợp lệ, JSON hỏng, schema không hỗ trợ, lỗi DB giả lập và idempotent processing.
-9. Dùng **Spring AMQP** để phân loại ngoại lệ, cấu hình listener và tránh mặc định requeue vô tận.
-10. Quan sát bằng Management UI/CLI/HTTP API, thiết kế alert, redrive an toàn, retention, bảo mật và checklist kiểm thử.
+1. Define a **poison message**, and distinguish permanent data errors, unrecoverable business errors, transient infrastructure errors, and **unknown outcomes**.
+2. Explain why hot requeuing can create a **redelivery loop** and degrade the throughput of healthy messages.
+3. Choose `basicAck`, `basicReject(tag,false)`, `basicNack(tag,false,false)`, and `basicNack(tag,false,true)` according to data responsibility.
+4. Design a **work queue → DLX → quarantine DLQ** flow with backoff retries and a bounded retry budget.
+5. Understand the default quorum queue `delivery-limit` since RabbitMQ 4.0, and the **counting change for `basic.nack`/`basic.reject` in 4.3**.
+6. Distinguish `x-death`, `x-delivery-count`, `x-acquired-count`, the AMQP `redelivered` flag, and application retry counters.
+7. Build an **investigatable quarantine queue**: storing event ID, message ID, reason, schema version, timestamps, correlation ID, and sanitized error context.
+8. Practice with **Java 17 + RabbitMQ Java Client + H2** using valid messages, malformed JSON, unsupported schemas, simulated DB errors, and idempotent processing.
+9. Use **Spring AMQP** to classify exceptions, configure listeners, and avoid infinite default requeuing.
+10. Observe using the Management UI/CLI/HTTP API, and design alerts, safe redrive, retention, security, and a testing checklist.
 
-**Tiêu chí nghiệm thu:** cùng một source queue, message JSON hợp lệ được commit rồi ACK; JSON hỏng hoặc schema không hỗ trợ được **reject với `requeue=false`**, được DLX định tuyến tới quarantine queue, có `x-death.reason=rejected`; lỗi transient chỉ thực hiện **một lần requeue có kiểm soát trong lab**, không chạy vòng lặp tự động; đọc quarantine phải biết đó là thao tác có thể làm thay đổi trạng thái.
+**Acceptance criteria:** on the same source queue, valid JSON messages are committed and then ACKed; malformed JSON or unsupported schemas are **rejected with `requeue=false`**, routed by DLX to the quarantine queue, and have `x-death.reason=rejected`; transient errors perform only **one controlled requeue in the lab**, without running an automatic loop; reading quarantine must be recognized as an operation that can change state.
 
-> **Phạm vi:** chỉ thao tác trên queue/exchange có tên `lab.poison.007.*` ở vhost test. Không tự xóa/purge queue production, không thay policy chung và không đưa thông tin cá nhân/secret vào message demo hoặc logs.
+> **Scope:** only operate on queues/exchanges named `lab.poison.007.*` in the test vhost. Do not delete/purge production queues, do not modify shared policies, and do not put personal data or secrets into demo messages or logs.
 
-## 2. Poison message là gì, và điều gì KHÔNG phải poison?
+## 2. What Is a Poison Message, and What Is NOT Poison?
 
-**Poison message** là message không thể được consumer xử lý thành công theo contract/logic hiện tại; khi cứ giao lại nó tiếp tục gây lỗi, có nguy cơ cản trở các message khác. Không phải mọi exception hay mọi redelivery đều chứng minh message là poison.
+A **poison message** is a message that cannot be processed successfully by the consumer under the current contract/logic; when repeatedly redelivered, it keeps failing and risks blocking other messages. Not every exception or every redelivery proves a message is poison.
 
-| Tình huống | Phân loại ban đầu | Nên làm gì? |
+| Scenario | Initial Classification | What Should You Do? |
 |---|---|---|
-| JSON không parse được; encoding sai | **Permanent / poison** | Reject không requeue → quarantine, ghi reason dạng mã. |
-| `schemaVersion` không được hỗ trợ | **Permanent với consumer hiện tại** | Quarantine, đối chiếu producer rollout/schema registry; có thể redrive sau khi nâng consumer. |
-| Thiếu `eventId`/`orderId` bắt buộc | **Permanent / invalid contract** | Quarantine, không retry nóng. |
-| Event ID đã có nhưng payload khác | **Integrity/collision** | Quarantine, alert; không coi là duplicate hợp lệ. |
-| DB unavailable/connection timeout | **Transient** | Retry có delay/backoff/budget, tạm dừng nguồn khi outage diện rộng. |
-| DB deadlock/serialization conflict | **Transient có giới hạn** | Retry transaction an toàn, kiểm soát concurrency/budget. |
-| External API trả HTTP 429/503 | **Transient hoặc quá tải** | Backoff/jitter, tuân thủ Retry-After nếu áp dụng. |
-| External API trả 400 vì yêu cầu sai | **Thường permanent** | Phân loại theo contract; quarantine, không retry vô hạn. |
-| HTTP timeout sau lệnh chuyển tiền | **Unknown outcome** | Tra trạng thái theo idempotency key; không mặc định thử lại với operation ID mới. |
-| Consumer crash sau DB commit, trước ACK | **Redelivery hợp lệ** | Dedupe theo event ID trong DB, ACK delivery mới khi xác nhận effect đã commit. |
-| Message đã hết TTL | **Hết hạn vận chuyển** | Dead-letter với reason `expired` nếu DLX hợp lệ; chưa chắc dữ liệu sai. |
-| Queue quá `max-length` | **Overflow** | Dead-letter/drop theo policy, reason `maxlen`; chưa chắc consumer/producer sai. |
+| Unparseable JSON; invalid encoding | **Permanent / poison** | Reject without requeue → quarantine, record coded reason. |
+| Unsupported `schemaVersion` | **Permanent for current consumer** | Quarantine, check producer rollout/schema registry; can redrive after upgrading consumer. |
+| Missing required `eventId`/`orderId` | **Permanent / invalid contract** | Quarantine, do not hot retry. |
+| Event ID already exists with different payload | **Integrity/collision** | Quarantine, alert; do not treat as a valid duplicate. |
+| DB unavailable/connection timeout | **Transient** | Retry with delay/backoff/budget, pause source during widespread outage. |
+| DB deadlock/serialization conflict | **Bounded transient** | Retry transaction safely, control concurrency/budget. |
+| External API returns HTTP 429/503 | **Transient or overloaded** | Backoff/jitter, respect `Retry-After` if applicable. |
+| External API returns 400 due to invalid request | **Usually permanent** | Classify by contract; quarantine, do not retry infinitely. |
+| HTTP timeout after a money transfer command | **Unknown outcome** | Query status by idempotency key; do not blindly retry with a new operation ID. |
+| Consumer crashes after DB commit, before ACK | **Valid redelivery** | Dedupe by event ID in DB, ACK the new delivery once the committed effect is confirmed. |
+| Message TTL expired | **Transport expiration** | Dead-letter with reason `expired` if DLX is valid; data is not necessarily bad. |
+| Queue exceeded `max-length` | **Overflow** | Dead-letter/drop per policy, reason `maxlen`; not necessarily a consumer/producer error. |
 
-### 2.1 Không đánh đồng “message bị đưa DLQ” với “message poison”
+### 2.1 Do Not Equate “Message Sent to DLQ” with “Poison Message”
 
-DLQ còn có thể chứa message **expired**, **maxlen**, **delivery_limit**. Lỗi hợp đồng vĩnh viễn thường cho reason `rejected` nếu consumer đã chủ động loại. Đọc `x-death` **và** application logs/validation outcome trước khi kết luận nguyên nhân gốc.
+A DLQ can also contain **expired**, **maxlen**, and **delivery_limit** messages. Permanent contract errors usually produce reason `rejected` if the consumer actively rejected them. Read `x-death` **and** application logs/validation outcomes before concluding the root cause.
 
-### 2.2 Đặc trưng của một lỗi không thể tự phục hồi
+### 2.2 Characteristics of an Unrecoverable Error
 
-Ví dụ một message:
+Example message:
 
 ```json
 {
@@ -63,11 +63,11 @@ Ví dụ một message:
 }
 ```
 
-Consumer chỉ hỗ trợ `schemaVersion=1`; retry message 100 lần không đổi payload hay consumer code nên **không có cơ sở để thành công**. Cần nâng schema compatibility, sửa producer hoặc cô lập dữ liệu để xem xét.
+The consumer only supports `schemaVersion=1`; retrying the message 100 times without changing the payload or consumer code **has no basis to succeed**. You must upgrade schema compatibility, fix the producer, or isolate the data for review.
 
-Ngược lại, một event hợp lệ thất bại do DB timeout có thể thành công khi database khôi phục. Điều tra **mức độ tất định của lỗi**, khả năng phục hồi và trạng thái commit, không chọn hành động chỉ theo số lần exception.
+Conversely, a valid event that fails due to a DB timeout can succeed once the database recovers. Investigate the **determinism of the failure**, recoverability, and commit state rather than choosing an action solely by exception count.
 
-## 3. Hậu quả của poison message nếu không có queue cách ly
+## 3. Consequences of Poison Messages Without a Quarantine Queue
 
 ```mermaid
 flowchart LR
@@ -76,167 +76,167 @@ flowchart LR
     Q --> C["Consumer"]
     C -->|"Poison: parse failed"| R["basicNack\nrequeue=true"]
     R --> Q
-    Q --> V["Hàng đợi có thể bị kẹt\ncác message khác chậm"]
+    Q --> V["Queue may stall\nother messages slow down"]
 ```
 
-Các rủi ro chính:
+Main risks:
 
-- **Redelivery storm:** nhận → lỗi → requeue → nhận lại ngay; tốn CPU, network, broker scheduling và log ingestion.
-- **Head-of-line interference:** message hỏng chiếm delivery slots, gây tail latency lớn cho những message tốt; trên nhiều consumers, lỗi có thể chuyển qua lại.
-- **Prefetch saturation:** nhiều message đang Unacked và handler bị kẹt/requeue, làm các consumer không nhận được message mới.
-- **Thao tác thủ công thiếu bằng chứng:** nếu ACK/drop luôn, không còn message/body để kiểm tra producer schema hay lỗi mapping.
-- **Duplicate business effects:** xử lý nửa chừng hoặc commit xong trước ACK rồi redeliver khiến side effect có nguy cơ lặp.
-- **Vận hành không kiểm soát:** dead letters tích tụ nhưng không có ownership/SLA/redrive khiến DLQ thành kho chứa vĩnh viễn.
-- **Mất dữ liệu:** nguồn không có DLX hoặc DLX route sai; `requeue=false` có thể xóa message mà không chuyển vào queue nào.
+- **Redelivery storm:** receive → fail → requeue → immediately receive again; wastes CPU, network, broker scheduling, and log ingestion.
+- **Head-of-line interference:** broken messages occupy delivery slots, causing high tail latency for healthy messages; across multiple consumers, failures can bounce back and forth.
+- **Prefetch saturation:** many Unacked messages with stuck/requeuing handlers prevent consumers from receiving new messages.
+- **Manual intervention without evidence:** if immediately ACKed/dropped, there is no message/body left to inspect producer schema or mapping bugs.
+- **Duplicate business effects:** partial processing or committing before ACK followed by redelivery risks repeating side effects.
+- **Uncontrolled operations:** dead letters accumulate without ownership/SLA/redrive, turning the DLQ into a permanent dumping ground.
+- **Data loss:** missing DLX on the source or misrouted DLX; `requeue=false` can delete the message without routing it to any queue.
 
-Một **quarantine queue** không tự sửa lỗi. Nó tạo **điểm bàn giao và điều tra có kiểm soát**, tách message chưa xử lý được ra khỏi luồng tiêu thụ bình thường để hệ thống vẫn tiếp tục phục vụ các message hợp lệ.
+A **quarantine queue** does not fix bugs automatically. It establishes a **controlled handoff and investigation point**, separating unprocessable messages from the normal consumption stream so the system keeps serving valid messages.
 
-## 4. Kiến trúc retry và quarantine
+## 4. Retry and Quarantine Architecture
 
 ```mermaid
 flowchart TD
-    P["Publisher\nconfirm + outbox nếu cần"] --> X{"Work exchange"}
+    P["Publisher\nconfirm + outbox if needed"] --> X{"Work exchange"}
     X --> W[("Work queue\nmanual ACK")]
     W --> C["Consumer\nvalidate + business TX"]
-    C --> K{"Kết quả"}
-    K -->|"Commit hoặc dedupe"| A["ACK"]
+    C --> K{"Outcome"}
+    K -->|"Commit or dedupe"| A["ACK"]
     K -->|"Permanent"| R["REJECT\nrequeue=false"]
     R --> DLX{"Quarantine DLX"}
     DLX --> DLQ[("Quarantine queue")]
-    DLQ --> OP["Điều tra có kiểm soát\nfix, audit, redrive"]
+    DLQ --> OP["Controlled investigation\nfix, audit, redrive"]
     K -->|"Transient"| B["Bounded retry\nbackoff + jitter"]
-    B -->|"Có budget"| W
+    B -->|"Budget left"| W
     B -->|"Exhausted"| R
-    K -->|"Commit outcome unknown"| I["Reconcile eventId\ntrước khi thử lại"]
+    K -->|"Commit outcome unknown"| I["Reconcile eventId\nbefore retrying"]
 ```
 
-### 4.1 Work queue, retry queue và quarantine queue không phải một
+### 4.1 Work Queue, Retry Queue, and Quarantine Queue Are Not the Same
 
-| Thành phần | Trách nhiệm | Chính sách điển hình |
+| Component | Responsibility | Typical Policy |
 |---|---|---|
-| **Work queue** | Delivery tác vụ bình thường. | Durable theo SLA; consumer ACK sau transaction. |
-| **Retry queue/delay state** | Chờ lần thử tiếp theo đối với lỗi transient. | Delayed retry, TTL+DLX hoặc scheduling có backoff và giới hạn. |
-| **Quarantine DLQ** | Giữ message lỗi để điều tra. | Ít hoặc không có consumer tự động; hạn chế quyền; alert oldest age. |
-| **Error registry** | Ghi phân loại lỗi/nhật ký điều tra liên quan event ID. | Sanitized metadata, audit, mã lỗi và version. |
-| **Publisher outbox** | Giữ publish chưa chắc chắn. | Confirm ACK mới mark sent theo contract; timeout là unknown. |
-| **Consumer inbox** | Ghi event đã commit nghiệp vụ. | Unique `(handler,eventId)` cùng transaction với effect. |
+| **Work queue** | Normal task delivery. | Durable per SLA; consumer ACKs after transaction. |
+| **Retry queue/delay state** | Wait for next attempt on transient errors. | Delayed retry, TTL+DLX, or scheduled backoff with limits. |
+| **Quarantine DLQ** | Hold failed messages for investigation. | Few or no automatic consumers; restricted access; alert on oldest age. |
+| **Error registry** | Record error classification/investigation logs tied to event ID. | Sanitized metadata, audit trail, error code, and version. |
+| **Publisher outbox** | Hold uncertain publishes. | Mark sent only on confirm ACK per contract; timeout is unknown. |
+| **Consumer inbox** | Record events committed by business logic. | Unique `(handler,eventId)` in the same transaction as the effect. |
 
-Nếu retry queue hết TTL và DLX quay về work queue, đó là **lịch retry có delay**, không phải DLQ cuối cùng. Đừng gán cùng một queue vừa làm quarantine điều tra vừa tự động chuyển toàn bộ message về work ngay lập tức.
+If a retry queue expires via TTL and its DLX routes back to the work queue, that is a **delayed retry schedule**, not a terminal DLQ. Do not assign the same queue to both forensic quarantine and automatic immediate routing back to work.
 
-### 4.2 Quy trình quyết định khi nhận delivery
+### 4.2 Decision Flow Upon Receiving a Delivery
 
-1. **Validate syntax/contract** trước khi gọi DB/API: JSON parse, version, IDs, required fields, enum, size, signatures.
-2. **Kiểm tra idempotency**: event ID đã commit với cùng payload/meaning → ACK lại mà không lặp business effect.
-3. **Thực hiện nghiệp vụ trong transaction** và chỉ ACK sau commit.
-4. Nếu **permanent**, reject không requeue; ghi sanitized failure reason + event ID.
-5. Nếu **transient**, chọn retry có budget/backoff hoặc pause consumer; không quay vòng nóng.
-6. Nếu **UNKNOWN** (DB commit/network timeout, external API outcome mơ hồ), đối soát trước khi retry.
-7. Nếu message đã về quarantine, không tự redrive trừ khi có remediation và approval phù hợp.
+1. **Validate syntax/contract** before calling DB/API: JSON parse, version, IDs, required fields, enums, size, signatures.
+2. **Check idempotency**: event ID already committed with the same payload/meaning → ACK again without repeating business effects.
+3. **Execute business logic in a transaction** and ACK only after commit.
+4. If **permanent**, reject without requeue; log sanitized failure reason + event ID.
+5. If **transient**, use retry with budget/backoff or pause the consumer; do not hot-loop.
+6. If **UNKNOWN** (DB commit/network timeout, ambiguous external API outcome), reconcile before retrying.
+7. Once a message is in quarantine, do not auto-redrive without remediation and proper approval.
 
-## 5. Consumer acknowledgement: một boolean có thể đổi cả chiến lược
+## 5. Consumer Acknowledgements: One Boolean Can Change the Entire Strategy
 
-RabbitMQ manual acknowledgement có các lệnh quan trọng:
+RabbitMQ manual acknowledgements provide key commands:
 
-| Java Client call | Ý nghĩa | Có dead-letter ngay không? |
+| Java Client Call | Meaning | Dead-Lettered Immediately? |
 |---|---|---|
-| `channel.basicAck(tag,false)` | Hoàn tất delivery; xóa khỏi work queue. | Không. |
-| `channel.basicReject(tag,false)` | Từ chối **một** delivery, không requeue. | Có thể, nếu DLX và binding hợp lệ. |
-| `channel.basicNack(tag,false,false)` | Từ chối delivery, không requeue. | Có thể dead-letter như reject. |
-| `channel.basicNack(tag,false,true)` | Trả delivery về queue. | **Không ngay**; tùy delivery-limit/TTL khác sau đó. |
-| `channel.basicReject(tag,true)` | Trả delivery về queue theo AMQP reject semantics. | Không ngay; quan trọng với quorum 4.3 delivery counters. |
-| `basicAck(tag,true)` | ACK nhiều delivery theo tag. | Nguy hiểm nếu một số delivery trước chưa commit. |
+| `channel.basicAck(tag,false)` | Complete delivery; remove from work queue. | No. |
+| `channel.basicReject(tag,false)` | Reject **one** delivery, do not requeue. | Possibly, if DLX and binding are valid. |
+| `channel.basicNack(tag,false,false)` | Reject delivery, do not requeue. | Can dead-letter like reject. |
+| `channel.basicNack(tag,false,true)` | Return delivery to queue. | **Not immediately**; depends on delivery-limit/other TTL later. |
+| `channel.basicReject(tag,true)` | Return delivery to queue with AMQP reject semantics. | Not immediately; important for quorum 4.3 delivery counters. |
+| `basicAck(tag,true)` | ACK multiple deliveries up to tag. | Dangerous if some earlier deliveries have not committed. |
 
-**Không đảo thứ tự** `multiple` và `requeue` trong `basicNack(long tag, boolean multiple, boolean requeue)`. Nếu chỉ muốn xử lý một message, mặc định `multiple=false`.
+**Do not swap the order** of `multiple` and `requeue` in `basicNack(long tag, boolean multiple, boolean requeue)`. If you only want to settle one message, default to `multiple=false`.
 
-### 5.1 Đừng dùng `autoAck=true` cho tác vụ có trách nhiệm bền vững
+### 5.1 Do Not Use `autoAck=true` for Durable Responsibilities
 
-Trong Java Client, `basicGet(queue,true)` và `basicConsume(queue,true,...)` khiến broker coi message đã được xử lý khi gửi, trước khi ứng dụng commit. Nếu parser/crash sau đó, message có thể mất. Lab dùng `basicGet(queue,false)` rồi ACK/REJECT rõ ràng.
+In the Java Client, `basicGet(queue,true)` and `basicConsume(queue,true,...)` tell the broker to consider the message processed upon dispatch, before the application commits. If parsing or a crash happens afterward, the message can be lost. The lab uses `basicGet(queue,false)` followed by explicit ACK/REJECT.
 
-Trong Spring AMQP, `AcknowledgeMode.AUTO` thường được container ACK **sau khi listener thành công**, không tương đương Java Client `autoAck=true`. Spring `AcknowledgeMode.NONE` mới tương ứng no-ack ở broker.
+In Spring AMQP, `AcknowledgeMode.AUTO` is normally ACKed by the container **after the listener succeeds**, which is not equivalent to Java Client `autoAck=true`. Spring `AcknowledgeMode.NONE` corresponds to no-ack at the broker.
 
-### 5.2 Một delivery tag không phải event ID
+### 5.2 A Delivery Tag Is Not an Event ID
 
-Delivery tag chỉ có ý nghĩa **trên channel đã nhận**; không dùng để dedupe qua restart/another consumer. Khi channel đóng trước ACK, message có thể được giao lại trên channel mới với **tag mới**. Business idempotency cần `eventId` ổn định + DB unique constraint.
+A delivery tag is meaningful only **on the channel that received it**; do not use it to dedupe across restarts or another consumer. When a channel closes before ACK, the message may be redelivered on a new channel with a **new tag**. Business idempotency requires a stable `eventId` + DB unique constraint.
 
-### 5.3 ACK trước COMMIT và COMMIT trước ACK
+### 5.3 ACK-Before-COMMIT vs. COMMIT-Before-ACK
 
 ```text
-Sai (có nguy cơ mất việc):
-  basicAck -> DB transaction -> crash trước commit
+Wrong (risk of losing work):
+  basicAck -> DB transaction -> crash before commit
 
-Đúng theo at-least-once + idempotency:
+Correct for at-least-once + idempotency:
   DB transaction COMMIT -> basicAck
 
-Cửa sổ không tránh hoàn toàn:
-  COMMIT thành công -> crash trước broker nhận ACK
-  -> redelivery -> inbox dedupe -> ACK delivery mới
+Unavoidable window:
+  COMMIT succeeds -> crash before broker receives ACK
+  -> redelivery -> inbox dedupe -> ACK new delivery
 ```
 
-Quarantine cũng không bỏ qua ranh giới này: nếu consumer đã commit job nhưng sau đó ném exception, **không** được reject như poison một message đã có effect mà chưa đối soát.
+Quarantine does not bypass this boundary either: if the consumer already committed the job and then throws an exception, it must **not** reject a message with an already-applied effect as poison without reconciliation.
 
-## 6. Phân loại exception và ngân sách retry
+## 6. Exception Classification and Retry Budgets
 
-### 6.1 Taxonomy ứng dụng
+### 6.1 Application Taxonomy
 
-Có thể đặt một bảng classification rõ ràng:
+You can establish a clear classification table:
 
-| Mã lỗi ứng dụng | Loại | Retry budget gợi ý | Hành động hết budget |
+| Application Error Code | Category | Suggested Retry Budget | Action When Budget Exhausted |
 |---|---|---|---|
-| `INVALID_JSON` | Permanent | 0 | Quarantine ngay. |
-| `UNSUPPORTED_SCHEMA` | Permanent theo consumer hiện tại | 0 | Quarantine, chờ nâng consumer/compatibility. |
+| `INVALID_JSON` | Permanent | 0 | Quarantine immediately. |
+| `UNSUPPORTED_SCHEMA` | Permanent for current consumer | 0 | Quarantine, await consumer/compatibility upgrade. |
 | `MISSING_REQUIRED_FIELD` | Permanent | 0 | Quarantine. |
-| `EVENT_ID_COLLISION` | Integrity | 0 | Quarantine và alert nghiêm trọng. |
-| `DB_DEADLOCK` | Transient | 2–5 có backoff | Quarantine hoặc delayed manual review nếu kéo dài. |
-| `DB_UNAVAILABLE` | Transient diện rộng | Rate limit/pause thay vì từng message retry nóng | Giữ message bền vững, cảnh báo. |
-| `UPSTREAM_503` / `429` | Transient | Theo Retry-After/budget | Quarantine hoặc workflow bù. |
-| `UNKNOWN_EXTERNAL_OUTCOME` | Unknown | **Query trạng thái trước** | Reconcile/saga, không gọi side effect với ID mới. |
-| `BUG_NULL_POINTER` | Chưa rõ: có thể deterministic | Phân loại và alert | Quarantine có context; không retry vô hạn. |
+| `EVENT_ID_COLLISION` | Integrity | 0 | Quarantine and raise critical alert. |
+| `DB_DEADLOCK` | Transient | 2–5 with backoff | Quarantine or delayed manual review if persistent. |
+| `DB_UNAVAILABLE` | Widespread transient | Rate limit/pause rather than per-message hot retry | Retain messages durably, alert. |
+| `UPSTREAM_503` / `429` | Transient | Per `Retry-After`/budget | Quarantine or compensation workflow. |
+| `UNKNOWN_EXTERNAL_OUTCOME` | Unknown | **Query status first** | Reconcile/saga, do not invoke side effect with new ID. |
+| `BUG_NULL_POINTER` | Unknown: possibly deterministic | Classify and alert | Quarantine with context; do not retry infinitely. |
 
-Các con số retry là **minh họa thiết kế**, không phải default RabbitMQ. Mỗi domain cần định nghĩa thời hạn, deadline, cost và liệu retry có gây side effect.
+These retry numbers are **design illustrations**, not RabbitMQ defaults. Each domain must define deadlines, latency budgets, cost, and whether retries cause side effects.
 
-### 6.2 Công thức backoff
+### 6.2 Backoff Formula
 
-Một phương án exponential backoff có cap:
+One approach is capped exponential backoff:
 
 \[
 d_n=\min(d_{\max},d_0\cdot 2^{n-1})
 \]
 
-Trong đó `n` là số lần thử lại sau lần thất bại đầu; thêm **jitter** để nhiều consumers không quay lại cùng lúc. Ví dụ `d0=1s`, `dmax=30s`: 1s, 2s, 4s, 8s ... tới 30s. Không dùng `Thread.sleep` nhiều phút ngay trong consumer khi có hàng nghìn delivery; thay bằng delayed queue/scheduler/broker delayed retry phù hợp.
+Where `n` is the retry attempt after the initial failure; add **jitter** so multiple consumers do not wake up simultaneously. For example, `d0=1s`, `dmax=30s`: 1s, 2s, 4s, 8s ... up to 30s. Do not call `Thread.sleep` for minutes directly inside a consumer when thousands of deliveries are present; instead use delayed queues, schedulers, or appropriate broker delayed retry.
 
-### 6.3 Đếm lần thử bằng nguồn nào?
+### 6.3 Which Source Should Count Attempts?
 
-- **Ứng dụng retry counter**: nằm trong một durable attempt registry hoặc message header do ứng dụng quản lý, có semantics ổn định khi republish; phải bảo vệ khỏi client input và duplicate.
-- **`x-death.count`**: ghi nhận **các lần dead-letter cùng queue/reason**; không bằng số lần `basicNack(requeue=true)` nói chung.
-- **Quorum `x-delivery-count`**: đếm lần delivery thất bại theo semantics broker/version, **không** bao phủ mọi business retry.
-- **`redelivered` flag**: chỉ dấu có giao lại, không là số lần và **không** thể chứng minh “chưa xử lý nghiệp vụ”.
-- **Publisher attempt count**: số lần gửi lên broker (có thể duplicate publish độc lập); khác consumer delivery count.
+- **Application retry counter**: stored in a durable attempt registry or application-managed message header with stable semantics across republishes; must be protected from client input and duplicates.
+- **`x-death.count`**: records **dead-letter events per queue/reason pair**; not equal to total `basicNack(requeue=true)` calls in general.
+- **Quorum `x-delivery-count`**: counts failed delivery attempts per broker/version semantics; does **not** cover all business retries.
+- **`redelivered` flag**: indicates redelivery occurred, not an attempt count, and **cannot** prove “business logic has not run yet”.
+- **Publisher attempt count**: number of publish attempts to the broker (which may produce independent duplicates); differs from consumer delivery count.
 
-**Không** mặc định dùng một header trong bảng trên thay thế mọi counter. Những bản republish thủ công có thể được coi là **message mới đối với broker**, trong khi `eventId` và operation ID nghiệp vụ vẫn phải ổn định.
+Do **not** blindly substitute any single header in this table for all counters. Manual republishes may be treated as **new messages by the broker**, while the business `eventId` and operation ID must remain stable.
 
-## 7. Quorum queue: poison-message handling khác nhau theo phiên bản
+## 7. Quorum Queues: Version-Dependent Poison-Message Handling
 
-RabbitMQ quorum queue có **delivery limit** để xử lý message liên tục được nhận rồi giao lại không thành công. Cấu hình và cách đếm đã thay đổi đáng kể qua phiên bản — phải kiểm tra RabbitMQ version thực tế trước khi viết logic.
+RabbitMQ quorum queues have a **delivery limit** to handle messages repeatedly received and returned unsuccessfully. Configuration and counting have changed significantly across versions—always check the actual RabbitMQ version before writing logic.
 
-| Phiên bản RabbitMQ | Delivery limit mặc định | `basic.nack(requeue=true)` tính vào limit? | `basic.reject(requeue=true)` tính failure? |
+| RabbitMQ Version | Default Delivery Limit | Does `basic.nack(requeue=true)` Count Toward Limit? | Does `basic.reject(requeue=true)` Count as Failure? |
 |---|---|---|---|
-| **3.13 và các bản trước 4.0** | Không có giới hạn mặc định như 4.x | Phụ thuộc semantics cũ/limit được cấu hình | Kiểm tra docs đúng version; không suy theo 4.3. |
-| **4.0–4.2** | **20** | **Có**; các lần requeue được tính vào limit theo cơ chế cũ | Có. |
-| **4.3+** | **20** | **Không**; NACK return không đánh dấu failed delivery | **Có**; reject đánh dấu failed delivery. |
+| **3.13 and pre-4.0** | No default limit like 4.x | Depends on legacy semantics/configured limit | Check docs for exact version; do not infer from 4.3. |
+| **4.0–4.2** | **20** | **Yes**; requeues count toward the limit under earlier semantics | Yes. |
+| **4.3+** | **20** | **No**; NACK return does not mark a failed delivery | **Yes**; reject marks a failed delivery. |
 
-**Đặc biệt 4.3:** nếu consumer `basicNack(tag,false,true)` liên tục và chỉ dựa vào `delivery-limit=20` để đưa poison message vào DLQ, nó **có thể lặp vô hạn** vì NACK requeue không tăng failed-delivery count. Nếu muốn broker đếm failure, dùng `basicReject(tag,true)` trong trường hợp phù hợp; còn nếu đã biết message poison permanent, `basicReject(tag,false)` để quarantine ngay.
+**Important in 4.3:** if a consumer repeatedly calls `basicNack(tag,false,true)` and relies solely on `delivery-limit=20` to send a poison message to the DLQ, it **can loop indefinitely** because NACK requeue does not increment the failed-delivery count. If you want the broker to count a failure, use `basicReject(tag,true)` where appropriate; if the message is already known to be permanently poison, use `basicReject(tag,false)` to quarantine immediately.
 
-Từ RabbitMQ 4.3:
-- `x-delivery-count` phản ánh **các failed deliveries**.
-- `x-acquired-count` phản ánh số lần broker gán delivery cho consumer, có thể cao hơn và **không chứng minh callback đã thực sự chạy**.
-- Consumer/channel crash với message Unacked có thể tính failed delivery; các trường hợp return không báo failure có thể không tăng delivery count.
-- Cờ `redelivered` vẫn chỉ là boolean, không là attempt counter.
+Since RabbitMQ 4.3:
+- `x-delivery-count` reflects **failed deliveries**.
+- `x-acquired-count` reflects how many times the broker assigned the delivery to a consumer, which can be higher and **does not prove the callback actually executed**.
+- Consumer/channel crashes with Unacked messages can count as failed deliveries; non-failure returns may not increment delivery count.
+- The `redelivered` flag remains a boolean, not an attempt counter.
 
-Tham khảo: [RabbitMQ Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues), [RabbitMQ 4.2 Quorum Queues](https://www.rabbitmq.com/docs/4.2/quorum-queues), [RabbitMQ 4.3 Release](https://www.rabbitmq.com/blog/2026/04/23/rabbitmq-4.3-release).
+References: [RabbitMQ Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues), [RabbitMQ 4.2 Quorum Queues](https://www.rabbitmq.com/docs/4.2/quorum-queues), [RabbitMQ 4.3 Release](https://www.rabbitmq.com/blog/2026/04/23/rabbitmq-4.3-release).
 
-### 7.1 Cấu hình delivery-limit bằng policy
+### 7.1 Configuring delivery-limit via Policy
 
-Ví dụ **chỉ trên một quorum queue lab**:
+Example **on a single lab quorum queue only**:
 
 ```bash
 rabbitmqctl set_policy -p / lab-poison-007-quorum-limit \
@@ -245,23 +245,23 @@ rabbitmqctl set_policy -p / lab-poison-007-quorum-limit \
   --apply-to quorum_queues --priority 5
 ```
 
-Sau khi vượt delivery limit theo semantics đang chạy, broker dead-letter nếu DLX/binding hợp lệ; **nếu thiếu DLX có thể drop message**. `delivery-limit=3` chỉ dùng để dễ thử trong lab; production cần sizing theo nghiệp vụ.
+After exceeding the delivery limit under running semantics, the broker dead-letters the message if DLX/binding are valid; **if DLX is missing, it can drop the message**. `delivery-limit=3` is only for convenient lab testing; production needs business-appropriate sizing.
 
-Từ RabbitMQ 4.0, nếu không cấu hình DLX, message vượt default limit 20 có thể bị **loại mất**, vì vậy nên đặt DLX/quarantine cho quorum work queues và giám sát reason `delivery_limit`.
+Since RabbitMQ 4.0, if no DLX is configured, messages exceeding the default limit of 20 can be **dropped**, so you should configure DLX/quarantine for quorum work queues and monitor reason `delivery_limit`.
 
-### 7.2 `x-delivery-limit=-1` không phải phương án chữa poison
+### 7.2 `x-delivery-limit=-1` Is Not a Cure for Poison Messages
 
-`x-delivery-limit=-1` (hoặc policy limit tương đương theo hỗ trợ phiên bản) vô hiệu hóa giới hạn. Điều này dễ tạo retry vô tận/queue instability; **không** dùng chỉ để tránh message bị dead-letter, trừ khi có chiến lược thay thế đã được kiểm soát và duyệt.
+`x-delivery-limit=-1` (or equivalent policy limit depending on version support) disables the limit. This easily leads to infinite retries and queue instability; do **not** use it merely to prevent dead-lettering unless you have a controlled, approved alternative strategy.
 
-Quorum `delivery-limit` khác retry budget ở ứng dụng. Nếu một worker cố publish lại message mới mỗi lần thay vì requeue delivery cũ, delivery count của broker có thể reset, nên ứng dụng vẫn cần **stable event ID** và durable attempt policy.
+Quorum `delivery-limit` differs from an application retry budget. If a worker republishes a new message each time instead of requeuing the old delivery, the broker delivery count can reset, so the application still needs a **stable event ID** and durable attempt policy.
 
-### 7.3 Prefetch >1 và nhóm Unacked
+### 7.3 Prefetch > 1 and Unacked Batches
 
-Khi consumer với prefetch lớn crash nhiều lần, nhiều delivery Unacked có thể bị requeued như một nhóm và đạt delivery limit cùng nhau, **kể cả khi một số message không phải poison**. Vì thế không dùng reason `delivery_limit` như bằng chứng chắc chắn rằng JSON/business logic của từng message sai.
+When a consumer with a large prefetch crashes repeatedly, multiple Unacked deliveries can be requeued as a group and hit the delivery limit together, **even when some messages are not poison**. Therefore, do not treat `delivery_limit` as definitive proof that every individual message's JSON/business logic is bad.
 
-### 7.4 Quorum 4.3 native delayed retry
+### 7.4 Quorum 4.3 Native Delayed Retry
 
-RabbitMQ 4.3+ hỗ trợ **quorum delayed retry** với policy keys:
+RabbitMQ 4.3+ supports **quorum delayed retry** with policy keys:
 
 ```bash
 rabbitmqctl set_policy -p / lab-poison-007-quorum-delay \
@@ -270,11 +270,11 @@ rabbitmqctl set_policy -p / lab-poison-007-quorum-delay \
   --apply-to quorum_queues
 ```
 
-`delayed-retry-type` có các chế độ như `disabled`, `all`, `failed`, `returned`. Đây là ví dụ một queue **khác** với queue giới hạn ở mục 7.1 để tránh các regular policies chồng pattern. Delayed retry sử dụng **linear backoff dựa trên delivery count**, có thể được cap; không nhầm với công thức exponential backoff của ứng dụng ở mục 6.
+`delayed-retry-type` supports modes such as `disabled`, `all`, `failed`, `returned`. This example targets a **different queue** from section 7.1 to avoid overlapping regular policy patterns. Delayed retry uses **linear backoff based on delivery count**, capped at max; do not confuse it with the application exponential backoff formula in section 6.
 
-**Không có tính năng này trước 4.3.** Không tự xây một vòng TTL/DLX nếu broker version/requirements cho phép cơ chế native đơn giản hơn; nhưng cũng không cho rằng mọi NACK trong 4.3 sẽ tăng `x-delivery-count`: cùng một kiểu return có thể duy trì độ trễ tối thiểu.
+**This feature does not exist before 4.3.** Do not hand-roll a TTL/DLX loop if your broker version and requirements allow a simpler native mechanism; conversely, do not assume every NACK in 4.3 increments `x-delivery-count`: repeated identical returns may stay at the minimum delay.
 
-## 8. Quarantine DLX/DLQ: topology và độ tin cậy
+## 8. Quarantine DLX/DLQ: Topology and Reliability
 
 ```mermaid
 flowchart LR
@@ -284,7 +284,7 @@ flowchart LR
     D --> F["Forensic inspect\napproval-based redrive"]
 ```
 
-### 8.1 Cấu hình bằng queue arguments cho lab
+### 8.1 Configuration via Queue Arguments for the Lab
 
 ```java
 Map<String, Object> args = Map.of(
@@ -299,9 +299,9 @@ channel.queueDeclare(
     true, false, false, args);
 ```
 
-### 8.2 Cấu hình bằng regular policy cho production
+### 8.2 Configuration via Regular Policy for Production
 
-RabbitMQ khuyến nghị policy để thay DLX động:
+RabbitMQ recommends policies to change DLX dynamically:
 
 ```bash
 rabbitmqctl set_policy -p / lab-poison-007-dlx \
@@ -310,17 +310,17 @@ rabbitmqctl set_policy -p / lab-poison-007-dlx \
   --apply-to queues --priority 5
 ```
 
-Đây là **queue tên khác** dành cho ví dụ policy. **Không** áp policy vào `lab.poison.007.work.q` đã hardcode `x-dead-letter-exchange` rồi kỳ vọng policy ghi đè; client x-arguments thắng regular policy cho các DLX keys tương ứng. Nếu cần đổi một queue đang chạy từ x-arguments sang policy, phải thiết kế cutover/migration.
+This uses a **different queue name** for the policy example. Do **not** apply a policy to `lab.poison.007.work.q`, which already hardcodes `x-dead-letter-exchange`, and expect the policy to override it; client x-arguments take precedence over regular policies for matching DLX keys. If you need to switch a running queue from x-arguments to a policy, plan a cutover/migration.
 
-### 8.3 Thứ tự khai báo và quyền
+### 8.3 Declaration Order and Permissions
 
-**Provisioning gợi ý:** declare DLX exchange → declare quarantine queue → bind target → declare source queue → chạy consumer.
+**Suggested provisioning:** declare DLX exchange → declare quarantine queue → bind target → declare source queue → start consumer.
 
-DLX nằm trong **cùng vhost** với source queue; user khai báo source cần quyền configure queue, read source và write DLX. Binding key phải trùng `quarantine` trong ví dụ. Nếu exchange không tồn tại, không có binding hoặc target không nhận, at-most-once dead-lettering có thể **mất message**.
+The DLX lives in the **same vhost** as the source queue; the user declaring the source needs configure permission on the queue, read on the source, and write on the DLX. The binding key must match `quarantine` in this example. If the exchange does not exist, there is no binding, or the target rejects/is missing, at-most-once dead-lettering can **lose messages**.
 
-### 8.4 Classic at-most-once và quorum at-least-once
+### 8.4 Classic At-Most-Once vs. Quorum At-Least-Once
 
-Dead-lettering mặc định thường không dùng internal publisher confirms để đảm bảo target đã nhận trước khi source loại message. Với **source quorum queue**, có thể cấu hình at-least-once DLX để giữ message nguồn tới khi target confirms:
+Default dead-lettering usually does not use internal publisher confirms to guarantee the target accepted the message before the source removes it. With a **quorum source queue**, you can configure at-least-once DLX to retain messages at the source until the target confirms:
 
 ```bash
 rabbitmqctl set_policy -p / lab-poison-007-safe-dlx \
@@ -329,28 +329,28 @@ rabbitmqctl set_policy -p / lab-poison-007-safe-dlx \
   --apply-to quorum_queues --priority 5
 ```
 
-Để có hiệu lực cần thỏa điều kiện broker version/feature flags, **source quorum**, `overflow=reject-publish`, DLX hợp lệ và target confirms. Khi target không sẵn sàng, messages pending được giữ ở source, làm tăng tài nguyên/backlog; chiến lược này **vẫn có thể tạo duplicates** trong quarantine khi confirm thất lạc.
+For this to take effect, broker version/feature flags must be met, along with **quorum source**, `overflow=reject-publish`, valid DLX, and target confirms. When the target is unavailable, pending messages stay in the source, increasing resource usage/backlog; this strategy **can still produce duplicates** in quarantine when confirms are lost.
 
-**Không** đổi strategy sang at-most-once hoặc overflow sang `drop-head` khi có retained dead letters mà chưa có kế hoạch dữ liệu; thay đổi có thể làm mất phần pending. Quorum không hỗ trợ mode overflow `reject-publish-dlx`; đừng nhầm nó với `dead-letter-strategy=at-least-once`.
+Do **not** change strategy to at-most-once or overflow to `drop-head` while retained dead letters exist without a data plan; changing it can discard pending messages. Quorum does not support `overflow=reject-publish-dlx`; do not confuse it with `dead-letter-strategy=at-least-once`.
 
-## 9. Dữ liệu phục vụ điều tra: message và nhật ký bổ sung
+## 9. Forensic Data: Messages and Supplementary Logs
 
-### 9.1 Headers RabbitMQ thường hữu ích
+### 9.1 Useful RabbitMQ Headers
 
-| Trường | Ý nghĩa | Không nên suy |
+| Field | Meaning | What NOT to Infer |
 |---|---|---|
-| `messageId` | Message ID do publisher cung cấp. | Không tự bảo đảm globally unique; cần producer contract. |
-| `eventId` trong payload | Stable business event ID để dedupe. | Không lấy delivery tag thay thế. |
-| `correlationId` | Liên kết trace/request/workflow. | Không đính PII/credential làm ID. |
-| `x-death` | Dead-letter events, nén theo cặp queue/reason. | Không bằng tổng số mọi retry/callback. |
-| `x-first-death-queue/reason/exchange` | Thông tin lần chết đầu. | Không được ứng dụng giả mạo để thay lịch sử broker. |
-| `x-last-death-*` | Thông tin lần chết gần nhất. | Không nhất thiết nói root cause nghiệp vụ. |
-| `x-delivery-count` (quorum) | Broker-side failed delivery count theo version. | Không bằng số lần business API đã gọi. |
-| `x-acquired-count` (quorum 4.3+) | Số lần được gán cho consumer. | Không chứng minh consumer đã chạy callback. |
-| `redelivered` | Có giao lại delivery. | `false` không chứng minh event business chưa từng publish trùng. |
-| `schemaVersion` | Schema contract version. | Không tự nói app nào tạo lỗi. |
+| `messageId` | Message ID supplied by publisher. | Does not guarantee global uniqueness by itself; requires producer contract. |
+| `eventId` in payload | Stable business event ID for dedupe. | Do not substitute delivery tag for it. |
+| `correlationId` | Links trace/request/workflow. | Do not attach PII/credentials as ID. |
+| `x-death` | Dead-letter events, compacted per queue/reason pair. | Does not equal total retries/callbacks. |
+| `x-first-death-queue/reason/exchange` | Info from the first death. | Applications should not spoof this to alter broker history. |
+| `x-last-death-*` | Info from the most recent death. | Does not necessarily explain business root cause. |
+| `x-delivery-count` (quorum) | Broker-side failed delivery count per version. | Does not equal how many times a business API was called. |
+| `x-acquired-count` (quorum 4.3+) | Number of times assigned to a consumer. | Does not prove the consumer ran its callback. |
+| `redelivered` | Whether delivery was redelivered. | `false` does not prove the business event was never published twice. |
+| `schemaVersion` | Schema contract version. | Does not by itself identify which app caused the error. |
 
-Ví dụ khi một consumer reject message từ work queue:
+Example when a consumer rejects a message from the work queue:
 
 ```text
 messageId: evt-poison-001
@@ -364,19 +364,19 @@ x-death:
     count: 1
 ```
 
-Đây là **minh họa ý nghĩa**, không phải JSON exact của Java Client/Management API. Trong AMQP 0-9-1, headers được trả về dưới dạng tables/lists và các kiểu AMQP của client library.
+This is a **conceptual illustration**, not exact JSON from the Java Client or Management API. In AMQP 0-9-1, headers are returned as tables/lists and client-library AMQP types.
 
-### 9.2 `x-death` không phải nguồn sự thật của mọi retry
+### 9.2 `x-death` Is Not the Source of Truth for All Retries
 
-- `basicNack(...,true)` / `basicReject(...,true)` giữ message trong source, không tạo một dead-letter record ngay.
-- Republish từ ứng dụng có thể được broker coi là **message mới** với counters/history khác.
-- RabbitMQ 4.x xử lý các `x-*` headers gửi từ client theo quy tắc bảo vệ riêng; **không gửi/giả mạo `x-death`** như cách “tăng retry count”.
-- Giữ retryCount ứng dụng trong một field/header riêng hoặc durable record có quyền kiểm soát; Spring AMQP versions mới hỗ trợ trường retry count chuyên dụng.
-- Nếu cần forensic đáng tin cậy, kết hợp broker headers, logs và business DB, không chỉ một số đếm.
+- `basicNack(...,true)` / `basicReject(...,true)` keeps the message in the source and does not immediately create a dead-letter record.
+- An application-level republish may be treated by the broker as a **new message** with different counters/history.
+- RabbitMQ 4.x applies protective rules to client-sent `x-*` headers; **do not send/spoof `x-death`** as a way to “increment retry count”.
+- Store application `retryCount` in a dedicated field/header or controlled durable record; newer Spring AMQP versions support a dedicated retry-count field.
+- For reliable forensics, combine broker headers, logs, and the business DB rather than relying on a single counter.
 
-### 9.3 Quarantine record cần gì?
+### 9.3 What Should a Quarantine Record Contain?
 
-Một cách lưu metadata điều tra (ngoài message gốc, có phân quyền):
+One way to store investigative metadata (alongside the original message, with access control):
 
 ```json
 {
@@ -395,25 +395,25 @@ Một cách lưu metadata điều tra (ngoài message gốc, có phân quyền):
 }
 ```
 
-Các giá trị trên là **dữ liệu giả lập**. Không nhất thiết tạo một DB phụ cho mọi hệ thống; một log/incident record có audit cũng có thể phù hợp. Nhưng **không trông chờ DLQ tự biết** exception class/stack trace: broker chỉ ghi lý do kỹ thuật vì sao message rời queue.
+These values are **synthetic sample data**. Not every system needs a separate database; an audited log/incident record can work too. However, **do not expect the DLQ itself to know** the exception class or stack trace: the broker only records the technical reason why the message left the queue.
 
-### 9.4 Bảo mật và retention
+### 9.4 Security and Retention
 
-DLQ có thể giữ payload lỗi lâu hơn queue chính, chứa thông tin khách hàng, token hoặc request độc hại. Cần:
+A DLQ may retain failed payloads longer than the main queue, including customer details, tokens, or malicious requests. Ensure you have:
 
-- Phân quyền **read DLQ** và **redrive** tách khỏi consumer bình thường.
-- TLS giữa client và broker, secrets manager, least-privilege vhost permissions.
-- Có retention/quota riêng và alert trước `max-length`/disk alarm.
-- Log error code, event ID an toàn, schema version, exception class; **không** log raw PII, token, thẻ thanh toán, authorization header hoặc toàn bộ stack trace trong message headers.
-- Tạo hash/checksum của payload để đối soát **không cần phơi toàn bộ nội dung** khi phù hợp.
-- Kiểm tra file attachment hoặc binary payload trước khi xuất ra máy của operator; không chạy mã/script từ message quarantined.
+- Separate permissions for **read DLQ** and **redrive**, distinct from normal consumers.
+- TLS between clients and broker, a secrets manager, and least-privilege vhost permissions.
+- Dedicated retention/quotas and alerts before `max-length`/disk alarms trigger.
+- Logging of error code, safe event ID, schema version, and exception class; **do not** log raw PII, tokens, payment cards, authorization headers, or full stack traces into message headers.
+- Payload hashes/checksums for reconciliation **without exposing full content** where appropriate.
+- Scanning of file attachments or binary payloads before exporting to an operator machine; never execute code/scripts from quarantined messages.
 
-## 10. Lab: giữ message lỗi để điều tra, xử lý message tốt một lần
+## 10. Lab: Keeping Failed Messages for Investigation, Processing Valid Ones Once
 
-Bài lab dùng **Java 17 + RabbitMQ Java Client + Jackson + H2 file database** để kết hợp hai mục tiêu:
+The lab uses **Java 17 + RabbitMQ Java Client + Jackson + file-backed H2 database** to combine two goals:
 
-- **Cách ly poison:** JSON không parse được, schema không hỗ trợ hoặc `eventId` mâu thuẫn → `basicReject(tag,false)` → quarantine DLX → quarantine queue, có metadata `x-death`.
-- **Không lặp nghiệp vụ:** event hợp lệ được commit vào H2 cùng với inbox marker, sau đó ACK; cùng event ID + payload được giao lại không tạo thêm job.
+- **Poison isolation:** unparseable JSON, unsupported schema, or conflicting `eventId` → `basicReject(tag,false)` → quarantine DLX → quarantine queue, with `x-death` metadata.
+- **No repeated business effects:** valid events are committed to H2 along with an inbox marker, then ACKed; redelivering the same event ID + payload does not create another job.
 
 ### 10.1 Topology
 
@@ -423,51 +423,51 @@ flowchart TB
     W -->|"basicGet(autoAck=false)"| C["Java consumer\nvalidate + H2 TX"]
     C -->|"Valid/deduped"| A["DB COMMIT → basicAck"]
     C -->|"Invalid"| R["basicReject(requeue=false)"]
-    C -->|"DB tạm lỗi"| NR["basicNack(requeue=true)\nchỉ một lần ở lab"]
+    C -->|"Transient DB error"| NR["basicNack(requeue=true)\nonce only in lab"]
     NR --> W
     R --> X{"lab.poison.007.quarantine.dlx\ndirect"}
     X -->|"binding quarantine"| Q[("lab.poison.007.quarantine.q\nclassic durable")]
-    Q --> V["Review một message\nNACK requeue=true\nkhông xóa khỏi DLQ"]
+    Q --> V["Review one message\nNACK requeue=true\ndoes not delete from DLQ"]
 ```
 
-| Tài nguyên | Cấu hình | Vai trò |
+| Resource | Configuration | Role |
 |---|---|---|
-| `lab.poison.007.work.q` | Classic durable, manual ACK, DLX arguments. | Nhận việc hợp lệ/lỗi từ publisher. |
-| `lab.poison.007.quarantine.dlx` | Direct durable exchange. | Nhận dead letters từ source. |
-| `lab.poison.007.quarantine.q` | Classic durable, binding key `quarantine`. | Giữ message để điều tra. |
-| H2 `processed_events` | Primary key `(handler_name,event_id)`. | Dedupe business event. |
-| H2 `business_jobs` | Primary key `(handler_name,event_id)`. | Lưu tác dụng phụ mô phỏng trong cùng transaction. |
+| `lab.poison.007.work.q` | Classic durable, manual ACK, DLX arguments. | Receives valid/invalid work from publisher. |
+| `lab.poison.007.quarantine.dlx` | Direct durable exchange. | Receives dead letters from source. |
+| `lab.poison.007.quarantine.q` | Classic durable, binding key `quarantine`. | Holds messages for investigation. |
+| H2 `processed_events` | Primary key `(handler_name,event_id)`. | Deduplicates business events. |
+| H2 `business_jobs` | Primary key `(handler_name,event_id)`. | Stores simulated side effects in the same transaction. |
 
-**Điểm thiết kế:** H2 database được lưu trên đĩa trong thư mục thực hành. Chạy lại Java process không xóa inbox hay business records, vì vậy có thể quan sát duplicate suppression sau reconnect/retry. Đây là lab **một process tại một thời điểm**, chưa phải topology HA.
+**Design note:** the H2 database is persisted to disk in the lab directory. Restarting the Java process does not clear inbox or business records, allowing you to observe duplicate suppression after reconnect/retry. This is a **single-process-at-a-time** lab, not an HA topology.
 
-### 10.2 Kịch bản
+### 10.2 Commands
 
-| Lệnh | Tác dụng |
+| Command | Effect |
 |---|---|
-| `setup` | Tạo exchange, source/quarantine queues, binding và H2 schema; không purge. |
-| `publish valid <eventId> <jobId>` | Gửi JSON hợp lệ schema version 1. |
-| `publish malformed <eventId> <jobId>` | Gửi JSON cố ý hỏng, message ID vẫn có. |
-| `publish unsupported <eventId> <jobId>` | Gửi JSON parse được nhưng `schemaVersion=99`. |
-| `receive-one` | Nhận **một** message, phân loại rồi ACK/REJECT/NACK. |
-| `inspect` | Xem Ready của work/quarantine và số records H2. |
-| `review-quarantine` | Lấy **một** delivery từ quarantine để in metadata, rồi `NACK requeue=true` (không xóa, nhưng thay đổi delivery state). |
+| `setup` | Creates exchange, source/quarantine queues, binding, and H2 schema; does not purge. |
+| `publish valid <eventId> <jobId>` | Sends valid JSON with schema version 1. |
+| `publish malformed <eventId> <jobId>` | Sends intentionally broken JSON while keeping message ID. |
+| `publish unsupported <eventId> <jobId>` | Sends parseable JSON with `schemaVersion=99`. |
+| `receive-one` | Fetches **one** message, classifies it, and ACKs/REJECTs/NACKs. |
+| `inspect` | Displays Ready counts for work/quarantine and H2 row counts. |
+| `review-quarantine` | Fetches **one** delivery from quarantine to print metadata, then `NACK requeue=true` (does not delete, but alters delivery state). |
 
-Để mô phỏng lỗi hạ tầng tạm thời, đặt environment variable `LAB_SIMULATE_DB_DOWN=true` **cho một lần `receive-one`**. Code NACK requeue=true rồi process kết thúc; chạy lại không đặt biến sẽ commit và ACK thành công. **Không** tạo vòng lặp `while(true)` retry trong lab.
+To simulate a transient infrastructure failure, set environment variable `LAB_SIMULATE_DB_DOWN=true` **for a single `receive-one` run**. The code calls `NACK requeue=true` and exits; running again without the variable commits and ACKs successfully. Do **not** put a `while(true)` retry loop in the lab.
 
-### 10.3 Điều kiện môi trường
+### 10.3 Prerequisites
 
-- RabbitMQ AMQP listener trên `127.0.0.1:5672` hoặc broker test được phép truy cập.
+- RabbitMQ AMQP listener on `127.0.0.1:5672` or an authorized test broker.
 - Java 17+, Maven 3.9+.
-- RabbitMQ user có configure/read/write cho exchange/queues tương ứng ở vhost test.
-- Không có consumer khác đọc work queue trong lúc thử nghiệm.
-- Có thể mở Management UI (thường `127.0.0.1:15672`) để xem Ready/Unacked.
-- Tên queue lab chưa được dùng với arguments không tương đương; nếu đã có, kiểm tra trước khi declare để tránh `406 PRECONDITION_FAILED`.
+- RabbitMQ user with configure/read/write permissions on the target exchange/queues in the test vhost.
+- No other consumer reading from the work queue during testing.
+- Access to Management UI (typically `127.0.0.1:15672`) to view Ready/Unacked.
+- Lab queue names must not already exist with incompatible arguments; if they do, check before declaring to avoid `406 PRECONDITION_FAILED`.
 
-**Không dùng payload thật.** Toàn bộ lệnh mẫu tạo event IDs/job IDs giả lập. Đừng chạy `review-quarantine` trên DLQ production vì nó có thể thay đổi trạng thái delivery, prefetch/metrics và thứ tự.
+**Do not use real payloads.** All sample commands generate synthetic event IDs/job IDs. Never run `review-quarantine` against a production DLQ because it can alter delivery state, prefetch/metrics, and ordering.
 
-## 11. Maven project cho Java lab
+## 11. Maven Project for the Java Lab
 
-### 11.1 Cấu trúc thư mục
+### 11.1 Directory Structure
 
 ```text
 poison-quarantine-lab/
@@ -533,13 +533,13 @@ poison-quarantine-lab/
 </project>
 ```
 
-Các phiên bản dependency chỉ là ví dụ có cú pháp rõ ràng cho bài học, **không** phải lời khuyên dùng chúng mãi trong production. Dự án thật nên dùng dependency management/BOM và quy trình cập nhật security patch. Module đang được biên soạn **không chạy Maven build hoặc Gradle**; đoạn code dưới dùng để người học thực hành riêng.
+Dependency versions are merely clear syntax examples for the lesson, **not** a recommendation to pin them permanently in production. Real projects should use dependency management/BOMs and a security patching process. While authoring this module, **no Maven or Gradle build was executed**; the code below is provided for learners to run independently.
 
-## 12. Mã Java hoàn chỉnh, có transaction inbox + quarantine
+## 12. Complete Java Code with Transactional Inbox + Quarantine
 
-Lưu nối tiếp **ba block Java ở mục 12.1, 12.2 và 12.3** vào **một file** `src/main/java/demo/PoisonQuarantineLab.java`. Block đầu mở class, block cuối đóng class; đừng đặt ba block thành ba class có cùng tên.
+Save **the three Java blocks in sections 12.1, 12.2, and 12.3** sequentially into **one file** `src/main/java/demo/PoisonQuarantineLab.java`. The first block opens the class and the last block closes it; do not put the three blocks into three separate classes of the same name.
 
-### 12.1 Imports, topology và publisher
+### 12.1 Imports, Topology, and Publisher
 
 ```java
 package demo;
@@ -602,7 +602,7 @@ public final class PoisonQuarantineLab {
         cf.setPassword(env("RABBITMQ_PASS", "guest"));
         cf.setRequestedHeartbeat(30);
 
-        // Lab chỉ chạy một lệnh/lần, recovery có chủ đích.
+        // Lab runs one command at a time; intentional recovery.
         cf.setAutomaticRecoveryEnabled(false);
         return cf;
     }
@@ -685,7 +685,7 @@ public final class PoisonQuarantineLab {
 
         String body;
         if (kind.equals("malformed")) {
-            body = "{\"eventId\":"; // JSON cố ý sai
+            body = "{\"eventId\":"; // intentionally invalid JSON
         } else {
             int schemaVersion =
                     kind.equals("unsupported") ? 99 : 1;
@@ -735,9 +735,9 @@ public final class PoisonQuarantineLab {
     }
 ```
 
-**Giải thích:** `setup` tạo DLX rồi DLQ/binding trước source, tránh thiếu routing lúc reject. `publish` dùng một channel cho mỗi message, bật confirms và mandatory. Confirm ACK chỉ cho biết **publish ban đầu**, không là bằng chứng consumer đã xử lý hoặc message đã được chuyển vào quarantine sau này.
+**Explanation:** `setup` creates the DLX and DLQ/binding before the source queue, avoiding missing routing upon rejection. `publish` uses one channel per message with confirms and `mandatory` enabled. A confirm ACK only indicates **initial publication**; it is not proof that the consumer processed the message or that it was later moved to quarantine.
 
-### 12.2 Validate, transaction bền vững và xử lý một delivery
+### 12.2 Validation, Durable Transaction, and Processing a Single Delivery
 
 ```java
     private static Event parseEvent(
@@ -827,7 +827,7 @@ public final class PoisonQuarantineLab {
                     job.executeUpdate();
                 }
 
-                // Inbox marker + business effect cùng transaction.
+                // Inbox marker + business effect in same transaction.
                 db.commit();
                 return true;
 
@@ -838,7 +838,7 @@ public final class PoisonQuarantineLab {
                     throw sql;
                 }
 
-                // Có thể duplicate event, hoặc DB integrity issue.
+                // Could be duplicate event, or DB integrity issue.
                 try (PreparedStatement find =
                              db.prepareStatement("""
                                  SELECT job_id, body_sha256
@@ -865,8 +865,8 @@ public final class PoisonQuarantineLab {
                                     "EVENT_ID_COLLISION");
                         }
 
-                        // Marker hợp lệ nhưng hãy xác nhận cả
-                        // business record đã tồn tại.
+                        // Marker valid, also confirm business
+                        // record exists.
                         try (PreparedStatement check =
                                      db.prepareStatement("""
                                          SELECT COUNT(*)
@@ -891,7 +891,7 @@ public final class PoisonQuarantineLab {
                             }
                         }
 
-                        // Duplicate hợp lệ, không insert thêm job.
+                        // Valid duplicate; do not insert another job.
                         return false;
                     }
                 }
@@ -927,7 +927,7 @@ public final class PoisonQuarantineLab {
             Event event = parseEvent(
                     delivery.getBody(), messageId);
 
-            // Mô phỏng dependency down CHỈ trong một lần chạy.
+            // Simulate dependency down ONLY for a single run.
             if ("true".equalsIgnoreCase(
                     env("LAB_SIMULATE_DB_DOWN", "false"))) {
                 throw new SQLException(
@@ -946,14 +946,14 @@ public final class PoisonQuarantineLab {
             System.out.println("ACK after DB commit/dedupe");
 
         } catch (InvalidEvent invalid) {
-            // Không requeue poison; source queue sẽ DLX.
+            // Do not requeue poison; source queue will DLX.
             System.err.println(
                     "QUARANTINE messageId=" + messageId
                     + " errorCode=" + invalid.getMessage());
             channel.basicReject(tag, false);
 
         } catch (SQLException dbError) {
-            // Một lần NACK để minh hoạ; không while-loop!
+            // One NACK for illustration; no while-loop!
             System.err.println(
                     "TRANSIENT messageId=" + messageId
                     + " sqlState=" + dbError.getSQLState());
@@ -965,18 +965,18 @@ public final class PoisonQuarantineLab {
     }
 ```
 
-**Giải thích idempotency:**
+**Idempotency explanation:**
 
-- `processed_events` và `business_jobs` được ghi **cùng transaction**.
-- Nếu cùng `eventId` + đúng raw bytes đã commit, lần xử lý sau trả `created=false` và ACK, không thêm job.
-- Nếu cùng `eventId` nhưng body khác, code phân loại `EVENT_ID_COLLISION` và quarantine; không coi là duplicate vô hại.
-- Giả lập `LAB_SIMULATE_DB_DOWN=true` phát sinh trước transaction, consumer NACK requeue=true đúng **một lần theo command invocation**, không tạo automatic hot loop.
-- Cửa sổ **DB COMMIT xong nhưng ACK thất lạc** vẫn tồn tại; inbox cho phép redelivery an toàn. `basicAck` trên channel không có cơ chế “ack of consumer ACK”.
-- Với integration đa consumer, unique constraint bảo vệ race, nhưng còn phải thiết kế isolation/transaction retry và chỉ ACK sau kết quả xác nhận; lab chưa giả lập network partition/DB uncertain commit.
+- `processed_events` and `business_jobs` are written in **the same transaction**.
+- If the same `eventId` + exact raw bytes already committed, subsequent processing returns `created=false` and ACKs without adding a job.
+- If the same `eventId` arrives with a different body, the code classifies it as `EVENT_ID_COLLISION` and quarantines it rather than treating it as a harmless duplicate.
+- Simulating `LAB_SIMULATE_DB_DOWN=true` triggers before the transaction; the consumer calls `NACK requeue=true` exactly **once per command invocation**, creating no automatic hot loop.
+- The **DB COMMIT done but ACK lost** window still exists; the inbox makes redelivery safe. `basicAck` on a channel has no “ack of consumer ACK” mechanism.
+- In multi-consumer integrations, the unique constraint guards races, but you must also design isolation/transaction retries and only ACK after confirmed results; the lab does not simulate network partitions or uncertain DB commits.
 
-**Giới hạn forensic:** SHA-256 ở đây trên **raw body**, nên hai JSON khác whitespace nhưng cùng meaning sẽ được phân loại collision. Đây là lựa chọn cố ý của lab để phát hiện publish cùng event ID nhưng không cùng nội dung bytes. Production có thể dùng canonical payload/hash hợp đồng, không chỉ so sánh chuỗi raw nếu format JSON có biến đổi hợp lệ.
+**Forensic limitation:** SHA-256 here hashes the **raw body**, so two JSON payloads differing only in whitespace with the same meaning will be classified as a collision. This is an intentional lab choice to detect republishing the same event ID with different byte contents. Production can use canonical payloads or contract hashing rather than raw byte comparison if JSON formatting validly varies.
 
-### 12.3 Inspect work/quarantine, review metadata và command line
+### 12.3 Inspecting Work/Quarantine, Reviewing Metadata, and CLI
 
 ```java
     private static void inspect(Channel channel)
@@ -1032,7 +1032,7 @@ public final class PoisonQuarantineLab {
     private static void reviewOneQuarantine(
             Channel channel) throws Exception {
 
-        // KHÔNG tự động ACK. Lệnh này chỉ để inspect lab.
+        // Do NOT auto-ACK. This command is only for lab inspection.
         GetResponse msg = channel.basicGet(
                 QUARANTINE, false);
 
@@ -1052,7 +1052,7 @@ public final class PoisonQuarantineLab {
                     "redelivered="
                     + msg.getEnvelope().isRedeliver());
 
-            // Chỉ lab mới in body giả lập.
+            // Only print synthetic body in the lab.
             System.out.println("Synthetic body="
                     + new String(
                         msg.getBody(),
@@ -1076,8 +1076,8 @@ public final class PoisonQuarantineLab {
             }
 
         } finally {
-            // NACK requeue=true giữ message trong quarantine.
-            // Không hoàn toàn là peek: delivery state thay đổi.
+            // NACK requeue=true keeps the message in quarantine.
+            // Not strictly a peek: delivery state changes.
             channel.basicNack(tag, false, true);
         }
     }
@@ -1141,21 +1141,21 @@ public final class PoisonQuarantineLab {
 }
 ```
 
-### 12.4 Điều code lab CHƯA bảo đảm
+### 12.4 What the Lab Code Does NOT Guarantee
 
-- **Không có retry scheduler/budget production**: `receive-one` chỉ xử lý một delivery. `NACK requeue=true` chỉ để quan sát tác động, không phải chính sách cho outage kéo dài.
-- **Không có automatic quarantine repair**: consumer lỗi permanent dùng broker DLX, còn operator cần sửa root cause và quyết định redrive.
-- **Không có SQL connection pool/HA**: H2 local file giữ trạng thái qua các process, không thay thế PostgreSQL/cluster DB trong production.
-- **Không có exactly-once toàn hệ thống**: publisher confirms, broker DLX transfer, DB commit và consumer ACK là những bước độc lập.
-- **Không đảm bảo duplicate payload bytes luôn giống**: hash raw bytes phù hợp lab, production cần business contract/canonicalization và content-signature strategy.
-- **Không lưu error stack trace vào message header** để tránh payload tăng đột biến và lộ dữ liệu. Log chỉ error code, event ID và trạng thái cần thiết.
-- **Không có cơ chế quản trị DLQ**: `review-quarantine` trả message về queue thay vì xóa; tác nghiệp thực cần UI/forensic pipeline/approval.
+- **No production retry scheduler/budget**: `receive-one` handles only one delivery. `NACK requeue=true` is just to observe the effect, not a policy for prolonged outages.
+- **No automatic quarantine repair**: permanent-error consumption relies on the broker DLX, while operators must fix the root cause and decide on redrive.
+- **No SQL connection pool/HA**: local file H2 persists state across processes, not a substitute for PostgreSQL/clustered DBs in production.
+- **No end-to-end exactly-once**: publisher confirms, broker DLX transfer, DB commit, and consumer ACK are independent steps.
+- **No guarantee duplicate payload bytes always match**: raw-byte hashing suits the lab; production needs business contract/canonicalization and a content-signature strategy.
+- **No error stack traces stored in message headers** to avoid payload bloat and data exposure. Log only error codes, event IDs, and required state.
+- **No DLQ governance mechanism**: `review-quarantine` returns messages to the queue instead of deleting them; real operations need UI/forensic pipelines/approvals.
 
-## 13. Chạy lab từng bước và đối chiếu bằng chứng
+## 13. Running the Lab Step by Step and Verifying Evidence
 
-### 13.1 Cấu hình môi trường
+### 13.1 Environment Configuration
 
-Mặc định Java code dùng `127.0.0.1:5672`, vhost `/`, `guest/guest`. RabbitMQ user `guest` thông thường chỉ được đăng nhập từ loopback. Với user test riêng:
+By default, the Java code uses `127.0.0.1:5672`, vhost `/`, `guest/guest`. RabbitMQ's `guest` user is normally only allowed to connect from loopback. For a dedicated test user:
 
 **Bash:**
 
@@ -1179,11 +1179,11 @@ $env:RABBITMQ_USER = "lab-admin"
 $env:RABBITMQ_PASS = Read-Host "RabbitMQ password"
 ```
 
-Không ghi credentials vào `pom.xml` hoặc Git. Nếu có TLS/quản lý credentials, thêm cấu hình TLS phù hợp với RabbitMQ server, không copy ví dụ cleartext tới production.
+Do not commit credentials to `pom.xml` or Git. If TLS/credential management is available, add appropriate TLS configuration for the RabbitMQ server instead of copying cleartext examples to production.
 
 ### 13.2 Setup
 
-Từ thư mục chứa `pom.xml`:
+From the directory containing `pom.xml`:
 
 ```bash
 mvn -q compile exec:java \
@@ -1195,7 +1195,7 @@ mvn -q compile exec:java \
   -Dexec.args=inspect
 ```
 
-Kỳ vọng lần đầu, không có backlog:
+Expected on first run with no backlog:
 
 ```text
 Topology and persistent H2 schema ready.
@@ -1205,9 +1205,9 @@ processed_events rows=0
 business_jobs rows=0
 ```
 
-Nếu queue đã tồn tại với arguments khác, broker có thể đóng channel do `406 PRECONDITION_FAILED`; **không xóa queue đang có dữ liệu của người khác**. Chọn vhost test mới hoặc rename prefix trong một bản lab riêng. Nếu đã chạy trước đó, H2 có thể có records cũ; đọc theo **event ID và số tăng thêm**, không đòi tất cả về 0.
+If queues already exist with different arguments, the broker may close the channel with `406 PRECONDITION_FAILED`; **do not delete queues containing other people's data**. Use a new test vhost or rename the prefix in a separate lab copy. If run previously, H2 may retain old records; verify by **event ID and incremental changes** rather than expecting all counts to be 0.
 
-### 13.3 Kịch bản A — message JSON hỏng bị cách ly
+### 13.3 Scenario A — Malformed JSON Message Is Quarantined
 
 ```bash
 mvn -q compile exec:java \
@@ -1223,7 +1223,7 @@ mvn -q compile exec:java \
   -Dexec.args=inspect
 ```
 
-Ví dụ logs:
+Example logs:
 
 ```text
 PUBLISH CONFIRMED kind=malformed eventId=evt-poison-001
@@ -1235,9 +1235,9 @@ processed_events rows=0
 business_jobs rows=0
 ```
 
-**Nghiệm thu:** message hỏng không đi vào H2; work queue có thể nhận tiếp message mới; quarantine giữ message cho điều tra. Đừng dựa duy nhất vào số Ready nếu có consumer khác.
+**Verification:** the broken message does not enter H2; the work queue can continue accepting new messages; quarantine holds the message for investigation. Do not rely solely on Ready count if other consumers exist.
 
-### 13.4 Kịch bản B — JSON parse được nhưng schema không hỗ trợ
+### 13.4 Scenario B — Parseable JSON with Unsupported Schema
 
 ```bash
 mvn -q compile exec:java \
@@ -1249,9 +1249,9 @@ mvn -q compile exec:java \
   -Dexec.args=receive-one
 ```
 
-Kỳ vọng error code `UNSUPPORTED_SCHEMA`. Quarantine có **thêm một** message; `x-death.reason` kỹ thuật vẫn là `rejected`, không phải `UNSUPPORTED_SCHEMA` — muốn tìm root cause này phải xem app log/incident metadata theo event ID.
+Expected error code `UNSUPPORTED_SCHEMA`. Quarantine receives **one more** message; the technical `x-death.reason` is still `rejected`, not `UNSUPPORTED_SCHEMA`—to find that root cause, check application logs or incident metadata by event ID.
 
-### 13.5 Kịch bản C — message hợp lệ được commit rồi ACK
+### 13.5 Scenario C — Valid Message Is Committed Then ACKed
 
 ```bash
 mvn -q compile exec:java \
@@ -1267,7 +1267,7 @@ mvn -q compile exec:java \
   -Dexec.args=inspect
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 RECEIVED messageId=evt-good-001 redelivered=false
@@ -1279,11 +1279,11 @@ business_jobs rows=1
 COMMITTED eventId=evt-good-001 jobId=job-001
 ```
 
-Đây là ví dụ trong môi trường không có records cũ. Nếu đã chạy các event khác, H2 rows tổng có thể cao hơn; chỉ cần xác nhận `evt-good-001` tạo **một** job.
+This example assumes no prior records. If earlier events were run, total H2 rows may be higher; simply confirm `evt-good-001` created **one** job.
 
-### 13.6 Kịch bản D — cùng event ID/payload không tạo business job trùng
+### 13.6 Scenario D — Same Event ID/Payload Does Not Create a Duplicate Business Job
 
-Lặp publish **giống hệt** event hợp lệ:
+Republish the **exact same** valid event:
 
 ```bash
 mvn -q compile exec:java \
@@ -1295,16 +1295,16 @@ mvn -q compile exec:java \
   -Dexec.args=receive-one
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 DB COMMIT/dedupe complete. new job created=false
 ACK after DB commit/dedupe
 ```
 
-H2 không tạo business job thứ hai. **Không coi đây là một poison message:** cùng event ID và cùng nội dung đã commit là duplicate hợp lệ, chỉ cần ACK sau khi đối chiếu.
+H2 does not create a second business job. **Do not treat this as a poison message:** the same event ID and committed content is a valid duplicate that only needs an ACK after reconciliation.
 
-### 13.7 Kịch bản E — cùng event ID nhưng payload khác phải điều tra
+### 13.7 Scenario E — Same Event ID with Different Payload Requires Investigation
 
 ```bash
 mvn -q compile exec:java \
@@ -1316,17 +1316,17 @@ mvn -q compile exec:java \
   -Dexec.args=receive-one
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 QUARANTINE messageId=evt-good-001 errorCode=EVENT_ID_COLLISION
 ```
 
-Job gốc `job-001` vẫn giữ nguyên, không tạo job mới. Đây là lỗi **integrity** cần điều tra producer/event ID contract; **không** redrive tự động ngay.
+The original `job-001` remains intact and no new job is created. This is an **integrity** error requiring investigation of the producer/event ID contract; do **not** immediately auto-redrive.
 
-### 13.8 Kịch bản F — DB tạm thời lỗi, NACK một lần, sau đó phục hồi
+### 13.8 Scenario F — Transient DB Outage, One NACK, Then Recovery
 
-Publish message hợp lệ mới:
+Publish a new valid message:
 
 ```bash
 mvn -q compile exec:java \
@@ -1334,7 +1334,7 @@ mvn -q compile exec:java \
   -Dexec.args="publish valid evt-temp-001 job-temp-001"
 ```
 
-**Bash:** mô phỏng outage chỉ cho một lần receive:
+**Bash:** simulate outage for a single receive:
 
 ```bash
 LAB_SIMULATE_DB_DOWN=true \
@@ -1353,14 +1353,14 @@ mvn -q compile exec:java "-Dexec.mainClass=demo.PoisonQuarantineLab" "-Dexec.arg
 Remove-Item Env:LAB_SIMULATE_DB_DOWN
 ```
 
-Kỳ vọng lần đầu:
+Expected on first run:
 
 ```text
 TRANSIENT messageId=evt-temp-001 sqlState=08006
 Requeued ONE time; use delayed retry with budget in production.
 ```
 
-Khi không còn biến `LAB_SIMULATE_DB_DOWN`, chạy lại:
+Without `LAB_SIMULATE_DB_DOWN`, run again:
 
 ```bash
 mvn -q compile exec:java \
@@ -1368,9 +1368,9 @@ mvn -q compile exec:java \
   -Dexec.args=receive-one
 ```
 
-Kỳ vọng lần sau `new job created=true` và ACK. Lỗi giả lập không phải poison, không đi quarantine. **Không viết loop tự động** gọi `receive-one` liên tục khi DB vẫn down; đây là phần lab giúp nhận ra vì sao retry policy cần delay/budget.
+Expected on the next run: `new job created=true` and ACK. The simulated failure is not poison and does not enter quarantine. **Do not write an automatic loop** calling `receive-one` repeatedly while the DB is still down; this part of the lab demonstrates why retry policies require delay and budget.
 
-### 13.9 Review quarantine và xem `x-death`
+### 13.9 Reviewing Quarantine and Inspecting `x-death`
 
 ```bash
 mvn -q compile exec:java \
@@ -1378,7 +1378,7 @@ mvn -q compile exec:java \
   -Dexec.args=review-quarantine
 ```
 
-Ví dụ:
+Example output:
 
 ```text
 QUARANTINE messageId=evt-poison-001
@@ -1390,9 +1390,9 @@ first-death-reason=rejected
 last-death-reason=rejected
 ```
 
-**Quan trọng:** chương trình lấy delivery từ quarantine với `autoAck=false`, in dữ liệu giả lập rồi `basicNack(tag,false,true)` để đưa lại vào quarantine. Đây **không phải peek không tác dụng phụ**: `redelivered`/vị trí queue có thể thay đổi, và nếu queue type là quorum, delivery counters có semantics riêng. Với DLQ production, ưu tiên công cụ forensic có quyền/read-only audit hợp lý thay vì lặp `basicGet`.
+**Important:** the program fetches a delivery from quarantine with `autoAck=false`, prints the synthetic data, and calls `basicNack(tag,false,true)` to return it to quarantine. This is **not a side-effect-free peek**: `redelivered` and queue position can change, and on quorum queues delivery counters have their own semantics. For production DLQs, prefer forensic tools with proper permissions and read-only auditing rather than repeated `basicGet` calls.
 
-### 13.10 PowerShell commands không có Bash line continuation
+### 13.10 PowerShell Commands Without Bash Line Continuation
 
 ```powershell
 mvn -q compile exec:java "-Dexec.mainClass=demo.PoisonQuarantineLab" "-Dexec.args=setup"
@@ -1414,30 +1414,30 @@ mvn -q compile exec:java "-Dexec.mainClass=demo.PoisonQuarantineLab" "-Dexec.arg
 mvn -q compile exec:java "-Dexec.mainClass=demo.PoisonQuarantineLab" "-Dexec.args=review-quarantine"
 ```
 
-Nếu message còn backlog từ lần chạy trước, thứ tự `receive-one` sẽ phụ thuộc queue Ready hiện tại; không suy ngay code sai. Giải pháp an toàn là dùng vhost/queue tên lab mới hoặc xử lý tuần tự các message lab đã có **với sự cho phép của người sở hữu dữ liệu**.
+If backlog messages remain from an earlier run, `receive-one` order will depend on current queue Ready order; do not immediately assume the code is broken. The safe approach is to use a new lab vhost/queue prefix or process existing lab messages sequentially **with the data owner's permission**.
 
-### 13.11 Bảng nghiệm thu một vòng sạch
+### 13.11 Clean-Run Acceptance Table
 
-| Kịch bản | H2 business job mới | Quarantine thêm | Source action | Nguyên nhân |
+| Scenario | New H2 Business Job | Quarantine Delta | Source Action | Reason |
 |---|---:|---:|---|---|
 | Malformed JSON | 0 | +1 | REJECT(false) | `INVALID_JSON` |
 | Schema 99 | 0 | +1 | REJECT(false) | `UNSUPPORTED_SCHEMA` |
-| Valid event lần đầu | +1 | 0 | COMMIT → ACK | Thành công |
-| Same ID + same body | **0 thêm** | 0 | Dedupe → ACK | Duplicate hợp lệ |
+| First valid event | +1 | 0 | COMMIT → ACK | Success |
+| Same ID + same body | **+0** | 0 | Dedupe → ACK | Valid duplicate |
 | Same ID + different body | 0 | +1 | REJECT(false) | `EVENT_ID_COLLISION` |
-| Simulated DB down (lần đầu) | 0 | 0 | NACK(true) một lần | Transient |
-| Retry sau khi DB phục hồi | +1 | 0 | COMMIT → ACK | Phục hồi |
-| Review quarantine | 0 | 0 | NACK(true) trên DLQ | Không phải xóa bản điều tra |
+| Simulated DB down (first run) | 0 | 0 | NACK(true) once | Transient |
+| Retry after DB recovers | +1 | 0 | COMMIT → ACK | Recovered |
+| Review quarantine | 0 | 0 | NACK(true) on DLQ | Investigation record not deleted |
 
-Đây là **thay đổi tăng thêm theo event ID** cho từng scenario, không phải tổng cộng cứng nếu đã chạy những lần trước. Không nhầm `x-death.reason=rejected` của message JSON lỗi với error code app `INVALID_JSON`: broker chỉ biết consumer reject, không tự parse payload.
+These are **incremental changes per event ID** for each scenario, not fixed totals if previous runs exist. Do not confuse `x-death.reason=rejected` for a malformed JSON message with the app error code `INVALID_JSON`: the broker only knows the consumer rejected it and does not parse payloads itself.
 
-## 14. Spring AMQP: phân loại lỗi, bounded retry và quarantine
+## 14. Spring AMQP: Error Classification, Bounded Retries, and Quarantine
 
-Spring AMQP cho phép xử lý message qua `@RabbitListener` và listener container. **Không mặc định** việc ném exception sẽ đưa message vào DLQ: `defaultRequeueRejected` mặc định là `true` trong nhiều listener container configurations, có thể requeue mãi nếu không có recovery policy.
+Spring AMQP processes messages through `@RabbitListener` and listener containers. **Do not assume** throwing an exception will automatically send a message to the DLQ: `defaultRequeueRejected` defaults to `true` in many listener container configurations, which can requeue forever without a recovery policy.
 
-### 14.1 Cách 1: exception vĩnh viễn → reject không requeue
+### 14.1 Approach 1: Permanent Exception → Reject Without Requeue
 
-Với `AcknowledgeMode.AUTO`, container ACK sau khi listener thành công (theo cấu hình) và reject/NACK khi listener ném exception. Spring có exception chuyên dụng `AmqpRejectAndDontRequeueException` để yêu cầu **không requeue**:
+With `AcknowledgeMode.AUTO`, the container ACKs after the listener succeeds (per configuration) and rejects/NACKs when the listener throws an exception. Spring provides `AmqpRejectAndDontRequeueException` to request **no requeue**:
 
 ```java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -1472,20 +1472,20 @@ public class PoisonListener {
                     "INVALID_PAYLOAD", permanent);
         }
 
-        // jobs là bean RIÊNG dùng @Transactional proxy.
-        // Transaction COMMIT trước khi method return.
+        // jobs is a SEPARATE bean using a @Transactional proxy.
+        // Transaction COMMITs before the method returns.
         jobs.commitOnce(event);
     }
 }
 ```
 
-Ở snippet này, `EventValidator`, `InvalidPayloadException`, `Event` và `TransactionalJobService` là **types thuộc ứng dụng**, cần được định nghĩa rõ trong một project thực. `TransactionalJobService.commitOnce` phải ghi inbox và business effect cùng transaction, không tự gọi qua method khác trong cùng bean làm mất Spring transaction advice.
+In this snippet, `EventValidator`, `InvalidPayloadException`, `Event`, and `TransactionalJobService` are **application-defined types** that must be explicitly implemented in a real project. `TransactionalJobService.commitOnce` must write the inbox marker and business effect in the same transaction, without self-invocation within the same bean bypassing Spring transaction advice.
 
-Nếu không có retry advice, `AmqpRejectAndDontRequeueException` giúp broker `basic.reject(requeue=false)` để source DLX route vào quarantine. Nếu **có retry advice bọc listener**, cách interceptor phân loại exception quyết định liệu exception permanent có bị retry vài lần trước khi reject; đừng mặc định exception chuyên dụng sẽ bypass mọi retry interceptor.
+Without retry advice, `AmqpRejectAndDontRequeueException` triggers `basic.reject(requeue=false)` so the source DLX routes the message to quarantine. If **retry advice wraps the listener**, how the interceptor classifies exceptions determines whether permanent exceptions are retried a few times before rejection; do not assume this special exception bypasses every retry interceptor.
 
-### 14.2 Cách 2: bounded retries rồi REJECT cuối cùng
+### 14.2 Approach 2: Bounded Retries Followed by Final REJECT
 
-Ví dụ listener container dùng Spring Retry interceptor có **3 attempts tối đa** (một lần gốc + các lần retry theo policy). Khi hết attempts, `RejectAndDontRequeueRecoverer` yêu cầu không requeue:
+Example listener container using a Spring Retry interceptor with **3 max attempts** (one initial attempt plus retries per policy). Once exhausted, `RejectAndDontRequeueRecoverer` rejects without requeue:
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -1521,40 +1521,40 @@ public class PoisonConsumerConfig {
         f.setAcknowledgeMode(AcknowledgeMode.AUTO);
         f.setPrefetchCount(5);
 
-        // Fallback: nếu listener cuối cùng thất bại,
-        // không mặc định đưa message quay vòng vô tận.
+        // Fallback: if the listener ultimately fails,
+        // do not requeue the message in an endless loop by default.
         f.setDefaultRequeueRejected(false);
 
-        // Retry ngắn, hữu hạn, trong consumer thread.
+        // Short, bounded retries inside the consumer thread.
         f.setAdviceChain(boundedPoisonRetry);
         return f;
     }
 }
 ```
 
-**Quan trọng khi chọn Spring Retry:**
+**Key considerations when choosing Spring Retry:**
 
-- `maxAttempts(3)` nghĩa tối đa ba lần gọi listener trong một recovery cycle của ví dụ; đây là **in-process short retry**, không phải ba lần broker redelivery có delay.
-- `backOffOptions(250,2.0,1000)` là delay bằng mili-giây giữa các attempts; làm **consumer thread chờ**, nên không phù hợp outages dài hoặc hàng nghìn messages cùng fail.
-- `RejectAndDontRequeueRecoverer` là đường đưa message về **broker DLX/quarantine** khi exhausted, nếu source DLX có topology hợp lệ.
-- Nếu không cấu hình recoverer, default recoverer có thể **log và consume** message lỗi; cần kiểm tra framework version/config thực tế.
-- Ví dụ builder ở đây retry cả exception permanent nếu không có exception classifier. Trong production phải phân loại/skip retry cho `InvalidPayloadException`, hoặc tách validation trước retry business layer và quản lý retry policy riêng.
-- Với transaction đang tồn tại bên ngoài callback và cần rollback/retry theo message identity, cân nhắc **stateful retry** và yêu cầu message ID ổn định. Không tự chọn stateless cho mọi transaction context.
-- Nếu dùng `AcknowledgeMode.MANUAL` thay vì AUTO, code phải **tự ACK/NACK/REJECT từng delivery**; recoverer/container behavior cần kiểm thử riêng, không giả định nó tự settle như AUTO.
+- `maxAttempts(3)` means at most three listener invocations in one recovery cycle in this example; this is **short in-process retry**, not three delayed broker redeliveries.
+- `backOffOptions(250,2.0,1000)` specifies delays in milliseconds between attempts; it **blocks the consumer thread**, making it unsuitable for long outages or thousands of concurrently failing messages.
+- `RejectAndDontRequeueRecoverer` sends exhausted messages to the **broker DLX/quarantine** if the source DLX topology is valid.
+- If no recoverer is configured, the default recoverer may **log and consume** the failed message; check your actual framework version and configuration.
+- This builder example also retries permanent exceptions unless an exception classifier is configured. In production, classify/skip retries for `InvalidPayloadException`, or run validation before the retryable business layer and manage retry policy separately.
+- When transactions span outside the callback and need rollback/retry keyed by message identity, consider **stateful retry** with a stable message ID requirement. Do not default to stateless for every transaction context.
+- If using `AcknowledgeMode.MANUAL` instead of AUTO, application code must **explicitly ACK/NACK/REJECT each delivery**; test recoverer/container behavior separately rather than assuming automatic settlement like AUTO.
 
-### 14.3 `RepublishMessageRecoverer` không giống broker DLX
+### 14.3 `RepublishMessageRecoverer` Is Not the Same as Broker DLX
 
-Spring AMQP có `RepublishMessageRecoverer` để **publisher ứng dụng gửi một bản sao** sang error exchange sau khi retry exhausted. Nó có thể thêm error/original routing metadata. Nhưng:
+Spring AMQP provides `RepublishMessageRecoverer` so an **application publisher sends a copy** to an error exchange after retries are exhausted. It can attach error and original routing metadata. However:
 
-- Broker không nhất thiết tạo `x-death` cho message được **ứng dụng republish** như với broker dead-letter.
-- Sau khi recoverer xử lý thành công, container thường **ACK delivery nguồn**, không tạo broker reject(false) như path DLX.
-- Nếu error publish thất bại hoặc confirm outcome UNKNOWN, có thể có nguy cơ mất/trùng nếu không thiết kế thích hợp.
-- Khi yêu cầu confirm, xem `RepublishMessageRecovererWithConfirms` và correlated publisher confirms/returns theo Spring AMQP version.
-- Không tự chép stack trace/secret vào headers lớn; trace có thể chứa PII, body và làm vượt frame limit.
+- The broker does not necessarily populate `x-death` for **application-republished** messages the way it does for broker dead-lettering.
+- Once the recoverer succeeds, the container normally **ACKs the source delivery** rather than issuing a broker `reject(false)` as on the DLX path.
+- If the error publish fails or its confirm outcome is UNKNOWN, message loss or duplication can occur unless designed carefully.
+- When confirms are required, consider `RepublishMessageRecovererWithConfirms` and correlated publisher confirms/returns per your Spring AMQP version.
+- Do not copy large stack traces or secrets into oversized headers; traces can leak PII/bodies and exceed frame limits.
 
-Chọn **broker DLX** nếu muốn tận dụng `x-death` và routing server-side; chọn **application republish** khi cần enrich incident metadata hay chuyển exchange có logic riêng và đã xử lý publish confirms/ACK một cách an toàn.
+Choose **broker DLX** when you want `x-death` and server-side routing; choose **application republish** when you need enriched incident metadata or custom exchange routing and have safely handled publisher confirms and ACKs.
 
-### 14.4 Spring topology cho source và quarantine
+### 14.4 Spring Topology for Source and Quarantine
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -1606,28 +1606,28 @@ public class PoisonTopologyConfig {
 }
 ```
 
-RabbitAdmin/AmqpAdmin có thể khai báo các beans khi app được cấu hình để auto-declare và có quyền phù hợp. Không deploy đồng thời ứng dụng khác declare queue cùng tên với attributes khác nhau; có thể gây `406 PRECONDITION_FAILED`. Với production, ưu tiên DLX qua **RabbitMQ policies** để thay đổi động, tránh hardcoded x-arguments gây khó migration.
+`RabbitAdmin`/`AmqpAdmin` can declare these beans when the app is configured for auto-declaration and holds appropriate permissions. Do not deploy different apps declaring the same queue name with differing attributes; this can cause `406 PRECONDITION_FAILED`. In production, prefer **RabbitMQ policies** for DLX so changes can be applied dynamically without hardcoded x-arguments hindering migration.
 
-## 15. Quan sát poison/quarantine: UI, CLI, HTTP API
+## 15. Observing Poison/Quarantine: UI, CLI, HTTP API
 
 ### 15.1 Management UI
 
-Trong RabbitMQ Management UI (thường `http://127.0.0.1:15672`), chọn **Queues and Streams**, đúng vhost, mở `lab.poison.007.work.q` và `lab.poison.007.quarantine.q`.
+In the RabbitMQ Management UI (usually `http://127.0.0.1:15672`), select **Queues and Streams**, choose the right vhost, and open `lab.poison.007.work.q` and `lab.poison.007.quarantine.q`.
 
-| Cần xem | Ý nghĩa |
+| What to Check | Meaning |
 |---|---|
-| Queue type | Classic hay quorum; delivery-limit/poison counting phụ thuộc version. |
-| Source arguments/policy | Có `dead-letter-exchange`, `dead-letter-routing-key` hợp lệ không? |
-| Ready / Unacked / Total | Backlog nguồn, delivery in-flight và quarantine backlog. |
-| Publish / deliver / ack / redeliver rates | Phát hiện hot-loop và consumer throughput suy giảm. |
-| Quarantine Ready / oldest age | Tốc độ phát sinh poison và thời gian chưa xử lý. |
-| DLX exchange bindings | Direct key `quarantine` route đúng DLQ? |
-| Quorum delivery limit | Giới hạn failure attempts và dead-letter policy. |
-| Quorum delayed retries (4.3+) | Delayed message count/backoff state và consumer effects. |
+| Queue type | Classic vs. quorum; delivery-limit and poison counting depend on version. |
+| Source arguments/policy | Are `dead-letter-exchange` and `dead-letter-routing-key` valid? |
+| Ready / Unacked / Total | Source backlog, in-flight deliveries, and quarantine backlog. |
+| Publish / deliver / ack / redeliver rates | Detect hot loops and degraded consumer throughput. |
+| Quarantine Ready / oldest age | Rate of poison generation and unresolved age. |
+| DLX exchange bindings | Does direct key `quarantine` route to the right DLQ? |
+| Quorum delivery limit | Failure attempt threshold and dead-letter policy. |
+| Quorum delayed retries (4.3+) | Delayed message counts/backoff state and consumer impact. |
 
-**Không nhầm `quarantine Ready=0` với “không có poison”**: DLQ consumer có thể đã lấy message vào Unacked, operator đã ACK, message bị TTL/limit hoặc routing thất bại.
+**Do not confuse `quarantine Ready=0` with “no poison”**: a DLQ consumer may have pulled messages into Unacked, an operator may have ACKed them, messages may have expired/hit a limit, or routing may have failed.
 
-### 15.2 CLI trên broker/vhost test
+### 15.2 CLI on the Test Broker/Vhost
 
 ```bash
 rabbitmqctl version
@@ -1645,18 +1645,18 @@ rabbitmqctl list_policies -p /
 rabbitmqctl list_operator_policies -p /
 ```
 
-Các fields CLI có thể khác giữa phiên bản. Nếu broker chạy trong Docker container tên `rabbitmq-lab`:
+CLI fields can differ across versions. If the broker runs inside a Docker container named `rabbitmq-lab`:
 
 ```bash
 docker exec rabbitmq-lab rabbitmqctl list_queues -p / \
   name type messages_ready messages_unacknowledged messages
 ```
 
-**Consumers=0** là bình thường khi code lab dùng `basicGet` từng lần; API này không tạo một `basic.consume` subscription lâu dài.
+**Consumers=0** is normal when the lab code uses one-shot `basicGet`; this API does not create a long-lived `basic.consume` subscription.
 
 ### 15.3 Management HTTP API
 
-Vhost `/` phải URL-encode thành `%2F`:
+Vhost `/` must be URL-encoded as `%2F`:
 
 ```bash
 curl --user lab-admin \
@@ -1669,7 +1669,7 @@ curl --user lab-admin \
   "http://127.0.0.1:15672/api/policies/%2F"
 ```
 
-Ví dụ response **rút gọn, không phải snapshot thực**:
+Abbreviated **sample response, not a live snapshot**:
 
 ```json
 {
@@ -1683,171 +1683,171 @@ Ví dụ response **rút gọn, không phải snapshot thực**:
 }
 ```
 
-Để kiểm tra message headers, sử dụng consumer `review-quarantine` trong **lab riêng**, hoặc công cụ quan sát do đơn vị vận hành cho phép. Management API `/api/queues/.../get` là **GET message operation** dù HTTP method là POST; nó có thể requeue/ACK/xóa hoặc thay đổi delivery state theo tham số và **không phải truy vấn read-only**. Đừng gọi nó tùy tiện để “peek” DLQ production.
+To inspect message headers, use the `review-quarantine` consumer in a **dedicated lab**, or an observability tool approved by operations. The Management API `/api/queues/.../get` endpoint is a **GET message operation** even though its HTTP method is POST; depending on parameters, it can requeue/ACK/delete or alter delivery state and is **not a read-only query**. Never call it casually to “peek” a production DLQ.
 
-### 15.4 Bốn lớp bằng chứng
+### 15.4 Four Layers of Evidence
 
 1. **Producer**: event ID, schema version, publish confirm ACK/NACK/UNKNOWN, routing key.
-2. **Consumer**: error code, exception class (không tiết lộ PII), transaction outcome, ACK/NACK/REJECT, redelivered flag.
-3. **Broker**: source queue Ready/Unacked, DLX/target binding, `x-death`, quorum `delivery-count/acquired-count` và version.
-4. **Business/incident**: inbox/business record, remediation owner, correction version, redrive approval và SLA.
+2. **Consumer**: error code, exception class (without leaking PII), transaction outcome, ACK/NACK/REJECT, `redelivered` flag.
+3. **Broker**: source queue Ready/Unacked, DLX/target binding, `x-death`, quorum `delivery-count`/`acquired-count`, and broker version.
+4. **Business/incident**: inbox/business record, remediation owner, correction version, redrive approval, and SLA.
 
-**RabbitMQ không biết root cause Java exception**: `x-death.reason=rejected` chỉ nói consumer từ chối, không nói vì schema 99, DB invalid hay một rule nghiệp vụ.
+**RabbitMQ does not know Java exception root causes**: `x-death.reason=rejected` only states the consumer rejected the message, not whether it was due to schema 99, invalid DB state, or a business rule.
 
-## 16. Các chỉ số và cảnh báo vận hành
+## 16. Operational Metrics and Alerts
 
-| Metric khuyến nghị | Phát hiện |
+| Recommended Metric | What It Detects |
 |---|---|
-| `quarantine_ready_total` / `quarantine_unacked_total` | Tồn đọng chưa được xử lý ở DLQ. |
-| `quarantine_oldest_age_seconds` | Message cách ly lâu hơn incident SLA. |
-| `poison_classification_total{error_code}` | Tăng lỗi JSON/schema/collision theo loại. |
-| `source_redelivery_rate` | Requeue hot loop hoặc consumer crash. |
-| `consumer_permanent_reject_total` | Tỷ lệ message có lỗi vĩnh viễn. |
-| `consumer_transient_retry_total` | DB/API outages và retry budget. |
-| `consumer_retry_budget_exhausted_total` | Lỗi không phục hồi trong ngân sách. |
-| `quorum_delivery_limit_deadletter_total` | Broker tự dead-letter khi vượt limit. |
-| `quarantine_redrive_attempt_total` | Khối lượng replay đang kiểm soát. |
-| `quarantine_redrive_unknown_total` | Publish redrive outcome UNKNOWN cần đối soát. |
-| `consumer_duplicate_suppressed_total` | Duplicate hợp lệ được inbox dedupe. |
-| `consumer_event_id_collision_total` | Integrity issue cần điều tra nghiêm túc. |
-| `source_oldest_ready_age_seconds` | Tắc nghẽn nguồn chưa gây poison DLQ. |
-| `dlx_transfer_error_total` / broker logs | Missing DLX, unroutable, target reject/unavailable. |
-| `dlq_bytes` / node disk alarms | Quarantine retention/capacity risk. |
+| `quarantine_ready_total` / `quarantine_unacked_total` | Unprocessed backlog in the DLQ. |
+| `quarantine_oldest_age_seconds` | Quarantined messages older than the incident SLA. |
+| `poison_classification_total{error_code}` | Spike in JSON/schema/collision failures by error type. |
+| `source_redelivery_rate` | Requeue hot loops or consumer crashes. |
+| `consumer_permanent_reject_total` | Rate of permanently failing messages. |
+| `consumer_transient_retry_total` | DB/API outages and retry budget consumption. |
+| `consumer_retry_budget_exhausted_total` | Failures not recovering within budget. |
+| `quorum_delivery_limit_deadletter_total` | Broker dead-lettering upon exceeding limit. |
+| `quarantine_redrive_attempt_total` | Volume of controlled replay traffic. |
+| `quarantine_redrive_unknown_total` | Redrive publishes with UNKNOWN outcome requiring reconciliation. |
+| `consumer_duplicate_suppressed_total` | Valid duplicates caught by inbox dedupe. |
+| `consumer_event_id_collision_total` | Integrity issues requiring urgent investigation. |
+| `source_oldest_ready_age_seconds` | Source queue stalls not yet producing DLQ poison. |
+| `dlx_transfer_error_total` / broker logs | Missing DLX, unroutable messages, target rejection/unavailability. |
+| `dlq_bytes` / node disk alarms | Quarantine retention and capacity risks. |
 
-Các tên metric trên là **gợi ý naming ở exporter/ứng dụng**, không khẳng định RabbitMQ xuất sẵn tất cả series. Tránh label event ID/trace ID có cardinality cao; dùng structured logs/traces với retention và quyền truy cập thích hợp.
+These metric names are **naming suggestions for exporters/applications**; RabbitMQ does not emit all of them natively. Avoid high-cardinality labels like event ID or trace ID; use structured logs/traces with proper retention and access controls.
 
-### 16.1 Ví dụ ngưỡng alert
+### 16.1 Example Alert Thresholds
 
-- **Khẩn cấp:** bất kỳ `EVENT_ID_COLLISION` hoặc message kiểu security-critical bị quarantine.
-- **Cảnh báo:** `quarantine_ready_total` tăng liên tục 15 phút hoặc `poison_rate` vượt baseline.
-- **SLA:** `quarantine_oldest_age_seconds` lớn hơn thời hạn xử lý của team sở hữu message.
-- **Nguồn:** redelivery rate tăng mạnh, consumer ACK rate giảm, DB error tăng đồng thời.
-- **Quorum:** số message `delivery_limit` tăng sau rollout/restart, đặc biệt khi prefetch cao.
+- **Critical:** any `EVENT_ID_COLLISION` or security-critical message quarantined.
+- **Warning:** `quarantine_ready_total` rising continuously for 15 minutes or `poison_rate` exceeding baseline.
+- **SLA:** `quarantine_oldest_age_seconds` exceeding the owning team's resolution deadline.
+- **Source:** sharp rise in redelivery rate, drop in consumer ACK rate, and concurrent spike in DB errors.
+- **Quorum:** jump in `delivery_limit` dead letters after a rollout/restart, especially with high prefetch.
 
-Ngưỡng/tần suất phải theo workload và business SLO thật. Đừng dùng số lượng DLQ tuyệt đối làm tín hiệu duy nhất: 1 message payment lỗi integrity có thể nghiêm trọng hơn 100 telemetry samples có thể bỏ.
+Thresholds and windows must reflect real workloads and business SLOs. Do not treat raw DLQ count as the only signal: 1 integrity-failed payment message can matter far more than 100 droppable telemetry samples.
 
-## 17. Runbook điều tra một poison message
+## 17. Runbook for Investigating a Poison Message
 
-### 17.1 Nhận diện và khoanh vùng
+### 17.1 Identification and Isolation
 
-1. **Xác minh vhost/source/queue type**; chụp Ready/Unacked/Total, dead-letter rates và DLQ backlog.
-2. Kiểm tra recent deploys, schema changes, producer/consumer versions, database migrations và broker upgrades.
-3. Tách lỗi **message-specific** khỏi lỗi diện rộng: nếu 90% valid messages cũng thất bại do DB down, đó không phải 90% poison.
-4. Ghi event ID, error code, first/last seen, retry counters có semantics rõ và message age.
-5. Đảm bảo DLQ còn capacity, đúng routing/binding, không có auto consumer đang xóa evidence.
+1. **Verify vhost/source/queue type**; capture Ready/Unacked/Total, dead-letter rates, and DLQ backlog.
+2. Check recent deploys, schema changes, producer/consumer versions, database migrations, and broker upgrades.
+3. Separate **message-specific** failures from widespread outages: if 90% of valid messages also fail because the DB is down, that is not 90% poison.
+4. Record event ID, error code, first/last seen timestamps, retry counters with clear semantics, and message age.
+5. Verify DLQ capacity, proper routing/bindings, and that no automated consumer is deleting evidence.
 
-### 17.2 Thu thập forensic không phá chứng cứ
+### 17.2 Non-Destructive Forensic Collection
 
-- Ưu tiên logs/trace, Management queue metadata và sanitized incident records.
-- Nếu cần xem raw body, dùng quyền riêng, môi trường cô lập, masking; tránh in token/PII ra terminal chung.
-- Ghi SHA-256/hash để đối chiếu payload; không xem hash là mã hóa dữ liệu.
-- Kiểm tra `x-death.reason`: `rejected` thường do consumer quyết định; `expired`, `maxlen`, `delivery_limit` có thể là vấn đề cấu hình/tải.
-- Với quorum 4.3, đối chiếu `x-acquired-count` và `x-delivery-count`; đừng kết luận `basicNack(requeue=true)` đã tiêu hao delivery limit.
-- **Không** gọi `basicGet(queue,true)` để “xem thử” vì autoAck làm mất message khỏi quarantine.
+- Prefer logs/traces, Management queue metadata, and sanitized incident records.
+- If inspecting raw bodies, use restricted permissions, isolated environments, and masking; avoid printing tokens/PII to shared terminals.
+- Record SHA-256/payload hashes for comparison; do not mistake hashing for data encryption.
+- Check `x-death.reason`: `rejected` usually indicates a consumer decision; `expired`, `maxlen`, and `delivery_limit` may point to configuration or load issues.
+- On quorum 4.3, compare `x-acquired-count` and `x-delivery-count`; do not assume `basicNack(requeue=true)` consumed the delivery limit.
+- **Never** call `basicGet(queue,true)` to “take a look,” because `autoAck` deletes the message from quarantine.
 
-### 17.3 Phân loại và sửa nguyên nhân gốc
+### 17.3 Classification and Root-Cause Fix
 
-| Kết luận | Hành động trước khi redrive |
+| Finding | Action Before Redrive |
 |---|---|
-| Schema mismatch | Nâng consumer, sửa producer/backward compatibility, contract test. |
-| JSON malformed | Sửa serialization/encoding, cân nhắc tạo event corrected có audit. |
-| Event ID collision | Điều tra producer identity/idempotency, không ghi đè job cũ. |
-| DB deadlock | Cải thiện transaction/isolation/lock order, bounded retry. |
-| Downstream outage | Khôi phục capacity, rate limit, backoff và circuit breaker. |
-| Unknown external outcome | Reconcile provider status/idempotency key, tránh side effect lặp. |
-| Delivery limit sau restart | Đối chiếu consumers prefetch và channel shutdown, không mặc định payload sai. |
-| DLX missing/binding sai | Sửa topology và alert trước, đánh giá thông điệp đã mất do at-most-once. |
+| Schema mismatch | Upgrade consumer, fix producer/backward compatibility, add contract tests. |
+| JSON malformed | Fix serialization/encoding, consider issuing an audited corrected event. |
+| Event ID collision | Investigate producer identity/idempotency; do not overwrite existing jobs. |
+| DB deadlock | Improve transactions/isolation/lock ordering, add bounded retry. |
+| Downstream outage | Restore capacity, rate limit, backoff, and circuit breaker. |
+| Unknown external outcome | Reconcile provider status/idempotency key to prevent duplicate side effects. |
+| Delivery limit after restart | Inspect consumer prefetch and channel shutdowns; do not assume payloads are bad. |
+| Missing DLX/wrong binding | Fix topology and alerts first; assess messages lost under at-most-once. |
 
-### 17.4 Kết thúc incident
+### 17.4 Closing the Incident
 
-Chốt incident record với cause, số lượng ảnh hưởng, backlog DLQ còn lại, quyết định **redrive/discard/retain**, người phê duyệt, version xử lý và bằng chứng consumer commit/dedupe. Có thể phải tạo task bồi hoàn nếu message đã bị mất mà không thể replay từ publisher outbox/source of truth.
+Close the incident record with root cause, affected count, remaining DLQ backlog, the **redrive/discard/retain** decision, approver, patched version, and consumer commit/dedupe evidence. Compensation tasks may be required if messages were lost and cannot be replayed from a publisher outbox or source of truth.
 
-**Không tự động “xử lý thành công” mọi poison bằng ACK trong work consumer.** Việc quyết định bỏ một event phải có domain owner và audit, đặc biệt với thanh toán, kho, kiểm toán, thông báo pháp lý.
+**Never automatically “succeed” every poison message by ACKing inside the work consumer.** Dropping an event must involve domain owner approval and auditing—especially for payments, inventory, audits, and legal notifications.
 
-## 18. Redrive an toàn: chuyển từ quarantine về nguồn
+## 18. Safe Redrive: Moving Messages from Quarantine Back to Source
 
-Một quy trình replay phổ biến:
+A typical replay workflow:
 
 ```mermaid
 flowchart LR
     Q[("Quarantine DLQ")] --> R["Redrive worker\napproval + budget"]
     R --> P["Publish corrected/original event\npublisher confirms + mandatory"]
     P --> W[("Work queue")]
-    P -->|"Confirmed và route hợp lệ"| A["ACK DLQ delivery"]
-    P -->|"NACK/timeout/UNKNOWN"| U["Giữ DLQ hoặc durable unknown state\nđối soát rồi retry"]
+    P -->|"Confirmed and valid route"| A["ACK DLQ delivery"]
+    P -->|"NACK/timeout/UNKNOWN"| U["Keep in DLQ or durable unknown state\nreconcile then retry"]
     W --> C["Idempotent consumer"]
 ```
 
-### 18.1 Các bước bắt buộc
+### 18.1 Mandatory Steps
 
-1. Phải biết **vì sao message lỗi**; nếu code/schema chưa sửa, redrive ngay chỉ tạo vòng poison mới.
-2. Phân biệt **phát lại nguyên event** với **sửa đổi payload**. Nếu thay đổi meaning, đừng lén giữ event ID cũ trong khi hệ thống dedupe theo raw hash; phải có contract rõ cho corrected event ID/version và link tới incident cũ.
-3. Kiểm tra event đã được business DB xử lý chưa; inbox unique constraint bảo vệ side effects khi retry.
-4. Gửi vào đúng exchange/routing key/queue mới, có producer confirms + mandatory returns.
-5. **Chỉ ACK delivery ở DLQ sau khi publish/redrive đã được bàn giao bền vững**; timeout là outcome UNKNOWN, không tự cho rằng không publish được.
-6. Nếu confirm thất lạc dù source nhận message, redrive lần sau có thể tạo duplicate; consumer phải idempotent.
-7. Giới hạn redrive rate, concurrency, retry budget và theo dõi downstream capacity.
-8. Ghi audit operator, ticket, original message ID, new/corrected event ID nếu có, thời gian, kết quả và số pending.
+1. Know **why the message failed**; if code/schema is still unfixed, immediate redrive only starts another poison cycle.
+2. Distinguish **replaying the original event** from **modifying the payload**. If changing meaning, do not silently reuse the old event ID while the system dedupes by raw hash; define a clear contract for a corrected event ID/version linked to the old incident.
+3. Check whether the business DB already processed the event; an inbox unique constraint guards side effects during replay.
+4. Publish to the proper exchange/routing key/new queue with publisher confirms + mandatory returns enabled.
+5. **Only ACK the DLQ delivery after the redrive publish is durably handed off**; a timeout is an UNKNOWN outcome, not proof that the publish failed.
+6. If a confirm is lost even though the source accepted the message, the next redrive can create a duplicate; the consumer must be idempotent.
+7. Limit redrive rate, concurrency, and retry budget while monitoring downstream capacity.
+8. Audit the operator, ticket, original message ID, any new/corrected event ID, timestamp, outcome, and pending count.
 
-### 18.2 Sai lầm thường gặp
+### 18.2 Common Pitfall
 
 ```java
-// SAI: xóa delivery ở DLQ trước khi biết source đã nhận.
+// WRONG: deletes DLQ delivery before knowing the source received it.
 channel.basicAck(dlqTag, false);
 publisher.basicPublish(
         "", "work.queue", props, body);
 ```
 
-Nếu publish thất bại sau ACK DLQ, message đã mất khỏi quarantine. Hãy đảo thứ tự có kiểm soát và xử lý confirmed/unknown outcomes. Tuy nhiên **publish trước rồi ACK DLQ cũng không tạo atomic transaction** giữa hai bước; dedupe ở consumer vẫn bắt buộc.
+If publishing fails after ACKing the DLQ, the message is lost from quarantine. Reverse the order with proper control and handle confirmed/unknown outcomes. However, **publishing first then ACKing the DLQ still does not form an atomic transaction** across both steps; consumer deduplication remains mandatory.
 
-### 18.3 Không republish giả mạo `x-death`
+### 18.3 Do Not Republish Spoofing `x-death`
 
-`x-death` là metadata do broker quản lý khi dead-letter; RabbitMQ phiên bản mới hạn chế/không chấp nhận các `x-*` headers từ client theo semantics bảo vệ. Khi redrive, đừng copy header bảng lịch sử broker như một retry budget đáng tin cậy hoặc chỉnh sửa count bằng tay. Sử dụng **application retry metadata** và audit record riêng, bảo đảm không lộ thông tin nhạy cảm từ exception stack trace.
+`x-death` is broker-managed dead-letter metadata; newer RabbitMQ versions restrict or disallow client-supplied `x-*` headers under protective rules. When redriving, do not copy broker history headers as a reliable retry budget or manually edit counts. Use **application retry metadata** and a separate audit record, ensuring no sensitive details leak from exception stack traces.
 
-### 18.4 Khi KHÔNG nên redrive
+### 18.4 When NOT to Redrive
 
-- Message đã quá deadline nghiệp vụ và replay sẽ gây tác động sai (ví dụ coupon hết hiệu lực, giao dịch đã được hoàn tiền).
-- Payload độc hại/PII vi phạm retention/security policy.
-- Consumer chưa nâng version để hiểu schema.
-- Hệ thống downstream vẫn quá tải hoặc outage.
-- Event ID collision/unknown outcome chưa được reconcile.
-- Không có business owner phê duyệt cho hành động có thể tạo side effect.
+- The message has passed its business deadline and replaying it would cause wrong effects (e.g., expired coupon, already-refunded transaction).
+- Malicious payload or PII violates retention/security policy.
+- Consumers have not yet been upgraded to understand the schema.
+- Downstream systems are still overloaded or in outage.
+- Event ID collisions or unknown outcomes remain unreconciled.
+- No business owner has approved an action that can trigger side effects.
 
-Redrive không phải mục tiêu cuối cùng; mục tiêu là **đưa hệ thống về trạng thái đúng** và có bằng chứng tác vụ đã được hoàn tất/bồi hoàn hoặc được bỏ theo quyết định có căn cứ.
+Redrive is not the end goal; the goal is to **bring the system into a correct state** with evidence that work was completed, compensated, or discarded on an informed decision.
 
-## 19. Chẩn đoán các tình huống khó
+## 19. Diagnosing Difficult Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý đúng |
+| Symptom | Possible Cause | Proper Action |
 |---|---|---|
-| Một message bị delivery liên tục nhiều lần/giây | `basicNack(requeue=true)` ngay lập tức, không backoff. | Phân loại lỗi; tạm dừng tiêu thụ khi outage; delayed retry/budget. |
-| Quarantine tăng mạnh sau khi deploy | Schema/version/validator không tương thích, producer rollout lỗi. | So sánh producer/consumer versions, contract tests, incident remediation. |
-| Quarantine Ready không tăng dù consumer reject | Missing DLX/binding, source policy không hiệu lực, target bị consume. | Kiểm tra source args/policy, exchange/binding, DLQ Ready+Unacked. |
-| `x-death.reason=expired` nhưng ai cũng gọi poison | Message TTL hết hạn, không phải parse error. | Kiểm tra TTL/queue age và business deadline. |
-| `x-death.reason=maxlen` | Queue length overflow, không tự nói consumer sai. | Capacity/overflow policy, ingress throttle, confirm results. |
-| Quorum 4.0–4.2 message đến DLQ sau nhiều `basicNack(true)` | Requeues có thể tăng delivery-count theo semantics cũ. | Đối chiếu broker version/delivery-limit. |
-| Quorum 4.3 poison không bao giờ đạt `delivery-limit` khi `basicNack(true)` | NACK return không đánh dấu failure trong 4.3. | Chọn `basicReject(true)` nếu muốn broker đếm failure, hoặc reject(false) nếu đã xác định permanent; thêm budget ở ứng dụng. |
-| Quorum 4.3 `x-acquired-count` cao, `x-delivery-count` thấp | Nhiều acquisitions/returns không được tính failed delivery. | Không suy message không từng được gán; kiểm tra outcome policy. |
-| Delivery-limit xuất hiện ngay sau consumers crash nhiều lần | Các delivery Unacked có thể bị requeue/đếm như nhóm; chưa chắc mọi message poison. | Xem prefetch và shutdown/failover logs trước khi phân loại. |
-| Một event ID có hai message quarantine | Producer retry/republish or source dead-letter duplicates. | Đối chiếu payload hash, x-death, event ID và broker confirms. |
-| Event ID đã commit nhưng consumer tiếp tục xử lý lại | Không có inbox/unique key hoặc ACK thất lạc. | Atomic unique marker+business transaction; ACK sau dedupe. |
-| Job đã tạo rồi message bị quarantine là poison | Logic catch-all bắt exception sau DB commit rồi reject. | Xác minh DB outcome trước khi reject; xử lý COMMIT→ACK window đúng. |
-| Quarantine có message malformed nhưng không có error code | Broker `x-death` chỉ ghi technical reason, ứng dụng không log mã lỗi. | Structured logs/incident records với sanitized error code. |
-| Mọi message hợp lệ bị reject sau DB outage | Retry budget/circuit breaker không phân biệt outage với permanent. | Chặn nguồn, backoff, recovery; không làm DLQ thành bãi rác cho outage. |
-| `basicAck`/`basicReject` gây channel close `406` | ACK sai delivery tag/channel, double settlement. | Settlement trên đúng channel/tag, `multiple=false` cho từng message. |
-| Đọc DLQ bằng basicGet rồi không thấy lại | Có thể đã dùng `autoAck=true` hoặc xử lý ACK nhầm. | Forensic read có chính sách, không dùng autoAck, audit tác động. |
-| Spring listener ném exception rồi quay vòng mãi | `defaultRequeueRejected=true` hoặc thiếu retry recoverer. | Dùng classification, bounded retry và reject-without-requeue. |
-| Spring retry xong mà broker DLQ không có message | Recoverer **log-and-discard** hoặc `RepublishMessageRecoverer` ACK nguồn và gửi app error exchange, không broker DLX. | Kiểm tra recoverer, error exchange/target, confirms và behavior sau exhaustion. |
-| DLQ giữ message vô hạn, disk alarm | Không có retention/ownership/capacity/oldest-age alert. | Retention policy, triage SLA, audit quyết định và capacity. |
-| Quorum source pending dead letters tăng | At-least-once DLX target chưa confirm, target đầy/mất quorum. | Khôi phục target và bindings; không đổi strategy bỏ pending. |
-| Quarantine có PII/credentials | Logging/body retention vượt mục tiêu bảo mật. | Redaction, access control, TLS, retention và incident data handling. |
-| Redrive làm double-charge/double-email | External outcome unknown hoặc retry với operation ID mới. | Stable idempotency key, provider status query, reconciliation/saga. |
-| Redrive xong event tiếp tục vào quarantine | Root cause chưa sửa hoặc corrected event cùng ID bị collision. | Dừng batch, kiểm tra schema/contract và mapping identity. |
+| Single message delivered repeatedly per second | Immediate `basicNack(requeue=true)` with no backoff. | Classify errors; pause consumption during outages; use delayed retry/budget. |
+| Quarantine spikes right after deploy | Incompatible schema/version/validator, buggy producer rollout. | Compare producer/consumer versions, contract tests, incident remediation. |
+| Quarantine Ready stays flat despite consumer rejections | Missing DLX/binding, ineffective source policy, target being consumed. | Check source args/policy, exchange/binding, DLQ Ready+Unacked. |
+| `x-death.reason=expired` called poison by everyone | Message TTL expired, not a parse error. | Inspect TTL/queue age and business deadlines. |
+| `x-death.reason=maxlen` | Queue length overflow, not necessarily a consumer bug. | Review capacity/overflow policy, ingress throttle, confirm outcomes. |
+| Quorum 4.0–4.2 message enters DLQ after several `basicNack(true)` calls | Requeues count toward delivery-count under legacy semantics. | Check broker version and `delivery-limit`. |
+| Quorum 4.3 poison never reaches `delivery-limit` on `basicNack(true)` | NACK return does not mark failure in 4.3. | Choose `basicReject(true)` if broker should count failures, or `reject(false)` if known permanent; add app budget. |
+| Quorum 4.3 `x-acquired-count` high, `x-delivery-count` low | Multiple acquisitions/returns not counted as failed deliveries. | Do not assume message was never assigned; inspect outcome policy. |
+| `delivery_limit` hits right after repeated consumer crashes | Unacked deliveries can be requeued/counted as a batch; not all are necessarily poison. | Check prefetch and shutdown/failover logs before classifying. |
+| One event ID has two messages in quarantine | Producer retry/republish or source dead-letter duplicates. | Compare payload hash, `x-death`, event ID, and broker confirms. |
+| Committed event ID reprocessed by consumer | Missing inbox/unique key or lost ACK. | Atomic unique marker + business transaction; ACK after dedupe. |
+| Job created yet message quarantined as poison | Catch-all caught an exception after DB commit and rejected. | Verify DB outcome before rejecting; handle COMMIT→ACK window properly. |
+| Quarantine holds malformed message without error code | Broker `x-death` only logs technical reason; app didn't log error code. | Emit structured logs/incident records with sanitized error code. |
+| All valid messages rejected after DB outage | Retry budget/circuit breaker failed to separate outage from permanent. | Shed load, backoff, recover; don't turn DLQ into an outage dumping ground. |
+| `basicAck`/`basicReject` closes channel with `406` | Wrong delivery tag/channel or double settlement. | Settle on exact owning channel/tag with `multiple=false` per message. |
+| Reading DLQ with `basicGet` makes message vanish | Likely used `autoAck=true` or mistakenly ACKed. | Enforce policy-based forensic reads, avoid `autoAck`, audit actions. |
+| Spring listener throws and spins forever | `defaultRequeueRejected=true` or missing retry recoverer. | Add classification, bounded retry, and reject-without-requeue. |
+| Spring retries exhausted yet broker DLQ is empty | Recoverer **logs and discards** or `RepublishMessageRecoverer` ACKs source and routes to app error exchange, not broker DLX. | Check recoverer, error exchange/target, confirms, and post-exhaustion behavior. |
+| DLQ retains messages endlessly, disk alarm fires | Missing retention, ownership, capacity, or oldest-age alerts. | Set retention policy, triage SLA, decision audit, and capacity. |
+| Quorum source pending dead letters grow | At-least-once DLX target not confirming, full, or lost quorum. | Restore target and bindings; do not switch strategy and drop pending items. |
+| Quarantine contains PII/credentials | Logging/body retention exceeds security policy. | Redact, restrict access, enforce TLS, retention, and incident data handling. |
+| Redrive causes double-charge or duplicate email | Unknown external outcome or retry with new operation ID. | Stable idempotency key, provider status query, reconciliation/saga. |
+| Redriven event goes straight back to quarantine | Root cause unfixed or corrected event with old ID collided. | Stop batch, verify schema/contract and identity mapping. |
 
-### 19.1 Cây quyết định khi quarantine tăng đột ngột
+### 19.1 Decision Tree for Sudden Quarantine Growth
 
 ```mermaid
 flowchart TD
-    A["Quarantine depth/rate tăng"] --> B{"x-death.reason?"}
+    A["Quarantine depth/rate spikes"] --> B{"x-death.reason?"}
     B -->|"rejected"| C{"Application error code?"}
     C -->|"INVALID_JSON / SCHEMA"| D["Producer/consumer contract\nfix + canary"]
     C -->|"DB / 503 / timeout"| E["Outage/transient\nbackoff + circuit breaker"]
@@ -1857,248 +1857,239 @@ flowchart TD
     B -->|"maxlen"| I["Queue limit + overflow\ncapacity and load shedding"]
 ```
 
-**Phân loại theo cả broker reason và lỗi ứng dụng.** `rejected` không nhất thiết nghĩa payload malformed; consumer có thể reject lỗi transient sau khi retry budget exhausted.
+**Classify using both broker reason and application error.** `rejected` does not necessarily mean malformed payload; the consumer may reject a transient error after exhausting its retry budget.
 
-## 20. Checklist thiết kế và triển khai
+## 20. Design and Implementation Checklist
 
-### 20.1 Consumer correctness
+### 20.1 Consumer Correctness
 
-- [ ] Có classification rõ permanent, transient, unknown; không catch-all rồi requeue mãi.
-- [ ] Validate syntax/schema/required fields và giới hạn payload trước side effects.
-- [ ] Message ID/event ID được gán ổn định theo contract, không dựa vào delivery tag.
-- [ ] Consumer manual ACK (hoặc Spring AUTO đúng semantics) sau **transaction commit**.
-- [ ] Inbox marker và business effect cùng transaction, unique constraint bảo vệ race.
-- [ ] Duplicate same event ID/payload được dedupe và ACK, không tạo job trùng.
-- [ ] Same ID/different payload được điều tra integrity; không ghi đè job đã commit.
-- [ ] Không ACK/REJECT như poison khi database commit outcome chưa biết.
-- [ ] Retry transient có **budget, backoff/jitter, timeout** và breaker/pause khi outage diện rộng.
-- [ ] Không làm `basicNack(...,true)` nóng trong một vòng lặp không giới hạn.
-- [ ] Sử dụng đúng channel và delivery tag cho ACK/NACK/REJECT.
+- [ ] Clear classification into permanent, transient, and unknown; never catch-all and requeue forever.
+- [ ] Validate syntax/schema/required fields and payload size limits before side effects.
+- [ ] Assign stable message ID/event ID by contract, never relying on delivery tags.
+- [ ] Use consumer manual ACK (or properly configured Spring AUTO) after **transaction commit**.
+- [ ] Write inbox marker and business effect in the same transaction, guarded by a unique constraint.
+- [ ] Dedupe and ACK duplicates with the same event ID and payload without creating duplicate jobs.
+- [ ] Investigate integrity on same ID/different payload; never overwrite a committed job.
+- [ ] Never ACK or REJECT as poison when database commit outcome is unknown.
+- [ ] Transient retries have **budget, backoff/jitter, timeout**, and breaker/pause on widespread outage.
+- [ ] Never hot-loop `basicNack(...,true)` without bounds.
+- [ ] Use the exact owning channel and delivery tag for ACK/NACK/REJECT.
 
-### 20.2 RabbitMQ topology
+### 20.2 RabbitMQ Topology
 
-- [ ] DLX **exchange** tồn tại trước khi message bị reject; DLQ target/binding hợp lệ.
-- [ ] Source queue đặt `dead-letter-exchange` qua policy hoặc `x-dead-letter-*` qua args đúng.
-- [ ] Chính sách regex match đúng vhost/queue, không áp `.*` lên production nhầm.
-- [ ] Permission configure/read source, write DLX và quyền DLQ được cấp tối thiểu.
-- [ ] Biết queue type và RabbitMQ broker version thật, không chỉ client library version.
-- [ ] Quorum từ 4.0 default delivery-limit 20 được tính đến khi thiết kế quarantine.
-- [ ] Với quorum 4.3, `basicNack(requeue=true)` không tiêu hao delivery-limit như 4.2; thử riêng `basicReject(true)`.
-- [ ] Quorum at-least-once DLX có `overflow=reject-publish`, feature prerequisites và target capacity.
-- [ ] Không đổi at-least-once → at-most-once hoặc overflow drop-head khi còn pending mà chưa đánh giá rủi ro.
-- [ ] Retry/DLX không tạo vòng chuyển tiếp vô hạn giữa source/retry/quarantine.
-- [ ] Quarantine có retention và bảo vệ storage, không tự động purge message chưa được duyệt.
+- [ ] DLX **exchange** exists before any message is rejected; DLQ target/binding are valid.
+- [ ] Source queue defines `dead-letter-exchange` via policy or proper `x-dead-letter-*` arguments.
+- [ ] Policy regex matches only the intended vhost/queue, never accidentally applying `.*` to production.
+- [ ] Least-privilege permissions granted for configure/read source, write DLX, and DLQ access.
+- [ ] Actual queue type and RabbitMQ broker version are known, not just client library version.
+- [ ] Default quorum `delivery-limit` of 20 (since 4.0) is factored into quarantine design.
+- [ ] On quorum 4.3, `basicNack(requeue=true)` does not consume `delivery-limit` as in 4.2; test `basicReject(true)` separately.
+- [ ] Quorum at-least-once DLX has `overflow=reject-publish`, feature prerequisites, and target capacity.
+- [ ] Do not switch at-least-once → at-most-once or overflow to `drop-head` while pending items exist without risk assessment.
+- [ ] Retry/DLX routing does not form an infinite forwarding cycle among source, retry, and quarantine.
+- [ ] Quarantine has retention and storage protection, without auto-purging unreviewed messages.
 
-### 20.3 Monitoring, incident và security
+### 20.3 Monitoring, Incident Response, and Security
 
-- [ ] Có metrics broker Ready/Unacked, redelivery, quarantine depth, oldest age và dead-letter reasons.
-- [ ] Structured logs ghi event ID, error code, schema version, consumer version và commit outcome.
-- [ ] Không log raw PII, tokens, passwords, toàn bộ exception stack trace vào shared logs.
-- [ ] Quarantine read/replay có quyền riêng và audit.
-- [ ] Quy trình lấy message để điều tra không tự động ACK/xóa bằng `basicGet(autoAck=true)`.
-- [ ] Có owner xử lý incident và SLA triage cho message quan trọng.
-- [ ] Redrive có approvals, publisher confirms, stable IDs, idempotency, throttling và rollback.
-- [ ] Test fault injection: DB down, malformed JSON, unsupported schema, ACK lost, target DLX unavailable, broker failover.
-- [ ] Test integration với queue type/version thực tế trước khi nâng broker hoặc đổi Spring retry policy.
+- [ ] Broker metrics cover Ready/Unacked, redeliveries, quarantine depth, oldest age, and dead-letter reasons.
+- [ ] Structured logs record event ID, error code, schema version, consumer version, and commit outcome.
+- [ ] Never log raw PII, tokens, passwords, or full exception stack traces into shared logs.
+- [ ] Quarantine read/replay actions have separate permissions and auditing.
+- [ ] Investigation tooling does not auto-ACK/delete messages via `basicGet(autoAck=true)`.
+- [ ] Incident ownership and triage SLAs exist for critical messages.
+- [ ] Redrive includes approvals, publisher confirms, stable IDs, idempotency, throttling, and rollback.
+- [ ] Fault-injection tests cover DB down, malformed JSON, unsupported schema, lost ACK, unavailable DLX target, and broker failover.
+- [ ] Integration tests run against the real queue type/version before broker upgrades or Spring retry policy changes.
 
-## 21. Bài tập thực hành và tiêu chí PASS
+## 21. Hands-On Exercises and PASS Criteria
 
-### Bài tập A — Nhận diện poison và transient
+### Exercise A — Identifying Poison vs. Transient Errors
 
-Phân loại sáu sự kiện: JSON không hợp lệ; schema 99; DB deadlock; external timeout sau thanh toán; duplicate same ID/body đã commit; same ID/payload khác.
+Classify six events: invalid JSON; schema 99; DB deadlock; external timeout after payment; committed duplicate with same ID/body; same ID with different payload.
 
-Hãy chọn **ACK, REJECT(false), delayed retry hay reconcile** cho mỗi trường hợp và giải thích vì sao. Viết một bảng phân loại error code/owner.
+Choose **ACK, REJECT(false), delayed retry, or reconcile** for each case and explain why. Write a table mapping error code and owner.
 
-**PASS:** không coi mọi exception là poison; duplicate hợp lệ không tạo business effect thứ hai.
+**PASS:** not all exceptions are treated as poison; valid duplicates create no second business effect.
 
-### Bài tập B — Cách ly hai loại poison
+### Exercise B — Isolating Two Kinds of Poison Messages
 
-1. Chạy `setup`.
+1. Run `setup`.
 2. `publish malformed evt-homework-bad-001 test`.
-3. `receive-one` → work Ready giảm, quarantine tăng.
+3. `receive-one` → work Ready decreases, quarantine increases.
 4. `publish unsupported evt-homework-schema-001 job-001`.
-5. `receive-one` → thêm message bị quarantine.
-6. `review-quarantine` trên message giả lập, xem `x-first-death-reason`/`queue`.
-7. Dùng Management UI hoặc CLI xác nhận DLX exchange/binding.
+5. `receive-one` → another message is quarantined.
+6. Run `review-quarantine` on the synthetic messages and inspect `x-first-death-reason`/queue.
+7. Confirm the DLX exchange/binding in the Management UI or CLI.
 
-**PASS:** quarantine messages giữ nguyên event IDs, reason `rejected`, H2 không có business job từ hai event.
+**PASS:** quarantined messages preserve event IDs with reason `rejected`, and H2 has zero business jobs from both events.
 
-### Bài tập C — Không chặn consumer khi DB lỗi tạm thời
+### Exercise C — Not Blocking the Consumer During Transient DB Errors
 
 1. Publish `valid evt-homework-db-001 job-db-001`.
-2. Chạy một `receive-one` với `LAB_SIMULATE_DB_DOWN=true`.
-3. Kiểm tra work Ready, quarantine không tăng, H2 job chưa có.
-4. Bỏ biến giả lập, chạy `receive-one` lại.
-5. Chứng minh job được commit đúng một lần.
+2. Run one `receive-one` with `LAB_SIMULATE_DB_DOWN=true`.
+3. Verify work Ready, quarantine did not increase, and H2 has no job yet.
+4. Unset the simulation variable and run `receive-one` again.
+5. Prove the job committed exactly once.
 
-**PASS:** retry không chạy nóng và được xử lý sau khi outage hết; đề xuất policy delayed retry cho production.
+**PASS:** retry does not hot-loop and succeeds once the outage ends; propose a delayed retry policy for production.
 
-### Bài tập D — Dedupe và integrity
+### Exercise D — Dedupe and Integrity
 
-1. Publish `valid evt-homework-ok-001 job-ok-001`, nhận một lần.
-2. Publish **giống hệt**, nhận tiếp.
-3. Publish cùng ID nhưng `jobId=job-DIFFERENT`, nhận tiếp.
-4. So sánh `business_jobs`, `processed_events` và quarantine.
-5. Trình bày vì sao không ACK như duplicate với payload conflict.
+1. Publish `valid evt-homework-ok-001 job-ok-001` and receive once.
+2. Publish the **exact same** payload and receive again.
+3. Publish the same ID with `jobId=job-DIFFERENT` and receive again.
+4. Compare `business_jobs`, `processed_events`, and quarantine.
+5. Explain why payload conflicts must not be ACKed as duplicates.
 
-**PASS:** business job vẫn một, duplicate giống hệt ACK, collision bị quarantine.
+**PASS:** business job remains singular, identical duplicate is ACKed, and collision is quarantined.
 
-### Bài tập E — Quorum 4.2 vs 4.3
+### Exercise E — Quorum 4.2 vs. 4.3
 
-Trên **broker lab tương ứng** (không thực hiện trên production):
+On the **corresponding lab broker** (never on production):
 
-1. Xác định quorum default delivery-limit từ RabbitMQ 4.0.
-2. Mô tả `basicNack(tag,false,true)` được đếm thế nào ở 4.2.
-3. Mô tả thay đổi ở 4.3, phân biệt `x-acquired-count`/`x-delivery-count`.
-4. Chọn cách xử lý khi biết message permanent ngay.
-5. Đặt policy `delivery-limit=3` và DLX trên một quorum queue **lab riêng**; thảo luận việc prefetch cao có thể làm nhiều messages cùng chạm limit sau crashes.
-6. Thử delayed retry policy 4.3 chỉ nếu version hỗ trợ.
+1. Identify the default quorum `delivery-limit` since RabbitMQ 4.0.
+2. Describe how `basicNack(tag,false,true)` is counted in 4.2.
+3. Describe the change in 4.3 and distinguish `x-acquired-count` from `x-delivery-count`.
+4. Choose how to handle messages already known to be permanently invalid.
+5. Apply `delivery-limit=3` and DLX to a **dedicated lab quorum queue**; discuss how high prefetch can cause multiple messages to hit the limit together after crashes.
+6. Test the 4.3 delayed retry policy only if your version supports it.
 
-**PASS:** không tuyên bố `basicNack(true)` ở quorum 4.3 sẽ tự làm poison đi DLQ sau 20 lần.
+**PASS:** never claim `basicNack(true)` in quorum 4.3 will automatically move poison messages to the DLQ after 20 deliveries.
 
-### Bài tập F — Forensic và security
+### Exercise F — Forensics and Security
 
-Một message quarantine có `x-death.reason=rejected`, event ID và toàn bộ user profile gồm email, access token trong body.
+A quarantined message has `x-death.reason=rejected`, an event ID, and a full user profile including email and access token in the body.
 
-Hãy thiết kế:
+Design:
 
-- Quyền ai được đọc message body, ai chỉ xem metadata.
-- Cách ghi sanitized error record, payload hash và retention SLA.
-- Cách triage mà không in raw token ra shared logs.
-- Khi nào cần security incident khác với business poison incident.
-- Cách audit thao tác review/redrive và xử lý message vượt retention.
+- Who is authorized to read the message body vs. metadata only.
+- How to record a sanitized error record, payload hash, and retention SLA.
+- How to triage without printing raw tokens to shared logs.
+- When a security incident is warranted separately from a business poison incident.
+- How to audit review/redrive actions and handle messages past retention.
 
-**PASS:** forensic không làm lộ secrets, không xóa evidence trước khi có quyết định hợp lệ.
+**PASS:** forensics expose no secrets and do not destroy evidence before an authorized decision.
 
-### Bài tập G — Redrive không mất và không double-process
+### Exercise G — Lossless, Duplicate-Safe Redrive
 
-Quarantine chứa 500 event; root cause đã sửa. Viết pseudocode redrive:
+Quarantine holds 500 events; the root cause is fixed. Write redrive pseudocode:
 
-1. Chọn batch nhỏ có approval.
-2. Kiểm tra event chưa xử lý hoặc đã được business dedupe.
-3. Publish lại tới correct route, bật confirms và mandatory returns.
-4. Khi ACK publish và route hợp lệ, mới ACK DLQ delivery.
-5. Khi NACK/timeout/UNKNOWN, giữ state điều tra và retry với stable event ID.
-6. Rate limit theo downstream capacity; audit PASS/FAIL.
+1. Select a small approved batch.
+2. Verify whether each event is unprocessed or already business-deduped.
+3. Republish to the correct route with confirms and mandatory returns enabled.
+4. Only on publish ACK and valid routing, ACK the DLQ delivery.
+5. On NACK/timeout/UNKNOWN, hold an investigative state and retry with a stable event ID.
+6. Rate-limit to downstream capacity; audit PASS/FAIL.
 
-**PASS:** không ACK DLQ trước publish, không cho rằng publisher confirm timeout nghĩa chắc chắn mất message, và không hứa exactly-once qua hai hệ thống.
+**PASS:** never ACK the DLQ before publishing, never assume a publisher confirm timeout guarantees message loss, and never promise exactly-once across two systems.
 
-### Bài tập H — Incident sau broker upgrade
+### Exercise H — Post-Upgrade Incident
 
-Sau nâng quorum 4.2 → 4.3, số message `delivery_limit` giảm mạnh nhưng redelivery tăng. Worker thường xuyên gửi `basicNack(requeue=true)` khi DB down.
+After upgrading quorum queues from 4.2 → 4.3, `delivery_limit` dead letters drop sharply while redeliveries surge. Workers routinely emit `basicNack(requeue=true)` during DB outages.
 
-Yêu cầu:
+Requirements:
 
-- Giải thích thay đổi `delivery-count` từ 4.3.
-- Xác định vì sao poison có thể lặp lâu hơn trước.
-- Chọn phương án tạm dừng consumer/circuit breaker/delayed retry/bounded budget.
-- Đề xuất metrics và kiểm thử regression.
-- Ghi kế hoạch rollback/forward fix khi hệ thống cần uptime.
+- Explain the `delivery-count` change starting in 4.3.
+- Identify why poison messages can now loop longer than before.
+- Choose a combination of consumer pause, circuit breaker, delayed retry, and bounded budget.
+- Propose metrics and regression tests.
+- Document a rollback/forward-fix plan to protect uptime.
 
-**PASS:** giải thích đúng phiên bản, không sửa bằng cách tăng `delivery-limit` vô hạn.
+**PASS:** version-accurate explanation, and never “fix” it by raising `delivery-limit` indefinitely.
 
-### Mẫu biên bản nghiệm thu
+### Acceptance Report Template
 
 ```text
-Thời điểm:
+Timestamp:
 RabbitMQ version, queue type, node/vhost:
 Source queue / DLX / quarantine queue:
 Source DLX arguments / regular policy / operator policy:
-Bindings và routing key:
+Bindings and routing key:
 Event ID / message ID / schema version:
 Publisher confirm/return outcome:
 Classification errorCode:
 Consumer action (ACK / REJECT(false) / NACK(true)):
 DB transaction outcome / inbox marker:
-Ready/Unacked/Total trước:
-Ready/Unacked/Total sau:
+Ready/Unacked/Total before:
+Ready/Unacked/Total after:
 Quarantine count / oldest age:
 x-death queue/reason/count:
-Quorum x-delivery-count / x-acquired-count (nếu có):
+Quorum x-delivery-count / x-acquired-count (if applicable):
 Application retry count / retry budget:
-Đã có payload hash / sanitized error record?:
-Cần redrive? owner, approval, deadline:
-Bằng chứng CLI/UI/API/logs:
-PASS/FAIL và các uncertainty:
+Payload hash / sanitized error record present?:
+Needs redrive? owner, approval, deadline:
+CLI/UI/API/logs evidence:
+PASS/FAIL and uncertainties:
 ```
 
-## 22. Tự kiểm tra kiến thức
+## 22. Self-Check Questions
 
-1. Poison message là gì?
-2. Vì sao database timeout không đủ để kết luận message là poison?
-3. JSON parse lỗi có nên requeue nóng vô hạn không?
-4. Lỗi `schemaVersion=99` có thể xử lý như thế nào?
-5. Tại sao một message lỗi có thể làm chậm những message hợp lệ?
-6. Quarantine queue khác retry queue thế nào?
-7. DLX là exchange hay loại queue đặc biệt?
-8. `basicAck(tag,false)` dẫn tới điều gì?
-9. `basicReject(tag,false)` có requeue không?
-10. `basicNack(tag,false,true)` có dead-letter ngay không?
-11. Thứ tự `multiple` và `requeue` trong `basicNack` thế nào?
-12. Vì sao consumer nên ACK sau DB commit?
-13. COMMIT thành công nhưng ACK thất lạc gây rủi ro gì?
-14. Inbox marker phải đặt transaction như thế nào so với business effect?
-15. Delivery tag có thể dùng làm business event ID không?
-16. Cùng event ID/body đã xử lý thì consumer nên làm gì?
-17. Cùng event ID nhưng body khác nghĩa thì làm gì?
-18. `x-death.reason=rejected` có chứng minh JSON hỏng không?
-19. `x-death.reason=expired` có chứng minh poison không?
-20. `x-death.count` có đếm mọi lần `basicNack(true)` không?
-21. `redelivered=false` có chứng minh producer chưa từng publish event trùng không?
-22. Quorum queue bắt đầu có default delivery-limit=20 từ phiên bản nào?
-23. Quorum 4.2 có đếm `basicNack(requeue=true)` vào limit không?
-24. Quorum 4.3 có đếm `basicNack(requeue=true)` vào failed-delivery count không?
-25. Quorum 4.3 có header nào mới theo dõi số lần message được gán cho consumer?
-26. `x-delivery-count` khác `x-acquired-count` ở đâu?
-27. Quorum 4.3 muốn đánh dấu failure khi requeue nên cân nhắc call nào?
-28. Khi đã biết message permanent, cách chuyển ngay tới quarantine là gì?
-29. Nếu quorum queue vượt delivery-limit mà không có DLX, điều gì có thể xảy ra?
-30. Quorum 4.3 có hỗ trợ delayed retry native không?
-31. DLX default có bảo đảm transfer at-least-once không?
-32. Quorum muốn at-least-once DLX thường cần `overflow` nào?
-33. At-least-once DLX có thể tạo duplicate không?
-34. Chỉ có DLX exchange nhưng không binding tới quarantine thì sao?
-35. Vì sao `basicGet(queue,true)` nguy hiểm khi điều tra DLQ?
-36. Spring `AcknowledgeMode.AUTO` có tương đương Java Client `autoAck=true` không?
-37. `RejectAndDontRequeueRecoverer` và `RepublishMessageRecoverer` giống nhau hoàn toàn không?
-38. Retry interceptor stateless chờ ngắn có giải quyết được outage DB 3 giờ không?
-39. Vì sao không copy `x-death` thủ công để làm application retry counter?
-40. Redrive cần xử lý publisher confirm timeout như thế nào?
-41. Redrive có thể tạo duplicate nếu confirm thất lạc không?
-42. Khi nào phải dừng redrive và điều tra lại?
-43. DLQ có nên lưu payload PII lâu dài không?
-44. Metric nào phát hiện poison loop, metric nào phát hiện quarantine backlog?
-45. Vì sao message `delivery_limit` chưa chắc hỏng payload?
-46. Một hệ thống queue trống có chứng minh toàn bộ business effects hoàn tất không?
+1. What is a poison message?
+2. Why is a database timeout insufficient to conclude a message is poison?
+3. Should JSON parse errors be hot-requeued indefinitely?
+4. How can a `schemaVersion=99` error be handled?
+5. Why can one broken message slow down valid messages?
+6. How does a quarantine queue differ from a retry queue?
+7. Is a DLX an exchange or a special queue type?
+8. What does `basicAck(tag,false)` do?
+9. Does `basicReject(tag,false)` requeue the message?
+10. Does `basicNack(tag,false,true)` dead-letter immediately?
+11. What is the parameter order of `multiple` and `requeue` in `basicNack`?
+12. Why should a consumer ACK after DB commit?
+13. What risk arises if COMMIT succeeds but ACK is lost?
+14. How must the inbox marker be scoped transactionally relative to the business effect?
+15. Can a delivery tag serve as a business event ID?
+16. What should the consumer do when an already-processed event ID/body arrives?
+17. What should happen when the same event ID arrives with a different body meaning?
+18. Does `x-death.reason=rejected` prove the JSON was malformed?
+19. Does `x-death.reason=expired` prove the message is poison?
+20. Does `x-death.count` count every `basicNack(true)` call?
+21. Does `redelivered=false` prove the producer never published a duplicate event?
+22. Since which version do quorum queues have a default `delivery-limit=20`?
+23. Does quorum 4.2 count `basicNack(requeue=true)` toward the limit?
+24. Does quorum 4.3 count `basicNack(requeue=true)` toward the failed-delivery count?
+25. Which new header in quorum 4.3 tracks how many times a message was assigned to a consumer?
+26. How does `x-delivery-count` differ from `x-acquired-count`?
+27. In quorum 4.3, which call should be considered to mark a failure when requeuing?
+28. When a message is known to be permanently invalid, how do you move it straight to quarantine?
+29. What can happen if a quorum queue exceeds `delivery-limit` with no DLX?
+30. Does quorum 4.3 support native delayed retry?
+31. Does a default DLX guarantee at-least-once transfer?
+32. Which `overflow` mode is normally required for quorum at-least-once DLX?
+33. Can at-least-once DLX create duplicates?
+34. What happens if a DLX exchange exists without a binding to quarantine?
+35. Why is `basicGet(queue,true)` dangerous when investigating a DLQ?
+36. Is Spring `AcknowledgeMode.AUTO` equivalent to Java Client `autoAck=true`?
+37. Are `RejectAndDontRequeueRecoverer` and `RepublishMessageRecoverer` identical?
+38. Can a short-wait stateless retry interceptor resolve a 3-hour DB outage?
+39. Why shouldn't you manually copy `x-death` to act as an application retry counter?
+40. How must redrive handle a publisher confirm timeout?
+41. Can redrive produce duplicates if a confirm is lost?
+42. When must you stop redrive and re-investigate?
+43. Should a DLQ store PII payloads long-term?
+44. Which metric detects a poison loop, and which detects a quarantine backlog?
+45. Why might a `delivery_limit` message not necessarily have a broken payload?
+46. Does an empty queue prove all business effects completed?
 
-**Đáp án gợi ý:** (1) Message liên tục làm consumer lỗi và không thể xử lý theo contract hiện tại. (2) Lỗi transient. (3) Không. (4) Quarantine, sửa compatibility/producer/consumer trước replay. (5) Chiếm consumer slots, hot redelivery. (6) Retry trì hoãn thử lại, quarantine giữ điều tra. (7) Exchange. (8) Hoàn tất delivery. (9) Không. (10) Không ngay, requeue. (11) `(tag,multiple,requeue)`. (12) Tránh mất nghiệp vụ. (13) Redelivery, cần idempotency. (14) Cùng transaction. (15) Không, tag chỉ trong channel. (16) Dedupe, ACK. (17) Integrity quarantine. (18) Không, chỉ biết consumer reject. (19) Không, TTL hết hạn. (20) Không. (21) Không. (22) 4.0. (23) Có. (24) Không. (25) `x-acquired-count`. (26) Acquired assignment vs failed deliveries. (27) `basicReject(tag,true)` theo semantics 4.3. (28) `basicReject(tag,false)` với DLX đúng. (29) Drop/loss. (30) Có, 4.3+. (31) Không mặc định. (32) `reject-publish` cùng prerequisites. (33) Có. (34) Unroutable/dead letter có thể mất. (35) AutoAck xóa delivery. (36) Không. (37) Không: broker DLX vs app republish. (38) Không phù hợp, cần async delay/pause. (39) Broker quản lý lịch sử; app dùng counter riêng. (40) UNKNOWN, reconcile/retry idempotent. (41) Có. (42) Root cause còn, collisions, downstream overload. (43) Chỉ theo retention/bảo mật nghiêm ngặt. (44) Redelivery rate vs DLQ depth/oldest age. (45) Crash/prefetch có thể gây group requeue. (46) Không; có Unacked, outbox và lost/drop.
+**Suggested answers:** (1) A message that repeatedly causes consumer failures and cannot be processed under the current contract. (2) It is a transient error. (3) No. (4) Quarantine it and fix compatibility/producer/consumer before replay. (5) Occupies consumer slots and causes hot redelivery. (6) Retry queues delay re-attempts; quarantine holds messages for investigation. (7) An exchange. (8) Completes the delivery. (9) No. (10) Not immediately; it requeues. (11) `(tag,multiple,requeue)`. (12) Prevents losing business work. (13) Redelivery, requiring idempotency. (14) In the same transaction. (15) No, tags are channel-scoped. (16) Dedupe and ACK. (17) Integrity quarantine. (18) No, it only indicates consumer rejection. (19) No, TTL expired. (20) No. (21) No. (22) 4.0. (23) Yes. (24) No. (25) `x-acquired-count`. (26) Acquired assignments vs. failed deliveries. (27) `basicReject(tag,true)` under 4.3 semantics. (28) `basicReject(tag,false)` with a valid DLX. (29) Message drop/loss. (30) Yes, 4.3+. (31) Not by default. (32) `reject-publish` along with its prerequisites. (33) Yes. (34) Unroutable dead letters can be lost. (35) AutoAck deletes the delivery. (36) No. (37) No: broker DLX vs. app republish. (38) Unsuitable; requires async delay/pause. (39) The broker owns dead-letter history; apps should maintain their own counter. (40) UNKNOWN; reconcile/retry idempotently. (41) Yes. (42) Root cause persists, collisions occur, or downstream overloads. (43) Only under strict retention and security controls. (44) Redelivery rate vs. DLQ depth/oldest age. (45) Crashes/high prefetch can trigger group requeues. (46) No; there can still be Unacked items, outbox backlog, or dropped/lost messages.
 
-## 23. Tài liệu tham khảo
+## 23. References
 
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — poison message handling, `x-delivery-count`, `x-acquired-count`, delivery limit, delayed retry từ 4.3 và at-least-once dead-lettering.
-- [RabbitMQ — Quorum Queues 4.2](https://www.rabbitmq.com/docs/4.2/quorum-queues) — delivery-limit và semantics requeue trước thay đổi 4.3.
-- [RabbitMQ — 4.3 Release Highlights (23/04/2026)](https://www.rabbitmq.com/blog/2026/04/23/rabbitmq-4.3-release) — acquired/delivery counters và unlimited returns qua NACK.
-- [RabbitMQ — 4.0 Quorum Queue Features](https://www.rabbitmq.com/blog/2024/08/28/quorum-queues-in-4.0) — default delivery-limit 20 và lý do nên cấu hình DLX.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — `rejected`, `expired`, `maxlen`, `delivery_limit`, DLX policy/arguments, `x-death` và routing.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — consumer ACK/NACK/REJECT, redelivery, requeue loop, publisher confirms.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch) — Unacked in-flight limit và consumer capacity.
-- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength) — overflow và loss risk, không nhầm với poison.
-- [RabbitMQ — Time-To-Live and Expiration](https://www.rabbitmq.com/docs/ttl) — expiry không tự chứng minh poison.
-- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies) — `delivery-limit`/DLX và operator/regular policy precedence.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — poison message handling, `x-delivery-count`, `x-acquired-count`, delivery limit, delayed retry since 4.3, and at-least-once dead-lettering.
+- [RabbitMQ — Quorum Queues 4.2](https://www.rabbitmq.com/docs/4.2/quorum-queues) — delivery-limit and requeue semantics prior to 4.3 changes.
+- [RabbitMQ — 4.3 Release Highlights (2026-04-23)](https://www.rabbitmq.com/blog/2026/04/23/rabbitmq-4.3-release) — acquired/delivery counters and unlimited returns via NACK.
+- [RabbitMQ — 4.0 Quorum Queue Features](https://www.rabbitmq.com/blog/2024/08/28/quorum-queues-in-4.0) — default delivery-limit 20 and why a DLX should be configured.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — `rejected`, `expired`, `maxlen`, `delivery_limit`, DLX policy/arguments, `x-death`, and routing.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — consumer ACK/NACK/REJECT, redelivery, requeue loops, and publisher confirms.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch) — Unacked in-flight limits and consumer capacity.
+- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength) — overflow and loss risk, not to be confused with poison.
+- [RabbitMQ — Time-To-Live and Expiration](https://www.rabbitmq.com/docs/ttl) — expiry does not by itself prove poison.
+- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies) — `delivery-limit`/DLX and operator/regular policy precedence.
 - [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring) — queue metrics, incidents, broker alarms.
 - [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) — `basicGet`, delivery tags, ACK/NACK, queue/exchange declaration.
-- [Spring AMQP — Resilience and Recovery](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html) — bounded retry, stateful/stateless, `RejectAndDontRequeueRecoverer`, `RepublishMessageRecovererWithConfirms` và hồi phục.
-- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html) — `AmqpRejectAndDontRequeueException` và container error handling.
-- [Microservices.io — Idempotent Consumer](https://microservices.io/patterns/communication-style/idempotent-consumer.html) — atomic inbox dedupe khi redelivery/replay.
-- [Microservices.io — Transactional Outbox](https://microservices.io/patterns/data/transactional-outbox) — đảm bảo publisher không bỏ event khi broker outcome chưa chắc chắn.
+- [Spring AMQP — Resilience and Recovery](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html) — bounded retry, stateful/stateless, `RejectAndDontRequeueRecoverer`, `RepublishMessageRecovererWithConfirms`, and recovery.
+- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html) — `AmqpRejectAndDontRequeueException` and container error handling.
+- [Microservices.io — Idempotent Consumer](https://microservices.io/patterns/communication-style/idempotent-consumer.html) — atomic inbox dedupe during redelivery/replay.
+- [Microservices.io — Transactional Outbox](https://microservices.io/patterns/data/transactional-outbox) — ensuring publishers do not lose events when broker outcomes are uncertain.
 
-> **Ghi nhớ:** **Poison message cần cách ly và điều tra, không requeue nóng vô hạn.** Hãy tách lỗi permanent khỏi transient và unknown outcome; ACK sau commit, ghi inbox idempotent, reject permanent với `requeue=false` tới **quarantine DLX/DLQ có binding hợp lệ**, rồi giám sát `x-death`, error codes và oldest age. Trên quorum queue, **RabbitMQ 4.3 thay đổi cách tính `basicNack(requeue=true)` so với 4.0–4.2**, vì vậy không dựa mù quáng vào delivery-limit để dừng poison loop. Redrive chỉ sau khi sửa nguyên nhân, có publisher confirms, stable IDs, audit và kế hoạch xử lý duplicate.
-
-
-
-
-
-
-
-
-
+> **Takeaway:** **Poison messages must be quarantined and investigated, not hot-requeued infinitely.** Separate permanent errors from transient failures and unknown outcomes; ACK after commit, record an idempotent inbox entry, reject permanent failures with `requeue=false` to a **validly bound quarantine DLX/DLQ**, and monitor `x-death`, error codes, and oldest age. On quorum queues, **RabbitMQ 4.3 changes how `basicNack(requeue=true)` is counted compared to 4.0–4.2**, so never blindly rely on `delivery-limit` to stop a poison loop. Only redrive after fixing the root cause, with publisher confirms, stable IDs, auditing, and duplicate handling.

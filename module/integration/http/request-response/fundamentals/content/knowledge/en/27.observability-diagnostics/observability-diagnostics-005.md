@@ -1,23 +1,23 @@
-# Đọc chuỗi chuyển hướng và xác định nơi phát sinh phản hồi cuối
+# Reading Redirect Chains and Identifying Where the Final Response Originates
 
-Khi gọi `GET /account`, trình duyệt có thể kết thúc ở trang đăng nhập với mã `200 OK`. Nếu chỉ nhìn status cuối, ta dễ nghĩ API `/account` trả `200`; thực tế request ban đầu có thể trả `301`, request tiếp theo trả `302`, rồi **một máy chủ khác** mới trả `200`. Để chẩn đoán đúng, cần đọc toàn bộ **chuỗi HTTP redirect**, phân biệt **response của từng chặng**, **response cuối được client nhận** và **thành phần thực sự tạo ra response**.
+When calling `GET /account`, a browser may end up on a login page with status `200 OK`. Looking only at the final status makes it easy to think the `/account` API returned `200`; in reality, the initial request might have returned `301`, the next request `302`, and **a different server** returned `200`. To diagnose accurately, you must read the entire **HTTP redirect chain**, distinguishing **each hop's response**, **the final response received by the client**, and **the component that actually generated the response**.
 
-Bài thuộc chương **Quan sát và chẩn đoán** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Nội dung vận dụng URL, HTTP method, status code, header `Location`, body, kết nối và hành vi client để xác định chính xác một thao tác HTTP đã đi qua đâu, đổi hướng ra sao và vì sao trả về kết quả cuối cùng.
+This lesson belongs to the **Observability and Diagnostics** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. It applies URLs, HTTP methods, status codes, the `Location` header, bodies, connections, and client behavior to determine precisely where an HTTP operation traveled, how it was redirected, and why it produced the final result.
 
-## 1. Một redirect tạo ra request mới
+## 1. A Redirect Generates a New Request
 
-Redirect thường là phản hồi thuộc nhóm **3xx** kèm header `Location`, chỉ nơi client có thể gửi **request tiếp theo**. Client quyết định có đi theo hay không, trong phạm vi chính sách của trình duyệt/thư viện. Vì vậy:
+A redirect is typically a **3xx** response accompanied by a `Location` header, indicating where the client may send the **next request**. The client decides whether to follow it, within browser or library policies. Therefore:
 
-- Request A gửi đến URL ban đầu; server hoặc trung gian trả response A (`301`, `302`, `307`, `308`, ...).
-- Nếu client đi theo `Location`, nó phát ra **request B riêng**. URL, method, header, cookie và đôi khi body của B có thể khác A.
-- Response B lại có thể redirect sang request C. **Response cuối** là response mà client dừng tại đó, không nhất thiết đến từ host ban đầu và không nhất thiết mang status `200`.
+- Request A goes to the initial URL; the server or an intermediary returns response A (`301`, `302`, `307`, `308`, ...).
+- If the client follows `Location`, it issues a **separate request B**. The URL, method, headers, cookies, and sometimes body of B may differ from A.
+- Response B may in turn redirect to request C. The **final response** is the response where the client stops, which does not necessarily come from the original host and does not necessarily carry status `200`.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant E as Edge / proxy của app
-    participant A as Ứng dụng
-    participant I as Dịch vụ định danh
+    participant B as Browser
+    participant E as App edge / proxy
+    participant A as Application
+    participant I as Identity service
     B->>E: GET http://app.example.test/account
     E-->>B: 301 Location: https://app.example.test/account
     B->>E: GET https://app.example.test/account
@@ -28,27 +28,27 @@ sequenceDiagram
     I-->>B: 200 Content-Type: text/html
 ```
 
-Trong ví dụ, thao tác **bắt đầu** ở `app.example.test/account`, nhưng **địa chỉ hiệu lực cuối** ở `id.example.test/signin`; mã `200` mô tả trang đăng nhập. Cả ba response đều quan trọng khi điều tra. Các hostname `example.test` trong bài chỉ là dữ liệu minh họa.
+In this example, the operation **starts** at `app.example.test/account`, but the **final effective URL** is `id.example.test/signin`; the `200` status describes the login page. All three responses matter during an investigation. The `example.test` hostnames in this lesson are illustrative data only.
 
-**Phân biệt hai câu hỏi:** “Response cuối được gửi từ URL/hop nào đến client?” có thể thấy trên Network; “thành phần nào **tạo ra nội dung** response cuối?” có thể đòi hỏi log, cache metadata hoặc distributed tracing. Một CDN có thể trả lại bản sao đã cache; proxy có thể chuyển tiếp response từ origin. Hostname hoặc header `Server` đơn lẻ chưa đủ để khẳng định nguồn tạo.
+**Distinguish two questions:** "Which URL/hop sent the final response to the client?" can be seen in Network; "Which component **generated the content** of the final response?" may require logs, cache metadata, or distributed tracing. A CDN can serve a cached copy; a proxy can forward a response from the origin. A hostname or `Server` header alone is not enough to prove the content's origin.
 
-## 2. Hiểu status, `Location` và thay đổi method
+## 2. Understanding Status Codes, `Location`, and Method Changes
 
-Không phải mọi mã 3xx đều có nghĩa “trình duyệt phải tự động truy cập URL mới”. Các mã thường gặp:
+Not every 3xx code means "the browser must automatically visit a new URL." Common codes include:
 
-| Status | Ý nghĩa chính | Hành vi method cần chú ý |
+| Status | Primary meaning | Method behavior to watch |
 |---|---|---|
-| `301 Moved Permanently` | Tài nguyên đã chuyển lâu dài; client hoặc cache có thể ghi nhớ redirect | Với `POST`, một số user agent lịch sử và trình duyệt đổi sang `GET`; không giả định body được giữ |
-| `302 Found` | Đang ở vị trí khác, thường tạm thời | Với `POST`, trình duyệt thường chuyển thành `GET`; phải kiểm tra client thực tế |
-| `303 See Other` | Truy cập một URI khác để xem kết quả, thường sau thao tác tạo/cập nhật | Request tiếp theo là `GET` (trừ trường hợp `HEAD` có thể giữ `HEAD`); body `POST` không được phát lại |
-| `307 Temporary Redirect` | Tạm chuyển địa chỉ, **giữ method và body** | `POST` tiếp tục là `POST`, không tự động biến thành `GET` |
-| `308 Permanent Redirect` | Chuyển lâu dài, **giữ method và body** | Giữ method và body khi client đi theo |
-| `300 Multiple Choices` | Có nhiều đại diện/lựa chọn | Có thể cung cấp các lựa chọn; không mặc định là redirect tự động duy nhất |
-| `304 Not Modified` | Tái xác nhận cache: dùng bản đã lưu khi phù hợp | **Không phải** chặng điều hướng sang URL khác |
+| `301 Moved Permanently` | Resource moved permanently; clients or caches may remember the redirect | For `POST`, some historical user agents and browsers switch to `GET`; do not assume the body is preserved |
+| `302 Found` | Temporarily at a different location | For `POST`, browsers typically switch to `GET`; verify actual client behavior |
+| `303 See Other` | Retrieve another URI to view the result, often after creation/update | Next request is `GET` (except `HEAD` may remain `HEAD`); `POST` body is not replayed |
+| `307 Temporary Redirect` | Temporary move, **preserving method and body** | `POST` stays `POST`, not automatically converted to `GET` |
+| `308 Permanent Redirect` | Permanent move, **preserving method and body** | Preserves method and body when the client follows |
+| `300 Multiple Choices` | Multiple representations/choices exist | May provide options; do not assume a single automatic redirect |
+| `304 Not Modified` | Cache revalidation: use the stored copy when appropriate | **Not** a navigation hop to another URL |
 
-Ngoài ra, `201 Created` có thể chứa `Location` chỉ URI của tài nguyên mới **nhưng không phải redirect**. Khi đọc chuỗi, hãy dựa đồng thời vào **status + `Location` + hành vi client**, thay vì chỉ thấy header `Location` rồi tự suy ra đã đổi hướng.
+Additionally, `201 Created` may include a `Location` pointing to the new resource URI **without being a redirect**. When reading a chain, rely on **status + `Location` + client behavior** together, rather than seeing a `Location` header and assuming redirection.
 
-### Đọc `Location` theo URL của response vừa nhận
+### Resolving `Location` Relative to the Current Response's URL
 
 ```http
 GET /users/me?lang=vi HTTP/1.1
@@ -59,53 +59,53 @@ Location: /login?next=%2Fusers%2Fme
 Content-Length: 0
 ```
 
-Với request ban đầu đến `https://api.example.test/users/me?lang=vi`, `Location: /login?next=%2Fusers%2Fme` là **URL tương đối**. Client phân giải nó thành `https://api.example.test/login?next=%2Fusers%2Fme`. Không được đoán rằng redirect vẫn giữ query `lang=vi`: URL mới phụ thuộc chính xác giá trị `Location`. Nếu `Location` là URL tuyệt đối như `https://id.example.test/signin`, host mới có thể khác.
+Given an initial request to `https://api.example.test/users/me?lang=vi`, `Location: /login?next=%2Fusers%2Fme` is a **relative URL**. The client resolves it to `https://api.example.test/login?next=%2Fusers%2Fme`. Do not assume the redirect preserves the `lang=vi` query parameter: the new URL depends strictly on the `Location` value. If `Location` is an absolute URL like `https://id.example.test/signin`, the new host can differ.
 
-Một response redirect vẫn là response HTTP bình thường, có status line, headers, có thể có body giải thích và có thể bị cache theo quy tắc riêng. Nhưng body của chặng redirect **không phải** body của response cuối nếu client tiếp tục đi theo.
+A redirect response is still a normal HTTP response with a status line, headers, possibly an explanatory body, and its own caching rules. However, an intermediate redirect body is **not** the final response body if the client follows the redirect.
 
-## 3. Đọc một chuỗi cụ thể: từ `/account` đến trang đăng nhập
+## 3. Reading a Concrete Chain: From `/account` to the Login Page
 
-Giả sử trình duyệt điều hướng toàn trang với `GET http://app.example.test/account` (không phải `fetch`):
+Suppose the browser performs a full-page navigation with `GET http://app.example.test/account` (not `fetch`):
 
-| Chặng | URL request | Method | Response | `Location` hoặc kết quả | Giả thiết về thành phần |
+| Hop | Request URL | Method | Response | `Location` or outcome | Component hypothesis |
 |---:|---|---|---|---|---|
-| 1 | `http://app.example.test/account` | `GET` | `301` | `https://app.example.test/account` | Edge nâng cấp HTTP lên HTTPS |
-| 2 | `https://app.example.test/account` | `GET` | `302` | `https://id.example.test/signin?next=%2Faccount` | Middleware xác thực yêu cầu đăng nhập |
-| 3 | `https://id.example.test/signin?next=%2Faccount` | `GET` | `200` | `Content-Type: text/html`; body là trang đăng nhập | Dịch vụ định danh trả trang HTML |
+| 1 | `http://app.example.test/account` | `GET` | `301` | `https://app.example.test/account` | Edge upgrades HTTP to HTTPS |
+| 2 | `https://app.example.test/account` | `GET` | `302` | `https://id.example.test/signin?next=%2Faccount` | Auth middleware requires sign-in |
+| 3 | `https://id.example.test/signin?next=%2Faccount` | `GET` | `200` | `Content-Type: text/html`; body is the sign-in page | Identity service returns HTML page |
 
-Đây là **ba HTTP request** và **ba response**. Mã `200` ở chặng 3 không chứng minh `/account` hoạt động đúng về mặt nghiệp vụ: người dùng chưa đăng nhập, nên ứng dụng dẫn tới trang đăng nhập. Nếu ứng dụng mong đợi JSON của `/account`, phải kiểm tra cả URL cuối và `Content-Type`, không chỉ status.
+This involves **three HTTP requests** and **three responses**. The `200` at hop 3 does not prove `/account` succeeded functionally: the user is unauthenticated, so the application directed them to the login page. If the caller expected JSON from `/account`, check both the final URL and `Content-Type`, not just the status.
 
-Trong ví dụ, vị trí được xác nhận từ request/response là:
+In the example, what is confirmed from the requests/responses is:
 
-- **URL bắt đầu:** `http://app.example.test/account`.
-- **Chặng redirect:** response `301` và `302` là **hai kết quả riêng**; mỗi `Location` cho biết hướng đi tiếp.
-- **URL hiệu lực cuối:** `https://id.example.test/signin?next=%2Faccount`.
-- **Response cuối:** `200`, `text/html`; body thuộc trang đăng nhập.
-- **Thành phần tạo response cuối:** *giả thuyết* là dịch vụ định danh. Muốn khẳng định, đối chiếu gateway/IdP log, trạng thái cache và request ID đúng chặng 3.
+- **Starting URL:** `http://app.example.test/account`.
+- **Redirect hops:** the `301` and `302` responses are **two separate outcomes**; each `Location` specifies where to go next.
+- **Final effective URL:** `https://id.example.test/signin?next=%2Faccount`.
+- **Final response:** `200`, `text/html`; body belongs to the login page.
+- **Component generating final response:** *hypothesis* is the identity service. To confirm, check gateway/IdP logs, cache state, and the exact request ID for hop 3.
 
-Nếu hop 3 thực ra được CDN trả từ cache HIT, nơi **phục vụ response cho lần truy cập này** là cache, dù nội dung có thể đã được origin tạo trước đó. Khi điều tra, cần ghi rõ đang hỏi “nơi phục vụ” hay “nơi tạo nguyên bản”.
+If hop 3 was actually served by a CDN from cache HIT, the place that **served the response for this visit** is the cache, even though the content was originally generated by the origin earlier. During an investigation, state clearly whether you are asking "where it was served from" or "where it was originally generated."
 
-## 4. Đọc redirect bằng Developer Tools
+## 4. Inspecting Redirects with Developer Tools
 
-Với browser, mở **Developer Tools → Network** trước khi tái hiện lỗi, bật **Preserve log** để giữ request qua các lần điều hướng, rồi thực hiện lại thao tác. Nếu đang phân tích ảnh hưởng cache, có thể thử thêm một lượt với **Disable cache** trong DevTools và ghi lại điều kiện này; không trộn hai lượt đo.
+In a browser, open **Developer Tools → Network** before reproducing the issue, enable **Preserve log** so requests are kept across navigations, and then trigger the action. If analyzing cache effects, you can run another pass with **Disable cache** enabled in DevTools and record that condition; do not mix the two runs.
 
-Đọc theo thứ tự thời gian:
+Read in chronological order:
 
-1. **Tìm request gốc:** đối chiếu tên host, path, query, method và thời điểm phát sinh. Chú ý request do click, JavaScript, iframe hoặc preflight có thể xen kẽ.
-2. **Mở từng response 3xx:** xem **Status Code**, **Request URL**, **Location** trong Response Headers; tìm request tiếp theo thực sự có được gửi không.
-3. **Dựng chuỗi:** lấy URL đích sau khi phân giải `Location`, đối chiếu method tiếp theo, origin/host, Initiator và quan hệ điều hướng. Không ghép nhầm các request cùng tên phát sinh độc lập.
-4. **Mở chặng cuối:** đọc **Request URL**, status, `Content-Type`, Response/Preview, kích thước body, Timing; kiểm tra chặng cuối có phải trang đăng nhập, HTML lỗi, JSON mong đợi hay response từ cache/service worker.
-5. **Kiểm tra mỗi hop đã đi đâu:** xem Remote Address nếu công cụ cung cấp, protocol (`h2`, `h3`, ...), cache/timing và header nhận dạng. Các thông tin này là manh mối, không phải bằng chứng độc lập về origin sinh nội dung.
+1. **Find the initial request:** match the hostname, path, query, method, and trigger timestamp. Watch out for interleaved requests from clicks, JavaScript, iframes, or preflights.
+2. **Open each 3xx response:** inspect **Status Code**, **Request URL**, and **Location** in Response Headers; verify whether the next request was actually sent.
+3. **Reconstruct the chain:** take the resolved target URL from `Location`, match the subsequent method, origin/host, Initiator, and navigation relationship. Do not mistakenly link independent requests with the same name.
+4. **Open the final hop:** read **Request URL**, status, `Content-Type`, Response/Preview, body size, and Timing; check whether the final hop is a login page, HTML error, expected JSON, or a response from cache/service worker.
+5. **Check where each hop went:** look at Remote Address if the tool exposes it, protocol (`h2`, `h3`, ...), cache/timing, and identifying headers. These are clues, not standalone proof of which origin generated the body.
 
-Một số DevTools gộp redirect vào giao diện timing hoặc hiển thị status cuối nổi bật hơn; khi đó cần mở chi tiết **Redirects**, **Headers** hoặc xuất HAR để xem các chặng. HAR có thể chứa cookie, token, query nhạy cảm: xóa/ẩn dữ liệu trước khi chia sẻ.
+Some DevTools fold redirects into timing views or highlight the final status more prominently; in that case, open **Redirects**, **Headers**, or export a HAR to inspect each hop. HAR files can contain cookies, tokens, and sensitive query strings: redact/remove sensitive data before sharing.
 
-**Phân biệt redirect thực và redirect nội bộ của browser:** Ví dụ Chromium có thể hiện `307 Internal Redirect` do HSTS/HTTPS upgrade. Loại này có thể do trình duyệt xử lý **trước khi phát request ra mạng**, nên không tương đương response `307` do server gửi. Kiểm tra `Non-Authoritative-Reason` (nếu có), thông tin connection/remote address và log edge để tránh đổ lỗi nhầm cho máy chủ.
+**Distinguish real redirects from browser-internal redirects:** Chromium, for example, may display `307 Internal Redirect` due to HSTS/HTTPS upgrades. This can be handled by the browser **before sending a request over the network**, so it is not equivalent to a server-sent `307`. Check `Non-Authoritative-Reason` (if present), connection/remote address info, and edge logs to avoid blaming the server by mistake.
 
-## 5. Kiểm tra bằng `curl`: theo một chặng và theo toàn chuỗi
+## 5. Inspecting with `curl`: Single Hop vs. Full Chain
 
-Lệnh bên dưới minh họa theo cú pháp shell kiểu Linux/macOS. Với Windows PowerShell, dùng `curl.exe` (thay vì alias `curl` ở các phiên bản cũ) và chỉnh ký tự xuống dòng theo cú pháp PowerShell. Thay URL ví dụ bằng endpoint thực tế được phép thử.
+The commands below illustrate Linux/macOS-style shell syntax. On Windows PowerShell, use `curl.exe` (instead of the legacy `curl` alias) and adjust line continuations for PowerShell syntax. Replace the example URLs with actual endpoints you are authorized to test.
 
-**Bước A — không tự động đi theo redirect** để nhìn đúng response đầu tiên:
+**Step A — do not follow redirects automatically** so you see the exact first response:
 
 ```bash
 curl -sS -D - -o /dev/null \
@@ -113,9 +113,9 @@ curl -sS -D - -o /dev/null \
   'http://app.example.test/account'
 ```
 
-Nếu gặp `301`, các Response Headers in ra sẽ có thể chứa `Location: https://app.example.test/account`; `redirect_url` là URL `curl` xác định cho bước tiếp theo. Không phải mọi response 3xx đều có URL đích hợp lệ.
+If you get a `301`, the printed Response Headers may contain `Location: https://app.example.test/account`; `redirect_url` is the URL `curl` resolves for the next step. Not every 3xx response has a valid target URL.
 
-**Bước B — tự động đi theo tối đa 10 chặng** và in mọi tập response headers:
+**Step B — automatically follow up to 10 hops** and print every set of response headers:
 
 ```bash
 curl -sS -L --max-redirs 10 -D - -o /dev/null \
@@ -123,39 +123,39 @@ curl -sS -L --max-redirs 10 -D - -o /dev/null \
   'http://app.example.test/account'
 ```
 
-- `-L` cho phép đi theo redirect; `--max-redirs 10` giới hạn số lần để tránh vòng lặp kéo dài.
-- `-D -` in **headers của các response đi qua**, theo thứ tự. Mỗi nhóm status line + headers ứng với một response. `-o /dev/null` bỏ nội dung body khi chỉ cần kiểm tra headers.
-- `%{http_code}` là **status cuối mà curl nhận**; `%{url_effective}` là **URL hiệu lực cuối**; `%{num_redirects}` là số redirect đã theo.
-- `%{time_redirect}` đo thời gian dành cho các bước redirect trước transfer cuối; `%{time_total}` đo tổng thời gian transfer (bao gồm redirect). **Không cộng** hai số này với nhau.
+- `-L` enables following redirects; `--max-redirs 10` caps hops to avoid long loops.
+- `-D -` prints **headers of the responses traversed**, in order. Each status line + headers block corresponds to one response. `-o /dev/null` discards body content when only inspecting headers.
+- `%{http_code}` is the **final status received by curl**; `%{url_effective}` is the **final effective URL**; `%{num_redirects}` is the number of redirects followed.
+- `%{time_redirect}` measures time spent in redirect steps before the final transfer; `%{time_total}` measures total transfer time (including redirects). **Do not add** these two numbers together.
 
-Nếu muốn thấy method gửi ở mỗi hop, chạy với `-v` và xem các dòng request (ví dụ `> GET /... HTTP/...`) cùng headers response; chỉ dùng trong môi trường được phép và che token/cookie trước khi chia sẻ log. Khi test POST, tránh ép `-X POST` một cách không cần thiết: `-X` thay chuỗi method gửi đi và có thể làm kết quả khi kết hợp `-L` khác mong đợi. Dùng `--data` để mô tả request POST tự nhiên, rồi kiểm tra hành vi redirect thực tế.
+To see the method sent at each hop, run with `-v` and inspect request lines (such as `> GET /... HTTP/...`) alongside response headers; only use in authorized environments and mask tokens/cookies before sharing logs. When testing POST, avoid forcing `-X POST` unnecessarily: `-X` overrides the outgoing method string and can make `-L` behave unexpectedly. Use `--data` to express a natural POST request, then observe actual redirect behavior.
 
-**Không dùng `curl -I` làm đại diện mặc định cho GET.** `-I` gửi `HEAD`; ứng dụng có thể trả status/header/redirect khác GET. Nếu cần kiểm tra hành trình của GET, dùng GET và bỏ body bằng `-o /dev/null` như trên.
+**Do not use `curl -I` as a default stand-in for GET.** `-I` sends `HEAD`; an application may return a different status, headers, or redirect than for GET. If you want to trace a GET journey, send GET and discard the body with `-o /dev/null` as shown above.
 
-Trong trường hợp redirect loop hoặc quá giới hạn, `curl` có thể dừng với lỗi **too many redirects**. Khi đó **không có response cuối thành công**: phải đọc các chặng đã nhận và tìm URL/status lặp lại. Redirect cũng có thể dừng ở `3xx` nếu thiếu `Location`, client không hỗ trợ hoặc chính sách ngăn đi theo.
+In a redirect loop or limit exceeded case, `curl` may stop with a **too many redirects** error. In that case there is **no successful final response**: inspect the hops received and look for repeating URLs/statuses. Redirects can also stop at `3xx` if `Location` is missing, the client does not support following, or policy prevents it.
 
-## 6. Xác định response cuối do ai tạo
+## 6. Identifying Who Generated the Final Response
 
-Một hệ thống có thể có trình duyệt/service worker, CDN, WAF, load balancer, reverse proxy, API gateway, dịch vụ ứng dụng và identity provider. Các thành phần này đều có thể sinh response hoặc chỉ **chuyển tiếp** response do nơi khác tạo.
+A system may include a browser/service worker, CDN, WAF, load balancer, reverse proxy, API gateway, application service, and identity provider. Any of these components can generate a response directly or merely **forward** a response generated elsewhere.
 
-| Bằng chứng quan sát | Có thể giúp biết gì? | Giới hạn |
+| Observed evidence | What can it help reveal? | Limitations |
 |---|---|---|
-| Request URL và `Location` của từng hop | Client đã/được chỉ định đi tới hostname, path nào | Hostname có thể trỏ tới proxy/CDN; không nhận diện process tạo body |
-| Status, `Content-Type`, response body | Phân biệt login HTML, JSON, trang lỗi hoặc redirect | Cùng `200` có thể mang nội dung sai kỳ vọng |
-| `Age`, `Cache-Status`, `Via`, `X-Cache` (nếu có) | Gợi ý cache HIT/MISS, đường đi qua các trung gian | Không phải nơi nào cũng gửi; header có thể bị sửa/ẩn và `X-Cache` là header riêng |
-| `Server`, `X-Request-ID`, `traceparent`, `Server-Timing` | Gợi ý stack xử lý, đầu mối tra log hoặc phân rã thời gian | `Server` có thể phản ánh proxy; request ID/trace chỉ có giá trị khi backend có log tương ứng |
-| Gateway log: `upstream_status`, `upstream_time`, `cache_status` | Phân biệt gateway trả trực tiếp, lấy cache hay nhận response từ upstream | Tên và cách đo field phụ thuộc gateway; cần xem cấu hình thực tế |
-| Origin/IdP log và tracing của đúng request | Có thể xác nhận handler nào tạo status/body, request có tới origin không | Log có thể bị sampling, thiếu nhánh hoặc khác ID giữa các hop |
+| Request URL and `Location` at each hop | Which hostname and path the client went/was directed to | Hostname may point to a proxy/CDN; does not identify the process generating the body |
+| Status, `Content-Type`, response body | Distinguishes login HTML, JSON, error page, or redirect | The same `200` can carry unexpected content |
+| `Age`, `Cache-Status`, `Via`, `X-Cache` (if present) | Suggests cache HIT/MISS and intermediary traversal | Not always sent; headers can be modified/hidden, and `X-Cache` is non-standard |
+| `Server`, `X-Request-ID`, `traceparent`, `Server-Timing` | Hints at stack, log lookup keys, or timing breakdown | `Server` may reflect a proxy; request ID/trace only helps if backends have matching logs |
+| Gateway log: `upstream_status`, `upstream_time`, `cache_status` | Distinguishes direct gateway response, cache hit, or upstream response | Field names and measurement scope depend on gateway; check actual config |
+| Origin/IdP logs and traces for the exact request | Can confirm which handler produced status/body and whether request reached origin | Logs may be sampled, missing branches, or use different IDs across hops |
 
-Đối chiếu có hệ thống:
+Systematic cross-referencing:
 
-1. **Với mỗi chặng**, ghi `timestamp`, host/path, method, status, `Location`, ID phía edge và ID phía upstream (nếu có).
-2. **Tra edge/gateway log của đúng chặng:** nếu `301` được phát ngay tại edge và không có upstream tương ứng, khả năng cao edge tạo redirect. Nếu edge ghi upstream `302`, truy tới service sinh `302`.
-3. **Tra chặng cuối riêng:** nếu gateway chặng cuối báo cache HIT, nó phục vụ body từ cache; nếu MISS rồi nhận upstream `200`, truy origin để xác nhận thành phần đã tạo nội dung.
-4. **Xem trace quan hệ cha–con** trong từng HTTP request và xác thực với log. Các request sau redirect là request mới; browser hoặc `curl` **không bảo đảm tự giữ cùng một trace ID qua mọi redirect**.
-5. **Kết luận với mức bằng chứng rõ ràng:** “client nhận `200` từ URL X”, “edge phục vụ từ cache” hay “handler Y tại origin tạo response” là ba nhận định khác nhau, mỗi nhận định cần dữ liệu tương ứng.
+1. **For each hop**, record `timestamp`, host/path, method, status, `Location`, edge ID, and upstream ID (if any).
+2. **Look up the edge/gateway log for that exact hop:** if `301` was emitted at the edge with no corresponding upstream call, the edge likely generated the redirect. If the edge logs upstream `302`, trace into the service that emitted `302`.
+3. **Inspect the final hop separately:** if the gateway at the final hop reports cache HIT, it served the body from cache; if MISS followed by upstream `200`, check the origin to confirm which component generated the content.
+4. **Inspect parent–child trace relationships** within each HTTP request and verify against logs. Post-redirect requests are new HTTP requests; browsers or `curl` **do not automatically preserve the same trace ID across redirects**.
+5. **State conclusions with an explicit evidence level:** "the client received `200` from URL X," "the edge served from cache," or "handler Y at the origin generated the response" are three distinct claims, each requiring corresponding data.
 
-Ví dụ log giả định:
+Example hypothetical logs:
 
 ```text
 edge  request=e1 host=app.example.test path=/account scheme=http
@@ -171,71 +171,71 @@ edge  request=e3 host=id.example.test path=/signin
 idp   request=i3 route=/signin status=200 content_type=text/html
 ```
 
-Từ log **nếu đáng tin cậy và đúng thời điểm**, có thể kết luận edge sinh chặng 1; ứng dụng sinh redirect chặng 2 và edge chuyển tiếp; dịch vụ định danh sinh HTML chặng 3, sau đó edge chuyển tới client. Không lấy việc có `Server: nginx` trong response để thay thế bằng chứng này.
+From these logs—**if reliable and aligned in time**—we can conclude the edge generated hop 1; the application generated the hop 2 redirect and the edge forwarded it; and the identity service generated the HTML at hop 3, which the edge forwarded to the client. Do not treat `Server: nginx` in a response as a substitute for this evidence.
 
-## 7. Phân tích thời gian và lỗi trong chuỗi
+## 7. Analyzing Latency and Failures Across the Chain
 
-Đừng chỉ nhìn thời gian của response cuối. Mỗi request sau redirect có DNS/kết nối, gửi request, chờ response và tải body riêng; kết nối có thể được tái sử dụng nếu phù hợp. Chuyển sang host khác có thể đòi DNS/TLS mới. Từ một thao tác duy nhất, có thể phát sinh nhiều round-trip.
+Do not look only at the timing of the final response. Each post-redirect request has its own DNS/connection setup, request send, response wait, and body download; connections may be reused when eligible. Switching to a different host may require fresh DNS/TLS. A single user action can trigger multiple round-trips.
 
-Giả sử:
+Suppose:
 
-| Chặng | Status | Thời gian client đo |
+| Hop | Status | Client-measured time |
 |---:|---:|---:|
 | 1: HTTP → HTTPS | `301` | 110 ms |
 | 2: App → IdP | `302` | 240 ms |
-| 3: Trang IdP | `200` | 490 ms |
-| **Tổng các request nối tiếp** | | **840 ms** |
+| 3: IdP page | `200` | 490 ms |
+| **Total across sequential requests** | | **840 ms** |
 
-Nếu công cụ báo **840 ms** cho cả hành trình và **490 ms** cho chặng cuối, chênh lệch **350 ms** đến từ hai chặng trước theo phép đo minh họa. Không được quy toàn bộ 350 ms cho mạng: các chặng còn chứa xử lý edge/app và có thể có hàng đợi. Trên waterfall, tìm cụ thể redirect nào có TTFB lớn và đối chiếu `Server-Timing` hoặc upstream log; phân biệt `time_redirect` với `time_total` khi đọc `curl`.
+If a tool reports **840 ms** for the whole journey and **490 ms** for the final hop, the **350 ms** difference comes from the two prior hops in this illustrative measurement. Do not attribute all 350 ms to the network: those hops also include edge/app processing and potential queueing. In the waterfall, find which specific redirect had high TTFB and check `Server-Timing` or upstream logs; distinguish `time_redirect` from `time_total` when reading `curl`.
 
-Các trường hợp thường gây nhầm:
+Common confusing cases:
 
-- **Redirect loop:** A → B → A hoặc URL thay đổi liên tục do cookie/path/scheme; browser báo quá nhiều redirect. Xem chính xác `Location` và `Set-Cookie` theo từng lượt.
-- **Phản hồi cuối không mong đợi:** client mong JSON nhưng nhận `200 text/html` vì trang login, captive portal hoặc lớp trung gian; đối chiếu final URL và body trước khi debug JSON parser.
-- **Status cuối là lỗi:** chuỗi `301 → 302 → 404`, `302 → 500` hoặc timeout không trở thành thành công vì có redirect trước đó. Ghi rõ lỗi xảy ra ở hop nào.
-- **Auth/cookie khi đổi origin:** cookie chịu ràng buộc domain, path, `Secure`, `SameSite`; credential/header nhạy cảm có thể không được chuyển sang host khác. Đừng suy ra mọi hop dùng chung phiên đăng nhập.
-- **CORS và `fetch`:** điều hướng trang (navigation) khác request JavaScript. `fetch` thường tự theo redirect, nhưng khi đi sang origin khác, CORS có thể khiến JavaScript không đọc được kết quả; browser có thể báo lỗi thay vì cung cấp body final. `response.url` và `response.redirected` chỉ hữu ích nếu response truy cập được theo chính sách; với `redirect: 'manual'`, một số redirect được che bằng `opaqueredirect`.
-- **Cache hoặc redirect cũ:** `301`/`308` có thể được lưu cache; lượt sau không nhất thiết tới origin. Thử cả cấu hình cache thích hợp rồi ghi chú khác biệt.
-- **HSTS/HTTPS upgrade nội bộ:** một `307 Internal Redirect` nhìn thấy trong DevTools có thể không phải response thực của server, vì vậy phải phân biệt với `307 Temporary Redirect` nhận trên mạng.
-- **Rò rỉ dữ liệu nhạy cảm:** URL trong `Location`, query và log redirect có thể chứa token/ID; kiểm soát dữ liệu được ghi hoặc chia sẻ. Không thử cách “sửa” redirect bằng cách chuyển tiếp cookie hoặc Authorization sang host không tin cậy.
+- **Redirect loop:** A → B → A or URL keeps mutating due to cookie/path/scheme mismatches; the browser reports too many redirects. Inspect exact `Location` and `Set-Cookie` headers at each turn.
+- **Unexpected final response:** client expects JSON but receives `200 text/html` from a login page, captive portal, or intermediary; inspect the final URL and body before debugging the JSON parser.
+- **Final status is an error:** chains like `301 → 302 → 404`, `302 → 500`, or a timeout do not count as success just because earlier hops redirected. Record which hop failed.
+- **Auth/cookies across origins:** cookies are scoped by domain, path, `Secure`, and `SameSite`; credentials/sensitive headers may not be forwarded to another host. Do not assume every hop shares the same login session.
+- **CORS and `fetch`:** page navigation differs from JavaScript requests. `fetch` normally follows redirects automatically, but when crossing origins, CORS may block JavaScript from reading the result; the browser may throw an error instead of exposing the final body. `response.url` and `response.redirected` are only useful when the response is accessible under policy; with `redirect: 'manual'`, some redirects are masked as `opaqueredirect`.
+- **Cached or stale redirects:** `301`/`308` may be cached; subsequent visits might not hit the origin. Test with appropriate cache settings and document the difference.
+- **Internal HSTS/HTTPS upgrades:** a `307 Internal Redirect` seen in DevTools may not be an actual server response, so distinguish it from a network-received `307 Temporary Redirect`.
+- **Sensitive data exposure:** URLs in `Location`, query parameters, and redirect logs can contain tokens/IDs; control what is logged or shared. Never attempt to "fix" a redirect by forwarding cookies or Authorization headers to an untrusted host.
 
-## 8. Checklist khi sự cố xảy ra
+## 8. Incident Checklist
 
-Khi nhận báo cáo “API trả `200` nhưng vẫn bị chuyển trang”, “`POST` bị mất body sau redirect” hoặc “request đột nhiên chậm”, hãy hoàn thành bảng điều tra tối thiểu:
+When investigating reports like "API returns `200` yet redirects," "`POST` loses its body after redirect," or "request suddenly became slow," complete this minimal investigation table:
 
-| Cần ghi | Câu hỏi phải trả lời |
+| Item to record | Questions to answer |
 |---|---|
-| Request gốc | Ai kích hoạt, URL/method/header/body nào, có cache hoặc service worker không? |
-| Từng chặng 3xx | Status nào, `Location` nguyên văn là gì, URL đã phân giải ra sao, method tiếp theo là gì? |
-| Response cuối | URL hiệu lực, status, `Content-Type`, body/error là gì, client có thật sự nhận/đọc được không? |
-| Nguồn response | Hop nào gửi tới client? Cache, proxy hay origin nào tạo nội dung? Bằng chứng từ log/trace nào? |
-| Thời gian | Mỗi hop mất bao lâu, TTFB ở đâu cao, các redirect đóng góp bao nhiêu vào tổng? |
-| Chính sách client | Có giới hạn redirect, thay đổi method, cookie, CORS, HSTS hoặc chặn host khác không? |
+| Initial request | What triggered it, what URL/method/headers/body, was cache or a service worker involved? |
+| Each 3xx hop | Which status, verbatim `Location`, how the URL resolved, and what method followed? |
+| Final response | Effective URL, status, `Content-Type`, body/error, did the client actually receive/read it? |
+| Response source | Which hop sent it to the client? Did cache, proxy, or origin generate the content? From which log/trace evidence? |
+| Timing | How long did each hop take, where was TTFB high, how much did redirects add to the total? |
+| Client policy | Were there redirect limits, method changes, cookie/CORS/HSTS rules, or cross-host blocks? |
 
-Một cách mô tả kết luận có thể kiểm chứng:
+An example verifiable conclusion:
 
-> “Lần điều hướng `GET /account` tạo ba request. Edge phát `301` sang HTTPS; ứng dụng phát `302` sang IdP vì chưa đăng nhập. Request cuối `GET /signin` nhận `200 text/html` từ IdP qua edge, được xác nhận bằng upstream log. Phần login trả về đúng HTTP status nhưng không phải JSON của `/account`.”
+> "Navigating to `GET /account` produced three requests. The edge issued `301` to HTTPS; the application issued `302` to the IdP because the user was unauthenticated. The final request `GET /signin` received `200 text/html` from the IdP via the edge, confirmed by upstream logs. The login page returned an HTTP success status, not JSON for `/account`."
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Tình huống 1.** Browser gọi `POST /orders`, nhận `303 See Other` và `Location: /orders/123`. Request tiếp theo thường dùng method nào? Có phát lại body POST không?
+**Scenario 1.** A browser sends `POST /orders` and receives `303 See Other` with `Location: /orders/123`. What method will the next request normally use? Will the POST body be replayed?
 
-**Đáp án:** Client đi theo bằng `GET /orders/123` (trường hợp gốc là POST), không phát lại body POST. Đây là mẫu Post/Redirect/Get.
+**Answer:** The client follows with `GET /orders/123` (when the original was POST) and does not replay the POST body. This is the Post/Redirect/Get pattern.
 
-**Tình huống 2.** `POST /upload` nhận `307 Temporary Redirect` với `Location: https://uploads.example.test/upload`. Có thể tự suy ra client sẽ gửi `GET` không?
+**Scenario 2.** `POST /upload` receives `307 Temporary Redirect` with `Location: https://uploads.example.test/upload`. Can we assume the client will send `GET`?
 
-**Đáp án:** Không. `307` giữ method và body nếu client thực hiện redirect. Cần kiểm tra policy client, việc body có thể phát lại hay không và không vô tình gửi dữ liệu nhạy cảm đến host không mong muốn.
+**Answer:** No. `307` preserves both method and body if the client follows the redirect. Verify client policy, whether the body is replayable, and ensure sensitive data is not inadvertently sent to an unintended host.
 
-**Tình huống 3.** Một request ban đầu nhận `302`, sau khi `curl -L` thì thấy `final_status=200` và `final_url=https://id.example.test/signin`. Nên kết luận endpoint gốc đã thành công chưa?
+**Scenario 3.** An initial request gets `302`, and running `curl -L` shows `final_status=200` and `final_url=https://id.example.test/signin`. Should we conclude the original endpoint succeeded?
 
-**Đáp án:** Chưa. `200` là response tại trang đăng nhập. Cần nhìn body/`Content-Type`, lý do chuyển hướng và yêu cầu nghiệp vụ của endpoint gốc.
+**Answer:** Not yet. `200` is the response from the login page. Check the body/`Content-Type`, the reason for the redirect, and the functional requirements of the original endpoint.
 
-**Tình huống 4.** Gateway trả `200`, có `Cache-Status` cho thấy HIT; origin log không ghi nhận request cùng thời điểm. Ai đã phục vụ response cuối?
+**Scenario 4.** The gateway returns `200` with `Cache-Status` indicating HIT; origin logs show no request at that time. Who served the final response?
 
-**Đáp án:** Gateway hoặc cache tầng trước đã phục vụ bản cache trong lượt này. Không thể kết luận origin vừa thực thi handler tạo `200`; muốn biết nguồn tạo nội dung ban đầu phải xem dữ liệu cache/origin phù hợp.
+**Answer:** The gateway or an upstream cache layer served the cached copy for this request. You cannot conclude the origin just executed a handler to generate `200`; to verify who originally created the content, inspect appropriate cache/origin metadata.
 
-**Tình huống 5.** Network có `307 Internal Redirect` nhưng không thấy lượt HTTP ở proxy log. Có chắc server trả `307` không?
+**Scenario 5.** Network shows `307 Internal Redirect`, yet proxy logs have no corresponding HTTP request. Is it certain the server returned `307`?
 
-**Đáp án:** Không. Đó có thể là redirect nội bộ của browser do HSTS hoặc chính sách nâng cấp HTTPS; cần đối chiếu lý do nội bộ và request thực phát ra mạng.
+**Answer:** No. It may be a browser-internal redirect triggered by HSTS or an HTTPS upgrade policy; check the internal reason and whether any request actually went out on the network.
 
-**Ghi nhớ:** Để đọc đúng một chuỗi chuyển hướng, hãy đánh dấu **request–response của từng chặng**, phân giải `Location`, theo dõi **URL/method/status cuối**, rồi dùng **cache metadata, log hoặc trace** để xác nhận nơi phục vụ và nơi tạo phản hồi cuối. Một mã `200` ở điểm kết thúc không thay thế lịch sử các redirect trước đó.
+**Key takeaway:** To read a redirect chain accurately, mark **each hop's request–response**, resolve `Location`, track the **final URL/method/status**, and use **cache metadata, logs, or traces** to confirm both where the response was served from and where it was generated. A `200` at the end does not erase the history of the redirects before it.

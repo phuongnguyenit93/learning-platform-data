@@ -1,530 +1,530 @@
-# Kiểm tra dung lượng chuyển tải khi một vùng tạm thời không phục vụ
+# Verifying Failover Capacity When a Region Is Temporarily Unavailable
 
-Triển khai đa vùng (multi-region deployment) giúp dịch vụ tiếp tục hoạt động khi một region gặp sự cố hoặc cần bảo trì. Tuy nhiên, có nhiều region không tự động đồng nghĩa với khả năng chịu lỗi. Khi một vùng ngừng phục vụ, traffic của vùng đó phải được chuyển sang các vùng còn lại. Nếu những vùng sống sót không đủ CPU, memory, connection, database throughput, queue capacity hoặc quota, việc failover có thể biến một sự cố cục bộ thành sự cố toàn hệ thống.
+Multi-region deployment helps keep a service operating when one region experiences an outage or requires maintenance. However, having multiple regions does not automatically equate to fault tolerance. When one region stops serving, that region's traffic must be shifted to the remaining regions. If the surviving regions lack sufficient CPU, memory, connections, database throughput, queue capacity, or quotas, failover can turn a localized outage into a system-wide outage.
 
-Vì vậy, trước khi tuyên bố kiến trúc multi-region có khả năng failover, cần kiểm tra **dung lượng N-1**: sau khi mất một region, các region còn lại có thể tiếp nhận tải cần thiết trong giới hạn SLO hay không. Việc kiểm tra phải xét tải đỉnh, headroom, dependency dùng chung, thời gian scale-up, khả năng chuyển traffic, dữ liệu và mức tải cần ưu tiên khi hệ thống ở chế độ suy giảm.
+Therefore, before declaring a multi-region architecture failover-capable, you must verify **N-1 capacity**: after losing one region, can the remaining regions absorb the required load within SLO limits? Verification must examine peak load, headroom, shared dependencies, scale-up time, traffic shifting capability, data, and prioritized load when the system enters degraded mode.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích N-1 capacity và phân biệt dung lượng danh nghĩa với dung lượng bền vững theo SLO.
-2. Tính tải chuyển sang từng region còn sống khi một region ngừng phục vụ.
-3. Đánh giá headroom, autoscaling, quota và thời gian khởi tạo capacity dự phòng.
-4. Kiểm tra các dependency đa vùng như database, queue, cache, identity và external API.
-5. Xác định hành vi failover, traffic shifting, RTO/RPO và degraded mode.
-6. Thiết kế bài kiểm tra failover và xác minh năng lực phục vụ trong điều kiện mất region.
-7. Xây dựng runbook để chuyển traffic, giới hạn tải, khôi phục và failback an toàn.
+1. Explain N-1 capacity and distinguish nominal capacity from sustainable capacity under SLOs.
+2. Calculate shifted load on each surviving region when one region stops serving.
+3. Evaluate headroom, autoscaling, quotas, and standby capacity provisioning time.
+4. Inspect multi-region dependencies such as databases, queues, caches, identity, and external APIs.
+5. Define failover behavior, traffic shifting, RTO/RPO, and degraded mode.
+6. Design failover tests and verify serving capability under region-loss conditions.
+7. Build runbooks for safe traffic shifting, load limiting, recovery, and failback.
 
-## 1. Dung lượng N-1 là gì?
+## 1. What Is N-1 Capacity?
 
-### 1.1. Từ trạng thái bình thường đến mất một region
+### 1.1. From Normal State to Losing One Region
 
-Giả sử dịch vụ chạy ở ba region:
+Suppose a service runs across three regions:
 
-- Region A nhận 40% traffic.
-- Region B nhận 35% traffic.
-- Region C nhận 25% traffic.
+- Region A receives 40% of traffic.
+- Region B receives 35% of traffic.
+- Region C receives 25% of traffic.
 
-Khi A tạm thời không phục vụ, 40% traffic của A phải được chuyển sang B và C, hoặc được xử lý theo chính sách degraded mode. Nếu B và C chỉ có đủ capacity cho tải bình thường của riêng chúng, chúng có thể quá tải ngay sau khi traffic chuyển tới.
+When A is temporarily unavailable, A's 40% traffic must be shifted to B and C, or handled under a degraded mode policy. If B and C only have enough capacity for their own normal load, they can overload immediately after traffic shifts over.
 
-**N-1 capacity** là khả năng duy trì tải đã cam kết khi một đơn vị hạ tầng được tính trong thiết kế bị mất. Với multi-region, phép kiểm tra phổ biến là loại một region khỏi mô hình và tính lại tải, capacity cùng các giới hạn của những region còn lại. Nếu yêu cầu chịu được nhiều region cùng lúc, cần kiểm tra N-2 hoặc failure scenario tương ứng.
+**N-1 capacity** is the ability to sustain committed load when one infrastructure unit accounted for in the design is lost. For multi-region, the common check is removing one region from the model and recalculating loads, capacities, and limits of the remaining regions. If the requirement is to survive losing multiple regions simultaneously, N-2 or the corresponding failure scenario must be checked.
 
-### 1.2. Capacity không chỉ là số Pod hoặc số máy ảo
+### 1.2. Capacity Is Not Just Pod or VM Count
 
-Một region chỉ thực sự có thể nhận thêm traffic khi toàn bộ đường xử lý có đủ năng lực:
+A region can only genuinely absorb additional traffic when the entire processing path has sufficient capacity:
 
-- Compute: CPU, memory, Pod/instance, thread và connection pool.
-- Network: bandwidth, packet rate, load balancer capacity và cross-region path.
-- Data: database read/write throughput, connection, replication và storage IOPS.
-- Messaging: queue partition, consumer, broker quota và backlog.
-- Cache: memory, hit rate, eviction và khả năng warm-up.
-- Platform: node quota, IP address, load balancer quota, autoscaling limit và cloud service quota.
-- External dependency: API quota, payment provider, identity provider và dịch vụ bên thứ ba.
+- Compute: CPU, memory, Pods/instances, threads, and connection pools.
+- Network: bandwidth, packet rate, load balancer capacity, and cross-region paths.
+- Data: database read/write throughput, connections, replication, and storage IOPS.
+- Messaging: queue partitions, consumers, broker quotas, and backlog.
+- Cache: memory, hit rate, eviction, and warm-up capability.
+- Platform: node quotas, IP addresses, load balancer quotas, autoscaling limits, and cloud service quotas.
+- External dependencies: API quotas, payment providers, identity providers, and third-party services.
 
-Nếu API server có đủ Pod nhưng database đã chạm giới hạn connection, region vẫn không có khả năng nhận thêm tải bền vững. Capacity phải được đánh giá theo toàn bộ request path và bottleneck thực tế.
+If the API server has enough Pods but the database has already hit its connection limit, the region still cannot sustainably accept extra load. Capacity must be evaluated across the entire request path and actual bottlenecks.
 
-### 1.3. Phân biệt capacity danh nghĩa và sustainable capacity
+### 1.3. Distinguishing Nominal Capacity and Sustainable Capacity
 
-Dung lượng danh nghĩa thường là giới hạn tối đa theo cấu hình hoặc benchmark ngắn. Sustainable capacity là mức tải có thể duy trì trong thời gian cần thiết mà vẫn đáp ứng SLO, không gây queue tăng liên tục, không cạn connection và không làm dependency mất ổn định.
+Nominal capacity is typically the maximum limit from configuration or short benchmarks. Sustainable capacity is the load level that can be sustained for the required duration while still meeting SLOs, without causing continuous queue growth, exhausting connections, or destabilizing dependencies.
 
-Ví dụ, một region có thể xử lý 10.000 request/giây trong bài test ngắn nhưng chỉ duy trì 7.000 request/giây với p95 latency dưới SLO trong thời gian dài. Khi lập kế hoạch failover, nên dùng mức 7.000 request/giây hoặc mức bảo thủ hơn đã được xác minh, không dùng con số đỉnh 10.000.
+For example, a region might handle 10,000 requests/second in a short test yet only sustain 7,000 requests/second with p95 latency under SLO over a prolonged period. When planning failover, use the verified 7,000 requests/second or a more conservative figure, not the 10,000 peak number.
 
-## 2. Tính tải khi một region ngừng phục vụ
+## 2. Calculating Load When a Region Stops Serving
 
-### 2.1. Công thức phân bổ traffic
+### 2.1. Traffic Redistribution Formula
 
-Gọi:
+Let:
 
-- (D): tổng nhu cầu traffic toàn hệ thống trong kịch bản cần bảo vệ.
-- (w_i): tỷ trọng traffic bình thường của region (i), tổng các tỷ trọng bằng 1.
-- (C_i): sustainable capacity của region (i) theo SLO.
-- (f): region bị lỗi.
-- (q_i): tỷ trọng traffic được chuyển tới region sống sót (i), với tổng (q_i=1) trên các region nhận traffic.
+- (D): total system-wide traffic demand in the scenario to protect against.
+- (w_i): normal traffic weight of region (i), with weights summing to 1.
+- (C_i): sustainable capacity of region (i) under SLO.
+- (f): failed region.
+- (q_i): traffic share shifted to surviving region (i), with sum (q_i=1) across traffic-receiving regions.
 
-Khi region (f) ngừng phục vụ và toàn bộ traffic cần tiếp tục được xử lý, tải mới của region sống sót (i) là:
+When region (f) stops serving and all traffic must continue to be processed, the new load of surviving region (i) is:
 
 \[
 L_i = D \times q_i
 \]
 
-Nếu router chia lại theo tỷ trọng capacity hoặc policy, (q_i) có thể khác tỷ trọng bình thường (w_i). Điều kiện cơ bản là:
+If the router redistributes by capacity weight or policy, (q_i) may differ from normal weight (w_i). The basic condition is:
 
 \[
 L_i \leq C_i
 \]
 
-Để có headroom cho burst và sai số dự báo, thường cần giới hạn tải thấp hơn sustainable capacity:
+To maintain headroom for bursts and forecast error, load typically needs to stay below sustainable capacity:
 
 \[
 L_i \leq C_i \times U_{target}
 \]
 
-Trong đó (U_{target}) là mức sử dụng mục tiêu, ví dụ 0,7 hoặc 0,8 tùy dịch vụ và cách đo. Đây là hệ số lập kế hoạch, không phải giá trị mặc định áp dụng cho mọi hệ thống.
+Where (U_{target}) is the target utilization level, such as 0.7 or 0.8 depending on service and measurement method. This is a planning factor, not a default value applicable to every system.
 
-### 2.2. Ví dụ phân bổ lại theo tỷ trọng hiện có
+### 2.2. Example Redistribution by Existing Weights
 
-Tổng tải đỉnh là 12.000 request/giây. Khi cả ba region hoạt động, traffic chia theo tỷ lệ A/B/C = 40/35/25. Nếu A mất và router phân bổ phần tải bị mất cho B và C theo tỷ lệ tương đối hiện tại của hai vùng:
+Total peak load is 12,000 requests/second. When all three regions operate, traffic splits in A/B/C = 40/35/25 proportions. If A is lost and the router redistributes the lost load to B and C in proportion to their current relative weights:
 
 \[
-q_B = \frac{35}{35+25} = 58,33\%
+q_B = \frac{35}{35+25} = 58.33\%
 \]
 
 \[
-q_C = \frac{25}{35+25} = 41,67\%
+q_C = \frac{25}{35+25} = 41.67\%
 \]
 
-Tải mới:
+New loads:
 
-| Region | Tải bình thường | Tải sau khi A mất | Sustainable capacity |
+| Region | Normal load | Load after losing A | Sustainable capacity |
 | --- | ---: | ---: | ---: |
-| A | 4.800 RPS | 0 RPS | 7.000 RPS |
-| B | 4.200 RPS | 7.000 RPS | 8.500 RPS |
-| C | 3.000 RPS | 5.000 RPS | 6.500 RPS |
+| A | 4,800 RPS | 0 RPS | 7,000 RPS |
+| B | 4,200 RPS | 7,000 RPS | 8,500 RPS |
+| C | 3,000 RPS | 5,000 RPS | 6,500 RPS |
 
-B và C có đủ sustainable capacity theo ví dụ. Nếu đặt mục tiêu sử dụng tối đa 80% capacity, giới hạn mục tiêu của B là 6.800 RPS và C là 5.200 RPS; tải sau failover vẫn nằm trong giới hạn này nhưng headroom còn lại không lớn ở B. Cần kiểm tra thêm peak burst và chi phí của request.
+B and C have enough sustainable capacity in this example. If a maximum utilization target of 80% capacity is set, B's target limit is 6,800 RPS and C's is 5,200 RPS; post-failover load remains close to these limits with little headroom left on B. Peak bursts and request cost must be examined further.
 
-### 2.3. Kiểm tra từng failure scenario
+### 2.3. Checking Every Failure Scenario
 
-Không chỉ kiểm tra một region bất kỳ. Với mỗi region (f), tính lại tải của tất cả region còn sống và kiểm tra:
+Do not test just one arbitrary region. For each region (f), recalculate loads across all surviving regions and check:
 
-1. Region còn lại có đủ sustainable capacity không?
-2. Load balancer/DNS có thể chuyển đúng traffic không?
-3. Database và queue có chịu được tổng tải mới không?
-4. Network liên vùng có đủ bandwidth và latency chấp nhận được không?
-5. Có quota hoặc giới hạn dịch vụ cloud nào ngăn scale-up không?
-6. Hệ thống có giữ được SLO khi tải dồn về không?
+1. Do remaining regions have enough sustainable capacity?
+2. Can load balancers/DNS shift traffic accurately?
+3. Can databases and queues handle the new total load?
+4. Do cross-region networks have sufficient bandwidth and acceptable latency?
+5. Are there any cloud quotas or service limits preventing scale-up?
+6. Does the system maintain SLOs when load concentrates?
 
-Nếu mỗi region có vai trò hoặc capacity khác nhau, phải tính riêng từng kịch bản. Region có dung lượng lớn nhất không nhất thiết là region có thể nhận toàn bộ traffic do khác biệt về dữ liệu, residency, network hoặc dependency.
+If each region has different roles or capacities, calculate each scenario separately. The largest-capacity region is not necessarily able to take all traffic due to differences in data, residency, networking, or dependencies.
 
-### 2.4. Hai region active-active
+### 2.4. Two Active-Active Regions
 
-Với hai region A và B cùng nhận traffic, nếu mỗi vùng chỉ được cấp capacity vừa đủ cho tải bình thường 50/50, khi một vùng mất, vùng còn lại phải xử lý gấp đôi tải và có thể quá tải. Để chịu được mất một vùng mà không giảm tải người dùng, mỗi vùng phải có sustainable capacity đủ cho tổng tải cần bảo vệ, hoặc hệ thống phải chấp nhận degraded mode/load shedding.
+With two regions A and B serving traffic together, if each region is only provisioned for a normal 50/50 load, when one region is lost, the remaining region must handle double the load and may overload. To survive losing one region without shedding user load, each region must have sustainable capacity sufficient for the entire protected load, or the system must accept degraded mode/load shedding.
 
-Đây là lý do active-active không đồng nghĩa mỗi vùng chỉ cần 50% capacity. Capacity phải được thiết kế theo failure mode, không chỉ theo traffic share khi bình thường.
+This is why active-active does not mean each region only needs 50% capacity. Capacity must be designed around failure modes, not only normal-state traffic shares.
 
-## 3. Headroom và capacity dự phòng
+## 3. Headroom and Standby Capacity
 
-### 3.1. Headroom là phần năng lực chưa sử dụng
+### 3.1. Headroom Is Unused Sustainable Capacity
 
-Headroom là khoảng cách giữa tải hiện tại và giới hạn sustainable capacity. Có thể tính mức headroom theo phần trăm:
+Headroom is the margin between current load and the sustainable capacity limit. Headroom percentage can be calculated as:
 
 \[
 Headroom = \frac{C-L}{C} \times 100\%
 \]
 
-Trong đó (C) là sustainable capacity và (L) là tải hiện tại. Nếu region có capacity 8.000 RPS và đang xử lý 5.000 RPS, headroom là 37,5%.
+Where (C) is sustainable capacity and (L) is current load. If a region has 8,000 RPS capacity and is currently processing 5,000 RPS, headroom is 37.5%.
 
-Không nên coi CPU còn trống là headroom tổng thể. Một region có CPU thấp nhưng database pool, network hoặc queue đã gần giới hạn thì vẫn không thể nhận thêm traffic.
+Do not treat spare CPU as overall headroom. A region with low CPU whose database pool, network, or queue is near its limit still cannot absorb more traffic.
 
-### 3.2. Warm capacity và cold capacity
+### 3.2. Warm Capacity and Cold Capacity
 
-- **Warm capacity:** instance/Pod đã chạy hoặc có thể nhận traffic gần như ngay lập tức; thường tiêu tốn tài nguyên khi chưa có sự cố nhưng giảm thời gian phục hồi.
-- **Cold capacity:** capacity cần scale hoặc khởi tạo sau khi sự cố xảy ra; tiết kiệm chi phí bình thường nhưng có thời gian chờ image pull, node provisioning, startup, warm-up và kiểm tra readiness.
+- **Warm capacity:** instances/Pods already running or able to take traffic almost immediately; typically consumes resources when there is no outage, but reduces recovery time.
+- **Cold capacity:** capacity that must be scaled or provisioned after an outage occurs; saves normal-state cost but incurs wait times for image pull, node provisioning, startup, warm-up, and readiness checks.
 
-Nếu RTO ngắn, chỉ dựa vào cold capacity có thể không đáp ứng. Cần giữ sẵn một phần replica/node hoặc capacity dự phòng đủ để xử lý tải trong khi autoscaler mở rộng.
+If RTO is short, relying solely on cold capacity may fail to meet it. Maintain a portion of standby replicas/nodes or capacity sufficient to handle load while autoscalers expand.
 
-### 3.3. Autoscaling không thay thế capacity plan
+### 3.3. Autoscaling Does Not Replace a Capacity Plan
 
-Autoscaler cần thời gian để:
+Autoscalers need time to:
 
-1. Nhận metric phản ánh tải tăng.
-2. Đưa ra quyết định scale.
-3. Yêu cầu node hoặc instance mới nếu cluster thiếu capacity.
-4. Kéo image và khởi động container.
-5. Chờ startup/readiness probe.
-6. Cập nhật endpoint và load balancer.
+1. Receive metrics reflecting increased load.
+2. Make a scaling decision.
+3. Request new nodes or instances if the cluster lacks capacity.
+4. Pull images and start containers.
+5. Wait for startup/readiness probes.
+6. Update endpoints and load balancers.
 
-Trong thời gian đó, request có thể bị queue, timeout hoặc lỗi nếu không có warm capacity. Autoscaling cũng bị giới hạn bởi quota, subnet IP, node pool max size, cloud capacity và rate limit của control plane.
+During that interval, requests may queue, time out, or fail without warm capacity. Autoscaling is also constrained by quotas, subnet IPs, node pool max sizes, cloud capacity, and control plane rate limits.
 
-Hãy xác định mức tải cần phục vụ ngay sau failover và phần tải có thể chờ scale-up. Nếu không thể giữ đủ capacity ấm, cần dùng queue, admission control, rate limit hoặc degraded mode để bảo vệ hệ thống.
+Determine how much load must be served immediately after failover and how much load can wait for scale-up. If enough warm capacity cannot be kept, use queuing, admission control, rate limiting, or degraded mode to protect the system.
 
-### 3.4. Tính capacity theo concurrency và thời gian xử lý
+### 3.4. Calculating Capacity by Concurrency and Processing Time
 
-RPS không phải chỉ số duy nhất. Với thời gian xử lý trung bình (T) giây, số request đồng thời gần đúng theo định luật Little:
+RPS is not the only metric. With average processing time (T) seconds, approximate concurrent requests follow Little's Law:
 
 \[
 Concurrency \approx ArrivalRate \times AverageLatency
 \]
 
-Ví dụ 5.000 request/giây với thời gian xử lý trung bình 0,2 giây tạo khoảng 1.000 request đang xử lý đồng thời. Khi latency tăng lên 0,8 giây mà arrival rate giữ nguyên, concurrency có thể tăng lên khoảng 4.000. Điều này làm tăng thread, memory, socket và connection pool, tạo vòng lặp quá tải.
+For example, 5,000 requests/second with an average processing time of 0.2 seconds generates roughly 1,000 concurrent requests in flight. When latency rises to 0.8 seconds at the same arrival rate, concurrency can climb to roughly 4,000. This increases thread, memory, socket, and connection pool usage, creating an overload feedback loop.
 
-Khi lập kế hoạch N-1, hãy đo concurrency, queue depth và connection cùng với RPS. Hệ thống có thể chạm giới hạn concurrency trước khi CPU đạt 100%.
+When planning N-1, measure concurrency, queue depth, and connections alongside RPS. A system can hit concurrency limits before CPU reaches 100%.
 
-## 4. Kiểm tra dependency dùng chung giữa các region
+## 4. Checking Shared Dependencies Across Regions
 
-### 4.1. Database và quyền ghi
+### 4.1. Databases and Write Authority
 
-Failover compute không có ý nghĩa nếu region còn sống không thể đọc/ghi dữ liệu. Cần xác định:
+Compute failover means nothing if surviving regions cannot read/write data. Determine:
 
-- Database active-active, primary/replica hay single-writer multi-region?
-- Region nào có quyền ghi sau khi region chính mất?
-- Replication lag hiện tại và dữ liệu tối đa có thể mất (RPO) là bao nhiêu?
-- Failover có cần promote replica hoặc đổi connection string không?
-- Có nguy cơ split-brain hoặc hai region cùng nhận quyền ghi không?
-- Database có đủ connection, IOPS, CPU và throughput khi tải dồn không?
+- Is the database active-active, primary/replica, or single-writer multi-region?
+- Which region holds write authority after the primary region is lost?
+- What is the current replication lag and maximum acceptable data loss (RPO)?
+- Does failover require promoting a replica or changing connection strings?
+- Is there risk of split-brain or two regions claiming write authority concurrently?
+- Does the database have enough connections, IOPS, CPU, and throughput when load shifts?
 
-Một database primary ở region A có thể trở thành điểm lỗi đơn dù API chạy ở B và C. Nếu replica ở B được promote, phải hiểu quy trình fencing/leader election và bảo đảm A không tiếp tục ghi khi kết nối trở lại.
+A single database primary in region A can become a single point of failure even if APIs run in B and C. If a replica in B is promoted, understand the fencing/leader election procedure and ensure A does not keep writing when connectivity returns.
 
-### 4.2. Queue và event processing
+### 4.2. Queues and Event Processing
 
-Nếu queue chỉ có broker ở một region, các consumer ở region khác có thể không xử lý được message khi region đó mất. Với queue đa vùng, cần kiểm tra replication, ordering, duplicate delivery, consumer offset và khả năng chuyển quyền xử lý.
+If a queue only has brokers in one region, consumers in other regions may be unable to process messages when that region is lost. With multi-region queues, inspect replication, ordering, duplicate delivery, consumer offsets, and processing-ownership handover.
 
-Khi nhiều region cùng consume, thiết kế idempotency để message lặp không tạo side effect trùng. Kiểm tra throughput partition, consumer concurrency, backlog và thời gian drain sau failover.
+When multiple regions consume concurrently, design idempotency so duplicate messages do not create duplicate side effects. Check partition throughput, consumer concurrency, backlogs, and post-failover drain times.
 
-### 4.3. Cache và session
+### 4.3. Caches and Sessions
 
-Cache tại region bị mất có thể khiến region còn lại nhận một đợt cache miss lớn. Database có thể quá tải dù RPS API không tăng. Cần cân nhắc cache warm-up, request coalescing, TTL jitter, giới hạn concurrency và cơ chế fallback khi cache không sẵn sàng.
+Losing cache in a failed region can cause surviving regions to experience a wave of cache misses. Databases can overload even without an increase in API RPS. Consider cache warm-up, request coalescing, TTL jitter, concurrency limits, and fallback mechanisms when cache is unavailable.
 
-Session lưu trong memory hoặc local disk của region lỗi có thể mất. Dùng session store đa vùng, token stateless hoặc cơ chế reconnect phù hợp. Nếu failover làm user phải đăng nhập lại, đó là tác động availability/UX cần ghi trong kế hoạch.
+Sessions stored in memory or local disk of the failed region can be lost. Use a multi-region session store, stateless tokens, or appropriate reconnect mechanisms. If failover forces users to log in again, document that availability/UX impact in the plan.
 
-### 4.4. Identity, secrets và cấu hình
+### 4.4. Identity, Secrets, and Configuration
 
-Region sống sót cần truy cập được identity provider, key management, secret store, configuration service và certificate. Nếu các dịch vụ này chỉ tồn tại ở region bị lỗi, ứng dụng có thể không xác thực được user hoặc không khởi động được Pod mới.
+Surviving regions must be able to access the identity provider, key management, secret store, configuration service, and certificates. If these services only exist in the failed region, the application may be unable to authenticate users or start new Pods.
 
-Kiểm tra cache credential, quyền truy cập liên vùng, key rotation, DNS nội bộ và khả năng lấy secret trong trạng thái degraded. Không lưu bản sao secret rộng rãi chỉ để phòng failover; cần kiểm soát quyền và audit.
+Check credential caching, cross-region access permissions, key rotation, internal DNS, and the ability to fetch secrets in a degraded state. Do not scatter broad copies of secrets solely for failover; enforce access control and auditing.
 
-### 4.5. External dependency và quota toàn cục
+### 4.5. External Dependencies and Global Quotas
 
-Một số nhà cung cấp giới hạn request theo account toàn cục hoặc theo region. Khi traffic chuyển vùng, quota có thể không tự tăng. Payment provider, SMS, email, fraud detection và API đối tác có thể trở thành bottleneck chung. Xác nhận quota, endpoint region, rate limit, allowlist IP và quy trình chuyển credential trước khi diễn tập.
+Some providers enforce request limits per global account or per region. When traffic shifts regions, quotas may not scale automatically. Payment providers, SMS, email, fraud detection, and partner APIs can become shared bottlenecks. Confirm quotas, regional endpoints, rate limits, IP allowlists, and credential-switching procedures before drills.
 
-## 5. Traffic shifting và failover
+## 5. Traffic Shifting and Failover
 
-### 5.1. DNS và global load balancing
+### 5.1. DNS and Global Load Balancing
 
-DNS-based failover hoặc global traffic manager có thể chuyển người dùng sang endpoint của region còn sống. Cần tính:
+DNS-based failover or global traffic managers can shift users to surviving region endpoints. Account for:
 
-- Health check phát hiện region lỗi nhanh và chính xác đến đâu.
-- TTL và cache của resolver/client.
-- Kết nối đang mở và client giữ IP cũ.
-- Weighted/geo policy có chuyển đúng tỷ lệ không.
-- Health check có kiểm tra application readiness và dependency hay chỉ TCP port.
+- How quickly and accurately health checks detect the failed region.
+- Resolver/client TTL and caching.
+- Open connections and clients holding old IPs.
+- Whether weighted/geo policies shift the exact proportions.
+- Whether health checks inspect application readiness and dependencies or only TCP ports.
 
-DNS failover thường không tức thời ở mọi client. Nếu RTO yêu cầu thấp, cân nhắc global load balancer hoặc edge proxy có health-based routing và connection management phù hợp. Dù chọn công nghệ nào, cần kiểm thử hành vi thật từ client và resolver.
+DNS failover is rarely instantaneous across all clients. If low RTO is required, consider a global load balancer or edge proxy with health-based routing and appropriate connection management. Regardless of technology choice, test real client and resolver behavior.
 
-### 5.2. Active-active
+### 5.2. Active-Active
 
-Trong mô hình active-active, nhiều region đồng thời nhận traffic. Khi một region mất, router tăng tỷ trọng traffic ở các region còn lại. Ưu điểm là capacity đã được khởi động và traffic có thể chuyển nhanh hơn. Đổi lại, dữ liệu, conflict, cache, quota và routing phức tạp hơn; các region phải được giữ đủ headroom cho failure scenario.
+In the active-active model, multiple regions concurrently receive traffic. When one region is lost, the router increases traffic weights on remaining regions. The advantage is that capacity is already warmed and traffic can shift faster. In return, data, conflicts, caches, quotas, and routing are more complex; regions must retain sufficient headroom for failure scenarios.
 
-### 5.3. Active-passive
+### 5.3. Active-Passive
 
-Trong active-passive, một region phục vụ chính và region dự phòng giữ một phần hoặc toàn bộ capacity ở trạng thái chờ. Chi phí bình thường có thể thấp hơn, nhưng cold start, data promotion, DNS/route update và warm-up có thể kéo dài RTO. Cần xác định standby là warm, pilot light hay cold standby; mỗi mức có thời gian phục hồi và chi phí khác nhau.
+In active-passive, one primary region serves while the backup region keeps partial or full capacity on standby. Normal-state costs may be lower, but cold starts, data promotion, DNS/route updates, and warm-up can extend RTO. Determine whether standby is warm, pilot light, or cold standby; each tier has different recovery times and costs.
 
-### 5.4. Chuyển toàn bộ hay chuyển từng phần?
+### 5.4. Full Shift or Partial Shift?
 
-Không phải sự cố nào cũng cần chuyển toàn bộ traffic ngay lập tức. Có thể:
+Not every incident requires shifting all traffic immediately. You can:
 
-- Chuyển toàn bộ khi region đã được xác định không an toàn và các vùng còn lại đã có capacity.
-- Chuyển dần khi region bị suy giảm một phần và router có thể phân phối có kiểm soát.
-- Chỉ chuyển các luồng quan trọng, đồng thời từ chối hoặc trì hoãn workload ít ưu tiên.
-- Dùng degraded mode để tắt chức năng tốn tài nguyên như báo cáo nặng, recommendation hoặc batch không khẩn cấp.
+- Shift completely when the region is confirmed unsafe and remaining regions have capacity.
+- Shift gradually when the region is partially degraded and the router can distribute in a controlled way.
+- Shift only critical flows while rejecting or deferring lower-priority workloads.
+- Use degraded mode to disable resource-heavy features such as heavy reporting, recommendations, or non-urgent batches.
 
-Tránh chuyển traffic sang region đang bị quá tải hoặc có dependency chưa sẵn sàng. Failover phải có guardrail capacity và quyền quyết định rõ ràng.
+Avoid shifting traffic to a region that is already overloaded or has unready dependencies. Failover must have capacity guardrails and clear decision authority.
 
-## 6. RTO, RPO và mức dịch vụ khi mất region
+## 6. RTO, RPO, and Service Levels During Region Loss
 
 ### 6.1. RTO
 
-Recovery Time Objective (RTO) là thời gian mục tiêu để khôi phục dịch vụ sau sự cố. Với failover region, RTO có thể gồm:
+Recovery Time Objective (RTO) is the target time to restore service after an outage. For regional failover, RTO may include:
 
 \[
 T_{RTO} \approx T_{detect} + T_{decision} + T_{route} + T_{data} + T_{warmup} + T_{verify}
 \]
 
-Trong đó:
+Where:
 
-- `T_detect`: thời gian phát hiện region không phục vụ.
-- `T_decision`: thời gian quyết định failover nếu cần phê duyệt thủ công.
-- `T_route`: thời gian chuyển traffic và cập nhật DNS/load balancer.
-- `T_data`: thời gian promote/đổi quyền database hoặc đồng bộ trạng thái cần thiết.
-- `T_warmup`: thời gian scale, startup và warm cache.
-- `T_verify`: thời gian smoke test và xác nhận SLO.
+- `T_detect`: time to detect the region is unserviceable.
+- `T_decision`: time to decide on failover if manual approval is needed.
+- `T_route`: time to shift traffic and update DNS/load balancers.
+- `T_data`: time to promote/switch database authority or synchronize required state.
+- `T_warmup`: time to scale, start up, and warm caches.
+- `T_verify`: time for smoke tests and SLO confirmation.
 
-Đây là mô hình phân rã để lập kế hoạch; các giai đoạn có thể chồng lấp. Đo thời gian thực tế qua diễn tập để biết RTO có đạt hay không.
+This is a decomposition model for planning; phases may overlap. Measure actual timings through drills to know whether RTO is met.
 
 ### 6.2. RPO
 
-Recovery Point Objective (RPO) là lượng dữ liệu tối đa tổ chức chấp nhận mất theo thời gian hoặc điểm phục hồi. Nếu database replica trễ 30 giây, failover có thể mất những ghi nhận chưa replicate. RPO phải được xác định với chủ sở hữu dữ liệu và nghiệp vụ; không thể suy ra chỉ từ việc API có nhiều region.
+Recovery Point Objective (RPO) is the maximum amount of data loss an organization accepts, expressed in time or recovery points. If a database replica lags by 30 seconds, failover can lose unreplicated writes. RPO must be defined with data and business owners; it cannot be inferred merely from the API running across multiple regions.
 
-### 6.3. Degraded mode
+### 6.3. Degraded Mode
 
-Nếu capacity còn lại không đủ phục vụ mọi tính năng, hệ thống cần chính sách giảm tải có chủ đích:
+If remaining capacity cannot serve all features, the system needs an intentional load-shedding policy:
 
-- Ưu tiên xác thực, đọc/ghi giao dịch cốt lõi và các luồng có cam kết cao.
-- Tạm dừng báo cáo nặng, export, recommendation hoặc tác vụ nền không khẩn cấp.
-- Giới hạn request theo user/tenant và áp dụng rate limit.
-- Queue hoặc trả trạng thái retry sau cho tác vụ có thể trì hoãn.
-- Tắt cache refresh hoặc background job gây tải đột biến.
-- Hiển thị thông báo rõ ràng cho tính năng tạm thời không khả dụng.
+- Prioritize authentication, core transaction reads/writes, and high-commitment flows.
+- Pause heavy reports, exports, recommendations, or non-urgent background tasks.
+- Throttle requests per user/tenant and apply rate limits.
+- Queue or return retry-later statuses for deferrable tasks.
+- Disable cache refreshes or background jobs causing burst loads.
+- Display clear notices for temporarily unavailable features.
 
-Degraded mode phải được thiết kế và kiểm thử trước. Không nên đợi tới khi mất region mới quyết định chức năng nào được hy sinh.
+Degraded mode must be designed and tested ahead of time. Do not wait until a region is lost to decide which features to sacrifice.
 
-## 7. Kiểm tra capacity trên Kubernetes đa cluster
+## 7. Verifying Capacity on Multi-Cluster Kubernetes
 
-### 7.1. Không giả định một Deployment tự chuyển sang region khác
+### 7.1. Do Not Assume a Deployment Shifts Across Regions Automatically
 
-Deployment Kubernetes quản lý Pod trong một cluster. Multi-region thường gồm nhiều cluster độc lập, mỗi cluster có node pool, quota, network, secrets, ingress/gateway và observability riêng. Việc chuyển traffic giữa cluster thường do global load balancer, DNS, Gateway hoặc một control plane fleet quản lý.
+A Kubernetes Deployment manages Pods inside a single cluster. Multi-region typically involves multiple independent clusters, each with its own node pools, quotas, networking, secrets, ingress/gateway, and observability. Cross-cluster traffic shifting is typically managed by a global load balancer, DNS, Gateway, or a fleet control plane.
 
-Khi kiểm tra N-1, cần xác minh:
+When checking N-1, verify:
 
-- Mỗi cluster còn sống có đủ replica/Pod và node capacity.
-- HPA/VPA hoặc autoscaler có giới hạn và metric phù hợp.
-- Node pool max size và cloud quota đủ để scale.
-- Subnet còn đủ IP cho Pod/LoadBalancer.
-- Image registry, secret store và control plane truy cập được.
-- Gateway/Ingress target health được cập nhật sau failover.
-- Stateful workload có quy trình replication/failover riêng.
+- Each surviving cluster has enough replica/Pod and node capacity.
+- HPA/VPA or autoscalers have appropriate limits and metrics.
+- Node pool max sizes and cloud quotas are sufficient for scaling.
+- Subnets have enough IPs for Pods/LoadBalancers.
+- Image registries, secret stores, and control planes remain reachable.
+- Gateway/Ingress target health updates after failover.
+- Stateful workloads have dedicated replication/failover procedures.
 
-### 7.2. Resource requests và headroom
+### 7.2. Resource Requests and Headroom
 
-Ví dụ Deployment ở region B có 20 Pod, mỗi Pod request 500m CPU và 1 GiB memory. Tổng request là 10 vCPU và 20 GiB. Nếu khi mất region A, B phải scale lên 30 Pod, cần thêm 5 vCPU và 10 GiB request capacity, chưa kể system overhead và headroom.
+Suppose a Deployment in region B has 20 Pods, each requesting 500m CPU and 1 GiB memory. Total requests are 10 vCPU and 20 GiB. If losing region A forces B to scale to 30 Pods, an extra 5 vCPU and 10 GiB of request capacity is needed, excluding system overhead and headroom.
 
-Scheduler cần capacity ở node phù hợp với affinity, topology spread, taint/toleration và quota. Tổng CPU toàn cluster còn trống không đảm bảo Pod mới có thể lập lịch nếu tài nguyên phân mảnh hoặc subnet hết IP.
+The scheduler needs capacity on nodes matching affinity, topology spread, taints/tolerations, and quotas. Cluster-wide free CPU does not guarantee new Pods can schedule if resources are fragmented or subnets run out of IPs.
 
-### 7.3. HPA và cluster autoscaler
+### 7.3. HPA and Cluster Autoscaler
 
-HPA tăng replica theo metric của workload, còn cluster autoscaler hoặc node autoscaler bổ sung node khi cần. Cần kiểm tra:
+HPA scales replicas based on workload metrics, while the cluster autoscaler or node autoscaler adds nodes when needed. Verify:
 
-- Metric có tăng đủ nhanh và phản ánh đúng bottleneck không?
-- HPA min/max replica có cho phép mức cần thiết sau failover không?
-- Node autoscaler có thể provision node trong thời gian RTO không?
-- Quota và instance availability ở region còn sống có đủ không?
-- Image pull, startup và readiness có gây chậm không?
-- Có overprovisioning hoặc warm node để hấp thụ tải ngay không?
+- Do metrics rise fast enough and reflect true bottlenecks?
+- Do HPA min/max replicas permit the levels required after failover?
+- Can the node autoscaler provision nodes within RTO?
+- Are quotas and instance availability in surviving regions sufficient?
+- Do image pulls, startup, and readiness introduce delays?
+- Is there overprovisioning or warm nodes to absorb load immediately?
 
-Không tăng `maxReplicas` trong HPA mà không kiểm tra node quota, database capacity và dependency. Autoscaler có thể tạo thêm Pod nhưng làm downstream quá tải nhanh hơn.
+Do not raise `maxReplicas` in HPA without checking node quotas, database capacity, and dependencies. Autoscalers can spin up more Pods yet overload downstream services faster.
 
-### 7.4. Tách workload theo mức ưu tiên
+### 7.4. Isolating Workloads by Priority
 
-Có thể dùng namespace, ResourceQuota, PriorityClass và node pool để bảo đảm workload cốt lõi có tài nguyên trong tình huống failover. Đặt priority cho API giao dịch quan trọng cao hơn job batch; giới hạn tác vụ phân tích và background. Cần kiểm tra eviction/preemption và tác động tới workload bị đẩy xuống.
+You can use namespaces, ResourceQuotas, PriorityClasses, and node pools to ensure core workloads get resources during failover. Assign higher priority to critical transactional APIs than batch jobs; constrain analytics and background tasks. Inspect eviction/preemption behavior and its impact on evicted workloads.
 
-## 8. Ví dụ tính N-1 end-to-end
+## 8. End-to-End N-1 Calculation Example
 
-### 8.1. Giả định
+### 8.1. Assumptions
 
-Một dịch vụ có tổng tải peak 9.000 RPS, chạy ở ba region. Tải bình thường và sustainable capacity theo SLO:
+A service has a total peak load of 9,000 RPS across three regions. Normal load and sustainable capacity under SLO:
 
-| Region | Tải bình thường | Sustainable capacity | Mức sử dụng bình thường |
+| Region | Normal load | Sustainable capacity | Normal utilization |
 | --- | ---: | ---: | ---: |
-| A | 3.600 RPS | 7.000 RPS | 51,4% |
-| B | 3.150 RPS | 7.500 RPS | 42,0% |
-| C | 2.250 RPS | 6.000 RPS | 37,5% |
+| A | 3,600 RPS | 7,000 RPS | 51.4% |
+| B | 3,150 RPS | 7,500 RPS | 42.0% |
+| C | 2,250 RPS | 6,000 RPS | 37.5% |
 
-Traffic chia lại tỷ lệ theo năng lực/tải bình thường giữa các region còn sống. Kiểm tra từng trường hợp:
+Traffic redistributes proportionally to capacity/normal load across surviving regions. Check each case:
 
-### 8.2. Mất region A
+### 8.2. Losing Region A
 
-B và C nhận tổng 9.000 RPS theo tỷ lệ 3.150:2.250, tức 58,33% và 41,67%:
+B and C absorb 9,000 RPS in a 3,150:2,250 ratio, i.e., 58.33% and 41.67%:
 
-| Region sống sót | Tải sau failover | Capacity | Mức sử dụng sau failover |
+| Surviving region | Post-failover load | Capacity | Post-failover utilization |
 | --- | ---: | ---: | ---: |
-| B | 5.250 RPS | 7.500 RPS | 70,0% |
-| C | 3.750 RPS | 6.000 RPS | 62,5% |
+| B | 5,250 RPS | 7,500 RPS | 70.0% |
+| C | 3,750 RPS | 6,000 RPS | 62.5% |
 
-Hai vùng còn đủ capacity theo ví dụ. Tuy nhiên, phải kiểm tra database, network và queue có thể xử lý tải tăng tương ứng.
+Both regions have enough capacity in this example. However, databases, networks, and queues must be verified to handle the corresponding load increase.
 
-### 8.3. Mất region B
+### 8.3. Losing Region B
 
-A và C nhận 9.000 RPS theo tỷ lệ 3.600:2.250, tức khoảng 61,54% và 38,46%:
+A and C absorb 9,000 RPS in a 3,600:2,250 ratio, i.e., approximately 61.54% and 38.46%:
 
-| Region sống sót | Tải sau failover | Capacity | Mức sử dụng sau failover |
+| Surviving region | Post-failover load | Capacity | Post-failover utilization |
 | --- | ---: | ---: | ---: |
-| A | 5.538 RPS | 7.000 RPS | 79,1% |
-| C | 3.462 RPS | 6.000 RPS | 57,7% |
+| A | 5,538 RPS | 7,000 RPS | 79.1% |
+| C | 3,462 RPS | 6,000 RPS | 57.7% |
 
-A gần mức sử dụng mục tiêu 80%. Cần tính thêm burst và độ lệch traffic; có thể giảm tải A bằng cách phân phối lại khác tỷ lệ hoặc bật degraded mode.
+A approaches an 80% utilization target. Bursts and traffic skew must be factored in; A's load can be reduced by redistributing with different weights or enabling degraded mode.
 
-### 8.4. Mất region C
+### 8.4. Losing Region C
 
-A và B nhận 9.000 RPS theo tỷ lệ 3.600:3.150, tức khoảng 53,33% và 46,67%:
+A and B absorb 9,000 RPS in a 3,600:3,150 ratio, i.e., approximately 53.33% and 46.67%:
 
-| Region sống sót | Tải sau failover | Capacity | Mức sử dụng sau failover |
+| Surviving region | Post-failover load | Capacity | Post-failover utilization |
 | --- | ---: | ---: | ---: |
-| A | 4.800 RPS | 7.000 RPS | 68,6% |
-| B | 4.200 RPS | 7.500 RPS | 56,0% |
+| A | 4,800 RPS | 7,000 RPS | 68.6% |
+| B | 4,200 RPS | 7,500 RPS | 56.0% |
 
-Ba kịch bản cho thấy mất region B là trường hợp căng nhất với A. Thiết kế cần tối ưu cho failure scenario xấu nhất, không chỉ scenario trung bình.
+The three scenarios show losing region B is the tightest case for A. Designs must optimize for the worst-case failure scenario, not just the average scenario.
 
-## 9. Load shedding và bảo vệ hệ thống khi thiếu capacity
+## 9. Load Shedding and Protecting the System When Capacity Is Insufficient
 
-### 9.1. Ưu tiên request
+### 9.1. Prioritizing Requests
 
-Khi tổng capacity sống sót nhỏ hơn tổng demand, không thể xử lý mọi request như bình thường. Cần xác định:
+When total surviving capacity is less than total demand, not all requests can be processed normally. Determine:
 
-- Luồng nào bắt buộc phải phục vụ.
-- Luồng nào có thể queue hoặc xử lý sau.
-- Luồng nào có thể tắt tạm thời.
-- Tenant hoặc request class nào có mức ưu tiên khác nhau.
-- Giới hạn concurrency và rate limit cho mỗi lớp.
+- Which flows must be served.
+- Which flows can be queued or processed later.
+- Which flows can be temporarily disabled.
+- Which tenants or request classes have different priorities.
+- Concurrency and rate limits for each class.
 
-Load shedding nên từ chối sớm request ít ưu tiên với response có thể retry phù hợp thay vì để mọi request chậm dần rồi timeout. Retry cần backoff và jitter để tránh tạo tải lặp.
+Load shedding should fail fast on low-priority requests with an appropriate retryable response rather than letting every request slow down and time out. Retries need backoff and jitter to avoid creating amplified retry load.
 
-### 9.2. Bulkhead và giới hạn concurrency
+### 9.2. Bulkheads and Concurrency Limits
 
-Tách connection pool, thread pool hoặc concurrency budget cho các nhóm dependency để một luồng nặng không chiếm hết tài nguyên. Giới hạn số request đồng thời tới database hoặc API ngoài; dùng queue bounded và timeout. Không để queue không giới hạn vì nó chỉ trì hoãn quá tải và làm tăng memory.
+Isolate connection pools, thread pools, or concurrency budgets across dependency groups so one heavy flow cannot exhaust all resources. Limit concurrent requests to databases or external APIs; use bounded queues and timeouts. Do not use unbounded queues, as they only delay overload and spike memory usage.
 
-### 9.3. Circuit breaker và retry budget
+### 9.3. Circuit Breakers and Retry Budgets
 
-Circuit breaker ngăn tiếp tục gọi dependency đang lỗi; retry budget giới hạn lượng retry thêm vào tải gốc. Khi region mất, nhiều client có thể đồng thời retry. Nếu mỗi request retry 3 lần ở nhiều lớp, tổng tải có thể tăng bội số. Chỉ định rõ lớp retry, số lần tối đa, backoff, jitter và idempotency.
+Circuit breakers stop calling failing dependencies; retry budgets cap extra retries added onto base load. When a region is lost, many clients may retry simultaneously. If each request retries 3 times across multiple layers, total load can multiply several-fold. Explicitly specify retry layers, max attempts, backoff, jitter, and idempotency.
 
-### 9.4. Capacity cho failback
+### 9.4. Capacity for Failback
 
-Khi region lỗi trở lại, không chuyển toàn bộ traffic về ngay nếu region vừa khởi động, cache lạnh hoặc data replication chưa bắt kịp. Failback cũng là một đợt chuyển tải có rủi ro. Cần:
+When the failed region returns, do not immediately shift all traffic back if the region just started up, caches are cold, or data replication has not caught up. Failback is also a risky load shift. Ensure you:
 
-- Xác minh data consistency và quyền ghi.
-- Warm cache và scale workload trước khi nhận traffic lớn.
-- Chuyển từng bước hoặc theo weight nếu router hỗ trợ.
-- Theo dõi latency, error, queue và replication lag.
-- Giữ đường quay lại region đang ổn định nếu có thể.
+- Verify data consistency and write authority.
+- Warm caches and scale workloads before accepting heavy traffic.
+- Shift incrementally or by weight if the router supports it.
+- Monitor latency, errors, queues, and replication lag.
+- Retain a path back to the currently stable region if possible.
 
-## 10. Kiểm thử và diễn tập failover
+## 10. Testing and Rehearsing Failover
 
-### 10.1. Kiểm thử bằng load test
+### 10.1. Testing via Load Tests
 
-Tạo workload đại diện cho peak traffic, bao gồm phân bố route, payload, tenant, read/write và dependency. Chạy baseline khi đủ region, sau đó loại một region khỏi traffic hoặc mô phỏng mất capacity. Đo:
+Generate workloads representative of peak traffic, including route distributions, payloads, tenants, read/write mixes, and dependencies. Run a baseline with all regions healthy, then remove one region from traffic or simulate capacity loss. Measure:
 
-- RPS và concurrency ở từng region.
-- CPU, memory, throttling, network và Pod Pending.
-- p95/p99 latency, 4xx/5xx và timeout.
-- Database connections, throughput, IOPS và lock wait.
-- Queue lag, duplicate message và consumer recovery.
-- Tỷ lệ request bị shed và các chức năng degraded.
-- Thời gian từ phát hiện tới khi đạt SLO ổn định.
+- RPS and concurrency in each region.
+- CPU, memory, throttling, networking, and Pending Pods.
+- p95/p99 latency, 4xx/5xx, and timeouts.
+- Database connections, throughput, IOPS, and lock waits.
+- Queue lag, duplicate messages, and consumer recovery.
+- Rate of shed requests and degraded features.
+- Time from detection to reaching stable SLOs.
 
-Load test cần giới hạn trong môi trường được phép và có kiểm soát tác động. Không chủ động gây outage production ngoài phạm vi change/chaos exercise đã được phê duyệt.
+Load tests must be confined to authorized environments with controlled impact. Do not intentionally cause production outages outside approved change/chaos exercises.
 
-### 10.2. Game day / chaos exercise
+### 10.2. Game Day / Chaos Exercise
 
-Một buổi diễn tập có thể thực hiện theo trình tự:
+An exercise can follow this sequence:
 
-1. Xác nhận mục tiêu, phạm vi, thời gian, owner và điều kiện dừng diễn tập.
-2. Ghi baseline metrics và trạng thái dữ liệu.
-3. Cô lập một region khỏi traffic theo phương pháp đã duyệt.
-4. Quan sát health check, routing, autoscaling và tải region còn sống.
-5. Xác minh database/queue và các chức năng nghiệp vụ cốt lõi.
-6. Đo RTO/RPO và so sánh với mục tiêu.
-7. Khôi phục region, thực hiện failback có kiểm soát.
-8. Ghi nhận điểm nghẽn, action item, owner và deadline.
+1. Confirm objectives, scope, duration, owner, and stop conditions for the drill.
+2. Record baseline metrics and data state.
+3. Isolate one region from traffic using the approved method.
+4. Observe health checks, routing, autoscaling, and load on surviving regions.
+5. Verify databases/queues and core business functions.
+6. Measure RTO/RPO and compare against targets.
+7. Recover the region and perform controlled failback.
+8. Record bottlenecks, action items, owners, and deadlines.
 
-### 10.3. Điều kiện dừng diễn tập
+### 10.3. Drill Stop Conditions
 
-Diễn tập cần safety stop riêng, ví dụ:
+Drills need dedicated safety stops, such as:
 
-- Error rate hoặc latency vượt giới hạn nghiêm trọng.
-- Database/queue chạm hard limit hoặc có nguy cơ mất dữ liệu.
-- Traffic chuyển sang region ngoài phạm vi hoặc làm ảnh hưởng tenant không tham gia.
-- Không thể rollback routing hoặc phục hồi quyền ghi dữ liệu.
-- Sự cố ảnh hưởng hệ thống production khác ngoài phạm vi.
+- Error rate or latency exceeding critical limits.
+- Databases/queues hitting hard limits or risking data loss.
+- Traffic shifting to out-of-scope regions or affecting non-participating tenants.
+- Inability to roll back routing or restore data write authority.
+- Incidents affecting other production systems outside scope.
 
-Người điều phối phải có quyền dừng ngay và thao tác khôi phục đã được kiểm chứng trước khi bắt đầu.
+The facilitator must have authority to halt immediately, and recovery actions must be verified before starting.
 
-## 11. Runbook failover region
+## 11. Regional Failover Runbook
 
-| Bước | Hành động | Bằng chứng cần có |
+| Step | Action | Required evidence |
 | --- | --- | --- |
-| 1. Detect | Xác nhận region không phục vụ hoặc đang suy giảm nghiêm trọng | Health check, alert, error và telemetry theo region |
-| 2. Assess | Xác định phạm vi lỗi, dependency và capacity còn sống | N-1 capacity view và trạng thái data plane |
-| 3. Protect | Bật degraded mode/load shedding nếu capacity không đủ | Tải ưu tiên và rate limit được áp dụng |
-| 4. Route | Chuyển traffic theo policy đã duyệt | Global LB/DNS/Gateway target và traffic thực tế |
-| 5. Scale | Mở warm/cold capacity trong giới hạn quota | Replica/node/instance Ready, dependency còn headroom |
-| 6. Validate | Smoke test, kiểm tra giao dịch, latency và error | SLO, data consistency, queue và KPI đạt |
-| 7. Stabilize | Giữ routing và capacity ổn định trong thời gian quan sát | Không còn tăng backlog hoặc lỗi bất thường |
-| 8. Recover | Khôi phục region lỗi và chuẩn bị failback | Data sync, quyền ghi, cache và health check đạt |
-| 9. Failback | Chuyển traffic từng bước nếu phù hợp | Metrics ổn định ở cả region cũ và mới |
-| 10. Review | Đối chiếu RTO/RPO, capacity và action item | Incident report và kế hoạch cải thiện |
+| 1. Detect | Confirm region is unserviceable or severely degraded | Regional health checks, alerts, errors, and telemetry |
+| 2. Assess | Identify fault scope, dependencies, and surviving capacity | N-1 capacity view and data plane status |
+| 3. Protect | Enable degraded mode/load shedding if capacity is insufficient | Priority load and rate limits applied |
+| 4. Route | Shift traffic per approved policy | Global LB/DNS/Gateway targets and actual traffic |
+| 5. Scale | Bring up warm/cold capacity within quota limits | Replicas/nodes/instances Ready, dependencies retain headroom |
+| 6. Validate | Run smoke tests, verify transactions, latency, and errors | SLOs, data consistency, queues, and KPIs pass |
+| 7. Stabilize | Keep routing and capacity stable over observation window | No rising backlog or abnormal errors |
+| 8. Recover | Restore failed region and prepare failback | Data sync, write authority, caches, and health checks pass |
+| 9. Failback | Shift traffic incrementally if appropriate | Metrics stable in both old and new regions |
+| 10. Review | Compare RTO/RPO, capacity, and action items | Incident report and improvement plan |
 
-## 12. Checklist N-1 capacity
+## 12. N-1 Capacity Checklist
 
-### Trước khi công bố khả năng multi-region
+### Before Declaring Multi-Region Capability
 
-- [ ] Xác định failure unit: region, zone, cluster hay dependency.
-- [ ] Tính tải peak và phân bố traffic theo region.
-- [ ] Tính lại tải khi lần lượt loại từng region.
-- [ ] Dùng sustainable capacity theo SLO, không chỉ capacity danh nghĩa.
-- [ ] Có headroom cho burst, retry, warm-up và sai số dự báo.
-- [ ] Kiểm tra compute, memory, network, IP, load balancer và quota.
-- [ ] Kiểm tra database, queue, cache, identity, secrets và external API.
-- [ ] Xác định RTO, RPO, quyền ghi và split-brain prevention.
-- [ ] Kiểm tra warm/cold capacity và thời gian autoscaling thực tế.
-- [ ] Có degraded mode, load shedding, rate limit và retry budget.
-- [ ] Có kế hoạch failback riêng.
+- [ ] Identify failure unit: region, zone, cluster, or dependency.
+- [ ] Calculate peak load and traffic distribution per region.
+- [ ] Recalculate load while removing each region one by one.
+- [ ] Use sustainable capacity under SLO, not just nominal capacity.
+- [ ] Include headroom for bursts, retries, warm-up, and forecast errors.
+- [ ] Verify compute, memory, network, IPs, load balancers, and quotas.
+- [ ] Verify databases, queues, caches, identity, secrets, and external APIs.
+- [ ] Define RTO, RPO, write authority, and split-brain prevention.
+- [ ] Verify warm/cold capacity and actual autoscaling times.
+- [ ] Have degraded mode, load shedding, rate limits, and retry budgets ready.
+- [ ] Have a separate failback plan.
 
-### Trong diễn tập
+### During Drills
 
-- [ ] Ghi baseline trước khi cô lập region.
-- [ ] Xác minh routing và traffic distribution thực tế.
-- [ ] Theo dõi tải trên từng region còn sống và mọi shared dependency.
-- [ ] Kiểm tra SLO, data integrity, queue lag và user-facing workflow.
-- [ ] Đo RTO/RPO và kích hoạt safety stop nếu vượt giới hạn.
-- [ ] Không mở rộng traffic vượt capacity đã được xác minh.
+- [ ] Record baseline before isolating the region.
+- [ ] Verify actual routing and traffic distribution.
+- [ ] Monitor load on every surviving region and every shared dependency.
+- [ ] Verify SLOs, data integrity, queue lag, and user-facing workflows.
+- [ ] Measure RTO/RPO and trigger safety stop if limits are exceeded.
+- [ ] Do not expand traffic beyond verified capacity.
 
-### Sau diễn tập
+### After Drills
 
-- [ ] Region được khôi phục và failback hoàn tất có kiểm soát.
-- [ ] Dữ liệu, queue và quyền ghi được đối soát.
-- [ ] Ghi nhận bottleneck, quota và thời gian scale-up.
-- [ ] Cập nhật capacity model, dashboard, runbook và owner action item.
-- [ ] Lập lịch diễn tập lại sau khi sửa các điểm nghẽn quan trọng.
+- [ ] Region recovered and controlled failback completed.
+- [ ] Data, queues, and write authority reconciled.
+- [ ] Record bottlenecks, quotas, and scale-up durations.
+- [ ] Update capacity models, dashboards, runbooks, and action item owners.
+- [ ] Schedule re-drills after fixing major bottlenecks.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập 1 — Tính tải sau khi mất region
+### Exercise 1 — Calculating Load After Losing a Region
 
-Một dịch vụ có tổng peak 10.000 RPS. Region A/B/C nhận lần lượt 50%, 30%, 20%. Khi A mất, router chia lại traffic cho B và C theo tỷ trọng tương đối hiện tại. Hãy tính tải mới của B và C. Nếu sustainable capacity của B là 6.000 RPS và C là 5.000 RPS, hệ thống có đủ capacity không?
+A service has a total peak of 10,000 RPS. Regions A/B/C receive 50%, 30%, and 20% respectively. When A is lost, the router redistributes traffic to B and C according to their current relative weights. Calculate the new load for B and C. If B's sustainable capacity is 6,000 RPS and C's is 5,000 RPS, does the system have enough capacity?
 
-**Gợi ý:** B nhận (30/(30+20)=60\%\), tương đương 6.000 RPS; C nhận 40%, tương đương 4.000 RPS. B chạm capacity 100%, không có headroom; cần phân phối lại, thêm capacity hoặc load shed để đáp ứng mục tiêu an toàn.
+**Hint:** B receives (30/(30+20)=60\%\), equal to 6,000 RPS; C receives 40%, equal to 4,000 RPS. B hits 100% capacity with zero headroom; you must redistribute differently, add capacity, or shed load to meet safety targets.
 
-### Bài tập 2 — Kiểm tra autoscaling và RTO
+### Exercise 2 — Checking Autoscaling and RTO
 
-Region B cần thêm 10 Pod sau failover. Node provisioning mất 90 giây, image pull/startup mất 45 giây và readiness mất 15 giây. Nếu RTO là 60 giây, chỉ dựa vào autoscaling sau sự cố có đáp ứng không? Đề xuất cách chuẩn bị.
+Region B needs 10 additional Pods after failover. Node provisioning takes 90 seconds, image pull/startup takes 45 seconds, and readiness takes 15 seconds. If RTO is 60 seconds, is relying solely on post-incident autoscaling sufficient? Propose preparation steps.
 
-**Gợi ý:** thời gian cold scale tối thiểu khoảng 150 giây nếu các giai đoạn nối tiếp, chưa tính phát hiện và routing. Cần warm capacity, overprovision node/Pod, hoặc degraded mode trong khi scale.
+**Hint:** Minimum cold scale time is around 150 seconds if stages run sequentially, excluding detection and routing. Warm capacity, overprovisioned nodes/Pods, or degraded mode during scaling is required.
 
-### Bài tập 3 — Dependency là bottleneck
+### Exercise 3 — Dependency as Bottleneck
 
-API ở ba region có đủ capacity N-1, nhưng tất cả cùng kết nối tới một database primary ở region A. Khi A mất, API ở B/C không thể ghi. Hãy xác định phần thiết kế còn thiếu.
+APIs across three regions have sufficient N-1 capacity, yet all connect to a single database primary in region A. When A is lost, APIs in B/C cannot write. Identify the missing architectural piece.
 
-**Gợi ý:** cần database replication/failover, quyền ghi, fencing/leader election, RPO và quy trình connection switch. Compute multi-region không giải quyết single-region database dependency.
+**Hint:** Database replication/failover, write authority, fencing/leader election, RPO, and connection-switch procedures are needed. Multi-region compute does not resolve a single-region database dependency.
 
-### Bài tập 4 — Quyết định degraded mode
+### Exercise 4 — Degraded Mode Decision
 
-Sau khi mất region, hai region còn lại chỉ xử lý được 75% tải bình thường mà vẫn giữ SLO. Hãy đề xuất cách ưu tiên workload và cách thông báo cho người dùng.
+After losing a region, the two remaining regions can only handle 75% of normal load while preserving SLOs. Propose how to prioritize workloads and notify users.
 
-**Gợi ý:** ưu tiên giao dịch cốt lõi, xác thực và luồng có cam kết; trì hoãn report/export/batch, áp dụng queue/rate limit và trả lỗi retry có backoff cho request ít ưu tiên. Nêu rõ tính năng tạm thời bị giới hạn.
+**Hint:** Prioritize core transactions, authentication, and high-commitment flows; defer reports/exports/batches, apply queuing/rate limits, and return retry responses with backoff for low-priority requests. Clearly communicate temporarily limited features.
 
-### Bài tập 5 — Lập kế hoạch failback
+### Exercise 5 — Failback Planning
 
-Region A đã phục hồi sau 40 phút. Cache còn lạnh, database replica đang bắt kịp và load balancer có thể chuyển traffic theo weight. Hãy đề xuất trình tự failback.
+Region A has recovered after 40 minutes. Caches are cold, the database replica is catching up, and the load balancer can shift traffic by weight. Propose a failback sequence.
 
-**Gợi ý:** xác minh replication lag và quyền ghi, warm cache, scale workload, health check và smoke test; chuyển một phần traffic, theo dõi SLO/queue rồi mới tăng dần. Giữ đường quay lại trạng thái hiện tại nếu có regression.
+**Hint:** Verify replication lag and write authority, warm caches, scale workloads, run health checks and smoke tests; shift a fraction of traffic, monitor SLOs/queues, and only then ramp up gradually. Keep a fallback path to the currently stable state if regressions occur.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Multi-region chỉ chịu lỗi khi các region sống sót và dependency của chúng có đủ sustainable capacity trong failure scenario.
-- N-1 phải được tính cho từng region bị mất, dùng tải peak và capacity theo SLO.
-- Headroom, warm capacity, autoscaling delay, quota và concurrency quan trọng không kém số Pod hoặc CPU.
-- Database, queue, cache, identity, secrets và external API có thể là điểm lỗi đơn dù compute đã đa vùng.
-- DNS/global load balancing, connection reuse và health check quyết định tốc độ chuyển traffic thực tế.
-- RTO/RPO, quyền ghi và degraded mode cần được xác định trước khi sự cố xảy ra.
-- Khi capacity thiếu, dùng load shedding, rate limit, queue và retry budget để bảo vệ luồng quan trọng.
-- Failover và failback đều cần kiểm chứng traffic, dữ liệu, SLO và capacity bằng diễn tập thực tế.
+- Multi-region is only fault-tolerant when surviving regions and their dependencies have enough sustainable capacity under failure scenarios.
+- N-1 must be calculated for each lost region individually, using peak loads and SLO-compliant capacity.
+- Headroom, warm capacity, autoscaling delays, quotas, and concurrency matter as much as Pod count or CPU.
+- Databases, queues, caches, identity, secrets, and external APIs can be single points of failure even when compute is multi-region.
+- DNS/global load balancing, connection reuse, and health checks determine actual traffic shifting speed.
+- RTO/RPO, write authority, and degraded mode must be defined before an incident occurs.
+- When capacity is tight, use load shedding, rate limiting, queuing, and retry budgets to protect critical flows.
+- Both failover and failback require verifying traffic, data, SLOs, and capacity through realistic drills.

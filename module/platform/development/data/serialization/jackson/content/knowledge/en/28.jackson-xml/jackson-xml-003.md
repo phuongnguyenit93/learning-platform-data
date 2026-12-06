@@ -1,20 +1,20 @@
-# Ánh xạ tên phần tử, thuộc tính và phần tử gốc
+# Mapping Element Names, Attributes, and Root Elements
 
-Khi dùng Jackson để chuyển đổi XML, tên class Java và tên property không nhất thiết giống tên phần tử hoặc thuộc tính trong XML. Một hệ thống có thể yêu cầu root element là `<order>`, mã đơn hàng nằm trong XML attribute `id`, tên khách hàng là element `<customer-name>` và danh sách dòng hàng được bao bởi `<lines>` với từng phần tử `<line>`.
+When using Jackson to convert XML, Java class names and property names do not necessarily match element or attribute names in XML. A system may require the root element to be `<order>`, the order ID in an XML attribute `id`, the customer name as an element `<customer-name>`, and the line-item list wrapped by `<lines>` with each item as `<line>`.
 
-Jackson XML module cung cấp `XmlMapper` cùng các annotation chuyên biệt để mô tả những quy tắc này. Ba annotation quan trọng nhất là:
+The Jackson XML module provides `XmlMapper` along with specialized annotations to describe these rules. The three most important annotations are:
 
-- `@JacksonXmlRootElement`: đặt tên và namespace cho phần tử gốc của một kiểu.
-- `@JacksonXmlProperty`: đặt tên/namespace cho property và chỉ định property đó là XML attribute.
-- `@JacksonXmlElementWrapper`: điều khiển phần tử bao quanh collection.
+- `@JacksonXmlRootElement`: sets the name and namespace for a type's root element.
+- `@JacksonXmlProperty`: sets the name/namespace for a property and specifies whether the property is an XML attribute.
+- `@JacksonXmlElementWrapper`: controls the wrapper element surrounding a collection.
 
-Ngoài ra, `@JacksonXmlText` ánh xạ property vào nội dung văn bản trực tiếp của element. Khi thiết kế model, cần phân biệt rõ element, attribute, wrapper và root vì chúng có cấu trúc XML khác nhau dù đều được biểu diễn thành property Java.
+In addition, `@JacksonXmlText` maps a property to the direct text content of an element. When designing models, clearly distinguish elements, attributes, wrappers, and roots because they produce different XML structures even though they are all represented as Java properties.
 
-Các ví dụ dùng Jackson 2.x với `jackson-dataformat-xml`. Hãy dùng cùng version cho `jackson-core`, `jackson-databind`, `jackson-annotations` và module XML, tốt nhất thông qua BOM của dự án.
+The examples use Jackson 2.x with `jackson-dataformat-xml`. Use the same version for `jackson-core`, `jackson-databind`, `jackson-annotations`, and the XML module, preferably via the project's BOM.
 
-## 1. Cài đặt và tạo `XmlMapper`
+## 1. Installing and Creating `XmlMapper`
 
-Để dùng XML, dự án cần dependency `jackson-dataformat-xml`:
+To use XML, the project needs the `jackson-dataformat-xml` dependency:
 
 ```xml
 <dependency>
@@ -24,9 +24,9 @@ Các ví dụ dùng Jackson 2.x với `jackson-dataformat-xml`. Hãy dùng cùng
 </dependency>
 ```
 
-`jackson.version` nên được quản lý tập trung bằng Jackson BOM hoặc dependency management hiện có để các module không lệch version.
+`jackson.version` should be managed centrally using the Jackson BOM or existing dependency management so module versions do not drift.
 
-Tạo mapper:
+Creating the mapper:
 
 ```java
 import com.fasterxml.jackson.dataformat.xml.XmlMapper;
@@ -34,20 +34,20 @@ import com.fasterxml.jackson.dataformat.xml.XmlMapper;
 XmlMapper xmlMapper = new XmlMapper();
 ```
 
-`XmlMapper` là mapper chuyên cho XML. Nó sử dụng Jackson Databind để ánh xạ object và Jackson XML module để đọc/ghi XML qua StAX. Không dùng `ObjectMapper` JSON mặc định để đọc XML; hãy dùng `XmlMapper` hoặc mapper được cấu hình với `XmlFactory`.
+`XmlMapper` is the dedicated mapper for XML. It uses Jackson Databind to map objects and the Jackson XML module to read/write XML via StAX. Do not use the default JSON `ObjectMapper` to read XML; use `XmlMapper` or a mapper configured with `XmlFactory`.
 
-Ví dụ serialize và deserialize:
+Serialization and deserialization example:
 
 ```java
 String xml = xmlMapper.writeValueAsString(order);
 Order restored = xmlMapper.readValue(xml, Order.class);
 ```
 
-Kết quả phụ thuộc annotation trên model và cấu hình mapper. Nếu không khai báo tên tường minh, Jackson XML sẽ suy ra tên từ metadata/property theo quy tắc mặc định; với XML contract công khai, nên khai báo local name cần thiết để tránh phụ thuộc tên class hoặc accessor.
+The result depends on annotations on the model and mapper configuration. If no explicit name is declared, Jackson XML infers names from metadata/properties according to default rules; for public XML contracts, declare the required local names explicitly to avoid depending on class or accessor names.
 
-## 2. Phân biệt root element, child element và attribute
+## 2. Distinguishing Root Elements, Child Elements, and Attributes
 
-XML có cấu trúc khác JSON object. Một element có thể chứa attribute, child element và text content:
+XML has a different structure from a JSON object. An element can contain attributes, child elements, and text content:
 
 ```xml
 <order id="ORD-100" status="created">
@@ -56,29 +56,29 @@ XML có cấu trúc khác JSON object. Một element có thể chứa attribute,
 </order>
 ```
 
-Trong ví dụ:
+In the example:
 
-- `order` là **root element** của document.
-- `id` và `status` là **XML attribute** của root.
-- `customer-name` là **child element**.
-- `total` là child element có attribute `currency` và text content `150000`.
+- `order` is the document's **root element**.
+- `id` and `status` are **XML attributes** of the root.
+- `customer-name` is a **child element**.
+- `total` is a child element with a `currency` attribute and text content `150000`.
 
-Một model Java có thể biểu diễn các thành phần đó bằng property riêng, nhưng annotation quyết định chúng được ghi ở vị trí nào trong XML.
+A Java model can represent these parts with separate properties, while annotations decide where they are written in XML.
 
-| Thành phần XML | Annotation Jackson XML thường dùng |
+| XML Part | Common Jackson XML Annotation |
 |---|---|
-| Tên root element | `@JacksonXmlRootElement` |
-| Tên child element | `@JacksonXmlProperty(localName = "...")` |
-| Tên XML attribute | `@JacksonXmlProperty(isAttribute = true, localName = "...")` |
-| Wrapper cho collection | `@JacksonXmlElementWrapper(localName = "...")` |
-| Collection không có wrapper | `@JacksonXmlElementWrapper(useWrapping = false)` |
-| Text trực tiếp bên trong element | `@JacksonXmlText` |
+| Root element name | `@JacksonXmlRootElement` |
+| Child element name | `@JacksonXmlProperty(localName = "...")` |
+| XML attribute name | `@JacksonXmlProperty(isAttribute = true, localName = "...")` |
+| Collection wrapper | `@JacksonXmlElementWrapper(localName = "...")` |
+| Unwrapped collection | `@JacksonXmlElementWrapper(useWrapping = false)` |
+| Direct text inside an element | `@JacksonXmlText` |
 
-Không nhầm XML attribute với child element. Ví dụ `id="ORD-100"` khác `<id>ORD-100</id>` dù cả hai đều có thể được ánh xạ vào property Java tên `id`.
+Do not confuse an XML attribute with a child element. For example, `id="ORD-100"` differs from `<id>ORD-100</id>`, even though both can map to a Java property named `id`.
 
-## 3. Đặt tên root element bằng `@JacksonXmlRootElement`
+## 3. Naming the Root Element with `@JacksonXmlRootElement`
 
-Mặc định, tên root element có thể được suy ra từ kiểu Java. Nếu XML contract yêu cầu root name cụ thể, hãy khai báo `@JacksonXmlRootElement` trên class:
+By default, the root element name may be inferred from the Java type. If the XML contract requires a specific root name, declare `@JacksonXmlRootElement` on the class:
 
 ```java
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlRootElement;
@@ -88,7 +88,7 @@ public class Order {
     private String id;
     private String customerName;
 
-    // constructors, getters và setters
+    // constructors, getters, and setters
 }
 ```
 
@@ -102,7 +102,7 @@ order.setCustomerName("An Nguyen");
 String xml = xmlMapper.writeValueAsString(order);
 ```
 
-Root element được ghi với tên `order`:
+The root element is written with the name `order`:
 
 ```xml
 <order>
@@ -111,7 +111,7 @@ Root element được ghi với tên `order`:
 </order>
 ```
 
-`localName` là phần tên cục bộ của QName. Nếu XML dùng namespace, có thể khai báo thêm `namespace`:
+`localName` is the local part of the QName. If the XML uses a namespace, you can also declare `namespace`:
 
 ```java
 @JacksonXmlRootElement(
@@ -123,13 +123,13 @@ public class Order {
 }
 ```
 
-Khi ghi XML, Jackson có thể tạo namespace declaration và prefix phù hợp. Prefix như `ns1` hoặc `ord` là bí danh trong tài liệu; namespace URI mới là định danh có ý nghĩa. Khi kiểm tra XML, nên so sánh namespace URI và local name thay vì phụ thuộc prefix cụ thể.
+When writing XML, Jackson can generate appropriate namespace declarations and prefixes. Prefixes like `ns1` or `ord` are document aliases; the namespace URI is the meaningful identifier. When checking XML, compare the namespace URI and local name instead of relying on a specific prefix.
 
-### 3.1. Root element không phải một property thông thường
+### 3.1. The Root Element Is Not a Regular Property
 
-`@JacksonXmlRootElement` áp dụng cho tên element bao quanh object ở cấp document. Nó không đổi tên một field bên trong object.
+`@JacksonXmlRootElement` applies to the element wrapping the object at the document level. It does not rename a field inside the object.
 
-Ví dụ:
+Example:
 
 ```java
 @JacksonXmlRootElement(localName = "order")
@@ -139,7 +139,7 @@ public class Order {
 }
 ```
 
-XML có dạng:
+XML looks like:
 
 ```xml
 <order>
@@ -147,23 +147,23 @@ XML có dạng:
 </order>
 ```
 
-Root là `order`; child element là `order-number`. Hai tên được cấu hình ở hai annotation khác nhau.
+The root is `order`; the child element is `order-number`. The two names are configured in two separate annotations.
 
-### 3.2. Đọc root element
+### 3.2. Reading the Root Element
 
-Đọc XML vào kiểu Java:
+Reading XML into a Java type:
 
 ```java
 Order order = xmlMapper.readValue(xml, Order.class);
 ```
 
-Jackson XML đọc root element làm wrapper cho object và ánh xạ các attribute/child element bên trong vào property. `@JacksonXmlRootElement` là nơi khai báo tên root mong muốn của kiểu, đặc biệt quan trọng khi serialize.
+Jackson XML reads the root element as the wrapper for the object and maps the inner attributes/child elements to properties. `@JacksonXmlRootElement` is where the desired root name of the type is declared, which is especially important when serializing.
 
-Nếu hợp đồng yêu cầu bắt buộc root phải đúng một QName cụ thể, hãy kiểm tra điều đó bằng integration test và/hoặc kiểm tra StAX reader trước khi binding. Không nên giả định rằng chỉ truyền `Order.class` sẽ thay thế mọi bước xác thực root name ở mọi cấu hình và version. Tên root không phải một property Java có thể kiểm tra bằng `@NotBlank`.
+If the contract strictly requires the root to match an exact QName, verify that with integration tests and/or check with a StAX reader before binding. Do not assume that merely passing `Order.class` replaces all root-name validation across every configuration and version. A root name is not a Java property that can be validated with `@NotBlank`.
 
-## 4. Đổi tên child element bằng `@JacksonXmlProperty`
+## 4. Renaming Child Elements with `@JacksonXmlProperty`
 
-Tên Java property thường theo camelCase, trong khi XML contract có thể dùng kebab-case, snake_case hoặc tên legacy. Dùng `localName` để đặt tên element:
+Java property names usually follow camelCase, whereas an XML contract might use kebab-case, snake_case, or legacy names. Use `localName` to set the element name:
 
 ```java
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
@@ -174,7 +174,7 @@ public class Order {
     @JacksonXmlProperty(localName = "customer-name")
     private String customerName;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
@@ -187,26 +187,26 @@ XML:
 </order>
 ```
 
-`@JacksonXmlProperty(localName = "customer-name")` đổi tên property thành child element có local name `customer-name`. Nó không làm thay đổi tên field Java hoặc tên method.
+`@JacksonXmlProperty(localName = "customer-name")` renames the property to a child element with local name `customer-name`. It does not alter the Java field name or method names.
 
-Có thể đặt annotation trên field, getter hoặc setter theo cách Jackson phát hiện property. Trong một model, nên chọn cách đặt nhất quán để tránh metadata mâu thuẫn giữa field và accessor.
+You can place the annotation on the field, getter, or setter according to how Jackson discovers properties. Within a model, choose a consistent placement to avoid conflicting metadata between fields and accessors.
 
-### 4.1. Tên property tường minh so với naming strategy
+### 4.1. Explicit Property Names vs. Naming Strategies
 
-Jackson Databind có naming strategy như `SNAKE_CASE`, nhưng XML contract thường cần tên element chính xác. Dùng `@JacksonXmlProperty(localName = "...")` khi tên wire phải được cố định.
+Jackson Databind has naming strategies like `SNAKE_CASE`, but XML contracts often require exact element names. Use `@JacksonXmlProperty(localName = "...")` when the wire name must be fixed.
 
-Ví dụ:
+Example:
 
 ```java
 @JacksonXmlProperty(localName = "customer-name")
 private String customerName;
 ```
 
-Nếu chỉ dựa vào naming strategy, tên có thể được chuyển theo quy tắc tổng quát và không nhất thiết khớp XML schema. Hãy test tên thực tế được ghi ra bởi `XmlMapper`.
+If you rely solely on a naming strategy, names may be transformed by general rules and may not match the XML schema. Test the actual names written by `XmlMapper`.
 
-### 4.2. Đặt tên element trên getter hoặc setter
+### 4.2. Setting Element Names on Getters or Setters
 
-Có thể gắn annotation lên accessor:
+Annotations can be placed on accessors:
 
 ```java
 public class Customer {
@@ -224,11 +224,11 @@ public class Customer {
 }
 ```
 
-Jackson tổng hợp field/getter/setter thành logical property theo quy tắc introspection. Nếu các vị trí mang annotation khác nhau, kết quả có thể khó hiểu. Cách dễ bảo trì là đặt annotation ở một vị trí rõ ràng hoặc giữ metadata tương thích trên các accessor liên quan.
+Jackson merges field/getter/setter into a logical property according to introspection rules. If different members carry different annotations, the result can be confusing. A maintainable approach is to place the annotation in one clear location or keep metadata consistent across related accessors.
 
-## 5. Ánh xạ XML attribute bằng `isAttribute = true`
+## 5. Mapping XML Attributes with `isAttribute = true`
 
-Để property Java được ghi thành XML attribute, dùng `@JacksonXmlProperty(isAttribute = true)`:
+To write a Java property as an XML attribute, use `@JacksonXmlProperty(isAttribute = true)`:
 
 ```java
 public class Order {
@@ -241,7 +241,7 @@ public class Order {
     @JacksonXmlProperty(localName = "customer-name")
     private String customerName;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
@@ -253,16 +253,16 @@ XML:
 </order>
 ```
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- `isAttribute = true` làm property trở thành XML attribute của element hiện tại.
-- `localName` đặt tên attribute.
-- Property không có `isAttribute = true` thường được biểu diễn bằng child element theo quy tắc XML module.
-- Attribute là giá trị scalar; không dùng attribute để biểu diễn object con hoặc collection phức tạp.
+- `isAttribute = true` makes the property an XML attribute of the current element.
+- `localName` sets the attribute name.
+- Properties without `isAttribute = true` are usually represented as child elements per XML module rules.
+- Attributes are scalar values; do not use an attribute to represent child objects or complex collections.
 
-### 5.1. Đọc attribute vào property Java
+### 5.1. Reading Attributes into Java Properties
 
-Với annotation trên, XML input:
+With the annotations above, XML input:
 
 ```xml
 <order id="ORD-100" status="created">
@@ -270,7 +270,7 @@ Với annotation trên, XML input:
 </order>
 ```
 
-có thể được đọc:
+can be read as:
 
 ```java
 Order order = xmlMapper.readValue(xml, Order.class);
@@ -280,11 +280,11 @@ assertEquals("created", order.getState());
 assertEquals("An Nguyen", order.getCustomerName());
 ```
 
-XML attribute thường được parse thành text trước khi chuyển đổi sang kiểu Java. Nếu property là `int`, `boolean`, enum hoặc kiểu ngày, Jackson tiếp tục áp dụng deserializer tương ứng. Giá trị attribute sai định dạng vẫn có thể gây mapping exception dù XML syntax hợp lệ.
+XML attributes are typically parsed as text before conversion to Java types. If the property is `int`, `boolean`, enum, or a date type, Jackson continues applying the corresponding deserializer. A malformed attribute value can still cause a mapping exception even if the XML syntax is valid.
 
-### 5.2. Attribute và element cùng tên
+### 5.2. Attributes and Elements with the Same Name
 
-XML cho phép attribute và child element có cùng local name trong cùng một element:
+XML allows an attribute and a child element to share the same local name within the same element:
 
 ```xml
 <item code="A-1">
@@ -292,18 +292,18 @@ XML cho phép attribute và child element có cùng local name trong cùng một
 </item>
 ```
 
-Trong model, cần phân biệt hai property bằng annotation và accessor phù hợp. Tuy nhiên, không nên thiết kế contract gây nhập nhằng nếu có thể chọn tên riêng, ví dụ `code` cho attribute và `display-code` cho child element.
+In the model, distinguish the two properties with appropriate annotations and accessors. However, avoid designing an ambiguous contract if distinct names can be chosen, such as `code` for the attribute and `display-code` for the child element.
 
-### 5.3. Attribute không có cấu trúc lồng nhau
+### 5.3. Attributes Have No Nested Structure
 
-Không khai báo một object phức tạp thành attribute:
+Do not declare a complex object as an attribute:
 
 ```java
 @JacksonXmlProperty(isAttribute = true)
 private Address address;
 ```
 
-XML attribute chỉ chứa một giá trị văn bản, không thể mang cấu trúc con như element. Hãy biểu diễn `Address` bằng child element:
+An XML attribute only holds a single text value and cannot carry nested structure like an element. Represent `Address` using a child element:
 
 ```xml
 <customer>
@@ -314,9 +314,9 @@ XML attribute chỉ chứa một giá trị văn bản, không thể mang cấu 
 </customer>
 ```
 
-## 6. Kết hợp root, attribute và child element trong một model
+## 6. Combining Root, Attributes, and Child Elements in One Model
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ```java
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
@@ -362,7 +362,7 @@ public class Order {
 }
 ```
 
-Tạo và serialize:
+Create and serialize:
 
 ```java
 XmlMapper mapper = new XmlMapper();
@@ -375,7 +375,7 @@ order.setCustomerName("An Nguyen");
 String xml = mapper.writeValueAsString(order);
 ```
 
-XML có cấu trúc tương đương:
+The XML has an equivalent structure:
 
 ```xml
 <order id="ORD-100" status="created">
@@ -393,11 +393,11 @@ assertEquals("created", restored.getStatus());
 assertEquals("An Nguyen", restored.getCustomerName());
 ```
 
-XML serializer có thể chọn cách xuống dòng, indentation hoặc thứ tự attribute khác nhau. Nếu contract không yêu cầu định dạng byte-for-byte, hãy kiểm tra cấu trúc và giá trị thay vì so sánh nguyên chuỗi.
+XML serializers may choose different line breaks, indentation, or attribute ordering. If the contract does not require byte-for-byte formatting, check structure and values instead of comparing whole strings.
 
-## 7. Ánh xạ collection có wrapper element
+## 7. Mapping Collections with a Wrapper Element
 
-Một XML list thường có wrapper element chứa các item:
+An XML list often has a wrapper element containing the items:
 
 ```xml
 <order>
@@ -412,14 +412,14 @@ Một XML list thường có wrapper element chứa các item:
 </order>
 ```
 
-Ở đây:
+Here:
 
-- `lines` là wrapper element của collection.
-- Mỗi `line` là một item element.
-- `sku` là attribute của item.
-- `quantity` là child element của item.
+- `lines` is the collection's wrapper element.
+- Each `line` is an item element.
+- `sku` is an attribute of the item.
+- `quantity` is a child element of the item.
 
-Khai báo:
+Declaration:
 
 ```java
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlElementWrapper;
@@ -430,7 +430,7 @@ public class Order {
     @JacksonXmlProperty(localName = "line")
     private List<OrderLine> lines;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
@@ -444,17 +444,17 @@ public class OrderLine {
     @JacksonXmlProperty(localName = "quantity")
     private int quantity;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-`@JacksonXmlElementWrapper(localName = "lines")` đặt tên cho element bao quanh collection. `@JacksonXmlProperty(localName = "line")` đặt tên cho từng phần tử trong collection.
+`@JacksonXmlElementWrapper(localName = "lines")` names the element enclosing the collection. `@JacksonXmlProperty(localName = "line")` names each element inside the collection.
 
-### 7.1. Vì sao cần khai báo cả wrapper và item name?
+### 7.1. Why Declare Both Wrapper and Item Names?
 
-Wrapper và item là hai cấp khác nhau. Nếu chỉ đổi tên wrapper, tên item có thể vẫn được suy ra từ tên property hoặc kiểu phần tử theo quy tắc mặc định. Để XML contract rõ ràng, khai báo cả hai khi schema yêu cầu tên cụ thể.
+Wrapper and item are two different levels. If you only rename the wrapper, the item name may still be inferred from the property name or element type according to default rules. To keep the XML contract clear, declare both when the schema requires specific names.
 
-Ví dụ:
+Example:
 
 ```java
 @JacksonXmlElementWrapper(localName = "order-lines")
@@ -471,9 +471,9 @@ XML:
 </order-lines>
 ```
 
-## 8. Collection không có wrapper bằng `useWrapping = false`
+## 8. Unwrapped Collections Using `useWrapping = false`
 
-Một số XML schema yêu cầu các item lặp trực tiếp dưới root, không có element bao ngoài:
+Some XML schemas require items to repeat directly under the root without a surrounding element:
 
 ```xml
 <order>
@@ -486,7 +486,7 @@ Một số XML schema yêu cầu các item lặp trực tiếp dưới root, kh�
 </order>
 ```
 
-Dùng:
+Use:
 
 ```java
 @JacksonXmlElementWrapper(useWrapping = false)
@@ -494,24 +494,24 @@ Dùng:
 private List<OrderLine> lines;
 ```
 
-`useWrapping = false` yêu cầu Jackson không tạo wrapper riêng cho collection. Mỗi phần tử được ghi thành một child element lặp lại.
+`useWrapping = false` instructs Jackson not to create a separate wrapper for the collection. Each element is written as a repeated child element.
 
-Đọc XML cùng cấu trúc vào `List<OrderLine>` cũng dùng annotation trên property. Nếu XML có wrapper nhưng model khai báo `useWrapping = false`, cấu trúc có thể không khớp; hãy đồng bộ annotation với XSD hoặc contract thực tế.
+Reading XML of the same structure into `List<OrderLine>` also uses the annotation on the property. If the XML has a wrapper while the model declares `useWrapping = false`, the structure may not match; align the annotation with the XSD or actual contract.
 
-### 8.1. So sánh hai kiểu collection
+### 8.1. Comparing the Two Collection Styles
 
-| Cấu trúc | Annotation |
+| Structure | Annotation |
 |---|---|
 | `<lines><line/> <line/></lines>` | `@JacksonXmlElementWrapper(localName = "lines")` + `@JacksonXmlProperty(localName = "line")` |
-| `<line/> <line/>` trực tiếp dưới root | `@JacksonXmlElementWrapper(useWrapping = false)` + `@JacksonXmlProperty(localName = "line")` |
+| `<line/> <line/>` directly under root | `@JacksonXmlElementWrapper(useWrapping = false)` + `@JacksonXmlProperty(localName = "line")` |
 
-Không nhầm wrapper element với item element. Khi đọc một schema XML có tên phức tạp, hãy xác định chính xác element nào đại diện cho collection và element nào đại diện cho từng record.
+Do not confuse the wrapper element with the item element. When reading an XML schema with complex names, identify precisely which element represents the collection and which represents each record.
 
-## 9. Tên phần tử trong collection và kiểu scalar
+## 9. Element Names in Collections and Scalar Types
 
-Collection không chỉ chứa object; nó cũng có thể chứa scalar như string hoặc integer.
+Collections do not only hold objects; they can also hold scalars like strings or integers.
 
-Ví dụ XML:
+Example XML:
 
 ```xml
 <customer>
@@ -528,11 +528,11 @@ public class Customer {
     @JacksonXmlProperty(localName = "phone")
     private List<String> phones;
 
-    // getter và setter
+    // getter and setter
 }
 ```
 
-Mỗi phần tử `phone` ánh xạ thành một string trong list. Nếu schema có wrapper:
+Each `phone` element maps to a string in the list. If the schema has a wrapper:
 
 ```xml
 <customer>
@@ -543,19 +543,19 @@ Mỗi phần tử `phone` ánh xạ thành một string trong list. Nếu schema
 </customer>
 ```
 
-thì khai báo wrapper `phones` và item `phone` tương ứng.
+then declare the `phones` wrapper and `phone` item accordingly.
 
-Đối với collection scalar, hãy kiểm tra trường hợp list rỗng, thiếu wrapper, một item và nhiều item. Một số schema phân biệt wrapper không xuất hiện với wrapper rỗng; model `List<T>` có thể không giữ được toàn bộ khác biệt này nếu không dùng kiểu biểu diễn bổ sung.
+For scalar collections, test the cases of an empty list, missing wrapper, single item, and multiple items. Some schemas distinguish an absent wrapper from an empty wrapper; a `List<T>` model may not preserve all of this distinction without using an additional representation type.
 
-## 10. Ánh xạ text content bằng `@JacksonXmlText`
+## 10. Mapping Text Content with `@JacksonXmlText`
 
-XML element có thể chứa text trực tiếp cùng attribute:
+An XML element can contain text directly alongside attributes:
 
 ```xml
 <price currency="VND">150000</price>
 ```
 
-Property `currency` là attribute; giá trị `150000` là text content của element `price`, không nằm trong child element tên `value`.
+The `currency` property is an attribute; the value `150000` is the text content of the `price` element, not inside a child element named `value`.
 
 Model:
 
@@ -569,17 +569,17 @@ public class Price {
     @JacksonXmlText
     private BigDecimal amount;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-`@JacksonXmlText` đánh dấu property chứa nội dung văn bản trực tiếp của element. Nó thường được dùng cho kiểu scalar hoặc nội dung đơn giản, kết hợp với attribute.
+`@JacksonXmlText` marks the property that holds the direct text content of the element. It is typically used for scalar types or simple content, combined with attributes.
 
-Không nên dùng `@JacksonXmlText` cho nhiều property text độc lập trong cùng một element. XML element có một vùng text content, có thể xen kẽ child element trong mixed content; một POJO thông thường không thể biểu diễn mọi thứ tự xen kẽ một cách tự động.
+Avoid using `@JacksonXmlText` for multiple independent text properties within the same element. An XML element has a single text content region, which may interleave with child elements in mixed content; a plain POJO cannot automatically represent arbitrary interleaved ordering.
 
-## 11. Namespace cho root và child element
+## 11. Namespaces for Root and Child Elements
 
-XML namespace phân biệt element theo namespace URI và local name. Ví dụ:
+XML namespaces distinguish elements by namespace URI and local name. Example:
 
 ```xml
 <ord:order xmlns:ord="urn:example:orders" id="ORD-100">
@@ -587,7 +587,7 @@ XML namespace phân biệt element theo namespace URI và local name. Ví dụ:
 </ord:order>
 ```
 
-Prefix `ord` liên kết với namespace URI `urn:example:orders`. Prefix chỉ là bí danh; một tài liệu tương đương có thể dùng prefix khác hoặc default namespace:
+The prefix `ord` is bound to the namespace URI `urn:example:orders`. The prefix is merely an alias; an equivalent document can use a different prefix or a default namespace:
 
 ```xml
 <order xmlns="urn:example:orders" id="ORD-100">
@@ -595,7 +595,7 @@ Prefix `ord` liên kết với namespace URI `urn:example:orders`. Prefix chỉ 
 </order>
 ```
 
-Khai báo namespace trong annotation:
+Declaring namespaces in annotations:
 
 ```java
 @JacksonXmlRootElement(
@@ -611,34 +611,34 @@ public class Order {
 }
 ```
 
-`namespace` là URI, không phải prefix. Không ghi `namespace = "ord"` chỉ vì XML đang dùng prefix `ord`.
+`namespace` is a URI, not a prefix. Do not write `namespace = "ord"` just because the XML uses the `ord` prefix.
 
-### 11.1. Namespace của attribute có quy tắc khác element
+### 11.1. Attribute Namespaces Have Different Rules from Elements
 
-Trong XML Namespaces, default namespace áp dụng cho element không prefix, nhưng không tự áp dụng cho attribute không prefix. Ví dụ trong:
+In XML Namespaces, a default namespace applies to unprefixed elements, but it does not automatically apply to unprefixed attributes. For example, in:
 
 ```xml
 <order xmlns="urn:example:orders" id="ORD-100"/>
 ```
 
-element `order` thuộc namespace `urn:example:orders`, còn attribute `id` không thuộc namespace nào.
+the `order` element belongs to the `urn:example:orders` namespace, whereas the `id` attribute belongs to no namespace.
 
-Nếu attribute cần namespace, phải khai báo namespace phù hợp và kiểm tra XML được ghi ra với prefix/namespace declaration đúng schema. Đừng suy luận rằng attribute tự động kế thừa default namespace của element.
+If an attribute needs a namespace, declare the appropriate namespace and verify that the written XML has the prefix/namespace declaration matching the schema. Do not infer that an attribute automatically inherits the element's default namespace.
 
-### 11.2. Kiểm thử namespace bằng QName
+### 11.2. Testing Namespaces with QName
 
-Không nên chỉ kiểm tra chuỗi `<ord:order>` vì prefix có thể được đổi mà namespace vẫn giống nhau. Khi kiểm thử bằng StAX hoặc DOM, hãy so sánh:
+Do not just check the string `<ord:order>` because the prefix can change while the namespace remains the same. When testing with StAX or DOM, compare:
 
-- `localPart`: tên cục bộ, ví dụ `order`.
-- `namespaceURI`: URI namespace, ví dụ `urn:example:orders`.
+- `localPart`: the local name, e.g., `order`.
+- `namespaceURI`: the namespace URI, e.g., `urn:example:orders`.
 
-Đó mới là định danh đầy đủ của element theo namespace-aware XML.
+That is the complete identifier of an element in namespace-aware XML.
 
-## 12. XML root name và `@JsonRootName`
+## 12. XML Root Name and `@JsonRootName`
 
-Jackson Databind có `@JsonRootName`, còn Jackson XML cung cấp `@JacksonXmlRootElement`. Khi làm việc với XML, nên dùng annotation XML chuyên biệt để thể hiện rõ ý định về root element và namespace.
+Jackson Databind has `@JsonRootName`, while Jackson XML provides `@JacksonXmlRootElement`. When working with XML, use the dedicated XML annotation to clearly express intent regarding the root element and namespace.
 
-Ví dụ:
+Example:
 
 ```java
 @JacksonXmlRootElement(localName = "customer")
@@ -647,13 +647,13 @@ public class Customer {
 }
 ```
 
-Không nhầm `SerializationFeature.WRAP_ROOT_VALUE` của JSON với cơ chế root element XML. XML luôn có một document element theo cấu trúc tài liệu; `XmlMapper` xử lý root element theo XML format. Nếu ứng dụng dùng chung model cho JSON và XML, cần test cả hai mapper vì annotation/root behavior có thể khác theo format.
+Do not confuse JSON's `SerializationFeature.WRAP_ROOT_VALUE` with the XML root element mechanism. XML always has a single document element per document structure; `XmlMapper` handles the root element according to XML format rules. If an application shares a model for JSON and XML, test both mappers because annotation/root behavior can differ by format.
 
-## 13. Điều khiển root name và kiểu wrapper khi serialize
+## 13. Controlling Root Name and Wrapper Types When Serializing
 
-Khi serialize một object trực tiếp, `@JacksonXmlRootElement` quy định root name. Nếu serialize collection hoặc muốn một root wrapper có cấu trúc riêng, cần model wrapper rõ ràng thay vì dựa vào tên collection hoặc một list ở root.
+When serializing an object directly, `@JacksonXmlRootElement` dictates the root name. If serializing a collection or needing a root wrapper with a dedicated structure, create an explicit wrapper model instead of relying on collection names or a root-level list.
 
-Ví dụ:
+Example:
 
 ```java
 @JacksonXmlRootElement(localName = "orders")
@@ -662,7 +662,7 @@ public class OrdersDocument {
     @JacksonXmlProperty(localName = "order")
     private List<Order> orders;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
@@ -675,11 +675,11 @@ XML:
 </orders>
 ```
 
-Wrapper class giúp đặt tên root ổn định và mô tả rõ document contract. Nó cũng là nơi thích hợp để thêm metadata như `generatedAt`, `schemaVersion` hoặc source system.
+A wrapper class stabilizes the root name and clearly describes the document contract. It is also the appropriate place to add metadata such as `generatedAt`, `schemaVersion`, or source system.
 
-## 14. Phân biệt property thiếu, null và element rỗng
+## 14. Distinguishing Missing Properties, Null, and Empty Elements
 
-XML có nhiều cách biểu diễn trạng thái không có dữ liệu:
+XML has multiple ways to represent the absence of data:
 
 ```xml
 <customer/>
@@ -697,15 +697,15 @@ XML có nhiều cách biểu diễn trạng thái không có dữ liệu:
 <customer><name xsi:nil="true" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"/></customer>
 ```
 
-Các trường hợp này không nhất thiết tương đương về schema hoặc binding. Element không xuất hiện, element rỗng và element có `xsi:nil` có thể được xử lý khác nhau tùy kiểu Java, annotation và cấu hình module.
+These cases are not necessarily equivalent in schema or binding. An absent element, an empty element, and an element with `xsi:nil` may be handled differently depending on the Java type, annotations, and module configuration.
 
-Nếu contract cần phân biệt các trạng thái, hãy tạo test cụ thể với XML thật. Không giả định mọi dạng rỗng đều trở thành `null` hoặc empty string. Với collection, wrapper thiếu và wrapper rỗng cũng có thể mang ý nghĩa khác nhau.
+If the contract needs to distinguish these states, write specific tests with real XML. Do not assume all empty forms become `null` or an empty string. For collections, a missing wrapper and an empty wrapper can also carry different meanings.
 
-## 15. Kiểm tra tên root trước khi bind khi hợp đồng yêu cầu nghiêm ngặt
+## 15. Checking the Root Name Before Binding When the Contract Is Strict
 
-`XmlMapper.readValue(xml, Order.class)` ánh xạ nội dung XML vào `Order`. Nếu hệ thống cần xác nhận root QName chính xác, có thể kiểm tra bằng StAX trước khi Databind.
+`XmlMapper.readValue(xml, Order.class)` maps XML content into `Order`. If the system needs to verify the exact root QName, it can inspect it using StAX before Databind.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 XMLInputFactory inputFactory = XMLInputFactory.newFactory();
@@ -732,11 +732,11 @@ try (StringReader input = new StringReader(xml)) {
 Order order = xmlMapper.readValue(xml, Order.class);
 ```
 
-Đoạn minh họa dùng `XMLInputFactory` và StAX API; code production cần đóng reader trong `finally`/try-with-resources phù hợp với API thực tế. Ví dụ cũng thể hiện việc tắt DTD và external entity ở StAX factory để tránh XML external entity (XXE) nếu parser provider hỗ trợ các property này. Cần xác nhận cấu hình bảo mật trên provider đang chạy.
+This illustrative snippet uses `XMLInputFactory` and the StAX API; production code needs to close the reader in `finally`/try-with-resources appropriately for the actual API. The example also shows disabling DTDs and external entities on the StAX factory to prevent XML external entity (XXE) issues if the parser provider supports these properties. Confirm the security configuration on the running provider.
 
-Nếu muốn tránh parse XML hai lần, có thể xây dựng pipeline dùng cùng StAX reader/`XmlFactory` cho bước xác thực và binding. Điều đó cần cấu hình đúng ownership của reader và version Jackson XML. Với payload nhỏ, parse root trước rồi bind lại có thể đơn giản nhưng tạo thêm chi phí.
+To avoid parsing XML twice, you can build a pipeline using the same StAX reader/`XmlFactory` for validation and binding. That requires configuring reader ownership properly and checking the Jackson XML version. For small payloads, parsing the root first and binding again may be simple, though it adds overhead.
 
-## 16. Đọc và ghi XML với ví dụ hoàn chỉnh
+## 16. Reading and Writing XML with a Complete Example
 
 Model:
 
@@ -756,7 +756,7 @@ public class Order {
     public Order() {
     }
 
-    // getters và setters
+    // getters and setters
 }
 
 public class OrderLine {
@@ -769,11 +769,11 @@ public class OrderLine {
     public OrderLine() {
     }
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Ghi:
+Write:
 
 ```java
 XmlMapper mapper = new XmlMapper();
@@ -789,7 +789,7 @@ order.setLines(List.of(
 String xml = mapper.writeValueAsString(order);
 ```
 
-XML mong đợi về cấu trúc:
+Structurally expected XML:
 
 ```xml
 <order id="ORD-100">
@@ -805,7 +805,7 @@ XML mong đợi về cấu trúc:
 </order>
 ```
 
-Đọc:
+Read:
 
 ```java
 Order restored = mapper.readValue(xml, Order.class);
@@ -816,13 +816,13 @@ assertEquals(2, restored.getLines().size());
 assertEquals("KB-01", restored.getLines().get(0).getSku());
 ```
 
-Khi viết code thật, hãy bổ sung constructor phù hợp, getter/setter hoặc creator mà Jackson cần. Ví dụ trên tập trung vào annotation định hình XML.
+When writing real code, add the appropriate constructors, getters/setters, or creators that Jackson needs. The example above focuses on annotations shaping the XML.
 
-## 17. Kiểm thử XML theo cấu trúc thay vì so sánh chuỗi mong manh
+## 17. Testing XML Structurally Instead of Fragile String Comparison
 
-XML serializer có thể thay đổi indentation, quote style, namespace prefix hoặc thứ tự attribute mà không làm thay đổi ý nghĩa XML. Vì vậy, test nên kiểm tra cấu trúc bằng XML-aware parser hoặc XPath khi contract không yêu cầu byte-for-byte.
+XML serializers can change indentation, quote style, namespace prefixes, or attribute order without changing the XML meaning. Therefore, tests should inspect structure with an XML-aware parser or XPath when the contract does not require byte-for-byte matching.
 
-Ví dụ dùng DOM:
+Example using DOM:
 
 ```java
 DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -838,11 +838,11 @@ assertEquals("order", root.getLocalName() == null
 assertEquals("ORD-100", root.getAttribute("id"));
 ```
 
-Với XML có namespace, bật `namespaceAware` và kiểm tra `getLocalName()` cùng `getNamespaceURI()`. Nếu test chỉ dùng `getNodeName()`, prefix có thể khiến assertion phụ thuộc cách serializer đặt prefix.
+For XML with namespaces, enable `namespaceAware` and check `getLocalName()` along with `getNamespaceURI()`. If tests only use `getNodeName()`, prefixes may make assertions dependent on how the serializer picks prefixes.
 
-Trong test dùng parser XML trên dữ liệu không tin cậy, cấu hình DTD/external entity an toàn như phần trước; đừng dùng parser test không an toàn rồi sao chép cấu hình đó vào production.
+In tests using an XML parser on untrusted data, configure DTD/external entities safely as discussed earlier; do not use an unsafe test parser and copy that configuration into production.
 
-### 17.1. Kiểm tra XML output
+### 17.1. Testing XML Output
 
 ```java
 @Test
@@ -863,9 +863,9 @@ void writesRootAttributeAndNamedElement() throws Exception {
 }
 ```
 
-`parseSecurely()` là helper test cần cấu hình namespace-aware và tắt DTD/external entity. Nếu XML có namespace, dùng `getElementsByTagNameNS(namespaceUri, localName)` thay cho tìm theo tên không namespace.
+`parseSecurely()` is a test helper that must be configured as namespace-aware and with DTD/external entities disabled. If the XML has namespaces, use `getElementsByTagNameNS(namespaceUri, localName)` instead of searching by non-namespaced names.
 
-### 17.2. Kiểm tra deserialize
+### 17.2. Testing Deserialization
 
 ```java
 @Test
@@ -883,13 +883,13 @@ void readsAttributeAndElementIntoProperties() throws Exception {
 }
 ```
 
-Test serialize và deserialize riêng giúp xác định annotation đang ảnh hưởng chiều nào. Thêm round-trip test khi cần bảo đảm XML output của ứng dụng có thể đọc lại thành cùng dữ liệu.
+Testing serialization and deserialization separately helps pinpoint which direction an annotation affects. Add round-trip tests when ensuring the application's XML output can be read back into the same data.
 
-## 18. Khi XML schema có element name khác Java type
+## 18. When XML Schema Has Element Names Different from Java Types
 
-Một số schema dùng tên số nhiều cho wrapper, tên số ít cho item và tên viết tắt cho field. Không cần đổi tên Java class hoặc field để chạy theo schema.
+Some schemas use plural names for wrappers, singular names for items, and abbreviations for fields. There is no need to rename Java classes or fields to match the schema.
 
-Ví dụ:
+Example:
 
 ```java
 @JacksonXmlRootElement(localName = "invoice-document")
@@ -906,13 +906,13 @@ public class Invoice {
 }
 ```
 
-Tên Java vẫn có thể là `Invoice`, `number`, `customer`, `lines`; annotation giữ wire format đúng schema. Điều này giúp domain model không bị buộc phải dùng naming convention của một đối tác XML cụ thể.
+Java names can remain `Invoice`, `number`, `customer`, `lines`; annotations keep the wire format faithful to the schema. This keeps the domain model from being forced to adopt a specific XML partner's naming convention.
 
-Nếu nhiều hệ thống có schema khác nhau, cân nhắc DTO riêng cho từng integration hoặc mix-in. Không nên làm một model có quá nhiều annotation và điều kiện để phục vụ mọi schema không liên quan.
+If multiple systems have different schemas, consider separate DTOs per integration or mix-ins. Avoid overloading a single model with too many annotations and conditions to serve unrelated schemas.
 
-## 19. XML namespace và nhiều schema cùng local name
+## 19. XML Namespaces and Multiple Schemas with the Same Local Name
 
-Hai element có cùng local name nhưng namespace khác nhau là hai QName khác nhau:
+Two elements with the same local name but different namespaces are two different QNames:
 
 ```xml
 <a:status xmlns:a="urn:system-a">active</a:status>
@@ -922,9 +922,9 @@ Hai element có cùng local name nhưng namespace khác nhau là hai QName khác
 <b:status xmlns:b="urn:system-b">active</b:status>
 ```
 
-Nếu model chỉ cấu hình `localName = "status"` mà bỏ qua namespace trong một integration có nhiều vocabulary, có thể ánh xạ nhầm element hoặc không khớp schema.
+If a model only configures `localName = "status"` while omitting the namespace in a multi-vocabulary integration, it may map the wrong element or fail to match the schema.
 
-Khai báo namespace:
+Declaring the namespace:
 
 ```java
 @JacksonXmlProperty(
@@ -934,11 +934,11 @@ Khai báo namespace:
 private String status;
 ```
 
-Hãy ghi rõ URI trong annotation khi namespace là một phần của contract. Khi test, so sánh URI thay vì prefix. XML prefix có thể thay đổi mà không làm thay đổi QName.
+Specify the URI explicitly in annotations when namespaces are part of the contract. When testing, compare the URI rather than the prefix. XML prefixes can change without altering the QName.
 
-## 20. Sự khác biệt giữa XML attribute và element trong schema
+## 20. Differences Between XML Attributes and Elements in Schemas
 
-Một XSD có thể quy định field là attribute:
+An XSD may specify a field as an attribute:
 
 ```xml
 <xs:complexType name="OrderType">
@@ -949,7 +949,7 @@ Một XSD có thể quy định field là attribute:
 </xs:complexType>
 ```
 
-Trong model Jackson:
+In the Jackson model:
 
 ```java
 @JacksonXmlProperty(isAttribute = true, localName = "id")
@@ -959,13 +959,13 @@ private String id;
 private String customerName;
 ```
 
-Jackson XML annotation điều khiển mapping; nó không tự thực hiện đầy đủ XSD validation. Nếu cần xác nhận `id` bắt buộc, thứ tự element, occurrence, restriction, namespace hoặc pattern theo XSD, cần chạy XML Schema validation riêng bằng JAXP hoặc công cụ schema phù hợp.
+Jackson XML annotations control mapping; they do not automatically perform full XSD validation. If you need to verify that `id` is required, element ordering, occurrences, restrictions, namespaces, or patterns per XSD, run separate XML Schema validation using JAXP or a suitable schema tool.
 
-Deserialize thành công không chứng minh tài liệu tuân thủ toàn bộ XSD. Jackson XML là data binding, không phải thay thế schema validator.
+Successful deserialization does not prove the document complies with the entire XSD. Jackson XML is data binding, not a replacement for a schema validator.
 
-## 21. Giới hạn khi ánh xạ mixed content
+## 21. Limitations When Mapping Mixed Content
 
-XML có thể xen kẽ text và child element:
+XML can interleave text and child elements:
 
 ```xml
 <description>
@@ -973,50 +973,50 @@ XML có thể xen kẽ text và child element:
 </description>
 ```
 
-Đây là mixed content. Một POJO đơn giản có property `String text` và property `List<Emphasis> emphasis` không nhất thiết giữ nguyên thứ tự xen kẽ text/element khi round-trip.
+This is mixed content. A simple POJO with a `String text` property and a `List<Emphasis> emphasis` property will not necessarily preserve the interleaved text/element order during round-trips.
 
-`@JacksonXmlText` phù hợp với text content đơn giản, thường kết hợp attribute, nhưng không phải giải pháp tổng quát để tái tạo mọi mixed-content document. Nếu thứ tự nội dung là quan trọng, cân nhắc:
+`@JacksonXmlText` is suitable for simple text content, often combined with attributes, but it is not a general solution for reconstructing arbitrary mixed-content documents. If content ordering matters, consider:
 
-- Dùng DOM/StAX để xử lý trực tiếp event sequence.
-- Giữ nội dung trong một cấu trúc node chuyên biệt.
-- Dùng một model XML riêng thay vì ép vào POJO thông thường.
-- Viết custom serializer/deserializer nếu schema ổn định và logic có thể kiểm soát.
+- Using DOM/StAX to process the event sequence directly.
+- Storing content in a specialized node structure.
+- Using a separate XML model instead of forcing it into a standard POJO.
+- Writing a custom serializer/deserializer if the schema is stable and logic is controllable.
 
-## 22. Các lỗi thường gặp
+## 22. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 |---|---|---|
-| Root element có tên class thay vì tên schema | Chưa khai báo `@JacksonXmlRootElement` | Đặt `localName` rõ ràng trên class |
-| Field được ghi thành element nhưng schema yêu cầu attribute | Thiếu `isAttribute = true` | Dùng `@JacksonXmlProperty(isAttribute = true)` |
-| XML có `<lines><line/></lines>` nhưng model đọc không đúng | Wrapper và item name không khớp | Khai báo `@JacksonXmlElementWrapper` và `@JacksonXmlProperty` |
-| XML yêu cầu item lặp trực tiếp nhưng output có wrapper | Collection đang dùng wrapping mặc định | Đặt `@JacksonXmlElementWrapper(useWrapping = false)` |
-| Tên element sai convention | Dựa vào tên Java hoặc naming strategy | Đặt `localName` theo XML contract |
-| Namespace không khớp | Nhầm prefix với URI hoặc bỏ namespace | Khai báo URI và test QName |
-| Attribute không thuộc namespace mong đợi | Nghĩ rằng default namespace áp dụng cho attribute không prefix | Khai báo namespace attribute rõ ràng nếu schema yêu cầu |
-| Text content bị đưa vào child element | Chưa dùng `@JacksonXmlText` | Ánh xạ text trực tiếp khi model phù hợp |
-| Round-trip mixed content mất thứ tự | POJO không giữ được event order của mixed content | Dùng StAX/DOM hoặc model XML chuyên biệt |
-| Deserialize thành công nhưng sai XSD | Jackson binding không thay thế schema validation | Chạy XSD validator riêng |
-| Test thất bại do prefix/indentation | So sánh nguyên chuỗi XML | Parse XML và assert QName/attribute/element |
+| Root element uses class name instead of schema name | `@JacksonXmlRootElement` not declared | Set `localName` explicitly on the class |
+| Field written as element when schema requires attribute | Missing `isAttribute = true` | Use `@JacksonXmlProperty(isAttribute = true)` |
+| XML has `<lines><line/></lines>` but model reads incorrectly | Wrapper and item names mismatch | Declare `@JacksonXmlElementWrapper` and `@JacksonXmlProperty` |
+| XML requires items repeated directly but output has wrapper | Collection uses default wrapping | Set `@JacksonXmlElementWrapper(useWrapping = false)` |
+| Element name violates convention | Relying on Java name or naming strategy | Set `localName` per the XML contract |
+| Namespace mismatch | Confusing prefix with URI or omitting namespace | Declare URI and test QName |
+| Attribute does not belong to expected namespace | Thinking default namespace applies to unprefixed attributes | Declare attribute namespace explicitly if schema requires |
+| Text content placed inside a child element | Missing `@JacksonXmlText` | Map text directly when model fits |
+| Mixed-content round-trip loses order | POJO does not retain mixed-content event order | Use StAX/DOM or specialized XML model |
+| Deserialization succeeds but violates XSD | Jackson binding does not replace schema validation | Run a separate XSD validator |
+| Tests fail due to prefix/indentation | Comparing raw XML strings | Parse XML and assert QName/attributes/elements |
 
-## 23. Quy trình ánh xạ một XML contract
+## 23. Workflow for Mapping an XML Contract
 
-Khi nhận schema hoặc mẫu XML từ đối tác, hãy làm theo trình tự:
+When receiving a schema or XML sample from a partner, follow this sequence:
 
-1. Xác định root element và namespace URI.
-2. Liệt kê attribute của root và child element trực tiếp.
-3. Với mỗi collection, xác định có wrapper không và tên item element.
-4. Phân loại property nào là attribute, element hay text content.
-5. Tạo DTO Java độc lập với naming convention của XML.
-6. Dùng `@JacksonXmlRootElement` cho root và `@JacksonXmlProperty` cho property.
-7. Dùng `@JacksonXmlElementWrapper` để mô tả wrapper/list item.
-8. Dùng `@JacksonXmlText` chỉ khi nội dung thực sự là text trực tiếp.
-9. Khai báo namespace URI ở đúng element/attribute.
-10. Kiểm tra trường hợp thiếu, rỗng, nil, một item và nhiều item.
-11. Test serialize và deserialize riêng; test QName thay vì prefix.
-12. Nếu XSD là hợp đồng bắt buộc, chạy schema validation độc lập.
+1. Identify the root element and namespace URI.
+2. List the root's attributes and direct child elements.
+3. For each collection, determine whether it has a wrapper and the item element name.
+4. Classify each property as an attribute, element, or text content.
+5. Create Java DTOs independent of XML naming conventions.
+6. Use `@JacksonXmlRootElement` for the root and `@JacksonXmlProperty` for properties.
+7. Use `@JacksonXmlElementWrapper` to describe wrappers/list items.
+8. Use `@JacksonXmlText` only when content is truly direct text.
+9. Declare namespace URIs on the proper elements/attributes.
+10. Test missing, empty, nil, single-item, and multi-item cases.
+11. Test serialization and deserialization separately; test QNames instead of prefixes.
+12. If XSD is a mandatory contract, run independent schema validation.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-Trong Jackson XML, `@JacksonXmlRootElement` đặt tên root element; `@JacksonXmlProperty(localName = ...)` đặt tên child element; `@JacksonXmlProperty(isAttribute = true)` ánh xạ property thành XML attribute; `@JacksonXmlElementWrapper` điều khiển wrapper của collection; và `@JacksonXmlText` ánh xạ nội dung văn bản trực tiếp.
+In Jackson XML, `@JacksonXmlRootElement` names the root element; `@JacksonXmlProperty(localName = ...)` names child elements; `@JacksonXmlProperty(isAttribute = true)` maps properties to XML attributes; `@JacksonXmlElementWrapper` controls collection wrappers; and `@JacksonXmlText` maps direct text content.
 
-Hãy đọc XML schema theo đúng cấu trúc root, attribute, child element, collection wrapper và namespace rồi mới thiết kế model. Tên Java có thể giữ theo convention của ứng dụng trong khi annotation đảm bảo tên XML khớp hợp đồng. Kiểm tra bằng `XmlMapper` ở cả hai chiều, so sánh QName/structure thay vì phụ thuộc prefix hoặc indentation, và dùng XSD validator riêng khi cần xác nhận tài liệu tuân thủ schema đầy đủ.
+Read the XML schema according to its actual root, attribute, child element, collection wrapper, and namespace structure before designing the model. Java names can follow application conventions while annotations ensure XML names match the contract. Verify with `XmlMapper` in both directions, compare QNames/structure rather than relying on prefixes or indentation, and use a separate XSD validator when full schema compliance verification is needed.

@@ -1,16 +1,16 @@
-# Bật Open Session in View mà không kiểm soát truy vấn ngoài giao dịch nghiệp vụ
+# Enabling Open Session in View Without Controlling Queries Outside the Business Transaction
 
-Một REST endpoint có thể chạy đúng khi cấu hình Open Session in View (OSIV), trả JSON đầy đủ và không ném `LazyInitializationException`. Nhưng trong lúc Jackson serialize response, Hibernate có thể phát thêm hàng chục câu SELECT để tải các association `LAZY`. Những câu SQL này chạy **sau khi transaction của service đã kết thúc**, nên không xuất hiện trong ranh giới đo transaction mà nhóm phát triển thường nghĩ là đã bao trùm toàn bộ thao tác database.
+A REST endpoint can appear to work properly with Open Session in View (OSIV) configured, returning complete JSON without throwing `LazyInitializationException`. However, while Jackson serializes the response, Hibernate may emit dozens of additional SELECT statements to load `LAZY` associations. Those SQL queries execute **after the service transaction has already ended**, so they do not show up within the transaction boundary that developers typically assume covers all database operations.
 
-Đây là lỗi kiến trúc dễ bị bỏ qua vì ứng dụng vẫn trả HTTP 200. Service chỉ gọi một repository method, log SQL trong service trông có vẻ ít, nhưng request chậm dần theo số orders, customers hoặc child collections. Trong trường hợp khác, JSON serialization có thể đọc dữ liệu ở thời điểm muộn hơn, tạo response kết hợp state từ những transaction khác nhau.
+This architectural bug is easy to overlook because the application still returns HTTP 200. The service calls only a single repository method, SQL logs inside the service look light, yet the request grows slower as the number of orders, customers, or child collections grows. In other cases, JSON serialization may read data at a later point in time, producing a response that mixes state from different transactions.
 
-Bài học tập trung vào failure mode **bật OSIV nhưng không kiểm soát truy vấn ngoài giao dịch nghiệp vụ**. Nội dung giải thích vì sao lazy loading vẫn hoạt động sau service transaction, SQL phát sinh ở giai đoạn nào, cách tìm nguồn truy vấn, các tác động tới performance/consistency/security, và cách đưa quyền tải dữ liệu về service/repository.
+This lesson focuses on the failure mode of **enabling OSIV without controlling queries outside the business transaction**. It explains why lazy loading continues working after a service transaction, at which stage SQL is emitted, how to trace query sources, the impacts on performance, consistency, and security, and how to bring data loading back under service/repository control.
 
 ---
 
-## 1. Biểu hiện: service chạy một query nhưng request phát nhiều SQL
+## 1. Symptom: The Service Runs One Query, Yet the Request Emits Many SQL Statements
 
-Giả sử API trả chi tiết đơn hàng:
+Suppose an API returns order details:
 
 ```java
 @RestController
@@ -75,19 +75,19 @@ public class PurchaseOrder {
 }
 ```
 
-Nếu OSIV được bật, một request có thể diễn ra như sau:
+If OSIV is enabled, a request may proceed as follows:
 
-1. Web infrastructure mở/bind một EntityManager cho request.
-2. Controller gọi service.
-3. Spring transaction interceptor bắt đầu transaction cho `findById()`.
-4. Repository đọc PurchaseOrder.
-5. Service transaction commit/kết thúc.
-6. Controller trả entity.
-7. Spring MVC dùng HttpMessageConverter/Jackson serialize entity thành JSON.
-8. Jackson đọc `customer` và `lines`; Hibernate tải association nếu chúng chưa initialized.
-9. Request kết thúc và EntityManager của OSIV mới được đóng.
+1. The web infrastructure opens/binds an `EntityManager` for the request.
+2. The controller invokes the service.
+3. The Spring transaction interceptor starts a transaction for `findById()`.
+4. The repository reads `PurchaseOrder`.
+5. The service transaction commits/ends.
+6. The controller returns the entity.
+7. Spring MVC uses `HttpMessageConverter`/Jackson to serialize the entity to JSON.
+8. Jackson reads `customer` and `lines`; Hibernate loads the associations if they are uninitialized.
+9. The request ends, and only then is OSIV's `EntityManager` closed.
 
-Một service query ban đầu có thể chỉ tạo:
+An initial service query might only generate:
 
 ```sql
 SELECT id, order_code, customer_id
@@ -95,7 +95,7 @@ FROM purchase_orders
 WHERE id = ?;
 ```
 
-Nhưng khi Jackson đọc các getter, có thể phát thêm:
+However, when Jackson reads the getters, it can emit additional queries:
 
 ```sql
 SELECT id, display_name
@@ -107,41 +107,41 @@ FROM order_lines
 WHERE order_id = ?;
 ```
 
-**SQL được kích hoạt bởi việc đọc entity trong lúc serialize response**, không phải bởi một repository call mới mà developer nhìn thấy trong service.
+**The SQL is triggered by reading the entity during response serialization**, not by a new repository call visible inside the service.
 
-### 1.1. Vì sao endpoint vẫn trả 200?
+### 1.1. Why Does the Endpoint Still Return 200?
 
-OSIV giữ persistence context còn khả dụng trong phần view/render. Association lazy chưa khởi tạo vẫn có thể được Hibernate tải khi code truy cập.
+OSIV keeps the persistence context available during the view/render phase. Uninitialized lazy associations can still be loaded by Hibernate when code accesses them.
 
-Nếu các truy vấn đó thành công, Jackson nhận được giá trị và response có thể hoàn tất bình thường. Vì không có exception, việc truy vấn ngoài transaction dễ bị coi là hành vi bình thường.
+If those queries succeed, Jackson receives the values and the response completes normally. Because no exception is thrown, querying outside the transaction is easily mistaken for normal behavior.
 
-### 1.2. Khi nào lỗi mới lộ ra?
+### 1.2. When Does the Problem Become Visible?
 
-Một endpoint có thể hoạt động vài tháng rồi mới gặp vấn đề khi:
+An endpoint may run for months before trouble surfaces when:
 
-- Danh sách tăng từ 10 lên 100 orders.
-- Entity mới thêm association `LAZY`.
-- Jackson configuration bắt đầu serialize thêm getter.
-- Một DTO mapper được thay bằng entity serialization.
-- DB connection pool bắt đầu chịu tải cao.
-- Một transaction khác cập nhật dữ liệu giữa service query và lazy load.
-- OSIV bị tắt ở một môi trường nhưng không được kiểm thử trước.
+- A list grows from 10 to 100 orders.
+- A new `LAZY` association is added to the entity.
+- Jackson configuration starts serializing another getter.
+- A DTO mapper is replaced by entity serialization.
+- The DB connection pool starts experiencing high load.
+- Another transaction updates data between the service query and the lazy load.
+- OSIV is disabled in an environment without prior testing.
 
-HTTP 200 không chứng minh data access boundary đã được thiết kế tốt.
+HTTP 200 does not prove that data access boundaries are well designed.
 
-## 2. OSIV giữ Session/EntityManager, không giữ transaction nghiệp vụ
+## 2. OSIV Keeps the Session/EntityManager Open, Not the Business Transaction
 
-Cần phân biệt ba khái niệm:
+Three concepts must be distinguished:
 
-| Thành phần | Trách nhiệm | OSIV tác động thế nào? |
+| Component | Responsibility | How does OSIV affect it? |
 |---|---|---|
-| Hibernate Session / JPA EntityManager | Persistence context, identity map, lazy proxies/collections | Có thể sống tới hết web request |
-| Spring/JPA transaction | Commit/rollback, isolation và unit of work | Transaction của service thường kết thúc khi method transactional hoàn tất |
-| JDBC Connection | Thực thi SQL trên database | Được acquire/release theo Hibernate/provider/pool configuration |
+| Hibernate Session / JPA EntityManager | Persistence context, identity map, lazy proxies/collections | Can remain alive until the end of the web request |
+| Spring/JPA transaction | Commit/rollback, isolation, and unit of work | The service transaction usually ends when the transactional method completes |
+| JDBC Connection | Executes SQL on the database | Acquired/released according to Hibernate/provider/pool configuration |
 
-OSIV **kéo dài khả năng sử dụng persistence context**. Nó không tự kéo dài transaction service đến hết JSON serialization.
+OSIV **extends the lifetime of the persistence context**. It does not automatically extend the service transaction through JSON serialization.
 
-### 2.1. Vòng đời thông thường
+### 2.1. Typical Lifecycle
 
 ```mermaid
 sequenceDiagram
@@ -154,62 +154,62 @@ sequenceDiagram
     participant D as Database
     participant J as Jackson
 
-    R->>O: Bắt đầu request
-    O->>H: Mở và bind EntityManager
+    R->>O: Request starts
+    O->>H: Open and bind EntityManager
     O->>C: Dispatch controller
     C->>S: findById(id)
-    S->>T: Bắt đầu transaction
+    S->>T: Start transaction
     S->>H: Repository query
     H->>D: SELECT Order
     D-->>H: Order row
     H-->>S: Managed Order
-    S->>T: Commit/kết thúc transaction
-    S-->>C: Trả entity
+    S->>T: Commit/end transaction
+    S-->>C: Return entity
     C-->>J: Response body
-    J->>H: Đọc lazy association
+    J->>H: Read lazy association
     H->>D: SELECT Customer / Lines
     D-->>H: Association rows
-    H-->>J: Proxy/collection được khởi tạo
+    H-->>J: Proxy/collection initialized
     J-->>R: JSON response
-    O->>H: Unbind và đóng EntityManager
+    O->>H: Unbind and close EntityManager
 ```
 
-Thời điểm quan trọng là service proxy đã hoàn tất transaction trước khi Spring MVC serialize response body trong luồng xử lý thông thường.
+The critical point is that the service proxy has already completed its transaction before Spring MVC serializes the response body in the standard execution flow.
 
-### 2.2. Session mở không có nghĩa transaction còn mở
+### 2.2. An Open Session Does Not Mean an Open Transaction
 
-Sau khi transaction service kết thúc, Session/EntityManager có thể vẫn mở do OSIV. Hibernate còn có thể thực hiện lazy loading từ persistence context đó.
+After the service transaction ends, the `Session`/`EntityManager` may remain open due to OSIV. Hibernate can still perform lazy loading from that persistence context.
 
-Tuy nhiên, SQL phát sinh lúc này không mặc nhiên nằm trong transaction service trước đó. Tùy Hibernate version, connection handling mode, transaction manager, JDBC driver và database, câu SELECT ngoài transaction có thể dùng connection được acquire cho statement và thực thi theo autocommit hoặc một cơ chế khác.
+However, SQL emitted at this stage does not inherently run inside the earlier service transaction. Depending on Hibernate version, connection handling mode, transaction manager, JDBC driver, and database, a `SELECT` outside a transaction may use a connection acquired for the statement and execute under autocommit or another mechanism.
 
-Không được suy luận rằng:
+Do not conclude that:
 
 ```text
-EntityManager đang mở
-    = Transaction đang mở
-    = JDBC connection luôn bị giữ
+EntityManager is open
+    = Transaction is open
+    = JDBC connection is always held
 ```
 
-Ba trạng thái này độc lập về lifecycle.
+These three states have independent lifecycles.
 
-### 2.3. JDBC connection có bị giữ suốt request không?
+### 2.3. Is a JDBC Connection Held for the Entire Request?
 
-Không thể khẳng định OSIV luôn giữ một physical JDBC connection từ đầu tới cuối request. Hibernate có delayed connection acquisition và các connection release modes; connection có thể được lấy muộn và giải phóng sau transaction/statement tùy cấu hình.
+You cannot state that OSIV always holds a single physical JDBC connection from start to finish of the request. Hibernate has delayed connection acquisition and connection release modes; a connection can be acquired lazily and released after a transaction/statement depending on configuration.
 
-Nhưng điều đó **không làm truy vấn ngoài transaction trở nên miễn phí**. Lazy SELECT vẫn dùng DB resources, network, CPU và connection pool khi nó chạy. Một số execution paths còn có thể giữ connection lâu hơn mong muốn.
+However, that **does not make out-of-transaction queries free**. Lazy SELECTs still consume DB resources, network, CPU, and connection pool capacity when they execute. Some execution paths can also hold connections longer than desired.
 
-Để biết connection được giữ bao lâu, đo HikariCP acquisition/usage metrics và JDBC spans trên cấu hình thật.
+To know how long connections are held, measure HikariCP acquisition/usage metrics and JDBC spans on your actual configuration.
 
-## 3. Tại sao JSON serialization có thể phát SQL?
+## 3. Why Can JSON Serialization Trigger SQL?
 
-Jackson serialize object bằng cách đọc properties/getters theo cấu hình. Nếu getter trả về Hibernate proxy hoặc persistent collection chưa initialized, việc đọc sâu vào association có thể kích hoạt database access.
+Jackson serializes objects by reading properties/getters according to its configuration. If a getter returns an uninitialized Hibernate proxy or persistent collection, traversing deeply into the association can trigger database access.
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = service.findById(id);
 
-// Jackson có thể thực hiện logic tương đương:
+// Jackson may execute logic equivalent to:
 order.getId();
 order.getOrderCode();
 order.getCustomer().getDisplayName();
@@ -218,47 +218,47 @@ order.getLines().stream()
     .toList();
 ```
 
-Hai getter đầu có thể chỉ đọc state đã tải. Hai phần sau có thể trigger SQL nếu association còn lazy.
+The first two getters may only read already-loaded state. The latter two can trigger SQL if the associations are still lazy.
 
-### 3.1. Getter không đồng nghĩa luôn có SELECT
+### 3.1. A Getter Does Not Always Mean a SELECT
 
-SQL chỉ phát sinh nếu association cần tải mà chưa initialized và Session còn khả năng thực hiện load. Nếu association đã được fetch, đã nằm trong persistence context, hoặc được cache phù hợp, Hibernate có thể trả dữ liệu mà không query.
+SQL is only emitted if the association needs loading, is uninitialized, and the `Session` can still perform the load. If the association was already fetched, is already in the persistence context, or is appropriately cached, Hibernate can return the data without querying.
 
-Vấn đề là **serializer có thể đi sâu vào object graph mà service không chủ động chọn fetch plan**.
+The problem is that **the serializer can traverse into the object graph without the service proactively choosing a fetch plan**.
 
-### 3.2. Quan hệ to-one
+### 3.2. To-One Relationships
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ```
 
-Một order có một customer. Khi serialize 100 orders và truy cập từng customer, Hibernate có thể phát tối đa khoảng 100 SELECT riêng nếu mỗi customer khác nhau và chưa được tải/cache.
+One order has one customer. When serializing 100 orders and accessing each customer, Hibernate may emit up to roughly 100 separate SELECTs if each customer is distinct and not yet loaded/cached.
 
-Nếu nhiều orders cùng trỏ một customer, first-level cache có thể giảm số lần tải trong cùng persistence context. Nhưng không nên dựa vào trùng lặp ngẫu nhiên để coi N+1 đã được giải quyết.
+If multiple orders point to the same customer, the first-level cache may reduce loads within the same persistence context. However, do not rely on coincidental duplication to assume N+1 is solved.
 
-### 3.3. Quan hệ collection
+### 3.3. Collection Relationships
 
 ```java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
 private List<OrderLine> lines;
 ```
 
-Khi serializer duyệt từng collection, có thể có một SELECT cho mỗi order. Nếu mỗi order có nhiều lines, số SQL có thể không quá cao nhưng số rows và payload vẫn rất lớn.
+When the serializer iterates over each collection, there may be one SELECT per order. Even if each order has many lines, the SQL count might not look huge, yet the row count and payload size remain large.
 
-### 3.4. Bidirectional relationships
+### 3.4. Bidirectional Relationships
 
-Nếu Order trỏ tới Lines và mỗi Line lại trỏ về Order, serializer có thể đi theo chu trình:
+If `Order` points to `Lines` and each `Line` points back to `Order`, the serializer can follow a cycle:
 
 ```text
 Order -> Lines -> Order -> Lines -> ...
 ```
 
-Kết quả có thể là recursion, exception, payload lớn hoặc vô tình tải một graph sâu. Jackson annotations có thể cắt chu trình, nhưng không thay thế response model rõ ràng.
+The result can be recursion, exceptions, oversized payloads, or unintentionally loading a deep graph. Jackson annotations can break cycles, but they are no substitute for an explicit response model.
 
-## 4. N+1 ẩn sau response serializer
+## 4. N+1 Hidden Behind the Response Serializer
 
-Một ví dụ endpoint list:
+A list endpoint example:
 
 ```java
 @GetMapping
@@ -276,7 +276,7 @@ public List<PurchaseOrder> findRecent() {
 }
 ```
 
-Nếu Jackson truy cập `customer.displayName` cho mỗi order, SQL pattern có thể là:
+If Jackson accesses `customer.displayName` for each order, the SQL pattern can be:
 
 ```text
 1 SELECT purchase_orders
@@ -285,7 +285,7 @@ Nếu Jackson truy cập `customer.displayName` cho mỗi order, SQL pattern có
 101 SELECT statements
 ```
 
-Nếu Jackson cũng truy cập `lines`:
+If Jackson also accesses `lines`:
 
 ```text
 1 SELECT purchase_orders
@@ -295,11 +295,11 @@ Nếu Jackson cũng truy cập `lines`:
 201 SELECT statements
 ```
 
-Các con số minh họa trường hợp association chưa được tải và không được batch/cache. SQL thực tế tùy mapping, data distribution, Hibernate fetching và cache state.
+These numbers illustrate the case where associations are unloaded and not batched/cached. Actual SQL depends on mapping, data distribution, Hibernate fetching, and cache state.
 
-### 4.1. Vì sao chỉ nhìn service log không đủ?
+### 4.1. Why Isn't Looking Only at Service Logs Enough?
 
-Developer có thể thấy:
+A developer might observe:
 
 ```text
 OrderService.findRecent()
@@ -307,52 +307,52 @@ OrderService.findRecent()
   -> return
 ```
 
-và nghĩ chỉ có một query. Nhưng response body được serialize sau khi service return. Nếu trace chỉ đo repository hoặc service method, những SQL sau đó nằm ngoài span đang xem.
+and think there is only one query. However, the response body is serialized after the service returns. If traces only measure repository or service methods, subsequent SQL falls outside the span being inspected.
 
-### 4.2. Vì sao slow-query log có thể không phát hiện?
+### 4.2. Why Might Slow-Query Logs Miss It?
 
-Giả sử mỗi customer SELECT mất 2 ms. 100 câu lệnh cộng lại đã tốn đáng kể latency, nhưng không câu nào vượt threshold 100 ms.
+Suppose each customer SELECT takes 2 ms. Together, 100 statements add substantial latency, yet no single statement exceeds a 100 ms threshold.
 
-Vì vậy cần đo **SQL executions per request** và tổng JDBC time, không chỉ từng slow statement.
+Therefore, you must measure **SQL executions per request** and total JDBC time, not just individual slow statements.
 
-### 4.3. OSIV không tự tạo N+1, nhưng có thể che giấu nó
+### 4.3. OSIV Does Not Create N+1 on Its Own, But Can Mask It
 
-N+1 xuất phát từ fetch plan và cách truy cập associations. OSIV làm lazy loading tiếp tục hoạt động ở view layer nên lỗi không lộ thành `LazyInitializationException`. Điều đó khiến SQL phát sinh ngoài service khó nhận biết hơn.
+N+1 stems from the fetch plan and how associations are accessed. OSIV allows lazy loading to continue working at the view layer so the bug does not surface as `LazyInitializationException`. That makes SQL emitted outside the service harder to notice.
 
-Khi tắt OSIV, exception có thể làm lộ chỗ thiếu fetch plan. Nhưng tắt OSIV tự nó cũng không tối ưu N+1 nếu vòng lặp lazy access vẫn nằm trong transaction service.
+When OSIV is disabled, exceptions expose missing fetch plans. However, disabling OSIV by itself does not optimize N+1 if a loop of lazy accesses still runs inside a service transaction.
 
-## 5. Truy vấn ngoài transaction có thể làm dữ liệu không nhất quán
+## 5. Out-of-Transaction Queries Can Cause Data Inconsistency
 
-Một transaction service đọc Order tại thời điểm T1, kết thúc, rồi Jackson mới đọc Lines tại T2.
+A service transaction reads `Order` at time T1, finishes, and then Jackson reads `Lines` at T2.
 
-Giả sử một transaction khác thay đổi lines giữa hai thời điểm:
+Suppose another transaction modifies `lines` between the two points:
 
 ```text
-T1: Service đọc Order header
+T1: Service reads Order header
     status = CONFIRMED
     total  = 100
 
-T2: Service transaction kết thúc
+T2: Service transaction ends
 
-T3: Transaction khác thêm OrderLine mới
-    total được cập nhật thành 130
+T3: Another transaction adds a new OrderLine
+    total is updated to 130
 
-T4: Jackson truy cập order.lines
-    Hibernate phát SELECT mới
+T4: Jackson accesses order.lines
+    Hibernate issues a new SELECT
 
-T5: Response chứa header đã đọc ở T1
-    nhưng lines có thể phản ánh dữ liệu ở T4
+T5: Response contains header read at T1
+    while lines may reflect data at T4
 ```
 
-Response có thể kết hợp state được đọc ở các thời điểm khác nhau.
+The response can combine state read at different points in time.
 
-### 5.1. Persistence context không phải database snapshot của cả request
+### 5.1. Persistence Context Is Not a Database Snapshot for the Whole Request
 
-Persistence context giữ identity map và state đã load. Nó không biến mọi lazy SELECT sau khi transaction trước kết thúc thành cùng một database snapshot.
+The persistence context maintains an identity map and already-loaded state. It does not turn every lazy SELECT after the prior transaction ends into the same database snapshot.
 
-Nếu database chạy READ COMMITTED, mỗi transaction/statement có thể nhìn thấy committed data theo isolation semantics tương ứng. Một lazy query ngoài transaction có thể thấy thay đổi mới hơn so với query service trước đó.
+If the database runs under `READ COMMITTED`, each transaction/statement may see committed data per the corresponding isolation semantics. A lazy query outside the transaction can see newer changes than the earlier service query.
 
-### 5.2. Ví dụ tổng tiền và chi tiết không khớp
+### 5.2. Example of Total Amount and Details Mismatching
 
 Order header:
 
@@ -360,7 +360,7 @@ Order header:
 totalAmount = 100.00
 ```
 
-Lines được tải muộn:
+Lazily loaded lines:
 
 ```text
 Line A = 60.00
@@ -369,25 +369,25 @@ Line C = 30.00
 Sum     = 130.00
 ```
 
-Một response có thể hiển thị total 100 nhưng lines tổng 130 nếu dữ liệu thay đổi giữa các lần đọc và các fields không được reload đồng bộ.
+A response could display a total of 100 while lines sum to 130 if data changes between reads and fields are not reloaded consistently.
 
-### 5.3. Khi nào consistency quan trọng?
+### 5.3. When Does Consistency Matter?
 
-Đặc biệt cẩn trọng với:
+Be especially careful with:
 
-- Invoice và báo cáo tài chính.
-- Số dư tài khoản.
-- Xác nhận thanh toán.
-- Tồn kho và phân bổ hàng.
-- Audit/reconciliation.
-- Giá, thuế và tổng tiền.
-- Quyết định nghiệp vụ dựa trên nhiều associations.
+- Invoices and financial reports.
+- Account balances.
+- Payment confirmations.
+- Inventory and stock allocation.
+- Audits/reconciliation.
+- Pricing, taxes, and totals.
+- Business decisions based on multiple associations.
 
-Nếu cần một snapshot nhất quán, service phải tải/đọc dữ liệu trong transaction/isolation phù hợp hoặc dùng read model/snapshot riêng. OSIV không phải chiến lược isolation.
+If a consistent snapshot is required, the service must load/read data inside the appropriate transaction/isolation level or use a dedicated read model/snapshot. OSIV is not an isolation strategy.
 
-## 6. Truy vấn ngoài transaction có thể gây latency khó dự đoán
+## 6. Out-of-Transaction Queries Can Cause Unpredictable Latency
 
-Một endpoint có thể có timeline:
+An endpoint may have a timeline like:
 
 ```text
 Service transaction:
@@ -403,78 +403,78 @@ Response serialization:
   SELECT Lines #100        11 ms
 ```
 
-Nếu list có 100 items, latency tăng theo số associations serializer chạm tới.
+If the list has 100 items, latency grows with the number of associations touched by the serializer.
 
-### 6.1. Latency tăng theo payload
+### 6.1. Latency Grows with Payload
 
-Khi API thêm một field nested như `customer.address.country.name`, serializer có thể khởi tạo thêm proxies. Một thay đổi response nhỏ có thể tạo nhiều SQL mới mà không có repository code change.
+When an API adds a nested field such as `customer.address.country.name`, the serializer may initialize additional proxies. A minor response change can trigger many new SQL statements with no repository code changes.
 
-### 6.2. Network round-trips
+### 6.2. Network Round-Trips
 
-Nhiều SELECT riêng lẻ tạo nhiều round-trips giữa application và DB. Dù từng query nhanh, tổng thời gian chờ vẫn tăng.
+Many individual SELECTs create many round-trips between the application and the DB. Even if each query is fast, total wait time climbs.
 
-### 6.3. Connection pool pressure
+### 6.3. Connection Pool Pressure
 
-Nếu nhiều requests cùng serialize các entity graphs và lazy load, chúng tạo thêm DB workload. Connection acquisition/usage có thể tăng, pool pending có thể tăng và request khác phải chờ.
+If many concurrent requests serialize entity graphs and lazy load, they add DB workload. Connection acquisition/usage can rise, pool pending counts can grow, and other requests must wait.
 
-Không nhất thiết mỗi request giữ connection liên tục suốt serialization; nhưng các lazy queries vẫn cần connection khi thực thi và làm tăng cạnh tranh tài nguyên.
+Each request does not necessarily hold a connection continuously throughout serialization; nevertheless, lazy queries still need connections when executing and increase resource contention.
 
-### 6.4. CPU và heap
+### 6.4. CPU and Heap
 
-Hibernate phải hydrate entities/collections, quản lý identity map, giữ object graph và Jackson phải duyệt/serialize graph. Payload lớn tăng allocation, GC và network response time ngay cả khi SQL count đã thấp.
+Hibernate must hydrate entities/collections, manage the identity map, and hold the object graph, while Jackson must traverse/serialize the graph. Large payloads increase allocation, GC, and network response time even when SQL count is low.
 
-## 7. Truy vấn ngoài transaction có thể làm lỗi xuất hiện muộn
+## 7. Out-of-Transaction Queries Can Cause Errors to Surface Late
 
-Nếu lazy SQL thất bại trong service transaction, exception thường xảy ra trước khi controller trả body. Application exception handling có thể chuyển thành response lỗi rõ ràng.
+If lazy SQL fails inside a service transaction, the exception usually happens before the controller returns a body. Application exception handling can translate it into a clean error response.
 
-Nếu lazy SQL phát sinh trong quá trình serialize response, lỗi có thể xảy ra sau khi controller method đã return. Tùy buffering và web server, một phần response body có thể đã được ghi, làm việc tạo error response chuẩn khó hơn.
+If lazy SQL occurs during response serialization, errors can occur after the controller method has already returned. Depending on buffering and the web server, part of the response body may already have been written, making clean error responses harder to produce.
 
-Các lỗi có thể gặp:
+Possible errors include:
 
 - Database connection timeout.
-- Query timeout hoặc lock wait.
-- `LazyInitializationException` nếu Session đã bị đóng ở một path khác.
+- Query timeout or lock wait.
+- `LazyInitializationException` if the `Session` was closed on another path.
 - Serialization recursion.
-- Hibernate proxy serialization error.
-- JDBC exception khi tải association.
-- Response bị ngắt giữa chừng.
+- Hibernate proxy serialization errors.
+- JDBC exceptions when loading associations.
+- Mid-stream truncated responses.
 
-Không nên dùng “serialize entity trong controller” như một cách trì hoãn database work đến sau business method.
+Do not use "serializing an entity in the controller" as a way to defer database work until after the business method.
 
-## 8. Truy vấn ngoài transaction làm mờ trách nhiệm của service
+## 8. Out-of-Transaction Queries Blur Service Responsibilities
 
-Một service method nên thể hiện rõ dữ liệu cần cho use case và thực hiện việc tải đó trong unit of work thích hợp.
+A service method should explicitly express the data required for a use case and perform that loading within an appropriate unit of work.
 
-Nếu controller trả entity trực tiếp, tầng presentation vô tình quyết định:
+If a controller returns entities directly, the presentation layer inadvertently decides:
 
-- Association nào phải tải.
-- Bao nhiêu collection được duyệt.
-- SQL nào phát sinh.
-- Thời điểm query chạy.
-- Dữ liệu nhạy cảm nào được serialize.
-- Response graph sâu đến đâu.
+- Which associations must be loaded.
+- How many collections are traversed.
+- Which SQL statements are emitted.
+- When queries execute.
+- Which sensitive data is serialized.
+- How deep the response graph goes.
 
-Những quyết định đó thay đổi theo Jackson annotations, getter additions, mixins, view configuration và DTO mapper.
+Those decisions shift with Jackson annotations, getter additions, mixins, view configuration, and DTO mappers.
 
-### 8.1. Repository không còn mô tả đủ query workload
+### 8.1. Repositories No Longer Fully Describe Query Workload
 
-Repository có thể chỉ có `findById`, nhưng SQL thực tế của endpoint còn do Jackson tạo ra. Review repository method không còn đủ để dự đoán performance.
+A repository might only have `findById`, yet the endpoint's actual SQL is also driven by Jackson. Reviewing repository methods alone is no longer enough to predict performance.
 
-### 8.2. Controller trở thành data-access path gián tiếp
+### 8.2. Controllers Become Indirect Data-Access Paths
 
-Controller không gọi repository trực tiếp, nhưng việc trả entity có thể kích hoạt Hibernate. Đây là data access gián tiếp khó phát hiện nếu team chỉ review explicit repository calls.
+The controller does not call repositories directly, yet returning entities can trigger Hibernate. This is indirect data access that is hard to spot if a team only reviews explicit repository calls.
 
-### 8.3. Test service method không mô phỏng HTTP serialization
+### 8.3. Service Method Tests Do Not Simulate HTTP Serialization
 
-Một unit test gọi `orderService.findById()` có thể pass vì không serialize entity. HTTP integration test mới đi qua HttpMessageConverter và phơi bày lazy loads.
+A unit test calling `orderService.findById()` may pass because it does not serialize the entity. Only an HTTP integration test goes through `HttpMessageConverter` and exposes lazy loads.
 
-Cần test ở đúng ranh giới response.
+Tests must run at the actual response boundary.
 
-## 9. Rủi ro bảo mật và response contract
+## 9. Security and Response Contract Risks
 
-OSIV không tự gây authorization bypass. Rủi ro xuất hiện khi entity graph được serialize mà không có response contract/authorization kiểm soát rõ.
+OSIV does not cause an authorization bypass by itself. The risk arises when an entity graph is serialized without an explicit response contract or authorization control.
 
-Ví dụ entity sau này thêm:
+For example, if the entity later adds:
 
 ```java
 private String internalFraudNote;
@@ -483,74 +483,74 @@ private String internalFraudNote;
 private StaffMember approvedBy;
 ```
 
-Nếu Jackson serialize entity theo getters, response có thể chứa fields hoặc nested objects ngoài ý muốn.
+If Jackson serializes entities via getters, the response may include unintended fields or nested objects.
 
-### 9.1. Authorization phải xảy ra trước khi dữ liệu được đưa vào response
+### 9.1. Authorization Must Happen Before Data Enters the Response
 
-Service cần kiểm tra:
+The service must check:
 
-- Người dùng có quyền xem Order này không?
-- Có được xem Customer contact details không?
-- Có được xem StaffMember/internal notes không?
-- Tenant ownership của từng association có hợp lệ không?
-- Một nested association có thuộc phạm vi truy cập của caller không?
+- Is the user allowed to view this `Order`?
+- Are they allowed to view `Customer` contact details?
+- Are they allowed to view `StaffMember`/internal notes?
+- Is the tenant ownership of each association valid?
+- Does a nested association fall within the caller's access scope?
 
-Không giao việc chọn dữ liệu được phép cho serializer.
+Do not delegate choosing allowed data to the serializer.
 
-### 9.2. Lazy load không tự gọi lại business authorization
+### 9.2. Lazy Loading Does Not Re-Run Business Authorization
 
-Hibernate biết mapping và persistence context; nó không tự chạy authorization policy của application cho mỗi getter. Nếu một entity association được map, việc truy cập có thể tải nó mà không qua service method chuyên trách.
+Hibernate knows mappings and the persistence context; it does not automatically run application authorization policies for every getter. If an entity association is mapped, accessing it can load it without going through a dedicated service method.
 
-### 9.3. Tenant boundaries
+### 9.3. Tenant Boundaries
 
-Nếu ứng dụng multi-tenant, không giả định OSIV tự kiểm tra mọi quy tắc tenant/business authorization. Cơ chế tenant filtering/connection routing cần được cấu hình đúng, và native SQL/custom queries có thể có giới hạn riêng.
+In a multi-tenant application, do not assume OSIV enforces all tenant/business authorization rules automatically. Tenant filtering/connection routing mechanisms must be properly configured, and native SQL/custom queries may have their own limitations.
 
-### 9.4. API contract thay đổi âm thầm
+### 9.4. Silent API Contract Changes
 
-Khi thêm association hoặc getter, JSON response có thể thay đổi về shape, size và data exposure. DTO response tách contract HTTP khỏi persistence mapping và cho phép review field-by-field.
+When adding an association or getter, the JSON response can change in shape, size, and data exposure. Response DTOs decouple the HTTP contract from persistence mappings and enable field-by-field review.
 
-## 10. Bật OSIV trong Spring Boot: điều gì thực sự xảy ra?
+## 10. Enabling OSIV in Spring Boot: What Actually Happens?
 
-Trong Spring MVC + JPA, Spring thường dùng Open EntityManager in View (OEIV) infrastructure. Người phát triển thường gọi chung là OSIV.
+In Spring MVC + JPA, Spring commonly uses the Open EntityManager in View (OEIV) infrastructure. Developers generally refer to it collectively as OSIV.
 
-Một property thường gặp:
+A common property:
 
 ```properties
 spring.jpa.open-in-view=true
 ```
 
-hoặc tắt:
+or disabled:
 
 ```properties
 spring.jpa.open-in-view=false
 ```
 
-Trong một số Spring Boot versions/configurations dùng Servlet MVC và JPA, OEIV có thể được auto-configure mặc định nếu phù hợp. Default và warning behavior thay đổi theo version và application stack; **không giả định mọi dự án đều có cùng default**. Kiểm tra effective configuration và startup logs.
+In some Spring Boot versions/configurations using Servlet MVC and JPA, OEIV may be auto-configured by default when applicable. Defaults and warning behavior vary by version and application stack; **do not assume every project shares the same default**. Inspect effective configuration and startup logs.
 
-### 10.1. Filter và interceptor
+### 10.1. Filters and Interceptors
 
-Spring có các thành phần như:
+Spring provides components such as:
 
 - `OpenEntityManagerInViewFilter`.
 - `OpenEntityManagerInViewInterceptor`.
 
-Chúng mở/bind EntityManager cho request và đóng/unbind ở cuối lifecycle tương ứng. JPA OEIV và Hibernate native OpenSessionInView có thể dùng resource types khác nhau.
+They open/bind an `EntityManager` for the request and close/unbind it at the end of the corresponding lifecycle. JPA OEIV and Hibernate native `OpenSessionInView` may use different resource types.
 
-Với Spring Data JPA + `JpaTransactionManager`, OEIV là integration thường gặp. Không đăng ký nhiều filter/interceptor chồng lấp cùng request nếu chưa hiểu resource binding và ordering.
+With Spring Data JPA + `JpaTransactionManager`, OEIV is the typical integration. Do not register multiple overlapping filters/interceptors on the same request without understanding resource binding and ordering.
 
-### 10.2. OSIV không phải transaction-per-request
+### 10.2. OSIV Is Not Transaction-Per-Request
 
-Không suy rằng property `spring.jpa.open-in-view=true` biến toàn bộ request thành một transaction. Service `@Transactional` vẫn có transaction boundary riêng theo transaction manager/proxy.
+Do not infer that `spring.jpa.open-in-view=true` turns the entire request into a single transaction. Service `@Transactional` methods still have their own transaction boundaries per the transaction manager/proxy.
 
-### 10.3. Tắt OSIV không tự tạo fetch plan
+### 10.3. Disabling OSIV Does Not Automatically Create a Fetch Plan
 
-Khi chuyển sang `spring.jpa.open-in-view=false`, EntityManager không còn được giữ mở đến view rendering theo cơ chế đó. Lazy associations chưa khởi tạo sau service transaction có thể gây `LazyInitializationException`.
+When switching to `spring.jpa.open-in-view=false`, the `EntityManager` is no longer kept open until view rendering via that mechanism. Uninitialized lazy associations accessed after the service transaction can cause `LazyInitializationException`.
 
-Đó là lý do cần chuẩn bị fetch plan/DTO cho các endpoints trước hoặc trong cùng thay đổi cấu hình.
+That is why fetch plans/DTOs must be prepared for endpoints before or alongside the configuration change.
 
-## 11. Vì sao @Transactional trên controller không giải quyết chắc chắn serialization?
+## 11. Why Doesn't `@Transactional` on a Controller Reliably Cover Serialization?
 
-Một nhầm lẫn phổ biến là thêm:
+A common misconception is adding:
 
 ```java
 @Transactional(readOnly = true)
@@ -560,27 +560,27 @@ public PurchaseOrder getOrder(@PathVariable Long id) {
 }
 ```
 
-rồi nghĩ transaction sẽ bao trùm cả JSON serialization.
+and assuming the transaction covers JSON serialization as well.
 
-Trong Spring MVC thông thường, transaction interceptor bao quanh method invocation. Controller method trả entity, transaction advice hoàn tất khi method return. Sau đó framework xử lý response body bằng HttpMessageConverter/Jackson.
+In standard Spring MVC, the transaction interceptor wraps the method invocation. The controller method returns the entity, and the transaction advice finishes when the method returns. Afterward, the framework processes the response body using `HttpMessageConverter`/Jackson.
 
-Vì thế transaction trên controller method **không mặc nhiên bao trùm serialization sau khi method trả về**.
+Therefore, a transaction on a controller method **does not inherently span serialization after the method returns**.
 
-Nếu cần dữ liệu cho response, service nên tải và map thành DTO trong transaction của nó. Đừng cố dùng controller transaction để che lazy loading ngoài boundary.
+If data is needed for a response, the service should load and map it to a DTO inside its transaction. Do not try to use a controller transaction to mask lazy loading outside the boundary.
 
-### 11.1. Self-invocation cũng cần lưu ý
+### 11.1. Self-Invocation Also Needs Attention
 
-Spring proxy-based transaction management có thể không intercept một method `@Transactional` khi method khác cùng bean gọi trực tiếp nó. Hãy bảo đảm transaction boundary thực sự được đi qua proxy và test bằng integration tests.
+Spring proxy-based transaction management may not intercept a `@Transactional` method when another method in the same bean calls it directly. Ensure transaction boundaries actually pass through the proxy and verify with integration tests.
 
-### 11.2. Async request không tự kế thừa transaction
+### 11.2. Async Requests Do Not Inherit Transactions Automatically
 
-`@Async`, thread pools và reactive execution có lifecycle khác. Một EntityManager request-bound hoặc ThreadLocal không tự trở thành context dùng chung mọi thread. Background work cần service transaction và tenant/security context propagation riêng.
+`@Async`, thread pools, and reactive execution have different lifecycles. A request-bound or `ThreadLocal` `EntityManager` does not automatically become shared across threads. Background work needs its own service transactions and tenant/security context propagation.
 
-## 12. Cách phát hiện SQL phát sinh trong serialization
+## 12. How to Detect SQL Emitted During Serialization
 
-Để chứng minh truy vấn đến từ response serialization, cần đối chiếu các giai đoạn của request.
+To prove queries originate from response serialization, correlate the stages of a request.
 
-### 12.1. Bật SQL logger có kiểm soát
+### 12.1. Enable Controlled SQL Logging
 
 Hibernate 6:
 
@@ -588,17 +588,17 @@ Hibernate 6:
 logging.level.org.hibernate.SQL=DEBUG
 ```
 
-Nếu cần bind values:
+If bind values are needed:
 
 ```properties
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Bind logging có thể lộ PII/secrets; không bật rộng production nếu không có redaction, sampling và quyền truy cập logs phù hợp.
+Bind logging can expose PII/secrets; do not enable it broadly in production without redaction, sampling, and appropriate log access controls.
 
-### 12.2. Gắn log marker quanh service
+### 12.2. Place Log Markers Around the Service
 
-Ví dụ chẩn đoán trong môi trường dev/test:
+Diagnostic example in dev/test:
 
 ```java
 log.info("Before service query");
@@ -609,13 +609,13 @@ log.info("After service returned entity");
 return order;
 ```
 
-Nếu SQL SELECT tiếp tục xuất hiện sau marker `After service returned entity`, đó là manh mối lazy loading trong response/render phase.
+If SQL SELECTs continue appearing after the `After service returned entity` marker, that is a clue pointing to lazy loading during the response/render phase.
 
-Marker đơn giản không phải tracing chính xác dưới concurrency. Dùng request correlation ID và timestamps/structured logs.
+Simple markers are not accurate tracing under concurrency. Use request correlation IDs and timestamps/structured logs.
 
-### 12.3. Quan sát JDBC spans
+### 12.3. Observe JDBC Spans
 
-JDBC instrumentation có thể tạo spans quanh execute calls. Khi xem trace:
+JDBC instrumentation can create spans around execute calls. When inspecting a trace:
 
 ```text
 HTTP GET /api/orders/42
@@ -627,19 +627,19 @@ HTTP GET /api/orders/42
     JDBC SELECT order_lines
 ```
 
-Nếu các JDBC spans cuối xuất hiện sau service span nhưng vẫn thuộc HTTP request, nhiều khả năng serializer/view đã kích hoạt lazy SQL.
+If the final JDBC spans appear after the service span yet still belong to the HTTP request, the serializer/view likely triggered lazy SQL.
 
-Tên span và cách framework tạo parent-child relationship phụ thuộc instrumentation. Một số instrumentation đặt JDBC spans dưới request span thay vì tạo span riêng cho serialization.
+Span names and how the framework builds parent-child relationships depend on instrumentation. Some instrumentations place JDBC spans under the request span without creating a separate span for serialization.
 
 ### 12.4. Hibernate Statistics
 
-Có thể bật:
+You can enable:
 
 ```properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Và quan sát:
+And observe:
 
 ```java
 SessionFactory sessionFactory = entityManagerFactory
@@ -652,24 +652,24 @@ long entityFetches = statistics.getEntityFetchCount();
 long collectionFetches = statistics.getCollectionFetchCount();
 ```
 
-Statistics cấp SessionFactory và có thể bị nhiễu bởi requests song song. Không lấy delta toàn cục trước/sau một HTTP request làm số liệu chính xác của request đó trong production.
+Statistics are `SessionFactory`-scoped and can be polluted by concurrent requests. Do not take a global delta before/after a single HTTP request as exact data for that request in production.
 
-### 12.5. JDBC datasource proxy
+### 12.5. JDBC Datasource Proxy
 
-Datasource proxy/P6Spy hoặc JDBC tracing có thể đo execute calls, SQL fingerprints và thời gian. Để chứng minh SQL phát sinh trong serialization, kết hợp nó với HTTP trace/request ID.
+A datasource proxy/P6Spy or JDBC tracing can measure execute calls, SQL fingerprints, and timings. To prove SQL arose during serialization, correlate it with HTTP trace/request IDs.
 
-### 12.6. Đo toàn request, không chỉ service
+### 12.6. Measure the Entire Request, Not Just the Service
 
-Nếu Timer chỉ bao quanh repository/service method, nó sẽ bỏ qua SQL chạy sau method return. Dùng HTTP server span, request-level JDBC spans hoặc instrumentation ở response writing phase để thấy toàn bộ workload.
+If a timer only wraps repository/service methods, it will miss SQL executed after the method returns. Use HTTP server spans, request-level JDBC spans, or instrumentation at the response-writing phase to see the full workload.
 
-## 13. Một ví dụ kiểm tra N+1 ở Jackson
+## 13. Example of Checking Jackson N+1
 
 Fixture:
 
 - 50 orders.
-- 50 customers khác nhau.
-- Mỗi order có 5 lines.
-- Các associations đều chưa initialized khi service trả entity.
+- 50 distinct customers.
+- Each order has 5 lines.
+- Associations are uninitialized when the service returns entities.
 
 Endpoint:
 
@@ -680,27 +680,27 @@ public List<PurchaseOrder> recent() {
 }
 ```
 
-SQL có thể có shape:
+SQL may have the shape:
 
 ```text
 SELECT ... FROM purchase_orders ORDER BY created_at DESC LIMIT 50;
-SELECT ... FROM customers WHERE id = ?;         -- lặp
-SELECT ... FROM order_lines WHERE order_id = ?; -- lặp
+SELECT ... FROM customers WHERE id = ?;         -- repeated
+SELECT ... FROM order_lines WHERE order_id = ?; -- repeated
 ```
 
-Đếm bằng JDBC instrumentation sẽ cho thấy số SELECT thực thi. Hibernate Statistics có thể cho thêm tín hiệu entity/collection fetches.
+Counting with JDBC instrumentation will reveal the number of executed SELECTs. Hibernate Statistics can provide additional entity/collection fetch signals.
 
-### 13.1. Đừng chỉ kiểm tra một entity
+### 13.1. Do Not Test with Only One Entity
 
-Với một order có một customer và một line, endpoint có thể trông rất nhanh. N+1 chỉ lộ khi fixture đủ lớn và association cardinality đại diện.
+With one order, one customer, and one line, the endpoint may look fast. N+1 only surfaces when the fixture is large enough and association cardinalities are representative.
 
-### 13.2. So sánh cold/warm state
+### 13.2. Compare Cold and Warm State
 
-First-level cache có thể giảm SELECT khi entities trùng lặp trong cùng Session. L2/query cache cũng có thể thay đổi số SQL. Test nên xác định cache state rõ, không dựa vào một lần chạy đã warm.
+First-level cache can reduce SELECTs when entities are duplicated within the same `Session`. L2/query caches can also alter SQL counts. Tests should establish clear cache states rather than relying on a single already-warm run.
 
-## 14. Cách sửa ưu tiên: trả DTO hoàn chỉnh từ service
+## 14. Preferred Fix: Return Complete DTOs from the Service
 
-Thay vì trả entity:
+Instead of returning entities:
 
 ```java
 public record OrderLineDto(
@@ -717,7 +717,7 @@ public record OrderDetailsDto(
 ) {}
 ```
 
-Repository có fetch plan rõ:
+Repository with an explicit fetch plan:
 
 ```java
 public interface PurchaseOrderRepository
@@ -781,25 +781,25 @@ public OrderDetailsDto getOrder(@PathVariable Long id) {
 }
 ```
 
-Các associations cần thiết được tải và map khi transaction đang hoạt động. JSON serializer chỉ nhận record DTO chứa dữ liệu đã materialize.
+Required associations are loaded and mapped while the transaction is active. The JSON serializer receives only a DTO record containing already-materialized data.
 
-### 14.1. DTO ngăn serializer đi theo entity graph
+### 14.1. DTOs Prevent the Serializer from Walking the Entity Graph
 
-DTO không có Hibernate lazy proxies/collections. Jackson chỉ serialize các fields đã khai báo, không tự duyệt mọi associations trong domain model.
+DTOs have no Hibernate lazy proxies/collections. Jackson only serializes declared fields rather than traversing arbitrary associations in the domain model.
 
-### 14.2. DTO là response contract
+### 14.2. DTOs Are the Response Contract
 
-Service quyết định field nào được trả. Khi entity thêm field nội bộ hoặc association mới, response không tự thay đổi.
+The service decides which fields are returned. When an entity adds an internal field or new association, the response does not change implicitly.
 
-### 14.3. Không fetch toàn bộ collection vô điều kiện
+### 14.3. Do Not Fetch Entire Collections Unconditionally
 
-Ví dụ detail endpoint trên phù hợp khi số lines của một order có giới hạn hợp lý. Nếu một order có hàng trăm nghìn lines, hãy phân trang lines hoặc dùng query riêng. DTO không có nghĩa là phải tải một object graph khổng lồ vào memory.
+The detail endpoint example above fits when an order has a reasonably bounded number of lines. If an order can have hundreds of thousands of lines, paginate lines or use a separate query. DTOs do not mean loading a giant object graph into memory.
 
-## 15. Các fetch strategies thay thế lazy loading ngoài service
+## 15. Fetch Strategies Replacing Out-of-Service Lazy Loading
 
-### 15.1. DTO projection
+### 15.1. DTO Projection
 
-Nếu chỉ cần vài cột, query projection trực tiếp:
+If only a few columns are needed, query a projection directly:
 
 ```java
 public record OrderSummary(
@@ -831,7 +831,7 @@ List<OrderSummary> findSummaries(
 );
 ```
 
-Projection chỉ tải fields cần thiết và không trả managed entity graph cho serializer.
+Projection loads only needed fields and does not pass a managed entity graph to the serializer.
 
 ### 15.2. EntityGraph
 
@@ -840,9 +840,9 @@ Projection chỉ tải fields cần thiết và không trả managed entity grap
 Optional<PurchaseOrder> findWithDetailsById(Long id);
 ```
 
-EntityGraph biểu đạt associations cần được fetch cho use case. Nó không bảo đảm luôn có một SQL JOIN; provider có thể chọn query strategy khác. Hãy đo SQL thực tế.
+An `EntityGraph` expresses associations to be fetched for the use case. It does not guarantee a single SQL JOIN; the provider may pick another query strategy. Measure actual SQL.
 
-### 15.3. JOIN FETCH cho to-one
+### 15.3. JOIN FETCH for To-One
 
 ```java
 select o
@@ -851,9 +851,9 @@ join fetch o.customer
 where o.id = :id
 ```
 
-To-one association thường phù hợp hơn collection join khi query cần association đó và pagination root.
+A to-one association generally pairs better than a collection join when the query needs that association alongside root pagination.
 
-### 15.4. Batch fetching
+### 15.4. Batch Fetching
 
 ```java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -861,17 +861,17 @@ To-one association thường phù hợp hơn collection join khi query cần ass
 private List<OrderLine> lines;
 ```
 
-hoặc:
+or:
 
 ```properties
 spring.jpa.properties.hibernate.default_batch_fetch_size=20
 ```
 
-Batch fetching có thể giảm N+1 bằng cách tải nhiều proxies/collections trong một số SELECT có `IN (...)`. Nó vẫn cần được kích hoạt trong transaction/service có chủ đích; không dùng nó làm lý do để serializer tùy ý tải cả graph.
+Batch fetching can reduce N+1 by loading multiple proxies/collections in a handful of SELECTs with `IN (...)`. It still should be triggered intentionally within a transaction/service; do not use it as an excuse for the serializer to load the whole graph arbitrarily.
 
-### 15.5. Aggregate query
+### 15.5. Aggregate Queries
 
-Nếu UI chỉ cần số lines:
+If the UI only needs the count of lines:
 
 ```java
 public record OrderLineCount(Long orderId, long lineCount) {}
@@ -889,11 +889,11 @@ public record OrderLineCount(Long orderId, long lineCount) {}
 List<OrderLineCount> countLines(@Param("ids") Collection<Long> ids);
 ```
 
-Không tải toàn bộ OrderLine entities chỉ để gọi `size()` hoặc đếm. Dùng aggregate khi nghiệp vụ chỉ cần aggregate.
+Do not load all `OrderLine` entities just to call `size()` or count them. Use an aggregate when business logic only needs an aggregate.
 
-## 16. Cẩn thận collection fetch join và pagination
+## 16. Be Careful with Collection Fetch Joins and Pagination
 
-Một lỗi sửa N+1 thường gặp là thêm collection fetch join cho list endpoint:
+A common N+1 fix mistake is adding a collection fetch join to a list endpoint:
 
 ```java
 select distinct o
@@ -902,104 +902,104 @@ left join fetch o.lines
 order by o.createdAt desc
 ```
 
-Nếu query có 50 orders và mỗi order 100 lines, SQL có thể trả khoảng 5.000 joined rows. Hibernate có thể deduplicate root entities trong Java nhưng database/driver vẫn phải xử lý rows join.
+If the query has 50 orders and each order has 100 lines, SQL can return around 5,000 joined rows. Hibernate may deduplicate root entities in Java, but the database/driver still has to process those joined rows.
 
-### 16.1. Pagination root bị ảnh hưởng
+### 16.1. Root Pagination Is Affected
 
-SQL LIMIT áp lên joined rows, không tự đồng nghĩa với 50 distinct orders cùng toàn bộ lines. Hibernate có thể phải paginate trong memory, phát warning hoặc fail tùy version/configuration.
+SQL `LIMIT` applies to joined rows, which does not automatically equate to 50 distinct orders with all their lines. Hibernate may have to paginate in memory, emit a warning, or fail depending on version/configuration.
 
-### 16.2. Page IDs rồi fetch details
+### 16.2. Page IDs First, Then Fetch Details
 
-Một chiến lược:
+One strategy:
 
-1. Query page IDs của root entities theo thứ tự ổn định.
-2. Fetch associations cho đúng IDs.
-3. Map DTO trong service transaction.
-4. Khôi phục thứ tự theo danh sách IDs vì `IN (...)` không bảo đảm order.
+1. Query page IDs of root entities in a stable order.
+2. Fetch associations for those exact IDs.
+3. Map DTOs inside the service transaction.
+4. Restore order per the ID list because `IN (...)` does not guarantee ordering.
 
-Hoặc dùng DTO projection cho list screen và endpoint riêng cho details/lines.
+Or use DTO projection for the list screen and a separate endpoint for details/lines.
 
-### 16.3. Không fetch nhiều collections lớn trong một JOIN
+### 16.3. Do Not Fetch Multiple Large Collections in One JOIN
 
-Nhiều collection joins có thể tạo Cartesian multiplication hoặc `MultipleBagFetchException`. Tách query/batch hoặc projection thường rõ ràng hơn.
+Multiple collection joins can create Cartesian multiplication or `MultipleBagFetchException`. Split queries/batches or projections are usually clearer.
 
-## 17. Tránh những cách “sửa” chỉ che triệu chứng
+## 17. Avoid "Fixes" That Only Mask Symptoms
 
-### 17.1. Đổi mọi association thành EAGER
+### 17.1. Changing every association to EAGER
 
-`FetchType.EAGER` không bảo đảm một SQL JOIN. Hibernate có thể dùng secondary SELECT và gây N+1. EAGER còn khiến use cases không cần association vẫn tải thêm dữ liệu.
+`FetchType.EAGER` does not guarantee a single SQL JOIN. Hibernate may use secondary SELECTs and cause N+1. EAGER also forces use cases that do not need the association to load extra data.
 
-Chọn fetch plan theo query/use case thay vì đổi global mapping.
+Choose fetch plans per query/use case instead of changing global mappings.
 
-### 17.2. Gọi Hibernate.initialize trong controller
+### 17.2. Calling Hibernate.initialize in the controller
 
 ```java
 Hibernate.initialize(order.getLines());
 return order;
 ```
 
-Nếu Session còn mở, nó có thể hoạt động, nhưng controller đang trực tiếp quyết định data access. Nếu gọi trong vòng lặp, vẫn có thể tạo N+1. Nếu cần khởi tạo, hãy làm trong service transaction và map DTO.
+If the `Session` is open, it may work, yet the controller is now directly deciding data access. Called in a loop, it can still cause N+1. If initialization is needed, do it inside the service transaction and map a DTO.
 
-### 17.3. Gọi collection.size() để “chỉ lấy count”
+### 17.3. Calling collection.size() "just to get the count"
 
 ```java
 int count = order.getLines().size();
 ```
 
-Với lazy collection, thao tác này có thể khởi tạo collection và tải tất cả rows tùy mapping/provider/query. Nếu chỉ cần count, viết aggregate query phù hợp.
+For a lazy collection, this operation can initialize the collection and load all rows depending on mapping/provider/query. If only the count is needed, write an appropriate aggregate query.
 
-### 17.4. Thêm Jackson annotations như giải pháp performance
+### 17.4. Adding Jackson annotations as a performance solution
 
-`@JsonIgnore`, `@JsonManagedReference`, `@JsonBackReference` hoặc Hibernate Jackson modules có thể điều khiển serialization/recursion và một số proxy behaviors. Chúng không thay thế fetch plan, SQL budget hoặc response DTO.
+`@JsonIgnore`, `@JsonManagedReference`, `@JsonBackReference`, or Hibernate Jackson modules can control serialization/recursion and some proxy behaviors. They do not replace a fetch plan, SQL budget, or response DTO.
 
-### 17.5. Bật enable_lazy_load_no_trans
+### 17.5. Enabling enable_lazy_load_no_trans
 
-Hibernate có setting `hibernate.enable_lazy_load_no_trans` ở một số releases. Nó cho phép một số lazy initialization ngoài Session/transaction thông thường qua provider-specific behavior. Đây không phải giải pháp tổng quát: có thể tạo temporary sessions/SQL ngoài unit of work, làm N+1 và consistency khó kiểm soát hơn.
+Hibernate has a `hibernate.enable_lazy_load_no_trans` setting in certain releases. It allows some lazy initialization outside a normal `Session`/transaction via provider-specific behavior. This is not a general solution: it can spawn temporary sessions/SQL outside a unit of work, making N+1 and consistency harder to control.
 
-### 17.6. Đặt @Transactional trên getter/mapper
+### 17.6. Placing @Transactional on getters/mappers
 
-Transaction proxy không tự intercept mọi getter hoặc mapper invocation. Transaction cần được thiết kế ở application/service boundary. Đừng cố gắn transaction cho các property access do Jackson gọi.
+Transaction proxies do not automatically intercept every getter or mapper invocation. Transactions must be designed at application/service boundaries. Do not try to attach transactions to property accesses invoked by Jackson.
 
-## 18. Tắt OSIV như một bước làm rõ data access boundary
+## 18. Disabling OSIV as a Step to Clarify Data Access Boundaries
 
-Với REST API, cấu hình thường được cân nhắc:
+For REST APIs, a commonly considered configuration is:
 
 ```properties
 spring.jpa.open-in-view=false
 ```
 
-Khi tắt OSIV, EntityManager không còn được giữ mở đến view rendering theo cơ chế đó. Lazy associations chưa khởi tạo sau service transaction có thể gây `LazyInitializationException`.
+When OSIV is disabled, the `EntityManager` is no longer kept open until view rendering via that mechanism. Uninitialized lazy associations accessed after the service transaction can cause `LazyInitializationException`.
 
-Đó là lý do cần chuẩn bị fetch plan/DTO cho các endpoints trước hoặc trong cùng thay đổi.
+That is why fetch plans/DTOs must be prepared for endpoints before or in the same change.
 
-### 18.1. Không tắt trên production mà không kiểm kê endpoints
+### 18.1. Do Not Disable in Production Without Inventorying Endpoints
 
-Một ứng dụng legacy có thể có hàng trăm endpoints/controllers trả entity. Tắt OSIV ngay có thể làm nhiều response lỗi.
+A legacy application may have hundreds of endpoints/controllers returning entities. Disabling OSIV abruptly can cause many responses to fail.
 
-Một lộ trình hợp lý:
+A sensible roadmap:
 
-1. Xác định effective OSIV configuration và versions.
-2. Tìm endpoints trả entities/collections trực tiếp.
-3. Quan sát SQL phát sinh sau service span.
-4. Ưu tiên endpoints traffic cao/N+1/payload lớn.
-5. Tạo DTO/projection/fetch plan.
-6. Thêm integration tests với OSIV disabled.
-7. Chạy staging/load tests.
-8. Rollout theo phạm vi và theo dõi lỗi/latency.
+1. Check effective OSIV configuration and versions.
+2. Find endpoints returning entities/collections directly.
+3. Observe SQL emitted after service spans.
+4. Prioritize high-traffic/N+1/large-payload endpoints.
+5. Introduce DTOs/projections/fetch plans.
+6. Add integration tests with OSIV disabled.
+7. Run staging/load tests.
+8. Roll out within an appropriate scope and monitor errors/latency.
 
-### 18.2. OSIV có thể vẫn phù hợp cho một số MVC views
+### 18.2. OSIV May Still Fit Certain MVC Views
 
-Một ứng dụng server-rendered HTML nhỏ có thể chọn OSIV có chủ đích. Nhưng view phải được kiểm soát, SQL count/latency được đo và cardinality collections có giới hạn.
+A small server-rendered HTML application might choose OSIV intentionally. Even then, views must be controlled, SQL count/latency measured, and collection cardinalities bounded.
 
-Với REST APIs, DTO response thường tạo boundary rõ ràng hơn vì serialization là một phần public contract.
+For REST APIs, response DTOs generally create a cleaner boundary because serialization is part of the public contract.
 
-### 18.3. Tắt OSIV không tự chữa mọi N+1
+### 18.3. Disabling OSIV Does Not Fix All N+1s by Itself
 
-Nếu service chạy vòng lặp lazy access trong `@Transactional`, N+1 vẫn diễn ra trước khi transaction kết thúc. Cần sửa query/fetch plan, không chỉ property.
+If a service runs a loop of lazy accesses inside `@Transactional`, N+1 still happens before the transaction ends. You must fix the query/fetch plan, not just the property.
 
-## 19. Kiểm thử đúng ranh giới HTTP response
+## 19. Testing at the Proper HTTP Response Boundary
 
-Một test gọi service method không đủ để phát hiện lazy SQL do Jackson. Cần test qua MVC pipeline.
+A test invoking a service method is insufficient to catch lazy SQL caused by Jackson. You need to test through the MVC pipeline.
 
 Skeleton:
 
@@ -1031,45 +1031,45 @@ class OrderControllerIT {
 }
 ```
 
-Đây là skeleton; cần seed fixture và DTO shape phù hợp ứng dụng thực tế.
+This is a skeleton; seed fixtures and DTO shapes must match your actual application.
 
-### 19.1. Không để outer test transaction che lỗi
+### 19.1. Do Not Let an Outer Test Transaction Mask Bugs
 
-Nếu test method có `@Transactional`, EntityManager/test transaction có thể làm associations vẫn accessible trong quá trình request test hoặc giữ persistence context lâu hơn production.
+If the test method has `@Transactional`, the test's `EntityManager`/transaction can keep associations accessible during the test request or keep the persistence context open longer than in production.
 
-Để test request boundary:
+To test the request boundary:
 
-- Seed fixtures trong transaction riêng.
-- Commit fixture trước request.
-- Gọi endpoint qua MockMvc/HTTP.
-- Để service transaction kết thúc theo proxy bình thường.
-- Để Jackson serialize response.
-- Xác nhận body hoàn chỉnh và status đúng.
+- Seed fixtures in a separate transaction.
+- Commit fixtures before the request.
+- Call the endpoint via `MockMvc`/HTTP.
+- Let the service transaction end normally through its proxy.
+- Let Jackson serialize the response.
+- Assert the complete body and status code.
 
-### 19.2. Test với dữ liệu đủ lớn
+### 19.2. Test with Representative Dataset Sizes
 
-Tạo 50–100 orders, nhiều customers và collections có 0/1/nhiều rows. Một entity duy nhất không phơi bày N+1.
+Create 50–100 orders, multiple customers, and collections with 0/1/many rows. A single entity will not expose N+1.
 
-### 19.3. Kiểm tra SQL count có kiểm soát
+### 19.3. Check SQL Count in a Controlled Manner
 
-Trong integration test cô lập, có thể dùng Hibernate Statistics hoặc datasource proxy để đo SQL statements. Đặt budget theo endpoint và data fixture, không áp một ngưỡng chung cho toàn ứng dụng.
+In isolated integration tests, you can use Hibernate Statistics or a datasource proxy to measure SQL statements. Set budgets per endpoint and data fixture rather than applying a single global threshold across the entire app.
 
-Statistics cấp SessionFactory có thể nhiễu khi tests chạy song song. Có thể serialize test execution hoặc dùng JDBC instrumentation gắn test/request context.
+`SessionFactory`-scoped Statistics can be noisy when tests run in parallel. Serialize test execution or use JDBC instrumentation tied to test/request context.
 
-### 19.4. Test consistency khi dữ liệu thay đổi
+### 19.4. Test Consistency When Data Changes
 
-Nếu endpoint cần snapshot consistency, tạo concurrency test:
+If an endpoint requires snapshot consistency, write a concurrency test:
 
-1. Transaction A load root entity.
-2. Transaction A kết thúc theo thiết kế cần kiểm tra.
-3. Transaction B sửa association.
-4. Request tiếp tục đọc/serialize.
-5. Xác định response có thể kết hợp state từ nhiều thời điểm không.
-6. Điều chỉnh transaction/isolation/read model nếu cần.
+1. Transaction A loads the root entity.
+2. Transaction A ends according to the design under test.
+3. Transaction B modifies an association.
+4. The request continues reading/serializing.
+5. Check whether the response can combine state from multiple points in time.
+6. Adjust transaction/isolation/read model if needed.
 
-## 20. Quan sát production: tìm SQL ngoài transaction
+## 20. Production Observability: Finding Out-of-Transaction SQL
 
-Một trace hữu ích có thể thể hiện:
+A useful trace might show:
 
 ```text
 HTTP GET /api/orders/recent      900 ms
@@ -1083,40 +1083,40 @@ HTTP GET /api/orders/recent      900 ms
     ...
 ```
 
-Dấu hiệu đáng điều tra:
+Signs worth investigating:
 
-- Service span kết thúc nhưng JDBC spans vẫn xuất hiện trong request.
-- SQL SELECT lặp lại với cùng fingerprint và bind IDs khác nhau.
-- SQL count tăng tuyến tính theo page size.
-- Hikari acquisition/usage tăng theo response size.
-- HTTP p95 cao nhưng service query time thấp.
-- JSON serialization time cao cùng entity/collection fetches.
+- The service span ends yet JDBC spans keep appearing within the request.
+- Repeated SQL SELECTs with the same fingerprint and different bind IDs.
+- SQL count growing linearly with page size.
+- Hikari acquisition/usage rising with response size.
+- High HTTP p95 while service query time is low.
+- High JSON serialization time alongside entity/collection fetches.
 
-### 20.1. Metric nên theo dõi
+### 20.1. Metrics to Track
 
 - JDBC executions per request/endpoint.
-- Tổng JDBC execution/fetch time.
+- Total JDBC execution/fetch time.
 - SQL fingerprint frequency.
-- Rows consumed nếu instrumentation hỗ trợ.
-- Hibernate entity/collection fetch counters ở test/diagnostic.
+- Rows consumed if instrumentation supports it.
+- Hibernate entity/collection fetch counters in tests/diagnostics.
 - Hikari acquire/usage/pending/timeout.
 - HTTP serialization/response time.
 - Response size.
 - p95/p99 latency.
 
-Không gắn raw order IDs, request IDs hoặc full SQL text thành metric labels vì cardinality cao. Dùng traces/logs cho chi tiết từng request.
+Do not attach raw order IDs, request IDs, or full SQL text as metric labels due to high cardinality. Use traces/logs for per-request details.
 
-### 20.2. Phân biệt pool wait và SQL time
+### 20.2. Distinguish Pool Wait from SQL Time
 
-Một request có thể chậm vì chờ Hikari connection trước khi SQL bắt đầu. JDBC statement timing không nhất thiết bao gồm thời gian chờ pool. Hikari acquisition metrics và JDBC spans cần được xem cùng nhau.
+A request can be slow waiting for a Hikari connection before SQL even starts. JDBC statement timing does not necessarily include pool wait time. Hikari acquisition metrics and JDBC spans must be examined together.
 
-### 20.3. Bind parameter logs
+### 20.3. Bind Parameter Logs
 
-Bind TRACE có thể hỗ trợ xác định query pattern nhưng có thể ghi PII/secrets. Production diagnostics nên ưu tiên normalized SQL, trace IDs, sampled logs và DB query statistics đã được kiểm soát.
+Bind TRACE can help identify query patterns, but can log PII/secrets. Production diagnostics should prioritize normalized SQL, trace IDs, sampled logs, and controlled DB query statistics.
 
-## 21. Connection lifetime, remote I/O và OSIV
+## 21. Connection Lifetime, Remote I/O, and OSIV
 
-Một vấn đề khác là logic web chậm xen giữa data access:
+Another issue is slow web logic interleaved with data access:
 
 ```java
 @GetMapping("/{id}")
@@ -1129,21 +1129,21 @@ public OrderDetails get(@PathVariable Long id) {
 }
 ```
 
-Nếu mapper truy cập lazy association sau remote call, OSIV có thể cho phép SQL chạy sau khi external call hoàn tất.
+If the mapper accesses a lazy association after the remote call, OSIV can allow SQL to execute after the external call completes.
 
-Điều này tạo latency và consistency khó dự đoán. Tùy connection handling, connection có thể được acquire khi lazy query chạy và usage duration có thể kéo dài theo các bước khác.
+This produces unpredictable latency and consistency. Depending on connection handling, a connection may be acquired when the lazy query runs and usage duration can stretch across unrelated steps.
 
-### 21.1. Không giữ transaction xuyên network call nếu không cần
+### 21.1. Do Not Keep Transactions Open Across Network Calls Unnecessarily
 
-Service nên xác định data cần, tải/map DTO trong transaction, rồi thực hiện remote call ở boundary phù hợp. Nếu nghiệp vụ cần atomicity giữa DB và remote system, dùng outbox/saga/idempotency hoặc transaction protocol phù hợp thay vì giữ một DB transaction mở chờ network.
+The service should determine needed data, load/map DTOs in the transaction, and then execute remote calls at the appropriate boundary. If business logic requires atomicity between the DB and a remote system, use an outbox/saga/idempotency or an appropriate transaction protocol rather than holding a DB transaction open waiting on the network.
 
-### 21.2. Không khẳng định OSIV luôn giữ connection suốt request
+### 21.2. Do Not Claim OSIV Always Holds a Connection for the Whole Request
 
-Session lifecycle và JDBC connection lifecycle khác nhau. Hãy đo Hikari usage và JDBC connection spans. Nếu connection được release sau transaction rồi acquire lại cho lazy SELECT, vẫn có DB cost và pool contention ở thời điểm serialize.
+Session lifecycle and JDBC connection lifecycle are distinct. Measure Hikari usage and JDBC connection spans. Even if a connection is released after the transaction and re-acquired for a lazy SELECT, there is still DB cost and pool contention at serialization time.
 
-## 22. Async, streaming và background work
+## 22. Async, Streaming, and Background Work
 
-OSIV gắn với web request lifecycle. Không dựa vào nó cho:
+OSIV is tied to the web request lifecycle. Do not rely on it for:
 
 - `@Async` thread pools.
 - Scheduled jobs.
@@ -1153,42 +1153,42 @@ OSIV gắn với web request lifecycle. Không dựa vào nó cho:
 - Background email rendering.
 - Reactive pipelines.
 
-Một lazy proxy truyền sang worker thread không tự mang theo Session/transaction. Hibernate Session cũng không thread-safe.
+A lazy proxy passed to a worker thread does not carry a `Session`/transaction with it. Hibernate `Session` is also not thread-safe.
 
-### 22.1. Truyền IDs/DTO, không truyền lazy entities
+### 22.1. Pass IDs/DTOs, Not Lazy Entities
 
-Một request có thể gửi:
+A request can dispatch:
 
 ```java
 asyncService.generateReport(order.getId());
 ```
 
-Worker mở transaction/service context riêng, load dữ liệu cần và trả/ghi kết quả phù hợp. Không gửi nguyên `PurchaseOrder` proxy rồi mong worker lazy-load thành công.
+The worker opens its own transaction/service context, loads the needed data, and returns/writes the result appropriately. Do not pass a raw `PurchaseOrder` proxy hoping the worker can lazy-load successfully.
 
-### 22.2. Streaming response
+### 22.2. Streaming Responses
 
-Streaming JSON/CSV có thể kéo dài response writing. Nếu mỗi phần tử còn là entity với lazy relations, SQL có thể phát trong lúc stream, giữ request/resource lâu và tạo nhiều truy vấn.
+Streaming JSON/CSV can prolong response writing. If elements are still entities with lazy relations, SQL may execute during streaming, holding requests/resources longer and emitting many queries.
 
-Nên dùng query projection/streaming read model có transaction/resource lifecycle rõ ràng, đóng cursor/connection đúng lúc và giới hạn fetch size theo driver/DBMS.
+Use query projections/streaming read models with explicit transaction/resource lifecycles, close cursors/connections promptly, and bound fetch sizes per driver/DBMS.
 
-## 23. Những trường hợp OSIV có thể được giữ lại
+## 23. Cases Where OSIV May Be Kept
 
-OSIV không mặc nhiên sai trong mọi ứng dụng. Một MVC server-rendered application có thể chọn nó để template đọc lazy associations.
+OSIV is not inherently wrong for every application. A server-rendered MVC application might choose it so templates can read lazy associations.
 
-Nếu giữ OSIV, cần có policy rõ:
+If keeping OSIV, establish a clear policy:
 
-- View/template nào được phép truy cập associations?
-- SQL count/page và latency có được đo không?
-- Collections có giới hạn cardinality không?
-- Có query nào chạy sau remote I/O không?
-- Consistency requirements có được đáp ứng không?
-- Entity graph có chứa dữ liệu nhạy cảm không?
-- Connection pool có đủ capacity?
-- Khi thay mapping/view, test có phát hiện thêm SQL không?
+- Which views/templates are allowed to access associations?
+- Are SQL count/page and latency measured?
+- Are collections bounded in cardinality?
+- Do any queries run after remote I/O?
+- Are consistency requirements met?
+- Does the entity graph contain sensitive data?
+- Does the connection pool have sufficient capacity?
+- When mappings/views change, do tests detect added SQL?
 
-### 23.1. View model vẫn dễ kiểm soát hơn
+### 23.1. View Models Are Still Easier to Control
 
-Controller có thể trả model đã được service chuẩn bị:
+The controller can return a model prepared by the service:
 
 ```java
 @GetMapping("/orders/{id}")
@@ -1205,175 +1205,175 @@ public String details(
 }
 ```
 
-Template dùng DTO và không cần biết Hibernate proxy.
+The template uses a DTO and does not need to know about Hibernate proxies.
 
-### 23.2. Nếu giữ OSIV cho legacy page
+### 23.2. If Keeping OSIV for Legacy Pages
 
-Có thể giữ OSIV ở phạm vi ứng dụng/page đã được kiểm soát trong giai đoạn migration, đồng thời đặt query budgets/monitoring. Nhưng cần biết chính xác SQL nào được phép chạy trong render phase và tại sao.
+You can keep OSIV within a controlled application/page scope during migration while enforcing query budgets/monitoring. Still, you must know exactly which SQL is allowed to run during the render phase and why.
 
-## 24. Quy trình chuyển đổi endpoint đang phụ thuộc OSIV
+## 24. Process for Migrating an Endpoint Dependent on OSIV
 
-Giả sử endpoint trả entity và có nhiều lazy queries.
+Suppose an endpoint returns an entity and triggers many lazy queries.
 
-1. **Xác định response contract.** Liệt kê chính xác fields client cần, bao gồm nested associations.
-2. **Đo baseline.** Ghi SQL fingerprints/count, JDBC total time, rows, Hikari acquisition/usage và HTTP p95/p99.
-3. **Tìm trigger.** Dùng tracing/log markers để xác định SQL xuất hiện trong service hay sau service return.
-4. **Thiết kế query.** Chọn projection, EntityGraph, JOIN FETCH to-one, batch fetch hoặc query riêng cho collections.
-5. **Map DTO trong service transaction.** Không trả managed entities ra controller nếu serializer không nên quyết định data access.
-6. **Kiểm thử OSIV disabled.** Chạy qua HTTP serialization với fixtures đại diện.
-7. **Đo lại.** So sánh SQL count, raw rows, JDBC time, connection usage, response size và p95/p99.
-8. **Rollout.** Tắt OSIV theo phạm vi phù hợp, theo dõi lazy exceptions, SQL regression và pool metrics.
-9. **Mở rộng.** Tiếp tục các endpoints traffic cao hoặc có rủi ro security/consistency.
+1. **Define the response contract.** List the exact fields the client needs, including nested associations.
+2. **Measure the baseline.** Record SQL fingerprints/count, total JDBC time, rows, Hikari acquisition/usage, and HTTP p95/p99.
+3. **Find triggers.** Use tracing/log markers to determine whether SQL happens in the service or after the service returns.
+4. **Design the query.** Choose projection, `EntityGraph`, `JOIN FETCH` to-one, batch fetch, or separate queries for collections.
+5. **Map DTO inside the service transaction.** Do not return managed entities to controllers if the serializer should not drive data access.
+6. **Test with OSIV disabled.** Run through HTTP serialization with representative fixtures.
+7. **Re-measure.** Compare SQL count, raw rows, JDBC time, connection usage, response size, and p95/p99.
+8. **Roll out.** Disable OSIV within the appropriate scope and monitor lazy exceptions, SQL regressions, and pool metrics.
+9. **Expand.** Continue with high-traffic endpoints or those with security/consistency risks.
 
 ```mermaid
 flowchart TD
-    A["Endpoint trả Entity"] --> B["Đo SQL trong toàn request"]
-    B --> C{"SQL sau service transaction?"}
-    C -- "Có" --> D["Xác định getter/association gây lazy load"]
-    C -- "Không" --> E["Điều tra SQL trong service"]
-    D --> F["Chọn DTO + fetch plan"]
+    A["Endpoint returns Entity"] --> B["Measure SQL across entire request"]
+    B --> C{"SQL after service transaction?"}
+    C -- "Yes" --> D["Identify getter/association causing lazy load"]
+    C -- "No" --> E["Investigate SQL inside service"]
+    D --> F["Choose DTO + fetch plan"]
     E --> F
-    F --> G["Map DTO trong service transaction"]
-    G --> H["HTTP integration test với OSIV=false"]
-    H --> I["Đo lại SQL, rows, pool và latency"]
-    I --> J["Rollout và monitoring"]
+    F --> G["Map DTO inside service transaction"]
+    G --> H["HTTP integration test with OSIV=false"]
+    H --> I["Re-measure SQL, rows, pool, and latency"]
+    I --> J["Rollout and monitoring"]
 ```
 
-## 25. Checklist review code để ngăn tái diễn
+## 25. Code Review Checklist to Prevent Recurrence
 
 ### Controller/API
 
-- Controller có trả JPA entity trực tiếp không?
-- Response body có chứa Hibernate proxy/persistent collection không?
-- Jackson có thể duyệt associations sâu hoặc vòng lặp không?
-- Có fields/nested data cần authorization riêng không?
-- API có pagination/limits rõ cho collections lớn không?
+- Does the controller return a JPA entity directly?
+- Does the response body contain Hibernate proxies/persistent collections?
+- Can Jackson traverse deep associations or cycles?
+- Are there fields/nested data requiring separate authorization?
+- Does the API have explicit pagination/limits for large collections?
 
 ### Service/repository
 
-- Service có `@Transactional` ở đúng proxy boundary không?
-- Fetch plan có biểu đạt đúng data response cần không?
-- DTO được map trước khi transaction kết thúc chưa?
-- Có vòng lặp lazy access gây N+1 trong service không?
-- Query projection có phù hợp list endpoints không?
-- Bulk/aggregate query có thể thay tải full collection không?
+- Does the service have `@Transactional` at the right proxy boundary?
+- Does the fetch plan accurately express the data needed by the response?
+- Is the DTO mapped before the transaction ends?
+- Are there loops of lazy accesses causing N+1 inside the service?
+- Are query projections suitable for list endpoints?
+- Can bulk/aggregate queries replace loading full collections?
 
 ### Configuration/runtime
 
-- Effective `spring.jpa.open-in-view` là gì?
-- Spring Boot version có default/auto-configuration nào?
-- Có filter/interceptor OEIV trùng lặp không?
-- JDBC connection acquire/release mode và pool metrics thế nào?
-- Có SQL/JDBC spans sau service span không?
-- Async/streaming paths có context/resource lifecycle riêng không?
+- What is the effective `spring.jpa.open-in-view` setting?
+- What defaults/auto-configuration does the Spring Boot version apply?
+- Are there duplicate OEIV filters/interceptors?
+- What are JDBC connection acquire/release modes and pool metrics?
+- Are there SQL/JDBC spans after the service span?
+- Do async/streaming paths have their own context/resource lifecycles?
 
 ### Tests/operations
 
-- HTTP integration tests có chạy với OSIV disabled không?
-- Test có seed/commit fixtures trước request không?
-- Dataset đủ lớn để thấy N+1 không?
-- SQL count và row budgets có hợp lý không?
-- Có test collection pagination/response size không?
-- Có test tenant/security boundaries không?
-- Có theo dõi Hikari pending/acquire/usage và HTTP p95/p99 không?
+- Do HTTP integration tests run with OSIV disabled?
+- Do tests seed/commit fixtures before the request?
+- Is the dataset large enough to expose N+1?
+- Are SQL count and row budgets reasonable?
+- Are collection pagination and response size tested?
+- Are tenant/security boundaries tested?
+- Are Hikari pending/acquire/usage and HTTP p95/p99 monitored?
 
-## 26. Những cách hiểu sai thường gặp
+## 26. Common Misconceptions
 
-### 26.1. “OSIV mở transaction đến hết request”
+### 26.1. "OSIV keeps the transaction open until the end of the request"
 
-Sai. Nó giữ EntityManager/Session khả dụng trong request lifecycle; transaction service thường kết thúc trước serialization.
+False. It keeps the `EntityManager`/`Session` available across the request lifecycle; the service transaction usually finishes before serialization.
 
-### 26.2. “Session mở nghĩa là JDBC connection luôn bị giữ”
+### 26.2. "An open Session means a JDBC connection is always held"
 
-Sai. Hibernate có connection acquisition/release strategies. Phải đo connection usage thật.
+False. Hibernate has connection acquisition/release strategies. Measure actual connection usage.
 
-### 26.3. “OSIV bật nghĩa Jackson serialize entity không phát SQL”
+### 26.3. "OSIV enabled means Jackson serializing an entity emits no SQL"
 
-Ngược lại, OSIV có thể cho phép Jackson kích hoạt lazy SQL khi đọc associations chưa initialized.
+On the contrary, OSIV allows Jackson to trigger lazy SQL when reading uninitialized associations.
 
-### 26.4. “Một repository call tương đương một SQL statement”
+### 26.4. "One repository call equals one SQL statement"
 
-Sai. Lazy loads, secondary selects, cascades và flush có thể phát thêm SQL.
+False. Lazy loads, secondary selects, cascades, and flushes can emit additional SQL.
 
-### 26.5. “HTTP 200 chứng minh fetch plan tốt”
+### 26.5. "HTTP 200 proves the fetch plan is good"
 
-Sai. Endpoint có thể thành công nhưng tạo N+1, overfetch và latency cao.
+False. An endpoint can succeed while producing N+1, overfetching, and high latency.
 
-### 26.6. “Slow query log không có dòng nào nghĩa request không tốn DB”
+### 26.6. "Nothing in the slow query log means the request costs no DB time"
 
-Sai. Nhiều câu SQL nhỏ có thể cộng thành thời gian đáng kể; connection wait cũng là chi phí khác.
+False. Many small SQL statements can add up to substantial time; connection wait is another cost.
 
-### 26.7. “Đặt @Transactional trên controller sẽ bao trùm Jackson”
+### 26.7. "Putting @Transactional on the controller covers Jackson"
 
-Không mặc nhiên. Serialization trong Spring MVC thông thường diễn ra sau khi controller method/proxy invocation trả về.
+Not automatically. Serialization in standard Spring MVC runs after the controller method/proxy invocation returns.
 
-### 26.8. “Tắt OSIV tự sửa N+1”
+### 26.8. "Disabling OSIV fixes N+1 by itself"
 
-Sai. N+1 trong service transaction vẫn xảy ra. Phải sửa fetch plan.
+False. N+1 inside the service transaction still occurs. The fetch plan must be fixed.
 
-### 26.9. “Đổi mọi relation sang EAGER sẽ hết lỗi”
+### 26.9. "Switching every relation to EAGER stops all errors"
 
-Không. EAGER có thể tạo secondary SELECT/N+1 và overfetch.
+No. EAGER can produce secondary SELECTs/N+1 and overfetching.
 
-### 26.10. “Hibernate.initialize trong controller là giải pháp lâu dài”
+### 26.10. "Hibernate.initialize in the controller is a long-term solution"
 
-Không. Nó tiếp tục giao data access cho presentation layer và vẫn có thể gây N+1.
+No. It keeps handing data access to the presentation layer and can still cause N+1.
 
-### 26.11. “Jackson @JsonIgnore giải quyết consistency”
+### 26.11. "Jackson @JsonIgnore solves consistency"
 
-Không. Nó có thể bỏ một field khỏi serialization nhưng không định nghĩa snapshot, transaction hoặc fetch plan.
+No. It can omit a field from serialization, but does not define a snapshot, transaction, or fetch plan.
 
-### 26.12. “Một DTO đồng nghĩa query chỉ có một SQL”
+### 26.12. "A DTO means the query uses only one SQL statement"
 
-Không. DTO có thể được tạo từ nhiều queries; điều quan trọng là chúng chạy trong transaction/service boundary được thiết kế và đo.
+No. A DTO can be built from multiple queries; what matters is that they run inside a designed and measured transaction/service boundary.
 
-### 26.13. “OSIV tự kiểm tra authorization cho nested associations”
+### 26.13. "OSIV checks authorization for nested associations automatically"
 
-Không. Authorization thuộc application; ORM mapping không thay policy.
+No. Authorization belongs to the application; ORM mapping does not replace policies.
 
-### 26.14. “ThreadLocal/request context tự truyền qua @Async”
+### 26.14. "ThreadLocal/request context propagates automatically across @Async"
 
-Sai. Worker thread cần context propagation/setup riêng; Hibernate Session không thread-safe.
+False. Worker threads need separate context propagation/setup; Hibernate `Session` is not thread-safe.
 
-### 26.15. “Test service pass là endpoint serialization chắc chắn pass”
+### 26.15. "Passing service tests means endpoint serialization will surely pass"
 
-Sai. Cần HTTP integration test để đi qua message converter/serializer.
+False. HTTP integration tests are needed to exercise the message converter/serializer.
 
-## 27. Kết luận
+## 27. Conclusion
 
-Bật Open Session in View mà không kiểm soát truy vấn ngoài giao dịch nghiệp vụ khiến persistence layer tiếp tục phát SQL trong lúc template hoặc JSON serializer đọc lazy associations. Endpoint có thể vẫn trả 200, nhưng SQL count, latency, connection usage, data consistency và response security trở nên khó dự đoán.
+Enabling Open Session in View without controlling queries outside the business transaction allows the persistence layer to keep emitting SQL while a template or JSON serializer reads lazy associations. The endpoint may still return 200, yet SQL count, latency, connection usage, data consistency, and response security become unpredictable.
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-1. **Phân biệt EntityManager/Session với transaction và JDBC connection.** OSIV kéo dài persistence context, không tự kéo dài transaction service.
-2. **Không trả entity graph cho serializer như một fetch plan ngầm.** Jackson có thể kích hoạt lazy SQL sau khi service return.
-3. **Đo toàn request.** SQL count, JDBC spans, response serialization, Hikari acquire/usage và HTTP latency cần được liên kết.
-4. **Map DTO trong service transaction.** Repository/fetch plan tải đúng associations hoặc scalar fields mà response cần.
-5. **Không chữa bằng EAGER hàng loạt hoặc Hibernate.initialize() trong controller.** Chúng có thể che triệu chứng, tạo N+1 và overfetch.
-6. **Kiểm tra consistency.** Lazy SELECT sau service transaction có thể đọc dữ liệu ở thời điểm khác.
-7. **Kiểm soát authorization và tenant scope.** Entity graph không tự thực thi business authorization cho từng nested field.
-8. **Tắt OSIV có kế hoạch.** Kiểm thử HTTP serialization với OSIV disabled và dữ liệu đủ lớn trước khi rollout.
-9. **Nếu giữ OSIV cho MVC views, phải có giới hạn và monitoring.** Biết rõ view nào được phép query và chi phí nào được chấp nhận.
+1. **Distinguish `EntityManager`/`Session` from transactions and JDBC connections.** OSIV extends the persistence context, not automatically the service transaction.
+2. **Do not return entity graphs to serializers as an implicit fetch plan.** Jackson can trigger lazy SQL after the service returns.
+3. **Measure the whole request.** SQL count, JDBC spans, response serialization, Hikari acquire/usage, and HTTP latency must be correlated.
+4. **Map DTOs inside the service transaction.** Repositories/fetch plans load the exact associations or scalar fields the response needs.
+5. **Do not patch with blanket EAGER or `Hibernate.initialize()` in controllers.** They can mask symptoms, create N+1, and overfetch.
+6. **Check consistency.** Lazy SELECTs after a service transaction may read data from a different point in time.
+7. **Control authorization and tenant scope.** Entity graphs do not automatically enforce business authorization on nested fields.
+8. **Disable OSIV deliberately.** Test HTTP serialization with OSIV disabled and sufficiently large data before rolling out.
+9. **If keeping OSIV for MVC views, set bounds and monitoring.** Know which views are permitted to query and what costs are acceptable.
 
-Một câu hỏi review hữu ích là:
+A useful review question is:
 
-> **Khi service transaction kết thúc, response đã chứa đủ dữ liệu cần thiết chưa, hay serializer vẫn có quyền khiến Hibernate truy cập database?**
+> **When the service transaction ends, does the response already contain all necessary data, or does the serializer still have the ability to make Hibernate query the database?**
 
-Nếu câu trả lời thứ hai đúng, hãy kiểm tra fetch plan, DTO boundary và SQL trace trước khi coi endpoint đã hoàn thành.
+If the latter is true, review the fetch plan, DTO boundary, and SQL trace before considering the endpoint complete.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Framework Reference — Open EntityManager in View](https://docs.spring.io/spring-framework/reference/data-access/orm/jpa.html) — JPA integration và request-bound EntityManager.
-- [OpenEntityManagerInViewFilter Javadocs](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/support/OpenEntityManagerInViewFilter.html) — filter lifecycle và lazy loading trong view.
+- [Spring Framework Reference — Open EntityManager in View](https://docs.spring.io/spring-framework/reference/data-access/orm/jpa.html) — JPA integration and request-bound `EntityManager`.
+- [OpenEntityManagerInViewFilter Javadocs](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/support/OpenEntityManagerInViewFilter.html) — filter lifecycle and lazy loading in views.
 - [OpenEntityManagerInViewInterceptor Javadocs](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/support/OpenEntityManagerInViewInterceptor.html) — interceptor lifecycle.
-- [Spring Boot Reference — Data Access](https://docs.spring.io/spring-boot/reference/data/sql.html) — `spring.jpa.open-in-view` và JPA auto-configuration.
-- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html) — `@Transactional`, proxy boundaries và isolation.
-- [Hibernate ORM User Guide — Fetching](https://docs.hibernate.org/orm/6.6/userguide/html_single/#fetching) — LAZY/EAGER, fetch joins và batch fetching.
+- [Spring Boot Reference — Data Access](https://docs.spring.io/spring-boot/reference/data/sql.html) — `spring.jpa.open-in-view` and JPA auto-configuration.
+- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html) — `@Transactional`, proxy boundaries, and isolation.
+- [Hibernate ORM User Guide — Fetching](https://docs.hibernate.org/orm/6.6/userguide/html_single/#fetching) — LAZY/EAGER, fetch joins, and batch fetching.
 - [Hibernate ORM User Guide — Statistics](https://docs.hibernate.org/orm/6.6/userguide/html_single/#statistics) — query/entity/collection statistics.
-- [Hibernate ORM Javadocs — LazyInitializationException](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/LazyInitializationException.html) — lỗi truy cập state chưa load khi không có Session phù hợp.
-- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — projections, EntityGraph và repository queries.
-- [Jackson Databind Documentation](https://github.com/FasterXML/jackson-databind) — bean serialization và property access.
-- [Micrometer Reference](https://docs.micrometer.io/micrometer/reference/) — timers, metrics và observability.
-- [HikariCP Documentation](https://github.com/brettwooldridge/HikariCP) — connection acquisition/usage và pool metrics.
+- [Hibernate ORM Javadocs — LazyInitializationException](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/LazyInitializationException.html) — error accessing unloaded state without an appropriate `Session`.
+- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — projections, `EntityGraph`, and repository queries.
+- [Jackson Databind Documentation](https://github.com/FasterXML/jackson-databind) — bean serialization and property access.
+- [Micrometer Reference](https://docs.micrometer.io/micrometer/reference/) — timers, metrics, and observability.
+- [HikariCP Documentation](https://github.com/brettwooldridge/HikariCP) — connection acquisition/usage and pool metrics.
 
-Default, filter/interceptor behavior, Hibernate connection handling và SQL generation phụ thuộc **Spring Boot, Spring Framework, Hibernate ORM, Jackson, JDBC driver và DBMS versions**. Hãy kiểm tra effective configuration và đo trên stack thực tế; không suy ra connection lifetime hay transaction scope chỉ từ việc EntityManager còn mở.
+Defaults, filter/interceptor behavior, Hibernate connection handling, and SQL generation depend on **Spring Boot, Spring Framework, Hibernate ORM, Jackson, JDBC driver, and DBMS versions**. Verify effective configuration and measure on the actual stack; do not infer connection lifetime or transaction scope solely from `EntityManager` remaining open.

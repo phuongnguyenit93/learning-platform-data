@@ -1,75 +1,75 @@
-# Kiểm tra pipeline dùng Nexus từ môi trường không có cache cục bộ
+# Verifying Pipelines Using Nexus from an Environment Without Local Cache
 
-Một pipeline có thể chạy thành công trên máy phát triển hoặc runner đã dùng lâu ngày dù cấu hình Nexus bị sai. Maven có thể lấy thư viện từ thư mục `.m2`, npm có thể dùng gói trong cache, còn Docker có thể dùng image và layer đã tải từ trước. Khi chuyển sang runner mới, các phụ thuộc này biến mất và lỗi định tuyến, xác thực hoặc cấu hình repository mới xuất hiện.
+A pipeline can pass on a developer workstation or a long-lived runner even when Nexus configuration is broken. Maven might pull libraries from `~/.m2`, npm might reuse cached packages, and Docker might rely on previously pulled images and layers. When moving to a fresh runner, those local dependencies vanish and routing, authentication, or repository misconfigurations surface.
 
-Bài kiểm tra này xác nhận một pipeline có thể khôi phục phụ thuộc từ Sonatype Nexus Repository khi môi trường build bắt đầu với cache cục bộ trống. Phạm vi gồm Maven, npm và Docker; cùng một nguyên tắc áp dụng cho công cụ build khác: tạo vùng cache mới, buộc công cụ sử dụng endpoint Nexus đã cấu hình, chạy tác vụ thực tế và đối chiếu dấu vết truy cập ở cả phía CI lẫn Nexus.
+This test verifies that a pipeline can restore dependencies from Sonatype Nexus Repository when the build environment starts with an empty local cache. The scope covers Maven, npm, and Docker; the same principle applies to other build tools: provision a fresh cache directory, force the tool to use the configured Nexus endpoint, execute a real workload, and correlate access traces on both the CI and Nexus sides.
 
-## Kết quả cần chứng minh
+## What needs to be proven
 
-Sau khi hoàn tất, nhóm vận hành cần có bằng chứng rằng:
+Upon completion, operations teams should have evidence that:
 
-- Runner không dùng lại cache phụ thuộc hoặc image từ lần chạy trước.
-- Maven, npm và Docker lấy nội dung qua đúng repository hoặc repository group trên Nexus.
-- Tài khoản CI có quyền đọc cần thiết; thao tác phát hành artifact dùng repository hosted phù hợp.
-- Pipeline vẫn hoàn thành khi runner không được truy cập trực tiếp các registry công cộng.
-- Phiên bản và checksum của artifact đầu vào, đầu ra có thể đối chiếu để phát hiện sai lệch.
+- The runner does not reuse dependency or image caches from previous runs.
+- Maven, npm, and Docker fetch content through the intended Nexus repository or repository group.
+- The CI account has required read permissions; artifact publishing targets the appropriate hosted repository.
+- The pipeline succeeds even when the runner cannot directly reach public registries.
+- Input and output artifact versions and checksums can be reconciled to detect discrepancies.
 
-Điều kiện “không có cache cục bộ” nói về máy chạy pipeline. Cache của proxy repository trên Nexus vẫn có thể tồn tại và được dùng bình thường. Khi proxy đã lưu một artifact, Nexus có thể trả nội dung đó mà không cần tải lại từ upstream. Vì vậy, log không có lượt tải upstream trong lần chạy thứ hai không chứng minh pipeline đã bỏ qua Nexus.
+The "without local cache" condition refers to the pipeline runner. Proxy repository caches on Nexus itself may still exist and be used normally. Once a proxy caches an artifact, Nexus can serve that content without re-fetching from upstream. Therefore, the absence of upstream downloads on a second run does not mean the pipeline bypassed Nexus.
 
-## Mô hình kiểm tra
+## Verification model
 
 ```mermaid
 flowchart LR
-    CI[Runner mới, cache trống] -->|Maven / npm / Docker pull| GROUP[Repository group trên Nexus]
-    GROUP -->|Đã có trong hosted hoặc proxy cache| ART[Artifact được trả về]
-    GROUP -->|Chưa có trong proxy cache| PROXY[Proxy repository]
-    PROXY --> UP[Registry upstream]
+    CI[Fresh runner, empty cache] -->|Maven / npm / Docker pull| GROUP[Repository group on Nexus]
+    GROUP -->|Present in hosted or proxy cache| ART[Artifact returned]
+    GROUP -->|Not in proxy cache| PROXY[Proxy repository]
+    PROXY --> UP[Upstream registry]
     UP --> PROXY
     PROXY --> GROUP
-    ART --> BUILD[Build và kiểm thử]
-    BUILD -->|Publish nếu có| HOSTED[Hosted repository trên Nexus]
+    ART --> BUILD[Build and test]
+    BUILD -->|Publish if applicable| HOSTED[Hosted repository on Nexus]
 ```
 
-Repository group là điểm truy cập đọc thống nhất cho CI. Group thường tập hợp các hosted repository nội bộ và proxy repository tương ứng, chẳng hạn Maven group gồm kho release nội bộ cùng proxy Maven Central. npm group có thể kết hợp kho package nội bộ và npm proxy. Docker group có thể cung cấp một endpoint để pull image từ các thành viên đã cấu hình.
+A repository group serves as the unified read endpoint for CI. Groups typically combine internal hosted repositories and corresponding proxy repositories, such as a Maven group combining internal releases with a Maven Central proxy. An npm group can combine internal packages with an npm proxy. A Docker group can provide a single endpoint to pull images from configured members.
 
-Đường ghi cần được xác định riêng. Pipeline tải dependency qua group, nhưng khi publish package hoặc image phải đẩy tới hosted repository có quyền ghi. Không cấu hình bước deploy đẩy artifact vào group chỉ vì group là URL được dùng để đọc.
+Write paths must be defined separately. Pipelines download dependencies through the group, while publishing packages or images must target a writable hosted repository. Never configure deploy steps to push artifacts to a group simply because the group URL is used for reads.
 
-## Chuẩn bị runner và Nexus
+## Preparing the runner and Nexus
 
-### Runner sạch
+### Clean runner
 
-Ưu tiên dùng runner tạm thời hoặc máy build mới cho mỗi lần kiểm tra. Nếu không thể tạo runner mới, cấp một đường dẫn cache duy nhất theo mã job cho từng công cụ. Đường dẫn phải chưa tồn tại trước khi bắt đầu. Không xóa cache dùng chung của runner đang phục vụ job khác; việc đó có thể làm gián đoạn pipeline và khiến kết quả kiểm tra khó tái lập.
+Prefer ephemeral runners or fresh build machines for each test run. If a fresh runner is unavailable, allocate a unique per-job cache path for each tool. The path must not exist before the run starts. Never wipe shared caches on a runner actively serving other jobs; doing so can disrupt concurrent pipelines and make test results hard to reproduce.
 
-Kiểm tra các vùng lưu trữ có thể làm kết quả sai lệch:
+Check storage locations that could skew results:
 
-- Maven: local repository mặc định thường nằm trong `~/.m2/repository`; cả dependency lẫn plugin có thể đã được lưu ở đây.
-- npm: cache thường nằm trong thư mục người dùng; `node_modules` trong workspace cũng có thể làm bước cài đặt không phản ánh việc tải mới.
-- Docker: image, layer và cache của builder có thể tồn tại trong daemon hoặc BuildKit. Xóa workspace không làm sạch các vùng này.
-- Wrapper và công cụ build: Maven Wrapper hoặc Gradle Wrapper có thể tải chính bản phân phối của công cụ từ URL riêng, độc lập với cấu hình repository dependency.
+- Maven: the default local repository usually lives in `~/.m2/repository`; both dependencies and plugins may already reside there.
+- npm: cache usually lives in the user home directory; an existing `node_modules` folder in the workspace can also prevent installation from reflecting fresh downloads.
+- Docker: images, layers, and builder caches may persist inside the daemon or BuildKit. Clearing the workspace does not clear those stores.
+- Wrappers and build tools: Maven Wrapper or Gradle Wrapper may download the tool distribution itself from a separate URL, independent of dependency repository settings.
 
-Với Docker, dùng daemon hoặc builder dùng một lần là cách kiểm tra rõ ràng nhất. Nếu phải dùng daemon dùng chung, tạo builder riêng và không chạy lệnh prune diện rộng trên máy đang phục vụ job khác.
+For Docker, using a single-use daemon or builder gives the cleanest signal. If a shared daemon must be used, create a dedicated builder and avoid running broad prune commands on machines serving other jobs.
 
-### Repository và quyền truy cập
+### Repositories and access permissions
 
-Trước khi chạy pipeline, xác nhận Nexus có các repository cần thiết và group đã đưa đúng thành viên vào cấu hình:
+Before running the pipeline, confirm Nexus has the required repositories and that groups include the right members:
 
-| Hệ sinh thái | Endpoint đọc trong ví dụ | Endpoint ghi khi phát hành |
+| Ecosystem | Example read endpoint | Write endpoint when publishing |
 |---|---|---|
-| Maven | `https://nexus.example.com/repository/maven-public/` | Hosted release hoặc snapshot theo chính sách dự án |
-| npm | `https://nexus.example.com/repository/npm-group/` | npm hosted nếu pipeline publish package |
-| Docker | `nexus.example.com:18443` trỏ tới Docker group | Connector riêng trỏ tới Docker hosted |
+| Maven | `https://nexus.example.com/repository/maven-public/` | Hosted release or snapshot per project policy |
+| npm | `https://nexus.example.com/repository/npm-group/` | npm hosted if the pipeline publishes packages |
+| Docker | `nexus.example.com:18443` pointing to Docker group | Separate connector pointing to Docker hosted |
 
-Các tên trên là ví dụ. Thay bằng URL, tên repository và cổng Docker thực tế của tổ chức. Docker group và Docker hosted có thể dùng các cổng hoặc hostname khác nhau; cần cấu hình riêng endpoint pull và push nếu Nexus triển khai như vậy.
+These names are illustrative. Substitute your organization's actual URLs, repository names, and Docker ports. Docker group and Docker hosted may use separate ports or hostnames; configure pull and push endpoints separately if Nexus is deployed that way.
 
-Tài khoản CI chỉ cần quyền đọc trên các repository dùng để resolve dependency và quyền ghi trên hosted repository mà job được phép phát hành. Cấp thông tin xác thực qua secret store của CI, không commit mật khẩu hoặc token vào source code, file cấu hình mẫu hay log build. Runner cũng cần tin cậy chứng thư TLS của Nexus; không tắt xác minh TLS để làm cho bài kiểm tra qua được.
+The CI account needs only read permissions on repositories used for dependency resolution and write permissions on hosted repositories where the job is authorized to publish. Supply credentials via the CI secret store; never commit passwords or tokens into source code, sample config files, or build logs. Runners must also trust Nexus's TLS certificate; never disable TLS verification just to make the check pass.
 
-Để chứng minh pipeline không âm thầm truy cập registry bên ngoài, cấu hình network policy của runner chỉ cho phép các đích cần thiết như hệ thống quản lý mã nguồn, dịch vụ CI và Nexus. Nexus vẫn cần quyền kết nối tới upstream tương ứng để proxy lấy artifact khi cache miss. Phân biệt rõ egress của runner với egress của máy chủ Nexus.
+To prove the pipeline does not silently reach external registries, configure runner network policies to allow only required destinations such as source control, CI services, and Nexus. Nexus itself still requires connectivity to configured upstreams so proxies can fetch artifacts on cache misses. Clearly distinguish runner egress from Nexus server egress.
 
-## Kiểm tra Maven
+## Maven verification
 
-### Ép Maven đi qua repository group
+### Force Maven through the repository group
 
-Trong `settings.xml` dành cho CI, khai báo mirror trỏ tới Maven group. `mirrorOf` đặt thành `*` để Maven chuyển các yêu cầu repository dependency và plugin qua mirror này, kể cả khi project khai báo repository khác.
+In the CI `settings.xml`, declare a mirror pointing to the Maven group. Set `mirrorOf` to `*` so Maven routes dependency and plugin repository requests through this mirror even if the project declares other repositories.
 
 ```xml
 <settings>
@@ -90,13 +90,13 @@ Trong `settings.xml` dành cho CI, khai báo mirror trỏ tới Maven group. `mi
 </settings>
 ```
 
-`id` trong phần `server` phải khớp với `id` của mirror để Maven gắn thông tin xác thực vào yêu cầu tương ứng. Nếu Nexus cho phép đọc ẩn danh, có thể bỏ phần credentials. Đường dẫn settings và biến môi trường phải được cấp trong job; không đưa giá trị bí mật vào file được lưu trong repository mã nguồn.
+The `id` inside `server` must match the mirror `id` so Maven attaches credentials to matching requests. If Nexus permits anonymous reads, credentials can be omitted. The settings path and environment variables must be injected during the job; never store secret values in files committed to source control.
 
-Maven Wrapper có thể tải Maven distribution theo `distributionUrl` trước khi Maven đọc `settings.xml`. Nếu runner không có sẵn Maven, hãy đặt URL distribution về nguồn nội bộ được tổ chức quản lý hoặc cài công cụ trong image runner. Mirror Maven không tự động chuyển hướng yêu cầu tải Maven Wrapper distribution.
+Maven Wrapper may download the Maven distribution from `distributionUrl` before Maven reads `settings.xml`. If the runner does not pre-install Maven, point the distribution URL to an internally managed source or pre-install the tool in the runner image. Maven mirrors do not automatically redirect Maven Wrapper distribution downloads.
 
-### Dùng local repository mới
+### Use a fresh local repository
 
-Ví dụ dưới đây tạo một local repository theo từng job. `RUNNER_TEMP` và `CI_JOB_ID` là biến minh họa; ánh xạ chúng sang biến tương ứng của hệ thống CI đang dùng.
+The example below creates a per-job local repository. `RUNNER_TEMP` and `CI_JOB_ID` are illustrative variables; map them to your CI system's equivalent variables.
 
 ```bash
 set -eu
@@ -112,28 +112,28 @@ mvn -B \
   clean verify
 ```
 
-Lệnh chỉ thành công khi Maven tải được dependency và plugin cần thiết vào local repository mới, rồi hoàn tất vòng build và kiểm thử. Nếu dự án dùng profile, toolchain hoặc tham số build riêng trong CI thật, hãy giữ nguyên các tham số đó để bài kiểm tra phản ánh pipeline thực tế.
+The command succeeds only if Maven downloads required dependencies and plugins into the new local repository and completes the build and verification lifecycle. If the real project uses specific profiles, toolchains, or build flags in production CI, retain those flags so the check reflects the actual pipeline.
 
-### Xác minh kết quả Maven
+### Verify Maven results
 
-Kiểm tra log build cho thấy Maven dùng mirror Nexus và các URL artifact thuộc endpoint đã khai báo. Đối chiếu access/request log của Nexus theo thời gian chạy, địa chỉ runner, tài khoản CI và đường dẫn artifact. Nếu dependency được phục vụ từ proxy cache, lượt truy cập của runner vẫn phải xuất hiện ở Nexus dù proxy không tải lại từ upstream.
+Inspect build logs to confirm Maven used the Nexus mirror and artifact URLs belong to the configured endpoint. Correlate Nexus access/request logs by run timestamp, runner address, CI account, and artifact paths. If dependencies were served from proxy cache, runner requests must still appear in Nexus logs even though the proxy did not re-fetch from upstream.
 
-Kiểm tra cả plugin Maven, parent POM, BOM và dependency được khai báo trong profile. Một build có thể tải dependency chính qua Nexus nhưng vẫn thất bại khi plugin hoặc parent POM bị cấu hình ở một repository khác. Mirror `*` giúp bao phủ các repository Maven, còn việc tải Maven Wrapper distribution vẫn cần kiểm tra riêng.
+Check Maven plugins, parent POMs, BOMs, and dependencies declared inside profiles as well. A build might pull main dependencies through Nexus yet still fail when a plugin or parent POM is configured against a different repository. A `*` mirror covers Maven repositories, whereas Maven Wrapper distribution downloads still require separate verification.
 
-## Kiểm tra npm
+## npm verification
 
-### Trỏ registry và cache về vùng riêng
+### Point registry and cache to isolated locations
 
-Tạo cấu hình npm của CI trỏ tới npm group. Có thể lưu cấu hình không chứa bí mật trong repository, sau đó truyền token qua biến môi trường của CI:
+Create an npm configuration for CI pointing to the npm group. A secret-free config file can live in the repository while the token is injected via CI environment variables:
 
 ```ini
 registry=https://nexus.example.com/repository/npm-group/
 //nexus.example.com/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}
 ```
 
-Đảm bảo đường dẫn xác thực khớp chính xác hostname và path của registry. Nếu tổ chức dùng registry riêng cho một scope như `@team`, khai báo scope đó trỏ tới endpoint nội bộ tương ứng và xác nhận endpoint là hosted hoặc group theo mục đích sử dụng.
+Ensure the authentication path matches the exact hostname and registry path. If the organization uses a dedicated registry for a scope like `@team`, point that scope to the corresponding internal endpoint and confirm whether that endpoint is hosted or group per intended use.
 
-Chạy cài đặt với cache mới:
+Run installation with a fresh cache:
 
 ```bash
 set -eu
@@ -147,31 +147,31 @@ export npm_config_registry="https://nexus.example.com/repository/npm-group/"
 npm ci --cache "$NPM_CACHE" --prefer-online
 ```
 
-`npm ci` cài đúng tập package theo lockfile và làm mới `node_modules`, phù hợp với pipeline có `package-lock.json`. Nếu dự án dùng package manager hoặc lockfile khác, chạy đúng lệnh cài đặt của pipeline đó với cache riêng tương ứng. Không thay lệnh build thật bằng một lệnh cài đặt đơn giản rồi kết luận toàn bộ pipeline đã được kiểm tra.
+`npm ci` installs the exact lockfile dependency tree and recreates `node_modules`, making it well suited for pipelines with `package-lock.json`. If the project uses a different package manager or lockfile, run the pipeline's actual install command with its corresponding isolated cache. Do not substitute a trivial install command for the real build and claim the full pipeline was verified.
 
-### Xác minh kết quả npm
+### Verify npm results
 
-Trước khi cài đặt, có thể ghi lại cấu hình registry hiệu lực bằng `npm config get registry`. Sau khi chạy, đối chiếu request log Nexus để xác nhận runner đã gọi npm group. Kiểm tra lockfile, đặc biệt các trường `resolved`, để phát hiện URL registry bên ngoài được ghi cố định. Nếu lockfile chứa URL ngoài dự kiến, hãy xác định hành vi của phiên bản npm đang dùng và chuẩn hóa lockfile theo quy trình của dự án; không dựa riêng vào giá trị `registry` để kết luận mọi package đều được tải từ Nexus.
+Before installing, record the effective registry configuration with `npm config get registry`. Afterward, inspect Nexus request logs to confirm the runner called the npm group. Check the lockfile, especially `resolved` fields, for hardcoded external registry URLs. If the lockfile contains unexpected URLs, determine how your npm version handles them and normalize the lockfile per project standards; do not rely solely on `registry` to assume all packages come from Nexus.
 
-Nếu cài đặt thành công khi runner bị chặn truy cập trực tiếp registry công cộng và log Nexus ghi nhận các yêu cầu package tương ứng, đó là bằng chứng mạnh cho thấy dependency được phân phối qua Nexus. Lưu ý npm lifecycle script có thể tải thêm tài nguyên từ URL riêng; kiểm tra network log nếu pipeline có script như vậy.
+If installation succeeds while the runner is blocked from reaching public registries directly and Nexus logs record the package requests, that provides strong evidence dependencies are distributed via Nexus. Note that npm lifecycle scripts can fetch additional resources from external URLs; check network logs if the pipeline runs such scripts.
 
-## Kiểm tra Docker
+## Docker verification
 
-### Tách endpoint pull và push
+### Separate pull and push endpoints
 
-Docker thường dùng connector port hoặc hostname để truy cập repository. Trong ví dụ, `DOCKER_PULL_REGISTRY` trỏ tới Docker group, còn `DOCKER_PUSH_REGISTRY` trỏ tới Docker hosted. Thay các giá trị bằng endpoint đã được quản trị Nexus công bố.
+Docker typically uses connector ports or hostnames to access repositories. In this example, `DOCKER_PULL_REGISTRY` points to the Docker group, while `DOCKER_PUSH_REGISTRY` points to Docker hosted. Substitute the endpoints published by your Nexus administrators.
 
-Dockerfile cũng phải tham chiếu image nền qua Docker group, ví dụ:
+Dockerfiles must also reference base images through the Docker group, for example:
 
 ```dockerfile
 FROM nexus.example.com:18443/library/alpine:3.20
 ```
 
-Nếu Dockerfile vẫn dùng `FROM alpine:3.20`, daemon có thể tải image trực tiếp từ Docker Hub tùy cấu hình. Việc chỉ đăng nhập Nexus ở bước cuối không chứng minh image nền đã đi qua Nexus.
+If a Dockerfile still uses `FROM alpine:3.20`, the daemon may pull the image directly from Docker Hub depending on daemon configuration. Logging into Nexus only at the final step does not prove base images passed through Nexus.
 
-### Pull và build trên daemon sạch
+### Pull and build on a clean daemon
 
-Trên runner có daemon hoặc builder dùng một lần, đặt vùng cấu hình Docker riêng và đăng nhập bằng secret:
+On a runner with an ephemeral daemon or builder, configure an isolated Docker config directory and log in using secrets:
 
 ```bash
 set -eu
@@ -191,58 +191,58 @@ docker build --pull --no-cache \
 docker push "$DOCKER_PUSH_REGISTRY/team/app:${CI_COMMIT_SHA}"
 ```
 
-Nếu endpoint push dùng hostname hoặc cổng khác endpoint pull, đăng nhập endpoint hosted riêng trước lệnh push. `--pull` yêu cầu Docker kiểm tra image nền mới nhất theo tag; `--no-cache` bỏ qua cache layer của build. Cả hai tùy chọn đều hữu ích, nhưng daemon và builder sạch vẫn là điều kiện tốt nhất để chứng minh không có dữ liệu cũ che khuất lỗi. Nếu pipeline cấu hình BuildKit cache từ xa hoặc cache import/export, tắt cấu hình đó trong lượt kiểm tra hoặc ghi rõ ảnh hưởng của nó.
+If the push endpoint uses a different hostname or port from the pull endpoint, log in to the hosted endpoint separately before pushing. `--pull` instructs Docker to check for newer base images by tag; `--no-cache` bypasses build layer caching. Both flags are helpful, though a clean daemon and builder remain the best guarantee that stale data is not masking issues. If the pipeline configures remote BuildKit caching or cache import/export, disable it during the verification run or explicitly account for its effects.
 
-Không dùng repository group làm đích push. Kiểm tra image đã publish xuất hiện trong Docker hosted repository và có tag hoặc digest đúng với kết quả build. Nếu dự án không publish image ở pipeline đang kiểm tra, bỏ bước push và chỉ xác minh luồng pull cùng build.
+Never push to a repository group. Verify the published image appears in the Docker hosted repository with the tag or digest matching the build output. If the pipeline under test does not publish images, omit the push step and verify only the pull and build flow.
 
-### Xác minh kết quả Docker
+### Verify Docker results
 
-Đối chiếu log Nexus với các request manifest và blob của image. Kiểm tra image nền có hostname Nexus trong tham chiếu, không chỉ kiểm tra lệnh `docker login`. Khi push, xác nhận request đi tới Docker hosted và image có thể được pull lại qua endpoint đọc dự kiến. Một image đã có sẵn trong daemon cũ không phải bằng chứng hợp lệ cho lượt kiểm tra cache trống.
+Correlate Nexus logs with image manifest and blob requests. Confirm base image references contain the Nexus hostname rather than checking `docker login` alone. When pushing, confirm requests hit Docker hosted and that the image can be pulled back through the expected read endpoint. An image already resident in an old daemon is not valid proof for an empty-cache test.
 
-## Chạy kiểm tra trong điều kiện mạng có kiểm soát
+## Running verification under controlled network conditions
 
-Sau khi cấu hình endpoint, chạy pipeline trên runner mới với quyền truy cập mạng giới hạn. Runner cần truy cập Nexus và các dịch vụ nội bộ thật sự cần cho job. Chặn truy cập trực tiếp tới Maven Central, npm registry, Docker Hub hoặc registry công cộng khác theo chính sách mạng của môi trường kiểm tra. Nexus được phép kết nối tới upstream đã cấu hình trong proxy repository.
+Once endpoints are configured, run the pipeline on a fresh runner with restricted network access. The runner needs access to Nexus and only the internal services genuinely required for the job. Block direct access to Maven Central, the npm registry, Docker Hub, or other public registries according to test environment network policy. Nexus remains allowed to reach configured proxy upstreams.
 
-Một lượt kiểm tra đạt yêu cầu khi pipeline hoàn thành từ cache cục bộ trống, log của công cụ chỉ ra endpoint Nexus theo cấu hình, và log phía Nexus ghi nhận yêu cầu từ runner. Nếu job có bước publish, xác nhận artifact được ghi vào hosted repository tương ứng. Nên giữ lại các bằng chứng sau cùng mã job và thời điểm chạy:
+A verification run passes when the pipeline completes from an empty local cache, tool logs show configured Nexus endpoints, and Nexus logs record requests from the runner. If the job publishes artifacts, confirm they land in the corresponding hosted repository. Retain the following evidence alongside the job ID and timestamp:
 
-| Bằng chứng | Nội dung cần lưu | Điều cần xác nhận |
+| Evidence | Details to capture | What to confirm |
 |---|---|---|
-| Cấu hình CI | URL repository, tên cache riêng, phiên bản công cụ; che thông tin bí mật | Job dùng đúng endpoint và vùng cache mới |
-| Log Maven/npm/Docker | Lệnh thực thi, kết quả và URL đã che token | Công cụ resolve hoặc pull qua Nexus; build kết thúc thành công |
-| Log Nexus | Thời gian, repository, principal, đường dẫn và trạng thái request | Nexus nhận request từ runner và trả artifact cần thiết |
-| Network policy/log | Quy tắc egress và kết quả kết nối | Runner không lấy dependency trực tiếp từ registry công cộng |
-| Artifact đầu ra | Tọa độ package, tag/digest, checksum nếu có | Nội dung publish nằm trong hosted repository dự kiến |
+| CI configuration | Repository URLs, isolated cache paths, tool versions; secrets redacted | Job uses the right endpoints and fresh cache directories |
+| Maven/npm/Docker logs | Executed commands, results, and token-redacted URLs | Tool resolves or pulls via Nexus; build completes cleanly |
+| Nexus logs | Timestamp, repository, principal, path, and request status | Nexus receives runner requests and returns required artifacts |
+| Network policy/logs | Egress rules and connection outcomes | Runner does not fetch dependencies directly from public registries |
+| Output artifacts | Package coordinates, tag/digest, checksum if available | Published content resides in the expected hosted repository |
 
-Nếu cần chứng minh proxy thực sự lấy một artifact từ upstream, dùng một artifact hoặc phiên bản chưa được proxy lưu trong repository kiểm thử riêng. Quan sát request từ Nexus tới upstream và kết quả cache. Không xóa hoặc làm mất cache của proxy production chỉ để tạo cache miss; thao tác đó có thể ảnh hưởng các pipeline khác. Với bài kiểm tra định tuyến của runner, cache hit trên Nexus vẫn là kết quả hợp lệ.
+If you also need to prove a proxy actually fetches an artifact from upstream, use an uncached artifact or version in a dedicated test repository. Observe the Nexus-to-upstream request and caching outcome. Never delete or clear production proxy caches just to trigger a cache miss; doing so can disrupt other pipelines. For runner routing checks, a Nexus cache hit remains a valid pass.
 
-## Đọc lỗi và khoanh vùng
+## Reading errors and isolating failures
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common causes | What to inspect |
 |---|---|---|
-| Maven báo thiếu artifact hoặc plugin | Mirror chưa áp dụng, group thiếu member, sai đường dẫn hoặc artifact chưa có ở upstream | Kiểm tra `settings.xml`, `mirrorOf`, repository group và log request Nexus; kiểm tra riêng URL tải Maven Wrapper |
-| Maven trả `401` hoặc `403` | Credentials thiếu, server id không khớp mirror id hoặc principal thiếu quyền đọc | Kiểm tra secret mapping, `id` trong settings và quyền trên repository; không in token ra log |
-| npm trả `E401` hoặc `E403` | Token sai/hết hạn, cấu hình auth không khớp path registry hoặc tài khoản thiếu quyền | Kiểm tra `.npmrc` hiệu lực, token và quyền đọc npm group/hosted |
-| npm vẫn gọi registry công cộng | Lockfile có URL cố định, scope registry chưa cấu hình hoặc script cài đặt gọi URL riêng | Kiểm tra trường `resolved`, cấu hình scope và network log của lifecycle script |
-| Docker pull bị `unauthorized` hoặc `manifest unknown` | Đăng nhập sai endpoint, thiếu quyền, sai tên image/tag hoặc group không chứa proxy cần thiết | Kiểm tra connector port, quyền, đường dẫn image, thành viên group và request log |
-| Docker build thành công dù Nexus không có request | Image hoặc layer đã nằm trong daemon/builder cache, hoặc Dockerfile dùng registry khác | Chạy trên daemon/builder mới; kiểm tra mọi lệnh `FROM`, cache import và endpoint pull |
-| Runner timeout hoặc lỗi TLS | DNS, firewall, proxy mạng hoặc CA của Nexus chưa được cài trong runner | Kiểm tra phân giải tên, đường đi mạng, chứng thư và thời gian hệ thống; giữ xác minh TLS bật |
-| Nexus trả `404` cho package vừa publish | Publish nhầm hosted repository, group chưa chứa hosted đó hoặc proxy đã cache kết quả không tìm thấy | Kiểm tra repository đích, group membership và negative cache của proxy theo chính sách vận hành |
+| Maven reports missing artifact or plugin | Mirror not applied, group missing member, wrong path, or artifact missing upstream | Inspect `settings.xml`, `mirrorOf`, repository group, and Nexus request logs; check Maven Wrapper download URL separately |
+| Maven returns `401` or `403` | Missing credentials, server ID mismatches mirror ID, or principal lacks read permission | Check secret mapping, `id` in settings, and repository permissions; do not print tokens in logs |
+| npm returns `E401` or `E403` | Invalid/expired token, auth config path mismatches registry, or account lacks permission | Check effective `.npmrc`, token, and read permissions on npm group/hosted |
+| npm still contacts public registry | Lockfile has hardcoded URLs, scoped registry unconfigured, or install script hits external URL | Inspect `resolved` fields, scope config, and lifecycle script network logs |
+| Docker pull fails with `unauthorized` or `manifest unknown` | Logged into wrong endpoint, missing permissions, wrong image/tag, or group missing needed proxy | Check connector port, permissions, image path, group members, and request logs |
+| Docker build succeeds despite zero Nexus requests | Image or layers already in daemon/builder cache, or Dockerfile uses another registry | Run on a clean daemon/builder; check every `FROM`, cache imports, and pull endpoint |
+| Runner timeout or TLS error | DNS, firewall, network proxy, or Nexus CA not trusted on runner | Check name resolution, network path, certificates, and system clock; keep TLS verification enabled |
+| Nexus returns `404` for recently published package | Published to wrong hosted repo, group missing that hosted repo, or proxy cached a not-found result | Check target repository, group membership, and proxy negative cache per operational policy |
 
-Không kết luận lỗi chỉ từ mã HTTP. Đối chiếu cùng một yêu cầu trong log công cụ, access/request log của Nexus và log mạng để xác định điểm phát sinh. `401/403` thường liên quan xác thực hoặc phân quyền; `404` có thể do tọa độ, tag, thành viên group hoặc cache kết quả không tìm thấy; `5xx` và timeout cần kiểm tra trạng thái Nexus, proxy upstream và mạng.
+Do not diagnose failures from HTTP status codes alone. Correlate the same request across tool logs, Nexus access/request logs, and network logs to locate the failure point. `401/403` typically points to authentication or authorization; `404` can reflect coordinates, tags, group membership, or negative caching; `5xx` and timeouts require checking Nexus health, proxy upstreams, and networking.
 
-## Tiêu chí hoàn tất
+## Completion criteria
 
-Đánh dấu lượt kiểm tra là đạt khi tất cả điều kiện áp dụng đều được xác nhận:
+Mark verification as passed when all applicable conditions are confirmed:
 
-- [ ] Runner hoặc vùng cache riêng bắt đầu ở trạng thái trống; không có cache cũ được dùng lại.
-- [ ] Maven dùng mirror Nexus và hoàn tất build, bao gồm dependency, parent POM và plugin.
-- [ ] npm dùng npm group, cài đặt theo lockfile và không tải package ngoài dự kiến.
-- [ ] Docker pull image nền qua Docker group trên daemon/builder sạch; push, nếu có, đi tới Docker hosted.
-- [ ] Log Nexus khớp thời gian, principal, repository và artifact của lượt chạy.
-- [ ] Runner không cần truy cập trực tiếp registry công cộng để hoàn thành các bước dependency đã kiểm tra.
-- [ ] Artifact đầu ra và checksum hoặc digest được đối chiếu khi pipeline có publish.
-- [ ] Bằng chứng được lưu cùng mã job; log và cấu hình đã loại bỏ token, mật khẩu và dữ liệu bí mật.
+- [ ] Runner or isolated cache directory started empty; no prior cache was reused.
+- [ ] Maven used the Nexus mirror and completed the build, including dependencies, parent POMs, and plugins.
+- [ ] npm used the npm group, installed per lockfile, and downloaded no unexpected external packages.
+- [ ] Docker pulled base images via the Docker group on a clean daemon/builder; pushes, if any, went to Docker hosted.
+- [ ] Nexus logs match the run's timestamp, principal, repository, and artifacts.
+- [ ] The runner did not need direct public registry access to complete checked dependency steps.
+- [ ] Output artifacts and checksums or digests were verified when the pipeline publishes.
+- [ ] Evidence is archived with the job ID; logs and configs have tokens, passwords, and secrets redacted.
 
-Ghi kết quả gồm commit được kiểm tra, mã job, phiên bản Maven/npm/Docker, URL repository, loại runner, trạng thái từng hệ sinh thái và liên kết tới log Nexus. Nếu một hệ sinh thái không được pipeline sử dụng, ghi rõ “không áp dụng” thay vì đánh dấu đạt. Khi kiểm tra thất bại, lưu nguyên nhân cùng request ID hoặc dấu thời gian để người vận hành truy vết, sau đó chạy lại trên môi trường sạch sau khi sửa cấu hình.
+Record the tested commit, job ID, Maven/npm/Docker versions, repository URLs, runner type, per-ecosystem status, and links to Nexus logs. If an ecosystem is unused by a pipeline, mark it "not applicable" instead of passing it. When a check fails, capture the root cause with request IDs or timestamps for tracing, then re-run on a clean environment after fixing the configuration.
 
-Một lượt chạy thành công theo các điều kiện trên xác nhận pipeline có thể lấy artifact qua Nexus mà không phụ thuộc cache cục bộ của runner. Việc đó giúp phát hiện sớm cấu hình repository sai, giảm khác biệt giữa máy phát triển và CI, đồng thời tạo bằng chứng vận hành cho chuỗi build và phát hành artifact.
+A passing run under these criteria confirms the pipeline can obtain artifacts through Nexus without relying on local runner caches. This catches repository misconfigurations early, reduces drift between developer workstations and CI, and provides operational evidence for the build and artifact release chain.

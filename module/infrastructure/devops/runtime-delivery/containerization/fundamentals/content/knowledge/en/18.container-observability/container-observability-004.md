@@ -1,44 +1,44 @@
-# Giới hạn kích thước, luân chuyển và theo dõi dung lượng log
+# Limiting Log Size, Rotating Logs, and Monitoring Log Disk Usage
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Log giúp người vận hành hiểu ứng dụng đang làm gì, phát hiện lỗi và dựng lại diễn biến khi có sự cố. Container thường ghi log ra stdout và stderr để container runtime thu thập. Runtime hoặc nền tảng orchestration có thể lưu các dòng log vào file trên node, chuyển tiếp đến journald hoặc gửi đến hệ thống log tập trung.
+Logs help operators understand what an application is doing, detect errors, and reconstruct events during an incident. Containers normally write logs to stdout and stderr for collection by the container runtime. The runtime or orchestration platform can save those log lines to files on the node, forward them to journald, or ship them to a centralized logging system.
 
-Nếu log tăng liên tục mà không có giới hạn, file có thể chiếm hết filesystem của host hoặc node. Hậu quả không chỉ là mất khả năng ghi log: Docker daemon, kubelet, container runtime, database và workload khác cũng có thể không ghi được dữ liệu cần thiết. Node có thể rơi vào trạng thái thiếu dung lượng, Pod bị eviction hoặc dịch vụ ngừng hoạt động.
+If logs grow continuously without limits, files can consume the entire host or node filesystem. The consequences extend beyond losing the ability to log: the Docker daemon, kubelet, container runtime, databases, and other workloads may also fail to write essential data. A node can enter disk pressure, Pods can be evicted, or services can go down.
 
-Quản lý log cần giải quyết đồng thời ba việc:
+Log management must solve three tasks simultaneously:
 
-- **Giới hạn kích thước:** xác định một file hoặc một container được phép giữ bao nhiêu log cục bộ.
-- **Luân chuyển (rotation):** đóng file hiện tại, mở file mới và giữ lại số lượng file theo chính sách.
-- **Theo dõi dung lượng:** đo tốc độ tăng log, dung lượng còn trống, số inode, thời gian lưu và lượng log bị mất hoặc bị chặn.
+- **Size limiting:** defining how much local log data a single file or container is allowed to retain.
+- **Rotation:** closing the active file, opening a new one, and keeping a bounded number of files per policy.
+- **Capacity monitoring:** measuring log growth rate, free disk space, available inodes, retention window, and any dropped or blocked logs.
 
-Rotation không thay thế hệ thống log tập trung. Nó kiểm soát dung lượng cục bộ trên node; retention dài hạn, tìm kiếm và phân tích thường thuộc hệ thống lưu trữ log riêng.
+Rotation does not replace a centralized logging system. It controls local storage on the node; long-term retention, search, and analysis normally belong to a dedicated log storage system.
 
-Bài học thuộc chương **Quan sát trạng thái, log và dấu vết vận hành** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the **Observing Operational State, Logs, and Traces** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module teaches how containers package and isolate applications using images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images as well as managing networking, storage, resources, security, and deployment lifecycles.
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt log stdout/stderr do runtime quản lý với file log do ứng dụng tự ghi.
-- Hiểu logging driver và nơi log được lưu trên host.
-- Cấu hình max-size, max-file và rotation cho Docker.
-- Khai báo logging options theo từng service trong Compose.
-- Phân biệt driver json-file, local, journald và remote logging.
-- Hiểu tác động của blocking và non-blocking delivery.
-- Đọc dung lượng log, dung lượng filesystem và số inode.
-- Hiểu cơ chế rotation log container trong Kubernetes.
-- Theo dõi ephemeral storage và nguy cơ node disk pressure.
-- Thiết kế retention, tập trung log, cảnh báo và quy trình xử lý log tăng bất thường.
+- Distinguish runtime-managed stdout/stderr logs from application-managed log files.
+- Understand logging drivers and where logs are stored on the host.
+- Configure `max-size`, `max-file`, and rotation for Docker.
+- Declare per-service logging options in Compose.
+- Distinguish `json-file`, `local`, `journald`, and remote logging drivers.
+- Understand the impact of blocking and non-blocking delivery.
+- Read log disk usage, filesystem capacity, and inode counts.
+- Understand container log rotation mechanisms in Kubernetes.
+- Monitor ephemeral storage and node disk pressure risks.
+- Design retention, log centralization, alerting, and workflows for handling unexpected log growth.
 
-## Vòng đời log của container
+## Container Log Lifecycle
 
-### Ứng dụng ghi log ra stdout và stderr
+### Applications Log to stdout and stderr
 
-Mô hình phổ biến trong container là ứng dụng ghi log ra hai luồng chuẩn:
+The standard container pattern is for an application to write logs to two standard streams:
 
-- stdout cho thông tin vận hành hoặc kết quả xử lý theo quy ước của ứng dụng.
-- stderr cho lỗi, cảnh báo hoặc thông tin chẩn đoán.
+- stdout for operational information or processing output per application convention.
+- stderr for errors, warnings, or diagnostic details.
 
-Container runtime thu thập các luồng này và chuyển cho logging driver. Driver quyết định log được lưu cục bộ, chuyển đến journald hay gửi đến hệ thống bên ngoài.
+The container runtime collects these streams and hands them to the logging driver. The driver decides whether logs are stored locally, forwarded to journald, or shipped to an external system.
 
     Application
        |
@@ -57,60 +57,60 @@ Container runtime thu thập các luồng này và chuyển cho logging driver. 
      Local    Journald  Remote
      files              collector
 
-Cách ghi stdout/stderr giúp runtime quản lý vòng đời log độc lập với filesystem bên trong container. Người vận hành có thể xem log bằng công cụ của runtime mà không cần đăng nhập vào container.
+Logging to stdout/stderr lets the runtime manage log lifecycle independently of the filesystem inside the container. Operators can inspect logs using runtime tools without logging into the container.
 
-### File log bên trong container là trường hợp khác
+### Log Files Inside the Container Are a Different Case
 
-Một số ứng dụng ghi trực tiếp vào file như /var/log/app/application.log. Khi đó, log nằm trong writable layer hoặc volume/bind mount tùy đường dẫn.
+Some applications write directly to files such as `/var/log/app/application.log`. In that case, logs reside in the writable layer or in a volume/bind mount depending on the path.
 
-Docker logging driver không tự động rotate những file này. Nếu ứng dụng ghi file riêng, cần cấu hình rotation ở ứng dụng, logrotate hoặc hệ thống quản lý file log phù hợp. Nếu file nằm trong volume, dung lượng volume vẫn có thể tăng dù stdout/stderr đã được giới hạn.
+Docker logging drivers do not automatically rotate these files. If an application writes its own log files, rotation must be configured inside the application, via `logrotate`, or with an appropriate log file manager. If the files reside on a volume, volume usage can keep growing even when stdout/stderr logs are capped.
 
-Ưu tiên cấu hình ứng dụng ghi log ra stdout/stderr khi nền tảng chịu trách nhiệm thu thập log. Nếu bắt buộc ghi file, hãy quy định rõ:
+Prefer configuring applications to write logs to stdout/stderr when the platform is responsible for log collection. If writing to files is unavoidable, explicitly define:
 
-- Thư mục và volume chứa log.
-- Quy tắc rotate theo kích thước hoặc thời gian.
-- Số file và thời gian lưu.
-- Quyền đọc/ghi và user chạy ứng dụng.
-- Cách agent thu thập file đã rotate.
-- Cách dọn file cũ khi container được thay thế.
+- The directory and volume holding the logs.
+- Size-based or time-based rotation rules.
+- File count and retention duration.
+- Read/write permissions and the application user.
+- How an agent collects rotated files.
+- How old files are cleaned up when the container is replaced.
 
-Không giả định rằng giới hạn log của Docker hoặc Kubernetes bao phủ mọi file được ứng dụng tạo bên trong container.
+Do not assume Docker or Kubernetes log limits cover arbitrary files created by the application inside the container.
 
-### Vì sao cần giới hạn cả file lẫn tổng dung lượng?
+### Why Limit Both File Size and Total Disk Usage?
 
-Một file log riêng lẻ có thể không quá lớn, nhưng nhiều container cùng ghi log vẫn có thể làm đầy node. Ví dụ, 40 container mỗi container giữ 5 file, mỗi file 20 MiB có thể cần khoảng 4.000 MiB trước khi tính metadata, file đang ghi, log khác và phần dự phòng.
+An individual log file may look modest, yet many containers logging concurrently can still fill a node. For example, 40 containers each retaining 5 files of 20 MiB could require roughly 4,000 MiB before accounting for metadata, open files, other logs, and headroom.
 
-Giới hạn theo container giúp ngăn một workload chiếm hết disk. Theo dõi tổng filesystem giúp phát hiện tổng lượng log từ nhiều workload đang vượt khả năng node.
+Per-container limits prevent a single workload from exhausting the disk. Monitoring overall filesystem capacity detects when combined log output from many workloads exceeds node capacity.
 
-Cần theo dõi cả byte và inode. Hàng triệu file nhỏ có thể làm cạn inode dù dung lượng byte còn nhiều.
+Monitor both bytes and inodes. Millions of tiny files can exhaust inodes even when plenty of byte capacity remains free.
 
-## Logging driver trong Docker
+## Logging Drivers in Docker
 
-### Kiểm tra driver đang dùng
+### Checking the Active Driver
 
-Docker sử dụng logging driver để quản lý log stdout/stderr. Có thể xem driver mặc định của daemon:
+Docker uses a logging driver to manage stdout/stderr logs. Check the daemon's default driver:
 
     docker info --format '{{.LoggingDriver}}'
 
-Để xem cấu hình log của một container cụ thể:
+Inspect the log configuration of a specific container:
 
     docker inspect --format \
       'driver={{.HostConfig.LogConfig.Type}} options={{json .HostConfig.LogConfig.Config}}' \
       CONTAINER
 
-Có thể xem đường dẫn log cục bộ nếu driver cung cấp:
+View the local log file path if provided by the driver:
 
     docker inspect --format '{{.LogPath}}' CONTAINER
 
-Không phải logging driver nào cũng lưu log theo file thông thường. Với driver gửi log từ xa, LogPath có thể rỗng hoặc không đại diện cho nơi lưu dữ liệu cuối cùng.
+Not every logging driver stores logs in ordinary files. For remote logging drivers, `LogPath` may be empty or may not represent the final storage location.
 
-Cấu hình daemon chỉ cho biết mặc định hoặc cấu hình hiện tại. Container đã được tạo có thể giữ driver và options riêng từ thời điểm tạo. Khi điều tra, hãy kiểm tra container cụ thể thay vì chỉ nhìn daemon default.
+Daemon configuration shows only the default or current daemon setting. Existing containers may retain their own driver and options from creation time. When investigating, inspect the specific container instead of looking only at the daemon default.
 
-### json-file driver
+### `json-file` Driver
 
-json-file là driver phổ biến trong Docker Engine. Driver lưu từng bản ghi log dưới dạng JSON trong file trên host. Khi không cấu hình rotation, file có thể tiếp tục tăng và chiếm dung lượng.
+`json-file` is a common driver in Docker Engine. It stores each log record as JSON inside a file on the host. Without rotation configured, the file can keep growing and consume disk space.
 
-Có thể cấu hình rotation ở cấp daemon trong daemon.json:
+Rotation can be configured at the daemon level in `daemon.json`:
 
     {
       "log-driver": "json-file",
@@ -121,15 +121,15 @@ Có thể cấu hình rotation ở cấp daemon trong daemon.json:
       }
     }
 
-Ý nghĩa:
+Meaning:
 
-- max-size: kích thước tối đa mục tiêu của một file trước khi rotate.
-- max-file: số file log được giữ, gồm file hiện tại theo cách driver quản lý.
-- compress: bật nén file đã rotate nếu phiên bản driver hỗ trợ.
+- `max-size`: target maximum size of a single file before rotation.
+- `max-file`: number of log files retained, including the active file as managed by the driver.
+- `compress`: enables compression of rotated files if supported by the driver version.
 
-Giá trị của log-opts trong daemon.json phải là chuỗi. Hãy kiểm tra tài liệu đúng phiên bản Docker Engine vì option hỗ trợ và hành vi có thể thay đổi.
+Values under `log-opts` in `daemon.json` must be strings. Consult documentation for your exact Docker Engine version because supported options and behaviors can vary.
 
-Một cấu hình giới hạn cho mỗi container có thể được đặt trực tiếp khi tạo:
+Per-container limits can also be set directly at creation time:
 
     docker run -d \
       --name api \
@@ -138,13 +138,13 @@ Một cấu hình giới hạn cho mỗi container có thể được đặt tr�
       --log-opt max-file=5 \
       my-api:1.0
 
-Khi file đạt ngưỡng max-size, driver rotate theo chính sách và giữ số file giới hạn. Tổng dung lượng thực tế chỉ là ước lượng vì có metadata, file đang mở, thời điểm rotation và chi phí nén.
+When a file reaches the `max-size` threshold, the driver rotates according to policy and retains the limited file count. Actual total size is only an estimate due to metadata, open file handles, rotation timing, and compression overhead.
 
-### local driver
+### `local` Driver
 
-Docker local logging driver được thiết kế để lưu log cục bộ với cơ chế rotation và nén nhằm giảm nguy cơ log chiếm hết disk. Driver này thường phù hợp cho nhiều môi trường đơn node khi không cần đọc trực tiếp định dạng JSON log file.
+Docker's `local` logging driver is designed to store logs locally with built-in rotation and compression to reduce the risk of logs exhausting disk space. It is generally well suited for single-node environments where direct reading of raw JSON log files is unnecessary.
 
-Có thể cấu hình:
+Example configuration:
 
     docker run -d \
       --name api \
@@ -153,30 +153,30 @@ Có thể cấu hình:
       --log-opt max-file=5 \
       my-api:1.0
 
-Local driver có mặc định riêng cho kích thước, số file và nén; các giá trị mặc định có thể phụ thuộc phiên bản. Nếu yêu cầu retention cụ thể, hãy khai báo rõ options và kiểm tra cấu hình đã áp dụng.
+The `local` driver has its own defaults for size, file count, and compression; defaults may depend on Engine version. When specific retention is required, declare options explicitly and verify the applied configuration.
 
-Ưu điểm của local driver là rotation được bật theo thiết kế và định dạng lưu trữ được tối ưu cho Docker. Một đánh đổi là file nội bộ không nên được đọc hoặc sửa trực tiếp bằng công cụ ngoài. Dùng docker logs để truy cập log khi driver và cấu hình hỗ trợ.
+An advantage of the `local` driver is that rotation is enabled by design and its storage format is optimized for Docker. A trade-off is that internal files should not be read or edited directly by external tools. Use `docker logs` to read logs when supported by the driver and configuration.
 
-### journald và remote logging
+### `journald` and Remote Logging
 
-Nếu dùng journald driver, log được chuyển cho systemd journal. Dung lượng và retention được quản lý bởi cấu hình journald, ví dụ giới hạn tổng dung lượng, kích thước file journal và thời gian lưu. Các option max-size/max-file của json-file không áp dụng cho journald.
+When using the `journald` driver, logs are sent to the systemd journal. Disk usage and retention are governed by journald configuration—such as total size caps, journal file sizes, and retention windows. The `max-size`/`max-file` options of `json-file` do not apply to `journald`.
 
-Với remote driver như fluentd, syslog, gelf hoặc driver của nền tảng quan sát, dữ liệu được gửi đến đích bên ngoài. Khi đó cần quản lý:
+With remote drivers such as `fluentd`, `syslog`, `gelf`, or observability platform drivers, data is shipped to an external destination. You must manage:
 
-- Dung lượng buffer phía container/daemon.
-- Khả năng kết nối và độ sẵn sàng của collector.
-- Retention ở hệ thống nhận log.
-- Mã hóa đường truyền và xác thực.
-- Hành vi khi collector chậm hoặc mất kết nối.
-- Chính sách retry, drop và backpressure.
+- Container/daemon-side buffer size.
+- Collector reachability and availability.
+- Retention at the receiving log system.
+- Transport encryption and authentication.
+- Behavior when the collector is slow or disconnected.
+- Retry, drop, and backpressure policies.
 
-Rotation cục bộ không thể thay thế retention tại remote backend. Ngược lại, remote retention cũng không tự bảo đảm disk trên node không tăng nếu driver vẫn giữ buffer cục bộ hoặc ứng dụng ghi file riêng.
+Local rotation cannot replace retention at a remote backend. Conversely, remote retention does not guarantee node disk usage stays flat if the driver holds local buffers or the application writes its own files.
 
-## Cấu hình rotation ở cấp Docker daemon
+## Configuring Rotation at the Docker Daemon Level
 
-### Thiết lập mặc định cho container mới
+### Setting Defaults for New Containers
 
-Ví dụ daemon.json:
+Example `daemon.json`:
 
     {
       "log-driver": "local",
@@ -187,35 +187,35 @@ Ví dụ daemon.json:
       }
     }
 
-Sau khi thay đổi cấu hình daemon, cần thực hiện quy trình áp dụng phù hợp với hệ điều hành và môi trường Docker. Việc restart daemon có thể ảnh hưởng workload; hãy lên lịch và kiểm tra tác động trước khi thực hiện trên host production.
+After modifying the daemon configuration, follow the apply procedure appropriate for your operating system and Docker environment. Restarting the daemon can affect running workloads; schedule the change and verify impact before applying it on production hosts.
 
-Cấu hình logging driver mặc định chỉ được áp dụng cho container được tạo sau khi thay đổi. Container hiện có không tự đổi driver hoặc log options. Muốn áp dụng cho container cũ, cần recreate container với cấu hình mới.
+Default logging driver settings apply only to containers created after the change takes effect. Existing containers do not automatically switch drivers or log options. To apply changes to existing containers, recreate them with the new configuration.
 
-### Xác minh sau khi đổi daemon config
+### Verifying After Changing Daemon Config
 
-Kiểm tra default:
+Check the default:
 
     docker info --format '{{.LoggingDriver}}'
 
-Tạo container thử nghiệm rồi inspect:
+Create a test container and inspect it:
 
     docker inspect --format \
       '{{.HostConfig.LogConfig.Type}} {{json .HostConfig.LogConfig.Config}}' \
       api
 
-Nếu container vẫn dùng driver cũ, có thể nó đã được tạo trước khi daemon config thay đổi hoặc Compose/service đang ghi đè cấu hình ở cấp container.
+If a container still uses the old driver, it was likely created before the daemon config change or Compose/service settings overrode it at the container level.
 
-### Lưu ý về file cấu hình
+### Notes on the Configuration File
 
-Đường dẫn daemon.json phụ thuộc nền tảng và cách cài Docker. Trên Linux thường là /etc/docker/daemon.json; Docker Desktop quản lý cấu hình qua giao diện hoặc file cấu hình riêng. Không sao chép nguyên đường dẫn Linux sang Windows hoặc Docker Desktop mà không kiểm tra môi trường.
+The path to `daemon.json` depends on the platform and how Docker is installed. On Linux it is typically `/etc/docker/daemon.json`; Docker Desktop manages configuration through its UI or separate config files. Do not copy Linux paths blindly to Windows or Docker Desktop without checking the environment.
 
-Nếu daemon.json chứa JSON không hợp lệ hoặc option logging không được hỗ trợ, daemon có thể không khởi động lại đúng cách. Kiểm tra cú pháp và tài liệu phiên bản trước khi áp dụng.
+If `daemon.json` contains invalid JSON or unsupported logging options, the daemon may fail to restart properly. Validate syntax and version documentation before applying.
 
-## Cấu hình rotation theo từng container và Compose
+## Configuring Rotation Per Container and in Compose
 
 ### Docker Compose
 
-Có thể khai báo logging driver và options cho từng service:
+You can declare the logging driver and options per service:
 
     services:
       api:
@@ -235,47 +235,47 @@ Có thể khai báo logging driver và options cho từng service:
             max-size: "20m"
             max-file: "3"
 
-Các giá trị options được viết dưới dạng chuỗi. Cấu hình theo service giúp workload có lượng log lớn dùng chính sách chặt hơn, trong khi service khác có thể dùng driver phù hợp với nhu cầu.
+Option values are written as strings. Per-service settings let high-volume workloads enforce tighter limits while other services use drivers suited to their needs.
 
-Nếu không khai báo logging cho service, Compose sử dụng mặc định của daemon. Cần xem cấu hình cuối cùng và inspect container thực tế để xác nhận.
+If `logging` is omitted for a service, Compose uses the daemon default. Inspect the final merged configuration and actual containers to confirm.
 
-### Kiểm tra cấu hình Compose
+### Checking Compose Configuration
 
-Xem mô hình:
+Inspect the resolved configuration:
 
     docker compose config
 
-Sau khi tạo container, inspect logging config:
+After creating containers, inspect the logging config:
 
     docker compose ps -q api
 
-Lấy container ID rồi chạy:
+Capture the container ID and run:
 
     docker inspect --format \
       '{{.HostConfig.LogConfig.Type}} {{json .HostConfig.LogConfig.Config}}' \
       CONTAINER_ID
 
-docker compose config xác nhận YAML đã được parse và merge, còn docker inspect xác nhận cấu hình logging mà container thực tế được tạo với nó.
+`docker compose config` confirms the YAML parsed and merged cleanly, whereas `docker inspect` confirms the actual logging configuration the container was created with.
 
-### Cập nhật cấu hình cho service đang chạy
+### Updating Configuration for a Running Service
 
-Sửa logging options trong Compose file không làm container hiện tại tự thay đổi cấu hình log. Cần recreate service/container để áp dụng:
+Editing logging options in a Compose file does not automatically change the logging config of existing containers. Recreate the service/container to apply:
 
     docker compose up -d --force-recreate api
 
-Lệnh này thay container của service theo mô hình mới. Trước khi thực hiện, hãy kiểm tra volume, dependency, downtime và khả năng rollback. Log cũ có thể vẫn còn trên host theo driver và vòng đời container; không giả định recreate tự xóa mọi file log cũ ngay lập tức.
+This replaces the service's container according to the updated definition. Before running it, verify volumes, dependencies, downtime impact, and rollback readiness. Old logs may still remain on the host depending on driver and container lifecycle; do not assume recreating immediately deletes all prior log files.
 
-## Blocking và non-blocking logging
+## Blocking and Non-Blocking Logging
 
-### Blocking mode
+### Blocking Mode
 
-Trong chế độ blocking, tiến trình ghi stdout/stderr có thể bị chặn khi logging driver hoặc đích nhận log không xử lý kịp. Điều này tạo backpressure: ứng dụng chậm lại vì việc ghi log phải chờ.
+In blocking mode, a process writing to stdout/stderr can be stalled when the logging driver or destination cannot process records fast enough. This creates backpressure: the application slows down because log writes must wait.
 
-Blocking giúp tránh việc bỏ log trong một số tình huống, nhưng nếu collector bị treo hoặc mạng chậm, ứng dụng có thể bị ảnh hưởng latency hoặc throughput.
+Blocking helps prevent log loss in certain scenarios, but if a collector hangs or the network slows down, application latency or throughput can suffer.
 
-### Non-blocking mode
+### Non-Blocking Mode
 
-Docker hỗ trợ non-blocking delivery với buffer trong bộ nhớ:
+Docker supports non-blocking delivery using an in-memory buffer:
 
     docker run -d \
       --name api \
@@ -283,158 +283,158 @@ Docker hỗ trợ non-blocking delivery với buffer trong bộ nhớ:
       --log-opt max-buffer-size=4m \
       my-api:1.0
 
-Khi driver/đích nhận không theo kịp, ứng dụng có thể tiếp tục ghi vào buffer. Khi buffer đầy, log mới có thể bị drop thay vì chặn tiến trình.
+When the driver or destination cannot keep up, the application continues writing into the buffer. When the buffer fills, new logs can be dropped instead of blocking the process.
 
-Đây là lựa chọn đánh đổi:
+This is a trade-off:
 
-| Chế độ | Ưu điểm | Rủi ro |
+| Mode | Advantage | Risk |
 |---|---|---|
-| Blocking | Giảm nguy cơ mất log do buffer đầy | Có thể làm chậm ứng dụng khi logging backend chậm |
-| Non-blocking | Giảm ảnh hưởng của logging backend lên ứng dụng | Có thể mất log khi buffer đầy |
+| Blocking | Reduces risk of log loss from buffer overflow | Can slow down the application when the logging backend is slow |
+| Non-blocking | Reduces impact of logging backend slowness on the application | Can drop logs when the buffer fills |
 
-Không có lựa chọn phù hợp cho mọi workload. Với log phục vụ audit hoặc yêu cầu lưu giữ chặt, cần thiết kế đường truyền và buffer phù hợp, theo dõi dropped logs. Với ứng dụng nhạy latency, non-blocking có thể phù hợp nếu chấp nhận và đo được lượng log bị drop.
+No single choice fits every workload. For audit logs or strict retention requirements, design an appropriate delivery path and buffer, and monitor dropped logs. For latency-sensitive applications, non-blocking may fit if dropped logs are acceptable and measurable.
 
-Buffer non-blocking nằm trong bộ nhớ, không phải nơi lưu trữ bền vững. Nó không thay thế rotation hoặc remote retention.
+The non-blocking buffer lives in memory, not durable storage. It does not replace rotation or remote retention.
 
-## Ước tính dung lượng log
+## Estimating Log Volume
 
-### Tính dung lượng theo tốc độ ghi
+### Calculating Volume by Write Rate
 
-Một ước lượng cơ bản:
+A basic estimate:
 
-    Dung lượng log = tốc độ ghi trung bình x thời gian lưu
+    Log volume = average write rate x retention duration
 
-Ví dụ, một service ghi trung bình 2 MiB mỗi phút và giữ log cục bộ trong 6 giờ:
+For example, a service writing an average of 2 MiB per minute and keeping local logs for 6 hours:
 
-    2 MiB/phút x 60 phút/giờ x 6 giờ = 720 MiB
+    2 MiB/min x 60 min/hour x 6 hours = 720 MiB
 
-Nếu có 20 replica tương tự:
+With 20 similar replicas:
 
-    720 MiB x 20 = 14.400 MiB
+    720 MiB x 20 = 14,400 MiB
 
-Đây là ước lượng trước khi tính compression, metadata, file đang mở và các loại log khác. Khi capacity planning, hãy dùng peak rate hoặc percentile cao thay vì chỉ dùng trung bình.
+This estimate excludes compression, metadata, open files, and other log types. For capacity planning, use peak rates or high percentiles rather than relying solely on averages.
 
-### Ước lượng theo rotation
+### Estimating by Rotation Policy
 
-Nếu một container dùng max-size 10 MiB và max-file 5, dung lượng log cục bộ mục tiêu có thể ước lượng khoảng 50 MiB cho container đó, chưa tính overhead và khác biệt của driver.
+If a container uses a `max-size` of 10 MiB and `max-file` of 5, the target local log footprint can be estimated at around 50 MiB for that container, before accounting for overhead and driver differences.
 
-Với 100 container có cùng cấu hình:
+With 100 containers sharing that configuration:
 
-    100 x 10 MiB x 5 = 5.000 MiB
+    100 x 10 MiB x 5 = 5,000 MiB
 
-Rotation theo từng container không đặt hard quota cho toàn host. Nếu số container tăng gấp đôi, tổng dung lượng log tối đa ước lượng cũng tăng tương ứng.
+Per-container rotation does not impose a hard host-wide quota. If the number of containers doubles, the estimated maximum total log volume scales proportionally.
 
-### Tính dung lượng dự phòng
+### Accounting for Headroom
 
-Capacity plan nên dành phần dung lượng cho:
+A capacity plan should reserve disk space for:
 
-- File log hiện tại và file đang rotate.
-- Log của container đã dừng nhưng chưa được dọn.
-- Log daemon, kubelet và runtime.
-- Writable layer, image và volume.
-- Buffer hoặc spool của logging agent.
-- File tạm trong quá trình nén hoặc chuyển log.
-- Tăng trưởng bất thường khi ứng dụng gặp lỗi lặp.
+- Current log files and files undergoing rotation.
+- Logs from stopped containers not yet pruned.
+- Daemon, kubelet, and runtime logs.
+- Writable layers, images, and volumes.
+- Logging agent buffers or spools.
+- Temporary files created during compression or shipping.
+- Sudden growth spikes when an application enters an error loop.
 
-Không sử dụng toàn bộ dung lượng filesystem làm ngân sách log. Cần giữ headroom để hệ điều hành và runtime hoạt động.
+Do not allocate the entire filesystem as the log budget. Maintain headroom so the operating system and runtime can function normally.
 
-## Theo dõi dung lượng log trên Docker host
+## Monitoring Log Disk Usage on a Docker Host
 
-### Xác định đường dẫn log
+### Finding the Log Path
 
-Với driver lưu file cục bộ, có thể lấy đường dẫn qua inspect:
+For drivers that store files locally, obtain the path via inspect:
 
     docker inspect --format '{{.LogPath}}' CONTAINER
 
-Trên Linux, có thể kiểm tra kích thước file bằng:
+On Linux, check file size with:
 
     sudo du -h /path/to/container-log
 
-Đường dẫn thực tế phụ thuộc Docker root directory, storage driver, rootless mode và logging driver. Không giả định mọi host đều lưu ở cùng một thư mục.
+The actual path depends on the Docker root directory, storage driver, rootless mode, and logging driver. Do not assume every host stores logs in the same directory.
 
-### Kiểm tra filesystem và inode
+### Checking Filesystems and Inodes
 
-Dùng:
+Use:
 
     df -h
     df -i
 
-df -h cho biết dung lượng byte còn lại. df -i cho biết inode còn lại. Nếu inode cạn, host có thể không tạo được file mới dù vẫn còn dung lượng byte.
+`df -h` shows remaining byte capacity. `df -i` shows remaining inodes. If inodes are exhausted, the host cannot create new files even if free bytes remain.
 
-Kiểm tra thư mục dữ liệu Docker ở cấp tổng quan:
+Check Docker data directories at a high level:
 
     docker system df
     docker system df -v
 
-Các lệnh này giúp xem dung lượng image, container, volume và build cache. Chúng không thay thế việc đo riêng log file của từng container hoặc dung lượng ở remote backend.
+These commands summarize disk usage for images, containers, volumes, and build cache. They do not replace measuring individual container log files or remote backend storage usage.
 
-### Kiểm tra một container cụ thể
+### Inspecting a Specific Container
 
     docker inspect --format \
       'name={{.Name}} driver={{.HostConfig.LogConfig.Type}} log={{.LogPath}}' \
       CONTAINER
 
-Sau đó đo file log nếu driver cung cấp LogPath. Lặp lại cho các container có lượng log cao để tìm workload chiếm dung lượng bất thường.
+Then measure the log file if the driver provides a `LogPath`. Repeat for high-volume containers to identify workloads consuming abnormal disk space.
 
-Có thể xem log gần đây mà không in toàn bộ file:
+You can inspect recent logs without printing the entire file:
 
     docker logs --tail 200 --timestamps CONTAINER
 
-Để theo dõi trực tiếp:
+To stream live:
 
     docker logs --follow --tail 100 CONTAINER
 
-Không dùng docker logs thay cho phép đo dung lượng. Một ứng dụng có thể tạo lượng log lớn trong thời gian ngắn dù chỉ đọc một phần log gần đây.
+Do not use `docker logs` as a substitute for measuring disk size. An application can generate large log volume rapidly even when you only inspect recent lines.
 
-### Không chỉnh sửa file log do Docker quản lý
+### Do Not Modify Docker-Managed Log Files Directly
 
-Không dùng truncate, rm hoặc editor để sửa trực tiếp file log do Docker logging driver quản lý khi container còn hoạt động. Việc sửa file bên dưới runtime có thể làm sai trạng thái file descriptor, rotation hoặc metadata của driver.
+Do not use `truncate`, `rm`, or text editors to modify log files managed by a Docker logging driver while the container is running. Modifying files underneath the runtime can corrupt file descriptors, rotation state, or driver metadata.
 
-Để kiểm soát dung lượng, hãy cấu hình driver options, recreate container khi cần, hoặc dùng công cụ quản trị logging driver được hỗ trợ. Nếu dung lượng đã cạn, cần thực hiện quy trình khôi phục có kiểm soát theo tài liệu runtime và bảo đảm có bản sao log cần giữ trước khi dọn.
+To control disk usage, configure driver options, recreate containers when needed, or use supported logging driver management tools. If disk space is already exhausted, execute controlled recovery procedures per runtime documentation and ensure any required logs are backed up before cleanup.
 
-## Theo dõi log trong Kubernetes
+## Monitoring Logs in Kubernetes
 
-### Log container và kubelet rotation
+### Container Logs and Kubelet Rotation
 
-Trong Kubernetes, container runtime ghi log theo định dạng CRI trên node. Kubelet quản lý việc rotate log container theo cấu hình node.
+In Kubernetes, the container runtime writes logs in CRI format on the node. Kubelet manages container log rotation according to node configuration.
 
-Các thiết lập kubelet thường gặp:
+Common kubelet settings:
 
-- containerLogMaxSize: kích thước tối đa của một file log trước khi rotate.
-- containerLogMaxFiles: số file log được giữ.
-- containerLogMonitorInterval: chu kỳ kubelet kiểm tra log để rotate.
+- `containerLogMaxSize`: maximum size of a log file before rotation.
+- `containerLogMaxFiles`: number of log files retained.
+- `containerLogMonitorInterval`: interval at which kubelet checks logs for rotation.
 
-Giá trị mặc định thường được tài liệu Kubernetes mô tả là khoảng 10 MiB mỗi file và 5 file, nhưng cần xác nhận theo phiên bản, cấu hình kubelet và bản phân phối Kubernetes. Các tham số này được cấu hình ở node/kubelet, không phải thuộc tính tùy ý trong Pod spec.
+Defaults are often documented in Kubernetes as around 10 MiB per file and 5 files, though you must verify against your Kubernetes version, kubelet config, and distribution. These parameters are configured at the node/kubelet level, not as arbitrary fields in a Pod spec.
 
-Rotation của kubelet kiểm soát log container do runtime quản lý. File log do ứng dụng tự tạo trong volume hoặc writable layer cần chính sách riêng.
+Kubelet rotation governs container logs managed by the runtime. Log files created by the application itself in volumes or writable layers require separate policies.
 
-### Xem log bằng kubectl
+### Viewing Logs with `kubectl`
 
-Xem log container:
+View container logs:
 
     kubectl logs POD_NAME -c CONTAINER_NAME
 
-Theo dõi log:
+Follow logs:
 
     kubectl logs -f POD_NAME -c CONTAINER_NAME
 
-Giới hạn số dòng gần nhất:
+Limit to recent lines:
 
     kubectl logs --tail=200 POD_NAME -c CONTAINER_NAME
 
-Xem log của instance trước khi container restart:
+View logs from the previous instance before a container restart:
 
     kubectl logs --previous POD_NAME -c CONTAINER_NAME
 
---previous truy cập log của container instance trước đó nếu runtime còn giữ. Nó không phải giao diện để duyệt mọi file rotation cũ trên node.
+`--previous` accesses logs of the prior container instance if the runtime still retains them. It is not an interface for browsing all historical rotated files on the node.
 
-Để lưu trữ và tìm kiếm log dài hạn, dùng node-level logging agent hoặc logging backend được cluster hỗ trợ. Agent thường đọc log file CRI trên node rồi chuyển đến hệ thống tập trung.
+For long-term storage and search, use a node-level logging agent or cluster-supported logging backend. Agents typically read CRI log files on the node and ship them to a centralized system.
 
-### Theo dõi ephemeral storage
+### Monitoring Ephemeral Storage
 
-Dung lượng local ephemeral storage của Pod có thể bao gồm writable layer, container logs và emptyDir. Nếu container ghi log quá nhiều, Pod có thể vượt ephemeral-storage limit hoặc góp phần làm node hết dung lượng.
+A Pod's local ephemeral storage usage can include its writable layer, container logs, and `emptyDir` volumes. If a container logs excessively, the Pod may exceed its `ephemeral-storage` limit or contribute to node disk exhaustion.
 
-Có thể khai báo request và limit:
+Requests and limits can be declared:
 
     resources:
       requests:
@@ -442,23 +442,23 @@ Có thể khai báo request và limit:
       limits:
         ephemeral-storage: "2Gi"
 
-Request giúp scheduler tính toán tài nguyên ephemeral storage. Limit tạo ngưỡng cho lượng sử dụng mà kubelet theo dõi theo cơ chế hỗ trợ của node/runtime. Khi vượt limit hoặc node gặp disk pressure, kubelet có thể eviction Pod theo chính sách.
+Requests help the scheduler account for ephemeral storage resources. Limits establish a usage threshold monitored by kubelet as supported by the node/runtime. When exceeding limits or encountering node `DiskPressure`, kubelet can evict Pods according to policy.
 
-Kiểm tra:
+Inspect with:
 
     kubectl describe pod POD_NAME
     kubectl describe node NODE_NAME
     kubectl get events -A --sort-by=.lastTimestamp
 
-Chú ý node condition DiskPressure, eviction event, Pod reason và thông tin ephemeral storage. Không kết luận Pod bị eviction chỉ vì log lớn nếu chưa đối chiếu event và trạng thái node.
+Watch for node condition `DiskPressure`, eviction events, Pod termination reasons, and ephemeral storage metrics. Do not conclude a Pod was evicted solely due to large logs without cross-checking events and node state.
 
-## Thu thập log tập trung và retention
+## Centralized Log Collection and Retention
 
-### Rotation cục bộ và retention tập trung
+### Local Rotation vs. Centralized Retention
 
-Rotation cục bộ giữ cho node không bị chiếm hết disk. Hệ thống log tập trung cung cấp tìm kiếm, phân quyền, retention dài hạn và phân tích trên nhiều node.
+Local rotation prevents nodes from running out of disk. A centralized logging system provides search, access control, long-term retention, and cross-node analysis.
 
-Một pipeline điển hình:
+A typical pipeline:
 
     Container stdout/stderr
              |
@@ -477,175 +477,175 @@ Một pipeline điển hình:
              v
        Search, alert, retention
 
-Agent cần đọc log trước khi file cục bộ bị rotate hoặc xóa. Nếu agent chậm hơn tốc độ phát sinh log, có thể mất log cũ hoặc làm tăng buffer/spool. Theo dõi trạng thái agent, queue depth, retry và dropped records.
+The agent must read logs before local files are rotated away or deleted. If the agent lags behind log generation, older logs may be lost or agent buffers/spools may grow. Monitor agent health, queue depth, retries, and dropped records.
 
-### Chọn retention theo nhu cầu
+### Choosing Retention Based on Need
 
-Retention nên dựa trên:
+Retention should be based on:
 
-- Nhu cầu vận hành và thời gian điều tra sự cố.
-- Yêu cầu audit hoặc quy định của tổ chức.
-- Chi phí lưu trữ và truy vấn.
-- Độ nhạy của dữ liệu.
-- Mức độ quan trọng của service.
-- Khả năng khôi phục và xuất log.
+- Operational needs and incident investigation windows.
+- Audit or organizational compliance requirements.
+- Storage and query costs.
+- Data sensitivity.
+- Service criticality.
+- Recovery and log export capabilities.
 
-Không giữ log vô hạn. Log có thể chứa dữ liệu cá nhân, token hoặc thông tin nội bộ; thời gian lưu càng dài càng tăng phạm vi dữ liệu cần bảo vệ.
+Do not retain logs indefinitely. Logs can contain personal data, tokens, or internal details; longer retention increases the scope of data that must be protected.
 
-### Bảo vệ log
+### Protecting Logs
 
-Cần kiểm soát:
+Ensure the following controls:
 
-- Không ghi password, access token, private key hoặc dữ liệu nhạy cảm không cần thiết.
-- Mask hoặc redact thông tin nhận dạng trước khi gửi đi.
-- Mã hóa đường truyền đến collector và kho lưu trữ.
-- Phân quyền đọc log theo service, môi trường và vai trò.
-- Ghi audit cho truy cập và export log quan trọng.
-- Giới hạn quyền truy cập filesystem log trên node.
-- Xóa log theo retention và chính sách dữ liệu.
+- Do not log passwords, access tokens, private keys, or unnecessary sensitive data.
+- Mask or redact identifying information before shipping.
+- Encrypt transport to collectors and storage repositories.
+- Enforce role-based read access by service, environment, and role.
+- Audit access and exports of sensitive logs.
+- Restrict access permissions to log filesystems on nodes.
+- Purge logs according to retention and data governance policies.
 
-Log là một nguồn dữ liệu có giá trị nhưng cũng có thể trở thành nơi rò rỉ bí mật.
+Logs are valuable operational data, but they can also become a vector for secret leakage.
 
-## Cảnh báo dung lượng và tốc độ tăng log
+## Alerting on Disk Usage and Log Growth Rate
 
-### Các chỉ số cần theo dõi
+### Metrics to Monitor
 
-Một dashboard log/storage nên có:
+A log/storage dashboard should track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Log bytes per container | Dung lượng log theo container |
-| Log write rate | Tốc độ phát sinh log theo thời gian |
-| Host filesystem free bytes | Dung lượng byte còn lại trên node |
-| Filesystem free inodes | Số inode còn lại |
-| Rotation count | Số lần rotate trong khoảng thời gian |
-| Oldest retained log age | Tuổi của log cũ nhất còn được giữ |
-| Dropped log records | Số bản ghi bị drop khi buffer hoặc backend không theo kịp |
-| Logging queue depth | Mức backlog của agent/collector |
-| Ephemeral storage usage | Mức dùng storage tạm của Pod/container |
-| DiskPressure / eviction events | Tín hiệu node sắp hoặc đã thiếu dung lượng |
+| Log bytes per container | Log storage consumed per container |
+| Log write rate | Rate of log generation over time |
+| Host filesystem free bytes | Remaining free space on the node |
+| Filesystem free inodes | Remaining available inodes |
+| Rotation count | Number of rotations within a time window |
+| Oldest retained log age | Age of the oldest log still retained |
+| Dropped log records | Records dropped when buffers or backends fall behind |
+| Logging queue depth | Backlog level in the agent/collector |
+| Ephemeral storage usage | Ephemeral storage consumed by Pods/containers |
+| DiskPressure / eviction events | Signals that a node is approaching or experiencing disk exhaustion |
 
-Đo theo cả container, node và backend. Một container có thể nằm trong giới hạn riêng nhưng tổng log của hàng trăm container vẫn làm đầy node.
+Measure at the container, node, and backend levels. Each individual container may remain within its limit while hundreds of containers combined still fill the node.
 
-### Đặt ngưỡng cảnh báo
+### Setting Alert Thresholds
 
-Có thể đặt cảnh báo theo phần trăm dung lượng còn trống và tốc độ tăng:
+Configure alerts based on free space percentage and growth rate:
 
-- Cảnh báo sớm khi filesystem vượt ngưỡng sử dụng đã định.
-- Cảnh báo khẩn khi dung lượng còn trống thấp hơn headroom vận hành.
-- Cảnh báo khi log rate tăng nhiều lần so với baseline.
-- Cảnh báo khi rotation diễn ra liên tục hoặc retention thực tế ngắn bất thường.
-- Cảnh báo khi agent queue tăng hoặc dropped logs khác 0.
-- Cảnh báo khi inode free giảm nhanh.
+- Early warning when filesystem usage crosses a defined threshold.
+- Urgent alert when free space drops below operational headroom.
+- Alert when log rate spikes several times above baseline.
+- Alert when rotation occurs continuously or effective retention becomes abnormally short.
+- Alert when agent queues grow or dropped logs exceed zero.
+- Alert when free inodes drop rapidly.
 
-Không nên chỉ cảnh báo khi disk đã đầy. Cần đủ thời gian để xác định workload gây tăng log và xử lý trước khi runtime không thể ghi dữ liệu.
+Do not alert only after the disk is already full. Operators need enough lead time to identify the offending workload and remediate before the runtime can no longer write data.
 
-### Phân tích log tăng bất thường
+### Analyzing Abnormal Log Growth
 
-Log rate tăng đột ngột có thể do:
+Sudden spikes in log rate can stem from:
 
-- Error lặp trong vòng lặp retry.
-- Health check thất bại liên tục.
-- Debug logging bị bật trong production.
-- Client gửi request lỗi với tần suất cao.
-- Một dependency mất kết nối làm ứng dụng ghi stack trace liên tục.
-- Log chứa payload quá lớn.
-- Nhiều replica cùng ghi cùng một loại sự kiện.
+- Repeated errors inside a retry loop.
+- Continuous health check failures.
+- Debug logging left enabled in production.
+- Clients sending failing requests at high frequency.
+- A disconnected dependency causing continuous stack traces.
+- Logging overly large payloads.
+- Multiple replicas emitting the same recurring event simultaneously.
 
-Khắc phục gốc bằng cách giảm log lặp, sửa retry/backoff, điều chỉnh log level, sampling hoặc giới hạn payload. Chỉ tăng dung lượng rotation có thể trì hoãn sự cố nhưng không xử lý nguyên nhân.
+Fix the root cause by reducing redundant logging, fixing retry/backoff behavior, adjusting log levels, sampling, or capping payload sizes. Simply increasing rotation capacity may delay the outage without addressing the underlying trigger.
 
-## Quy trình xử lý khi log chiếm nhiều dung lượng
+## Procedure for Handling High Log Disk Usage
 
-### Bước 1: Xác định filesystem đang đầy
+### Step 1: Identify Which Filesystem Is Filling Up
 
     df -h
     df -i
 
-Xác định mount point đầy là filesystem chứa Docker data, kubelet data, journald, volume ứng dụng hay root filesystem.
+Identify whether the full mount point holds Docker data, kubelet data, journald, application volumes, or the root filesystem.
 
-### Bước 2: Xác định nguồn log
+### Step 2: Identify the Log Source
 
-Với Docker:
+For Docker:
 
     docker ps -a
     docker inspect --format \
       '{{.Name}} {{.HostConfig.LogConfig.Type}} {{.LogPath}}' \
       CONTAINER
 
-Với Kubernetes, xem node condition, Pod events và metrics ephemeral storage. Dùng log agent hoặc công cụ node-level được quản trị để xác định file CRI nào đang tăng.
+For Kubernetes, inspect node conditions, Pod events, and ephemeral storage metrics. Use the logging agent or approved node-level tooling to identify which CRI log file is growing.
 
-### Bước 3: So sánh log rate
+### Step 3: Compare the Log Rate
 
-Đo kích thước tại hai thời điểm cách nhau một khoảng đã biết. Tốc độ tăng gần đúng:
+Measure file size at two timestamps separated by a known interval. Approximate growth rate:
 
-    log rate = (size sau - size trước) / thời gian
+    log rate = (size_after - size_before) / elapsed_time
 
-So sánh với baseline của service. Một file tăng nhanh bất thường thường là dấu hiệu ứng dụng đang phát log lặp hoặc log payload lớn.
+Compare against the service's baseline. An abnormally fast-growing file usually points to an application in an error loop or logging oversized payloads.
 
-### Bước 4: Kiểm tra rotation policy
+### Step 4: Verify Rotation Policy
 
-Xác nhận driver và options của container. Kiểm tra max-size, max-file, local driver hoặc cấu hình journald/remote backend tương ứng.
+Confirm the container's driver and options. Check `max-size`, `max-file`, the `local` driver, or corresponding journald/remote backend settings.
 
-Nếu container được tạo trước khi daemon config thay đổi, hãy kiểm tra lại container-level config; nó có thể vẫn dùng options cũ.
+If the container was created before daemon config changed, verify its container-level config; it may still be using stale options.
 
-### Bước 5: Giảm tốc độ phát sinh log
+### Step 5: Reduce Log Generation Rate
 
-Nếu log đang tăng nhanh:
+If logs are growing rapidly:
 
-- Điều chỉnh log level về mức phù hợp.
-- Sửa lỗi gây retry hoặc exception lặp.
-- Tắt debug tạm thời sau khi thu thập đủ bằng chứng.
-- Giới hạn payload và loại bỏ dữ liệu nhạy cảm.
-- Dùng sampling cho loại sự kiện tần suất cao nếu chính sách cho phép.
+- Lower the log level to an appropriate setting.
+- Fix the bug triggering retries or repeated exceptions.
+- Disable temporary debug logging once sufficient evidence is gathered.
+- Truncate payloads and strip sensitive data.
+- Apply sampling for high-frequency events if policy permits.
 
-Không tắt toàn bộ logging nếu vẫn cần bằng chứng vận hành hoặc audit.
+Do not disable logging entirely if operational or audit evidence is still required.
 
-### Bước 6: Khôi phục dung lượng có kiểm soát
+### Step 6: Reclaim Space Safely
 
-Ưu tiên rotation policy và công cụ quản lý chính thức của driver. Nếu phải dọn dữ liệu cũ, xác định retention, backup và phạm vi file trước khi xóa. Không chỉnh sửa file đang được Docker quản lý trực tiếp.
+Prefer official driver rotation policies and management tools. If old data must be cleared, verify retention, backups, and file scope before removing anything. Do not edit active Docker-managed files directly.
 
-Trong Kubernetes, xử lý theo chính sách node/kubelet và logging agent. Nếu node đã DiskPressure, giảm workload gây áp lực, mở rộng storage hoặc thực hiện biện pháp vận hành đã được phê duyệt.
+In Kubernetes, follow node/kubelet and logging agent policies. If a node is already under `DiskPressure`, reduce pressure-inducing workloads, expand storage, or execute approved operational remediation.
 
-### Bước 7: Xác minh sau khắc phục
+### Step 7: Verify After Remediation
 
-Kiểm tra lại:
+Re-check:
 
-- Filesystem free bytes và inode.
-- Log rate đã trở về baseline chưa.
-- Rotation có tạo file mới và giữ đúng số lượng không.
-- Agent queue và dropped records.
-- Pod/container có restart hoặc eviction không.
-- Backend có nhận log đầy đủ không.
+- Filesystem free bytes and inodes.
+- Whether log rate has returned to baseline.
+- Whether rotation creates new files and maintains the expected file count.
+- Agent queues and dropped records.
+- Whether any Pods or containers restarted or were evicted.
+- Whether the backend is receiving complete logs.
 
-Ghi nhận nguyên nhân và cập nhật capacity/alert policy để tránh lặp lại.
+Document the root cause and update capacity or alert policies to prevent recurrence.
 
-## Bài thực hành: giới hạn và theo dõi log Docker
+## Practice Lab: Limiting and Monitoring Docker Logs
 
-Mục tiêu là tạo container thử nghiệm phát log, cấu hình rotation, quan sát file log và xác minh giới hạn được áp dụng.
+The goal is to run a test container that generates logs, configure rotation, inspect the log files, and verify limits are enforced.
 
-### Bước 1: Chạy container phát log
+### Step 1: Run a Log-Generating Container
 
     docker run -d \
       --name log-lab \
       alpine:3.20 \
       sh -c 'i=0; while true; do echo "log event $i"; i=$((i+1)); sleep 0.05; done'
 
-Container tạo log đều đặn trên stdout. Đây chỉ là workload lab, không dùng để mô phỏng chính xác log rate của production.
+The container emits logs steadily to stdout. This is a lab workload only and is not meant to model exact production log rates.
 
-### Bước 2: Quan sát log
+### Step 2: Observe Logs
 
     docker logs --tail 20 log-lab
     docker inspect --format '{{.HostConfig.LogConfig.Type}} {{.LogPath}}' log-lab
 
-Ghi lại logging driver và đường dẫn log nếu driver cung cấp.
+Note the logging driver and log file path if provided by the driver.
 
-### Bước 3: Tạo container với rotation rõ ràng
+### Step 3: Recreate the Container with Explicit Rotation
 
-Xóa container lab sau khi dừng:
+Stop and remove the lab container:
 
     docker rm -f log-lab
 
-Tạo lại với json-file rotation:
+Recreate with `json-file` rotation:
 
     docker run -d \
       --name log-lab \
@@ -655,29 +655,29 @@ Tạo lại với json-file rotation:
       alpine:3.20 \
       sh -c 'i=0; while true; do echo "log event $i"; i=$((i+1)); sleep 0.01; done'
 
-### Bước 4: Theo dõi kích thước và số file
+### Step 4: Monitor File Sizes and Counts
 
-Lấy log path:
+Retrieve the log path:
 
     docker inspect --format '{{.LogPath}}' log-lab
 
-Trên Linux host, dùng du và ls để quan sát file hiện tại và file đã rotate. Không mở hoặc sửa file log nội bộ bằng công cụ có thể làm thay đổi nội dung.
+On a Linux host, use `du` and `ls` to observe the active file and rotated files. Do not open or modify internal log files with tools that might alter their content.
 
-### Bước 5: Kiểm tra log vẫn đọc được
+### Step 5: Verify Logs Remain Readable
 
     docker logs --tail 50 log-lab
 
-Xác nhận driver vẫn cung cấp log qua Docker CLI. Nếu dùng driver khác, khả năng đọc log qua docker logs phụ thuộc driver và cấu hình dual logging cache.
+Confirm the driver still serves logs through the Docker CLI. With other drivers, log readability via `docker logs` depends on the driver and dual logging cache configuration.
 
-### Bước 6: Dừng lab và kiểm tra lại
+### Step 6: Stop the Lab and Clean Up
 
     docker rm -f log-lab
 
-Sau khi xóa container, log cục bộ có thể được dọn theo vòng đời container và driver. Không dùng lab để suy ra chính xác retention của production; hãy xác minh theo cấu hình và phiên bản runtime đang chạy.
+After removing the container, local logs may be cleaned up according to container lifecycle and driver behavior. Do not extrapolate exact production retention from this lab; verify against your running configuration and runtime version.
 
-### Bước 7: Thử cấu hình Compose
+### Step 7: Try a Compose Configuration
 
-Tạo compose.yaml:
+Create `compose.yaml`:
 
     services:
       log-lab:
@@ -689,37 +689,37 @@ Tạo compose.yaml:
             max-size: "1m"
             max-file: "3"
 
-Chạy:
+Run:
 
     docker compose up -d
     docker compose ps
     docker compose logs --tail 20 log-lab
 
-Kiểm tra cấu hình logging thực tế bằng docker inspect trên container được Compose tạo. Sau khi hoàn tất:
+Verify the effective logging configuration with `docker inspect` on the Compose-created container. When finished:
 
     docker compose down
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Docker tự động giới hạn mọi log | Driver và options quyết định rotation; json-file có thể tăng không giới hạn nếu không cấu hình |
-| max-size giới hạn tổng log của host | Đây là giới hạn theo file/container; tổng host còn phụ thuộc số container và workload |
-| max-file hoạt động độc lập với max-size | Với json-file, max-file cần max-size để rotation có ngưỡng |
-| Đổi daemon.json làm container cũ đổi driver | Container hiện có thường giữ logging config khi được tạo; cần recreate để áp dụng |
-| Docker rotation quản lý file /var/log bên trong ứng dụng | File do ứng dụng tự ghi cần rotation riêng |
-| local, json-file và journald dùng cùng options | Mỗi driver có option và cơ chế retention riêng |
-| Non-blocking không bao giờ mất log | Buffer đầy có thể khiến log mới bị drop |
-| docker logs là kho lưu trữ dài hạn | Nó là giao diện đọc log runtime; retention dài hạn cần backend riêng |
-| kubectl logs --previous xem mọi file rotation | Nó xem log instance container trước nếu runtime còn giữ |
-| Rotation cục bộ thay thế logging agent | Rotation chỉ giới hạn local storage; agent/backend phục vụ tập trung và retention |
-| Disk còn byte thì chắc chắn tạo file được | Inode có thể cạn trước dung lượng byte |
-| Tăng max-file luôn là cách sửa log đầy disk | Cần xác định tốc độ log, tổng container và dung lượng filesystem |
+| Docker automatically caps all logs | Drivers and options govern rotation; `json-file` can grow unbounded if unconfigured |
+| `max-size` caps total host logs | It is a per-file/per-container limit; host total still depends on container count and workloads |
+| `max-file` works independently of `max-size` | With `json-file`, `max-file` requires `max-size` to establish a rotation threshold |
+| Editing `daemon.json` updates existing containers' drivers | Existing containers normally retain creation-time config; recreate to apply |
+| Docker rotation manages `/var/log` files inside apps | Files written directly by the application need separate rotation |
+| `local`, `json-file`, and `journald` share identical options | Each driver has its own options and retention mechanisms |
+| Non-blocking never loses logs | A full buffer can cause new logs to be dropped |
+| `docker logs` is a long-term archive | It is a runtime log-reading interface; long-term retention requires a separate backend |
+| `kubectl logs --previous` views all rotated files | It views logs of the prior container instance if retained by the runtime |
+| Local rotation replaces a logging agent | Rotation only bounds local storage; agents/backends provide centralization and retention |
+| Free bytes mean files can definitely be created | Inodes can be exhausted before byte capacity runs out |
+| Increasing `max-file` always fixes disk-full log issues | You must account for log rate, total containers, and filesystem capacity |
 
-## Ghi nhớ
+## Key Takeaways
 
-Ứng dụng nên ghi log ra stdout/stderr để runtime thu thập. Docker logging driver quyết định cách lưu hoặc chuyển log. Với json-file, hãy đặt max-size và max-file; local driver có cơ chế rotation riêng; journald và remote driver cần quản lý retention ở hệ thống tương ứng. Thay đổi daemon default không tự cập nhật container đã tạo, nên cần inspect và recreate khi muốn áp dụng options mới.
+Applications should log to stdout/stderr for runtime collection. Docker logging drivers control how logs are stored or shipped. For `json-file`, configure `max-size` and `max-file`; the `local` driver has its own built-in rotation; `journald` and remote drivers require managing retention in their respective systems. Changing daemon defaults does not automatically update existing containers, so inspect and recreate them when applying new options.
 
-Rotation giới hạn log cục bộ theo container, không đặt quota tổng cho host. Theo dõi dung lượng filesystem, inode, log rate, số lần rotate, queue và dropped records. Trong Kubernetes, kubelet rotate CRI container logs theo cấu hình node; container logs cũng góp phần vào ephemeral storage và có thể gây DiskPressure hoặc eviction.
+Rotation bounds local logs per container rather than setting a host-wide quota. Monitor filesystem capacity, inodes, log rate, rotation frequency, queues, and dropped records. In Kubernetes, kubelet rotates CRI container logs according to node settings; container logs also count toward ephemeral storage and can trigger `DiskPressure` or Pod eviction.
 
-Log tập trung cần retention, phân quyền và bảo vệ dữ liệu riêng. Khi dung lượng tăng bất thường, tìm container hoặc file gây tăng, kiểm tra driver/options, sửa nguyên nhân phát sinh log, khôi phục dung lượng có kiểm soát rồi xác minh rotation và collector. Không sửa trực tiếp file log do runtime quản lý và không xem rotation là thay thế cho observability tập trung.
+Centralized logs require separate retention, access controls, and data protection. When usage grows abnormally, locate the offending container or file, inspect driver/options, fix the root cause of excessive logging, reclaim space safely, and verify rotation and collectors afterward. Never edit runtime-managed log files directly, and do not treat rotation as a substitute for centralized observability.

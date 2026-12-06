@@ -1,22 +1,22 @@
-# Kiểm soát log, dữ liệu nhạy cảm và kết quả trả về
+# Controlling Logs, Sensitive Data, and Returned Outputs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Custom actions**, bạn có thể:
+After this lesson in the **Custom actions** chapter, you will be able to:
 
-1. Phân biệt backend logs, Scaffolder task events và audit events.
-2. Thiết kế input/output schema để custom action chỉ nhận và công bố dữ liệu cần thiết.
-3. Ghi log có cấu trúc bằng `ctx.logger` mà không làm lộ token, password, dữ liệu cá nhân hoặc payload nội bộ.
-4. Sử dụng `ui:field: Secret`, `environment.secrets` và permission tags để bảo vệ thông tin nhạy cảm.
-5. Trả kết quả bằng `ctx.output` và sử dụng output trong các bước tiếp theo.
-6. Kiểm soát ai được đọc task, task logs, parameter, step và thực thi action.
-7. Thiết kế thông báo lỗi, retry và audit trail có thể điều tra mà không tiết lộ bí mật.
+1. Distinguish backend logs, Scaffolder task events, and audit events.
+2. Design input/output schemas so custom actions accept and publish only necessary data.
+3. Write structured logs using `ctx.logger` without exposing tokens, passwords, personal data, or internal payloads.
+4. Use `ui:field: Secret`, `environment.secrets`, and permission tags to protect sensitive information.
+5. Return results via `ctx.output` and consume outputs in subsequent steps.
+6. Control who can read tasks, task logs, parameters, steps, and execute actions.
+7. Design error messages, retries, and audit trails that support investigation without leaking secrets.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, custom actions mở rộng Scaffolder để kết nối hệ thống nội bộ, cấp tài nguyên cloud, tạo repository hoặc gọi API DevOps. Những action này thường xử lý credential và dữ liệu có thể được lưu trong task history, logs hoặc output. Vì vậy, kiểm soát log, dữ liệu nhạy cảm và kết quả trả về là một phần của thiết kế action, không phải công việc bổ sung sau khi tích hợp đã chạy.
+In the **DEVOPS_BACKSTAGE** module, custom actions extend Scaffolder to connect to internal systems, provision cloud resources, create repositories, or call DevOps APIs. These actions frequently handle credentials and data that may be persisted in task history, logs, or outputs. Therefore, controlling logs, sensitive data, and returned outputs is an integral part of action design rather than an afterthought added after an integration is running.
 
-## 1. Ba bề mặt dữ liệu cần quản lý
+## 1. Three Data Surfaces to Manage
 
-Khi một Scaffolder task chạy, dữ liệu có thể xuất hiện ở nhiều nơi. Ba bề mặt quan trọng có mục đích khác nhau:
+When a Scaffolder task runs, data can appear in several places. Three key surfaces serve different purposes:
 
 ```mermaid
 flowchart TB
@@ -43,19 +43,19 @@ flowchart TB
   TASK --> AUDIT
 ```
 
-| Bề mặt | Mục đích | Ví dụ |
+| Surface | Purpose | Example |
 | --- | --- | --- |
-| **Backend logs** | Điều tra lỗi vận hành của backend và custom action | Action bắt đầu, mã lỗi đã chuẩn hóa, thời gian xử lý |
-| **Scaffolder task events/logs** | Hiển thị tiến trình và kết quả từng bước cho người dùng có quyền | Step đang chạy, log message, step output |
-| **Audit events** | Ghi nhận hoạt động truy cập và thao tác để kiểm toán | Tạo task, đọc task, stream logs, retry, cancel, dry run |
+| **Backend logs** | Investigating backend and custom action operational failures | Action started, normalized error code, processing duration |
+| **Scaffolder task events/logs** | Displaying step progress and results to authorized users | Step running, log message, step output |
+| **Audit events** | Recording access and actions for compliance auditing | Task creation, task read, log streaming, retry, cancel, dry run |
 
-Không nên coi ba bề mặt này là một nơi lưu log duy nhất. Backend logger giúp đội vận hành chẩn đoán; task events do task engine ghi nhận để theo dõi workflow; audit events giúp truy vết ai đã thao tác với Scaffolder. Mỗi bề mặt cần thời hạn lưu trữ, quyền đọc và nội dung phù hợp.
+Do not treat these three surfaces as a single log sink. The backend logger helps operations diagnose issues; task events are recorded by the task engine to track workflow progress; audit events trace who interacted with Scaffolder. Each surface requires appropriate retention periods, read permissions, and content rules.
 
-## 2. Thiết kế input và output schema trước khi viết handler
+## 2. Designing Input and Output Schemas Before Writing the Handler
 
-Custom action được tạo bằng `createTemplateAction` từ `@backstage/plugin-scaffolder-node`. Schema định nghĩa dữ liệu mà action nhận và dữ liệu mà action có thể công bố.
+Custom actions are created using `createTemplateAction` from `@backstage/plugin-scaffolder-node`. The schema defines what data the action accepts and what data it can publish.
 
-Ví dụ action cấp một namespace:
+Example action provisioning a namespace:
 
 ```ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -86,53 +86,53 @@ export const createNamespaceAction = () =>
   });
 ```
 
-Trong thiết kế này:
+In this design:
 
-- `input` chỉ chứa những trường action thực sự cần để thực hiện công việc.
-- `output` chỉ chứa kết quả mà template hoặc người dùng cần sử dụng tiếp.
-- Không khai báo output chứa token, password, private key, HTTP authorization header hoặc toàn bộ response của API.
-- `name` được giới hạn bằng độ dài và regex để tránh tên không hợp lệ.
-- `environment` dùng enum để giới hạn giá trị vào các môi trường được phép.
+- `input` includes only the fields the action genuinely needs to perform its job.
+- `output` includes only the results needed by the template or user downstream.
+- Outputs never declare tokens, passwords, private keys, HTTP authorization headers, or entire API responses.
+- `name` is constrained by length and regex to reject invalid names.
+- `environment` uses an enum to restrict values to permitted environments.
 
-### Giữ output nhỏ và ổn định
+### Keeping Outputs Small and Stable
 
-Một action có thể gọi hệ thống ngoài và nhận về object rất lớn. Không nên đưa toàn bộ object đó vào `ctx.output`. Hãy chọn một số trường có ý nghĩa như ID tài nguyên, URL không chứa credential và mã yêu cầu để tra cứu.
+An action may call an external system and receive a very large object back. Never dump that entire object into `ctx.output`. Select a few meaningful fields such as a resource ID, a credential-free URL, and a request ID for troubleshooting.
 
-| Dữ liệu nhận từ hệ thống ngoài | Có nên trả qua `ctx.output`? | Lý do |
+| Data received from external system | Should it be returned via `ctx.output`? | Reason |
 | --- | --- | --- |
-| `namespace` hoặc `resourceId` | Có | Bước sau cần tham chiếu tài nguyên |
-| URL giao diện không chứa token | Có, nếu người dùng cần | Cho phép mở kết quả |
-| Request/correlation ID | Có thể | Hỗ trợ điều tra lỗi |
-| Access token hoặc refresh token | Không | Bí mật xác thực |
-| HTTP header `Authorization` | Không | Có thể cho phép truy cập hệ thống |
-| Raw API response | Thường không | Có thể chứa metadata nội bộ hoặc dữ liệu cá nhân |
-| Stack trace của lỗi | Không | Có thể tiết lộ cấu trúc nội bộ |
+| `namespace` or `resourceId` | Yes | Downstream steps need to reference the resource |
+| UI URL without tokens | Yes, if needed by users | Allows opening the result |
+| Request/correlation ID | Optional | Aids failure investigation |
+| Access token or refresh token | No | Authentication secret |
+| HTTP `Authorization` header | No | Could grant access to systems |
+| Raw API response | Usually no | May contain internal metadata or personal data |
+| Error stack trace | No | Can expose internal structure |
 
-Schema output vừa giúp action có hợp đồng rõ ràng, vừa giúp người viết template biết trường nào có thể tham chiếu qua `steps.<stepId>.output`.
+The output schema gives the action a clear contract while telling template authors which fields are available via `steps.<stepId>.output`.
 
-## 3. Ghi log an toàn bằng ctx.logger
+## 3. Safe Logging with ctx.logger
 
-Trong handler, `ctx.logger` cung cấp LoggerService để ghi thông tin vận hành. Hãy ghi sự kiện có ý nghĩa, dùng severity phù hợp và thêm các trường có thể giúp tìm kiếm mà không đưa dữ liệu bí mật vào log.
+Inside the handler, `ctx.logger` provides a `LoggerService` to log operational events. Log meaningful events at appropriate severity levels and include searchable fields without placing secrets into logs.
 
-### Nên ghi những gì?
+### What Should Be Logged?
 
-- Tên action và bước nghiệp vụ đang thực hiện.
-- Tên template hoặc môi trường nếu thông tin đó không nhạy cảm.
-- Resource ID đã được tạo, nếu ID không phải credential.
-- Mã lỗi đã chuẩn hóa và trạng thái retryable.
-- Thời gian xử lý, số lượng tài nguyên và correlation/request ID.
-- Kết quả thành công/thất bại ở mức tổng quan.
+- Action name and current business step.
+- Template name or environment if non-sensitive.
+- Created resource ID, provided the ID is not a credential.
+- Normalized error code and retryability status.
+- Processing duration, resource counts, and correlation/request IDs.
+- Overall success/failure outcome.
 
-### Không ghi những gì?
+### What Must Never Be Logged?
 
-- Toàn bộ `ctx.input` hoặc object cấu hình đầy đủ.
-- Token, password, API key, cookie, private key hoặc secret.
+- Entire `ctx.input` or full configuration objects.
+- Tokens, passwords, API keys, cookies, private keys, or secrets.
 - HTTP request/response headers.
-- Payload người dùng có thể chứa thông tin cá nhân hoặc dữ liệu nghiệp vụ nhạy cảm.
-- URL có query parameter chứa credential.
-- Raw exception nếu message hoặc response body có thể chứa dữ liệu nhạy cảm.
+- User payloads that may contain personal data or sensitive business data.
+- URLs containing credentials in query parameters.
+- Raw exceptions if the message or response body may contain sensitive data.
 
-Ví dụ:
+Example:
 
 ```ts
 async handler(ctx) {
@@ -174,28 +174,28 @@ async handler(ctx) {
 }
 ```
 
-`classifyProvisioningError` là hàm nội bộ của ví dụ, chuyển lỗi thư viện/API thành mã lỗi an toàn như `INVALID_REQUEST`, `ACCESS_DENIED`, `RATE_LIMITED` hoặc `UPSTREAM_UNAVAILABLE`. Không log trực tiếp `error.message`, response body hoặc request config nếu chưa biết chúng có thể chứa gì.
+`classifyProvisioningError` is a module-internal helper mapping library/API errors into safe error codes such as `INVALID_REQUEST`, `ACCESS_DENIED`, `RATE_LIMITED`, or `UPSTREAM_UNAVAILABLE`. Never log `error.message`, response bodies, or request configs directly without knowing what they might contain.
 
-### Chọn mức log
+### Choosing Log Levels
 
-| Mức | Dùng khi | Ví dụ |
+| Level | When to use | Example |
 | --- | --- | --- |
-| `debug` | Chi tiết hỗ trợ phát triển, không chứa payload nhạy cảm | Nhánh xử lý, số lượng bản ghi |
-| `info` | Sự kiện bình thường có ý nghĩa vận hành | Bắt đầu/kết thúc cấp namespace |
-| `warn` | Tình huống cần chú ý nhưng action vẫn có thể tiếp tục | Retry do rate limit |
-| `error` | Action thất bại và cần điều tra | Hệ thống đích từ chối yêu cầu |
+| `debug` | Development troubleshooting details without sensitive payloads | Execution branch, record counts |
+| `info` | Normal operationally significant events | Starting/completing namespace provisioning |
+| `warn` | Notable conditions where the action can still proceed | Retrying due to rate limit |
+| `error` | Action failed and requires investigation | Target system rejected the request |
 
-Logger của backend có thể gắn metadata plugin để truy vấn log theo nguồn phát. Cấu hình `backend.logger.level` kiểm soát mức log; biến môi trường `LOG_LEVEL` có thể ghi đè mức cấu hình tùy phiên bản. Không bật `debug` rộng trong production nếu log có nguy cơ ghi quá nhiều dữ liệu.
+The backend logger may attach plugin metadata to query logs by source. `backend.logger.level` controls the log level; the `LOG_LEVEL` environment variable can override the configured level depending on version. Do not enable broad `debug` logging in production if logs risk capturing excessive data.
 
-Trong custom action context hiện hành, `ctx.logger` là LoggerService. Trường `logStream` cũ đã bị loại bỏ; không giả định gọi `ctx.logger.info` sẽ tự tạo một task event log hiển thị trong Task page. Task event stream và backend logs là hai bề mặt riêng. Nếu cần một luồng log riêng cho trải nghiệm người dùng, hãy thiết kế và kiểm soát luồng đó rõ ràng, đồng thời tránh đưa secret vào nội dung.
+In the current custom action context, `ctx.logger` is a `LoggerService`. The old `logStream` field has been removed; do not assume calling `ctx.logger.info` automatically creates a task event log displayed on the Task page. The task event stream and backend logs are separate surfaces. If a dedicated user-facing log stream is needed, design and control it explicitly while keeping secrets out of its contents.
 
-## 4. Bảo vệ secret trong biểu mẫu và template
+## 4. Protecting Secrets in Forms and Templates
 
-Không phải mọi chuỗi người dùng nhập đều là dữ liệu thông thường. Scaffolder có field `Secret` để bảo vệ giá trị bí mật.
+Not every string entered by a user is ordinary data. Scaffolder provides the `Secret` field to protect secret values.
 
-### Dùng ui:field: Secret
+### Using ui:field: Secret
 
-Khi khai báo một parameter có `ui:field: Secret`, giá trị đó được tham chiếu qua `secrets.*`, không phải `parameters.*`.
+When a parameter declares `ui:field: Secret`, its value is referenced via `secrets.*` rather than `parameters.*`.
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -207,7 +207,7 @@ spec:
   owner: group:default/platform-engineering
   type: service
   parameters:
-    - title: Thông tin triển khai
+    - title: Deployment details
       required:
         - serviceName
       properties:
@@ -227,13 +227,13 @@ spec:
         token: ${{ secrets.deployToken }}
 ```
 
-Giá trị Secret không được truy cập qua `parameters.deployToken`. Scaffolder bảo vệ secret khỏi các endpoint REST và tự động mask secret trong logs. Secret cũng không được hiển thị như một giá trị thông thường trong review step. Masking là lớp bảo vệ bổ sung; không log secret, một phần secret hoặc dữ liệu được biến đổi từ secret.
+Secret values are not accessible via `parameters.deployToken`. Scaffolder protects secrets from REST endpoints and automatically masks them in logs. Secrets are also hidden from plain display in the review step. Masking is an additional safeguard; never log secrets, partial secrets, or values derived from secrets.
 
-Không dùng `ui:widget: password` để thay thế. Cấu hình đó không cung cấp cùng cơ chế bảo vệ; hãy dùng field extension `Secret`.
+Do not use `ui:widget: password` as a substitute. That configuration does not provide the same protections; use the `Secret` field extension.
 
-### Dùng secrets được cấu hình ở backend
+### Using Backend-Configured Secrets
 
-Với credential dùng chung của môi trường, cấu hình `scaffolder.defaultEnvironment.secrets` và lấy qua `environment.secrets.*` trong Template:
+For shared environment credentials, configure `scaffolder.defaultEnvironment.secrets` and access them via `environment.secrets.*` in Templates:
 
 ```yaml
 scaffolder:
@@ -243,7 +243,7 @@ scaffolder:
       REGISTRY_PASSWORD: ${REGISTRY_PASSWORD}
 ```
 
-Trong Template:
+In the Template:
 
 ```yaml
 steps:
@@ -254,21 +254,21 @@ steps:
       token: ${{ environment.secrets.DEPLOYMENT_API_TOKEN }}
 ```
 
-Các secret trong `defaultEnvironment` được resolve từ biến môi trường, chỉ có ở backend action execution và tự động mask trong logs. Chúng không xuất hiện trong frontend form. Dùng secret manager hoặc secret injection của môi trường triển khai để cấp giá trị; không ghi credential thật vào `app-config.yaml` hoặc Git.
+Secrets in `defaultEnvironment` are resolved from environment variables, exist only during backend action execution, and are automatically masked in logs. They never appear in the frontend form. Use your deployment environment's secret manager or secret injection to supply values; never write real credentials into `app-config.yaml` or Git.
 
-### Không nhầm Secret với giá trị mặc định
+### Do Not Confuse Secrets with Default Parameters
 
-`defaultEnvironment.parameters` dành cho giá trị cấu hình mặc định không bí mật, ví dụ region hoặc tên registry. `defaultEnvironment.secrets` dành cho credential. Không đặt token trong `parameters` chỉ vì action cần truy cập giá trị đó.
+`defaultEnvironment.parameters` is for non-secret default configuration values, such as regions or registry names. `defaultEnvironment.secrets` is for credentials. Never put tokens in `parameters` simply because an action needs to read that value.
 
-## 5. Giới hạn người được đọc parameter và step nhạy cảm
+## 5. Restricting Who Can Read Sensitive Parameters and Steps
 
-Masking secret giúp tránh lộ giá trị trong các bề mặt được hỗ trợ. Trong một số workflow, cần kiểm soát cả việc ai được xem một parameter hoặc step.
+Secret masking prevents values from leaking in supported surfaces. In some workflows, you must also control who is allowed to view a parameter or step at all.
 
-Template hỗ trợ gắn tag qua `backstage:permissions`:
+Templates support tagging via `backstage:permissions`:
 
 ```yaml
 parameters:
-  - title: Thông tin service
+  - title: Service details
     properties:
       serviceName:
         type: string
@@ -288,68 +288,68 @@ steps:
         - secret
 ```
 
-Tag `secret` chỉ đánh dấu dữ liệu/step để policy có thể phân biệt. Bản thân tag không tự tạo quyền truy cập. Permission policy cần xử lý các permission `templateParameterReadPermission` và `templateStepReadPermission`, rồi dùng condition tương ứng để ẩn những phần được gắn tag khỏi người dùng không đủ quyền.
+The `secret` tag only marks the data/step so a policy can distinguish it. The tag itself does not enforce access control. The permission policy must handle `templateParameterReadPermission` and `templateStepReadPermission` and apply corresponding conditions to hide tagged sections from unauthorized users.
 
-Điều này hữu ích khi template có tham số nội bộ, thông tin vận hành hoặc step chỉ dành cho nhóm Platform. Hãy kiểm tra API permission và package export của phiên bản Backstage đang dùng; các permission liên quan có thể được đánh dấu alpha.
+This is useful when templates have internal parameters, operational metadata, or steps restricted to the Platform team. Check the permission APIs and package exports of your installed Backstage version; related permissions may be marked alpha.
 
-## 6. Kiểm soát ai được đọc task và task logs
+## 6. Controlling Who Can Read Tasks and Task Logs
 
-Task history có thể chứa tên repository, resource ID, output và log từ các action. Vì vậy, quyền đọc task và quyền hủy task cần được thiết kế riêng.
+Task history can contain repository names, resource IDs, outputs, and logs from actions. Accordingly, permissions to read tasks and permissions to cancel tasks must be designed separately.
 
-Scaffolder cung cấp các permission như:
+Scaffolder provides permissions including:
 
-| Permission | Mục đích |
+| Permission | Purpose |
 | --- | --- |
-| `taskCreatePermission` | Cho phép tạo task |
-| `taskReadPermission` | Cho phép đọc task và task events/logs |
-| `taskCancelPermission` | Cho phép hủy task |
-| `actionExecutePermission` | Kiểm soát action nào có thể được thực thi |
-| `templateParameterReadPermission` | Kiểm soát khả năng đọc parameter |
-| `templateStepReadPermission` | Kiểm soát khả năng đọc step |
-| `templateDryRunPermission` | Kiểm soát quyền gửi inline dry-run template |
+| `taskCreatePermission` | Allows creating tasks |
+| `taskReadPermission` | Allows reading tasks and task events/logs |
+| `taskCancelPermission` | Allows canceling tasks |
+| `actionExecutePermission` | Controls which actions can be executed |
+| `templateParameterReadPermission` | Controls ability to read parameters |
+| `templateStepReadPermission` | Controls ability to read steps |
+| `templateDryRunPermission` | Controls permission to submit inline dry-run templates |
 
-Ví dụ policy khái niệm: developer được đọc task do mình tạo, còn Platform Admin được đọc tất cả task. Permission `taskReadPermission` có thể trả conditional decision sử dụng rule `isTaskOwner`; `taskCancelPermission` được đánh giá riêng. Điều này giúp người có quyền xem không nhất thiết có quyền hủy.
+Conceptual policy example: developers can read tasks they created, while Platform Admins can read all tasks. `taskReadPermission` can return a conditional decision using the `isTaskOwner` rule; `taskCancelPermission` is evaluated independently. That ensures someone granted read access does not automatically gain cancellation rights.
 
-Task log/event APIs bao gồm stream và snapshot của task events. Nếu cho phép đọc task bất kỳ, người dùng có thể tiếp cận dữ liệu output/log của các workflow khác. Không cấp `taskReadPermission` rộng chỉ để giao diện task list hoạt động thuận tiện.
+Task log/event APIs include both event streams and snapshots. Allowing users to read arbitrary tasks exposes outputs and logs from other people's workflows. Never grant `taskReadPermission` broadly merely to make the task list UI convenient.
 
-### Giới hạn action và input
+### Restricting Actions and Inputs
 
-`actionExecutePermission` có thể được dùng để giới hạn action ID. Policy có thể từ chối một action cụ thể hoặc giới hạn input theo property. Ví dụ, một người không được gọi action xóa repository hoặc không được truyền một giá trị nhạy cảm vào action debug.
+`actionExecutePermission` can restrict action IDs. Policies can deny specific actions or constrain inputs by property. For instance, a user might be blocked from calling a repository-deletion action or prevented from passing sensitive values into a debug action.
 
-Quyền gọi action của Scaffolder bổ sung cho authorization của hệ thống đích. Action có thể được phép chạy trong Backstage nhưng API GitHub, Kubernetes hoặc cloud vẫn phải xác thực credential và quyền tương ứng.
+Scaffolder action execution permissions complement target-system authorization. An action may be permitted to run in Backstage, yet the GitHub, Kubernetes, or cloud API must still authenticate credentials and enforce its own authorization.
 
-## 7. Phân biệt task logs với audit events
+## 7. Distinguishing Task Logs from Audit Events
 
-Scaffolder backend phát audit events cho các hoạt động chính. Một số nhóm sự kiện:
+The Scaffolder backend emits audit events for key operations. Major event groups include:
 
-| Event | Ghi nhận |
+| Event | What is recorded |
 | --- | --- |
-| `template-parameter-schema` | Lấy parameter schema của template |
-| `action-fetch` | Lấy danh sách action đã cài |
-| `task` + `create` | Tạo task |
-| `task` + `list` / `get` | Đọc danh sách hoặc chi tiết task |
-| `task` + `cancel` | Hủy task |
-| `task` + `retry` | Retry task lỗi |
-| `task` + `stream` / `events` | Truy cập task log stream hoặc snapshot |
-| `task` + `dry-run` | Tạo dry-run task |
-| `task` + `execute` | Bắt đầu/kết thúc thực thi task thật |
+| `template-parameter-schema` | Fetching a template's parameter schema |
+| `action-fetch` | Fetching the list of installed actions |
+| `task` + `create` | Creating a task |
+| `task` + `list` / `get` | Listing tasks or reading task details |
+| `task` + `cancel` | Canceling a task |
+| `task` + `retry` | Retrying a failed task |
+| `task` + `stream` / `events` | Accessing the task log stream or snapshot |
+| `task` + `dry-run` | Creating a dry-run task |
+| `task` + `execute` | Starting/completing real task execution |
 
-Audit events là dấu vết của hoạt động, không phải nơi lưu raw input/output để debug. Với dry run, audit metadata có `isDryLog: true`; event `execute` không phát sinh cho dry run.
+Audit events provide an activity trail, not a store of raw inputs/outputs for debugging. For dry runs, audit metadata carries `isDryLog: true`; the `execute` event is not emitted for dry runs.
 
-Audit event cho biết request được gửi ở chế độ dry-run; nó không tự ngăn custom action gọi hệ thống ngoài. Action cần khai báo `supportsDryRun: true` và kiểm tra `ctx.isDryRun` trước khi tạo tài nguyên hoặc thực hiện side effect.
+An audit event records that a request was sent in dry-run mode; it does not automatically prevent a custom action from calling external systems. Actions must declare `supportsDryRun: true` and inspect `ctx.isDryRun` before creating resources or executing side effects.
 
-Kết hợp audit events với task logs để trả lời hai câu hỏi khác nhau:
+Combine audit events with task logs to answer two different questions:
 
-- **Ai đã làm gì?** Dùng audit trail và identity.
-- **Action đã xử lý ra sao?** Dùng task events cùng backend logs đã được làm sạch.
+- **Who did what?** Use the audit trail and identity records.
+- **How did the action behave?** Use task events alongside scrubbed backend logs.
 
-Đặt retention và quyền truy cập theo chính sách tổ chức. Không ghi lại credential vào audit metadata để tăng khả năng truy vết.
+Set retention and access controls per organizational policy. Never write credentials into audit metadata in an attempt to improve traceability.
 
-## 8. Trả kết quả bằng ctx.output
+## 8. Returning Results with ctx.output
 
-`ctx.output` đặt giá trị đầu ra cho action. Những giá trị này được kiểm tra theo `schema.output`, có thể được các step sau tham chiếu và được dùng trong phần output của Template.
+`ctx.output` sets output values for an action. These values are checked against `schema.output`, can be referenced by subsequent steps, and can be surfaced in the Template's `output` section.
 
-Ví dụ:
+Example:
 
 ```ts
 schema: {
@@ -369,7 +369,7 @@ async handler(ctx) {
 }
 ```
 
-Trong Template, step sau có thể dùng:
+In the Template, a subsequent step can consume them:
 
 ```yaml
 steps:
@@ -383,7 +383,7 @@ steps:
       deploymentId: ${{ steps.deploy.output.deploymentId }}
 ```
 
-Phần `spec.output` có thể hiển thị liên kết hoặc nội dung cho người dùng:
+The `spec.output` section can display links or text to the user:
 
 ```yaml
 output:
@@ -392,64 +392,64 @@ output:
       url: ${{ steps.deploy.output.dashboardUrl }}
 ```
 
-Chỉ công bố URL đã được chuẩn hóa và không chứa token trong query string. Không đưa token, mật khẩu hoặc dữ liệu nội bộ vào `ctx.output`, vì output có thể được lưu trong task result và hiển thị cho người có quyền đọc task.
+Only publish normalized URLs that contain no tokens in query strings. Never pass tokens, passwords, or internal data into `ctx.output`, because outputs can be persisted in task results and shown to anyone authorized to read the task.
 
-### Output nên là metadata, không phải bản sao response
+### Outputs Should Be Metadata, Not Response Copies
 
-| Kết quả | Cách trả về |
+| Result | How to return |
 | --- | --- |
-| ID của resource | `ctx.output('resourceId', id)` |
-| URL giao diện | `ctx.output('resourceUrl', safeUrl)` |
-| Trạng thái đã chuẩn hóa | `ctx.output('status', 'created')` |
-| Raw API response | Không trả nguyên object; chỉ chọn trường cần thiết |
-| Credential hoặc header | Không bao giờ trả về |
-| Dữ liệu người dùng không cần cho bước sau | Không đưa vào output |
+| Resource ID | `ctx.output('resourceId', id)` |
+| UI URL | `ctx.output('resourceUrl', safeUrl)` |
+| Normalized status | `ctx.output('status', 'created')` |
+| Raw API response | Never return the full object; pick only required fields |
+| Credentials or headers | Never return |
+| User data unneeded by downstream steps | Omit from outputs |
 
-## 9. Xử lý lỗi mà không tiết lộ dữ liệu nhạy cảm
+## 9. Handling Errors Without Exposing Sensitive Data
 
-Thông báo lỗi cần đủ rõ để người dùng biết hành động thất bại và bước tiếp theo, nhưng không được chứa token, payload nội bộ hoặc stack trace.
+Error messages must be clear enough for users to see what failed and what to do next, without exposing tokens, internal payloads, or stack traces.
 
-Phân loại lỗi trước khi trả về:
+Classify errors before returning them:
 
-| Nhóm lỗi | Nội dung phù hợp cho người dùng | Thông tin vận hành có thể ghi |
+| Error category | User-appropriate message | Operational info safe to log |
 | --- | --- | --- |
-| Input không hợp lệ | Tên hoặc cấu hình chưa đúng | Mã validation và field liên quan |
-| Không đủ quyền | Tài khoản không có quyền thực hiện thao tác | Permission code, hệ thống đích, request ID |
-| Resource đã tồn tại | Tài nguyên trùng hoặc không thể tạo | Resource ID nếu được phép ghi |
-| Rate limit | Hệ thống tạm thời giới hạn yêu cầu | HTTP status, retry-after |
-| Upstream unavailable | Hệ thống đích chưa phản hồi | Provider code, thời gian, correlation ID |
-| Unexpected error | Không thể hoàn tất thao tác; liên hệ Platform với task ID | Error class và safe failure code |
+| Invalid input | Name or configuration is invalid | Validation code and affected field |
+| Insufficient permissions | Account lacks permission for this operation | Permission code, target system, request ID |
+| Resource already exists | Duplicate resource or cannot be created | Resource ID if safe to log |
+| Rate limit | System is temporarily rate-limiting requests | HTTP status, `retry-after` |
+| Upstream unavailable | Target system did not respond | Provider code, duration, correlation ID |
+| Unexpected error | Unable to complete operation; contact Platform with task ID | Error class and safe failure code |
 
-Không đưa các thông tin sau vào message trả về cho người dùng:
+Never include the following in user-facing error messages:
 
-- Stack trace.
-- Raw response body từ provider.
-- Request headers hoặc authorization context.
-- SQL query chứa dữ liệu người dùng.
-- Đường dẫn file nội bộ hoặc secret mount path.
-- Token, password hoặc URL có credential.
+- Stack traces.
+- Raw response bodies from providers.
+- Request headers or authorization context.
+- SQL queries containing user data.
+- Internal file paths or secret mount paths.
+- Tokens, passwords, or URLs containing credentials.
 
-Nếu cần hỗ trợ điều tra, trả một mã yêu cầu an toàn để đội vận hành tìm log tương ứng. Tránh trả nguyên `error.message` khi lỗi có thể đến từ thư viện bên ngoài và chứa dữ liệu nhạy cảm.
+To aid troubleshooting, return a safe request identifier so operations can locate corresponding logs. Avoid surfacing raw `error.message` when errors originate from external libraries and might contain sensitive details.
 
-## 10. Task recovery, retry và tính idempotent
+## 10. Task Recovery, Retries, and Idempotency
 
-Scaffolder có thể phục hồi task sau khi worker restart hoặc crash nếu task recovery được bật. Khi task chạy lại, một action có thể được thực thi lại trong một số tình huống. Vì vậy, action tạo tài nguyên ngoài cần thiết kế idempotent.
+Scaffolder can recover tasks after a worker restart or crash if task recovery is enabled. When a task resumes, an action may be re-executed in certain situations. Therefore, actions creating external resources must be designed to be idempotent.
 
-Ví dụ, action tạo namespace có thể:
+For example, a namespace-creation action can:
 
-1. Dùng một idempotency key ổn định theo task và operation.
-2. Kiểm tra tài nguyên đã tồn tại trước khi tạo.
-3. Dùng API hỗ trợ request idempotency nếu có.
-4. Chỉ công bố output sau khi đã xác định kết quả.
-5. Không log idempotency key nếu nó có thể được dùng như credential.
+1. Use a stable idempotency key derived from task and operation.
+2. Check whether the resource already exists before creating it.
+3. Use an API supporting request idempotency if available.
+4. Emit outputs only after the outcome is confirmed.
+5. Avoid logging the idempotency key if it could act like a credential.
 
-`ctx.checkpoint` có thể lưu kết quả của một thao tác đã thành công để khi task recovery, callback không chạy lại và kết quả đã lưu được trả về. Checkpoint key phải duy nhất trong phạm vi task; nếu thay đổi cấu trúc giá trị trả về, hãy đổi key/version để tránh đọc lại cache cũ không tương thích.
+`ctx.checkpoint` can save the result of a completed operation so during task recovery the callback is skipped and the stored result is returned. Checkpoint keys must be unique within the task scope; if you change the structure of the returned value, change the key/version to avoid reading incompatible cached data.
 
-Task recovery giữ secret tới khi task kết thúc ở trạng thái terminal khi tính năng này được bật. Hãy xác định thời hạn lưu trữ task và workspace, quyền đọc task, và quy trình xóa dữ liệu theo chính sách tổ chức.
+Task recovery retains secrets until the task reaches a terminal state when this feature is enabled. Define retention periods for tasks and workspaces, task read permissions, and data purge procedures in line with organizational policy.
 
-## 11. Ví dụ hoàn chỉnh: action tạo deployment có log và output an toàn
+## 11. Complete Example: Deployment Action with Safe Logging and Output
 
-Ví dụ sau tập trung vào cách quản lý log, secret và output. `deploymentClient` và `classifyError` là dependency/hàm nội bộ của module, không phải API Backstage có sẵn.
+The following example focuses on managing logs, secrets, and outputs. `deploymentClient` and `classifyError` are internal module dependencies/helpers, not built-in Backstage APIs.
 
 ```ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -539,7 +539,7 @@ export const createDeploymentAction = ({
   });
 ```
 
-Template có thể chuyển token qua secret context:
+A Template can pass the token via the secrets context:
 
 ```yaml
 parameters:
@@ -576,108 +576,108 @@ output:
       url: ${{ steps.deploy.output.dashboardUrl }}
 ```
 
-Ví dụ này ghi log tên service, môi trường, deployment ID và request ID. Token chỉ được chuyển vào handler để gọi hệ thống đích; không được ghi log hoặc trả về output. Trong triển khai thực tế, dashboard URL cần được kiểm tra host/protocol và loại bỏ query string chứa credential nếu provider trả URL có thông tin nhạy cảm.
+This example logs the service name, environment, deployment ID, and request ID. The token is passed into the handler solely to call the target system; it is never logged or returned in outputs. In real deployments, the dashboard URL should have its host/protocol validated and any credential-bearing query strings stripped if the provider might return sensitive URLs.
 
-## 12. Kiểm thử log, secret và output
+## 12. Testing Logs, Secrets, and Outputs
 
-Không chỉ kiểm tra action chạy thành công. Hãy xác nhận thông tin nhạy cảm không xuất hiện trong bất kỳ bề mặt nào mà người dùng hoặc operator có thể đọc.
+Do not just verify that the action succeeds. Confirm that sensitive data never appears on any surface readable by users or operators.
 
-### Checklist kiểm thử
+### Testing Checklist
 
-- [ ] Input schema từ chối tên hoặc environment không hợp lệ.
-- [ ] Secret field hiển thị dạng bảo vệ trong biểu mẫu.
-- [ ] Template truy cập secret qua `secrets.*`, không qua `parameters.*`.
-- [ ] Backend action nhận được secret và gọi được hệ thống đích.
-- [ ] Secret không xuất hiện trong review step, task logs, backend logs, audit metadata hoặc output.
-- [ ] Action không log toàn bộ `ctx.input`.
-- [ ] Log success có resource ID/request ID nhưng không có credential.
-- [ ] Log failure chỉ chứa failure code đã chuẩn hóa.
-- [ ] Output schema chỉ có các trường cần cho step sau hoặc người dùng.
-- [ ] Task output không chứa raw API response hoặc URL có credential.
-- [ ] User không có `taskReadPermission` không thể đọc task logs.
-- [ ] User không có quyền đọc secret-tagged parameter/step không xem được chúng.
-- [ ] User không được phép thực thi action nhạy cảm bị policy từ chối.
-- [ ] Custom action khai báo `supportsDryRun: true` và kiểm tra `ctx.isDryRun` trước side effect; audit metadata đánh dấu dry-run.
-- [ ] Retry/recovery không tạo trùng tài nguyên ngoài.
+- [ ] Input schema rejects invalid names or environments.
+- [ ] Secret fields render in protected form inside the form UI.
+- [ ] Templates access secrets via `secrets.*`, not `parameters.*`.
+- [ ] Backend action receives the secret and successfully calls the target system.
+- [ ] Secrets do not appear in the review step, task logs, backend logs, audit metadata, or outputs.
+- [ ] Action does not log the full `ctx.input` object.
+- [ ] Success logs include resource ID/request ID without credentials.
+- [ ] Failure logs contain only normalized failure codes.
+- [ ] Output schema includes only fields needed by downstream steps or users.
+- [ ] Task outputs contain no raw API responses or URLs with credentials.
+- [ ] Users lacking `taskReadPermission` cannot read task logs.
+- [ ] Users lacking permission to read secret-tagged parameters/steps cannot view them.
+- [ ] Users unauthorized to execute sensitive actions are denied by policy.
+- [ ] Custom action declares `supportsDryRun: true` and checks `ctx.isDryRun` before side effects; audit metadata marks dry-run.
+- [ ] Retries/recovery do not create duplicate external resources.
 
-### Ma trận test case
+### Test Case Matrix
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| LOG-01 | Action chạy thành công | Có log bắt đầu/kết thúc và resource ID |
-| LOG-02 | Token là secret parameter | Token được mask và không hiện trong REST review |
-| LOG-03 | Handler nhận lỗi chứa token trong message | Log chỉ ghi failure code an toàn |
-| LOG-04 | Action gọi `ctx.output` với resource URL | URL được hiển thị và dùng được ở step sau |
-| LOG-05 | Action cố đưa token vào output | Schema/thiết kế kiểm thử phát hiện và loại bỏ |
-| LOG-06 | Người khác đọc task của user | Policy giới hạn theo task owner |
-| LOG-07 | Người khác đọc step gắn tag `secret` | Policy không cho xem step |
-| LOG-08 | User gọi action bị hạn chế | `actionExecutePermission` từ chối |
-| LOG-09 | Task bị retry sau lỗi tạm thời | Không tạo resource trùng |
-| LOG-10 | Task chạy dry run | Không có side effect và audit event mang cờ dry-run |
-| LOG-11 | Logger ở mức `info` | Debug details không xuất hiện trong production logs |
-| LOG-12 | Dashboard URL chứa query credential | Output URL được làm sạch hoặc không công bố |
+| LOG-01 | Action succeeds | Start/finish logs and resource ID present |
+| LOG-02 | Token is a secret parameter | Token is masked and absent from REST review |
+| LOG-03 | Handler catches error containing token in message | Logs record only safe failure code |
+| LOG-04 | Action calls `ctx.output` with resource URL | URL is displayed and usable in subsequent steps |
+| LOG-05 | Action attempts to put token in output | Schema/test design catches and removes it |
+| LOG-06 | Another user reads a user's task | Policy restricts access by task owner |
+| LOG-07 | Another user reads a `secret`-tagged step | Policy hides the step |
+| LOG-08 | User invokes a restricted action | `actionExecutePermission` denies |
+| LOG-09 | Task retries after transient error | No duplicate resource created |
+| LOG-10 | Task runs as dry run | No side effects and audit event carries dry-run flag |
+| LOG-11 | Logger set to `info` | Debug details absent from production logs |
+| LOG-12 | Dashboard URL contains query credentials | Output URL sanitized or withheld |
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Rủi ro | Cách sửa |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| Log toàn bộ `ctx.input` | Có thể lộ secret và dữ liệu người dùng | Chọn trường an toàn và log theo cấu trúc |
-| Dùng password widget cũ | Giá trị không được bảo vệ như Secret field | Dùng `ui:field: Secret` |
-| Truy cập secret qua `parameters.*` | Không đúng context, có thể lộ giá trị | Dùng `secrets.*` hoặc `environment.secrets.*` |
-| Đưa token vào `ctx.output` | Token có thể xuất hiện trong task result | Chỉ trả ID, URL sạch và trạng thái |
-| Trả raw exception | Tiết lộ provider, endpoint hoặc response nội bộ | Chuẩn hóa mã lỗi và thông báo |
-| Gắn tag `secret` nhưng không có policy | Tag không tự ẩn parameter/step | Xử lý permission read trong policy |
-| Cấp quyền đọc mọi task cho tất cả | Người dùng có thể xem log/output của workflow khác | Giới hạn `taskReadPermission` theo owner/role |
-| Dùng một quyền cho đọc và hủy task | Quyền vượt quá nhu cầu | Tách `taskReadPermission` và `taskCancelPermission` |
-| Chỉ kiểm tra quyền ở frontend | API vẫn có thể bị gọi trực tiếp | Enforce permission ở backend |
-| Action không idempotent | Retry có thể tạo tài nguyên trùng | Dùng idempotency key hoặc checkpoint |
-| Ghi raw payload vào audit event | Tạo thêm bản sao dữ liệu nhạy cảm | Audit metadata chỉ chứa thông tin tối thiểu |
+| Logging the entire `ctx.input` | Can expose secrets and user data | Pick safe fields and log structured metadata |
+| Using legacy password widget | Value lacks `Secret` field protections | Use `ui:field: Secret` |
+| Accessing secrets via `parameters.*` | Wrong context; may leak values | Use `secrets.*` or `environment.secrets.*` |
+| Placing tokens in `ctx.output` | Tokens may surface in task results | Return only IDs, clean URLs, and statuses |
+| Returning raw exceptions | Exposes providers, endpoints, or internal responses | Normalize error codes and messages |
+| Adding `secret` tag without policy | Tag alone does not hide parameters/steps | Handle read permissions in policy |
+| Granting everyone read access to all tasks | Users can view logs/outputs of other workflows | Scope `taskReadPermission` by owner/role |
+| Using one permission for reading and canceling tasks | Over-privileged access | Separate `taskReadPermission` and `taskCancelPermission` |
+| Checking permissions only on the frontend | APIs can still be invoked directly | Enforce permissions on the backend |
+| Non-idempotent actions | Retries can create duplicate resources | Use idempotency keys or checkpoints |
+| Writing raw payloads to audit events | Creates extra copies of sensitive data | Audit metadata should record minimal details |
 
-## 14. Bài thực hành
+## 14. Hands-on Exercise
 
-**Bối cảnh:** nhóm Platform có custom action `acme:deployment:create` để triển khai service lên Kubernetes. Action nhận service name, environment và token; sau khi deploy cần trả về deployment ID cùng dashboard URL.
+**Context:** The Platform team has a custom action `acme:deployment:create` to deploy services to Kubernetes. The action takes a service name, environment, and token; after deploying, it must return the deployment ID and dashboard URL.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Khai báo `schema.input` và `schema.output` bằng Zod.
-2. Dùng `ui:field: Secret` cho token và tham chiếu bằng `secrets.deploymentToken`.
-3. Ghi log bắt đầu/kết thúc và lỗi bằng `ctx.logger`, chỉ sử dụng trường không nhạy cảm.
-4. Không log toàn bộ input, HTTP headers, raw response hoặc stack trace.
-5. Trả deployment ID, dashboard URL đã làm sạch và request ID bằng `ctx.output`.
-6. Thêm `spec.output.links` để người dùng mở dashboard.
-7. Đánh dấu một parameter/step nhạy cảm bằng `backstage:permissions.tags` và cấu hình policy tương ứng.
-8. Giới hạn `taskReadPermission` để developer chỉ đọc task do mình tạo; Platform Admin có thể đọc tất cả.
-9. Kiểm soát `actionExecutePermission` cho production deployment.
-10. Kiểm thử retry/recovery để bảo đảm không tạo deployment trùng.
-11. Bật dry-run support cho action và xác nhận nhánh `ctx.isDryRun` không gọi API tạo deployment.
+1. Declare `schema.input` and `schema.output` using Zod.
+2. Use `ui:field: Secret` for the token and reference it via `secrets.deploymentToken`.
+3. Log start, completion, and errors via `ctx.logger` using only non-sensitive fields.
+4. Never log full inputs, HTTP headers, raw responses, or stack traces.
+5. Return the deployment ID, sanitized dashboard URL, and request ID via `ctx.output`.
+6. Add `spec.output.links` so users can open the dashboard.
+7. Tag a sensitive parameter/step with `backstage:permissions.tags` and configure the corresponding policy.
+8. Restrict `taskReadPermission` so developers read only their own tasks while Platform Admins read all tasks.
+9. Enforce `actionExecutePermission` for production deployments.
+10. Test retries/recovery to verify no duplicate deployments are created.
+11. Enable dry-run support for the action and verify the `ctx.isDryRun` branch does not call the deployment creation API.
 
-**Tiêu chí hoàn thành:** secret chỉ đến backend action; logs và task output không chứa credential; output có schema và chỉ gồm dữ liệu cần thiết; policy giới hạn task/step/action; lỗi được chuẩn hóa; retry không tạo side effect trùng.
+**Completion criteria:** Secrets reach only the backend action; logs and task outputs contain no credentials; outputs have a schema containing only needed data; policies restrict tasks/steps/actions; errors are normalized; retries produce no duplicate side effects.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Backend logs, task events và audit events khác nhau ở mục đích nào?
-2. Vì sao không nên log toàn bộ `ctx.input`?
-3. `ui:field: Secret` thay đổi cách tham chiếu parameter như thế nào?
-4. Secret trong `defaultEnvironment` được truy cập bằng context nào?
-5. Tag `secret` trong `backstage:permissions` có tự ẩn parameter hoặc step không?
-6. `taskReadPermission` bảo vệ dữ liệu nào?
-7. Vì sao quyền đọc task và quyền hủy task phải được tách riêng?
-8. `ctx.output` nên trả dữ liệu nào và cần tránh dữ liệu nào?
-9. Audit event `dry-run` khác event `execute` như thế nào?
-10. Vì sao custom action cần idempotent khi bật task recovery?
+1. How do backend logs, task events, and audit events differ in purpose?
+2. Why should you never log the entire `ctx.input`?
+3. How does `ui:field: Secret` change how a parameter is referenced?
+4. Which context accesses secrets configured in `defaultEnvironment`?
+5. Does the `secret` tag in `backstage:permissions` automatically hide a parameter or step?
+6. What data does `taskReadPermission` protect?
+7. Why should task read permissions and task cancel permissions be separated?
+8. What data should `ctx.output` return and what should it avoid?
+9. How does a `dry-run` audit event differ from an `execute` event?
+10. Why must custom actions be idempotent when task recovery is enabled?
 
-**Gợi ý:** backend logger hỗ trợ vận hành; task events hiển thị tiến trình; audit events truy vết thao tác; Secret field dùng `secrets.*`; `defaultEnvironment` dùng `environment.secrets.*`; tag cần permission policy; taskRead cho phép đọc task/log; taskCancel là quyền riêng; output chỉ chứa metadata kết quả; dry-run được đánh dấu riêng; recovery có thể chạy lại action.
+**Hints:** backend logger aids operations; task events display progress; audit events trace operations; `Secret` fields use `secrets.*`; `defaultEnvironment` uses `environment.secrets.*`; tags require a permission policy; `taskRead` governs reading tasks/logs; `taskCancel` is a separate permission; outputs hold only result metadata; dry-run is flagged separately; recovery can replay actions.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/) — `createTemplateAction`, input/output schema, context, logger và checkpoint.
-- [Backstage – Scaffolder Node Changelog](https://github.com/backstage/backstage/blob/master/plugins/scaffolder-node/CHANGELOG.md) — thay đổi context action và việc loại bỏ `logStream` cũ.
-- [Backstage – Writing Templates: Using Secrets](https://backstage.io/docs/features/software-templates/writing-templates/) — `ui:field: Secret`, `secrets.*` và secret masking.
-- [Backstage – Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/) — `defaultEnvironment`, secrets và task recovery.
-- [Backstage – Authorizing Scaffolder Tasks, Parameters, Steps, and Actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/) — task logs, secret tags, action execution và permission policy.
-- [Backstage – Scaffolder Audit Events](https://backstage.io/docs/features/software-templates/audit-events/) — event schema và thao tác task được audit.
-- [Backstage – Logger Service](https://backstage.io/docs/backend-system/core-services/logger/) — plugin logger và cách ghi log backend.
-- [Backstage – Writing Tests for Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/) — kiểm thử custom action.
-- [Backstage – Dry Run Testing](https://backstage.io/docs/features/software-templates/dry-run-testing/) — kiểm thử action ở chế độ dry run.
+- [Backstage – Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/) — `createTemplateAction`, input/output schemas, context, logger, and checkpoints.
+- [Backstage – Scaffolder Node Changelog](https://github.com/backstage/backstage/blob/master/plugins/scaffolder-node/CHANGELOG.md) — action context changes and removal of legacy `logStream`.
+- [Backstage – Writing Templates: Using Secrets](https://backstage.io/docs/features/software-templates/writing-templates/) — `ui:field: Secret`, `secrets.*`, and secret masking.
+- [Backstage – Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/) — `defaultEnvironment`, secrets, and task recovery.
+- [Backstage – Authorizing Scaffolder Tasks, Parameters, Steps, and Actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/) — task logs, secret tags, action execution, and permission policies.
+- [Backstage – Scaffolder Audit Events](https://backstage.io/docs/features/software-templates/audit-events/) — event schema and audited task operations.
+- [Backstage – Logger Service](https://backstage.io/docs/backend-system/core-services/logger/) — plugin logger and backend logging practices.
+- [Backstage – Writing Tests for Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/) — testing custom actions.
+- [Backstage – Dry Run Testing](https://backstage.io/docs/features/software-templates/dry-run-testing/) — testing actions in dry-run mode.
 
-Ví dụ trong bài là khung thiết kế. Permission exports, API alpha, task recovery và cơ chế log có thể thay đổi theo phiên bản Backstage; hãy đối chiếu tài liệu đúng release và kiểm thử trên môi trường tương ứng trước khi triển khai.
+The examples in this lesson are design blueprints. Permission exports, alpha APIs, task recovery, and logging mechanisms may vary by Backstage version; consult the documentation for your exact release and test in the corresponding environment before deploying.

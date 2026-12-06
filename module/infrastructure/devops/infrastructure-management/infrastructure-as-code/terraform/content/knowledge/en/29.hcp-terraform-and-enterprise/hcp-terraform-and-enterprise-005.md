@@ -1,73 +1,73 @@
-# Thiết lập variables, variable sets và quyền truy cập theo nhóm
+# Configuring Variables, Variable Sets, and Team-Based Access Control
 
-HCP Terraform và Terraform Enterprise cung cấp nơi tập trung để quản lý giá trị đầu vào, thông tin môi trường và quyền của người vận hành. Thay vì để từng workspace tự lưu mọi giá trị, nhóm có thể tổ chức variables theo phạm vi, gom các giá trị dùng chung vào variable sets và cấp quyền thông qua team. Cách tổ chức này giúp giảm cấu hình lặp lại, giới hạn người được xem hoặc thay đổi dữ liệu nhạy cảm và tạo ranh giới trách nhiệm giữa nhóm nền tảng với nhóm ứng dụng.
+HCP Terraform and Terraform Enterprise provide a central place to manage input values, environment details, and operator permissions. Rather than storing every value independently in each workspace, teams can organize variables by scope, group shared values into variable sets, and assign permissions through teams. This structure reduces configuration duplication, restricts who can view or modify sensitive data, and establishes clear boundaries of responsibility between platform teams and application teams.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, HCP Terraform và Enterprise là nền tảng điều phối remote runs, state và quyền truy cập. Bài học này tập trung vào workspace variables, variable sets, phạm vi áp dụng, cách phân biệt Terraform variables với environment variables, quản lý giá trị nhạy cảm và thiết kế team access theo nguyên tắc least privilege.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, HCP Terraform and Enterprise serve as the platform orchestrating remote runs, state, and access control. This lesson focuses on workspace variables, variable sets, scopes of application, distinguishing Terraform variables from environment variables, managing sensitive values, and designing team access following the least-privilege principle.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt Terraform variables và environment variables trong HCP Terraform.
-- Thiết lập workspace variables cho một môi trường cụ thể.
-- Tạo variable sets để chia sẻ cấu hình giữa nhiều workspace.
-- Chọn phạm vi global, project hoặc workspace phù hợp.
-- Hiểu cách xử lý xung đột và precedence giữa các nguồn biến.
-- Đánh dấu và bảo vệ giá trị nhạy cảm.
-- Cấp quyền theo team ở cấp tổ chức và workspace.
-- Phân biệt quyền quản lý variable sets với quyền chạy plan/apply.
-- Thiết kế mô hình team, workspace và variable set theo least privilege.
-- Kiểm soát thay đổi, audit và rotation cho variables/credentials.
+- Distinguish Terraform variables from environment variables in HCP Terraform.
+- Configure workspace variables for a specific environment.
+- Create variable sets to share configuration across multiple workspaces.
+- Choose an appropriate global, project, or workspace scope.
+- Understand conflict resolution and precedence across variable sources.
+- Mark and protect sensitive values.
+- Grant team-based permissions at the organization and workspace levels.
+- Distinguish permission to manage variable sets from permission to run plan/apply.
+- Design a team, workspace, and variable set model following least privilege.
+- Control changes, auditing, and rotation for variables/credentials.
 
-## 1. Workspace là đơn vị quản lý cấu hình và quyền
+## 1. Workspaces as units of configuration and permissions
 
-Trong HCP Terraform, workspace đại diện cho một phạm vi quản lý hạ tầng. Workspace có state riêng, cấu hình chạy riêng và có thể có variables, execution settings, VCS connection, policy và quyền truy cập riêng.
+In HCP Terraform, a workspace represents a scope of infrastructure management. A workspace has its own state, run configuration, and can have its own variables, execution settings, VCS connection, policies, and access permissions.
 
-Ví dụ một tổ chức có thể tạo các workspace:
+For example, an organization might create these workspaces:
 
-| Workspace | Mục đích | Dữ liệu đầu vào thường gặp |
+| Workspace | Purpose | Typical input data |
 | --- | --- | --- |
-| `network-development` | Mạng cho môi trường phát triển | Region, CIDR, account development |
-| `network-production` | Mạng production | Region, CIDR, account production, role triển khai |
-| `application-staging` | Ứng dụng staging | Image tag, instance size, endpoint staging |
-| `application-production` | Ứng dụng production | Image tag đã duyệt, sizing production, role production |
+| `network-development` | Networking for development environment | Region, CIDR, development account |
+| `network-production` | Production networking | Region, CIDR, production account, deployment role |
+| `application-staging` | Staging application | Image tag, instance size, staging endpoint |
+| `application-production` | Production application | Approved image tag, production sizing, production role |
 
-Workspace là nơi run được thực thi và state được quản lý. Việc một user có quyền truy cập workspace không đồng nghĩa user đó có quyền quản trị toàn bộ tổ chức hoặc mọi workspace khác.
+A workspace is where runs execute and state is managed. Granting a user access to a workspace does not mean that user has administrative rights across the whole organization or all other workspaces.
 
-HCP Terraform có thể nhóm workspace vào project để quản lý cấu trúc và phạm vi áp dụng một số thiết lập. Project giúp tổ chức workspace theo service, team hoặc môi trường; nó không tự thay thế chính sách quyền của organization và workspace.
+HCP Terraform can group workspaces into projects to manage structure and the scope of certain settings. Projects help organize workspaces by service, team, or environment; they do not replace organization and workspace permission policies.
 
-## 2. Hai loại variables trong HCP Terraform
+## 2. Two types of variables in HCP Terraform
 
-HCP Terraform phân biệt hai nhóm biến chính:
+HCP Terraform distinguishes two primary variable categories:
 
-| Loại | Mục đích | Ví dụ |
+| Category | Purpose | Examples |
 | --- | --- | --- |
-| Terraform variable | Cấp giá trị cho `variable` block trong HCL | `environment`, `instance_type`, `network_cidr` |
-| Environment variable | Đặt biến môi trường cho tiến trình Terraform/provider | `AWS_REGION`, `ARM_SUBSCRIPTION_ID`, `TF_LOG` |
+| Terraform variable | Supplies values for `variable` blocks in HCL | `environment`, `instance_type`, `network_cidr` |
+| Environment variable | Sets environment variables for the Terraform/provider process | `AWS_REGION`, `ARM_SUBSCRIPTION_ID`, `TF_LOG` |
 
-Terraform variable phải khớp tên biến được khai báo trong cấu hình:
+A Terraform variable must match the variable name declared in the configuration:
 
 ```hcl
 variable "environment" {
   type        = string
-  description = "Tên môi trường triển khai"
+  description = "Deployment environment name"
 }
 
 variable "instance_type" {
   type        = string
-  description = "Loại instance cho workload"
+  description = "Instance type for the workload"
 }
 ```
 
-Trong workspace, có thể tạo Terraform variables với key `environment` và `instance_type`. Terraform nhận các giá trị này như input của root module.
+In the workspace, you can create Terraform variables with keys `environment` and `instance_type`. Terraform receives these values as root module inputs.
 
-Environment variables được truyền vào process chạy Terraform hoặc provider. Ví dụ, `AWS_REGION` có thể ảnh hưởng đến AWS provider hoặc SDK nếu cấu hình không ghi region trực tiếp. `TF_LOG` điều khiển mức logging của Terraform; bật debug log trong môi trường thật có thể làm lộ thông tin nhạy cảm, vì vậy chỉ bật có kiểm soát.
+Environment variables are passed to the process running Terraform or the provider. For instance, `AWS_REGION` can influence the AWS provider or SDK if the configuration does not specify region directly. `TF_LOG` controls Terraform's logging verbosity; enabling debug logs in real environments can expose sensitive data, so enable it only under strict control.
 
-Không nhầm tên hai loại biến. Nếu tạo `environment` ở category Environment variable, Terraform sẽ không tự coi nó là input `var.environment`. Để đưa giá trị vào Terraform variable qua môi trường, dùng quy ước `TF_VAR_environment`.
+Do not confuse the names of the two categories. Creating `environment` under the Environment variable category will not make Terraform treat it as `var.environment`. To pass a value to a Terraform variable via the environment, use the `TF_VAR_environment` convention.
 
-## 3. Terraform variables và environment variables trong HCL
+## 3. Terraform variables and environment variables in HCL
 
-Ví dụ khai báo input:
+Example input declarations:
 
 ```hcl
 variable "environment" {
@@ -79,7 +79,7 @@ variable "allowed_regions" {
 }
 ```
 
-Terraform variables được tham chiếu bằng `var`:
+Terraform variables are referenced via `var`:
 
 ```hcl
 locals {
@@ -88,7 +88,7 @@ locals {
 }
 ```
 
-Environment variables không được tham chiếu trực tiếp bằng `var`. Chúng được đọc bởi Terraform CLI, provider, SDK hoặc script theo tên môi trường. Ví dụ:
+Environment variables are not referenced directly via `var`. They are read by Terraform CLI, providers, SDKs, or scripts by environment variable name. For example:
 
 ```powershell
 $env:TF_VAR_environment = "staging"
@@ -98,110 +98,110 @@ Remove-Item Env:TF_VAR_environment
 Remove-Item Env:AWS_REGION
 ```
 
-Ví dụ này minh họa cách local runner nhận giá trị. Với HCP Terraform remote execution, variables được cấu hình trong workspace hoặc variable set và được cung cấp cho run theo category tương ứng.
+This example illustrates how a local runner receives values. With HCP Terraform remote execution, variables are configured in the workspace or variable set and injected into runs according to their category.
 
-## 4. Workspace variables dùng cho cấu hình riêng
+## 4. Workspace variables for dedicated configuration
 
-Workspace variables phù hợp với giá trị chỉ áp dụng cho một workspace, chẳng hạn:
+Workspace variables fit values that apply only to a single workspace, such as:
 
-- CIDR riêng của một môi trường.
-- Số lượng instance cho workload cụ thể.
-- Feature flag chỉ bật trong staging.
-- Terraform input không được chia sẻ với workspace khác.
-- Environment variable cần cho một integration riêng.
+- A CIDR specific to one environment.
+- Instance count for a specific workload.
+- A feature flag enabled only in staging.
+- Terraform inputs not shared with other workspaces.
+- Environment variables needed for a specific integration.
 
-Ví dụ workspace `network-production` có thể có:
+For example, the `network-production` workspace might have:
 
-| Category | Key | Value minh họa | Sensitive |
+| Category | Key | Illustrative value | Sensitive |
 | --- | --- | --- | --- |
 | Terraform variable | `environment` | `production` | No |
 | Terraform variable | `network_cidr` | `10.40.0.0/16` | No |
 | Environment variable | `AWS_REGION` | `ap-southeast-1` | No |
-| Environment variable | `TFC_AWS_RUN_ROLE_ARN` | ARN của role triển khai | Theo chính sách |
+| Environment variable | `TFC_AWS_RUN_ROLE_ARN` | ARN of the deployment role | Per policy |
 
-Giá trị trong bảng là ví dụ cấu trúc. Không đưa credential thật vào tài liệu, ticket hoặc pull request.
+Values in the table are structural examples. Never put real credentials into documentation, tickets, or pull requests.
 
-Workspace variables giúp tránh phải commit `production.tfvars` có dữ liệu môi trường vào repository. Cấu hình HCL vẫn được version control; giá trị theo môi trường được quản lý tại nơi thực thi.
+Workspace variables avoid having to commit `production.tfvars` containing environment data into the repository. HCL configuration remains under version control; environment-specific values are managed where execution occurs.
 
-## 5. Variable set là gì?
+## 5. What is a variable set?
 
-Variable set là tập hợp các Terraform variables và/hoặc environment variables có thể áp dụng cho nhiều workspace. Thay vì sao chép cùng một giá trị vào từng workspace, người quản trị tạo một set và gán set đó vào phạm vi cần thiết.
+A variable set is a collection of Terraform variables and/or environment variables that can be applied across multiple workspaces. Instead of copying the same value into every workspace, administrators create one set and assign it to the required scope.
 
-Ví dụ variable set `aws-shared-nonsecret`:
+Example variable set `aws-shared-nonsecret`:
 
-| Category | Key | Value minh họa |
+| Category | Key | Illustrative value |
 | --- | --- | --- |
 | Environment variable | `AWS_REGION` | `ap-southeast-1` |
 | Terraform variable | `organization_name` | `example-platform` |
-| Terraform variable | `default_tags` | Map tag dùng chung |
+| Terraform variable | `default_tags` | Shared tag map |
 
-Variable set có thể chứa giá trị nhạy cảm như credential, nhưng một set có secret cần phạm vi áp dụng hẹp và quyền quản trị chặt chẽ. Không gom mọi giá trị production vào một set toàn tổ chức chỉ vì thuận tiện.
+A variable set can contain sensitive values such as credentials, though a set holding secrets requires a narrow scope and strict administrative permissions. Do not dump all production values into an organization-wide set just for convenience.
 
-Một variable set có thể được áp dụng theo các phạm vi mà phiên bản và cấu hình HCP Terraform/Terraform Enterprise hỗ trợ, thường gồm:
+A variable set can be applied across scopes supported by the HCP Terraform/Terraform Enterprise version and configuration, typically including:
 
-- Toàn organization (global).
-- Một project hoặc nhóm workspace thuộc project.
-- Một tập workspace được chọn.
+- Organization-wide (global).
+- A project or group of workspaces belonging to a project.
+- A selected set of workspaces.
 
-Phạm vi càng rộng thì tác động của một thay đổi hoặc rò rỉ càng lớn. Hãy chọn phạm vi nhỏ nhất đáp ứng nhu cầu dùng chung.
+The wider the scope, the larger the blast radius of a change or leak. Choose the smallest scope that satisfies the sharing need.
 
-## 6. Chọn phạm vi variable set
+## 6. Choosing the variable set scope
 
-Ví dụ cách phân chia:
+Example breakdown:
 
-| Variable set | Phạm vi | Nội dung phù hợp |
+| Variable set | Scope | Suitable contents |
 | --- | --- | --- |
-| `org-baseline` | Global | Tag mặc định, tên tổ chức, endpoint không bí mật |
-| `aws-development` | Project development | Region và cấu hình chung cho development |
-| `aws-production-identity` | Workspace production được chọn | Thông tin định danh/role dành riêng cho production |
-| `application-observability` | Project ứng dụng | Endpoint và cấu hình tích hợp monitoring |
+| `org-baseline` | Global | Default tags, organization name, non-secret endpoints |
+| `aws-development` | Development project | Region and shared settings for development |
+| `aws-production-identity` | Selected production workspaces | Identity/role information dedicated to production |
+| `application-observability` | Application project | Monitoring integration endpoints and settings |
 
-Không nên đặt secret production trong global variable set nếu các workspace development hoặc sandbox không cần truy cập. Một workspace được gán set có thể nhận các giá trị trong set đó khi run; việc áp dụng rộng sẽ mở rộng bề mặt truy cập dữ liệu.
+Do not place production secrets in a global variable set if development or sandbox workspaces do not need access. Any workspace assigned to a set can receive the values in that set during runs; broad application expands the data exposure surface.
 
-Trước khi áp dụng variable set, xác minh:
+Before applying a variable set, verify:
 
-- Những workspace nào sẽ nhận variables?
-- Có workspace sandbox hoặc fork không tin cậy nằm trong phạm vi không?
-- Giá trị có phù hợp với mọi workspace trong phạm vi không?
-- Ai có quyền sửa set và ai có quyền chạy workspace?
-- Việc thay đổi set có thể tác động bao nhiêu pipeline cùng lúc?
+- Which workspaces will receive the variables?
+- Are there sandbox or untrusted fork workspaces within scope?
+- Are the values appropriate for every workspace in scope?
+- Who can edit the set and who can run the workspaces?
+- How many pipelines could a change to the set affect at once?
 
-## 7. Precedence và tránh xung đột biến
+## 7. Precedence and avoiding variable conflicts
 
-Một workspace có thể nhận giá trị từ nhiều nguồn: variable sets, workspace variables và các nguồn biến Terraform khác. HCP Terraform hỗ trợ priority variable sets để quản lý trường hợp một set cần ưu tiên cao hơn các giá trị thông thường.
+A workspace can receive values from multiple sources: variable sets, workspace variables, and other Terraform variable sources. HCP Terraform supports priority variable sets to manage cases where a set needs higher precedence than normal values.
 
-Các nguyên tắc thực hành:
+Practical guidelines:
 
-- Tránh khai báo cùng một key trong nhiều variable sets nếu không có lý do rõ ràng.
-- Tránh tạo workspace variable trùng với variable set chỉ để “phòng trường hợp”.
-- Dùng priority variable set có chủ đích khi tổ chức cần một giá trị bắt buộc có quyền ưu tiên.
-- Kiểm tra precedence của tính năng và phiên bản HCP Terraform/Terraform Enterprise đang sử dụng trước khi triển khai policy.
-- Ghi lại nguồn sở hữu của từng key để người vận hành biết phải sửa ở đâu.
+- Avoid declaring the same key in multiple variable sets without a clear reason.
+- Avoid creating a workspace variable duplicating a variable set "just in case."
+- Use priority variable sets deliberately when the organization needs a mandatory overriding value.
+- Check the precedence behavior of the HCP Terraform/Terraform Enterprise feature and version in use before rolling out policies.
+- Document the owning source of each key so operators know where to make edits.
 
-Ví dụ: `environment` nên có một nguồn sở hữu theo workspace hoặc project. Nếu một variable set global đặt `environment = "development"` rồi workspace production đặt `environment = "production"`, nhóm cần biết quy tắc precedence nào được áp dụng và xác minh trong workspace trước khi dựa vào giá trị đó.
+For example, `environment` should have one owning source per workspace or project. If a global variable set defines `environment = "development"` while a production workspace sets `environment = "production"`, the team must know which precedence rules apply and verify inside the workspace before relying on that value.
 
-Không sử dụng precedence như một cơ chế override bí mật giữa các nhóm. Hãy làm cho nguồn giá trị có thể dự đoán và review được.
+Do not use precedence as a secret override mechanism across teams. Keep value sources predictable and reviewable.
 
-## 8. Tạo và gán variable set
+## 8. Creating and assigning a variable set
 
-Quy trình khái quát trong HCP Terraform:
+General process in HCP Terraform:
 
-1. Mở organization và vào khu vực Variable Sets.
-2. Tạo variable set với tên thể hiện phạm vi và mục đích.
-3. Thêm Terraform variables hoặc environment variables theo đúng category.
-4. Đánh dấu Sensitive cho giá trị cần che khỏi giao diện/log hiển thị.
-5. Chọn global, project hoặc workspace scope theo nhu cầu.
-6. Review danh sách workspace sẽ nhận set.
-7. Lưu và kiểm tra trong workspace mục tiêu.
-8. Chạy plan không thay đổi hạ tầng để xác nhận biến được nhận đúng.
+1. Open the organization and navigate to Variable Sets.
+2. Create a variable set with a name reflecting its scope and purpose.
+3. Add Terraform variables or environment variables under the proper category.
+4. Mark values as Sensitive when they need masking from UI/log display.
+5. Choose global, project, or workspace scope as needed.
+6. Review the list of workspaces that will receive the set.
+7. Save and verify inside the target workspace.
+8. Run a non-destructive plan to confirm variables are picked up properly.
 
-Tên menu và vị trí thao tác có thể khác theo phiên bản giao diện. Hãy kiểm tra quyền tổ chức và tài liệu phiên bản đang triển khai nếu không thấy tùy chọn Variable Sets.
+Menu names and navigation paths may differ across UI versions. Check organization permissions and documentation for your deployed version if the Variable Sets option is not visible.
 
-## 9. HCL values và kiểu dữ liệu
+## 9. HCL values and data types
 
-Terraform variable có thể là string, number, bool, list, map, object hoặc kiểu phức hợp. Khi nhập giá trị vào HCP Terraform, cần xác định giá trị được xử lý như HCL hay chuỗi.
+Terraform variables can be string, number, bool, list, map, object, or complex types. When entering values in HCP Terraform, specify whether the value should be parsed as HCL or as a literal string.
 
-Ví dụ biến list:
+List variable example:
 
 ```hcl
 variable "allowed_regions" {
@@ -209,13 +209,13 @@ variable "allowed_regions" {
 }
 ```
 
-Giá trị HCL tương ứng:
+Corresponding HCL value:
 
 ```hcl
 ["ap-southeast-1", "ap-northeast-1"]
 ```
 
-Ví dụ map:
+Map example:
 
 ```hcl
 variable "default_tags" {
@@ -223,7 +223,7 @@ variable "default_tags" {
 }
 ```
 
-Giá trị:
+Value:
 
 ```hcl
 {
@@ -232,21 +232,21 @@ Giá trị:
 }
 ```
 
-Khi cấu hình Terraform variable trong UI, bật tùy chọn HCL nếu cần parser diễn giải list/map/object thay vì coi toàn bộ nội dung là string. Environment variables về bản chất được truyền như chuỗi; provider hoặc chương trình nhận biến sẽ diễn giải theo quy ước riêng.
+When configuring a Terraform variable in the UI, enable the HCL option if the parser needs to interpret lists/maps/objects rather than treating the entire content as a string. Environment variables are inherently passed as strings; the receiving provider or program parses them according to its own conventions.
 
-## 10. Sensitive variables và giới hạn của việc che giá trị
+## 10. Sensitive variables and the limits of value masking
 
-Khi một variable chứa password, token hoặc private key, hãy đánh dấu Sensitive. HCP Terraform che giá trị trong giao diện sau khi lưu và hạn chế hiển thị lại qua các luồng thông thường.
+When a variable contains a password, token, or private key, mark it Sensitive. HCP Terraform masks the value in the UI after saving and restricts redisplaying it through standard flows.
 
-Tuy nhiên, Sensitive không có nghĩa giá trị không thể bị lộ ở mọi nơi:
+However, Sensitive does not mean the value cannot be exposed anywhere:
 
-- Terraform/provider vẫn cần đọc giá trị để thực hiện run.
-- Giá trị có thể xuất hiện trong state hoặc saved plan nếu được sử dụng ở resource.
-- Cấu hình có thể vô tình đưa giá trị vào output, file hoặc log.
-- Provider diagnostic hoặc script debug có thể ghi dữ liệu ra log.
-- Người có quyền đủ cao hoặc quyền truy cập runner có thể tiếp cận dữ liệu lúc runtime.
+- Terraform/providers still need to read the value to execute runs.
+- The value may appear in state or saved plans if used in resource attributes.
+- Configurations may inadvertently send the value into outputs, files, or logs.
+- Provider diagnostics or debug scripts might write data to logs.
+- Users with high privileges or runner access could reach runtime data.
 
-Trong HCL, khai báo:
+In HCL, declare:
 
 ```hcl
 variable "database_password" {
@@ -255,111 +255,111 @@ variable "database_password" {
 }
 ```
 
-`sensitive = true` là chỉ thị về hiển thị trong Terraform, không thay thế encryption, IAM, secret rotation hoặc kiểm soát state. Hãy bảo vệ state và plan artifact theo cùng mức nhạy cảm với dữ liệu mà chúng có thể chứa.
+`sensitive = true` is a display directive in Terraform, not a substitute for encryption, IAM, secret rotation, or state controls. Protect state and plan artifacts at the same sensitivity level as the data they may contain.
 
-## 11. Không dùng variables làm kho bí mật dài hạn
+## 11. Do not use variables as a long-term secret vault
 
-Variable sets tiện cho việc phân phối cấu hình, nhưng không nên biến chúng thành nơi lưu trữ mọi credential dài hạn nếu có phương án identity ngắn hạn.
+Variable sets are convenient for distributing configuration, yet they should not become a storage vault for all long-lived credentials when short-lived identity options exist.
 
-Ưu tiên:
+Prefer:
 
-- Workload identity/OIDC để runner nhận credential tạm thời.
-- Dynamic provider credentials được HCP Terraform hỗ trợ cho cloud provider tương ứng.
-- Secret manager của cloud hoặc tổ chức khi cần cấp phát secret lúc runtime.
-- Role riêng cho từng workspace hoặc môi trường.
-- Thời hạn credential ngắn và quyền tối thiểu.
+- Workload identity/OIDC so runners obtain temporary credentials.
+- Dynamic provider credentials supported by HCP Terraform for the corresponding cloud provider.
+- A cloud or organizational secret manager when issuing secrets at runtime.
+- Separate roles per workspace or environment.
+- Short credential lifetimes and least privilege.
 
-Nếu vẫn cần static secret trong variable set, hãy giới hạn phạm vi, đánh dấu Sensitive, giới hạn team quản trị, theo dõi thay đổi và có lịch rotation. Không tái sử dụng cùng một access key cho mọi workspace và mọi môi trường.
+If static secrets must still be placed in a variable set, narrow the scope, mark them Sensitive, restrict which teams administer them, audit changes, and enforce a rotation schedule. Never reuse the same access key across all workspaces and environments.
 
-## 12. Team trong HCP Terraform/Terraform Enterprise
+## 12. Teams in HCP Terraform/Terraform Enterprise
 
-Team là nhóm người dùng được tổ chức theo vai trò, ví dụ:
+Teams group users by role, for example:
 
-- `platform-admins`: quản trị nền tảng và tổ chức.
-- `network-operators`: quản lý workspace mạng.
-- `application-developers`: xem và lập plan cho workspace ứng dụng.
-- `production-approvers`: review và phê duyệt thay đổi production theo policy.
-- `security-auditors`: xem cấu hình và run để phục vụ audit.
+- `platform-admins`: administer the platform and organization.
+- `network-operators`: manage network workspaces.
+- `application-developers`: view and plan application workspaces.
+- `production-approvers`: review and approve production changes per policy.
+- `security-auditors`: view configurations and runs for auditing.
 
-Một user có thể thuộc nhiều team. Quyền hiệu lực cần được xem xét từ toàn bộ membership và các quyền trực tiếp được cấp, không chỉ một team đơn lẻ.
+A user can belong to multiple teams. Effective permissions must be evaluated across all memberships and directly granted permissions, not just a single team.
 
-Team giúp quản lý quyền theo nhóm thay vì cấp riêng từng user. Khi nhân sự thay đổi vai trò, quản trị viên cập nhật membership của team để quyền liên quan được điều chỉnh nhất quán.
+Teams allow managing permissions by group rather than per individual user. When staff change roles, administrators update team memberships so related permissions adjust consistently.
 
-## 13. Quyền ở cấp organization và workspace
+## 13. Permissions at organization and workspace levels
 
-HCP Terraform có các quyền ở nhiều phạm vi. Cần phân biệt:
+HCP Terraform has permissions at multiple scopes. Distinguish:
 
-- **Organization permissions:** quyền quản lý tài nguyên và chức năng cấp tổ chức, chẳng hạn team, project, workspace hoặc variable sets tùy quyền được cấp.
-- **Workspace permissions:** quyền truy cập vào một workspace cụ thể, ví dụ xem, plan, apply hoặc quản trị workspace.
-- **Project-level organization:** nơi nhóm workspace theo phạm vi quản lý; quyền và khả năng áp dụng cụ thể phụ thuộc cấu hình sản phẩm/phiên bản.
+- **Organization permissions:** rights to manage organization-wide resources and functions, such as teams, projects, workspaces, or variable sets depending on granted permissions.
+- **Workspace permissions:** access to a specific workspace, such as viewing, planning, applying, or administering the workspace.
+- **Project-level organization:** grouping workspaces under a management scope; specific permissions and inheritance depend on product/version configuration.
 
-Không cấp quyền organization admin chỉ vì một nhóm cần chạy apply ở một workspace. Hãy cấp workspace access phù hợp hoặc custom permissions khi tính năng hỗ trợ.
+Do not grant organization admin rights just because a group needs to run apply in one workspace. Assign appropriate workspace access or custom permissions where supported.
 
-Ví dụ ma trận vai trò:
+Example role matrix:
 
-| Team | Phạm vi cần thiết | Quyền mục tiêu |
+| Team | Required scope | Target permissions |
 | --- | --- | --- |
-| Platform admins | Organization | Quản trị cấu trúc, policy và workspace theo trách nhiệm |
-| Network operators | Workspace network | Plan và apply thay đổi mạng được giao |
-| Application developers | Workspace application development/staging | Xem, plan và phát triển cấu hình |
-| Production approvers | Workspace production | Review/approve theo quy trình, không mặc nhiên có quyền sửa mọi thiết lập |
-| Security auditors | Workspace và audit scope | Read-only khi có thể |
+| Platform admins | Organization | Administer structure, policies, and workspaces per responsibility |
+| Network operators | Network workspaces | Plan and apply assigned network changes |
+| Application developers | Application development/staging workspaces | View, plan, and develop configurations |
+| Production approvers | Production workspaces | Review/approve per workflow, without implicit rights to modify all settings |
+| Security auditors | Workspaces and audit scope | Read-only where possible |
 
-Tên quyền cụ thể và khả năng tách quyền có thể khác theo phiên bản, license và custom workspace permissions. Luôn xác minh quyền thực tế trong organization trước khi áp dụng ma trận.
+Specific permission names and granularity options can vary by version, license, and custom workspace permissions. Always verify actual permissions in the organization before enforcing a matrix.
 
 ## 14. Workspace access levels
 
-HCP Terraform cung cấp các mức truy cập workspace tiêu chuẩn và có thể hỗ trợ custom permissions tùy phiên bản:
+HCP Terraform provides standard workspace access levels and may support custom permissions depending on version:
 
-- **Read:** xem thông tin workspace và dữ liệu được phép đọc.
-- **Plan:** có quyền đọc và xếp hàng/khởi chạy plan theo phạm vi được cấp.
-- **Write:** có quyền rộng hơn để thực hiện các thao tác thay đổi, bao gồm apply theo policy.
-- **Admin:** quản trị workspace và các thiết lập/quyền liên quan.
-- **Custom:** kết hợp các quyền chi tiết khi tổ chức cần tách nhiệm vụ.
+- **Read:** view workspace information and readable data.
+- **Plan:** read and queue/trigger plans within granted scope.
+- **Write:** broader permissions to perform mutating operations, including apply per policy.
+- **Admin:** administer the workspace and its settings/permissions.
+- **Custom:** combine granular permissions when the organization needs separation of duties.
 
-Đây là mô tả định hướng. Không suy ra quyền chi tiết chỉ từ tên role; hãy kiểm tra quyền được bật trong workspace, chính sách approval và quyền tổ chức đang áp dụng.
+These are directional descriptions. Do not infer exact permissions solely from a role name; check enabled workspace permissions, approval policies, and active organization permissions.
 
-Một số nguyên tắc:
+Key principles:
 
-- Developer không cần quyền Admin để sửa HCL trong repository.
-- Quyền VCS và quyền HCP Terraform là hai hệ thống khác nhau.
-- Quyền apply workspace không đồng nghĩa có quyền quản lý cloud IAM.
-- Người có quyền quản lý variable set có thể thay đổi input ảnh hưởng nhiều workspace; quyền này cần được xem xét riêng.
+- Developers do not need Admin permissions to edit HCL in a repository.
+- VCS permissions and HCP Terraform permissions belong to two different systems.
+- Workspace apply rights do not imply cloud IAM management rights.
+- Users authorized to manage variable sets can alter inputs affecting multiple workspaces; review this permission separately.
 
-## 15. Quyền quản lý variable sets
+## 15. Permissions for managing variable sets
 
-Variable sets có thể ảnh hưởng tới nhiều workspace, do đó quyền tạo, sửa, xóa hoặc gán variable set có phạm vi tác động lớn hơn một thay đổi ở một workspace.
+Variable sets can affect many workspaces, so permission to create, edit, delete, or assign a variable set has a wider blast radius than a change in a single workspace.
 
-Hãy phân tách các trách nhiệm:
+Separate responsibilities:
 
-- Team platform quản lý variable sets dùng chung.
-- Team service đề xuất giá trị riêng cho ứng dụng.
-- Team security kiểm soát secret và phạm vi credential.
-- Workspace operators vận hành run trong workspace được giao.
-- Auditors xem lịch sử thay đổi và cấu hình theo quyền read-only.
+- The platform team manages shared variable sets.
+- Service teams propose application-specific values.
+- The security team controls secrets and credential scopes.
+- Workspace operators run operations in assigned workspaces.
+- Auditors view change history and configurations with read-only access.
 
-Chỉ cấp quyền quản lý variable sets ở cấp organization cho team thực sự chịu trách nhiệm về dữ liệu dùng chung. Nếu một team chỉ cần dùng variables trong workspace, không nhất thiết cấp quyền sửa variable set nguồn.
+Grant organization-level variable set management only to teams genuinely responsible for shared data. If a team only needs to consume variables inside a workspace, it does not necessarily need permission to edit the source variable set.
 
-Đặc biệt, quyền thay đổi một global variable set có thể tác động đến toàn bộ workspace được áp dụng. Trước khi lưu thay đổi, review danh sách phạm vi và đánh giá ảnh hưởng tới development, staging và production.
+In particular, permission to change a global variable set can impact every applied workspace. Before saving changes, review the scope list and assess effects across development, staging, and production.
 
-## 16. Tách quyền HCP Terraform và quyền cloud provider
+## 16. Separating HCP Terraform permissions from cloud provider permissions
 
-Quyền truy cập HCP Terraform kiểm soát ai có thể xem workspace, thay đổi variables hoặc khởi chạy run. Quyền cloud provider kiểm soát Terraform runner được phép làm gì trên AWS, Azure, Google Cloud hoặc hệ thống khác.
+HCP Terraform access controls who can view workspaces, modify variables, or trigger runs. Cloud provider permissions control what the Terraform runner is allowed to do on AWS, Azure, Google Cloud, or other systems.
 
-Hai lớp quyền này độc lập:
+These two permission layers are independent:
 
-| Lớp | Câu hỏi cần trả lời | Cơ chế ví dụ |
+| Layer | Question to answer | Example mechanisms |
 | --- | --- | --- |
-| HCP Terraform | Ai được sửa variables, queue plan hoặc apply? | Teams, workspace permissions, organization permissions |
-| Cloud provider | Run được phép tạo/xóa tài nguyên nào? | IAM role, service principal, workload identity, cloud policy |
-| Repository/VCS | Ai được thay đổi HCL và workflow? | Branch protection, CODEOWNERS, review rules |
-| CI runner | Job nào được truy cập credential và artifact? | Runner isolation, secret scope, OIDC trust |
+| HCP Terraform | Who can edit variables, queue plans, or apply? | Teams, workspace permissions, organization permissions |
+| Cloud provider | Which resources can the run create/delete? | IAM roles, service principals, workload identity, cloud policies |
+| Repository/VCS | Who can modify HCL and workflows? | Branch protection, CODEOWNERS, review rules |
+| CI runner | Which jobs can access credentials and artifacts? | Runner isolation, secret scope, OIDC trust |
 
-Một user có quyền Write ở workspace nhưng provider identity chỉ có quyền đọc sẽ không thể thực hiện apply thành công. Ngược lại, một pipeline có cloud admin credential nhưng không được phép vào workspace vẫn không nên có đường triển khai ngoài kiểm soát.
+A user with Write access on a workspace whose provider identity only has read permissions cannot successfully apply. Conversely, a pipeline holding cloud admin credentials but barred from the workspace should still have no uncontrolled deployment path.
 
-## 17. Mô hình team và variable set theo môi trường
+## 17. Team and variable set model by environment
 
-Ví dụ tổ chức một nền tảng có ba môi trường:
+Example organizing a platform with three environments:
 
 ```mermaid
 flowchart TD
@@ -382,110 +382,110 @@ flowchart TD
     V2 --> W4
 ```
 
-Quy tắc tổ chức:
+Organizational rules:
 
-- Global set chỉ chứa baseline thực sự dùng chung và không bí mật.
-- Project set chứa cấu hình theo project/environment.
-- Workspace variables chứa giá trị riêng của service hoặc state.
-- Secret production chỉ áp dụng cho workspace production cần sử dụng.
-- Team platform quản lý global/project sets theo phạm vi được giao.
-- Team ứng dụng chỉ có workspace permissions cần thiết.
-- Team security review secret scope và quyền quản trị variable set.
+- The global set holds only genuinely shared, non-secret baseline values.
+- Project sets hold project/environment-specific configurations.
+- Workspace variables hold service- or state-specific values.
+- Production secrets apply only to production workspaces that need them.
+- The platform team manages global/project sets within assigned scope.
+- Application teams receive only required workspace permissions.
+- The security team reviews secret scopes and variable set administration rights.
 
-## 18. Quy trình tạo workspace và cấp variables
+## 18. Process for creating workspaces and provisioning variables
 
-Một quy trình onboarding workspace có thể gồm:
+A workspace onboarding process may include:
 
-1. Xác định owner, project, môi trường và backend/state identity.
-2. Tạo workspace hoặc liên kết workspace với VCS repository.
-3. Gán team access theo vai trò vận hành.
-4. Áp dụng variable sets phù hợp với project/workspace.
-5. Tạo workspace variables riêng cho service.
-6. Đánh dấu Sensitive cho giá trị cần che và xác minh không ghi secret vào VCS.
-7. Cấu hình cloud identity, ưu tiên workload identity/dynamic credentials.
-8. Kiểm tra precedence và loại biến bằng một plan an toàn.
-9. Review quyền team, quyền provider và policy trước lần apply đầu tiên.
-10. Ghi nhận owner và quy trình rotation/incident response.
+1. Identify owner, project, environment, and backend/state identity.
+2. Create the workspace or connect it to the VCS repository.
+3. Assign team access by operational role.
+4. Apply appropriate variable sets for the project/workspace.
+5. Create service-specific workspace variables.
+6. Mark values needing masking as Sensitive and verify secrets are not committed to VCS.
+7. Configure cloud identity, preferring workload identity/dynamic credentials.
+8. Verify precedence and variable types with a safe plan.
+9. Review team permissions, provider permissions, and policies before the first apply.
+10. Document the owner and rotation/incident response procedures.
 
-Không cấp apply cho mọi thành viên chỉ để họ có thể xem kết quả plan. Dùng quyền nhỏ nhất phù hợp với nhiệm vụ của từng team.
+Do not grant apply rights to all members just so they can view plan results. Use the smallest permission set needed for each team's duties.
 
-## 19. Quản lý secrets và rotation
+## 19. Managing secrets and rotation
 
-Nếu variable set chứa credential:
+If a variable set contains credentials:
 
-- Đánh dấu Sensitive.
-- Chỉ áp dụng vào workspace cần credential.
-- Giới hạn team có quyền chỉnh sửa set.
-- Dùng credential riêng cho từng môi trường hoặc workload.
-- Đặt thời hạn, rotation và quy trình thu hồi.
-- Theo dõi thay đổi variable set qua audit log hoặc cơ chế audit của tổ chức.
-- Không đưa giá trị secret vào output, debug log hoặc commit.
+- Mark them Sensitive.
+- Apply only to workspaces needing the credentials.
+- Restrict teams allowed to edit the set.
+- Use separate credentials per environment or workload.
+- Set lifetimes, rotation schedules, and revocation procedures.
+- Track variable set changes via audit logs or the organization's auditing mechanism.
+- Never place secret values into outputs, debug logs, or commits.
 
-Khi rotate:
+When rotating:
 
-1. Tạo credential mới hoặc cấu hình workload identity mới.
-2. Cập nhật secret ở nguồn được quản lý.
-3. Xác minh workspace/run nhận được credential mới.
-4. Chạy plan hoặc kiểm tra kết nối phù hợp.
-5. Thu hồi credential cũ sau khi xác nhận chuyển đổi.
-6. Kiểm tra log và audit để phát hiện lần sử dụng ngoài dự kiến.
+1. Create a new credential or configure a new workload identity.
+2. Update the secret in the managed source.
+3. Verify the workspace/run receives the new credential.
+4. Run a plan or appropriate connectivity check.
+5. Revoke the old credential after confirming the cutover.
+6. Inspect logs and audits to detect unintended usage.
 
-Không thay đổi secret production trên một variable set global nếu set đó còn được workspace không liên quan sử dụng. Hãy tách phạm vi trước khi rotation khi cần.
+Do not change a production secret in a global variable set if unrelated workspaces also consume that set. Split the scope before rotating when needed.
 
-## 20. Audit và kiểm soát thay đổi
+## 20. Auditing and change control
 
-Variables có thể thay đổi hành vi triển khai mà không cần sửa HCL. Vì vậy, thay đổi variable set hoặc workspace variable cũng cần quy trình review tương đương thay đổi mã nguồn có tác động.
+Variables can alter deployment behavior without touching HCL. Therefore, changes to variable sets or workspace variables require review processes equivalent to impactful source code changes.
 
-Nên ghi nhận:
+Record:
 
-- Ai tạo, sửa, gán hoặc xóa variable set.
-- Variable set áp dụng cho workspace/project nào.
-- Ai sửa workspace variables.
-- Thời gian thay đổi và lý do.
-- Run nào sử dụng cấu hình sau thay đổi.
-- Người phê duyệt nếu quy trình yêu cầu.
+- Who created, edited, assigned, or deleted a variable set.
+- Which workspaces/projects a variable set applies to.
+- Who edited workspace variables.
+- Timestamp and reason for the change.
+- Which run used the configuration after the change.
+- Approver if required by process.
 
-Không ghi giá trị secret vào ticket hoặc audit note. Ghi tên key, phạm vi và lý do thay đổi; để hệ thống quản lý secret giữ giá trị.
+Do not write secret values into tickets or audit notes. Record the key name, scope, and reason for change; let the secret management system hold the value.
 
-Trước khi thay đổi variable set dùng chung, review danh sách workspace nhận set và đánh giá khả năng làm đổi plan trên nhiều môi trường. Nên dùng change window hoặc rollout theo nhóm workspace khi phạm vi tác động lớn.
+Before changing a shared variable set, review the list of receiving workspaces and assess the potential to alter plans across multiple environments. Use a change window or phased rollout across workspace groups when the blast radius is wide.
 
-## 21. Lỗi thường gặp và cách xử lý
+## 21. Common errors and troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `var.environment` không có giá trị | Tạo environment variable `environment` thay vì Terraform variable hoặc `TF_VAR_environment` | Chọn đúng category và key. |
-| List/map bị coi là string | Chưa bật HCL cho Terraform variable | Cấu hình giá trị HCL đúng kiểu và kiểm tra type constraint. |
-| Workspace nhận sai giá trị | Variable set trùng key hoặc precedence không như dự kiến | Xác định nguồn sở hữu, kiểm tra priority và bỏ cấu hình trùng. |
-| Workspace không nhận variable set | Set chưa được gán đúng scope hoặc workspace nằm ngoài project | Kiểm tra phạm vi áp dụng và membership workspace. |
-| Development nhận secret production | Variable set secret có phạm vi quá rộng | Thu hẹp scope, rotate nếu đã lộ và review lại quyền. |
-| User sửa được variable set ngoài trách nhiệm | Team có quyền organization quá rộng | Tách quyền quản lý variable set và workspace access. |
-| Plan không dùng credential mong muốn | Environment variable/provider auth sai hoặc identity mapping chưa đúng | Kiểm tra run environment, workload identity và provider configuration. |
-| Sensitive value xuất hiện trong log/state | Sensitive chỉ che hiển thị, không xóa dữ liệu runtime/state | Bảo vệ state/plan/log và loại bỏ nguồn log không an toàn. |
-| Workspace operator không apply được | Provider identity thiếu cloud permission hoặc team thiếu workspace permission | Kiểm tra hai lớp quyền độc lập. |
-| Variable set thay đổi nhiều workspace cùng lúc | Set global/project có phạm vi rộng | Chia set, rollout có kiểm soát và review plan từng phạm vi. |
+| `var.environment` has no value | Created environment variable `environment` instead of Terraform variable or `TF_VAR_environment` | Choose the right category and key. |
+| List/map treated as string | HCL toggle not enabled for the Terraform variable | Format HCL value properly and check type constraints. |
+| Workspace receives wrong value | Duplicate keys across variable sets or unexpected precedence | Identify owning source, check priority, and remove duplicates. |
+| Workspace does not receive variable set | Set not assigned to right scope or workspace outside project | Check application scope and workspace membership. |
+| Development receives production secret | Secret variable set scope is too broad | Narrow scope, rotate if exposed, and re-review permissions. |
+| User edits variable set outside responsibility | Team has overly broad organization permissions | Separate variable set management rights from workspace access. |
+| Plan fails to use desired credential | Wrong environment variable/provider auth or identity mapping | Inspect run environment, workload identity, and provider config. |
+| Sensitive value appears in log/state | Sensitive only masks display; does not strip runtime/state data | Protect state/plans/logs and remove unsafe log sources. |
+| Workspace operator cannot apply | Provider identity lacks cloud permission or team lacks workspace permission | Check both independent permission layers. |
+| Variable set change hits many workspaces at once | Global/project set has wide scope | Split sets, roll out carefully, and review plans per scope. |
 
-## 22. Checklist thiết kế quyền và variables
+## 22. Permissions and variables design checklist
 
-Trước khi đưa workspace vào vận hành, xác nhận:
+Before putting a workspace into production, verify:
 
-- Terraform variables và environment variables được phân loại đúng.
-- Mỗi key có nguồn sở hữu rõ ràng.
-- Variable sets chỉ áp dụng tới workspace/project cần thiết.
-- Không có key trùng lặp ngoài chủ đích.
-- Priority variable set chỉ được dùng khi có yêu cầu rõ.
-- Giá trị nhạy cảm được đánh dấu Sensitive và bảo vệ ở runtime/state/plan.
-- Secret production không được phân phối tới workspace development.
-- Team access theo least privilege.
-- Quyền quản lý variable sets tách khỏi quyền queue/apply khi có thể.
-- Quyền HCP Terraform không bị nhầm với quyền cloud provider.
-- Có quy trình rotation, revoke và audit.
-- Thay đổi variable set diện rộng có review và rollout phù hợp.
+- Terraform variables and environment variables are categorized properly.
+- Every key has a clear owning source.
+- Variable sets apply only to required workspaces/projects.
+- There are no unintended duplicate keys.
+- Priority variable sets are used only when explicitly justified.
+- Sensitive values are marked Sensitive and protected across runtime/state/plans.
+- Production secrets are never distributed to development workspaces.
+- Team access follows least privilege.
+- Permission to manage variable sets is separated from queue/apply rights where possible.
+- HCP Terraform permissions are not confused with cloud provider permissions.
+- Rotation, revocation, and auditing procedures exist.
+- Wide-reaching variable set changes undergo proper review and rollout.
 
-## 23. Bài thực hành
+## 23. Hands-on exercise
 
-Thiết kế hai workspace `app-development` và `app-production` trong một organization giả lập. Mục tiêu là xác định biến dùng chung, biến theo môi trường, secret và quyền của các team.
+Design two workspaces `app-development` and `app-production` inside a simulated organization. The goal is to identify shared variables, per-environment variables, secrets, and team permissions.
 
-Terraform configuration minh họa:
+Illustrative Terraform configuration:
 
 ```hcl
 variable "environment" {
@@ -507,62 +507,62 @@ variable "database_password" {
 
 resource "terraform_data" "deployment" {
   input = {
-    environment  = var.environment
-    region       = var.region
+    environment   = var.environment
+    region        = var.region
     instance_type = var.instance_type
   }
 }
 ```
 
-Thiết kế variable sets:
+Variable sets design:
 
-| Set | Phạm vi | Variables |
+| Set | Scope | Variables |
 | --- | --- | --- |
-| `org-baseline` | Global | `organization_name` hoặc tag không bí mật |
-| `app-development` | Workspace development hoặc project development | `environment`, `region`, `instance_type` |
-| `app-production` | Workspace production hoặc project production | `environment`, `region`, `instance_type` |
-| `production-secrets` | Chỉ workspace production cần secret | `database_password` (Sensitive) |
+| `org-baseline` | Global | `organization_name` or non-secret tags |
+| `app-development` | Development workspace or development project | `environment`, `region`, `instance_type` |
+| `app-production` | Production workspace or production project | `environment`, `region`, `instance_type` |
+| `production-secrets` | Only production workspaces needing the secret | `database_password` (Sensitive) |
 
-Thiết kế team:
+Team design:
 
-| Team | Quyền mục tiêu |
+| Team | Target permissions |
 | --- | --- |
-| `platform-admins` | Quản trị organization và variable sets dùng chung |
-| `app-developers` | Read/Plan hoặc quyền phù hợp trên development; không quản lý production secrets |
-| `production-operators` | Quyền vận hành workspace production theo approval policy |
-| `security-auditors` | Read-only và audit trong phạm vi được giao |
+| `platform-admins` | Administer organization and shared variable sets |
+| `app-developers` | Read/Plan or appropriate access on development; do not manage production secrets |
+| `production-operators` | Operate production workspace under approval policy |
+| `security-auditors` | Read-only and auditing within assigned scope |
 
-Thực hiện:
+Tasks:
 
-1. Phân loại từng biến thành Terraform variable hoặc environment variable.
-2. Xác định biến nào thuộc global, project hoặc workspace scope.
-3. Chỉ ra biến nào cần Sensitive và giải thích vì sao.
-4. Vẽ sơ đồ team-to-workspace và team-to-variable-set.
-5. Xác định team nào có quyền tạo/sửa variable set và team nào chỉ được chạy plan.
-6. Mô tả cách kiểm tra precedence khi workspace variable và variable set có cùng key.
-7. Thiết kế quy trình rotate `database_password` mà không đưa giá trị vào Git hoặc log.
-8. Xác định cách cấp cloud credentials bằng workload identity nếu nền tảng/provider hỗ trợ.
-9. Lập checklist review trước khi gán variable set production.
-10. Mô tả audit evidence cần lưu khi thay đổi một variable set dùng chung.
+1. Classify each variable as a Terraform variable or environment variable.
+2. Determine which variables belong to global, project, or workspace scope.
+3. Identify which variables require Sensitive and explain why.
+4. Draw a team-to-workspace and team-to-variable-set mapping diagram.
+5. Specify which team can create/edit variable sets and which teams can only run plans.
+6. Describe how to verify precedence when a workspace variable and a variable set share a key.
+7. Design a rotation workflow for `database_password` without putting the value into Git or logs.
+8. Identify how to provision cloud credentials via workload identity if supported by the platform/provider.
+9. Create a review checklist before assigning a production variable set.
+10. Describe the audit evidence to retain when modifying a shared variable set.
 
-Lab dùng `terraform_data` để tập trung vào cấu hình biến, không cần tạo tài nguyên cloud. Có thể trình bày kết quả bằng sơ đồ và bảng quyền nếu không có organization HCP Terraform thử nghiệm.
+The lab uses `terraform_data` to focus on variable configuration without creating cloud resources. Results can be presented with diagrams and permission tables if you do not have an experimental HCP Terraform organization.
 
-## Tự kiểm tra
+## Self-check
 
-- Terraform variable khác environment variable như thế nào?
-- Vì sao key `environment` trong Environment category không tự trở thành `var.environment`?
-- Variable set giúp giảm cấu hình lặp lại ra sao?
-- Khi nào nên dùng global, project hoặc workspace scope?
-- Vì sao cần tránh cùng một key xuất hiện trong nhiều nguồn biến?
-- Priority variable set giải quyết trường hợp nào?
-- Sensitive che giá trị ở đâu và không bảo vệ điều gì?
-- Workspace access khác organization permissions như thế nào?
-- Vì sao quyền quản lý variable sets cần được xem xét riêng?
-- Quyền HCP Terraform và quyền cloud provider độc lập ra sao?
-- Làm thế nào để ngăn workspace development nhận secret production?
-- Cần audit và rotation những gì khi thay đổi credential?
+- How do Terraform variables differ from environment variables?
+- Why does a key `environment` in the Environment category not automatically become `var.environment`?
+- How do variable sets reduce duplicated configuration?
+- When should you use global, project, or workspace scope?
+- Why should you avoid the same key appearing in multiple variable sources?
+- What scenario do priority variable sets solve?
+- Where does Sensitive mask values and what does it not protect?
+- How does workspace access differ from organization permissions?
+- Why should variable set management permissions be reviewed separately?
+- How are HCP Terraform permissions independent from cloud provider permissions?
+- How can you prevent development workspaces from receiving production secrets?
+- What must be audited and rotated when changing credentials?
 
-## Tài liệu tham khảo
+## References
 
 - HCP Terraform variables: https://developer.hashicorp.com/terraform/cloud-docs/workspaces/variables
 - HCP Terraform variable sets: https://developer.hashicorp.com/terraform/cloud-docs/workspaces/variables/variable-sets

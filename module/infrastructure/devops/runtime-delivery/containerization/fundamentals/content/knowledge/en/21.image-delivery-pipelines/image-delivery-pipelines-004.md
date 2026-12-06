@@ -1,153 +1,153 @@
-# Đưa image vào quy trình tích hợp và phân phối liên tục
+# Integrating Images into Continuous Integration and Delivery
 
-## Cấp credential registry cho pipeline với quyền và thời hạn phù hợp
+## Issuing Registry Credentials to Pipelines with Appropriate Permissions and Lifetimes
 
-Pipeline CI/CD cần xác thực với container registry để thực hiện các thao tác như pull image nền, push image vừa build, đọc metadata hoặc triển khai image tới môi trường đích. Credential dùng cho pipeline phải có đúng quyền đối với repository cần thiết, chỉ tồn tại trong thời gian cần dùng và được cấp riêng theo workload hoặc môi trường. Một tài khoản quản trị registry dùng chung cho mọi pipeline tạo ra phạm vi ảnh hưởng quá rộng, khó truy vết và khó thu hồi khi một runner hoặc job bị xâm nhập.
+CI/CD pipelines need to authenticate with container registries to perform operations such as pulling base images, pushing newly built images, reading metadata, or deploying images to target environments. Credentials used by a pipeline must have only the permissions needed for the required repositories, exist only for the duration needed, and be scoped per workload or environment. A single shared registry administrator account across all pipelines creates an overly broad blast radius, makes auditing difficult, and complicates revocation when a runner or job is compromised.
 
-Nguyên tắc thiết kế là **least privilege, short lifetime, scoped identity**: mỗi pipeline có danh tính riêng; quyền chỉ gồm pull hoặc push trên đúng repository; token có thời hạn ngắn phù hợp với thời lượng job; và việc cấp/thu hồi được quản lý bởi hệ thống secret hoặc workload identity. Khi registry hỗ trợ OIDC federation hoặc token exchange, ưu tiên danh tính workload ngắn hạn thay cho password tĩnh. Nếu buộc phải dùng token lưu trữ, hãy giới hạn scope, đặt ngày hết hạn, luân chuyển định kỳ và bảo vệ cả nơi lưu lẫn đường truyền của token.
+The design principle is **least privilege, short lifetime, scoped identity**: each pipeline has its own identity; permissions cover only pulling or pushing to specific repositories; tokens have short lifetimes matching job duration; and issuance/revocation is managed by a secret system or workload identity. When the registry supports OIDC federation or token exchange, prefer short-lived workload identities over static passwords. If stored tokens are unavoidable, restrict their scope, set expiration dates, rotate them periodically, and protect both storage and transit.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Credential registry là một phần của đường đi image: pipeline cần quyền push để phát hành artifact, còn môi trường chạy thường chỉ cần quyền pull. Tách hai danh tính này giúp giới hạn rủi ro nếu build job, deploy job hoặc runtime credential bị lộ.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. Registry credentials are part of the image delivery path: the pipeline needs push permissions to publish artifacts, while the runtime environment generally only needs pull permissions. Separating these two identities limits the risk if a build job, deploy job, or runtime credential is exposed.
 
-### 1. Xác định pipeline cần quyền gì
+### 1. Identify What Permissions the Pipeline Needs
 
-Trước khi tạo credential, liệt kê thao tác registry mà từng giai đoạn thực sự cần:
+Before creating credentials, list the registry operations each stage genuinely requires:
 
-| Giai đoạn | Thao tác registry | Quyền tối thiểu thường cần |
+| Stage | Registry Operation | Typical Minimum Permission |
 |---|---|---|
-| Build image từ base image private | Pull image nền | Read/Pull trên repository chứa base image |
-| Build và push image ứng dụng | Push manifest và layer; thường cần đọc metadata/tag liên quan | Write/Push trên repository đích; thêm Read/Pull nếu registry yêu cầu cho thao tác cụ thể |
-| Scan image | Pull image hoặc đọc manifest/layer | Read/Pull trên repository được scan |
-| Deploy lên máy chủ/cluster | Pull image đã phát hành | Read/Pull trên repository và tag/digest được triển khai |
-| Promote image giữa repository | Pull nguồn và push đích | Read ở repository nguồn, Write ở repository đích |
-| Xóa tag hoặc artifact | Delete | Chỉ cấp nếu quy trình thực sự cần; thường tách thành quyền quản trị riêng |
+| Building image from private base image | Pull base image | Read/Pull on the repository containing the base image |
+| Building and pushing application image | Push manifests and layers; often requires reading related metadata/tags | Write/Push on target repository; plus Read/Pull if required by the registry for specific actions |
+| Scanning image | Pull image or read manifest/layers | Read/Pull on the scanned repository |
+| Deploying to servers/clusters | Pull released image | Read/Pull on the deployed repository and tag/digest |
+| Promoting image across repositories | Pull source and push destination | Read on source repository, Write on destination repository |
+| Deleting tags or artifacts | Delete | Grant only if explicitly required by workflow; typically separated as an admin permission |
 
-Không mặc định một pipeline cần quyền Delete, Manage, Owner hoặc Admin chỉ vì nó có nhiệm vụ build. Đối với registry hỗ trợ scope theo repository, hãy cấp quyền trên đúng namespace/repository thay vì toàn bộ tổ chức.
+Do not assume a pipeline needs Delete, Manage, Owner, or Admin rights simply because it performs builds. For registries supporting repository-level scoping, grant permissions on the exact namespace/repository rather than the entire organization.
 
-Một pipeline có thể có nhiều credential theo từng giai đoạn. Ví dụ, job build cần push vào repository staging; job deploy chỉ cần pull digest đã được phê duyệt. Việc dùng chung một token push cho cả build runner, production host và công cụ quan sát làm tăng phạm vi ảnh hưởng khi token bị lộ.
+A pipeline can use separate credentials per stage. For example, a build job needs to push to a staging repository; a deploy job only needs to pull an approved digest. Sharing one push token across build runners, production hosts, and observability tools expands the blast radius if that token leaks.
 
-### 2. Phân biệt các loại credential
+### 2. Distinguish Credential Types
 
-Registry và nền tảng CI có thể hỗ trợ nhiều cách xác thực:
+Registries and CI platforms may support several authentication methods:
 
-| Loại | Đặc điểm | Khi phù hợp |
+| Type | Characteristics | When Appropriate |
 |---|---|---|
-| User password | Mật khẩu tài khoản người dùng | Tránh dùng cho automation dài hạn; khó giới hạn theo workload |
-| Personal access token (PAT) | Token gắn với người dùng, có scope và thời hạn tùy nhà cung cấp | Chỉ dùng khi registry không có service identity tốt hơn; cần owner và quy trình thu hồi |
-| Deploy token / robot account | Danh tính máy, thường có quyền theo repository hoặc project | Phù hợp cho pipeline và runtime pull nếu nhà cung cấp hỗ trợ |
-| Registry access token | Token chuyên dụng cho pull/push, có scope và TTL | Phù hợp khi có thể tạo token ngắn hạn theo từng job |
-| OIDC workload identity | Pipeline lấy token danh tính từ CI rồi đổi lấy quyền registry qua federation | Ưu tiên khi CI và registry hỗ trợ trust/federation |
-| Cloud IAM role/service account | Quyền truy cập registry thông qua identity của workload hoặc runner | Phù hợp với registry tích hợp hệ thống IAM của cloud |
+| User password | User account password | Avoid for long-term automation; hard to scope per workload |
+| Personal access token (PAT) | User-bound token with provider-dependent scope and expiration | Use only when the registry lacks better service identities; requires an owner and revocation process |
+| Deploy token / robot account | Machine identity, typically scoped to a repository or project | Suitable for pipelines and runtime pulls if supported by the provider |
+| Registry access token | Dedicated pull/push token with scope and TTL | Suitable when short-lived tokens can be issued per job |
+| OIDC workload identity | Pipeline obtains an identity token from CI and exchanges it for registry permissions via federation | Preferred when CI and registry support trust/federation |
+| Cloud IAM role/service account | Registry access via workload or runner identity | Suitable for registries integrated with cloud IAM systems |
 
-Tên gọi và khả năng scope khác nhau giữa Docker Hub, GitHub Container Registry, GitLab Container Registry, Amazon ECR, Azure Container Registry, Google Artifact Registry và các registry private khác. Không suy ra rằng token có cùng tên ở hai nhà cung cấp có cùng semantics. Hãy đọc quyền thực tế, audience, scope, TTL và cách revoke của registry đang dùng.
+Terminology and scoping capabilities vary across Docker Hub, GitHub Container Registry, GitLab Container Registry, Amazon ECR, Azure Container Registry, Google Artifact Registry, and private registries. Do not assume similarly named tokens across two providers share the same semantics. Review actual permissions, audiences, scopes, TTLs, and revocation behavior for the registry in use.
 
-### 3. Dùng danh tính máy thay cho tài khoản cá nhân
+### 3. Use Machine Identities Instead of Personal Accounts
 
-Một credential cho pipeline nên thuộc về workload, project hoặc service account thay vì tài khoản cá nhân của developer. Danh tính máy giúp:
+Pipeline credentials should belong to a workload, project, or service account rather than an individual developer's account. Machine identities help:
 
-- Gắn quyền với một pipeline hoặc mục đích triển khai rõ ràng.
-- Thu hồi credential mà không ảnh hưởng tài khoản đăng nhập của nhân viên.
-- Theo dõi log registry theo principal cụ thể.
-- Tách môi trường development, staging và production.
-- Xác định owner chịu trách nhiệm khi credential hết hạn hoặc cần thay đổi.
+- Tie permissions to a clear pipeline or deployment purpose.
+- Revoke credentials without affecting an employee's login account.
+- Track registry logs by specific principal.
+- Isolate development, staging, and production environments.
+- Identify a responsible owner when credentials expire or need rotation.
 
-Nếu registry chỉ cung cấp PAT gắn với người dùng, nên tạo token riêng cho automation với scope tối thiểu và owner được chỉ định. Tránh dùng PAT cá nhân có quyền rộng rồi đưa vào nhiều repository CI.
+If a registry only offers user-bound PATs, create a dedicated automation account or token with minimal scope and a designated owner. Avoid taking a broadly privileged personal PAT and dropping it into multiple CI repositories.
 
-Một mô hình tách danh tính:
+An identity separation model:
 
-| Identity | Quyền | Nơi sử dụng |
+| Identity | Permissions | Usage |
 |---|---|---|
-| ci-build-orders | Pull base image, push repository orders | Build pipeline của ứng dụng orders |
-| ci-scan-orders | Pull repository orders | Image scanning job |
-| deploy-staging-orders | Pull repository orders | Runtime staging |
-| deploy-production-orders | Pull repository orders | Runtime production |
+| `ci-build-orders` | Pull base images, push `orders` repository | Build pipeline for the `orders` app |
+| `ci-scan-orders` | Pull `orders` repository | Image scanning job |
+| `deploy-staging-orders` | Pull `orders` repository | Staging runtime |
+| `deploy-production-orders` | Pull `orders` repository | Production runtime |
 
-Tên trên chỉ minh họa. Có thể gộp identity khi nền tảng không hỗ trợ tách nhỏ, nhưng phải hiểu rõ phạm vi quyền và lý do gộp.
+Names above are illustrative. Identities can be consolidated when platforms lack fine-grained separation, provided you clearly understand the permission scope and rationale.
 
-### 4. Ưu tiên OIDC federation và token ngắn hạn
+### 4. Prefer OIDC Federation and Short-Lived Tokens
 
-Với OIDC federation, pipeline không cần lưu một registry password dài hạn. CI cung cấp identity token có claim mô tả workload, chẳng hạn repository/project, branch, environment, workflow hoặc job. Registry hoặc identity provider xác minh token theo trust policy rồi cấp access token ngắn hạn có scope phù hợp.
+With OIDC federation, the pipeline does not need to store a long-lived registry password. CI supplies an identity token containing claims describing the workload—such as repository/project, branch, environment, workflow, or job. The registry or identity provider verifies the token against a trust policy and issues a short-lived access token with an appropriate scope.
 
-Luồng tổng quát:
+General flow:
 
 ~~~text
 CI job
   |
-  | 1. Yêu cầu OIDC identity token
+  | 1. Request OIDC identity token
   v
 CI OIDC issuer
   |
-  | 2. Token chứa issuer, subject, audience và claims
+  | 2. Token contains issuer, subject, audience, and claims
   v
 Registry / Cloud identity provider
   |
-  | 3. Kiểm tra trust policy và ánh xạ principal
+  | 3. Verify trust policy and map principal
   v
 Short-lived registry credential
   |
-  | 4. Pull hoặc push đúng repository trong TTL
+  | 4. Pull or push exact repository within TTL
   v
 Container registry
 ~~~
 
-Trust policy nên giới hạn:
+The trust policy should constrain:
 
-- Issuer chính xác của CI platform.
-- Audience dành cho registry hoặc identity exchange.
-- Subject chỉ tới repository/project/workflow được phép.
-- Branch, tag hoặc protected environment nếu chính sách hỗ trợ.
-- Event type và actor/workflow phù hợp.
-- Repository/namespace và quyền pull/push được cấp sau khi federation thành công.
+- The exact issuer of the CI platform.
+- The audience intended for the registry or identity exchange.
+- The subject pointing to the authorized repository/project/workflow.
+- Branch, tag, or protected environment if supported by policy.
+- Appropriate event types and actors/workflows.
+- Repository/namespace and pull/push permissions granted after successful federation.
 
-Không chấp nhận mọi subject từ cùng một issuer nếu chỉ một project cần push. Nếu trust policy chỉ kiểm tra issuer mà không giới hạn subject/audience, một workload khác có thể tìm cách sử dụng trust relationship ngoài dự kiến.
+Do not accept all subjects from the same issuer if only one project needs to push. If a trust policy only checks the issuer without restricting subject/audience, another workload could abuse the trust relationship unexpectedly.
 
-OIDC identity token và registry access token có thể là hai token khác nhau. Identity token chứng minh danh tính workload với identity provider; access token do registry hoặc hệ thống IAM phát hành mới cấp quyền thao tác registry. Cần kiểm tra TTL của cả hai và không ghi token vào log.
+The OIDC identity token and registry access token may be two distinct tokens. The identity token proves workload identity to the identity provider; the access token issued by the registry or IAM system authorizes registry operations. Check the TTL of both and never log either token.
 
-### 5. Chọn thời hạn credential theo thời lượng job
+### 5. Choose Credential Lifetimes Matching Job Duration
 
-Token nên đủ thời gian để hoàn thành các thao tác cần thiết, nhưng không dài hơn nhu cầu vận hành:
+Tokens should live long enough to complete necessary operations, but no longer than operationally required:
 
-- Job pull base image và build ngắn có thể dùng token chỉ sống trong thời gian job.
-- Job push image lớn cần TTL có headroom cho upload layer, retry và publish manifest.
-- Job promote nhiều artifact có thể cần token được làm mới giữa các batch.
-- Runtime pull credential có thể cần cơ chế refresh tự động hoặc credential provider thay vì một token rất dài hạn.
+- Short jobs pulling base images and building can use tokens lasting only for the job duration.
+- Jobs pushing large images need a TTL with headroom for layer uploads, retries, and manifest publishing.
+- Jobs promoting multiple artifacts may need tokens refreshed between batches.
+- Runtime pull credentials may need automatic refresh or a credential provider instead of a very long-lived static token.
 
-Không đặt TTL quá ngắn khiến job thường xuyên thất bại giữa chừng. Cũng không đặt TTL hàng tháng hoặc hàng năm chỉ để tránh xử lý refresh. Hãy dựa trên phân bố thời lượng job, thời gian upload ở kích thước image lớn nhất và thời gian retry dự kiến.
+Do not set TTLs so short that jobs frequently fail mid-upload. Conversely, do not set monthly or yearly TTLs simply to avoid handling refreshes. Base TTLs on job duration distributions, upload times at maximum image size, and expected retry windows.
 
-Ví dụ, nếu job build thường hoàn thành trong 8 phút nhưng upload image lớn có thể mất 20 phút khi registry chậm, TTL cần đủ cho thời gian thực tế và một khoảng dự phòng có kiểm soát. Đây là ví dụ định hướng; giá trị cụ thể phụ thuộc tốc độ runner, kích thước layer, registry và cơ chế retry.
+For instance, if a build job normally finishes in 8 minutes but uploading a large image can take 20 minutes when the registry is slow, the TTL must accommodate actual runtime plus a controlled buffer. This is a directional example; exact values depend on runner speed, layer sizes, registry behavior, and retry mechanics.
 
-Nếu credential sắp hết hạn:
+If a credential is about to expire:
 
-1. Dừng bắt đầu tác vụ push mới nếu không thể bảo đảm TTL.
-2. Xin token mới qua federation hoặc secret provider.
-3. Xác thực lại trước thao tác tiếp theo.
-4. Không ghi token cũ/mới ra log để chẩn đoán.
-5. Nếu job không thể refresh, kết thúc an toàn và retry job theo policy thay vì dùng credential hết hạn.
+1. Avoid starting new push operations if TTL cannot be guaranteed.
+2. Request a new token via federation or the secret provider.
+3. Re-authenticate before the next operation.
+4. Never print old or new tokens to logs for diagnostics.
+5. If a job cannot refresh, fail safely and retry per policy rather than using expired credentials.
 
-### 6. Lưu credential trong secret store của CI
+### 6. Store Credentials in the CI Secret Store
 
-Nếu cần token tĩnh hoặc deploy token, lưu nó trong secret store được nền tảng CI bảo vệ. Mỗi secret nên có:
+If static or deploy tokens are needed, store them in a secret store protected by the CI platform. Each secret should have:
 
-- Tên rõ mục đích, ví dụ REGISTRY_PUSH_TOKEN.
-- Phạm vi project/environment cụ thể.
-- Owner hoặc team chịu trách nhiệm.
-- Ngày tạo, ngày hết hạn và lịch rotate.
-- Scope repository và quyền được cấp.
-- Quy trình revoke khi lộ hoặc không còn sử dụng.
+- A clear purpose-oriented name, e.g., `REGISTRY_PUSH_TOKEN`.
+- A specific project/environment scope.
+- A responsible owner or team.
+- Creation date, expiration date, and rotation schedule.
+- Repository scope and granted permissions.
+- A revocation procedure if leaked or no longer used.
 
-Không lưu token trong:
+Never store tokens in:
 
-- Source code, Dockerfile, file Compose hoặc repository variable được commit.
-- File .env đưa vào Git.
-- Build argument hoặc ENV của Dockerfile.
-- Image layer, label hoặc command line.
-- Artifact pipeline không được kiểm soát.
-- Log, test report, cache hoặc terminal transcript công khai.
+- Source code, Dockerfiles, Compose files, or committed repository variables.
+- `.env` files committed to Git.
+- Dockerfile build arguments or `ENV` instructions.
+- Image layers, labels, or command lines.
+- Uncontrolled pipeline artifacts.
+- Logs, test reports, caches, or public terminal transcripts.
 
-Biến CI được đánh dấu masked/protected có thể giảm nguy cơ vô tình hiển thị, nhưng không biến mọi cách sử dụng secret thành an toàn. Script có thể in giá trị đã giải mã, chia nhỏ token để vượt masking, gửi token qua network hoặc lưu vào file artifact. Secret masking là lớp bảo vệ bổ sung, không phải ranh giới tin cậy duy nhất.
+CI variables marked masked/protected reduce accidental exposure, but they do not make every secret usage safe. Scripts can print decoded values, split tokens to bypass masking, exfiltrate tokens over the network, or write them to artifact files. Secret masking is a supplementary safeguard, not the sole trust boundary.
 
-### 7. Truyền password bằng stdin thay vì command-line argument
+### 7. Pass Passwords via Stdin Instead of Command-Line Arguments
 
-Khi dùng Docker CLI, truyền token qua stdin:
+When using the Docker CLI, pass the token via stdin:
 
 ~~~bash
 printf '%s' "$REGISTRY_TOKEN" | docker login registry.example.com \
@@ -155,15 +155,15 @@ printf '%s' "$REGISTRY_TOKEN" | docker login registry.example.com \
   --password-stdin
 ~~~
 
-Không dùng dạng truyền password trực tiếp bằng option command line, vì argument có thể bị lộ qua process listing, shell history, log hoặc công cụ giám sát. Option password-stdin tránh đưa token vào command-line argument của Docker CLI. Tuy nhiên, pipeline vẫn phải bảo vệ environment/secret store, stdin, process memory và Docker credential configuration.
+Never pass passwords directly as command-line options, as arguments can leak via process listings, shell history, logs, or monitoring tools. The `--password-stdin` option keeps the token out of Docker CLI command-line arguments. However, the pipeline must still protect the environment/secret store, stdin, process memory, and Docker credential configuration.
 
-Nếu dùng token ngắn hạn qua OIDC, lấy token ngay trước khi login và không lưu nó thành file lâu dài. Xóa biến tạm hoặc kết thúc job để giảm thời gian credential còn hiện diện trong runner process environment; việc unset không bảo đảm xóa mọi bản sao khỏi memory/log đã phát sinh.
+When using short-lived tokens via OIDC, fetch the token right before login and avoid persisting it to long-lived files. Unset temporary variables or terminate the job to minimize how long credentials remain in the runner process environment; note that unsetting does not guarantee erasure of copies from memory or already emitted logs.
 
-### 8. Bảo vệ Docker config và credential helper
+### 8. Protect Docker Config and Credential Helpers
 
-Sau khi đăng nhập, Docker CLI thường lưu thông tin xác thực trong Docker config directory. Nếu không cấu hình credential helper/store, file config có thể chứa trường auth được encode Base64; Base64 không phải mã hóa và không bảo vệ token khỏi người đọc được file.
+After logging in, the Docker CLI typically stores authentication info in the Docker config directory. Without a configured credential helper/store, the config file may store a Base64-encoded `auth` field; Base64 is not encryption and does not protect tokens from anyone who can read the file.
 
-Có thể dùng Docker credential helper hoặc credential store của hệ điều hành khi môi trường hỗ trợ. Với CI runner dùng một lần, có thể tạo thư mục config riêng cho job:
+Use an OS-native Docker credential helper or credential store where supported. On single-use CI runners, create an isolated config directory per job:
 
 ~~~bash
 export DOCKER_CONFIG="$(mktemp -d)"
@@ -180,56 +180,56 @@ docker logout registry.example.com
 rm -rf "$DOCKER_CONFIG"
 ~~~
 
-Ví dụ trên giả định runner Linux, có quyền tạo thư mục tạm và token được cung cấp an toàn. Nếu job bị hủy đột ngột, bước logout/cleanup có thể không chạy; runner dùng một lần và cơ chế cleanup của nền tảng giúp giới hạn rủi ro. Không dùng thư mục Docker config chung giữa job hoặc giữa project có mức tin cậy khác nhau.
+The example above assumes a Linux runner with permissions to create temporary directories and securely supplied tokens. If a job is forcefully canceled, logout/cleanup steps may not run; ephemeral runners and platform cleanup help limit exposure. Never share a Docker config directory across jobs or projects with different trust levels.
 
-Trên Windows runner, cách tạo thư mục tạm và đặt ACL cần dùng PowerShell tương ứng. Không sao chép nguyên lệnh shell Linux sang runner Windows.
+On Windows runners, creating temporary directories and setting ACLs requires equivalent PowerShell commands. Do not copy Linux shell commands verbatim onto Windows runners.
 
-### 9. Tách credential pull và push
+### 9. Separate Pull and Push Credentials
 
-Một pipeline build thường cần pull base image và push image kết quả. Có thể dùng cùng credential nếu registry chỉ hỗ trợ một scope phù hợp, nhưng nếu có thể hãy tách:
+A build pipeline typically pulls a base image and pushes the resulting image. While one credential can be used if the registry only supports a combined scope, separate them whenever possible:
 
-- **Pull-only identity:** đọc base image hoặc artifact được phép.
-- **Push identity:** ghi image vào repository build đích.
-- **Runtime pull identity:** đọc image khi deploy hoặc khởi động workload.
+- **Pull-only identity:** reads allowed base images or artifacts.
+- **Push identity:** writes images to the target build repository.
+- **Runtime pull identity:** reads images during deployment or workload startup.
 
-Tách quyền giúp giảm hậu quả nếu credential runtime bị lộ: kẻ tấn công không thể ghi image giả mạo vào repository. Ngược lại, nếu build token bị lộ, phạm vi ghi cũng bị giới hạn ở repository được phép.
+Separating permissions limits the impact if a runtime credential leaks: an attacker cannot push forged images into the repository. Conversely, if a build token leaks, write access remains confined to the permitted repository.
 
-Ví dụ phân quyền:
+Example permission matrix:
 
 | Repository | Build job | Scan job | Production runtime |
 |---|---|---|---|
-| base/java-runtime | Pull | Không cần hoặc Pull nếu scan base | Không cần trực tiếp |
-| team/orders | Push và Pull nếu cần | Pull | Pull |
-| team/payments | Không có quyền | Không có quyền | Không có quyền |
+| `base/java-runtime` | Pull | Not needed, or Pull if scanning base | Not needed directly |
+| `team/orders` | Push and Pull if needed | Pull | Pull |
+| `team/payments` | No access | No access | No access |
 
-Nếu pipeline cần promote image từ staging sang production repository, cấp read cho nguồn và write cho đích; không cấp write trên mọi repository.
+If a pipeline promotes images from a staging repository to a production repository, grant read on the source and write on the destination; never grant write access across all repositories.
 
-### 10. Phân quyền theo repository, project và môi trường
+### 10. Scope Permissions by Repository, Project, and Environment
 
-Một credential tốt nên được giới hạn theo nhiều chiều nếu registry hỗ trợ:
+Good credentials should be restricted along multiple dimensions when supported by the registry:
 
-1. **Repository:** chỉ thao tác trên image repository cần thiết.
-2. **Action:** pull, push, delete, manage được tách biệt.
-3. **Project/group:** chỉ project CI được ủy quyền.
-4. **Environment:** staging và production có identity khác nhau.
-5. **Branch/tag:** chỉ protected branch hoặc release workflow được push tag phát hành.
-6. **Audience/subject:** OIDC token chỉ được chấp nhận từ workload cụ thể.
+1. **Repository:** act only on the required image repository.
+2. **Action:** separate pull, push, delete, and manage.
+3. **Project/group:** authorize only specific CI projects.
+4. **Environment:** use distinct identities for staging and production.
+5. **Branch/tag:** allow only protected branches or release workflows to push release tags.
+6. **Audience/subject:** accept OIDC tokens only from specific workloads.
 
-Ví dụ, job từ pull request bên ngoài có thể chạy unit test và build image cục bộ nhưng không được nhận push credential. Job release từ protected branch hoặc protected environment mới được phép lấy token push. Điều này đặc biệt quan trọng với pipeline chạy code do contributor bên ngoài cung cấp.
+For instance, an external pull request job can run unit tests and build an image locally without receiving push credentials. Only release jobs from protected branches or protected environments may obtain push tokens. This is especially important for pipelines running code contributed by external parties.
 
-Không chỉ dựa vào tên branch trong script để bảo vệ secret. Cần dùng cơ chế protected variable/environment, approval gate hoặc trust policy phía registry/identity provider để người sửa pipeline không thể tự bỏ điều kiện.
+Do not rely solely on checking branch names inside scripts to guard secrets. Use protected variables/environments, approval gates, or registry/identity-provider trust policies so pipeline edits cannot bypass the restriction.
 
-### 11. Không đưa credential vào image hoặc build layer
+### 11. Keep Credentials Out of Images and Build Layers
 
-Credential registry dùng để đăng nhập registry trong pipeline, không phải dữ liệu ứng dụng cần nằm trong image. Không truyền token qua Dockerfile ARG hoặc ENV:
+Registry credentials are for logging into the registry in the pipeline, not application data meant to live inside the image. Do not pass tokens through Dockerfile `ARG` or `ENV`:
 
 ~~~dockerfile
-# Không dùng cho credential
+# Do not use for credentials
 ARG REGISTRY_TOKEN
 ENV REGISTRY_TOKEN=$REGISTRY_TOKEN
 ~~~
 
-ARG có thể xuất hiện trong metadata/build history hoặc cache theo cách phụ thuộc builder; ENV được lưu trong image configuration và có thể được đọc khi inspect. Nếu build cần truy cập private package hoặc private source, dùng BuildKit secret mount:
+`ARG` can appear in metadata/build history or cache depending on the builder; `ENV` is stored in the image configuration and persists when inspecting or running the container. If a build needs access to private packages or private sources, use a BuildKit secret mount:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -239,7 +239,7 @@ RUN --mount=type=secret,id=package_token \
     /usr/local/bin/fetch-private-dependency --token "$TOKEN"
 ~~~
 
-Truyền secret khi build:
+Pass the secret during the build:
 
 ~~~bash
 docker buildx build \
@@ -247,29 +247,29 @@ docker buildx build \
   -t registry.example.com/team/app:build .
 ~~~
 
-Secret mount chỉ có hiệu lực trong instruction RUN tương ứng và không tự động được commit vào layer như file thường. Tuy vậy, script trong RUN vẫn có thể làm lộ token nếu echo, ghi vào artifact, đưa vào URL/log hoặc lưu vào filesystem khác. Build secret giảm nguy cơ lưu credential trong image; nó không làm code build trở nên đáng tin cậy.
+A secret mount is active only during that `RUN` instruction and is not automatically committed into the layer like a regular file. Even so, scripts inside `RUN` can still leak the token if they echo it, write it to an artifact, embed it in URLs/logs, or save it elsewhere on the filesystem. Build secrets reduce accidental storage in images; they do not make untrusted build code safe.
 
-Credential dùng để push image nên được cấp cho bước đăng nhập/push sau khi build hoàn tất, không cần đưa vào Docker build context.
+Credentials used to push images should be supplied at the login/push step after the build completes, and do not belong in the Docker build context.
 
-### 12. Pipeline có pull request từ fork hoặc mã không tin cậy
+### 12. Pipelines with Pull Requests from Forks or Untrusted Code
 
-Một rủi ro phổ biến là job nhận secret rồi chạy script do contributor kiểm soát. Nếu pull request từ fork có thể sửa workflow, Dockerfile hoặc script build, token push có thể bị gửi ra ngoài.
+A common risk is a job receiving secrets and then running scripts controlled by a contributor. If a pull request from a fork can modify workflows, Dockerfiles, or build scripts, push tokens could be exfiltrated.
 
-Nguyên tắc:
+Principles:
 
-- Không cấp push credential cho pipeline chạy mã từ fork hoặc nguồn không tin cậy.
-- Tách workflow kiểm tra pull request khỏi workflow release.
-- Chỉ lấy credential trong job cần thao tác registry, càng muộn càng tốt.
-- Dùng protected branch, protected environment và approval gate.
-- Với OIDC, ràng buộc subject/audience/branch/environment ở phía trust policy.
-- Hạn chế quyền runner và network egress của job không tin cậy.
-- Không tái sử dụng workspace hoặc Docker config của job tin cậy cho job không tin cậy.
+- Do not grant push credentials to pipelines running code from forks or untrusted sources.
+- Separate pull request validation workflows from release workflows.
+- Fetch credentials only in jobs that perform registry operations, as late as possible.
+- Use protected branches, protected environments, and approval gates.
+- With OIDC, bind subject/audience/branch/environment in the trust policy.
+- Restrict runner privileges and network egress for untrusted jobs.
+- Never reuse workspaces or Docker configs from trusted jobs for untrusted jobs.
 
-Việc chỉ đánh dấu secret là masked/protected trong CI có thể chưa đủ nếu workflow có thể được chạy trên branch hoặc event không đúng điều kiện. Cần xác minh semantics cụ thể của nền tảng CI.
+Simply marking a secret as masked/protected in CI may be insufficient if a workflow can trigger on unintended branches or events. Verify your CI platform's exact semantics.
 
-### 13. Ví dụ pipeline tổng quát dùng secret và Docker login
+### 13. General Pipeline Example Using Secrets and Docker Login
 
-Một job build/push có thể triển khai theo thứ tự:
+A build/push job can execute in this order:
 
 ~~~yaml
 steps:
@@ -289,17 +289,17 @@ steps:
     run: docker push registry.example.com/team/orders:$IMAGE_TAG
 ~~~
 
-Đây là ví dụ YAML minh họa luồng, không phải file workflow hoàn chỉnh cho một CI provider cụ thể. Tên CI_SECRET_REGISTRY_USER và CI_SECRET_REGISTRY_PUSH_TOKEN là placeholder cho secret binding của nền tảng. Cú pháp expression, cách khai báo secret, quyền OIDC và shell phụ thuộc nền tảng. Trong pipeline thực tế, đặt login trước thao tác pull private base image nếu cần; hoặc login trước push nếu image đã build xong.
+This YAML example illustrates the flow, not a complete workflow for a specific CI provider. `CI_SECRET_REGISTRY_USER` and `CI_SECRET_REGISTRY_PUSH_TOKEN` are placeholders for platform secret bindings. Expression syntax, secret declarations, OIDC permissions, and shells depend on the platform. In real pipelines, place login before pulling private base images if needed, or before pushing once the build finishes.
 
-Nên dùng tag duy nhất theo commit/build và ghi lại digest trả về từ registry. Không dùng tag mutable như latest làm định danh duy nhất cho release. Credential chỉ cho phép ghi repository; chính sách tag immutability và signing/attestation là các lớp kiểm soát bổ sung.
+Use unique tags tied to commit/build and record the digest returned by the registry. Do not use mutable tags like `latest` as the sole release identifier. Credentials only govern repository write access; tag immutability policies and signing/attestation serve as additional layers of control.
 
-### 14. Ví dụ lấy credential qua OIDC trước khi push
+### 14. Example Obtaining Credentials via OIDC Before Pushing
 
-Luồng lệnh giả định của một hệ thống hỗ trợ OIDC:
+Hypothetical command flow for an OIDC-enabled system:
 
 ~~~bash
-# CI platform cung cấp identity token qua cơ chế riêng của runner.
-# Lệnh exchange dưới đây là placeholder, thay bằng API/CLI của registry.
+# The CI platform supplies the identity token via a runner-specific mechanism.
+# The exchange command below is a placeholder; replace with registry API/CLI.
 OIDC_TOKEN="$(ci-oidc-token --audience registry.example.com)"
 REGISTRY_TOKEN="$(registry-exchange-token \
   --identity-token "$OIDC_TOKEN" \
@@ -313,83 +313,83 @@ printf '%s' "$REGISTRY_TOKEN" | docker login registry.example.com \
 docker push registry.example.com/team/orders:"$IMAGE_TAG"
 ~~~
 
-Các lệnh ci-oidc-token và registry-exchange-token là tên minh họa, không phải CLI chuẩn dùng chung. Cần thay bằng tích hợp được nhà cung cấp CI/registry hỗ trợ. Không lưu OIDC_TOKEN hoặc REGISTRY_TOKEN vào artifact; tránh bật shell tracing trong đoạn này.
+`ci-oidc-token` and `registry-exchange-token` are illustrative names, not standard universal CLIs. Replace them with integrations supported by your CI/registry provider. Never save `OIDC_TOKEN` or `REGISTRY_TOKEN` into artifacts, and avoid enabling shell tracing in this section.
 
-Nếu exchange token được cấp quyền push,pull cho cả registry, hãy kiểm tra scope có thực sự bị giới hạn vào repository team/orders hay không. Tên scope trong ví dụ là minh họa; mỗi registry có cú pháp và cách ánh xạ permission khác nhau.
+If the exchanged token receives `push,pull` permissions for the entire registry, check whether the scope is genuinely restricted to `team/orders`. Scope names in the example are illustrative; each registry has its own syntax and permission mappings.
 
-### 15. Thời hạn, refresh và xử lý job chạy lâu
+### 15. Lifetimes, Refreshing, and Long-Running Jobs
 
-Token ngắn hạn giảm cửa sổ sử dụng nếu bị lộ, nhưng pipeline phải xử lý việc hết hạn giữa job:
+Short-lived tokens shrink the window of exposure if leaked, but pipelines must handle mid-job expiration:
 
-- Ước lượng thời lượng build, scan và push theo image lớn nhất.
-- Tạo token gần thời điểm cần dùng, tránh cấp quá sớm rồi để chờ.
-- Kiểm tra expiry trước thao tác dài nếu API cung cấp thông tin.
-- Nếu registry hỗ trợ refresh hoặc token exchange, lấy token mới trước khi token hiện tại hết hạn.
-- Nếu không thể refresh, chia job thành các giai đoạn có ranh giới rõ và xác thực lại khi cần.
-- Khi token hết hạn, không retry vô hạn với cùng credential; dừng và lấy credential mới hoặc báo lỗi rõ ràng.
+- Estimate build, scan, and push durations based on the largest image.
+- Mint tokens close to when they are needed rather than acquiring them early and idling.
+- Check expiry before long operations if the API provides it.
+- If the registry supports refresh or token exchange, fetch a new token before the current one expires.
+- If refreshing is impossible, divide jobs into clearly bounded stages and re-authenticate as needed.
+- When a token expires, do not retry infinitely with the same credential; stop and acquire a fresh credential or fail clearly.
 
-TTL phải cân bằng giữa bảo mật và độ tin cậy. Token ngắn hơn thời gian upload lớn nhất sẽ làm job thất bại lặp lại; token quá dài làm tăng thời gian kẻ tấn công có thể sử dụng nếu bị đánh cắp. Đo thời gian thật của pipeline và dùng TTL phù hợp với giới hạn do nhà cung cấp cho phép.
+TTL must balance security and reliability. A token shorter than the longest upload time causes repeated job failures; an overly long token extends the window an attacker can exploit if stolen. Measure actual pipeline durations and select a TTL within provider limits.
 
-### 16. Rotation và thu hồi credential
+### 16. Credential Rotation and Revocation
 
-Credential tĩnh cần có vòng đời quản lý:
+Static credentials require lifecycle management:
 
-1. Tạo credential mới với cùng scope tối thiểu.
-2. Cập nhật secret store của CI/runtime.
-3. Chạy thử pull/push trên repository kiểm thử hoặc job an toàn.
-4. Chuyển workload sang credential mới.
-5. Xác nhận không còn job hoặc runtime phụ thuộc credential cũ.
-6. Revoke credential cũ.
-7. Ghi nhận thời điểm rotate, owner và kết quả kiểm tra.
+1. Create a new credential with the same minimal scope.
+2. Update the CI/runtime secret store.
+3. Test pull/push on a test repository or safe job.
+4. Switch workloads to the new credential.
+5. Confirm no remaining jobs or runtimes depend on the old credential.
+6. Revoke the old credential.
+7. Record the rotation timestamp, owner, and verification results.
 
-Không revoke token cũ trước khi đã xác nhận credential mới hoạt động nếu việc đó làm gián đoạn release hoặc runtime pull. Với credential bị nghi lộ, ưu tiên revoke ngay theo incident procedure, sau đó cấp lại và kiểm tra các image/tag bị ảnh hưởng.
+Do not revoke an old token before verifying the new credential works if doing so would disrupt releases or runtime pulls. For credentials suspected of exposure, prioritize immediate revocation per incident procedure, then re-issue and audit affected images/tags.
 
-Rotation định kỳ không thay thế thu hồi theo sự kiện. Cần revoke ngay khi nhân sự/runner không còn được phép truy cập, repository đổi owner, pipeline bị xóa, secret xuất hiện trong log hoặc token có dấu hiệu bị sử dụng bất thường.
+Periodic rotation does not replace event-driven revocation. Revoke immediately when personnel or runners lose authorization, repository ownership changes, a pipeline is deleted, a secret appears in logs, or anomalous token usage occurs.
 
-### 17. Audit và theo dõi việc sử dụng credential
+### 17. Auditing and Monitoring Credential Usage
 
-Registry audit log nên cho phép xác định:
+Registry audit logs should make it possible to identify:
 
-- Principal hoặc robot account đã xác thực.
-- Repository/tag/digest được truy cập.
-- Hành động pull, push, delete hoặc permission change.
-- Thời điểm, source IP hoặc runner identity nếu có.
-- Kết quả thành công/thất bại.
-- Token/credential ID hoặc key ID không nhạy cảm để phục vụ revoke.
+- The authenticated principal or robot account.
+- The accessed repository/tag/digest.
+- The action performed: pull, push, delete, or permission change.
+- Timestamp, source IP, or runner identity where available.
+- Success/failure status.
+- Non-sensitive token/credential ID or key ID to support revocation.
 
-Không ghi raw token vào audit log. Nếu registry chỉ log username chung cho nhiều pipeline, khó xác định nguồn phát sinh hành động; hãy tách principal theo project/workload khi có thể.
+Never record raw tokens in audit logs. If a registry only logs one generic username across many pipelines, tracing the source of an action becomes difficult; separate principals by project/workload wherever possible.
 
-Theo dõi bất thường như push từ runner lạ, push vào repository production từ branch không được phép, pull từ vùng không mong đợi hoặc hoạt động ngoài giờ release. Audit log cần được lưu theo chính sách bảo mật và có quyền truy cập giới hạn.
+Watch for anomalies such as pushes from unfamiliar runners, pushes to production repositories from unauthorized branches, pulls from unexpected regions, or activity outside release windows. Audit logs must be retained per security policy with restricted access.
 
-### 18. Credential pull cho runtime và cluster
+### 18. Pull Credentials for Runtimes and Clusters
 
-Credential push của CI không nên được cài trên production host chỉ để runtime pull image. Runtime thường chỉ cần pull:
+CI push credentials should not be installed on production hosts just so runtimes can pull images. Runtimes typically only need pull access:
 
-- Dùng read-only deploy token hoặc robot account theo repository.
-- Với Kubernetes, lưu credential trong imagePullSecret hoặc dùng credential provider/identity integration của nền tảng.
-- Hạn chế secret theo namespace/service account nếu cơ chế hỗ trợ.
-- Không chia sẻ một pull secret toàn quyền giữa mọi workload nếu có thể tách.
-- Ưu tiên credential provider tự làm mới token khi registry/cloud hỗ trợ.
-- Đảm bảo secret được mã hóa khi lưu trong control plane/secret store và giới hạn quyền đọc.
+- Use repository-scoped read-only deploy tokens or robot accounts.
+- With Kubernetes, store credentials in an `imagePullSecret` or use the platform's credential provider/identity integration.
+- Restrict secrets by namespace/service account when supported.
+- Avoid sharing one all-access pull secret across every workload if separation is feasible.
+- Prefer credential providers that automatically refresh tokens when supported by the registry/cloud.
+- Ensure secrets are encrypted at rest in the control plane/secret store with restricted read access.
 
-Một image pull secret trong Kubernetes không tự biến token thành an toàn nếu mọi user có quyền đọc Secret trong namespace. RBAC, encryption at rest, node access và quyền service account đều là phần của ranh giới bảo vệ.
+An image pull secret in Kubernetes does not automatically make a token secure if every user can read Secrets in that namespace. RBAC, encryption at rest, node access, and service account permissions all form part of the protection boundary.
 
-### 19. Không để credential lọt vào log hoặc cache
+### 19. Keeping Credentials Out of Logs and Caches
 
-Các thao tác cần kiểm soát:
+Operations to control:
 
-- Không bật set -x hoặc debug trace khi secret đang hiện diện.
-- Không dùng echo token để kiểm tra secret store.
-- Không truyền token trong URL vì URL dễ xuất hiện trong log proxy và error report.
-- Không ghi Docker config, credential file hoặc shell environment vào artifact.
-- Không cache thư mục chứa Docker config giữa job khác trust level.
-- Không lưu core dump hoặc debug bundle có thể chứa token nếu không có kiểm soát.
-- Dùng masking của CI như một lớp phụ và kiểm tra log sau lần chạy thử.
-- Xóa file tạm và logout khi job hoàn tất; dùng runner ephemeral để giới hạn dữ liệu còn lại.
+- Never enable `set -x` or debug tracing while secrets are present.
+- Never `echo` a token to verify the secret store.
+- Never embed tokens in URLs, as URLs frequently appear in proxy logs and error reports.
+- Never write Docker config, credential files, or shell environments into artifacts.
+- Never cache directories containing Docker config across jobs of differing trust levels.
+- Never store core dumps or debug bundles that may contain tokens without controls.
+- Use CI masking as a secondary safeguard and inspect logs after trial runs.
+- Delete temporary files and log out when the job finishes; use ephemeral runners to limit residual data.
 
-Nếu cần debug authentication, log hostname registry, username/service identity không nhạy cảm, scope dự kiến, HTTP status hoặc error code đã redaction. Không log Authorization header, token response hoặc request body chứa credential.
+When debugging authentication issues, log the registry hostname, non-sensitive username/service identity, intended scope, HTTP status, or redacted error codes. Never log `Authorization` headers, token responses, or request bodies containing credentials.
 
-### 20. Mô hình phân quyền tham khảo
+### 20. Reference Permission Model
 
 ~~~text
                  +-------------------------+
@@ -420,26 +420,26 @@ Nếu cần debug authentication, log hostname registry, username/service identi
                  +-------------------------+
 ~~~
 
-CI build identity không cần quyền xóa release image. Runtime pull identity không cần push. Release identity có thể là job riêng được bảo vệ bằng approval và chỉ hoạt động khi image scan/signature policy đạt.
+The CI build identity does not need permission to delete release images. The runtime pull identity does not need push access. The release identity can run as a separate job gated by approval and only operate after image scan and signature policies pass.
 
-### 21. Checklist cấp credential registry cho pipeline
+### 21. Checklist for Issuing Pipeline Registry Credentials
 
-- [ ] Xác định repository và thao tác cần thiết ở từng job.
-- [ ] Tách pull, push, delete và admin permission.
-- [ ] Dùng service identity/robot account thay tài khoản cá nhân khi có thể.
-- [ ] Ưu tiên OIDC federation hoặc workload identity để lấy token ngắn hạn.
-- [ ] Ràng buộc issuer, audience, subject, project, branch và environment.
-- [ ] Nếu dùng token tĩnh, đặt scope repository tối thiểu và ngày hết hạn.
-- [ ] Lưu token trong CI secret store hoặc secret manager, không commit vào repository.
-- [ ] Không truyền token qua command-line argument; dùng stdin hoặc cơ chế provider.
-- [ ] Bảo vệ Docker config và dùng credential helper/DOCKER_CONFIG riêng cho job.
-- [ ] Không đưa registry credential vào Dockerfile ARG/ENV, build context hoặc image layer.
-- [ ] Không cấp push secret cho job chạy mã không tin cậy/fork.
-- [ ] Thiết kế TTL đủ cho thời gian pull/push và có cách refresh cho job dài.
-- [ ] Có owner, lịch rotation và quy trình revoke khẩn cấp.
-- [ ] Dùng principal riêng cho build, scan, release và runtime khi phù hợp.
-- [ ] Audit pull/push/delete theo principal và repository.
-- [ ] Không log raw token, Authorization header hoặc Docker config.
-- [ ] Pin image bằng digest và ghi lại artifact được pipeline phát hành.
+- [ ] Identify repositories and operations required by each job.
+- [ ] Separate pull, push, delete, and admin permissions.
+- [ ] Use service identities/robot accounts instead of personal accounts when possible.
+- [ ] Prefer OIDC federation or workload identity for short-lived tokens.
+- [ ] Bind issuer, audience, subject, project, branch, and environment.
+- [ ] If using static tokens, enforce minimal repository scope and expiration dates.
+- [ ] Store tokens in a CI secret store or secret manager; never commit to repositories.
+- [ ] Never pass tokens as command-line arguments; use stdin or provider mechanisms.
+- [ ] Protect Docker config and use a credential helper or per-job `DOCKER_CONFIG`.
+- [ ] Never place registry credentials in Dockerfile `ARG`/`ENV`, build context, or image layers.
+- [ ] Never grant push secrets to jobs running untrusted/forked code.
+- [ ] Set TTLs long enough for pull/push operations with refresh support for long jobs.
+- [ ] Establish owners, rotation schedules, and emergency revocation procedures.
+- [ ] Use separate principals for build, scan, release, and runtime where appropriate.
+- [ ] Audit pull/push/delete operations by principal and repository.
+- [ ] Never log raw tokens, `Authorization` headers, or Docker config.
+- [ ] Pin images by digest and record artifacts published by the pipeline.
 
-Credential registry là quyền truy cập vào artifact mà pipeline tạo và phân phối. Cấp đúng danh tính, đúng repository, đúng hành động và đúng thời hạn giúp pipeline pull/push ổn định mà không trao quyền quản trị không cần thiết. Ưu tiên OIDC/workload identity và token ngắn hạn; nếu phải dùng token tĩnh, lưu trong secret store, truyền qua stdin hoặc credential provider, tách quyền push khỏi runtime pull, rotate/revoke có kiểm soát và audit theo principal. Credential chỉ nên tồn tại trong phạm vi job hoặc workload cần nó, không trở thành một phần của source, image, build layer hay log.
+Registry credentials govern access to the artifacts your pipeline produces and distributes. Assigning the right identity, right repository, right actions, and right lifetime allows pipelines to pull and push reliably without granting unnecessary administrative power. Prefer OIDC/workload identity and short-lived tokens; when static tokens are required, store them in a secret store, pass them via stdin or credential providers, separate push permissions from runtime pull permissions, rotate/revoke under strict control, and audit by principal. Credentials should exist only within the scope of the job or workload that needs them—never as part of source code, images, build layers, or logs.

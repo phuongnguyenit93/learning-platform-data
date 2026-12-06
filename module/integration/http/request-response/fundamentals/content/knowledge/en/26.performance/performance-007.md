@@ -1,214 +1,214 @@
-# Giới hạn song song theo khả năng của client, máy chủ và dịch vụ phụ thuộc
+# Limiting Concurrency Based on Client, Server, and Dependent Service Capacity
 
-Trong HTTP request–response, gửi nhiều yêu cầu cùng lúc có thể rút ngắn thời gian chờ tổng thể. Tuy nhiên, **càng nhiều request đồng thời không đồng nghĩa càng nhanh**. Khi client mở quá nhiều request, máy chủ phải xử lý nhiều công việc cùng lúc, hàng đợi tăng, kết nối và bộ nhớ bị chiếm giữ; nếu máy chủ còn gọi cơ sở dữ liệu hay dịch vụ khác, điểm nghẽn có thể nằm ở hệ thống phía sau.
+In HTTP request–response communication, sending multiple requests concurrently can shorten overall wait time. However, **more concurrent requests do not automatically mean faster**. When a client opens too many requests, the server must handle more work simultaneously, queues grow, and connections and memory remain tied up; if the server also calls a database or downstream service, the bottleneck may lie further downstream.
 
-Vì vậy, hiệu năng HTTP cần được thiết kế như một chuỗi **ngân sách song song**: client có giới hạn số yêu cầu đang chờ kết quả; máy chủ có giới hạn công việc nhận và thực thi; mỗi dịch vụ phụ thuộc có giới hạn riêng. Khi một tầng chạm ngưỡng, hệ thống phải **chờ có kiểm soát, điều tiết tốc độ hoặc từ chối sớm** thay vì tiếp tục nhận công việc vô hạn.
+Therefore, HTTP performance should be designed as a chain of **concurrency budgets**: the client bounds how many requests are awaiting results; the server bounds accepted and executing work; and each dependent service has its own limit. When any layer hits its threshold, the system must **wait in a controlled way, throttle rates, or reject early** instead of accepting unbounded work.
 
-Ví dụ: Một chương trình Java gửi 10.000 GET để lấy thông tin sản phẩm. Mở 10.000 tác vụ cùng lúc có thể làm client tốn RAM, máy chủ cạn thread hoặc stream, và pool kết nối database bị chiếm hết. Nếu chỉ có tám request đang hoạt động, chương trình có thể dùng lại kết nối, đo độ trễ, xử lý kết quả liên tục và tăng/giảm giới hạn dựa trên số liệu. Bài này giải thích cách chọn, áp dụng và kiểm chứng những giới hạn đó trong đúng ngữ nghĩa HTTP.
+Example: A Java program sends 10,000 GET requests to fetch product information. Launching 10,000 tasks at once can exhaust client RAM, deplete server threads or streams, and saturate the database connection pool. If only eight requests are active at a time, the program can reuse connections, measure latency, process results continuously, and tune the limit up or down based on metrics. This lesson explains how to choose, enforce, and verify those limits within proper HTTP semantics.
 
-## 1. Những khái niệm phải tách biệt
+## 1. Concepts That Must Be Separated
 
-| Khái niệm | Câu hỏi cần trả lời | Đơn vị và ví dụ |
+| Concept | Question Answered | Units and Example |
 |---|---|---|
-| **Concurrency (số công việc đồng thời)** | Có bao nhiêu request hiện đang được xử lý hoặc chờ hoàn tất? | 8 request in-flight |
-| **Throughput (thông lượng)** | Hoàn thành bao nhiêu request trong một khoảng thời gian? | 100 request/giây (RPS) |
-| **Latency (độ trễ)** | Một request mất bao lâu từ lúc bắt đầu đến khi có kết quả theo mốc đo đã chọn? | 200 ms; p95 là 500 ms |
-| **Rate limit (giới hạn tốc độ)** | Được phép khởi tạo bao nhiêu request trong một khoảng thời gian? | 60 request/phút |
-| **Queue length (độ dài hàng đợi)** | Có bao nhiêu công việc đã nhận nhưng chưa được phục vụ? | 20 request đang xếp hàng |
-| **Capacity (năng lực xử lý)** | Một tầng chịu được tải bao nhiêu mà vẫn giữ mục tiêu độ trễ, tỷ lệ lỗi và tài nguyên? | Phụ thuộc CPU, I/O, pool và loại request |
+| **Concurrency** | How many requests are currently being processed or awaiting completion? | 8 in-flight requests |
+| **Throughput** | How many requests complete within a time interval? | 100 requests/second (RPS) |
+| **Latency** | How long does one request take from start to result at the chosen boundary? | 200 ms; p95 is 500 ms |
+| **Rate limit** | How many requests may be initiated within a time window? | 60 requests/minute |
+| **Queue length** | How many accepted jobs are waiting to be served? | 20 queued requests |
+| **Capacity** | How much load can a layer handle while keeping target latency, error rate, and resource headroom? | Depends on CPU, I/O, pools, and request type |
 
-**Concurrency** là số công việc đang diễn ra; **rate** là nhịp công việc bắt đầu hoặc hoàn tất. Một chương trình có thể gửi 10 request cùng lúc trong một đợt ngắn mà vẫn đạt giới hạn trung bình 10 request/phút; ngược lại, chương trình giữ đúng tám request in-flight liên tục có thể tạo ra hàng nghìn request/phút nếu mỗi request hoàn tất rất nhanh. Vì vậy, **semaphore giới hạn đồng thời** và **token bucket giới hạn tốc độ** giải quyết hai yêu cầu khác nhau, đôi khi phải dùng chung.
+**Concurrency** is the number of active tasks in progress; **rate** is the pace at which work starts or finishes. A program can fire 10 requests simultaneously in a short burst while staying within an average limit of 10 requests/minute; conversely, a program keeping exactly eight requests in flight continuously can generate thousands of requests/minute if each completes very quickly. Therefore, **a concurrency-limiting semaphore** and **a rate-limiting token bucket** solve different requirements and sometimes must be used together.
 
-**In-flight** nên có định nghĩa nhất quán. Với client lấy một JSON nhỏ, có thể tính từ khi bắt đầu gửi request đến khi đã đọc hết body hoặc hủy. Với endpoint streaming kéo dài, một request có thể tiếp tục chiếm stream/kết nối/tài nguyên dù response headers đã đến. Nếu giải phóng permit ngay sau khi nhận headers, phép đo concurrency có thể thấp hơn số luồng thực sự đang hoạt động.
+**In-flight** needs a consistent definition. For a client fetching a small JSON payload, it can be measured from request start until the full body is read or cancelled. For a long-lived streaming endpoint, a request can continue occupying a stream, connection, and resources even after response headers arrive. Releasing a permit as soon as headers arrive can undercount the concurrency actually in flight.
 
-### Một request đi qua nhiều giới hạn
+### One Request Traverses Multiple Limits
 
 ~~~mermaid
 flowchart TD
-    C["Client: tối đa 8 HTTP request đang hoạt động"]
-    G["Gateway: kiểm soát tải đầu vào"]
-    S["Application: giới hạn xử lý và hàng đợi"]
-    D["Database: pool và số truy vấn đồng thời"]
-    X["Dịch vụ tìm kiếm/thanh toán: giới hạn riêng"]
+    C["Client: max 8 active HTTP requests"]
+    G["Gateway: inbound load control"]
+    S["Application: processing and queue limits"]
+    D["Database: pool and concurrent query cap"]
+    X["Search/payment service: separate quota"]
     C --> G --> S
     S --> D
     S --> X
 ~~~
 
-Con số **8** chỉ là ví dụ khởi đầu. Không có một giá trị áp dụng cho mọi client, endpoint, phiên bản HTTP hay hạ tầng.
+The number **8** is only a starting example. No single value fits every client, endpoint, HTTP version, or infrastructure.
 
-## 2. Vì sao tăng song song có thể làm hệ thống chậm đi?
+## 2. Why Can Increasing Concurrency Slow the System Down?
 
-Khi tải còn thấp, tăng concurrency thường giúp CPU và I/O bớt thời gian nhàn rỗi. Nhưng sau một ngưỡng, tài nguyên có thể bão hòa:
+At low load, raising concurrency typically reduces CPU and I/O idle time. Beyond a threshold, however, resources can saturate:
 
-1. **Client:** thêm socket/stream, bộ đệm, dữ liệu phản hồi, tác vụ chờ; UI hoặc process có thể thiếu bộ nhớ.
-2. **Gateway hoặc reverse proxy:** hàng đợi và số kết nối đang mở tăng, có thể gặp giới hạn connection/stream hoặc thời gian chờ.
-3. **Application server:** CPU, thread pool, event loop, heap, khóa và pool kết nối bị tranh chấp.
-4. **Database và service phụ thuộc:** số truy vấn/chuyến gọi đồng thời vượt khả năng phục vụ; thời gian chờ lấy connection tăng trước cả lúc query bắt đầu.
-5. **Mạng:** băng thông và tình trạng nghẽn có thể làm mỗi body truyền lâu hơn; retry do timeout tạo thêm tải.
+1. **Client:** more sockets/streams, buffers, response payloads, and pending tasks; the UI or process may run out of memory.
+2. **Gateway or reverse proxy:** queues and open connections grow, potentially hitting connection/stream limits or timeouts.
+3. **Application server:** CPU, thread pools, event loops, heap, locks, and connection pools suffer contention.
+4. **Database and dependent services:** concurrent queries/calls exceed serving capacity; connection acquisition waits rise before queries even start.
+5. **Network:** bandwidth limits and congestion make each body transfer take longer; timeout-triggered retries add even more load.
 
-Hậu quả dễ xuất hiện là **latency tăng trước khi throughput tăng thêm**, rồi tỷ lệ timeout/503/429 tăng. Nếu response chậm hơn, cùng một nhịp request sẽ khiến số request in-flight nhiều hơn, tiếp tục giữ tài nguyên lâu hơn. Đây là một vòng khuếch đại tải cần được phát hiện bằng quan sát thực tế.
+The typical symptom is **latency rising before throughput grows further**, followed by increasing timeouts, 503s, and 429s. When responses slow down, the same arrival rate keeps more requests in flight, holding resources even longer. This load-amplification loop must be detected through empirical observation.
 
-### Định luật Little để ước lượng số request đang hoạt động
+### Little's Law for Estimating In-Flight Requests
 
-Với hệ thống ổn định trong khoảng đo, **Little's Law** cho biết:
+For a stable system over a measurement interval, **Little's Law** states:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): **số công việc trung bình** trong phạm vi đang đo;
-- \(\lambda\): **tốc độ hoàn thành/đến trung bình** (request/giây) ở trạng thái ổn định;
-- \(W\): **thời gian lưu lại trung bình** của một công việc trong phạm vi đó (giây).
+- \(L\): **average number of tasks** inside the measured boundary;
+- \(\lambda\): **average completion/arrival rate** (requests/second) in steady state;
+- \(W\): **average time a task stays** inside that boundary (seconds).
 
-Nếu một client hoàn tất trung bình **80 request/giây** và mỗi request ở trạng thái in-flight trung bình **0,25 giây**, số in-flight trung bình xấp xỉ:
+If a client completes an average of **80 requests/second** and each request remains in flight for **0.25 seconds** on average, the average in-flight count is approximately:
 
 \[
-L = 80 \times 0,25 = 20\ \text{request}
+L = 80 \times 0.25 = 20\ \text{requests}
 \]
 
-Khi thời gian trung bình tăng lên **1 giây** mà vẫn cố duy trì 80 request/giây, số request đang hoạt động trung bình cần tới khoảng **80**. Nếu tài nguyên có hạn, việc cố giữ throughput bằng cách phình thêm concurrency sẽ làm tình trạng bão hòa nghiêm trọng hơn.
+If average duration climbs to **1 second** while trying to sustain 80 requests/second, average in-flight requests would need to reach roughly **80**. When resources are finite, trying to preserve throughput by inflating concurrency worsens saturation.
 
-**Đừng suy diễn:** Công thức này **không** nói “đặt limit chính xác bằng 20 là tối ưu”. Đây là quan hệ giữa **các giá trị trung bình đã quan sát trong trạng thái ổn định**, không phải công thức dùng p95/p99 để suy ra một ngưỡng an toàn. Khi chọn giới hạn phải đo cả tải đỉnh, độ lệch latency, mục tiêu SLA, loại công việc và tài nguyên còn dự phòng.
+**Do not over-extrapolate:** This formula does **not** say "setting the limit to exactly 20 is optimal". It relates **observed averages in steady state**, not p95/p99 values for deriving a safe cap. Choosing a limit requires measuring peak load, latency variance, SLA targets, workload types, and spare resource headroom.
 
-## 3. Giới hạn ở phía client: bao nhiêu HTTP request được bay cùng lúc?
+## 3. Client-Side Limits: How Many HTTP Requests Can Fly at Once?
 
-Client thường là nơi thuận tiện nhất để ngăn một đợt tải hàng nghìn công việc biến thành nghìn request tức thời. Trước khi gửi, client kiểm tra **còn permit không**; nếu hết thì chờ, xếp hàng hữu hạn hoặc báo quá tải. Khi request hoàn thành, lỗi hay bị hủy, client giải phóng permit.
+The client is often the most convenient place to prevent a burst of thousands of tasks from turning into thousands of simultaneous requests. Before sending, the client checks **whether a permit is available**; if none is free, it waits, queues finitely, or reports overload. When a request completes, fails, or is cancelled, the client releases the permit.
 
 ~~~text
-Danh sách 10.000 URL
+List of 10,000 URLs
         |
         v
-  Scheduler có giới hạn
+  Bounded scheduler
         |
         +----> [GET 1] ----\
-        +----> [GET 2] -----+----> Hoàn tất -> xử lý kết quả -> cấp slot mới
+        +----> [GET 2] -----+----> Complete -> process result -> grant new slot
         +----> [GET 3] ----/
         |
-  Các URL còn lại nằm ở nguồn đầu vào hoặc queue hữu hạn
+  Remaining URLs stay at the input source or in a bounded queue
 ~~~
 
-### 3.1. Giới hạn theo tác vụ hay theo máy chủ đích?
+### 3.1. Limiting by Task or by Target Host?
 
-Một client có thể cần nhiều ngân sách riêng:
+A client may need several distinct budgets:
 
-- **Global cap:** tối đa bao nhiêu request đang chạy trên toàn ứng dụng, để bảo vệ RAM, file descriptor, CPU và băng thông.
-- **Per-origin/per-host cap:** giới hạn tới một máy chủ đích để tránh một endpoint chiếm toàn bộ tài nguyên.
-- **Per-endpoint/per-dependency cap:** endpoint tải file lớn, truy vấn nặng hoặc API tính phí có thể cần ngân sách khác.
-- **Per-user hoặc per-tenant cap:** không cho một người dùng chiếm tất cả slot của những người khác.
+- **Global cap:** maximum active requests across the whole application to protect RAM, file descriptors, CPU, and bandwidth.
+- **Per-origin/per-host cap:** limits calls to a single target server so one endpoint cannot consume all resources.
+- **Per-endpoint/per-dependency cap:** endpoints downloading large files, running heavy queries, or billing per call may need separate budgets.
+- **Per-user or per-tenant cap:** prevents one user from starving all slots for others.
 
-Chỉ dùng **một** semaphore toàn cục có thể gây **head-of-line blocking**: một nhóm request chậm chiếm hết slot làm nhóm request nhanh phải chờ. Chỉ dùng semaphore theo host thì tổng cộng nhiều host vẫn có thể vượt khả năng client. Một thiết kế thường có **giới hạn tổng** kết hợp với **giới hạn từng nhóm**, và cấp phép theo thứ tự nhất quán để giảm nguy cơ giữ permit rồi chờ permit khác quá lâu.
+Using only **one** global semaphore can cause **head-of-line blocking**: a slow group of requests occupies all slots and forces fast requests to wait. Using only per-host semaphores allows the sum across many hosts to exceed client capacity. Designs often combine a **global limit** with **per-group limits**, acquiring permits in a consistent order to reduce the risk of holding one permit while waiting too long for another.
 
-### 3.2. Phiên bản HTTP ảnh hưởng cách truyền, không tự xác định năng lực backend
+### 3.2. HTTP Version Affects Transport, Not Backend Capacity
 
-| Phiên bản | Cách thực hiện song song liên quan tới client | Điều không nên kết luận |
+| Version | Parallelism Related to Client | What Not to Conclude |
 |---|---|---|
-| **HTTP/1.1** | Có thể duy trì nhiều kết nối, tái sử dụng kết nối; nhiều client dùng các connection khác nhau cho các request cùng lúc. | Không có một con số “sáu kết nối” cố định đúng cho mọi trình duyệt, thư viện và cấu hình. |
-| **HTTP/2** | Nhiều stream đồng thời trên một kết nối; peer có thể công bố giới hạn stream bằng **SETTINGS_MAX_CONCURRENT_STREAMS**; có flow control. | Một kết nối HTTP/2 không có nghĩa backend xử lý vô hạn request. Giới hạn stream không phải hạn mức database. |
-| **HTTP/3** | Nhiều stream qua QUIC với giới hạn stream và flow control của giao thức. | Bỏ ràng buộc head-of-line ở tầng TCP không loại bỏ CPU, RAM, quota hay độ trễ của origin. |
+| **HTTP/1.1** | Can maintain and reuse multiple connections; many clients use separate connections for concurrent requests. | There is no universal fixed "six connections" number for every browser, library, and configuration. |
+| **HTTP/2** | Multiple concurrent streams over one connection; peers can advertise a stream cap via **SETTINGS_MAX_CONCURRENT_STREAMS**; has flow control. | One HTTP/2 connection does not mean the backend handles infinite requests. Stream caps are not database limits. |
+| **HTTP/3** | Multiple streams over QUIC with protocol stream limits and flow control. | Removing TCP-level head-of-line constraints does not eliminate origin CPU, RAM, quotas, or latency. |
 
-Ngay cả khi HTTP/2/HTTP/3 cho phép rất nhiều request trên một connection, máy chủ có thể chỉ xử lý hiệu quả ít tác vụ nặng. Ngược lại, đặt giới hạn cực thấp cho request nhẹ có thể để CPU/network nhàn rỗi. **HTTP framing và multiplexing quyết định cách truyền thông điệp; concurrency budget quyết định mức tải ứng dụng cho phép.**
+Even when HTTP/2/HTTP/3 permits many requests on one connection, the server may handle only a few heavy operations effectively. Conversely, setting an overly tiny limit for lightweight requests can leave CPU and network idle. **HTTP framing and multiplexing govern how messages travel; concurrency budgets govern how much application load is allowed.**
 
-Không nên tự mở thêm kết nối HTTP/2/HTTP/3 để tìm cách vượt qua hạn mức stream do peer công bố. Hãy dùng API client chuẩn, đo hiệu năng và tuân theo chính sách của server.
+Do not open extra HTTP/2/HTTP/3 connections just to bypass a peer's advertised stream limit. Use standard client APIs, measure performance, and respect server policies.
 
-## 4. Giới hạn ở phía máy chủ: nhận bao nhiêu, xếp hàng bao lâu?
+## 4. Server-Side Limits: How Much to Accept, How Long to Queue?
 
-Một HTTP server phải đối mặt với ba câu hỏi khác nhau:
+An HTTP server faces three distinct questions:
 
-1. **Đang có bao nhiêu kết nối/stream?** Một kết nối có thể đang idle hoặc truyền response chậm và không nhất thiết đang dùng một worker thread.
-2. **Đang chạy bao nhiêu công việc thực sự?** Số handler/service task tranh chấp CPU, thread pool, event loop hoặc tài nguyên phụ thuộc.
-3. **Bao nhiêu công việc được phép đợi?** Một hàng đợi quá dài làm request timeout trước khi được xử lý và giữ tài nguyên không cần thiết.
+1. **How many connections/streams are open?** A connection may be idle or slowly streaming a response without tying up a worker thread.
+2. **How much actual work is running?** Handler/service tasks contending for CPU, thread pools, event loops, or downstream dependencies.
+3. **How many tasks are allowed to wait?** An overly long queue causes requests to time out before being served while holding resources needlessly.
 
-Vì vậy, giới hạn **connection**, **active request**, **worker** và **queue** không thể thay thế lẫn nhau. Tùy nền tảng (thread-per-request, event loop, virtual thread...), một request chờ I/O có chi phí khác request tính toán CPU nặng.
+Thus **connection**, **active request**, **worker**, and **queue** limits are not interchangeable. Depending on the runtime (thread-per-request, event loop, virtual threads, etc.), a request waiting on I/O has a different cost from heavy CPU computation.
 
-### 4.1. Admission control và bounded queue
+### 4.1. Admission Control and Bounded Queues
 
-Khi máy chủ đã đạt số request xử lý tối đa, có ba lựa chọn:
+When the server hits maximum active processing capacity, there are three options:
 
-| Lựa chọn | Phù hợp khi | Rủi ro cần tránh |
+| Option | Suitable When | Risks to Avoid |
 |---|---|---|
-| **Chờ một khoảng ngắn trong queue hữu hạn** | Tải đỉnh ngắn, có khả năng phục hồi nhanh | Queue dài khiến deadline hết trước khi tới lượt. |
-| **Từ chối sớm** | Không đủ năng lực, chờ thêm cũng không có ích | Cần trả status phù hợp, có thể thêm Retry-After. |
-| **Chuyển sang xử lý bất đồng bộ** | Công việc dài, nghiệp vụ hỗ trợ job ID | Phải có trạng thái job, kiểm tra tiến độ, kiểm soát hàng đợi và độ bền dữ liệu. |
+| **Wait briefly in a bounded queue** | Short load spikes that recover quickly | Long queues cause deadlines to expire before reaching a worker. |
+| **Reject early** | Capacity is exhausted and waiting more helps nothing | Must return an appropriate status, optionally with Retry-After. |
+| **Offload to asynchronous processing** | Long-running work where business flow supports job IDs | Requires job status tracking, progress checks, queue bounds, and durability. |
 
-Mô hình pseudo-code cho một handler đồng bộ:
+Pseudocode model for a synchronous handler:
 
 ~~~text
-Khi request đi vào:
-    nếu không lấy được permit trước deadline:
-        trả 503 Service Unavailable (khi quá tải dịch vụ)
-        có thể thêm Retry-After nếu có ước lượng hợp lệ
-        kết thúc
+When a request arrives:
+    if unable to acquire a permit before deadline:
+        return 503 Service Unavailable (on service overload)
+        optionally include Retry-After if a valid estimate exists
+        stop
 
-    thử:
-        thực thi công việc trong phạm vi permit
-        tạo và hoàn tất response
-    cuối cùng:
-        giải phóng permit
+    try:
+        execute work within the permit scope
+        produce and complete response
+    finally:
+        release permit
 ~~~
 
-**Lưu ý với streaming/async:** “Hoàn tất response” có thể đến sau khi handler trả quyền điều khiển. Permit nào giới hạn một resource dùng suốt đời response phải được giải phóng trong callback **completion/error/cancel**, không giải phóng ngay khi vừa khởi động phát body. Ngược lại, nếu permit chỉ đại diện cho thời gian xử lý CPU hoặc truy vấn DB, có thể giải phóng ngay sau khi không còn dùng resource đó.
+**Note on streaming/async:** "Completing the response" may occur after the handler returns control. A permit protecting a resource used for the entire response lifetime must be released in the **completion/error/cancel** callback, not immediately when body emission begins. Conversely, if a permit only protects CPU work or a DB query, it can be released as soon as that resource is no longer held.
 
-Đừng giữ permit của database trong suốt thời gian client tải một video hoặc đợi stream SSE nhiều giờ nếu tác vụ không thực sự còn giữ database connection. Hạn mức phải bám đúng **vòng đời tài nguyên** được bảo vệ.
+Do not hold a database permit for the entire time a client downloads a video or listens to an SSE stream for hours if the task is no longer holding a database connection. Limits must match the **lifecycle of the protected resource**.
 
-### 4.2. Status code và tín hiệu quá tải
+### 4.2. Status Codes and Overload Signals
 
-- **429 Too Many Requests:** client đã gửi quá nhiều request so với chính sách giới hạn áp dụng, thường là theo người dùng, API key, địa chỉ nguồn hoặc quota. Header **Retry-After** có thể cho biết thời gian chờ được đề nghị.
-- **503 Service Unavailable:** server tạm thời không thể phục vụ, chẳng hạn vì quá tải hoặc bảo trì; có thể trả **Retry-After**.
-- **504 Gateway Timeout:** gateway/proxy không nhận được phản hồi kịp thời từ upstream; đây không nhất thiết là quota của client.
-- **502 Bad Gateway:** gateway/proxy nhận phản hồi không hợp lệ từ upstream; cần chẩn đoán phía phụ thuộc.
-- **200 OK** với body đầy đủ: request thành công; tuy nhiên điều này không chứng minh hệ thống còn dư khả năng nhận thêm vô hạn request.
+- **429 Too Many Requests:** the client sent too many requests under the applicable rate/quota policy, typically scoped by user, API key, source address, or quota. A **Retry-After** header may suggest how long to wait.
+- **503 Service Unavailable:** the server is temporarily unable to serve, such as during overload or maintenance; may include **Retry-After**.
+- **504 Gateway Timeout:** the gateway/proxy did not receive a timely upstream response; not necessarily a client quota issue.
+- **502 Bad Gateway:** the gateway/proxy received an invalid upstream response; diagnose the dependency side.
+- **200 OK** with full body: request succeeded; however, this does not prove the system has unlimited capacity for more requests.
 
-**Retry-After** có thể là số giây không âm (ví dụ **Retry-After: 3**) hoặc ngày giờ HTTP. Client cần đọc đúng định dạng, cân nhắc deadline, tránh mọi client cùng retry một thời điểm và không retry vô hạn. Không nên dùng **200 OK** cho một request thực chất bị từ chối rồi buộc client dò một trường lỗi không được hợp đồng mô tả.
+**Retry-After** can be a non-negative number of seconds (e.g., **Retry-After: 3**) or an HTTP-date. Clients must parse both formats properly, honor their own deadlines, avoid synchronized retries across all clients, and never retry indefinitely. Do not return **200 OK** for an actually rejected request and force clients to inspect an undocumented error field.
 
-Nếu một công việc dài được chấp nhận để chạy ngoài vòng đời request, **202 Accepted** kèm cách kiểm tra tiến độ là một mô hình có thể phù hợp, nhưng job queue vẫn cần giới hạn để tránh dồn tải về phía sau.
+If long-running work is accepted to run outside the request lifecycle, **202 Accepted** paired with a status-check endpoint can be appropriate, though the job queue itself still needs bounds to avoid piling up downstream load.
 
-## 5. Dịch vụ phụ thuộc mới có thể là giới hạn chặt nhất
+## 5. Dependent Services May Have the Tightest Limit
 
-Nhiều endpoint không chỉ xử lý logic cục bộ:
+Many endpoints do more than local computation:
 
 ~~~mermaid
 flowchart LR
-    C["Clients"] --> A["API: xác thực và tổng hợp"]
-    A --> D["DB: pool 24 connections"]
-    A --> S["Search: quota 12 tác vụ đồng thời"]
-    A --> P["Payments: quota theo API key"]
+    C["Clients"] --> A["API: auth and aggregation"]
+    A --> D["DB: 24-connection pool"]
+    A --> S["Search: quota of 12 concurrent tasks"]
+    A --> P["Payments: per-API-key quota"]
 ~~~
 
-Giả sử một replica ứng dụng có pool database **24 connection**, trong đó muốn giữ **4 connection dự phòng** cho luồng quản trị/công việc khác. Ngân sách ban đầu dành cho truy vấn đồng thời từ luồng đang xét chỉ khoảng **20**. Nếu một request giữ một DB connection suốt khi truy vấn, số truy vấn DB đồng thời không nên vượt ngân sách này; **không có nghĩa toàn bộ HTTP server chỉ được nhận 20 request**, vì các request không sử dụng DB hoặc đã kết thúc truy vấn có thể tiếp tục phần việc khác.
+Suppose one application replica has a **24-connection** database pool, reserving **4 connections** for admin/background tasks. Initial concurrency budget for queries from the request path is roughly **20**. If a request holds one DB connection during its query, concurrent DB queries should not exceed this budget; **this does not mean the whole HTTP server can only accept 20 requests**, because requests that skip the DB or have finished querying can proceed with other work.
 
-Nếu cùng một database được **ba replica** truy cập và giới hạn toàn hệ thống là **60 connections**, không thể mặc định mỗi replica được sử dụng 60. Phải phân bổ ngân sách xuyên các replica, tính cả worker nền, công cụ quản trị và những dịch vụ khác đang dùng cùng DB.
+If **three replicas** share the same database with a cluster-wide limit of **60 connections**, each replica cannot assume it gets 60 connections. The budget must be partitioned across replicas, accounting for background workers, admin tools, and other services sharing the same DB.
 
-### 5.1. Một HTTP request có thể tạo nhiều downstream request
+### 5.1. One HTTP Request Can Fan Out Into Many Downstream Requests
 
-Ví dụ endpoint **GET /dashboard** gọi:
+For instance, **GET /dashboard** calls:
 
-- một truy vấn database;
-- ba yêu cầu tới search service để lấy các danh sách;
-- một yêu cầu tới notification service.
+- one database query;
+- three calls to the search service for lists;
+- one call to the notification service.
 
-Nếu 50 request dashboard chạy cùng lúc, search có thể thấy **tối đa 150** lời gọi đang bay nếu ba lời gọi được fan-out song song mà không có giới hạn theo dependency. Giới hạn 50 HTTP request phía application **chưa đủ** để bảo vệ search.
+If 50 dashboard requests run concurrently, search may see **up to 150** in-flight calls if those three calls fan out in parallel without a per-dependency cap. Limiting the application to 50 HTTP requests is **not enough** to protect search.
 
-Thiết kế thêm **bulkhead per dependency**: ví dụ toàn replica chỉ cho phép tám search call đang hoạt động và tối đa 20 tác vụ chờ hữu hạn, hoặc giới hạn phân bổ rõ ràng theo khả năng thực tế. Khi search chậm, nhóm request khác không gọi search vẫn có cơ hội được xử lý.
+Add a **per-dependency bulkhead**: for example, each replica allows only eight active search calls and a bounded queue of up to 20 waiting tasks, or an explicit allocation matching real capacity. When search slows down, requests that do not need search still have a chance to succeed.
 
-### 5.2. Ngân sách không phải phép lấy min đơn giản trong mọi tình huống
+### 5.2. The Effective Budget Is Not Always a Simple Minimum
 
-Với một pipeline mà **mỗi** request luôn đồng thời giữ một slot ở tất cả tầng suốt vòng đời của nó, mức song song hiệu quả sẽ bị chặn bởi **giới hạn chặt nhất**. Nhưng hệ thống thực tế có các pha khác nhau: xác thực, truy vấn DB, gọi search, tạo body, truyền tới client. Mỗi pha giữ tài nguyên trong khoảng thời gian khác nhau. Vì vậy:
+In a pipeline where **every** request simultaneously holds a slot at every layer for its entire lifetime, effective concurrency is capped by the **tightest limit**. Real systems, however, have distinct phases: authentication, DB query, search call, body generation, and client delivery. Each phase holds resources for a different duration. Therefore:
 
-- Chọn **global cap** để bảo vệ tài nguyên tổng của client và application.
-- Chọn **per-dependency cap** dựa trên số kết nối, quota và khả năng phục vụ của từng downstream.
-- Chọn **per-operation cap** nếu một số request đặc biệt nặng hoặc fan-out lớn.
-- Đo thời gian đợi permit để biết nghẽn thực sự nằm ở tầng nào.
+- Set a **global cap** to protect total client and application resources.
+- Set **per-dependency caps** based on each downstream's connections, quotas, and serving capacity.
+- Set **per-operation caps** when certain requests are especially heavy or fan out widely.
+- Measure permit wait times to see which layer is actually bottlenecked.
 
-Một request không nên giữ nhiều permit không cần thiết trong lúc chờ một tài nguyên khác; tránh thứ tự cấp phép khác nhau giữa các luồng có thể gây deadlock hoặc làm lãng phí khả năng xử lý.
+A request should not unnecessarily hold multiple permits while waiting on another resource; avoid inconsistent permit acquisition orders across threads that could cause deadlocks or waste capacity.
 
-## 6. Ví dụ Java 11+: tối đa tám GET in-flight
+## 6. Java 11+ Example: Maximum Eight In-Flight GETs
 
-Java **HttpClient** hỗ trợ gửi đồng bộ bằng **send()** và bất đồng bộ bằng **sendAsync()**. Gọi **sendAsync()** trong một vòng lặp 10.000 lần có thể tạo lượng công việc chờ rất lớn; việc “async” chỉ nói cách lời gọi hoàn tất, **không tự tạo giới hạn concurrency phù hợp với ứng dụng**.
+Java **HttpClient** supports synchronous **send()** and asynchronous **sendAsync()**. Calling **sendAsync()** inside a loop 10,000 times can spawn massive pending work; being "async" only describes how each call completes and **does not automatically impose an application-appropriate concurrency limit**.
 
-Ví dụ sau minh họa cách giữ **tối đa tám request đang thực thi** khi xử lý danh sách URL. Dùng **ExecutorCompletionService** để lấy kết quả theo thứ tự hoàn thành; không tạo 10.000 task cùng lúc. Endpoint là địa chỉ ví dụ, cần thay bằng API thật trước khi chạy.
+The example below keeps **at most eight requests executing concurrently** while processing a list of URLs. It uses **ExecutorCompletionService** to retrieve results in completion order without submitting all 10,000 tasks upfront. The endpoint is a placeholder and must be replaced with a real API before running.
 
 ~~~java
 import java.net.URI;
@@ -247,21 +247,21 @@ public class BoundedHttpRequests {
         int inFlight = 0;
 
         try {
-            // Đưa vào tối đa MAX_IN_FLIGHT tác vụ đầu tiên.
+            // Submit up to the first MAX_IN_FLIGHT tasks.
             while (remaining.hasNext() && inFlight < MAX_IN_FLIGHT) {
                 URI uri = remaining.next();
                 finished.submit(fetch(client, uri));
                 inFlight++;
             }
 
-            // Mỗi khi một tác vụ xong, nạp thêm tối đa một tác vụ mới.
+            // Whenever one task finishes, submit at most one new task.
             while (inFlight > 0) {
                 Future<Result> future = finished.take();
                 try {
                     Result result = future.get();
                     System.out.println(result.uri + " -> HTTP " + result.status);
                 } catch (ExecutionException ex) {
-                    System.err.println("Request lỗi: " + ex.getCause());
+                    System.err.println("Request failed: " + ex.getCause());
                 }
                 inFlight--;
 
@@ -272,7 +272,7 @@ public class BoundedHttpRequests {
                 }
             }
         } finally {
-            // Hủy tác vụ còn chạy nếu main dừng do ngoại lệ/interrupt.
+            // Cancel running tasks if main stops due to an exception or interrupt.
             workers.shutdownNow();
         }
     }
@@ -285,7 +285,7 @@ public class BoundedHttpRequests {
                     .GET()
                     .build();
 
-            // Đọc và bỏ body để ví dụ không giữ toàn bộ payload trong RAM.
+            // Read and discard body so the example does not retain payloads in RAM.
             HttpResponse<Void> response = client.send(
                     request, HttpResponse.BodyHandlers.discarding());
             return new Result(uri, response.statusCode());
@@ -304,195 +304,195 @@ public class BoundedHttpRequests {
 }
 ~~~
 
-Mẫu này có các tính chất:
+Properties of this pattern:
 
-1. **Số task đã submit nhưng chưa hoàn tất không vượt tám**. Khi một request kết thúc thành công hoặc lỗi, chương trình mới submit URL tiếp theo.
-2. **HttpClient được dùng chung**, cho phép thư viện quản lý kết nối và tái sử dụng khi phù hợp. Tạo HttpClient mới cho từng URL thường gây thêm chi phí kết nối và làm khó quản lý tài nguyên.
-3. **BodyHandlers.discarding()** tiêu thụ và bỏ body. Nó phù hợp với ví dụ chỉ cần status; nếu cần JSON, chọn body handler phù hợp và tính cả bộ nhớ cho **số body đồng thời**. Với response lớn hoặc stream dài, đọc body theo luồng và giữ permit cho đến khi tiêu thụ/đóng xong.
-4. **Kết quả được xử lý theo thứ tự hoàn thành**, không bảo đảm thứ tự URL ban đầu. Nếu nghiệp vụ yêu cầu giữ thứ tự, cần gắn ID/chỉ số và bộ đệm hữu hạn hoặc bước sắp xếp phù hợp.
-5. **Lỗi mạng được báo**, nhưng mẫu chưa triển khai retry, phân loại status hay lưu kết quả lâu dài. Status 429/503 là phản hồi HTTP, vì vậy không tự động biến thành **ExecutionException**.
-6. **connectTimeout** chủ yếu giới hạn giai đoạn kết nối; timeout request ở đây dành cho cuộc gọi hữu hạn. Với SSE/stream lâu dài, cần chính sách timeout, hủy và quản lý permit riêng.
+1. **Submitted but incomplete tasks never exceed eight**. Only after a request finishes (success or failure) does the program submit the next URL.
+2. **HttpClient is shared**, allowing the library to manage and reuse connections where appropriate. Creating a new HttpClient per URL typically adds connection overhead and complicates resource management.
+3. **BodyHandlers.discarding()** consumes and discards the body. This fits an example that only needs status codes; if JSON is needed, choose an appropriate body handler and budget memory for **concurrent bodies**. For large responses or long streams, read incrementally and hold the permit until consumption/closing finishes.
+4. **Results are processed in completion order**, not guaranteed to match the original URL order. If business logic needs original order, attach an ID/index and use a bounded buffer or sorting step.
+5. **Network errors are reported**, though the sample omits retries, status classification, and durable storage. Statuses 429/503 are HTTP responses, so they do not automatically throw **ExecutionException**.
+6. **connectTimeout** mainly bounds connection establishment; the request timeout here applies to a finite call. For long-lived SSE/streams, design separate timeout, cancellation, and permit-management policies.
 
-Mã ví dụ xây sẵn danh sách 40 URI để dễ hiểu. Với hàng triệu bản ghi đầu vào, nên lấy URI từ **iterator hoặc nguồn có kiểm soát**, thay vì tích lũy hàng triệu URI vào List trước khi bắt đầu. Trong ví dụ, hàng đợi của executor được giữ hữu hạn vì luồng main chỉ submit tối đa tám tác vụ một thời điểm; việc dùng **newFixedThreadPool** một mình không tự bảo đảm queue hữu hạn nếu code khác gọi submit không kiểm soát.
+The example pre-builds a list of 40 URIs for readability. For millions of input records, pull URIs from an **iterator or bounded source** instead of loading millions of URIs into a List upfront. Here the executor queue stays bounded only because the main thread submits at most eight tasks at a time; using **newFixedThreadPool** alone does not guarantee a bounded queue if other code submits unchecked.
 
-### 6.1. Giới hạn đúng với sendAsync()
+### 6.1. Bounding Properly with sendAsync()
 
-Nếu chọn **sendAsync()**, có thể dùng semaphore hoặc scheduler hữu hạn:
-
-~~~text
-Chỉ khởi tạo request mới khi còn permit.
-Đăng ký callback để nhận kết quả và lỗi.
-Giải phóng permit khi body đã hoàn tất/đóng hoặc request bị hủy.
-Callback hoàn tất phải chạy cả ở nhánh lỗi; không để rò permit.
-~~~
-
-Chi tiết quan trọng: **sendAsync(..., BodyHandlers.ofInputStream())** có thể hoàn thành future sau khi headers đến và InputStream đã sẵn sàng, trong khi application **vẫn đang đọc body**. Nếu giới hạn của bạn nhằm khống chế request/response đang mở, **không được thả permit tại thời điểm future có InputStream**. Với **BodyHandlers.ofString()**, future thường hoàn tất sau khi body đã được thu thập để tạo String; lúc đó cần tiếp tục xét lượng bộ nhớ cho các response hoàn chỉnh đang chờ xử lý.
-
-Khi dùng semaphore, mọi nhánh hủy, timeout và exception phải giải phóng permit đúng **một lần**. Cần phân biệt “giữ slot của client tới khi body xong” với “giữ slot của downstream chỉ trong lúc gọi downstream”; đây là hai khoảng thời gian khác nhau.
-
-## 7. Backpressure, hàng đợi và deadline
-
-Giả sử hệ thống nhận 200 request/giây nhưng chỉ xử lý xong 100 request/giây. Hàng đợi sẽ tăng khoảng 100 request mỗi giây nếu không có điều tiết. Sau 30 giây có thể tồn đọng khoảng 3.000 request, đa số có nguy cơ đã vượt thời gian chờ của người dùng. **Tăng queue không tạo thêm năng lực xử lý.**
-
-### 7.1. Backpressure đi từ nơi bão hòa tới nơi tạo tải
-
-Một chính sách lành mạnh có thể áp dụng lần lượt:
-
-1. **Giới hạn tác vụ active** bằng semaphore/pool/bulkhead.
-2. **Giới hạn số tác vụ chờ**, đặt thời gian chờ tối đa hoặc deadline.
-3. Nếu không còn slot và không thể chờ hợp lý, **từ chối sớm** với status hoặc lỗi ứng dụng phù hợp.
-4. Client thấy 429/503 hoặc tín hiệu chờ thì **giảm tốc độ, áp dụng retry có kiểm soát hoặc báo lỗi**, không mở thêm vô hạn request.
-5. Với công việc nặng và có thể trì hoãn, chuyển qua **job queue** bền vững với giới hạn riêng và cơ chế tra cứu kết quả.
-
-Backpressure ở tầng mạng như **TCP flow control**, **HTTP/2 stream/connection flow control** hay **QUIC flow control** giúp điều tiết byte truyền, nhưng **không tự giới hạn** số task nghiệp vụ trong hàng đợi của bạn. Một gateway có thể nhận header rất nhanh và tạo công việc bất chấp client đang đọc body chậm.
-
-### 7.2. Deadline cần tính cả thời gian xếp hàng
-
-Nếu client chỉ có **2 giây** cho một thao tác, nhưng đợi **1,8 giây** để lấy permit rồi vẫn gửi request có timeout **2 giây**, tổng thời gian thực có thể vượt kỳ vọng. Hãy tính deadline từ **đầu thao tác**, trừ thời gian đã chờ, và dùng ngân sách còn lại cho kết nối, xử lý, đọc body, retry nếu có.
+If choosing **sendAsync()**, use a semaphore or bounded scheduler:
 
 ~~~text
-Deadline tổng: 2.000 ms
-  ├── Chờ permit:       300 ms
-  ├── Kết nối/TLS:      100 ms
-  ├── Xử lý upstream:   900 ms
-  ├── Đọc response:     200 ms
-  └── Dư địa còn lại:   500 ms
+Only initiate a new request when a permit is available.
+Register callbacks for both result and error paths.
+Release the permit when the body completes/closes or the request is cancelled.
+Completion callbacks must run on error paths too; never leak permits.
 ~~~
 
-Nếu không đủ thời gian để hoàn tất một lần thử có ý nghĩa, trả timeout/hủy sớm sẽ tiết kiệm tài nguyên hơn việc tiếp tục đưa request vào queue. Khi gọi downstream, application nên truyền giới hạn thời gian hợp lý và chấm dứt các việc còn lại khi request gốc không còn cần kết quả.
+Crucial detail: **sendAsync(..., BodyHandlers.ofInputStream())** can complete its future as soon as headers arrive and the InputStream is ready, while the application **is still reading the body**. If your limit governs open requests/responses, **do not release the permit when the future yields the InputStream**. With **BodyHandlers.ofString()**, the future typically completes after the body is collected into a String; even then, account for memory held by completed responses awaiting downstream processing.
 
-### 7.3. Chờ công bằng và tránh starvation
+When using a semaphore, every cancellation, timeout, and exception branch must release the permit exactly **once**. Distinguish "holding a client slot until body completion" from "holding a downstream slot only during the downstream call"; those are two different intervals.
 
-Một hàng đợi FIFO có thể dễ triển khai nhưng request nặng chiếm tài nguyên lâu và làm request nhẹ chờ. Có thể thiết kế queue theo lớp ưu tiên, người dùng hoặc loại công việc, miễn có hạn mức và cơ chế tránh **starvation** cho nhóm ưu tiên thấp. Giới hạn theo tenant là quan trọng khi một khách hàng gửi nhiều request hoặc một cron job hoạt động cùng lúc với giao diện người dùng.
+## 7. Backpressure, Queues, and Deadlines
 
-## 8. Retry, redirect và các tình huống tạo tải ngoài dự kiến
+Suppose a system receives 200 requests/second but finishes only 100 requests/second. Without throttling, the queue grows by about 100 requests per second. After 30 seconds, roughly 3,000 requests may be queued, most likely past the user's wait tolerance. **Growing the queue adds no processing capacity.**
 
-### 8.1. Retry làm tăng tải ngay ở lúc server đang yếu
+### 7.1. Backpressure Flows from Saturation Point Back to Load Source
 
-Giả sử máy chủ đang xử lý chậm và 100 client đều timeout. Nếu mỗi client lập tức retry ba lần, phía origin có thể nhận thêm 300 request đúng lúc ít khả năng xử lý nhất. Nếu qua nhiều tầng gọi dịch vụ, retry ở **mỗi tầng** còn khuếch đại số lần gọi tới dependency.
+A healthy policy can apply these steps in order:
 
-Chính sách retry nên:
+1. **Bound active tasks** via semaphores, pools, or bulkheads.
+2. **Bound queued tasks**, enforcing max queue wait or deadlines.
+3. If no slot is free and waiting is futile, **reject early** with an appropriate status or application error.
+4. When a client sees 429/503 or wait signals, it **slows down, applies controlled retries, or reports failure** instead of opening unbounded requests.
+5. For heavy, deferrable work, move to a durable **job queue** with its own bounds and status-lookup API.
 
-- Chỉ retry những lỗi **có khả năng tạm thời** và các thao tác **an toàn để lặp lại** theo hợp đồng. **GET** thường là ứng viên thích hợp; **POST** không được retry mù nếu có thể tạo giao dịch hai lần. Với thao tác ghi cần cân nhắc **idempotency key** và trạng thái thực tế.
-- Có **số lần thử tối đa**, **deadline tổng**, **exponential backoff** kèm **jitter** để các client không đồng loạt đánh lại.
-- Tôn trọng **Retry-After** nếu có và hợp lý với deadline/quota; giá trị có thể ở dạng delta-seconds hoặc HTTP-date.
-- Tính **mỗi lần retry** vào cùng ngân sách concurrency/rate, không mở luồng retry riêng không chịu giới hạn.
-- Dừng khi người dùng hủy hoặc khi kết quả không còn hữu ích.
+Network-layer backpressure such as **TCP flow control**, **HTTP/2 stream/connection flow control**, or **QUIC flow control** paces byte transfer, but **does not automatically bound** business tasks in your application queues. A gateway can read headers very quickly and spawn work regardless of a slow-reading client.
 
-**429** và **503** có thể là tín hiệu nên giảm nhịp; chúng không bảo đảm rằng retry chắc chắn thành công. **502/504** cần phân tích gateway/upstream; việc retry phải xét phương thức và hậu quả có thể xảy ra. Nếu một request đã được server xử lý nhưng response thất lạc, client không thể dựa vào timeout để khẳng định thao tác chưa được thực hiện.
+### 7.2. Deadlines Must Include Queue Wait Time
 
-### 8.2. Redirect có thể chuyển tải sang origin khác
+If a client has only **2 seconds** for an operation, waits **1.8 seconds** for a permit, and still sends a request with a **2-second** timeout, total elapsed time can exceed expectations. Track the deadline from the **start of the operation**, subtract time already spent waiting, and pass only the remaining budget to connection, processing, body reading, and any retries.
 
-Khi server trả **3xx** và client follow redirect, request mới có thể đi tới **host khác**. Ngân sách per-host, chính sách Authorization/cookie và số lần redirect phải phù hợp origin đích; không xem nhiều URL redirect là không tốn thêm request. Một redirect chain dài tăng round trip và tạo tải tới nhiều tầng.
+~~~text
+Total deadline: 2,000 ms
+  ├── Permit wait:      300 ms
+  ├── Connect/TLS:      100 ms
+  ├── Upstream work:    900 ms
+  ├── Body read:        200 ms
+  └── Remaining margin: 500 ms
+~~~
 
-Với Java HttpClient, chính sách follow redirects phụ thuộc cấu hình client. Không nên mặc định mọi redirect được theo tự động hoặc phương thức/body được giữ nguyên trong mọi loại redirect. Hãy quan sát status 301, 302, 303, 307, 308 và endpoint cuối cùng để giải thích hành vi thực tế.
+If insufficient time remains for a meaningful attempt, timing out/cancelling early saves resources compared to enqueueing hopeless work. When calling downstream, propagate reasonable time budgets and stop remaining work once the original caller no longer needs the result.
 
-## 9. Chọn ngưỡng và điều chỉnh dựa trên số liệu
+### 7.3. Fair Waiting and Avoiding Starvation
 
-### 9.1. Đặt thử nghiệm có kiểm soát
+A FIFO queue is simple to implement, yet heavy requests can occupy resources for a long time and stall lightweight ones. Queues can be partitioned by priority class, user, or workload type, provided there are caps and anti-**starvation** mechanisms for lower-priority classes. Per-tenant limits are essential when one customer sends heavy traffic or a batch cron job runs alongside interactive UI calls.
 
-Một quy trình thực tế cho **GET /api/search**:
+## 8. Retries, Redirects, and Unexpected Load Amplifiers
 
-1. Xác định mục tiêu: throughput, **p50/p95/p99 latency**, tỷ lệ lỗi, giới hạn tài nguyên và thời gian chờ chấp nhận được.
-2. Kiểm tra topology: bao nhiêu replica, request fan-out tới đâu, pool/quota của từng downstream, dữ liệu có cache hay không.
-3. Bắt đầu ở giới hạn nhỏ, ví dụ 4 request in-flight/client và ngân sách server/dependency rõ ràng.
-4. Tăng dần concurrency trong một bài thử tải kiểm soát, giữ đặc điểm request và tổng thời gian đo nhất quán.
-5. Ở mỗi mức, ghi throughput **thành công**, latency theo percentile, **queue wait**, 429/503/timeout, CPU, memory, connection pool và dependency latency.
-6. Dừng tăng khi lợi ích throughput giảm rõ, latency/queue tăng mạnh, tỷ lệ lỗi vượt ngưỡng hoặc tài nguyên gần mức dự phòng. Chọn cấu hình còn headroom cho biến động thực tế.
+### 8.1. Retries Add Load Right When the Server Is Weakest
 
-Các con số như **4**, **8**, **16** chỉ là điểm thử nghiệm; không thay cho đo lường trên tải và dữ liệu tương tự sản xuất.
+Suppose the server slows down and 100 clients time out. If each client immediately retries three times, the origin may receive 300 extra requests right when it is least able to cope. Across multi-hop service chains, retries at **each layer** multiply downstream calls exponentially.
 
-### 9.2. Bảng quan sát giúp tìm đúng tầng nghẽn
+A retry policy should:
 
-| Tín hiệu | Gợi ý nguyên nhân | Hướng phân tích |
+- Retry only **likely transient failures** and operations **safe to repeat** per contract. **GET** is typically eligible; **POST** must never be retried blindly if it could duplicate transactions. For writes, consider **idempotency keys** and actual state checks.
+- Enforce **max attempts**, an **overall deadline**, and **exponential backoff** with **jitter** so clients do not hammer simultaneously.
+- Respect **Retry-After** when present and compatible with deadlines/quotas; values can be delta-seconds or HTTP-date.
+- Count **every retry** against the same concurrency/rate budget rather than spawning an uncapped retry lane.
+- Stop when the user cancels or the result is no longer useful.
+
+**429** and **503** signal clients to back off; they do not guarantee a retry will succeed. **502/504** require inspecting gateway/upstream behavior; retrying must account for HTTP method and potential side effects. If a server processed a request whose response was lost, a client cannot use timeout alone to assume the operation never ran.
+
+### 8.2. Redirects Can Shift Load to Another Origin
+
+When a server returns **3xx** and the client follows redirects, the new request may hit a **different host**. Per-host budgets, Authorization/cookie policies, and redirect caps must apply to the target origin; never treat redirected URLs as free. Long redirect chains add round trips and load across multiple tiers.
+
+With Java HttpClient, redirect following depends on client configuration. Do not assume all redirects are followed automatically or that methods/bodies stay unchanged across all 3xx codes. Inspect 301, 302, 303, 307, 308 and the final endpoint to explain observed behavior.
+
+## 9. Choosing and Tuning Thresholds from Metrics
+
+### 9.1. Setting Up Controlled Experiments
+
+A practical workflow for **GET /api/search**:
+
+1. Define targets: throughput, **p50/p95/p99 latency**, error rate, resource limits, and acceptable wait times.
+2. Map topology: replica count, request fan-out, downstream pools/quotas, and whether responses are cached.
+3. Start with modest limits, e.g., 4 in-flight requests/client and explicit server/dependency budgets.
+4. Ramp concurrency gradually in a controlled load test while keeping request patterns and test duration consistent.
+5. At each step, record **successful** throughput, percentile latency, **queue wait**, 429/503/timeouts, CPU, memory, connection pools, and dependency latency.
+6. Stop increasing once throughput gains flatten, latency/queues climb sharply, error rates exceed thresholds, or resource headroom narrows. Pick a setting with headroom for real-world variance.
+
+Numbers like **4**, **8**, and **16** are only starting points for testing; they do not replace measuring under production-like traffic and data.
+
+### 9.2. Diagnostic Table to Locate the Bottleneck Layer
+
+| Signal | Likely Cause | Next Analysis Step |
 |---|---|---|
-| Client in-flight luôn chạm cap, server còn rất rảnh | Cap client có thể đang hạn chế throughput | Đo thêm rồi thử tăng một nấc. |
-| Throughput không tăng, p95/p99 tăng khi tăng concurrency | Tầng nào đó bão hòa | Xem CPU, DB pool, queue và dependency latency. |
-| Đợi connection pool DB dài nhưng CPU server còn rảnh | Database hoặc pool DB là điểm nghẽn | Giới hạn DB queries, tối ưu SQL/pool; không chỉ tăng HTTP worker. |
-| Queue chờ application tăng, nhiều request hết deadline | Admission/queue chưa phù hợp năng lực | Rút queue, từ chối sớm hoặc giảm tải upstream. |
-| Có nhiều 429 và Retry-After | Chạm chính sách rate/quota | Giảm nhịp request, dùng rate limiter và tuân theo thời gian chờ. |
-| Nhiều 503/504 khi backend chậm | Origin hoặc upstream quá tải/timeout | Kiểm tra dependency, timeouts, retry và fan-out. |
-| Heap tăng theo số request đang bay | Giữ toàn bộ response, buffer/queue quá lớn | Đọc body phù hợp, giới hạn queue, đóng stream và cấp permit đúng vòng đời. |
-| p99 cao dù p50 ổn | Tail latency do tranh chấp, queue hoặc request nặng | Phân tách nhóm request, tracing và đo thời gian chờ từng tầng. |
+| Client in-flight constantly hits cap while server is idle | Client cap may be throttling throughput | Measure more, then try stepping up one notch. |
+| Throughput stalls while p95/p99 rises as concurrency increases | Some layer is saturated | Inspect CPU, DB pool, queues, and dependency latency. |
+| Long DB pool waits while app CPU is idle | Database or DB pool is the bottleneck | Limit DB queries, optimize SQL/pool; do not just add HTTP workers. |
+| App queue grows and many requests expire | Admission/queue outstrips capacity | Shrink queue, reject early, or shed upstream load. |
+| Many 429s and Retry-After headers | Hitting rate/quota policy | Slow request pace, add client rate limiting, respect wait hints. |
+| Many 503/504s when backend slows | Origin or upstream overloaded/timing out | Inspect dependencies, timeouts, retries, and fan-out. |
+| Heap grows with in-flight request count | Buffering whole responses, oversized buffers/queues | Stream bodies, bound queues, close streams, scope permits to full lifecycle. |
+| High p99 despite steady p50 | Tail latency from contention, queueing, or heavy outliers | Segment request classes, trace spans, measure wait per layer. |
 
-Không chỉ nhìn **RPS tổng**: hệ thống có thể tạo nhiều response lỗi rất nhanh và RPS cao nhưng thông lượng hữu ích thấp. Hãy đo **successful RPS** và tỉ lệ timeout/retry cùng lúc.
+Do not watch **total RPS** alone: a failing system can return fast error responses at high RPS while delivering little useful throughput. Measure **successful RPS** alongside timeout and retry rates.
 
-### 9.3. Giới hạn cố định và điều chỉnh thích nghi
+### 9.3. Fixed Limits vs. Adaptive Adjustment
 
-**Giới hạn cố định** (ví dụ tám request/client, 20 DB query/replica) dễ giải thích và là bước khởi đầu tốt. Nhưng nếu tải và độ trễ thay đổi liên tục, có thể dùng **adaptive concurrency control**: tăng chậm khi độ trễ và lỗi ổn định, giảm nhanh khi xuất hiện dấu hiệu quá tải. Cần bộ đo đủ tin cậy, mức min/max an toàn và cơ chế tránh dao động.
+**Fixed limits** (e.g., 8 requests/client, 20 DB queries/replica) are easy to reason about and make a solid starting point. When load and latency shift continuously, **adaptive concurrency control** can be used: slowly increasing when latency and errors are healthy, and decreasing quickly on overload signals. This requires reliable telemetry, safe min/max bounds, and damping against oscillation.
 
-Không nên chỉ thấy latency tăng rồi tự động tăng concurrency: nếu latency tăng do bão hòa, tăng slot sẽ khiến nghẽn thêm nặng. Cũng không nên chỉ giảm concurrency khi lưu lượng cao nhưng tài nguyên còn rảnh: cần phân biệt giới hạn nhân tạo với năng lực thực.
+Never automatically raise concurrency just because latency rose: if latency rose from saturation, adding slots worsens congestion. Likewise, do not cut concurrency under high traffic when resources still have headroom: separate artificial caps from genuine capacity limits.
 
-## 10. Bài toán tình huống: trang tổng hợp học tập
+## 10. Case Study: Learning Aggregation Page
 
-Một ứng dụng có ba endpoint:
+An application exposes three endpoints:
 
-- **GET /api/lessons/{id}** trả JSON nhỏ, máy chủ xử lý nhanh và dữ liệu có thể cache.
-- **GET /api/search?q=...** gọi search service có giới hạn 12 truy vấn đồng thời trên mỗi replica.
-- **GET /api/report/export** tạo CSV lớn và truyền body trong nhiều giây.
+- **GET /api/lessons/{id}** returns small JSON, fast on the server, and cacheable.
+- **GET /api/search?q=...** calls a search service limited to 12 concurrent queries per replica.
+- **GET /api/report/export** builds a large CSV and streams the body over several seconds.
 
-Giả sử client đang dự kiến mở **60 request** cùng lúc để dựng một dashboard. Nếu giới hạn tổng client là **8**, có thể đặt ngân sách nhỏ hơn cho search, ví dụ **4** search request đang hoạt động, để các request lấy lesson không bị chặn hoàn toàn. Với report export, đặt một ngân sách riêng nhỏ hơn cho số luồng body kéo dài và không giữ database permit sau khi đã hoàn tất truy vấn.
+Suppose a client expects to issue **60 requests** simultaneously to render a dashboard. If the client's global cap is **8**, it can reserve a smaller budget for search—say **4** active search requests—so lesson requests are not completely starved. For report exports, set an even smaller separate budget for long-lived streams and release database permits as soon as the query completes.
 
-Ở server, search service chỉ chịu **12 truy vấn đồng thời trên mỗi replica**. Application có thể đang nhận nhiều hơn 12 HTTP request nếu một phần request chỉ đọc cache, không truy vấn search, nhưng **các lời gọi thật tới search** phải tuân thủ giới hạn đó. Nếu có nhiều replica và search service thực tế sử dụng chung một quota toàn cụm, cần phân phối quota hoặc dùng bộ kiểm soát dùng chung; **12 trên mỗi replica** có thể vượt quota toàn cụm.
+On the server, the search service supports only **12 concurrent queries per replica**. The application may accept more than 12 HTTP requests if some hit cache without querying search, yet **actual calls to search** must respect that cap. If multiple replicas hit a search service with a shared cluster-wide quota, partition or coordinate the quota centrally; **12 per replica** could exceed the global quota.
 
-Nếu nhận 429, client không nên tạo thêm một vòng retry mới ngoài ngân sách 8/4. Thay vào đó, ghi nhận phản hồi, xét **Retry-After**, deadline và điều tiết tốc độ. Nếu report export bị hủy, client cần đóng response body; application cần dừng phần sinh nội dung không còn cần thiết và giải phóng những slot tương ứng.
+On receiving 429, the client should not spin up a separate retry loop outside its 8/4 budget. Instead, record the response, check **Retry-After** and deadline, and throttle pacing. If a report export is cancelled, the client must close the response body; the application must stop generating unneeded output and free its held slots.
 
-Điểm chính của tình huống là **mỗi giới hạn bảo vệ một tài nguyên được xác định**: tổng HTTP in-flight, số search call, số export đang truyền và dung lượng queue. Con số cụ thể phải được xác nhận bằng đo tải.
+The core lesson is that **each limit protects an identified resource**: total HTTP in-flight, search calls, active exports, and queue depth. Concrete numbers must be validated with load measurements.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Một client giữ đúng tám request in-flight nhưng mỗi request chỉ mất 10 ms. Điều này có bảo đảm client không vượt quota 100 request/phút không?
+**Question 1.** A client keeps exactly eight requests in flight, each finishing in 10 ms. Does this guarantee the client stays under a 100 requests/minute quota?
 
-**Trả lời:** Không. Concurrency cap không giới hạn số request bắt đầu trong mỗi phút. Cần thêm **rate limiter** nếu server áp quota theo thời gian.
+**Answer:** No. A concurrency cap does not bound how many requests start per minute. Add a **rate limiter** if the server enforces time-window quotas.
 
-**Câu 2.** HTTP/2 multiplex được 100 stream qua một kết nối. Backend có nhất thiết xử lý an toàn 100 truy vấn database đồng thời không?
+**Question 2.** HTTP/2 multiplexes 100 streams over one connection. Can the backend safely execute 100 concurrent database queries?
 
-**Trả lời:** Không. Giới hạn stream của giao thức không phải năng lực DB. Cần ngân sách riêng theo tài nguyên và yêu cầu hiệu năng.
+**Answer:** No. Protocol stream limits do not equal DB capacity. Separate budgets are needed based on actual resources and performance goals.
 
-**Câu 3.** Trong trạng thái ổn định, throughput trung bình là 50 request/giây, thời gian in-flight trung bình là 0,4 giây. Theo Little's Law, số request in-flight trung bình gần bao nhiêu?
+**Question 3.** In steady state, average throughput is 50 requests/second and average in-flight time is 0.4 seconds. By Little's Law, roughly how many requests are in flight on average?
 
-**Trả lời:** \(50 \times 0,4 = 20\) request. Không được coi 20 là giới hạn tối ưu mà chưa đo phân phối độ trễ và các điểm nghẽn.
+**Answer:** \(50 \times 0.4 = 20\) requests. Do not treat 20 as an optimal limit without measuring latency distributions and bottlenecks.
 
-**Câu 4.** Khi một HTTP handler bắt đầu trả SSE nhưng luồng sẽ mở một giờ, nếu permit bảo vệ số HTTP stream mở thì có nên giải phóng permit ngay khi headers đã gửi?
+**Question 4.** An HTTP handler starts streaming SSE that will stay open for an hour. If a permit protects open HTTP streams, should it be released as soon as headers are sent?
 
-**Trả lời:** Không. Nếu permit bảo vệ stream đang mở, phải giữ cho tới khi stream hoàn thành, lỗi hoặc bị hủy. Với permit dành cho DB query đã kết thúc thì có thể giải phóng sớm hơn.
+**Answer:** No. If the permit protects open streams, hold it until the stream completes, errors, or is cancelled. A permit scoped only to a finished DB query can be released earlier.
 
-**Câu 5.** Một endpoint gọi search service ba lần song song. Có 40 request HTTP in-flight. Tối đa bao nhiêu search call có thể xuất hiện nếu không đặt giới hạn phụ thuộc?
+**Question 5.** An endpoint fires three parallel calls to the search service. There are 40 in-flight HTTP requests. Up to how many search calls could be active if no dependency limit exists?
 
-**Trả lời:** Có thể tới **120** search call in-flight trong tình huống mỗi request đều fan-out đồng thời ba call. Cần kiểm soát concurrency theo search dependency.
+**Answer:** Up to **120** in-flight search calls if every request fans out three calls simultaneously. Dependency-level concurrency control is needed for search.
 
-**Câu 6.** Server trả **503 Service Unavailable**, **Retry-After: 5**. Client có nên gửi lại ngay năm lần không?
+**Question 6.** The server returns **503 Service Unavailable** with **Retry-After: 5**. Should the client immediately retry five times?
 
-**Trả lời:** Không. Nên xét chờ ít nhất theo thông tin đề nghị khi phù hợp, áp dụng giới hạn retry và deadline tổng, jitter, tính retry vào cùng ngân sách concurrency/rate. Chỉ retry khi ngữ nghĩa thao tác cho phép.
+**Answer:** No. Respect the suggested wait when appropriate, enforce bounded retries, overall deadline, and jitter, and count retries inside the shared concurrency/rate budget. Retry only when operation semantics permit.
 
-**Câu 7.** Một chương trình dùng newFixedThreadPool(8) nhưng submit một triệu Callable trong một vòng lặp. Bộ nhớ có được giới hạn chỉ theo tám task không?
+**Question 7.** A program uses newFixedThreadPool(8) and submits one million Callables in a loop. Is memory bounded to eight tasks?
 
-**Trả lời:** Không. Tám là số worker chạy đồng thời, còn queue executor có thể chứa rất nhiều task chờ. Cần kiểm soát **số task đã submit nhưng chưa hoàn tất** hoặc dùng queue có giới hạn và chính sách từ chối/backpressure.
+**Answer:** No. Eight is only the concurrent worker count; the executor queue can hold massive numbers of waiting tasks. Bound **submitted-but-incomplete tasks** or use a bounded queue with rejection/backpressure.
 
-**Câu 8.** Sau khi tăng client concurrency từ 8 lên 32, successful RPS không đổi, p99 tăng mạnh và thời gian chờ lấy DB connection tăng. Nên tiếp tục tăng lên 64 không?
+**Question 8.** Raising client concurrency from 8 to 32 leaves successful RPS unchanged while p99 and DB connection wait times spike. Should you increase concurrency further to 64?
 
-**Trả lời:** Không có cơ sở. Dấu hiệu cho thấy DB/pool hoặc logic phụ thuộc đã bão hòa. Cần kiểm tra truy vấn/pool, giảm hoặc điều tiết mức gọi DB và đo lại thay vì tăng thêm request in-flight.
+**Answer:** There is no basis to do so. Signals indicate the DB, pool, or downstream logic is saturated. Inspect queries/pools and reduce or throttle DB load and re-measure rather than adding more in-flight requests.
 
-## 12. Checklist khi triển khai và tài liệu tham khảo
+## 12. Implementation Checklist and References
 
-Trước khi đưa một ứng dụng HTTP nhiều request song song vào môi trường thật, hãy xác nhận:
+Before deploying a high-concurrency HTTP application to production, verify:
 
-- Có định nghĩa **in-flight** rõ ràng và permit được giải phóng ở đúng thời điểm hoàn thành, lỗi hoặc hủy.
-- Có **global cap**, giới hạn nhóm nặng và ngân sách theo dependency/quota khi cần.
-- Queue có giới hạn; thời gian chờ permit và deadline được đo.
-- Retry, redirect và fan-out không vượt ngân sách hoặc phá vỡ quota.
-- Đã xử lý status **429/503**, **Retry-After**, timeout và việc hủy request.
-- Đã đo successful throughput, p95/p99, error rate, queue wait, pool saturation và bộ nhớ trên tải đại diện.
-- Có bảo vệ riêng cho response body lớn hoặc luồng lâu dài; HTTP/2/HTTP/3 multiplexing không thay thế admission control.
+- **In-flight** is clearly defined, and permits are released accurately on completion, error, and cancellation.
+- **Global caps**, heavy-group limits, and per-dependency/quota budgets exist where needed.
+- Queues are bounded; permit wait times and deadlines are measured.
+- Retries, redirects, and fan-out do not exceed budgets or violate quotas.
+- Statuses **429/503**, **Retry-After**, timeouts, and request cancellations are handled properly.
+- Successful throughput, p95/p99, error rates, queue waits, pool saturation, and memory are measured under representative load.
+- Separate protections cover large response bodies or long-lived streams; HTTP/2/HTTP/3 multiplexing does not replace admission control.
 
-**Nguồn để tra cứu sâu hơn:**
+**Further reading:**
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): mã trạng thái, retry, Retry-After, redirect và ngữ nghĩa các phương thức.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): status codes, retries, Retry-After, redirects, and method semantics.
 - [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): **429 Too Many Requests**.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): kết nối và framing của HTTP/1.1.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): multiplexing, stream và **SETTINGS_MAX_CONCURRENT_STREAMS**.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP trên QUIC và quản lý stream.
-- [Java 11 HttpClient API](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): send, sendAsync, cấu hình kết nối và timeout.
-- [Java 11 ExecutorCompletionService API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/ExecutorCompletionService.html): lấy kết quả tác vụ theo thứ tự hoàn thành.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): HTTP/1.1 connections and framing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): multiplexing, streams, and **SETTINGS_MAX_CONCURRENT_STREAMS**.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP over QUIC and stream management.
+- [Java 11 HttpClient API](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): send, sendAsync, connection settings, and timeouts.
+- [Java 11 ExecutorCompletionService API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/ExecutorCompletionService.html): retrieving task results in completion order.
 
-**Ghi nhớ:** Hạn mức song song hiệu quả là **ngân sách đồng bộ từ client tới máy chủ và từng dịch vụ phụ thuộc**, có hàng đợi hữu hạn, deadline, retry hợp lý và khả năng quan sát. Tăng concurrency chỉ có ích khi hệ thống còn năng lực xử lý; khi latency và queue đã tăng nhưng throughput không tăng, cần xử lý điểm nghẽn và điều tiết tải thay vì tạo thêm request.
+**Takeaway:** An effective concurrency cap is an **end-to-end synchronized budget from client to server and each dependent service**, backed by bounded queues, deadlines, sensible retries, and observability. Raising concurrency only helps when spare capacity exists; once latency and queues climb without throughput gains, fix the bottleneck and throttle load rather than sending more requests.

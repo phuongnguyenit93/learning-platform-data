@@ -1,39 +1,39 @@
-# Tích hợp thư viện bên ngoài cần khóa API hoặc chứng thư
+# Integrating External Libraries That Require API Keys or Certificates
 
-## 1. Vì sao tích hợp SDK bên ngoài cần Spring Vault?
+## 1. Why Does External SDK Integration Need Spring Vault?
 
-Ứng dụng Spring Boot thường gọi các dịch vụ thanh toán, email, lưu trữ, định danh hoặc API nội bộ qua HTTP client/SDK. Những thư viện đó có thể cần **API key**, access token, hoặc cặp **client certificate + private key** để xác thực qua mutual TLS (mTLS). Lưu các credential này trong source code, file cấu hình đóng gói vào JAR hay container image làm tăng nguy cơ rò rỉ và khiến rotation phải triển khai lại toàn bộ ứng dụng.
+Spring Boot applications routinely call payment, email, storage, identity, or internal services through HTTP clients or SDKs. Those libraries often require an **API key**, access token, or **client certificate + private key** pair for mutual TLS (mTLS). Storing those credentials in source code, config files packaged inside JARs, or container images increases leak risk and forces full application redeployments during rotation.
 
-Trong module **SPRING_VAULT**, `VaultTemplate`/`VaultOperations` giúp Java truy cập HashiCorp Vault sau khi workload xác thực bằng Kubernetes auth, AppRole hoặc cơ chế khác và nhận quyền qua ACL policy. KV secrets engine có thể cất API key do bên thứ ba cấp; PKI secrets engine có thể cấp chứng thư client khi bên nhận tin CA của tổ chức. Token/lease, Transit encryption, wrapping, giám sát và kiểm thử tích hợp đều ảnh hưởng đến vận hành credential.
+In the **SPRING_VAULT** module, `VaultTemplate`/`VaultOperations` lets Java talk to HashiCorp Vault once the workload authenticates via Kubernetes auth, AppRole, or another method and receives permissions via ACL policies. The KV secrets engine can store third-party API keys; the PKI secrets engine can issue client certificates when the recipient trusts your organization's CA. Tokens/leases, Transit encryption, wrapping, observability, and integration testing all shape credential operations.
 
-Một thiết kế thực tế phải trả lời bốn câu hỏi: **credential lấy từ đâu**, **ai được đọc hoặc cấp**, **thư viện bên ngoài nhận credential như thế nào**, và **khi credential đổi thì client đang chạy có sử dụng giá trị mới không**.
+A practical design must answer four questions: **where do credentials come from**, **who may read or issue them**, **how does the external library consume them**, and **when credentials rotate, does the running client actually use the new value**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn KV v2, PKI hoặc cơ chế lấy token của vendor đúng theo giao thức xác thực.
-- Đọc API key từ Vault bằng Spring Vault rồi gắn key vào WebClient hoặc SDK.
-- Tạo `SSLContext` để HTTP client trình bày client certificate trong mTLS.
-- Phân biệt keystore/truststore và certificate do Vault ký với certificate mà vendor chấp nhận.
-- Thiết kế rotation/refresh, phân quyền, xử lý lỗi và integration test.
+- Choose KV v2, PKI, or vendor token flows suited to the authentication protocol.
+- Read API keys from Vault with Spring Vault and attach them to `WebClient` or an SDK.
+- Build an `SSLContext` so an HTTP client presents a client certificate for mTLS.
+- Distinguish keystores/truststores and Vault-signed certificates vs. vendor-accepted certificates.
+- Design rotation/refresh, authorization, error handling, and integration tests.
 
-Ví dụ sử dụng `api.vendor.example` và `client.orders.example.test` làm tên miền minh họa. Tên header và giao thức xác thực thực tế phải theo tài liệu của vendor.
+Examples use `api.vendor.example` and `client.orders.example.test` as illustrative domain names. Real header names and authentication protocols must follow your vendor's documentation.
 
-## 2. Chọn nguồn credential phù hợp
+## 2. Choosing the Right Credential Source
 
-| Loại credential | Nguồn dữ liệu | Bên nhận cần gì? | Cách quản lý vòng đời |
+| Credential type | Source | What the recipient expects | Lifecycle management |
 | --- | --- | --- | --- |
-| API key tĩnh do vendor cấp | Vault KV v2 | Chuỗi API key để đặt vào header hoặc SDK config. | Đổi key ở vendor, ghi version mới vào KV, reload client. |
-| OAuth access token ngắn hạn | Token endpoint/SDK của vendor, có thể dùng credential bootstrap lưu trong Vault | Access token và thời điểm hết hạn. | Refresh theo giao thức vendor; không coi KV là token provider tự động. |
-| Credential động của hệ thống hỗ trợ Vault | Secrets engine tương ứng, ví dụ Database/cloud credentials | Credential và lease metadata. | Theo dõi TTL, renew/revoke và cập nhật connection/client. |
-| Client certificate do CA tổ chức cấp | Vault PKI `pki_int/issue/vendor-client` hoặc ký CSR | X.509 certificate, chain, private key hoặc key handle. | Cấp mới trước khi hết hạn, cập nhật TLS client. |
-| Client certificate vendor cấp | Keystore/HSM hoặc kho secrets có kiểm soát | Keypair/chứng thư do vendor chấp nhận. | Theo quy trình và CA của vendor; có thể lưu PEM/PKCS#12 trong KV nếu chính sách cho phép. |
-| CA certificate để tin server bên ngoài | Truststore từ kênh xác thực và phân phối CA đáng tin | Root/intermediate CA để xác minh TLS server. | Theo dõi thay đổi CA và hostname, không vô hiệu hóa TLS validation. |
+| Static vendor-issued API key | Vault KV v2 | API key string placed in header or SDK config. | Rotate key at vendor, write new version to KV, reload client. |
+| Short-lived OAuth access token | Vendor token endpoint/SDK, optionally bootstrapped via Vault credential | Access token and expiration timestamp. | Refresh per vendor protocol; do not treat KV as an automatic token issuer. |
+| Dynamic credential for a Vault-supported system | Matching secrets engine (e.g., Database/cloud credentials) | Credential and lease metadata. | Track TTL, renew/revoke, and update connections/clients. |
+| Client certificate issued by org CA | Vault PKI `pki_int/issue/vendor-client` or CSR signing | X.509 certificate, chain, private key or key handle. | Reissue before expiry and update TLS client. |
+| Vendor-issued client certificate | Keystore/HSM or controlled secret store | Keypair/cert accepted by vendor. | Follow vendor's CA/workflow; optionally store PEM/PKCS#12 in KV if policy allows. |
+| CA certificate to trust external server | Truststore from authenticated, trusted CA distribution | Root/intermediate CA to verify TLS server. | Track CA changes and hostnames; never disable TLS validation. |
 
-**Điều kiện then chốt:** Vault PKI không khiến một vendor bất kỳ tự tin chứng thư mà Vault ký. Nếu vendor yêu cầu chứng thư do CA của họ hoặc CA public đã đăng ký cấp, bạn phải dùng certificate chain họ chấp nhận. Chỉ chọn PKI cấp chứng thư bằng Vault khi quan hệ tin cậy với CA của Vault đã được hai bên thiết lập.
+**Key condition:** Vault PKI does not force an arbitrary vendor to trust certificates Vault signs. If a vendor requires certificates from their own CA or a registered public CA, you must supply a certificate chain they accept. Choose Vault PKI for client certificates only when mutual trust with Vault's CA has been established.
 
-Credential **đăng nhập Vault** cũng khác credential **gọi vendor**. Token nhận từ workload authentication dành cho Vault, không dùng thay API key vendor trừ khi vendor thực sự hỗ trợ giao thức đó.
+Credentials used to **log into Vault** are also distinct from credentials used to **call a vendor**. Tokens obtained from workload authentication are for Vault, not substitutes for vendor API keys unless the vendor explicitly supports that protocol.
 
-## 3. Luồng tích hợp từ Vault đến thư viện
+## 3. Integration Flow from Vault to the Library
 
 ~~~mermaid
 flowchart LR
@@ -51,19 +51,19 @@ flowchart LR
  J --> G
 ~~~
 
-Các vai trò có thể gói trong ít class nhưng phải tách trách nhiệm:
+These roles can live in a small set of classes as long as responsibilities stay separated:
 
-1. **Vault credential source** chỉ đọc secret hoặc xin certificate trên mount/role được phân quyền.
-2. **Provider/cache** giữ credential hiện tại trong bộ nhớ và quy định tuổi cache, trạng thái sẵn sàng.
-3. **SDK adapter/HTTP client** đưa key vào đúng request hoặc dùng SSL context cho TLS.
-4. **Rotation coordinator** chuyển credential mới vào adapter, xác minh kết nối rồi ngừng dùng bản cũ.
-5. **Monitoring** ghi tình trạng, phiên bản và thời hạn, không ghi plaintext key/private key.
+1. **Vault credential source** only reads secrets or requests certificates on authorized mounts/roles.
+2. **Provider/cache** holds current credentials in memory and enforces cache age and readiness state.
+3. **SDK adapter/HTTP client** injects the key into outbound requests or supplies the SSL context for TLS.
+4. **Rotation coordinator** installs new credentials into the adapter, verifies connectivity, and retires old ones.
+5. **Monitoring** records health, version, and expiration—never plaintext keys or private keys.
 
-Nhiều SDK giữ bản sao API key hoặc `SSLContext` từ lúc khởi tạo. Vì vậy **đọc được secret mới từ Vault chưa đồng nghĩa SDK đang sử dụng secret mới**. Quy trình thay credential phải kiểm chứng điều đó.
+Many SDKs copy an API key or `SSLContext` once at construction time. Therefore, **reading a new secret from Vault does not automatically mean the SDK is using it**. Your rotation workflow must verify that switchover.
 
-## 4. Kịch bản A: API key trong KV v2
+## 4. Scenario A: API Keys in KV v2
 
-Giả định đội vận hành đã bật KV version 2 ở mount `secret/` và lưu secret theo path logic `integrations/vendor-a`:
+Assume operations enabled KV version 2 at mount `secret/` and stored the secret at logical path `integrations/vendor-a`:
 
 ~~~json
 {
@@ -72,26 +72,26 @@ Giả định đội vận hành đã bật KV version 2 ở mount `secret/` và
 }
 ~~~
 
-Đây là schema minh họa; không đưa key thật vào tài liệu, Git hoặc lệnh shell ghi lịch sử. API HTTP cho KV v2 đọc qua `GET /v1/secret/data/integrations/vendor-a`, nhưng Spring Vault `VaultKeyValueOperations` nhận đường dẫn tương đối `integrations/vendor-a` và tự thêm prefix KV v2.
+This is an illustrative schema; never place real keys in docs, Git, or shell commands saved in history. The KV v2 HTTP API reads via `GET /v1/secret/data/integrations/vendor-a`, while Spring Vault's `VaultKeyValueOperations` takes the relative path `integrations/vendor-a` and adds the KV v2 prefix automatically.
 
-### 4.1. Policy tối thiểu và quyền của workload
+### 4.1. Least-Privilege Policy and Workload Permissions
 
-Token của dịch vụ cần quyền đọc đúng một secret:
+The service token needs permission to read only this single secret:
 
 ~~~hcl
-# orders-vendor-a.hcl — policy cấp bởi đội vận hành
+# orders-vendor-a.hcl — policy provisioned by operations
 path "secret/data/integrations/vendor-a" {
   capabilities = ["read"]
 }
 ~~~
 
-Với KV v2, đường dẫn ACL phải bao gồm `data/`. Không cấp quyền `list` toàn mount, ghi/xóa API key, hoặc đọc key của nhiều vendor nếu không thực sự cần. Role quản trị cập nhật key dùng token và policy riêng. Workload đăng nhập Vault bằng auth method được tổ chức cấp quyền, không nhúng root token vào code.
+For KV v2, the ACL path must include `data/`. Do not grant `list` across the whole mount, write/delete on API keys, or read access to other vendors' keys unless genuinely needed. The admin role updating keys uses a separate token and policy. The workload authenticates to Vault via an organization-approved auth method—never embed a root token in code.
 
-**KV v2 có version dữ liệu nhưng không tự thay key tại vendor.** Khi cập nhật giá trị ở Vault, mọi SDK đã tạo từ key cũ vẫn phải có cơ chế refresh. KV key tĩnh không mặc nhiên có dynamic lease để Spring Vault tự renew như database credentials.
+**KV v2 versions data, but does not rotate keys at the vendor.** When updating a value in Vault, any SDK built with the old key still requires a refresh mechanism. Static KV keys do not automatically carry dynamic leases that Spring Vault renews like database credentials.
 
-### 4.2. Đọc và cache key bằng Spring Vault
+### 4.2. Reading and Caching Keys with Spring Vault
 
-Ví dụ Java dưới đây dùng Spring Vault và Spring Scheduling, có bean `VaultOperations` đã được cấu hình Vault URL/TLS/workload authentication. Đặt rõ backend `KV_2` để tránh nhầm version mount.
+The Java example below uses Spring Vault and Spring Scheduling with a `VaultOperations` bean already configured with Vault URL, TLS, and workload authentication. Specify `KV_2` explicitly to avoid mount-version mismatches.
 
 ~~~java
 import java.time.Duration;
@@ -124,10 +124,10 @@ public final class VendorApiKeyProvider implements InitializingBean {
 
     @Override
     public void afterPropertiesSet() {
-        reload(); // Fail fast nếu key cần thiết không có lúc startup.
+        reload(); // Fail fast if required key is unavailable at startup.
     }
 
-    // Cần bật @EnableScheduling trên ứng dụng Spring.
+    // Requires @EnableScheduling on the Spring application.
     @Scheduled(fixedDelayString =
             "${app.vendor.key-refresh-ms:300000}")
     public void reload() {
@@ -139,7 +139,7 @@ public final class VendorApiKeyProvider implements InitializingBean {
                 || !(data.get("api_key") instanceof String key)
                 || key.isBlank()) {
             throw new IllegalStateException(
-                    "API key không tồn tại hoặc schema KV không hợp lệ");
+                    "API key is missing or KV schema is invalid");
         }
 
         current.set(new Snapshot(key, Instant.now()));
@@ -151,22 +151,22 @@ public final class VendorApiKeyProvider implements InitializingBean {
                 || state.loadedAt().isBefore(
                         Instant.now().minus(MAX_CACHE_AGE))) {
             throw new IllegalStateException(
-                    "API key chưa sẵn sàng hoặc cache đã quá hạn");
+                    "API key is not ready or cache has expired");
         }
         return state.key();
     }
 }
 ~~~
 
-Code trên cố ý không in key ra log. Spring Vault `kv.get` là lời gọi **blocking**, thực hiện ở initialization/scheduler; `currentKey()` chỉ đọc bộ nhớ để dùng ở luồng xử lý request. Giá trị 5 phút và 10 phút chỉ là chính sách cache ví dụ, không phải TTL của key vendor. Nếu Vault lỗi khi refresh, bản cũ có thể vẫn được dùng trong khoảng thời gian cho phép, sau đó bị từ chối để tránh cache bí mật cũ vô hạn.
+The code intentionally avoids logging the key. Spring Vault `kv.get` is **blocking**, executed during initialization/scheduling; `currentKey()` only reads memory on request threads. The 5-minute and 10-minute intervals are illustrative cache policies, not the vendor key's TTL. If Vault fails during a refresh, the previous snapshot remains usable within the allowed window before failing to avoid caching stale secrets indefinitely.
 
-Để bật scheduling, đặt `@EnableScheduling` ở cấu hình Spring. `InitializingBean.afterPropertiesSet` sẽ làm startup thất bại nếu key không đọc được; lựa chọn đó phù hợp với ứng dụng không thể phục vụ mà thiếu credential. Nếu hệ thống cần khởi động khi Vault gián đoạn, thay bằng readiness gate và cơ chế retry/circuit breaker rõ ràng, không âm thầm chạy với key rỗng.
+To activate scheduling, place `@EnableScheduling` on a Spring configuration class. `InitializingBean.afterPropertiesSet` causes startup to fail if the key cannot be read—appropriate for applications that cannot operate without credentials. If the service must start during brief Vault interruptions, replace that with an explicit readiness gate and retry/circuit-breaker policy rather than silently running with an empty key.
 
-## 5. Đưa API key vào WebClient hoặc SDK ngoài
+## 5. Passing API Keys into WebClient or External SDKs
 
-### 5.1. Gắn header cho từng request
+### 5.1. Attaching a Header per Request
 
-Giả định vendor yêu cầu header `X-API-Key`. Ví dụ Spring WebFlux `WebClient`:
+Suppose the vendor requires an `X-API-Key` header. Spring WebFlux `WebClient` example:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -199,13 +199,13 @@ public final class VendorProfileClient {
 }
 ~~~
 
-Header được đặt theo request; sau khi provider chuyển sang key B, request mới có thể nhận B. Không gọi Vault blocking trong event loop của WebFlux, và không in request header vào logs/traces. Với vendor dùng `Authorization: Bearer ...` hoặc cơ chế HMAC, thay logic theo hợp đồng thực tế của SDK, không mặc định tên header trên.
+The header is set per request; once the provider switches to key B, subsequent requests receive B. Never perform blocking Vault calls on the WebFlux event loop, and never log request headers into logs or traces. If a vendor uses `Authorization: Bearer ...` or HMAC signing, implement the SDK's actual contract rather than assuming the header name above.
 
-**Giới hạn điểm đến:** base URL của vendor phải được kiểm soát; không đưa credential vào yêu cầu có absolute URL tùy ý hoặc redirect sang domain không được phép. Một số client chuyển tiếp header khi redirect; phải kiểm chứng hành vi, chặn redirect không đáng tin và bật TLS hostname verification.
+**Restrict target destinations:** control the vendor base URL; never attach credentials to requests with arbitrary absolute URLs or redirects to untrusted origins. Some clients forward headers across redirects—verify client behavior, block untrusted redirects, and keep TLS hostname verification enabled.
 
-### 5.2. SDK nhận key qua constructor
+### 5.2. SDKs That Accept Keys via Constructors
 
-Một số SDK nhận credential khi tạo object, không đọc lại key trong các lần gọi sau. Mã giả:
+Some SDKs read credentials once when constructing a client object and never re-read them on later calls. Pseudocode:
 
 ~~~text
 keyB = credentialProvider.currentKey()
@@ -215,35 +215,35 @@ activeClientReference.set(candidate)
 retireOldClientAfterInFlightRequests()
 ~~~
 
-`VendorSdkBuilder` chỉ là tên giả, không phải lớp của một thư viện có thật. Adapter sản xuất phải dùng API mà vendor SDK thực sự cung cấp. Với SDK hỗ trợ credential callback/interceptor, có thể đọc snapshot mới tại thời điểm request. Với SDK bất biến, phải tạo client mới, kiểm chứng trước và chuyển tham chiếu một cách nguyên tử; không giả định sửa `@ConfigurationProperties` sẽ tự thay credential trong object đã được tạo.
+`VendorSdkBuilder` is a placeholder name, not a real library class. Production adapters must use the APIs provided by the actual vendor SDK. For SDKs supporting credential callbacks/interceptors, you can read the current snapshot per request. For immutable SDKs, build a new client, validate it first, and swap the reference atomically—never assume editing `@ConfigurationProperties` updates an already-constructed client object.
 
-### 5.3. Cách xử lý phản hồi lỗi
+### 5.3. Handling Error Responses
 
-- Vault `403` khi đọc KV: kiểm tra role/token/namespace và policy `secret/data/...` trước khi nghĩ API key vendor bị sai.
-- Vendor `401` hoặc `403`: key/token đã bị thu hồi, scope/tenant/IP allowlist sai; có thể refresh key một lần theo rate limit, rồi báo lỗi nếu vẫn không hợp lệ.
-- Vendor `429`: quota/rate limit; backoff theo hướng dẫn vendor, không rotate key bừa bãi.
-- Vendor `5xx`/timeout: retry có giới hạn và idempotency phù hợp; request tạo thanh toán có thể đã hoàn thành phía vendor dù client timeout.
+- Vault `403` when reading KV: inspect role/token/namespace and `secret/data/...` policy before assuming the vendor API key is wrong.
+- Vendor `401` or `403`: key/token revoked, wrong scope/tenant/IP allowlist; optionally trigger a rate-limited refresh once, then fail if still invalid.
+- Vendor `429`: quota/rate limit; back off per vendor guidance rather than rotating keys needlessly.
+- Vendor `5xx`/timeout: bounded retries with appropriate idempotency; payment creation requests may already have completed on the vendor side even if the client timed out.
 
-Không retry vô hạn request không idempotent để “thử key mới”; phân loại hệ thống phát sinh lỗi trước rồi mới chọn chính sách khôi phục.
+Never retry non-idempotent requests endlessly just to "try a new key"; classify which system raised the failure first before choosing recovery logic.
 
-## 6. Kịch bản B: thư viện dùng chứng thư client mTLS
+## 6. Scenario B: Libraries Using mTLS Client Certificates
 
-mTLS yêu cầu client có **client certificate + private key** và tin cậy server certificate của vendor. Hai mối quan hệ tin cậy độc lập:
+mTLS requires the client to hold a **client certificate + private key** and trust the vendor's server certificate. Two independent trust relationships exist:
 
-| Vật liệu TLS | Công dụng | Nguồn quản lý |
+| TLS material | Purpose | Managed by |
 | --- | --- | --- |
-| Client leaf certificate | Trình bày danh tính Java client với vendor. | Vault PKI hoặc chứng thư vendor cho phép. |
-| Client private key | Chứng minh quyền sở hữu certificate. | KeyStore/HSM/agent ứng dụng bảo vệ. |
-| Client CA chain | Vendor xây chuỗi tin cậy tới CA họ chấp nhận. | Từ issuer/PKI và phân phối theo giao thức. |
-| Vendor server CA / trust anchors | Java kiểm tra certificate + hostname của TLS server. | Truststore xác minh độc lập, không ghép tùy tiện với client key. |
+| Client leaf certificate | Presents the Java client's identity to the vendor. | Vault PKI or vendor-approved certificate. |
+| Client private key | Proves ownership of the certificate. | KeyStore/HSM/agent protected by the app. |
+| Client CA chain | Allows the vendor to build a trust chain to an accepted CA. | From issuer/PKI and distributed per protocol. |
+| Vendor server CA / trust anchors | Java verifies the TLS server's certificate + hostname. | Independent verification truststore, never mixed arbitrarily with client keys. |
 
-Nếu vendor chỉ chấp nhận CA của chính họ, một certificate do Vault tự ký không dùng được dù code Java đã tạo `SSLContext` thành công. Chỉ sử dụng PKI của Vault để cấp client certificate khi vendor tin CA hoặc issuer tương ứng. Nếu vendor cấp keypair riêng, lưu bảo vệ keypair/keystore và nạp theo hướng dẫn vendor; Vault PKI không thay thế issuer đó.
+If a vendor trusts only their own CA, a certificate issued by Vault's CA will not work even if Java builds an `SSLContext` cleanly. Only use Vault PKI to issue client certificates when the vendor trusts the corresponding CA or issuer. If the vendor issues their own keypair, store and load the keypair/keystore securely per vendor instructions; Vault PKI cannot replace that issuer.
 
-### 6.1. Phân quyền PKI cho client certificate
+### 6.1. PKI Permissions for Client Certificates
 
-Giả định Vault PKI mount `pki_int/` và role `vendor-client` cấp certificate với tên `client.orders.example.test`, thời hạn 6 giờ, Extended Key Usage cho client authentication. Role phải được quản trị cấu hình giới hạn DNS/SAN, TTL, thuật toán và loại key phù hợp.
+Assume Vault PKI mount `pki_int/` and role `vendor-client` issue certificates with common name `client.orders.example.test`, 6-hour lifetime, and Extended Key Usage for client authentication. Administrators must configure the role to constrain DNS/SANs, TTL, algorithms, and key types appropriately.
 
-Policy runtime:
+Runtime policy:
 
 ~~~hcl
 path "pki_int/issue/vendor-client" {
@@ -251,9 +251,9 @@ path "pki_int/issue/vendor-client" {
 }
 ~~~
 
-`update` chỉ cho phép gọi endpoint issue của role này, không cho sửa role, CA, issuer hay cấp certificate cho mọi miền. Nếu workload tự tạo private key trong HSM rồi gửi CSR, quy trình dùng `pki_int/sign/vendor-client` và policy của endpoint sign.
+`update` permits calling only this role's issue endpoint—not modifying roles, CAs, issuers, or minting certificates for arbitrary domains. If the workload generates its private key inside an HSM and submits a CSR, use `pki_int/sign/vendor-client` and a policy covering that sign endpoint.
 
-### 6.2. Cấp CertificateBundle bằng Spring Vault
+### 6.2. Issuing a CertificateBundle with Spring Vault
 
 ~~~java
 import java.time.Duration;
@@ -286,13 +286,13 @@ public final class VendorCertificateSource {
 }
 ~~~
 
-`opsForPki("pki_int")` chọn **mount path**; `issueCertificate("vendor-client", request)` chọn **PKI role**. Vault trả về certificate, chain và private key mới khi dùng `issue`. Bundle là dữ liệu cực kỳ nhạy cảm: không serialize vào HTTP response, không ghi log và hạn chế vòng đời trong bộ nhớ/file.
+`opsForPki("pki_int")` selects the **mount path**; `issueCertificate("vendor-client", request)` selects the **PKI role**. Vault returns the certificate, chain, and newly generated private key when using `issue`. This bundle is extremely sensitive: never serialize it into HTTP responses, never log it, and minimize its lifetime in memory or files.
 
-Nếu cần private key không rời khỏi HSM/workload, ứng dụng tạo keypair và CSR cục bộ, gửi qua `signCertificateRequest`; Vault trả certificate đã ký nhưng không trả private key của leaf. Role và ACL vẫn giới hạn danh tính được phép ký.
+If the private key must never leave an HSM/workload, generate the keypair and CSR locally and submit via `signCertificateRequest`; Vault returns the signed certificate without generating or returning the leaf private key. Roles and ACLs still govern which identities may sign.
 
-### 6.3. Chuyển CertificateBundle sang SSLContext
+### 6.3. Converting CertificateBundle to SSLContext
 
-Nhiều HTTP client/SDK hỗ trợ Java `SSLContext` hoặc nhận keystore/truststore. Ví dụ này nhận `vendorTrustStore` đã được cấp từ **CA tin cậy của server vendor** qua kênh an toàn:
+Many HTTP clients/SDKs accept a Java `SSLContext` or keystore/truststore. This example takes a `vendorTrustStore` supplied from **the vendor server's trusted CA** over a secure channel:
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -334,11 +334,11 @@ public final class VendorSslContextFactory {
 }
 ~~~
 
-`KeyManagerFactory` chọn private key và client certificate khi server yêu cầu mTLS. `TrustManagerFactory` xác minh server certificate theo truststore. Không đưa certificate client vào truststore như một giải pháp bỏ qua CA của server. Không dùng `trustAll` hoặc tắt hostname verification để vượt qua lỗi handshake.
+`KeyManagerFactory` selects the private key and client certificate when the server requests mTLS. `TrustManagerFactory` verifies the server certificate against the truststore. Never put client certificates into the truststore as a shortcut to bypass server CA verification. Never use `trustAll` or disable hostname verification to work around handshake errors.
 
-Nếu server vendor có public certificate chain chuẩn và ứng dụng dùng default JVM truststore được kiểm soát, có thể chọn default trust material thay vì tạo truststore riêng. Nhưng việc chỉ nạp một vendor CA tùy ý khi chưa xác minh cũng không an toàn.
+If the vendor server presents a standard public certificate chain and your application uses a controlled default JVM truststore, you can rely on default trust material instead of building a custom truststore. Still, blindly trusting an arbitrary unverified vendor CA is unsafe.
 
-Sử dụng với Java 11+ `HttpClient`:
+Using it with Java 11+ `HttpClient`:
 
 ~~~java
 import java.net.URI;
@@ -363,11 +363,11 @@ HttpResponse<String> response =
         client.send(request, HttpResponse.BodyHandlers.ofString());
 ~~~
 
-Đây là ví dụ Java HTTP client chuẩn. Nếu thư viện bên ngoài dùng Reactor Netty, OkHttp, Apache HttpClient hoặc custom TLS transport, phải ánh xạ `SSLContext`/key material vào **đúng client instance**. Tạo `SSLContext` trong JVM chưa làm tất cả SDK tự sử dụng nó.
+This uses the standard Java HTTP client. If an external library uses Reactor Netty, OkHttp, Apache HttpClient, or a custom TLS transport, wire the `SSLContext`/key material into **that exact client instance**. Merely creating an `SSLContext` in the JVM does not make every SDK use it automatically.
 
-### 6.4. Spring Boot SSL bundles như một phương án tích hợp
+### 6.4. Spring Boot SSL Bundles as an Integration Option
 
-Spring Boot hỗ trợ `SslBundle` cho JKS/PEM, giúp cấu hình key/trust material mà code SDK có thể nhận. Ví dụ nếu Vault Agent/sidecar ghi PEM vào filesystem hạn chế quyền:
+Spring Boot supports `SslBundle` for JKS/PEM, providing key/trust configuration that SDK code can consume. For example, if Vault Agent/sidecar writes PEM files to a permission-restricted filesystem path:
 
 ~~~yaml
 spring:
@@ -382,25 +382,25 @@ spring:
             certificate: "file:/run/secrets/vendor-server-ca.pem"
 ~~~
 
-Ở Java, bean `SslBundles` cung cấp bundle:
+In Java, the `SslBundles` bean provides the bundle:
 
 ~~~java
 import javax.net.ssl.SSLContext;
 import org.springframework.boot.ssl.SslBundle;
 import org.springframework.boot.ssl.SslBundles;
 
-// sslBundles được Spring inject vào service thích hợp.
+// sslBundles is injected by Spring into the appropriate service.
 SslBundle bundle = sslBundles.getBundle("vendor-client");
 SSLContext sslContext = bundle.createSslContext();
 ~~~
 
-**Lưu ý về reload:** Một số Spring Boot version hỗ trợ `spring.ssl.bundle.pem.<name>.reload-on-update=true` khi thành phần sử dụng bundle có khả năng reload. Những phiên bản/transport cụ thể như web server Tomcat/Netty có hỗ trợ riêng; SDK tự tạo client từ `SSLContext` thường không tự đọc lại PEM chỉ vì file mới xuất hiện. Phải kiểm chứng khả năng reload của chính thành phần tiêu thụ hoặc xây lại client.
+**Reload note:** Some Spring Boot versions support `spring.ssl.bundle.pem.<name>.reload-on-update=true` when the consuming component supports reloading. Specific transports such as Tomcat/Netty web servers have built-in reload support; an SDK client constructed from `SSLContext` usually does not re-read PEM files automatically when new files appear. Verify reload capability on the actual consumer or rebuild the client.
 
-Không đưa private key vào Git/JAR/container image. Nếu ghi file, cần ownership, filesystem permission, thay cặp file certificate/key an toàn, kiểm tra tránh ghi dở giữa chừng và cleanup.
+Never place private keys in Git, JARs, or container images. When writing files, enforce ownership, filesystem permissions, atomic certificate/key pair replacement (avoiding partial writes), and cleanup.
 
-## 7. Rotation API key: phối hợp hai hệ thống
+## 7. API Key Rotation: Coordinating Two Systems
 
-Vault KV có thể lưu version mới nhưng **quyền hoạt động của API key thuộc vendor**. Luồng luân phiên khi vendor hỗ trợ hai key đồng thời:
+Vault KV can store a new version, yet **the vendor decides which API keys are active**. Rotation flow when the vendor supports two active keys simultaneously:
 
 ~~~mermaid
 sequenceDiagram
@@ -408,117 +408,117 @@ sequenceDiagram
     participant Vendor as Vendor API
     participant Vault as Vault KV v2
     participant App as Java adapter
-    Admin->>Vendor: Tạo key B với đúng scope
+    Admin->>Vendor: Create key B with right scope
     Vendor-->>Admin: Key B
-    Admin->>Vault: Ghi KV version mới chứa key B
+    Admin->>Vault: Write new KV version with key B
     App->>Vault: Refresh KV key B
-    App->>Vendor: Test call an toàn bằng B
-    Vendor-->>App: Thành công
-    Admin->>Vendor: Revoke key A sau khi cutover
-    App->>App: Ngừng dùng SDK instance/secret A
+    App->>Vendor: Safe test call with B
+    Vendor-->>App: Success
+    Admin->>Vendor: Revoke key A after cutover
+    App->>App: Retire old SDK instance/secret A
 ~~~
 
-Không log key B trong CI/artifact hoặc command line. Nếu vendor chỉ cho một key active, lập maintenance/cutover theo quy trình vendor thay vì tự áp dụng overlap. Với nhiều replica, đo xem từng replica đã chuyển sang B chưa rồi mới thu hồi A. Sử dụng metadata về version/modified time của KV để theo dõi tiến độ **không bao gồm giá trị key**.
+Never log key B in CI artifacts or command lines. If the vendor allows only one active key at a time, schedule maintenance/cutover per vendor guidance rather than assuming overlap. With multiple replicas, confirm every replica has switched to B before revoking A. Use KV version/modified-time metadata to track rollout progress **without including the key value**.
 
-SDK bất biến cần khởi tạo client mới, validate kết nối rồi chuyển atomically. Các request đang chạy trên client cũ phải được xử lý theo timeout/draining đã xác định; không đóng connection trước khi tác vụ giao dịch quan trọng hoàn tất.
+Immutable SDKs must build a new client, validate connectivity, and swap atomically. In-flight requests on the old client must finish within defined timeouts/draining windows; never close connections before critical transactions finish.
 
-**Cache và sự cố Vault:** Khi refresh thất bại nhưng key cũ còn được vendor cho phép, chính sách có thể giữ cache tạm thời đến max age. Nếu credential bị thu hồi vì lộ, chính sách cần vô hiệu hóa sớm hơn; cache age không phải giấy phép sử dụng key đã bị revoke.
+**Caching and Vault outages:** when refresh fails while the old key is still accepted by the vendor, policy may allow retaining the cache briefly up to a maximum age. If a credential was revoked due to compromise, policy must invalidate it sooner; cache age is never permission to keep using a revoked key.
 
-## 8. Rotation certificate mTLS
+## 8. mTLS Certificate Rotation
 
-Chứng thư X.509 có `NotBefore` và `NotAfter`. Renew Vault token hay lease **không sửa ngày hết hạn của certificate đã phát hành**.
+X.509 certificates have `NotBefore` and `NotAfter` timestamps. Renewing a Vault token or lease **does not extend the expiration date of an already-issued certificate**.
 
-Quy trình:
+Workflow:
 
-1. Theo dõi `NotAfter` và serial của certificate **đang được SDK dùng**, không chỉ certificate đã cấp ở Vault.
-2. Cấp hoặc ký certificate mới đủ sớm trước hạn; kiểm tra SAN, EKU `clientAuth`, issuer và chain vendor tin cậy.
-3. Tạo keystore/SSLContext mới hoặc ghi bộ PEM mới bằng cơ chế an toàn.
-4. Thử mTLS handshake với endpoint sandbox/health thích hợp, xác minh server thật sự nhận client certificate mới.
-5. Chuyển traffic sang client mới hoặc reload TLS component đã chứng minh có hỗ trợ.
-6. Ngừng dùng client cũ, thu hồi serial cũ nếu yêu cầu; kiểm tra CRL/OCSP và cache của vendor.
-7. Theo dõi lỗi handshake, certificate expiration và trạng thái tất cả replicas.
+1. Monitor `NotAfter` and the serial number of the certificate **currently used by the SDK**, not only Vault issuance logs.
+2. Issue or sign a new certificate well before expiration; verify SANs, `clientAuth` EKU, issuer, and vendor-trusted chain.
+3. Build a new keystore/`SSLContext` or atomically write new PEM files.
+4. Test an mTLS handshake against an appropriate sandbox/health endpoint and confirm the server receives the new client certificate.
+5. Shift traffic to the new client or reload a TLS component verified to support hot reload.
+6. Retire the old client and revoke the old serial if required; check vendor CRL/OCSP and caching behavior.
+7. Monitor handshake errors, certificate expiration, and status across all replicas.
 
-Nếu thay certificate trước nhưng private key vẫn là bản cũ không tương ứng, TLS sẽ thất bại. Giữ keypair và certificate chain nhất quán; thay thế như một đơn vị. Khi issuer CA được xoay, phải bảo đảm vendor đã cài trust chain mới trước cutover.
+If the certificate is replaced while the old mismatched private key remains, TLS fails. Keep the keypair and certificate chain consistent—replace them as a unit. When rotating an issuer CA, confirm the vendor has installed the new trust chain prior to cutover.
 
-## 9. Spring Cloud Vault và các SDK có config tĩnh
+## 9. Spring Cloud Vault and Statically Configured SDKs
 
-Có hai cách lấy credential:
+There are three ways to feed credentials:
 
-| Hướng | Cách hoạt động | Tác động khi rotation |
+| Approach | How it works | Impact on rotation |
 | --- | --- | --- |
-| Spring Cloud Vault đưa secrets vào environment/property | `@ConfigurationProperties` hoặc SDK builder đọc giá trị lúc startup. | Cần kiểm tra cơ chế refresh/rebind; object SDK cũ thường phải tái tạo. |
-| Spring Vault đọc runtime qua `VaultOperations` | Credential provider cache/refresh, adapter đọc snapshot hoặc rebuild SDK. | Có thể chuyển key mà không restart nếu code và SDK hỗ trợ. |
-| Vault Agent/CSI ghi file credential | SDK đọc PEM/keystore hoặc secret file. | Cần file rotation an toàn và xác nhận thành phần có file watching/reload. |
+| Spring Cloud Vault injects secrets into environment/properties | `@ConfigurationProperties` or SDK builders read values at startup. | Requires verifying refresh/rebind support; old SDK objects usually need recreation. |
+| Spring Vault reads at runtime via `VaultOperations` | Credential provider caches/refreshes; adapter reads snapshots or rebuilds SDK. | Can rotate keys without restart if code and SDK support it. |
+| Vault Agent/CSI writes credential files | SDK reads PEM/keystore or secret files. | Requires atomic file rotation and confirmed file-watching/reload support. |
 
-Không mặc định mỗi lần KV thay version sẽ tự cập nhật bean Spring đã được khởi tạo. Tương tự, không cho rằng file mới xuất hiện thì SSLContext đã được tạo trước đó cũng đổi. Xác định trước cơ chế cung cấp và nạp lại credential phù hợp lifecycle của SDK.
+Never assume a new KV version automatically updates already-initialized Spring beans. Likewise, never assume writing a new file updates an `SSLContext` created earlier. Define how credentials are delivered and reloaded to match the SDK's lifecycle upfront.
 
-Với workload đã có identity mạnh như Kubernetes auth hoặc workload identity, để Spring Vault trực tiếp truy cập Vault thường tránh nhu cầu đưa Vault token tĩnh vào ứng dụng. Một bên cấp credential có thể dùng response wrapping để bàn giao AppRole SecretID cho workload khi cần; wrapped token cũng là bearer credential, phải được bảo vệ và unwrap một lần.
+For workloads with strong identities like Kubernetes auth or cloud workload identity, letting Spring Vault call Vault directly avoids injecting static Vault tokens into the app. When an orchestrator delivers an AppRole SecretID, response wrapping can protect handoff; the wrapped token is still a bearer credential and must be protected and unwrapped once.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Cần xác minh |
+| Symptom | Possible cause | What to verify |
 | --- | --- | --- |
-| Vault `403 permission denied` ở KV | Token workload thiếu `read` tại `secret/data/integrations/vendor-a` hoặc namespace sai. | Policy/auth role và path KV v2 thật. |
-| Vault `404` hoặc secret trả null | Mount sai, KV v1/v2 nhầm, secret chưa có hoặc key đã xóa. | Mount/version, path logic, secret metadata. |
-| Vault timeout hoặc TLS handshake fail | Vault endpoint/network, CA, token/session lỗi. | TLS tới Vault, auth, timeout, renew và logs an toàn. |
-| Vendor HTTP `401/403` | API key sai/revoked, scope/tenant/IP allowlist sai. | Phiên bản key đang được gửi và vendor authentication. |
-| Vendor HTTP `429` | Quota/rate limit. | Retry-after, backoff và rate limiter; không thay key liên tục. |
-| Java `PKIX path building failed` | Truststore client không có server CA đúng hoặc chain bị thiếu. | TLS server chain và truststore đang dùng bởi SDK. |
-| TLS `bad_certificate`/`certificate_required` | Client không gửi certificate, vendor không tin CA, EKU/chain sai. | Keystore, SSLContext, issuer vendor tin, SAN/EKU. |
-| Hostname verification fail | URL/SNI không khớp SAN của server vendor. | URL, DNS, SAN; không tắt hostname validation. |
-| Vault đã cấp certificate mới nhưng client gửi bản cũ | SDK giữ SSLContext/connection pool cũ, reload không hoạt động. | Serial client certificate trên handshake mới. |
-| Một số replica vẫn lỗi sau rotation | Cache chưa refresh/SDK chưa rebuild, key A revoke quá sớm. | Version credential theo replica và trạng thái client cũ. |
+| Vault `403 permission denied` on KV | Workload token lacks `read` on `secret/data/integrations/vendor-a` or wrong namespace. | Policy/auth role and actual KV v2 path. |
+| Vault `404` or null secret | Wrong mount, KV v1/v2 mismatch, secret missing, or deleted version. | Mount/version, logical path, secret metadata. |
+| Vault timeout or TLS handshake failure | Vault endpoint/network, CA trust, token/session failure. | TLS to Vault, auth, timeouts, renewal, and safe logs. |
+| Vendor HTTP `401/403` | Invalid/revoked API key, wrong scope/tenant/IP allowlist. | Key version being sent and vendor authentication settings. |
+| Vendor HTTP `429` | Quota/rate limit. | `Retry-After`, backoff, and rate limiter; do not spam key rotation. |
+| Java `PKIX path building failed` | Client truststore missing server CA or incomplete chain. | Server TLS chain and SDK truststore. |
+| TLS `bad_certificate` / `certificate_required` | Client sent no cert, vendor doesn't trust CA, wrong EKU/chain. | Keystore, `SSLContext`, vendor-trusted issuer, SAN/EKU. |
+| Hostname verification failure | URL/SNI does not match vendor server SAN. | URL, DNS, SAN; never disable hostname verification. |
+| Vault issued new certificate but client sends old one | SDK cached old `SSLContext`/connection pool; reload not active. | Client certificate serial on new handshakes. |
+| Some replicas still fail after rotation | Cache unrefreshed / SDK not rebuilt, or key A revoked too early. | Credential version per replica and old client state. |
 
-Tránh log credential khi phân tích exception. Với API thanh toán hoặc thao tác có side effect, retry theo idempotency token và tài liệu vendor; request timeout không chứng minh vendor chưa xử lý giao dịch.
+Avoid logging credentials when analyzing exceptions. For payment APIs or side-effecting calls, retry only using idempotency keys per vendor docs; a client timeout does not prove the vendor didn't process the transaction.
 
-## 11. Bảo mật và quan sát
+## 11. Security and Observability
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Xác thực Vault bằng workload identity, cấp policy theo secret path/PKI role; không dùng root token ở runtime.
-- Tách quyền đọc API key với quyền ghi KV, tách quyền issue certificate với quyền quản trị PKI issuer/role.
-- Bảo vệ kết nối TLS tới **cả Vault và vendor**, kiểm tra hostname, CA và redirect; không dùng `trustAll`.
-- Không đưa API key vào URL, logs, APM traces, actuator/config dump, test artifact, stdout hoặc container image.
-- Không ghi certificate bundle chứa private key, Vault token, wrapped SecretID, PKCS#12 password hoặc PEM private key vào exception/log.
-- Theo dõi tỷ lệ thành công khi fetch credential, cache age, số lần rotation, vendor 401/403/429, TLS errors và thời gian tới `NotAfter`.
-- Giữ cấu hình tương ứng giữa staging/production: Vault mount, KV version, PKI role, vendor truststore và SDK version.
+- Authenticate to Vault with workload identities and scope policies to exact secret paths/PKI roles; never use root tokens at runtime.
+- Separate KV read permissions from KV write permissions, and certificate issuance permissions from PKI issuer/role admin permissions.
+- Protect TLS to **both Vault and the vendor** with hostname verification, CA validation, and safe redirect handling; never use `trustAll`.
+- Keep API keys out of URLs, logs, APM traces, actuator/config dumps, test artifacts, stdout, and container images.
+- Never write certificate bundles containing private keys, Vault tokens, wrapped SecretIDs, PKCS#12 passwords, or PEM private keys into exceptions or logs.
+- Monitor credential fetch success rate, cache age, rotation counts, vendor 401/403/429 rates, TLS errors, and time remaining until `NotAfter`.
+- Keep staging/production parity for Vault mounts, KV versions, PKI roles, vendor truststores, and SDK versions.
 
-Một secret lấy ra từ Vault có thể còn tồn tại trong memory của Java dưới dạng `String` hoặc object SDK. JVM không đảm bảo xóa nhanh đối với `String` bất biến; hạn chế tạo bản sao, debug dump, reflection-based logging và vòng đời giữ secret. Dùng key handle trong HSM khi yêu cầu bảo vệ private key cao hơn.
+Secrets read from Vault may persist in Java memory as `String` or SDK objects. The JVM does not guarantee rapid clearing of immutable `String` values; minimize copies, heap dumps, reflection-based logging, and secret retention lifecycles. Use HSM-backed key handles when stronger private-key protection is required.
 
-## 12. Kiểm thử tích hợp có ý nghĩa
+## 12. Meaningful Integration Testing
 
-Unit test với mock `VaultOperations` chứng minh logic mapping, nhưng **không xác minh ACL Vault, KV version, SSL handshake hay SDK thật sự dùng credential mới**.
+Unit tests with mocked `VaultOperations` verify mapping logic, but **do not verify Vault ACLs, KV versions, SSL handshakes, or whether the SDK actually picks up rotated credentials**.
 
-### 12.1. API key test
+### 12.1. API Key Tests
 
-1. Khởi tạo Vault test với KV v2, key A và token workload chỉ có quyền read path được giao.
-2. Xác minh `kv.get("integrations/vendor-a")` có dữ liệu, sai mount/key nhận lỗi kiểm soát và token không có policy bị từ chối.
-3. Dùng MockWebServer/WireMock hoặc sandbox vendor kiểm tra header `X-API-Key`, hostname/path và TLS server verification; không log giá trị header thật.
-4. Cập nhật key B trong Vault, kích hoạt refresh, xác minh request mới dùng B; kiểm tra SDK tĩnh được rebuild khi cần.
-5. Giả lập vendor 401/403/429 và timeout; đảm bảo retry có giới hạn và không lặp giao dịch không idempotent.
-6. Cố redirect request sang origin khác trong sandbox, xác minh key không bị forward ngoài allowlist.
-7. Thử Vault tạm không khả dụng và cache quá hạn, xác nhận readiness/fail-closed theo thiết kế.
+1. Start a test Vault with KV v2, key A, and a workload token holding read access only to the target path.
+2. Verify `kv.get("integrations/vendor-a")` returns data, wrong mount/key fails cleanly, and an unauthorized token is rejected.
+3. Use MockWebServer/WireMock or a vendor sandbox to verify the `X-API-Key` header, hostname/path, and TLS server verification; never log real header values.
+4. Update key B in Vault, trigger refresh, and verify new requests send B; confirm immutable SDKs rebuild when required.
+5. Simulate vendor 401/403/429 and timeouts; ensure retries are bounded and non-idempotent transactions are not duplicated.
+6. Attempt redirecting a request to a different origin in the sandbox and verify the key is never forwarded outside the allowlist.
+7. Test temporary Vault unavailability alongside expired cache to confirm readiness/fail-closed behavior per design.
 
-### 12.2. Client certificate mTLS test
+### 12.2. mTLS Client Certificate Tests
 
-1. Dùng CA/issuer test và PKI role dành cho client TLS, policy issue của token workload.
-2. Cấp certificate bằng Spring Vault; xác minh SAN, `clientAuth` EKU, chain, private key tương ứng và thời hạn.
-3. Tạo SSLContext, kết nối một TLS test server yêu cầu certificate ký bởi CA được cho phép; kiểm tra handshake thành công.
-4. Thay truststore bằng CA không đúng hoặc dùng server hostname không trùng SAN; kết nối phải bị từ chối.
-5. Cấp certificate mới và thay client/SSLContext; kiểm tra certificate serial ở handshake mới đã thay đổi.
-6. Thu hồi quyền issue và thử request mới; xác nhận lỗi 403 xử lý an toàn, không lộ private key.
-7. Kiểm tra file permission, log/trace và cleanup của toàn bộ key material trong môi trường thử nghiệm.
+1. Use a test CA/issuer and PKI role for client TLS with an `issue` policy on the workload token.
+2. Issue a certificate via Spring Vault; verify SANs, `clientAuth` EKU, chain, matching private key, and validity period.
+3. Build an `SSLContext` and connect to a TLS test server requiring certificates signed by the approved CA; confirm handshake success.
+4. Swap in a wrong truststore CA or mismatched server hostname against SAN; connection must be rejected.
+5. Issue a new certificate and swap the client/`SSLContext`; verify the client certificate serial observed on new handshakes changed.
+6. Revoke `issue` permission and try issuing again; confirm 403 is handled safely without leaking private keys.
+7. Check file permissions, logs/traces, and cleanup of all key material in the test environment.
 
-Để test TTL/rotation, ưu tiên mock `Clock` cho logic cache và dùng certificate thay thế thay vì ngủ hàng giờ. Bài lab không được dùng token quản trị production, tài khoản vendor production hoặc CA đang phục vụ hệ thống thật.
+To test TTL/rotation, prefer injecting a mock `Clock` for cache logic and issuing replacement certificates rather than sleeping for hours. Lab tests must never use production admin tokens, production vendor accounts, or production CAs.
 
-## 13. Bài thực hành tổng hợp
+## 13. Capstone Exercise
 
-Ứng dụng `orders-service` cần gọi hai vendor:
+The `orders-service` application needs to call two vendors:
 
-- **Vendor A:** yêu cầu API key header, hỗ trợ hai key active trong thời gian xoay vòng.
-- **Vendor B:** yêu cầu client certificate mTLS do CA của tổ chức ký, được vendor B tin cậy.
+- **Vendor A:** requires an API key header and supports two active keys during rotation.
+- **Vendor B:** requires an mTLS client certificate signed by the organization's CA, trusted by Vendor B.
 
-Thiết kế policy tối thiểu cho workload:
+Minimal workload policy design:
 
 ~~~hcl
 path "secret/data/integrations/vendor-a" {
@@ -530,43 +530,43 @@ path "pki_int/issue/vendor-client" {
 }
 ~~~
 
-Đầu tiên, ứng dụng đọc key A từ KV v2 rồi tạo HTTP request có header đúng. Đồng thời, ứng dụng dùng `VaultPkiOperations` xin chứng thư cho role `vendor-client`, tạo `KeyStore`/`SSLContext` và đưa vào client dùng cho vendor B. Khi đội vận hành thêm key B vào Vault, credential provider refresh rồi request mới sử dụng B; chỉ khi mọi replica hoạt động với B mới thu hồi A tại vendor. Đối với mTLS, phát hành chứng thư mới trước hạn, áp dụng vào TLS client và kiểm tra serial thực tế của kết nối mới.
+First, the app reads key A from KV v2 and sends HTTP requests with the expected header. Simultaneously, it uses `VaultPkiOperations` to issue a certificate from role `vendor-client`, builds a `KeyStore`/`SSLContext`, and wires it into Vendor B's client. When operations writes key B into Vault, the credential provider refreshes and new requests send B; only once all replicas use B is key A revoked at the vendor. For mTLS, issue a fresh certificate before expiry, apply it to the TLS client, and check the actual serial presented on new connections.
 
-Checklist nghiệm thu:
+Acceptance checklist:
 
-| Yêu cầu | Bằng chứng |
+| Requirement | Evidence |
 | --- | --- |
-| ACL tối thiểu | Workload chỉ `read` đúng KV key và `update` đúng PKI issue role. |
-| Header đúng | Mock vendor nhận header từ key hiện đang active. |
-| Không rò credential | Không thấy key/token/private key trong log, trace, artifact, actuator. |
-| TLS hai chiều | Java tin server CA/hostname; vendor tin client certificate chain. |
-| Rotation API key | Request mới dùng B, SDK/replica cũ được xử lý trước khi revoke A. |
-| Rotation mTLS | Kết nối mới trình bày certificate serial mới đã được vendor chấp nhận. |
-| Sự cố có kiểm soát | Vault timeout/cache quá hạn, vendor 401/429 và TLS lỗi được phân loại. |
-| Thực hành an toàn | Chỉ dùng Vault test, CA test, vendor sandbox và dữ liệu giả. |
+| Least-privilege ACLs | Workload only has `read` on the exact KV key and `update` on the exact PKI issue role. |
+| Valid headers | Mock vendor receives headers from the currently active key. |
+| Zero credential leaks | No keys, tokens, or private keys appear in logs, traces, artifacts, or actuator endpoints. |
+| Mutual TLS | Java verifies server CA/hostname; vendor trusts client certificate chain. |
+| API key rotation | New requests use B; old SDK instances/replicas drain before revoking A. |
+| mTLS rotation | New connections present the updated certificate serial accepted by the vendor. |
+| Controlled failures | Vault timeouts/expired caches, vendor 401/429, and TLS errors are properly classified. |
+| Safe lab practice | Uses only test Vault, test CA, vendor sandbox, and dummy data. |
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Vì sao Vault KV thay secret version nhưng SDK đã khởi tạo có thể vẫn gửi API key cũ?
-2. Với KV v2 mount `secret/`, ACL path phải chứa thành phần nào, còn `kv.get` nhận path gì?
-3. Vì sao không nên gọi Spring Vault blocking từ WebFlux event loop ở mỗi HTTP request?
-4. Vault token và vendor API key phục vụ hai hệ thống xác thực khác nhau ra sao?
-5. Khi vendor không tin CA của Vault, có thể dùng certificate do Vault PKI issue để mTLS với vendor không?
-6. `KeyStore` khác `TrustStore` thế nào, và ai xác minh private key/certificate của bên nào?
-7. Vì sao tạo `SSLContext` mới không đồng nghĩa SDK đã chuyển sang dùng nó?
-8. Khi vendor trả 429, rotate API key có giải quyết đúng vấn đề không?
-9. Hãy mô tả trình tự xoay key khi vendor cho phép A/B cùng hoạt động, rồi khi vendor chỉ cho một key.
-10. Những kiểm chứng nào cần có để khẳng định một certificate mới đã được TLS client thật sự trình bày?
+1. Why can an already-initialized SDK keep sending an old API key even after Vault KV updates to a new secret version?
+2. With KV v2 mount `secret/`, what segment must the ACL path include, and what path does `kv.get` accept?
+3. Why shouldn't you make blocking Spring Vault calls directly on the WebFlux event loop for every HTTP request?
+4. How do a Vault token and a vendor API key serve two distinct authentication systems?
+5. If a vendor does not trust Vault's CA, can a Vault PKI-issued certificate be used for mTLS with that vendor?
+6. How do `KeyStore` and `TrustStore` differ, and which party's key/certificate does each verify?
+7. Why does creating a new `SSLContext` not automatically mean an SDK has switched to using it?
+8. When a vendor returns HTTP 429, does rotating the API key solve the real problem?
+9. Describe the key rotation sequence when a vendor allows keys A and B simultaneously vs. when only one key is allowed at a time.
+10. What checks confirm that a new client certificate is actually being presented by the TLS client?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — Secrets engines và KV operations](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
+- [Spring Vault — Secrets engines and KV operations](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
 - [Spring Vault — VaultOperations Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html)
 - [Spring Vault — VaultKeyValueOperations Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html)
 - [Spring Vault — VaultPkiOperations Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultPkiOperations.html)
 - [Spring Vault — CertificateBundle Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/CertificateBundle.html)
 - [Spring Cloud Vault — Reference](https://docs.spring.io/spring-cloud-vault/reference/)
-- [Spring Boot — SSL bundles và reload](https://docs.spring.io/spring-boot/reference/features/ssl.html)
+- [Spring Boot — SSL bundles and reload](https://docs.spring.io/spring-boot/reference/features/ssl.html)
 - [HashiCorp Vault — KV v2 secrets engine](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2)
 - [HashiCorp Vault — PKI secrets engine](https://developer.hashicorp.com/vault/docs/secrets/pki)
 - [HashiCorp Vault — ACL policies](https://developer.hashicorp.com/vault/docs/concepts/policies)

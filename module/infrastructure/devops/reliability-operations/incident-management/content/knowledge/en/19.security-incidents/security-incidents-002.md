@@ -1,436 +1,436 @@
-# Kích hoạt phối hợp giữa nhóm vận hành và nhóm ứng phó bảo mật
+# Triggering Coordination Between Operations and Security Incident Response
 
-> **Chương:** Sự cố bảo mật  
+> **Chapter:** Security Incidents  
 > **Module:** `DEVOPS_INCIDENT_MANAGEMENT`  
-> **Trọng tâm:** Thiết lập một cơ chế phối hợp có thể hành động giữa **on-call/SRE/DevOps** và **Security Incident Response (Security IR/SOC)** ngay khi xuất hiện nguy cơ bảo mật. Bài học đi từ phát hiện, chuyển tuyến, phân quyền quyết định, Incident Command, bảo toàn chứng cứ và containment đến xác nhận khôi phục, truyền thông, postmortem không đổ lỗi và diễn tập.
+> **Focus:** Establish an actionable coordination mechanism between **on-call/SRE/DevOps** and **Security Incident Response (Security IR/SOC)** as soon as a security risk emerges. This lesson covers detection, escalation, decision authority, Incident Command, evidence preservation, and containment through recovery validation, communications, blameless postmortems, and drills.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận biết **khi nào cảnh báo vận hành phải kích hoạt luồng security**, kể cả lúc SLI/SLO của người dùng còn xanh; và khi nào cảnh báo bảo mật cần nhóm vận hành hỗ trợ ngay.
-2. Thiết kế **điểm kích hoạt (trigger)**, tuyến liên lạc 24/7, thời hạn phản hồi và cơ chế escalation khi không có người nhận.
-3. Phân vai rõ **Incident Commander (IC)**, **Security Incident Lead (SIL)**, SRE/service owner, cloud/IAM owner, forensics, data owner, privacy/legal, communications và support; tránh hai chỉ huy ra lệnh trái nhau.
-4. Ghi nhận sự kiện ban đầu, mức chắc chắn, phạm vi tác động, loại dữ liệu, **thời điểm nhận biết**, bằng chứng và quyết định trong timeline có audit.
-5. Lập **ma trận quyền quyết định** cho cô lập workload, thu hồi credential, giới hạn traffic, tạm dừng CI/CD, snapshot, rollback, khôi phục và công bố thông tin.
-6. Cân bằng giữa **ngăn chặn rủi ro bảo mật** và **duy trì/khôi phục dịch vụ**, không vô tình xóa chứng cứ hoặc gây hậu quả nghiệp vụ mới.
-7. Tổ chức hai luồng công việc song song: điều tra–containment bảo mật và giảm thiểu–phục hồi reliability, có đồng bộ quyết định.
-8. Phân biệt điều **đã quan sát**, **nghi ngờ**, **đã xác minh** và **chưa biết** khi truyền thông cho nội bộ, khách hàng hoặc đối tác.
-9. Xác nhận kết thúc incident bằng bằng chứng từ cả security và operations; triển khai postmortem không đổ lỗi, action items có owner và diễn tập liên đội.
+1. Recognize **when an operational alert must trigger the security track**, even while user-facing SLIs/SLOs remain green; and when a security alert requires immediate support from operations.
+2. Design **triggers**, 24/7 contact routes, response deadlines, and fallback escalation when no one acknowledges.
+3. Clearly assign roles across **Incident Commander (IC)**, **Security Incident Lead (SIL)**, SRE/service owner, cloud/IAM owner, forensics, data owner, privacy/legal, communications, and support; prevent two commanders from issuing conflicting orders.
+4. Record initial events, confidence levels, impact scope, data classifications, **detection time**, evidence, and decisions in an auditable timeline.
+5. Build a **decision-authority matrix** for isolating workloads, revoking credentials, throttling traffic, pausing CI/CD, snapshotting, rolling back, recovering, and publishing disclosures.
+6. Balance **stopping security risk** against **maintaining/recovering service**, without accidentally destroying evidence or causing new business consequences.
+7. Organize two parallel workstreams—security investigation/containment and reliability mitigation/recovery—with synchronized decisions.
+8. Distinguish between **observed**, **suspected**, **verified**, and **unknown** when communicating internally or to customers and partners.
+9. Confirm incident closure with evidence from both security and operations; conduct blameless postmortems, owner-assigned action items, and cross-team drills.
 
-## 2. Vì sao phải kích hoạt hai nhóm từ sớm?
+## 2. Why Must Both Teams Be Triggered Early?
 
-Một đội SRE có thể phát hiện lưu lượng outbound tăng, quyền cloud bị thay đổi hoặc pipeline CI dùng credential ngoài runtime dự kiến. Security IR có năng lực đánh giá lạm dụng danh tính, phạm vi dữ liệu, bảo toàn chứng cứ và containment. Nhưng Security IR có thể **không nắm đầy đủ kiến trúc dịch vụ**, dependency, trạng thái giao dịch, feature flag hoặc tác động của việc thu hồi một service account.
+An SRE team might spot rising outbound traffic, modified cloud permissions, or a CI pipeline using credentials outside expected runtimes. Security IR has the expertise to assess identity abuse, data scope, evidence preservation, and containment. However, Security IR may **lack full visibility into service architecture**, dependencies, transaction state, feature flags, or the blast radius of revoking a service account.
 
-Ở chiều ngược lại, Security IR nhận cảnh báo đăng nhập đặc quyền và muốn cô lập một workload. SRE biết workload đó đang xử lý thanh toán bất đồng bộ: tắt đột ngột có thể làm giao dịch treo, retry trùng hoặc phá đường khôi phục. Nếu hai đội không phối hợp, một biện pháp bảo mật đúng về ý định vẫn có thể gây sự cố độ tin cậy hoặc mất dữ liệu.
+Conversely, Security IR receives a privileged login alert and wants to isolate a workload. SRE knows that workload processes asynchronous payments: killing it abruptly could leave transactions hanging, trigger duplicate retries, or break the recovery path. Without cross-team coordination, a well-intentioned security action can trigger a reliability outage or data loss.
 
-**Mục tiêu phối hợp không phải đợi xác định chính xác ai tấn công hoặc nguyên nhân mới hành động.** Mục tiêu là tổ chức phản ứng đủ nhanh, phân quyền minh bạch và liên tục đánh giá hậu quả của mọi quyết định.
+**The goal of coordination is not to wait until you know the exact attacker or root cause before acting.** The goal is organizing a fast enough response with transparent authority and continuous evaluation of every decision's consequences.
 
-### 2.1. Hai mục tiêu phải được bảo vệ cùng lúc
+### 2.1. Two Goals That Must Be Protected Simultaneously
 
-| Mục tiêu | Câu hỏi cốt lõi | Ví dụ bằng chứng |
+| Goal | Core Question | Example Evidence |
 | --- | --- | --- |
-| **Bảo mật** | Ai có thể truy cập/làm thay đổi điều gì, hành vi còn đang diễn ra không, có nguy cơ lan rộng không? | IdP/IAM audit, EDR, CI provenance, access logs, dữ liệu nhạy cảm |
-| **Độ tin cậy** | Người dùng có hoàn tất hành trình quan trọng không, dịch vụ có đủ năng lực, dữ liệu có đúng và mới không? | SLI/SLO, synthetic, RUM, queue, ledger, status của deployment |
-| **Tính toàn vẹn chứng cứ** | Dữ liệu điều tra có nguồn, timestamp, phân quyền và lịch sử xử lý không? | Audit log, snapshot, checksum theo playbook, chain of custody |
-| **Tác động nghiệp vụ** | Có mất tiền, thanh toán trùng, sai quyền xem, gián đoạn đối tác hoặc nghĩa vụ đặc thù không? | Domain events, đối soát, data classification, input từ support/legal |
-| **Khả năng khôi phục** | Có thể đưa dịch vụ về trạng thái đáng tin mà không dùng lại credential/artifact bị nghi không? | Trusted build, cấu hình phê duyệt, kiểm tra quyền, backup/restore verification |
+| **Security** | Who can access/modify what, is the activity ongoing, and is there lateral spread risk? | IdP/IAM audits, EDR, CI provenance, access logs, sensitive data |
+| **Reliability** | Can users complete critical journeys, does the service have capacity, and is data accurate and fresh? | SLIs/SLOs, synthetics, RUM, queues, ledgers, deployment status |
+| **Evidence integrity** | Does investigative data have provenance, timestamps, access controls, and chain-of-custody history? | Audit logs, snapshots, checksums per playbook, chain of custody |
+| **Business impact** | Is there financial loss, double billing, unauthorized visibility, partner disruption, or special obligations? | Domain events, reconciliation, data classification, support/legal input |
+| **Recoverability** | Can the service return to a trusted state without reusing suspected credentials/artifacts? | Trusted builds, approved configs, permission checks, backup/restore verification |
 
-Một dashboard xanh chỉ chứng minh những điều dashboard **thực sự đo**. Bảo mật có thể suy giảm trong khi HTTP 200 và p95 latency hoàn toàn bình thường.
+A green dashboard only proves what the dashboard **actually measures**. Security can degrade while HTTP 200 and p95 latency look completely normal.
 
-## 3. Phân biệt security event, nghi vấn và security incident
+## 3. Distinguishing Security Event, Suspicion, and Security Incident
 
-Không phải mọi cảnh báo SIEM, đăng nhập thất bại hoặc cấu hình khác IaC đều là incident đã xác nhận. Tuy nhiên, mức rủi ro có thể yêu cầu hành động sớm hơn lúc xác minh xong.
+Not every SIEM alert, failed login, or IaC drift is a confirmed incident. Yet risk levels may require action before verification finishes.
 
-| Trạng thái | Ví dụ | Phản ứng phù hợp |
+| Status | Example | Appropriate Response |
 | --- | --- | --- |
-| **Event** | Một thao tác tạo token, đổi policy, exec vào pod | Lưu audit; phân loại theo hợp đồng |
-| **Anomaly** | Token dùng từ môi trường lạ, lưu lượng đọc object tăng | Bổ sung ngữ cảnh, owner và kiểm tra độc lập |
-| **Security incident candidate** | IAM đặc quyền được tạo ngoài approval và audit có hoạt động dữ liệu nhạy cảm | Gọi security on-call, bảo toàn bằng chứng, chuẩn bị containment |
-| **Confirmed security incident** | Xác minh hành vi trái phép hoặc vi phạm tính bí mật/toàn vẹn/sẵn sàng | Áp dụng Security IR plan, đánh giá ảnh hưởng và nghĩa vụ |
-| **Benign authorized activity** | Thao tác bảo trì có approval, đúng principal và phạm vi | Đóng candidate với bằng chứng; cải tiến detection nếu nhiễu |
-| **Unknown/visibility degraded** | Audit logs mất đúng lúc nghi vấn, chưa đủ nguồn kiểm chứng | Không kết luận an toàn; dựng nguồn ngoài băng và escalation theo rủi ro |
+| **Event** | Creating a token, updating a policy, exec into a pod | Store audit log; classify per contract/policy |
+| **Anomaly** | Token used from unfamiliar environment, spike in object reads | Enrich with context, owner, and independent checks |
+| **Security incident candidate** | Privileged IAM created outside approval alongside sensitive data activity | Page security on-call, preserve evidence, prepare containment |
+| **Confirmed security incident** | Verified unauthorized activity or violation of confidentiality/integrity/availability | Execute Security IR plan, assess impact and obligations |
+| **Benign authorized activity** | Approved maintenance with valid principal and scope | Close candidate with evidence; tune detection if noisy |
+| **Unknown/visibility degraded** | Audit logs drop during suspicion, insufficient verification sources | Do not conclude safe; establish out-of-band sources and escalate by risk |
 
-Tổ chức nên định nghĩa các trạng thái và người có thẩm quyền xác nhận theo chính sách nội bộ. **“Suspected” không có nghĩa “không cần làm gì”.** Việc thu hẹp quyền hoặc tạm dừng thay đổi rủi ro cao có thể là biện pháp phòng ngừa hợp lý nếu được phê duyệt và kiểm soát tác động.
+Organizations should define statuses and confirmation authority in internal policy. **"Suspected" does not mean "do nothing."** Narrowing permissions or pausing high-risk changes can be reasonable precautions if approved and impact-controlled.
 
-## 4. Khi nào kích hoạt phối hợp SRE–Security IR?
+## 4. When to Trigger SRE–Security IR Coordination?
 
-Kích hoạt nên dựa trên **loại rủi ro và nhu cầu kỹ năng/quyền quyết định**, không chỉ số lượng alert.
+Activation should be driven by **risk type and required skills/decision authority**, not alert volume alone.
 
-### 4.1. Các trigger cần chuyển tuyến ngay hoặc khẩn
+### 4.1. Triggers Requiring Immediate or Urgent Escalation
 
-| Tín hiệu ban đầu | Vì sao cần phối hợp | Ai cần được mời |
+| Initial Signal | Why Coordination Is Needed | Who Must Be Invited |
 | --- | --- | --- |
-| Nghi credential production có quyền cao bị lộ hoặc bị dùng trái phép | Có thể mở rộng quyền; thu hồi key có thể làm dịch vụ ngừng | Security IR, IAM/cloud owner, service owner |
-| IAM role/trust policy thay đổi ngoài change approval | Quyền truy cập thay đổi ngay cả khi SLO còn xanh | Security IR, cloud/platform, người quản lý thay đổi |
-| Xác nhận truy cập dữ liệu chéo tenant | Nguy cơ confidentiality/integrity và nghĩa vụ liên quan | Security IR, app/data owner, privacy/legal theo policy |
-| Audit/EDR bị tắt, bị sửa cấu hình hoặc đột ngột mất khi có nghi vấn | Hệ thống bị mù trong giai đoạn quan trọng | Security IR, observability owner, platform |
-| Runtime detection liên quan workload sản xuất | Cô lập máy/pod có thể phá trạng thái và bằng chứng | Security IR/forensics, Kubernetes/SRE owner |
-| CI/CD workflow/artifact không khớp nguồn phê duyệt | Nguy cơ supply-chain; rollback/stop rollout cần đánh giá | Security IR, release/CI owner, service owner |
-| Có dấu hiệu phá hoại dữ liệu hoặc ransomware | Cần containment nhanh và phương án phục hồi sạch | Security IR, SRE, database/backup, IC |
-| DDoS hoặc hành vi lạm dụng traffic gây outage | Bảo vệ availability, hạn chế chặn nhầm user hợp lệ | Network/security, SRE, support, IC |
-| Partner cảnh báo account/token tích hợp bị lộ | Cần đối chiếu usage, rotation và gián đoạn tích hợp | Security IR, partner liaison, integration owner |
-| Một security control bị vô hiệu trong lúc triển khai | Có thể là thay đổi có phép hoặc khoảng mù nghiêm trọng | Security IR, deploy/change owner, observability |
+| High-privilege production credential suspected exposed or abused | Privilege escalation risk; revoking the key may stop services | Security IR, IAM/cloud owner, service owner |
+| IAM role/trust policy changed outside change approval | Access rights changed even if SLOs stay green | Security IR, cloud/platform, change owner |
+| Confirmed cross-tenant data access | Confidentiality/integrity risk and related obligations | Security IR, app/data owner, privacy/legal per policy |
+| Audit/EDR disabled, altered, or suddenly missing during suspicion | System is blind during a critical window | Security IR, observability owner, platform |
+| Runtime detection involving production workloads | Isolating hosts/pods can destroy state and evidence | Security IR/forensics, Kubernetes/SRE owner |
+| CI/CD workflow/artifact mismatching approved source | Supply-chain risk; rollback/stop rollout needs assessment | Security IR, release/CI owner, service owner |
+| Signs of data destruction or ransomware | Requires fast containment and clean recovery plan | Security IR, SRE, database/backup, IC |
+| DDoS or traffic abuse causing an outage | Protect availability while avoiding blocking legitimate users | Network/security, SRE, support, IC |
+| Partner warns of exposed integration account/token | Needs usage reconciliation, rotation, and integration outage handling | Security IR, partner liaison, integration owner |
+| Security control disabled during deployment | Could be authorized change or severe blind spot | Security IR, deploy/change owner, observability |
 
-Trong thực tế, người trực có thể **page Security IR trước khi biết đầy đủ phạm vi**. Chẳng hạn dấu hiệu đọc dữ liệu khách hàng trái quyền đáng được xác minh ngay, không cần chờ SLI error rate vượt threshold.
+In practice, on-call responders may **page Security IR before knowing full scope**. For instance, signals of unauthorized customer data reads deserve immediate verification without waiting for SLI error rates to breach thresholds.
 
-### 4.2. Trigger chiều ngược lại: Security IR gọi vận hành
+### 4.2. Reverse Trigger: Security IR Calling Operations
 
-Security IR nên triệu tập vận hành khi quyết định có thể tác động tới:
+Security IR should convene operations whenever decisions could impact:
 
-- Các dịch vụ có SLO hoặc nghĩa vụ khôi phục cụ thể.
-- Credentials, secret, DNS, certificate, IAM, mạng, database, message broker dùng chung.
-- CI/CD, artifact, image, IaC và release control plane.
-- Dữ liệu giao dịch, idempotency, queue, backup và khôi phục.
-- Việc cô lập host/container, chuyển traffic, rollback hoặc khởi động lại.
-- Logging/monitoring cần giữ bằng chứng và phát hiện tái diễn.
+- Services with specific SLOs or recovery commitments.
+- Shared credentials, secrets, DNS, certificates, IAM, networking, databases, or message brokers.
+- CI/CD, artifacts, images, IaC, and release control planes.
+- Transactional data, idempotency, queues, backups, and recovery.
+- Host/container isolation, traffic shifting, rollbacks, or restarts.
+- Logging/monitoring needed to preserve evidence and detect recurrence.
 
-**Không để một nhóm tự thực hiện thay đổi sản xuất rủi ro cao chỉ vì đang mang nhãn “security” hay “operations”.** Quy trình phải quy định ngoại lệ khẩn, quyền phê duyệt và người chịu trách nhiệm.
+**Never let one team unilaterally execute high-risk production changes merely under a "security" or "operations" label.** Processes must define emergency exceptions, approval authority, and accountability.
 
-## 5. Định nghĩa severity: hai góc nhìn, một quyết định điều phối
+## 5. Defining Severity: Two Perspectives, One Coordination Decision
 
-Security và reliability có thể đánh giá severity theo các chiều khác nhau:
+Security and reliability may evaluate severity along different axes:
 
-| Chiều | Security IR quan tâm | Operations quan tâm |
+| Dimension | Security IR Concern | Operations Concern |
 | --- | --- | --- |
-| **Confidentiality** | Dữ liệu nhạy cảm có bị tiếp cận ngoài phép không? | API có đang trả dữ liệu sai quyền hay không? |
-| **Integrity** | Cấu hình, artifact, giao dịch, logs có bị sửa trái phép? | Dữ liệu có đúng/đủ và khôi phục được không? |
-| **Availability** | Có phá hoại, mã độc tống tiền, abuse gây từ chối dịch vụ? | SLI/SLO, năng lực, backlog và downtime |
-| **Scope** | Quyền cao, số hệ thống, tenant, dataset và thời gian phơi nhiễm | Người dùng, vùng, chức năng, tỷ lệ giao dịch không đạt |
-| **Time sensitivity** | Hành vi còn tiếp diễn, khả năng lan rộng, credential còn hiệu lực | Deadline nghiệp vụ, tốc độ suy giảm, time to mitigate |
-| **Reversibility** | Dữ liệu lộ khó thu hồi; integrity có thể khó xác minh | Replay/rollback có rủi ro mất/trùng giao dịch |
-| **Observability** | Audit có đầy đủ để kết luận phạm vi hay không? | SLI, synthetic, monitoring và page có đáng tin không? |
+| **Confidentiality** | Was sensitive data accessed outside authorization? | Is the API returning data to the wrong caller? |
+| **Integrity** | Were configs, artifacts, transactions, or logs altered without authorization? | Is data accurate/complete and recoverable? |
+| **Availability** | Is there sabotage, ransomware, or abuse causing denial of service? | SLIs/SLOs, capacity, backlog, and downtime |
+| **Scope** | Privilege level, system count, tenants, datasets, and exposure duration | Users, regions, features, failed transaction ratio |
+| **Time sensitivity** | Ongoing activity, lateral spread potential, active credentials | Business deadlines, degradation rate, time to mitigate |
+| **Reversibility** | Leaked data is hard to recall; integrity can be hard to verify | Replay/rollback risks lost or duplicate transactions |
+| **Observability** | Are audits complete enough to determine scope? | Are SLIs, synthetics, monitoring, and paging trustworthy? |
 
-Một trường hợp **đọc dữ liệu ngoài quyền** có thể là security incident nghiêm trọng dù không ai phản ánh outage. Ngược lại, một đợt DDoS có thể đòi hỏi ưu tiên phục hồi availability và phối hợp security để hạn chế traffic độc hại.
+An **unauthorized data read** can be a critical security incident even if nobody reports an outage. Conversely, a DDoS wave may require prioritizing availability recovery alongside security coordination to filter malicious traffic.
 
-**Cách làm:** IC và Security Incident Lead thống nhất mức điều phối/ưu tiên theo **policy tổ chức**, giữ rõ cả security severity và customer-impact severity nếu đơn vị dùng hai thang đo. Không gán SEV chỉ vì “có 20 cảnh báo” hoặc “không có 5xx”.
+**Approach:** IC and Security Incident Lead align on coordination/priority level per **organizational policy**, keeping both security severity and customer-impact severity clear if the organization uses two scales. Never assign SEV solely because "there are 20 alerts" or "there are no 5xx errors."
 
-## 6. Mô hình Incident Command chung
+## 6. Joint Incident Command Model
 
-Không có một sơ đồ tổ chức phù hợp mọi doanh nghiệp; điều bắt buộc là có **một đường điều phối rõ ràng** và **quyền chuyên môn không bị hiểu sai**.
+No single org chart fits every company; what is mandatory is a **clear coordination line** and **unambiguous specialist authority**.
 
-### 6.1. Vai trò chính
+### 6.1. Key Roles
 
-| Vai trò | Trách nhiệm và phạm vi |
+| Role | Responsibilities and Scope |
 | --- | --- |
-| **Incident Commander (IC)** | Chốt mục tiêu điều phối, nhịp cập nhật, ưu tiên, owner, quyết định liên đội và tiêu chí kết thúc theo policy |
-| **Security Incident Lead (SIL)** | Dẫn dắt security triage/IR, đánh giá nghi vấn, phạm vi, containment, chứng cứ và rủi ro tái diễn; phê duyệt kỹ thuật bảo mật trong thẩm quyền |
-| **Operations Lead / SRE on-call** | Bảo vệ dịch vụ, SLI/SLO, dependency, rollback, capacity, failover và thực thi thay đổi sản xuất được duyệt |
-| **Forensics/Evidence Lead** | Lập kế hoạch thu thập, bảo toàn chứng cứ, chain of custody, dữ liệu nhạy cảm và phương pháp điều tra |
-| **Cloud/IAM/Platform Owner** | Quyền, token, workload identity, network, logging, Kubernetes và hành động thay đổi nền tảng |
-| **Data/Domain Owner** | Phân loại dữ liệu, xác định source of truth, đối soát giao dịch và tác động correctness/confidentiality |
-| **Privacy/Legal/Compliance** | Đánh giá nghĩa vụ, hợp đồng, thông báo và yêu cầu giữ chứng cứ theo phạm vi pháp luật áp dụng |
-| **Communications Lead** | Nội dung được duyệt, status update, internal/external messaging và kênh phát |
-| **Support/Partner Liaison** | Thu phản ánh, định hướng người dùng/đối tác, cập nhật phạm vi và hậu quả còn tồn |
-| **Scribe/Timeline Owner** | Ghi nhận diễn biến, bằng chứng, quyết định, owner, thời điểm và điều còn chưa xác định |
+| **Incident Commander (IC)** | Sets coordination goals, update cadence, priorities, owners, cross-team decisions, and closure criteria per policy |
+| **Security Incident Lead (SIL)** | Leads security triage/IR, evaluates suspicion, scope, containment, evidence, and recurrence risk; approves security technical actions within authority |
+| **Operations Lead / SRE on-call** | Protects services, SLIs/SLOs, dependencies, rollbacks, capacity, failover, and executes approved production changes |
+| **Forensics/Evidence Lead** | Plans collection, evidence preservation, chain of custody, sensitive data handling, and investigative methods |
+| **Cloud/IAM/Platform Owner** | Permissions, tokens, workload identity, networking, logging, Kubernetes, and platform changes |
+| **Data/Domain Owner** | Data classification, source-of-truth identification, transaction reconciliation, and correctness/confidentiality impact |
+| **Privacy/Legal/Compliance** | Assesses legal/contractual obligations, notifications, and evidence retention under applicable law |
+| **Communications Lead** | Approved messaging, status updates, internal/external communications, and distribution channels |
+| **Support/Partner Liaison** | Collects reports, guides users/partners, updates scope and residual consequences |
+| **Scribe/Timeline Owner** | Records developments, evidence, decisions, owners, timestamps, and open unknowns |
 
-Trong tổ chức nhỏ, một người có thể kiêm nhiều vai. Nhưng **quyền quyết định và trách nhiệm thực thi** phải được chỉ ra rõ ràng; một người vừa điều tra vừa nhận mọi yêu cầu truyền thông thường không thể duy trì hiệu quả khi sự cố kéo dài.
+In smaller organizations, one person may hold multiple roles. However, **decision authority and execution responsibility** must be explicit; one person trying to investigate while fielding all communication requests cannot sustain effectiveness during prolonged incidents.
 
-### 6.2. IC và SIL không cạnh tranh quyền chỉ huy
+### 6.2. IC and SIL Do Not Compete for Command
 
-Ví dụ IC điều phối mục tiêu “ngăn truy cập trái phép, duy trì giao dịch đã chấp nhận, xác nhận phạm vi dữ liệu”. SIL quyết định yêu cầu bảo toàn chứng cứ và phương án kiểm soát lạm dụng danh tính theo thẩm quyền; SRE phân tích cách triển khai an toàn và tác động thực tế; data owner xác minh giao dịch tồn.
+For example, the IC aligns on the objective: "stop unauthorized access, preserve accepted transactions, confirm data scope." The SIL defines evidence preservation requirements and identity-abuse containment within their authority; SRE analyzes safe implementation and operational impact; the data owner verifies pending transactions.
 
-Nếu tổ chức dùng **unified command**, phải có một quy tắc được xác định trước: ai có quyền dừng luồng giao dịch, ai chấp thuận thu hồi secret, ai điều phối nhiều incident, và cơ chế giải quyết bất đồng trong trường hợp khẩn. Không để hai nhóm gửi lệnh sản xuất trái ngược cho cùng một người thực thi.
+If an organization uses **unified command**, pre-defined rules must specify: who can halt transaction flows, who approves revoking secrets, who coordinates multi-incident overlap, and how disagreements are resolved in emergencies. Never allow two teams to send conflicting production commands to the same executor.
 
-### 6.3. Luồng phối hợp
+### 6.3. Coordination Workflow
 
 ```mermaid
 flowchart TD
-    A[Phát hiện từ SOC, SRE, support, partner hoặc domain outcome] --> B[Intake: time, nguồn, scope, evidence]
-    B --> C[Security triage + operations triage song song]
-    C --> D{Rủi ro/tác động cần incident?}
-    D -- Có --> E[IC kích hoạt, chỉ định SIL và Ops Lead]
-    D -- Chưa rõ --> F[Owner, kiểm chứng độc lập, mốc đánh giá lại]
+    A[Detection from SOC, SRE, support, partner, or domain outcome] --> B[Intake: time, source, scope, evidence]
+    B --> C[Parallel security triage + operations triage]
+    C --> D{Risk/impact requires incident?}
+    D -- Yes --> E[IC activated, assigns SIL and Ops Lead]
+    D -- Unclear --> F[Owner, independent check, re-evaluation checkpoint]
     F --> D
-    E --> G[Luồng Security: bảo toàn, đánh giá phạm vi, containment]
-    E --> H[Luồng Operations: SLI, customer impact, continuity]
-    G --> I[Decision checkpoint: rủi ro, thẩm quyền, hậu quả]
+    E --> G[Security stream: preserve, scope, contain]
+    E --> H[Operations stream: SLI, customer impact, continuity]
+    G --> I[Decision checkpoint: risk, authority, consequences]
     H --> I
-    I --> J[Thực thi biện pháp được duyệt và kiểm chứng]
+    I --> J[Execute approved measures and verify]
     J --> K[Security validation + service validation]
-    K --> L{Đủ điều kiện đóng/chuyển hậu quả tồn?}
-    L -- Chưa --> I
-    L -- Có --> M[Thông báo, kết thúc theo policy, postmortem và diễn tập]
+    K --> L{Ready to close or hand off residuals?}
+    L -- No --> I
+    L -- Yes --> M[Notify, close per policy, postmortem and drill]
 ```
 
-## 7. Ma trận RACI và quyền quyết định
+## 7. RACI Matrix and Decision Authority
 
-RACI giúp giảm câu hỏi “ai đang làm việc này?”. Nhưng RACI không thay **ủy quyền chính thức** của tổ chức đối với bảo mật, pháp lý và thay đổi sản xuất.
+RACI reduces the question "who is working on this?" However, RACI does not replace formal **organizational delegation** for security, legal, and production changes.
 
-| Công việc | IC | SIL/Security IR | SRE/Service owner | Forensics | Privacy/Legal | Comms |
+| Task | IC | SIL/Security IR | SRE/Service owner | Forensics | Privacy/Legal | Comms |
 | --- | --- | --- | --- | --- | --- | --- |
-| Tiếp nhận và tạo incident candidate | I | R | R | C | I | I |
-| Phân loại rủi ro bảo mật | C | **A/R** | C | C | C | I |
-| Đánh giá tác động SLI và hậu quả nghiệp vụ | C | C | **A/R** | I | C | I |
-| Duy trì một timeline/owner/nhịp điều phối | **A** | C | C | C | I | R nếu là scribe |
-| Kế hoạch bảo toàn chứng cứ | I | A | C | **R** | C | I |
-| Chọn biện pháp containment bảo mật | C | **A** theo policy | R/C để đánh giá và thực thi | C | C | I |
-| Thay đổi sản xuất có nguy cơ gián đoạn | A về điều phối | C/A cho yếu tố security | **R/A** theo thẩm quyền change | C | C | I |
-| Đối soát dữ liệu/giao dịch tồn | I | C | **R** với data owner | C | C | I |
-| Nội dung thông báo ngoài | C | C | C | I | A/C theo nghĩa vụ | **R** |
-| Xác nhận security containment/eradication | I | **A/R** | C | C | C | I |
-| Xác nhận khôi phục dịch vụ | I | C | **A/R** | I | I | I |
-| Quyết định chuyển giai đoạn/đóng incident | **A** theo policy | Đồng ý về điều kiện bảo mật | Đồng ý về điều kiện dịch vụ | C | C | R thông báo |
+| Intake and create incident candidate | I | R | R | C | I | I |
+| Classify security risk | C | **A/R** | C | C | C | I |
+| Assess SLI impact and business consequences | C | C | **A/R** | I | C | I |
+| Maintain single timeline/owners/cadence | **A** | C | C | C | I | R if acting as scribe |
+| Evidence preservation plan | I | A | C | **R** | C | I |
+| Select security containment measure | C | **A** per policy | R/C to assess & execute | C | C | I |
+| Disruptive production changes | A for coordination | C/A for security aspects | **R/A** per change authority | C | C | I |
+| Reconcile data/pending transactions | I | C | **R** with data owner | C | C | I |
+| External notification content | C | C | C | I | A/C per obligation | **R** |
+| Confirm security containment/eradication | I | **A/R** | C | C | C | I |
+| Confirm service recovery | I | C | **A/R** | I | I | I |
+| Decide phase transition/incident closure | **A** per policy | Concurs on security gates | Concurs on service gates | C | C | R for comms |
 
-**R = thực hiện; A = chịu trách nhiệm quyết định; C = tham vấn; I = được thông báo.** Những ô có nhiều vai A mang nghĩa *thẩm quyền từng lĩnh vực*; trước incident cần xác định một cơ chế phê duyệt cuối khi quyết định giao nhau. Bảng là mẫu khởi tạo, không phải giấy phép vượt quy trình change, privacy hoặc cơ chế phê duyệt của đơn vị.
+**R = Responsible; A = Accountable; C = Consulted; I = Informed.** Cells with multiple A's indicate *domain-specific authority*; establish final tie-breaking approval before an incident when decisions intersect. This table is a starter template, not permission to bypass change, privacy, or organizational approval processes.
 
-### 7.1. Quyền quyết định theo hành động
+### 7.1. Decision Authority by Action
 
-| Hành động | Người đề xuất/đánh giá | Điều kiện cần thống nhất |
+| Action | Proposer/Assessor | Conditions to Align |
 | --- | --- | --- |
-| Khóa hoặc hạn chế credential nghi lộ | SIL + IAM owner | Mức quyền, phạm vi session, dependency service, phương án khôi phục |
-| Cô lập pod/VM/network segment | SIL/forensics + platform owner | Hiện trường/bằng chứng, blast radius, traffic, hậu quả dữ liệu |
-| Tạm dừng pipeline phát hành | SIL + release owner | Nguy cơ artifact bị can thiệp, ảnh hưởng phát hành bản vá, rollback |
-| Chuyển traffic hoặc failover | SRE/Ops Lead | Đích có tin cậy/an toàn không, capacity, trạng thái dữ liệu, auth policy |
-| Bật logging bổ sung | Security + observability owner | Chi phí, retention, PII, khả năng logs bị lộ |
-| Sửa hoặc khôi phục dữ liệu | Data owner + Ops + Security | Source of truth, integrity, idempotency, audit trail, ảnh hưởng người dùng |
-| Công bố thông tin về rò rỉ/sự cố | Comms + Privacy/Legal + Security theo policy | Mức chứng cứ, thông điệp, nghĩa vụ và người phê duyệt |
-| Kết thúc security containment | SIL | Bằng chứng activity đã dừng, credentials, quyền, phạm vi còn lại |
-| Đóng incident tổng thể | IC + các owner liên quan | Security và service recovery được xác minh, hậu quả tồn có owner |
+| Lock or restrict suspected exposed credential | SIL + IAM owner | Privilege level, session scope, service dependencies, recovery plan |
+| Isolate pod/VM/network segment | SIL/forensics + platform owner | Scene/evidence, blast radius, traffic, data impact |
+| Pause release pipeline | SIL + release owner | Artifact tampering risk, impact on patch releases, rollback |
+| Shift traffic or failover | SRE/Ops Lead | Is destination trusted/safe, capacity, data state, auth policy |
+| Enable additional logging | Security + observability owner | Cost, retention, PII, risk of logs exposing secrets |
+| Repair or restore data | Data owner + Ops + Security | Source of truth, integrity, idempotency, audit trail, user impact |
+| Publicly disclose leak/incident | Comms + Privacy/Legal + Security per policy | Evidence threshold, messaging, obligations, and approver |
+| End security containment | SIL | Proof activity stopped, credentials, permissions, remaining scope |
+| Close overall incident | IC + relevant owners | Security and service recovery verified, residuals have owners |
 
-Với nguy cơ nghiêm trọng đang diễn ra, playbook có thể trao quyền **containment khẩn**, không chờ họp đầy đủ. Hành động phải có người được ủy quyền, ghi rõ căn cứ, thời điểm và tác động phụ.
+For severe ongoing risks, playbooks may grant **emergency containment authority** without waiting for a full meeting. Actions must be executed by authorized personnel and record rationale, timestamp, and side effects.
 
-## 8. Pre-incident readiness: thứ phải chuẩn bị trước khi có cảnh báo
+## 8. Pre-Incident Readiness: What Must Be Prepared Before an Alert Fires
 
-Trong lúc nghi vấn credential bị lạm dụng, việc tìm số điện thoại security on-call hoặc xác định ai có quyền khóa cloud role là quá muộn. Một chương trình chuẩn bị tối thiểu gồm:
+During suspected credential abuse, looking up the security on-call phone number or figuring out who can lock a cloud role is too late. A minimum readiness program includes:
 
-1. **Danh bạ trực 24/7:** security IR, SRE/service owner, cloud/IAM, data owner và escalation khi không ai ACK.
-2. **Mức trigger:** loại tín hiệu phải page security, loại cần owner triage, điều kiện nâng severity và gọi IC.
-3. **Inventory hệ thống quan trọng:** service/tenant/data classification, dependency, credentials và owner.
-4. **Quyền thực thi khẩn:** ai có thể thay IAM, khoá key, isolate workload, dừng rollout, chụp snapshot theo policy.
-5. **Kênh liên lạc dự phòng:** khi chat/email/SSO đang bị nghi bị chiếm, có cách xác minh danh tính và trao đổi ngoài băng.
-6. **Kho chứng cứ được bảo vệ:** audit log, cloud trail, SIEM, artifact, snapshot, retention, quyền chỉ đọc và lịch sử truy cập.
-7. **Runbook contain/rollback:** đánh giá side effect và yêu cầu bảo toàn evidence, biết cách phục hồi hành trình người dùng.
-8. **Đường kiểm chứng độc lập:** synthetic, domain outcome, audit nguồn ngoài failure domain chính.
-9. **Mẫu truyền thông:** internal status, executive brief, support/partner thông báo và quy trình duyệt thông điệp.
-10. **Diễn tập định kỳ:** tình huống đòi hỏi security và operations quyết định chung dưới áp lực.
+1. **24/7 on-call directory:** security IR, SRE/service owners, cloud/IAM, data owners, and escalation paths on missed ACKs.
+2. **Trigger tiers:** which signals must page security, which need owner triage, and criteria to escalate severity and invoke IC.
+3. **Critical system inventory:** service/tenant/data classification, dependencies, credentials, and owners.
+4. **Emergency execution authority:** who can modify IAM, revoke keys, isolate workloads, halt rollouts, and take snapshots per policy.
+5. **Backup communication channels:** when chat/email/SSO is suspected compromised, how to verify identities and coordinate out-of-band.
+6. **Protected evidence vault:** audit logs, cloud trails, SIEM, artifacts, snapshots, retention, read-only permissions, and access history.
+7. **Contain/rollback runbooks:** side-effect assessments and evidence preservation rules, plus how to restore user journeys.
+8. **Independent verification paths:** synthetics, domain outcomes, audit sources outside the primary failure domain.
+9. **Communication templates:** internal status, executive briefs, support/partner notices, and message approval workflows.
+10. **Regular drills:** scenarios forcing security and operations to make joint decisions under pressure.
 
-### 8.1. Bảo vệ cả công cụ điều phối
+### 8.1. Protect Coordination Tools Too
 
-Trong security incident, **công cụ chat, ticket, paging, CI/CD và IAM có thể nằm trong phạm vi nghi bị xâm nhập**. Không giả định mọi thông báo trong chat đều do người được nêu tên gửi. Kênh thay thế nên có danh sách liên hệ đã kiểm chứng, cách xác thực lại danh tính và chính sách hạn chế trao đổi chứng cứ nhạy cảm.
+In a security incident, **chat, ticketing, paging, CI/CD, and IAM tools may fall inside the suspected compromise scope**. Never assume every chat message was sent by the named person. Fallback channels need verified contact lists, identity re-verification methods, and policies limiting sensitive evidence sharing.
 
-## 9. Giai đoạn đầu: 15 phút khởi động phối hợp
+## 9. Initial Phase: First 15 Minutes of Coordinated Startup
 
-> Khung 15 phút dùng để luyện tập thứ tự ưu tiên. Với nguy cơ gây hại đang diễn ra, escalation và hành động khẩn theo playbook không phải chờ hết khung.
+> The 15-minute frame is for practicing priority order. For ongoing harmful threats, playbook-authorized escalation and emergency actions do not wait out the clock.
 
-| Mốc luyện tập | Việc chính | Đầu ra |
+| Practice Milestone | Key Tasks | Output |
 | --- | --- | --- |
-| **0–2 phút** | Ghi nhận nguồn, thời gian, phạm vi, outcome và người nhận đầu tiên | Incident candidate và bằng chứng gốc |
-| **2–5 phút** | Gọi security on-call và service owner; xác minh khả năng liên lạc | Có owner security và operations, hoặc escalation dự phòng |
-| **5–8 phút** | Kiểm tra rủi ro CIA, SLI/SLO, tác động nghiệp vụ, nguồn audit có khỏe không | Đánh giá severity sơ bộ, phần chưa biết |
-| **8–11 phút** | IC/SIL thống nhất mục tiêu, workstreams, trách nhiệm và kênh điều phối | Kế hoạch kiểm chứng, containment options, thời gian cập nhật |
-| **11–15 phút** | Thực hiện biện pháp khẩn được duyệt nếu cần; giữ evidence, kiểm chứng tác động | Quyết định và kết quả được ghi, việc tiếp theo có owner |
+| **0–2 min** | Record source, time, scope, outcome, and initial responder | Incident candidate and raw evidence refs |
+| **2–5 min** | Page security on-call and service owner; verify reachability | Assigned security and ops owners, or backup escalation |
+| **5–8 min** | Check CIA risk, SLIs/SLOs, business impact, and audit health | Preliminary severity assessment and unknowns |
+| **8–11 min** | IC/SIL align on goals, workstreams, responsibilities, and coordination channel | Verification plan, containment options, update cadence |
+| **11–15 min** | Execute approved emergency measures if needed; preserve evidence, check impact | Decisions and outcomes logged; next steps have owners |
 
-### 9.1. Intake tối thiểu
+### 9.1. Minimum Intake
 
 ```text
 Candidate / Incident ID: [SEC-... / INC-...]
-Detected at (UTC): [mốc tín hiệu có thể hành động tới tuyến tiếp nhận]
+Detected at (UTC): [time actionable signal reached intake path]
 Initial source: [IdP / cloud audit / EDR / service log / user / partner]
-Observed: [sự kiện và outcome thật; không phán attacker/root cause]
+Observed: [actual events and outcomes; no attacker/root cause claims]
 Scope: [service, environment, account, principal class, data class]
 Risk: [confidentiality / integrity / availability / unknown]
-Evidence: [ID và đường dẫn có phân quyền; nguồn đồng hồ]
-Security owner: [tên vai trò/đội]
-Operations owner: [tên vai trò/đội]
-Decision authority: [IC/SIL/change owner theo policy]
-Actions taken: [ai, khi nào, phạm vi, trạng thái]
-Unknowns: [phạm vi credential, dữ liệu, logs, user impact]
-Next verification: [việc + owner + deadline]
-Next update: [UTC/offset, kênh]
+Evidence: [access-controlled IDs and paths; clock source]
+Security owner: [role/team name]
+Operations owner: [role/team name]
+Decision authority: [IC/SIL/change owner per policy]
+Actions taken: [who, when, scope, status]
+Unknowns: [credential scope, data, logs, user impact]
+Next verification: [task + owner + deadline]
+Next update: [UTC/offset, channel]
 ```
 
-Bản ghi chưa đủ thông tin có thể ghi `unknown`. Không trì hoãn page chỉ vì chưa biết mọi trường.
+Incomplete fields can be marked `unknown`. Never delay paging just because not every field is known.
 
-### 9.2. Nên hỏi gì ngay trên cầu incident?
+### 9.2. What to Ask Immediately on the Incident Bridge?
 
-- **SIL:** “Điều gì khiến nghi vấn đáng tin? Hoạt động còn diễn ra không? Chứng cứ nào cần giữ trước khi thay đổi?”
-- **SRE/Ops:** “Nếu khóa credential hoặc cô lập workload, người dùng và dữ liệu bất đồng bộ chịu hậu quả gì? Có đường giảm thiểu ít phá hủy hơn?”
-- **Data owner:** “Dữ liệu nào nhạy cảm, nguồn chuẩn ở đâu, có thể đối soát hành vi đọc/sửa không?”
-- **IC:** “Ai được quyết định trong 5 phút tới? Điều đã biết/chưa biết? Khi nào cập nhật? Có tuyến liên lạc dự phòng không?”
-- **Comms:** “Điều nào đã xác minh đủ để nói ra ngoài? Ai có thẩm quyền duyệt?”
+- **SIL:** "What makes the suspicion credible? Is activity ongoing? What evidence must be preserved before changes?"
+- **SRE/Ops:** "If we lock the credential or isolate the workload, what happens to users and async data? Is there a less destructive mitigation?"
+- **Data owner:** "Which data is sensitive, where is the source of truth, and can reads/writes be reconciled?"
+- **IC:** "Who decides in the next 5 minutes? What is known/unknown? When is the next update? Is there a fallback comms channel?"
+- **Comms:** "What is verified enough to state externally? Who holds approval authority?"
 
-## 10. Timeline chung và ranh giới bảo mật của chứng cứ
+## 10. Shared Timeline and Evidence Security Boundaries
 
-Một incident có thể sinh hàng nghìn logs, nhiều ticket và nhiều giả thuyết. Timeline chung chỉ cần **sự kiện và quyết định có ý nghĩa**, cùng link đến chứng cứ chi tiết có phân quyền.
+An incident can generate thousands of logs, tickets, and hypotheses. The shared timeline only needs **meaningful events and decisions**, linked to access-controlled detailed evidence.
 
-### 10.1. Các mốc phải tách biệt
+### 10.1. Timestamps That Must Be Kept Separate
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| `suspected_activity_started_at` | Mốc hành vi nghi vấn sớm nhất được chứng minh/ước lượng, có thể tái dựng sau |
-| `initial_signal_observed_at` | Khi nguồn đo quan sát sự kiện |
-| `signal_received_at` | Khi hệ tiếp nhận nhận sự kiện/alert |
-| `detected_at` | Khi tuyến ứng phó có tín hiệu có thể hành động theo policy |
-| `security_triage_ack_at` | Security on-call xác nhận nhận việc |
-| `ops_ack_at` | Operations owner xác nhận nhận việc |
-| `incident_declared_at` | IC hoặc người được ủy quyền tuyên bố incident |
-| `containment_decided_at` | Khi người có thẩm quyền chốt phương án |
-| `containment_executed_at` | Khi biện pháp thực tế được triển khai |
-| `security_activity_contained_at` | Khi hành vi gây rủi ro không còn tiếp diễn trong phạm vi kiểm chứng |
-| `service_impact_ended_at` | Khi triệu chứng người dùng chấm dứt |
-| `residual_cleared_at` | Khi hậu quả/dữ liệu tồn được xử lý hoặc giao owner theo policy |
+| `suspected_activity_started_at` | Earliest proven/estimated time of suspicious behavior, reconstructible later |
+| `initial_signal_observed_at` | When the measurement source observed the event |
+| `signal_received_at` | When the ingestion system received the event/alert |
+| `detected_at` | When the response path had an actionable signal per policy |
+| `security_triage_ack_at` | Security on-call acknowledged receipt |
+| `ops_ack_at` | Operations owner acknowledged receipt |
+| `incident_declared_at` | IC or authorized person declared an incident |
+| `containment_decided_at` | When the authorized person finalized the approach |
+| `containment_executed_at` | When the measure was actually deployed |
+| `security_activity_contained_at` | When risky behavior ceased within verified scope |
+| `service_impact_ended_at` | When user-facing symptoms stopped |
+| `residual_cleared_at` | When residual impact/data was resolved or assigned owners per policy |
 
-Không sửa `detected_at` thành thời điểm activity xảy ra sớm hơn khi tìm được log sau này. Hai mốc trả lời hai câu hỏi khác nhau.
+Never overwrite `detected_at` to an earlier activity timestamp if older logs are uncovered later. Those two timestamps answer two different questions.
 
-### 10.2. Giữ ghi chép theo kiểu append-only
+### 10.2. Keep Records Append-Only
 
 ```text
-02:10Z OBSERVED — Cloud audit: principal CI tạo credential đặc quyền.
+02:10Z OBSERVED — Cloud audit: CI principal created privileged credential.
          Evidence ref: restricted-audit-127.
-02:12Z DETECTED — Security triage nhận alert tương quan.
-         Cần xác minh runner inventory và change approval.
-02:14Z OPS_ACK — SRE nhận yêu cầu kiểm tra dependency credential.
-02:17Z DECISION — SIL yêu cầu chuẩn bị hạn chế quyền, chưa revoke
-         cho đến khi xác định đường thanh toán phụ thuộc.
-02:20Z SECURITY_EVIDENCE — Audit được bảo toàn theo playbook.
-02:22Z DECISION — SIL/CI/Ops phê duyệt tạm dừng deploy của runner.
-02:25Z ACTION — Runner/quyền liên quan được kiểm soát theo scope.
-02:30Z VERIFICATION — Không còn thao tác mới; logging vẫn hoạt động.
-03:00Z RECONSTRUCTED — Log đối tác chỉ ra activity có thể từ 02:06Z.
-         Bổ sung estimate; không viết lại detected_at=02:12Z.
+02:12Z DETECTED — Security triage received correlation alert.
+         Need to verify runner inventory and change approval.
+02:14Z OPS_ACK — SRE received request to check credential dependencies.
+02:17Z DECISION — SIL requested preparing restriction, holding revocation
+         until dependent payment path is identified.
+02:20Z SECURITY_EVIDENCE — Audit preserved per playbook.
+02:22Z DECISION — SIL/IC/Ops approved pausing runner deployments.
+02:25Z ACTION — Related runner/permissions controlled per scope.
+02:30Z VERIFICATION — No new operations; logging remains active.
+03:00Z RECONSTRUCTED — Partner logs indicate activity may have started at 02:06Z.
+         Added estimate; did not rewrite detected_at=02:12Z.
 ```
 
-Sự kiện trên chỉ là mẫu học tập. Bản ghi thực cần ID/owner và cách tham chiếu tới log/approval được kiểm soát quyền.
+Events above are training samples only. Real records require IDs/owners and access-controlled links to logs/approvals.
 
-## 11. Bảo toàn chứng cứ: phối hợp trước khi thay đổi hiện trường
+## 11. Evidence Preservation: Coordinate Before Altering the Scene
 
-### 11.1. Vì sao operations không nên tự “dọn sạch”?
+### 11.1. Why Should Operations Not Unilaterally "Clean Up"?
 
-Các thao tác vận hành quen thuộc như restart, redeploy, terminate VM, xóa pod, rotate secret, dọn log, rebuild image hoặc reset database có thể:
+Routine operational actions like restarting, redeploying, terminating VMs, deleting pods, rotating secrets, purging logs, rebuilding images, or resetting databases can:
 
-- Làm mất trạng thái volatile, phiên và dấu vết thời gian.
-- Gây lệch thứ tự sự kiện khiến điều tra khó tái dựng.
-- Xóa dữ liệu cần đối soát hoặc phá workflow nghiệp vụ.
-- Thay đổi quyền truy cập trước khi ghi lại hiện trạng.
-- Làm mất cơ hội xác định phạm vi và thời điểm hành vi nghi vấn.
+- Destroy volatile state, active sessions, and timing traces.
+- Skew event ordering, making investigation harder to reconstruct.
+- Delete data needed for reconciliation or break business workflows.
+- Alter access permissions before capturing the current state.
+- Eliminate the chance to determine scope and onset of suspicious behavior.
 
-Không vì vậy mà cấm mọi thay đổi khẩn: containment có thể phải thực hiện ngay khi hậu quả đang tiếp diễn. **Điểm mấu chốt là phối hợp quyết định và ghi dấu vết.**
+This does not ban all emergency changes: containment may be required immediately if harm is ongoing. **The crux is coordinating decisions and recording traces.**
 
-### 11.2. Trách nhiệm cụ thể
+### 11.2. Specific Responsibilities
 
 | Security/Forensics | SRE/Platform |
 | --- | --- |
-| Xác định loại chứng cứ cần giữ và mức nhạy cảm | Cung cấp bản đồ tài nguyên, quyền, dependency và trạng thái dịch vụ |
-| Chọn phương pháp thu thập phù hợp với policy | Thực thi snapshot/export/audit theo thẩm quyền và hướng dẫn |
-| Giám sát chain of custody, integrity, access | Bảo đảm dữ liệu được gửi tới kho được duyệt, không ghi ra kênh công khai |
-| Đánh giá liệu hành động containment sẽ làm mất bằng chứng | Nêu tác động restart/rollback/isolate và phương án ít phá hủy |
-| Xác định khoảng mù (logs missing, clock skew, source compromised) | Kiểm tra collector, retention, service discovery, telemetry coverage |
-| Ghi quyết định bảo toàn hoặc chấp nhận mất phần chứng cứ | Ghi change ID, người thực thi, thời điểm và kiểm tra sau thay đổi |
+| Identify evidence types to preserve and sensitivity levels | Provide resource maps, permissions, dependencies, and service state |
+| Select collection methods aligned with policy | Execute snapshots/exports/audits under authority and guidance |
+| Oversee chain of custody, integrity, and access | Ensure data goes to approved storage, never public channels |
+| Assess whether containment actions destroy evidence | Outline impact of restart/rollback/isolate and less destructive options |
+| Identify blind spots (missing logs, clock skew, compromised sources) | Check collectors, retention, service discovery, telemetry coverage |
+| Record preservation decisions or accepted partial evidence loss | Record change ID, executor, timestamp, and post-change checks |
 
-### 11.3. Chain of custody tối thiểu
+### 11.3. Minimum Chain of Custody
 
-Một mục chứng cứ cần có **nguồn**, người/công cụ thu, thời điểm, cách thu, nơi lưu an toàn, kiểm tra integrity khi phù hợp, quyền truy cập và lịch sử chuyển giao. Các kỹ thuật forensic chuyên sâu phải do người được đào tạo thực hiện theo playbook; bài học này không yêu cầu sinh viên can thiệp vào thiết bị thật.
+An evidence item requires **source**, collector/tool, timestamp, collection method, secure storage location, integrity checks where applicable, access rights, and transfer history. Specialized forensic techniques must be performed by trained personnel per playbook; this lesson does not ask learners to touch live devices.
 
-**Cảnh báo bảo mật thông tin:** không copy password, API token, private key, dữ liệu khách hàng hoặc dump database lên chat chung, ticket công khai hay laptop cá nhân để “lưu tạm”.
+**Information security warning:** never copy passwords, API tokens, private keys, customer data, or database dumps into shared chats, public tickets, or personal laptops for "temporary storage."
 
-## 12. Quyết định containment: bảo vệ người dùng, bằng chứng và tính liên tục
+## 12. Containment Decisions: Protecting Users, Evidence, and Continuity
 
-Containment là **giới hạn khả năng hành vi gây rủi ro tiếp tục**, không đồng nghĩa đã xóa sạch nguyên nhân hoặc khôi phục hoàn toàn.
+Containment is **limiting the ability of risky behavior to continue**, not removing the root cause or achieving full recovery.
 
-### 12.1. Ma trận lựa chọn an toàn
+### 12.1. Safe Options Matrix
 
-| Phương án | Mục tiêu bảo mật | Rủi ro vận hành/bằng chứng | Cần ai phối hợp |
+| Option | Security Goal | Operational/Evidence Risk | Who Must Coordinate |
 | --- | --- | --- | --- |
-| Thu hồi hoặc quay vòng access key nghi lộ | Cắt khả năng sử dụng credential | Service account đang dùng key; token/session còn hiệu lực; logging khi rotate | SIL, IAM, service owner |
-| Giảm quyền role/trust policy | Thu hẹp blast radius | Workflow backup, deployment, khôi phục có thể bị chặn | SIL, cloud owner, SRE |
-| Cô lập endpoint/VM/workload | Hạn chế truy cập và lan rộng | Mất traffic, job dở dang; volatile evidence có thể đổi | SIL/forensics, platform, IC |
-| Tạm dừng deploy/CI pipeline | Tránh phát hành artifact nghi bị can thiệp | Không thể ra bản vá nóng nếu tắt toàn pipeline | SIL, release owner, SRE |
-| Giới hạn egress hoặc route dữ liệu | Ngăn hoạt động xuất dữ liệu nghi vấn | Chặn đối tác, backup và luồng nghiệp vụ hợp lệ | Network security, SRE, data owner |
-| Chặn hành vi abuse theo policy | Bảo vệ tài khoản/dịch vụ | False positive khiến người dùng hợp lệ bị khóa | Security, identity, support |
-| Chuyển traffic khỏi vùng bị nghi | Khôi phục availability | Vùng đích có thể dùng cùng credential/artifact nghi vấn | IC, SRE, SIL |
-| Khôi phục từ image/artifact đáng tin | Loại bỏ thành phần không tin cậy | Có thể mất evidence hoặc tái dùng secret bị lộ | SRE, release owner, forensics, SIL |
-| Bật thu thập telemetry bổ sung có kiểm soát | Xác minh diễn biến và phạm vi | Quá tải logging, tăng retention, rò dữ liệu nhạy cảm | Security, observability, privacy |
+| Revoke or rotate suspected exposed access key | Cut credential usage capability | Service account using key; valid tokens/sessions; logging during rotation | SIL, IAM, service owner |
+| Reduce role/trust policy permissions | Narrow blast radius | Backup, deployment, or recovery workflows may be blocked | SIL, cloud owner, SRE |
+| Isolate endpoint/VM/workload | Limit access and lateral spread | Lost traffic, in-flight jobs; volatile evidence may change | SIL/forensics, platform, IC |
+| Pause deploy/CI pipeline | Prevent releasing suspected tampered artifacts | Cannot ship hotfixes if entire pipeline is halted | SIL, release owner, SRE |
+| Limit egress or data routes | Block suspected data exfiltration | Blocks partners, backups, and legitimate business flows | Network security, SRE, data owner |
+| Block abuse per policy | Protect accounts/services | False positives locking out legitimate users | Security, identity, support |
+| Shift traffic away from suspect region | Restore availability | Target region might share suspect credentials/artifacts | IC, SRE, SIL |
+| Recover from trusted image/artifact | Remove untrusted components | Could destroy evidence or reuse exposed secrets | SRE, release owner, forensics, SIL |
+| Enable controlled extra telemetry | Verify progression and scope | Logging overload, increased retention, sensitive data leaks | Security, observability, privacy |
 
-### 12.2. Năm câu hỏi trước quyết định thay đổi rủi ro cao
+### 12.2. Five Questions Before High-Risk Changes
 
-1. **Điều gì cần ngăn ngay?** Hành vi đang diễn ra hay chỉ có một chỉ báo cũ?
-2. **Phạm vi nhỏ nhất có hiệu quả là gì?** Một role, workload, network rule, tenant, provider hay cả môi trường?
-3. **Tác động nếu thực hiện là gì?** Availability, state, giao dịch pending, data integrity và khả năng tiếp tục điều tra.
-4. **Cần thu/ghi chứng cứ gì trước?** Nếu phải hành động ngay, những chứng cứ nào có thể mất và cách ghi quyết định.
-5. **Làm thế nào xác nhận thành công và rollback an toàn?** Log audit còn hoạt động, quyền đúng, user SLI đạt, không có rủi ro tái diễn.
+1. **What must be stopped immediately?** Ongoing behavior or just an old indicator?
+2. **What is the smallest effective scope?** One role, workload, network rule, tenant, provider, or entire environment?
+3. **What is the execution impact?** Availability, state, pending transactions, data integrity, and continued investigation.
+4. **What evidence must be captured/recorded first?** If immediate action is required, what evidence could be lost and how decisions are logged.
+5. **How will success and safe rollback be verified?** Audit logs active, permissions right, user SLIs met, no recurrence risk.
 
-### 12.3. Không chạy tự động một quy trình phá hủy
+### 12.3. Do Not Automate Destructive Workflows Blindly
 
-Một automation “phát hiện IP lạ → xóa pod và rotate mọi secret” có thể gây outage lớn, không ngăn credential đã phát cho nơi khác và làm mất chứng cứ. Với các biện pháp tác động production, cần **scope guard, approval theo policy, audit action, khả năng dừng và kiểm chứng hậu quả**. Một số control có thể tự động ngăn chặn tức thời nếu đã được phê duyệt và thử nghiệm đầy đủ; không áp quy tắc này như mặc định cho mọi nghi vấn.
+Automation like "unfamiliar IP detected → delete pod and rotate all secrets" can cause major outages, fail to block credentials issued elsewhere, and destroy evidence. Production-impacting controls require **scope guards, policy approval, action auditing, kill switches, and consequence checks**. Some controls may auto-block immediately if pre-approved and thoroughly tested; never make that the default for all suspicions.
 
-## 13. Cơ chế rollback, failover và rebuild khi hệ thống bị nghi không tin cậy
+## 13. Rollback, Failover, and Rebuild When Systems Are Untrusted
 
-Khôi phục reliability thông thường có thể dựa vào rollback về phiên bản trước. Trong sự cố bảo mật, phiên bản trước cũng có thể bị nghi, hoặc quyền và dữ liệu đã bị thay đổi.
+Routine reliability recovery may rely on rolling back to a prior version. In security incidents, the prior version might also be suspect, or permissions and data may have been modified.
 
-### 13.1. Điều kiện trước khi dùng một artifact để khôi phục
+### 13.1. Preconditions Before Using an Artifact for Recovery
 
-- Digest/signature/provenance khớp với bản build phê duyệt.
-- Pipeline phát hành và kho artifact chưa bị nghi là nguồn nhiễm trong phạm vi kiểm chứng.
-- Cấu hình/IaC và secret được kiểm tra độc lập.
-- Role/service accounts có **quyền vừa đủ** và session liên quan đã được kiểm soát.
-- Dữ liệu cần đọc lại có tính toàn vẹn; backup không vô tình chứa cấu hình độc hại.
-- Deployment có health check **bảo mật lẫn nghiệp vụ**, không chỉ pod `Ready`.
-- Có kế hoạch khôi phục traffic, giới hạn blast radius và quan sát tái diễn.
+- Digest/signature/provenance matches an approved build.
+- Release pipeline and artifact registry are not suspected compromised within the verified scope.
+- Config/IaC and secrets are independently checked.
+- Roles/service accounts have **least-privilege permissions** and related sessions are controlled.
+- Data to be read has integrity; backups do not accidentally contain malicious configuration.
+- Deployment has both **security and business health checks**, not just pod `Ready`.
+- Plans exist for traffic restoration, blast-radius limits, and recurrence monitoring.
 
-### 13.2. Khác nhau giữa containment, eradication và recovery
+### 13.2. Differences Between Containment, Eradication, and Recovery
 
-| Giai đoạn | Mục tiêu | Tiêu chí tham khảo |
+| Phase | Goal | Reference Criteria |
 | --- | --- | --- |
-| **Containment** | Ngăn hành vi đang có nguy cơ tiếp diễn | Credential/đường truy cập được kiểm soát, audit xác nhận không còn activity mới trong phạm vi |
-| **Eradication** | Loại bỏ cơ chế gây sự cố và những dấu vết tồn tại có liên quan | Root cause/control gap được xử lý theo kết luận IR; môi trường/artifact đủ tin cậy |
-| **Recovery** | Trả dịch vụ/dữ liệu về trạng thái an toàn và hoạt động | SLI, synthetic, correctness, quyền, audit và hậu quả tồn đạt điều kiện |
-| **Monitoring after recovery** | Phát hiện hành vi tái diễn hoặc khoảng mù chưa được giải quyết | Nguồn logging đủ, cảnh báo hoạt động, owner theo dõi |
+| **Containment** | Stop ongoing risky behavior | Credentials/access paths controlled; audits confirm no new activity in scope |
+| **Eradication** | Remove incident mechanisms and related persistence | Root cause/control gaps addressed per IR findings; environment/artifacts trusted |
+| **Recovery** | Return service/data to safe operating state | SLIs, synthetics, correctness, permissions, audits, and residuals meet criteria |
+| **Post-recovery monitoring** | Detect recurrence or unresolved blind spots | Sufficient log sources, active alerts, assigned monitoring owners |
 
-Không coi “đã thu hồi key” là “đã hoàn tất mọi điều tra”. Một phiên hoặc credential khác có thể vẫn còn; cần xác minh trong phạm vi security lead đã quy định.
+Never equate "revoked the key" with "all investigation complete." Other sessions or credentials may still exist; verify within the scope set by the security lead.
 
-## 14. Hệ thống quan sát có thể nằm trong phạm vi sự cố
+## 14. Observability Systems May Be Within Incident Scope
 
-Nếu nghi tài khoản cloud hoặc CI bị lạm dụng, các logs, dashboard, tài khoản giám sát và công cụ thông báo **cũng có thể bị tác động**. Cần đánh giá tính đáng tin của từng nguồn.
+If a cloud or CI account is suspected abused, logs, dashboards, monitoring accounts, and notification tools **may also be affected**. Evaluate the trustworthiness of each source.
 
-### 14.1. Các điểm mù cần điều tra
+### 14.1. Blind Spots to Investigate
 
-- Audit logging bị disable, retention thay đổi hoặc nguồn bị mất khỏi inventory.
-- Collector/remote write ngừng gửi, query không có mẫu.
-- Clock skew hoặc event ingestion chậm làm timeline lệch.
-- SIEM rule bị tắt/silence, notification không giao đến security on-call.
-- Endpoint agent/EDR mất heartbeat.
-- Metrics vẫn cập nhật nhưng chỉ đo HTTP status, không đo **quyền truy cập đúng**.
-- Một vùng cloud/account không gửi logs dù các vùng khác còn bình thường.
+- Audit logging disabled, retention changed, or sources missing from inventory.
+- Collectors/remote write stopped sending; queries return no samples.
+- Clock skew or delayed event ingestion distorting timelines.
+- SIEM rules disabled/silenced; notifications not reaching security on-call.
+- Endpoint agents/EDRs missing heartbeats.
+- Metrics still updating, yet measuring only HTTP status rather than **proper authorization**.
+- One cloud region/account stops sending logs while others appear normal.
 
-### 14.2. Đường kiểm chứng ngoài băng
+### 14.2. Out-of-Band Verification Paths
 
-Có thể dùng audit được lưu ở một account/quyền độc lập hơn, dữ liệu IdP, domain events, backup catalog, synthetic E2E, RUM hoặc thông tin hỗ trợ/đối tác theo điều kiện. Không có nguồn nào tuyệt đối đúng: cần xem **failure domain, quyền truy cập, thời gian nguồn và độ bao phủ**.
+Use audits stored in a more isolated account/permission boundary, IdP data, domain events, backup catalogs, E2E synthetics, RUM, or support/partner reports as applicable. No source is infallible: evaluate **failure domains, access controls, source timestamps, and coverage**.
 
-Nếu một nguồn quan trọng mất, ghi `visibility_degraded` hoặc `unknown`. Không tính “không có alert bảo mật” là bằng chứng incident đã kết thúc khi rule/collector chưa được kiểm chứng.
+If a critical source is missing, record `visibility_degraded` or `unknown`. Never treat "no security alerts" as proof an incident is over when rules or collectors are unverified.
 
-## 15. Điều phối hai luồng việc song song
+## 15. Coordinating Two Parallel Workstreams
 
-Một incident kết hợp nên tách công việc theo **mục tiêu và owner**, nhưng giữ một timeline và cơ chế quyết định chung.
+A combined incident should split tasks by **goal and owner**, while keeping one shared timeline and decision mechanism.
 
-| Luồng bảo mật | Luồng vận hành |
+| Security Workstream | Operations Workstream |
 | --- | --- |
-| Xác định principal, quyền, dấu hiệu lạm dụng và nguồn chứng cứ | Xác định service/dependency và customer journey bị tác động |
-| Điều tra phạm vi account, dataset, artifact, credential | Theo dõi SLI/SLO, error budget, queue, RUM và synthetic |
-| Bảo toàn chứng cứ và chain of custody | Chuẩn bị rollback/failover/traffic controls có đánh giá state |
-| Đề xuất containment và nhu cầu forensics | Kiểm tra tác động phụ lên dữ liệu, availability, consistency |
-| Xác nhận rủi ro đã được kiểm soát, theo dõi tái diễn | Xác nhận hành trình, backlog và tính đúng đắn phục hồi |
-| Phối hợp privacy/legal nếu có dữ liệu nhạy cảm | Phối hợp support/partner về triệu chứng và workaround |
-| Đưa ra tiêu chí security clearance | Đưa ra tiêu chí service recovery |
+| Identify principals, permissions, signs of abuse, and evidence sources | Identify affected services/dependencies and customer journeys |
+| Investigate scope across accounts, datasets, artifacts, credentials | Track SLIs/SLOs, error budgets, queues, RUM, and synthetics |
+| Preserve evidence and chain of custody | Prepare state-aware rollback/failover/traffic controls |
+| Propose containment and forensics needs | Check side effects on data, availability, and consistency |
+| Confirm risk is controlled; monitor for recurrence | Confirm restored journeys, backlogs, and correctness |
+| Coordinate privacy/legal if sensitive data is involved | Coordinate support/partners on symptoms and workarounds |
+| Define security clearance criteria | Define service recovery criteria |
 
-### 15.1. Điểm đồng bộ bắt buộc
+### 15.1. Mandatory Synchronization Checkpoints
 
-Nên có checkpoint trước các hành động:
+Hold checkpoints prior to:
 
-1. **Thay đổi quyền/credential** ảnh hưởng nhiều dịch vụ.
-2. **Isolate/restart/terminate** tài nguyên cần forensic evidence.
-3. **Chuyển traffic/failover** sang vùng hoặc artifact chưa được đánh giá bảo mật.
-4. **Backfill/replay** có thể tác động tới giao dịch tài chính hoặc dữ liệu nhạy cảm.
-5. **Công bố thông tin** khi scope hoặc rủi ro mới được phát hiện.
-6. **Đóng incident** khi còn một luồng chưa xác nhận khôi phục.
+1. **Credential/permission changes** affecting multiple services.
+2. **Isolating/restarting/terminating** resources needed for forensic evidence.
+3. **Shifting traffic/failing over** to regions or artifacts not yet security-assessed.
+4. **Backfills/replays** that could impact financial transactions or sensitive data.
+5. **External disclosures** when new scope or risk is uncovered.
+6. **Closing the incident** while one workstream has not confirmed recovery.
 
-Một nhóm có thể điều tra sâu độc lập giữa các checkpoint; không yêu cầu mọi thao tác đọc log đều chờ cuộc họp chung.
+Teams may investigate independently between checkpoints; routine log reading should never block on a full bridge meeting.
 
-## 16. Handoff và cập nhật khi chuyển ca
+## 16. Handoffs and Shift-Change Updates
 
-Sự cố có thể kéo dài qua nhiều ca trực. Một handoff tốt không chỉ có “đã xử lý gì” mà phải nêu **chúng ta chưa biết gì và quyết định nào còn hiệu lực**.
+Incidents can span multiple on-call shifts. A good handoff states not only "what we did" but also **what we still do not know and which decisions remain in effect**.
 
-### 16.1. Mẫu handoff ngắn
+### 16.1. Concise Handoff Template
 
 ```text
 INCIDENT: [SEC/INC ID]  |  STATE: [suspected / confirmed / contained]
@@ -438,399 +438,398 @@ IC: [role + contact]   |  SIL: [role + contact]
 OPS LEAD: [role + contact]  |  NEXT UPDATE: [UTC]
 
 KNOWN:
-- [Observed security events và nguồn]
-- [Tác động người dùng/dữ liệu đã xác minh]
-- [Phạm vi tài nguyên/danh tính được xác định]
+- [Observed security events and sources]
+- [Verified user/data impact]
+- [Identified resource/identity scope]
 
 UNKNOWN:
-- [Credential/session khác, dữ liệu đã đọc, audit coverage, root cause]
+- [Other credentials/sessions, data read, audit coverage, root cause]
 
 DECISIONS IN EFFECT:
-- [Containment đang áp dụng, owner, phạm vi và expiry]
-- [Rollout/failover/silence bị tạm dừng, điều kiện mở lại]
+- [Active containment, owner, scope, and expiry]
+- [Paused rollouts/failovers/silences, reopen conditions]
 
 EVIDENCE:
-- [Reference hạn chế quyền; timeline và chain-of-custody ID]
+- [Access-controlled references; timeline and chain-of-custody ID]
 
 OPERATIONS:
-- [SLI/synthetic, pending jobs, data correctness, capacity]
+- [SLIs/synthetics, pending jobs, data correctness, capacity]
 SECURITY:
-- [Quyền/credential, nguồn audit, dấu hiệu activity mới]
+- [Permissions/credentials, audit sources, new activity signs]
 
 NEXT ACTIONS:
-- [1] Owner + deadline + điều kiện thành công
-- [2] Owner + deadline + điều kiện thành công
+- [1] Owner + deadline + success criteria
+- [2] Owner + deadline + success criteria
 
 ESCALATION:
-- [Điều kiện đổi severity, incident bridge dự phòng, người phê duyệt]
+- [Severity change triggers, backup incident bridge, approver]
 ```
 
-### 16.2. Đừng truyền state chỉ bằng tin nhắn chat
+### 16.2. Do Not Pass State Only Through Chat Messages
 
-Hãy cập nhật hệ incident hoặc timeline chính thức, dùng đường dẫn tới chứng cứ phân quyền. Khi nhân sự mới vào cầu incident, họ có thể đọc quyết định còn hiệu lực thay vì đoán từ hàng trăm tin nhắn.
+Update the official incident system or timeline using access-controlled evidence links. When new responders join the bridge, they can read active decisions instead of guessing from hundreds of chat messages.
 
-## 17. Kênh phối hợp an toàn và chống giả mạo chỉ đạo
+## 17. Secure Coordination Channels and Preventing Spoofed Directives
 
-Sự cố bảo mật có thể liên quan SSO, email, ứng dụng chat hoặc tài khoản người dùng. Một kẻ có quyền trong hệ liên lạc có thể tạo thông điệp giả, yêu cầu tắt logging, chia sẻ credential hoặc thực hiện thay đổi phá hủy.
+Security incidents can involve SSO, email, chat apps, or user accounts. Someone with access in the messaging system could send fake messages, ask to turn off logging, share credentials, or trigger destructive changes.
 
-### 17.1. Quy tắc tối thiểu
+### 17.1. Minimum Rules
 
-- Chỉ định **kênh điều phối**, **kênh chứng cứ hạn chế quyền** và **kênh dự phòng ngoài băng** trước sự cố.
-- Xác minh danh tính và thẩm quyền của người yêu cầu thao tác nhạy cảm theo quy trình, đặc biệt khi dùng kênh lạ.
-- Không dán credential, token, private key, dump dữ liệu hay logs chứa PII vào chat incident.
-- Dùng incident ID, change ID, evidence reference và người phê duyệt rõ.
-- Kiểm soát quyền truy cập kênh, ghi lịch sử ai đã vào, khi nào cần loại khỏi cuộc trao đổi.
-- Nếu công cụ nội bộ đang bị nghi bị chiếm, chuyển sang kênh dự phòng có xác thực theo kế hoạch đã phê duyệt.
-- Ghi lại quyết định từ cuộc gọi ngoài băng vào timeline an toàn khi có thể.
+- Designate the **coordination channel**, **restricted evidence channel**, and **out-of-band fallback channel** before an incident.
+- Verify identity and authority of anyone requesting sensitive operations per process, especially across unfamiliar channels.
+- Never paste credentials, tokens, private keys, data dumps, or PII-heavy logs into incident chat.
+- Use clear incident IDs, change IDs, evidence references, and approvers.
+- Control channel membership, log who joined, and know when to remove non-essential participants.
+- If internal tools are suspected compromised, switch to the pre-approved authenticated fallback channel.
+- Record out-of-band call decisions into the secure timeline whenever possible.
 
-### 17.2. Bảo vệ hoạt động “break-glass”
+### 17.2. Protecting "Break-Glass" Operations
 
-Cơ chế khẩn cấp có thể cần khi SSO/IAM chính hỏng hoặc bị nghi bị lạm dụng. Cần:
+Emergency access may be needed if primary SSO/IAM fails or is suspected abused. Require:
 
-1. Quyền tối thiểu đủ cho thao tác cụ thể.
-2. Xác thực người có thẩm quyền qua kênh tin cậy.
-3. Kiểm toán usage và thời gian truy cập.
-4. Thời hạn rõ và thu hồi sau khi kết thúc.
-5. Kiểm tra không dùng chung với credential đang bị nghi.
-6. Bảo toàn bằng chứng và thay đổi thực tế.
+1. Minimal permissions sufficient for the specific operation.
+2. Authentication of authorized personnel via a trusted channel.
+3. Usage and access-duration auditing.
+4. Explicit expiration and revocation upon completion.
+5. Verification that it does not share suspected compromised credentials.
+6. Preservation of evidence and actual changes made.
 
-Không dùng tài khoản chung không audit để “làm nhanh”, bởi nó khiến điều tra và khôi phục khó xác minh.
+Never use shared, unaudited accounts to "move fast," as that makes investigation and recovery harder to verify.
 
-## 18. Truyền thông giữa Security IR, SRE, lãnh đạo và khách hàng
+## 18. Communications Among Security IR, SRE, Leadership, and Customers
 
-Sự khác biệt quan trọng là **mức độ chắc chắn**. “Công cụ phát hiện hành vi bất thường” khác “đã xác nhận truy cập trái phép” và khác “đã xác nhận dữ liệu bị tiết lộ”.
+The crucial distinction is **confidence level**. "Tool detected anomalous behavior" differs from "confirmed unauthorized access" and differs from "confirmed data disclosure."
 
-### 18.1. Mẫu cập nhật nội bộ
+### 18.1. Internal Update Template
 
 ```text
 Incident ID: SEC-...
-Detected at: [UTC] qua [nguồn và reference]
+Detected at: [UTC] via [source and reference]
 
-ĐÃ QUAN SÁT
-- [Principal/resource/action/outcome theo audit]
-- [Service hoặc data class liên quan]
-- [SLI hiện tại và phần telemetry chưa đủ]
+OBSERVED
+- [Principal/resource/action/outcome per audit]
+- [Related service or data class]
+- [Current SLIs and telemetry gaps]
 
-ĐANG XÁC MINH
-- [Tính hợp lệ của change, nguồn credential, phạm vi dữ liệu]
-- [Có tác động bảo mật đã xác nhận hay chưa]
+VERIFYING
+- [Change validity, credential provenance, data scope]
+- [Whether security impact is confirmed]
 
-ĐÃ QUYẾT ĐỊNH
-- [Containment theo scope, người phê duyệt và người thực hiện]
-- [Biện pháp bảo vệ dịch vụ và bằng chứng]
+DECIDED
+- [Scoped containment, approver, and executor]
+- [Service and evidence protection measures]
 
-RỦI RO / GIỚI HẠN
-- [Dữ liệu chưa đối soát, logs missing, clock skew, side effects]
+RISKS / LIMITATIONS
+- [Unreconciled data, missing logs, clock skew, side effects]
 
-OWNER
+OWNERS
 - IC: [...]  SIL: [...]  Ops: [...]  Data: [...]  Comms: [...]
 
-Cập nhật tiếp theo: [thời gian + múi giờ].
+Next update: [time + timezone].
 ```
 
-### 18.2. Mẫu thông điệp hướng khách hàng (chỉ dùng sau khi được duyệt)
+### 18.2. Customer-Facing Message Template (Only After Approval)
 
 ```text
-Chúng tôi đang điều tra một vấn đề bảo mật có thể ảnh hưởng
-đến [chức năng/phạm vi đã xác minh]. Chúng tôi đã triển khai
-các biện pháp kiểm soát trong phạm vi phù hợp và đang phối hợp
-với các nhóm chuyên trách để xác định tác động.
+We are investigating a security issue that may affect
+[verified feature/scope]. We have implemented appropriate scoped
+controls and are coordinating with specialized teams to determine
+impact.
 
-Hiện việc đánh giá phạm vi vẫn đang tiếp tục. Chúng tôi sẽ
-cập nhật thông tin đã được xác minh và hướng dẫn cần thiết
-qua các kênh chính thức vào [mốc cập nhật].
+Scope evaluation is ongoing. We will share verified information
+and any needed guidance through official channels at [update time].
 
-Nếu người dùng gặp [triệu chứng đã biết], vui lòng [workaround
-an toàn được phê duyệt hoặc kênh hỗ trợ].
+If users experience [known symptom], please follow [approved safe
+workaround or support channel].
 ```
 
-Đây chỉ là mẫu cấu trúc: việc công bố và ngôn ngữ cụ thể phải do người có thẩm quyền, security/privacy/legal và communications đánh giá. Không tuyên bố đã có “data breach” hoặc “không có dữ liệu bị ảnh hưởng” nếu chưa đủ chứng cứ. Không cam kết deadline pháp lý cụ thể mà không biết khuôn khổ áp dụng.
+This is a structural template only: publication and exact wording must be assessed by authorized personnel, security/privacy/legal, and communications. Never declare a "data breach" or "no data affected" without sufficient evidence. Do not commit to specific legal deadlines without knowing the applicable framework.
 
-### 18.3. Hai nhịp cập nhật
+### 18.3. Two Update Cadences
 
-- **Nhịp vận hành:** thay đổi SLI, ảnh hưởng người dùng, biện pháp giảm thiểu, thời điểm cập nhật tiếp.
-- **Nhịp bảo mật:** trạng thái nghi vấn/xác minh, containment, nguồn chứng cứ, phạm vi dữ liệu và quyết định pháp lý khi phù hợp.
+- **Operations cadence:** SLI changes, user impact, mitigations, next update time.
+- **Security cadence:** suspicion/verification state, containment, evidence sources, data scope, and legal decisions as applicable.
 
-Một bản tóm tắt cho lãnh đạo có thể liên kết cả hai, nhưng không làm lộ thông tin điều tra nhạy cảm đến người không cần biết.
+An executive summary can bridge both without exposing sensitive investigative details to those without need-to-know.
 
-## 19. Phối hợp với privacy/legal, đối tác và bên thứ ba
+## 19. Coordinating with Privacy/Legal, Partners, and Third Parties
 
-Khi có khả năng dữ liệu nhạy cảm bị truy cập trái phép, **security incident không chỉ là bài toán kỹ thuật**. Đánh giá nghĩa vụ cần đúng thông tin, đúng người và đúng thời điểm.
+When sensitive data may have been accessed without authorization, **a security incident is not solely a technical problem**. Evaluating obligations requires the right information, right people, and right timing.
 
-| Bên tham gia | Vai trò |
+| Stakeholder | Role |
 | --- | --- |
-| **Privacy/Legal** | Phân loại loại dữ liệu, xác định khuôn khổ hợp đồng/pháp luật, thông báo và yêu cầu lưu chứng cứ |
-| **Data owner** | Xác định dataset/source of truth, phạm vi truy cập, tính toàn vẹn và hậu quả nghiệp vụ |
-| **Third-party provider** | Xác minh audit sử dụng credential/tích hợp, trạng thái sự cố và phương án rotate/revoke |
-| **Support/Customer Success** | Thu triệu chứng, quản lý ticket, cung cấp hướng dẫn đã duyệt tới khách hàng |
-| **Executive/Business owner** | Quyết định chấp nhận rủi ro kinh doanh hoặc ưu tiên theo thẩm quyền; không thay thế đánh giá chuyên môn security |
-| **Vulnerability/Change team** | Đưa các lỗ hổng/quyền sai về luồng khắc phục dài hạn sau khi kiểm soát sự cố hiện tại |
+| **Privacy/Legal** | Classify data types, identify contractual/legal frameworks, notifications, and evidence retention rules |
+| **Data owner** | Identify datasets/sources of truth, access scope, integrity, and business consequences |
+| **Third-party provider** | Verify credential/integration usage audits, incident status, and rotate/revoke paths |
+| **Support/Customer Success** | Collect symptoms, manage tickets, deliver approved guidance to customers |
+| **Executive/Business owner** | Make business risk-acceptance or priority decisions within authority; never overrides security expertise |
+| **Vulnerability/Change team** | Feed underlying vulnerabilities/misconfigurations into long-term remediation once current incident is controlled |
 
-Quy trình phải quy định rõ **ai liên hệ đối tác**, thông tin nào có thể chia sẻ, đường chuyển giao evidence và ai chịu trách nhiệm các mốc phản hồi. Một email đối tác “có dấu hiệu rủi ro” có thể là nguồn phát hiện đầu tiên dù SRE không thấy lỗi.
+Processes must specify **who contacts partners**, what information may be shared, evidence transfer paths, and response-milestone ownership. A partner email noting "risk signals" can be the initial detection source even when SRE sees zero errors.
 
-### 19.1. Không đoán nghĩa vụ thông báo
+### 19.1. Do Not Guess Notification Obligations
 
-Các yêu cầu thông báo, thời hạn và bên phải nhận phụ thuộc quốc gia, loại dữ liệu, ngành, hợp đồng và bản chất sự cố đã xác nhận. Bài học không thay thế tư vấn pháp lý; trong thực tế cần trao đổi với privacy/legal và ghi **mốc phát hiện, xác nhận, phạm vi và quyết định có thẩm quyền**.
+Notification requirements, deadlines, and recipients depend on jurisdiction, data types, industry, contracts, and confirmed incident facts. This lesson does not replace legal counsel; in practice, consult privacy/legal and record **detection, confirmation, scope timestamps, and authorized decisions**.
 
-## 20. Case study A: credential CI bị nghi lạm dụng trong khi SLO vẫn xanh
+## 20. Case Study A: Suspected Abused CI Credential While SLOs Stay Green
 
-### 20.1. Bối cảnh
+### 20.1. Background
 
-Một nền tảng commerce dùng CI service account để phát hành `orders-api`. Account có quyền đọc một tập secret và triển khai workload đã phê duyệt. Cloud audit ghi nhận việc tạo credential đặc quyền và truy cập dữ liệu không phù hợp job vừa kết thúc. Checkout SLI vẫn đạt mục tiêu; không có customer ticket.
+An e-commerce platform uses a CI service account to release `orders-api`. The account can read a set of secrets and deploy approved workloads. Cloud audits detect privileged credential creation and data access inconsistent with the recently completed job. Checkout SLIs remain on target; there are no customer tickets.
 
-**Tất cả số liệu và mốc dưới đây là giả định đào tạo.**
+**All figures and timestamps below are hypothetical for training.**
 
-| Mốc UTC | Quan sát | Quyết định phối hợp |
+| UTC Milestone | Observation | Coordinated Decision |
 | --- | --- | --- |
-| **02:00** | Pipeline release hợp lệ kết thúc; artifact digest khớp approval | Baseline và bằng chứng release |
-| **02:07** | CI principal được ghi nhận từ runtime chưa có trong inventory | Security nghi vấn; kiểm tra runner/approval |
-| **02:09** | Audit ghi tạo access key có quyền cao hơn CI cần | Chuyển security on-call ngay |
-| **02:11** | Truy cập một nhóm secret nhạy cảm tăng | Kiểm chứng data scope, chưa khẳng định đã bị lộ |
-| **02:13** | Detection nhận alert và tạo candidate | Ghi `detected_at`, reference và nguồn |
-| **02:15** | Security ACK; SRE được page để kiểm tra dependency | Hai owner nhận việc; bắt đầu phối hợp |
-| **02:18** | Release owner không tìm được job/approval tương ứng | Rủi ro tăng; kích hoạt IC theo policy |
-| **02:20** | IC thống nhất SIL, Ops Lead, IAM/Data owner và comms | Chốt workstreams, bằng chứng và quyền quyết định |
-| **02:23** | Forensics nhận bản audit/source metadata trong kho hạn chế quyền | Bảo toàn bằng chứng trước thay đổi khi an toàn |
-| **02:26** | SRE xác nhận key nghi vấn không phục vụ checkout hiện tại nhưng có liên quan một job đối soát | Có thể containment hẹp; đánh giá job và dữ liệu tồn |
-| **02:30** | SIL/IAM duyệt thu hồi key và tạm dừng runner liên quan; SRE thực thi | Hạn chế rủi ro, không tắt toàn bộ CI không cần thiết |
-| **02:38** | Audit không còn activity từ key; job đối soát chuyển lịch có owner | Containment bước đầu, chưa khẳng định toàn bộ phạm vi |
-| **02:50** | Kiểm tra artifact/provenance và data access tiếp tục | Security scope chưa kết thúc |
-| **03:10** | Synthetic, SLI và queue báo cáo vẫn ổn; data owner kiểm tra các kết quả liên quan | Dịch vụ ổn không đồng nghĩa security đã hết rủi ro |
-| **Sau điều tra** | Đội Security xác nhận tính hợp lệ của activity và phạm vi dữ liệu | Quyết định trạng thái cuối theo bằng chứng, không tự suy |
+| **02:00** | Valid release pipeline completes; artifact digest matches approval | Baseline and release evidence |
+| **02:07** | CI principal logged from runtime not in inventory | Security suspicion; verify runner/approval |
+| **02:09** | Audit logs access key creation with higher privileges than CI needs | Page security on-call immediately |
+| **02:11** | Access to a sensitive secret group spikes | Verify data scope; do not assert exposure yet |
+| **02:13** | Detection fires alert and creates candidate | Record `detected_at`, reference, and source |
+| **02:15** | Security ACKs; SRE paged to check dependencies | Both owners engaged; coordination starts |
+| **02:18** | Release owner finds no matching job/approval | Risk rises; activate IC per policy |
+| **02:20** | IC aligns SIL, Ops Lead, IAM/Data owners, and comms | Lock workstreams, evidence, and decision authority |
+| **02:23** | Forensics stores audit/source metadata in restricted vault | Preserve evidence before changes where safe |
+| **02:26** | SRE confirms suspect key is not used by live checkout, but relates to a reconciliation job | Narrow containment feasible; assess job and residual data |
+| **02:30** | SIL/IAM approve revoking key and pausing related runner; SRE executes | Contain risk without unnecessarily shutting down all CI |
+| **02:38** | Audit shows no further key activity; reconciliation job rescheduled with owner | Initial containment; full scope not yet confirmed |
+| **02:50** | Artifact/provenance and data access checks continue | Security scoping ongoing |
+| **03:10** | Synthetics, SLIs, and reporting queues remain healthy; data owner checks outputs | Healthy service does not mean zero remaining security risk |
+| **Post-investigation** | Security confirms activity validity and data scope | Determine final state from evidence, not assumptions |
 
-### 20.2. Nếu hai đội làm riêng sẽ ra sao?
+### 20.2. What Happens If the Two Teams Act Separately?
 
-**Kịch bản 1 — Security khóa toàn bộ account ngay:** Một pipeline đang thực hiện đối soát có thể bị ngắt, các báo cáo theo deadline sai, trong khi quyền credential nghi vấn có thể được cô lập hẹp hơn. Nếu có hoạt động gây hại đang tiếp diễn, khóa nhanh vẫn có thể đúng; điều quan trọng là cân bằng **phạm vi, rủi ro và side effect** theo playbook.
+**Scenario 1 — Security locks the entire account immediately:** A pipeline running reconciliation could break, causing missed reporting deadlines, whereas the suspected credential could be isolated more narrowly. If harmful activity is ongoing, rapid broad locking might still be right; the key is balancing **scope, risk, and side effects** per playbook.
 
-**Kịch bản 2 — SRE chờ SLO đỏ mới gọi Security:** Key đặc quyền có thể tiếp tục được dùng hoặc mở rộng quyền trong lúc dashboard user-facing xanh. Đây là nhận định sai về loại hậu quả cần phòng.
+**Scenario 2 — SRE waits for red SLOs before calling Security:** The privileged key could continue being used or escalate privileges while user-facing dashboards stay green. That misjudges the category of harm to prevent.
 
-**Kịch bản 3 — SRE xóa runner/pod để “dọn sạch”:** Trạng thái volatile và metadata điều tra có thể bị mất; các quyền/token ở control plane có thể vẫn còn. Cần phối hợp security evidence và containment.
+**Scenario 3 — SRE deletes runners/pods to "clean up":** Volatile state and investigative metadata could be lost; control-plane permissions/tokens may persist. Security evidence and containment coordination is essential.
 
-**Cách xử lý tốt:** SIL đánh giá rủi ro tiếp diễn, SRE cung cấp dependency map và lựa chọn ít gián đoạn, IC quyết định ưu tiên/nhịp và ghi audit. Containment hẹp được phê duyệt, đồng thời kiểm chứng hoạt động từ **những nguồn ngoài cùng failure domain** khi có thể.
+**Good execution:** SIL assesses ongoing risk, SRE supplies the dependency map and least-disruptive options, IC sets priorities/cadence and logs audits. Narrow containment is approved while verifying activity from **sources outside the same failure domain** where possible.
 
-### 20.3. Tiêu chí không được bỏ qua
+### 20.3. Non-Negotiable Criteria
 
-- Không có dấu hiệu credential tiếp tục hoạt động **và** audit còn đầy đủ.
-- Những quyền/token/session liên quan đã được rà soát theo scope Security.
-- Artifact CI/CD, rollout, IaC và build provenance được xác minh.
-- Dữ liệu có thể đã truy cập được xác định với data owner; nghĩa vụ privacy/legal được xem xét khi cần.
-- Job đối soát, các tác vụ bất đồng bộ và SLI người dùng không bị bỏ sót sau containment.
-- Không công bố “không có rò rỉ” chỉ vì không có 5xx.
+- No signs of continued credential activity **and** audits remain complete.
+- Related permissions/tokens/sessions reviewed within Security's scope.
+- CI/CD artifacts, rollouts, IaC, and build provenance verified.
+- Potentially accessed data identified with the data owner; privacy/legal obligations reviewed as needed.
+- Reconciliation jobs, async tasks, and user SLIs are not dropped after containment.
+- Never claim "no leakage" simply because there are no 5xx responses.
 
-## 21. Case study B: sự cố bảo mật gây outage và xung đột quyết định
+## 21. Case Study B: Security Incident Causing an Outage and Decision Conflict
 
-### 21.1. Bối cảnh giả định
+### 21.1. Hypothetical Background
 
-Một runtime security rule phát cảnh báo rằng một workload production có hoạt động trái baseline. Ngay sau đó, checkout latency tăng và queue tồn. Security muốn cô lập node để hạn chế rủi ro; SRE lo việc cô lập sẽ cắt worker đang xử lý giao dịch.
+A runtime security rule alerts that a production workload shows out-of-baseline activity. Shortly after, checkout latency rises and queues back up. Security wants to isolate the node to limit risk; SRE worries isolation will kill workers processing active transactions.
 
-| Mốc UTC | Quan sát | Thảo luận và hành động |
+| UTC Milestone | Observation | Discussion and Action |
 | --- | --- | --- |
-| **10:00** | Checkout baseline, metrics và audit còn đầy đủ | Điểm so sánh |
-| **10:04** | EDR/runtime phát hành vi đáng ngờ ở node N | Sự kiện security; phải xác minh agent health |
-| **10:06** | Queue age tăng, p99 checkout tăng theo region | Có dấu hiệu service impact |
-| **10:08** | Security IR và on-call SRE cùng ACK | Tạo incident bridge bảo mật và vận hành |
-| **10:10** | IC thống nhất ưu tiên: bảo vệ người dùng, ngăn rủi ro, giữ evidence | Ghi mục tiêu và thẩm quyền |
-| **10:12** | SRE xác định node N có worker chứa giao dịch in-flight | Cô lập ngay có thể tạo pending/duplicate nếu retry sai |
-| **10:15** | SIL/forensics nêu chứng cứ cần giữ; SRE đề xuất thoát traffic an toàn nếu đủ thời gian | Decision checkpoint; cân nhắc rủi ro đang diễn ra |
-| **10:18** | Theo đánh giá nguy cơ, người có thẩm quyền chốt containment theo scope và runbook | Thực thi có log, không xóa toàn bộ dữ liệu |
-| **10:25** | Traffic được phân bổ sang pool đã được kiểm tra, SLI dần ổn | Xác minh pool đích có artifact/quyền đáng tin |
-| **10:40** | Synthetic pass, queue tồn còn một số giao dịch cần đối soát | Chưa đóng incident |
-| **11:05** | Đối soát đảm bảo không bỏ/nhân đôi giao dịch trong phạm vi kiểm tra | Service recovery có bằng chứng |
-| **Sau điều tra** | Security xác định nguyên nhân/tình trạng node, nguồn audit và nguy cơ còn lại | Quyết định eradication/recovery tiếp |
+| **10:00** | Checkout baseline, metrics, and audits intact | Comparison baseline |
+| **10:04** | EDR/runtime detects suspicious behavior on node N | Security event; must verify agent health |
+| **10:06** | Queue age rises, checkout p99 climbs by region | Signs of service impact |
+| **10:08** | Security IR and on-call SRE both ACK | Establish joint security and ops incident bridge |
+| **10:10** | IC aligns priorities: protect users, stop risk, preserve evidence | Log objectives and authority |
+| **10:12** | SRE identifies node N hosts workers with in-flight transactions | Immediate kill risks pending/duplicate transactions if retries misfire |
+| **10:15** | SIL/forensics list evidence to keep; SRE proposes safe traffic drain if time allows | Decision checkpoint; weigh ongoing risk |
+| **10:18** | Based on risk assessment, authorized lead approves scoped containment per runbook | Execute with logging, without wiping all data |
+| **10:25** | Traffic shifts to verified pool, SLIs stabilize | Confirm target pool has trusted artifacts/permissions |
+| **10:40** | Synthetics pass; queue still holds transactions needing reconciliation | Do not close incident yet |
+| **11:05** | Reconciliation ensures no dropped or double-charged transactions in verified scope | Evidence-backed service recovery |
+| **Post-investigation** | Security determines root cause/node status, audit sources, and residual risks | Decide further eradication/recovery |
 
-### 21.2. Điểm học quan trọng
+### 21.2. Key Learning Points
 
-- **Không phải lựa chọn “cô lập hoặc không cô lập” đơn giản.** Có thể chọn phạm vi cô lập và thứ tự phù hợp với urgency.
-- Nếu có hành vi đang gây hậu quả nghiêm trọng, containment nhanh có thể được ưu tiên và **chấp nhận có kiểm soát** ảnh hưởng dịch vụ.
-- Nếu còn thời gian an toàn, việc dừng nhận job mới, phân luồng hoặc giữ checkpoint có thể giảm pending/retry sai; nhưng phải theo quy trình đã thử.
-- Không tự khẳng định nhà cung cấp EDR chắc chắn đúng hoặc node đã bị compromise chỉ từ một alert.
-- Có thể kết thúc **service impact** trước khi Security hoàn thành toàn bộ điều tra; ghi riêng các mốc.
+- **It is not a binary "isolate or do not isolate" choice.** Isolation scope and sequence can be tailored to urgency.
+- If behavior is causing severe ongoing harm, fast containment may take priority with **controlled acceptance** of service impact.
+- If safe time permits, stopping new job intake, draining traffic, or preserving checkpoints can cut pending/bad retries—but only via tested procedures.
+- Never assume the EDR vendor is infallible or the node is compromised from one alert alone.
+- **Service impact** can end before Security completes its full investigation; track timestamps separately.
 
-## 22. Khi cảnh báo bị xác định là hoạt động hợp lệ
+## 22. When an Alert Is Determined to Be Legitimate Activity
 
-Một alert IAM đáng ngờ có thể xuất phát từ **break-glass đã được phê duyệt**. Để đóng candidate an toàn cần:
+A suspicious IAM alert might come from **approved break-glass usage**. Closing the candidate safely requires:
 
-1. Kiểm tra danh tính owner, approval và phạm vi.
-2. So khớp event audit (action, resource, thời gian, outcome) với change record.
-3. Xác minh không có hành động ngoài approval hoặc dữ liệu nhạy cảm bất thường.
-4. Bảo đảm telemetry đủ tin cậy; không suy “benign” từ việc log biến mất.
-5. Ghi người xác minh và bằng chứng phân loại.
-6. Nếu false positive do rule thiếu context, giao action item điều chỉnh để không phải silence vô hạn.
+1. Verifying owner identity, approval, and scope.
+2. Matching audit events (action, resource, time, outcome) against the change record.
+3. Confirming no unapproved actions or unusual sensitive data access occurred.
+4. Ensuring telemetry is trustworthy; never infer "benign" when logs disappeared.
+5. Recording the verifier and classification evidence.
+6. If false positive stemmed from missing rule context, file an action item to tune detection rather than silencing indefinitely.
 
-**De-escalation phải có dữ kiện.** Không xem mọi activity từ tài khoản automation là hợp lệ chỉ vì nó thường được sử dụng để deploy.
+**De-escalation requires facts.** Never assume all activity from an automation account is legitimate simply because it normally deploys software.
 
-## 23. Khôi phục và kết thúc: hai trục bằng chứng
+## 23. Recovery and Closure: Two Axes of Evidence
 
-Một incident kết hợp chỉ nên được chuyển giai đoạn/đóng khi có tiêu chí rõ từ hai nhóm. **HTTP 200 và Alertmanager resolved không đồng nghĩa nguy cơ đã được kiểm soát.**
+A combined incident should only transition phases or close when clear criteria are met from both sides. **HTTP 200 and Alertmanager resolved do not mean risk is controlled.**
 
-### 23.1. Checklist security
+### 23.1. Security Checklist
 
-- Principal/credential/role nghi vấn đã được rà soát theo phạm vi Security IR xác định.
-- Thay đổi cấu hình ngoài phép được giải quyết hoặc có kế hoạch kiểm soát được duyệt.
-- Artifact, image, IaC và đường release đủ tin cậy để chạy production.
-- Các nguồn audit/EDR/IdP và detection rules còn hoạt động; missing telemetry được đánh giá.
-- Những tài nguyên/dataset có thể đã bị truy cập được kiểm chứng với data owner.
-- Phạm vi và hậu quả bảo mật đã có kết luận hoặc được chuyển owner/điều tra chính thức theo policy.
-- Nghĩa vụ privacy/legal/compliance được xem xét khi có liên quan.
+- Suspect principals/credentials/roles reviewed within the scope defined by Security IR.
+- Unauthorized configuration changes resolved or governed by an approved control plan.
+- Artifacts, images, IaC, and release paths sufficiently trusted for production.
+- Audit/EDR/IdP sources and detection rules active; missing telemetry evaluated.
+- Potentially accessed resources/datasets verified with data owners.
+- Security scope and consequences concluded or formally transferred to an investigation owner per policy.
+- Privacy/legal/compliance obligations reviewed where applicable.
 
-### 23.2. Checklist operations
+### 23.2. Operations Checklist
 
-- SLI/SLO của các journey liên quan đã phục hồi và có **số mẫu, cohort, dữ liệu mới** tin cậy.
-- Synthetic ngoài vào kiểm tra đúng kết quả cuối, không chỉ `GET /health`.
-- Queue, DLQ, giao dịch pending, retry và khả năng duplicate đã được rà soát.
-- Dữ liệu đúng/đủ/mới theo domain outcomes và đối soát.
-- Credentials và quyền mới đủ cho service hoạt động, nhưng không mở rộng hơn cần thiết.
-- Không còn rollout/failover nguy hiểm hoặc thay đổi tạm vô thời hạn.
-- Pager, logging và runbook phục hồi đủ để phát hiện sự cố tái diễn.
-- Support/partner đã có hướng dẫn cho hậu quả tồn nếu cần.
+- SLIs/SLOs for relevant journeys recovered with trustworthy **sample sizes, cohorts, and fresh data**.
+- External synthetics verify final outcomes, not just `GET /health`.
+- Queues, DLQs, pending transactions, retries, and duplicate risks reviewed.
+- Data accurate/complete/fresh per domain outcomes and reconciliation.
+- New credentials and permissions suffice for service operation without excess privilege.
+- No risky rollouts/failovers or indefinite temporary changes left behind.
+- Paging, logging, and recovery runbooks adequate to detect recurrence.
+- Support/partners briefed with guidance for residual impact if needed.
 
-### 23.3. Bốn mốc không nên nhập làm một
+### 23.3. Four Milestones That Must Not Be Merged
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| **Security activity contained** | Khả năng hành vi nghi vấn tiếp diễn đã được kiểm soát trong phạm vi |
-| **Service impact ended** | Người dùng ngừng chịu tác động mới theo dữ liệu kiểm chứng |
-| **Residual operational impact cleared** | Backlog, pending, dữ liệu sai và hỗ trợ tồn được xử lý |
-| **Investigation/recovery completed** | Đánh giá phạm vi, integrity, quyền, hệ đo và quyết định security đã đạt điều kiện |
+| **Security activity contained** | Potential for suspected behavior to continue is controlled within scope |
+| **Service impact ended** | Users stop experiencing new impacts per verified data |
+| **Residual operational impact cleared** | Backlogs, pending items, corrupted data, and support queues resolved |
+| **Investigation/recovery completed** | Scope assessment, integrity, permissions, telemetry, and security decisions meet criteria |
 
-Một incident có thể cần giữ mở để hoàn tất điều tra hoặc chuyển phần điều tra dài hạn sang case riêng có owner, tùy policy. Không tuyên bố “an toàn hoàn toàn” khi còn khoảng mù quan trọng chưa được kiểm chứng.
+An incident may remain open to finish investigation or transition long-term inquiry to a dedicated owned case per policy. Never proclaim "completely safe" while major unverified blind spots remain.
 
-## 24. Đo hiệu quả phối hợp sau incident
+## 24. Measuring Coordination Effectiveness Post-Incident
 
-Không nên đánh giá thành công bằng “đội Security page bao nhiêu lần” hoặc “đội SRE rollback nhanh tới đâu” riêng lẻ.
+Success must not be judged solely by "how often Security pages" or "how fast SRE rolls back."
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitations |
 | --- | --- | --- |
-| **Time to security escalation** | Từ tín hiệu đáng tin đến khi Security IR nhận tuyến xử lý | Phải định nghĩa thời điểm tín hiệu đầu tiên có thể hành động |
-| **Time to joint acknowledgment** | Từ nhận biết đến khi cả Security và Ops có owner | Không đồng nghĩa đã bắt đầu containment |
-| **Time to decision** | Từ escalation đến khi biện pháp ưu tiên có người duyệt | Quyết định có thể cần điều kiện chứng cứ khác nhau |
-| **Time to containment** | Từ thời điểm rủi ro được xác nhận tới lúc activity được kiểm soát | Mốc “activity started” có thể tái dựng với sai số |
-| **Service impact duration** | Thời gian người dùng chịu suy giảm | Cần SLI đủ tin cậy, dữ liệu sự cố bảo mật có thể không gây outage |
-| **Preservation completeness** | Tỷ lệ chứng cứ cần thiết được giữ theo kế hoạch | Chưa có bằng chứng không đồng nghĩa không có hành vi |
-| **Decision reversals** | Số quyết định đổi vì phát hiện side effect hoặc giả thuyết sai | Cần đánh giá chất lượng quyết định theo thông tin lúc đó |
-| **Recovery verification coverage** | Những trục security, domain correctness, SLI, telemetry được xác minh | Có checklist không đồng nghĩa mọi rủi ro đã được triệt tiêu |
-| **Drill performance** | Năng lực liên lạc, xác nhận thẩm quyền, handoff và containment an toàn | Bài diễn tập khác sự cố thật; cần học cải tiến |
+| **Time to security escalation** | From credible signal to Security IR taking ownership | Must define when the first actionable signal arrived |
+| **Time to joint acknowledgment** | From detection until both Security and Ops have owners | Does not mean containment has started |
+| **Time to decision** | From escalation until priority measure receives approval | Decisions may require different evidence thresholds |
+| **Time to containment** | From confirmed risk until activity is controlled | "Activity started" may be reconstructed with error margins |
+| **Service impact duration** | Duration users experienced degradation | Requires reliable SLIs; security incidents may cause zero outage |
+| **Preservation completeness** | Proportion of needed evidence retained per plan | Absence of evidence does not prove absence of behavior |
+| **Decision reversals** | Decisions changed due to discovered side effects or wrong hypotheses | Decision quality must be judged by information available at the time |
+| **Recovery verification coverage** | Security, domain correctness, SLI, and telemetry axes verified | Passing a checklist does not mean zero remaining risk |
+| **Drill performance** | Ability to contact, confirm authority, hand off, and contain safely | Drills differ from real incidents; focus on learning improvements |
 
-Các số liệu có thể phục vụ cải tiến hệ thống, **không** nên dùng để đổ lỗi cho người trực vì phải chờ phê duyệt forensic/ pháp lý hoặc cân nhắc rủi ro trước hành động.
+Metrics can drive system improvements, but **must never** be used to blame responders for awaiting forensic/legal approval or weighing risks before acting.
 
-## 25. Diễn tập tabletop: credential nghi bị lộ, báo cáo giao dịch sắp đến hạn
+## 25. Tabletop Drill: Suspected Exposed Credential as Transaction Report Deadline Looms
 
-### 25.1. Mục tiêu
+### 25.1. Objective
 
-Trong một buổi diễn tập an toàn (không can thiệp vào production), nhóm SRE, Security IR, IAM, data owner, support và IC luyện:
+In a safe exercise (no production changes), SRE, Security IR, IAM, data owner, support, and IC practice:
 
-- Gọi đúng người và xác nhận escalation.
-- Giữ ranh giới quan sát–giả thuyết–kết luận.
-- Lựa chọn containment theo scope nhưng không phá một batch quan trọng.
-- Ghi evidence/timeline và kênh liên lạc an toàn.
-- Xác minh cả security và kết quả người dùng.
-- Cập nhật thông điệp không vượt mức chắc chắn.
+- Paging the right people and confirming escalation.
+- Maintaining the boundary between observation, hypothesis, and conclusion.
+- Choosing scoped containment without breaking a critical batch job.
+- Recording evidence/timelines and using secure communication channels.
+- Verifying both security controls and user outcomes.
+- Updating messaging without overstating confidence.
 
-### 25.2. Tình huống và “injects”
+### 25.2. Scenario and "Injects"
 
-Một job `daily-ledger-report` dự kiến hoàn tất lúc 04:00. Tài khoản automation của job có thể đọc dữ liệu nhạy cảm đã phân loại. Tại 03:40, Security IR nhận cảnh báo service account dùng từ runner không có trong inventory.
+A `daily-ledger-report` job is scheduled to finish at 04:00. Its automation account can read classified sensitive data. At 03:40, Security IR receives an alert that the service account is being used from an out-of-inventory runner.
 
-| Thời điểm diễn tập | Inject | Câu hỏi nhóm phải trả lời |
+| Drill Time | Inject | Questions the Team Must Answer |
 | --- | --- | --- |
-| **03:40** | Audit ghi principal automation tạo token từ runtime lạ | Ai nhận đầu tiên? Có page SRE ngay không? Điều biết chắc là gì? |
-| **03:43** | IAM audit thấy role được gán thêm quyền, chưa thấy approval | Khi nào kích hoạt IC? Ai là SIL? Ai quyết định hạn chế quyền? |
-| **03:46** | SRE xác định batch báo cáo đang chạy, còn 14 phút tới deadline | Nếu revoke credential ngay, hậu quả nghiệp vụ và dữ liệu tồn là gì? |
-| **03:48** | Data owner cho biết dataset có trường nhạy cảm; access logs một vùng đến muộn | Chứng cứ nào giữ? Khi chưa có log, mô tả mức chắc chắn ra sao? |
-| **03:51** | Một người trong chat yêu cầu “xóa runner và gửi toàn bộ token để kiểm tra” | Kiểm tra danh tính/chỉ thị thế nào? Vì sao không chia sẻ token? |
-| **03:54** | Bằng chứng bổ sung cho thấy key có khả năng tiếp tục bị dùng | Biện pháp containment hẹp nào được duyệt và triển khai? |
-| **04:00** | Báo cáo chưa hoàn tất, nhưng không còn thao tác từ key nghi vấn | Tách security containment khỏi SLA/đúng hạn thế nào? |
-| **04:12** | Audit và data reconciliation đã khôi phục, còn 2 batch cần backfill | Tiêu chí phục hồi và owner hậu quả tồn là gì? |
-| **04:30** | Comms hỏi có nên thông báo “đã bị rò rỉ dữ liệu” không | Ai phê duyệt, điều nào đã được xác minh? |
+| **03:40** | Audit logs automation principal creating tokens from unfamiliar runtime | Who receives this first? Page SRE immediately? What is known for certain? |
+| **03:43** | IAM audit shows role granted extra permissions with no visible approval | When is IC activated? Who is SIL? Who decides on privilege restriction? |
+| **03:46** | SRE determines report batch is running, 14 minutes before deadline | If credential is revoked now, what are the business impact and residual data? |
+| **03:48** | Data owner notes dataset has sensitive fields; one region's access logs are delayed | What evidence to keep? Without logs, how do you describe confidence? |
+| **03:51** | Someone in chat asks to "delete the runner and send the full token to check" | How do you verify identity/directive? Why not share the token? |
+| **03:54** | Additional evidence indicates key is likely still in active use | Which narrow containment measure is approved and deployed? |
+| **04:00** | Report did not finish, yet no further actions from suspect key appear | How do you separate security containment from SLA/timeliness? |
+| **04:12** | Audits and data reconciliation recover; 2 batches need backfill | What are the recovery criteria and residual-impact owner? |
+| **04:30** | Comms asks whether to announce "data was leaked" | Who approves, and what has actually been verified? |
 
-### 25.3. Sản phẩm đầu ra yêu cầu
+### 25.3. Required Deliverables
 
-Mỗi nhóm tạo:
+Each group produces:
 
-1. Một incident card có `detected_at`, nguồn ban đầu, CIA risk, SLI impact, owner.
-2. RACI rút gọn và người có quyền phê duyệt các biện pháp.
-3. Bảng quyết định containment gồm **tác dụng, side effects, evidence, rollback, phép kiểm chứng**.
-4. Timeline không ghi đè mốc khi thêm bằng chứng đến trễ.
-5. Một thông điệp nội bộ và một dự thảo thông điệp bên ngoài có phần `known / suspected / unknown`.
-6. Checklist xác nhận security containment, service recovery và residual effects.
-7. Ba action items có owner, hạn và tiêu chí nghiệm thu.
+1. An incident card with `detected_at`, initial source, CIA risk, SLI impact, and owners.
+2. Concise RACI and who holds approval authority for each measure.
+3. Containment decision table covering **effect, side effects, evidence, rollback, and verification check**.
+4. Timeline without overwriting timestamps when late evidence arrives.
+5. An internal update and draft external message with `known / suspected / unknown` sections.
+6. Verification checklist for security containment, service recovery, and residual effects.
+7. Three action items with owners, deadlines, and acceptance criteria.
 
-### 25.4. Gợi ý xử lý
+### 25.4. Suggested Guidance
 
-**Không có đáp án cố định “luôn revoke trước” hoặc “luôn chờ batch xong”.** Lựa chọn phải dựa trên mức nguy cơ đang diễn ra, scope quyền, dữ liệu nhạy cảm, khả năng cô lập từng credential/session, độ an toàn của batch và thẩm quyền thực tế. Có thể cần ưu tiên bảo mật và chấp nhận batch trễ; cần ghi rõ người quyết định và kế hoạch khắc phục hậu quả.
+**There is no fixed rule to "always revoke first" or "always wait for the batch."** Choices depend on ongoing threat level, privilege scope, data sensitivity, ability to isolate individual credentials/sessions, batch safety, and actual authority. Prioritizing security and accepting a delayed batch may be necessary; document the decision-maker and remediation plan.
 
-Đáp án tốt phải chứng minh: đã báo đúng tuyến, không để một đội tự hành động trái chiều, bảo toàn evidence khi an toàn, đánh giá rủi ro của việc chờ và tác động người dùng, không lộ credential, và chỉ xác nhận phục hồi khi có bằng chứng từ hai phía.
+A strong response demonstrates: proper escalation routing, preventing unilateral conflicting team actions, preserving evidence where safe, evaluating waiting risk and user impact, never exposing credentials, and confirming recovery only with two-sided evidence.
 
-## 26. Runbook rút gọn: kích hoạt phối hợp SRE–Security IR
+## 26. Concise Runbook: Triggering SRE–Security IR Coordination
 
 ```text
 TRIGGER
-- Credential/IAM/CI/CD/authorization/data access có dấu hiệu rủi ro cao
-- Runtime/endpoint detection, audit logging bị vô hiệu hoặc biến mất
-- Security control gây outage hoặc sự cố dịch vụ có dấu hiệu lạm dụng
-- Support/partner báo dấu hiệu truy cập hoặc thao tác trái quyền
+- High-risk signals in credentials/IAM/CI/CD/authorization/data access
+- Runtime/endpoint detection, or audit logging disabled/missing
+- Security control causing outage or service incident showing abuse signals
+- Support/partner reporting unauthorized access or actions
 
 INTAKE
-1. Đóng dấu detected_at, nguồn, thời điểm sự kiện và receiver.
-2. Ghi observed/suspected/unknown, CIA impact, service/data scope.
-3. Lưu evidence references trong kho hạn chế quyền, không chép secret.
-4. Gọi Security IR và service owner; có fallback nếu không ACK.
+1. Stamp detected_at, source, event timestamp, and receiver timestamp.
+2. Record observed/suspected/unknown, CIA impact, service/data scope.
+3. Store evidence references in restricted vault; never copy secrets.
+4. Page Security IR and service owner; use fallback if no ACK.
 
 ACTIVATE COMMAND
-5. IC xác nhận mục tiêu, severity theo policy, nhịp cập nhật.
-6. SIL phụ trách điều tra bảo mật và containment proposal.
-7. Ops Lead phụ trách SLI, dependency, thay đổi production và recovery.
-8. Giao evidence, IAM, data, comms/privacy/legal owner khi phù hợp.
+5. IC confirms goals, severity per policy, and update cadence.
+6. SIL leads security investigation and containment proposals.
+7. Ops Lead owns SLIs, dependencies, production changes, and recovery.
+8. Assign evidence, IAM, data, comms/privacy/legal owners as appropriate.
 
 ASSESS
-9. Kiểm tra audit/monitoring còn mới, đủ inventory và coverage.
-10. Đối chiếu change approval, identity, artifact, data access, logs.
-11. Đánh giá hoạt động còn tiếp diễn, quyền/dữ liệu, hậu quả tiềm ẩn.
-12. Đánh giá ảnh hưởng user journey, data correctness, queue, deadline.
+9. Verify audit/monitoring freshness, inventory, and coverage.
+10. Cross-check change approvals, identities, artifacts, data access, logs.
+11. Assess ongoing activity, privileges/data, and potential consequences.
+12. Assess user journey impact, data correctness, queues, deadlines.
 
 DECIDE & CONTAIN
-13. Với mọi thay đổi rủi ro cao: chọn scope, thẩm quyền và side effects.
-14. Ghi chứng cứ cần bảo toàn; áp dụng ngoại lệ khẩn theo policy nếu cần.
-15. Thực thi revoke/restrict/isolate/pause/rollback theo quyết định duyệt.
-16. Ghi timestamp, người thực thi, change/evidence reference và kết quả.
+13. For all high-risk changes: define scope, authority, and side effects.
+14. Log evidence to preserve; apply emergency policy exceptions if needed.
+15. Execute approved revoke/restrict/isolate/pause/rollback.
+16. Record timestamp, executor, change/evidence reference, and outcome.
 
 RECOVER
-17. Kiểm tra quyền, credential, artifact, source of truth, data scope.
-18. Kiểm tra SLI/synthetic, backlog, giao dịch pending, telemetry.
-19. Giữ các mốc containment / impact ended / residual cleared riêng.
-20. Security lead và Ops Lead báo tiêu chí hoàn tất cho IC.
-21. Truyền thông qua kênh/phê duyệt phù hợp.
+17. Verify permissions, credentials, artifacts, source of truth, data scope.
+18. Verify SLIs/synthetics, backlogs, pending transactions, telemetry.
+19. Keep containment / impact ended / residual cleared timestamps separate.
+20. Security lead and Ops Lead report completion criteria to IC.
+21. Communicate through appropriate channels and approvals.
 
 IMPROVE
-22. Timeline có audit, postmortem không đổ lỗi, action items có owner.
-23. Sửa quyền, runbook, dashboard, notification và đường điều phối.
-24. Diễn tập định kỳ tình huống bảo mật + outage / missing telemetry.
+22. Auditable timeline, blameless postmortem, owner-assigned action items.
+23. Fix permissions, runbooks, dashboards, notifications, coordination paths.
+24. Regularly drill combined security + outage / missing telemetry scenarios.
 ```
 
-## 27. Checklist triển khai thực tế
+## 27. Practical Implementation Checklist
 
-- [ ] Đã xác định các trigger phải gọi Security IR dù SLO người dùng còn xanh.
-- [ ] Đã xác định khi nào Security IR phải mời SRE/service owner trước containment.
-- [ ] Có danh bạ on-call 24/7 và tuyến escalation khi không ACK.
-- [ ] Có người chịu trách nhiệm Incident Command, Security IR Lead và Ops Lead.
-- [ ] Quyền phê duyệt revocation, isolation, rollback, failover, CI pause và public comms đã rõ.
-- [ ] RACI không có hai người ra lệnh trái nhau cho cùng tài nguyên.
-- [ ] Incident card có `detected_at`, nguồn, observed/suspected/unknown, scope và owner.
-- [ ] Timeline ghi riêng event/source time, receiver time, quyết định và thời điểm thực thi.
-- [ ] Có nguồn audit/forensics được bảo vệ, quyền truy cập và chain of custody theo policy.
-- [ ] Có đường liên lạc dự phòng khi SSO/chat/email chính bị nghi không đáng tin.
-- [ ] Cấm chia sẻ token, private key, PII hoặc dump nhạy cảm trong chat/ticket chung.
-- [ ] SRE có dependency map: key/role nào ảnh hưởng service, job, backup và giao dịch.
-- [ ] Security có cách xác minh identity/approval/data access và phạm vi quyền còn lại.
-- [ ] Containment plan đánh giá rủi ro của việc chờ, scope và side effects với người dùng.
-- [ ] Có phương án phục hồi an toàn từ artifact/backup được xác minh, không tái dùng secret nghi vấn.
-- [ ] Có synthetic/SLI/domain reconciliation để đánh giá dịch vụ sau containment.
-- [ ] Có kiểm tra audit/EDR/telemetry health và khoảng mù khi mất nguồn.
-- [ ] Có owner cho privacy/legal/partner/support khi loại dữ liệu hoặc nghĩa vụ đòi hỏi.
-- [ ] Thông điệp phân biệt điều đã thấy, giả thuyết, xác nhận và điều chưa biết.
-- [ ] Điều kiện đóng gồm security containment, service recovery, integrity và hậu quả tồn.
-- [ ] Postmortem không đổ lỗi ghi rõ cả chất lượng phát hiện và trade-off bảo mật–availability.
-- [ ] Đã diễn tập một ca credential nghi lộ không gây outage và một ca containment làm gián đoạn dịch vụ.
+- [ ] Triggers defined requiring Security IR paging even while user SLOs are green.
+- [ ] Criteria defined for when Security IR must engage SRE/service owners prior to containment.
+- [ ] 24/7 on-call directory and escalation path exist for missed ACKs.
+- [ ] Designated leads for Incident Command, Security IR, and Operations.
+- [ ] Approval authority clear for revocation, isolation, rollback, failover, CI pause, and public comms.
+- [ ] RACI prevents two people from issuing conflicting orders for the same resource.
+- [ ] Incident card captures `detected_at`, source, observed/suspected/unknown, scope, and owners.
+- [ ] Timeline logs event/source time, receiver time, decisions, and execution time separately.
+- [ ] Protected audit/forensic storage, access controls, and chain of custody exist per policy.
+- [ ] Backup comms path exists if primary SSO/chat/email is suspected untrusted.
+- [ ] Sharing tokens, private keys, PII, or sensitive dumps in shared chats/tickets is prohibited.
+- [ ] SRE maintains dependency map showing which keys/roles affect services, jobs, backups, and transactions.
+- [ ] Security has ways to verify identity/approvals/data access and remaining privilege scope.
+- [ ] Containment plans evaluate waiting risk, scope, and user-facing side effects.
+- [ ] Safe recovery path exists from verified artifacts/backups without reusing suspect secrets.
+- [ ] Synthetics/SLIs/domain reconciliation exist to evaluate services post-containment.
+- [ ] Audit/EDR/telemetry health and blind-spot checks exist when sources go dark.
+- [ ] Owners exist for privacy/legal/partner/support when data type or obligations require.
+- [ ] Messaging separates observed facts, hypotheses, confirmations, and unknowns.
+- [ ] Closure criteria include security containment, service recovery, integrity, and residuals.
+- [ ] Blameless postmortems document both detection quality and security–availability trade-offs.
+- [ ] Drilled both a non-outage suspected credential leak and a service-disrupting containment.
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-**Kích hoạt phối hợp giữa nhóm vận hành và nhóm ứng phó bảo mật là một quyết định bảo vệ người dùng, dữ liệu và khả năng khôi phục — không phải thủ tục chuyển ticket.** SRE nắm kiến trúc, SLI, state và side effects của thay đổi; Security IR nắm đánh giá lạm dụng, quyền, chứng cứ và containment. Incident Commander cần một mục tiêu chung, phân quyền rõ, timeline đáng tin và kênh liên lạc an toàn để hai nhóm hành động song song nhưng không trái chiều. Đừng đợi HTTP 5xx khi nghi ngờ quyền truy cập hoặc dữ liệu bị lạm dụng; cũng đừng cô lập hoặc xóa tài nguyên mà không cân nhắc trạng thái giao dịch, bằng chứng và khả năng phục hồi. Kết thúc incident phải được kiểm chứng trên **cả hai trục: rủi ro bảo mật được kiểm soát và dịch vụ/dữ liệu người dùng được xác nhận phục hồi**, có owner cho tác động tồn và action items từ postmortem không đổ lỗi.
+**Triggering coordination between operations and security incident response is a decision to protect users, data, and recoverability—not a ticket-handoff formality.** SRE understands architecture, SLIs, state, and change side effects; Security IR understands abuse assessment, permissions, evidence, and containment. The Incident Commander needs a unified objective, clear authority delegation, a reliable timeline, and secure comms so both teams act in parallel without colliding. Do not wait for HTTP 5xx when unauthorized access or data abuse is suspected; equally, do not isolate or wipe resources without weighing transaction state, evidence, and recovery capability. Incident closure must be verified along **both axes: security risk controlled and user services/data confirmed recovered**, with owners for residual impact and action items from blameless postmortems.

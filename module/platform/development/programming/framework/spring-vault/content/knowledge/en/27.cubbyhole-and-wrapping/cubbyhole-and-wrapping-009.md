@@ -1,47 +1,47 @@
-# Xử lý token đã unwrap, hết hạn hoặc không đúng nguồn
+# Handling Already-Unwrapped, Expired, or Wrong-Origin Tokens
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong kiến trúc microservice, một hệ thống triển khai thường phải chuyển thông tin nhạy cảm tới ứng dụng Java: AppRole SecretID, thông tin đăng nhập tạm thời, credential của dịch vụ hoặc nội dung một phản hồi Vault. Gửi thẳng các giá trị này qua CI log, email, biến môi trường được lưu lâu dài hay một hệ thống trung gian làm tăng khả năng rò rỉ.
+In microservice architectures, a deployment pipeline often has to deliver sensitive credentials to a Java application: an AppRole SecretID, temporary login credentials, service credentials, or a Vault response payload. Sending these values directly in CI logs, email, long-lived environment variables, or intermediary brokers raises the risk of leakage.
 
-**HashiCorp Vault response wrapping** giúp bên phát hành gửi **wrapping token có thời gian sống ngắn** thay cho nội dung nhạy cảm. Giá trị được bọc lưu trong vùng lưu trữ **Cubbyhole** gắn với token đó; bên nhận đổi token lấy giá trị thật bằng thao tác *unwrap*. Token wrapping thông thường là **dùng một lần**: sau khi unwrap thành công, token không thể được sử dụng lại để đọc nội dung đã bọc.
+**HashiCorp Vault response wrapping** lets the issuer send a **short-lived wrapping token** in place of the sensitive payload. The wrapped value sits in the **Cubbyhole** storage area attached to that token; the recipient exchanges the token for the real value via *unwrap*. Wrapping tokens are normally **single-use**: after a successful unwrap, the token cannot be reused to read the wrapped payload again.
 
-Điều này dẫn đến ba lỗi nghiệp vụ dễ gặp:
+This creates three common operational failure modes:
 
-1. **Token đã được unwrap:** hệ thống nhận lại cùng token, có consumer khác xử lý trước hoặc token bị người khác dùng.
-2. **Token đã hết hạn:** thời gian sống (TTL) của token kết thúc trước khi consumer kịp nhận hoặc xử lý.
-3. **Token không đúng nguồn:** token hợp lệ nhưng trỏ tới phản hồi/endpoint không phải loại dữ liệu được mong đợi, hoặc không tương ứng với yêu cầu/đối tượng nhận đã xác minh.
+1. **Token already unwrapped:** the system receives the same token again, another consumer processed it first, or an unauthorized party consumed it.
+2. **Token expired:** the token's lifetime (TTL) ended before the consumer received or processed it.
+3. **Token from the wrong origin:** the token is valid yet points to a response/endpoint other than the expected data type, or does not match the verified request/recipient.
 
-Bài học thuộc chương **Cubbyhole và wrapping** của **Spring Vault (SPRING_VAULT)**, tập trung vào kiểm tra nguồn token, xử lý vòng đời và lỗi khi Java gọi HashiCorp Vault qua `VaultTemplate`/`VaultOperations`. Cơ chế xác thực workload, policy, logging, giám sát và kiểm thử tích hợp được trình bày trong phạm vi luồng nhận secret thực tế.
+This lesson belongs to the **Cubbyhole and wrapping** chapter of **Spring Vault (SPRING_VAULT)**, focusing on verifying token origin, handling lifecycles, and managing errors when Java calls HashiCorp Vault via `VaultTemplate`/`VaultOperations`. Workload authentication, policies, logging, monitoring, and integration testing are presented within a realistic secret-receiving workflow.
 
-Sau bài này, bạn có thể phân biệt wrapping token với token đăng nhập Vault, sử dụng `sys/wrapping/lookup` và `sys/wrapping/unwrap`, xử lý các trạng thái thất bại theo hướng an toàn, đồng thời tránh lỗi “retry mù” trên một token dùng một lần.
+After this lesson, you will be able to distinguish a wrapping token from a Vault login token, use `sys/wrapping/lookup` and `sys/wrapping/unwrap`, handle failure states safely, and avoid the "blind retry" pitfall on a single-use token.
 
-## 2. Cubbyhole, response wrapping và ba loại thời hạn khác nhau
+## 2. Cubbyhole, Response Wrapping, and Three Distinct Lifetimes
 
-### 2.1. Cubbyhole giữ gì?
+### 2.1. What Does Cubbyhole Hold?
 
-Cubbyhole là secrets engine có **vùng dữ liệu riêng cho từng Vault token**. Quyền truy cập vùng dữ liệu đó gắn với token tương ứng. Response wrapping tận dụng cơ chế này: Vault lưu nội dung phản hồi trong Cubbyhole của một wrapping token mới, còn bên phát hành nhận **thông tin về wrapper** để chuyển cho consumer.
+Cubbyhole is a secrets engine with a **private data area per Vault token**. Access to that area is tied to the corresponding token. Response wrapping builds on this: Vault stores the response contents inside a new wrapping token's Cubbyhole, while the issuer receives **wrapper info** to hand off to the consumer.
 
-Ví dụ một hệ thống phát hành AppRole SecretID từ Vault:
+Example of a system issuing an AppRole SecretID from Vault:
 
 ~~~text
 Vault PKI/KV/AppRole endpoint
              |
-             | Yêu cầu response wrapping với TTL ngắn
+             | Request response wrapping with short TTL
              v
-Vault lưu phản hồi gốc trong cubbyhole của wrapping token
+Vault stores original response in wrapping token's cubbyhole
              |
              v
-Producer nhận wrap_info.token và chuyển cho Consumer
+Producer receives wrap_info.token and delivers it to Consumer
              |
              v
-Consumer kiểm tra provenance, rồi gọi unwrap
+Consumer checks provenance, then calls unwrap
              |
              v
-Vault tiêu thụ wrapping token, trả phản hồi gốc một lần
+Vault consumes wrapping token, returns original response once
 ~~~
 
-Thông thường metadata `wrap_info` có các trường như:
+Typically `wrap_info` metadata contains fields like:
 
 ~~~json
 {
@@ -55,143 +55,143 @@ Thông thường metadata `wrap_info` có các trường như:
 }
 ~~~
 
-Đây là ví dụ hình dạng phản hồi, không phải token đã phát hành thật. `token` là **bí mật có thể đổi lấy nội dung**, nên không được ghi trong log. `accessor` dùng để đối chiếu/quan sát theo chính sách vận hành, **không** thay thế token và không tự cho phép unwrap. `creation_path` mô tả endpoint nơi phản hồi được tạo; đây là metadata hữu ích để kiểm tra luồng, nhưng **không xác minh riêng danh tính con người hoặc hệ thống đã chuyển token**.
+This illustrates response shape, not an actual issued token. `token` is a **secret exchangeable for the payload**, so never log it. `accessor` is used for correlation/observation per operational policy; it **does not** substitute for the token and cannot unwrap by itself. `creation_path` identifies the endpoint where the response was produced; this is valuable metadata for verifying the flow, though **it does not by itself prove which human or system delivered the token**.
 
-### 2.2. Phân biệt các loại token và TTL
+### 2.2. Distinguishing Token Types and TTLs
 
-| Giá trị | Dùng làm gì? | Hết hạn hoặc thu hồi ảnh hưởng gì? |
+| Value | What is it for? | What does expiration or revocation affect? |
 | --- | --- | --- |
-| **Vault authentication token** | Workload đăng nhập và gọi Vault theo policy | Mất quyền gọi Vault khi token hết hạn/bị thu hồi; có thể cần đăng nhập lại |
-| **Wrapping token** | Quyền nhận phản hồi đã bọc qua unwrap, thường chỉ dùng một lần | Không thể tiếp tục unwrap khi đã dùng hoặc hết hạn |
-| **Secret bên trong wrapper** | Ví dụ AppRole SecretID hoặc credential được cấp | Có vòng đời, TTL, số lần sử dụng và cơ chế thu hồi riêng tùy loại secret |
-| **Lease của dynamic secret** | Quản lý thời gian sử dụng/renew/revoke của secret động | Độc lập với việc wrapping token đã được dùng hay chưa |
+| **Vault authentication token** | Workload logs in and calls Vault per policy | Loses permission to call Vault when expired/revoked; may require re-login |
+| **Wrapping token** | Capability to retrieve the wrapped response via unwrap, normally single-use | Can no longer unwrap once consumed or expired |
+| **Secret inside the wrapper** | E.g., AppRole SecretID or issued credential | Has its own lifecycle, TTL, usage count, and revocation rules per secret type |
+| **Dynamic secret lease** | Governs usage window/renew/revoke of a dynamic secret | Independent of whether the wrapping token has been consumed |
 
-**TTL của wrapper không phải TTL của secret được bọc.** Một SecretID có thể vẫn còn hiệu lực sau khi wrapping token hết hạn, hoặc ngược lại SecretID có thể hết hiệu lực dù wrapper vẫn chưa được unwrap. Hãy theo dõi riêng thời gian sống của credential, lease và token đăng nhập.
+**The wrapper's TTL is not the wrapped secret's TTL.** A SecretID can remain valid after the wrapping token expires, or conversely a SecretID can expire even while the wrapper remains un-unwrapped. Track the lifetimes of the credential, lease, and login token independently.
 
-Khi gọi unwrap thành công, token wrapping được tiêu thụ; chương trình không thể “unwrap lại để kiểm tra”. Nếu cần tái phân phối dữ liệu, bên phát hành phải thực hiện **luồng cấp/đóng gói mới đã được cho phép**, không dựa vào việc khôi phục một token đã bị tiêu thụ.
+Once unwrap succeeds, the wrapping token is consumed; the program cannot "unwrap again to verify". If data needs to be redistributed, the issuer must execute an **authorized new issuance/wrapping workflow** rather than attempting to restore a consumed token.
 
-## 3. Luồng xử lý an toàn trước và sau unwrap
+## 3. Safe Handling Flow Before and After Unwrap
 
 ~~~mermaid
 flowchart TD
-    A[Consumer nhận wrapping token] --> B{Yêu cầu có hợp lệ và được phép?}
-    B -- Không --> X[Từ chối và ghi audit]
-    B -- Có --> C[Kiểm tra correlation ID và metadata kỳ vọng]
-    C --> D[Gọi sys/wrapping/lookup]
-    D --> E{Lookup hợp lệ?}
-    E -- Không --> F[Giữ trạng thái FAILED hoặc UNKNOWN và đối soát]
-    E -- Có --> G{creation_path và accessor khớp kỳ vọng?}
-    G -- Không --> X
-    G -- Có --> H[Khóa xử lý một lần theo request ID]
-    H --> I[Gọi sys/wrapping/unwrap một lần]
-    I --> J{Nhận được phản hồi hợp lệ?}
-    J -- Có --> K[Kiểm tra schema secret và dùng trong bộ nhớ]
-    J -- Không/timeout --> L[UNKNOWN: không retry mù, đối soát]
-    K --> M[Ghi nhận tiêu thụ thành công, bảo vệ secret]
+    A[Consumer receives wrapping token] --> B{Request valid and authorized?}
+    B -- No --> X[Reject and audit]
+    B -- Yes --> C[Check correlation ID and expected metadata]
+    C --> D[Call sys/wrapping/lookup]
+    D --> E{Lookup valid?}
+    E -- No --> F[Keep FAILED or UNKNOWN state and reconcile]
+    E -- Yes --> G{creation_path and accessor match expectations?}
+    G -- No --> X
+    G -- Yes --> H[Lock single-time processing by request ID]
+    H --> I[Call sys/wrapping/unwrap once]
+    I --> J{Valid response received?}
+    J -- Yes --> K[Validate secret schema and use in memory]
+    J -- No/timeout --> L[UNKNOWN: do not retry blindly, reconcile]
+    K --> M[Record successful consumption, protect secret]
 ~~~
 
-Các bước **lookup** và **unwrap** không tạo thành một giao dịch nguyên tử. Giữa hai thao tác, token có thể hết hạn hoặc bị consumer khác sử dụng. Do đó lookup chỉ là kiểm tra sơ bộ; **phản hồi unwrap thành công và kiểm tra nội dung trả về** mới xác nhận ứng dụng đã nhận được dữ liệu.
+The **lookup** and **unwrap** steps do not form an atomic transaction. Between the two calls, the token can expire or be consumed by another consumer. Therefore lookup is only a preliminary check; **a successful unwrap response and payload validation** confirm the application actually received the data.
 
-### 3.1. Khi nào nên lookup trước?
+### 3.1. When Should You Look Up First?
 
-Khi nhận một wrapping token từ kênh chuyển giao, consumer thường đã có kỳ vọng từ phía hệ thống phát hành: loại secret, nơi phát hành, request ID, TTL tối đa và có thể là wrapping accessor được gửi qua **kênh đáng tin riêng**.
+When receiving a wrapping token from a delivery channel, the consumer usually already holds expectations from the issuing system: secret type, issuing endpoint, request ID, maximum TTL, and possibly the wrapping accessor sent over a **separate trusted channel**.
 
-`sys/wrapping/lookup` cho phép kiểm tra một số metadata của wrapping token **mà không tiêu thụ nội dung đã bọc**. Hãy so sánh ít nhất `creation_path` với endpoint được phép và đối chiếu `wrapping_accessor` nếu hệ thống có giá trị accessor đáng tin từ trước.
+`sys/wrapping/lookup` inspects wrapping token metadata **without consuming the wrapped payload**. At minimum, compare `creation_path` against the permitted endpoint and verify `wrapping_accessor` if the system has a previously trusted accessor value.
 
-Metadata do chính token trả về không đủ làm bằng chứng rằng “token do đúng producer dự định gửi”: một bên biết token cũng có thể gọi lookup. Muốn bảo đảm nguồn phát, cần **ràng buộc kênh nhận**, danh tính workload, message/request ID và thông tin kỳ vọng được xác thực ở lớp nghiệp vụ.
+Metadata returned by the token itself does not prove "the token was sent by the intended producer": any party holding the token can also call lookup. To guarantee provenance, enforce **delivery-channel binding**, workload identity, message/request IDs, and business-layer verification.
 
-## 4. Trường hợp 1: wrapping token đã được unwrap
+## 4. Case 1: Wrapping Token Already Unwrapped
 
-### 4.1. Dấu hiệu và nguyên nhân
+### 4.1. Symptoms and Causes
 
-Sau lần unwrap thành công, Vault không cho dùng lại cùng wrapping token để lấy cùng phản hồi. Một lần lookup hoặc unwrap kế tiếp thường trả lỗi token wrapping **không tồn tại/không hợp lệ**. Tuy nhiên, **chỉ từ lỗi đó không thể kết luận chắc chắn token đã được unwrap**: token có thể hết hạn, bị revoke, sai chuỗi hoặc không thuộc Vault/mount tương ứng.
+After a successful unwrap, Vault does not allow reusing the same wrapping token to retrieve the same response. A subsequent lookup or unwrap typically returns an error indicating the wrapping token **does not exist / is invalid**. However, **from that error alone you cannot conclude with certainty that the token was unwrapped**: it may have expired, been revoked, been mangled in transit, or belong to another Vault cluster/mount.
 
-Các tình huống tạo ra hiện tượng này:
+Situations producing this symptom:
 
-- Producer gửi trùng message đến hai consumer đang chạy song song.
-- Consumer nhận lại event sau khi đã xử lý thành công do cơ chế **at-least-once delivery** của message broker.
-- Consumer đã unwrap thành công, nhưng mất kết nối với database khi ghi trạng thái.
-- Một actor khác có wrapping token đã unwrap trước consumer hợp lệ.
-- Token bị revoke hoặc hết hạn khiến lỗi quan sát tương tự.
+- The producer sent duplicate messages to two concurrently running consumers.
+- The consumer received the same event again after succeeding due to a message broker's **at-least-once delivery**.
+- The consumer unwrapped successfully, then lost database connectivity while recording completion state.
+- Another actor holding the wrapping token unwrapped it before the legitimate consumer.
+- Token revocation or expiration produces a similar error.
 
-### 4.2. Quy tắc xử lý
+### 4.2. Handling Rules
 
-**Không cố unwrap lại liên tục.** Đây là thao tác một lần; retry khi token đã tiêu thụ không thể khôi phục phản hồi. Trong nhiều trường hợp không thể phân biệt “bị kẻ khác lấy” với “consumer trước đã xử lý” chỉ qua mã lỗi.
+**Never retry unwrap repeatedly.** It is a single-use operation; retrying after the token has been consumed cannot recover the response. Often you cannot distinguish "stolen by someone else" from "processed by an earlier consumer" from the error code alone.
 
-Một state machine nghiệp vụ hữu ích:
+A useful business state machine:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 | --- | --- | --- |
-| `RECEIVED` | Đã nhận wrapper, chưa bắt đầu unwrap | Xác thực yêu cầu, giữ token kín, lookup |
-| `IN_PROGRESS` | Có một worker đang xử lý token | Chặn consumer khác xử lý trùng |
-| `CONSUMED` | Đã nhận và xác minh phản hồi unwrap, lưu kết quả nghiệp vụ cần thiết | Xử lý message trùng bằng kết quả đã ghi, không gọi Vault lần nữa |
-| `UNCERTAIN` | Timeout hoặc lỗi trước khi xác nhận kết quả unwrap | Điều tra, đối soát; không tự động retry vô hạn |
-| `REJECTED` | Sai nguồn, sai schema hoặc vi phạm policy nghiệp vụ | Từ chối, cảnh báo và yêu cầu token mới qua luồng đáng tin |
+| `RECEIVED` | Wrapper received, unwrap not started | Authenticate request, keep token confidential, run lookup |
+| `IN_PROGRESS` | One worker is currently processing the token | Block other consumers from duplicate processing |
+| `CONSUMED` | Unwrap response received and verified; required business state saved | Handle duplicate messages using recorded outcome; do not call Vault again |
+| `UNCERTAIN` | Timeout or error before confirming unwrap outcome | Investigate and reconcile; never auto-retry indefinitely |
+| `REJECTED` | Wrong origin, invalid schema, or business policy violation | Reject, alert, and request a new token via trusted workflow |
 
-Nếu hệ thống có bản ghi `CONSUMED` đáng tin cậy và cùng request ID đã được xử lý, yêu cầu lặp có thể trả **kết quả nghiệp vụ đã lưu** mà không cần lộ secret. Nếu **không có bằng chứng** đã tiêu thụ hợp lệ, phải đánh dấu nghi vấn, đối soát audit và có thể yêu cầu producer tạo wrapper/credential mới theo quy trình.
+If your system has a reliable `CONSUMED` record and the same request ID was already processed, duplicate deliveries can return the **recorded business result** without exposing the secret. If **no evidence** of legitimate consumption exists, flag an anomaly, inspect audit logs, and request a fresh wrapper/credential from the producer per workflow.
 
-### 4.3. Tránh race giữa nhiều instance
+### 4.3. Avoiding Races Across Multiple Instances
 
-Một tiến trình local `synchronized` không bảo vệ được nhiều Pod/instance. Nếu consumer có nhiều replica, nên dùng hàng đợi có phân vùng đúng, idempotency key, khóa phân tán/claim có TTL hoặc cập nhật trạng thái bằng compare-and-set trong database.
+A local `synchronized` block does not protect across multiple Pods/instances. When consumers run multiple replicas, use properly partitioned queues, idempotency keys, distributed locks/leases with TTL, or database compare-and-set state updates.
 
-Ví dụ logic SQL ở mức ý tưởng:
+Conceptual SQL example:
 
 ~~~sql
--- Chỉ một worker có thể claim request đang ở RECEIVED.
+-- Only one worker can claim a request currently in RECEIVED.
 UPDATE secret_deliveries
 SET state = 'IN_PROGRESS'
 WHERE request_id = :request_id
   AND state = 'RECEIVED';
 
--- Chỉ tiến hành unwrap khi số hàng được cập nhật = 1.
+-- Proceed to unwrap only when updated row count = 1.
 ~~~
 
-Nếu worker chết sau khi Vault đã tiêu thụ wrapper mà trước khi đánh dấu `CONSUMED`, bản ghi không tự trở thành thành công: chuyển sang `UNCERTAIN` và đối soát. Đây là ranh giới **at-most-once đối với wrapper**; không thể tự tạo giao dịch nguyên tử giữa Vault và database.
+If a worker crashes after Vault consumed the wrapper but before marking `CONSUMED`, the record must not auto-promote to success: transition to `UNCERTAIN` and reconcile. This marks the **at-most-once boundary for the wrapper**; you cannot build an atomic transaction spanning Vault and your database.
 
-## 5. Trường hợp 2: wrapping token hết hạn
+## 5. Case 2: Wrapping Token Expired
 
-### 5.1. TTL hoạt động như thế nào?
+### 5.1. How Does the TTL Work?
 
-Khi Vault phát hành wrapping token với TTL, thời gian đếm bắt đầu **khi token được tạo**, không phải khi consumer nhận. Việc xếp hàng, retry message, lệch thời gian hệ thống và thời gian chờ deploy đều ăn vào thời gian hiệu lực này.
+When Vault issues a wrapping token with a TTL, the countdown starts **when the token is created**, not when the consumer receives it. Queueing, message retries, system clock skew, and deployment wait times all eat into this validity window.
 
-Ví dụ:
+Example:
 
 ~~~text
-14:00:00  Vault tạo wrapper TTL = 5 phút
-14:03:30  Message tới hàng đợi consumer
-14:05:10  Consumer bắt đầu kiểm tra -> wrapper có thể đã hết hạn
+14:00:00  Vault creates wrapper with TTL = 5 minutes
+14:03:30  Message arrives in consumer queue
+14:05:10  Consumer begins checking -> wrapper may already be expired
 ~~~
 
-Thời điểm và TTL trả về từ lookup chỉ phục vụ đánh giá; **Vault là nguồn quyết định cuối cùng** token còn sử dụng được hay không. Tránh tự dựa vào đồng hồ máy ứng dụng để khẳng định token vẫn hợp lệ. Các độ trễ mạng và race có thể khiến token hết hạn ngay sau lookup.
+Timestamps and TTLs returned by lookup are advisory for validation; **Vault is the final authority** on whether a token remains usable. Avoid relying solely on the application host's clock to declare a token valid. Network latency and races can cause the token to expire right after lookup.
 
-### 5.2. Cách xử lý khi token hết TTL
+### 5.2. Handling an Expired Token
 
-1. Không cố dùng lại token hoặc tự chỉnh TTL của token cũ.
-2. Ghi trạng thái `EXPIRED_OR_INVALID` khi Vault báo token không còn sử dụng được; đừng tự kết luận 100% nguyên nhân hết hạn nếu lỗi không phân biệt.
-3. Yêu cầu hệ thống phát hành **thực hiện lại quy trình tạo secret/wrapper mới**, có authorization và correlation ID mới.
-4. Nếu secret bên trong còn tồn tại, cân nhắc thu hồi hoặc dọn dẹp theo vòng đời riêng; wrapping token hết hạn **không bảo đảm** credential gốc đã mất hiệu lực.
-5. Điều chỉnh vận hành: giảm độ trễ phát message, lập alert cho queue backlog, chọn TTL đủ cho luồng bình thường nhưng không kéo dài vô hạn.
+1. Do not try to reuse the token or override the old token's TTL.
+2. Record state `EXPIRED_OR_INVALID` when Vault reports the token is unusable; do not assume 100% expiration if the error does not distinguish causes.
+3. Ask the issuing system to **re-run the secret/wrapper creation workflow** with proper authorization and a new correlation ID.
+4. If the inner secret still exists, consider revoking or cleaning it up under its own lifecycle; an expired wrapping token **does not guarantee** the underlying credential is dead.
+5. Tune operations: reduce message dispatch latency, alert on queue backlogs, and pick a TTL long enough for normal flow without staying open indefinitely.
 
-Không tự “renew” hoặc “rewrap” một wrapper đã hết hạn. API `sys/wrapping/rewrap` có thể tạo wrapper mới từ **wrapper đang còn hợp lệ** trong những quy trình phù hợp; nó không khôi phục token đã mất hiệu lực, và không phải phương án sửa lỗi mặc định khi consumer không biết nội dung đã bị ai dùng.
+Never try to "renew" or "rewrap" an already-expired wrapper. `sys/wrapping/rewrap` can create a new wrapper from a **still-valid wrapper** in approved flows; it does not resurrect an invalid token, and is not a default remedy when the consumer does not know who used the payload.
 
-### 5.3. Chọn TTL thực tế
+### 5.3. Choosing a Realistic TTL
 
-| Môi trường giao nhận | Rủi ro | Gợi ý thiết kế |
+| Delivery environment | Risk | Design suggestion |
 | --- | --- | --- |
-| Producer/consumer gọi trực tiếp, ít độ trễ | Token có thể bị lộ trong quá trình truyền | TTL ngắn, TLS, không log token, kiểm tra provenance |
-| Chuyển giao qua queue hoặc pipeline | Queue backlog làm TTL hết trước khi xử lý | Đo thời gian chờ p95/p99, điều chỉnh TTL và cảnh báo backlog |
-| Tiêu thụ sau khi deploy/restart | Pod chưa sẵn sàng hoặc consumer tạm ngưng | Phối hợp thời điểm phát hành gần thời điểm tiêu thụ |
-| Incident recovery kéo dài | Token cũ bị thu hồi hoặc không còn khả dụng | Tạo yêu cầu phát hành mới qua danh tính đã xác minh |
+| Direct producer/consumer call, low latency | Token exposed in transit | Short TTL, TLS, never log tokens, verify provenance |
+| Handoff via queue or pipeline | Queue backlog expires TTL before processing | Measure p95/p99 wait times; tune TTL and alert on backlog |
+| Consumed after deploy/restart | Pod not ready or consumer paused | Align issuance timing closely with consumption timing |
+| Prolonged incident recovery | Old token revoked or no longer usable | Create a new issuance request via verified identity |
 
-Không có TTL an toàn chung cho mọi hệ thống. Dựa trên thời gian phân phối đã đo và mức ảnh hưởng nếu token bị lộ để chọn giới hạn phù hợp.
+There is no single safe TTL for all systems. Choose limits based on measured distribution latency and the blast radius if a token leaks.
 
-## 6. Trường hợp 3: token không đúng nguồn hoặc không đúng nội dung
+## 6. Case 3: Token from Wrong Origin or Wrong Payload
 
-**Một wrapping token còn hiệu lực vẫn có thể là token sai**. Nó có thể đến từ endpoint khác, environment khác, request khác hoặc gửi nhầm tới consumer. Token hợp lệ chỉ chứng minh Vault có dữ liệu tương ứng; **không** chứng minh dữ liệu đó là loại secret hay thuộc người nhận đang mong đợi.
+**A still-valid wrapping token can still be the wrong token.** It might come from a different endpoint, a different environment, a different request, or be misrouted to the wrong consumer. A valid token proves only that Vault holds matching data; it **does not** prove the data is the expected secret type or belongs to the intended recipient.
 
-### 6.1. Kiểm tra `creation_path`
+### 6.1. Checking `creation_path`
 
-Ví dụ consumer chuyên nhận SecretID cho AppRole `orders-api`:
+Example of a consumer expecting a SecretID for AppRole `orders-api`:
 
 ~~~text
 Expected creation_path:
@@ -200,41 +200,41 @@ auth/approle/role/orders-api/secret-id
 Received creation_path from wrapping lookup:
 auth/approle/role/payments-api/secret-id
 
-=> REJECT: đúng dạng token wrapping nhưng sai nguồn phát hành kỳ vọng
+=> REJECT: valid wrapping token format, but wrong expected origin
 ~~~
 
-Một API khác như `sys/wrapping/wrap` có thể bọc dữ liệu tùy ý và trả `creation_path` khác với endpoint secret chuyên dụng. Vì vậy khi bắt buộc nhận dữ liệu từ endpoint AppRole, nên so sánh **đường dẫn đầy đủ**, không chỉ kiểm tra nó bắt đầu bằng `auth/approle`.
+Another API such as `sys/wrapping/wrap` can wrap arbitrary data and return a `creation_path` distinct from the dedicated secret endpoint. Thus, when requiring data from an AppRole endpoint, compare the **full path**, not merely whether it starts with `auth/approle`.
 
-Với môi trường nhiều namespace Vault Enterprise hoặc nhiều Vault cluster, metadata `creation_path` có thể trùng nhau giữa các môi trường. Khi đó cần kiểm chứng cả **định danh cluster/namespace và kênh kết nối đáng tin**, không xem riêng `creation_path` là nhận diện duy nhất của producer.
+In multi-namespace Vault Enterprise or multi-cluster deployments, `creation_path` values can collide across environments. Verify both **cluster/namespace identity and a trusted connection channel**, never treating `creation_path` alone as unique producer identification.
 
-### 6.2. Đối chiếu accessor và correlation ID
+### 6.2. Cross-Checking Accessor and Correlation ID
 
-Nếu producer truyền `wrapping_accessor` và mã yêu cầu qua **kênh đã xác thực, không phụ thuộc vào chính token nhận được**, consumer có thể đối chiếu accessor từ lookup trước unwrap. Điều này giúp phát hiện token bị tráo trong lúc chuyển giao.
+If the producer sends `wrapping_accessor` and a request ID over an **authenticated channel independent of the received token itself**, the consumer can compare the accessor from lookup before unwrapping. This helps catch tokens swapped in transit.
 
-Nếu cả token, accessor và request ID đều xuất phát từ **cùng một message không được xác thực**, việc so sánh các giá trị đó không chứng minh sender đáng tin. Nên dùng TLS/mTLS, hàng đợi được cấp quyền theo workload, chữ ký thông điệp hoặc một kênh đã định danh để bảo đảm sự ràng buộc cần thiết.
+If the token, accessor, and request ID all arrive in **the exact same unauthenticated message**, comparing those values does not prove a trustworthy sender. Use TLS/mTLS, workload-authorized queues, message signatures, or an authenticated channel to establish binding.
 
-### 6.3. Kiểm tra schema sau unwrap
+### 6.3. Validating Schema After Unwrap
 
-Giả sử consumer kỳ vọng phản hồi `data.secret_id` từ endpoint AppRole. Sau khi unwrap thành công, nó vẫn phải kiểm tra cấu trúc dữ liệu, kiểu và các ràng buộc cần thiết trước khi dùng. **Đừng tin một JSON chỉ vì nó được trả về từ một wrapping token hợp lệ**; một luồng upstream có quyền wrap dữ liệu tùy ý vẫn có thể gửi nội dung ngoài schema.
+Suppose the consumer expects `data.secret_id` from the AppRole endpoint. Even after a successful unwrap, it must still validate data structure, types, and required constraints before use. **Never trust a JSON payload merely because it came from a valid wrapping token**; an upstream caller allowed to wrap arbitrary data could still send non-conforming contents.
 
-Điểm khó là schema chỉ được biết **sau khi token đã tiêu thụ**. Nếu dữ liệu sai, không thể quay lại bước unwrap với cùng token. Hãy báo lỗi vi phạm hợp đồng, cô lập đầu vào và yêu cầu luồng phát hành đúng; không dùng secret sai hoặc cố tiếp tục bằng giá trị mặc định.
+The tricky part is that the schema is known **only after the token is consumed**. If the payload is wrong, you cannot revert and unwrap the same token again. Report a contract violation, quarantine the input, and request proper re-issuance; never use a wrong secret or fall back to defaults.
 
-## 7. Thao tác Vault CLI và HTTP API
+## 7. Vault CLI and HTTP API Operations
 
-Ví dụ dưới đây dùng một AppRole `orders-api` đã được quản trị tạo trước. Các đoạn dùng placeholder để tránh in token thật vào tài liệu.
+The examples below assume an `orders-api` AppRole was preconfigured by an admin. Snippets use placeholders so real tokens are never printed in documentation.
 
-### 7.1. Producer yêu cầu phản hồi được bọc
+### 7.1. Producer Requests a Wrapped Response
 
 ~~~bash
-# Môi trường demo với phiên Vault đã đăng nhập bằng policy phù hợp.
-# Tùy phiên bản Vault CLI, -wrap-ttl là cờ dùng để yêu cầu response wrapping.
+# Demo environment with a Vault session logged in under an appropriate policy.
+# Depending on Vault CLI version, -wrap-ttl is the flag to request response wrapping.
 vault write -wrap-ttl=5m -f \
   auth/approle/role/orders-api/secret-id
 ~~~
 
-Vault trả `wrapping token` và metadata; phản hồi gốc chứa `secret_id` không được xuất trực tiếp tại producer. **Không ghi nguyên stdout chứa wrapping token vào CI log.** Khi tự động hóa, phải thu token và trao qua kênh bí mật được bảo vệ, đồng thời quản lý TTL ngay từ lúc Vault tạo token.
+Vault returns the `wrapping token` and metadata; the original response containing `secret_id` is not output directly at the producer. **Never capture stdout containing a wrapping token in CI logs.** When automating, capture the token and deliver it over a protected secret channel, tracking TTL from Vault's creation timestamp.
 
-### 7.2. Lookup token trước khi tiêu thụ
+### 7.2. Look Up Token Before Consumption
 
 ~~~http
 POST /v1/sys/wrapping/lookup
@@ -246,7 +246,7 @@ X-Vault-Token: <AUTHORIZED_CLIENT_TOKEN>
 }
 ~~~
 
-Ví dụ dữ liệu phản hồi (rút gọn):
+Example response payload (abbreviated):
 
 ~~~json
 {
@@ -259,9 +259,9 @@ Ví dụ dữ liệu phản hồi (rút gọn):
 }
 ~~~
 
-Lookup cung cấp metadata về wrapper, không giải mã hay trả SecretID. Trường metadata và yêu cầu authentication có thể thay đổi theo cách client gửi token và phiên bản Vault; hãy dùng đúng hợp đồng endpoint đang triển khai. Không dùng lookup như một phép xác nhận token chắc chắn sẽ unwrap được về sau.
+Lookup supplies wrapper metadata without decrypting or returning the SecretID. Returned metadata fields and authentication requirements may vary depending on how the client passes the token and the Vault version; follow the contract of your deployed endpoint. Never treat lookup as a guarantee that unwrapping will succeed later.
 
-### 7.3. Unwrap sau khi đã kiểm tra provenance
+### 7.3. Unwrap After Provenance Verification
 
 ~~~http
 POST /v1/sys/wrapping/unwrap
@@ -273,7 +273,7 @@ X-Vault-Token: <AUTHORIZED_CLIENT_TOKEN>
 }
 ~~~
 
-Với ví dụ SecretID của AppRole, phản hồi unwrap thành công chứa dữ liệu như:
+For the AppRole SecretID example, a successful unwrap response contains data like:
 
 ~~~json
 {
@@ -284,15 +284,15 @@ Với ví dụ SecretID của AppRole, phản hồi unwrap thành công chứa d
 }
 ~~~
 
-**Đừng nhầm `secret_id_accessor` với `wrapping_accessor`**: một giá trị liên quan tới credential AppRole, giá trị còn lại liên quan tới wrapper. Cả token wrapping lẫn SecretID phải được bảo vệ và không ghi vào log.
+**Do not confuse `secret_id_accessor` with `wrapping_accessor`**: one identifies the AppRole credential while the other identifies the wrapper. Both the wrapping token and the SecretID must be protected and never logged.
 
-Vault cũng hỗ trợ dùng wrapping token qua header trong những kiểu gọi tương ứng. Ví dụ chọn **body `token`** để minh họa khi Spring Vault đã có một authentication token khác cho phiên làm việc; tránh ghi đè token đăng nhập của cả client chỉ để unwrap một giá trị.
+Vault also supports passing the wrapping token in the header in corresponding call forms. This example chooses the **body `token`** to illustrate when Spring Vault already uses another session authentication token; avoid overwriting the whole client's login token just to unwrap one value.
 
-## 8. Triển khai kiểm tra và unwrap bằng Spring Vault
+## 8. Implementing Verification and Unwrap with Spring Vault
 
-`VaultTemplate` triển khai interface `VaultOperations`, có thể gọi `sys/wrapping/lookup` và `sys/wrapping/unwrap` qua HTTP API. Trong phương thức `write(...)`, truyền đường dẫn **không thêm `/v1/`**.
+`VaultTemplate` implements the `VaultOperations` interface, which can invoke `sys/wrapping/lookup` and `sys/wrapping/unwrap` over the HTTP API. In `write(...)`, pass the path **without a `/v1/` prefix**.
 
-Ví dụ dưới đây chỉ xử lý **wrapped AppRole SecretID** của một role đã biết. Trong sản phẩm thực tế cần cung cấp `VaultOperations` qua cấu hình HTTPS, TLS trust và `ClientAuthentication` theo workload (Kubernetes auth, AppRole bootstrap phù hợp, JWT/OIDC...). Mã không chứa token hoặc mật khẩu cố định.
+The example below handles only a **wrapped AppRole SecretID** for a known role. Production applications must provide `VaultOperations` configured with HTTPS, TLS trust, and workload `ClientAuthentication` (Kubernetes auth, suitable AppRole bootstrap, JWT/OIDC, etc.). The code contains no hardcoded tokens or passwords.
 
 ~~~java
 package com.example.security;
@@ -316,9 +316,9 @@ public final class WrappedSecretIdReceiver {
     }
 
     /**
-     * Chỉ gọi sau khi hệ thống đã xác minh danh tính người gửi,
-     * correlation ID và đã claim quyền xử lý một lần trong database.
-     * expectedAccessor phải lấy từ kênh đáng tin tách khỏi token nhận.
+     * Call only after verifying sender identity, correlation ID,
+     * and claiming single-time processing rights in the database.
+     * expectedAccessor must come from a trusted channel separate from the token.
      */
     public String unwrapSecretId(String wrappingToken,
                                  String expectedAccessor) {
@@ -338,8 +338,8 @@ public final class WrappedSecretIdReceiver {
             throw new SecurityException("Wrapping accessor mismatch");
         }
 
-        // Một lần unwrap. Nếu timeout, trạng thái là UNKNOWN;
-        // KHÔNG tự động gọi lại như một request idempotent.
+        // Single unwrap. On timeout, state is UNKNOWN;
+        // NEVER auto-retry as if the request were idempotent.
         VaultResponse unwrapped = vault.write(
                 "sys/wrapping/unwrap",
                 Map.of("token", wrappingToken));
@@ -350,7 +350,7 @@ public final class WrappedSecretIdReceiver {
             throw new SecurityException("Unexpected unwrap payload");
         }
 
-        return secretId; // Dùng trong luồng bảo vệ; tuyệt đối không log.
+        return secretId; // Use in a protected flow; never log.
     }
 
     private static Map<String, Object> requireData(VaultResponse response) {
@@ -368,22 +368,22 @@ public final class WrappedSecretIdReceiver {
 }
 ~~~
 
-Ví dụ sử dụng Java 17+ (pattern matching cho `instanceof`). `String` chỉ nhằm minh họa API: SecretID dạng chuỗi có thể nằm trong Java heap và không thể chủ động xóa chắc chắn; trong hệ thống có yêu cầu nghiêm ngặt, giới hạn phạm vi sống của dữ liệu, tránh giữ trong object dùng lâu và không truyền qua log/trace.
+This example uses Java 17+ (pattern matching for `instanceof`). Using `String` merely illustrates the API: a string SecretID lingers on the Java heap and cannot be deterministically zeroed; in strict environments, minimize data lifetime, avoid storing it in long-lived objects, and keep it out of logs/traces.
 
-**Giới hạn rõ ràng của ví dụ:**
+**Explicit boundaries of this example:**
 
-- `expectedAccessor` phải đến từ **nguồn đáng tin riêng**, không được lấy ngay trong chính `lookup` rồi tự so với nó.
-- Client được cấu hình hợp lệ và Vault policy phải cho phép cách gọi wrapping endpoint đã chọn.
-- Hàm Java chỉ thực hiện kiểm tra dữ liệu và gọi Vault. **Claim trạng thái trong DB, phân quyền người yêu cầu, audit, retry policy và đối soát** thuộc tầng điều phối.
-- Với phản hồi gốc chứa `auth` thay vì `data`, cần giải mã theo đúng kiểu phản hồi cụ thể; code này chỉ áp dụng cho SecretID có `data.secret_id`.
-- Sau khi nhận secret, caller cần dùng nó tại đúng AppRole/môi trường đã phê duyệt, không chuyển dữ liệu ra API hoặc ngoại vi không đáng tin.
+- `expectedAccessor` must originate from a **separate trusted source**, never read out of the same `lookup` call and compared against itself.
+- The client must be properly configured and Vault policy must permit the chosen wrapping endpoint calling convention.
+- The Java method only validates data and calls Vault. **DB state claiming, caller authorization, auditing, retry policies, and reconciliation** belong in the orchestration layer.
+- For original responses carrying `auth` instead of `data`, deserialize according to that specific response shape; this code applies only to SecretIDs containing `data.secret_id`.
+- After receiving the secret, the caller must use it strictly for the approved AppRole/environment, never forwarding it to untrusted APIs or peripherals.
 
-### 8.1. Không biến mọi lỗi thành “đã hết hạn”
+### 8.1. Do Not Collapse Every Error into "Expired"
 
-Một cách phân loại lỗi ở tầng điều phối:
+One error-classification pattern in the orchestration layer:
 
 ~~~java
-// Pseudocode: repository/audit/exception mapper là thành phần của ứng dụng.
+// Pseudocode: repository/audit/exception mapper belong to the application.
 try {
     String secretId = receiver.unwrapSecretId(token, trustedAccessor);
     useSecretIdForApprovedLogin(secretId);
@@ -392,73 +392,73 @@ try {
     deliveryRepository.markRejected(deliveryId);
     alertSecurityTeam(deliveryId, "provenance-or-payload-mismatch");
 } catch (Exception e) {
-    // Với lỗi mạng/timeout/trạng thái HTTP không xác định, không
-    // giả định Vault chưa tiêu thụ token.
+    // On network/timeout/indeterminate HTTP status, do not
+    // assume Vault has not consumed the token.
     deliveryRepository.markUncertain(deliveryId);
     scheduleManualOrControlledReconciliation(deliveryId);
 }
 ~~~
 
-Đây chỉ là phác thảo. Production cần phân loại rõ lỗi input trước khi gửi request, lỗi lookup, lỗi unwrap, lỗi downstream và mất kết nối khi ghi DB. Ngoài ra, nếu việc dùng SecretID **đã thành công** nhưng ghi database thất bại, cần đối soát tác dụng nghiệp vụ để không đăng nhập hoặc cấp credential lặp ngoài ý muốn.
+This is only a sketch. Production code must cleanly separate pre-request input validation errors, lookup errors, unwrap errors, downstream errors, and DB write disconnects. Furthermore, if using the SecretID **succeeded** yet DB persistence failed, reconcile business side effects so you do not accidentally log in or issue credentials repeatedly.
 
-## 9. Bảng quyết định cho các lỗi thường gặp
+## 9. Decision Table for Common Failures
 
-| Hiện tượng quan sát | Điều có thể kết luận | Hành động đề xuất |
+| Observed symptom | What can be concluded | Recommended action |
 | --- | --- | --- |
-| Lookup trả lỗi token không hợp lệ | Wrapper không dùng được ở thời điểm lookup; chưa biết chắc đã unwrap hay hết TTL | Kiểm tra delivery journal, audit, thời điểm nhận; cảnh báo nếu không có bằng chứng tiêu thụ hợp lệ |
-| Đã có `CONSUMED` cho cùng request ID | Ứng dụng đã ghi nhận kết quả xử lý thành công trước đó | Không gọi unwrap nữa; trả kết quả nghiệp vụ đã ghi |
-| TTL dự kiến đã qua | Token có khả năng hết hạn, không bảo đảm nguyên nhân duy nhất | Yêu cầu producer cấp lại qua luồng xác thực; không kéo dài token cũ |
-| `creation_path` sai | Token không trỏ đến endpoint phát hành đã kỳ vọng | Từ chối trước unwrap, ghi sự kiện provenance mismatch |
-| `wrapping_accessor` khác accessor đáng tin | Token có thể bị tráo hoặc message sai | Cô lập delivery, báo an ninh, không unwrap |
-| Lookup thành công nhưng unwrap lỗi | Token có thể hết hạn/bị tiêu thụ giữa hai bước, hoặc Vault/network lỗi | Ghi `UNCERTAIN`, đối soát; không assume success |
-| Unwrap thành công nhưng không có `secret_id` | Nội dung không đúng schema luồng AppRole | Từ chối sử dụng nội dung, báo lỗi contract, đề nghị cấp mới |
-| HTTP `403` từ client Vault | Auth token/policy hoặc ngữ cảnh xác thực có vấn đề | Kiểm tra workload auth, policy và đường dẫn; không dùng root token để “thử cho chạy” |
-| HTTP `429`/`5xx`/timeout | Lỗi tạm thời hoặc trạng thái yêu cầu chưa rõ | Kiểm tra giai đoạn lỗi và khả năng đã tiêu thụ; retry chỉ sau đối soát được phép |
+| Lookup returns invalid token error | Wrapper is unusable at lookup time; uncertain whether unwrapped or TTL expired | Check delivery journal, audit logs, and receipt time; alert if no valid consumption proof exists |
+| `CONSUMED` already recorded for same request ID | Application previously recorded successful processing | Do not call unwrap again; return recorded business outcome |
+| Expected TTL has elapsed | Token likely expired, though not guaranteed as sole cause | Ask producer to reissue via verified flow; do not try extending old token |
+| Wrong `creation_path` | Token does not point to expected issuing endpoint | Reject before unwrapping; record provenance mismatch event |
+| `wrapping_accessor` differs from trusted accessor | Token may have been swapped or message misrouted | Quarantine delivery, alert security, do not unwrap |
+| Lookup succeeds but unwrap fails | Token may have expired/been consumed between steps, or Vault/network fault | Record `UNCERTAIN` and reconcile; do not assume success |
+| Unwrap succeeds yet `secret_id` is absent | Payload does not match AppRole flow schema | Reject payload, report contract error, request new issuance |
+| HTTP `403` from Vault client | Auth token/policy or auth context issue | Inspect workload auth, policy, and path; never swap in a root token "to make it work" |
+| HTTP `429`/`5xx`/timeout | Transient fault or indeterminate request state | Check failure stage and possible prior consumption; retry only after authorized reconciliation |
 
-Mã HTTP và chuỗi thông báo lỗi **phụ thuộc phiên bản Vault, chính sách và cách request được gửi**. Không hardcode một mã lỗi duy nhất thành chẩn đoán “already unwrapped” hay “expired”.
+HTTP status codes and error message strings **depend on Vault version, policies, and how requests are sent**. Never hardcode a single error string to diagnose "already unwrapped" vs. "expired".
 
-## 10. Bảo vệ token và điều tra nguồn phát
+## 10. Protecting Tokens and Investigating Origins
 
-Wrapping token là **bearer credential**: ai lấy được nó trước khi unwrap có thể có cơ hội nhận dữ liệu đã bọc. Bảo mật của luồng chuyển giao phụ thuộc vào việc bảo vệ token trong suốt thời gian hiệu lực.
+A wrapping token is a **bearer credential**: anyone capturing it before unwrapping has a chance to retrieve the wrapped data. Delivery security hinges on protecting the token throughout its valid window.
 
-Khuyến nghị:
+Recommendations:
 
-1. **Không ghi log token:** tránh log header `X-Vault-Token`, `wrap_info.token`, request body `token`, HTTP trace hoặc exception chứa secret.
-2. **Bảo vệ đường truyền:** dùng TLS, mTLS khi thích hợp; khóa truy cập queue/secret store theo danh tính workload và phân tách môi trường.
-3. **Định danh request:** dùng delivery ID riêng, lưu issuer/endpoint kỳ vọng, thời điểm phát hành và accessor dùng cho đối chiếu. Tránh dùng chính wrapping token làm khóa audit hay idempotency.
-4. **Giảm bề mặt truy cập:** producer chỉ được phép phát hành loại secret cần thiết; consumer chỉ được phép lookup/unwrap cho luồng được giao; giới hạn quyền nội bộ theo tenant/owner.
-5. **Cảnh báo bất thường:** nhiều token cùng request, provenance mismatch, số lượng unwrap fail tăng, TTL hết trước khi xử lý hoặc đột biến trong queue backlog.
+1. **Never log tokens:** keep `X-Vault-Token`, `wrap_info.token`, body `token` fields, HTTP traces, and secret-bearing exceptions out of logs.
+2. **Protect transport:** use TLS, and mTLS where appropriate; lock queue/secret-store access to specific workload identities and separate environments.
+3. **Identify requests:** assign dedicated delivery IDs, store expected issuer/endpoint, issuance timestamp, and accessor for reconciliation. Avoid using the wrapping token itself as an audit or idempotency key.
+4. **Minimize access surface:** allow producers to issue only the needed secret type; allow consumers to lookup/unwrap only for their assigned workflow; scope internal access by tenant/owner.
+5. **Alert on anomalies:** multiple tokens for one request, provenance mismatches, spikes in unwrap failures, TTL expiring prior to handling, or sudden queue backlog growth.
 
-Nếu nghi token bị lộ, hãy ngừng chuyển tiếp token, cách ly yêu cầu và dùng quy trình thu hồi wrapper/credential tương ứng khi còn khả thi. **Thu hồi wrapping token không tự bảo đảm secret gốc đã bị vô hiệu hóa**, nhất là nếu secret đã được unwrap hoặc đang nằm trong một hệ thống khác; cần đánh giá việc revoke AppRole SecretID, database credential hoặc lease tùy loại secret.
+If token leakage is suspected, stop forwarding the token, isolate the request, and revoke the wrapper/credential where still feasible. **Revoking a wrapping token does not automatically invalidate the underlying secret**, especially if already unwrapped or held in another system; evaluate revoking the AppRole SecretID, database credential, or lease depending on secret type.
 
-### 10.1. Những gì Vault audit và log ứng dụng có thể giúp
+### 10.1. What Vault Audit Logs and Application Logs Can Tell You
 
-Audit Vault (khi được cấu hình) và log nghiệp vụ có thể hỗ trợ đối chiếu thời điểm gọi lookup/unwrap, response status, token accessor hoặc request ID mà không cần lộ token. Cần hiểu cách Vault audit hash/redact dữ liệu, kiểm soát quyền xem audit log và retention.
+Vault audit logs (when enabled) and application logs help correlate lookup/unwrap timestamps, response statuses, token accessors, or request IDs without exposing raw tokens. Understand how Vault audit hashes/redacts fields, and restrict audit log read access and retention.
 
-**Không kỳ vọng audit mặc nhiên chứng minh ai nhận được bản rõ**: request có thể đã xử lý nhưng caller mất kết nối, log có thể thiếu hoặc dữ liệu đã bị tiêu thụ ngoài ứng dụng. Đánh giá kết hợp sự kiện producer, broker, Vault, consumer và hệ thống downstream.
+**Do not expect audit logs alone to prove who received the plaintext**: a request may have succeeded while the caller lost connection, logs might be incomplete, or data may have been consumed outside the application. Evaluate events across producer, broker, Vault, consumer, and downstream systems together.
 
-## 11. Kiểm thử tích hợp và fault injection
+## 11. Integration Testing and Fault Injection
 
-Để kiểm tra thực tế, dùng Vault test cô lập với chính sách riêng. Có thể chạy Vault trong môi trường kiểm thử với lifecycle rõ ràng, tạo AppRole test và cấp SecretID được response-wrap. Không dùng token/SecretID production trong fixture, sample hay log của test.
+For realistic validation, use an isolated test Vault with dedicated policies. Run Vault in a test environment with a clear lifecycle, create a test AppRole, and issue response-wrapped SecretIDs. Never put production tokens or SecretIDs into test fixtures, samples, or logs.
 
-| Kịch bản | Cách thực hiện | Kỳ vọng |
+| Scenario | How to execute | Expectation |
 | --- | --- | --- |
-| Hợp lệ | Tạo wrapper TTL phù hợp, lookup đúng path/accessor, unwrap | Nhận `data.secret_id`, đánh dấu `CONSUMED` |
-| Unwrap lần hai | Dùng lại token đã tiêu thụ | Vault từ chối; consumer không xử lý thành công lần hai |
-| Hết TTL | Tạo wrapper TTL rất ngắn, chờ quá hạn trong test | Lookup/unwrap không còn lấy được payload; đề nghị phát hành mới |
-| Sai nguồn | Tạo wrapper từ role hoặc endpoint khác | Bị chặn trước unwrap khi so sánh `creation_path` |
-| Accessor bị tráo | Thay expected accessor bằng giá trị hợp lệ của request khác | Bị từ chối trước unwrap |
-| Dữ liệu sai schema | Bọc payload có cấu trúc khác nhưng chỉ chấp nhận SecretID | Báo lỗi payload, không login bằng dữ liệu sai |
-| Hai consumer song song | Cùng claim một delivery | Chỉ một worker được phép gọi unwrap |
-| Timeout sau request | Cắt kết nối hoặc inject failure sau khi gửi unwrap | Trạng thái `UNCERTAIN`; không retry mù |
-| Auth token hết hạn | Làm hết hiệu lực session token theo phương thức auth dùng trong test | Báo lỗi auth và xử lý đăng nhập lại; không nhầm với TTL của wrapper |
+| Valid | Create wrapper with proper TTL, look up exact path/accessor, unwrap | Receives `data.secret_id`, marks `CONSUMED` |
+| Second unwrap | Reuse consumed token | Vault rejects; consumer does not succeed a second time |
+| Expired TTL | Create wrapper with very short TTL, wait past deadline in test | Lookup/unwrap can no longer fetch payload; request new issuance |
+| Wrong origin | Create wrapper from another role or endpoint | Blocked before unwrap when comparing `creation_path` |
+| Swapped accessor | Replace expected accessor with valid accessor from another request | Rejected before unwrap |
+| Wrong payload schema | Wrap differently structured payload where only SecretID is accepted | Payload error raised; never logs in with bad data |
+| Two concurrent consumers | Both claim the same delivery | Only one worker is allowed to invoke unwrap |
+| Timeout after request | Drop connection or inject failure right after sending unwrap | State becomes `UNCERTAIN`; no blind retry |
+| Auth token expired | Invalidate session token under test auth method | Raises auth error and triggers re-login; not confused with wrapper TTL |
 
-**Ví dụ khung kiểm thử (JUnit 5/AssertJ):**
+**Test scaffold example (JUnit 5/AssertJ):**
 
 ~~~java
 @Test
 void rejectsWrapperFromUnexpectedCreationPath() {
-    // Fixture cấp wrapper của role khác, trong Vault test độc lập.
+    // Fixture issues another role's wrapper in an isolated test Vault.
     String otherRoleToken = testVault.wrapSecretId("payments-api");
     String trustedAccessor = testVault.accessorFor(otherRoleToken);
 
@@ -467,39 +467,39 @@ void rejectsWrapperFromUnexpectedCreationPath() {
             .isInstanceOf(SecurityException.class)
             .hasMessageContaining("creation_path");
 
-    // Xác minh ở tầng test rằng thao tác unwrap chưa được gọi.
+    // Verify in test assertions that unwrap was never invoked.
 }
 ~~~
 
-`testVault` là fixture giả định, cần xây dựng trong dự án. Test này minh họa điều kiện nghiệp vụ; không có nghĩa đoạn mã là một test độc lập có thể chạy ngay. Các test tích hợp cần dùng Vault thật trong môi trường test, kiểm tra quyền token theo workload, và xác nhận wrapper **chưa bị tiêu thụ** ở tình huống sai nguồn.
+`testVault` is a placeholder test fixture you build in your project. This snippet illustrates the business condition, not a standalone runnable test. Real integration tests must run against a real Vault in a test environment, verify workload token permissions, and assert the wrapper **was not consumed** on origin mismatches.
 
-Với test TTL, dùng thời gian chờ có giới hạn, không để test treo hoặc phụ thuộc một giá trị sleep cố định. Với fault injection, phải quan sát liệu Vault đã tiêu thụ token hay chưa qua hành vi/API/audit thích hợp, thay vì gán một kết luận theo lỗi mạng.
+For TTL tests, use bounded waits so tests never hang or depend on fragile fixed sleeps. For fault injection, observe whether Vault consumed the token via API behavior/audit logs rather than inferring it solely from a network exception.
 
-## 12. Bài thực hành: nhận AppRole SecretID an toàn
+## 12. Lab Exercise: Receiving an AppRole SecretID Safely
 
-**Bối cảnh:** pipeline triển khai tạo SecretID cho service `orders-api` và gửi wrapping token qua queue riêng. Consumer Spring Boot nhận token, unwrap và dùng SecretID để login theo AppRole trước khi truy cập KV/Transit/PKI tùy policy được cấp.
+**Scenario:** a deployment pipeline generates a SecretID for `orders-api` and sends the wrapping token via a dedicated queue. A Spring Boot consumer receives the token, unwraps it, and uses the SecretID for AppRole login before accessing KV/Transit/PKI according to granted policies.
 
-Các bước thực hành:
+Lab steps:
 
-1. Cấu hình Vault test với AppRole `orders-api`, một AppRole `payments-api` dùng để thử sai nguồn, policy phát hành SecretID và policy consumer thích hợp.
-2. Tạo wrapping token TTL ngắn từ endpoint `auth/approle/role/orders-api/secret-id`, lưu metadata kiểm chứng trong một bản ghi delivery đáng tin.
-3. Dùng `sys/wrapping/lookup` xác nhận `creation_path` và `wrapping_accessor` đúng kỳ vọng; sau đó gọi unwrap một lần.
-4. Thử gửi lại cùng token, để token hết TTL, thay token của role khác và thay accessor; ghi nhận trạng thái nội bộ khác nhau.
-5. Tạo hai consumer cạnh tranh cùng request, dùng compare-and-set để chỉ một consumer gọi unwrap.
-6. Giả lập timeout sau khi gửi unwrap, chuyển request sang `UNCERTAIN`, diễn tập quy trình đối soát và yêu cầu phát hành mới.
-7. Kiểm tra dashboard: tỷ lệ thành công, mismatch, lỗi auth, thời gian queue và độ tuổi token khi tới consumer; đảm bảo không log secret/token.
+1. Configure a test Vault with AppRole `orders-api`, another AppRole `payments-api` to test wrong origin, SecretID issuance policies, and consumer policies.
+2. Issue a short-TTL wrapping token from `auth/approle/role/orders-api/secret-id`, storing verification metadata in a trusted delivery record.
+3. Use `sys/wrapping/lookup` to confirm expected `creation_path` and `wrapping_accessor`; then invoke unwrap once.
+4. Resend the same token, let a token exceed its TTL, swap in a token from another role, and swap the accessor; observe the distinct internal states.
+5. Spawn two competing consumers on the same request, using compare-and-set so only one consumer invokes unwrap.
+6. Simulate a timeout right after sending unwrap, transition the request to `UNCERTAIN`, and rehearse reconciliation plus re-issuance.
+7. Inspect dashboards: success rate, mismatch count, auth errors, queue latency, and token age upon consumer arrival; confirm no secrets or tokens appear in logs.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao không thể coi lỗi “wrapping token invalid” đồng nghĩa chắc chắn với “token đã được unwrap”?
-2. `creation_path` chứng minh được điều gì, và không chứng minh được điều gì về người gửi?
-3. Vì sao chỉ so sánh accessor lấy từ cùng message không được xác thực là chưa đủ?
-4. Khi lookup thành công nhưng unwrap timeout, tại sao retry ngay có thể che mất tình huống token đã được tiêu thụ?
-5. TTL của wrapping token khác TTL của AppRole SecretID và lease của dynamic secret thế nào?
-6. Tại sao database cần trạng thái `UNCERTAIN` thay vì chỉ hai trạng thái thành công/thất bại?
+1. Why can a "wrapping token invalid" error not be treated as certain proof that "the token was already unwrapped"?
+2. What does `creation_path` prove, and what does it fail to prove about the sender?
+3. Why is comparing an accessor extracted from the same unauthenticated message insufficient?
+4. When lookup succeeds yet unwrap times out, why can immediate retrying mask the fact that the token was already consumed?
+5. How does a wrapping token's TTL differ from an AppRole SecretID's TTL and a dynamic secret's lease?
+6. Why does the database need an `UNCERTAIN` state instead of only success/failure states?
 
-## 13. Tổng kết
+## 13. Summary
 
-Trong **Vault Cubbyhole và response wrapping**, wrapping token đại diện cho một quyền **đọc phản hồi bí mật một lần trong thời hạn ngắn**. Khi token đã unwrap, hết TTL hoặc không đúng nguồn kỳ vọng, hệ thống phải xử lý theo trạng thái được chứng minh, không suy diễn nguyên nhân từ một mã lỗi chung. Kiểm tra `creation_path`/accessor, ràng buộc danh tính workload và request ID, khóa xử lý trùng, audit và đối soát khi timeout là những điểm then chốt.
+In **Vault Cubbyhole and response wrapping**, a wrapping token represents a **short-lived, single-use right to read a wrapped secret response**. When a token has already been unwrapped, expired, or comes from an unexpected origin, the system must act on verified state rather than guessing one cause from a generic error code. Verifying `creation_path`/accessor, binding workload identity and request ID, locking out duplicate execution, auditing, and reconciling timeouts are essential.
 
-Với **Spring Vault**, `VaultOperations` có thể gọi `sys/wrapping/lookup` để xem metadata trước khi gọi `sys/wrapping/unwrap`. Kết quả unwrap chỉ nên được dùng trong nghiệp vụ đã phê duyệt và bảo vệ dữ liệu trong bộ nhớ. Cách thiết kế này giúp ứng dụng Java xử lý được các tình huống đã tiêu thụ, hết hạn và sai nguồn mà vẫn giữ đúng nguyên tắc bí mật, phân quyền và kiểm thử tích hợp của HashiCorp Vault.
+With **Spring Vault**, `VaultOperations` can call `sys/wrapping/lookup` to inspect metadata before calling `sys/wrapping/unwrap`. Unwrapped results should be used solely within approved workflows and protected in memory. This design enables Java applications to handle consumed, expired, and wrong-origin scenarios while upholding HashiCorp Vault's secrecy, least-privilege, and integration-testing principles.

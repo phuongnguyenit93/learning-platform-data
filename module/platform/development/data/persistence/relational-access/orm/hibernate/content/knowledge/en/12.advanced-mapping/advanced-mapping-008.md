@@ -1,48 +1,48 @@
-# Ánh xạ lược đồ có sẵn với tên đặc biệt, kiểu cột cũ hoặc cấu trúc bất thường
+# Mapping Legacy Schemas with Special Names, Legacy Column Types, or Unusual Structures
 
-Khi bắt đầu một dự án mới, lập trình viên thường thiết kế entity rồi để migration tạo bảng tương ứng. Với hệ thống đang vận hành nhiều năm, chiều công việc có thể ngược lại: **database đã tồn tại**, có dữ liệu thật, ràng buộc và quy ước tên cũ; nhiệm vụ của JPA/Hibernate là ánh xạ chính xác lược đồ đó mà vẫn giữ hành vi của ứng dụng cũ.
+When starting a greenfield project, developers typically design entities first and let migrations create matching tables. For systems that have operated for years, the workflow can run in reverse: **the database already exists** with production data, constraints, and legacy naming conventions; JPA/Hibernate's job is to map that schema accurately while preserving the behavior of existing applications.
 
-Những khó khăn thường gặp gồm tên bảng có khoảng trắng hoặc trùng từ khóa SQL, identifier phân biệt chữ hoa/chữ thường, kiểu `CHAR(1)` lưu trạng thái, ngày lưu bằng `CHAR(8)`, số tiền lưu bằng số nguyên, khóa ghép, khóa ngoại tham chiếu mã nghiệp vụ, bảng không có khóa chính, view chỉ đọc hoặc một entity trải trên nhiều bảng. Chúng không nhất thiết yêu cầu viết lại toàn bộ dữ liệu; Hibernate có nhiều cơ chế ánh xạ nhưng mỗi cơ chế có giới hạn.
+Common challenges include table names with spaces or SQL reserved words, case-sensitive identifiers, `CHAR(1)` status flags, dates stored as `CHAR(8)`, monetary amounts stored as integers, composite keys, foreign keys referencing business codes, tables without primary keys, read-only views, or one entity spanning multiple tables. These do not necessarily require rewriting all data; Hibernate offers various mapping mechanisms, though each has limits.
 
-Bài học thuộc chương **Ánh xạ nâng cao** của module *Data Persistence Relational Access ORM Hibernate*, sử dụng Jakarta Persistence (`jakarta.persistence.*`) và một số phần mở rộng của Hibernate ORM. Ví dụ SQL dùng **PostgreSQL** để thể hiện cách trích dẫn identifier; ký tự quote và những kiểu dữ liệu đặc thù khác nhau giữa các hệ quản trị.
+This lesson belongs to the **Advanced Mapping** chapter of *Data Persistence Relational Access ORM Hibernate*, using Jakarta Persistence (`jakarta.persistence.*`) alongside select Hibernate ORM extensions. SQL examples use **PostgreSQL** to illustrate identifier quoting; quote characters and specialized types vary across database management systems.
 
-## 1. Tư duy database-first: ánh xạ đúng hợp đồng hiện có
+## 1. Database-First Mindset: Mapping the Existing Contract Accurately
 
-Với schema mới, ta thường bắt đầu:
-
-~~~text
-Java entity → migration → bảng, cột, khóa, chỉ mục
-~~~
-
-Với schema cũ, luồng công việc là:
+With a new schema, we typically start with:
 
 ~~~text
-Schema thực tế + dữ liệu + quy tắc truy cập cũ
-                        ↓
-             Phân tích ánh xạ
-                        ↓
-       Entity, identifier, converter,
-      relationship và metadata Hibernate
-                        ↓
-        Truy vấn/ghi đúng dữ liệu hiện có
+Java entity → migration → tables, columns, keys, indexes
 ~~~
 
-Một ánh xạ “biên dịch được” vẫn có thể sai nếu đọc nhầm cột, chọn sai kiểu Java, không xử lý phần đệm `CHAR` hoặc cho rằng một bảng không có PK có thể được Hibernate quản lý như entity bình thường.
+With a legacy schema, the workflow is:
 
-Cần phân biệt bốn tầng:
+~~~text
+Actual schema + data + legacy access rules
+                        ↓
+                 Mapping analysis
+                        ↓
+       Entities, identifiers, converters,
+       relationships, and Hibernate metadata
+                        ↓
+     Querying/writing existing data accurately
+~~~
 
-| Tầng | Ví dụ | Cần xác minh |
+A mapping that "compiles" can still be wrong if it reads the wrong column, picks the wrong Java type, mishandles `CHAR` padding, or assumes a keyless table can be managed by Hibernate like a regular entity.
+
+Distinguish four layers:
+
+| Layer | Example | What to Verify |
 | --- | --- | --- |
-| Cấu trúc vật lý | `"Legacy"."Order Archive"`, `"Amt_Cents"`, `CHAR(8)` | Tên chính xác, kiểu cột, nullability, constraint, index |
-| Hợp đồng dữ liệu | `N` = New; ngày `20261201`; tiền lưu theo cent | Ý nghĩa, đơn vị, cách mã hóa, giá trị lịch sử |
-| Mapping ORM | `@Table`, `@Column`, `@Convert`, `@EmbeddedId` | Entity có nạp/ghi đúng bảng, khóa và kiểu không |
-| Quy tắc nghiệp vụ | Không đặt số tiền âm, không đổi mã đơn đã lưu | Kiểm tra giá trị và giao dịch phù hợp |
+| Physical structure | `"Legacy"."Order Archive"`, `"Amt_Cents"`, `CHAR(8)` | Exact names, column types, nullability, constraints, indexes |
+| Data contract | `N` = New; date `20261201`; money stored in cents | Meaning, units, encoding, historical values |
+| ORM mapping | `@Table`, `@Column`, `@Convert`, `@EmbeddedId` | Whether entity loads/writes the right tables, keys, and types |
+| Business rules | No negative amounts, no altering saved order IDs | Value checks and proper transaction boundaries |
 
-**Mục tiêu không chỉ là “Hibernate đọc được một hàng”.** Các thao tác ghi, quan hệ, tìm theo khóa, khóa đồng thời và hệ thống khác đang dùng database đó phải tiếp tục nhất quán.
+**The goal is not merely "Hibernate can read one row."** Writes, relationships, key lookups, concurrent locking, and other systems sharing that database must remain consistent.
 
-## 2. Một schema giả định có tên và kiểu cũ
+## 2. A Sample Legacy Schema with Old Names and Types
 
-Giả sử hệ thống lưu đơn đặt hàng từ phần mềm cũ. Trong PostgreSQL, tên schema có chữ hoa, tên bảng và cột chứa khoảng trắng, một số cột dùng định dạng dữ liệu riêng.
+Suppose a system stores purchase orders from a legacy application. In PostgreSQL, the schema name has uppercase letters, table and column names contain spaces, and some columns use custom data formats.
 
 ~~~sql
 CREATE SCHEMA "Legacy";
@@ -72,12 +72,12 @@ CREATE TABLE "Legacy"."Order Archive" (
 );
 ~~~
 
-Dữ liệu minh họa:
+Sample data:
 
 ~~~sql
 INSERT INTO "Legacy"."Customer Registry"
     ("Cust No", "Display Name")
-VALUES ('CUST0001', 'Công ty An');
+VALUES ('CUST0001', 'An Company');
 
 INSERT INTO "Legacy"."Order Archive"
     ("Order No", "Cust No", "Amt_Cents",
@@ -87,22 +87,22 @@ VALUES
      TIMESTAMP '2026-11-15 09:30:00');
 ~~~
 
-Trong schema này:
+In this schema:
 
-- `"Order Archive"` và `"Cust No"` chứa khoảng trắng; PostgreSQL yêu cầu **double quotes** để giữ tên nguyên văn.
-- `"Legacy"` có chữ hoa nên phải quote đúng khi truy cập dưới chế độ phân biệt identifier.
-- `"Order No"` là ID do hệ thống cũ gán, không có khai báo identity/sequence.
-- `"Amt_Cents"` lưu **đơn vị nhỏ nhất** bằng `BIGINT`, không phải `DECIMAL` tiền.
-- `"Status Flag"` dùng các mã `N`/`C`.
-- `"Planned Date"` lưu ngày theo chuỗi `yyyyMMdd`.
-- `"Created At"` là timestamp **không kèm múi giờ**.
-- `"Cust No"` là FK trỏ tới bảng khách hàng, không phải một object lồng trực tiếp trong ô.
+- `"Order Archive"` and `"Cust No"` contain spaces; PostgreSQL requires **double quotes** to preserve exact names.
+- `"Legacy"` has uppercase letters and must be quoted properly under case-sensitive identifier rules.
+- `"Order No"` is an ID assigned by the legacy system, with no identity/sequence declaration.
+- `"Amt_Cents"` stores **minor currency units** as `BIGINT`, not monetary `DECIMAL`.
+- `"Status Flag"` uses codes `N`/`C`.
+- `"Planned Date"` stores dates as `yyyyMMdd` strings.
+- `"Created At"` is a timestamp **without time zone**.
+- `"Cust No"` is an FK pointing to the customer table, not an object nested in a cell.
 
-Ta sẽ dùng ví dụ này để ánh xạ từ schema có sẵn sang mã Java có kiểu dữ liệu dễ hiểu.
+We will use this example to map from the existing schema to clean, readable Java types.
 
-## 3. Tên bảng, cột, schema và dấu trích dẫn identifier
+## 3. Table, Column, and Schema Names and Identifier Quoting
 
-Với JPA, `@Table` và `@Column` có thể chỉ định tên chính xác:
+In JPA, `@Table` and `@Column` can specify exact names:
 
 ~~~java
 @Entity
@@ -114,7 +114,7 @@ public class OrderEntity {
 }
 ~~~
 
-Với tên đặc biệt, cần phân biệt **chuỗi Java** và **tên SQL sau khi quote**. Để ánh xạ bảng `"Legacy"."Order Archive"` trong Hibernate:
+For special names, distinguish the **Java string** from the **quoted SQL name**. To map `"Legacy"."Order Archive"` in Hibernate:
 
 ~~~java
 @Entity
@@ -131,35 +131,35 @@ public class LegacyOrder {
 }
 ~~~
 
-Một chuỗi Java `"\"Order Archive\""` có giá trị là `"Order Archive"` với **hai dấu double quote thực** được truyền vào metadata, nhờ đó Hibernate biết đây là identifier cần quote.
+The Java string `"\"Order Archive\""` evaluates to `"Order Archive"` with **two literal double quotes** passed into metadata, telling Hibernate this identifier must be quoted.
 
-Với cột:
+For a column:
 
 ~~~java
 @Column(name = "\"Status Flag\"")
 private String statusCode;
 ~~~
 
-SQL tương ứng sẽ tham chiếu dạng:
+Generated SQL will reference it like:
 
 ~~~sql
 SELECT o."Order No", o."Status Flag"
 FROM "Legacy"."Order Archive" o;
 ~~~
 
-Trường hợp identifier đặc biệt thường cần quote:
+Special identifier cases that commonly require quoting:
 
-| Tình huống | Ví dụ | Ghi chú |
+| Scenario | Example | Note |
 | --- | --- | --- |
-| Chứa khoảng trắng | `"Order Archive"` | Không thể để identifier trần theo cú pháp SQL thông thường |
-| Trùng từ khóa SQL | `"Order"`, `"User"` | Danh sách từ khóa phụ thuộc dialect/database |
-| Phân biệt hoa/thường | `"Cust No"`, `"MixedCase"` | Quote giữ cách viết trong PostgreSQL |
-| Ký tự đặc biệt | `"net-amount"` | Có thể cần quote vì dấu gạch ngang được hiểu như toán tử |
-| Tên chuẩn, không đặc biệt | `customer_id` | Thường không cần quote |
+| Contains spaces | `"Order Archive"` | Cannot be written as a bare SQL identifier |
+| Matches SQL keyword | `"Order"`, `"User"` | Reserved keyword list depends on dialect/database |
+| Case-sensitive | `"Cust No"`, `"MixedCase"` | Quoting preserves casing in PostgreSQL |
+| Special characters | `"net-amount"` | May need quoting because hyphens parse as operators |
+| Standard clean name | `customer_id` | Usually does not require quoting |
 
-**Không phải mọi hệ quản trị dùng cùng cú pháp trích dẫn.** PostgreSQL và nhiều hệ thống SQL dùng double quotes, MySQL có thể dùng backticks, SQL Server có các kiểu quote riêng. Hibernate Dialect chịu trách nhiệm biểu diễn identifier đã được đánh dấu quoted theo database đang dùng.
+**Not all DBMSs use the same quoting syntax.** PostgreSQL and many SQL databases use double quotes, MySQL may use backticks, and SQL Server uses its own quoting delimiters. The Hibernate Dialect formats quoted identifiers appropriately for the target database.
 
-### Tên entity Java khác tên bảng SQL
+### Java Entity Name Differs from SQL Table Name
 
 ~~~java
 @Entity(name = "ArchivedOrder")
@@ -168,13 +168,13 @@ public class LegacyOrder {
 }
 ~~~
 
-Khi đó:
+Here:
 
-- `LegacyOrder` là tên class Java.
-- `ArchivedOrder` là **tên entity** dùng trong JPQL/HQL.
-- `"Legacy"."Order Archive"` là **tên bảng SQL**.
+- `LegacyOrder` is the Java class name.
+- `ArchivedOrder` is the **entity name** used in JPQL/HQL.
+- `"Legacy"."Order Archive"` is the **SQL table name**.
 
-Truy vấn JPQL:
+JPQL query:
 
 ~~~java
 List<LegacyOrder> orders = em.createQuery(
@@ -183,63 +183,63 @@ List<LegacyOrder> orders = em.createQuery(
 ).getResultList();
 ~~~
 
-JPQL dùng entity name và thuộc tính Java; không viết trực tiếp `FROM "Legacy"."Order Archive"` trừ khi đang viết SQL native.
+JPQL uses entity names and Java properties; do not write `FROM "Legacy"."Order Archive"` unless writing native SQL.
 
-## 4. Quoting toàn cục và naming strategy
+## 4. Global Quoting and Naming Strategies
 
-Hibernate có tùy chọn đặt tất cả identifier trong dấu quote, thường qua thuộc tính:
+Hibernate provides an option to quote all identifiers, typically via:
 
 ~~~properties
 hibernate.globally_quoted_identifiers=true
 ~~~
 
-Tùy phiên bản/cấu hình, Hibernate còn có cơ chế tự quote keyword:
+Depending on version and configuration, Hibernate also has keyword auto-quoting:
 
 ~~~properties
 hibernate.auto_quote_keyword=true
 ~~~
 
-Hai lựa chọn không hoàn toàn giống nhau:
+The two options are not identical:
 
-- **Global quoting:** yêu cầu quote toàn bộ identifier được Hibernate quản lý, kể cả những tên thông thường.
-- **Auto-quote keywords:** hỗ trợ quote các tên được nhận diện là keyword theo metadata/dialect.
-- **Quote tường minh** trong `@Table(name = "\"...\"")` và `@Column(name = "\"...\"")`: kiểm soát từng tên cụ thể.
+- **Global quoting:** quotes every Hibernate-managed identifier, including normal names.
+- **Auto-quote keywords:** selectively quotes names recognized as keywords per metadata/dialect.
+- **Explicit quoting** in `@Table(name = "\"...\"")` and `@Column(name = "\"...\"")`: controls each specific name.
 
-Không nên bật global quoting chỉ vì có một bảng đặc biệt rồi mặc định mọi schema đang có sẽ tương thích. Ở database phân biệt tên khi quote, `customer` và `"Customer"` có thể là **hai identifier khác nhau**. Cấu hình quoting toàn cục có thể làm những tên vốn hoạt động theo quy tắc folding của database trở thành tên phải khớp cách viết nguyên văn.
+Do not turn on global quoting just because one table has special characters and assume existing schemas will remain compatible. On databases that treat quoted names case-sensitively, `customer` and `"Customer"` can be **two different identifiers**. Global quoting can turn names that previously relied on database case folding into exact-match names.
 
-### Naming strategy có thể thay đổi tên cuối cùng
+### Naming Strategies Can Alter Final Names
 
-Hibernate phân biệt **implicit naming strategy** và **physical naming strategy**:
+Hibernate distinguishes **implicit naming strategy** and **physical naming strategy**:
 
-- **Implicit:** đề xuất tên logic khi annotation không khai báo tên.
-- **Physical:** có thể biến đổi tên logic thành tên vật lý cuối cùng, ví dụ `camelCase` → `snake_case`.
+- **Implicit:** derives logical names when annotations omit explicit names.
+- **Physical:** transforms logical names into final physical names, e.g. `camelCase` → `snake_case`.
 
-Spring Boot thường có quy ước đặt tên riêng theo cấu hình, nên `@Column(name="CustomerNo")` chưa đủ để kết luận SQL cuối cùng chắc chắn dùng đúng cách viết đó dưới mọi naming strategy.
+Spring Boot often configures its own naming conventions, so `@Column(name="CustomerNo")` alone does not guarantee final SQL uses that exact spelling under every naming strategy.
 
-Với database cũ, nên:
+For legacy databases, you should:
 
-1. Khai báo tên bảng/cột thực sự bằng annotation.
-2. Xem physical naming strategy đang được cấu hình.
-3. Nếu cần giữ nguyên tên khai báo, dùng chiến lược tương ứng như `org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl` trong Hibernate, sau khi xem hệ quả với **toàn bộ mô hình**.
-4. Quan sát SQL thực tế và xác nhận schema có đúng identifier.
+1. Declare actual table/column names explicitly via annotations.
+2. Check which physical naming strategy is configured.
+3. To preserve declared names verbatim, use a corresponding strategy like Hibernate's `org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl` after reviewing its impact on the **entire model**.
+4. Inspect generated SQL and verify the schema matches exact identifiers.
 
-Ví dụ cấu hình Spring Boot có thể cung cấp:
+Spring Boot configuration example:
 
 ~~~properties
 spring.jpa.hibernate.naming.physical-strategy=org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl
 ~~~
 
-Đây là tùy chọn **Hibernate/Spring Boot**, không phải thuộc tính chuẩn Jakarta Persistence. Tên class và cách cấu hình cần phù hợp với phiên bản framework đang chạy.
+This is a **Hibernate/Spring Boot** property, not a standard Jakarta Persistence property. Class names and property keys must match your framework version.
 
-## 5. Định danh `@Id` trong schema cũ: đừng áp đặt bộ sinh khóa
+## 5. `@Id` Identifiers in Legacy Schemas: Do Not Force Key Generators
 
-Trong schema ví dụ:
+In our example schema:
 
 ~~~sql
 "Order No" BIGINT PRIMARY KEY
 ~~~
 
-Cột không được khai báo `GENERATED ... AS IDENTITY` hoặc gắn sequence. Do đó entity có thể ánh xạ dạng ID **do ứng dụng hoặc hệ thống cũ cung cấp**:
+The column has no `GENERATED ... AS IDENTITY` or attached sequence. Thus the entity can map it as an **application- or legacy-assigned ID**:
 
 ~~~java
 @Id
@@ -247,7 +247,7 @@ Cột không được khai báo `GENERATED ... AS IDENTITY` hoặc gắn sequenc
 private Long orderNumber;
 ~~~
 
-Constructor nghiệp vụ nhận ID:
+Business constructor accepting the ID:
 
 ~~~java
 public LegacyOrder(Long orderNumber, CustomerRecord customer) {
@@ -256,17 +256,17 @@ public LegacyOrder(Long orderNumber, CustomerRecord customer) {
 }
 ~~~
 
-Khi persist, ứng dụng phải cấp `orderNumber` hợp lệ và duy nhất trước khi gửi insert.
+When persisting, the application must supply a valid, unique `orderNumber` before sending the insert.
 
-**Không tự thêm `@GeneratedValue(strategy = GenerationType.IDENTITY)` vào một cột không có cơ chế sinh ID**, chỉ vì các entity trong dự án mới thường dùng IDENTITY. Hibernate có thể gửi SQL trông đợi database tạo khóa nhưng database lại yêu cầu ứng dụng cung cấp nó.
+**Do not blindly add `@GeneratedValue(strategy = GenerationType.IDENTITY)` to a column lacking an ID generator** merely because greenfield entities use IDENTITY. Hibernate would emit SQL expecting the database to generate the key while the database expects the application to supply it.
 
-Với schema khác, nếu ID được sinh bằng **sequence**, có thể ánh xạ bằng `@SequenceGenerator` / `@GeneratedValue(strategy=SEQUENCE)` với tên sequence, schema và `allocationSize` phù hợp. Nếu ID được sinh bằng **trigger, default hoặc stored procedure** cũ, cần tìm hiểu cơ chế provider lấy giá trị được sinh ra; không thể mặc định mọi trigger đều tương thích ngay với `GenerationType.IDENTITY`.
+In other schemas, if IDs come from a **sequence**, map via `@SequenceGenerator` / `@GeneratedValue(strategy=SEQUENCE)` with matching sequence name, schema, and `allocationSize`. If IDs come from legacy **triggers, defaults, or stored procedures**, verify how the provider retrieves generated values; do not assume every trigger works out of the box with `GenerationType.IDENTITY`.
 
-### ID không phải một giá trị có thể đổi tùy ý
+### IDs Cannot Be Mutated Arbitrarily
 
-Ngay cả khi schema dùng mã cũ làm PK, entity ID phải ổn định sau khi đối tượng đã persistent. Muốn sửa mã nghiệp vụ thường xuyên thì nên đặt mã ấy ở một cột khác có unique constraint nếu có thể cải tiến schema. Đổi PK trực tiếp trong managed entity có thể phá vỡ persistence context và quan hệ.
+Even when a schema uses a legacy code as PK, an entity's ID must remain immutable once persistent. If a business code changes frequently, place it in a separate unique-constrained column if schema evolution is possible. Modifying PKs on managed entities breaks persistence context tracking and associations.
 
-## 6. Map lớp khách hàng với khóa `CHAR(8)`
+## 6. Mapping the Customer Class with a `CHAR(8)` Key
 
 **`CustomerRecord.java`:**
 
@@ -309,17 +309,17 @@ public class CustomerRecord {
 }
 ~~~
 
-`@Id` không cần `@GeneratedValue` vì mã khách hàng do dữ liệu cũ cấp.
+`@Id` does not use `@GeneratedValue` because customer numbers come from legacy data.
 
-**`CHAR(8)` khác `VARCHAR(8)`.** `CHAR` có ngữ nghĩa độ dài cố định; một số driver/database đệm khoảng trắng khi lưu/đọc. Ví dụ mã `"A123"` có thể được biểu diễn thành chuỗi có dấu cách ở cuối tùy truy vấn và driver.
+**`CHAR(8)` differs from `VARCHAR(8)`.** `CHAR` has fixed-length semantics; some drivers/databases pad trailing spaces on store/read. For example, `"A123"` may come back with trailing spaces depending on query and driver.
 
-Với khóa dùng để `JOIN`, so sánh hoặc cache, không tự áp dụng `trim()` một cách tùy tiện. Cần hiểu quy tắc so sánh `CHAR` của database, cách ứng dụng cũ cấp mã và liệu dấu cách có là dữ liệu hợp lệ không. Trong ví dụ, mã `CUST0001` đủ đúng 8 ký tự để tránh trường hợp đệm.
+For keys used in `JOIN`s, comparisons, or caches, never apply `trim()` indiscriminately. Understand the database's `CHAR` comparison semantics, how the legacy app assigns codes, and whether trailing spaces are significant. In this example, `CUST0001` is 8 characters long, avoiding padding ambiguity.
 
-Một converter chuẩn JPA cũng **không được đảm bảo áp dụng cho identifier `@Id`**, vì vậy muốn xử lý ID legacy nên ưu tiên kiểu Java/JDBC được hỗ trợ, giữ nguyên dữ liệu khóa và chọn chiến lược mapping có chủ đích.
+Note also that standard JPA converters are **not guaranteed to apply to `@Id` identifiers**, so for legacy IDs prefer supported Java/JDBC types, preserve raw key formatting, and pick an intentional mapping strategy.
 
-## 7. Ánh xạ FK mang tên đặc biệt
+## 7. Mapping Foreign Keys with Special Names
 
-Bảng `"Order Archive"` có cột FK `"Cust No"` tham chiếu `"Customer Registry"."Cust No"`. Ở Java, đó có thể là một quan hệ object:
+`"Order Archive"` has FK column `"Cust No"` referencing `"Customer Registry"."Cust No"`. In Java, this can be mapped as an entity association:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -331,18 +331,18 @@ Bảng `"Order Archive"` có cột FK `"Cust No"` tham chiếu `"Customer Regist
 private CustomerRecord customer;
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Metadata | Cột/bảng vật lý |
+| Metadata | Physical Column / Table |
 | --- | --- |
-| Entity sở hữu | `"Legacy"."Order Archive"` |
-| `joinColumns/name` của `@JoinColumn` | `"Order Archive"."Cust No"` |
+| Owning entity | `"Legacy"."Order Archive"` |
+| `name` on `@JoinColumn` | `"Order Archive"."Cust No"` |
 | `referencedColumnName` | `"Customer Registry"."Cust No"` |
-| Đối tượng Java | `CustomerRecord customer` |
+| Java object | `CustomerRecord customer` |
 
-Không cần tạo một `CustomerRecord` mới chỉ để mô phỏng giá trị FK. Khi đã nạp đúng `CustomerRecord` hoặc lấy managed reference phù hợp, Hibernate có thể lấy identifier của entity được tham chiếu để ghi FK.
+You do not need to construct a new `CustomerRecord` just to carry the FK value. Once the proper `CustomerRecord` is loaded or obtained as a managed reference, Hibernate extracts the referenced entity's identifier to populate the FK.
 
-Đoạn truy vấn:
+Query:
 
 ~~~java
 List<LegacyOrder> orders = em.createQuery(
@@ -351,13 +351,13 @@ List<LegacyOrder> orders = em.createQuery(
 ).getResultList();
 ~~~
 
-sẽ dùng metadata association để JOIN hai bảng đã quote đúng tên. Nếu entity được đặt `@Entity(name = "...")` riêng thì JPQL phải dùng entity name đó.
+uses association metadata to JOIN the two properly quoted tables. If an entity has a custom `@Entity(name = "...")`, JPQL must use that entity name.
 
-### FK tham chiếu cột không phải PK
+### Foreign Keys Referencing Non-PK Columns
 
-Một số schema cũ lưu FK trỏ tới **mã nghiệp vụ unique**, thay vì khóa chính. `@JoinColumn(referencedColumnName = "...")` có thể trỏ tới cột được ánh xạ phù hợp và được Hibernate hỗ trợ cho quan hệ tham chiếu non-PK, nhưng đây là trường hợp cần kiểm tra kỹ tính duy nhất và hành vi provider.
+Some legacy schemas point FKs to a **unique business code** rather than the primary key. `@JoinColumn(referencedColumnName = "...")` can target a properly mapped column and is supported by Hibernate for non-PK associations, though you must carefully verify uniqueness and provider behavior.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -368,44 +368,44 @@ Ví dụ ý tưởng:
 private CustomerRecord customer;
 ~~~
 
-Phải đảm bảo `"External Code"` được ánh xạ và **duy nhất**, phù hợp độ dài/kiểu và thực sự có dữ liệu tương ứng. Không nên trỏ relationship tới một cột có nhiều hàng cùng giá trị rồi chờ Hibernate biết chọn object nào.
+Ensure `"External Code"` is mapped and **unique**, matches length/type, and has corresponding target rows. Never point an association at a column where multiple rows share the same value expecting Hibernate to guess which object to return.
 
-Nếu schema legacy có FK ghép, dùng `@JoinColumns` cùng các cặp tên tham chiếu, và kiểm tra khóa ghép của entity đích. Không cố gom hai khóa ngoại thành một thuộc tính kiểu chuỗi ghép bằng `@Column` nếu mô hình thực tế là quan hệ.
+If a legacy schema has composite FKs, use `@JoinColumns` with matching referenced column pairs and check the target entity's composite key. Do not concatenate two foreign keys into one string `@Column` when the real relationship is relational.
 
-## 8. Dữ liệu cũ cần một lớp chuyển đổi kiểu có chủ đích
+## 8. Legacy Data Needs Purposeful Type Conversion
 
-Ngay cả khi cột SQL là `BIGINT` hoặc `CHAR`, ứng dụng mới có thể muốn một kiểu Java diễn đạt ý nghĩa nghiệp vụ. Đây là lúc cân nhắc **`AttributeConverter<X,Y>`**.
+Even when SQL columns are `BIGINT` or `CHAR`, a modern application often wants Java types expressing domain meaning. That is where **`AttributeConverter<X,Y>`** fits.
 
-Trong ví dụ:
+In our example:
 
-| Cột cũ | Kiểu SQL | Ý nghĩa thật | Kiểu Java mong muốn |
+| Legacy Column | SQL Type | Real Meaning | Desired Java Type |
 | --- | --- | --- | --- |
-| `"Amt_Cents"` | `BIGINT` | Số tiền theo đơn vị nhỏ nhất | `MoneyInCents` |
+| `"Amt_Cents"` | `BIGINT` | Amount in minor units | `MoneyInCents` |
 | `"Status Flag"` | `CHAR(1)` | `N` = New, `C` = Closed | `OrderStatus` |
-| `"Planned Date"` | `CHAR(8)` | Ngày `yyyyMMdd` | `LocalDate` |
-| `"Created At"` | `TIMESTAMP WITHOUT TIME ZONE` | Thời điểm địa phương | `LocalDateTime` |
+| `"Planned Date"` | `CHAR(8)` | Date `yyyyMMdd` | `LocalDate` |
+| `"Created At"` | `TIMESTAMP WITHOUT TIME ZONE` | Local date/time | `LocalDateTime` |
 
-Một converter thực hiện:
+A converter implements:
 
 ~~~java
 Y convertToDatabaseColumn(X attribute);
 X convertToEntityAttribute(Y dbData);
 ~~~
 
-`X` là kiểu Java mong muốn, `Y` là kiểu cơ bản mà Hibernate/JDBC có thể ánh xạ xuống cột. Converter chỉ biến đổi **một thuộc tính sang một biểu diễn cột**, không tự xây dựng join, thêm bảng hoặc chia một object thành nhiều cột.
+`X` is the desired Java type and `Y` is a basic type Hibernate/JDBC can map to the column. Converters transform **one attribute to one column representation**—they do not create joins, add tables, or split one object across multiple columns.
 
-### Không dùng `columnDefinition` như một converter
+### Do Not Use `columnDefinition` as a Converter
 
 ~~~java
 @Column(columnDefinition = "CHAR(8)")
 private LocalDate plannedDate;
 ~~~
 
-Đoạn này không tự xác định cách chuyển `LocalDate` thành chuỗi `20261201`. `columnDefinition` chủ yếu cung cấp mô tả DDL/kiểu cột khi sinh schema, còn việc chuyển dữ liệu cần mapping JDBC và/hoặc converter tương thích.
+This does not define how to convert `LocalDate` into `"20261201"`. `columnDefinition` primarily supplies DDL column type text for schema generation, whereas data conversion requires JDBC mapping and/or an appropriate converter.
 
-## 9. Converter cho trạng thái lưu bằng `CHAR(1)`
+## 9. Converter for Status Stored as `CHAR(1)`
 
-Đầu tiên định nghĩa enum nghiệp vụ:
+First define the business enum:
 
 **`OrderStatus.java`:**
 
@@ -462,9 +462,9 @@ public class OrderStatusConverter
 }
 ~~~
 
-Việc `trim()` trong chiều đọc ở đây chỉ được dùng **cho mã trạng thái một ký tự**, nơi phần đệm `CHAR` không mang ý nghĩa nghiệp vụ. Không nên sao chép cách xử lý này sang mọi cột, nhất là mã định danh hoặc dữ liệu mà khoảng trắng có ý nghĩa.
+Using `trim()` on read here is specific to **a single-character status code**, where `CHAR` padding has no business meaning. Do not blindly copy this pattern to every column, especially identifiers or strings where whitespace is meaningful.
 
-Trong entity:
+In the entity:
 
 ~~~java
 @Convert(converter = OrderStatusConverter.class)
@@ -472,11 +472,11 @@ Trong entity:
 private OrderStatus status;
 ~~~
 
-**Không đặt `@Enumerated` trên chính field đã dùng converter.** `@Enumerated(EnumType.STRING)` sẽ dự kiến lưu `NEW` và `CLOSED`, không tương thích mã cũ `N` và `C`. Chọn một cách ánh xạ: enum mapping chuẩn hoặc converter tùy biến.
+**Do not place `@Enumerated` on the same field using a converter.** `@Enumerated(EnumType.STRING)` expects to store `NEW` and `CLOSED`, which is incompatible with legacy codes `N` and `C`. Choose one mapping approach: standard enum mapping or custom converter.
 
-## 10. Converter cho ngày lưu dưới dạng `yyyyMMdd`
+## 10. Converter for Dates Stored as `yyyyMMdd`
 
-Cột `"Planned Date" CHAR(8)` không phải kiểu SQL `DATE` thực sự. Ta có thể dùng converter ánh xạ thành `LocalDate`:
+The `"Planned Date" CHAR(8)` column is not a true SQL `DATE`. We can map it to `LocalDate` via a converter:
 
 **`LegacyDateConverter.java`:**
 
@@ -508,7 +508,7 @@ public class LegacyDateConverter
 
         String normalized = dbData.trim();
         if (normalized.isEmpty()) {
-            return null; // Chỉ khi nghiệp vụ quy định chuỗi trống = thiếu ngày.
+            return null; // Only if business rules define blank string = missing date.
         }
 
         return LocalDate.parse(normalized, FORMAT);
@@ -516,7 +516,7 @@ public class LegacyDateConverter
 }
 ~~~
 
-Trong entity:
+In the entity:
 
 ~~~java
 @Convert(converter = LegacyDateConverter.class)
@@ -524,21 +524,21 @@ Trong entity:
 private LocalDate plannedDate;
 ~~~
 
-`DateTimeFormatter.BASIC_ISO_DATE` xử lý ví dụ `20261201`. Nếu database thực tế có giá trị `00000000`, `99999999` hay chuỗi trống mang ý nghĩa đặc biệt, cần bổ sung quy tắc xử lý **theo tài liệu nghiệp vụ**, không tự đoán đó là ngày hợp lệ.
+`DateTimeFormatter.BASIC_ISO_DATE` parses values like `20261201`. If the real database contains sentinel values such as `00000000`, `99999999`, or blanks with special meanings, handle them **per business documentation** rather than assuming every value is a valid date.
 
-**Không thêm `@Temporal` cho `LocalDate` trong ví dụ.** `@Temporal` thuộc kiểu ngày giờ legacy như `java.util.Date`/`Calendar`; thuộc tính có `@Temporal` cũng không thuộc nhóm áp dụng converter bình thường theo chuẩn JPA.
+**Do not add `@Temporal` to `LocalDate` in this example.** `@Temporal` is for legacy date/time types like `java.util.Date`/`Calendar`; attributes marked `@Temporal` are also excluded from standard JPA converter application.
 
-### Giới hạn truy vấn ngày dạng chuỗi
+### Query Limitations of String-Formatted Dates
 
-Nếu cột lưu đúng `yyyyMMdd` với ngày hợp lệ và độ dài đồng nhất, so sánh chuỗi theo thứ tự từ điển có thể cùng thứ tự thời gian ở một số truy vấn; tuy nhiên database vẫn xem đó là `CHAR`, không phải `DATE`. Các phép cộng ngày, múi giờ, index trên biểu thức chuyển đổi và kiểm tra ngày hợp lệ có thể khó hơn.
+If a column reliably stores valid `yyyyMMdd` dates of uniform length, lexicographical string comparisons align with chronological order in some queries; still, the database treats it as `CHAR`, not `DATE`. Date arithmetic, timezones, conversion-expression indexes, and date validation become harder.
 
-Nếu có quyền cải tiến schema, chuyển dần sang cột `DATE` thực sự thường là lựa chọn lâu dài. Nếu chưa thể đổi, converter giúp domain dùng kiểu Java đúng mà không phá định dạng cũ.
+When schema evolution is allowed, gradually migrating to a true `DATE` column is usually better long-term. Until then, converters let the domain use proper Java types without breaking the legacy format.
 
-## 11. Tiền lưu dưới dạng số nguyên đơn vị nhỏ nhất
+## 11. Money Stored as Minor-Unit Integers
 
-Cột `"Amt_Cents" BIGINT` lưu lượng tiền theo cent. Không thể đọc số `157500` rồi hiển thị như `157500.00` đơn vị chính mà không tính đến đơn vị lưu.
+`"Amt_Cents" BIGINT` stores money in cents. You cannot read `157500` and display it as `157500.00` major units without accounting for storage scale.
 
-Một value object cho tiền theo cent:
+A value object for money in cents:
 
 **`MoneyInCents.java`:**
 
@@ -588,7 +588,7 @@ public final class MoneyInCents {
 }
 ~~~
 
-Đoạn này **giả định đơn vị nhỏ nhất có 2 chữ số thập phân**. Đây không phải quy tắc áp dụng cho tất cả tiền tệ; nếu hệ thống dùng VND không có cent hoặc một cột lưu theo đơn vị khác, hãy đặt tên value object và phép đổi cho đúng hợp đồng dữ liệu.
+This **assumes minor units have 2 decimal places**. That rule does not fit all currencies; if the system uses VND (no cents) or another storage unit, name the value object and scale conversion to match your exact data contract.
 
 Converter:
 
@@ -617,7 +617,7 @@ public class MoneyInCentsConverter
 }
 ~~~
 
-Trong entity:
+In the entity:
 
 ~~~java
 @Convert(converter = MoneyInCentsConverter.class)
@@ -625,11 +625,11 @@ Trong entity:
 private MoneyInCents amount;
 ~~~
 
-`AttributeConverter<MoneyInCents, Long>` hợp với cột `BIGINT` trong ví dụ. Nếu cột cũ là `DECIMAL(19,0)` hoặc Oracle `NUMBER(19,0)`, kiểu JDBC và kiểu `Y` cần được lựa chọn lại sau khi kiểm tra driver và metadata. Đừng mặc định mọi loại cột số không có phần thập phân đều nên đọc bằng `Long` nếu giá trị có thể vượt phạm vi số nguyên 64-bit.
+`AttributeConverter<MoneyInCents, Long>` fits the `BIGINT` column in this example. If a legacy column is `DECIMAL(19,0)` or Oracle `NUMBER(19,0)`, verify the JDBC driver and metadata before picking `Y`. Never assume every unscaled numeric column fits in a 64-bit `Long` if values can exceed its range.
 
-## 12. Entity `LegacyOrder` kết hợp các ánh xạ
+## 12. Combining Mappings in the `LegacyOrder` Entity
 
-Sau khi có `CustomerRecord` và các converter, ta viết entity ánh xạ toàn bộ bảng đơn hàng.
+With `CustomerRecord` and the converters ready, we can write the entity mapping the entire order table.
 
 **`LegacyOrder.java`:**
 
@@ -732,7 +732,7 @@ public class LegacyOrder {
 }
 ~~~
 
-Lớp giữ tên Java dễ đọc, trong khi annotation trỏ tới những tên SQL legacy có dấu quote. Trong Java:
+The class keeps readable Java names while annotations point to quoted legacy SQL names. In Java:
 
 ~~~java
 LegacyOrder order = em.find(LegacyOrder.class, 10001L);
@@ -742,9 +742,9 @@ System.out.println(order.getAmount().toMajorUnits()); // 1575.00
 System.out.println(order.getPlannedDate()); // 2026-12-01
 ~~~
 
-Đoạn này giả định hàng minh họa tồn tại, ứng dụng đã cấu hình factory hợp lệ và mapping của hai entity/converter được đăng ký.
+This snippet assumes the sample row exists, a valid factory is configured, and both entities and converters are registered.
 
-Ở database, dữ liệu cũ vẫn giữ:
+In the database, legacy data remains unchanged:
 
 ~~~text
 "Order No"     = 10001
@@ -753,46 +753,46 @@ System.out.println(order.getPlannedDate()); // 2026-12-01
 "Planned Date" = 20261201
 ~~~
 
-**Một mô hình domain rõ nghĩa không bắt buộc database cũ phải được đổi tên ngay.** Tên Java và tên SQL là hai tầng được ánh xạ thông qua metadata.
+**A clean domain model does not force immediate renaming of the legacy database.** Java names and SQL names are two layers bridged via mapping metadata.
 
-## 13. Phân biệt kiểu Java, kiểu JDBC và kiểu SQL thực tế
+## 13. Distinguishing Java Type, JDBC Type, and Actual SQL Type
 
-Legacy mapping dễ sai khi tưởng ba tầng kiểu dữ liệu luôn giống nhau:
+Legacy mappings often break when people assume all three type layers match:
 
 ~~~text
-Kiểu Java         →  Java/JDBC binding        →  Cột SQL thực tế
+Java Type         →  Java/JDBC binding        →  Actual SQL Column
 OrderStatus       →  String("N")              →  CHAR(1)
 LocalDate         →  String("20261201")       →  CHAR(8)
 MoneyInCents      →  Long(157500)             →  BIGINT
-LocalDateTime     →  JDBC timestamp          →  TIMESTAMP WITHOUT TIME ZONE
+LocalDateTime     →  JDBC timestamp           →  TIMESTAMP WITHOUT TIME ZONE
 ~~~
 
-`@Column(columnDefinition = "...")` không tự thay thế type resolution hay converter. Nếu driver trả kiểu lạ, cần xem mapping type và API Hibernate tương ứng.
+`@Column(columnDefinition = "...")` does not replace type resolution or converters. If a driver returns an unexpected type, inspect type mappings and corresponding Hibernate APIs.
 
-### Một số cột legacy thường gặp
+### Common Legacy Column Patterns
 
-| Cột SQL hoặc kiểu dữ liệu | Rủi ro khi map mặc định | Hướng xử lý |
+| SQL Column or Type | Default Mapping Risk | Handling Strategy |
 | --- | --- | --- |
-| `CHAR(n)` | Giá trị có thể được đệm khoảng trắng | Xác minh cách driver trả chuỗi và ngữ nghĩa khoảng trắng |
-| `NUMBER(p,0)` / `NUMERIC(p,0)` | Chuyển sang `Long` có thể tràn với precision lớn | Xem phạm vi dữ liệu, cân nhắc `BigDecimal` hoặc kiểu số phù hợp |
-| `DECIMAL(p,s)` | Dùng `double` mất độ chính xác thập phân | Dùng `BigDecimal` và precision/scale đúng |
-| `SMALLINT`/`TINYINT` làm trạng thái | Không phản ánh ý nghĩa nghiệp vụ | Converter mã trạng thái hoặc enum mapping phù hợp |
-| `CHAR(1)` dạng `Y/N`, `0/1` | Không phải boolean SQL chuẩn | Converter boolean ↔ mã legacy; tránh đảo nghĩa |
-| `DATE` lưu cả giờ ở một số DB | Kiểu Java có thể mất phần thời gian | Kiểm tra hành vi driver và loại dữ liệu thật |
-| `TIMESTAMP WITHOUT TIME ZONE` | Dễ nhầm với instant UTC | Dùng kiểu phù hợp, định nghĩa rõ timezone nghiệp vụ |
-| `VARCHAR` lưu ngày `yyyyMMdd` | Không phải ngày SQL | Converter, xử lý giá trị sentinel và dữ liệu sai |
-| `BLOB`/`CLOB`/`LONGTEXT` | Tải dữ liệu lớn, khác biệt driver | `@Lob`, streaming/API riêng khi cần |
-| `BINARY`/`VARBINARY` | Chuỗi byte không phải text UTF-8 | `byte[]` hoặc mapping kiểu chuyên biệt |
-| `UUID` lưu chuỗi/binary | Kiểu cột có thể không phải native UUID | Dùng converter/type mapping phù hợp và thống nhất encoding |
-| `JSON`/`JSONB` | Mapping JDBC khác chuỗi text thông thường | Dùng Hibernate JSON type phù hợp phiên bản hoặc converter khi chỉ cần text |
+| `CHAR(n)` | Values may be space-padded | Verify how the driver returns strings and whitespace semantics |
+| `NUMBER(p,0)` / `NUMERIC(p,0)` | Mapping to `Long` can overflow at high precision | Check value range; consider `BigDecimal` or suitable numeric type |
+| `DECIMAL(p,s)` | Using `double` loses decimal precision | Use `BigDecimal` with accurate precision/scale |
+| `SMALLINT`/`TINYINT` for status | Fails to convey business meaning | Use status-code converter or suitable enum mapping |
+| `CHAR(1)` like `Y/N`, `0/1` | Not standard SQL boolean | Boolean ↔ legacy code converter; avoid inverted meanings |
+| `DATE` storing time components in some DBs | Java `LocalDate` loses time portion | Verify driver behavior and real column content |
+| `TIMESTAMP WITHOUT TIME ZONE` | Easily confused with UTC `Instant` | Pick matching type and explicitly document business timezone |
+| `VARCHAR` storing `yyyyMMdd` dates | Not a SQL date | Converter, sentinel handling, and invalid-data checks |
+| `BLOB`/`CLOB`/`LONGTEXT` | Large payload loading, driver differences | `@Lob`, streaming/dedicated APIs when needed |
+| `BINARY`/`VARBINARY` | Byte sequences, not UTF-8 text | `byte[]` or specialized type mapping |
+| `UUID` stored as string/binary | Column may not be native UUID | Use matching converter/type mapping and consistent encoding |
+| `JSON`/`JSONB` | JDBC mapping differs from plain text | Version-appropriate Hibernate JSON type or text converter |
 
-**Không đoán từ tên cột.** Cột `PRICE` có thể lưu cents, phần nghìn, đơn vị tiền, hoặc một giá trị quy ước cũ. Cần biết dữ liệu và hợp đồng nghiệp vụ, không chỉ xem kiểu `BIGINT`.
+**Never guess from column names.** A `PRICE` column might store cents, thousandths, major units, or a legacy convention. Verify actual data and business contracts rather than relying solely on `BIGINT`.
 
-## 14. Kiểu SQL đặc thù và API Hibernate 6
+## 14. Database-Specific SQL Types and Hibernate 6 APIs
 
-Với Hibernate 6, ngoài `AttributeConverter` còn có những annotation/cơ chế kiểu dữ liệu chuyên biệt như `@JdbcTypeCode`, `@JdbcType`, `@JavaType` và hệ thống basic type của Hibernate.
+In Hibernate 6, beyond `AttributeConverter`, specialized type-mapping mechanisms exist such as `@JdbcTypeCode`, `@JdbcType`, `@JavaType`, and Hibernate's basic type system.
 
-Ví dụ một thuộc tính cần ánh xạ qua JDBC type đặc thù:
+Example mapping a property via a specific JDBC type code:
 
 ~~~java
 import org.hibernate.annotations.JdbcTypeCode;
@@ -803,53 +803,53 @@ import org.hibernate.type.SqlTypes;
 private Map<String, Object> metadata;
 ~~~
 
-Đây là ví dụ **Hibernate-specific**, yêu cầu phiên bản Hibernate, JDBC driver và SQL dialect hỗ trợ kiểu JSON tương ứng. Cột ở database cũ có thể là `TEXT` chứa JSON, không phải `JSONB`; áp đặt `SqlTypes.JSON` mà không xét kiểu cột thực tế có thể tạo lỗi validate/binding.
+This example is **Hibernate-specific**, requiring a Hibernate version, JDBC driver, and SQL dialect supporting the corresponding JSON type. A legacy column might be `TEXT` containing JSON rather than `JSONB`; forcing `SqlTypes.JSON` without checking actual column types can trigger validation or binding errors.
 
-Với cột ký tự kiểu cố định, Hibernate còn có tùy chọn chọn JDBC type code như `SqlTypes.CHAR` trong những mapping phù hợp. Tuy nhiên, việc sử dụng `@JdbcTypeCode` chỉ định cách bind/extract qua JDBC, **không tự dọn khoảng trắng, giải mã trạng thái hay kiểm tra dữ liệu nghiệp vụ**.
+For fixed-length character columns, Hibernate also offers JDBC type codes such as `SqlTypes.CHAR` in appropriate mappings. However, `@JdbcTypeCode` only instructs JDBC binding/extraction—it **does not trim whitespace, decode business statuses, or validate data**.
 
-### Khi nào dùng converter, khi nào dùng custom type?
+### When to Use a Converter vs. a Custom Type?
 
-| Nhu cầu | Cơ chế thường phù hợp |
+| Requirement | Usually Suitable Mechanism |
 | --- | --- |
-| `N/C` thành enum `OrderStatus` | `AttributeConverter<OrderStatus,String>` |
-| `yyyyMMdd` trong `CHAR(8)` thành `LocalDate` | `AttributeConverter<LocalDate,String>` |
-| Wrapper một giá trị `BIGINT` | `AttributeConverter<ValueObject,Long>` |
-| Chỉ định JDBC type trong Hibernate 6 | `@JdbcTypeCode` hoặc basic type mapping tương ứng |
-| Kiểu SQL đặc thù, nhiều thao tác bind/extract phức tạp | API type của Hibernate được thiết kế cho phiên bản đang dùng |
-| Một object cần hai cột độc lập | `@Embeddable` hoặc nhiều thuộc tính mapped |
-| Một entity nằm trên nhiều bảng | `@SecondaryTable` hoặc entity association |
-| Cần tái cấu trúc dữ liệu, join hoặc aggregation | View, native SQL hoặc mô hình data access khác |
+| `N/C` to `OrderStatus` enum | `AttributeConverter<OrderStatus,String>` |
+| `yyyyMMdd` in `CHAR(8)` to `LocalDate` | `AttributeConverter<LocalDate,String>` |
+| Wrapping a `BIGINT` value | `AttributeConverter<ValueObject,Long>` |
+| Specifying JDBC type in Hibernate 6 | `@JdbcTypeCode` or corresponding basic type mapping |
+| Vendor-specific SQL type with complex bind/extract | Hibernate type APIs designed for your running version |
+| One object spanning two independent columns | `@Embeddable` or multiple mapped attributes |
+| One entity spanning multiple tables | `@SecondaryTable` or entity association |
+| Restructuring data, joins, or aggregation | Views, native SQL, or another data-access model |
 
-Trong codebase Hibernate cũ có thể gặp `UserType`, `BasicType` hoặc thư viện custom types. **API của các kiểu này thay đổi đáng kể giữa các phiên bản Hibernate lớn**. Không nên sao chép máy móc một `UserType` viết cho Hibernate 5 vào Hibernate 6; cần chọn API đúng phiên bản và kiểm tra cách bind/extract của driver.
+Older Hibernate codebases may contain `UserType`, `BasicType`, or custom type libraries. **Their SPIs changed significantly across major Hibernate versions.** Do not copy a Hibernate 5 `UserType` blindly into Hibernate 6; use the API for your version and test driver bind/extract behavior.
 
-## 15. Ngày giờ cũ và vấn đề múi giờ
+## 15. Legacy Dates/Times and Timezone Issues
 
-Một cột `TIMESTAMP WITHOUT TIME ZONE` của PostgreSQL lưu ngày giờ theo lịch, **không gắn offset/zone**. Ánh xạ vào `LocalDateTime` phù hợp khi ứng dụng muốn giữ đúng số giờ/phút đã được lưu mà không khẳng định đó là một khoảnh khắc tuyệt đối trên trục thời gian.
+PostgreSQL's `TIMESTAMP WITHOUT TIME ZONE` stores calendar date and time **without offset or zone**. Mapping to `LocalDateTime` fits when the application wants to preserve the stored hour/minute values without asserting an absolute instant on the timeline.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Column(name = "\"Created At\"", nullable = false)
 private LocalDateTime createdAt;
 ~~~
 
-Nếu giá trị `2026-11-15 09:30:00` thực ra luôn được hệ thống cũ hiểu là giờ Hà Nội hoặc UTC, cần tài liệu hóa quy ước đó. Chỉ đổi field Java thành `Instant` chưa chắc chuyển đổi đúng; JDBC, timezone mặc định của session và kiểu SQL có thể dẫn đến lệch giờ.
+If `2026-11-15 09:30:00` was actually interpreted by the legacy system as Hanoi time or UTC, document that convention explicitly. Changing the Java field to `Instant` alone does not guarantee proper conversion; JDBC drivers, JVM/session default timezones, and SQL types can introduce time shifts.
 
-Bảng quyết định đơn giản:
+Simple decision table:
 
-| Dữ liệu cũ | Ý nghĩa thật | Kiểu Java nên cân nhắc |
+| Legacy Data | True Meaning | Java Type to Consider |
 | --- | --- | --- |
-| `DATE` chỉ ngày | Ngày trên lịch, không có giờ | `LocalDate` |
-| `TIMESTAMP WITHOUT TIME ZONE` là giờ địa phương | Ngày và giờ không kèm zone | `LocalDateTime` |
-| Timestamp lưu mốc thời gian tuyệt đối | Một thời điểm trên timeline | `Instant`/`OffsetDateTime` với mapping và DB type phù hợp |
-| Số epoch seconds/millis | Thời gian mã hóa bằng số | Converter và xác định chính xác **đơn vị** |
-| Chuỗi `yyyyMMdd` | Ngày ở định dạng cũ | Converter sang `LocalDate` |
+| Date-only `DATE` | Calendar date without time | `LocalDate` |
+| `TIMESTAMP WITHOUT TIME ZONE` as local clock | Date and time without zone | `LocalDateTime` |
+| Timestamp storing an absolute point in time | Instant on the timeline | `Instant`/`OffsetDateTime` with matching mapping and DB type |
+| Numeric epoch seconds/millis | Time encoded as an integer | Converter after confirming exact **unit** |
+| `yyyyMMdd` string | Legacy formatted date | Converter to `LocalDate` |
 
-**Epoch seconds và epoch milliseconds khác nhau 1.000 lần.** Một cột cũ kiểu `BIGINT` chứa timestamp nhưng không ghi đơn vị là nguồn lỗi phổ biến; phải xem tài liệu, dữ liệu mẫu và logic của hệ thống gốc trước khi triển khai converter.
+**Epoch seconds and epoch milliseconds differ by a factor of 1,000.** A legacy `BIGINT` timestamp column with undocumented units is a frequent bug source; inspect docs, sample values, and legacy source code before writing a converter.
 
-## 16. Khóa ghép trong bảng cũ
+## 16. Composite Keys in Legacy Tables
 
-Schema legacy thường có khóa chính gồm hai hoặc nhiều cột, ví dụ bảng chi tiết đơn hàng:
+Legacy schemas frequently use multi-column primary keys, such as order line items:
 
 ~~~sql
 CREATE TABLE "Legacy"."Order Item" (
@@ -864,7 +864,7 @@ CREATE TABLE "Legacy"."Order Item" (
 );
 ~~~
 
-Trong Java, một khóa ghép cần được khai báo chính xác. Có thể dùng `@EmbeddedId`:
+In Java, a composite key must be declared accurately, for example using `@EmbeddedId`:
 
 **`OrderItemId.java`:**
 
@@ -970,21 +970,21 @@ public class OrderItem {
 }
 ~~~
 
-`@MapsId("orderNumber")` cho biết khóa FK của quan hệ `order` đồng thời cung cấp **thành phần `orderNumber` của khóa ghép**. Đây là derived identity; không cần tự tạo một quan hệ độc lập khác với cột `"Order No"`.
+`@MapsId("orderNumber")` tells Hibernate that the FK of `order` also supplies the **`orderNumber` component of the composite key**. This is derived identity; you do not need a separate unrelated mapping for `"Order No"`.
 
-Các chú ý:
+Notes:
 
-- `OrderItemId` là value object định danh, cần `Serializable` và `equals/hashCode` phù hợp.
-- Tên field `orderNumber` trong `@MapsId` phải khớp thuộc tính của `OrderItemId`.
-- Hai cột `"Order No"` và `"Line No"` cùng xác định duy nhất một dòng.
-- Không đổi một thành phần khóa sau khi entity đã persistent.
-- Nếu mapping FK ghép tới hai cột của entity cha, có thể cần `@JoinColumns` và `@MapsId` theo cấu trúc khóa tương ứng.
+- `OrderItemId` is an identifier value object requiring `Serializable` and proper `equals`/`hashCode`.
+- The field name `orderNumber` in `@MapsId` must match the property on `OrderItemId`.
+- `"Order No"` and `"Line No"` together uniquely identify one row.
+- Never change a key component after the entity is persistent.
+- If a composite FK maps to two columns of a parent entity, `@JoinColumns` and `@MapsId` must align with that key structure.
 
-**Đừng thêm `@GeneratedValue` vào `"Line No"`** chỉ vì muốn Hibernate tự tăng thứ tự chi tiết. Cơ chế cấp số dòng trong từng đơn có thể cần quy tắc nghiệp vụ, khóa hoặc transaction riêng để tránh xung đột khi nhiều người cùng thêm chi tiết.
+**Do not add `@GeneratedValue` to `"Line No"`** hoping Hibernate auto-increments line numbers per order. Per-order line numbering usually requires domain rules, locking, or dedicated transaction handling to avoid collisions under concurrent edits.
 
-## 17. Bảng không có khóa chính: giới hạn nền tảng của JPA entity
+## 17. Tables Without a Primary Key: A Fundamental JPA Entity Limit
 
-Một số hệ thống cũ có bảng như:
+Some legacy systems contain tables like:
 
 ~~~sql
 CREATE TABLE "Legacy"."Import Log" (
@@ -994,22 +994,22 @@ CREATE TABLE "Legacy"."Import Log" (
 );
 ~~~
 
-Bảng không có `PRIMARY KEY` và có thể có nhiều hàng giống hệt nhau. JPA entity **cần một identifier** để phân biệt các instance theo dữ liệu. Nếu không có khóa ổn định, Hibernate không thể quản lý đáng tin cậy một hàng cụ thể để cập nhật hoặc xóa.
+The table has no `PRIMARY KEY` and can hold identical rows. A JPA entity **requires an identifier** to distinguish instances by data. Without a stable key, Hibernate cannot reliably manage individual rows for updates or deletes.
 
-Những cách xử lý phù hợp tùy quyền thay đổi schema:
+Options depending on schema-change permissions:
 
-1. **Nếu được phép cải tiến database:** thêm cột ID ổn định (chẳng hạn identity/sequence) và migration dữ liệu; tạo primary key thật.
-2. **Nếu một tập cột thực sự duy nhất và bất biến:** xem xét khóa ghép bằng `@EmbeddedId`/`@IdClass`, đồng thời nên tạo constraint unique/PK ở database.
-3. **Nếu dữ liệu chỉ dùng để đọc và không có ID chắc chắn:** dùng native SQL, JDBC, projection/DTO hoặc báo cáo thay vì ép thành managed entity có identity giả.
-4. **Nếu cần trình bày một view:** ánh xạ read-only khi view có khóa ổn định, hoặc dùng DTO nếu view không có identifier.
+1. **If database changes are allowed:** add a stable ID column (e.g. identity/sequence), migrate existing rows, and create a real primary key.
+2. **If a set of columns is truly unique and immutable:** consider a composite key via `@EmbeddedId`/`@IdClass`, ideally backed by a database unique/PK constraint.
+3. **If the data is read-only and has no reliable ID:** use native SQL, JDBC, projections/DTOs, or reporting queries instead of forcing a managed entity with a fake identity.
+4. **If presenting a view:** map read-only when the view has a stable key, or use DTOs if the view lacks an identifier.
 
-**Không dùng `row_number() over (...)` làm ID tùy tiện cho một entity lâu dài** nếu thứ tự hàng có thể đổi giữa các lần truy vấn. Số thứ tự động không đảm bảo cùng một bản ghi giữ cùng identifier; cache và persistence context có thể nhận diện sai hàng.
+**Do not arbitrarily use `row_number() over (...)` as a long-lived entity ID** if row order can change across queries. Dynamic row numbers do not preserve consistent identity for a record; caches and persistence contexts will confuse rows.
 
-Một bảng “trông như có khóa” vì hiện tại chưa có dữ liệu trùng cũng không đồng nghĩa có bảo đảm uniqueness trong tương lai. Chất lượng mapping phụ thuộc **ràng buộc và hành vi dữ liệu thực tế**, không phải may mắn của một lần chạy.
+A table that "looks like it has a key" because current data happens to have no duplicates still gives no guarantee of future uniqueness. Mapping quality rests on **constraints and real data guarantees**, not luck during one test run.
 
-## 18. Một entity trải trên hai bảng: `@SecondaryTable`
+## 18. One Entity Spanning Two Tables: `@SecondaryTable`
 
-Một schema legacy có thể tách trường hiếm dùng sang bảng bổ sung nhưng vẫn lưu theo **cùng khóa chính**:
+A legacy schema may split rarely used columns into a supplementary table sharing the **same primary key**:
 
 ~~~sql
 CREATE TABLE "Legacy"."Order Extra" (
@@ -1019,7 +1019,7 @@ CREATE TABLE "Legacy"."Order Extra" (
 );
 ~~~
 
-Nếu `Order Extra` chỉ bổ sung dữ liệu 1:1 cho `LegacyOrder`, JPA hỗ trợ `@SecondaryTable`:
+If `Order Extra` simply provides 1:1 supplementary fields for `LegacyOrder`, JPA supports `@SecondaryTable`:
 
 ~~~java
 @Entity
@@ -1047,27 +1047,27 @@ public class LegacyOrder {
     )
     private String operatorNote;
 
-    // Các field khác ...
+    // Other fields ...
 }
 ~~~
 
-Đoạn code là phần **minh họa annotation** cho entity đã định nghĩa ở trên; khi triển khai thật cần nhập các import từ `jakarta.persistence` và hợp nhất annotation vào **cùng một class**, không khai báo hai class `LegacyOrder` riêng.
+This snippet illustrates **annotation additions** for the entity defined earlier; in real code, include the `jakarta.persistence` imports and merge the annotations into **the same class** rather than declaring two separate `LegacyOrder` classes.
 
-`@SecondaryTable` cho phép field của **cùng một entity** nằm ở hai bảng có liên kết khóa chính. Nó khác `@OneToOne`:
+`@SecondaryTable` lets fields of **one entity** reside across two tables linked by primary key. Compare with `@OneToOne`:
 
-| Trường hợp | `@SecondaryTable` | `@OneToOne` |
+| Case | `@SecondaryTable` | `@OneToOne` |
 | --- | --- | --- |
-| Hai bảng biểu diễn cùng một entity identity | Phù hợp | Có thể nhưng sẽ tạo hai entity |
-| Bảng phụ có vòng đời nghiệp vụ riêng | Thường không phù hợp | Thường rõ hơn |
-| Muốn truy vấn/đổi trạng thái bản ghi phụ độc lập | Hạn chế | Thuận tiện hơn |
-| Bảng phụ dùng cùng PK với bảng chính | Phù hợp | Có thể dùng shared PK |
-| Quan hệ 1:N | Không | Dùng `@OneToMany` hoặc entity con |
+| Both tables represent one entity identity | Good fit | Possible, but creates two entities |
+| Supplementary table has its own business lifecycle | Usually unsuitable | Usually clearer |
+| Need to query/update supplementary rows independently | Limited | More convenient |
+| Supplementary table shares exact PK with main table | Good fit | Can use shared PK |
+| 1:N relationship | No | Use `@OneToMany` or child entity |
 
-Nếu bảng phụ không bảo đảm một hàng cho mỗi khóa chính, có khóa khác hoặc có thể có nhiều hàng, `@SecondaryTable` không phải lựa chọn đúng. Nếu bảng phụ có thể thiếu hàng, phải xem chế độ optional, cách ghi/update và hành vi phiên bản Hibernate; không mặc định ghi field ở bảng phụ luôn hoạt động như một cột cùng bảng.
+If the supplementary table does not guarantee at most one row per primary key, uses a different key, or can have multiple rows, `@SecondaryTable` is the wrong choice. If the secondary row can be absent, inspect optionality, write/update semantics, and Hibernate-version behavior rather than assuming secondary-table fields behave identically to primary-table columns.
 
-## 19. View, bảng tổng hợp và quyền chỉ đọc
+## 19. Views, Summary Tables, and Read-Only Access
 
-Một view có thể ghép dữ liệu từ nhiều bảng nhưng ứng dụng chỉ cần đọc:
+A view can join multiple tables when the application only needs to read:
 
 ~~~sql
 CREATE VIEW "Legacy"."Order Summary" AS
@@ -1079,7 +1079,7 @@ JOIN "Legacy"."Customer Registry" c
   ON c."Cust No" = o."Cust No";
 ~~~
 
-Nếu mỗi hàng view có một **identifier ổn định, duy nhất** (ở ví dụ `"Order No"`), Hibernate có thể map view như entity đọc dữ liệu:
+If every row in the view has a **stable, unique identifier** (here `"Order No"`), Hibernate can map the view as a read entity:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -1110,17 +1110,17 @@ public class OrderSummary {
 }
 ~~~
 
-`@Immutable` là annotation riêng của Hibernate, biểu thị entity không được theo dõi để cập nhật các thuộc tính qua dirty checking theo cách thông thường. Nó hỗ trợ **ý định đọc-only**, nhưng quyền ghi thực sự còn do database, cấu hình và đường thao tác khác quyết định; đừng coi annotation là hàng rào bảo mật cho mọi lệnh SQL.
+`@Immutable` is a Hibernate-specific annotation declaring the entity is not tracked for scalar updates via normal dirty checking. It reinforces **read-only intent**, though actual write permissions still depend on database privileges, configurations, and other access paths; do not treat the annotation as a security barrier for all SQL.
 
-Với view phức tạp, Hibernate còn có các cơ chế như `@Subselect` để định nghĩa entity từ truy vấn SQL, thường kết hợp `@Immutable`. Đây là **cơ chế riêng của Hibernate**, yêu cầu một identifier đáng tin cậy và phải cân nhắc đồng bộ dữ liệu/caching. Không nên cố ánh xạ view tổng hợp có nhiều hàng trùng khóa làm một managed entity bình thường.
+For complex views, Hibernate also offers mechanisms like `@Subselect` to define an entity from a SQL query, usually paired with `@Immutable`. This is **Hibernate-specific**, requires a reliable identifier, and needs data-sync/caching considerations. Never map an aggregated view with duplicate keys as an ordinary managed entity.
 
-### Khi nào ưu tiên DTO thay entity?
+### When to Prefer DTOs Over Entities?
 
-Nếu dữ liệu dùng để lập báo cáo tổng hợp, không cần cập nhật và không có khóa ổn định, projection/DTO của native query hoặc `JdbcTemplate` thường rõ ràng hơn. Ví dụ “tổng số đơn theo tháng” có thể không có một entity ID tự nhiên. Dùng một DTO cho kết quả là đúng về mô hình, thay vì phát minh PK giả để thỏa mãn `@Id`.
+If data is used for summary reports, requires no updates, and lacks a stable key, DTO projections from native queries or `JdbcTemplate` are usually clearer. For instance, "monthly order totals" may lack a natural entity ID. Using a DTO models the result cleanly without inventing a fake PK just to satisfy `@Id`.
 
-## 20. Cột tính toán, công thức và hàm SQL đặc thù
+## 20. Computed Columns, Formulas, and Specialized SQL Functions
 
-Schema cũ đôi khi không có cột được mong muốn, nhưng có thể tính ra dữ liệu bằng biểu thức SQL. Hibernate hỗ trợ `@Formula`:
+Legacy schemas sometimes omit a desired column that can be computed via SQL expressions. Hibernate supports `@Formula`:
 
 ~~~java
 import org.hibernate.annotations.Formula;
@@ -1129,9 +1129,9 @@ import org.hibernate.annotations.Formula;
 private BigDecimal amountInMajorUnits;
 ~~~
 
-Đây là ví dụ **Hibernate-specific**, thường mang tính **read-only**: giá trị được tính khi truy vấn, không phải một cột writable. Biểu thức phải phù hợp dialect/database; cách quote và phép chia số nguyên/số thập phân có thể thay đổi giữa hệ quản trị. Trong nhiều trường hợp, chuyển đổi ở domain bằng `MoneyInCents.toMajorUnits()` vẫn dễ hiểu hơn.
+This is a **Hibernate-specific**, generally **read-only** mapping: the value is computed on query rather than stored as a writable column. The expression must fit your dialect/database; quoting and integer vs. decimal division rules vary across DBMSs. In many cases, converting in the domain via `MoneyInCents.toMajorUnits()` remains simpler to understand.
 
-Nếu database yêu cầu **hàm SQL khi đọc/ghi cùng một cột**, Hibernate có `@ColumnTransformer`. Ý tưởng:
+When the database requires **SQL functions on both read and write of a column**, Hibernate provides `@ColumnTransformer`. Idea:
 
 ~~~java
 @ColumnTransformer(
@@ -1141,20 +1141,20 @@ Nếu database yêu cầu **hàm SQL khi đọc/ghi cùng một cột**, Hiberna
 private String sensitiveData;
 ~~~
 
-Đây là **cú pháp minh họa**, không phải lời khuyên tự triển khai bảo mật. Các hàm `encrypt/decrypt` phụ thuộc database và cơ chế quản lý khóa; cú pháp, quyền truy cập và xử lý dữ liệu nhạy cảm phải được thiết kế riêng. Một expression viết phải tuân thủ quy tắc placeholder của Hibernate (thường có đúng một dấu `?` cho giá trị ghi).
+This is **illustrative syntax**, not advice to roll your own security. `encrypt`/`decrypt` functions depend on the database and key-management design; syntax, privileges, and sensitive-data handling must be engineered separately. Write expressions must obey Hibernate's placeholder rules (typically one `?` for the written value).
 
-Phân biệt:
+Distinguish:
 
-- `@Formula`: một **biểu thức đọc** không tương đương cột writable độc lập.
-- `@ColumnTransformer`: biến đổi biểu thức SQL khi đọc/ghi một thuộc tính.
-- `AttributeConverter`: chuyển đổi giá trị **ở phía Java** trước khi bind và sau khi extract JDBC.
-- Database **generated column**: cột vật lý/ảo do database tính, phải map theo quyền ghi/thời điểm tạo phù hợp.
+- `@Formula`: a **read expression**, not an independent writable column.
+- `@ColumnTransformer`: transforms SQL expressions when reading/writing a property.
+- `AttributeConverter`: converts values **in Java** before JDBC bind and after extraction.
+- Database **generated column**: physical or virtual column computed by the database, requiring matching writability and generation-timing mappings.
 
-Không chọn `@Formula` chỉ vì có một biểu thức phức tạp; nếu nó đắt hoặc phụ thuộc nhiều bảng, projection và query riêng có thể dễ kiểm soát hiệu năng hơn.
+Do not pick `@Formula` blindly for complex expressions; if expensive or spanning multiple tables, projections and dedicated queries offer better performance control.
 
-## 21. Cột được database quản lý: default, trigger và generated value
+## 21. Database-Managed Columns: Defaults, Triggers, and Generated Values
 
-Một schema cũ có thể tự cấp timestamp hoặc trạng thái qua default:
+A legacy schema may populate timestamps or statuses via defaults:
 
 ~~~sql
 ALTER TABLE "Legacy"."Order Archive"
@@ -1162,31 +1162,31 @@ ALTER COLUMN "Created At"
 SET DEFAULT CURRENT_TIMESTAMP;
 ~~~
 
-Với:
+With:
 
 ~~~java
 @Column(name = "\"Created At\"", nullable = false)
 private LocalDateTime createdAt;
 ~~~
 
-Hibernate có thể gửi giá trị thuộc tính trong `INSERT`. Nếu Java để `null` và Hibernate vẫn chèn cột với `NULL`, default của database **không nhất thiết chạy**, vì nhiều DB chỉ áp dụng default khi cột bị bỏ khỏi `INSERT` hoặc dùng từ khóa `DEFAULT`.
+Hibernate may include the property in `INSERT`. If Java leaves it `null` and Hibernate inserts `NULL`, the database default **may not fire**, because many DBs apply defaults only when the column is omitted from `INSERT` or the `DEFAULT` keyword is used.
 
-Tùy nhu cầu, có thể xét:
+Depending on requirements, consider:
 
-- Cấp giá trị ở Java khi tạo entity.
-- Dùng `@Column(insertable = false, updatable = false)` cho cột do DB quản lý, đồng thời có cách nạp lại giá trị sau insert.
-- Sử dụng cơ chế generated property của Hibernate cho phiên bản phù hợp.
-- Xem schema thực tế có trigger, stored procedure hay default đặc biệt không.
+- Assigning the value in Java on entity creation.
+- Using `@Column(insertable = false, updatable = false)` for DB-managed columns, paired with reading the value back after insert.
+- Using Hibernate's generated-property mechanism for your version.
+- Inspecting the actual schema for triggers, stored procedures, or special defaults.
 
-Không tự đặt `insertable=false` cho mọi cột legacy để “tránh lỗi”. Làm vậy có thể khiến Hibernate không ghi giá trị cần thiết, dẫn đến dữ liệu thiếu hoặc hành vi khác ứng dụng cũ.
+Do not set `insertable=false` indiscriminately on legacy columns to "dodge errors." Doing so can omit needed values, leaving incomplete data or diverging from legacy application behavior.
 
-### Dữ liệu do trigger thay đổi
+### Data Modified by Triggers
 
-Một trigger có thể tự động sửa giá, trạng thái, timestamp hoặc một mã định danh. Lúc đó object Java sau `persist`/`flush` có thể chưa biết giá trị cuối cùng trong database nếu mapping không cấu hình nạp giá trị sinh. Cần xem cách Hibernate đồng bộ lại trạng thái của entity, yêu cầu `refresh()` khi phù hợp, và giới hạn của việc dùng trigger trên cột định danh/phiên bản.
+A trigger can automatically adjust prices, statuses, timestamps, or codes. After `persist`/`flush`, the Java object may not reflect the final database value unless the mapping configures generated-value retrieval. Understand how Hibernate synchronizes entity state, call `refresh()` when appropriate, and watch for limits around trigger-generated identifiers or version columns.
 
-## 22. Đọc-only và quyền ghi từng cột
+## 22. Read-Only Properties and Per-Column Writability
 
-Một số cột do ứng dụng cũ hoặc database quản lý và ứng dụng mới chỉ được đọc. Annotation JPA hỗ trợ:
+Some columns are owned by legacy apps or the database and only read by the new app. JPA supports:
 
 ~~~java
 @Column(
@@ -1197,14 +1197,14 @@ Một số cột do ứng dụng cũ hoặc database quản lý và ứng dụng
 private String externalAuditCode;
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `insertable = false`: Hibernate không đưa cột vào SQL `INSERT` do mapping này.
-- `updatable = false`: Hibernate không đưa cột vào SQL `UPDATE` do mapping này.
+- `insertable = false`: Hibernate omits the column from mapping-generated SQL `INSERT`.
+- `updatable = false`: Hibernate omits the column from mapping-generated SQL `UPDATE`.
 
-Đây là **quy tắc sinh SQL của ORM cho thuộc tính**, không phải quyền truy cập database. Một ứng dụng khác hoặc native SQL có quyền vẫn có thể thay cột đó.
+These are **ORM SQL-generation rules for the property**, not database access permissions. Other applications or native SQL with privileges can still modify that column.
 
-Nếu cùng một FK được ánh xạ hai lần, ví dụ vừa có field `customerNo` vừa có association `CustomerRecord customer`, cần xác định **một đường ghi** và đánh dấu đường còn lại đọc-only khi phù hợp:
+If the same FK is mapped twice—say both a scalar `customerNo` and an association `CustomerRecord customer`—designate **one writable path** and mark the other read-only where appropriate:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -1219,26 +1219,26 @@ private CustomerRecord customer;
 private String customerNo;
 ~~~
 
-Đây là ví dụ một kiểu mapping hai góc nhìn cho cùng FK; nó tăng nguy cơ trạng thái Java không đồng bộ nếu app dựa trên cả hai field. **Chỉ sử dụng khi có lý do cụ thể**, và quản lý cách truy cập/nạp lại nhất quán.
+This illustrates dual mapping of a single FK; it increases the risk of out-of-sync Java state if application code relies on both fields. **Use it only with clear justification**, managing access and reloads consistently.
 
-## 23. Soft delete, cờ hoạt động và dữ liệu lịch sử
+## 23. Soft Deletes, Active Flags, and Historical Data
 
-Schema legacy đôi khi không xóa bản ghi thật mà đặt cột:
+Legacy schemas sometimes avoid physical deletes by setting a column:
 
 ~~~text
 "Deleted Flag" CHAR(1): 'Y' / 'N'
 ~~~
 
-Nếu ứng dụng mới dùng Hibernate, có thể:
+In a new Hibernate application, you can:
 
-1. Map cờ này thành một thuộc tính bình thường qua converter.
-2. Dùng điều kiện truy vấn để loại các hàng đã xóa logic.
-3. Cân nhắc cơ chế soft delete riêng của Hibernate nếu phiên bản và schema tương thích.
-4. Giữ riêng các thao tác xóa/chuyển trạng thái trong service để tránh xóa vật lý nhầm.
+1. Map this flag as a normal property via a converter.
+2. Apply query predicates to exclude logically deleted rows.
+3. Consider Hibernate soft-delete mechanisms if compatible with your version and schema.
+4. Keep deletion/state-transition operations inside dedicated services to prevent accidental hard deletes.
 
-Một số phiên bản Hibernate có các annotation như `@SQLDelete`, `@SQLRestriction` hoặc `@SoftDelete` (khả năng và cú pháp thay đổi theo phiên bản; `@SoftDelete` có từ Hibernate 6.4). Không nên giả định mọi annotation đó đều hoạt động với **cột kiểu `Y/N` và tên có khoảng trắng** theo mặc định.
+Some Hibernate versions provide annotations like `@SQLDelete`, `@SQLRestriction`, or `@SoftDelete` (capabilities and syntax vary by version; `@SoftDelete` was introduced in Hibernate 6.4). Do not assume those annotations work out of the box with **`Y/N` char columns and space-containing column names**.
 
-Ví dụ về **ý tưởng**, không phải entity mapping hoàn chỉnh:
+Conceptual **idea**, not a complete entity mapping:
 
 ~~~sql
 UPDATE "Legacy"."Order Archive"
@@ -1246,11 +1246,11 @@ SET "Deleted Flag" = 'Y'
 WHERE "Order No" = ?;
 ~~~
 
-Nếu triển khai custom SQL deletion, cần tính đến optimistic locking, số lượng hàng bị tác động, collection, cache và cách provider kỳ vọng bind tham số. Khi chỉ cần đọc các bản ghi còn hoạt động, có thể đặt điều kiện ở repository/query thay vì thay đổi toàn bộ ngữ nghĩa xóa của entity.
+If implementing custom SQL deletion, account for optimistic locking, affected row counts, collections, caches, and Hibernate's parameter-binding expectations. When you only need to filter active records on reads, repository/query predicates may suffice without altering entity deletion semantics globally.
 
-## 24. Thực hành truy vấn khi tên SQL và tên Java khác nhau
+## 24. Querying When SQL Names and Java Names Differ
 
-Giả sử entity có field:
+Suppose an entity has fields:
 
 ~~~java
 private Long orderNumber;
@@ -1259,7 +1259,7 @@ private MoneyInCents amount;
 private OrderStatus status;
 ~~~
 
-Một truy vấn JPQL:
+A JPQL query:
 
 ~~~java
 List<LegacyOrder> orders = em.createQuery(
@@ -1272,9 +1272,9 @@ List<LegacyOrder> orders = em.createQuery(
 .getResultList();
 ~~~
 
-JPQL dùng **`status`** và **`orderNumber`** theo property Java. Hibernate sử dụng converter để bind `OrderStatus.NEW` thành mã SQL `N` và tạo SQL tham chiếu đúng `"Status Flag"`, `"Order No"`.
+JPQL uses **`status`** and **`orderNumber`**, the Java properties. Hibernate uses the converter to bind `OrderStatus.NEW` as SQL `'N'` and emits SQL referencing `"Status Flag"` and `"Order No"`.
 
-Với SQL native:
+With native SQL:
 
 ~~~java
 List<?> ids = em.createNativeQuery(
@@ -1285,189 +1285,189 @@ List<?> ids = em.createNativeQuery(
 .getResultList();
 ~~~
 
-SQL native dùng trực tiếp **identifier SQL** và giá trị lưu **`N`**. Không mặc định provider sẽ tìm `OrderStatusConverter` cho một tham số native SQL không gắn với đường dẫn thuộc tính JPA.
+Native SQL uses **SQL identifiers** directly and raw stored values like **`N`**. Do not assume the provider automatically applies `OrderStatusConverter` to a native SQL parameter unbound to a JPA attribute path.
 
-### Kiểm tra hai chiều mapping
+### Testing Two-Way Mapping
 
-Một bài thử đọc/ghi có thể gồm:
+A read/write verification flow may include:
 
-1. Nạp đơn hiện có bằng `em.find(LegacyOrder.class, 10001L)`.
-2. Kiểm tra Java nhận đúng `OrderStatus.NEW`, `MoneyInCents.ofCents(157500)` và ngày `2026-12-01`.
-3. Gọi `order.close()` trong transaction, commit.
-4. Truy vấn SQL trực tiếp và xác nhận `"Status Flag" = 'C'` nhưng các cột khác giữ đúng dữ liệu.
-5. Mở persistence context mới, nạp lại và xác nhận `OrderStatus.CLOSED`.
+1. Loading an existing order via `em.find(LegacyOrder.class, 10001L)`.
+2. Checking Java receives `OrderStatus.NEW`, `MoneyInCents.ofCents(157500)`, and date `2026-12-01`.
+3. Calling `order.close()` inside a transaction and committing.
+4. Querying directly via SQL to verify `"Status Flag" = 'C'` while other columns remain intact.
+5. Opening a fresh persistence context, reloading, and confirming `OrderStatus.CLOSED`.
 
-Đây là cách quan sát **hợp đồng đọc/ghi**; kết quả phụ thuộc môi trường và dữ liệu thật. STEP 4 của bài học chỉ mô tả ví dụ, chưa thực thi nội dung kiểm thử.
+This describes how to observe the **read/write contract**; results depend on your actual environment and data. Step 4 here illustrates the idea rather than executing tests.
 
-## 25. Hibernate schema validation và giới hạn của nó
+## 25. Hibernate Schema Validation and Its Limits
 
-Với database đã có sẵn, tránh cho Hibernate tự tùy tiện tạo hoặc sửa bảng. Một cấu hình thường dùng:
+With an existing database, prevent Hibernate from arbitrarily creating or altering tables. A common setting:
 
 ~~~properties
 hibernate.hbm2ddl.auto=validate
 ~~~
 
-Trong Spring Boot, thuộc tính tương ứng thường là:
+In Spring Boot, the corresponding property is usually:
 
 ~~~properties
 spring.jpa.hibernate.ddl-auto=validate
 ~~~
 
-Chế độ `validate` kiểm tra những khía cạnh schema theo metadata provider, hữu ích để phát hiện bảng/cột thiếu hoặc không tương thích. Tuy nhiên **validate không phải bằng chứng rằng mọi giá trị legacy đã đúng**:
+`validate` checks certain schema aspects against provider metadata, catching missing or mismatched tables/columns. However, **validation is not proof that all legacy data is valid**:
 
-- `Status Flag = 'X'` vẫn có thể tồn tại nếu DB không có CHECK; converter chỉ báo lỗi khi đọc.
-- `Planned Date = '20261399'` có thể đúng `CHAR(8)` về độ dài nhưng sai ngày.
-- Một khóa nghiệp vụ tưởng duy nhất có thể chứa hàng trùng.
-- Một cột `TIMESTAMP` có thể đúng kiểu JDBC nhưng sai quy ước múi giờ.
-- Dữ liệu tiền có thể đúng kiểu `BIGINT` nhưng ứng dụng hiểu sai đơn vị.
+- `Status Flag = 'X'` can still exist if the DB lacks a CHECK constraint; the converter only fails when reading that row.
+- `Planned Date = '20261399'` satisfies `CHAR(8)` length yet is an invalid date.
+- An assumed-unique business key might contain duplicates.
+- A `TIMESTAMP` column may match JDBC type yet violate timezone conventions.
+- Money amounts may match `BIGINT` while the application misinterprets units.
 
-Không dùng `update` như phương án migration mặc định cho production legacy schema: provider có thể phát sinh DDL không phù hợp với quy tắc cũ, khóa, quyền hoặc dữ liệu. Thường nên dùng migration có kiểm soát (ví dụ Flyway/Liquibase hay quy trình DBA hiện có), kiểm tra thay đổi trước khi áp dụng.
+Never use `update` as a default production migration strategy on a legacy schema: the provider may generate DDL incompatible with legacy rules, keys, privileges, or data. Use controlled migrations (e.g. Flyway/Liquibase or DBA processes) and review changes before applying.
 
-## 26. Quan sát SQL và parameter binding khi xử lý lỗi
+## 26. Observing SQL and Parameter Binding During Troubleshooting
 
-Khi Hibernate báo “column not found”, “relation does not exist” hoặc “cannot convert value”, cần quan sát **SQL đã được phát** thay vì chỉ xem tên annotation.
+When Hibernate throws "column not found," "relation does not exist," or "cannot convert value," inspect **the actual emitted SQL** instead of staring only at annotations.
 
-Trong Hibernate 6, cấu hình logging có thể dùng:
+In Hibernate 6, logging properties include:
 
 ~~~properties
 hibernate.show_sql=true
 hibernate.format_sql=true
 ~~~
 
-Với SLF4J/Logback hoặc hệ thống logging tương ứng, có thể bật SQL logger như:
+With SLF4J/Logback or your logging framework, enable SQL logging:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 ~~~
 
-Trong Spring Boot, để quan sát bind parameter với Hibernate 6:
+In Spring Boot, to observe bound parameters in Hibernate 6:
 
 ~~~properties
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-**Cẩn thận với dữ liệu nhạy cảm trong parameter logging**: trace có thể ghi PII, token hoặc thông tin thanh toán. Chỉ bật trong môi trường phát triển/test phù hợp và có xử lý log an toàn.
+**Be cautious with sensitive data in parameter logs**: trace logs can expose PII, tokens, or payment details. Enable only in appropriate dev/test environments with proper log handling.
 
-Khi xem log, lần lượt hỏi:
+When inspecting logs, ask in order:
 
-- Hibernate có quote `"Legacy"`, `"Order Archive"` đúng không?
-- Tên cột có đúng dấu cách/case/physical naming không?
-- Giá trị bind của `OrderStatus.NEW` là `N` hay nhầm `NEW`?
-- Giá trị ngày dùng `20261201` hay `2026-12-01`?
-- FK `"Cust No"` có đúng kiểu và mã khách hàng không?
-- SQL có lỡ cập nhật cột do trigger/ứng dụng cũ sở hữu không?
-- Truy vấn được thực thi trong transaction và persistence context phù hợp không?
+- Did Hibernate quote `"Legacy"` and `"Order Archive"` properly?
+- Do column names match exact spaces, casing, and physical naming?
+- Was `OrderStatus.NEW` bound as `'N'` rather than `'NEW'`?
+- Was the date bound as `'20261201'` rather than `'2026-12-01'`?
+- Does FK `"Cust No"` have the right type and customer code?
+- Did SQL accidentally write a column owned by a trigger or legacy app?
+- Did the query run inside an appropriate transaction and persistence context?
 
-Đây là các dấu hiệu thực tế để định vị một mapping sai giữa ba tầng Java, JDBC và SQL.
+These practical checks pinpoint mismatches across Java, JDBC, and SQL.
 
-## 27. Thay đổi schema cũ theo từng bước nhỏ
+## 27. Evolving a Legacy Schema in Small Steps
 
-Khi có quyền cải tiến database, thay đổi dần thường an toàn hơn viết lại một lần. Ví dụ muốn đổi `"Planned Date" CHAR(8)` sang cột `DATE` thực sự:
+When database improvements are permitted, gradual changes are safer than a big-bang rewrite. For example, migrating `"Planned Date" CHAR(8)` to a real `DATE` column:
 
 ~~~text
-Cột cũ: "Planned Date" CHAR(8)
+Old column: "Planned Date" CHAR(8)
                     ↓
-Bổ sung cột DATE mới (nullable)
+Add new nullable DATE column
                     ↓
-Chuyển dữ liệu và xử lý giá trị sentinel
+Backfill data and handle sentinel values
                     ↓
-Ứng dụng đọc được cả hai biểu diễn trong giai đoạn chuyển tiếp
+Application reads both representations during transition
                     ↓
-Bắt đầu ghi định dạng mới theo kế hoạch rollout
+Start writing new format per rollout plan
                     ↓
-Kiểm tra dữ liệu, thêm constraint, bỏ cột cũ khi an toàn
+Verify data, add constraints, drop old column when safe
 ~~~
 
-Các bước cần cân nhắc:
+Steps to weigh:
 
-| Bước | Câu hỏi |
+| Step | Question |
 | --- | --- |
-| Khảo sát | Có dữ liệu không hợp lệ, null, khoảng trắng, sentinel, trùng khóa không? |
-| Migration | Câu lệnh chuyển đổi có chạy được với mọi hàng không? |
-| Tương thích | Ứng dụng cũ còn đọc/ghi cột nào trong lúc rollout? |
-| Concurrency | Có transaction nào ghi dữ liệu cũ khi migration đang chạy không? |
-| Constraint | Khi nào có thể thêm `NOT NULL`, FK, unique, CHECK mà không chặn ứng dụng? |
-| Mapping | Lúc nào đổi converter và annotation sang cột mới? |
-| Rollback | Nếu quay lại phiên bản cũ, nó có hiểu dữ liệu do phiên bản mới ghi không? |
+| Investigation | Are there invalid values, nulls, whitespace, sentinels, or duplicate keys? |
+| Migration | Does the conversion statement succeed on every row? |
+| Compatibility | Which column do older app versions still read/write during rollout? |
+| Concurrency | Are transactions writing old-format data while the migration runs? |
+| Constraints | When can `NOT NULL`, FK, unique, and CHECK be added without blocking apps? |
+| Mapping | When do converters and annotations switch to the new column? |
+| Rollback | If rolling back to the previous app version, can it understand data written by the new version? |
 
-**Đổi Java field từ `String` thành `LocalDate` không tự chuyển dữ liệu vật lý ở database.** Converter có thể giữ tương thích trong giai đoạn chuyển đổi, nhưng khi thay schema và hợp đồng dữ liệu cần migration riêng.
+**Changing a Java field from `String` to `LocalDate` does not migrate physical database data.** Converters maintain compatibility during transition, while schema and data-contract changes require separate migrations.
 
-### Không dùng global quoting để sửa dữ liệu sai case
+### Do Not Use Global Quoting to Fix Wrong-Case Schema Data
 
-Nếu bảng đã được tạo `"Orders"` nhưng entity nhắm `orders`, bật hoặc tắt global quoting không tự đổi tên bảng trong database. Hãy xác định tên vật lý đúng rồi sửa mapping/migration có chủ đích. Identifier quoting giải quyết cách **tham chiếu tên**, không làm sạch dữ liệu hay đổi schema.
+If a table was created as `"Orders"` while the entity targets `orders`, toggling global quoting does not rename the table in the database. Identify the true physical name and update mappings or migrations deliberately. Identifier quoting controls **name referencing**, not data cleanup or schema alteration.
 
-## 28. Vấn đề transaction, khóa đồng thời và cache trong schema legacy
+## 28. Transactions, Concurrency Locks, and Caching in Legacy Schemas
 
-Một schema cũ có thể được truy cập bởi:
+A legacy schema may be accessed concurrently by:
 
-- Ứng dụng Hibernate mới.
-- Ứng dụng desktop cũ dùng SQL trực tiếp.
-- Batch job chạy ban đêm.
-- Stored procedure và trigger.
-- Công cụ nhập liệu từ bên thứ ba.
+- The new Hibernate application.
+- Legacy desktop applications using direct SQL.
+- Nightly batch jobs.
+- Stored procedures and triggers.
+- Third-party data-import tools.
 
-Vì vậy entity mapping đúng **chưa đủ** để ngăn hai ứng dụng ghi đè nhau. `@Version` hỗ trợ optimistic locking nếu schema có cột version thích hợp và các writer liên quan phối hợp cập nhật nó. Nếu writer cũ không dùng cơ chế version, Hibernate khó phát hiện mọi cập nhật cạnh tranh chỉ nhờ annotation.
+Therefore, correct entity mappings alone **are not enough** to prevent two applications from overwriting each other. `@Version` supports optimistic locking if the schema has a version column and all relevant writers update it cooperatively. If legacy writers ignore version columns, Hibernate cannot catch all concurrent edits via annotations alone.
 
-Khi dữ liệu bị cập nhật ngoài Hibernate:
+When data changes outside Hibernate:
 
-- Managed entity đã nạp có thể chứa giá trị cũ trong persistence context.
-- Query cache hoặc second-level cache (nếu bật) có thể không được báo invalidation.
-- `em.refresh(entity)`, kết thúc context, clear cache hoặc cơ chế đồng bộ có thể cần thiết tùy luồng xử lý.
-- Native SQL/bulk update không nhất thiết cập nhật object managed đang có.
+- Loaded managed entities may hold stale values in the persistence context.
+- Query caches or second-level caches (if enabled) may miss invalidations.
+- `em.refresh(entity)`, ending contexts, clearing caches, or explicit synchronization may be required depending on the flow.
+- Native SQL/bulk updates do not automatically refresh existing managed objects.
 
-Đừng bật cache cấp hai cho toàn bộ entity legacy khi có writer ngoài Hibernate mà chưa có chiến lược invalidation cụ thể. Với các bảng thường xuyên bị thay đổi bởi job khác, truy vấn trực tiếp theo nhu cầu có thể phù hợp hơn caching lâu dài.
+Do not enable second-level caching across legacy entities accessed by external writers without an explicit invalidation strategy. For tables frequently updated by external jobs, querying on demand is often safer than long-lived caching.
 
-## 29. Các lỗi thường gặp và cách định vị
+## 29. Common Errors and How to Locate Them
 
-| Biểu hiện | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Symptom | Likely Cause to Check | Resolution |
 | --- | --- | --- |
-| PostgreSQL báo `relation does not exist` | Schema/table bị thiếu quote hoặc sai case | Kiểm tra `@Table(schema,name)`, SQL thực tế và quyền |
-| Hibernate báo không thấy cột | `@Column` thiếu tên chính xác hoặc physical naming strategy đổi tên | Đối chiếu JDBC metadata và identifier có quote |
-| Query JPQL báo unknown entity | Dùng tên bảng thay vì entity name, entity chưa đăng ký | Dùng `@Entity(name=...)` và kiểm tra persistence unit |
-| Cột `CHAR` đọc có khoảng trắng | Fixed-length char padding | Xử lý theo quy tắc dữ liệu; không trim ID vô điều kiện |
-| Converter gặp mã trạng thái lạ | DB có `X`, blank hoặc dữ liệu legacy không được định nghĩa | Khảo sát dữ liệu, xác định mapping/migration đúng |
-| Ngày `yyyyMMdd` đọc lỗi | Có chuỗi sai/ngày sentinel | Thiết kế quy tắc null/sentinel và làm sạch dữ liệu |
-| Tiền hiển thị sai 100 lần | Không hiểu đơn vị cents/major units | Định nghĩa value object và converter có đơn vị chính xác |
-| Schema validate báo wrong column type | Type JDBC hoặc columnDefinition không phù hợp DB thực tế | Kiểm tra driver, Dialect, converter/custom type |
-| Insert báo null ID | Cột PK không có generator như annotation giả định | Dùng assigned ID hoặc generator tương thích |
-| Ánh xạ `@ManyToOne` nhưng không tìm đúng khách hàng | FK/referencedColumnName sai, cột đích không unique hoặc padding | Xác minh FK và data type từng cột |
-| Entity bị trùng trong context khi dùng bảng không PK | Không có identifier thật sự ổn định | Bổ sung khóa, hoặc dùng DTO/JDBC cho dữ liệu không có ID |
-| Cột do trigger cấp nhưng object không thấy giá trị | ORM chưa nạp lại generated value | Cấu hình generated property hoặc refresh thích hợp |
-| Sửa entity nhưng view/bảng không cho update | Mapping tới view read-only hoặc thiếu quyền | Dùng `@Immutable`/DTO hay thao tác đúng bảng gốc |
-| Đổi cột hai chiều nhưng mất dữ liệu | Mapping ghi trùng hoặc converter không tương thích dữ liệu cũ | Một đường ghi rõ, migration và hợp đồng phiên bản |
-| Nạp entity đúng nhưng cache cho dữ liệu cũ | Writer khác sửa DB ngoài Hibernate | Đồng bộ cache/context hoặc không cache dữ liệu đó |
+| PostgreSQL says `relation does not exist` | Missing quotes or wrong casing on schema/table | Check `@Table(schema,name)`, actual SQL, and permissions |
+| Hibernate says column not found | `@Column` missing exact name or physical naming strategy altered it | Compare JDBC metadata and quoted identifiers |
+| JPQL reports unknown entity | Used table name instead of entity name, or entity unregistered | Use `@Entity(name=...)` and verify persistence unit |
+| `CHAR` column reads trailing spaces | Fixed-length char padding | Handle per data rules; never trim IDs unconditionally |
+| Converter hits unknown status code | DB contains `'X'`, blank, or undocumented legacy value | Audit data and define accurate mapping/migration |
+| `yyyyMMdd` date parsing fails | Malformed strings or sentinel dates | Define null/sentinel rules and clean data |
+| Money displays off by 100x | Misunderstood cents vs. major units | Define value objects and converters with exact units |
+| Schema validation reports wrong column type | JDBC type or `columnDefinition` mismatches actual DB | Check driver, Dialect, converter/custom type |
+| Insert fails with null ID | PK lacks a generator assumed by annotations | Use assigned IDs or a compatible generator |
+| `@ManyToOne` fails to resolve customer | Wrong FK/`referencedColumnName`, non-unique target, or char padding | Verify FKs and column data types |
+| Duplicate entities in context on keyless table | No truly stable identifier | Add key, or use DTOs/JDBC for keyless data |
+| Trigger-assigned column invisible in object | ORM didn't reload generated value | Configure generated property or refresh appropriately |
+| Editing entity fails on non-updatable view/table | Mapped to read-only view or lacking privileges | Use `@Immutable`/DTOs or write to the underlying table |
+| Dual-mapped column loses changes | Duplicate writable mappings or converter incompatibility | Keep one clear write path, migrations, and version contracts |
+| Entity loads fine, yet cache returns stale data | External writer updated DB outside Hibernate | Sync caches/contexts or disable caching for that data |
 
-### Khi gặp lỗi ánh xạ, đọc từ trong ra ngoài
+### When Facing Mapping Errors, Read from the Inside Out
 
 ~~~mermaid
 flowchart TD
-    A["Lỗi khi nạp/ghi entity legacy"] --> B{"Tên bảng/cột SQL đúng?"}
-    B -- "Không" --> C["Sửa @Table/@Column/@JoinColumn và quoting"]
-    B -- "Có" --> D{"Kiểu JDBC và giá trị bind đúng?"}
-    D -- "Không" --> E["Sửa converter, type, đơn vị hoặc timezone"]
-    D -- "Có" --> F{"Khóa/quan hệ có ràng buộc hợp lệ?"}
-    F -- "Không" --> G["Xem @Id, @EmbeddedId, FK và unique"]
-    F -- "Có" --> H{"Quyền ghi, trigger, cache, transaction đúng?"}
-    H -- "Không" --> I["Sửa mapping lifecycle và truy cập dữ liệu"]
-    H -- "Có" --> J["Kiểm tra dữ liệu legacy thực và câu SQL cụ thể"]
+    A["Error loading/writing legacy entity"] --> B{"SQL table/column names right?"}
+    B -- "No" --> C["Fix @Table/@Column/@JoinColumn and quoting"]
+    B -- "Yes" --> D{"JDBC types and bound values right?"}
+    D -- "No" --> E["Fix converter, type, units, or timezone"]
+    D -- "Yes" --> F{"Keys/relationships have valid constraints?"}
+    F -- "No" --> G["Check @Id, @EmbeddedId, FK, and unique"]
+    F -- "Yes" --> H{"Write rights, triggers, cache, tx right?"}
+    H -- "No" --> I["Fix lifecycle mapping and data access"]
+    H -- "Yes" --> J["Inspect actual legacy rows and exact SQL"]
 ~~~
 
-Sơ đồ là cách định vị nguyên nhân theo lớp: **identifier → type conversion → identity/relationship → lifecycle/transaction**. Nó giúp tránh thay đổi ngẫu nhiên nhiều annotation khi chưa xác định vấn đề nằm ở đâu.
+This flowchart isolates root causes layer by layer: **identifiers → type conversion → identity/relationships → lifecycle/transactions**. It avoids random annotation edits before pinpointing where the mismatch lives.
 
-## 30. Bài tập thực hành
+## 30. Practice Exercises
 
-### Bài 1 — Tên bảng có khoảng trắng và chữ hoa
+### Exercise 1 — Table Name with Spaces and Uppercase Letters
 
-Bảng SQL:
+SQL query:
 
 ~~~sql
 SELECT "Display Name"
 FROM "Legacy"."Customer Registry";
 ~~~
 
-Hãy viết annotation trên entity `CustomerRecord` và field `displayName`.
+Write the annotations on entity `CustomerRecord` and field `displayName`.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 @Entity
@@ -1484,81 +1484,81 @@ public class CustomerRecord {
 }
 ~~~
 
-### Bài 2 — Trạng thái `Y/N`
+### Exercise 2 — `Y/N` Status Flag
 
-Một bảng cũ có cột `"Active Flag" CHAR(1)` lưu `Y` cho true và `N` cho false. Một ứng dụng muốn dùng `Boolean`. Chọn cách ánh xạ nào?
+A legacy table has column `"Active Flag" CHAR(1)` storing `Y` for true and `N` for false. The application wants `Boolean`. Which mapping should you choose?
 
-**Đáp án:** có thể dùng `AttributeConverter<Boolean,String>` chuyển `true↔"Y"`, `false↔"N"` và xử lý `null` theo quy tắc nghiệp vụ. Không nên giả định Hibernate tự hiểu mọi `CHAR(1)` là boolean chuẩn SQL. Nếu dùng Hibernate-specific built-in boolean mapping cần kiểm tra khả năng hỗ trợ và dữ liệu cũ.
+**Answer:** use an `AttributeConverter<Boolean,String>` converting `true↔"Y"`, `false↔"N"`, and handling `null` per business rules. Do not assume Hibernate treats every `CHAR(1)` as a standard SQL boolean automatically. If using Hibernate-specific built-in boolean mappings, verify support and legacy values.
 
-### Bài 3 — Bảng có khóa ghép
+### Exercise 3 — Table with Composite Key
 
-Bảng `"Order Item"` có PK `("Order No","Line No")` và FK `"Order No"` tới `"Order Archive"`. Nên dùng gì?
+`"Order Item"` has PK `("Order No","Line No")` and FK `"Order No"` pointing to `"Order Archive"`. What should be used?
 
-**Đáp án:** `@EmbeddedId` hoặc `@IdClass`; nếu mapping quan hệ tới đơn hàng và FK đồng thời là một phần ID, có thể dùng `@MapsId("orderNumber")`. Cần giữ khóa ổn định sau khi entity persistent.
+**Answer:** `@EmbeddedId` or `@IdClass`; if mapping the relationship to the order where the FK is also part of the ID, use `@MapsId("orderNumber")`. Keep keys stable once the entity is persistent.
 
-### Bài 4 — Bảng log không có PK
+### Exercise 4 — Keyless Log Table
 
-Bảng `"Import Log"` có thể có hai hàng hoàn toàn giống nhau. Có thể dùng một field `@Id` tùy ý, chẳng hạn `"Message"`, để Hibernate quản lý không?
+`"Import Log"` can contain two completely identical rows. Can you arbitrarily put `@Id` on a field like `"Message"` so Hibernate manages it?
 
-**Đáp án:** Không đáng tin cậy. `Message` không unique nên nhiều hàng sẽ có cùng entity ID, phá vỡ identity map. Nếu không thể thêm khóa ổn định, dùng projection/native SQL/JDBC cho báo cáo đọc dữ liệu.
+**Answer:** Not reliably. `Message` is not unique, so multiple rows share the same entity ID, breaking the identity map. If a stable key cannot be added, use projections, native SQL, or JDBC for read reporting.
 
-### Bài 5 — Thay tên cột nhưng giữ dữ liệu
+### Exercise 5 — Renaming in Java While Preserving Data
 
-DB lưu `"Planned Date" CHAR(8)` dạng `yyyyMMdd`. Ứng dụng muốn dùng `LocalDate` nhưng chưa được phép đổi schema. Cách thực hiện?
+The DB stores `"Planned Date" CHAR(8)` as `yyyyMMdd`. The application wants `LocalDate` without permission to alter the schema yet. How do you implement this?
 
-**Đáp án:** đặt `@Column(name = "\"Planned Date\"")` và `@Convert(converter = LegacyDateConverter.class)` với `AttributeConverter<LocalDate,String>`, xử lý `null`/sentinel và format có chủ đích.
+**Answer:** put `@Column(name = "\"Planned Date\"")` and `@Convert(converter = LegacyDateConverter.class)` with `AttributeConverter<LocalDate,String>`, explicitly handling `null`/sentinels and format.
 
-### Bài 6 — View tổng hợp
+### Exercise 6 — Summary View
 
-View có hàng theo tháng nhưng không có khóa duy nhất ổn định. Có nên tạo entity `@Id` là tháng không?
+A view produces monthly rows without a stable unique key. Should you map an entity with `@Id` on the month?
 
-**Đáp án:** Chỉ khi mỗi giá trị tháng thực sự xác định duy nhất một hàng cho toàn bộ phạm vi view và điều kiện dữ liệu. Nếu view có nhiều hàng cùng tháng theo khách hàng/khu vực, `month` không đủ. Thường dùng DTO projection hoặc thiết kế khóa ghép thực sự phù hợp.
+**Answer:** Only if every month value uniquely identifies one row across the entire view and data conditions. If the view has multiple rows per month by customer or region, `month` is insufficient. Usually use DTO projections or design an actually suitable composite key.
 
-### Bài 7 — Cột do database tự tạo
+### Exercise 7 — Database-Generated Column
 
-Schema có default `CURRENT_TIMESTAMP` cho `"Created At"`, nhưng Java gửi `NULL` ở insert. Tại sao default có thể không hoạt động?
+The schema has default `CURRENT_TIMESTAMP` on `"Created At"`, yet Java sends `NULL` on insert. Why might the default fail to run?
 
-**Đáp án:** Default thường chỉ áp dụng nếu cột không được đưa vào `INSERT` hoặc nếu câu SQL yêu cầu `DEFAULT`. Cần cấu hình field do DB quản lý đúng cách, hoặc cấp timestamp từ Java theo hợp đồng ứng dụng.
+**Answer:** Defaults normally apply only when the column is omitted from `INSERT` or when SQL passes `DEFAULT`. Configure the DB-managed field appropriately, or supply the timestamp from Java per the application contract.
 
-### Bài 8 — Dữ liệu được sửa bởi hệ thống cũ
+### Exercise 8 — Data Modified by a Legacy System
 
-Hibernate đọc đơn 10001, sau đó một batch SQL đổi `"Status Flag"` ở database. Object đã managed có tự cập nhật ngay không?
+Hibernate reads order 10001, then a SQL batch updates `"Status Flag"` in the database. Does the managed object update immediately?
 
-**Đáp án:** Không. Persistence context có thể giữ snapshot cũ. Cần chiến lược refresh/reload và cache invalidation phù hợp; transaction hoặc annotation converter không tự theo dõi SQL của một hệ thống khác.
+**Answer:** No. The persistence context may hold the old snapshot. Implement appropriate refresh/reload and cache-invalidation strategies; transactions and converter annotations do not track SQL from external systems.
 
-## 31. Lựa chọn cơ chế theo đặc điểm legacy
+## 31. Choosing Mechanisms by Legacy Characteristic
 
-| Đặc điểm schema cũ | Cơ chế đầu tiên nên cân nhắc |
+| Legacy Schema Characteristic | First Mechanism to Consider |
 | --- | --- |
-| Tên bảng/cột đặc biệt hoặc khác tên Java | `@Table`, `@Column`, quoted identifier |
-| Khác schema/catalog | `@Table(schema=..., catalog=...)`, quyền truy cập phù hợp |
-| Naming strategy làm sai tên | Physical naming strategy và quote tường minh |
-| `CHAR(1)`/`SMALLINT` mã trạng thái | `AttributeConverter` hoặc type mapping được hỗ trợ |
-| Ngày lưu bằng chuỗi/epoch | Converter với format, unit, null và sentinel rõ ràng |
-| Kiểu cột đặc thù driver/dialect | Hibernate JDBC type/custom mapping phù hợp phiên bản |
-| FK tên lạ hoặc tới cột unique khác PK | `@JoinColumn(referencedColumnName=...)`, kiểm tra unique |
-| Khóa ghép | `@EmbeddedId`, `@IdClass`, `@MapsId` khi cần |
-| Một entity trải trên hai bảng cùng PK | `@SecondaryTable` |
-| Bảng liên kết mang dữ liệu nghiệp vụ | Entity trung gian với `@ManyToOne` |
-| View có identifier ổn định | Entity đọc-only (`@Immutable` của Hibernate) |
-| View hoặc bảng không có ID ổn định | Native query/JDBC/DTO projection |
-| Cột tính toán, biểu thức đọc | `@Formula` hoặc database view |
-| Cột có transform khi đọc/ghi | `@ColumnTransformer` hoặc converter thích hợp |
-| Soft delete cũ | Mapping cờ + truy vấn, hoặc cơ chế Hibernate theo version/schema |
-| Default/trigger tự cấp giá trị | Generated-value mapping, quyền ghi cột, refresh khi cần |
-| Dữ liệu bị writer ngoài Hibernate thay đổi | Chiến lược transaction và cache invalidation |
+| Special table/column names or differing Java names | `@Table`, `@Column`, quoted identifiers |
+| Different schema/catalog | `@Table(schema=..., catalog=...)`, matching permissions |
+| Naming strategy alters names | Physical naming strategy and explicit quoting |
+| `CHAR(1)`/`SMALLINT` status codes | `AttributeConverter` or supported type mapping |
+| Dates stored as strings/epochs | Converter with explicit format, units, null, and sentinel rules |
+| Driver/dialect-specific column type | Version-appropriate Hibernate JDBC type/custom mapping |
+| Unusual FK name or pointing to non-PK unique column | `@JoinColumn(referencedColumnName=...)`, verify uniqueness |
+| Composite key | `@EmbeddedId`, `@IdClass`, `@MapsId` when needed |
+| One entity across two tables sharing PK | `@SecondaryTable` |
+| Join table carrying business attributes | Intermediate entity with `@ManyToOne` |
+| View with stable identifier | Read-only entity (Hibernate `@Immutable`) |
+| View or table lacking a stable ID | Native query/JDBC/DTO projection |
+| Computed column, read expression | `@Formula` or database view |
+| Column transformed on read/write | `@ColumnTransformer` or suitable converter |
+| Legacy soft delete | Flag mapping + query predicates, or version/schema-compatible Hibernate feature |
+| Default/trigger-populated value | Generated-value mapping, column writability flags, refresh when needed |
+| Data modified by non-Hibernate writers | Transaction and cache-invalidation strategy |
 
-**Không có annotation duy nhất “sửa mọi schema legacy”.** Hãy phân loại vấn đề là tên identifier, kiểu dữ liệu, identity, quan hệ, cấu trúc nhiều bảng hay vòng đời ghi/đọc; chọn cơ chế tương ứng.
+**There is no single annotation that "fixes every legacy schema."** Classify each issue as identifier naming, data typing, identity, relationships, multi-table layout, or read/write lifecycle, and choose the matching mechanism.
 
-## 32. Nguyên tắc tổng kết
+## 32. Summary Principles
 
-Một schema có sẵn luôn mang theo **hợp đồng dữ liệu thực tế**, bao gồm cả những quy ước không được thể hiện đầy đủ bằng DDL. Hibernate ánh xạ được nhiều cấu trúc không đẹp về mặt tên hoặc kiểu dữ liệu, nhưng phải được hướng dẫn đủ rõ:
+An existing schema always carries an **actual data contract**, including conventions not fully captured in DDL. Hibernate can map structures with awkward names or legacy types, provided it is guided explicitly:
 
-1. **Giữ tên SQL chính xác:** dùng `@Table`, `@Column`, `@JoinColumn` và quoted identifier đúng theo dialect; kiểm soát naming strategy.
-2. **Giữ đúng ý nghĩa giá trị:** dùng converter hoặc JDBC type mapping phù hợp cho mã cũ, đơn vị tiền, định dạng ngày và kiểu SQL đặc thù.
-3. **Không làm sai định danh:** xác định PK thực, khóa ghép và FK; bảng không có ID ổn định thường không nên bị ép thành managed entity.
-4. **Chọn mapping cấu trúc đúng:** `@SecondaryTable` cho các cột của cùng entity ở bảng phụ, association/entity trung gian cho quan hệ có vòng đời riêng, DTO cho kết quả báo cáo không có identity.
-5. **Tôn trọng database đang chạy:** tránh DDL tự động phá schema, hiểu trigger/default, transaction, cache và các writer ngoài Hibernate.
-6. **Thay đổi hợp đồng bằng migration:** khi cần sửa tên, kiểu hoặc format, triển khai từng bước sao cho dữ liệu cũ và các phiên bản ứng dụng liên quan cùng được xử lý.
+1. **Keep SQL names exact:** use `@Table`, `@Column`, `@JoinColumn`, and dialect-appropriate quoted identifiers; control naming strategies.
+2. **Preserve semantic values:** use converters or JDBC type mappings for legacy codes, monetary units, date formats, and special SQL types.
+3. **Never compromise identity:** identify real PKs, composite keys, and FKs; tables without stable IDs should generally not be forced into managed entities.
+4. **Pick the right structural mapping:** `@SecondaryTable` for columns of the same entity in an extra table, associations/intermediate entities for independent lifecycles, DTOs for keyless reporting results.
+5. **Respect the live database:** avoid auto-DDL altering production schemas; account for triggers, defaults, transactions, caches, and non-Hibernate writers.
+6. **Evolve contracts via migrations:** when renaming, retyping, or reformatting, deploy incrementally so legacy data and concurrent app versions remain handled properly.
 
-Khi nắm rõ những nguyên tắc đó, ta có thể xây dựng một **mô hình Java có tên và kiểu rõ nghĩa** trên một database cũ mà vẫn bảo toàn dữ liệu, khóa quan hệ và giao dịch. Đó chính là giá trị thực tế của ánh xạ nâng cao trong JPA/Hibernate: thích ứng lớp persistence với cấu trúc đang tồn tại, đồng thời mở đường cải tiến schema một cách có kiểm soát.
+With these principles in mind, you can build a **clean, strongly typed Java domain model** atop a legacy database while preserving data, relational keys, and transactional integrity. That is the practical value of advanced mapping in JPA/Hibernate: adapting the persistence layer to existing structures while paving the way for controlled schema improvements.

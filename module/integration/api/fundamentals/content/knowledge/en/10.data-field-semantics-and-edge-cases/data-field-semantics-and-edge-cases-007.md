@@ -1,10 +1,10 @@
-# Thiết kế enum, giá trị chưa biết và khả năng mở rộng tập giá trị
+# Designing Enums, Unknown Values, and Value-Set Extensibility
 
-## 1. Vì sao enum là một phần quan trọng của hợp đồng API?
+## 1. Why Are Enums a Critical Part of an API Contract?
 
-Trong mô-đun **INTEGRATION_API_FUNDAMENTALS**, API là **hợp đồng giao tiếp giữa các hệ thống**: bên cung cấp và bên sử dụng cần hiểu nhất quán cấu trúc request–response, dữ liệu trao đổi, lỗi, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích. Trong hợp đồng ấy, các trường biểu thị **trạng thái**, **loại nghiệp vụ**, **lý do** hoặc **cấp độ** thường được mô hình hóa bằng *enum* — tập giá trị có tên và ý nghĩa được xác định.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is a **communication contract between systems**: providers and consumers must share a consistent understanding of request–response structure, exchanged data, errors, security, reliability, performance, and compatibility. Within that contract, fields representing **status**, **business type**, **reason**, or **tier** are commonly modeled as *enums* — sets of named values with well-defined meanings.
 
-Ví dụ đơn hàng:
+Order example:
 
 ~~~json
 {
@@ -15,9 +15,9 @@ Ví dụ đơn hàng:
 }
 ~~~
 
-Các chuỗi `confirmed`, `pending`, `delivery` không phải văn bản tùy ý. Chúng đại diện cho những **mã nghiệp vụ** mà client dựa vào để hiển thị giao diện, kích hoạt bước xử lý hoặc đánh giá điều kiện.
+The strings `confirmed`, `pending`, and `delivery` are not arbitrary prose. They represent **business codes** that clients rely on to render UI, trigger workflow steps, or evaluate conditions.
 
-Điều gì xảy ra nếu một ngày server trả:
+What happens if one day the server returns:
 
 ~~~json
 {
@@ -26,78 +26,78 @@ Các chuỗi `confirmed`, `pending`, `delivery` không phải văn bản tùy ý
 }
 ~~~
 
-trong khi client cũ chỉ biết `draft`, `confirmed`, `shipped`, `cancelled`?
+while an older client only knows `draft`, `confirmed`, `shipped`, `cancelled`?
 
-- Client có thể **crash khi parse** vì enum code không được nhận diện.
-- Client có thể gán mặc định `confirmed` và **cho phép giao hàng nhầm**.
-- Client có thể hiển thị “Không xác định”, nhưng vẫn cho người dùng **thực hiện thao tác bị cấm**.
-- Một số client có thể bỏ qua sự kiện hoặc ghi đè giá trị chưa biết khi gửi lại bản cập nhật.
+- The client might **crash while parsing** due to an unrecognized enum code.
+- The client might default to `confirmed` and **allow an erroneous shipment**.
+- The client might display “Unknown”, yet still let users **trigger a forbidden action**.
+- Some clients might drop events or overwrite unknown values when sending back updates.
 
-**Thiết kế enum vì vậy không dừng ở liệt kê giá trị.** Hợp đồng cần quyết định:
+**Enum design therefore goes beyond listing values.** The contract must decide:
 
-1. Tập giá trị **đóng** hay **có thể mở rộng**?
-2. Mỗi mã có **ý nghĩa ổn định** nào và có được đổi tên không?
-3. Khi nhận **mã chưa biết**, consumer phải làm gì?
-4. Phân biệt thế nào giữa **chưa biết**, **khác**, **không có**, **không áp dụng** và **lỗi dữ liệu**?
-5. Quy trình nào bảo đảm client cũ vẫn an toàn khi server có thêm mã mới?
+1. Is the value set **closed** or **extensible**?
+2. What **stable meaning** does each code carry, and may it be renamed?
+3. When receiving an **unknown code**, what must the consumer do?
+4. How do we distinguish **unknown**, **other**, **absent**, **not applicable**, and **invalid data**?
+5. What rollout process keeps old clients safe when the server introduces new codes?
 
-## 2. Enum là mã có ngữ nghĩa, không chỉ một chuỗi hợp lệ
+## 2. An Enum Is a Semantic Code, Not Just a Valid String
 
-Một trường enum gồm ít nhất bốn yếu tố:
+An enum field comprises at least four elements:
 
-| Thành phần | Ví dụ | Nội dung cần công bố |
+| Component | Example | What Must Be Published |
 | --- | --- | --- |
-| **Tên trường** | `status` | Trường mô tả trạng thái nào? |
-| **Mã trên wire** | `"confirmed"` | Giá trị chính xác khi truyền qua JSON/gRPC |
-| **Ý nghĩa nghiệp vụ** | Đơn đã được xác nhận theo quy tắc hệ thống | Hệ quả gì đã được bảo đảm? |
-| **Hành vi consumer** | Hiển thị xác nhận; chỉ cho thao tác hợp lệ | Xử lý, hiển thị, retry, điều kiện chuyển trạng thái |
+| **Field name** | `status` | Which state does the field describe? |
+| **Wire code** | `"confirmed"` | Exact value transmitted over JSON/gRPC |
+| **Business meaning** | Order confirmed under system rules | What outcomes are guaranteed? |
+| **Consumer behavior** | Render confirmation; permit only valid actions | Handling, display, retries, state transition guards |
 
-Ví dụ một tập trạng thái:
+Example status set:
 
-| Mã | Ý nghĩa gợi ý | Có cho phép giao hàng? |
+| Code | Suggested Meaning | Allowed to Ship? |
 | --- | --- | --- |
-| `draft` | Đơn đang được soạn, chưa chốt | Không |
-| `confirmed` | Đơn đã được xác nhận, chờ xử lý tiếp | Chỉ khi các điều kiện khác thỏa |
-| `fulfilling` | Đang chuẩn bị hàng | Phụ thuộc chính sách |
-| `shipped` | Hàng đã bàn giao cho đơn vị vận chuyển | Không tạo thêm lần giao trùng |
-| `cancelled` | Đơn bị hủy | Không |
+| `draft` | Order being drafted, not finalized | No |
+| `confirmed` | Order confirmed, awaiting next step | Only when other conditions hold |
+| `fulfilling` | Preparing items | Depends on policy |
+| `shipped` | Handed over to carrier | Do not create duplicate shipments |
+| `cancelled` | Order cancelled | No |
 
-Đây chỉ là **mô hình minh họa**, không phải danh sách trạng thái bắt buộc của mọi hệ thống.
+This is purely an **illustrative model**, not a mandatory status list for every system.
 
-Một mã enum **không nên thay đổi ý nghĩa âm thầm**. Nếu `confirmed` trước đây nghĩa là “đã xác nhận tồn kho” nhưng sau này lại nghĩa “đã thanh toán”, client cũ có thể xử lý sai dù schema JSON và tên mã không đổi. Thay đổi ngữ nghĩa có thể là **breaking change** nghiêm trọng hơn một thay đổi cú pháp.
+An enum code **must not silently change meaning**. If `confirmed` previously meant “inventory confirmed” and later means “payment captured”, old clients will misbehave even though JSON schemas and code names remain unchanged. A semantic change can be a worse **breaking change** than a syntactic change.
 
-### 2.1. Enum khác văn bản hiển thị
+### 2.1. Enums Differ from Display Text
 
-Không nên dùng bản dịch giao diện làm mã hợp đồng:
+Never use UI translations as contract codes:
 
 ~~~json
 {"status":"Đã xác nhận"}
 ~~~
 
-rồi đổi thành:
+and then change it to:
 
 ~~~json
 {"status":"Confirmed"}
 ~~~
 
-chỉ vì người dùng chuyển ngôn ngữ. Thay vào đó, giữ mã ổn định:
+simply because a user switched languages. Instead, keep codes stable:
 
 ~~~json
 {
   "status": "confirmed",
-  "statusLabel": "Đã xác nhận"
+  "statusLabel": "Confirmed"
 }
 ~~~
 
-`status` là **mã ổn định cho máy**, còn `statusLabel` là **văn bản hiển thị** có thể thay đổi theo ngôn ngữ, kênh hoặc branding. Client không nên đưa `statusLabel` vào logic nghiệp vụ hay lưu làm mã định danh.
+`status` is the **stable machine code**, whereas `statusLabel` is **display text** that can change by language, channel, or branding. Clients should never embed `statusLabel` in business logic or store it as an identifier.
 
-## 3. Enum đóng và enum có thể mở rộng
+## 3. Closed Enums vs. Open/Extensible Enums
 
-### 3.1. Enum đóng (closed enum)
+### 3.1. Closed Enums
 
-**Closed enum** có tập giá trị được hợp đồng giới hạn. Giá trị ngoài tập đó là **không hợp lệ** trong phạm vi hợp đồng đã công bố.
+A **closed enum** has a fixed set of values bounded by the contract. Any value outside that set is **invalid** within the published contract version.
 
-Ví dụ một loại lựa chọn chính xác, ổn định theo nghiệp vụ:
+Example of a precise, business-stable choice:
 
 ~~~json
 {
@@ -105,20 +105,20 @@ Ví dụ một loại lựa chọn chính xác, ổn định theo nghiệp vụ:
 }
 ~~~
 
-Hợp đồng quy định `sortDirection` chỉ nhận `asc` hoặc `desc`. Request gửi `sideways` nên bị từ chối, không được âm thầm đổi thành một hướng sắp xếp khác.
+The contract specifies `sortDirection` accepts only `asc` or `desc`. A request sending `sideways` should be rejected, never silently coerced into another sort direction.
 
-Đặc điểm:
+Characteristics:
 
-- Validator có thể áp dụng `enum` để kiểm tra nghiêm ngặt.
-- Client có thể có tập nhánh xử lý đầy đủ, với giả định **chỉ những giá trị đã công bố mới hợp lệ**.
-- Thêm mã mới có thể phá vỡ client/validator cũ và cần một kế hoạch phiên bản rõ ràng.
-- Phù hợp khi tập giá trị mang tính ràng buộc của một operation và không được thay đổi bất ngờ.
+- Validators can apply `enum` for strict checking.
+- Clients can write exhaustive branches assuming **only published values are valid**.
+- Adding a new code can break older clients/validators and requires an explicit versioning plan.
+- Suitable when the value set constrains an operation tightly and must not change unexpectedly.
 
-### 3.2. Enum mở rộng (open/extensible enum)
+### 3.2. Open/Extensible Enums
 
-**Open enum** có các giá trị đã biết tại thời điểm công bố, nhưng **server có thể bổ sung mã mới** theo chính sách đã thỏa thuận mà không nhất thiết thay đổi endpoint/schema lớn.
+An **open enum** has values known at publication time, yet **the server may add new codes** under an agreed policy without necessarily making a major endpoint/schema change.
 
-Ví dụ trường `shipmentStatus` trong response:
+Example `shipmentStatus` field in a response:
 
 ~~~json
 {
@@ -127,64 +127,64 @@ Ví dụ trường `shipmentStatus` trong response:
 }
 ~~~
 
-Một client cũ chưa biết `customs_inspection` vẫn cần:
+An older client unaware of `customs_inspection` still needs to:
 
-- Đọc được response mà **không crash**.
-- Bảo toàn giá trị thô để hỗ trợ log, hiển thị hoặc chuyển tiếp nếu phù hợp.
-- **Không** suy rằng trạng thái chưa biết tương đương `delivered`.
-- Không tự bật thao tác giao hàng, hoàn tiền hay xác nhận hoàn tất dựa trên giả định.
-- Có khả năng cập nhật sau này để hiểu mã mới.
+- Read the response **without crashing**.
+- Preserve the raw value for logging, display, or forwarding if appropriate.
+- **Not** infer that an unknown status equals `delivered`.
+- Avoid enabling delivery, refund, or completion actions based on guesswork.
+- Be updatable later to recognize the new code.
 
-Đặc điểm:
+Characteristics:
 
-- **Trên response**, client phải chịu được mã mới theo chính sách hợp đồng.
-- Bên cung cấp cần mô tả các **giá trị đã biết**, quy tắc mở rộng và hành vi khi client không nhận diện được.
-- **Trên request**, server vẫn phải validation và chỉ chấp nhận giá trị có ngữ nghĩa mà nó xử lý được; open response không có nghĩa request được tự ý gửi chuỗi bất kỳ.
+- **In responses**, clients must tolerate new codes per contract policy.
+- Providers must document **known values**, extensibility rules, and fallback expectations for unrecognized values.
+- **In requests**, the server still validates input and accepts only codes whose semantics it supports; an open response does not mean requests may send arbitrary strings.
 
-### 3.3. Bảng quyết định
+### 3.3. Decision Table
 
-| Tiêu chí | Closed enum | Open enum |
+| Criterion | Closed Enum | Open Enum |
 | --- | --- | --- |
-| Tập mã | Xác định đầy đủ cho phiên bản hợp đồng | Các mã được tài liệu hóa nhưng có thể bổ sung |
-| Mã mới trong response | Có thể coi là vi phạm hợp đồng hiện tại | Client cần có **nhánh xử lý unknown** |
-| Request gửi mã bất kỳ | Thường bị từ chối | Vẫn phải kiểm tra; “mở” không có nghĩa không giới hạn đầu vào |
-| Schema JSON | Có thể dùng `enum` nghiêm ngặt | Có thể dùng `type: string` và mô tả danh sách mã đã biết |
-| Nguy cơ | Thêm mã gây breaking change | Client xử lý fallback thiếu an toàn |
-| Trường hợp hay gặp | Cấu hình operation giới hạn rõ | Trạng thái đối tác, event type, phương thức fulfillment phát triển theo thời gian |
+| Code set | Exhaustively defined for contract version | Documented codes, extensible over time |
+| New code in response | May be treated as a current contract violation | Client needs an **unknown-handling branch** |
+| Arbitrary code in request | Usually rejected | Still validated; “open” does not mean unconstrained input |
+| JSON Schema | Can use strict `enum` | Can use `type: string` and document known values |
+| Risk | Adding codes causes breaking changes | Clients implement unsafe fallback behavior |
+| Common cases | Strictly bounded operation options | Partner statuses, event types, fulfillment methods evolving over time |
 
-**Không có lựa chọn luôn đúng.** Một trường có thể cần closed enum cho **request command**, trong khi một trường khác cần open enum cho **response mô tả thực tế đang thay đổi**.
+**Neither choice is universally right.** One field may require a closed enum for a **request command**, while another needs an open enum for a **response reflecting evolving real-world states**.
 
-## 4. Phân biệt unknown, OTHER, null, missing và invalid
+## 4. Distinguishing `unknown`, `OTHER`, `null`, Missing, and Invalid
 
-Từ “không biết” thường che giấu nhiều tình huống khác nhau. Gộp tất cả vào một mã khiến hợp đồng khó hiểu và làm mất thông tin.
+The word “unknown” often hides several distinct situations. Collapsing them into one code obscures the contract and loses information.
 
-| Dạng dữ liệu | Ý nghĩa có thể dùng | Ví dụ |
+| Data Form | Possible Meaning | Example |
 | --- | --- | --- |
-| **Unrecognized value** | Có một mã cụ thể, nhưng **phiên bản consumer hiện tại chưa biết** | Server gửi `customs_inspection`, client cũ chưa nhận diện |
-| **UNKNOWN/UNSPECIFIED** | Bên cung cấp công bố một trạng thái “chưa xác định/chưa được chỉ định” trong chính miền nghiệp vụ | `"status":"unknown"` theo quy ước |
-| **OTHER** | Giá trị thuộc một nhóm khác ngoài các lựa chọn cụ thể đã phân loại | `"reason":"other"` kèm mô tả khi cần |
-| **null** | Có trường nhưng giá trị null theo schema | `"assignedCarrier":null` |
-| **Missing** | Trường không xuất hiện trong object | Không có khóa `assignedCarrier` |
-| **Invalid/unsupported** | Mã hoặc cấu trúc không hợp lệ theo hợp đồng xử lý hiện tại | Request `"sortDirection":"sideways"` |
+| **Unrecognized value** | A specific code exists, yet **the current consumer version does not recognize it** | Server sends `customs_inspection`; old client does not recognize it |
+| **UNKNOWN/UNSPECIFIED** | Provider publishes an explicit “undetermined/unspecified” state within its domain | `"status":"unknown"` per convention |
+| **OTHER** | Value belongs to an “other” bucket outside listed categories | `"reason":"other"` with description if needed |
+| **null** | Field is present with `null` value per schema | `"assignedCarrier":null` |
+| **Missing** | Field is absent from the object | Key `assignedCarrier` omitted |
+| **Invalid/unsupported** | Code or structure violates current processing contract | Request `"sortDirection":"sideways"` |
 
-### 4.1. Unrecognized value là góc nhìn của client
+### 4.1. Unrecognized Value Is a Client Perspective
 
-Giá trị `customs_inspection` có thể **hoàn toàn hợp lệ với server mới**. Nó chỉ là **chưa được client cũ biết đến**. Không nên thay thế giá trị này bằng `unknown` rồi quên đi chuỗi gốc nếu còn cần chẩn đoán hoặc chuyển tiếp.
+The value `customs_inspection` may be **completely valid to the new server**. It is simply **unknown to the older client**. Do not replace it with `unknown` and discard the original string if it is still needed for diagnostics or forwarding.
 
-Một cách lưu trong client:
+One way to represent this inside the client:
 
 ~~~text
 rawStatus = "customs_inspection"
 parsedStatus = UNRECOGNIZED
-displayLabel = "Trạng thái mới/chưa được hỗ trợ"
+displayLabel = "New / unsupported status"
 allowSensitiveActions = false
 ~~~
 
-`UNRECOGNIZED` ở đây là **trạng thái nội bộ của parser/client**, không phải mã do server đã gửi.
+Here `UNRECOGNIZED` is an **internal parser/client state**, not a code sent by the server.
 
-### 4.2. UNKNOWN là một giá trị nghiệp vụ nếu hợp đồng định nghĩa
+### 4.2. `UNKNOWN` Is a Business Value If Defined by the Contract
 
-Ví dụ hệ thống thực sự chưa nhận được trạng thái từ đối tác:
+For instance, the system genuinely has not received status from a partner:
 
 ~~~json
 {
@@ -194,26 +194,26 @@ Ví dụ hệ thống thực sự chưa nhận được trạng thái từ đố
 }
 ~~~
 
-Nếu `unknown` là một mã đã được công bố, nó có nghĩa **bên cung cấp đang không biết trạng thái**; khác với việc server trả một mã mới mà client chưa hỗ trợ.
+If `unknown` is a published code, it means **the provider does not currently know the status**; this differs from the server returning a brand-new code the client does not yet support.
 
-Không nên tự coi mọi mã lạ thành `unknown`, vì làm vậy che giấu thay đổi hợp đồng và mất thông tin để phân tích.
+Do not coerce every unfamiliar code into `unknown`, because doing so hides contract evolution and loses analytical detail.
 
-### 4.3. OTHER là một nhánh phân loại có chủ đích
+### 4.3. `OTHER` Is an Intentional Classification Branch
 
-Ví dụ lý do từ chối:
+Example rejection reason:
 
 ~~~json
 {
   "rejectionReason": "other",
-  "rejectionDescription": "Tài liệu nguồn không thể kiểm chứng"
+  "rejectionDescription": "Source document could not be verified"
 }
 ~~~
 
-`other` hợp lý khi người dùng hoặc nghiệp vụ **cố ý chọn “lý do khác”**. Nó không phải nhãn chung để che mọi giá trị chưa biết hoặc sai chính tả. Nếu sử dụng OTHER, cần nói rõ **khi nào phải gửi trường mô tả bổ sung**.
+`other` makes sense when a user or workflow **intentionally chooses “other reason”**. It is not a catch-all label to mask unrecognized values or typos. When using `OTHER`, specify **when a supplemental description field must be provided**.
 
-### 4.4. Null và missing có ý nghĩa riêng
+### 4.4. `null` and Missing Have Separate Meanings
 
-Hai payload:
+Two payloads:
 
 ~~~json
 {"assignedCarrier":null}
@@ -223,48 +223,48 @@ Hai payload:
 {}
 ~~~
 
-có thể mang nghĩa khác nhau:
+can mean different things:
 
-- `null`: trường được cung cấp nhưng chưa có hãng vận chuyển được gán.
-- Vắng mặt: API không đưa thông tin hãng vận chuyển vào representation hiện tại, ví dụ do quyền, chế độ projection hoặc phiên bản.
+- `null`: field provided, no carrier currently assigned.
+- Absent: API omitted carrier info from the current representation, e.g., due to permissions, projection mode, or version.
 
-Đây là **quy ước nghiệp vụ cần công bố**, không phải điều JSON tự suy diễn. **Required** và **nullable** cũng khác nhau: một field nằm trong `required` vẫn có thể mang `null` nếu schema cho phép.
+These are **business conventions to publish**, not things JSON infers automatically. **Required** and **nullable** also differ: a field in `required` can still hold `null` if the schema allows it.
 
-## 5. Đặt tên và mã hóa enum sao cho ổn định
+## 5. Naming and Encoding Enums for Longevity
 
-### 5.1. Chọn wire value có thể sử dụng lâu dài
+### 5.1. Choose Wire Values Built to Last
 
-Với JSON API, nhiều đội chọn **string code**:
+For JSON APIs, many teams prefer **string codes**:
 
 ~~~json
 {"status":"awaiting_payment"}
 ~~~
 
-Ưu điểm: con người dễ đọc, log dễ tìm, không cần ghi nhớ bảng mã số. Nhưng cần quy định:
+Advantages: human-readable, easy to search in logs, no numeric lookup tables needed. Still, specify:
 
-- Kiểu chữ và cách phân tách: `snake_case`, `kebab-case` hoặc `UPPER_SNAKE_CASE`.
-- Phân biệt chữ hoa–chữ thường: `confirmed` và `CONFIRMED` có phải cùng mã không?
-- Có được đổi tên hoặc dùng alias không?
-- Code mang ý nghĩa nghiệp vụ ổn định, tránh chứa thuật ngữ tạm thời của UI.
-- Khi ngừng dùng một mã, server còn đọc được dữ liệu lịch sử hay không?
+- Casing and separator style: `snake_case`, `kebab-case`, or `UPPER_SNAKE_CASE`.
+- Case sensitivity: are `confirmed` and `CONFIRMED` the same code?
+- Are renames or aliases permitted?
+- Codes should carry stable business meaning and avoid transient UI phrasing.
+- When retiring a code, can the server still read historical records?
 
-**Không dùng display label làm mã wire**. Dịch ngôn ngữ hoặc đổi lời văn marketing không được thay đổi ý nghĩa giao tiếp với client.
+**Never use display labels as wire values.** Language translations or marketing copy updates must never change client integration semantics.
 
-### 5.2. Có nên dùng số nguyên?
+### 5.2. Should Integers Be Used?
 
-Ví dụ:
+Example:
 
 ~~~json
 {"status":3}
 ~~~
 
-Số nguyên có thể phù hợp với một số giao thức nhị phân hoặc hệ thống legacy, nhưng ở JSON API nó làm người đọc khó hiểu nếu không có bảng tra, và dễ lỗi khi người phát triển **chèn thêm mã làm dịch chuyển thứ tự**.
+Integers suit some binary protocols or legacy systems, yet in JSON APIs they obscure meaning without a lookup table and break easily when developers **insert a value and shift numbering**.
 
-Nếu dùng số nguyên, **mỗi số là một mã được gán ổn định**, không phải index trong mảng enum có thể đổi thứ tự. Không được tự đổi ý nghĩa số `3` từ “confirmed” sang “cancelled”.
+If integers are used, **each number is a permanently assigned code**, not a mutable array index. Never reassign `3` from “confirmed” to “cancelled”.
 
-### 5.3. Tránh mã pha trộn nhiều chiều
+### 5.3. Avoid Combining Multiple Dimensions into One Code
 
-Ví dụ không nên gộp:
+For example, avoid combining:
 
 ~~~json
 {
@@ -272,7 +272,7 @@ Ví dụ không nên gộp:
 }
 ~~~
 
-Nếu trạng thái thanh toán, vận chuyển và thông báo tiến hóa độc lập, nên có các trường riêng:
+If payment, shipping, and notification evolve independently, separate them into dedicated fields:
 
 ~~~json
 {
@@ -282,11 +282,11 @@ Nếu trạng thái thanh toán, vận chuyển và thông báo tiến hóa đ�
 }
 ~~~
 
-Không nên tạo một tập enum là **tích Descartes** của nhiều chiều độc lập, vì số mã có thể tăng rất nhanh và có nhiều tổ hợp vô nghĩa.
+Never construct an enum as a **Cartesian product** of independent dimensions, as code counts explode and create nonsensical combinations.
 
-## 6. Thiết kế closed enum trong JSON Schema
+## 6. Designing Closed Enums in JSON Schema
 
-Với trường chỉ nhận một tập cố định, có thể dùng `enum` của JSON Schema:
+For a field accepting only a fixed set, JSON Schema `enum` can be used:
 
 ~~~json
 {
@@ -303,7 +303,7 @@ Với trường chỉ nhận một tập cố định, có thể dùng `enum` c�
 }
 ~~~
 
-Các request:
+Requests:
 
 ~~~json
 {"sortDirection":"asc"}
@@ -313,9 +313,9 @@ Các request:
 {"sortDirection":"sideways"}
 ~~~
 
-Lần lượt là **hợp lệ** và **không hợp lệ** với schema này.
+are **valid** and **invalid** respectively against this schema.
 
-Một server nhận mã không hỗ trợ trong request có thể trả lỗi validation có cấu trúc:
+A server receiving an unsupported request code can return a structured validation error:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -335,13 +335,13 @@ Content-Type: application/problem+json
 }
 ~~~
 
-`errors` và `allowedValues` trong ví dụ là **trường mở rộng của API**, không phải field bắt buộc của chuẩn Problem Details. Khi nghiệp vụ có dữ liệu nhạy cảm, không nên công bố mã hoặc nội dung nội bộ không cần thiết trong lỗi.
+`errors` and `allowedValues` in the example are **API extension fields**, not mandatory Problem Details fields. In security-sensitive domains, avoid disclosing internal codes or unnecessary details in errors.
 
-**Không tự động đưa một request value lạ về `asc` hoặc `desc`**, vì client có thể nhận kết quả không đúng ý định mà không biết mình đã gửi sai.
+**Do not silently default an invalid request value to `asc` or `desc`**, as the client may receive unintended results without realizing its request was wrong.
 
-## 7. Diễn tả enum mở rộng trong JSON Schema/OpenAPI
+## 7. Expressing Open Enums in JSON Schema/OpenAPI
 
-Một schema dùng:
+A schema using:
 
 ~~~json
 {
@@ -350,11 +350,11 @@ Một schema dùng:
 }
 ~~~
 
-đang **giới hạn chính xác** tập giá trị hợp lệ ở mức schema. Nếu server trả `needs_manual_review`, response đó **không hợp lệ với schema này**, dù ứng dụng có thể parse chuỗi được.
+**strictly bounds** the valid value set at schema level. If the server returns `needs_manual_review`, that response **fails validation against this schema**, even if the app can parse strings.
 
-Nếu hợp đồng muốn nói “hiện biết ba mã này, nhưng có thể bổ sung mã khác”, cần mô tả khác.
+If the contract means “these three codes are currently known, and others may be added”, describe it differently.
 
-### 7.1. Cách thể hiện một trường mở ở cấp wire
+### 7.1. Expressing an Open Field at the Wire Level
 
 ~~~json
 {
@@ -371,43 +371,43 @@ Nếu hợp đồng muốn nói “hiện biết ba mã này, nhưng có thể b
 }
 ~~~
 
-Schema này cho phép **chuỗi không rỗng**, còn danh sách mã đã biết nằm trong `description`. Vì vậy:
+This schema allows any **non-empty string**, documenting known codes in `description`. Consequently:
 
-- Validator không từ chối mã mới chỉ vì chưa được tài liệu hóa.
-- Bên phát hành cần **quy tắc quản trị mã** để không tạo tùy tiện các giá trị không được chấp thuận.
-- Client có thể sinh kiểu `string` hoặc kiểu enum tùy công cụ và hợp đồng; không nên giả định codegen tự tạo nhánh unknown an toàn.
-- Validation schema không thể hiện toàn bộ ý nghĩa nghiệp vụ của từng mã.
+- Validators do not reject new codes solely because they are not yet documented.
+- The issuer needs **code governance rules** to avoid ad-hoc unapproved codes.
+- Clients may generate `string` or enum types depending on tooling and contracts; do not assume codegen automatically creates safe unknown branches.
+- Schema validation cannot express the full business semantics of each code.
 
-### 7.2. Extension trong OpenAPI cần hiểu đúng
+### 7.2. Understand OpenAPI Extensions Properly
 
-Một số hệ sinh thái dùng extension như `x-extensible-enum` để liệt kê các mã đã biết mà không đóng chặt schema. Đây là **vendor extension**, không phải từ khóa chuẩn mà mọi validator OpenAPI/JSON Schema tự hiểu.
+Some ecosystems use extensions like `x-extensible-enum` to list known values without strictly closing the schema. This is a **vendor extension**, not a standard keyword understood by every OpenAPI/JSON Schema validator.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~yaml
 type: string
 description: >
-  Mã trạng thái có thể mở rộng.
-  Client phải xử lý mã chưa biết theo chính sách an toàn.
+  Extensible status code.
+  Clients must handle unknown codes under safe policies.
 x-extensible-enum:
   - pending
   - processing
   - completed
 ~~~
 
-Nếu công cụ client generation bỏ qua extension, code được sinh có thể khác mong đợi. Phải xác minh hành vi thực tế của generator/runtime và bổ sung **contract test**, thay vì dựa vào tên extension.
+If a client generator ignores the extension, generated code may differ from expectations. Verify actual generator/runtime behavior and add **contract tests** rather than relying on the extension name.
 
-### 7.3. Kết hợp danh sách mã đã biết với kiểu mở
+### 7.3. Combining Known-Value Lists with Open Types
 
-Với JSON Schema, có thể mô tả chuỗi chung và cung cấp examples, documentation hoặc annotation riêng về **known values**. Tránh dùng biểu thức `anyOf` với một nhánh `enum` và một nhánh `type: string` chỉ để “mở rộng”: phép hợp đó thực tế tương đương cho phép mọi string, nên có thể gây ảo tưởng rằng validator vẫn ràng buộc mã đã biết.
+In JSON Schema, you can specify a general string type and provide examples, documentation, or annotations for **known values**. Avoid using `anyOf` with one `enum` branch and one `type: string` branch merely to “extend” it: that union is effectively equivalent to allowing any string, creating the illusion that validators still constrain known values.
 
-**Lưu ý về phiên bản:** OpenAPI 3.1 sử dụng cơ chế schema gần với JSON Schema 2020-12; OpenAPI 3.0 có khác biệt về dialect và cách diễn tả nullable. Chọn cú pháp phù hợp **phiên bản đặc tả đang dùng**, không sao chép tùy tiện.
+**Version note:** OpenAPI 3.1 aligns closely with JSON Schema 2020-12; OpenAPI 3.0 differs in dialect and nullability syntax. Choose syntax matching the **specification version in use** rather than copying arbitrarily.
 
-## 8. Thiết kế client chịu được giá trị enum mới
+## 8. Designing Clients Resilient to New Enum Values
 
-Một client vững vàng cần tách **giá trị nhận được**, **giá trị đã hiểu** và **quyết định nghiệp vụ**. Không nên giải mã trực tiếp từ string thành enum khép kín rồi để parser ném exception cho mọi mã lạ trong một response được công bố là mở rộng.
+A resilient client separates **received value**, **recognized value**, and **business decision**. Do not deserialize directly from a string into a closed enum where the parser throws an exception on any unfamiliar code in a response published as extensible.
 
-### 8.1. Mẫu parsing có nhánh unknown
+### 8.1. Parsing Pattern with an Unknown Branch
 
 ~~~text
 function parseShipmentStatus(raw):
@@ -424,45 +424,45 @@ function parseShipmentStatus(raw):
             return {kind: UNRECOGNIZED, raw: raw}
 ~~~
 
-Đây là **pseudocode**, không phải SDK cụ thể. Khi client phát hiện `UNRECOGNIZED`:
+This is **pseudocode**, not a specific SDK. When the client detects `UNRECOGNIZED`:
 
-1. **Không crash** toàn bộ màn hình hoặc pipeline chỉ vì xuất hiện mã mới.
-2. **Không gán thành một trạng thái đã biết** nếu không có quy tắc chuyển đổi được công bố.
-3. Giữ `raw` cho log/tracing và hiển thị an toàn nếu cần.
-4. Đưa ra UI hoặc hành vi an toàn cho trường hợp **chưa rõ khả năng thực thi hành động**.
-5. Ghi metric/cảnh báo để biết khi nào API có mã chưa được client hỗ trợ.
+1. **Do not crash** the entire screen or pipeline simply because a new code appeared.
+2. **Do not map it to a known state** unless a published transition rule exists.
+3. Preserve `raw` for logs/tracing and safe display if appropriate.
+4. Provide UI or safe behavior reflecting **uncertain action eligibility**.
+5. Emit metrics/alerts so teams know when the API emits codes the client does not yet support.
 
-### 8.2. Không có một fallback phù hợp với mọi trường
+### 8.2. No Single Fallback Fits All Fields
 
-| Nhóm dữ liệu | Fallback có thể chấp nhận | Không nên làm |
+| Data Category | Acceptable Fallback | What Not to Do |
 | --- | --- | --- |
-| Nhãn giao hàng trong màn hình xem thông tin | Hiển thị “Trạng thái chưa được hỗ trợ” và cho xem ID | Tự hiển thị “Đã giao” |
-| Quyết định mở khóa tài khoản | Không tự cấp quyền; yêu cầu trạng thái/kiểm tra bổ sung | Coi mã mới là “được phép” |
-| Trạng thái thanh toán | Hiển thị chưa xác định; tra cứu xác nhận từ nguồn có thẩm quyền | Tự xác nhận đã thu tiền |
-| Event type của hệ thống đối soát | Đưa vào xử lý unknown có quan sát và lưu vết | Bỏ qua âm thầm rồi xác nhận đã đồng bộ đầy đủ |
-| Giá trị chọn bộ lọc giao diện | Hiển thị giá trị khác/chưa hỗ trợ nếu hợp đồng cho phép | Gửi lại mã tùy tiện thành command ghi |
+| Delivery label on a view screen | Show “Unsupported status” and let user view ID | Display “Delivered” by default |
+| Account unlock decision | Do not grant access; require explicit status/checks | Treat new code as “allowed” |
+| Payment status | Show undetermined; query authoritative confirmation | Auto-confirm payment collected |
+| Reconciliation event type | Route to monitored unknown handler and retain trail | Silently ignore and mark sync complete |
+| UI filter option | Display other/unsupported if contract allows | Resend arbitrary code as a write command |
 
-**Tolerant reader không có nghĩa “chấp nhận rồi hành động tùy ý”.** Nó có nghĩa client có thể nhận dữ liệu mới mà không hỏng toàn bộ, nhưng **quyết định nhạy cảm phải dựa trên những trạng thái đã hiểu và điều kiện rõ ràng**.
+**Tolerant reader does not mean “accept and act arbitrarily”.** It means the client ingests new data without breaking completely, while **sensitive decisions rely exclusively on understood states and explicit conditions**.
 
-### 8.3. Chính sách fail-closed và fail-open
+### 8.3. Fail-Closed vs. Fail-Open Policies
 
-Với **quyền, thanh toán, phê duyệt, giao dịch tiền và quyết định an toàn**, một trạng thái chưa biết thường nên dẫn tới **không tự thực hiện hành động**, yêu cầu xác minh hoặc chuyển xử lý thủ công.
+For **permissions, payments, approvals, financial transactions, and safety decisions**, an unrecognized status should usually result in **not executing the action automatically**, requiring verification or manual review.
 
-Với **hiển thị mô tả, thống kê không quyết định quyền**, có thể hiển thị nhãn chung và giữ dữ liệu gốc.
+For **informational display or non-authoritative analytics**, rendering a generic label while preserving raw data can be acceptable.
 
-Không đánh đồng:
+Never conflate:
 
-- **Không nhận diện giá trị** → chưa có đủ thông tin để quyết định.
-- **Giá trị xác nhận được phép** → hệ thống đã có bằng chứng theo hợp đồng.
+- **Unrecognized value** → insufficient information to decide.
+- **Confirmed allowed value** → system holds contract evidence to proceed.
 
-Ví dụ đặc biệt nguy hiểm:
+Particularly dangerous example:
 
 ~~~text
 if paymentStatus != "failed":
     shipOrder()
 ~~~
 
-Biểu thức trên có thể cho giao hàng cả khi `paymentStatus` là `pending` hoặc một mã mới như `manual_review`. Thay bằng điều kiện **khẳng định trạng thái cho phép** và các ràng buộc nghiệp vụ cần thiết.
+That expression ships orders even when `paymentStatus` is `pending` or a new code like `manual_review`. Replace it with an **affirmative check for allowed states** and required business guards:
 
 ~~~text
 if paymentStatus == "captured" and orderIsReadyToShip():
@@ -471,13 +471,13 @@ else:
     keepForReview()
 ~~~
 
-## 9. Request và response cần chính sách khác nhau
+## 9. Requests and Responses Need Different Policies
 
-Một lỗi thiết kế phổ biến là nói “enum mở” nhưng không rõ **mở ở chiều nào**.
+A common design mistake is saying “open enum” without clarifying **open in which direction**.
 
-### 9.1. Response có thể mở
+### 9.1. Responses Can Be Open
 
-Server mới có thể trả trạng thái `customs_inspection`, client cũ phải chịu được như một **mã chưa nhận diện** nếu hợp đồng cam kết mở rộng.
+A newer server can return `customs_inspection`, and older clients must tolerate it as an **unrecognized code** if the contract promises extensibility.
 
 ~~~http
 GET /v1/shipments/SHP-81 HTTP/1.1
@@ -492,11 +492,11 @@ Content-Type: application/json
 }
 ~~~
 
-Một client xem danh sách đơn có thể tiếp tục hiển thị mã trạng thái chung và không cho thao tác phụ thuộc vào trạng thái đã xác định.
+An order-list client can continue showing a generic status badge and disable actions that depend on known states.
 
-### 9.2. Request command vẫn phải có tập hành động được hỗ trợ
+### 9.2. Request Commands Still Require a Supported Action Set
 
-Ví dụ một API cho phép cập nhật lựa chọn giao hàng:
+For example, an API allowing fulfillment preference updates:
 
 ~~~http
 POST /v1/orders/ORD-42/fulfillment-preferences HTTP/1.1
@@ -505,25 +505,25 @@ Content-Type: application/json
 {"method":"teleport"}
 ~~~
 
-Nếu `teleport` không phải phương thức mà server hiểu, việc request mang string hợp lệ về cú pháp **không đủ để được chấp nhận**. Server phải trả lỗi theo hợp đồng, không âm thầm chuyển thành `delivery` và không tạo giao dịch sai.
+If `teleport` is not a method the server understands, sending a syntactically valid string **does not make it acceptable**. The server must return a contract error rather than silently converting it to `delivery` or creating an invalid transaction.
 
-**Quy tắc:** “Client đọc được enum mới từ server” không có nghĩa “server phải thực thi mọi enum bất kỳ do client gửi”.
+**Rule:** “Clients can read new enum values from the server” does not mean “the server must execute arbitrary enum values sent by clients.”
 
-### 9.3. Echo lại giá trị lạ có thể cũng nguy hiểm
+### 9.3. Echoing Unknown Values Back Can Also Be Dangerous
 
-Giả sử client đọc một object có `status` mới rồi gửi lại toàn bộ object trong PUT. Nếu client đã mất chuỗi gốc hoặc server v2 hiểu giá trị khác, có thể gây **ghi đè sai**.
+Suppose a client reads an object containing a new `status` and sends the entire object back in a PUT. If the client lost the raw string or the v2 server interprets values differently, **corrupted overwrites** can happen.
 
-Nên:
+Recommendations:
 
-- Thiết kế **request schema** chỉ gồm những trường client được phép sửa.
-- Tránh cho client tự ghi trạng thái do server quản lý.
-- Dùng **PATCH field cụ thể** hoặc operation riêng cho chuyển trạng thái.
-- Sử dụng ETag/`If-Match` khi cần chống cập nhật dựa trên dữ liệu cũ.
-- Bảo toàn raw value nếu thực sự cần round-trip mà không làm biến nghĩa.
+- Design **request schemas** containing only fields the client is allowed to edit.
+- Prevent clients from directly writing server-managed statuses.
+- Use **field-specific PATCH** or dedicated operations for state transitions.
+- Use ETag/`If-Match` to prevent stale-data overwrites.
+- Preserve raw values if round-tripping is genuinely required without altering semantics.
 
-## 10. Enum trạng thái và máy trạng thái nghiệp vụ
+## 10. Status Enums and Business State Machines
 
-Một trường enum có thể mô tả **trạng thái hiện tại**, nhưng **không tự định nghĩa** những chuyển trạng thái nào hợp lệ.
+An enum field describes the **current state**, yet **does not by itself define** valid state transitions.
 
 ~~~mermaid
 stateDiagram-v2
@@ -536,35 +536,35 @@ stateDiagram-v2
     shipped --> delivered: confirm receipt
 ~~~
 
-Ví dụ `status = "confirmed"` không bảo đảm rằng client được tự gọi `PATCH {"status":"shipped"}`. Server còn phải kiểm tra quyền, tồn kho, thanh toán và trạng thái các hệ thống liên quan.
+For instance, `status = "confirmed"` does not guarantee a client can simply call `PATCH {"status":"shipped"}`. The server must still verify permissions, inventory, payment, and external system states.
 
-### 10.1. Thêm trạng thái mới có thể làm thay đổi workflow
+### 10.1. Adding a New State Can Alter Workflows
 
-Giả sử hệ thống bổ sung:
+Suppose the system inserts:
 
 ~~~text
 confirmed -> awaiting_manual_review -> fulfilling
 ~~~
 
-Client cũ chỉ biết `confirmed` và `fulfilling`. Nếu nó coi mọi trạng thái khác là `fulfilling`, có thể khởi động giao hàng trước khi duyệt xong.
+An older client only knows `confirmed` and `fulfilling`. If it treats anything else as `fulfilling`, it may trigger fulfillment before review finishes.
 
-Thêm một giá trị enum có thể:
+Adding an enum value can be:
 
-- **Tương thích ở mức biểu diễn:** payload JSON vẫn là string.
-- **Không tương thích ở mức codegen:** client dùng parser enum khép kín có thể crash.
-- **Không tương thích về nghiệp vụ:** client cũ có quy tắc quyết định trạng thái không còn đúng.
+- **Representation-compatible:** JSON payload is still a string.
+- **Codegen-incompatible:** clients using closed enum parsers may crash.
+- **Business-incompatible:** older clients' state decision rules become invalid.
 
-**Đánh giá thay đổi enum phải gồm cả ba lớp trên**, không chỉ kiểm tra JSON có parse được hay không.
+**Evaluating enum changes must cover all three layers**, not merely whether JSON still parses.
 
-### 10.2. Khi nào dùng một trạng thái, khi nào dùng nhiều chiều?
+### 10.2. When to Use One Status vs. Multiple Dimensions?
 
-Không nên nhồi thanh toán, giao hàng và phê duyệt vào một enum cực lớn:
+Do not cram payment, shipping, and review into one huge enum:
 
 ~~~json
 {"status":"payment_captured_shipping_waiting_review"}
 ~~~
 
-Nếu ba miền có vòng đời khác nhau, hãy tách:
+If three domains have independent lifecycles, separate them:
 
 ~~~json
 {
@@ -574,11 +574,11 @@ Nếu ba miền có vòng đời khác nhau, hãy tách:
 }
 ~~~
 
-Tuy vậy, việc tách chiều không có nghĩa client được tự kết hợp các giá trị theo ý muốn. Server cần công bố các **bất biến nghiệp vụ** và không cho phép tổ hợp vô nghĩa.
+However, separating dimensions does not mean clients may combine values arbitrarily. The server must publish **business invariants** and reject nonsensical combinations.
 
-## 11. Enum trong Protobuf/gRPC: lưu ý giá trị số và mặc định
+## 11. Enums in Protobuf/gRPC: Numeric Codes and Defaults
 
-Với Protobuf, enum thường được định nghĩa bằng **tên hằng và mã số nguyên**:
+In Protobuf, enums are defined using **constant names and integer numbers**:
 
 ~~~proto
 syntax = "proto3";
@@ -599,29 +599,29 @@ message Shipment {
 }
 ~~~
 
-### 11.1. Tại sao thường dùng UNSPECIFIED = 0?
+### 11.1. Why Is `UNSPECIFIED = 0` Conventionally Used?
 
-Trong `proto3`, giá trị enum đầu tiên phải có số **0**. Với trường enum scalar không có cơ chế presence riêng, việc không gán giá trị có thể dẫn tới biểu diễn mặc định là **giá trị 0**. Vì vậy, quy ước:
+In `proto3`, the first enum value must have number **0**. For scalar enum fields without explicit presence tracking, omitting a value can yield a default representation of **0**. Therefore, the convention:
 
 ~~~proto
 SHIPMENT_STATUS_UNSPECIFIED = 0;
 ~~~
 
-giúp tránh diễn giải giá trị mặc định thành một **trạng thái nghiệp vụ thành công** như DELIVERED.
+prevents an unset default from being interpreted as a **successful business state** such as `DELIVERED`.
 
-Tuy nhiên, `UNSPECIFIED` chỉ là một giá trị mang ý nghĩa **chưa được chỉ định** theo hợp đồng. Nếu cần phân biệt **trường vắng mặt** với **trường có giá trị 0**, cần thiết kế presence phù hợp, ví dụ sử dụng `optional` hoặc cấu trúc khác theo phiên bản Protobuf và ngôn ngữ/runtime.
+However, `UNSPECIFIED` is simply a value meaning **not specified** under the contract. If you need to distinguish an **omitted field** from a **field explicitly set to 0**, design explicit presence, such as using `optional` or another structure supported by your Protobuf version and runtime.
 
-### 11.2. Không tùy tiện thay đổi mã số enum
+### 11.2. Never Arbitrarily Change Enum Numbers
 
-Sau khi công bố:
+Once published:
 
 ~~~proto
 SHIPMENT_STATUS_DELIVERED = 3;
 ~~~
 
-không được đổi số 3 sang nghĩa CANCELLED hoặc tráo số chỉ vì muốn sắp xếp source code đẹp hơn. Trên wire, mã số có thể được client cũ diễn giải theo **ý nghĩa cũ**.
+do not reassign `3` to `CANCELLED` or reorder numbers for code neatness. On the wire, older clients will interpret the number under its **old meaning**.
 
-Khi loại bỏ một enum value, nên xem xét **`reserved` số và tên đã sử dụng** để tránh tái sử dụng:
+When removing an enum value, consider **`reserved` for both its number and name** to avoid accidental reuse:
 
 ~~~proto
 enum ShipmentStatus {
@@ -634,54 +634,54 @@ enum ShipmentStatus {
 }
 ~~~
 
-Đây là **ví dụ tiến hóa sau khi đã ngừng hỗ trợ giá trị 4**, không phải khuyến nghị xóa mã còn đang được client sử dụng. `reserved` giúp tránh định nghĩa lại trong source tương lai; server và client vẫn phải có **chiến lược xử lý dữ liệu lịch sử**.
+This is an **example of evolution after retiring value 4**, not a recommendation to delete a code still used by active clients. `reserved` prevents future redefinition in source files; servers and clients still need a **strategy for historical data**.
 
-### 11.3. Giá trị enum chưa biết trong proto3
+### 11.3. Unknown Enum Values in `proto3`
 
-Protobuf có ngữ nghĩa cho **giá trị số chưa được khai báo trong enum**. Các runtime có thể cung cấp hoặc bảo toàn giá trị số thô theo API riêng. Tuy nhiên, cách mã sinh ánh xạ một mã lạ thành `UNRECOGNIZED`, số nguyên thô hoặc một cơ chế khác **phụ thuộc ngôn ngữ và phiên bản thư viện**.
+Protobuf defines semantics for **undeclared numeric enum values**. Runtimes may expose or preserve raw numeric values through dedicated APIs. However, how generated code maps an unrecognized number to `UNRECOGNIZED`, a raw integer, or another mechanism **depends on the language and library version**.
 
-Do đó:
+Therefore:
 
-- Không giả định mọi SDK đều tự trả một hằng `UNKNOWN` khi gặp số chưa khai báo.
-- Kiểm tra cách runtime thực tế xử lý mã số lạ trong deserialize/serialize.
-- Không đánh đồng **enum value 0 đã khai báo** với **một số lạ do server mới gửi**.
-- Không dùng mặc định `0` như trạng thái thành công khi dữ liệu có thể vắng mặt.
-- Chạy **contract tests giữa client cũ và server mới**, đặc biệt khi sinh lại mã Protobuf.
+- Do not assume every SDK automatically returns an `UNKNOWN` constant when encountering an undeclared number.
+- Verify how your actual runtime handles unrecognized numbers during deserialization/serialization.
+- Never equate **declared enum value 0** with **an unknown number sent by a newer server**.
+- Never use default `0` as a success state when data may be missing.
+- Run **contract tests between old clients and new servers**, especially after regenerating Protobuf code.
 
-## 12. Bổ sung giá trị enum: lộ trình tương thích
+## 12. Adding Enum Values: A Compatibility Roadmap
 
-Giả sử hệ thống vận chuyển đang trả:
+Suppose a shipping system currently returns:
 
 ~~~json
 {"status":"in_transit"}
 ~~~
 
-và muốn bổ sung `customs_inspection`. Không nên chỉ thêm mã vào server rồi coi như mọi client đều hiểu.
+and wants to add `customs_inspection`. Do not merely add the code on the server and assume every client understands it.
 
-### 12.1. Các bước phát hành có kiểm soát
+### 12.1. Controlled Rollout Steps
 
-1. **Xác định ý nghĩa mã mới**: khi nào đi vào trạng thái này, khi nào rời, có trạng thái cuối không?
-2. **Phân loại hợp đồng**: enum response mở hay đóng? Client đã được yêu cầu xử lý unknown chưa?
-3. **Khảo sát consumer**: SDK, browser, batch, đối tác ngoài, pipeline sự kiện có dùng switch exhaustive hay không?
-4. **Cập nhật tài liệu/schema**: thêm mã vào danh sách đã biết hoặc chuẩn bị version mới nếu là closed enum.
-5. **Triển khai consumer an toàn trước** nếu có thể: bổ sung nhánh unknown, logging, permission handling và thử nghiệm.
-6. **Triển khai server có kiểm soát**: feature flag/rollout theo tenant hoặc tập consumer nếu kiến trúc hỗ trợ.
-7. **Đo tỷ lệ mã mới và lỗi**: parser failures, event drops, action rejection, số consumer chưa hiểu.
-8. **Mở rộng phạm vi sau khi xác minh** và có phương án rollback không làm mất trạng thái nghiệp vụ.
+1. **Define the new code's meaning**: when does an entity enter this state, when does it leave, and is it terminal?
+2. **Classify the contract**: is the response enum open or closed? Are clients already required to handle unknown values?
+3. **Audit consumers**: check whether SDKs, browsers, batch jobs, external partners, or event pipelines use exhaustive switches.
+4. **Update docs/schemas**: add the code to known values or prepare a new API version if closed.
+5. **Deploy tolerant consumers first** if possible: add unknown branches, logging, permission guards, and tests.
+6. **Roll out server changes carefully**: feature-flag or phase by tenant/consumer group if supported.
+7. **Track new-code rates and errors**: parser failures, dropped events, rejected actions, outdated consumers.
+8. **Expand rollout after verification** with a rollback plan that does not corrupt business states.
 
-Nếu consumer không thể nâng cấp trước, phải cân nhắc **API version mới**, adapter hoặc ánh xạ tương thích **chỉ khi giữ được ý nghĩa an toàn**.
+If consumers cannot upgrade beforehand, evaluate a **new API version**, adapters, or backward-compatible mapping **only when safe semantics are preserved**.
 
-### 12.2. Ánh xạ giá trị mới sang mã cũ có thể nguy hiểm
+### 12.2. Mapping New Values to Old Codes Can Be Dangerous
 
-Ví dụ không nên tự động ánh xạ:
+For example, never automatically map:
 
 ~~~text
 customs_inspection -> delivered
 ~~~
 
-vì hai trạng thái có hậu quả nghiệp vụ khác nhau.
+because both states carry completely different business consequences.
 
-Một số trường hợp có thể định nghĩa một **nhóm trừu tượng đã được cam kết**:
+In some cases, an **agreed abstract category** can be defined:
 
 ~~~json
 {
@@ -690,30 +690,30 @@ Một số trường hợp có thể định nghĩa một **nhóm trừu tượn
 }
 ~~~
 
-Ở đây, `statusCategory` có thể là một enum **ít thay đổi hơn**, giúp client cũ hiểu trạng thái tổng quát để hiển thị. Nhưng:
+Here, `statusCategory` can be a **more stable enum** helping older clients display an overall state. However:
 
-- `statusCategory` cũng phải có ý nghĩa và quy tắc ổn định.
-- Client không nên dựa duy nhất vào category để thực hiện hành động nhạy cảm.
-- Nếu có category mới, vẫn phải có chiến lược unknown.
-- Không thêm một lớp category chỉ để che mất trạng thái chi tiết mà client cần.
+- `statusCategory` must itself have stable rules and semantics.
+- Clients should not rely solely on the category to trigger sensitive actions.
+- Even categories still require an unknown-handling strategy if new categories arise.
+- Do not introduce a category layer merely to mask detailed states that clients actually need.
 
-### 12.3. Loại bỏ giá trị enum cũng là thay đổi hợp đồng
+### 12.3. Removing an Enum Value Is Also a Contract Change
 
-Nếu bỏ `legacy_approved`, cần xem xét:
+Before retiring `legacy_approved`, check:
 
-- Hệ thống có bản ghi lịch sử vẫn mang giá trị cũ không?
-- Consumer cũ có đang gửi lại mã đó trong request không?
-- Sự kiện cũ có thể được replay không?
-- Báo cáo/BI/đối tác đã lưu mã như một hằng cố định chưa?
-- Thời hạn deprecation và chính sách dữ liệu lưu giữ là gì?
+- Do historical records still hold the old value?
+- Do older consumers still send that code in requests?
+- Can historical events be replayed?
+- Have reports, BI, or partners hardcoded it as a constant?
+- What are the deprecation window and data retention policy?
 
-Không được tái sử dụng mã cũ cho một nghĩa mới chỉ vì mã cũ “không còn dùng thường xuyên”.
+Never reuse a retired code for a new meaning simply because it is “no longer commonly used”.
 
-## 13. Enum trong sự kiện và webhook: quan sát giá trị mới mà không mất dữ liệu
+## 13. Enums in Events and Webhooks: Observing New Values Without Losing Data
 
-Với API request–response, một giá trị lạ thường xuất hiện trong JSON response. Với **webhook hoặc event streaming**, mã mới còn có thể quyết định consumer có xử lý sự kiện hay không.
+In request–response APIs, an unfamiliar value usually appears in a JSON response. In **webhooks or event streaming**, a new code can also determine whether a consumer processes an event at all.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -727,51 +727,51 @@ Ví dụ:
 }
 ~~~
 
-Client chỉ biết các event type cũ có thể:
+A client knowing only older event types might:
 
-- Ghi nhận `eventType` chưa biết, lưu metadata phù hợp và theo dõi metrics.
-- Bỏ qua **một loại sự kiện không cần thiết** nếu hợp đồng cho phép bỏ qua an toàn.
-- Gửi vào hàng đợi chờ cập nhật xử lý, hoặc cơ chế xử lý ngoại lệ.
-- Đọc lại trạng thái hiện tại từ API nếu có quyền và cần xác minh kết quả.
+- Log the unknown `eventType`, persist relevant metadata, and emit metrics.
+- Skip **an unneeded event type** if the contract permits safe skipping.
+- Route to an awaiting-upgrade queue or exception handling mechanism.
+- Fetch current state from the API if authorized and verification is required.
 
-**Không có quy tắc “bỏ qua mọi event lạ” phù hợp cho tất cả consumer**. Một sự kiện mới có thể là loại không quan trọng với một hệ thống analytics, nhưng là bước bắt buộc trong quy trình thanh toán/kiểm soát rủi ro.
+**No “ignore all unknown events” rule fits every consumer.** A new event might be irrelevant to an analytics system yet critical for billing or risk control.
 
-### 13.1. Xử lý lặp và đúng thứ tự
+### 13.1. Deduplication and Ordering
 
-Mã enum mới không thay thế:
+New enum codes do not replace:
 
-- `eventId` để phát hiện event trùng.
-- `occurredAt` và nguồn thời gian đáng tin khi cần phân tích.
-- `version`/`sequence` cho thứ tự nghiệp vụ nếu có.
-- Cơ chế replay, checkpoint, dead-letter và đối soát.
+- `eventId` for duplicate-event detection.
+- `occurredAt` and trusted time sources for analysis.
+- `version`/`sequence` for business ordering where applicable.
+- Replay, checkpointing, dead-letter, and reconciliation mechanisms.
 
-Ví dụ nếu consumer nhận `shipment.delivered` rồi nhận một event trạng thái cũ `in_transit` đến trễ, chỉ so sánh enum đơn giản không đủ. Cần xác định version/sequence và quy tắc xử lý trễ theo hợp đồng.
+For instance, if a consumer receives `shipment.delivered` and then a delayed old `in_transit` status event, comparing enum values alone is insufficient. Define version/sequence rules and late-event handling in the contract.
 
-## 14. Enum có giá trị mới có thể ảnh hưởng bảo mật và độ tin cậy
+## 14. New Enum Values Affect Security and Reliability
 
-Enum thường xuất hiện trong các chỗ có quyền và quyết định nghiệp vụ:
+Enums frequently govern authorization and business decisions:
 
-| Trường | Hệ quả nếu xử lý unknown sai | Hành vi an toàn cần cân nhắc |
+| Field | Consequence of Poor Unknown Handling | Safe Behavior to Consider |
 | --- | --- | --- |
-| `authorizationDecision` | Cấp quyền cho người không hợp lệ | Chỉ chấp nhận quyết định **allow** được xác thực rõ |
-| `paymentStatus` | Giao hàng khi chưa thu tiền | Chỉ tiếp tục khi trạng thái thanh toán được xác nhận |
-| `refundStatus` | Hoàn tiền lần nữa hoặc đóng case quá sớm | Truy vấn xác minh, idempotency và đối soát |
-| `shipmentStatus` | Cập nhật giao hàng sai, thông báo sai khách | Hiển thị chưa biết, xác minh trước hành động |
-| `riskLevel` | Bỏ qua kiểm soát rủi ro | Không tự hạ cấp mã chưa biết thành `low` |
-| `retentionPolicy` | Xóa dữ liệu khi chưa đủ điều kiện | Không tự suy “được xóa” |
+| `authorizationDecision` | Granting access to unauthorized actors | Accept only explicitly verified **allow** decisions |
+| `paymentStatus` | Shipping before payment is collected | Proceed only on confirmed payment states |
+| `refundStatus` | Double refunding or closing cases prematurely | Query verification, idempotency, and reconciliation |
+| `shipmentStatus` | Wrong delivery updates, misleading customer notices | Display unknown, verify before acting |
+| `riskLevel` | Bypassing risk controls | Never downgrade unknown codes to `low` |
+| `retentionPolicy` | Deleting data prematurely | Never infer “safe to delete” |
 
-### 14.1. Không dùng điều kiện phủ định quá rộng
+### 14.1. Do Not Use Overly Broad Negative Conditions
 
-Nguy hiểm:
+Dangerous:
 
 ~~~text
 if status != "blocked":
     allowSensitiveOperation()
 ~~~
 
-Mã mới `pending_review` cũng không bằng `blocked`, nên có thể bị cho phép sai.
+A new code `pending_review` is not `"blocked"`, so it gets permitted wrongly.
 
-Tốt hơn:
+Better:
 
 ~~~text
 if status == "approved":
@@ -780,41 +780,41 @@ else:
     requireExplicitReviewOrDeny()
 ~~~
 
-Đây là pseudocode minh họa. Trong sản phẩm thực, quyết định quyền còn phụ thuộc vào xác thực, phân quyền và dữ liệu có thẩm quyền; enum chỉ là một đầu vào, không phải bằng chứng duy nhất.
+This is illustrative pseudocode. In production, authorization decisions also depend on authentication, permissions, and authoritative data; an enum is one input, never sole proof.
 
-### 14.2. Quan sát thay đổi hợp đồng
+### 14.2. Monitoring Contract Changes
 
-Hệ thống nên có metrics/logs cho:
+Systems should track metrics/logs for:
 
-- Tần suất nhận **unrecognized enum** theo service, field và consumer version.
-- Mã mới lần đầu xuất hiện tại mỗi integration (với giới hạn cardinality để không làm quá tải metrics).
-- Request bị từ chối vì **unsupported enum input**.
-- Sự kiện bị đưa vào hàng đợi ngoại lệ hoặc dead-letter do mã lạ.
-- Số lần phải dùng fallback UI và các thao tác nhạy cảm bị chặn.
+- Frequency of **unrecognized enum** occurrences by service, field, and consumer version.
+- First appearance of new codes per integration (bounding cardinality to protect metrics).
+- Requests rejected for **unsupported enum input**.
+- Events routed to exception queues or dead-letter queues due to unfamiliar codes.
+- Frequency of UI fallback displays and blocked sensitive actions.
 
-Không ghi payload chứa dữ liệu nhạy cảm vào logs. Đối với mã do đối tác kiểm soát, nên hạn chế độ dài và tập ký tự trước khi dùng trong nhãn metrics hoặc hệ thống quan sát.
+Do not write sensitive payload data to logs. For partner-controlled codes, bound string length and character sets before using them in metric labels or observability systems.
 
-## 15. Lỗi phổ biến khi thiết kế enum
+## 15. Common Mistakes in Enum Design
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi enum response là tập đóng trong khi server sẽ thêm mã | Client cũ crash khi parse | Công bố open enum và có unknown handling, hoặc version hợp đồng |
-| Tất cả mã chưa biết đều biến thành `success` | Dẫn đến quyết định nghiệp vụ sai | Chỉ cho phép hành động với trạng thái được công nhận rõ |
-| Gộp unknown, OTHER, null, missing thành một | Mất ý nghĩa dữ liệu và khả năng chẩn đoán | Định nghĩa từng trường hợp và lưu raw code khi cần |
-| Đổi mã `confirmed` thành `approved` không có kế hoạch | Phá client lưu hằng cũ | Duy trì mã ổn định, deprecation và migration |
-| Dùng nhãn tiếng Việt/Anh làm wire value | Đổi ngôn ngữ làm hỏng hợp đồng | Tách code ổn định và display label |
-| Đổi ý nghĩa của mã đã tồn tại | Lỗi âm thầm, khó phát hiện | Xem là breaking change; cân nhắc mã/version mới |
-| Dùng JSON Schema `enum` nhưng muốn cho phép string mới | Server response mới vi phạm schema | Chọn schema mở và quy tắc documentation phù hợp |
-| Gọi `x-extensible-enum` là tiêu chuẩn mọi tool hiểu | Client generator có thể xử lý sai | Thử công cụ thực tế, contract test |
-| Thêm giá trị mới rồi rollout server trước mọi client nhạy cảm | Workflow hoặc hệ thống tích hợp cũ hỏng | Chuẩn bị unknown fallback/compatibility trước |
-| Dùng `UNKNOWN = 0` như mã mặc định thành công trong proto3 | Missing bị hiểu sai thành trạng thái thành công | Số 0 nên có ngữ nghĩa chưa chỉ định, kiểm tra presence khi cần |
-| Tự tráo số enum Protobuf cho đẹp | Giải mã sai dữ liệu cũ | Giữ số và ý nghĩa ổn định, reserve giá trị bị loại |
-| Gửi mã lạ trong request và mong server tự hiểu | Thao tác không xác định hoặc bị xử lý sai | Validation và lỗi rõ ràng theo operation |
-| Bỏ qua mọi event type không biết | Mất tín hiệu nghiệp vụ quan trọng | Chọn chính sách unknown theo loại consumer và rủi ro |
+| Treating a response enum as closed when server will add codes | Old clients crash on parse | Publish open enum with unknown handling, or version contract |
+| Mapping all unknown values to `success` | Wrong business decisions | Allow actions only for explicitly recognized states |
+| Merging unknown, `OTHER`, `null`, and missing | Loss of meaning and diagnostics | Define each state and retain raw code when needed |
+| Renaming `confirmed` to `approved` unannounced | Breaks clients storing old constants | Keep codes stable, deprecate and migrate properly |
+| Using Vietnamese/English labels as wire values | Translation breaks contracts | Separate stable codes from display labels |
+| Changing meaning of an existing code | Silent, hard-to-detect bugs | Treat as breaking change; consider new code/version |
+| Using JSON Schema `enum` yet emitting new strings | New server responses fail schema | Choose open schema and documentation rules |
+| Assuming every tool understands `x-extensible-enum` | Client generators misbehave | Test actual tooling and run contract tests |
+| Adding new value and rolling out server before sensitive clients | Workflows or legacy integrations break | Prepare unknown fallback/compatibility first |
+| Using `UNKNOWN = 0` as a default success state in `proto3` | Missing values look like success | Reserve 0 as unspecified; track presence when needed |
+| Reordering Protobuf enum numbers for neatness | Old clients misread wire numbers | Keep numbers and meanings stable; `reserved` retired values |
+| Sending arbitrary codes in requests expecting server inference | Undefined or wrong operations | Validate and return clear errors per operation |
+| Dropping every unknown event type | Misses critical business signals | Choose unknown policy based on consumer type and risk |
 
-## 16. Mẫu hợp đồng enum cho trường trạng thái
+## 16. Enum Contract Template for a Status Field
 
-Một bản mô tả enum đủ dùng trong review có thể gồm:
+A review-ready enum specification can include:
 
 ~~~yaml
 field: shipmentStatus
@@ -826,27 +826,27 @@ required: true
 wireFormat: lower_snake_case
 knownValues:
   created:
-    meaning: "Đơn vận chuyển đã được tạo"
+    meaning: "Shipment has been created"
   in_transit:
-    meaning: "Hàng đang trong quá trình vận chuyển"
+    meaning: "Shipment is currently in transit"
   delivered:
-    meaning: "Đã có xác nhận giao hàng theo hợp đồng"
+    meaning: "Delivery confirmed per contract"
   cancelled:
-    meaning: "Đơn vận chuyển đã bị hủy"
+    meaning: "Shipment has been cancelled"
 unknownValuePolicy:
-  parsing: "Chấp nhận string chưa biết; giữ raw value"
-  display: "Hiển thị trạng thái chưa được hỗ trợ"
-  actions: "Không tự thực hiện hành động nhạy cảm"
-  telemetry: "Ghi metric/cảnh báo có kiểm soát"
+  parsing: "Accept unknown string; preserve raw value"
+  display: "Display unsupported status message"
+  actions: "Do not auto-trigger sensitive actions"
+  telemetry: "Emit controlled metric/alert"
 compatibility:
-  addition: "Có thể thêm mã trong response"
-  renaming: "Không đổi wire code đã công bố"
-  removal: "Deprecation và kế hoạch chuyển đổi"
+  addition: "New codes may be added in responses"
+  renaming: "Never rename published wire codes"
+  removal: "Deprecation and migration plan required"
 ~~~
 
-Đây là **phiếu mô tả hợp đồng minh họa**, không phải một schema OpenAPI chính thức. Các trường như `extensibility` và `unknownValuePolicy` phải được chuyển thành documentation, validation và quy tắc client/server thực tế.
+This is an **illustrative contract specification sheet**, not an official OpenAPI schema. Fields like `extensibility` and `unknownValuePolicy` must be translated into documentation, validation, and actual client/server logic.
 
-### 16.1. Mẫu hợp đồng cho enum request đóng
+### 16.1. Contract Template for a Closed Request Enum
 
 ~~~yaml
 field: sortDirection
@@ -858,33 +858,33 @@ defaultWhenMissing: asc
 allowedValues:
   - asc
   - desc
-onUnsupportedValue: "422 với mã lỗi UNSUPPORTED_VALUE"
+onUnsupportedValue: "422 with error code UNSUPPORTED_VALUE"
 ~~~
 
-Nếu đặt `defaultWhenMissing: asc`, cần hiểu rằng **vắng mặt** được mặc định thành `asc`, nhưng **giá trị không hợp lệ** như `sideways` vẫn phải bị từ chối, không được gộp với missing.
+With `defaultWhenMissing: asc`, note that **absence** defaults to `asc`, whereas an **invalid value** like `sideways` must still be rejected rather than treated like missing.
 
-## 17. Chiến lược kiểm thử enum và khả năng tương thích
+## 17. Testing Strategy for Enums and Compatibility
 
-Không nên chỉ kiểm thử các mã đang được liệt kê. Bài kiểm thử tốt phải cố ý tạo **mã mới giả định** để xem client phản ứng.
+Do not test only currently listed codes. A strong test suite intentionally injects **hypothetical new codes** to verify client behavior.
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What to Prove |
 | --- | --- |
-| Response có enum đã biết | Client parse và áp dụng đúng ngữ nghĩa |
-| Response có enum lạ hợp lệ theo contract mở | Client không crash, giữ raw value, dùng fallback an toàn |
-| Response có enum lạ trong quyết định thanh toán/quyền | Client không mặc định cho phép hành động |
-| Response thiếu field required | Parser/validator báo lỗi hợp đồng có kiểm soát |
-| Response có `null` ở field non-null | Không âm thầm coi là giá trị đã biết |
-| Request dùng mã ngoài closed enum | Server trả lỗi validation, không thực thi sai |
-| Server thêm mã mới, client cũ | Giao tiếp không phá vỡ phần được cam kết; workflow không sai |
-| Client mới gửi mã mới đến server cũ | Server từ chối rõ hoặc có quy tắc tương thích, không đoán |
-| Event có eventType mới | Consumer theo chính sách unknown, không mất dấu khi phải xử lý |
-| Replay sự kiện lịch sử chứa mã đã deprecate | Có khả năng đọc/đối soát dữ liệu cũ |
-| Protobuf nhận số enum chưa khai báo | Runtime không mất dữ liệu hoặc hiểu thành trạng thái sai theo chính sách |
-| Protobuf thiếu trường enum | Không hiểu mặc định 0 thành trạng thái thành công |
-| Giá trị enum có chữ hoa/thường hoặc khoảng trắng bất ngờ | Validation và normalization theo hợp đồng, không tùy tiện |
-| Unknown code dài hoặc chứa ký tự đặc biệt | Logging/metrics/UI xử lý an toàn, không gây injection/cardinality lớn |
+| Response with known enum | Client parses and applies exact semantics |
+| Response with unknown enum under open contract | Client does not crash, preserves raw value, uses safe fallback |
+| Response with unknown enum in payment/auth decision | Client does not allow action by default |
+| Response missing a required field | Parser/validator reports controlled contract failure |
+| Response with `null` in non-null field | Not silently coerced to a known value |
+| Request with code outside closed enum | Server returns validation error without executing wrongly |
+| Server adds new code, old client runs | Contracted flows stay intact; workflow does not break |
+| New client sends new code to old server | Server rejects clearly or applies compatibility rules, never guesses |
+| Event carries new `eventType` | Consumer applies unknown policy without losing critical events |
+| Replaying historical event with deprecated code | Historical data remains readable and reconcilable |
+| Protobuf receives undeclared enum number | Runtime does not drop data or misread state per policy |
+| Protobuf missing enum field | Default `0` is not mistaken for a success state |
+| Enum value with unexpected casing or whitespace | Validation and normalization match contract, never arbitrary |
+| Long or special-character unknown code | Logging/metrics/UI handle safely without injection or cardinality blowup |
 
-### Ví dụ contract test phía client
+### Client-Side Contract Test Example
 
 ~~~text
 given response = {
@@ -903,19 +903,19 @@ then:
     unknownMetricIncremented = true
 ~~~
 
-Điểm quan trọng không phải cụ thể mã `customs_inspection`, mà là **khả năng tiếp nhận bất kỳ giá trị mới nào hợp lệ về kiểu**, không làm hỏng hệ thống hoặc suy ra một quyết định nguy hiểm.
+The point is not the specific code `customs_inspection`, but the **ability to receive any type-valid new value** without crashing the system or making a dangerous decision.
 
-## 18. Bài tập tình huống có lời giải
+## 18. Case Exercises with Solutions
 
-### Bài 1 — Giao diện vận chuyển gặp mã mới
+### Exercise 1 — Delivery UI Encounters a New Code
 
-Client đang biết `created`, `in_transit`, `delivered`. Server thêm `customs_inspection` trong response. Client nên xử lý thế nào nếu enum được công bố là mở?
+Client knows `created`, `in_transit`, `delivered`. Server adds `customs_inspection` in responses. How should the client behave if the enum is published as open?
 
-**Gợi ý:** Parse thành trạng thái nội bộ `UNRECOGNIZED`, giữ nguyên raw code, hiển thị trạng thái tổng quát, không đánh dấu đã giao, ghi metric và nâng cấp client khi cần.
+**Hint:** Parse into internal state `UNRECOGNIZED`, preserve the raw code, display a generic status, do not mark as delivered, record a metric, and upgrade the client when needed.
 
-### Bài 2 — Một enum vừa required vừa nullable
+### Exercise 2 — A Required Yet Nullable Enum
 
-JSON Schema có:
+JSON Schema has:
 
 ~~~json
 {
@@ -930,72 +930,72 @@ JSON Schema có:
 }
 ~~~
 
-Payload `{"decision":null}` có hợp lệ không? Payload `{}` có hợp lệ không?
+Is `{"decision":null}` valid? Is `{}` valid?
 
-**Gợi ý:** `null` **hợp lệ** vì được cho phép cả trong `type` và `enum`. Payload thiếu `decision` **không hợp lệ** vì tên trường nằm trong `required`. Hợp đồng nghiệp vụ cần giải thích null có nghĩa gì.
+**Hint:** `null` is **valid** because both `type` and `enum` permit it. Omitting `decision` is **invalid** because the field is in `required`. The business contract must explain what `null` means.
 
-### Bài 3 — Loại lý do “Khác”
+### Exercise 3 — “Other” Reason Category
 
-Một API cho `rejectionReason` có `fraud`, `missing_document` và `other`. Khi consumer chưa hiểu một mã mới `document_expired`, có nên tự chuyển nó thành `other`?
+An API for `rejectionReason` has `fraud`, `missing_document`, and `other`. When a consumer receives an unrecognized code `document_expired`, should it automatically convert it to `other`?
 
-**Gợi ý:** Không mặc định. `other` là một lựa chọn nghiệp vụ cụ thể; mã chưa nhận diện cần xử lý riêng và giữ raw value. Chỉ ánh xạ khi hợp đồng có quy tắc rõ và không mất ý nghĩa quan trọng.
+**Hint:** Not by default. `other` is a specific business choice; unrecognized codes should be handled separately while retaining raw values. Map only under explicit contract rules where vital meaning is not lost.
 
-### Bài 4 — Nguy cơ fail-open
+### Exercise 4 — Fail-Open Risk
 
-Đoạn code:
+Code:
 
 ~~~text
 if reviewStatus != "rejected":
     approveTransfer()
 ~~~
 
-Khi có mã mới `pending_manual_review`, điều gì có thể xảy ra?
+When a new code `pending_manual_review` arrives, what can happen?
 
-**Gợi ý:** Chuyển tiền có thể được duyệt sai. Chỉ cho phép khi có **trạng thái approved được xác minh** và các điều kiện khác thỏa.
+**Hint:** Transfers could be wrongly approved. Permit transfers only upon a **verified `approved` state** and satisfied preconditions.
 
-### Bài 5 — Mã số Protobuf
+### Exercise 5 — Protobuf Enum Numbers
 
-Trong một enum đã phát hành, `DELIVERED = 3`. Developer muốn chuyển thành `DELIVERED = 5` để nhóm mã theo thứ tự. Có an toàn không?
+In a released enum, `DELIVERED = 3`. A developer wants to change it to `DELIVERED = 5` to group codes tidily. Is that safe?
 
-**Gợi ý:** Không. Số enum là giá trị wire đã công bố; đổi số có thể khiến client cũ diễn giải sai. Giữ số ổn định, thêm mã mới bằng số chưa dùng, xử lý deprecation đúng quy trình.
+**Hint:** No. Enum numbers are published wire values; changing numbers causes older clients to misinterpret messages. Keep numbers stable, add new codes using unused numbers, and follow deprecation procedures.
 
-### Bài 6 — Request dùng open enum
+### Exercise 6 — Request Using an Open Enum
 
-Response `shipmentStatus` được công bố là extensible string. Một consumer gửi lệnh `POST /shipments/.../actions` với `{"action":"teleport"}` và lập luận “enum mở nên server phải nhận”. Lập luận này sai ở đâu?
+Response `shipmentStatus` is published as an extensible string. A consumer sends `POST /shipments/.../actions` with `{"action":"teleport"}` arguing “the enum is open so the server must accept it.” Where is this argument wrong?
 
-**Gợi ý:** Hợp đồng đọc response và hợp đồng command request là hai chiều khác nhau. Server chỉ thực thi những hành động được hỗ trợ và phải validation mã nhập vào.
+**Hint:** Response reading contracts and command request contracts govern opposite directions. The server executes only supported actions and must validate incoming codes.
 
-### Bài 7 — Server mới, client cũ
+### Exercise 7 — New Server, Old Client
 
-Server muốn thêm `awaiting_manual_review` vào trạng thái đơn, nhưng client cũ đang dùng switch exhaustive không có default. Làm gì trước rollout?
+The server wants to add `awaiting_manual_review` to order statuses, while an old client uses an exhaustive switch with no default branch. What must happen before rollout?
 
-**Gợi ý:** Kiểm tra contract consumer, bổ sung nhánh unknown an toàn hoặc adapter/version phù hợp, xác minh lại hành vi nhạy cảm, rồi rollout có giám sát. Không chỉ sửa danh sách enum ở server.
+**Hint:** Audit consumer contracts, add a safe unknown branch or appropriate adapter/version, re-verify sensitive flows, and then roll out with monitoring. Never just edit the server's enum list.
 
-### Bài 8 — OpenAPI extension
+### Exercise 8 — OpenAPI Extensions
 
-Một schema dùng `x-extensible-enum`. Có thể kết luận mọi validator và codegen sẽ hiểu đây là enum mở không?
+A schema uses `x-extensible-enum`. Can you conclude every validator and codegen will treat it as an open enum?
 
-**Gợi ý:** Không; đó là vendor extension. Phải kiểm thử toolchain thực tế và tài liệu hóa nghĩa của open enum; không thể dựa vào extension để bảo đảm hành vi client.
+**Hint:** No; it is a vendor extension. Test the actual toolchain and document open-enum semantics; never rely on an extension alone to guarantee client behavior.
 
-## 19. Checklist thiết kế enum cho API tích hợp
+## 19. Enum Design Checklist for Integration APIs
 
-- [ ] Mỗi field enum có **ý nghĩa nghiệp vụ, kiểu wire, tên mã và quy ước đặt tên ổn định**.
-- [ ] Đã quyết định enum **đóng hay có thể mở rộng**, và chỉ rõ **chiều request/response/event**.
-- [ ] Nếu response enum mở, client có nhánh **unrecognized** không crash và **giữ raw value** khi cần.
-- [ ] Không đánh đồng **unrecognized**, **UNKNOWN/UNSPECIFIED**, **OTHER**, **null**, **missing** và **invalid**.
-- [ ] Với quyết định nhạy cảm, chỉ cho hành động khi nhận được **trạng thái cho phép rõ ràng**; không fail-open khi gặp mã lạ.
-- [ ] Các mã `status`, `reason`, `type` và `category` có ngữ nghĩa và quan hệ được mô tả, không nhồi nhiều chiều vào một enum.
-- [ ] Client không dùng label hiển thị đã dịch làm wire value hoặc logic nghiệp vụ.
-- [ ] JSON Schema/OpenAPI thể hiện đúng closed/open enum; extension không chuẩn được tài liệu hóa và kiểm chứng.
-- [ ] Request value không hỗ trợ được **validation** và trả lỗi rõ; không tự biến thành một hành động khác.
-- [ ] Đã xác định null/missing/default riêng với giá trị không hợp lệ.
-- [ ] Số mã enum trong Protobuf giữ ổn định; có mã **UNSPECIFIED = 0** phù hợp và xử lý presence khi cần.
-- [ ] Không tái sử dụng mã enum đã loại bỏ cho nghĩa mới; dữ liệu cũ và event replay vẫn được xem xét.
-- [ ] Thêm mã mới có lộ trình **consumer compatibility**, rollout, monitoring và rollback an toàn.
-- [ ] Webhook/event có chính sách unknown theo rủi ro nghiệp vụ, không im lặng đánh mất sự kiện quan trọng.
-- [ ] Có contract test cho **known, unknown, null, missing, invalid, version mismatch** và các nhánh quyền/thanh toán.
-- [ ] Mã mới được quan sát bằng logs/metrics phù hợp, không để lộ dữ liệu nhạy cảm hoặc tạo cardinality quá lớn.
+- [ ] Every enum field has **business meaning, wire type, code names, and stable naming conventions**.
+- [ ] Whether the enum is **closed or extensible** is decided, specifying **request/response/event direction**.
+- [ ] For open response enums, clients have an **unrecognized** branch that does not crash and **preserves raw values** when needed.
+- [ ] **Unrecognized**, **UNKNOWN/UNSPECIFIED**, **OTHER**, **null**, **missing**, and **invalid** are clearly distinguished.
+- [ ] Sensitive decisions execute only on **explicitly permitted states**; never fail-open on unknown codes.
+- [ ] `status`, `reason`, `type`, and `category` codes have documented semantics and relationships without stuffing multiple dimensions into one enum.
+- [ ] Clients do not use translated display labels as wire values or business logic conditions.
+- [ ] JSON Schema/OpenAPI accurately express closed/open enums; non-standard extensions are documented and tested.
+- [ ] Unsupported request values are **validated** and rejected clearly, never coerced into another action.
+- [ ] `null`/missing/default are defined separately from invalid values.
+- [ ] Protobuf enum numbers remain stable; **UNSPECIFIED = 0** and presence tracking are designed appropriately.
+- [ ] Retired enum codes are never reused for new meanings; historical data and event replay remain supported.
+- [ ] Adding new codes follows a safe **consumer compatibility**, rollout, monitoring, and rollback path.
+- [ ] Webhooks/events have unknown-handling policies matched to business risk, never silently dropping critical events.
+- [ ] Contract tests cover **known, unknown, `null`, missing, invalid, version mismatch**, and auth/payment branches.
+- [ ] New codes are observable via controlled logs/metrics without exposing sensitive data or causing cardinality explosions.
 
 ---
 
-**Ghi nhớ:** Enum là **mã mang ý nghĩa nghiệp vụ trong hợp đồng API**, không chỉ là danh sách string hợp lệ. **Closed enum** thích hợp khi tập giá trị cố định và phải kiểm tra chặt; **open enum** phù hợp khi response hoặc event có thể xuất hiện giá trị mới, với điều kiện consumer được thiết kế để **đọc được nhưng không suy đoán hành động**. Phải phân biệt giá trị **chưa được client nhận diện** với `UNKNOWN`, `OTHER`, null và trường vắng mặt. Khi mở rộng enum, hãy bảo vệ **ngữ nghĩa, tính tương thích, quyền, tính đúng đắn và khả năng quan sát**, nhất là ở các luồng thanh toán, bảo mật và trạng thái nghiệp vụ quan trọng.
+**Takeaway:** An enum is a **business-meaningful code in an API contract**, not merely a list of valid strings. **Closed enums** fit fixed, strictly validated sets; **open enums** fit responses or events where new values may emerge, provided consumers are built to **read them safely without guessing actions**. Distinguish **client-unrecognized values** from `UNKNOWN`, `OTHER`, `null`, and absent fields. When extending enums, safeguard **semantics, compatibility, authorization, correctness, and observability**—especially across payments, security, and critical state transitions.

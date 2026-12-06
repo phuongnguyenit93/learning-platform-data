@@ -1,124 +1,124 @@
-# CommitFailedException và rebalance liên tục
+# CommitFailedException and continuous rebalances
 
-`CommitFailedException` thường xuất hiện khi consumer cố commit offset sau khi đã mất tư cách thành viên hợp lệ trong consumer group. Một nguyên nhân phổ biến là ứng dụng xử lý dữ liệu quá lâu, vượt `max.poll.interval.ms`; trong thời gian đó group đã rebalance và partition có thể được giao cho consumer khác. Khi commit thất bại, offset chưa được xác nhận là đã lưu, vì vậy record đã xử lý có thể được giao lại.
+`CommitFailedException` typically occurs when a consumer attempts to commit offsets after losing valid membership in the consumer group. A common cause is the application taking too long to process data, exceeding `max.poll.interval.ms`; during that window, the group rebalances and partitions may be handed to another consumer. When the commit fails, offsets are not confirmed as saved, so already-processed records can be redelivered.
 
-Rebalance là cơ chế bình thường khi consumer tham gia/rời group, partition thay đổi hoặc coordinator cần phân phối lại assignment. Vấn đề cần xử lý là rebalance xảy ra liên tục, làm consumer thường xuyên mất partition, tăng lag và lặp nghiệp vụ. Để chẩn đoán đúng, cần phân biệt thời gian giữa hai lần `poll()`, heartbeat/session timeout, lỗi kết nối coordinator và các lần khởi động lại ứng dụng.
+Rebalancing is normal behavior when consumers join or leave a group, partitions change, or the coordinator needs to redistribute assignments. The problem to resolve is continuous rebalancing, which causes consumers to repeatedly lose partitions, spike lag, and duplicate business processing. Accurate diagnosis requires distinguishing the interval between `poll()` calls, heartbeat/session timeouts, coordinator connectivity errors, and application restarts.
 
-## 1. Hiểu đúng CommitFailedException
+## 1. Understanding CommitFailedException
 
-Consumer group dùng generation/member identity để xác định thành viên đang sở hữu assignment. Khi rebalance hoàn tất, generation cũ không còn hợp lệ. Nếu consumer gửi commit offset bằng generation đã lỗi thời hoặc không còn sở hữu partition, coordinator từ chối commit và client có thể ném `CommitFailedException`.
+Consumer groups use generation and member identities to track which member owns an assignment. Once a rebalance completes, older generations become invalid. If a consumer submits an offset commit using an expired generation or for partitions it no longer owns, the coordinator rejects the commit and the client can throw `CommitFailedException`.
 
-Ví dụ một chu kỳ xử lý gây ra lỗi:
+Example of a processing cycle that triggers the error:
 
-1. Consumer A poll một batch và nhận các record thuộc partition `orders-2`.
-2. Ứng dụng xử lý batch, gọi database hoặc dịch vụ HTTP và mất nhiều thời gian.
-3. Consumer A không gọi `poll()` trong khoảng thời gian vượt `max.poll.interval.ms`.
-4. Kafka coi consumer A không còn tiến triển, group bắt đầu rebalance và giao partition cho consumer khác.
-5. Consumer A hoàn tất xử lý cũ rồi gọi `commitSync()` hoặc container thực hiện commit.
-6. Coordinator từ chối commit vì membership/assignment đã thay đổi.
+1. Consumer A polls a batch and receives records from partition `orders-2`.
+2. The application processes the batch, calling databases or HTTP services, taking a long time.
+3. Consumer A fails to call `poll()` within `max.poll.interval.ms`.
+4. Kafka treats Consumer A as stalled, triggers a group rebalance, and assigns the partition to another consumer.
+5. Consumer A finishes the old processing and calls `commitSync()`, or the container triggers a commit.
+6. The coordinator rejects the commit because membership/assignment has changed.
 
-Side effect nghiệp vụ ở bước 2 có thể đã được ghi bền vững, trong khi offset chưa được commit. Consumer mới vì vậy có thể đọc lại record. Đây là lý do `CommitFailedException` thường đi cùng hiện tượng xử lý lặp.
+The business side effect in step 2 may already be persisted, while the offset remains uncommitted. The new consumer can therefore re-read the record. That is why `CommitFailedException` often accompanies duplicate processing.
 
-`CommitFailedException` không đồng nghĩa broker đã mất record, cũng không chứng minh rằng handler chưa chạy. Nó cho biết lần commit đó không được chấp nhận. Hãy kiểm tra riêng hai trạng thái: nghiệp vụ đã hoàn tất đến đâu và offset nào đã được Kafka xác nhận. Thiết kế consumer theo hướng at-least-once và idempotent để replay không tạo tác động trùng.
+`CommitFailedException` does not mean the broker lost records, nor does it prove the handler failed to run. It indicates that specific commit attempt was rejected. Inspect both states separately: how far business work progressed and which offsets Kafka actually acknowledged. Design consumers for at-least-once delivery and idempotency so replays do not cause duplicate side effects.
 
-## 2. Phân biệt các bộ đếm thời gian của consumer
+## 2. Distinguishing consumer timers
 
-Ba cấu hình thường bị nhầm lẫn là `max.poll.interval.ms`, `session.timeout.ms` và `heartbeat.interval.ms`.
+Three settings frequently confused are `max.poll.interval.ms`, `session.timeout.ms`, and `heartbeat.interval.ms`.
 
-| Cấu hình | Ý nghĩa | Khi vượt/ngừng đáp ứng |
+| Config | Meaning | When exceeded / unresponsive |
 |---|---|---|
-| `max.poll.interval.ms` | Thời gian tối đa giữa hai lần gọi `poll()` liên tiếp của ứng dụng | Consumer không chứng minh được tiến triển xử lý; group có thể loại consumer và rebalance |
-| `session.timeout.ms` | Thời gian coordinator chờ heartbeat hợp lệ trước khi coi member mất kết nối | Consumer bị coi là không còn sống; partition được phân phối lại |
-| `heartbeat.interval.ms` | Chu kỳ client gửi heartbeat khi dùng cơ chế heartbeat phía client | Cần đủ nhỏ so với session timeout để phát hiện mất kết nối kịp thời |
+| `max.poll.interval.ms` | Maximum time between two consecutive `poll()` calls by the application | Consumer fails to show processing progress; group can evict the consumer and rebalance |
+| `session.timeout.ms` | Time the coordinator waits for valid heartbeats before considering the member disconnected | Consumer is considered dead; partitions are reassigned |
+| `heartbeat.interval.ms` | Interval at which the client sends heartbeats when using client-side heartbeating | Must be small enough relative to session timeout to detect disconnects promptly |
 
-Với consumer group protocol truyền thống, `heartbeat.interval.ms` thường được đặt không lớn hơn khoảng một phần ba `session.timeout.ms`. Giá trị hợp lệ của `session.timeout.ms` còn phụ thuộc cấu hình giới hạn của broker. Khi dùng group protocol mới, một số tham số heartbeat được điều khiển phía broker; hãy kiểm tra đúng protocol và phiên bản Kafka đang chạy.
+With the classic consumer group protocol, `heartbeat.interval.ms` is commonly set to no more than roughly one-third of `session.timeout.ms`. Valid values for `session.timeout.ms` also depend on broker-configured bounds. With the newer group protocol, certain heartbeat parameters are controlled server-side; verify the exact protocol and Kafka version in use.
 
-Kafka client hiện đại có heartbeat thread riêng, vì vậy một handler chậm không nhất thiết làm heartbeat ngừng ngay. Tuy nhiên, heartbeat còn sống không thay thế yêu cầu gọi `poll()` đúng hạn. Ứng dụng có thể vẫn gửi heartbeat nhưng bị loại khỏi group vì vượt `max.poll.interval.ms`.
+Modern Kafka clients run a dedicated heartbeat thread, so a slow handler does not immediately stop heartbeats. However, staying alive via heartbeats does not waive the requirement to call `poll()` on time. An application can keep sending heartbeats yet still be evicted from the group for exceeding `max.poll.interval.ms`.
 
-**Dấu hiệu để phân biệt:**
+**How to tell them apart:**
 
-- Nếu log nhắc đến `max.poll.interval.ms`, `poll timeout`, hoặc thời gian xử lý batch quá dài, hãy đo thời gian giữa hai lần `poll()` trước tiên.
-- Nếu log có heartbeat timeout, session expired, connection reset hoặc coordinator unavailable, hãy kiểm tra mạng, JVM pause, broker và heartbeat/session timeout.
-- Nếu rebalance xuất hiện trùng với deploy, autoscaling hoặc restart pod, hãy kiểm tra vòng đời instance và cách định danh member.
-- Nếu consumer liên tục nhận rồi mất partition dù không có lỗi xử lý rõ ràng, hãy kiểm tra group có bị nhiều tiến trình cùng tham gia/rời hoặc cùng dùng một `group.id` ngoài dự kiến hay không.
+- If logs mention `max.poll.interval.ms`, `poll timeout`, or overly long batch processing times, measure the interval between `poll()` calls first.
+- If logs show heartbeat timeouts, session expired, connection resets, or coordinator unavailable, inspect the network, JVM pauses, brokers, and heartbeat/session timeouts.
+- If rebalances coincide with deployments, autoscaling, or pod restarts, inspect instance lifecycles and member identification.
+- If consumers repeatedly gain and lose partitions without obvious processing errors, check whether multiple processes are unexpectedly joining/leaving or sharing a `group.id`.
 
-## 3. Tìm nguyên nhân rebalance liên tục
+## 3. Finding the root cause of continuous rebalances
 
-### 3.1. Xử lý một poll quá lâu
+### 3.1. A single poll cycle takes too long
 
-`max.poll.interval.ms` đo thời gian giữa hai lần gọi `poll()`, không chỉ đo thời gian chạy một hàm handler. Khoảng thời gian thực tế cần tính gồm fetch, xử lý toàn bộ batch, retry/backoff đồng bộ, ghi offset, thời gian chờ lock, GC pause và các khoảng chờ khác trước lần poll kế tiếp.
+`max.poll.interval.ms` measures the time between two `poll()` calls, not just the duration of a single handler method. Real cycle duration includes fetching, processing the entire batch, synchronous retries/backoffs, committing offsets, lock contention, GC pauses, and any other delays before the next poll.
 
-Với xử lý tuần tự, có thể ước lượng:
+For sequential processing, you can estimate:
 
 \[
 T_{cycle} = T_{fetch} + T_{batch} + T_{retry} + T_{commit} + T_{pause} + T_{jitter}
 \]
 
-`T_cycle` phải nhỏ hơn `max.poll.interval.ms` với khoảng dự phòng đủ lớn. Không chỉ lấy thời gian trung bình; hãy đo p95/p99 và trường hợp xấu khi database chậm hoặc dịch vụ phụ thuộc bị lỗi. Retry có backoff dài ngay trên poll thread có thể làm tổng thời gian vượt giới hạn dù từng lần xử lý riêng lẻ khá nhanh.
+`T_cycle` must stay below `max.poll.interval.ms` with adequate headroom. Never look only at averages; measure p95/p99 and worst-case scenarios when databases slow down or downstream services fail. Retries with long backoffs directly on the poll thread can push total duration past the limit even when individual attempts are quick.
 
-`max.poll.records` giới hạn số record tối đa trả về trong một lần poll. Nếu xử lý từng record mất 1,5 giây và batch có 200 record, riêng phần xử lý tuần tự có thể mất khoảng 300 giây, chưa tính fetch, commit và các lần retry. Với `max.poll.interval.ms` 300 giây, cấu hình này không có khoảng an toàn.
+`max.poll.records` caps the maximum records returned in one poll. If processing each record takes 1.5 seconds and a batch has 200 records, sequential processing alone takes around 300 seconds, excluding fetches, commits, and retries. With a 300-second `max.poll.interval.ms`, this config has zero safety margin.
 
-Hướng xử lý:
+Remediation:
 
-- Giảm `max.poll.records` để giới hạn lượng công việc của mỗi batch.
-- Tối ưu truy vấn database, gọi HTTP, serialization và xử lý CPU nặng.
-- Đặt timeout cho dịch vụ phụ thuộc; tránh để một request treo vô hạn.
-- Chuyển retry kéo dài sang retry topic hoặc cơ chế xử lý ngoài poll thread khi phù hợp với yêu cầu ordering.
-- Chỉ tăng `max.poll.interval.ms` sau khi đã đo thời gian xử lý và xác định batch cần khoảng thời gian lớn hơn.
+- Reduce `max.poll.records` to cap the work per batch.
+- Optimize database queries, HTTP calls, serialization, and CPU-heavy logic.
+- Set timeouts on downstream dependencies; prevent requests from hanging indefinitely.
+- Move prolonged retries to retry topics or out-of-band processing off the poll thread when ordering rules permit.
+- Increase `max.poll.interval.ms` only after measuring processing duration and confirming batches genuinely require more time.
 
-### 3.2. Mất heartbeat hoặc coordinator
+### 3.2. Lost heartbeats or coordinator
 
-Nếu consumer không gửi heartbeat trong `session.timeout.ms`, coordinator sẽ loại member và khởi động rebalance. Nguyên nhân có thể gồm:
+If a consumer stops sending heartbeats within `session.timeout.ms`, the coordinator evicts the member and initiates a rebalance. Potential causes include:
 
-- Mạng giữa consumer và broker chập chờn, DNS lỗi hoặc route/firewall thay đổi.
-- Broker đang restart, coordinator chuyển broker hoặc broker chịu tải cao.
-- JVM dừng lâu do GC, CPU starvation hoặc máy/container bị throttling.
-- `session.timeout.ms` quá thấp so với độ trễ mạng thực tế.
-- Client gặp lỗi xác thực, TLS hoặc kết nối tới broker/coordinator.
+- Flaky network between consumer and broker, DNS errors, or route/firewall changes.
+- Broker restarts, coordinator migrations, or overloaded brokers.
+- Long JVM pauses due to GC, CPU starvation, or container CPU throttling.
+- `session.timeout.ms` set too low for real network latency.
+- Client auth, TLS, or connectivity failures to the broker/coordinator.
 
-Hãy đối chiếu timestamp ở log consumer và broker. Nếu nhiều consumer cùng group mất heartbeat cùng thời điểm, khả năng cao là vấn đề hạ tầng hoặc broker. Nếu chỉ một instance bị ảnh hưởng, xem tài nguyên JVM/container, network path và cấu hình riêng của instance đó.
+Correlate timestamps across consumer and broker logs. If multiple consumers in the same group lose heartbeats simultaneously, infrastructure or brokers are likely involved. If only one instance is affected, inspect that instance's JVM/container resources, network path, and specific configuration.
 
-Không tăng `session.timeout.ms` để chữa lỗi `max.poll.interval.ms`: đây là hai cơ chế khác nhau. Tăng session timeout có thể làm phát hiện member chết chậm hơn và kéo dài thời gian group chờ phục hồi.
+Never increase `session.timeout.ms` to fix `max.poll.interval.ms` errors: they are separate mechanisms. Raising session timeout delays detection of dead members and lengthens group recovery time.
 
-### 3.3. Thành viên group thay đổi liên tục
+### 3.3. Continuously changing group membership
 
-Rebalance có thể xảy ra khi instance khởi động lại, scale up/down, health check làm container bị restart, hoặc nhiều tiến trình cùng tham gia group. Cần kiểm tra:
+Rebalances happen when instances restart, scale up/down, health checks kill containers, or multiple processes join the group. Check:
 
-- Các replica có cùng `group.id` đúng chủ đích và cùng subscription không.
-- Deployment có rolling restart quá dày hoặc autoscaler dao động quanh ngưỡng không.
-- Kubernetes liveness/readiness probe có kill consumer trong lúc đang xử lý batch không.
-- Một instance có bị OOMKilled, crash loop hoặc bị scheduler di chuyển liên tục không.
-- Một `group.id` có vô tình được dùng chung giữa môi trường dev, staging và production không.
-- Ứng dụng có liên tục tạo/hủy listener container hoặc gọi `subscribe()` lặp ngoài dự kiến không.
+- Do replicas intentionally share the same `group.id` and identical subscriptions?
+- Are deployments rolling too aggressively or is an autoscaler flapping around a threshold?
+- Are Kubernetes liveness/readiness probes killing consumers mid-batch?
+- Is an instance OOMKilled, crash-looping, or continuously rescheduled?
+- Is a `group.id` accidentally shared across dev, staging, and production?
+- Is the application repeatedly creating/destroying listener containers or calling `subscribe()` unexpectedly?
 
-Thay đổi số partition, subscription hoặc assignor cũng gây rebalance. Một lần rebalance sau thay đổi cấu hình là bình thường; chuỗi rebalance lặp lại cần được giải thích bằng log membership và lịch sử deploy.
+Changes to partition counts, subscriptions, or assignors also trigger rebalances. A single rebalance after a config change is normal; recurring rebalance loops must be explained via membership logs and deployment history.
 
-### 3.4. Assignment strategy làm tăng tác động
+### 3.4. Assignment strategy amplifying impact
 
-Các assignor eager có thể thu hồi toàn bộ partition trong một đợt rebalance. `CooperativeStickyAssignor` hỗ trợ chuyển partition dần dần, giúp giảm lượng partition bị thu hồi trong các lần rebalance tương thích. Tuy nhiên, cooperative assignor không sửa được consumer xử lý quá lâu, heartbeat timeout hoặc member liên tục restart.
+Eager assignors can revoke all partitions during a rebalance. `CooperativeStickyAssignor` supports incremental partition migration, reducing revoked partitions during compatible rebalances. However, a cooperative assignor cannot fix slow consumer processing, heartbeat timeouts, or continuously restarting members.
 
-Khi đổi assignor, cần bảo đảm các consumer trong cùng group có cấu hình tương thích và thực hiện chuyển đổi theo hướng dẫn của phiên bản Kafka đang dùng. Đừng coi việc đổi assignor là biện pháp đầu tiên khi chưa xác định nguồn gốc rebalance.
+When switching assignors, ensure all consumers in the group have compatible configs and follow the upgrade steps for your Kafka version. Do not treat changing the assignor as the primary fix before identifying why rebalances occur.
 
-## 4. Thu thập bằng chứng trước khi thay cấu hình
+## 4. Gathering evidence before changing configurations
 
-### 4.1. Đọc log consumer và listener
+### 4.1. Reading consumer and listener logs
 
-Tìm các cụm từ sau trong log của cùng một `group.id` và đối chiếu theo thời gian:
+Search for these phrases in logs sharing the same `group.id` and correlate by timestamp:
 
-| Log/dấu hiệu | Ý nghĩa cần kiểm tra |
+| Log / symptom | What to verify |
 |---|---|
-| `CommitFailedException` | Commit bị từ chối do membership hoặc assignment không còn hợp lệ |
-| `max.poll.interval.ms` | Khoảng cách giữa hai lần poll vượt giới hạn |
-| `Heartbeat failed`, `session timed out`, `member ... failed` | Heartbeat hoặc kết nối tới coordinator bị gián đoạn |
-| `Revoking previously assigned partitions` | Consumer đang nhường partition trong rebalance |
-| `Successfully joined group`, `Setting newly assigned partitions` | Consumer đã tham gia lại và nhận assignment |
-| `coordinator unavailable` hoặc lỗi kết nối | Kiểm tra broker coordinator, network, DNS, TLS và xác thực |
+| `CommitFailedException` | Commit rejected due to stale membership or assignment |
+| `max.poll.interval.ms` | Gap between two polls exceeded the limit |
+| `Heartbeat failed`, `session timed out`, `member ... failed` | Heartbeat or coordinator connection disrupted |
+| `Revoking previously assigned partitions` | Consumer relinquishing partitions during rebalance |
+| `Successfully joined group`, `Setting newly assigned partitions` | Consumer rejoined and received assignments |
+| `coordinator unavailable` or connection error | Check coordinator broker, network, DNS, TLS, and auth |
 
-Trong Spring Kafka, bật log của listener container và consumer ở mức phù hợp trong thời gian điều tra. Ghi nhận `group.id`, client ID, member ID, partition bị revoke/assign, thời gian bắt đầu/kết thúc listener và thời gian xử lý mỗi batch. Không bật TRACE lâu dài trên toàn bộ hệ thống nếu lượng log lớn; giới hạn theo package/client và khoảng thời gian cần thiết.
+In Spring Kafka, enable appropriate logging levels on listener containers and consumers during investigation. Record `group.id`, client ID, member ID, revoked/assigned partitions, listener start/end times, and per-batch processing duration. Avoid leaving `TRACE` enabled broadly for long periods if log volume is high; scope by package/client and timeframe.
 
-### 4.2. Kiểm tra trạng thái group bằng CLI
+### 4.2. Checking group state via CLI
 
-Lệnh cơ bản:
+Basic command:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -127,7 +127,7 @@ kafka-consumer-groups.sh \
   --group order-service
 ```
 
-Kết quả cho biết topic, partition, committed offset, log end offset và lag của từng partition. Tùy phiên bản Kafka, có thể xem thêm trạng thái group và danh sách member bằng các tùy chọn `--state`, `--members` hoặc `--members --verbose`:
+Output shows topic, partition, committed offset, log end offset, and lag per partition. Depending on Kafka version, you can inspect group state and member lists with `--state`, `--members`, or `--members --verbose`:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -137,36 +137,36 @@ kafka-consumer-groups.sh \
   --members --verbose
 ```
 
-Nếu phiên bản CLI không hỗ trợ tùy chọn trên, dùng `kafka-consumer-groups.sh --help` để kiểm tra cú pháp tương ứng. Khi chạy lệnh trong môi trường bảo mật, cần truyền đúng cấu hình client properties để xác thực với cluster.
+If your CLI version does not support an option above, run `kafka-consumer-groups.sh --help` to check available syntax. In secured environments, pass matching client properties to authenticate with the cluster.
 
-Quan sát các điểm sau:
+Observe:
 
-- Group có liên tục chuyển giữa `Stable`, `PreparingRebalance` và `CompletingRebalance` không.
-- Member ID hoặc client ID có thay đổi theo chu kỳ không.
-- Partition nào có lag tăng nhanh và có thường xuyên đổi owner không.
-- Số consumer thực tế có vượt số partition hay không. Consumer dư có thể idle; bản thân điều này không nhất thiết tạo rebalance liên tục.
-- Committed offset có đứng yên trong khi log end offset tăng không.
+- Does the group cycle continuously between `Stable`, `PreparingRebalance`, and `CompletingRebalance`?
+- Do member IDs or client IDs change periodically?
+- Which partitions show rapidly rising lag and frequent owner changes?
+- Do actual consumers outnumber partitions? Extra consumers may sit idle; by itself that does not necessarily cause continuous rebalances.
+- Are committed offsets frozen while log end offsets grow?
 
-### 4.3. Theo dõi metric
+### 4.3. Monitoring metrics
 
-Tên metric có thể khác theo phiên bản Kafka client và hệ thống thu thập. Ưu tiên các nhóm metric tương đương sau:
+Metric names vary by Kafka client version and collection stack. Prioritize equivalent metric groups:
 
-| Nhóm | Metric nên theo dõi | Dấu hiệu bất thường |
+| Group | Metrics to monitor | Abnormal signs |
 |---|---|---|
-| Poll | `time-between-poll-avg`, `time-between-poll-max`, `poll-idle-ratio-avg` | Khoảng cách giữa poll tăng gần giới hạn cấu hình |
-| Heartbeat | `heartbeat-rate`, `heartbeat-response-time-max`, `last-heartbeat-seconds-ago` | Heartbeat giảm, độ trễ phản hồi tăng hoặc thời gian từ heartbeat cuối tăng |
-| Rebalance | `rebalance-rate-per-hour`, `rebalance-total`, `rebalance-latency-avg/max` | Tần suất hoặc thời gian rebalance tăng đột biến |
-| Commit | `commit-rate`, `commit-latency-avg/max` | Commit chậm hoặc giảm trong khi record vẫn được xử lý |
-| Throughput/lag | `records-consumed-rate`, `records-lag-max`, bytes/records consumed | Lag tăng kéo dài, throughput thấp hơn tốc độ producer |
-| Runtime | JVM GC pause, CPU throttling, heap, thread contention | Pause hoặc thiếu CPU trùng với thời điểm mất membership |
+| Poll | `time-between-poll-avg`, `time-between-poll-max`, `poll-idle-ratio-avg` | Poll gap approaching configured limit |
+| Heartbeat | `heartbeat-rate`, `heartbeat-response-time-max`, `last-heartbeat-seconds-ago` | Heartbeats drop, response latency climbs, or time since last heartbeat grows |
+| Rebalance | `rebalance-rate-per-hour`, `rebalance-total`, `rebalance-latency-avg/max` | Sudden spike in rebalance frequency or duration |
+| Commit | `commit-rate`, `commit-latency-avg/max` | Commits slow down or drop while records are still being processed |
+| Throughput/lag | `records-consumed-rate`, `records-lag-max`, bytes/records consumed | Persistent lag growth, throughput below producer rate |
+| Runtime | JVM GC pauses, CPU throttling, heap, thread contention | Pauses or CPU starvation coinciding with membership loss |
 
-Không phải mọi client đều xuất metric với đúng tên trong bảng. Dùng JMX metric list của Kafka client đang chạy để ánh xạ tên thực tế. Đặt dashboard theo `client.id`, `group.id` và instance để không trộn số liệu của nhiều consumer.
+Not every client exposes metrics with the exact names above. Check your running Kafka client's JMX metric catalog to map actual names. Build dashboards segmented by `client.id`, `group.id`, and instance so metrics from multiple consumers are not blended together.
 
-## 5. Khắc phục theo nguyên nhân
+## 5. Remediating by root cause
 
-### 5.1. Điều chỉnh batch và poll interval
+### 5.1. Tuning batch size and poll interval
 
-Ví dụ cấu hình Spring Boot để giảm batch và dành đủ thời gian cho poll cycle:
+Example Spring Boot configuration to reduce batch size and allow sufficient poll cycle time:
 
 ```yaml
 spring:
@@ -178,28 +178,28 @@ spring:
         max.poll.interval.ms: 300000
 ```
 
-Đây là cấu hình minh họa, không phải bộ giá trị tối ưu cho mọi ứng dụng. Đo p95/p99 thời gian xử lý batch rồi chọn `max-poll-records` và `max.poll.interval.ms` có khoảng dự phòng. Nếu handler có retry đồng bộ, phải tính cả thời gian backoff. Tăng interval quá lớn có thể khiến group mất nhiều thời gian hơn để phát hiện consumer bị treo ở tầng xử lý.
+This is an illustrative example, not an optimal configuration for every app. Measure p95/p99 batch processing times, then select `max-poll-records` and `max.poll.interval.ms` with safety margin. If handlers perform synchronous retries, include backoff time. Raising the interval too high delays group detection of a consumer hung in processing logic.
 
-Khi xử lý từng record mất thời gian không ổn định, cân nhắc batch nhỏ hơn hoặc chuyển tác vụ chậm sang worker có giới hạn. Giữ cho consumer thread tiếp tục gọi `poll()` theo đúng chu kỳ.
+When per-record duration varies widely, consider smaller batches or offloading slow work to bounded workers. Keep the consumer thread calling `poll()` on schedule.
 
-### 5.2. Quản lý xử lý bất đồng bộ đúng cách
+### 5.2. Managing asynchronous processing properly
 
-Đưa công việc sang thread pool có thể giữ poll loop hoạt động, nhưng tạo ra các vấn đề mới. `KafkaConsumer` không thread-safe; không gọi `poll()`, `commitSync()`, `seek()` hoặc thao tác consumer tùy tiện từ worker thread. Một thiết kế bất đồng bộ phải:
+Offloading work to a thread pool can keep the poll loop spinning, yet introduces new pitfalls. `KafkaConsumer` is not thread-safe; never invoke `poll()`, `commitSync()`, `seek()`, or arbitrary consumer methods from worker threads. An asynchronous design must:
 
-1. Giới hạn số tác vụ đang chạy và áp dụng backpressure.
-2. Pause partition khi hàng đợi đầy, nhưng tiếp tục poll để duy trì group membership.
-3. Theo dõi offset đã xử lý liên tục theo từng partition; chỉ commit offset cao nhất mà tất cả record trước đó đã hoàn tất.
-4. Khi partition bị revoke, dừng nhận việc mới và chờ/huỷ tác vụ đang chạy theo chính sách rõ ràng.
-5. Khi partition bị lost, không cố commit offset của partition đã mất quyền sở hữu.
-6. Dùng idempotency key vì tác vụ đang chạy có thể hoàn tất sau rebalance và bị thực hiện lại ở consumer khác.
+1. Cap in-flight tasks and apply backpressure.
+2. Pause partitions when queues fill up, while continuing to poll to preserve group membership.
+3. Track contiguous completed offsets per partition; commit only the highest offset where all preceding records are done.
+4. When partitions are revoked, stop accepting new work and wait for or cancel running tasks per a clear policy.
+5. When partitions are lost, never attempt to commit offsets for partitions no longer owned.
+6. Use idempotency keys because in-flight tasks may finish after a rebalance and be re-executed by another consumer.
 
-Nếu yêu cầu ordering theo partition, không cho phép worker xử lý record cùng partition hoàn tất tùy ý rồi commit offset lớn hơn record còn đang chạy. Một offset đã commit sẽ bỏ qua mọi record thấp hơn offset đó trong lần đọc tiếp theo.
+If per-partition ordering is required, never let workers finish records for the same partition out of order and commit an offset higher than an unfinished record. A committed offset skips all lower offsets on subsequent reads.
 
-Trong Spring Kafka, ưu tiên listener container và cơ chế pause/resume, acknowledgement, concurrency đã được framework hỗ trợ. Nếu dùng async listener hoặc trả về `CompletableFuture`/kiểu bất đồng bộ, kiểm tra tài liệu của đúng phiên bản Spring Kafka để hiểu thời điểm acknowledgement và commit được thực hiện. Không tự tạo thread rồi commit consumer từ thread đó.
+In Spring Kafka, prefer framework-supported listener containers, pause/resume, acknowledgements, and concurrency. If using async listeners or returning `CompletableFuture`/async types, consult the docs for your exact Spring Kafka version to see when acknowledgements and commits occur. Never spawn custom threads that commit the consumer directly.
 
-### 5.3. Xử lý rebalance và commit an toàn trong Java
+### 5.3. Safe rebalance and commit handling in Java
 
-Với KafkaConsumer thuần, `ConsumerRebalanceListener` cung cấp callback khi partition bị revoke, assign hoặc lost. Có thể commit offset của những record đã xử lý hoàn tất khi đang revoke quyền sở hữu:
+With raw `KafkaConsumer`, `ConsumerRebalanceListener` provides callbacks when partitions are revoked, assigned, or lost. You can commit offsets for completed records during revocation:
 
 ```java
 ConsumerRebalanceListener listener = new ConsumerRebalanceListener() {
@@ -224,13 +224,13 @@ ConsumerRebalanceListener listener = new ConsumerRebalanceListener() {
 };
 ```
 
-Đây là khung minh họa; `offsetsCompletedFor`, `initializePartitionState` và `discardLocalState` là logic ứng dụng. Chỉ commit offset của record đã hoàn tất, và giá trị commit là offset kế tiếp cần đọc. Callback `onPartitionsLost` báo rằng partition đã mất; không cố commit trong callback này. Với cooperative rebalance, chỉ xử lý các partition được revoke trong callback, không giả định toàn bộ assignment bị thu hồi.
+This is an illustrative skeleton; `offsetsCompletedFor`, `initializePartitionState`, and `discardLocalState` represent application logic. Commit only offsets of finished records, where the committed value is the next offset to read. `onPartitionsLost` signals partitions were already lost; do not attempt commits inside this callback. With cooperative rebalancing, handle only the partitions revoked in the callback rather than assuming the entire assignment was revoked.
 
-Nếu commit trong callback revoke thất bại, ghi nhận lỗi và bảo đảm nghiệp vụ chịu được replay. Không giữ thread trong callback quá lâu; rebalance cần hoàn tất để các member khác tiếp tục. Với Spring Kafka, thường nên để container quản lý rebalance callback và offset commit thay vì tự cài đặt `ConsumerRebalanceListener` lên consumer do container sở hữu.
+If committing inside the revoke callback fails, log the error and ensure business logic tolerates replays. Do not block the thread inside callbacks for long; rebalances must finish so other members can proceed. With Spring Kafka, usually let the container manage rebalance callbacks and offset commits rather than registering a raw `ConsumerRebalanceListener` on a container-managed consumer.
 
-### 5.4. Ổn định member identity khi restart
+### 5.4. Stabilizing member identity across restarts
 
-Với ứng dụng có instance identity ổn định, static membership qua `group.instance.id` có thể giảm rebalance khi một instance restart ngắn hạn. Ví dụ cấu hình cho một consumer instance:
+For applications with stable instance identities, static membership via `group.instance.id` can reduce rebalances during brief restarts. Example config for one consumer instance:
 
 ```yaml
 spring:
@@ -240,82 +240,82 @@ spring:
         group.instance.id: order-service-pod-0
 ```
 
-Mỗi consumer instance trong cùng group phải có `group.instance.id` duy nhất và ổn định qua lần restart tương ứng. Không dùng cùng một giá trị cho nhiều replica đồng thời; member trùng ID có thể bị fencing và gây lỗi membership. Static membership cũng có thể làm group chờ lâu hơn trước khi thay thế member mất tích, tùy timeout và phiên bản. Đây là cách giảm churn do restart ngắn, không thay thế việc sửa poll chậm hoặc mất kết nối.
+Every consumer instance in the same group must have a unique `group.instance.id` that stays stable across restarts of that instance. Never share the same value across multiple concurrent replicas; duplicate IDs trigger fencing and membership errors. Static membership can also delay replacing a missing member depending on timeouts and version. It reduces churn from brief restarts, not slow polling or lost connections.
 
-### 5.5. Chọn assignor phù hợp
+### 5.5. Choosing a suitable assignor
 
-Nếu rebalance xảy ra vì scale hoặc thay đổi membership thường xuyên, cân nhắc cooperative sticky assignment để giảm lượng partition phải thu hồi trong mỗi đợt. Trước khi đổi:
+If rebalances occur due to frequent scaling or membership changes, consider cooperative sticky assignment to reduce partitions revoked per cycle. Before switching:
 
-- Xác nhận phiên bản Kafka client và assignor hỗ trợ cooperative protocol.
-- Bảo đảm các member trong group có cấu hình tương thích trong giai đoạn chuyển đổi.
-- Đánh giá ordering và thời gian chuyển partition trong ứng dụng.
-- Đo lại rebalance duration và số partition bị revoke sau thay đổi.
+- Confirm your Kafka client version and assignor support the cooperative protocol.
+- Ensure group members share compatible configurations during rollout.
+- Evaluate ordering and partition handoff timing in the application.
+- Measure rebalance duration and revoked partition counts after the change.
 
-Assignor chỉ ảnh hưởng cách phân phối partition. Nó không giải quyết nguyên nhân member bị loại vì `max.poll.interval.ms`, session timeout hoặc crash loop.
+Assignors only govern how partitions are distributed. They do not solve member eviction caused by `max.poll.interval.ms`, session timeouts, or crash loops.
 
-## 6. Xử lý CommitFailedException mà không làm sai dữ liệu
+## 6. Handling CommitFailedException without corrupting data
 
-Khi commit thất bại, đừng mặc định gọi lại handler hoặc commit lại cùng một offset bằng mọi giá. Trước tiên cần xác định consumer còn sở hữu partition không và generation hiện tại có hợp lệ không. Nếu rebalance đã đổi assignment, lần commit cũ không thể được coi là thành công chỉ vì ứng dụng đã gửi request.
+When a commit fails, never reflexively re-invoke handlers or force-commit the same offset at all costs. First determine whether the consumer still owns the partition and whether the current generation is valid. If a rebalance changed assignments, the old commit cannot be treated as successful just because the application sent the request.
 
-Nguyên tắc xử lý:
+Handling principles:
 
-- Ghi log `group.id`, client ID, topic/partition, offset, exception và thời gian xử lý record.
-- Coi offset chưa được xác nhận là chưa commit; record có thể replay.
-- Cho consumer tiếp tục chu kỳ poll/join group theo lifecycle của client hoặc listener container.
-- Đảm bảo handler idempotent bằng event ID, unique constraint, inbox hoặc idempotency key ở dịch vụ đích.
-- Chỉ commit offset sau khi side effect cần bảo vệ đã hoàn tất bền vững.
-- Không commit offset cao hơn một record chưa xử lý xong trong cùng partition.
-- Không nuốt lỗi commit rồi phát metric thành công giả.
+- Log `group.id`, client ID, topic/partition, offset, exception, and record processing time.
+- Treat unacknowledged offsets as uncommitted; records may replay.
+- Allow the consumer to continue its poll/rejoin lifecycle via the client or listener container.
+- Ensure handlers are idempotent using event IDs, unique constraints, outbox/inbox tables, or idempotency keys on target services.
+- Commit offsets only after protected side effects are durably completed.
+- Never commit an offset higher than an unfinished record in the same partition.
+- Never swallow commit failures and emit fake success metrics.
 
-Với Spring Kafka, container quản lý consumer và commit theo `AckMode`. Mặc định của nhiều cấu hình container là commit theo batch; cấu hình thực tế có thể khác. Kiểm tra `spring.kafka.listener.ack-mode`, `enable.auto.commit` và cách listener acknowledge. Không bật Kafka client auto commit đồng thời với cơ chế commit do container quản lý trừ khi đã hiểu rõ tương tác của chúng.
+In Spring Kafka, the container manages consumers and commits per `AckMode`. Many default container configurations commit by batch; actual behavior varies. Check `spring.kafka.listener.ack-mode`, `enable.auto.commit`, and how the listener acknowledges. Never enable Kafka client auto-commit alongside container-managed commits unless you thoroughly understand their interaction.
 
-Ví dụ listener xử lý đồng bộ với acknowledgement thủ công:
+Example synchronous listener with manual acknowledgement:
 
 ```java
 @KafkaListener(topics = "orders", groupId = "order-service")
 public void consume(OrderCreated event, Acknowledgment acknowledgment) {
-    orderHandler.applyIdempotently(event); // Hoàn tất transaction nghiệp vụ trước.
-    acknowledgment.acknowledge();         // Báo container record đã xử lý.
+    orderHandler.applyIdempotently(event); // Complete business transaction first.
+    acknowledgment.acknowledge();         // Signal container the record is processed.
 }
 ```
 
-Listener này cần cấu hình `AckMode.MANUAL` hoặc `AckMode.MANUAL_IMMEDIATE` phù hợp với ứng dụng. `acknowledge()` báo container về trạng thái xử lý; nó không bảo đảm listener luôn nhận trực tiếp exception từ broker nếu commit sau đó thất bại. Hãy quan sát log/container event và metric commit để phát hiện lỗi thực tế.
+This listener requires `AckMode.MANUAL` or `AckMode.MANUAL_IMMEDIATE` matching application needs. `acknowledge()` informs the container of processing completion; it does not guarantee the listener directly catches broker exceptions if a subsequent commit fails. Monitor container logs/events and commit metrics to spot real failures.
 
-## 7. Runbook điều tra theo thứ tự
+## 7. Ordered investigation runbook
 
-Khi hệ thống bắt đầu rebalance liên tục, thực hiện theo thứ tự sau để tránh thay nhiều tham số cùng lúc:
+When continuous rebalances begin, follow this order to avoid changing multiple settings simultaneously:
 
-1. **Khoanh vùng group:** xác định `group.id`, các instance, client ID, topic và partition bị ảnh hưởng.
-2. **Đối chiếu thời gian:** ghép log rebalance với deploy, autoscaling, restart, lỗi broker và thời điểm lag tăng.
-3. **Đo poll cycle:** ghi nhận thời gian giữa hai lần poll và thời gian xử lý p95/p99 của batch.
-4. **Kiểm tra membership:** xem member ID, generation, partition revoke/assign và trạng thái group qua CLI.
-5. **Kiểm tra heartbeat:** đối chiếu heartbeat/session timeout với network, broker coordinator và JVM pause.
-6. **Xác nhận commit semantics:** kiểm tra auto commit, ack mode, offset được commit và record đã tạo side effect hay chưa.
-7. **Thay một yếu tố:** giảm batch, tối ưu handler, điều chỉnh timeout hoặc sửa deployment theo nguyên nhân đã có bằng chứng.
-8. **Theo dõi sau thay đổi:** xác nhận rebalance rate giảm, lag ổn định, commit thành công và không tăng tác động nghiệp vụ trùng.
+1. **Isolate the group:** identify affected `group.id`, instances, client IDs, topics, and partitions.
+2. **Correlate timeline:** match rebalance logs against deployments, autoscaling, restarts, broker errors, and lag spikes.
+3. **Measure poll cycle:** record time between polls and p95/p99 batch processing duration.
+4. **Inspect membership:** check member IDs, generations, partition revocations/assignments, and group state via CLI.
+5. **Inspect heartbeats:** correlate heartbeat/session timeouts against network, coordinator broker, and JVM pauses.
+6. **Verify commit semantics:** inspect auto-commit, ack mode, committed offsets, and whether records already produced side effects.
+7. **Change one factor:** reduce batch size, optimize handlers, tune timeouts, or fix deployment based on evidence.
+8. **Monitor post-change:** confirm rebalance rate drops, lag stabilizes, commits succeed, and duplicate business effects do not rise.
 
-Không tăng đồng thời `max.poll.interval.ms`, `session.timeout.ms`, `heartbeat.interval.ms` và `max.poll.records` khi chưa biết nguyên nhân. Khi nhiều biến đổi được áp dụng cùng lúc, rất khó xác định thay đổi nào thực sự giải quyết vấn đề và thay đổi nào chỉ trì hoãn việc phát hiện lỗi.
+Never increase `max.poll.interval.ms`, `session.timeout.ms`, `heartbeat.interval.ms`, and `max.poll.records` all at once without knowing the cause. Changing multiple variables together makes it nearly impossible to tell which fixed the issue and which merely delayed failure detection.
 
-## 8. Ma trận triệu chứng và hướng xử lý
+## 8. Symptom and resolution matrix
 
-| Triệu chứng | Nguyên nhân có khả năng | Hành động ưu tiên |
+| Symptom | Likely cause | Priority action |
 |---|---|---|
-| `CommitFailedException` sau một batch dài | Vượt `max.poll.interval.ms` | Đo poll cycle, giảm batch, tối ưu handler, cân nhắc tăng interval có căn cứ |
-| Nhiều consumer cùng timeout heartbeat | Broker/coordinator hoặc network chung | Kiểm tra broker log, network, DNS, TLS và session timeout |
-| Một pod liên tục rời rồi vào group | GC, CPU throttling, OOM, crash/restart | Kiểm tra JVM, container events, probe và tài nguyên |
-| Rebalance trùng rolling deployment | Member identity thay đổi khi restart | Điều chỉnh rollout; cân nhắc static membership với ID duy nhất |
-| Rebalance hoàn tất nhưng partition di chuyển nhiều | Eager assignor hoặc membership churn | Đánh giá cooperative sticky và ổn định số member |
-| Commit thất bại nhưng database đã cập nhật | Offset chưa commit sau side effect | Bổ sung inbox/idempotency; chấp nhận replay an toàn |
-| Lag tăng nhưng group stable | Throughput xử lý thấp hơn tốc độ producer | Tối ưu xử lý, kiểm tra partition/concurrency và downstream capacity |
+| `CommitFailedException` after a long batch | Exceeded `max.poll.interval.ms` | Measure poll cycle, shrink batch, optimize handler, consider justified interval bump |
+| Multiple consumers hit heartbeat timeout together | Shared broker/coordinator or network | Inspect broker logs, network, DNS, TLS, and session timeout |
+| One pod repeatedly leaves and rejoins group | GC, CPU throttling, OOM, crash/restart | Inspect JVM, container events, probes, and resources |
+| Rebalances match rolling deployment | Member identity changes on restart | Adjust rollout; consider static membership with unique IDs |
+| Rebalances finish yet many partitions move | Eager assignor or membership churn | Evaluate cooperative sticky assignor and stabilize member count |
+| Commit failed yet database updated | Uncommitted offset after side effect | Add inbox/idempotency; tolerate safe replay |
+| Lag grows while group is stable | Processing throughput below producer rate | Optimize processing, check partitions/concurrency, and downstream capacity |
 
-## 9. Tiêu chí xác nhận đã khắc phục
+## 9. Verification criteria for resolution
 
-- [ ] Thời gian giữa hai lần `poll()` luôn thấp hơn `max.poll.interval.ms` với khoảng dự phòng đã đo.
-- [ ] Không còn chuỗi heartbeat/session timeout không giải thích được.
-- [ ] Group giữ trạng thái ổn định; rebalance chỉ xuất hiện khi có thay đổi membership hoặc subscription dự kiến.
-- [ ] Consumer không commit offset cho record chưa hoàn tất.
-- [ ] Record bị replay sau commit failure không tạo tác động nghiệp vụ trùng.
-- [ ] Lag và throughput trở lại mức phù hợp với tải producer.
-- [ ] Log và metric cho phép xác định member, partition, thời gian poll, commit và rebalance.
+- [ ] Time between `poll()` calls stays below `max.poll.interval.ms` with measured headroom.
+- [ ] No unexplained streams of heartbeat/session timeouts remain.
+- [ ] Group remains stable; rebalances occur only on expected membership or subscription changes.
+- [ ] Consumers never commit offsets for incomplete records.
+- [ ] Replayed records after commit failures create no duplicate business side effects.
+- [ ] Lag and throughput return to levels matching producer load.
+- [ ] Logs and metrics clearly identify members, partitions, poll times, commits, and rebalances.
 
-`CommitFailedException` là tín hiệu cần kiểm tra membership và thời điểm commit. Khi poll loop, heartbeat, assignment và xử lý nghiệp vụ được theo dõi riêng, có thể xác định đúng nguyên nhân rebalance và phục hồi consumer group mà vẫn bảo toàn khả năng replay an toàn của Kafka.
+`CommitFailedException` is a signal to check membership and commit timing. When poll loops, heartbeats, assignments, and business processing are monitored separately, you can isolate the exact cause of rebalances and restore consumer groups while preserving Kafka's safe replay guarantees.

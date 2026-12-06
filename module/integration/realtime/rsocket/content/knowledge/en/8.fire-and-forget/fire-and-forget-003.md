@@ -1,24 +1,24 @@
-# Các trường hợp phù hợp: tín hiệu đo lường và thông báo không cần phản hồi
+# Suitable Use Cases: Telemetry Signals and Notifications Without a Response
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, RSocket cung cấp giao tiếp bất đồng bộ, hai chiều và reactive qua TCP hoặc WebSocket. Bên cạnh các tương tác cần nhận kết quả, có những tình huống ứng dụng chỉ cần gửi một sự kiện rồi tiếp tục công việc. Ví dụ, thiết bị gửi số đo nhiệt độ định kỳ hoặc một dịch vụ phát thông báo rằng người dùng đang bắt đầu nhập nội dung.
+In the `INTEGRATION_REALTIME_RSOCKET` module, RSocket provides asynchronous, bidirectional, and reactive communication over TCP or WebSocket. Alongside interactions that need a returned result, there are cases where an application only needs to send an event and continue its work. For example, a device sends periodic temperature readings or a service emits a notification that a user has started typing.
 
-**Fire-and-Forget** phù hợp với những tình huống như vậy: requester gửi một payload và không chờ phản hồi ứng dụng từ responder. Mô hình này giảm phần trao đổi cần thiết, nhưng cũng đặt ra yêu cầu rõ ràng về mức độ mất dữ liệu có thể chấp nhận, quan sát lỗi và điều tiết tốc độ gửi.
+**Fire-and-Forget** fits such scenarios: the requester sends a payload and does not wait for an application response from the responder. This model reduces unnecessary message exchange, while placing clear requirements on acceptable data loss, error observability, and send-rate regulation.
 
-## 1. Fire-and-Forget hoạt động như thế nào?
+## 1. How Does Fire-and-Forget Work?
 
-Fire-and-Forget là một trong bốn mô hình tương tác của RSocket. Requester gửi một payload bằng frame `REQUEST_FNF` (Frame Type `0x05`). Responder nhận payload và xử lý nó; tương tác không tạo response payload để trả về requester.
+Fire-and-Forget is one of RSocket's four interaction models. The requester sends a payload using a `REQUEST_FNF` frame (Frame Type `0x05`). The responder receives the payload and processes it; the interaction creates no response payload to send back to the requester.
 
 ```text
 Requester                                  Responder
     |                                          |
     |-------- REQUEST_FNF(payload) ----------->|
-    |                                          | xử lý sự kiện
+    |                                          | process event
     |                                          |
-    |       không có response payload          |
+    |          no response payload             |
     |                                          |
 ```
 
-Trong Spring Boot, client thường gọi `RSocketRequester` với `send()`:
+In Spring Boot, the client typically invokes `RSocketRequester` with `send()`:
 
 ```java
 Mono<Void> sent = requester
@@ -27,24 +27,24 @@ Mono<Void> sent = requester
     .send();
 ```
 
-`Mono<Void>` biểu diễn việc gửi ở phía client hoàn tất theo API. Nó không phải xác nhận nghiệp vụ rằng server đã nhận, xử lý thành công hoặc lưu dữ liệu bền vững. Fire-and-Forget không có response payload để báo kết quả xử lý từ server về requester.
+`Mono<Void>` represents the client-side send completing according to the API. It is not a business confirmation that the server received, successfully processed, or durably stored the data. Fire-and-Forget has no response payload to report processing outcomes from the server back to the requester.
 
-Vì không có phản hồi nghiệp vụ, mô hình này phù hợp khi bên gửi không cần kết quả ngay và có thể chấp nhận việc một số sự kiện bị mất trong những tình huống lỗi. Nếu bên gửi cần biết server đã chấp nhận lệnh, đã ghi dữ liệu hay đã hoàn thành tác vụ, hãy chọn Request-Response hoặc thiết kế một cơ chế xác nhận riêng.
+Because there is no business reply, this model fits when the sender does not need an immediate result and can tolerate losing some events in failure scenarios. If the sender needs to know whether the server accepted a command, wrote data, or finished a task, choose Request-Response or design a separate confirmation mechanism.
 
-## 2. Gửi tín hiệu đo lường và telemetry
+## 2. Sending Measurement Signals and Telemetry
 
-Telemetry là dữ liệu mô tả trạng thái hoặc hoạt động của một hệ thống: nhiệt độ cảm biến, mức pin, tốc độ động cơ, số request, thời gian xử lý, số lỗi hoặc sự kiện quan sát được. Những dữ liệu này thường được gửi định kỳ hoặc phát sinh với tần suất cao.
+Telemetry is data describing the state or activity of a system: sensor temperature, battery level, motor speed, request counts, processing duration, error counts, or observable events. Such data is often sent periodically or generated at high frequency.
 
-Fire-and-Forget thích hợp khi telemetry được dùng để quan sát xu hướng và một vài mẫu bị thiếu không làm sai quyết định quan trọng. Ví dụ:
+Fire-and-Forget is well suited when telemetry is used to observe trends and a few missing samples do not corrupt critical decisions. Examples:
 
-- Thiết bị IoT gửi nhiệt độ, độ ẩm hoặc mức pin theo chu kỳ.
-- Ứng dụng gửi số liệu hiệu năng như latency, throughput và số lỗi.
-- Dịch vụ phát sự kiện chẩn đoán để hệ thống giám sát tổng hợp.
-- Client gửi vị trí hoặc trạng thái gần nhất trong một ứng dụng realtime, nếu nghiệp vụ chấp nhận bỏ lỡ một số cập nhật.
+- IoT devices periodically sending temperature, humidity, or battery level.
+- Applications sending performance metrics such as latency, throughput, and error counts.
+- Services emitting diagnostic events for aggregation by a monitoring system.
+- Clients sending the latest location or state in a realtime application, if the business allows dropping occasional updates.
 
-### 2.1. Ví dụ gửi một mẫu đo bằng Spring Boot
+### 2.1. Example of Sending a Measurement Sample with Spring Boot
 
-Giả sử một thiết bị gửi mẫu nhiệt độ lên dịch vụ giám sát. Client chỉ cần phát mẫu đo, không cần server trả về giá trị tính toán:
+Suppose a device sends temperature samples to a monitoring service. The client only needs to emit the sample and does not need the server to return a computed value:
 
 ```java
 public record TelemetrySample(
@@ -61,7 +61,7 @@ Mono<Void> publishSample(TelemetrySample sample) {
 }
 ```
 
-Phía server ánh xạ route và ghi nhận dữ liệu:
+On the server side, map the route and record the data:
 
 ```java
 @MessageMapping("telemetry.sample")
@@ -75,13 +75,13 @@ public Mono<Void> receiveSample(TelemetrySample sample) {
 }
 ```
 
-Phương thức server trả `Mono<Void>` vì không có kết quả nghiệp vụ gửi ngược về client. Lỗi ghi dữ liệu cần được quan sát và xử lý ở phía server. `doOnError` ở ví dụ trên giúp ghi log; trong ứng dụng thực tế, có thể bổ sung retry có giới hạn, lưu lỗi vào kho riêng hoặc chuyển sự kiện không xử lý được sang dead-letter queue tùy yêu cầu.
+The server method returns `Mono<Void>` because no business result is sent back to the client. Write failures must be observed and handled on the server side. `doOnError` in the example above logs the error; in a production application, you can add bounded retries, save failures to a separate store, or route unprocessable events to a dead-letter queue depending on requirements.
 
-Route `telemetry.sample` là metadata định tuyến. Payload chứa dữ liệu đo. Nếu ứng dụng có nhiều loại telemetry, có thể dùng route riêng hoặc một schema sự kiện có trường `type` và `schemaVersion`; hai phía cần thống nhất hợp đồng dữ liệu.
+The route `telemetry.sample` is routing metadata. The payload contains the measurement data. If the application has multiple telemetry types, you can use separate routes or an event schema with `type` and `schemaVersion` fields; both sides must agree on the data contract.
 
-### 2.2. Gửi theo lô để giảm overhead
+### 2.2. Sending in Batches to Reduce Overhead
 
-Với thiết bị phát dữ liệu liên tục, gửi từng mẫu có thể tạo nhiều frame và tương tác nhỏ. Nếu nghiệp vụ cho phép xử lý theo lô, client có thể gom một số mẫu hoặc gom theo khoảng thời gian rồi gửi một payload:
+For devices emitting data continuously, sending each sample individually can generate many small frames and interactions. If the business allows batch processing, the client can collect a number of samples or buffer over a time window and send a single payload:
 
 ```java
 public record TelemetryBatch(List<TelemetrySample> samples) {}
@@ -98,22 +98,22 @@ Mono<Void> publishBatches = samples
     .then();
 ```
 
-Trong ví dụ, mỗi batch chứa tối đa 100 mẫu hoặc được phát khi hết 500 ms. `flatMap(..., 4)` giới hạn số lần gửi đồng thời ở mức 4. Nếu thứ tự batch phải được giữ, dùng `concatMap` để gửi tuần tự. Kích thước batch và mức đồng thời cần được chọn theo giới hạn payload, băng thông và khả năng xử lý của server.
+In this example, each batch holds up to 100 samples or is emitted after 500 ms. `flatMap(..., 4)` limits concurrent sends to 4. If batch ordering must be preserved, use `concatMap` to send sequentially. Batch size and concurrency should be chosen based on payload limits, bandwidth, and server processing capacity.
 
-Gom lô làm giảm overhead nhưng tăng độ trễ của mẫu đầu tiên trong batch. Với cảnh báo cần phát ngay, không nên chờ gom đủ batch; có thể dùng route riêng cho cảnh báo hoặc gửi ngay khi phát sinh.
+Batching reduces overhead but increases latency for the first sample in a batch. For alerts that must be delivered immediately, do not wait for a batch to fill; use a dedicated alert route or send immediately upon occurrence.
 
-## 3. Phát thông báo không cần phản hồi
+## 3. Emitting Notifications Without a Response
 
-Một dịch vụ có thể phát thông báo khi có sự kiện xảy ra mà không cần requester nhận kết quả xử lý ngay. Ví dụ:
+A service can emit a notification when an event occurs without needing the requester to receive an immediate processing result. Examples:
 
-- Phát sự kiện người dùng đang nhập (typing indicator) trong phòng chat.
-- Thông báo một thiết bị vừa online hoặc offline để các thành phần khác cập nhật trạng thái tạm thời.
-- Phát tín hiệu làm mới dữ liệu hoặc cập nhật dashboard.
-- Gửi một sự kiện vào pipeline xử lý thông báo, khi bên phát không cần biết trạng thái gửi tới người nhận cuối cùng.
+- Emitting a typing indicator event in a chat room.
+- Notifying that a device just came online or went offline so other components update ephemeral state.
+- Emitting a signal to refresh data or update a dashboard.
+- Sending an event into a notification pipeline when the sender does not need to know the delivery status to the end recipient.
 
-Các sự kiện dạng typing hoặc presence thường có giá trị trong một khoảng thời gian ngắn. Nếu một tín hiệu bị mất, tín hiệu tiếp theo hoặc cơ chế hết hạn trạng thái có thể sửa lại giao diện. Fire-and-Forget phù hợp vì requester không cần chờ server trả một kết quả cho từng tín hiệu.
+Events like typing or presence are typically valid for a short period. If a signal is lost, the next signal or a state expiration mechanism can correct the UI. Fire-and-Forget fits because the requester does not need to wait for the server to return a result for every signal.
 
-Ví dụ client phát sự kiện thông báo:
+Example of a client emitting a notification event:
 
 ```java
 public record NotificationEvent(
@@ -131,7 +131,7 @@ Mono<Void> publishNotification(NotificationEvent event) {
 }
 ```
 
-Server nhận sự kiện và chuyển cho dịch vụ thông báo:
+The server receives the event and passes it to the notification service:
 
 ```java
 @MessageMapping("notifications.publish")
@@ -140,88 +140,88 @@ public Mono<Void> publish(NotificationEvent event) {
 }
 ```
 
-Tên `accept` trong ví dụ chỉ thể hiện việc server nhận trách nhiệm xử lý nội bộ theo hợp đồng của ứng dụng. Fire-and-Forget không đảm bảo `notificationService` đã lưu sự kiện hoặc thông báo đã được gửi tới thiết bị người nhận.
+The name `accept` in the example only reflects the server taking internal processing responsibility under the application's contract. Fire-and-Forget does not guarantee that `notificationService` persisted the event or that the notification was delivered to the recipient's device.
 
-### 3.1. Phân biệt phát sự kiện với xác nhận đã gửi thông báo
+### 3.1. Distinguishing Event Emission from Notification Delivery Confirmation
 
-Một hệ thống thông báo có nhiều giai đoạn: nhận yêu cầu, tạo thông báo, đưa vào hàng đợi, gửi tới nhà cung cấp push, chuyển tới thiết bị và được người dùng nhìn thấy. Fire-and-Forget chỉ biểu thị rằng requester gửi payload mà không yêu cầu response trong tương tác RSocket đó.
+A notification system has multiple stages: receiving the request, constructing the notification, enqueueing it, sending it to a push provider, delivering it to the device, and the user seeing it. Fire-and-Forget only signifies that the requester sent a payload without requesting a response in that RSocket interaction.
 
-Nếu nghiệp vụ chỉ cần phát tín hiệu để một thành phần khác tự xử lý, Fire-and-Forget có thể đủ. Nếu cần biết thông báo đã được lưu, đã được nhà cung cấp chấp nhận hoặc đã tới thiết bị, cần một trạng thái có thể truy vấn, Request-Response hoặc receipt được gửi qua một tương tác riêng. Không được diễn giải việc `send()` hoàn tất thành xác nhận người nhận đã xem thông báo.
+If the business only needs to emit a signal for another component to process independently, Fire-and-Forget may suffice. If you need to know whether the notification was saved, accepted by the provider, or reached the device, you need a queryable state, Request-Response, or a receipt sent over a separate interaction. Never interpret `send()` completion as confirmation that the recipient viewed the notification.
 
-## 4. Khi nào nên dùng và khi nào nên chọn mô hình khác?
+## 4. When to Use Fire-and-Forget vs. Another Model?
 
-Fire-and-Forget nên được chọn dựa trên yêu cầu về phản hồi và độ tin cậy của dữ liệu:
+Fire-and-Forget should be chosen based on response requirements and data reliability needs:
 
-| Nhu cầu | Fire-and-Forget có phù hợp? | Lý do |
+| Need | Is Fire-and-Forget suitable? | Reason |
 |---|---|---|
-| Gửi metric hoặc mẫu telemetry định kỳ, có thể mất một vài mẫu | Có | Bên gửi không cần kết quả xử lý cho từng mẫu. |
-| Phát typing indicator hoặc trạng thái tạm thời | Có | Sự kiện có thời hạn ngắn và có thể được cập nhật lại. |
-| Gửi tín hiệu làm mới dashboard | Có | Client chỉ cần phát tín hiệu; trạng thái mới có thể được tải qua luồng khác. |
-| Tạo giao dịch thanh toán và cần biết kết quả | Không | Cần phản hồi nghiệp vụ và xử lý lỗi rõ ràng. |
-| Gửi lệnh điều khiển thiết bị quan trọng, cần xác nhận đã thực thi | Không | Cần xác nhận từ thiết bị hoặc truy vấn trạng thái. |
-| Gửi thông báo cần chứng minh đã lưu bền vững | Không nên dùng riêng FNF | Cần lưu trữ/queue bền vững và cơ chế truy vấn hoặc receipt. |
+| Sending periodic metrics or telemetry samples where losing a few is acceptable | Yes | The sender does not need a processing result per sample. |
+| Emitting typing indicators or ephemeral state | Yes | Events are short-lived and can be refreshed. |
+| Sending dashboard refresh signals | Yes | The client only needs to emit a signal; updated state can be loaded via another stream. |
+| Creating a payment transaction and needing the result | No | Requires a business response and explicit error handling. |
+| Sending critical device control commands requiring execution confirmation | No | Requires confirmation from the device or state querying. |
+| Sending notifications requiring proof of durable storage | Should not use FNF alone | Requires durable storage/queue and a query or receipt mechanism. |
 
-Nếu cần một kết quả duy nhất, dùng Request-Response. Nếu cần nhận nhiều cập nhật sau một yêu cầu đăng ký, dùng Request-Stream. Nếu hai phía cùng gửi dữ liệu liên tục, dùng Request-Channel. Fire-and-Forget dành cho một payload một chiều mà requester không cần response payload.
+If a single result is needed, use Request-Response. If multiple updates are needed after a subscription request, use Request-Stream. If both sides send data continuously, use Request-Channel. Fire-and-Forget is for a one-way payload where the requester needs no response payload.
 
-## 5. Độ tin cậy: mất dữ liệu, retry và chống trùng
+## 5. Reliability: Data Loss, Retries, and Deduplication
 
-Fire-and-Forget không cung cấp xác nhận nghiệp vụ. Khi kết nối bị ngắt đúng lúc gửi, client có thể không biết server đã nhận payload hay chưa. Có hai khả năng: payload chưa tới server, hoặc server đã nhận và xử lý nhưng client chưa có cách xác nhận điều đó.
+Fire-and-Forget does not provide business confirmation. When the connection drops right around send time, the client may not know whether the server received the payload. There are two possibilities: the payload never reached the server, or the server received and processed it while the client has no way to confirm that.
 
-Vì vậy, không nên tự động retry vô hạn một sự kiện có tác động thay đổi trạng thái. Retry có thể làm một sự kiện được xử lý nhiều lần. Nếu cần retry, hãy thiết kế:
+Therefore, do not automatically retry state-changing events indefinitely. Retrying can cause an event to be processed multiple times. When retries are necessary, design:
 
-- **Event ID:** mỗi sự kiện có định danh duy nhất để server nhận diện lần gửi lặp.
-- **Idempotent handler:** xử lý cùng một event ID nhiều lần vẫn tạo ra một kết quả nghiệp vụ tương đương một lần.
-- **Retry có giới hạn:** có backoff, giới hạn số lần và chính sách loại bỏ hoặc chuyển lỗi.
-- **Durable outbox hoặc message broker:** lưu sự kiện trước khi gửi nếu không được phép mất dữ liệu khi client hoặc mạng gặp sự cố.
-- **Trạng thái có thể truy vấn:** nếu người gửi cần biết kết quả cuối cùng, lưu trạng thái theo event ID và cung cấp API hoặc stream riêng.
+- **Event ID:** each event carries a unique identifier so the server recognizes duplicate sends.
+- **Idempotent handler:** processing the same event ID multiple times produces a business outcome equivalent to processing it once.
+- **Bounded retries:** include backoff, a retry limit, and a drop or error-routing policy.
+- **Durable outbox or message broker:** persist the event before sending if data loss on client or network failure is unacceptable.
+- **Queryable status:** if the sender needs to know the final outcome, store status by event ID and expose a separate API or stream.
 
-Đối với telemetry, có thể chấp nhận mất mẫu, lấy mẫu (sampling), gửi batch hoặc giữ bộ đệm ngắn hạn. Với lệnh quan trọng và thông báo bắt buộc phải giao, cần một cơ chế lưu giữ và xác nhận rõ ràng. Không có lựa chọn retry nào tự biến Fire-and-Forget thành bảo đảm exactly-once.
+For telemetry, you can tolerate sample loss, use sampling, send batches, or maintain a short-term buffer. For critical commands and mandatory notifications, an explicit persistence and confirmation mechanism is required. No retry option turns Fire-and-Forget into an exactly-once guarantee on its own.
 
-## 6. Điều tiết tải và xử lý lỗi
+## 6. Load Regulation and Error Handling
 
-Fire-and-Forget không có response stream và không có demand theo số response để producer dùng làm tín hiệu điều tiết. Transport vẫn có cơ chế buffer và flow control riêng, nhưng chúng không thay thế chính sách giới hạn tốc độ và hàng đợi ở tầng ứng dụng. Vì vậy, producer phải kiểm soát tốc độ tạo và gửi sự kiện. Nếu thiết bị phát nhanh hơn khả năng tiếp nhận, ứng dụng có thể tích lũy payload trong bộ nhớ, làm tăng độ trễ hoặc gây cạn tài nguyên.
+Fire-and-Forget has no response stream and no response-count demand for the producer to use as a throttling signal. The transport still has its own buffers and flow control, but they do not replace application-layer rate limits and queue policies. Therefore, the producer must control the rate of event generation and sending. If a device emits faster than the receiver's ingestion capacity, the application can accumulate payloads in memory, increasing latency or exhausting resources.
 
-Các biện pháp thường dùng:
+Common measures include:
 
-- Gom batch theo kích thước hoặc thời gian khi dữ liệu cho phép.
-- Giới hạn số lần gửi đồng thời; không gọi `subscribe()` không kiểm soát cho từng sự kiện.
-- Dùng hàng đợi có giới hạn và quy định rõ khi đầy: bỏ mẫu cũ, bỏ mẫu mới, giảm tần suất hoặc ghi ra bộ đệm bền vững.
-- Áp dụng rate limit, sampling hoặc aggregation cho telemetry có tần suất cao.
-- Theo dõi số sự kiện tạo ra, số lần gửi hoàn tất ở client, số sự kiện server xử lý, số lỗi và độ sâu hàng đợi.
+- Batching by count or time window when data permits.
+- Limiting concurrent sends; never call `subscribe()` uncontrollably for every event.
+- Using a bounded queue with a clear full-queue policy: drop oldest, drop newest, reduce frequency, or write to a durable buffer.
+- Applying rate limiting, sampling, or aggregation for high-frequency telemetry.
+- Monitoring generated events, client send completions, server-processed events, errors, and queue depth.
 
-`Mono<Void>` từ `send()` vẫn là một publisher reactive ở phía client. Hãy kết hợp nó vào chuỗi reactive để quản lý vòng đời và lỗi gửi; tránh gọi `.subscribe()` thủ công ở sâu trong service vì sẽ tách công việc khỏi luồng điều khiển của caller. Tuy vậy, việc publisher hoàn tất vẫn không xác nhận server đã xử lý payload.
+`Mono<Void>` from `send()` is still a reactive publisher on the client side. Compose it into the reactive chain to manage lifecycle and send errors; avoid calling `.subscribe()` manually deep inside a service, as it detaches work from the caller's control flow. Even so, publisher completion still does not confirm that the server processed the payload.
 
-Lỗi phía server cũng cần một đường quan sát riêng vì requester không nhận response lỗi nghiệp vụ từ Fire-and-Forget. Server nên ghi log có correlation/event ID, đếm lỗi, áp dụng retry có giới hạn nếu phù hợp hoặc chuyển sự kiện lỗi sang dead-letter queue. Không nên bỏ qua exception âm thầm.
+Server-side errors also require a dedicated observability path because the requester does not receive a business error response from Fire-and-Forget. The server should log with a correlation/event ID, count errors, apply bounded retries where appropriate, or route failed events to a dead-letter queue. Never swallow exceptions silently.
 
-## 7. Định tuyến, metadata và bảo mật
+## 7. Routing, Metadata, and Security
 
-Trong Spring RSocket, `.route("telemetry.sample")` hoặc `.route("notifications.publish")` tạo metadata định tuyến để server chọn handler tương ứng. Metadata cũng có thể mang thông tin theo hợp đồng ứng dụng, nhưng không nên đưa bí mật hoặc token vào metadata nếu chưa có cơ chế bảo vệ phù hợp.
+In Spring RSocket, `.route("telemetry.sample")` or `.route("notifications.publish")` creates routing metadata for the server to select the corresponding handler. Metadata can also carry fields defined by the application contract, though secrets or tokens should not be placed in metadata without proper protection.
 
-Một endpoint Fire-and-Forget vẫn cần kiểm soát truy cập:
+A Fire-and-Forget endpoint still requires access control:
 
-- Xác thực peer qua cơ chế bảo mật của kết nối hoặc metadata đã được bảo vệ.
-- Phân quyền theo route và loại sự kiện; client được gửi telemetry không nhất thiết được phát mọi loại notification.
-- Kiểm tra schema, kích thước payload, timestamp và định danh thiết bị trước khi ghi nhận.
-- Giới hạn tốc độ theo client/thiết bị để tránh một producer chiếm tài nguyên.
-- Không tin `deviceId`, `recipientId` hoặc tenant ID chỉ vì chúng xuất hiện trong payload; đối chiếu với danh tính đã xác thực.
+- Authenticate the peer via connection security mechanisms or protected metadata.
+- Authorize by route and event type; a client permitted to send telemetry should not necessarily be allowed to emit all notification types.
+- Validate schema, payload size, timestamp, and device identifier before recording.
+- Rate-limit per client/device to prevent a single producer from monopolizing resources.
+- Do not trust `deviceId`, `recipientId`, or tenant ID simply because they appear in the payload; verify them against the authenticated identity.
 
-Với thông báo, cần xác thực quyền phát cho recipient. Với telemetry, cần kiểm tra thiết bị có thuộc tenant hoặc nhóm được phép gửi dữ liệu hay không.
+For notifications, verify permission to publish to the recipient. For telemetry, verify that the device belongs to a tenant or group allowed to send data.
 
-## 8. Kiểm thử các tình huống thực tế
+## 8. Testing Real-World Scenarios
 
-Các bài kiểm thử nên bao gồm cả đường gửi bình thường và những tình huống requester không thể quan sát kết quả xử lý:
+Tests should cover both normal sending paths and scenarios where the requester cannot observe processing results:
 
-1. Client gửi một `TelemetrySample`; server nhận đúng route, giải mã payload và gọi service lưu dữ liệu.
-2. Client gửi `NotificationEvent`; handler chuyển sự kiện sang dịch vụ thông báo, nhưng không tạo response payload.
-3. Server phát sinh lỗi khi xử lý; xác nhận log/metric hoặc dead-letter ghi nhận được lỗi dù client không nhận response nghiệp vụ.
-4. Ngắt kết nối trước và trong lúc gửi; xác nhận ứng dụng không giả định rằng `send()` hoàn tất đồng nghĩa dữ liệu đã được lưu.
-5. Retry cùng event ID; xác nhận handler idempotent không tạo tác động trùng.
-6. Gửi liên tục với tốc độ cao; xác nhận batch size, concurrency, rate limit và hàng đợi đều có giới hạn.
-7. Gửi payload sai schema, sai route hoặc vượt kích thước; xác nhận server từ chối và ghi nhận phù hợp.
-8. Client không có quyền phát route; xác nhận xác thực/phân quyền ngăn sự kiện đi vào xử lý nghiệp vụ.
+1. Client sends a `TelemetrySample`; the server matches the route, decodes the payload, and invokes the persistence service.
+2. Client sends a `NotificationEvent`; the handler forwards the event to the notification service without producing a response payload.
+3. Server encounters an error during processing; verify logs/metrics or dead-lettering capture the error even though the client receives no business response.
+4. Disconnect before and during sending; verify the application does not assume `send()` completion means data was saved.
+5. Retry with the same event ID; verify the idempotent handler does not produce duplicate side effects.
+6. Continuous high-rate sending; verify batch size, concurrency, rate limits, and queues are all bounded.
+7. Send a payload with an invalid schema, invalid route, or excessive size; verify the server rejects and records it appropriately.
+8. Client lacks permission to publish to the route; verify authentication/authorization prevents the event from reaching business processing.
 
-Nên kiểm thử qua cả TCP và WebSocket nếu sản phẩm hỗ trợ cả hai transport, vì các lỗi kết nối và đặc điểm mạng trung gian có thể khác nhau. Kiểm thử tích hợp cần xác nhận server đã xử lý sự kiện bằng cách kiểm tra kho dữ liệu hoặc metric phía server, không dựa riêng vào trạng thái `Mono<Void>` của client.
+Test over both TCP and WebSocket if the product supports both transports, as connection failures and intermediary network characteristics can differ. Integration tests should confirm the server processed the event by inspecting the data store or server-side metrics, not by relying solely on the client's `Mono<Void>` status.
 
-## 9. Kết luận
+## 9. Conclusion
 
-Fire-and-Forget phù hợp để gửi telemetry, metric và thông báo dạng best-effort khi requester không cần phản hồi nghiệp vụ. Dùng `REQUEST_FNF` để phát một payload, định tuyến bằng metadata và xử lý ở server qua handler tương ứng. Vì không có response payload, ứng dụng phải tự thiết kế quan sát lỗi, giới hạn tải, chống trùng và lưu trữ bền vững nếu nghiệp vụ yêu cầu. Khi cần xác nhận kết quả hoặc bảo đảm giao nhận, hãy chọn mô hình và cơ chế xác nhận phù hợp với mức độ quan trọng của dữ liệu.
+Fire-and-Forget is suitable for sending best-effort telemetry, metrics, and notifications when the requester does not need a business reply. Use `REQUEST_FNF` to emit a single payload, route via metadata, and handle it on the server with the corresponding handler. Because there is no response payload, the application must design its own error observability, load limits, deduplication, and durable storage when business requirements demand them. When result confirmation or delivery guarantees are required, choose an interaction model and confirmation mechanism aligned with the criticality of the data.

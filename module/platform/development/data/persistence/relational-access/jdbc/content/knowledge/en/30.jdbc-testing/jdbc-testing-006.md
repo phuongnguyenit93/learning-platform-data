@@ -1,86 +1,86 @@
-# Kiểm thử commit, rollback và savepoint
+# Testing Commit, Rollback, and Savepoints
 
-Trong **JDBC**, gọi `Connection.commit()`, `Connection.rollback()` hay `Connection.rollback(Savepoint)` là thao tác trên **transaction thực của cơ sở dữ liệu**, không chỉ là một lời gọi Java. Một unit test kiểm tra rằng phương thức `commit()` đã được gọi chưa thể chứng minh các dòng SQL đã được lưu bền vững. Muốn kiểm thử đúng, cần chuẩn bị dữ liệu đã commit, thực hiện thay đổi trong transaction được kiểm soát, **kết thúc transaction**, rồi xác nhận trạng thái database bằng một connection khác.
+In **JDBC**, calling `Connection.commit()`, `Connection.rollback()`, or `Connection.rollback(Savepoint)` acts on a **real database transaction**, not merely a Java method call. A unit test verifying that `commit()` was invoked cannot prove SQL changes became durable. To test properly, prepare committed fixture data, execute mutations inside a controlled transaction, **end the transaction**, and verify database state from a separate connection.
 
-Bài học thuộc chương **Kiểm thử JDBC** của module **JDBC**. Chúng ta sẽ dùng `DataSource`, `Connection`, `PreparedStatement`, `ResultSet` và `Savepoint` để thử ba tính chất: **commit lưu đủ dữ liệu**, **rollback hủy toàn bộ thay đổi chưa commit**, và **rollback tới savepoint chỉ hủy phần sau mốc**. Ngoài đường đi thành công, bài học còn bao gồm lỗi SQL, connection pool, transaction do framework quản lý, môi trường CI và những trường hợp commit không chắc chắn.
+This lesson belongs to the **JDBC Testing** chapter of the **JDBC** module. Using `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, and `Savepoint`, we test three properties: **commit persists all changes**, **rollback discards all uncommitted changes**, and **rollback to a savepoint discards only work after the savepoint**. Alongside the happy path, this lesson covers SQL errors, connection pools, framework-managed transactions, CI environments, and indeterminate commit outcomes.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau khi hoàn thành bài, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt test dùng mock với test transaction tích hợp trên database thật.
-2. Tạo fixture và cleanup trong các transaction **độc lập với transaction cần kiểm thử**.
-3. Kiểm tra cả dữ liệu chính và dữ liệu phụ sau `commit()`/`rollback()`.
-4. Sử dụng **connection quan sát mới** để tránh kết luận sai do *read-your-writes*.
-5. Thử `Savepoint` và chứng minh transaction ngoài vẫn quyết định commit.
-6. Dùng `DatabaseMetaData.supportsSavepoints()` để biết khả năng được driver công bố.
-7. Kiểm tra đường đi có `SQLException`, constraint violation và rollback lỗi.
-8. Tránh các bẫy `autoCommit`, DDL implicit commit và `@Transactional` bao quanh test.
-9. Thiết kế test lặp lại được trong CI mà không tác động dữ liệu của test khác.
-10. Phân loại các lỗi timeout, deadlock, serialization và **commit outcome bất định**.
+1. Distinguish mock-based tests from real-database transaction integration tests.
+2. Create fixtures and run cleanup in transactions **independent of the transaction under test**.
+3. Verify both primary and secondary tables after `commit()`/`rollback()`.
+4. Use a **fresh observer connection** to avoid false conclusions caused by *read-your-writes*.
+5. Test `Savepoint` and prove the outer transaction still controls final commit.
+6. Check `DatabaseMetaData.supportsSavepoints()` to determine driver-advertised capability.
+7. Test paths involving `SQLException`, constraint violations, and failing rollbacks.
+8. Avoid pitfalls with `autoCommit`, implicit DDL commits, and test-wrapping `@Transactional`.
+9. Design CI-repeatable tests that never interfere with other tests' rows.
+10. Classify timeouts, deadlocks, serialization failures, and **indeterminate commit outcomes**.
 
-## 2. Hợp đồng giao dịch của JDBC
+## 2. JDBC Transaction Contract
 
-| API | Ý nghĩa | Assertion cần có |
+| API | Meaning | Required Assertion |
 | --- | --- | --- |
-| `setAutoCommit(false)` | Ứng dụng chủ động xác nhận hoặc hủy transaction | Các lệnh DML trong một transaction thực sự |
-| `commit()` | Xác nhận các thay đổi chưa commit | Một connection **khác** đọc được kết quả mới |
-| `rollback()` | Hủy toàn bộ thay đổi chưa commit | Database trở về trạng thái đã commit trước transaction |
-| `setSavepoint()` | Tạo mốc trong transaction hiện hành | Có thể quay lui phần việc sau mốc |
-| `setSavepoint("step")` | Tạo mốc có tên | Savepoint tồn tại, thao tác sau đó được phân biệt rõ |
-| `rollback(savepoint)` | Quay về mốc, không kết thúc transaction ngoài | Dữ liệu trước mốc còn trong transaction, phần sau mốc bị hủy |
-| `releaseSavepoint(savepoint)` | Giải phóng mốc theo driver/DBMS | **Không** commit phần việc trước mốc |
-| `getMetaData().supportsSavepoints()` | Driver công bố khả năng savepoint | Test có chính sách fail hoặc skip phù hợp |
+| `setAutoCommit(false)` | Application explicitly commits or rolls back transactions | DML statements execute within one real transaction |
+| `commit()` | Confirms uncommitted changes | A **different** connection observes the new results |
+| `rollback()` | Discards all uncommitted changes | Database returns to committed state prior to transaction |
+| `setSavepoint()` | Creates a marker inside the current transaction | Work after the marker can be undone |
+| `setSavepoint("step")` | Creates a named marker | Savepoint exists and later steps are clearly delimited |
+| `rollback(savepoint)` | Reverts to marker without ending outer transaction | Work before marker stays in transaction; later work is discarded |
+| `releaseSavepoint(savepoint)` | Releases marker per driver/DBMS | Does **not** commit work before the marker |
+| `getMetaData().supportsSavepoints()` | Driver advertises savepoint capability | Test applies an explicit fail or skip policy |
 
-Một `Savepoint` **không phải giao dịch con có commit độc lập**. Khi gọi `rollback(savepoint)`, transaction hiện tại vẫn mở. Nó còn có thể bị `rollback()` toàn bộ, khi đó cả thay đổi **trước** savepoint cũng biến mất.
+A `Savepoint` **is not an independently committable sub-transaction**. After `rollback(savepoint)`, the current transaction stays open. It can still be rolled back completely, discarding changes made **before** the savepoint as well.
 
 ~~~mermaid
 sequenceDiagram
     participant T as Connection T
     participant DB as Database
     T->>DB: setAutoCommit(false)
-    T->>DB: UPDATE A (bắt buộc)
+    T->>DB: UPDATE A (mandatory)
     T->>DB: setSavepoint("optional")
-    T->>DB: INSERT B (tùy chọn)
+    T->>DB: INSERT B (optional)
     T->>DB: rollback(savepoint)
-    Note over T,DB: B bị hủy; A vẫn chưa commit
+    Note over T,DB: B is discarded; A remains uncommitted
     T->>DB: commit()
-    Note over T,DB: Chỉ A trở thành dữ liệu đã commit
+    Note over T,DB: Only A becomes committed data
 ~~~
 
-### Các kết luận mà test phải phân biệt
+### Conclusions Tests Must Distinguish
 
-- `commit()` **không ném exception** chưa đủ: câu SQL có thể cập nhật **0 dòng** hoặc thao tác không đúng bảng.
-- `rollback()` **được gọi** chưa đủ: DML có thể đã auto-commit trước đó hoặc được thực hiện trên connection khác.
-- Đọc lại từ chính writer **trước commit** chưa đủ: transaction thông thường đọc thấy thay đổi của chính nó.
-- Kiểm tra chỉ một bảng chưa đủ nếu nghiệp vụ phải thay đổi nhiều bảng một cách nguyên tử.
-- Gọi `releaseSavepoint` thành công không có nghĩa phần việc trước mốc đã commit.
+- `commit()` **throwing no exception** is not enough: the SQL might have updated **0 rows** or targeted the wrong table.
+- `rollback()` **being called** is not enough: DML might have auto-committed earlier or executed on another connection.
+- Re-reading from the writer itself **before commit** is not enough: a normal transaction always sees its own writes.
+- Checking only one table is not enough if business logic must update multiple tables atomically.
+- Calling `releaseSavepoint` successfully does not mean prior work has been committed.
 
-## 3. Unit test và integration test bổ sung cho nhau
+## 3. Unit Tests and Integration Tests Complement Each Other
 
-Giả sử một unit test dùng thư viện mock:
+Suppose a unit test uses a mocking library:
 
 ~~~java
-// Pseudocode; không phải ví dụ tự chạy.
+// Pseudocode; not a runnable standalone example.
 verify(connection).setAutoCommit(false);
 verify(connection).commit();
 ~~~
 
-Điều này hữu ích để xác minh **thứ tự gọi API** và **nhánh xử lý exception**, nhưng không chứng minh DBMS đã ghi đúng. Các khác biệt như transaction mode, engine lưu trữ, khóa ngoại, savepoint và cách DBMS phản ứng sau SQL error chỉ được kiểm chứng đáng tin cậy bằng **database thật**.
+This helps verify **API call ordering** and **exception handling branches**, yet does not prove the DBMS persisted anything properly. Differences such as transaction modes, storage engines, foreign keys, savepoints, and how a DBMS behaves after an SQL error can only be verified reliably against a **real database**.
 
-| Loại test | Tốt cho | Không chứng minh được |
+| Test Kind | Good For | What It Cannot Prove |
 | --- | --- | --- |
-| Unit test logic | Quyết định có commit/rollback, lỗi nghiệp vụ | Thay đổi dữ liệu thực sự đã được commit |
-| Mock JDBC | Binding, gọi statement, xử lý exception | Constraint, lock, savepoint của DBMS |
-| Embedded database khác production | Test nhanh mapper và CRUD cơ bản | Mọi ngữ nghĩa transaction của production DBMS |
-| Integration test đúng loại DBMS | DML commit/rollback, savepoint, constraint | Sự cố mạng production nếu không fault-inject |
-| Fault injection | Timeout, network failure, kết quả commit bất định | Mọi quy tắc nghiệp vụ nếu thiếu assertion dữ liệu |
+| Pure logic unit tests | Decisions to commit/roll back, business errors | Real data was actually committed |
+| Mocked JDBC | Parameter binding, statement calls, exception handling | DBMS constraints, locks, savepoints |
+| Embedded DB differing from production | Fast mapper and basic CRUD tests | Full transaction semantics of production DBMS |
+| Integration test on matching DBMS | DML commit/rollback, savepoints, constraints | Production network faults unless fault-injected |
+| Fault injection | Timeouts, network failures, indeterminate commit outcomes | Business rules if data assertions are missing |
 
-Hãy dùng **cùng DBMS/driver** với hệ thống triển khai cho các test transaction quan trọng. Test chạy tốt trên H2 không tự chứng minh PostgreSQL, MySQL InnoDB, SQL Server hay Oracle sẽ có hành vi lỗi SQL giống hệt.
+Use **the same DBMS/driver** as deployment for critical transaction tests. Passing on H2 does not prove PostgreSQL, MySQL InnoDB, SQL Server, or Oracle behave identically on SQL failures.
 
-## 4. Dữ liệu thử và ranh giới transaction
+## 4. Test Data and Transaction Boundaries
 
-Tạo bảng trước khi chạy test bằng migration hoặc setup riêng. SQL minh họa:
+Create tables before tests via migrations or dedicated setup. Illustrative SQL:
 
 ~~~sql
 CREATE TABLE tx_test_account (
@@ -95,42 +95,42 @@ CREATE TABLE tx_test_event (
 );
 ~~~
 
-Mỗi phép thử dùng ID riêng, ví dụ:
+Each test case uses its own IDs, for example:
 
-| Phép thử | `account_id` | `event_id` | Fixture đã commit |
+| Test Case | `account_id` | `event_id` | Committed Fixture |
 | --- | ---: | ---: | --- |
-| Commit | 70001 | 80001 | Balance = 100.00; 0 event |
-| Rollback | 70002 | 80002 | Balance = 100.00; 0 event |
-| Savepoint | 70003 | 80003 | Balance = 100.00; 0 event |
+| Commit | 70001 | 80001 | Balance = 100.00; 0 events |
+| Rollback | 70002 | 80002 | Balance = 100.00; 0 events |
+| Savepoint | 70003 | 80003 | Balance = 100.00; 0 events |
 
-Lớp code ở phần sau **tự seed và cleanup** theo ID. Cấu trúc không dùng ID tự tăng để fixture dễ đoán; trong CI chạy song song hãy phân vùng ID theo test run hoặc dùng schema/database riêng.
+The probe class below **seeds and cleans up** by ID. The design avoids auto-increment IDs so fixtures remain predictable; in parallel CI runs, partition IDs per test run or use dedicated schemas/databases.
 
-**Không tạo bảng bên trong transaction đang test rollback.** Nhiều DBMS thực hiện *implicit commit* với một số lệnh DDL. Nếu trộn `CREATE TABLE` với `UPDATE` rồi `rollback()`, bạn có thể vô tình đo hành vi DDL thay vì tính nguyên tử của DML.
+**Do not create tables inside a transaction testing rollback.** Many DBMSs perform an *implicit commit* on certain DDL statements. Mixing `CREATE TABLE` with `UPDATE` and then `rollback()` may accidentally measure DDL behavior instead of DML atomicity.
 
-### Trình tự kiểm thử chuẩn
+### Standard Test Sequence
 
 ~~~mermaid
 flowchart TD
-    S["SETUP: seed fixture và COMMIT"] --> A["ACT: bắt đầu transaction, chạy DML"]
-    A --> E["END: commit, rollback, hoặc rollback savepoint + commit"]
-    E --> O["OBSERVE: mở connection khác để đọc trạng thái cuối"]
-    O --> V["ASSERT: balance và event count đúng"]
-    V --> C["CLEANUP: xóa fixture và COMMIT riêng"]
+    S["SETUP: seed fixture and COMMIT"] --> A["ACT: start transaction, run DML"]
+    A --> E["END: commit, rollback, or savepoint rollback + commit"]
+    E --> O["OBSERVE: open another connection to read final state"]
+    O --> V["ASSERT: balance and event count match"]
+    V --> C["CLEANUP: delete fixture and COMMIT separately"]
 ~~~
 
-Các lưu ý:
+Important guidelines:
 
-1. **Seed phải được commit** trước khi transaction cần thử bắt đầu.
-2. **Writer phải tắt auto-commit** trước câu DML đầu tiên.
-3. **Observer chạy sau khi writer kết thúc**; không dùng connection writer để kết luận commit.
-4. Assert **đủ các hiệu ứng**, ví dụ balance và số event, không chỉ số dòng từ `executeUpdate()`.
-5. **Cleanup dùng transaction riêng** và chạy kể cả khi assertion thất bại.
-6. Nếu cleanup thất bại, test phải báo lỗi; không âm thầm để fixture rác trong database.
-7. Không chạy các test này trên database production hoặc database dùng chung mà không được phép.
+1. **Seed must be committed** before the transaction under test begins.
+2. **Writer must disable auto-commit** before the first DML statement.
+3. **Observer runs after writer finishes**; never use the writer connection to prove commit.
+4. Assert **all effects**—such as balance and event count—not just `executeUpdate()` row counts.
+5. **Cleanup uses a separate transaction** and runs even when assertions fail.
+6. If cleanup fails, the test must fail; never silently leave orphan fixtures in the database.
+7. Never run these tests against production or unauthorized shared databases.
 
-## 5. Ví dụ Java đầy đủ: bộ kiểm chứng transaction dùng DataSource
+## 5. Complete Java Example: Transaction Verification Probe Using DataSource
 
-Đây là lớp Java 8+ dùng **JDBC thuần**, không phụ thuộc JUnit. Nó có ba phương thức `verifyCommit`, `verifyRollback` và `verifySavepoint`. Mỗi phương thức sẽ ném `AssertionError` nếu trạng thái cuối không đúng. `DataSource` phải được cung cấp từ hạ tầng test trỏ vào database đã tạo hai bảng ở phần 4.
+This Java 8+ class uses **plain JDBC**, with no JUnit dependency. It provides three methods: `verifyCommit`, `verifyRollback`, and `verifySavepoint`. Each throws `AssertionError` if the final state is wrong. `DataSource` must come from test infrastructure pointing to a database that already has the two tables from Section 4.
 
 ~~~java
 import java.math.BigDecimal;
@@ -210,7 +210,7 @@ public final class TransactionProbe {
             ps.setLong(1, id);
             ps.setBigDecimal(2, balance);
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("Fixture INSERT không thành công");
+                throw new SQLException("Fixture INSERT failed");
             }
         }
     }
@@ -224,7 +224,7 @@ public final class TransactionProbe {
             ps.setBigDecimal(1, balance);
             ps.setLong(2, id);
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("UPDATE không tác động đúng 1 dòng");
+                throw new SQLException("UPDATE did not affect exactly 1 row");
             }
         }
     }
@@ -239,7 +239,7 @@ public final class TransactionProbe {
             ps.setLong(2, accountId);
             ps.setString(3, note);
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("Event INSERT không thành công");
+                throw new SQLException("Event INSERT failed");
             }
         }
     }
@@ -251,11 +251,11 @@ public final class TransactionProbe {
             ps.setLong(1, accountId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    throw new SQLException("Không có fixture account");
+                    throw new SQLException("Missing fixture account");
                 }
                 BigDecimal value = rs.getBigDecimal("balance");
                 if (value == null) {
-                    throw new SQLException("balance là NULL");
+                    throw new SQLException("balance is NULL");
                 }
                 return value;
             }
@@ -270,7 +270,7 @@ public final class TransactionProbe {
             ps.setLong(1, accountId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    throw new SQLException("Không có kết quả COUNT");
+                    throw new SQLException("No COUNT result");
                 }
                 return rs.getInt(1);
             }
@@ -313,8 +313,8 @@ public final class TransactionProbe {
     private void assertFinalState(
             long accountId, String balance, int events)
             throws SQLException {
-        // Không dùng writer: quan sát sau transaction
-        // bằng một connection khác của DataSource.
+        // Never reuse writer: observe post-transaction state
+        // via another connection from DataSource.
         try (Connection observer = dataSource.getConnection()) {
             requireMoney(balance, readBalance(observer, accountId));
             requireEvents(events, countEvents(observer, accountId));
@@ -336,7 +336,7 @@ public final class TransactionProbe {
                     throw failure;
                 }
             }
-            // Cả hai câu SQL phải được commit.
+            // Both SQL changes must be committed.
             assertFinalState(accountId, "135.00", 1);
         } finally {
             cleanup(accountId);
@@ -358,7 +358,7 @@ public final class TransactionProbe {
                     throw failure;
                 }
             }
-            // Không có thay đổi chưa commit nào tồn tại.
+            // No uncommitted changes may remain.
             assertFinalState(accountId, "100.00", 0);
         } finally {
             cleanup(accountId);
@@ -373,30 +373,30 @@ public final class TransactionProbe {
                 DatabaseMetaData meta = writer.getMetaData();
                 if (!meta.supportsSavepoints()) {
                     throw new SQLFeatureNotSupportedException(
-                            "Driver/DBMS không hỗ trợ savepoint");
+                            "Driver/DBMS does not support savepoints");
                 }
 
                 writer.setAutoCommit(false);
                 try {
-                    // Bước bắt buộc nằm TRƯỚC savepoint.
+                    // Mandatory step BEFORE savepoint.
                     updateBalance(writer, accountId, amount("120.00"));
 
                     Savepoint point =
                             writer.setSavepoint("optional_stage");
 
-                    // Hai thao tác tùy chọn nằm SAU savepoint.
+                    // Two optional operations AFTER savepoint.
                     insertEvent(writer, eventId, accountId, "optional");
                     updateBalance(writer, accountId, amount("999.00"));
 
                     writer.rollback(point);
 
-                    // Kiểm chứng trạng thái trong transaction.
+                    // Verify state inside transaction.
                     requireMoney("120.00",
                             readBalance(writer, accountId));
                     requireEvents(0,
                             countEvents(writer, accountId));
 
-                    // Lúc này phần bắt buộc mới được commit.
+                    // Now commit the mandatory part.
                     writer.commit();
                 } catch (SQLException | RuntimeException failure) {
                     rollbackBestEffort(writer, failure);
@@ -404,7 +404,7 @@ public final class TransactionProbe {
                 }
             }
 
-            // Connection độc lập xác nhận kết quả bền vững.
+            // Independent connection confirms durable outcome.
             assertFinalState(accountId, "120.00", 0);
         } finally {
             cleanup(accountId);
@@ -413,28 +413,28 @@ public final class TransactionProbe {
 }
 ~~~
 
-### Vì sao bộ kiểm chứng này có giá trị?
+### Why Is This Verification Probe Valuable?
 
-**Test commit**: Sau `UPDATE balance=135.00` và `INSERT event` trong cùng transaction, `commit()` phải làm cả hai thay đổi xuất hiện với connection observer. Chỉ update được balance nhưng không có event thì test thất bại.
+**Commit test:** After `UPDATE balance=135.00` and `INSERT event` in the same transaction, `commit()` must make both changes visible to the observer connection. Updating only balance without the event fails the test.
 
-**Test rollback**: Writer cũng cập nhật hai bảng, nhưng gọi `rollback()`. Connection mới vẫn phải thấy balance `100.00` và không có event mới. Điều này phân biệt rollback thực với việc chỉ trả về từ một method Java.
+**Rollback test:** The writer also updates both tables, then calls `rollback()`. A fresh connection must still observe balance `100.00` and zero new events. This distinguishes real rollback from merely returning early from a Java method.
 
-**Test savepoint**: Phần bắt buộc đặt balance `120.00` trước mốc. Phần tùy chọn thêm event và đổi balance thành `999.00` sau mốc. `rollback(point)` trả balance về `120.00` và xóa event tùy chọn trong transaction, rồi `commit()` làm **chỉ phần trước mốc** xuất hiện ở connection mới.
+**Savepoint test:** The mandatory part sets balance to `120.00` before the savepoint. The optional part inserts an event and sets balance to `999.00` after the savepoint. `rollback(point)` restores balance to `120.00` and discards the optional event inside the transaction, and `commit()` makes **only the pre-savepoint work** visible on a new connection.
 
-**Dọn dẹp**: `seed` và `cleanup` dùng transaction tách biệt, mỗi lần commit rõ ràng; `cleanup` chạy qua `finally`. Các ID test phải duy nhất, và test không nên chạy đồng thời với công việc khác sử dụng cùng ID.
+**Cleanup:** `seed` and `cleanup` run in separate explicitly committed transactions; `cleanup` runs via `finally`. Test IDs must be unique, and tests must not run concurrently against the same IDs.
 
-**Tài nguyên**: `Connection`, `PreparedStatement`, `ResultSet` được đóng bằng `try-with-resources`. Nếu SQL lỗi, helper `rollbackBestEffort` giữ lỗi rollback thành *suppressed exception* thay vì che lỗi chính. Trong môi trường test lớn, còn nên bảo toàn lỗi assertion nếu cleanup ở `finally` bị lỗi (xem mục 12).
+**Resources:** `Connection`, `PreparedStatement`, and `ResultSet` are closed via `try-with-resources`. On SQL failures, `rollbackBestEffort` retains any rollback failure as a *suppressed exception* rather than masking the primary failure. In larger test suites, also preserve assertion errors if cleanup in `finally` fails (see Section 12).
 
-## 6. Dùng bộ kiểm chứng trong JUnit 5
+## 6. Using the Verification Probe in JUnit 5
 
-Ví dụ test suite:
+Example test suite:
 
 ~~~java
 import org.junit.jupiter.api.Test;
 
 final class JdbcTransactionIT {
-    // TestDatabase là hạ tầng dự án tự cung cấp;
-    // không phải lớp có sẵn trong JDK/JUnit.
+    // TestDatabase is project-supplied test infrastructure;
+    // not a built-in JDK/JUnit class.
     private final TransactionProbe probe =
             new TransactionProbe(TestDatabase.dataSource());
 
@@ -455,71 +455,71 @@ final class JdbcTransactionIT {
 }
 ~~~
 
-Cần chuẩn bị `TestDatabase.dataSource()` trỏ đến **database test** bằng cấu hình dự án, tạo bảng qua migration trước khi chạy và bảo đảm đủ connection. Đây là điểm nối được cố ý để người học lựa chọn H2, PostgreSQL test container hoặc database test thật; JDK không có một `DataSource` cụ thể tự kết nối tới mọi DBMS.
+`TestDatabase.dataSource()` must be configured to target a **test database** via project config, with tables created by migrations before execution and sufficient connections available. This hook is intentionally left for learners to pick H2, a PostgreSQL test container, or a real test database; the JDK does not ship a universal `DataSource` connecting to every DBMS.
 
-Nếu ứng dụng **bắt buộc** hỗ trợ savepoint, trường hợp `supportsSavepoints()==false` nên làm test **fail**. Nếu savepoint là tính năng tùy chọn và có fallback nghiệp vụ hợp lệ, test có thể dùng `Assumptions.assumeTrue(...)` của JUnit để skip cùng lý do rõ ràng. **Không skip một test bắt buộc chỉ để CI xanh.**
+If the application **requires** savepoint support, `supportsSavepoints()==false` should **fail** the test. If savepoints are optional with a valid business fallback, tests can use JUnit's `Assumptions.assumeTrue(...)` to skip with a clear reason. **Never skip a required test just to keep CI green.**
 
-## 7. Đọc bằng connection mới quan trọng thế nào?
+## 7. Why Reading via a Fresh Connection Matters
 
-Hãy xem một test sai:
+Consider a flawed test:
 
 ~~~java
 connection.setAutoCommit(false);
 updateBalance(connection, id, new BigDecimal("200.00"));
 
 BigDecimal actual = readBalance(connection, id);
-// actual == 200.00 không chứng minh COMMIT!
+// actual == 200.00 does NOT prove COMMIT!
 ~~~
 
-Trong transaction, một session thường nhìn thấy bản ghi do chính nó cập nhật. Để xác minh commit:
+Inside a transaction, a session normally sees records it updated itself. To verify commit:
 
 ~~~text
-Transaction writer:
+Writer transaction:
   BEGIN
   UPDATE balance = 200.00
   COMMIT
   CLOSE
 
-Connection observer mới:
+Fresh observer connection:
   SELECT balance
   ASSERT balance == 200.00
 ~~~
 
-Tương tự, để xác minh rollback:
+Similarly, to verify rollback:
 
 ~~~text
 Seed:
   INSERT balance = 100.00
   COMMIT
 
-Transaction writer:
+Writer transaction:
   BEGIN
   UPDATE balance = 200.00
   ROLLBACK
   CLOSE
 
-Connection observer mới:
+Fresh observer connection:
   SELECT balance
   ASSERT balance == 100.00
 ~~~
 
-Nếu muốn quan sát **trước commit** ở một session khác, đó còn là phép thử về isolation/locking. Khi dùng `READ_COMMITTED`, observer có thể thấy giá trị cũ hoặc bị chặn nếu writer giữ khóa; tùy DBMS. Không biến test commit cơ bản thành test treo vì đợi observer trước khi writer được phép kết thúc.
+Observing **before commit** in another session tests isolation/locking. Under `READ_COMMITTED`, the observer may see the old value or block if the writer holds locks, depending on the DBMS. Never turn a basic commit test into a hanging test by waiting on an observer before allowing the writer to finish.
 
-Trên DBMS dùng snapshot, observer đã mở transaction từ trước có thể vẫn thấy phiên bản cũ **sau khi writer commit**. Vì vậy hãy tạo connection/transaction observer mới **sau** bước commit/rollback khi chỉ cần kiểm chứng trạng thái cuối.
+On snapshot-based DBMSs, an observer whose transaction started earlier may still see old versions **after the writer commits**. Always open a fresh observer connection/transaction **after** commit/rollback when merely checking final state.
 
-## 8. Kiểm thử lỗi SQL và rollback toàn bộ
+## 8. Testing SQL Errors and Full Transaction Rollback
 
-Đường đi thành công chưa đủ. Trong hệ thống thực, service có thể cập nhật bảng A rồi câu `INSERT` vào bảng B thất bại vì trùng khóa, thiếu foreign key, sai kiểu dữ liệu hoặc lỗi DBMS. Nếu code nuốt lỗi và vẫn commit, dữ liệu có thể bị cập nhật **một phần**.
+Happy paths are not enough. In production, a service may update table A and then fail on an `INSERT` into table B due to duplicate keys, missing foreign keys, type errors, or DBMS failures. If code swallows the error and still commits, data gets **partially updated**.
 
-Kịch bản đề xuất:
+Recommended scenario:
 
-1. Seed account balance `100.00` và event có ID `81001`; **commit fixture**.
-2. Writer tắt auto-commit, cập nhật account balance `150.00`.
-3. Writer cố insert một event khác với cùng ID `81001`, gây **vi phạm primary key**.
-4. Xác nhận câu insert ném `SQLException`, xử lý `rollback()` toàn transaction.
-5. Connection mới xác nhận balance vẫn `100.00` và event ban đầu vẫn tồn tại, không có event ngoài dự kiến.
+1. Seed account balance `100.00` and event ID `81001`; **commit fixture**.
+2. Writer disables auto-commit, updates account balance to `150.00`.
+3. Writer tries to insert another event with the same ID `81001`, causing a **primary key violation**.
+4. Verify the insert throws `SQLException` and perform a full `rollback()`.
+5. Fresh connection verifies balance is still `100.00`, the original event remains, and no extra event exists.
 
-Minh họa xử lý lỗi trong test:
+Illustrating error handling in a test:
 
 ~~~java
 try (Connection writer = dataSource.getConnection()) {
@@ -528,51 +528,51 @@ try (Connection writer = dataSource.getConnection()) {
     try {
         updateBalance(writer, accountId, new BigDecimal("150.00"));
 
-        // duplicateEventId đã được INSERT và COMMIT từ setup.
+        // duplicateEventId was already INSERTed and COMMITted in setup.
         insertEvent(writer, duplicateEventId, accountId, "duplicate");
 
-        throw new AssertionError("Lẽ ra INSERT phải thất bại");
+        throw new AssertionError("INSERT should have failed");
 
     } catch (SQLException expectedConstraintError) {
         writer.rollback();
     }
 }
 
-// Sau khi đóng writer, mở observer mới kiểm tra trạng thái.
+// After closing writer, open a fresh observer to verify state.
 ~~~
 
-Các helper `updateBalance` và `insertEvent` được minh họa trong lớp `TransactionProbe`; `duplicateEventId` phải là khóa **đã tồn tại** trong fixture. Nếu không, phép insert có thể thành công và test không tạo được lỗi mong đợi. Để kiểm tra SQLState chính xác, đối chiếu driver/DBMS; không assert nguyên văn lỗi tiếng Anh vì driver/version khác nhau.
+The `updateBalance` and `insertEvent` helpers are shown in `TransactionProbe`; `duplicateEventId` must be a key **already present** in the fixture. Otherwise the insert might succeed and fail to trigger the expected error. To assert exact SQLState values, verify against your driver/DBMS; never assert verbatim English messages across different drivers and versions.
 
-**Quan trọng:** Nếu một `SQLException` xảy ra, transaction có thể không còn ở trạng thái có thể tiếp tục. PostgreSQL, ví dụ, đánh dấu transaction failed sau nhiều lỗi SQL cho tới khi rollback hoặc rollback tới savepoint thích hợp. Khi nghiệp vụ không có chính sách phục hồi một phần, hãy rollback **toàn bộ transaction**.
+**Important:** Once an `SQLException` occurs, the transaction may no longer be able to continue. PostgreSQL, for example, marks a transaction as failed after most SQL errors until rolled back or rolled back to a suitable savepoint. Without a partial-recovery policy, roll back **the entire transaction**.
 
-### Đừng che lỗi rollback
+### Do Not Hide Rollback Failures
 
 ~~~java
 try {
     connection.rollback();
 } catch (SQLException ignored) {
-    // Sai: không biết rollback thật sự có thành công không.
+    // Wrong: impossible to know whether rollback actually succeeded.
 }
 ~~~
 
-Trong test, rollback lỗi phải được báo. Trong code ứng dụng, có thể gắn `rollbackError` vào exception chính qua `addSuppressed`, đánh dấu connection không còn đáng tin cậy và để pool/driver xử lý, không tiếp tục dùng cùng connection cho nghiệp vụ mới.
+In tests, rollback failures must be reported. In application code, attach `rollbackError` to the primary exception via `addSuppressed`, mark the connection untrustworthy for the pool/driver to handle, and never reuse that connection for new work.
 
-## 9. Kiểm thử lỗi SQL sau savepoint
+## 9. Testing SQL Errors After a Savepoint
 
-Một phép thử `rollback(savepoint)` khi không có lỗi (mục 5) giúp xác nhận API cơ bản. Nhưng một test quan trọng hơn là **quay lui khi câu SQL tùy chọn thực sự thất bại**.
+Testing `rollback(savepoint)` without an error (Section 5) verifies basic API mechanics. A more critical test is **rolling back when the optional SQL actually fails**.
 
-Giả sử event có ID `81002` đã được commit trong setup:
+Suppose event ID `81002` was already committed in setup:
 
 ~~~text
 BEGIN
-UPDATE account SET balance = 120.00       -- phần bắt buộc
+UPDATE account SET balance = 120.00       -- mandatory part
 SAVEPOINT optional
-INSERT event id = 81002                   -- trùng khóa, SQLException
-ROLLBACK TO SAVEPOINT optional            -- phục hồi transaction
-COMMIT                                    -- giữ lại balance = 120.00
+INSERT event id = 81002                   -- duplicate key, SQLException
+ROLLBACK TO SAVEPOINT optional            -- recover transaction
+COMMIT                                    -- persist balance = 120.00
 ~~~
 
-Mẫu JDBC:
+JDBC pattern:
 
 ~~~java
 try (Connection writer = dataSource.getConnection()) {
@@ -585,9 +585,9 @@ try (Connection writer = dataSource.getConnection()) {
         try {
             insertEvent(writer, existingEventId, accountId, "duplicate");
 
-            throw new AssertionError("Kỳ vọng unique constraint lỗi");
+            throw new AssertionError("Expected unique constraint failure");
         } catch (SQLException expectedUniqueViolation) {
-            // Phải rollback về mốc trước khi thử commit phần A.
+            // Must roll back to the savepoint before committing part A.
             writer.rollback(optional);
         }
 
@@ -604,28 +604,28 @@ try (Connection writer = dataSource.getConnection()) {
 }
 ~~~
 
-Đây là **mẫu trong test harness** đã tạo và commit fixture `existingEventId`, không phải một test tự chạy nếu thiếu setup và assertion. Sau khi writer kết thúc, connection observer phải thấy balance `120.00`, còn event trùng khóa không có thêm bản ghi mới.
+This is a **pattern inside a test harness** that already created and committed `existingEventId`, not a standalone test without setup and assertions. After writer finishes, an observer connection must see balance `120.00` and no extra event record.
 
-Không bắt mọi exception rồi rollback tới mốc một cách vô điều kiện. Lỗi mất connection, deadlock hoặc serialization failure có thể khiến **toàn bộ transaction** không thể tiếp tục. Test từng loại lỗi trên DBMS thực tế và xây dựng chính sách rollback/retry phù hợp.
+Never catch every exception and unconditionally roll back to a savepoint. Lost connections, deadlocks, or serialization failures can render the **entire transaction** unrecoverable. Test each failure class against the real DBMS and design appropriate rollback/retry policies.
 
-### Bài test bổ sung: rollback toàn bộ sau rollback savepoint
+### Follow-Up Test: Full Rollback After Savepoint Rollback
 
 ~~~text
 Seed balance = 100.00, COMMIT
 BEGIN
 UPDATE balance = 120.00
 SAVEPOINT s
-INSERT event tùy chọn
+INSERT optional event
 ROLLBACK TO s
-ROLLBACK toàn transaction
-Observer mới: balance = 100.00 và không có event
+ROLLBACK entire transaction
+New observer: balance = 100.00 and zero events
 ~~~
 
-Test này chứng minh `rollback(savepoint)` **không commit** phần trước mốc. Kết quả cuối hoàn toàn do `commit()` hoặc `rollback()` của transaction ngoài quyết định.
+This test proves `rollback(savepoint)` **does not commit** work prior to the marker. The final outcome is still decided solely by the outer transaction's `commit()` or `rollback()`.
 
-## 10. Những bẫy auto-commit
+## 10. Auto-Commit Pitfalls
 
-### Quên tắt auto-commit
+### Forgetting to Disable Auto-Commit
 
 ~~~java
 try (Connection c = dataSource.getConnection()) {
@@ -634,77 +634,77 @@ try (Connection c = dataSource.getConnection()) {
 }
 ~~~
 
-Nếu connection ở `autoCommit=true`, câu `UPDATE` có thể đã được commit, nên `rollback()` sau đó **không hoàn tác** được. Test phải chủ động đặt `setAutoCommit(false)` trước DML đầu tiên; không phụ thuộc trạng thái mặc định của pool.
+If the connection has `autoCommit=true`, the `UPDATE` may already have committed, so `rollback()` afterward **cannot undo it**. Tests must explicitly call `setAutoCommit(false)` before the first DML statement; never depend on a pool's default setting.
 
-### Bật lại auto-commit khi transaction vẫn mở
+### Re-Enabling Auto-Commit While a Transaction Is Active
 
 ~~~java
 c.setAutoCommit(false);
 updateBalance(c, id, new BigDecimal("200.00"));
 
-c.setAutoCommit(true); // Có thể COMMIT transaction hiện tại.
-c.rollback();          // Không phải biện pháp khôi phục.
+c.setAutoCommit(true); // May COMMIT the active transaction.
+c.rollback();          // Not a recovery mechanism.
 ~~~
 
-Theo JDBC, thay đổi auto-commit từ `false` sang `true` trong lúc transaction đang hoạt động sẽ commit transaction đó. Không sử dụng `setAutoCommit(true)` như thao tác cleanup **trước khi** kết thúc transaction. Khi dùng connection pool, để tầng sở hữu connection/pool quản lý việc reset trạng thái theo hợp đồng.
+Per JDBC, switching auto-commit from `false` to `true` while a transaction is active commits that transaction. Never call `setAutoCommit(true)` as cleanup **before** finishing the transaction. When using a connection pool, let the connection/pool owner manage state resets according to its contract.
 
-### Thay isolation giữa transaction
+### Changing Isolation Mid-Transaction
 
-Một số driver/DBMS không cho đổi transaction isolation khi transaction đã bắt đầu, hoặc có hành vi khác nhau. Nếu test cần isolation nhất định, hãy đặt trước câu SQL mở transaction. Đối với commit/rollback cơ bản, chọn cấu hình rõ nhưng tránh đưa isolation khác biệt DBMS vào assertion không liên quan.
+Some drivers/DBMSs prohibit changing transaction isolation once a transaction has started, or behave inconsistently. If a test requires a specific isolation level, configure it before executing the SQL that starts the transaction. For basic commit/rollback tests, set a clear configuration without pulling unrelated DBMS isolation quirks into assertions.
 
-### Đóng connection rồi mặc định rollback
+### Closing a Connection and Assuming Rollback
 
-`Connection.close()` không thay thế việc gọi rollback có chủ đích. Hành vi khi đóng connection còn transaction đang mở có thể phụ thuộc driver/pool; trong test, luôn gọi `commit()` hoặc `rollback()` rồi mới đóng.
+`Connection.close()` does not replace an explicit rollback. Closing a connection with an open transaction behaves differently across drivers and pools; in tests, always call `commit()` or `rollback()` before closing.
 
-## 11. DDL, connection pool và framework transaction
+## 11. DDL, Connection Pools, and Framework Transactions
 
-### DDL implicit commit
+### Implicit DDL Commits
 
-SQL `CREATE TABLE`, `ALTER TABLE`, `TRUNCATE` có thể làm commit ngầm tùy DBMS, dù connection đang có `autoCommit=false`. Không dùng DDL để chứng minh chung cho rollback của DML. Tạo schema **trước test**, test transaction chỉ thao tác `INSERT`, `UPDATE` và `DELETE`.
+SQL `CREATE TABLE`, `ALTER TABLE`, and `TRUNCATE` can commit implicitly depending on the DBMS, even when `autoCommit=false`. Never use DDL as general proof of DML rollback. Create schemas **before tests**, and keep transaction tests strictly to `INSERT`, `UPDATE`, and `DELETE`.
 
-### Connection pool
+### Connection Pools
 
-Mỗi lần `dataSource.getConnection()` thường mượn một logical connection từ pool. Sau network timeout hoặc lỗi nghiêm trọng, pool phải loại bỏ connection vật lý không còn hợp lệ. Khi test giả lập lỗi, tránh sử dụng lại connection đã hỏng chỉ vì vẫn giữ reference Java.
+Each `dataSource.getConnection()` usually borrows a logical connection from a pool. After network timeouts or severe errors, the pool must discard broken physical connections. When simulating errors, avoid reusing a broken connection merely because Java still holds a reference.
 
-Một test với `Pool size = 1` có thể bị chặn khi cố mượn observer trong lúc writer vẫn đang giữ connection. Trong các phép kiểm chứng cơ bản của mục 5, writer được **đóng trước** khi observer mượn connection. Khi kiểm thử hai transaction thực sự đồng thời, pool phải đủ ít nhất hai connection.
+A test with `Pool size = 1` will block if it tries to borrow an observer while the writer still holds a connection. In the basic probes in Section 5, the writer is **closed before** the observer borrows a connection. When testing two truly concurrent transactions, size the pool to at least two connections.
 
-### `@Transactional` và test rollback tự động
+### `@Transactional` and Automatic Test Rollback
 
-Một số framework test tự động mở một transaction quanh phương thức `@Test` rồi rollback khi test kết thúc. Điều này tiện để dọn dữ liệu, nhưng **có thể tạo dương tính giả khi muốn kiểm chứng commit thật của service**.
+Some test frameworks automatically open a transaction around each `@Test` method and roll it back when the test finishes. While handy for fixture cleanup, **it can produce false positives when testing real service commits**.
 
 ~~~java
-// Minh họa nguy cơ khi dùng framework:
+// Illustrating the risk when using a framework:
 @Transactional
 @Test
 void savesSuccessfully() {
     service.save(...);
-    assertNotNull(repository.find(...)); // Có thể ở cùng transaction!
+    assertNotNull(repository.find(...)); // May be in the same transaction!
 }
 ~~~
 
-Nếu service chỉ **tham gia transaction do test sở hữu**, assertion thấy thay đổi chưa commit và test vẫn pass, dù transaction service chưa thực sự được commit như trong production.
+If the service merely **joins the test-owned transaction**, the assertion sees uncommitted writes and passes even if the service never actually commits as required in production.
 
-Để kiểm chứng commit:
+To verify commit behavior:
 
-- Xác định ai sở hữu transaction: service, framework test hay JDBC connection.
-- Đảm bảo transaction cần kiểm thử **kết thúc thật**.
-- Quan sát từ connection/transaction **độc lập** sau bước kết thúc đó.
-- Không phụ thuộc rollback tự động của test để dọn fixture nếu đang thử commit.
-- Hiểu khác biệt giữa transaction propagation `REQUIRED`, `REQUIRES_NEW` và `NESTED` của framework; savepoint không đồng nghĩa transaction con độc lập.
+- Identify who owns the transaction: service, test framework, or JDBC connection.
+- Ensure the transaction under test **genuinely finishes**.
+- Observe from an **independent** connection/transaction afterward.
+- Do not rely on automatic test rollback for fixture cleanup when verifying real commits.
+- Understand differences among framework propagation modes (`REQUIRED`, `REQUIRES_NEW`, `NESTED`); a savepoint is not an independent sub-transaction.
 
-## 12. Dọn dẹp fixture mà không che lỗi gốc
+## 12. Cleaning Up Fixtures Without Masking Original Failures
 
-Trong `TransactionProbe`, `cleanup(accountId)` nằm ở `finally` để luôn chạy. Đó là cách đơn giản, nhưng nếu cleanup ném `SQLException` sau khi một assertion đã thất bại, exception cleanup có thể **che mất assertion gốc**.
+In `TransactionProbe`, `cleanup(accountId)` sits in `finally` so it always runs. That is simple, yet if cleanup throws `SQLException` after an assertion already failed, the cleanup exception can **hide the original assertion**.
 
-Trong test framework lớn, có thể:
+In larger test frameworks, you can:
 
-- Dùng fixture manager quản lý setup/teardown.
-- Lưu lỗi đầu tiên và thêm cleanup exception làm *suppressed exception*.
-- Cô lập schema/database theo test run để xóa dữ liệu an toàn.
-- Ghi rõ thông tin fixture cần điều tra mà không log dữ liệu nhạy cảm.
-- Không tự chạy lệnh dọn sạch toàn bộ schema trong một test song song với các test khác.
+- Use a fixture manager to coordinate setup and teardown.
+- Save the primary failure and attach cleanup exceptions as *suppressed exceptions*.
+- Isolate schemas/databases per test run for safe teardown.
+- Log fixture identifiers needed for investigation without exposing sensitive data.
+- Never wipe an entire shared schema from one test running in parallel with others.
 
-Ví dụ nguyên tắc bảo toàn exception:
+Example pattern preserving the original exception:
 
 ~~~java
 Throwable primary = null;
@@ -726,11 +726,11 @@ try {
 }
 ~~~
 
-Khối này là **mẫu cấu trúc** cho test harness có `runAssertions`/`cleanupFixture` tự định nghĩa. Với checked exceptions, chữ ký phương thức phải khai báo phù hợp hoặc framework test phải bao gói lại. Mục tiêu là giữ **lỗi gốc** để kết quả CI không trở nên khó chẩn đoán.
+This block is a **structural template** for a test harness defining `runAssertions`/`cleanupFixture`. For checked exceptions, declare appropriate `throws` signatures or wrap them in your harness. The goal is preserving **the root failure** so CI reports stay easy to diagnose.
 
-## 13. Kiểm thử song song và visibility giữa hai transaction
+## 13. Parallel Execution and Visibility Between Two Transactions
 
-Commit/rollback/savepoint cơ bản **không bắt buộc** có hai thread; chỉ cần writer kết thúc rồi observer mới đọc. Khi muốn kiểm tra visibility **trước khi writer commit**, hãy dùng hai connection **mở đồng thời** và thiết kế điều phối.
+Basic commit/rollback/savepoint tests **do not require** two threads; the writer finishes before the observer reads. When testing visibility **before the writer commits**, use two **concurrently open** connections with explicit coordination.
 
 ~~~mermaid
 sequenceDiagram
@@ -738,63 +738,63 @@ sequenceDiagram
     participant B as Connection B
     A->>A: setAutoCommit(false)
     A->>A: UPDATE balance = 180.00
-    B->>B: SELECT balance (trước commit)
-    Note over B: Thường thấy giá trị cũ hoặc bị chặn theo DBMS
+    B->>B: SELECT balance (before commit)
+    Note over B: Usually sees old value or blocks per DBMS
     A->>A: COMMIT
-    B->>B: Transaction mới / SELECT balance
-    Note over B: Kiểm tra giá trị đã commit
+    B->>B: New transaction / SELECT balance
+    Note over B: Verify committed value
 ~~~
 
-Khi cần đúng lịch interleaving, dùng `CountDownLatch`/`CyclicBarrier` và timeout. Không dùng `Thread.sleep(1000)` như một điều kiện kiểm chứng vì timing phụ thuộc tải máy CI. Nếu B bị block bởi lock mà test chỉ có một thread đang chờ B hoàn tất trước khi cho A commit, test có thể **treo**.
+When enforcing specific interleavings, use `CountDownLatch`/`CyclicBarrier` and timeouts. Never rely on `Thread.sleep(1000)` as verification logic, since timing varies under CI load. If B blocks on a lock while a single-threaded test waits for B to finish before letting A commit, the test will **deadlock itself**.
 
-Đồng thời, nếu observer dùng isolation snapshot và transaction B đã mở từ trước, nó có thể tiếp tục thấy giá trị cũ dù A đã commit. Khi mục tiêu chỉ là khẳng định commit, **observer transaction mới** là lựa chọn dễ hiểu và ổn định hơn.
+Also, if the observer uses snapshot isolation and transaction B started earlier, B may continue seeing the old value even after A commits. When the goal is purely confirming a commit, a **fresh observer transaction** is clearer and far more stable.
 
-## 14. Khác biệt DBMS và các lỗi không thể phục hồi cục bộ
+## 14. DBMS Differences and Unrecoverable Transaction Errors
 
-| DBMS | Lưu ý cần đưa vào test plan |
+| DBMS | Notes for Your Test Plan |
 | --- | --- |
-| **PostgreSQL** | Hỗ trợ savepoint. Nhiều SQL error làm transaction rơi vào trạng thái failed cho tới khi rollback hoặc rollback đến savepoint phù hợp; việc catch exception một mình không phục hồi transaction. |
-| **MySQL InnoDB** | Hỗ trợ transaction/savepoint trên bảng InnoDB. Bảng dùng engine không hỗ trợ transaction có thể khiến rollback không đạt kỳ vọng; nhiều DDL gây implicit commit. |
-| **SQL Server** | Hỗ trợ save transaction; trạng thái giao dịch sau lỗi có thể phụ thuộc loại lỗi và cấu hình như `XACT_ABORT`. Không phải transaction nào sau lỗi cũng còn commit được. |
-| **Oracle Database** | Hỗ trợ savepoint; nhiều thao tác DDL implicit commit. Kiểm tra lỗi constraint và transaction theo driver thực tế. |
-| **SQLite** | Hỗ trợ savepoint nhưng cơ chế khóa và transaction khác DBMS client/server, nhất là khi nhiều connection ghi đồng thời. |
+| **PostgreSQL** | Supports savepoints. Most SQL errors put the transaction into a failed state until rolled back or rolled back to a valid savepoint; catching the exception alone does not recover the transaction. |
+| **MySQL InnoDB** | Supports transactions/savepoints on InnoDB tables. Non-transactional storage engines prevent expected rollbacks; many DDL statements trigger implicit commits. |
+| **SQL Server** | Supports save transactions; post-error transaction state depends on error severity and settings such as `XACT_ABORT`. Not every failed transaction remains committable. |
+| **Oracle Database** | Supports savepoints; many DDL statements commit implicitly. Verify constraint errors and transactions against the real driver. |
+| **SQLite** | Supports savepoints, yet locking and transaction mechanics differ from client/server DBMSs, especially with multiple concurrent writers. |
 
-Một số tình huống cần **rollback toàn bộ**, không cố cứu bằng savepoint:
+Certain failures require a **full rollback**, never local recovery via savepoint:
 
-- Deadlock khiến DBMS hủy transaction.
-- Serialization failure yêu cầu chạy lại toàn bộ logic trên một transaction mới.
-- Mất kết nối/network timeout khiến transaction không còn dùng được.
-- Transaction rơi vào trạng thái không thể commit theo quy tắc DBMS.
-- Tác động bên ngoài DB như gửi email/HTTP đã diễn ra, savepoint không thể hoàn tác chúng.
+- Deadlocks where the DBMS aborts the transaction.
+- Serialization failures requiring re-running all logic in a new transaction.
+- Lost connections or network timeouts rendering the transaction unusable.
+- Transactions marked uncommittable by DBMS rules.
+- External side effects (such as sent emails or HTTP calls) that savepoints cannot undo.
 
-**SQLState** và mã lỗi vendor giúp phân loại. Ví dụ SQLState `40001` thường dùng cho serialization failure; nhiều DBMS có mã riêng cho deadlock. Không bắt nguyên văn thông báo tiếng Anh rồi mặc định giống nhau trên mọi phiên bản driver.
+**SQLState** and vendor error codes help classify failures. For instance, SQLState `40001` commonly indicates serialization failure, and DBMSs define dedicated deadlock codes. Never match exact English error strings expecting consistency across driver versions.
 
-### Commit outcome bất định
+### Indeterminate Commit Outcomes
 
-Nếu Java gửi `COMMIT` và mất kết nối trước khi nhận phản hồi, **database có thể đã commit**. `SQLException` không tự chứng minh transaction đã rollback. Với nghiệp vụ ghi quan trọng, dùng idempotency key, unique constraint và tra cứu trạng thái qua connection mới khi hệ thống hồi phục. Không retry mù cùng một thao tác có tác dụng phụ.
+If Java sends `COMMIT` and loses the connection before receiving the response, **the database may already have committed**. An `SQLException` does not prove the transaction rolled back. For critical writes, use idempotency keys, unique constraints, and state reconciliation over a new connection once connectivity returns. Never blindly retry a mutating operation.
 
-## 15. Ma trận kịch bản kiểm thử nên có
+## 15. Recommended Test Scenario Matrix
 
-| Kịch bản | Thao tác | Oracle kiểm thử (trạng thái cuối) |
+| Scenario | Operations | Test Oracle (Final State) |
 | --- | --- | --- |
-| Commit 1 UPDATE | Tắt auto-commit, update, commit | Connection mới thấy balance mới |
-| Commit nhiều bảng | Update account + insert event, commit | Cả hai tồn tại |
-| Rollback toàn bộ | Update + insert rồi rollback | Balance gốc, không có event mới |
-| Rollback sau constraint violation | Update rồi insert trùng khóa, rollback | Không có partial commit |
-| Savepoint thành công | A, savepoint, B, rollback mốc, commit | A tồn tại, B bị hủy |
-| Savepoint sau SQL error | A, savepoint, B lỗi, rollback mốc, commit | A tồn tại nếu DBMS hỗ trợ phục hồi transaction |
-| Rollback toàn bộ sau rollback mốc | A, savepoint, B, rollback mốc, rollback toàn bộ | Cả A và B bị hủy |
-| `releaseSavepoint` | Tạo mốc, release, không commit | Release không tự lưu dữ liệu |
-| Auto-commit bật nhầm | Update với `autoCommit=true` rồi rollback | Test phát hiện update đã commit |
-| Schema/DDL xen kẽ | DDL trong transaction test | Kiểm tra implicit commit DBMS; không dùng làm oracle DML |
-| Observer cùng writer | Đọc lại trước commit | Không chấp nhận làm bằng chứng commit |
-| Nhiều test đồng thời | Mỗi test dùng ID riêng | Không can thiệp fixture của test khác |
-| Rollback exception | Tạo tình huống cleanup/rollback lỗi | Bảo toàn lỗi gốc, không dùng lại connection hỏng |
-| Commit timeout/network failure | Mất phản hồi khi commit | Đánh dấu kết quả chưa chắc chắn, có đối soát |
+| Commit 1 UPDATE | Disable auto-commit, update, commit | Fresh connection sees new balance |
+| Multi-table commit | Update account + insert event, commit | Both exist |
+| Full rollback | Update + insert then roll back | Original balance, no new event |
+| Rollback after constraint violation | Update then duplicate-key insert, roll back | No partial commit |
+| Successful savepoint | A, savepoint, B, rollback to marker, commit | A exists, B discarded |
+| Savepoint after SQL error | A, savepoint, B fails, rollback to marker, commit | A exists if DBMS supports transaction recovery |
+| Full rollback after savepoint rollback | A, savepoint, B, rollback to marker, full rollback | Both A and B discarded |
+| `releaseSavepoint` | Create marker, release, do not commit | Release does not auto-save data |
+| Auto-commit accidentally enabled | Update with `autoCommit=true`, then roll back | Test detects update already committed |
+| Interleaved schema/DDL | DDL inside transaction test | Verify DBMS implicit commit; do not use as DML oracle |
+| Same-connection observer | Read back before commit | Rejected as proof of commit |
+| Concurrent tests | Unique IDs per test | No fixture interference across tests |
+| Rollback exception | Simulate cleanup/rollback failure | Original failure preserved; broken connection not reused |
+| Commit timeout/network failure | Drop response during commit | Outcome marked uncertain; reconciled |
 
-## 16. Bài tập tự luyện
+## 16. Self-Practice Exercises
 
-### Bài 1 — Tìm lỗ hổng trong test
+### Exercise 1 — Spot the Test Flaw
 
 ~~~java
 connection.setAutoCommit(false);
@@ -803,17 +803,17 @@ BigDecimal value = readBalance(connection, id);
 assertEquals(0, new BigDecimal("500.00").compareTo(value));
 ~~~
 
-**Hỏi:** Test này chứng minh commit thành công chưa? Vì sao?
+**Question:** Does this test prove the commit succeeded? Why or why not?
 
-**Gợi ý:** Chưa; cùng transaction tự thấy thay đổi chưa commit. Phải commit thành công, kết thúc transaction và đọc bằng connection khác.
+**Hint:** No; the same transaction sees its own uncommitted changes. You must commit successfully, end the transaction, and read from a different connection.
 
-### Bài 2 — Rollback hai bảng
+### Exercise 2 — Two-Table Rollback
 
-Fixture có balance `100.00` và 0 event. Writer đổi balance thành `150.00` và thêm event, rồi `rollback()`. Cần ít nhất những assertion nào?
+The fixture starts with balance `100.00` and 0 events. The writer updates balance to `150.00` and inserts an event, then calls `rollback()`. What minimum assertions are needed?
 
-**Gợi ý:** Connection mới đọc balance bằng `BigDecimal` so sánh số và đếm event. Kết quả `100.00` và 0.
+**Hint:** A fresh connection reads balance with numeric `BigDecimal` comparison and counts events. Expected: `100.00` and 0.
 
-### Bài 3 — Savepoint thành công
+### Exercise 3 — Successful Savepoint
 
 ~~~text
 BEGIN
@@ -825,56 +825,56 @@ ROLLBACK TO optional
 COMMIT
 ~~~
 
-**Hỏi:** Balance cuối và số event là bao nhiêu?
+**Question:** What are the final balance and event count?
 
-**Gợi ý:** `120` và 0. Phần trước mốc được commit bởi transaction ngoài.
+**Hint:** `120` and 0. Work before the marker was committed by the outer transaction.
 
-### Bài 4 — Savepoint rồi rollback toàn bộ
+### Exercise 4 — Savepoint Followed by Full Rollback
 
-Giữ lịch trên nhưng thay `COMMIT` cuối bằng `ROLLBACK` toàn bộ. Balance cuối là bao nhiêu nếu fixture ban đầu đã commit `100`?
+Keep the schedule above, replacing the final `COMMIT` with a full `ROLLBACK`. What is the final balance if the initial committed fixture was `100`?
 
-**Gợi ý:** `100`. Rollback mốc không tự commit phần A.
+**Hint:** `100`. Rolling back to a savepoint does not commit part A.
 
-### Bài 5 — SQL error và transaction failed
+### Exercise 5 — SQL Error and Failed Transaction
 
-Trên một DBMS, sau câu `INSERT` trùng khóa, mọi SQL tiếp theo trong transaction đều thất bại dù Java đã catch `SQLException`. Nếu có savepoint trước INSERT, cần làm gì để có thể tiếp tục?
+On a DBMS where a duplicate-key `INSERT` causes every subsequent SQL statement in the transaction to fail even after Java catches `SQLException`, what must happen if a savepoint was placed before the INSERT to allow continuing?
 
-**Gợi ý:** `rollback(savepoint)` nếu DBMS/loại lỗi cho phép phục hồi; nếu không phải rollback toàn bộ. Chỉ catch exception không thay đổi trạng thái DBMS.
+**Hint:** `rollback(savepoint)` if the DBMS/error kind supports recovery; otherwise roll back the whole transaction. Catching the exception alone does not alter DBMS state.
 
-### Bài 6 — Framework test rollback tự động
+### Exercise 6 — Framework Automatic Test Rollback
 
-Một JUnit test chạy trong transaction do framework tạo; service cập nhật và cùng test đọc ra giá trị mới, sau đó framework rollback khi test kết thúc. Vì sao test có thể báo sai về commit?
+A JUnit test runs inside a framework-created transaction; the service updates data, the same test reads the new value, and the framework rolls back at the end. Why can this test report a misleading result about commit?
 
-**Gợi ý:** Test chưa quan sát trạng thái đã commit từ transaction độc lập; nó chỉ đọc dữ liệu chưa commit trong transaction test.
+**Hint:** The test never observed committed state from an independent transaction; it only read uncommitted data inside the test transaction.
 
-### Bài 7 — Lỗi mạng lúc commit
+### Exercise 7 — Network Failure During Commit
 
-`commit()` ném exception do mất mạng. Có thể khẳng định thao tác thanh toán chưa được commit không? Khi cần retry phải thêm gì?
+`commit()` throws a network exception. Can you conclude the payment operation was not committed? What must be added if retrying?
 
-**Gợi ý:** Không. Cần idempotency key, unique constraint và xác minh trạng thái nghiệp vụ qua connection mới/đối soát.
+**Hint:** No. You need an idempotency key, unique constraint, and business-state reconciliation over a fresh connection.
 
-### Bài 8 — Chạy song song
+### Exercise 8 — Parallel Execution
 
-Hai test đều dùng `account_id=70001` và cùng gọi seed/cleanup. Những lỗi chập chờn có thể xảy ra? Làm cách nào giảm chúng?
+Two tests both use `account_id=70001` and both run seed/cleanup. What flaky errors can arise, and how do you eliminate them?
 
-**Gợi ý:** Test A có thể xóa fixture của test B, gây sai balance/COUNT hoặc unique constraint. Dùng ID riêng theo test run hay schema/database riêng.
+**Hint:** Test A may delete test B's fixture, breaking balance/COUNT assertions or triggering unique violations. Use unique IDs per test run or dedicated schemas/databases.
 
-## 17. Checklist trước khi chấp nhận bộ test
+## 17. Checklist Before Accepting the Test Suite
 
-- [ ] Dùng **database test** với đúng DBMS/driver quan trọng, không đụng production.
-- [ ] Schema tạo trước khi kiểm thử transaction; không đưa DDL implicit commit vào oracle DML.
-- [ ] Fixture được **commit trước** khi writer bắt đầu.
-- [ ] Có ID riêng, cleanup rõ và không phụ thuộc thứ tự chạy test.
-- [ ] `setAutoCommit(false)` xảy ra trước câu DML đầu tiên của transaction.
-- [ ] Test commit xác minh **tất cả** hiệu ứng bắt buộc từ connection khác.
-- [ ] Test rollback xác minh trạng thái fixture gốc và không có dữ liệu phụ chưa commit.
-- [ ] Test savepoint xác minh cả trạng thái sau `rollback(savepoint)` và sau `commit()` ngoài.
-- [ ] Đã kiểm tra `supportsSavepoints()`, có chính sách fail/skip rõ.
-- [ ] Có test lỗi SQL thật và hành vi rollback/transaction failed theo DBMS.
-- [ ] Không để `@Transactional` của test làm che commit thật.
-- [ ] Có kiểm soát tài nguyên, rollback khi lỗi và không nuốt cleanup exception.
-- [ ] Có chính sách khi driver connection chết, timeout hoặc commit outcome bất định.
-- [ ] Dữ liệu và thông tin xác thực không bị in vào log kiểm thử ngoài quy định.
-- [ ] Kết quả được xác nhận bằng **assertion dữ liệu**, không chỉ bằng mock API calls.
+- [ ] Uses a **test database** matching your critical DBMS/driver, never production.
+- [ ] Schema created prior to transaction tests; no implicit-commit DDL inside DML oracles.
+- [ ] Fixtures **committed before** the writer starts.
+- [ ] Unique IDs, clean teardown, and zero test-order dependencies.
+- [ ] `setAutoCommit(false)` executes before the first DML statement of the transaction.
+- [ ] Commit tests verify **all** required effects from a separate connection.
+- [ ] Rollback tests confirm original fixture state and zero uncommitted side rows.
+- [ ] Savepoint tests verify state both after `rollback(savepoint)` and after outer `commit()`.
+- [ ] `supportsSavepoints()` checked with a clear fail/skip policy.
+- [ ] Real SQL error tests verify rollback and failed-transaction behavior per DBMS.
+- [ ] Framework `@Transactional` does not mask missing real commits.
+- [ ] Resources controlled, rollback on error, and cleanup exceptions never swallowed.
+- [ ] Policy exists for dead connections, timeouts, and indeterminate commit outcomes.
+- [ ] Sensitive data and credentials excluded from test logs.
+- [ ] Outcomes verified by **data assertions**, not mocked API calls alone.
 
-**Kết luận:** Kiểm thử `commit`, `rollback` và `savepoint` trong JDBC là kiểm chứng **trạng thái của database sau transaction**, không chỉ thứ tự lời gọi Java. Hãy seed fixture đã commit, thực hiện DML trong transaction có ranh giới rõ, kết thúc bằng commit/rollback đúng kịch bản, rồi dùng một **connection mới** để kiểm tra cả dữ liệu chính và dữ liệu phụ. Savepoint chỉ hủy phần công việc sau mốc **bên trong transaction hiện tại**; quyết định commit hoặc rollback toàn bộ vẫn thuộc transaction ngoài. Kết hợp lỗi SQL thực, kiểm thử DBMS mục tiêu và cleanup an toàn để có kết quả đáng tin cậy.
+**Conclusion:** Testing `commit`, `rollback`, and `savepoint` in JDBC means verifying **database state after a transaction ends**, not merely Java call ordering. Seed committed fixtures, run DML inside clearly bounded transactions, finish with commit or rollback per scenario, and open a **fresh connection** to inspect both primary and secondary data. Savepoints discard only post-marker work **inside the current transaction**; final commit or full rollback still belongs to the outer transaction. Combine real SQL failures, target-DBMS testing, and safe cleanup to build dependable test results.

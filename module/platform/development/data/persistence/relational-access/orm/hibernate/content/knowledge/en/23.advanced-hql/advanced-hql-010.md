@@ -1,6 +1,6 @@
-# Phân biệt hàng SQL trùng với thực thể trùng trong kết quả truy vấn HQL
+# Distinguishing Duplicate SQL Rows from Duplicate Entities in HQL Query Results
 
-Khi viết HQL (Hibernate Query Language) hoặc JPQL, ta thường chọn entity bằng một câu truy vấn như sau:
+When writing HQL (Hibernate Query Language) or JPQL, you frequently select entities with a query such as:
 
 ```java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -16,23 +16,23 @@ List<PurchaseOrder> orders = entityManager.createQuery(
 .getResultList();
 ```
 
-Nếu một đơn hàng có ba dòng thỏa điều kiện, **SQL JOIN có thể tạo ba hàng kết quả chứa cùng khóa chính của đơn hàng**. Nhưng ba hàng SQL đó không nhất thiết là **ba entity Java khác nhau**. Trong một persistence context, Hibernate thường duy trì **một managed instance cho mỗi entity type và primary key**.
+If an order has three matching lines, the **SQL `JOIN` can produce three result rows carrying the exact same order primary key**. However, those three SQL rows are not **three distinct Java entities**. Inside a persistence context, Hibernate normally maintains **one managed instance per entity type and primary key**.
 
-Vấn đề còn phức tạp hơn ở bước cuối: một danh sách kết quả HQL có thể chứa **cùng một tham chiếu entity nhiều lần**, hoặc được Hibernate loại trùng ở mức root entity tùy loại truy vấn và phiên bản ORM. Từ Hibernate 6, đặc biệt với **collection `join fetch`**, Hibernate tự loại các bản sao root entity xuất hiện do fetch join trong kết quả Java sau khi đọc các hàng SQL. Điều này **không có nghĩa SQL JOIN thôi nhân hàng**, và cũng **không có nghĩa mọi kiểu projection đều được loại trùng tự động**.
+The picture becomes subtler at the final step: an HQL result list may contain **the same entity reference multiple times**, or Hibernate may deduplicate root entities depending on the query type and ORM version. Starting in Hibernate 6, especially with **collection `join fetch`**, Hibernate automatically removes duplicate root entities arising from fetch joins when assembling the Java result after reading SQL rows. That **does not mean the SQL `JOIN` stops multiplying rows**, nor does it mean **every projection type is automatically deduplicated**.
 
-Bài học này tách bạch ba lớp:
+This lesson separates three distinct layers:
 
-1. **Hàng kết quả SQL**: mỗi tổ hợp hàng phù hợp với phép JOIN là một hàng của result set.
-2. **Danh tính entity trong persistence context**: cùng một entity type và ID thường trỏ tới cùng một managed object.
-3. **Số phần tử trong kết quả HQL**: phụ thuộc select clause, fetch join, `distinct`, projection và hành vi phiên bản Hibernate.
+1. **SQL result rows**: every matching row combination produced by a `JOIN` is a row in the SQL result set.
+2. **Entity identity in the persistence context**: the same entity type and ID normally resolve to the exact same managed object.
+3. **Element count in the HQL result list**: depends on the `select` clause, fetch joins, `distinct`, projections, and Hibernate version behavior.
 
-Hiểu đúng ba lớp giúp tránh các lỗi về `JOIN FETCH`, `DISTINCT`, phân trang, đếm bản ghi, collection bags, DTO projection và hiệu năng.
+Understanding these three layers prevents bugs around `JOIN FETCH`, `DISTINCT`, pagination, counting, collection bags, DTO projections, and performance.
 
 ---
 
-## 1. Một ví dụ dữ liệu: hai đơn hàng, bốn dòng hàng
+## 1. A Concrete Data Example: Two Orders, Four Order Lines
 
-Giả sử có hai bảng:
+Consider two tables:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -48,7 +48,7 @@ CREATE TABLE order_lines (
 );
 ```
 
-Dữ liệu mẫu:
+Sample data:
 
 **purchase_orders**
 
@@ -66,7 +66,7 @@ Dữ liệu mẫu:
 | 103 | 10 | C | 1 |
 | 201 | 20 | D | 4 |
 
-Quan hệ: một `PurchaseOrder` có nhiều `OrderLine`.
+Relationship: one `PurchaseOrder` has many `OrderLine`s.
 
 ```mermaid
 erDiagram
@@ -83,7 +83,7 @@ erDiagram
     }
 ```
 
-Bây giờ thực hiện:
+Now execute:
 
 ```sql
 SELECT
@@ -96,28 +96,28 @@ JOIN order_lines l ON l.order_id = o.id
 ORDER BY o.id, l.id;
 ```
 
-Kết quả SQL:
+SQL result:
 
-| Hàng SQL | order_id | order_code | line_id | sku |
+| SQL row | order_id | order_code | line_id | sku |
 |---:|---:|---|---:|---|
 | 1 | 10 | PO-10 | 101 | A |
 | 2 | 10 | PO-10 | 102 | B |
 | 3 | 10 | PO-10 | 103 | C |
 | 4 | 20 | PO-20 | 201 | D |
 
-Ở đây:
+Here:
 
-- **4 hàng SQL** vì có 4 cặp order–line phù hợp.
-- **2 khóa chính order khác nhau**: 10 và 20.
-- **4 khóa chính line khác nhau**: 101, 102, 103, 201.
+- **4 SQL rows** because there are 4 matching order–line pairs.
+- **2 distinct order primary keys**: 10 and 20.
+- **4 distinct line primary keys**: 101, 102, 103, 201.
 
-Ba hàng đầu cùng chứa `order_id = 10`, nhưng **không phải ba bản ghi order trùng nhau trong bảng `purchase_orders`**. Chúng là ba tổ hợp JOIN khác nhau.
+The first three rows all contain `order_id = 10`, yet they are **not three duplicate order records in `purchase_orders`**. They are three distinct `JOIN` combinations.
 
-Đây chính là sự khác biệt cơ bản: **trùng giá trị các cột của root entity trong result set không đồng nghĩa database có nhiều bản ghi root trùng ID**.
+This is the fundamental distinction: **repeated root-entity column values in a result set do not mean the database contains duplicate root rows with the same ID**.
 
-## 2. Vì sao JOIN làm lặp cột của entity cha?
+## 2. Why Does `JOIN` Repeat Parent Entity Columns?
 
-Một JOIN nối các hàng theo điều kiện quan hệ. Với quan hệ one-to-many, mỗi hàng con phù hợp tạo thêm một tổ hợp với cùng hàng cha.
+A `JOIN` pairs rows matching a relationship condition. In a one-to-many relationship, every matching child row creates an additional combination with the same parent row.
 
 ```mermaid
 flowchart LR
@@ -131,19 +131,19 @@ flowchart LR
     L201 --> R4["SQL row 4: O20 + L201"]
 ```
 
-Một quy tắc gần đúng với `INNER JOIN` một quan hệ one-to-many:
+An approximate rule for `INNER JOIN` on a one-to-many relationship:
 
 \[
-\text{số hàng JOIN}
+\text{number of JOIN rows}
 =
-\sum_{\text{mỗi parent}} \text{số child khớp điều kiện}
+\sum_{\text{each parent}} \text{matching children}
 \]
 
-Nếu một parent không có child khớp, `INNER JOIN` có thể loại parent đó khỏi kết quả. Với `LEFT JOIN`, parent không có child vẫn có thể tạo một hàng SQL với các cột child `NULL`.
+If a parent has no matching children, `INNER JOIN` excludes that parent from the result. With `LEFT JOIN`, a childless parent produces one SQL row with `NULL` in the child columns.
 
-### 2.1. JOIN nhiều collection có thể nhân theo tích
+### 2.1. Joining Multiple Collections Multiplies Across a Cartesian Product
 
-Nếu mỗi order có cả `lines` và `payments`:
+If each order has both `lines` and `payments`:
 
 ```sql
 SELECT ...
@@ -152,7 +152,7 @@ LEFT JOIN order_lines l ON l.order_id = o.id
 LEFT JOIN payments p ON p.order_id = o.id;
 ```
 
-Giả sử một order có 3 lines và 2 payments, phép JOIN có thể tạo **3 × 2 = 6 hàng** cho một order.
+Suppose an order has 3 lines and 2 payments; the `JOIN` produces **3 × 2 = 6 rows** for that single order.
 
 ```text
 Order 10
@@ -165,13 +165,13 @@ JOIN combinations:
   (L3, P1), (L3, P2)
 ```
 
-Không có 6 orders trong database. Có 6 tổ hợp hàng của hai association. Tình trạng này thường được gọi là **Cartesian product expansion** hoặc sự nhân hàng do join nhiều collection.
+There are not 6 orders in the database—there are 6 row combinations of the two associations. This phenomenon is commonly called **Cartesian product expansion** or row multiplication from multi-collection joins.
 
-Đây là lý do giảm số câu SQL bằng cách JOIN tất cả association đôi khi làm hệ thống **chậm hơn**, dù chỉ còn một query.
+This explains why reducing SQL count by `JOIN`ing every association at once can make a system **slower**, even though only one query executes.
 
-## 3. Entity identity trong Hibernate không phải số hàng SQL
+## 3. Entity Identity in Hibernate Is Not the SQL Row Count
 
-Trong cùng một persistence context, Hibernate quản lý entity theo khóa danh tính gồm entity type và identifier. Nếu các hàng SQL cùng trỏ tới `PurchaseOrder` với ID 10, Hibernate thường dùng cùng **managed instance** đại diện cho order 10.
+Within the same persistence context, Hibernate tracks entities by an identity key composed of entity type and identifier. When multiple SQL rows point to `PurchaseOrder` ID 10, Hibernate normally reuses the same **managed instance** representing order 10.
 
 ```java
 PurchaseOrder a =
@@ -180,18 +180,18 @@ PurchaseOrder a =
 PurchaseOrder b =
     entityManager.find(PurchaseOrder.class, 10L);
 
-System.out.println(a == b); // true trong cùng persistence context
+System.out.println(a == b); // true in the same persistence context
 ```
 
-Một query join trả nhiều hàng có cùng `o.id` có thể dùng lại đúng instance `a` trong quá trình materialize các hàng. Điều này giúp:
+A join query returning multiple rows with the same `o.id` can reuse that exact instance `a` while materializing rows. This enables Hibernate to:
 
-- Duy trì một bản trạng thái managed nhất quán cho mỗi entity identity.
-- Dirty checking không phải theo dõi nhiều object managed cạnh tranh cùng ID trong một context.
-- Quan hệ Java có thể trỏ tới cùng object thay vì nhân bản entity tùy số hàng JOIN.
+- Maintain one consistent managed state per entity identity.
+- Avoid tracking competing managed instances for the same ID during dirty checking.
+- Link Java object references to the same instance rather than duplicating entities per `JOIN` row.
 
-### 3.1. Cùng entity instance có thể xuất hiện nhiều vị trí trong List
+### 3.1. The Same Entity Instance Can Appear Multiple Times in a `List`
 
-Danh sách Java có thể chứa cùng reference nhiều lần:
+A Java `List` can hold the same reference at multiple indices:
 
 ```java
 PurchaseOrder order10 = ...;
@@ -208,23 +208,23 @@ System.out.println(rows.size());      // 4
 System.out.println(rows.get(0) == rows.get(1)); // true
 ```
 
-Có **4 phần tử List** nhưng chỉ **2 instance distinct theo tham chiếu**.
+There are **4 `List` elements**, yet only **2 distinct instances by reference**.
 
-HQL entity query có JOIN thông thường (không fetch) có thể cho kết quả tương tự khi nhiều hàng JOIN khớp cùng root, nếu không dùng `DISTINCT` hoặc một hình thức loại trùng phù hợp.
+An HQL entity query with an ordinary (non-fetch) `JOIN` can produce a similar result when multiple `JOIN` rows match the same root without `DISTINCT` or deduplication.
 
-**Danh tính entity** và **số vị trí trong List kết quả** là hai câu hỏi khác nhau.
+**Entity identity** and **number of positions in the result `List`** are two different questions.
 
-### 3.2. So sánh reference, identity và equals/hashCode
+### 3.2. Comparing Reference, Persistence Identity, and `equals`/`hashCode`
 
-Ba kiểu so sánh cần phân biệt:
+Distinguish three kinds of equality:
 
-| Kiểu | Câu hỏi | Ví dụ |
+| Kind | Question | Example |
 |---|---|---|
-| Reference identity | Hai biến có trỏ cùng object không? | `a == b` |
-| Persistence identity | Hai object đại diện cùng entity type + ID không? | `a.getId().equals(b.getId())`, kèm type |
-| Business equality | Domain định nghĩa hai value/entity bằng nhau ra sao? | `a.equals(b)` |
+| Reference identity | Do two variables point to the same object? | `a == b` |
+| Persistence identity | Do two objects represent the same entity type + ID? | `a.getId().equals(b.getId())`, plus type |
+| Business equality | How does the domain define two values/entities as equal? | `a.equals(b)` |
 
-Trong cùng persistence context, cùng managed entity identity thường dẫn đến cùng reference. Nhưng **ở hai persistence context khác nhau**, hai object có cùng type + ID có thể là hai reference khác nhau:
+Within one persistence context, matching managed entity identity generally yields the same Java reference. Yet **across two separate persistence contexts**, two objects with the same type and ID are separate references:
 
 ```java
 // EntityManager A
@@ -233,14 +233,14 @@ PurchaseOrder fromA = emA.find(PurchaseOrder.class, 10L);
 // EntityManager B
 PurchaseOrder fromB = emB.find(PurchaseOrder.class, 10L);
 
-System.out.println(fromA == fromB); // thường false
+System.out.println(fromA == fromB); // usually false
 ```
 
-Đừng dùng `==` trên entities từ nhiều contexts để quyết định chúng đại diện cùng bản ghi hay không. Cũng đừng viết `equals/hashCode` chỉ để làm mất phần tử trùng trong một query mà không hiểu domain và lifecycle của ID sinh sau persist.
+Never use `==` across contexts to test whether two entities represent the same database record. Nor should you implement `equals`/`hashCode` purely to drop duplicates from a query without accounting for domain semantics and post-persist generated IDs.
 
-## 4. HQL JOIN thông thường: chọn root entity nhưng có thể thấy root lặp
+## 4. Ordinary HQL `JOIN`: Selecting Root Entities Can Yield Repeated Roots
 
-Mapping minh họa:
+Illustrative mapping:
 
 ```java
 @Entity
@@ -275,7 +275,7 @@ public class OrderLine {
 }
 ```
 
-Truy vấn:
+Query:
 
 ```java
 List<PurchaseOrder> result =
@@ -291,21 +291,21 @@ List<PurchaseOrder> result =
     ).getResultList();
 ```
 
-Với dữ liệu ví dụ, Hibernate có thể nhận các hàng SQL tương ứng ba line của order 10 và một line của order 20.
+On the sample data, Hibernate receives SQL rows corresponding to three lines for order 10 and one line for order 20.
 
-**JOIN ở đây không có `FETCH`**: nó được dùng để lọc hoặc kết hợp các hàng, không yêu cầu nạp sẵn `o.lines`. Nếu query không loại trùng, kết quả root có thể xuất hiện nhiều lần dù reference tới order 10 là cùng managed object.
+**This `JOIN` has no `FETCH`**: it joins rows for filtering/matching rather than requesting eager loading of `o.lines`. Without deduplication, the root entity can appear multiple times in the result list, even though every reference to order 10 points to the exact same managed object.
 
-Vì vậy, khi người dùng hỏi “sao query trả bốn order mà DB chỉ có hai?”, cần xem:
+So when someone asks, "why did my query return four orders when the DB only has two?", check:
 
-1. Câu query có JOIN one-to-many/many-to-many không?
-2. Query chọn `o` hay chọn nhiều phần tử trong tuple?
-3. Có `DISTINCT` không?
-4. Có `JOIN FETCH` collection không và Hibernate version là gì?
-5. Dữ liệu lặp là **root object trong List** hay **hàng SQL** được log?
+1. Does the query `JOIN` a one-to-many or many-to-many association?
+2. Does the query select `o` or multiple items in a tuple?
+3. Is `DISTINCT` present?
+4. Is there a collection `JOIN FETCH`, and which Hibernate version is running?
+5. Are the duplicates **root objects in the `List`** or **SQL rows** in the log?
 
-## 5. JOIN FETCH: một mục đích khác với JOIN thông thường
+## 5. `JOIN FETCH`: A Different Purpose from Ordinary `JOIN`
 
-`JOIN FETCH` không chỉ nối bảng để lọc. Nó yêu cầu Hibernate tải association trong cùng truy vấn như một phần của fetch plan.
+`JOIN FETCH` does more than join tables for filtering. It instructs Hibernate to load the association in the same query as part of the fetch plan.
 
 ```java
 List<PurchaseOrder> result =
@@ -320,18 +320,18 @@ List<PurchaseOrder> result =
     ).getResultList();
 ```
 
-SQL vẫn có thể trả 4 hàng do các line. Nhưng Hibernate cần dùng các hàng này để:
+SQL still returns 4 rows due to the lines. However, Hibernate uses those rows to:
 
-1. Tạo hoặc tìm managed `PurchaseOrder` tương ứng.
-2. Tạo hoặc tìm `OrderLine`.
-3. Gắn các line vào collection của order theo mapping.
-4. Trả kết quả entity root cho query.
+1. Create or look up the managed `PurchaseOrder`.
+2. Create or look up each `OrderLine`.
+3. Populate the order's `lines` collection per mapping.
+4. Return root entities as the query result.
 
-### 5.1. Hibernate 6 tự loại root entity lặp do JOIN FETCH
+### 5.1. Hibernate 6 Automatically Deduplicates Root Entities from `JOIN FETCH`
 
-Trong Hibernate 6, các **duplicate root entity results phát sinh từ `join fetch`** được Hibernate loại bỏ tự động ở bước xử lý kết quả sau khi đọc các hàng SQL.
+In Hibernate 6, **duplicate root entity results arising from `join fetch`** are automatically eliminated during result assembly after reading SQL rows.
 
-Với hai orders ở ví dụ, query fetch join một collection có thể trả:
+With our two sample orders, a collection fetch-join query returns:
 
 ```text
 SQL result set: 4 rows
@@ -344,13 +344,13 @@ HQL List<PurchaseOrder>: 2 entries
   [Order10, Order20]
 ```
 
-Không cần thêm `distinct` chỉ để yêu cầu Hibernate 6 loại root duplicate do fetch join. Đây là behavior riêng cần đối chiếu với Hibernate version đang dùng; không nên áp dụng nguyên xi cho Hibernate 5 hoặc cho mọi loại HQL projection.
+You no longer need to add `distinct` solely to tell Hibernate 6 to deduplicate fetch-joined roots. Verify this behavior against your running Hibernate version; do not apply it blindly to Hibernate 5 or to all HQL projection types.
 
-**Tự loại kết quả entity trùng không làm database trả ít hàng JOIN hơn.** ORM vẫn có thể phải đọc tất cả các hàng để dựng collection.
+**Automatic entity result deduplication does not reduce the number of SQL `JOIN` rows returned by the database.** The ORM still reads all rows to populate the collection.
 
-### 5.2. Hibernate 5 và ví dụ cũ trên Internet
+### 5.2. Hibernate 5 and Older Online Examples
 
-Ở Hibernate 5 và các phiên bản cũ hơn, nhiều ví dụ dùng:
+In Hibernate 5 and earlier versions, many examples wrote:
 
 ```java
 select distinct o
@@ -358,45 +358,45 @@ from PurchaseOrder o
 left join fetch o.lines
 ```
 
-để bảo đảm root entities không bị lặp trong kết quả. Một số phiên bản có cơ chế hint `passDistinctThrough` để kiểm soát việc đẩy `DISTINCT` xuống SQL trong bối cảnh đó.
+to prevent duplicate root entities in the result list. Some versions offered the `passDistinctThrough` hint to control whether `DISTINCT` was pushed down into SQL in that context.
 
-Với Hibernate 6, kết quả root fetch join đã được loại trùng tự động, `distinct` trong HQL được xử lý/push xuống SQL theo semantics hiện tại và hint cũ không nên được sao chép máy móc. Khi nâng cấp từ Hibernate 5 sang 6, cần cập nhật cách hiểu và đo SQL thực tế, thay vì dùng một mẹo từ bài viết cũ.
+In Hibernate 6, fetch-join root results are deduplicated automatically, `distinct` in HQL is handled/pushed down per modern semantics, and legacy hints should not be copied mechanically. When upgrading from Hibernate 5 to 6, update your mental model and inspect actual SQL instead of carrying over old workarounds.
 
-### 5.3. JOIN FETCH có làm collection chính nó trùng phần tử không?
+### 5.3. Does `JOIN FETCH` Duplicate Elements Inside the Collection Itself?
 
-Cần phân biệt **duplicate root entity trong result List** với **duplicate element trong collection**.
+Distinguish **duplicate root entities in the result `List`** from **duplicate elements inside an association collection**.
 
-Với một association collection, Hibernate dùng metadata collection (List/bag, Set, indexed List, map...) để lắp các phần tử từ hàng SQL. Một query join nhiều collection có thể tạo các tổ hợp lặp khiến việc khôi phục collection trở nên phức tạp.
+For a collection association, Hibernate uses collection metadata (`List`/bag, `Set`, indexed `List`, `Map`, etc.) to assemble elements from SQL rows. Joining multiple collections simultaneously creates repeated combinations that complicate collection reconstruction.
 
-Hibernate có thể từ chối fetch nhiều bag collections cùng lúc bằng `MultipleBagFetchException`. Lỗi này không được chữa bằng việc loại trùng List root sau query: **vấn đề nằm ở cách tái dựng collection từ các tổ hợp hàng**.
+Hibernate rejects fetching multiple bag collections simultaneously with `MultipleBagFetchException`. That error is not solved by deduplicating the outer root `List` afterward: **the issue lies in reconstructing collections from Cartesian row combinations**.
 
-Nếu một bag cho phép phần tử lặp theo mapping, không được mặc định xóa phần tử lặp bằng `Set` chỉ để làm SQL trông gọn hơn. Collection semantics phải phù hợp domain.
+If a bag legitimately allows duplicate elements per mapping, do not convert it to a `Set` merely to make SQL appear cleaner. Collection semantics must fit the domain.
 
-## 6. Ba con số có thể khác nhau trong cùng một query
+## 6. Three Counts That Can Differ in the Same Query
 
-Giả sử:
+Suppose:
 
 ```java
 List<PurchaseOrder> orders = ...;
 ```
 
-Có ba phép đếm độc lập:
+Three independent counts exist:
 
-| Câu hỏi | Ý nghĩa | Kết quả ví dụ |
+| Question | Meaning | Sample value |
 |---|---|---:|
-| SQL trả bao nhiêu hàng? | Số tổ hợp JOIN từ JDBC ResultSet | 4 |
-| Có bao nhiêu order ID khác nhau trong SQL? | Số khóa root entity phân biệt | 2 |
-| `orders.size()` là bao nhiêu? | Số phần tử trong kết quả HQL sau xử lý | Có thể 4 hoặc 2 tùy query/version |
+| How many SQL rows returned? | Number of `JOIN` combinations in the JDBC `ResultSet` | 4 |
+| How many distinct order IDs in SQL? | Number of unique root entity keys | 2 |
+| What is `orders.size()`? | Number of elements in the post-processed HQL result | 4 or 2 depending on query/version |
 
-Nếu HQL chỉ chọn `o` với JOIN thông thường và không có `distinct`, List có thể có 4 phần tử. Nếu Hibernate 6 xử lý root duplicate của collection `join fetch`, List có thể có 2 phần tử. Nếu query là `select o, l`, List có thể có 4 tuple đúng với bốn cặp.
+If HQL selects only `o` with a non-fetch `JOIN` and no `distinct`, the `List` may contain 4 elements. If Hibernate 6 deduplicates roots of a collection `join fetch`, the `List` contains 2 elements. If the query is `select o, l`, the `List` contains 4 tuples matching the four pairs.
 
-Đây là lý do **không thể nhìn duy nhất log “4 rows returned” rồi kết luận code có bốn managed PurchaseOrder khác nhau**.
+Therefore, **never look solely at a log reading "4 rows returned" and conclude the code received four distinct `PurchaseOrder` objects**.
 
-## 7. DISTINCT trong SQL: loại hàng theo toàn bộ biểu thức SELECT
+## 7. `DISTINCT` in SQL: Deduplicating Across the Entire `SELECT` List
 
-SQL `DISTINCT` loại các hàng trùng theo **toàn bộ bộ giá trị được chọn**, không theo “entity cha mà người lập trình muốn xem là duy nhất”.
+SQL `DISTINCT` removes duplicate rows across **all selected expressions**, not by "the parent entity the developer considers unique."
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT DISTINCT
@@ -406,7 +406,7 @@ FROM purchase_orders o
 JOIN order_lines l ON l.order_id = o.id;
 ```
 
-Các hàng sau khi chọn chỉ chứa cột order:
+Selected columns contain only order fields:
 
 ```text
 (10, PO-10)
@@ -415,14 +415,14 @@ Các hàng sau khi chọn chỉ chứa cột order:
 (20, PO-20)
 ```
 
-SQL DISTINCT có thể trả còn:
+SQL `DISTINCT` reduces this to:
 
 ```text
 (10, PO-10)
 (20, PO-20)
 ```
 
-Nhưng nếu chọn cả line ID:
+Yet if you also select the line ID:
 
 ```sql
 SELECT DISTINCT
@@ -433,7 +433,7 @@ FROM purchase_orders o
 JOIN order_lines l ON l.order_id = o.id;
 ```
 
-các hàng:
+the rows:
 
 ```text
 (10, PO-10, 101)
@@ -442,27 +442,27 @@ các hàng:
 (20, PO-20, 201)
 ```
 
-khác nhau ở `l.id`, vì vậy DISTINCT vẫn giữ bốn hàng.
+differ on `l.id`, so `DISTINCT` keeps all four rows.
 
-### 7.1. Vì sao SQL DISTINCT có thể không giảm nhiều hàng của fetch join?
+### 7.1. Why Can SQL `DISTINCT` Fail to Reduce Fetch-Join Row Counts?
 
-Để materialize collection, ORM thường cần chọn các cột của child, ví dụ `l.id`, `l.sku`. Kể cả SQL có `DISTINCT`, các hàng JOIN vẫn khác nhau ở cột child. DISTINCT không thể biến ba line thành một mà vẫn giữ đủ dữ liệu của cả ba phần tử.
+To materialize child collections, the ORM must select child columns such as `l.id` and `l.sku`. Even if SQL includes `DISTINCT`, `JOIN` rows still differ on child columns. `DISTINCT` cannot collapse three lines into one while still delivering data for all three items.
 
-Khi Hibernate 6 tự loại duplicate root entity sau fetch join, đó là một bước ở **mức kết quả entity**, không phải bằng chứng DB đã loại hết hàng JOIN.
+When Hibernate 6 removes duplicate root entities after a fetch join, that happens at the **entity result layer**, not because the DB deduplicated away the `JOIN` rows.
 
-### 7.2. DISTINCT có chi phí
+### 7.2. `DISTINCT` Has a Cost
 
-Tùy DBMS và query plan, SQL DISTINCT có thể cần sort hoặc hash để loại hàng trùng. Nếu result set rộng hoặc hàng JOIN nhiều, chi phí CPU, memory và temporary storage có thể tăng.
+Depending on the DBMS and query plan, SQL `DISTINCT` may require sorting or hashing to eliminate duplicates. On wide result sets or large `JOIN`s, CPU, memory, and temp storage costs rise.
 
-Không dùng `distinct` như một “miếng vá luôn tốt” cho mọi truy vấn. Trước tiên cần xác định:
+Never treat `distinct` as a universally free "patch" for every query. First determine:
 
-- Trùng do JOIN nào?
-- Trùng cần loại là root entity hay tuple?
-- SQL DISTINCT có thật sự giảm số hàng được truyền không?
-- Có thể thay JOIN bằng `EXISTS` hoặc query khác không?
-- Hibernate version đã tự loại root duplicate trong trường hợp fetch join chưa?
+- Which `JOIN` caused duplication?
+- Do you need unique root entities or unique tuples?
+- Does SQL `DISTINCT` actually reduce rows transferred?
+- Can the `JOIN` be replaced by `EXISTS` or a separate query?
+- Does your Hibernate version already deduplicate roots for fetch joins?
 
-## 8. DISTINCT trong HQL: tùy kiểu SELECT
+## 8. `DISTINCT` in HQL: Depends on What Is Selected
 
 HQL:
 
@@ -479,9 +479,9 @@ List<PurchaseOrder> uniqueOrders =
     ).getResultList();
 ```
 
-Với non-fetch join và chỉ chọn root `o`, `distinct` mô tả rõ rằng muốn kết quả order duy nhất. Hibernate dịch nó sang SQL phù hợp, thường có SQL `DISTINCT`, để tránh các root lặp do nhiều line.
+With a non-fetch join selecting only root `o`, `distinct` clearly requests unique orders. Hibernate translates it to appropriate SQL, usually with SQL `DISTINCT`, avoiding repeated roots across multiple lines.
 
-Nhưng với query trả tuple:
+Yet with a tuple query:
 
 ```java
 List<Object[]> tuples =
@@ -495,39 +495,39 @@ List<Object[]> tuples =
     ).getResultList();
 ```
 
-`distinct` áp dụng cho tổ hợp giá trị `(o, l)`. Ba tuple `(Order10, Line101)`, `(Order10, Line102)`, `(Order10, Line103)` là khác nhau. Kết quả có thể vẫn gồm nhiều tuple chứa cùng `o`.
+`distinct` applies to the value pair `(o, l)`. The three tuples `(Order10, Line101)`, `(Order10, Line102)`, and `(Order10, Line103)` are distinct. The result still contains multiple tuples referencing the same `o`.
 
-**DISTINCT không có ý nghĩa “mỗi root order chỉ xuất hiện một lần” cho mọi kiểu select**. Nó được định nghĩa theo **đơn vị kết quả được chọn**.
+**`DISTINCT` does not mean "each root order appears only once" for every select clause.** It is defined over the **unit of selection**.
 
-### 8.1. Truy vấn một entity so với tuple
+### 8.1. Single-Entity Query vs. Tuple Query
 
-| HQL | Kiểu kết quả | Đơn vị kết quả cần phân biệt |
+| HQL | Result type | Unit of uniqueness |
 |---|---|---|
-| `select o from PurchaseOrder o` | `PurchaseOrder` | Một root entity |
-| `select o from PurchaseOrder o join o.lines l` | `PurchaseOrder` | Root entity được lặp theo số dòng JOIN nếu không loại trùng |
-| `select distinct o ...` | `PurchaseOrder` | Root entity duy nhất |
-| `select o, l from PurchaseOrder o join o.lines l` | `Object[]`/Tuple | Cặp (order, line) |
-| `select distinct o, l ...` | `Object[]`/Tuple | Cặp (order, line) phân biệt |
-| `select l.sku ...` | `String` | Một giá trị SKU |
-| `select distinct l.sku ...` | `String` | SKU khác nhau |
-| `select new Dto(o.id, l.sku) ...` | DTO | Một DTO cho mỗi tổ hợp giá trị được chọn |
+| `select o from PurchaseOrder o` | `PurchaseOrder` | One root entity |
+| `select o from PurchaseOrder o join o.lines l` | `PurchaseOrder` | Root entity repeated per `JOIN` row unless deduplicated |
+| `select distinct o ...` | `PurchaseOrder` | Unique root entity |
+| `select o, l from PurchaseOrder o join o.lines l` | `Object[]`/Tuple | `(order, line)` pair |
+| `select distinct o, l ...` | `Object[]`/Tuple | Distinct `(order, line)` pair |
+| `select l.sku ...` | `String` | One SKU value |
+| `select distinct l.sku ...` | `String` | Distinct SKU |
+| `select new Dto(o.id, l.sku) ...` | DTO | One DTO per selected value combination |
 
-### 8.2. DISTINCT của scalar có thể loại giá trị thuộc entity khác nhau
+### 8.2. Scalar `DISTINCT` Can Collapse Values Belonging to Different Entities
 
-Giả sử hai line thuộc hai orders khác nhau cùng SKU `"A"`. Truy vấn:
+Suppose two lines from two different orders share SKU `"A"`. The query:
 
 ```java
 select distinct l.sku
 from OrderLine l
 ```
 
-chỉ trả một chuỗi `"A"` cho cả hai line. Điều đó đúng theo yêu cầu lấy **SKU khác nhau**, nhưng không có nghĩa hai OrderLine entities là một.
+returns `"A"` once for both lines. That is right when asking for **distinct SKUs**, yet it does not mean the two `OrderLine` entities are the same entity.
 
-Nếu DTO cần phân biệt từng line, phải chọn ID hoặc các thông tin định danh thích hợp. Nếu chỉ chọn tên/mã trùng, `distinct` có thể loại những bản ghi nghiệp vụ mà UI muốn giữ riêng.
+If a DTO must distinguish individual lines, select IDs or identifying attributes. Selecting only non-unique names/codes with `distinct` can drop distinct business records that the UI wanted kept separate.
 
-## 9. DTO projection: trùng DTO không đồng nghĩa trùng entity
+## 9. DTO Projections: Duplicate DTOs Do Not Mean Duplicate Entities
 
-Xét một DTO:
+Consider a DTO:
 
 ```java
 public record OrderLineRow(
@@ -556,11 +556,11 @@ List<OrderLineRow> rows =
     ).getResultList();
 ```
 
-Với order 10 có ba line, query tạo ba DTO chứa cùng `orderId = 10` nhưng `sku` khác nhau.
+For order 10 with three lines, the query constructs three DTOs sharing `orderId = 10` with different `sku`s.
 
-Hibernate **không nên tự loại DTO thứ hai và thứ ba** chỉ vì chúng cùng đại diện một order root theo suy nghĩ của người dùng. Mỗi DTO biểu diễn **một cặp order–line**, không phải một PurchaseOrder managed.
+Hibernate **should not drop the second and third DTOs** just because a user considers them part of the same root order. Each DTO represents **an order–line pair**, not a managed `PurchaseOrder`.
 
-### 9.1. Nếu DTO chỉ chọn cột root thì sao?
+### 9.1. What If the DTO Selects Only Root Columns?
 
 ```java
 public record OrderSummary(Long id, String orderCode) {}
@@ -572,9 +572,9 @@ from PurchaseOrder o
 join o.lines l
 ```
 
-Nếu order 10 có ba line, có thể tạo ba DTO cùng `(10, "PO-10")`. Đây là **trùng projection result**, không phải ba managed entity.
+If order 10 has three lines, three DTOs with `(10, "PO-10")` are produced. These are **duplicate projection results**, not three managed entities.
 
-Thêm `distinct` vào projection:
+Adding `distinct` to the projection:
 
 ```java
 select distinct new com.example.OrderSummary(o.id, o.orderCode)
@@ -582,17 +582,17 @@ from PurchaseOrder o
 join o.lines l
 ```
 
-có thể loại các bộ giá trị trùng, tùy JPQL/HQL provider và SQL được tạo. Cần hiểu HQL constructor expression có cú pháp và portability theo phiên bản; trong trường hợp cần tối đa portability có thể chọn scalar tuple distinct rồi map DTO ở Java.
+can eliminate duplicate tuples depending on the JPQL/HQL provider and generated SQL. Constructor expression syntax and portability vary across versions; for maximum portability, select distinct scalar tuples and map to DTOs in Java.
 
-### 9.2. DTO không được identity map tự hợp nhất
+### 9.2. DTOs Are Not Merged by the Identity Map
 
-Entity identity map áp dụng cho **managed entity**. Các DTO được tạo từ constructor projection thường là object Java riêng, không được Hibernate quản lý identity/dirty checking. Hai DTO có cùng field values không mặc định là một object.
+The entity identity map applies to **managed entities**. DTOs instantiated via constructor projections are ordinary Java objects not tracked for identity or dirty checking by Hibernate. Two DTOs with identical field values are not automatically collapsed into one object instance.
 
-Nếu DTO là Java `record`, `equals/hashCode` mặc định theo thành phần có thể cho biết hai DTO bằng giá trị, nhưng điều đó không có nghĩa List kết quả tự động loại trùng.
+If a DTO is a Java `record`, its generated `equals`/`hashCode` compares field values, yet that does not automatically deduplicate the query's result `List`.
 
-### 9.3. Grouping theo root cần cấu trúc dữ liệu rõ ràng
+### 9.3. Grouping by Root Requires Explicit Data Structures
 
-Nếu UI cần:
+If the UI requires:
 
 ```text
 Order 10
@@ -603,19 +603,19 @@ Order 20
   - Line 201
 ```
 
-có thể:
+you can:
 
-- Tải entity graph với fetch plan phù hợp.
-- Query DTO phẳng (mỗi dòng một tuple) rồi group theo `orderId` trong application.
-- Truy vấn page orders trước rồi tải lines riêng.
+- Load an entity graph using an appropriate fetch plan.
+- Query flat DTOs (one row per line) and group by `orderId` in application code.
+- Query a page of orders first, then fetch lines separately.
 
-Không nên gọi `distinct` trên `(orderId, sku)` rồi giả định đã có cấu trúc cây. SQL DISTINCT chỉ loại hàng trùng, không nhóm một-to-many thành collection trong DTO theo thiết kế nghiệp vụ.
+Do not call `distinct` on `(orderId, sku)` expecting a tree structure. SQL `DISTINCT` removes duplicate rows; it does not nest one-to-many rows into a DTO collection.
 
-## 10. LEFT JOIN: giữ root không có child nhưng vẫn có nhân hàng
+## 10. `LEFT JOIN`: Preserves Childless Roots While Still Multiplying Rows
 
-`INNER JOIN` chỉ trả những root có child khớp. `LEFT JOIN` còn giữ root không có child, với giá trị child null.
+`INNER JOIN` returns only roots with matching children. `LEFT JOIN` also retains childless roots with null child values.
 
-Giả sử có thêm Order 30 không có line:
+Suppose we add Order 30 with no lines:
 
 ```sql
 SELECT o.id, l.id
@@ -624,7 +624,7 @@ LEFT JOIN order_lines l ON l.order_id = o.id
 ORDER BY o.id, l.id;
 ```
 
-Kết quả:
+Result:
 
 ```text
 (10, 101)
@@ -634,9 +634,9 @@ Kết quả:
 (30, NULL)
 ```
 
-Có **5 hàng SQL** nhưng **3 root order IDs**. `LEFT JOIN` không ngăn nhân hàng khi root có nhiều child; nó chỉ giữ root không có child.
+There are **5 SQL rows** yet **3 root order IDs**. `LEFT JOIN` does not stop row multiplication when a root has many children; it merely preserves childless roots.
 
-### 10.1. WHERE trên child có thể thay đổi semantics LEFT JOIN
+### 10.1. `WHERE` on Child Columns Can Alter `LEFT JOIN` Semantics
 
 ```java
 select o
@@ -645,9 +645,9 @@ left join o.lines l
 where l.quantity >= 2
 ```
 
-Điều kiện `WHERE l.quantity >= 2` loại hàng có `l` null, nên những order không có child phù hợp có thể bị loại tương tự inner join.
+`WHERE l.quantity >= 2` rejects rows where `l` is null, filtering out childless orders just like an inner join.
 
-Nếu muốn giữ toàn bộ root và chỉ giới hạn child tham gia join, HQL/JPQL thường hỗ trợ điều kiện `ON` cho **join thông thường**:
+To retain all roots while restricting which children join, HQL/JPQL commonly supports `ON` predicates for **ordinary joins**:
 
 ```java
 select o, l
@@ -655,13 +655,13 @@ from PurchaseOrder o
 left join o.lines l on l.quantity >= :min
 ```
 
-Ý nghĩa output lúc này là tuple root/child; root có thể tiếp tục lặp theo số child thỏa điều kiện. Không sử dụng `ON` tùy tiện để lọc `JOIN FETCH` collection: Hibernate có những hạn chế với `with/on` trên fetched associations và việc fetch collection đã lọc một phần có thể làm collection managed thiếu dữ liệu.
+The output here is root/child tuples; roots still repeat for each child meeting the condition. Never use `ON` indiscriminately to filter `JOIN FETCH` collections: Hibernate restricts `with`/`on` on fetched associations, and fetching a partially filtered collection can leave the managed collection incomplete.
 
-## 11. HQL EXISTS: lọc root mà không nhân root theo số child
+## 11. HQL `EXISTS`: Filtering Roots Without Multiplying Rows by Children
 
-Một số query dùng JOIN chỉ để hỏi “order có ít nhất một line thỏa điều kiện không?”, chứ không cần tải line.
+Some queries use `JOIN` solely to ask "does an order have at least one line matching a condition?", without needing the lines.
 
-Thay vì:
+Instead of:
 
 ```java
 select distinct o
@@ -670,7 +670,7 @@ join o.lines l
 where l.quantity >= :min
 ```
 
-có thể viết correlated EXISTS:
+write a correlated `EXISTS`:
 
 ```java
 List<PurchaseOrder> orders =
@@ -691,13 +691,13 @@ List<PurchaseOrder> orders =
     .getResultList();
 ```
 
-`EXISTS` kiểm tra sự tồn tại của ít nhất một child phù hợp; nó không cần tạo một root result row cho mỗi child match ở cấp truy vấn ngoài.
+`EXISTS` tests for the existence of at least one matching child; it never creates an extra root output row per matching child in the outer query.
 
-Điều này có thể làm query rõ ý định hơn và tránh yêu cầu `DISTINCT` chỉ để loại root lặp. DB optimizer có thể chuyển EXISTS thành semi-join hoặc kế hoạch phù hợp; hiệu năng cụ thể phụ thuộc index, DBMS và dữ liệu.
+This states intent more clearly and avoids needing `DISTINCT` just to deduplicate roots. The DB optimizer can compile `EXISTS` into a semi-join or equivalent plan; actual performance depends on indexes, DBMS, and data.
 
-### 11.1. Khi nào JOIN vẫn đúng?
+### 11.1. When Is `JOIN` Still the Right Choice?
 
-Nếu cần giá trị của child để lọc/sắp xếp/chiếu:
+When child values are needed for filtering, sorting, or projection:
 
 ```java
 select o.id, l.sku, l.quantity
@@ -706,11 +706,11 @@ join o.lines l
 where l.quantity >= :min
 ```
 
-thì mỗi cặp (order, line) là một kết quả có ý nghĩa. Không nên thay JOIN bằng EXISTS nếu ứng dụng thực sự cần từng child row.
+every `(order, line)` pair is meaningful output. Do not replace `JOIN` with `EXISTS` when the application actually needs each child row.
 
-## 12. COUNT, COUNT(DISTINCT) và số lượng root để phân trang
+## 12. `COUNT`, `COUNT(DISTINCT)`, and Root Counts for Pagination
 
-Truy vấn:
+The query:
 
 ```java
 select count(o)
@@ -719,16 +719,16 @@ join o.lines l
 where l.quantity > 0
 ```
 
-về mặt SQL thường đếm các **hàng JOIN** thỏa điều kiện, không đếm root orders duy nhất.
+in SQL typically counts matching **`JOIN` rows**, not unique root orders.
 
-Với dữ liệu ban đầu:
+With our initial data:
 
-- Order 10 có 3 line.
-- Order 20 có 1 line.
-- `count(o)` qua JOIN có thể là **4**.
-- Nhưng số root orders duy nhất là **2**.
+- Order 10 has 3 lines.
+- Order 20 has 1 line.
+- `count(o)` over the `JOIN` returns **4**.
+- Yet unique root orders total **2**.
 
-Để đếm order IDs duy nhất:
+To count unique order IDs:
 
 ```java
 Long totalOrders = entityManager.createQuery(
@@ -742,17 +742,17 @@ Long totalOrders = entityManager.createQuery(
     ).getSingleResult();
 ```
 
-Kết quả với dữ liệu ví dụ: **2**.
+Result on sample data: **2**.
 
-### 12.1. COUNT(DISTINCT o.id) trả lời điều gì?
+### 12.1. What Does `COUNT(DISTINCT o.id)` Count?
 
-Nó đếm những `o.id` khác nhau trong tập hàng match. Đây thường là số lượng root entities phù hợp với điều kiện của query khi mỗi entity có một ID đơn và các JOIN/filters là tương đương.
+It counts distinct `o.id` values in the matched row set. This usually equals the count of matching root entities when each entity has a single-column ID and joins/filters align.
 
-Nếu entity có khóa chính tổng hợp, cần chọn cách đếm distinct identifier tương ứng phù hợp HQL/DBMS và yêu cầu portability. Không tự ghép chuỗi ID theo cách có thể trùng hoặc mất phân biệt.
+If an entity uses a composite primary key, choose an appropriate distinct-identifier counting strategy compatible with HQL/DBMS and portability requirements. Never concatenate ID fields as strings in ways that can collide or lose uniqueness.
 
-### 12.2. COUNT(*) khác COUNT(child.id) trong LEFT JOIN
+### 12.2. `COUNT(*)` Differs from `COUNT(child.id)` in `LEFT JOIN`
 
-Giả sử Order 30 không có child:
+Suppose Order 30 has no children:
 
 ```sql
 SELECT o.id, COUNT(*) AS rows_count, COUNT(l.id) AS line_count
@@ -761,16 +761,16 @@ LEFT JOIN order_lines l ON l.order_id = o.id
 GROUP BY o.id;
 ```
 
-Với Order 30:
+For Order 30:
 
-- `COUNT(*) = 1` vì LEFT JOIN vẫn tạo một hàng null-extended.
-- `COUNT(l.id) = 0` vì aggregate COUNT(expression) bỏ qua NULL.
+- `COUNT(*) = 1` because `LEFT JOIN` emits one null-extended row.
+- `COUNT(l.id) = 0` because `COUNT(expression)` ignores `NULL`.
 
-Nếu muốn số child thực tế, dùng `count(l.id)` thay vì `count(*)` theo đúng join semantics.
+To count actual children, use `count(l.id)` instead of `count(*)` per join semantics.
 
-### 12.3. Count query không dùng FETCH JOIN
+### 12.3. Count Queries Must Not Use `FETCH JOIN`
 
-Không viết:
+Do not write:
 
 ```java
 select count(o)
@@ -778,13 +778,13 @@ from PurchaseOrder o
 left join fetch o.lines
 ```
 
-Một fetch join yêu cầu owner được chọn để association có thể được gắn vào entity kết quả, còn `count(o)` không trả entity root để materialize association. Query kiểu này không hợp lệ trong Hibernate thông thường.
+A fetch join requires the owner to be selected so the association can attach to returned entities, whereas `count(o)` returns no root entities to attach to. Hibernate normally rejects this query.
 
-Query count phải là một query riêng không dùng fetch join, và điều kiện filter phải tương ứng với truy vấn lấy trang để tổng số phần tử được tính đúng.
+Count queries must be separate queries without fetch joins, sharing the same filter conditions as the paged query so totals match.
 
-## 13. Pagination: trùng hàng JOIN có thể làm sai kỳ vọng về kích thước trang
+## 13. Pagination: Duplicate `JOIN` Rows Break Page Size Expectations
 
-Giả sử UI muốn 10 orders mỗi trang. Nếu viết:
+Suppose the UI requests 10 orders per page. If you write:
 
 ```java
 List<PurchaseOrder> page =
@@ -802,22 +802,22 @@ List<PurchaseOrder> page =
     .getResultList();
 ```
 
-Nếu order đầu tiên có 10 lines, 10 hàng SQL đầu có thể đều tương ứng với cùng order ID. Kết quả không phải 10 order duy nhất như UI mong muốn.
+If the first order has 10 lines, the first 10 SQL rows all belong to that single order ID. The result will not contain 10 distinct orders as the UI expected.
 
-### 13.1. DISTINCT và pagination
+### 13.1. `DISTINCT` and Pagination
 
-`select distinct o` trên một non-fetch join có thể giúp SQL phân trang theo root projection duy nhất trong những trường hợp phù hợp. Nhưng còn những câu hỏi:
+`select distinct o` on a non-fetch join can allow SQL to paginate over unique root projections in suitable cases. Still, consider:
 
-- `order by` dùng cột child hay cột root?
-- DBMS có cho phép sắp xếp theo biểu thức không nằm trong DISTINCT select list không?
-- Một root có nhiều child với giá trị sort khác nhau thì vị trí root trong trang được định nghĩa thế nào?
-- Count query có dùng `count(distinct o.id)` hay đang đếm hàng join?
+- Does `order by` reference child columns or root columns?
+- Does the DBMS allow sorting by expressions absent from the `DISTINCT` select list?
+- If one root has multiple children with different sort values, how is the root's page position defined?
+- Does the count query use `count(distinct o.id)` or count join rows?
 
-Đừng xem `distinct` là giải pháp duy nhất cho mọi kiểu phân trang có JOIN. Nếu sort theo child cần định nghĩa aggregate (ví dụ min/max child timestamp) hoặc một quy tắc lấy “child đại diện”.
+Do not treat `distinct` as a universal fix for every joined pagination query. If sorting by child attributes, define an aggregate (such as min/max child timestamp) or a deterministic "representative child" rule.
 
-### 13.2. Fetch join collection và pagination
+### 13.2. Collection Fetch Joins and Pagination
 
-Với:
+With:
 
 ```java
 select o
@@ -826,13 +826,13 @@ left join fetch o.lines
 order by o.id
 ```
 
-và `setMaxResults(10)`, một giới hạn SQL thô có thể cắt giữa collection của một order. Hibernate có thể phải tải toàn bộ kết quả liên quan và phân trang ở bộ nhớ tùy version/configuration, đồng thời phát cảnh báo; khi bật fail-on-pagination-over-collection-fetch có thể ném exception.
+and `setMaxResults(10)`, a raw SQL limit could slice through the middle of an order's collection. Depending on version and configuration, Hibernate may load the whole matching result and paginate in memory while logging a warning; when `fail_on_pagination_over_collection_fetch` is enabled, it throws an exception.
 
-**Không dùng collection fetch join trực tiếp với database pagination để mong nhận đúng một trang root và collection đầy đủ.**
+**Never combine a collection fetch join directly with database pagination expecting a clean page of roots and complete collections.**
 
-### 13.3. Mẫu hai bước: phân trang ID trước, fetch graph sau
+### 13.3. Two-Step Pattern: Paginate IDs First, Fetch Graph Second
 
-Bước 1: truy vấn một trang root ID:
+Step 1: query a page of root IDs:
 
 ```java
 List<Long> ids = entityManager.createQuery(
@@ -850,7 +850,7 @@ List<Long> ids = entityManager.createQuery(
     .getResultList();
 ```
 
-Bước 2: tải graph trong phạm vi những ID đó:
+Step 2: load the graph for just those IDs:
 
 ```java
 List<PurchaseOrder> orders = ids.isEmpty()
@@ -868,28 +868,28 @@ List<PurchaseOrder> orders = ids.isEmpty()
     .getResultList();
 ```
 
-Trong Hibernate 6, fetch join collection có thể trả root list đã loại trùng. Với Hibernate cũ hoặc yêu cầu portability, phải kiểm tra `distinct`/dedup semantics cụ thể.
+In Hibernate 6, collection fetch joins automatically deduplicate the root list. On older Hibernate or for portability, verify `distinct`/dedup semantics.
 
-**Quan trọng:** `IN (:ids)` không giữ thứ tự của danh sách ID. Sau query thứ hai, ứng dụng cần sắp xếp lại theo thứ tự trang đã lấy ở bước một nếu thứ tự hiển thị phải ổn định.
+**Important:** `IN (:ids)` does not preserve the order of the ID list. After the second query, re-sort results in Java according to the step-1 ID ordering if display order must be preserved.
 
-Nếu bước một có JOIN để filter root, cân nhắc `EXISTS` hoặc `distinct` trong truy vấn ID cho đúng cardinality. Nếu concurrency có thể thay đổi dữ liệu giữa hai query, xác định transaction isolation/snapshot phù hợp với yêu cầu UI.
+If step 1 joins to filter roots, use `EXISTS` or `distinct` in the ID query for accurate cardinality. If concurrent writes may alter rows between the two queries, ensure transaction isolation/snapshot semantics fit UI expectations.
 
-### 13.4. Không dùng Set thay thế việc phân trang đúng
+### 13.4. Do Not Use `Set` to Paper Over Broken Pagination
 
-Một cách xử lý sai:
+An incorrect workaround:
 
 ```java
 List<PurchaseOrder> raw = queryWithJoinAndLimit(10);
 Set<PurchaseOrder> unique = new LinkedHashSet<>(raw);
 ```
 
-Nếu 10 hàng SQL chứa chỉ 2 root orders, Set chỉ còn 2 phần tử chứ không tự lấy thêm 8 orders tiếp theo. Màn hình sẽ thiếu dữ liệu.
+If 10 SQL rows cover only 2 root orders, the `Set` contains just 2 items rather than pulling 8 more orders. The screen displays truncated pages.
 
-Bên cạnh đó, `Set` dùng `equals/hashCode` của entity; implementation không phù hợp có thể làm mất phần tử sai hoặc gây vấn đề khi ID thay đổi sau persist. Tránh dùng Set để che vấn đề cardinality của query.
+Moreover, `Set` relies on entity `equals`/`hashCode`; flawed implementations can drop distinct entities or break when IDs are assigned upon persist. Never use `Set` to mask query cardinality bugs.
 
-## 14. JOIN FETCH nhiều collection và sự bùng nổ dữ liệu
+## 14. `JOIN FETCH` Across Multiple Collections and Data Explosion
 
-Giả sử:
+Suppose:
 
 ```java
 @Entity
@@ -911,33 +911,33 @@ left join fetch o.lines
 left join fetch o.payments
 ```
 
-Nếu một order có 100 lines và 20 payments, SQL có thể trả **2000 hàng** cho một order, dù Hibernate cuối cùng chỉ trả **một root PurchaseOrder**.
+If one order has 100 lines and 20 payments, SQL returns **2,000 rows** for a single order, even though Hibernate returns **one root `PurchaseOrder`**.
 
-Hệ quả:
+Consequences:
 
-- Network truyền dữ liệu lặp rất nhiều.
-- JDBC ResultSet và hydration tốn CPU/memory.
-- Nhiều hàng trùng ở cấp root, child association combinations.
-- Database có thể cần sort/hash/join buffers lớn.
-- `MultipleBagFetchException` có thể xuất hiện nếu đồng thời fetch nhiều bag associations.
+- Massive redundant data sent over the network.
+- High CPU/memory cost in JDBC `ResultSet` processing and entity hydration.
+- Repeated root and child association combinations.
+- Large sort/hash/join buffers in the database.
+- `MultipleBagFetchException` when fetching multiple bag associations concurrently.
 
-### 14.1. Vì sao Hibernate từ chối nhiều bags?
+### 14.1. Why Does Hibernate Reject Multiple Bags?
 
-Bag không có chỉ số vị trí hoặc tính duy nhất mặc định để dễ phân biệt “phần tử được lặp do phép JOIN” với “phần tử xuất hiện nhiều lần hợp lệ trong bag”. Khi fetch đồng thời nhiều bags, tổ hợp SQL khiến việc dựng collection chính xác trở nên không an toàn ở một số mappings. Hibernate thường phát `MultipleBagFetchException` thay vì cố dựng graph mơ hồ.
+Bags lack positional indexes or uniqueness guarantees to distinguish "an element duplicated by a `JOIN`" from "an element legitimately appearing twice in the bag." When fetching multiple bags simultaneously, SQL combinations make safe collection reconstruction ambiguous in many mappings. Hibernate throws `MultipleBagFetchException` instead of silently building corrupt graphs.
 
-Đổi List thành Set chỉ để né lỗi có thể thay đổi semantics domain và equality. Nếu thật sự có một set các phần tử duy nhất, Set có thể đúng; nhưng không nên ép mọi bag thành Set vì hiệu năng.
+Changing `List` to `Set` purely to bypass the exception alters domain semantics and equality. If the domain genuinely models a unique set, `Set` fits; never force every bag into a `Set` solely for query convenience.
 
-### 14.2. Thay nhiều collection fetch joins bằng nhiều bước
+### 14.2. Splitting Multi-Collection Fetch Joins into Multiple Steps
 
-Một chiến lược:
+A cleaner strategy:
 
-1. Tải orders và to-one associations bằng JOIN FETCH.
-2. Tải `lines` bằng query riêng hoặc batch fetching.
-3. Tải `payments` bằng query riêng hoặc batch fetching.
-4. Dùng cùng persistence context để các managed root entities được tái sử dụng.
-5. Chuyển sang DTO khi dữ liệu cần xuất ra API.
+1. Load orders and to-one associations via `JOIN FETCH`.
+2. Load `lines` via a separate query or batch fetching.
+3. Load `payments` via a separate query or batch fetching.
+4. Execute in the same persistence context so managed root entities are reused.
+5. Map to DTOs before exposing via APIs.
 
-Ví dụ:
+Example:
 
 ```java
 List<PurchaseOrder> orders = loadOrders();
@@ -966,17 +966,17 @@ entityManager.createQuery(
 ).setParameter("ids", ids).getResultList();
 ```
 
-Ví dụ giả định `ids` không rỗng và associations tồn tại trong mapping. Cả hai query chạy trong cùng persistence context, nên root entities tương ứng có thể được dùng lại. Ở Hibernate 6, `distinct` không cần chỉ để loại root duplicate do fetch join, nhưng có thể vẫn xuất hiện trong code cũ; phải hiểu chi phí SQL của nó.
+This assumes `ids` is non-empty and associations exist in the mapping. Both queries run inside the same persistence context, so root entities are shared. In Hibernate 6, `distinct` is unnecessary merely for fetch-join root dedup, though it appears in older code; understand its SQL cost.
 
-## 15. Batch fetch và subselect là lựa chọn thay vì JOIN collection quá rộng
+## 15. Batch Fetching and Subselects as Alternatives to Wide Collection Joins
 
-Không phải mọi association cần nạp cùng một SQL. Với nhiều root owners:
+Not every association must load in one SQL statement. With multiple root owners:
 
-- `@BatchSize` gom khởi tạo lazy collections của một số owner thành SELECT có `IN (:ids)`.
-- `@Fetch(FetchMode.SUBSELECT)` có thể tải collection cùng role cho nhóm owner đã được query trước đó bằng một câu SQL subselect.
-- DTO query riêng có thể chỉ chọn những cột cần hiển thị.
+- `@BatchSize` batches lazy collection initializations across multiple owners into an `IN (:ids)` `SELECT`.
+- `@Fetch(FetchMode.SUBSELECT)` loads the same collection role for previously queried owners via a single SQL subselect.
+- Dedicated DTO queries select only displayed columns.
 
-Ví dụ batch fetching:
+Batch fetching example:
 
 ```java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -984,9 +984,9 @@ Ví dụ batch fetching:
 private List<OrderLine> lines;
 ```
 
-Nếu query trước đó lấy 40 orders, khi ứng dụng chạm vào collection `lines`, Hibernate có thể tải collection của một nhóm orders bằng một SELECT phụ thay vì 40 SELECT.
+If an initial query loaded 40 orders, accessing `lines` triggers Hibernate to load collections for batches of orders in secondary `SELECT`s rather than 40 individual `SELECT`s.
 
-Ví dụ subselect fetching:
+Subselect fetching example:
 
 ```java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -994,15 +994,15 @@ Ví dụ subselect fetching:
 private List<OrderLine> lines;
 ```
 
-Khi khởi tạo một collection, Hibernate có thể tải cùng role cho nhóm root từ query owner đã thực hiện trước đó.
+When one collection is initialized, Hibernate loads that role for all owners returned by the prior query.
 
-Đừng nhầm `hibernate.jdbc.batch_size` (batch DML INSERT/UPDATE/DELETE) với `hibernate.default_batch_fetch_size` (batch SELECT lazy associations). Hai cơ chế hoàn toàn khác.
+Never confuse `hibernate.jdbc.batch_size` (batching DML `INSERT`/`UPDATE`/`DELETE`) with `hibernate.default_batch_fetch_size` (batching lazy `SELECT` associations). They are completely different mechanisms.
 
-**Quan trọng đối với chủ đề hiện tại:** batch/subselect vẫn có thể tải nhiều child, nhưng nó tránh phải nhân số hàng root trong SQL chính như collection JOIN FETCH. Nó không biến quan hệ one-to-many thành one-to-one.
+**Important for this topic:** batch/subselect still loads multiple children, yet avoids multiplying root rows in the primary SQL query like collection `JOIN FETCH`. It does not turn a one-to-many relationship into one-to-one.
 
-## 16. GROUP BY và aggregate: tạo một kết quả có chủ đích cho mỗi nhóm
+## 16. `GROUP BY` and Aggregates: Intentionally Producing One Result per Group
 
-Nếu muốn mỗi order xuất hiện một lần cùng số line, có thể dùng aggregate:
+If you want each order once alongside its line count, use an aggregate:
 
 ```java
 public record OrderStats(
@@ -1028,18 +1028,18 @@ List<OrderStats> stats =
     ).getResultList();
 ```
 
-Với dữ liệu mẫu, kết quả tương ứng:
+On the sample data, the result is:
 
 ```text
 OrderStats(10, 3)
 OrderStats(20, 1)
 ```
 
-`GROUP BY` thay đổi **đơn vị kết quả** thành một hàng cho mỗi group, không phải dùng identity map để xóa bản sao root.
+`GROUP BY` changes the **result grain** to one row per group—unlike using the identity map to strip duplicate roots.
 
-### 16.1. COUNT khi join hai collection
+### 16.1. `COUNT` When Joining Two Collections
 
-Nếu join cả lines và payments:
+Joining both `lines` and `payments`:
 
 ```java
 select o.id, count(l.id), count(p.id)
@@ -1049,9 +1049,9 @@ left join o.payments p
 group by o.id
 ```
 
-mỗi line có thể lặp theo số payment và ngược lại. `count(l.id)` và `count(p.id)` bị phóng đại.
+repeats each line per payment and vice versa. `count(l.id)` and `count(p.id)` become inflated.
 
-Cân nhắc:
+Consider:
 
 ```java
 select o.id, count(distinct l.id), count(distinct p.id)
@@ -1061,17 +1061,17 @@ left join o.payments p
 group by o.id
 ```
 
-hoặc dùng subquery/aggregate riêng cho từng collection để tránh chi phí cross-product. `count(distinct ...)` giải quyết đếm trùng theo child identifier, nhưng SQL vẫn có thể phải xử lý lượng hàng JOIN lớn trước khi aggregate. Với dữ liệu lớn, query riêng hoặc pre-aggregated read model có thể hiệu quả hơn.
+or separate subqueries/aggregates per collection to avoid cross-product work. `count(distinct ...)` fixes inflated counts by child identifier, yet SQL still processes the large `JOIN` rows prior to aggregation. On large datasets, separate queries or pre-aggregated read models perform better.
 
-### 16.2. GROUP BY không đồng nghĩa DISTINCT
+### 16.2. `GROUP BY` Is Not `DISTINCT`
 
-- `DISTINCT` loại những result rows có cùng giá trị select.
-- `GROUP BY` tạo nhóm và cho phép tính `COUNT`, `SUM`, `MIN`, `MAX`...
-- ORM root dedup xử lý identity của entity result, không tự tính tổng hay đếm.
+- `DISTINCT` removes result rows having identical selected values.
+- `GROUP BY` forms groups and enables `COUNT`, `SUM`, `MIN`, `MAX`, etc.
+- ORM root deduplication handles entity result identity; it does not sum or count.
 
-Chọn đúng công cụ theo yêu cầu: “mỗi order duy nhất”, “số line mỗi order”, hay “từng cặp order–line”.
+Pick the right tool for the requirement: "each unique order," "line count per order," or "each order–line pair."
 
-## 17. Một query có cùng entity instance trong nhiều tuple
+## 17. One Query Returning the Same Entity Instance Across Multiple Tuples
 
 HQL:
 
@@ -1088,7 +1088,7 @@ List<Object[]> tuples =
     ).getResultList();
 ```
 
-Với data ví dụ, có bốn tuple:
+On the sample data, four tuples are returned:
 
 ```text
 tuple 1 = [Order10, Line101]
@@ -1097,7 +1097,7 @@ tuple 3 = [Order10, Line103]
 tuple 4 = [Order20, Line201]
 ```
 
-Ba phần tử đầu của tuple `o` có thể là **cùng một object reference**:
+The first element `o` in the first three tuples is **the exact same object reference**:
 
 ```java
 PurchaseOrder first =
@@ -1106,22 +1106,22 @@ PurchaseOrder first =
 PurchaseOrder second =
     (PurchaseOrder) tuples.get(1)[0];
 
-System.out.println(first == second); // true trong cùng context
+System.out.println(first == second); // true in the same context
 ```
 
-Đây là kết quả **đúng**. Mỗi tuple đại diện một line khác nhau; không nên loại tuple thứ hai chỉ vì `Order10` đã có mặt ở tuple thứ nhất.
+This is **correct**. Each tuple represents a distinct line; do not discard the second tuple merely because `Order10` appeared in the first tuple.
 
-### 17.1. Tuple alias và result transformers
+### 17.1. Tuple Aliases and Result Transformers
 
-Hibernate có những API riêng cho tuple/list transformation hoặc DTO mapping. Nếu dùng transformer để group kết quả thành cấu trúc cây, hãy kiểm soát danh tính root và child đúng cách.
+Hibernate provides APIs for tuple/list transformation or DTO mapping. If using a transformer to group results into a tree structure, key root and child identity properly.
 
-Một transformer không nên mặc định dựa trên vị trí của row để kết luận đó là entity mới. Khi join collection, một root có thể xuất hiện nhiều lần không liên tục tùy `ORDER BY`. Dùng ID root làm khóa grouping và ID child để xử lý phần tử duy nhất khi domain yêu cầu.
+Never assume row adjacency implies a new entity. With collection joins, a root can appear non-contiguously depending on `ORDER BY`. Key grouping on root ID and track unique child IDs as domain rules require.
 
-Đồng thời không coi transformer tùy biến là cách giảm lưu lượng SQL: các hàng join vẫn đã đi qua JDBC trước khi transformer xử lý.
+Nor does a custom transformer reduce SQL traffic: joined rows have already crossed JDBC before the transformer runs.
 
-## 18. First-level cache không đồng nghĩa query cache hay second-level cache
+## 18. First-Level Cache Is Neither Query Cache Nor Second-Level Cache
 
-Khái niệm Hibernate first-level cache thường gắn với persistence context và entity identity:
+Hibernate's first-level cache is bound to the persistence context and entity identity:
 
 ```java
 PurchaseOrder a = entityManager.find(PurchaseOrder.class, 10L);
@@ -1129,63 +1129,63 @@ PurchaseOrder b = entityManager.find(PurchaseOrder.class, 10L);
 assert a == b;
 ```
 
-Điều này **khác với**:
+This **differs from**:
 
-- Second-level cache: chia sẻ dữ liệu entity/collection đã cache giữa các sessions theo cấu hình và chính sách consistency.
-- Query cache: cache những kết quả query ở mức được hỗ trợ, thường cần kết hợp entity cache và invalidation.
-- SQL result set: những hàng thực sự trả từ JDBC khi query được chạy.
+- Second-level cache: shares cached entity/collection data across sessions per configuration and consistency policies.
+- Query cache: caches query results where supported, usually paired with entity caching and invalidation.
+- SQL result sets: actual rows returned over JDBC when a query executes.
 
-Một query JOIN có thể đọc nhiều hàng SQL dù các root objects đã có sẵn trong persistence context. Identity map giúp Hibernate không tạo một managed instance root mới cho mỗi hàng, nhưng **không làm SQL JOIN tự giảm số tổ hợp**.
+A `JOIN` query can read many SQL rows even if the root objects already reside in the persistence context. The identity map stops Hibernate from allocating a fresh managed root instance per row, yet **does not reduce the number of SQL `JOIN` combinations**.
 
-Khi đo hiệu năng, cần tách thời gian database xử lý JOIN, truyền dữ liệu, hydrate entities, loại trùng kết quả root và truy xuất cache.
+When profiling, separate database `JOIN` execution time, network transfer, entity hydration, root deduplication, and cache lookups.
 
-## 19. Một số cách hiểu sai về HQL DISTINCT
+## 19. Common Misconceptions About HQL `DISTINCT`
 
-### 19.1. “DISTINCT luôn chỉ xét primary key entity cha”
+### 19.1. "`DISTINCT` always evaluates only the parent entity's primary key"
 
-Không đúng cho mọi projection. SQL DISTINCT xét tập biểu thức select, còn HQL DISTINCT áp dụng theo kiểu kết quả. Với `select o, l`, hai tuple có cùng `o` nhưng khác `l` vẫn phân biệt.
+False across projections. SQL `DISTINCT` evaluates the full select expression set, while HQL `DISTINCT` applies to the result shape. With `select o, l`, two tuples sharing `o` with different `l` remain distinct.
 
-### 19.2. “JOIN FETCH trong Hibernate 6 không còn sinh hàng SQL lặp”
+### 19.2. "`JOIN FETCH` in Hibernate 6 no longer produces duplicate SQL rows"
 
-Sai. ORM loại duplicate root entity khỏi result List sau khi đọc SQL. SQL vẫn phải trả các hàng child để dựng collection.
+False. The ORM removes duplicate root entities from the result `List` after reading SQL. SQL still returns child rows to populate collections.
 
-### 19.3. “Nếu List.size() bằng 2 thì database chỉ trả 2 hàng”
+### 19.3. "If `List.size()` is 2, the database returned only 2 rows"
 
-Không nhất thiết. Query fetch join có thể trả 100 hàng SQL và 2 root entities. Hãy quan sát SQL/log/driver metrics để biết thực tế.
+Not necessarily. A fetch-join query can return 100 SQL rows and 2 root entities. Inspect SQL logs and driver metrics for actual row counts.
 
-### 19.4. “Có ba dòng hàng tức DB có ba Order entity”
+### 19.4. "Three order lines mean the DB has three `Order` entities"
 
-Không. Ba JOIN rows có thể có cùng order PK; một order entity kết hợp với ba child rows.
+No. Three `JOIN` rows can share one order PK; one order entity paired with three child rows.
 
-### 19.5. “Cùng reference xuất hiện ba lần trong List nghĩa Hibernate tạo ba object”
+### 19.5. "Seeing the same reference three times in a `List` means Hibernate allocated three objects"
 
-Không. Một Java List cho phép cùng object reference lặp ở nhiều vị trí.
+No. A Java `List` allows the same object reference at multiple positions.
 
-### 19.6. “Entity equality bằng ID khiến Hibernate tự loại trùng ở mọi query”
+### 19.6. "ID-based entity equality makes Hibernate auto-deduplicate every query"
 
-Không. `equals/hashCode` domain không tự thay đổi semantics của HQL result list. ORM có quy tắc riêng về query shape/`distinct`/fetch join và entity identity.
+No. Domain `equals`/`hashCode` does not alter HQL result list semantics. The ORM applies specific rules for query shape/`distinct`/fetch joins and entity identity.
 
-### 19.7. “Set giải quyết triệt để vấn đề trùng và phân trang”
+### 19.7. "`Set` completely solves duplication and pagination"
 
-Không. Set chỉ loại phần tử theo equality của Java sau khi dữ liệu đã được tải. Nó không yêu cầu DB trả đủ một trang root unique và có thể phá order/collection semantics.
+No. `Set` deduplicates in Java after data is fetched. It never makes the DB return a full page of unique roots and can break ordering or collection semantics.
 
-### 19.8. “JOIN FETCH vừa lấy dữ liệu, vừa là một cách lọc collection an toàn”
+### 19.8. "`JOIN FETCH` both loads data and safely filters collections"
 
-Không nên dùng filter trên fetched association để tạo managed collection chỉ chứa một phần row rồi đối xử như đã tải đầy đủ. Hibernate hạn chế một số điều kiện `on/with` cho fetch joins; với các điều kiện được phép, phải cẩn thận không tạo collection thiếu phần tử.
+Never filter a fetched association to build a partially populated managed collection and treat it as complete. Hibernate restricts `on`/`with` on fetch joins; where permitted, take care not to create incomplete collections.
 
-### 19.9. “SELECT DISTINCT sẽ luôn nhanh hơn nhiều SELECT”
+### 19.9. "`SELECT DISTINCT` is always faster than multiple `SELECT`s"
 
-Không chắc. SQL DISTINCT có thể thêm sort/hash; JOIN rộng có thể truyền nhiều dữ liệu. Fetch theo batch hoặc query riêng có thể giảm tổng chi phí hơn.
+Uncertain. SQL `DISTINCT` adds sorting/hashing; wide `JOIN`s transfer redundant data. Batch fetching or split queries often lower total cost.
 
-### 19.10. “COUNT(o) trên JOIN bằng số orders”
+### 19.10. "`COUNT(o)` over a `JOIN` equals the order count"
 
-Không khi một order match nhiều child. Dùng `count(distinct o.id)` hoặc `EXISTS`/query count phù hợp để đếm root unique.
+Not when one order matches multiple children. Use `count(distinct o.id)` or `EXISTS`/dedicated count queries for unique roots.
 
-## 20. Cách quan sát ba tầng trùng trong integration test
+## 20. Observing the Three Duplication Layers in Integration Tests
 
-Giả định test dùng Hibernate 6, fixture có Order 10 với ba lines và Order 20 với một line, persistence context hoạt động.
+Assume Hibernate 6, a fixture with Order 10 (three lines) and Order 20 (one line), and an active persistence context.
 
-### 20.1. Non-fetch join chọn root
+### 20.1. Non-Fetch Join Selecting Root
 
 ```java
 List<PurchaseOrder> result =
@@ -1201,7 +1201,7 @@ List<PurchaseOrder> result =
     ).getResultList();
 ```
 
-Quan sát `result.size()` và so sánh:
+Inspect `result.size()` and compare:
 
 ```java
 long distinctIds = result.stream()
@@ -1213,9 +1213,9 @@ System.out.println(result.size());
 System.out.println(distinctIds);
 ```
 
-Có thể thấy số phần tử List lớn hơn số root IDs. Đây là bài kiểm tra phân biệt kết quả List và danh tính entity, không phải khẳng định provider phải luôn cho một con số cụ thể trong mọi query shape/version.
+You can see `List` size exceeding the count of distinct root IDs. This demonstrates distinguishing `List` elements from entity identity, rather than asserting a universal behavior across all query shapes/versions.
 
-### 20.2. Fetch join collection trong Hibernate 6
+### 20.2. Collection Fetch Join in Hibernate 6
 
 ```java
 List<PurchaseOrder> fetched =
@@ -1230,9 +1230,9 @@ List<PurchaseOrder> fetched =
     ).getResultList();
 ```
 
-Với Hibernate 6, fetch join có cơ chế tự loại duplicate root entity results. Kỳ vọng root list chứa các order unique theo identity, dù SQL có thể trả nhiều hàng hơn.
+In Hibernate 6, collection fetch joins automatically deduplicate root entity results. Expect the root list to hold unique orders by identity, even though SQL returned more rows.
 
-### 20.3. Tuple projection vẫn giữ từng cặp
+### 20.3. Tuple Projections Keep Every Pair
 
 ```java
 List<Object[]> pairs =
@@ -1247,9 +1247,9 @@ List<Object[]> pairs =
     ).getResultList();
 ```
 
-Kỳ vọng mỗi cặp root–line phù hợp xuất hiện, ví dụ bốn tuples tương ứng bốn lines.
+Expect every matching root–line pair, such as four tuples for four lines.
 
-### 20.4. Count root và count join rows
+### 20.4. Root Count vs. Join Row Count
 
 ```java
 Long joinedRows = entityManager.createQuery(
@@ -1271,69 +1271,69 @@ Long distinctOrders = entityManager.createQuery(
 ).getSingleResult();
 ```
 
-Với fixture ban đầu, giá trị minh họa là `joinedRows = 4` và `distinctOrders = 2`.
+On the initial fixture, illustrative values are `joinedRows = 4` and `distinctOrders = 2`.
 
-### 20.5. Bật SQL logging
+### 20.5. Enabling SQL Logging
 
-Ví dụ Spring Boot + Hibernate 6:
+Spring Boot + Hibernate 6 example:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Nếu cần xem bind values:
+To inspect bind values:
 
 ```properties
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Chỉ bật bind tracing có kiểm soát vì log có thể chứa dữ liệu cá nhân hoặc bí mật. SQL log chỉ hiển thị statement, không mặc nhiên hiển thị số hàng JDBC thực sự trả. Nếu cần phân tích cardinality, xem query plan, DB metrics và measurement phù hợp.
+Enable bind tracing only in controlled environments since logs may expose personal or secret data. SQL logs show statements, not automatically the number of JDBC rows returned. To analyze cardinality, inspect query plans, DB metrics, and measurements.
 
-### 20.6. Vì sao không nên test chỉ bằng số entity objects được tạo?
+### 20.6. Why Not Test Merely by Counting Instantiated Entity Objects?
 
-Hibernate đã có persistence context cache, nên object có thể được tái sử dụng. Nếu kiểm tra “query tạo mấy object”, kết quả còn phụ thuộc state trước query, cache, entity graph và mapping. Điều cần xác nhận là:
+Hibernate maintains a persistence context cache, so objects may be reused. Measuring "how many objects a query instantiated" depends on pre-query context state, caches, entity graphs, and mappings. Instead verify:
 
-- Cardinality của SQL JOIN theo fixture.
-- Số root IDs duy nhất.
-- Kiểu kết quả HQL (entity, tuple, scalar, DTO).
-- Số phần tử trả về sau Hibernate post-processing.
-- Hành vi theo Hibernate version đã chọn.
+- SQL `JOIN` cardinality for the fixture.
+- Unique root ID count.
+- HQL result shape (entity, tuple, scalar, DTO).
+- Returned element count after Hibernate post-processing.
+- Behavior for your chosen Hibernate version.
 
-Bài kiểm tra kỹ thuật nên dùng fixture xác định rõ số child mỗi root để không nhầm identity với row multiplicity.
+Technical tests should seed fixtures with explicit child counts per root so identity is never confused with row multiplicity.
 
-## 21. Đo số hàng SQL thực tế thay vì suy từ List.size()
+## 21. Measure Actual SQL Row Counts Instead of Inferring from `List.size()`
 
-Một phép quan sát có hệ thống:
+A systematic check:
 
-1. Dựng dữ liệu có phân bố rõ: 10 roots, mỗi root 10 children.
-2. Chạy JOIN query với projection cho cả root ID và child ID.
-3. Đếm số tuple trả về; trong dữ liệu một-to-many sạch có thể gần 100 tuple.
-4. Chạy entity query và ghi `List.size()`.
-5. Chạy `count(distinct root.id)` để biết số root IDs.
-6. Chạy query fetch join trên Hibernate 6; quan sát root dedup.
-7. Đo thời gian SQL, số rows, bytes transferred và hydration memory.
-8. So sánh JOIN FETCH với batch/subselect/DTO nếu payload lớn.
+1. Seed a known distribution: 10 roots, 10 children each.
+2. Run a `JOIN` query projecting both root ID and child ID.
+3. Count returned tuples; on clean one-to-many data, expect 100 tuples.
+4. Run the entity query and record `List.size()`.
+5. Run `count(distinct root.id)` to verify unique root IDs.
+6. Run the fetch-join query on Hibernate 6 and observe root deduplication.
+7. Measure SQL duration, row count, bytes transferred, and hydration memory.
+8. Compare `JOIN FETCH` against batch/subselect/DTO if payloads are large.
 
-Không đưa kết luận “JOIN FETCH tốt nhất vì chỉ một SQL” mà bỏ qua kích thước result set. Số query là một chỉ số quan trọng nhưng **không đủ**.
+Never conclude "`JOIN FETCH` is best because it's one SQL statement" while ignoring result set size. Query count is an important metric, yet **insufficient alone**.
 
-### 21.1. Số câu SQL và số hàng SQL là hai chiều khác nhau
+### 21.1. SQL Query Count and SQL Row Count Are Orthogonal Dimensions
 
-| Chiến lược | Query count | Result rows |
+| Strategy | Query count | Result rows |
 |---|---|---|
-| JOIN FETCH một collection | Ít query, thường một query chính | Có thể nhiều rows theo số child |
-| SELECT lazy từng collection | Một query chính + nhiều query phụ | Mỗi query phụ ít rows, tổng vẫn cần child data |
-| BATCH fetch | Một query chính + vài query phụ | Tránh lặp cột root trong query chính |
-| SUBSELECT fetch | Một query chính + query phụ cho collection role | Có thể tải nhiều collection cùng lúc |
-| DTO aggregate | Có thể một query | Ít rows nếu mỗi root được group/aggregate |
+| `JOIN FETCH` one collection | Few queries, often one main query | Potentially many rows proportional to children |
+| Lazy `SELECT` per collection | One main query + many secondary queries | Few rows per secondary query; still fetches all child data |
+| `BATCH` fetch | One main query + a few secondary queries | Avoids repeating root columns in main query |
+| `SUBSELECT` fetch | One main query + one secondary query per collection role | Can load many collections together |
+| DTO aggregate | Potentially one query | Few rows when grouped/aggregated per root |
 
-Không có kết luận tuyệt đối: cần đo số root, số child mỗi root, indexes, DB latency và lượng dữ liệu cần thực sự sử dụng.
+There is no universal winner: measure root counts, children per root, indexes, DB latency, and data actually consumed.
 
-## 22. Các tình huống thực tế và lựa chọn HQL
+## 22. Practical Scenarios and HQL Choices
 
-### 22.1. “Lấy tất cả orders có ít nhất một line quantity lớn”
+### 22.1. "Get all orders having at least one high-quantity line"
 
-Hợp lý:
+Appropriate:
 
 ```java
 select o
@@ -1345,11 +1345,11 @@ where exists (
 )
 ```
 
-Không cần JOIN để tạo một row cho mỗi line match nếu mục tiêu chỉ là lọc root.
+No `JOIN` is needed to multiply rows per matching line when the goal is solely filtering roots.
 
-### 22.2. “Lấy mỗi order một lần cùng toàn bộ lines”
+### 22.2. "Get each order once together with all its lines"
 
-Nếu chỉ một order hoặc tập nhỏ:
+For a single order or small set:
 
 ```java
 select o
@@ -1358,11 +1358,11 @@ left join fetch o.lines
 where o.id = :id
 ```
 
-Với Hibernate 6, duplicate root do fetch join được loại khỏi entity result List. SQL vẫn có các hàng line.
+In Hibernate 6, fetch-join root duplicates are removed from the entity result `List`. SQL still carries the line rows.
 
-### 22.3. “Lấy từng cặp order–line để xuất CSV”
+### 22.3. "Get every order–line pair for CSV export"
 
-Hợp lý:
+Appropriate:
 
 ```java
 select o.id, o.orderCode, l.id, l.sku
@@ -1371,11 +1371,11 @@ join o.lines l
 order by o.id, l.id
 ```
 
-Kết quả theo từng cặp là chính xác. Không dùng root dedup vì sẽ mất các dòng dữ liệu cần xuất.
+Pair-level output is exact here. Do not deduplicate roots, or exported line rows would be lost.
 
-### 22.4. “Lấy tổng số orders match filter line”
+### 22.4. "Get total count of orders matching a line filter"
 
-Hợp lý:
+Appropriate:
 
 ```java
 select count(distinct o.id)
@@ -1384,65 +1384,65 @@ join o.lines l
 where l.quantity >= :min
 ```
 
-Hoặc đếm root với EXISTS. Không dùng `count(o)` qua JOIN nếu nó đếm nhiều lần cùng root.
+Or count roots using `EXISTS`. Never use `count(o)` over a `JOIN` if it counts the same root multiple times.
 
-### 22.5. “Lấy trang 20 orders cùng lines”
+### 22.5. "Get a page of 20 orders along with their lines"
 
-Ưu tiên truy vấn page root IDs trước rồi fetch lines cho đúng IDs, hoặc dùng batch fetching/DTO. Tránh trực tiếp `setMaxResults(20)` trên collection fetch join.
+Prefer paginating root IDs first and fetching lines for those IDs, or using batch fetching/DTOs. Avoid `setMaxResults(20)` directly on a collection fetch join.
 
-### 22.6. “Lấy orders cùng nhiều collections cho dashboard”
+### 22.6. "Get orders with multiple collections for a dashboard"
 
-Tránh fetch join tất cả bags trong một query. Tách query, batch/subselect hoặc aggregation/projection. Nếu chỉ cần số lượng/tổng theo child, không cần hydrate toàn bộ child entities.
+Avoid fetch-joining multiple bags in one query. Split queries, use batch/subselect fetching, or aggregate/project. If only child counts or sums are needed, avoid hydrating full child entities.
 
-## 23. Bảng chọn công cụ chống trùng phù hợp
+## 23. Choosing the Right Deduplication Tool
 
-| Mục tiêu | Công cụ thường phù hợp | Tránh nhầm |
+| Goal | Usually suitable tool | Avoid confusing |
 |---|---|---|
-| Một root entity cho mỗi ID sau non-fetch JOIN | `select distinct o` hoặc `EXISTS` | JOIN rows không phải root entities mới |
-| Một root entity cùng collection fetch ở Hibernate 6 | `JOIN FETCH` khi tập nhỏ, ORM tự loại root duplicate | SQL vẫn nhân hàng |
-| Đếm số root IDs khớp | `count(distinct o.id)` hoặc query EXISTS | `count(o)` qua JOIN đếm rows |
-| Đếm child theo root | `group by o.id` + `count(l.id)` | LEFT JOIN + COUNT(*) có thể đếm 1 cho root rỗng |
-| Đếm hai collection cùng lúc | `count(distinct child.id)` hoặc aggregate riêng | Cross product phóng đại count |
-| Từng cặp root–child | Tuple/DTO projection | Không tự loại “root lặp” |
-| Phân trang root | Page IDs + fetch graph, hoặc DTO root query | Limit trên joined collection rows |
-| HQL join để kiểm tra tồn tại child | Correlated EXISTS | JOIN rồi DISTINCT không phải luôn tối ưu |
-| Tránh dữ liệu root lặp quá nhiều khi tải collections | BATCH/SUBSELECT/tách query | Một SQL JOIN lớn vẫn có thể đắt |
-| Nhiều bag collections | Tách fetch plans | Set không phải phép màu sửa mapping |
+| One root entity per ID after non-fetch `JOIN` | `select distinct o` or `EXISTS` | `JOIN` rows are not new root entities |
+| One root entity with collection fetch in Hibernate 6 | `JOIN FETCH` for small sets; ORM dedups roots | SQL still multiplies rows |
+| Count matching root IDs | `count(distinct o.id)` or `EXISTS` query | `count(o)` over `JOIN` counts rows |
+| Count children per root | `group by o.id` + `count(l.id)` | `LEFT JOIN` + `COUNT(*)` counts 1 for empty roots |
+| Count two collections simultaneously | `count(distinct child.id)` or separate aggregates | Cross products inflate counts |
+| Every root–child pair | Tuple/DTO projection | Do not auto-deduplicate "repeated roots" |
+| Paginate roots | Page IDs + fetch graph, or DTO root query | Limits on joined collection rows |
+| HQL join solely to check child existence | Correlated `EXISTS` | `JOIN` + `DISTINCT` is not always optimal |
+| Avoid huge root-column repetition loading collections | `BATCH`/`SUBSELECT`/split queries | A single wide `JOIN` SQL can still be expensive |
+| Multiple bag collections | Split fetch plans | `Set` is not a magic mapping fix |
 
-## 24. Quy trình gỡ lỗi khi thấy kết quả “trùng”
+## 24. Debugging Workflow When Seeing "Duplicate" Results
 
-Khi phát hiện kết quả truy vấn chứa nhiều phần tử có vẻ giống nhau, hãy làm theo thứ tự:
+When query results appear to contain duplicates, follow these steps in order:
 
-1. **Xác định select clause.** Query chọn entity `o`, tuple `o, l`, scalar hay DTO?
-2. **Kiểm tra cardinality của JOIN.** Một root có mấy child match?
-3. **Kiểm tra root IDs.** Số row có cùng root PK là bao nhiêu?
-4. **Kiểm tra Hibernate version.** Query có collection fetch join và đang dùng Hibernate 6 không?
-5. **Phân biệt SQL duplicate và Java List duplicate.** Log/JDBC rows khác `result.size()`.
-6. **Kiểm tra persistence context.** Cùng ID trong cùng context có thể là một instance dù List lặp reference.
-7. **Đánh giá DISTINCT đúng đơn vị.** Cần unique root, unique tuple hay unique scalar?
-8. **Xem pagination.** Limit/offset áp lên rows hay roots?
-9. **Nếu JOIN chỉ để lọc tồn tại child, cân nhắc EXISTS.**
-10. **Nếu JOIN nhiều collection, kiểm tra row multiplication/MultipleBagFetchException.**
-11. **Nếu query trả count, kiểm tra COUNT so với COUNT(DISTINCT).**
-12. **Đo hiệu năng thật.** Không chỉ giảm List.size(), còn phải giảm chi phí SQL và hydration khi cần.
+1. **Inspect the `select` clause.** Does the query select entity `o`, tuple `o, l`, scalars, or a DTO?
+2. **Check `JOIN` cardinality.** How many children match each root?
+3. **Check root IDs.** How many rows share the same root PK?
+4. **Check Hibernate version.** Is there a collection fetch join running on Hibernate 6?
+5. **Separate SQL duplicates from Java `List` duplicates.** Log/JDBC rows differ from `result.size()`.
+6. **Check the persistence context.** Same ID in one context resolves to one instance even if the `List` repeats references.
+7. **Evaluate `DISTINCT` at the right unit.** Do you want unique roots, unique tuples, or unique scalars?
+8. **Check pagination.** Do limit/offset apply to rows or roots?
+9. **If `JOIN` only checks child presence, consider `EXISTS`.**
+10. **If joining multiple collections, check row multiplication/`MultipleBagFetchException`.**
+11. **If returning counts, verify `COUNT` vs. `COUNT(DISTINCT)`.**
+12. **Measure real performance.** Reduce SQL and hydration cost where needed, not just `List.size()`.
 
-Quy trình trên giúp tránh “sửa” bug bằng cách gọi `new HashSet<>(results)` rồi vô tình làm mất thứ tự, phá kích thước trang hoặc che dấu SQL JOIN quá lớn.
+This workflow prevents "fixing" bugs by wrapping results in `new HashSet<>(results)` and accidentally breaking order, shrinking pages, or hiding expensive SQL `JOIN`s.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Trong HQL/Hibernate, **hàng SQL trùng, instance entity trùng và phần tử kết quả trùng là ba khái niệm khác nhau**.
+In HQL/Hibernate, **duplicate SQL rows, duplicate entity instances, and duplicate result elements are three distinct concepts**.
 
-Một JOIN one-to-many có thể tạo nhiều hàng SQL cùng chứa ID của entity cha, vì mỗi hàng tương ứng với **một tổ hợp cha–con**. Hibernate dùng persistence context để duy trì **một managed entity instance cho mỗi identity**, nhưng List kết quả của HQL có thể chứa cùng reference nhiều lần khi query không yêu cầu loại trùng. Riêng với **collection JOIN FETCH trong Hibernate 6**, ORM tự loại duplicate root entity results sau khi đọc SQL; việc đó không làm số hàng SQL hay chi phí JOIN biến mất.
+A one-to-many `JOIN` creates multiple SQL rows sharing the parent entity's ID because each row represents a **parent–child combination**. Hibernate uses the persistence context to maintain **one managed entity instance per identity**, yet an HQL result `List` can still hold the same reference multiple times when deduplication is not requested. Specifically for **collection `JOIN FETCH` in Hibernate 6**, the ORM automatically removes duplicate root entities after reading SQL; doing so does not eliminate SQL row multiplication or `JOIN` cost.
 
-Hãy dùng `DISTINCT` khi thực sự muốn loại result values/tuples trùng, dùng `EXISTS` khi chỉ cần kiểm tra child tồn tại, dùng `COUNT(DISTINCT root.id)` khi đếm root IDs, và dùng `GROUP BY` khi cần aggregate. Với collection fetch join và phân trang, thường nên phân trang root IDs trước hoặc chuyển sang batch/subselect/projection để không nhầm hàng SQL với đơn vị phân trang của UI.
+Use `DISTINCT` when you genuinely want unique result values/tuples, `EXISTS` when only checking child existence, `COUNT(DISTINCT root.id)` when counting root IDs, and `GROUP BY` when aggregating. For collection fetch joins with pagination, paginate root IDs first or switch to batch/subselect/projections so SQL rows are never mistaken for UI page units.
 
-Cách tư duy quan trọng nhất là luôn hỏi: **“Đơn vị kết quả tôi muốn là một hàng SQL, một cặp entity, một root entity hay một nhóm dữ liệu nghiệp vụ?”** Từ câu trả lời đó mới chọn cấu trúc HQL, DISTINCT, fetch plan và pagination phù hợp.
+The most effective habit is always asking: **"Is the result unit I want an SQL row, an entity pair, a root entity, or a business group?"** From that answer, choose the appropriate HQL shape, `DISTINCT`, fetch plan, and pagination strategy.
 
-### Tài liệu tham khảo
+### References
 
-- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — HQL/JPQL querying, fetching, associations và pagination.
-- [Hibernate ORM Query Language Reference](https://docs.jboss.org/hibernate/orm/current/querylanguage/html_single/Hibernate_Query_Language.html) — JOIN, FETCH JOIN, DISTINCT, aggregate, grouping và select projections.
-- [Hibernate ORM Javadocs](https://docs.jboss.org/hibernate/orm/current/javadocs/) — query result processing và các API Hibernate-specific.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — JPQL DISTINCT, fetch joins, result semantics, aggregate functions và persistence context.
+- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — HQL/JPQL querying, fetching, associations, and pagination.
+- [Hibernate ORM Query Language Reference](https://docs.jboss.org/hibernate/orm/current/querylanguage/html_single/Hibernate_Query_Language.html) — `JOIN`, `FETCH JOIN`, `DISTINCT`, aggregates, grouping, and select projections.
+- [Hibernate ORM Javadocs](https://docs.jboss.org/hibernate/orm/current/javadocs/) — query result processing and Hibernate-specific APIs.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — JPQL `DISTINCT`, fetch joins, result semantics, aggregate functions, and persistence context.
 
-Các ví dụ về tự loại duplicate entity results trong fetch join dựa trên **Hibernate 6**; những phiên bản Hibernate cũ hơn hoặc query shapes khác có thể khác. Khi áp dụng, đối chiếu đúng Hibernate release, DBMS/Dialect và đo số hàng SQL thực tế thay vì suy luận từ độ dài List kết quả.
+Examples of automatic root entity deduplication in fetch joins are based on **Hibernate 6**; older Hibernate releases or different query shapes may behave differently. In practice, verify against your exact Hibernate release, DBMS/Dialect, and actual SQL row counts rather than inferring from result `List` length.

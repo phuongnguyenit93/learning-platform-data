@@ -1,46 +1,46 @@
-# Chạy tác vụ dài bằng async, poll và async_status trong Ansible
+# Running Long-Duration Tasks with async, poll, and async_status in Ansible
 
-## 1. Vì sao cần chạy bất đồng bộ?
+## 1. Why run tasks asynchronously?
 
-Nhiều task Ansible hoàn thành nhanh: tạo thư mục, chép template, cài gói nhỏ hoặc bật dịch vụ. Nhưng một số thao tác có thể kéo dài nhiều phút, như cập nhật hệ thống, chạy migration cơ sở dữ liệu, tải artifact lớn, build ứng dụng hoặc tạo chỉ mục dữ liệu.
+Many Ansible tasks finish quickly: creating directories, copying templates, installing small packages, or starting a service. However, some operations can take several minutes, such as system upgrades, database migrations, downloading large artifacts, building applications, or indexing data.
 
-Mặc định, Ansible thực thi task trên host đích và chờ kết quả. Với tác vụ dài, việc chờ có thể khiến kết nối SSH hoặc timeout ở tầng trung gian hết hạn, hoặc khiến play bị giữ ở một task lâu hơn mong muốn.
+By default, Ansible executes a task on the target host and waits for the result. For long-running tasks, waiting can cause SSH connections or intermediate network timeouts to expire, or hold the play on a single task longer than desired.
 
-Cơ chế **asynchronous actions** cho phép Ansible khởi chạy tác vụ trên managed host và quản lý thời gian chờ rõ ràng hơn. Ba thành phần cần hiểu:
+**Asynchronous actions** allow Ansible to start an operation on the managed host and manage waiting explicitly. Three components must be understood:
 
-- `async`: giới hạn thời gian tối đa cho job bất đồng bộ, tính bằng giây.
-- `poll`: cách Ansible kiểm tra trạng thái job và chờ kết quả.
-- `ansible.builtin.async_status`: truy vấn trạng thái hoặc kết quả của job bằng job ID (JID).
+- `async`: maximum runtime limit for the asynchronous job, in seconds.
+- `poll`: how Ansible checks job status and waits for completion.
+- `ansible.builtin.async_status`: queries the status or result of a job using its job ID (JID).
 
-Hai cách dùng phổ biến:
+Two common usage patterns:
 
-1. **Chờ kết quả ngay trong task:** đặt `async` lớn hơn 0 và `poll` lớn hơn 0. Ansible khởi chạy job, định kỳ poll cho đến khi hoàn tất hoặc hết giới hạn.
-2. **Khởi chạy rồi tiếp tục:** đặt `async` lớn hơn 0 và `poll: 0`. Ansible trả JID ngay, không chờ job hoàn tất; một task sau dùng `async_status` để theo dõi.
+1. **Wait for completion within the task:** set `async` greater than 0 and `poll` greater than 0. Ansible launches the job and polls periodically until completion or timeout.
+2. **Launch and continue:** set `async` greater than 0 and `poll: 0`. Ansible returns a JID immediately without waiting for completion; a later task uses `async_status` to track progress.
 
 ~~~mermaid
 flowchart TD
-    A["Task có thể kéo dài"] --> B{"Chọn poll"}
-    B -->|"poll > 0"| C["Khởi chạy async job"]
-    C --> D["Ansible đợi và poll định kỳ"]
-    D --> E{"Job hoàn tất?"}
-    E -->|"Chưa"| D
-    E -->|"Có hoặc timeout"| F["Trả kết quả task"]
-    B -->|"poll = 0"| G["Khởi chạy job và nhận JID"]
-    G --> H["Play tiếp tục task khác"]
-    H --> I["async_status với JID"]
+    A["Potentially long-running task"] --> B{"Choose poll"}
+    B -->|"poll > 0"| C["Start async job"]
+    C --> D["Ansible waits and polls periodically"]
+    D --> E{"Job finished?"}
+    E -->|"Not yet"| D
+    E -->|"Yes or timed out"| F["Return task result"]
+    B -->|"poll = 0"| G["Start job and receive JID"]
+    G --> H["Play continues to other tasks"]
+    H --> I["async_status with JID"]
     I --> J{"finished?"}
-    J -->|"Chưa"| K["Đợi rồi poll lại"]
+    J -->|"Not yet"| K["Wait then poll again"]
     K --> I
-    J -->|"Rồi"| L["Đọc kết quả, xử lý lỗi"]
+    J -->|"Done"| L["Read result, handle errors"]
 ~~~
 
-Async không biến mọi module thành dịch vụ nền độc lập trên control node. Ansible vẫn phải khởi chạy tiến trình trên host được quản lý và cần kết nối phù hợp để lấy trạng thái khi polling.
+Async does not turn every module into an independent background service on the control node. Ansible still starts a process on the managed host and needs valid connectivity to retrieve status during polling.
 
-## 2. Hai tham số cốt lõi: async và poll
+## 2. Two core parameters: async and poll
 
-### 2.1. async: giới hạn thời gian của job
+### 2.1. async: job time limit
 
-`async` khai báo số giây tối đa cho phép tác vụ chạy:
+`async` declares the maximum number of seconds the operation is allowed to run:
 
 ~~~yaml
 - name: Chạy công việc cập nhật trong tối đa 1800 giây
@@ -49,38 +49,38 @@ Async không biến mọi module thành dịch vụ nền độc lập trên con
   poll: 10
 ~~~
 
-Trong ví dụ:
-- Job được phép chạy tối đa 30 phút.
-- Ansible kiểm tra trạng thái khoảng mỗi 10 giây.
-- Nếu job kết thúc sớm, Ansible nhận kết quả và chuyển task tiếp theo.
-- Nếu thời hạn async hết trước khi job hoàn tất, job bị xem là hết thời gian theo cơ chế async của Ansible.
+In this example:
+- The job is allowed to run for up to 30 minutes.
+- Ansible checks status roughly every 10 seconds.
+- If the job finishes early, Ansible receives the result and moves to the next task.
+- If the `async` limit expires before the job completes, the job is considered timed out by Ansible's async mechanism.
 
-`async` là giới hạn của job, không phải timeout của một lần kết nối SSH. Đặt quá ngắn khiến job kết thúc trước khi hoàn tất; đặt quá dài khiến tiến trình lỗi có thể tồn tại lâu hơn dự kiến.
+`async` is a job limit, not a single SSH connection timeout. Setting it too short terminates or times out the job before completion; setting it too long allows a stalled process to linger longer than expected.
 
-### 2.2. poll: cách Ansible chờ kết quả
+### 2.2. poll: how Ansible waits for results
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `poll` lớn hơn 0 | Ansible chờ và kiểm tra trạng thái định kỳ; task kết thúc khi job hoàn tất hoặc hết giới hạn |
-| `poll: 0` | Khởi chạy rồi trả về ngay; play tiếp tục mà không chờ job |
-| Không khai báo `poll` khi có `async` | Ansible dùng giá trị mặc định dương (thường là 10 giây) để chờ |
+| `poll` greater than 0 | Ansible waits and checks status periodically; the task ends when the job finishes or times out |
+| `poll: 0` | Launches and returns immediately; the play continues without waiting for the job |
+| `poll` omitted when `async` is set | Ansible uses a positive default value (typically 10 seconds) to wait |
 
-Poll nhỏ giúp phát hiện kết quả sớm nhưng tạo thêm lượt kiểm tra và traffic. Poll lớn làm thời gian phát hiện job hoàn tất chậm hơn. Khi cần chạy nhiều job song song hoặc xen kẽ task độc lập, `poll: 0` hữu ích hơn, nhưng người viết phải chủ động theo dõi JID.
+A small `poll` detects completion sooner but generates more checks and traffic. A large `poll` delays noticing when the job ends. When running multiple jobs in parallel or interleaving independent tasks, `poll: 0` is more useful, though the author must track the JID explicitly.
 
-### 2.3. Phân biệt các loại timeout
+### 2.3. Distinguishing timeout types
 
-| Cấu hình | Điều khiển điều gì? |
+| Setting | What does it control? |
 |---|---|
-| `async` của task | Thời gian tối đa job async được phép chạy |
-| `poll` của task | Khoảng cách giữa các lần kiểm tra khi Ansible đang chờ |
-| `retries` và `delay` | Số lần thử và thời gian giữa các lần thử trong task polling |
-| Timeout của connection/SSH | Giới hạn kết nối và thao tác mạng theo cấu hình tương ứng |
+| Task `async` | Maximum time an async job is allowed to run |
+| Task `poll` | Interval between checks while Ansible is waiting |
+| `retries` and `delay` | Number of attempts and pause between attempts in a polling task |
+| Connection/SSH timeout | Limits for connections and network operations per configuration |
 
-Tăng `async` không tự động sửa mọi lỗi SSH, proxy hoặc firewall. Ansible vẫn cần kết nối ban đầu và cần truy vấn trạng thái nếu poll.
+Raising `async` does not automatically fix SSH, proxy, or firewall timeouts. Ansible still needs the initial connection and must query status when polling.
 
-## 3. Cách 1: async với poll dương để chờ hoàn tất
+## 3. Pattern 1: async with positive poll to wait for completion
 
-Đây là cách đơn giản khi muốn cho phép task chạy lâu hơn nhưng playbook vẫn cần **đợi kết quả trước khi sang task kế tiếp**.
+This is the simplest pattern when a task needs more time to run while the playbook still must **wait for its result before moving to the next task**.
 
 ~~~yaml
 ---
@@ -99,15 +99,15 @@ Tăng `async` không tự động sửa mọi lỗi SSH, proxy hoặc firewall. 
         var: rebuild_result
 ~~~
 
-Task đầu được phép chạy tối đa 1800 giây. Ansible poll khoảng mỗi 15 giây và chỉ chuyển sang task debug khi có kết quả cuối cùng hoặc task thất bại/hết hạn.
+The first task is permitted to run up to 1800 seconds. Ansible polls approximately every 15 seconds and proceeds to the `debug` task only once the final result arrives or the task fails/times out.
 
-`register` lưu kết quả task trong biến theo host. Khi poll dương, biến này thường chứa dữ liệu kết quả cuối cùng, gồm trạng thái và đầu ra mà module trả về. Cấu trúc chi tiết tùy module, nên hãy quan sát kết quả thực tế trong môi trường thử nghiệm.
+`register` stores the task result in a per-host variable. With a positive `poll`, this variable typically holds the final result data, including status and module output. Exact structure varies by module, so inspect actual output in a test environment.
 
-Chọn poll dương khi task sau phụ thuộc trực tiếp vào kết quả, không cần chạy việc khác trong lúc job hoạt động và muốn playbook tuần tự, dễ đọc.
+Choose positive `poll` when subsequent tasks depend directly on the result, no other work needs to run while the job executes, and a straightforward sequential playbook is preferred.
 
-## 4. Cách 2: poll: 0 để khởi chạy rồi tiếp tục
+## 4. Pattern 2: poll: 0 to launch and continue
 
-Khi tác vụ dài có thể chạy song song với công việc khác, dùng `poll: 0`. Ansible trả về JID ngay sau khi khởi chạy.
+When a long-running task can execute alongside other work, use `poll: 0`. Ansible returns a JID immediately after starting the job.
 
 ~~~yaml
 - name: Bắt đầu cập nhật chỉ mục
@@ -117,7 +117,7 @@ Khi tác vụ dài có thể chạy song song với công việc khác, dùng `p
   register: rebuild_job
 ~~~
 
-Kết quả đăng ký thường có trường `ansible_job_id`. JID định danh job trên host đã khởi chạy. Hãy giữ nguyên JID và không tự tạo giá trị thay thế.
+The registered result typically includes the `ansible_job_id` field. The JID identifies the job on the host that launched it. Keep the JID unchanged and do not synthesize substitute values.
 
 ~~~yaml
 - name: Bắt đầu cập nhật chỉ mục
@@ -135,13 +135,13 @@ Kết quả đăng ký thường có trường `ansible_job_id`. JID định dan
   changed_when: false
 ~~~
 
-Các task sau có thể chạy khi job async chưa hoàn tất. Không đọc kết quả hoặc dùng tài nguyên mà job đang tạo cho đến khi xác nhận job đã hoàn tất.
+Subsequent tasks can run before the async job finishes. Do not read outputs or consume resources being produced by the job until you confirm it has completed.
 
-**Quan trọng:** `poll: 0` không chờ job tự hoàn thành rồi báo lỗi trong task khởi chạy. Nó chỉ khởi chạy và trả JID. Nếu không gọi `async_status` hoặc không có cơ chế theo dõi khác, playbook có thể kết thúc trong khi job vẫn chạy.
+**Important:** `poll: 0` does not wait for the job to finish and report failures inside the launch task. It only starts the job and returns a JID. Without calling `async_status` or using another tracking mechanism, the playbook can exit while the job is still running.
 
-## 5. Theo dõi job bằng async_status
+## 5. Tracking jobs with async_status
 
-Module `ansible.builtin.async_status` truy vấn trạng thái job. Nó cần JID được trả về lúc khởi chạy và phải được gọi trong ngữ cảnh host đã tạo job.
+The `ansible.builtin.async_status` module queries job status. It requires the JID returned at launch and must run in the context of the host that started the job.
 
 ~~~yaml
 - name: Khởi chạy công việc dài
@@ -159,16 +159,16 @@ Module `ansible.builtin.async_status` truy vấn trạng thái job. Nó cần JI
   delay: 10
 ~~~
 
-Ý nghĩa:
-- `jid` nhận job ID đã lưu trong `rebuild_job`.
-- `register` giữ kết quả của lần kiểm tra.
-- `until` yêu cầu Ansible thử lại cho đến khi điều kiện kết thúc đúng.
-- `retries` giới hạn số lần thử.
-- `delay` là khoảng chờ giữa các lần thử.
+Meaning:
+- `jid` receives the job ID saved in `rebuild_job`.
+- `register` captures the check's result.
+- `until` instructs Ansible to retry until the completion condition evaluates true.
+- `retries` caps the number of attempts.
+- `delay` sets the wait interval between attempts.
 
-180 lần thử với delay 10 giây tạo khoảng chờ dự kiến xấp xỉ 30 phút, chưa tính thời gian mỗi lần kiểm tra. Giới hạn `async: 1800` và tổng thời gian polling cần được thiết kế nhất quán. Nếu hết retries trước khi job hoàn tất, task theo dõi thất bại; điều đó không đồng nghĩa job đã tự động bị dừng ngay lúc ấy.
+180 retries with a 10-second delay yields roughly 30 minutes of waiting, excluding the time each check itself takes. Keep `async: 1800` and total polling duration consistent. If `retries` exhausts before the job finishes, the tracking task fails; that does not mean the remote job is automatically terminated right away.
 
-### Xác minh thành công, không chỉ xác minh đã kết thúc
+### Verify success, not merely completion
 
 ~~~yaml
 - name: Xác nhận lệnh cập nhật kết thúc thành công
@@ -179,11 +179,11 @@ Module `ansible.builtin.async_status` truy vấn trạng thái job. Nó cần JI
     fail_msg: "Job cập nhật chỉ mục thất bại trên {{ inventory_hostname }}"
 ~~~
 
-`finished: true` cho biết job đã kết thúc, nhưng kết thúc có thể thành công hoặc thất bại. Với lệnh `command` hoặc `shell`, kiểm tra `rc` và thông tin lỗi. Với module khác, kiểm tra cấu trúc kết quả tương ứng thay vì mặc định mọi kết quả đều có `rc`.
+`finished: true` indicates the job ended, which could mean success or failure. For `command` or `shell`, inspect `rc` and error output. For other modules, verify the corresponding result fields rather than assuming every result has `rc`.
 
-## 6. Chạy trên nhiều host: fan-out rồi fan-in
+## 6. Running across multiple hosts: fan-out then fan-in
 
-Một kịch bản thường gặp là cập nhật dữ liệu trên nhiều máy, sau đó chỉ tiếp tục khi từng host đã hoàn tất.
+A common scenario is refreshing data on multiple machines, then continuing only once each host has completed.
 
 ~~~yaml
 ---
@@ -213,9 +213,9 @@ Một kịch bản thường gặp là cập nhật dữ liệu trên nhiều m�
         fail_msg: "Refresh dữ liệu thất bại trên {{ inventory_hostname }}"
 ~~~
 
-Mỗi host có JID riêng. Mỗi host phải theo dõi đúng job mà chính nó khởi chạy.
+Each host gets its own JID. Each host must track the exact job it launched.
 
-Nếu muốn **khởi chạy job trên toàn bộ host trước rồi mới đợi**, hãy tách thành hai play. Play đầu chỉ khởi chạy async; play thứ hai truy vấn trạng thái. Biến register gắn với host và có thể được truy cập qua `hostvars` trong play tiếp theo của cùng lần chạy.
+If you want to **launch the job on all hosts first and then wait**, split into two plays. The first play only starts async jobs; the second play polls status. Registered variables attach per host and remain accessible via `hostvars` in the next play of the same run.
 
 ~~~yaml
 ---
@@ -249,11 +249,11 @@ Nếu muốn **khởi chạy job trên toàn bộ host trước rồi mới đ�
         fail_msg: "Worker {{ inventory_hostname }} refresh không thành công"
 ~~~
 
-Play thứ hai phải chạy trên cùng phạm vi host; nếu một host không được chọn ở play đầu, job/JID có thể không tồn tại. Giữ nguyên phạm vi host hoặc xử lý trường hợp thiếu JID rõ ràng.
+The second play must target the same host scope; if a host was not selected in the first play, the job/JID will be missing. Keep the host scope consistent or handle missing JIDs explicitly.
 
-## 7. Vòng lặp, nhiều JID và giới hạn đồng thời
+## 7. Loops, multiple JIDs, and concurrency limits
 
-Khi dùng loop với task async có `poll: 0`, mỗi item khởi chạy một job và kết quả register được tổng hợp trong danh sách `results`. Mỗi phần tử thường chứa item gốc cùng JID riêng. Không dùng một JID cho tất cả item.
+When combining a loop with an async task using `poll: 0`, each item starts a job and registered results are collected in a `results` list. Each entry typically holds the original item plus its own JID. Do not reuse one JID across all items.
 
 ~~~yaml
 - name: Khởi chạy các job nén độc lập
@@ -274,28 +274,28 @@ Khi dùng loop với task async có `poll: 0`, mỗi item khởi chạy một jo
   register: archive_jobs
 ~~~
 
-Sau task, theo dõi từng JID bằng loop qua danh sách `archive_jobs.results` hoặc tách task theo từng JID bằng `include_tasks`. Khi dùng loop với `until`, cần hiểu cách Ansible đánh giá kết quả của cả task loop ở phiên bản đang chạy; kiểm tra cấu trúc `results` thực tế và xác minh từng job, không chỉ dựa vào trạng thái tổng thể.
+After the task, monitor each JID by looping over `archive_jobs.results` or splitting tracking per JID with `include_tasks`. When combining loops with `until`, understand how your Ansible version evaluates loop task results; inspect the actual `results` structure and verify every job rather than relying only on overall task status.
 
-Với nhiều JID độc lập, task file theo dõi từng JID giúp xử lý từng kết quả rõ ràng. Không tham chiếu một task file include chưa tồn tại; hãy tạo file đó trong dự án và truyền JID tương ứng.
+With multiple independent JIDs, a dedicated included task file tracking each JID handles per-job results clearly. Never reference an uncreated included task file; create that file in the project and pass the corresponding JID.
 
-**Giới hạn tài nguyên:** ba lệnh tar chạy cùng lúc không phải lúc nào cũng nhanh hơn chạy tuần tự. Chúng có thể tranh chấp CPU, ổ đĩa và I/O. Cần giới hạn số job đồng thời dựa trên năng lực host; giới hạn số host bằng strategy hoặc `serial` khi phù hợp.
+**Resource limits:** three concurrent `tar` processes are not always faster than sequential runs. They can contend for CPU, disk, and I/O. Cap concurrent jobs based on host capacity, and limit concurrent hosts using `strategy` or `serial` where appropriate.
 
-## 8. Idempotence và tránh khởi chạy trùng job
+## 8. Idempotence and avoiding duplicate job launches
 
-Một rủi ro của async là **khởi chạy công việc mới mỗi lần playbook chạy**, ngay cả khi công việc trước vẫn hoạt động. Điều này có thể dẫn tới:
-- Cùng một migration chạy nhiều lần.
-- Hai tiến trình ghi vào cùng một file hoặc database.
-- Tài nguyên CPU, RAM và I/O bị sử dụng quá mức.
-- Kết quả lần chạy sau ghi đè kết quả lần trước.
+One risk with async is **launching a new job on every playbook run**, even while an earlier job is still running. This can lead to:
+- The same migration running multiple times.
+- Two processes writing to the same file or database.
+- Excessive CPU, RAM, and I/O consumption.
+- Later runs overwriting earlier runs' results.
 
-Module `command` không tự bảo đảm chương trình tùy ý có tính idempotent. Trước khi chạy async, cần thiết kế điều kiện để job không bị khởi tạo trùng:
-- Chương trình có khóa độc quyền hoặc cơ chế nhận biết lần chạy đang hoạt động.
-- Kiểm tra trạng thái đích trước khi khởi chạy.
-- Dùng marker, trạng thái database hoặc API ứng dụng khi phù hợp.
-- Đặt timeout hợp lý và có cách xác định job cũ đã hoàn tất chưa.
-- Không dùng `retries` trên task khởi chạy theo cách vô tình tạo nhiều tiến trình độc lập.
+The `command` module does not make arbitrary programs idempotent on its own. Before running async, design safeguards so duplicate jobs are not spawned:
+- The program holds an exclusive lock or detects an active run.
+- Check target state before launching.
+- Use markers, database state, or application APIs where appropriate.
+- Set sensible timeouts and provide a way to tell if an old job finished.
+- Do not put `retries` on a launch task in a way that accidentally spawns multiple independent processes.
 
-Ví dụ kiểm tra marker trước khi khởi chạy:
+Example checking a marker before launching:
 
 ~~~yaml
 - name: Kiểm tra marker hoàn thành
@@ -311,38 +311,38 @@ Ví dụ kiểm tra marker trước khi khởi chạy:
   when: not index_marker.stat.exists
 ~~~
 
-Đây là kiểm tra đơn giản. Với job có thể thất bại giữa chừng, marker chỉ nên được tạo sau khi xác minh thành công. Nếu nhiều lần chạy đồng thời có thể xảy ra, kiểm tra marker đơn lẻ có race condition; cần khóa ở ứng dụng hoặc hệ thống điều phối.
+This is a basic check. For jobs that can fail midway, create the marker only after verifying success. If concurrent runs can happen, a simple marker check has a race condition; enforce locking at the application or orchestration layer.
 
-Với task kiểm tra không thay đổi hệ thống, dùng `changed_when: false`. Không đặt nó cho task khởi chạy công việc thực sự thay đổi dữ liệu chỉ để làm báo cáo “xanh”; điều đó làm mất tín hiệu change quan trọng.
+For read-only check tasks, set `changed_when: false`. Do not set it on tasks launching jobs that actually modify data just to keep output "green"; that suppresses important change signals.
 
-## 9. Timeout và xử lý lỗi
+## 9. Timeouts and error handling
 
-Phân biệt:
-- `async` giới hạn thời gian job được phép chạy.
-- `retries` và `delay` giới hạn thời gian Ansible chờ điều kiện `until`.
-- Connection timeout ảnh hưởng việc khởi chạy hoặc truy vấn trạng thái qua kết nối.
-- Job có thể tiếp tục sau khi task polling hết retries nếu giới hạn async chưa đến và không có thao tác dừng job.
+Keep these distinct:
+- `async` caps how long the job itself is allowed to run.
+- `retries` and `delay` cap how long Ansible waits for the `until` condition.
+- Connection timeouts affect launching or polling status over the connection.
+- A job can keep running after polling exhausts `retries` if the `async` limit has not expired and nothing terminates the job.
 
-Khi polling hết retries, không giả định job đã dừng. Cần truy vấn lại JID hoặc thực hiện biện pháp dừng có chủ đích theo cơ chế của hệ thống.
+When polling runs out of retries, do not assume the job has stopped. Query the JID again or perform an intentional stop according to your system's mechanisms.
 
-Một task theo dõi có thể phát hiện:
-- Job chưa kết thúc.
-- Job kết thúc với mã thoát khác 0.
-- JID không còn tồn tại hoặc file trạng thái không đọc được.
-- Host mất kết nối khi hỏi trạng thái.
-- Job bị kết thúc do thời hạn async.
+A tracking task can detect:
+- The job has not finished yet.
+- The job exited with a non-zero return code.
+- The JID no longer exists or its status file is unreadable.
+- The host lost connectivity while checking status.
+- The job was terminated by the `async` time limit.
 
-Giữ JID và tên host trong log vận hành. Với tác vụ quan trọng, ghi lại phiên bản chương trình, thời điểm bắt đầu, timeout và đầu ra lỗi ở nơi được bảo vệ.
+Keep the JID and hostname in operational logs. For critical tasks, record program version, start time, timeout, and error output in a protected location.
 
-Trong play nhiều host, một host thất bại không nhất thiết làm host khác dừng ngay. Tùy `serial`, `max_fail_percentage` và strategy, Ansible có thể tiếp tục xử lý host còn lại. Nếu yêu cầu tất cả host hoàn thành trước bước tiếp theo, hãy đặt điều kiện fan-in rõ ràng và xử lý host thiếu JID hoặc thất bại.
+In multi-host plays, one host failing does not necessarily stop other hosts immediately. Depending on `serial`, `max_fail_percentage`, and `strategy`, Ansible may continue processing remaining hosts. If all hosts must succeed before the next step, add explicit fan-in assertions and handle hosts with missing JIDs or failures.
 
-Không dùng `ignore_errors: true` cho task async rồi tiếp tục rollout như thành công. Nếu chấp nhận lỗi một số host, phải định nghĩa tiêu chí và báo cáo các host đó tường minh.
+Do not attach `ignore_errors: true` to async tasks and proceed with a rollout as if they succeeded. If failures on a subset of hosts are acceptable, define explicit criteria and report those hosts clearly.
 
-## 10. Dọn trạng thái async sau khi hoàn tất
+## 10. Cleaning up async state after completion
 
-Trạng thái job được lưu trong thư mục async cache trên managed host (thường dưới thư mục home của tài khoản thực thi, tùy cấu hình). JID và file trạng thái cho phép `async_status` truy vấn kết quả.
+Job state is stored in the async cache directory on the managed host (typically under the executing user's home directory, depending on configuration). The JID and status file let `async_status` query results.
 
-Trong các phiên bản hỗ trợ, `ansible.builtin.async_status` có chế độ `cleanup` để xóa file trạng thái của job đã biết:
+In supported versions, `ansible.builtin.async_status` provides `mode: cleanup` to remove the status file of a known job:
 
 ~~~yaml
 - name: Dọn file trạng thái sau khi đã lưu kết quả
@@ -352,41 +352,41 @@ Trong các phiên bản hỗ trợ, `ansible.builtin.async_status` có chế đ�
   register: cleanup_result
 ~~~
 
-Chỉ cleanup **sau khi** đã đọc và ghi nhận kết quả. Cleanup xóa trạng thái theo JID; nó không phải cách dừng tiến trình đang chạy. Kiểm tra `ansible-doc ansible.builtin.async_status` theo phiên bản đang dùng vì tùy chọn hỗ trợ có thể thay đổi.
+Run cleanup **only after** reading and recording the result. Cleanup deletes state by JID; it is not a way to kill a running process. Check `ansible-doc ansible.builtin.async_status` for your installed version because supported options may vary.
 
-Không xóa toàn bộ thư mục async cache bằng thao tác filesystem tùy tiện khi còn job khác hoạt động; việc đó có thể khiến Ansible không thể theo dõi job đang chạy.
+Do not arbitrarily delete the entire async cache directory via filesystem operations while other jobs are active; doing so can prevent Ansible from tracking running jobs.
 
-Quy trình hợp lý:
-1. Khởi chạy và đăng ký JID.
-2. Poll đến khi kết thúc.
-3. Kiểm tra mã thoát và trạng thái ứng dụng.
-4. Lưu log hoặc metrics cần thiết.
-5. Cleanup trạng thái async nếu chính sách yêu cầu.
+A sensible workflow:
+1. Launch and register the JID.
+2. Poll until completion.
+3. Verify exit code and application state.
+4. Save required logs or metrics.
+5. Clean up async state if policy requires it.
 
-Nếu job thất bại, giữ đủ thông tin để điều tra trước khi dọn.
+If the job failed, preserve enough diagnostic data before cleaning up.
 
-## 11. Giới hạn và lưu ý khi dùng async
+## 11. Limitations and considerations when using async
 
-| Tình huống | Lưu ý |
+| Scenario | Consideration |
 |---|---|
-| Module không hỗ trợ async | Không phải mọi module đều hỗ trợ; kiểm tra tài liệu module |
-| Check mode (`--check`) | Async task không được hỗ trợ đầy đủ trong check mode; không dùng để mô phỏng job nền |
-| Playbook kết thúc khi poll bằng 0 | Job có thể vẫn tiếp tục; phải có cơ chế theo dõi |
-| Control node mất kết nối | Job đã khởi chạy có thể vẫn chạy trên host; cần JID để truy vấn lại nếu có thể |
-| Host reboot | Tiến trình và file trạng thái phụ thuộc hệ điều hành và cách job được khởi chạy; không giả định tự tiếp tục |
-| `become` | Job chạy với ngữ cảnh user đã thiết lập; thư mục async cache và quyền truy cập có thể khác |
-| Async trên nhiều host | Mỗi host có JID riêng; truy vấn đúng JID trên đúng host |
-| Dùng loop | Mỗi item có thể có JID riêng; ghép kết quả đúng item |
-| Handler | Không notify handler trước khi job hoàn tất nếu handler phụ thuộc kết quả |
-| `serial`/strategy | Ảnh hưởng số host khởi chạy cùng lúc và thứ tự fan-out/fan-in |
+| Module does not support async | Not every module supports it; check module documentation |
+| Check mode (`--check`) | Async tasks are not fully supported in check mode; do not use it to simulate background jobs |
+| Playbook finishes with `poll: 0` | Jobs may continue running; a tracking mechanism is required |
+| Control node loses connectivity | Launched jobs may keep running on the host; keep JID to re-query if possible |
+| Host reboots | Processes and status files depend on OS and launch behavior; do not assume automatic continuation |
+| `become` | Jobs run under the configured user context; async cache path and permissions may differ |
+| Async across multiple hosts | Each host has its own JID; query the right JID on the right host |
+| Using `loop` | Each item can have its own JID; match results to the right item |
+| Handlers | Do not notify handlers before job completion if handlers depend on the job's result |
+| `serial`/`strategy` | Affects how many hosts launch concurrently and fan-out/fan-in ordering |
 
-Async phù hợp cho tiến trình tác vụ trên host, không thay thế hệ thống workflow bền vững như queue, scheduler hay orchestrator có lưu trạng thái lâu dài.
+Async suits host-level task processes; it does not replace durable workflow systems such as queues, schedulers, or long-lived stateful orchestrators.
 
-## 12. Bài thực hành: chạy job local rồi truy vấn JID
+## 12. Hands-on lab: running a local job and querying its JID
 
-Bài thực hành tạo một tệp marker trong thư mục dự án trên localhost. Không cần SSH hoặc quyền root.
+This lab creates a marker file inside a project directory on `localhost`. No SSH or root privileges are needed.
 
-Tạo `async-lab.yml`:
+Create `async-lab.yml`:
 
 ~~~yaml
 ---
@@ -445,37 +445,37 @@ Tạo `async-lab.yml`:
         var: lab_output.stdout
 ~~~
 
-Chạy trên control node Linux/WSL có Ansible:
+Run on a Linux/WSL control node with Ansible:
 
 ~~~bash
 ansible-playbook -i 'localhost,' -c local async-lab.yml --syntax-check
 ansible-playbook -i 'localhost,' -c local async-lab.yml
 ~~~
 
-Task dùng `/bin/sh`, `sleep` và `printf` nên dành cho môi trường Unix-like. Trên Windows control node hoặc managed host Windows, cần chương trình và connection/module phù hợp; không dùng nguyên lệnh Unix này.
+The task uses `/bin/sh`, `sleep`, and `printf`, so it targets Unix-like environments. On a Windows control node or Windows managed host, use compatible commands and connections/modules instead of these Unix commands as-is.
 
-Kết quả mong đợi:
-- Task khởi chạy trả JID ngay.
-- Task debug hiển thị JID.
-- `async_status` poll cho tới khi `finished` đúng.
-- Assert xác minh mã thoát bằng 0.
-- Task đọc kết quả thấy nội dung `completed`.
+Expected results:
+- The launch task returns a JID immediately.
+- The `debug` task displays the JID.
+- `async_status` polls until `finished` is true.
+- The assertion confirms an exit code of 0.
+- The file-reading task observes the content `completed`.
 
-Có thể thay `sleep 5` thành `sleep 20` để quan sát thời gian chờ. Nếu đặt `async: 5`, job có thể hết giới hạn trước khi lệnh hoàn tất; chỉ thử trong thư mục học tập, không áp dụng tùy tiện cho production.
+You can change `sleep 5` to `sleep 20` to observe wait times. Setting `async: 5` may cause the job to time out before the command finishes; test only in a learning directory, never arbitrarily in production.
 
-## 13. Checklist thiết kế async cho production
+## 13. Production async design checklist
 
-Trước khi dùng async cho migration, backup, cập nhật hoặc build, hãy trả lời:
+Before using async for migrations, backups, upgrades, or builds, answer:
 
-1. **Job có an toàn khi chạy lại không?** Nếu không, cơ chế khóa nào ngăn việc khởi chạy trùng?
-2. **Giới hạn async hợp lý là bao nhiêu?** Thời gian đã đo ở môi trường đại diện và có dự phòng chưa?
-3. **Cần poll đồng bộ hay poll bằng 0?** Task sau phụ thuộc kết quả hay có thể chạy độc lập?
-4. **JID được giữ ở đâu?** Biến register theo host hay hệ thống điều phối được kiểm soát?
-5. **Khi poll hết retries thì sao?** Có tiếp tục theo dõi, dừng rollout hoặc can thiệp job không?
-6. **Thành công được xác định thế nào?** `finished` đã đủ chưa, hay phải kiểm tra `rc`, file đầu ra và health check?
-7. **Có cleanup không?** Khi nào xóa trạng thái job và đã lưu log cần thiết chưa?
-8. **Giới hạn đồng thời là bao nhiêu?** Bao nhiêu host/job có thể chạy cùng lúc mà không nghẽn tài nguyên?
-9. **Job có bị ảnh hưởng bởi reboot, become hoặc mất kết nối không?** Cách phục hồi và truy vấn trạng thái là gì?
-10. **Module có hỗ trợ async không?** Đã kiểm tra tài liệu module và phiên bản Ansible hiện dùng chưa?
+1. **Is the job safe to re-run?** If not, what locking mechanism prevents duplicate launches?
+2. **What is a sensible `async` limit?** Has runtime been measured in a representative environment with headroom?
+3. **Do you need synchronous polling or `poll: 0`?** Do subsequent tasks depend on the result, or can independent work run?
+4. **Where is the JID stored?** Per-host `register` variable or a controlled orchestration system?
+5. **What happens when polling exhausts retries?** Will you keep checking, stop the rollout, or intervene on the job?
+6. **How is success determined?** Is `finished` enough, or must `rc`, output files, and health checks be verified?
+7. **Is cleanup needed?** When is job state deleted, and have required logs been saved?
+8. **What is the concurrency cap?** How many hosts/jobs can run simultaneously without saturating resources?
+9. **Is the job affected by reboots, `become`, or lost connections?** What is the recovery and status-query plan?
+10. **Does the module support async?** Have you checked module documentation and your installed Ansible version?
 
-Dùng `poll` dương khi cần chờ kết quả trong cùng task; dùng `poll: 0` khi cần khởi chạy rồi làm việc khác. Trong cả hai trường hợp, hãy đặt timeout hợp lý, giữ JID, xác minh kết quả, xử lý lỗi và dọn trạng thái theo quy trình rõ ràng.
+Use a positive `poll` when waiting for results inside the same task; use `poll: 0` when launching jobs to proceed with other work. In both cases, set sensible timeouts, preserve the JID, verify outcomes, handle errors, and clean up state under an explicit procedure.

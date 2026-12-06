@@ -1,14 +1,14 @@
-# Xây dựng điều kiện tùy chọn mà không ghép trực tiếp giá trị
+# Building Optional Filter Conditions Without Concatenating Values Directly
 
-Trong **JDBC (Java Database Connectivity)**, nhiều chức năng tìm kiếm cho phép người dùng chọn **một số bộ lọc hoặc không chọn bộ lọc nào**. Ví dụ, trang danh sách đơn hàng có thể lọc theo trạng thái, tổng tiền tối thiểu, ngày tạo và tên khách hàng. Số điều kiện thay đổi theo yêu cầu, nhưng ứng dụng vẫn phải truyền dữ liệu vào SQL an toàn.
+In **JDBC (Java Database Connectivity)**, many search features let users choose **a subset of filters or none at all**. For example, an orders listing page might filter by status, minimum total, creation date, and customer name. The number of conditions varies per request, yet the application must still pass data into SQL safely.
 
-Cách thực hiện thường dùng là **tạo động phần cấu trúc SQL từ những đoạn câu lệnh do lập trình viên kiểm soát**, đồng thời đưa **mọi giá trị đầu vào** vào tham số `?` của `PreparedStatement`. Đây là ranh giới quan trọng: ứng dụng có thể lựa chọn thêm hay bớt một điều kiện `WHERE`, nhưng không được đưa trực tiếp giá trị người dùng vào chuỗi SQL.
+The standard approach is to **dynamically assemble the SQL structure from developer-controlled SQL fragments**, while passing **all input values** through `PreparedStatement` `?` parameters. This is an essential boundary: the application may decide whether to include or omit a `WHERE` condition, but must never insert user values directly into the SQL string.
 
-Bài học thuộc chương **Truy vấn tham số**. Sau khi học, bạn có thể triển khai truy vấn có nhiều điều kiện tùy chọn, giữ thứ tự tham số đồng bộ với SQL, xử lý đúng `null`/chuỗi rỗng/`LIKE`/`IN` và thiết kế phần sắp xếp, phân trang mà không tạo lỗ hổng SQL injection.
+This lesson belongs to the **Parameterized Queries** chapter. After completing it, you will be able to implement queries with multiple optional conditions, keep parameter indices synchronized with the SQL, properly handle `null`, blank strings, `LIKE`, and `IN`, and design sorting and pagination without introducing SQL injection vulnerabilities.
 
-## 1. Vấn đề: biểu mẫu tìm kiếm không có bộ lọc cố định
+## 1. The problem: search forms without a fixed set of filters
 
-Giả sử cơ sở dữ liệu quan hệ có bảng minh họa:
+Suppose a relational database has an illustrative table:
 
 ~~~sql
 CREATE TABLE orders (
@@ -21,23 +21,23 @@ CREATE TABLE orders (
 );
 ~~~
 
-Các yêu cầu có thể khác nhau:
+Requests may vary:
 
-| Đầu vào | SQL mong muốn |
+| Input | Desired SQL |
 | --- | --- |
-| Không chọn bộ lọc tùy chọn | Chỉ lấy các đơn hàng thuộc tenant hiện tại |
-| Chọn trạng thái `PAID` | Thêm `AND status = ?` |
-| Chọn tổng tối thiểu `100.00` | Thêm `AND total >= ?` |
-| Chọn cả trạng thái và ngày bắt đầu | Thêm **hai** điều kiện vào `WHERE` |
-| Nhập từ khóa tìm tên khách | Thêm `AND customer_name LIKE ?` với giá trị đã xử lý wildcard |
+| No optional filters selected | Only return orders belonging to the current tenant |
+| Status `PAID` selected | Append `AND status = ?` |
+| Minimum total `100.00` selected | Append `AND total >= ?` |
+| Both status and start date selected | Append **two** conditions to `WHERE` |
+| Customer name keyword entered | Append `AND customer_name LIKE ?` with wildcard-escaped value |
 
-Điều kiện `tenant_id = ?` là điều kiện **bắt buộc** trong ví dụ. Trong ứng dụng nhiều khách hàng/tenant, giá trị `tenantId` phải được lấy từ ngữ cảnh xác thực, phân quyền đã xác minh; không dựa vào `tenant_id` do client tự gửi.
+The `tenant_id = ?` predicate is **mandatory** in this example. In a multi-tenant application, `tenantId` must come from a verified authentication and authorization context; never trust a `tenant_id` sent directly by the client.
 
-Một truy vấn có một hay nhiều bộ lọc là những **dạng cấu trúc SQL** khác nhau. Việc có nhiều dạng cấu trúc không làm mất tính an toàn nếu các mảnh SQL chỉ là hằng số được lập trình viên định nghĩa và tất cả **giá trị** đều được bind bằng `PreparedStatement`.
+Queries with one or several filters have different **SQL structural shapes**. Having multiple shapes does not compromise safety as long as the SQL fragments are constants defined by the developer and all **values** are bound via `PreparedStatement`.
 
-## 2. Cách sai: ghép trực tiếp dữ liệu vào WHERE
+## 2. The wrong way: concatenating data directly into WHERE
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ~~~java
 String sql = "SELECT id FROM orders WHERE tenant_id = " + tenantId;
@@ -47,17 +47,17 @@ if (status != null) {
 }
 ~~~
 
-Nếu `status` đến từ biểu mẫu, một đầu vào có ký tự nháy hoặc nội dung SQL có thể thay đổi cú pháp và ý nghĩa của truy vấn. Ngoài nguy cơ **SQL injection**, việc tự thêm dấu nháy còn dễ gặp lỗi với ký tự đặc biệt, kiểu số, ngày giờ và `NULL`.
+If `status` comes from a form, input containing quotes or SQL keywords can alter the query's syntax and meaning. Beyond **SQL injection** risk, manually adding quotes is prone to bugs with special characters, numbers, dates/times, and `NULL`.
 
-Một cách **chưa đúng** khác là gọi `PreparedStatement` sau khi đã ghép giá trị:
+Another **incorrect** approach is calling `PreparedStatement` after values have already been concatenated:
 
 ~~~java
-// Không an toàn: status đã bị đưa trực tiếp vào cấu trúc SQL.
+// Unsafe: status has already been inserted directly into SQL structure.
 String sql = "SELECT id FROM orders WHERE status = '" + status + "'";
 PreparedStatement statement = connection.prepareStatement(sql);
 ~~~
 
-`PreparedStatement` chỉ giúp phân biệt dữ liệu và cấu trúc nếu bạn **thực sự sử dụng các marker `?` và setter**:
+`PreparedStatement` only separates data from structure if you **actually use `?` markers and setters**:
 
 ~~~java
 String sql = "SELECT id FROM orders WHERE tenant_id = ? AND status = ?";
@@ -69,27 +69,27 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Khi `status` chứa dấu nháy, driver vẫn xử lý nó như **giá trị dữ liệu**. Ứng dụng không cần tự chèn dấu nháy vào giá trị string và không nên tự xây dựng chuỗi SQL đã nội suy để gửi cho DB.
+Even when `status` contains quotes, the driver treats it as a **data value**. The application does not need to insert quotes around string values and should never construct interpolated SQL strings to send to the DB.
 
-## 3. Quy tắc: động phần cấu trúc, cố định ranh giới giá trị
+## 3. The rule: dynamic structure, fixed value boundary
 
-Khi xây một truy vấn có điều kiện tùy chọn, hãy tuân theo ba quy tắc:
+When building a query with optional conditions, follow three rules:
 
-1. **SQL gốc là hằng số đáng tin cậy.** Ví dụ: `SELECT ... FROM orders WHERE tenant_id = ?`.
-2. **Chỉ thêm các đoạn SQL hằng số được chọn bởi logic ứng dụng.** Ví dụ: `" AND status = ?"`, `" AND total >= ?"`. Một giá trị boolean do người dùng nhập có thể quyết định *có thêm điều kiện hay không*, nhưng không được trở thành một đoạn SQL tùy ý.
-3. **Bind tham số theo thứ tự xuất hiện của `?` từ trái sang phải.** Marker JDBC là tham số vị trí bắt đầu từ `1`; mỗi `?` phải nhận một giá trị tương ứng với kiểu đúng.
+1. **The base SQL is a trusted constant.** For example: `SELECT ... FROM orders WHERE tenant_id = ?`.
+2. **Only append constant SQL fragments chosen by application logic.** For example: `" AND status = ?"`, `" AND total >= ?"`. A user-supplied boolean or flag may decide *whether to add a condition*, but must never become arbitrary SQL text.
+3. **Bind parameters in the exact left-to-right order of `?` markers.** JDBC markers are positional parameters starting at `1`; each `?` must receive a value with the right type.
 
 ~~~text
-Đầu vào: status="PAID", minTotal=100, createdFrom=null
+Input: status="PAID", minTotal=100, createdFrom=null
              │
              ▼
-Bộ tạo SQL chỉ chọn các đoạn cấu trúc đã định nghĩa
+SQL builder selects only predefined structural fragments
              │
              ├─ SQL: SELECT ... WHERE tenant_id = ?
              │          AND status = ?
              │          AND total >= ?
              │
-             └─ Tham số:
+             └─ Parameters:
                      1 → tenantId   (long)
                      2 → "PAID"     (String)
                      3 → 100.00     (BigDecimal)
@@ -98,11 +98,11 @@ Bộ tạo SQL chỉ chọn các đoạn cấu trúc đã định nghĩa
 PreparedStatement → Driver → Database
 ~~~
 
-**Lưu ý:** Không thể thay cả một đoạn SQL bằng một tham số dữ liệu. Các marker `?` dùng cho **giá trị biểu thức**, không thay cho tên cột, tên bảng, từ khóa `AND`, `ASC`, `DESC` hay số lượng phần tử trong `IN (...)`.
+**Note:** An entire SQL fragment cannot be replaced by a data parameter. `?` markers are for **expression values**, not column names, table names, `AND`/`ASC`/`DESC` keywords, or the element count of `IN (...)`.
 
-## 4. Ví dụ hoàn chỉnh với PreparedStatement
+## 4. Complete example with PreparedStatement
 
-Ví dụ bên dưới sử dụng **Java 17+**, `DataSource` và các `record` để truyền tiêu chí và kết quả. Người dùng có thể để trống từng bộ lọc; code chỉ thêm điều kiện khi giá trị tương ứng có ý nghĩa.
+The example below uses **Java 17+**, `DataSource`, and `record` types to pass criteria and results. Users may leave individual filters blank; the code only appends a condition when the corresponding value is meaningful.
 
 ~~~java
 import java.math.BigDecimal;
@@ -163,7 +163,7 @@ public final class OrderSearchRepository {
                 filter.customerNameContains() != null
                 && !filter.customerNameContains().isBlank();
 
-        // Chỉ phần cấu trúc hằng số được ghép vào SQL.
+        // Only constant structural fragments are appended to SQL.
         StringBuilder sql = new StringBuilder(
                 "SELECT id, status, total, created_on " +
                 "FROM orders WHERE tenant_id = ?");
@@ -181,7 +181,7 @@ public final class OrderSearchRepository {
             sql.append(" AND customer_name LIKE ? ESCAPE '!'");
         }
 
-        // Chọn giữa hai đoạn ORDER BY đã được định nghĩa sẵn.
+        // Choose between two predefined ORDER BY clauses.
         if (filter.sort() == Sort.OLDEST_FIRST) {
             sql.append(" ORDER BY created_on ASC, id ASC");
         } else {
@@ -194,7 +194,7 @@ public final class OrderSearchRepository {
              PreparedStatement statement =
                      connection.prepareStatement(sql.toString())) {
 
-            // Phải giữ đúng thứ tự các điều kiện khi tạo SQL.
+            // Must match the exact order of conditions when building SQL.
             int index = 1;
             statement.setLong(index++, tenantId);
 
@@ -230,7 +230,7 @@ public final class OrderSearchRepository {
         return result;
     }
 
-    // '!' là escape character của LIKE trong SQL phía trên.
+    // '!' is the LIKE escape character in the SQL above.
     private static String escapeLike(String input) {
         return input.replace("!", "!!")
                     .replace("%", "!%")
@@ -239,9 +239,9 @@ public final class OrderSearchRepository {
 }
 ~~~
 
-*Bảng `orders`, cột `customer_name`, enum `Sort` và record `Filter` là ví dụ. Cú pháp `LIKE ... ESCAPE '!'` thuộc SQL chuẩn nhưng hỗ trợ và khác biệt thực tế cần xác minh với hệ quản trị/driver đang sử dụng. Mã minh họa dùng các giá trị cột `created_on` không null; nếu schema cho phép null, cần kiểm tra trước khi gọi `toLocalDate()`.*
+*The `orders` table, `customer_name` column, `Sort` enum, and `Filter` record are illustrative. `LIKE ... ESCAPE '!'` is standard SQL, though actual support and nuances must be verified with your DBMS and driver. The example assumes `created_on` column values are non-null; if the schema permits nulls, check before calling `toLocalDate()`.*
 
-Sử dụng repository:
+Using the repository:
 
 ~~~java
 OrderSearchRepository repository =
@@ -251,17 +251,17 @@ OrderSearchRepository.Filter filter =
         new OrderSearchRepository.Filter(
                 "PAID",                             // status
                 new java.math.BigDecimal("100.00"), // minTotal
-                null,                               // không lọc ngày
-                "An_%",                             // tìm chuỗi chứa An_%
+                null,                               // no date filter
+                "An_%",                             // find string containing An_%
                 OrderSearchRepository.Sort.NEWEST_FIRST
         );
 
-// tenantId lấy từ ngữ cảnh xác thực đã được kiểm tra.
+// tenantId comes from a verified authentication context.
 List<OrderSearchRepository.OrderRow> orders =
         repository.search(tenantId, filter);
 ~~~
 
-Với đầu vào trên, câu SQL được tạo có dạng:
+For the inputs above, the generated SQL is:
 
 ~~~sql
 SELECT id, status, total, created_on
@@ -273,58 +273,58 @@ WHERE tenant_id = ?
 ORDER BY created_on DESC, id DESC
 ~~~
 
-Các giá trị được bind theo đúng thứ tự:
+Values are bound in exact order:
 
-| Vị trí | Setter | Dữ liệu |
+| Position | Setter | Data |
 | --- | --- | --- |
 | `1` | `setLong(1, ...)` | `tenantId` |
 | `2` | `setString(2, ...)` | `"PAID"` |
 | `3` | `setBigDecimal(3, ...)` | `100.00` |
 | `4` | `setString(4, ...)` | `"%An!_!%%"` |
 
-Ở vị trí 4, `!_` và `!%` đại diện cho hai ký tự `_` và `%` *theo nghĩa đen*, còn ký tự `%` đầu/cuối là wildcard do ứng dụng cố ý thêm để tìm chuỗi **chứa** từ khóa. Người dùng không thể tự thêm wildcard mới qua `customerNameContains` vì code đã escape.
+At position 4, `!_` and `!%` represent literal `_` and `%` characters, while the leading and trailing `%` are wildcards intentionally added by the application to perform a **contains** search. Users cannot inject new wildcards through `customerNameContains` because the code escapes them.
 
-Ví dụ cho thấy **hai đoạn code phải đồng bộ**: thứ tự thêm `AND ... ?` khi tạo SQL và thứ tự gọi `setXxx(index++, ...)` khi bind. Mỗi điều kiện được kiểm tra bằng cùng một biến `has...` để giảm nguy cơ lệch vị trí.
+This example shows that **two code blocks must stay synchronized**: the order of appending `AND ... ?` when constructing SQL and the order of calling `setXxx(index++, ...)` when binding. Each condition is checked using the same `has...` boolean variable to reduce the chance of index mismatch.
 
-## 5. Chọn cách biểu diễn “không có bộ lọc”
+## 5. Choosing how to represent "no filter"
 
-Với một bộ lọc tùy chọn, giá trị **không được cung cấp** và giá trị **SQL NULL** là hai ý nghĩa khác nhau.
+For an optional filter, **not provided** and **SQL NULL** have different meanings.
 
-Ví dụ, hệ thống tìm kiếm theo trạng thái có thể quy ước:
+For instance, a status search system may establish these conventions:
 
-| Đầu vào từ ứng dụng | Ý nghĩa mong muốn | Cách xử lý |
+| Input from Application | Intended Meaning | How to Handle |
 | --- | --- | --- |
-| `status == null` | Không yêu cầu lọc trạng thái | Không thêm `AND status = ?` |
-| `status.isBlank()` | Người dùng để trống ô tìm kiếm | Không thêm điều kiện, nếu đây là quy ước UX |
-| `status = "PAID"` | Chỉ trả đơn PAID | Thêm `AND status = ?` và bind chuỗi |
-| “Trạng thái chưa được gán” (cờ riêng) | Chỉ lấy dòng có `status IS NULL` | Thêm đoạn hằng số `AND status IS NULL` |
-| Muốn tìm đúng chuỗi rỗng `""` | Chỉ lấy dòng có chuỗi rỗng | Bind `""`, nếu DB phân biệt được chuỗi rỗng và NULL |
+| `status == null` | No status filter requested | Do not append `AND status = ?` |
+| `status.isBlank()` | User left search box blank | Omit condition, if that is the UX convention |
+| `status = "PAID"` | Return only PAID orders | Append `AND status = ?` and bind string |
+| "Unassigned status" (separate flag) | Only rows with `status IS NULL` | Append constant fragment `AND status IS NULL` |
+| Match exact empty string `""` | Only rows with empty string | Bind `""`, if DB distinguishes empty string from NULL |
 
-**Không nên đồng nhất tất cả trường hợp.** Ví dụ `status = NULL` trong SQL không phải cách đúng để lọc giá trị null: so sánh bằng `=` với `NULL` cho giá trị logic `UNKNOWN`, nên cần `IS NULL`.
+**Do not conflate all cases.** For example, `status = NULL` in SQL is not the right way to match null values: equality `=` with `NULL` evaluates to logical `UNKNOWN`, so `IS NULL` is needed.
 
-Nếu cần một API phân biệt *không lọc*, *lọc theo NULL* và *lọc theo giá trị*, hãy dùng kiểu tiêu chí rõ ràng, chẳng hạn enum chế độ lọc và giá trị đi kèm:
+If an API must distinguish *no filter*, *filter for NULL*, and *filter by value*, use an explicit criteria type such as a filter-mode enum paired with a value:
 
 ~~~java
 enum NoteFilterMode {
-    ANY,       // không thêm điều kiện
-    IS_NULL,   // thêm AND note IS NULL
-    EQUALS     // thêm AND note = ? và bind giá trị
+    ANY,       // append no condition
+    IS_NULL,   // append AND note IS NULL
+    EQUALS     // append AND note = ? and bind value
 }
 ~~~
 
-Đừng để `null` của Java tự động vừa có nghĩa “không lọc”, vừa có nghĩa “tìm SQL NULL” trong cùng một API.
+Do not let Java `null` simultaneously mean "no filter" and "match SQL NULL" in the same API.
 
-## 6. Điều kiện LIKE: tham số giúp chống injection, nhưng không tự escape wildcard
+## 6. LIKE conditions: parameters prevent injection, but do not auto-escape wildcards
 
-Khi người dùng tìm tên khách hàng chứa từ khóa, cú pháp phổ biến là:
+When users search for customer names containing a keyword, a common predicate is:
 
 ~~~sql
 AND customer_name LIKE ?
 ~~~
 
-Giá trị bind có thể là `"%An%"` để tìm chuỗi chứa `An`. `PreparedStatement` giúp dữ liệu không phá vỡ cú pháp SQL, nhưng **`%` và `_` trong giá trị LIKE vẫn có ý nghĩa wildcard theo SQL**. Nếu yêu cầu nghiệp vụ là tìm chuỗi nguyên văn, phải escape wildcard theo cú pháp của DB.
+The bound value might be `"%An%"` to match strings containing `An`. `PreparedStatement` prevents data from breaking SQL syntax, yet **`%` and `_` inside a `LIKE` value retain their wildcard meaning in SQL**. If the business requirement is literal matching, wildcards must be escaped using your DB's syntax.
 
-Ví dụ với ký tự escape `!`:
+Example with escape character `!`:
 
 ~~~java
 private static String escapeLike(String value) {
@@ -341,29 +341,29 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setString(1, "%" + escapeLike(userText) + "%");
 
     try (ResultSet rows = statement.executeQuery()) {
-        // Đọc các dòng có tên chứa nguyên văn "Nguyen_50%".
+        // Read rows whose name literally contains "Nguyen_50%".
     }
 }
 ~~~
 
-**Phân biệt hai mục tiêu:**
+**Distinguish two goals:**
 
-- Muốn người dùng **có quyền nhập wildcard** như một ngôn ngữ tìm kiếm: chỉ cần bind giá trị an toàn rồi xác định rõ quy ước wildcard được hỗ trợ.
-- Muốn người dùng tìm **ký tự nguyên văn**: escape wildcard và escape chính ký tự escape như ví dụ.
+- Users **are allowed to enter wildcards** as a search syntax: bind the value safely and document the supported wildcard rules.
+- Users search for **literal characters**: escape wildcards and the escape character itself as shown above.
 
-`LIKE` thường phụ thuộc collation, quy tắc phân biệt chữ hoa/thường, dấu tiếng Việt và Unicode ở DB. Cũng cần quan sát hiệu năng: mẫu tìm kiếm bắt đầu bằng `%` có thể không tận dụng chỉ mục B-tree thông thường như kiểu tiền tố. Nếu tìm kiếm văn bản lớn, cân nhắc chỉ mục hoặc công cụ tìm kiếm phù hợp.
+`LIKE` often depends on database collation, case sensitivity, Vietnamese diacritics, and Unicode rules. Also watch performance: patterns starting with `%` typically cannot use a standard B-tree index the way prefix patterns do. For large text searches, consider appropriate indexes or search engines.
 
-## 7. Danh sách tùy chọn với IN: một dấu hỏi cho mỗi giá trị
+## 7. Optional lists with IN: one question mark per value
 
-Câu SQL:
+The SQL clause:
 
 ~~~sql
 WHERE status IN (?, ?, ?)
 ~~~
 
-có **ba marker tham số**, mỗi marker nhận **một giá trị**. Không thể viết `WHERE status IN (?)` rồi bind chuỗi `"PAID,SHIPPED"` và mong JDBC tự hiểu thành hai phần tử; đó chỉ là **một** giá trị chuỗi.
+has **three parameter markers**, each taking **one value**. You cannot write `WHERE status IN (?)`, bind `"PAID,SHIPPED"`, and expect JDBC to interpret it as two elements; that is just **one** string value.
 
-Khi số phần tử do người dùng chọn thay đổi, hãy tạo động **số lượng marker**, không ghép giá trị của danh sách:
+When the user-selected element count varies, dynamically generate the **number of markers**, never concatenating list values:
 
 ~~~java
 import java.sql.Connection;
@@ -379,8 +379,8 @@ public static List<Long> findIdsByStatuses(
         DataSource dataSource, long tenantId, List<String> statuses)
         throws SQLException {
 
-    // Quy ước của API này: [] nghĩa là không chọn trạng thái nào,
-    // tức không có dòng nào phù hợp.
+    // Convention of this API: [] means no statuses selected,
+    // so no rows can match.
     if (statuses == null || statuses.isEmpty()) {
         return List.of();
     }
@@ -420,22 +420,22 @@ public static List<Long> findIdsByStatuses(
 }
 ~~~
 
-Ở đây, `Collections.nCopies(statuses.size(), "?")` chỉ tạo các marker do chương trình kiểm soát; **không nối bất cứ nội dung nào của status vào SQL**.
+Here, `Collections.nCopies(statuses.size(), "?")` only generates program-controlled markers; **none of the status content is concatenated into SQL**.
 
-Với danh sách rỗng, phải chọn ngữ nghĩa rõ ràng. Nếu `[]` có nghĩa “không lọc trạng thái”, hãy **bỏ điều kiện `IN`**. Nếu `[]` có nghĩa “không chọn giá trị nào nên không có bản ghi phù hợp”, hãy trả danh sách rỗng ngay như ví dụ hoặc dùng một mệnh đề luôn sai do code tạo ra. Đừng tự sinh `IN ()`, vì đây không phải cú pháp SQL có thể dùng nhất quán trên mọi DB.
+For empty lists, define clear semantics. If `[]` means "do not filter by status", **omit the `IN` condition**. If `[]` means "zero values selected so nothing matches", return an empty list immediately as shown above or use a code-generated always-false clause. Never generate `IN ()`, as it is not portable SQL across databases.
 
-Danh sách rất dài có thể vấp giới hạn số lượng marker của DB/driver và làm câu SQL khó tối ưu. Khi xử lý hàng nghìn giá trị, cân nhắc chia lô, bảng tạm, tham số mảng hoặc phương pháp riêng của DB phù hợp, sau khi đo đạc.
+Very long lists can hit DB/driver marker limits and make queries hard to optimize. When handling thousands of values, consider batching, temporary tables, array parameters, or a DB-specific approach after measuring.
 
-## 8. Sắp xếp động: tên cột và ASC/DESC cần danh sách cho phép
+## 8. Dynamic sorting: column names and ASC/DESC require an allowlist
 
-Marker `?` chỉ dành cho **giá trị**, không thay thế được tên cột hoặc từ khóa:
+`?` markers are solely for **values**, and cannot replace column names or keywords:
 
 ~~~sql
--- Sai ý tưởng: không dùng ? để thay tên cột hoặc ASC/DESC.
+-- Wrong idea: do not use ? to replace column names or ASC/DESC.
 ORDER BY ? ?
 ~~~
 
-Nếu tham số đầu là chuỗi `"created_on"`, DB có thể hiểu là **một hằng chuỗi** trong biểu thức sắp xếp, không phải tên cột. Hãy ánh xạ lựa chọn của người dùng sang **một đoạn SQL hằng số có trong allowlist**:
+If the first parameter is `"created_on"`, the DB may treat it as **a string constant** in the sort expression rather than a column name. Map the user's selection to **a constant SQL fragment in an allowlist**:
 
 ~~~java
 String orderBy;
@@ -454,18 +454,18 @@ switch (requestedSort) {
 sql.append(" ORDER BY ").append(orderBy);
 ~~~
 
-`requestedSort` là tên lựa chọn bên ngoài, nhưng nó **chỉ được dùng để chọn** một đoạn SQL cố định. Không ghép trực tiếp:
+`requestedSort` is an external option name, but it is **only used to select** a fixed SQL fragment. Never concatenate directly:
 
 ~~~java
-// Nguy hiểm: đầu vào ngoài có thể biến thành cú pháp SQL.
+// Dangerous: external input can turn into SQL syntax.
 sql.append(" ORDER BY ").append(requestedSort);
 ~~~
 
-Tương tự, nếu người dùng được chọn trường để lọc, tên bảng hoặc toán tử, dùng enum/allowlist để ánh xạ sang cấu trúc đã định nghĩa thay vì bind tên cột bằng dấu `?` hoặc chèn nguyên văn.
+Similarly, if users can choose a filter field, table name, or operator, use an enum/allowlist to map to predefined structures instead of binding column names with `?` or interpolating raw strings.
 
-## 9. Phân trang với tham số: chuẩn hóa giới hạn và thứ tự
+## 9. Parameterized pagination: normalizing limits and ordering
 
-Truy vấn tìm kiếm có thể trả hàng triệu dòng. Một cách giới hạn số hàng là phân trang. Với **PostgreSQL, MySQL và một số DB hỗ trợ cú pháp này**, có thể dùng:
+Search queries can match millions of rows. One way to limit rows is pagination. With **PostgreSQL, MySQL, and other DBs supporting this syntax**, you can use:
 
 ~~~sql
 SELECT id, status
@@ -475,11 +475,11 @@ ORDER BY created_on DESC, id DESC
 LIMIT ? OFFSET ?
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 int requestedSize = 25;
-int pageIndex = 2;  // Trang thứ ba nếu đếm trang từ 0.
+int pageIndex = 2;  // Third page if 0-based paging.
 
 if (pageIndex < 0) {
     throw new IllegalArgumentException("Invalid pageIndex");
@@ -492,19 +492,19 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setLong(1, tenantId);
     statement.setInt(2, pageSize);
     statement.setInt(3, offset);
-    // executeQuery(), đọc ResultSet và đóng tài nguyên.
+    // executeQuery(), read ResultSet, and close resources.
 }
 ~~~
 
-Trong ví dụ, `sql` là câu SQL đã được dựng sẵn với ba dấu `?`, và `connection` đang mở. `Math.multiplyExact` giúp phát hiện tràn số khi tính offset; trong ứng dụng thật, nên kiểm soát cả giá trị trang tối đa hoặc chuyển sang phân trang theo cursor/keyset khi dữ liệu lớn.
+In this example, `sql` is a pre-built SQL string with three `?` marks, and `connection` is open. `Math.multiplyExact` catches integer overflow when computing the offset; in production applications, also cap the maximum page number or switch to cursor/keyset pagination for large datasets.
 
-**Cú pháp phân trang không hoàn toàn di động.** SQL Server, Oracle và các hệ khác có thể dùng `OFFSET ... FETCH`, `TOP` hoặc cú pháp riêng; việc bind vị trí `LIMIT/OFFSET` cũng phụ thuộc driver. Tránh ghép trực tiếp số do người dùng gửi vào SQL chỉ để né các giới hạn đó; hãy chọn cú pháp phù hợp DB và bind tham số nơi được hỗ trợ.
+**Pagination syntax is not fully portable.** SQL Server, Oracle, and others may use `OFFSET ... FETCH`, `TOP`, or custom syntax; parameter binding support for `LIMIT/OFFSET` also depends on the driver. Avoid concatenating user-supplied numbers directly into SQL just to work around those limits; use syntax suited to your DB and bind parameters wherever supported.
 
-Thứ tự ổn định có khóa phụ `id` giúp hạn chế việc bản ghi có cùng `created_on` bị sắp xếp không xác định. Khi dữ liệu thay đổi giữa các lần phân trang, `OFFSET` vẫn có thể bỏ sót/trùng dòng; đây là vấn đề nhất quán khi phân trang, không được giải quyết chỉ bằng PreparedStatement.
+A deterministic sort with a secondary key like `id` prevents records sharing the same `created_on` from sorting nondeterministically. When data changes between page requests, `OFFSET` can still skip or duplicate rows; this is a pagination consistency issue that `PreparedStatement` alone cannot solve.
 
-## 10. Phương án WHERE tĩnh với bộ lọc null: khi nào nên cân nhắc?
+## 10. Static WHERE with nullable filters: when should you consider it?
 
-Ngoài việc thêm/bớt các đoạn SQL, có thể giữ một câu SQL cố định:
+Instead of adding/removing SQL clauses, you can keep a single static SQL statement:
 
 ~~~sql
 SELECT id, status
@@ -514,10 +514,10 @@ WHERE tenant_id = ?
   AND (? IS NULL OR total >= ?)
 ~~~
 
-Ý tưởng: nếu tham số trạng thái vắng mặt, cho phép mọi trạng thái; nếu có, áp dụng phép so sánh. Tuy nhiên, mỗi bộ lọc **cần hai marker** trong ví dụ này và bạn phải bind cả hai.
+The idea: if the status parameter is absent, allow any status; if present, apply the comparison. However, each filter **requires two markers** here and you must bind both:
 
 ~~~java
-// Chỉ minh họa cách bind: SQL có 5 dấu ?.
+// Illustrating binding only: SQL has 5 ? marks.
 statement.setLong(1, tenantId);
 
 if (status == null) {
@@ -537,98 +537,98 @@ if (minTotal == null) {
 }
 ~~~
 
-Cách này có vài giới hạn thực tế:
+This approach has several practical limitations:
 
-- Một số driver/DB gặp khó khăn khi suy luận kiểu của marker trong biểu thức `? IS NULL`; cần kiểm tra cách bind kiểu và cú pháp tương thích.
-- Các mệnh đề `OR` có thể làm kế hoạch thực thi kém hiệu quả so với các câu SQL chỉ chứa bộ lọc cần thiết, nhất là với cột có chỉ mục và dữ liệu lớn.
-- Cần phân biệt rõ “không lọc” với “tìm dòng có giá trị SQL NULL”.
+- Some drivers/DBs struggle to infer the type of a marker in `? IS NULL`; check typed binding and compatible syntax.
+- `OR` clauses can produce worse execution plans than SQL containing only the active filters, especially on indexed columns and large datasets.
+- You still must distinguish "no filter" from "match rows with SQL NULL".
 
-Vì thế, phương án **tạo các điều kiện cần thiết rồi bind tương ứng** thường dễ hiểu và dễ tối ưu cho biểu mẫu có nhiều bộ lọc tùy chọn. Cách `? IS NULL OR ...` vẫn có thể phù hợp khi đã kiểm thử hiệu năng và khả năng tương thích với DB đang dùng.
+Therefore, **assembling only the needed conditions and binding accordingly** is generally easier to understand and optimize for forms with many optional filters. The `? IS NULL OR ...` pattern can still work when you have tested its performance and compatibility on your target DB.
 
-## 11. Giữ cấu trúc SQL và danh sách tham số đồng bộ
+## 11. Keeping SQL structure and parameter lists synchronized
 
-Khi có nhiều điều kiện, sai lầm phổ biến là thêm `AND ... ?` nhưng **quên bind** hoặc bind sai vị trí:
+When there are many conditions, a common mistake is appending `AND ... ?` and **forgetting to bind** or binding at the wrong index:
 
 ~~~java
-// SQL có 3 marker:
+// SQL has 3 markers:
 String sql = "SELECT id FROM orders " +
              "WHERE tenant_id = ? AND status = ? AND total >= ?";
 
-// Sai: giá trị status lại được bind vào vị trí tenant_id.
+// Wrong: status value is bound into tenant_id's position.
 // statement.setString(1, status);
 ~~~
 
-JDBC đánh số tham số từ **1**, theo thứ tự marker xuất hiện trong SQL. Đừng dùng chỉ số 0, và đừng cố dùng một index cố định cho từng loại lọc nếu các điều kiện trước đó có thể bị bỏ qua.
+JDBC numbers parameters from **1**, in the order markers appear in SQL. Do not use index 0, and do not hardcode a fixed index for each filter if preceding conditions can be skipped.
 
-Hai cách quản lý thường gặp:
+Two common management patterns:
 
-- **Cùng điều kiện boolean ở cả hai pha**: mã mục 4 dùng `hasStatus`, `hasMinTotal`, `hasCreatedFrom`, `hasName` khi ghép SQL và khi bind, với `int index = 1` và `index++`.
-- **Gom cấu trúc điều kiện và hành động bind**: với hệ thống nhiều điều kiện phức tạp, tạo một đối tượng điều kiện bao gồm đoạn SQL cố định và hàm bind tham số có kiểu; sau khi dựng SQL, duyệt cùng danh sách điều kiện để bind. Nếu sử dụng thư viện query builder/ORM có hỗ trợ, để thư viện quản lý marker và vị trí tham số.
+- **Same boolean flags in both phases:** the code in Section 4 uses `hasStatus`, `hasMinTotal`, `hasCreatedFrom`, and `hasName` both when building SQL and when binding, with `int index = 1` and `index++`.
+- **Bundle condition fragment and binding action:** for systems with many complex conditions, create a condition object pairing a fixed SQL fragment with a typed parameter-binding function; after building SQL, iterate the same list of conditions to bind. If using a query builder/ORM library, let it manage markers and indices.
 
-`ParameterMetaData` có thể giúp hỏi về tham số ở một số driver, nhưng không nên giả định mọi driver hỗ trợ đầy đủ metadata trước khi thực thi; đọc SQL được xây dựng và kiểm thử các tổ hợp bộ lọc vẫn là biện pháp nền tảng.
+`ParameterMetaData` can inspect parameters on some drivers, but do not assume every driver supports full metadata prior to execution; reading the constructed SQL and testing filter combinations remains essential.
 
-Một bộ lọc mới cần được cập nhật **ở cả phần SQL lẫn bind giá trị**, và nên có test cho trường hợp bộ lọc được bật độc lập cùng với trường hợp bật chung với bộ lọc khác.
+Any new filter must be updated **in both the SQL construction and the value binding**, and should have tests both standalone and combined with other filters.
 
-## 12. Những điểm quan trọng về hiệu năng và tính nhất quán
+## 12. Key points on performance and consistency
 
-`PreparedStatement` giúp phân biệt giá trị và cú pháp, đồng thời có thể cho phép driver/DB tái sử dụng kế hoạch thực thi. Tuy nhiên, **mỗi tổ hợp điều kiện tạo ra một cấu trúc SQL khác nhau**, nên không nhất thiết dùng chung một prepared plan. Đó là hành vi bình thường; không nên hy sinh kế hoạch truy vấn chỉ để mọi yêu cầu đều có một chuỗi SQL duy nhất.
+`PreparedStatement` separates values from syntax and may allow the driver/DB to reuse execution plans. However, **each combination of conditions produces a different SQL structure**, so they will not necessarily share a single prepared plan. That is normal behavior; do not sacrifice query plans just to force every request into a single SQL string.
 
-Các yếu tố khác cần quan sát:
+Other factors to monitor:
 
-| Yếu tố | Rủi ro | Cách xử lý |
+| Factor | Risk | Mitigation |
 | --- | --- | --- |
-| Nhiều điều kiện `OR` bao quanh bộ lọc không dùng | Có thể khó tối ưu hoặc giảm hiệu quả index | Cân nhắc chỉ thêm điều kiện thực sự cần |
-| `LIKE '%...%'` | Dễ phải quét nhiều hàng | Dùng index/công cụ tìm kiếm phù hợp |
-| `IN` quá dài | Vượt giới hạn marker, SQL phức tạp | Hạn chế số phần tử, cân nhắc giải pháp DB-specific |
-| Không có `ORDER BY` ổn định | Phân trang không nhất quán | Sắp xếp theo các cột có thứ tự xác định |
-| Bỏ sót bộ lọc quyền truy cập | Trả dữ liệu không thuộc quyền người dùng | Giữ điều kiện bảo mật bắt buộc ngoài logic tùy chọn |
-| Dữ liệu thay đổi giữa hai câu truy vấn | `COUNT(*)` và danh sách trang có thể không khớp | Chọn transaction/isolation hoặc UX phù hợp |
+| Many `OR` predicates wrapping unused filters | Harder to optimize or reduced index efficiency | Consider appending only actually needed conditions |
+| `LIKE '%...%'` | Often requires broad row scans | Use appropriate indexes or search tools |
+| Overly long `IN` lists | Exceeds marker limits, complex SQL | Cap element count, consider DB-specific solutions |
+| Missing deterministic `ORDER BY` | Inconsistent pagination | Sort by columns yielding a deterministic order |
+| Omitting access-control filter | Returns unauthorized data | Keep mandatory security predicates outside optional logic |
+| Data changes between two queries | `COUNT(*)` and page rows may disagree | Choose appropriate transaction/isolation or UX |
 
-Nếu chức năng tìm kiếm đếm tổng số và lấy một trang dữ liệu bằng hai câu SQL, kết quả có thể lệch khi có giao dịch khác thay đổi dữ liệu giữa hai lần đọc. JDBC bind đúng tham số không tự giải quyết vấn đề này; khi cần snapshot nhất quán, phải thiết kế giao dịch và mức cô lập phù hợp.
+If a search feature counts total rows and fetches a page using two separate SQL queries, results can diverge when another transaction modifies data between reads. Binding JDBC parameters properly does not solve this; when a consistent snapshot is needed, design the transaction and isolation level accordingly.
 
-## 13. Các lỗi thường gặp
+## 13. Common mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Ghép `" AND status = '" + userStatus + "'"` | Có thể bị SQL injection hoặc lỗi dấu nháy | Thêm `" AND status = ?"` và bind `setString` |
-| Gọi `prepareStatement` sau khi đã nội suy đầu vào | Không được bảo vệ khỏi injection | Giữ giá trị ngoài SQL, dùng marker `?` thật |
-| Bind cố định `setString(2, ...)` khi điều kiện trước có thể vắng mặt | Sai vị trí tham số hoặc thiếu marker | Dùng chỉ số `index++` theo thứ tự câu SQL |
-| Dùng `column = ?` để tìm `NULL` | Phép so sánh `= NULL` không đúng ý nghĩa | Tạo điều kiện `IS NULL` riêng |
-| Bind chuỗi `"A,B"` vào một dấu `?` trong `IN (?)` | DB xử lý thành một chuỗi, không phải danh sách | Tạo đúng số marker và bind từng phần tử |
-| Ghép chuỗi `ORDER BY` từ request | Có thể cho phép thay đổi cú pháp ngoài dự kiến | Chọn đoạn `ORDER BY` từ allowlist/enum |
-| Tin `LIKE ?` tự coi `%` và `_` là ký tự nguyên văn | Kết quả tìm kiếm rộng hơn mong muốn | Escape wildcard khi nghiệp vụ yêu cầu tìm nguyên văn |
-| Tạo `IN ()` cho danh sách rỗng | Lỗi cú pháp hoặc hành vi không di động | Định nghĩa rõ ngữ nghĩa empty-list rồi skip/return empty |
-| Bỏ điều kiện tenant vì xem nó là bộ lọc tùy chọn | Rò dữ liệu giữa người dùng/tenant | Luôn giữ predicate phân quyền bắt buộc |
-| Trả `ResultSet` khi `Connection` đã đóng | Không thể duyệt kết quả hợp lệ | Ánh xạ dữ liệu trong phạm vi `try-with-resources` |
+| Concatenating `" AND status = '" + userStatus + "'"` | Risks SQL injection or quote syntax errors | Append `" AND status = ?"` and bind via `setString` |
+| Calling `prepareStatement` after interpolating input | Not protected against injection | Keep values out of SQL, use real `?` markers |
+| Hardcoding `setString(2, ...)` when earlier condition is optional | Wrong parameter index or missing marker | Use `index++` matching SQL order |
+| Using `column = ?` to match `NULL` | `= NULL` comparison does not behave as intended | Build a separate `IS NULL` condition |
+| Binding `"A,B"` to one `?` in `IN (?)` | DB sees one string, not a list | Generate the exact marker count and bind each element |
+| Concatenating `ORDER BY` string from request | Allows unexpected syntax changes | Pick `ORDER BY` fragment from an allowlist/enum |
+| Assuming `LIKE ?` treats `%` and `_` as literals | Search results broader than intended | Escape wildcards when literal matching is required |
+| Generating `IN ()` for an empty list | Syntax error or non-portable behavior | Define empty-list semantics clearly, then skip/return empty |
+| Treating tenant filter as optional | Cross-user/cross-tenant data leak | Always enforce mandatory authorization predicates |
+| Returning `ResultSet` after `Connection` closes | Cannot iterate results validly | Map rows inside `try-with-resources` |
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-**Bài 1.** Người dùng không nhập trạng thái, nhưng nhập tổng tiền tối thiểu `250.00`. Với repository ở mục 4, SQL có bao nhiêu marker trước phần `ORDER BY`?
+**Exercise 1.** The user leaves status blank, but enters minimum total `250.00`. In the repository from Section 4, how many markers does the SQL have before `ORDER BY`?
 
-**Đáp án:** Hai marker: `tenant_id = ?` và `total >= ?`. Thứ tự bind là `tenantId` (vị trí 1), `minTotal` (vị trí 2).
+**Answer:** Two markers: `tenant_id = ?` and `total >= ?`. Binding order is `tenantId` (position 1), `minTotal` (position 2).
 
-**Bài 2.** Người dùng nhập từ khóa `50%_OFF` và yêu cầu tìm chuỗi đúng nghĩa đen. Có thể bind `"%50%_OFF%"` mà không escape không?
+**Exercise 2.** The user enters keyword `50%_OFF` and expects literal matching. Can you bind `"%50%_OFF%"` without escaping?
 
-**Đáp án:** Không, nếu ứng dụng không muốn người dùng điều khiển wildcard. Với escape character `!`, mẫu bind là `"%50!%!_OFF%"`; phải dùng SQL có `ESCAPE '!'` tương ứng.
+**Answer:** No, if the application does not want the user controlling wildcards. With escape character `!`, the bound pattern is `"%50!%!_OFF%"`; the SQL must include the matching `ESCAPE '!'`.
 
-**Bài 3.** Một filter tìm đơn hàng có `note IS NULL`, một filter khác không xét `note`. Dùng một biến Java `note == null` cho cả hai ý nghĩa có tốt không?
+**Exercise 3.** One filter searches for orders with `note IS NULL`, while another ignores `note`. Is using a single Java variable `note == null` for both meanings a good design?
 
-**Đáp án:** Không. Nên có chế độ lọc rõ ràng, chẳng hạn `ANY`, `IS_NULL` và `EQUALS`, rồi tạo đúng điều kiện SQL. `= NULL` không tương đương `IS NULL`.
+**Answer:** No. Use explicit filter modes such as `ANY`, `IS_NULL`, and `EQUALS`, and emit the right SQL condition. `= NULL` is not equivalent to `IS NULL`.
 
-**Bài 4.** Muốn lọc trạng thái theo danh sách `["PAID", "SHIPPED", "CANCELLED"]`. Cần bao nhiêu marker bên trong `IN`?
+**Exercise 4.** You want to filter status by the list `["PAID", "SHIPPED", "CANCELLED"]`. How many markers are needed inside `IN`?
 
-**Đáp án:** Ba: `IN (?, ?, ?)`; bind từng phần tử bằng một `setString`. Một chuỗi `"PAID,SHIPPED,CANCELLED"` bind vào một dấu hỏi không thay thế cho danh sách.
+**Answer:** Three: `IN (?, ?, ?)`; bind each element with a `setString` call. A single string `"PAID,SHIPPED,CANCELLED"` bound to one question mark does not replace a list.
 
-**Bài 5.** Client gửi `requestedSort = "created_on; DROP TABLE orders"`. Làm thế nào để tránh chèn nội dung này vào SQL?
+**Exercise 5.** A client sends `requestedSort = "created_on; DROP TABLE orders"`. How do you prevent inserting this text into SQL?
 
-**Đáp án:** Không bao giờ ghép thẳng `requestedSort`. Chỉ ánh xạ các lựa chọn được phép sang những đoạn `ORDER BY` hằng số, còn giá trị không nằm trong danh sách thì từ chối hoặc dùng thứ tự mặc định.
+**Answer:** Never concatenate `requestedSort` directly. Only map allowed options to constant `ORDER BY` fragments, and reject or fall back to a default for unlisted values.
 
-**Bài 6.** Vì sao không nên coi `status` là bộ lọc tùy chọn nhưng lại cũng để `tenant_id` tùy chọn?
+**Exercise 6.** Why shouldn't `tenant_id` be treated as an optional filter the way `status` is?
 
-**Đáp án:** `status` là tiện ích tìm kiếm; `tenant_id` là phạm vi dữ liệu mà ứng dụng phải tuân thủ. Bỏ điều kiện tenant khi trống có thể trả dữ liệu không thuộc quyền truy cập của người gọi.
+**Answer:** `status` is a search convenience; `tenant_id` is a data scope the application must enforce. Dropping the tenant condition when empty could return data the caller is not authorized to access.
 
-## 15. Ghi nhớ
+## 15. Takeaway
 
-Trong JDBC, **`PreparedStatement` chỉ bảo vệ dữ liệu được truyền qua marker tham số**. Với điều kiện tìm kiếm tùy chọn, hãy lắp ghép **những đoạn SQL hằng số** theo tiêu chí đã được kiểm tra, sau đó bind **mọi giá trị đầu vào** theo vị trí `1, 2, 3, ...` tương ứng. Dùng `IS NULL` cho nhu cầu tìm giá trị SQL NULL; xử lý `LIKE` và `IN` theo ngữ nghĩa mong muốn; chọn tên cột và `ORDER BY` qua allowlist; giới hạn phân trang và giữ các predicate phân quyền luôn có hiệu lực.
+In JDBC, **`PreparedStatement` only protects data passed through parameter markers**. For optional search conditions, assemble **constant SQL fragments** based on validated criteria, then bind **all input values** at positions `1, 2, 3, ...` in matching order. Use `IS NULL` when searching for SQL NULL; handle `LIKE` and `IN` according to desired semantics; pick column names and `ORDER BY` via an allowlist; bound pagination; and keep authorization predicates unconditionally enforced.
 
-Mẫu thực hành có thể nhớ là: **xác định tiêu chí → dựng SQL chỉ bằng các mảnh tin cậy → tạo PreparedStatement → bind đúng thứ tự và kiểu → executeQuery → duyệt ResultSet trong try-with-resources**. Cách làm này vừa hạn chế SQL injection, vừa giữ logic lọc rõ ràng và dễ kiểm tra khi số lượng điều kiện tăng.
+A practical pattern to remember is: **determine criteria → build SQL using only trusted fragments → create PreparedStatement → bind in exact order and type → executeQuery → iterate ResultSet inside try-with-resources**. This limits SQL injection while keeping filter logic clear and easy to audit as conditions grow.

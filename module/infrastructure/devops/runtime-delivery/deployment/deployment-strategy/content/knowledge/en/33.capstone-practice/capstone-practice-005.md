@@ -1,19 +1,19 @@
-# Triển khai Canary với nhóm đối chứng, cổng phân tích và dừng tự động
+# Deploying Canary with Control Groups, Analysis Gates, and Automated Stopping
 
-> **Phạm vi bài học:** Thực hành tổng hợp trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài capstone xây dựng một chiến dịch Canary có nhóm đối chứng, nhóm candidate, phép đo định lượng và cơ chế tự dừng. Người học thiết kế cohort ổn định, triển khai hai phiên bản, ghi nhận exposure, so sánh health/business metrics, áp dụng cổng đủ mẫu và đủ thời gian, tự động pause/rollback khi có regression, rồi chứng minh dữ liệu và side effect vẫn nhất quán trên Kubernetes hoặc cloud.
+> **Lesson Scope:** Integrated capstone practice in the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module. This capstone builds a Canary campaign featuring a control group, a candidate group, quantitative measurement, and an automated stop mechanism. Learners design stable cohorts, deploy two versions, record exposure, compare health/business metrics, enforce minimum sample and duration gates, automatically pause/roll back on regression, and prove data and side effects remain consistent on Kubernetes or the cloud.
 
-## 1. Bài toán capstone
+## 1. Capstone Problem Statement
 
-Một service checkout đang chạy phiên bản stable v1. Nhóm phát triển muốn phát hành v2 có thay đổi ở luồng tạo đơn và truy vấn tồn kho. Release cần được kiểm chứng dưới production traffic nhưng không muốn đưa toàn bộ người dùng sang v2 ngay từ đầu.
+A checkout service is running stable v1. The development team wants to release v2, which changes order creation and inventory lookup flows. The release must be validated under production traffic without shifting all users to v2 upfront.
 
-Chiến dịch sẽ chia traffic thành hai nhóm:
+The campaign splits traffic into two groups:
 
-- **Control group:** tiếp tục chạy v1, làm đường cơ sở để so sánh.
-- **Candidate/Treatment group:** chạy v2, nhận một phần traffic được giới hạn.
+- **Control group:** continues running v1, serving as the comparison baseline.
+- **Candidate/Treatment group:** runs v2, receiving a bounded slice of traffic.
 
-Release controller quan sát hai nhóm trong cùng khoảng thời gian. Nếu candidate đạt các quality gate và có đủ dữ liệu, controller tăng exposure theo kế hoạch. Nếu phát hiện lỗi nghiêm trọng hoặc regression vượt ngưỡng, controller dừng tăng traffic và đưa candidate về 0% theo policy đã được phê duyệt.
+The release controller observes both groups over the same window. If the candidate passes quality gates with sufficient data, the controller increases exposure as planned. If severe errors or threshold-breaching regressions occur, the controller stops ramping traffic and sets candidate weight to 0% per approved policy.
 
-Mục tiêu là chứng minh release mới hoạt động tốt hơn hoặc ít nhất không làm suy giảm các chỉ số bắt buộc, đồng thời có thể dừng và phục hồi an toàn.
+The goal is to prove the new release performs better—or at least does not degrade mandatory metrics—while remaining safely stoppable and recoverable.
 
 ~~~text
                    Production requests
@@ -45,111 +45,111 @@ Mục tiêu là chứng minh release mới hoạt động tốt hơn hoặc ít 
              Promote / hold     Verify recovery
 ~~~
 
-Các tỷ lệ 95/5 chỉ là ví dụ ban đầu. Tỷ lệ thật cần dựa trên blast radius, lưu lượng, capacity, loại thay đổi và khả năng thu thập đủ sample.
+The 95/5 split is only an initial example. Real splits must reflect blast radius, traffic volume, capacity, change type, and sample collection speed.
 
-## 2. Phân biệt Canary rollout với A/B testing sản phẩm
+## 2. Distinguishing Canary Rollouts from Product A/B Testing
 
-Hai nhóm đối chứng và candidate có thể trông giống một thí nghiệm A/B, nhưng mục tiêu chính khác nhau.
+Control and candidate groups may resemble an A/B experiment, but their primary goals differ.
 
-| Khía cạnh | Canary deployment | Product A/B test |
+| Aspect | Canary deployment | Product A/B test |
 | --- | --- | --- |
-| Câu hỏi | Bản phát hành mới có an toàn và ổn định không? | Biến thể sản phẩm nào tạo kết quả người dùng tốt hơn? |
-| Control | Phiên bản đang ổn định | Trải nghiệm hiện tại |
-| Treatment | Phiên bản candidate | Biến thể tính năng/UX |
-| Primary signal | Reliability, latency, correctness và business guardrails | Conversion, retention hoặc outcome sản phẩm |
-| Thời gian | Theo rollout, bake window và release risk | Theo chu kỳ hành vi và thiết kế thí nghiệm |
-| Quyết định | Promote, hold, stop hoặc rollback | Chọn biến thể, tiếp tục thử nghiệm hoặc kết thúc |
+| Question | Is the new release safe and stable? | Which product variant yields better user outcomes? |
+| Control | Current stable version | Current experience |
+| Treatment | Candidate version | Feature/UX variant |
+| Primary signal | Reliability, latency, correctness, and business guardrails | Conversion, retention, or product outcomes |
+| Duration | Driven by rollout, bake window, and release risk | Driven by behavioral cycles and experiment design |
+| Decision | Promote, hold, stop, or roll back | Pick winner, continue test, or conclude |
 
-Một Canary có thể đo conversion hoặc business success để phát hiện regression, nhưng không tự động là thí nghiệm sản phẩm hợp lệ. Nếu cùng lúc thay code, UX, giá và chính sách, không thể quy kết sự khác biệt chỉ cho phiên bản runtime.
+A Canary may track conversion or business success to detect regressions, yet it is not automatically a valid product experiment. Changing code, UX, pricing, and policy simultaneously prevents attributing differences solely to the runtime version.
 
-Trong capstone này, chỉ thay đổi release candidate. Control và candidate dùng cùng business policy, cohort eligibility và dữ liệu đầu vào tương đương. Mọi feature flag khác phải giữ nguyên hoặc được ghi nhận như một biến riêng.
+In this capstone, only the release candidate changes. Control and candidate share the same business policy, cohort eligibility, and equivalent input data. Any other feature flags must remain constant or be tracked as separate variables.
 
-## 3. Kết quả cần bàn giao
+## 3. Required Deliverables
 
-Khi hoàn thành capstone, nhóm phải có các kết quả có thể kiểm tra:
+Upon completing the capstone, the team must produce verifiable deliverables:
 
-1. Release hypothesis và phạm vi thay đổi.
-2. Sơ đồ control/candidate và cách gán cohort.
-3. Artifact/version/config identity của hai nhóm.
-4. Danh sách metric, primary outcome và hard guardrail.
-5. Kế hoạch minimum observation time và minimum sample size.
-6. Bảng phân tích control so với candidate.
-7. Release controller có state machine và stop action idempotent.
-8. Routing policy có thể xác minh bằng traffic thực tế.
-9. Kịch bản rollback, data reconciliation và RTO/RPO.
-10. Báo cáo kết quả, exception và quyết định promote/hold/rollback.
+1. Release hypothesis and scope of change.
+2. Control/candidate diagram and cohort assignment design.
+3. Artifact/version/config identity for both groups.
+4. List of metrics, primary outcome, and hard guardrails.
+5. Minimum observation time and minimum sample size plan.
+6. Control vs. candidate comparison table.
+7. Release controller state machine with idempotent stop actions.
+8. Routing policy verifiable with live traffic.
+9. Rollback scenario, data reconciliation, and RTO/RPO.
+10. Results report, exceptions, and promote/hold/rollback decision.
 
-Không coi việc pipeline chạy hết các stage là bằng chứng release an toàn. Kết quả phải có telemetry, version coverage, sample count và evidence về side effect.
+Do not treat a pipeline completing all stages as proof of a safe release. Results must include telemetry, version coverage, sample counts, and side-effect evidence.
 
-## 4. Xác định giả thuyết và phạm vi thay đổi
+## 4. Defining Hypothesis and Scope of Change
 
-Trước khi triển khai, viết giả thuyết có thể bác bỏ.
+Before deploying, write a falsifiable hypothesis.
 
-Ví dụ:
+Examples:
 
-- Candidate v2 giảm thời gian xử lý checkout.
-- Tỷ lệ tạo đơn thành công không giảm quá ngưỡng chấp nhận.
-- Duplicate order/payment không tăng.
-- p95 latency không tăng vượt guardrail.
-- Database connection và inventory service không bị quá tải.
-- Candidate không làm thay đổi quyền truy cập hoặc dữ liệu được trả về.
+- Candidate v2 reduces checkout processing duration.
+- Order creation success rate does not drop beyond the acceptable threshold.
+- Duplicate orders/payments do not increase.
+- p95 latency does not exceed the guardrail.
+- Database connections and inventory service are not overloaded.
+- Candidate does not alter access control or returned data.
 
-Một release hypothesis tốt xác định:
+A good release hypothesis specifies:
 
-- Thành phần thay đổi.
-- User journey hoặc operation bị ảnh hưởng.
-- Chỉ số chính để đánh giá.
-- Mức regression tối đa có thể chấp nhận.
-- Khoảng quan sát.
-- Điều kiện dừng ngay.
-- Điều kiện promote.
-- Điều kiện cần hold do chưa đủ dữ liệu.
+- Changed components.
+- Affected user journeys or operations.
+- Primary metric for evaluation.
+- Maximum acceptable regression.
+- Observation window.
+- Immediate stop conditions.
+- Promotion conditions.
+- Hold conditions due to insufficient data.
 
-### 4.1. Tách release effect khỏi feature effect
+### 4.1. Separating Release Effects from Feature Effects
 
-Nếu v2 đồng thời bật một feature mới, không thể biết lỗi đến từ binary, feature behavior hay config. Có thể tắt feature flag trong cả hai nhóm để kiểm tra runtime patch trước; sau đó chạy thí nghiệm feature riêng. Nếu không thể tách, ghi rõ confounder và không đưa ra kết luận vượt quá bằng chứng.
+If v2 simultaneously enables a new feature, failures cannot be cleanly attributed to binary, feature behavior, or config. Keep the feature flag off in both groups to validate the runtime patch first; then run the feature experiment separately. If inseparable, document the confounder and do not draw conclusions beyond the evidence.
 
-### 4.2. Đặt decision contract trước khi chạy
+### 4.2. Defining the Decision Contract Upfront
 
-Viết trước các quyết định:
+Write decision outcomes beforehand:
 
-- PASS: đủ thời gian, đủ sample, không vi phạm guardrail và các metric chính đạt.
-- HOLD: chưa đủ sample/time, telemetry thiếu hoặc kết quả chưa rõ.
-- STOP: hard guardrail fail, lỗi bảo mật, data corruption hoặc duplicate side effect.
-- ROLLBACK: đưa candidate về 0% và xác minh stable nhận request mới.
-- PROMOTE: tăng tỷ lệ theo nấc đã duyệt; chỉ bước cuối mới đưa candidate lên 100%.
+- PASS: sufficient duration, sufficient samples, no guardrail breaches, and primary metrics pass.
+- HOLD: insufficient samples/time, missing telemetry, or inconclusive results.
+- STOP: hard guardrail fails, security breach, data corruption, or duplicate side effects.
+- ROLLBACK: set candidate to 0% and verify stable receives new requests.
+- PROMOTE: increase share by approved steps; only the final step brings candidate to 100%.
 
-Không đổi threshold sau khi đã xem kết quả chỉ để biến một lần chạy thất bại thành PASS. Nếu phải thay đổi, tạo decision revision mới và ghi lý do.
+Never alter thresholds after viewing results simply to turn a failed run into a PASS. If changes are needed, create a new decision revision and record the rationale.
 
-## 5. Thiết kế nhóm đối chứng và nhóm candidate
+## 5. Designing Control and Candidate Groups
 
-Control và candidate cần được tạo từ cùng một population đủ điều kiện. Chỉ khác nhau ở release version mà bài thử nghiệm muốn đánh giá.
+Control and candidate must draw from the same eligible population, differing only in the release version under evaluation.
 
-| Thuộc tính | Control | Candidate |
+| Attribute | Control | Candidate |
 | --- | --- | --- |
 | Release | Stable v1 | Candidate v2 |
-| Config | Cùng policy/config tương đương | Cùng policy/config tương đương |
+| Config | Equivalent policy/config | Equivalent policy/config |
 | Data contract | Shared compatible contract | Shared compatible contract |
-| Traffic source | Cùng nguồn và thời điểm | Cùng nguồn và thời điểm |
-| Eligibility | Cùng điều kiện | Cùng điều kiện |
-| Observability | Cùng metric/trace schema | Cùng metric/trace schema |
-| Side effect policy | Idempotency như nhau | Idempotency như nhau |
+| Traffic source | Same sources and timeframe | Same sources and timeframe |
+| Eligibility | Same criteria | Same criteria |
+| Observability | Same metric/trace schema | Same metric/trace schema |
+| Side-effect policy | Identical idempotency | Identical idempotency |
 
-### 5.1. Chọn đơn vị gán nhóm
+### 5.1. Selecting the Assignment Unit
 
-Đơn vị assignment có thể là:
+The assignment unit may be:
 
-- Request: phù hợp với một số kiểm thử stateless, nhưng cùng user có thể đi vào hai version.
-- Session: giữ các request trong một phiên ở cùng nhóm.
-- User/account: giữ hành vi của user ổn định giữa nhiều phiên.
-- Tenant: phù hợp hệ thống multi-tenant khi cần tránh trộn version trong cùng tenant.
-- Region/cell: phù hợp thử nghiệm theo hạ tầng hoặc khu vực.
+- Request: fits some stateless checks, though the same user can hit two versions.
+- Session: keeps requests within a session in the same group.
+- User/account: keeps user behavior consistent across sessions.
+- Tenant: fits multi-tenant systems avoiding mixed versions within a tenant.
+- Region/cell: fits infrastructure or geographic experiments.
 
-Chọn đơn vị theo state và hành trình nghiệp vụ. Với checkout có session và nhiều request liên quan, user/account hoặc session ổn định thường phù hợp hơn randomize từng request.
+Choose the unit based on state and business journey. For stateful checkout spanning multiple requests, user/account or stable session usually fits better than per-request randomization.
 
-### 5.2. Gán nhóm ổn định
+### 5.2. Stable Cohort Assignment
 
-Một cách phổ biến là hash ổn định của assignment key cùng experiment/release ID:
+A common method hashes the assignment key together with the experiment/release ID:
 
 ~~~text
 bucket = stable_hash(experiment_id + assignment_unit_id) mod 100
@@ -160,31 +160,31 @@ else:
     cohort = "control"
 ~~~
 
-Cùng assignment unit và cùng experiment ID sẽ nhận cùng cohort trong suốt chiến dịch. Nếu tỷ lệ candidate tăng, chỉ các bucket mới được đưa thêm vào candidate; không tạo assignment ngẫu nhiên mới mỗi request.
+The same assignment unit and experiment ID receive the same cohort throughout the campaign. When candidate percentage rises, only newly eligible buckets enter candidate; do not re-randomize on every request.
 
-Không dùng PII thô làm hash input có thể bị log. Dùng identifier nội bộ được bảo vệ, HMAC hoặc assignment service có kiểm soát. Không dùng dữ liệu nhạy cảm để quyết định cohort.
+Never use raw PII as a hash input that could be logged. Use protected internal identifiers, HMAC, or a controlled assignment service. Never use sensitive attributes to decide cohorts.
 
-### 5.3. Tránh client tự chọn candidate
+### 5.3. Preventing Client Self-Selection
 
-Không tin header do client gửi như X-Release-Cohort. Gateway cần xóa header đầu vào không đáng tin, xác định cohort theo policy và ghi header nội bộ mới. Chỉ routing layer được phép đặt cohort header.
+Never trust client-supplied headers like `X-Release-Cohort`. The gateway must strip untrusted incoming headers, evaluate cohort per policy, and inject a fresh internal header. Only the routing layer may set cohort headers.
 
-### 5.4. Khi tăng tỷ lệ, giữ cohort đã gán
+### 5.4. Preserving Assigned Cohorts During Ramp-Up
 
-Nếu một user đã ở candidate, đừng chuyển họ qua lại control/candidate trong cùng experiment trừ khi thiết kế yêu cầu crossover rõ ràng. Cohort assignment thay đổi giữa các request có thể làm sai kết quả và tạo lỗi state compatibility.
+Once a user is in candidate, do not bounce them between control and candidate during the same experiment unless an explicit crossover design is required. Changing cohort assignments mid-flight skews results and causes state compatibility bugs.
 
-## 6. Kiến trúc hệ thống và luồng dữ liệu
+## 6. System Architecture and Data Flow
 
-Một hệ thống tối thiểu gồm:
+A minimal system includes:
 
-- Edge/API Gateway: xác thực request và gán cohort.
-- Routing layer: đưa control đến stable, candidate đến candidate.
-- Stable pool: chạy v1.
-- Candidate pool: chạy v2.
-- Shared data services: database, cache, queue và external dependency.
-- Telemetry pipeline: metrics, logs, traces và exposure events.
-- Analysis job: tính metric theo cohort/version.
-- Release controller: quyết định hold/promote/stop/rollback.
-- Audit store: lưu quyết định và thao tác điều khiển.
+- Edge/API Gateway: authenticates requests and assigns cohorts.
+- Routing layer: sends control to stable, candidate to candidate.
+- Stable pool: runs v1.
+- Candidate pool: runs v2.
+- Shared data services: database, cache, queues, and external dependencies.
+- Telemetry pipeline: metrics, logs, traces, and exposure events.
+- Analysis job: computes metrics per cohort/version.
+- Release controller: decides hold/promote/stop/rollback.
+- Audit store: records decisions and control actions.
 
 ~~~text
 Client
@@ -218,13 +218,13 @@ Stable v1                Candidate v2
         Routing configuration
 ~~~
 
-### 6.1. Ghi nhận exposure event
+### 6.1. Recording Exposure Events
 
-Mỗi lần một assignment unit thực sự được đưa vào nhóm cần có exposure record hoặc event tương đương:
+Every time an assignment unit enters a group, emit an exposure record or equivalent event:
 
 - experiment/release ID;
 - cohort;
-- assignment unit reference đã pseudonymize;
+- pseudonymized assignment unit reference;
 - assigned version;
 - actual serving version;
 - timestamp;
@@ -232,124 +232,124 @@ Mỗi lần một assignment unit thực sự được đưa vào nhóm cần c�
 - eligibility decision;
 - assignment policy revision.
 
-Assignment và actual exposure là hai sự kiện khác nhau. User được gán candidate nhưng request có thể fail trước khi tới candidate. Phân tích phải xác định rõ dùng intention-to-treat (theo assignment) hay per-protocol (theo actual exposure), và không trộn hai denominator.
+Assignment and actual exposure are distinct events. A user assigned to candidate might fail before reaching candidate. Analysis must explicitly choose intention-to-treat (by assignment) or per-protocol (by actual exposure), without mixing denominators.
 
-### 6.2. Không ghi dữ liệu nhạy cảm vào telemetry
+### 6.2. Keeping Sensitive Data Out of Telemetry
 
-Không log access token, payment credential, full PII hoặc raw session secret. Dùng operation reference, pseudonymous cohort key và trace correlation theo retention policy. Không dùng assignment unit ID làm metric label cardinality cao.
+Never log access tokens, payment credentials, full PII, or raw session secrets. Use operation references, pseudonymous cohort keys, and trace correlation per retention policy. Never use assignment unit IDs as high-cardinality metric labels.
 
-## 7. Chọn metric: primary, secondary và guardrail
+## 7. Selecting Metrics: Primary, Secondary, and Guardrail
 
-Không nên chọn hàng chục metric rồi chỉ tìm metric nào trông tốt. Định nghĩa trước metric chính và guardrail.
+Do not collect dozens of metrics and cherry-pick whichever looks good. Pre-define primary metrics and guardrails.
 
-| Nhóm metric | Ví dụ | Vai trò |
+| Metric Category | Examples | Role |
 | --- | --- | --- |
-| Primary reliability | Tỷ lệ request lỗi, timeout, successful checkout | Quyết định chính về độ an toàn |
-| Latency | p50/p95/p99 theo route | Phát hiện regression hiệu năng |
-| Business outcome | Order success, payment authorization success | Kiểm tra hành vi nghiệp vụ |
-| Data correctness | Duplicate order, inventory mismatch, missing event | Hard safety guardrail |
-| Dependency | DB error, connection pool, cache, queue lag | Phát hiện tác động lan truyền |
-| Resource | CPU, memory, concurrency, throttling | Capacity và cost |
-| Security | Auth failure, policy bypass, suspicious access | Hard safety guardrail |
-| Experience | Retry rate, client abandonment | Tác động người dùng |
+| Primary reliability | Request error rate, timeouts, successful checkouts | Core safety decision |
+| Latency | p50/p95/p99 by route | Detect performance regressions |
+| Business outcome | Order success, payment authorization success | Validate business behavior |
+| Data correctness | Duplicate orders, inventory mismatch, missing events | Hard safety guardrail |
+| Dependency | DB errors, connection pools, cache, queue lag | Detect cascading impacts |
+| Resource | CPU, memory, concurrency, throttling | Capacity and cost |
+| Security | Auth failures, policy bypass, suspicious access | Hard safety guardrail |
+| Experience | Retry rate, client abandonment | User impact |
 
-### 7.1. Primary metric
+### 7.1. Primary Metric
 
-Chọn một hoặc số ít primary metric có quan hệ trực tiếp với giả thuyết. Ví dụ checkout success rate trên các checkout attempt đủ điều kiện. Xác định denominator rõ: mỗi order intent, mỗi session hay mỗi request.
+Select one or a small number of primary metrics directly tied to the hypothesis—for example, checkout success rate across eligible checkout attempts. Define the denominator clearly: per order intent, per session, or per request.
 
-Không dùng request count làm denominator nếu một checkout có thể tạo nhiều request retry.
+Do not use raw request count as the denominator if one checkout can trigger multiple retries.
 
-### 7.2. Secondary metric
+### 7.2. Secondary Metrics
 
-Secondary metrics giải thích nguyên nhân hoặc tác động phụ, như p95 latency, CPU, DB pool wait và cache hit ratio. Không biến secondary metric thành primary sau khi thấy kết quả thuận lợi.
+Secondary metrics explain root causes or side effects, such as p95 latency, CPU, DB pool wait, and cache hit ratio. Do not promote a secondary metric to primary after seeing favorable numbers.
 
-### 7.3. Hard guardrail
+### 7.3. Hard Guardrails
 
-Hard guardrail có quyền dừng ngay, không cần chờ statistical significance:
+Hard guardrails hold immediate stop authority without waiting for statistical significance:
 
-- Duplicate payment/order được xác nhận.
-- Data corruption hoặc inventory invariant fail.
+- Confirmed duplicate payment/order.
+- Data corruption or inventory invariant failure.
 - Authentication/authorization bypass.
 - Sensitive data exposure.
-- Error rate vượt ngưỡng nghiêm trọng.
-- Dependency saturation đe dọa toàn service.
-- Candidate không thể được quan sát hoặc không xác minh được version.
+- Error rate breaching severe thresholds.
+- Dependency saturation threatening the whole service.
+- Candidate unobservable or serving version unverifiable.
 
-### 7.4. So sánh trong cùng thời gian
+### 7.4. Contemporaneous Comparison
 
-Control và candidate phải được đo trong cùng time window, route mix, region và traffic conditions. Nếu candidate chỉ nhận traffic giờ thấp điểm, so sánh trực tiếp với control giờ cao điểm sẽ gây bias.
+Control and candidate must be measured over the same time window, route mix, region, and traffic conditions. Comparing off-peak candidate traffic directly against peak control traffic introduces bias.
 
-## 8. Kế hoạch sample size và observation window
+## 8. Sample Size and Observation Window Planning
 
-Canary 5% không tự động có đủ dữ liệu. Sample size phụ thuộc traffic, event rate, mức regression muốn phát hiện và đơn vị randomization.
+A 5% Canary does not automatically yield enough data. Sample size depends on traffic, event rate, minimum regression to detect, and randomization unit.
 
-Kế hoạch cần xác định:
+The plan must specify:
 
 - Minimum unique assignment units.
 - Minimum business operations.
-- Minimum requests cho metric kỹ thuật.
+- Minimum requests for technical metrics.
 - Minimum observation duration.
-- Peak/batch/cron window phải đi qua.
-- Mức chênh lệch nhỏ nhất có ý nghĩa vận hành (minimum detectable effect).
-- Confidence level/power hoặc quy tắc sequential analysis đã chọn.
+- Peak/batch/cron windows that must be traversed.
+- Minimum operationally meaningful difference (minimum detectable effect).
+- Chosen confidence level/power or sequential analysis rule.
 
-### 8.1. Ví dụ sample size
+### 8.1. Sample Size Example
 
-Giả sử baseline checkout error rate là 0,5% và nhóm muốn phát hiện mức tăng lên 1,0%, với kiểm định hai phía alpha 5% và power 80%. Một ước lượng gần đúng cho kiểm định hai tỷ lệ cho thấy cần khoảng vài nghìn quan sát độc lập mỗi nhóm (xấp xỉ 4.700 mỗi nhóm theo giả định đơn giản).
+Suppose baseline checkout error rate is 0.5% and the team wants to detect a rise to 1.0%, using a two-sided test with alpha 5% and power 80%. A rough estimate for a two-proportion test indicates several thousand independent observations per group (approximately 4,700 per group under simple assumptions).
 
-Đây chỉ là ví dụ định hướng. Nếu assignment theo tenant/user nhưng mỗi đơn vị tạo nhiều request, các request trong cùng đơn vị tương quan; không thể coi tất cả request là mẫu độc lập. Cần điều chỉnh theo cluster effect, baseline thực tế và metric distribution bằng công cụ thống kê phù hợp.
+This is only an illustrative estimate. When assigning by tenant/user where each unit emits multiple requests, requests within a unit are correlated; not all requests count as independent samples. Adjust for clustering, actual baseline, and metric distributions using proper statistical tools.
 
-### 8.2. Sample size không thay thế thời gian
+### 8.2. Sample Size Does Not Replace Time
 
-Một chiến dịch có thể đạt đủ request trong 10 phút nhưng chưa trải qua batch job đêm, peak traffic hoặc chu kỳ retry. Ngược lại, chạy 24 giờ với vài chục request vẫn không đủ bằng chứng.
+A campaign might hit request volume in 10 minutes without traversing nightly batch jobs, peak traffic, or retry cycles. Conversely, running 24 hours with a few dozen requests still lacks sufficient evidence.
 
-### 8.3. No-data là INCONCLUSIVE
+### 8.3. No-Data Means INCONCLUSIVE
 
-Nếu candidate không nhận đủ request, telemetry bị mất hoặc metric query lỗi, trạng thái là HOLD/INCONCLUSIVE. Không xem thiếu dữ liệu là zero error hoặc PASS.
+If the candidate receives too few requests, telemetry is lost, or metric queries fail, the state is HOLD/INCONCLUSIVE. Never treat missing data as zero errors or PASS.
 
-### 8.4. Tránh peeking tùy tiện
+### 8.4. Avoiding Arbitrary Peeking
 
-Nếu liên tục kiểm tra p-value rồi dừng ngay khi thấy thuận lợi, false positive tăng. Dùng một trong các cách:
+Continuously checking p-values and stopping as soon as results look good inflates false positives. Use one of:
 
-- Cố định sample size và observation window trước.
-- Dùng sequential testing với alpha-spending hoặc stopping boundary được thiết kế.
-- Dùng Bayesian decision rule có prior/threshold được định nghĩa trước.
+- Fixed sample size and observation window decided upfront.
+- Sequential testing with pre-designed alpha-spending or stopping boundaries.
+- Bayesian decision rules with pre-defined priors and thresholds.
 
-Không thay phương pháp giữa chiến dịch sau khi đã xem kết quả.
+Never change methods mid-campaign after seeing results.
 
-## 9. Sample Ratio Mismatch và cohort contamination
+## 9. Sample Ratio Mismatch and Cohort Contamination
 
-Nếu policy gán 5% candidate nhưng actual assignment/exposure chỉ có 1% hoặc 15%, có thể có lỗi assignment hoặc routing.
+If policy assigns 5% to candidate yet actual assignment/exposure is 1% or 15%, an assignment or routing bug may exist.
 
-Kiểm tra Sample Ratio Mismatch (SRM):
+Check Sample Ratio Mismatch (SRM):
 
-- Số assignment dự kiến và thực tế theo cohort.
-- Số exposure thực tế theo serving version.
-- Tỷ lệ request bị retry/fallback.
+- Expected vs. actual assignments per cohort.
+- Actual exposures per serving version.
+- Retry/fallback request rates.
 - Route/region/device/tenant eligibility.
 - Missing exposure events.
-- Client/gateway cache hoặc sticky session.
-- Header bị ghi đè hoặc assignment policy không đồng nhất.
+- Client/gateway caches or sticky sessions.
+- Overwritten headers or inconsistent assignment policies.
 
-### 9.1. SRM là tín hiệu phải điều tra
+### 9.1. SRM Requires Investigation
 
-Không chỉ điều chỉnh tỷ lệ trên dashboard cho khớp. Nếu assignment ratio sai, nhóm có thể không còn tương đương; kết quả phân tích mất độ tin cậy. Hold promotion cho đến khi giải thích được nguyên nhân.
+Do not simply adjust dashboard percentages to match. When assignment ratios deviate, groups may no longer be comparable; analysis loses validity. Hold promotion until the root cause is explained.
 
 ### 9.2. Contamination
 
-Contamination xảy ra khi control nhận code/behavior candidate hoặc candidate nhận behavior khác do config drift, shared cache, feature flag hay retry route sai.
+Contamination occurs when control receives candidate code/behavior or candidate receives other behavior due to config drift, shared cache, feature flags, or misrouted retries.
 
-Ví dụ user được gán control nhưng retry sau timeout đi vào candidate. Ghi assignment cohort và actual serving version cho mỗi attempt. Quy định rõ analysis theo assignment hay exposure và đo contamination rate.
+For example, a user assigned to control hits a timeout and retries into candidate. Log both assigned cohort and actual serving version per attempt. Specify whether analysis follows assignment or exposure, and measure contamination rate.
 
-### 9.3. Không để worker xử lý lẫn nhóm ngoài policy
+### 9.3. Preventing Out-of-Policy Worker Cross-Processing
 
-Nếu background worker chạy v2 trong khi HTTP control vẫn chạy v1, business outcome của control có thể bị ảnh hưởng bởi candidate. Xác định worker version, queue consumer ownership và event schema trong cùng experiment plan.
+If background workers run v2 while HTTP control runs v1, control business outcomes can be influenced by candidate. Specify worker versions, queue consumer ownership, and event schemas within the same experiment plan.
 
-## 10. Triển khai routing theo cohort trên Kubernetes
+## 10. Implementing Cohort Routing on Kubernetes
 
-Ví dụ dưới đây giả định cluster có Istio, hai Deployment riêng và một Gateway tin cậy gán cohort header. Stable dùng label track: stable; candidate dùng label track: candidate.
+The example below assumes a cluster with Istio, two separate Deployments, and a trusted Gateway setting the cohort header. Stable uses label `track: stable`; candidate uses label `track: candidate`.
 
-DestinationRule khai báo hai subset:
+DestinationRule declares two subsets:
 
 ~~~yaml
 apiVersion: networking.istio.io/v1beta1
@@ -368,7 +368,7 @@ spec:
         track: candidate
 ~~~
 
-VirtualService định tuyến request mang header cohort do gateway đặt:
+VirtualService routes requests carrying the gateway-injected cohort header:
 
 ~~~yaml
 apiVersion: networking.istio.io/v1beta1
@@ -400,21 +400,21 @@ spec:
               number: 8080
 ~~~
 
-### 10.1. Điều kiện bảo mật của header
+### 10.1. Header Security Conditions
 
-Gateway phải xóa header X-Release-Cohort do client gửi trước khi tự đặt giá trị nội bộ. Chỉ gateway/service identity được phép tạo header này. Nếu client có thể tự chọn candidate, cohort assignment và kết quả thử nghiệm có thể bị thao túng.
+The gateway must strip client-supplied `X-Release-Cohort` headers before setting the internal value. Only the gateway/service identity may set this header. If clients can self-select candidate, cohort assignment and test results can be manipulated.
 
-### 10.2. Kubernetes Service không tự chia weight theo version
+### 10.2. Kubernetes Services Do Not Split Weights by Version
 
-Service thông thường chọn Pod theo selector. Việc chia cohort ở đây do Istio VirtualService/DestinationRule và gateway assignment thực hiện. Nếu dùng Gateway API, Ingress controller hoặc cloud load balancer khác, cấu hình cần theo đúng implementation.
+Standard Services select Pods via selectors. Cohort splitting here is performed by Istio VirtualService/DestinationRule and gateway assignment. When using Gateway API, another Ingress controller, or a cloud load balancer, configure according to that implementation.
 
-### 10.3. Xác minh routing thực tế
+### 10.3. Verifying Live Routing
 
-Không chỉ đọc manifest. Gửi test request cho control/candidate cohort, xác nhận response release metadata và kiểm tra metric actual serving version. Kiểm tra cả retry, timeout và fallback.
+Do not just read manifests. Send test requests for control/candidate cohorts, verify release metadata in responses, and inspect actual serving-version metrics. Test retries, timeouts, and fallbacks too.
 
-## 11. Pipeline triển khai capstone
+## 11. Capstone Deployment Pipeline
 
-Một pipeline mẫu:
+Sample pipeline:
 
 ~~~text
 Stage 1: Define experiment/release
@@ -452,11 +452,11 @@ Stage 7: Close
   - archive evidence
 ~~~
 
-Các stage có thể chạy song song khi độc lập, nhưng mỗi lần thay routing phải được serialize và ghi release identity.
+Independent stages may run in parallel, but every routing change must be serialized and stamped with release identity.
 
-## 12. Phân tích metric và quyết định promote
+## 12. Metric Analysis and Promotion Decision
 
-Bảng phân tích cần hiển thị control và candidate cạnh nhau.
+The analysis table must show control and candidate side by side.
 
 | Metric | Control | Candidate | Delta | Gate |
 | --- | ---: | ---: | ---: | --- |
@@ -468,25 +468,25 @@ Bảng phân tích cần hiển thị control và candidate cạnh nhau.
 | DB pool wait | W_c | W_t | Candidate − control | Dependency |
 | Auth failures | A_c | A_t | Candidate − control | Hard stop |
 
-Các số trong bảng là biến cần tính từ dữ liệu thật. Không điền giá trị giả và tuyên bố PASS.
+Entries are variables computed from real data. Never fabricate values to declare PASS.
 
-### 12.1. Delta tuyệt đối và tương đối
+### 12.1. Absolute and Relative Deltas
 
-Với tỷ lệ success, báo cáo cả delta điểm phần trăm và relative change. Ví dụ từ 99,5% xuống 99,0% là giảm 0,5 điểm phần trăm; relative failure rate lại tăng đáng kể. Chỉ dùng một dạng có thể làm mức độ regression khó hiểu.
+For success rates, report both percentage-point delta and relative change. For instance, dropping from 99.5% to 99.0% is a 0.5 percentage-point drop, yet the relative failure rate doubles. Reporting only one form can obscure regression severity.
 
-### 12.2. Confidence interval
+### 12.2. Confidence Intervals
 
-Hiển thị confidence interval hoặc credible interval phù hợp với phương pháp đã chọn. Nếu interval còn rộng và chứa cả regression có ý nghĩa vận hành, HOLD thay vì promote.
+Display confidence or credible intervals matching the chosen statistical method. If the interval remains wide and spans an operationally unacceptable regression, HOLD rather than promoting.
 
-### 12.3. Phân tích theo segment
+### 12.3. Segment Analysis
 
-Có thể phân tích theo region, route hoặc loại client nếu được định nghĩa trước. Tránh phân tích quá nhiều segment rồi chọn riêng segment tốt nhất sau khi xem dữ liệu. Segment nhỏ cần sample riêng và có thể chỉ mang tính chẩn đoán.
+Analyze by region, route, or client type if pre-defined. Avoid slicing across too many segments and picking favorable ones post-hoc. Small segments need dedicated samples and may serve only for diagnosis.
 
-## 13. Ví dụ truy vấn quan sát
+## 13. Example Observability Queries
 
-Ví dụ PromQL dưới đây giả định ứng dụng phát metric http_requests_total với label release_track và code. Tên metric/label cần điều chỉnh theo hệ thống.
+PromQL examples below assume the app emits `http_requests_total` with labels `release_track` and `code`. Adjust metric/label names for your system.
 
-Tỷ lệ lỗi 5xx của candidate:
+Candidate 5xx error rate:
 
 ~~~promql
 sum(rate(http_requests_total{release_track="candidate",code=~"5.."}[5m]))
@@ -497,7 +497,7 @@ clamp_min(
 )
 ~~~
 
-Tỷ lệ lỗi 5xx của control:
+Control 5xx error rate:
 
 ~~~promql
 sum(rate(http_requests_total{release_track="stable",code=~"5.."}[5m]))
@@ -508,7 +508,7 @@ clamp_min(
 )
 ~~~
 
-p95 latency theo track:
+p95 latency by track:
 
 ~~~promql
 histogram_quantile(
@@ -519,19 +519,19 @@ histogram_quantile(
 )
 ~~~
 
-### 13.1. Lưu ý với metric rate
+### 13.1. Rate Metric Caveats
 
-Rate trong cửa sổ 5 phút hữu ích để phát hiện sự cố nhanh nhưng có thể nhiễu khi sample thấp. Analysis gate cần aggregate theo observation window và sample count; không promote chỉ từ một datapoint.
+5-minute rates help catch incidents quickly but can be noisy at low sample sizes. Analysis gates must aggregate across the observation window and sample counts; never promote on a single datapoint.
 
-### 13.2. Business metrics
+### 13.2. Business Metrics
 
-Business event nên được ghi bằng operation ID và cohort/version metadata. Tính số operation thành công trên số operation đủ điều kiện, tránh đếm mỗi HTTP retry thành một checkout độc lập.
+Business events should log operation IDs and cohort/version metadata. Compute successful operations over eligible operations, avoiding counting each HTTP retry as a separate checkout.
 
-## 14. Automated analysis gate
+## 14. Automated Analysis Gate
 
-Analysis gate nhận input từ telemetry và trả về một quyết định có lý do.
+The analysis gate ingests telemetry and returns a reasoned decision.
 
-Một kết quả có thể gồm:
+Example output payload:
 
 ~~~json
 {
@@ -560,48 +560,48 @@ Một kết quả có thể gồm:
 }
 ~~~
 
-Payload chỉ minh họa schema báo cáo, không phải kết quả đo thực tế. Trong ví dụ, dù sample và duration gate đạt, primary metric vẫn chưa đủ chắc chắn nên quyết định là HOLD.
+This payload illustrates the report schema, not live measurements. Here, even though sample and duration gates pass, the primary metric remains inconclusive, so the decision is HOLD.
 
-### 14.1. Gate phải phân biệt trạng thái
+### 14.1. Distinguishing Gate States
 
-- PASS: có đủ evidence và tất cả điều kiện đạt.
-- HOLD/INCONCLUSIVE: thiếu sample, thời gian, telemetry hoặc kết quả chưa rõ.
-- STOP: hard guardrail fail.
-- ERROR: analysis service không đọc được dữ liệu hoặc query sai.
-- UNKNOWN: không xác định được routing/controller operation đã áp dụng hay chưa.
+- PASS: sufficient evidence and all conditions met.
+- HOLD/INCONCLUSIVE: insufficient samples, duration, telemetry, or unclear result.
+- STOP: hard guardrail failed.
+- ERROR: analysis service cannot read data or query failed.
+- UNKNOWN: unable to verify whether routing/controller action applied.
 
-Không ánh xạ ERROR hoặc UNKNOWN thành PASS.
+Never map ERROR or UNKNOWN to PASS.
 
-### 14.2. Không dùng một điểm tổng hợp để che hard failure
+### 14.2. Never Mask Hard Failures Behind a Composite Score
 
-Một weighted score tốt không thể bù cho duplicate payment hoặc auth bypass. Hard guardrail luôn có quyền stop độc lập với primary metric.
+A high weighted score cannot excuse a duplicate payment or auth bypass. Hard guardrails always retain independent stop authority regardless of primary metrics.
 
-## 15. Cơ chế tự dừng và state machine
+## 15. Automated Stop Mechanism and State Machine
 
-Release controller cần trạng thái rõ ràng để không tăng traffic nhiều lần hoặc bỏ sót lệnh dừng.
+The release controller needs explicit states so it never increments traffic repeatedly or drops a stop command.
 
-| State | Ý nghĩa | Chuyển tiếp |
+| State | Meaning | Transitions |
 | --- | --- | --- |
-| DRAFT | Kế hoạch chưa được duyệt | APPROVED |
-| APPROVED | Scope, threshold và owner đã chốt | DEPLOYING |
-| DEPLOYING | Candidate đang được triển khai | VALIDATING |
-| VALIDATING | Smoke/readiness/preflight | CANARY hoặc ABORTED |
-| CANARY | Candidate đang nhận traffic một phần | ANALYZING |
-| ANALYZING | Đang đánh giá metric/sample/time | PROMOTING, HOLD hoặc STOPPING |
-| HOLD | Giữ nguyên weight để chờ evidence | ANALYZING hoặc STOPPING |
-| PROMOTING | Tăng candidate weight theo nấc | CANARY hoặc COMPLETED |
-| STOPPING | Khóa mọi promotion và áp dụng stop policy | ROLLING_BACK |
-| ROLLING_BACK | Candidate về 0%, stable nhận traffic | VERIFYING |
-| VERIFYING | Xác nhận route, health và business recovery | ABORTED hoặc INCIDENT |
-| COMPLETED | Candidate đã promote và rollback window kết thúc | CLOSED |
-| ABORTED | Release dừng, stable đang phục vụ | CLOSED |
-| INCIDENT | Có sự cố cần xử lý riêng | CLOSED sau reconciliation |
+| DRAFT | Plan not yet approved | APPROVED |
+| APPROVED | Scope, thresholds, and owner locked | DEPLOYING |
+| DEPLOYING | Candidate being deployed | VALIDATING |
+| VALIDATING | Smoke/readiness/preflight | CANARY or ABORTED |
+| CANARY | Candidate receiving partial traffic | ANALYZING |
+| ANALYZING | Evaluating metrics/samples/time | PROMOTING, HOLD, or STOPPING |
+| HOLD | Keeping current weight awaiting evidence | ANALYZING or STOPPING |
+| PROMOTING | Stepping candidate weight up | CANARY or COMPLETED |
+| STOPPING | Locking promotions and enforcing stop policy | ROLLING_BACK |
+| ROLLING_BACK | Candidate to 0%, stable receiving traffic | VERIFYING |
+| VERIFYING | Confirming route, health, and business recovery | ABORTED or INCIDENT |
+| COMPLETED | Candidate promoted and rollback window closed | CLOSED |
+| ABORTED | Release stopped, stable serving | CLOSED |
+| INCIDENT | Incident requiring separate resolution | CLOSED after reconciliation |
 
-### 15.1. Stop action phải idempotent
+### 15.1. Stop Actions Must Be Idempotent
 
-Nếu analysis controller gửi stop nhiều lần, kết quả vẫn phải là candidate weight 0 và stable weight 100. Dùng absolute desired weight, release ID, operation ID và concurrency lock. Không dùng lệnh “giảm thêm 10%” có thể bị áp dụng lặp.
+If the analysis controller fires stop multiple times, the result must still be candidate weight 0 and stable weight 100. Use absolute desired weights, release IDs, operation IDs, and concurrency locks. Never issue relative commands like "decrease by 10%" that could apply repeatedly.
 
-### 15.2. Pseudocode điều khiển
+### 15.2. Control Pseudocode
 
 ~~~text
 decision = analyze(release_id, window)
@@ -632,250 +632,250 @@ else:
     require_review()
 ~~~
 
-Đây là pseudocode. Trong triển khai thật, cần xử lý timeout của provider API, eventual consistency, lease expiry, controller restart và thao tác đang ở trạng thái UNKNOWN. Khi routing API timeout, truy vấn actual routing trước khi gửi lệnh tiếp theo.
+This is pseudocode. Real implementations must handle provider API timeouts, eventual consistency, lease expiry, controller restarts, and UNKNOWN in-flight operations. When a routing API times out, query actual routing before issuing the next command.
 
-### 15.3. Monitoring outage
+### 15.3. Monitoring Outages
 
-Nếu hệ thống metric/analysis mất khả năng đánh giá, không tăng candidate. Tùy risk policy, giữ weight hiện tại trong thời gian ngắn hoặc tự động đưa candidate về 0 nếu không thể quan sát quá deadline. Không giả định monitoring outage nghĩa là candidate khỏe.
+If metrics/analysis lose evaluation capability, do not ramp candidate up. Depending on risk policy, hold current weight briefly or automatically drop candidate to 0 if unobservability exceeds a deadline. Never assume a monitoring outage means the candidate is healthy.
 
-## 16. Rollback và xác minh phục hồi
+## 16. Rollback and Recovery Verification
 
-Khi hard guardrail fail hoặc decision STOP:
+When a hard guardrail fails or decision is STOP:
 
-1. Khóa release controller để ngăn promotion tiếp.
-2. Ghi lại metric, trace, log và routing state trước khi thay đổi.
-3. Đặt candidate weight về 0.
-4. Đặt stable weight về 100.
-5. Đọc lại routing config từ provider/controller.
-6. Gửi synthetic request để xác minh actual serving version.
-7. Theo dõi error/latency và business success phục hồi.
-8. Drain candidate connection và xử lý in-flight request.
-9. Pause/stop candidate worker hoặc cron nếu chúng tạo side effect.
-10. Reconcile database, queue, payment và event.
-11. Giữ candidate artifact/log để điều tra.
-12. Ghi RTO và incident decision.
+1. Lock the release controller to block further promotions.
+2. Snapshot metrics, traces, logs, and routing state before making changes.
+3. Set candidate weight to 0.
+4. Set stable weight to 100.
+5. Re-read routing config from the provider/controller.
+6. Send synthetic requests to verify actual serving version.
+7. Watch error/latency and business success recover.
+8. Drain candidate connections and handle in-flight requests.
+9. Pause/stop candidate workers or crons if they produce side effects.
+10. Reconcile database, queues, payments, and events.
+11. Retain candidate artifacts/logs for investigation.
+12. Record RTO and incident decisions.
 
-### 16.1. Không xóa candidate ngay
+### 16.1. Do Not Delete the Candidate Immediately
 
-Giữ candidate ở trạng thái không nhận traffic trong thời gian điều tra. Xóa ngay có thể làm mất log, memory dump, deployment metadata hoặc evidence cần cho incident review.
+Keep the candidate at zero traffic during investigation. Immediate deletion destroys logs, memory dumps, deployment metadata, and incident review evidence.
 
-### 16.2. Khi stable không còn là rollback target an toàn
+### 16.2. When Stable Is No Longer a Safe Rollback Target
 
-Nếu candidate đã ghi schema/event mà stable không đọc được, hoặc stable có lỗi bảo mật, không route về stable một cách mù quáng. Dùng forward fix, adapter, feature disable hoặc containment. Quyết định rollback phải xét cả data compatibility và security.
+If the candidate wrote schemas/events unreadable by stable, or stable has a security flaw, do not blindly route back to stable. Use a forward fix, adapter, feature disable, or containment. Rollback decisions must weigh both data compatibility and security.
 
 ### 16.3. RTO/RPO
 
-RTO tính từ lúc stop được kích hoạt đến khi stable thực sự nhận request mới và business flow phục hồi, gồm routing propagation, connection drain, warm-up và verification. RPO xác định mức mất dữ liệu nghiệp vụ chấp nhận được; các write đã commit cần được reconcile thay vì xóa tùy tiện.
+RTO runs from when stop triggers until stable actively serves new requests and business flows recover, including routing propagation, connection drain, warm-up, and verification. RPO defines acceptable business data loss; committed writes must be reconciled rather than arbitrarily deleted.
 
-## 17. Database, queue và side effect compatibility
+## 17. Database, Queue, and Side-Effect Compatibility
 
-Trong Canary, stable và candidate cùng tồn tại. Cả hai phải hiểu được trạng thái dữ liệu chuyển tiếp.
+In Canary, stable and candidate coexist. Both must understand transitional data states.
 
 ### 17.1. Database
 
-Dùng Expand–Migrate–Contract:
+Use Expand–Migrate–Contract:
 
-1. Thêm schema tương thích.
-2. Deploy stable/candidate có thể đọc schema chuyển tiếp.
-3. Backfill có checkpoint.
-4. Chuyển behavior theo gate.
-5. Xác minh record và query.
-6. Chỉ contract sau rollback window.
+1. Add compatible schema structures.
+2. Deploy stable/candidate able to read transitional schema.
+3. Run checkpointed backfill.
+4. Shift behavior per gates.
+5. Verify records and queries.
+6. Contract only after the rollback window closes.
 
-Không để candidate ghi format mà stable không thể đọc nếu stable vẫn là rollback target.
+Never let candidate write formats stable cannot read while stable remains a rollback target.
 
-### 17.2. Queue và event
+### 17.2. Queues and Events
 
-- Event schema backward-compatible hoặc có version.
-- Consumer có inbox/deduplication theo event ID.
-- Producer dùng transactional outbox nếu cần atomic publish.
-- Worker ownership rõ giữa stable và candidate.
-- Retry/replay giữ nguyên operation ID.
-- DLQ và backlog được theo dõi riêng theo version.
+- Event schemas are backward-compatible or versioned.
+- Consumers implement inbox/deduplication by event ID.
+- Producers use transactional outbox if atomic publishing is needed.
+- Worker ownership is unambiguous between stable and candidate.
+- Retries/replays preserve operation IDs.
+- DLQ and backlog are tracked separately by version.
 
-### 17.3. External side effect
+### 17.3. External Side Effects
 
-Payment, email, webhook, inventory reservation và cloud provisioning cần idempotency ở từng boundary. Route candidate về 0 không đảo side effect đã commit. Dùng provider reference, operation ID và reconciliation.
+Payments, emails, webhooks, inventory reservations, and cloud provisioning require idempotency at every boundary. Setting candidate route to 0 does not undo committed side effects. Use provider references, operation IDs, and reconciliation.
 
-### 17.4. Session và cache
+### 17.4. Sessions and Cache
 
-Dùng shared store hoặc serialization backward-compatible. Cohort ổn định không loại bỏ nhu cầu tương thích khi request retry, background work hoặc failover chuyển sang stable.
+Use shared stores or backward-compatible serialization. Stable cohorts do not eliminate compatibility needs when retries, background work, or failovers route to stable.
 
-## 18. Kiểm soát bias, privacy và fairness
+## 18. Controlling Bias, Privacy, and Fairness
 
-Một phép so sánh có thể sai dù routing đúng nếu cohort không tương đương.
+Comparisons can still be invalid despite accurate routing if cohorts are imbalanced.
 
-Kiểm tra:
+Check:
 
-- Cohort assignment có được tạo trước khi biết kết quả request không?
-- Eligibility giống nhau giữa control/candidate?
-- Traffic mix, region, route và client type có tương đương?
-- Có tenant lớn chiếm gần hết candidate sample không?
-- Có sample ratio mismatch?
-- Retry/fallback có làm thay đổi actual exposure?
-- Có người dùng bị loại khỏi một nhóm vì lỗi candidate?
-- Có metric bị thiếu ở một version?
+- Is cohort assignment created before request outcome is known?
+- Is eligibility identical between control and candidate?
+- Are traffic mix, region, routes, and client types comparable?
+- Does one large tenant dominate the candidate sample?
+- Is there a sample ratio mismatch?
+- Do retries/fallbacks alter actual exposure?
+- Are users dropping out of one group due to candidate errors?
+- Are metrics missing for one version?
 
-Chỉ thu thập identifier cần thiết cho assignment và analysis. Pseudonymize assignment unit, giới hạn retention và không dùng sensitive attributes để chọn cohort. Nếu có nhóm người dùng bị ảnh hưởng không đồng đều, phân tích theo segment được phê duyệt và bảo đảm sample đủ.
+Collect only identifiers needed for assignment and analysis. Pseudonymize assignment units, enforce retention limits, and never use sensitive attributes for cohort selection. If user groups are impacted unevenly, analyze approved segments with sufficient samples.
 
-### 18.1. Intention-to-treat và actual exposure
+### 18.1. Intention-to-Treat vs. Actual Exposure
 
-- Intention-to-treat phân tích theo nhóm đã được gán, kể cả khi request không tới đúng version. Nó giữ lợi ích của assignment ban đầu nhưng có thể làm giảm hiệu ứng quan sát.
-- Actual exposure phân tích theo version thực sự xử lý request. Nó hữu ích để chẩn đoán routing nhưng có thể bị selection bias nếu lỗi routing không ngẫu nhiên.
+- Intention-to-treat analyzes by assigned group, even if requests never reached that version. It preserves initial randomization benefits though it may dilute observed effects.
+- Actual exposure analyzes by the version that actually served the request. It helps diagnose routing but suffers selection bias if routing failures are non-random.
 
-Báo cáo cả hai khi cần và giải thích denominator. Không đổi cách phân tích sau khi xem kết quả mà không ghi rõ.
+Report both when needed and document denominators. Never change analysis methodology after viewing results without explicit disclosure.
 
-## 19. Bài tập vận hành tự động và failure injection
+## 19. Automated Operations Exercises and Failure Injection
 
-Capstone cần kiểm tra cả đường thành công lẫn lỗi:
+The capstone must verify both happy paths and failure paths:
 
-| Failure drill | Cách mô phỏng | Kết quả mong đợi |
+| Failure Drill | How to Simulate | Expected Outcome |
 | --- | --- | --- |
-| Candidate 5xx spike | Tạo lỗi có kiểm soát ở v2 | Hard/threshold stop, candidate về 0 |
-| Latency regression | Thêm delay trong candidate | Analysis gate HOLD/STOP theo policy |
-| Low sample | Giảm traffic hoặc số assignment unit | HOLD, không promote |
-| SRM | Làm mất exposure event ở một cohort | Phát hiện mismatch, HOLD |
-| Metrics unavailable | Ngắt analysis source trong lab | Không tăng traffic, alert |
-| Routing API timeout | Làm mất response của lệnh weight | Reconcile actual route trước retry |
-| Duplicate side effect | Retry cùng operation ID | Stop ngay, chỉ một effect theo contract |
-| Candidate data incompatibility | Ghi field mới stable không đọc được | Chặn promote/rollback mù quáng |
-| Controller restart | Restart release controller giữa canary | Resume từ durable state, không tăng weight lặp |
-| Concurrent release | Hai pipeline cùng xin điều khiển service | Một release giữ lock, release kia chờ |
+| Candidate 5xx spike | Inject controlled errors in v2 | Hard/threshold stop, candidate to 0 |
+| Latency regression | Inject delay in candidate | Analysis gate HOLD/STOP per policy |
+| Low sample | Reduce traffic or assignment units | HOLD, do not promote |
+| SRM | Drop exposure events in one cohort | Detect mismatch, HOLD |
+| Metrics unavailable | Disconnect analysis source in lab | Do not ramp traffic, alert |
+| Routing API timeout | Drop response to weight command | Reconcile actual route before retrying |
+| Duplicate side effect | Retry same operation ID | Stop immediately, single effect per contract |
+| Candidate data incompatibility | Write new field unreadable by stable | Block blind promote/rollback |
+| Controller restart | Restart release controller mid-canary | Resume from durable state, no duplicate weight ramps |
+| Concurrent release | Two pipelines request control of service | One holds lock, other waits |
 
-Failure injection chỉ thực hiện trong sandbox hoặc môi trường đã được phê duyệt. Không tạo payment, xóa dữ liệu hay làm suy giảm production thật để kiểm thử.
+Execute failure injection only in sandboxes or approved environments. Never trigger real payments, delete data, or degrade real production for testing.
 
-### 19.1. Nhiều region và failover
+### 19.1. Multi-Region and Failover
 
-Với mô hình multi-region, cần quyết định cohort được giữ ổn định toàn cầu hay được phân tầng trong từng region. Với thử nghiệm theo region, không đặt toàn bộ candidate ở một region và toàn bộ control ở region khác vì khác biệt network, traffic mix và dependency sẽ làm sai kết luận. Có thể phân bổ control/candidate bên trong từng region rồi phân tích theo region và toàn chiến dịch.
+In multi-region topologies, decide whether cohorts stay globally consistent or stratified per region. For regional experiments, never put all candidate in one region and all control in another because network, traffic mix, and dependency differences skew conclusions. Allocate control/candidate within each region and analyze both per-region and campaign-wide.
 
-- Giữ experiment ID và assignment policy nhất quán qua failover.
-- Ghi region được gán và region thực sự xử lý request.
-- Xác định database replication lag, write authority và data residency.
-- Kiểm tra quota/capacity ở region nhận traffic khi failover.
-- Không promote toàn cầu chỉ từ kết quả tốt của một region nếu các region còn lại có dependency hoặc traffic profile khác.
-- Nếu assignment được phân tầng theo region, ghi rõ stratum và denominator cho từng nhóm.
+- Keep experiment ID and assignment policy consistent across failovers.
+- Log assigned region and actual serving region.
+- Account for database replication lag, write authority, and data residency.
+- Check failover region quotas/capacity.
+- Never promote globally based solely on one region's good results if other regions have distinct dependencies or traffic profiles.
+- If stratified by region, document strata and denominators per group.
 
-### 19.2. Runbook điều phối chiến dịch
+### 19.2. Campaign Coordination Runbook
 
-**Trước khi bật Canary:** xác nhận owner/approver, release identity, cohort contract, sample/time plan, hard guardrails, stable rollback target, data compatibility, concurrency lock và quyền của release controller.
+**Before starting Canary:** confirm owner/approver, release identity, cohort contract, sample/time plan, hard guardrails, stable rollback target, data compatibility, concurrency lock, and release controller permissions.
 
-**Trong chiến dịch:** theo dõi actual exposure và SRM; kiểm tra candidate/control cùng time window; giữ HOLD khi thiếu sample hoặc telemetry; ghi decision, weight và operation ID mỗi lần thay đổi; dừng ngay khi hard guardrail fail.
+**During campaign:** watch actual exposure and SRM; compare candidate/control over identical windows; HOLD when samples or telemetry are missing; log decision, weights, and operation ID on every change; stop immediately on hard guardrail breach.
 
-**Khi dừng:** khóa promotion, route candidate về 0 theo policy, xác minh request mới vào stable, drain candidate, pause worker nếu cần, đối soát side effect và ghi RTO/RPO.
+**When stopping:** lock promotion, route candidate to 0 per policy, verify new requests hit stable, drain candidate, pause workers if needed, reconcile side effects, and record RTO/RPO.
 
-**Khi promote:** tăng weight theo nấc được duyệt, giữ stable trong rollback window, kiểm tra peak/batch/queue window và chỉ retire stable khi evidence cùng owner approval đầy đủ.
+**When promoting:** step weight per approved schedule, keep stable during the rollback window, cover peak/batch/queue windows, and retire stable only with full evidence and owner approval.
 
-**Khi đóng chiến dịch:** lưu analysis report, routing history, artifact/config identity, exception, reconciliation evidence và quyết định cuối cùng. Thu hồi quyền điều khiển tạm thời và giải phóng resource theo retention policy.
+**When closing campaign:** archive analysis report, routing history, artifact/config identity, exceptions, reconciliation evidence, and final decision. Revoke temporary control permissions and free resources per retention policy.
 
-## 20. Bài thực hành tổng hợp: checkout v1 đối chứng với v2 candidate
+## 20. Integrated Practice: Checkout v1 Control vs. v2 Candidate
 
-### Mục tiêu
+### Objectives
 
-- Thiết kế cohort assignment ổn định.
-- Triển khai stable và candidate song song.
-- Ghi exposure và actual serving version.
-- Phân tích primary metric, guardrail, sample và observation time.
-- Tự động hold/promote/stop.
-- Thực hiện rollback và xác minh data compatibility.
+- Design stable cohort assignment.
+- Deploy stable and candidate in parallel.
+- Record exposures and actual serving versions.
+- Analyze primary metrics, guardrails, samples, and observation time.
+- Automate hold/promote/stop.
+- Execute rollback and verify data compatibility.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Kubernetes sandbox có Istio hoặc cloud gateway hỗ trợ cohort-aware routing.
-- Hai Deployment/Revision checkout v1 và v2.
-- Database/cache/queue sandbox.
-- Gateway có thể gán cohort ổn định.
-- Metrics, logs và traces có release_track.
-- Analysis job có thể truy vấn assignment/exposure data.
-- Release controller có thể đặt routing weight.
-- Không dùng dữ liệu khách hàng, payment credential hoặc side effect production.
+- Kubernetes sandbox with Istio or a cloud gateway supporting cohort-aware routing.
+- Two Deployments/Revisions: checkout v1 and v2.
+- Sandbox database/cache/queue.
+- Gateway capable of stable cohort assignment.
+- Metrics, logs, and traces tagged with `release_track`.
+- Analysis job able to query assignment/exposure data.
+- Release controller authorized to set routing weights.
+- No customer data, payment credentials, or production side effects.
 
-### Thực hành A — Xây dựng decision contract
+### Exercise A — Build the Decision Contract
 
-1. Chọn release ID và commit/artifact digest.
-2. Viết hypothesis.
-3. Chọn assignment unit (ví dụ checkout session).
-4. Chọn primary metric và denominator.
-5. Chọn hard guardrails.
-6. Xác định sample size, observation window và MDE.
-7. Đặt threshold, stop action và rollback target.
-8. Lưu contract trước khi bật canary.
+1. Select release ID and commit/artifact digests.
+2. Write the hypothesis.
+3. Choose assignment unit (e.g., checkout session).
+4. Choose primary metric and denominator.
+5. Choose hard guardrails.
+6. Define sample size, observation window, and MDE.
+7. Set thresholds, stop action, and rollback target.
+8. Save the contract before enabling canary.
 
-### Thực hành B — Deploy stable và candidate
+### Exercise B — Deploy Stable and Candidate
 
-1. Deploy v1 làm control.
-2. Deploy v2 làm candidate với traffic 0%.
-3. Xác minh artifact/config identity.
-4. Chạy readiness, preflight và warm-up.
-5. Chạy smoke test qua private route.
-6. Xác minh database/event compatibility.
-7. Xác nhận telemetry theo version.
+1. Deploy v1 as control.
+2. Deploy v2 as candidate at 0% traffic.
+3. Verify artifact/config identity.
+4. Run readiness, preflight, and warm-up.
+5. Run smoke tests over a private route.
+6. Verify database/event compatibility.
+7. Confirm per-version telemetry.
 
-### Thực hành C — Assignment và routing
+### Exercise C — Assignment and Routing
 
-1. Cấu hình trusted gateway xóa cohort header do client gửi.
-2. Gán session vào control/candidate bằng stable hash.
-3. Ghi assignment và exposure event.
-4. Route control đến v1 và candidate đến v2.
-5. Gửi test request cùng session nhiều lần.
-6. Xác nhận session giữ nguyên cohort.
-7. Đo assigned ratio, actual exposure ratio và SRM.
+1. Configure the trusted gateway to strip client-sent cohort headers.
+2. Assign sessions to control/candidate via stable hashing.
+3. Record assignment and exposure events.
+4. Route control to v1 and candidate to v2.
+5. Send repeated test requests within the same session.
+6. Confirm the session stays in its cohort.
+7. Measure assigned ratio, actual exposure ratio, and SRM.
 
-### Thực hành D — Phân tích và promote
+### Exercise D — Analyze and Promote
 
-1. Bắt đầu ở tỷ lệ candidate nhỏ theo contract.
-2. Thu thập primary/secondary/guardrail metrics.
-3. Kiểm tra sample, observation time và SRM.
-4. Tính delta và confidence interval.
-5. Nếu thiếu evidence, giữ weight và đặt state HOLD.
-6. Nếu PASS, tăng đến nấc kế tiếp đã phê duyệt.
-7. Ghi decision reason và routing operation ID.
+1. Start at a small candidate share per contract.
+2. Collect primary/secondary/guardrail metrics.
+3. Check samples, observation time, and SRM.
+4. Compute delta and confidence interval.
+5. If evidence is lacking, hold weight and set state HOLD.
+6. If PASS, advance to the next approved step.
+7. Log decision reason and routing operation ID.
 
-### Thực hành E — Automatic stop
+### Exercise E — Automatic Stop
 
-1. Bật failure mode tạo 5xx hoặc duplicate side effect trong candidate.
-2. Chờ analysis/alert phát hiện hard guardrail.
-3. Xác nhận controller khóa promotion.
-4. Đặt candidate 0%, stable 100%.
-5. Kiểm tra controller gửi stop lặp không làm thay đổi kết quả.
-6. Xác minh routing thực tế và business flow.
-7. Lưu incident evidence.
+1. Enable a failure mode producing 5xx or duplicate side effects in candidate.
+2. Wait for analysis/alerts to trip a hard guardrail.
+3. Confirm the controller freezes promotion.
+4. Set candidate 0%, stable 100%.
+5. Verify repeated stop calls by the controller do not alter the outcome.
+6. Verify live routing and business flows.
+7. Save incident evidence.
 
-### Thực hành F — Rollback và reconciliation
+### Exercise F — Rollback and Reconciliation
 
-1. Tạo một operation đã commit ở candidate.
-2. Làm mất response để tạo retry.
-3. Route retry về stable.
-4. Xác minh stable đọc được operation record.
-5. Kiểm tra payment/order/event side effect count.
-6. Reconcile mọi outcome UNKNOWN.
-7. Ghi RTO/RPO và quyết định forward fix hay retry release.
+1. Create a committed operation on candidate.
+2. Drop the response to trigger a retry.
+3. Route the retry back to stable.
+4. Verify stable can read the operation record.
+5. Check payment/order/event side-effect counts.
+6. Reconcile all UNKNOWN outcomes.
+7. Record RTO/RPO and choose forward fix or release retry.
 
-## 21. Deliverables và tiêu chí nghiệm thu
+## 21. Deliverables and Acceptance Criteria
 
-| Deliverable | Tiêu chí nghiệm thu |
+| Deliverable | Acceptance Criterion |
 | --- | --- |
-| Release hypothesis | Có thể đo và bác bỏ; xác định phạm vi thay đổi |
-| Experiment contract | Cohort, assignment unit, metric, sample/time và threshold rõ |
-| Routing config | Control/candidate route đúng; header không bị client giả mạo |
-| Artifact record | Digest/version/config revision có thể truy vết |
-| Exposure dataset | Phân biệt assignment với actual serving version |
-| Analysis report | Có denominator, delta, interval, SRM và decision |
-| Release controller | State machine, lock, idempotent stop/promotion |
-| Rollback evidence | Candidate 0%, stable 100%, request thực tế được xác minh |
-| Data evidence | Schema/event/session/side effect tương thích và reconcile |
-| Final decision | PROMOTE/HOLD/ROLLBACK có lý do và owner |
+| Release hypothesis | Measurable and falsifiable; defines change scope |
+| Experiment contract | Clear cohort, assignment unit, metrics, sample/time, and thresholds |
+| Routing config | Control/candidate routed accurately; client cannot spoof header |
+| Artifact record | Traceable digests/versions/config revisions |
+| Exposure dataset | Distinguishes assignment from actual serving version |
+| Analysis report | Includes denominators, deltas, intervals, SRM, and decision |
+| Release controller | State machine, locks, idempotent stop/promotion |
+| Rollback evidence | Candidate 0%, stable 100%, live requests verified |
+| Data evidence | Schema/event/session/side-effect compatibility and reconciliation |
+| Final decision | PROMOTE/HOLD/ROLLBACK with rationale and owner |
 
-### 21.1. Điều kiện không được bỏ qua
+### 21.1. Non-Negotiable Conditions
 
-- Không promote nếu sample/time chưa đạt.
-- Không promote khi SRM chưa giải thích được.
-- Không promote khi telemetry candidate thiếu.
-- Dừng ngay khi hard guardrail fail.
-- Không coi lỗi analysis hoặc routing UNKNOWN là PASS.
-- Không rollback về stable nếu stable không còn an toàn hoặc không tương thích dữ liệu.
-- Không retire stable trước khi rollback window kết thúc và owner phê duyệt.
+- Do not promote if sample/time gates are unmet.
+- Do not promote with unexplained SRM.
+- Do not promote if candidate telemetry is missing.
+- Stop immediately when a hard guardrail fails.
+- Never treat analysis errors or routing UNKNOWN as PASS.
+- Never roll back to stable if stable is unsafe or data-incompatible.
+- Never retire stable before the rollback window ends and the owner approves.
 
-## 22. Mẫu báo cáo kết quả
+## 22. Results Report Template
 
 ~~~text
 Release:
@@ -923,52 +923,52 @@ Recovery:
   rollback_window_end:
 ~~~
 
-Báo cáo cần điền từ dữ liệu thật. Nếu một trường chưa đo được, ghi UNKNOWN hoặc NOT_MEASURED; không tự suy đoán.
+Fill the report from real data. If a field is unmeasured, mark `UNKNOWN` or `NOT_MEASURED`; never guess.
 
-## 23. Sai lầm thường gặp
+## 23. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Randomize từng request khi workflow cần session ổn định | Một user đi qua hai version | Assignment theo session/user/tenant phù hợp |
-| Client tự gửi cohort header | Có thể thao túng nhóm và routing | Gateway xóa header và tự gán |
-| Chỉ đếm request, không đếm business operation | Retry làm denominator sai | Chọn unit và denominator theo nghiệp vụ |
-| Không ghi actual serving version | Assignment khác với version thực tế | Exposure event và release metadata |
-| Coi thiếu metric là 0 error | False PASS | UNKNOWN/INCONCLUSIVE và HOLD |
-| Promote trước khi đủ sample | Không phát hiện regression hiếm | Sample/time gate |
-| Xem p-value liên tục không có stopping rule | Tăng false positive | Fixed horizon hoặc sequential method |
-| SRM nhưng vẫn promote | Cohort có thể bị lệch | Điều tra assignment/routing trước |
-| Aggregate metrics che lỗi candidate | Stable traffic áp đảo dashboard | Tách metric theo cohort/version |
-| Chọn nhiều primary metric sau khi xem kết quả | P-hacking và kết luận thiếu tin cậy | Pre-register decision contract |
-| Hai release controller cùng đổi weight | Routing bị ghi đè | Lock, lease và operation ID |
-| Stop action không idempotent | Retry lệnh làm routing sai | Set absolute weights |
-| Rollback route nhưng worker vẫn chạy | Side effect tiếp tục | Pause/drain queue, cron và worker |
-| Không kiểm tra data compatibility | Stable không đọc được state candidate | Expand–Migrate–Contract và cross-version test |
-| Retire stable ngay sau promote | Mất đường failback | Giữ rollback window theo RTO/risk |
-| Dùng metric label có user ID | Cardinality và privacy risk | Pseudonymized event/log, metric label giới hạn |
+| Per-request randomization for stateful workflows | Single user hits both versions | Assign by session/user/tenant as appropriate |
+| Client sends own cohort header | Cohort and routing manipulation | Gateway strips header and assigns internally |
+| Counting requests instead of business operations | Retries corrupt denominators | Choose business-aligned units and denominators |
+| Not logging actual serving version | Assignment diverges from serving version | Exposure events and release metadata |
+| Treating missing metrics as 0 errors | False PASS | UNKNOWN/INCONCLUSIVE and HOLD |
+| Promoting before sufficient samples | Misses rare regressions | Sample/time gates |
+| Peeking at p-values without stopping rules | Inflated false positives | Fixed horizon or sequential methods |
+| Promoting despite SRM | Cohorts may be skewed | Investigate assignment/routing first |
+| Aggregate metrics hide candidate bugs | Stable traffic drowns dashboard | Separate metrics by cohort/version |
+| Picking primary metrics after viewing data | P-hacking and unreliable conclusions | Pre-register decision contract |
+| Two controllers changing weights concurrently | Overwritten routing | Locks, leases, and operation IDs |
+| Non-idempotent stop action | Retried commands corrupt weights | Set absolute weights |
+| Rolling back route while workers still run | Side effects continue | Pause/drain queues, crons, and workers |
+| Ignoring data compatibility | Stable cannot read candidate state | Expand–Migrate–Contract and cross-version tests |
+| Retiring stable right after promote | Lose failback path | Maintain rollback window by RTO/risk |
+| Putting user IDs in metric labels | Cardinality and privacy risk | Pseudonymized events/logs, bounded metric labels |
 
-## 24. Tự kiểm tra kiến thức
+## 24. Knowledge Self-Check
 
-1. Canary deployment khác product A/B testing ở mục tiêu nào?
-2. Vì sao control và candidate cần cùng eligibility, time window và request mix?
-3. Chọn assignment unit theo nguyên tắc nào?
-4. Vì sao stable hash giúp giữ cohort nhất quán?
-5. Tại sao gateway phải xóa cohort header do client gửi?
-6. Phân biệt assignment với actual exposure.
-7. Primary metric và hard guardrail khác nhau thế nào?
-8. Vì sao minimum observation time không thay thế minimum sample size?
-9. Sample Ratio Mismatch báo hiệu vấn đề gì?
-10. Khi nào kết quả phải là HOLD/INCONCLUSIVE?
-11. Vì sao không được promote chỉ dựa trên aggregate error rate?
-12. State machine cần xử lý những trạng thái nào khi analysis/routing không xác định?
-13. Vì sao stop action phải idempotent?
-14. Nếu candidate đã ghi dữ liệu mà stable không đọc được, có nên route về stable không?
-15. RTO/RPO được đo thế nào trong rollback Canary?
-16. Vì sao worker/queue consumer phải nằm trong release plan?
-17. Khi nào được retire stable?
-18. Những evidence nào cần có để nghiệm thu capstone?
+1. How does Canary deployment differ from product A/B testing in objective?
+2. Why must control and candidate share eligibility, time windows, and request mix?
+3. What principles guide assignment unit selection?
+4. Why does stable hashing keep cohorts consistent?
+5. Why must the gateway strip client-submitted cohort headers?
+6. Distinguish assignment from actual exposure.
+7. How do primary metrics and hard guardrails differ?
+8. Why does minimum observation time not replace minimum sample size?
+9. What problem does Sample Ratio Mismatch signal?
+10. When must the outcome be HOLD/INCONCLUSIVE?
+11. Why must promotion never rely solely on aggregate error rates?
+12. Which states must the state machine handle when analysis/routing is undetermined?
+13. Why must stop actions be idempotent?
+14. If candidate wrote data unreadable by stable, should you route back to stable?
+15. How are RTO/RPO measured in a Canary rollback?
+16. Why must workers/queue consumers be included in the release plan?
+17. When may stable be retired?
+18. What evidence is required for capstone acceptance?
 
-**Gợi ý đối chiếu:** (1) Canary kiểm tra an toàn bản phát hành, A/B test so sánh trải nghiệm/biến thể; (2) giảm bias và bảo đảm so sánh cùng điều kiện; (3) theo state, session và business journey; (4) cùng unit nhận cùng nhóm qua retry/request; (5) ngăn client chọn nhóm; (6) assignment là nhóm được chỉ định, exposure là version thực sự xử lý; (7) primary đánh giá giả thuyết, hard guardrail dừng ngay khi nguy hiểm; (8) một đảm bảo đủ chu kỳ thời gian, một đảm bảo đủ bằng chứng; (9) tỷ lệ nhóm thực tế khác phân bổ kỳ vọng; (10) thiếu sample/time/telemetry hoặc interval chưa loại trừ regression không chấp nhận; (11) stable có thể che lỗi candidate; (12) HOLD, STOPPING, ROLLING_BACK, VERIFYING và UNKNOWN/ERROR; (13) retry controller không làm weight thay đổi ngoài ý muốn; (14) không rollback mù quáng, cần forward fix/adapter hoặc containment; (15) đo detect, stop, route, drain, verify và reconcile; (16) worker có side effect ngoài HTTP routing; (17) hết rollback window, đủ evidence, dữ liệu/queue đã reconcile và owner approval; (18) hypothesis, contract, routing, digest, exposure, analysis, controller, rollback và data evidence.
+**Reference answers:** (1) Canary validates release safety, A/B tests compare product experiences/variants; (2) reduces bias and ensures like-for-like comparison; (3) based on state, session, and business journey; (4) same unit receives the same group across retries/requests; (5) prevents clients from picking cohorts; (6) assignment is the designated group, exposure is the version that actually served; (7) primary evaluates the hypothesis, hard guardrails stop immediately on danger; (8) one guarantees sufficient calendar cycles, the other sufficient statistical evidence; (9) actual group ratio diverges from expected split; (10) insufficient samples/time/telemetry or interval still permits unacceptable regression; (11) stable can mask candidate failures; (12) HOLD, STOPPING, ROLLING_BACK, VERIFYING, and UNKNOWN/ERROR; (13) controller retries must not shift weights unexpectedly; (14) never roll back blindly—use forward fix, adapter, or containment; (15) measure detect, stop, route, drain, verify, and reconcile; (16) workers produce side effects outside HTTP routing; (17) rollback window closed, full evidence, data/queues reconciled, and owner approval; (18) hypothesis, contract, routing, digests, exposure, analysis, controller, rollback, and data evidence.
 
 ---
 
-**Nguyên tắc vận hành:** một Canary có nhóm đối chứng chỉ đáng tin khi assignment ổn định, exposure được ghi nhận, metric có denominator rõ và quyết định được định nghĩa trước. Controller chỉ tăng traffic khi đủ sample/time và tất cả gate đạt; dừng ngay khi hard guardrail fail; khi telemetry hoặc routing không rõ thì giữ an toàn và reconcile. Chỉ kết thúc chiến dịch khi stable/candidate, dữ liệu, worker và side effect đều có trạng thái được xác minh.
+**Operational principle:** a controlled Canary is trustworthy only when assignment is stable, exposure is recorded, metrics have clear denominators, and decisions are pre-defined. The controller increases traffic only when samples/time are met and all gates pass; stops immediately on hard guardrail failures; holds safely and reconciles when telemetry or routing is unclear. Close the campaign only once stable/candidate, data, workers, and side effects are all in a verified state.

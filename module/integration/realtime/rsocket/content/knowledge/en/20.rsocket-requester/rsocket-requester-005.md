@@ -1,21 +1,21 @@
-# Nhận một kết quả bằng retrieveMono và nhiều kết quả bằng retrieveFlux
+# Receiving a Single Result with retrieveMono and Multiple Results with retrieveFlux
 
-`RSocketRequester` là API phía client của Spring để gửi request tới route RSocket và chuyển payload phản hồi thành kiểu Java. Hai phương thức thường dùng để đọc kết quả là `retrieveMono(...)` và `retrieveFlux(...)`:
+`RSocketRequester` is Spring's client-side API for sending requests to an RSocket route and converting response payloads into Java types. The two methods commonly used to read results are `retrieveMono(...)` and `retrieveFlux(...)`:
 
-- `retrieveMono(...)` nhận một kết quả bất đồng bộ, biểu diễn bằng Reactor `Mono<T>`.
-- `retrieveFlux(...)` nhận một luồng gồm không, một hoặc nhiều kết quả, biểu diễn bằng `Flux<T>`.
+- `retrieveMono(...)` receives a single asynchronous result, represented by Reactor's `Mono<T>`.
+- `retrieveFlux(...)` receives a stream of zero, one, or many results, represented by `Flux<T>`.
 
-Việc chọn phương thức phụ thuộc vào interaction model mà server cung cấp. `request-response` thường đi cùng `retrieveMono`; `request-stream` và `request-channel` thường đi cùng `retrieveFlux`. Hai phương thức không chỉ khác kiểu trả về: chúng thể hiện cách client tiêu thụ dữ liệu, điều tiết nhu cầu và hủy một tương tác đang chạy.
+Choosing between them depends on the interaction model exposed by the server. `request-response` typically pairs with `retrieveMono`; `request-stream` and `request-channel` typically pair with `retrieveFlux`. The two methods differ not only in return type: they express how the client consumes data, throttles demand, and cancels an active interaction.
 
-## 1. RSocketRequester gửi request theo route
+## 1. RSocketRequester Sends Requests by Route
 
-Một request qua `RSocketRequester` thường gồm ba bước:
+A request via `RSocketRequester` typically consists of three steps:
 
-1. Chọn route bằng `route(...)` để Spring đặt routing metadata vào request.
-2. Gửi data bằng `data(...)`, có thể là DTO hoặc một publisher tùy interaction model.
-3. Chọn cách nhận kết quả bằng `retrieveMono(...)`, `retrieveFlux(...)` hoặc `send()` nếu không cần phản hồi.
+1. Choose a route with `route(...)` so Spring places routing metadata in the request.
+2. Send data with `data(...)`, which can be a DTO or a publisher depending on the interaction model.
+3. Choose how to receive results with `retrieveMono(...)`, `retrieveFlux(...)`, or `send()` if no response is needed.
 
-Ví dụ một request tìm đơn hàng:
+Example of an order lookup request:
 
 ```java
 Mono<OrderView> order = requester
@@ -24,13 +24,13 @@ Mono<OrderView> order = requester
     .retrieveMono(OrderView.class);
 ```
 
-`route("orders.find")` xác định handler phía server. `data(...)` cung cấp phần data của payload. `retrieveMono(OrderView.class)` yêu cầu Spring giải mã response thành `OrderView` và trả kết quả dưới dạng `Mono<OrderView>`.
+`route("orders.find")` identifies the server-side handler. `data(...)` supplies the data portion of the payload. `retrieveMono(OrderView.class)` tells Spring to decode the response into `OrderView` and return the result as `Mono<OrderView>`.
 
-`RSocketRequester` thường được tạo sau khi kết nối TCP hoặc WebSocket đã được thiết lập. Có thể giữ requester dùng chung cho nhiều request và để RSocket multiplex nhiều stream trên một kết nối.
+`RSocketRequester` is usually created after a TCP or WebSocket connection has been configured. You can share one requester across many requests and let RSocket multiplex multiple streams over a single connection.
 
-## 2. retrieveMono: nhận tối đa một kết quả
+## 2. retrieveMono: Receiving at Most One Result
 
-`retrieveMono(Class<T>)` phù hợp khi một request cần một kết quả đơn, chẳng hạn đọc một bản ghi, tạo đơn hàng hoặc xác nhận thao tác. Kiểu trả về là `Mono<T>`:
+`retrieveMono(Class<T>)` is appropriate when a request needs a single result, such as reading a record, creating an order, or confirming an operation. The return type is `Mono<T>`:
 
 ```java
 Mono<OrderView> findOrder(String orderId) {
@@ -41,9 +41,9 @@ Mono<OrderView> findOrder(String orderId) {
 }
 ```
 
-`Mono` là kiểu reactive biểu diễn tối đa một giá trị. Tuy nhiên, interaction `request-response` cần một payload phản hồi hoặc một tín hiệu lỗi. Vì vậy, nếu không tìm thấy dữ liệu, handler nên ánh xạ tình huống đó thành DTO trạng thái có cấu trúc hoặc lỗi theo hợp đồng RSocket; không dựa vào `Mono.empty()` như một phản hồi nghiệp vụ thông thường.
+`Mono` is a reactive type representing at most one value. However, a `request-response` interaction expects a response payload or an error signal. Therefore, if data is not found, the handler should map that case to a structured status DTO or an error per the RSocket contract; do not rely on `Mono.empty()` as a normal business response.
 
-Ví dụ sử dụng kết quả trong một service khác:
+Example of using the result in another service:
 
 ```java
 Mono<OrderSummary> summary(String orderId) {
@@ -55,11 +55,11 @@ Mono<OrderSummary> summary(String orderId) {
 }
 ```
 
-Không cần gọi `subscribe()` bên trong mỗi method service. Hãy trả `Mono` cho tầng gọi để toàn bộ chuỗi reactive giữ được lỗi, cancellation và context. Chỉ subscribe tại ranh giới thực thi phù hợp, ví dụ entry point của ứng dụng hoặc một consumer được quản lý.
+Do not call `subscribe()` inside every service method. Return the `Mono` to the caller so the entire reactive chain preserves errors, cancellation, and context. Subscribe only at an appropriate execution boundary, such as an application entry point or a managed consumer.
 
-## 3. retrieveFlux: nhận nhiều kết quả
+## 3. retrieveFlux: Receiving Multiple Results
 
-`retrieveFlux(Class<T>)` phù hợp khi responder có thể phát nhiều payload theo thời gian. Ví dụ tìm tất cả đơn hàng của một khách hàng:
+`retrieveFlux(Class<T>)` is suitable when the responder can emit multiple payloads over time. Example of finding all orders for a customer:
 
 ```java
 Flux<OrderView> findOrders(String customerId) {
@@ -70,11 +70,11 @@ Flux<OrderView> findOrders(String customerId) {
 }
 ```
 
-Mỗi payload phản hồi được decode thành một `OrderView` và phát thành một phần tử của `Flux<OrderView>`. Luồng có thể hoàn tất sau một số phần tử, hoàn tất mà không phát phần tử nào, hoặc kết thúc bằng lỗi.
+Each response payload is decoded into an `OrderView` and emitted as an element of `Flux<OrderView>`. The stream may complete after several elements, complete without emitting any elements, or terminate with an error.
 
-`Flux` phù hợp với danh sách lớn, dữ liệu realtime hoặc kết quả được phát dần. Caller có thể xử lý từng phần tử khi nó tới thay vì chờ toàn bộ kết quả được gom vào một collection.
+`Flux` fits large lists, realtime data, or incrementally emitted results. The caller can process each element as it arrives rather than waiting for all results to be collected into a single collection.
 
-Ví dụ xử lý từng đơn hàng:
+Example of processing each order:
 
 ```java
 findOrders("customer-01")
@@ -83,26 +83,26 @@ findOrders("customer-01")
     .then();
 ```
 
-Trong ứng dụng thực tế, hãy trả `Flux` về cho caller nếu caller cần kiểm soát thời điểm subscribe và cancellation. Nếu dùng `.collectList()`, toàn bộ phần tử sẽ được giữ trong bộ nhớ cho tới khi stream hoàn tất; chỉ làm vậy khi kích thước kết quả có giới hạn hợp lý.
+In a real application, return the `Flux` to the caller if the caller needs to control subscription timing and cancellation. Using `.collectList()` holds all elements in memory until the stream completes; only do so when result size is reasonably bounded.
 
-## 4. Chọn Mono hay Flux theo interaction model
+## 4. Choosing Mono or Flux by Interaction Model
 
-Hai kiểu trả về tương ứng với cách tương tác khác nhau:
+The two return types correspond to different interaction patterns:
 
-| Interaction model | Dữ liệu client gửi | Phản hồi server | API requester thường dùng |
+| Interaction Model | Client Input Data | Server Response | Common Requester API |
 |---|---|---|---|
-| `request-response` | Một payload | Tối đa một payload | `retrieveMono(...)` |
-| `request-stream` | Một payload ban đầu | Nhiều payload theo thời gian | `retrieveFlux(...)` |
-| `request-channel` | Một luồng payload | Một luồng payload phản hồi | `data(Publisher, Class).retrieveFlux(...)` |
-| `fire-and-forget` | Một payload | Không có phản hồi nghiệp vụ | `send()` |
+| `request-response` | One payload | At most one payload | `retrieveMono(...)` |
+| `request-stream` | One initial payload | Multiple payloads over time | `retrieveFlux(...)` |
+| `request-channel` | A stream of payloads | A stream of response payloads | `data(Publisher, Class).retrieveFlux(...)` |
+| `fire-and-forget` | One payload | No business response | `send()` |
 
-Không nên chọn `retrieveFlux` chỉ vì muốn “dùng reactive”. Nếu server chỉ trả một kết quả, `retrieveMono` thể hiện contract rõ hơn. Ngược lại, không dùng `retrieveMono` để đọc một stream có nhiều phần tử vì API cần giữ lại tất cả dữ liệu và vòng đời của luồng.
+Do not choose `retrieveFlux` just to "use reactive". If the server returns only one result, `retrieveMono` expresses the contract more clearly. Conversely, do not use `retrieveMono` to read a multi-element stream because the API must preserve all items and the stream lifecycle.
 
-Spring xác định `request-stream` hay `request-channel` dựa trên cách cung cấp data đầu vào: data đơn tạo request-stream khi dùng `retrieveFlux`, còn publisher nhiều phần tử tạo request-channel. Nếu truyền publisher nhiều phần tử rồi gọi `retrieveMono`, Spring báo lỗi vì RSocket không có interaction model many-to-one tương ứng.
+Spring determines `request-stream` vs `request-channel` from how input data is supplied: single data creates request-stream when using `retrieveFlux`, whereas a multi-value publisher creates request-channel. If you pass a multi-value publisher and call `retrieveMono`, Spring reports an error because RSocket has no corresponding many-to-one interaction model.
 
-## 5. Ví dụ server request-response và request-stream
+## 5. Server Examples for request-response and request-stream
 
-DTO dùng chung giữa client và server:
+DTOs shared between client and server:
 
 ```java
 public record FindOrderRequest(String orderId) {}
@@ -116,7 +116,7 @@ public record OrderView(
 ) {}
 ```
 
-Server xử lý request-response:
+Server handling request-response and request-stream:
 
 ```java
 @Controller
@@ -141,11 +141,11 @@ public class OrderController {
 }
 ```
 
-Hai method đều dùng `@MessageMapping`, nhưng kiểu trả về thể hiện cardinality khác nhau. `Mono<OrderView>` trả một kết quả đơn; `Flux<OrderView>` phát các đơn hàng theo nhu cầu của subscriber. Client dùng route tương ứng và chọn `retrieveMono` hoặc `retrieveFlux` theo contract đó.
+Both methods use `@MessageMapping`, but their return types express different cardinalities. `Mono<OrderView>` returns a single result; `Flux<OrderView>` emits orders according to subscriber demand. The client uses the matching route and chooses `retrieveMono` or `retrieveFlux` according to that contract.
 
-## 6. Nhận dữ liệu generic bằng ParameterizedTypeReference
+## 6. Receiving Generic Data with ParameterizedTypeReference
 
-Khi response là một kiểu generic như `ApiResponse<OrderView>` hoặc `PageResult<OrderView>`, chỉ truyền `Class<T>` có thể không giữ đủ thông tin generic do type erasure của Java. Spring cung cấp overload nhận `ParameterizedTypeReference<T>`:
+When a response is a generic type such as `ApiResponse<OrderView>` or `PageResult<OrderView>`, passing only `Class<T>` may not preserve sufficient generic information due to Java type erasure. Spring provides overloads taking `ParameterizedTypeReference<T>`:
 
 ```java
 ParameterizedTypeReference<ApiResponse<OrderView>> responseType =
@@ -157,7 +157,7 @@ Mono<ApiResponse<OrderView>> response = requester
     .retrieveMono(responseType);
 ```
 
-Với một stream generic, có thể dùng overload `retrieveFlux(...)` tương ứng:
+For a generic stream, use the corresponding `retrieveFlux(...)` overload:
 
 ```java
 ParameterizedTypeReference<EventEnvelope<OrderView>> eventType =
@@ -169,11 +169,11 @@ Flux<EventEnvelope<OrderView>> events = requester
     .retrieveFlux(eventType);
 ```
 
-Codec vẫn phải hỗ trợ kiểu bên trong và MIME type phải tương thích. `ParameterizedTypeReference` giữ thông tin kiểu generic cho bước chuyển đổi; nó không tự bổ sung codec cho một kiểu dữ liệu mà ứng dụng chưa hỗ trợ.
+Codecs must still support the inner type and the MIME type must be compatible. `ParameterizedTypeReference` preserves generic type information for the conversion step; it does not add a codec for a data type the application does not already support.
 
-## 7. request-stream: một request, nhiều response
+## 7. request-stream: One Request, Many Responses
 
-Với `request-stream`, client gửi một payload mô tả yêu cầu ban đầu. Server có thể phát nhiều phần tử, ví dụ danh sách sự kiện hoặc trạng thái xử lý:
+With `request-stream`, the client sends one payload describing the initial request. The server can emit multiple items, such as a sequence of events or processing states:
 
 ```java
 @MessageMapping("orders.events")
@@ -182,7 +182,7 @@ public Flux<OrderEvent> events(@Payload OrderEventRequest request) {
 }
 ```
 
-Client nhận từng sự kiện:
+The client receives each event:
 
 ```java
 Flux<OrderEvent> events = requester
@@ -191,11 +191,11 @@ Flux<OrderEvent> events = requester
     .retrieveFlux(OrderEvent.class);
 ```
 
-Luồng có thể tiếp tục trong thời gian dài. Caller cần xác định điều kiện dừng, chẳng hạn người dùng rời màn hình, subscription hết hạn hoặc đã nhận đủ dữ liệu cần thiết. Một `Flux` không tự hoàn tất chỉ vì client đã nhận được vài phần tử.
+The stream may stay open for a long time. The caller must define stopping conditions, such as the user leaving the screen, the subscription expiring, or enough data having been received. A `Flux` does not complete on its own just because the client has received a few elements.
 
-## 8. request-channel: gửi và nhận luồng đồng thời
+## 8. request-channel: Sending and Receiving Streams Concurrently
 
-`request-channel` dùng khi client cần gửi một luồng payload và đồng thời nhận một luồng phản hồi trên cùng tương tác. Với `RSocketRequester`, truyền publisher vào `data(...)` và chỉ định kiểu phần tử:
+`request-channel` is used when the client needs to send a stream of payloads and simultaneously receive a stream of responses within the same interaction. With `RSocketRequester`, pass a publisher into `data(...)` and specify the element type:
 
 ```java
 Flux<PriceUpdate> updates = requester
@@ -204,7 +204,7 @@ Flux<PriceUpdate> updates = requester
     .retrieveFlux(PriceUpdate.class);
 ```
 
-Server nhận publisher đầu vào và trả publisher phản hồi:
+The server receives the input publisher and returns a response publisher:
 
 ```java
 @MessageMapping("prices.watch")
@@ -219,15 +219,15 @@ public Flux<PriceUpdate> watch(@Payload Flux<PriceCommand> commands) {
 }
 ```
 
-Trong channel, client vừa phát `PriceCommand` vừa tiêu thụ `PriceUpdate`. `retrieveFlux` đại diện cho luồng phản hồi; publisher truyền vào `data(...)` đại diện cho luồng yêu cầu. Hai luồng có vòng đời liên quan: cancellation hoặc lỗi terminal có thể kết thúc toàn bộ channel.
+In a channel, the client both emits `PriceCommand` and consumes `PriceUpdate`. `retrieveFlux` represents the response stream; the publisher passed into `data(...)` represents the request stream. The two streams have linked lifecycles: cancellation or a terminal error can end the entire channel.
 
-Nếu cần xử lý song song, có thể dùng `flatMap` với concurrency được giới hạn. Nếu thứ tự lệnh có ý nghĩa, `concatMap` thường dễ dự đoán hơn. Không để một publisher đầu vào vô hạn tiếp tục phát dữ liệu sau khi phần nhận phản hồi đã bị hủy mà không có chính sách quản lý rõ ràng.
+If concurrent processing is needed, use `flatMap` with bounded concurrency. If command order matters, `concatMap` is usually more predictable. Do not allow an unbounded input publisher to keep emitting after the response side has been cancelled without an explicit management policy.
 
-## 9. Backpressure: tiêu thụ theo nhu cầu
+## 9. Backpressure: Consuming on Demand
 
-`Flux` tuân theo Reactive Streams. Subscriber yêu cầu số phần tử mà nó có thể xử lý; upstream phát dữ liệu theo nhu cầu đó. Trong RSocket streaming interaction, nhu cầu này được ánh xạ thành flow control ở cấp giao thức, giúp responder không phải gửi vô hạn dữ liệu vượt quá khả năng tiêu thụ của requester.
+`Flux` follows Reactive Streams. The subscriber requests the number of elements it can process; upstream emits data according to that demand. In RSocket streaming interactions, this demand maps to protocol-level flow control, preventing the responder from sending unlimited data beyond what the requester can consume.
 
-Ví dụ xử lý một số phần tử đầu tiên:
+Example of processing only the first few elements:
 
 ```java
 Flux<OrderView> firstTen = requester
@@ -237,15 +237,15 @@ Flux<OrderView> firstTen = requester
     .take(10);
 ```
 
-`take(10)` hoàn tất luồng sau mười phần tử và hủy subscription upstream. Đây là một cách giới hạn công việc mà caller cần nhận. Nếu dữ liệu có tốc độ cao, có thể dùng các operator như `limitRate`, `buffer` hoặc `onBackpressureBuffer` theo chính sách dung lượng cụ thể. Tránh buffer không giới hạn vì nó có thể biến áp lực ngược thành tăng bộ nhớ không kiểm soát.
+`take(10)` completes the stream after ten elements and cancels the upstream subscription. This is one way to bound the work the caller receives. For high-rate data, operators like `limitRate`, `buffer`, or `onBackpressureBuffer` can be used under explicit capacity policies. Avoid unbounded buffers because they can turn backpressure into uncontrolled memory growth.
 
-Backpressure không thay thế giới hạn tài nguyên ở service. Handler vẫn cần giới hạn số truy vấn đồng thời, kích thước batch, queue và tốc độ phát dữ liệu từ nguồn ngoài RSocket.
+Backpressure does not replace service-level resource limits. Handlers still need limits on concurrent queries, batch sizes, queues, and emission rates from non-RSocket sources.
 
-## 10. Cancellation và vòng đời Flux
+## 10. Cancellation and Flux Lifecycle
 
-Khi caller hủy subscription, ví dụ bằng `take(n)`, timeout hoặc dispose, cancellation được truyền ngược qua pipeline reactive. Với streaming interaction, RSocket có thể gửi tín hiệu `CANCEL` để responder dừng công việc của stream tương ứng.
+When the caller cancels a subscription—such as via `take(n)`, timeout, or dispose—cancellation propagates backward through the reactive pipeline. For streaming interactions, RSocket can send a `CANCEL` signal so the responder stops work on that stream.
 
-Ví dụ giới hạn thời gian chờ dữ liệu:
+Example of limiting wait time for data:
 
 ```java
 Flux<OrderEvent> recentEvents = requester
@@ -255,13 +255,13 @@ Flux<OrderEvent> recentEvents = requester
     .timeout(Duration.ofSeconds(30));
 ```
 
-Timeout phát lỗi ở phía client và hủy subscription upstream. Server nên giải phóng tài nguyên gắn với stream khi nhận cancellation, ví dụ dừng listener, hủy truy vấn reactive hoặc ngừng polling. Nếu nguồn dữ liệu không hỗ trợ cancellation, handler cần có cơ chế dừng công việc phù hợp.
+Timeout emits an error on the client side and cancels the upstream subscription. The server should release resources bound to the stream upon receiving cancellation, such as stopping listeners, cancelling reactive queries, or halting polling. If the data source does not support cancellation, the handler needs an appropriate mechanism to stop work.
 
-Đối với stream dài hạn, nên xác định rõ ai sở hữu subscription và thời điểm đóng. Tránh tạo subscription nền không có đường dừng hoặc tạo nhiều subscription trùng cho cùng một màn hình.
+For long-lived streams, clearly define who owns the subscription and when it closes. Avoid creating background subscriptions with no termination path or creating duplicate subscriptions for the same view.
 
-## 11. Xử lý lỗi từ retrieveMono và retrieveFlux
+## 11. Handling Errors from retrieveMono and retrieveFlux
 
-Lỗi của request được phát thành `onError` trong `Mono` hoặc `Flux`. Có thể xử lý lỗi ở caller bằng Reactor:
+Request errors are emitted as `onError` signals in `Mono` or `Flux`. Errors can be handled at the caller using Reactor:
 
 ```java
 Mono<OrderView> order = requester
@@ -274,15 +274,15 @@ Mono<OrderView> order = requester
         : Mono.error(error));
 ```
 
-`doOnError` chỉ quan sát lỗi. `onErrorResume` thay thế luồng lỗi bằng một publisher khác. Trong ví dụ, `isNotFoundSignal` cần nhận diện mã lỗi ứng dụng theo hợp đồng lỗi đã thống nhất giữa hai peer; không giả định exception Java tùy chỉnh của server sẽ được truyền nguyên class sang client. `loadFallbackOrder` chỉ phù hợp nếu ứng dụng có dữ liệu dự phòng hợp lệ. Hãy truyền tiếp các lỗi hệ thống, lỗi xác thực và lỗi không xác định thay vì che giấu chúng.
+`doOnError` only observes the error. `onErrorResume` replaces the errored stream with another publisher. In the example, `isNotFoundSignal` must recognize the application error code per the error contract agreed between the two peers; do not assume a custom server Java exception will be transferred as its exact class to the client. `loadFallbackOrder` is only appropriate if the application has valid fallback data. Propagate system errors, authentication errors, and unknown errors rather than masking them.
 
-Với `Flux`, lỗi terminal kết thúc toàn bộ stream. Nếu một phần tử lỗi nhưng stream vẫn cần tiếp tục, hãy biểu diễn trạng thái lỗi thành một phần tử dữ liệu hoặc xử lý lỗi bên trong publisher con trước khi trả về stream ngoài. Không thể tiếp tục phát phần tử sau khi một `Flux` đã phát `onError`.
+With `Flux`, a terminal error terminates the entire stream. If one element fails while the stream must continue, represent the error state as a data element or handle errors inside an inner publisher before returning to the outer stream. A `Flux` cannot keep emitting elements after signaling `onError`.
 
-Retry chỉ phù hợp với lỗi tạm thời và thao tác có thể lặp an toàn. Với thao tác ghi, hãy dùng idempotency key hoặc cơ chế đối soát trước khi retry vì client có thể mất phản hồi sau khi server đã thực hiện side effect.
+Retries are only appropriate for transient errors and safely repeatable operations. For write operations, use an idempotency key or reconciliation mechanism before retrying because the client may lose the response after the server has already executed the side effect.
 
-## 12. Không nhầm retrieveMono/retrieveFlux với send
+## 12. Do Not Confuse retrieveMono/retrieveFlux with send
 
-`RSocketRequester` còn có `send()` cho fire-and-forget. Phương thức này trả `Mono<Void>` cho biết thao tác gửi payload có thành công hay không; nó không xác nhận event đã được xử lý ở phía nhận và không trả payload nghiệp vụ:
+`RSocketRequester` also has `send()` for fire-and-forget. This method returns `Mono<Void>` indicating whether the payload send operation succeeded; it does not confirm the event was processed on the receiving side and returns no business payload:
 
 ```java
 Mono<Void> publishMetric = requester
@@ -291,13 +291,13 @@ Mono<Void> publishMetric = requester
     .send();
 ```
 
-Nếu caller cần biết server đã chấp nhận hoặc xử lý sự kiện, hãy thiết kế acknowledgement bằng `retrieveMono(Ack.class)` hoặc một interaction model có phản hồi. `send()` không tương đương `retrieveMono(Void.class)`; chúng biểu diễn các contract giao thức khác nhau.
+If the caller needs to know whether the server accepted or processed the event, design an acknowledgement using `retrieveMono(Ack.class)` or an interaction model with a response. `send()` is not equivalent to `retrieveMono(Void.class)`; they represent different protocol contracts.
 
-## 13. Kiểm thử Mono và Flux bằng StepVerifier
+## 13. Testing Mono and Flux with StepVerifier
 
-`StepVerifier` giúp kiểm tra số phần tử, nội dung, lỗi và thời điểm hoàn tất mà không cần gọi `block()` trong test reactive.
+`StepVerifier` lets you verify element counts, content, errors, and completion timing without calling `block()` in reactive tests.
 
-Kiểm thử một kết quả:
+Testing a single result:
 
 ```java
 StepVerifier.create(
@@ -312,7 +312,7 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Kiểm thử nhiều kết quả:
+Testing multiple results:
 
 ```java
 StepVerifier.create(
@@ -325,39 +325,39 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Với stream dài hạn, dùng `thenCancel()` sau khi xác nhận các phần tử mong đợi để kiểm tra cancellation. Với request-channel, hãy kiểm tra cả số command đã gửi, acknowledgement nhận được, thứ tự và hành vi khi input publisher bị hủy hoặc phát lỗi.
+For long-lived streams, use `thenCancel()` after asserting expected elements to verify cancellation. For request-channel, test both the number of commands sent, acknowledgements received, ordering, and behavior when the input publisher is cancelled or emits an error.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 |---|---|---|
-| `retrieveMono` không nhận được kiểu mong đợi | Response MIME type hoặc codec không tương thích | Đồng bộ data MIME type và encoder/decoder |
-| `retrieveFlux` chỉ phát một phần tử | Server handler chỉ phát một giá trị hoặc hoàn tất sớm | Kiểm tra kiểu trả về và lifecycle publisher phía server |
-| `retrieveMono` không phù hợp với nhiều kết quả | Đang gọi request-stream nhưng dùng API đơn | Dùng `retrieveFlux` |
-| `retrieveFlux` không có phần tử | Server hoàn tất stream rỗng hoặc filter loại hết dữ liệu | Kiểm tra contract và điều kiện lọc |
-| Request-channel không gửi được dữ liệu | Chưa truyền publisher hoặc thiếu element type | Dùng `.data(publisher, ElementType.class)` |
-| Stream dừng với lỗi | Responder phát lỗi terminal hoặc kết nối bị đóng | Kiểm tra `onError`, log server và lifecycle kết nối |
-| Bộ nhớ tăng theo thời gian | Gom toàn bộ Flux hoặc buffer không giới hạn | Xử lý từng phần tử, đặt giới hạn batch/buffer |
-| Server tiếp tục làm việc sau khi client rời đi | Handler hoặc nguồn dữ liệu không phản ứng với cancellation | Propagate cancellation và đóng tài nguyên đúng cách |
-| Gửi lặp thao tác ghi khi retry | Không có idempotency hoặc trạng thái đối soát | Dùng idempotency key và retry có phân loại |
+| `retrieveMono` does not receive expected type | Incompatible response MIME type or codec | Align data MIME type and encoder/decoder |
+| `retrieveFlux` emits only one element | Server handler emits only one value or completes early | Check return type and server-side publisher lifecycle |
+| `retrieveMono` unsuitable for multiple results | Calling a request-stream with a single-result API | Use `retrieveFlux` |
+| `retrieveFlux` emits no elements | Server completes empty stream or filter drops everything | Check contract and filter conditions |
+| Request-channel fails to send data | Publisher not passed or element type missing | Use `.data(publisher, ElementType.class)` |
+| Stream stops with error | Responder emits terminal error or connection closed | Check `onError`, server logs, and connection lifecycle |
+| Memory grows over time | Collecting the entire Flux or unbounded buffering | Process element-by-element, bound batches/buffers |
+| Server keeps working after client leaves | Handler or data source ignores cancellation | Propagate cancellation and close resources properly |
+| Duplicate writes on retry | Missing idempotency or reconciliation state | Use idempotency keys and classified retries |
 
-## 15. Checklist chọn API
+## 15. API Selection Checklist
 
-- [ ] Dùng `retrieveMono` khi server trả một kết quả đơn cho request-response.
-- [ ] Dùng `retrieveFlux` khi server phát nhiều kết quả cho request-stream.
-- [ ] Dùng `.data(publisher, ElementType.class).retrieveFlux(...)` cho request-channel.
-- [ ] Dùng `send()` cho fire-and-forget khi không cần payload phản hồi.
-- [ ] Chọn đúng DTO response và MIME type/codec.
-- [ ] Dùng `ParameterizedTypeReference` khi cần giữ thông tin kiểu generic.
-- [ ] Không gọi `subscribe()` lồng trong service nếu có thể compose và trả publisher.
-- [ ] Đặt giới hạn tiêu thụ, buffer và concurrency cho stream lớn hoặc dài hạn.
-- [ ] Xử lý cancellation và lỗi terminal rõ ràng.
-- [ ] Chỉ retry lỗi tạm thời và bảo vệ thao tác ghi bằng idempotency.
-- [ ] Kiểm thử số phần tử, thứ tự, lỗi và cancellation bằng `StepVerifier`.
+- [ ] Use `retrieveMono` when the server returns a single result for request-response.
+- [ ] Use `retrieveFlux` when the server emits multiple results for request-stream.
+- [ ] Use `.data(publisher, ElementType.class).retrieveFlux(...)` for request-channel.
+- [ ] Use `send()` for fire-and-forget when no response payload is needed.
+- [ ] Choose the right response DTO and MIME type/codec.
+- [ ] Use `ParameterizedTypeReference` when generic type information must be preserved.
+- [ ] Do not nest `subscribe()` inside services when you can compose and return the publisher.
+- [ ] Set consumption, buffer, and concurrency limits for large or long-lived streams.
+- [ ] Handle cancellation and terminal errors explicitly.
+- [ ] Only retry transient errors and protect write operations with idempotency.
+- [ ] Test item counts, order, errors, and cancellation with `StepVerifier`.
 
-`retrieveMono` và `retrieveFlux` giúp client thể hiện đúng số lượng kết quả mà một tương tác RSocket cung cấp. Dùng `Mono` cho phản hồi đơn, `Flux` cho luồng nhiều phần tử, và kết hợp publisher đầu vào với `retrieveFlux` khi cần request-channel. Khi contract, codec, backpressure, cancellation và xử lý lỗi được xác định rõ, client có thể tiêu thụ dữ liệu realtime mà vẫn kiểm soát được tài nguyên và vòng đời của từng stream.
+`retrieveMono` and `retrieveFlux` allow the client to accurately express the cardinality of results provided by an RSocket interaction. Use `Mono` for a single response, `Flux` for a multi-element stream, and combine an input publisher with `retrieveFlux` when a request-channel is needed. When contracts, codecs, backpressure, cancellation, and error handling are well defined, the client can consume realtime data while maintaining control over resources and the lifecycle of every stream.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework 6.1 — RSocketRequester.RetrieveSpec](https://docs.spring.io/spring-framework/docs/6.1.21/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.RetrieveSpec.html)
 - [Spring Framework 6.1 — RSocketRequester.RequestSpec](https://docs.spring.io/spring-framework/docs/6.1.21/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.RequestSpec.html)

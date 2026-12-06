@@ -1,446 +1,446 @@
-# Quản lý sự cố liên quan, sự cố trùng và sự cố phát sinh thứ cấp
+# Managing Related, Duplicate, and Secondary Incidents
 
-Một đợt gián đoạn production không nhất thiết tương ứng với đúng một ticket, một alert hoặc một dịch vụ. Sự cố cổng thanh toán có thể làm API checkout thất bại, hàng đợi đơn hàng tăng và tác vụ gửi biên nhận chậm. Trong lúc hỗn loạn, đội checkout và đội thanh toán có thể **cùng tạo hai incident cho một đợt ảnh hưởng**. Ngược lại, một thao tác khắc phục checkout có thể vô tình gây **một lỗi dữ liệu mới**, cần xử lý như một sự cố riêng dù có quan hệ nhân quả với sự cố đầu tiên.
+A production outage does not necessarily correspond to exactly one ticket, one alert, or one service. A payment gateway failure can cause checkout API errors, back up the order queue, and delay receipt delivery. Amid the chaos, the checkout and payments teams might **open two incidents for the same impact wave**. Conversely, a checkout remediation step might accidentally introduce **a new data bug**, requiring treatment as its own incident despite being causally tied to the first.
 
-Ba tình huống đó đòi ba cách quản lý khác nhau:
+Those three scenarios require three distinct management patterns:
 
-- **Sự cố trùng (duplicate incident):** hai hoặc nhiều bản ghi đang mô tả cùng một đợt incident cần quản lý chung. Cần chọn bản ghi chuẩn, hợp nhất thông tin và giữ lịch sử.
-- **Sự cố liên quan (related incident):** hai incident có mối liên hệ đáng lưu, nhưng chưa chắc là cùng đợt hay cần cùng một cơ chế điều phối. Cần thể hiện loại liên hệ, bằng chứng và người phụ trách.
-- **Sự cố phát sinh thứ cấp (secondary incident):** một incident mới phát sinh do tác động dây chuyền của incident đầu, hoặc do biện pháp ứng phó với nó, và có đủ tác động/phạm vi/điều phối riêng để cần quản lý như một sự cố. Cần liên kết có hướng và xác minh mức chắc chắn về nhân quả.
+- **Duplicate incident:** two or more records describe the same incident wave requiring unified management. Pick a canonical record, consolidate details, and preserve history.
+- **Related incident:** two incidents share a connection worth tracking, yet are not necessarily the same wave or under the same coordination mechanism. Capture relationship type, evidence, and owners.
+- **Secondary incident:** a new incident triggered by cascading effects of the first incident—or by actions taken to mitigate it—with sufficient distinct impact, scope, or coordination needs to be managed as an incident. Link directionally and track causal certainty.
 
-Trong chương **Vòng đời sự cố** của module **DEVOPS_INCIDENT_MANAGEMENT**, những phân biệt này giúp tránh đếm trùng, không bỏ sót tác động lan truyền và giữ rõ vai trò Incident Commander (IC). Đây là kỹ năng liên quan trực tiếp đến phát hiện, phân cấp ảnh hưởng, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+Within the **Incident Lifecycle** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module, these distinctions prevent double-counting, keep cascading impacts from slipping through the cracks, and keep Incident Commander (IC) ownership crisp. They connect directly to detection, impact severity grading, investigation, mitigation, recovery confirmation, emergency communication, blameless postmortems, runbook improvements, and drills.
 
-**Sau bài học, bạn có thể** phân loại bản ghi incident thành trùng, liên quan hoặc thứ cấp; quyết định nên **merge, link, giữ độc lập hay tạo incident mới**; thiết kế quan hệ parent–child mà không làm mất quyền điều phối; ghi bằng chứng và mốc thời gian; và xây dựng runbook xử lý tình huống nhiều nhóm cùng ứng phó hoặc lỗi lan sang hệ thống phụ thuộc.
+**After this lesson, you can** classify incident records as duplicate, related, secondary, or independent; decide when to **merge, link, keep separate, or open a new incident**; structure parent–child links without eroding coordination authority; record evidence and timestamps; and build runbooks for multi-team responses and cascading failures.
 
-## 1. Vì sao không thể dùng số lượng ticket để hiểu số lượng sự cố?
+## 1. Why Ticket Counts Cannot Measure Incident Counts
 
-Hãy xét bốn bản ghi được tạo trong 15 phút:
+Consider four records created within 15 minutes:
 
-| Bản ghi | Ai tạo? | Nội dung ban đầu | Kết luận sau triage |
+| Record | Created By | Initial Summary | Conclusion After Triage |
 |---|---|---|---|
-| **INC-101** | On-call checkout | Nhiều người dùng không thanh toán được tại vùng A. | Incident checkout chính. |
-| **INC-102** | On-call payment | Checkout thất bại, payment-gateway trả timeout tại vùng A cùng thời điểm. | Có thể là **duplicate** của INC-101 nếu cùng đợt và cùng mục tiêu phục hồi. |
-| **INC-103** | On-call fulfillment | Đơn đã thanh toán không được gửi biên nhận; hàng đợi tăng do đợt lỗi payment. | Có thể là **secondary incident** nếu phát sinh tác động riêng cần khôi phục độc lập. |
-| **INC-104** | On-call search | Search index bị lag sau một deploy riêng. | Incident **độc lập** dù cùng ngày và cùng cluster. |
+| **INC-101** | Checkout on-call | Many users unable to complete checkout in region A. | Primary checkout incident. |
+| **INC-102** | Payments on-call | Checkout failing; payment-gateway timing out in region A at the same time. | Likely **duplicate** of INC-101 if same wave and recovery goal. |
+| **INC-103** | Fulfillment on-call | Paid orders not receiving receipts; queue growing due to payment failures. | Likely **secondary incident** if distinct impact needs separate recovery. |
+| **INC-104** | Search on-call | Search index lagging after an unrelated deploy. | **Independent** incident despite same day and cluster. |
 
-Bốn ticket không nhất thiết là bốn sự cố. Tuy nhiên, gộp cả bốn thành một ticket sẽ khiến mất đường theo dõi riêng cho tình trạng biên nhận và có nguy cơ che sự cố search độc lập.
+Four tickets do not necessarily mean four incidents. Yet merging all four into one ticket loses dedicated tracking for receipt delivery and risks hiding the independent search outage.
 
-**Mục đích của quản lý quan hệ không phải giảm số incident bằng mọi giá.** Mục tiêu đúng là mỗi đợt tác động có **phạm vi, trách nhiệm và tiêu chí phục hồi rõ**, đồng thời các mối liên hệ giúp điều phối và học từ sự cố.
+**The goal of relationship management is not minimizing incident counts at all costs.** The true goal is giving every impact wave **clear scope, ownership, and recovery criteria**, while links aid coordination and post-incident learning.
 
-### Những đối tượng phải giữ tách biệt
+### Objects That Must Stay Distinct
 
-| Đối tượng | Ý nghĩa | Ví dụ |
+| Object | Meaning | Example |
 |---|---|---|
-| **Alert** | Tín hiệu điều kiện giám sát vi phạm, có rule và thời gian riêng. | Tỷ lệ 5xx cao hoặc queue lag tăng. |
-| **Incident record** | Hồ sơ điều phối có ID, severity, trạng thái và IC. | INC-101. |
-| **Workstream/task** | Nhánh công việc trong cùng incident, chưa chắc có tác động độc lập. | Một người kiểm tra database, một người rollback. |
-| **Related incident link** | Quan hệ giữa hai hồ sơ incident khác nhau. | INC-101 liên quan INC-103. |
-| **Duplicate reference** | Bản ghi trùng trỏ về bản ghi chuẩn, vẫn giữ audit. | INC-102 → canonical INC-101. |
-| **Impact episode** | Khoảng ảnh hưởng cụ thể, hữu ích khi tái phát. | Checkout lỗi 10:02–10:45 rồi tái phát 11:00. |
+| **Alert** | Violated monitoring signal with its own rule and timestamps. | High 5xx rate or growing queue lag. |
+| **Incident record** | Coordination record with ID, severity, state, and IC. | INC-101. |
+| **Workstream/task** | Sub-track of work within one incident, without necessarily having separate impact. | One engineer checks DB while another rolls back. |
+| **Related incident link** | Connection between two separate incident records. | INC-101 related to INC-103. |
+| **Duplicate reference** | Duplicate record pointing to the canonical record while retaining audit history. | INC-102 → canonical INC-101. |
+| **Impact episode** | Specific interval of impact, helpful upon recurrence. | Checkout errors 10:02–10:45, then recurrence at 11:00. |
 
-**Alert trùng** và **incident trùng** cũng không giống nhau: một alert gửi lại 20 lần thường cần dedup ở lớp cảnh báo; hai bản ghi INC khác nhau cho cùng đợt tác động cần xử lý ở lớp hồ sơ incident. Hai alert khác rule nhưng cùng mô tả một incident không phải “hai incident trùng”.
+**Duplicate alerts** and **duplicate incidents** are not the same either: an alert re-firing 20 times requires alert-layer deduplication; two separate INC records for the same impact wave require incident-record handling. Two alerts from different rules describing one incident are not "two duplicate incidents."
 
-## 2. Phân loại quan hệ: trùng, liên quan, thứ cấp và độc lập
+## 2. Classifying Relationships: Duplicate, Related, Secondary, and Independent
 
-### 2.1. Sự cố trùng (duplicate)
+### 2.1. Duplicate Incidents
 
-Hai bản ghi có thể xem là trùng khi chúng **mô tả cùng một sự kiện vận hành cần điều phối**, dù một bên gọi đó là “checkout 5xx” và bên kia gọi “payment timeout”. Dấu hiệu:
+Two records qualify as duplicates when they **describe the same operational event needing coordination**, even if one calls it "checkout 5xx" and the other "payment timeouts." Indicators:
 
-- Cùng khoảng tác động và cùng nhóm người dùng hoặc luồng nghiệp vụ chính.
-- Các alert và triệu chứng cùng góp phần mô tả một đợt gián đoạn.
-- Cùng hướng giải quyết hoặc một IC có thể điều phối toàn bộ theo một tiêu chí phục hồi chung.
-- Việc giữ hai ticket không tạo thêm giá trị điều phối, mà làm phát sinh hai đầu mối và thông báo trùng.
+- Same impact window and same affected user cohort or primary business flow.
+- Alerts and symptoms describe one shared disruption wave.
+- Same resolution path, or one IC can coordinate everything under one recovery criterion.
+- Keeping two tickets adds no coordination value, instead creating split authority and duplicate notices.
 
-Không cần biết **root cause cuối cùng** mới có thể nhận ra duplicate. Nhưng phải ghi rõ kết luận dựa trên bằng chứng nào và mức chắc chắn ra sao.
+You do not need the **final root cause** to recognize a duplicate. Still, document the supporting evidence and confidence level.
 
-### 2.2. Sự cố liên quan (related)
+### 2.2. Related Incidents
 
-Hai incident có liên hệ đáng theo dõi nhưng không nên tự động merge. Ví dụ:
+Two incidents share a connection worth tracking without auto-merging. Examples:
 
-- Hai dịch vụ cùng dùng một nhà cung cấp đang gián đoạn, song mỗi dịch vụ có phạm vi khách hàng, severity và biện pháp khôi phục khác nhau.
-- Hai sự cố liên quan cùng một bản triển khai, nhưng có hành vi lỗi khác nhau, phát sinh tại thời điểm khác nhau.
-- Một incident tái phát sau khi incident đầu đã CLOSED, được tạo ID mới theo chính sách.
-- Hai vấn đề điều tra song song mới chỉ **nghi ngờ** cùng một dependency.
+- Two services share a degraded third-party provider, yet each has distinct customer scope, severity, and fallback steps.
+- Two incidents stem from the same deployment yet show different failure modes emerging at different times.
+- An incident recurs after the original closed, receiving a new linked ID per policy.
+- Two concurrent investigations merely **suspect** a common dependency.
 
-**Related** là nhãn quan hệ chung; nên làm rõ *liên quan theo cách nào*, không để mỗi người tự hiểu “related = same root cause”.
+**Related** is a broad label; specify *how* they relate rather than letting everyone assume "related = same root cause."
 
-### 2.3. Sự cố phát sinh thứ cấp (secondary)
+### 2.3. Secondary Incidents
 
-Secondary là **một sự cố có tác động riêng phát sinh từ sự cố hoặc biện pháp ứng phó khác**. Hai nguồn thường gặp:
+A secondary incident is **an incident with distinct impact caused by another incident or its mitigation actions**. Two common sources:
 
-1. **Lan truyền qua dependency:** lỗi thanh toán khiến người dùng retry; retry làm quá tải hàng đợi order-worker; dịch vụ cấp biên nhận ngừng hoàn thành các tác vụ đã chấp nhận.
-2. **Hậu quả của thao tác giảm thiểu:** đội rollback checkout nhưng phiên bản cũ không tương thích schema dữ liệu mới; một nhóm giao dịch bị ghi thiếu trường bắt buộc.
+1. **Dependency propagation:** payment timeouts push users to retry; retries overload the order-worker queue; receipt issuance stops completing accepted orders.
+2. **Consequence of mitigation:** the team rolls back checkout, but the older version breaks on newly migrated schema; transactions get written missing required fields.
 
-Cần phân biệt **triệu chứng/hậu quả nằm trong phạm vi incident gốc** với **secondary incident thật sự**. Ví dụ queue tăng là một chỉ số quan trọng của cùng checkout incident, nhưng **không mặc nhiên** tạo incident mới. Chỉ tách khi tác động và nhu cầu điều phối riêng đủ đáng kể theo quy định.
+Distinguish **symptoms/fallout inside the original incident's scope** from a **true secondary incident**. A growing queue is a key metric of the checkout incident itself and does **not automatically** spawn a new incident. Split only when separate impact and coordination needs cross policy thresholds.
 
-### 2.4. Sự cố độc lập (independent)
+### 2.4. Independent Incidents
 
-Hai incident có thể xảy ra cùng phút và cùng cluster mà **không có liên hệ đáng tin cậy**. Tạo mối quan hệ giả có thể khiến kỹ sư đuổi theo sai giả thuyết, dùng sai biện pháp giảm thiểu hoặc đóng cả hai cùng lúc. Khi đã xác minh độc lập, giữ hai ID riêng; có thể ghi chú rằng đã xét và loại trừ quan hệ.
+Two incidents can fire in the same minute on the same cluster with **no credible link**. Inventing false relationships sends engineers chasing wrong hypotheses, applying wrong mitigations, or closing both prematurely. Once verified independent, keep two IDs; optionally note that a link was evaluated and ruled out.
 
-### Bảng so sánh nhanh
+### Quick Comparison Table
 
-| Đặc điểm | Duplicate | Related | Secondary | Independent |
+| Trait | Duplicate | Related | Secondary | Independent |
 |---|---|---|---|---|
-| Cùng một đợt cần điều phối? | **Có**, theo bằng chứng. | Không nhất thiết. | Thường là tác động thứ hai có quan hệ với đợt đầu. | Không. |
-| Quan hệ nhân quả? | Không phải yêu cầu phân loại. | Có thể chỉ liên quan thời gian/phụ thuộc. | Có cơ sở cho chiều **nguồn → hậu quả**. | Không có cơ sở liên hệ. |
-| Hành động ưu tiên | **Merge/đánh dấu trùng** vào bản ghi chuẩn. | **Link** có loại quan hệ. | **Link có hướng**, điều phối tác động riêng khi đủ ngưỡng. | Giữ tách; không gộp giả. |
-| Một hay nhiều ID hoạt động? | Một ID canonical. | Thường nhiều ID. | Có thể nhiều ID nếu đủ tiêu chí secondary incident. | Nhiều ID. |
-| Recovery và severity | Một tập tiêu chí sau khi gộp. | Mỗi incident tự đánh giá. | Mỗi incident độc lập khi tách; theo dõi phụ thuộc. | Độc lập. |
+| Same wave needing coordination? | **Yes**, per evidence. | Not necessarily. | Usually a second impact linked to the first wave. | No. |
+| Causal relationship? | Not required for classification. | May be timing or shared dependency only. | Evidence supports **source → consequence** direction. | No basis for link. |
+| Preferred action | **Merge/mark duplicate** into canonical record. | **Link** with typed relationship. | **Directed link**, coordinate separate impact if threshold met. | Keep separate; avoid false merges. |
+| One or multiple active IDs? | One canonical ID. | Usually multiple IDs. | Multiple IDs if secondary criteria pass. | Multiple IDs. |
+| Recovery and severity | Single set after merge. | Each incident evaluated independently. | Independent once split; track dependencies. | Independent. |
 
-## 3. Quyết định ở cấp incident chứ không ở cấp alert
+## 3. Decide at the Incident Level, Not the Alert Level
 
-Một nhóm cảnh báo chưa đủ căn cứ cho việc tạo incident thứ cấp hoặc đánh dấu trùng. Triage nên trả lời các câu hỏi theo thứ tự:
+A cluster of alerts is not enough to open a secondary incident or mark a duplicate. Triage should answer these questions in order:
 
-1. **Có tác động hoặc rủi ro đủ tiêu chí incident không?** Nếu không, giữ alert/event và tiếp tục theo dõi thay vì tạo thêm INC không cần thiết.
-2. **Có bản ghi đang quản lý đúng đợt tác động này chưa?** Nếu có, thêm alert/workstream hoặc xử lý duplicate record.
-3. **Có tác động khác đòi mục tiêu phục hồi, nhóm trực hoặc trách nhiệm riêng?** Nếu có, cân nhắc incident thứ hai.
-4. **Hai đợt có quan hệ gì?** Cùng dependency, cùng change, cùng tác động, hậu quả do hành động giảm thiểu hay quan hệ chưa rõ?
-5. **Mức bằng chứng và độ chắc chắn đến đâu?** Có thể đặt related-suspected rồi nâng thành confirmed; không cần chờ điều tra xong mới ứng phó.
-6. **Quyết định có an toàn cho việc phục hồi và truyền thông không?** Một khi merge, thông báo và trạng thái có thể ảnh hưởng đến các nhóm đang nhận page.
+1. **Is there impact or risk meeting incident criteria?** If not, keep as alert/event and watch rather than fabricating unnecessary INC tickets.
+2. **Does a record already manage this exact impact wave?** If yes, attach alerts/workstreams or resolve the duplicate record.
+3. **Is there distinct impact demanding its own recovery target, on-call team, or accountability?** If yes, consider a second incident.
+4. **How do the two waves relate?** Shared dependency, shared change, shared impact, fallout from mitigation, or unclear?
+5. **What is the evidence and certainty level?** Start with `related-suspected` and upgrade to `confirmed` later; never wait for full investigation before responding.
+6. **Is the decision safe for recovery and communication?** Merging affects notifications and status across paged teams.
 
-**Không chờ kết quả phân loại để giảm tác động nghiêm trọng.** Khi có nguy cơ dữ liệu hoặc gián đoạn diện rộng, IC phải kích hoạt điều phối phù hợp ngay; phân loại quan hệ và chọn ID có thể được điều chỉnh có lưu vết.
+**Never pause urgent impact reduction to finish classifying records.** Under data risk or broad outages, the IC activates coordination right away; relationship classification and ID cleanup can be refined afterward with an audit trail.
 
-### Sơ đồ quyết định tổng quát
+### General Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A["Alert / báo cáo / hồ sơ mới"] --> B{"Có tác động hoặc rủi ro đủ tiêu chí incident?"}
-    B -->|"Chưa"| C["Triage và giữ alert/event; không tạo INC giả"]
-    B -->|"Có"| D{"Đã có incident quản lý cùng đợt?"}
-    D -->|"Có, là cùng hồ sơ"| E["Thêm evidence hoặc workstream"]
-    D -->|"Có, nhưng tạo ticket thứ hai"| F["Đánh giá duplicate và chọn canonical"]
-    D -->|"Không chắc / phạm vi khác"| G{"Có tác động độc lập cần điều phối riêng?"}
-    G -->|"Có"| H["Tạo/giữ incident riêng, đánh giá relation"]
-    G -->|"Chưa"| I["Kiểm tra thêm, link tạm suspected"]
-    F --> J["Merge hoặc đánh dấu duplicate có audit"]
-    H --> K{"Có bằng chứng nguồn gây tác động thứ cấp?"}
-    K -->|"Có"| L["Link hướng source → secondary"]
-    K -->|"Chưa rõ"| M["Link related/suspected hoặc giữ độc lập"]
-    J --> N["Cập nhật IC, severity, timeline, truyền thông"]
+    A["New alert / report / record"] --> B{"Impact or risk meets incident criteria?"}
+    B -->|"No"| C["Triage and keep alert/event; do not create false INC"]
+    B -->|"Yes"| D{"Existing incident managing same wave?"}
+    D -->|"Yes, same record"| E["Add evidence or workstream"]
+    D -->|"Yes, second ticket created"| F["Assess duplicate and pick canonical"]
+    D -->|"Unsure / different scope"| G{"Independent impact needing separate coordination?"}
+    G -->|"Yes"| H["Create/keep separate incident, evaluate relation"]
+    G -->|"No"| I["Inspect further, provisionally link suspected"]
+    F --> J["Merge or mark duplicate with audit"]
+    H --> K{"Evidence source caused secondary impact?"}
+    K -->|"Yes"| L["Directed link source → secondary"]
+    K -->|"Unclear"| M["Link related/suspected or keep independent"]
+    J --> N["Update IC, severity, timeline, communications"]
     L --> N
     M --> N
     E --> N
 ~~~
 
-Sơ đồ là **mô hình ra quyết định**, không thay thế quy tắc severity và thẩm quyền trong tổ chức. Các đường hồi quy cần được cho phép: một liên kết suspected có thể được xác nhận, sửa loại hoặc bỏ liên kết nếu bằng chứng mới xuất hiện.
+This diagram is a **decision model** and does not override organizational severity or authority rules. Reversibility must be supported: a suspected link can be confirmed, reclassified, or unlinked as new evidence emerges.
 
-## 4. Tiêu chí chọn merge, link, workstream hay incident mới
+## 4. Criteria for Choosing Merge, Link, Workstream, or New Incident
 
-### 4.1. Khi nào nên merge hai incident?
+### 4.1. When Should Two Incidents Be Merged?
 
-Merge phù hợp khi các điều kiện sau được xác minh ở mức chấp nhận:
+Merging fits when these conditions hold at acceptable confidence:
 
-- Hai record biểu diễn **cùng một đợt tác động** và mục tiêu khôi phục.
-- Không tồn tại nhu cầu pháp lý, bảo mật hoặc quyền truy cập bắt buộc phải quản lý riêng.
-- Đội vận hành thống nhất **IC và kênh điều phối chính**, có cách giữ đủ workstream kỹ thuật.
-- Có **bản ghi canonical** và quy tắc giữ ID cũ làm alias/redirect để người nhận page tìm được nguồn chuẩn.
-- Severity, phạm vi, timeline, hồ sơ thay đổi, alert, task và thông báo từ cả hai bản ghi được đối chiếu trước khi merge.
+- Both records represent **the same impact wave** and recovery objective.
+- No legal, security, or access-control constraint mandates separate handling.
+- Operations aligns on **one IC and primary coordination channel**, preserving technical workstreams.
+- A **canonical record** is picked, keeping the old ID as an alias/redirect so paged responders find the source of truth.
+- Severity, scope, timeline, change records, alerts, tasks, and notices from both records are reconciled before merging.
 
-**Không merge chỉ vì hai ticket cùng nhắc tên dịch vụ.** Checkout có thể gặp lỗi thanh toán và lỗi tính phí vận chuyển độc lập. Nếu hai luồng cần khôi phục khác nhau, merge có thể che mất tiến độ của một luồng.
+**Never merge just because two tickets mention the same service name.** Checkout can suffer an independent payment error and shipping-fee bug simultaneously. When two flows need different fixes, merging obscures progress on one of them.
 
-### 4.2. Khi nào nên dùng một incident với nhiều workstream?
+### 4.2. When to Use One Incident with Multiple Workstreams?
 
-Dùng một incident nếu tác động thuộc **cùng một đợt** và IC có thể quản lý dưới một mục tiêu phục hồi, dù nhiều nhóm cùng tham gia. Ví dụ:
+Use one incident if impacts belong to **the same wave** and the IC can manage them under one recovery target, even across multiple teams. For example:
 
-- Workstream A: checkout kiểm tra API 5xx.
-- Workstream B: payment kiểm tra timeout và config retry.
-- Workstream C: order-worker đối soát các đơn cần xử lý lại.
+- Workstream A: checkout inspects API 5xx.
+- Workstream B: payments inspects timeouts and retry config.
+- Workstream C: order-worker reconciles orders needing replay.
 
-Mỗi workstream có owner, tác vụ, trạng thái và bằng chứng. **Workstream không cần có incident ID riêng** nếu không có lý do vận hành để tách.
+Each workstream has its own owner, tasks, status, and evidence. **A workstream does not need its own incident ID** without an operational reason to split.
 
-### 4.3. Khi nào nên giữ hai incident có liên kết?
+### 4.3. When to Keep Two Linked Incidents?
 
-Các tiêu chí thường ủng hộ liên kết thay vì merge:
+Criteria favoring linking over merging:
 
-| Tiêu chí | Ví dụ | Hướng xử lý |
+| Criterion | Example | Handling Approach |
 |---|---|---|
-| **Nhóm khách hàng và phạm vi khác** | Checkout vùng A thất bại; invoice ở vùng B chậm do dependency chung. | Hai ID có quan hệ chung dependency. |
-| **Mức độ nghiêm trọng khác** | Cổng thanh toán chậm nhẹ nhưng xử lý đơn ghi sai tiền. | Đánh severity và khôi phục riêng; có cơ chế escalation cho dữ liệu. |
-| **Phương án giảm thiểu độc lập** | Checkout rollback ngay; order-worker cần replay queue an toàn trong vài giờ. | Theo dõi hai tiến độ và trạng thái phục hồi riêng. |
-| **IC/kênh truyền thông khác** | Hai đơn vị kinh doanh có quy định thông báo khách hàng khác nhau. | Liên kết kỹ thuật nhưng giữ quyền điều phối phù hợp. |
-| **Thời điểm ảnh hưởng tách biệt** | Lỗi tái phát sau khi incident trước CLOSED. | Tạo incident liên kết mới theo chính sách. |
-| **Quan hệ mới chỉ là giả thuyết** | Hai dịch vụ cùng tăng 5xx nhưng chưa xác nhận dependency chung. | Giữ riêng, ghi link suspected và mốc điều tra lại. |
+| **Different customer groups and scopes** | Checkout fails in region A; invoicing slows in region B due to a shared dependency. | Two IDs linked via shared dependency. |
+| **Different severity levels** | Payment gateway has mild latency while order processing writes wrong amounts. | Grade severity and recovery separately; escalate data integrity independently. |
+| **Independent mitigation paths** | Checkout rolls back immediately; order-worker needs hours of safe queue replay. | Track separate remediation progress and recovery states. |
+| **Different ICs/communication channels** | Two business units have distinct customer-notice policies. | Link technically while preserving appropriate coordination ownership. |
+| **Separate impact timestamps** | Fault recurs after prior incident CLOSED. | Open new linked incident per policy. |
+| **Relationship is only a hypothesis** | Two services show elevated 5xx without confirmed shared dependency. | Keep separate, add suspected link and review checkpoint. |
 
-Đừng tạo một “parent incident” chỉ để đạt được một con số duy nhất nếu parent không có mục đích điều phối rõ. Parent–child là một **cách biểu diễn quan hệ**, không phải giải pháp cho mọi tình huống.
+Avoid creating a "parent incident" merely to get a single summary number if the parent serves no coordination purpose. Parent–child is a **way to model relationships**, not a universal hammer.
 
-## 5. Xử lý sự cố trùng: chọn bản ghi chuẩn và bảo toàn lịch sử
+## 5. Handling Duplicate Incidents: Selecting Canonical and Preserving History
 
-### 5.1. Vì sao duplicate nguy hiểm?
+### 5.1. Why Duplicates Are Dangerous
 
-Hai incident trùng có thể tạo **hai IC ra quyết định khác nhau**, hai status page với giờ phục hồi mâu thuẫn, phân tán log và gây page lặp. Nếu cùng một đợt được ghi hai lần, số liệu tần suất/MTTR và báo cáo vận hành cũng có thể sai.
+Duplicate incidents can spawn **two ICs making conflicting decisions**, two status pages publishing contradictory recovery times, scattered logs, and duplicate pages. Counting the same wave twice also corrupts frequency/MTTR metrics and operational reporting.
 
-Ngược lại, xóa thẳng bản ghi trùng để “dọn sạch” có thể làm mất alert đầu tiên, ticket khách hàng, quyết định rollback và bằng chứng về thời điểm người dùng chịu ảnh hưởng.
+Conversely, simply deleting a duplicate ticket to "clean up" destroys the earliest alert, customer tickets, rollback decisions, and evidence of when impact began.
 
-### 5.2. Chọn canonical record
+### 5.2. Choosing the Canonical Record
 
-Thông thường ưu tiên bản ghi:
+Usually prefer the record that:
 
-1. Có IC rõ ràng và đang là kênh điều phối được nhiều nhóm dùng.
-2. Có thông tin phạm vi và sự kiện timeline đầy đủ, truy cập được.
-3. Đã được trích dẫn trong thông báo nội bộ/khách hàng hoặc kết nối với hệ thống paging.
-4. Có khả năng nhận thêm evidence, workstream và liên kết mà không phá lịch sử.
+1. Has a clear IC and serves as the coordination channel already used by most teams.
+2. Holds complete, accessible scope and timeline events.
+3. Has been cited in internal/customer notices or wired to paging workflows.
+4. Can absorb extra evidence, workstreams, and links without breaking history.
 
-**ID được tạo sớm nhất không bắt buộc là canonical.** Tuy nhiên, nếu ID cũ đã phổ biến trong trao đổi, việc chọn ID khác cần có alias/redirect và thông báo để tránh nhầm lẫn.
+**The earliest-created ID does not have to be canonical.** However, if the older ID already circulated widely, picking the newer ID requires an alias/redirect and an explicit notice to prevent confusion.
 
-### 5.3. Quy trình merge có kiểm toán
+### 5.3. Audited Merge Procedure
 
-| Bước | Hành động | Kiểm tra kết quả |
+| Step | Action | Outcome Check |
 |---|---|---|
-| **1. Xác minh trùng** | So tác động, thời gian, phạm vi, mục tiêu phục hồi và người chịu trách nhiệm. | Có lý do cụ thể, không chỉ giống tiêu đề. |
-| **2. Thống nhất IC** | Hai đội đồng thuận một IC và technical owner; chuyển thông tin từ kênh còn lại. | Không có hai lệnh thay đổi production mâu thuẫn. |
-| **3. Chọn canonical** | Giữ bản ghi chính, xác định record còn lại là duplicate. | Có quan hệ duplicate-of hoặc merged-into rõ ràng. |
-| **4. Hợp nhất chứng cứ** | Liên kết alert, log/trace, ticket, timestamp, nhận định và action item. | Không mất mốc phát hiện sớm, không xóa bằng chứng khác biệt. |
-| **5. Đối chiếu severity/state** | Dựa trên tác động tổng thể và tiêu chí phục hồi hiện tại. | Không tự lấy severity cao nhất hoặc state “Resolved” của một record mà bỏ qua phạm vi. |
-| **6. Cập nhật paging và thông báo** | Chỉ một đầu mối điều phối; thông báo nơi theo dõi chính. | Những người nhận thông báo cũ biết canonical ID. |
-| **7. Đánh dấu record trùng** | Đóng kiểu duplicate/merged, giữ timestamp và redirect. | Có actor, reason, effective_at và lịch sử truy cập. |
-| **8. Xem lại sau merge** | Kiểm tra dashboard, incident timeline, truyền thông và chủ sở hữu. | Không còn ticket trùng đang nhận quyết định song song. |
+| **1. Verify duplication** | Compare impact, timing, scope, recovery goal, and owners. | Concrete rationale, not just similar titles. |
+| **2. Align on one IC** | Both teams agree on one IC and technical owner; migrate info from the other channel. | No two teams issuing conflicting production changes. |
+| **3. Pick canonical** | Keep the primary record; designate the other as duplicate. | Explicit `duplicate-of` or `merged-into` link. |
+| **4. Consolidate evidence** | Transfer/link alerts, logs/traces, tickets, timestamps, hypotheses, and action items. | Earliest detection timestamp intact; distinct evidence preserved. |
+| **5. Reconcile severity/state** | Set from combined impact and current recovery criteria. | Do not blindly pick highest severity or mark "Resolved" from one record ignoring the rest. |
+| **6. Update paging and notices** | One coordination anchor; announce the canonical tracking place. | Responders from the old ticket know the canonical ID. |
+| **7. Mark duplicate record** | Close as duplicate/merged, preserving timestamps and redirect. | Actor, reason, `effective_at`, and audit trail saved. |
+| **8. Post-merge check** | Verify dashboards, incident timeline, communications, and owners. | No duplicate ticket still driving parallel decisions. |
 
-**Đóng bản ghi duplicate không phải xác nhận dịch vụ đã phục hồi.** Trạng thái cho bản ghi trùng nên được phân loại riêng (ví dụ **DUPLICATE/MERGED**); không đánh **RESOLVED** như thể nó là một đợt tác động đã được khắc phục. Nếu công cụ chỉ cho đóng ticket, cần ghi rõ **resolution_reason=duplicate**, canonical ID và lý do.
+**Closing a duplicate record is not confirming service recovery.** Duplicate closures need a distinct status (e.g., **DUPLICATE/MERGED**); never mark **RESOLVED** as though impact was remediated. If tooling only offers a generic closed state, record **resolution_reason=duplicate**, the canonical ID, and the explanation.
 
-### 5.4. Nếu đã gửi hai thông báo khác nhau?
+### 5.4. What If Two Different Notices Already Went Out?
 
-Communications Lead nên phát thông báo hợp nhất nêu **mã sự cố chính, phạm vi ảnh hưởng và nhịp cập nhật**, đồng thời liên kết/cải chính thông báo trước nếu cần. Không âm thầm xóa một thông báo khách hàng đã nhận. Giải thích rằng hai bản ghi kỹ thuật được hợp nhất không có nghĩa hai đợt ảnh hưởng đã được sửa.
+The Communications Lead should issue a unified update naming **the primary incident ID, combined scope, and update cadence**, while cross-referencing or correcting prior notices as needed. Never silently delete a customer-facing notice. Explain that merging two internal tracking records does not mean impact has been resolved.
 
-## 6. Quản lý các sự cố liên quan không nên merge
+## 6. Managing Related Incidents That Should Not Merge
 
-**Related** nên có loại quan hệ cụ thể và không tự suy ra nhân quả:
+**Related** should specify an explicit relationship type without assuming causation:
 
-| Quan hệ | Ý nghĩa | Hướng liên kết |
+| Relationship | Meaning | Link Direction |
 |---|---|---|
-| **shares_dependency_with** | Cùng dựa vào một hệ thống/phía nhà cung cấp. | Thường đối xứng. |
-| **same_change_as** | Có cùng thay đổi liên quan, chưa chắc thay đổi gây lỗi. | Thường đối xứng. |
-| **suspected_common_cause** | Có giả thuyết cùng nguyên nhân nhưng chưa xác minh. | Thường đối xứng, mức chắc chắn thấp. |
-| **duplicate_of** | Bản ghi trùng chỉ về incident chuẩn. | **Có hướng**, duplicate → canonical. |
-| **caused_by / caused** | Bằng chứng cho thấy một incident là nguyên nhân gây incident khác. | **Có hướng**, nguồn → hệ quả. |
-| **recurrence_of** | Đợt ảnh hưởng mới liên hệ incident trước. | **Có hướng**, mới → cũ. |
-| **parent_of / child_of** | Cấu trúc điều phối nhóm hoặc chuỗi ảnh hưởng theo chính sách. | Có hướng và quy tắc trách nhiệm. |
+| **shares_dependency_with** | Both depend on the same system or vendor. | Usually symmetric. |
+| **same_change_as** | Associated with the same change, without proving the change caused the fault. | Usually symmetric. |
+| **suspected_common_cause** | Hypothesis of a shared cause, unverified. | Usually symmetric, low confidence. |
+| **duplicate_of** | Duplicate record pointing to canonical incident. | **Directed**, duplicate → canonical. |
+| **caused_by / caused** | Evidence shows one incident triggered another. | **Directed**, source → consequence. |
+| **recurrence_of** | New impact episode tied to a prior incident. | **Directed**, new → old. |
+| **parent_of / child_of** | Umbrella coordination or impact-tree structure per policy. | Directed with accountability rules. |
 
-Các tên quan hệ là **schema minh họa**; hệ thống thật có thể đặt tên khác. Một liên kết **shares_dependency_with** không được tự đổi thành **caused_by** chỉ vì hai incident cùng hết khi nhà cung cấp phục hồi. Cần thêm bằng chứng về cơ chế liên hệ nếu muốn khẳng định nhân quả.
+These names are **illustrative schemas**; real systems may differ. A `shares_dependency_with` link must never automatically turn into `caused_by` merely because both incidents cleared when the vendor recovered. Proving causation requires evidence of the connecting mechanism.
 
-### Tránh lạm dụng quan hệ parent–child
+### Avoiding Overuse of Parent–Child Relationships
 
-Parent–child hữu ích khi cần một incident điều phối cấp tổng và nhiều incident thành phần. Nhưng phải xác định:
+Parent–child helps when an umbrella coordination record oversees multiple component incidents. However, define:
 
-- **Parent IC** chịu trách nhiệm điều phối chung và tổng hợp truyền thông ở mức nào?
-- **Child IC** còn quyền quyết định gì trong phạm vi riêng?
-- Severity ở parent phản ánh tác động tổng hợp ra sao, có được tự kế thừa severity của child không?
-- **Khi parent phục hồi**, child có tự đóng không? Câu trả lời mặc định nên là **không**, trừ khi guard của chính child đã đạt và policy nêu rõ.
-- Có quy tắc kiểm soát **liên kết vòng** và trùng parent không? Ví dụ không cho A là parent của B rồi B là parent của A.
-- Nếu liên kết bị chứng minh sai, có thể **unlink/reparent** có lịch sử không?
+- To what extent does the **Parent IC** drive overall coordination and aggregate communication?
+- What decision authority does each **Child IC** retain inside their own scope?
+- How does parent severity reflect combined impact, and should it auto-inherit child severity?
+- **When the parent recovers**, do children auto-close? Default should be **no**, unless each child's own guards pass and policy explicitly allows it.
+- Are there safeguards against **cycles** and multiple parents (e.g., preventing A parent of B and B parent of A)?
+- If a link is later disproven, can teams **unlink/reparent** with an audit trail?
 
-Một quan hệ để **nhìn toàn cảnh** không được xóa quyền sở hữu của incident đang cần khôi phục riêng.
+An umbrella view for **visibility** must never strip ownership from an incident still requiring its own recovery.
 
-## 7. Khi nào một hậu quả trở thành sự cố thứ cấp?
+## 7. When Does Fallout Become a Secondary Incident?
 
-Một alert hậu quả không tự động cần tạo incident thứ cấp. Tiêu chí quyết định nên xét:
+A downstream alert does not automatically warrant a secondary incident. Decision criteria should check:
 
-1. **Có tác động đáng kể riêng?** Chẳng hạn người dùng thanh toán được nhưng đơn đã thanh toán không được phát hành biên nhận, hoặc sai trạng thái nghiệp vụ cần xử lý khẩn cấp.
-2. **Tác động có thể tiếp diễn sau khi nguồn chính phục hồi?** Ví dụ checkout trở lại bình thường nhưng queue replay vẫn cần nhiều giờ.
-3. **Có biện pháp khôi phục và owner riêng?** Nhóm fulfillment cần replay an toàn và đối soát, khác rollback cổng thanh toán.
-4. **Có mức độ nghiêm trọng hoặc nghĩa vụ thông báo riêng?** Dữ liệu bị sai có thể buộc khởi động quy trình khác, ngay cả khi số request lỗi thấp.
-5. **Tách incident giúp ra quyết định tốt hơn không?** Nếu chỉ thêm một ID mà vẫn cùng IC, cùng mục tiêu và cùng tiêu chí đóng, dùng workstream có thể phù hợp hơn.
+1. **Is there distinct, significant impact?** E.g., users can pay, yet paid orders fail to generate receipts, or wrong business states require urgent intervention.
+2. **Will impact persist after the primary source recovers?** E.g., checkout returns to normal while queue replay takes several more hours.
+3. **Are remediation steps and owners distinct?** Fulfillment needs safe replay and reconciliation—unlike rolling back a payment gateway config.
+4. **Are severity or notification obligations distinct?** Data corruption may trigger separate policies even at low request error counts.
+5. **Does splitting improve decision-making?** If adding another ID leaves the same IC, goal, and closure criteria, a workstream works better.
 
-### So sánh triệu chứng và secondary incident
+### Symptoms vs. Secondary Incidents
 
-| Tình huống | Gợi ý xử lý | Vì sao |
+| Situation | Suggested Handling | Why |
 |---|---|---|
-| Checkout 5xx tăng và latency tăng cùng lúc. | **Một incident**, hai alert. | Cùng trải nghiệm chịu ảnh hưởng, chưa có tác động độc lập. |
-| Queue order-worker tăng trong khi checkout lỗi, được xử lý hoàn toàn cùng rollback. | **Workstream trong incident chính**. | Đã nằm trong phạm vi và tiêu chí phục hồi chung. |
-| Checkout đã khỏe nhưng tác vụ phát hành đơn đã thanh toán vẫn bị treo, cần replay/đối soát riêng và ảnh hưởng người dùng. | **Cân nhắc secondary incident**, liên kết nguyên nhân. | Có tiến độ khôi phục, owner và phạm vi tác động riêng. |
-| Rollback checkout tạo lỗi schema khiến đơn hàng bị ghi thiếu dữ liệu. | **Thường nên declare incident dữ liệu riêng** nếu đủ ngưỡng; gắn liên kết tới hành động ứng phó. | Rủi ro dữ liệu có thể có severity và quy trình phục hồi khác. |
-| Sau sự cố, có việc viết thêm unit test và cập nhật runbook. | **Follow-up task**, không phải secondary incident. | Không phải tác động production mới đang cần điều phối khẩn cấp. |
+| Checkout 5xx and latency rise together. | **One incident**, two alerts. | Same affected user experience, no independent impact. |
+| Order-worker queue backs up during checkout errors and drains completely on rollback. | **Workstream inside main incident**. | Covered by shared scope and recovery criteria. |
+| Checkout is healthy, yet receipt issuance for paid orders stays stuck, needing separate replay/reconciliation and hurting users. | **Consider secondary incident**, causally linked. | Separate recovery progress, owner, and impact scope. |
+| Checkout rollback causes a schema error leaving orders written with missing fields. | **Usually declare separate data incident** if threshold met; link to the response action. | Data risks often carry distinct severity and recovery rules. |
+| Post-incident tasks include adding unit tests and updating runbooks. | **Follow-up tasks**, not a secondary incident. | Not new production impact needing emergency coordination. |
 
-### Quan hệ nhân quả cần mức chắc chắn
+### Causal Links Require Confidence Levels
 
-Ví dụ “queue lỗi sau khi checkout gặp timeout” mới là **tương quan và thứ tự thời gian**. Để kết luận nguồn chính **gây ra** lỗi thứ cấp, nên có bằng chứng từ trace, luồng message, retry, dependency hoặc kiểm thử đối chiếu. Trong lúc ứng phó, có thể ghi:
+For example, "queue failed after checkout timed out" is only **correlation and temporal order**. Concluding the primary source **caused** the secondary fault requires trace, message-flow, retry, dependency, or controlled test evidence. During response, note:
 
-> “INC-103 **nghi là hậu quả** của retry tăng trong INC-101; đang xác minh luồng message. Hai incident có owner và mục tiêu phục hồi riêng.”
+> "INC-103 **suspected consequence** of retry surge in INC-101; verifying message flow. Both incidents hold separate owners and recovery targets."
 
-Sau điều tra, nếu xác minh do một cron job độc lập, đổi quan hệ thành **independent** hoặc bỏ link có kiểm toán. Đây là điều chỉnh theo bằng chứng, không phải lý do quy trách nhiệm cá nhân.
+After investigation, if an unrelated cron job caused it, switch the link to **independent** or unlink with an audit trail. Updating based on evidence is good engineering, not personal blame.
 
-## 8. Phân biệt sự cố thứ cấp do lan truyền và do biện pháp khắc phục
+## 8. Distinguishing Dependency Propagation from Mitigation-Induced Secondary Incidents
 
-### 8.1. Lan truyền qua hệ thống phụ thuộc
+### 8.1. Dependency Propagation
 
-Ví dụ checkout timeout làm người dùng gửi lại giao dịch; retry ở application và worker không có giới hạn phù hợp; queue downstream tăng, các tác vụ cấp biên nhận bị chậm. Khi thiết kế runbook cần xác định:
+For example, checkout timeouts push users to retry; unbounded retries in apps and workers flood downstream queues, stalling receipt issuance. Runbooks should establish:
 
-- **Cơ chế lan truyền:** yêu cầu nào retry, queue nào nhận, dữ liệu bị ghi mấy lần?
-- **Cách cô lập:** giới hạn retry/circuit breaker, chặn luồng lỗi, ưu tiên traffic thiết yếu.
-- **Hành động giải cứu hậu quả:** replay message an toàn, kiểm tra idempotency, đối soát nghiệp vụ.
-- **Bằng chứng phục hồi:** không chỉ checkout API khỏe mà người dùng đã nhận kết quả đúng và dữ liệu không sai.
+- **Propagation mechanism:** which requests retry, which queues receive them, how data writes duplicate?
+- **Isolation controls:** retry caps/circuit breakers, throttling faulty paths, prioritizing critical traffic.
+- **Fallout remediation:** safe message replay, idempotency verification, business reconciliation.
+- **Recovery evidence:** not just checkout API health, but users receiving accurate results and consistent data.
 
-Nếu sự cố thứ cấp vẫn đang ảnh hưởng, không được coi việc phục hồi dependency gốc là **hoàn thành mọi tác động**.
+While a secondary incident remains active, restoring the original dependency does **not mark all impact complete**.
 
-### 8.2. Sự cố do hoạt động ứng phó gây ra
+### 8.2. Incidents Caused by Response Actions
 
-Ví dụ rollback được áp dụng để giải quyết timeout nhưng phiên bản cũ không đọc được schema mới, dẫn tới lỗi đồng bộ đơn. Khi đó:
+Suppose a rollback fixes timeouts, yet the older version cannot parse new schema fields, breaking order synchronization. Then:
 
-1. Dừng hoặc đảo ngược thao tác nếu an toàn và cần thiết; ưu tiên ngăn dữ liệu sai lan rộng.
-2. Đánh giá mức ảnh hưởng của lỗi mới và declare incident riêng khi đạt tiêu chí.
-3. Ghi **change/action ID, thời điểm, người phê duyệt, người thực hiện, dữ liệu hậu quả**, nhưng không biến liên kết “caused_by_mitigation” thành cáo buộc cá nhân.
-4. Phân quyền IC rõ: một IC điều phối tổng thể có thể hữu ích, nhưng sự cố dữ liệu có thể cần chủ trách nhiệm riêng.
-5. Thiết lập biện pháp phục hồi và thông báo phù hợp cho tác động mới.
-6. Trong postmortem, xem xét guard rollback, kiểm thử tương thích schema, môi trường canary và quyết định dưới áp lực.
+1. Halt or reverse the step if safe and needed; prioritize stopping bad data spread.
+2. Assess the new fault's impact and declare a separate incident if criteria pass.
+3. Log **change/action ID, timestamp, approver, executor, and fallout data**—without turning a `caused_by_mitigation` link into personal blame.
+4. Clarify IC authority: one overall coordinator may help, yet a data fault may need its own owner.
+5. Establish recovery measures and appropriate notices for the new impact.
+6. In the postmortem, examine rollback guards, schema compatibility tests, canary coverage, and decisions under pressure.
 
-**Secondary incident do mitigation** không có nghĩa ban đầu đội “lẽ ra phải biết chắc”; cần phân tích điều kiện hệ thống, công cụ và thông tin sẵn có tại thời điểm quyết định.
+**A mitigation-induced secondary incident** does not imply responders "should have known upfront"; analyze system conditions, tooling, and information available at decision time.
 
-## 9. Tình huống xuyên suốt: một duplicate, một secondary và một incident độc lập
+## 9. End-to-End Scenario: One Duplicate, One Secondary, and One Independent Incident
 
-Giả định môi trường checkout tại vùng A có payment-gateway, order-worker và dịch vụ phát hành biên nhận. Thời gian được ghi theo UTC+07:00; các số liệu chỉ nhằm minh họa phương pháp.
+Assume region A checkout involves payment-gateway, order-worker, and a receipt-issuance service. Times are in UTC+07:00; figures illustrate the method only.
 
-| Thời điểm | Sự kiện/bằng chứng | Quyết định quản lý |
+| Time | Event / Evidence | Management Decision |
 |---|---|---|
-| **10:02** | Checkout bắt đầu timeout, tỷ lệ giao dịch lỗi tăng lên 18%. | Ảnh hưởng chính bắt đầu, có thể ước lượng từ telemetry. |
-| **10:05** | Alert checkout success rate và payment timeout cùng phát. | On-call triage các tín hiệu của một đợt ảnh hưởng. |
-| **10:07** | Đội checkout declare **INC-101**, SEV2; IC được chỉ định. | Incident checkout chính. |
-| **10:09** | Đội payment chưa biết INC-101, tạo **INC-102** về timeout cùng giao dịch. | **Ứng viên duplicate**, chưa xóa khi chưa đối chiếu. |
-| **10:11** | IC hai đội đối chiếu vùng, user journey, thời gian và giao dịch mẫu; xác nhận cùng đợt. | Chọn **INC-101 canonical**; INC-102 → duplicate-of INC-101. |
-| **10:13** | Alert, log và ticket từ INC-102 được chuyển liên kết; cập nhật các nhóm về kênh chính. | Giữ alias, history, loại bỏ điều phối trùng. |
-| **10:16** | Queue tạo biên nhận cho **đơn đã thanh toán** bắt đầu tồn đọng và việc xác nhận đơn bị chậm. | Ghi mốc ảnh hưởng downstream; bắt đầu điều tra quan hệ. |
-| **10:20** | Đội fulfillment xác nhận nhiều đơn đã thu tiền nhưng chưa phát hành biên nhận, cần replay an toàn riêng. | Tác động đáng kể và mục tiêu khôi phục khác checkout API. |
-| **10:23** | Fulfillment declare **INC-103**, severity theo phạm vi riêng; gắn link **suspected_secondary_of INC-101**. | Hai incident liên kết, mỗi đội giữ owner và checklist phục hồi. |
-| **10:28** | Trace message cho thấy retry từ lỗi payment làm hàng đợi xử lý biên nhận bị nghẽn. | Nâng quan hệ thành **confirmed secondary**, ghi evidence. |
-| **10:30** | Rollback cấu hình payment; checkout bắt đầu phục hồi. | INC-101 chuyển Monitoring sau kiểm tra. |
-| **10:35** | Một alert search-index lag xuất hiện sau deploy search riêng. | **Không gộp** vào INC-101/103; triage độc lập, có thể declare INC-104 nếu đạt ngưỡng. |
-| **10:45** | Checkout success rate, E2E checkout và các phân đoạn từng lỗi ổn định đủ tiêu chí. | **INC-101 RESOLVED** trong phạm vi checkout; INC-103 vẫn đang ứng phó. |
-| **11:05** | INC-103 đang replay queue, đối soát đơn và xác nhận không có phát hành trùng. | **INC-103 vẫn RESPONDING/MONITORING**, không tự đóng cùng INC-101. |
-| **11:20** | Hết tồn đọng ảnh hưởng, đối soát và luồng nhận biên nhận đạt tiêu chí. | **INC-103 RESOLVED**; thông báo rõ phần tác động thứ cấp đã phục hồi. |
+| **10:02** | Checkout starts timing out; transaction failure rate hits 18%. | Primary impact starts, estimated from telemetry. |
+| **10:05** | Checkout success-rate and payment timeout alerts fire together. | On-call triages signals of one impact wave. |
+| **10:07** | Checkout team declares **INC-101**, SEV2; IC assigned. | Primary checkout incident. |
+| **10:09** | Payments team, unaware of INC-101, opens **INC-102** for timeouts on the same transactions. | **Duplicate candidate**; do not delete before reconciling. |
+| **10:11** | Both ICs compare region, user journey, timing, and sample requests; confirm same wave. | Designate **INC-101 canonical**; INC-102 → duplicate-of INC-101. |
+| **10:13** | Alerts, logs, and tickets move from INC-102; teams pointed to primary channel. | Keep alias and history; eliminate duplicate coordination. |
+| **10:16** | Receipt queue for **paid orders** backs up and order confirmations lag. | Log downstream impact start; start relationship investigation. |
+| **10:20** | Fulfillment confirms many paid orders lack receipts, needing dedicated safe replay. | Significant impact and distinct recovery target from checkout API. |
+| **10:23** | Fulfillment declares **INC-103**, graded by its own scope; links **suspected_secondary_of INC-101**. | Two linked incidents; each team keeps owner and recovery checklist. |
+| **10:28** | Message traces prove payment-error retries flooded the receipt queue. | Upgrade relation to **confirmed secondary**, attach evidence. |
+| **10:30** | Payment config rolled back; checkout begins recovering. | INC-101 enters Monitoring after checks. |
+| **10:35** | A `search-index` lag alert fires after an unrelated search deploy. | **Do not merge** into INC-101/103; triage independently, declare INC-104 if threshold met. |
+| **10:45** | Checkout success rate, E2E checkout, and failed segments stabilize to criteria. | **INC-101 RESOLVED** for checkout scope; INC-103 stays active. |
+| **11:05** | INC-103 replays queue, reconciles orders, verifies no duplicate receipts. | **INC-103 remains RESPONDING/MONITORING**; does not auto-close with INC-101. |
+| **11:20** | Remaining backlog cleared; reconciliation and receipt flow pass criteria. | **INC-103 RESOLVED**; notice specifies secondary impact recovered. |
 
-### Cách tổ chức điều phối trong tình huống
+### Organizing Coordination in This Scenario
 
-- **IC checkout (INC-101):** chịu trách nhiệm tác động checkout, rollback tuyến payment và kiểm chứng giao dịch mới; phối hợp với payment.
-- **IC fulfillment (INC-103):** chịu trách nhiệm giải quyết biên nhận cho đơn đã thanh toán, replay an toàn và đối soát; không chờ checkout IC đóng hộ.
-- **Communications Lead:** có thể dùng một đầu mối truyền thông tổng hợp để khách hàng không nhận thông báo mâu thuẫn, nhưng phải phản ánh **trạng thái riêng của hai chức năng**.
-- **Scribe hoặc incident analyst:** ghi mọi quyết định duplicate/secondary, thời điểm và bằng chứng; giữ alert gốc.
-- **Search on-call:** triage search lag độc lập; tránh bị bỏ quên vì tất cả đang tập trung vào checkout.
+- **Checkout IC (INC-101):** owns checkout impact, payment-path rollback, and verifying new transactions; collaborates with payments.
+- **Fulfillment IC (INC-103):** owns issuing receipts for paid orders, safe replay, and reconciliation; does not rely on checkout IC to close it.
+- **Communications Lead:** can serve as a unified comms hub so customers do not receive conflicting messages, while reflecting **distinct states for each function**.
+- **Scribe or incident analyst:** captures all duplicate/secondary decisions, timestamps, and evidence; preserves original alerts.
+- **Search on-call:** triages search lag independently so it is not ignored while attention focuses on checkout.
 
-### Vì sao INC-102 là duplicate nhưng INC-103 không phải?
+### Why Is INC-102 a Duplicate While INC-103 Is Not?
 
-INC-102 ban đầu diễn đạt **cùng một đợt checkout timeout** với mục tiêu phục hồi trùng. Đội có thể thống nhất một IC, một severity và một kênh chính.
+INC-102 initially described **the exact same checkout timeout wave** with an overlapping recovery target. Teams could unify under one IC, severity, and primary channel.
 
-INC-103 mô tả **tác động khác đã xuất hiện ở kết quả nghiệp vụ của đơn đã thu tiền**, với đường khôi phục riêng cần replay và đối soát. Mặc dù ban đầu bị kích hoạt bởi lỗi payment, nó không tự biến mất khi checkout API khỏe. Vì vậy tách incident có liên kết sẽ làm tiến độ và trách nhiệm rõ hơn.
+INC-103 describes **a distinct business-outcome impact on already-paid orders**, needing its own replay and reconciliation path. Although triggered by payment errors, it did not resolve automatically once checkout API recovered. Splitting as a linked incident keeps progress and accountability crystal clear.
 
-**Lưu ý:** Nếu tổ chức định nghĩa phạm vi INC-101 bao gồm toàn bộ checkout *và phát hành đơn*, đồng thời một IC đủ khả năng điều phối trọn vẹn, cũng có thể giữ backlog là workstream trong incident chính và không tạo INC-103. Quyết định phải dựa trên tiêu chí phạm vi và khả năng điều phối, **không phải một cách phân loại cứng nhắc**.
+**Note:** If organizational policy defines INC-101's scope to cover both checkout *and order issuance*, and one IC can effectively oversee both, keeping the queue as a workstream inside the main incident without creating INC-103 is also valid. Base the choice on scope criteria and coordination capacity, **not rigid dogma**.
 
-### Tính thời gian ảnh hưởng để tránh đếm trùng
+### Calculating Impact Duration Without Double-Counting
 
-Giả định hai khoảng tác động đã được xác minh:
+Assume two verified impact intervals:
 
-| Incident | Khoảng ảnh hưởng | Thời lượng |
+| Incident | Impact Interval | Duration |
 |---|---|---|
-| INC-101 — checkout | 10:02–10:45 | **43 phút** |
-| INC-103 — cấp biên nhận | 10:16–11:20 | **64 phút** |
-| Thời gian hai tác động chồng nhau | 10:16–10:45 | **29 phút** |
-| Khoảng thời gian có ít nhất một tác động | 10:02–11:20 | **78 phút** |
+| INC-101 — checkout | 10:02–10:45 | **43 minutes** |
+| INC-103 — receipt issuance | 10:16–11:20 | **64 minutes** |
+| Overlap between the two impacts | 10:16–10:45 | **29 minutes** |
+| Interval with at least one impact | 10:02–11:20 | **78 minutes** |
 
-Tổng riêng từng incident là **43 + 64 = 107 phút ảnh hưởng theo dịch vụ**. Nhưng không được gọi đây là **107 phút downtime liên tục của toàn nền tảng**, vì 29 phút bị đếm hai lần khi xét trục thời gian chung. Nếu mục tiêu là “thời gian nền tảng có ít nhất một tác động”, hợp các khoảng cho ra **43 + 64 − 29 = 78 phút**.
+The service-level sum is **43 + 64 = 107 service-minutes of impact**. Never report this as **107 minutes of continuous platform-wide downtime**, because 29 minutes are double-counted on a shared timeline. For "duration where the platform suffered at least one impact," the union is **43 + 64 − 29 = 78 minutes**.
 
-Không cộng INC-102 thêm một lần vì đó là duplicate. Cũng không đánh đồng 78 phút với tổng **user-minutes**: cách tính ảnh hưởng theo số lượng người dùng và thời gian cần dữ liệu chi tiết về từng nhóm người dùng, tránh đếm trùng cùng một khách hàng.
+Do not add INC-102 because it is a duplicate. Likewise, do not equate 78 minutes with total **user-minutes**: user-weighted duration requires granular user/cohort data to avoid double-counting the same customer.
 
-## 10. Hình dung mạng quan hệ (incident graph)
+## 10. Visualizing the Relationship Network (Incident Graph)
 
-Thay vì lưu một ghi chú tự do “có liên quan”, có thể biểu diễn quan hệ dưới dạng đồ thị có hướng:
+Instead of an unstructured note saying "related," represent relationships as a directed graph:
 
 ~~~mermaid
 flowchart LR
-    A["INC-101<br/>Checkout timeout"] -->|"duplicate canonical cho"| B["INC-102<br/>Bản ghi trùng"]
-    A -->|"gây tác động thứ cấp (đã xác minh)"| C["INC-103<br/>Biên nhận chậm"]
-    D["INC-104<br/>Search lag"] -. "không có bằng chứng liên quan" .-> A
+    A["INC-101<br/>Checkout timeout"] -->|"canonical duplicate target for"| B["INC-102<br/>Duplicate record"]
+    A -->|"caused secondary impact (verified)"| C["INC-103<br/>Delayed receipts"]
+    D["INC-104<br/>Search lag"] -. "no evidence of relation" .-> A
 ~~~
 
-Trong dữ liệu nên nhất quán chiều liên kết: ví dụ **INC-102 duplicate_of INC-101**; **INC-103 secondary_of INC-101**. Đồ thị hiển thị có thể vẽ mũi tên theo chiều ngược để dễ đọc, nhưng schema và báo cáo cần một quy ước duy nhất.
+Maintain consistent link directions in data: e.g., **INC-102 duplicate_of INC-101**; **INC-103 secondary_of INC-101**. Visualizations may draw arrows in reverse for readability, yet schemas and reports must enforce one convention.
 
-### Chống nhầm lẫn về quan hệ
+### Avoiding Relationship Pitfalls
 
-- **Cùng dependency** không tự động có nghĩa **một incident gây ra incident kia**.
-- **Cùng change** không chắc là **duplicate**; hai lỗi khác nhau có thể cùng do một deploy.
-- **Có parent** không có nghĩa parent được phép đóng mọi child.
-- **Một child bị duplicate** cần được hợp nhất trước hoặc cập nhật parent link nhất quán.
-- **Quan hệ causal nên tránh vòng khép kín không có giải thích**. Nếu hệ thống có feedback loop (A làm B chậm, B lại làm A suy giảm), mô hình nên ghi từng **sự kiện và cơ chế phản hồi** thay vì giả lập quan hệ một chiều đơn giản.
+- **Shared dependency** does not automatically imply **one incident caused the other**.
+- **Same change** does not necessarily mean **duplicate**; two distinct bugs can ship in one deploy.
+- **Having a parent** does not authorize the parent to close every child.
+- **A duplicated child** must be merged first or have parent links updated consistently.
+- **Causal links should avoid unexplained cycles.** If a feedback loop occurs (A slows B, B degrades A), model individual **events and feedback mechanisms** rather than forcing a simple one-way graph.
 
-## 11. Severity, vòng đời và điều kiện phục hồi độc lập
+## 11. Independent Severity, Lifecycle, and Recovery Criteria
 
-### 11.1. Không kế thừa severity máy móc
+### 11.1. Never Inherit Severity Mechanically
 
-INC-101 có thể SEV2 vì 18% checkout thất bại, còn INC-103 có thể có mức severity khác tùy tỷ lệ biên nhận trễ, rủi ro ghi trùng và yêu cầu tuân thủ. **Severity của secondary không tự bằng severity của primary**, cũng không được tự hạ vì sự cố ban đầu đã giảm.
+INC-101 might be SEV2 for 18% checkout failures, whereas INC-103 may warrant a different severity based on receipt delay rates, duplicate-charge risk, and compliance obligations. **Secondary severity never defaults to primary severity**, nor should it drop automatically just because the primary fault eased.
 
-Nếu hai incident có tác động gộp lên người dùng lớn hơn từng incident riêng, IC điều phối cấp tổng cần đánh giá ảnh hưởng **toàn cảnh**, nhưng không biến việc cộng số alert thành một công thức severity.
+If two incidents combine into greater user harm than either alone, an umbrella IC assesses **combined** impact—without turning alert summation into a severity formula.
 
-### 11.2. Không đóng theo quan hệ, đóng theo tiêu chí
+### 11.2. Close by Criteria, Not by Relationship
 
-| Sự kiện | INC-101 | INC-103 |
+| Event | INC-101 | INC-103 |
 |---|---|---|
-| Checkout rollback thành công | Đang đánh giá hiệu quả; chưa chắc Resolved. | Vẫn xử lý queue/đối soát. |
-| Checkout xác nhận phục hồi | Có thể **RESOLVED** theo scope checkout. | Vẫn **RESPONDING/MONITORING** nếu tác động biên nhận còn. |
-| Biên nhận và dữ liệu đạt tiêu chí | Không cần mở lại nếu checkout vẫn khỏe. | **RESOLVED** theo bằng chứng riêng. |
-| Đóng điều phối và giao follow-up | Đóng theo checklist INC-101. | Đóng theo checklist INC-103, không tự theo parent. |
+| Checkout rollback succeeds | Verifying effectiveness; not yet Resolved. | Still draining queue / reconciling. |
+| Checkout confirmed recovered | Can mark **RESOLVED** within checkout scope. | Remains **RESPONDING/MONITORING** while receipt impact continues. |
+| Receipts and data pass criteria | No need to reopen if checkout stays healthy. | **RESOLVED** on its own evidence. |
+| Close coordination and assign follow-ups | Closed per INC-101 checklist. | Closed per INC-103 checklist, not auto-closed by parent. |
 
-Một nút “resolve parent” trong công cụ chỉ nên tự cập nhật child nếu policy và guard của từng child đều được kiểm tra. Mặc định an toàn: **cập nhật quan hệ và nhắc owner kiểm tra, không auto-close hàng loạt**.
+A "resolve parent" button in tooling should only update children if each child's policies and guards pass. Safe default: **update relationship status and prompt child owners to verify; never batch auto-close**.
 
-### 11.3. Tái phát sau khi đã phục hồi
+### 11.3. Recurrence After Recovery
 
-Nếu INC-103 tái phát trong khi INC-101 đã CLOSED, việc mở lại/declare một incident mới phụ thuộc **đợt tác động và chính sách**. Giữ quan hệ với incident nguồn cũ, nhưng không làm giả rằng checkout lại lỗi nếu checkout vẫn bình thường. Hệ thống KPI cần phân biệt **episode mới của secondary** với **phục hồi chưa hoàn chỉnh**.
+If INC-103 recurs after INC-101 is CLOSED, reopening or declaring a new incident depends on **the impact wave and policy**. Keep the reference to the old source incident without falsely claiming checkout broke again if checkout remains healthy. KPI systems must distinguish a **new secondary episode** from **incomplete initial recovery**.
 
-## 12. Quyền điều phối và truyền thông khi có nhiều incident liên kết
+## 12. Coordination Authority and Communication Across Linked Incidents
 
-### Các vai trò nên được ghi rõ
+### Roles That Should Be Clarified
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Primary IC** | Điều phối mục tiêu phục hồi của incident chính; giữ nhịp cập nhật và phạm vi hiện tại. |
-| **Secondary/child IC** | Đánh giá severity, đưa quyết định kỹ thuật và xác nhận phục hồi cho tác động thứ cấp được giao. |
-| **Coordination lead / umbrella IC (nếu có)** | Xử lý xung đột nguồn lực, thứ tự thao tác, phụ thuộc chéo và một bản cập nhật toàn cảnh. |
-| **Technical Leads** | Xác minh giả thuyết, triển khai biện pháp có kiểm soát, cung cấp bằng chứng cho từng guard phục hồi. |
-| **Communications Lead** | Duy trì thông điệp thống nhất nhưng không làm mất trạng thái riêng của từng chức năng. |
-| **Scribe** | Giữ timeline, quyết định merge/link/split, lý do và thời điểm có hiệu lực. |
+| **Primary IC** | Coordinates recovery goal of the main incident; keeps update cadence and scope clear. |
+| **Secondary/child IC** | Grades severity, drives technical decisions, and confirms recovery for the assigned secondary impact. |
+| **Coordination lead / umbrella IC (if any)** | Resolves resource conflicts, action ordering, cross-dependencies, and a unified big-picture update. |
+| **Technical Leads** | Verify hypotheses, execute controlled changes, supply evidence for respective recovery guards. |
+| **Communications Lead** | Maintains unified messaging without erasing individual component statuses. |
+| **Scribe** | Records timeline, merge/link/split decisions, rationales, and effective timestamps. |
 
-Không nhất thiết cần thêm một umbrella IC nếu chỉ có hai nhóm phối hợp đơn giản. Nhưng nếu một thao tác rollback của primary có thể khiến secondary mất dữ liệu, phải có **quy trình trao đổi trước thay đổi và người được quyền dừng** theo chính sách.
+An extra umbrella IC is unnecessary when two teams coordinate smoothly. Yet if a primary rollback risks corrupting secondary data, enforce a **pre-change sync and stop-authority rule** per policy.
 
-### Tránh thông báo mâu thuẫn
+### Avoiding Contradictory Notices
 
-**Không nên:** “Sự cố đã giải quyết hoàn toàn” khi checkout khỏe nhưng biên nhận vẫn tồn.
+**Avoid:** "The incident is fully resolved" when checkout is healthy yet receipts remain stuck.
 
-**Nên:** “Chức năng thanh toán mới đã phục hồi lúc 10:45. Một số giao dịch trước đó vẫn đang chờ phát hành biên nhận; đội fulfillment đang xử lý và xác minh dữ liệu. Chúng tôi sẽ cập nhật phần tồn đọng lúc 11:10.”
+**Prefer:** "New checkout payments recovered at 10:45. Some earlier transactions are still awaiting receipt issuance; fulfillment engineering is processing and reconciling records. We will update on the backlog at 11:10."
 
-Như vậy khách hàng hiểu rõ **phần nào đã khỏe, phần nào còn ảnh hưởng**. Nếu status page chỉ hỗ trợ một trạng thái tổng, Communications Lead phải chọn thông điệp không làm nhẹ tình trạng đang ảnh hưởng, hoặc dùng incident thành phần để hiển thị đúng. Tên trạng thái nội bộ và trạng thái công khai có thể khác nhau theo công cụ, nhưng thông điệp không được che ảnh hưởng còn lại.
+That tells customers clearly **what works and what remains affected**. If a status page supports only one overall state, the Communications Lead must pick a status that does not downplay ongoing impact, or use component-level statuses accurately. Internal and public labels may differ by tool, yet notices must never conceal remaining impact.
 
-## 13. Thiết kế schema quản lý quan hệ và lịch sử quyết định
+## 13. Schema Design for Relationships and Decision History
 
-Đừng chỉ lưu danh sách **related IDs** không giải thích. Một liên kết nên có:
+Do not store an unexplained list of **related IDs**. Each link should carry:
 
-- Hai incident ID và **loại quan hệ**.
-- **Chiều quan hệ** nếu có (duplicate → canonical, secondary → source).
-- **Nguồn xác minh**, link log/trace/change/ticket phù hợp và mức tin cậy.
-- **Người hoặc rule tạo liên kết**, thời điểm có hiệu lực và thời điểm ghi vào công cụ.
-- Trạng thái liên kết: suspected, confirmed, retracted/corrected.
-- Quyết định liên quan đến ownership, severity, communication và quyền truy cập.
+- Both incident IDs and **relationship type**.
+- **Link direction** if applicable (duplicate → canonical, secondary → source).
+- **Verification source**, links to logs/traces/changes/tickets, and confidence level.
+- **Human or rule that created the link**, effective time, and tool-recorded time.
+- Link state: suspected, confirmed, retracted/corrected.
+- Impacts on ownership, severity, communication, and access controls.
 
-### 13.1. Hồ sơ incident mẫu
+### 13.1. Sample Incident Record
 
 ~~~yaml
 incident_id: INC-103
 service: fulfillment
-summary: 'Biên nhận đơn đã thanh toán phát hành chậm'
-severity: SEV2   # Minh họa; phải đánh theo tác động thực tế
+summary: 'Delayed receipt issuance for paid orders'
+severity: SEV2   # Illustrative; must be graded from real impact
 workflow_state: RESPONDING
 incident_commander: 'IC-fulfillment'
 impact_started_at: '2026-12-01T10:16:00+07:00'
 detected_at: '2026-12-01T10:20:00+07:00'
 declared_at: '2026-12-01T10:23:00+07:00'
 recovery_criteria:
-  - 'Các biên nhận tồn đã được phát hành hoặc xử lý ngoại lệ an toàn'
-  - 'Không có đơn phát hành trùng hoặc sai dữ liệu'
-  - 'Queue lag trở về ngưỡng và ổn định theo runbook'
+  - 'Queued receipts issued or safely handled via exceptions'
+  - 'No duplicate issuances or corrupted order data'
+  - 'Queue lag back within threshold and stable per runbook'
 related_incidents:
   - other_incident_id: INC-101
     relation: secondary_of
     confidence: confirmed
-    evidence: 'Trace luồng message và biểu đồ retry'
+    evidence: 'Message-flow traces and retry chart'
     linked_at: '2026-12-01T10:23:00+07:00'
     confirmed_at: '2026-12-01T10:28:00+07:00'
 ~~~
 
-### 13.2. Bản ghi đánh dấu duplicate
+### 13.2. Duplicate Marker Record
 
 ~~~yaml
 incident_id: INC-102
@@ -449,10 +449,10 @@ canonical_incident_id: INC-101
 duplicate_decision:
   decided_at: '2026-12-01T10:11:00+07:00'
   decided_by: 'IC-checkout / IC-payment'
-  reason: 'Cùng đợt checkout timeout và cùng mục tiêu phục hồi'
+  reason: 'Same checkout timeout wave and shared recovery goal'
   evidence:
-    - 'Cùng vùng A, thời gian và user journey'
-    - 'Trace timeout trùng những giao dịch đã báo ở INC-101'
+    - 'Same region A, timing, and user journey'
+    - 'Timeout traces match transactions reported in INC-101'
   migrated:
     alerts: true
     timeline_references: true
@@ -460,9 +460,9 @@ duplicate_decision:
     communication_alias: true
 ~~~
 
-**DUPLICATE** là trạng thái nghiệp vụ hoặc resolution reason minh họa, không phải từ khóa bắt buộc của mọi công cụ. Khi record trùng từng có incident severity/state riêng, cần ghi nguyên trạng trước khi merge để phục vụ kiểm toán; không tự sửa thời điểm ảnh hưởng bằng giá trị của record canonical.
+**DUPLICATE** is an illustrative workflow state or resolution reason, not a mandatory keyword in all tools. If the duplicate record held its own severity/state beforehand, preserve that snapshot prior to merge for auditing; never overwrite its impact timestamps with the canonical record's values.
 
-### 13.3. Event quan hệ có thể kiểm toán
+### 13.3. Auditable Relationship Event
 
 ~~~yaml
 event_id: relation-301
@@ -475,28 +475,28 @@ confidence: confirmed
 effective_at: '2026-12-01T10:28:00+07:00'
 recorded_at: '2026-12-01T10:28:04+07:00'
 actor: 'Technical Lead + IC fulfillment'
-reason: 'Trace xác nhận retry payment làm nghẽn queue biên nhận'
+reason: 'Traces confirm payment retries saturated receipt queue'
 evidence:
-  - 'Request trace sang message broker'
-  - 'Metric retry tăng tương ứng với queue lag'
+  - 'Request traces to message broker'
+  - 'Retry metric spike matching queue lag'
 ~~~
 
-Đây đều là **schema học tập**, không phải định dạng mặc định của PagerDuty, Jira hay ServiceNow. Trong hệ thống thật, mỗi evidence cần link có quyền truy cập hợp lệ, không nhúng dữ liệu khách hàng nhạy cảm vào kênh công khai. Nếu thay đổi loại quan hệ, lưu cả trước/sau; **không xóa lặng lẽ kết luận từng tồn tại**.
+These are **educational schemas**, not default formats of PagerDuty, Jira, or ServiceNow. In real environments, every evidence link needs proper access control and must never embed sensitive customer data in public channels. When changing link types, retain before/after values; **never silently delete prior conclusions**.
 
-## 14. Cơ chế tự động hóa: đề xuất, xác nhận và có thể đảo ngược
+## 14. Automation Mechanisms: Propose, Confirm, and Keep Reversible
 
-Tự động hóa giúp tìm candidate duplicate và related incident, nhưng việc gộp sai có thể giấu ảnh hưởng. Vì vậy nên chia mức quyền theo **độ chắc chắn của điều kiện**.
+Automation helps surface duplicate and related candidates, yet bad merges mask real impact. Divide authority according to **condition certainty**.
 
-| Trường hợp | Hành động tự động phù hợp | Khi nào cần con người? |
+| Case | Appropriate Automated Action | When Is a Human Needed? |
 |---|---|---|
-| Hai notification trùng cùng alert ID. | Dedup alert notification. | Khi alert có dấu hiệu mức độ ảnh hưởng mới hoặc logic dedup không rõ. |
-| Hai incident cùng fingerprint tác động, cùng scope và gần thời gian. | **Gợi ý duplicate** với evidence; hạn chế page trùng có kiểm soát. | Trước merge record nếu đang có hai IC hoặc thông báo riêng. |
-| Hai incident chia sẻ dependency. | Đề xuất link **shares_dependency_with**. | Trước khi gán nhân quả/secondary. |
-| Queue tăng sau checkout timeout. | Đề xuất **suspected_secondary_of** nếu tiêu chí tác động riêng có thể đạt. | Để xác minh rủi ro nghiệp vụ, quyết định declare và relation causal. |
-| Source incident RESOLVED. | Nhắc secondary owner đánh giá phục hồi. | **Không tự RESOLVE secondary** nếu guard chưa đạt. |
-| Phát hiện link sai. | Cho phép đề xuất unlink/split. | IC xác nhận tác động tới ownership, severity và thông báo. |
+| Two identical notifications with the same alert ID. | Deduplicate alert notifications. | When alert signals new impact severity or dedup logic looks unclear. |
+| Two incidents share impact fingerprint, scope, and close timing. | **Suggest duplicate** with evidence; throttle repeat pages safely. | Before merging records when two ICs or separate notices already exist. |
+| Two incidents share a dependency. | Propose **shares_dependency_with** link. | Before asserting causation/secondary status. |
+| Queue grows after checkout timeouts. | Propose **suspected_secondary_of** if separate impact criteria may trigger. | To verify business risk, decide declaration, and confirm causal link. |
+| Source incident hits RESOLVED. | Prompt secondary owner to evaluate recovery. | **Never auto-RESOLVE secondary** before its guards pass. |
+| Wrong link discovered. | Allow proposing unlink/split. | IC confirms impacts on ownership, severity, and notices. |
 
-### Pseudocode minh họa
+### Illustrative Pseudocode
 
 ~~~text
 triage_incident_record(candidate):
@@ -527,183 +527,183 @@ triage_incident_record(candidate):
         reevaluate_severity_and_communication_if_scope_changed()
 ~~~
 
-Đây là **pseudocode trình bày tư duy**, không triển khai trực tiếp. Trong thực tế còn cần quyền hạn, idempotency key, optimistic concurrency/phiên bản và cơ chế xử lý hai IC cùng thao tác merge. Khi hệ thống ghi liên kết thành công nhưng gửi notification thất bại, phải retry thông báo mà không tạo relation event trùng.
+This is **conceptual pseudocode**, not production-ready code. Real systems also need permissions, idempotency keys, optimistic concurrency/versioning, and conflict handling when two ICs merge simultaneously. If persisting a link succeeds while sending notifications fails, retry notifications without creating duplicate relation events.
 
-### Invariant cần giữ
+### Invariants to Preserve
 
-1. **Mọi incident hoạt động có owner/IC rõ**, hoặc người tạm nhận trách nhiệm trước khi bàn giao.
-2. **Một duplicate có canonical ID duy nhất**; liên kết duplicate không tạo vòng A→B→A.
-3. **Mỗi merge giữ lại history** của cả hai bản ghi, kể cả ID, nhận xét, timestamp, alert và thông báo.
-4. **Related/secondary không tự kế thừa severity, state hoặc quyền truy cập**.
-5. **Resolved/Closed của source không tự chuyển trạng thái secondary**.
-6. **Không suy nhân quả chỉ từ độ gần thời gian**; relation có confidence và evidence.
-7. **Unlink/split là một quyết định có audit**, không xóa vết thông tin trước.
-8. **Không bỏ qua điều kiện ứng phó khẩn cấp** trong lúc chờ thuật toán xác định quan hệ.
+1. **Every active incident has a clear owner/IC**, or interim owner pending handoff.
+2. **Every duplicate has one unique canonical ID**; duplicate links must never form cycles (A→B→A).
+3. **Every merge retains history** from both records, including IDs, notes, timestamps, alerts, and notices.
+4. **Related/secondary incidents do not auto-inherit severity, state, or access permissions**.
+5. **Resolved/Closed on a source never auto-transitions a secondary**.
+6. **Never infer causation solely from time proximity**; links carry confidence and evidence.
+7. **Unlink/split is an audited decision**, never deleting prior records.
+8. **Never stall urgent response** while waiting for an algorithm to classify relationships.
 
-## 15. Runbook thao tác dưới áp lực
+## 15. Runbook Under Pressure
 
-### Khi xuất hiện hai incident có vẻ giống nhau
+### When Two Apparently Similar Incidents Appear
 
-1. **Xác minh tác động:** ai bị ảnh hưởng, cùng user journey và cửa sổ nào?
-2. **Liên lạc với IC còn lại:** tránh hai nhóm đồng thời thao tác production trái chiều.
-3. **So dữ liệu:** alert IDs, trace, deploy, vùng/tenant, các yêu cầu đã thất bại.
-4. **Quyết định:** duplicate để merge; cùng incident nhưng nhiều workstream; related cần link; hoặc independent.
-5. **Nếu merge:** chọn canonical, chuyển liên kết/bằng chứng, giữ redirect ID cũ, cập nhật paging và thông báo.
-6. **Nếu giữ riêng:** ghi loại relation, owner của mỗi incident và lịch trao đổi để tránh xung đột.
-7. **Theo dõi:** review khi có dữ liệu mới, đổi hoặc rút relation có audit.
+1. **Verify impact:** who is affected, same user journey, and same window?
+2. **Contact the other IC:** stop two teams from making conflicting production changes.
+3. **Compare data:** alert IDs, traces, deploys, regions/tenants, failing requests.
+4. **Decide:** duplicate to merge; single incident with multiple workstreams; related to link; or independent.
+5. **If merging:** pick canonical, migrate links/evidence, keep old ID redirect, update paging and notices.
+6. **If keeping separate:** record relation type, each incident's owner, and sync cadence to avoid conflicts.
+7. **Monitor:** review as new data arrives; revise or retract links with an audit trail.
 
-### Khi phát hiện tác động thứ cấp
+### When Secondary Impact Appears
 
-1. **Đừng chờ primary fix xong** nếu ảnh hưởng thứ cấp đang gây rủi ro.
-2. **Triage severity riêng** dựa trên tác động, tính toàn vẹn dữ liệu và người dùng.
-3. **Chọn workstream hay incident thứ cấp:** xét phạm vi, đường khôi phục, IC và tiêu chí đóng.
-4. **Nếu declare riêng:** lập ID, gắn link suspected/confirmed, chỉ định owner/IC.
-5. **Điều phối biện pháp:** tránh xử lý primary làm secondary tệ hơn (ví dụ rollback xóa queue, replay tạo giao dịch trùng).
-6. **Xác minh phục hồi riêng:** kiểm tra user journey, dữ liệu, queue và độ ổn định.
-7. **Truyền thông theo từng chức năng:** không báo “đã hết sự cố” nếu một phần tác động vẫn đang diễn ra.
-8. **Bàn giao postmortem và action item:** nêu cơ chế lan truyền, guard thiếu và thử nghiệm phòng ngừa.
+1. **Do not wait for the primary fix** if secondary impact causes live risk.
+2. **Triage severity separately** based on impact, data integrity, and users.
+3. **Choose workstream vs. secondary incident:** weigh scope, recovery path, IC, and closure criteria.
+4. **If declaring separately:** create ID, add suspected/confirmed link, assign owner/IC.
+5. **Coordinate mitigations:** prevent primary fixes from worsening secondary impact (e.g., rollback dropping queues, replay causing double charges).
+6. **Verify recovery separately:** check user journeys, data, queues, and stability.
+7. **Communicate per function:** never say "all clear" while partial impact continues.
+8. **Hand off postmortem and action items:** capture propagation path, missing guards, and preventive tests.
 
-### Mẫu thông điệp điều phối nội bộ
+### Sample Internal Coordination Message
 
-> **10:23 — INC-103 (SEV2 tạm thời).** Các biên nhận cho đơn đã thanh toán tại vùng A đang phát hành chậm. Hiện nghi có quan hệ với retry tăng trong INC-101; chưa xác nhận đầy đủ nhân quả. INC-103 do đội fulfillment điều phối, tập trung replay an toàn và đối soát, phối hợp IC checkout trước các thay đổi có thể tác động queue. Cập nhật lúc 10:35.
+> **10:23 — INC-103 (provisional SEV2).** Receipt issuance for paid orders in region A is delayed. Currently suspected to relate to elevated retries in INC-101; full causation unconfirmed. INC-103 is coordinated by fulfillment, focusing on safe replay and reconciliation, syncing with checkout IC before changes affecting queues. Next update at 10:35.
 
-### Mẫu thông điệp hợp nhất duplicate
+### Sample Duplicate Merge Message
 
-> **10:13 — Hợp nhất bản ghi điều phối.** INC-102 được xác nhận mô tả cùng đợt thanh toán lỗi với INC-101. Mọi cập nhật kỹ thuật và thông báo tiếp theo sẽ tập trung tại **INC-101**. Việc hợp nhất hồ sơ **không phải xác nhận sự cố đã phục hồi**; các công việc và bằng chứng từ INC-102 vẫn được giữ.
+> **10:13 — Coordination record consolidated.** INC-102 is confirmed to describe the same payment failure wave as INC-101. All technical updates and notices will now center on **INC-101**. Merging records **does not mean recovery is confirmed**; all tasks and evidence from INC-102 remain intact.
 
-### Mẫu thông báo khách hàng có secondary impact
+### Sample Customer Update with Secondary Impact
 
-> **10:50 — Cập nhật dịch vụ.** Chức năng thực hiện thanh toán mới tại vùng A đã được xác minh phục hồi lúc 10:45. Một số đơn đã thanh toán trước đó vẫn chậm phát hành biên nhận; đội kỹ thuật đang xử lý và đối soát để tránh cấp trùng. Chúng tôi sẽ cập nhật về biên nhận lúc 11:10.
+> **10:50 — Service update.** New checkout payments in region A were confirmed recovered at 10:45. Some previously paid orders are still seeing delayed receipts; engineering is processing and reconciling records to avoid duplicate issuance. We will provide an update on receipts at 11:10.
 
-## 16. Đo lường không đếm trùng
+## 16. Measuring Without Double-Counting
 
-Việc gộp và liên kết thay đổi cách báo cáo incident. Cần minh bạch quy tắc:
+Merging and linking change how incident metrics behave. Keep rules transparent:
 
-| Chỉ số | Cách hiểu hợp lý | Cần tránh |
+| Metric | Proper Interpretation | What to Avoid |
 |---|---|---|
-| **Số incident duy nhất** | Đếm canonical incidents, loại bản ghi duplicate đã xác nhận. | Đếm INC-101 và INC-102 như hai lần gián đoạn khác nhau. |
-| **Số incident thứ cấp** | Đếm incident độc lập được xác minh là hậu quả, có quy tắc quan hệ. | Coi mọi alert downstream là một secondary incident. |
-| **Số incident liên quan** | Đếm các cặp/hồ sơ có loại quan hệ; tách suspected và confirmed. | Coi related luôn là cùng root cause. |
-| **Thời gian ảnh hưởng** | Tính theo các khoảng tác động và phạm vi từng incident; union khi muốn thời gian ít nhất một chức năng bị ảnh hưởng. | Cộng đơn giản các khoảng chồng lấn rồi gọi downtime toàn hệ thống. |
-| **Số người dùng bị ảnh hưởng** | Dùng dữ liệu người dùng/luồng/phiên có thể khử trùng, theo tiêu chí rõ. | Cộng user count từ hai incident có chung người dùng. |
-| **MTTD/MTTR** | Nêu rõ mốc và mẫu incident; phân biệt thời lượng từng incident và chỉ số trung bình. | Tính duplicate là hai mẫu, khiến trung bình bị méo. |
-| **Tỷ lệ gộp sai / tách sai** | Điều tra hậu kiểm cho biết quyết định quan hệ sai hay thiếu. | Đặt mục tiêu “ít incident nhất” khiến các đội ngại tạo secondary cần thiết. |
+| **Unique incident count** | Count canonical incidents; exclude confirmed duplicates. | Counting INC-101 and INC-102 as two separate outages. |
+| **Secondary incident count** | Count verified independent consequence incidents under explicit link rules. | Counting every downstream alert as a secondary incident. |
+| **Related incident count** | Count pairs/records by relation type; separate suspected from confirmed. | Treating related as always sharing root cause. |
+| **Impact duration** | Calculate per incident's intervals and scope; take the union for time at least one function degraded. | Simply summing overlapping intervals and calling it full-system downtime. |
+| **Affected user count** | Use deduplicatable user/flow/session telemetry with explicit criteria. | Adding user counts from two incidents sharing the same users. |
+| **MTTD/MTTR** | Specify anchor timestamps and sample set; separate single-incident duration from averages. | Counting duplicates as two samples, skewing means. |
+| **False merge / false split rate** | Post-hoc audits revealing wrong or missed link decisions. | Chasing "fewest incidents," discouraging teams from opening needed secondaries. |
 
-**KPI tốt khuyến khích phát hiện tác động thật và điều phối chính xác**, không khuyến khích giấu lỗi để có ít ticket.
+**Good KPIs reward accurate impact detection and coordination**, never hiding faults to keep ticket counts low.
 
-Nếu hai incident cùng tác động một nhóm người dùng, việc tính **user-minutes affected** phải dựa trên dữ liệu user/timestamp đủ chính xác, không chỉ nhân đôi số người dùng được ghi trong từng ticket. Khi dữ liệu không đủ, báo cáo riêng từng phạm vi và nêu giới hạn.
+When two incidents hit the same user cohort, calculating **user-minutes affected** requires precise user/timestamp data rather than multiplying ticket user estimates. Where data lacks precision, report scopes separately and note limitations.
 
-## 17. Postmortem không đổ lỗi và diễn tập tình huống chuỗi
+## 17. Blameless Postmortems and Cascading-Scenario Drills
 
-### Những câu hỏi cần trả lời
+### Questions to Answer
 
-- Vì sao hai đội tạo duplicate? Discovery về incident đang mở có khó dùng, alert routing có tách rời không, kênh điều phối có dễ tìm không?
-- Điều gì khiến secondary xuất hiện? Retry, circuit breaker, queue backpressure, schema compatibility hoặc giới hạn phụ thuộc được thiết kế ra sao?
-- Khi quyết định link, nhân viên có **bằng chứng gì và mức chắc chắn nào**? Có thể xác minh sớm hơn bằng công cụ nào?
-- Hành động giảm thiểu primary có tạo hoặc làm tăng tác động secondary không? Guard an toàn nào còn thiếu?
-- Quyết định merge có làm mất alert đầu tiên, customer report, timestamp hoặc workstream quan trọng không?
-- Tại sao một luồng đã phục hồi nhưng luồng khác vẫn chậm? Checklist phục hồi đã phản ánh đủ kết quả nghiệp vụ chưa?
-- Thông báo có phân biệt “checkout hoạt động” với “biên nhận tồn đọng” hay đã thông báo phục hồi quá rộng?
-- Có incident độc lập nào bị che bởi alert suppression trong lúc hệ thống đang xử lý đợt lớn không?
+- Why did two teams open duplicates? Was open-incident discovery clunky, alert routing siloed, or coordination channels hard to find?
+- What enabled the secondary fault? How were retries, circuit breakers, queue backpressure, schema compatibility, or dependency limits designed?
+- When linking, what **evidence and confidence** did responders have? What tooling could confirm sooner?
+- Did primary mitigation create or worsen secondary impact? Which safety guards were missing?
+- Did merging drop the earliest alert, customer reports, timestamps, or critical workstreams?
+- Why did one flow recover while another stayed slow? Did recovery checklists reflect real business outcomes?
+- Did communications separate "checkout working" from "receipts backed up," or declare recovery too broadly?
+- Were any independent incidents masked by overly broad alert suppression during the major wave?
 
-Đầu ra postmortem nên có **owner, deadline và tiêu chí xác nhận**. Ví dụ:
+Postmortem outputs should include **owners, deadlines, and verification criteria**. Example:
 
-| Phát hiện | Hành động cải tiến | Bài kiểm chứng |
+| Finding | Improvement Action | Verification Test |
 |---|---|---|
-| Đội payment không biết INC-101 đã được tạo. | Hiển thị incident đang mở theo service/user journey trong công cụ paging. | Diễn tập hai đội được page đồng thời; xác nhận cùng nhận ra canonical ID. |
-| Queue retry tăng nhưng không có alert theo giao dịch đã thu tiền. | Bổ sung SLI nghiệp vụ, alert queue age và dead-letter theo loại giao dịch. | Giả lập retry storm; bảo đảm phát hiện tác động thứ cấp. |
-| Rollback làm phát sinh lỗi schema. | Bổ sung kiểm tra compatibility và rollback guard vào runbook. | Diễn tập rollback qua hai phiên bản schema, xác minh không ghi sai dữ liệu. |
-| Link causal được tạo chỉ do cùng thời gian. | Yêu cầu relation confidence, evidence và bước review. | Cho hai lỗi độc lập cùng lúc; hệ thống không tự gắn caused_by. |
-| Secondary tự đóng khi primary resolved. | Tách state machine và recovery gate cho từng incident. | Diễn tập parent restored nhưng child còn backlog, child không được auto-close. |
-| Thông báo nói toàn bộ nền tảng đã phục hồi. | Tạo mẫu thông báo theo từng chức năng bị ảnh hưởng. | Diễn tập soạn status page cho checkout khỏe nhưng biên nhận còn chậm. |
+| Payments unaware INC-101 already existed. | Surface open incidents by service/user journey inside paging UI. | Drill paging two teams concurrently; verify both recognize canonical ID. |
+| Retry queue grew with no alert on paid orders. | Add business SLIs, queue-age, and dead-letter alerts by transaction state. | Simulate retry storm; ensure secondary impact is detected. |
+| Rollback triggered schema errors. | Add compatibility checks and rollback guards to runbook. | Drill rollback across two schema versions; verify zero data corruption. |
+| Causal links created solely from timing overlap. | Require relation confidence, evidence, and review step. | Inject two independent concurrent faults; tool must not auto-set `caused_by`. |
+| Secondary auto-closed when primary resolved. | Decouple state machines and recovery gates per incident. | Drill parent restored while child holds backlog; child must not auto-close. |
+| Notice claimed entire platform recovered. | Create per-affected-function notice templates. | Drill drafting status updates with checkout healthy and receipts lagging. |
 
-### Kịch bản game day đề xuất
+### Proposed Game-Day Scenario
 
-Diễn tập trong môi trường được kiểm soát, không làm gián đoạn người dùng thật:
+Run drills in a controlled environment without disrupting live users:
 
-1. Phát alert 5xx checkout, timeout payment và queue lag gần nhau; có hai on-call cùng tạo ticket.
-2. Yêu cầu các nhóm tìm canonical incident và merge duplicate có lịch sử.
-3. Cài thêm một triệu chứng search độc lập vào cùng cửa sổ; kiểm tra nhóm **không over-merge**.
-4. Tạo tác động cấp biên nhận kéo dài sau khi checkout khỏe; nhóm quyết định workstream hay secondary bằng tiêu chí được nêu.
-5. Cho primary đạt Resolved nhưng secondary chưa; kiểm tra trạng thái, quyền điều phối và thông báo.
-6. Đổi bằng chứng khiến relation causal chỉ còn suspected hoặc bị bác bỏ; kiểm tra cơ chế unlink/correct.
-7. Đo thời gian điều phối, số page trùng, tác động bị bỏ sót và chất lượng handoff.
+1. Fire checkout 5xx, payment timeouts, and queue lag alerts close together; have two on-call responders create tickets.
+2. Require teams to select the canonical incident and merge the duplicate with history intact.
+3. Inject an independent search symptom into the same window; verify teams **do not over-merge**.
+4. Make receipt-issuance impact persist after checkout recovers; teams decide workstream vs. secondary using stated criteria.
+5. Mark primary Resolved while secondary stays active; check states, command authority, and notices.
+6. Shift evidence so the causal link downgrades to suspected or is refuted; verify unlink/correction workflow.
+7. Measure coordination speed, duplicate pages, missed impacts, and handoff quality.
 
-Trong diễn tập, một người quan sát nên ghi lại **thời điểm quyết định, bằng chứng tại thời điểm ấy và hậu quả của quyết định**, thay vì đánh giá cá nhân dựa trên việc họ có đoán trúng nguyên nhân ngay từ đầu không.
+During drills, an observer should record **decision timestamps, evidence available at the time, and decision consequences**, rather than grading individuals on whether they guessed the cause upfront.
 
-## 18. Những sai lầm dễ mắc
+## 18. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right Practice |
 |---|---|---|
-| Coi hai alert khác rule là hai incident. | Alert storm thành nhiều ticket, chậm điều phối. | Triage theo đợt ảnh hưởng và user journey. |
-| Merge hai incident chỉ vì cùng service hoặc thời gian. | Che giấu sự cố độc lập, sai severity và tiêu chí phục hồi. | Cần bằng chứng phạm vi và mục tiêu điều phối chung. |
-| Dùng “related” như đồng nghĩa “caused_by”. | Đưa ra kết luận nhân quả chưa có bằng chứng. | Relation có loại, hướng, confidence và evidence. |
-| Tạo secondary incident cho mọi queue/CPU alert. | Tăng overhead mà không có mục tiêu phục hồi mới. | Đánh giá tác động độc lập và năng lực điều phối. |
-| Đóng duplicate bằng Resolved như thể đã phục hồi. | KPI sai và nhầm thông báo. | Đánh dấu DUPLICATE/MERGED với canonical ID và lý do. |
-| Xóa hẳn ticket duplicate. | Mất alert, timeline và nguồn quyết định. | Giữ alias, redirect và audit. |
-| Parent Resolved thì mọi child tự Resolved. | Tác động secondary còn nhưng bị che. | Mỗi incident xác nhận phục hồi bằng guard riêng. |
-| Một IC tự điều phối tất cả dù thiếu chuyên môn/người trực. | Tắc nghẽn quyết định và xử lý không an toàn. | Cân nhắc secondary IC/technical owner và coordination lead. |
-| Gộp cả alert search độc lập vì “đang có incident lớn”. | Sự cố thứ hai không được xử lý. | Giữ đường triage/escalation cho tín hiệu mới. |
-| Không cập nhật link khi bằng chứng đổi. | Postmortem hiểu sai chuỗi nguyên nhân. | Retraction/correction event có nguồn và lý do. |
+| Treating two alerts with different rules as two incidents. | Alert storms turn into ticket floods, slowing coordination. | Triage by impact wave and user journey. |
+| Merging two incidents purely by service or timestamp. | Masks independent outages; skews severity and recovery criteria. | Require shared scope and unified coordination goal evidence. |
+| Treating "related" as synonymous with "caused_by." | Unproven causal claims enter official records. | Links carry type, direction, confidence, and evidence. |
+| Opening secondary incidents for every queue/CPU alert. | Extra overhead without a distinct recovery goal. | Evaluate independent impact and coordination capacity. |
+| Closing duplicates as Resolved as if recovered. | Corrupts KPIs and misleads notices. | Mark DUPLICATE/MERGED with canonical ID and reason. |
+| Deleting duplicate tickets outright. | Loses alerts, timeline, and decision trail. | Keep alias, redirect, and audit log. |
+| Parent Resolved auto-resolves all children. | Ongoing secondary impact gets buried. | Each incident confirms recovery through its own guards. |
+| One IC tries to coordinate everything without domain help. | Decision bottlenecks and unsafe interventions. | Consider secondary IC/technical owners and coordination lead. |
+| Pulling independent search alerts in because "a major incident is open." | Second outage goes unhandled. | Preserve triage/escalation paths for new signals. |
+| Failing to update links when evidence changes. | Postmortem misreads causal chains. | Audited retraction/correction events with source and reason. |
 
-## 19. Checklist quyết định cho Incident Commander
+## 19. Decision Checklist for Incident Commanders
 
-- [ ] Mỗi hồ sơ có **tác động, phạm vi, mốc thời gian, severity và owner** rõ?
-- [ ] Những record nghi trùng có thật sự thuộc **cùng đợt ảnh hưởng và mục tiêu phục hồi**?
-- [ ] Nếu merge, đã chọn canonical ID và bảo toàn **alert, timeline, task, notification, alias**?
-- [ ] Bản ghi trùng được đánh dấu theo **lý do duplicate**, không giả lập đã recovery?
-- [ ] Nếu related, đã nêu **loại quan hệ, chiều liên kết, bằng chứng và mức chắc chắn**?
-- [ ] Có hậu quả downstream nhưng **chưa đủ tác động độc lập** thì dùng workstream thay vì incident mới?
-- [ ] Nếu secondary thực sự cần incident riêng, đã phân cấp severity, IC, biện pháp giảm thiểu và checklist recovery độc lập?
-- [ ] Đã kiểm tra rủi ro biện pháp primary làm secondary xấu hơn, nhất là dữ liệu và replay/rollback?
-- [ ] Parent/source resolved có còn secondary đang ảnh hưởng không? Có thông báo đúng phạm vi không?
-- [ ] Có incident độc lập bị alert suppression hoặc correlation quá rộng che khuất không?
-- [ ] Mọi quyết định merge/link/unlink/split đều có actor, timestamp, reason và audit?
-- [ ] Chỉ số tần suất và thời lượng đã loại duplicate và xử lý **khoảng tác động chồng lấn**?
-- [ ] Follow-up về runbook, SLI và diễn tập có **owner, thời hạn và cách kiểm chứng**?
+- [ ] Does every record clearly state **impact, scope, timestamps, severity, and owner**?
+- [ ] Do suspected duplicate records genuinely share **the same impact wave and recovery goal**?
+- [ ] If merging, was a canonical ID chosen while preserving **alerts, timeline, tasks, notices, and alias**?
+- [ ] Are duplicates closed with a **duplicate reason** rather than faking recovery?
+- [ ] If related, are **relationship type, direction, evidence, and confidence** recorded?
+- [ ] For downstream fallout **lacking independent impact**, is a workstream used instead of a new incident?
+- [ ] Where a secondary genuinely needs its own incident, are severity, IC, mitigation, and recovery checklist independent?
+- [ ] Were risks of primary mitigations harming secondary systems checked, especially data and replay/rollback?
+- [ ] When parent/source resolves, is any secondary still impacted? Do notices reflect exact scope?
+- [ ] Did alert suppression or broad correlation mask any independent incident?
+- [ ] Do all merge/link/unlink/split actions log actor, timestamp, reason, and audit?
+- [ ] Do frequency and duration metrics exclude duplicates and account for **overlapping impact intervals**?
+- [ ] Do runbook, SLI, and drill follow-ups have **owners, due dates, and verification criteria**?
 
-## 20. Bài tập tự luyện có đáp án
+## 20. Self-Practice Exercises with Answers
 
-### Bài 1 — Hai ticket, một đợt lỗi
+### Exercise 1 — Two Tickets, One Fault Wave
 
-Đội API tạo INC-201 vì checkout thất bại từ 08:10; đội payment tạo INC-202 vì timeout ở cùng đường thanh toán, vùng và nhóm giao dịch. Hai đội cùng rollback một feature flag và không có tác động riêng. Chọn quan hệ và thao tác gì?
+API team creates INC-201 for checkout failures since 08:10; payments team creates INC-202 for timeouts on the exact same payment path, region, and transaction cohort. Both roll back the same feature flag with no separate impact. Which relationship and action apply?
 
-**Đáp án:** Đây là **ứng viên duplicate incident** mạnh. IC hai đội đối chiếu evidence và scope; nếu xác nhận cùng đợt, chọn canonical, chuyển alert/timeline/task vào hồ sơ chính, đánh INC còn lại **DUPLICATE/MERGED** với redirect. Đánh severity và xác minh phục hồi cho toàn bộ phạm vi trong incident canonical. Không xóa record trùng.
+**Answer:** Strong **duplicate incident** candidate. Both ICs reconcile evidence and scope; upon confirming the same wave, select canonical, move alerts/timeline/tasks into the primary record, and mark the other **DUPLICATE/MERGED** with a redirect. Grade severity and verify recovery for the combined scope in the canonical incident. Never delete the duplicate record.
 
-### Bài 2 — Hai incident cùng nhà cung cấp
+### Exercise 2 — Two Incidents Sharing a Provider
 
-Dịch vụ checkout tại vùng A và ứng dụng đặt vé tại vùng B cùng phụ thuộc một cloud vendor. Cả hai suy giảm do dịch vụ vendor, nhưng đội trực, khách hàng và biện pháp fallback khác nhau. Nên merge không?
+Checkout in region A and ticketing in region B both depend on one cloud vendor. Both degrade during a vendor outage, yet on-call teams, customers, and fallbacks differ. Should you merge?
 
-**Đáp án:** Thường **không merge**; giữ hai incident có scope, severity, IC và recovery riêng, gắn relation **shares_dependency_with** hoặc link tới incident vendor chung. Nếu đã xác minh vendor là nguyên nhân của cả hai, có thể cập nhật quan hệ nhân quả tới dependency chung, nhưng điều đó không tự làm hai incident thành duplicate.
+**Answer:** Usually **do not merge**; keep two incidents with separate scope, severity, ICs, and recovery, linked with **shares_dependency_with** or linked to a shared vendor incident. Once vendor causation is verified for both, update causal links to the shared dependency—which still does not turn the two incidents into duplicates.
 
-### Bài 3 — Queue tăng sau checkout timeout
+### Exercise 3 — Queue Grows After Checkout Timeouts
 
-Checkout lỗi 20 phút khiến queue cấp biên nhận tăng. Checkout rollback xong, queue tự tiêu hết trong 2 phút, không có đơn thiếu biên nhận và cùng IC theo dõi toàn bộ. Có cần secondary incident?
+Checkout fails for 20 minutes, backing up the receipt queue. After checkout rolls back, the queue drains completely in 2 minutes, no orders lack receipts, and the same IC monitors everything. Is a secondary incident needed?
 
-**Đáp án:** Chưa chắc, và trong mô tả này thường **không cần**. Queue là một **workstream/hậu quả** của incident checkout, đã được xử lý trong cùng mục tiêu phục hồi. Ghi alert và kết quả kiểm tra vào timeline, không tạo ID mới chỉ vì có một metric khác.
+**Answer:** Likely not, and in this scenario **unnecessary**. The queue is a **workstream/consequence** of the checkout incident, resolved under the same recovery objective. Log the alert and verification checks in the timeline without minting a second ID just for another metric.
 
-### Bài 4 — Hậu quả độc lập kéo dài
+### Exercise 4 — Prolonged Independent Fallout
 
-Checkout đã phục hồi lúc 12:00 nhưng những đơn đã thanh toán trước đó vẫn không được phát hành biên nhận và yêu cầu replay có kiểm soát đến 15:00. Nhóm fulfillment cần người phụ trách riêng. Nên làm gì?
+Checkout recovers at 12:00, yet earlier paid orders still lack receipts and require controlled replay until 15:00. Fulfillment needs its own owner. What should be done?
 
-**Đáp án:** Đây là ứng viên **secondary incident** nếu ảnh hưởng nghiệp vụ đủ ngưỡng và cần điều phối riêng. Tạo/giữ incident fulfillment, link tới checkout với relation suspected/confirmed dựa trên bằng chứng; severity và recovered_at độc lập. Không tự đóng fulfillment khi checkout đã khỏe. Truyền thông khách hàng phải nêu phần biên nhận còn tồn đọng.
+**Answer:** Strong candidate for a **secondary incident** if business impact meets thresholds and needs separate coordination. Create/maintain the fulfillment incident, linked to checkout as suspected/confirmed based on evidence; severity and `recovered_at` stay independent. Never auto-close fulfillment when checkout recovers. Customer notices must state receipts remain delayed.
 
-### Bài 5 — Hành động ứng phó tạo lỗi mới
+### Exercise 5 — Response Action Introduces a New Fault
 
-Trong khi giảm thiểu lỗi timeout, đội rollback phiên bản checkout. Bản cũ không tương thích trường dữ liệu mới, khiến một số giao dịch bị ghi sai. Có nên gọi lỗi dữ liệu là duplicate của lỗi timeout?
+While mitigating timeouts, the team rolls back checkout. The older version cannot handle a new data field, corrupting writes on some transactions. Should the data bug be marked duplicate of the timeout incident?
 
-**Đáp án:** **Không.** Đây có thể là **secondary incident do mitigation**, có tác động dữ liệu và biện pháp phục hồi riêng. Phải đánh severity theo rủi ro, cô lập lỗi, điều phối rollback/schema/reconciliation và link quan hệ với hành động ứng phó. Postmortem nên cải tiến compatibility guard, test và quy trình phê duyệt thay vì quy lỗi cho cá nhân.
+**Answer:** **No.** This is likely a **mitigation-induced secondary incident** with its own data impact and remediation. Grade severity by risk, isolate writes, coordinate rollback/schema/reconciliation, and link back to the response action. The postmortem should improve compatibility guards, testing, and approvals rather than blaming individuals.
 
-### Bài 6 — Quan hệ nghi ngờ bị bác bỏ
+### Exercise 6 — Suspected Link Refuted
 
-Hai incident được gắn **suspected_common_cause** vì cùng thời điểm. Sau đó trace chứng minh một lỗi do chứng chỉ TLS hết hạn và lỗi kia do cron job sai cấu hình. Có nên xóa tất cả dấu vết liên kết?
+Two incidents were tagged **suspected_common_cause** due to matching timing. Traces later prove one came from an expired TLS certificate and the other from a misconfigured cron job. Should all link traces be wiped?
 
-**Đáp án:** Không. Ghi **relation corrected/retracted** có thời điểm, actor, bằng chứng và kết luận độc lập. Điều này giúp postmortem tái dựng quá trình ra quyết định và kiểm tra chất lượng quy tắc correlation.
+**Answer:** No. Log a **relation corrected/retracted** event with timestamp, actor, evidence, and independent conclusion. That lets the postmortem reconstruct decision-making and evaluate correlation rule quality.
 
-### Bài 7 — Không đếm trùng thời gian ảnh hưởng
+### Exercise 7 — Avoiding Double-Counting Impact Time
 
-Incident A ảnh hưởng từ 10:00 đến 10:30 (**30 phút**); secondary B ảnh hưởng từ 10:20 đến 11:00 (**40 phút**). Record C là duplicate của A. Tổng thời gian có ít nhất một tác động là bao nhiêu?
+Incident A impacts 10:00 to 10:30 (**30 minutes**); secondary B impacts 10:20 to 11:00 (**40 minutes**). Record C duplicates A. What is the total time with at least one impact?
 
-**Đáp án:** Hợp hai khoảng A và B là **10:00–11:00 = 60 phút**. Cùng một trục thời gian, cộng 30 + 40 = 70 phút sẽ đếm trùng 10 phút chồng lấn; record C duplicate **không được cộng**. Nếu báo cáo thời lượng theo dịch vụ riêng, A = 30 và B = 40 phút vẫn có ý nghĩa, nhưng phải gắn nhãn chỉ số rõ ràng.
+**Answer:** The union of A and B is **10:00–11:00 = 60 minutes**. On a single timeline, summing 30 + 40 = 70 minutes double-counts the 10-minute overlap; duplicate record C **is never added**. Per-service durations of A = 30 and B = 40 minutes remain meaningful when labeled clearly.
 
-**Điểm cần nhớ:** Một incident có thể có nhiều alert và workstream; nhiều bản ghi incident có thể là **duplicate**; hai incident có thể **related** mà không cần merge; và một incident có thể tạo **secondary incident** với tác động và tiến độ phục hồi riêng. Quản lý tốt là **giữ rõ phạm vi ảnh hưởng, quan hệ có bằng chứng, một chủ trách nhiệm cho mỗi quyết định và lịch sử không bị mất**. Khi từng phần dịch vụ phục hồi, vẫn phải nói đúng phần còn ảnh hưởng, xác nhận kết quả nghiệp vụ và biến bài học thành cải tiến runbook, monitoring và diễn tập.
+**Key takeaway:** One incident can hold multiple alerts and workstreams; multiple incident records can be **duplicates**; two incidents can be **related** without merging; and one incident can trigger a **secondary incident** with its own impact and recovery timeline. Good management means **keeping impact scope, evidence-backed relationships, single-owner decision authority, and audit history intact**. When partial functions recover, accurately state what remains degraded, verify business outcomes, and turn lessons into stronger runbooks, monitoring, and drills.
